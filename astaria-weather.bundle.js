@@ -1,12 +1,14 @@
 // ============================================================
-// 阿斯塔利亚 · 世界天象与全大陆天气预报 v1.1.0
+// 阿斯塔利亚 · 世界天象与全大陆天气预报 v1.2.0
+// 创作者 / 原世界书作者：蛋黄鸟派
 // 适配《命定之诗与黄昏之歌 v4.3》原版地图与《世界天象拓展》世界书
-// 特性：零悬浮球 · 零正文输出负担 · 零额外API调用 · 0-100三轴气候 · 动态扫描世界书
+// 特性：分模块自由开关 · 正文天象浮窗解释卡 · 共创公约工作台 · 尊位冠冕共鸣 · 零悬浮球
 // 卸载：在酒馆助手中停用本脚本（可按需删除全局世界书「阿斯塔利亚天象同步」）
 // ============================================================
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
+  const ASTARIA_BUILD_TOKEN = '1.2.0-player-9f599994';
 
 // ---- calendar.js ----
 // Astaria 360-day calendar & celestial rhythm calculator
@@ -852,45 +854,56 @@ function parseRegionIds(text, allowAllContinent) {
     return REGIONS.map(r => r.id);
   }
   const matched = new Set();
+  const matchedTokens = [];
   for (const r of REGIONS) {
-    if (s.includes(r.name) || s.includes(r.shortName)) {
-      matched.add(r.id);
-      continue;
-    }
-    if (r.keywords.some(kw => s.includes(kw))) {
-      matched.add(r.id);
+    if (s.includes(r.name)) { matched.add(r.id); matchedTokens.push(r.name); }
+    if (s.includes(r.shortName)) { matched.add(r.id); matchedTokens.push(r.shortName); }
+    for (const kw of r.keywords) {
+      if (s.includes(kw)) {
+        matched.add(r.id);
+        matchedTokens.push(kw);
+      }
     }
   }
-  if (/人类诸国|人类城镇|各大城邦|主要官道|教堂|修道院/.test(s)) {
+  // Remove explicitly matched sub-place names before running generic terrain fallbacks
+  // so named spots like "风泣雪原" or "暴风沙漠" don't bleed into unrelated regions via "雪原"/"沙漠".
+  let genericProbe = s;
+  matchedTokens.sort((a, b) => b.length - a.length);
+  for (const tok of matchedTokens) {
+    if (tok && genericProbe.includes(tok)) {
+      genericProbe = genericProbe.split(tok).join(' ');
+    }
+  }
+  if (/人类诸国|人类城镇|各大城邦|主要官道|教堂|修道院/.test(genericProbe)) {
     matched.add('augustium');
     matched.add('solentis');
     matched.add('nosgard');
     matched.add('bernes_fog');
     matched.add('frost_ridge');
   }
-  if (/极北|冰原|雪原/.test(s)) {
+  if (/极北|冰原|雪原/.test(genericProbe)) {
     matched.add('exile_frozen');
     matched.add('nosgard');
     matched.add('frost_ridge');
   }
-  if (/草原/.test(s)) matched.add('beast_steppe');
-  if (/沙漠|沙海/.test(s)) { matched.add('sahra'); matched.add('storm_desert'); }
-  if (/无尽海|远洋|海港|沿海|海岸/.test(s)) {
+  if (/草原/.test(genericProbe)) matched.add('beast_steppe');
+  if (/沙漠|沙海/.test(genericProbe)) { matched.add('sahra'); matched.add('storm_desert'); }
+  if (/无尽海|远洋|海港|沿海|海岸/.test(genericProbe)) {
     matched.add('solentis');
     matched.add('elven_court');
     matched.add('bernes_fog');
     matched.add('nosgard');
   }
-  if (/高山|群山|山巅|断崖/.test(s)) {
+  if (/高山|群山|山巅|断崖/.test(genericProbe)) {
     matched.add('vania_peaks');
     matched.add('frost_ridge');
     matched.add('dragon_spine');
   }
-  if (/湿地|沼泽/.test(s)) {
+  if (/湿地|沼泽/.test(genericProbe)) {
     matched.add('wailing_swamp');
     matched.add('dragon_spine');
   }
-  if (/森林|林地|雨林/.test(s)) {
+  if (/森林|林地|雨林/.test(genericProbe)) {
     matched.add('elven_court');
     matched.add('endless_trees');
     matched.add('frost_ridge');
@@ -999,6 +1012,8 @@ function parseLoreEntries(rawEntries) {
     const explicitIcon = extractField(content, ['气象图标', '图标']);
     const iconKey = inferIconKey(name, tier, explicitIcon);
     const weatherCondition = inferWeatherCondition(name, content);
+    const rawImg = extractField(content, ['图鉴配图', '配图', '插图', '图片']).replace(/^["'“‘<\s]+|["'”’>\s]+$/g, '');
+    const imageUrl = /^https?:\/\/[^\s"'<>]+$/i.test(rawImg) ? rawImg : '';
 
     const rec = {
       name,
@@ -1012,6 +1027,7 @@ function parseLoreEntries(rawEntries) {
       periods,
       iconKey,
       explicitIcon,
+      imageUrl,
       weatherCondition,
       content,
       sourceWorld: raw.world || raw._world || ''
@@ -1085,6 +1101,80 @@ async function scanActiveWorldbooks(host) {
     } catch (e) { /* ignore unreadable book */ }
   }
   return parseLoreEntries(allEntries);
+}
+
+/**
+ * Prose-context guard so adjectives/idioms don't false-trigger short weather names
+ * (e.g. "苍白夜之眼" / "苍白夜晚" -> not "白夜"; "低垂天际" -> not "垂天").
+ */
+function isLoreTermContextValid(text, idx, term) {
+  const before = idx > 0 ? text[idx - 1] : '';
+  const after = idx + term.length < text.length ? text[idx + term.length] : '';
+  if (term === '白夜') {
+    if (before && /[苍惨灰雪月泛银青乳漆洁]/.test(before)) return false;
+    if (after === '晚') return false;
+  } else if (term === '地动') {
+    if (before && /[原天山心]/.test(before)) return false;
+  } else if (term === '声浪') {
+    if (before && /[笑歌欢人]/.test(before)) return false;
+  } else if (term === '映天') {
+    if (before && /[倒平]/.test(before)) return false;
+  } else if (term === '垂天') {
+    if (before === '低' || after === '际' || after === '边') return false;
+  }
+  return true;
+}
+
+/**
+ * Resolve longest non-overlapping enabled lorebook term matches inside `text`.
+ * Eliminates substring splits like "苍白夜之眼" matching "白夜" ahead of "夜之眼".
+ */
+function findWinningLoreTerms(text, namesOrCatalog) {
+  const s = String(text || '');
+  if (!s) return [];
+  let names;
+  if (Array.isArray(namesOrCatalog)) {
+    names = namesOrCatalog;
+  } else {
+    const enabled = (namesOrCatalog && Array.isArray(namesOrCatalog.enabled)) ? namesOrCatalog.enabled : [];
+    names = enabled
+      .map(e => e && e.name)
+      .filter(n => typeof n === 'string' && n.length >= 2)
+      .sort((a, b) => b.length - a.length);
+  }
+  if (!names.length) return [];
+
+  const candidates = [];
+  for (let i = 0; i < names.length; i++) {
+    const name = names[i];
+    if (!name || s.length < name.length) continue;
+    let pos = 0;
+    while ((pos = s.indexOf(name, pos)) >= 0) {
+      if (isLoreTermContextValid(s, pos, name)) {
+        candidates.push({ term: name, start: pos, end: pos + name.length });
+      }
+      pos += 1;
+    }
+  }
+  if (!candidates.length) return [];
+
+  // Longest match wins; tie-break by earlier position
+  candidates.sort((a, b) => ((b.end - b.start) - (a.end - a.start)) || (a.start - b.start));
+  const winners = [];
+  for (let i = 0; i < candidates.length; i++) {
+    const c = candidates[i];
+    let overlaps = false;
+    for (let j = 0; j < winners.length; j++) {
+      const w = winners[j];
+      if (c.start < w.end && c.end > w.start) {
+        overlaps = true;
+        break;
+      }
+    }
+    if (!overlaps) winners.push(c);
+  }
+  winners.sort((a, b) => a.start - b.start);
+  return winners;
 }
 
 // ---- engine.js ----
@@ -1358,7 +1448,10 @@ function matchEntryCondition(entry, region, dt, base, axes, cel, locInfo, allowA
   if (entry.name === '沙尘暴' && !(axes.effectiveTemp >= 38 && axes.effectiveMoist <= 42 && (base.kind === 'wind' || base.kind === 'storm' || region.climateType === 'arid_desert' || region.climateType === 'storm_desert'))) return false;
   if (entry.name === '花瓣雨与落叶暴' && !(axes.effectiveTemp >= 38 && base.kind !== 'snow' && !cel.eternalNight && (dt.month === 3 || dt.month === 8 || dt.month === 9))) return false;
   if ((entry.name === '彩鳞风' || entry.name === '蒲公英天') && !(axes.effectiveTemp >= 40 && !cel.eternalNight && base.kind !== 'snow' && base.kind !== 'rain' && base.kind !== 'storm')) return false;
-  if (entry.name === '兽祖的风息' && !(axes.effectiveTemp >= 36 && base.kind !== 'snow' && base.kind !== 'storm')) return false;
+  if (entry.name === '兽祖的风息') {
+    if (region.id === 'augustium' && !(locInfo && /驰原/.test(locInfo.raw || ''))) return false;
+    if (!(axes.effectiveTemp >= 36 && base.kind !== 'snow' && base.kind !== 'storm')) return false;
+  }
   if (entry.name === '紫梦晚风' && !(axes.effectiveTemp >= 40 && (base.kind === 'clear' || base.kind === 'cloudy') && (dt.periodId === 'dusk' || dt.periodId === 'night'))) return false;
   if (entry.name === '妖精迷岚' && !(axes.effectiveTemp >= 34 && base.kind !== 'snow' && base.kind !== 'storm' && base.kind !== 'rain')) return false;
   if (entry.name === '银叶潮' && !(isDarkSky && base.kind !== 'snow' && base.kind !== 'storm' && (dt.month <= 3 || axes.effectiveMagic >= 52))) return false;
@@ -1546,13 +1639,16 @@ function evaluateRegionSpecial(seed, region, dt, base, axes, cel, loreCatalog, a
  * Never rendered on the continent-wide map; only fed to AI & shown in current-location detail card.
  * Player-chased entries boost trigger odds & selection weights while strictly keeping preconditions and chaos.
  */
-function evaluateLocalSurprise(seed, locInfo, dt, base, axes, cel, loreCatalog, chasedSet) {
+function evaluateLocalSurprise(seed, locInfo, dt, base, axes, cel, loreCatalog, chasedSet, excludeNames) {
   if (!locInfo || !locInfo.isOutdoor || locInfo.sanctuary) return null;
+  const excl = excludeNames instanceof Set
+    ? excludeNames
+    : new Set(Array.isArray(excludeNames) ? excludeNames : (excludeNames ? [excludeNames] : []));
 
   const microPool = (loreCatalog.enabledByTier.micro || [])
-    .filter(e => matchEntryCondition(e, locInfo.region, dt, base, axes, cel, locInfo, false));
+    .filter(e => !excl.has(e.name) && matchEntryCondition(e, locInfo.region, dt, base, axes, cel, locInfo, false));
   const rarePool = (loreCatalog.enabledByTier.grace || []).concat(loreCatalog.enabledByTier.sovereign || [])
-    .filter(e => matchEntryCondition(e, locInfo.region, dt, base, axes, cel, locInfo, false));
+    .filter(e => !excl.has(e.name) && matchEntryCondition(e, locInfo.region, dt, base, axes, cel, locInfo, false));
 
   const hasChasedRare = Boolean(chasedSet && rarePool.some(e => chasedSet.has(e.name)));
   const hasChasedMicro = Boolean(chasedSet && microPool.some(e => chasedSet.has(e.name)));
@@ -1650,6 +1746,71 @@ function readActiveDisasters(statData, playerLocation, eternalOverride) {
   }
 
   return { disasters: out, eternalNight };
+}
+
+/**
+ * Detect protagonist life-tier ascension (6th/7th tier or 登神长阶开启) from stat_data.主角
+ */
+function extractAscensionState(statData) {
+  const p = (statData && statData.主角) || {};
+  const lifeTierRaw = String(p.生命层级 || '').trim();
+  const ap = (p.登神长阶 && typeof p.登神长阶 === 'object') ? p.登神长阶 : null;
+  const apotheosisOpen = Boolean(ap && ap.是否开启 === true);
+
+  let tierNum = 0;
+  const numMap = { '一': 1, '二': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9, '十': 10 };
+  const m = /第\s*([一二三四五六七八九十\d]+)\s*(?:层级|阶)|^([1-9]\d?)$/.exec(lifeTierRaw);
+  if (m) {
+    const tok = m[1] || m[2] || '';
+    tierNum = numMap[tok] || Number(tok) || 0;
+  } else if (/真神|神明|神祇|尊位/.test(lifeTierRaw)) {
+    tierNum = 7;
+  } else if (/半神|圣域|登神/.test(lifeTierRaw)) {
+    tierNum = 6;
+  }
+
+  const active = tierNum >= 6 || apotheosisOpen;
+  if (!active) {
+    return {
+      active: false,
+      tierNum: tierNum || 1,
+      lifeTier: lifeTierRaw,
+      tierLabel: '',
+      apotheosisOpen: false,
+      divineTitle: '',
+      laws: [],
+      authorities: [],
+      kingdomName: ''
+    };
+  }
+
+  const extractList = (val) => {
+    if (!val) return [];
+    if (Array.isArray(val)) return val.map(x => String(x || '').trim()).filter(Boolean);
+    if (typeof val === 'object') return Object.keys(val).map(k => String(k || '').trim()).filter(Boolean);
+    if (typeof val === 'string') return val.split(/[、,，/]+/).map(x => x.trim()).filter(Boolean);
+    return [];
+  };
+
+  const tierLabel = tierNum >= 7
+    ? '第七层级'
+    : (tierNum === 6 ? '第六层级' : (lifeTierRaw ? lifeTierRaw.split('/')[0].trim() : '登神长阶'));
+  const divineTitle = String((ap && ap.神位) || '').trim();
+  const laws = extractList(ap && ap.法则);
+  const authorities = extractList(ap && ap.权能);
+  const kingdomName = String((ap && ap.神国 && ap.神国.名称) || '').trim();
+
+  return {
+    active: true,
+    tierNum: tierNum || 6,
+    lifeTier: lifeTierRaw,
+    tierLabel,
+    apotheosisOpen,
+    divineTitle,
+    laws,
+    authorities,
+    kingdomName
+  };
 }
 
 /**
@@ -1982,6 +2143,7 @@ function computeWorldWeather(params) {
   }).filter(Boolean);
 
   const isWeatherMage = detectWeatherMageAffinity(statData);
+  const ascension = extractAscensionState(statData);
   const manualBias = mageBias || {};
   const effectiveMageBias = {
     temp: Math.max(-35, Math.min(35, Number(manualBias.temp) || 0)),
@@ -2124,7 +2286,11 @@ function computeWorldWeather(params) {
   const curRegState = regions[locInfo.regionId];
   const localChased = new Set(chasedSet);
   if (activePinMap[locInfo.regionId]) activePinMap[locInfo.regionId].forEach(n => localChased.add(n));
-  const localSurprise = evaluateLocalSurprise(seed, locInfo, parsed, curRegState.base, curRegState.axes, cel, loreCatalog, localChased);
+  const localExcl = curRegState.special ? [curRegState.special.name] : null;
+  let localSurprise = evaluateLocalSurprise(seed, locInfo, parsed, curRegState.base, curRegState.axes, cel, loreCatalog, localChased, localExcl);
+  if (localSurprise && curRegState.special && localSurprise.name === curRegState.special.name) {
+    localSurprise = null;
+  }
 
   // Determine 3-day upcoming celestial calendar highlights
   const upcomingCelestial = [];
@@ -2149,13 +2315,14 @@ function computeWorldWeather(params) {
   }
 
   return {
-    version: '1.1.0',
+    version: '1.2.0',
     time: parsed,
     celestial: cel,
     upcomingCelestial,
     location: locInfo,
     disasters,
     eternalNight,
+    ascension,
     isWeatherMage,
     hasMageBias,
     effectiveMageBias,
@@ -2248,11 +2415,11 @@ function renderMoonDot(illum, tint) {
 // ---- bridge.js ----
 // AI Prompt Bridge & Per-Floor Chat Variable Persistence
 // Strictly avoids touching MVU stat_data; uses independent chat variables + 1 lightweight EJS worldbook bridge.
-
 const VAR_STATE = 'astaria_weather_state';
 const VAR_HISTORY = 'astaria_weather_history';
 const VAR_INJECT = 'astaria_weather_inject';
 const VAR_CODEX = 'astaria_weather_codex';
+const VAR_MEMO = 'astaria_weather_memo';
 const VAR_MAGE_BIAS = 'astaria_weather_mage_bias';
 const VAR_CHASE_PINS = 'astaria_weather_chase_pins';
 
@@ -2300,7 +2467,7 @@ function buildPromptText(snapshot) {
     lines.push(`大区灾厄: ${reg.special.name}（${reg.special.stage}）`);
   }
 
-  if (snapshot.localSurprise && !loc.sanctuary) {
+  if (snapshot.localSurprise && !loc.sanctuary && (!reg.special || reg.special.name !== snapshot.localSurprise.name)) {
     lines.push(`局部偶遇天象: ${snapshot.localSurprise.name}（${snapshot.localSurprise.summary}）`);
     if (snapshot.localSurprise.entry && snapshot.localSurprise.entry.content && !triggeredEntries.some(e => e.name === snapshot.localSurprise.name)) {
       triggeredEntries.push(snapshot.localSurprise.entry);
@@ -2419,6 +2586,7 @@ function buildCompactSnapshot(snapshot) {
     },
     disasters: snapshot.disasters,
     eternalNight: snapshot.eternalNight,
+    ascension: snapshot.ascension || { active: false },
     isWeatherMage: Boolean(snapshot.isWeatherMage),
     hasMageBias: Boolean(snapshot.hasMageBias),
     effectiveMageBias: snapshot.effectiveMageBias || { temp: 0, moist: 0, magic: 0 },
@@ -2526,7 +2694,7 @@ async function ensureWeatherBridgeWorldbook(host) {
     probability: 100,
     recursion: { prevent_incoming: true, prevent_outgoing: true, delay_until: null },
     effect: { sticky: null, cooldown: null, delay: null },
-    extra: { source: 'astaria-weather', version: '1.1.0' }
+    extra: { source: 'astaria-weather', version: '1.2.0' }
   };
 
   try {
@@ -2562,22 +2730,378 @@ function loadCodex(host) {
   return { unlocked: {} };
 }
 
-function recordCodexFromSnapshot(host, snapshot) {
+function extractNarrativeBodyForCodex(rawText) {
+  const raw = String(rawText || '');
+  if (!raw) return '';
+  const gametxtMatches = [];
+  const gmRe = /<gametxt\b[^>]*>([\s\S]*?)<\/gametxt>/gi;
+  let gm;
+  while ((gm = gmRe.exec(raw)) !== null) {
+    if (gm[1]) gametxtMatches.push(gm[1]);
+  }
+  let body = gametxtMatches.length
+    ? gametxtMatches.join('\n')
+    : raw
+        .replace(/<recorder_thinking\b[^>]*>[\s\S]*?<\/recorder_thinking>/gi, ' ')
+        .replace(/<thinking\b[^>]*>[\s\S]*?<\/thinking>/gi, ' ')
+        .replace(/<thought\b[^>]*>[\s\S]*?<\/thought>/gi, ' ')
+        .replace(/<tp\b[^>]*>[\s\S]*?<\/tp>/gi, ' ')
+        .replace(/<weather_current\b[^>]*>[\s\S]*?<\/weather_current>/gi, ' ')
+        .replace(/<weather_lore\b[^>]*>[\s\S]*?<\/weather_lore>/gi, ' ')
+        .replace(/<details\b[^>]*>[\s\S]*?<\/details>/gi, ' ')
+        .replace(/<summary\b[^>]*>[\s\S]*?<\/summary>/gi, ' ');
+  return body.replace(/(?:没有|未出现|并未|不是|不可能|不会出现|绝不会|禁止出现)[^。！？\n]{0,22}/g, ' ');
+}
+
+function formatSnapshotTimestamp(t) {
+  if (!t) return '';
+  const eraPart = t.era ? `${t.era}纪元` : '';
+  const yearPart = t.year ? `${t.year}年` : '';
+  return `${eraPart}${yearPart}${t.month}月${t.day}日 [${t.periodLabel}]`;
+}
+
+function parsePresentVal(v) {
+  if (v === true || v === 1) return true;
+  if (v === false || v === 0 || v == null) return false;
+  const s = String(v).trim();
+  if (!s) return null;
+  if (/^(?:是|在场|同行|在队|跟随|true|yes|1|在身旁|身旁)$/i.test(s)) return true;
+  if (/^(?:否|不在场|不在|离开|离线|缺席|未同行|false|no|0)$/i.test(s)) return false;
+  return null;
+}
+
+function capturePresentCharacters(statData, aiTexts) {
+  const out = [];
+  const seen = new Set();
+  const pushChar = (name, mood) => {
+    const clean = String(name || '').trim();
+    if (!clean || clean.length > 22 || /^(?:无|暂无|未知|null|undefined|主角)$/i.test(clean)) return;
+    if (seen.has(clean)) return;
+    seen.add(clean);
+    const cleanMood = String(mood || '').replace(/\s+/g, ' ').trim();
+    out.push({ name: clean, mood: cleanMood });
+  };
+
+  if (statData && typeof statData === 'object') {
+    const world = statData.世界 || {};
+    const directList = world.当前在场 || world.在场角色 || statData.当前在场 || statData.在场角色 || statData.同行角色;
+    if (Array.isArray(directList)) {
+      directList.forEach(it => {
+        if (typeof it === 'string') pushChar(it, '');
+        else if (it && typeof it === 'object') {
+          const nm = it.姓名 || it.名字 || it.名称 || it.name;
+          const md = it.心理 || it.心理想法 || it.内心想法 || it.当前想法 || it.想法 || it.心境 || it.感想 || it.情绪 || '';
+          pushChar(nm, md);
+        }
+      });
+    } else if (typeof directList === 'string' && directList.trim()) {
+      directList.split(/[、，,|｜\s]+/).forEach(x => pushChar(x, ''));
+    }
+
+    const SKIP_ROOTS = new Set(['世界', '事件', '新闻', '天气', '主角', '系统', '背包', '物品栏', '技能', '任务']);
+    const PRESENCE_KEYS = ['在场', '是否在场', '当前在场', '同行', '在队', '在身边', 'present', 'isPresent', 'inScene'];
+    const MOOD_KEYS = ['心理感想', '内心想法', '当前想法', '心理', '想法', '心境', '感想', '情绪', '印象', '对主角想法', '态度', 'thought', 'mood'];
+
+    const scanObj = (obj, keyHint, depth) => {
+      if (!obj || typeof obj !== 'object' || depth > 4) return;
+      if (Array.isArray(obj)) {
+        obj.forEach(item => scanObj(item, '', depth + 1));
+        return;
+      }
+      // Check if this object itself represents a character record
+      let presentFlag = null;
+      for (const pk of PRESENCE_KEYS) {
+        if (Object.prototype.hasOwnProperty.call(obj, pk)) {
+          presentFlag = parsePresentVal(obj[pk]);
+          break;
+        }
+      }
+      const charName = obj.姓名 || obj.名字 || obj.名称 || (presentFlag !== null ? keyHint : '');
+      if (charName && presentFlag === true) {
+        let moodVal = '';
+        for (const mk of MOOD_KEYS) {
+          if (obj[mk] && typeof obj[mk] !== 'object') {
+            moodVal = String(obj[mk]);
+            break;
+          }
+        }
+        pushChar(charName, moodVal);
+        return;
+      }
+      if (presentFlag === false) return;
+
+      for (const k of Object.keys(obj)) {
+        if (depth === 0 && SKIP_ROOTS.has(k)) continue;
+        const child = obj[k];
+        if (child && typeof child === 'object') {
+          scanObj(child, k, depth + 1);
+        }
+      }
+    };
+    scanObj(statData, '', 0);
+  }
+
+  // Fallback: inspect latest AI <tp> companion hint if present (e.g. "同行: ...")
+  if (out.length === 0 && Array.isArray(aiTexts) && aiTexts[0]) {
+    const tpM = String(aiTexts[0]).match(/<tp\b[^>]*>([\s\S]*?)<\/tp>/i);
+    if (tpM && tpM[1]) {
+      const compM = tpM[1].match(/(?:在场|同行(?:角色)?)\s*[:：]\s*([^\n|｜<>]{1,60})/);
+      if (compM && compM[1]) {
+        compM[1].split(/[、，,]+/).forEach(x => pushChar(x, ''));
+      }
+    }
+  }
+
+  return {
+    characters: out,
+    summaryText: out.map(c => c.mood ? `${c.name}（${c.mood}）` : c.name).join('、')
+  };
+}
+
+function extractStorySnippetForMemo(aiTexts, phenomName) {
+  const raw = Array.isArray(aiTexts) ? String(aiTexts[0] || '') : String(aiTexts || '');
+  if (!raw) return '';
+  const body = extractNarrativeBodyForCodex(raw)
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/[ \t]+/g, ' ')
+    .trim();
+  if (!body) return '';
+
+  const rawSents = body.split(/(?<=[。！？…”」])\s*\n+|\n+/).map(s => s.trim()).filter(s => s.length >= 6);
+  const sents = [];
+  rawSents.forEach(block => {
+    block.split(/(?<=[。！？])/).forEach(s => {
+      const clean = s.trim();
+      if (clean.length >= 8 && !/^变量更新|^状态栏|^---|^<Update/i.test(clean)) sents.push(clean);
+    });
+  });
+  if (!sents.length) return body.slice(0, 140);
+
+  const picked = [];
+  const addUnique = s => { if (s && !picked.includes(s)) picked.push(s); };
+  if (phenomName) {
+    sents.filter(s => s.includes(phenomName)).slice(0, 2).forEach(addUnique);
+  }
+  const quotes = sents.filter(s => /[“「].{4,}[”」]/.test(s));
+  if (quotes.length) addUnique(quotes[0]);
+  if (picked.length < 2) {
+    const mid = sents.find(s => s.length >= 16 && s.length <= 120) || sents[0];
+    addUnique(mid);
+  }
+  return picked.slice(0, 3).join('\n');
+}
+
+function exportMemoDiaryText(memoBook, saveLabel) {
+  const mb = memoBook || { entries: {}, order: [] };
+  const titleLabel = String(saveLabel || '阿斯塔利亚存档').trim() || '阿斯塔利亚存档';
+  const order = Array.isArray(mb.order) ? mb.order : Object.keys(mb.entries || {});
+  const entries = mb.entries || {};
+  const annotatedCount = order.filter(n => entries[n] && String(entries[n].note || '').trim()).length;
+  const nowStr = new Date().toISOString().slice(0, 10);
+
+  const lines = [
+    '══════════════════════════════════════════════',
+    `《${titleLabel}的天象日记》`,
+    `阿斯塔利亚 · 旅途天象手札档案`,
+    `导出日期：${nowStr} ｜ 收录条目：${order.length} 项 ｜ 已题记感触：${annotatedCount} 篇`,
+    '提示：本文件可用任意记事本直接阅读，也可在新存档/新对话的天象手札「同步导入」中完整还原。',
+    '══════════════════════════════════════════════',
+    ''
+  ];
+
+  order.forEach(name => {
+    const e = entries[name];
+    if (!e) return;
+    const tierTag = e.tier ? ` [${e.tier}]` : '';
+    const stamp = [e.firstAt, e.region].filter(Boolean).join(' · ');
+    lines.push(`━━ 📖 ${name}${tierTag} ━━`);
+    if (stamp) lines.push(`记录印记：${stamp}`);
+    lines.push(String(e.note || '').trim() || '（此页暂留空白，静待落笔）');
+    lines.push('');
+  });
+
+  const payload = JSON.stringify({ v: 1, entries, order });
+  lines.push(`<!-- ASTARIA_DIARY_SYNC_V1:${payload} -->`);
+  return lines.join('\n');
+}
+
+function importMemoDiaryText(host, rawInput, currentCodex) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const raw = String(rawInput || '').trim();
+  if (!raw) return { imported: 0, memoBook: loadMemoBook(h, currentCodex) };
+
+  let parsed = null;
+  // 1. Check embedded sync block inside readable diary .txt/.md
+  const syncM = /<!--\s*ASTARIA_DIARY_SYNC_V1:([\s\S]*?)-->/.exec(raw);
+  if (syncM && syncM[1]) {
+    try { parsed = JSON.parse(syncM[1].trim()); } catch (e) { /* fallback */ }
+  }
+  // 2. Check pure JSON format
+  if (!parsed && raw.startsWith('{')) {
+    try { parsed = JSON.parse(raw); } catch (e) { /* fallback */ }
+  }
+  // 3. Parse hand-edited human-readable "━━ 📖 天象名 ... ━━" diary sections
+  if (!parsed) {
+    parsed = { entries: {}, order: [] };
+    const secRe = /━━\s*(?:📖\s*)?([^\n\[━]+?)(?:\s*\[[^\]]+\])?\s*━━\s*\r?\n([\s\S]*?)(?=(?:\r?\n━━\s*|$))/g;
+    let m;
+    while ((m = secRe.exec(raw)) !== null) {
+      const name = m[1].trim();
+      if (!name) continue;
+      let body = m[2].trim();
+      let firstAt = '';
+      let region = '';
+      const stampM = /^记录印记[:：]\s*([^\n]+)\r?\n?/.exec(body);
+      if (stampM && stampM[1]) {
+        const parts = stampM[1].split('·').map(x => x.trim());
+        firstAt = parts[0] || '';
+        region = parts.slice(1).join(' · ');
+        body = body.slice(stampM[0].length).trim();
+      }
+      if (body === '（此页暂留空白，静待落笔）') body = '';
+      parsed.entries[name] = { name, firstAt, region, note: body, updatedAt: Date.now() };
+      if (!parsed.order.includes(name)) parsed.order.push(name);
+    }
+  }
+
+  if (!parsed || !parsed.entries || typeof parsed.entries !== 'object') {
+    return { imported: 0, memoBook: loadMemoBook(h, currentCodex) };
+  }
+
+  const codex = currentCodex || loadCodex(h);
+  const curUnlocked = (codex && codex.unlocked) || {};
+  const cur = loadMemoBook(h, codex);
+  const srcOrder = Array.isArray(parsed.order) ? parsed.order : Object.keys(parsed.entries);
+  let importedCount = 0;
+
+  srcOrder.forEach(name => {
+    const src = parsed.entries[name];
+    if (!src || !name) return;
+    const incomingNote = String(src.note || '').trim();
+    const existing = cur.entries[name];
+    const isCrossSave = !curUnlocked[name];
+    if (!existing) {
+      cur.entries[name] = {
+        name,
+        tier: src.tier || '',
+        iconKey: src.iconKey || '',
+        firstAt: src.firstAt || '',
+        region: src.region || '',
+        note: incomingNote,
+        crossSave: isCrossSave,
+        updatedAt: src.updatedAt || Date.now()
+      };
+      if (!cur.order.includes(name)) cur.order.push(name);
+      importedCount += 1;
+    } else {
+      const curNote = String(existing.note || '').trim();
+      if (incomingNote && !curNote.includes(incomingNote)) {
+        existing.note = curNote ? `${curNote}\n─── 跨存档记忆 ───\n${incomingNote}` : incomingNote;
+        existing.updatedAt = Date.now();
+        if (isCrossSave && !existing.firstAt && src.firstAt) existing.firstAt = src.firstAt;
+        importedCount += 1;
+      }
+    }
+  });
+
+  if (importedCount > 0) persistMemoBook(h, cur);
+  return { imported: importedCount, memoBook: cur };
+}
+
+function loadMemoBook(host, codexOpt) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  let entries = {};
+  let order = [];
+  try {
+    if (typeof h.getVariables === 'function') {
+      const cv = h.getVariables({ type: 'chat' }) || {};
+      const m = cv[VAR_MEMO];
+      if (m && typeof m === 'object') {
+        if (m.entries && typeof m.entries === 'object') entries = Object.assign({}, m.entries);
+        if (Array.isArray(m.order)) order = m.order.map(String).filter(n => n && entries[n]);
+      }
+    }
+  } catch (e) { /* ignore */ }
+
+  // Ensure any previously unlocked Codex entries appear as writable pages in the book
+  const codex = codexOpt || loadCodex(h);
+  const unlocked = (codex && codex.unlocked) || {};
+  Object.keys(unlocked).forEach(name => {
+    const info = unlocked[name];
+    if (!entries[name]) {
+      entries[name] = {
+        name,
+        firstAt: (info && info.firstAt) || '',
+        region: (info && info.region) || '',
+        note: '',
+        updatedAt: 0
+      };
+    }
+    if (!order.includes(name)) order.push(name);
+  });
+  Object.keys(entries).forEach(name => {
+    if (!order.includes(name)) order.push(name);
+  });
+
+  return { entries, order };
+}
+
+function persistMemoBook(host, memoBook) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  if (!memoBook || typeof h.insertOrAssignVariables !== 'function') return memoBook;
+  try {
+    h.insertOrAssignVariables({
+      [VAR_MEMO]: {
+        entries: memoBook.entries || {},
+        order: Array.isArray(memoBook.order) ? memoBook.order : []
+      }
+    }, { type: 'chat' });
+  } catch (e) { /* ignore */ }
+  return memoBook;
+}
+
+function saveMemoNote(host, name, noteText, meta) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const cleanName = String(name || '').trim();
+  if (!cleanName) return loadMemoBook(h);
+  const cur = loadMemoBook(h);
+  const prev = cur.entries[cleanName] || {
+    name: cleanName,
+    firstAt: (meta && meta.firstAt) || '',
+    region: (meta && meta.region) || '',
+    note: ''
+  };
+  cur.entries[cleanName] = Object.assign({}, prev, {
+    name: cleanName,
+    firstAt: prev.firstAt || (meta && meta.firstAt) || '',
+    region: prev.region || (meta && meta.region) || '',
+    tier: (meta && meta.tier) || prev.tier || '',
+    iconKey: (meta && meta.iconKey) || prev.iconKey || '',
+    note: String(noteText == null ? '' : noteText),
+    updatedAt: Date.now()
+  });
+  if (!cur.order.includes(cleanName)) cur.order.push(cleanName);
+  return persistMemoBook(h, cur);
+}
+
+function recordCodexFromSnapshot(host, snapshot, extra) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
   if (!snapshot || typeof h.getVariables !== 'function' || typeof h.insertOrAssignVariables !== 'function') return null;
 
   const cur = loadCodex(h);
   const unlocked = Object.assign({}, cur.unlocked);
   const t = snapshot.time;
-  const when = t ? `${t.month}月${t.day}日 [${t.periodLabel}]` : '';
+  const when = formatSnapshotTimestamp(t);
   const where = (snapshot.currentRegion && snapshot.currentRegion.shortName) || '';
   let changed = false;
+  const newlyUnlocked = [];
 
   const unlockName = (name, regLabel) => {
     if (!name) return;
     if (!unlocked[name]) {
       unlocked[name] = { firstAt: when, region: regLabel || where, count: 1 };
       changed = true;
+      newlyUnlocked.push(name);
     }
   };
 
@@ -2589,12 +3113,69 @@ function recordCodexFromSnapshot(host, snapshot) {
     unlockName(snapshot.localSurprise.name, where);
   }
 
+  // Record simultaneous objective celestial phenomena active in the current snapshot
+  const cel = snapshot.celestial;
+  const curBase = snapshot.currentRegion && snapshot.currentRegion.base;
+  const loreCat = extra && extra.loreCatalog;
+  const hasEnabled = n => !loreCat || !loreCat.byName || (loreCat.byName[n] && !loreCat.byName[n].disabled);
+  if (cel && !cel.eternalNight) {
+    const isClear = curBase && curBase.kind === 'clear';
+    const isDark = (t && t.periodId === 'night') || cel.eternalNight;
+    if (isClear && (cel.cometPeak || cel.cometDaylight) && hasEnabled('天帷大彗')) unlockName('天帷大彗', where);
+    if (isClear && isDark && cel.meteorPeak && hasEnabled('流星雨')) unlockName('流星雨', where);
+    if (isClear && cel.skyClockWindow && hasEnabled('星钟归中')) unlockName('星钟归中', where);
+    if (cel.blueMoon && cel.blueMoon.manaTide && hasEnabled('魔力涨潮')) unlockName('魔力涨潮', where);
+    if (cel.blueMoon && cel.blueMoon.manaEbb && hasEnabled('魔力落潮')) unlockName('魔力落潮', where);
+  }
+
+  // Also record all enabled lorebook phenomena genuinely narrated in the latest AI floor text
+  const aiTexts = extra && Array.isArray(extra.aiTexts) ? extra.aiTexts : [];
+  if (aiTexts.length && loreCat && Array.isArray(loreCat.enabled)) {
+    const cleanBody = extractNarrativeBodyForCodex(aiTexts[0]);
+    const hits = findWinningLoreTerms(cleanBody, loreCat);
+    for (let i = 0; i < hits.length; i++) {
+      unlockName(hits[i].term, where);
+    }
+  }
+
   if (changed) {
     try {
       h.insertOrAssignVariables({ [VAR_CODEX]: { unlocked } }, { type: 'chat' });
     } catch (e) { /* ignore */ }
+    // Automatically prepare blank writable pages in the player's Travelogue Memo Book (preserving existing notes)
+    if (newlyUnlocked.length) {
+      const memo = loadMemoBook(h, { unlocked });
+      let memoDirty = false;
+      newlyUnlocked.forEach(n => {
+        const metaEntry = loreCat && loreCat.byName && loreCat.byName[n];
+        if (!memo.entries[n]) {
+          memo.entries[n] = {
+            name: n,
+            tier: (metaEntry && metaEntry.tier) || '',
+            iconKey: (metaEntry && metaEntry.iconKey) || '',
+            firstAt: unlocked[n] ? unlocked[n].firstAt : when,
+            region: unlocked[n] ? unlocked[n].region : where,
+            note: '',
+            updatedAt: 0
+          };
+          if (!memo.order.includes(n)) memo.order.push(n);
+          memoDirty = true;
+        }
+      });
+      if (memoDirty) persistMemoBook(h, memo);
+    }
+    // Clear crossSave marker once naturally experienced in the current save
+    const curMemo = loadMemoBook(h, { unlocked });
+    let clearedCross = false;
+    Object.keys(unlocked).forEach(n => {
+      if (curMemo.entries[n] && curMemo.entries[n].crossSave) {
+        curMemo.entries[n].crossSave = false;
+        clearedCross = true;
+      }
+    });
+    if (clearedCross) persistMemoBook(h, curMemo);
   }
-  return { unlocked };
+  return { unlocked, newlyUnlocked };
 }
 
 function loadChasePins(host) {
@@ -2645,6 +3226,2858 @@ function toggleChasePin(host, name, regionId, currentMsgId) {
     }
   } catch (e) { /* ignore */ }
   return { items: nextItems, pinned };
+}
+
+// ---- devEditor.js ----
+// Astaria Weather Creator Workbench (included in both Official & Dev editions)
+// Official edition gates entry behind the Co-Creation Covenant & Curtain Dedication ritual.
+// Lets authors create/edit phenomena with instant beautified preview & save to any existing or brand-new worldbook
+// without forcing character/chat binding.
+const COVENANT_CLAUSES = [
+  {
+    title: '尊重原著与原作者「蛋黄鸟派」署名',
+    desc: '尊重《命定之诗与黄昏之歌》原卡与《世界天象拓展》原作者「蛋黄鸟派」的设定心血；公开分享二创世界书或条目时，清晰保留并标注原作者与二创衍生出处。'
+  },
+  {
+    title: '恪守纯粹人工创作与热爱初心',
+    desc: '本工作台仅用于人工灵感书写与社区交流分享，绝不用于恶意拆解、洗稿套壳或任何形式的商业倒卖牟利。'
+  },
+  {
+    title: '遵守世界观与红线礼仪',
+    desc: '新设天象仅用于营造环境氛围、风物叙事与非战斗旅途互动钩子，不借天象擅改核心战斗协议数值或强控角色命运。'
+  },
+  {
+    title: '共护同人社区的温柔与边界',
+    desc: '以善意和敬意对待每一位创作者的审美边界与表达自由，珍惜属于同人创作者的共同舞台。'
+  }
+];
+
+const AUTHOR_DEDICATION = {
+  line1: '你已经可以在天象的设计留下你的脚印，这里是你的第一个舞台。',
+  line2: '请带着爱去创作吧。',
+  author: '蛋黄鸟派'
+};
+
+const COVENANT_AUTHOR_TIP = 'Tip：要是让我发现任何侮辱或未授权盗用、商用类似事件，本天象相关内容将不再更新，并视严重情况直接删除所有内容跑路。请为你的游玩体验以及他人还有创作者着想，需要授权请来问我。';
+
+const DEV_TIER_META = {
+  region: { prefix: '自然天象', label: '大区奇观', cat: '天气', tierName: '大区', quote: '旅人手记', area: '常见地带', season: '时令倾向' },
+  celestial: { prefix: '星穹天象', label: '星穹', cat: '天气', tierName: '星穹', quote: '星象纪要', area: '显现地带', season: '出现条件' },
+  micro: { prefix: '奇幻天象', label: '微观瞬间', cat: '天气', tierName: '微观', quote: '旅人手记', area: '显现地带', season: '触发倾向' },
+  mana: { prefix: '魔力天象', label: '魔力', cat: '天气', tierName: '魔力', quote: '星象纪要', area: '显现地带', season: '触发倾向' },
+  grace: { prefix: '神恩天象', label: '神恩', cat: '天气', tierName: '神恩', quote: '旅人手记', area: '显现地带', season: '触发倾向' },
+  sovereign: { prefix: '奇幻天象', label: '尊位余波', cat: '天气', tierName: '尊位', quote: '旅人手记', area: '显现地带', season: '出现条件' },
+  disaster: { prefix: '灾厄天象', label: '灾厄', cat: '灾厄', tierName: '灾厄', quote: '灾厄纪要', area: '常见地带', season: '灾厄门槛' }
+};
+
+function createDefaultDevForm() {
+  return {
+    bookMode: 'existing', // 'existing' | 'new'
+    targetBook: '',
+    newBookName: '《世界天象自定义拓展》',
+    bindGlobal: false,
+    name: '',
+    tier: 'region',
+    icon: 'auto',
+    allRegions: true,
+    regionIds: [],
+    monthsText: '全年皆可',
+    periodId: 'all', // 'all' | 'morning' | 'noon' | 'dusk' | 'night'
+    weatherPremise: '晴朗',
+    icon: 'auto',
+    imageUrl: '',
+    summary: '',
+    quote: '',
+    source: '',
+    scene: '',
+    hook: '',
+    statusMsg: ''
+  };
+}
+
+function resolveRegionPhrase(form) {
+  if (form.allRegions || !Array.isArray(form.regionIds) || form.regionIds.length === 0) {
+    return '全大陆广域皆可见';
+  }
+  const names = form.regionIds
+    .map(id => REGIONS.find(r => r.id === id))
+    .filter(Boolean)
+    .map(r => r.shortName);
+  return names.join('、') || '全大陆广域皆可见';
+}
+
+function buildLoreEntryContent(form) {
+  const f = form || {};
+  const cleanName = String(f.name || '').trim() || '未命名天象';
+  const meta = DEV_TIER_META[f.tier] || DEV_TIER_META.region;
+  const periodLabel = f.periodId === 'morning' ? '清晨' : (f.periodId === 'noon' ? '正午白昼' : (f.periodId === 'dusk' ? '黄昏日落' : (f.periodId === 'night' ? '夜晚深夜' : '昼夜皆可')));
+  const condParts = [
+    String(f.monthsText || '全年皆可').trim(),
+    periodLabel !== '昼夜皆可' ? periodLabel : '',
+    f.weatherPremise && f.weatherPremise !== '任意' ? `${f.weatherPremise}条件下显现` : ''
+  ].filter(Boolean);
+
+  const lines = [];
+  lines.push(`${meta.prefix}-${cleanName}:`);
+  lines.push(`  天象层级: ${meta.tierName}`);
+  if (f.icon && f.icon !== 'auto') lines.push(`  气象图标: ${f.icon}`);
+  const cleanImg = String(f.imageUrl || '').trim().replace(/^["'“‘<\s]+|["'”’>\s]+$/g, '');
+  if (/^https?:\/\/[^\s"'<>]+$/i.test(cleanImg)) lines.push(`  图鉴配图: ${cleanImg}`);
+  if (String(f.summary || '').trim()) lines.push(`  预报简介: ${String(f.summary).trim()}`);
+  if (String(f.quote || '').trim()) {
+    const q = String(f.quote).trim().replace(/^["“]|["”]$/g, '');
+    lines.push(`  ${meta.quote}: "${q}"`);
+  }
+  if (String(f.source || '').trim()) lines.push(`  源头: ${String(f.source).trim()}`);
+  lines.push(`  ${meta.area}: ${resolveRegionPhrase(f)}`);
+  lines.push(`  ${meta.season}: ${condParts.join('，') || '全年皆可'}`);
+  if (String(f.scene || '').trim()) lines.push(`  景象: ${String(f.scene).trim()}`);
+  if (String(f.hook || '').trim()) lines.push(`  旅途钩子: ${String(f.hook).trim()}`);
+  return lines.join('\n');
+}
+
+function buildTavernWorldbookEntry(form, uid) {
+  const f = form || {};
+  const cleanName = String(f.name || '').trim() || '未命名天象';
+  const meta = DEV_TIER_META[f.tier] || DEV_TIER_META.region;
+  const entryTitle = `[DLC][${meta.cat}][${cleanName}]`;
+  const content = buildLoreEntryContent(f);
+  return {
+    uid: typeof uid === 'number' && isFinite(uid) ? uid : 0,
+    name: entryTitle,
+    comment: entryTitle,
+    enabled: true,
+    disable: false,
+    strategy: {
+      type: 'selective',
+      keys: [cleanName, '蛋黄鸟派脚本托管中'],
+      keys_secondary: { logic: 'and_any', keys: [] },
+      scan_depth: 'same_as_global'
+    },
+    position: {
+      type: 'at_depth',
+      role: 'system',
+      depth: 4,
+      order: 506
+    },
+    content,
+    probability: 100,
+    recursion: { prevent_incoming: true, prevent_outgoing: true, delay_until: null },
+    effect: { sticky: null, cooldown: null, delay: null },
+    extra: { source: 'astaria-weather-dev', createdAt: new Date().toISOString() }
+  };
+}
+
+function listAvailableWorldbooks(host) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const set = new Set();
+  try {
+    if (typeof h.getWorldbookNames === 'function') {
+      const list = h.getWorldbookNames();
+      if (Array.isArray(list)) list.forEach(n => n && set.add(String(n)));
+    }
+  } catch (e) { /* ignore */ }
+  try {
+    if (typeof h.getCharWorldbookNames === 'function') {
+      const cb = h.getCharWorldbookNames('current');
+      if (cb) {
+        if (cb.primary) set.add(String(cb.primary));
+        if (Array.isArray(cb.additional)) cb.additional.forEach(n => n && set.add(String(n)));
+      }
+    }
+  } catch (e) { /* ignore */ }
+  try {
+    if (typeof h.getChatWorldbookName === 'function') {
+      const chatB = h.getChatWorldbookName('current');
+      if (chatB) set.add(String(chatB));
+    }
+  } catch (e) { /* ignore */ }
+  try {
+    if (typeof h.getGlobalWorldbookNames === 'function') {
+      const gb = h.getGlobalWorldbookNames();
+      if (Array.isArray(gb)) gb.forEach(n => n && set.add(String(n)));
+    }
+  } catch (e) { /* ignore */ }
+  set.delete('阿斯塔利亚天象同步');
+  return Array.from(set);
+}
+
+async function savePhenomenonToWorldbook(host, form) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  if (typeof h.getWorldbook !== 'function' || typeof h.createOrReplaceWorldbook !== 'function') {
+    return { ok: false, error: '当前环境缺少酒馆助手世界书写入接口 (createOrReplaceWorldbook)' };
+  }
+  const cleanName = String(form && form.name || '').trim();
+  if (!cleanName) return { ok: false, error: '请填写天象名称' };
+  const targetBook = form.bookMode === 'new'
+    ? String(form.newBookName || '').trim()
+    : String(form.targetBook || '').trim();
+  if (!targetBook) return { ok: false, error: '请选择或输入目标世界书名称' };
+
+  let existing = [];
+  try {
+    const got = await h.getWorldbook(targetBook);
+    if (Array.isArray(got)) existing = got.slice();
+  } catch (e) { existing = []; }
+
+  const probeEntry = buildTavernWorldbookEntry(form, 0);
+  const idx = existing.findIndex(e => e && (e.name === probeEntry.name || e.comment === probeEntry.name));
+  let replaced = false;
+  if (idx >= 0) {
+    const keepUid = existing[idx].uid != null ? existing[idx].uid : idx;
+    existing[idx] = buildTavernWorldbookEntry(form, keepUid);
+    replaced = true;
+  } else {
+    const maxUid = existing.reduce((mx, e) => Math.max(mx, Number(e && e.uid) || 0), -1);
+    existing.push(buildTavernWorldbookEntry(form, maxUid + 1));
+  }
+
+  await h.createOrReplaceWorldbook(targetBook, existing);
+
+  if (form.bindGlobal && typeof h.getGlobalWorldbookNames === 'function' && typeof h.rebindGlobalWorldbooks === 'function') {
+    const globals = h.getGlobalWorldbookNames() || [];
+    if (!globals.includes(targetBook)) {
+      await h.rebindGlobalWorldbooks(globals.concat(targetBook));
+    }
+  }
+
+  return { ok: true, book: targetBook, entryName: probeEntry.name, replaced, count: existing.length };
+}
+
+function buildAuthoringGuideText() {
+  return [
+    '【阿斯塔利亚天象拓展 · 二创条目兼容规范】',
+    '1. 标题格式：[DLC][天气][你的天象名]（灾厄类用 [DLC][灾厄][你的灾厄名]）',
+    '2. 正文推荐字段（任意增删均可，前端会自动排版美化）：',
+    '自然天象-示例名:',
+    '  天象层级: 大区 / 星穹 / 微观 / 魔力 / 神恩 / 尊位 / 灾厄',
+    '  图鉴配图: https://i.ibb.co/...（可选外链图床直链，留空则不占排版空间）',
+    '  预报简介: 地图提示用一句话简述（可选）',
+    '  旅人手记: "第一人称见闻引号引言……"',
+    '  源头: 形成原因或魔力来源（可选）',
+    '  常见地带: 全大陆 / 精灵王庭 / 暴风沙漠……（决定大区匹配）',
+    '  时令倾向: 全年 / 4月 / 春夏 / 黄昏 / 晴朗（决定季节时段与天气前提）',
+    '  景象: 核心视觉描写',
+    '  旅途钩子: 与旅人和角色互动的玩法提示'
+  ].join('\n');
+}
+
+// ---- memoBook.js ----
+// Sky Phenomenon Travelogue & Open-Book Memo Controller
+// Zero AI prompt token overhead: persists purely in TavernHelper chat variables (astaria_weather_memo).
+// Features dashed-line diary pages, live scene/character/monologue capture, and portable cross-save Diary Export/Import.
+const MB_STYLE_VER = '1.2.6';
+const MB_THEME_CACHE_KEY = '__astaria_weather_theme_cache__';
+
+const MB_TIER_LABELS = {
+  region: '大区',
+  celestial: '星穹',
+  micro: '微观',
+  mana: '魔力',
+  grace: '神恩',
+  sovereign: '尊位',
+  disaster: '灾厄'
+};
+
+// True horizontal dashed notebook lines (28px row height) rendered transparently without boxy borders
+const DASHED_LINE_BG = "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='28'%3E%3Cline x1='0' y1='27' x2='12' y2='27' stroke='%238b7355' stroke-opacity='0.34' stroke-width='1' stroke-dasharray='4,4'/%3E%3C/svg%3E\")";
+
+function escMb(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[c]));
+}
+
+function sanitizeFilename(s) {
+  return String(s || '阿斯塔利亚存档').replace(/[\\/:*?"<>|\r\n]+/g, '_').trim() || '阿斯塔利亚存档';
+}
+
+function ensureMemoBookStyles(doc) {
+  if (!doc) return;
+  const prev = doc.getElementById('__astaria_memo_book_css__');
+  if (prev && prev.getAttribute && prev.getAttribute('data-aw-mb-ver') === MB_STYLE_VER) return;
+  const st = prev || doc.createElement('style');
+  st.id = '__astaria_memo_book_css__';
+  if (typeof st.setAttribute === 'function') st.setAttribute('data-aw-mb-ver', MB_STYLE_VER);
+  st.textContent = `
+    .aw-chat-memo-btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 3px;
+      padding: 4px 7px; border-radius: 6px; cursor: pointer;
+      background: transparent; border: 1px solid transparent;
+      color: var(--SmartThemeBodyColor, var(--theme-text-primary, inherit));
+      font-size: 13px; line-height: 1; opacity: 0.78;
+      transition: opacity 0.16s ease, background 0.16s ease;
+    }
+    .aw-chat-memo-btn:hover {
+      opacity: 1;
+      background: color-mix(in srgb, var(--theme-primary-bg, #967238) 14%, transparent);
+    }
+    #__aw_memo_toast__ {
+      position: fixed; bottom: 72px; right: 18px; z-index: 99986;
+      display: none; align-items: center; gap: 8px; flex-wrap: wrap;
+      max-width: min(360px, calc(100vw - 24px));
+      padding: 8px 12px; border-radius: 10px;
+      border: 1px solid var(--theme-card-border, rgba(145, 114, 70, 0.52));
+      background: var(--theme-card-bg, rgba(248, 241, 226, 0.97));
+      color: var(--theme-text-primary, #2b2015);
+      font-family: var(--aw-chat-font, "PingFang SC", "Microsoft YaHei", sans-serif);
+      font-size: 11.5px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+      backdrop-filter: blur(5px);
+    }
+    #__aw_memo_book__ {
+      position: fixed; inset: 0; z-index: 99994;
+      display: none; align-items: center; justify-content: center;
+      padding: 14px;
+      background: rgba(18, 15, 12, 0.16);
+      backdrop-filter: blur(1.5px);
+      font-family: var(--aw-chat-font, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif);
+      pointer-events: auto;
+    }
+    .aw-mb-cover {
+      position: relative;
+      width: min(840px, 96vw);
+      height: min(540px, 86vh);
+      display: flex; flex-direction: column;
+      padding: 9px 11px 8px;
+      border-radius: 12px;
+      background: linear-gradient(155deg, rgba(84, 58, 38, 0.94), rgba(62, 42, 26, 0.95));
+      border: 1px solid rgba(208, 168, 98, 0.55);
+      box-shadow: 0 18px 44px rgba(0, 0, 0, 0.34), inset 0 0 0 1px rgba(255, 236, 196, 0.15);
+      box-sizing: border-box;
+    }
+    .aw-mb-topbar {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+      padding: 0 4px 7px; color: #f6e7cb; font-size: 11.5px;
+    }
+    .aw-mb-top-title {
+      display: inline-flex; align-items: center; gap: 7px; font-weight: 800; letter-spacing: 0.5px;
+      color: #fde6ba;
+    }
+    .aw-mb-top-btn {
+      padding: 2px 9px; border-radius: 999px; font-size: 10.5px; cursor: pointer; font-family: inherit;
+      border: 1px solid rgba(214, 178, 114, 0.45);
+      background: rgba(255, 245, 224, 0.08); color: #f6e7cb;
+    }
+    .aw-mb-top-btn:hover { background: rgba(214, 178, 114, 0.22); }
+    .aw-mb-top-btn--on {
+      background: rgba(214, 178, 114, 0.30); border-color: #fde6ba; color: #fffaf0; font-weight: 700;
+    }
+    .aw-mb-spread {
+      position: relative; flex: 1; min-height: 0;
+      display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      border-radius: 7px; overflow: hidden;
+      background: var(--theme-card-bg, #f7efde);
+      color: var(--theme-text-primary, #2b2015);
+      border: 1px solid rgba(135, 102, 58, 0.36);
+      box-shadow:
+        -3px 0 0 -1px rgba(235, 222, 196, 0.85),
+        3px 0 0 -1px rgba(235, 222, 196, 0.85),
+        0 6px 18px rgba(0, 0, 0, 0.22);
+    }
+    .aw-mb-spine {
+      position: absolute; top: 0; bottom: 0; left: 50%; width: 20px; transform: translateX(-50%);
+      pointer-events: none; z-index: 2;
+      background: linear-gradient(90deg, rgba(60, 40, 20, 0.01), rgba(45, 28, 14, 0.12) 45%, rgba(25, 15, 6, 0.18) 50%, rgba(45, 28, 14, 0.10) 55%, rgba(60, 40, 20, 0.01));
+    }
+    .aw-mb-page {
+      position: relative; min-height: 0; display: flex; flex-direction: column;
+      padding: 14px 20px 28px; overflow: hidden; box-sizing: border-box;
+      background: var(--theme-card-bg, #f7efde);
+    }
+    .aw-mb-page--left { padding-right: 22px; }
+    .aw-mb-page--right { padding-left: 22px; }
+    .aw-mb-page-head {
+      display: flex; align-items: baseline; justify-content: space-between; gap: 6px; flex-wrap: wrap;
+      padding-bottom: 5px;
+      border-bottom: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 42%, transparent);
+    }
+    .aw-mb-page-title {
+      display: inline-flex; align-items: center; gap: 6px; font-weight: 800; font-size: 13.5px;
+      color: var(--theme-text-primary, #2b2015);
+    }
+    .aw-mb-pill {
+      padding: 1px 6px; border-radius: 999px; font-size: 9.5px; font-weight: 700;
+      color: var(--theme-primary-bg, #967238);
+      background: color-mix(in srgb, var(--theme-primary-bg, #967238) 10%, transparent);
+    }
+    .aw-mb-stamp {
+      margin-top: 5px; display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;
+      font-size: 10.5px; color: var(--theme-text-muted, #6f5d49);
+    }
+    .aw-mb-tools {
+      margin-top: 5px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+    }
+    .aw-mb-action-link {
+      padding: 1px 6px; border-radius: 4px; font-size: 10px; cursor: pointer; font-family: inherit;
+      border: none; border-bottom: 1px dashed color-mix(in srgb, var(--theme-primary-bg, #967238) 60%, transparent);
+      background: transparent;
+      color: var(--theme-primary-bg, #967238);
+    }
+    .aw-mb-action-link:hover {
+      background: color-mix(in srgb, var(--theme-primary-bg, #967238) 10%, transparent);
+    }
+    .aw-mb-paper {
+      flex: 1; min-height: 0; width: 100%; margin-top: 4px; padding: 0 2px;
+      border: none; outline: none; resize: none; box-sizing: border-box; box-shadow: none;
+      font-family: inherit; font-size: 12px; line-height: 28px;
+      color: var(--theme-text-primary, #2b2015);
+      background-color: transparent;
+      background-image: ${DASHED_LINE_BG};
+      background-attachment: local;
+      overflow-y: auto;
+    }
+    .aw-mb-paper:focus { border: none; outline: none; box-shadow: none; }
+    .aw-mb-paper::placeholder {
+      color: var(--theme-text-muted, #8c7860);
+      opacity: 0.68;
+    }
+    .aw-mb-index-scroll {
+      flex: 1; min-height: 0; overflow-y: auto; margin-top: 6px; padding-right: 4px;
+      display: flex; flex-direction: column; gap: 2px;
+    }
+    .aw-mb-index-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      padding: 5px 4px; cursor: pointer; text-align: left; font-family: inherit;
+      border: none; border-bottom: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 32%, transparent);
+      background: transparent;
+      color: var(--theme-text-primary, #2b2015); font-size: 11.5px;
+    }
+    .aw-mb-index-item:hover {
+      background: color-mix(in srgb, var(--theme-primary-bg, #967238) 8%, transparent);
+    }
+    .aw-mb-turn-ear {
+      position: absolute; bottom: 6px; z-index: 3;
+      padding: 2px 8px; border-radius: 999px; font-size: 10.5px; cursor: pointer; font-family: inherit;
+      border: none;
+      border-bottom: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 55%, transparent);
+      background: transparent;
+      color: var(--theme-text-secondary, #5a4632);
+    }
+    .aw-mb-turn-ear:hover { color: var(--theme-primary-bg, #967238); }
+    .aw-mb-turn-ear--prev { left: 14px; }
+    .aw-mb-turn-ear--next { right: 14px; }
+    .aw-mb-turn-ear[disabled] { opacity: 0.25; cursor: default; pointer-events: none; }
+    .aw-mb-pagenum {
+      position: absolute; bottom: 8px; font-size: 10px; opacity: 0.52; pointer-events: none;
+    }
+    .aw-mb-page--left .aw-mb-pagenum { right: 18px; }
+    .aw-mb-page--right .aw-mb-pagenum { left: 18px; }
+    .aw-mb-footer {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 6px 4px 0; font-size: 10.5px; color: #e8d5b3;
+    }
+    .aw-mb-arch-box {
+      flex: 1; min-height: 0; width: 100%; margin-top: 6px; padding: 6px 8px;
+      border: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 45%, transparent);
+      border-radius: 6px; outline: none; resize: none; box-sizing: border-box;
+      background: color-mix(in srgb, var(--theme-surface-muted, rgba(160, 130, 90, 0.08)) 45%, transparent);
+      color: var(--theme-text-primary, #2b2015);
+      font-family: inherit; font-size: 11px; line-height: 1.55;
+    }
+    .aw-mb-fname {
+      flex: 1; min-width: 120px; padding: 3px 7px; border-radius: 5px; font-size: 11px; font-family: inherit;
+      border: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 50%, transparent);
+      background: transparent; color: var(--theme-text-primary, #2b2015); outline: none;
+    }
+    .aw-mb-btn-solid {
+      padding: 4px 10px; border-radius: 999px; font-size: 10.5px; font-weight: 700; cursor: pointer; font-family: inherit;
+      border: 1px solid var(--theme-primary-bg, #967238);
+      background: var(--theme-primary-bg, #967238); color: var(--theme-primary-text, #fffaf0);
+    }
+    @media (max-width: 620px) {
+      .aw-mb-cover { width: 96vw; height: 84vh; padding: 8px; }
+      .aw-mb-spread { grid-template-columns: minmax(0, 1fr); }
+      .aw-mb-spine { display: none; }
+      .aw-mb-page--hidden-sm { display: none; }
+    }
+  `;
+  if (!prev) (doc.head || doc.documentElement).appendChild(st);
+}
+
+function createMemoBookController(host, options) {
+  const opts = options || {};
+  const MB = {
+    doc: null,
+    chatBtn: null,
+    bookModal: null,
+    toastEl: null,
+    toastTimer: null,
+    open: false,
+    archiveMode: false,
+    archiveMsg: '',
+    spreadIdx: 0,
+    mobilePageOffset: 0,
+    focusTermName: '',
+    onlyAnnotated: false,
+    saveTimer: null,
+    destroyed: false,
+    pollTimer: null
+  };
+
+  function isEnabled() {
+    return typeof opts.getEnabled === 'function' ? Boolean(opts.getEnabled()) : true;
+  }
+
+  function findHostDoc() {
+    const wins = [];
+    const seen = new Set();
+    const pushW = w => { try { if (w && !seen.has(w)) { seen.add(w); wins.push(w); } } catch (e) { /* ignore */ } };
+    try { if (host.top) pushW(host.top); } catch (e) { /* ignore */ }
+    pushW(host);
+    for (let i = 0; i < wins.length && i < 20; i++) {
+      let fr = null;
+      try { fr = wins[i].frames; } catch (e) { continue; }
+      if (!fr) continue;
+      for (let k = 0; k < fr.length && k < 20; k++) pushW(fr[k]);
+    }
+    for (const w of wins) {
+      let d = null;
+      try { d = w.document; } catch (e) { continue; }
+      if (!d) continue;
+      try {
+        if (d.querySelector('#leftSendForm') || d.querySelector('#rightSendForm') || d.querySelector('#chat')) {
+          return d;
+        }
+      } catch (e) { /* ignore */ }
+    }
+    for (const w of wins) {
+      try { if (w.document && w.document.body) return w.document; } catch (e) { /* ignore */ }
+    }
+    return host.document || null;
+  }
+
+  function syncThemeTo(el, doc) {
+    if (!el || !el.style || typeof el.style.setProperty !== 'function' || !doc) return;
+    const vars = [
+      '--theme-card-bg', '--theme-card-border', '--theme-text-primary',
+      '--theme-text-secondary', '--theme-text-muted', '--theme-primary-bg',
+      '--theme-primary-text', '--theme-surface-muted', '--theme-window-bg'
+    ];
+    try {
+      const win = doc.defaultView;
+      if (win && typeof win.getComputedStyle === 'function' && doc.body) {
+        const cf = win.getComputedStyle(doc.body).fontFamily;
+        if (cf && String(cf).trim()) el.style.setProperty('--aw-chat-font', String(cf).trim());
+      }
+      const st = (host && host.localStorage) || (win && win.localStorage) || (typeof localStorage !== 'undefined' ? localStorage : null);
+      if (st) {
+        const rawC = st.getItem(MB_THEME_CACHE_KEY);
+        if (rawC) {
+          const cached = JSON.parse(rawC);
+          if (cached && typeof cached === 'object') {
+            vars.forEach(v => { if (cached[v]) el.style.setProperty(v, String(cached[v])); });
+          }
+        }
+      }
+      const srcDoc = typeof opts.getThemeDoc === 'function' ? opts.getThemeDoc() : null;
+      const srcWin = srcDoc && srcDoc.defaultView;
+      const srcEl = srcDoc && ((srcDoc.querySelector && srcDoc.querySelector('[data-page="map"]')) || srcDoc.body);
+      if (srcEl && srcWin && typeof srcWin.getComputedStyle === 'function') {
+        const cs = srcWin.getComputedStyle(srcEl);
+        vars.forEach(v => {
+          const val = cs.getPropertyValue(v).trim();
+          if (val) el.style.setProperty(v, val);
+        });
+      }
+    } catch (e) { /* ignore */ }
+  }
+
+  function ensureChatBarBtn() {
+    const doc = MB.doc;
+    if (!doc) return;
+    let btn = MB.chatBtn && MB.chatBtn.isConnected ? MB.chatBtn : doc.getElementById('__aw_chat_memo_btn__');
+    if (!isEnabled()) {
+      if (btn && btn.style) btn.style.display = 'none';
+      return;
+    }
+    if (!btn) {
+      const anchor = (doc.querySelector && (doc.querySelector('#leftSendForm') || doc.querySelector('#rightSendForm') || doc.querySelector('#top-settings-holder'))) || null;
+      if (!anchor) return;
+      btn = doc.createElement('button');
+      btn.type = 'button';
+      btn.id = '__aw_chat_memo_btn__';
+      btn.setAttribute('class', 'aw-chat-memo-btn interactable');
+      btn.setAttribute('data-aw-ignore', '1');
+      btn.setAttribute('title', '打开阿斯塔利亚天象日记本（记录旅途天象与同伴记忆 · 零Token · 支持跨存档同步）');
+      btn.textContent = '📓';
+      btn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        openBook();
+      };
+      if (anchor.id === 'rightSendForm' && anchor.firstChild && typeof anchor.insertBefore === 'function') {
+        anchor.insertBefore(btn, anchor.firstChild);
+      } else {
+        anchor.appendChild(btn);
+      }
+    }
+    btn.style.display = 'inline-flex';
+    MB.chatBtn = btn;
+  }
+
+  function getBookPages() {
+    const codex = (typeof opts.getCodex === 'function' ? opts.getCodex() : null) || { unlocked: {} };
+    const memo = loadMemoBook(host, codex);
+    const cat = typeof opts.getCatalog === 'function' ? opts.getCatalog() : null;
+    const byName = (cat && cat.byName) || {};
+
+    const names = memo.order.slice();
+    if (MB.focusTermName && !names.includes(MB.focusTermName)) {
+      names.push(MB.focusTermName);
+    }
+
+    const pages = names.map(name => {
+      const rec = memo.entries[name] || { name, firstAt: '', region: '', note: '' };
+      const catEntry = byName[name] || null;
+      return {
+        kind: 'entry',
+        name,
+        tier: (catEntry && catEntry.tier) || rec.tier || '',
+        iconKey: (catEntry && catEntry.iconKey) || rec.iconKey || 'celestial',
+        firstAt: rec.firstAt || '',
+        region: rec.region || '',
+        note: rec.note || '',
+        crossSave: Boolean(rec.crossSave),
+        updatedAt: rec.updatedAt || 0
+      };
+    });
+
+    const filteredIdx = pages.filter(p => !MB.onlyAnnotated || Boolean(String(p.note || '').trim()));
+    return {
+      allPages: pages,
+      indexEntries: filteredIdx,
+      totalCollected: pages.length,
+      totalAnnotated: pages.filter(p => String(p.note || '').trim().length > 0).length
+    };
+  }
+
+  function flushPendingSaves() {
+    if (MB.saveTimer) {
+      clearTimeout(MB.saveTimer);
+      MB.saveTimer = null;
+    }
+    if (!MB.bookModal) return;
+    const areas = MB.bookModal.querySelectorAll ? MB.bookModal.querySelectorAll('textarea[data-aw-mb-name]') : [];
+    const cat = typeof opts.getCatalog === 'function' ? opts.getCatalog() : null;
+    const snap = typeof opts.getSnapshot === 'function' ? opts.getSnapshot() : null;
+    const fallbackWhen = snap && snap.time ? formatSnapshotTimestamp(snap.time) : '';
+    const fallbackReg = (snap && snap.currentRegion && snap.currentRegion.shortName) || '';
+    areas.forEach(ta => {
+      const nm = ta.getAttribute('data-aw-mb-name');
+      if (!nm || ta._awDirty !== true) return;
+      ta._awDirty = false;
+      const catEntry = cat && cat.byName && cat.byName[nm];
+      saveMemoNote(host, nm, ta.value || '', {
+        tier: (catEntry && catEntry.tier) || '',
+        iconKey: (catEntry && catEntry.iconKey) || 'celestial',
+        firstAt: fallbackWhen,
+        region: fallbackReg
+      });
+    });
+  }
+
+  function buildSceneDraft(phenomName, kind) {
+    const snap = typeof opts.getSnapshot === 'function' ? opts.getSnapshot() : null;
+    const statData = typeof opts.getStatData === 'function' ? opts.getStatData() : {};
+    const aiTexts = typeof opts.getAiTexts === 'function' ? opts.getAiTexts() : [];
+
+    const when = snap && snap.time ? formatSnapshotTimestamp(snap.time) : '';
+    const where = (snap && snap.currentRegion && snap.currentRegion.shortName) || '阿斯塔利亚';
+    const chars = capturePresentCharacters(statData, aiTexts);
+    const snippet = extractStorySnippetForMemo(aiTexts, phenomName);
+
+    if (kind === 'chars') {
+      return chars.summaryText
+        ? `在场：${chars.summaryText}`
+        : `在场：（暂未从角色管理器识别到同行人物，可手动补记）`;
+    }
+    if (kind === 'snippet') {
+      return snippet ? `「${snippet.replace(/^[「“]+|[」”]+$/g, '')}」` : '';
+    }
+    if (kind === 'stamp') {
+      return `—— 记于 ${[when, where].filter(Boolean).join(' · ') || where}`;
+    }
+    // Complete starter draft: Date line -> Present chars -> Story excerpt -> Sign-off
+    const lines = [];
+    lines.push(`日期：${[when, where].filter(Boolean).join(' · ') || where}`);
+    if (chars.summaryText) lines.push(`在场：${chars.summaryText}`);
+    else lines.push('在场：');
+    if (snippet) lines.push(snippet);
+    else lines.push('');
+    lines.push(`—— 记于 ${where}`);
+    return lines.join('\n');
+  }
+
+  function renderArchiveSpreadHtml() {
+    const codex = (typeof opts.getCodex === 'function' ? opts.getCodex() : null) || { unlocked: {} };
+    const memo = loadMemoBook(host, codex);
+    const saveLbl = typeof opts.getSaveLabel === 'function' ? opts.getSaveLabel() : '阿斯塔利亚存档';
+    const defaultFname = `${sanitizeFilename(saveLbl)}的天象日记.txt`;
+    const exportedText = exportMemoDiaryText(memo, saveLbl);
+
+    const leftHtml = `<div class="aw-mb-page aw-mb-page--left">
+      <div class="aw-mb-page-head">
+        <span class="aw-mb-page-title">📤 提取本存档《天象日记》</span>
+        <span class="aw-mb-pill">${memo.order.length} 页</span>
+      </div>
+      <div style="margin-top:6px;display:flex;align-items:center;gap:6px;font-size:10.5px">
+        <span style="opacity:0.75;flex-shrink:0">文件名：</span>
+        <input type="text" class="aw-mb-fname" data-aw-mb-fname="1" value="${escMb(defaultFname)}">
+      </div>
+      <textarea class="aw-mb-arch-box" readonly data-aw-mb-exp="1">${escMb(exportedText)}</textarea>
+      <div style="margin-top:7px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+        <button type="button" class="aw-mb-btn-solid" data-aw-mb-act="dl-txt">💾 导出日记文档 (.txt)</button>
+        <button type="button" class="aw-mb-top-btn" style="color:var(--theme-text-primary);border-color:color-mix(in srgb,var(--theme-card-border) 50%,transparent)" data-aw-mb-act="copy-txt">📋 复制全文</button>
+      </div>
+      ${MB.archiveMsg ? `<div style="margin-top:4px;font-size:10.5px;color:var(--theme-primary-bg,#967238)">${escMb(MB.archiveMsg)}</div>` : ''}
+    </div>`;
+
+    const rightHtml = `<div class="aw-mb-page aw-mb-page--right">
+      <div class="aw-mb-page-head">
+        <span class="aw-mb-page-title">📥 跨存档同步导入手札</span>
+        <span class="aw-mb-pill">安全合并 · 不覆盖</span>
+      </div>
+      <div style="margin-top:5px;font-size:10.5px;opacity:0.82;line-height:1.5">
+        把旧存档导出的《天象日记》.txt / .json，或你自己在记事本写好的日记贴在下面或直接选文件导入，所有回忆都会跨窗口铭记在本手札中：
+      </div>
+      <textarea class="aw-mb-arch-box" data-aw-mb-imp="1" placeholder="粘贴此前导出的天象日记全文（支持 .txt / .md / .json，或在下方选择文件）…"></textarea>
+      <div style="margin-top:7px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+        <button type="button" class="aw-mb-btn-solid" data-aw-mb-act="run-import">✦ 合并同步至当前手札</button>
+        <button type="button" class="aw-mb-top-btn" style="color:var(--theme-text-primary);border-color:color-mix(in srgb,var(--theme-card-border) 50%,transparent)" data-aw-mb-act="pick-file">📂 选择文件导入</button>
+      </div>
+    </div>`;
+
+    return leftHtml + rightHtml;
+  }
+
+  function renderPageHtml(page, side, pageNum, optsPage) {
+    const iconMode = typeof opts.getIconMode === 'function' ? opts.getIconMode() : 'svg';
+    const isLeft = side === 'left';
+    const canPrev = optsPage.spreadIdx > 0;
+    const canNext = optsPage.spreadIdx < optsPage.maxSpread;
+    const smHidden = optsPage.isMobileActive ? '' : ' aw-mb-page--hidden-sm';
+
+    if (!page) {
+      return `<div class="aw-mb-page aw-mb-page--${side}${smHidden}">
+        <div class="aw-mb-page-head"><span class="aw-mb-page-title" style="opacity:0.58">✦ 留白日记页</span></div>
+        <div style="flex:1;display:flex;align-items:center;justify-content:center;text-align:center;opacity:0.55;font-size:11.5px;padding:18px;line-height:1.9">
+          故事的书页仍敞开着，<br>下一次遇见新天象或导入过往记忆时，<br>这一页会为你写满回忆。
+        </div>
+        ${!isLeft ? `<button type="button" class="aw-mb-turn-ear aw-mb-turn-ear--next" data-aw-mb-nav="next" ${canNext ? '' : 'disabled'}>下一页 ›</button>` : ''}
+        <span class="aw-mb-pagenum">P.${pageNum}</span>
+      </div>`;
+    }
+
+    if (page.kind === 'index') {
+      const rowsHtml = page.indexEntries.map(it => {
+        const hasNote = Boolean(String(it.note || '').trim());
+        const crossTag = it.crossSave ? '<span style="font-size:9.5px;opacity:0.72;margin-left:4px">[跨档回忆]</span>' : '';
+        return `<button type="button" class="aw-mb-index-item" data-aw-mb-jump="${escMb(it.name)}">
+          <span style="display:inline-flex;align-items:center;gap:5px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
+            ${renderWeatherIcon(it.iconKey, iconMode, 13)}
+            <b>${escMb(it.name)}</b>${crossTag}
+          </span>
+          <span style="font-size:10px;opacity:0.74;flex-shrink:0">${hasNote ? '✎ 已题' : '· 留白'}</span>
+        </button>`;
+      }).join('') || '<div style="opacity:0.6;font-size:11px;padding:12px">尚无记录。剧情遇见天象会自动生成专属页，也可以点上方「＋ 记下当前天象」或「📤 日记提取/同步」导入旧存档日记～</div>';
+
+      return `<div class="aw-mb-page aw-mb-page--left${smHidden}">
+        <div class="aw-mb-page-head">
+          <span class="aw-mb-page-title">📖 扉页 · 天象回忆录</span>
+          <span class="aw-mb-pill">已写 ${page.totalAnnotated}/${page.totalCollected}</span>
+        </div>
+        <div class="aw-mb-stamp">
+          <span>旅途拾遗 · 零 Token 永久保存</span>
+          <button type="button" class="aw-mb-action-link" data-aw-mb-act="toggle-filter">${MB.onlyAnnotated ? '查看全部条目' : '仅看已写感触'}</button>
+        </div>
+        <div class="aw-mb-index-scroll">${rowsHtml}</div>
+        ${canPrev ? `<button type="button" class="aw-mb-turn-ear aw-mb-turn-ear--prev" data-aw-mb-nav="prev">‹ 上一页</button>` : ''}
+        <span class="aw-mb-pagenum">扉页</span>
+      </div>`;
+    }
+
+    const tierLbl = MB_TIER_LABELS[page.tier] || '天象';
+    const stampText = [page.firstAt || '旅途拾遗', page.region].filter(Boolean).join(' · ');
+    const savedMark = String(page.note || '').trim() ? '✓ 已留存' : '✎ 轻点虚线记下此刻';
+    return `<div class="aw-mb-page aw-mb-page--${side}${smHidden}">
+      <div class="aw-mb-page-head">
+        <span class="aw-mb-page-title">${renderWeatherIcon(page.iconKey, iconMode, 15)}<span>${escMb(page.name)}</span>${page.crossSave ? '<span class="aw-mb-pill">跨档回忆</span>' : ''}</span>
+        <span class="aw-mb-pill">${escMb(tierLbl)}</span>
+      </div>
+      <div class="aw-mb-stamp">
+        <span>★ ${escMb(stampText)}</span>
+        <span data-aw-mb-saved="${escMb(page.name)}" style="opacity:0.74">${savedMark}</span>
+      </div>
+      <div class="aw-mb-tools">
+        <button type="button" class="aw-mb-action-link" data-aw-mb-cap="draft:${escMb(page.name)}" title="一键生成含日期、在场人物与正文摘录的日记模板">✦ 一键拾取本轮记忆</button>
+        <button type="button" class="aw-mb-action-link" data-aw-mb-cap="chars:${escMb(page.name)}" title="从角色管理器导入此刻在场角色与心绪">＋ 在场人物</button>
+        <button type="button" class="aw-mb-action-link" data-aw-mb-cap="snippet:${escMb(page.name)}" title="摘录当前正文里的对话或环境独白">＋ 正文独白</button>
+        <button type="button" class="aw-mb-action-link" data-aw-mb-cap="stamp:${escMb(page.name)}" title="在文末落款当前年份日期与地点">＋ 落款</button>
+      </div>
+      <textarea class="aw-mb-paper" data-aw-mb-name="${escMb(page.name)}" placeholder="第一行可写日期与在场同行，慢慢写下这一刻的故事、心事或拾取本轮剧情……">${escMb(page.note)}</textarea>
+      ${isLeft
+        ? `<button type="button" class="aw-mb-turn-ear aw-mb-turn-ear--prev" data-aw-mb-nav="prev" ${canPrev ? '' : 'disabled'}>‹ 上一页</button>`
+        : `<button type="button" class="aw-mb-turn-ear aw-mb-turn-ear--next" data-aw-mb-nav="next" ${canNext ? '' : 'disabled'}>下一页 ›</button>`}
+      <span class="aw-mb-pagenum">P.${pageNum}</span>
+    </div>`;
+  }
+
+  function triggerDownloadFile(filename, content) {
+    const doc = MB.doc;
+    if (!doc || typeof Blob === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+      return false;
+    }
+    try {
+      const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = doc.createElement('a');
+      a.href = url;
+      a.download = filename || '天象日记.txt';
+      a.style.display = 'none';
+      (doc.body || doc.documentElement).appendChild(a);
+      if (typeof a.click === 'function') a.click();
+      setTimeout(() => {
+        try { if (a.remove) a.remove(); URL.revokeObjectURL(url); } catch (e) { /* ignore */ }
+      }, 400);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function renderBook() {
+    const doc = MB.doc;
+    if (!doc) return;
+    if (!isEnabled() || !MB.open) {
+      if (MB.bookModal) MB.bookModal.style.display = 'none';
+      return;
+    }
+    ensureMemoBookStyles(doc);
+    let modal = MB.bookModal && MB.bookModal.isConnected ? MB.bookModal : doc.getElementById('__aw_memo_book__');
+    if (!modal) {
+      modal = doc.createElement('div');
+      modal.id = '__aw_memo_book__';
+      modal.setAttribute('data-aw-ignore', '1');
+      (doc.body || doc.documentElement).appendChild(modal);
+      modal.onclick = ev => {
+        if (ev && ev.target === modal) closeBook();
+      };
+    }
+    MB.bookModal = modal;
+    syncThemeTo(modal, doc);
+
+    const data = getBookPages();
+    const flatPages = [
+      { kind: 'index', indexEntries: data.indexEntries, totalCollected: data.totalCollected, totalAnnotated: data.totalAnnotated },
+      ...data.allPages
+    ];
+    const maxSpread = Math.max(0, Math.ceil(flatPages.length / 2) - 1);
+    if (MB.spreadIdx > maxSpread) MB.spreadIdx = maxSpread;
+    if (MB.spreadIdx < 0) MB.spreadIdx = 0;
+
+    const leftIdx = MB.spreadIdx * 2;
+    const rightIdx = leftIdx + 1;
+    const leftPage = flatPages[leftIdx] || null;
+    const rightPage = flatPages[rightIdx] || null;
+
+    const snap = typeof opts.getSnapshot === 'function' ? opts.getSnapshot() : null;
+    const curReg = snap && snap.currentRegion;
+    const curPhenom = (curReg && curReg.special && curReg.special.name)
+      || (snap && snap.localSurprise && snap.localSurprise.name)
+      || (curReg && curReg.base && curReg.base.label)
+      || '';
+
+    modal.innerHTML = `<div class="aw-mb-cover" data-aw-mb-cover="1">
+      <div class="aw-mb-topbar">
+        <div class="aw-mb-top-title"><span>📖 《阿斯塔利亚 · 天象手札》</span><span style="font-size:10.5px;font-weight:500;opacity:0.78">${MB.archiveMode ? '总提取 · 跨存档同步' : `第 ${MB.spreadIdx + 1} / ${maxSpread + 1} 跨页`}</span></div>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+          ${curPhenom ? `<button type="button" class="aw-mb-top-btn" data-aw-mb-act="add-cur" title="为当前天象「${escMb(curPhenom)}」直接开启或跳至手札页">＋ 记下「${escMb(curPhenom)}」</button>` : ''}
+          <button type="button" class="aw-mb-top-btn ${MB.archiveMode ? 'aw-mb-top-btn--on' : ''}" data-aw-mb-act="toggle-archive" title="导出可读日记文档或跨存档同步导入历史回忆">📤 提取 / 同步</button>
+          <button type="button" class="aw-mb-top-btn" data-aw-mb-act="go-index">📑 扉页</button>
+          <button type="button" class="aw-mb-top-btn" data-aw-mb-act="close">合上 ✕</button>
+        </div>
+      </div>
+      <div class="aw-mb-spread">
+        <div class="aw-mb-spine"></div>
+        ${MB.archiveMode
+          ? renderArchiveSpreadHtml()
+          : renderPageHtml(leftPage, 'left', leftIdx + 1, { spreadIdx: MB.spreadIdx, maxSpread, isMobileActive: MB.mobilePageOffset === 0 }) +
+            renderPageHtml(rightPage, 'right', rightIdx + 1, { spreadIdx: MB.spreadIdx, maxSpread, isMobileActive: MB.mobilePageOffset === 1 })}
+      </div>
+      <div class="aw-mb-footer">
+        <span>✦ 日记仅留存于本存档手札（0 Token），可导出在记事本阅读或同步到任意新存档</span>
+        ${MB.archiveMode ? '<span></span>' : `<span style="display:inline-flex;gap:6px">
+          <button type="button" class="aw-mb-top-btn" data-aw-mb-act="prev-spread" ${MB.spreadIdx > 0 || MB.mobilePageOffset > 0 ? '' : 'disabled'}>‹ 往回翻页</button>
+          <button type="button" class="aw-mb-top-btn" data-aw-mb-act="next-spread" ${MB.spreadIdx < maxSpread ? '' : 'disabled'}>向后翻页 ›</button>
+        </span>`}
+      </div>
+    </div>`;
+    modal.style.display = 'flex';
+
+    const coverEl = modal.querySelector('[data-aw-mb-cover]');
+    if (coverEl) coverEl.onclick = ev => { if (ev && ev.stopPropagation) ev.stopPropagation(); };
+
+    const closeBtn = modal.querySelector('[data-aw-mb-act="close"]');
+    if (closeBtn) closeBtn.onclick = ev => { if (ev && ev.stopPropagation) ev.stopPropagation(); closeBook(); };
+
+    const archBtn = modal.querySelector('[data-aw-mb-act="toggle-archive"]');
+    if (archBtn) {
+      archBtn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        flushPendingSaves();
+        MB.archiveMode = !MB.archiveMode;
+        MB.archiveMsg = '';
+        renderBook();
+      };
+    }
+
+    const goIdxBtn = modal.querySelector('[data-aw-mb-act="go-index"]');
+    if (goIdxBtn) {
+      goIdxBtn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        flushPendingSaves();
+        MB.archiveMode = false;
+        MB.spreadIdx = 0;
+        MB.mobilePageOffset = 0;
+        renderBook();
+      };
+    }
+
+    const addCurBtn = modal.querySelector('[data-aw-mb-act="add-cur"]');
+    if (addCurBtn && curPhenom) {
+      addCurBtn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        flushPendingSaves();
+        MB.archiveMode = false;
+        openBook(curPhenom);
+      };
+    }
+
+    if (MB.archiveMode) {
+      const expArea = modal.querySelector('[data-aw-mb-exp]');
+      const fnameInp = modal.querySelector('[data-aw-mb-fname]');
+      const impArea = modal.querySelector('[data-aw-mb-imp]');
+      const dlBtn = modal.querySelector('[data-aw-mb-act="dl-txt"]');
+      if (dlBtn && expArea) {
+        dlBtn.onclick = ev => {
+          if (ev && ev.stopPropagation) ev.stopPropagation();
+          const fn = sanitizeFilename(fnameInp && fnameInp.value ? fnameInp.value : '阿斯塔利亚天象日记.txt');
+          const ok = triggerDownloadFile(fn, expArea.value || '');
+          MB.archiveMsg = ok ? `已触发下载：${fn}` : '当前环境不支持自动下载，请点「复制全文」手动保存～';
+          renderBook();
+        };
+      }
+      const cpBtn = modal.querySelector('[data-aw-mb-act="copy-txt"]');
+      if (cpBtn && expArea) {
+        cpBtn.onclick = ev => {
+          if (ev && ev.stopPropagation) ev.stopPropagation();
+          const txt = expArea.value || '';
+          const Win = doc.defaultView || host;
+          if (Win && Win.navigator && Win.navigator.clipboard && typeof Win.navigator.clipboard.writeText === 'function') {
+            Win.navigator.clipboard.writeText(txt).then(() => {
+              MB.archiveMsg = '已复制全部《天象日记》文本到剪贴板 ✓';
+              renderBook();
+            }).catch(() => {
+              MB.archiveMsg = '请全选上方文本框手动 Ctrl+C 复制';
+              renderBook();
+            });
+          } else {
+            if (typeof expArea.select === 'function') expArea.select();
+            MB.archiveMsg = '已选中全文，请直接 Ctrl+C 复制保存';
+            renderBook();
+          }
+        };
+      }
+      const runImp = rawText => {
+        const codex = (typeof opts.getCodex === 'function' ? opts.getCodex() : null) || { unlocked: {} };
+        const res = importMemoDiaryText(host, rawText, codex);
+        MB.archiveMsg = res.imported > 0
+          ? `✦ 已同步合并 ${res.imported} 项跨存档天象记忆至本手札！`
+          : '未检测到可识别的日记条目（可粘贴导出全文或带「━━ 📖 天象名 ━━」的段落）';
+        renderBook();
+      };
+      const impBtn = modal.querySelector('[data-aw-mb-act="run-import"]');
+      if (impBtn && impArea) {
+        impBtn.onclick = ev => {
+          if (ev && ev.stopPropagation) ev.stopPropagation();
+          runImp(impArea.value || '');
+        };
+      }
+      const pickFileBtn = modal.querySelector('[data-aw-mb-act="pick-file"]');
+      if (pickFileBtn) {
+        pickFileBtn.onclick = ev => {
+          if (ev && ev.stopPropagation) ev.stopPropagation();
+          const inp = doc.createElement('input');
+          inp.type = 'file';
+          inp.accept = '.txt,.md,.json';
+          inp.style.display = 'none';
+          inp.onchange = () => {
+            const file = inp.files && inp.files[0];
+            if (!file || typeof FileReader === 'undefined') return;
+            const fr = new FileReader();
+            fr.onload = () => {
+              if (impArea) impArea.value = String(fr.result || '');
+              runImp(String(fr.result || ''));
+            };
+            fr.readAsText(file, 'utf-8');
+          };
+          (doc.body || doc.documentElement).appendChild(inp);
+          if (typeof inp.click === 'function') inp.click();
+          setTimeout(() => { try { if (inp.remove) inp.remove(); } catch (e) { /* ignore */ } }, 1000);
+        };
+      }
+      return;
+    }
+
+    const filterBtn = modal.querySelector('[data-aw-mb-act="toggle-filter"]');
+    if (filterBtn) {
+      filterBtn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        MB.onlyAnnotated = !MB.onlyAnnotated;
+        renderBook();
+      };
+    }
+
+    const turnSpread = dir => {
+      flushPendingSaves();
+      const Win = doc.defaultView || host;
+      const isNarrow = Win && Win.innerWidth && Win.innerWidth <= 620;
+      if (isNarrow) {
+        if (dir === 'next') {
+          if (MB.mobilePageOffset === 0 && rightPage) { MB.mobilePageOffset = 1; renderBook(); return; }
+          if (MB.spreadIdx < maxSpread) { MB.spreadIdx += 1; MB.mobilePageOffset = 0; renderBook(); }
+        } else {
+          if (MB.mobilePageOffset === 1) { MB.mobilePageOffset = 0; renderBook(); return; }
+          if (MB.spreadIdx > 0) { MB.spreadIdx -= 1; MB.mobilePageOffset = 1; renderBook(); }
+        }
+        return;
+      }
+      if (dir === 'next' && MB.spreadIdx < maxSpread) {
+        MB.spreadIdx += 1;
+        renderBook();
+      } else if (dir === 'prev' && MB.spreadIdx > 0) {
+        MB.spreadIdx -= 1;
+        renderBook();
+      }
+    };
+
+    modal.querySelectorAll('[data-aw-mb-nav="prev"], [data-aw-mb-act="prev-spread"]').forEach(b => {
+      b.onclick = ev => { if (ev && ev.stopPropagation) ev.stopPropagation(); turnSpread('prev'); };
+    });
+    modal.querySelectorAll('[data-aw-mb-nav="next"], [data-aw-mb-act="next-spread"]').forEach(b => {
+      b.onclick = ev => { if (ev && ev.stopPropagation) ev.stopPropagation(); turnSpread('next'); };
+    });
+
+    modal.querySelectorAll('[data-aw-mb-jump]').forEach(btn => {
+      btn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        const nm = btn.getAttribute('data-aw-mb-jump');
+        if (nm) {
+          flushPendingSaves();
+          jumpToTerm(nm);
+        }
+      };
+    });
+
+    const cat = typeof opts.getCatalog === 'function' ? opts.getCatalog() : null;
+    modal.querySelectorAll('textarea[data-aw-mb-name]').forEach(ta => {
+      const nm = ta.getAttribute('data-aw-mb-name');
+      const savedLbl = modal.querySelector(`[data-aw-mb-saved="${nm}"]`);
+      const commitNow = () => {
+        ta._awDirty = false;
+        const catEntry = cat && cat.byName && cat.byName[nm];
+        const fallbackWhen = snap && snap.time ? formatSnapshotTimestamp(snap.time) : '';
+        const fallbackReg = (snap && snap.currentRegion && snap.currentRegion.shortName) || '';
+        saveMemoNote(host, nm, ta.value || '', {
+          tier: (catEntry && catEntry.tier) || '',
+          iconKey: (catEntry && catEntry.iconKey) || 'celestial',
+          firstAt: fallbackWhen,
+          region: fallbackReg
+        });
+        if (savedLbl) savedLbl.textContent = String(ta.value || '').trim() ? '✓ 已留存' : '✎ 轻点虚线记下此刻';
+      };
+
+      let composing = false;
+      ta.addEventListener('compositionstart', () => { composing = true; });
+      ta.addEventListener('compositionend', () => {
+        composing = false;
+        ta._awDirty = true;
+        if (savedLbl) savedLbl.textContent = '落笔中…';
+        if (MB.saveTimer) clearTimeout(MB.saveTimer);
+        MB.saveTimer = setTimeout(commitNow, 220);
+      });
+      ta.oninput = () => {
+        ta._awDirty = true;
+        if (composing) return;
+        if (savedLbl) savedLbl.textContent = '落笔中…';
+        if (MB.saveTimer) clearTimeout(MB.saveTimer);
+        MB.saveTimer = setTimeout(commitNow, 220);
+      };
+      ta.onblur = () => {
+        if (ta._awDirty) commitNow();
+      };
+    });
+
+    modal.querySelectorAll('[data-aw-mb-cap]').forEach(btn => {
+      btn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        const spec = String(btn.getAttribute('data-aw-mb-cap') || '');
+        const sep = spec.indexOf(':');
+        if (sep < 0) return;
+        const kind = spec.slice(0, sep);
+        const nm = spec.slice(sep + 1);
+        const ta = nm && modal.querySelector(`textarea[data-aw-mb-name="${nm}"]`);
+        if (!ta) return;
+        const insertTxt = buildSceneDraft(nm, kind);
+        if (!insertTxt) return;
+        const curVal = String(ta.value || '');
+        if (kind === 'draft' && !curVal.trim()) {
+          ta.value = insertTxt;
+        } else {
+          ta.value = curVal ? `${curVal.replace(/\s+$/, '')}\n${insertTxt}` : insertTxt;
+        }
+        ta._awDirty = true;
+        if (typeof ta.oninput === 'function') ta.oninput();
+        if (typeof ta.focus === 'function') ta.focus();
+      };
+    });
+  }
+
+  function jumpToTerm(termName) {
+    const name = String(termName || '').trim();
+    if (!name) return;
+    MB.archiveMode = false;
+    MB.focusTermName = name;
+    const data = getBookPages();
+    const pos = data.allPages.findIndex(p => p.name === name);
+    const flatIdx = pos >= 0 ? pos + 1 : 0;
+    MB.spreadIdx = Math.floor(flatIdx / 2);
+    MB.mobilePageOffset = flatIdx % 2;
+    renderBook();
+  }
+
+  function openBook(termName, optsOpen) {
+    if (!isEnabled()) return false;
+    MB.doc = MB.doc || findHostDoc();
+    if (!MB.doc) return false;
+    MB.open = true;
+    MB.archiveMode = Boolean(optsOpen && optsOpen.archiveMode);
+    MB.archiveMsg = '';
+    const cleanName = String(termName || '').trim();
+    if (cleanName) {
+      const cat = typeof opts.getCatalog === 'function' ? opts.getCatalog() : null;
+      const catEntry = cat && cat.byName && cat.byName[cleanName];
+      const snap = typeof opts.getSnapshot === 'function' ? opts.getSnapshot() : null;
+      const memo = loadMemoBook(host);
+      if (!memo.entries[cleanName]) {
+        saveMemoNote(host, cleanName, '', {
+          tier: (catEntry && catEntry.tier) || '',
+          iconKey: (catEntry && catEntry.iconKey) || 'celestial',
+          firstAt: snap && snap.time ? formatSnapshotTimestamp(snap.time) : '',
+          region: (snap && snap.currentRegion && snap.currentRegion.shortName) || ''
+        });
+      }
+      jumpToTerm(cleanName);
+    } else {
+      MB.focusTermName = '';
+      renderBook();
+    }
+    return true;
+  }
+
+  function closeBook() {
+    flushPendingSaves();
+    MB.open = false;
+    MB.archiveMode = false;
+    if (MB.bookModal) MB.bookModal.style.display = 'none';
+  }
+
+  function notifyNewUnlock(names) {
+    if (!isEnabled() || !Array.isArray(names) || !names.length) return;
+    const doc = MB.doc || findHostDoc();
+    if (!doc) return;
+    MB.doc = doc;
+    ensureMemoBookStyles(doc);
+    const targetName = names[0];
+    let toast = MB.toastEl && MB.toastEl.isConnected ? MB.toastEl : doc.getElementById('__aw_memo_toast__');
+    if (!toast) {
+      toast = doc.createElement('div');
+      toast.id = '__aw_memo_toast__';
+      toast.setAttribute('data-aw-ignore', '1');
+      (doc.body || doc.documentElement).appendChild(toast);
+    }
+    MB.toastEl = toast;
+    syncThemeTo(toast, doc);
+    const extra = names.length > 1 ? ` 等 ${names.length} 项` : '';
+    toast.innerHTML = `<span>📓 新收录「<b>${escMb(targetName)}</b>」${extra}，要拾取此刻见闻写入手札吗？</span>
+      <button type="button" class="aw-mb-action-link" data-aw-mt-open="1">打开手札</button>
+      <button type="button" style="background:transparent;border:none;cursor:pointer;opacity:0.65;color:inherit;font-size:12px" data-aw-mt-close="1">✕</button>`;
+    toast.style.display = 'flex';
+    const openBtn = toast.querySelector('[data-aw-mt-open]');
+    if (openBtn) {
+      openBtn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        toast.style.display = 'none';
+        openBook(targetName);
+      };
+    }
+    const closeBtn = toast.querySelector('[data-aw-mt-close]');
+    if (closeBtn) {
+      closeBtn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        toast.style.display = 'none';
+      };
+    }
+    if (MB.toastTimer) clearTimeout(MB.toastTimer);
+    MB.toastTimer = setTimeout(() => {
+      if (toast) toast.style.display = 'none';
+    }, 6500);
+  }
+
+  function refresh() {
+    MB.doc = MB.doc || findHostDoc();
+    if (!MB.doc) return;
+    ensureMemoBookStyles(MB.doc);
+    ensureChatBarBtn();
+    if (!isEnabled()) {
+      closeBook();
+      if (MB.toastEl) MB.toastEl.style.display = 'none';
+    } else if (MB.open) {
+      renderBook();
+    }
+  }
+
+  function start() {
+    refresh();
+    const tick = () => {
+      if (MB.destroyed) return;
+      if (isEnabled() && (!MB.chatBtn || !MB.chatBtn.isConnected)) {
+        MB.doc = findHostDoc();
+        ensureChatBarBtn();
+      }
+      MB.pollTimer = setTimeout(tick, 1800);
+    };
+    MB.pollTimer = setTimeout(tick, 1800);
+  }
+
+  function destroy() {
+    MB.destroyed = true;
+    if (MB.pollTimer) clearTimeout(MB.pollTimer);
+    if (MB.toastTimer) clearTimeout(MB.toastTimer);
+    closeBook();
+    if (MB.chatBtn && typeof MB.chatBtn.remove === 'function') MB.chatBtn.remove();
+  }
+
+  return {
+    MB,
+    start,
+    refresh,
+    openBook,
+    closeBook,
+    notifyNewUnlock,
+    destroy
+  };
+}
+
+// ---- textFloat.js ----
+// Chat Message Lore Highlighter, Daoyuan-Style Instant Popover & Centered HD Lightbox
+// DOM-safe TreeWalker highlighting inside visible AI .mes_text nodes without regex collisions.
+const TF_STYLE_VER = '1.2.4';
+const TF_PREFS_KEY = '__astaria_weather_tf_prefs__';
+const TF_THEME_CACHE_KEY = '__astaria_weather_theme_cache__';
+
+const TF_TIER_LABELS = {
+  region: '大区',
+  celestial: '星穹',
+  micro: '微观',
+  mana: '魔力',
+  grace: '神恩',
+  sovereign: '尊位',
+  disaster: '灾厄'
+};
+
+const SKIP_TAGS = new Set([
+  'CODE', 'PRE', 'DETAILS', 'SUMMARY', 'SCRIPT', 'STYLE', 'NOSCRIPT',
+  'TEXTAREA', 'INPUT', 'SELECT', 'OPTION', 'BUTTON', 'A', 'SVG', 'CANVAS', 'IMG'
+]);
+
+function escTf(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[c]));
+}
+
+function escapeRegex(s) {
+  return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function distillBrief(entry) {
+  if (!entry) return '';
+  const content = String(entry.content || '');
+  const mScene = /(?:^|\n)\s*景象\s*[:：]\s*([\s\S]*?)(?=\n\s*[^\s：:]{2,12}\s*[:：]|$)/m.exec(content);
+  const sceneText = mScene && mScene[1] ? mScene[1].trim().replace(/^["“]|["”]$/g, '') : '';
+  if (sceneText) return sceneText;
+  const mQuote = /(?:^|\n)\s*(?:旅人手记|星象纪要|灾厄纪要|预报简介|地图简介)\s*[:：]\s*([\s\S]*?)(?=\n\s*[^\s：:]{2,12}\s*[:：]|$)/m.exec(content);
+  const quoteText = mQuote && mQuote[1] ? mQuote[1].trim().replace(/^["“]|["”]$/g, '') : '';
+  if (quoteText) return quoteText;
+  if (entry.summary && !String(entry.summary).endsWith('…')) return String(entry.summary).trim();
+  return content.trim() || String(entry.summary || `${entry.name}已显现。`);
+}
+
+function formatLoreJournalHtml(entry, themeId) {
+  if (!entry) return '';
+  const theme = themeId || 'journal';
+  const raw = String(entry.content || '').trim();
+  if (theme === 'minimal') {
+    return `<div class="aw-mj-para">${escTf(raw || distillBrief(entry) || '暂无详细记述。')}</div>`;
+  }
+  const sections = [];
+  let cur = null;
+  raw.split(/\r?\n/).forEach((orig, idx) => {
+    const line = orig.trim();
+    if (!line) return;
+    if (idx === 0 && /^[^：:]{2,18}[-—][^：:]{1,24}[：:]\s*$/.test(line)) return;
+    if (idx === 0 && entry.name && line.replace(/[：:]\s*$/, '').endsWith(entry.name)) return;
+    const kv = /^([^\s：:]{2,12})[：:]\s*(.*)$/.exec(line);
+    if (kv) {
+      cur = { key: kv[1].trim(), lines: kv[2] ? [kv[2]] : [] };
+      sections.push(cur);
+    } else if (cur) {
+      cur.lines.push(line);
+    } else {
+      cur = { key: '', lines: [line] };
+      sections.push(cur);
+    }
+  });
+
+  if (!sections.length) {
+    return `<div class="aw-mj-sec"><div class="aw-mj-lbl">☀ 景象</div><div style="white-space:pre-wrap">${escTf(distillBrief(entry) || '暂无详细记述。')}</div></div>`;
+  }
+
+  const QUOTE_KEYS = /^(?:旅人手记|星象纪要|灾厄纪要|纪要|手记)$/;
+  const META_KEYS = /^(?:天象层级|气象层级|气象图标|图标|预报简介|地图简介|常见地带|显现地带|时令倾向|出现条件|触发倾向|源头|交融源头|触发与门槛|灾厄门槛|门槛)$/;
+  const HOOK_KEYS = /^(?:旅途钩子|观测影响|余韵|交互提示)$/;
+  let h = theme === 'parchment' ? '<div class="aw-mj-scroll-div">══ ✦ ══</div>' : '';
+  const metaRows = [];
+  const flushMeta = () => {
+    if (!metaRows.length) return;
+    if (theme === 'archive') {
+      h += '<table class="aw-mj-table">';
+      metaRows.forEach(m => {
+        h += `<tr><th>${escTf(m.key)}</th><td style="white-space:pre-wrap">${escTf(m.text)}</td></tr>`;
+      });
+      h += '</table>';
+    } else {
+      h += '<div class="aw-mj-meta">';
+      metaRows.forEach(m => {
+        h += `<div><span class="aw-mj-chip">${escTf(m.key)}</span><span style="white-space:pre-wrap">${escTf(m.text)}</span></div>`;
+      });
+      h += '</div>';
+    }
+    metaRows.length = 0;
+  };
+
+  sections.forEach(sec => {
+    if (/^(?:图鉴配图|配图|插图|图片|气象图标|图标)$/.test(sec.key)) return;
+    const text = sec.lines.join('\n').trim();
+    if (!text && !sec.key) return;
+    if (META_KEYS.test(sec.key)) {
+      metaRows.push({ key: sec.key, text });
+      return;
+    }
+    flushMeta();
+    if (QUOTE_KEYS.test(sec.key)) {
+      h += `<div class="aw-mj-quote"><div class="aw-mj-lbl">✦ ${escTf(sec.key)}</div><div style="white-space:pre-wrap">${escTf(text)}</div></div>`;
+    } else if (HOOK_KEYS.test(sec.key)) {
+      h += `<div class="aw-mj-hook"><div class="aw-mj-lbl">⚑ ${escTf(sec.key)}</div><div style="white-space:pre-wrap">${escTf(text)}</div></div>`;
+    } else if (sec.key) {
+      const icon = sec.key === '景象' ? '☀ ' : '◈ ';
+      h += `<div class="aw-mj-sec"><div class="aw-mj-lbl">${icon}${escTf(sec.key)}</div><div style="white-space:pre-wrap">${escTf(text)}</div></div>`;
+    } else {
+      h += `<div class="aw-mj-sec" style="white-space:pre-wrap">${escTf(text)}</div>`;
+    }
+  });
+  flushMeta();
+  return h;
+}
+
+function isNodeSkipped(node) {
+  let cur = node;
+  let guard = 0;
+  while (cur && guard++ < 24) {
+    if (cur.nodeType === 1) {
+      const tag = String(cur.tagName || '').toUpperCase();
+      if (SKIP_TAGS.has(tag)) return true;
+      if (cur.id === '__aw_text_popover__' || cur.id === '__aw_mini_codex__' || cur.id === '__aw_lightbox__') return true;
+      if (cur.classList && typeof cur.classList.contains === 'function' && cur.classList.contains('aw-lore-term')) return true;
+      if (typeof cur.getAttribute === 'function' && cur.getAttribute('data-aw-ignore') != null) return true;
+    }
+    cur = cur.parentElement || cur.parentNode;
+  }
+  return false;
+}
+
+function collectTextNodes(root, doc) {
+  const out = [];
+  if (!root) return out;
+  if (doc && typeof doc.createTreeWalker === 'function') {
+    try {
+      const SHOW_TEXT = (doc.defaultView && doc.defaultView.NodeFilter && doc.defaultView.NodeFilter.SHOW_TEXT) || 4;
+      const walker = doc.createTreeWalker(root, SHOW_TEXT, null);
+      let n;
+      while ((n = walker.nextNode())) {
+        if (n.nodeValue && n.nodeValue.trim() && !isNodeSkipped(n.parentNode || n.parentElement)) {
+          out.push(n);
+        }
+      }
+      return out;
+    } catch (e) { /* fallback to recursive walk */ }
+  }
+  const walk = (el) => {
+    if (!el) return;
+    if (el.nodeType === 3) {
+      if (el.nodeValue && el.nodeValue.trim()) out.push(el);
+      return;
+    }
+    if (el.nodeType === 1 && isNodeSkipped(el)) return;
+    const ch = el.childNodes || el.children || [];
+    for (let i = 0; i < ch.length; i++) walk(ch[i]);
+  };
+  walk(root);
+  return out;
+}
+
+function ensureTextFloatStyles(doc) {
+  if (!doc) return;
+  const prev = doc.getElementById('__astaria_text_float_css__');
+  if (prev && prev.getAttribute && prev.getAttribute('data-aw-tf-ver') === TF_STYLE_VER) return;
+  const st = prev || doc.createElement('style');
+  st.id = '__astaria_text_float_css__';
+  if (typeof st.setAttribute === 'function') st.setAttribute('data-aw-tf-ver', TF_STYLE_VER);
+  st.textContent = `
+    .aw-lore-term {
+      border-bottom: 1.5px dashed color-mix(in srgb, var(--theme-primary-bg, #b45309) 72%, transparent);
+      text-decoration: none;
+      cursor: pointer;
+      border-radius: 2px;
+      padding: 0 1px;
+      background: color-mix(in srgb, var(--theme-primary-bg, #d97706) 8%, transparent);
+      box-shadow: 0 1px 0 color-mix(in srgb, var(--theme-primary-bg, #d97706) 22%, transparent);
+      transition: background 0.16s ease, border-color 0.16s ease;
+    }
+    .aw-lore-term:hover, .aw-lore-term:focus-visible {
+      background: color-mix(in srgb, var(--theme-primary-bg, #d97706) 17%, transparent);
+      border-bottom-style: solid;
+      outline: none;
+    }
+    #__aw_text_popover__ {
+      position: fixed;
+      z-index: 99990;
+      width: min(var(--aw-pop-w, 268px), calc(100vw - 20px));
+      max-height: min(var(--aw-pop-mh, 260px), calc(100vh - 24px));
+      overflow-y: auto;
+      pointer-events: auto;
+      display: none;
+      border-radius: 10px;
+      padding: 10px 12px 14px;
+      border: 1px solid var(--theme-card-border, rgba(145, 114, 70, 0.55));
+      background: var(--theme-card-bg, rgba(248, 241, 226, 0.97));
+      color: var(--theme-text-primary, #2b2015);
+      font-family: var(--aw-chat-font, var(--mainFontFamily, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif));
+      font-size: 11.5px;
+      line-height: 1.58;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+      backdrop-filter: blur(8px);
+      box-sizing: border-box;
+    }
+    #__aw_text_popover__.aw-tf--resizing, #__aw_mini_codex__.aw-tf--resizing {
+      user-select: none;
+    }
+    #__aw_text_popover__ *, #__aw_mini_codex__ * {
+      font-family: inherit;
+    }
+    .aw-tf-resize-grip {
+      position: sticky;
+      float: right;
+      bottom: 2px;
+      width: 15px;
+      height: 15px;
+      margin-top: 2px;
+      margin-right: -4px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: nwse-resize;
+      font-size: 10px;
+      line-height: 1;
+      opacity: 0.55;
+      color: var(--theme-text-muted, #7d6b56);
+      border-right: 2px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 75%, transparent);
+      border-bottom: 2px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 75%, transparent);
+      border-bottom-right-radius: 4px;
+      touch-action: none;
+      user-select: none;
+    }
+    .aw-tf-resize-grip:hover { opacity: 1; border-color: var(--theme-primary-bg, #967238); }
+    .aw-pop-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      padding-bottom: 6px; margin-bottom: 6px;
+      border-bottom: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 45%, transparent);
+    }
+    .aw-pop-title {
+      display: inline-flex; align-items: center; gap: 5px;
+      font-weight: 800; font-size: 12.5px; min-width: 0;
+      color: var(--theme-text-primary, #2b2015);
+    }
+    .aw-pop-pills {
+      display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0;
+    }
+    .aw-pop-pill {
+      padding: 1px 6px; border-radius: 999px; font-size: 9.5px; font-weight: 700;
+      border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 42%, transparent);
+      background: var(--theme-surface-muted, rgba(160, 130, 90, 0.14));
+      color: var(--theme-text-secondary, #5a4632);
+      white-space: nowrap;
+    }
+    .aw-pop-pill--unlocked {
+      background: color-mix(in srgb, var(--theme-primary-bg, #967238) 14%, transparent);
+      border-color: color-mix(in srgb, var(--theme-primary-bg, #967238) 42%, transparent);
+      color: var(--theme-primary-bg, #967238);
+    }
+    .aw-pop-pill--jump { cursor: pointer; }
+    .aw-pop-pill--jump:hover { filter: brightness(1.08); }
+    .aw-pop-body {
+      font-size: 11px; line-height: 1.66; white-space: pre-wrap;
+      color: var(--theme-text-secondary, #4b3a28);
+    }
+    .aw-pop-img-wrap {
+      margin-top: 7px; border-radius: 7px; overflow: hidden; position: relative;
+      border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 40%, transparent);
+      background: var(--theme-surface-muted, rgba(0, 0, 0, 0.08));
+      cursor: zoom-in;
+    }
+    .aw-pop-img {
+      display: block; width: 100%; max-height: 128px; object-fit: cover;
+      transition: transform 0.22s ease;
+    }
+    .aw-pop-img-wrap:hover .aw-pop-img { transform: scale(1.03); }
+    .aw-pop-img-hint {
+      position: absolute; right: 5px; bottom: 4px;
+      padding: 1px 6px; border-radius: 999px; font-size: 9.5px;
+      background: rgba(15, 18, 28, 0.68); color: #f8fafc;
+      pointer-events: none;
+    }
+    .aw-pop-close {
+      background: transparent; border: none; padding: 0 3px; cursor: pointer;
+      color: var(--theme-text-muted, #7d6b56); font-size: 11px; line-height: 1;
+    }
+    #__aw_mini_codex__ {
+      position: fixed;
+      z-index: 99992;
+      width: min(var(--aw-mini-w, 460px), calc(100vw - 20px));
+      height: min(var(--aw-mini-h, 360px), calc(100vh - 24px));
+      display: none;
+      flex-direction: column;
+      border-radius: 11px;
+      border: 1px solid var(--theme-card-border, rgba(145, 114, 70, 0.58));
+      background: var(--theme-card-bg, rgba(248, 241, 226, 0.98));
+      color: var(--theme-text-primary, #2b2015);
+      font-family: var(--aw-chat-font, var(--mainFontFamily, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif));
+      font-size: 11.5px;
+      line-height: 1.55;
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.36);
+      backdrop-filter: blur(8px);
+      overflow: hidden;
+      box-sizing: border-box;
+      pointer-events: auto;
+    }
+    .aw-mini-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;
+      padding: 7px 10px;
+      border-bottom: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 38%, transparent);
+      background: color-mix(in srgb, var(--theme-surface-muted, rgba(160, 130, 90, 0.12)) 70%, transparent);
+    }
+    .aw-mini-filters {
+      display: flex; align-items: center; gap: 5px; flex-wrap: wrap;
+      padding: 6px 10px;
+      border-bottom: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 36%, transparent);
+    }
+    .aw-mini-search {
+      min-width: 110px; width: 130px; padding: 3px 7px; border-radius: 999px; font-size: 11px;
+      border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 45%, transparent);
+      background: var(--theme-window-bg, rgba(255,255,255,0.65));
+      color: var(--theme-text-primary, #2b2015);
+      outline: none;
+    }
+    .aw-mini-chip {
+      padding: 2px 7px; border-radius: 999px; font-size: 10px; cursor: pointer;
+      border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 42%, transparent);
+      background: transparent; color: var(--theme-text-secondary, #5a4632);
+    }
+    .aw-mini-chip--on {
+      background: var(--theme-primary-bg, #967238); color: var(--theme-primary-text, #fffaf0);
+      border-color: var(--theme-primary-bg, #967238); font-weight: 700;
+    }
+    .aw-mini-body {
+      flex: 1; min-height: 0; display: flex; position: relative;
+    }
+    .aw-mini-body--stack { flex-direction: column; }
+    .aw-mini-list {
+      width: 38%; min-width: 124px; overflow-y: auto; padding: 6px;
+      border-right: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 38%, transparent);
+    }
+    .aw-mini-body--stack .aw-mini-list {
+      width: 100%; max-height: 112px; border-right: none;
+      border-bottom: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 38%, transparent);
+    }
+    .aw-mini-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 5px;
+      padding: 5px 7px; margin-bottom: 4px; border-radius: 7px; cursor: pointer;
+      font-size: 11px; color: var(--theme-text-primary, #2b2015);
+      border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 28%, transparent);
+      background: color-mix(in srgb, var(--theme-surface-muted, rgba(160, 130, 90, 0.08)) 60%, transparent);
+    }
+    .aw-mini-item:hover { background: color-mix(in srgb, var(--theme-surface-muted, rgba(160, 130, 90, 0.16)) 75%, transparent); }
+    .aw-mini-item--sel {
+      border-color: var(--theme-primary-bg, #967238);
+      box-shadow: 0 0 0 1px color-mix(in srgb, var(--theme-primary-bg, #967238) 36%, transparent);
+      font-weight: 700;
+    }
+    .aw-mini-item--locked { opacity: 0.72; }
+    .aw-mini-detail {
+      flex: 1; min-width: 0; overflow-y: auto; padding: 9px 12px 18px;
+    }
+    .aw-mj-meta {
+      margin-top: 7px; padding: 6px 8px; border-radius: 8px; display: flex; flex-direction: column; gap: 3px;
+      border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 28%, transparent);
+      background: color-mix(in srgb, var(--theme-surface-muted, rgba(160, 130, 90, 0.06)) 65%, transparent);
+      font-size: 10.5px; line-height: 1.5; color: var(--theme-text-secondary, #4b3a28);
+    }
+    .aw-mj-chip {
+      display: inline-block; padding: 1px 5px; border-radius: 4px; font-size: 9.5px; font-weight: 700; margin-right: 4px;
+      background: color-mix(in srgb, var(--theme-primary-bg, #967238) 13%, transparent);
+      color: var(--theme-primary-bg, #967238);
+    }
+    .aw-mj-quote {
+      margin-top: 7px; padding: 7px 9px; border-radius: 8px; font-style: italic; font-size: 11px; line-height: 1.6;
+      background: color-mix(in srgb, var(--theme-surface-muted, rgba(160, 130, 90, 0.12)) 80%, transparent);
+      border-left: 3px solid color-mix(in srgb, var(--theme-primary-bg, #967238) 70%, transparent);
+      color: var(--theme-text-secondary, #4b3a28);
+    }
+    .aw-mj-sec {
+      margin-top: 7px; padding: 6px 8px; border-radius: 8px; font-size: 11px; line-height: 1.62;
+      border: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 28%, transparent);
+      color: var(--theme-text-secondary, #4b3a28);
+    }
+    .aw-mj-hook {
+      margin-top: 7px; padding: 6px 8px; border-radius: 8px; font-size: 10.8px; line-height: 1.58;
+      background: color-mix(in srgb, var(--theme-primary-bg, #967238) 8%, transparent);
+      border: 1px solid color-mix(in srgb, var(--theme-primary-bg, #967238) 24%, transparent);
+      color: var(--theme-text-secondary, #4b3a28);
+    }
+    .aw-mj-lbl {
+      font-size: 10px; font-weight: 800; letter-spacing: 0.4px;
+      color: var(--theme-primary-bg, #967238); margin-bottom: 2px;
+    }
+    .aw-mini-detail--parchment {
+      background: color-mix(in srgb, var(--theme-surface-muted, rgba(190, 155, 100, 0.12)) 55%, transparent);
+    }
+    .aw-mini-detail--parchment .aw-mj-quote {
+      border-left: 2px double var(--theme-primary-bg, #967238);
+      border-right: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent);
+      border-radius: 2px; font-style: normal;
+    }
+    .aw-mini-detail--parchment .aw-mj-sec, .aw-mini-detail--parchment .aw-mj-meta {
+      border-style: double; border-width: 3px; border-radius: 4px;
+    }
+    .aw-mj-scroll-div {
+      text-align: center; font-size: 10px; letter-spacing: 3px; opacity: 0.55; margin: 6px 0 2px 0;
+    }
+    .aw-mj-table {
+      width: 100%; border-collapse: collapse; margin-top: 7px; font-size: 10.5px;
+      border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 40%, transparent);
+    }
+    .aw-mj-table th, .aw-mj-table td {
+      padding: 4px 6px; border-bottom: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 28%, transparent);
+      vertical-align: top; text-align: left;
+    }
+    .aw-mj-table th {
+      width: 68px; font-weight: 700; color: var(--theme-primary-bg, #967238);
+      background: color-mix(in srgb, var(--theme-primary-bg, #967238) 8%, transparent);
+    }
+    .aw-mj-para {
+      white-space: pre-wrap; line-height: 1.68; font-size: 11px; margin-top: 6px;
+      padding: 7px 9px; border-radius: 6px;
+      background: color-mix(in srgb, var(--theme-surface-muted, rgba(160, 130, 90, 0.08)) 65%, transparent);
+    }
+    .aw-mini-foot-grip {
+      position: absolute; right: 5px; bottom: 5px; z-index: 3;
+      width: 15px; height: 15px; display: flex; align-items: center; justify-content: center;
+      cursor: nwse-resize; font-size: 10px; line-height: 1; opacity: 0.6;
+      color: var(--theme-text-muted, #7d6b56);
+      border-right: 2px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 75%, transparent);
+      border-bottom: 2px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 75%, transparent);
+      border-bottom-right-radius: 4px; touch-action: none; user-select: none;
+    }
+    .aw-mini-foot-grip:hover { opacity: 1; border-color: var(--theme-primary-bg, #967238); }
+    #__aw_lightbox__ {
+      position: fixed; inset: 0; z-index: 99998;
+      display: none; align-items: center; justify-content: center; flex-direction: column; gap: 10px;
+      padding: 18px;
+      background: rgba(8, 10, 18, 0.80);
+      backdrop-filter: blur(5px);
+      font-family: var(--aw-chat-font, var(--mainFontFamily, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif));
+      pointer-events: auto;
+    }
+    .aw-lb-card {
+      position: relative; max-width: min(92vw, 880px); max-height: 88vh;
+      display: flex; flex-direction: column; align-items: center; gap: 8px;
+      padding: 10px; border-radius: 12px;
+      border: 1px solid var(--theme-card-border, rgba(214, 178, 114, 0.45));
+      background: var(--theme-window-bg, var(--theme-card-bg, rgba(24, 22, 20, 0.94)));
+      color: var(--theme-text-primary, #f5efe4);
+      box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
+    }
+    .aw-lb-img {
+      max-width: 100%; max-height: 76vh; object-fit: contain; border-radius: 8px; display: block;
+    }
+    .aw-lb-cap {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%;
+      font-size: 12px; font-weight: 700; padding: 2px 4px;
+    }
+    .aw-lb-close {
+      padding: 3px 9px; border-radius: 6px; cursor: pointer; font-size: 11.5px;
+      border: 1px solid var(--theme-card-border, rgba(214, 178, 114, 0.45));
+      background: transparent; color: var(--theme-text-primary, #f5efe4);
+    }
+  `;
+  if (!prev) (doc.head || doc.documentElement).appendChild(st);
+}
+
+function openImageLightbox(doc, imageUrl, title, subtitle) {
+  if (!doc || !imageUrl) return null;
+  ensureTextFloatStyles(doc);
+  let lb = doc.getElementById('__aw_lightbox__');
+  if (!lb) {
+    lb = doc.createElement('div');
+    lb.id = '__aw_lightbox__';
+    (doc.body || doc.documentElement).appendChild(lb);
+  }
+  lb.innerHTML = `<div class="aw-lb-card" data-aw-lb-card="1">
+    <img class="aw-lb-img" src="${escTf(imageUrl)}" alt="${escTf(title || '天象配图')}">
+    <div class="aw-lb-cap">
+      <span>${escTf(title || '')}${subtitle ? ` · <span style="opacity:0.75;font-weight:500">${escTf(subtitle)}</span>` : ''}</span>
+      <button type="button" class="aw-lb-close" data-aw-lb-close="1">关闭 ✕</button>
+    </div>
+  </div>`;
+  lb.style.display = 'flex';
+
+  const close = () => {
+    lb.style.display = 'none';
+    lb.innerHTML = '';
+  };
+  lb.onclick = ev => {
+    if (ev && ev.stopPropagation) ev.stopPropagation();
+    const tgt = ev && ev.target;
+    if (tgt === lb || (tgt && tgt.getAttribute && tgt.getAttribute('data-aw-lb-close'))) {
+      close();
+    }
+  };
+  const img = lb.querySelector('.aw-lb-img');
+  if (img) {
+    img.onerror = () => {
+      close();
+    };
+  }
+  const btn = lb.querySelector('[data-aw-lb-close]');
+  if (btn) {
+    btn.onclick = ev => {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      close();
+    };
+  }
+  const card = lb.querySelector('[data-aw-lb-card]');
+  if (card) {
+    card.onclick = ev => {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+    };
+  }
+  return lb;
+}
+
+function createTextFloatController(host, options) {
+  const opts = options || {};
+  const TF = {
+    doc: null,
+    chatRoot: null,
+    observer: null,
+    popover: null,
+    miniCodex: null,
+    miniOpen: false,
+    miniSelectedName: '',
+    miniUnlockHintName: '',
+    miniFilterTier: 'all',
+    miniFilterStatus: 'all',
+    miniSearch: '',
+    miniBrowseAll: false,
+    activeTermEl: null,
+    activeName: '',
+    closeTimer: null,
+    scanTimer: null,
+    pollTimer: null,
+    mutating: false,
+    resizing: false,
+    destroyed: false,
+    lastCatSig: '',
+    compiledNames: [],
+    docBound: false,
+    prefs: {
+      popWidth: 268,
+      popMaxHeight: 0,
+      miniWidth: 460,
+      miniHeight: 360
+    }
+  };
+
+  function getTfStorage() {
+    try {
+      if (host && host.localStorage && typeof host.localStorage.getItem === 'function') return host.localStorage;
+      if (TF.doc && TF.doc.defaultView && TF.doc.defaultView.localStorage) return TF.doc.defaultView.localStorage;
+      if (typeof localStorage !== 'undefined') return localStorage;
+    } catch (e) { /* ignore */ }
+    return null;
+  }
+
+  function loadTfPrefs() {
+    try {
+      const st = getTfStorage();
+      if (!st) return;
+      const raw = st.getItem(TF_PREFS_KEY);
+      if (!raw) return;
+      const o = JSON.parse(raw);
+      if (!o || typeof o !== 'object') return;
+      if (typeof o.popWidth === 'number' && isFinite(o.popWidth)) {
+        TF.prefs.popWidth = Math.max(210, Math.min(560, Math.round(o.popWidth)));
+      }
+      if (typeof o.popMaxHeight === 'number' && isFinite(o.popMaxHeight)) {
+        TF.prefs.popMaxHeight = o.popMaxHeight <= 0 ? 0 : Math.max(120, Math.min(560, Math.round(o.popMaxHeight)));
+      }
+      if (typeof o.miniWidth === 'number' && isFinite(o.miniWidth)) {
+        TF.prefs.miniWidth = Math.max(280, Math.min(760, Math.round(o.miniWidth)));
+      }
+      if (typeof o.miniHeight === 'number' && isFinite(o.miniHeight)) {
+        TF.prefs.miniHeight = Math.max(220, Math.min(620, Math.round(o.miniHeight)));
+      }
+    } catch (e) { /* ignore */ }
+  }
+
+  function saveTfPrefs() {
+    try {
+      const st = getTfStorage();
+      if (!st) return;
+      st.setItem(TF_PREFS_KEY, JSON.stringify(TF.prefs));
+    } catch (e) { /* ignore */ }
+  }
+
+  function applySizeVars(el, kind) {
+    if (!el || !el.style || typeof el.style.setProperty !== 'function') return;
+    if (kind === 'pop') {
+      el.style.setProperty('--aw-pop-w', TF.prefs.popWidth + 'px');
+      el.style.setProperty('--aw-pop-mh', TF.prefs.popMaxHeight > 0 ? TF.prefs.popMaxHeight + 'px' : '260px');
+    } else if (kind === 'mini') {
+      el.style.setProperty('--aw-mini-w', TF.prefs.miniWidth + 'px');
+      el.style.setProperty('--aw-mini-h', TF.prefs.miniHeight + 'px');
+    }
+  }
+
+  function wireCornerResize(gripEl, boxEl, kind) {
+    if (!gripEl || !boxEl || !TF.doc) return;
+    const doc = TF.doc;
+    const startDrag = ev => {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      if (ev && ev.preventDefault) ev.preventDefault();
+      cancelCloseTimer();
+      TF.resizing = true;
+      const pt = (ev && ev.touches && ev.touches[0]) || ev || {};
+      const startX = Number(pt.clientX) || 0;
+      const startY = Number(pt.clientY) || 0;
+      const Win = doc.defaultView || host;
+      const vw = (Win && Win.innerWidth) || 960;
+      const vh = (Win && Win.innerHeight) || 720;
+      const startW = (boxEl.offsetWidth && boxEl.offsetWidth > 60)
+        ? boxEl.offsetWidth
+        : (kind === 'mini' ? TF.prefs.miniWidth : TF.prefs.popWidth);
+      const startH = (boxEl.offsetHeight && boxEl.offsetHeight > 60)
+        ? boxEl.offsetHeight
+        : (kind === 'mini' ? TF.prefs.miniHeight : (TF.prefs.popMaxHeight || 180));
+
+      if (boxEl.classList && typeof boxEl.classList.add === 'function') {
+        boxEl.classList.add('aw-tf--resizing');
+      }
+
+      const onMove = mv => {
+        const mp = (mv && mv.touches && mv.touches[0]) || mv || {};
+        const dx = (Number(mp.clientX) || startX) - startX;
+        const dy = (Number(mp.clientY) || startY) - startY;
+        if (kind === 'pop') {
+          TF.prefs.popWidth = Math.max(210, Math.min(Math.min(560, vw - 20), Math.round(startW + dx)));
+          TF.prefs.popMaxHeight = Math.max(120, Math.min(Math.min(560, vh - 24), Math.round(startH + dy)));
+        } else {
+          TF.prefs.miniWidth = Math.max(280, Math.min(Math.min(760, vw - 20), Math.round(startW + dx)));
+          TF.prefs.miniHeight = Math.max(220, Math.min(Math.min(620, vh - 24), Math.round(startH + dy)));
+          const bodyEl = boxEl.querySelector ? boxEl.querySelector('.aw-mini-body') : null;
+          if (bodyEl && bodyEl.classList) {
+            if (TF.prefs.miniWidth < 370) bodyEl.classList.add('aw-mini-body--stack');
+            else bodyEl.classList.remove('aw-mini-body--stack');
+          }
+        }
+        applySizeVars(boxEl, kind);
+      };
+
+      const onUp = () => {
+        TF.resizing = false;
+        if (boxEl.classList && typeof boxEl.classList.remove === 'function') {
+          boxEl.classList.remove('aw-tf--resizing');
+        }
+        if (typeof doc.removeEventListener === 'function') {
+          doc.removeEventListener('mousemove', onMove);
+          doc.removeEventListener('mouseup', onUp);
+          doc.removeEventListener('touchmove', onMove);
+          doc.removeEventListener('touchend', onUp);
+        }
+        saveTfPrefs();
+      };
+
+      if (typeof doc.addEventListener === 'function') {
+        doc.addEventListener('mousemove', onMove);
+        doc.addEventListener('mouseup', onUp);
+        doc.addEventListener('touchmove', onMove);
+        doc.addEventListener('touchend', onUp);
+      }
+    };
+
+    gripEl.onmousedown = startDrag;
+    gripEl.ontouchstart = startDrag;
+  }
+
+  function isEnabled() {
+    return typeof opts.getEnabled === 'function' ? Boolean(opts.getEnabled()) : true;
+  }
+
+  function findChatDoc() {
+    const wins = [];
+    const seen = new Set();
+    const pushW = (w) => { try { if (w && !seen.has(w)) { seen.add(w); wins.push(w); } } catch (e) { /* ignore */ } };
+    try { if (host.top) pushW(host.top); } catch (e) { /* ignore */ }
+    pushW(host);
+    for (let i = 0; i < wins.length && i < 30; i++) {
+      let fr = null;
+      try { fr = wins[i].frames; } catch (e) { continue; }
+      if (!fr) continue;
+      for (let k = 0; k < fr.length && k < 30; k++) pushW(fr[k]);
+    }
+    for (const w of wins) {
+      let d = null;
+      try { d = w.document; } catch (e) { continue; }
+      if (!d) continue;
+      try {
+        const chatEl = d.querySelector('#chat');
+        if (chatEl) return { doc: d, root: chatEl };
+        const mesEl = d.querySelector('.mes_text');
+        if (mesEl) return { doc: d, root: d.body || d.documentElement };
+      } catch (e) { /* ignore */ }
+    }
+    return null;
+  }
+
+  function buildCatalogMatcher() {
+    const cat = typeof opts.getCatalog === 'function' ? opts.getCatalog() : null;
+    const enabled = (cat && Array.isArray(cat.enabled)) ? cat.enabled : [];
+    const names = enabled
+      .map(e => e && e.name)
+      .filter(n => typeof n === 'string' && n.length >= 2)
+      .sort((a, b) => b.length - a.length);
+    const sig = names.join('|');
+    if (sig !== TF.lastCatSig) {
+      TF.lastCatSig = sig;
+      TF.compiledNames = names;
+    }
+    return { cat, sig, names: TF.compiledNames };
+  }
+
+  function unwrapContainer(root) {
+    if (!root || typeof root.querySelectorAll !== 'function') return;
+    const spans = Array.from(root.querySelectorAll('.aw-lore-term'));
+    if (!spans.length) return;
+    const doc = root.ownerDocument || TF.doc;
+    TF.mutating = true;
+    try {
+      for (const sp of spans) {
+        const parent = sp.parentNode || sp.parentElement;
+        if (!parent || !doc || typeof doc.createTextNode !== 'function') continue;
+        const txt = doc.createTextNode(sp.textContent || '');
+        if (typeof parent.replaceChild === 'function') {
+          parent.replaceChild(txt, sp);
+        } else if (typeof sp.remove === 'function') {
+          parent.insertBefore(txt, sp);
+          sp.remove();
+        }
+        if (typeof parent.normalize === 'function') parent.normalize();
+      }
+    } finally {
+      TF.mutating = false;
+    }
+  }
+
+  function closeMiniCodex() {
+    TF.miniOpen = false;
+    if (TF.miniCodex) TF.miniCodex.style.display = 'none';
+  }
+
+  function clearAllHighlights() {
+    if (TF.doc) {
+      const scope = TF.chatRoot || TF.doc;
+      unwrapContainer(scope);
+      try {
+        scope.querySelectorAll('.mes_text').forEach(el => {
+          delete el._awLoreSig;
+        });
+      } catch (e) { /* ignore */ }
+    }
+    closeMiniCodex();
+    hidePopover(true);
+    if (TF.doc) {
+      const lb = TF.doc.getElementById('__aw_lightbox__');
+      if (lb) lb.style.display = 'none';
+    }
+  }
+
+  function cancelCloseTimer() {
+    if (TF.closeTimer) {
+      clearTimeout(TF.closeTimer);
+      TF.closeTimer = null;
+    }
+  }
+
+  function scheduleClosePopover() {
+    if (TF.resizing || TF.miniOpen) return;
+    cancelCloseTimer();
+    TF.closeTimer = setTimeout(() => {
+      if (TF.resizing || TF.miniOpen) return;
+      hidePopover(true);
+    }, 180);
+  }
+
+  function hidePopover(immediate) {
+    if (!immediate) {
+      scheduleClosePopover();
+      return;
+    }
+    cancelCloseTimer();
+    if (TF.popover) {
+      TF.popover.style.display = 'none';
+    }
+    TF.activeTermEl = null;
+    TF.activeName = '';
+  }
+
+  function positionPopover(termEl) {
+    const pop = TF.popover;
+    const doc = TF.doc;
+    if (!pop || !termEl || !doc) return;
+    const Win = doc.defaultView || host;
+    const vw = (Win && Win.innerWidth) || 960;
+    const vh = (Win && Win.innerHeight) || 720;
+    const rect = typeof termEl.getBoundingClientRect === 'function'
+      ? termEl.getBoundingClientRect()
+      : { left: 100, top: 100, right: 160, bottom: 120, width: 60, height: 20 };
+
+    const popW = Math.min(TF.prefs.popWidth || 268, vw - 20);
+    const popH = (pop.offsetHeight && pop.offsetHeight > 20) ? pop.offsetHeight : 140;
+
+    let left = rect.left;
+    if (left + popW > vw - 10) left = Math.max(10, vw - popW - 10);
+    if (left < 10) left = 10;
+
+    let top = rect.bottom + 6;
+    if (top + popH > vh - 10 && rect.top - popH - 6 >= 10) {
+      top = rect.top - popH - 6;
+    } else if (top + popH > vh - 10) {
+      top = Math.max(10, vh - popH - 10);
+    }
+
+    pop.style.left = Math.round(left) + 'px';
+    pop.style.top = Math.round(top) + 'px';
+  }
+
+  function positionMiniCodex(anchorEl) {
+    const mc = TF.miniCodex;
+    const doc = TF.doc;
+    if (!mc || !doc) return;
+    const Win = doc.defaultView || host;
+    const vw = (Win && Win.innerWidth) || 960;
+    const vh = (Win && Win.innerHeight) || 720;
+    const mcW = Math.min(TF.prefs.miniWidth || 460, vw - 20);
+    const mcH = Math.min(TF.prefs.miniHeight || 360, vh - 24);
+    const refEl = (TF.popover && TF.popover.style.display === 'block' && TF.popover) || anchorEl;
+    const rect = (refEl && typeof refEl.getBoundingClientRect === 'function')
+      ? refEl.getBoundingClientRect()
+      : { left: 40, right: 300, top: 80, bottom: 200 };
+
+    let left = rect.right + 10;
+    if (left + mcW > vw - 10) {
+      left = rect.left - mcW - 10;
+    }
+    if (left < 10) {
+      left = Math.max(10, Math.round((vw - mcW) / 2));
+    }
+
+    let top = rect.top;
+    if (top + mcH > vh - 12) top = Math.max(12, vh - mcH - 12);
+    if (top < 12) top = 12;
+
+    mc.style.left = Math.round(left) + 'px';
+    mc.style.top = Math.round(top) + 'px';
+  }
+
+  function getActiveCodexTheme() {
+    try {
+      if (typeof opts.getCodexTheme === 'function') {
+        const t = opts.getCodexTheme();
+        if (t === 'journal' || t === 'parchment' || t === 'archive' || t === 'minimal') return t;
+      }
+      const st = getTfStorage();
+      if (st) {
+        const raw = st.getItem('__astaria_weather_prefs__');
+        if (raw) {
+          const p = JSON.parse(raw);
+          if (p && (p.codexTheme === 'journal' || p.codexTheme === 'parchment' || p.codexTheme === 'archive' || p.codexTheme === 'minimal')) {
+            return p.codexTheme;
+          }
+        }
+      }
+    } catch (e) { /* ignore */ }
+    return 'journal';
+  }
+
+  function findThemeSourceEl() {
+    const tryDoc = d => {
+      try {
+        if (!d || !d.defaultView || typeof d.defaultView.getComputedStyle !== 'function') return null;
+        const m = d.querySelector && d.querySelector('[data-page="map"]');
+        if (m) return { win: d.defaultView, el: m };
+        const cand = d.body || d.documentElement;
+        if (cand && d.defaultView.getComputedStyle(cand).getPropertyValue('--theme-primary-bg').trim()) {
+          return { win: d.defaultView, el: cand };
+        }
+      } catch (e) { /* ignore */ }
+      return null;
+    };
+    const explicitDoc = typeof opts.getThemeDoc === 'function' ? opts.getThemeDoc() : null;
+    const hit1 = tryDoc(explicitDoc);
+    if (hit1) return hit1;
+    try {
+      const topW = host.top || host;
+      const hitTop = tryDoc(topW && topW.document);
+      if (hitTop) return hitTop;
+      const fr = topW && topW.frames;
+      if (fr) {
+        for (let i = 0; i < fr.length && i < 30; i++) {
+          const hitFr = tryDoc(fr[i] && fr[i].document);
+          if (hitFr) return hitFr;
+        }
+      }
+    } catch (e) { /* ignore */ }
+    return null;
+  }
+
+  function syncThemeVarsTo(el) {
+    if (!el || !el.style || typeof el.style.setProperty !== 'function') return;
+    const vars = [
+      '--theme-card-bg', '--theme-card-border', '--theme-text-primary',
+      '--theme-text-secondary', '--theme-text-muted', '--theme-primary-bg',
+      '--theme-primary-text', '--theme-surface-muted', '--theme-window-bg'
+    ];
+    try {
+      const tfWin = TF.doc && TF.doc.defaultView;
+      if (tfWin && typeof tfWin.getComputedStyle === 'function') {
+        const fontSrc = TF.chatRoot || TF.doc.body || TF.doc.documentElement;
+        if (fontSrc) {
+          const cf = tfWin.getComputedStyle(fontSrc).fontFamily;
+          if (cf && String(cf).trim()) {
+            el.style.setProperty('--aw-chat-font', String(cf).trim());
+          }
+        }
+      }
+
+      // 1. Apply cached card theme immediately so there is zero red/default flash on first paint
+      const st = getTfStorage();
+      if (st) {
+        try {
+          const rawC = st.getItem(TF_THEME_CACHE_KEY);
+          if (rawC) {
+            const cached = JSON.parse(rawC);
+            if (cached && typeof cached === 'object') {
+              for (const v of vars) {
+                if (cached[v]) el.style.setProperty(v, String(cached[v]));
+              }
+            }
+          }
+        } catch (e) { /* ignore */ }
+      }
+
+      // 2. Read live card theme variables from [data-page="map"] or status iframe and refresh cache
+      const src = findThemeSourceEl();
+      if (src) {
+        const cs = src.win.getComputedStyle(src.el);
+        const captured = {};
+        for (const v of vars) {
+          const val = cs.getPropertyValue(v).trim();
+          if (val) {
+            el.style.setProperty(v, val);
+            captured[v] = val;
+          }
+        }
+        if (st && Object.keys(captured).length) {
+          try { st.setItem(TF_THEME_CACHE_KEY, JSON.stringify(captured)); } catch (e) { /* ignore */ }
+        }
+        return;
+      }
+
+      // 3. Fallback to SillyTavern's native frontend theme CSS vars (--SmartTheme*) if no status card exists
+      if (tfWin && typeof tfWin.getComputedStyle === 'function' && (TF.doc.body || TF.doc.documentElement)) {
+        const rootCs = tfWin.getComputedStyle(TF.doc.documentElement || TF.doc.body);
+        const pairs = [
+          ['--theme-card-bg', '--SmartThemeBlurTintColor'],
+          ['--theme-text-primary', '--SmartThemeBodyColor'],
+          ['--theme-text-secondary', '--SmartThemeBodyColor'],
+          ['--theme-card-border', '--SmartThemeBorderColor'],
+          ['--theme-primary-bg', '--SmartThemeEmColor'],
+          ['--theme-window-bg', '--SmartThemeBlurTintColor']
+        ];
+        for (const [dstV, srcV] of pairs) {
+          if (rootCs.getPropertyValue(dstV).trim()) continue;
+          const sv = rootCs.getPropertyValue(srcV).trim();
+          if (sv) el.style.setProperty(dstV, sv);
+        }
+      }
+    } catch (e) { /* ignore */ }
+  }
+
+  function ensurePopover() {
+    const doc = TF.doc;
+    if (!doc) return null;
+    if (TF.popover && TF.popover.isConnected) return TF.popover;
+    let pop = doc.getElementById('__aw_text_popover__');
+    if (!pop) {
+      pop = doc.createElement('div');
+      pop.id = '__aw_text_popover__';
+      pop.setAttribute('data-aw-ignore', '1');
+      (doc.body || doc.documentElement).appendChild(pop);
+    }
+    pop.onmouseenter = () => cancelCloseTimer();
+    pop.onmouseleave = () => scheduleClosePopover();
+    pop.onclick = ev => {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+    };
+    TF.popover = pop;
+    return pop;
+  }
+
+  function formatMiniDetailHtml(entry, unlockedObj, isRevealed, iconMode) {
+    if (!entry) return '<div style="opacity:0.7">未找到匹配的天象条目。</div>';
+    const tierLbl = TF_TIER_LABELS[entry.tier] || '天象';
+    const isUnl = Boolean(unlockedObj);
+    const regNames = (entry.regionIds || []).map(id => (REGION_BY_ID[id] && REGION_BY_ID[id].shortName) || id);
+    const regionHint = regNames.length >= 13 ? '全大陆广域' : (regNames.slice(0, 5).join('、') + (regNames.length > 5 ? ' 等地' : '') || '待探索');
+    const monthHint = entry.months && entry.months.length ? `${entry.months.join('/')}月` : '全年皆可';
+
+    if (!isRevealed) {
+      let mh = `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+        ${renderWeatherIcon('cloudy', iconMode, 16)}
+        <b style="font-size:12.5px">??? · 未知${escTf(tierLbl)}</b>
+        <span class="aw-pop-pill">？ 未遇见</span>
+      </div>`;
+      mh += `<div class="aw-mj-meta">
+        <div><span class="aw-mj-chip">出没大区</span><span>${escTf(regionHint)}</span></div>
+        <div><span class="aw-mj-chip">时令窗口</span><span>${escTf(monthHint)}</span></div>
+      </div>`;
+      mh += `<div class="aw-mj-hook"><div class="aw-mj-lbl">⚑ 探索提示</div><div>在对应地带满足气象与时令条件即可点亮收录；点右上「当前:探索」可切全览查阅。</div></div>`;
+      return mh;
+    }
+
+    let h = `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+      ${renderWeatherIcon(entry.iconKey, iconMode, 16)}
+      <b style="font-size:12.5px">${escTf(entry.name)}</b>
+      <span class="aw-pop-pill">${escTf(tierLbl)}</span>
+      <span class="aw-pop-pill ${isUnl ? 'aw-pop-pill--unlocked' : ''}">${isUnl ? '★ 已收录' : '？ 未遇见'}</span>
+      ${(typeof opts.onOpenMemo === 'function' && (typeof opts.getMemoEnabled !== 'function' || opts.getMemoEnabled()))
+        ? `<button type="button" class="aw-pop-pill aw-pop-pill--jump" data-aw-mc-memo="${escTf(entry.name)}" title="打开天象手札书卷写一句感触">✎ 手札</button>`
+        : ''}
+    </div>`;
+    if (isUnl && (unlockedObj.firstAt || unlockedObj.region)) {
+      h += `<div style="font-size:10px;opacity:0.75;margin-top:4px">★ 首次收录：${escTf(unlockedObj.region || '阿斯塔利亚')} · ${escTf(unlockedObj.firstAt || '')}</div>`;
+    }
+    h += `<div style="font-size:10px;opacity:0.75;margin-top:4px">收录范围：${escTf(regionHint)} ｜ 时令窗口：${escTf(monthHint)}</div>`;
+
+    if (entry.imageUrl) {
+      h += `<div class="aw-pop-img-wrap" data-aw-mc-zoom="1" title="点击查看大图">
+        <img class="aw-pop-img" src="${escTf(entry.imageUrl)}" alt="${escTf(entry.name)}" loading="lazy">
+        <span class="aw-pop-img-hint">🔍 点击看大图</span>
+      </div>`;
+    }
+
+    // Complete untruncated formatting synced to Map Codex active theme
+    h += formatLoreJournalHtml(entry, getActiveCodexTheme());
+    return h;
+  }
+
+  function ensureMiniCodexShell(doc) {
+    let mc = TF.miniCodex && TF.miniCodex.isConnected ? TF.miniCodex : doc.getElementById('__aw_mini_codex__');
+    if (!mc) {
+      mc = doc.createElement('div');
+      mc.id = '__aw_mini_codex__';
+      mc.setAttribute('data-aw-ignore', '1');
+      (doc.body || doc.documentElement).appendChild(mc);
+    }
+    TF.miniCodex = mc;
+    if (mc._awShell) return mc._awShell;
+
+    mc.onclick = ev => {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+    };
+
+    const headDiv = doc.createElement('div');
+    headDiv.setAttribute('class', 'aw-mini-head');
+
+    const filtersDiv = doc.createElement('div');
+    filtersDiv.setAttribute('class', 'aw-mini-filters');
+
+    const filterBtnsSpan = doc.createElement('div');
+    filterBtnsSpan.style.cssText = 'display:flex;flex-wrap:wrap;gap:4px;flex:1;min-width:120px;align-items:center;';
+
+    const searchInp = doc.createElement('input');
+    searchInp.type = 'text';
+    searchInp.setAttribute('class', 'aw-mini-search');
+    searchInp.setAttribute('placeholder', '搜天象…');
+    searchInp.setAttribute('data-aw-mc-search', '1');
+
+    let composing = false;
+    searchInp.addEventListener('compositionstart', () => { composing = true; });
+    searchInp.addEventListener('compositionend', () => {
+      composing = false;
+      TF.miniSearch = searchInp.value || '';
+      renderMiniCodex();
+    });
+    searchInp.oninput = ev => {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      if (composing || (ev && ev.isComposing)) return;
+      TF.miniSearch = searchInp.value || '';
+      renderMiniCodex();
+    };
+    ['pointerdown', 'mousedown', 'touchstart', 'keydown', 'keyup'].forEach(evt =>
+      searchInp.addEventListener(evt, ev => { if (ev && ev.stopPropagation) ev.stopPropagation(); })
+    );
+
+    filtersDiv.appendChild(filterBtnsSpan);
+    filtersDiv.appendChild(searchInp);
+
+    const bodyDiv = doc.createElement('div');
+    bodyDiv.setAttribute('class', 'aw-mini-body');
+    const listDiv = doc.createElement('div');
+    listDiv.setAttribute('class', 'aw-mini-list');
+    const detailDiv = doc.createElement('div');
+    detailDiv.setAttribute('class', 'aw-mini-detail');
+    bodyDiv.appendChild(listDiv);
+    bodyDiv.appendChild(detailDiv);
+
+    const gripDiv = doc.createElement('div');
+    gripDiv.setAttribute('class', 'aw-mini-foot-grip');
+    gripDiv.setAttribute('data-aw-tf-resize', 'mini');
+    gripDiv.setAttribute('title', '按住斜拉调整图鉴小窗宽高（自动记住大小）');
+    gripDiv.textContent = '↘';
+    wireCornerResize(gripDiv, mc, 'mini');
+
+    mc.appendChild(headDiv);
+    mc.appendChild(filtersDiv);
+    mc.appendChild(bodyDiv);
+    mc.appendChild(gripDiv);
+
+    mc._awShell = { headDiv, filtersDiv, filterBtnsSpan, searchInp, bodyDiv, listDiv, detailDiv, isComposing: () => composing };
+    return mc._awShell;
+  }
+
+  function renderMiniCodex() {
+    const doc = TF.doc;
+    if (!doc) return;
+    if (!TF.miniOpen) {
+      if (TF.miniCodex) TF.miniCodex.style.display = 'none';
+      return;
+    }
+    ensureTextFloatStyles(doc);
+    const shell = ensureMiniCodexShell(doc);
+    const mc = TF.miniCodex;
+    syncThemeVarsTo(mc);
+    applySizeVars(mc, 'mini');
+    if (shell.bodyDiv.classList) {
+      if (TF.prefs.miniWidth < 370) shell.bodyDiv.classList.add('aw-mini-body--stack');
+      else shell.bodyDiv.classList.remove('aw-mini-body--stack');
+    }
+    mc.style.display = 'flex';
+
+    const cat = typeof opts.getCatalog === 'function' ? opts.getCatalog() : null;
+    const entries = (cat && Array.isArray(cat.enabled)) ? cat.enabled : [];
+    const codex = (typeof opts.getCodex === 'function' ? opts.getCodex() : null) || { unlocked: {} };
+    const unlocked = codex.unlocked || {};
+    const iconMode = typeof opts.getIconMode === 'function' ? opts.getIconMode() : 'svg';
+    const unlockedCount = entries.filter(e => Boolean(unlocked[e.name])).length;
+
+    if (!shell.isComposing() && shell.searchInp.value !== (TF.miniSearch || '')) {
+      shell.searchInp.value = TF.miniSearch || '';
+    }
+
+    const searchLow = String(TF.miniSearch || '').trim().toLowerCase();
+    const filtered = entries.filter(e => {
+      if (TF.miniFilterTier !== 'all' && e.tier !== TF.miniFilterTier) return false;
+      const isUnl = Boolean(unlocked[e.name]);
+      if (TF.miniFilterStatus === 'unlocked' && !isUnl) return false;
+      if (searchLow) {
+        const revealed = isUnl || TF.miniBrowseAll;
+        const hay = revealed ? `${e.name} ${e.summary} ${e.content}`.toLowerCase() : (TF_TIER_LABELS[e.tier] || '').toLowerCase();
+        if (!hay.includes(searchLow)) return false;
+      }
+      return true;
+    }).sort((a, b) => {
+      const ua = unlocked[a.name] ? 1 : 0;
+      const ub = unlocked[b.name] ? 1 : 0;
+      if (ub !== ua) return ub - ua;
+      return a.name.localeCompare(b.name, 'zh');
+    });
+
+    const selected = filtered.find(e => e.name === TF.miniSelectedName)
+      || entries.find(e => e.name === TF.miniSelectedName)
+      || filtered[0]
+      || null;
+    if (selected && !TF.miniSelectedName) TF.miniSelectedName = selected.name;
+
+    shell.headDiv.innerHTML = `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-weight:800;font-size:12px">
+        <span>📖 天象图鉴</span>
+        <span class="aw-pop-pill">已收录 ${unlockedCount}/${entries.length}</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:5px">
+        <button type="button" class="aw-mini-chip ${TF.miniBrowseAll ? 'aw-mini-chip--on' : ''}" data-aw-mc-act="toggle-all">${TF.miniBrowseAll ? '当前:全览' : '当前:探索'}</button>
+        <button type="button" class="aw-pop-close" data-aw-mc-act="close" title="关闭图鉴小窗">✕</button>
+      </div>`;
+    const closeBtn = shell.headDiv.querySelector('[data-aw-mc-act="close"]');
+    if (closeBtn) closeBtn.onclick = ev => { if (ev && ev.stopPropagation) ev.stopPropagation(); closeMiniCodex(); };
+    const togAllBtn = shell.headDiv.querySelector('[data-aw-mc-act="toggle-all"]');
+    if (togAllBtn) {
+      togAllBtn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        TF.miniBrowseAll = !TF.miniBrowseAll;
+        renderMiniCodex();
+      };
+    }
+
+    let fHtml = '';
+    [['all', '全部'], ['unlocked', '已收录']].forEach(([sid, lbl]) => {
+      fHtml += `<button type="button" class="aw-mini-chip ${TF.miniFilterStatus === sid ? 'aw-mini-chip--on' : ''}" data-aw-mc-st="${sid}">${lbl}</button>`;
+    });
+    [['all', '全层级'], ['region', '大区'], ['celestial', '星穹'], ['micro', '微观'], ['mana', '魔力'], ['grace', '神恩'], ['sovereign', '尊位'], ['disaster', '灾厄']].forEach(([tid, lbl]) => {
+      fHtml += `<button type="button" class="aw-mini-chip ${TF.miniFilterTier === tid ? 'aw-mini-chip--on' : ''}" data-aw-mc-tr="${tid}">${lbl}</button>`;
+    });
+    shell.filterBtnsSpan.innerHTML = fHtml;
+    shell.filterBtnsSpan.querySelectorAll('[data-aw-mc-st]').forEach(b => {
+      b.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        TF.miniFilterStatus = b.getAttribute('data-aw-mc-st') || 'all';
+        renderMiniCodex();
+      };
+    });
+    shell.filterBtnsSpan.querySelectorAll('[data-aw-mc-tr]').forEach(b => {
+      b.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        TF.miniFilterTier = b.getAttribute('data-aw-mc-tr') || 'all';
+        renderMiniCodex();
+      };
+    });
+
+    const prevMiniScroll = shell.listDiv.scrollTop || 0;
+    const miniFilterSig = `${TF.miniBrowseAll}|${TF.miniFilterStatus}|${TF.miniFilterTier}|${TF.miniSearch}`;
+    const keepMiniScroll = TF._lastMiniFilterSig === miniFilterSig;
+    TF._lastMiniFilterSig = miniFilterSig;
+
+    shell.listDiv.innerHTML = filtered.map((e, idx) => {
+      const isSel = selected && selected.name === e.name;
+      const isUnl = Boolean(unlocked[e.name]);
+      const revealed = isUnl || TF.miniBrowseAll;
+      const tierLbl = TF_TIER_LABELS[e.tier] || '天象';
+      const displayName = revealed ? e.name : `??? · 未知${tierLbl}`;
+      return `<div class="aw-mini-item ${isSel ? 'aw-mini-item--sel' : ''} ${revealed ? '' : 'aw-mini-item--locked'}" data-aw-mc-pick="${idx}">
+        <span style="display:inline-flex;align-items:center;gap:4px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${renderWeatherIcon(revealed ? e.iconKey : 'cloudy', iconMode, 12)}<span>${escTf(displayName)}</span></span>
+        <span style="font-size:10px;opacity:0.75;flex-shrink:0">${isUnl ? '★' : '？'}</span>
+      </div>`;
+    }).join('') || '<div style="padding:8px;opacity:0.65;font-size:11px">无匹配条目</div>';
+    if (keepMiniScroll && prevMiniScroll > 0) shell.listDiv.scrollTop = prevMiniScroll;
+
+    shell.listDiv.querySelectorAll('[data-aw-mc-pick]').forEach(it => {
+      it.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        const picked = filtered[Number(it.getAttribute('data-aw-mc-pick'))];
+        if (picked && picked.name) {
+          TF.miniSelectedName = picked.name;
+          renderMiniCodex();
+        }
+      };
+    });
+
+    const isRevealed = Boolean(selected && (unlocked[selected.name] || TF.miniBrowseAll));
+    const activeTheme = getActiveCodexTheme();
+    shell.detailDiv.setAttribute('class', `aw-mini-detail aw-mini-detail--${activeTheme}`);
+    shell.detailDiv.innerHTML = formatMiniDetailHtml(selected, selected ? unlocked[selected.name] : null, isRevealed, iconMode);
+    const mcMemoBtn = shell.detailDiv.querySelector('[data-aw-mc-memo]');
+    if (mcMemoBtn && typeof opts.onOpenMemo === 'function') {
+      mcMemoBtn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        const nm = mcMemoBtn.getAttribute('data-aw-mc-memo') || (selected && selected.name) || '';
+        closeMiniCodex();
+        hidePopover(true);
+        opts.onOpenMemo(nm);
+      };
+    }
+    const mcZoom = shell.detailDiv.querySelector('[data-aw-mc-zoom]');
+    if (mcZoom && selected && selected.imageUrl) {
+      mcZoom.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        const lb = openImageLightbox(doc, selected.imageUrl, selected.name, TF_TIER_LABELS[selected.tier] || '天象');
+        syncThemeVarsTo(lb);
+      };
+    }
+  }
+
+  function openMiniCodex(termName, anchorEl) {
+    if (!TF.doc) return false;
+    TF.miniOpen = true;
+    TF.miniSelectedName = String(termName || '');
+    TF.miniUnlockHintName = String(termName || '');
+    TF.miniFilterStatus = 'all';
+    TF.miniFilterTier = 'all';
+    renderMiniCodex();
+    positionMiniCodex(anchorEl || TF.activeTermEl);
+    return true;
+  }
+
+  function showPopoverForTerm(termEl, name) {
+    if (!isEnabled() || !TF.doc || !termEl || !name) return;
+    const cat = typeof opts.getCatalog === 'function' ? opts.getCatalog() : null;
+    const entry = cat && cat.byName && cat.byName[name];
+    if (!entry || entry.disabled) return;
+
+    cancelCloseTimer();
+    ensureTextFloatStyles(TF.doc);
+    const pop = ensurePopover();
+    if (!pop) return;
+    syncThemeVarsTo(pop);
+    applySizeVars(pop, 'pop');
+
+    const codex = (typeof opts.getCodex === 'function' ? opts.getCodex() : null) || { unlocked: {} };
+    const unlocked = Boolean(codex.unlocked && codex.unlocked[name]);
+    const iconMode = typeof opts.getIconMode === 'function' ? opts.getIconMode() : 'svg';
+    const codexEnabled = typeof opts.getCodexEnabled === 'function' ? Boolean(opts.getCodexEnabled()) : true;
+    const memoEnabled = (typeof opts.onOpenMemo === 'function') && (typeof opts.getMemoEnabled !== 'function' || Boolean(opts.getMemoEnabled()));
+    const tierLbl = TF_TIER_LABELS[entry.tier] || '天象';
+    const brief = distillBrief(entry);
+
+    let html = `<div class="aw-pop-head">
+      <div class="aw-pop-title">${renderWeatherIcon(entry.iconKey, iconMode, 14)}<span>${escTf(entry.name)}</span></div>
+      <div class="aw-pop-pills">
+        <span class="aw-pop-pill">${escTf(tierLbl)}</span>
+        <span class="aw-pop-pill ${unlocked ? 'aw-pop-pill--unlocked' : ''} ${codexEnabled ? 'aw-pop-pill--jump' : ''}" ${codexEnabled ? 'data-aw-pop-jump="1" title="点击在旁边展开图鉴目录详情"' : ''}>${unlocked ? '已收录' : '未收录'}</span>
+        ${memoEnabled ? `<span class="aw-pop-pill aw-pop-pill--jump" data-aw-pop-memo="1" title="打开天象手札写一句旅途备忘">✎ 手札</span>` : ''}
+        <button type="button" class="aw-pop-close" data-aw-pop-close="1" title="收起">✕</button>
+      </div>
+    </div>`;
+    html += `<div class="aw-pop-body">${escTf(brief)}</div>`;
+
+    if (entry.imageUrl) {
+      html += `<div class="aw-pop-img-wrap" data-aw-pop-zoom="1" title="点击查看高清大图">
+        <img class="aw-pop-img" src="${escTf(entry.imageUrl)}" alt="${escTf(entry.name)}" loading="lazy">
+        <span class="aw-pop-img-hint">🔍 点击看大图</span>
+      </div>`;
+    }
+    html += '<div class="aw-tf-resize-grip" data-aw-tf-resize="pop" title="按住斜拉调整浮窗宽高（自动记住大小）">↘</div>';
+
+    pop.innerHTML = html;
+    pop.style.display = 'block';
+    TF.activeTermEl = termEl;
+    TF.activeName = name;
+    positionPopover(termEl);
+
+    const popGrip = pop.querySelector('[data-aw-tf-resize="pop"]');
+    if (popGrip) wireCornerResize(popGrip, pop, 'pop');
+
+    const closeBtn = pop.querySelector('[data-aw-pop-close]');
+    if (closeBtn) {
+      closeBtn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        closeMiniCodex();
+        hidePopover(true);
+      };
+    }
+
+    const jumpBtn = pop.querySelector('[data-aw-pop-jump]');
+    if (jumpBtn) {
+      jumpBtn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        if (typeof opts.onJumpToCodex === 'function') opts.onJumpToCodex(name);
+        openMiniCodex(name, termEl);
+      };
+    }
+
+    const memoBtn = pop.querySelector('[data-aw-pop-memo]');
+    if (memoBtn && typeof opts.onOpenMemo === 'function') {
+      memoBtn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        closeMiniCodex();
+        hidePopover(true);
+        opts.onOpenMemo(name);
+      };
+    }
+
+    const imgWrap = pop.querySelector('[data-aw-pop-zoom]');
+    const imgEl = pop.querySelector('.aw-pop-img');
+    if (imgEl) {
+      imgEl.onerror = () => {
+        if (imgWrap && typeof imgWrap.remove === 'function') imgWrap.remove();
+        else if (imgWrap && imgWrap.style) imgWrap.style.display = 'none';
+      };
+    }
+    if (imgWrap && entry.imageUrl) {
+      imgWrap.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        const lb = openImageLightbox(TF.doc, entry.imageUrl, entry.name, tierLbl);
+        syncThemeVarsTo(lb);
+      };
+    }
+  }
+
+  function highlightMesText(mesText, matcher) {
+    if (!mesText || !matcher.names || !matcher.names.length || !TF.doc) return;
+    const mesWrap = typeof mesText.closest === 'function' ? mesText.closest('.mes') : null;
+    if (mesWrap && mesWrap.getAttribute && mesWrap.getAttribute('is_user') === 'true') return;
+
+    const rawTxt = mesText.textContent || '';
+    const sig = `${matcher.sig}|${rawTxt.length}|${rawTxt.slice(0, 32)}|${rawTxt.slice(-32)}`;
+    if (mesText._awLoreSig === sig) return;
+
+    // Unwrap any prior spans in this message cleanly before re-scanning
+    unwrapContainer(mesText);
+
+    const textNodes = collectTextNodes(mesText, TF.doc);
+    if (!textNodes.length) {
+      mesText._awLoreSig = sig;
+      return;
+    }
+
+    const seenInMsg = new Set();
+    TF.mutating = true;
+    try {
+      for (const tn of textNodes) {
+        const val = tn.nodeValue;
+        if (!val) continue;
+
+        // First resolve longest non-overlapping winners (so "苍白夜之眼" picks "夜之眼", never "白夜"),
+        // then highlight ONLY the first occurrence of each phenomenon per AI reply!
+        const allWinners = findWinningLoreTerms(val, matcher.names);
+        if (!allWinners.length) continue;
+
+        const chosen = [];
+        for (let i = 0; i < allWinners.length; i++) {
+          const w = allWinners[i];
+          if (!seenInMsg.has(w.term)) {
+            seenInMsg.add(w.term);
+            chosen.push(w);
+          }
+        }
+        if (!chosen.length) continue;
+
+        const frag = typeof TF.doc.createDocumentFragment === 'function'
+          ? TF.doc.createDocumentFragment()
+          : TF.doc.createElement('span');
+        let lastIdx = 0;
+        for (let i = 0; i < chosen.length; i++) {
+          const w = chosen[i];
+          if (w.start > lastIdx) {
+            frag.appendChild(TF.doc.createTextNode(val.slice(lastIdx, w.start)));
+          }
+          const span = TF.doc.createElement('span');
+          span.setAttribute('class', 'aw-lore-term');
+          span.setAttribute('data-aw-term', w.term);
+          span.setAttribute('tabindex', '0');
+          span.textContent = w.term;
+          bindTermEvents(span, w.term);
+          frag.appendChild(span);
+          lastIdx = w.end;
+        }
+        if (lastIdx < val.length) {
+          frag.appendChild(TF.doc.createTextNode(val.slice(lastIdx)));
+        }
+        const parent = tn.parentNode || tn.parentElement;
+        if (parent) {
+          if (typeof parent.replaceChild === 'function') {
+            parent.replaceChild(frag, tn);
+          } else {
+            parent.insertBefore(frag, tn);
+            if (typeof tn.remove === 'function') tn.remove();
+          }
+        }
+      }
+      mesText._awLoreSig = sig;
+    } finally {
+      TF.mutating = false;
+    }
+  }
+
+  function bindTermEvents(span, term) {
+    span.onmouseenter = () => showPopoverForTerm(span, term);
+    span.onmouseleave = () => scheduleClosePopover();
+    span.onclick = ev => {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      if (TF.activeTermEl === span && TF.popover && TF.popover.style.display === 'block') {
+        hidePopover(true);
+      } else {
+        showPopoverForTerm(span, term);
+      }
+    };
+  }
+
+  function bindDocListeners(doc) {
+    if (!doc || TF.docBound) return;
+    TF.docBound = true;
+    doc.addEventListener('click', ev => {
+      const tgt = ev && ev.target;
+      const insidePop = TF.popover && (TF.popover === tgt || (typeof TF.popover.contains === 'function' && TF.popover.contains(tgt)));
+      const insideMini = TF.miniCodex && (TF.miniCodex === tgt || (typeof TF.miniCodex.contains === 'function' && TF.miniCodex.contains(tgt)));
+      const isTerm = tgt && tgt.classList && typeof tgt.classList.contains === 'function' && tgt.classList.contains('aw-lore-term');
+      if (TF.miniOpen && !insideMini && !insidePop && !isTerm) {
+        closeMiniCodex();
+      }
+      if (TF.popover && TF.popover.style.display === 'block' && !insidePop && !insideMini && !isTerm) {
+        hidePopover(true);
+      }
+    });
+    doc.addEventListener('keydown', ev => {
+      if (ev && ev.key === 'Escape') {
+        closeMiniCodex();
+        hidePopover(true);
+        const lb = doc.getElementById('__aw_lightbox__');
+        if (lb && lb.style.display !== 'none') lb.style.display = 'none';
+      }
+    });
+  }
+
+  function attachObserver() {
+    if (TF.observer) {
+      try { TF.observer.disconnect(); } catch (e) { /* ignore */ }
+      TF.observer = null;
+    }
+    const doc = TF.doc;
+    const root = TF.chatRoot || (doc && (doc.body || doc.documentElement));
+    const Win = doc && doc.defaultView;
+    if (!root || !Win || !Win.MutationObserver) return;
+    TF.observer = new Win.MutationObserver(() => {
+      if (TF.mutating || !isEnabled()) return;
+      scheduleScan(220);
+    });
+    try {
+      TF.observer.observe(root, { childList: true, subtree: true });
+    } catch (e) { /* ignore */ }
+  }
+
+  function scanNow() {
+    if (TF.destroyed) return;
+    if (!isEnabled()) {
+      clearAllHighlights();
+      return;
+    }
+    const found = findChatDoc();
+    if (!found) return;
+    if (TF.doc !== found.doc || TF.chatRoot !== found.root) {
+      TF.doc = found.doc;
+      TF.chatRoot = found.root;
+      TF.docBound = false;
+      ensureTextFloatStyles(TF.doc);
+      bindDocListeners(TF.doc);
+      attachObserver();
+    } else {
+      ensureTextFloatStyles(TF.doc);
+    }
+
+    const matcher = buildCatalogMatcher();
+    if (!matcher.names || !matcher.names.length) return;
+
+    let nodes = [];
+    try {
+      nodes = Array.from((TF.chatRoot || TF.doc).querySelectorAll('.mes_text'));
+    } catch (e) { return; }
+    for (const mesText of nodes) {
+      highlightMesText(mesText, matcher);
+    }
+  }
+
+  function scheduleScan(delayMs) {
+    if (TF.destroyed) return;
+    if (TF.scanTimer) clearTimeout(TF.scanTimer);
+    TF.scanTimer = setTimeout(() => {
+      TF.scanTimer = null;
+      scanNow();
+    }, typeof delayMs === 'number' ? delayMs : 120);
+  }
+
+  function start() {
+    loadTfPrefs();
+    scanNow();
+    const tickChat = () => {
+      if (TF.destroyed) return;
+      if (isEnabled() && (!TF.doc || !TF.chatRoot || !TF.chatRoot.isConnected)) {
+        scanNow();
+      }
+      TF.pollTimer = setTimeout(tickChat, 1600);
+    };
+    TF.pollTimer = setTimeout(tickChat, 1600);
+  }
+
+  function refresh() {
+    if (!isEnabled()) {
+      clearAllHighlights();
+    } else {
+      scanNow();
+    }
+  }
+
+  function destroy() {
+    TF.destroyed = true;
+    if (TF.scanTimer) clearTimeout(TF.scanTimer);
+    if (TF.pollTimer) clearTimeout(TF.pollTimer);
+    cancelCloseTimer();
+    if (TF.observer) {
+      try { TF.observer.disconnect(); } catch (e) { /* ignore */ }
+      TF.observer = null;
+    }
+    clearAllHighlights();
+  }
+
+  return {
+    TF,
+    start,
+    scanNow,
+    scheduleScan,
+    refresh,
+    showPopoverForTerm,
+    hidePopover,
+    openMiniCodex,
+    closeMiniCodex,
+    destroy
+  };
 }
 
 // ---- ui.js ----
@@ -2703,6 +6136,8 @@ function createMapUiController(host, options) {
     badgesHost: null,
     toolbar: null,
     settingsPop: null,
+    modulesPop: null,
+    sovereignBanner: null,
     astroBar: null,
     detailCard: null,
     codexModal: null,
@@ -2720,6 +6155,7 @@ function createMapUiController(host, options) {
     selectedRegionId: null,
     forecastMode: false,
     settingsOpen: false,
+    modulesOpen: false,
     codexOpen: false,
     codexBrowseAll: false,
     codexFilterStatus: 'all', // 'all' | 'here' | 'unlocked'
@@ -2728,6 +6164,14 @@ function createMapUiController(host, options) {
     codexSelectedName: '',
     codexTheme: 'journal', // 'journal' | 'parchment' | 'archive' | 'minimal'
     codexDevOpen: false,
+    codexCovenantOpen: false,
+    _covChecks: [false, false, false, false],
+    covenantSigned: false,
+    modMapView: true,
+    modTextFloat: true,
+    modCodexEntry: true,
+    modMemoBook: true,
+    _lastCxFilterSig: '',
     devForm: null,
     showMageTuner: false,
     iconMode: 'svg', // 'svg' | 'emoji'
@@ -2799,6 +6243,11 @@ function createMapUiController(host, options) {
       if (o.codexTheme === 'journal' || o.codexTheme === 'parchment' || o.codexTheme === 'archive' || o.codexTheme === 'minimal') {
         UI.codexTheme = o.codexTheme;
       }
+      if (typeof o.modMapView === 'boolean') UI.modMapView = o.modMapView;
+      if (typeof o.modTextFloat === 'boolean') UI.modTextFloat = o.modTextFloat;
+      if (typeof o.modCodexEntry === 'boolean') UI.modCodexEntry = o.modCodexEntry;
+      if (typeof o.modMemoBook === 'boolean') UI.modMemoBook = o.modMemoBook;
+      if (typeof o.covenantSigned === 'boolean') UI.covenantSigned = o.covenantSigned;
     } catch (e) { /* ignore */ }
   }
 
@@ -2819,7 +6268,12 @@ function createMapUiController(host, options) {
         fontScale: UI.fontScale,
         badgeScale: UI.badgeScale,
         badgeTheme: UI.badgeTheme,
-        codexTheme: UI.codexTheme
+        codexTheme: UI.codexTheme,
+        modMapView: UI.modMapView,
+        modTextFloat: UI.modTextFloat,
+        modCodexEntry: UI.modCodexEntry,
+        modMemoBook: UI.modMemoBook,
+        covenantSigned: UI.covenantSigned
       }));
     } catch (e) { /* ignore */ }
   }
@@ -3097,7 +6551,7 @@ function createMapUiController(host, options) {
     return null;
   }
 
-  const STYLE_VER = '1.1.1';
+  const STYLE_VER = '1.2.0';
 
   function ensureStyles(doc) {
     if (!doc) return;
@@ -3559,10 +7013,168 @@ function createMapUiController(host, options) {
       @media (max-width: 640px) {
         #__aw_astro_bar__ { max-width: calc(100% - 20px); }
         #__aw_detail_card__ { top: 44px; right: 8px; }
+        #__aw_sovereign_banner__ { max-width: calc(100% - 150px); padding: 4px 8px; font-size: 10.5px; }
         .aw-codex-body { grid-template-columns: 1fr; grid-template-rows: 46% 54%; }
         .aw-codex-list { border-right: none; border-bottom: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent); }
         .aw-dev-wrap { grid-template-columns: 1fr; grid-template-rows: 56% 44%; }
         .aw-dev-form { border-right: none; border-bottom: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent); }
+      }
+      @keyframes awCrownShimmer {
+        0%, 100% { box-shadow: 0 2px 14px rgba(180, 130, 45, 0.28), inset 0 1px 0 rgba(255, 240, 195, 0.45); }
+        50% { box-shadow: 0 3px 20px rgba(217, 155, 48, 0.46), inset 0 1px 0 rgba(255, 245, 210, 0.65); }
+      }
+      .aw-btn--master {
+        padding: 4px 8px; min-width: 28px; justify-content: center;
+        font-size: 12px; opacity: 0.90;
+      }
+      #__aw_modules_pop__ {
+        position: absolute; top: 44px; right: 10px; z-index: 8940;
+        width: min(272px, calc(100% - 20px));
+        border: 1px solid var(--theme-card-border, rgba(130, 100, 62, 0.58));
+        border-radius: 10px;
+        background: color-mix(in srgb, var(--theme-card-bg, rgba(248, 241, 226, 0.98)) 97%, transparent);
+        color: var(--theme-text-primary, #2b2015);
+        font: 11px/1.5 "Noto Sans SC", "Microsoft YaHei", sans-serif;
+        box-shadow: 0 10px 28px rgba(0,0,0,0.36);
+        backdrop-filter: blur(7px);
+        pointer-events: auto; padding: 9px 11px;
+      }
+      .aw-mod-row {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        padding: 6px 0; border-top: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent);
+      }
+      .aw-mod-row:first-of-type { border-top: none; }
+      .aw-mod-info { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+      .aw-mod-name { font-weight: 700; font-size: 11.5px; }
+      .aw-mod-desc { font-size: 10px; color: var(--theme-text-muted, #7d6b56); }
+      .aw-mod-toggle {
+        padding: 3px 9px; border-radius: 999px; font-size: 10.5px; font-weight: 700; cursor: pointer; flex-shrink: 0;
+        border: 1px solid var(--theme-card-border, rgba(130, 100, 62, 0.48));
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.12)) 75%, transparent);
+        color: var(--theme-text-secondary, #5c4935);
+      }
+      .aw-mod-toggle--on {
+        background: var(--theme-primary-bg, #8b3a2b);
+        color: var(--theme-primary-text, #fffaf0);
+        border-color: var(--theme-primary-bg, #8b3a2b);
+      }
+      .aw-set-row--subtle { opacity: 0.84; }
+      #__aw_sovereign_banner__ {
+        position: absolute; top: 10px; left: 10px; z-index: 8915;
+        max-width: min(530px, calc(100% - 230px));
+        display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+        padding: 5px 11px; border-radius: 999px;
+        border: 1px solid rgba(202, 150, 56, 0.72);
+        background: linear-gradient(135deg, rgba(36, 26, 16, 0.90), rgba(62, 42, 20, 0.88));
+        color: #fef3c7;
+        font: 11px/1.35 "Noto Serif SC", "Songti SC", Georgia, serif;
+        pointer-events: auto;
+        animation: awCrownShimmer 3.6s ease-in-out infinite;
+      }
+      .aw-sov-title { font-weight: 800; letter-spacing: 0.6px; color: #fde68a; }
+      .aw-sov-pill {
+        padding: 1px 7px; border-radius: 999px; font-size: 10px;
+        background: rgba(251, 191, 36, 0.16);
+        border: 1px solid rgba(251, 191, 36, 0.42);
+        color: #fef3c7;
+      }
+      .aw-sov-night {
+        padding: 1px 7px; border-radius: 999px; font-size: 10px;
+        background: rgba(99, 102, 241, 0.25);
+        border: 1px solid rgba(165, 180, 252, 0.50);
+        color: #e0e7ff;
+      }
+      .aw-codex-img-wrap {
+        margin-top: 8px; border-radius: 9px; overflow: hidden; position: relative;
+        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 45%, transparent);
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(0,0,0,0.08)) 65%, transparent);
+        cursor: zoom-in;
+      }
+      .aw-codex-img {
+        display: block; width: 100%; max-height: 170px; object-fit: cover;
+        transition: transform 0.24s ease;
+      }
+      .aw-codex-img-wrap:hover .aw-codex-img { transform: scale(1.02); }
+      .aw-codex-img-hint {
+        position: absolute; right: 7px; bottom: 6px;
+        padding: 2px 7px; border-radius: 999px; font-size: 10px;
+        background: rgba(15, 18, 28, 0.72); color: #f8fafc; pointer-events: none;
+      }
+      .aw-covenant-wrap {
+        flex: 1; min-height: 0; overflow-y: auto; padding: 14px 18px;
+        display: flex; flex-direction: column; align-items: center;
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(190,155,100,0.10)) 55%, transparent);
+      }
+      .aw-covenant-scroll {
+        width: min(560px, 100%); padding: 16px 18px; border-radius: 10px;
+        border: 2px double color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 55%, var(--theme-card-border, #8b7355));
+        background: var(--theme-card-bg, rgba(248, 241, 226, 0.96));
+        box-shadow: 0 6px 24px rgba(0,0,0,0.16);
+        font-family: "Noto Serif SC", "Songti SC", Georgia, serif;
+      }
+      .aw-covenant-title {
+        text-align: center; font-size: 15px; font-weight: 800; letter-spacing: 1px;
+        color: var(--theme-primary-bg, #8b3a2b); margin-bottom: 6px;
+      }
+      .aw-covenant-sub {
+        text-align: center; font-size: 11px; color: var(--theme-text-muted, #7d6b56);
+        margin-bottom: 5px;
+      }
+      .aw-covenant-heart {
+        text-align: center; font-size: clamp(9.5px, 2.3vw, 11.5px); font-weight: 700;
+        color: var(--theme-primary-bg, #8b3a2b);
+        margin-bottom: 12px; padding-bottom: 8px;
+        border-bottom: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 42%, transparent);
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      }
+      .aw-cov-clause {
+        display: flex; align-items: flex-start; gap: 8px; padding: 7px 9px; margin-bottom: 7px;
+        border-radius: 7px; cursor: pointer;
+        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 30%, transparent);
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.08)) 60%, transparent);
+      }
+      .aw-cov-clause:hover { border-color: var(--theme-primary-bg, #8b3a2b); }
+      .aw-cov-clause input { margin-top: 3px; flex-shrink: 0; accent-color: var(--theme-primary-bg, #8b3a2b); }
+      .aw-cov-actions {
+        display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 12px; flex-wrap: wrap;
+      }
+      .aw-cov-tip {
+        margin-top: 11px; padding: 6px 9px; border-radius: 6px;
+        font-size: 10.5px; line-height: 1.5; text-align: right;
+        color: var(--theme-text-muted, #7d6b56);
+        border-top: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent);
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.06)) 45%, transparent);
+        opacity: 0.92;
+      }
+      .aw-btn--disabled { opacity: 0.42; cursor: not-allowed; filter: grayscale(0.5); }
+      .aw-curtain-stage {
+        position: absolute; inset: 0; z-index: 8960; overflow: hidden;
+        display: flex; align-items: center; justify-content: center;
+        background: radial-gradient(circle at center, rgba(28, 22, 16, 0.94), rgba(12, 10, 10, 0.98));
+        transition: opacity 0.55s ease;
+      }
+      .aw-curtain-panel {
+        position: absolute; top: 0; bottom: 0; width: 52%;
+        background: linear-gradient(90deg, #2b1414, #4a1c1c 60%, #2a1010);
+        border-right: 2px solid rgba(214, 178, 114, 0.55);
+        box-shadow: inset 0 0 36px rgba(0, 0, 0, 0.65);
+        transition: transform 1.25s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      .aw-curtain-left { left: 0; }
+      .aw-curtain-right { right: 0; border-right: none; border-left: 2px solid rgba(214, 178, 114, 0.55); }
+      .aw-curtain-stage--open .aw-curtain-left { transform: translateX(-96%); }
+      .aw-curtain-stage--open .aw-curtain-right { transform: translateX(96%); }
+      .aw-curtain-msg {
+        position: relative; z-index: 2; max-width: 82%; text-align: center; padding: 18px 22px;
+        font-family: "Noto Serif SC", "Songti SC", Georgia, serif;
+        color: #f8ecd4; line-height: 1.95; font-size: 14px; letter-spacing: 0.8px;
+        text-shadow: 0 2px 14px rgba(217, 155, 48, 0.35);
+        opacity: 0; transform: translateY(8px);
+        transition: opacity 0.85s ease, transform 0.85s ease;
+      }
+      .aw-curtain-stage--open .aw-curtain-msg { opacity: 1; transform: translateY(0); }
+      .aw-curtain-skip {
+        margin-top: 14px; font-size: 10.5px; color: rgba(248, 236, 212, 0.62); cursor: pointer;
       }
     `;
     if (!prev) (doc.head || doc.documentElement).appendChild(st);
@@ -3571,7 +7183,7 @@ function createMapUiController(host, options) {
   function applyForecastMarkerFade() {
     const scope = UI.canvas || UI.overlayHost;
     if (!scope) return;
-    const hide = UI.forecastMode;
+    const hide = UI.modMapView && UI.forecastMode;
     const targetOp = Math.max(0, Math.min(1, UI.markerOpacity / 100));
     const lockClicks = hide && targetOp <= 0.45;
     const hardHide = hide && targetOp === 0;
@@ -3732,6 +7344,28 @@ function createMapUiController(host, options) {
       UI.settingsPop = sp;
     }
 
+    if (!UI.modulesPop || UI.modulesPop.parentElement !== anchor) {
+      const mp = doc.createElement('div');
+      mp.id = '__aw_modules_pop__';
+      mp.style.display = 'none';
+      ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick', 'click'].forEach(t =>
+        mp.addEventListener(t, ev => ev.stopPropagation(), false)
+      );
+      anchor.appendChild(mp);
+      UI.modulesPop = mp;
+    }
+
+    if (!UI.sovereignBanner || UI.sovereignBanner.parentElement !== anchor) {
+      const sb = doc.createElement('div');
+      sb.id = '__aw_sovereign_banner__';
+      sb.style.display = 'none';
+      ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick', 'click'].forEach(t =>
+        sb.addEventListener(t, ev => ev.stopPropagation(), false)
+      );
+      anchor.appendChild(sb);
+      UI.sovereignBanner = sb;
+    }
+
     // 4. Bottom-left Astaria Celestial Bar
     if (!UI.astroBar || UI.astroBar.parentElement !== anchor) {
       const ab = doc.createElement('div');
@@ -3771,13 +7405,126 @@ function createMapUiController(host, options) {
     return true;
   }
 
+  function renderSovereignBanner() {
+    const sb = UI.sovereignBanner;
+    const snap = UI.snapshot;
+    if (!sb) return;
+    const asc = snap && snap.ascension;
+    if (!UI.modMapView || !asc || !asc.active) {
+      sb.style.display = 'none';
+      return;
+    }
+    const lawsTxt = asc.laws && asc.laws.length ? asc.laws.slice(0, 3).join(' · ') : '';
+    const nightConcurrent = Boolean(snap && snap.eternalNight);
+    const key = `${asc.tierLabel}|${asc.divineTitle}|${lawsTxt}|${asc.kingdomName}|${nightConcurrent}`;
+    sb.style.display = 'flex';
+    if (sb._awKey === key) return;
+    sb._awKey = key;
+
+    let html = `<span class="aw-sov-title">✦ 尊位冠冕 · ${esc(asc.tierLabel)}共鸣</span>`;
+    if (asc.divineTitle) html += `<span class="aw-sov-pill">神位·${esc(asc.divineTitle)}</span>`;
+    if (lawsTxt) html += `<span class="aw-sov-pill">法则·${esc(lawsTxt)}</span>`;
+    if (asc.kingdomName) html += `<span class="aw-sov-pill">神国·${esc(asc.kingdomName)}</span>`;
+    if (nightConcurrent) html += `<span class="aw-sov-night">☾ 永夜并发</span>`;
+    sb.innerHTML = html;
+    sb.onclick = ev => {
+      ev.stopPropagation();
+      if (snap && snap.location && UI.modMapView) {
+        UI.forecastMode = true;
+        UI.settingsOpen = false;
+        UI.modulesOpen = false;
+        UI.selectedRegionId = snap.location.regionId;
+        renderAll();
+      }
+    };
+  }
+
+  function renderModulesPop(forceRebuild) {
+    const mp = UI.modulesPop;
+    if (!mp) return;
+    if (!UI.modulesOpen) {
+      mp.style.display = 'none';
+      return;
+    }
+    mp.style.display = 'block';
+    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.modCodexEntry}|${UI.modMemoBook}`;
+    if (!forceRebuild && mp._awKey === key) return;
+    mp._awKey = key;
+
+    const rows = [
+      ['map', '地图天象视图', '气象气泡、气候渲染、星穹条与预报模式', UI.modMapView],
+      ['text', '正文天象浮窗', 'AI 正文专有天象词条高亮与随文解释卡', UI.modTextFloat],
+      ['codex', '图鉴 Wiki 入口', '天象百科图鉴与天象创作台入口', UI.modCodexEntry],
+      ['memo', '天象手札本', '旅途天象备忘录书卷（关闭仅隐藏入口，已写内容永久保留）', UI.modMemoBook]
+    ];
+
+    let html = '<div class="aw-card-head"><span style="font-weight:800;font-size:12px">⚙ 前端模块总控</span><button type="button" class="aw-close-btn" data-aw-mod-close="1">✕</button></div>';
+    rows.forEach(([id, title, desc, on]) => {
+      html += `<div class="aw-mod-row">
+        <div class="aw-mod-info"><span class="aw-mod-name">${esc(title)}</span><span class="aw-mod-desc">${esc(desc)}</span></div>
+        <button type="button" class="aw-mod-toggle ${on ? 'aw-mod-toggle--on' : ''}" data-aw-mod="${id}">${on ? '已开启' : '已关闭'}</button>
+      </div>`;
+    });
+    html += '<div class="aw-note-muted" style="margin-top:6px;padding-top:5px;border-top:1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent);font-size:10px">✦ 底层天气演算、&lt;weather_current&gt; 注入与 &lt;tp&gt; 同步永久静默运行，不受界面开关影响。</div>';
+    mp.innerHTML = html;
+
+    const closeBtn = mp.querySelector('[data-aw-mod-close]');
+    if (closeBtn) {
+      closeBtn.onclick = ev => {
+        ev.stopPropagation();
+        UI.modulesOpen = false;
+        renderToolbar();
+        renderModulesPop(true);
+      };
+    }
+    mp.querySelectorAll('[data-aw-mod]').forEach(btn => {
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        const k = btn.getAttribute('data-aw-mod');
+        if (k === 'map') {
+          UI.modMapView = !UI.modMapView;
+          if (!UI.modMapView) {
+            UI.forecastMode = false;
+            UI.selectedRegionId = null;
+            UI.settingsOpen = false;
+          }
+        } else if (k === 'text') {
+          UI.modTextFloat = !UI.modTextFloat;
+        } else if (k === 'codex') {
+          UI.modCodexEntry = !UI.modCodexEntry;
+          if (!UI.modCodexEntry) UI.codexOpen = false;
+        } else if (k === 'memo') {
+          UI.modMemoBook = !UI.modMemoBook;
+        }
+        savePrefs();
+        if (typeof opts.onModulePrefsChanged === 'function') {
+          opts.onModulePrefsChanged({
+            modMapView: UI.modMapView,
+            modTextFloat: UI.modTextFloat,
+            modCodexEntry: UI.modCodexEntry,
+            modMemoBook: UI.modMemoBook
+          });
+        }
+        renderAll(true);
+      };
+    });
+  }
+
   function renderToolbar() {
     const tb = UI.toolbar;
     if (!tb) return;
     const snap = UI.snapshot;
+    if (!UI.modMapView) {
+      UI.forecastMode = false;
+      UI.selectedRegionId = null;
+      UI.settingsOpen = false;
+    }
+    if (!UI.modCodexEntry) {
+      UI.codexOpen = false;
+    }
     let html = '';
 
-    if (!UI.forecastMode && UI.showCornerBadge && snap && snap.location) {
+    if (UI.modMapView && !UI.forecastMode && UI.showCornerBadge && snap && snap.location) {
       const reg = snap.regions && snap.regions[snap.location.regionId];
       if (reg) {
         const label = snap.location.sanctuary ? '结界晴和' : reg.base.label;
@@ -3786,18 +7533,36 @@ function createMapUiController(host, options) {
       }
     }
 
-    if (UI.forecastMode) {
+    if (UI.modMapView && UI.forecastMode) {
       const em = typeof opts.getEternalOverride === 'function' ? opts.getEternalOverride() : 'auto';
-      const showEternalPill = Boolean(snap && snap.eternalNight) || em !== 'auto';
+      const showEternalPill = Boolean(snap && snap.eternalNight) || em === 'on';
+      if (snap && snap.ascension && snap.ascension.active) {
+        html += `<span class="aw-tag-pill" title="尊位冠冕 · ${esc(snap.ascension.tierLabel)}共鸣">✦ 尊位冠冕</span>`;
+      }
       if (showEternalPill) {
-        const emText = em === 'on' ? '☾ 永夜:开' : (em === 'off' ? '☾ 永夜:关' : '☾ 永夜中');
+        const emText = em === 'on' ? '☾ 永夜:开' : '☾ 永夜中';
         html += `<button type="button" class="aw-btn aw-btn--mini aw-btn--active" data-aw-act="cycle-eternal" title="当前处于阿斯塔利亚的永夜；点击可切换 自动/开/关">${emText}</button>`;
       }
-      html += `<button type="button" class="aw-btn aw-btn--mini ${UI.codexOpen ? 'aw-btn--active' : ''}" data-aw-act="toggle-codex" title="打开阿斯塔利亚天象图鉴 Wiki（自然探索点亮 / 全览）">📖 图鉴</button>`;
-      html += `<button type="button" class="aw-btn aw-btn--mini ${UI.settingsOpen ? 'aw-btn--active' : ''}" data-aw-act="toggle-settings" title="调节城市地标显示、窗口宽窄、字号与渲染档位">⚙ 调节</button>`;
     }
 
-    html += `<button type="button" class="aw-btn ${UI.forecastMode ? 'aw-btn--active' : ''}" data-aw-act="toggle-mode">${renderWeatherIcon(UI.forecastMode ? 'celestial' : 'partly', UI.iconMode, 14)}<span>${UI.forecastMode ? '返回地图' : '天象预报'}</span></button>`;
+    if (UI.modCodexEntry && (UI.forecastMode || !UI.modMapView)) {
+      html += `<button type="button" class="aw-btn aw-btn--mini ${UI.codexOpen ? 'aw-btn--active' : ''}" data-aw-act="toggle-codex" title="打开阿斯塔利亚天象图鉴 Wiki（自然探索点亮 / 全览）">📖 图鉴</button>`;
+    }
+
+    if (UI.modMemoBook && (UI.forecastMode || !UI.modMapView) && typeof opts.onOpenMemoBook === 'function') {
+      html += `<button type="button" class="aw-btn aw-btn--mini" data-aw-act="open-memo" title="打开阿斯塔利亚天象手札（记录你的旅途感触 · 零 Token 消耗）">📓 手札</button>`;
+    }
+
+    if (UI.modMapView && UI.forecastMode) {
+      html += `<button type="button" class="aw-btn aw-btn--mini ${UI.settingsOpen ? 'aw-btn--active' : ''}" data-aw-act="toggle-settings" title="调节城市地标显示、窗口宽窄、字号与渲染档位">🎛 调节</button>`;
+    }
+
+    if (UI.modMapView) {
+      html += `<button type="button" class="aw-btn ${UI.forecastMode ? 'aw-btn--active' : ''}" data-aw-act="toggle-mode">${renderWeatherIcon(UI.forecastMode ? 'celestial' : 'partly', UI.iconMode, 14)}<span>${UI.forecastMode ? '返回地图' : '天象预报'}</span></button>`;
+    }
+
+    html += `<button type="button" class="aw-btn aw-btn--mini aw-btn--master ${UI.modulesOpen ? 'aw-btn--active' : ''}" data-aw-act="toggle-modules" title="前端模块总控（独立开关地图天象视图、正文解释浮窗、图鉴入口）">⚙</button>`;
+
     if (tb._awLastHtml === html) return;
     tb._awLastHtml = html;
     tb.innerHTML = html;
@@ -3806,8 +7571,17 @@ function createMapUiController(host, options) {
       el.onclick = ev => {
         ev.stopPropagation();
         const act = el.getAttribute('data-aw-act');
-        if (act === 'toggle-mode') {
+        if (act === 'toggle-modules') {
+          UI.modulesOpen = !UI.modulesOpen;
+          if (UI.modulesOpen) {
+            UI.settingsOpen = false;
+            UI.codexOpen = false;
+            UI.selectedRegionId = null;
+          }
+          renderAll(true);
+        } else if (act === 'toggle-mode') {
           UI.forecastMode = !UI.forecastMode;
+          UI.modulesOpen = false;
           if (!UI.forecastMode) {
             UI.selectedRegionId = null;
             UI.settingsOpen = false;
@@ -3816,14 +7590,18 @@ function createMapUiController(host, options) {
           renderAll();
         } else if (act === 'toggle-codex') {
           UI.codexOpen = !UI.codexOpen;
+          UI.modulesOpen = false;
           if (UI.codexOpen) {
             UI.settingsOpen = false;
             renderSettingsPop(false);
           }
-          renderToolbar();
-          renderCodexModal(true);
+          renderAll(true);
+        } else if (act === 'open-memo' && typeof opts.onOpenMemoBook === 'function') {
+          UI.modulesOpen = false;
+          opts.onOpenMemoBook('');
         } else if (act === 'toggle-settings') {
           UI.settingsOpen = !UI.settingsOpen;
+          UI.modulesOpen = false;
           if (UI.settingsOpen) {
             UI.selectedRegionId = null;
             UI.codexOpen = false;
@@ -3832,6 +7610,7 @@ function createMapUiController(host, options) {
             renderCodexModal(false);
           }
           renderToolbar();
+          renderModulesPop(false);
           renderSettingsPop(true);
         } else if (act === 'cycle-eternal') {
           const cur = typeof opts.getEternalOverride === 'function' ? opts.getEternalOverride() : 'auto';
@@ -3841,9 +7620,10 @@ function createMapUiController(host, options) {
               renderAll(true);
             });
           }
-        } else if (act === 'open-cur' && snap && snap.location) {
+        } else if (act === 'open-cur' && snap && snap.location && UI.modMapView) {
           UI.forecastMode = true;
           UI.settingsOpen = false;
+          UI.modulesOpen = false;
           UI.selectedRegionId = snap.location.regionId;
           renderAll();
         }
@@ -3854,7 +7634,7 @@ function createMapUiController(host, options) {
   function renderSettingsPop(forceRebuild) {
     const sp = UI.settingsPop;
     if (!sp) return;
-    if (!UI.forecastMode || !UI.settingsOpen) {
+    if (!UI.modMapView || !UI.forecastMode || !UI.settingsOpen) {
       sp.style.display = 'none';
       return;
     }
@@ -3924,7 +7704,7 @@ function createMapUiController(host, options) {
       </div>
     </div>`;
 
-    html += `<div class="aw-set-row">
+    html += `<div class="aw-set-row aw-set-row--subtle">
       <div class="aw-set-head"><span>永夜试演覆写</span><span class="aw-set-val">${em === 'on' ? '强制开' : (em === 'off' ? '强制关' : '自动识别')}</span></div>
       <div class="aw-chip-row">
         <button type="button" class="aw-chip ${em === 'auto' ? 'aw-chip--on' : ''}" data-aw-act="eternal-auto">自动</button>
@@ -4280,7 +8060,7 @@ function createMapUiController(host, options) {
     const snap = UI.snapshot;
     if (!UI.svg || !UI.badgesHost) return;
 
-    const show = UI.forecastMode && snap && snap.regions;
+    const show = UI.modMapView && UI.forecastMode && snap && snap.regions;
     const showSvg = show && UI.fxLevel !== 'off';
     const showFx = show && UI.fxLevel === 'dynamic';
     UI.svg.style.display = showSvg ? 'block' : 'none';
@@ -4437,7 +8217,7 @@ function createMapUiController(host, options) {
     const ab = UI.astroBar;
     const snap = UI.snapshot;
     if (!ab) return;
-    if (!UI.forecastMode || !snap || !snap.time || !snap.celestial) {
+    if (!UI.modMapView || !UI.forecastMode || !snap || !snap.time || !snap.celestial) {
       ab.style.display = 'none';
       return;
     }
@@ -4587,7 +8367,7 @@ function createMapUiController(host, options) {
     const snap = UI.snapshot;
     if (!dc) return;
     const rid = UI.selectedRegionId;
-    if (!UI.forecastMode || !rid || !snap || !snap.regions || !snap.regions[rid]) {
+    if (!UI.modMapView || !UI.forecastMode || !rid || !snap || !snap.regions || !snap.regions[rid]) {
       dc.style.display = 'none';
       return;
     }
@@ -4612,7 +8392,7 @@ function createMapUiController(host, options) {
     dc._awKey = cardKey;
 
     let html = '<div class="aw-card-head">';
-    html += `<div class="aw-card-title">${renderWeatherIcon(reg.special ? reg.special.icon : reg.base.icon, UI.iconMode, 18)}<span>${esc(reg.name)}</span>${isHere ? '<span class="aw-tag-pill">当前所在</span>' : ''}${reg.narrativeSync ? `<span class="aw-tag-pill" title="已自动从正文${esc(reg.narrativeSync.source)}同步最新气象">${esc(reg.narrativeSync.source)}同步</span>` : ''}</div>`;
+    html += `<div class="aw-card-title">${renderWeatherIcon(reg.special ? reg.special.icon : reg.base.icon, UI.iconMode, 18)}<span>${esc(reg.name)}</span>${isHere ? '<span class="aw-tag-pill">当前所在</span>' : ''}${isHere && snap.ascension && snap.ascension.active ? `<span class="aw-tag-pill" title="尊位冠冕共鸣">✦ ${esc(snap.ascension.tierLabel)}</span>` : ''}${reg.narrativeSync ? `<span class="aw-tag-pill" title="已自动从正文${esc(reg.narrativeSync.source)}同步最新气象">${esc(reg.narrativeSync.source)}同步</span>` : ''}</div>`;
     html += '<button type="button" class="aw-close-btn" data-aw-close="1">✕</button>';
     html += '</div>';
 
@@ -4648,7 +8428,7 @@ function createMapUiController(host, options) {
       html += `<div class="aw-card-sec"><div class="aw-special-box ${reg.hasDisaster ? 'aw-special-box--disaster' : ''}"><b>${reg.hasDisaster ? '⚠ 灾厄警报' : '✦ 正在显现'}：${esc(reg.special.name)}</b><br>${esc(reg.special.summary)}</div></div>`;
     }
 
-    if (isHere && snap.localSurprise) {
+    if (isHere && snap.localSurprise && (!reg.special || reg.special.name !== snap.localSurprise.name)) {
       html += `<div class="aw-card-sec"><div class="aw-special-box"><b>✧ 局部偶遇天象：${esc(snap.localSurprise.name)}</b><br>${esc(snap.localSurprise.summary)}</div></div>`;
     }
 
@@ -4815,7 +8595,11 @@ function createMapUiController(host, options) {
   ];
 
   function isDevEditionAvailable() {
-    return (typeof ASTARIA_EDITION === 'undefined' || ASTARIA_EDITION === 'dev') && typeof buildTavernWorldbookEntry === 'function';
+    return typeof buildTavernWorldbookEntry === 'function';
+  }
+
+  function isPlayerEdition() {
+    return typeof ASTARIA_EDITION !== 'undefined' && ASTARIA_EDITION === 'player';
   }
 
   function formatLoreSections(rawContent, entryName, fallbackSummary, themeId) {
@@ -4878,6 +8662,7 @@ function createMapUiController(host, options) {
     };
 
     sections.forEach(sec => {
+      if (/^(?:图鉴配图|配图|插图|图片)$/.test(sec.key)) return;
       const text = sec.lines.join('\n').trim();
       if (!text && !sec.key) return;
       if (META_KEYS.test(sec.key)) {
@@ -4912,12 +8697,23 @@ function createMapUiController(host, options) {
         <button type="button" class="aw-chip" data-aw-dev="copy-guide">复制二创格式规范</button>
       </div>
     </div>`;
+    const cleanPreviewImg = String(f.imageUrl || '').trim().replace(/^["'“‘<\s]+|["'”’>\s]+$/g, '');
+    const previewImgHtml = /^https?:\/\/[^\s"'<>]+$/i.test(cleanPreviewImg)
+      ? `<div class="aw-codex-img-wrap" style="margin-top:6px"><img class="aw-codex-img" src="${esc(cleanPreviewImg)}" alt="${esc(f.name || '配图预览')}" loading="lazy"></div>`
+      : '';
     html += `<div class="aw-lore-sec ${themeCls}" style="border-style:solid">
       <div class="aw-card-title">${renderWeatherIcon(f.icon === 'auto' ? 'celestial' : f.icon, UI.iconMode, 16)}<span>${esc(f.name || '未命名天象')}</span><span class="aw-tag-pill">${esc(meta.label)}</span></div>
+      ${previewImgHtml}
       ${formatLoreSections(rawContent, f.name, f.summary, UI.codexTheme)}
     </div>`;
     html += `<div><div class="aw-sec-label">即将写入世界书的标准原文（标题: [DLC][${esc(meta.cat)}][${esc(f.name || '未命名天象')}]）</div><div class="aw-dev-raw">${esc(rawContent)}</div></div>`;
     previewEl.innerHTML = html;
+    const prevImg = previewEl.querySelector('.aw-codex-img');
+    if (prevImg) {
+      prevImg.onerror = () => {
+        if (prevImg.parentElement) prevImg.parentElement.style.display = 'none';
+      };
+    }
 
     const copyRaw = previewEl.querySelector('[data-aw-dev="copy-raw"]');
     if (copyRaw) {
@@ -5028,6 +8824,7 @@ function createMapUiController(host, options) {
       <div class="aw-dev-row"><label>预报简介（地图与概率条悬停展示，可选）</label><input type="text" class="aw-dev-inp" value="${esc(f.summary)}" placeholder="一句话简述" data-aw-dev-inp="summary"></div>
       <div class="aw-dev-row"><label>形成源头（可选）</label><input type="text" class="aw-dev-inp" value="${esc(f.source)}" placeholder="如：魔力涌流与霜气交融" data-aw-dev-inp="source"></div>
     </div>`;
+    fh += `<div class="aw-dev-row"><label>图鉴配图外链（选填，支持 imgBB 等直链，留空则零占位）</label><input type="text" class="aw-dev-inp" value="${esc(f.imageUrl || '')}" placeholder="https://i.ibb.co/..." data-aw-dev-inp="imageUrl"></div>`;
 
     fh += `<div class="aw-dev-row"><label>旅人手记 / 星象纪要（显示为图鉴引言框）</label><textarea class="aw-dev-ta" placeholder="第一人称旅途见闻…" data-aw-dev-ta="quote">${esc(f.quote)}</textarea></div>`;
     fh += `<div class="aw-dev-row"><label>景象（核心视觉描写，推荐必填）</label><textarea class="aw-dev-ta" placeholder="天空与大地呈现出什么异象…" data-aw-dev-ta="scene">${esc(f.scene)}</textarea></div>`;
@@ -5036,7 +8833,9 @@ function createMapUiController(host, options) {
     fh += `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:4px">
       <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-dev="save">💾 保存并写入所选世界书</button>
       <button type="button" class="aw-btn aw-btn--mini" data-aw-dev="reset">清空表单</button>
-      <span class="aw-note-muted" data-aw-dev-status="1">${esc(f.statusMsg || '')}</span>
+      <button type="button" class="aw-btn aw-btn--mini" data-aw-dev="reload-page" title="保存并挂载世界书后，刷新网页即可立即重新读取并搜到新增条目">🔄 刷新网页生效</button>
+      <button type="button" class="aw-chip" style="margin-left:auto" data-aw-dev="rewatch-covenant" title="重温共创公约与蛋黄鸟派序言寄语">📜 重温公约与寄语</button>
+      <span class="aw-note-muted" data-aw-dev-status="1" style="width:100%;line-height:1.5">${esc(f.statusMsg || '')}</span>
     </div>`;
 
     formDiv.innerHTML = fh;
@@ -5087,12 +8886,24 @@ function createMapUiController(host, options) {
         if (act === 'mode-existing') { f.bookMode = 'existing'; renderDevStudioPane(shell); }
         else if (act === 'mode-new') { f.bookMode = 'new'; renderDevStudioPane(shell); }
         else if (act === 'all-regions') { f.allRegions = true; f.regionIds = []; renderDevStudioPane(shell); }
-        else if (act === 'reset') {
+        else if (act === 'rewatch-covenant') {
+          UI.codexDevOpen = false;
+          UI.codexCovenantOpen = true;
+          UI._covChecks = COVENANT_CLAUSES.map(() => true);
+          renderCodexModal(true);
+        } else if (act === 'reset') {
           UI.devForm = createDefaultDevForm();
           UI.devForm.bookMode = f.bookMode;
           UI.devForm.targetBook = f.targetBook;
           UI.devForm.newBookName = f.newBookName;
           renderDevStudioPane(shell);
+        } else if (act === 'reload-page') {
+          try {
+            const topW = (host && host.top) || host;
+            if (topW && topW.location && typeof topW.location.reload === 'function') {
+              topW.location.reload();
+            }
+          } catch (e) { /* ignore */ }
         } else if (act === 'save') {
           Promise.resolve(savePhenomenonToWorldbook(host, f)).then(res => {
             if (!res || !res.ok) {
@@ -5101,7 +8912,10 @@ function createMapUiController(host, options) {
               if (stEl) stEl.textContent = f.statusMsg;
               return;
             }
-            f.statusMsg = `✓ 已${res.replaced ? '更新' : '新增'} ${res.entryName} -> ${res.book}（共${res.count}条）`;
+            f.statusMsg = `✓ 已${res.replaced ? '更新' : '新增'} ${res.entryName} -> ${res.book}（共${res.count}条）` +
+              (f.bindGlobal
+                ? ' · 已挂载全局世界书！请记得刷新网页（或点击上方「🔄 刷新网页生效」），只有刷新网页后脚本才会重新读取世界书，从而搜索到新增条目。'
+                : ' · 请记得在启用目标世界书后刷新网页，只有刷新网页后脚本才会重新读取，从而搜索到新增条目。');
             const refreshP = typeof opts.refreshCatalog === 'function' ? opts.refreshCatalog() : Promise.resolve();
             Promise.resolve(refreshP).then(() => {
               const stEl = formDiv.querySelector('[data-aw-dev-status]');
@@ -5167,18 +8981,132 @@ function createMapUiController(host, options) {
     return cm._awShell;
   }
 
+  function playCurtainReveal(cm, onDone) {
+    const doc = UI.doc;
+    if (!cm || !doc) {
+      if (typeof onDone === 'function') onDone();
+      return;
+    }
+    const prev = cm.querySelector('.aw-curtain-stage');
+    if (prev && typeof prev.remove === 'function') prev.remove();
+
+    const stage = doc.createElement('div');
+    stage.setAttribute('class', 'aw-curtain-stage');
+    stage.innerHTML = `
+      <div class="aw-curtain-panel aw-curtain-left"></div>
+      <div class="aw-curtain-panel aw-curtain-right"></div>
+      <div class="aw-curtain-msg">
+        <div>“${esc(AUTHOR_DEDICATION.line1)}”<br>“${esc(AUTHOR_DEDICATION.line2)}”</div>
+        <div style="margin-top:8px;font-size:12px;letter-spacing:1.2px;color:#fde68a;opacity:0.92">—— ${esc(AUTHOR_DEDICATION.author || '蛋黄鸟派')}</div>
+        <div class="aw-curtain-skip" data-aw-curtain-skip="1">轻点此处即可步入舞台 ✦</div>
+      </div>
+    `;
+    cm.appendChild(stage);
+
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      stage.style.opacity = '0';
+      setTimeout(() => {
+        if (typeof stage.remove === 'function') stage.remove();
+        if (typeof onDone === 'function') onDone();
+      }, 280);
+    };
+
+    setTimeout(() => {
+      if (stage.classList && typeof stage.classList.add === 'function') {
+        stage.classList.add('aw-curtain-stage--open');
+      } else {
+        stage.className = 'aw-curtain-stage aw-curtain-stage--open';
+      }
+    }, 30);
+
+    stage.onclick = ev => {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      finish();
+    };
+  }
+
+  function renderCovenantScrollPane(shell) {
+    shell.bodyDiv.setAttribute('class', 'aw-covenant-wrap');
+    const clauses = Array.isArray(COVENANT_CLAUSES) ? COVENANT_CLAUSES : [];
+    if (!Array.isArray(UI._covChecks) || UI._covChecks.length !== clauses.length) {
+      UI._covChecks = clauses.map(() => Boolean(UI.covenantSigned));
+    }
+    const allChecked = clauses.length > 0 && UI._covChecks.every(Boolean);
+
+    let html = `<div class="aw-covenant-scroll">
+      <div class="aw-covenant-title">📜 《阿斯塔利亚 · 天象共创公约》</div>
+      <div class="aw-covenant-sub">原作者 / 共创发起：<b>蛋黄鸟派</b> ｜ 在推开天象创作台的幕布前，请逐项确认并共护这份约定</div>
+      <div class="aw-covenant-heart">喜欢这份内容的话，记得给我的帖子和创意工坊版本点个心！这很重要！</div>`;
+
+    clauses.forEach((c, idx) => {
+      const ck = Boolean(UI._covChecks[idx]);
+      html += `<label class="aw-cov-clause">
+        <input type="checkbox" ${ck ? 'checked' : ''} data-aw-cov-chk="${idx}">
+        <div><div style="font-weight:700;font-size:12px">${idx + 1}. ${esc(c.title)}</div><div class="aw-note-muted" style="margin-top:2px;line-height:1.55">${esc(c.desc)}</div></div>
+      </label>`;
+    });
+
+    html += `<div class="aw-cov-actions">
+      <button type="button" class="aw-btn aw-btn--mini" data-aw-cov-act="cancel">暂不签署，返回图鉴</button>
+      <button type="button" class="aw-btn aw-btn--active ${allChecked ? '' : 'aw-btn--disabled'}" ${allChecked ? '' : 'disabled'} data-aw-cov-act="sign">${UI.covenantSigned ? '✦ 重温帷幕寄语并步入舞台' : '✦ 签署公约，步入舞台'}</button>
+    </div>
+    <div class="aw-cov-tip">${esc(COVENANT_AUTHOR_TIP)}</div>
+    </div>`;
+
+    shell.bodyDiv.innerHTML = html;
+    shell.bodyDiv.querySelectorAll('[data-aw-cov-chk]').forEach(inp => {
+      inp.onchange = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        const i = Number(inp.getAttribute('data-aw-cov-chk'));
+        if (isFinite(i)) {
+          UI._covChecks[i] = Boolean(inp.checked);
+          renderCovenantScrollPane(shell);
+        }
+      };
+    });
+
+    const cancelBtn = shell.bodyDiv.querySelector('[data-aw-cov-act="cancel"]');
+    if (cancelBtn) {
+      cancelBtn.onclick = ev => {
+        ev.stopPropagation();
+        UI.codexCovenantOpen = false;
+        renderCodexModal(true);
+      };
+    }
+    const signBtn = shell.bodyDiv.querySelector('[data-aw-cov-act="sign"]');
+    if (signBtn) {
+      signBtn.onclick = ev => {
+        ev.stopPropagation();
+        if (!UI._covChecks.every(Boolean)) return;
+        UI.covenantSigned = true;
+        savePrefs();
+        UI.codexCovenantOpen = false;
+        playCurtainReveal(UI.codexModal, () => {
+          UI.codexDevOpen = true;
+          renderCodexModal(true);
+        });
+      };
+    }
+  }
+
   function renderCodexModal(forceRebuild) {
     const cm = UI.codexModal;
     const snap = UI.snapshot;
     if (!cm) return;
-    if (!UI.forecastMode || !UI.codexOpen) {
+    if (!UI.modCodexEntry || !UI.codexOpen) {
       cm.style.display = 'none';
       return;
     }
     cm.style.display = 'flex';
 
     const isDev = isDevEditionAvailable();
-    if (!isDev && UI.codexDevOpen) UI.codexDevOpen = false;
+    if (!isDev) {
+      UI.codexDevOpen = false;
+      UI.codexCovenantOpen = false;
+    }
     const cat = typeof opts.getCatalog === 'function' ? opts.getCatalog() : null;
     const entries = (cat && Array.isArray(cat.enabled)) ? cat.enabled : [];
     const codex = (typeof opts.getCodex === 'function' ? opts.getCodex() : null) || { unlocked: {} };
@@ -5187,7 +9115,7 @@ function createMapUiController(host, options) {
     const candMap = {};
     ((curReg && curReg.candidates) || []).forEach(c => { candMap[c.name] = c; });
 
-    const stateKey = `${entries.length}|${Object.keys(unlocked).length}|${curReg ? curReg.id : ''}|${((curReg && curReg.candidates) || []).length}|${UI.codexBrowseAll}|${UI.codexFilterStatus}|${UI.codexFilterTier}|${UI.codexSearch}|${UI.codexSelectedName}|${UI.codexTheme}|${UI.codexDevOpen}|${UI.iconMode}`;
+    const stateKey = `${entries.length}|${Object.keys(unlocked).length}|${curReg ? curReg.id : ''}|${((curReg && curReg.candidates) || []).length}|${UI.codexBrowseAll}|${UI.codexFilterStatus}|${UI.codexFilterTier}|${UI.codexSearch}|${UI.codexSelectedName}|${UI.codexTheme}|${UI.codexDevOpen}|${UI.codexCovenantOpen}|${UI.iconMode}`;
     if (!forceRebuild && cm._awKey === stateKey) return;
     cm._awKey = stateKey;
 
@@ -5195,7 +9123,7 @@ function createMapUiController(host, options) {
     if (!shell.isComposing() && shell.searchInp.value !== (UI.codexSearch || '')) {
       shell.searchInp.value = UI.codexSearch || '';
     }
-    shell.filtersDiv.style.display = UI.codexDevOpen ? 'none' : 'flex';
+    shell.filtersDiv.style.display = (UI.codexDevOpen || UI.codexCovenantOpen) ? 'none' : 'flex';
 
     const searchLow = String(UI.codexSearch || '').trim().toLowerCase();
     const totalCount = entries.length;
@@ -5230,18 +9158,19 @@ function createMapUiController(host, options) {
     let selected = filtered.find(e => e.name === UI.codexSelectedName) || entries.find(e => e.name === UI.codexSelectedName) || filtered[0] || null;
     if (selected && !UI.codexSelectedName) UI.codexSelectedName = selected.name;
 
-    // 1. Update Header (with 4 Codex Theme Switcher chips + Dev Studio button in Dev Edition)
-    const headKey = `${unlockedCount}|${totalCount}|${senseCount}|${UI.codexBrowseAll}|${UI.codexTheme}|${UI.codexDevOpen}|${isDev}`;
+    // 1. Update Header (with 4 Codex Theme Switcher chips + Creator Studio button)
+    const inStudio = UI.codexDevOpen || UI.codexCovenantOpen;
+    const headKey = `${unlockedCount}|${totalCount}|${senseCount}|${UI.codexBrowseAll}|${UI.codexTheme}|${inStudio}|${isDev}`;
     if (shell.headDiv._awKey !== headKey) {
       shell.headDiv._awKey = headKey;
       const themeChips = CODEX_THEMES.map(([tid, lbl]) =>
         `<button type="button" class="aw-chip ${UI.codexTheme === tid ? 'aw-chip--on' : ''}" data-aw-cx="theme-${tid}">${lbl}</button>`
       ).join('');
       const devBtn = isDev
-        ? `<button type="button" class="aw-chip ${UI.codexDevOpen ? 'aw-chip--on' : ''}" data-aw-cx="toggle-dev" title="开发者工作台：新增自定义天象条目并写入任意世界书">${UI.codexDevOpen ? '← 返回图鉴' : '✍ 新增天象'}</button>`
+        ? `<button type="button" class="aw-chip ${inStudio ? 'aw-chip--on' : ''}" data-aw-cx="toggle-dev" title="天象创作台：人工书写自定义天象并写入任意世界书">${inStudio ? '← 返回图鉴' : '✍ 天象创作台'}</button>`
         : '';
 
-      shell.headDiv.innerHTML = `<div class="aw-card-title">📖 阿斯塔利亚天象图鉴 <span class="aw-tag-pill">已收录 ${unlockedCount}/${totalCount}</span>${senseCount ? `<span class="aw-tag-pill">本区感应 ${senseCount}</span>` : ''}</div>
+      shell.headDiv.innerHTML = `<div class="aw-card-title">📖 阿斯塔利亚天象图鉴 <span class="aw-note-muted" style="font-size:10px;font-weight:500">原案·蛋黄鸟派</span> <span class="aw-tag-pill">已收录 ${unlockedCount}/${totalCount}</span>${senseCount ? `<span class="aw-tag-pill">本区感应 ${senseCount}</span>` : ''}</div>
         <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
           <div class="aw-codex-themes" title="切换图鉴美化排版风格">${themeChips}</div>
           ${devBtn}
@@ -5264,6 +9193,7 @@ function createMapUiController(host, options) {
           ev.stopPropagation();
           UI.codexBrowseAll = !UI.codexBrowseAll;
           UI.codexDevOpen = false;
+          UI.codexCovenantOpen = false;
           renderCodexModal(true);
         };
       }
@@ -5271,7 +9201,15 @@ function createMapUiController(host, options) {
       if (togDev) {
         togDev.onclick = ev => {
           ev.stopPropagation();
-          UI.codexDevOpen = !UI.codexDevOpen;
+          if (UI.codexDevOpen || UI.codexCovenantOpen) {
+            UI.codexDevOpen = false;
+            UI.codexCovenantOpen = false;
+          } else if (isPlayerEdition() && !UI.covenantSigned) {
+            UI._covChecks = (COVENANT_CLAUSES || []).map(() => false);
+            UI.codexCovenantOpen = true;
+          } else {
+            UI.codexDevOpen = true;
+          }
           renderCodexModal(true);
         };
       }
@@ -5286,6 +9224,11 @@ function createMapUiController(host, options) {
           }
         };
       });
+    }
+
+    if (UI.codexCovenantOpen && isDev) {
+      renderCovenantScrollPane(shell);
+      return;
     }
 
     if (UI.codexDevOpen && isDev) {
@@ -5323,6 +9266,12 @@ function createMapUiController(host, options) {
         };
       });
     }
+
+    const prevListEl = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('.aw-codex-list') : null;
+    const prevListScroll = prevListEl ? (prevListEl.scrollTop || 0) : 0;
+    const curFilterSig = `${UI.codexBrowseAll}|${UI.codexFilterStatus}|${UI.codexFilterTier}|${UI.codexSearch}`;
+    const shouldKeepListScroll = UI._lastCxFilterSig === curFilterSig;
+    UI._lastCxFilterSig = curFilterSig;
 
     // 3. Update Body List + Formatted Pokedex Reader
     let bHtml = '<div class="aw-codex-list">';
@@ -5366,19 +9315,51 @@ function createMapUiController(host, options) {
         </div>`;
         bHtml += '<div class="aw-lore-hook"><div class="aw-lore-lbl">⚑ 探索提示</div><div class="aw-lore-txt">在对应地带满足气象与时令条件、或身处高概率感应区即可自然点亮并收录本条目；也可点击右上「当前:探索图鉴」切至全览模式直接查阅。</div></div>';
       } else {
-        bHtml += `<div class="aw-card-title">${renderWeatherIcon(selected.iconKey, UI.iconMode, 18)}<span>${esc(selected.name)}</span><span class="aw-tag-pill">${esc(TIER_NAMES[selected.tier] || selected.tier)}</span></div>`;
+        const memoBtnHtml = (UI.modMemoBook && typeof opts.onOpenMemoBook === 'function')
+          ? `<button type="button" class="aw-chip" style="margin-left:auto" data-aw-cx-memo="${esc(selected.name)}" title="在天象手札本中书写此天象的旅途感想（零Token消耗）">✎ 记入天象手札</button>`
+          : '';
+        bHtml += `<div class="aw-card-title">${renderWeatherIcon(selected.iconKey, UI.iconMode, 18)}<span>${esc(selected.name)}</span><span class="aw-tag-pill">${esc(TIER_NAMES[selected.tier] || selected.tier)}</span>${memoBtnHtml}</div>`;
         if (unl) {
           bHtml += `<div class="aw-note-muted" style="margin-top:4px">★ 首次收录：${esc(unl.firstAt || '本存档')} · ${esc(unl.region || '阿斯塔利亚')}</div>`;
         } else if (cand) {
           bHtml += `<div class="aw-special-box" style="margin-top:6px"><b>${cand.isHighProb ? '◎ 高概率感应就绪' : '◌ 当前地区可触发'}</b>：此刻在「${esc(curReg.shortName)}」的数学触发概率约为 <b>${cand.probPct}%</b>${cand.isChased ? '（✦ 含你的主动寻象共鸣加成）' : ''}。</div>`;
         }
         bHtml += `<div class="aw-note-muted" style="margin-top:6px">收录范围：${esc(regionHint)} ｜ 时令窗口：${esc(monthHint)}</div>`;
+        if (selected.imageUrl) {
+          bHtml += `<div class="aw-codex-img-wrap" data-aw-cx-img-wrap="1" title="点击查看大图"><img class="aw-codex-img" src="${esc(selected.imageUrl)}" alt="${esc(selected.name)}" loading="lazy" data-aw-cx-img="1"><span class="aw-codex-img-hint">🔍 点击看大图</span></div>`;
+        }
         bHtml += formatLoreSections(selected.content, selected.name, selected.summary, UI.codexTheme);
       }
     }
     bHtml += '</div>';
 
     shell.bodyDiv.innerHTML = bHtml;
+    const nextListEl = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('.aw-codex-list') : null;
+    if (nextListEl && shouldKeepListScroll && prevListScroll > 0) {
+      nextListEl.scrollTop = prevListScroll;
+    }
+    const memoJumpBtn = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('[data-aw-cx-memo]') : null;
+    if (memoJumpBtn && typeof opts.onOpenMemoBook === 'function') {
+      memoJumpBtn.onclick = ev => {
+        ev.stopPropagation();
+        const nm = memoJumpBtn.getAttribute('data-aw-cx-memo') || '';
+        opts.onOpenMemoBook(nm);
+      };
+    }
+    const cxImg = shell.bodyDiv.querySelector('[data-aw-cx-img]');
+    const cxImgWrap = shell.bodyDiv.querySelector('[data-aw-cx-img-wrap]');
+    if (cxImg) {
+      cxImg.onerror = () => {
+        if (cxImgWrap && typeof cxImgWrap.remove === 'function') cxImgWrap.remove();
+        else if (cxImgWrap && cxImgWrap.style) cxImgWrap.style.display = 'none';
+      };
+    }
+    if (cxImgWrap && selected && selected.imageUrl) {
+      cxImgWrap.onclick = ev => {
+        ev.stopPropagation();
+        openImageLightbox(UI.doc, selected.imageUrl, selected.name, TIER_NAMES[selected.tier] || selected.tier);
+      };
+    }
     shell.bodyDiv.querySelectorAll('[data-aw-cx-pick]').forEach(b => {
       b.onclick = ev => {
         ev.stopPropagation();
@@ -5391,6 +9372,8 @@ function createMapUiController(host, options) {
   function renderAll(forceRebuild) {
     applyForecastMarkerFade();
     renderToolbar();
+    renderSovereignBanner();
+    renderModulesPop(Boolean(forceRebuild));
     renderSettingsPop(Boolean(forceRebuild));
     renderVeilAndBadges();
     renderAstroBar();
@@ -5432,7 +9415,7 @@ function createMapUiController(host, options) {
       canvas.querySelectorAll('#__aw_veil_svg__, #__aw_fx_canvas__').forEach(el => el.remove());
       const par = canvas.parentElement;
       if (par) {
-        par.querySelectorAll('#__aw_badges__, #__aw_toolbar__, #__aw_settings_pop__, #__aw_astro_bar__, #__aw_detail_card__, #__aw_codex_modal__').forEach(el => el.remove());
+        par.querySelectorAll('#__aw_badges__, #__aw_toolbar__, #__aw_settings_pop__, #__aw_modules_pop__, #__aw_sovereign_banner__, #__aw_astro_bar__, #__aw_detail_card__, #__aw_codex_modal__').forEach(el => el.remove());
       }
       if (canvas.classList) {
         canvas.classList.remove('aw-markers-locked');
@@ -5468,6 +9451,8 @@ function createMapUiController(host, options) {
     UI.badgesHost = null;
     UI.toolbar = null;
     UI.settingsPop = null;
+    UI.modulesPop = null;
+    UI.sovereignBanner = null;
     UI.astroBar = null;
     UI.detailCard = null;
     UI.codexModal = null;
@@ -5506,6 +9491,8 @@ function createMapUiController(host, options) {
             UI.badgesHost = null;
             UI.toolbar = null;
             UI.settingsPop = null;
+            UI.modulesPop = null;
+            UI.sovereignBanner = null;
             UI.astroBar = null;
             UI.detailCard = null;
             UI.codexModal = null;
@@ -5566,10 +9553,23 @@ function createMapUiController(host, options) {
     resetMap();
   }
 
+  function openCodexForTerm(termName) {
+    if (!UI.modCodexEntry) return false;
+    UI.codexSelectedName = String(termName || '');
+    UI.codexOpen = true;
+    UI.codexDevOpen = false;
+    UI.codexCovenantOpen = false;
+    UI.settingsOpen = false;
+    UI.modulesOpen = false;
+    renderAll(true);
+    return true;
+  }
+
   return {
     UI,
     start,
     notifyUpdated,
+    openCodexForTerm,
     destroy,
     findMap,
     detectMessageId
@@ -5580,6 +9580,122 @@ function createMapUiController(host, options) {
 // Main TavernHelper Orchestrator for Astaria World Weather & Celestial Forecast
 const SEED_KEY = 'astaria_weather_seed';
 const ETERNAL_MODE_KEY = 'astaria_weather_eternal_mode';
+const AUTO_RELOAD_VER_KEY = '__astaria_weather_auto_reloaded_ver__';
+const SCRIPT_VERSION = '1.2.0';
+
+function scheduleInitialAutoReload(host, opts) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const o = opts || {};
+  let topW = h;
+  try { if (h.top) topW = h.top; } catch (e) { topW = h; }
+  const loc = (topW && topW.location) || h.location;
+  if (!loc || typeof loc.reload !== 'function') {
+    return { scheduled: false, reason: 'no_reload_api' };
+  }
+  const storage = (topW && topW.localStorage) || h.localStorage || (typeof localStorage !== 'undefined' ? localStorage : null);
+  if (!storage || typeof storage.getItem !== 'function' || typeof storage.setItem !== 'function') {
+    return { scheduled: false, reason: 'no_storage' };
+  }
+  const buildToken = (o.buildToken != null && String(o.buildToken))
+    ? String(o.buildToken)
+    : ((typeof ASTARIA_BUILD_TOKEN !== 'undefined' && ASTARIA_BUILD_TOKEN) ? String(ASTARIA_BUILD_TOKEN) : SCRIPT_VERSION);
+
+  let reloadingNow = false;
+  if (topW && topW !== h && !h.__awUnloadHooked && typeof h.addEventListener === 'function') {
+    h.__awUnloadHooked = true;
+    const markStopped = () => {
+      if (reloadingNow) return;
+      try { topW.__awStoppedInSameTab = true; } catch (e) { /* ignore */ }
+    };
+    try {
+      h.addEventListener('pagehide', markStopped);
+      h.addEventListener('unload', markStopped);
+    } catch (e) { /* ignore */ }
+  }
+
+  let reimportedInTab = false;
+  try {
+    reimportedInTab = Boolean(topW && topW !== h && topW.__awStoppedInSameTab === true);
+    if (storage.getItem(AUTO_RELOAD_VER_KEY) === buildToken && !reimportedInTab) {
+      return { scheduled: false, reason: 'already_reloaded' };
+    }
+  } catch (e) {
+    return { scheduled: false, reason: 'storage_error' };
+  }
+
+  const totalSec = typeof o.seconds === 'number' && isFinite(o.seconds) ? Math.max(1, Math.round(o.seconds)) : 5;
+  const stepMs = typeof o.stepMs === 'number' && isFinite(o.stepMs) ? Math.max(5, Math.round(o.stepMs)) : 1000;
+  let rem = totalSec;
+  let timer = null;
+  let notice = null;
+
+  const doc = (topW && topW.document) || h.document;
+  const renderNotice = () => {
+    if (!doc || !doc.body || typeof doc.createElement !== 'function') return;
+    if (!notice) {
+      notice = doc.getElementById('__aw_reload_notice__') || doc.createElement('div');
+      notice.id = '__aw_reload_notice__';
+      notice.style.cssText = [
+        'position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:99995;',
+        'max-width:min(520px,calc(100vw - 24px));padding:9px 14px;border-radius:10px;',
+        'display:flex;align-items:center;gap:8px;flex-wrap:wrap;',
+        'border:1px solid var(--theme-card-border,rgba(145,114,70,0.58));',
+        'background:var(--theme-card-bg,rgba(248,241,226,0.97));',
+        'color:var(--theme-text-primary,#2b2015);',
+        'font:12px/1.55 "Noto Serif SC","Noto Sans SC","Microsoft YaHei",serif;',
+        'box-shadow:0 10px 28px rgba(0,0,0,0.34);backdrop-filter:blur(6px);'
+      ].join('');
+      if (!notice.parentElement) doc.body.appendChild(notice);
+    }
+    notice.innerHTML = `<span style="flex:1;min-width:190px">✦ 《阿斯塔利亚 · 世界天象预报 v${SCRIPT_VERSION}》（创作者：<b>蛋黄鸟派</b>）已启用，<b>${rem} 秒</b>后将自动刷新网页以确保世界书与天象完整载入…</span>` +
+      '<button type="button" data-aw-rld="now" style="padding:3px 9px;border-radius:999px;cursor:pointer;font-size:11px;font-weight:700;border:1px solid var(--theme-primary-bg,#8b3a2b);background:var(--theme-primary-bg,#8b3a2b);color:var(--theme-primary-text,#fffaf0)">立即刷新</button>' +
+      '<button type="button" data-aw-rld="cancel" style="padding:3px 8px;border-radius:999px;cursor:pointer;font-size:11px;border:1px solid var(--theme-card-border,rgba(145,114,70,0.5));background:transparent;color:var(--theme-text-secondary,#5a4632)">暂不刷新</button>';
+    const nowBtn = notice.querySelector ? notice.querySelector('[data-aw-rld="now"]') : null;
+    if (nowBtn) nowBtn.onclick = () => doReload();
+    const cancelBtn = notice.querySelector ? notice.querySelector('[data-aw-rld="cancel"]') : null;
+    if (cancelBtn) cancelBtn.onclick = () => cancel();
+  };
+
+  const cleanup = () => {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    if (notice && typeof notice.remove === 'function') notice.remove();
+    notice = null;
+  };
+
+  const markDone = () => {
+    try { storage.setItem(AUTO_RELOAD_VER_KEY, buildToken); } catch (e) { /* ignore */ }
+    try { if (topW && topW !== h) topW.__awStoppedInSameTab = false; } catch (e) { /* ignore */ }
+  };
+
+  const doReload = () => {
+    reloadingNow = true;
+    cleanup();
+    markDone();
+    try { loc.reload(); } catch (e) { /* ignore */ }
+  };
+
+  const cancel = () => {
+    cleanup();
+    markDone();
+  };
+
+  const tick = () => {
+    rem -= 1;
+    if (rem <= 0) {
+      doReload();
+      return;
+    }
+    renderNotice();
+    timer = setTimeout(tick, stepMs);
+  };
+
+  renderNotice();
+  timer = setTimeout(tick, stepMs);
+  return { scheduled: true, seconds: totalSec, cancel, doReload };
+}
 
 function bootAstariaWeather(host) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
@@ -5590,6 +9706,9 @@ function bootAstariaWeather(host) {
     lastScanAt: 0,
     lastSnapshot: null,
     uiCtrl: null,
+    textFloatCtrl: null,
+    memoBookCtrl: null,
+    booted: false,
     lastSlotKey: '',
     busy: false
   };
@@ -5794,10 +9913,16 @@ function bootAstariaWeather(host) {
       await refreshCatalog(Boolean(forceCatalog));
       const msgId = getLatestMessageId();
       const snap = computeForMessage(msgId);
+      const aiTexts = readRecentAssistantMessages(msgId, 1);
       STATE.lastSnapshot = snap;
       saveWeatherToChat(h, msgId, snap);
-      recordCodexFromSnapshot(h, snap);
+      const codexRes = recordCodexFromSnapshot(h, snap, { aiTexts, loreCatalog: STATE.catalog });
+      if (STATE.booted && codexRes && Array.isArray(codexRes.newlyUnlocked) && codexRes.newlyUnlocked.length && STATE.memoBookCtrl) {
+        STATE.memoBookCtrl.notifyNewUnlock(codexRes.newlyUnlocked);
+      }
       if (STATE.uiCtrl) STATE.uiCtrl.notifyUpdated();
+      if (STATE.textFloatCtrl) STATE.textFloatCtrl.scheduleScan(120);
+      if (STATE.memoBookCtrl) STATE.memoBookCtrl.refresh();
       return snap;
     } finally {
       STATE.busy = false;
@@ -5811,6 +9936,7 @@ function bootAstariaWeather(host) {
         try {
           h.eventOn(EV.CHAT_CHANGED, () => {
             setTimeout(() => { syncLatest(true); }, 80);
+            if (STATE.textFloatCtrl) STATE.textFloatCtrl.scheduleScan(300);
           });
         } catch (e) { /* ignore */ }
       }
@@ -5819,6 +9945,7 @@ function bootAstariaWeather(host) {
           try {
             h.eventOn(EV[k], () => {
               syncLatest(false);
+              if (STATE.textFloatCtrl) STATE.textFloatCtrl.scheduleScan(260);
               if (k === 'MESSAGE_RECEIVED') {
                 setTimeout(() => { syncLatest(false); }, 350);
               }
@@ -5828,7 +9955,12 @@ function bootAstariaWeather(host) {
       });
       ['MESSAGE_EDITED', 'MESSAGE_UPDATED', 'MESSAGE_SWIPED'].forEach(k => {
         if (EV[k]) {
-          try { h.eventOn(EV[k], () => { setTimeout(() => { syncLatest(false); }, 60); }); } catch (e) { /* ignore */ }
+          try {
+            h.eventOn(EV[k], () => {
+              setTimeout(() => { syncLatest(false); }, 60);
+              if (STATE.textFloatCtrl) STATE.textFloatCtrl.scheduleScan(240);
+            });
+          } catch (e) { /* ignore */ }
         }
       });
       const evSent = EV.MESSAGE_SENT || EV.GENERATION_AFTER_COMMANDS;
@@ -5864,26 +9996,73 @@ function bootAstariaWeather(host) {
         await syncLatest(false);
         return res;
       },
+      onModulePrefsChanged: () => {
+        if (STATE.textFloatCtrl) STATE.textFloatCtrl.refresh();
+        if (STATE.memoBookCtrl) STATE.memoBookCtrl.refresh();
+      },
+      onOpenMemoBook: (termName) => {
+        if (STATE.memoBookCtrl) STATE.memoBookCtrl.openBook(termName);
+      },
       refreshCatalog: () => syncLatest(true),
       onWarn: (e) => log('UI warning:', e && e.message)
     });
     STATE.uiCtrl.start();
 
+    STATE.memoBookCtrl = createMemoBookController(h, {
+      getCatalog: () => STATE.catalog,
+      getCodex: () => loadCodex(h),
+      getSnapshot: () => STATE.lastSnapshot,
+      getStatData: () => readStatData(getLatestMessageId()),
+      getAiTexts: () => readRecentAssistantMessages(getLatestMessageId(), 1),
+      getSaveLabel: () => {
+        try {
+          const ctx = h.SillyTavern && typeof h.SillyTavern.getContext === 'function' ? h.SillyTavern.getContext() : null;
+          if (ctx && ctx.name2) return String(ctx.name2);
+          const sd = readStatData(getLatestMessageId());
+          if (sd && sd.主角 && (sd.主角.姓名 || sd.主角.名字)) return String(sd.主角.姓名 || sd.主角.名字);
+        } catch (e) { /* ignore */ }
+        return '阿斯塔利亚存档';
+      },
+      getEnabled: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.modMemoBook : true),
+      getIconMode: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.iconMode : 'svg'),
+      getThemeDoc: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.doc : null)
+    });
+    STATE.memoBookCtrl.start();
+
+    STATE.textFloatCtrl = createTextFloatController(h, {
+      getCatalog: () => STATE.catalog,
+      getCodex: () => loadCodex(h),
+      getEnabled: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.modTextFloat : true),
+      getCodexEnabled: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.modCodexEntry : true),
+      getMemoEnabled: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.modMemoBook : true),
+      getIconMode: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.iconMode : 'svg'),
+      getCodexTheme: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.codexTheme : 'journal'),
+      getThemeDoc: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.doc : null),
+      onOpenMemo: (termName) => {
+        if (STATE.memoBookCtrl) STATE.memoBookCtrl.openBook(termName);
+      },
+      onWarn: (e) => log('TextFloat warning:', e && e.message)
+    });
+    STATE.textFloatCtrl.start();
+    STATE.booted = true;
+
     try {
       TOP.__astariaWeatherDiag = () => ({
-        version: '1.1.0',
+        version: '1.2.0',
         loreEntriesTotal: STATE.catalog.all.length,
         loreEntriesEnabled: STATE.catalog.enabled.length,
         latestMsgId: getLatestMessageId(),
         currentRegion: STATE.lastSnapshot && STATE.lastSnapshot.location,
         time: STATE.lastSnapshot && STATE.lastSnapshot.time,
         disasters: STATE.lastSnapshot && STATE.lastSnapshot.disasters,
+        ascension: STATE.lastSnapshot && STATE.lastSnapshot.ascension,
         uiMounted: Boolean(STATE.uiCtrl && STATE.uiCtrl.UI.canvas && STATE.uiCtrl.UI.canvas.isConnected)
       });
     } catch (e) { /* ignore */ }
 
     const editionLabel = (typeof ASTARIA_EDITION !== 'undefined' && ASTARIA_EDITION === 'dev') ? ' [开发版]' : '';
-    log(`阿斯塔利亚 · 世界天象预报${editionLabel} v1.1.0 已启动，已扫描启用天象条目：` + STATE.catalog.enabled.length);
+    log(`阿斯塔利亚 · 世界天象预报${editionLabel} v1.2.0（作者：蛋黄鸟派）已启动，已扫描启用天象条目：` + STATE.catalog.enabled.length);
+    scheduleInitialAutoReload(h);
   }
 
   // Wait until TavernHelper APIs are ready
