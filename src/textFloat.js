@@ -2,10 +2,10 @@
 // DOM-safe TreeWalker highlighting inside visible AI .mes_text nodes without regex collisions.
 
 const { renderWeatherIcon } = require('./icons');
-const { findBracketedLoreTerms } = require('./loreScanner');
+const { findBracketedLoreTerms, parseBracketPair, DEFAULT_WEATHER_BRACKET } = require('./loreScanner');
 const { REGION_BY_ID } = require('./regions');
 
-const TF_STYLE_VER = '1.2.5';
+const TF_STYLE_VER = '1.2.6';
 const TF_PREFS_KEY = '__astaria_weather_tf_prefs__';
 const TF_THEME_CACHE_KEY = '__astaria_weather_theme_cache__';
 
@@ -716,16 +716,20 @@ function createTextFloatController(host, options) {
   function buildCatalogMatcher() {
     const cat = typeof opts.getCatalog === 'function' ? opts.getCatalog() : null;
     const enabled = (cat && Array.isArray(cat.enabled)) ? cat.enabled : [];
+    const bracketRaw = typeof opts.getWeatherBracket === 'function'
+      ? (opts.getWeatherBracket() || DEFAULT_WEATHER_BRACKET)
+      : DEFAULT_WEATHER_BRACKET;
+    const bracket = parseBracketPair(bracketRaw);
     const names = enabled
       .map(e => e && e.name)
       .filter(n => typeof n === 'string' && n.length >= 2)
       .sort((a, b) => b.length - a.length);
-    const sig = names.join('|');
+    const sig = `${bracket.raw}||${names.join('|')}`;
     if (sig !== TF.lastCatSig) {
       TF.lastCatSig = sig;
       TF.compiledNames = names;
     }
-    return { cat, sig, names: TF.compiledNames };
+    return { cat, sig, names: TF.compiledNames, bracket };
   }
 
   function unwrapContainer(root) {
@@ -1405,12 +1409,13 @@ function createTextFloatController(host, options) {
     const seenInMsg = new Set();
     TF.mutating = true;
     try {
+      const bPair = matcher.bracket || parseBracketPair(DEFAULT_WEATHER_BRACKET);
       for (const tn of textNodes) {
         const val = tn.nodeValue;
-        if (!val || !val.includes('「')) continue;
+        if (!val || !val.includes(bPair.open) || !val.includes(bPair.close)) continue;
 
-        // Deterministic bracket matching: ONLY exact `「天象全名」` matches, once per AI reply!
-        const allWinners = findBracketedLoreTerms(val, matcher.names);
+        // Deterministic bracket matching: ONLY exact user-configured bracketed lore names match!
+        const allWinners = findBracketedLoreTerms(val, matcher.names, bPair.raw);
         if (!allWinners.length) continue;
 
         const chosen = [];

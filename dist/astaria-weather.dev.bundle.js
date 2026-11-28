@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '1.3.4-dev-b547a850';
+  const ASTARIA_BUILD_TOKEN = '1.3.4-dev-1372689a';
 
 // ---- calendar.js ----
 // Astaria 360-day calendar & celestial rhythm calculator
@@ -1107,15 +1107,40 @@ async function scanActiveWorldbooks(host) {
   return parseLoreEntries(allEntries);
 }
 
+const DEFAULT_WEATHER_BRACKET = '『』';
+
+function escapeRegExp(str) {
+  return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function parseBracketPair(spec) {
+  const raw = String(spec == null ? '' : spec).trim();
+  if (!raw) return { open: '『', close: '』', raw: DEFAULT_WEATHER_BRACKET };
+  const spaceParts = raw.split(/\s+/).filter(Boolean);
+  if (spaceParts.length === 2 && Array.from(spaceParts[0]).length <= 4 && Array.from(spaceParts[1]).length <= 4) {
+    return { open: spaceParts[0], close: spaceParts[1], raw: `${spaceParts[0]}${spaceParts[1]}` };
+  }
+  const compact = raw.replace(/\s+/g, '');
+  const chars = Array.from(compact);
+  if (chars.length === 2) {
+    return { open: chars[0], close: chars[1], raw: compact };
+  }
+  if (chars.length >= 4 && chars.length % 2 === 0 && chars.length <= 8) {
+    const half = chars.length / 2;
+    return { open: chars.slice(0, half).join(''), close: chars.slice(half).join(''), raw: compact };
+  }
+  return { open: '『', close: '』', raw: DEFAULT_WEATHER_BRACKET };
+}
+
 /**
  * Zero-heuristic deterministic matcher: extracts ONLY phenomena explicitly enclosed
- * in `「精确全名」` brackets inside AI narrative text (e.g. "「地动」", "「不落黄昏」").
- * Eliminates all bare-word prose false positives (like "尖耳好奇地动了动" or "苍白夜晚")
- * permanently without maintaining brittle Chinese idiom blacklists.
+ * in user-selected brackets (default `『精确全名』`, or `「」` / `【】` / `[]` / custom pair)
+ * inside AI narrative text. Avoids collisions with preset dialogue protocols like `Prime 1.18`.
  */
-function findBracketedLoreTerms(text, namesOrCatalog) {
+function findBracketedLoreTerms(text, namesOrCatalog, bracketSpec) {
   const s = String(text || '');
-  if (!s || !s.includes('「')) return [];
+  const pair = parseBracketPair(bracketSpec);
+  if (!s || !s.includes(pair.open) || !s.includes(pair.close)) return [];
   let nameSet;
   if (Array.isArray(namesOrCatalog)) {
     nameSet = new Set(namesOrCatalog.filter(n => typeof n === 'string' && n.length >= 2));
@@ -1126,12 +1151,17 @@ function findBracketedLoreTerms(text, namesOrCatalog) {
   if (!nameSet.size) return [];
 
   const winners = [];
-  const re = /「([^「」\r\n]{2,28})」/g;
+  const openEsc = escapeRegExp(pair.open);
+  const closeEsc = escapeRegExp(pair.close);
+  const singleDifferent = Array.from(pair.open).length === 1 && Array.from(pair.close).length === 1 && pair.open !== pair.close;
+  const re = singleDifferent
+    ? new RegExp(`${openEsc}([^${openEsc}${closeEsc}\\r\\n]{2,28})${closeEsc}`, 'g')
+    : new RegExp(`${openEsc}([^\\r\\n]{2,28}?)${closeEsc}`, 'g');
   let m;
   while ((m = re.exec(s)) !== null) {
     const inner = String(m[1] || '').trim();
     if (!inner || !nameSet.has(inner)) continue;
-    const termStart = m.index + 1 + m[1].indexOf(inner);
+    const termStart = m.index + pair.open.length + m[1].indexOf(inner);
     winners.push({
       term: inner,
       start: termStart,
@@ -2561,6 +2591,10 @@ const VAR_MAGE_BIAS = 'astaria_weather_mage_bias';
 const VAR_CHASE_PINS = 'astaria_weather_chase_pins';
 const VAR_MEMO_SHARE = 'astaria_weather_memo_share';
 const REALISM_MODE_KEY = '__astaria_weather_realism_mode__';
+const WEATHER_BRACKET_KEY = '__astaria_weather_bracket__';
+
+const REALISM_RULE_ATMOSPHERE = '天象规则(氛围感渲染): 天象仅作氛围与非战斗互动描写，严禁借天象擅改战斗协议数值或凭空制造必死绝境。';
+const REALISM_RULE_BETA = '天象规则(最真实演算·测试版): 请真实演算当前天象及极端气象对剧情、身体状态、探索与战斗的实质影响（如雷雨触电、冰雹/风暴砸伤与视野受阻、烈风带来漂流物/探索机遇、极寒/盛暑体力消耗等）；危险情形下允许触发真实伤亡与战局逆转，但须因果自洽、公正判定，不可脱离实况无端秒杀。';
 
 function getBridgeStorage(host) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
@@ -2593,6 +2627,65 @@ function saveRealismMode(host, mode) {
     if (st && typeof st.setItem === 'function') st.setItem(REALISM_MODE_KEY, next);
   } catch (e) { /* ignore */ }
   return next;
+}
+
+function loadWeatherBracket(host) {
+  try {
+    const st = getBridgeStorage(host);
+    const v = st && st.getItem(WEATHER_BRACKET_KEY);
+    return parseBracketPair(v || DEFAULT_WEATHER_BRACKET).raw;
+  } catch (e) {
+    return DEFAULT_WEATHER_BRACKET;
+  }
+}
+
+function saveWeatherBracket(host, spec) {
+  const next = parseBracketPair(spec).raw;
+  try {
+    const st = getBridgeStorage(host);
+    if (st && typeof st.setItem === 'function') st.setItem(WEATHER_BRACKET_KEY, next);
+  } catch (e) { /* ignore */ }
+  return next;
+}
+
+function estimateTextTokens(text) {
+  const s = String(text || '');
+  if (!s) return 0;
+  let cjk = 0;
+  let other = 0;
+  for (let i = 0; i < s.length; i++) {
+    const code = s.charCodeAt(i);
+    if ((code >= 0x4e00 && code <= 0x9fff) || (code >= 0x3000 && code <= 0x303f) || (code >= 0xff00 && code <= 0xffef)) {
+      cjk += 1;
+    } else if (!/\s/.test(s[i])) {
+      other += 1;
+    }
+  }
+  return Math.ceil(cjk * 1.6 + other * 0.45);
+}
+
+function getRealismTokenStats(snapshot, extraOpts) {
+  const atmosChars = REALISM_RULE_ATMOSPHERE.length;
+  const atmosTokens = estimateTextTokens(REALISM_RULE_ATMOSPHERE);
+  const realismChars = REALISM_RULE_BETA.length;
+  const realismTokens = estimateTextTokens(REALISM_RULE_BETA);
+  let totalChars = 0;
+  let totalTokens = 0;
+  if (snapshot && snapshot.time && snapshot.location && snapshot.currentRegion) {
+    const fullTxt = buildPromptText(snapshot, extraOpts);
+    totalChars = fullTxt.length;
+    totalTokens = estimateTextTokens(fullTxt);
+  }
+  return {
+    atmosChars,
+    atmosTokens,
+    realismChars,
+    realismTokens,
+    deltaChars: Math.max(0, realismChars - atmosChars),
+    deltaTokens: Math.max(0, realismTokens - atmosTokens),
+    totalChars,
+    totalTokens
+  };
 }
 
 const BRIDGE_BOOK_NAME = '阿斯塔利亚天象同步';
@@ -2677,16 +2770,13 @@ function buildPromptText(snapshot, extraOpts) {
     lines.push(`全大陆此刻简况(仅远方传讯/书信/快讯/千里远望涉他地时参照，勿无故播报): ${otherBriefs.join(' | ')}`);
   }
 
+  const bPair = parseBracketPair(extraOpts && extraOpts.bracketPair);
   if (snapshot.chasedNames && snapshot.chasedNames.length) {
-    lines.push(`寻象追寻中: 玩家正在主动搜寻 ${snapshot.chasedNames.map(n => `「${n}」`).join('、')}（已在对应大区纳入加权演算，请勿无条件强行降临，仍依实况与自然线索铺垫）。`);
+    lines.push(`寻象追寻中: 玩家正在主动搜寻 ${snapshot.chasedNames.map(n => `${bPair.open}${n}${bPair.close}`).join('、')}（已在对应大区纳入加权演算，请勿无条件强行降临，仍依实况与自然线索铺垫）。`);
   }
   const realismMode = (extraOpts && extraOpts.realismMode === 'realism') ? 'realism' : 'atmosphere';
-  if (realismMode === 'realism') {
-    lines.push('天象规则(最真实演算·测试版): 请真实演算当前天象及极端气象对剧情、身体状态、探索与战斗的实质影响（如雷雨触电、冰雹/风暴砸伤与视野受阻、烈风带来漂流物/意外宝藏、极寒/盛暑体力消耗等）；危险情形下允许触发真实伤亡与战局逆转，但须因果自洽、公正判定，不可脱离实况无端秒杀。');
-  } else {
-    lines.push('天象规则(氛围感渲染): 天象仅作氛围与非战斗互动描写，严禁借天象擅改战斗协议数值或凭空制造必死绝境。');
-  }
-  lines.push('天象格式: 本轮正文中实际降临或正面描写世界书天象时，必须用「精确全名」括起（如「不落黄昏」「天帷大彗」），前端脚本只据此抓框高亮与收录；日常普通措辞严禁加「」括号。');
+  lines.push(realismMode === 'realism' ? REALISM_RULE_BETA : REALISM_RULE_ATMOSPHERE);
+  lines.push(`天象格式: 本轮正文中实际降临或正面描写世界书天象时，必须用${bPair.open}精确全名${bPair.close}括起（如${bPair.open}不落黄昏${bPair.close}${bPair.open}天帷大彗${bPair.close}，含对白内提及亦同，避免与对白引号冲突），前端脚本只据此抓框高亮与收录；日常普通措辞严禁加${bPair.open}${bPair.close}括号。`);
   lines.push('</weather_current>');
 
   // Dynamically inline enabled WorldBook lore text for triggered non-disaster weather entries
@@ -2810,7 +2900,8 @@ function saveWeatherToChat(host, msgId, snapshot) {
   const compact = buildCompactSnapshot(snapshot);
   const memoShare = loadMemoShare(h);
   const realismMode = loadRealismMode(h);
-  const promptText = buildPromptText(snapshot, { memoShare, realismMode });
+  const bracketPair = loadWeatherBracket(h);
+  const promptText = buildPromptText(snapshot, { memoShare, realismMode, bracketPair });
   let chatVars = {};
   try { chatVars = h.getVariables({ type: 'chat' }) || {}; } catch (e) { chatVars = {}; }
 
@@ -3914,12 +4005,13 @@ function recordCodexFromSnapshot(host, snapshot, extra) {
     if (cel.blueMoon && cel.blueMoon.manaEbb && hasEnabled('魔力落潮') && !blkSet.has('魔力落潮')) recordHit('魔力落潮', where);
   }
 
-  // Also record any enabled lorebook phenomena explicitly enclosed in `「精确全名」` inside the AI story body
+  // Also record any enabled lorebook phenomena explicitly enclosed in the configured brackets inside the AI story body
   const aiTexts = extra && Array.isArray(extra.aiTexts) ? extra.aiTexts : [];
+  const weatherBracket = (extra && extra.weatherBracket) || loadWeatherBracket(h);
   let narrativeMatchedCount = 0;
   if (aiTexts.length && loreCat && Array.isArray(loreCat.enabled)) {
     const cleanBody = extractNarrativeBodyForCodex(aiTexts[0]);
-    const hits = findBracketedLoreTerms(cleanBody, loreCat);
+    const hits = findBracketedLoreTerms(cleanBody, loreCat, weatherBracket);
     narrativeMatchedCount = hits.length;
     for (let i = 0; i < hits.length; i++) {
       recordHit(hits[i].term, where);
@@ -8372,7 +8464,7 @@ function createMemoBookController(host, options) {
 // ---- textFloat.js ----
 // Chat Message Lore Highlighter, Daoyuan-Style Instant Popover & Centered HD Lightbox
 // DOM-safe TreeWalker highlighting inside visible AI .mes_text nodes without regex collisions.
-const TF_STYLE_VER = '1.2.5';
+const TF_STYLE_VER = '1.2.6';
 const TF_PREFS_KEY = '__astaria_weather_tf_prefs__';
 const TF_THEME_CACHE_KEY = '__astaria_weather_theme_cache__';
 
@@ -9083,16 +9175,20 @@ function createTextFloatController(host, options) {
   function buildCatalogMatcher() {
     const cat = typeof opts.getCatalog === 'function' ? opts.getCatalog() : null;
     const enabled = (cat && Array.isArray(cat.enabled)) ? cat.enabled : [];
+    const bracketRaw = typeof opts.getWeatherBracket === 'function'
+      ? (opts.getWeatherBracket() || DEFAULT_WEATHER_BRACKET)
+      : DEFAULT_WEATHER_BRACKET;
+    const bracket = parseBracketPair(bracketRaw);
     const names = enabled
       .map(e => e && e.name)
       .filter(n => typeof n === 'string' && n.length >= 2)
       .sort((a, b) => b.length - a.length);
-    const sig = names.join('|');
+    const sig = `${bracket.raw}||${names.join('|')}`;
     if (sig !== TF.lastCatSig) {
       TF.lastCatSig = sig;
       TF.compiledNames = names;
     }
-    return { cat, sig, names: TF.compiledNames };
+    return { cat, sig, names: TF.compiledNames, bracket };
   }
 
   function unwrapContainer(root) {
@@ -9772,12 +9868,13 @@ function createTextFloatController(host, options) {
     const seenInMsg = new Set();
     TF.mutating = true;
     try {
+      const bPair = matcher.bracket || parseBracketPair(DEFAULT_WEATHER_BRACKET);
       for (const tn of textNodes) {
         const val = tn.nodeValue;
-        if (!val || !val.includes('「')) continue;
+        if (!val || !val.includes(bPair.open) || !val.includes(bPair.close)) continue;
 
-        // Deterministic bracket matching: ONLY exact `「天象全名」` matches, once per AI reply!
-        const allWinners = findBracketedLoreTerms(val, matcher.names);
+        // Deterministic bracket matching: ONLY exact user-configured bracketed lore names match!
+        const allWinners = findBracketedLoreTerms(val, matcher.names, bPair.raw);
         if (!allWinners.length) continue;
 
         const chosen = [];
@@ -10005,52 +10102,57 @@ const BUILT_IN_CHANGELOG_MD = [
   '> 不管是好奇，还是在游玩的过程中有了一些新问题，或许更新内容中藏着答案。',
   '',
   '---',
-  '## v1.3.4 稳定版更新公告（2026-11-28）',
+  '## v1.3.4 稳定版更新公告（2026-11-29）',
   '### 1. 新增「天象雷达」：三维数学演算可视化（默认折叠 · 严格保密未收录条目）',
   '- 打开图鉴（无论探索模式或全览模式）任意条目时，顶部先呈现极简不占画面的「天象雷达」摘要行（动态实时算出当前大区的触发概率 % 与寒暑/水汽/魔力三维契合度 %）。',
   '- 点击后逐步展开等边三角工程雷达图、权重公式拆解（`P ≈ 池门控 × 权重 / 总权`）与「如何提高触发概率」实操指南（指导跨区移动、时令时段、三维数值调律方向）；**未收录的 `???` 条目严格隐藏原名**，只提示「设本天象为寻象追寻」，完整守护探索惊喜。',
-  '### 2. 新增「最真实演算 [测试版] / 氛围感渲染」切换开关（位于「前端模块总控」）',
+  '### 2. 新增「最真实演算 [测试版] / 氛围感渲染」切换开关（Token 消耗全透明公示）',
   '- **【测试版】免责与反馈说明**：目前 **最真实演算仍处于测试阶段，作者本人尚未实机全量长测**，后续将持续根据大家的实际体验打磨成正式版。游玩中若遇到过强判定、误判或玩法建议，请务必通过右上角 **「⚙ 前端模块总控 → 问题反馈与交流窗口」** 按规范模板投递或附带截图联系作者！',
-  '- **底层运作机制全透明公示**（本开关**不会**改变任何后台天气概率与三维气候模拟，只切换 `<weather_current>` 注入给正文 AI 的剧情交互协议）：',
-  '  - **氛围感渲染（默认安全）**：下发红线约束——天象主要渲染生态景致与非战斗互动，严禁 AI 借天象擅改战斗协议数值或凭空制造必死绝境。',
-  '  - **最真实演算（测试版）**：解除非战斗红线——要求 AI 依照真实物理/生态因果演算当前天象与极端灾厄对人体、探索与战斗的实质影响（如雷雨触电、冰雹砸伤扣血、狂风暴雨带来漂流宝藏或引发真实生死危机，但仍要求公正自洽、禁止无端脱离实况秒杀）。',
-  '### 3. 移动端彻底兼容收口 + 创意工坊杂码清理 + 手札 PNG 拖拽过曝修复',
+  '- **底层运作与 Token 上传全透明公示**（本开关**不会**改变任何后台天气概率与三维气候模拟，只切换 `<weather_current>` 注入给正文 AI 的规则行；前端面板实时核算当前整段 Token）：',
+  '  - **氛围感渲染（默认安全 · 规则行 51 字 / 约 75 Tokens）**：下发红线约束——天象主要渲染生态景致与非战斗互动，严禁 AI 借天象擅改战斗协议数值或凭空制造必死绝境。',
+  '  - **最真实演算（测试版 · 规则行 137 字 / 约 196 Tokens，比默认仅多 +86 字 / 约 +121 Tokens）**：解除非战斗红线——要求 AI 依照真实物理/生态因果演算当前天象与极端灾厄对人体、探索与战斗的实质影响（如雷雨触电、冰雹砸伤扣血、狂风暴雨带来意外探索机遇或真实生死危机，但仍要求公正自洽、禁止无端脱离实况秒杀）。',
+  '### 3. 新增「正文天象识别框」自定义窗口（兼容 `Prime 1.18 can改` 等对白协议）',
+  '- 为解决部分预设把人物台词框在 `「…」` 里、与旧版 `「天象名」` 引号嵌套撞车导致角色说话截断/小词条失效的问题，在 **「⚙ 前端模块总控」** 开放动态框符号配置：默认推荐 **`『』`**，并支持一键切换 **`『』` / `「」` / `【】` / `[]` / `《》`** 或输入自定义成对符号（如 `〔〕`、`<< >>`）。',
+  '- 脚本仅按玩家选定的框符号提取正文天象名并高亮收录，同时同步写入 `<weather_current>` 通知 AI 照此括号输出（之后也会同步配合世界书做对齐），彻底规避对白引号碰撞。',
+  '### 4. 移动端彻底兼容收口 + 创意工坊杂码清理 + 手札 PNG 拖拽过曝修复',
   '- **手机端彻底适配**：手账本默认非全屏（`86vw × 62vh` 兼顾屏幕上限），轻点书外暗底即关；支持在「前端模块总控」手动微调手账本宽高；小屏工具抽屉新增滚动限高、贴纸底栏自动换行限宽，防溢出手机屏幕（`v1.3.1` 老版本曾有的“正文后自动跳手账窗”也已从 `v1.3.3` 起永久取消）。',
   '- **清除创意工坊透传源码块**：自动剥离世界书条目里携带的 `<%# poem-workshop-meta... %>` 隐藏注释（包括旧工坊 `V1.3.1` 提示文字），图鉴与手札阅读清爽无乱码。',
   '- **根治自导 PNG 拖拽过曝与发白**：强刷新版样式表（`MB_STYLE_VER 1.3.8` / `STYLE_VER 1.3.4`），去除移动滤镜阴影、去掉选中框白雾遮罩与移动端长按高亮泛白，支持「上传临时贴图 / 上传常用表情」双上传模式。',
   '',
   '---',
-  '## v1.3.3 更新内容（2026-11-28）',
-  '### 1. 云端热更全面兼容免 Tag 上传 + 内置公告支持母版编辑',
-  '- 永久绑定官方仓库 `danxiaoniao-glitch/danhuang-astaria-weather`，兼容 `@main` 目录下的 `阿斯塔利亚 · 世界天象预报 vX.X.X.json` 与 `dist/astaria-weather.bundle.js` 自动拉取。',
-  '### 2. 图鉴「权重降低」与天象手札真图层分离',
-  '- 针对“天帷大彗”等高频跨月天象，总图鉴新增 **权重降低**（降至极低随机权重，保留图鉴完整阅读，顶栏支持筛选 `已降权(N)` 或 `全部恢复权重`）。',
-  '- 手札贴纸与文字框实现真图层分离：选中控制框与底部调节栏独立悬浮在最高层，不再破坏真实前后叠放顺序；`▲` / `▼` 支持跨层清晰调序，图片保留无损原图，支持区分 **上传临时贴图** 与 **上传常用表情**。',
-  '- 取消正文结束自动弹窗与开局强行写入，「手札自动收录」默认关闭，新风物仅以左下角紫色漏纸角标静默提醒。',
-  '### 3. 界面统一与多分区反馈直达',
-  '- 统一「前端模块总控」内美化统一视觉效果，折叠式反馈窗口扩展为 `使用 Bug / 优化建议 / 天象灵感 / 授权联系 / 其他反馈`，支持前往作者 Discord、复制规范报告或提交至 GitHub Issues。',
+  '## v1.3.3 完整更新内容（2026-11-28 · 未公开发布版汇总）',
+  '### 1. 免 Tag 云端热更 & 内置更新公告弹窗',
+  '- 永久挂载官方仓库 `danxiaoniao-glitch/danhuang-astaria-weather`，无需玩家自填网址，在「⚙ 前端模块总控」输入目标版本号即可拉取新版（兼容 `@main` 直传 JSON 与 `dist` 打包脚本）。',
+  '- 总控内直接弹出可滑动 Markdown **内置更新公告窗口**，并支持点击「编辑公告」保存个人备注或「还原上一次公告」。',
+  '### 2. 图鉴「权重降低」极低频过滤（保留图鉴阅读）',
+  '- 针对“天帷大彗”等高频天象支持在总图鉴一键按下 **权重降低**（降至约 4% 极低随机权重，不再刷屏，但仍保留完整图鉴阅读；顶栏支持筛选 `已降权(N)` 与 `全部恢复权重`）。',
+  '### 3. 天象手札真图层分离 & 无损原图 & 双上传',
+  '- 选中贴纸的控制框与底部工具栏独立悬浮在最高层，不再破坏真实前后叠放顺序；`顶 / ▲ / ▼ / 底` 支持清晰调序；上传与拖拽保留无损原图不模糊，且区分 **上传临时贴图**（仅当页有效）与 **上传常用表情**（全存档复用）。',
+  '- 永久取消 AI 回复后自动弹窗与开局强行写页，「手札自动收录」默认关闭，新收风物仅以左下角紫色漏纸角标静默轻提醒。',
+  '### 4. 界面视觉统一 & 多分区问题反馈窗口',
+  '- 统一「前端模块总控」与天象视图的美术风格；底部折叠式反馈箱支持 `使用 Bug / 优化建议 / 天象灵感 / 授权联系 / 其他反馈`，一键复制规范报告、附带截图或直达作者 Discord / GitHub 提交。',
   '',
   '---',
-  '## v1.3.2 更新公告（2026-11-28）',
+  '## v1.3.2 完整更新公告（2026-11-28 · 未公开发布版汇总）',
   '### 1. 「递给角色看」：让正文里的 NPC 亲手翻看你的手账',
-  '- **仅传这页文字（实时算字数与 Token）**：打开菜单就会按这页此刻的正文实算字数与预估 Token；点下后在下一轮后台静默附上本页年份、地区、跨档来源与日记全文，发完即自动卸下，后续轮次恢复 **0 Token**。',
+  '- **仅传这页文字（实时算字数与 Token）**：打开菜单按此刻正文实算字数与预估 Token；启用后下轮静默附上本页年份、地区、跨档来源与日记全文，发完自动卸下，后续轮次恢复 **0 Token**。',
   '- **拍这页快照 + 文字给 AI 看**：本地生成一整页带纸纹、排版、贴纸与自制表情包的 PNG 快照，直接塞进酒馆发图栏，并在后台同步附带文字原文（**防止贴纸或大表情遮住文字让 AI 看不清**）。',
-  '- **常驻可拖动提醒条 & 全界面状态同步**：启用后屏幕右下出现**常驻提醒窗**（可按住顶部拖动位置避开输入栏），点击 `✕` 仅收起提示窗而**不会取消递送**；想撤回随时点 **取消启用**。',
+  '- **常驻可拖动提醒条 & 全界面状态同步**：启用后右下角出现可拖动提醒窗，点 `✕` 仅收起窗口不会取消递送，随时点 **取消启用** 即可撤回。',
   '### 2. 纸页防泛滥机制：「纸页收容筐」与「撕页销毁」',
-  '- **首次遇见直发，后续重复进筐**：当图鉴里**尚未收录**某天象时，触发即直接发出一张空白专属纸页；图鉴**已有收录**后，后续再撞见同一种天象会静默折叠进扉页的 **纸页收容(N)**。',
-  '- **跨档 ??? 神秘模式完整兼容** & **自由取舍/撕页销毁**（只移出手账与该页贴纸，不抹掉大图鉴收录履历）。',
+  '- **首次遇见直发，后续重复进筐**：图鉴尚未收录某天象时触发即直发空白专属纸页；已有收录后重复撞见则静默折叠进扉页 **`纸页收容(N)`**；跨档开启 `???` 神秘模式时，新档首次真遇见会另发一张 **（新途）** 专属空白纸页。',
+  '- 支持在收容筐随时 **取页 / 销毁 / 清空纸库**，每页右上支持 **撕页 → 确认撕毁**（只移出手账与该页贴纸，不抹掉大图鉴收录履历）。',
   '### 3. 跨存档专属溯源标题：铭记每一段旅程的来处',
-  '- 导入过往日记或通过防炸档保险箱捞回旧忆时，老纸页顶部会专门亮出 `溯源 · 《旅程名》` 眉标（改名及快照同步）。',
-  '### 4. 「Aa 字体/纸纹」大扩展 + 单角三向合一拉伸 + 字体数字直输',
-  '- 支持单页独立定制（左页 / 右页 / 全本通用 + 一键全本兼容）、`11px – 26px` 字号、5 种纸页格式、自定义上传字体（`.ttf / .otf / .woff2`）与底图/平铺纸纹。',
-  '- 选中贴纸/文字框保留右下角单柄三向调节宽度/高度/比例，支持工具条数字框直接输入字号与原地改色。',
+  '- 导入过往日记或通过防炸档保险箱捞回旧忆时，老纸页顶部会专门亮出 `溯源 · 《旅程名》` 眉标（改名及快照页眉实时同步）。',
+  '### 4. 「Aa 字体/纸纹」大扩展：每页独立定制 + 一键全本 + 自由导入',
+  '- 支持单页独立切换 **左页 / 右页 / 全本通用**（附 `一键全本兼容` 与 `本页恢复全本`）、`11px – 26px` 字号与 5 种纸页格式（虚线/空白/横线/方格/点阵）；支持填写字体名、CSS 链接或本地上传 `.ttf / .otf / .woff2`，以及导入书页底图/平铺纸纹（淡雅垫底 / 轻纱透图 / 平铺纸纹）。',
+  '### 5. 手账拼贴手感全面减负',
+  '- 开启工具栏点击表情/短句/上传图片时生成位置自动避让上方工具面板；拖曳表情或移动贴纸时工具栏自动半透明隐身；选中后仅保留右下角单柄三向调宽/高/比例，配合下方微型条直接输入字号与原地改色。',
   '',
   '---',
-  '## v1.3.1 更新公告（2026-11-27 · v1.2.0 ~ v1.3.1）',
-  '- **看剧情时，天象词直接点开看**：精准抓框协议（`「天象精确全名」`）匹配正文，悬停/点击弹出极简浮窗与插图大图预览，并可跳转迷你图鉴。',
-  '- **前端模块自由开关**：在「前端模块总控」可随时开关四大视觉模块，零额外消耗、离线/重开不丢手账记忆。',
-  '- **天象创作台共创**：签订《天象共创公约》后可自制新天象条目并存入新增世界书。',
-  '- **尊位高光提醒 & 诸多细节修复** + **跨存档实体天象手账本**（一键拾取本轮记忆 / 贴纸手写便签 / `.txt` 跨档导入导出 / 防炸档保险箱）。'
+  '## v1.3.1 既往版本回顾（2026-11-27 · v1.2.0 ~ v1.3.1）',
+  '- **正文天象浮窗 & 迷你图鉴**：正文出现天象词条高亮标注，悬停/点击弹出极简浮窗与插图高清大图预览，并可跳转迷你图鉴。',
+  '- **四大模块自由总控 & 天象创作台**：可随时独立开关各视觉模块；签订《天象共创公约》后可自制新天象写入世界书。',
+  '- **尊位高光提醒 & 跨存档实体手账本**：触发第六层级「尊位」顶部金色氛围横幅；零 Token 随身手账支持一键拾取本轮记忆、手写便签与贴纸表情、`.txt` 跨档导入导出与「防炸档保险箱」。'
 ].join('\n');
 
 function renderMiniMarkdown(md) {
@@ -10196,6 +10298,8 @@ function createMapUiController(host, options) {
     modMemoBook: true,
     modMemoAutoCollect: false,
     realismMode: 'atmosphere', // 'atmosphere' | 'realism' (beta)
+    weatherBracket: DEFAULT_WEATHER_BRACKET,
+    bracketDraft: DEFAULT_WEATHER_BRACKET,
     memoWidthPct: 0,
     memoHeightPct: 0,
     cdnStatusMsg: '',
@@ -10289,6 +10393,10 @@ function createMapUiController(host, options) {
       if (typeof o.modMemoBook === 'boolean') UI.modMemoBook = o.modMemoBook;
       if (typeof o.modMemoAutoCollect === 'boolean') UI.modMemoAutoCollect = o.modMemoAutoCollect;
       if (o.realismMode === 'realism' || o.realismMode === 'atmosphere') UI.realismMode = o.realismMode;
+      if (typeof o.weatherBracket === 'string' && o.weatherBracket.trim()) {
+        UI.weatherBracket = parseBracketPair(o.weatherBracket).raw;
+        UI.bracketDraft = UI.weatherBracket;
+      }
       if (typeof o.memoWidthPct === 'number' && isFinite(o.memoWidthPct)) {
         UI.memoWidthPct = o.memoWidthPct <= 0 ? 0 : Math.max(55, Math.min(98, Math.round(o.memoWidthPct)));
       }
@@ -10323,6 +10431,7 @@ function createMapUiController(host, options) {
         modMemoBook: UI.modMemoBook,
         modMemoAutoCollect: UI.modMemoAutoCollect,
         realismMode: UI.realismMode,
+        weatherBracket: UI.weatherBracket,
         memoWidthPct: UI.memoWidthPct,
         memoHeightPct: UI.memoHeightPct,
         covenantSigned: UI.covenantSigned
@@ -11770,7 +11879,12 @@ function createMapUiController(host, options) {
       : { enabled: false, repo: defaultRepo, targetVersion: opts.scriptVersion || '1.3.4', activeVersion: opts.scriptVersion || '1.3.4' };
     const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || '1.3.4');
     const rMode = typeof opts.getRealismMode === 'function' ? (opts.getRealismMode() || UI.realismMode) : UI.realismMode;
-    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.modCodexEntry}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${UI.memoWidthPct}|${UI.memoHeightPct}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackImages.length}|${UI.feedbackStatusMsg}`;
+    const bRaw = typeof opts.getWeatherBracket === 'function' ? (opts.getWeatherBracket() || UI.weatherBracket) : UI.weatherBracket;
+    const bPair = parseBracketPair(bRaw);
+    const tStats = typeof opts.getTokenStats === 'function'
+      ? opts.getTokenStats(rMode, bPair.raw)
+      : getRealismTokenStats(UI.snapshot, { realismMode: rMode, bracketPair: bPair.raw });
+    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.modCodexEntry}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackImages.length}|${UI.feedbackStatusMsg}`;
     if (!forceRebuild && mp._awKey === key) return;
     mp._awKey = key;
 
@@ -11799,8 +11913,31 @@ function createMapUiController(host, options) {
         </span>
       </div>
       <span class="aw-mod-desc">${rMode === 'realism'
-        ? '已切换【最真实演算 · 测试版】：下雨触电、冰雹扣血、狂风暴雨生死风险与刮来意外宝藏等极端交互将真实影响剧情与战斗（试行机制，稳定度观察中）。'
+        ? '已切换【最真实演算 · 测试版】：下雨触电、冰雹扣血、狂风暴雨生死风险与刮来意外探索机遇等极端交互将真实影响剧情与战斗（试行机制，稳定度观察中）。'
         : '默认【氛围感渲染】：天象仅作生态氛围与非战斗互动，严禁AI借天象改战斗数值或制造绝境；需要强生存交互可点右侧体验测试版。'}</span>
+      <span class="aw-mod-desc" style="color:var(--theme-primary-bg, #92400e);opacity:0.9">📊 Token 上传透明公示：氛围感规则 ${tStats.atmosChars} 字（约 ${tStats.atmosTokens} Tokens）｜最真实演算规则 ${tStats.realismChars} 字（约 ${tStats.realismTokens} Tokens，仅净增 +${tStats.deltaChars} 字 / 约 +${tStats.deltaTokens} Tokens）${tStats.totalTokens ? ` · 当前完整 &lt;weather_current&gt; 实算 ${tStats.totalChars} 字 / 约 ${tStats.totalTokens} Tokens` : ''}</span>
+    </div>`;
+
+    const bracketPresets = [
+      ['『』', '『』推荐'],
+      ['「」', '「」原版'],
+      ['【】', '【】'],
+      ['[]', '[]'],
+      ['《》', '《》']
+    ];
+    html += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:4px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
+        <span class="aw-mod-name">正文天象识别框 <span class="aw-tag-pill">兼容对白协议</span></span>
+        <span style="font-size:10px;opacity:0.82">当前：<b>${esc(bPair.open)}天象名${esc(bPair.close)}</b></span>
+      </div>
+      <div style="display:flex;gap:4px;flex-wrap:wrap">
+        ${bracketPresets.map(([val, lbl]) => `<button type="button" class="aw-chip ${bPair.raw === val ? 'aw-chip--on' : ''}" data-aw-bracket="${esc(val)}">${esc(lbl)}</button>`).join('')}
+      </div>
+      <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap">
+        <input type="text" class="aw-codex-search" style="flex:1;min-width:92px;padding:2px 6px;font-size:10.5px" data-aw-bracket-input="1" value="${esc(UI.bracketDraft || bPair.raw)}" placeholder="自定义成对框如 〔〕 或 << >>">
+        <button type="button" class="aw-chip" data-aw-bracket-apply="1">应用自定义</button>
+      </div>
+      <span class="aw-mod-desc">若使用 Prime 1.18 can改 等用「…」包裹人物对白的预设，请勿选「」，推荐用『』/【】/[]或自定义括号：脚本仅提取你指定框内的天象词条，并同步要求 AI 照此输出，避免引号撞车截断对白。</span>
     </div>`;
 
     // MemoBook Window Size Adjustment (aligned visually with ⚙ 天象视图调节)
@@ -12133,6 +12270,41 @@ function createMapUiController(host, options) {
         }
       };
     });
+    const applyBracketSpec = rawSpec => {
+      const nextPair = parseBracketPair(rawSpec);
+      UI.weatherBracket = nextPair.raw;
+      UI.bracketDraft = nextPair.raw;
+      savePrefs();
+      if (typeof opts.setWeatherBracket === 'function') {
+        Promise.resolve(opts.setWeatherBracket(nextPair.raw)).then(() => { renderModulesPop(true); });
+      } else {
+        renderModulesPop(true);
+      }
+    };
+    mp.querySelectorAll('[data-aw-bracket]').forEach(btn => {
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        applyBracketSpec(btn.getAttribute('data-aw-bracket'));
+      };
+    });
+    const brInput = mp.querySelector('[data-aw-bracket-input]');
+    if (brInput) {
+      brInput.onclick = ev => ev.stopPropagation();
+      brInput.oninput = () => { UI.bracketDraft = brInput.value; };
+      brInput.onkeydown = ev => {
+        if (ev && ev.key === 'Enter') {
+          ev.stopPropagation();
+          applyBracketSpec(brInput.value);
+        }
+      };
+    }
+    const brApply = mp.querySelector('[data-aw-bracket-apply]');
+    if (brApply) {
+      brApply.onclick = ev => {
+        ev.stopPropagation();
+        applyBracketSpec(brInput ? brInput.value : UI.bracketDraft);
+      };
+    }
     mp.querySelectorAll('[data-aw-mod]').forEach(btn => {
       btn.onclick = ev => {
         ev.stopPropagation();
@@ -15063,6 +15235,17 @@ function bootAstariaWeather(host) {
         saveRealismMode(h, mode);
         await syncLatest(false);
       },
+      getWeatherBracket: () => loadWeatherBracket(h),
+      setWeatherBracket: async (spec) => {
+        const next = saveWeatherBracket(h, spec);
+        await syncLatest(false);
+        if (STATE.textFloatCtrl) STATE.textFloatCtrl.refresh();
+        return next;
+      },
+      getTokenStats: (modeOverride, bracketOverride) => getRealismTokenStats(STATE.lastSnapshot, {
+        realismMode: modeOverride || loadRealismMode(h),
+        bracketPair: bracketOverride || loadWeatherBracket(h)
+      }),
       onModulePrefsChanged: () => {
         if (STATE.textFloatCtrl) STATE.textFloatCtrl.refresh();
         if (STATE.memoBookCtrl) STATE.memoBookCtrl.refresh();
@@ -15123,6 +15306,7 @@ function bootAstariaWeather(host) {
       getMemoEnabled: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.modMemoBook : true),
       getIconMode: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.iconMode : 'svg'),
       getCodexTheme: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.codexTheme : 'journal'),
+      getWeatherBracket: () => loadWeatherBracket(h),
       getThemeDoc: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.doc : null),
       onOpenMemo: (termName) => {
         if (STATE.memoBookCtrl) STATE.memoBookCtrl.openBook(termName);

@@ -2,7 +2,12 @@
 
 const { scanActiveWorldbooks, parseLoreEntries } = require('./loreScanner');
 const { computeWorldWeather, extractChasedPhenomena } = require('./engine');
-const { saveWeatherToChat, ensureWeatherBridgeWorldbook, loadCodex, recordCodexFromSnapshot, loadChasePins, toggleChasePin, loadBlacklist, toggleBlacklist, clearBlacklist, loadMemoShare, clearMemoShare, loadRealismMode, saveRealismMode, VAR_MAGE_BIAS } = require('./bridge');
+const {
+  saveWeatherToChat, ensureWeatherBridgeWorldbook, loadCodex, recordCodexFromSnapshot,
+  loadChasePins, toggleChasePin, loadBlacklist, toggleBlacklist, clearBlacklist,
+  loadMemoShare, clearMemoShare, loadRealismMode, saveRealismMode,
+  loadWeatherBracket, saveWeatherBracket, getRealismTokenStats, VAR_MAGE_BIAS
+} = require('./bridge');
 const { createTextFloatController } = require('./textFloat');
 const { createMemoBookController } = require('./memoBook');
 const { createMapUiController } = require('./ui');
@@ -723,6 +728,17 @@ function bootAstariaWeather(host) {
         saveRealismMode(h, mode);
         await syncLatest(false);
       },
+      getWeatherBracket: () => loadWeatherBracket(h),
+      setWeatherBracket: async (spec) => {
+        const next = saveWeatherBracket(h, spec);
+        await syncLatest(false);
+        if (STATE.textFloatCtrl) STATE.textFloatCtrl.refresh();
+        return next;
+      },
+      getTokenStats: (modeOverride, bracketOverride) => getRealismTokenStats(STATE.lastSnapshot, {
+        realismMode: modeOverride || loadRealismMode(h),
+        bracketPair: bracketOverride || loadWeatherBracket(h)
+      }),
       onModulePrefsChanged: () => {
         if (STATE.textFloatCtrl) STATE.textFloatCtrl.refresh();
         if (STATE.memoBookCtrl) STATE.memoBookCtrl.refresh();
@@ -783,6 +799,7 @@ function bootAstariaWeather(host) {
       getMemoEnabled: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.modMemoBook : true),
       getIconMode: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.iconMode : 'svg'),
       getCodexTheme: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.codexTheme : 'journal'),
+      getWeatherBracket: () => loadWeatherBracket(h),
       getThemeDoc: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.doc : null),
       onOpenMemo: (termName) => {
         if (STATE.memoBookCtrl) STATE.memoBookCtrl.openBook(termName);

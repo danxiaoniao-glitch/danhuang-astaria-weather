@@ -5,10 +5,10 @@ const vm = require('vm');
 
 const { parseWorldTime, addDays, getCelestialState } = require('../src/calendar');
 const { REGIONS, mapDisasterToRegions, resolveLocation } = require('../src/regions');
-const { parseLoreEntries, findBracketedLoreTerms } = require('../src/loreScanner');
+const { parseLoreEntries, findBracketedLoreTerms, parseBracketPair } = require('../src/loreScanner');
 const { computeWorldWeather, matchEntryCondition, detectEternalNight, extractChasedPhenomena, extractAscensionState, detectWeatherMageAffinity, parseNarrativeWeatherSync, evaluateEntryRadar } = require('../src/engine');
 const { buildTavernWorldbookEntry } = require('../src/devEditor');
-const { buildPromptText, loadCodex, recordCodexFromSnapshot, loadMemoBook, exportMemoDiaryText, importMemoDiaryText, toggleMemoPin, renameMemoGroup, upsertMemoSticker, removeMemoSticker, tearMemoPage, claimInboxPaper, dismissInboxPaper, clearInboxPapers, applyMemoCodexSync, loadFavoriteMemes, addFavoriteMeme, removeFavoriteMeme, listMemoVaultSnapshots, saveMemoVaultSnapshot, loadMemoShare, setMemoShare, clearMemoShare, toggleChasePin, loadBlacklist, toggleBlacklist, clearBlacklist, loadRealismMode, saveRealismMode } = require('../src/bridge');
+const { buildPromptText, loadCodex, recordCodexFromSnapshot, loadMemoBook, exportMemoDiaryText, importMemoDiaryText, toggleMemoPin, renameMemoGroup, upsertMemoSticker, removeMemoSticker, tearMemoPage, claimInboxPaper, dismissInboxPaper, clearInboxPapers, applyMemoCodexSync, loadFavoriteMemes, addFavoriteMeme, removeFavoriteMeme, listMemoVaultSnapshots, saveMemoVaultSnapshot, loadMemoShare, setMemoShare, clearMemoShare, toggleChasePin, loadBlacklist, toggleBlacklist, clearBlacklist, loadRealismMode, saveRealismMode, loadWeatherBracket, saveWeatherBracket, getRealismTokenStats } = require('../src/bridge');
 const { createTextFloatController } = require('../src/textFloat');
 const { createMemoBookController, MB_FONTS, MB_TEXTURES, MB_RULINGS, MB_STICKER_PACKS } = require('../src/memoBook');
 const { createMapUiController } = require('../src/ui');
@@ -1267,6 +1267,7 @@ test('v1.2.0: Master Module Toggles (no deadlock), TextFloat Popover & Lightbox,
     getEnabled: () => tfEnabled,
     getCodexEnabled: () => true,
     getCodexTheme: () => activeMiniTheme,
+    getWeatherBracket: () => '「」',
     onJumpToCodex: (name) => { jumpedTerm = name; }
   });
   tfCtrl.start();
@@ -1564,13 +1565,20 @@ test('TextFloat & Codex strictly match 「exact」 bracketed phenomena with zero
     { comment: '[DLC][天气][流星雨]', enabled: true, content: '自然天象-流星雨:\n  景象: 漫天流星划过夜空。' }
   ]);
 
-  // 1. Deterministic 「...」 bracket matcher ignores bare prose, dialogue quotes & substrings
-  const w1 = findBracketedLoreTerms('南方「天帷大彗」、苍白「夜之眼」，以及东方「不落黄昏」。', cat);
-  assert.deepStrictEqual(w1.map(x => x.term), ['天帷大彗', '夜之眼', '不落黄昏'], 'Extracts exact terms enclosed inside 「」');
+  // 1. Deterministic bracket matcher ignores bare prose, dialogue quotes & adapts to configured brackets
+  const wDef = findBracketedLoreTerms('{艾莉亚}(通用)「已经过去八年，『天帷大彗』还会回归，苍白『夜之眼』、东方『不落黄昏』，可对话里提到的「地动」不算。」', cat);
+  assert.deepStrictEqual(wDef.map(x => x.term), ['天帷大彗', '夜之眼', '不落黄昏'], 'Default 『』 extracts terms inside Prime dialogue 「...」 cleanly and ignores 「地动」');
+  const w1 = findBracketedLoreTerms('南方「天帷大彗」、苍白「夜之眼」，以及东方「不落黄昏」。', cat, '「」');
+  assert.deepStrictEqual(w1.map(x => x.term), ['天帷大彗', '夜之眼', '不落黄昏'], 'Explicit 「」 mode preserves legacy 「...」 matching');
+  const wSq = findBracketedLoreTerms('观测到【天帷大彗】与[不落黄昏]以及〔地动〕。', cat, '[]');
+  assert.deepStrictEqual(wSq.map(x => x.term), ['不落黄昏'], '[] mode extracts ONLY [不落黄昏] without colliding with 【】 or 〔〕');
+  const wCustom = findBracketedLoreTerms('观测到<<天帷大彗>>和<<夜之眼>>。', cat, '<< >>');
+  assert.deepStrictEqual(wCustom.map(x => x.term), ['天帷大彗', '夜之眼'], 'Custom multi-char << >> pair works deterministically');
   const w2 = findBracketedLoreTerms('尖耳好奇地动了动，苍白夜晚的风掠过低垂天际。对话：「她的尖耳好奇地动了动。」', cat);
   assert.deepStrictEqual(w2.map(x => x.term), [], 'Zero false positives on bare words AND long dialogue brackets');
 
-  // 2. Per-message deduplication in chat TextFloat highlighter
+  // 2. Per-message deduplication in chat TextFloat highlighter + live bracket switching (using 『』 / 【】)
+  const sampleMsgHtml = '{艾莉亚}(通用)「已经过去八年，『天帷大彗』还会回归，『不落黄昏』降临，『天帷大彗』二次。」';
   function mkEl(nt, tag, doc) {
     const n = {
       nodeType: nt, tagName: nt === 1 ? tag.toUpperCase() : undefined,
@@ -1637,15 +1645,28 @@ test('TextFloat & Codex strictly match 「exact」 bracketed phenomena with zero
   const m1 = mkEl(1, 'div', d); m1.setAttribute('class', 'mes_text');
   m1.appendChild(mkEl(3, '尖耳好奇地动了动。东方浮出「不落黄昏」，头顶苍白「夜之眼」凝视大地，南边「天帷大彗」洒下光辉。', d));
   m1.appendChild(mkEl(3, '第二段再提「夜之眼」、「天帷大彗」、真正降临「地动」。', d));
-  chat.appendChild(m1); d.body.appendChild(chat);
+  let curBracket = '『』';
+  const m2 = mkEl(1, 'div', d); m2.setAttribute('class', 'mes_text');
+  m2.appendChild(mkEl(3, '{艾莉亚}(通用)「已经过去八年，『天帷大彗』还会回归，东方『不落黄昏』，可对话里「地动」不算。」', d));
+  chat.appendChild(m1);
+  chat.appendChild(m2); d.body.appendChild(chat);
 
-  const tf = createTextFloatController({ document: d }, { getCatalog: () => cat, getEnabled: () => true });
+  const tf = createTextFloatController({ document: d }, {
+    getCatalog: () => cat,
+    getEnabled: () => true,
+    getWeatherBracket: () => curBracket
+  });
   tf.scanNow();
+  assert.deepStrictEqual(m2.querySelectorAll('.aw-lore-term').map(el => el.getAttribute('data-aw-term')), ['天帷大彗', '不落黄昏'], 'Default 『』 highlights Prime-compatible 『...』 inside 「...」 dialogue without tripping');
+  assert.strictEqual(m1.querySelectorAll('.aw-lore-term').length, 0, 'With 『』 active, legacy 「」 in m1 is left untouched');
+
+  curBracket = '「」';
+  tf.refresh();
   const terms = m1.querySelectorAll('.aw-lore-term').map(el => el.getAttribute('data-aw-term'));
-  assert.deepStrictEqual(terms, ['不落黄昏', '夜之眼', '天帷大彗', '地动'], 'Line-1 casual 地动了动 NEVER blocks or steals Line-2 「地动」, and each bracketed phenomenon highlights once');
+  assert.deepStrictEqual(terms, ['不落黄昏', '夜之眼', '天帷大彗', '地动'], 'Switching to 「」 live re-scans m1 and extracts 「」 phenomena once per message');
   tf.destroy();
 
-  // 3. Codex recording: snapshot items + explicitly bracketed 「...」 terms ONLY
+  // 3. Codex recording: snapshot items + explicitly bracketed terms ONLY
   const vars = {};
   const fakeHost = { getVariables: () => vars, insertOrAssignVariables: (p) => Object.assign(vars, p) };
   const snap = {
@@ -1654,8 +1675,8 @@ test('TextFloat & Codex strictly match 「exact」 bracketed phenomena with zero
     currentRegion: { shortName: '帝国腹地', base: { label: '凛风', kind: 'wind' }, special: { name: '不落黄昏' } },
     localSurprise: null
   };
-  const aiFloor = '<recorder_thinking>禁止出现「流星雨」</recorder_thinking><gametxt>尖耳好奇地动了动，苍白夜晚下「夜之眼」与「天帷大彗」同现。</gametxt>';
-  const resCodex = recordCodexFromSnapshot(fakeHost, snap, { aiTexts: [aiFloor], loreCatalog: cat });
+  const aiFloor = '<recorder_thinking>禁止出现『流星雨』</recorder_thinking><gametxt>{艾莉亚}(欢快)「尖耳好奇地动了动，苍白夜晚下『夜之眼』与『天帷大彗』同现，可不提「地动」。」</gametxt>';
+  const resCodex = recordCodexFromSnapshot(fakeHost, snap, { aiTexts: [aiFloor], loreCatalog: cat, weatherBracket: '『』' });
   assert.ok(resCodex.unlocked['不落黄昏'], 'Records special 不落黄昏');
   assert.ok(resCodex.unlocked['夜之眼'], 'Records bracketed 「夜之眼」 cleanly');
   assert.ok(resCodex.unlocked['天帷大彗'], 'Records bracketed 「天帷大彗」 cleanly');
@@ -1766,7 +1787,7 @@ test('Travelogue Open Book records year, flips spreads, zero-token & preserves n
     currentRegion: { name: '奥古斯提姆帝国腹地', shortName: '帝国腹地', base: { label: '凛风', kind: 'wind' }, tempLabel: '寒凉', moistLabel: '微湿', special: { name: '夜之眼', summary: '苍白渊瞳' } },
     localSurprise: { name: '不落黄昏', summary: '暗金暮光' }
   };
-  const codexRes = recordCodexFromSnapshot(host, snap, { aiTexts: ['<gametxt>苍白「夜之眼」凝视「星辰花雨」。</gametxt>'], loreCatalog: cat });
+  const codexRes = recordCodexFromSnapshot(host, snap, { aiTexts: ['<gametxt>苍白『夜之眼』凝视『星辰花雨』。</gametxt>'], loreCatalog: cat });
   assert.ok(codexRes.unlocked['夜之眼'].firstAt.includes('复兴纪元488年'), 'Codex timestamp records exact year');
 
   // 2. Open Book controller mounts native chat bar button (no floating ball), flips pages, saves notes, and keeps notes after toggle OFF->ON
@@ -2125,7 +2146,7 @@ test('v1.3.1: Pure Physical Book, Icon-Only Stickers, Handwritten Notes & Meme I
   const newSnap = Object.assign({}, snap, {
     currentRegion: { name: '奥古斯提姆帝国腹地', shortName: '帝国腹地', base: { label: '晴空', kind: 'clear' }, tempLabel: '温和', moistLabel: '干爽', special: null }
   });
-  recordCodexFromSnapshot(newHost, newSnap, { aiTexts: ['<gametxt>「天帷大彗」掠过。</gametxt>'], loreCatalog: cat });
+  recordCodexFromSnapshot(newHost, newSnap, { aiTexts: ['<gametxt>『天帷大彗』掠过。</gametxt>'], loreCatalog: cat });
   const importedRes = importMemoDiaryText(newHost, exported, loadCodex(newHost), { syncCodex: false });
   assert.strictEqual(importedRes.groupName, '《吟游诗人艾琳的旅程》', 'Auto-assigns imported entries to archive-named partition');
   assert.strictEqual(importedRes.importedStickers, 3, 'Cross-save import transfers emoji, handwritten text & image stickers without loss');
@@ -2582,7 +2603,7 @@ test('v1.3.2: Repeat-Trigger Paper Inbox, Tear Page, ??? Cross-Save Direct Trigg
   // Encounter 夜之眼 in new save while Codex kept ??? -> unlocks Codex + preserves old page + directly grants 夜之眼（新途）!
   const firstInNew = recordCodexFromSnapshot(newHost, Object.assign({}, snap1, { currentRegion: { shortName: '帝国腹地', base: { label: '晴', kind: 'clear' } } }), {
     loreCatalog: cat,
-    aiTexts: ['<gametxt>苍白「夜之眼」再度浮现夜空。</gametxt>'],
+    aiTexts: ['<gametxt>苍白『夜之眼』再度浮现夜空。</gametxt>'],
     msgId: 3
   });
   assert.ok(firstInNew.newlyUnlocked.includes('夜之眼'), 'Mystery ??? imported entry still triggers 1st Codex unlock cleanly');
@@ -2590,7 +2611,7 @@ test('v1.3.2: Repeat-Trigger Paper Inbox, Tear Page, ??? Cross-Save Direct Trigg
   // Repeat encounter now goes into Inbox!
   const repeatInNew = recordCodexFromSnapshot(newHost, Object.assign({}, snap2, { currentRegion: { shortName: '帝国腹地', base: { label: '晴', kind: 'clear' } } }), {
     loreCatalog: cat,
-    aiTexts: ['<gametxt>「夜之眼」再次注视此地。</gametxt>'],
+    aiTexts: ['<gametxt>『夜之眼』再次注视此地。</gametxt>'],
     msgId: 8
   });
   assert.strictEqual(repeatInNew.inboxAdded.length, 1, 'Subsequent repeat in new save neatly enters Paper Inbox');
@@ -2898,7 +2919,7 @@ test('v1.3.2: jsDelivr Cloud Hot-Update Loader (Dual-Mirror Failover, Teardown) 
   clModal.querySelector('[data-aw-cl-save]').onclick({ stopPropagation() {} });
   assert.ok(clModal.innerHTML.includes('<strong>自定义公告母版测试</strong>') && clModal.querySelector('[data-aw-cl-restore]'), 'Saves custom Markdown as master & offers restore-previous button');
   clModal.querySelector('[data-aw-cl-restore]').onclick({ stopPropagation() {} });
-  assert.ok(clModal.innerHTML.includes('v1.3.3 更新内容'), 'Restores previous changelog cleanly');
+  assert.ok(clModal.innerHTML.includes('v1.3.3') && clModal.innerHTML.includes('v1.3.4'), 'Restores previous changelog cleanly');
   clModal.onclick({ target: clModal });
   assert.strictEqual(clModal.style.display, 'none', 'Clicking outside Changelog popup closes it cleanly');
 
@@ -3214,29 +3235,43 @@ test('v1.3.3: Astaria Weather Radar (Dynamic 3D Axes Math, Actionable Tips & Pro
   assert.strictEqual(mbCssNode.ver, '1.3.8', 'Bumps MB_STYLE_VER so open browser tabs refresh stale drag/blur CSS');
   assert.ok(!mbCssNode.txt.includes('filter: drop-shadow') && mbCssNode.txt.includes('touch-action: none') && mbCssNode.txt.includes('max-height: min(72vh, 460px)'), 'Removes drop-shadow washout filter on dragged PNGs & enforces mobile panel height guard');
 
-  // Verify v1.3.4 Realism Beta Switch (氛围感渲染 vs 最真实演算 · 测试版) in prompt + modules popover
+  // Verify v1.3.4 Realism Beta Switch + Token Transparency + Configurable Dialogue-Safe Bracket Delimiters
   const lsStore = {};
   const rHost = { localStorage: { getItem: k => lsStore[k] || null, setItem: (k, v) => { lsStore[k] = String(v); } } };
   assert.strictEqual(loadRealismMode(rHost), 'atmosphere', 'Defaults safely to 氛围感渲染');
-  assert.ok(buildPromptText(coldSnap, { realismMode: loadRealismMode(rHost) }).includes('氛围感渲染'), 'Default prompt restricts combat interference');
+  assert.strictEqual(loadWeatherBracket(rHost), '『』', 'Defaults safely to Prime-compatible 『』 bracket delimiter');
+  assert.ok(buildPromptText(coldSnap, { realismMode: loadRealismMode(rHost), bracketPair: loadWeatherBracket(rHost) }).includes('必须用『精确全名』括起'), 'Default prompt guides AI to use 『』 to avoid 「...」 dialogue collisions');
   saveRealismMode(rHost, 'realism');
+  saveWeatherBracket(rHost, '【】');
   assert.strictEqual(loadRealismMode(rHost), 'realism', 'Persists 最真实演算 beta mode');
-  const realPrompt = buildPromptText(coldSnap, { realismMode: loadRealismMode(rHost) });
-  assert.ok(realPrompt.includes('最真实演算·测试版') && realPrompt.includes('实质影响'), 'Realism beta prompt explicitly enables physical/combat/treasure weather interactions');
+  assert.strictEqual(loadWeatherBracket(rHost), '【】', 'Persists custom bracket pair');
+  const realPrompt = buildPromptText(coldSnap, { realismMode: loadRealismMode(rHost), bracketPair: loadWeatherBracket(rHost) });
+  assert.ok(realPrompt.includes('最真实演算·测试版') && realPrompt.includes('探索机遇') && realPrompt.includes('必须用【精确全名】括起'), 'Prompt switches to 探索机遇 wording and custom 【】 bracket instructions');
+
+  const tokStats = getRealismTokenStats(coldSnap, { realismMode: 'realism', bracketPair: '【】' });
+  assert.ok(tokStats.deltaTokens > 0 && tokStats.totalTokens > tokStats.realismTokens, 'Computes transparent Token overhead stats for realism beta and full prompt block');
 
   let setModeCalled = '';
+  let setBracketCalled = '';
   const modCtrl = createMapUiController({ document: cxDoc }, {
     scriptVersion: '1.3.4',
     getRealismMode: () => loadRealismMode(rHost),
-    setRealismMode: (m) => { setModeCalled = m; saveRealismMode(rHost, m); }
+    setRealismMode: (m) => { setModeCalled = m; saveRealismMode(rHost, m); },
+    getWeatherBracket: () => loadWeatherBracket(rHost),
+    setWeatherBracket: (b) => { setBracketCalled = b; saveWeatherBracket(rHost, b); },
+    getTokenStats: (m, b) => getRealismTokenStats(coldSnap, { realismMode: m, bracketPair: b })
   });
   modCtrl.UI.doc = cxDoc;
   modCtrl.UI.modulesPop = mkEl('div', cxDoc);
   modCtrl.UI.modulesOpen = true;
   modCtrl.renderModulesPop(true);
-  assert.ok(modCtrl.UI.modulesPop.innerHTML.includes('最真实演算(测试版)') && modCtrl.UI.modulesPop.innerHTML.includes('含测试版'), 'Modules popover displays labeled beta switch for 最真实演算');
+  const popHtml = modCtrl.UI.modulesPop.innerHTML;
+  assert.ok(popHtml.includes('最真实演算(测试版)') && popHtml.includes('Token 上传透明公示') && popHtml.includes('正文天象识别框'), 'Modules popover displays realism beta switch, live Token stats, and bracket switcher');
   modCtrl.UI.modulesPop.querySelector('[data-aw-realism="atmosphere"]').onclick({ stopPropagation() {} });
   assert.strictEqual(setModeCalled, 'atmosphere', 'Clicking 氛围感渲染 toggles back cleanly');
+  modCtrl.UI.modulesPop.querySelector('[data-aw-bracket="[]"]').onclick({ stopPropagation() {} });
+  assert.strictEqual(setBracketCalled, '[]', 'Clicking [] preset updates bracket delimiter cleanly');
+  assert.deepStrictEqual(parseBracketPair('  〔 〕 '), { open: '〔', close: '〕', raw: '〔〕' }, 'Parses spaced custom bracket input cleanly');
   modCtrl.destroy();
   uiCtrl.destroy();
 });

@@ -385,15 +385,40 @@ async function scanActiveWorldbooks(host) {
   return parseLoreEntries(allEntries);
 }
 
+const DEFAULT_WEATHER_BRACKET = '『』';
+
+function escapeRegExp(str) {
+  return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function parseBracketPair(spec) {
+  const raw = String(spec == null ? '' : spec).trim();
+  if (!raw) return { open: '『', close: '』', raw: DEFAULT_WEATHER_BRACKET };
+  const spaceParts = raw.split(/\s+/).filter(Boolean);
+  if (spaceParts.length === 2 && Array.from(spaceParts[0]).length <= 4 && Array.from(spaceParts[1]).length <= 4) {
+    return { open: spaceParts[0], close: spaceParts[1], raw: `${spaceParts[0]}${spaceParts[1]}` };
+  }
+  const compact = raw.replace(/\s+/g, '');
+  const chars = Array.from(compact);
+  if (chars.length === 2) {
+    return { open: chars[0], close: chars[1], raw: compact };
+  }
+  if (chars.length >= 4 && chars.length % 2 === 0 && chars.length <= 8) {
+    const half = chars.length / 2;
+    return { open: chars.slice(0, half).join(''), close: chars.slice(half).join(''), raw: compact };
+  }
+  return { open: '『', close: '』', raw: DEFAULT_WEATHER_BRACKET };
+}
+
 /**
  * Zero-heuristic deterministic matcher: extracts ONLY phenomena explicitly enclosed
- * in `「精确全名」` brackets inside AI narrative text (e.g. "「地动」", "「不落黄昏」").
- * Eliminates all bare-word prose false positives (like "尖耳好奇地动了动" or "苍白夜晚")
- * permanently without maintaining brittle Chinese idiom blacklists.
+ * in user-selected brackets (default `『精确全名』`, or `「」` / `【】` / `[]` / custom pair)
+ * inside AI narrative text. Avoids collisions with preset dialogue protocols like `Prime 1.18`.
  */
-function findBracketedLoreTerms(text, namesOrCatalog) {
+function findBracketedLoreTerms(text, namesOrCatalog, bracketSpec) {
   const s = String(text || '');
-  if (!s || !s.includes('「')) return [];
+  const pair = parseBracketPair(bracketSpec);
+  if (!s || !s.includes(pair.open) || !s.includes(pair.close)) return [];
   let nameSet;
   if (Array.isArray(namesOrCatalog)) {
     nameSet = new Set(namesOrCatalog.filter(n => typeof n === 'string' && n.length >= 2));
@@ -404,12 +429,17 @@ function findBracketedLoreTerms(text, namesOrCatalog) {
   if (!nameSet.size) return [];
 
   const winners = [];
-  const re = /「([^「」\r\n]{2,28})」/g;
+  const openEsc = escapeRegExp(pair.open);
+  const closeEsc = escapeRegExp(pair.close);
+  const singleDifferent = Array.from(pair.open).length === 1 && Array.from(pair.close).length === 1 && pair.open !== pair.close;
+  const re = singleDifferent
+    ? new RegExp(`${openEsc}([^${openEsc}${closeEsc}\\r\\n]{2,28})${closeEsc}`, 'g')
+    : new RegExp(`${openEsc}([^\\r\\n]{2,28}?)${closeEsc}`, 'g');
   let m;
   while ((m = re.exec(s)) !== null) {
     const inner = String(m[1] || '').trim();
     if (!inner || !nameSet.has(inner)) continue;
-    const termStart = m.index + 1 + m[1].indexOf(inner);
+    const termStart = m.index + pair.open.length + m[1].indexOf(inner);
     winners.push({
       term: inner,
       start: termStart,
@@ -426,6 +456,8 @@ module.exports = {
   GRACE_NAMES,
   CELESTIAL_NAMES,
   MANA_NAMES,
+  DEFAULT_WEATHER_BRACKET,
+  parseBracketPair,
   stripWorkshopMeta,
   parseLoreEntries,
   scanActiveWorldbooks,

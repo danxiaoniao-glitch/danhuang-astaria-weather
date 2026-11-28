@@ -1,7 +1,7 @@
 // AI Prompt Bridge & Per-Floor Chat Variable Persistence
 // Strictly avoids touching MVU stat_data; uses independent chat variables + 1 lightweight EJS worldbook bridge.
 
-const { findBracketedLoreTerms } = require('./loreScanner');
+const { findBracketedLoreTerms, parseBracketPair, DEFAULT_WEATHER_BRACKET } = require('./loreScanner');
 
 const VAR_STATE = 'astaria_weather_state';
 const VAR_HISTORY = 'astaria_weather_history';
@@ -12,6 +12,10 @@ const VAR_MAGE_BIAS = 'astaria_weather_mage_bias';
 const VAR_CHASE_PINS = 'astaria_weather_chase_pins';
 const VAR_MEMO_SHARE = 'astaria_weather_memo_share';
 const REALISM_MODE_KEY = '__astaria_weather_realism_mode__';
+const WEATHER_BRACKET_KEY = '__astaria_weather_bracket__';
+
+const REALISM_RULE_ATMOSPHERE = '天象规则(氛围感渲染): 天象仅作氛围与非战斗互动描写，严禁借天象擅改战斗协议数值或凭空制造必死绝境。';
+const REALISM_RULE_BETA = '天象规则(最真实演算·测试版): 请真实演算当前天象及极端气象对剧情、身体状态、探索与战斗的实质影响（如雷雨触电、冰雹/风暴砸伤与视野受阻、烈风带来漂流物/探索机遇、极寒/盛暑体力消耗等）；危险情形下允许触发真实伤亡与战局逆转，但须因果自洽、公正判定，不可脱离实况无端秒杀。';
 
 function getBridgeStorage(host) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
@@ -44,6 +48,65 @@ function saveRealismMode(host, mode) {
     if (st && typeof st.setItem === 'function') st.setItem(REALISM_MODE_KEY, next);
   } catch (e) { /* ignore */ }
   return next;
+}
+
+function loadWeatherBracket(host) {
+  try {
+    const st = getBridgeStorage(host);
+    const v = st && st.getItem(WEATHER_BRACKET_KEY);
+    return parseBracketPair(v || DEFAULT_WEATHER_BRACKET).raw;
+  } catch (e) {
+    return DEFAULT_WEATHER_BRACKET;
+  }
+}
+
+function saveWeatherBracket(host, spec) {
+  const next = parseBracketPair(spec).raw;
+  try {
+    const st = getBridgeStorage(host);
+    if (st && typeof st.setItem === 'function') st.setItem(WEATHER_BRACKET_KEY, next);
+  } catch (e) { /* ignore */ }
+  return next;
+}
+
+function estimateTextTokens(text) {
+  const s = String(text || '');
+  if (!s) return 0;
+  let cjk = 0;
+  let other = 0;
+  for (let i = 0; i < s.length; i++) {
+    const code = s.charCodeAt(i);
+    if ((code >= 0x4e00 && code <= 0x9fff) || (code >= 0x3000 && code <= 0x303f) || (code >= 0xff00 && code <= 0xffef)) {
+      cjk += 1;
+    } else if (!/\s/.test(s[i])) {
+      other += 1;
+    }
+  }
+  return Math.ceil(cjk * 1.6 + other * 0.45);
+}
+
+function getRealismTokenStats(snapshot, extraOpts) {
+  const atmosChars = REALISM_RULE_ATMOSPHERE.length;
+  const atmosTokens = estimateTextTokens(REALISM_RULE_ATMOSPHERE);
+  const realismChars = REALISM_RULE_BETA.length;
+  const realismTokens = estimateTextTokens(REALISM_RULE_BETA);
+  let totalChars = 0;
+  let totalTokens = 0;
+  if (snapshot && snapshot.time && snapshot.location && snapshot.currentRegion) {
+    const fullTxt = buildPromptText(snapshot, extraOpts);
+    totalChars = fullTxt.length;
+    totalTokens = estimateTextTokens(fullTxt);
+  }
+  return {
+    atmosChars,
+    atmosTokens,
+    realismChars,
+    realismTokens,
+    deltaChars: Math.max(0, realismChars - atmosChars),
+    deltaTokens: Math.max(0, realismTokens - atmosTokens),
+    totalChars,
+    totalTokens
+  };
 }
 
 const BRIDGE_BOOK_NAME = '阿斯塔利亚天象同步';
@@ -128,16 +191,13 @@ function buildPromptText(snapshot, extraOpts) {
     lines.push(`全大陆此刻简况(仅远方传讯/书信/快讯/千里远望涉他地时参照，勿无故播报): ${otherBriefs.join(' | ')}`);
   }
 
+  const bPair = parseBracketPair(extraOpts && extraOpts.bracketPair);
   if (snapshot.chasedNames && snapshot.chasedNames.length) {
-    lines.push(`寻象追寻中: 玩家正在主动搜寻 ${snapshot.chasedNames.map(n => `「${n}」`).join('、')}（已在对应大区纳入加权演算，请勿无条件强行降临，仍依实况与自然线索铺垫）。`);
+    lines.push(`寻象追寻中: 玩家正在主动搜寻 ${snapshot.chasedNames.map(n => `${bPair.open}${n}${bPair.close}`).join('、')}（已在对应大区纳入加权演算，请勿无条件强行降临，仍依实况与自然线索铺垫）。`);
   }
   const realismMode = (extraOpts && extraOpts.realismMode === 'realism') ? 'realism' : 'atmosphere';
-  if (realismMode === 'realism') {
-    lines.push('天象规则(最真实演算·测试版): 请真实演算当前天象及极端气象对剧情、身体状态、探索与战斗的实质影响（如雷雨触电、冰雹/风暴砸伤与视野受阻、烈风带来漂流物/意外宝藏、极寒/盛暑体力消耗等）；危险情形下允许触发真实伤亡与战局逆转，但须因果自洽、公正判定，不可脱离实况无端秒杀。');
-  } else {
-    lines.push('天象规则(氛围感渲染): 天象仅作氛围与非战斗互动描写，严禁借天象擅改战斗协议数值或凭空制造必死绝境。');
-  }
-  lines.push('天象格式: 本轮正文中实际降临或正面描写世界书天象时，必须用「精确全名」括起（如「不落黄昏」「天帷大彗」），前端脚本只据此抓框高亮与收录；日常普通措辞严禁加「」括号。');
+  lines.push(realismMode === 'realism' ? REALISM_RULE_BETA : REALISM_RULE_ATMOSPHERE);
+  lines.push(`天象格式: 本轮正文中实际降临或正面描写世界书天象时，必须用${bPair.open}精确全名${bPair.close}括起（如${bPair.open}不落黄昏${bPair.close}${bPair.open}天帷大彗${bPair.close}，含对白内提及亦同，避免与对白引号冲突），前端脚本只据此抓框高亮与收录；日常普通措辞严禁加${bPair.open}${bPair.close}括号。`);
   lines.push('</weather_current>');
 
   // Dynamically inline enabled WorldBook lore text for triggered non-disaster weather entries
@@ -261,7 +321,8 @@ function saveWeatherToChat(host, msgId, snapshot) {
   const compact = buildCompactSnapshot(snapshot);
   const memoShare = loadMemoShare(h);
   const realismMode = loadRealismMode(h);
-  const promptText = buildPromptText(snapshot, { memoShare, realismMode });
+  const bracketPair = loadWeatherBracket(h);
+  const promptText = buildPromptText(snapshot, { memoShare, realismMode, bracketPair });
   let chatVars = {};
   try { chatVars = h.getVariables({ type: 'chat' }) || {}; } catch (e) { chatVars = {}; }
 
@@ -1365,12 +1426,13 @@ function recordCodexFromSnapshot(host, snapshot, extra) {
     if (cel.blueMoon && cel.blueMoon.manaEbb && hasEnabled('魔力落潮') && !blkSet.has('魔力落潮')) recordHit('魔力落潮', where);
   }
 
-  // Also record any enabled lorebook phenomena explicitly enclosed in `「精确全名」` inside the AI story body
+  // Also record any enabled lorebook phenomena explicitly enclosed in the configured brackets inside the AI story body
   const aiTexts = extra && Array.isArray(extra.aiTexts) ? extra.aiTexts : [];
+  const weatherBracket = (extra && extra.weatherBracket) || loadWeatherBracket(h);
   let narrativeMatchedCount = 0;
   if (aiTexts.length && loreCat && Array.isArray(loreCat.enabled)) {
     const cleanBody = extractNarrativeBodyForCodex(aiTexts[0]);
-    const hits = findBracketedLoreTerms(cleanBody, loreCat);
+    const hits = findBracketedLoreTerms(cleanBody, loreCat, weatherBracket);
     narrativeMatchedCount = hits.length;
     for (let i = 0; i < hits.length; i++) {
       recordHit(hits[i].term, where);
@@ -1677,5 +1739,9 @@ module.exports = {
   clearBlacklist,
   loadRealismMode,
   saveRealismMode,
+  loadWeatherBracket,
+  saveWeatherBracket,
+  estimateTextTokens,
+  getRealismTokenStats,
   ensureWeatherBridgeWorldbook
 };
