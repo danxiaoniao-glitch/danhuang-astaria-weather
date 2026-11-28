@@ -31,7 +31,7 @@ const {
   clearMemoShare
 } = require('./bridge');
 
-const MB_STYLE_VER = '1.3.8';
+const MB_STYLE_VER = '1.3.9';
 const MB_THEME_CACHE_KEY = '__astaria_weather_theme_cache__';
 const MB_PREFS_KEY = '__astaria_weather_mb_prefs__';
 const MB_TOAST_POS_KEY = '__astaria_weather_mb_toast_pos__';
@@ -387,7 +387,8 @@ function ensureMemoBookStyles(doc) {
       width: 28px; height: 28px; padding: 0; border-radius: 7px; cursor: grab; font-size: 16px;
       border: 1px solid rgba(214, 178, 114, 0.26);
       background: rgba(255, 248, 232, 0.08);
-      user-select: none;
+      user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+      touch-action: none; -webkit-tap-highlight-color: transparent;
     }
     .aw-mb-stk-btn:hover { background: rgba(214, 178, 114, 0.24); border-color: #fde4af; transform: scale(1.08); }
     .aw-mb-fav-wrap {
@@ -395,9 +396,18 @@ function ensureMemoBookStyles(doc) {
       width: 34px; height: 34px; border-radius: 7px; padding: 2px;
       border: 1px solid rgba(214, 178, 114, 0.32); background: rgba(255, 248, 232, 0.08);
       cursor: grab;
+      user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+      touch-action: none; -webkit-tap-highlight-color: transparent;
     }
     .aw-mb-fav-wrap:hover { border-color: #fde4af; transform: scale(1.06); }
-    .aw-mb-fav-img { width: 100%; height: 100%; object-fit: contain; border-radius: 4px; pointer-events: none; }
+    .aw-mb-fav-img { width: 100%; height: 100%; object-fit: contain; border-radius: 4px; pointer-events: none; -webkit-user-drag: none; }
+    #__aw_mb_drag_proxy__ {
+      position: fixed; z-index: 999999; pointer-events: none;
+      transform: translate(-50%, -50%);
+      opacity: 1 !important; filter: none !important; backdrop-filter: none !important;
+      background: transparent !important; mix-blend-mode: normal !important;
+      box-shadow: none !important;
+    }
     .aw-mb-fav-del {
       position: absolute; top: -5px; right: -5px; width: 14px; height: 14px; padding: 0; border-radius: 50%;
       border: 1px solid rgba(214, 178, 114, 0.6); background: rgba(28, 20, 14, 0.92); color: #fde6ba;
@@ -688,7 +698,8 @@ function ensureMemoBookStyles(doc) {
     .aw-mb-sticker img.aw-mb-stk-img {
       display: block; width: 100%; height: 100%; object-fit: fill; pointer-events: none; border-radius: 6px;
       box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
-      -webkit-user-drag: none;
+      opacity: 1; mix-blend-mode: normal;
+      -webkit-user-drag: none; user-select: none; -webkit-user-select: none;
     }
     .aw-mb-stk-ctrlwrap {
       position: absolute; transform-origin: center center; pointer-events: none;
@@ -1471,12 +1482,12 @@ function createMemoBookController(host, options) {
       let itemsHtml = '';
       if (MB.stickerCat === 'fav') {
         itemsHtml = favCount
-          ? favList.map(fv => `<span class="aw-mb-fav-wrap" draggable="true" data-aw-mb-usefav="${escMb(fv.id)}" title="${escMb(fv.label)}（点击或拖进书页）"><img class="aw-mb-fav-img" draggable="false" style="pointer-events:none" src="${escMb(fv.src)}" alt="${escMb(fv.label)}"><button type="button" class="aw-mb-fav-del" data-aw-mb-delfav="${escMb(fv.id)}" title="从常用库移除">×</button></span>`).join('')
+          ? favList.map(fv => `<span class="aw-mb-fav-wrap" data-aw-mb-usefav="${escMb(fv.id)}" title="${escMb(fv.label)}（点击或按住拖进书页）"><img class="aw-mb-fav-img" draggable="false" style="pointer-events:none" src="${escMb(fv.src)}" alt="${escMb(fv.label)}"><button type="button" class="aw-mb-fav-del" data-aw-mb-delfav="${escMb(fv.id)}" title="从常用库移除">×</button></span>`).join('')
           : '<span style="opacity:0.72;font-size:10.5px">尚未收藏常用表情：点下方「上传常用表情」可跨存档永久收藏；只需贴一次请点「上传临时贴图」或直接 Ctrl+V。</span>';
       } else {
         const curCat = MB_STICKER_PACKS[MB.stickerCat] || MB_STICKER_PACKS.wiki;
         itemsHtml = curCat.items.map(it =>
-          `<button type="button" class="aw-mb-stk-btn" draggable="true" data-aw-mb-addstk="${escMb(it.emoji)}:${escMb(it.label)}" title="${escMb(it.label)}（点击贴上或直接拖到书页）">${escMb(it.emoji)}</button>`
+          `<button type="button" class="aw-mb-stk-btn" data-aw-mb-addstk="${escMb(it.emoji)}:${escMb(it.label)}" title="${escMb(it.label)}（点击贴上或直接按住拖到书页）">${escMb(it.emoji)}</button>`
         ).join('');
       }
 
@@ -2560,8 +2571,130 @@ function createMemoBookController(host, options) {
       stEl.ontouchstart = startDrag;
     });
 
-    // 5. HTML5 Drag-and-drop from sticker / favorite meme drawer onto pages or jacket (with ghost panel fade!)
+    // 5. Opaque Custom Pointer Drag-and-Drop from sticker / favorite meme drawer (eliminates Chromium native translucent washout!)
+    const removeDragProxy = () => {
+      if (!doc || typeof doc.getElementById !== 'function') return;
+      const old = doc.getElementById('__aw_mb_drag_proxy__');
+      if (old && typeof old.remove === 'function') old.remove();
+    };
+    const resolveDropTargetAtPoint = (cx, cy) => {
+      const zones = Array.from(modal.querySelectorAll('[data-aw-mb-drop]') || []);
+      let best = null;
+      zones.forEach(z => {
+        const zk = z.getAttribute('data-aw-mb-drop') || 'desk';
+        const r = typeof z.getBoundingClientRect === 'function' ? z.getBoundingClientRect() : null;
+        if (!r || !r.width || !r.height) return;
+        if (cx >= r.left && cx <= r.right && cy >= r.top && cy <= r.bottom) {
+          // Prefer inner book pages over outer desk cover
+          if (!best || (best.key === 'desk' && zk !== 'desk')) {
+            best = { key: zk, rect: r };
+          }
+        }
+      });
+      return best;
+    };
+    const wireDrawerPointerDrag = (btn, kind) => {
+      const startDrawerDrag = ev => {
+        if (ev && ev.button != null && ev.button !== 0) return;
+        if (ev && ev.target && ev.target.getAttribute && ev.target.getAttribute('data-aw-mb-delfav')) return;
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        const pt0 = getPoint(ev);
+        const startX = Number(pt0.clientX) || 0;
+        const startY = Number(pt0.clientY) || 0;
+        let moved = false;
+        let proxy = null;
+        let lastX = startX;
+        let lastY = startY;
+
+        const onMove = mv => {
+          const pt = getPoint(mv);
+          lastX = Number(pt.clientX) || lastX;
+          lastY = Number(pt.clientY) || lastY;
+          if (!moved && Math.abs(lastX - startX) + Math.abs(lastY - startY) < 5) return;
+          if (mv && mv.preventDefault) mv.preventDefault();
+          if (!moved) {
+            moved = true;
+            setPanelDragGhost(modal, true);
+            removeDragProxy();
+            proxy = doc.createElement('div');
+            proxy.id = '__aw_mb_drag_proxy__';
+            if (kind === 'fav') {
+              const favId = btn.getAttribute('data-aw-mb-usefav') || '';
+              const fv = loadFavoriteMemes(host).find(x => x.id === favId);
+              if (fv && fv.src) {
+                const im = doc.createElement('img');
+                im.src = fv.src;
+                im.alt = fv.label || '';
+                im.style.cssText = 'display:block;width:68px;height:68px;object-fit:contain;opacity:1;filter:none;mix-blend-mode:normal;background:transparent;border-radius:6px;';
+                proxy.appendChild(im);
+              }
+            } else {
+              const spec = String(btn.getAttribute('data-aw-mb-addstk') || '');
+              const emoji = spec.includes(':') ? spec.slice(0, spec.indexOf(':')) : spec;
+              proxy.textContent = emoji;
+              proxy.style.fontSize = '30px';
+              proxy.style.lineHeight = '1';
+            }
+            (doc.body || modal).appendChild(proxy);
+          }
+          if (proxy) {
+            proxy.style.left = `${Math.round(lastX)}px`;
+            proxy.style.top = `${Math.round(lastY)}px`;
+          }
+        };
+        const onUp = upEv => {
+          const ptEnd = getPoint(upEv);
+          const endX = isFinite(Number(ptEnd.clientX)) ? Number(ptEnd.clientX) : lastX;
+          const endY = isFinite(Number(ptEnd.clientY)) ? Number(ptEnd.clientY) : lastY;
+          removeDragProxy();
+          setPanelDragGhost(modal, false);
+          if (typeof doc.removeEventListener === 'function') {
+            doc.removeEventListener('mousemove', onMove);
+            doc.removeEventListener('mouseup', onUp);
+            doc.removeEventListener('touchmove', onMove);
+            doc.removeEventListener('touchend', onUp);
+            doc.removeEventListener('touchcancel', onUp);
+            doc.removeEventListener('pointercancel', onUp);
+          }
+          if (!moved) return;
+          MB._dragGuardUntil = Date.now() + 260;
+          const hit = resolveDropTargetAtPoint(endX, endY);
+          if (!hit) return;
+          const xPct = Math.max(5, Math.min(92, Number((((endX - hit.rect.left) / hit.rect.width) * 100).toFixed(1))));
+          const yPct = Math.max(5, Math.min(92, Number((((endY - hit.rect.top) / hit.rect.height) * 100).toFixed(1))));
+          let st = null;
+          if (kind === 'fav') {
+            const favId = btn.getAttribute('data-aw-mb-usefav') || '';
+            const fv = loadFavoriteMemes(host).find(x => x.id === favId);
+            if (fv) st = buildStickerObject('', { favId: fv.id, label: fv.label, target: hit.key, xPct, yPct });
+          } else {
+            const spec = String(btn.getAttribute('data-aw-mb-addstk') || '');
+            const sep = spec.indexOf(':');
+            const emoji = sep >= 0 ? spec.slice(0, sep) : spec;
+            const label = sep >= 0 ? spec.slice(sep + 1) : '';
+            st = buildStickerObject(emoji, { label, target: hit.key, xPct, yPct });
+          }
+          if (st) {
+            upsertMemoSticker(host, st);
+            MB.selectedStickerId = st.id;
+            renderBook();
+          }
+        };
+        if (typeof doc.addEventListener === 'function') {
+          doc.addEventListener('mousemove', onMove);
+          doc.addEventListener('mouseup', onUp);
+          doc.addEventListener('touchmove', onMove, { passive: false });
+          doc.addEventListener('touchend', onUp);
+          doc.addEventListener('touchcancel', onUp);
+          doc.addEventListener('pointercancel', onUp);
+        }
+      };
+      btn.onmousedown = startDrawerDrag;
+      btn.ontouchstart = startDrawerDrag;
+    };
+
     modal.querySelectorAll('[data-aw-mb-addstk]').forEach(btn => {
+      wireDrawerPointerDrag(btn, 'stk');
       btn.ondragstart = ev => {
         setPanelDragGhost(modal, true);
         if (ev && ev.dataTransfer) {
@@ -2571,16 +2704,11 @@ function createMemoBookController(host, options) {
       btn.ondragend = () => setPanelDragGhost(modal, false);
     });
     modal.querySelectorAll('[data-aw-mb-usefav]').forEach(btn => {
+      wireDrawerPointerDrag(btn, 'fav');
       btn.ondragstart = ev => {
         setPanelDragGhost(modal, true);
         if (ev && ev.dataTransfer) {
           ev.dataTransfer.setData('text/plain', 'fav:' + (btn.getAttribute('data-aw-mb-usefav') || ''));
-          if (typeof ev.dataTransfer.setDragImage === 'function') {
-            try {
-              const imgEl = btn.querySelector && btn.querySelector('img');
-              if (imgEl) ev.dataTransfer.setDragImage(imgEl, 18, 18);
-            } catch (e) { /* ignore */ }
-          }
         }
       };
       btn.ondragend = () => setPanelDragGhost(modal, false);
@@ -3089,6 +3217,7 @@ function createMemoBookController(host, options) {
     modal.querySelectorAll('[data-aw-mb-addstk]').forEach(b => {
       b.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
+        if (MB._dragGuardUntil && Date.now() < MB._dragGuardUntil) return;
         const spec = String(b.getAttribute('data-aw-mb-addstk') || '');
         const sep = spec.indexOf(':');
         const emoji = sep >= 0 ? spec.slice(0, sep) : spec;
@@ -3158,6 +3287,7 @@ function createMemoBookController(host, options) {
     modal.querySelectorAll('[data-aw-mb-usefav]').forEach(b => {
       b.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
+        if (MB._dragGuardUntil && Date.now() < MB._dragGuardUntil) return;
         if (ev.target && ev.target.getAttribute && ev.target.getAttribute('data-aw-mb-delfav')) return;
         const fid = b.getAttribute('data-aw-mb-usefav');
         const fv = loadFavoriteMemes(host).find(x => x.id === fid);

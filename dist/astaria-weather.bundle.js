@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '1.3.4-player-1372689a';
+  const ASTARIA_BUILD_TOKEN = '1.3.4-player-2f59f27f';
 
 // ---- calendar.js ----
 // Astaria 360-day calendar & celestial rhythm calculator
@@ -4508,7 +4508,7 @@ function buildAuthoringGuideText() {
 // Zero AI prompt token overhead: persists purely in TavernHelper chat variables (astaria_weather_memo).
 // Features pure physical hardcover book (collapsible corner utility panel), paper inbox for repeat triggers & tear-page support,
 // selectable fonts/font-size/rulings/custom imports, panel-safe sticker placement & auto-ghost drag mode.
-const MB_STYLE_VER = '1.3.8';
+const MB_STYLE_VER = '1.3.9';
 const MB_THEME_CACHE_KEY = '__astaria_weather_theme_cache__';
 const MB_PREFS_KEY = '__astaria_weather_mb_prefs__';
 const MB_TOAST_POS_KEY = '__astaria_weather_mb_toast_pos__';
@@ -4864,7 +4864,8 @@ function ensureMemoBookStyles(doc) {
       width: 28px; height: 28px; padding: 0; border-radius: 7px; cursor: grab; font-size: 16px;
       border: 1px solid rgba(214, 178, 114, 0.26);
       background: rgba(255, 248, 232, 0.08);
-      user-select: none;
+      user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+      touch-action: none; -webkit-tap-highlight-color: transparent;
     }
     .aw-mb-stk-btn:hover { background: rgba(214, 178, 114, 0.24); border-color: #fde4af; transform: scale(1.08); }
     .aw-mb-fav-wrap {
@@ -4872,9 +4873,18 @@ function ensureMemoBookStyles(doc) {
       width: 34px; height: 34px; border-radius: 7px; padding: 2px;
       border: 1px solid rgba(214, 178, 114, 0.32); background: rgba(255, 248, 232, 0.08);
       cursor: grab;
+      user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+      touch-action: none; -webkit-tap-highlight-color: transparent;
     }
     .aw-mb-fav-wrap:hover { border-color: #fde4af; transform: scale(1.06); }
-    .aw-mb-fav-img { width: 100%; height: 100%; object-fit: contain; border-radius: 4px; pointer-events: none; }
+    .aw-mb-fav-img { width: 100%; height: 100%; object-fit: contain; border-radius: 4px; pointer-events: none; -webkit-user-drag: none; }
+    #__aw_mb_drag_proxy__ {
+      position: fixed; z-index: 999999; pointer-events: none;
+      transform: translate(-50%, -50%);
+      opacity: 1 !important; filter: none !important; backdrop-filter: none !important;
+      background: transparent !important; mix-blend-mode: normal !important;
+      box-shadow: none !important;
+    }
     .aw-mb-fav-del {
       position: absolute; top: -5px; right: -5px; width: 14px; height: 14px; padding: 0; border-radius: 50%;
       border: 1px solid rgba(214, 178, 114, 0.6); background: rgba(28, 20, 14, 0.92); color: #fde6ba;
@@ -5165,7 +5175,8 @@ function ensureMemoBookStyles(doc) {
     .aw-mb-sticker img.aw-mb-stk-img {
       display: block; width: 100%; height: 100%; object-fit: fill; pointer-events: none; border-radius: 6px;
       box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
-      -webkit-user-drag: none;
+      opacity: 1; mix-blend-mode: normal;
+      -webkit-user-drag: none; user-select: none; -webkit-user-select: none;
     }
     .aw-mb-stk-ctrlwrap {
       position: absolute; transform-origin: center center; pointer-events: none;
@@ -5948,12 +5959,12 @@ function createMemoBookController(host, options) {
       let itemsHtml = '';
       if (MB.stickerCat === 'fav') {
         itemsHtml = favCount
-          ? favList.map(fv => `<span class="aw-mb-fav-wrap" draggable="true" data-aw-mb-usefav="${escMb(fv.id)}" title="${escMb(fv.label)}（点击或拖进书页）"><img class="aw-mb-fav-img" draggable="false" style="pointer-events:none" src="${escMb(fv.src)}" alt="${escMb(fv.label)}"><button type="button" class="aw-mb-fav-del" data-aw-mb-delfav="${escMb(fv.id)}" title="从常用库移除">×</button></span>`).join('')
+          ? favList.map(fv => `<span class="aw-mb-fav-wrap" data-aw-mb-usefav="${escMb(fv.id)}" title="${escMb(fv.label)}（点击或按住拖进书页）"><img class="aw-mb-fav-img" draggable="false" style="pointer-events:none" src="${escMb(fv.src)}" alt="${escMb(fv.label)}"><button type="button" class="aw-mb-fav-del" data-aw-mb-delfav="${escMb(fv.id)}" title="从常用库移除">×</button></span>`).join('')
           : '<span style="opacity:0.72;font-size:10.5px">尚未收藏常用表情：点下方「上传常用表情」可跨存档永久收藏；只需贴一次请点「上传临时贴图」或直接 Ctrl+V。</span>';
       } else {
         const curCat = MB_STICKER_PACKS[MB.stickerCat] || MB_STICKER_PACKS.wiki;
         itemsHtml = curCat.items.map(it =>
-          `<button type="button" class="aw-mb-stk-btn" draggable="true" data-aw-mb-addstk="${escMb(it.emoji)}:${escMb(it.label)}" title="${escMb(it.label)}（点击贴上或直接拖到书页）">${escMb(it.emoji)}</button>`
+          `<button type="button" class="aw-mb-stk-btn" data-aw-mb-addstk="${escMb(it.emoji)}:${escMb(it.label)}" title="${escMb(it.label)}（点击贴上或直接按住拖到书页）">${escMb(it.emoji)}</button>`
         ).join('');
       }
 
@@ -7037,8 +7048,130 @@ function createMemoBookController(host, options) {
       stEl.ontouchstart = startDrag;
     });
 
-    // 5. HTML5 Drag-and-drop from sticker / favorite meme drawer onto pages or jacket (with ghost panel fade!)
+    // 5. Opaque Custom Pointer Drag-and-Drop from sticker / favorite meme drawer (eliminates Chromium native translucent washout!)
+    const removeDragProxy = () => {
+      if (!doc || typeof doc.getElementById !== 'function') return;
+      const old = doc.getElementById('__aw_mb_drag_proxy__');
+      if (old && typeof old.remove === 'function') old.remove();
+    };
+    const resolveDropTargetAtPoint = (cx, cy) => {
+      const zones = Array.from(modal.querySelectorAll('[data-aw-mb-drop]') || []);
+      let best = null;
+      zones.forEach(z => {
+        const zk = z.getAttribute('data-aw-mb-drop') || 'desk';
+        const r = typeof z.getBoundingClientRect === 'function' ? z.getBoundingClientRect() : null;
+        if (!r || !r.width || !r.height) return;
+        if (cx >= r.left && cx <= r.right && cy >= r.top && cy <= r.bottom) {
+          // Prefer inner book pages over outer desk cover
+          if (!best || (best.key === 'desk' && zk !== 'desk')) {
+            best = { key: zk, rect: r };
+          }
+        }
+      });
+      return best;
+    };
+    const wireDrawerPointerDrag = (btn, kind) => {
+      const startDrawerDrag = ev => {
+        if (ev && ev.button != null && ev.button !== 0) return;
+        if (ev && ev.target && ev.target.getAttribute && ev.target.getAttribute('data-aw-mb-delfav')) return;
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        const pt0 = getPoint(ev);
+        const startX = Number(pt0.clientX) || 0;
+        const startY = Number(pt0.clientY) || 0;
+        let moved = false;
+        let proxy = null;
+        let lastX = startX;
+        let lastY = startY;
+
+        const onMove = mv => {
+          const pt = getPoint(mv);
+          lastX = Number(pt.clientX) || lastX;
+          lastY = Number(pt.clientY) || lastY;
+          if (!moved && Math.abs(lastX - startX) + Math.abs(lastY - startY) < 5) return;
+          if (mv && mv.preventDefault) mv.preventDefault();
+          if (!moved) {
+            moved = true;
+            setPanelDragGhost(modal, true);
+            removeDragProxy();
+            proxy = doc.createElement('div');
+            proxy.id = '__aw_mb_drag_proxy__';
+            if (kind === 'fav') {
+              const favId = btn.getAttribute('data-aw-mb-usefav') || '';
+              const fv = loadFavoriteMemes(host).find(x => x.id === favId);
+              if (fv && fv.src) {
+                const im = doc.createElement('img');
+                im.src = fv.src;
+                im.alt = fv.label || '';
+                im.style.cssText = 'display:block;width:68px;height:68px;object-fit:contain;opacity:1;filter:none;mix-blend-mode:normal;background:transparent;border-radius:6px;';
+                proxy.appendChild(im);
+              }
+            } else {
+              const spec = String(btn.getAttribute('data-aw-mb-addstk') || '');
+              const emoji = spec.includes(':') ? spec.slice(0, spec.indexOf(':')) : spec;
+              proxy.textContent = emoji;
+              proxy.style.fontSize = '30px';
+              proxy.style.lineHeight = '1';
+            }
+            (doc.body || modal).appendChild(proxy);
+          }
+          if (proxy) {
+            proxy.style.left = `${Math.round(lastX)}px`;
+            proxy.style.top = `${Math.round(lastY)}px`;
+          }
+        };
+        const onUp = upEv => {
+          const ptEnd = getPoint(upEv);
+          const endX = isFinite(Number(ptEnd.clientX)) ? Number(ptEnd.clientX) : lastX;
+          const endY = isFinite(Number(ptEnd.clientY)) ? Number(ptEnd.clientY) : lastY;
+          removeDragProxy();
+          setPanelDragGhost(modal, false);
+          if (typeof doc.removeEventListener === 'function') {
+            doc.removeEventListener('mousemove', onMove);
+            doc.removeEventListener('mouseup', onUp);
+            doc.removeEventListener('touchmove', onMove);
+            doc.removeEventListener('touchend', onUp);
+            doc.removeEventListener('touchcancel', onUp);
+            doc.removeEventListener('pointercancel', onUp);
+          }
+          if (!moved) return;
+          MB._dragGuardUntil = Date.now() + 260;
+          const hit = resolveDropTargetAtPoint(endX, endY);
+          if (!hit) return;
+          const xPct = Math.max(5, Math.min(92, Number((((endX - hit.rect.left) / hit.rect.width) * 100).toFixed(1))));
+          const yPct = Math.max(5, Math.min(92, Number((((endY - hit.rect.top) / hit.rect.height) * 100).toFixed(1))));
+          let st = null;
+          if (kind === 'fav') {
+            const favId = btn.getAttribute('data-aw-mb-usefav') || '';
+            const fv = loadFavoriteMemes(host).find(x => x.id === favId);
+            if (fv) st = buildStickerObject('', { favId: fv.id, label: fv.label, target: hit.key, xPct, yPct });
+          } else {
+            const spec = String(btn.getAttribute('data-aw-mb-addstk') || '');
+            const sep = spec.indexOf(':');
+            const emoji = sep >= 0 ? spec.slice(0, sep) : spec;
+            const label = sep >= 0 ? spec.slice(sep + 1) : '';
+            st = buildStickerObject(emoji, { label, target: hit.key, xPct, yPct });
+          }
+          if (st) {
+            upsertMemoSticker(host, st);
+            MB.selectedStickerId = st.id;
+            renderBook();
+          }
+        };
+        if (typeof doc.addEventListener === 'function') {
+          doc.addEventListener('mousemove', onMove);
+          doc.addEventListener('mouseup', onUp);
+          doc.addEventListener('touchmove', onMove, { passive: false });
+          doc.addEventListener('touchend', onUp);
+          doc.addEventListener('touchcancel', onUp);
+          doc.addEventListener('pointercancel', onUp);
+        }
+      };
+      btn.onmousedown = startDrawerDrag;
+      btn.ontouchstart = startDrawerDrag;
+    };
+
     modal.querySelectorAll('[data-aw-mb-addstk]').forEach(btn => {
+      wireDrawerPointerDrag(btn, 'stk');
       btn.ondragstart = ev => {
         setPanelDragGhost(modal, true);
         if (ev && ev.dataTransfer) {
@@ -7048,16 +7181,11 @@ function createMemoBookController(host, options) {
       btn.ondragend = () => setPanelDragGhost(modal, false);
     });
     modal.querySelectorAll('[data-aw-mb-usefav]').forEach(btn => {
+      wireDrawerPointerDrag(btn, 'fav');
       btn.ondragstart = ev => {
         setPanelDragGhost(modal, true);
         if (ev && ev.dataTransfer) {
           ev.dataTransfer.setData('text/plain', 'fav:' + (btn.getAttribute('data-aw-mb-usefav') || ''));
-          if (typeof ev.dataTransfer.setDragImage === 'function') {
-            try {
-              const imgEl = btn.querySelector && btn.querySelector('img');
-              if (imgEl) ev.dataTransfer.setDragImage(imgEl, 18, 18);
-            } catch (e) { /* ignore */ }
-          }
         }
       };
       btn.ondragend = () => setPanelDragGhost(modal, false);
@@ -7566,6 +7694,7 @@ function createMemoBookController(host, options) {
     modal.querySelectorAll('[data-aw-mb-addstk]').forEach(b => {
       b.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
+        if (MB._dragGuardUntil && Date.now() < MB._dragGuardUntil) return;
         const spec = String(b.getAttribute('data-aw-mb-addstk') || '');
         const sep = spec.indexOf(':');
         const emoji = sep >= 0 ? spec.slice(0, sep) : spec;
@@ -7635,6 +7764,7 @@ function createMemoBookController(host, options) {
     modal.querySelectorAll('[data-aw-mb-usefav]').forEach(b => {
       b.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
+        if (MB._dragGuardUntil && Date.now() < MB._dragGuardUntil) return;
         if (ev.target && ev.target.getAttribute && ev.target.getAttribute('data-aw-mb-delfav')) return;
         const fid = b.getAttribute('data-aw-mb-usefav');
         const fv = loadFavoriteMemes(host).find(x => x.id === fid);
@@ -10111,13 +10241,13 @@ const BUILT_IN_CHANGELOG_MD = [
   '- **底层运作与 Token 上传全透明公示**（本开关**不会**改变任何后台天气概率与三维气候模拟，只切换 `<weather_current>` 注入给正文 AI 的规则行；前端面板实时核算当前整段 Token）：',
   '  - **氛围感渲染（默认安全 · 规则行 51 字 / 约 75 Tokens）**：下发红线约束——天象主要渲染生态景致与非战斗互动，严禁 AI 借天象擅改战斗协议数值或凭空制造必死绝境。',
   '  - **最真实演算（测试版 · 规则行 137 字 / 约 196 Tokens，比默认仅多 +86 字 / 约 +121 Tokens）**：解除非战斗红线——要求 AI 依照真实物理/生态因果演算当前天象与极端灾厄对人体、探索与战斗的实质影响（如雷雨触电、冰雹砸伤扣血、狂风暴雨带来意外探索机遇或真实生死危机，但仍要求公正自洽、禁止无端脱离实况秒杀）。',
-  '### 3. 新增「正文天象识别框」自定义窗口（兼容 `Prime 1.18 can改` 等对白协议）',
-  '- 为解决部分预设把人物台词框在 `「…」` 里、与旧版 `「天象名」` 引号嵌套撞车导致角色说话截断/小词条失效的问题，在 **「⚙ 前端模块总控」** 开放动态框符号配置：默认推荐 **`『』`**，并支持一键切换 **`『』` / `「」` / `【】` / `[]` / `《》`** 或输入自定义成对符号（如 `〔〕`、`<< >>`）。',
+  '### 3. 新增「正文天象识别框」自定义窗口（兼容 `can改预设` 等对白协议）',
+  '- 为解决热门 `can改预设` 等把人物台词框在 `「…」` 里、与旧版 `「天象名」` 引号嵌套撞车导致角色说话截断/小词条失效的问题，在 **「⚙ 前端模块总控」** 开放动态框符号配置：默认推荐 **`『』`**，并支持一键切换 **`『』` / `「」` / `【】` / `[]` / `《》`** 或输入自定义成对符号（如 `〔〕`、`<< >>`）。',
   '- 脚本仅按玩家选定的框符号提取正文天象名并高亮收录，同时同步写入 `<weather_current>` 通知 AI 照此括号输出（之后也会同步配合世界书做对齐），彻底规避对白引号碰撞。',
-  '### 4. 移动端彻底兼容收口 + 创意工坊杂码清理 + 手札 PNG 拖拽过曝修复',
+  '### 4. 移动端彻底兼容收口 + 创意工坊杂码清理 + 常用表情与 PNG 拖拽发白修复',
   '- **手机端彻底适配**：手账本默认非全屏（`86vw × 62vh` 兼顾屏幕上限），轻点书外暗底即关；支持在「前端模块总控」手动微调手账本宽高；小屏工具抽屉新增滚动限高、贴纸底栏自动换行限宽，防溢出手机屏幕（`v1.3.1` 老版本曾有的“正文后自动跳手账窗”也已从 `v1.3.3` 起永久取消）。',
   '- **清除创意工坊透传源码块**：自动剥离世界书条目里携带的 `<%# poem-workshop-meta... %>` 隐藏注释（包括旧工坊 `V1.3.1` 提示文字），图鉴与手札阅读清爽无乱码。',
-  '- **根治自导 PNG 拖拽过曝与发白**：强刷新版样式表（`MB_STYLE_VER 1.3.8` / `STYLE_VER 1.3.4`），去除移动滤镜阴影、去掉选中框白雾遮罩与移动端长按高亮泛白，支持「上传临时贴图 / 上传常用表情」双上传模式。',
+  '- **彻底根治常用表情与自导 PNG 拖拽发白**：强刷新版样式表（`MB_STYLE_VER 1.3.9` / `STYLE_VER 1.3.4`），取消会导致浏览器半透明发白拖影的原生 HTML5 拖拽，改为 100% 不透明实时贴图代理拖拽（电脑鼠标与手机触屏均可用），同时去掉选中框白雾遮罩与移动端长按泛白高亮。',
   '',
   '---',
   '## v1.3.3 完整更新内容（2026-11-28 · 未公开发布版汇总）',
@@ -11937,7 +12067,7 @@ function createMapUiController(host, options) {
         <input type="text" class="aw-codex-search" style="flex:1;min-width:92px;padding:2px 6px;font-size:10.5px" data-aw-bracket-input="1" value="${esc(UI.bracketDraft || bPair.raw)}" placeholder="自定义成对框如 〔〕 或 << >>">
         <button type="button" class="aw-chip" data-aw-bracket-apply="1">应用自定义</button>
       </div>
-      <span class="aw-mod-desc">若使用 Prime 1.18 can改 等用「…」包裹人物对白的预设，请勿选「」，推荐用『』/【】/[]或自定义括号：脚本仅提取你指定框内的天象词条，并同步要求 AI 照此输出，避免引号撞车截断对白。</span>
+      <span class="aw-mod-desc">若使用 can改预设 等用「…」包裹人物对白的预设，请勿选「」，推荐用『』/【】/[]或自定义括号：脚本仅提取你指定框内的天象词条，并同步要求 AI 照此输出，避免引号撞车截断对白。</span>
     </div>`;
 
     // MemoBook Window Size Adjustment (aligned visually with ⚙ 天象视图调节)

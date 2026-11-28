@@ -3232,8 +3232,8 @@ test('v1.3.3: Astaria Weather Radar (Dynamic 3D Axes Math, Actionable Tips & Pro
     mc.destroy();
     return { txt, ver };
   })();
-  assert.strictEqual(mbCssNode.ver, '1.3.8', 'Bumps MB_STYLE_VER so open browser tabs refresh stale drag/blur CSS');
-  assert.ok(!mbCssNode.txt.includes('filter: drop-shadow') && mbCssNode.txt.includes('touch-action: none') && mbCssNode.txt.includes('max-height: min(72vh, 460px)'), 'Removes drop-shadow washout filter on dragged PNGs & enforces mobile panel height guard');
+  assert.strictEqual(mbCssNode.ver, '1.3.9', 'Bumps MB_STYLE_VER so open browser tabs refresh stale drag/blur CSS');
+  assert.ok(!mbCssNode.txt.includes('filter: drop-shadow') && mbCssNode.txt.includes('touch-action: none') && mbCssNode.txt.includes('max-height: min(72vh, 460px)') && mbCssNode.txt.includes('#__aw_mb_drag_proxy__'), 'Removes drop-shadow washout filter, enforces opaque pointer drag proxy & mobile panel height guard');
 
   // Verify v1.3.4 Realism Beta Switch + Token Transparency + Configurable Dialogue-Safe Bracket Delimiters
   const lsStore = {};
