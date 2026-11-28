@@ -18,7 +18,7 @@ const SEED_KEY = 'astaria_weather_seed';
 const ETERNAL_MODE_KEY = 'astaria_weather_eternal_mode';
 const AUTO_RELOAD_VER_KEY = '__astaria_weather_auto_reloaded_ver__';
 const CDN_CFG_KEY = '__astaria_weather_cdn_cfg__';
-const SCRIPT_VERSION = '1.3.8';
+const SCRIPT_VERSION = '1.3.9';
 const DEFAULT_CDN_REPO = 'danxiaoniao-glitch/danhuang-astaria-weather';
 const JSDELIVR_HOSTS = ['cdn.jsdelivr.net', 'testingcf.jsdelivr.net'];
 const EXTENDED_JSDELIVR_HOSTS = ['testingcf.jsdelivr.net', 'fastly.jsdelivr.net', 'gcore.jsdelivr.net', 'cdn.jsdelivr.net'];
@@ -154,12 +154,15 @@ async function fetchAndRunCdnBundle(host, cfg, opts) {
       });
     });
     if (cleanVer && !/^(main|master)$/i.test(cleanVer)) {
-      const jsonCandidates = verVariants.flatMap(v => [
+      const jsonCandidates = [
+        `阿斯塔利亚 · 世界天象预报${edTag}.json`,
+        '阿斯塔利亚 · 世界天象预报.json'
+      ].concat(verVariants.flatMap(v => [
         `阿斯塔利亚 · 世界天象预报${edTag} v${v}.json`,
         `阿斯塔利亚 · 世界天象预报${edTag}v${v}.json`,
         `阿斯塔利亚 · 世界天象预报 v${v}.json`,
         `阿斯塔利亚 · 世界天象预报v${v}.json`
-      ]);
+      ]));
       jsonCandidates.forEach(fname => {
         const encName = encodeURIComponent(fname);
         EXTENDED_JSDELIVR_HOSTS.forEach(dom => {

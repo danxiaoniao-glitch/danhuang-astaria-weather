@@ -54,11 +54,11 @@ function buildEdition(opts) {
   });
   const editionName = isDev ? 'dev' : 'player';
   const buildHash = crypto.createHash('sha256').update(parts.join('\n')).digest('hex').slice(0, 8);
-  const buildToken = `1.3.8-${editionName}-${buildHash}`;
+  const buildToken = `1.3.9-${editionName}-${buildHash}`;
 
   const bundledJs = [
     '// ============================================================',
-    `// 阿斯塔利亚 · 世界天象与全大陆天气预报${editionTag} v1.3.8`,
+    `// 阿斯塔利亚 · 世界天象与全大陆天气预报${editionTag} (内核 v1.3.9)`,
     '// 创作者 / 原世界书作者：蛋黄鸟派',
     '// 适配《命定之诗与黄昏之歌 v4.3》原版地图与《世界天象拓展》世界书',
     isDev
@@ -81,12 +81,12 @@ function buildEdition(opts) {
   const scriptJson = {
     type: 'script',
     enabled: true,
-    name: `阿斯塔利亚 · 世界天象预报${editionTag} v1.3.8`,
+    name: `阿斯塔利亚 · 世界天象预报${editionTag}`,
     id: isDev ? 'a7c3f8d2-9e14-4b65-a821-7f4e90c3b211' : 'a7c3f8d2-9e14-4b65-a821-7f4e90c3b210',
     content: bundledJs,
     info: isDev
-      ? 'v1.3.8 [开发版] · 作者：蛋黄鸟派 · 贴图无软边框 + 更新不踢回主页 + 极简低Token(日常不足1000)'
-      : 'v1.3.8 [玩家版] · 作者：蛋黄鸟派 · 贴图无软边框 + 更新不踢回主页 + 极简低Token(日常不足1000)',
+      ? '[开发版] · 作者：蛋黄鸟派 · 名称已去版本号方便云端热更，实际运行版本请在「⚙ 前端模块总控」查看'
+      : '作者：蛋黄鸟派 · 名称已去版本号方便云端热更，实际运行版本请在「⚙ 前端模块总控」查看',
     button: {
       enabled: true,
       buttons: []
@@ -98,7 +98,7 @@ function buildEdition(opts) {
     }
   };
 
-  const outJsonPath = path.join(DIST, `阿斯塔利亚 · 世界天象预报${editionTag} v1.3.8.json`);
+  const outJsonPath = path.join(DIST, `阿斯塔利亚 · 世界天象预报${editionTag}.json`);
   const outJsPath = path.join(DIST, isDev ? 'astaria-weather.dev.bundle.js' : 'astaria-weather.bundle.js');
   fs.writeFileSync(outJsonPath, JSON.stringify(scriptJson, null, 2), 'utf8');
   fs.writeFileSync(outJsPath, bundledJs, 'utf8');
@@ -116,7 +116,7 @@ function buildCdnLoader() {
     '(async () => {',
     "  'use strict';",
     "  const DEFAULT_REPO = 'danxiaoniao-glitch/danhuang-astaria-weather';",
-    "  const DEFAULT_VER = '1.3.8'; // 改此处版本号（如 '1.4.0'）或直接在游戏内「⚙ 前端模块总控」修改",
+    "  const DEFAULT_VER = '1.3.9'; // 改此处版本号（如 '1.4.0'）或直接在游戏内「⚙ 前端模块总控」修改",
     "  const FILE_PATH = 'dist/astaria-weather.bundle.js';",
     "  const CFG_KEY = '__astaria_weather_cdn_cfg__';",
     "  const HOSTS = ['testingcf.jsdelivr.net', 'fastly.jsdelivr.net', 'gcore.jsdelivr.net', 'cdn.jsdelivr.net'];",
@@ -133,10 +133,10 @@ function buildCdnLoader() {
     '  const verList = Array.from(new Set([cleanVer, dottedVer].filter(Boolean)));',
     "  const ref = /^(main|master)$/i.test(rawVer) ? rawVer : ('v' + cleanVer);",
     '  const basePaths = [cfg.filePath || FILE_PATH, "astaria-weather.bundle.js"];',
-    '  const jsonPaths = verList.flatMap(v => [',
+    '  const jsonPaths = [encodeURIComponent("阿斯塔利亚 · 世界天象预报.json")].concat(verList.flatMap(v => [',
     '    encodeURIComponent("阿斯塔利亚 · 世界天象预报 v" + v + ".json"),',
     '    encodeURIComponent("阿斯塔利亚 · 世界天象预报v" + v + ".json")',
-    '  ]);',
+    '  ]));',
     '  const refs = Array.from(new Set([ref].concat(verList.flatMap(v => ["v" + v, v])).concat(["main"])));',
     '  for (const r of refs) {',
     '    const paths = r === "main" ? basePaths.concat(jsonPaths) : basePaths;',

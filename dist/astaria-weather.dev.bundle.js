@@ -1,5 +1,5 @@
 // ============================================================
-// 阿斯塔利亚 · 世界天象与全大陆天气预报 [开发版] v1.3.8
+// 阿斯塔利亚 · 世界天象与全大陆天气预报 [开发版] (内核 v1.3.9)
 // 创作者 / 原世界书作者：蛋黄鸟派
 // 适配《命定之诗与黄昏之歌 v4.3》原版地图与《世界天象拓展》世界书
 // 特性：含图鉴「✍ 天象创作台」· 天象雷达(三维演算) · 真实感演算开关[测试版] · 手札与云端热更
@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '1.3.8-dev-c877e49e';
+  const ASTARIA_BUILD_TOKEN = '1.3.9-dev-761c242f';
 
 // ---- calendar.js ----
 // Astaria 360-day calendar & celestial rhythm calculator
@@ -2333,7 +2333,7 @@ function computeWorldWeather(params) {
   }
 
   return {
-    version: '1.3.8',
+    version: '1.3.9',
     time: parsed,
     celestial: cel,
     upcomingCelestial,
@@ -10304,6 +10304,10 @@ const BUILT_IN_CHANGELOG_MD = [
   '> 不管是好奇，还是在游玩的过程中有了一些新问题，或许更新内容中藏着答案。',
   '',
   '---',
+  '## v1.3.9 常驻命名去版本号优化（2026-11-29）',
+  '- **脚本名称去除版本号后缀**：导出脚本正式统一命名为 **`阿斯塔利亚 · 世界天象预报`**（开发版为 **`阿斯塔利亚 · 世界天象预报 [开发版]`**），保留原脚本唯一 `id` 以便玩家覆盖升级；从此使用「⚙ 前端模块总控 → 云端热更新」升版时，不再出现酒馆列表名仍停留在旧版本号（如 `v1.3.4`）的视觉错位，实际运行内核版本直接在「⚙ 前端模块总控」标题栏实时显示。',
+  '',
+  '---',
   '## v1.3.8 贴图去框与热更不掉线修复（2026-11-29）',
   '### 1. 移除手札 PNG / 自导表情图片周围的圆角软阴影框',
   '- 移除 `.aw-mb-stk-img` 上残留的 `box-shadow` 与 `border-radius`（`MB_STYLE_VER` 同步升至 `1.3.10` 自动热刷新样式），上传透明底 PNG 贴纸与表情包恢复 100% 干净贴合纸面，不再多出一圈圆角阴影卡片底。',
@@ -12009,7 +12013,7 @@ function createMapUiController(host, options) {
       };
     }
     UI.changelogModal = cm;
-    syncChangelogVersion(opts.scriptVersion || '1.3.8');
+    syncChangelogVersion(opts.scriptVersion || '1.3.9');
     const curMd = readChangelogStore(AW_CHANGELOG_CUR_KEY, BUILT_IN_CHANGELOG_MD);
     const prevMd = readChangelogStore(AW_CHANGELOG_PREV_KEY, '');
     const trimmedCur = curMd.trim();
@@ -12130,8 +12134,8 @@ function createMapUiController(host, options) {
     const defaultRepo = String(opts.defaultCdnRepo || DEFAULT_GH_REPO);
     const cdnCfg = typeof opts.getCdnConfig === 'function'
       ? opts.getCdnConfig()
-      : { enabled: false, repo: defaultRepo, targetVersion: opts.scriptVersion || '1.3.8', activeVersion: opts.scriptVersion || '1.3.8' };
-    const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || '1.3.8');
+      : { enabled: false, repo: defaultRepo, targetVersion: opts.scriptVersion || '1.3.9', activeVersion: opts.scriptVersion || '1.3.9' };
+    const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || '1.3.9');
     const rMode = typeof opts.getRealismMode === 'function' ? (opts.getRealismMode() || UI.realismMode) : UI.realismMode;
     const bRaw = typeof opts.getWeatherBracket === 'function' ? (opts.getWeatherBracket() || UI.weatherBracket) : UI.weatherBracket;
     const bPair = parseBracketPair(bRaw);
@@ -12151,7 +12155,7 @@ function createMapUiController(host, options) {
       ['memoAuto', '手札自动收录', '默认关闭：关闭时新天象仅点亮左下紫色图标，不强行建页', UI.modMemoAutoCollect]
     ];
 
-    let html = '<div class="aw-card-head"><span style="font-weight:800;font-size:12px">⚙ 前端模块总控</span><button type="button" class="aw-close-btn" data-aw-mod-close="1">✕</button></div>';
+    let html = `<div class="aw-card-head"><span style="font-weight:800;font-size:12px">⚙ 前端模块总控 <span class="aw-tag-pill">运行 v${esc(curVer)}</span></span><button type="button" class="aw-close-btn" data-aw-mod-close="1">✕</button></div>`;
     rows.forEach(([id, title, desc, on]) => {
       html += `<div class="aw-mod-row">
         <div class="aw-mod-info"><span class="aw-mod-name">${esc(title)}</span><span class="aw-mod-desc">${esc(desc)}</span></div>
@@ -14795,7 +14799,7 @@ const SEED_KEY = 'astaria_weather_seed';
 const ETERNAL_MODE_KEY = 'astaria_weather_eternal_mode';
 const AUTO_RELOAD_VER_KEY = '__astaria_weather_auto_reloaded_ver__';
 const CDN_CFG_KEY = '__astaria_weather_cdn_cfg__';
-const SCRIPT_VERSION = '1.3.8';
+const SCRIPT_VERSION = '1.3.9';
 const DEFAULT_CDN_REPO = 'danxiaoniao-glitch/danhuang-astaria-weather';
 const JSDELIVR_HOSTS = ['cdn.jsdelivr.net', 'testingcf.jsdelivr.net'];
 const EXTENDED_JSDELIVR_HOSTS = ['testingcf.jsdelivr.net', 'fastly.jsdelivr.net', 'gcore.jsdelivr.net', 'cdn.jsdelivr.net'];
@@ -14931,12 +14935,15 @@ async function fetchAndRunCdnBundle(host, cfg, opts) {
       });
     });
     if (cleanVer && !/^(main|master)$/i.test(cleanVer)) {
-      const jsonCandidates = verVariants.flatMap(v => [
+      const jsonCandidates = [
+        `阿斯塔利亚 · 世界天象预报${edTag}.json`,
+        '阿斯塔利亚 · 世界天象预报.json'
+      ].concat(verVariants.flatMap(v => [
         `阿斯塔利亚 · 世界天象预报${edTag} v${v}.json`,
         `阿斯塔利亚 · 世界天象预报${edTag}v${v}.json`,
         `阿斯塔利亚 · 世界天象预报 v${v}.json`,
         `阿斯塔利亚 · 世界天象预报v${v}.json`
-      ]);
+      ]));
       jsonCandidates.forEach(fname => {
         const encName = encodeURIComponent(fname);
         EXTENDED_JSDELIVR_HOSTS.forEach(dom => {
