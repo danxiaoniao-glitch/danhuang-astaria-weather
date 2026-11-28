@@ -54,16 +54,16 @@ function buildEdition(opts) {
   });
   const editionName = isDev ? 'dev' : 'player';
   const buildHash = crypto.createHash('sha256').update(parts.join('\n')).digest('hex').slice(0, 8);
-  const buildToken = `1.3.3-${editionName}-${buildHash}`;
+  const buildToken = `1.3.4-${editionName}-${buildHash}`;
 
   const bundledJs = [
     '// ============================================================',
-    `// 阿斯塔利亚 · 世界天象与全大陆天气预报${editionTag} v1.3.3`,
+    `// 阿斯塔利亚 · 世界天象与全大陆天气预报${editionTag} v1.3.4`,
     '// 创作者 / 原世界书作者：蛋黄鸟派',
     '// 适配《命定之诗与黄昏之歌 v4.3》原版地图与《世界天象拓展》世界书',
     isDev
-      ? '// 特性：含图鉴内「✍ 天象创作台」· 天象主动拉黑 · 原图无损手札(图层优先级/单角拉伸/紫色漏纸提醒) · 云端热更与内建反馈公告'
-      : '// 特性：天象主动拉黑 · 原图无损手札(图层优先级/手机自适应/紫色漏纸提醒) · 内建更新公告 · jsDelivr云端热更',
+      ? '// 特性：含图鉴「✍ 天象创作台」· 天象雷达(三维演算) · 真实感演算开关[测试版] · 手札与云端热更'
+      : '// 特性：天象雷达(三维演算) · 真实感演算[测试版] · 天象手札本 · 图鉴降权 · jsDelivr云端热更',
     '// 卸载：在酒馆助手中停用本脚本（可按需删除全局世界书「阿斯塔利亚天象同步」）',
     '// ============================================================',
     '(() => {',
@@ -81,12 +81,12 @@ function buildEdition(opts) {
   const scriptJson = {
     type: 'script',
     enabled: true,
-    name: `阿斯塔利亚 · 世界天象预报${editionTag} v1.3.3`,
+    name: `阿斯塔利亚 · 世界天象预报${editionTag} v1.3.4`,
     id: isDev ? 'a7c3f8d2-9e14-4b65-a821-7f4e90c3b211' : 'a7c3f8d2-9e14-4b65-a821-7f4e90c3b210',
     content: bundledJs,
     info: isDev
-      ? 'v1.3.3 [开发版] · 作者：蛋黄鸟派 · 主动拉黑降频 + 无损原图手札/图层优先/手机防占满/紫色角标 + 内置公告与云端热更'
-      : 'v1.3.3 [玩家版] · 作者：蛋黄鸟派 · 主动拉黑降频 + 无损原图手札/图层优先/手机防占满/紫色角标 + 内置公告与云端热更',
+      ? 'v1.3.4 [开发版] · 作者：蛋黄鸟派 · 天象雷达三维演算 + 最真实演算[测试版]/氛围感渲染 + 无损原图手札与云端热更'
+      : 'v1.3.4 [玩家版] · 作者：蛋黄鸟派 · 天象雷达三维演算 + 最真实演算[测试版]/氛围感渲染 + 无损原图手札与云端热更',
     button: {
       enabled: true,
       buttons: []
@@ -98,7 +98,7 @@ function buildEdition(opts) {
     }
   };
 
-  const outJsonPath = path.join(DIST, `阿斯塔利亚 · 世界天象预报${editionTag} v1.3.3.json`);
+  const outJsonPath = path.join(DIST, `阿斯塔利亚 · 世界天象预报${editionTag} v1.3.4.json`);
   const outJsPath = path.join(DIST, isDev ? 'astaria-weather.dev.bundle.js' : 'astaria-weather.bundle.js');
   fs.writeFileSync(outJsonPath, JSON.stringify(scriptJson, null, 2), 'utf8');
   fs.writeFileSync(outJsPath, bundledJs, 'utf8');
@@ -116,7 +116,7 @@ function buildCdnLoader() {
     '(async () => {',
     "  'use strict';",
     "  const DEFAULT_REPO = 'danxiaoniao-glitch/danhuang-astaria-weather';",
-    "  const DEFAULT_VER = '1.3.3'; // 改此处版本号（如 '1.4.0'）或直接在游戏内「⚙ 前端模块总控」修改",
+    "  const DEFAULT_VER = '1.3.4'; // 改此处版本号（如 '1.4.0'）或直接在游戏内「⚙ 前端模块总控」修改",
     "  const FILE_PATH = 'dist/astaria-weather.bundle.js';",
     "  const CFG_KEY = '__astaria_weather_cdn_cfg__';",
     "  const HOSTS = ['testingcf.jsdelivr.net', 'fastly.jsdelivr.net', 'gcore.jsdelivr.net', 'cdn.jsdelivr.net'];",

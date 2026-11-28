@@ -1163,7 +1163,7 @@ function computeWorldWeather(params) {
   }
 
   return {
-    version: '1.3.2',
+    version: '1.3.4',
     time: parsed,
     celestial: cel,
     upcomingCelestial,
@@ -1298,7 +1298,7 @@ function evaluateEntryRadar(entry, snapshot, opts) {
   if (isBlocked) {
     tips.push('当前已启用「权重降低」(权重 0.04)，在上方点击「恢复权重」即可立刻还原 100% 正常权重。');
   } else if (!isChased) {
-    tips.push(`提升比重：在地图详情卡右键(或长按)设「${entry.name}」为寻象追寻，或正文主动提及，抽选权重立刻提升至 4 倍！`);
+    tips.push('提升比重：在地图详情卡右键(或长按)设本天象为寻象追寻，或正文主动提及，抽选权重立刻提升至 4 倍！');
   }
   if (!tips.length) {
     tips.push(`三维数值与天穹环境全契合！目前在 ${Math.max(1, cands.length)} 个并发候选中占权重 ${weight}（总权 ${totalWeight.toFixed(1).replace(/\.0$/, '')}），可随时静待显现。`);

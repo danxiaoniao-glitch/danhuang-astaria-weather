@@ -11,6 +11,40 @@ const VAR_MEMO = 'astaria_weather_memo';
 const VAR_MAGE_BIAS = 'astaria_weather_mage_bias';
 const VAR_CHASE_PINS = 'astaria_weather_chase_pins';
 const VAR_MEMO_SHARE = 'astaria_weather_memo_share';
+const REALISM_MODE_KEY = '__astaria_weather_realism_mode__';
+
+function getBridgeStorage(host) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  try {
+    if (h.top && h.top.localStorage && typeof h.top.localStorage.getItem === 'function') return h.top.localStorage;
+  } catch (e) { /* ignore */ }
+  try {
+    if (h.localStorage && typeof h.localStorage.getItem === 'function') return h.localStorage;
+  } catch (e) { /* ignore */ }
+  try {
+    if (typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function') return localStorage;
+  } catch (e) { /* ignore */ }
+  return null;
+}
+
+function loadRealismMode(host) {
+  try {
+    const st = getBridgeStorage(host);
+    const v = st && st.getItem(REALISM_MODE_KEY);
+    return v === 'realism' ? 'realism' : 'atmosphere';
+  } catch (e) {
+    return 'atmosphere';
+  }
+}
+
+function saveRealismMode(host, mode) {
+  const next = mode === 'realism' ? 'realism' : 'atmosphere';
+  try {
+    const st = getBridgeStorage(host);
+    if (st && typeof st.setItem === 'function') st.setItem(REALISM_MODE_KEY, next);
+  } catch (e) { /* ignore */ }
+  return next;
+}
 
 const BRIDGE_BOOK_NAME = '阿斯塔利亚天象同步';
 const BRIDGE_ENTRY_NAME = '[DLC][天气][前端天象同步注入]';
@@ -97,7 +131,12 @@ function buildPromptText(snapshot, extraOpts) {
   if (snapshot.chasedNames && snapshot.chasedNames.length) {
     lines.push(`寻象追寻中: 玩家正在主动搜寻 ${snapshot.chasedNames.map(n => `「${n}」`).join('、')}（已在对应大区纳入加权演算，请勿无条件强行降临，仍依实况与自然线索铺垫）。`);
   }
-  lines.push('红线约束: 天象仅作氛围与非战斗互动描写，严禁借天象擅改战斗协议数值或凭空制造必死绝境。');
+  const realismMode = (extraOpts && extraOpts.realismMode === 'realism') ? 'realism' : 'atmosphere';
+  if (realismMode === 'realism') {
+    lines.push('天象规则(最真实演算·测试版): 请真实演算当前天象及极端气象对剧情、身体状态、探索与战斗的实质影响（如雷雨触电、冰雹/风暴砸伤与视野受阻、烈风带来漂流物/意外宝藏、极寒/盛暑体力消耗等）；危险情形下允许触发真实伤亡与战局逆转，但须因果自洽、公正判定，不可脱离实况无端秒杀。');
+  } else {
+    lines.push('天象规则(氛围感渲染): 天象仅作氛围与非战斗互动描写，严禁借天象擅改战斗协议数值或凭空制造必死绝境。');
+  }
   lines.push('天象格式: 本轮正文中实际降临或正面描写世界书天象时，必须用「精确全名」括起（如「不落黄昏」「天帷大彗」），前端脚本只据此抓框高亮与收录；日常普通措辞严禁加「」括号。');
   lines.push('</weather_current>');
 
@@ -221,7 +260,8 @@ function saveWeatherToChat(host, msgId, snapshot) {
 
   const compact = buildCompactSnapshot(snapshot);
   const memoShare = loadMemoShare(h);
-  const promptText = buildPromptText(snapshot, { memoShare });
+  const realismMode = loadRealismMode(h);
+  const promptText = buildPromptText(snapshot, { memoShare, realismMode });
   let chatVars = {};
   try { chatVars = h.getVariables({ type: 'chat' }) || {}; } catch (e) { chatVars = {}; }
 
@@ -1635,5 +1675,7 @@ module.exports = {
   saveBlacklist,
   toggleBlacklist,
   clearBlacklist,
+  loadRealismMode,
+  saveRealismMode,
   ensureWeatherBridgeWorldbook
 };

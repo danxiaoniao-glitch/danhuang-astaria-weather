@@ -8,7 +8,7 @@ const { REGIONS, mapDisasterToRegions, resolveLocation } = require('../src/regio
 const { parseLoreEntries, findBracketedLoreTerms } = require('../src/loreScanner');
 const { computeWorldWeather, matchEntryCondition, detectEternalNight, extractChasedPhenomena, extractAscensionState, detectWeatherMageAffinity, parseNarrativeWeatherSync, evaluateEntryRadar } = require('../src/engine');
 const { buildTavernWorldbookEntry } = require('../src/devEditor');
-const { buildPromptText, loadCodex, recordCodexFromSnapshot, loadMemoBook, exportMemoDiaryText, importMemoDiaryText, toggleMemoPin, renameMemoGroup, upsertMemoSticker, removeMemoSticker, tearMemoPage, claimInboxPaper, dismissInboxPaper, clearInboxPapers, applyMemoCodexSync, loadFavoriteMemes, addFavoriteMeme, removeFavoriteMeme, listMemoVaultSnapshots, saveMemoVaultSnapshot, loadMemoShare, setMemoShare, clearMemoShare, toggleChasePin, loadBlacklist, toggleBlacklist, clearBlacklist } = require('../src/bridge');
+const { buildPromptText, loadCodex, recordCodexFromSnapshot, loadMemoBook, exportMemoDiaryText, importMemoDiaryText, toggleMemoPin, renameMemoGroup, upsertMemoSticker, removeMemoSticker, tearMemoPage, claimInboxPaper, dismissInboxPaper, clearInboxPapers, applyMemoCodexSync, loadFavoriteMemes, addFavoriteMeme, removeFavoriteMeme, listMemoVaultSnapshots, saveMemoVaultSnapshot, loadMemoShare, setMemoShare, clearMemoShare, toggleChasePin, loadBlacklist, toggleBlacklist, clearBlacklist, loadRealismMode, saveRealismMode } = require('../src/bridge');
 const { createTextFloatController } = require('../src/textFloat');
 const { createMemoBookController, MB_FONTS, MB_TEXTURES, MB_RULINGS, MB_STICKER_PACKS } = require('../src/memoBook');
 const { createMapUiController } = require('../src/ui');
@@ -1544,7 +1544,7 @@ test('Auto-reload triggers once 5s after first enabling script (naming 蛋黄鸟
     setTimeout(() => {
       try {
         assert.strictEqual(reloadCount, 1, 'Triggers reload once after countdown completes');
-        assert.strictEqual(ls.getItem('__astaria_weather_auto_reloaded_ver__'), '1.3.3', 'Persists version flag before reload');
+        assert.strictEqual(ls.getItem('__astaria_weather_auto_reloaded_ver__'), '1.3.4', 'Persists version flag before reload');
         const res2 = scheduleInitialAutoReload(mockHost, { seconds: 5, stepMs: 12 });
         assert.strictEqual(res2.scheduled, false);
         assert.strictEqual(res2.reason, 'already_reloaded', 'Subsequent boot after reload never loops');
@@ -3119,6 +3119,7 @@ test('v1.3.3: Astaria Weather Radar (Dynamic 3D Axes Math, Actionable Tips & Pro
 
   const hotRadar = evaluateEntryRadar(hotWind, warmSnap);
   assert.ok(hotRadar.tips.some(t => t.includes('地理门槛')), 'Actionable tips explicitly diagnose region travel requirement');
+  assert.ok(!hotRadar.tips.join('\n').includes('干热风') && hotRadar.tips.some(t => t.includes('设本天象为寻象追寻')), 'Radar tips NEVER leak secret entry name on locked ??? entries');
 
   // Verify Progressive Disclosure inside Codex UI (collapsed compact bar -> click -> expanded 3D SVG radar)
   function mkEl(tag, dRef) {
@@ -3188,6 +3189,33 @@ test('v1.3.3: Astaria Weather Radar (Dynamic 3D Axes Math, Actionable Tips & Pro
   assert.strictEqual(uiCtrl.UI.codexRadarExpanded, true, 'Clicking compact radar bar expands 3D calculation panel');
   const panel = cm.querySelector('[data-aw-cx-radarpanel]');
   assert.ok(panel && bodyEl.innerHTML.includes('<svg') && bodyEl.innerHTML.includes('如何提高触发概率') && bodyEl.innerHTML.includes('三维'), 'Expanded radar renders SVG 3D geometry, formula & improvement tips');
+  const radarSlice = bodyEl.innerHTML.slice(bodyEl.innerHTML.indexOf('data-aw-cx-radarpanel'));
+  assert.ok(!radarSlice.includes('干热风'), 'Locked ??? expanded radar hides secret entry name inside radar & tips');
+
+  // Verify v1.3.4 Realism Beta Switch (氛围感渲染 vs 最真实演算 · 测试版) in prompt + modules popover
+  const lsStore = {};
+  const rHost = { localStorage: { getItem: k => lsStore[k] || null, setItem: (k, v) => { lsStore[k] = String(v); } } };
+  assert.strictEqual(loadRealismMode(rHost), 'atmosphere', 'Defaults safely to 氛围感渲染');
+  assert.ok(buildPromptText(coldSnap, { realismMode: loadRealismMode(rHost) }).includes('氛围感渲染'), 'Default prompt restricts combat interference');
+  saveRealismMode(rHost, 'realism');
+  assert.strictEqual(loadRealismMode(rHost), 'realism', 'Persists 最真实演算 beta mode');
+  const realPrompt = buildPromptText(coldSnap, { realismMode: loadRealismMode(rHost) });
+  assert.ok(realPrompt.includes('最真实演算·测试版') && realPrompt.includes('实质影响'), 'Realism beta prompt explicitly enables physical/combat/treasure weather interactions');
+
+  let setModeCalled = '';
+  const modCtrl = createMapUiController({ document: cxDoc }, {
+    scriptVersion: '1.3.4',
+    getRealismMode: () => loadRealismMode(rHost),
+    setRealismMode: (m) => { setModeCalled = m; saveRealismMode(rHost, m); }
+  });
+  modCtrl.UI.doc = cxDoc;
+  modCtrl.UI.modulesPop = mkEl('div', cxDoc);
+  modCtrl.UI.modulesOpen = true;
+  modCtrl.renderModulesPop(true);
+  assert.ok(modCtrl.UI.modulesPop.innerHTML.includes('最真实演算(测试版)') && modCtrl.UI.modulesPop.innerHTML.includes('含测试版'), 'Modules popover displays labeled beta switch for 最真实演算');
+  modCtrl.UI.modulesPop.querySelector('[data-aw-realism="atmosphere"]').onclick({ stopPropagation() {} });
+  assert.strictEqual(setModeCalled, 'atmosphere', 'Clicking 氛围感渲染 toggles back cleanly');
+  modCtrl.destroy();
   uiCtrl.destroy();
 });
 

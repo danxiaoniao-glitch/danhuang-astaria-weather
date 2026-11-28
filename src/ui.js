@@ -40,6 +40,15 @@ const BUILT_IN_CHANGELOG_MD = [
   '> 不管是好奇，还是在游玩的过程中有了一些新问题，或许更新内容中藏着答案。',
   '',
   '---',
+  '## v1.3.4 更新内容（2026-11-28）',
+  '### 1. 新增「天象雷达」三维概率演算可视化（默认折叠 · 点击逐步展开）',
+  '- 打开图鉴（含探索模式及全览模式）任意条目时，顶部先呈现极简不占画面的「天象雷达」摘要行（动态显示当前所在地区实时概率与寒暑/水汽/魔力三维契合度）；',
+  '- 点击后逐步展开等边三角工程雷达图、权重公式拆解（`P ≈ 池门控 × 权重 / 总权`）与直白的「如何提高触发概率」实操指南（未解锁的 `???` 条目严格保密原名，只提示三维调整与大区线索）。',
+  '### 2. 新增「最真实演算 [测试版] / 氛围感渲染」剧情交互开关（位于「前端模块总控」）',
+  '- **氛围感渲染（默认）**：维持原有安全体验，天象主要负责生态氛围与非战斗互动描写，不擅改战斗数值。',
+  '- **最真实演算（测试版）**：实验性开放天象与极端的真实生态互动——如雷雨触电、冰雹砸伤扣血、狂风吹来意料之外的漂流宝藏、乃至极寒暴风下的真实生死危机；可在「前端模块总控」随时一键切换。',
+  '',
+  '---',
   '## v1.3.3 更新内容（2026-11-28）',
   '### 1. 云端热更全面兼容免 Tag 上传 + 内置公告支持母版编辑',
   '- 永久绑定官方仓库 `danxiaoniao-glitch/danhuang-astaria-weather`，兼容 `@main` 目录下的 `阿斯塔利亚 · 世界天象预报 vX.X.X.json` 与 `dist/astaria-weather.bundle.js` 自动拉取。',
@@ -50,10 +59,7 @@ const BUILT_IN_CHANGELOG_MD = [
   '### 3. 界面统一与多分区反馈直达',
   '- 统一「前端模块总控」内美化统一视觉效果。',
   '- 折叠式反馈窗口扩展为 `使用 Bug / 优化建议 / 天象灵感 / 授权联系 / 其他反馈`，支持前往作者 Discord、复制规范报告或提交至 GitHub Issues。',
-  '### 4. 新增「天象雷达」：三维概率演算可视化（默认折叠 · 点击逐步展开）',
-  '- 打开图鉴（含探索模式及全览模式）任意条目时，顶部先呈现极简不占画面的「天象雷达」摘要行（动态显示当前地区实时概率与寒暑/水汽/魔力契合度）；',
-  '- 点击后逐步展开等边三角工程雷达图、权重公式拆解（`P ≈ 池门控 × 权重 / 总权`）与「如何提高触发概率」直白指南，直观揭示三维数值调节与所在大区的真实作用。',
-  '### 5. 还有一大堆不同问题的适配体验优化和兼容，不具体介绍了',
+  '### 4. 还有一大堆不同问题的适配体验优化和兼容，不具体介绍了',
   '',
   '---',
   '## v1.3.2 更新公告（2026-11-28）',
@@ -220,6 +226,7 @@ function createMapUiController(host, options) {
     modCodexEntry: true,
     modMemoBook: true,
     modMemoAutoCollect: false,
+    realismMode: 'atmosphere', // 'atmosphere' | 'realism' (beta)
     memoWidthPct: 0,
     memoHeightPct: 0,
     cdnStatusMsg: '',
@@ -312,6 +319,7 @@ function createMapUiController(host, options) {
       if (typeof o.modCodexEntry === 'boolean') UI.modCodexEntry = o.modCodexEntry;
       if (typeof o.modMemoBook === 'boolean') UI.modMemoBook = o.modMemoBook;
       if (typeof o.modMemoAutoCollect === 'boolean') UI.modMemoAutoCollect = o.modMemoAutoCollect;
+      if (o.realismMode === 'realism' || o.realismMode === 'atmosphere') UI.realismMode = o.realismMode;
       if (typeof o.memoWidthPct === 'number' && isFinite(o.memoWidthPct)) {
         UI.memoWidthPct = o.memoWidthPct <= 0 ? 0 : Math.max(55, Math.min(98, Math.round(o.memoWidthPct)));
       }
@@ -345,6 +353,7 @@ function createMapUiController(host, options) {
         modCodexEntry: UI.modCodexEntry,
         modMemoBook: UI.modMemoBook,
         modMemoAutoCollect: UI.modMemoAutoCollect,
+        realismMode: UI.realismMode,
         memoWidthPct: UI.memoWidthPct,
         memoHeightPct: UI.memoHeightPct,
         covenantSigned: UI.covenantSigned
@@ -1789,9 +1798,10 @@ function createMapUiController(host, options) {
     const defaultRepo = String(opts.defaultCdnRepo || DEFAULT_GH_REPO);
     const cdnCfg = typeof opts.getCdnConfig === 'function'
       ? opts.getCdnConfig()
-      : { enabled: false, repo: defaultRepo, targetVersion: opts.scriptVersion || '1.3.3', activeVersion: opts.scriptVersion || '1.3.3' };
-    const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || '1.3.3');
-    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.modCodexEntry}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${UI.memoWidthPct}|${UI.memoHeightPct}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackImages.length}|${UI.feedbackStatusMsg}`;
+      : { enabled: false, repo: defaultRepo, targetVersion: opts.scriptVersion || '1.3.4', activeVersion: opts.scriptVersion || '1.3.4' };
+    const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || '1.3.4');
+    const rMode = typeof opts.getRealismMode === 'function' ? (opts.getRealismMode() || UI.realismMode) : UI.realismMode;
+    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.modCodexEntry}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${UI.memoWidthPct}|${UI.memoHeightPct}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackImages.length}|${UI.feedbackStatusMsg}`;
     if (!forceRebuild && mp._awKey === key) return;
     mp._awKey = key;
 
@@ -1810,6 +1820,19 @@ function createMapUiController(host, options) {
         <button type="button" class="aw-mod-toggle ${on ? 'aw-mod-toggle--on' : ''}" data-aw-mod="${id}">${on ? '已开启' : '已关闭'}</button>
       </div>`;
     });
+
+    html += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:4px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
+        <span class="aw-mod-name">天象交互演算强度 <span class="aw-tag-pill">含测试版</span></span>
+        <span style="display:inline-flex;gap:4px">
+          <button type="button" class="aw-chip ${rMode !== 'realism' ? 'aw-chip--on' : ''}" data-aw-realism="atmosphere">氛围感渲染</button>
+          <button type="button" class="aw-chip ${rMode === 'realism' ? 'aw-chip--on' : ''}" data-aw-realism="realism">最真实演算(测试版)</button>
+        </span>
+      </div>
+      <span class="aw-mod-desc">${rMode === 'realism'
+        ? '已切换【最真实演算 · 测试版】：下雨触电、冰雹扣血、狂风暴雨生死风险与刮来意外宝藏等极端交互将真实影响剧情与战斗（试行机制，稳定度观察中）。'
+        : '默认【氛围感渲染】：天象仅作生态氛围与非战斗互动，严禁AI借天象改战斗数值或制造绝境；需要强生存交互可点右侧体验测试版。'}</span>
+    </div>`;
 
     // MemoBook Window Size Adjustment (aligned visually with ⚙ 天象视图调节)
     const wDisp = UI.memoWidthPct > 0 ? `${UI.memoWidthPct}%` : '默认(防占满)';
@@ -2128,6 +2151,19 @@ function createMapUiController(host, options) {
         };
       }
     }
+    mp.querySelectorAll('[data-aw-realism]').forEach(btn => {
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        const nextMode = btn.getAttribute('data-aw-realism') === 'realism' ? 'realism' : 'atmosphere';
+        UI.realismMode = nextMode;
+        savePrefs();
+        if (typeof opts.setRealismMode === 'function') {
+          Promise.resolve(opts.setRealismMode(nextMode)).then(() => { renderModulesPop(true); });
+        } else {
+          renderModulesPop(true);
+        }
+      };
+    });
     mp.querySelectorAll('[data-aw-mod]').forEach(btn => {
       btn.onclick = ev => {
         ev.stopPropagation();

@@ -1,14 +1,14 @@
 // ============================================================
-// 阿斯塔利亚 · 世界天象与全大陆天气预报 [开发版] v1.3.3
+// 阿斯塔利亚 · 世界天象与全大陆天气预报 [开发版] v1.3.4
 // 创作者 / 原世界书作者：蛋黄鸟派
 // 适配《命定之诗与黄昏之歌 v4.3》原版地图与《世界天象拓展》世界书
-// 特性：含图鉴内「✍ 天象创作台」· 天象主动拉黑 · 原图无损手札(图层优先级/单角拉伸/紫色漏纸提醒) · 云端热更与内建反馈公告
+// 特性：含图鉴「✍ 天象创作台」· 天象雷达(三维演算) · 真实感演算开关[测试版] · 手札与云端热更
 // 卸载：在酒馆助手中停用本脚本（可按需删除全局世界书「阿斯塔利亚天象同步」）
 // ============================================================
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '1.3.3-dev-cecccbea';
+  const ASTARIA_BUILD_TOKEN = '1.3.4-dev-735e0b91';
 
 // ---- calendar.js ----
 // Astaria 360-day calendar & celestial rhythm calculator
@@ -2299,7 +2299,7 @@ function computeWorldWeather(params) {
   }
 
   return {
-    version: '1.3.2',
+    version: '1.3.4',
     time: parsed,
     celestial: cel,
     upcomingCelestial,
@@ -2434,7 +2434,7 @@ function evaluateEntryRadar(entry, snapshot, opts) {
   if (isBlocked) {
     tips.push('当前已启用「权重降低」(权重 0.04)，在上方点击「恢复权重」即可立刻还原 100% 正常权重。');
   } else if (!isChased) {
-    tips.push(`提升比重：在地图详情卡右键(或长按)设「${entry.name}」为寻象追寻，或正文主动提及，抽选权重立刻提升至 4 倍！`);
+    tips.push('提升比重：在地图详情卡右键(或长按)设本天象为寻象追寻，或正文主动提及，抽选权重立刻提升至 4 倍！');
   }
   if (!tips.length) {
     tips.push(`三维数值与天穹环境全契合！目前在 ${Math.max(1, cands.length)} 个并发候选中占权重 ${weight}（总权 ${totalWeight.toFixed(1).replace(/\.0$/, '')}），可随时静待显现。`);
@@ -2556,6 +2556,40 @@ const VAR_MEMO = 'astaria_weather_memo';
 const VAR_MAGE_BIAS = 'astaria_weather_mage_bias';
 const VAR_CHASE_PINS = 'astaria_weather_chase_pins';
 const VAR_MEMO_SHARE = 'astaria_weather_memo_share';
+const REALISM_MODE_KEY = '__astaria_weather_realism_mode__';
+
+function getBridgeStorage(host) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  try {
+    if (h.top && h.top.localStorage && typeof h.top.localStorage.getItem === 'function') return h.top.localStorage;
+  } catch (e) { /* ignore */ }
+  try {
+    if (h.localStorage && typeof h.localStorage.getItem === 'function') return h.localStorage;
+  } catch (e) { /* ignore */ }
+  try {
+    if (typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function') return localStorage;
+  } catch (e) { /* ignore */ }
+  return null;
+}
+
+function loadRealismMode(host) {
+  try {
+    const st = getBridgeStorage(host);
+    const v = st && st.getItem(REALISM_MODE_KEY);
+    return v === 'realism' ? 'realism' : 'atmosphere';
+  } catch (e) {
+    return 'atmosphere';
+  }
+}
+
+function saveRealismMode(host, mode) {
+  const next = mode === 'realism' ? 'realism' : 'atmosphere';
+  try {
+    const st = getBridgeStorage(host);
+    if (st && typeof st.setItem === 'function') st.setItem(REALISM_MODE_KEY, next);
+  } catch (e) { /* ignore */ }
+  return next;
+}
 
 const BRIDGE_BOOK_NAME = '阿斯塔利亚天象同步';
 const BRIDGE_ENTRY_NAME = '[DLC][天气][前端天象同步注入]';
@@ -2642,7 +2676,12 @@ function buildPromptText(snapshot, extraOpts) {
   if (snapshot.chasedNames && snapshot.chasedNames.length) {
     lines.push(`寻象追寻中: 玩家正在主动搜寻 ${snapshot.chasedNames.map(n => `「${n}」`).join('、')}（已在对应大区纳入加权演算，请勿无条件强行降临，仍依实况与自然线索铺垫）。`);
   }
-  lines.push('红线约束: 天象仅作氛围与非战斗互动描写，严禁借天象擅改战斗协议数值或凭空制造必死绝境。');
+  const realismMode = (extraOpts && extraOpts.realismMode === 'realism') ? 'realism' : 'atmosphere';
+  if (realismMode === 'realism') {
+    lines.push('天象规则(最真实演算·测试版): 请真实演算当前天象及极端气象对剧情、身体状态、探索与战斗的实质影响（如雷雨触电、冰雹/风暴砸伤与视野受阻、烈风带来漂流物/意外宝藏、极寒/盛暑体力消耗等）；危险情形下允许触发真实伤亡与战局逆转，但须因果自洽、公正判定，不可脱离实况无端秒杀。');
+  } else {
+    lines.push('天象规则(氛围感渲染): 天象仅作氛围与非战斗互动描写，严禁借天象擅改战斗协议数值或凭空制造必死绝境。');
+  }
   lines.push('天象格式: 本轮正文中实际降临或正面描写世界书天象时，必须用「精确全名」括起（如「不落黄昏」「天帷大彗」），前端脚本只据此抓框高亮与收录；日常普通措辞严禁加「」括号。');
   lines.push('</weather_current>');
 
@@ -2766,7 +2805,8 @@ function saveWeatherToChat(host, msgId, snapshot) {
 
   const compact = buildCompactSnapshot(snapshot);
   const memoShare = loadMemoShare(h);
-  const promptText = buildPromptText(snapshot, { memoShare });
+  const realismMode = loadRealismMode(h);
+  const promptText = buildPromptText(snapshot, { memoShare, realismMode });
   let chatVars = {};
   try { chatVars = h.getVariables({ type: 'chat' }) || {}; } catch (e) { chatVars = {}; }
 
@@ -9950,6 +9990,15 @@ const BUILT_IN_CHANGELOG_MD = [
   '> 不管是好奇，还是在游玩的过程中有了一些新问题，或许更新内容中藏着答案。',
   '',
   '---',
+  '## v1.3.4 更新内容（2026-11-28）',
+  '### 1. 新增「天象雷达」三维概率演算可视化（默认折叠 · 点击逐步展开）',
+  '- 打开图鉴（含探索模式及全览模式）任意条目时，顶部先呈现极简不占画面的「天象雷达」摘要行（动态显示当前所在地区实时概率与寒暑/水汽/魔力三维契合度）；',
+  '- 点击后逐步展开等边三角工程雷达图、权重公式拆解（`P ≈ 池门控 × 权重 / 总权`）与直白的「如何提高触发概率」实操指南（未解锁的 `???` 条目严格保密原名，只提示三维调整与大区线索）。',
+  '### 2. 新增「最真实演算 [测试版] / 氛围感渲染」剧情交互开关（位于「前端模块总控」）',
+  '- **氛围感渲染（默认）**：维持原有安全体验，天象主要负责生态氛围与非战斗互动描写，不擅改战斗数值。',
+  '- **最真实演算（测试版）**：实验性开放天象与极端的真实生态互动——如雷雨触电、冰雹砸伤扣血、狂风吹来意料之外的漂流宝藏、乃至极寒暴风下的真实生死危机；可在「前端模块总控」随时一键切换。',
+  '',
+  '---',
   '## v1.3.3 更新内容（2026-11-28）',
   '### 1. 云端热更全面兼容免 Tag 上传 + 内置公告支持母版编辑',
   '- 永久绑定官方仓库 `danxiaoniao-glitch/danhuang-astaria-weather`，兼容 `@main` 目录下的 `阿斯塔利亚 · 世界天象预报 vX.X.X.json` 与 `dist/astaria-weather.bundle.js` 自动拉取。',
@@ -9960,10 +10009,7 @@ const BUILT_IN_CHANGELOG_MD = [
   '### 3. 界面统一与多分区反馈直达',
   '- 统一「前端模块总控」内美化统一视觉效果。',
   '- 折叠式反馈窗口扩展为 `使用 Bug / 优化建议 / 天象灵感 / 授权联系 / 其他反馈`，支持前往作者 Discord、复制规范报告或提交至 GitHub Issues。',
-  '### 4. 新增「天象雷达」：三维概率演算可视化（默认折叠 · 点击逐步展开）',
-  '- 打开图鉴（含探索模式及全览模式）任意条目时，顶部先呈现极简不占画面的「天象雷达」摘要行（动态显示当前地区实时概率与寒暑/水汽/魔力契合度）；',
-  '- 点击后逐步展开等边三角工程雷达图、权重公式拆解（`P ≈ 池门控 × 权重 / 总权`）与「如何提高触发概率」直白指南，直观揭示三维数值调节与所在大区的真实作用。',
-  '### 5. 还有一大堆不同问题的适配体验优化和兼容，不具体介绍了',
+  '### 4. 还有一大堆不同问题的适配体验优化和兼容，不具体介绍了',
   '',
   '---',
   '## v1.3.2 更新公告（2026-11-28）',
@@ -10130,6 +10176,7 @@ function createMapUiController(host, options) {
     modCodexEntry: true,
     modMemoBook: true,
     modMemoAutoCollect: false,
+    realismMode: 'atmosphere', // 'atmosphere' | 'realism' (beta)
     memoWidthPct: 0,
     memoHeightPct: 0,
     cdnStatusMsg: '',
@@ -10222,6 +10269,7 @@ function createMapUiController(host, options) {
       if (typeof o.modCodexEntry === 'boolean') UI.modCodexEntry = o.modCodexEntry;
       if (typeof o.modMemoBook === 'boolean') UI.modMemoBook = o.modMemoBook;
       if (typeof o.modMemoAutoCollect === 'boolean') UI.modMemoAutoCollect = o.modMemoAutoCollect;
+      if (o.realismMode === 'realism' || o.realismMode === 'atmosphere') UI.realismMode = o.realismMode;
       if (typeof o.memoWidthPct === 'number' && isFinite(o.memoWidthPct)) {
         UI.memoWidthPct = o.memoWidthPct <= 0 ? 0 : Math.max(55, Math.min(98, Math.round(o.memoWidthPct)));
       }
@@ -10255,6 +10303,7 @@ function createMapUiController(host, options) {
         modCodexEntry: UI.modCodexEntry,
         modMemoBook: UI.modMemoBook,
         modMemoAutoCollect: UI.modMemoAutoCollect,
+        realismMode: UI.realismMode,
         memoWidthPct: UI.memoWidthPct,
         memoHeightPct: UI.memoHeightPct,
         covenantSigned: UI.covenantSigned
@@ -11699,9 +11748,10 @@ function createMapUiController(host, options) {
     const defaultRepo = String(opts.defaultCdnRepo || DEFAULT_GH_REPO);
     const cdnCfg = typeof opts.getCdnConfig === 'function'
       ? opts.getCdnConfig()
-      : { enabled: false, repo: defaultRepo, targetVersion: opts.scriptVersion || '1.3.3', activeVersion: opts.scriptVersion || '1.3.3' };
-    const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || '1.3.3');
-    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.modCodexEntry}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${UI.memoWidthPct}|${UI.memoHeightPct}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackImages.length}|${UI.feedbackStatusMsg}`;
+      : { enabled: false, repo: defaultRepo, targetVersion: opts.scriptVersion || '1.3.4', activeVersion: opts.scriptVersion || '1.3.4' };
+    const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || '1.3.4');
+    const rMode = typeof opts.getRealismMode === 'function' ? (opts.getRealismMode() || UI.realismMode) : UI.realismMode;
+    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.modCodexEntry}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${UI.memoWidthPct}|${UI.memoHeightPct}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackImages.length}|${UI.feedbackStatusMsg}`;
     if (!forceRebuild && mp._awKey === key) return;
     mp._awKey = key;
 
@@ -11720,6 +11770,19 @@ function createMapUiController(host, options) {
         <button type="button" class="aw-mod-toggle ${on ? 'aw-mod-toggle--on' : ''}" data-aw-mod="${id}">${on ? '已开启' : '已关闭'}</button>
       </div>`;
     });
+
+    html += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:4px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
+        <span class="aw-mod-name">天象交互演算强度 <span class="aw-tag-pill">含测试版</span></span>
+        <span style="display:inline-flex;gap:4px">
+          <button type="button" class="aw-chip ${rMode !== 'realism' ? 'aw-chip--on' : ''}" data-aw-realism="atmosphere">氛围感渲染</button>
+          <button type="button" class="aw-chip ${rMode === 'realism' ? 'aw-chip--on' : ''}" data-aw-realism="realism">最真实演算(测试版)</button>
+        </span>
+      </div>
+      <span class="aw-mod-desc">${rMode === 'realism'
+        ? '已切换【最真实演算 · 测试版】：下雨触电、冰雹扣血、狂风暴雨生死风险与刮来意外宝藏等极端交互将真实影响剧情与战斗（试行机制，稳定度观察中）。'
+        : '默认【氛围感渲染】：天象仅作生态氛围与非战斗互动，严禁AI借天象改战斗数值或制造绝境；需要强生存交互可点右侧体验测试版。'}</span>
+    </div>`;
 
     // MemoBook Window Size Adjustment (aligned visually with ⚙ 天象视图调节)
     const wDisp = UI.memoWidthPct > 0 ? `${UI.memoWidthPct}%` : '默认(防占满)';
@@ -12038,6 +12101,19 @@ function createMapUiController(host, options) {
         };
       }
     }
+    mp.querySelectorAll('[data-aw-realism]').forEach(btn => {
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        const nextMode = btn.getAttribute('data-aw-realism') === 'realism' ? 'realism' : 'atmosphere';
+        UI.realismMode = nextMode;
+        savePrefs();
+        if (typeof opts.setRealismMode === 'function') {
+          Promise.resolve(opts.setRealismMode(nextMode)).then(() => { renderModulesPop(true); });
+        } else {
+          renderModulesPop(true);
+        }
+      };
+    });
     mp.querySelectorAll('[data-aw-mod]').forEach(btn => {
       btn.onclick = ev => {
         ev.stopPropagation();
@@ -14256,7 +14332,7 @@ const SEED_KEY = 'astaria_weather_seed';
 const ETERNAL_MODE_KEY = 'astaria_weather_eternal_mode';
 const AUTO_RELOAD_VER_KEY = '__astaria_weather_auto_reloaded_ver__';
 const CDN_CFG_KEY = '__astaria_weather_cdn_cfg__';
-const SCRIPT_VERSION = '1.3.3';
+const SCRIPT_VERSION = '1.3.4';
 const DEFAULT_CDN_REPO = 'danxiaoniao-glitch/danhuang-astaria-weather';
 const JSDELIVR_HOSTS = ['cdn.jsdelivr.net', 'testingcf.jsdelivr.net'];
 const EXTENDED_JSDELIVR_HOSTS = ['testingcf.jsdelivr.net', 'fastly.jsdelivr.net', 'gcore.jsdelivr.net', 'cdn.jsdelivr.net'];
@@ -14962,6 +15038,11 @@ function bootAstariaWeather(host) {
         const res = clearBlacklist(h);
         await syncLatest(false);
         return res;
+      },
+      getRealismMode: () => loadRealismMode(h),
+      setRealismMode: async (mode) => {
+        saveRealismMode(h, mode);
+        await syncLatest(false);
       },
       onModulePrefsChanged: () => {
         if (STATE.textFloatCtrl) STATE.textFloatCtrl.refresh();

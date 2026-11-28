@@ -2,7 +2,7 @@
 
 const { scanActiveWorldbooks, parseLoreEntries } = require('./loreScanner');
 const { computeWorldWeather, extractChasedPhenomena } = require('./engine');
-const { saveWeatherToChat, ensureWeatherBridgeWorldbook, loadCodex, recordCodexFromSnapshot, loadChasePins, toggleChasePin, loadBlacklist, toggleBlacklist, clearBlacklist, loadMemoShare, clearMemoShare, VAR_MAGE_BIAS } = require('./bridge');
+const { saveWeatherToChat, ensureWeatherBridgeWorldbook, loadCodex, recordCodexFromSnapshot, loadChasePins, toggleChasePin, loadBlacklist, toggleBlacklist, clearBlacklist, loadMemoShare, clearMemoShare, loadRealismMode, saveRealismMode, VAR_MAGE_BIAS } = require('./bridge');
 const { createTextFloatController } = require('./textFloat');
 const { createMemoBookController } = require('./memoBook');
 const { createMapUiController } = require('./ui');
@@ -11,7 +11,7 @@ const SEED_KEY = 'astaria_weather_seed';
 const ETERNAL_MODE_KEY = 'astaria_weather_eternal_mode';
 const AUTO_RELOAD_VER_KEY = '__astaria_weather_auto_reloaded_ver__';
 const CDN_CFG_KEY = '__astaria_weather_cdn_cfg__';
-const SCRIPT_VERSION = '1.3.3';
+const SCRIPT_VERSION = '1.3.4';
 const DEFAULT_CDN_REPO = 'danxiaoniao-glitch/danhuang-astaria-weather';
 const JSDELIVR_HOSTS = ['cdn.jsdelivr.net', 'testingcf.jsdelivr.net'];
 const EXTENDED_JSDELIVR_HOSTS = ['testingcf.jsdelivr.net', 'fastly.jsdelivr.net', 'gcore.jsdelivr.net', 'cdn.jsdelivr.net'];
@@ -717,6 +717,11 @@ function bootAstariaWeather(host) {
         const res = clearBlacklist(h);
         await syncLatest(false);
         return res;
+      },
+      getRealismMode: () => loadRealismMode(h),
+      setRealismMode: async (mode) => {
+        saveRealismMode(h, mode);
+        await syncLatest(false);
       },
       onModulePrefsChanged: () => {
         if (STATE.textFloatCtrl) STATE.textFloatCtrl.refresh();
