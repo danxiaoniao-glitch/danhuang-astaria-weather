@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '1.3.3-dev-1cfe07cb';
+  const ASTARIA_BUILD_TOKEN = '1.3.3-dev-833e0fc6';
 
 // ---- calendar.js ----
 // Astaria 360-day calendar & celestial rhythm calculator
@@ -4497,7 +4497,6 @@ function ensureMemoBookStyles(doc) {
       display: none; align-items: center; justify-content: center;
       padding: 16px;
       background: rgba(14, 11, 8, 0.24);
-      backdrop-filter: blur(1.5px);
       font-family: var(--aw-chat-font, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif);
       pointer-events: auto;
     }
@@ -4535,16 +4534,18 @@ function ensureMemoBookStyles(doc) {
       width: min(640px, calc(100vw - 44px));
       display: flex; flex-direction: column; gap: 7px;
       padding: 9px 11px; border-radius: 11px;
-      background: rgba(34, 24, 16, 0.94);
+      background: rgba(34, 24, 16, 0.96);
       border: 1px solid rgba(214, 178, 114, 0.45);
       color: #f6e7cb; font-size: 11px;
       box-shadow: 0 14px 36px rgba(0, 0, 0, 0.42);
-      backdrop-filter: blur(8px);
-      transition: opacity 0.16s ease;
+      transition: opacity 0.14s ease;
     }
     .aw-mb-float-panel--ghost {
-      opacity: 0.14 !important;
+      opacity: 0.12 !important;
       pointer-events: none !important;
+      box-shadow: none !important;
+      filter: none !important;
+      backdrop-filter: none !important;
     }
     .aw-mb-drawer-row {
       display: flex; align-items: center; gap: 5px; flex-wrap: wrap;
@@ -5651,8 +5652,8 @@ function createMemoBookController(host, options) {
       let itemsHtml = '';
       if (MB.stickerCat === 'fav') {
         itemsHtml = favCount
-          ? favList.map(fv => `<span class="aw-mb-fav-wrap" draggable="true" data-aw-mb-usefav="${escMb(fv.id)}" title="${escMb(fv.label)}（点击或拖进书页）"><img class="aw-mb-fav-img" src="${escMb(fv.src)}" alt="${escMb(fv.label)}"><button type="button" class="aw-mb-fav-del" data-aw-mb-delfav="${escMb(fv.id)}" title="从常用库移除">×</button></span>`).join('')
-          : '<span style="opacity:0.72;font-size:10.5px">尚未上传常用表情包，点击下方「上传常用表情包」即可跨存档永久收藏并随时拖入书页～（直接 Ctrl+V 粘贴只做一次性贴图，不进常用栏）</span>';
+          ? favList.map(fv => `<span class="aw-mb-fav-wrap" draggable="true" data-aw-mb-usefav="${escMb(fv.id)}" title="${escMb(fv.label)}（点击或拖进书页）"><img class="aw-mb-fav-img" draggable="false" style="pointer-events:none" src="${escMb(fv.src)}" alt="${escMb(fv.label)}"><button type="button" class="aw-mb-fav-del" data-aw-mb-delfav="${escMb(fv.id)}" title="从常用库移除">×</button></span>`).join('')
+          : '<span style="opacity:0.72;font-size:10.5px">尚未收藏常用表情：点下方「上传常用表情」可跨存档永久收藏；只需贴一次请点「上传临时贴图」或直接 Ctrl+V。</span>';
       } else {
         const curCat = MB_STICKER_PACKS[MB.stickerCat] || MB_STICKER_PACKS.wiki;
         itemsHtml = curCat.items.map(it =>
@@ -5672,9 +5673,10 @@ function createMemoBookController(host, options) {
           <input type="text" class="aw-mb-custom-emoji" data-aw-mb-customemoji="1" placeholder="写短句/颜文字，或 Ctrl+V 临时贴图/贴图网址…">
           <span style="display:inline-flex;align-items:center;gap:4px">${colorDots}</span>
           <button type="button" class="aw-mb-chip aw-mb-chip--on" data-aw-mb-act="add-custom-emoji">＋ 贴上</button>
-          <button type="button" class="aw-mb-chip" data-aw-mb-act="pick-stk-img" title="上传图片并永久加入「常用表情」库，跨存档全局可用">上传常用表情包</button>
+          <button type="button" class="aw-mb-chip" data-aw-mb-act="pick-temp-img" title="上传 PNG/JPG/WebP 等图片仅作为一次性临时贴图贴到当前页（不加入常用库）">上传临时贴图</button>
+          <button type="button" class="aw-mb-chip" data-aw-mb-act="pick-stk-img" title="上传图片并永久加入「常用表情」库，跨存档全局可用">上传常用表情</button>
         </div>
-        <div style="font-size:10px;opacity:0.74;line-height:1.4">提示：点选表情或上传图片默认落在工具窗外下方空白区（不会叠在窗底误点）；按住贴纸或拖曳入页时，工具栏会自动半透明隐身~</div>`;
+        <div style="font-size:10px;opacity:0.74;line-height:1.4">提示：点选表情、上传临时贴图或常用表情都会自动贴在空白书页区；按住贴纸或拖曳入页时工具栏会半透明让路，松手立即恢复。</div>`;
     }
 
     return `<div class="aw-mb-float-panel" data-aw-mb-panel="1">
@@ -6325,10 +6327,35 @@ function createMemoBookController(host, options) {
   }
 
   function setPanelDragGhost(modal, active) {
+    const doc = MB.doc;
+    const win = (doc && doc.defaultView) || host;
     const fp = modal && modal.querySelector ? modal.querySelector('[data-aw-mb-panel]') : null;
+    if (MB._clearGhostCleanup) {
+      try { MB._clearGhostCleanup(); } catch (e) { /* ignore */ }
+      MB._clearGhostCleanup = null;
+    }
     if (!fp || !fp.classList) return;
-    if (active) fp.classList.add('aw-mb-float-panel--ghost');
-    else fp.classList.remove('aw-mb-float-panel--ghost');
+    if (!active) {
+      fp.classList.remove('aw-mb-float-panel--ghost');
+      return;
+    }
+    fp.classList.add('aw-mb-float-panel--ghost');
+    const clearNow = () => setPanelDragGhost(modal, false);
+    const evs = ['dragend', 'drop', 'mouseup', 'touchend', 'touchcancel', 'pointerup', 'pointercancel'];
+    if (doc && typeof doc.addEventListener === 'function') {
+      evs.forEach(t => doc.addEventListener(t, clearNow, true));
+    }
+    if (win && typeof win.addEventListener === 'function') {
+      win.addEventListener('blur', clearNow);
+    }
+    MB._clearGhostCleanup = () => {
+      if (doc && typeof doc.removeEventListener === 'function') {
+        evs.forEach(t => doc.removeEventListener(t, clearNow, true));
+      }
+      if (win && typeof win.removeEventListener === 'function') {
+        win.removeEventListener('blur', clearNow);
+      }
+    };
   }
 
   function pickPanelSafeSpawnCoords(modal, targetKey, stickersList) {
@@ -6685,6 +6712,8 @@ function createMemoBookController(host, options) {
             doc.removeEventListener('mouseup', onUp);
             doc.removeEventListener('touchmove', onMove);
             doc.removeEventListener('touchend', onUp);
+            doc.removeEventListener('touchcancel', onUp);
+            doc.removeEventListener('pointercancel', onUp);
           }
           if (moved) {
             MB._dragGuardUntil = Date.now() + 180;
@@ -6704,6 +6733,8 @@ function createMemoBookController(host, options) {
           doc.addEventListener('mouseup', onUp);
           doc.addEventListener('touchmove', onMove, { passive: false });
           doc.addEventListener('touchend', onUp);
+          doc.addEventListener('touchcancel', onUp);
+          doc.addEventListener('pointercancel', onUp);
         }
       };
       stEl.onmousedown = startDrag;
@@ -6725,6 +6756,12 @@ function createMemoBookController(host, options) {
         setPanelDragGhost(modal, true);
         if (ev && ev.dataTransfer) {
           ev.dataTransfer.setData('text/plain', 'fav:' + (btn.getAttribute('data-aw-mb-usefav') || ''));
+          if (typeof ev.dataTransfer.setDragImage === 'function') {
+            try {
+              const imgEl = btn.querySelector && btn.querySelector('img');
+              if (imgEl) ev.dataTransfer.setDragImage(imgEl, 18, 18);
+            } catch (e) { /* ignore */ }
+          }
         }
       };
       btn.ondragend = () => setPanelDragGhost(modal, false);
@@ -6773,12 +6810,14 @@ function createMemoBookController(host, options) {
     const doc = MB.doc;
     if (!doc) return;
     if (!isEnabled() || !MB.open) {
+      setPanelDragGhost(MB.bookModal, false);
       if (MB.bookModal) MB.bookModal.style.display = 'none';
       return;
     }
     loadBookPrefs(doc);
     ensureMemoBookStyles(doc);
     let modal = MB.bookModal && MB.bookModal.isConnected ? MB.bookModal : doc.getElementById('__aw_memo_book__');
+    if (modal) setPanelDragGhost(modal, false);
     if (!modal) {
       modal = doc.createElement('div');
       modal.id = '__aw_memo_book__';
@@ -7250,9 +7289,10 @@ function createMemoBookController(host, options) {
       };
     }
 
-    const pickImgBtn = modal.querySelector('[data-aw-mb-act="pick-stk-img"]');
-    if (pickImgBtn) {
-      pickImgBtn.onclick = ev => {
+    const wireUploadStickerBtn = (btnSel, saveToFav) => {
+      const btn = modal.querySelector(btnSel);
+      if (!btn) return;
+      btn.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         const inp = doc.createElement('input');
         inp.type = 'file';
@@ -7263,23 +7303,27 @@ function createMemoBookController(host, options) {
           if (!file) return;
           compressImageFileToDataUrl(doc, file, dataUrl => {
             if (!dataUrl) return;
-            const lbl = file.name ? file.name.replace(/\.[^.]+$/, '').slice(0, 18) : '常用表情包';
-            const savedFav = addFavoriteMeme(host, dataUrl, lbl);
+            const lbl = file.name ? file.name.replace(/\.[^.]+$/, '').slice(0, 18) : (saveToFav ? '常用表情' : '临时贴图');
             const targetKey = resolveTargetKey(leftPage, rightPage);
             const pos = pickPanelSafeSpawnCoords(modal, targetKey, stickers);
-            MB.stickerCat = 'fav';
-            if (savedFav) {
-              placeStickerObj(buildStickerObject('', { favId: savedFav.id, label: savedFav.label, target: targetKey, xPct: pos.xPct, yPct: pos.yPct }));
-            } else {
-              placeStickerObj(buildStickerObject('', { src: dataUrl, label: lbl, target: targetKey, xPct: pos.xPct, yPct: pos.yPct }));
+            if (saveToFav) {
+              const savedFav = addFavoriteMeme(host, dataUrl, lbl);
+              MB.stickerCat = 'fav';
+              if (savedFav) {
+                placeStickerObj(buildStickerObject('', { favId: savedFav.id, label: savedFav.label, target: targetKey, xPct: pos.xPct, yPct: pos.yPct }));
+                return;
+              }
             }
+            placeStickerObj(buildStickerObject('', { src: dataUrl, label: lbl, target: targetKey, xPct: pos.xPct, yPct: pos.yPct }));
           });
         };
         (doc.body || doc.documentElement).appendChild(inp);
         if (typeof inp.click === 'function') inp.click();
         setTimeout(() => { try { if (inp.remove) inp.remove(); } catch (e) { /* ignore */ } }, 1200);
       };
-    }
+    };
+    wireUploadStickerBtn('[data-aw-mb-act="pick-temp-img"]', false);
+    wireUploadStickerBtn('[data-aw-mb-act="pick-stk-img"]', true);
 
     modal.querySelectorAll('[data-aw-mb-delfav]').forEach(b => {
       b.onclick = ev => {
@@ -9735,29 +9779,61 @@ const AW_CHANGELOG_PREV_KEY = '__astaria_weather_changelog_prev__';
 // If author deploys a FormSubmit anonymous token ID or Worker URL, paste here without exposing personal email in plaintext:
 const FEEDBACK_ENDPOINT = '';
 
-const BUILT_IN_INSTALL_NOTICE_MD = [
-  '### 版本安装须知',
-  '> 本拓展的所有前端视觉与交互模块均采用**独立解耦设计**：你可以随时在右上角「前端模块总控」关闭任意或全部前端界面（地图视图、正文浮窗、图鉴入口、天象手札本）。',
-  '> 关闭视觉界面**不会影响**世界书注入、底层天气演算、`<weather_current>` 同步与剧情运行。请根据设备性能与个人阅读习惯**量力而行、按需开启**。'
-].join('\n');
-
 const BUILT_IN_CHANGELOG_MD = [
+  '# 【版本安装须知】',
+  '> 本拓展的所有前端视觉与交互模块均采用**独立解绑设计**：你可以随时在右上角「前端模块总控」关闭任意或全部前端界面（地图视图、正文天象浮窗、图鉴 Wiki 入口、天象手札本）。',
+  '> 关闭视觉界面**不会影响**世界书注入、底层天气演算、`<weather_current>` 同步与剧情运行——即便全部关掉，**后台也会照常运转一切必要内容**。请根据自己设备的性能与个人阅读习惯**量力而行、按需开启**。',
+  '',
+  '---',
+  '# 现在使用这个拓展+脚本，我（玩家）能拥有什么？',
+  '1. **无额外API调用** | **日常Token不足400** | 独立前端 | 基于随机和动态三维权重抽取的**海量天气池**',
+  '2. **持续更新**的世界书天气池条目，涵盖整个阿斯塔利亚大陆。不管你在哪里，本内容都可以适配',
+  '3. **四大前端**内容：分别为 **天象预报 / 图鉴wiki / 天象手账本 / 正文天象浮窗**',
+  '> 以下简略介绍，请自行体验探索更多。',
+  '- **天象预报**：前端显示15个气象大区天气，全域兼容，再也不会发生永远大晴天或者单一天气。',
+  '- **图鉴wiki**：连接目前为正确格式(`[DLC][天气/灾厄][xx天象]`)的前端适配wiki图鉴，不用再去翻冗杂的世界书。',
+  '- **天象手账本**：下载本拓展后，可记录你的一切天象经历，支持存档转移，永久跟随。',
+  '- **正文天象浮窗**：在正文触发天象条目之后，触发适配小窗口，并可跳转小图鉴查看天象介绍。',
+  '### Q：哇，好多呀，但是我手机/其他设备不适配其中几个或者全部内容怎么办呢？这个天象拓展还能用吗？',
+  'A：当然可以，抬头看一眼【版本安装须知】，所有的前端内容都是给玩家增加的本脚本真正效果的**视觉适配**，即便全关了，**后台也会运转一切必要内容**。',
+  '### Q：哇，那...',
+  'A：其他问题就留给以下**更新内容**解答吧，以下内容更新日报为脚本 **v1.2 ~ v1.3.x** 系列的所有更新内容，更早的就不贴了，看完这些再想想还有什么问题吧。',
+  '> 不管是好奇，还是在游玩的过程中有了一些新问题，或许更新内容中藏着答案。',
+  '',
+  '---',
   '## v1.3.3 更新内容（2026-11-28）',
   '### 1. 云端热更全面兼容免 Tag 上传 + 内置公告支持母版编辑',
   '- 永久绑定官方仓库 `danxiaoniao-glitch/danhuang-astaria-weather`，兼容 `@main` 目录下的 `阿斯塔利亚 · 世界天象预报 vX.X.X.json` 与 `dist/astaria-weather.bundle.js` 自动拉取。',
-  '- 更新公告弹窗支持 Markdown 渲染与顶部常驻「版本安装须知」，支持直接进入编辑并设为当前公告母版、还原上一次公告与复制 Markdown。',
   '### 2. 图鉴「权重降低」与天象手札真图层分离',
-  '- 针对“天帷大彗”等高频跨月天象，总图鉴新增 **权重降低**（降至极低随机权重，保留图鉴完整阅读，顶栏支持筛选 `已降权(N)` 或 `全部恢复权重`）。',
-  '- 手札贴纸与文字框实现真图层分离：选中控制框与底部调节栏独立悬浮在最高层，不再破坏真实前后叠放顺序；`▲` / `▼` 支持跨层清晰调序，图片保留无损原图。',
+  '- 针对“天帷大彗”等高频跨月天象，同样也是为了保证玩家认为的高频天象触发太烦，能关一下吗？总图鉴新增 **权重降低**（降至极低随机权重，保留图鉴完整阅读，顶栏支持筛选 `已降权(N)` 或 `全部恢复权重`）。',
+  '- 手札贴纸与文字框实现真图层分离：选中控制框与底部调节栏独立悬浮在最高层，不再破坏真实前后叠放顺序；`▲` / `▼` 支持跨层清晰调序，图片保留无损原图，支持区分 **上传临时贴图** 与 **上传常用表情**。',
   '- 取消正文结束自动弹窗与开局强行写入，「手札自动收录」默认关闭，新风物仅以左下角紫色漏纸角标静默提醒。',
   '### 3. 界面统一与多分区反馈直达',
-  '- 统一「前端模块总控」内手札宽高调节滑条样式（与「天象视图调节」一致），清理多余彩色图标。',
+  '- 统一「前端模块总控」内美化统一视觉效果。',
   '- 折叠式反馈窗口扩展为 `使用 Bug / 优化建议 / 天象灵感 / 授权联系 / 其他反馈`，支持前往作者 Discord、复制规范报告或提交至 GitHub Issues。',
+  '### 4. 还有一大堆不同问题的适配体验优化和兼容，不具体介绍了',
   '',
   '---',
-  '## v1.3.2 更新内容（2026-11-27）',
-  '- 新增手账「递给角色看」（纯文字估算 Token / 整页快照+防遮挡文字双模）、重复触发纸页收容筐、撕页销毁与 `???` 跨档新途纸页。',
-  '- 新增「Aa 字体/纸纹」单页独立定制、5 种纸页格式、自定义导入字体/底图与单角三向自由拉伸。'
+  '## v1.3.2 更新公告（2026-11-28）',
+  '### 1. 「递给角色看」：让正文里的 NPC 亲手翻看你的手账',
+  '- **仅传这页文字（实时算字数与 Token）**：打开菜单就会按这页此刻的正文实算字数与预估 Token；点下后在下一轮后台静默附上本页年份、地区、跨档来源与日记全文，发完即自动卸下，后续轮次恢复 **0 Token**。',
+  '- **拍这页快照 + 文字给 AI 看**：本地生成一整页带纸纹、排版、贴纸与自制表情包的 PNG 快照，直接塞进酒馆发图栏，并在后台同步附带文字原文（**防止贴纸或大表情遮住文字让 AI 看不清**）。',
+  '- **常驻可拖动提醒条 & 全界面状态同步**：启用后屏幕右下出现**常驻提醒窗**（可按住顶部拖动位置避开输入栏），点击 `✕` 仅收起提示窗而**不会取消递送**；想撤回随时点 **取消启用**。',
+  '### 2. 纸页防泛滥机制：「纸页收容筐」与「撕页销毁」',
+  '- **首次遇见直发，后续重复进筐**：当图鉴里**尚未收录**某天象时，触发即直接发出一张空白专属纸页；图鉴**已有收录**后，后续再撞见同一种天象会静默折叠进扉页的 **纸页收容(N)**。',
+  '- **跨档 ??? 神秘模式完整兼容** & **自由取舍/撕页销毁**（只移出手账与该页贴纸，不抹掉大图鉴收录履历）。',
+  '### 3. 跨存档专属溯源标题：铭记每一段旅程的来处',
+  '- 导入过往日记或通过防炸档保险箱捞回旧忆时，老纸页顶部会专门亮出 `溯源 · 《旅程名》` 眉标（改名及快照同步）。',
+  '### 4. 「Aa 字体/纸纹」大扩展 + 单角三向合一拉伸 + 字体数字直输',
+  '- 支持单页独立定制（左页 / 右页 / 全本通用 + 一键全本兼容）、`11px – 26px` 字号、5 种纸页格式、自定义上传字体（`.ttf / .otf / .woff2`）与底图/平铺纸纹。',
+  '- 选中贴纸/文字框保留右下角单柄三向调节宽度/高度/比例，支持工具条数字框直接输入字号与原地改色。',
+  '',
+  '---',
+  '## v1.3.1 更新公告（2026-11-27 · v1.2.0 ~ v1.3.1）',
+  '- **看剧情时，天象词直接点开看**：精准抓框协议（`「天象精确全名」`）匹配正文，悬停/点击弹出极简浮窗与插图大图预览，并可跳转迷你图鉴。',
+  '- **前端模块自由开关**：在「前端模块总控」可随时开关四大视觉模块，零额外消耗、离线/重开不丢手账记忆。',
+  '- **天象创作台共创**：签订《天象共创公约》后可自制新天象条目并存入新增世界书。',
+  '- **尊位高光提醒 & 诸多细节修复** + **跨存档实体天象手账本**（一键拾取本轮记忆 / 贴纸手写便签 / `.txt` 跨档导入导出 / 防炸档保险箱）。'
 ].join('\n');
 
 function renderMiniMarkdown(md) {
@@ -9777,7 +9853,7 @@ function renderMiniMarkdown(md) {
     if (/^---+$/.test(t)) { closeUl(); out.push('<hr>'); continue; }
     if (t.startsWith('### ')) { closeUl(); out.push(`<h3>${inlineFmt(t.slice(4))}</h3>`); continue; }
     if (t.startsWith('## ')) { closeUl(); out.push(`<h2>${inlineFmt(t.slice(3))}</h2>`); continue; }
-    if (t.startsWith('# ')) { closeUl(); out.push(`<h2>${inlineFmt(t.slice(2))}</h2>`); continue; }
+    if (t.startsWith('# ')) { closeUl(); out.push(`<h1>${inlineFmt(t.slice(2))}</h1>`); continue; }
     if (t.startsWith('> ')) { closeUl(); out.push(`<blockquote>${inlineFmt(t.slice(2))}</blockquote>`); continue; }
     if (t.startsWith('- ') || t.startsWith('* ')) {
       if (!inUl) { out.push('<ul>'); inUl = true; }
@@ -10815,11 +10891,12 @@ function createMapUiController(host, options) {
         flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 12px 15px; font-size: 11.5px; line-height: 1.68;
       }
       .aw-notice-pin {
-        margin-bottom: 12px; padding: 8px 11px; border-radius: 8px;
-        border: 1px solid color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 35%, transparent);
-        background: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 7%, transparent);
+        margin-bottom: 12px; padding: 9px 12px; border-radius: 8px;
+        border: 1.5px solid color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 45%, transparent);
+        background: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 9%, transparent);
       }
-      .aw-md-view h2 { font-size: 13px; margin: 10px 0 5px; color: var(--theme-primary-bg, #8b3a2b); }
+      .aw-md-view h1 { font-size: 16.5px; font-weight: 900; letter-spacing: 0.6px; margin: 4px 0 6px; color: var(--theme-primary-bg, #8b3a2b); }
+      .aw-md-view h2 { font-size: 13.5px; margin: 10px 0 5px; color: var(--theme-primary-bg, #8b3a2b); }
       .aw-md-view h3 { font-size: 12px; margin: 8px 0 4px; color: var(--theme-text-primary, #2b2015); }
       .aw-md-view p { margin: 4px 0; }
       .aw-md-view ul { margin: 4px 0 8px; padding-left: 18px; }
@@ -11319,10 +11396,18 @@ function createMapUiController(host, options) {
     UI.changelogModal = cm;
     const curMd = readChangelogStore(AW_CHANGELOG_CUR_KEY, BUILT_IN_CHANGELOG_MD);
     const prevMd = readChangelogStore(AW_CHANGELOG_PREV_KEY, '');
-    const pinHtml = `<div class="aw-notice-pin aw-md-view">${renderMiniMarkdown(BUILT_IN_INSTALL_NOTICE_MD)}</div>`;
+    const trimmedCur = curMd.trim();
+    const firstHr = trimmedCur.search(/\n---+\s*\n/);
+    let pinMd = '';
+    let bodyMd = trimmedCur;
+    if (firstHr > 0 && /^#\s*【?版本安装须知/.test(trimmedCur)) {
+      pinMd = trimmedCur.slice(0, firstHr).trim();
+      bodyMd = trimmedCur.slice(firstHr).replace(/^\n---+\s*\n/, '').trim();
+    }
+    const pinHtml = pinMd ? `<div class="aw-notice-pin aw-md-view">${renderMiniMarkdown(pinMd)}</div>` : '';
     const contentHtml = UI.changelogEditMode
-      ? `<textarea class="aw-fb-ta" data-aw-cl-editor="1" style="width:100%;box-sizing:border-box;min-height:210px;font-family:Consolas,'Noto Sans SC',monospace" placeholder="支持标准 Markdown 语法（## 标题、- 列表、**加粗**、> 引用）">${esc(UI.changelogDraft)}</textarea>`
-      : `<div class="aw-md-view" data-aw-cl-rendered="1">${renderMiniMarkdown(curMd)}</div>`;
+      ? `<textarea class="aw-fb-ta" data-aw-cl-editor="1" style="width:100%;box-sizing:border-box;min-height:240px;font-family:Consolas,'Noto Sans SC',monospace" placeholder="支持标准 Markdown 语法（# 【版本安装须知】、## 标题、- 列表、**加粗**、> 引用，可用 --- 分割顶部须知与正文）">${esc(UI.changelogDraft)}</textarea>`
+      : `<div class="aw-md-view" data-aw-cl-rendered="1">${renderMiniMarkdown(bodyMd)}</div>`;
     const footBtns = UI.changelogEditMode
       ? '<button type="button" class="aw-mod-toggle aw-mod-toggle--on" data-aw-cl-save="1">确定并设为当前公告母版</button><button type="button" class="aw-chip" data-aw-cl-cancel="1">取消</button>'
       : `<button type="button" class="aw-chip" data-aw-cl-edit="1">编辑公告</button>${prevMd ? '<button type="button" class="aw-chip" data-aw-cl-restore="1">还原上一次公告</button>' : ''}<button type="button" class="aw-chip" data-aw-cl-copy="1">复制公告 Markdown</button>`;

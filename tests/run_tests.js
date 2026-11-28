@@ -2887,13 +2887,13 @@ test('v1.3.2: jsDelivr Cloud Hot-Update Loader (Dual-Mirror Failover, Teardown) 
   assert.strictEqual(appliedPatch && appliedPatch.targetVersion, '1.5.0', 'Saving version from ⚙ 模块总控 triggers jsDelivr hot-update with new version');
   assert.ok(uiCtrl.UI.modulesPop.innerHTML.includes('已切换至 v1.5.0'), 'Displays live CDN hot-update feedback inside popover');
 
-  // Test built-in scrollable Markdown Changelog popup + edit/save/restore cycle inside ⚙ 模块总控
+  // Test built-in scrollable Markdown Changelog popup + edit/save/restore cycle (including editable 独立解绑 版本安装须知!)
   uiCtrl.UI.modulesPop.querySelector('[data-aw-open-changelog]').onclick({ stopPropagation() {} });
   const clModal = fakeDoc.getElementById('__aw_changelog_modal__');
-  assert.ok(clModal && clModal.style.display === 'flex' && clModal.innerHTML.includes('v1.3.3') && clModal.innerHTML.includes('版本更新公告') && clModal.innerHTML.includes('版本安装须知'), 'Built-in Markdown Changelog modal renders pinned notice + release notes cleanly');
+  assert.ok(clModal && clModal.style.display === 'flex' && clModal.innerHTML.includes('v1.3.3') && clModal.innerHTML.includes('版本更新公告') && clModal.innerHTML.includes('<h1>【版本安装须知】</h1>') && clModal.innerHTML.includes('独立解绑设计'), 'Built-in Markdown Changelog modal renders large 【版本安装须知】 heading + 独立解绑 wording');
   clModal.querySelector('[data-aw-cl-edit]').onclick({ stopPropagation() {} });
   const clEd = clModal.querySelector('[data-aw-cl-editor]');
-  assert.ok(clEd, 'Changelog switches to editable Markdown textarea');
+  assert.ok(clEd && uiCtrl.UI.changelogDraft.includes('# 【版本安装须知】'), 'Changelog editor includes 【版本安装须知】 so author can customize both notice & changelog');
   uiCtrl.UI.changelogDraft = '## v1.3.4 预览\n- **自定义公告母版测试**';
   clModal.querySelector('[data-aw-cl-save]').onclick({ stopPropagation() {} });
   assert.ok(clModal.innerHTML.includes('<strong>自定义公告母版测试</strong>') && clModal.querySelector('[data-aw-cl-restore]'), 'Saves custom Markdown as master & offers restore-previous button');
@@ -3060,6 +3060,10 @@ test('v1.3.3: Phenomenon Blacklist (4% Low-Weight + Keep Codex), Sticker zIndex 
   const modal = mobDoc.getElementById('__aw_memo_book__');
   const cssTxt = mobDoc.getElementById('__astaria_memo_book_css__').textContent;
   assert.ok(cssTxt.includes('.aw-mb-stk-ctrlwrap') && cssTxt.includes('z-index: 9500 !important') && !cssTxt.includes('z-index: 9000 !important'), 'Control overlay stays on top (9500) while actual sticker keeps true layer zIndex');
+  assert.ok(cssTxt.includes('.aw-mb-float-panel--ghost') && cssTxt.includes('backdrop-filter: none !important') && cssTxt.includes('filter: none !important'), 'Ghost panel disables backdrop-filter/filter so favorite meme drags never overexpose book');
+  mbCtrl.MB.panelOpen = true;
+  mbCtrl.openBook();
+  assert.ok(modal.querySelector('[data-aw-mb-act="pick-temp-img"]') && modal.querySelector('[data-aw-mb-act="pick-stk-img"]'), 'Provides separate buttons for 上传临时贴图 (one-off) and 上传常用表情 (saved)');
   assert.ok(modal.querySelector(`[data-aw-mb-ctrlfor="${s1.id}"]`), 'Renders independent sibling control wrapper for selected sticker');
   assert.ok(cssTxt.includes('width: var(--aw-mb-desk-w, 86vw); height: var(--aw-mb-desk-h, 62vh)'), 'Mobile layout stays compact below fullscreen by default & obeys custom size vars');
   assert.strictEqual(modal.style['--aw-mb-desk-w'], '82vw', 'Applies custom book width from ⚙ 模块总控');
