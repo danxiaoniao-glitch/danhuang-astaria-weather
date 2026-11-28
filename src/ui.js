@@ -3,6 +3,7 @@
 
 const { renderWeatherIcon, renderMoonDot } = require('./icons');
 const { readWeatherForFloor } = require('./bridge');
+const { evaluateEntryRadar } = require('./engine');
 const { REGION_BY_ID } = require('./regions');
 const { openImageLightbox } = require('./textFloat');
 const { COVENANT_CLAUSES, AUTHOR_DEDICATION, COVENANT_AUTHOR_TIP } = require('./devEditor');
@@ -49,7 +50,10 @@ const BUILT_IN_CHANGELOG_MD = [
   '### 3. 界面统一与多分区反馈直达',
   '- 统一「前端模块总控」内美化统一视觉效果。',
   '- 折叠式反馈窗口扩展为 `使用 Bug / 优化建议 / 天象灵感 / 授权联系 / 其他反馈`，支持前往作者 Discord、复制规范报告或提交至 GitHub Issues。',
-  '### 4. 还有一大堆不同问题的适配体验优化和兼容，不具体介绍了',
+  '### 4. 新增「天象雷达」：三维概率演算可视化（默认折叠 · 点击逐步展开）',
+  '- 打开图鉴（含探索模式及全览模式）任意条目时，顶部先呈现极简不占画面的「天象雷达」摘要行（动态显示当前地区实时概率与寒暑/水汽/魔力契合度）；',
+  '- 点击后逐步展开等边三角工程雷达图、权重公式拆解（`P ≈ 池门控 × 权重 / 总权`）与「如何提高触发概率」直白指南，直观揭示三维数值调节与所在大区的真实作用。',
+  '### 5. 还有一大堆不同问题的适配体验优化和兼容，不具体介绍了',
   '',
   '---',
   '## v1.3.2 更新公告（2026-11-28）',
@@ -205,6 +209,7 @@ function createMapUiController(host, options) {
     codexFilterTier: 'all',
     codexSearch: '',
     codexSelectedName: '',
+    codexRadarExpanded: false,
     codexTheme: 'journal', // 'journal' | 'parchment' | 'archive' | 'minimal'
     codexDevOpen: false,
     codexCovenantOpen: false,
@@ -1025,6 +1030,38 @@ function createMapUiController(host, options) {
         background: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 8%, transparent);
         border: 1px solid color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 24%, transparent);
         font-size: 11.2px; line-height: 1.64;
+      }
+      .aw-radar-toggle {
+        margin-top: 7px; width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 6px;
+        padding: 5px 9px; border-radius: 7px; cursor: pointer; font: inherit; font-size: 11px; text-align: left;
+        border: 1px solid color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 34%, transparent);
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.10)) 72%, transparent);
+        color: var(--theme-text-primary, #2b2015);
+      }
+      .aw-radar-toggle:hover {
+        border-color: var(--theme-primary-bg, #8b3a2b);
+        background: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 10%, transparent);
+      }
+      .aw-radar-panel {
+        margin-top: 6px; padding: 9px 10px; border-radius: 8px;
+        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 45%, transparent);
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.08)) 65%, transparent);
+        display: flex; flex-direction: column; gap: 7px; font-size: 10.8px;
+      }
+      .aw-radar-grid {
+        display: grid; grid-template-columns: 126px minmax(0, 1fr); gap: 10px; align-items: center;
+      }
+      @media (max-width: 540px) { .aw-radar-grid { grid-template-columns: 1fr; } }
+      .aw-radar-formula {
+        font-family: Consolas, "Noto Sans SC", monospace; font-size: 10px; padding: 4px 7px; border-radius: 5px;
+        border: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 38%, transparent);
+        background: color-mix(in srgb, var(--theme-card-bg, #fff) 65%, transparent);
+      }
+      .aw-radar-ax {
+        display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; align-items: center; gap: 6px; font-size: 10.5px;
+      }
+      .aw-radar-tips {
+        margin: 0; padding-left: 16px; display: flex; flex-direction: column; gap: 2px; font-size: 10.5px; line-height: 1.5;
       }
       .aw-lore-lbl { font-size: 10.5px; font-weight: 800; letter-spacing: 0.4px; color: var(--theme-primary-bg, #8b3a2b); margin-bottom: 3px; }
       .aw-lore-txt { white-space: pre-wrap; }
@@ -3734,7 +3771,7 @@ function createMapUiController(host, options) {
     const candMap = {};
     ((curReg && curReg.candidates) || []).forEach(c => { candMap[c.name] = c; });
 
-    const stateKey = `${entries.length}|${Object.keys(unlocked).length}|${blacklistArr.join(',')}|${curReg ? curReg.id : ''}|${((curReg && curReg.candidates) || []).length}|${UI.codexBrowseAll}|${UI.codexFilterStatus}|${UI.codexFilterTier}|${UI.codexSearch}|${UI.codexSelectedName}|${UI.codexTheme}|${UI.codexDevOpen}|${UI.codexCovenantOpen}|${UI.iconMode}`;
+    const stateKey = `${entries.length}|${Object.keys(unlocked).length}|${blacklistArr.join(',')}|${curReg ? curReg.id : ''}|${((curReg && curReg.candidates) || []).length}|${UI.codexBrowseAll}|${UI.codexFilterStatus}|${UI.codexFilterTier}|${UI.codexSearch}|${UI.codexSelectedName}|${UI.codexRadarExpanded}|${UI.codexTheme}|${UI.codexDevOpen}|${UI.codexCovenantOpen}|${UI.iconMode}`;
     if (!forceRebuild && cm._awKey === stateKey) return;
     cm._awKey = stateKey;
 
@@ -3945,8 +3982,77 @@ function createMapUiController(host, options) {
         ? `<button type="button" class="aw-chip ${isBlkSel ? 'aw-chip--on' : ''}" data-aw-cx-blk="${esc(selected.name)}" title="保留图鉴展示但压低随机权重至极低频（约 4%），对天帷大彗等长周期天象尤佳">${isBlkSel ? '恢复权重' : '权重降低'}</button>`
         : '';
 
+      const radar = evaluateEntryRadar(selected, snap, { isBlacklisted: isBlkSel });
+      let radarHtml = '';
+      if (radar) {
+        const axList = [radar.axes.temp, radar.axes.moist, radar.axes.magic];
+        const compactProb = radar.probPct > 0 ? `概率 ${radar.probPct}%` : '暂未就绪 (0%)';
+        radarHtml += `<button type="button" class="aw-radar-toggle" data-aw-cx-radartog="1" title="点击展开/收起实时三维天气运算与概率提升建议">
+          <span><b>◎ 天象雷达</b> · ${esc(radar.regionName)} · ${esc(compactProb)} · 三维契合 ${radar.syncPct}%</span>
+          <span class="aw-note-muted">${UI.codexRadarExpanded ? '收起雷达 ▾' : '展开三维演算 ▸'}</span>
+        </button>`;
+        if (UI.codexRadarExpanded) {
+          // Precision 3-axis equilateral radar SVG (top: 寒暑, bottom-right: 水汽, bottom-left: 魔力)
+          const cx = 62; const cy = 62; const R = 42;
+          const angs = [-Math.PI / 2, Math.PI / 6, (5 * Math.PI) / 6];
+          const ptAt = (idx, ratio) => {
+            const rr = R * Math.max(0.08, Math.min(1, ratio));
+            return `${(cx + Math.cos(angs[idx]) * rr).toFixed(1)},${(cy + Math.sin(angs[idx]) * rr).toFixed(1)}`;
+          };
+          const rings = [0.25, 0.5, 0.75, 1].map(k =>
+            `<polygon points="${angs.map((_, i) => ptAt(i, k)).join(' ')}" fill="none" stroke="currentColor" stroke-opacity="0.18" stroke-dasharray="${k < 1 ? '2,2' : ''}" stroke-width="1"/>`
+          ).join('');
+          const axisLines = angs.map((_, i) =>
+            `<line x1="${cx}" y1="${cy}" x2="${ptAt(i, 1).split(',')[0]}" y2="${ptAt(i, 1).split(',')[1]}" stroke="currentColor" stroke-opacity="0.22" stroke-width="1"/>`
+          ).join('');
+          const curPoly = `<polygon points="${axList.map((a, i) => ptAt(i, (a.current || 0) / 100)).join(' ')}" fill="var(--theme-primary-bg, #8b3a2b)" fill-opacity="0.22" stroke="var(--theme-primary-bg, #8b3a2b)" stroke-width="1.6"/>`;
+          const tgtPoly = `<polygon points="${axList.map((a, i) => ptAt(i, ((a.min + a.max) / 2) / 100)).join(' ')}" fill="none" stroke="#2f6f4e" stroke-dasharray="3,2" stroke-width="1.2"/>`;
+          const curDots = axList.map((a, i) => {
+            const [px, py] = ptAt(i, (a.current || 0) / 100).split(',');
+            return `<circle cx="${px}" cy="${py}" r="2.7" fill="${a.ok ? '#2f6f4e' : '#b45309'}"/>`;
+          }).join('');
+          const radarSvg = `<svg viewBox="0 0 124 124" width="120" height="120" style="display:block;color:var(--theme-text-primary,#2b2015)">
+            ${rings}${axisLines}${tgtPoly}${curPoly}${curDots}
+            <text x="62" y="13" text-anchor="middle" font-size="9" fill="currentColor">寒暑 ${radar.axes.temp.current}</text>
+            <text x="108" y="96" text-anchor="middle" font-size="9" fill="currentColor">水汽 ${radar.axes.moist.current}</text>
+            <text x="16" y="96" text-anchor="middle" font-size="9" fill="currentColor">魔力 ${radar.axes.magic.current}</text>
+          </svg>`;
+
+          const axRows = axList.map(a =>
+            `<div class="aw-radar-ax">
+              <span>${esc(a.label)}</span>
+              <div class="aw-axis-track"><div class="aw-axis-fill" style="width:${a.current}%;background:${a.ok ? '#2f6f4e' : '#b45309'}"></div></div>
+              <span class="aw-note-muted">${a.current} / ${esc(a.targetText)} ${a.ok ? '✓' : '△'}</span>
+            </div>`
+          ).join('');
+          const gatePills = radar.gates.map(g =>
+            `<span class="aw-lore-chip" style="opacity:${g.ok ? '1' : '0.55'}">${g.ok ? '✓' : '✕'} ${esc(g.label)}</span>`
+          ).join('');
+          const tipsHtml = radar.tips.map(tp => `<li>${esc(tp)}</li>`).join('');
+          const formulaTxt = radar.inCandidatePool
+            ? `P ≈ 池门控 × (权重 ${radar.weight} / 池总权 ${radar.totalWeight}) = ${radar.probPct}%（并发 ${radar.poolCount} 项）`
+            : `P = 0%（实时天象：${radar.baseLabel} · 需先满足下方绿灯门槛与三维区间）`;
+
+          radarHtml += `<div class="aw-radar-panel aw-radar-panel--${esc(UI.codexTheme || 'journal')}" data-aw-cx-radarpanel="1">
+            <div class="aw-radar-formula">${esc(formulaTxt)}</div>
+            <div class="aw-radar-grid">
+              <div style="display:flex;flex-direction:column;align-items:center;gap:2px">${radarSvg}<span class="aw-note-muted" style="font-size:9.5px">实线=当前 · 虚线=目标中值</span></div>
+              <div style="display:flex;flex-direction:column;gap:5px">
+                <div>${gatePills}</div>
+                ${axRows}
+              </div>
+            </div>
+            <div style="border-top:1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent);padding-top:5px">
+              <div class="aw-lore-lbl" style="margin-bottom:2px">如何提高触发概率</div>
+              <ul class="aw-radar-tips">${tipsHtml}</ul>
+            </div>
+          </div>`;
+        }
+      }
+
       if (!revealed) {
         bHtml += `<div class="aw-card-title">${renderWeatherIcon('cloudy', UI.iconMode, 18)}<span>??? · 未知${esc(TIER_NAMES[selected.tier] || '天象')}</span><span style="margin-left:auto">${blkBtnHtml}</span></div>`;
+        bHtml += radarHtml;
         bHtml += `<div class="aw-lore-meta">
           <div><span class="aw-lore-chip">出没大区</span><span>${esc(regionHint)}</span></div>
           <div><span class="aw-lore-chip">时令窗口</span><span>${esc(monthHint)}</span></div>
@@ -3962,6 +4068,7 @@ function createMapUiController(host, options) {
         } else if (cand) {
           bHtml += `<div class="aw-special-box" style="margin-top:6px"><b>${cand.isHighProb ? '◎ 高概率感应就绪' : '◌ 当前地区可触发'}</b>：此刻在「${esc(curReg.shortName)}」的数学触发概率约为 <b>${cand.probPct}%</b>${cand.isChased ? '（✦ 含你的主动寻象共鸣加成）' : ''}。</div>`;
         }
+        bHtml += radarHtml;
         bHtml += `<div class="aw-note-muted" style="margin-top:6px">收录范围：${esc(regionHint)} ｜ 时令窗口：${esc(monthHint)}</div>`;
         if (selected.imageUrl) {
           bHtml += `<div class="aw-codex-img-wrap" data-aw-cx-img-wrap="1" title="点击查看大图"><img class="aw-codex-img" src="${esc(selected.imageUrl)}" alt="${esc(selected.name)}" loading="lazy" data-aw-cx-img="1"><span class="aw-codex-img-hint">🔍 点击看大图</span></div>`;
@@ -3982,6 +4089,14 @@ function createMapUiController(host, options) {
         ev.stopPropagation();
         const nm = blkBtn.getAttribute('data-aw-cx-blk') || '';
         if (nm) Promise.resolve(opts.toggleBlacklist(nm)).then(() => { renderCodexModal(true); });
+      };
+    }
+    const radarTogBtn = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('[data-aw-cx-radartog]') : null;
+    if (radarTogBtn) {
+      radarTogBtn.onclick = ev => {
+        ev.stopPropagation();
+        UI.codexRadarExpanded = !UI.codexRadarExpanded;
+        renderCodexModal(true);
       };
     }
     const memoJumpBtn = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('[data-aw-cx-memo]') : null;

@@ -6,7 +6,7 @@ const vm = require('vm');
 const { parseWorldTime, addDays, getCelestialState } = require('../src/calendar');
 const { REGIONS, mapDisasterToRegions, resolveLocation } = require('../src/regions');
 const { parseLoreEntries, findBracketedLoreTerms } = require('../src/loreScanner');
-const { computeWorldWeather, matchEntryCondition, detectEternalNight, extractChasedPhenomena, extractAscensionState, detectWeatherMageAffinity, parseNarrativeWeatherSync } = require('../src/engine');
+const { computeWorldWeather, matchEntryCondition, detectEternalNight, extractChasedPhenomena, extractAscensionState, detectWeatherMageAffinity, parseNarrativeWeatherSync, evaluateEntryRadar } = require('../src/engine');
 const { buildTavernWorldbookEntry } = require('../src/devEditor');
 const { buildPromptText, loadCodex, recordCodexFromSnapshot, loadMemoBook, exportMemoDiaryText, importMemoDiaryText, toggleMemoPin, renameMemoGroup, upsertMemoSticker, removeMemoSticker, tearMemoPage, claimInboxPaper, dismissInboxPaper, clearInboxPapers, applyMemoCodexSync, loadFavoriteMemes, addFavoriteMeme, removeFavoriteMeme, listMemoVaultSnapshots, saveMemoVaultSnapshot, loadMemoShare, setMemoShare, clearMemoShare, toggleChasePin, loadBlacklist, toggleBlacklist, clearBlacklist } = require('../src/bridge');
 const { createTextFloatController } = require('../src/textFloat');
@@ -3007,10 +3007,11 @@ test('v1.3.3: Phenomenon Blacklist (4% Low-Weight + Keep Codex), Sticker zIndex 
         const out = [];
         const walk = n => {
           for (const c of n.children) {
-            const m = s.match(/^(?:#([a-zA-Z0-9_-]+)|\[([a-zA-Z0-9_-]+)(?:="([^"]*)")?\])$/);
+            const m = s.match(/^(?:#([a-zA-Z0-9_-]+)|\.([a-zA-Z0-9_-]+)|\[([a-zA-Z0-9_-]+)(?:="([^"]*)")?\])$/);
             if (m) {
               if (m[1] && c.id === m[1]) out.push(c);
-              else if (m[2]) { const g = c.getAttribute(m[2]); if (m[3] !== undefined ? g === m[3] : g !== null) out.push(c); }
+              else if (m[2] && c.classList && c.classList.contains(m[2])) out.push(c);
+              else if (m[3]) { const g = c.getAttribute(m[3]); if (m[4] !== undefined ? g === m[4] : g !== null) out.push(c); }
             }
             walk(c);
           }
@@ -3085,6 +3086,109 @@ test('v1.3.3: Phenomenon Blacklist (4% Low-Weight + Keep Codex), Sticker zIndex 
   deskEl.onclick({ target: deskEl });
   assert.strictEqual(mbCtrl.MB.open, false, 'Tapping outside jacket margin closes MemoBook cleanly on mobile');
   mbCtrl.destroy();
+});
+
+test('v1.3.3: Astaria Weather Radar (Dynamic 3D Axes Math, Actionable Tips & Progressive Toggle in Codex UI)', () => {
+  const cat = parseLoreEntries([
+    { comment: '[DLC][天气][幻日与日晕]', enabled: true, content: '自然天象-幻日与日晕:\n  常见地带: 诺斯加德、艾瑟嘉德\n  触发倾向: 寒极晨晴\n  景象: 双侧冰晶幻日。' },
+    { comment: '[DLC][天气][干热风]', enabled: true, content: '自然天象-干热风:\n  常见地带: 撒哈拉沙漠\n  景象: 热浪滚烫。' }
+  ]);
+  const halo = cat.byName['幻日与日晕'];
+  const hotWind = cat.byName['干热风'];
+
+  const warmSnap = computeWorldWeather({
+    seed: 'radar-test',
+    worldTime: '复兴纪元488年-6月-12日-星期一-08:00',
+    worldLocation: '奥古斯提姆帝国-艾瑟嘉德',
+    loreCatalog: cat,
+    mageBias: { temp: 30, moist: 20, magic: 0 }
+  });
+  const coldSnap = computeWorldWeather({
+    seed: 'radar-test',
+    worldTime: '复兴纪元488年-6月-12日-星期一-08:00',
+    worldLocation: '奥古斯提姆帝国-艾瑟嘉德',
+    loreCatalog: cat,
+    mageBias: { temp: -60, moist: -50, magic: 0 }
+  });
+
+  const warmRadar = evaluateEntryRadar(halo, warmSnap);
+  const coldRadar = evaluateEntryRadar(halo, coldSnap);
+  assert.ok(warmRadar && coldRadar, 'Computes radar breakdown for worldbook entries');
+  assert.ok(coldRadar.syncPct > warmRadar.syncPct, '3D axis radar sync score dynamically increases when temperature/moisture move into target band');
+  assert.ok(warmRadar.tips.some(t => t.includes('寒暑维度')), 'Actionable tips explicitly diagnose blocking temperature axis & how to tune it');
+
+  const hotRadar = evaluateEntryRadar(hotWind, warmSnap);
+  assert.ok(hotRadar.tips.some(t => t.includes('地理门槛')), 'Actionable tips explicitly diagnose region travel requirement');
+
+  // Verify Progressive Disclosure inside Codex UI (collapsed compact bar -> click -> expanded 3D SVG radar)
+  function mkEl(tag, dRef) {
+    const attrs = {}, children = [];
+    let _html = '';
+    const el = {
+      tagName: tag.toUpperCase(), style: { setProperty(k, v) { this[k] = String(v); }, removeProperty(k) { delete this[k]; } },
+      attributes: attrs, children, isConnected: true, textContent: '', value: '',
+      get id() { return attrs.id || ''; }, set id(v) { attrs.id = String(v); },
+      classList: { _s: new Set(), add(c) { this._s.add(c); }, remove(c) { this._s.delete(c); }, contains(c) { return this._s.has(c); } },
+      setAttribute(k, v) { attrs[k] = String(v); if (k === 'class') this.classList._s = new Set(String(v).split(/\s+/)); },
+      getAttribute(k) { return attrs[k] !== undefined ? attrs[k] : null; },
+      appendChild(c) { c.parentElement = this; children.push(c); return c; },
+      addEventListener() {}, removeEventListener() {},
+      querySelector(s) { return this.querySelectorAll(s)[0] || null; },
+      querySelectorAll(s) {
+        const out = [];
+        const walk = n => {
+          for (const c of n.children) {
+            const m = s.match(/^(?:#([a-zA-Z0-9_-]+)|\.([a-zA-Z0-9_-]+)|\[([a-zA-Z0-9_-]+)(?:="([^"]*)")?\])$/);
+            if (m) {
+              if (m[1] && c.id === m[1]) out.push(c);
+              else if (m[2] && c.classList && c.classList.contains(m[2])) out.push(c);
+              else if (m[3]) { const g = c.getAttribute(m[3]); if (m[4] !== undefined ? g === m[4] : g !== null) out.push(c); }
+            }
+            walk(c);
+          }
+        };
+        walk(this); return out;
+      }
+    };
+    Object.defineProperty(el, 'innerHTML', {
+      get() { return _html; },
+      set(val) {
+        _html = String(val); children.length = 0;
+        const re = /<(button|textarea|input|span|div|svg)\b([^>]*)>/gi; let m;
+        while ((m = re.exec(_html))) {
+          const ch = mkEl(m[1], dRef); const are = /([a-zA-Z0-9_-]+)="([^"]*)"/g; let am;
+          while ((am = are.exec(m[2]))) ch.setAttribute(am[1], am[2]);
+          this.appendChild(ch);
+        }
+      }
+    });
+    return el;
+  }
+  const cxDoc = { createElement: t => mkEl(t, cxDoc), getElementById(id) { return this.documentElement.querySelector('#' + id); }, querySelector(s) { return this.documentElement.querySelector(s); }, querySelectorAll(s) { return this.documentElement.querySelectorAll(s); } };
+  cxDoc.documentElement = mkEl('html', cxDoc); cxDoc.body = mkEl('body', cxDoc); cxDoc.documentElement.appendChild(cxDoc.body);
+
+  const uiCtrl = createMapUiController({ document: cxDoc }, {
+    getCatalog: () => cat,
+    getCodex: () => ({ unlocked: {} }),
+    computeFallback: () => coldSnap
+  });
+  const cm = mkEl('div', cxDoc);
+  cm.id = '__aw_codex_modal__';
+  cxDoc.body.appendChild(cm);
+  uiCtrl.UI.doc = cxDoc;
+  uiCtrl.UI.codexModal = cm;
+  uiCtrl.UI.snapshot = coldSnap;
+  uiCtrl.openCodexForTerm('干热风'); // intentionally locked ??? entry to test both locked & unlocked compatibility
+
+  const bodyEl = cm.querySelector('.aw-codex-body') || cm;
+  const tog = cm.querySelector('[data-aw-cx-radartog]');
+  assert.ok(tog && bodyEl.innerHTML.includes('天象雷达') && !cm.querySelector('[data-aw-cx-radarpanel]'), 'Before clicking, Codex shows only compact single-line 天象雷达 summary even for locked ??? entry');
+
+  tog.onclick({ stopPropagation() {} });
+  assert.strictEqual(uiCtrl.UI.codexRadarExpanded, true, 'Clicking compact radar bar expands 3D calculation panel');
+  const panel = cm.querySelector('[data-aw-cx-radarpanel]');
+  assert.ok(panel && bodyEl.innerHTML.includes('<svg') && bodyEl.innerHTML.includes('如何提高触发概率') && bodyEl.innerHTML.includes('三维'), 'Expanded radar renders SVG 3D geometry, formula & improvement tips');
+  uiCtrl.destroy();
 });
 
 runAll();

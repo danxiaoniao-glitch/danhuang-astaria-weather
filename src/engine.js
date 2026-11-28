@@ -1182,6 +1182,155 @@ function computeWorldWeather(params) {
   };
 }
 
+function axisRangeFit(val, min, max) {
+  const v = Number(val);
+  const lo = Number(min);
+  const hi = Number(max);
+  if (!isFinite(v)) return { ok: true, score: 100, delta: 0 };
+  if (v < lo) {
+    const d = Math.round(lo - v);
+    return { ok: false, score: Math.max(0, Math.round(100 - d * 2.2)), delta: d };
+  }
+  if (v > hi) {
+    const d = Math.round(v - hi);
+    return { ok: false, score: Math.max(0, Math.round(100 - d * 2.2)), delta: -d };
+  }
+  return { ok: true, score: 100, delta: 0 };
+}
+
+function getEntryAxisTarget(entry, reg, cel) {
+  const nm = entry ? entry.name : '';
+  const cond = entry ? (entry.weatherCondition || '') : '';
+  const arid = Boolean(reg && reg.id && /sahra|storm_desert|kemosh/.test(reg.id));
+
+  let tMin = 0; let tMax = 100;
+  let wMin = 0; let wMax = 100;
+  let mMin = 0; let mMax = 100;
+
+  // Temperature rules derived from matchEntryCondition
+  if (nm === '钻石尘') tMax = 18;
+  else if (nm === '幻日与日晕') tMax = 24;
+  else if (nm === '瞬霜') tMax = 26;
+  else if (cond === 'clear_cold') tMax = 30;
+  else if (cond === 'snow_or_cold') tMax = 32;
+  else if (nm === '夜之眼') tMax = 44;
+  else if (nm === '干热风') tMin = 52;
+  else if (nm === '沙尘暴') tMin = 38;
+  else if (nm === '花瓣雨与落叶暴' || nm === '彩鳞风' || nm === '蒲公英天' || nm === '紫梦晚风') tMin = 40;
+  else if (nm === '兽祖的风息') tMin = 36;
+  else if (nm === '妖精迷岚') tMin = 34;
+
+  // Moisture rules derived from pickBaseWeather + matchEntryCondition
+  if (nm === '圣艾尔摩之火' || cond === 'storm') { wMin = 80; wMax = 100; }
+  else if (cond === 'rain' || nm === '大地骤醒' || nm === '史莱姆雨') { wMin = 64; wMax = 100; }
+  else if (nm === '冷火雾' || cond === 'mist') { wMin = 55; wMax = 68; }
+  else if (nm === '太阳雨') { wMin = 45; wMax = 83; }
+  else if (nm === '干热风') { wMin = 0; wMax = 48; }
+  else if (nm === '沙尘暴') { wMin = 0; wMax = 42; }
+  else if (cond === 'wind') { wMin = 56; wMax = 83; }
+  else if (cond === 'clear' || cond === 'clear_cold' || nm === '极光爆发' || nm === '天帷大彗' || nm === '夜之眼' || nm === '流星雨' || nm === '星钟归中' || nm === '映天' || nm === '彩影之夜' || nm === '弓与翼的霜辉' || nm === '星环连闪' || nm === '绿闪' || nm === '云海光环' || nm === '游光' || nm === '纱虹' || nm === '归火石息' || nm === '金丝垂星' || nm === '祝圣恩典日') {
+    wMax = arid ? 39 : 53;
+    if (tMin < 25 && tMax > 24 && cond !== 'clear_cold' && nm !== '幻日与日晕' && nm !== '夜之眼') tMin = 25;
+  }
+
+  // Magic rules derived from mana tide / celestial / lunar gates
+  if (nm === '魔力失衡') mMin = 56;
+  else if (nm === '银叶潮') mMin = 52;
+  else if (nm === '史莱姆雨' || nm === '彩影之夜' || nm === '魔力涨潮') mMin = 68;
+  else if (nm === '魔力落潮') mMax = 30;
+  else if (entry && (entry.tier === 'celestial' || entry.tier === 'grace' || entry.tier === 'sovereign')) mMin = 35;
+
+  return { tMin, tMax, wMin, wMax, mMin, mMax, cel };
+}
+
+/**
+ * Compute dynamic 3D radar & probability engineering breakdown for any Codex entry in current snapshot.
+ */
+function evaluateEntryRadar(entry, snapshot, opts) {
+  if (!entry) return null;
+  const o = opts || {};
+  const snap = snapshot || {};
+  const reg = snap.currentRegion || (snap.regions && snap.location && snap.regions[snap.location.regionId]) || null;
+  const ax = (reg && reg.axes) || {};
+  const dt = snap.time || {};
+  const cel = snap.celestial || {};
+  const curT = isFinite(Number(ax.effectiveTemp)) ? Math.round(Number(ax.effectiveTemp)) : 50;
+  const curW = isFinite(Number(ax.effectiveMoist)) ? Math.round(Number(ax.effectiveMoist)) : 50;
+  const curM = isFinite(Number(ax.effectiveMagic)) ? Math.round(Number(ax.effectiveMagic)) : 50;
+
+  const spec = getEntryAxisTarget(entry, reg, cel);
+  const tFit = axisRangeFit(curT, spec.tMin, spec.tMax);
+  const wFit = axisRangeFit(curW, spec.wMin, spec.wMax);
+  const mFit = axisRangeFit(curM, spec.mMin, spec.mMax);
+  const syncPct = Math.round((tFit.score + wFit.score + mFit.score) / 3);
+
+  const cands = (reg && Array.isArray(reg.candidates)) ? reg.candidates : [];
+  const cand = cands.find(c => c.name === entry.name) || null;
+  const isBlocked = Boolean(o.isBlacklisted || (cand && cand.isBlacklisted));
+  const isChased = Boolean((cand && cand.isChased) || (Array.isArray(snap.chasedNames) && snap.chasedNames.includes(entry.name))) && !isBlocked;
+  const weight = isBlocked ? BLACKLIST_WEIGHT : (isChased ? 4 : 1);
+  const totalWeight = cands.reduce((s, c) => s + (c.isBlacklisted ? BLACKLIST_WEIGHT : (c.isChased ? 4 : 1)), 0);
+  const probPct = cand ? cand.probPct : 0;
+
+  const regId = reg && reg.id;
+  const regionOk = !entry.regionIds || !entry.regionIds.length || (regId ? entry.regionIds.includes(regId) : false);
+  const monthOk = !entry.months || !entry.months.length || (dt.month ? entry.months.includes(dt.month) : false);
+  const periodOk = !entry.periods || !entry.periods.length || (dt.periodId ? (entry.periods.includes(dt.periodId) || (snap.eternalNight && entry.periods.includes('night'))) : false);
+  const skyOk = Boolean(cand) || (regionOk && monthOk && periodOk && tFit.ok && wFit.ok && mFit.ok);
+
+  const P_MAP = { morning: '晨', noon: '午', dusk: '暮', night: '夜' };
+  const periodLabel = (entry.periods && entry.periods.length)
+    ? entry.periods.map(p => P_MAP[p] || p).join('/')
+    : '全时段';
+  const regionNames = (entry.regionIds || []).map(id => (REGION_BY_ID[id] && REGION_BY_ID[id].shortName) || id);
+  const regionText = regionNames.length >= 13 ? '全大陆广域' : (regionNames.slice(0, 4).join('、') + (regionNames.length > 4 ? ' 等' : '') || '当前海域/荒野');
+
+  const tips = [];
+  if (!regionOk) tips.push(`地理门槛：当前位于「${(reg && reg.shortName) || '未知大区'}」，前往 ${regionText} 可进入该大区抽取池。`);
+  if (!monthOk && entry.months && entry.months.length) tips.push(`时令门槛：需等待至 ${entry.months.join('/')} 月（当前 ${dt.month || '?'} 月）。`);
+  if (!periodOk) tips.push(`时段门槛：仅在「${periodLabel}」显现，随剧情推进或等候对应时段即可。`);
+  if (!tFit.ok) tips.push(`寒暑维度：当前 ${curT}，目标区间 ${spec.tMin}–${spec.tMax}（需${tFit.delta > 0 ? '升温 +' + tFit.delta : '降温 ' + tFit.delta}，可在大地图「✦ 术法调律」微调）。`);
+  if (!wFit.ok) tips.push(`水汽维度：当前 ${curW}，目标区间 ${spec.wMin}–${spec.wMax}（需${wFit.delta > 0 ? '增湿 +' + wFit.delta : '降湿 ' + wFit.delta} 以切换对应晴/雨/雾基础天色）。`);
+  if (!mFit.ok) tips.push(`魔力维度：当前 ${curM}，目标区间 ${spec.mMin}–${spec.mMax}（可借满月潮汐 15–16 日或「✦ 术法调律」抬高魔力）。`);
+  if ((entry.tier === 'micro' || entry.tier === 'grace' || entry.tier === 'sovereign') && snap.location && (!snap.location.isOutdoor || snap.location.sanctuary)) {
+    tips.push('微观/特殊场景：当前处于室内或结界庇护区，走入对应户外场景才会参与局部判定。');
+  }
+  if (isBlocked) {
+    tips.push('当前已启用「权重降低」(权重 0.04)，在上方点击「恢复权重」即可立刻还原 100% 正常权重。');
+  } else if (!isChased) {
+    tips.push(`提升比重：在地图详情卡右键(或长按)设「${entry.name}」为寻象追寻，或正文主动提及，抽选权重立刻提升至 4 倍！`);
+  }
+  if (!tips.length) {
+    tips.push(`三维数值与天穹环境全契合！目前在 ${Math.max(1, cands.length)} 个并发候选中占权重 ${weight}（总权 ${totalWeight.toFixed(1).replace(/\.0$/, '')}），可随时静待显现。`);
+  }
+
+  const fmtBand = (lo, hi) => (lo === 0 && hi === 100) ? '全阈' : `${lo}–${hi}`;
+  return {
+    regionName: (reg && reg.shortName) || '阿斯塔利亚',
+    baseLabel: (reg && reg.base && reg.base.label) || '未知',
+    probPct,
+    syncPct,
+    weight,
+    totalWeight: Number(totalWeight.toFixed(2)),
+    poolCount: cands.length,
+    isBlocked,
+    isChased,
+    inCandidatePool: Boolean(cand),
+    axes: {
+      temp: { label: '寒暑', current: curT, min: spec.tMin, max: spec.tMax, targetText: fmtBand(spec.tMin, spec.tMax), ok: tFit.ok, score: tFit.score, delta: tFit.delta },
+      moist: { label: '水汽', current: curW, min: spec.wMin, max: spec.wMax, targetText: fmtBand(spec.wMin, spec.wMax), ok: wFit.ok, score: wFit.score, delta: wFit.delta },
+      magic: { label: '魔力', current: curM, min: spec.mMin, max: spec.mMax, targetText: fmtBand(spec.mMin, spec.mMax), ok: mFit.ok, score: mFit.score, delta: mFit.delta }
+    },
+    gates: [
+      { label: '大区', ok: regionOk },
+      { label: '时令', ok: monthOk },
+      { label: '时段', ok: periodOk },
+      { label: '天象门控', ok: skyOk }
+    ],
+    tips
+  };
+}
+
 function dtSafeMonth(m) {
   return m >= 4 && m <= 9;
 }
@@ -1198,6 +1347,7 @@ module.exports = {
   detectWeatherMageAffinity,
   parseNarrativeWeatherSync,
   evaluateRegionCandidates,
+  evaluateEntryRadar,
   detectEternalNight,
   readActiveDisasters,
   computeWorldWeather

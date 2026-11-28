@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '1.3.3-player-833e0fc6';
+  const ASTARIA_BUILD_TOKEN = '1.3.3-player-cecccbea';
 
 // ---- calendar.js ----
 // Astaria 360-day calendar & celestial rhythm calculator
@@ -2315,6 +2315,155 @@ function computeWorldWeather(params) {
     regions,
     currentRegion: curRegState,
     localSurprise
+  };
+}
+
+function axisRangeFit(val, min, max) {
+  const v = Number(val);
+  const lo = Number(min);
+  const hi = Number(max);
+  if (!isFinite(v)) return { ok: true, score: 100, delta: 0 };
+  if (v < lo) {
+    const d = Math.round(lo - v);
+    return { ok: false, score: Math.max(0, Math.round(100 - d * 2.2)), delta: d };
+  }
+  if (v > hi) {
+    const d = Math.round(v - hi);
+    return { ok: false, score: Math.max(0, Math.round(100 - d * 2.2)), delta: -d };
+  }
+  return { ok: true, score: 100, delta: 0 };
+}
+
+function getEntryAxisTarget(entry, reg, cel) {
+  const nm = entry ? entry.name : '';
+  const cond = entry ? (entry.weatherCondition || '') : '';
+  const arid = Boolean(reg && reg.id && /sahra|storm_desert|kemosh/.test(reg.id));
+
+  let tMin = 0; let tMax = 100;
+  let wMin = 0; let wMax = 100;
+  let mMin = 0; let mMax = 100;
+
+  // Temperature rules derived from matchEntryCondition
+  if (nm === '钻石尘') tMax = 18;
+  else if (nm === '幻日与日晕') tMax = 24;
+  else if (nm === '瞬霜') tMax = 26;
+  else if (cond === 'clear_cold') tMax = 30;
+  else if (cond === 'snow_or_cold') tMax = 32;
+  else if (nm === '夜之眼') tMax = 44;
+  else if (nm === '干热风') tMin = 52;
+  else if (nm === '沙尘暴') tMin = 38;
+  else if (nm === '花瓣雨与落叶暴' || nm === '彩鳞风' || nm === '蒲公英天' || nm === '紫梦晚风') tMin = 40;
+  else if (nm === '兽祖的风息') tMin = 36;
+  else if (nm === '妖精迷岚') tMin = 34;
+
+  // Moisture rules derived from pickBaseWeather + matchEntryCondition
+  if (nm === '圣艾尔摩之火' || cond === 'storm') { wMin = 80; wMax = 100; }
+  else if (cond === 'rain' || nm === '大地骤醒' || nm === '史莱姆雨') { wMin = 64; wMax = 100; }
+  else if (nm === '冷火雾' || cond === 'mist') { wMin = 55; wMax = 68; }
+  else if (nm === '太阳雨') { wMin = 45; wMax = 83; }
+  else if (nm === '干热风') { wMin = 0; wMax = 48; }
+  else if (nm === '沙尘暴') { wMin = 0; wMax = 42; }
+  else if (cond === 'wind') { wMin = 56; wMax = 83; }
+  else if (cond === 'clear' || cond === 'clear_cold' || nm === '极光爆发' || nm === '天帷大彗' || nm === '夜之眼' || nm === '流星雨' || nm === '星钟归中' || nm === '映天' || nm === '彩影之夜' || nm === '弓与翼的霜辉' || nm === '星环连闪' || nm === '绿闪' || nm === '云海光环' || nm === '游光' || nm === '纱虹' || nm === '归火石息' || nm === '金丝垂星' || nm === '祝圣恩典日') {
+    wMax = arid ? 39 : 53;
+    if (tMin < 25 && tMax > 24 && cond !== 'clear_cold' && nm !== '幻日与日晕' && nm !== '夜之眼') tMin = 25;
+  }
+
+  // Magic rules derived from mana tide / celestial / lunar gates
+  if (nm === '魔力失衡') mMin = 56;
+  else if (nm === '银叶潮') mMin = 52;
+  else if (nm === '史莱姆雨' || nm === '彩影之夜' || nm === '魔力涨潮') mMin = 68;
+  else if (nm === '魔力落潮') mMax = 30;
+  else if (entry && (entry.tier === 'celestial' || entry.tier === 'grace' || entry.tier === 'sovereign')) mMin = 35;
+
+  return { tMin, tMax, wMin, wMax, mMin, mMax, cel };
+}
+
+/**
+ * Compute dynamic 3D radar & probability engineering breakdown for any Codex entry in current snapshot.
+ */
+function evaluateEntryRadar(entry, snapshot, opts) {
+  if (!entry) return null;
+  const o = opts || {};
+  const snap = snapshot || {};
+  const reg = snap.currentRegion || (snap.regions && snap.location && snap.regions[snap.location.regionId]) || null;
+  const ax = (reg && reg.axes) || {};
+  const dt = snap.time || {};
+  const cel = snap.celestial || {};
+  const curT = isFinite(Number(ax.effectiveTemp)) ? Math.round(Number(ax.effectiveTemp)) : 50;
+  const curW = isFinite(Number(ax.effectiveMoist)) ? Math.round(Number(ax.effectiveMoist)) : 50;
+  const curM = isFinite(Number(ax.effectiveMagic)) ? Math.round(Number(ax.effectiveMagic)) : 50;
+
+  const spec = getEntryAxisTarget(entry, reg, cel);
+  const tFit = axisRangeFit(curT, spec.tMin, spec.tMax);
+  const wFit = axisRangeFit(curW, spec.wMin, spec.wMax);
+  const mFit = axisRangeFit(curM, spec.mMin, spec.mMax);
+  const syncPct = Math.round((tFit.score + wFit.score + mFit.score) / 3);
+
+  const cands = (reg && Array.isArray(reg.candidates)) ? reg.candidates : [];
+  const cand = cands.find(c => c.name === entry.name) || null;
+  const isBlocked = Boolean(o.isBlacklisted || (cand && cand.isBlacklisted));
+  const isChased = Boolean((cand && cand.isChased) || (Array.isArray(snap.chasedNames) && snap.chasedNames.includes(entry.name))) && !isBlocked;
+  const weight = isBlocked ? BLACKLIST_WEIGHT : (isChased ? 4 : 1);
+  const totalWeight = cands.reduce((s, c) => s + (c.isBlacklisted ? BLACKLIST_WEIGHT : (c.isChased ? 4 : 1)), 0);
+  const probPct = cand ? cand.probPct : 0;
+
+  const regId = reg && reg.id;
+  const regionOk = !entry.regionIds || !entry.regionIds.length || (regId ? entry.regionIds.includes(regId) : false);
+  const monthOk = !entry.months || !entry.months.length || (dt.month ? entry.months.includes(dt.month) : false);
+  const periodOk = !entry.periods || !entry.periods.length || (dt.periodId ? (entry.periods.includes(dt.periodId) || (snap.eternalNight && entry.periods.includes('night'))) : false);
+  const skyOk = Boolean(cand) || (regionOk && monthOk && periodOk && tFit.ok && wFit.ok && mFit.ok);
+
+  const P_MAP = { morning: '晨', noon: '午', dusk: '暮', night: '夜' };
+  const periodLabel = (entry.periods && entry.periods.length)
+    ? entry.periods.map(p => P_MAP[p] || p).join('/')
+    : '全时段';
+  const regionNames = (entry.regionIds || []).map(id => (REGION_BY_ID[id] && REGION_BY_ID[id].shortName) || id);
+  const regionText = regionNames.length >= 13 ? '全大陆广域' : (regionNames.slice(0, 4).join('、') + (regionNames.length > 4 ? ' 等' : '') || '当前海域/荒野');
+
+  const tips = [];
+  if (!regionOk) tips.push(`地理门槛：当前位于「${(reg && reg.shortName) || '未知大区'}」，前往 ${regionText} 可进入该大区抽取池。`);
+  if (!monthOk && entry.months && entry.months.length) tips.push(`时令门槛：需等待至 ${entry.months.join('/')} 月（当前 ${dt.month || '?'} 月）。`);
+  if (!periodOk) tips.push(`时段门槛：仅在「${periodLabel}」显现，随剧情推进或等候对应时段即可。`);
+  if (!tFit.ok) tips.push(`寒暑维度：当前 ${curT}，目标区间 ${spec.tMin}–${spec.tMax}（需${tFit.delta > 0 ? '升温 +' + tFit.delta : '降温 ' + tFit.delta}，可在大地图「✦ 术法调律」微调）。`);
+  if (!wFit.ok) tips.push(`水汽维度：当前 ${curW}，目标区间 ${spec.wMin}–${spec.wMax}（需${wFit.delta > 0 ? '增湿 +' + wFit.delta : '降湿 ' + wFit.delta} 以切换对应晴/雨/雾基础天色）。`);
+  if (!mFit.ok) tips.push(`魔力维度：当前 ${curM}，目标区间 ${spec.mMin}–${spec.mMax}（可借满月潮汐 15–16 日或「✦ 术法调律」抬高魔力）。`);
+  if ((entry.tier === 'micro' || entry.tier === 'grace' || entry.tier === 'sovereign') && snap.location && (!snap.location.isOutdoor || snap.location.sanctuary)) {
+    tips.push('微观/特殊场景：当前处于室内或结界庇护区，走入对应户外场景才会参与局部判定。');
+  }
+  if (isBlocked) {
+    tips.push('当前已启用「权重降低」(权重 0.04)，在上方点击「恢复权重」即可立刻还原 100% 正常权重。');
+  } else if (!isChased) {
+    tips.push(`提升比重：在地图详情卡右键(或长按)设「${entry.name}」为寻象追寻，或正文主动提及，抽选权重立刻提升至 4 倍！`);
+  }
+  if (!tips.length) {
+    tips.push(`三维数值与天穹环境全契合！目前在 ${Math.max(1, cands.length)} 个并发候选中占权重 ${weight}（总权 ${totalWeight.toFixed(1).replace(/\.0$/, '')}），可随时静待显现。`);
+  }
+
+  const fmtBand = (lo, hi) => (lo === 0 && hi === 100) ? '全阈' : `${lo}–${hi}`;
+  return {
+    regionName: (reg && reg.shortName) || '阿斯塔利亚',
+    baseLabel: (reg && reg.base && reg.base.label) || '未知',
+    probPct,
+    syncPct,
+    weight,
+    totalWeight: Number(totalWeight.toFixed(2)),
+    poolCount: cands.length,
+    isBlocked,
+    isChased,
+    inCandidatePool: Boolean(cand),
+    axes: {
+      temp: { label: '寒暑', current: curT, min: spec.tMin, max: spec.tMax, targetText: fmtBand(spec.tMin, spec.tMax), ok: tFit.ok, score: tFit.score, delta: tFit.delta },
+      moist: { label: '水汽', current: curW, min: spec.wMin, max: spec.wMax, targetText: fmtBand(spec.wMin, spec.wMax), ok: wFit.ok, score: wFit.score, delta: wFit.delta },
+      magic: { label: '魔力', current: curM, min: spec.mMin, max: spec.mMax, targetText: fmtBand(spec.mMin, spec.mMax), ok: mFit.ok, score: mFit.score, delta: mFit.delta }
+    },
+    gates: [
+      { label: '大区', ok: regionOk },
+      { label: '时令', ok: monthOk },
+      { label: '时段', ok: periodOk },
+      { label: '天象门控', ok: skyOk }
+    ],
+    tips
   };
 }
 
@@ -9811,7 +9960,10 @@ const BUILT_IN_CHANGELOG_MD = [
   '### 3. 界面统一与多分区反馈直达',
   '- 统一「前端模块总控」内美化统一视觉效果。',
   '- 折叠式反馈窗口扩展为 `使用 Bug / 优化建议 / 天象灵感 / 授权联系 / 其他反馈`，支持前往作者 Discord、复制规范报告或提交至 GitHub Issues。',
-  '### 4. 还有一大堆不同问题的适配体验优化和兼容，不具体介绍了',
+  '### 4. 新增「天象雷达」：三维概率演算可视化（默认折叠 · 点击逐步展开）',
+  '- 打开图鉴（含探索模式及全览模式）任意条目时，顶部先呈现极简不占画面的「天象雷达」摘要行（动态显示当前地区实时概率与寒暑/水汽/魔力契合度）；',
+  '- 点击后逐步展开等边三角工程雷达图、权重公式拆解（`P ≈ 池门控 × 权重 / 总权`）与「如何提高触发概率」直白指南，直观揭示三维数值调节与所在大区的真实作用。',
+  '### 5. 还有一大堆不同问题的适配体验优化和兼容，不具体介绍了',
   '',
   '---',
   '## v1.3.2 更新公告（2026-11-28）',
@@ -9967,6 +10119,7 @@ function createMapUiController(host, options) {
     codexFilterTier: 'all',
     codexSearch: '',
     codexSelectedName: '',
+    codexRadarExpanded: false,
     codexTheme: 'journal', // 'journal' | 'parchment' | 'archive' | 'minimal'
     codexDevOpen: false,
     codexCovenantOpen: false,
@@ -10787,6 +10940,38 @@ function createMapUiController(host, options) {
         background: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 8%, transparent);
         border: 1px solid color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 24%, transparent);
         font-size: 11.2px; line-height: 1.64;
+      }
+      .aw-radar-toggle {
+        margin-top: 7px; width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 6px;
+        padding: 5px 9px; border-radius: 7px; cursor: pointer; font: inherit; font-size: 11px; text-align: left;
+        border: 1px solid color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 34%, transparent);
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.10)) 72%, transparent);
+        color: var(--theme-text-primary, #2b2015);
+      }
+      .aw-radar-toggle:hover {
+        border-color: var(--theme-primary-bg, #8b3a2b);
+        background: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 10%, transparent);
+      }
+      .aw-radar-panel {
+        margin-top: 6px; padding: 9px 10px; border-radius: 8px;
+        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 45%, transparent);
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.08)) 65%, transparent);
+        display: flex; flex-direction: column; gap: 7px; font-size: 10.8px;
+      }
+      .aw-radar-grid {
+        display: grid; grid-template-columns: 126px minmax(0, 1fr); gap: 10px; align-items: center;
+      }
+      @media (max-width: 540px) { .aw-radar-grid { grid-template-columns: 1fr; } }
+      .aw-radar-formula {
+        font-family: Consolas, "Noto Sans SC", monospace; font-size: 10px; padding: 4px 7px; border-radius: 5px;
+        border: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 38%, transparent);
+        background: color-mix(in srgb, var(--theme-card-bg, #fff) 65%, transparent);
+      }
+      .aw-radar-ax {
+        display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; align-items: center; gap: 6px; font-size: 10.5px;
+      }
+      .aw-radar-tips {
+        margin: 0; padding-left: 16px; display: flex; flex-direction: column; gap: 2px; font-size: 10.5px; line-height: 1.5;
       }
       .aw-lore-lbl { font-size: 10.5px; font-weight: 800; letter-spacing: 0.4px; color: var(--theme-primary-bg, #8b3a2b); margin-bottom: 3px; }
       .aw-lore-txt { white-space: pre-wrap; }
@@ -13496,7 +13681,7 @@ function createMapUiController(host, options) {
     const candMap = {};
     ((curReg && curReg.candidates) || []).forEach(c => { candMap[c.name] = c; });
 
-    const stateKey = `${entries.length}|${Object.keys(unlocked).length}|${blacklistArr.join(',')}|${curReg ? curReg.id : ''}|${((curReg && curReg.candidates) || []).length}|${UI.codexBrowseAll}|${UI.codexFilterStatus}|${UI.codexFilterTier}|${UI.codexSearch}|${UI.codexSelectedName}|${UI.codexTheme}|${UI.codexDevOpen}|${UI.codexCovenantOpen}|${UI.iconMode}`;
+    const stateKey = `${entries.length}|${Object.keys(unlocked).length}|${blacklistArr.join(',')}|${curReg ? curReg.id : ''}|${((curReg && curReg.candidates) || []).length}|${UI.codexBrowseAll}|${UI.codexFilterStatus}|${UI.codexFilterTier}|${UI.codexSearch}|${UI.codexSelectedName}|${UI.codexRadarExpanded}|${UI.codexTheme}|${UI.codexDevOpen}|${UI.codexCovenantOpen}|${UI.iconMode}`;
     if (!forceRebuild && cm._awKey === stateKey) return;
     cm._awKey = stateKey;
 
@@ -13707,8 +13892,77 @@ function createMapUiController(host, options) {
         ? `<button type="button" class="aw-chip ${isBlkSel ? 'aw-chip--on' : ''}" data-aw-cx-blk="${esc(selected.name)}" title="保留图鉴展示但压低随机权重至极低频（约 4%），对天帷大彗等长周期天象尤佳">${isBlkSel ? '恢复权重' : '权重降低'}</button>`
         : '';
 
+      const radar = evaluateEntryRadar(selected, snap, { isBlacklisted: isBlkSel });
+      let radarHtml = '';
+      if (radar) {
+        const axList = [radar.axes.temp, radar.axes.moist, radar.axes.magic];
+        const compactProb = radar.probPct > 0 ? `概率 ${radar.probPct}%` : '暂未就绪 (0%)';
+        radarHtml += `<button type="button" class="aw-radar-toggle" data-aw-cx-radartog="1" title="点击展开/收起实时三维天气运算与概率提升建议">
+          <span><b>◎ 天象雷达</b> · ${esc(radar.regionName)} · ${esc(compactProb)} · 三维契合 ${radar.syncPct}%</span>
+          <span class="aw-note-muted">${UI.codexRadarExpanded ? '收起雷达 ▾' : '展开三维演算 ▸'}</span>
+        </button>`;
+        if (UI.codexRadarExpanded) {
+          // Precision 3-axis equilateral radar SVG (top: 寒暑, bottom-right: 水汽, bottom-left: 魔力)
+          const cx = 62; const cy = 62; const R = 42;
+          const angs = [-Math.PI / 2, Math.PI / 6, (5 * Math.PI) / 6];
+          const ptAt = (idx, ratio) => {
+            const rr = R * Math.max(0.08, Math.min(1, ratio));
+            return `${(cx + Math.cos(angs[idx]) * rr).toFixed(1)},${(cy + Math.sin(angs[idx]) * rr).toFixed(1)}`;
+          };
+          const rings = [0.25, 0.5, 0.75, 1].map(k =>
+            `<polygon points="${angs.map((_, i) => ptAt(i, k)).join(' ')}" fill="none" stroke="currentColor" stroke-opacity="0.18" stroke-dasharray="${k < 1 ? '2,2' : ''}" stroke-width="1"/>`
+          ).join('');
+          const axisLines = angs.map((_, i) =>
+            `<line x1="${cx}" y1="${cy}" x2="${ptAt(i, 1).split(',')[0]}" y2="${ptAt(i, 1).split(',')[1]}" stroke="currentColor" stroke-opacity="0.22" stroke-width="1"/>`
+          ).join('');
+          const curPoly = `<polygon points="${axList.map((a, i) => ptAt(i, (a.current || 0) / 100)).join(' ')}" fill="var(--theme-primary-bg, #8b3a2b)" fill-opacity="0.22" stroke="var(--theme-primary-bg, #8b3a2b)" stroke-width="1.6"/>`;
+          const tgtPoly = `<polygon points="${axList.map((a, i) => ptAt(i, ((a.min + a.max) / 2) / 100)).join(' ')}" fill="none" stroke="#2f6f4e" stroke-dasharray="3,2" stroke-width="1.2"/>`;
+          const curDots = axList.map((a, i) => {
+            const [px, py] = ptAt(i, (a.current || 0) / 100).split(',');
+            return `<circle cx="${px}" cy="${py}" r="2.7" fill="${a.ok ? '#2f6f4e' : '#b45309'}"/>`;
+          }).join('');
+          const radarSvg = `<svg viewBox="0 0 124 124" width="120" height="120" style="display:block;color:var(--theme-text-primary,#2b2015)">
+            ${rings}${axisLines}${tgtPoly}${curPoly}${curDots}
+            <text x="62" y="13" text-anchor="middle" font-size="9" fill="currentColor">寒暑 ${radar.axes.temp.current}</text>
+            <text x="108" y="96" text-anchor="middle" font-size="9" fill="currentColor">水汽 ${radar.axes.moist.current}</text>
+            <text x="16" y="96" text-anchor="middle" font-size="9" fill="currentColor">魔力 ${radar.axes.magic.current}</text>
+          </svg>`;
+
+          const axRows = axList.map(a =>
+            `<div class="aw-radar-ax">
+              <span>${esc(a.label)}</span>
+              <div class="aw-axis-track"><div class="aw-axis-fill" style="width:${a.current}%;background:${a.ok ? '#2f6f4e' : '#b45309'}"></div></div>
+              <span class="aw-note-muted">${a.current} / ${esc(a.targetText)} ${a.ok ? '✓' : '△'}</span>
+            </div>`
+          ).join('');
+          const gatePills = radar.gates.map(g =>
+            `<span class="aw-lore-chip" style="opacity:${g.ok ? '1' : '0.55'}">${g.ok ? '✓' : '✕'} ${esc(g.label)}</span>`
+          ).join('');
+          const tipsHtml = radar.tips.map(tp => `<li>${esc(tp)}</li>`).join('');
+          const formulaTxt = radar.inCandidatePool
+            ? `P ≈ 池门控 × (权重 ${radar.weight} / 池总权 ${radar.totalWeight}) = ${radar.probPct}%（并发 ${radar.poolCount} 项）`
+            : `P = 0%（实时天象：${radar.baseLabel} · 需先满足下方绿灯门槛与三维区间）`;
+
+          radarHtml += `<div class="aw-radar-panel aw-radar-panel--${esc(UI.codexTheme || 'journal')}" data-aw-cx-radarpanel="1">
+            <div class="aw-radar-formula">${esc(formulaTxt)}</div>
+            <div class="aw-radar-grid">
+              <div style="display:flex;flex-direction:column;align-items:center;gap:2px">${radarSvg}<span class="aw-note-muted" style="font-size:9.5px">实线=当前 · 虚线=目标中值</span></div>
+              <div style="display:flex;flex-direction:column;gap:5px">
+                <div>${gatePills}</div>
+                ${axRows}
+              </div>
+            </div>
+            <div style="border-top:1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent);padding-top:5px">
+              <div class="aw-lore-lbl" style="margin-bottom:2px">如何提高触发概率</div>
+              <ul class="aw-radar-tips">${tipsHtml}</ul>
+            </div>
+          </div>`;
+        }
+      }
+
       if (!revealed) {
         bHtml += `<div class="aw-card-title">${renderWeatherIcon('cloudy', UI.iconMode, 18)}<span>??? · 未知${esc(TIER_NAMES[selected.tier] || '天象')}</span><span style="margin-left:auto">${blkBtnHtml}</span></div>`;
+        bHtml += radarHtml;
         bHtml += `<div class="aw-lore-meta">
           <div><span class="aw-lore-chip">出没大区</span><span>${esc(regionHint)}</span></div>
           <div><span class="aw-lore-chip">时令窗口</span><span>${esc(monthHint)}</span></div>
@@ -13724,6 +13978,7 @@ function createMapUiController(host, options) {
         } else if (cand) {
           bHtml += `<div class="aw-special-box" style="margin-top:6px"><b>${cand.isHighProb ? '◎ 高概率感应就绪' : '◌ 当前地区可触发'}</b>：此刻在「${esc(curReg.shortName)}」的数学触发概率约为 <b>${cand.probPct}%</b>${cand.isChased ? '（✦ 含你的主动寻象共鸣加成）' : ''}。</div>`;
         }
+        bHtml += radarHtml;
         bHtml += `<div class="aw-note-muted" style="margin-top:6px">收录范围：${esc(regionHint)} ｜ 时令窗口：${esc(monthHint)}</div>`;
         if (selected.imageUrl) {
           bHtml += `<div class="aw-codex-img-wrap" data-aw-cx-img-wrap="1" title="点击查看大图"><img class="aw-codex-img" src="${esc(selected.imageUrl)}" alt="${esc(selected.name)}" loading="lazy" data-aw-cx-img="1"><span class="aw-codex-img-hint">🔍 点击看大图</span></div>`;
@@ -13744,6 +13999,14 @@ function createMapUiController(host, options) {
         ev.stopPropagation();
         const nm = blkBtn.getAttribute('data-aw-cx-blk') || '';
         if (nm) Promise.resolve(opts.toggleBlacklist(nm)).then(() => { renderCodexModal(true); });
+      };
+    }
+    const radarTogBtn = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('[data-aw-cx-radartog]') : null;
+    if (radarTogBtn) {
+      radarTogBtn.onclick = ev => {
+        ev.stopPropagation();
+        UI.codexRadarExpanded = !UI.codexRadarExpanded;
+        renderCodexModal(true);
       };
     }
     const memoJumpBtn = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('[data-aw-cx-memo]') : null;
