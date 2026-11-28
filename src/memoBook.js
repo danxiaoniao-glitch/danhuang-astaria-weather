@@ -31,7 +31,7 @@ const {
   clearMemoShare
 } = require('./bridge');
 
-const MB_STYLE_VER = '1.3.9';
+const MB_STYLE_VER = '1.3.10';
 const MB_THEME_CACHE_KEY = '__astaria_weather_theme_cache__';
 const MB_PREFS_KEY = '__astaria_weather_mb_prefs__';
 const MB_TOAST_POS_KEY = '__astaria_weather_mb_toast_pos__';
@@ -696,9 +696,8 @@ function ensureMemoBookStyles(doc) {
       line-height: 1.28; text-align: center; font-weight: 600;
     }
     .aw-mb-sticker img.aw-mb-stk-img {
-      display: block; width: 100%; height: 100%; object-fit: fill; pointer-events: none; border-radius: 6px;
-      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
-      opacity: 1; mix-blend-mode: normal;
+      display: block; width: 100%; height: 100%; object-fit: fill; pointer-events: none;
+      opacity: 1; mix-blend-mode: normal; background: transparent;
       -webkit-user-drag: none; user-select: none; -webkit-user-select: none;
     }
     .aw-mb-stk-ctrlwrap {
@@ -2625,7 +2624,7 @@ function createMemoBookController(host, options) {
                 const im = doc.createElement('img');
                 im.src = fv.src;
                 im.alt = fv.label || '';
-                im.style.cssText = 'display:block;width:68px;height:68px;object-fit:contain;opacity:1;filter:none;mix-blend-mode:normal;background:transparent;border-radius:6px;';
+                im.style.cssText = 'display:block;width:68px;height:68px;object-fit:contain;opacity:1;filter:none;mix-blend-mode:normal;background:transparent;';
                 proxy.appendChild(im);
               }
             } else {

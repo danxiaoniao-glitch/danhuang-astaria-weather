@@ -18,7 +18,7 @@ const SEED_KEY = 'astaria_weather_seed';
 const ETERNAL_MODE_KEY = 'astaria_weather_eternal_mode';
 const AUTO_RELOAD_VER_KEY = '__astaria_weather_auto_reloaded_ver__';
 const CDN_CFG_KEY = '__astaria_weather_cdn_cfg__';
-const SCRIPT_VERSION = '1.3.7';
+const SCRIPT_VERSION = '1.3.8';
 const DEFAULT_CDN_REPO = 'danxiaoniao-glitch/danhuang-astaria-weather';
 const JSDELIVR_HOSTS = ['cdn.jsdelivr.net', 'testingcf.jsdelivr.net'];
 const EXTENDED_JSDELIVR_HOSTS = ['testingcf.jsdelivr.net', 'fastly.jsdelivr.net', 'gcore.jsdelivr.net', 'cdn.jsdelivr.net'];
@@ -260,24 +260,15 @@ function scheduleInitialAutoReload(host, opts) {
     ? String(o.buildToken)
     : ((typeof ASTARIA_BUILD_TOKEN !== 'undefined' && ASTARIA_BUILD_TOKEN) ? String(ASTARIA_BUILD_TOKEN) : SCRIPT_VERSION);
 
-  let reloadingNow = false;
-  if (topW && topW !== h && !h.__awUnloadHooked && typeof h.addEventListener === 'function') {
-    h.__awUnloadHooked = true;
-    const markStopped = () => {
-      if (reloadingNow) return;
-      try { topW.__awStoppedInSameTab = true; } catch (e) { /* ignore */ }
-    };
-    try {
-      h.addEventListener('pagehide', markStopped);
-      h.addEventListener('unload', markStopped);
-    } catch (e) { /* ignore */ }
-  }
-
-  let reimportedInTab = false;
   try {
-    reimportedInTab = Boolean(topW && topW !== h && topW.__awStoppedInSameTab === true);
-    if (storage.getItem(AUTO_RELOAD_VER_KEY) === buildToken && !reimportedInTab) {
-      return { scheduled: false, reason: 'already_reloaded' };
+    if (topW && topW.__ASTARIA_CDN_BOOT_GUARD__) {
+      storage.setItem(AUTO_RELOAD_VER_KEY, buildToken);
+      return { scheduled: false, reason: 'cdn_hot_update_in_place' };
+    }
+    const prevToken = storage.getItem(AUTO_RELOAD_VER_KEY);
+    if (prevToken && String(prevToken).trim()) {
+      if (prevToken !== buildToken) storage.setItem(AUTO_RELOAD_VER_KEY, buildToken);
+      return { scheduled: false, reason: prevToken === buildToken ? 'already_reloaded' : 'in_place_upgrade' };
     }
   } catch (e) {
     return { scheduled: false, reason: 'storage_error' };
@@ -331,7 +322,6 @@ function scheduleInitialAutoReload(host, opts) {
   };
 
   const doReload = () => {
-    reloadingNow = true;
     cleanup();
     markDone();
     try { loc.reload(); } catch (e) { /* ignore */ }

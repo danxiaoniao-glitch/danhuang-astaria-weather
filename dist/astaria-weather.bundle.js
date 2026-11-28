@@ -1,5 +1,5 @@
 // ============================================================
-// 阿斯塔利亚 · 世界天象与全大陆天气预报 v1.3.7
+// 阿斯塔利亚 · 世界天象与全大陆天气预报 v1.3.8
 // 创作者 / 原世界书作者：蛋黄鸟派
 // 适配《命定之诗与黄昏之歌 v4.3》原版地图与《世界天象拓展》世界书
 // 特性：天象雷达(三维演算) · 真实感演算[测试版] · 天象手札本 · 图鉴降权 · jsDelivr云端热更
@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '1.3.7-player-7b0a3031';
+  const ASTARIA_BUILD_TOKEN = '1.3.8-player-c877e49e';
 
 // ---- calendar.js ----
 // Astaria 360-day calendar & celestial rhythm calculator
@@ -2333,7 +2333,7 @@ function computeWorldWeather(params) {
   }
 
   return {
-    version: '1.3.7',
+    version: '1.3.8',
     time: parsed,
     celestial: cel,
     upcomingCelestial,
@@ -4568,7 +4568,7 @@ function buildAuthoringGuideText() {
 // Zero AI prompt token overhead: persists purely in TavernHelper chat variables (astaria_weather_memo).
 // Features pure physical hardcover book (collapsible corner utility panel), paper inbox for repeat triggers & tear-page support,
 // selectable fonts/font-size/rulings/custom imports, panel-safe sticker placement & auto-ghost drag mode.
-const MB_STYLE_VER = '1.3.9';
+const MB_STYLE_VER = '1.3.10';
 const MB_THEME_CACHE_KEY = '__astaria_weather_theme_cache__';
 const MB_PREFS_KEY = '__astaria_weather_mb_prefs__';
 const MB_TOAST_POS_KEY = '__astaria_weather_mb_toast_pos__';
@@ -5233,9 +5233,8 @@ function ensureMemoBookStyles(doc) {
       line-height: 1.28; text-align: center; font-weight: 600;
     }
     .aw-mb-sticker img.aw-mb-stk-img {
-      display: block; width: 100%; height: 100%; object-fit: fill; pointer-events: none; border-radius: 6px;
-      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
-      opacity: 1; mix-blend-mode: normal;
+      display: block; width: 100%; height: 100%; object-fit: fill; pointer-events: none;
+      opacity: 1; mix-blend-mode: normal; background: transparent;
       -webkit-user-drag: none; user-select: none; -webkit-user-select: none;
     }
     .aw-mb-stk-ctrlwrap {
@@ -7162,7 +7161,7 @@ function createMemoBookController(host, options) {
                 const im = doc.createElement('img');
                 im.src = fv.src;
                 im.alt = fv.label || '';
-                im.style.cssText = 'display:block;width:68px;height:68px;object-fit:contain;opacity:1;filter:none;mix-blend-mode:normal;background:transparent;border-radius:6px;';
+                im.style.cssText = 'display:block;width:68px;height:68px;object-fit:contain;opacity:1;filter:none;mix-blend-mode:normal;background:transparent;';
                 proxy.appendChild(im);
               }
             } else {
@@ -10305,6 +10304,13 @@ const BUILT_IN_CHANGELOG_MD = [
   '> 不管是好奇，还是在游玩的过程中有了一些新问题，或许更新内容中藏着答案。',
   '',
   '---',
+  '## v1.3.8 贴图去框与热更不掉线修复（2026-11-29）',
+  '### 1. 移除手札 PNG / 自导表情图片周围的圆角软阴影框',
+  '- 移除 `.aw-mb-stk-img` 上残留的 `box-shadow` 与 `border-radius`（`MB_STYLE_VER` 同步升至 `1.3.10` 自动热刷新样式），上传透明底 PNG 贴纸与表情包恢复 100% 干净贴合纸面，不再多出一圈圆角阴影卡片底。',
+  '### 2. 修复更新/热更脚本时被强制整页刷新踢回主页或空白聊天窗口',
+  '- 取消老版本在每次升级版本或云端热更后 5 秒强行执行整页刷新（`location.reload()`）的机制：仅在**真正首次安装**（从未初始化过）时才提示一次刷新；后续所有版本覆盖导入或 jsDelivr 云端热更均原地无缝接管，不再把你踢回酒馆主页或空白新窗口。',
+  '',
+  '---',
   '## v1.3.7 极限压缩 & 口径同步更新（2026-11-29）',
   '### 1. 进一步压缩 `<weather_current>` + 新增「附带全大陆14区简况」省流开关',
   '- 再次瘦身 `<weather_current>` 固定指令（去除与蓝灯重复的表述，并校准为更贴近主流模型的中文 Token 估算系数）：开启 14 区简况时日常回合仅 **`446 字 / 约 393 Tokens`**；在「⚙ 前端模块总控」关闭 **「附带全大陆14区简况」** 后，单轮 `<weather_current>` 直接降至 **`282 字 / 约 236 Tokens`**！',
@@ -12003,7 +12009,7 @@ function createMapUiController(host, options) {
       };
     }
     UI.changelogModal = cm;
-    syncChangelogVersion(opts.scriptVersion || '1.3.7');
+    syncChangelogVersion(opts.scriptVersion || '1.3.8');
     const curMd = readChangelogStore(AW_CHANGELOG_CUR_KEY, BUILT_IN_CHANGELOG_MD);
     const prevMd = readChangelogStore(AW_CHANGELOG_PREV_KEY, '');
     const trimmedCur = curMd.trim();
@@ -12124,8 +12130,8 @@ function createMapUiController(host, options) {
     const defaultRepo = String(opts.defaultCdnRepo || DEFAULT_GH_REPO);
     const cdnCfg = typeof opts.getCdnConfig === 'function'
       ? opts.getCdnConfig()
-      : { enabled: false, repo: defaultRepo, targetVersion: opts.scriptVersion || '1.3.7', activeVersion: opts.scriptVersion || '1.3.7' };
-    const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || '1.3.7');
+      : { enabled: false, repo: defaultRepo, targetVersion: opts.scriptVersion || '1.3.8', activeVersion: opts.scriptVersion || '1.3.8' };
+    const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || '1.3.8');
     const rMode = typeof opts.getRealismMode === 'function' ? (opts.getRealismMode() || UI.realismMode) : UI.realismMode;
     const bRaw = typeof opts.getWeatherBracket === 'function' ? (opts.getWeatherBracket() || UI.weatherBracket) : UI.weatherBracket;
     const bPair = parseBracketPair(bRaw);
@@ -14789,7 +14795,7 @@ const SEED_KEY = 'astaria_weather_seed';
 const ETERNAL_MODE_KEY = 'astaria_weather_eternal_mode';
 const AUTO_RELOAD_VER_KEY = '__astaria_weather_auto_reloaded_ver__';
 const CDN_CFG_KEY = '__astaria_weather_cdn_cfg__';
-const SCRIPT_VERSION = '1.3.7';
+const SCRIPT_VERSION = '1.3.8';
 const DEFAULT_CDN_REPO = 'danxiaoniao-glitch/danhuang-astaria-weather';
 const JSDELIVR_HOSTS = ['cdn.jsdelivr.net', 'testingcf.jsdelivr.net'];
 const EXTENDED_JSDELIVR_HOSTS = ['testingcf.jsdelivr.net', 'fastly.jsdelivr.net', 'gcore.jsdelivr.net', 'cdn.jsdelivr.net'];
@@ -15031,24 +15037,15 @@ function scheduleInitialAutoReload(host, opts) {
     ? String(o.buildToken)
     : ((typeof ASTARIA_BUILD_TOKEN !== 'undefined' && ASTARIA_BUILD_TOKEN) ? String(ASTARIA_BUILD_TOKEN) : SCRIPT_VERSION);
 
-  let reloadingNow = false;
-  if (topW && topW !== h && !h.__awUnloadHooked && typeof h.addEventListener === 'function') {
-    h.__awUnloadHooked = true;
-    const markStopped = () => {
-      if (reloadingNow) return;
-      try { topW.__awStoppedInSameTab = true; } catch (e) { /* ignore */ }
-    };
-    try {
-      h.addEventListener('pagehide', markStopped);
-      h.addEventListener('unload', markStopped);
-    } catch (e) { /* ignore */ }
-  }
-
-  let reimportedInTab = false;
   try {
-    reimportedInTab = Boolean(topW && topW !== h && topW.__awStoppedInSameTab === true);
-    if (storage.getItem(AUTO_RELOAD_VER_KEY) === buildToken && !reimportedInTab) {
-      return { scheduled: false, reason: 'already_reloaded' };
+    if (topW && topW.__ASTARIA_CDN_BOOT_GUARD__) {
+      storage.setItem(AUTO_RELOAD_VER_KEY, buildToken);
+      return { scheduled: false, reason: 'cdn_hot_update_in_place' };
+    }
+    const prevToken = storage.getItem(AUTO_RELOAD_VER_KEY);
+    if (prevToken && String(prevToken).trim()) {
+      if (prevToken !== buildToken) storage.setItem(AUTO_RELOAD_VER_KEY, buildToken);
+      return { scheduled: false, reason: prevToken === buildToken ? 'already_reloaded' : 'in_place_upgrade' };
     }
   } catch (e) {
     return { scheduled: false, reason: 'storage_error' };
@@ -15102,7 +15099,6 @@ function scheduleInitialAutoReload(host, opts) {
   };
 
   const doReload = () => {
-    reloadingNow = true;
     cleanup();
     markDone();
     try { loc.reload(); } catch (e) { /* ignore */ }

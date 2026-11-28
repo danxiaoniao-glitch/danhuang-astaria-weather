@@ -478,7 +478,7 @@ test('Player chasing phenomena boosts odds & weights while preserving preconditi
 });
 test('Bundle compiles cleanly and mounts onto mock data-page="map" without floating balls', async () => {
   require('../build.js');
-  const bundlePath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报 v1.3.7.json');
+  const bundlePath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报 v1.3.8.json');
   const raw = JSON.parse(fs.readFileSync(bundlePath, 'utf8'));
   assert.strictEqual(raw.type, 'script');
   assert.ok(raw.content.length > 10000);
@@ -905,17 +905,17 @@ test('Bundle compiles cleanly and mounts onto mock data-page="map" without float
 });
 
 test('Dev Edition bundle mounts with Creator Studio & saves custom phenomenon to standalone worldbook', async () => {
-  const devPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报 [开发版] v1.3.7.json');
+  const devPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报 [开发版] v1.3.8.json');
   const rawDev = JSON.parse(fs.readFileSync(devPath, 'utf8'));
   assert.strictEqual(rawDev.type, 'script');
-  assert.strictEqual(rawDev.name, '阿斯塔利亚 · 世界天象预报 [开发版] v1.3.7');
+  assert.strictEqual(rawDev.name, '阿斯塔利亚 · 世界天象预报 [开发版] v1.3.8');
   assert.ok(rawDev.content.includes("ASTARIA_EDITION = 'dev'"), 'Dev edition flag compiled');
 
-  const playerPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报 v1.3.7.json');
+  const playerPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报 v1.3.8.json');
   const rawPlayer = JSON.parse(fs.readFileSync(playerPath, 'utf8'));
-  assert.strictEqual(rawPlayer.name, '阿斯塔利亚 · 世界天象预报 v1.3.7');
+  assert.strictEqual(rawPlayer.name, '阿斯塔利亚 · 世界天象预报 v1.3.8');
   assert.ok(rawPlayer.content.includes("ASTARIA_EDITION = 'player'"), 'Player edition flag compiled');
-  assert.ok(rawPlayer.content.includes('// ---- devEditor.js ----'), 'Player v1.3.7 edition includes Creator Workbench module');
+  assert.ok(rawPlayer.content.includes('// ---- devEditor.js ----'), 'Player v1.3.8 edition includes Creator Workbench module');
   assert.ok(rawDev.content.includes('// ---- devEditor.js ----'), 'Dev edition includes devEditor.js module');
 
   const customBooks = { '《世界天象拓展》': [] };
@@ -1025,7 +1025,7 @@ test('Dev Edition bundle mounts with Creator Studio & saves custom phenomenon to
 });
 
 test('v1.2.0: Master Module Toggles (no deadlock), TextFloat Popover & Lightbox, Official Covenant+Curtain, and 6th-Tier Ascension Banner', async () => {
-  const playerPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报 v1.3.7.json');
+  const playerPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报 v1.3.8.json');
   const rawPlayer = JSON.parse(fs.readFileSync(playerPath, 'utf8'));
 
   // 1. Unit check: extractAscensionState & devEditor imageUrl
@@ -1545,7 +1545,7 @@ test('Auto-reload triggers once 5s after first enabling script (naming 蛋黄鸟
     setTimeout(() => {
       try {
         assert.strictEqual(reloadCount, 1, 'Triggers reload once after countdown completes');
-        assert.strictEqual(ls.getItem('__astaria_weather_auto_reloaded_ver__'), '1.3.7', 'Persists version flag before reload');
+        assert.strictEqual(ls.getItem('__astaria_weather_auto_reloaded_ver__'), '1.3.8', 'Persists version flag before reload');
         const res2 = scheduleInitialAutoReload(mockHost, { seconds: 5, stepMs: 12 });
         assert.strictEqual(res2.scheduled, false);
         assert.strictEqual(res2.reason, 'already_reloaded', 'Subsequent boot after reload never loops');
@@ -1685,9 +1685,9 @@ test('TextFloat & Codex strictly match 「exact」 bracketed phenomena with zero
   assert.strictEqual(resCodex.unlocked['流星雨'], undefined, 'Never unlocks thinking/negated 「流星雨」');
 });
 
-test('Auto-reload re-triggers when importing updated same-version build or deleting/re-importing in same open tab', () => {
+test('Auto-reload upgrades in-place without forcing full-page location.reload() back to SillyTavern Home', () => {
   let reloadCount = 0;
-  const ls = { _m: { __astaria_weather_auto_reloaded_ver__: '1.3.1' }, getItem(k) { return this._m[k] || null; }, setItem(k, v) { this._m[k] = String(v); } };
+  const ls = { _m: { __astaria_weather_auto_reloaded_ver__: '1.3.7' }, getItem(k) { return this._m[k] || null; }, setItem(k, v) { this._m[k] = String(v); } };
   const fakeNotice = { style: {}, id: '', remove() { this.removed = true; }, querySelector() { return null; } };
   const fakeDoc = {
     body: { children: [], appendChild(c) { this.children.push(c); return c; } },
@@ -1699,34 +1699,25 @@ test('Auto-reload re-triggers when importing updated same-version build or delet
     localStorage: ls,
     location: { reload() { reloadCount += 1; } }
   };
-  const listeners = {};
   const iframeHost = {
     top: topWin,
-    addEventListener(ev, fn) { listeners[ev] = fn; }
+    addEventListener() {}
   };
 
-  // Case A: User had old v1.3.1 and imports newly built v1.3.1 (buildToken changed)
-  const r1 = scheduleInitialAutoReload(iframeHost, { buildToken: '1.3.1-player-a1b2c3d4', seconds: 5, stepMs: 10 });
-  assert.strictEqual(r1.scheduled, true, 'Triggers 5s auto-reload when importing new build even within v1.3.1');
-  r1.doReload();
-  assert.strictEqual(reloadCount, 1);
-  assert.strictEqual(ls.getItem('__astaria_weather_auto_reloaded_ver__'), '1.3.1-player-a1b2c3d4');
+  // Case A: User had v1.3.7 and imports v1.3.8 -> updates token cleanly in-place with ZERO forced page reload!
+  const r1 = scheduleInitialAutoReload(iframeHost, { buildToken: '1.3.8-player-a1b2c3d4', seconds: 5, stepMs: 10 });
+  assert.strictEqual(r1.scheduled, false, 'Upgrading from an already-initialized install does NOT force location.reload()');
+  assert.strictEqual(r1.reason, 'in_place_upgrade');
+  assert.strictEqual(reloadCount, 0);
+  assert.strictEqual(ls.getItem('__astaria_weather_auto_reloaded_ver__'), '1.3.8-player-a1b2c3d4');
 
-  // After reload (same buildToken, no unload event), must not loop
-  const listenersAfterReload = {};
-  const iframeAfterReload = { top: topWin, addEventListener(ev, fn) { listenersAfterReload[ev] = fn; } };
-  const r2 = scheduleInitialAutoReload(iframeAfterReload, { buildToken: '1.3.1-player-a1b2c3d4', seconds: 5, stepMs: 10 });
+  // Case B: Cloud hot-update (CDN boot guard set) on fresh storage also stays in-place without forced reload
+  const freshLs = { _m: {}, getItem(k) { return this._m[k] || null; }, setItem(k, v) { this._m[k] = String(v); } };
+  const cdnTop = { document: fakeDoc, localStorage: freshLs, location: { reload() { reloadCount += 1; } }, __ASTARIA_CDN_BOOT_GUARD__: 'v1.3.8' };
+  const r2 = scheduleInitialAutoReload({ top: cdnTop }, { buildToken: '1.3.8-player-a1b2c3d4', seconds: 5, stepMs: 10 });
   assert.strictEqual(r2.scheduled, false);
-  assert.strictEqual(r2.reason, 'already_reloaded');
-
-  // Case B: User deletes/disables script and re-imports the EXACT SAME build in the still-open SillyTavern tab
-  if (typeof listenersAfterReload.pagehide === 'function') listenersAfterReload.pagehide();
-  assert.strictEqual(topWin.__awStoppedInSameTab, true);
-  const iframeReimported = { top: topWin, addEventListener() {} };
-  const r3 = scheduleInitialAutoReload(iframeReimported, { buildToken: '1.3.1-player-a1b2c3d4', seconds: 5, stepMs: 10 });
-  assert.strictEqual(r3.scheduled, true, 'Re-triggers 5s auto-reload when deleted/re-imported in same open tab');
-  r3.cancel();
-  assert.strictEqual(topWin.__awStoppedInSameTab, false, 'Dismissing or reloading clears same-tab reimport flag');
+  assert.strictEqual(r2.reason, 'cdn_hot_update_in_place');
+  assert.strictEqual(reloadCount, 0);
 });
 
 test('Prevents duplicate special + localSurprise (e.g. 不落黄昏) and isolates 兽祖的风息 out of non-frontier 帝国腹地', () => {
@@ -3232,8 +3223,8 @@ test('v1.3.3: Astaria Weather Radar (Dynamic 3D Axes Math, Actionable Tips & Pro
     mc.destroy();
     return { txt, ver };
   })();
-  assert.strictEqual(mbCssNode.ver, '1.3.9', 'Bumps MB_STYLE_VER so open browser tabs refresh stale drag/blur CSS');
-  assert.ok(!mbCssNode.txt.includes('filter: drop-shadow') && mbCssNode.txt.includes('touch-action: none') && mbCssNode.txt.includes('max-height: min(72vh, 460px)') && mbCssNode.txt.includes('#__aw_mb_drag_proxy__'), 'Removes drop-shadow washout filter, enforces opaque pointer drag proxy & mobile panel height guard');
+  assert.strictEqual(mbCssNode.ver, '1.3.10', 'Bumps MB_STYLE_VER so open browser tabs refresh stale drag/blur/border CSS');
+  assert.ok(!mbCssNode.txt.includes('filter: drop-shadow') && !mbCssNode.txt.includes('box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16)') && mbCssNode.txt.includes('touch-action: none') && mbCssNode.txt.includes('max-height: min(72vh, 460px)') && mbCssNode.txt.includes('#__aw_mb_drag_proxy__'), 'Removes drop-shadow & soft card box-shadow on PNG stickers, enforces opaque drag proxy & mobile guard');
 
   // Verify v1.3.4 Realism Beta Switch + Token Transparency + Configurable Dialogue-Safe Bracket Delimiters
   const lsStore = {};
@@ -3381,7 +3372,7 @@ test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Pu
     { is_user: false, message: '『不落黄昏』正笼罩天际。' }
   ];
   const evChatVars = {};
-  const evLs = { _m: { '__astaria_weather_auto_reloaded_ver__': '1.3.7' }, getItem(k) { return this._m[k] || null; }, setItem(k, v) { this._m[k] = String(v); }, removeItem(k) { delete this._m[k]; } };
+  const evLs = { _m: { '__astaria_weather_auto_reloaded_ver__': '1.3.8' }, getItem(k) { return this._m[k] || null; }, setItem(k, v) { this._m[k] = String(v); }, removeItem(k) { delete this._m[k]; } };
   const evHost = {
     document: evDoc,
     localStorage: evLs,

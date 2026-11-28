@@ -1163,7 +1163,7 @@ function computeWorldWeather(params) {
   }
 
   return {
-    version: '1.3.7',
+    version: '1.3.8',
     time: parsed,
     celestial: cel,
     upcomingCelestial,
