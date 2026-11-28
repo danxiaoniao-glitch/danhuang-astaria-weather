@@ -1,14 +1,14 @@
 // ============================================================
-// 阿斯塔利亚 · 世界天象与全大陆天气预报 [开发版] v1.3.0
+// 阿斯塔利亚 · 世界天象与全大陆天气预报 [开发版] v1.3.1
 // 创作者 / 原世界书作者：蛋黄鸟派
 // 适配《命定之诗与黄昏之歌 v4.3》原版地图与《世界天象拓展》世界书
-// 特性：含图鉴内「✍ 天象创作台」· 三层精装天象手札（字体/纸纹/贴纸/跨存档分区）· 零悬浮球
+// 特性：含图鉴内「✍ 天象创作台」· 思维链零误触协议 · 纯净实体手札(自由贴图/旋转手柄) · 零悬浮球
 // 卸载：在酒馆助手中停用本脚本（可按需删除全局世界书「阿斯塔利亚天象同步」）
 // ============================================================
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '1.3.0-dev-404f7de7';
+  const ASTARIA_BUILD_TOKEN = '1.3.1-dev-58088de6';
 
 // ---- calendar.js ----
 // Astaria 360-day calendar & celestial rhythm calculator
@@ -1104,76 +1104,36 @@ async function scanActiveWorldbooks(host) {
 }
 
 /**
- * Prose-context guard so adjectives/idioms don't false-trigger short weather names
- * (e.g. "苍白夜之眼" / "苍白夜晚" -> not "白夜"; "低垂天际" -> not "垂天").
+ * Zero-heuristic deterministic matcher: extracts ONLY phenomena explicitly enclosed
+ * in `「精确全名」` brackets inside AI narrative text (e.g. "「地动」", "「不落黄昏」").
+ * Eliminates all bare-word prose false positives (like "尖耳好奇地动了动" or "苍白夜晚")
+ * permanently without maintaining brittle Chinese idiom blacklists.
  */
-function isLoreTermContextValid(text, idx, term) {
-  const before = idx > 0 ? text[idx - 1] : '';
-  const after = idx + term.length < text.length ? text[idx + term.length] : '';
-  if (term === '白夜') {
-    if (before && /[苍惨灰雪月泛银青乳漆洁]/.test(before)) return false;
-    if (after === '晚') return false;
-  } else if (term === '地动') {
-    if (before && /[原天山心]/.test(before)) return false;
-  } else if (term === '声浪') {
-    if (before && /[笑歌欢人]/.test(before)) return false;
-  } else if (term === '映天') {
-    if (before && /[倒平]/.test(before)) return false;
-  } else if (term === '垂天') {
-    if (before === '低' || after === '际' || after === '边') return false;
-  }
-  return true;
-}
-
-/**
- * Resolve longest non-overlapping enabled lorebook term matches inside `text`.
- * Eliminates substring splits like "苍白夜之眼" matching "白夜" ahead of "夜之眼".
- */
-function findWinningLoreTerms(text, namesOrCatalog) {
+function findBracketedLoreTerms(text, namesOrCatalog) {
   const s = String(text || '');
-  if (!s) return [];
-  let names;
+  if (!s || !s.includes('「')) return [];
+  let nameSet;
   if (Array.isArray(namesOrCatalog)) {
-    names = namesOrCatalog;
+    nameSet = new Set(namesOrCatalog.filter(n => typeof n === 'string' && n.length >= 2));
   } else {
     const enabled = (namesOrCatalog && Array.isArray(namesOrCatalog.enabled)) ? namesOrCatalog.enabled : [];
-    names = enabled
-      .map(e => e && e.name)
-      .filter(n => typeof n === 'string' && n.length >= 2)
-      .sort((a, b) => b.length - a.length);
+    nameSet = new Set(enabled.map(e => e && e.name).filter(n => typeof n === 'string' && n.length >= 2));
   }
-  if (!names.length) return [];
+  if (!nameSet.size) return [];
 
-  const candidates = [];
-  for (let i = 0; i < names.length; i++) {
-    const name = names[i];
-    if (!name || s.length < name.length) continue;
-    let pos = 0;
-    while ((pos = s.indexOf(name, pos)) >= 0) {
-      if (isLoreTermContextValid(s, pos, name)) {
-        candidates.push({ term: name, start: pos, end: pos + name.length });
-      }
-      pos += 1;
-    }
-  }
-  if (!candidates.length) return [];
-
-  // Longest match wins; tie-break by earlier position
-  candidates.sort((a, b) => ((b.end - b.start) - (a.end - a.start)) || (a.start - b.start));
   const winners = [];
-  for (let i = 0; i < candidates.length; i++) {
-    const c = candidates[i];
-    let overlaps = false;
-    for (let j = 0; j < winners.length; j++) {
-      const w = winners[j];
-      if (c.start < w.end && c.end > w.start) {
-        overlaps = true;
-        break;
-      }
-    }
-    if (!overlaps) winners.push(c);
+  const re = /「([^「」\r\n]{2,28})」/g;
+  let m;
+  while ((m = re.exec(s)) !== null) {
+    const inner = String(m[1] || '').trim();
+    if (!inner || !nameSet.has(inner)) continue;
+    const termStart = m.index + 1 + m[1].indexOf(inner);
+    winners.push({
+      term: inner,
+      start: termStart,
+      end: termStart + inner.length
+    });
   }
-  winners.sort((a, b) => a.start - b.start);
   return winners;
 }
 
@@ -2315,7 +2275,7 @@ function computeWorldWeather(params) {
   }
 
   return {
-    version: '1.3.0',
+    version: '1.3.1',
     time: parsed,
     celestial: cel,
     upcomingCelestial,
@@ -2422,11 +2382,12 @@ const VAR_CODEX = 'astaria_weather_codex';
 const VAR_MEMO = 'astaria_weather_memo';
 const VAR_MAGE_BIAS = 'astaria_weather_mage_bias';
 const VAR_CHASE_PINS = 'astaria_weather_chase_pins';
+const VAR_MEMO_SHARE = 'astaria_weather_memo_share';
 
 const BRIDGE_BOOK_NAME = '阿斯塔利亚天象同步';
 const BRIDGE_ENTRY_NAME = '[DLC][天气][前端天象同步注入]';
 
-function buildPromptText(snapshot) {
+function buildPromptText(snapshot, extraOpts) {
   if (!snapshot || !snapshot.time || !snapshot.location || !snapshot.currentRegion) return '';
   const t = snapshot.time;
   const loc = snapshot.location;
@@ -2509,6 +2470,7 @@ function buildPromptText(snapshot) {
     lines.push(`寻象追寻中: 玩家正在主动搜寻 ${snapshot.chasedNames.map(n => `「${n}」`).join('、')}（已在对应大区纳入加权演算，请勿无条件强行降临，仍依实况与自然线索铺垫）。`);
   }
   lines.push('红线约束: 天象仅作氛围与非战斗互动描写，严禁借天象擅改战斗协议数值或凭空制造必死绝境。');
+  lines.push('天象格式: 本轮正文中实际降临或正面描写世界书天象时，必须用「精确全名」括起（如「不落黄昏」「天帷大彗」），前端脚本只据此抓框高亮与收录；日常普通措辞严禁加「」括号。');
   lines.push('</weather_current>');
 
   // Dynamically inline enabled WorldBook lore text for triggered non-disaster weather entries
@@ -2519,6 +2481,30 @@ function buildPromptText(snapshot) {
       lines.push(e.content.trim());
     }
     lines.push('</weather_lore>');
+  }
+
+  // One-shot Travelogue Page Handoff (armed by player for the current turn, auto-cleared on AI reply)
+  const ms = extraOpts && extraOpts.memoShare;
+  if (ms && ms.active && ms.name) {
+    lines.push('');
+    lines.push('<memo_page_shown>');
+    const stamp = [ms.firstAt, ms.region, ms.groupName].filter(Boolean).join(' · ');
+    if (ms.mode === 'image') {
+      lines.push(`[旅途手账展示 · 页面快照图+文字对照] 玩家正翻开随身手账本中的「${ms.name}」一页${stamp ? `（${stamp}）` : ''}，并通过随附图片展示手账画面给你看。`);
+      const cleanBody = String(ms.noteText || '').trim();
+      if (cleanBody) {
+        lines.push('手账该页笔迹原文（防贴纸/表情包遮挡补充核对）:');
+        lines.push(cleanBody);
+      }
+      lines.push('[交互指引] 请结合随附手账截图里的贴纸/自制表情包/纸面排版视觉画面，以及上方完整手账文字原文，在故事中与递出手账的玩家自然互动，无需生硬复述系统标签。');
+    } else {
+      lines.push(`[旅途手账展示 · 纯文本页] 玩家当前正翻开随身手账本中的「${ms.name}」一页递给在场角色阅读${ms.crossSave ? '（跨越过往存档带来的珍贵回忆）' : ''}。`);
+      if (stamp) lines.push(`页眉印记: ${stamp}`);
+      lines.push('手账笔迹原文:');
+      lines.push(String(ms.noteText || '').trim() || '（此页暂留空白，仅记下了该天象名）');
+      lines.push('[交互指引] 在场角色若看到了翻开的日记页，请结合其中的年份地点、过往同伴或感触自然接话互动，无需生硬复述系统标签。');
+    }
+    lines.push('</memo_page_shown>');
   }
 
   return lines.join('\n');
@@ -2606,7 +2592,8 @@ function saveWeatherToChat(host, msgId, snapshot) {
   if (typeof h.getVariables !== 'function' || typeof h.insertOrAssignVariables !== 'function') return false;
 
   const compact = buildCompactSnapshot(snapshot);
-  const promptText = buildPromptText(snapshot);
+  const memoShare = loadMemoShare(h);
+  const promptText = buildPromptText(snapshot, { memoShare });
   let chatVars = {};
   try { chatVars = h.getVariables({ type: 'chat' }) || {}; } catch (e) { chatVars = {}; }
 
@@ -2694,7 +2681,7 @@ async function ensureWeatherBridgeWorldbook(host) {
     probability: 100,
     recursion: { prevent_incoming: true, prevent_outgoing: true, delay_until: null },
     effect: { sticky: null, cooldown: null, delay: null },
-    extra: { source: 'astaria-weather', version: '1.3.0' }
+    extra: { source: 'astaria-weather', version: '1.3.1' }
   };
 
   try {
@@ -2891,33 +2878,221 @@ function extractStorySnippetForMemo(aiTexts, phenomName) {
   return picked.slice(0, 3).join('\n');
 }
 
+const FAV_MEMES_KEY = '__astaria_weather_fav_memes__';
+const MEMO_VAULT_KEY = '__astaria_weather_memo_vault__';
+
+function getBridgeLocalStorage(host) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  try {
+    if (h.localStorage) return h.localStorage;
+    if (h.top && h.top.localStorage) return h.top.localStorage;
+    if (typeof localStorage !== 'undefined') return localStorage;
+  } catch (e) { /* ignore */ }
+  return null;
+}
+
+function loadFavoriteMemes(host) {
+  const st = getBridgeLocalStorage(host);
+  if (!st) return [];
+  try {
+    const raw = st.getItem(FAV_MEMES_KEY);
+    if (!raw) return [];
+    const arr = JSON.parse(raw);
+    if (!Array.isArray(arr)) return [];
+    return arr.filter(x => x && x.id && x.src).map(x => ({
+      id: String(x.id),
+      src: String(x.src),
+      label: String(x.label || '常用表情包').slice(0, 32),
+      addedAt: Number(x.addedAt) || 0
+    }));
+  } catch (e) {
+    return [];
+  }
+}
+
+function addFavoriteMeme(host, dataUrl, label) {
+  const st = getBridgeLocalStorage(host);
+  const src = String(dataUrl || '').trim();
+  if (!st || !src || !/^(?:data:image\/|https?:\/\/|\/)/i.test(src)) return null;
+  const cur = loadFavoriteMemes(host);
+  const sig = src.slice(0, 120) + ':' + src.length;
+  const dup = cur.find(x => (x.src.slice(0, 120) + ':' + x.src.length) === sig);
+  if (dup) return dup;
+  const item = {
+    id: `fav_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+    src: src.slice(0, 320000),
+    label: String(label || '常用表情包').slice(0, 32),
+    addedAt: Date.now()
+  };
+  const next = [item].concat(cur).slice(0, 36);
+  try {
+    st.setItem(FAV_MEMES_KEY, JSON.stringify(next));
+    return item;
+  } catch (e) {
+    // If localStorage quota is tight, drop oldest item and retry once
+    try {
+      st.setItem(FAV_MEMES_KEY, JSON.stringify(next.slice(0, Math.max(1, next.length - 4))));
+      return item;
+    } catch (e2) {
+      return null;
+    }
+  }
+}
+
+function removeFavoriteMeme(host, favId) {
+  const st = getBridgeLocalStorage(host);
+  const id = String(favId || '').trim();
+  if (!st || !id) return [];
+  const next = loadFavoriteMemes(host).filter(x => x.id !== id);
+  try { st.setItem(FAV_MEMES_KEY, JSON.stringify(next)); } catch (e) { /* ignore */ }
+  return next;
+}
+
+function resolveSaveVaultKey(host, saveLabel) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const lbl = String(saveLabel || '阿斯塔利亚存档').trim() || '阿斯塔利亚存档';
+  try {
+    const ctx = h.SillyTavern && typeof h.SillyTavern.getContext === 'function' ? h.SillyTavern.getContext() : null;
+    if (ctx && ctx.chatId) return `${lbl}::${String(ctx.chatId)}`;
+  } catch (e) { /* ignore */ }
+  return lbl;
+}
+
+function listMemoVaultSnapshots(host) {
+  const st = getBridgeLocalStorage(host);
+  if (!st) return [];
+  try {
+    const raw = st.getItem(MEMO_VAULT_KEY);
+    if (!raw) return [];
+    const arr = JSON.parse(raw);
+    if (!Array.isArray(arr)) return [];
+    return arr.filter(x => x && x.key && x.data).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  } catch (e) {
+    return [];
+  }
+}
+
+function saveMemoVaultSnapshot(host, saveLabel, memoBook) {
+  const st = getBridgeLocalStorage(host);
+  if (!st || !memoBook || typeof memoBook !== 'object') return false;
+  const entries = memoBook.entries || {};
+  const order = Array.isArray(memoBook.order) ? memoBook.order : Object.keys(entries);
+  const stickers = Array.isArray(memoBook.stickers) ? memoBook.stickers : [];
+  const groups = memoBook.groups || {};
+  const noteCount = order.filter(n => entries[n] && String(entries[n].note || '').trim()).length;
+  const pinCount = order.filter(n => entries[n] && entries[n].pinned).length;
+  if (noteCount === 0 && stickers.length === 0 && pinCount === 0 && Object.keys(groups).length === 0) return false;
+
+  const key = resolveSaveVaultKey(host, saveLabel);
+  const lbl = String(saveLabel || '阿斯塔利亚存档').trim() || '阿斯塔利亚存档';
+  // Keep lightweight vault copy (strip oversized inline image blobs if favId exists; cap raw image size)
+  const liteStickers = stickers.map(s => {
+    const ns = normalizeSticker(s);
+    if (!ns) return null;
+    if (ns.favId) return Object.assign({}, ns, { src: '' });
+    return ns;
+  }).filter(Boolean);
+  const item = {
+    key,
+    saveLabel: lbl,
+    updatedAt: Date.now(),
+    entryCount: order.length,
+    noteCount,
+    stickerCount: liteStickers.length,
+    data: { v: 2, title: `《${lbl}的旅程》`, entries, order, groups, stickers: liteStickers }
+  };
+  const existing = listMemoVaultSnapshots(host).filter(x => x.key !== key);
+  const next = [item].concat(existing).slice(0, 12);
+  try {
+    st.setItem(MEMO_VAULT_KEY, JSON.stringify(next));
+    return true;
+  } catch (e) {
+    try {
+      st.setItem(MEMO_VAULT_KEY, JSON.stringify(next.slice(0, 4)));
+      return true;
+    } catch (e2) { return false; }
+  }
+}
+
 function normalizeSticker(st) {
   if (!st || typeof st !== 'object') return null;
+  const kindRaw = String(st.kind || '').trim();
+  const srcRaw = String(st.src || '').trim();
+  const favIdRaw = String(st.favId || '').trim();
   const emoji = String(st.emoji || '').trim();
+  const hasValidSrc = /^(?:data:image\/|https?:\/\/|\/)/i.test(srcRaw);
+  const isImg = (kindRaw === 'image' || (!kindRaw && (hasValidSrc || favIdRaw))) && (hasValidSrc || Boolean(favIdRaw));
+  if (isImg) {
+    const x = Number(st.xPct);
+    const y = Number(st.yPct);
+    const sz = Number(st.size);
+    const bh = Number(st.boxH);
+    const rot = Number(st.rot);
+    return {
+      id: String(st.id || (`stk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`)),
+      kind: 'image',
+      emoji: String(emoji || '🖼️').slice(0, 24),
+      src: hasValidSrc ? srcRaw.slice(0, 320000) : '',
+      favId: favIdRaw.slice(0, 48),
+      label: String(st.label || '表情包').slice(0, 32),
+      color: '',
+      target: String(st.target || 'desk'),
+      xPct: isFinite(x) ? Math.max(2, Math.min(94, x)) : 50,
+      yPct: isFinite(y) ? Math.max(2, Math.min(94, y)) : 50,
+      size: isFinite(sz) ? Math.max(24, Math.min(480, sz)) : 84,
+      boxH: isFinite(bh) && bh > 0 ? Math.max(24, Math.min(480, bh)) : 0,
+      rot: isFinite(rot) ? Math.max(-180, Math.min(180, rot)) : 0
+    };
+  }
   if (!emoji) return null;
   const x = Number(st.xPct);
   const y = Number(st.yPct);
   const sz = Number(st.size);
+  const bw = Number(st.boxW);
+  const bh = Number(st.boxH);
   const rot = Number(st.rot);
+  const inferredKind = kindRaw === 'text' ? 'text' : (Array.from(emoji).length > 3 || /[a-zA-Z0-9\u4e00-\u9fa5]/.test(emoji) ? 'text' : 'emoji');
   return {
     id: String(st.id || (`stk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`)),
-    emoji: emoji.slice(0, 12),
-    label: String(st.label || '').slice(0, 24),
+    kind: inferredKind,
+    emoji: emoji.slice(0, 120),
+    src: '',
+    favId: '',
+    label: String(st.label || '').slice(0, 32),
+    color: String(st.color || '').slice(0, 32),
     target: String(st.target || 'desk'),
     xPct: isFinite(x) ? Math.max(2, Math.min(94, x)) : 50,
     yPct: isFinite(y) ? Math.max(2, Math.min(94, y)) : 50,
-    size: isFinite(sz) ? Math.max(16, Math.min(72, sz)) : 26,
-    rot: isFinite(rot) ? Math.max(-45, Math.min(45, rot)) : 0
+    size: isFinite(sz) ? Math.max(10, Math.min(140, sz)) : (inferredKind === 'text' ? 18 : 26),
+    boxW: isFinite(bw) && bw > 0 ? Math.max(60, Math.min(540, bw)) : 0,
+    boxH: isFinite(bh) && bh > 0 ? Math.max(24, Math.min(380, bh)) : 0,
+    rot: isFinite(rot) ? Math.max(-180, Math.min(180, rot)) : 0
   };
 }
 
-function exportMemoDiaryText(memoBook, saveLabel) {
+function exportMemoDiaryText(memoBook, saveLabel, optsExp) {
+  const opts = optsExp || {};
+  const includeImgData = opts.includeImages !== false;
   const mb = memoBook || { entries: {}, order: [], groups: {}, stickers: [] };
   const titleLabel = String(saveLabel || '阿斯塔利亚存档').trim() || '阿斯塔利亚存档';
   const order = Array.isArray(mb.order) ? mb.order : Object.keys(mb.entries || {});
   const entries = mb.entries || {};
   const groups = (mb.groups && typeof mb.groups === 'object') ? mb.groups : {};
-  const stickers = Array.isArray(mb.stickers) ? mb.stickers.map(normalizeSticker).filter(Boolean) : [];
+  const favMap = {};
+  if (opts.host) {
+    loadFavoriteMemes(opts.host).forEach(f => { favMap[f.id] = f.src; });
+  }
+  const stickers = (Array.isArray(mb.stickers) ? mb.stickers.map(normalizeSticker).filter(Boolean) : []).map(s => {
+    if (s.kind !== 'image') return s;
+    const resolvedSrc = s.src || (s.favId && favMap[s.favId]) || '';
+    if (!includeImgData && resolvedSrc.startsWith('data:image/')) {
+      return Object.assign({}, s, { src: '' });
+    }
+    if (includeImgData && !s.src && resolvedSrc) {
+      return Object.assign({}, s, { src: resolvedSrc });
+    }
+    return s;
+  });
   const annotatedCount = order.filter(n => entries[n] && String(entries[n].note || '').trim()).length;
   const pinnedCount = order.filter(n => entries[n] && entries[n].pinned).length;
   const nowStr = new Date().toISOString().slice(0, 10);
@@ -2947,7 +3122,7 @@ function exportMemoDiaryText(memoBook, saveLabel) {
 
   if (stickers.length) {
     lines.push(`━━ 🎨 手札贴纸印记（${stickers.length} 枚） ━━`);
-    lines.push(stickers.map(s => `${s.emoji}${s.label ? `(${s.label})` : ''}@${s.target === 'desk' ? '案台' : s.target}`).join('  '));
+    lines.push(stickers.map(s => `${s.kind === 'image' ? `[贴图:${s.label || '表情包'}]` : s.emoji}${s.label && s.kind !== 'image' ? `(${s.label})` : ''}@${s.target === 'desk' || s.target === 'jacket' ? '封壳' : s.target}`).join('  '));
     lines.push('');
   }
 
@@ -2966,18 +3141,21 @@ function exportMemoDiaryText(memoBook, saveLabel) {
 function importMemoDiaryText(host, rawInput, currentCodex, optsImp) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
   const opts = optsImp || {};
-  const raw = String(rawInput || '').trim();
-  if (!raw) return { imported: 0, importedStickers: 0, memoBook: loadMemoBook(h, currentCodex) };
+  const isObjInput = rawInput && typeof rawInput === 'object';
+  const raw = isObjInput ? '' : String(rawInput || '').trim();
+  if (!isObjInput && !raw) return { imported: 0, importedStickers: 0, memoBook: loadMemoBook(h, currentCodex) };
 
-  let parsed = null;
-  let extractedTitle = '';
-  const titleM = /《([^》\n]{2,48}?)的天象日记》/.exec(raw);
-  if (titleM && titleM[1]) {
-    extractedTitle = `《${titleM[1].trim()}的旅程》`;
-  } else {
-    const genTitleM = /《([^》\n]{2,48})》/.exec(raw);
-    if (genTitleM && genTitleM[1] && !genTitleM[1].includes('世界天象')) {
-      extractedTitle = `《${genTitleM[1].trim()}》`;
+  let parsed = isObjInput ? rawInput : null;
+  let extractedTitle = (isObjInput && rawInput.title) ? String(rawInput.title) : '';
+  if (!isObjInput) {
+    const titleM = /《([^》\n]{2,48}?)的天象日记》/.exec(raw);
+    if (titleM && titleM[1]) {
+      extractedTitle = `《${titleM[1].trim()}的旅程》`;
+    } else {
+      const genTitleM = /《([^》\n]{2,48})》/.exec(raw);
+      if (genTitleM && genTitleM[1] && !genTitleM[1].includes('世界天象')) {
+        extractedTitle = `《${genTitleM[1].trim()}》`;
+      }
     }
   }
 
@@ -3086,11 +3264,12 @@ function importMemoDiaryText(host, rawInput, currentCodex, optsImp) {
   let importedStickers = 0;
   if (Array.isArray(parsed.stickers) && parsed.stickers.length) {
     const existingIds = new Set((cur.stickers || []).map(s => s.id));
-    const existingSigs = new Set((cur.stickers || []).map(s => `${s.target}|${s.emoji}|${Math.round(s.xPct)}|${Math.round(s.yPct)}`));
+    const sigOf = s => `${s.target}|${s.favId || (s.kind === 'image' ? s.src.slice(0, 64) : s.emoji)}|${Math.round(s.xPct)}|${Math.round(s.yPct)}`;
+    const existingSigs = new Set((cur.stickers || []).map(sigOf));
     parsed.stickers.forEach(rawSt => {
       const st = normalizeSticker(rawSt);
       if (!st) return;
-      const sig = `${st.target}|${st.emoji}|${Math.round(st.xPct)}|${Math.round(st.yPct)}`;
+      const sig = sigOf(st);
       if (existingIds.has(st.id) || existingSigs.has(sig)) return;
       existingIds.add(st.id);
       existingSigs.add(sig);
@@ -3180,7 +3359,7 @@ function loadMemoBook(host, codexOpt) {
   return { entries, order, groups, stickers, syncCodex };
 }
 
-function persistMemoBook(host, memoBook) {
+function persistMemoBook(host, memoBook, saveLabelOpt) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
   if (!memoBook || typeof h.insertOrAssignVariables !== 'function') return memoBook;
   try {
@@ -3193,6 +3372,14 @@ function persistMemoBook(host, memoBook) {
         syncCodex: Boolean(memoBook.syncCodex)
       }
     }, { type: 'chat' });
+    let lbl = saveLabelOpt || '';
+    if (!lbl) {
+      try {
+        const ctx = h.SillyTavern && typeof h.SillyTavern.getContext === 'function' ? h.SillyTavern.getContext() : null;
+        if (ctx && ctx.name2) lbl = String(ctx.name2);
+      } catch (e) { /* ignore */ }
+    }
+    saveMemoVaultSnapshot(h, lbl, memoBook);
   } catch (e) { /* ignore */ }
   return memoBook;
 }
@@ -3364,11 +3551,11 @@ function recordCodexFromSnapshot(host, snapshot, extra) {
     if (cel.blueMoon && cel.blueMoon.manaEbb && hasEnabled('魔力落潮')) unlockName('魔力落潮', where);
   }
 
-  // Also record all enabled lorebook phenomena genuinely narrated in the latest AI floor text
+  // Also unlock any enabled lorebook phenomena explicitly enclosed in `「精确全名」` inside the AI story body
   const aiTexts = extra && Array.isArray(extra.aiTexts) ? extra.aiTexts : [];
   if (aiTexts.length && loreCat && Array.isArray(loreCat.enabled)) {
     const cleanBody = extractNarrativeBodyForCodex(aiTexts[0]);
-    const hits = findWinningLoreTerms(cleanBody, loreCat);
+    const hits = findBracketedLoreTerms(cleanBody, loreCat);
     for (let i = 0; i < hits.length; i++) {
       unlockName(hits[i].term, where);
     }
@@ -3462,6 +3649,65 @@ function toggleChasePin(host, name, regionId, currentMsgId) {
     }
   } catch (e) { /* ignore */ }
   return { items: nextItems, pinned };
+}
+
+function loadMemoShare(host) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  try {
+    if (typeof h.getVariables === 'function') {
+      const cv = h.getVariables({ type: 'chat' }) || {};
+      const ms = cv[VAR_MEMO_SHARE];
+      if (ms && typeof ms === 'object' && ms.active && ms.name) {
+        return {
+          active: true,
+          mode: ms.mode === 'image' ? 'image' : 'text',
+          name: String(ms.name),
+          firstAt: String(ms.firstAt || ''),
+          region: String(ms.region || ''),
+          groupName: String(ms.groupName || ''),
+          crossSave: Boolean(ms.crossSave),
+          noteText: String(ms.noteText || ''),
+          armedAt: Number(ms.armedAt) || 0
+        };
+      }
+    }
+  } catch (e) { /* ignore */ }
+  return null;
+}
+
+function setMemoShare(host, payload) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const p = payload || {};
+  const cleanName = String(p.name || '').trim();
+  if (!cleanName || typeof h.insertOrAssignVariables !== 'function') return null;
+  const obj = {
+    active: true,
+    mode: p.mode === 'image' ? 'image' : 'text',
+    name: cleanName,
+    firstAt: String(p.firstAt || ''),
+    region: String(p.region || ''),
+    groupName: String(p.groupName || ''),
+    crossSave: Boolean(p.crossSave),
+    noteText: String(p.noteText || '').slice(0, 4000),
+    armedAt: Date.now()
+  };
+  try {
+    h.insertOrAssignVariables({ [VAR_MEMO_SHARE]: obj }, { type: 'chat' });
+    return obj;
+  } catch (e) {
+    return null;
+  }
+}
+
+function clearMemoShare(host) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  if (typeof h.insertOrAssignVariables !== 'function') return false;
+  try {
+    h.insertOrAssignVariables({ [VAR_MEMO_SHARE]: { active: false } }, { type: 'chat' });
+    return true;
+  } catch (e) {
+    return false;
+  }
 }
 
 // ---- devEditor.js ----
@@ -3699,14 +3945,22 @@ function buildAuthoringGuideText() {
 }
 
 // ---- memoBook.js ----
-// Sky Phenomenon Travelogue & Physical Open-Book Memo Controller (v1.3.0)
+// Sky Phenomenon Travelogue & Physical Open-Book Memo Controller (v1.3.1)
 // Zero AI prompt token overhead: persists purely in TavernHelper chat variables (astaria_weather_memo).
-// Features 3-layer tactile book (Desk Mat -> Stitched Leather Jacket -> Stacked Pages),
-// selectable fonts & paper textures, draggable/resizable emoji stickers, pinned favorites,
-// custom-named cross-save partitions, and reversible Codex illumination sync.
-const MB_STYLE_VER = '1.3.0';
+// Features pure physical hardcover book (collapsible corner utility panel), selectable fonts & paper textures,
+// icon-only sticker drawer + free custom text/meme-image pasting & upload, and intuitive drag/rotate/resize handles.
+const MB_STYLE_VER = '1.3.4';
 const MB_THEME_CACHE_KEY = '__astaria_weather_theme_cache__';
 const MB_PREFS_KEY = '__astaria_weather_mb_prefs__';
+const MB_TOAST_POS_KEY = '__astaria_weather_mb_toast_pos__';
+
+const MB_RULINGS = {
+  dashed: { id: 'dashed', label: '虚线纸页' },
+  blank: { id: 'blank', label: '空白纸页' },
+  solid: { id: 'solid', label: '横线纸页' },
+  grid: { id: 'grid', label: '方格手账' },
+  dots: { id: 'dots', label: '点阵纸页' }
+};
 
 const MB_TIER_LABELS = {
   region: '大区',
@@ -3793,6 +4047,14 @@ const MB_TEXTURES = {
   }
 };
 
+const MB_TEXT_COLORS = [
+  { id: '#2d2013', label: '墨黑' },
+  { id: '#9e2f2b', label: '绯红' },
+  { id: '#2d4f7c', label: '靛青' },
+  { id: '#8f652c', label: '鎏金' },
+  { id: '#f6ead2', label: '奶白' }
+];
+
 const MB_STICKER_PACKS = {
   wiki: {
     label: 'Wiki天象',
@@ -3847,12 +4109,28 @@ const MB_STICKER_PACKS = {
   }
 };
 
-function makeDashedLineBg(strokeHexEncoded) {
+function makePageRulingBg(rulingId, strokeHexEncoded, lineH) {
+  const lh = Math.max(20, Math.min(56, Math.round(Number(lineH) || 28)));
   const stroke = strokeHexEncoded || '%23856842';
-  return `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='28'%3E%3Cline x1='0' y1='27' x2='12' y2='27' stroke='${stroke}' stroke-opacity='0.36' stroke-width='1' stroke-dasharray='4,4'/%3E%3C/svg%3E")`;
+  if (rulingId === 'blank') return 'none';
+  if (rulingId === 'solid') {
+    return `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='${lh}'%3E%3Cline x1='0' y1='${lh - 1}' x2='12' y2='${lh - 1}' stroke='${stroke}' stroke-opacity='0.28' stroke-width='1'/%3E%3C/svg%3E")`;
+  }
+  if (rulingId === 'grid') {
+    const g = Math.max(18, Math.round(lh * 0.85));
+    return `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='${g}' height='${g}'%3E%3Cpath d='M ${g} 0 L 0 0 0 ${g}' fill='none' stroke='${stroke}' stroke-opacity='0.18' stroke-width='1'/%3E%3C/svg%3E")`;
+  }
+  if (rulingId === 'dots') {
+    const g = Math.max(16, Math.round(lh * 0.72));
+    return `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='${g}' height='${g}'%3E%3Ccircle cx='2' cy='${g - 2}' r='1.15' fill='${stroke}' fill-opacity='0.34'/%3E%3C/svg%3E")`;
+  }
+  return `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='${lh}'%3E%3Cline x1='0' y1='${lh - 1}' x2='12' y2='${lh - 1}' stroke='${stroke}' stroke-opacity='0.36' stroke-width='1' stroke-dasharray='4,4'/%3E%3C/svg%3E")`;
 }
 
-// Subtle paper fiber grain SVG overlay for rough parchment feel
+function makeDashedLineBg(strokeHexEncoded) {
+  return makePageRulingBg('dashed', strokeHexEncoded, 28);
+}
+
 const PARCHMENT_GRAIN_BG = "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)' opacity='0.065'/%3E%3C/svg%3E\")";
 const LINEN_WEAVE_BG = "repeating-linear-gradient(0deg,rgba(120,108,88,0.03) 0 1px,transparent 1px 6px),repeating-linear-gradient(90deg,rgba(120,108,88,0.03) 0 1px,transparent 1px 6px)";
 
@@ -3864,6 +4142,50 @@ function escMb(s) {
 
 function sanitizeFilename(s) {
   return String(s || '阿斯塔利亚存档').replace(/[\\/:*?"<>|\r\n]+/g, '_').trim() || '阿斯塔利亚存档';
+}
+
+function compressImageFileToDataUrl(doc, file, cb, maxDimOpt) {
+  if (!file || typeof FileReader === 'undefined') { cb(''); return; }
+  const isGif = /gif/i.test(file.type || file.name || '');
+  const maxDim = Math.max(120, Math.min(1200, Number(maxDimOpt) || 280));
+  const fr = new FileReader();
+  fr.onload = () => {
+    const rawUrl = String(fr.result || '');
+    if (!rawUrl) { cb(''); return; }
+    if ((isGif && rawUrl.length <= 240000) || (rawUrl.length <= 45000 && maxDim <= 300) || !doc || typeof Image === 'undefined') {
+      cb(rawUrl);
+      return;
+    }
+    try {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const scale = Math.min(1, maxDim / Math.max(img.width || maxDim, img.height || maxDim));
+          const w = Math.max(24, Math.round((img.width || maxDim) * scale));
+          const h = Math.max(24, Math.round((img.height || maxDim) * scale));
+          const canvas = doc.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext && canvas.getContext('2d');
+          if (!ctx) { cb(rawUrl.slice(0, 310000)); return; }
+          ctx.drawImage(img, 0, 0, w, h);
+          let out = '';
+          try { out = canvas.toDataURL('image/webp', 0.85); } catch (e) { out = ''; }
+          if (!out || out.length > 260000 || !out.startsWith('data:image/webp')) {
+            out = canvas.toDataURL('image/png');
+          }
+          cb(out || rawUrl);
+        } catch (e) {
+          cb(rawUrl);
+        }
+      };
+      img.onerror = () => cb(rawUrl);
+      img.src = rawUrl;
+    } catch (e) {
+      cb(rawUrl);
+    }
+  };
+  fr.readAsDataURL(file);
 }
 
 function ensureMemoBookStyles(doc) {
@@ -3886,54 +4208,90 @@ function ensureMemoBookStyles(doc) {
       opacity: 1;
       background: color-mix(in srgb, var(--theme-primary-bg, #967238) 14%, transparent);
     }
+    .aw-chat-memo-btn--armed {
+      opacity: 1;
+      border-color: rgba(214, 158, 62, 0.88);
+      background: color-mix(in srgb, #d49635 20%, transparent);
+      color: #b77718;
+      font-weight: 700;
+      box-shadow: 0 0 0 1px rgba(212, 150, 53, 0.25);
+    }
     #__aw_memo_toast__ {
       position: fixed; bottom: 72px; right: 18px; z-index: 99986;
-      display: none; align-items: center; gap: 8px; flex-wrap: wrap;
-      max-width: min(360px, calc(100vw - 24px));
-      padding: 8px 12px; border-radius: 10px;
-      border: 1px solid var(--theme-card-border, rgba(145, 114, 70, 0.52));
-      background: var(--theme-card-bg, rgba(248, 241, 226, 0.97));
+      display: none; flex-direction: column; align-items: stretch; gap: 6px;
+      max-width: min(372px, calc(100vw - 24px));
+      padding: 8px 11px; border-radius: 10px;
+      border: 1.5px solid var(--theme-card-border, rgba(165, 122, 54, 0.65));
+      background: var(--theme-card-bg, rgba(248, 241, 226, 0.98));
       color: var(--theme-text-primary, #2b2015);
       font-family: var(--aw-chat-font, "PingFang SC", "Microsoft YaHei", sans-serif);
-      font-size: 11.5px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
-      backdrop-filter: blur(5px);
+      font-size: 11.5px; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.24);
+      backdrop-filter: blur(6px);
+      touch-action: none;
+    }
+    .aw-mb-toast-drag {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      cursor: grab; user-select: none; font-size: 10px; opacity: 0.72;
+      padding-bottom: 3px;
+      border-bottom: 1px dashed color-mix(in srgb, var(--theme-card-border, rgba(145, 114, 70, 0.45)) 70%, transparent);
+    }
+    .aw-mb-toast-drag:active { cursor: grabbing; }
+    .aw-mb-toast-body {
+      display: flex; align-items: flex-start; gap: 8px;
+    }
+    .aw-mb-toast-actions {
+      display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap;
     }
     #__aw_memo_book__ {
       position: fixed; inset: 0; z-index: 99994;
       display: none; align-items: center; justify-content: center;
-      padding: 12px;
+      padding: 16px;
       background: rgba(14, 11, 8, 0.24);
-      backdrop-filter: blur(2px);
+      backdrop-filter: blur(1.5px);
       font-family: var(--aw-chat-font, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif);
       pointer-events: auto;
     }
-    /* Layer 1: Outer Desk Mat / Tray (底板案台) */
+    /* Transparent outer wrapper (no ugly dark workbench bars!) holding the pure physical book */
     .aw-mb-desk {
       position: relative;
-      width: min(920px, 97vw);
-      height: min(600px, 90vh);
+      width: min(868px, 96vw);
+      height: min(552px, 88vh);
       display: flex; flex-direction: column;
-      padding: 10px 14px 10px;
-      border-radius: 15px;
-      background:
-        radial-gradient(circle at 20% 15%, rgba(168, 128, 76, 0.14), transparent 55%),
-        radial-gradient(circle at 82% 85%, rgba(130, 92, 52, 0.16), transparent 52%),
-        linear-gradient(155deg, rgba(46, 35, 25, 0.96), rgba(31, 23, 16, 0.97));
-      border: 1px solid rgba(196, 158, 96, 0.42);
-      box-shadow: 0 24px 56px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 238, 204, 0.14);
+      background: transparent; border: none; box-shadow: none; padding: 0;
       box-sizing: border-box;
-      overflow: hidden;
+      overflow: visible;
     }
-    .aw-mb-topbar {
-      position: relative; z-index: 5;
-      display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;
-      padding: 0 2px 8px; color: #f6e7cb; font-size: 11.5px;
+    /* Discreet corner tabs clipped to upper-right of the leather book cover */
+    .aw-mb-corner-tabs {
+      position: absolute; top: -15px; right: 14px; z-index: 12;
+      display: inline-flex; align-items: center; gap: 6px;
     }
-    .aw-mb-top-title {
-      display: inline-flex; align-items: center; gap: 7px; font-weight: 800; letter-spacing: 0.4px;
-      color: #fde6ba;
+    .aw-mb-corner-btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+      height: 26px; padding: 0 9px; border-radius: 999px; cursor: pointer; font-family: inherit; font-size: 11px;
+      border: 1px solid rgba(218, 178, 108, 0.48);
+      background: rgba(58, 38, 22, 0.84);
+      color: #f7e7c8;
+      opacity: 0.72;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
+      transition: opacity 0.16s ease, transform 0.14s ease, background 0.16s ease;
     }
-    .aw-mb-top-actions {
+    .aw-mb-corner-btn:hover, .aw-mb-corner-btn--on {
+      opacity: 1; background: rgba(74, 48, 28, 0.96); color: #fffaf0;
+    }
+    /* Floating auto-tuck utility drawer popped only when requested */
+    .aw-mb-float-panel {
+      position: absolute; top: 18px; right: 12px; z-index: 15;
+      width: min(640px, calc(100vw - 44px));
+      display: flex; flex-direction: column; gap: 7px;
+      padding: 9px 11px; border-radius: 11px;
+      background: rgba(34, 24, 16, 0.94);
+      border: 1px solid rgba(214, 178, 114, 0.45);
+      color: #f6e7cb; font-size: 11px;
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.42);
+      backdrop-filter: blur(8px);
+    }
+    .aw-mb-drawer-row {
       display: flex; align-items: center; gap: 5px; flex-wrap: wrap;
     }
     .aw-mb-top-btn {
@@ -3946,18 +4304,6 @@ function ensureMemoBookStyles(doc) {
     .aw-mb-top-btn--on {
       background: rgba(214, 178, 114, 0.34); border-color: #fde6ba; color: #fffaf0; font-weight: 700;
     }
-    /* Sub-drawer directly below topbar (Fonts / Paper Textures / Stickers) */
-    .aw-mb-drawer {
-      position: relative; z-index: 6;
-      display: flex; flex-direction: column; gap: 6px;
-      margin: 0 2px 8px; padding: 8px 10px; border-radius: 9px;
-      background: rgba(24, 18, 13, 0.88);
-      border: 1px solid rgba(214, 178, 114, 0.36);
-      color: #f3e4c8; font-size: 10.5px;
-    }
-    .aw-mb-drawer-row {
-      display: flex; align-items: center; gap: 5px; flex-wrap: wrap;
-    }
     .aw-mb-chip {
       padding: 2px 8px; border-radius: 999px; font-size: 10.5px; cursor: pointer; font-family: inherit;
       border: 1px solid rgba(214, 178, 114, 0.34);
@@ -3968,51 +4314,65 @@ function ensureMemoBookStyles(doc) {
       border-color: #fde4af; background: rgba(214, 178, 114, 0.32); color: #fffaf0; font-weight: 700;
     }
     .aw-mb-stk-btn {
-      display: inline-flex; align-items: center; gap: 3px;
-      padding: 3px 7px; border-radius: 7px; cursor: grab; font-size: 11px; font-family: inherit;
-      border: 1px solid rgba(214, 178, 114, 0.28);
-      background: rgba(255, 248, 232, 0.08); color: #f6e7cb;
+      display: inline-flex; align-items: center; justify-content: center;
+      width: 28px; height: 28px; padding: 0; border-radius: 7px; cursor: grab; font-size: 16px;
+      border: 1px solid rgba(214, 178, 114, 0.26);
+      background: rgba(255, 248, 232, 0.08);
       user-select: none;
     }
-    .aw-mb-stk-btn:hover { background: rgba(214, 178, 114, 0.24); border-color: #fde4af; }
+    .aw-mb-stk-btn:hover { background: rgba(214, 178, 114, 0.24); border-color: #fde4af; transform: scale(1.08); }
+    .aw-mb-fav-wrap {
+      position: relative; display: inline-flex; align-items: center; justify-content: center;
+      width: 34px; height: 34px; border-radius: 7px; padding: 2px;
+      border: 1px solid rgba(214, 178, 114, 0.32); background: rgba(255, 248, 232, 0.08);
+      cursor: grab;
+    }
+    .aw-mb-fav-wrap:hover { border-color: #fde4af; transform: scale(1.06); }
+    .aw-mb-fav-img { width: 100%; height: 100%; object-fit: contain; border-radius: 4px; pointer-events: none; }
+    .aw-mb-fav-del {
+      position: absolute; top: -5px; right: -5px; width: 14px; height: 14px; padding: 0; border-radius: 50%;
+      border: 1px solid rgba(214, 178, 114, 0.6); background: rgba(28, 20, 14, 0.92); color: #fde6ba;
+      font-size: 9px; line-height: 1; cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+    }
+    .aw-mb-fav-del:hover { background: #a2322d; color: #fff; }
     .aw-mb-custom-emoji {
-      width: 68px; padding: 2px 6px; border-radius: 6px; font-size: 11px; font-family: inherit;
+      flex: 1; min-width: 140px; padding: 3px 8px; border-radius: 7px; font-size: 11px; font-family: inherit;
       border: 1px solid rgba(214, 178, 114, 0.4);
       background: rgba(255, 250, 240, 0.10); color: #fff8ea; outline: none;
     }
-    /* Layer 2: Stitched Hardcover Leather Jacket (精装书壳封皮) */
-    .aw-mb-desk-stage {
-      position: relative; flex: 1; min-height: 0;
-      display: flex; align-items: stretch; justify-content: center;
-      padding: 6px 14px 10px;
-      box-sizing: border-box;
+    .aw-mb-colordot {
+      width: 14px; height: 14px; border-radius: 50%; cursor: pointer; padding: 0;
+      border: 1.5px solid rgba(255, 255, 255, 0.45);
     }
+    .aw-mb-colordot--on {
+      border-color: #fde6ba; transform: scale(1.2); box-shadow: 0 0 0 1px #fde6ba;
+    }
+    /* Hardcover Stitched Leather Book Jacket */
     .aw-mb-jacket {
-      position: relative; flex: 1; min-height: 0; max-width: 856px;
+      position: relative; flex: 1; min-height: 0;
       display: flex; flex-direction: column;
       padding: 10px 12px 11px;
-      border-radius: 11px;
+      border-radius: 12px;
       background: linear-gradient(148deg, #64422a, #472e1c 52%, #593923);
-      border: 1.5px solid rgba(214, 172, 102, 0.52);
+      border: 1.5px solid rgba(214, 172, 102, 0.56);
       box-shadow:
-        0 14px 32px rgba(0, 0, 0, 0.44),
+        0 20px 50px rgba(0, 0, 0, 0.46),
         inset 0 0 0 1px rgba(255, 232, 186, 0.14);
       box-sizing: border-box;
     }
-    /* Stitched leather inner frame + ribbon bookmark tail */
     .aw-mb-jacket::before {
-      content: ""; position: absolute; inset: 4px; border-radius: 8px;
+      content: ""; position: absolute; inset: 4px; border-radius: 9px;
       border: 1px dashed rgba(232, 194, 128, 0.34);
       pointer-events: none;
     }
     .aw-mb-ribbon {
-      position: absolute; bottom: -10px; left: calc(50% - 7px); width: 14px; height: 20px; z-index: 4;
-      background: linear-gradient(180deg, #8e2e2a, #6c1f1c);
+      position: absolute; bottom: -12px; left: calc(50% - 7px); width: 14px; height: 22px; z-index: 4;
+      background: linear-gradient(180deg, #98302c, #6c1f1c);
       clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 72%, 0 100%);
       box-shadow: 0 3px 6px rgba(0, 0, 0, 0.35);
       pointer-events: none;
     }
-    /* Layer 3: Stacked Paper Spread (内部书页纸张) */
+    /* Dual-Page Stacked Paper Spread */
     .aw-mb-spread {
       position: relative; z-index: 2; flex: 1; min-height: 0;
       display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -4035,7 +4395,7 @@ function ensureMemoBookStyles(doc) {
     }
     .aw-mb-page {
       position: relative; min-height: 0; display: flex; flex-direction: column;
-      padding: 14px 20px 28px; overflow: hidden; box-sizing: border-box;
+      padding: 15px 20px 28px; overflow: hidden; box-sizing: border-box;
       font-family: var(--aw-mb-font, var(--aw-chat-font, "PingFang SC", "Microsoft YaHei", serif));
       background-color: var(--aw-mb-page-bg, #f3e5c7);
       color: var(--aw-mb-ink, #2d2013);
@@ -4084,7 +4444,44 @@ function ensureMemoBookStyles(doc) {
     .aw-mb-action-link:hover {
       background: color-mix(in srgb, var(--aw-mb-accent, #8f652c) 12%, transparent);
     }
-    /* Strict borderless dashed textarea overriding any SillyTavern global textarea CSS */
+    .aw-mb-action-link--share {
+      font-weight: 700;
+      border-bottom-color: var(--aw-mb-accent, #8f652c);
+    }
+    .aw-mb-action-link--armed {
+      background: var(--aw-mb-accent, #8f652c);
+      color: #fffaf0;
+      border-bottom: none;
+      border-radius: 999px;
+      padding: 2px 8px;
+      font-weight: 700;
+    }
+    .aw-mb-action-link--armed:hover {
+      background: var(--aw-mb-accent, #8f652c);
+      opacity: 0.92;
+    }
+    .aw-mb-share-box {
+      position: relative; z-index: 25;
+      margin-top: 6px; padding: 9px 10px; border-radius: 8px;
+      border: 1.5px solid var(--aw-mb-accent, #8f652c);
+      background: var(--aw-mb-page-bg, #f7eed6);
+      box-shadow: 0 10px 26px rgba(24, 16, 8, 0.28);
+      display: flex; flex-direction: column; gap: 6px;
+    }
+    .aw-mb-share-armed-bar {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;
+      padding: 4px 7px; border-radius: 6px; font-size: 10.5px; font-weight: 700;
+      background: color-mix(in srgb, var(--aw-mb-accent, #8f652c) 15%, transparent);
+      color: var(--aw-mb-ink, #2d2013);
+    }
+    .aw-mb-share-btns {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+    }
+    .aw-mb-share-note {
+      font-size: 10px; line-height: 1.5;
+      color: var(--aw-mb-muted, #70583d);
+    }
+    /* Strict borderless dashed textarea overriding all SillyTavern defaults */
     #__aw_memo_book__ textarea.aw-mb-paper,
     #__aw_memo_book__ textarea.aw-mb-paper:hover,
     #__aw_memo_book__ textarea.aw-mb-paper:focus,
@@ -4096,7 +4493,7 @@ function ensureMemoBookStyles(doc) {
       -webkit-appearance: none !important; appearance: none !important;
       box-sizing: border-box;
       font-family: var(--aw-mb-font, var(--aw-chat-font, "PingFang SC", "Microsoft YaHei", serif)) !important;
-      font-size: 12.5px; line-height: 28px;
+      font-size: var(--aw-mb-font-size, 14px) !important; line-height: var(--aw-mb-line-h, 28px) !important;
       color: var(--aw-mb-ink, #2d2013) !important;
       background-color: transparent !important;
       background-image: var(--aw-mb-line-bg, ${makeDashedLineBg('%23856842')});
@@ -4105,7 +4502,7 @@ function ensureMemoBookStyles(doc) {
     }
     #__aw_memo_book__ textarea.aw-mb-paper::placeholder {
       color: var(--aw-mb-muted, #70583d);
-      opacity: 0.65;
+      opacity: 0.78;
     }
     .aw-mb-index-scroll {
       position: relative; z-index: 2;
@@ -4153,11 +4550,6 @@ function ensureMemoBookStyles(doc) {
     }
     .aw-mb-page--left .aw-mb-pagenum { right: 18px; }
     .aw-mb-page--right .aw-mb-pagenum { left: 18px; }
-    .aw-mb-footer {
-      position: relative; z-index: 5;
-      display: flex; align-items: center; justify-content: space-between; gap: 8px;
-      padding: 6px 2px 0; font-size: 10.5px; color: #e8d5b3;
-    }
     .aw-mb-arch-box {
       position: relative; z-index: 2;
       flex: 1; min-height: 0; width: 100%; margin-top: 6px; padding: 6px 8px;
@@ -4177,47 +4569,96 @@ function ensureMemoBookStyles(doc) {
       border: 1px solid var(--aw-mb-accent, #8f652c);
       background: var(--aw-mb-accent, #8f652c); color: #fffaf0;
     }
-    /* Stickers overlay */
-    .aw-mb-sticker-layer {
-      position: absolute; inset: 0; pointer-events: none; z-index: 4; overflow: visible;
-    }
-    .aw-mb-desk > .aw-mb-sticker-layer { z-index: 7; }
-    .aw-mb-sticker {
-      position: absolute; transform-origin: center center; pointer-events: auto;
-      cursor: grab; user-select: none; line-height: 1; padding: 2px;
-      filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.25));
-      transition: filter 0.12s ease;
-    }
-    .aw-mb-sticker--sel {
-      outline: 1.5px dashed var(--aw-mb-accent, #e0af60);
-      border-radius: 8px;
-      background: rgba(255, 248, 224, 0.14);
-    }
-    .aw-mb-stk-ctrl {
-      position: absolute; top: -26px; left: 50%; transform: translateX(-50%);
-      display: inline-flex; align-items: center; gap: 3px; white-space: nowrap;
-      padding: 2px 5px; border-radius: 999px; z-index: 12;
-      background: rgba(24, 18, 12, 0.92); color: #fde6ba; font-size: 10px;
-      border: 1px solid rgba(214, 178, 114, 0.45);
-      box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
-    }
-    .aw-mb-stk-ctrl button {
-      background: transparent; border: none; color: inherit; cursor: pointer;
-      padding: 0 3px; font-size: 10px; line-height: 1.2;
-    }
-    .aw-mb-stk-ctrl button:hover { color: #ffffff; }
     .aw-mb-sync-box {
       margin-top: 6px; padding: 6px 8px; border-radius: 7px; font-size: 10.5px; line-height: 1.5;
       border: 1px dashed var(--aw-mb-border, rgba(130, 96, 52, 0.45));
       background: color-mix(in srgb, var(--aw-mb-accent, #8f652c) 7%, transparent);
     }
+    /* Stickers & Intuitive Transform Handles (Free Rotate + Corner Resize + Single Remove X) */
+    .aw-mb-sticker-layer {
+      position: absolute; inset: 0; pointer-events: none; z-index: 6; overflow: visible;
+    }
+    .aw-mb-sticker {
+      position: absolute; transform-origin: center center; pointer-events: auto;
+      display: inline-flex; align-items: center; justify-content: center;
+      width: max-content; max-width: none; box-sizing: border-box;
+      cursor: grab; user-select: none; padding: 4px 8px;
+      font-family: var(--aw-mb-font, var(--aw-chat-font, "PingFang SC", "Microsoft YaHei", serif));
+      filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.22));
+    }
+    .aw-mb-stk-txt {
+      display: block; width: 100%; max-width: 100%; white-space: pre-wrap; word-break: break-word;
+      line-height: 1.28; text-align: center; font-weight: 600;
+    }
+    .aw-mb-sticker img.aw-mb-stk-img {
+      display: block; width: 100%; height: 100%; object-fit: fill; pointer-events: none; border-radius: 6px;
+    }
+    .aw-mb-sticker--sel {
+      outline: 1.5px dashed var(--aw-mb-accent, #d8ab62);
+      border-radius: 7px;
+      background: rgba(255, 248, 224, 0.14);
+    }
+    .aw-mb-stk-rot-stem {
+      position: absolute; top: -15px; left: 50%; width: 1.5px; height: 15px; transform: translateX(-50%);
+      background: var(--aw-mb-accent, #d8ab62); pointer-events: none;
+    }
+    .aw-mb-stk-rot-knob {
+      position: absolute; top: -25px; left: 50%; width: 12px; height: 12px; transform: translateX(-50%);
+      border-radius: 50%; cursor: grab;
+      background: #fff8ea; border: 2px solid var(--aw-mb-accent, #8f652c);
+      box-shadow: 0 2px 5px rgba(0, 0, 0, 0.35);
+    }
+    .aw-mb-stk-del-x {
+      position: absolute; top: -9px; right: -9px; width: 17px; height: 17px; padding: 0;
+      border-radius: 50%; cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+      font-size: 10px; line-height: 1; font-weight: 800;
+      background: rgba(34, 24, 16, 0.92); color: #fde6ba;
+      border: 1px solid rgba(214, 178, 114, 0.65);
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+    }
+    .aw-mb-stk-del-x:hover { background: #a2322d; color: #fff; }
+    .aw-mb-stk-resize-grip {
+      position: absolute; bottom: -8px; right: -8px; width: 16px; height: 16px;
+      border-radius: 4px; cursor: nwse-resize; display: inline-flex; align-items: center; justify-content: center;
+      font-size: 11px; line-height: 1; font-weight: 700;
+      background: rgba(34, 24, 16, 0.88); color: #fde6ba;
+      border: 1px solid rgba(214, 178, 114, 0.55);
+      box-shadow: 0 2px 5px rgba(0, 0, 0, 0.32);
+    }
+    .aw-mb-stk-w-grip {
+      position: absolute; top: 50%; right: -8px; width: 12px; height: 22px; transform: translateY(-50%);
+      border-radius: 4px; cursor: ew-resize; display: inline-flex; align-items: center; justify-content: center;
+      font-size: 9px; line-height: 1; font-weight: 700;
+      background: rgba(34, 24, 16, 0.88); color: #fde6ba;
+      border: 1px solid rgba(214, 178, 114, 0.55);
+      box-shadow: 0 2px 5px rgba(0, 0, 0, 0.3);
+    }
+    .aw-mb-stk-h-grip {
+      position: absolute; bottom: -8px; left: 50%; width: 22px; height: 12px; transform: translateX(-50%);
+      border-radius: 4px; cursor: ns-resize; display: inline-flex; align-items: center; justify-content: center;
+      font-size: 9px; line-height: 1; font-weight: 700;
+      background: rgba(34, 24, 16, 0.88); color: #fde6ba;
+      border: 1px solid rgba(214, 178, 114, 0.55);
+      box-shadow: 0 2px 5px rgba(0, 0, 0, 0.3);
+    }
+    .aw-mb-stk-bar {
+      position: absolute; top: calc(100% + 12px); left: 50%; transform: translateX(-50%); z-index: 12;
+      display: inline-flex; align-items: center; gap: 4px; padding: 3px 7px; border-radius: 999px;
+      background: rgba(34, 24, 16, 0.94); border: 1px solid rgba(214, 178, 114, 0.52);
+      color: #fde6ba; font-size: 10px; white-space: nowrap; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.38);
+    }
+    .aw-mb-stk-bar button {
+      background: rgba(255, 248, 224, 0.12); color: #fde6ba; border: none; border-radius: 4px;
+      padding: 1px 5px; font-size: 10px; font-weight: 700; cursor: pointer; font-family: inherit;
+    }
+    .aw-mb-stk-bar button:hover { background: rgba(214, 178, 114, 0.32); }
     @media (max-width: 640px) {
-      .aw-mb-desk { width: 97vw; height: 88vh; padding: 8px; }
-      .aw-mb-desk-stage { padding: 4px; }
+      .aw-mb-desk { width: 96vw; height: 86vh; }
       .aw-mb-jacket { padding: 7px; }
       .aw-mb-spread { grid-template-columns: minmax(0, 1fr); }
       .aw-mb-spine { display: none; }
       .aw-mb-page--hidden-sm { display: none; }
+      .aw-mb-float-panel { right: 6px; width: calc(100vw - 32px); }
     }
   `;
   if (!prev) (doc.head || doc.documentElement).appendChild(st);
@@ -4232,26 +4673,63 @@ function createMemoBookController(host, options) {
     toastEl: null,
     toastTimer: null,
     open: false,
+    panelOpen: false, // Clean pure book by default; corner toggle opens quick settings/stickers
     archiveMode: false,
     archiveMsg: '',
-    drawerTab: '', // '', 'style', 'stickers'
+    drawerTab: 'stickers', // 'style' | 'stickers' inside collapsible panel
     stickerCat: 'wiki',
     stickerTargetPref: 'auto', // 'auto' | 'left' | 'right' | 'desk'
+    customTextColor: '#2d2013',
     selectedStickerId: '',
+    exportIncludeImages: false,
     importGroupDraft: '',
-    importSyncChoice: null, // null -> follow current memo.syncCodex, else boolean
+    importSyncChoice: null,
     editingGroupId: '',
     fontId: 'serif',
     textureId: 'rough_parchment',
+    rulingId: 'dashed',
+    fontSize: 14,
+    customFontName: '',
+    customFontSrc: '',
+    customBgSrc: '',
+    customBgMode: 'veil', // 'veil' | 'clear' | 'tile'
     prefsLoaded: false,
     spreadIdx: 0,
     mobilePageOffset: 0,
     focusTermName: '',
     onlyAnnotated: false,
+    shareMenuTerm: '',
+    toastKind: '', // '' | 'unlock' | 'share'
+    toastDismissed: false,
+    lastSharePreviewUrl: '',
+    lastShareDownloadName: '',
+    lastShareBlob: null,
     saveTimer: null,
     destroyed: false,
     pollTimer: null
   };
+
+  function estimateShareTextStats(noteText, name, stamp) {
+    const body = String(noteText || '').trim();
+    const visible = body.replace(/\s+/g, '');
+    const charCount = Array.from(visible).length;
+    const headerSample = `${String(name || '')}${String(stamp || '')}${body}`;
+    let cjk = 0;
+    let other = 0;
+    for (const ch of Array.from(headerSample)) {
+      if (/[\u3000-\u9fff\uff00-\uffef]/.test(ch)) cjk += 1;
+      else if (!/\s/.test(ch)) other += 1;
+    }
+    const textBodyTokens = Math.max(12, Math.ceil(cjk * 1.6 + other * 0.45));
+    const totalTextModeTokens = 42 + textBodyTokens;
+    const totalImgCompanionTokens = 52 + (body ? textBodyTokens : 0);
+    return {
+      charCount,
+      textBodyTokens,
+      totalTextModeTokens,
+      totalImgCompanionTokens
+    };
+  }
 
   function isEnabled() {
     return typeof opts.getEnabled === 'function' ? Boolean(opts.getEnabled()) : true;
@@ -4277,6 +4755,12 @@ function createMemoBookController(host, options) {
         const p = JSON.parse(raw);
         if (p && MB_FONTS[p.fontId]) MB.fontId = p.fontId;
         if (p && MB_TEXTURES[p.textureId]) MB.textureId = p.textureId;
+        if (p && MB_RULINGS[p.rulingId]) MB.rulingId = p.rulingId;
+        if (p && isFinite(Number(p.fontSize))) MB.fontSize = Math.max(11, Math.min(26, Math.round(Number(p.fontSize))));
+        if (p && typeof p.customFontName === 'string') MB.customFontName = p.customFontName.slice(0, 80);
+        if (p && typeof p.customFontSrc === 'string') MB.customFontSrc = p.customFontSrc.slice(0, 1800000);
+        if (p && typeof p.customBgSrc === 'string') MB.customBgSrc = p.customBgSrc.slice(0, 600000);
+        if (p && (p.customBgMode === 'veil' || p.customBgMode === 'clear' || p.customBgMode === 'tile')) MB.customBgMode = p.customBgMode;
       }
     } catch (e) { /* ignore */ }
   }
@@ -4284,12 +4768,72 @@ function createMemoBookController(host, options) {
   function saveBookPrefs(doc) {
     const st = getStorage(doc);
     if (!st) return;
+    const payload = {
+      fontId: MB.fontId,
+      textureId: MB.textureId,
+      rulingId: MB.rulingId,
+      fontSize: MB.fontSize,
+      customFontName: MB.customFontName,
+      customFontSrc: MB.customFontSrc,
+      customBgSrc: MB.customBgSrc,
+      customBgMode: MB.customBgMode
+    };
     try {
-      st.setItem(MB_PREFS_KEY, JSON.stringify({
-        fontId: MB.fontId,
-        textureId: MB.textureId
-      }));
-    } catch (e) { /* ignore */ }
+      st.setItem(MB_PREFS_KEY, JSON.stringify(payload));
+    } catch (e) {
+      // Fallback: if oversized custom data URL overflows localStorage, preserve lighter prefs without bulky inline data URI
+      try {
+        st.setItem(MB_PREFS_KEY, JSON.stringify(Object.assign({}, payload, {
+          customFontSrc: payload.customFontSrc.startsWith('data:') ? '' : payload.customFontSrc,
+          customBgSrc: payload.customBgSrc.length > 180000 ? '' : payload.customBgSrc
+        })));
+      } catch (e2) { /* ignore */ }
+    }
+  }
+
+  function hexToRgba(hex, alpha) {
+    const clean = String(hex || '').trim().replace(/^#/, '');
+    if (/^[0-9a-f]{6}$/i.test(clean)) {
+      const r = parseInt(clean.slice(0, 2), 16);
+      const g = parseInt(clean.slice(2, 4), 16);
+      const b = parseInt(clean.slice(4, 6), 16);
+      return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+    }
+    return `rgba(243, 229, 199, ${alpha})`;
+  }
+
+  function getActiveFontStack() {
+    const base = (MB_FONTS[MB.fontId] || MB_FONTS.serif).stack;
+    if (MB.customFontName) {
+      const safeName = MB.customFontName.replace(/["'\\;]/g, '');
+      return `"${safeName}", ${base}`;
+    }
+    return base;
+  }
+
+  function syncCustomFontTag(doc) {
+    if (!doc || !doc.head) return;
+    const oldStyle = doc.getElementById('__aw_mb_custom_font__');
+    const oldLink = doc.getElementById('__aw_mb_custom_font_css__');
+    if (MB.customFontSrc && /^https?:\/\/.+\.css/i.test(MB.customFontSrc)) {
+      if (oldStyle && oldStyle.remove) oldStyle.remove();
+      const lnk = oldLink || doc.createElement('link');
+      lnk.id = '__aw_mb_custom_font_css__';
+      lnk.rel = 'stylesheet';
+      lnk.href = MB.customFontSrc;
+      if (!oldLink) doc.head.appendChild(lnk);
+    } else if (MB.customFontSrc && MB.customFontName && /^(?:data:|https?:\/\/|\/)/i.test(MB.customFontSrc)) {
+      if (oldLink && oldLink.remove) oldLink.remove();
+      const st = oldStyle || doc.createElement('style');
+      st.id = '__aw_mb_custom_font__';
+      const safeFam = MB.customFontName.replace(/["'\\;]/g, '');
+      const safeUrl = MB.customFontSrc.replace(/["'\\]/g, '');
+      st.textContent = `@font-face { font-family: "${safeFam}"; src: url("${safeUrl}"); font-display: swap; }`;
+      if (!oldStyle) doc.head.appendChild(st);
+    } else {
+      if (oldStyle && oldStyle.remove) oldStyle.remove();
+      if (oldLink && oldLink.remove) oldLink.remove();
+    }
   }
 
   function findHostDoc() {
@@ -4356,17 +4900,59 @@ function createMemoBookController(host, options) {
     } catch (e) { /* ignore */ }
   }
 
-  function applyBookTypographyAndPaper(el) {
+  function applyBookTypographyAndPaper(el, doc) {
     if (!el || !el.style || typeof el.style.setProperty !== 'function') return;
-    const f = MB_FONTS[MB.fontId] || MB_FONTS.serif;
+    syncCustomFontTag(doc || MB.doc);
     const t = MB_TEXTURES[MB.textureId] || MB_TEXTURES.rough_parchment;
-    el.style.setProperty('--aw-mb-font', f.stack);
+    const fs = Math.max(11, Math.min(26, Math.round(Number(MB.fontSize) || 14)));
+    const lh = Math.max(22, Math.round(fs * 2));
+    el.style.setProperty('--aw-mb-font', getActiveFontStack());
+    el.style.setProperty('--aw-mb-font-size', `${fs}px`);
+    el.style.setProperty('--aw-mb-line-h', `${lh}px`);
     el.style.setProperty('--aw-mb-page-bg', t.pageBg);
     el.style.setProperty('--aw-mb-ink', t.ink);
     el.style.setProperty('--aw-mb-muted', t.muted);
     el.style.setProperty('--aw-mb-accent', t.accent);
     el.style.setProperty('--aw-mb-border', t.border);
-    el.style.setProperty('--aw-mb-line-bg', makeDashedLineBg(t.lineStroke));
+    el.style.setProperty('--aw-mb-line-bg', makePageRulingBg(MB.rulingId, t.lineStroke, lh));
+  }
+
+  function applyCustomPageBackground(modal) {
+    if (!modal || !MB.customBgSrc) return;
+    const t = MB_TEXTURES[MB.textureId] || MB_TEXTURES.rough_parchment;
+    const safeBg = String(MB.customBgSrc).replace(/["'\\]/g, '');
+    const pages = modal.querySelectorAll ? modal.querySelectorAll('.aw-mb-page') : [];
+    const alpha = MB.customBgMode === 'clear' ? 0.56 : (MB.customBgMode === 'tile' ? 0.62 : 0.80);
+    const veil = hexToRgba(t.pageBg, alpha);
+    pages.forEach(pg => {
+      if (!pg || !pg.style) return;
+      pg.style.backgroundImage = `linear-gradient(to bottom, ${veil}, ${veil}), url("${safeBg}")`;
+      if (MB.customBgMode === 'tile') {
+        pg.style.backgroundRepeat = 'repeat';
+        pg.style.backgroundSize = '220px auto';
+        pg.style.backgroundPosition = 'top left';
+      } else {
+        pg.style.backgroundRepeat = 'no-repeat';
+        pg.style.backgroundSize = 'cover';
+        pg.style.backgroundPosition = 'center center';
+      }
+    });
+  }
+
+  function syncChatBarShareBadge(btn) {
+    if (!btn) return;
+    const active = loadMemoShare(host);
+    const armed = Boolean(active && active.active && active.name);
+    if (typeof btn.setAttribute === 'function') {
+      btn.setAttribute('class', armed ? 'aw-chat-memo-btn aw-chat-memo-btn--armed interactable' : 'aw-chat-memo-btn interactable');
+      btn.setAttribute(
+        'title',
+        armed
+          ? `✅ 已启用下轮递送手账：「${active.name}」（${active.mode === 'image' ? '快照+文字' : '纯文字'}），点此打开查看或取消启用`
+          : '打开阿斯塔利亚天象日记本（记录旅途天象与同伴记忆 · 零Token · 支持跨存档同步）'
+      );
+    }
+    btn.textContent = armed ? '📓✦' : '📓';
   }
 
   function ensureChatBarBtn() {
@@ -4383,13 +4969,11 @@ function createMemoBookController(host, options) {
       btn = doc.createElement('button');
       btn.type = 'button';
       btn.id = '__aw_chat_memo_btn__';
-      btn.setAttribute('class', 'aw-chat-memo-btn interactable');
       btn.setAttribute('data-aw-ignore', '1');
-      btn.setAttribute('title', '打开阿斯塔利亚天象日记本（记录旅途天象与同伴记忆 · 零Token · 支持跨存档同步）');
-      btn.textContent = '📓';
       btn.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
-        openBook();
+        const active = loadMemoShare(host);
+        openBook(active && active.active && active.name ? active.name : '');
       };
       if (anchor.id === 'rightSendForm' && anchor.firstChild && typeof anchor.insertBefore === 'function') {
         anchor.insertBefore(btn, anchor.firstChild);
@@ -4397,6 +4981,7 @@ function createMemoBookController(host, options) {
         anchor.appendChild(btn);
       }
     }
+    syncChatBarShareBadge(btn);
     btn.style.display = 'inline-flex';
     MB.chatBtn = btn;
   }
@@ -4463,6 +5048,8 @@ function createMemoBookController(host, options) {
         region: fallbackReg
       });
     });
+    const saveLbl = typeof opts.getSaveLabel === 'function' ? opts.getSaveLabel() : '';
+    if (saveLbl) saveMemoVaultSnapshot(host, saveLbl, loadMemoBook(host));
   }
 
   function buildSceneDraft(phenomName, kind) {
@@ -4496,77 +5083,179 @@ function createMemoBookController(host, options) {
     return lines.join('\n');
   }
 
-  function renderStickersForTarget(stickers, targetKey) {
+  function renderStickersForTarget(stickers, targetKey, favMapOpt) {
     const list = (stickers || []).filter(s => s && s.target === targetKey);
     if (!list.length) return '';
+    const favMap = favMapOpt || {};
     return `<div class="aw-mb-sticker-layer" data-aw-mb-stklayer="${escMb(targetKey)}">` +
       list.map(s => {
         const isSel = MB.selectedStickerId === s.id;
-        const styleStr = `left:${s.xPct}%;top:${s.yPct}%;font-size:${s.size}px;transform:translate(-50%,-50%) rotate(${s.rot}deg);`;
-        const ctrl = isSel
-          ? `<span class="aw-mb-stk-ctrl" data-aw-mb-stkctrl="1">
-              <button type="button" data-aw-mb-stkact="smaller:${escMb(s.id)}" title="缩小贴纸">－</button>
-              <button type="button" data-aw-mb-stkact="bigger:${escMb(s.id)}" title="放大贴纸">＋</button>
-              <button type="button" data-aw-mb-stkact="rot:${escMb(s.id)}" title="旋转一点">↻</button>
-              <button type="button" data-aw-mb-stkact="del:${escMb(s.id)}" title="撕下贴纸">✕</button>
-            </span>`
+        const resolvedSrc = s.src || (s.favId && favMap[s.favId]) || '';
+        const isImg = s.kind === 'image' && Boolean(resolvedSrc);
+        const isText = s.kind === 'text';
+        const hasBoxW = isFinite(Number(s.boxW)) && Number(s.boxW) > 0;
+        const hasBoxH = isFinite(Number(s.boxH)) && Number(s.boxH) > 0;
+        let dimStyle = '';
+        if (isImg) {
+          dimStyle = `width:${s.size}px;${hasBoxH ? `height:${s.boxH}px;` : ''}`;
+        } else {
+          const wCss = hasBoxW ? `width:${s.boxW}px;` : 'max-width:440px;';
+          const hCss = hasBoxH ? `min-height:${s.boxH}px;` : '';
+          dimStyle = `${wCss}${hCss}font-size:${s.size}px;${s.color ? `color:${escMb(s.color)};` : ''}`;
+        }
+        const styleStr = `left:${s.xPct}%;top:${s.yPct}%;${dimStyle}transform:translate(-50%,-50%) rotate(${s.rot}deg);`;
+        const handles = isSel
+          ? `<span class="aw-mb-stk-rot-stem"></span><span class="aw-mb-stk-rot-knob" data-aw-mb-stkrot="${escMb(s.id)}" title="按住围绕中心自由旋转（支持倒转）"></span><button type="button" class="aw-mb-stk-del-x" data-aw-mb-stkdel="${escMb(s.id)}" title="撕下贴纸">✕</button><span class="aw-mb-stk-w-grip" data-aw-mb-stkw="${escMb(s.id)}" title="按住左右拉宽/拉窄排版宽度">↔</span><span class="aw-mb-stk-h-grip" data-aw-mb-stkh="${escMb(s.id)}" title="按住上下拉伸高度">↕</span><span class="aw-mb-stk-resize-grip" data-aw-mb-stksize="${escMb(s.id)}" title="按住斜拉自由放大/缩小字号与尺寸">↘</span>`
           : '';
-        return `<span class="aw-mb-sticker${isSel ? ' aw-mb-sticker--sel' : ''}" data-aw-mb-stkid="${escMb(s.id)}" style="${styleStr}" title="${escMb(s.label || s.emoji)}（可拖拽移动，点击缩放/撕下）">${ctrl}${escMb(s.emoji)}</span>`;
+        const bodyHtml = isImg
+          ? `<img class="aw-mb-stk-img" src="${escMb(resolvedSrc)}" alt="${escMb(s.label || '贴图')}" draggable="false">`
+          : (isText ? `<span class="aw-mb-stk-txt">${escMb(s.emoji)}</span>` : escMb(s.emoji));
+        let selBar = '';
+        if (isSel) {
+          const colorBtns = isText
+            ? MB_TEXT_COLORS.map(c => `<button type="button" class="aw-mb-colordot${s.color === c.id ? ' aw-mb-colordot--on' : ''}" style="background:${c.id}" data-aw-mb-stkrecolor="${escMb(s.id)}:${c.id}" title="直接换色：${c.label}"></button>`).join('') +
+              `<input type="color" value="${escMb(/^#[0-9a-f]{6}$/i.test(String(s.color || '')) ? s.color : '#2d2013')}" data-aw-mb-stkcolpick="${escMb(s.id)}" title="自选任意字体颜色" style="width:18px;height:16px;padding:0;border:none;background:transparent;cursor:pointer">`
+            : '';
+          const stepVal = isImg ? 12 : 2;
+          const resetBtn = (hasBoxW || hasBoxH)
+            ? `<button type="button" data-aw-mb-stkreset="${escMb(s.id)}" title="还原默认自适应宽高">↺</button>`
+            : '';
+          selBar = `<span class="aw-mb-stk-bar" data-aw-mb-stkbar="1">${colorBtns}<button type="button" data-aw-mb-stkfs="${escMb(s.id)}:-${stepVal}" title="缩小字号/尺寸">${isImg ? '🔍-' : 'A-'}</button><span style="opacity:0.78">${s.size}</span><button type="button" data-aw-mb-stkfs="${escMb(s.id)}:${stepVal}" title="放大字号/尺寸">${isImg ? '🔍+' : 'A+'}</button>${resetBtn}</span>`;
+        }
+        const cls = `aw-mb-sticker${isText ? ' aw-mb-sticker--text' : ''}${isSel ? ' aw-mb-sticker--sel' : ''}`;
+        return `<span class="${cls}" data-aw-mb-stkid="${escMb(s.id)}" style="${styleStr}" title="拖拽移动 · 点选后可旋转/横竖拉伸/换色缩放">${handles}${bodyHtml}${selBar}</span>`;
       }).join('') +
       '</div>';
   }
 
-  function renderDrawerHtml() {
+  function renderFloatingPanelHtml(curPhenom, spreadIdx, maxSpread, favList) {
+    if (!MB.panelOpen) return '';
+    let tabBody = '';
     if (MB.drawerTab === 'style') {
       const fontChips = Object.values(MB_FONTS).map(f =>
-        `<button type="button" class="aw-mb-chip${MB.fontId === f.id ? ' aw-mb-chip--on' : ''}" style="font-family:${escMb(f.stack)}" data-aw-mb-font="${escMb(f.id)}">${escMb(f.label)}</button>`
+        `<button type="button" class="aw-mb-chip${MB.fontId === f.id && !MB.customFontName ? ' aw-mb-chip--on' : ''}" style="font-family:${escMb(f.stack)}" data-aw-mb-font="${escMb(f.id)}">${escMb(f.label)}</button>`
       ).join('');
       const texChips = Object.values(MB_TEXTURES).map(t =>
         `<button type="button" class="aw-mb-chip${MB.textureId === t.id ? ' aw-mb-chip--on' : ''}" data-aw-mb-tex="${escMb(t.id)}"><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${t.pageBg};border:1px solid rgba(255,255,255,0.45);vertical-align:-1px;margin-right:4px"></span>${escMb(t.label)}</button>`
       ).join('');
-      return `<div class="aw-mb-drawer" data-aw-mb-drawer="style">
-        <div class="aw-mb-drawer-row"><span style="opacity:0.78">✒️ 书写字体：</span>${fontChips}</div>
-        <div class="aw-mb-drawer-row"><span style="opacity:0.78">📜 书页纸纹：</span>${texChips}</div>
-      </div>`;
-    }
-    if (MB.drawerTab === 'stickers') {
+      const rulingChips = Object.values(MB_RULINGS).map(r =>
+        `<button type="button" class="aw-mb-chip${MB.rulingId === r.id ? ' aw-mb-chip--on' : ''}" data-aw-mb-ruling="${escMb(r.id)}">${escMb(r.label)}</button>`
+      ).join('');
+      const sizePresets = [
+        { sz: 12, label: '小 12' },
+        { sz: 14, label: '标准 14' },
+        { sz: 16, label: '舒适 16' },
+        { sz: 19, label: '大号 19' },
+        { sz: 22, label: '特大 22' }
+      ].map(sp =>
+        `<button type="button" class="aw-mb-chip${MB.fontSize === sp.sz ? ' aw-mb-chip--on' : ''}" data-aw-mb-fspreset="${sp.sz}">${sp.label}</button>`
+      ).join('');
+      const bgModeChips = MB.customBgSrc ? [
+        { id: 'veil', label: '淡雅垫底' },
+        { id: 'clear', label: '轻纱透图' },
+        { id: 'tile', label: '平铺纸纹' }
+      ].map(m =>
+        `<button type="button" class="aw-mb-chip${MB.customBgMode === m.id ? ' aw-mb-chip--on' : ''}" data-aw-mb-bgmode="${m.id}">${m.label}</button>`
+      ).join('') : '';
+
+      tabBody = `<div class="aw-mb-drawer-row"><span style="opacity:0.78">✒️ 字体：</span>${fontChips}${MB.customFontName ? `<span class="aw-mb-chip aw-mb-chip--on">✨ ${escMb(MB.customFontName)}</span>` : ''}</div>
+        <div class="aw-mb-drawer-row">
+          <span style="opacity:0.78">🔎 字号：</span>
+          <button type="button" class="aw-mb-chip" data-aw-mb-fsdelta="-1">A-</button>
+          <input type="range" min="11" max="26" step="1" value="${MB.fontSize}" data-aw-mb-fsrange="1" style="width:92px;accent-color:#d8ab62;cursor:pointer">
+          <span style="min-width:34px;text-align:center;font-weight:700;color:#fde6ba" data-aw-mb-fslbl="1">${MB.fontSize}px</span>
+          <button type="button" class="aw-mb-chip" data-aw-mb-fsdelta="1">A+</button>
+          ${sizePresets}
+        </div>
+        <div class="aw-mb-drawer-row"><span style="opacity:0.78">📃 纸页格式：</span>${rulingChips}</div>
+        <div class="aw-mb-drawer-row"><span style="opacity:0.78">📜 纸纹配色：</span>${texChips}</div>
+        <div class="aw-mb-drawer-row">
+          <span style="opacity:0.78">🔤 导入字体：</span>
+          <input type="text" class="aw-mb-custom-emoji" style="min-width:170px" data-aw-mb-cfont-inp="1" value="${escMb(MB.customFontSrc || MB.customFontName || '')}" placeholder="输入系统字体名（如 霞鹜文楷）或字体 CSS 链接…">
+          <button type="button" class="aw-mb-chip aw-mb-chip--on" data-aw-mb-act="apply-cfont">套用</button>
+          <button type="button" class="aw-mb-chip" data-aw-mb-act="pick-cfont-file" title="导入本地 .ttf / .otf / .woff2 字体文件">📁 上传字体文件</button>
+          ${(MB.customFontName || MB.customFontSrc) ? '<button type="button" class="aw-mb-chip" data-aw-mb-act="clear-cfont">↺ 还原</button>' : ''}
+        </div>
+        <div class="aw-mb-drawer-row">
+          <span style="opacity:0.78">🖼️ 导入底图/纸纹：</span>
+          <input type="text" class="aw-mb-custom-emoji" style="min-width:160px" data-aw-mb-cbg-inp="1" value="${escMb(MB.customBgSrc && !MB.customBgSrc.startsWith('data:') ? MB.customBgSrc : '')}" placeholder="粘贴底图/平铺纸纹 URL，或点右侧上传…">
+          <button type="button" class="aw-mb-chip aw-mb-chip--on" data-aw-mb-act="apply-cbg">套用</button>
+          <button type="button" class="aw-mb-chip" data-aw-mb-act="pick-cbg-file">🖼️ 上传图片</button>
+          ${bgModeChips}
+          ${MB.customBgSrc ? '<button type="button" class="aw-mb-chip" data-aw-mb-act="clear-cbg">✖ 清除底图</button>' : ''}
+        </div>`;
+    } else if (MB.drawerTab === 'stickers') {
       const cats = Object.keys(MB_STICKER_PACKS);
-      const curCat = MB_STICKER_PACKS[MB.stickerCat] || MB_STICKER_PACKS.wiki;
+      const favCount = (favList && favList.length) || 0;
       const catTabs = cats.map(k =>
         `<button type="button" class="aw-mb-chip${MB.stickerCat === k ? ' aw-mb-chip--on' : ''}" data-aw-mb-stkcat="${escMb(k)}">${escMb(MB_STICKER_PACKS[k].label)}</button>`
-      ).join('');
+      ).join('') + `<button type="button" class="aw-mb-chip${MB.stickerCat === 'fav' ? ' aw-mb-chip--on' : ''}" data-aw-mb-stkcat="fav">❤️ 常用表情(${favCount})</button>`;
       const targets = [
-        { id: 'auto', label: '当前聚焦页' },
+        { id: 'auto', label: '当前页' },
         { id: 'left', label: '左页' },
         { id: 'right', label: '右页' },
-        { id: 'desk', label: '案台底板' }
+        { id: 'desk', label: '皮壳边' }
       ].map(tg =>
         `<button type="button" class="aw-mb-chip${MB.stickerTargetPref === tg.id ? ' aw-mb-chip--on' : ''}" data-aw-mb-stktgt="${tg.id}">${tg.label}</button>`
       ).join('');
-      const itemsHtml = curCat.items.map(it =>
-        `<button type="button" class="aw-mb-stk-btn" draggable="true" data-aw-mb-addstk="${escMb(it.emoji)}:${escMb(it.label)}" title="点击贴上或直接拖到书页/案台">${escMb(it.emoji)} <span style="opacity:0.78;font-size:10px">${escMb(it.label)}</span></button>`
+
+      let itemsHtml = '';
+      if (MB.stickerCat === 'fav') {
+        itemsHtml = favCount
+          ? favList.map(fv => `<span class="aw-mb-fav-wrap" draggable="true" data-aw-mb-usefav="${escMb(fv.id)}" title="${escMb(fv.label)}（点击或拖进书页）"><img class="aw-mb-fav-img" src="${escMb(fv.src)}" alt="${escMb(fv.label)}"><button type="button" class="aw-mb-fav-del" data-aw-mb-delfav="${escMb(fv.id)}" title="从常用库移除">×</button></span>`).join('')
+          : '<span style="opacity:0.72;font-size:10.5px">尚未上传常用表情包，点击下方「🖼️ 上传常用表情包」即可跨存档永久收藏并随时拖入书页～（直接 Ctrl+V 粘贴只做一次性贴图，不进常用栏）</span>';
+      } else {
+        const curCat = MB_STICKER_PACKS[MB.stickerCat] || MB_STICKER_PACKS.wiki;
+        itemsHtml = curCat.items.map(it =>
+          `<button type="button" class="aw-mb-stk-btn" draggable="true" data-aw-mb-addstk="${escMb(it.emoji)}:${escMb(it.label)}" title="${escMb(it.label)}（点击贴上或直接拖到书页）">${escMb(it.emoji)}</button>`
+        ).join('');
+      }
+
+      const colorDots = MB_TEXT_COLORS.map(c =>
+        `<button type="button" class="aw-mb-colordot${MB.customTextColor === c.id ? ' aw-mb-colordot--on' : ''}" style="background:${c.id}" data-aw-mb-txtcol="${c.id}" title="手写便签字色：${c.label}"></button>`
       ).join('');
-      return `<div class="aw-mb-drawer" data-aw-mb-drawer="stickers">
-        <div class="aw-mb-drawer-row" style="justify-content:space-between">
-          <span style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap"><span>🎨 贴纸包：</span>${catTabs}</span>
-          <span style="display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap"><span style="opacity:0.75">贴到：</span>${targets}</span>
+      tabBody = `<div class="aw-mb-drawer-row" style="justify-content:space-between">
+          <span style="display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap">${catTabs}</span>
+          <span style="display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap"><span style="opacity:0.75">贴至：</span>${targets}</span>
         </div>
-        <div class="aw-mb-drawer-row">${itemsHtml}
-          <span style="display:inline-flex;align-items:center;gap:4px;margin-left:auto">
-            <input type="text" class="aw-mb-custom-emoji" data-aw-mb-customemoji="1" placeholder="自选表情…">
-            <button type="button" class="aw-mb-chip" data-aw-mb-act="add-custom-emoji">＋ 贴上</button>
-          </span>
-        </div>
-      </div>`;
+        <div class="aw-mb-drawer-row">${itemsHtml}</div>
+        <div class="aw-mb-drawer-row">
+          <input type="text" class="aw-mb-custom-emoji" data-aw-mb-customemoji="1" placeholder="写短句/颜文字，或 Ctrl+V 临时贴图/贴图网址…">
+          <span style="display:inline-flex;align-items:center;gap:4px">${colorDots}</span>
+          <button type="button" class="aw-mb-chip aw-mb-chip--on" data-aw-mb-act="add-custom-emoji">＋ 贴上</button>
+          <button type="button" class="aw-mb-chip" data-aw-mb-act="pick-stk-img" title="上传图片并永久加入「❤️ 常用表情」库，跨存档全局可用">🖼️ 上传常用表情包</button>
+        </div>`;
     }
-    return '';
+
+    return `<div class="aw-mb-float-panel" data-aw-mb-panel="1">
+      <div class="aw-mb-drawer-row" style="justify-content:space-between">
+        <span style="font-weight:700;color:#fde6ba">📖 手札随身工具 · 第 ${spreadIdx + 1}/${maxSpread + 1} 跨页</span>
+        <span style="display:inline-flex;gap:5px;flex-wrap:wrap">
+          ${curPhenom ? `<button type="button" class="aw-mb-top-btn" data-aw-mb-act="add-cur">＋ 记「${escMb(curPhenom)}」</button>` : ''}
+          <button type="button" class="aw-mb-top-btn ${MB.drawerTab === 'stickers' && !MB.archiveMode ? 'aw-mb-top-btn--on' : ''}" data-aw-mb-act="tab-stickers">🎨 贴纸/插图</button>
+          <button type="button" class="aw-mb-top-btn ${MB.drawerTab === 'style' && !MB.archiveMode ? 'aw-mb-top-btn--on' : ''}" data-aw-mb-act="tab-style">Aa 字体/纸纹</button>
+          <button type="button" class="aw-mb-top-btn ${MB.archiveMode ? 'aw-mb-top-btn--on' : ''}" data-aw-mb-act="toggle-archive">📤 提取/同步</button>
+          <button type="button" class="aw-mb-top-btn" data-aw-mb-act="go-index">📑 扉页</button>
+          <button type="button" class="aw-mb-top-btn" data-aw-mb-act="tuck-panel">收起 ▴</button>
+        </span>
+      </div>
+      ${MB.archiveMode ? '' : tabBody}
+    </div>`;
   }
 
   function renderArchiveSpreadHtml(memo) {
     const saveLbl = typeof opts.getSaveLabel === 'function' ? opts.getSaveLabel() : '阿斯塔利亚存档';
     const defaultFname = `${sanitizeFilename(saveLbl)}的天象日记.txt`;
-    const exportedText = exportMemoDiaryText(memo, saveLbl);
+    const exportedText = exportMemoDiaryText(memo, saveLbl, { host, includeImages: MB.exportIncludeImages });
     const syncVal = MB.importSyncChoice === null ? Boolean(memo.syncCodex) : Boolean(MB.importSyncChoice);
+    const vaults = listMemoVaultSnapshots(host).slice(0, 4);
+    const vaultRows = vaults.map((v, idx) => {
+      const dt = v.updatedAt ? new Date(v.updatedAt).toISOString().slice(5, 16).replace('T', ' ') : '';
+      return `<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:3px;font-size:10px">
+        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">🛡️ ${escMb(v.saveLabel)}（${v.noteCount}篇/${v.stickerCount}贴 · ${dt}）</span>
+        <button type="button" class="aw-mb-action-link" data-aw-mb-vault="${idx}">一键捞回</button>
+      </div>`;
+    }).join('');
 
     const leftHtml = `<div class="aw-mb-page aw-mb-page--left">
       <div class="aw-mb-page-head">
@@ -4577,39 +5266,45 @@ function createMemoBookController(host, options) {
         <span style="opacity:0.75;flex-shrink:0">文件名：</span>
         <input type="text" class="aw-mb-fname" data-aw-mb-fname="1" value="${escMb(defaultFname)}">
       </div>
+      <label style="margin-top:5px;display:inline-flex;align-items:center;gap:5px;font-size:10px;opacity:0.84;cursor:pointer">
+        <input type="checkbox" ${MB.exportIncludeImages ? 'checked' : ''} data-aw-mb-expimg="1">
+        <span>内嵌表情包图片编码（跨设备备份时勾选；同机换档可不勾，文本干净无乱码）</span>
+      </label>
       <textarea class="aw-mb-arch-box" readonly data-aw-mb-exp="1">${escMb(exportedText)}</textarea>
       <div style="margin-top:7px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
         <button type="button" class="aw-mb-btn-solid" data-aw-mb-act="dl-txt">💾 导出日记文档 (.txt)</button>
         <button type="button" class="aw-mb-action-link" data-aw-mb-act="copy-txt">📋 复制全文</button>
+        <button type="button" class="aw-mb-action-link" data-aw-mb-act="go-index">‹ 返回手札</button>
       </div>
       ${MB.archiveMsg ? `<div style="margin-top:4px;font-size:10.5px;color:var(--aw-mb-accent,#8f652c)">${escMb(MB.archiveMsg)}</div>` : ''}
     </div>`;
 
     const rightHtml = `<div class="aw-mb-page aw-mb-page--right">
       <div class="aw-mb-page-head">
-        <span class="aw-mb-page-title">📥 跨存档同步导入手札</span>
-        <span class="aw-mb-pill">自动归入分区 · 含贴纸</span>
+        <span class="aw-mb-page-title">📥 跨存档同步导入 / 防炸档保险箱</span>
+        <span class="aw-mb-pill">自动归入分区</span>
       </div>
       <div style="margin-top:5px;display:flex;align-items:center;gap:6px;font-size:10.5px">
         <span style="opacity:0.78;flex-shrink:0">导入分区名：</span>
         <input type="text" class="aw-mb-fname" data-aw-mb-impgrp="1" value="${escMb(MB.importGroupDraft)}" placeholder="自动读取档案名，例如《我的吟游诗人的旅程》">
       </div>
       <div class="aw-mb-sync-box">
-        <div style="font-weight:700;margin-bottom:3px">✦ 导入后，如何判定大图鉴收录状态？</div>
+        <div style="font-weight:700;margin-bottom:2px">✦ 导入后，如何判定大图鉴收录状态？</div>
         <label style="display:flex;align-items:center;gap:5px;cursor:pointer">
           <input type="radio" name="aw_mb_imp_sync" value="keep" ${!syncVal ? 'checked' : ''} data-aw-mb-impsync="false">
-          <span><b>保持新旅程神秘感（未收录 ???）</b>：仅保存在手札中回味</span>
+          <span><b>保持新旅程神秘感（??? 未收录）</b>：仅留在手札回味</span>
         </label>
         <label style="display:flex;align-items:center;gap:5px;cursor:pointer;margin-top:2px">
           <input type="radio" name="aw_mb_imp_sync" value="sync" ${syncVal ? 'checked' : ''} data-aw-mb-impsync="true">
-          <span><b>同步点亮图鉴（判定已收录）</b>：直接显现手札里的天象百科</span>
+          <span><b>同步点亮图鉴（判定已收录）</b>：直接点亮手札条目</span>
         </label>
       </div>
       <textarea class="aw-mb-arch-box" data-aw-mb-imp="1" placeholder="粘贴此前导出的天象日记全文（支持 .txt / .md / .json，或在下方选择文件）…"></textarea>
-      <div style="margin-top:7px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+      <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
         <button type="button" class="aw-mb-btn-solid" data-aw-mb-act="run-import">✦ 合并同步至当前手札</button>
         <button type="button" class="aw-mb-action-link" data-aw-mb-act="pick-file">📂 选择文件导入</button>
       </div>
+      ${vaultRows ? `<div class="aw-mb-sync-box" style="margin-top:6px"><div style="font-weight:700">🛡️ 本机防炸档保险箱（旧档炸了也能直接捞回）：</div>${vaultRows}</div>` : ''}
     </div>`;
 
     return leftHtml + rightHtml;
@@ -4640,7 +5335,7 @@ function createMemoBookController(host, options) {
 
     if (!page) {
       return `<div class="aw-mb-page aw-mb-page--${side}${smHidden}" data-aw-mb-drop="__blank_${side}__">
-        ${renderStickersForTarget(stickers, `__blank_${side}__`)}
+        ${renderStickersForTarget(stickers, `__blank_${side}__`, optsPage.favMap)}
         <div class="aw-mb-page-head"><span class="aw-mb-page-title" style="opacity:0.58">✦ 留白日记页</span></div>
         <div style="flex:1;display:flex;align-items:center;justify-content:center;text-align:center;opacity:0.55;font-size:11.5px;padding:18px;line-height:1.9">
           故事的书页仍敞开着，<br>下一次遇见新天象或导入过往记忆时，<br>这一页会为你写满回忆。
@@ -4692,11 +5387,12 @@ function createMemoBookController(host, options) {
         sections.push(items.map(it => renderIndexItemRow(it, iconMode)).join(''));
       });
 
-      const rowsHtml = sections.join('') || '<div style="opacity:0.6;font-size:11px;padding:12px">尚无记录。剧情遇见天象会自动生成专属页，也可以点上方「＋ 记下」或「📤 提取 / 同步」导入旧存档日记～</div>';
+      const rowsHtml = sections.join('') || '<div style="opacity:0.6;font-size:11px;padding:12px">尚无记录。剧情遇见天象会自动生成专属页，也可以点右上角「⚙ 工具」新增天象页或同步旧存档～</div>';
       const syncOn = Boolean(page.memo && page.memo.syncCodex);
+      const anyShare = optsPage.activeShare && optsPage.activeShare.active ? optsPage.activeShare : null;
 
       return `<div class="aw-mb-page aw-mb-page--left${smHidden}" data-aw-mb-drop="__index__">
-        ${renderStickersForTarget(stickers, '__index__')}
+        ${renderStickersForTarget(stickers, '__index__', optsPage.favMap)}
         <div class="aw-mb-page-head">
           <span class="aw-mb-page-title">📖 扉页 · 天象回忆录</span>
           <span class="aw-mb-pill">已写 ${page.totalAnnotated}/${page.totalCollected}</span>
@@ -4707,6 +5403,13 @@ function createMemoBookController(host, options) {
           </button>
           <button type="button" class="aw-mb-action-link" data-aw-mb-act="toggle-filter">${MB.onlyAnnotated ? '查看全部' : '仅看已写'}</button>
         </div>
+        ${anyShare ? `<div class="aw-mb-share-armed-bar" style="margin-top:5px" data-aw-mb-idxshare="1">
+          <span>✅ 下轮递出：「${escMb(anyShare.name)}」（${anyShare.mode === 'image' ? '快照+文字' : '纯文字'}）</span>
+          <span style="display:inline-flex;gap:5px">
+            <button type="button" class="aw-mb-action-link" data-aw-mb-jump="${escMb(anyShare.name)}">查看页</button>
+            <button type="button" class="aw-mb-action-link" data-aw-mb-sharecancel="${escMb(anyShare.name)}">取消启用</button>
+          </span>
+        </div>` : ''}
         <div class="aw-mb-index-scroll">${rowsHtml}</div>
         ${canPrev ? `<button type="button" class="aw-mb-turn-ear aw-mb-turn-ear--prev" data-aw-mb-nav="prev">‹ 上一页</button>` : ''}
         <span class="aw-mb-pagenum">扉页</span>
@@ -4716,8 +5419,13 @@ function createMemoBookController(host, options) {
     const tierLbl = MB_TIER_LABELS[page.tier] || '天象';
     const stampText = [page.firstAt || '旅途拾遗', page.region].filter(Boolean).join(' · ');
     const savedMark = String(page.note || '').trim() ? '✓ 已留存' : '✎ 轻点虚线记下此刻';
+    const activeShare = optsPage.activeShare && optsPage.activeShare.active && optsPage.activeShare.name === page.name
+      ? optsPage.activeShare
+      : null;
+    const isShareMenuOpen = MB.shareMenuTerm === page.name;
+    const shareStats = estimateShareTextStats(page.note, page.name, stampText);
     return `<div class="aw-mb-page aw-mb-page--${side}${smHidden}" data-aw-mb-drop="${escMb(page.name)}">
-      ${renderStickersForTarget(stickers, page.name)}
+      ${renderStickersForTarget(stickers, page.name, optsPage.favMap)}
       <div class="aw-mb-page-head">
         <span class="aw-mb-page-title">${renderWeatherIcon(page.iconKey, iconMode, 15)}<span>${escMb(page.name)}</span>${page.crossSave ? '<span class="aw-mb-pill">跨档回忆</span>' : ''}</span>
         <span style="display:inline-flex;align-items:center;gap:4px">
@@ -4727,14 +5435,30 @@ function createMemoBookController(host, options) {
       </div>
       <div class="aw-mb-stamp">
         <span>★ ${escMb(stampText)}</span>
-        <span data-aw-mb-saved="${escMb(page.name)}" style="opacity:0.74">${savedMark}</span>
+        <span style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">
+          ${activeShare ? `<span class="aw-mb-pill" data-aw-mb-sharestatus="${escMb(page.name)}">✅ 已启用递送(${activeShare.mode === 'image' ? '快照+文字' : '纯文字'})</span><button type="button" class="aw-mb-action-link" data-aw-mb-sharecancel="${escMb(page.name)}">取消启用</button>` : ''}
+          <span data-aw-mb-saved="${escMb(page.name)}" style="opacity:0.74">${savedMark}</span>
+        </span>
       </div>
       <div class="aw-mb-tools">
         <button type="button" class="aw-mb-action-link" data-aw-mb-cap="draft:${escMb(page.name)}" title="一键生成含日期、在场人物与正文摘录的日记模板">✦ 一键拾取本轮记忆</button>
         <button type="button" class="aw-mb-action-link" data-aw-mb-cap="chars:${escMb(page.name)}" title="从角色管理器导入此刻在场角色与心绪">＋ 在场人物</button>
         <button type="button" class="aw-mb-action-link" data-aw-mb-cap="snippet:${escMb(page.name)}" title="摘录当前正文里的对话或环境独白">＋ 正文独白</button>
         <button type="button" class="aw-mb-action-link" data-aw-mb-cap="stamp:${escMb(page.name)}" title="在文末落款当前年份日期与地点">＋ 落款</button>
+        <button type="button" class="aw-mb-action-link ${activeShare ? 'aw-mb-action-link--armed' : 'aw-mb-action-link--share'}" data-aw-mb-sharemenu="${escMb(page.name)}" title="${activeShare ? '当前已启用下轮递送，点击可切换模式或取消启用' : '将这一页手账在下一轮对话递给正文角色看'}">${activeShare ? `✅ 已启用(${activeShare.mode === 'image' ? '快照+文字' : '纯文字'})` : '📨 递给角色看'}</button>
       </div>
+      ${isShareMenuOpen ? `<div class="aw-mb-share-box" data-aw-mb-sharebox="${escMb(page.name)}">
+        ${activeShare ? `<div class="aw-mb-share-armed-bar">
+          <span>✅ 本页已启用下轮递送（${activeShare.mode === 'image' ? '快照+文字对照' : '纯文字'}，重复点只覆盖不叠加）</span>
+          <button type="button" class="aw-mb-action-link" data-aw-mb-sharecancel="${escMb(page.name)}">✖ 取消启用</button>
+        </div>` : ''}
+        <div class="aw-mb-share-btns">
+          <button type="button" class="aw-mb-btn-solid" data-aw-mb-sharetext="${escMb(page.name)}">📝 ${activeShare && activeShare.mode === 'text' ? '更新文字递送' : '仅传这页文字'}（${shareStats.charCount}字 · 约${shareStats.totalTextModeTokens} Tokens）</button>
+          <button type="button" class="aw-mb-action-link aw-mb-action-link--share" data-aw-mb-shareimg="${escMb(page.name)}">📸 ${activeShare && activeShare.mode === 'image' ? '重拍快照+文字' : '拍这页快照+文字给AI看'}</button>
+          <button type="button" class="aw-mb-action-link" data-aw-mb-shareclose="1">收起</button>
+        </div>
+        <div class="aw-mb-share-note">📊 动态估算：本页手写共 <b>${shareStats.charCount} 字</b> — <b>纯文字</b>本轮约耗 <b>${shareStats.totalTextModeTokens} Tokens</b>（静默后置，不占输入框）；<b>拍快照+附文字</b>会同时把整页表情拼贴截成 PNG 挂进发图栏（图片约 260~990 Tokens）并附带文字原文（+${shareStats.totalImgCompanionTokens} Tokens，防止贴图/贴纸挡住文字让 AI 看不清）；两者发完本轮均自动卸下。<br><i>（记得在故事里铺垫一下翻开手账递过去哦~）</i></div>
+      </div>` : ''}
       <textarea class="aw-mb-paper" data-aw-mb-name="${escMb(page.name)}" placeholder="第一行可写日期与在场同行，慢慢写下这一刻的故事、心事或拾取本轮剧情……">${escMb(page.note)}</textarea>
       ${isLeft
         ? `<button type="button" class="aw-mb-turn-ear aw-mb-turn-ear--prev" data-aw-mb-nav="prev" ${canPrev ? '' : 'disabled'}>‹ 上一页</button>`
@@ -4743,13 +5467,13 @@ function createMemoBookController(host, options) {
     </div>`;
   }
 
-  function triggerDownloadFile(filename, content) {
+  function triggerDownloadFile(filename, content, mimeType) {
     const doc = MB.doc;
     if (!doc || typeof Blob === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
       return false;
     }
     try {
-      const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+      const blob = content instanceof Blob ? content : new Blob([content], { type: mimeType || 'text/plain;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const a = doc.createElement('a');
       a.href = url;
@@ -4766,6 +5490,300 @@ function createMemoBookController(host, options) {
     }
   }
 
+  function wrapCanvasLines(ctx, text, maxWidth) {
+    const out = [];
+    const paras = String(text || '').replace(/\r\n/g, '\n').split('\n');
+    for (const para of paras) {
+      if (!para) { out.push(''); continue; }
+      let line = '';
+      for (const ch of Array.from(para)) {
+        const next = line + ch;
+        if (line && ctx.measureText(next).width > maxWidth) {
+          out.push(line);
+          line = ch;
+        } else {
+          line = next;
+        }
+      }
+      if (line) out.push(line);
+    }
+    return out;
+  }
+
+  function loadCanvasStickerImage(doc, src) {
+    return new Promise(resolve => {
+      const Win = (doc && doc.defaultView) || host;
+      const ImgCtor = (Win && Win.Image) || (typeof Image !== 'undefined' ? Image : null);
+      if (!src || !ImgCtor) { resolve(null); return; }
+      let done = false;
+      const finish = val => { if (!done) { done = true; resolve(val || null); } };
+      const timer = setTimeout(() => finish(null), 1800);
+      try {
+        const img = new ImgCtor();
+        if (!/^data:/i.test(src)) img.crossOrigin = 'anonymous';
+        img.onload = () => { clearTimeout(timer); finish(img); };
+        img.onerror = () => { clearTimeout(timer); finish(null); };
+        img.src = src;
+      } catch (e) {
+        clearTimeout(timer);
+        finish(null);
+      }
+    });
+  }
+
+  function renderMemoPageSnapshotBlob(doc, page, pageStickers, favMap, optsSnap) {
+    if (!doc || typeof doc.createElement !== 'function') return Promise.resolve(null);
+    let canvas = null;
+    try { canvas = doc.createElement('canvas'); } catch (e) { canvas = null; }
+    if (!canvas || typeof canvas.getContext !== 'function') return Promise.resolve(null);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return Promise.resolve(null);
+
+    const W = 760;
+    const H = 980;
+    canvas.width = W;
+    canvas.height = H;
+
+    const fontStack = (optsSnap && optsSnap.customFontStack) || (MB_FONTS[(optsSnap && optsSnap.fontId) || MB.fontId] || MB_FONTS.serif).stack;
+    const texSpec = MB_TEXTURES[(optsSnap && optsSnap.textureId) || MB.textureId] || MB_TEXTURES.rough_parchment;
+    const rulingId = (optsSnap && optsSnap.rulingId) || MB.rulingId || 'dashed';
+    const baseFs = Math.max(11, Math.min(26, Math.round(Number((optsSnap && optsSnap.fontSize) || MB.fontSize) || 14)));
+    const canvasFs = Math.round(baseFs * 1.72);
+    const pageBg = texSpec.pageBg || '#f5ead1';
+    const ink = texSpec.ink || '#2d2013';
+    const muted = texSpec.muted || '#70583d';
+    const accent = texSpec.accent || '#8f652c';
+    const bgSrc = (optsSnap && optsSnap.customBgSrc) || MB.customBgSrc || '';
+    const bgMode = (optsSnap && optsSnap.customBgMode) || MB.customBgMode || 'veil';
+
+    return loadCanvasStickerImage(doc, bgSrc).then(bgImg => {
+      // 1. Paper backdrop + optional custom background/texture image + stitched journal margin
+      ctx.fillStyle = pageBg;
+      ctx.fillRect(0, 0, W, H);
+      if (bgImg && bgImg.width && bgImg.height) {
+        try {
+          if (bgMode === 'tile') {
+            const tw = Math.min(320, bgImg.width);
+            const th = Math.round(tw * (bgImg.height / bgImg.width));
+            for (let tx = 0; tx < W; tx += tw) {
+              for (let ty = 0; ty < H; ty += th) ctx.drawImage(bgImg, tx, ty, tw, th);
+            }
+          } else {
+            const ratio = Math.max(W / bgImg.width, H / bgImg.height);
+            const dw = bgImg.width * ratio;
+            const dh = bgImg.height * ratio;
+            ctx.drawImage(bgImg, (W - dw) / 2, (H - dh) / 2, dw, dh);
+          }
+          ctx.fillStyle = hexToRgba(pageBg, bgMode === 'clear' ? 0.56 : (bgMode === 'tile' ? 0.62 : 0.80));
+          ctx.fillRect(0, 0, W, H);
+        } catch (e) { /* ignore tainted */ }
+      }
+      ctx.strokeStyle = texSpec.border || 'rgba(130, 96, 52, 0.38)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(16, 16, W - 32, H - 32);
+
+      // 2. Page Header
+      ctx.fillStyle = ink;
+      ctx.font = `700 28px ${fontStack}`;
+      ctx.textBaseline = 'top';
+      ctx.textAlign = 'left';
+      const titleStr = `天象手札 · ${page.name || ''}`;
+      ctx.fillText(titleStr, 44, 38);
+
+      const tierLbl = MB_TIER_LABELS[page.tier] || '天象';
+      const tagStr = page.crossSave ? `${tierLbl} · 跨档回忆` : tierLbl;
+      ctx.fillStyle = accent;
+      ctx.font = `700 18px ${fontStack}`;
+      ctx.textAlign = 'right';
+      ctx.fillText(tagStr, W - 44, 44);
+
+      // Sub-stamp row + header divider
+      const stampText = [page.firstAt || '旅途拾遗', page.region].filter(Boolean).join(' · ');
+      ctx.fillStyle = muted;
+      ctx.font = `18px ${fontStack}`;
+      ctx.textAlign = 'left';
+      ctx.fillText(`★ ${stampText}`, 44, 82);
+
+      ctx.save();
+      ctx.setLineDash([7, 6]);
+      ctx.strokeStyle = accent;
+      ctx.globalAlpha = 0.5;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(44, 118);
+      ctx.lineTo(W - 44, 118);
+      ctx.stroke();
+      ctx.restore();
+
+      // 3. Ruling lines (blank / dashed / solid / grid / dots) + wrapped diary text
+      const startY = 142;
+      const lineH = Math.max(36, Math.round(canvasFs * 1.85));
+      const maxLines = Math.floor((H - 80 - startY) / lineH);
+      if (rulingId !== 'blank') {
+        ctx.save();
+        ctx.strokeStyle = muted;
+        ctx.fillStyle = muted;
+        ctx.lineWidth = 1;
+        if (rulingId === 'grid') {
+          const step = Math.max(28, Math.round(lineH * 0.85));
+          ctx.globalAlpha = 0.18;
+          for (let gx = 44; gx <= W - 44; gx += step) {
+            ctx.beginPath(); ctx.moveTo(gx, startY); ctx.lineTo(gx, H - 64); ctx.stroke();
+          }
+          for (let gy = startY; gy <= H - 64; gy += step) {
+            ctx.beginPath(); ctx.moveTo(44, gy); ctx.lineTo(W - 44, gy); ctx.stroke();
+          }
+        } else if (rulingId === 'dots') {
+          const step = Math.max(24, Math.round(lineH * 0.72));
+          ctx.globalAlpha = 0.34;
+          for (let gx = 48; gx <= W - 44; gx += step) {
+            for (let gy = startY + 14; gy <= H - 64; gy += step) {
+              ctx.fillRect(gx, gy, 2, 2);
+            }
+          }
+        } else {
+          if (rulingId === 'dashed') ctx.setLineDash([6, 6]);
+          ctx.globalAlpha = rulingId === 'solid' ? 0.26 : 0.34;
+          for (let i = 0; i < maxLines; i++) {
+            const ly = startY + (i + 1) * lineH - 6;
+            ctx.beginPath();
+            ctx.moveTo(44, ly);
+            ctx.lineTo(W - 44, ly);
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+      }
+
+      ctx.fillStyle = ink;
+      ctx.font = `${canvasFs}px ${fontStack}`;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+      const noteBody = String(page.note || '').trim() || '（本页尚留白，唯将这页手账递于眼前。）';
+      const lines = wrapCanvasLines(ctx, noteBody, W - 92);
+      for (let i = 0; i < Math.min(lines.length, maxLines); i++) {
+        ctx.fillText(lines[i], 46, startY + (i + 1) * lineH - Math.round(lineH * 0.28));
+      }
+
+      // 4. Footer
+      ctx.fillStyle = muted;
+      ctx.font = `16px ${fontStack}`;
+      ctx.textAlign = 'left';
+      ctx.fillText(`阿斯塔利亚 · 旅途手账快照 · P.${(optsSnap && optsSnap.pageNum) || 1}`, 44, H - 36);
+
+      // 5. Render Stickers / Memes on this page
+      const list = (pageStickers || []).filter(s => s && s.target === page.name);
+      return Promise.all(list.map(s => {
+        if (s.kind !== 'image') return Promise.resolve(null);
+        const src = s.src || (s.favId && favMap && favMap[s.favId]) || '';
+        return loadCanvasStickerImage(doc, src);
+      })).then(imgs => {
+        const scale = W / 440;
+        list.forEach((s, idx) => {
+          ctx.save();
+          ctx.translate(((Number(s.xPct) || 50) / 100) * W, ((Number(s.yPct) || 50) / 100) * H);
+          ctx.rotate(((Number(s.rot) || 0) * Math.PI) / 180);
+          if (s.kind === 'image') {
+            const img = imgs[idx];
+            if (img) {
+              const dw = Math.max(32, Math.round((Number(s.size) || 88) * scale));
+              const dh = (isFinite(Number(s.boxH)) && Number(s.boxH) > 0)
+                ? Math.round(Number(s.boxH) * scale)
+                : (img.width ? Math.round(dw * ((img.height || dw) / img.width)) : dw);
+              try { ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh); } catch (e) { /* ignore tainted */ }
+            }
+          } else if (s.kind === 'text') {
+            const fsz = Math.max(14, Math.round((Number(s.size) || 20) * scale));
+            ctx.font = `600 ${fsz}px ${fontStack}`;
+            ctx.fillStyle = s.color || ink;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            const wrapW = (isFinite(Number(s.boxW)) && Number(s.boxW) > 0 ? Number(s.boxW) : 360) * scale;
+            const tLines = wrapCanvasLines(ctx, String(s.emoji || ''), wrapW);
+            const tLh = Math.round(fsz * 1.28);
+            const offsetTop = -((tLines.length - 1) * tLh) / 2;
+            tLines.forEach((tl, ti) => ctx.fillText(tl, 0, offsetTop + ti * tLh));
+          } else {
+            const emSz = Math.max(20, Math.round((Number(s.size) || 46) * scale));
+            ctx.font = `${emSz}px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(String(s.emoji || ''), 0, 0);
+          }
+          ctx.restore();
+        });
+
+        return new Promise(resolve => {
+          try {
+            if (typeof canvas.toBlob === 'function') {
+              canvas.toBlob(b => resolve(b || null), 'image/png');
+            } else {
+              resolve(null);
+            }
+          } catch (e) {
+            resolve(null);
+          }
+        });
+      });
+    });
+  }
+
+  function attachImageBlobToSillyTavern(doc, blob, filename) {
+    if (!doc || !blob) return { attachedVia: '', previewUrl: '' };
+    const Win = doc.defaultView || host;
+    let previewUrl = '';
+    try {
+      if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+        previewUrl = URL.createObjectURL(blob);
+      }
+    } catch (e) { /* ignore */ }
+
+    let attachedVia = '';
+    try {
+      const FileCtor = (Win && Win.File) || (typeof File !== 'undefined' ? File : null);
+      const DtCtor = (Win && Win.DataTransfer) || (typeof DataTransfer !== 'undefined' ? DataTransfer : null);
+      if (FileCtor && DtCtor) {
+        const file = new FileCtor([blob], filename || 'astaria-memo-page.png', { type: 'image/png' });
+        const dt = new DtCtor();
+        dt.items.add(file);
+
+        const fileInp = doc.querySelector && doc.querySelector('#file_form_input');
+        if (fileInp) {
+          try {
+            fileInp.files = dt.files;
+            const EvCtor = (Win && Win.Event) || (typeof Event !== 'undefined' ? Event : null);
+            if (EvCtor && typeof fileInp.dispatchEvent === 'function') {
+              fileInp.dispatchEvent(new EvCtor('change', { bubbles: true }));
+              attachedVia = 'file_input';
+            }
+          } catch (e) { /* fallback next */ }
+        }
+
+        if (!attachedVia) {
+          const sendTa = doc.querySelector && doc.querySelector('#send_textarea');
+          const ClipCtor = (Win && Win.ClipboardEvent) || (typeof ClipboardEvent !== 'undefined' ? ClipboardEvent : null);
+          if (sendTa && ClipCtor && typeof sendTa.dispatchEvent === 'function') {
+            try {
+              const pasteEv = new ClipCtor('paste', { bubbles: true, cancelable: true, clipboardData: dt });
+              sendTa.dispatchEvent(pasteEv);
+              attachedVia = 'textarea_paste';
+            } catch (e) { /* ignore */ }
+          }
+        }
+      }
+    } catch (e) { /* ignore */ }
+
+    try {
+      const nav = (Win && Win.navigator) || (typeof navigator !== 'undefined' ? navigator : null);
+      const ClipItemCtor = (Win && Win.ClipboardItem) || (typeof ClipboardItem !== 'undefined' ? ClipboardItem : null);
+      if (nav && nav.clipboard && typeof nav.clipboard.write === 'function' && ClipItemCtor) {
+        nav.clipboard.write([new ClipItemCtor({ 'image/png': blob })]).catch(() => {});
+      }
+    } catch (e) { /* ignore */ }
+
+    return { attachedVia, previewUrl };
+  }
+
   function resolveTargetKey(leftPage, rightPage, dropTargetKey) {
     if (dropTargetKey) return dropTargetKey;
     if (MB.stickerTargetPref === 'desk') return 'desk';
@@ -4775,100 +5793,387 @@ function createMemoBookController(host, options) {
     if (MB.stickerTargetPref === 'right') {
       return rightPage ? rightPage.name : '__blank_right__';
     }
-    // auto: prefer focused right entry page, then left entry page, else __index__
     if (rightPage && rightPage.name) return rightPage.name;
     if (leftPage && leftPage.name) return leftPage.name;
     return '__index__';
   }
 
-  function wireStickerInteractions(modal, doc) {
-    // Pointer dragging for already placed stickers (mouse/pointer)
-    const startDragSticker = (stEl, ev) => {
-      if (!stEl || (ev && ev.target && ev.target.closest && ev.target.closest('[data-aw-mb-stkctrl]'))) return;
-      const stId = stEl.getAttribute('data-aw-mb-stkid');
-      if (!stId) return;
-      const layer = stEl.parentElement;
-      const hostBox = layer && layer.parentElement;
-      const rect = hostBox && typeof hostBox.getBoundingClientRect === 'function' ? hostBox.getBoundingClientRect() : null;
-      if (!rect || !rect.width || !rect.height) {
-        MB.selectedStickerId = MB.selectedStickerId === stId ? '' : stId;
-        renderBook();
-        return;
-      }
+  function buildStickerObject(rawInput, optsStk) {
+    const o = optsStk || {};
+    const targetKey = o.target || '__index__';
+    const xPct = isFinite(Number(o.xPct)) ? Number(o.xPct) : 76;
+    const yPct = isFinite(Number(o.yPct)) ? Number(o.yPct) : 22;
+    const rot = isFinite(Number(o.rot)) ? Number(o.rot) : 0;
+    const id = `stk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
 
-      const startX = ev.clientX;
-      const startY = ev.clientY;
-      let moved = false;
-      let latestX = parseFloat(stEl.style.left) || 50;
-      let latestY = parseFloat(stEl.style.top) || 50;
-
-      const onMove = mv => {
-        const dx = mv.clientX - startX;
-        const dy = mv.clientY - startY;
-        if (!moved && Math.abs(dx) + Math.abs(dy) < 4) return;
-        moved = true;
-        latestX = Math.max(4, Math.min(94, ((mv.clientX - rect.left) / rect.width) * 100));
-        latestY = Math.max(4, Math.min(94, ((mv.clientY - rect.top) / rect.height) * 100));
-        stEl.style.left = `${latestX.toFixed(1)}%`;
-        stEl.style.top = `${latestY.toFixed(1)}%`;
+    if (o.favId || o.src || /^(?:data:image\/|https?:\/\/)/i.test(String(rawInput || '').trim())) {
+      const srcVal = String(o.src || (o.favId ? '' : rawInput) || '').trim();
+      return {
+        id,
+        kind: 'image',
+        emoji: '🖼️',
+        src: srcVal,
+        favId: String(o.favId || ''),
+        label: String(o.label || '表情包'),
+        color: '',
+        target: targetKey,
+        xPct,
+        yPct,
+        size: isFinite(Number(o.size)) ? Number(o.size) : 88,
+        rot
       };
-
-      const onUp = () => {
-        doc.removeEventListener('mousemove', onMove);
-        doc.removeEventListener('mouseup', onUp);
-        if (moved) {
-          const curMemo = loadMemoBook(host);
-          const found = (curMemo.stickers || []).find(x => x.id === stId);
-          if (found) {
-            upsertMemoSticker(host, Object.assign({}, found, { xPct: Number(latestX.toFixed(1)), yPct: Number(latestY.toFixed(1)) }));
-          }
-          MB.selectedStickerId = stId;
-        } else {
-          MB.selectedStickerId = MB.selectedStickerId === stId ? '' : stId;
-        }
-        renderBook();
-      };
-
-      doc.addEventListener('mousemove', onMove);
-      doc.addEventListener('mouseup', onUp);
+    }
+    const cleanTxt = String(rawInput || '').trim();
+    const isText = Array.from(cleanTxt).length > 3 || /[a-zA-Z0-9\u4e00-\u9fa5]/.test(cleanTxt);
+    return {
+      id,
+      kind: isText ? 'text' : 'emoji',
+      emoji: cleanTxt,
+      src: '',
+      label: String(o.label || ''),
+      color: isText ? (o.color || MB.customTextColor || '#2d2013') : '',
+      target: targetKey,
+      xPct,
+      yPct,
+      size: isFinite(Number(o.size)) ? Number(o.size) : (isText ? 18 : 28),
+      rot
     };
+  }
 
-    modal.querySelectorAll('[data-aw-mb-stkid]').forEach(el => {
-      el.onmousedown = ev => {
+  function wireStickerInteractions(modal, doc) {
+    const getPoint = ev => (ev && ev.touches && ev.touches[0]) || ev || {};
+
+    // 1. Free 360° Rotation Handle (supports upside-down -180°..180°)
+    modal.querySelectorAll('[data-aw-mb-stkrot]').forEach(knob => {
+      const startRot = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
-        startDragSticker(el, ev);
+        if (ev && ev.preventDefault) ev.preventDefault();
+        const stId = knob.getAttribute('data-aw-mb-stkrot');
+        const stEl = knob.parentElement;
+        if (!stId || !stEl) return;
+        const rect = typeof stEl.getBoundingClientRect === 'function' ? stEl.getBoundingClientRect() : null;
+        const cx = rect ? rect.left + rect.width / 2 : 0;
+        const cy = rect ? rect.top + rect.height / 2 : 0;
+        const curMemo = loadMemoBook(host);
+        const found = (curMemo.stickers || []).find(x => x.id === stId);
+        let latestRot = found ? (found.rot || 0) : 0;
+
+        const onMove = mv => {
+          const pt = getPoint(mv);
+          if (!isFinite(pt.clientX) || !isFinite(pt.clientY)) return;
+          const deg = Math.round((Math.atan2(pt.clientY - cy, pt.clientX - cx) * 180) / Math.PI + 90);
+          const norm = ((deg + 540) % 360) - 180;
+          latestRot = norm;
+          stEl.style.transform = `translate(-50%,-50%) rotate(${latestRot}deg)`;
+        };
+        const onUp = () => {
+          if (typeof doc.removeEventListener === 'function') {
+            doc.removeEventListener('mousemove', onMove);
+            doc.removeEventListener('mouseup', onUp);
+            doc.removeEventListener('touchmove', onMove);
+            doc.removeEventListener('touchend', onUp);
+          }
+          if (found) upsertMemoSticker(host, Object.assign({}, found, { rot: latestRot }));
+          renderBook();
+        };
+        if (typeof doc.addEventListener === 'function') {
+          doc.addEventListener('mousemove', onMove);
+          doc.addEventListener('mouseup', onUp);
+          doc.addEventListener('touchmove', onMove);
+          doc.addEventListener('touchend', onUp);
+        }
       };
+      knob.onmousedown = startRot;
+      knob.ontouchstart = startRot;
     });
 
-    modal.querySelectorAll('[data-aw-mb-stkact]').forEach(btn => {
-      btn.onclick = ev => {
+    // 2. Diagonal Corner Resize Handle (font/image scale freely without cramped limits)
+    modal.querySelectorAll('[data-aw-mb-stksize]').forEach(grip => {
+      const startResize = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
-        const spec = String(btn.getAttribute('data-aw-mb-stkact') || '');
-        const sep = spec.indexOf(':');
-        if (sep < 0) return;
-        const act = spec.slice(0, sep);
-        const stId = spec.slice(sep + 1);
-        if (act === 'del') {
-          removeMemoSticker(host, stId);
-          if (MB.selectedStickerId === stId) MB.selectedStickerId = '';
-          renderBook();
-          return;
-        }
+        if (ev && ev.preventDefault) ev.preventDefault();
+        const stId = grip.getAttribute('data-aw-mb-stksize');
+        const stEl = grip.parentElement;
+        if (!stId || !stEl) return;
         const curMemo = loadMemoBook(host);
         const found = (curMemo.stickers || []).find(x => x.id === stId);
         if (!found) return;
-        if (act === 'bigger') upsertMemoSticker(host, Object.assign({}, found, { size: Math.min(68, (found.size || 26) + 6) }));
-        if (act === 'smaller') upsertMemoSticker(host, Object.assign({}, found, { size: Math.max(16, (found.size || 26) - 6) }));
-        if (act === 'rot') upsertMemoSticker(host, Object.assign({}, found, { rot: (((found.rot || 0) + 15 + 45) % 90) - 45 }));
-        renderBook();
+        const pt0 = getPoint(ev);
+        const sx = Number(pt0.clientX) || 0;
+        const sy = Number(pt0.clientY) || 0;
+        const isImg = found.kind === 'image';
+        const minSz = isImg ? 24 : 10;
+        const maxSz = isImg ? 480 : 140;
+        const startSz = found.size || (isImg ? 88 : 28);
+        let latestSz = startSz;
+
+        const onMove = mv => {
+          const pt = getPoint(mv);
+          const dx = (Number(pt.clientX) || sx) - sx;
+          const dy = (Number(pt.clientY) || sy) - sy;
+          const delta = isImg ? (dx + dy) * 0.7 : (dx + dy) * 0.38;
+          latestSz = Math.max(minSz, Math.min(maxSz, Math.round(startSz + delta)));
+          if (isImg) stEl.style.width = `${latestSz}px`;
+          else stEl.style.fontSize = `${latestSz}px`;
+        };
+        const onUp = () => {
+          if (typeof doc.removeEventListener === 'function') {
+            doc.removeEventListener('mousemove', onMove);
+            doc.removeEventListener('mouseup', onUp);
+            doc.removeEventListener('touchmove', onMove);
+            doc.removeEventListener('touchend', onUp);
+          }
+          upsertMemoSticker(host, Object.assign({}, found, { size: latestSz }));
+          renderBook();
+        };
+        if (typeof doc.addEventListener === 'function') {
+          doc.addEventListener('mousemove', onMove);
+          doc.addEventListener('mouseup', onUp);
+          doc.addEventListener('touchmove', onMove);
+          doc.addEventListener('touchend', onUp);
+        }
+      };
+      grip.onmousedown = startResize;
+      grip.ontouchstart = startResize;
+    });
+
+    // 2b. Horizontal Width Drag Handle (↔) — freely widen/narrow wrap width
+    modal.querySelectorAll('[data-aw-mb-stkw]').forEach(grip => {
+      const startW = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        if (ev && ev.preventDefault) ev.preventDefault();
+        const stId = grip.getAttribute('data-aw-mb-stkw');
+        const stEl = grip.parentElement;
+        if (!stId || !stEl) return;
+        const curMemo = loadMemoBook(host);
+        const found = (curMemo.stickers || []).find(x => x.id === stId);
+        if (!found) return;
+        const pt0 = getPoint(ev);
+        const sx = Number(pt0.clientX) || 0;
+        const rect = typeof stEl.getBoundingClientRect === 'function' ? stEl.getBoundingClientRect() : null;
+        const isImg = found.kind === 'image';
+        const baseW = isImg ? (found.size || 88) : (found.boxW > 0 ? found.boxW : Math.round((rect && rect.width) || 180));
+        let latestW = baseW;
+        const onMove = mv => {
+          const pt = getPoint(mv);
+          const dx = (Number(pt.clientX) || sx) - sx;
+          latestW = Math.max(isImg ? 24 : 60, Math.min(isImg ? 480 : 540, Math.round(baseW + dx * 2)));
+          stEl.style.width = `${latestW}px`;
+        };
+        const onUp = () => {
+          if (typeof doc.removeEventListener === 'function') {
+            doc.removeEventListener('mousemove', onMove);
+            doc.removeEventListener('mouseup', onUp);
+            doc.removeEventListener('touchmove', onMove);
+            doc.removeEventListener('touchend', onUp);
+          }
+          upsertMemoSticker(host, isImg ? Object.assign({}, found, { size: latestW }) : Object.assign({}, found, { boxW: latestW }));
+          renderBook();
+        };
+        if (typeof doc.addEventListener === 'function') {
+          doc.addEventListener('mousemove', onMove);
+          doc.addEventListener('mouseup', onUp);
+          doc.addEventListener('touchmove', onMove);
+          doc.addEventListener('touchend', onUp);
+        }
+      };
+      grip.onmousedown = startW;
+      grip.ontouchstart = startW;
+    });
+
+    // 2c. Vertical Height Drag Handle (↕) — stretch height freely
+    modal.querySelectorAll('[data-aw-mb-stkh]').forEach(grip => {
+      const startH = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        if (ev && ev.preventDefault) ev.preventDefault();
+        const stId = grip.getAttribute('data-aw-mb-stkh');
+        const stEl = grip.parentElement;
+        if (!stId || !stEl) return;
+        const curMemo = loadMemoBook(host);
+        const found = (curMemo.stickers || []).find(x => x.id === stId);
+        if (!found) return;
+        const pt0 = getPoint(ev);
+        const sy = Number(pt0.clientY) || 0;
+        const rect = typeof stEl.getBoundingClientRect === 'function' ? stEl.getBoundingClientRect() : null;
+        const isImg = found.kind === 'image';
+        const baseH = found.boxH > 0 ? found.boxH : Math.round((rect && rect.height) || (isImg ? 88 : 60));
+        let latestH = baseH;
+        const onMove = mv => {
+          const pt = getPoint(mv);
+          const dy = (Number(pt.clientY) || sy) - sy;
+          latestH = Math.max(24, Math.min(isImg ? 480 : 380, Math.round(baseH + dy * 2)));
+          if (isImg) stEl.style.height = `${latestH}px`;
+          else stEl.style.minHeight = `${latestH}px`;
+        };
+        const onUp = () => {
+          if (typeof doc.removeEventListener === 'function') {
+            doc.removeEventListener('mousemove', onMove);
+            doc.removeEventListener('mouseup', onUp);
+            doc.removeEventListener('touchmove', onMove);
+            doc.removeEventListener('touchend', onUp);
+          }
+          upsertMemoSticker(host, Object.assign({}, found, { boxH: latestH }));
+          renderBook();
+        };
+        if (typeof doc.addEventListener === 'function') {
+          doc.addEventListener('mousemove', onMove);
+          doc.addEventListener('mouseup', onUp);
+          doc.addEventListener('touchmove', onMove);
+          doc.addEventListener('touchend', onUp);
+        }
+      };
+      grip.onmousedown = startH;
+      grip.ontouchstart = startH;
+    });
+
+    // 2d. Direct Mini-Toolbar actions for selected sticker (Instant Recolor + A-/A+ + Reset)
+    modal.querySelectorAll('[data-aw-mb-stkrecolor]').forEach(btn => {
+      btn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        const spec = String(btn.getAttribute('data-aw-mb-stkrecolor') || '');
+        const sep = spec.indexOf(':');
+        if (sep < 0) return;
+        const stId = spec.slice(0, sep);
+        const col = spec.slice(sep + 1);
+        const found = (loadMemoBook(host).stickers || []).find(x => x.id === stId);
+        if (found) {
+          upsertMemoSticker(host, Object.assign({}, found, { color: col }));
+          MB.customTextColor = col;
+          renderBook();
+        }
+      };
+    });
+    modal.querySelectorAll('[data-aw-mb-stkcolpick]').forEach(inp => {
+      inp.onclick = ev => { if (ev && ev.stopPropagation) ev.stopPropagation(); };
+      inp.onchange = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        const stId = inp.getAttribute('data-aw-mb-stkcolpick');
+        const col = inp.value || '';
+        const found = (loadMemoBook(host).stickers || []).find(x => x.id === stId);
+        if (found && col) {
+          upsertMemoSticker(host, Object.assign({}, found, { color: col }));
+          renderBook();
+        }
+      };
+    });
+    modal.querySelectorAll('[data-aw-mb-stkfs]').forEach(btn => {
+      btn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        const spec = String(btn.getAttribute('data-aw-mb-stkfs') || '');
+        const sep = spec.lastIndexOf(':');
+        if (sep < 0) return;
+        const stId = spec.slice(0, sep);
+        const delta = Number(spec.slice(sep + 1)) || 0;
+        const found = (loadMemoBook(host).stickers || []).find(x => x.id === stId);
+        if (found && delta) {
+          const minSz = found.kind === 'image' ? 24 : 10;
+          const maxSz = found.kind === 'image' ? 480 : 140;
+          const nextSz = Math.max(minSz, Math.min(maxSz, Math.round((found.size || 20) + delta)));
+          upsertMemoSticker(host, Object.assign({}, found, { size: nextSz }));
+          renderBook();
+        }
+      };
+    });
+    modal.querySelectorAll('[data-aw-mb-stkreset]').forEach(btn => {
+      btn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        const stId = btn.getAttribute('data-aw-mb-stkreset');
+        const found = (loadMemoBook(host).stickers || []).find(x => x.id === stId);
+        if (found) {
+          upsertMemoSticker(host, Object.assign({}, found, { boxW: 0, boxH: 0 }));
+          renderBook();
+        }
       };
     });
 
-    // HTML5 drag-and-drop from sticker drawer onto pages or desk mat
+    // 3. Single Remove X button
+    modal.querySelectorAll('[data-aw-mb-stkdel]').forEach(btn => {
+      btn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        const stId = btn.getAttribute('data-aw-mb-stkdel');
+        if (stId) {
+          removeMemoSticker(host, stId);
+          if (MB.selectedStickerId === stId) MB.selectedStickerId = '';
+          renderBook();
+        }
+      };
+    });
+
+    // 4. Body drag repositioning & click selection
+    modal.querySelectorAll('[data-aw-mb-stkid]').forEach(stEl => {
+      const startDrag = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        if (ev && ev.target && ((ev.target.closest && ev.target.closest('[data-aw-mb-stkbar]')) || (ev.target.getAttribute && (ev.target.getAttribute('data-aw-mb-stkrot') || ev.target.getAttribute('data-aw-mb-stksize') || ev.target.getAttribute('data-aw-mb-stkw') || ev.target.getAttribute('data-aw-mb-stkh') || ev.target.getAttribute('data-aw-mb-stkdel'))))) return;
+        const stId = stEl.getAttribute('data-aw-mb-stkid');
+        if (!stId) return;
+        const layer = stEl.parentElement;
+        const hostBox = layer && layer.parentElement;
+        const rect = hostBox && typeof hostBox.getBoundingClientRect === 'function' ? hostBox.getBoundingClientRect() : null;
+        if (!rect || !rect.width || !rect.height) {
+          MB.selectedStickerId = MB.selectedStickerId === stId ? '' : stId;
+          renderBook();
+          return;
+        }
+        const pt0 = getPoint(ev);
+        const startX = Number(pt0.clientX) || 0;
+        const startY = Number(pt0.clientY) || 0;
+        let moved = false;
+        let latestX = parseFloat(stEl.style.left) || 50;
+        let latestY = parseFloat(stEl.style.top) || 50;
+
+        const onMove = mv => {
+          const pt = getPoint(mv);
+          const dx = (Number(pt.clientX) || startX) - startX;
+          const dy = (Number(pt.clientY) || startY) - startY;
+          if (!moved && Math.abs(dx) + Math.abs(dy) < 4) return;
+          moved = true;
+          latestX = Math.max(4, Math.min(94, (((Number(pt.clientX) || startX) - rect.left) / rect.width) * 100));
+          latestY = Math.max(4, Math.min(94, (((Number(pt.clientY) || startY) - rect.top) / rect.height) * 100));
+          stEl.style.left = `${latestX.toFixed(1)}%`;
+          stEl.style.top = `${latestY.toFixed(1)}%`;
+        };
+        const onUp = () => {
+          if (typeof doc.removeEventListener === 'function') {
+            doc.removeEventListener('mousemove', onMove);
+            doc.removeEventListener('mouseup', onUp);
+            doc.removeEventListener('touchmove', onMove);
+            doc.removeEventListener('touchend', onUp);
+          }
+          if (moved) {
+            const curMemo = loadMemoBook(host);
+            const found = (curMemo.stickers || []).find(x => x.id === stId);
+            if (found) {
+              upsertMemoSticker(host, Object.assign({}, found, { xPct: Number(latestX.toFixed(1)), yPct: Number(latestY.toFixed(1)) }));
+            }
+            MB.selectedStickerId = stId;
+          } else {
+            MB.selectedStickerId = MB.selectedStickerId === stId ? '' : stId;
+          }
+          renderBook();
+        };
+        if (typeof doc.addEventListener === 'function') {
+          doc.addEventListener('mousemove', onMove);
+          doc.addEventListener('mouseup', onUp);
+          doc.addEventListener('touchmove', onMove);
+          doc.addEventListener('touchend', onUp);
+        }
+      };
+      stEl.onmousedown = startDrag;
+      stEl.ontouchstart = startDrag;
+    });
+
+    // 5. HTML5 Drag-and-drop from sticker / favorite meme drawer onto pages or jacket
     modal.querySelectorAll('[data-aw-mb-addstk]').forEach(btn => {
       btn.ondragstart = ev => {
         if (ev && ev.dataTransfer) {
-          ev.dataTransfer.setData('text/plain', btn.getAttribute('data-aw-mb-addstk') || '');
+          ev.dataTransfer.setData('text/plain', 'stk:' + (btn.getAttribute('data-aw-mb-addstk') || ''));
+        }
+      };
+    });
+    modal.querySelectorAll('[data-aw-mb-usefav]').forEach(btn => {
+      btn.ondragstart = ev => {
+        if (ev && ev.dataTransfer) {
+          ev.dataTransfer.setData('text/plain', 'fav:' + (btn.getAttribute('data-aw-mb-usefav') || ''));
         }
       };
     });
@@ -4882,30 +6187,31 @@ function createMemoBookController(host, options) {
         if (!payload) return;
         if (ev.preventDefault) ev.preventDefault();
         if (ev.stopPropagation) ev.stopPropagation();
-        const sep = payload.indexOf(':');
-        const emoji = sep >= 0 ? payload.slice(0, sep) : payload;
-        const label = sep >= 0 ? payload.slice(sep + 1) : '';
         const targetKey = zone.getAttribute('data-aw-mb-drop') || 'desk';
         const rect = typeof zone.getBoundingClientRect === 'function' ? zone.getBoundingClientRect() : null;
-        let xPct = 82;
-        let yPct = 20;
+        let xPct = 78;
+        let yPct = 22;
         if (rect && rect.width && rect.height && isFinite(ev.clientX) && isFinite(ev.clientY)) {
           xPct = Math.max(5, Math.min(92, Number((((ev.clientX - rect.left) / rect.width) * 100).toFixed(1))));
           yPct = Math.max(5, Math.min(92, Number((((ev.clientY - rect.top) / rect.height) * 100).toFixed(1))));
         }
-        const st = {
-          id: `stk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
-          emoji,
-          label,
-          target: targetKey,
-          xPct,
-          yPct,
-          size: 26,
-          rot: 0
-        };
-        upsertMemoSticker(host, st);
-        MB.selectedStickerId = st.id;
-        renderBook();
+        let st = null;
+        if (payload.startsWith('fav:')) {
+          const favId = payload.slice(4);
+          const fv = loadFavoriteMemes(host).find(x => x.id === favId);
+          if (fv) st = buildStickerObject('', { favId: fv.id, label: fv.label, target: targetKey, xPct, yPct });
+        } else {
+          const raw = payload.startsWith('stk:') ? payload.slice(4) : payload;
+          const sep = raw.indexOf(':');
+          const emoji = sep >= 0 ? raw.slice(0, sep) : raw;
+          const label = sep >= 0 ? raw.slice(sep + 1) : '';
+          st = buildStickerObject(emoji, { label, target: targetKey, xPct, yPct });
+        }
+        if (st) {
+          upsertMemoSticker(host, st);
+          MB.selectedStickerId = st.id;
+          renderBook();
+        }
       };
     });
   }
@@ -4931,7 +6237,7 @@ function createMemoBookController(host, options) {
     }
     MB.bookModal = modal;
     syncThemeTo(modal, doc);
-    applyBookTypographyAndPaper(modal);
+    applyBookTypographyAndPaper(modal, doc);
 
     const data = getBookPages();
     const flatPages = [
@@ -4956,65 +6262,134 @@ function createMemoBookController(host, options) {
 
     const texClass = `aw-mb-tex--${MB.textureId}`;
     const stickers = (data.memo && data.memo.stickers) || [];
+    const favList = loadFavoriteMemes(host);
+    const favMap = {};
+    favList.forEach(f => { favMap[f.id] = f.src; });
+    const activeShare = loadMemoShare(host);
 
     modal.innerHTML = `<div class="aw-mb-desk ${texClass}" data-aw-mb-desk="1" data-aw-mb-drop="desk">
-      ${renderStickersForTarget(stickers, 'desk')}
-      <div class="aw-mb-topbar">
-        <div class="aw-mb-top-title">
-          <span>📖 《阿斯塔利亚 · 天象手札》</span>
-          <span style="font-size:10.5px;font-weight:500;opacity:0.78">${MB.archiveMode ? '提取 · 分区同步' : `第 ${MB.spreadIdx + 1} / ${maxSpread + 1} 跨页`}</span>
-        </div>
-        <div class="aw-mb-top-actions">
-          ${curPhenom ? `<button type="button" class="aw-mb-top-btn" data-aw-mb-act="add-cur" title="为当前天象「${escMb(curPhenom)}」直接开启或跳至手札页">＋ 记下「${escMb(curPhenom)}」</button>` : ''}
-          <button type="button" class="aw-mb-top-btn ${MB.drawerTab === 'style' ? 'aw-mb-top-btn--on' : ''}" data-aw-mb-act="tab-style" title="切换书写字体与书页纸纹">Aa 字体/纸纹</button>
-          <button type="button" class="aw-mb-top-btn ${MB.drawerTab === 'stickers' ? 'aw-mb-top-btn--on' : ''}" data-aw-mb-act="tab-stickers" title="贴纸小包：将天象、心情与旅途贴纸贴到书页或案台">🎨 贴纸小包</button>
-          <button type="button" class="aw-mb-top-btn ${MB.archiveMode ? 'aw-mb-top-btn--on' : ''}" data-aw-mb-act="toggle-archive" title="导出可读日记文档或跨存档同步导入历史回忆">📤 提取 / 同步</button>
-          <button type="button" class="aw-mb-top-btn" data-aw-mb-act="go-index">📑 扉页</button>
-          <button type="button" class="aw-mb-top-btn" data-aw-mb-act="close">合上 ✕</button>
-        </div>
+      ${renderStickersForTarget(stickers, 'desk', favMap)}
+      <div class="aw-mb-corner-tabs">
+        <button type="button" class="aw-mb-corner-btn ${MB.panelOpen ? 'aw-mb-corner-btn--on' : ''}" data-aw-mb-act="toggle-panel" title="展开/收起手札工具盒（字体/纸纹/贴纸贴图/跨存档同步）">⚙ 工具</button>
+        <button type="button" class="aw-mb-corner-btn" data-aw-mb-act="close" title="合上手札">✕</button>
       </div>
-      ${renderDrawerHtml()}
-      <div class="aw-mb-desk-stage">
-        <div class="aw-mb-jacket" data-aw-mb-jacket="1">
-          <div class="aw-mb-ribbon"></div>
-          <div class="aw-mb-spread">
-            <div class="aw-mb-spine"></div>
-            ${MB.archiveMode
-              ? renderArchiveSpreadHtml(data.memo)
-              : renderPageHtml(leftPage, 'left', leftIdx + 1, { spreadIdx: MB.spreadIdx, maxSpread, isMobileActive: MB.mobilePageOffset === 0, stickers }) +
-                renderPageHtml(rightPage, 'right', rightIdx + 1, { spreadIdx: MB.spreadIdx, maxSpread, isMobileActive: MB.mobilePageOffset === 1, stickers })}
-          </div>
+      ${renderFloatingPanelHtml(curPhenom, MB.spreadIdx, maxSpread, favList)}
+      <div class="aw-mb-jacket" data-aw-mb-jacket="1">
+        <div class="aw-mb-ribbon"></div>
+        <div class="aw-mb-spread">
+          <div class="aw-mb-spine"></div>
+          ${MB.archiveMode
+            ? renderArchiveSpreadHtml(data.memo)
+            : renderPageHtml(leftPage, 'left', leftIdx + 1, { spreadIdx: MB.spreadIdx, maxSpread, isMobileActive: MB.mobilePageOffset === 0, stickers, favMap, activeShare }) +
+              renderPageHtml(rightPage, 'right', rightIdx + 1, { spreadIdx: MB.spreadIdx, maxSpread, isMobileActive: MB.mobilePageOffset === 1, stickers, favMap, activeShare })}
         </div>
-      </div>
-      <div class="aw-mb-footer">
-        <span>✦ 手札仅存于本地存档（0 Token），字体/纸纹/贴纸随心装饰 · 支持跨存档分区还原</span>
-        ${MB.archiveMode ? '<span></span>' : `<span style="display:inline-flex;gap:6px">
-          <button type="button" class="aw-mb-top-btn" data-aw-mb-act="prev-spread" ${MB.spreadIdx > 0 || MB.mobilePageOffset > 0 ? '' : 'disabled'}>‹ 往回翻页</button>
-          <button type="button" class="aw-mb-top-btn" data-aw-mb-act="next-spread" ${MB.spreadIdx < maxSpread ? '' : 'disabled'}>向后翻页 ›</button>
-        </span>`}
       </div>
     </div>`;
+    applyCustomPageBackground(modal);
     modal.style.display = 'flex';
 
     const deskEl = modal.querySelector('[data-aw-mb-desk]');
     if (deskEl) {
       deskEl.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
-        if (MB.selectedStickerId && !(ev.target && ev.target.closest && (ev.target.closest('[data-aw-mb-stkid]') || ev.target.closest('[data-aw-mb-drawer]')))) {
+        const hitPanel = ev.target && ev.target.closest && (ev.target.closest('[data-aw-mb-panel]') || ev.target.closest('[data-aw-mb-act="toggle-panel"]'));
+        const hitStk = ev.target && ev.target.closest && ev.target.closest('[data-aw-mb-stkid]');
+        const hitInteractive = ev.target && ev.target.closest && ev.target.closest('textarea, input, button, label');
+        if (MB.panelOpen && !hitPanel && !hitStk) {
+          MB.panelOpen = false;
+          if (hitInteractive) {
+            const fp = modal.querySelector('[data-aw-mb-panel]');
+            if (fp && fp.style) fp.style.display = 'none';
+            const tb = modal.querySelector('[data-aw-mb-act="toggle-panel"]');
+            if (tb && tb.classList) tb.classList.remove('aw-mb-corner-btn--on');
+          } else {
+            MB.selectedStickerId = '';
+            renderBook();
+            return;
+          }
+        }
+        if (MB.selectedStickerId && !hitStk && !hitPanel && !hitInteractive) {
           MB.selectedStickerId = '';
           renderBook();
         }
       };
     }
 
+    // Helper to insert sticker directly onto active target
+    const placeStickerObj = st => {
+      if (!st) return;
+      const savedMb = upsertMemoSticker(host, st);
+      const saveLbl = typeof opts.getSaveLabel === 'function' ? opts.getSaveLabel() : '';
+      if (saveLbl) saveMemoVaultSnapshot(host, saveLbl, savedMb);
+      MB.selectedStickerId = st.id;
+      renderBook();
+    };
+
+    const placeFromInput = (rawVal, labelHint) => {
+      const val = String(rawVal || '').trim();
+      if (!val) return;
+      const targetKey = resolveTargetKey(leftPage, rightPage);
+      const countSame = (stickers || []).filter(s => s.target === targetKey).length;
+      const st = buildStickerObject(val, {
+        label: labelHint,
+        target: targetKey,
+        color: MB.customTextColor,
+        xPct: Math.max(14, Math.min(86, 76 - (countSame % 4) * 14)),
+        yPct: Math.max(14, Math.min(84, 22 + Math.floor(countSame / 4) * 16)),
+        rot: 0
+      });
+      placeStickerObj(st);
+    };
+
+    // Global clipboard image paste support inside book (Ctrl+V pasted meme/image!)
+    deskEl.onpaste = ev => {
+      const cd = ev && ev.clipboardData;
+      if (!cd || !cd.items) return;
+      for (let i = 0; i < cd.items.length; i++) {
+        const it = cd.items[i];
+        if (it && it.type && it.type.indexOf('image/') === 0 && typeof it.getAsFile === 'function') {
+          const file = it.getAsFile();
+          if (file) {
+            if (ev.preventDefault) ev.preventDefault();
+            compressImageFileToDataUrl(doc, file, dataUrl => {
+              if (!dataUrl) return;
+              const targetKey = resolveTargetKey(leftPage, rightPage);
+              placeStickerObj(buildStickerObject('', { src: dataUrl, label: '粘贴表情包', target: targetKey, xPct: 72, yPct: 30 }));
+            });
+            return;
+          }
+        }
+      }
+    };
+
     const closeBtn = modal.querySelector('[data-aw-mb-act="close"]');
     if (closeBtn) closeBtn.onclick = ev => { if (ev && ev.stopPropagation) ev.stopPropagation(); closeBook(); };
+
+    const togglePanelBtn = modal.querySelector('[data-aw-mb-act="toggle-panel"]');
+    if (togglePanelBtn) {
+      togglePanelBtn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        MB.panelOpen = !MB.panelOpen;
+        renderBook();
+      };
+    }
+
+    const tuckBtn = modal.querySelector('[data-aw-mb-act="tuck-panel"]');
+    if (tuckBtn) {
+      tuckBtn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        MB.panelOpen = false;
+        renderBook();
+      };
+    }
 
     const tabStyleBtn = modal.querySelector('[data-aw-mb-act="tab-style"]');
     if (tabStyleBtn) {
       tabStyleBtn.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
-        MB.drawerTab = MB.drawerTab === 'style' ? '' : 'style';
+        MB.archiveMode = false;
+        MB.drawerTab = 'style';
+        MB.panelOpen = true;
         renderBook();
       };
     }
@@ -5023,7 +6398,9 @@ function createMemoBookController(host, options) {
     if (tabStickersBtn) {
       tabStickersBtn.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
-        MB.drawerTab = MB.drawerTab === 'stickers' ? '' : 'stickers';
+        MB.archiveMode = false;
+        MB.drawerTab = 'stickers';
+        MB.panelOpen = true;
         renderBook();
       };
     }
@@ -5034,6 +6411,8 @@ function createMemoBookController(host, options) {
         const fid = b.getAttribute('data-aw-mb-font');
         if (fid && MB_FONTS[fid]) {
           MB.fontId = fid;
+          MB.customFontName = '';
+          MB.customFontSrc = '';
           saveBookPrefs(doc);
           renderBook();
         }
@@ -5052,6 +6431,165 @@ function createMemoBookController(host, options) {
       };
     });
 
+    modal.querySelectorAll('[data-aw-mb-ruling]').forEach(b => {
+      b.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        const rid = b.getAttribute('data-aw-mb-ruling');
+        if (rid && MB_RULINGS[rid]) {
+          MB.rulingId = rid;
+          saveBookPrefs(doc);
+          renderBook();
+        }
+      };
+    });
+
+    const applyFontSize = sz => {
+      const next = Math.max(11, Math.min(26, Math.round(Number(sz) || 14)));
+      MB.fontSize = next;
+      saveBookPrefs(doc);
+      renderBook();
+    };
+    modal.querySelectorAll('[data-aw-mb-fspreset]').forEach(b => {
+      b.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        applyFontSize(b.getAttribute('data-aw-mb-fspreset'));
+      };
+    });
+    modal.querySelectorAll('[data-aw-mb-fsdelta]').forEach(b => {
+      b.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        applyFontSize((MB.fontSize || 14) + (Number(b.getAttribute('data-aw-mb-fsdelta')) || 0));
+      };
+    });
+    const fsRange = modal.querySelector('[data-aw-mb-fsrange]');
+    if (fsRange) {
+      fsRange.oninput = () => {
+        const next = Math.max(11, Math.min(26, Math.round(Number(fsRange.value) || 14)));
+        MB.fontSize = next;
+        const lbl = modal.querySelector('[data-aw-mb-fslbl]');
+        if (lbl) lbl.textContent = `${next}px`;
+        applyBookTypographyAndPaper(modal, doc);
+      };
+      fsRange.onchange = () => applyFontSize(fsRange.value);
+    }
+
+    const applyCfontBtn = modal.querySelector('[data-aw-mb-act="apply-cfont"]');
+    const cfontInp = modal.querySelector('[data-aw-mb-cfont-inp]');
+    if (applyCfontBtn && cfontInp) {
+      applyCfontBtn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        const raw = String(cfontInp.value || '').trim();
+        if (!raw) return;
+        if (/^https?:\/\//i.test(raw)) {
+          MB.customFontSrc = raw;
+          if (!MB.customFontName) {
+            const famMatch = raw.match(/[?&]family=([^:&]+)/i);
+            MB.customFontName = famMatch ? decodeURIComponent(famMatch[1]).replace(/\+/g, ' ') : 'AstariaCustomFont';
+          }
+        } else {
+          MB.customFontName = raw.slice(0, 80);
+          MB.customFontSrc = '';
+        }
+        saveBookPrefs(doc);
+        renderBook();
+      };
+    }
+    const pickCfontBtn = modal.querySelector('[data-aw-mb-act="pick-cfont-file"]');
+    if (pickCfontBtn) {
+      pickCfontBtn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        const inp = doc.createElement('input');
+        inp.type = 'file';
+        inp.accept = '.ttf,.otf,.woff,.woff2,font/*';
+        inp.style.display = 'none';
+        inp.onchange = () => {
+          const file = inp.files && inp.files[0];
+          if (!file || typeof FileReader === 'undefined') return;
+          const fr = new FileReader();
+          fr.onload = () => {
+            const dataUrl = String(fr.result || '');
+            if (!dataUrl) return;
+            const fam = (file.name ? file.name.replace(/\.[^.]+$/, '') : 'ImportedFont').slice(0, 40) || 'ImportedFont';
+            MB.customFontName = fam;
+            MB.customFontSrc = dataUrl;
+            saveBookPrefs(doc);
+            renderBook();
+          };
+          fr.readAsDataURL(file);
+        };
+        (doc.body || doc.documentElement).appendChild(inp);
+        if (typeof inp.click === 'function') inp.click();
+        setTimeout(() => { try { if (inp.remove) inp.remove(); } catch (e) { /* ignore */ } }, 1200);
+      };
+    }
+    const clearCfontBtn = modal.querySelector('[data-aw-mb-act="clear-cfont"]');
+    if (clearCfontBtn) {
+      clearCfontBtn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        MB.customFontName = '';
+        MB.customFontSrc = '';
+        saveBookPrefs(doc);
+        renderBook();
+      };
+    }
+
+    const applyCbgBtn = modal.querySelector('[data-aw-mb-act="apply-cbg"]');
+    const cbgInp = modal.querySelector('[data-aw-mb-cbg-inp]');
+    if (applyCbgBtn && cbgInp) {
+      applyCbgBtn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        const raw = String(cbgInp.value || '').trim();
+        if (/^(?:data:image\/|https?:\/\/|\/)/i.test(raw)) {
+          MB.customBgSrc = raw.slice(0, 600000);
+          saveBookPrefs(doc);
+          renderBook();
+        }
+      };
+    }
+    const pickCbgBtn = modal.querySelector('[data-aw-mb-act="pick-cbg-file"]');
+    if (pickCbgBtn) {
+      pickCbgBtn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        const inp = doc.createElement('input');
+        inp.type = 'file';
+        inp.accept = 'image/*';
+        inp.style.display = 'none';
+        inp.onchange = () => {
+          const file = inp.files && inp.files[0];
+          if (!file) return;
+          compressImageFileToDataUrl(doc, file, dataUrl => {
+            if (!dataUrl) return;
+            MB.customBgSrc = dataUrl;
+            saveBookPrefs(doc);
+            renderBook();
+          }, 960);
+        };
+        (doc.body || doc.documentElement).appendChild(inp);
+        if (typeof inp.click === 'function') inp.click();
+        setTimeout(() => { try { if (inp.remove) inp.remove(); } catch (e) { /* ignore */ } }, 1200);
+      };
+    }
+    modal.querySelectorAll('[data-aw-mb-bgmode]').forEach(b => {
+      b.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        const mode = b.getAttribute('data-aw-mb-bgmode');
+        if (mode === 'veil' || mode === 'clear' || mode === 'tile') {
+          MB.customBgMode = mode;
+          saveBookPrefs(doc);
+          renderBook();
+        }
+      };
+    });
+    const clearCbgBtn = modal.querySelector('[data-aw-mb-act="clear-cbg"]');
+    if (clearCbgBtn) {
+      clearCbgBtn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        MB.customBgSrc = '';
+        saveBookPrefs(doc);
+        renderBook();
+      };
+    }
+
     modal.querySelectorAll('[data-aw-mb-stkcat]').forEach(b => {
       b.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
@@ -5068,25 +6606,13 @@ function createMemoBookController(host, options) {
       };
     });
 
-    const placeNewSticker = (emoji, label) => {
-      const cleanEmoji = String(emoji || '').trim();
-      if (!cleanEmoji) return;
-      const targetKey = resolveTargetKey(leftPage, rightPage);
-      const countSame = (stickers || []).filter(s => s.target === targetKey).length;
-      const st = {
-        id: `stk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
-        emoji: cleanEmoji,
-        label: String(label || ''),
-        target: targetKey,
-        xPct: Math.max(12, Math.min(88, 78 - (countSame % 4) * 14)),
-        yPct: Math.max(12, Math.min(86, 18 + Math.floor(countSame / 4) * 16)),
-        size: 26,
-        rot: ((countSame % 3) - 1) * 6
+    modal.querySelectorAll('[data-aw-mb-txtcol]').forEach(b => {
+      b.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        MB.customTextColor = b.getAttribute('data-aw-mb-txtcol') || '#2d2013';
+        renderBook();
       };
-      upsertMemoSticker(host, st);
-      MB.selectedStickerId = st.id;
-      renderBook();
-    };
+    });
 
     modal.querySelectorAll('[data-aw-mb-addstk]').forEach(b => {
       b.onclick = ev => {
@@ -5095,7 +6621,7 @@ function createMemoBookController(host, options) {
         const sep = spec.indexOf(':');
         const emoji = sep >= 0 ? spec.slice(0, sep) : spec;
         const label = sep >= 0 ? spec.slice(sep + 1) : '';
-        placeNewSticker(emoji, label);
+        placeFromInput(emoji, label);
       };
     });
 
@@ -5105,10 +6631,70 @@ function createMemoBookController(host, options) {
       addCustomBtn.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         if (customEmojiInp.value && customEmojiInp.value.trim()) {
-          placeNewSticker(customEmojiInp.value.trim(), '自选');
+          placeFromInput(customEmojiInp.value.trim(), '自选');
         }
       };
     }
+
+    const pickImgBtn = modal.querySelector('[data-aw-mb-act="pick-stk-img"]');
+    if (pickImgBtn) {
+      pickImgBtn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        const inp = doc.createElement('input');
+        inp.type = 'file';
+        inp.accept = 'image/*';
+        inp.style.display = 'none';
+        inp.onchange = () => {
+          const file = inp.files && inp.files[0];
+          if (!file) return;
+          compressImageFileToDataUrl(doc, file, dataUrl => {
+            if (!dataUrl) return;
+            const lbl = file.name ? file.name.replace(/\.[^.]+$/, '').slice(0, 18) : '常用表情包';
+            const savedFav = addFavoriteMeme(host, dataUrl, lbl);
+            const targetKey = resolveTargetKey(leftPage, rightPage);
+            MB.stickerCat = 'fav';
+            if (savedFav) {
+              placeStickerObj(buildStickerObject('', { favId: savedFav.id, label: savedFav.label, target: targetKey, xPct: 72, yPct: 30 }));
+            } else {
+              placeStickerObj(buildStickerObject('', { src: dataUrl, label: lbl, target: targetKey, xPct: 72, yPct: 30 }));
+            }
+          });
+        };
+        (doc.body || doc.documentElement).appendChild(inp);
+        if (typeof inp.click === 'function') inp.click();
+        setTimeout(() => { try { if (inp.remove) inp.remove(); } catch (e) { /* ignore */ } }, 1200);
+      };
+    }
+
+    modal.querySelectorAll('[data-aw-mb-delfav]').forEach(b => {
+      b.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        const fid = b.getAttribute('data-aw-mb-delfav');
+        if (fid) {
+          removeFavoriteMeme(host, fid);
+          renderBook();
+        }
+      };
+    });
+
+    modal.querySelectorAll('[data-aw-mb-usefav]').forEach(b => {
+      b.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        if (ev.target && ev.target.getAttribute && ev.target.getAttribute('data-aw-mb-delfav')) return;
+        const fid = b.getAttribute('data-aw-mb-usefav');
+        const fv = loadFavoriteMemes(host).find(x => x.id === fid);
+        if (!fv) return;
+        const targetKey = resolveTargetKey(leftPage, rightPage);
+        const countSame = (stickers || []).filter(s => s.target === targetKey).length;
+        placeStickerObj(buildStickerObject('', {
+          favId: fv.id,
+          label: fv.label,
+          target: targetKey,
+          xPct: Math.max(14, Math.min(86, 74 - (countSame % 4) * 14)),
+          yPct: Math.max(14, Math.min(84, 24 + Math.floor(countSame / 4) * 16))
+        }));
+      };
+    });
 
     wireStickerInteractions(modal, doc);
 
@@ -5119,21 +6705,22 @@ function createMemoBookController(host, options) {
         flushPendingSaves();
         MB.archiveMode = !MB.archiveMode;
         MB.archiveMsg = '';
+        if (MB.archiveMode) MB.panelOpen = false;
         renderBook();
       };
     }
 
-    const goIdxBtn = modal.querySelector('[data-aw-mb-act="go-index"]');
-    if (goIdxBtn) {
+    modal.querySelectorAll('[data-aw-mb-act="go-index"]').forEach(goIdxBtn => {
       goIdxBtn.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         flushPendingSaves();
         MB.archiveMode = false;
+        MB.panelOpen = false;
         MB.spreadIdx = 0;
         MB.mobilePageOffset = 0;
         renderBook();
       };
-    }
+    });
 
     const addCurBtn = modal.querySelector('[data-aw-mb-act="add-cur"]');
     if (addCurBtn && curPhenom) {
@@ -5141,6 +6728,7 @@ function createMemoBookController(host, options) {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         flushPendingSaves();
         MB.archiveMode = false;
+        MB.panelOpen = false;
         openBook(curPhenom);
       };
     }
@@ -5156,6 +6744,32 @@ function createMemoBookController(host, options) {
       modal.querySelectorAll('[data-aw-mb-impsync]').forEach(rd => {
         rd.onchange = () => {
           MB.importSyncChoice = rd.getAttribute('data-aw-mb-impsync') === 'true';
+        };
+      });
+      const expImgCb = modal.querySelector('[data-aw-mb-expimg]');
+      if (expImgCb) {
+        expImgCb.onchange = () => {
+          MB.exportIncludeImages = Boolean(expImgCb.checked);
+          renderBook();
+        };
+      }
+      modal.querySelectorAll('[data-aw-mb-vault]').forEach(vb => {
+        vb.onclick = ev => {
+          if (ev && ev.stopPropagation) ev.stopPropagation();
+          const idx = Number(vb.getAttribute('data-aw-mb-vault'));
+          const vaults = listMemoVaultSnapshots(host);
+          const picked = vaults[idx];
+          if (!picked || !picked.data) return;
+          const codex = (typeof opts.getCodex === 'function' ? opts.getCodex() : null) || { unlocked: {} };
+          const syncChoice = MB.importSyncChoice === null ? Boolean(data.memo && data.memo.syncCodex) : Boolean(MB.importSyncChoice);
+          const grpVal = impGrpInp && impGrpInp.value ? impGrpInp.value.trim() : MB.importGroupDraft.trim();
+          const res = importMemoDiaryText(host, picked.data, codex, {
+            groupName: grpVal || undefined,
+            syncCodex: syncChoice
+          });
+          MB.archiveMsg = `🛡️ 已从防炸档保险箱捞回「${picked.saveLabel}」的 ${res.imported} 项记忆与 ${res.importedStickers} 枚贴纸至分区「${res.groupName}」！`;
+          if (typeof opts.onCodexChanged === 'function') opts.onCodexChanged();
+          renderBook();
         };
       });
 
@@ -5314,10 +6928,10 @@ function createMemoBookController(host, options) {
       }
     };
 
-    modal.querySelectorAll('[data-aw-mb-nav="prev"], [data-aw-mb-act="prev-spread"]').forEach(b => {
+    modal.querySelectorAll('[data-aw-mb-nav="prev"]').forEach(b => {
       b.onclick = ev => { if (ev && ev.stopPropagation) ev.stopPropagation(); turnSpread('prev'); };
     });
-    modal.querySelectorAll('[data-aw-mb-nav="next"], [data-aw-mb-act="next-spread"]').forEach(b => {
+    modal.querySelectorAll('[data-aw-mb-nav="next"]').forEach(b => {
       b.onclick = ev => { if (ev && ev.stopPropagation) ev.stopPropagation(); turnSpread('next'); };
     });
 
@@ -5341,12 +6955,14 @@ function createMemoBookController(host, options) {
         const catEntry = cat && cat.byName && cat.byName[nm];
         const fallbackWhen = snap && snap.time ? formatSnapshotTimestamp(snap.time) : '';
         const fallbackReg = (snap && snap.currentRegion && snap.currentRegion.shortName) || '';
-        saveMemoNote(host, nm, ta.value || '', {
+        const savedMb = saveMemoNote(host, nm, ta.value || '', {
           tier: (catEntry && catEntry.tier) || '',
           iconKey: (catEntry && catEntry.iconKey) || 'celestial',
           firstAt: fallbackWhen,
           region: fallbackReg
         });
+        const saveLbl = typeof opts.getSaveLabel === 'function' ? opts.getSaveLabel() : '';
+        if (saveLbl) saveMemoVaultSnapshot(host, saveLbl, savedMb);
         if (savedLbl) savedLbl.textContent = String(ta.value || '').trim() ? '✓ 已留存' : '✎ 轻点虚线记下此刻';
       };
 
@@ -5392,6 +7008,125 @@ function createMemoBookController(host, options) {
         ta._awDirty = true;
         if (typeof ta.oninput === 'function') ta.oninput();
         if (typeof ta.focus === 'function') ta.focus();
+      };
+    });
+
+    modal.querySelectorAll('[data-aw-mb-sharemenu]').forEach(btn => {
+      btn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        flushPendingSaves();
+        const nm = btn.getAttribute('data-aw-mb-sharemenu') || '';
+        MB.shareMenuTerm = MB.shareMenuTerm === nm ? '' : nm;
+        renderBook();
+      };
+    });
+
+    modal.querySelectorAll('[data-aw-mb-shareclose]').forEach(btn => {
+      btn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        flushPendingSaves();
+        MB.shareMenuTerm = '';
+        renderBook();
+      };
+    });
+
+    modal.querySelectorAll('[data-aw-mb-sharecancel]').forEach(btn => {
+      btn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        flushPendingSaves();
+        clearMemoShare(host);
+        MB.shareMenuTerm = '';
+        MB.toastDismissed = false;
+        MB.lastSharePreviewUrl = '';
+        MB.lastShareBlob = null;
+        if (typeof opts.onMemoShareChanged === 'function') opts.onMemoShareChanged();
+        syncShareToast();
+        syncChatBarShareBadge(MB.chatBtn);
+        renderBook();
+      };
+    });
+
+    modal.querySelectorAll('[data-aw-mb-sharetext]').forEach(btn => {
+      btn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        const nm = btn.getAttribute('data-aw-mb-sharetext') || '';
+        if (!nm) return;
+        flushPendingSaves();
+        const curMemo = loadMemoBook(host);
+        const entry = (curMemo.entries && curMemo.entries[nm]) || {};
+        const groupName = (curMemo.groups && entry.groupId && curMemo.groups[entry.groupId] && curMemo.groups[entry.groupId].name) || '';
+        setMemoShare(host, {
+          mode: 'text',
+          name: nm,
+          firstAt: entry.firstAt || '',
+          region: entry.region || '',
+          groupName,
+          crossSave: Boolean(entry.crossSave),
+          noteText: entry.note || ''
+        });
+        MB.shareMenuTerm = '';
+        MB.toastDismissed = false;
+        MB.lastSharePreviewUrl = '';
+        MB.lastShareDownloadName = '';
+        MB.lastShareBlob = null;
+        if (typeof opts.onMemoShareChanged === 'function') opts.onMemoShareChanged();
+        syncChatBarShareBadge(MB.chatBtn);
+        syncShareToast();
+        renderBook();
+      };
+    });
+
+    modal.querySelectorAll('[data-aw-mb-shareimg]').forEach(btn => {
+      btn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        const nm = btn.getAttribute('data-aw-mb-shareimg') || '';
+        if (!nm) return;
+        flushPendingSaves();
+        btn.textContent = '📸 生成快照中…';
+        btn.disabled = true;
+        const freshData = getBookPages();
+        const pageObj = freshData.allPages.find(p => p.name === nm) || { kind: 'entry', name: nm, firstAt: '', region: '', note: '' };
+        const pageNum = Math.max(2, freshData.allPages.findIndex(p => p.name === nm) + 2);
+        const curMemo = freshData.memo;
+        const entry = (curMemo.entries && curMemo.entries[nm]) || {};
+        const groupName = (curMemo.groups && entry.groupId && curMemo.groups[entry.groupId] && curMemo.groups[entry.groupId].name) || '';
+        const freshFavMap = {};
+        loadFavoriteMemes(host).forEach(f => { freshFavMap[f.id] = f.src; });
+        const snapName = `${sanitizeFilename(nm)}_手账快照.png`;
+
+        renderMemoPageSnapshotBlob(doc, pageObj, curMemo.stickers || [], freshFavMap, {
+          fontId: MB.fontId,
+          textureId: MB.textureId,
+          rulingId: MB.rulingId,
+          fontSize: MB.fontSize,
+          customFontStack: getActiveFontStack(),
+          customBgSrc: MB.customBgSrc,
+          customBgMode: MB.customBgMode,
+          pageNum
+        }).then(blob => {
+          setMemoShare(host, {
+            mode: 'image',
+            name: nm,
+            firstAt: pageObj.firstAt || '',
+            region: pageObj.region || '',
+            groupName,
+            crossSave: Boolean(pageObj.crossSave),
+            noteText: pageObj.note || ''
+          });
+          MB.shareMenuTerm = '';
+          MB.toastDismissed = false;
+          if (typeof opts.onMemoShareChanged === 'function') opts.onMemoShareChanged();
+          const res = attachImageBlobToSillyTavern(doc, blob, snapName);
+          MB.lastSharePreviewUrl = res.previewUrl || '';
+          MB.lastShareDownloadName = snapName;
+          MB.lastShareBlob = blob || null;
+          syncChatBarShareBadge(MB.chatBtn);
+          closeBook();
+          syncShareToast(Boolean(res.attachedVia));
+        }).catch(() => {
+          btn.textContent = '📸 拍这页快照+文字给AI看';
+          btn.disabled = false;
+        });
       };
     });
   }
@@ -5441,9 +7176,194 @@ function createMemoBookController(host, options) {
   function closeBook() {
     flushPendingSaves();
     MB.open = false;
+    MB.panelOpen = false;
     MB.archiveMode = false;
     MB.selectedStickerId = '';
+    MB.shareMenuTerm = '';
     if (MB.bookModal) MB.bookModal.style.display = 'none';
+  }
+
+  function applySavedToastPosition(toast, doc) {
+    if (!toast || !doc) return;
+    const st = getStorage(doc);
+    if (!st) return;
+    try {
+      const raw = st.getItem(MB_TOAST_POS_KEY);
+      if (!raw) return;
+      const pos = JSON.parse(raw);
+      const Win = doc.defaultView || host;
+      const vw = (Win && Number(Win.innerWidth)) || 1024;
+      const vh = (Win && Number(Win.innerHeight)) || 768;
+      if (pos && isFinite(Number(pos.left)) && isFinite(Number(pos.top))) {
+        const left = Math.max(8, Math.min(Math.max(8, vw - 220), Number(pos.left)));
+        const top = Math.max(8, Math.min(Math.max(8, vh - 96), Number(pos.top)));
+        toast.style.left = `${Math.round(left)}px`;
+        toast.style.top = `${Math.round(top)}px`;
+        toast.style.right = 'auto';
+        toast.style.bottom = 'auto';
+      }
+    } catch (e) { /* ignore */ }
+  }
+
+  function wireToastDrag(toast, handle, doc) {
+    if (!toast || !handle || !doc) return;
+    const getPt = e => (e && e.touches && e.touches[0]) || (e && e.changedTouches && e.changedTouches[0]) || e || {};
+    const onStart = ev => {
+      if (ev && ev.target && ev.target.closest && ev.target.closest('button')) return;
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      const rect = typeof toast.getBoundingClientRect === 'function' ? toast.getBoundingClientRect() : null;
+      if (!rect) return;
+      const pt0 = getPt(ev);
+      const sx = Number(pt0.clientX) || 0;
+      const sy = Number(pt0.clientY) || 0;
+      const origLeft = rect.left;
+      const origTop = rect.top;
+      let latestLeft = origLeft;
+      let latestTop = origTop;
+      const Win = doc.defaultView || host;
+      const vw = (Win && Number(Win.innerWidth)) || 1024;
+      const vh = (Win && Number(Win.innerHeight)) || 768;
+      const maxLeft = Math.max(8, vw - Math.max(200, rect.width || 280) - 8);
+      const maxTop = Math.max(8, vh - Math.max(70, rect.height || 90) - 8);
+      const onMove = mv => {
+        const pt = getPt(mv);
+        latestLeft = Math.max(8, Math.min(maxLeft, origLeft + ((Number(pt.clientX) || sx) - sx)));
+        latestTop = Math.max(8, Math.min(maxTop, origTop + ((Number(pt.clientY) || sy) - sy)));
+        toast.style.left = `${Math.round(latestLeft)}px`;
+        toast.style.top = `${Math.round(latestTop)}px`;
+        toast.style.right = 'auto';
+        toast.style.bottom = 'auto';
+      };
+      const onUp = () => {
+        if (typeof doc.removeEventListener === 'function') {
+          doc.removeEventListener('mousemove', onMove);
+          doc.removeEventListener('mouseup', onUp);
+          doc.removeEventListener('touchmove', onMove);
+          doc.removeEventListener('touchend', onUp);
+        }
+        const st = getStorage(doc);
+        if (st) {
+          try { st.setItem(MB_TOAST_POS_KEY, JSON.stringify({ left: Math.round(latestLeft), top: Math.round(latestTop) })); } catch (e) { /* ignore */ }
+        }
+      };
+      if (typeof doc.addEventListener === 'function') {
+        doc.addEventListener('mousemove', onMove);
+        doc.addEventListener('mouseup', onUp);
+        doc.addEventListener('touchmove', onMove);
+        doc.addEventListener('touchend', onUp);
+      }
+    };
+    handle.onmousedown = onStart;
+    handle.ontouchstart = onStart;
+  }
+
+  function syncShareToast(attachedViaFlag) {
+    const doc = MB.doc || findHostDoc();
+    if (!doc) return;
+    MB.doc = doc;
+    ensureMemoBookStyles(doc);
+    syncChatBarShareBadge(MB.chatBtn);
+
+    const active = loadMemoShare(host);
+    const existingToast = (MB.toastEl && MB.toastEl.isConnected) ? MB.toastEl : doc.getElementById('__aw_memo_toast__');
+
+    if (!active || !active.active || !active.name) {
+      MB.toastDismissed = false;
+      MB.lastShareBlob = null;
+      MB.lastSharePreviewUrl = '';
+      MB.lastShareDownloadName = '';
+      if (existingToast && MB.toastKind === 'share') {
+        existingToast.style.display = 'none';
+        MB.toastKind = '';
+      }
+      return;
+    }
+
+    if (MB.toastDismissed) {
+      if (existingToast && MB.toastKind === 'share') existingToast.style.display = 'none';
+      return;
+    }
+
+    let toast = existingToast;
+    if (!toast) {
+      toast = doc.createElement('div');
+      toast.id = '__aw_memo_toast__';
+      toast.setAttribute('data-aw-ignore', '1');
+      (doc.body || doc.documentElement).appendChild(toast);
+    }
+    MB.toastEl = toast;
+    MB.toastKind = 'share';
+    if (MB.toastTimer) {
+      clearTimeout(MB.toastTimer);
+      MB.toastTimer = null;
+    }
+    syncThemeTo(toast, doc);
+    applySavedToastPosition(toast, doc);
+
+    const isImg = active.mode === 'image';
+    const stamp = [active.firstAt, active.region, active.groupName].filter(Boolean).join(' · ');
+    const stats = estimateShareTextStats(active.noteText, active.name, stamp);
+    const msg = isImg
+      ? (attachedViaFlag === false
+        ? `📸 已启用「${active.name}」（快照+防遮挡文字，约260~990 + ${stats.totalImgCompanionTokens} Tokens），若未自动上栏可点💾手动挂入`
+        : `📸 已启用「${active.name}」（快照+完整文字 · 图片约260~990 + 文字${stats.totalImgCompanionTokens} Tokens），下轮发消息自动递给角色看`)
+      : `📨 已启用「${active.name}」（纯文字 ${stats.charCount}字 · 约${stats.totalTextModeTokens} Tokens），下轮发消息自动递给角色看`;
+    const thumbHtml = isImg && MB.lastSharePreviewUrl
+      ? `<img src="${escMb(MB.lastSharePreviewUrl)}" alt="快照预览" style="width:34px;height:44px;object-fit:cover;border-radius:4px;border:1px solid rgba(255,255,255,0.28);flex-shrink:0">`
+      : '';
+    const dlHtml = isImg && MB.lastShareBlob
+      ? `<button type="button" class="aw-mb-action-link" data-aw-mt-dl="1">💾 保存快照</button>`
+      : '';
+
+    toast.innerHTML = `<div class="aw-mb-toast-drag" data-aw-mt-drag="1" title="按住此处自由拖动悬浮窗，避免遮挡输入栏">
+        <span>⋮⋮ 拖动位置 · 下轮手账递送常驻提醒</span>
+        <button type="button" style="background:transparent;border:none;cursor:pointer;opacity:0.7;color:inherit;font-size:12px;padding:0 2px" data-aw-mt-close="1" title="仅收起此提示窗（仍保持已启用，点📓✦可随时查看）">✕</button>
+      </div>
+      <div class="aw-mb-toast-body">
+        ${thumbHtml}
+        <span style="line-height:1.45">${escMb(msg)}<br><i style="opacity:0.78">（记得在故事里铺垫一下翻开手账递过去哦~）</i></span>
+      </div>
+      <div class="aw-mb-toast-actions">
+        ${dlHtml}
+        <button type="button" class="aw-mb-action-link" data-aw-mt-reopen="1">回手账</button>
+        <button type="button" class="aw-mb-action-link aw-mb-action-link--share" data-aw-mt-cancel="1" title="彻底关闭本轮手账递送，不向AI发送此页">取消启用</button>
+      </div>`;
+    toast.style.display = 'flex';
+
+    wireToastDrag(toast, toast.querySelector('[data-aw-mt-drag]'), doc);
+    const dlBtn = toast.querySelector('[data-aw-mt-dl]');
+    if (dlBtn && MB.lastShareBlob) {
+      dlBtn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        triggerDownloadFile(MB.lastShareDownloadName || '手账快照.png', MB.lastShareBlob, 'image/png');
+      };
+    }
+    const reopenBtn = toast.querySelector('[data-aw-mt-reopen]');
+    if (reopenBtn) {
+      reopenBtn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        openBook(active.name);
+      };
+    }
+    const cancelBtn = toast.querySelector('[data-aw-mt-cancel]');
+    if (cancelBtn) {
+      cancelBtn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        clearMemoShare(host);
+        MB.toastDismissed = false;
+        if (typeof opts.onMemoShareChanged === 'function') opts.onMemoShareChanged();
+        syncShareToast();
+        if (MB.open) renderBook();
+      };
+    }
+    const closeBtn = toast.querySelector('[data-aw-mt-close]');
+    if (closeBtn) {
+      closeBtn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        MB.toastDismissed = true;
+        toast.style.display = 'none';
+      };
+    }
   }
 
   function notifyNewUnlock(names) {
@@ -5461,17 +7381,19 @@ function createMemoBookController(host, options) {
       (doc.body || doc.documentElement).appendChild(toast);
     }
     MB.toastEl = toast;
+    MB.toastKind = 'unlock';
     syncThemeTo(toast, doc);
     const extra = names.length > 1 ? ` 等 ${names.length} 项` : '';
-    toast.innerHTML = `<span>📓 新收录「<b>${escMb(targetName)}</b>」${extra}，要拾取此刻见闻写入手札吗？</span>
+    toast.innerHTML = `<div class="aw-mb-toast-body" style="align-items:center;flex-wrap:wrap"><span>📓 新收录「<b>${escMb(targetName)}</b>」${extra}，要拾取此刻见闻写入手札吗？</span>
       <button type="button" class="aw-mb-action-link" data-aw-mt-open="1">打开手札</button>
-      <button type="button" style="background:transparent;border:none;cursor:pointer;opacity:0.65;color:inherit;font-size:12px" data-aw-mt-close="1">✕</button>`;
+      <button type="button" style="background:transparent;border:none;cursor:pointer;opacity:0.65;color:inherit;font-size:12px" data-aw-mt-close="1">✕</button></div>`;
     toast.style.display = 'flex';
     const openBtn = toast.querySelector('[data-aw-mt-open]');
     if (openBtn) {
       openBtn.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         toast.style.display = 'none';
+        MB.toastKind = '';
         openBook(targetName);
       };
     }
@@ -5480,11 +7402,15 @@ function createMemoBookController(host, options) {
       closeBtn.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         toast.style.display = 'none';
+        MB.toastKind = '';
       };
     }
     if (MB.toastTimer) clearTimeout(MB.toastTimer);
     MB.toastTimer = setTimeout(() => {
-      if (toast) toast.style.display = 'none';
+      if (toast && MB.toastKind === 'unlock') {
+        toast.style.display = 'none';
+        MB.toastKind = '';
+      }
     }, 6500);
   }
 
@@ -5496,8 +7422,9 @@ function createMemoBookController(host, options) {
     if (!isEnabled()) {
       closeBook();
       if (MB.toastEl) MB.toastEl.style.display = 'none';
-    } else if (MB.open) {
-      renderBook();
+    } else {
+      syncShareToast();
+      if (MB.open) renderBook();
     }
   }
 
@@ -6938,11 +8865,10 @@ function createTextFloatController(host, options) {
     try {
       for (const tn of textNodes) {
         const val = tn.nodeValue;
-        if (!val) continue;
+        if (!val || !val.includes('「')) continue;
 
-        // First resolve longest non-overlapping winners (so "苍白夜之眼" picks "夜之眼", never "白夜"),
-        // then highlight ONLY the first occurrence of each phenomenon per AI reply!
-        const allWinners = findWinningLoreTerms(val, matcher.names);
+        // Deterministic bracket matching: ONLY exact `「天象全名」` matches, once per AI reply!
+        const allWinners = findBracketedLoreTerms(val, matcher.names);
         if (!allWinners.length) continue;
 
         const chosen = [];
@@ -7606,7 +9532,7 @@ function createMapUiController(host, options) {
     return null;
   }
 
-  const STYLE_VER = '1.3.0';
+  const STYLE_VER = '1.3.1';
 
   function ensureStyles(doc) {
     if (!doc) return;
@@ -10636,7 +12562,7 @@ function createMapUiController(host, options) {
 const SEED_KEY = 'astaria_weather_seed';
 const ETERNAL_MODE_KEY = 'astaria_weather_eternal_mode';
 const AUTO_RELOAD_VER_KEY = '__astaria_weather_auto_reloaded_ver__';
-const SCRIPT_VERSION = '1.3.0';
+const SCRIPT_VERSION = '1.3.1';
 
 function scheduleInitialAutoReload(host, opts) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
@@ -10999,6 +12925,9 @@ function bootAstariaWeather(host) {
         if (EV[k]) {
           try {
             h.eventOn(EV[k], () => {
+              if (k === 'MESSAGE_RECEIVED' && loadMemoShare(h)) {
+                clearMemoShare(h);
+              }
               syncLatest(false);
               if (STATE.textFloatCtrl) STATE.textFloatCtrl.scheduleScan(260);
               if (k === 'MESSAGE_RECEIVED') {
@@ -11084,6 +13013,9 @@ function bootAstariaWeather(host) {
       onCodexChanged: () => {
         if (STATE.uiCtrl && typeof STATE.uiCtrl.notifyUpdated === 'function') STATE.uiCtrl.notifyUpdated();
         if (STATE.textFloatCtrl && typeof STATE.textFloatCtrl.scheduleScan === 'function') STATE.textFloatCtrl.scheduleScan(60);
+      },
+      onMemoShareChanged: () => {
+        syncLatest(false);
       }
     });
     STATE.memoBookCtrl.start();
@@ -11107,7 +13039,7 @@ function bootAstariaWeather(host) {
 
     try {
       TOP.__astariaWeatherDiag = () => ({
-        version: '1.3.0',
+        version: '1.3.1',
         loreEntriesTotal: STATE.catalog.all.length,
         loreEntriesEnabled: STATE.catalog.enabled.length,
         latestMsgId: getLatestMessageId(),
@@ -11120,7 +13052,7 @@ function bootAstariaWeather(host) {
     } catch (e) { /* ignore */ }
 
     const editionLabel = (typeof ASTARIA_EDITION !== 'undefined' && ASTARIA_EDITION === 'dev') ? ' [开发版]' : '';
-    log(`阿斯塔利亚 · 世界天象预报${editionLabel} v1.3.0（作者：蛋黄鸟派）已启动，已扫描启用天象条目：` + STATE.catalog.enabled.length);
+    log(`阿斯塔利亚 · 世界天象预报${editionLabel} v1.3.1（作者：蛋黄鸟派）已启动，已扫描启用天象条目：` + STATE.catalog.enabled.length);
     scheduleInitialAutoReload(h);
   }
 
