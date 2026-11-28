@@ -478,7 +478,7 @@ test('Player chasing phenomena boosts odds & weights while preserving preconditi
 });
 test('Bundle compiles cleanly and mounts onto mock data-page="map" without floating balls', async () => {
   require('../build.js');
-  const bundlePath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报 v1.3.3.json');
+  const bundlePath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报 v1.3.5.json');
   const raw = JSON.parse(fs.readFileSync(bundlePath, 'utf8'));
   assert.strictEqual(raw.type, 'script');
   assert.ok(raw.content.length > 10000);
@@ -905,17 +905,17 @@ test('Bundle compiles cleanly and mounts onto mock data-page="map" without float
 });
 
 test('Dev Edition bundle mounts with Creator Studio & saves custom phenomenon to standalone worldbook', async () => {
-  const devPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报 [开发版] v1.3.3.json');
+  const devPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报 [开发版] v1.3.5.json');
   const rawDev = JSON.parse(fs.readFileSync(devPath, 'utf8'));
   assert.strictEqual(rawDev.type, 'script');
-  assert.strictEqual(rawDev.name, '阿斯塔利亚 · 世界天象预报 [开发版] v1.3.3');
+  assert.strictEqual(rawDev.name, '阿斯塔利亚 · 世界天象预报 [开发版] v1.3.5');
   assert.ok(rawDev.content.includes("ASTARIA_EDITION = 'dev'"), 'Dev edition flag compiled');
 
-  const playerPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报 v1.3.3.json');
+  const playerPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报 v1.3.5.json');
   const rawPlayer = JSON.parse(fs.readFileSync(playerPath, 'utf8'));
-  assert.strictEqual(rawPlayer.name, '阿斯塔利亚 · 世界天象预报 v1.3.3');
+  assert.strictEqual(rawPlayer.name, '阿斯塔利亚 · 世界天象预报 v1.3.5');
   assert.ok(rawPlayer.content.includes("ASTARIA_EDITION = 'player'"), 'Player edition flag compiled');
-  assert.ok(rawPlayer.content.includes('// ---- devEditor.js ----'), 'Player v1.3.3 edition includes Creator Workbench module');
+  assert.ok(rawPlayer.content.includes('// ---- devEditor.js ----'), 'Player v1.3.5 edition includes Creator Workbench module');
   assert.ok(rawDev.content.includes('// ---- devEditor.js ----'), 'Dev edition includes devEditor.js module');
 
   const customBooks = { '《世界天象拓展》': [] };
@@ -1025,7 +1025,7 @@ test('Dev Edition bundle mounts with Creator Studio & saves custom phenomenon to
 });
 
 test('v1.2.0: Master Module Toggles (no deadlock), TextFloat Popover & Lightbox, Official Covenant+Curtain, and 6th-Tier Ascension Banner', async () => {
-  const playerPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报 v1.3.3.json');
+  const playerPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报 v1.3.5.json');
   const rawPlayer = JSON.parse(fs.readFileSync(playerPath, 'utf8'));
 
   // 1. Unit check: extractAscensionState & devEditor imageUrl
@@ -1545,7 +1545,7 @@ test('Auto-reload triggers once 5s after first enabling script (naming 蛋黄鸟
     setTimeout(() => {
       try {
         assert.strictEqual(reloadCount, 1, 'Triggers reload once after countdown completes');
-        assert.strictEqual(ls.getItem('__astaria_weather_auto_reloaded_ver__'), '1.3.4', 'Persists version flag before reload');
+        assert.strictEqual(ls.getItem('__astaria_weather_auto_reloaded_ver__'), '1.3.5', 'Persists version flag before reload');
         const res2 = scheduleInitialAutoReload(mockHost, { seconds: 5, stepMs: 12 });
         assert.strictEqual(res2.scheduled, false);
         assert.strictEqual(res2.reason, 'already_reloaded', 'Subsequent boot after reload never loops');
@@ -3274,6 +3274,181 @@ test('v1.3.3: Astaria Weather Radar (Dynamic 3D Axes Math, Actionable Tips & Pro
   assert.deepStrictEqual(parseBracketPair('  〔 〕 '), { open: '〔', close: '〕', raw: '〔〕' }, 'Parses spaced custom bracket input cleanly');
   modCtrl.destroy();
   uiCtrl.destroy();
+});
+
+test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Purple-Badge Turn Ack', async () => {
+  const { bootAstariaWeather } = require('../src/main');
+  const cat = parseLoreEntries([
+    { comment: '[DLC][天气][不落黄昏]', enabled: true, content: '尊位天象-不落黄昏:\n  景象: 暮色永驻。' }
+  ]);
+  const snapEarly = {
+    time: { era: '复兴', year: 488, month: 3, day: 12, season: '初春', monthName: '芽月', weekday: '星期一', hour: 14, minute: 0, periodId: 'noon', periodLabel: '午' },
+    celestial: { cometDaylight: false, cometPeak: false, blueMoon: {}, silverMoon: {}, meteorPeak: false, skyClockWindow: false, eternalNight: false },
+    location: { isOutdoor: true, sanctuary: null },
+    currentRegion: { id: 'augustium', shortName: '帝国腹地', name: '奥古斯提姆帝国', base: { label: '晴', kind: 'clear' }, tempLabel: '温', moistLabel: '适中', special: { name: '不落黄昏', summary: '暮色永驻', kind: 'sovereign' } },
+    regions: {},
+    localSurprise: null
+  };
+
+  // 1. Token compression & zero obsolete d20 phrasing
+  const compressedPrompt = buildPromptText(snapEarly, { realismMode: 'atmosphere', bracketPair: '『』' });
+  assert.ok(!compressedPrompt.includes('d20') && compressedPrompt.includes('[系统接管声明]') && compressedPrompt.includes('严禁推翻重抽'), 'Removes obsolete d20 phrasing while keeping lock declaration');
+  assert.ok(compressedPrompt.includes('必须用『精确全名』括起') && compressedPrompt.includes('严禁借天象擅改战斗协议数值'), 'Retains exact bracket and combat rules in compact form');
+
+  // 2. MVU timestamp drift on the SAME msgId (t=0ms vs t=350ms) NEVER deposits a 2nd paper in Inbox
+  const chatVars1 = {};
+  const h1 = {
+    getVariables: () => Object.assign({}, chatVars1),
+    insertOrAssignVariables: (p) => Object.assign(chatVars1, p)
+  };
+  const rFirst = recordCodexFromSnapshot(h1, snapEarly, { loreCatalog: cat, msgId: 20, autoMintMemo: false });
+  assert.strictEqual(rFirst.newlyUnlocked.length, 1);
+  assert.strictEqual(loadMemoBook(h1).inbox.length, 1, 'Deposits 1 sheet on initial turn scan');
+  const snapLate = Object.assign({}, snapEarly, {
+    time: Object.assign({}, snapEarly.time, { hour: 14, minute: 30 })
+  });
+  const rSecond = recordCodexFromSnapshot(h1, snapLate, { loreCatalog: cat, msgId: 20, autoMintMemo: false });
+  assert.strictEqual(rSecond.inboxAdded.length, 0, 'MVU timestamp update on same msgId NEVER duplicates paper in Inbox');
+  assert.strictEqual(loadMemoBook(h1).inbox.length, 1);
+
+  // 3. Auto-mint mode (autoMintMemo: true) on first unlock + 350ms rescan NEVER adds a duplicate sheet to Inbox
+  const chatVars2 = {};
+  const h2 = {
+    getVariables: () => Object.assign({}, chatVars2),
+    insertOrAssignVariables: (p) => Object.assign(chatVars2, p)
+  };
+  const rMint1 = recordCodexFromSnapshot(h2, snapEarly, { loreCatalog: cat, msgId: 21, autoMintMemo: true });
+  assert.strictEqual(rMint1.newlyUnlocked.length, 1);
+  assert.ok(loadMemoBook(h2).entries['不落黄昏'], 'Auto-mint mode grants writable page directly in Book');
+  assert.strictEqual(loadMemoBook(h2).inbox.length, 0);
+  const rMint2 = recordCodexFromSnapshot(h2, snapLate, { loreCatalog: cat, msgId: 21, autoMintMemo: true });
+  assert.strictEqual(rMint2.inboxAdded.length, 0, '350ms rescan after auto-minting in same turn NEVER stuffs duplicate sheet into Inbox');
+  assert.strictEqual(loadMemoBook(h2).inbox.length, 0);
+
+  // 4. Event orchestration: MESSAGE_SENT skips codex/inbox, and tearing a page acks turn so same-turn updates keep purple badge OFF
+  function mkEl3(tag, dRef) {
+    const attrs = {}, children = [];
+    let _html = '';
+    const el = {
+      tagName: tag.toUpperCase(), style: { setProperty(k, v) { this[k] = String(v); }, removeProperty(k) { delete this[k]; } },
+      attributes: attrs, children, isConnected: true, textContent: '',
+      get id() { return attrs.id || ''; }, set id(v) { attrs.id = String(v); },
+      classList: { _s: new Set(), add(c) { this._s.add(c); }, remove(c) { this._s.delete(c); }, contains(c) { return this._s.has(c); } },
+      setAttribute(k, v) { attrs[k] = String(v); if (k === 'class') this.classList._s = new Set(String(v).split(/\s+/)); },
+      getAttribute(k) { return attrs[k] !== undefined ? attrs[k] : null; },
+      appendChild(c) { c.parentElement = this; children.push(c); return c; },
+      insertBefore(c) { c.parentElement = this; children.push(c); return c; },
+      remove() {}, addEventListener() {}, removeEventListener() {},
+      querySelector(s) { return this.querySelectorAll(s)[0] || null; },
+      querySelectorAll(s) {
+        const out = [];
+        const walk = n => {
+          for (const c of n.children) {
+            const m = s.match(/^(?:#([a-zA-Z0-9_-]+)|\.([a-zA-Z0-9_-]+)|\[([a-zA-Z0-9_-]+)(?:="([^"]*)")?\])$/);
+            if (m) {
+              if (m[1] && c.id === m[1]) out.push(c);
+              else if (m[2] && c.classList && c.classList.contains(m[2])) out.push(c);
+              else if (m[3]) { const g = c.getAttribute(m[3]); if (m[4] !== undefined ? g === m[4] : g !== null) out.push(c); }
+            }
+            walk(c);
+          }
+        };
+        walk(this); return out;
+      }
+    };
+    Object.defineProperty(el, 'innerHTML', {
+      get() { return _html; },
+      set(val) {
+        _html = String(val); children.length = 0;
+        const re = /<(button|textarea|input|span|div)\b([^>]*)>/gi; let m;
+        while ((m = re.exec(_html))) {
+          const ch = mkEl3(m[1], dRef); const are = /([a-zA-Z0-9_-]+)="([^"]*)"/g; let am;
+          while ((am = are.exec(m[2]))) ch.setAttribute(am[1], am[2]);
+          this.appendChild(ch);
+        }
+      }
+    });
+    return el;
+  }
+  const evDoc = { createElement: t => mkEl3(t, evDoc), getElementById(id) { return this.documentElement.querySelector('#' + id); }, querySelector(s) { return this.documentElement.querySelector(s); }, querySelectorAll(s) { return this.documentElement.querySelectorAll(s); }, defaultView: { innerWidth: 1200, innerHeight: 800 } };
+  evDoc.documentElement = mkEl3('html', evDoc); evDoc.head = mkEl3('head', evDoc); evDoc.body = mkEl3('body', evDoc);
+  const leftSend = mkEl3('div', evDoc); leftSend.setAttribute('id', 'leftSendForm');
+  evDoc.body.appendChild(leftSend); evDoc.documentElement.appendChild(evDoc.head); evDoc.documentElement.appendChild(evDoc.body);
+
+  const listeners = {};
+  const chatMsgs = [
+    { is_user: true, message: '观察四周天色' },
+    { is_user: false, message: '『不落黄昏』正笼罩天际。' }
+  ];
+  const evChatVars = {};
+  const evLs = { _m: { '__astaria_weather_auto_reloaded_ver__': '1.3.5' }, getItem(k) { return this._m[k] || null; }, setItem(k, v) { this._m[k] = String(v); } };
+  const evHost = {
+    document: evDoc,
+    localStorage: evLs,
+    SillyTavern: { chat: chatMsgs, getContext: () => ({ name2: '测试存档' }) },
+    getLastMessageId: () => chatMsgs.length - 1,
+    getChatMessages: () => chatMsgs,
+    getGlobalWorldbookNames: () => ['《世界天象拓展》'],
+    getWorldbook: async (nm) => nm === '《世界天象拓展》' ? [{ comment: '[DLC][天气][不落黄昏]', enabled: true, content: '尊位天象-不落黄昏:\n  景象: 暮色永驻。' }] : [],
+    createOrReplaceWorldbook: async () => {},
+    rebindGlobalWorldbooks: async () => {},
+    getVariables: (opts) => (opts && opts.type === 'message')
+      ? { stat_data: { 世界: { 时间: '复兴纪元488年-3月-12日-星期一-14:00', 地点: '奥古斯提姆帝国-艾瑟嘉德' }, 事件: { 信号: [] } } }
+      : Object.assign({}, evChatVars),
+    insertOrAssignVariables: (p) => Object.assign(evChatVars, p),
+    tavern_events: {
+      CHAT_CHANGED: 'chat_changed',
+      MESSAGE_RECEIVED: 'message_received',
+      MESSAGE_DELETED: 'message_deleted',
+      MESSAGE_EDITED: 'message_edited',
+      MESSAGE_UPDATED: 'message_updated',
+      MESSAGE_SWIPED: 'message_swiped',
+      MESSAGE_SENT: 'message_sent'
+    },
+    eventOn: (evName, cb) => { listeners[evName] = cb; }
+  };
+
+  const stateBoot = bootAstariaWeather(evHost);
+  await new Promise(r => setTimeout(r, 120));
+  const btn = evDoc.getElementById('__aw_chat_memo_btn__');
+  assert.strictEqual(btn.getAttribute('data-aw-state'), 'purple', 'Initial AI turn with 『不落黄昏』 lights purple corner icon');
+
+  // Open book, claim the sheet from inbox, then tear it in the SAME turn (msgId = 1)
+  stateBoot.memoBookCtrl.openBook();
+  const inb = loadMemoBook(evHost).inbox;
+  assert.strictEqual(inb.length, 1, 'AI turn deposited 1 sheet');
+  const modalEv = evDoc.getElementById('__aw_memo_book__');
+  modalEv.querySelector('[data-aw-mb-act="toggle-inbox"]').onclick({ stopPropagation() {} });
+  modalEv.querySelector('[data-aw-mb-claiminbox]').onclick({ stopPropagation() {} });
+  modalEv.querySelector('[data-aw-mb-tear]').onclick({ stopPropagation() {} });
+  modalEv.querySelector('[data-aw-mb-tearconfirm]').onclick({ stopPropagation() {} });
+  stateBoot.memoBookCtrl.closeBook();
+  assert.strictEqual(btn.getAttribute('data-aw-state'), 'idle', 'After tearing page, corner button stays idle');
+
+  // Same-turn MESSAGE_UPDATED & MESSAGE_EDITED MUST NOT re-light purple badge or re-stuff paper
+  listeners.message_updated();
+  listeners.message_edited();
+  await new Promise(r => setTimeout(r, 140));
+  assert.strictEqual(btn.getAttribute('data-aw-state'), 'idle', 'Same-turn events do NOT re-light purple corner icon after tearing');
+  assert.strictEqual(loadMemoBook(evHost).inbox.length, 0, 'Same-turn events do NOT re-stuff torn paper into Inbox');
+
+  // User sends next prompt (MESSAGE_SENT) -> skips codex/inbox so it doesn't double-deposit before AI replies!
+  chatMsgs.push({ is_user: true, message: '继续前行' });
+  listeners.message_sent();
+  await new Promise(r => setTimeout(r, 80));
+  assert.strictEqual(loadMemoBook(evHost).inbox.length, 0, 'MESSAGE_SENT does not prematurely deposit paper before AI reply');
+
+  // Next AI reply arrives (MESSAGE_RECEIVED, msgId = 3) -> deposits 1 fresh sheet & lights purple badge once
+  chatMsgs.push({ is_user: false, message: '暮光依旧，『不落黄昏』仍在天幕。' });
+  listeners.message_received();
+  await new Promise(r => setTimeout(r, 450));
+  assert.strictEqual(loadMemoBook(evHost).inbox.length, 1, 'New AI turn deposits exactly 1 sheet (even after 350ms retry)');
+  assert.strictEqual(btn.getAttribute('data-aw-state'), 'purple', 'New AI turn re-lights purple corner icon cleanly');
+
+  if (typeof evHost.__astariaWeatherTeardown === 'function') evHost.__astariaWeatherTeardown();
+  if (stateBoot.memoBookCtrl) stateBoot.memoBookCtrl.destroy();
+  if (stateBoot.uiCtrl) stateBoot.uiCtrl.destroy();
+  if (stateBoot.textFloatCtrl) stateBoot.textFloatCtrl.destroy();
 });
 
 runAll();

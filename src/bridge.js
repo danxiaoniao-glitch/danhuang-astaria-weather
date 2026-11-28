@@ -14,8 +14,8 @@ const VAR_MEMO_SHARE = 'astaria_weather_memo_share';
 const REALISM_MODE_KEY = '__astaria_weather_realism_mode__';
 const WEATHER_BRACKET_KEY = '__astaria_weather_bracket__';
 
-const REALISM_RULE_ATMOSPHERE = '天象规则(氛围感渲染): 天象仅作氛围与非战斗互动描写，严禁借天象擅改战斗协议数值或凭空制造必死绝境。';
-const REALISM_RULE_BETA = '天象规则(最真实演算·测试版): 请真实演算当前天象及极端气象对剧情、身体状态、探索与战斗的实质影响（如雷雨触电、冰雹/风暴砸伤与视野受阻、烈风带来漂流物/探索机遇、极寒/盛暑体力消耗等）；危险情形下允许触发真实伤亡与战局逆转，但须因果自洽、公正判定，不可脱离实况无端秒杀。';
+const REALISM_RULE_ATMOSPHERE = '天象规则(氛围感): 仅作氛围与非战斗互动，严禁借天象擅改战斗协议数值或造必死绝境。';
+const REALISM_RULE_BETA = '天象规则(最真实演算·测试版): 须真实演算天象与极端气象对剧情、状态、探索及战斗的实质影响（雷雨触电、冰雹/风暴伤与遮蔽视野、烈风致漂流物/探索机遇、极寒暑耗体等）；危局可致真实伤亡或逆转，须因果自洽公正，禁无端秒杀。';
 
 function getBridgeStorage(host) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
@@ -121,25 +121,25 @@ function buildPromptText(snapshot, extraOpts) {
 
   const lines = [];
   lines.push('<weather_current>');
-  lines.push('[系统接管声明] 本轮当前基础天色与特殊天象已由前端天象演算系统静默锁定，免取《世界天象总览》第一、二枚 d20 骰，严格按下方状态进行环境描写。');
+  lines.push('[系统接管声明] 依本栏与 <weather_lore> 如实填报描写，严禁推翻重抽。');
   lines.push(`时间节点: ${t.era}纪元${t.year}年-${t.month}月-${t.day}日(${t.season}·${t.monthName}) ${t.weekday} ${String(t.hour).padStart(2, '0')}:${String(t.minute).padStart(2, '0')} [${t.periodLabel}]${t.festival ? ` · 节庆:${t.festival}` : ''}`);
-  lines.push(`所属气象区: ${reg.name}${loc.isOutdoor ? '' : '（当前处于室内）'}`);
+  lines.push(`所属气象区: ${reg.name}${loc.isOutdoor ? '' : '（室内）'}`);
 
   if (loc.sanctuary) {
-    lines.push(`气候结界: 【${loc.sanctuary.name}】庇护中（${loc.sanctuary.desc}；城内风平景和，城外气象为：${reg.base.label}）`);
+    lines.push(`气候结界: 【${loc.sanctuary.name}】庇护中（${loc.sanctuary.desc}；城外气象：${reg.base.label}）`);
   } else {
     lines.push(`当前天色: ${reg.base.label}（体感:${reg.tempLabel} / 湿风:${reg.moistLabel}）`);
   }
   if (reg.narrativeSync && reg.narrativeSync.rawText) {
-    lines.push(`正文/${reg.narrativeSync.source}同步: 已捕获剧情最新气象「${reg.narrativeSync.rawText}」，前端气象实况已同步覆写。`);
+    lines.push(`正文/${reg.narrativeSync.source}同步: 已捕获「${reg.narrativeSync.rawText}」，实况已覆写。`);
   }
   if (cel.eternalNight) {
-    lines.push('全域天象覆写: 【阿斯塔利亚的永夜】降临中，全大陆白昼熄灭；所有室外场景一律按永夜暗空与无光天色描写（禁止出现日光/阳光/艳阳/夕阳）。');
+    lines.push('全域天象覆写: 【阿斯塔利亚的永夜】降临中，全大陆白昼熄灭，室外一律无光暗夜（禁日光/艳阳/夕阳）。');
   }
   if (snapshot.hasMageBias && snapshot.effectiveMageBias) {
     const b = snapshot.effectiveMageBias;
     const fmt = v => (v > 0 ? `+${v}` : `${v}`);
-    lines.push(`术法三维扰动: 当前区域受天象术法/元素操纵影响（寒暑${fmt(b.temp)} / 水汽${fmt(b.moist)} / 魔力${fmt(b.magic)}），实况与概率已按扰动重算。`);
+    lines.push(`术法三维扰动: 寒暑${fmt(b.temp)}/水汽${fmt(b.moist)}/魔力${fmt(b.magic)}（实况已重算）。`);
   }
 
   // Only inject mana status when actual tide/ebb/imbalance/drought occurs (silent mana rule)
@@ -188,16 +188,16 @@ function buildPromptText(snapshot, extraOpts) {
       return `${r.shortName}:${r.base.label}${sp}`;
     });
   if (otherBriefs.length) {
-    lines.push(`全大陆此刻简况(仅远方传讯/书信/快讯/千里远望涉他地时参照，勿无故播报): ${otherBriefs.join(' | ')}`);
+    lines.push(`全大陆此刻简况(仅涉他地传讯/远望时参照，勿无故播报): ${otherBriefs.join(' | ')}`);
   }
 
   const bPair = parseBracketPair(extraOpts && extraOpts.bracketPair);
   if (snapshot.chasedNames && snapshot.chasedNames.length) {
-    lines.push(`寻象追寻中: 玩家正在主动搜寻 ${snapshot.chasedNames.map(n => `${bPair.open}${n}${bPair.close}`).join('、')}（已在对应大区纳入加权演算，请勿无条件强行降临，仍依实况与自然线索铺垫）。`);
+    lines.push(`寻象追寻中: 正搜寻${snapshot.chasedNames.map(n => `${bPair.open}${n}${bPair.close}`).join('、')}（已加权，勿强行降临，依实况铺垫）。`);
   }
   const realismMode = (extraOpts && extraOpts.realismMode === 'realism') ? 'realism' : 'atmosphere';
   lines.push(realismMode === 'realism' ? REALISM_RULE_BETA : REALISM_RULE_ATMOSPHERE);
-  lines.push(`天象格式: 本轮正文中实际降临或正面描写世界书天象时，必须用${bPair.open}精确全名${bPair.close}括起（如${bPair.open}不落黄昏${bPair.close}${bPair.open}天帷大彗${bPair.close}，含对白内提及亦同，避免与对白引号冲突），前端脚本只据此抓框高亮与收录；日常普通措辞严禁加${bPair.open}${bPair.close}括号。`);
+  lines.push(`天象格式: 实写或提及天象条目必须用${bPair.open}精确全名${bPair.close}括起（含对白，如${bPair.open}不落黄昏${bPair.close}，若与总览不同以本框为准），仅据此框收录；日常词禁加。`);
   lines.push('</weather_current>');
 
   // Dynamically inline enabled WorldBook lore text for triggered non-disaster weather entries
@@ -1108,6 +1108,7 @@ function loadMemoBook(host, codexOpt) {
   let seenInboxKeys = [];
   let syncCodex = false;
   let manualMode = false;
+  let ackedTurnKey = '';
   try {
     if (typeof h.getVariables === 'function') {
       const cv = h.getVariables({ type: 'chat' }) || {};
@@ -1124,6 +1125,7 @@ function loadMemoBook(host, codexOpt) {
         if (Array.isArray(m.seenInboxKeys)) seenInboxKeys = m.seenInboxKeys.map(String).slice(-120);
         syncCodex = Boolean(m.syncCodex);
         manualMode = Boolean(m.manualMode);
+        ackedTurnKey = m.ackedTurnKey ? String(m.ackedTurnKey) : '';
       }
     }
   } catch (e) { /* ignore */ }
@@ -1163,7 +1165,7 @@ function loadMemoBook(host, codexOpt) {
     if (!order.includes(name)) order.push(name);
   });
 
-  return { entries, order, groups, stickers, inbox, torn, seenInboxKeys, syncCodex, manualMode };
+  return { entries, order, groups, stickers, inbox, torn, seenInboxKeys, syncCodex, manualMode, ackedTurnKey };
 }
 
 function persistMemoBook(host, memoBook, saveLabelOpt) {
@@ -1180,7 +1182,8 @@ function persistMemoBook(host, memoBook, saveLabelOpt) {
         torn: (memoBook.torn && typeof memoBook.torn === 'object') ? memoBook.torn : {},
         seenInboxKeys: Array.isArray(memoBook.seenInboxKeys) ? memoBook.seenInboxKeys.slice(-120) : [],
         syncCodex: Boolean(memoBook.syncCodex),
-        manualMode: Boolean(memoBook.manualMode)
+        manualMode: Boolean(memoBook.manualMode),
+        ackedTurnKey: memoBook.ackedTurnKey ? String(memoBook.ackedTurnKey) : ''
       }
     }, { type: 'chat' });
     let lbl = saveLabelOpt || '';
@@ -1271,15 +1274,41 @@ function removeMemoSticker(host, stickerId) {
   return persistMemoBook(h, cur);
 }
 
-function tearMemoPage(host, pageName) {
+function buildTurnKey(snapshot, msgId) {
+  if (msgId != null && String(msgId) !== '') return String(msgId);
+  const when = snapshot && snapshot.time ? formatSnapshotTimestamp(snapshot.time) : '';
+  const where = (snapshot && snapshot.currentRegion && snapshot.currentRegion.shortName) || '';
+  return `${when}|${where}`;
+}
+
+function ackMemoTurn(host, turnKey) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const tk = String(turnKey || '').trim();
+  if (!tk) return null;
+  const cur = loadMemoBook(h);
+  if (cur.ackedTurnKey === tk) return cur;
+  cur.ackedTurnKey = tk;
+  return persistMemoBook(h, cur);
+}
+
+function tearMemoPage(host, pageName, turnKeyOpt) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
   const cleanName = String(pageName || '').trim();
   const cur = loadMemoBook(h);
   if (!cleanName || !cur.entries[cleanName]) return cur;
+  const baseName = String(cur.entries[cleanName].baseName || cleanName).trim();
   delete cur.entries[cleanName];
   cur.order = (cur.order || []).filter(n => n !== cleanName);
   cur.stickers = (cur.stickers || []).filter(s => s && s.target !== cleanName);
   cur.torn = Object.assign({}, cur.torn, { [cleanName]: true });
+  const tk = String(turnKeyOpt || '').trim();
+  if (tk) {
+    cur.ackedTurnKey = tk;
+    const seen = new Set(cur.seenInboxKeys || []);
+    seen.add(`${tk}|${cleanName}`);
+    if (baseName) seen.add(`${tk}|${baseName}`);
+    cur.seenInboxKeys = Array.from(seen).slice(-120);
+  }
   return persistMemoBook(h, cur);
 }
 
@@ -1387,9 +1416,9 @@ function recordCodexFromSnapshot(host, snapshot, extra) {
   const t = snapshot.time;
   const when = formatSnapshotTimestamp(t);
   const where = (snapshot.currentRegion && snapshot.currentRegion.shortName) || '';
-  const turnKey = (extra && extra.msgId != null && String(extra.msgId) !== '')
-    ? String(extra.msgId)
-    : `${when}|${where}`;
+  const hasMsgId = extra && extra.msgId != null && String(extra.msgId) !== '';
+  const turnKey = buildTurnKey(snapshot, extra && extra.msgId);
+  const makeDedupKey = n => (hasMsgId ? `${turnKey}|${n}` : `${turnKey}|${when}|${n}`);
   let changed = false;
   const newlyUnlocked = [];
   const newlyGrantedPages = [];
@@ -1472,7 +1501,7 @@ function recordCodexFromSnapshot(host, snapshot, extra) {
       newlyUnlocked.forEach(n => {
         const metaEntry = loreCat && loreCat.byName && loreCat.byName[n];
         if (memo.torn && memo.torn[n]) return;
-        const dedupKey = `${turnKey}|${when}|${n}`;
+        const dedupKey = makeDedupKey(n);
         const existingKeys = new Set((memo.seenInboxKeys || []).concat((memo.inbox || []).map(x => x.dedupKey)));
         if (existingKeys.has(dedupKey)) return;
         const sheet = normalizeInboxItem({
@@ -1496,8 +1525,15 @@ function recordCodexFromSnapshot(host, snapshot, extra) {
         memo.manualMode = false;
         memoDirty = true;
       }
+      const seenKeysSet = new Set(memo.seenInboxKeys || []);
       newlyUnlocked.forEach(n => {
         const metaEntry = loreCat && loreCat.byName && loreCat.byName[n];
+        const dk = makeDedupKey(n);
+        if (!seenKeysSet.has(dk)) {
+          seenKeysSet.add(dk);
+          memo.seenInboxKeys = Array.from(seenKeysSet).slice(-120);
+          memoDirty = true;
+        }
         if (memo.torn && memo.torn[n]) {
           delete memo.torn[n];
           memoDirty = true;
@@ -1554,8 +1590,9 @@ function recordCodexFromSnapshot(host, snapshot, extra) {
     let inboxDirty = false;
     repeatHits.forEach(hit => {
       const n = hit.name;
-      const dedupKey = `${turnKey}|${when}|${n}`;
+      const dedupKey = makeDedupKey(n);
       if (existingKeys.has(dedupKey)) return;
+      if (curMemo.torn && curMemo.torn[n] && curMemo.ackedTurnKey === turnKey) return;
       existingKeys.add(dedupKey);
       const metaEntry = loreCat && loreCat.byName && loreCat.byName[n];
       const sheet = normalizeInboxItem({
@@ -1718,6 +1755,8 @@ module.exports = {
   upsertMemoSticker,
   removeMemoSticker,
   tearMemoPage,
+  ackMemoTurn,
+  buildTurnKey,
   claimInboxPaper,
   dismissInboxPaper,
   clearInboxPapers,

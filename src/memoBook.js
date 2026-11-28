@@ -3489,11 +3489,18 @@ function createMemoBookController(host, options) {
       };
     }
 
+    const ackTurn = () => {
+      MB.hasPurpleGlow = false;
+      syncChatBarShareBadge(MB.chatBtn);
+      if (typeof opts.onAcknowledgeTurn === 'function') opts.onAcknowledgeTurn();
+    };
+
     const clearInboxBtn = modal.querySelector('[data-aw-mb-act="clear-inbox"]');
     if (clearInboxBtn) {
       clearInboxBtn.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         clearInboxPapers(host);
+        ackTurn();
         renderBook();
       };
     }
@@ -3503,6 +3510,7 @@ function createMemoBookController(host, options) {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         const id = b.getAttribute('data-aw-mb-claiminbox') || '';
         const res = claimInboxPaper(host, id);
+        ackTurn();
         if (res && res.pageName) {
           jumpToTerm(res.pageName);
         } else {
@@ -3516,6 +3524,7 @@ function createMemoBookController(host, options) {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         const id = b.getAttribute('data-aw-mb-dropinbox') || '';
         dismissInboxPaper(host, id);
+        ackTurn();
         renderBook();
       };
     });
@@ -3549,8 +3558,10 @@ function createMemoBookController(host, options) {
             syncShareToast();
             syncChatBarShareBadge(MB.chatBtn);
           }
-          tearMemoPage(host, nm);
+          const tk = typeof opts.getCurrentTurnKey === 'function' ? opts.getCurrentTurnKey() : '';
+          tearMemoPage(host, nm, tk);
           if (MB.focusTermName === nm) MB.focusTermName = '';
+          ackTurn();
         }
         renderBook();
       };
@@ -3839,6 +3850,7 @@ function createMemoBookController(host, options) {
     const cleanName = String(termName || '').trim();
     MB.hasPurpleGlow = false;
     syncChatBarShareBadge(MB.chatBtn);
+    if (typeof opts.onAcknowledgeTurn === 'function') opts.onAcknowledgeTurn();
     if (cleanName) {
       const cat = typeof opts.getCatalog === 'function' ? opts.getCatalog() : null;
       const catEntry = cat && cat.byName && cat.byName[cleanName];

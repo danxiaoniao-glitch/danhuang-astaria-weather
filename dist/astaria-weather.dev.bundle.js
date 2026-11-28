@@ -1,5 +1,5 @@
 // ============================================================
-// 阿斯塔利亚 · 世界天象与全大陆天气预报 [开发版] v1.3.4
+// 阿斯塔利亚 · 世界天象与全大陆天气预报 [开发版] v1.3.5
 // 创作者 / 原世界书作者：蛋黄鸟派
 // 适配《命定之诗与黄昏之歌 v4.3》原版地图与《世界天象拓展》世界书
 // 特性：含图鉴「✍ 天象创作台」· 天象雷达(三维演算) · 真实感演算开关[测试版] · 手札与云端热更
@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '1.3.4-dev-2f59f27f';
+  const ASTARIA_BUILD_TOKEN = '1.3.5-dev-63afb9fc';
 
 // ---- calendar.js ----
 // Astaria 360-day calendar & celestial rhythm calculator
@@ -2333,7 +2333,7 @@ function computeWorldWeather(params) {
   }
 
   return {
-    version: '1.3.4',
+    version: '1.3.5',
     time: parsed,
     celestial: cel,
     upcomingCelestial,
@@ -2593,8 +2593,8 @@ const VAR_MEMO_SHARE = 'astaria_weather_memo_share';
 const REALISM_MODE_KEY = '__astaria_weather_realism_mode__';
 const WEATHER_BRACKET_KEY = '__astaria_weather_bracket__';
 
-const REALISM_RULE_ATMOSPHERE = '天象规则(氛围感渲染): 天象仅作氛围与非战斗互动描写，严禁借天象擅改战斗协议数值或凭空制造必死绝境。';
-const REALISM_RULE_BETA = '天象规则(最真实演算·测试版): 请真实演算当前天象及极端气象对剧情、身体状态、探索与战斗的实质影响（如雷雨触电、冰雹/风暴砸伤与视野受阻、烈风带来漂流物/探索机遇、极寒/盛暑体力消耗等）；危险情形下允许触发真实伤亡与战局逆转，但须因果自洽、公正判定，不可脱离实况无端秒杀。';
+const REALISM_RULE_ATMOSPHERE = '天象规则(氛围感): 仅作氛围与非战斗互动，严禁借天象擅改战斗协议数值或造必死绝境。';
+const REALISM_RULE_BETA = '天象规则(最真实演算·测试版): 须真实演算天象与极端气象对剧情、状态、探索及战斗的实质影响（雷雨触电、冰雹/风暴伤与遮蔽视野、烈风致漂流物/探索机遇、极寒暑耗体等）；危局可致真实伤亡或逆转，须因果自洽公正，禁无端秒杀。';
 
 function getBridgeStorage(host) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
@@ -2700,25 +2700,25 @@ function buildPromptText(snapshot, extraOpts) {
 
   const lines = [];
   lines.push('<weather_current>');
-  lines.push('[系统接管声明] 本轮当前基础天色与特殊天象已由前端天象演算系统静默锁定，免取《世界天象总览》第一、二枚 d20 骰，严格按下方状态进行环境描写。');
+  lines.push('[系统接管声明] 依本栏与 <weather_lore> 如实填报描写，严禁推翻重抽。');
   lines.push(`时间节点: ${t.era}纪元${t.year}年-${t.month}月-${t.day}日(${t.season}·${t.monthName}) ${t.weekday} ${String(t.hour).padStart(2, '0')}:${String(t.minute).padStart(2, '0')} [${t.periodLabel}]${t.festival ? ` · 节庆:${t.festival}` : ''}`);
-  lines.push(`所属气象区: ${reg.name}${loc.isOutdoor ? '' : '（当前处于室内）'}`);
+  lines.push(`所属气象区: ${reg.name}${loc.isOutdoor ? '' : '（室内）'}`);
 
   if (loc.sanctuary) {
-    lines.push(`气候结界: 【${loc.sanctuary.name}】庇护中（${loc.sanctuary.desc}；城内风平景和，城外气象为：${reg.base.label}）`);
+    lines.push(`气候结界: 【${loc.sanctuary.name}】庇护中（${loc.sanctuary.desc}；城外气象：${reg.base.label}）`);
   } else {
     lines.push(`当前天色: ${reg.base.label}（体感:${reg.tempLabel} / 湿风:${reg.moistLabel}）`);
   }
   if (reg.narrativeSync && reg.narrativeSync.rawText) {
-    lines.push(`正文/${reg.narrativeSync.source}同步: 已捕获剧情最新气象「${reg.narrativeSync.rawText}」，前端气象实况已同步覆写。`);
+    lines.push(`正文/${reg.narrativeSync.source}同步: 已捕获「${reg.narrativeSync.rawText}」，实况已覆写。`);
   }
   if (cel.eternalNight) {
-    lines.push('全域天象覆写: 【阿斯塔利亚的永夜】降临中，全大陆白昼熄灭；所有室外场景一律按永夜暗空与无光天色描写（禁止出现日光/阳光/艳阳/夕阳）。');
+    lines.push('全域天象覆写: 【阿斯塔利亚的永夜】降临中，全大陆白昼熄灭，室外一律无光暗夜（禁日光/艳阳/夕阳）。');
   }
   if (snapshot.hasMageBias && snapshot.effectiveMageBias) {
     const b = snapshot.effectiveMageBias;
     const fmt = v => (v > 0 ? `+${v}` : `${v}`);
-    lines.push(`术法三维扰动: 当前区域受天象术法/元素操纵影响（寒暑${fmt(b.temp)} / 水汽${fmt(b.moist)} / 魔力${fmt(b.magic)}），实况与概率已按扰动重算。`);
+    lines.push(`术法三维扰动: 寒暑${fmt(b.temp)}/水汽${fmt(b.moist)}/魔力${fmt(b.magic)}（实况已重算）。`);
   }
 
   // Only inject mana status when actual tide/ebb/imbalance/drought occurs (silent mana rule)
@@ -2767,16 +2767,16 @@ function buildPromptText(snapshot, extraOpts) {
       return `${r.shortName}:${r.base.label}${sp}`;
     });
   if (otherBriefs.length) {
-    lines.push(`全大陆此刻简况(仅远方传讯/书信/快讯/千里远望涉他地时参照，勿无故播报): ${otherBriefs.join(' | ')}`);
+    lines.push(`全大陆此刻简况(仅涉他地传讯/远望时参照，勿无故播报): ${otherBriefs.join(' | ')}`);
   }
 
   const bPair = parseBracketPair(extraOpts && extraOpts.bracketPair);
   if (snapshot.chasedNames && snapshot.chasedNames.length) {
-    lines.push(`寻象追寻中: 玩家正在主动搜寻 ${snapshot.chasedNames.map(n => `${bPair.open}${n}${bPair.close}`).join('、')}（已在对应大区纳入加权演算，请勿无条件强行降临，仍依实况与自然线索铺垫）。`);
+    lines.push(`寻象追寻中: 正搜寻${snapshot.chasedNames.map(n => `${bPair.open}${n}${bPair.close}`).join('、')}（已加权，勿强行降临，依实况铺垫）。`);
   }
   const realismMode = (extraOpts && extraOpts.realismMode === 'realism') ? 'realism' : 'atmosphere';
   lines.push(realismMode === 'realism' ? REALISM_RULE_BETA : REALISM_RULE_ATMOSPHERE);
-  lines.push(`天象格式: 本轮正文中实际降临或正面描写世界书天象时，必须用${bPair.open}精确全名${bPair.close}括起（如${bPair.open}不落黄昏${bPair.close}${bPair.open}天帷大彗${bPair.close}，含对白内提及亦同，避免与对白引号冲突），前端脚本只据此抓框高亮与收录；日常普通措辞严禁加${bPair.open}${bPair.close}括号。`);
+  lines.push(`天象格式: 实写或提及天象条目必须用${bPair.open}精确全名${bPair.close}括起（含对白，如${bPair.open}不落黄昏${bPair.close}，若与总览不同以本框为准），仅据此框收录；日常词禁加。`);
   lines.push('</weather_current>');
 
   // Dynamically inline enabled WorldBook lore text for triggered non-disaster weather entries
@@ -3687,6 +3687,7 @@ function loadMemoBook(host, codexOpt) {
   let seenInboxKeys = [];
   let syncCodex = false;
   let manualMode = false;
+  let ackedTurnKey = '';
   try {
     if (typeof h.getVariables === 'function') {
       const cv = h.getVariables({ type: 'chat' }) || {};
@@ -3703,6 +3704,7 @@ function loadMemoBook(host, codexOpt) {
         if (Array.isArray(m.seenInboxKeys)) seenInboxKeys = m.seenInboxKeys.map(String).slice(-120);
         syncCodex = Boolean(m.syncCodex);
         manualMode = Boolean(m.manualMode);
+        ackedTurnKey = m.ackedTurnKey ? String(m.ackedTurnKey) : '';
       }
     }
   } catch (e) { /* ignore */ }
@@ -3742,7 +3744,7 @@ function loadMemoBook(host, codexOpt) {
     if (!order.includes(name)) order.push(name);
   });
 
-  return { entries, order, groups, stickers, inbox, torn, seenInboxKeys, syncCodex, manualMode };
+  return { entries, order, groups, stickers, inbox, torn, seenInboxKeys, syncCodex, manualMode, ackedTurnKey };
 }
 
 function persistMemoBook(host, memoBook, saveLabelOpt) {
@@ -3759,7 +3761,8 @@ function persistMemoBook(host, memoBook, saveLabelOpt) {
         torn: (memoBook.torn && typeof memoBook.torn === 'object') ? memoBook.torn : {},
         seenInboxKeys: Array.isArray(memoBook.seenInboxKeys) ? memoBook.seenInboxKeys.slice(-120) : [],
         syncCodex: Boolean(memoBook.syncCodex),
-        manualMode: Boolean(memoBook.manualMode)
+        manualMode: Boolean(memoBook.manualMode),
+        ackedTurnKey: memoBook.ackedTurnKey ? String(memoBook.ackedTurnKey) : ''
       }
     }, { type: 'chat' });
     let lbl = saveLabelOpt || '';
@@ -3850,15 +3853,41 @@ function removeMemoSticker(host, stickerId) {
   return persistMemoBook(h, cur);
 }
 
-function tearMemoPage(host, pageName) {
+function buildTurnKey(snapshot, msgId) {
+  if (msgId != null && String(msgId) !== '') return String(msgId);
+  const when = snapshot && snapshot.time ? formatSnapshotTimestamp(snapshot.time) : '';
+  const where = (snapshot && snapshot.currentRegion && snapshot.currentRegion.shortName) || '';
+  return `${when}|${where}`;
+}
+
+function ackMemoTurn(host, turnKey) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const tk = String(turnKey || '').trim();
+  if (!tk) return null;
+  const cur = loadMemoBook(h);
+  if (cur.ackedTurnKey === tk) return cur;
+  cur.ackedTurnKey = tk;
+  return persistMemoBook(h, cur);
+}
+
+function tearMemoPage(host, pageName, turnKeyOpt) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
   const cleanName = String(pageName || '').trim();
   const cur = loadMemoBook(h);
   if (!cleanName || !cur.entries[cleanName]) return cur;
+  const baseName = String(cur.entries[cleanName].baseName || cleanName).trim();
   delete cur.entries[cleanName];
   cur.order = (cur.order || []).filter(n => n !== cleanName);
   cur.stickers = (cur.stickers || []).filter(s => s && s.target !== cleanName);
   cur.torn = Object.assign({}, cur.torn, { [cleanName]: true });
+  const tk = String(turnKeyOpt || '').trim();
+  if (tk) {
+    cur.ackedTurnKey = tk;
+    const seen = new Set(cur.seenInboxKeys || []);
+    seen.add(`${tk}|${cleanName}`);
+    if (baseName) seen.add(`${tk}|${baseName}`);
+    cur.seenInboxKeys = Array.from(seen).slice(-120);
+  }
   return persistMemoBook(h, cur);
 }
 
@@ -3966,9 +3995,9 @@ function recordCodexFromSnapshot(host, snapshot, extra) {
   const t = snapshot.time;
   const when = formatSnapshotTimestamp(t);
   const where = (snapshot.currentRegion && snapshot.currentRegion.shortName) || '';
-  const turnKey = (extra && extra.msgId != null && String(extra.msgId) !== '')
-    ? String(extra.msgId)
-    : `${when}|${where}`;
+  const hasMsgId = extra && extra.msgId != null && String(extra.msgId) !== '';
+  const turnKey = buildTurnKey(snapshot, extra && extra.msgId);
+  const makeDedupKey = n => (hasMsgId ? `${turnKey}|${n}` : `${turnKey}|${when}|${n}`);
   let changed = false;
   const newlyUnlocked = [];
   const newlyGrantedPages = [];
@@ -4051,7 +4080,7 @@ function recordCodexFromSnapshot(host, snapshot, extra) {
       newlyUnlocked.forEach(n => {
         const metaEntry = loreCat && loreCat.byName && loreCat.byName[n];
         if (memo.torn && memo.torn[n]) return;
-        const dedupKey = `${turnKey}|${when}|${n}`;
+        const dedupKey = makeDedupKey(n);
         const existingKeys = new Set((memo.seenInboxKeys || []).concat((memo.inbox || []).map(x => x.dedupKey)));
         if (existingKeys.has(dedupKey)) return;
         const sheet = normalizeInboxItem({
@@ -4075,8 +4104,15 @@ function recordCodexFromSnapshot(host, snapshot, extra) {
         memo.manualMode = false;
         memoDirty = true;
       }
+      const seenKeysSet = new Set(memo.seenInboxKeys || []);
       newlyUnlocked.forEach(n => {
         const metaEntry = loreCat && loreCat.byName && loreCat.byName[n];
+        const dk = makeDedupKey(n);
+        if (!seenKeysSet.has(dk)) {
+          seenKeysSet.add(dk);
+          memo.seenInboxKeys = Array.from(seenKeysSet).slice(-120);
+          memoDirty = true;
+        }
         if (memo.torn && memo.torn[n]) {
           delete memo.torn[n];
           memoDirty = true;
@@ -4133,8 +4169,9 @@ function recordCodexFromSnapshot(host, snapshot, extra) {
     let inboxDirty = false;
     repeatHits.forEach(hit => {
       const n = hit.name;
-      const dedupKey = `${turnKey}|${when}|${n}`;
+      const dedupKey = makeDedupKey(n);
       if (existingKeys.has(dedupKey)) return;
+      if (curMemo.torn && curMemo.torn[n] && curMemo.ackedTurnKey === turnKey) return;
       existingKeys.add(dedupKey);
       const metaEntry = loreCat && loreCat.byName && loreCat.byName[n];
       const sheet = normalizeInboxItem({
@@ -7966,11 +8003,18 @@ function createMemoBookController(host, options) {
       };
     }
 
+    const ackTurn = () => {
+      MB.hasPurpleGlow = false;
+      syncChatBarShareBadge(MB.chatBtn);
+      if (typeof opts.onAcknowledgeTurn === 'function') opts.onAcknowledgeTurn();
+    };
+
     const clearInboxBtn = modal.querySelector('[data-aw-mb-act="clear-inbox"]');
     if (clearInboxBtn) {
       clearInboxBtn.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         clearInboxPapers(host);
+        ackTurn();
         renderBook();
       };
     }
@@ -7980,6 +8024,7 @@ function createMemoBookController(host, options) {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         const id = b.getAttribute('data-aw-mb-claiminbox') || '';
         const res = claimInboxPaper(host, id);
+        ackTurn();
         if (res && res.pageName) {
           jumpToTerm(res.pageName);
         } else {
@@ -7993,6 +8038,7 @@ function createMemoBookController(host, options) {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         const id = b.getAttribute('data-aw-mb-dropinbox') || '';
         dismissInboxPaper(host, id);
+        ackTurn();
         renderBook();
       };
     });
@@ -8026,8 +8072,10 @@ function createMemoBookController(host, options) {
             syncShareToast();
             syncChatBarShareBadge(MB.chatBtn);
           }
-          tearMemoPage(host, nm);
+          const tk = typeof opts.getCurrentTurnKey === 'function' ? opts.getCurrentTurnKey() : '';
+          tearMemoPage(host, nm, tk);
           if (MB.focusTermName === nm) MB.focusTermName = '';
+          ackTurn();
         }
         renderBook();
       };
@@ -8316,6 +8364,7 @@ function createMemoBookController(host, options) {
     const cleanName = String(termName || '').trim();
     MB.hasPurpleGlow = false;
     syncChatBarShareBadge(MB.chatBtn);
+    if (typeof opts.onAcknowledgeTurn === 'function') opts.onAcknowledgeTurn();
     if (cleanName) {
       const cat = typeof opts.getCatalog === 'function' ? opts.getCatalog() : null;
       const catEntry = cat && cat.byName && cat.byName[cleanName];
@@ -10232,6 +10281,14 @@ const BUILT_IN_CHANGELOG_MD = [
   '> 不管是好奇，还是在游玩的过程中有了一些新问题，或许更新内容中藏着答案。',
   '',
   '---',
+  '## v1.3.5 稳定优化版（2026-11-29）',
+  '### 1. 前后端 Token 联合极简瘦身（完整保留全部设定）',
+  '- 与《世界天象总览 1.0.2》全面对准：精简 `<weather_current>` 冗余表述与重复规则（移除旧版双 d20 骰过时提示、合并重复红线、明确识别框以当前开关为准），单轮固定指令字数显著下降约 **32%–35%**，同时 100% 保留全部规则、叙事红线与「最真实演算 [测试版]」探索机遇等机制。',
+  '### 2. 修复手札同轮重复塞纸 & 撕页后紫色漏纸角标反复亮起',
+  '- **根治同轮多塞纸页**：收口消息发送前事件（`MESSAGE_SENT`）与 AI 回复后 `350ms` MVU 延迟同步的时间戳去重键，同时在开启「手札自动收录」首获成页时同步记录去重键，杜绝同一轮正文中同一天象被重复塞进多张纸页。',
+  '- **修复撕页/查看后角标同轮反复提醒**：打开手札、撕毁纸页或处理收容筐后立即锁定当前回合已阅状态（跨同轮刷新/编辑/设置改动均保持静默），直到推入下一轮新正文或重抽（Swipe）出现新天象时才再次轻提醒。',
+  '',
+  '---',
   '## v1.3.4 稳定版更新公告（2026-11-29）',
   '### 1. 新增「天象雷达」：三维数学演算可视化（默认折叠 · 严格保密未收录条目）',
   '- 打开图鉴（无论探索模式或全览模式）任意条目时，顶部先呈现极简不占画面的「天象雷达」摘要行（动态实时算出当前大区的触发概率 % 与寒暑/水汽/魔力三维契合度 %）。',
@@ -12006,8 +12063,8 @@ function createMapUiController(host, options) {
     const defaultRepo = String(opts.defaultCdnRepo || DEFAULT_GH_REPO);
     const cdnCfg = typeof opts.getCdnConfig === 'function'
       ? opts.getCdnConfig()
-      : { enabled: false, repo: defaultRepo, targetVersion: opts.scriptVersion || '1.3.4', activeVersion: opts.scriptVersion || '1.3.4' };
-    const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || '1.3.4');
+      : { enabled: false, repo: defaultRepo, targetVersion: opts.scriptVersion || '1.3.5', activeVersion: opts.scriptVersion || '1.3.5' };
+    const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || '1.3.5');
     const rMode = typeof opts.getRealismMode === 'function' ? (opts.getRealismMode() || UI.realismMode) : UI.realismMode;
     const bRaw = typeof opts.getWeatherBracket === 'function' ? (opts.getWeatherBracket() || UI.weatherBracket) : UI.weatherBracket;
     const bPair = parseBracketPair(bRaw);
@@ -14653,7 +14710,7 @@ const SEED_KEY = 'astaria_weather_seed';
 const ETERNAL_MODE_KEY = 'astaria_weather_eternal_mode';
 const AUTO_RELOAD_VER_KEY = '__astaria_weather_auto_reloaded_ver__';
 const CDN_CFG_KEY = '__astaria_weather_cdn_cfg__';
-const SCRIPT_VERSION = '1.3.4';
+const SCRIPT_VERSION = '1.3.5';
 const DEFAULT_CDN_REPO = 'danxiaoniao-glitch/danhuang-astaria-weather';
 const JSDELIVR_HOSTS = ['cdn.jsdelivr.net', 'testingcf.jsdelivr.net'];
 const EXTENDED_JSDELIVR_HOSTS = ['testingcf.jsdelivr.net', 'fastly.jsdelivr.net', 'gcore.jsdelivr.net', 'cdn.jsdelivr.net'];
@@ -15011,6 +15068,8 @@ function bootAstariaWeather(host) {
     memoBookCtrl: null,
     booted: false,
     lastSlotKey: '',
+    ackedPurpleTurnKey: '',
+    pendingPurpleGlow: false,
     busy: false
   };
 
@@ -15228,9 +15287,10 @@ function bootAstariaWeather(host) {
     });
   }
 
-  async function syncLatest(forceCatalog) {
+  async function syncLatest(forceCatalog, syncOpts) {
     if (STATE.busy) return STATE.lastSnapshot;
     STATE.busy = true;
+    const skipCodex = Boolean(syncOpts && syncOpts.skipCodex);
     try {
       await refreshCatalog(Boolean(forceCatalog));
       const msgId = getLatestMessageId();
@@ -15238,7 +15298,7 @@ function bootAstariaWeather(host) {
       const aiTexts = readRecentAssistantMessages(msgId, 1);
       STATE.lastSnapshot = snap;
       saveWeatherToChat(h, msgId, snap);
-      if (hasPlayerStartedStory(msgId)) {
+      if (!skipCodex && hasPlayerStartedStory(msgId)) {
         const autoMintMemo = STATE.uiCtrl ? Boolean(STATE.uiCtrl.UI.modMemoAutoCollect) : false;
         const codexRes = recordCodexFromSnapshot(h, snap, {
           aiTexts,
@@ -15247,19 +15307,34 @@ function bootAstariaWeather(host) {
           blacklistNames: loadBlacklist(h),
           autoMintMemo
         });
+        const curTurnKey = buildTurnKey(snap, msgId);
+        const memoNow = loadMemoBook(h);
+        const isTurnAcked = Boolean(
+          curTurnKey && (
+            STATE.ackedPurpleTurnKey === curTurnKey ||
+            (memoNow && memoNow.ackedTurnKey === curTurnKey)
+          )
+        );
+        const hasNewGrant = Boolean(
+          codexRes && (
+            (Array.isArray(codexRes.newlyUnlocked) && codexRes.newlyUnlocked.length) ||
+            (Array.isArray(codexRes.inboxAdded) && codexRes.inboxAdded.length)
+          )
+        );
+        const hasActivePhenom = Boolean(
+          (codexRes && codexRes.narrativeMatchedCount > 0) ||
+          (snap && snap.currentRegion && snap.currentRegion.special) ||
+          (snap && snap.localSurprise)
+        );
+        const shouldLight = hasNewGrant || (!isTurnAcked && hasActivePhenom);
         if (STATE.memoBookCtrl) {
-          const hasNovelHit = Boolean(
-            codexRes && (
-              (Array.isArray(codexRes.newlyUnlocked) && codexRes.newlyUnlocked.length) ||
-              (Array.isArray(codexRes.inboxAdded) && codexRes.inboxAdded.length) ||
-              codexRes.narrativeMatchedCount > 0 ||
-              (snap && snap.currentRegion && snap.currentRegion.special) ||
-              (snap && snap.localSurprise)
-            )
-          );
-          if (hasNovelHit) {
+          if (shouldLight) {
             STATE.memoBookCtrl.setPurpleGlow(true);
+          } else if (isTurnAcked) {
+            STATE.memoBookCtrl.setPurpleGlow(false);
           }
+        } else {
+          STATE.pendingPurpleGlow = shouldLight;
         }
       }
       if (STATE.uiCtrl) STATE.uiCtrl.notifyUpdated();
@@ -15278,6 +15353,7 @@ function bootAstariaWeather(host) {
         try {
           h.eventOn(EV.CHAT_CHANGED, () => {
             if (TOP.__astariaActiveToken !== instanceToken) return;
+            STATE.ackedPurpleTurnKey = '';
             setTimeout(() => { syncLatest(true); }, 80);
             if (STATE.textFloatCtrl) STATE.textFloatCtrl.scheduleScan(300);
           });
@@ -15288,8 +15364,9 @@ function bootAstariaWeather(host) {
           try {
             h.eventOn(EV[k], () => {
               if (TOP.__astariaActiveToken !== instanceToken) return;
-              if (k === 'MESSAGE_RECEIVED' && loadMemoShare(h)) {
-                clearMemoShare(h);
+              if (k === 'MESSAGE_RECEIVED') {
+                STATE.ackedPurpleTurnKey = '';
+                if (loadMemoShare(h)) clearMemoShare(h);
               }
               syncLatest(false);
               if (STATE.textFloatCtrl) STATE.textFloatCtrl.scheduleScan(260);
@@ -15305,6 +15382,7 @@ function bootAstariaWeather(host) {
           try {
             h.eventOn(EV[k], () => {
               if (TOP.__astariaActiveToken !== instanceToken) return;
+              if (k === 'MESSAGE_SWIPED') STATE.ackedPurpleTurnKey = '';
               setTimeout(() => { syncLatest(false); }, 60);
               if (STATE.textFloatCtrl) STATE.textFloatCtrl.scheduleScan(240);
             });
@@ -15316,7 +15394,7 @@ function bootAstariaWeather(host) {
         try {
           h.eventOn(evSent, () => {
             if (TOP.__astariaActiveToken !== instanceToken) return;
-            syncLatest(true);
+            syncLatest(true, { skipCodex: true });
           });
         } catch (e) { /* ignore */ }
       }
@@ -15424,9 +15502,21 @@ function bootAstariaWeather(host) {
       },
       onMemoShareChanged: () => {
         syncLatest(false);
+      },
+      getCurrentTurnKey: () => buildTurnKey(STATE.lastSnapshot, getLatestMessageId()),
+      onAcknowledgeTurn: () => {
+        const tk = buildTurnKey(STATE.lastSnapshot, getLatestMessageId());
+        if (tk) {
+          STATE.ackedPurpleTurnKey = tk;
+          ackMemoTurn(h, tk);
+        }
       }
     });
     STATE.memoBookCtrl.start();
+    if (STATE.pendingPurpleGlow) {
+      STATE.memoBookCtrl.setPurpleGlow(true);
+      STATE.pendingPurpleGlow = false;
+    }
 
     STATE.textFloatCtrl = createTextFloatController(h, {
       getCatalog: () => STATE.catalog,

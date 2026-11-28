@@ -4,6 +4,7 @@ const { scanActiveWorldbooks, parseLoreEntries } = require('./loreScanner');
 const { computeWorldWeather, extractChasedPhenomena } = require('./engine');
 const {
   saveWeatherToChat, ensureWeatherBridgeWorldbook, loadCodex, recordCodexFromSnapshot,
+  loadMemoBook, ackMemoTurn, buildTurnKey,
   loadChasePins, toggleChasePin, loadBlacklist, toggleBlacklist, clearBlacklist,
   loadMemoShare, clearMemoShare, loadRealismMode, saveRealismMode,
   loadWeatherBracket, saveWeatherBracket, getRealismTokenStats, VAR_MAGE_BIAS
@@ -16,7 +17,7 @@ const SEED_KEY = 'astaria_weather_seed';
 const ETERNAL_MODE_KEY = 'astaria_weather_eternal_mode';
 const AUTO_RELOAD_VER_KEY = '__astaria_weather_auto_reloaded_ver__';
 const CDN_CFG_KEY = '__astaria_weather_cdn_cfg__';
-const SCRIPT_VERSION = '1.3.4';
+const SCRIPT_VERSION = '1.3.5';
 const DEFAULT_CDN_REPO = 'danxiaoniao-glitch/danhuang-astaria-weather';
 const JSDELIVR_HOSTS = ['cdn.jsdelivr.net', 'testingcf.jsdelivr.net'];
 const EXTENDED_JSDELIVR_HOSTS = ['testingcf.jsdelivr.net', 'fastly.jsdelivr.net', 'gcore.jsdelivr.net', 'cdn.jsdelivr.net'];
@@ -374,6 +375,8 @@ function bootAstariaWeather(host) {
     memoBookCtrl: null,
     booted: false,
     lastSlotKey: '',
+    ackedPurpleTurnKey: '',
+    pendingPurpleGlow: false,
     busy: false
   };
 
@@ -591,9 +594,10 @@ function bootAstariaWeather(host) {
     });
   }
 
-  async function syncLatest(forceCatalog) {
+  async function syncLatest(forceCatalog, syncOpts) {
     if (STATE.busy) return STATE.lastSnapshot;
     STATE.busy = true;
+    const skipCodex = Boolean(syncOpts && syncOpts.skipCodex);
     try {
       await refreshCatalog(Boolean(forceCatalog));
       const msgId = getLatestMessageId();
@@ -601,7 +605,7 @@ function bootAstariaWeather(host) {
       const aiTexts = readRecentAssistantMessages(msgId, 1);
       STATE.lastSnapshot = snap;
       saveWeatherToChat(h, msgId, snap);
-      if (hasPlayerStartedStory(msgId)) {
+      if (!skipCodex && hasPlayerStartedStory(msgId)) {
         const autoMintMemo = STATE.uiCtrl ? Boolean(STATE.uiCtrl.UI.modMemoAutoCollect) : false;
         const codexRes = recordCodexFromSnapshot(h, snap, {
           aiTexts,
@@ -610,19 +614,34 @@ function bootAstariaWeather(host) {
           blacklistNames: loadBlacklist(h),
           autoMintMemo
         });
+        const curTurnKey = buildTurnKey(snap, msgId);
+        const memoNow = loadMemoBook(h);
+        const isTurnAcked = Boolean(
+          curTurnKey && (
+            STATE.ackedPurpleTurnKey === curTurnKey ||
+            (memoNow && memoNow.ackedTurnKey === curTurnKey)
+          )
+        );
+        const hasNewGrant = Boolean(
+          codexRes && (
+            (Array.isArray(codexRes.newlyUnlocked) && codexRes.newlyUnlocked.length) ||
+            (Array.isArray(codexRes.inboxAdded) && codexRes.inboxAdded.length)
+          )
+        );
+        const hasActivePhenom = Boolean(
+          (codexRes && codexRes.narrativeMatchedCount > 0) ||
+          (snap && snap.currentRegion && snap.currentRegion.special) ||
+          (snap && snap.localSurprise)
+        );
+        const shouldLight = hasNewGrant || (!isTurnAcked && hasActivePhenom);
         if (STATE.memoBookCtrl) {
-          const hasNovelHit = Boolean(
-            codexRes && (
-              (Array.isArray(codexRes.newlyUnlocked) && codexRes.newlyUnlocked.length) ||
-              (Array.isArray(codexRes.inboxAdded) && codexRes.inboxAdded.length) ||
-              codexRes.narrativeMatchedCount > 0 ||
-              (snap && snap.currentRegion && snap.currentRegion.special) ||
-              (snap && snap.localSurprise)
-            )
-          );
-          if (hasNovelHit) {
+          if (shouldLight) {
             STATE.memoBookCtrl.setPurpleGlow(true);
+          } else if (isTurnAcked) {
+            STATE.memoBookCtrl.setPurpleGlow(false);
           }
+        } else {
+          STATE.pendingPurpleGlow = shouldLight;
         }
       }
       if (STATE.uiCtrl) STATE.uiCtrl.notifyUpdated();
@@ -641,6 +660,7 @@ function bootAstariaWeather(host) {
         try {
           h.eventOn(EV.CHAT_CHANGED, () => {
             if (TOP.__astariaActiveToken !== instanceToken) return;
+            STATE.ackedPurpleTurnKey = '';
             setTimeout(() => { syncLatest(true); }, 80);
             if (STATE.textFloatCtrl) STATE.textFloatCtrl.scheduleScan(300);
           });
@@ -651,8 +671,9 @@ function bootAstariaWeather(host) {
           try {
             h.eventOn(EV[k], () => {
               if (TOP.__astariaActiveToken !== instanceToken) return;
-              if (k === 'MESSAGE_RECEIVED' && loadMemoShare(h)) {
-                clearMemoShare(h);
+              if (k === 'MESSAGE_RECEIVED') {
+                STATE.ackedPurpleTurnKey = '';
+                if (loadMemoShare(h)) clearMemoShare(h);
               }
               syncLatest(false);
               if (STATE.textFloatCtrl) STATE.textFloatCtrl.scheduleScan(260);
@@ -668,6 +689,7 @@ function bootAstariaWeather(host) {
           try {
             h.eventOn(EV[k], () => {
               if (TOP.__astariaActiveToken !== instanceToken) return;
+              if (k === 'MESSAGE_SWIPED') STATE.ackedPurpleTurnKey = '';
               setTimeout(() => { syncLatest(false); }, 60);
               if (STATE.textFloatCtrl) STATE.textFloatCtrl.scheduleScan(240);
             });
@@ -679,7 +701,7 @@ function bootAstariaWeather(host) {
         try {
           h.eventOn(evSent, () => {
             if (TOP.__astariaActiveToken !== instanceToken) return;
-            syncLatest(true);
+            syncLatest(true, { skipCodex: true });
           });
         } catch (e) { /* ignore */ }
       }
@@ -787,9 +809,21 @@ function bootAstariaWeather(host) {
       },
       onMemoShareChanged: () => {
         syncLatest(false);
+      },
+      getCurrentTurnKey: () => buildTurnKey(STATE.lastSnapshot, getLatestMessageId()),
+      onAcknowledgeTurn: () => {
+        const tk = buildTurnKey(STATE.lastSnapshot, getLatestMessageId());
+        if (tk) {
+          STATE.ackedPurpleTurnKey = tk;
+          ackMemoTurn(h, tk);
+        }
       }
     });
     STATE.memoBookCtrl.start();
+    if (STATE.pendingPurpleGlow) {
+      STATE.memoBookCtrl.setPurpleGlow(true);
+      STATE.pendingPurpleGlow = false;
+    }
 
     STATE.textFloatCtrl = createTextFloatController(h, {
       getCatalog: () => STATE.catalog,
