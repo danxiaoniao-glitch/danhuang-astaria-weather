@@ -1,5 +1,5 @@
 // ============================================================
-// 阿斯塔利亚 · 世界天象与全大陆天气预报 v1.3.5
+// 阿斯塔利亚 · 世界天象与全大陆天气预报 v1.3.6
 // 创作者 / 原世界书作者：蛋黄鸟派
 // 适配《命定之诗与黄昏之歌 v4.3》原版地图与《世界天象拓展》世界书
 // 特性：天象雷达(三维演算) · 真实感演算[测试版] · 天象手札本 · 图鉴降权 · jsDelivr云端热更
@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '1.3.5-player-63afb9fc';
+  const ASTARIA_BUILD_TOKEN = '1.3.6-player-2f0ab867';
 
 // ---- calendar.js ----
 // Astaria 360-day calendar & celestial rhythm calculator
@@ -2333,7 +2333,7 @@ function computeWorldWeather(params) {
   }
 
   return {
-    version: '1.3.5',
+    version: '1.3.6',
     time: parsed,
     celestial: cel,
     upcomingCelestial,
@@ -10256,6 +10256,7 @@ const DEFAULT_GH_REPO = 'danxiaoniao-glitch/danhuang-astaria-weather';
 const AUTHOR_DISCORD_URL = 'https://discord.com/channels/@danhuangniaopai';
 const AW_CHANGELOG_CUR_KEY = '__astaria_weather_changelog_cur__';
 const AW_CHANGELOG_PREV_KEY = '__astaria_weather_changelog_prev__';
+const AW_CHANGELOG_BUILT_VER_KEY = '__astaria_weather_changelog_built_ver__';
 // If author deploys a FormSubmit anonymous token ID or Worker URL, paste here without exposing personal email in plaintext:
 const FEEDBACK_ENDPOINT = '';
 
@@ -10279,6 +10280,20 @@ const BUILT_IN_CHANGELOG_MD = [
   '### Q：哇，那...',
   'A：其他问题就留给以下**更新内容**解答吧，以下内容更新日报为脚本 **v1.2 ~ v1.3.x** 系列的所有更新内容，更早的就不贴了，看完这些再想想还有什么问题吧。',
   '> 不管是好奇，还是在游玩的过程中有了一些新问题，或许更新内容中藏着答案。',
+  '',
+  '---',
+  '## v1.3.6 稳定更新公告（2026-11-29）',
+  '### 1. 热更版本号指引 & 脚本内置公告自动同步',
+  '- **热更版本号请以「鸽子乐园」为准**：在「⚙ 前端模块总控 → 云端热更新与公告」填写目标版本号时，**请输入创意工坊目前最新脚本版本号，或以鸽子乐园置顶最新版本号为主（最快同步显示为鸽子乐园）**。',
+  '- **内置公告跨版本自动同步**：修复升级新版脚本后本地旧公告缓存可能遮盖新版日志的问题；每次脚本升级都将自动同步展示最新内置公告（旧自定义备注仍会自动备份至「还原上一次公告」）。',
+  '### 2. 提交给思维链/正文的格式与 Token 全透明说明（配合世界书 1.0.2）',
+  '- **传输格式**：通过全局轻量桥梁世界书 `阿斯塔利亚天象同步`（`at_depth` 深度 `2` / `system` 角色，思维链与正文均可直接读取）向上下文末尾注入纯文本 XML 标签：',
+  '  1. `<weather_current>...</weather_current>`（每轮必发）：包含 `[系统接管声明]`、当前时间节点、所属气象区、天色/结界/星穹/特殊天象、其余 14 大区一句话简况、演算规则行与正文识别框指令。',
+  '  2. `<weather_lore>...</weather_lore>`（仅当本轮触发大区特殊天象或局部偶遇天象时动态内联当轮 1~2 条完整设定正文；普通晴雨天 **0 Token**）。',
+  '- **实测 Token 消耗总览（世界书 1.0.2 + 本脚本）**：',
+  '  - 世界书常驻蓝灯 `[DLC][天气][世界天象总览]`：`338 字 / 约 394 Tokens`（`[DLC][灾厄][随机灾厄调度器]` 为本地 EJS 脚本，无灾厄时渲染输出 **0 Tokens**）。',
+  '  - **日常普通回合（无特殊天象）**：脚本 `<weather_current>` 约 `515 字 / 603 Tokens`（开最真实演算测试版约 `708 Tokens`），世界书+脚本合计约 **`997 Tokens`（氛围感）~ `1,102 Tokens`（测试版）**。',
+  '  - **触发 1 条特殊天象回合**：`<weather_current>` + `<weather_lore>` 约 `1,285 Tokens`（词条均值 `616 Tokens`），世界书+脚本合计约 **`1,500–1,900 Tokens`**。',
   '',
   '---',
   '## v1.3.5 稳定优化版（2026-11-29）',
@@ -11882,6 +11897,24 @@ function createMapUiController(host, options) {
     } catch (e) { return null; }
   }
 
+  function syncChangelogVersion(curVer) {
+    try {
+      const st = getChangelogStorage();
+      if (!st || typeof st.getItem !== 'function' || typeof st.setItem !== 'function') return;
+      const v = String(curVer || '').trim();
+      if (!v) return;
+      const prevBuiltVer = st.getItem(AW_CHANGELOG_BUILT_VER_KEY);
+      if (prevBuiltVer === v) return;
+      const oldCur = st.getItem(AW_CHANGELOG_CUR_KEY);
+      if (oldCur && String(oldCur).trim() && String(oldCur) !== BUILT_IN_CHANGELOG_MD) {
+        st.setItem(AW_CHANGELOG_PREV_KEY, String(oldCur));
+      }
+      if (typeof st.removeItem === 'function') st.removeItem(AW_CHANGELOG_CUR_KEY);
+      else st.setItem(AW_CHANGELOG_CUR_KEY, '');
+      st.setItem(AW_CHANGELOG_BUILT_VER_KEY, v);
+    } catch (e) { /* ignore */ }
+  }
+
   function readChangelogStore(key, fallback) {
     try {
       const st = getChangelogStorage();
@@ -11943,6 +11976,7 @@ function createMapUiController(host, options) {
       };
     }
     UI.changelogModal = cm;
+    syncChangelogVersion(opts.scriptVersion || '1.3.6');
     const curMd = readChangelogStore(AW_CHANGELOG_CUR_KEY, BUILT_IN_CHANGELOG_MD);
     const prevMd = readChangelogStore(AW_CHANGELOG_PREV_KEY, '');
     const trimmedCur = curMd.trim();
@@ -12063,8 +12097,8 @@ function createMapUiController(host, options) {
     const defaultRepo = String(opts.defaultCdnRepo || DEFAULT_GH_REPO);
     const cdnCfg = typeof opts.getCdnConfig === 'function'
       ? opts.getCdnConfig()
-      : { enabled: false, repo: defaultRepo, targetVersion: opts.scriptVersion || '1.3.5', activeVersion: opts.scriptVersion || '1.3.5' };
-    const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || '1.3.5');
+      : { enabled: false, repo: defaultRepo, targetVersion: opts.scriptVersion || '1.3.6', activeVersion: opts.scriptVersion || '1.3.6' };
+    const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || '1.3.6');
     const rMode = typeof opts.getRealismMode === 'function' ? (opts.getRealismMode() || UI.realismMode) : UI.realismMode;
     const bRaw = typeof opts.getWeatherBracket === 'function' ? (opts.getWeatherBracket() || UI.weatherBracket) : UI.weatherBracket;
     const bPair = parseBracketPair(bRaw);
@@ -12164,7 +12198,7 @@ function createMapUiController(host, options) {
           <button type="button" class="aw-chip" data-aw-cdn-resetrepo="1">恢复官方源</button>
         </div>
       </details>
-      <div class="aw-mod-desc" data-aw-cdn-status="1">${esc(UI.cdnStatusMsg || '输入目标版本号（如 ' + curVer + ' / 1.4.0）点拉取即可热更，兼容免 Tag 直传文件')}</div>
+      <div class="aw-mod-desc" data-aw-cdn-status="1">${esc(UI.cdnStatusMsg || '输入创意工坊目前最新脚本版本号，或以鸽子乐园置顶最新版本号为主（最快同步显示为鸽子乐园）；当前 v' + curVer)}</div>
     </div>`;
 
     // Collapsible Player Feedback Drawer
@@ -14710,7 +14744,7 @@ const SEED_KEY = 'astaria_weather_seed';
 const ETERNAL_MODE_KEY = 'astaria_weather_eternal_mode';
 const AUTO_RELOAD_VER_KEY = '__astaria_weather_auto_reloaded_ver__';
 const CDN_CFG_KEY = '__astaria_weather_cdn_cfg__';
-const SCRIPT_VERSION = '1.3.5';
+const SCRIPT_VERSION = '1.3.6';
 const DEFAULT_CDN_REPO = 'danxiaoniao-glitch/danhuang-astaria-weather';
 const JSDELIVR_HOSTS = ['cdn.jsdelivr.net', 'testingcf.jsdelivr.net'];
 const EXTENDED_JSDELIVR_HOSTS = ['testingcf.jsdelivr.net', 'fastly.jsdelivr.net', 'gcore.jsdelivr.net', 'cdn.jsdelivr.net'];

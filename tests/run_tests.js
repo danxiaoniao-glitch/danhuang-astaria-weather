@@ -478,7 +478,7 @@ test('Player chasing phenomena boosts odds & weights while preserving preconditi
 });
 test('Bundle compiles cleanly and mounts onto mock data-page="map" without floating balls', async () => {
   require('../build.js');
-  const bundlePath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报 v1.3.5.json');
+  const bundlePath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报 v1.3.6.json');
   const raw = JSON.parse(fs.readFileSync(bundlePath, 'utf8'));
   assert.strictEqual(raw.type, 'script');
   assert.ok(raw.content.length > 10000);
@@ -905,17 +905,17 @@ test('Bundle compiles cleanly and mounts onto mock data-page="map" without float
 });
 
 test('Dev Edition bundle mounts with Creator Studio & saves custom phenomenon to standalone worldbook', async () => {
-  const devPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报 [开发版] v1.3.5.json');
+  const devPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报 [开发版] v1.3.6.json');
   const rawDev = JSON.parse(fs.readFileSync(devPath, 'utf8'));
   assert.strictEqual(rawDev.type, 'script');
-  assert.strictEqual(rawDev.name, '阿斯塔利亚 · 世界天象预报 [开发版] v1.3.5');
+  assert.strictEqual(rawDev.name, '阿斯塔利亚 · 世界天象预报 [开发版] v1.3.6');
   assert.ok(rawDev.content.includes("ASTARIA_EDITION = 'dev'"), 'Dev edition flag compiled');
 
-  const playerPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报 v1.3.5.json');
+  const playerPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报 v1.3.6.json');
   const rawPlayer = JSON.parse(fs.readFileSync(playerPath, 'utf8'));
-  assert.strictEqual(rawPlayer.name, '阿斯塔利亚 · 世界天象预报 v1.3.5');
+  assert.strictEqual(rawPlayer.name, '阿斯塔利亚 · 世界天象预报 v1.3.6');
   assert.ok(rawPlayer.content.includes("ASTARIA_EDITION = 'player'"), 'Player edition flag compiled');
-  assert.ok(rawPlayer.content.includes('// ---- devEditor.js ----'), 'Player v1.3.5 edition includes Creator Workbench module');
+  assert.ok(rawPlayer.content.includes('// ---- devEditor.js ----'), 'Player v1.3.6 edition includes Creator Workbench module');
   assert.ok(rawDev.content.includes('// ---- devEditor.js ----'), 'Dev edition includes devEditor.js module');
 
   const customBooks = { '《世界天象拓展》': [] };
@@ -1025,7 +1025,7 @@ test('Dev Edition bundle mounts with Creator Studio & saves custom phenomenon to
 });
 
 test('v1.2.0: Master Module Toggles (no deadlock), TextFloat Popover & Lightbox, Official Covenant+Curtain, and 6th-Tier Ascension Banner', async () => {
-  const playerPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报 v1.3.5.json');
+  const playerPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报 v1.3.6.json');
   const rawPlayer = JSON.parse(fs.readFileSync(playerPath, 'utf8'));
 
   // 1. Unit check: extractAscensionState & devEditor imageUrl
@@ -1545,7 +1545,7 @@ test('Auto-reload triggers once 5s after first enabling script (naming 蛋黄鸟
     setTimeout(() => {
       try {
         assert.strictEqual(reloadCount, 1, 'Triggers reload once after countdown completes');
-        assert.strictEqual(ls.getItem('__astaria_weather_auto_reloaded_ver__'), '1.3.5', 'Persists version flag before reload');
+        assert.strictEqual(ls.getItem('__astaria_weather_auto_reloaded_ver__'), '1.3.6', 'Persists version flag before reload');
         const res2 = scheduleInitialAutoReload(mockHost, { seconds: 5, stepMs: 12 });
         assert.strictEqual(res2.scheduled, false);
         assert.strictEqual(res2.reason, 'already_reloaded', 'Subsequent boot after reload never loops');
@@ -3381,7 +3381,7 @@ test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Pu
     { is_user: false, message: '『不落黄昏』正笼罩天际。' }
   ];
   const evChatVars = {};
-  const evLs = { _m: { '__astaria_weather_auto_reloaded_ver__': '1.3.5' }, getItem(k) { return this._m[k] || null; }, setItem(k, v) { this._m[k] = String(v); } };
+  const evLs = { _m: { '__astaria_weather_auto_reloaded_ver__': '1.3.6' }, getItem(k) { return this._m[k] || null; }, setItem(k, v) { this._m[k] = String(v); }, removeItem(k) { delete this._m[k]; } };
   const evHost = {
     document: evDoc,
     localStorage: evLs,
@@ -3449,6 +3449,30 @@ test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Pu
   if (stateBoot.memoBookCtrl) stateBoot.memoBookCtrl.destroy();
   if (stateBoot.uiCtrl) stateBoot.uiCtrl.destroy();
   if (stateBoot.textFloatCtrl) stateBoot.textFloatCtrl.destroy();
+
+  // 5. Verify v1.3.6 Pigeon Paradise version hint & automatic changelog sync over stale localStorage cache
+  const upgStore = {
+    '__astaria_weather_changelog_cur__': '## v1.3.3 旧缓存公告\n- 旧版本备注',
+    '__astaria_weather_changelog_built_ver__': '1.3.3'
+  };
+  const upgLs = { getItem: k => upgStore[k] || null, setItem: (k, v) => { upgStore[k] = String(v); }, removeItem: k => { delete upgStore[k]; } };
+  const upgCtrl = createMapUiController({ document: evDoc, localStorage: upgLs }, {
+    scriptVersion: '1.3.6',
+    getCdnConfig: () => ({ enabled: false, repo: 'danxiaoniao-glitch/danhuang-astaria-weather', targetVersion: '1.3.6' }),
+    getRealismMode: () => 'atmosphere',
+    getWeatherBracket: () => '『』',
+    getTokenStats: () => ({ atmosChars: 42, atmosTokens: 63, realismChars: 110, realismTokens: 168, deltaChars: 68, deltaTokens: 105, totalChars: 515, totalTokens: 603 })
+  });
+  upgCtrl.UI.doc = evDoc;
+  upgCtrl.UI.modulesPop = mkEl3('div', evDoc);
+  upgCtrl.UI.modulesOpen = true;
+  upgCtrl.renderModulesPop(true);
+  assert.ok(upgCtrl.UI.modulesPop.innerHTML.includes('鸽子乐园') && upgCtrl.UI.modulesPop.innerHTML.includes('创意工坊'), 'Cloud updater displays 鸽子乐园 & 创意工坊 version guidance');
+  upgCtrl.UI.modulesPop.querySelector('[data-aw-open-changelog]').onclick({ stopPropagation() {} });
+  const clUpd = evDoc.getElementById('__aw_changelog_modal__');
+  assert.ok(clUpd && clUpd.innerHTML.includes('v1.3.6') && clUpd.innerHTML.includes('思维链') && clUpd.innerHTML.includes('鸽子乐园'), 'Auto-syncs built-in changelog to v1.3.6 even when old localStorage cache existed');
+  assert.ok(upgStore['__astaria_weather_changelog_prev__'].includes('v1.3.3 旧缓存公告'), 'Backs up previous cached changelog for restore');
+  upgCtrl.destroy();
 });
 
 runAll();
