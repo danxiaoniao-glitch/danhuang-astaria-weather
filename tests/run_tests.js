@@ -3192,6 +3192,28 @@ test('v1.3.3: Astaria Weather Radar (Dynamic 3D Axes Math, Actionable Tips & Pro
   const radarSlice = bodyEl.innerHTML.slice(bodyEl.innerHTML.indexOf('data-aw-cx-radarpanel'));
   assert.ok(!radarSlice.includes('干热风'), 'Locked ??? expanded radar hides secret entry name inside radar & tips');
 
+  // Verify <%# poem-workshop-meta... %> stripping across LoreScanner & Codex HTML
+  const dirtyCat = parseLoreEntries([
+    { comment: '[DLC][天气][瞬霜]', enabled: true, content: '<%# poem-workshop-meta:v1-start\n{"cw_project_id":"test","cw_project_name_display":"世界天象/气象拓展 V1.3.1 脚本已重大更新"}\npoem-workshop-meta:v1-end %>\n元素天象-瞬霜:\n  景象: 细碎寒霜凝结草叶。' }
+  ]);
+  assert.ok(!dirtyCat.byName['瞬霜'].content.includes('poem-workshop-meta') && dirtyCat.byName['瞬霜'].content.includes('细碎寒霜凝结草叶'), 'LoreScanner cleanly strips CreativeWorkshop EJS metadata block');
+
+  // Verify MemoBook CSS version bump & zero-overexposure sticker/PNG drag fixes + mobile safety
+  const mbCssNode = (() => {
+    const d = { createElement: t => mkEl(t, d), getElementById(id) { return this.documentElement.querySelector('#' + id); }, querySelector(s) { return this.documentElement.querySelector(s); }, querySelectorAll(s) { return this.documentElement.querySelectorAll(s); } };
+    d.documentElement = mkEl('html', d); d.head = mkEl('head', d); d.body = mkEl('body', d); d.documentElement.appendChild(d.head); d.documentElement.appendChild(d.body);
+    const mc = createMemoBookController({ document: d, localStorage: { getItem: () => null, setItem: () => {} } }, { getCatalog: () => dirtyCat, getCodex: () => ({ unlocked: {} }), getSnapshot: () => coldSnap });
+    mc.start();
+    mc.openBook();
+    const css = d.getElementById('__astaria_memo_book_css__');
+    const txt = css ? css.textContent : '';
+    const ver = css ? css.getAttribute('data-aw-mb-ver') : '';
+    mc.destroy();
+    return { txt, ver };
+  })();
+  assert.strictEqual(mbCssNode.ver, '1.3.8', 'Bumps MB_STYLE_VER so open browser tabs refresh stale drag/blur CSS');
+  assert.ok(!mbCssNode.txt.includes('filter: drop-shadow') && mbCssNode.txt.includes('touch-action: none') && mbCssNode.txt.includes('max-height: min(72vh, 460px)'), 'Removes drop-shadow washout filter on dragged PNGs & enforces mobile panel height guard');
+
   // Verify v1.3.4 Realism Beta Switch (氛围感渲染 vs 最真实演算 · 测试版) in prompt + modules popover
   const lsStore = {};
   const rHost = { localStorage: { getItem: k => lsStore[k] || null, setItem: (k, v) => { lsStore[k] = String(v); } } };

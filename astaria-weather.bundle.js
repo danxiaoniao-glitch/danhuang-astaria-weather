@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '1.3.4-player-735e0b91';
+  const ASTARIA_BUILD_TOKEN = '1.3.4-player-b547a850';
 
 // ---- calendar.js ----
 // Astaria 360-day calendar & celestial rhythm calculator
@@ -778,6 +778,10 @@ function collectFields(content, labels) {
   return parts.join(' ');
 }
 
+function stripWorkshopMeta(raw) {
+  return String(raw || '').replace(/<%#[\s\S]*?%>/g, '').trim();
+}
+
 function firstSentence(text, maxLen) {
   const clean = String(text || '').replace(/^["“]|["”]$/g, '').replace(/\s+/g, ' ').trim();
   if (!clean) return '';
@@ -981,7 +985,7 @@ function parseLoreEntries(rawEntries) {
     if (!raw) continue;
     const title = String(raw.comment || raw.name || '').trim();
     const disabled = raw.disable === true || raw.enabled === false;
-    const content = String(raw.content || '');
+    const content = stripWorkshopMeta(raw.content || '');
     const m = /\[DLC\]\[(天气|灾厄|气象)\]\[([^\]]+)\]/.exec(title);
     if (!m) continue;
 
@@ -4412,7 +4416,7 @@ function buildAuthoringGuideText() {
 // Zero AI prompt token overhead: persists purely in TavernHelper chat variables (astaria_weather_memo).
 // Features pure physical hardcover book (collapsible corner utility panel), paper inbox for repeat triggers & tear-page support,
 // selectable fonts/font-size/rulings/custom imports, panel-safe sticker placement & auto-ghost drag mode.
-const MB_STYLE_VER = '1.3.6';
+const MB_STYLE_VER = '1.3.8';
 const MB_THEME_CACHE_KEY = '__astaria_weather_theme_cache__';
 const MB_PREFS_KEY = '__astaria_weather_mb_prefs__';
 const MB_TOAST_POS_KEY = '__astaria_weather_mb_toast_pos__';
@@ -4693,7 +4697,9 @@ function ensureMemoBookStyles(doc) {
     .aw-mb-desk {
       position: relative;
       width: var(--aw-mb-desk-w, min(868px, 92vw));
+      max-width: calc(100vw - 20px);
       height: var(--aw-mb-desk-h, min(552px, 84vh));
+      max-height: calc(100vh - 28px);
       display: flex; flex-direction: column;
       background: transparent; border: none; box-shadow: none; padding: 0;
       box-sizing: border-box;
@@ -4721,6 +4727,8 @@ function ensureMemoBookStyles(doc) {
     .aw-mb-float-panel {
       position: absolute; top: 18px; right: 12px; z-index: 15;
       width: min(640px, calc(100vw - 44px));
+      max-height: min(72vh, 460px);
+      overflow-y: auto; overscroll-behavior: contain;
       display: flex; flex-direction: column; gap: 7px;
       padding: 9px 11px; border-radius: 11px;
       background: rgba(34, 24, 16, 0.96);
@@ -4731,6 +4739,7 @@ function ensureMemoBookStyles(doc) {
     }
     .aw-mb-float-panel--ghost {
       opacity: 0.12 !important;
+      transition: none !important;
       pointer-events: none !important;
       box-shadow: none !important;
       filter: none !important;
@@ -5052,9 +5061,10 @@ function ensureMemoBookStyles(doc) {
       position: absolute; transform-origin: center center; pointer-events: auto;
       display: inline-flex; align-items: center; justify-content: center;
       width: max-content; max-width: none; box-sizing: border-box;
-      cursor: grab; user-select: none; padding: 4px 8px;
+      cursor: grab; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+      touch-action: none; -webkit-tap-highlight-color: transparent;
+      padding: 4px 8px;
       font-family: var(--aw-mb-font, var(--aw-chat-font, "PingFang SC", "Microsoft YaHei", serif));
-      filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.22));
     }
     .aw-mb-stk-txt {
       display: block; width: 100%; max-width: 100%; white-space: pre-wrap; word-break: break-word;
@@ -5062,6 +5072,8 @@ function ensureMemoBookStyles(doc) {
     }
     .aw-mb-sticker img.aw-mb-stk-img {
       display: block; width: 100%; height: 100%; object-fit: fill; pointer-events: none; border-radius: 6px;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
+      -webkit-user-drag: none;
     }
     .aw-mb-stk-ctrlwrap {
       position: absolute; transform-origin: center center; pointer-events: none;
@@ -5071,7 +5083,8 @@ function ensureMemoBookStyles(doc) {
       padding: 4px 8px;
       outline: 1.5px dashed var(--aw-mb-accent, #d8ab62);
       border-radius: 7px;
-      background: rgba(255, 248, 224, 0.08);
+      background: transparent;
+      touch-action: none; -webkit-tap-highlight-color: transparent;
       font-family: var(--aw-mb-font, var(--aw-chat-font, "PingFang SC", "Microsoft YaHei", serif));
     }
     .aw-mb-stk-mirror {
@@ -5132,13 +5145,15 @@ function ensureMemoBookStyles(doc) {
     .aw-mb-stk-fsinp::-webkit-outer-spin-button,
     .aw-mb-stk-fsinp::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
     @media (max-width: 640px) {
-      #__aw_memo_book__ { padding: 12px; }
-      .aw-mb-desk { width: var(--aw-mb-desk-w, 86vw); height: var(--aw-mb-desk-h, 62vh); max-height: 560px; }
+      #__aw_memo_book__ { padding: 10px; }
+      .aw-mb-desk { width: var(--aw-mb-desk-w, 86vw); height: var(--aw-mb-desk-h, 62vh); max-height: 560px; max-width: calc(100vw - 20px); }
       .aw-mb-jacket { padding: 7px; }
+      .aw-mb-page { padding: 11px 12px 26px; }
       .aw-mb-spread { grid-template-columns: minmax(0, 1fr); }
       .aw-mb-spine { display: none; }
       .aw-mb-page--hidden-sm { display: none; }
-      .aw-mb-float-panel { right: 6px; width: calc(100vw - 36px); }
+      .aw-mb-float-panel { right: 6px; width: calc(100vw - 36px); max-height: min(64vh, 420px); }
+      .aw-mb-stk-bar { max-width: calc(100vw - 28px); flex-wrap: wrap; justify-content: center; }
     }
   `;
   if (!prev) (doc.head || doc.documentElement).appendChild(st);
@@ -6881,7 +6896,7 @@ function createMemoBookController(host, options) {
           const dy = (Number(pt.clientY) || startY) - startY;
           if (!moved && Math.abs(dx) + Math.abs(dy) < 4) return;
           if (mv && mv.preventDefault) mv.preventDefault();
-          if (!moved) {
+          if (!moved && MB.panelOpen) {
             setPanelDragGhost(modal, true);
           }
           moved = true;
@@ -8357,7 +8372,7 @@ function createMemoBookController(host, options) {
 // ---- textFloat.js ----
 // Chat Message Lore Highlighter, Daoyuan-Style Instant Popover & Centered HD Lightbox
 // DOM-safe TreeWalker highlighting inside visible AI .mes_text nodes without regex collisions.
-const TF_STYLE_VER = '1.2.4';
+const TF_STYLE_VER = '1.2.5';
 const TF_PREFS_KEY = '__astaria_weather_tf_prefs__';
 const TF_THEME_CACHE_KEY = '__astaria_weather_theme_cache__';
 
@@ -8402,7 +8417,7 @@ function distillBrief(entry) {
 function formatLoreJournalHtml(entry, themeId) {
   if (!entry) return '';
   const theme = themeId || 'journal';
-  const raw = String(entry.content || '').trim();
+  const raw = String(entry.content || '').replace(/<%#[\s\S]*?%>/g, '').trim();
   if (theme === 'minimal') {
     return `<div class="aw-mj-para">${escTf(raw || distillBrief(entry) || '暂无详细记述。')}</div>`;
   }
@@ -9990,26 +10005,30 @@ const BUILT_IN_CHANGELOG_MD = [
   '> 不管是好奇，还是在游玩的过程中有了一些新问题，或许更新内容中藏着答案。',
   '',
   '---',
-  '## v1.3.4 更新内容（2026-11-28）',
-  '### 1. 新增「天象雷达」三维概率演算可视化（默认折叠 · 点击逐步展开）',
-  '- 打开图鉴（含探索模式及全览模式）任意条目时，顶部先呈现极简不占画面的「天象雷达」摘要行（动态显示当前所在地区实时概率与寒暑/水汽/魔力三维契合度）；',
-  '- 点击后逐步展开等边三角工程雷达图、权重公式拆解（`P ≈ 池门控 × 权重 / 总权`）与直白的「如何提高触发概率」实操指南（未解锁的 `???` 条目严格保密原名，只提示三维调整与大区线索）。',
-  '### 2. 新增「最真实演算 [测试版] / 氛围感渲染」剧情交互开关（位于「前端模块总控」）',
-  '- **氛围感渲染（默认）**：维持原有安全体验，天象主要负责生态氛围与非战斗互动描写，不擅改战斗数值。',
-  '- **最真实演算（测试版）**：实验性开放天象与极端的真实生态互动——如雷雨触电、冰雹砸伤扣血、狂风吹来意料之外的漂流宝藏、乃至极寒暴风下的真实生死危机；可在「前端模块总控」随时一键切换。',
+  '## v1.3.4 稳定版更新公告（2026-11-28）',
+  '### 1. 新增「天象雷达」：三维数学演算可视化（默认折叠 · 严格保密未收录条目）',
+  '- 打开图鉴（无论探索模式或全览模式）任意条目时，顶部先呈现极简不占画面的「天象雷达」摘要行（动态实时算出当前大区的触发概率 % 与寒暑/水汽/魔力三维契合度 %）。',
+  '- 点击后逐步展开等边三角工程雷达图、权重公式拆解（`P ≈ 池门控 × 权重 / 总权`）与「如何提高触发概率」实操指南（指导跨区移动、时令时段、三维数值调律方向）；**未收录的 `???` 条目严格隐藏原名**，只提示「设本天象为寻象追寻」，完整守护探索惊喜。',
+  '### 2. 新增「最真实演算 [测试版] / 氛围感渲染」切换开关（位于「前端模块总控」）',
+  '- **【测试版】免责与反馈说明**：目前 **最真实演算仍处于测试阶段，作者本人尚未实机全量长测**，后续将持续根据大家的实际体验打磨成正式版。游玩中若遇到过强判定、误判或玩法建议，请务必通过右上角 **「⚙ 前端模块总控 → 问题反馈与交流窗口」** 按规范模板投递或附带截图联系作者！',
+  '- **底层运作机制全透明公示**（本开关**不会**改变任何后台天气概率与三维气候模拟，只切换 `<weather_current>` 注入给正文 AI 的剧情交互协议）：',
+  '  - **氛围感渲染（默认安全）**：下发红线约束——天象主要渲染生态景致与非战斗互动，严禁 AI 借天象擅改战斗协议数值或凭空制造必死绝境。',
+  '  - **最真实演算（测试版）**：解除非战斗红线——要求 AI 依照真实物理/生态因果演算当前天象与极端灾厄对人体、探索与战斗的实质影响（如雷雨触电、冰雹砸伤扣血、狂风暴雨带来漂流宝藏或引发真实生死危机，但仍要求公正自洽、禁止无端脱离实况秒杀）。',
+  '### 3. 移动端彻底兼容收口 + 创意工坊杂码清理 + 手札 PNG 拖拽过曝修复',
+  '- **手机端彻底适配**：手账本默认非全屏（`86vw × 62vh` 兼顾屏幕上限），轻点书外暗底即关；支持在「前端模块总控」手动微调手账本宽高；小屏工具抽屉新增滚动限高、贴纸底栏自动换行限宽，防溢出手机屏幕（`v1.3.1` 老版本曾有的“正文后自动跳手账窗”也已从 `v1.3.3` 起永久取消）。',
+  '- **清除创意工坊透传源码块**：自动剥离世界书条目里携带的 `<%# poem-workshop-meta... %>` 隐藏注释（包括旧工坊 `V1.3.1` 提示文字），图鉴与手札阅读清爽无乱码。',
+  '- **根治自导 PNG 拖拽过曝与发白**：强刷新版样式表（`MB_STYLE_VER 1.3.8` / `STYLE_VER 1.3.4`），去除移动滤镜阴影、去掉选中框白雾遮罩与移动端长按高亮泛白，支持「上传临时贴图 / 上传常用表情」双上传模式。',
   '',
   '---',
   '## v1.3.3 更新内容（2026-11-28）',
   '### 1. 云端热更全面兼容免 Tag 上传 + 内置公告支持母版编辑',
   '- 永久绑定官方仓库 `danxiaoniao-glitch/danhuang-astaria-weather`，兼容 `@main` 目录下的 `阿斯塔利亚 · 世界天象预报 vX.X.X.json` 与 `dist/astaria-weather.bundle.js` 自动拉取。',
   '### 2. 图鉴「权重降低」与天象手札真图层分离',
-  '- 针对“天帷大彗”等高频跨月天象，同样也是为了保证玩家认为的高频天象触发太烦，能关一下吗？总图鉴新增 **权重降低**（降至极低随机权重，保留图鉴完整阅读，顶栏支持筛选 `已降权(N)` 或 `全部恢复权重`）。',
+  '- 针对“天帷大彗”等高频跨月天象，总图鉴新增 **权重降低**（降至极低随机权重，保留图鉴完整阅读，顶栏支持筛选 `已降权(N)` 或 `全部恢复权重`）。',
   '- 手札贴纸与文字框实现真图层分离：选中控制框与底部调节栏独立悬浮在最高层，不再破坏真实前后叠放顺序；`▲` / `▼` 支持跨层清晰调序，图片保留无损原图，支持区分 **上传临时贴图** 与 **上传常用表情**。',
   '- 取消正文结束自动弹窗与开局强行写入，「手札自动收录」默认关闭，新风物仅以左下角紫色漏纸角标静默提醒。',
   '### 3. 界面统一与多分区反馈直达',
-  '- 统一「前端模块总控」内美化统一视觉效果。',
-  '- 折叠式反馈窗口扩展为 `使用 Bug / 优化建议 / 天象灵感 / 授权联系 / 其他反馈`，支持前往作者 Discord、复制规范报告或提交至 GitHub Issues。',
-  '### 4. 还有一大堆不同问题的适配体验优化和兼容，不具体介绍了',
+  '- 统一「前端模块总控」内美化统一视觉效果，折叠式反馈窗口扩展为 `使用 Bug / 优化建议 / 天象灵感 / 授权联系 / 其他反馈`，支持前往作者 Discord、复制规范报告或提交至 GitHub Issues。',
   '',
   '---',
   '## v1.3.2 更新公告（2026-11-28）',
@@ -10584,7 +10603,7 @@ function createMapUiController(host, options) {
     return null;
   }
 
-  const STYLE_VER = '1.3.2';
+  const STYLE_VER = '1.3.4';
 
   function ensureStyles(doc) {
     if (!doc) return;
@@ -13244,7 +13263,7 @@ function createMapUiController(host, options) {
 
   function formatLoreSections(rawContent, entryName, fallbackSummary, themeId) {
     const theme = themeId || UI.codexTheme || 'journal';
-    const raw = String(rawContent || '').trim();
+    const raw = String(rawContent || '').replace(/<%#[\s\S]*?%>/g, '').trim();
     if (!raw) return `<div class="aw-lore-para">${esc(fallbackSummary || '暂无详细记述。')}</div>`;
     if (theme === 'minimal') {
       return `<div class="aw-lore-para">${esc(raw)}</div>`;

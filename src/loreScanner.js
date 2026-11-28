@@ -56,6 +56,10 @@ function collectFields(content, labels) {
   return parts.join(' ');
 }
 
+function stripWorkshopMeta(raw) {
+  return String(raw || '').replace(/<%#[\s\S]*?%>/g, '').trim();
+}
+
 function firstSentence(text, maxLen) {
   const clean = String(text || '').replace(/^["“]|["”]$/g, '').replace(/\s+/g, ' ').trim();
   if (!clean) return '';
@@ -259,7 +263,7 @@ function parseLoreEntries(rawEntries) {
     if (!raw) continue;
     const title = String(raw.comment || raw.name || '').trim();
     const disabled = raw.disable === true || raw.enabled === false;
-    const content = String(raw.content || '');
+    const content = stripWorkshopMeta(raw.content || '');
     const m = /\[DLC\]\[(天气|灾厄|气象)\]\[([^\]]+)\]/.exec(title);
     if (!m) continue;
 
@@ -422,6 +426,7 @@ module.exports = {
   GRACE_NAMES,
   CELESTIAL_NAMES,
   MANA_NAMES,
+  stripWorkshopMeta,
   parseLoreEntries,
   scanActiveWorldbooks,
   findBracketedLoreTerms,

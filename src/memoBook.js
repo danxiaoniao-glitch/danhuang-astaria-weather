@@ -31,7 +31,7 @@ const {
   clearMemoShare
 } = require('./bridge');
 
-const MB_STYLE_VER = '1.3.6';
+const MB_STYLE_VER = '1.3.8';
 const MB_THEME_CACHE_KEY = '__astaria_weather_theme_cache__';
 const MB_PREFS_KEY = '__astaria_weather_mb_prefs__';
 const MB_TOAST_POS_KEY = '__astaria_weather_mb_toast_pos__';
@@ -312,7 +312,9 @@ function ensureMemoBookStyles(doc) {
     .aw-mb-desk {
       position: relative;
       width: var(--aw-mb-desk-w, min(868px, 92vw));
+      max-width: calc(100vw - 20px);
       height: var(--aw-mb-desk-h, min(552px, 84vh));
+      max-height: calc(100vh - 28px);
       display: flex; flex-direction: column;
       background: transparent; border: none; box-shadow: none; padding: 0;
       box-sizing: border-box;
@@ -340,6 +342,8 @@ function ensureMemoBookStyles(doc) {
     .aw-mb-float-panel {
       position: absolute; top: 18px; right: 12px; z-index: 15;
       width: min(640px, calc(100vw - 44px));
+      max-height: min(72vh, 460px);
+      overflow-y: auto; overscroll-behavior: contain;
       display: flex; flex-direction: column; gap: 7px;
       padding: 9px 11px; border-radius: 11px;
       background: rgba(34, 24, 16, 0.96);
@@ -350,6 +354,7 @@ function ensureMemoBookStyles(doc) {
     }
     .aw-mb-float-panel--ghost {
       opacity: 0.12 !important;
+      transition: none !important;
       pointer-events: none !important;
       box-shadow: none !important;
       filter: none !important;
@@ -671,9 +676,10 @@ function ensureMemoBookStyles(doc) {
       position: absolute; transform-origin: center center; pointer-events: auto;
       display: inline-flex; align-items: center; justify-content: center;
       width: max-content; max-width: none; box-sizing: border-box;
-      cursor: grab; user-select: none; padding: 4px 8px;
+      cursor: grab; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+      touch-action: none; -webkit-tap-highlight-color: transparent;
+      padding: 4px 8px;
       font-family: var(--aw-mb-font, var(--aw-chat-font, "PingFang SC", "Microsoft YaHei", serif));
-      filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.22));
     }
     .aw-mb-stk-txt {
       display: block; width: 100%; max-width: 100%; white-space: pre-wrap; word-break: break-word;
@@ -681,6 +687,8 @@ function ensureMemoBookStyles(doc) {
     }
     .aw-mb-sticker img.aw-mb-stk-img {
       display: block; width: 100%; height: 100%; object-fit: fill; pointer-events: none; border-radius: 6px;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
+      -webkit-user-drag: none;
     }
     .aw-mb-stk-ctrlwrap {
       position: absolute; transform-origin: center center; pointer-events: none;
@@ -690,7 +698,8 @@ function ensureMemoBookStyles(doc) {
       padding: 4px 8px;
       outline: 1.5px dashed var(--aw-mb-accent, #d8ab62);
       border-radius: 7px;
-      background: rgba(255, 248, 224, 0.08);
+      background: transparent;
+      touch-action: none; -webkit-tap-highlight-color: transparent;
       font-family: var(--aw-mb-font, var(--aw-chat-font, "PingFang SC", "Microsoft YaHei", serif));
     }
     .aw-mb-stk-mirror {
@@ -751,13 +760,15 @@ function ensureMemoBookStyles(doc) {
     .aw-mb-stk-fsinp::-webkit-outer-spin-button,
     .aw-mb-stk-fsinp::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
     @media (max-width: 640px) {
-      #__aw_memo_book__ { padding: 12px; }
-      .aw-mb-desk { width: var(--aw-mb-desk-w, 86vw); height: var(--aw-mb-desk-h, 62vh); max-height: 560px; }
+      #__aw_memo_book__ { padding: 10px; }
+      .aw-mb-desk { width: var(--aw-mb-desk-w, 86vw); height: var(--aw-mb-desk-h, 62vh); max-height: 560px; max-width: calc(100vw - 20px); }
       .aw-mb-jacket { padding: 7px; }
+      .aw-mb-page { padding: 11px 12px 26px; }
       .aw-mb-spread { grid-template-columns: minmax(0, 1fr); }
       .aw-mb-spine { display: none; }
       .aw-mb-page--hidden-sm { display: none; }
-      .aw-mb-float-panel { right: 6px; width: calc(100vw - 36px); }
+      .aw-mb-float-panel { right: 6px; width: calc(100vw - 36px); max-height: min(64vh, 420px); }
+      .aw-mb-stk-bar { max-width: calc(100vw - 28px); flex-wrap: wrap; justify-content: center; }
     }
   `;
   if (!prev) (doc.head || doc.documentElement).appendChild(st);
@@ -2500,7 +2511,7 @@ function createMemoBookController(host, options) {
           const dy = (Number(pt.clientY) || startY) - startY;
           if (!moved && Math.abs(dx) + Math.abs(dy) < 4) return;
           if (mv && mv.preventDefault) mv.preventDefault();
-          if (!moved) {
+          if (!moved && MB.panelOpen) {
             setPanelDragGhost(modal, true);
           }
           moved = true;

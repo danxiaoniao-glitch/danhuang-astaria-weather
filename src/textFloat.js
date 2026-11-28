@@ -5,7 +5,7 @@ const { renderWeatherIcon } = require('./icons');
 const { findBracketedLoreTerms } = require('./loreScanner');
 const { REGION_BY_ID } = require('./regions');
 
-const TF_STYLE_VER = '1.2.4';
+const TF_STYLE_VER = '1.2.5';
 const TF_PREFS_KEY = '__astaria_weather_tf_prefs__';
 const TF_THEME_CACHE_KEY = '__astaria_weather_theme_cache__';
 
@@ -50,7 +50,7 @@ function distillBrief(entry) {
 function formatLoreJournalHtml(entry, themeId) {
   if (!entry) return '';
   const theme = themeId || 'journal';
-  const raw = String(entry.content || '').trim();
+  const raw = String(entry.content || '').replace(/<%#[\s\S]*?%>/g, '').trim();
   if (theme === 'minimal') {
     return `<div class="aw-mj-para">${escTf(raw || distillBrief(entry) || '暂无详细记述。')}</div>`;
   }
