@@ -1,0 +1,248 @@
+// Astaria Weather Creator Workbench (included in both Official & Dev editions)
+// Official edition gates entry behind the Co-Creation Covenant & Curtain Dedication ritual.
+// Lets authors create/edit phenomena with instant beautified preview & save to any existing or brand-new worldbook
+// without forcing character/chat binding.
+
+const { REGIONS } = require('./regions');
+
+const COVENANT_CLAUSES = [
+  {
+    title: '尊重原著与原作者「蛋黄鸟派」署名',
+    desc: '尊重《命定之诗与黄昏之歌》原卡与《世界天象拓展》原作者「蛋黄鸟派」的设定心血；公开分享二创世界书或条目时，清晰保留并标注原作者与二创衍生出处。'
+  },
+  {
+    title: '恪守纯粹人工创作与热爱初心',
+    desc: '本工作台仅用于人工灵感书写与社区交流分享，绝不用于恶意拆解、洗稿套壳或任何形式的商业倒卖牟利。'
+  },
+  {
+    title: '遵守世界观与红线礼仪',
+    desc: '新设天象仅用于营造环境氛围、风物叙事与非战斗旅途互动钩子，不借天象擅改核心战斗协议数值或强控角色命运。'
+  },
+  {
+    title: '共护同人社区的温柔与边界',
+    desc: '以善意和敬意对待每一位创作者的审美边界与表达自由，珍惜属于同人创作者的共同舞台。'
+  }
+];
+
+const AUTHOR_DEDICATION = {
+  line1: '你已经可以在天象的设计留下你的脚印，这里是你的第一个舞台。',
+  line2: '请带着爱去创作吧。',
+  author: '蛋黄鸟派'
+};
+
+const COVENANT_AUTHOR_TIP = 'Tip：要是让我发现任何侮辱或未授权盗用、商用类似事件，本天象相关内容将不再更新，并视严重情况直接删除所有内容跑路。请为你的游玩体验以及他人还有创作者着想，需要授权请来问我。';
+
+const DEV_TIER_META = {
+  region: { prefix: '自然天象', label: '大区奇观', cat: '天气', tierName: '大区', quote: '旅人手记', area: '常见地带', season: '时令倾向' },
+  celestial: { prefix: '星穹天象', label: '星穹', cat: '天气', tierName: '星穹', quote: '星象纪要', area: '显现地带', season: '出现条件' },
+  micro: { prefix: '奇幻天象', label: '微观瞬间', cat: '天气', tierName: '微观', quote: '旅人手记', area: '显现地带', season: '触发倾向' },
+  mana: { prefix: '魔力天象', label: '魔力', cat: '天气', tierName: '魔力', quote: '星象纪要', area: '显现地带', season: '触发倾向' },
+  grace: { prefix: '神恩天象', label: '神恩', cat: '天气', tierName: '神恩', quote: '旅人手记', area: '显现地带', season: '触发倾向' },
+  sovereign: { prefix: '奇幻天象', label: '尊位余波', cat: '天气', tierName: '尊位', quote: '旅人手记', area: '显现地带', season: '出现条件' },
+  disaster: { prefix: '灾厄天象', label: '灾厄', cat: '灾厄', tierName: '灾厄', quote: '灾厄纪要', area: '常见地带', season: '灾厄门槛' }
+};
+
+function createDefaultDevForm() {
+  return {
+    bookMode: 'existing', // 'existing' | 'new'
+    targetBook: '',
+    newBookName: '《世界天象自定义拓展》',
+    bindGlobal: false,
+    name: '',
+    tier: 'region',
+    icon: 'auto',
+    allRegions: true,
+    regionIds: [],
+    monthsText: '全年皆可',
+    periodId: 'all', // 'all' | 'morning' | 'noon' | 'dusk' | 'night'
+    weatherPremise: '晴朗',
+    icon: 'auto',
+    imageUrl: '',
+    summary: '',
+    quote: '',
+    source: '',
+    scene: '',
+    hook: '',
+    statusMsg: ''
+  };
+}
+
+function resolveRegionPhrase(form) {
+  if (form.allRegions || !Array.isArray(form.regionIds) || form.regionIds.length === 0) {
+    return '全大陆广域皆可见';
+  }
+  const names = form.regionIds
+    .map(id => REGIONS.find(r => r.id === id))
+    .filter(Boolean)
+    .map(r => r.shortName);
+  return names.join('、') || '全大陆广域皆可见';
+}
+
+function buildLoreEntryContent(form) {
+  const f = form || {};
+  const cleanName = String(f.name || '').trim() || '未命名天象';
+  const meta = DEV_TIER_META[f.tier] || DEV_TIER_META.region;
+  const periodLabel = f.periodId === 'morning' ? '清晨' : (f.periodId === 'noon' ? '正午白昼' : (f.periodId === 'dusk' ? '黄昏日落' : (f.periodId === 'night' ? '夜晚深夜' : '昼夜皆可')));
+  const condParts = [
+    String(f.monthsText || '全年皆可').trim(),
+    periodLabel !== '昼夜皆可' ? periodLabel : '',
+    f.weatherPremise && f.weatherPremise !== '任意' ? `${f.weatherPremise}条件下显现` : ''
+  ].filter(Boolean);
+
+  const lines = [];
+  lines.push(`${meta.prefix}-${cleanName}:`);
+  lines.push(`  天象层级: ${meta.tierName}`);
+  if (f.icon && f.icon !== 'auto') lines.push(`  气象图标: ${f.icon}`);
+  const cleanImg = String(f.imageUrl || '').trim().replace(/^["'“‘<\s]+|["'”’>\s]+$/g, '');
+  if (/^https?:\/\/[^\s"'<>]+$/i.test(cleanImg)) lines.push(`  图鉴配图: ${cleanImg}`);
+  if (String(f.summary || '').trim()) lines.push(`  预报简介: ${String(f.summary).trim()}`);
+  if (String(f.quote || '').trim()) {
+    const q = String(f.quote).trim().replace(/^["“]|["”]$/g, '');
+    lines.push(`  ${meta.quote}: "${q}"`);
+  }
+  if (String(f.source || '').trim()) lines.push(`  源头: ${String(f.source).trim()}`);
+  lines.push(`  ${meta.area}: ${resolveRegionPhrase(f)}`);
+  lines.push(`  ${meta.season}: ${condParts.join('，') || '全年皆可'}`);
+  if (String(f.scene || '').trim()) lines.push(`  景象: ${String(f.scene).trim()}`);
+  if (String(f.hook || '').trim()) lines.push(`  旅途钩子: ${String(f.hook).trim()}`);
+  return lines.join('\n');
+}
+
+function buildTavernWorldbookEntry(form, uid) {
+  const f = form || {};
+  const cleanName = String(f.name || '').trim() || '未命名天象';
+  const meta = DEV_TIER_META[f.tier] || DEV_TIER_META.region;
+  const entryTitle = `[DLC][${meta.cat}][${cleanName}]`;
+  const content = buildLoreEntryContent(f);
+  return {
+    uid: typeof uid === 'number' && isFinite(uid) ? uid : 0,
+    name: entryTitle,
+    comment: entryTitle,
+    enabled: true,
+    disable: false,
+    strategy: {
+      type: 'selective',
+      keys: [cleanName, '蛋黄鸟派脚本托管中'],
+      keys_secondary: { logic: 'and_any', keys: [] },
+      scan_depth: 'same_as_global'
+    },
+    position: {
+      type: 'at_depth',
+      role: 'system',
+      depth: 4,
+      order: 506
+    },
+    content,
+    probability: 100,
+    recursion: { prevent_incoming: true, prevent_outgoing: true, delay_until: null },
+    effect: { sticky: null, cooldown: null, delay: null },
+    extra: { source: 'astaria-weather-dev', createdAt: new Date().toISOString() }
+  };
+}
+
+function listAvailableWorldbooks(host) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const set = new Set();
+  try {
+    if (typeof h.getWorldbookNames === 'function') {
+      const list = h.getWorldbookNames();
+      if (Array.isArray(list)) list.forEach(n => n && set.add(String(n)));
+    }
+  } catch (e) { /* ignore */ }
+  try {
+    if (typeof h.getCharWorldbookNames === 'function') {
+      const cb = h.getCharWorldbookNames('current');
+      if (cb) {
+        if (cb.primary) set.add(String(cb.primary));
+        if (Array.isArray(cb.additional)) cb.additional.forEach(n => n && set.add(String(n)));
+      }
+    }
+  } catch (e) { /* ignore */ }
+  try {
+    if (typeof h.getChatWorldbookName === 'function') {
+      const chatB = h.getChatWorldbookName('current');
+      if (chatB) set.add(String(chatB));
+    }
+  } catch (e) { /* ignore */ }
+  try {
+    if (typeof h.getGlobalWorldbookNames === 'function') {
+      const gb = h.getGlobalWorldbookNames();
+      if (Array.isArray(gb)) gb.forEach(n => n && set.add(String(n)));
+    }
+  } catch (e) { /* ignore */ }
+  set.delete('阿斯塔利亚天象同步');
+  return Array.from(set);
+}
+
+async function savePhenomenonToWorldbook(host, form) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  if (typeof h.getWorldbook !== 'function' || typeof h.createOrReplaceWorldbook !== 'function') {
+    return { ok: false, error: '当前环境缺少酒馆助手世界书写入接口 (createOrReplaceWorldbook)' };
+  }
+  const cleanName = String(form && form.name || '').trim();
+  if (!cleanName) return { ok: false, error: '请填写天象名称' };
+  const targetBook = form.bookMode === 'new'
+    ? String(form.newBookName || '').trim()
+    : String(form.targetBook || '').trim();
+  if (!targetBook) return { ok: false, error: '请选择或输入目标世界书名称' };
+
+  let existing = [];
+  try {
+    const got = await h.getWorldbook(targetBook);
+    if (Array.isArray(got)) existing = got.slice();
+  } catch (e) { existing = []; }
+
+  const probeEntry = buildTavernWorldbookEntry(form, 0);
+  const idx = existing.findIndex(e => e && (e.name === probeEntry.name || e.comment === probeEntry.name));
+  let replaced = false;
+  if (idx >= 0) {
+    const keepUid = existing[idx].uid != null ? existing[idx].uid : idx;
+    existing[idx] = buildTavernWorldbookEntry(form, keepUid);
+    replaced = true;
+  } else {
+    const maxUid = existing.reduce((mx, e) => Math.max(mx, Number(e && e.uid) || 0), -1);
+    existing.push(buildTavernWorldbookEntry(form, maxUid + 1));
+  }
+
+  await h.createOrReplaceWorldbook(targetBook, existing);
+
+  if (form.bindGlobal && typeof h.getGlobalWorldbookNames === 'function' && typeof h.rebindGlobalWorldbooks === 'function') {
+    const globals = h.getGlobalWorldbookNames() || [];
+    if (!globals.includes(targetBook)) {
+      await h.rebindGlobalWorldbooks(globals.concat(targetBook));
+    }
+  }
+
+  return { ok: true, book: targetBook, entryName: probeEntry.name, replaced, count: existing.length };
+}
+
+function buildAuthoringGuideText() {
+  return [
+    '【阿斯塔利亚天象拓展 · 二创条目兼容规范】',
+    '1. 标题格式：[DLC][天气][你的天象名]（灾厄类用 [DLC][灾厄][你的灾厄名]）',
+    '2. 正文推荐字段（任意增删均可，前端会自动排版美化）：',
+    '自然天象-示例名:',
+    '  天象层级: 大区 / 星穹 / 微观 / 魔力 / 神恩 / 尊位 / 灾厄',
+    '  图鉴配图: https://i.ibb.co/...（可选外链图床直链，留空则不占排版空间）',
+    '  预报简介: 地图提示用一句话简述（可选）',
+    '  旅人手记: "第一人称见闻引号引言……"',
+    '  源头: 形成原因或魔力来源（可选）',
+    '  常见地带: 全大陆 / 精灵王庭 / 暴风沙漠……（决定大区匹配）',
+    '  时令倾向: 全年 / 4月 / 春夏 / 黄昏 / 晴朗（决定季节时段与天气前提）',
+    '  景象: 核心视觉描写',
+    '  旅途钩子: 与旅人和角色互动的玩法提示'
+  ].join('\n');
+}
+
+module.exports = {
+  DEV_TIER_META,
+  COVENANT_CLAUSES,
+  AUTHOR_DEDICATION,
+  COVENANT_AUTHOR_TIP,
+  createDefaultDevForm,
+  buildLoreEntryContent,
+  buildTavernWorldbookEntry,
+  listAvailableWorldbooks,
+  savePhenomenonToWorldbook,
+  buildAuthoringGuideText
+};

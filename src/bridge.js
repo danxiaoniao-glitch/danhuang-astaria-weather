@@ -1,0 +1,1639 @@
+// AI Prompt Bridge & Per-Floor Chat Variable Persistence
+// Strictly avoids touching MVU stat_data; uses independent chat variables + 1 lightweight EJS worldbook bridge.
+
+const { findBracketedLoreTerms } = require('./loreScanner');
+
+const VAR_STATE = 'astaria_weather_state';
+const VAR_HISTORY = 'astaria_weather_history';
+const VAR_INJECT = 'astaria_weather_inject';
+const VAR_CODEX = 'astaria_weather_codex';
+const VAR_MEMO = 'astaria_weather_memo';
+const VAR_MAGE_BIAS = 'astaria_weather_mage_bias';
+const VAR_CHASE_PINS = 'astaria_weather_chase_pins';
+const VAR_MEMO_SHARE = 'astaria_weather_memo_share';
+
+const BRIDGE_BOOK_NAME = '阿斯塔利亚天象同步';
+const BRIDGE_ENTRY_NAME = '[DLC][天气][前端天象同步注入]';
+
+function buildPromptText(snapshot, extraOpts) {
+  if (!snapshot || !snapshot.time || !snapshot.location || !snapshot.currentRegion) return '';
+  const t = snapshot.time;
+  const loc = snapshot.location;
+  const reg = snapshot.currentRegion;
+  const cel = snapshot.celestial;
+
+  const lines = [];
+  lines.push('<weather_current>');
+  lines.push('[系统接管声明] 本轮当前基础天色与特殊天象已由前端天象演算系统静默锁定，免取《世界天象总览》第一、二枚 d20 骰，严格按下方状态进行环境描写。');
+  lines.push(`时间节点: ${t.era}纪元${t.year}年-${t.month}月-${t.day}日(${t.season}·${t.monthName}) ${t.weekday} ${String(t.hour).padStart(2, '0')}:${String(t.minute).padStart(2, '0')} [${t.periodLabel}]${t.festival ? ` · 节庆:${t.festival}` : ''}`);
+  lines.push(`所属气象区: ${reg.name}${loc.isOutdoor ? '' : '（当前处于室内）'}`);
+
+  if (loc.sanctuary) {
+    lines.push(`气候结界: 【${loc.sanctuary.name}】庇护中（${loc.sanctuary.desc}；城内风平景和，城外气象为：${reg.base.label}）`);
+  } else {
+    lines.push(`当前天色: ${reg.base.label}（体感:${reg.tempLabel} / 湿风:${reg.moistLabel}）`);
+  }
+  if (reg.narrativeSync && reg.narrativeSync.rawText) {
+    lines.push(`正文/${reg.narrativeSync.source}同步: 已捕获剧情最新气象「${reg.narrativeSync.rawText}」，前端气象实况已同步覆写。`);
+  }
+  if (cel.eternalNight) {
+    lines.push('全域天象覆写: 【阿斯塔利亚的永夜】降临中，全大陆白昼熄灭；所有室外场景一律按永夜暗空与无光天色描写（禁止出现日光/阳光/艳阳/夕阳）。');
+  }
+  if (snapshot.hasMageBias && snapshot.effectiveMageBias) {
+    const b = snapshot.effectiveMageBias;
+    const fmt = v => (v > 0 ? `+${v}` : `${v}`);
+    lines.push(`术法三维扰动: 当前区域受天象术法/元素操纵影响（寒暑${fmt(b.temp)} / 水汽${fmt(b.moist)} / 魔力${fmt(b.magic)}），实况与概率已按扰动重算。`);
+  }
+
+  // Only inject mana status when actual tide/ebb/imbalance/drought occurs (silent mana rule)
+  const triggeredEntries = [];
+  if (reg.special && reg.special.kind !== 'disaster') {
+    lines.push(`大区天象: ${reg.special.name}（${reg.special.summary}）`);
+    if (reg.special.entry && reg.special.entry.content) {
+      triggeredEntries.push(reg.special.entry);
+    }
+  } else if (reg.special && reg.special.kind === 'disaster') {
+    lines.push(`大区灾厄: ${reg.special.name}（${reg.special.stage}）`);
+  }
+
+  if (snapshot.localSurprise && !loc.sanctuary && (!reg.special || reg.special.name !== snapshot.localSurprise.name)) {
+    lines.push(`局部偶遇天象: ${snapshot.localSurprise.name}（${snapshot.localSurprise.summary}）`);
+    if (snapshot.localSurprise.entry && snapshot.localSurprise.entry.content && !triggeredEntries.some(e => e.name === snapshot.localSurprise.name)) {
+      triggeredEntries.push(snapshot.localSurprise.entry);
+    }
+  }
+
+  // Notable astronomical lines (compact, only when active or clear sky)
+  const astroNotes = [];
+  if (cel.eternalNight) astroNotes.push('阿斯塔利亚的永夜笼罩中');
+  else if (cel.arcticWhiteNight) astroNotes.push('极北白夜浅暮（星穹与极光隐没）');
+  else {
+    if (cel.blueMoon.manaTide) astroNotes.push('青月满月·全大陆魔力涨潮');
+    if (cel.blueMoon.manaEbb) astroNotes.push('青月新月·全大陆魔力落潮');
+    if (cel.meteorStatus) astroNotes.push(cel.meteorStatus);
+    if (cel.cometPeak || cel.cometDaylight) astroNotes.push(`天帷大彗:${cel.cometStatus}（暗金/琥珀/银蓝三色彗尾）`);
+    if (cel.silverMoon.bowAndWingsWindow && t.periodId === 'night') astroNotes.push('银月弓与翼观测窗口');
+    if (t.periodId === 'night' && reg.base.kind === 'clear') astroNotes.push('三轮明月外观:赤月琥珀红、银月霜白、青月冷翠');
+    if (cel.skyClockWindow) astroNotes.push('星钟归中时刻');
+    if (loc.ringHidden) astroNotes.push('极北圈内老银星环不可见');
+  }
+  if (astroNotes.length) {
+    lines.push(`星穹节点: ${astroNotes.join('；')}`);
+  }
+
+  // Compact 1-line summary of the other 14 regions' current weather for cross-region comms / 千里远望 / news
+  const otherBriefs = Object.values(snapshot.regions || {})
+    .filter(r => r && r.id !== reg.id)
+    .map(r => {
+      const sp = r.special && r.special.kind !== 'mana'
+        ? `(${r.special.name}${r.special.kind === 'disaster' ? '·灾厄' : ''})`
+        : '';
+      return `${r.shortName}:${r.base.label}${sp}`;
+    });
+  if (otherBriefs.length) {
+    lines.push(`全大陆此刻简况(仅远方传讯/书信/快讯/千里远望涉他地时参照，勿无故播报): ${otherBriefs.join(' | ')}`);
+  }
+
+  if (snapshot.chasedNames && snapshot.chasedNames.length) {
+    lines.push(`寻象追寻中: 玩家正在主动搜寻 ${snapshot.chasedNames.map(n => `「${n}」`).join('、')}（已在对应大区纳入加权演算，请勿无条件强行降临，仍依实况与自然线索铺垫）。`);
+  }
+  lines.push('红线约束: 天象仅作氛围与非战斗互动描写，严禁借天象擅改战斗协议数值或凭空制造必死绝境。');
+  lines.push('天象格式: 本轮正文中实际降临或正面描写世界书天象时，必须用「精确全名」括起（如「不落黄昏」「天帷大彗」），前端脚本只据此抓框高亮与收录；日常普通措辞严禁加「」括号。');
+  lines.push('</weather_current>');
+
+  // Dynamically inline enabled WorldBook lore text for triggered non-disaster weather entries
+  if (triggeredEntries.length > 0) {
+    lines.push('');
+    lines.push('<weather_lore>');
+    for (const e of triggeredEntries.slice(0, 2)) {
+      lines.push(e.content.trim());
+    }
+    lines.push('</weather_lore>');
+  }
+
+  // One-shot Travelogue Page Handoff (armed by player for the current turn, auto-cleared on AI reply)
+  const ms = extraOpts && extraOpts.memoShare;
+  if (ms && ms.active && ms.name) {
+    lines.push('');
+    lines.push('<memo_page_shown>');
+    const stamp = [ms.firstAt, ms.region, ms.groupName].filter(Boolean).join(' · ');
+    if (ms.mode === 'image') {
+      lines.push(`[旅途手账展示 · 页面快照图+文字对照] 玩家正翻开随身手账本中的「${ms.name}」一页${stamp ? `（${stamp}）` : ''}，并通过随附图片展示手账画面给你看。`);
+      const cleanBody = String(ms.noteText || '').trim();
+      if (cleanBody) {
+        lines.push('手账该页笔迹原文（防贴纸/表情包遮挡补充核对）:');
+        lines.push(cleanBody);
+      }
+      lines.push('[交互指引] 请结合随附手账截图里的贴纸/自制表情包/纸面排版视觉画面，以及上方完整手账文字原文，在故事中与递出手账的玩家自然互动，无需生硬复述系统标签。');
+    } else {
+      lines.push(`[旅途手账展示 · 纯文本页] 玩家当前正翻开随身手账本中的「${ms.name}」一页递给在场角色阅读${ms.crossSave ? '（跨越过往存档带来的珍贵回忆）' : ''}。`);
+      if (stamp) lines.push(`页眉印记: ${stamp}`);
+      lines.push('手账笔迹原文:');
+      lines.push(String(ms.noteText || '').trim() || '（此页暂留空白，仅记下了该天象名）');
+      lines.push('[交互指引] 在场角色若看到了翻开的日记页，请结合其中的年份地点、过往同伴或感触自然接话互动，无需生硬复述系统标签。');
+    }
+    lines.push('</memo_page_shown>');
+  }
+
+  return lines.join('\n');
+}
+
+function buildCompactSnapshot(snapshot) {
+  if (!snapshot) return null;
+  const compactRegions = {};
+  for (const [id, r] of Object.entries(snapshot.regions || {})) {
+    compactRegions[id] = {
+      id: r.id,
+      name: r.name,
+      shortName: r.shortName,
+      nx: r.nx,
+      ny: r.ny,
+      tempLabel: r.tempLabel,
+      moistLabel: r.moistLabel,
+      magicLabel: r.magicLabel || '平稳',
+      axes: {
+        tempOff: r.axes.tempOff,
+        moistOff: r.axes.moistOff,
+        magicOff: r.axes.magicOff,
+        tempTier: r.axes.tempTier,
+        moistTier: r.axes.moistTier,
+        magicTier: r.axes.magicTier,
+        effectiveTemp: r.axes.effectiveTemp,
+        effectiveMoist: r.axes.effectiveMoist,
+        effectiveMagic: r.axes.effectiveMagic,
+        dTemp: r.axes.dTemp || 0,
+        dMoist: r.axes.dMoist || 0,
+        dMagic: r.axes.dMagic || 0
+      },
+      base: r.base,
+      narrativeSync: r.narrativeSync || null,
+      special: r.special ? {
+        kind: r.special.kind,
+        name: r.special.name,
+        summary: r.special.summary,
+        icon: r.special.icon,
+        stage: r.special.stage || ''
+      } : null,
+      candidates: (r.candidates || []).slice(0, 20),
+      hasDisaster: r.hasDisaster,
+      droughtWarn: r.droughtWarn,
+      todayPeriods: r.todayPeriods,
+      forecast: r.forecast
+    };
+  }
+  return {
+    version: snapshot.version,
+    time: snapshot.time,
+    celestial: snapshot.celestial,
+    upcomingCelestial: snapshot.upcomingCelestial,
+    location: {
+      raw: snapshot.location.raw,
+      regionId: snapshot.location.regionId,
+      regionName: snapshot.location.region.name,
+      sanctuary: snapshot.location.sanctuary ? {
+        name: snapshot.location.sanctuary.name,
+        desc: snapshot.location.sanctuary.desc
+      } : null,
+      isOutdoor: snapshot.location.isOutdoor,
+      isMaritime: snapshot.location.isMaritime,
+      ringHidden: snapshot.location.ringHidden
+    },
+    disasters: snapshot.disasters,
+    eternalNight: snapshot.eternalNight,
+    ascension: snapshot.ascension || { active: false },
+    isWeatherMage: Boolean(snapshot.isWeatherMage),
+    hasMageBias: Boolean(snapshot.hasMageBias),
+    effectiveMageBias: snapshot.effectiveMageBias || { temp: 0, moist: 0, magic: 0 },
+    chasedNames: Array.isArray(snapshot.chasedNames) ? snapshot.chasedNames : [],
+    chasePins: Array.isArray(snapshot.chasePins) ? snapshot.chasePins : [],
+    localSurprise: snapshot.localSurprise ? {
+      kind: snapshot.localSurprise.kind,
+      name: snapshot.localSurprise.name,
+      summary: snapshot.localSurprise.summary
+    } : null,
+    regions: compactRegions
+  };
+}
+
+function saveWeatherToChat(host, msgId, snapshot) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  if (typeof h.getVariables !== 'function' || typeof h.insertOrAssignVariables !== 'function') return false;
+
+  const compact = buildCompactSnapshot(snapshot);
+  const memoShare = loadMemoShare(h);
+  const promptText = buildPromptText(snapshot, { memoShare });
+  let chatVars = {};
+  try { chatVars = h.getVariables({ type: 'chat' }) || {}; } catch (e) { chatVars = {}; }
+
+  const history = (chatVars[VAR_HISTORY] && typeof chatVars[VAR_HISTORY] === 'object')
+    ? Object.assign({}, chatVars[VAR_HISTORY])
+    : {};
+
+  if (msgId != null && isFinite(Number(msgId))) {
+    history[String(msgId)] = compact;
+    // Cap history size to most recent 120 floors to keep chat metadata lightweight
+    const keys = Object.keys(history).map(Number).filter(Number.isFinite).sort((a, b) => a - b);
+    while (keys.length > 120) {
+      const oldest = keys.shift();
+      delete history[String(oldest)];
+    }
+  }
+
+  const injectObj = {
+    v: snapshot.version,
+    at: new Date().toISOString(),
+    msgId: msgId,
+    text: promptText
+  };
+
+  try {
+    h.insertOrAssignVariables({
+      [VAR_STATE]: compact,
+      [VAR_HISTORY]: history,
+      [VAR_INJECT]: injectObj
+    }, { type: 'chat' });
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+function readWeatherForFloor(host, msgId) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  if (typeof h.getVariables !== 'function') return null;
+  try {
+    const chatVars = h.getVariables({ type: 'chat' }) || {};
+    const history = chatVars[VAR_HISTORY];
+    if (msgId != null && history && typeof history === 'object' && history[String(msgId)]) {
+      return history[String(msgId)];
+    }
+    return chatVars[VAR_STATE] || null;
+  } catch (e) {
+    return null;
+  }
+}
+
+/**
+ * Ensure the single constant EJS bridge entry exists in a dedicated lightweight global worldbook,
+ * modeled cleanly after 冒险团面板 (party_panel.js) so players only need 1-click import!
+ */
+async function ensureWeatherBridgeWorldbook(host) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  if (typeof h.getWorldbook !== 'function' || typeof h.createOrReplaceWorldbook !== 'function') {
+    return { ok: false, reason: 'no_api' };
+  }
+
+  const ENTRY = {
+    uid: 0,
+    name: BRIDGE_ENTRY_NAME,
+    enabled: true,
+    strategy: {
+      type: 'constant',
+      keys: [],
+      keys_secondary: { logic: 'and_any', keys: [] },
+      scan_depth: 'same_as_global'
+    },
+    position: {
+      type: 'at_depth',
+      role: 'system',
+      depth: 2,
+      order: 504
+    },
+    content: [
+      '<%- (function () {',
+      "  const w = getLocalVar('astaria_weather_inject', { defaults: {} }) || {};",
+      "  if (!w || !w.text) return '';",
+      '  return w.text;',
+      '})() _%>'
+    ].join('\n'),
+    probability: 100,
+    recursion: { prevent_incoming: true, prevent_outgoing: true, delay_until: null },
+    effect: { sticky: null, cooldown: null, delay: null },
+    extra: { source: 'astaria-weather', version: '1.3.2' }
+  };
+
+  try {
+    let existing = [];
+    try { existing = await h.getWorldbook(BRIDGE_BOOK_NAME); } catch (e) { existing = []; }
+    const cur = Array.isArray(existing) ? existing.find(e => e && e.name === ENTRY.name) : null;
+    if (!cur || cur.content !== ENTRY.content || cur.enabled !== true) {
+      await h.createOrReplaceWorldbook(BRIDGE_BOOK_NAME, [ENTRY]);
+    }
+    if (typeof h.getGlobalWorldbookNames === 'function' && typeof h.rebindGlobalWorldbooks === 'function') {
+      const globals = h.getGlobalWorldbookNames() || [];
+      if (!globals.includes(BRIDGE_BOOK_NAME)) {
+        await h.rebindGlobalWorldbooks(globals.concat(BRIDGE_BOOK_NAME));
+      }
+    }
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, reason: e && e.message };
+  }
+}
+
+function loadCodex(host) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  try {
+    if (typeof h.getVariables === 'function') {
+      const cv = h.getVariables({ type: 'chat' }) || {};
+      const c = cv[VAR_CODEX];
+      if (c && typeof c === 'object' && c.unlocked && typeof c.unlocked === 'object') {
+        return c;
+      }
+    }
+  } catch (e) { /* ignore */ }
+  return { unlocked: {} };
+}
+
+function extractNarrativeBodyForCodex(rawText) {
+  const raw = String(rawText || '');
+  if (!raw) return '';
+  const gametxtMatches = [];
+  const gmRe = /<gametxt\b[^>]*>([\s\S]*?)<\/gametxt>/gi;
+  let gm;
+  while ((gm = gmRe.exec(raw)) !== null) {
+    if (gm[1]) gametxtMatches.push(gm[1]);
+  }
+  let body = gametxtMatches.length
+    ? gametxtMatches.join('\n')
+    : raw
+        .replace(/<recorder_thinking\b[^>]*>[\s\S]*?<\/recorder_thinking>/gi, ' ')
+        .replace(/<thinking\b[^>]*>[\s\S]*?<\/thinking>/gi, ' ')
+        .replace(/<thought\b[^>]*>[\s\S]*?<\/thought>/gi, ' ')
+        .replace(/<tp\b[^>]*>[\s\S]*?<\/tp>/gi, ' ')
+        .replace(/<weather_current\b[^>]*>[\s\S]*?<\/weather_current>/gi, ' ')
+        .replace(/<weather_lore\b[^>]*>[\s\S]*?<\/weather_lore>/gi, ' ')
+        .replace(/<details\b[^>]*>[\s\S]*?<\/details>/gi, ' ')
+        .replace(/<summary\b[^>]*>[\s\S]*?<\/summary>/gi, ' ');
+  return body.replace(/(?:没有|未出现|并未|不是|不可能|不会出现|绝不会|禁止出现)[^。！？\n]{0,22}/g, ' ');
+}
+
+function formatSnapshotTimestamp(t) {
+  if (!t) return '';
+  const eraPart = t.era ? `${t.era}纪元` : '';
+  const yearPart = t.year ? `${t.year}年` : '';
+  return `${eraPart}${yearPart}${t.month}月${t.day}日 [${t.periodLabel}]`;
+}
+
+function parsePresentVal(v) {
+  if (v === true || v === 1) return true;
+  if (v === false || v === 0 || v == null) return false;
+  const s = String(v).trim();
+  if (!s) return null;
+  if (/^(?:是|在场|同行|在队|跟随|true|yes|1|在身旁|身旁)$/i.test(s)) return true;
+  if (/^(?:否|不在场|不在|离开|离线|缺席|未同行|false|no|0)$/i.test(s)) return false;
+  return null;
+}
+
+function capturePresentCharacters(statData, aiTexts) {
+  const out = [];
+  const seen = new Set();
+  const pushChar = (name, mood) => {
+    const clean = String(name || '').trim();
+    if (!clean || clean.length > 22 || /^(?:无|暂无|未知|null|undefined|主角)$/i.test(clean)) return;
+    if (seen.has(clean)) return;
+    seen.add(clean);
+    const cleanMood = String(mood || '').replace(/\s+/g, ' ').trim();
+    out.push({ name: clean, mood: cleanMood });
+  };
+
+  if (statData && typeof statData === 'object') {
+    const world = statData.世界 || {};
+    const directList = world.当前在场 || world.在场角色 || statData.当前在场 || statData.在场角色 || statData.同行角色;
+    if (Array.isArray(directList)) {
+      directList.forEach(it => {
+        if (typeof it === 'string') pushChar(it, '');
+        else if (it && typeof it === 'object') {
+          const nm = it.姓名 || it.名字 || it.名称 || it.name;
+          const md = it.心理 || it.心理想法 || it.内心想法 || it.当前想法 || it.想法 || it.心境 || it.感想 || it.情绪 || '';
+          pushChar(nm, md);
+        }
+      });
+    } else if (typeof directList === 'string' && directList.trim()) {
+      directList.split(/[、，,|｜\s]+/).forEach(x => pushChar(x, ''));
+    }
+
+    const SKIP_ROOTS = new Set(['世界', '事件', '新闻', '天气', '主角', '系统', '背包', '物品栏', '技能', '任务']);
+    const PRESENCE_KEYS = ['在场', '是否在场', '当前在场', '同行', '在队', '在身边', 'present', 'isPresent', 'inScene'];
+    const MOOD_KEYS = ['心理感想', '内心想法', '当前想法', '心理', '想法', '心境', '感想', '情绪', '印象', '对主角想法', '态度', 'thought', 'mood'];
+
+    const scanObj = (obj, keyHint, depth) => {
+      if (!obj || typeof obj !== 'object' || depth > 4) return;
+      if (Array.isArray(obj)) {
+        obj.forEach(item => scanObj(item, '', depth + 1));
+        return;
+      }
+      // Check if this object itself represents a character record
+      let presentFlag = null;
+      for (const pk of PRESENCE_KEYS) {
+        if (Object.prototype.hasOwnProperty.call(obj, pk)) {
+          presentFlag = parsePresentVal(obj[pk]);
+          break;
+        }
+      }
+      const charName = obj.姓名 || obj.名字 || obj.名称 || (presentFlag !== null ? keyHint : '');
+      if (charName && presentFlag === true) {
+        let moodVal = '';
+        for (const mk of MOOD_KEYS) {
+          if (obj[mk] && typeof obj[mk] !== 'object') {
+            moodVal = String(obj[mk]);
+            break;
+          }
+        }
+        pushChar(charName, moodVal);
+        return;
+      }
+      if (presentFlag === false) return;
+
+      for (const k of Object.keys(obj)) {
+        if (depth === 0 && SKIP_ROOTS.has(k)) continue;
+        const child = obj[k];
+        if (child && typeof child === 'object') {
+          scanObj(child, k, depth + 1);
+        }
+      }
+    };
+    scanObj(statData, '', 0);
+  }
+
+  // Fallback: inspect latest AI <tp> companion hint if present (e.g. "同行: ...")
+  if (out.length === 0 && Array.isArray(aiTexts) && aiTexts[0]) {
+    const tpM = String(aiTexts[0]).match(/<tp\b[^>]*>([\s\S]*?)<\/tp>/i);
+    if (tpM && tpM[1]) {
+      const compM = tpM[1].match(/(?:在场|同行(?:角色)?)\s*[:：]\s*([^\n|｜<>]{1,60})/);
+      if (compM && compM[1]) {
+        compM[1].split(/[、，,]+/).forEach(x => pushChar(x, ''));
+      }
+    }
+  }
+
+  return {
+    characters: out,
+    summaryText: out.map(c => c.mood ? `${c.name}（${c.mood}）` : c.name).join('、')
+  };
+}
+
+function extractStorySnippetForMemo(aiTexts, phenomName) {
+  const raw = Array.isArray(aiTexts) ? String(aiTexts[0] || '') : String(aiTexts || '');
+  if (!raw) return '';
+  const body = extractNarrativeBodyForCodex(raw)
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/[ \t]+/g, ' ')
+    .trim();
+  if (!body) return '';
+
+  const rawSents = body.split(/(?<=[。！？…”」])\s*\n+|\n+/).map(s => s.trim()).filter(s => s.length >= 6);
+  const sents = [];
+  rawSents.forEach(block => {
+    block.split(/(?<=[。！？])/).forEach(s => {
+      const clean = s.trim();
+      if (clean.length >= 8 && !/^变量更新|^状态栏|^---|^<Update/i.test(clean)) sents.push(clean);
+    });
+  });
+  if (!sents.length) return body.slice(0, 140);
+
+  const picked = [];
+  const addUnique = s => { if (s && !picked.includes(s)) picked.push(s); };
+  if (phenomName) {
+    sents.filter(s => s.includes(phenomName)).slice(0, 2).forEach(addUnique);
+  }
+  const quotes = sents.filter(s => /[“「].{4,}[”」]/.test(s));
+  if (quotes.length) addUnique(quotes[0]);
+  if (picked.length < 2) {
+    const mid = sents.find(s => s.length >= 16 && s.length <= 120) || sents[0];
+    addUnique(mid);
+  }
+  return picked.slice(0, 3).join('\n');
+}
+
+const FAV_MEMES_KEY = '__astaria_weather_fav_memes__';
+const MEMO_VAULT_KEY = '__astaria_weather_memo_vault__';
+const BLACKLIST_KEY = '__astaria_weather_blacklist__';
+
+function getBridgeLocalStorage(host) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  try {
+    if (h.localStorage) return h.localStorage;
+    if (h.top && h.top.localStorage) return h.top.localStorage;
+    if (typeof localStorage !== 'undefined') return localStorage;
+  } catch (e) { /* ignore */ }
+  return null;
+}
+
+function loadBlacklist(host) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const st = getBridgeLocalStorage(h);
+  try {
+    const raw = st ? st.getItem(BLACKLIST_KEY) : null;
+    if (raw) {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr)) return Array.from(new Set(arr.map(x => String(x || '').trim()).filter(Boolean)));
+    }
+  } catch (e) { /* ignore */ }
+  return Array.isArray(h.__awBlacklistMem) ? h.__awBlacklistMem.slice() : [];
+}
+
+function saveBlacklist(host, list) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const clean = Array.from(new Set((Array.isArray(list) ? list : []).map(x => String(x || '').trim()).filter(Boolean))).slice(0, 120);
+  h.__awBlacklistMem = clean;
+  const st = getBridgeLocalStorage(h);
+  if (st) {
+    try { st.setItem(BLACKLIST_KEY, JSON.stringify(clean)); } catch (e) { /* ignore */ }
+  }
+  return clean;
+}
+
+function toggleBlacklist(host, name) {
+  const cleanName = String(name || '').trim();
+  const cur = loadBlacklist(host);
+  if (!cleanName) return { items: cur, blacklisted: false };
+  const exists = cur.includes(cleanName);
+  const next = exists ? cur.filter(x => x !== cleanName) : cur.concat(cleanName);
+  return { items: saveBlacklist(host, next), blacklisted: !exists };
+}
+
+function clearBlacklist(host) {
+  return saveBlacklist(host, []);
+}
+
+function loadFavoriteMemes(host) {
+  const st = getBridgeLocalStorage(host);
+  if (!st) return [];
+  try {
+    const raw = st.getItem(FAV_MEMES_KEY);
+    if (!raw) return [];
+    const arr = JSON.parse(raw);
+    if (!Array.isArray(arr)) return [];
+    return arr.filter(x => x && x.id && x.src).map(x => ({
+      id: String(x.id),
+      src: String(x.src),
+      label: String(x.label || '常用表情包').slice(0, 32),
+      addedAt: Number(x.addedAt) || 0
+    }));
+  } catch (e) {
+    return [];
+  }
+}
+
+function addFavoriteMeme(host, dataUrl, label) {
+  const st = getBridgeLocalStorage(host);
+  const src = String(dataUrl || '').trim();
+  if (!st || !src || !/^(?:data:image\/|https?:\/\/|\/)/i.test(src)) return null;
+  const cur = loadFavoriteMemes(host);
+  const sig = src.slice(0, 120) + ':' + src.length;
+  const dup = cur.find(x => (x.src.slice(0, 120) + ':' + x.src.length) === sig);
+  if (dup) return dup;
+  const item = {
+    id: `fav_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+    src: src.slice(0, 4200000),
+    label: String(label || '常用表情包').slice(0, 32),
+    addedAt: Date.now()
+  };
+  const next = [item].concat(cur).slice(0, 36);
+  try {
+    st.setItem(FAV_MEMES_KEY, JSON.stringify(next));
+    return item;
+  } catch (e) {
+    // If localStorage quota is tight, drop oldest item and retry once
+    try {
+      st.setItem(FAV_MEMES_KEY, JSON.stringify(next.slice(0, Math.max(1, next.length - 4))));
+      return item;
+    } catch (e2) {
+      return null;
+    }
+  }
+}
+
+function removeFavoriteMeme(host, favId) {
+  const st = getBridgeLocalStorage(host);
+  const id = String(favId || '').trim();
+  if (!st || !id) return [];
+  const next = loadFavoriteMemes(host).filter(x => x.id !== id);
+  try { st.setItem(FAV_MEMES_KEY, JSON.stringify(next)); } catch (e) { /* ignore */ }
+  return next;
+}
+
+function resolveSaveVaultKey(host, saveLabel) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const lbl = String(saveLabel || '阿斯塔利亚存档').trim() || '阿斯塔利亚存档';
+  try {
+    const ctx = h.SillyTavern && typeof h.SillyTavern.getContext === 'function' ? h.SillyTavern.getContext() : null;
+    if (ctx && ctx.chatId) return `${lbl}::${String(ctx.chatId)}`;
+  } catch (e) { /* ignore */ }
+  return lbl;
+}
+
+function listMemoVaultSnapshots(host) {
+  const st = getBridgeLocalStorage(host);
+  if (!st) return [];
+  try {
+    const raw = st.getItem(MEMO_VAULT_KEY);
+    if (!raw) return [];
+    const arr = JSON.parse(raw);
+    if (!Array.isArray(arr)) return [];
+    return arr.filter(x => x && x.key && x.data).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  } catch (e) {
+    return [];
+  }
+}
+
+function saveMemoVaultSnapshot(host, saveLabel, memoBook) {
+  const st = getBridgeLocalStorage(host);
+  if (!st || !memoBook || typeof memoBook !== 'object') return false;
+  const entries = memoBook.entries || {};
+  const order = Array.isArray(memoBook.order) ? memoBook.order : Object.keys(entries);
+  const stickers = Array.isArray(memoBook.stickers) ? memoBook.stickers : [];
+  const groups = memoBook.groups || {};
+  const noteCount = order.filter(n => entries[n] && String(entries[n].note || '').trim()).length;
+  const pinCount = order.filter(n => entries[n] && entries[n].pinned).length;
+  if (noteCount === 0 && stickers.length === 0 && pinCount === 0 && Object.keys(groups).length === 0) return false;
+
+  const key = resolveSaveVaultKey(host, saveLabel);
+  const lbl = String(saveLabel || '阿斯塔利亚存档').trim() || '阿斯塔利亚存档';
+  // Keep lightweight vault copy (strip oversized inline image blobs if favId exists; cap raw image size)
+  const liteStickers = stickers.map(s => {
+    const ns = normalizeSticker(s);
+    if (!ns) return null;
+    if (ns.favId) return Object.assign({}, ns, { src: '' });
+    return ns;
+  }).filter(Boolean);
+  const item = {
+    key,
+    saveLabel: lbl,
+    updatedAt: Date.now(),
+    entryCount: order.length,
+    noteCount,
+    stickerCount: liteStickers.length,
+    data: { v: 2, title: `《${lbl}的旅程》`, entries, order, groups, stickers: liteStickers }
+  };
+  const existing = listMemoVaultSnapshots(host).filter(x => x.key !== key);
+  const next = [item].concat(existing).slice(0, 12);
+  try {
+    st.setItem(MEMO_VAULT_KEY, JSON.stringify(next));
+    return true;
+  } catch (e) {
+    try {
+      st.setItem(MEMO_VAULT_KEY, JSON.stringify(next.slice(0, 4)));
+      return true;
+    } catch (e2) { return false; }
+  }
+}
+
+function normalizeSticker(st) {
+  if (!st || typeof st !== 'object') return null;
+  const kindRaw = String(st.kind || '').trim();
+  const srcRaw = String(st.src || '').trim();
+  const favIdRaw = String(st.favId || '').trim();
+  const emoji = String(st.emoji || '').trim();
+  const hasValidSrc = /^(?:data:image\/|https?:\/\/|\/)/i.test(srcRaw);
+  const isImg = (kindRaw === 'image' || (!kindRaw && (hasValidSrc || favIdRaw))) && (hasValidSrc || Boolean(favIdRaw));
+  if (isImg) {
+    const x = Number(st.xPct);
+    const y = Number(st.yPct);
+    const sz = Number(st.size);
+    const bh = Number(st.boxH);
+    const rot = Number(st.rot);
+    const zi = Number(st.zIndex);
+    return {
+      id: String(st.id || (`stk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`)),
+      kind: 'image',
+      emoji: String(emoji || '🖼️').slice(0, 24),
+      src: hasValidSrc ? srcRaw.slice(0, 4200000) : '',
+      favId: favIdRaw.slice(0, 48),
+      label: String(st.label || '表情包').slice(0, 32),
+      color: '',
+      target: String(st.target || 'desk'),
+      xPct: isFinite(x) ? Math.max(2, Math.min(96, x)) : 50,
+      yPct: isFinite(y) ? Math.max(2, Math.min(96, y)) : 50,
+      size: isFinite(sz) ? Math.max(24, Math.min(520, sz)) : 84,
+      boxH: isFinite(bh) && bh > 0 ? Math.max(24, Math.min(520, bh)) : 0,
+      rot: isFinite(rot) ? Math.max(-180, Math.min(180, rot)) : 0,
+      zIndex: isFinite(zi) ? Math.max(1, Math.min(999, Math.round(zi))) : 10
+    };
+  }
+  if (!emoji) return null;
+  const x = Number(st.xPct);
+  const y = Number(st.yPct);
+  const sz = Number(st.size);
+  const bw = Number(st.boxW);
+  const bh = Number(st.boxH);
+  const rot = Number(st.rot);
+  const zi = Number(st.zIndex);
+  const inferredKind = kindRaw === 'text' ? 'text' : (Array.from(emoji).length > 3 || /[a-zA-Z0-9\u4e00-\u9fa5]/.test(emoji) ? 'text' : 'emoji');
+  return {
+    id: String(st.id || (`stk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`)),
+    kind: inferredKind,
+    emoji: emoji.slice(0, 120),
+    src: '',
+    favId: '',
+    label: String(st.label || '').slice(0, 32),
+    color: String(st.color || '').slice(0, 32),
+    target: String(st.target || 'desk'),
+    xPct: isFinite(x) ? Math.max(2, Math.min(96, x)) : 50,
+    yPct: isFinite(y) ? Math.max(2, Math.min(96, y)) : 50,
+    size: isFinite(sz) ? Math.max(8, Math.min(160, sz)) : (inferredKind === 'text' ? 18 : 26),
+    boxW: isFinite(bw) && bw > 0 ? Math.max(48, Math.min(560, bw)) : 0,
+    boxH: isFinite(bh) && bh > 0 ? Math.max(20, Math.min(420, bh)) : 0,
+    rot: isFinite(rot) ? Math.max(-180, Math.min(180, rot)) : 0,
+    zIndex: isFinite(zi) ? Math.max(1, Math.min(999, Math.round(zi))) : 10
+  };
+}
+
+function exportMemoDiaryText(memoBook, saveLabel, optsExp) {
+  const opts = optsExp || {};
+  const includeImgData = opts.includeImages !== false;
+  const mb = memoBook || { entries: {}, order: [], groups: {}, stickers: [] };
+  const titleLabel = String(saveLabel || '阿斯塔利亚存档').trim() || '阿斯塔利亚存档';
+  const order = Array.isArray(mb.order) ? mb.order : Object.keys(mb.entries || {});
+  const entries = mb.entries || {};
+  const groups = (mb.groups && typeof mb.groups === 'object') ? mb.groups : {};
+  const favMap = {};
+  if (opts.host) {
+    loadFavoriteMemes(opts.host).forEach(f => { favMap[f.id] = f.src; });
+  }
+  const stickers = (Array.isArray(mb.stickers) ? mb.stickers.map(normalizeSticker).filter(Boolean) : []).map(s => {
+    if (s.kind !== 'image') return s;
+    const resolvedSrc = s.src || (s.favId && favMap[s.favId]) || '';
+    if (!includeImgData && resolvedSrc.startsWith('data:image/')) {
+      return Object.assign({}, s, { src: '' });
+    }
+    if (includeImgData && !s.src && resolvedSrc) {
+      return Object.assign({}, s, { src: resolvedSrc });
+    }
+    return s;
+  });
+  const annotatedCount = order.filter(n => entries[n] && String(entries[n].note || '').trim()).length;
+  const pinnedCount = order.filter(n => entries[n] && entries[n].pinned).length;
+  const nowStr = new Date().toISOString().slice(0, 10);
+
+  const lines = [
+    '══════════════════════════════════════════════',
+    `《${titleLabel}的天象日记》`,
+    `阿斯塔利亚 · 旅途天象手札档案`,
+    `导出日期：${nowStr} ｜ 收录条目：${order.length} 项 ｜ 已题记感触：${annotatedCount} 篇 ｜ 置顶：${pinnedCount} ｜ 贴纸：${stickers.length} 枚`,
+    '提示：本文件可用任意记事本直接阅读，也可在新存档/新对话的天象手札「提取 / 同步」中完整还原（含分区、置顶与贴纸）。',
+    '══════════════════════════════════════════════',
+    ''
+  ];
+
+  order.forEach(name => {
+    const e = entries[name];
+    if (!e) return;
+    const tierTag = e.tier ? ` [${e.tier}]` : '';
+    const pinTag = e.pinned ? ' ⭐[置顶]' : '';
+    const grpName = (e.groupId && groups[e.groupId] && groups[e.groupId].name) ? ` 📂[${groups[e.groupId].name}]` : '';
+    const stamp = [e.firstAt, e.region].filter(Boolean).join(' · ');
+    lines.push(`━━ 📖 ${name}${tierTag}${pinTag}${grpName} ━━`);
+    if (stamp) lines.push(`记录印记：${stamp}`);
+    lines.push(String(e.note || '').trim() || '（此页暂留空白，静待落笔）');
+    lines.push('');
+  });
+
+  if (stickers.length) {
+    lines.push(`━━ 🎨 手札贴纸印记（${stickers.length} 枚） ━━`);
+    lines.push(stickers.map(s => `${s.kind === 'image' ? `[贴图:${s.label || '表情包'}]` : s.emoji}${s.label && s.kind !== 'image' ? `(${s.label})` : ''}@${s.target === 'desk' || s.target === 'jacket' ? '封壳' : s.target}`).join('  '));
+    lines.push('');
+  }
+
+  const payload = JSON.stringify({
+    v: 2,
+    title: `《${titleLabel}的旅程》`,
+    entries,
+    order,
+    groups,
+    stickers
+  });
+  lines.push(`<!-- ASTARIA_DIARY_SYNC_V1:${payload} -->`);
+  return lines.join('\n');
+}
+
+function importMemoDiaryText(host, rawInput, currentCodex, optsImp) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const opts = optsImp || {};
+  const isObjInput = rawInput && typeof rawInput === 'object';
+  const raw = isObjInput ? '' : String(rawInput || '').trim();
+  if (!isObjInput && !raw) return { imported: 0, importedStickers: 0, memoBook: loadMemoBook(h, currentCodex) };
+
+  let parsed = isObjInput ? rawInput : null;
+  let extractedTitle = (isObjInput && rawInput.title) ? String(rawInput.title) : '';
+  if (!isObjInput) {
+    const titleM = /《([^》\n]{2,48}?)的天象日记》/.exec(raw);
+    if (titleM && titleM[1]) {
+      extractedTitle = `《${titleM[1].trim()}的旅程》`;
+    } else {
+      const genTitleM = /《([^》\n]{2,48})》/.exec(raw);
+      if (genTitleM && genTitleM[1] && !genTitleM[1].includes('世界天象')) {
+        extractedTitle = `《${genTitleM[1].trim()}》`;
+      }
+    }
+  }
+
+  // 1. Check embedded sync block inside readable diary .txt/.md
+  const syncM = /<!--\s*ASTARIA_DIARY_SYNC_V1:([\s\S]*?)-->/.exec(raw);
+  if (syncM && syncM[1]) {
+    try { parsed = JSON.parse(syncM[1].trim()); } catch (e) { /* fallback */ }
+  }
+  // 2. Check pure JSON format
+  if (!parsed && raw.startsWith('{')) {
+    try { parsed = JSON.parse(raw); } catch (e) { /* fallback */ }
+  }
+  // 3. Parse hand-edited human-readable "━━ 📖 天象名 ... ━━" diary sections
+  if (!parsed) {
+    parsed = { entries: {}, order: [], groups: {}, stickers: [] };
+    const secRe = /━━\s*(?:📖\s*)?([^\n\[━]+?)(?:\s*\[[^\]]+\])?(?:\s*⭐\[置顶\])?(?:\s*📂\[[^\]]+\])?\s*━━\s*\r?\n([\s\S]*?)(?=(?:\r?\n━━\s*|$))/g;
+    let m;
+    while ((m = secRe.exec(raw)) !== null) {
+      const name = m[1].trim();
+      if (!name || name.startsWith('🎨')) continue;
+      let body = m[2].trim();
+      let firstAt = '';
+      let region = '';
+      const stampM = /^记录印记[:：]\s*([^\n]+)\r?\n?/.exec(body);
+      if (stampM && stampM[1]) {
+        const parts = stampM[1].split('·').map(x => x.trim());
+        firstAt = parts[0] || '';
+        region = parts.slice(1).join(' · ');
+        body = body.slice(stampM[0].length).trim();
+      }
+      if (body === '（此页暂留空白，静待落笔）') body = '';
+      parsed.entries[name] = { name, firstAt, region, note: body, updatedAt: Date.now() };
+      if (!parsed.order.includes(name)) parsed.order.push(name);
+    }
+  }
+
+  if (!parsed || !parsed.entries || typeof parsed.entries !== 'object') {
+    return { imported: 0, importedStickers: 0, memoBook: loadMemoBook(h, currentCodex) };
+  }
+
+  const codex = currentCodex || loadCodex(h);
+  const curUnlocked = (codex && codex.unlocked) || {};
+  const cur = loadMemoBook(h, codex);
+  const srcOrder = Array.isArray(parsed.order) ? parsed.order : Object.keys(parsed.entries);
+  const groupName = String(opts.groupName || (parsed && parsed.title) || extractedTitle || '跨存档旅途回忆').trim().slice(0, 48);
+
+  let targetGroupId = '';
+  const existingGroups = Object.values(cur.groups || {});
+  const matchedGrp = existingGroups.find(g => g && g.name === groupName);
+  if (matchedGrp) {
+    targetGroupId = matchedGrp.id;
+  } else {
+    targetGroupId = `grp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    cur.groups[targetGroupId] = {
+      id: targetGroupId,
+      name: groupName,
+      createdAt: Date.now()
+    };
+  }
+
+  let importedCount = 0;
+  srcOrder.forEach(name => {
+    const src = parsed.entries[name];
+    if (!src || !name) return;
+    const incomingNote = String(src.note || '').trim();
+    const existing = cur.entries[name];
+    const isCrossSave = !curUnlocked[name];
+    const srcPinned = Boolean(src.pinned);
+    if (!existing) {
+      cur.entries[name] = {
+        name,
+        tier: src.tier || '',
+        iconKey: src.iconKey || '',
+        firstAt: src.firstAt || '',
+        region: src.region || '',
+        note: incomingNote,
+        pinned: srcPinned,
+        groupId: targetGroupId,
+        originTitle: src.originTitle || groupName,
+        crossSave: isCrossSave,
+        updatedAt: src.updatedAt || Date.now()
+      };
+      if (!cur.order.includes(name)) cur.order.push(name);
+      importedCount += 1;
+    } else {
+      const curNote = String(existing.note || '').trim();
+      let touched = false;
+      if (!existing.groupId && targetGroupId) {
+        existing.groupId = targetGroupId;
+        touched = true;
+      }
+      if (!existing.originTitle && (src.originTitle || groupName)) {
+        existing.originTitle = src.originTitle || groupName;
+        touched = true;
+      }
+      if (srcPinned && !existing.pinned) {
+        existing.pinned = true;
+        touched = true;
+      }
+      if (incomingNote && !curNote.includes(incomingNote)) {
+        existing.note = curNote ? `${curNote}\n─── 跨存档记忆 ───\n${incomingNote}` : incomingNote;
+        existing.updatedAt = Date.now();
+        if (isCrossSave && !existing.firstAt && src.firstAt) existing.firstAt = src.firstAt;
+        touched = true;
+      }
+      if (touched) importedCount += 1;
+    }
+  });
+
+  // Merge stickers safely without duplicating identical stickers
+  let importedStickers = 0;
+  if (Array.isArray(parsed.stickers) && parsed.stickers.length) {
+    const existingIds = new Set((cur.stickers || []).map(s => s.id));
+    const sigOf = s => `${s.target}|${s.favId || (s.kind === 'image' ? s.src.slice(0, 64) : s.emoji)}|${Math.round(s.xPct)}|${Math.round(s.yPct)}`;
+    const existingSigs = new Set((cur.stickers || []).map(sigOf));
+    parsed.stickers.forEach(rawSt => {
+      const st = normalizeSticker(rawSt);
+      if (!st) return;
+      const sig = sigOf(st);
+      if (existingIds.has(st.id) || existingSigs.has(sig)) return;
+      existingIds.add(st.id);
+      existingSigs.add(sig);
+      cur.stickers.push(st);
+      importedStickers += 1;
+    });
+  }
+
+  if (importedCount > 0 || importedStickers > 0 || !matchedGrp) {
+    persistMemoBook(h, cur);
+  }
+
+  let finalCodex = codex;
+  let finalMemo = cur;
+  if (typeof opts.syncCodex === 'boolean') {
+    const syncRes = applyMemoCodexSync(h, opts.syncCodex);
+    finalMemo = syncRes.memoBook;
+    finalCodex = syncRes.codex;
+  } else if (cur.syncCodex) {
+    const syncRes = applyMemoCodexSync(h, true);
+    finalMemo = syncRes.memoBook;
+    finalCodex = syncRes.codex;
+  }
+
+  return {
+    imported: importedCount,
+    importedStickers,
+    groupId: targetGroupId,
+    groupName,
+    memoBook: finalMemo,
+    codex: finalCodex
+  };
+}
+
+function normalizeInboxItem(it) {
+  if (!it || typeof it !== 'object' || !it.name) return null;
+  const name = String(it.name || '').trim();
+  if (!name) return null;
+  return {
+    id: String(it.id || (`inb_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`)),
+    name,
+    baseName: String(it.baseName || name).trim(),
+    tier: String(it.tier || ''),
+    iconKey: String(it.iconKey || 'celestial'),
+    firstAt: String(it.firstAt || ''),
+    region: String(it.region || ''),
+    dedupKey: String(it.dedupKey || ''),
+    createdAt: Number(it.createdAt) || Date.now()
+  };
+}
+
+function loadMemoBook(host, codexOpt) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  let entries = {};
+  let order = [];
+  let groups = {};
+  let stickers = [];
+  let inbox = [];
+  let torn = {};
+  let seenInboxKeys = [];
+  let syncCodex = false;
+  let manualMode = false;
+  try {
+    if (typeof h.getVariables === 'function') {
+      const cv = h.getVariables({ type: 'chat' }) || {};
+      const m = cv[VAR_MEMO];
+      if (m && typeof m === 'object') {
+        if (m.entries && typeof m.entries === 'object') entries = Object.assign({}, m.entries);
+        if (Array.isArray(m.order)) order = m.order.map(String).filter(n => n && entries[n]);
+        if (m.groups && typeof m.groups === 'object') groups = Object.assign({}, m.groups);
+        if (Array.isArray(m.stickers)) stickers = m.stickers.map(normalizeSticker).filter(Boolean);
+        if (Array.isArray(m.inbox)) inbox = m.inbox.map(normalizeInboxItem).filter(Boolean).slice(0, 40);
+        if (m.torn && typeof m.torn === 'object') {
+          Object.keys(m.torn).forEach(k => { if (m.torn[k]) torn[k] = true; });
+        }
+        if (Array.isArray(m.seenInboxKeys)) seenInboxKeys = m.seenInboxKeys.map(String).slice(-120);
+        syncCodex = Boolean(m.syncCodex);
+        manualMode = Boolean(m.manualMode);
+      }
+    }
+  } catch (e) { /* ignore */ }
+
+  // Normalize entry flags
+  Object.keys(entries).forEach(n => {
+    const ent = entries[n];
+    if (ent && typeof ent === 'object') {
+      ent.pinned = Boolean(ent.pinned);
+      ent.groupId = ent.groupId ? String(ent.groupId) : '';
+      ent.originTitle = ent.originTitle ? String(ent.originTitle) : '';
+      ent.baseName = ent.baseName ? String(ent.baseName) : '';
+    }
+  });
+
+  // Ensure previously unlocked Codex entries appear as writable pages ONLY when auto-collect is active (not manualMode)
+  if (!manualMode) {
+    const codex = codexOpt || loadCodex(h);
+    const unlocked = (codex && codex.unlocked) || {};
+    Object.keys(unlocked).forEach(name => {
+      const info = unlocked[name];
+      if (!entries[name] && !torn[name]) {
+        entries[name] = {
+          name,
+          firstAt: (info && info.firstAt) || '',
+          region: (info && info.region) || '',
+          note: '',
+          pinned: false,
+          groupId: '',
+          updatedAt: 0
+        };
+      }
+      if (entries[name] && !order.includes(name)) order.push(name);
+    });
+  }
+  Object.keys(entries).forEach(name => {
+    if (!order.includes(name)) order.push(name);
+  });
+
+  return { entries, order, groups, stickers, inbox, torn, seenInboxKeys, syncCodex, manualMode };
+}
+
+function persistMemoBook(host, memoBook, saveLabelOpt) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  if (!memoBook || typeof h.insertOrAssignVariables !== 'function') return memoBook;
+  try {
+    h.insertOrAssignVariables({
+      [VAR_MEMO]: {
+        entries: memoBook.entries || {},
+        order: Array.isArray(memoBook.order) ? memoBook.order : [],
+        groups: (memoBook.groups && typeof memoBook.groups === 'object') ? memoBook.groups : {},
+        stickers: Array.isArray(memoBook.stickers) ? memoBook.stickers : [],
+        inbox: Array.isArray(memoBook.inbox) ? memoBook.inbox.slice(0, 40) : [],
+        torn: (memoBook.torn && typeof memoBook.torn === 'object') ? memoBook.torn : {},
+        seenInboxKeys: Array.isArray(memoBook.seenInboxKeys) ? memoBook.seenInboxKeys.slice(-120) : [],
+        syncCodex: Boolean(memoBook.syncCodex),
+        manualMode: Boolean(memoBook.manualMode)
+      }
+    }, { type: 'chat' });
+    let lbl = saveLabelOpt || '';
+    if (!lbl) {
+      try {
+        const ctx = h.SillyTavern && typeof h.SillyTavern.getContext === 'function' ? h.SillyTavern.getContext() : null;
+        if (ctx && ctx.name2) lbl = String(ctx.name2);
+      } catch (e) { /* ignore */ }
+    }
+    saveMemoVaultSnapshot(h, lbl, memoBook);
+  } catch (e) { /* ignore */ }
+  return memoBook;
+}
+
+function saveMemoNote(host, name, noteText, meta) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const cleanName = String(name || '').trim();
+  if (!cleanName) return loadMemoBook(h);
+  const cur = loadMemoBook(h);
+  const prev = cur.entries[cleanName] || {
+    name: cleanName,
+    firstAt: (meta && meta.firstAt) || '',
+    region: (meta && meta.region) || '',
+    pinned: false,
+    groupId: '',
+    note: ''
+  };
+  cur.entries[cleanName] = Object.assign({}, prev, {
+    name: cleanName,
+    firstAt: prev.firstAt || (meta && meta.firstAt) || '',
+    region: prev.region || (meta && meta.region) || '',
+    tier: (meta && meta.tier) || prev.tier || '',
+    iconKey: (meta && meta.iconKey) || prev.iconKey || '',
+    pinned: Boolean(meta && meta.pinned !== undefined ? meta.pinned : prev.pinned),
+    groupId: (meta && meta.groupId !== undefined ? meta.groupId : prev.groupId) || '',
+    note: String(noteText == null ? '' : noteText),
+    updatedAt: Date.now()
+  });
+  if (!cur.order.includes(cleanName)) cur.order.push(cleanName);
+  return persistMemoBook(h, cur);
+}
+
+function toggleMemoPin(host, name) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const cleanName = String(name || '').trim();
+  if (!cleanName) return loadMemoBook(h);
+  const cur = loadMemoBook(h);
+  if (!cur.entries[cleanName]) {
+    cur.entries[cleanName] = { name: cleanName, firstAt: '', region: '', note: '', pinned: true, groupId: '', updatedAt: Date.now() };
+    if (!cur.order.includes(cleanName)) cur.order.push(cleanName);
+  } else {
+    cur.entries[cleanName].pinned = !Boolean(cur.entries[cleanName].pinned);
+    cur.entries[cleanName].updatedAt = Date.now();
+  }
+  return persistMemoBook(h, cur);
+}
+
+function renameMemoGroup(host, groupId, nextName) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const cleanId = String(groupId || '').trim();
+  const cleanTitle = String(nextName || '').trim().slice(0, 48);
+  const cur = loadMemoBook(h);
+  if (!cleanId || !cleanTitle || !cur.groups[cleanId]) return cur;
+  cur.groups[cleanId] = Object.assign({}, cur.groups[cleanId], { name: cleanTitle });
+  return persistMemoBook(h, cur);
+}
+
+function upsertMemoSticker(host, sticker) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const st = normalizeSticker(sticker);
+  const cur = loadMemoBook(h);
+  if (!st) return cur;
+  const idx = cur.stickers.findIndex(x => x.id === st.id);
+  if (idx >= 0) {
+    cur.stickers[idx] = st;
+  } else {
+    cur.stickers.push(st);
+  }
+  return persistMemoBook(h, cur);
+}
+
+function removeMemoSticker(host, stickerId) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const cleanId = String(stickerId || '').trim();
+  const cur = loadMemoBook(h);
+  if (!cleanId) return cur;
+  cur.stickers = (cur.stickers || []).filter(x => x.id !== cleanId);
+  return persistMemoBook(h, cur);
+}
+
+function tearMemoPage(host, pageName) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const cleanName = String(pageName || '').trim();
+  const cur = loadMemoBook(h);
+  if (!cleanName || !cur.entries[cleanName]) return cur;
+  delete cur.entries[cleanName];
+  cur.order = (cur.order || []).filter(n => n !== cleanName);
+  cur.stickers = (cur.stickers || []).filter(s => s && s.target !== cleanName);
+  cur.torn = Object.assign({}, cur.torn, { [cleanName]: true });
+  return persistMemoBook(h, cur);
+}
+
+function claimInboxPaper(host, inboxId) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const id = String(inboxId || '').trim();
+  const cur = loadMemoBook(h);
+  const idx = (cur.inbox || []).findIndex(x => x && x.id === id);
+  if (idx < 0) return { pageName: '', memoBook: cur };
+  const item = cur.inbox[idx];
+  cur.inbox.splice(idx, 1);
+
+  const baseName = item.baseName || item.name;
+  let targetName = baseName;
+  if (cur.entries[targetName]) {
+    let n = 2;
+    while (cur.entries[`${baseName} · 拾页${n}`] && n < 99) n += 1;
+    targetName = `${baseName} · 拾页${n}`;
+  } else if (cur.torn && cur.torn[baseName]) {
+    delete cur.torn[baseName];
+  }
+
+  cur.entries[targetName] = {
+    name: targetName,
+    baseName,
+    tier: item.tier || '',
+    iconKey: item.iconKey || 'celestial',
+    firstAt: item.firstAt || '',
+    region: item.region || '',
+    note: '',
+    pinned: false,
+    groupId: '',
+    originTitle: '',
+    updatedAt: Date.now()
+  };
+  if (!cur.order.includes(targetName)) cur.order.push(targetName);
+  const saved = persistMemoBook(h, cur);
+  return { pageName: targetName, memoBook: saved };
+}
+
+function dismissInboxPaper(host, inboxId) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const id = String(inboxId || '').trim();
+  const cur = loadMemoBook(h);
+  if (!id) return cur;
+  cur.inbox = (cur.inbox || []).filter(x => x && x.id !== id);
+  return persistMemoBook(h, cur);
+}
+
+function clearInboxPapers(host) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const cur = loadMemoBook(h);
+  cur.inbox = [];
+  return persistMemoBook(h, cur);
+}
+
+function applyMemoCodexSync(host, enableSync) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const codex = loadCodex(h);
+  const unlocked = Object.assign({}, codex.unlocked || {});
+  const curMemo = loadMemoBook(h, codex);
+  const wantSync = Boolean(enableSync);
+  curMemo.syncCodex = wantSync;
+  let codexChanged = false;
+
+  if (wantSync) {
+    curMemo.order.forEach(name => {
+      const ent = curMemo.entries[name];
+      if (!ent) return;
+      if (!unlocked[name]) {
+        unlocked[name] = {
+          firstAt: ent.firstAt || '',
+          region: ent.region || '',
+          count: 1,
+          syncedFromMemo: true
+        };
+        codexChanged = true;
+      }
+    });
+  } else {
+    Object.keys(unlocked).forEach(name => {
+      if (unlocked[name] && unlocked[name].syncedFromMemo) {
+        delete unlocked[name];
+        if (curMemo.entries[name]) curMemo.entries[name].crossSave = true;
+        codexChanged = true;
+      }
+    });
+  }
+
+  if (codexChanged && typeof h.insertOrAssignVariables === 'function') {
+    try {
+      h.insertOrAssignVariables({ [VAR_CODEX]: { unlocked } }, { type: 'chat' });
+    } catch (e) { /* ignore */ }
+  }
+  persistMemoBook(h, curMemo);
+  return { codex: { unlocked }, memoBook: curMemo, codexChanged };
+}
+
+function recordCodexFromSnapshot(host, snapshot, extra) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  if (!snapshot || typeof h.getVariables !== 'function' || typeof h.insertOrAssignVariables !== 'function') return null;
+
+  const cur = loadCodex(h);
+  const unlocked = Object.assign({}, cur.unlocked);
+  const t = snapshot.time;
+  const when = formatSnapshotTimestamp(t);
+  const where = (snapshot.currentRegion && snapshot.currentRegion.shortName) || '';
+  const turnKey = (extra && extra.msgId != null && String(extra.msgId) !== '')
+    ? String(extra.msgId)
+    : `${when}|${where}`;
+  let changed = false;
+  const newlyUnlocked = [];
+  const newlyGrantedPages = [];
+  const hitList = [];
+  const seenTurnNames = new Set();
+
+  const recordHit = (name, regLabel) => {
+    if (!name || seenTurnNames.has(name)) return;
+    seenTurnNames.add(name);
+    hitList.push({ name, region: regLabel || where });
+  };
+
+  if (snapshot.currentRegion) {
+    if (snapshot.currentRegion.special) recordHit(snapshot.currentRegion.special.name, snapshot.currentRegion.shortName);
+    if (snapshot.currentRegion.base && snapshot.currentRegion.base.label === '白夜') recordHit('白夜', snapshot.currentRegion.shortName);
+  }
+  if (snapshot.localSurprise) {
+    recordHit(snapshot.localSurprise.name, where);
+  }
+
+  // Record simultaneous objective celestial phenomena active in the current snapshot (respecting active blacklist so 天帷大彗 won't spam)
+  const cel = snapshot.celestial;
+  const curBase = snapshot.currentRegion && snapshot.currentRegion.base;
+  const loreCat = extra && extra.loreCatalog;
+  const blkSet = new Set(Array.isArray(extra && extra.blacklistNames) ? extra.blacklistNames.map(String) : loadBlacklist(h));
+  const hasEnabled = n => !loreCat || !loreCat.byName || (loreCat.byName[n] && !loreCat.byName[n].disabled);
+  if (cel && !cel.eternalNight) {
+    const isClear = curBase && curBase.kind === 'clear';
+    const isDark = (t && t.periodId === 'night') || cel.eternalNight;
+    if (isClear && (cel.cometPeak || cel.cometDaylight) && hasEnabled('天帷大彗') && !blkSet.has('天帷大彗')) recordHit('天帷大彗', where);
+    if (isClear && isDark && cel.meteorPeak && hasEnabled('流星雨') && !blkSet.has('流星雨')) recordHit('流星雨', where);
+    if (isClear && cel.skyClockWindow && hasEnabled('星钟归中') && !blkSet.has('星钟归中')) recordHit('星钟归中', where);
+    if (cel.blueMoon && cel.blueMoon.manaTide && hasEnabled('魔力涨潮') && !blkSet.has('魔力涨潮')) recordHit('魔力涨潮', where);
+    if (cel.blueMoon && cel.blueMoon.manaEbb && hasEnabled('魔力落潮') && !blkSet.has('魔力落潮')) recordHit('魔力落潮', where);
+  }
+
+  // Also record any enabled lorebook phenomena explicitly enclosed in `「精确全名」` inside the AI story body
+  const aiTexts = extra && Array.isArray(extra.aiTexts) ? extra.aiTexts : [];
+  let narrativeMatchedCount = 0;
+  if (aiTexts.length && loreCat && Array.isArray(loreCat.enabled)) {
+    const cleanBody = extractNarrativeBodyForCodex(aiTexts[0]);
+    const hits = findBracketedLoreTerms(cleanBody, loreCat);
+    narrativeMatchedCount = hits.length;
+    for (let i = 0; i < hits.length; i++) {
+      recordHit(hits[i].term, where);
+    }
+  }
+
+  const repeatHits = [];
+  hitList.forEach(hit => {
+    const { name, region } = hit;
+    if (!unlocked[name]) {
+      unlocked[name] = { firstAt: when, region: region || where, count: 1 };
+      changed = true;
+      newlyUnlocked.push(name);
+    } else if (unlocked[name].syncedFromMemo) {
+      delete unlocked[name].syncedFromMemo;
+      if (!unlocked[name].firstAt && when) unlocked[name].firstAt = when;
+      if (!unlocked[name].region && (region || where)) unlocked[name].region = region || where;
+      changed = true;
+    } else {
+      repeatHits.push(hit);
+    }
+  });
+
+  const autoMintMemo = extra && typeof extra.autoMintMemo === 'boolean' ? extra.autoMintMemo : true;
+  if (changed) {
+    try {
+      h.insertOrAssignVariables({ [VAR_CODEX]: { unlocked } }, { type: 'chat' });
+    } catch (e) { /* ignore */ }
+    // Grant first-time writable pages cleanly ONLY when autoMintMemo is enabled; otherwise keep diary manual & route optional sheets to Inbox
+    const memo = loadMemoBook(h, { unlocked });
+    let memoDirty = false;
+    if (!autoMintMemo) {
+      if (!memo.manualMode) {
+        memo.manualMode = true;
+        memoDirty = true;
+      }
+      newlyUnlocked.forEach(n => {
+        const metaEntry = loreCat && loreCat.byName && loreCat.byName[n];
+        if (memo.torn && memo.torn[n]) return;
+        const dedupKey = `${turnKey}|${when}|${n}`;
+        const existingKeys = new Set((memo.seenInboxKeys || []).concat((memo.inbox || []).map(x => x.dedupKey)));
+        if (existingKeys.has(dedupKey)) return;
+        const sheet = normalizeInboxItem({
+          name: n,
+          baseName: n,
+          tier: (metaEntry && metaEntry.tier) || '',
+          iconKey: (metaEntry && metaEntry.iconKey) || 'celestial',
+          firstAt: unlocked[n] ? unlocked[n].firstAt : when,
+          region: unlocked[n] ? unlocked[n].region : where,
+          dedupKey,
+          createdAt: Date.now()
+        });
+        if (sheet) {
+          memo.inbox = [sheet].concat(memo.inbox || []).slice(0, 40);
+          memo.seenInboxKeys = (memo.seenInboxKeys || []).concat(dedupKey).slice(-120);
+          memoDirty = true;
+        }
+      });
+    } else {
+      if (memo.manualMode) {
+        memo.manualMode = false;
+        memoDirty = true;
+      }
+      newlyUnlocked.forEach(n => {
+        const metaEntry = loreCat && loreCat.byName && loreCat.byName[n];
+        if (memo.torn && memo.torn[n]) {
+          delete memo.torn[n];
+          memoDirty = true;
+        }
+        if (!memo.entries[n]) {
+          memo.entries[n] = {
+            name: n,
+            tier: (metaEntry && metaEntry.tier) || '',
+            iconKey: (metaEntry && metaEntry.iconKey) || '',
+            firstAt: unlocked[n] ? unlocked[n].firstAt : when,
+            region: unlocked[n] ? unlocked[n].region : where,
+            note: '',
+            updatedAt: 0
+          };
+          if (!memo.order.includes(n)) memo.order.push(n);
+          newlyGrantedPages.push(n);
+          memoDirty = true;
+        } else if (memo.entries[n].crossSave) {
+          // Cross-save stayed in ??? mystery mode: keep old save archive page untouched & grant a fresh paper for THIS journey!
+          const freshKey = `${n}（新途）`;
+          if (!memo.entries[freshKey]) {
+            memo.entries[freshKey] = {
+              name: freshKey,
+              baseName: n,
+              tier: (metaEntry && metaEntry.tier) || memo.entries[n].tier || '',
+              iconKey: (metaEntry && metaEntry.iconKey) || memo.entries[n].iconKey || '',
+              firstAt: unlocked[n] ? unlocked[n].firstAt : when,
+              region: unlocked[n] ? unlocked[n].region : where,
+              note: '',
+              crossSave: false,
+              updatedAt: 0
+            };
+            if (!memo.order.includes(freshKey)) memo.order.push(freshKey);
+            newlyGrantedPages.push(freshKey);
+            memoDirty = true;
+          }
+        }
+      });
+    }
+    if (memoDirty) persistMemoBook(h, memo);
+  } else if (!autoMintMemo) {
+    const curMemoCheck = loadMemoBook(h, { unlocked });
+    if (!curMemoCheck.manualMode) {
+      curMemoCheck.manualMode = true;
+      persistMemoBook(h, curMemoCheck);
+    }
+  }
+
+  // Repeat triggers of already-unlocked phenomena go quietly into Paper Inbox instead of minting new pages directly
+  const inboxAdded = [];
+  if (repeatHits.length) {
+    const curMemo = loadMemoBook(h, { unlocked });
+    const existingKeys = new Set((curMemo.seenInboxKeys || []).concat((curMemo.inbox || []).map(x => x.dedupKey)));
+    let inboxDirty = false;
+    repeatHits.forEach(hit => {
+      const n = hit.name;
+      const dedupKey = `${turnKey}|${when}|${n}`;
+      if (existingKeys.has(dedupKey)) return;
+      existingKeys.add(dedupKey);
+      const metaEntry = loreCat && loreCat.byName && loreCat.byName[n];
+      const sheet = normalizeInboxItem({
+        name: n,
+        baseName: n,
+        tier: (metaEntry && metaEntry.tier) || (curMemo.entries[n] && curMemo.entries[n].tier) || '',
+        iconKey: (metaEntry && metaEntry.iconKey) || (curMemo.entries[n] && curMemo.entries[n].iconKey) || 'celestial',
+        firstAt: when,
+        region: hit.region || where,
+        dedupKey,
+        createdAt: Date.now()
+      });
+      if (sheet) {
+        curMemo.inbox = [sheet].concat(curMemo.inbox || []).slice(0, 40);
+        curMemo.seenInboxKeys = (curMemo.seenInboxKeys || []).concat(dedupKey).slice(-120);
+        inboxAdded.push(sheet);
+        inboxDirty = true;
+      }
+    });
+    if (inboxDirty) persistMemoBook(h, curMemo);
+  }
+
+  return { unlocked, newlyUnlocked, newlyGrantedPages, inboxAdded, narrativeMatchedCount, hitNames: hitList.map(x => x.name) };
+}
+
+function loadChasePins(host) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  try {
+    if (typeof h.getVariables === 'function') {
+      const cv = h.getVariables({ type: 'chat' }) || {};
+      const p = cv[VAR_CHASE_PINS];
+      if (p && typeof p === 'object' && Array.isArray(p.items)) {
+        return {
+          items: p.items
+            .filter(it => it && it.name && it.regionId)
+            .map(it => ({
+              name: String(it.name),
+              regionId: String(it.regionId),
+              activeFromMsgId: isFinite(Number(it.activeFromMsgId)) ? Number(it.activeFromMsgId) : 0
+            }))
+        };
+      }
+    }
+  } catch (e) { /* ignore */ }
+  return { items: [] };
+}
+
+function toggleChasePin(host, name, regionId, currentMsgId) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const cleanName = String(name || '').trim();
+  const cleanReg = String(regionId || '').trim();
+  if (!cleanName || !cleanReg) return { items: [], pinned: false };
+
+  const cur = loadChasePins(h);
+  const idx = cur.items.findIndex(it => it.name === cleanName && it.regionId === cleanReg);
+  let pinned = false;
+  let nextItems;
+  if (idx >= 0) {
+    nextItems = cur.items.filter((_, i) => i !== idx);
+    pinned = false;
+  } else {
+    const curId = currentMsgId != null && isFinite(Number(currentMsgId)) ? Number(currentMsgId) : 0;
+    const nextEntry = { name: cleanName, regionId: cleanReg, activeFromMsgId: curId + 1 };
+    nextItems = cur.items.slice(-5).concat(nextEntry);
+    pinned = true;
+  }
+  const next = { items: nextItems };
+  try {
+    if (typeof h.insertOrAssignVariables === 'function') {
+      h.insertOrAssignVariables({ [VAR_CHASE_PINS]: next }, { type: 'chat' });
+    }
+  } catch (e) { /* ignore */ }
+  return { items: nextItems, pinned };
+}
+
+function loadMemoShare(host) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  try {
+    if (typeof h.getVariables === 'function') {
+      const cv = h.getVariables({ type: 'chat' }) || {};
+      const ms = cv[VAR_MEMO_SHARE];
+      if (ms && typeof ms === 'object' && ms.active && ms.name) {
+        return {
+          active: true,
+          mode: ms.mode === 'image' ? 'image' : 'text',
+          name: String(ms.name),
+          firstAt: String(ms.firstAt || ''),
+          region: String(ms.region || ''),
+          groupName: String(ms.groupName || ''),
+          crossSave: Boolean(ms.crossSave),
+          noteText: String(ms.noteText || ''),
+          armedAt: Number(ms.armedAt) || 0
+        };
+      }
+    }
+  } catch (e) { /* ignore */ }
+  return null;
+}
+
+function setMemoShare(host, payload) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const p = payload || {};
+  const cleanName = String(p.name || '').trim();
+  if (!cleanName || typeof h.insertOrAssignVariables !== 'function') return null;
+  const obj = {
+    active: true,
+    mode: p.mode === 'image' ? 'image' : 'text',
+    name: cleanName,
+    firstAt: String(p.firstAt || ''),
+    region: String(p.region || ''),
+    groupName: String(p.groupName || ''),
+    crossSave: Boolean(p.crossSave),
+    noteText: String(p.noteText || '').slice(0, 4000),
+    armedAt: Date.now()
+  };
+  try {
+    h.insertOrAssignVariables({ [VAR_MEMO_SHARE]: obj }, { type: 'chat' });
+    return obj;
+  } catch (e) {
+    return null;
+  }
+}
+
+function clearMemoShare(host) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  if (typeof h.insertOrAssignVariables !== 'function') return false;
+  try {
+    h.insertOrAssignVariables({ [VAR_MEMO_SHARE]: { active: false } }, { type: 'chat' });
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+module.exports = {
+  VAR_STATE,
+  VAR_HISTORY,
+  VAR_INJECT,
+  VAR_CODEX,
+  VAR_MEMO,
+  VAR_MAGE_BIAS,
+  VAR_CHASE_PINS,
+  VAR_MEMO_SHARE,
+  BRIDGE_BOOK_NAME,
+  BRIDGE_ENTRY_NAME,
+  formatSnapshotTimestamp,
+  capturePresentCharacters,
+  extractStorySnippetForMemo,
+  exportMemoDiaryText,
+  importMemoDiaryText,
+  buildPromptText,
+  buildCompactSnapshot,
+  saveWeatherToChat,
+  readWeatherForFloor,
+  loadCodex,
+  loadMemoBook,
+  saveMemoNote,
+  toggleMemoPin,
+  renameMemoGroup,
+  upsertMemoSticker,
+  removeMemoSticker,
+  tearMemoPage,
+  claimInboxPaper,
+  dismissInboxPaper,
+  clearInboxPapers,
+  applyMemoCodexSync,
+  loadFavoriteMemes,
+  addFavoriteMeme,
+  removeFavoriteMeme,
+  listMemoVaultSnapshots,
+  saveMemoVaultSnapshot,
+  loadMemoShare,
+  setMemoShare,
+  clearMemoShare,
+  recordCodexFromSnapshot,
+  loadChasePins,
+  toggleChasePin,
+  loadBlacklist,
+  saveBlacklist,
+  toggleBlacklist,
+  clearBlacklist,
+  ensureWeatherBridgeWorldbook
+};

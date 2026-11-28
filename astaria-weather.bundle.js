@@ -1,14 +1,14 @@
 // ============================================================
-// 阿斯塔利亚 · 世界天象与全大陆天气预报 v1.3.2
+// 阿斯塔利亚 · 世界天象与全大陆天气预报 v1.3.3
 // 创作者 / 原世界书作者：蛋黄鸟派
 // 适配《命定之诗与黄昏之歌 v4.3》原版地图与《世界天象拓展》世界书
-// 特性：思维链零误触天象高亮 · 纯净实体手札(自动收纳工具/自由长文与表情包贴图) · 零悬浮球
+// 特性：天象主动拉黑 · 原图无损手札(图层优先级/手机自适应/紫色漏纸提醒) · 内建更新公告 · jsDelivr云端热更
 // 卸载：在酒馆助手中停用本脚本（可按需删除全局世界书「阿斯塔利亚天象同步」）
 // ============================================================
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '1.3.2-player-d47c6a24';
+  const ASTARIA_BUILD_TOKEN = '1.3.3-player-b180d410';
 
 // ---- calendar.js ----
 // Astaria 360-day calendar & celestial rhythm calculator
@@ -1433,15 +1433,25 @@ function matchEntryCondition(entry, region, dt, base, axes, cel, locInfo, allowA
   return true;
 }
 
-function pickWeighted(candidates, rVal, chasedSet) {
+const BLACKLIST_WEIGHT = 0.04;
+
+function getCandidateWeight(name, chasedSet, blacklistSet) {
+  if (blacklistSet && blacklistSet.has(name)) return BLACKLIST_WEIGHT;
+  if (chasedSet && chasedSet.has(name)) return 4;
+  return 1;
+}
+
+function pickWeighted(candidates, rVal, chasedSet, blacklistSet) {
   if (!candidates.length) return null;
-  if (!chasedSet || chasedSet.size === 0) {
+  const hasChased = Boolean(chasedSet && chasedSet.size > 0);
+  const hasBlocked = Boolean(blacklistSet && blacklistSet.size > 0 && candidates.some(c => blacklistSet.has(c.name)));
+  if (!hasChased && !hasBlocked) {
     const idx = Math.min(candidates.length - 1, Math.floor(rVal * candidates.length));
     return candidates[idx];
   }
   let total = 0;
   const weights = candidates.map(c => {
-    const w = chasedSet.has(c.name) ? 4 : 1;
+    const w = getCandidateWeight(c.name, chasedSet, blacklistSet);
     total += w;
     return w;
   });
@@ -1505,7 +1515,7 @@ function extractChasedPhenomena(userTexts, loreCatalog) {
  * Evaluate special phenomena for a macro-region at `dt` (for the 15-region map!).
  * Strictly EXCLUDES micro, grace, sovereign (unless player is currently there and only for current turn!).
  */
-function evaluateRegionSpecial(seed, region, dt, base, axes, cel, loreCatalog, activeDisasters, chasedSet) {
+function evaluateRegionSpecial(seed, region, dt, base, axes, cel, loreCatalog, activeDisasters, chasedSet, blacklistSet) {
   // 1. Check active disasters first
   const activeDisaster = (activeDisasters || []).find(d => d.regions.includes(region.id));
   if (activeDisaster) {
@@ -1523,33 +1533,39 @@ function evaluateRegionSpecial(seed, region, dt, base, axes, cel, loreCatalog, a
   // 2. Hard lunar mana tides (if enabled in worldbook)
   const rRoll = rand01(`${seed}|${region.id}|${dt.totalSlots}|spec`);
   const rPick = rand01(`${seed}|${region.id}|${dt.totalSlots}|pick`);
+  const isBlocked = name => Boolean(blacklistSet && blacklistSet.has(name));
 
   if (cel.blueMoon.manaTide && loreCatalog.byName['魔力涨潮'] && !loreCatalog.byName['魔力涨潮'].disabled) {
     // Full-moon rain outside strict barrier cities can condense into 史莱姆雨
     const slime = loreCatalog.byName['史莱姆雨'];
-    if (slime && !slime.disabled && (base.kind === 'rain' || base.kind === 'storm') && matchEntryCondition(slime, region, dt, base, axes, cel, null, false) && rRoll < 0.45) {
+    const slimeOdds = slime && isBlocked(slime.name) ? 0.03 : 0.45;
+    if (slime && !slime.disabled && (base.kind === 'rain' || base.kind === 'storm') && matchEntryCondition(slime, region, dt, base, axes, cel, null, false) && rRoll < slimeOdds) {
       return { kind: slime.tier, name: slime.name, summary: slime.summary, icon: slime.iconKey, entry: slime };
     }
     // On clear night at full moon, prefer 彩影之夜 if enabled and clear, else 魔力涨潮
-    if ((dt.periodId === 'night' || cel.eternalNight) && base.kind === 'clear' && loreCatalog.byName['彩影之夜'] && !loreCatalog.byName['彩影之夜'].disabled) {
+    if ((dt.periodId === 'night' || cel.eternalNight) && base.kind === 'clear' && loreCatalog.byName['彩影之夜'] && !loreCatalog.byName['彩影之夜'].disabled && (!isBlocked('彩影之夜') || rRoll < 0.04)) {
       const e = loreCatalog.byName['彩影之夜'];
       return { kind: 'celestial', name: e.name, summary: e.summary, icon: e.iconKey, entry: e };
     }
     const e = loreCatalog.byName['魔力涨潮'];
-    return { kind: 'mana', name: e.name, summary: e.summary, icon: e.iconKey, entry: e };
+    if (!isBlocked(e.name) || rRoll < 0.05) {
+      return { kind: 'mana', name: e.name, summary: e.summary, icon: e.iconKey, entry: e };
+    }
   }
   if (cel.blueMoon.manaEbb && loreCatalog.byName['魔力落潮'] && !loreCatalog.byName['魔力落潮'].disabled) {
     const e = loreCatalog.byName['魔力落潮'];
-    return { kind: 'mana', name: e.name, summary: e.summary, icon: e.iconKey, entry: e };
+    if (!isBlocked(e.name) || rRoll < 0.05) {
+      return { kind: 'mana', name: e.name, summary: e.summary, icon: e.iconKey, entry: e };
+    }
   }
 
-  // 3. Causal companions (high chance when prerequisites align; player-chased raises odds but never guarantees)
-  const isChased = name => Boolean(chasedSet && chasedSet.has(name));
+  // 3. Causal companions (high chance when prerequisites align; player-chased raises odds, blacklisted drops near zero)
+  const isChased = name => Boolean(chasedSet && chasedSet.has(name)) && !isBlocked(name);
 
   // Wujing Port December Aurora boost
   if (region.id === 'bernes_fog' && dt.month === 12 && (dt.periodId === 'night' || cel.eternalNight) && base.kind === 'clear') {
     const au = loreCatalog.byName['极光爆发'];
-    if (au && !au.disabled && rRoll < (isChased('极光爆发') ? 0.85 : 0.72)) {
+    if (au && !au.disabled && rRoll < (isBlocked(au.name) ? 0.03 : (isChased('极光爆发') ? 0.85 : 0.72))) {
       return { kind: 'region', name: au.name, summary: au.summary, icon: au.iconKey, entry: au };
     }
   }
@@ -1557,7 +1573,7 @@ function evaluateRegionSpecial(seed, region, dt, base, axes, cel, loreCatalog, a
   // Dusk after heavy rain -> 绚丽霞光
   if (!cel.eternalNight && dt.periodId === 'dusk' && base.justCleared) {
     const xg = loreCatalog.byName['霞光'] || loreCatalog.byName['绚丽霞光'];
-    if (xg && !xg.disabled && rRoll < (isChased(xg.name) ? 0.80 : 0.65)) {
+    if (xg && !xg.disabled && rRoll < (isBlocked(xg.name) ? 0.03 : (isChased(xg.name) ? 0.80 : 0.65))) {
       return { kind: 'region', name: xg.name, summary: xg.summary, icon: xg.iconKey, entry: xg };
     }
   }
@@ -1565,7 +1581,7 @@ function evaluateRegionSpecial(seed, region, dt, base, axes, cel, loreCatalog, a
   // Mountain cleared after rain -> 云海与云瀑
   if (region.tags.includes('mountain') && base.justCleared) {
     const yh = loreCatalog.byName['云海与云瀑'];
-    if (yh && !yh.disabled && rRoll < (isChased('云海与云瀑') ? 0.78 : 0.60)) {
+    if (yh && !yh.disabled && rRoll < (isBlocked(yh.name) ? 0.03 : (isChased('云海与云瀑') ? 0.78 : 0.60))) {
       return { kind: 'region', name: yh.name, summary: yh.summary, icon: yh.iconKey, entry: yh };
     }
   }
@@ -1579,11 +1595,12 @@ function evaluateRegionSpecial(seed, region, dt, base, axes, cel, loreCatalog, a
     .concat(manaImbalancePool)
     .filter(e => matchEntryCondition(e, region, dt, base, axes, cel, null, false));
 
-  const hasChased = Boolean(chasedSet && pool.some(e => chasedSet.has(e.name)));
-  const rollThreshold = Math.min(0.68, (cel.meteorPeak ? 0.55 : 0.34) + (hasChased ? 0.24 : 0));
+  const hasChased = Boolean(chasedSet && pool.some(e => chasedSet.has(e.name) && !isBlocked(e.name)));
+  const allBlocked = pool.length > 0 && pool.every(e => isBlocked(e.name));
+  const rollThreshold = allBlocked ? 0.04 : Math.min(0.68, (cel.meteorPeak ? 0.55 : 0.34) + (hasChased ? 0.24 : 0));
   if (rRoll > rollThreshold) return null;
 
-  const picked = pickWeighted(pool, rPick, chasedSet);
+  const picked = pickWeighted(pool, rPick, chasedSet, blacklistSet);
   if (!picked) return null;
   return {
     kind: picked.tier,
@@ -1597,34 +1614,35 @@ function evaluateRegionSpecial(seed, region, dt, base, axes, cel, loreCatalog, a
 /**
  * Evaluate local-only micro / grace / sovereign phenomena for player's active scene.
  * Never rendered on the continent-wide map; only fed to AI & shown in current-location detail card.
- * Player-chased entries boost trigger odds & selection weights while strictly keeping preconditions and chaos.
+ * Player-chased entries boost trigger odds & selection weights; blacklisted entries drop to ~4% weight without removal.
  */
-function evaluateLocalSurprise(seed, locInfo, dt, base, axes, cel, loreCatalog, chasedSet, excludeNames) {
+function evaluateLocalSurprise(seed, locInfo, dt, base, axes, cel, loreCatalog, chasedSet, excludeNames, blacklistSet) {
   if (!locInfo || !locInfo.isOutdoor || locInfo.sanctuary) return null;
   const excl = excludeNames instanceof Set
     ? excludeNames
     : new Set(Array.isArray(excludeNames) ? excludeNames : (excludeNames ? [excludeNames] : []));
+  const isBlocked = name => Boolean(blacklistSet && blacklistSet.has(name));
 
   const microPool = (loreCatalog.enabledByTier.micro || [])
     .filter(e => !excl.has(e.name) && matchEntryCondition(e, locInfo.region, dt, base, axes, cel, locInfo, false));
   const rarePool = (loreCatalog.enabledByTier.grace || []).concat(loreCatalog.enabledByTier.sovereign || [])
     .filter(e => !excl.has(e.name) && matchEntryCondition(e, locInfo.region, dt, base, axes, cel, locInfo, false));
 
-  const hasChasedRare = Boolean(chasedSet && rarePool.some(e => chasedSet.has(e.name)));
-  const hasChasedMicro = Boolean(chasedSet && microPool.some(e => chasedSet.has(e.name)));
-  const rareThreshold = hasChasedRare ? 0.22 : 0.07;
-  const surpriseThreshold = hasChasedMicro ? 0.62 : 0.38;
+  const hasChasedRare = Boolean(chasedSet && rarePool.some(e => chasedSet.has(e.name) && !isBlocked(e.name)));
+  const hasChasedMicro = Boolean(chasedSet && microPool.some(e => chasedSet.has(e.name) && !isBlocked(e.name)));
+  const rareThreshold = (rarePool.length && rarePool.every(e => isBlocked(e.name))) ? 0.01 : (hasChasedRare ? 0.22 : 0.07);
+  const surpriseThreshold = (microPool.length && microPool.every(e => isBlocked(e.name))) ? 0.03 : (hasChasedMicro ? 0.62 : 0.38);
 
   const r = rand01(`${seed}|local|${locInfo.regionId}|${dt.totalSlots}|surprise`);
   const rPick = rand01(`${seed}|local|${locInfo.regionId}|${dt.totalSlots}|surprisePick`);
 
   if (r < rareThreshold && rarePool.length) {
-    const picked = pickWeighted(rarePool, rPick, chasedSet);
+    const picked = pickWeighted(rarePool, rPick, chasedSet, blacklistSet);
     return { kind: picked.tier, name: picked.name, summary: picked.summary, entry: picked };
   }
 
   if (r <= surpriseThreshold && microPool.length) {
-    const picked = pickWeighted(microPool, rPick, chasedSet);
+    const picked = pickWeighted(microPool, rPick, chasedSet, blacklistSet);
     return { kind: picked.tier, name: picked.name, summary: picked.summary, entry: picked };
   }
   return null;
@@ -1934,10 +1952,11 @@ function parseNarrativeWeatherSync(aiTexts, loreCatalog, defaultRegionId) {
  * Compute exact mathematical candidate probabilities (%) for a region & moment,
  * matching evaluateRegionSpecial & evaluateLocalSurprise weighting truthfully.
  */
-function evaluateRegionCandidates(region, dt, base, axes, cel, loreCatalog, activeDisasters, locInfo, chasedSet) {
+function evaluateRegionCandidates(region, dt, base, axes, cel, loreCatalog, activeDisasters, locInfo, chasedSet, blacklistSet) {
   const out = [];
   if (!loreCatalog || !loreCatalog.enabled) return out;
-  const isChased = name => Boolean(chasedSet && chasedSet.has(name));
+  const isBlocked = name => Boolean(blacklistSet && blacklistSet.has(name));
+  const isChased = name => Boolean(chasedSet && chasedSet.has(name)) && !isBlocked(name);
   const pushCand = (entry, prob, isLocalOnly) => {
     if (!entry || prob <= 0) return;
     const pct = Math.max(1, Math.round(prob * 100));
@@ -1948,6 +1967,7 @@ function evaluateRegionCandidates(region, dt, base, axes, cel, loreCatalog, acti
       probPct: pct,
       isHighProb: pct >= 60,
       isChased: isChased(entry.name),
+      isBlacklisted: isBlocked(entry.name),
       isLocalOnly: Boolean(isLocalOnly),
       summary: entry.summary
     });
@@ -2022,11 +2042,12 @@ function evaluateRegionCandidates(region, dt, base, axes, cel, loreCatalog, acti
       .filter(e => matchEntryCondition(e, region, dt, base, axes, cel, null, false));
 
     if (pool.length) {
-      const hasChased = Boolean(chasedSet && pool.some(e => chasedSet.has(e.name)));
-      const rollThreshold = Math.min(0.68, (cel.meteorPeak ? 0.55 : 0.34) + (hasChased ? 0.24 : 0));
+      const hasChased = Boolean(chasedSet && pool.some(e => chasedSet.has(e.name) && !isBlocked(e.name)));
+      const allBlocked = pool.every(e => isBlocked(e.name));
+      const rollThreshold = allBlocked ? 0.04 : Math.min(0.68, (cel.meteorPeak ? 0.55 : 0.34) + (hasChased ? 0.24 : 0));
       const effectivePoolP = Math.max(0, rollThreshold - causalTaken);
       if (effectivePoolP > 0) {
-        const weights = pool.map(e => (isChased(e.name) ? 4 : 1));
+        const weights = pool.map(e => getCandidateWeight(e.name, chasedSet, blacklistSet));
         const totalW = weights.reduce((a, b) => a + b, 0) || 1;
         pool.forEach((e, idx) => {
           if (!out.some(x => x.name === e.name)) {
@@ -2044,19 +2065,19 @@ function evaluateRegionCandidates(region, dt, base, axes, cel, loreCatalog, acti
     const rarePool = (loreCatalog.enabledByTier.grace || []).concat(loreCatalog.enabledByTier.sovereign || [])
       .filter(e => matchEntryCondition(e, region, dt, base, axes, cel, locInfo, false));
 
-    const hasChasedRare = Boolean(chasedSet && rarePool.some(e => chasedSet.has(e.name)));
-    const hasChasedMicro = Boolean(chasedSet && microPool.some(e => chasedSet.has(e.name)));
-    const rareThreshold = hasChasedRare ? 0.22 : 0.07;
-    const surpriseThreshold = hasChasedMicro ? 0.62 : 0.38;
+    const hasChasedRare = Boolean(chasedSet && rarePool.some(e => chasedSet.has(e.name) && !isBlocked(e.name)));
+    const hasChasedMicro = Boolean(chasedSet && microPool.some(e => chasedSet.has(e.name) && !isBlocked(e.name)));
+    const rareThreshold = (rarePool.length && rarePool.every(e => isBlocked(e.name))) ? 0.01 : (hasChasedRare ? 0.22 : 0.07);
+    const surpriseThreshold = (microPool.length && microPool.every(e => isBlocked(e.name))) ? 0.03 : (hasChasedMicro ? 0.62 : 0.38);
 
     if (rarePool.length) {
-      const rw = rarePool.map(e => (isChased(e.name) ? 4 : 1));
+      const rw = rarePool.map(e => getCandidateWeight(e.name, chasedSet, blacklistSet));
       const rSum = rw.reduce((a, b) => a + b, 0) || 1;
       rarePool.forEach((e, idx) => pushCand(e, rareThreshold * (rw[idx] / rSum), true));
     }
     if (microPool.length) {
       const microP = Math.max(0, surpriseThreshold - (rarePool.length ? rareThreshold : 0));
-      const mw = microPool.map(e => (isChased(e.name) ? 4 : 1));
+      const mw = microPool.map(e => getCandidateWeight(e.name, chasedSet, blacklistSet));
       const mSum = mw.reduce((a, b) => a + b, 0) || 1;
       microPool.forEach((e, idx) => pushCand(e, microP * (mw[idx] / mSum), true));
     }
@@ -2078,6 +2099,7 @@ function computeWorldWeather(params) {
     loreCatalog,
     eternalOverride = 'auto',
     chasedNames = [],
+    blacklistedNames = [],
     chasePins = [],
     msgId = null,
     mageBias = null,
@@ -2089,6 +2111,7 @@ function computeWorldWeather(params) {
   const { disasters, eternalNight } = readActiveDisasters(statData, locInfo.raw, eternalOverride);
   const cel = getCelestialState(parsed, { isArctic: locInfo.isArcticSpot, eternalNight });
   const chasedSet = new Set(Array.isArray(chasedNames) ? chasedNames.map(String) : []);
+  const blacklistSet = new Set(Array.isArray(blacklistedNames) ? blacklistedNames.map(String) : []);
   const curMsgNum = msgId != null && isFinite(Number(msgId)) ? Number(msgId) : null;
   const activePinMap = {};
   const annotatedPins = (Array.isArray(chasePins) ? chasePins : []).map(pin => {
@@ -2134,14 +2157,15 @@ function computeWorldWeather(params) {
     if (region.id === locInfo.regionId) chasedSet.forEach(n => regChased.add(n));
     if (regPinSet) regPinSet.forEach(n => regChased.add(n));
     const effectiveRegChased = regChased.size ? regChased : null;
-    let special = evaluateRegionSpecial(seed, region, parsed, base, axes, regCel, loreCatalog, disasters, effectiveRegChased);
+    let special = evaluateRegionSpecial(seed, region, parsed, base, axes, regCel, loreCatalog, disasters, effectiveRegChased, blacklistSet);
     if (regSync && regSync.specialOverride && (!special || special.kind !== 'disaster')) {
       special = Object.assign({}, regSync.specialOverride, { fromNarrative: true, source: regSync.source });
     }
     const candidates = evaluateRegionCandidates(
       region, parsed, base, axes, regCel, loreCatalog, disasters,
       region.id === locInfo.regionId ? locInfo : null,
-      effectiveRegChased
+      effectiveRegChased,
+      blacklistSet
     );
 
     // Today's 4 periods
@@ -2247,7 +2271,7 @@ function computeWorldWeather(params) {
   const localChased = new Set(chasedSet);
   if (activePinMap[locInfo.regionId]) activePinMap[locInfo.regionId].forEach(n => localChased.add(n));
   const localExcl = curRegState.special ? [curRegState.special.name] : null;
-  let localSurprise = evaluateLocalSurprise(seed, locInfo, parsed, curRegState.base, curRegState.axes, cel, loreCatalog, localChased, localExcl);
+  let localSurprise = evaluateLocalSurprise(seed, locInfo, parsed, curRegState.base, curRegState.axes, cel, loreCatalog, localChased, localExcl, blacklistSet);
   if (localSurprise && curRegState.special && localSurprise.name === curRegState.special.name) {
     localSurprise = null;
   }
@@ -2880,6 +2904,7 @@ function extractStorySnippetForMemo(aiTexts, phenomName) {
 
 const FAV_MEMES_KEY = '__astaria_weather_fav_memes__';
 const MEMO_VAULT_KEY = '__astaria_weather_memo_vault__';
+const BLACKLIST_KEY = '__astaria_weather_blacklist__';
 
 function getBridgeLocalStorage(host) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
@@ -2889,6 +2914,43 @@ function getBridgeLocalStorage(host) {
     if (typeof localStorage !== 'undefined') return localStorage;
   } catch (e) { /* ignore */ }
   return null;
+}
+
+function loadBlacklist(host) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const st = getBridgeLocalStorage(h);
+  try {
+    const raw = st ? st.getItem(BLACKLIST_KEY) : null;
+    if (raw) {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr)) return Array.from(new Set(arr.map(x => String(x || '').trim()).filter(Boolean)));
+    }
+  } catch (e) { /* ignore */ }
+  return Array.isArray(h.__awBlacklistMem) ? h.__awBlacklistMem.slice() : [];
+}
+
+function saveBlacklist(host, list) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const clean = Array.from(new Set((Array.isArray(list) ? list : []).map(x => String(x || '').trim()).filter(Boolean))).slice(0, 120);
+  h.__awBlacklistMem = clean;
+  const st = getBridgeLocalStorage(h);
+  if (st) {
+    try { st.setItem(BLACKLIST_KEY, JSON.stringify(clean)); } catch (e) { /* ignore */ }
+  }
+  return clean;
+}
+
+function toggleBlacklist(host, name) {
+  const cleanName = String(name || '').trim();
+  const cur = loadBlacklist(host);
+  if (!cleanName) return { items: cur, blacklisted: false };
+  const exists = cur.includes(cleanName);
+  const next = exists ? cur.filter(x => x !== cleanName) : cur.concat(cleanName);
+  return { items: saveBlacklist(host, next), blacklisted: !exists };
+}
+
+function clearBlacklist(host) {
+  return saveBlacklist(host, []);
 }
 
 function loadFavoriteMemes(host) {
@@ -2920,7 +2982,7 @@ function addFavoriteMeme(host, dataUrl, label) {
   if (dup) return dup;
   const item = {
     id: `fav_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
-    src: src.slice(0, 320000),
+    src: src.slice(0, 4200000),
     label: String(label || '常用表情包').slice(0, 32),
     addedAt: Date.now()
   };
@@ -3028,20 +3090,22 @@ function normalizeSticker(st) {
     const sz = Number(st.size);
     const bh = Number(st.boxH);
     const rot = Number(st.rot);
+    const zi = Number(st.zIndex);
     return {
       id: String(st.id || (`stk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`)),
       kind: 'image',
       emoji: String(emoji || '🖼️').slice(0, 24),
-      src: hasValidSrc ? srcRaw.slice(0, 320000) : '',
+      src: hasValidSrc ? srcRaw.slice(0, 4200000) : '',
       favId: favIdRaw.slice(0, 48),
       label: String(st.label || '表情包').slice(0, 32),
       color: '',
       target: String(st.target || 'desk'),
-      xPct: isFinite(x) ? Math.max(2, Math.min(94, x)) : 50,
-      yPct: isFinite(y) ? Math.max(2, Math.min(94, y)) : 50,
+      xPct: isFinite(x) ? Math.max(2, Math.min(96, x)) : 50,
+      yPct: isFinite(y) ? Math.max(2, Math.min(96, y)) : 50,
       size: isFinite(sz) ? Math.max(24, Math.min(520, sz)) : 84,
       boxH: isFinite(bh) && bh > 0 ? Math.max(24, Math.min(520, bh)) : 0,
-      rot: isFinite(rot) ? Math.max(-180, Math.min(180, rot)) : 0
+      rot: isFinite(rot) ? Math.max(-180, Math.min(180, rot)) : 0,
+      zIndex: isFinite(zi) ? Math.max(1, Math.min(999, Math.round(zi))) : 10
     };
   }
   if (!emoji) return null;
@@ -3051,6 +3115,7 @@ function normalizeSticker(st) {
   const bw = Number(st.boxW);
   const bh = Number(st.boxH);
   const rot = Number(st.rot);
+  const zi = Number(st.zIndex);
   const inferredKind = kindRaw === 'text' ? 'text' : (Array.from(emoji).length > 3 || /[a-zA-Z0-9\u4e00-\u9fa5]/.test(emoji) ? 'text' : 'emoji');
   return {
     id: String(st.id || (`stk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`)),
@@ -3061,12 +3126,13 @@ function normalizeSticker(st) {
     label: String(st.label || '').slice(0, 32),
     color: String(st.color || '').slice(0, 32),
     target: String(st.target || 'desk'),
-    xPct: isFinite(x) ? Math.max(2, Math.min(94, x)) : 50,
-    yPct: isFinite(y) ? Math.max(2, Math.min(94, y)) : 50,
+    xPct: isFinite(x) ? Math.max(2, Math.min(96, x)) : 50,
+    yPct: isFinite(y) ? Math.max(2, Math.min(96, y)) : 50,
     size: isFinite(sz) ? Math.max(8, Math.min(160, sz)) : (inferredKind === 'text' ? 18 : 26),
     boxW: isFinite(bw) && bw > 0 ? Math.max(48, Math.min(560, bw)) : 0,
     boxH: isFinite(bh) && bh > 0 ? Math.max(20, Math.min(420, bh)) : 0,
-    rot: isFinite(rot) ? Math.max(-180, Math.min(180, rot)) : 0
+    rot: isFinite(rot) ? Math.max(-180, Math.min(180, rot)) : 0,
+    zIndex: isFinite(zi) ? Math.max(1, Math.min(999, Math.round(zi))) : 10
   };
 }
 
@@ -3336,6 +3402,7 @@ function loadMemoBook(host, codexOpt) {
   let torn = {};
   let seenInboxKeys = [];
   let syncCodex = false;
+  let manualMode = false;
   try {
     if (typeof h.getVariables === 'function') {
       const cv = h.getVariables({ type: 'chat' }) || {};
@@ -3351,6 +3418,7 @@ function loadMemoBook(host, codexOpt) {
         }
         if (Array.isArray(m.seenInboxKeys)) seenInboxKeys = m.seenInboxKeys.map(String).slice(-120);
         syncCodex = Boolean(m.syncCodex);
+        manualMode = Boolean(m.manualMode);
       }
     }
   } catch (e) { /* ignore */ }
@@ -3366,29 +3434,31 @@ function loadMemoBook(host, codexOpt) {
     }
   });
 
-  // Ensure previously unlocked Codex entries appear as writable pages (unless explicitly torn out by the player)
-  const codex = codexOpt || loadCodex(h);
-  const unlocked = (codex && codex.unlocked) || {};
-  Object.keys(unlocked).forEach(name => {
-    const info = unlocked[name];
-    if (!entries[name] && !torn[name]) {
-      entries[name] = {
-        name,
-        firstAt: (info && info.firstAt) || '',
-        region: (info && info.region) || '',
-        note: '',
-        pinned: false,
-        groupId: '',
-        updatedAt: 0
-      };
-    }
-    if (entries[name] && !order.includes(name)) order.push(name);
-  });
+  // Ensure previously unlocked Codex entries appear as writable pages ONLY when auto-collect is active (not manualMode)
+  if (!manualMode) {
+    const codex = codexOpt || loadCodex(h);
+    const unlocked = (codex && codex.unlocked) || {};
+    Object.keys(unlocked).forEach(name => {
+      const info = unlocked[name];
+      if (!entries[name] && !torn[name]) {
+        entries[name] = {
+          name,
+          firstAt: (info && info.firstAt) || '',
+          region: (info && info.region) || '',
+          note: '',
+          pinned: false,
+          groupId: '',
+          updatedAt: 0
+        };
+      }
+      if (entries[name] && !order.includes(name)) order.push(name);
+    });
+  }
   Object.keys(entries).forEach(name => {
     if (!order.includes(name)) order.push(name);
   });
 
-  return { entries, order, groups, stickers, inbox, torn, seenInboxKeys, syncCodex };
+  return { entries, order, groups, stickers, inbox, torn, seenInboxKeys, syncCodex, manualMode };
 }
 
 function persistMemoBook(host, memoBook, saveLabelOpt) {
@@ -3404,7 +3474,8 @@ function persistMemoBook(host, memoBook, saveLabelOpt) {
         inbox: Array.isArray(memoBook.inbox) ? memoBook.inbox.slice(0, 40) : [],
         torn: (memoBook.torn && typeof memoBook.torn === 'object') ? memoBook.torn : {},
         seenInboxKeys: Array.isArray(memoBook.seenInboxKeys) ? memoBook.seenInboxKeys.slice(-120) : [],
-        syncCodex: Boolean(memoBook.syncCodex)
+        syncCodex: Boolean(memoBook.syncCodex),
+        manualMode: Boolean(memoBook.manualMode)
       }
     }, { type: 'chat' });
     let lbl = saveLabelOpt || '';
@@ -3634,26 +3705,29 @@ function recordCodexFromSnapshot(host, snapshot, extra) {
     recordHit(snapshot.localSurprise.name, where);
   }
 
-  // Record simultaneous objective celestial phenomena active in the current snapshot
+  // Record simultaneous objective celestial phenomena active in the current snapshot (respecting active blacklist so 天帷大彗 won't spam)
   const cel = snapshot.celestial;
   const curBase = snapshot.currentRegion && snapshot.currentRegion.base;
   const loreCat = extra && extra.loreCatalog;
+  const blkSet = new Set(Array.isArray(extra && extra.blacklistNames) ? extra.blacklistNames.map(String) : loadBlacklist(h));
   const hasEnabled = n => !loreCat || !loreCat.byName || (loreCat.byName[n] && !loreCat.byName[n].disabled);
   if (cel && !cel.eternalNight) {
     const isClear = curBase && curBase.kind === 'clear';
     const isDark = (t && t.periodId === 'night') || cel.eternalNight;
-    if (isClear && (cel.cometPeak || cel.cometDaylight) && hasEnabled('天帷大彗')) recordHit('天帷大彗', where);
-    if (isClear && isDark && cel.meteorPeak && hasEnabled('流星雨')) recordHit('流星雨', where);
-    if (isClear && cel.skyClockWindow && hasEnabled('星钟归中')) recordHit('星钟归中', where);
-    if (cel.blueMoon && cel.blueMoon.manaTide && hasEnabled('魔力涨潮')) recordHit('魔力涨潮', where);
-    if (cel.blueMoon && cel.blueMoon.manaEbb && hasEnabled('魔力落潮')) recordHit('魔力落潮', where);
+    if (isClear && (cel.cometPeak || cel.cometDaylight) && hasEnabled('天帷大彗') && !blkSet.has('天帷大彗')) recordHit('天帷大彗', where);
+    if (isClear && isDark && cel.meteorPeak && hasEnabled('流星雨') && !blkSet.has('流星雨')) recordHit('流星雨', where);
+    if (isClear && cel.skyClockWindow && hasEnabled('星钟归中') && !blkSet.has('星钟归中')) recordHit('星钟归中', where);
+    if (cel.blueMoon && cel.blueMoon.manaTide && hasEnabled('魔力涨潮') && !blkSet.has('魔力涨潮')) recordHit('魔力涨潮', where);
+    if (cel.blueMoon && cel.blueMoon.manaEbb && hasEnabled('魔力落潮') && !blkSet.has('魔力落潮')) recordHit('魔力落潮', where);
   }
 
   // Also record any enabled lorebook phenomena explicitly enclosed in `「精确全名」` inside the AI story body
   const aiTexts = extra && Array.isArray(extra.aiTexts) ? extra.aiTexts : [];
+  let narrativeMatchedCount = 0;
   if (aiTexts.length && loreCat && Array.isArray(loreCat.enabled)) {
     const cleanBody = extractNarrativeBodyForCodex(aiTexts[0]);
     const hits = findBracketedLoreTerms(cleanBody, loreCat);
+    narrativeMatchedCount = hits.length;
     for (let i = 0; i < hits.length; i++) {
       recordHit(hits[i].term, where);
     }
@@ -3676,54 +3750,94 @@ function recordCodexFromSnapshot(host, snapshot, extra) {
     }
   });
 
+  const autoMintMemo = extra && typeof extra.autoMintMemo === 'boolean' ? extra.autoMintMemo : true;
   if (changed) {
     try {
       h.insertOrAssignVariables({ [VAR_CODEX]: { unlocked } }, { type: 'chat' });
     } catch (e) { /* ignore */ }
-    // Grant crisp first-time writable pages cleanly (preserving imported crossSave archives!)
+    // Grant first-time writable pages cleanly ONLY when autoMintMemo is enabled; otherwise keep diary manual & route optional sheets to Inbox
     const memo = loadMemoBook(h, { unlocked });
     let memoDirty = false;
-    newlyUnlocked.forEach(n => {
-      const metaEntry = loreCat && loreCat.byName && loreCat.byName[n];
-      if (memo.torn && memo.torn[n]) {
-        delete memo.torn[n];
+    if (!autoMintMemo) {
+      if (!memo.manualMode) {
+        memo.manualMode = true;
         memoDirty = true;
       }
-      if (!memo.entries[n]) {
-        memo.entries[n] = {
+      newlyUnlocked.forEach(n => {
+        const metaEntry = loreCat && loreCat.byName && loreCat.byName[n];
+        if (memo.torn && memo.torn[n]) return;
+        const dedupKey = `${turnKey}|${when}|${n}`;
+        const existingKeys = new Set((memo.seenInboxKeys || []).concat((memo.inbox || []).map(x => x.dedupKey)));
+        if (existingKeys.has(dedupKey)) return;
+        const sheet = normalizeInboxItem({
           name: n,
+          baseName: n,
           tier: (metaEntry && metaEntry.tier) || '',
-          iconKey: (metaEntry && metaEntry.iconKey) || '',
+          iconKey: (metaEntry && metaEntry.iconKey) || 'celestial',
           firstAt: unlocked[n] ? unlocked[n].firstAt : when,
           region: unlocked[n] ? unlocked[n].region : where,
-          note: '',
-          updatedAt: 0
-        };
-        if (!memo.order.includes(n)) memo.order.push(n);
-        newlyGrantedPages.push(n);
+          dedupKey,
+          createdAt: Date.now()
+        });
+        if (sheet) {
+          memo.inbox = [sheet].concat(memo.inbox || []).slice(0, 40);
+          memo.seenInboxKeys = (memo.seenInboxKeys || []).concat(dedupKey).slice(-120);
+          memoDirty = true;
+        }
+      });
+    } else {
+      if (memo.manualMode) {
+        memo.manualMode = false;
         memoDirty = true;
-      } else if (memo.entries[n].crossSave) {
-        // Cross-save stayed in ??? mystery mode: keep old save archive page untouched & grant a fresh paper for THIS journey!
-        const freshKey = `${n}（新途）`;
-        if (!memo.entries[freshKey]) {
-          memo.entries[freshKey] = {
-            name: freshKey,
-            baseName: n,
-            tier: (metaEntry && metaEntry.tier) || memo.entries[n].tier || '',
-            iconKey: (metaEntry && metaEntry.iconKey) || memo.entries[n].iconKey || '',
+      }
+      newlyUnlocked.forEach(n => {
+        const metaEntry = loreCat && loreCat.byName && loreCat.byName[n];
+        if (memo.torn && memo.torn[n]) {
+          delete memo.torn[n];
+          memoDirty = true;
+        }
+        if (!memo.entries[n]) {
+          memo.entries[n] = {
+            name: n,
+            tier: (metaEntry && metaEntry.tier) || '',
+            iconKey: (metaEntry && metaEntry.iconKey) || '',
             firstAt: unlocked[n] ? unlocked[n].firstAt : when,
             region: unlocked[n] ? unlocked[n].region : where,
             note: '',
-            crossSave: false,
             updatedAt: 0
           };
-          if (!memo.order.includes(freshKey)) memo.order.push(freshKey);
-          newlyGrantedPages.push(freshKey);
+          if (!memo.order.includes(n)) memo.order.push(n);
+          newlyGrantedPages.push(n);
           memoDirty = true;
+        } else if (memo.entries[n].crossSave) {
+          // Cross-save stayed in ??? mystery mode: keep old save archive page untouched & grant a fresh paper for THIS journey!
+          const freshKey = `${n}（新途）`;
+          if (!memo.entries[freshKey]) {
+            memo.entries[freshKey] = {
+              name: freshKey,
+              baseName: n,
+              tier: (metaEntry && metaEntry.tier) || memo.entries[n].tier || '',
+              iconKey: (metaEntry && metaEntry.iconKey) || memo.entries[n].iconKey || '',
+              firstAt: unlocked[n] ? unlocked[n].firstAt : when,
+              region: unlocked[n] ? unlocked[n].region : where,
+              note: '',
+              crossSave: false,
+              updatedAt: 0
+            };
+            if (!memo.order.includes(freshKey)) memo.order.push(freshKey);
+            newlyGrantedPages.push(freshKey);
+            memoDirty = true;
+          }
         }
-      }
-    });
+      });
+    }
     if (memoDirty) persistMemoBook(h, memo);
+  } else if (!autoMintMemo) {
+    const curMemoCheck = loadMemoBook(h, { unlocked });
+    if (!curMemoCheck.manualMode) {
+      curMemoCheck.manualMode = true;
+      persistMemoBook(h, curMemoCheck);
+    }
   }
 
   // Repeat triggers of already-unlocked phenomena go quietly into Paper Inbox instead of minting new pages directly
@@ -3758,7 +3872,7 @@ function recordCodexFromSnapshot(host, snapshot, extra) {
     if (inboxDirty) persistMemoBook(h, curMemo);
   }
 
-  return { unlocked, newlyUnlocked, newlyGrantedPages, inboxAdded };
+  return { unlocked, newlyUnlocked, newlyGrantedPages, inboxAdded, narrativeMatchedCount, hitNames: hitList.map(x => x.name) };
 }
 
 function loadChasePins(host) {
@@ -4306,45 +4420,14 @@ function sanitizeFilename(s) {
 
 function compressImageFileToDataUrl(doc, file, cb, maxDimOpt) {
   if (!file || typeof FileReader === 'undefined') { cb(''); return; }
-  const isGif = /gif/i.test(file.type || file.name || '');
-  const maxDim = Math.max(120, Math.min(1200, Number(maxDimOpt) || 280));
+  void doc;
+  void maxDimOpt;
   const fr = new FileReader();
   fr.onload = () => {
     const rawUrl = String(fr.result || '');
-    if (!rawUrl) { cb(''); return; }
-    if ((isGif && rawUrl.length <= 240000) || (rawUrl.length <= 45000 && maxDim <= 300) || !doc || typeof Image === 'undefined') {
-      cb(rawUrl);
-      return;
-    }
-    try {
-      const img = new Image();
-      img.onload = () => {
-        try {
-          const scale = Math.min(1, maxDim / Math.max(img.width || maxDim, img.height || maxDim));
-          const w = Math.max(24, Math.round((img.width || maxDim) * scale));
-          const h = Math.max(24, Math.round((img.height || maxDim) * scale));
-          const canvas = doc.createElement('canvas');
-          canvas.width = w;
-          canvas.height = h;
-          const ctx = canvas.getContext && canvas.getContext('2d');
-          if (!ctx) { cb(rawUrl.slice(0, 310000)); return; }
-          ctx.drawImage(img, 0, 0, w, h);
-          let out = '';
-          try { out = canvas.toDataURL('image/webp', 0.85); } catch (e) { out = ''; }
-          if (!out || out.length > 260000 || !out.startsWith('data:image/webp')) {
-            out = canvas.toDataURL('image/png');
-          }
-          cb(out || rawUrl);
-        } catch (e) {
-          cb(rawUrl);
-        }
-      };
-      img.onerror = () => cb(rawUrl);
-      img.src = rawUrl;
-    } catch (e) {
-      cb(rawUrl);
-    }
+    cb(rawUrl || '');
   };
+  fr.onerror = () => cb('');
   fr.readAsDataURL(file);
 }
 
@@ -4357,16 +4440,23 @@ function ensureMemoBookStyles(doc) {
   if (typeof st.setAttribute === 'function') st.setAttribute('data-aw-mb-ver', MB_STYLE_VER);
   st.textContent = `
     .aw-chat-memo-btn {
-      display: inline-flex; align-items: center; justify-content: center; gap: 3px;
+      position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 3px;
       padding: 4px 7px; border-radius: 6px; cursor: pointer;
       background: transparent; border: 1px solid transparent;
       color: var(--SmartThemeBodyColor, var(--theme-text-primary, inherit));
       font-size: 13px; line-height: 1; opacity: 0.78;
-      transition: opacity 0.16s ease, background 0.16s ease;
+      transition: opacity 0.16s ease, background 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
     }
     .aw-chat-memo-btn:hover {
       opacity: 1;
       background: color-mix(in srgb, var(--theme-primary-bg, #967238) 14%, transparent);
+    }
+    .aw-chat-memo-btn--purple {
+      opacity: 1;
+      border-color: rgba(139, 92, 246, 0.72);
+      background: color-mix(in srgb, #8b5cf6 16%, transparent);
+      color: #7c3aed;
+      box-shadow: 0 0 8px rgba(139, 92, 246, 0.28);
     }
     .aw-chat-memo-btn--armed {
       opacity: 1;
@@ -4414,8 +4504,8 @@ function ensureMemoBookStyles(doc) {
     /* Transparent outer wrapper (no ugly dark workbench bars!) holding the pure physical book */
     .aw-mb-desk {
       position: relative;
-      width: min(868px, 96vw);
-      height: min(552px, 88vh);
+      width: var(--aw-mb-desk-w, min(868px, 92vw));
+      height: var(--aw-mb-desk-h, min(552px, 84vh));
       display: flex; flex-direction: column;
       background: transparent; border: none; box-shadow: none; padding: 0;
       box-sizing: border-box;
@@ -4783,10 +4873,27 @@ function ensureMemoBookStyles(doc) {
     .aw-mb-sticker img.aw-mb-stk-img {
       display: block; width: 100%; height: 100%; object-fit: fill; pointer-events: none; border-radius: 6px;
     }
-    .aw-mb-sticker--sel {
+    .aw-mb-stk-ctrlwrap {
+      position: absolute; transform-origin: center center; pointer-events: none;
+      z-index: 9500 !important;
+      display: inline-flex; align-items: center; justify-content: center;
+      width: max-content; max-width: none; box-sizing: border-box;
+      padding: 4px 8px;
       outline: 1.5px dashed var(--aw-mb-accent, #d8ab62);
       border-radius: 7px;
-      background: rgba(255, 248, 224, 0.14);
+      background: rgba(255, 248, 224, 0.08);
+      font-family: var(--aw-mb-font, var(--aw-chat-font, "PingFang SC", "Microsoft YaHei", serif));
+    }
+    .aw-mb-stk-mirror {
+      visibility: hidden; pointer-events: none;
+      display: inline-flex; align-items: center; justify-content: center;
+      width: 100%; height: 100%;
+    }
+    .aw-mb-stk-ctrlwrap .aw-mb-stk-rot-knob,
+    .aw-mb-stk-ctrlwrap .aw-mb-stk-del-x,
+    .aw-mb-stk-ctrlwrap .aw-mb-stk-resize-grip,
+    .aw-mb-stk-ctrlwrap .aw-mb-stk-bar {
+      pointer-events: auto;
     }
     .aw-mb-stk-rot-stem {
       position: absolute; top: -15px; left: 50%; width: 1.5px; height: 15px; transform: translateX(-50%);
@@ -4835,12 +4942,13 @@ function ensureMemoBookStyles(doc) {
     .aw-mb-stk-fsinp::-webkit-outer-spin-button,
     .aw-mb-stk-fsinp::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
     @media (max-width: 640px) {
-      .aw-mb-desk { width: 96vw; height: 86vh; }
+      #__aw_memo_book__ { padding: 12px; }
+      .aw-mb-desk { width: var(--aw-mb-desk-w, 86vw); height: var(--aw-mb-desk-h, 62vh); max-height: 560px; }
       .aw-mb-jacket { padding: 7px; }
       .aw-mb-spread { grid-template-columns: minmax(0, 1fr); }
       .aw-mb-spine { display: none; }
       .aw-mb-page--hidden-sm { display: none; }
-      .aw-mb-float-panel { right: 6px; width: calc(100vw - 32px); }
+      .aw-mb-float-panel { right: 6px; width: calc(100vw - 36px); }
     }
   `;
   if (!prev) (doc.head || doc.documentElement).appendChild(st);
@@ -4885,6 +4993,8 @@ function createMemoBookController(host, options) {
     inboxOpen: false,
     confirmTearTerm: '',
     shareMenuTerm: '',
+    hasPurpleGlow: false,
+    _dragGuardUntil: 0,
     toastKind: '', // '' | 'unlock' | 'share'
     toastDismissed: false,
     lastSharePreviewUrl: '',
@@ -5222,20 +5332,53 @@ function createMemoBookController(host, options) {
     return { st, texCls: `aw-mb-tex--${t.id}`, styleAttr: vars.join(';') };
   }
 
+  function renderChatNotebookSvg(state) {
+    // state: 'armed' (gold share) | 'purple' (active celestial peeking-paper glow) | 'idle'
+    if (state === 'armed') {
+      return '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true">' +
+        '<rect x="5" y="4" width="14" height="17" rx="2.5" fill="#d97706" stroke="#fde68a" stroke-width="1.4"/>' +
+        '<path d="M8 4v17" stroke="#fef3c7" stroke-width="1.3"/>' +
+        '<rect x="10.5" y="7.5" width="5.5" height="2" rx="1" fill="#fffbeb"/>' +
+        '<path d="M18.5 3.5l1 2.2 2.2 1-2.2 1-1 2.2-1-2.2-2.2-1 2.2-1z" fill="#fbbf24"/>' +
+        '</svg>';
+    }
+    if (state === 'purple') {
+      return '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true">' +
+        '<path d="M9.5 4.2l4.8-2.1 2.6 3.5H9.5z" fill="#f5f3ff" stroke="#c4b5fd" stroke-width="1"/>' +
+        '<rect x="5" y="4.8" width="14" height="16.4" rx="2.4" fill="#7c3aed" stroke="#c4b5fd" stroke-width="1.3"/>' +
+        '<path d="M8.2 4.8v16.4" stroke="#ddd6fe" stroke-width="1.3"/>' +
+        '<rect x="10.8" y="8.2" width="5.4" height="2.2" rx="1" fill="#f5f3ff"/>' +
+        '</svg>';
+    }
+    return '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true">' +
+      '<rect x="5.5" y="4" width="13" height="16.5" rx="2.2" stroke="currentColor" stroke-width="1.7"/>' +
+      '<path d="M8.5 4v16.5" stroke="currentColor" stroke-width="1.4"/>' +
+      '<path d="M11 8.5h4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>' +
+      '</svg>';
+  }
+
   function syncChatBarShareBadge(btn) {
     if (!btn) return;
     const active = loadMemoShare(host);
     const armed = Boolean(active && active.active && active.name);
+    const purple = !armed && Boolean(MB.hasPurpleGlow);
+    const st = armed ? 'armed' : (purple ? 'purple' : 'idle');
+    const cls = armed
+      ? 'aw-chat-memo-btn aw-chat-memo-btn--armed interactable'
+      : (purple ? 'aw-chat-memo-btn aw-chat-memo-btn--purple interactable' : 'aw-chat-memo-btn interactable');
     if (typeof btn.setAttribute === 'function') {
-      btn.setAttribute('class', armed ? 'aw-chat-memo-btn aw-chat-memo-btn--armed interactable' : 'aw-chat-memo-btn interactable');
+      btn.setAttribute('class', cls);
+      btn.setAttribute('data-aw-state', st);
       btn.setAttribute(
         'title',
         armed
-          ? `✅ 已启用下轮递送手账：「${active.name}」（${active.mode === 'image' ? '快照+文字' : '纯文字'}），点此打开查看或取消启用`
-          : '打开阿斯塔利亚天象日记本（记录旅途天象与同伴记忆 · 零Token · 支持跨存档同步）'
+          ? `✓ 已启用下轮递送手账：「${active.name}」（${active.mode === 'image' ? '快照+文字' : '纯文字'}），点此打开查看或取消启用`
+          : (purple
+            ? '✦ 本轮天象已显露（可点击打开手札本拾取新纸页或写下此刻 · 手动决定是否记入）'
+            : '打开阿斯塔利亚天象日记本（记录旅途天象与同伴记忆 · 零Token · 支持跨存档同步）')
       );
     }
-    btn.textContent = armed ? '📓✦' : '📓';
+    btn.innerHTML = renderChatNotebookSvg(st);
   }
 
   function ensureChatBarBtn() {
@@ -5373,48 +5516,55 @@ function createMemoBookController(host, options) {
   }
 
   function renderStickersForTarget(stickers, targetKey, favMapOpt) {
-    const list = (stickers || []).filter(s => s && s.target === targetKey);
+    const list = (stickers || []).filter(s => s && s.target === targetKey)
+      .slice()
+      .sort((a, b) => (Number(a.zIndex) || 10) - (Number(b.zIndex) || 10));
     if (!list.length) return '';
     const favMap = favMapOpt || {};
-    return `<div class="aw-mb-sticker-layer" data-aw-mb-stklayer="${escMb(targetKey)}">` +
-      list.map(s => {
-        const isSel = MB.selectedStickerId === s.id;
-        const resolvedSrc = s.src || (s.favId && favMap[s.favId]) || '';
-        const isImg = s.kind === 'image' && Boolean(resolvedSrc);
-        const isText = s.kind === 'text';
-        const hasBoxW = isFinite(Number(s.boxW)) && Number(s.boxW) > 0;
-        const hasBoxH = isFinite(Number(s.boxH)) && Number(s.boxH) > 0;
-        let dimStyle = '';
-        if (isImg) {
-          dimStyle = `width:${s.size}px;${hasBoxH ? `height:${s.boxH}px;` : ''}`;
-        } else {
-          const wCss = hasBoxW ? `width:${s.boxW}px;` : 'max-width:440px;';
-          const hCss = hasBoxH ? `min-height:${s.boxH}px;` : '';
-          dimStyle = `${wCss}${hCss}font-size:${s.size}px;${s.color ? `color:${escMb(s.color)};` : ''}`;
-        }
-        const styleStr = `left:${s.xPct}%;top:${s.yPct}%;${dimStyle}transform:translate(-50%,-50%) rotate(${s.rot}deg);`;
-        const handles = isSel
-          ? `<span class="aw-mb-stk-rot-stem"></span><span class="aw-mb-stk-rot-knob" data-aw-mb-stkrot="${escMb(s.id)}" title="按住围绕中心自由旋转（支持倒转）"></span><button type="button" class="aw-mb-stk-del-x" data-aw-mb-stkdel="${escMb(s.id)}" title="撕下贴纸">✕</button><span class="aw-mb-stk-resize-grip" data-aw-mb-stksize="${escMb(s.id)}" title="按住单角自由拉宽、拉高与缩放">↘</span>`
+    let selCtrlHtml = '';
+    const itemsHtml = list.map(s => {
+      const isSel = MB.selectedStickerId === s.id;
+      const resolvedSrc = s.src || (s.favId && favMap[s.favId]) || '';
+      const isImg = s.kind === 'image' && Boolean(resolvedSrc);
+      const isText = s.kind === 'text';
+      const hasBoxW = isFinite(Number(s.boxW)) && Number(s.boxW) > 0;
+      const hasBoxH = isFinite(Number(s.boxH)) && Number(s.boxH) > 0;
+      const baseZ = isFinite(Number(s.zIndex)) ? Number(s.zIndex) : 10;
+      let dimStyle = '';
+      if (isImg) {
+        dimStyle = `width:${s.size}px;${hasBoxH ? `height:${s.boxH}px;` : ''}`;
+      } else {
+        const wCss = hasBoxW ? `width:${s.boxW}px;` : 'max-width:440px;';
+        const hCss = hasBoxH ? `min-height:${s.boxH}px;` : '';
+        dimStyle = `${wCss}${hCss}font-size:${s.size}px;${s.color ? `color:${escMb(s.color)};` : ''}`;
+      }
+      const posTrans = `left:${s.xPct}%;top:${s.yPct}%;${dimStyle}transform:translate(-50%,-50%) rotate(${s.rot}deg);`;
+      // Keep the sticker content strictly at its true user zIndex (never pull selected content above foreground layers!)
+      const styleStr = `${posTrans}z-index:${baseZ};`;
+      const bodyHtml = isImg
+        ? `<img class="aw-mb-stk-img" src="${escMb(resolvedSrc)}" alt="${escMb(s.label || '贴图')}" draggable="false">`
+        : (isText ? `<span class="aw-mb-stk-txt">${escMb(s.emoji)}</span>` : escMb(s.emoji));
+      if (isSel) {
+        const colorBtns = isText
+          ? MB_TEXT_COLORS.map(c => `<button type="button" class="aw-mb-colordot${s.color === c.id ? ' aw-mb-colordot--on' : ''}" style="background:${c.id}" data-aw-mb-stkrecolor="${escMb(s.id)}:${c.id}" title="直接换色：${c.label}"></button>`).join('') +
+            `<input type="color" value="${escMb(/^#[0-9a-f]{6}$/i.test(String(s.color || '')) ? s.color : '#2d2013')}" data-aw-mb-stkcolpick="${escMb(s.id)}" title="自选任意字体颜色" style="width:18px;height:16px;padding:0;border:none;background:transparent;cursor:pointer">`
           : '';
-        const bodyHtml = isImg
-          ? `<img class="aw-mb-stk-img" src="${escMb(resolvedSrc)}" alt="${escMb(s.label || '贴图')}" draggable="false">`
-          : (isText ? `<span class="aw-mb-stk-txt">${escMb(s.emoji)}</span>` : escMb(s.emoji));
-        let selBar = '';
-        if (isSel) {
-          const colorBtns = isText
-            ? MB_TEXT_COLORS.map(c => `<button type="button" class="aw-mb-colordot${s.color === c.id ? ' aw-mb-colordot--on' : ''}" style="background:${c.id}" data-aw-mb-stkrecolor="${escMb(s.id)}:${c.id}" title="直接换色：${c.label}"></button>`).join('') +
-              `<input type="color" value="${escMb(/^#[0-9a-f]{6}$/i.test(String(s.color || '')) ? s.color : '#2d2013')}" data-aw-mb-stkcolpick="${escMb(s.id)}" title="自选任意字体颜色" style="width:18px;height:16px;padding:0;border:none;background:transparent;cursor:pointer">`
-            : '';
-          const stepVal = isImg ? 12 : 2;
-          const resetBtn = (hasBoxW || hasBoxH)
-            ? `<button type="button" data-aw-mb-stkreset="${escMb(s.id)}" title="还原默认自适应宽高">↺</button>`
-            : '';
-          selBar = `<span class="aw-mb-stk-bar" data-aw-mb-stkbar="1">${colorBtns}<button type="button" data-aw-mb-stkfs="${escMb(s.id)}:-${stepVal}" title="缩小字号/尺寸">${isImg ? '小-' : 'A-'}</button><input type="number" class="aw-mb-stk-fsinp" min="${isImg ? 24 : 8}" max="${isImg ? 520 : 160}" value="${s.size}" data-aw-mb-stkfsinp="${escMb(s.id)}" title="直接输入数字修改字号/大小"><button type="button" data-aw-mb-stkfs="${escMb(s.id)}:${stepVal}" title="放大字号/尺寸">${isImg ? '大+' : 'A+'}</button>${resetBtn}</span>`;
-        }
-        const cls = `aw-mb-sticker${isText ? ' aw-mb-sticker--text' : ''}${isSel ? ' aw-mb-sticker--sel' : ''}`;
-        return `<span class="${cls}" data-aw-mb-stkid="${escMb(s.id)}" style="${styleStr}" title="拖拽移动 · 点选后可旋转/横竖拉伸/换色缩放">${handles}${bodyHtml}${selBar}</span>`;
-      }).join('') +
-      '</div>';
+        const stepVal = isImg ? 12 : 2;
+        const resetBtn = (hasBoxW || hasBoxH)
+          ? `<button type="button" data-aw-mb-stkreset="${escMb(s.id)}" title="还原默认自适应宽高">↺</button>`
+          : '';
+        const layerBtns = `<button type="button" data-aw-mb-stklayerbtn="${escMb(s.id)}:top" title="置顶到最上层">顶</button><button type="button" data-aw-mb-stklayerbtn="${escMb(s.id)}:up" title="上移一层">▲</button><button type="button" data-aw-mb-stklayerbtn="${escMb(s.id)}:down" title="下移一层">▼</button><button type="button" data-aw-mb-stklayerbtn="${escMb(s.id)}:bottom" title="置底到最下层">底</button>`;
+        const selBar = `<span class="aw-mb-stk-bar" data-aw-mb-stkbar="1">${colorBtns}<button type="button" data-aw-mb-stkfs="${escMb(s.id)}:-${stepVal}" title="缩小字号/尺寸">${isImg ? '小-' : 'A-'}</button><input type="number" class="aw-mb-stk-fsinp" min="${isImg ? 24 : 8}" max="${isImg ? 520 : 160}" value="${s.size}" data-aw-mb-stkfsinp="${escMb(s.id)}" title="直接输入数字修改字号/大小"><button type="button" data-aw-mb-stkfs="${escMb(s.id)}:${stepVal}" title="放大字号/尺寸">${isImg ? '大+' : 'A+'}</button>${layerBtns}${resetBtn}</span>`;
+        const handles = `<span class="aw-mb-stk-rot-stem"></span><span class="aw-mb-stk-rot-knob" data-aw-mb-stkrot="${escMb(s.id)}" title="按住围绕中心自由旋转（支持倒转）"></span><button type="button" class="aw-mb-stk-del-x" data-aw-mb-stkdel="${escMb(s.id)}" title="撕下贴纸">✕</button><span class="aw-mb-stk-resize-grip" data-aw-mb-stksize="${escMb(s.id)}" title="按住单角自由拉宽、拉高与缩放">↘</span>`;
+        const mirrorHtml = isImg
+          ? `<span class="aw-mb-stk-mirror"><span style="display:block;width:${s.size}px;${hasBoxH ? `height:${s.boxH}px;` : `height:${s.size}px;`}"></span></span>`
+          : `<span class="aw-mb-stk-mirror">${isText ? escMb(s.emoji) : escMb(s.emoji)}</span>`;
+        selCtrlHtml = `<span class="aw-mb-stk-ctrlwrap" data-aw-mb-ctrlfor="${escMb(s.id)}" style="${posTrans}z-index:9500;">${handles}${mirrorHtml}${selBar}</span>`;
+      }
+      const cls = `aw-mb-sticker${isText ? ' aw-mb-sticker--text' : ''}${isSel ? ' aw-mb-sticker--sel' : ''}`;
+      return `<span class="${cls}" data-aw-mb-stkid="${escMb(s.id)}" style="${styleStr}" title="拖拽移动 · 点选后可调图层/旋转/大小">${bodyHtml}</span>`;
+    }).join('');
+    return `<div class="aw-mb-sticker-layer" data-aw-mb-stklayer="${escMb(targetKey)}">` + itemsHtml + selCtrlHtml + '</div>';
   }
 
   function renderFloatingPanelHtml(curPhenom, spreadIdx, maxSpread, favList, scopeCtx) {
@@ -6003,8 +6153,10 @@ function createMemoBookController(host, options) {
       ctx.textAlign = 'left';
       ctx.fillText(`阿斯塔利亚 · 旅途手账快照 · P.${(optsSnap && optsSnap.pageNum) || 1}`, 44, H - 36);
 
-      // 5. Render Stickers / Memes on this page
-      const list = (pageStickers || []).filter(s => s && s.target === page.name);
+      // 5. Render Stickers / Memes on this page in zIndex layer order
+      const list = (pageStickers || []).filter(s => s && s.target === page.name)
+        .slice()
+        .sort((a, b) => (Number(a.zIndex) || 10) - (Number(b.zIndex) || 10));
       return Promise.all(list.map(s => {
         if (s.kind !== 'image') return Promise.resolve(null);
         const src = s.src || (s.favId && favMap && favMap[s.favId]) || '';
@@ -6203,14 +6355,17 @@ function createMemoBookController(host, options) {
 
   function wireStickerInteractions(modal, doc) {
     const getPoint = ev => (ev && ev.touches && ev.touches[0]) || ev || {};
+    const findStEl = stId => modal.querySelector(`[data-aw-mb-stkid="${stId}"]`);
+    const findCtrlEl = stId => modal.querySelector(`[data-aw-mb-ctrlfor="${stId}"]`);
 
-    // 1. Free 360° Rotation Handle (supports upside-down -180°..180°)
+    // 1. Free 360° Rotation Handle (supports upside-down -180°..180°; syncs real sticker + floating control frame)
     modal.querySelectorAll('[data-aw-mb-stkrot]').forEach(knob => {
       const startRot = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         if (ev && ev.preventDefault) ev.preventDefault();
         const stId = knob.getAttribute('data-aw-mb-stkrot');
-        const stEl = knob.parentElement;
+        const ctrlEl = findCtrlEl(stId) || knob.parentElement;
+        const stEl = findStEl(stId) || ctrlEl;
         if (!stId || !stEl) return;
         const rect = typeof stEl.getBoundingClientRect === 'function' ? stEl.getBoundingClientRect() : null;
         const cx = rect ? rect.left + rect.width / 2 : 0;
@@ -6225,7 +6380,9 @@ function createMemoBookController(host, options) {
           const deg = Math.round((Math.atan2(pt.clientY - cy, pt.clientX - cx) * 180) / Math.PI + 90);
           const norm = ((deg + 540) % 360) - 180;
           latestRot = norm;
-          stEl.style.transform = `translate(-50%,-50%) rotate(${latestRot}deg)`;
+          const tf = `translate(-50%,-50%) rotate(${latestRot}deg)`;
+          stEl.style.transform = tf;
+          if (ctrlEl && ctrlEl !== stEl) ctrlEl.style.transform = tf;
         };
         const onUp = () => {
           if (typeof doc.removeEventListener === 'function') {
@@ -6254,7 +6411,8 @@ function createMemoBookController(host, options) {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         if (ev && ev.preventDefault) ev.preventDefault();
         const stId = grip.getAttribute('data-aw-mb-stksize');
-        const stEl = grip.parentElement;
+        const ctrlEl = findCtrlEl(stId) || grip.parentElement;
+        const stEl = findStEl(stId) || ctrlEl;
         if (!stId || !stEl) return;
         const curMemo = loadMemoBook(host);
         const found = (curMemo.stickers || []).find(x => x.id === stId);
@@ -6281,14 +6439,23 @@ function createMemoBookController(host, options) {
             latestH = Math.max(24, Math.min(520, Math.round(baseH + dy * 1.8)));
             stEl.style.width = `${latestW}px`;
             stEl.style.height = `${latestH}px`;
+            if (ctrlEl && ctrlEl !== stEl) {
+              ctrlEl.style.width = `${latestW}px`;
+              ctrlEl.style.height = `${latestH}px`;
+            }
           } else if (isTxt) {
             latestW = Math.max(48, Math.min(560, Math.round(baseW + dx * 1.8)));
             latestH = Math.max(20, Math.min(420, Math.round(baseH + dy * 1.8)));
             stEl.style.width = `${latestW}px`;
             stEl.style.minHeight = `${latestH}px`;
+            if (ctrlEl && ctrlEl !== stEl) {
+              ctrlEl.style.width = `${latestW}px`;
+              ctrlEl.style.minHeight = `${latestH}px`;
+            }
           } else {
             latestSz = Math.max(8, Math.min(160, Math.round(baseSz + (dx + dy) * 0.42)));
             stEl.style.fontSize = `${latestSz}px`;
+            if (ctrlEl && ctrlEl !== stEl) ctrlEl.style.fontSize = `${latestSz}px`;
           }
         };
         const onUp = () => {
@@ -6399,6 +6566,60 @@ function createMemoBookController(host, options) {
       };
     });
 
+    // 2e. Sticker z-index Layer Ordering (top / up / down / bottom) — always crosses nearest sibling layer!
+    modal.querySelectorAll('[data-aw-mb-stklayerbtn]').forEach(btn => {
+      btn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        const spec = String(btn.getAttribute('data-aw-mb-stklayerbtn') || '');
+        const sep = spec.lastIndexOf(':');
+        if (sep < 0) return;
+        const stId = spec.slice(0, sep);
+        const dir = spec.slice(sep + 1);
+        const allStks = loadMemoBook(host).stickers || [];
+        const found = allStks.find(x => x.id === stId);
+        if (!found) return;
+        const others = allStks.filter(x => x && x.target === found.target && x.id !== found.id);
+        const zVals = others.map(x => Number(x.zIndex) || 10);
+        const curZ = Number(found.zIndex) || 10;
+        let nextZ = curZ;
+        if (dir === 'top') {
+          const maxZ = zVals.length ? Math.max(...zVals) : curZ;
+          nextZ = Math.min(999, Math.max(curZ + 1, maxZ + 1));
+        } else if (dir === 'bottom') {
+          const minZ = zVals.length ? Math.min(...zVals) : curZ;
+          nextZ = Math.max(1, Math.min(curZ - 1, minZ - 1));
+          if (nextZ === 1 && minZ <= 1) {
+            others.filter(o => (Number(o.zIndex) || 10) <= 1).forEach(o => {
+              upsertMemoSticker(host, Object.assign({}, o, { zIndex: 2 }));
+            });
+          }
+        } else if (dir === 'up') {
+          const higher = zVals.filter(z => z > curZ).sort((a, b) => a - b);
+          const equal = zVals.some(z => z === curZ);
+          nextZ = equal ? curZ + 1 : (higher.length ? Math.min(999, higher[0] + 1) : curZ + 1);
+        } else if (dir === 'down') {
+          const lower = zVals.filter(z => z < curZ).sort((a, b) => b - a);
+          const equal = zVals.some(z => z === curZ);
+          if (equal) {
+            if (curZ <= 1) {
+              others.filter(o => (Number(o.zIndex) || 10) <= 1).forEach(o => {
+                upsertMemoSticker(host, Object.assign({}, o, { zIndex: 2 }));
+              });
+              nextZ = 1;
+            } else {
+              nextZ = curZ - 1;
+            }
+          } else if (lower.length) {
+            nextZ = Math.max(1, lower[0] - 1);
+          } else {
+            nextZ = Math.max(1, curZ - 1);
+          }
+        }
+        upsertMemoSticker(host, Object.assign({}, found, { zIndex: nextZ }));
+        renderBook();
+      };
+    });
+
     // 3. Single Remove X button
     modal.querySelectorAll('[data-aw-mb-stkdel]').forEach(btn => {
       btn.onclick = ev => {
@@ -6412,13 +6633,14 @@ function createMemoBookController(host, options) {
       };
     });
 
-    // 4. Body drag repositioning & click selection
+    // 4. Body drag repositioning (delta-based so edges NEVER teleport/snap back) & click selection
     modal.querySelectorAll('[data-aw-mb-stkid]').forEach(stEl => {
       const startDrag = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
-        if (ev && ev.target && ((ev.target.closest && ev.target.closest('[data-aw-mb-stkbar]')) || (ev.target.getAttribute && (ev.target.getAttribute('data-aw-mb-stkrot') || ev.target.getAttribute('data-aw-mb-stksize') || ev.target.getAttribute('data-aw-mb-stkw') || ev.target.getAttribute('data-aw-mb-stkh') || ev.target.getAttribute('data-aw-mb-stkdel'))))) return;
+        if (ev && ev.target && ((ev.target.closest && ev.target.closest('[data-aw-mb-stkbar]')) || (ev.target.getAttribute && (ev.target.getAttribute('data-aw-mb-stkrot') || ev.target.getAttribute('data-aw-mb-stksize') || ev.target.getAttribute('data-aw-mb-stkdel'))))) return;
         const stId = stEl.getAttribute('data-aw-mb-stkid');
         if (!stId) return;
+        const ctrlEl = findCtrlEl(stId);
         const layer = stEl.parentElement;
         const hostBox = layer && layer.parentElement;
         const rect = hostBox && typeof hostBox.getBoundingClientRect === 'function' ? hostBox.getBoundingClientRect() : null;
@@ -6427,24 +6649,34 @@ function createMemoBookController(host, options) {
           renderBook();
           return;
         }
+        const foundNow = (loadMemoBook(host).stickers || []).find(x => x.id === stId);
+        const origX = foundNow && isFinite(Number(foundNow.xPct)) ? Number(foundNow.xPct) : (parseFloat(stEl.style.left) || 50);
+        const origY = foundNow && isFinite(Number(foundNow.yPct)) ? Number(foundNow.yPct) : (parseFloat(stEl.style.top) || 50);
         const pt0 = getPoint(ev);
         const startX = Number(pt0.clientX) || 0;
         const startY = Number(pt0.clientY) || 0;
         let moved = false;
-        let latestX = parseFloat(stEl.style.left) || 50;
-        let latestY = parseFloat(stEl.style.top) || 50;
+        let latestX = origX;
+        let latestY = origY;
 
         const onMove = mv => {
           const pt = getPoint(mv);
           const dx = (Number(pt.clientX) || startX) - startX;
           const dy = (Number(pt.clientY) || startY) - startY;
           if (!moved && Math.abs(dx) + Math.abs(dy) < 4) return;
-          if (!moved) setPanelDragGhost(modal, true);
+          if (mv && mv.preventDefault) mv.preventDefault();
+          if (!moved) {
+            setPanelDragGhost(modal, true);
+          }
           moved = true;
-          latestX = Math.max(4, Math.min(94, (((Number(pt.clientX) || startX) - rect.left) / rect.width) * 100));
-          latestY = Math.max(4, Math.min(94, (((Number(pt.clientY) || startY) - rect.top) / rect.height) * 100));
+          latestX = Math.max(2, Math.min(96, origX + (dx / rect.width) * 100));
+          latestY = Math.max(2, Math.min(96, origY + (dy / rect.height) * 100));
           stEl.style.left = `${latestX.toFixed(1)}%`;
           stEl.style.top = `${latestY.toFixed(1)}%`;
+          if (ctrlEl) {
+            ctrlEl.style.left = `${latestX.toFixed(1)}%`;
+            ctrlEl.style.top = `${latestY.toFixed(1)}%`;
+          }
         };
         const onUp = () => {
           setPanelDragGhost(modal, false);
@@ -6455,6 +6687,7 @@ function createMemoBookController(host, options) {
             doc.removeEventListener('touchend', onUp);
           }
           if (moved) {
+            MB._dragGuardUntil = Date.now() + 180;
             const curMemo = loadMemoBook(host);
             const found = (curMemo.stickers || []).find(x => x.id === stId);
             if (found) {
@@ -6469,7 +6702,7 @@ function createMemoBookController(host, options) {
         if (typeof doc.addEventListener === 'function') {
           doc.addEventListener('mousemove', onMove);
           doc.addEventListener('mouseup', onUp);
-          doc.addEventListener('touchmove', onMove);
+          doc.addEventListener('touchmove', onMove, { passive: false });
           doc.addEventListener('touchend', onUp);
         }
       };
@@ -6552,11 +6785,21 @@ function createMemoBookController(host, options) {
       modal.setAttribute('data-aw-ignore', '1');
       (doc.body || doc.documentElement).appendChild(modal);
       modal.onclick = ev => {
-        if (ev && ev.target === modal) closeBook();
+        if (MB._dragGuardUntil && Date.now() < MB._dragGuardUntil) return;
+        const t = ev && ev.target;
+        const isOutside = !t || t === modal || (t.getAttribute && t.getAttribute('data-aw-mb-desk') === '1');
+        if (isOutside) closeBook();
       };
     }
     MB.bookModal = modal;
     syncThemeTo(modal, doc);
+    if (typeof opts.getBookSize === 'function' && modal.style && typeof modal.style.setProperty === 'function') {
+      const sz = opts.getBookSize() || {};
+      if (sz.widthPct > 0) modal.style.setProperty('--aw-mb-desk-w', `${Math.max(55, Math.min(98, Number(sz.widthPct)))}vw`);
+      else if (typeof modal.style.removeProperty === 'function') modal.style.removeProperty('--aw-mb-desk-w');
+      if (sz.heightPct > 0) modal.style.setProperty('--aw-mb-desk-h', `${Math.max(40, Math.min(94, Number(sz.heightPct)))}vh`);
+      else if (typeof modal.style.removeProperty === 'function') modal.style.removeProperty('--aw-mb-desk-h');
+    }
 
     const data = getBookPages();
     const flatPages = [
@@ -6615,6 +6858,11 @@ function createMemoBookController(host, options) {
     const deskEl = modal.querySelector('[data-aw-mb-desk]');
     if (deskEl) {
       deskEl.onclick = ev => {
+        if (MB._dragGuardUntil && Date.now() < MB._dragGuardUntil) return;
+        if (ev && ev.target === deskEl) {
+          closeBook();
+          return;
+        }
         if (ev && ev.stopPropagation) ev.stopPropagation();
         const hitPanel = ev.target && ev.target.closest && (ev.target.closest('[data-aw-mb-panel]') || ev.target.closest('[data-aw-mb-act="toggle-panel"]'));
         const hitStk = ev.target && ev.target.closest && ev.target.closest('[data-aw-mb-stkid]');
@@ -7596,6 +7844,8 @@ function createMemoBookController(host, options) {
     MB.archiveMode = Boolean(optsOpen && optsOpen.archiveMode);
     MB.archiveMsg = '';
     const cleanName = String(termName || '').trim();
+    MB.hasPurpleGlow = false;
+    syncChatBarShareBadge(MB.chatBtn);
     if (cleanName) {
       const cat = typeof opts.getCatalog === 'function' ? opts.getCatalog() : null;
       const catEntry = cat && cat.byName && cat.byName[cleanName];
@@ -7810,53 +8060,18 @@ function createMemoBookController(host, options) {
     }
   }
 
+  function setPurpleGlow(on) {
+    MB.hasPurpleGlow = Boolean(on);
+    syncChatBarShareBadge(MB.chatBtn);
+  }
+
   function notifyNewUnlock(names, grantedPages) {
-    if (!isEnabled() || !Array.isArray(names) || !names.length) return;
-    const doc = MB.doc || findHostDoc();
-    if (!doc) return;
-    MB.doc = doc;
-    ensureMemoBookStyles(doc);
-    const targetName = names[0];
-    const openPageKey = (Array.isArray(grantedPages) && grantedPages[0]) ? grantedPages[0] : targetName;
-    let toast = MB.toastEl && MB.toastEl.isConnected ? MB.toastEl : doc.getElementById('__aw_memo_toast__');
-    if (!toast) {
-      toast = doc.createElement('div');
-      toast.id = '__aw_memo_toast__';
-      toast.setAttribute('data-aw-ignore', '1');
-      (doc.body || doc.documentElement).appendChild(toast);
-    }
-    MB.toastEl = toast;
-    MB.toastKind = 'unlock';
-    syncThemeTo(toast, doc);
-    const extra = names.length > 1 ? ` 等 ${names.length} 项` : '';
-    toast.innerHTML = `<div class="aw-mb-toast-body" style="align-items:center;flex-wrap:wrap"><span>📓 新收录「<b>${escMb(targetName)}</b>」${extra}，已为你递来新纸页，要写入手札吗？</span>
-      <button type="button" class="aw-mb-action-link" data-aw-mt-open="1">打开手札</button>
-      <button type="button" style="background:transparent;border:none;cursor:pointer;opacity:0.65;color:inherit;font-size:12px" data-aw-mt-close="1">✕</button></div>`;
-    toast.style.display = 'flex';
-    const openBtn = toast.querySelector('[data-aw-mt-open]');
-    if (openBtn) {
-      openBtn.onclick = ev => {
-        if (ev && ev.stopPropagation) ev.stopPropagation();
-        toast.style.display = 'none';
-        MB.toastKind = '';
-        openBook(openPageKey);
-      };
-    }
-    const closeBtn = toast.querySelector('[data-aw-mt-close]');
-    if (closeBtn) {
-      closeBtn.onclick = ev => {
-        if (ev && ev.stopPropagation) ev.stopPropagation();
-        toast.style.display = 'none';
-        MB.toastKind = '';
-      };
-    }
-    if (MB.toastTimer) clearTimeout(MB.toastTimer);
-    MB.toastTimer = setTimeout(() => {
-      if (toast && MB.toastKind === 'unlock') {
-        toast.style.display = 'none';
-        MB.toastKind = '';
-      }
-    }, 6500);
+    if (!isEnabled()) return;
+    const hasHits = Array.isArray(names) && names.length > 0;
+    const hasPages = Array.isArray(grantedPages) && grantedPages.length > 0;
+    if (!hasHits && !hasPages) return;
+    // Never auto-open the diary or pop blocking unlock toasts; calmly light up the bottom-left purple peeking-paper icon!
+    setPurpleGlow(true);
   }
 
   function refresh() {
@@ -7901,6 +8116,7 @@ function createMemoBookController(host, options) {
     openBook,
     closeBook,
     notifyNewUnlock,
+    setPurpleGlow,
     destroy
   };
 }
@@ -9512,6 +9728,93 @@ function createTextFloatController(host, options) {
 const IMG_W = 4864;
 const IMG_H = 2774;
 const PREFS_KEY = '__astaria_weather_prefs__';
+const DEFAULT_GH_REPO = 'danxiaoniao-glitch/danhuang-astaria-weather';
+const AUTHOR_DISCORD_URL = 'https://discord.com/channels/@danhuangniaopai';
+const AW_CHANGELOG_CUR_KEY = '__astaria_weather_changelog_cur__';
+const AW_CHANGELOG_PREV_KEY = '__astaria_weather_changelog_prev__';
+// If author deploys a FormSubmit anonymous token ID or Worker URL, paste here without exposing personal email in plaintext:
+const FEEDBACK_ENDPOINT = '';
+
+const BUILT_IN_INSTALL_NOTICE_MD = [
+  '### 版本安装须知',
+  '> 本拓展的所有前端视觉与交互模块均采用**独立解耦设计**：你可以随时在右上角「前端模块总控」关闭任意或全部前端界面（地图视图、正文浮窗、图鉴入口、天象手札本）。',
+  '> 关闭视觉界面**不会影响**世界书注入、底层天气演算、`<weather_current>` 同步与剧情运行。请根据设备性能与个人阅读习惯**量力而行、按需开启**。'
+].join('\n');
+
+const BUILT_IN_CHANGELOG_MD = [
+  '## v1.3.3 更新内容（2026-11-28）',
+  '### 1. 云端热更全面兼容免 Tag 上传 + 内置公告支持母版编辑',
+  '- 永久绑定官方仓库 `danxiaoniao-glitch/danhuang-astaria-weather`，兼容 `@main` 目录下的 `阿斯塔利亚 · 世界天象预报 vX.X.X.json` 与 `dist/astaria-weather.bundle.js` 自动拉取。',
+  '- 更新公告弹窗支持 Markdown 渲染与顶部常驻「版本安装须知」，支持直接进入编辑并设为当前公告母版、还原上一次公告与复制 Markdown。',
+  '### 2. 图鉴「权重降低」与天象手札真图层分离',
+  '- 针对“天帷大彗”等高频跨月天象，总图鉴新增 **权重降低**（降至极低随机权重，保留图鉴完整阅读，顶栏支持筛选 `已降权(N)` 或 `全部恢复权重`）。',
+  '- 手札贴纸与文字框实现真图层分离：选中控制框与底部调节栏独立悬浮在最高层，不再破坏真实前后叠放顺序；`▲` / `▼` 支持跨层清晰调序，图片保留无损原图。',
+  '- 取消正文结束自动弹窗与开局强行写入，「手札自动收录」默认关闭，新风物仅以左下角紫色漏纸角标静默提醒。',
+  '### 3. 界面统一与多分区反馈直达',
+  '- 统一「前端模块总控」内手札宽高调节滑条样式（与「天象视图调节」一致），清理多余彩色图标。',
+  '- 折叠式反馈窗口扩展为 `使用 Bug / 优化建议 / 天象灵感 / 授权联系 / 其他反馈`，支持前往作者 Discord、复制规范报告或提交至 GitHub Issues。',
+  '',
+  '---',
+  '## v1.3.2 更新内容（2026-11-27）',
+  '- 新增手账「递给角色看」（纯文字估算 Token / 整页快照+防遮挡文字双模）、重复触发纸页收容筐、撕页销毁与 `???` 跨档新途纸页。',
+  '- 新增「Aa 字体/纸纹」单页独立定制、5 种纸页格式、自定义导入字体/底图与单角三向自由拉伸。'
+].join('\n');
+
+function renderMiniMarkdown(md) {
+  const inlineFmt = raw => {
+    let s = esc(raw);
+    s = s.replace(/`([^`]+)`/g, (_, c) => `<code>${c}</code>`);
+    s = s.replace(/\*\*([^*]+)\*\*/g, (_, b) => `<strong>${b}</strong>`);
+    return s;
+  };
+  const lines = String(md || '').replace(/\r\n?/g, '\n').split('\n');
+  const out = [];
+  let inUl = false;
+  const closeUl = () => { if (inUl) { out.push('</ul>'); inUl = false; } };
+  for (const line of lines) {
+    const t = line.trim();
+    if (!t) { closeUl(); continue; }
+    if (/^---+$/.test(t)) { closeUl(); out.push('<hr>'); continue; }
+    if (t.startsWith('### ')) { closeUl(); out.push(`<h3>${inlineFmt(t.slice(4))}</h3>`); continue; }
+    if (t.startsWith('## ')) { closeUl(); out.push(`<h2>${inlineFmt(t.slice(3))}</h2>`); continue; }
+    if (t.startsWith('# ')) { closeUl(); out.push(`<h2>${inlineFmt(t.slice(2))}</h2>`); continue; }
+    if (t.startsWith('> ')) { closeUl(); out.push(`<blockquote>${inlineFmt(t.slice(2))}</blockquote>`); continue; }
+    if (t.startsWith('- ') || t.startsWith('* ')) {
+      if (!inUl) { out.push('<ul>'); inUl = true; }
+      out.push(`<li>${inlineFmt(t.slice(2))}</li>`);
+      continue;
+    }
+    closeUl();
+    out.push(`<p>${inlineFmt(t)}</p>`);
+  }
+  closeUl();
+  return out.join('');
+}
+
+const BUILT_IN_CHANGELOGS = [
+  {
+    version: 'v1.3.3',
+    date: '2026-11-28',
+    title: '体验大修、黑名单降频、手札无损原图与云端热更常态化',
+    items: [
+      '「云端版本热更」永久挂载官方仓库（danxiaoniao-glitch/danhuang-astaria-weather），玩家无需手填链接，在「⚙ 模块总控」里改版本号即可拉取新版。',
+      '「📜 内置更新公告弹窗」：在「⚙ 前端模块总控」直接点击即可上下滑动查看当前版本更新日志。',
+      '「🚫 主动拉黑（极低频保留图鉴）」：针对“天帷大彗”等高频天象，可在总图鉴内一键主动拉黑（降至约 4% 极低权重，图鉴仍完整显示，并支持“一键全部放出”）。',
+      '「手札无损原图 & 图层优先级 & 零闪回拖拽」：上传/粘贴图片保留原图画质不模糊；选中贴纸面板永远置于最上层不被遮挡；新增 顶/▲/▼/底 图层控制；修复拖拽贴纸边缘时突然闪回偏移的 bug。',
+      '「📱 手机端防占满 & 空白关闭 & 紫色手札提示」：在「⚙ 模块总控」支持自由拖动调节手札本宽高；手机默认不再铺满全屏，轻点手札外空白即可直接关闭；取消正文结束自动弹日记与强制自动写入，仅在左下角点亮紫色带漏纸角标手札图标。',
+      '「📬 折叠式问题反馈窗口」：在「⚙ 模块总控」底部集成带分区与固定格式模板的反馈箱，支持选传多张截图、一键复制规范格式报告或直投仓库追踪。'
+    ]
+  },
+  {
+    version: 'v1.3.2',
+    date: '2026-11-27',
+    title: '递给角色看、纸页收容筐、撕页销毁与单角三向排版',
+    items: [
+      '新增手账「递给角色看」（纯文字估算 Token / 整页快照+防遮挡文字双模）、重复触发纸页收容筐、撕页销毁与「???」跨档新途纸页。',
+      '新增「Aa 字体/纸纹」单页独立定制、5 种纸页格式、自定义导入字体/底图、工具栏去杂乱表情与右下角单柄三向拉伸 + 字号直输。'
+    ]
+  }
+];
 
 const VEIL_PALETTE = {
   snow: 'rgba(125, 211, 252, 0.20)',
@@ -9597,7 +9900,22 @@ function createMapUiController(host, options) {
     modTextFloat: true,
     modCodexEntry: true,
     modMemoBook: true,
+    modMemoAutoCollect: false,
+    memoWidthPct: 0,
+    memoHeightPct: 0,
     cdnStatusMsg: '',
+    changelogOpen: false,
+    changelogModal: null,
+    changelogEditMode: false,
+    changelogDraft: '',
+    changelogStatusMsg: '',
+    feedbackOpen: false,
+    feedbackCategory: 'bug',
+    feedbackBody: '',
+    feedbackExpect: '',
+    feedbackContact: '',
+    feedbackImages: [],
+    feedbackStatusMsg: '',
     _lastCxFilterSig: '',
     devForm: null,
     showMageTuner: false,
@@ -9674,6 +9992,13 @@ function createMapUiController(host, options) {
       if (typeof o.modTextFloat === 'boolean') UI.modTextFloat = o.modTextFloat;
       if (typeof o.modCodexEntry === 'boolean') UI.modCodexEntry = o.modCodexEntry;
       if (typeof o.modMemoBook === 'boolean') UI.modMemoBook = o.modMemoBook;
+      if (typeof o.modMemoAutoCollect === 'boolean') UI.modMemoAutoCollect = o.modMemoAutoCollect;
+      if (typeof o.memoWidthPct === 'number' && isFinite(o.memoWidthPct)) {
+        UI.memoWidthPct = o.memoWidthPct <= 0 ? 0 : Math.max(55, Math.min(98, Math.round(o.memoWidthPct)));
+      }
+      if (typeof o.memoHeightPct === 'number' && isFinite(o.memoHeightPct)) {
+        UI.memoHeightPct = o.memoHeightPct <= 0 ? 0 : Math.max(40, Math.min(94, Math.round(o.memoHeightPct)));
+      }
       if (typeof o.covenantSigned === 'boolean') UI.covenantSigned = o.covenantSigned;
     } catch (e) { /* ignore */ }
   }
@@ -9700,6 +10025,9 @@ function createMapUiController(host, options) {
         modTextFloat: UI.modTextFloat,
         modCodexEntry: UI.modCodexEntry,
         modMemoBook: UI.modMemoBook,
+        modMemoAutoCollect: UI.modMemoAutoCollect,
+        memoWidthPct: UI.memoWidthPct,
+        memoHeightPct: UI.memoHeightPct,
         covenantSigned: UI.covenantSigned
       }));
     } catch (e) { /* ignore */ }
@@ -10456,7 +10784,8 @@ function createMapUiController(host, options) {
       }
       #__aw_modules_pop__ {
         position: absolute; top: 44px; right: 10px; z-index: 8940;
-        width: min(272px, calc(100% - 20px));
+        width: min(312px, calc(100% - 20px));
+        max-height: min(76vh, 540px); overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
         border: 1px solid var(--theme-card-border, rgba(130, 100, 62, 0.58));
         border-radius: 10px;
         background: color-mix(in srgb, var(--theme-card-bg, rgba(248, 241, 226, 0.98)) 97%, transparent);
@@ -10465,6 +10794,61 @@ function createMapUiController(host, options) {
         box-shadow: 0 10px 28px rgba(0,0,0,0.36);
         backdrop-filter: blur(7px);
         pointer-events: auto; padding: 9px 11px;
+      }
+      #__aw_changelog_modal__ {
+        position: fixed; inset: 0; z-index: 99993; display: none; align-items: center; justify-content: center;
+        padding: 16px; background: rgba(14, 11, 8, 0.34); backdrop-filter: blur(2px);
+        font-family: "Noto Sans SC", "Microsoft YaHei", sans-serif;
+      }
+      .aw-changelog-card {
+        width: min(560px, 92vw); max-height: min(76vh, 580px); display: flex; flex-direction: column;
+        border-radius: 12px; border: 1.5px solid var(--theme-card-border, rgba(130, 100, 62, 0.65));
+        background: var(--theme-card-bg, rgba(248, 241, 226, 0.98));
+        color: var(--theme-text-primary, #2b2015);
+        box-shadow: 0 18px 46px rgba(0, 0, 0, 0.38); overflow: hidden;
+      }
+      .aw-changelog-head {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        padding: 10px 14px; border-bottom: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 45%, transparent);
+      }
+      .aw-changelog-body {
+        flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 12px 15px; font-size: 11.5px; line-height: 1.68;
+      }
+      .aw-notice-pin {
+        margin-bottom: 12px; padding: 8px 11px; border-radius: 8px;
+        border: 1px solid color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 35%, transparent);
+        background: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 7%, transparent);
+      }
+      .aw-md-view h2 { font-size: 13px; margin: 10px 0 5px; color: var(--theme-primary-bg, #8b3a2b); }
+      .aw-md-view h3 { font-size: 12px; margin: 8px 0 4px; color: var(--theme-text-primary, #2b2015); }
+      .aw-md-view p { margin: 4px 0; }
+      .aw-md-view ul { margin: 4px 0 8px; padding-left: 18px; }
+      .aw-md-view li { margin-bottom: 4px; }
+      .aw-md-view blockquote {
+        margin: 4px 0; padding: 4px 9px; border-left: 3px solid var(--theme-primary-bg, #8b3a2b);
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.08)) 70%, transparent);
+        border-radius: 4px; font-size: 11px;
+      }
+      .aw-md-view code {
+        padding: 1px 4px; border-radius: 4px; font-family: Consolas, monospace; font-size: 10.5px;
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.14)) 85%, transparent);
+      }
+      .aw-md-view hr { border: none; border-top: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 45%, transparent); margin: 10px 0; }
+      .aw-changelog-foot {
+        display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 8px 14px;
+        border-top: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 45%, transparent);
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.06)) 80%, transparent);
+      }
+      .aw-fb-box {
+        display: flex; flex-direction: column; gap: 5px; margin-top: 4px; padding: 7px 8px; border-radius: 8px;
+        border: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 42%, transparent);
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.08)) 70%, transparent);
+      }
+      .aw-fb-ta {
+        width: 100%; min-height: 54px; resize: vertical; box-sizing: border-box; padding: 4px 6px; border-radius: 6px;
+        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 45%, transparent);
+        background: color-mix(in srgb, var(--theme-card-bg, #fff) 84%, transparent);
+        color: var(--theme-text-primary, #2b2015); font: inherit; font-size: 10.5px;
       }
       .aw-mod-row {
         display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -10866,6 +11250,174 @@ function createMapUiController(host, options) {
     };
   }
 
+  function getChangelogStorage() {
+    try {
+      return (host && host.localStorage) || (UI.doc && UI.doc.defaultView && UI.doc.defaultView.localStorage) || (typeof localStorage !== 'undefined' ? localStorage : null);
+    } catch (e) { return null; }
+  }
+
+  function readChangelogStore(key, fallback) {
+    try {
+      const st = getChangelogStorage();
+      const v = st && st.getItem(key);
+      return v && String(v).trim() ? String(v) : fallback;
+    } catch (e) { return fallback; }
+  }
+
+  function writeChangelogStore(key, val) {
+    try {
+      const st = getChangelogStorage();
+      if (st && typeof st.setItem === 'function') st.setItem(key, String(val));
+    } catch (e) { /* ignore */ }
+  }
+
+  function formatFeedbackMarkdown(curVer) {
+    const catLabels = {
+      bug: '使用 Bug 反馈',
+      opt: '功能优化建议',
+      idea: '天象灵感投递',
+      auth: '授权 / 合作联系',
+      other: '其他综合反馈'
+    };
+    const catText = catLabels[UI.feedbackCategory] || '问题反馈';
+    const Win = (UI.doc && UI.doc.defaultView) || host;
+    const vw = (Win && Win.innerWidth) || 0;
+    const devSide = vw && vw <= 640 ? `手机端 (${vw}px)` : `桌面端 (${vw || '?'}px)`;
+    const lines = [
+      `## [${catText}] 《阿斯塔利亚 · 世界天象预报》 v${curVer}`,
+      `- 运行环境：${devSide}`,
+      `- 反馈分区：${catText}`,
+      UI.feedbackContact ? `- 反馈称呼/联系：${UI.feedbackContact}` : '',
+      `- 现象 / 内容描述：\n${UI.feedbackBody || '（未填写）'}`,
+      UI.feedbackExpect ? `- 补充说明 / 期待效果：\n${UI.feedbackExpect}` : '',
+      UI.feedbackImages.length ? `- 附带截图数量：${UI.feedbackImages.length} 张` : ''
+    ].filter(Boolean);
+    return lines.join('\n');
+  }
+
+  function renderChangelogModal() {
+    const doc = UI.doc;
+    if (!doc) return;
+    let cm = UI.changelogModal && UI.changelogModal.isConnected ? UI.changelogModal : doc.getElementById('__aw_changelog_modal__');
+    if (!UI.changelogOpen) {
+      if (cm && cm.style) cm.style.display = 'none';
+      return;
+    }
+    if (!cm) {
+      cm = doc.createElement('div');
+      cm.id = '__aw_changelog_modal__';
+      cm.setAttribute('data-aw-ignore', '1');
+      (doc.body || doc.documentElement).appendChild(cm);
+      cm.onclick = ev => {
+        if (ev && ev.target === cm) {
+          UI.changelogOpen = false;
+          UI.changelogEditMode = false;
+          renderChangelogModal();
+        }
+      };
+    }
+    UI.changelogModal = cm;
+    const curMd = readChangelogStore(AW_CHANGELOG_CUR_KEY, BUILT_IN_CHANGELOG_MD);
+    const prevMd = readChangelogStore(AW_CHANGELOG_PREV_KEY, '');
+    const pinHtml = `<div class="aw-notice-pin aw-md-view">${renderMiniMarkdown(BUILT_IN_INSTALL_NOTICE_MD)}</div>`;
+    const contentHtml = UI.changelogEditMode
+      ? `<textarea class="aw-fb-ta" data-aw-cl-editor="1" style="width:100%;box-sizing:border-box;min-height:210px;font-family:Consolas,'Noto Sans SC',monospace" placeholder="支持标准 Markdown 语法（## 标题、- 列表、**加粗**、> 引用）">${esc(UI.changelogDraft)}</textarea>`
+      : `<div class="aw-md-view" data-aw-cl-rendered="1">${renderMiniMarkdown(curMd)}</div>`;
+    const footBtns = UI.changelogEditMode
+      ? '<button type="button" class="aw-mod-toggle aw-mod-toggle--on" data-aw-cl-save="1">确定并设为当前公告母版</button><button type="button" class="aw-chip" data-aw-cl-cancel="1">取消</button>'
+      : `<button type="button" class="aw-chip" data-aw-cl-edit="1">编辑公告</button>${prevMd ? '<button type="button" class="aw-chip" data-aw-cl-restore="1">还原上一次公告</button>' : ''}<button type="button" class="aw-chip" data-aw-cl-copy="1">复制公告 Markdown</button>`;
+    cm.innerHTML = `<div class="aw-changelog-card" data-aw-cl-card="1">
+      <div class="aw-changelog-head">
+        <span style="font-weight:800;font-size:13px">版本更新公告</span>
+        <button type="button" class="aw-close-btn" data-aw-cl-close="1">✕</button>
+      </div>
+      <div class="aw-changelog-body">${pinHtml}${contentHtml}</div>
+      <div class="aw-changelog-foot">${footBtns}${UI.changelogStatusMsg ? `<span class="aw-note-muted" style="margin-left:auto">${esc(UI.changelogStatusMsg)}</span>` : ''}</div>
+    </div>`;
+    cm.style.display = 'flex';
+    const cBtn = cm.querySelector('[data-aw-cl-close]');
+    if (cBtn) {
+      cBtn.onclick = ev => {
+        ev.stopPropagation();
+        UI.changelogOpen = false;
+        UI.changelogEditMode = false;
+        renderChangelogModal();
+      };
+    }
+    const edTa = cm.querySelector('[data-aw-cl-editor]');
+    if (edTa) {
+      edTa.onclick = ev => ev.stopPropagation();
+      edTa.oninput = () => { UI.changelogDraft = edTa.value; };
+    }
+    const edBtn = cm.querySelector('[data-aw-cl-edit]');
+    if (edBtn) {
+      edBtn.onclick = ev => {
+        ev.stopPropagation();
+        UI.changelogDraft = readChangelogStore(AW_CHANGELOG_CUR_KEY, BUILT_IN_CHANGELOG_MD);
+        UI.changelogEditMode = true;
+        UI.changelogStatusMsg = '';
+        renderChangelogModal();
+      };
+    }
+    const cancelBtn = cm.querySelector('[data-aw-cl-cancel]');
+    if (cancelBtn) {
+      cancelBtn.onclick = ev => {
+        ev.stopPropagation();
+        UI.changelogEditMode = false;
+        UI.changelogStatusMsg = '';
+        renderChangelogModal();
+      };
+    }
+    const saveBtn = cm.querySelector('[data-aw-cl-save]');
+    if (saveBtn) {
+      saveBtn.onclick = ev => {
+        ev.stopPropagation();
+        const nextMd = String(UI.changelogDraft || '').trim();
+        if (!nextMd) {
+          UI.changelogStatusMsg = '公告内容不能为空';
+          renderChangelogModal();
+          return;
+        }
+        const beforeMd = readChangelogStore(AW_CHANGELOG_CUR_KEY, BUILT_IN_CHANGELOG_MD);
+        if (beforeMd !== nextMd) writeChangelogStore(AW_CHANGELOG_PREV_KEY, beforeMd);
+        writeChangelogStore(AW_CHANGELOG_CUR_KEY, nextMd);
+        UI.changelogEditMode = false;
+        UI.changelogStatusMsg = '已保存并设为当前公告母版';
+        renderChangelogModal();
+      };
+    }
+    const restoreBtn = cm.querySelector('[data-aw-cl-restore]');
+    if (restoreBtn) {
+      restoreBtn.onclick = ev => {
+        ev.stopPropagation();
+        const backup = readChangelogStore(AW_CHANGELOG_PREV_KEY, '');
+        if (!backup) return;
+        const current = readChangelogStore(AW_CHANGELOG_CUR_KEY, BUILT_IN_CHANGELOG_MD);
+        writeChangelogStore(AW_CHANGELOG_CUR_KEY, backup);
+        writeChangelogStore(AW_CHANGELOG_PREV_KEY, current);
+        UI.changelogStatusMsg = '已还原为上一次保存的公告版本';
+        renderChangelogModal();
+      };
+    }
+    const copyBtn = cm.querySelector('[data-aw-cl-copy]');
+    if (copyBtn) {
+      copyBtn.onclick = ev => {
+        ev.stopPropagation();
+        const mdTxt = readChangelogStore(AW_CHANGELOG_CUR_KEY, BUILT_IN_CHANGELOG_MD);
+        try {
+          const nav = (UI.doc && UI.doc.defaultView && UI.doc.defaultView.navigator) || (typeof navigator !== 'undefined' ? navigator : null);
+          if (nav && nav.clipboard && typeof nav.clipboard.writeText === 'function') {
+            nav.clipboard.writeText(mdTxt);
+            UI.changelogStatusMsg = '已复制当前公告 Markdown';
+          } else {
+            UI.changelogStatusMsg = '可点击「编辑公告」全选复制源码';
+          }
+        } catch (e) { UI.changelogStatusMsg = '可点击「编辑公告」全选复制源码'; }
+        renderChangelogModal();
+      };
+    }
+  }
+
   function renderModulesPop(forceRebuild) {
     const mp = UI.modulesPop;
     if (!mp) return;
@@ -10874,11 +11426,12 @@ function createMapUiController(host, options) {
       return;
     }
     mp.style.display = 'block';
+    const defaultRepo = String(opts.defaultCdnRepo || DEFAULT_GH_REPO);
     const cdnCfg = typeof opts.getCdnConfig === 'function'
       ? opts.getCdnConfig()
-      : { enabled: false, repo: '', targetVersion: opts.scriptVersion || '1.3.2', activeVersion: opts.scriptVersion || '1.3.2' };
-    const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || '1.3.2');
-    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.modCodexEntry}|${UI.modMemoBook}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}`;
+      : { enabled: false, repo: defaultRepo, targetVersion: opts.scriptVersion || '1.3.3', activeVersion: opts.scriptVersion || '1.3.3' };
+    const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || '1.3.3');
+    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.modCodexEntry}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${UI.memoWidthPct}|${UI.memoHeightPct}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackImages.length}|${UI.feedbackStatusMsg}`;
     if (!forceRebuild && mp._awKey === key) return;
     mp._awKey = key;
 
@@ -10886,7 +11439,8 @@ function createMapUiController(host, options) {
       ['map', '地图天象视图', '气象气泡、气候渲染、星穹条与预报模式', UI.modMapView],
       ['text', '正文天象浮窗', 'AI 正文专有天象词条高亮与随文解释卡', UI.modTextFloat],
       ['codex', '图鉴 Wiki 入口', '天象百科图鉴与天象创作台入口', UI.modCodexEntry],
-      ['memo', '天象手札本', '旅途天象备忘录书卷（关闭仅隐藏入口，已写内容永久保留）', UI.modMemoBook]
+      ['memo', '天象手札本', '旅途天象备忘录书卷（关闭仅隐藏入口，已写内容保留）', UI.modMemoBook],
+      ['memoAuto', '手札自动收录', '默认关闭：关闭时新天象仅点亮左下紫色图标，不强行建页', UI.modMemoAutoCollect]
     ];
 
     let html = '<div class="aw-card-head"><span style="font-weight:800;font-size:12px">⚙ 前端模块总控</span><button type="button" class="aw-close-btn" data-aw-mod-close="1">✕</button></div>';
@@ -10896,22 +11450,81 @@ function createMapUiController(host, options) {
         <button type="button" class="aw-mod-toggle ${on ? 'aw-mod-toggle--on' : ''}" data-aw-mod="${id}">${on ? '已开启' : '已关闭'}</button>
       </div>`;
     });
-    html += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:5px;margin-top:4px;padding-top:7px">
+
+    // MemoBook Window Size Adjustment (aligned visually with ⚙ 天象视图调节)
+    const wDisp = UI.memoWidthPct > 0 ? `${UI.memoWidthPct}%` : '默认(防占满)';
+    const hDisp = UI.memoHeightPct > 0 ? `${UI.memoHeightPct}%` : '默认(防占满)';
+    html += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:4px">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
-        <span class="aw-mod-name">✦ 云端热更新 (jsDelivr)</span>
-        <span style="font-size:10px;opacity:0.75">当前内核 v${esc(curVer)}</span>
+        <span class="aw-mod-name">手札窗口大小调节</span>
+        <button type="button" class="aw-chip" data-aw-mbsize-reset="1">恢复默认</button>
       </div>
-      <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
-        <label style="font-size:10px;opacity:0.8">版本号</label>
-        <input type="text" class="aw-codex-search" style="width:76px;flex:0 0 auto;padding:2px 6px;font-size:10.5px" data-aw-cdn-ver="1" value="${esc(cdnCfg.targetVersion || curVer)}" placeholder="1.3.2">
-        <input type="text" class="aw-codex-search" style="flex:1;min-width:118px;padding:2px 6px;font-size:10.5px" data-aw-cdn-repo="1" value="${esc(cdnCfg.repo || '')}" placeholder="GitHub仓库: 用户名/astaria-weather">
+      <div class="aw-set-row" style="border-top:none;padding:3px 0">
+        <div class="aw-set-head"><span>宽度</span><span class="aw-set-val">${esc(wDisp)}</span></div>
+        <input type="range" class="aw-slider" min="55" max="98" step="2" value="${UI.memoWidthPct > 0 ? UI.memoWidthPct : 86}" data-aw-mbsize-w="1">
       </div>
-      <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
-        <button type="button" class="aw-mod-toggle aw-mod-toggle--on" data-aw-cdn-apply="1">保存版本并热更</button>
-        <button type="button" class="aw-mod-toggle" data-aw-cdn-local="1">${cdnCfg.enabled ? '切回内置离线版' : '当前：内置离线'}</button>
+      <div class="aw-set-row" style="padding:3px 0">
+        <div class="aw-set-head"><span>高度</span><span class="aw-set-val">${esc(hDisp)}</span></div>
+        <input type="range" class="aw-slider" min="40" max="94" step="2" value="${UI.memoHeightPct > 0 ? UI.memoHeightPct : 62}" data-aw-mbsize-h="1">
       </div>
-      <div class="aw-mod-desc" data-aw-cdn-status="1">${esc(UI.cdnStatusMsg || (cdnCfg.enabled && cdnCfg.repo ? `已启用 jsDelivr 追踪 ${cdnCfg.repo}@${cdnCfg.targetVersion}，改版本号点热更即可` : '填写发布仓库并改版本号后，即可不重新导入脚本直接拉取新版'))}</div>
     </div>`;
+
+    // Version Changelog + jsDelivr One-Click Version Updater (Repo built-in by default!)
+    html += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:5px;margin-top:2px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
+        <span class="aw-mod-name">✦ 云端热更新与公告</span>
+        <button type="button" class="aw-chip" data-aw-open-changelog="1">查看更新公告</button>
+      </div>
+      <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
+        <label style="font-size:10px;opacity:0.8">目标版本</label>
+        <input type="text" class="aw-codex-search" style="width:76px;flex:0 0 auto;padding:2px 6px;font-size:10.5px" data-aw-cdn-ver="1" value="${esc(cdnCfg.targetVersion || curVer)}" placeholder="${esc(curVer)}">
+        <button type="button" class="aw-mod-toggle aw-mod-toggle--on" data-aw-cdn-apply="1">拉取更新</button>
+        <button type="button" class="aw-mod-toggle" data-aw-cdn-local="1">${cdnCfg.enabled ? '切回本地' : '当前:内置'}</button>
+      </div>
+      <details style="font-size:10px;opacity:0.78">
+        <summary style="cursor:pointer;user-select:none">已绑定官方仓库（高阶可展开改源） · 当前内核 v${esc(curVer)}</summary>
+        <input type="text" class="aw-codex-search" style="width:100%;box-sizing:border-box;margin-top:4px;padding:2px 6px;font-size:10px" data-aw-cdn-repo="1" value="${esc(cdnCfg.repo || defaultRepo)}" placeholder="用户名/仓库名">
+      </details>
+      <div class="aw-mod-desc" data-aw-cdn-status="1">${esc(UI.cdnStatusMsg || '输入目标版本号（如 ' + curVer + ' / 1.4.0）点拉取即可热更，兼容免 Tag 直传文件')}</div>
+    </div>`;
+
+    // Collapsible Player Feedback Drawer
+    const fbCats = [
+      ['bug', '使用 Bug'],
+      ['opt', '优化建议'],
+      ['idea', '天象灵感'],
+      ['auth', '授权联系'],
+      ['other', '其他反馈']
+    ].map(([id, lbl]) => `<button type="button" class="aw-chip ${UI.feedbackCategory === id ? 'aw-chip--on' : ''}" data-aw-fb-cat="${id}">${lbl}</button>`).join('');
+    const fbImgThumbs = UI.feedbackImages.map((img, idx) =>
+      `<span style="position:relative;display:inline-flex;width:36px;height:36px;border-radius:5px;overflow:hidden;border:1px solid rgba(130,100,62,0.45)"><img src="${esc(img.dataUrl)}" alt="截图" style="width:100%;height:100%;object-fit:cover"><button type="button" data-aw-fb-delimg="${idx}" style="position:absolute;top:0;right:0;padding:0 3px;font-size:9px;background:rgba(0,0,0,0.7);color:#fff;border:none;cursor:pointer">×</button></span>`
+    ).join('');
+
+    html += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:5px">
+      <button type="button" class="aw-cands-toggle" data-aw-fb-toggle="1">
+        <span class="aw-mod-name">问题反馈与交流窗口</span>
+        <span style="font-size:10px;opacity:0.75">${UI.feedbackOpen ? '收起 ▾' : '展开 ▸'}</span>
+      </button>
+      ${UI.feedbackOpen ? `<div class="aw-fb-box" data-aw-fb-panel="1">
+        <div style="display:flex;gap:4px;flex-wrap:wrap">${fbCats}</div>
+        <textarea class="aw-fb-ta" data-aw-fb-body="1" placeholder="【必填】描述遇到的问题、优化建议、天象灵感投稿或授权联系说明…">${esc(UI.feedbackBody)}</textarea>
+        <input type="text" class="aw-codex-search" style="width:100%;box-sizing:border-box;padding:3px 6px;font-size:10px" data-aw-fb-expect="1" value="${esc(UI.feedbackExpect)}" placeholder="期待修复后效果 / 灵感补充设定（选填）">
+        <input type="text" class="aw-codex-search" style="width:100%;box-sizing:border-box;padding:3px 6px;font-size:10px" data-aw-fb-contact="1" value="${esc(UI.feedbackContact)}" placeholder="你的称呼 / Discord 或 QQ 备注（选填）">
+        <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
+          <button type="button" class="aw-chip" data-aw-fb-pickimg="1">上传截图(${UI.feedbackImages.length}/4)</button>
+          ${fbImgThumbs}
+        </div>
+        <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
+          <button type="button" class="aw-mod-toggle aw-mod-toggle--on" data-aw-fb-dc="1">前往作者 Discord</button>
+          ${FEEDBACK_ENDPOINT ? '<button type="button" class="aw-mod-toggle aw-mod-toggle--on" data-aw-fb-send="1">直达投递</button>' : ''}
+          <button type="button" class="aw-mod-toggle" data-aw-fb-copy="1">复制规范报告</button>
+          <button type="button" class="aw-mod-toggle" data-aw-fb-gh="1">提交到 GitHub</button>
+        </div>
+        ${UI.feedbackStatusMsg ? `<div class="aw-mod-desc" style="color:var(--theme-primary-bg, #8b3a2b)">${esc(UI.feedbackStatusMsg)}</div>` : ''}
+        <div class="aw-mod-desc" style="font-size:9.5px;opacity:0.78">提示：建议先填写上方内容并点击「复制规范报告」，再跳转作者 Discord 或 GitHub 直接粘贴附带截图；恶意辱骂将直接屏蔽。</div>
+      </div>` : ''}
+    </div>`;
+
     html += '<div class="aw-note-muted" style="margin-top:6px;padding-top:5px;border-top:1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent);font-size:10px">✦ 底层天气演算、&lt;weather_current&gt; 注入与 &lt;tp&gt; 同步永久静默运行，不受界面开关影响。</div>';
     mp.innerHTML = html;
 
@@ -10924,6 +11537,48 @@ function createMapUiController(host, options) {
         renderModulesPop(true);
       };
     }
+    const clBtn = mp.querySelector('[data-aw-open-changelog]');
+    if (clBtn) {
+      clBtn.onclick = ev => {
+        ev.stopPropagation();
+        UI.changelogOpen = true;
+        renderChangelogModal();
+      };
+    }
+    const mbWInp = mp.querySelector('[data-aw-mbsize-w]');
+    const mbHInp = mp.querySelector('[data-aw-mbsize-h]');
+    const mbReset = mp.querySelector('[data-aw-mbsize-reset]');
+    if (mbWInp) {
+      mbWInp.onclick = ev => ev.stopPropagation();
+      mbWInp.oninput = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        UI.memoWidthPct = Math.max(55, Math.min(98, Math.round(Number(mbWInp.value) || 86)));
+        savePrefs();
+        if (typeof opts.onMemoSizeChanged === 'function') opts.onMemoSizeChanged();
+        renderModulesPop(true);
+      };
+    }
+    if (mbHInp) {
+      mbHInp.onclick = ev => ev.stopPropagation();
+      mbHInp.oninput = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        UI.memoHeightPct = Math.max(40, Math.min(94, Math.round(Number(mbHInp.value) || 62)));
+        savePrefs();
+        if (typeof opts.onMemoSizeChanged === 'function') opts.onMemoSizeChanged();
+        renderModulesPop(true);
+      };
+    }
+    if (mbReset) {
+      mbReset.onclick = ev => {
+        ev.stopPropagation();
+        UI.memoWidthPct = 0;
+        UI.memoHeightPct = 0;
+        savePrefs();
+        if (typeof opts.onMemoSizeChanged === 'function') opts.onMemoSizeChanged();
+        renderModulesPop(true);
+      };
+    }
+
     const verInp = mp.querySelector('[data-aw-cdn-ver]');
     const repoInp = mp.querySelector('[data-aw-cdn-repo]');
     if (verInp) verInp.onclick = ev => ev.stopPropagation();
@@ -10933,12 +11588,7 @@ function createMapUiController(host, options) {
       applyCdnBtn.onclick = async ev => {
         ev.stopPropagation();
         const ver = verInp ? String(verInp.value || '').trim() : curVer;
-        const repo = repoInp ? String(repoInp.value || '').trim() : '';
-        if (!repo || !repo.includes('/')) {
-          UI.cdnStatusMsg = '请先填写「用户名/仓库名」后再开启云端热更';
-          renderModulesPop(true);
-          return;
-        }
+        const repo = (repoInp ? String(repoInp.value || '').trim() : '') || String(cdnCfg.repo || defaultRepo);
         UI.cdnStatusMsg = `正在从 jsDelivr 拉取 ${ver || curVer}...`;
         renderModulesPop(true);
         if (typeof opts.applyCdnUpdate === 'function') {
@@ -10963,6 +11613,147 @@ function createMapUiController(host, options) {
         renderModulesPop(true);
       };
     }
+    const fbToggle = mp.querySelector('[data-aw-fb-toggle]');
+    if (fbToggle) {
+      fbToggle.onclick = ev => {
+        ev.stopPropagation();
+        UI.feedbackOpen = !UI.feedbackOpen;
+        renderModulesPop(true);
+      };
+    }
+    if (UI.feedbackOpen) {
+      mp.querySelectorAll('[data-aw-fb-cat]').forEach(cb => {
+        cb.onclick = ev => {
+          ev.stopPropagation();
+          UI.feedbackCategory = cb.getAttribute('data-aw-fb-cat') || 'bug';
+          renderModulesPop(true);
+        };
+      });
+      const fbBodyInp = mp.querySelector('[data-aw-fb-body]');
+      const fbExpInp = mp.querySelector('[data-aw-fb-expect]');
+      const fbConInp = mp.querySelector('[data-aw-fb-contact]');
+      if (fbBodyInp) {
+        fbBodyInp.onclick = ev => ev.stopPropagation();
+        fbBodyInp.oninput = () => { UI.feedbackBody = fbBodyInp.value || ''; };
+      }
+      if (fbExpInp) {
+        fbExpInp.onclick = ev => ev.stopPropagation();
+        fbExpInp.oninput = () => { UI.feedbackExpect = fbExpInp.value || ''; };
+      }
+      if (fbConInp) {
+        fbConInp.onclick = ev => ev.stopPropagation();
+        fbConInp.oninput = () => { UI.feedbackContact = fbConInp.value || ''; };
+      }
+      const fbPick = mp.querySelector('[data-aw-fb-pickimg]');
+      if (fbPick && UI.doc) {
+        fbPick.onclick = ev => {
+          ev.stopPropagation();
+          const inp = UI.doc.createElement('input');
+          inp.type = 'file';
+          inp.accept = 'image/*';
+          inp.multiple = true;
+          inp.style.display = 'none';
+          inp.onchange = () => {
+            const files = Array.from(inp.files || []).slice(0, Math.max(0, 4 - UI.feedbackImages.length));
+            if (!files.length || typeof FileReader === 'undefined') return;
+            let rem = files.length;
+            files.forEach(file => {
+              const fr = new FileReader();
+              fr.onload = () => {
+                UI.feedbackImages.push({ file, dataUrl: String(fr.result || ''), name: file.name || 'screenshot.png' });
+                if (--rem <= 0) renderModulesPop(true);
+              };
+              fr.onerror = () => { if (--rem <= 0) renderModulesPop(true); };
+              fr.readAsDataURL(file);
+            });
+          };
+          (UI.doc.body || UI.doc.documentElement).appendChild(inp);
+          if (typeof inp.click === 'function') inp.click();
+          setTimeout(() => { try { if (inp.remove) inp.remove(); } catch (e) { /* ignore */ } }, 1200);
+        };
+      }
+      mp.querySelectorAll('[data-aw-fb-delimg]').forEach(db => {
+        db.onclick = ev => {
+          ev.stopPropagation();
+          const idx = Number(db.getAttribute('data-aw-fb-delimg'));
+          if (isFinite(idx)) UI.feedbackImages.splice(idx, 1);
+          renderModulesPop(true);
+        };
+      });
+      const fbCopy = mp.querySelector('[data-aw-fb-copy]');
+      if (fbCopy) {
+        fbCopy.onclick = ev => {
+          ev.stopPropagation();
+          const md = formatFeedbackMarkdown(curVer);
+          try {
+            const nav = (UI.doc && UI.doc.defaultView && UI.doc.defaultView.navigator) || (typeof navigator !== 'undefined' ? navigator : null);
+            if (nav && nav.clipboard && typeof nav.clipboard.writeText === 'function') {
+              nav.clipboard.writeText(md);
+              UI.feedbackStatusMsg = '已复制规范反馈模板，可直接粘贴发给作者 ✓';
+            } else {
+              UI.feedbackStatusMsg = '已生成规范文本：请在开发工具或文本区复制';
+            }
+          } catch (e) {
+            UI.feedbackStatusMsg = '请手动复制内容';
+          }
+          renderModulesPop(true);
+        };
+      }
+      const fbDc = mp.querySelector('[data-aw-fb-dc]');
+      if (fbDc) {
+        fbDc.onclick = ev => {
+          ev.stopPropagation();
+          try {
+            const Win = (UI.doc && UI.doc.defaultView) || host;
+            if (Win && typeof Win.open === 'function') Win.open(AUTHOR_DISCORD_URL, '_blank', 'noopener');
+            UI.feedbackStatusMsg = '已打开作者 Discord 页面（可点击「复制规范报告」粘贴发送）';
+          } catch (e) {
+            UI.feedbackStatusMsg = '请前往 Discord：' + AUTHOR_DISCORD_URL;
+          }
+          renderModulesPop(true);
+        };
+      }
+      const fbGh = mp.querySelector('[data-aw-fb-gh]');
+      if (fbGh) {
+        fbGh.onclick = ev => {
+          ev.stopPropagation();
+          const repoSlug = (cdnCfg && cdnCfg.repo) || defaultRepo;
+          const title = encodeURIComponent(`[${UI.feedbackCategory}] ${(UI.feedbackBody || '反馈').slice(0, 36)}`);
+          const body = encodeURIComponent(formatFeedbackMarkdown(curVer));
+          const issueUrl = `https://github.com/${repoSlug}/issues/new?title=${title}&body=${body}`;
+          try {
+            const Win = (UI.doc && UI.doc.defaultView) || host;
+            if (Win && typeof Win.open === 'function') Win.open(issueUrl, '_blank', 'noopener');
+            UI.feedbackStatusMsg = '已打开反馈提交页（可直接拖拽/粘贴已选截图）✓';
+          } catch (e) {
+            UI.feedbackStatusMsg = '请访问：' + issueUrl;
+          }
+          renderModulesPop(true);
+        };
+      }
+      const fbSend = mp.querySelector('[data-aw-fb-send]');
+      if (fbSend && FEEDBACK_ENDPOINT) {
+        fbSend.onclick = async ev => {
+          ev.stopPropagation();
+          UI.feedbackStatusMsg = '正在投递反馈...';
+          renderModulesPop(true);
+          try {
+            const fd = new FormData();
+            fd.append('category', UI.feedbackCategory);
+            fd.append('message', formatFeedbackMarkdown(curVer));
+            UI.feedbackImages.forEach((im, idx) => {
+              if (im && im.file) fd.append(`screenshot_${idx + 1}`, im.file, im.name || `shot_${idx + 1}.png`);
+            });
+            const ffn = (host && host.fetch) || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
+            const r = ffn ? await ffn(FEEDBACK_ENDPOINT, { method: 'POST', body: fd }) : null;
+            UI.feedbackStatusMsg = r && r.ok ? '已成功投递至开发者反馈箱，感谢建议！' : '投递未成功，可点「复制规范报告」或前往 GitHub 提交';
+          } catch (e) {
+            UI.feedbackStatusMsg = '网络异常，可点「复制规范报告」或前往 GitHub 提交';
+          }
+          renderModulesPop(true);
+        };
+      }
+    }
     mp.querySelectorAll('[data-aw-mod]').forEach(btn => {
       btn.onclick = ev => {
         ev.stopPropagation();
@@ -10981,6 +11772,8 @@ function createMapUiController(host, options) {
           if (!UI.modCodexEntry) UI.codexOpen = false;
         } else if (k === 'memo') {
           UI.modMemoBook = !UI.modMemoBook;
+        } else if (k === 'memoAuto') {
+          UI.modMemoAutoCollect = !UI.modMemoAutoCollect;
         }
         savePrefs();
         if (typeof opts.onModulePrefsChanged === 'function') {
@@ -10988,7 +11781,8 @@ function createMapUiController(host, options) {
             modMapView: UI.modMapView,
             modTextFloat: UI.modTextFloat,
             modCodexEntry: UI.modCodexEntry,
-            modMemoBook: UI.modMemoBook
+            modMemoBook: UI.modMemoBook,
+            modMemoAutoCollect: UI.modMemoAutoCollect
           });
         }
         renderAll(true);
@@ -12597,11 +13391,13 @@ function createMapUiController(host, options) {
     const entries = (cat && Array.isArray(cat.enabled)) ? cat.enabled : [];
     const codex = (typeof opts.getCodex === 'function' ? opts.getCodex() : null) || { unlocked: {} };
     const unlocked = codex.unlocked || {};
+    const blacklistArr = typeof opts.getBlacklist === 'function' ? (opts.getBlacklist() || []) : [];
+    const blacklistSet = new Set(blacklistArr);
     const curReg = snap && snap.currentRegion;
     const candMap = {};
     ((curReg && curReg.candidates) || []).forEach(c => { candMap[c.name] = c; });
 
-    const stateKey = `${entries.length}|${Object.keys(unlocked).length}|${curReg ? curReg.id : ''}|${((curReg && curReg.candidates) || []).length}|${UI.codexBrowseAll}|${UI.codexFilterStatus}|${UI.codexFilterTier}|${UI.codexSearch}|${UI.codexSelectedName}|${UI.codexTheme}|${UI.codexDevOpen}|${UI.codexCovenantOpen}|${UI.iconMode}`;
+    const stateKey = `${entries.length}|${Object.keys(unlocked).length}|${blacklistArr.join(',')}|${curReg ? curReg.id : ''}|${((curReg && curReg.candidates) || []).length}|${UI.codexBrowseAll}|${UI.codexFilterStatus}|${UI.codexFilterTier}|${UI.codexSearch}|${UI.codexSelectedName}|${UI.codexTheme}|${UI.codexDevOpen}|${UI.codexCovenantOpen}|${UI.iconMode}`;
     if (!forceRebuild && cm._awKey === stateKey) return;
     cm._awKey = stateKey;
 
@@ -12622,6 +13418,7 @@ function createMapUiController(host, options) {
       const cand = candMap[e.name];
       if (UI.codexFilterStatus === 'unlocked' && !isUnl) return false;
       if (UI.codexFilterStatus === 'here' && !cand) return false;
+      if (UI.codexFilterStatus === 'blacklisted' && !blacklistSet.has(e.name)) return false;
       if (searchLow) {
         const revealed = isUnl || Boolean(cand) || UI.codexBrowseAll;
         const hay = revealed ? `${e.name} ${e.summary} ${e.content}`.toLowerCase() : `${TIER_NAMES[e.tier] || ''} ${(e.regionIds || []).join(' ')}`.toLowerCase();
@@ -12725,13 +13522,16 @@ function createMapUiController(host, options) {
     shell.bodyDiv.setAttribute('class', 'aw-codex-body');
 
     // 2. Update Filter Chips ONLY (never touches <input data-aw-cx-search>)
-    const filterKey = `${UI.codexFilterStatus}|${UI.codexFilterTier}`;
+    const filterKey = `${UI.codexFilterStatus}|${UI.codexFilterTier}|${blacklistArr.length}`;
     if (shell.filterBtnsSpan._awKey !== filterKey) {
       shell.filterBtnsSpan._awKey = filterKey;
       let fHtml = '';
-      [['all', '全部'], ['here', '本区可遇'], ['unlocked', '已收录']].forEach(([id, lbl]) => {
+      [['all', '全部'], ['here', '本区可遇'], ['unlocked', '已收录'], ['blacklisted', `已降权(${blacklistArr.length})`]].forEach(([id, lbl]) => {
         fHtml += `<button type="button" class="aw-chip ${UI.codexFilterStatus === id ? 'aw-chip--on' : ''}" data-aw-cx-st="${id}">${lbl}</button>`;
       });
+      if (blacklistArr.length > 0 && typeof opts.clearBlacklist === 'function') {
+        fHtml += '<button type="button" class="aw-chip" data-aw-cx-unblockall="1" title="恢复所有降权天象的正常随机权重">全部恢复权重</button>';
+      }
       [['all', '全层级'], ['region', '大区'], ['celestial', '星穹'], ['micro', '微观'], ['mana', '魔力'], ['grace', '神恩'], ['sovereign', '尊位'], ['disaster', '灾厄']].forEach(([id, lbl]) => {
         fHtml += `<button type="button" class="aw-chip ${UI.codexFilterTier === id ? 'aw-chip--on' : ''}" data-aw-cx-tr="${id}">${lbl}</button>`;
       });
@@ -12744,6 +13544,13 @@ function createMapUiController(host, options) {
           renderCodexModal(true);
         };
       });
+      const unblockAllBtn = shell.filterBtnsSpan.querySelector('[data-aw-cx-unblockall]');
+      if (unblockAllBtn && typeof opts.clearBlacklist === 'function') {
+        unblockAllBtn.onclick = ev => {
+          ev.stopPropagation();
+          Promise.resolve(opts.clearBlacklist()).then(() => { renderCodexModal(true); });
+        };
+      }
       shell.filterBtnsSpan.querySelectorAll('[data-aw-cx-tr]').forEach(b => {
         b.onclick = ev => {
           ev.stopPropagation();
@@ -12767,6 +13574,7 @@ function createMapUiController(host, options) {
       filtered.forEach(e => {
         const unl = unlocked[e.name];
         const cand = candMap[e.name];
+        const isBlk = blacklistSet.has(e.name);
         const revealed = Boolean(unl || cand || UI.codexBrowseAll);
         const isSel = selected && selected.name === e.name;
         const itemCls = 'aw-codex-item' +
@@ -12774,9 +13582,11 @@ function createMapUiController(host, options) {
           (cand ? (cand.isHighProb ? ' aw-codex-item--high' : ' aw-codex-item--ok') : '') +
           (!revealed ? ' aw-codex-item--locked' : '');
 
-        const statusBadge = unl
-          ? '<span class="aw-tag-pill">★ 已收录</span>'
-          : (cand ? `<span class="${cand.isHighProb ? 'aw-cand-pill aw-cand-pill--high' : 'aw-cand-pill'}">${cand.isHighProb ? '◎ 高概率' : '◌ 可遇'} ${cand.probPct}%</span>` : '<span class="aw-note-muted">？ 未遇见</span>');
+        const statusBadge = isBlk
+          ? '<span class="aw-tag-pill" style="opacity:0.78">权重降低</span>'
+          : (unl
+            ? '<span class="aw-tag-pill">★ 已收录</span>'
+            : (cand ? `<span class="${cand.isHighProb ? 'aw-cand-pill aw-cand-pill--high' : 'aw-cand-pill'}">${cand.isHighProb ? '◎ 高概率' : '◌ 可遇'} ${cand.probPct}%</span>` : '<span class="aw-note-muted">？ 未遇见</span>'));
         const displayName = revealed ? e.name : `??? · 未知${TIER_NAMES[e.tier] || '天象'}`;
         bHtml += `<button type="button" class="${itemCls}" data-aw-cx-pick="${esc(e.name)}">${renderWeatherIcon(revealed ? e.iconKey : 'cloudy', UI.iconMode, 15)}<span style="flex:1;min-width:0"><b>${esc(displayName)}</b> <span class="aw-note-muted">[${esc(TIER_NAMES[e.tier] || e.tier)}]</span></span>${statusBadge}</button>`;
       });
@@ -12788,13 +13598,18 @@ function createMapUiController(host, options) {
     } else {
       const unl = unlocked[selected.name];
       const cand = candMap[selected.name];
+      const isBlkSel = blacklistSet.has(selected.name);
       const revealed = Boolean(unl || cand || UI.codexBrowseAll);
       const regNames = (selected.regionIds || []).map(id => (REGION_BY_ID[id] && REGION_BY_ID[id].shortName) || id);
       const regionHint = regNames.length >= 13 ? '全大陆广域' : (regNames.slice(0, 5).join('、') + (regNames.length > 5 ? ' 等地' : '') || '待探索');
       const monthHint = selected.months && selected.months.length ? `${selected.months.join('/')}月` : '全年皆可';
 
+      const blkBtnHtml = typeof opts.toggleBlacklist === 'function'
+        ? `<button type="button" class="aw-chip ${isBlkSel ? 'aw-chip--on' : ''}" data-aw-cx-blk="${esc(selected.name)}" title="保留图鉴展示但压低随机权重至极低频（约 4%），对天帷大彗等长周期天象尤佳">${isBlkSel ? '恢复权重' : '权重降低'}</button>`
+        : '';
+
       if (!revealed) {
-        bHtml += `<div class="aw-card-title">${renderWeatherIcon('cloudy', UI.iconMode, 18)}<span>??? · 未知${esc(TIER_NAMES[selected.tier] || '天象')}</span></div>`;
+        bHtml += `<div class="aw-card-title">${renderWeatherIcon('cloudy', UI.iconMode, 18)}<span>??? · 未知${esc(TIER_NAMES[selected.tier] || '天象')}</span><span style="margin-left:auto">${blkBtnHtml}</span></div>`;
         bHtml += `<div class="aw-lore-meta">
           <div><span class="aw-lore-chip">出没大区</span><span>${esc(regionHint)}</span></div>
           <div><span class="aw-lore-chip">时令窗口</span><span>${esc(monthHint)}</span></div>
@@ -12802,9 +13617,9 @@ function createMapUiController(host, options) {
         bHtml += '<div class="aw-lore-hook"><div class="aw-lore-lbl">⚑ 探索提示</div><div class="aw-lore-txt">在对应地带满足气象与时令条件、或身处高概率感应区即可自然点亮并收录本条目；也可点击右上「当前:探索图鉴」切至全览模式直接查阅。</div></div>';
       } else {
         const memoBtnHtml = (UI.modMemoBook && typeof opts.onOpenMemoBook === 'function')
-          ? `<button type="button" class="aw-chip" style="margin-left:auto" data-aw-cx-memo="${esc(selected.name)}" title="在天象手札本中书写此天象的旅途感想（零Token消耗）">✎ 记入天象手札</button>`
+          ? `<button type="button" class="aw-chip" data-aw-cx-memo="${esc(selected.name)}" title="在天象手札本中书写此天象的旅途感想（零Token消耗）">✎ 记入天象手札</button>`
           : '';
-        bHtml += `<div class="aw-card-title">${renderWeatherIcon(selected.iconKey, UI.iconMode, 18)}<span>${esc(selected.name)}</span><span class="aw-tag-pill">${esc(TIER_NAMES[selected.tier] || selected.tier)}</span>${memoBtnHtml}</div>`;
+        bHtml += `<div class="aw-card-title">${renderWeatherIcon(selected.iconKey, UI.iconMode, 18)}<span>${esc(selected.name)}</span><span class="aw-tag-pill">${esc(TIER_NAMES[selected.tier] || selected.tier)}</span><span style="margin-left:auto;display:inline-flex;gap:5px;flex-wrap:wrap">${blkBtnHtml}${memoBtnHtml}</span></div>`;
         if (unl) {
           bHtml += `<div class="aw-note-muted" style="margin-top:4px">★ 首次收录：${esc(unl.firstAt || '本存档')} · ${esc(unl.region || '阿斯塔利亚')}</div>`;
         } else if (cand) {
@@ -12823,6 +13638,14 @@ function createMapUiController(host, options) {
     const nextListEl = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('.aw-codex-list') : null;
     if (nextListEl && shouldKeepListScroll && prevListScroll > 0) {
       nextListEl.scrollTop = prevListScroll;
+    }
+    const blkBtn = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('[data-aw-cx-blk]') : null;
+    if (blkBtn && typeof opts.toggleBlacklist === 'function') {
+      blkBtn.onclick = ev => {
+        ev.stopPropagation();
+        const nm = blkBtn.getAttribute('data-aw-cx-blk') || '';
+        if (nm) Promise.resolve(opts.toggleBlacklist(nm)).then(() => { renderCodexModal(true); });
+      };
     }
     const memoJumpBtn = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('[data-aw-cx-memo]') : null;
     if (memoJumpBtn && typeof opts.onOpenMemoBook === 'function') {
@@ -13036,6 +13859,8 @@ function createMapUiController(host, options) {
     UI.destroyed = true;
     stopFxLoop();
     if (UI.mountedTimer) clearTimeout(UI.mountedTimer);
+    if (UI.changelogModal && typeof UI.changelogModal.remove === 'function') UI.changelogModal.remove();
+    UI.changelogModal = null;
     resetMap();
   }
 
@@ -13069,7 +13894,8 @@ const SEED_KEY = 'astaria_weather_seed';
 const ETERNAL_MODE_KEY = 'astaria_weather_eternal_mode';
 const AUTO_RELOAD_VER_KEY = '__astaria_weather_auto_reloaded_ver__';
 const CDN_CFG_KEY = '__astaria_weather_cdn_cfg__';
-const SCRIPT_VERSION = '1.3.2';
+const SCRIPT_VERSION = '1.3.3';
+const DEFAULT_CDN_REPO = 'danxiaoniao-glitch/danhuang-astaria-weather';
 const JSDELIVR_HOSTS = ['cdn.jsdelivr.net', 'testingcf.jsdelivr.net'];
 
 function getStorageSafe(host) {
@@ -13106,7 +13932,7 @@ function normalizeCdnRef(ver) {
 function loadCdnConfig(host) {
   const def = {
     enabled: false,
-    repo: (host && host.__ASTARIA_DEFAULT_CDN_REPO__) ? normalizeCdnRepo(host.__ASTARIA_DEFAULT_CDN_REPO__) : '',
+    repo: (host && host.__ASTARIA_DEFAULT_CDN_REPO__) ? normalizeCdnRepo(host.__ASTARIA_DEFAULT_CDN_REPO__) : DEFAULT_CDN_REPO,
     targetVersion: SCRIPT_VERSION,
     filePath: getDefaultBundleFile()
   };
@@ -13119,7 +13945,7 @@ function loadCdnConfig(host) {
     if (!obj || typeof obj !== 'object') return def;
     return {
       enabled: Boolean(obj.enabled),
-      repo: normalizeCdnRepo(obj.repo || def.repo),
+      repo: normalizeCdnRepo(obj.repo || def.repo) || DEFAULT_CDN_REPO,
       targetVersion: String(obj.targetVersion || def.targetVersion).trim() || def.targetVersion,
       filePath: String(obj.filePath || def.filePath).replace(/^\/+/, '') || def.filePath
     };
@@ -13131,7 +13957,7 @@ function loadCdnConfig(host) {
 function saveCdnConfig(host, patch) {
   const prev = loadCdnConfig(host);
   const next = Object.assign({}, prev, patch || {});
-  next.repo = normalizeCdnRepo(next.repo);
+  next.repo = normalizeCdnRepo(next.repo || DEFAULT_CDN_REPO) || DEFAULT_CDN_REPO;
   next.targetVersion = String(next.targetVersion || SCRIPT_VERSION).trim() || SCRIPT_VERSION;
   next.filePath = String(next.filePath || getDefaultBundleFile()).replace(/^\/+/, '');
   try {
@@ -13144,7 +13970,7 @@ function saveCdnConfig(host, patch) {
 }
 
 function buildJsdelivrUrls(cfg) {
-  const repo = normalizeCdnRepo(cfg && cfg.repo);
+  const repo = normalizeCdnRepo((cfg && cfg.repo) || DEFAULT_CDN_REPO);
   if (!repo || !repo.includes('/')) return [];
   const ref = normalizeCdnRef(cfg && cfg.targetVersion);
   const filePath = String((cfg && cfg.filePath) || getDefaultBundleFile()).replace(/^\/+/, '');
@@ -13161,10 +13987,53 @@ async function fetchAndRunCdnBundle(host, cfg, opts) {
   const fetcher = o.fetcher || h.fetch || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
   if (typeof fetcher !== 'function') return { ok: false, reason: 'no_fetch', message: '当前环境不支持 fetch 网络请求' };
 
+  // Build candidate URLs: primary Tag dist/*.bundle.js first, then main branch bundle / root JSON exports
+  const repo = normalizeCdnRepo((cfg && cfg.repo) || DEFAULT_CDN_REPO);
+  const rawVer = String((cfg && cfg.targetVersion) || SCRIPT_VERSION).trim();
+  const cleanVer = rawVer.replace(/^v/i, '');
+  const dottedVer = /^\d+\.\d+$/.test(cleanVer) ? (cleanVer + '.0') : '';
+  const verVariants = Array.from(new Set([cleanVer, dottedVer].filter(Boolean)));
+  const baseName = getDefaultBundleFile().replace(/^dist\//, '');
+  const isDevEd = typeof ASTARIA_EDITION !== 'undefined' && ASTARIA_EDITION === 'dev';
+  const edTag = isDevEd ? ' [开发版]' : '';
+  const tryUrls = urls.slice();
+  if (!o.fetcher && repo) {
+    const altRefs = Array.from(new Set(
+      [normalizeCdnRef(rawVer)]
+        .concat(verVariants.flatMap(v => ['v' + v, v]))
+        .concat(['main'])
+        .filter(Boolean)
+    ));
+    const altPaths = [getDefaultBundleFile(), baseName];
+    altRefs.forEach(rf => {
+      altPaths.forEach(fp => {
+        JSDELIVR_HOSTS.forEach(dom => {
+          const u = `https://${dom}/gh/${repo}@${rf}/${fp}`;
+          if (!tryUrls.includes(u)) tryUrls.push(u);
+        });
+      });
+    });
+    if (cleanVer && !/^(main|master)$/i.test(cleanVer)) {
+      const jsonCandidates = verVariants.flatMap(v => [
+        `阿斯塔利亚 · 世界天象预报${edTag} v${v}.json`,
+        `阿斯塔利亚 · 世界天象预报${edTag}v${v}.json`,
+        `阿斯塔利亚 · 世界天象预报 v${v}.json`,
+        `阿斯塔利亚 · 世界天象预报v${v}.json`
+      ]);
+      jsonCandidates.forEach(fname => {
+        const encName = encodeURIComponent(fname);
+        JSDELIVR_HOSTS.forEach(dom => {
+          const u = `https://${dom}/gh/${repo}@main/${encName}`;
+          if (!tryUrls.includes(u)) tryUrls.push(u);
+        });
+      });
+    }
+  }
+
   let lastErr = '';
   let fetchedCode = '';
   let fetchedFrom = '';
-  for (const url of urls) {
+  for (const url of tryUrls) {
     try {
       const fetchOpts = { cache: 'no-store' };
       if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
@@ -13176,11 +14045,17 @@ async function fetchAndRunCdnBundle(host, cfg, opts) {
         continue;
       }
       const ct = (res.headers && typeof res.headers.get === 'function') ? String(res.headers.get('content-type') || '') : '';
-      if (ct && !/^(application|text)\/(x-)?javascript|text\/plain/i.test(ct)) {
+      if (ct && !/^(application|text)\/(x-)?javascript|application\/json|text\/plain/i.test(ct)) {
         lastErr = `MIME 异常(${ct})`;
         continue;
       }
-      const txt = typeof res.text === 'function' ? await res.text() : '';
+      let txt = typeof res.text === 'function' ? await res.text() : '';
+      if (txt && txt.trim().startsWith('{')) {
+        try {
+          const parsed = JSON.parse(txt);
+          if (parsed && typeof parsed.content === 'string') txt = parsed.content;
+        } catch (e) { /* keep raw */ }
+      }
       if (!txt || txt.length < 80 || /^\s*</.test(txt)) {
         lastErr = '返回内容非有效 JS 脚本';
         continue;
@@ -13215,6 +14090,9 @@ async function fetchAndRunCdnBundle(host, cfg, opts) {
     const moduleUrl = URL.createObjectURL(blob);
     try {
       await import(moduleUrl);
+    } catch (impErr) {
+      // Fallback for WebViews whose CSP restricts blob: module imports
+      (0, eval)(fetchedCode);
     } finally {
       try { URL.revokeObjectURL(moduleUrl); } catch (e) { /* ignore */ }
     }
@@ -13537,6 +14415,17 @@ function bootAstariaWeather(host) {
     return out;
   }
 
+  function hasPlayerStartedStory(msgId) {
+    try {
+      const chat = h.SillyTavern && Array.isArray(h.SillyTavern.chat) ? h.SillyTavern.chat : null;
+      if (chat && chat.length > 0) {
+        const hasUser = chat.some(m => m && (m.is_user === true || m.role === 'user'));
+        if (!hasUser && (msgId === 0 || chat.length <= 1)) return false;
+      }
+    } catch (e) { /* ignore */ }
+    return true;
+  }
+
   function computeForMessage(msgId) {
     const statData = readStatData(msgId);
     const world = (statData && statData.世界) || {};
@@ -13547,6 +14436,7 @@ function bootAstariaWeather(host) {
     const aiTexts = readRecentAssistantMessages(msgId, 2);
     const chasedNames = extractChasedPhenomena(userTexts, STATE.catalog);
     const pins = loadChasePins(h);
+    const blacklistNames = loadBlacklist(h);
     return computeWorldWeather({
       seed,
       worldTime,
@@ -13555,6 +14445,7 @@ function bootAstariaWeather(host) {
       loreCatalog: STATE.catalog,
       eternalOverride: getEternalOverride(),
       chasedNames,
+      blacklistedNames: blacklistNames,
       chasePins: pins.items,
       msgId,
       mageBias: getMageBias(),
@@ -13572,9 +14463,29 @@ function bootAstariaWeather(host) {
       const aiTexts = readRecentAssistantMessages(msgId, 1);
       STATE.lastSnapshot = snap;
       saveWeatherToChat(h, msgId, snap);
-      const codexRes = recordCodexFromSnapshot(h, snap, { aiTexts, loreCatalog: STATE.catalog, msgId });
-      if (STATE.booted && codexRes && Array.isArray(codexRes.newlyUnlocked) && codexRes.newlyUnlocked.length && STATE.memoBookCtrl) {
-        STATE.memoBookCtrl.notifyNewUnlock(codexRes.newlyUnlocked, codexRes.newlyGrantedPages);
+      if (hasPlayerStartedStory(msgId)) {
+        const autoMintMemo = STATE.uiCtrl ? Boolean(STATE.uiCtrl.UI.modMemoAutoCollect) : false;
+        const codexRes = recordCodexFromSnapshot(h, snap, {
+          aiTexts,
+          loreCatalog: STATE.catalog,
+          msgId,
+          blacklistNames: loadBlacklist(h),
+          autoMintMemo
+        });
+        if (STATE.memoBookCtrl) {
+          const hasNovelHit = Boolean(
+            codexRes && (
+              (Array.isArray(codexRes.newlyUnlocked) && codexRes.newlyUnlocked.length) ||
+              (Array.isArray(codexRes.inboxAdded) && codexRes.inboxAdded.length) ||
+              codexRes.narrativeMatchedCount > 0 ||
+              (snap && snap.currentRegion && snap.currentRegion.special) ||
+              (snap && snap.localSurprise)
+            )
+          );
+          if (hasNovelHit) {
+            STATE.memoBookCtrl.setPurpleGlow(true);
+          }
+        }
       }
       if (STATE.uiCtrl) STATE.uiCtrl.notifyUpdated();
       if (STATE.textFloatCtrl) STATE.textFloatCtrl.scheduleScan(120);
@@ -13663,14 +14574,29 @@ function bootAstariaWeather(host) {
         await syncLatest(false);
         return res;
       },
+      getBlacklist: () => loadBlacklist(h),
+      toggleBlacklist: async (name) => {
+        const res = toggleBlacklist(h, name);
+        await syncLatest(false);
+        return res;
+      },
+      clearBlacklist: async () => {
+        const res = clearBlacklist(h);
+        await syncLatest(false);
+        return res;
+      },
       onModulePrefsChanged: () => {
         if (STATE.textFloatCtrl) STATE.textFloatCtrl.refresh();
+        if (STATE.memoBookCtrl) STATE.memoBookCtrl.refresh();
+      },
+      onMemoSizeChanged: () => {
         if (STATE.memoBookCtrl) STATE.memoBookCtrl.refresh();
       },
       onOpenMemoBook: (termName) => {
         if (STATE.memoBookCtrl) STATE.memoBookCtrl.openBook(termName);
       },
       scriptVersion: SCRIPT_VERSION,
+      defaultCdnRepo: DEFAULT_CDN_REPO,
       getCdnConfig: () => loadCdnConfig(h),
       applyCdnUpdate: async (patch) => {
         const nextCfg = saveCdnConfig(h, patch);
@@ -13698,6 +14624,7 @@ function bootAstariaWeather(host) {
         return '阿斯塔利亚存档';
       },
       getEnabled: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.modMemoBook : true),
+      getBookSize: () => (STATE.uiCtrl ? { widthPct: STATE.uiCtrl.UI.memoWidthPct, heightPct: STATE.uiCtrl.UI.memoHeightPct } : { widthPct: 0, heightPct: 0 }),
       getIconMode: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.iconMode : 'svg'),
       getThemeDoc: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.doc : null),
       onCodexChanged: () => {
@@ -13729,7 +14656,7 @@ function bootAstariaWeather(host) {
 
     try {
       TOP.__astariaWeatherDiag = () => ({
-        version: '1.3.2',
+        version: SCRIPT_VERSION,
         loreEntriesTotal: STATE.catalog.all.length,
         loreEntriesEnabled: STATE.catalog.enabled.length,
         latestMsgId: getLatestMessageId(),
@@ -13742,7 +14669,7 @@ function bootAstariaWeather(host) {
     } catch (e) { /* ignore */ }
 
     const editionLabel = (typeof ASTARIA_EDITION !== 'undefined' && ASTARIA_EDITION === 'dev') ? ' [开发版]' : '';
-    log(`阿斯塔利亚 · 世界天象预报${editionLabel} v1.3.2（作者：蛋黄鸟派）已启动，已扫描启用天象条目：` + STATE.catalog.enabled.length);
+    log(`阿斯塔利亚 · 世界天象预报${editionLabel} v${SCRIPT_VERSION}（作者：蛋黄鸟派）已启动，已扫描启用天象条目：` + STATE.catalog.enabled.length);
     scheduleInitialAutoReload(h);
   }
 

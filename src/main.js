@@ -1,0 +1,829 @@
+// Main TavernHelper Orchestrator for Astaria World Weather & Celestial Forecast
+
+const { scanActiveWorldbooks, parseLoreEntries } = require('./loreScanner');
+const { computeWorldWeather, extractChasedPhenomena } = require('./engine');
+const { saveWeatherToChat, ensureWeatherBridgeWorldbook, loadCodex, recordCodexFromSnapshot, loadChasePins, toggleChasePin, loadBlacklist, toggleBlacklist, clearBlacklist, loadMemoShare, clearMemoShare, VAR_MAGE_BIAS } = require('./bridge');
+const { createTextFloatController } = require('./textFloat');
+const { createMemoBookController } = require('./memoBook');
+const { createMapUiController } = require('./ui');
+
+const SEED_KEY = 'astaria_weather_seed';
+const ETERNAL_MODE_KEY = 'astaria_weather_eternal_mode';
+const AUTO_RELOAD_VER_KEY = '__astaria_weather_auto_reloaded_ver__';
+const CDN_CFG_KEY = '__astaria_weather_cdn_cfg__';
+const SCRIPT_VERSION = '1.3.3';
+const DEFAULT_CDN_REPO = 'danxiaoniao-glitch/danhuang-astaria-weather';
+const JSDELIVR_HOSTS = ['cdn.jsdelivr.net', 'testingcf.jsdelivr.net'];
+
+function getStorageSafe(host) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  try {
+    if (h.top && h.top.localStorage && typeof h.top.localStorage.getItem === 'function') return h.top.localStorage;
+  } catch (e) { /* ignore */ }
+  try {
+    if (h.localStorage && typeof h.localStorage.getItem === 'function') return h.localStorage;
+  } catch (e) { /* ignore */ }
+  try {
+    if (typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function') return localStorage;
+  } catch (e) { /* ignore */ }
+  return null;
+}
+
+function getDefaultBundleFile() {
+  return (typeof ASTARIA_EDITION !== 'undefined' && ASTARIA_EDITION === 'dev')
+    ? 'dist/astaria-weather.dev.bundle.js'
+    : 'dist/astaria-weather.bundle.js';
+}
+
+function normalizeCdnRepo(raw) {
+  return String(raw || '').trim().replace(/^https?:\/\/(?:github\.com|cdn\.jsdelivr\.net\/gh|testingcf\.jsdelivr\.net\/gh)\//i, '').replace(/^\/+|\/+$/g, '').split('@')[0];
+}
+
+function normalizeCdnRef(ver) {
+  const v = String(ver || '').trim();
+  if (!v) return 'v' + SCRIPT_VERSION;
+  if (/^(main|master|latest)$/i.test(v)) return v.toLowerCase() === 'latest' ? 'main' : v;
+  return v.startsWith('v') ? v : ('v' + v);
+}
+
+function loadCdnConfig(host) {
+  const def = {
+    enabled: false,
+    repo: (host && host.__ASTARIA_DEFAULT_CDN_REPO__) ? normalizeCdnRepo(host.__ASTARIA_DEFAULT_CDN_REPO__) : DEFAULT_CDN_REPO,
+    targetVersion: SCRIPT_VERSION,
+    filePath: getDefaultBundleFile()
+  };
+  try {
+    const st = getStorageSafe(host);
+    if (!st) return def;
+    const raw = st.getItem(CDN_CFG_KEY);
+    if (!raw) return def;
+    const obj = JSON.parse(raw);
+    if (!obj || typeof obj !== 'object') return def;
+    return {
+      enabled: Boolean(obj.enabled),
+      repo: normalizeCdnRepo(obj.repo || def.repo) || DEFAULT_CDN_REPO,
+      targetVersion: String(obj.targetVersion || def.targetVersion).trim() || def.targetVersion,
+      filePath: String(obj.filePath || def.filePath).replace(/^\/+/, '') || def.filePath
+    };
+  } catch (e) {
+    return def;
+  }
+}
+
+function saveCdnConfig(host, patch) {
+  const prev = loadCdnConfig(host);
+  const next = Object.assign({}, prev, patch || {});
+  next.repo = normalizeCdnRepo(next.repo || DEFAULT_CDN_REPO) || DEFAULT_CDN_REPO;
+  next.targetVersion = String(next.targetVersion || SCRIPT_VERSION).trim() || SCRIPT_VERSION;
+  next.filePath = String(next.filePath || getDefaultBundleFile()).replace(/^\/+/, '');
+  try {
+    const st = getStorageSafe(host);
+    if (st && typeof st.setItem === 'function') {
+      st.setItem(CDN_CFG_KEY, JSON.stringify(next));
+    }
+  } catch (e) { /* ignore */ }
+  return next;
+}
+
+function buildJsdelivrUrls(cfg) {
+  const repo = normalizeCdnRepo((cfg && cfg.repo) || DEFAULT_CDN_REPO);
+  if (!repo || !repo.includes('/')) return [];
+  const ref = normalizeCdnRef(cfg && cfg.targetVersion);
+  const filePath = String((cfg && cfg.filePath) || getDefaultBundleFile()).replace(/^\/+/, '');
+  return JSDELIVR_HOSTS.map(domain => `https://${domain}/gh/${repo}@${ref}/${filePath}`);
+}
+
+async function fetchAndRunCdnBundle(host, cfg, opts) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const TOP = (() => { try { return h.top || h; } catch (e) { return h; } })();
+  const o = opts || {};
+  const urls = buildJsdelivrUrls(cfg);
+  if (!urls.length) return { ok: false, reason: 'invalid_repo', message: '未配置有效的 GitHub 仓库（格式：用户名/仓库名）' };
+
+  const fetcher = o.fetcher || h.fetch || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
+  if (typeof fetcher !== 'function') return { ok: false, reason: 'no_fetch', message: '当前环境不支持 fetch 网络请求' };
+
+  // Build candidate URLs: primary Tag dist/*.bundle.js first, then main branch bundle / root JSON exports
+  const repo = normalizeCdnRepo((cfg && cfg.repo) || DEFAULT_CDN_REPO);
+  const rawVer = String((cfg && cfg.targetVersion) || SCRIPT_VERSION).trim();
+  const cleanVer = rawVer.replace(/^v/i, '');
+  const dottedVer = /^\d+\.\d+$/.test(cleanVer) ? (cleanVer + '.0') : '';
+  const verVariants = Array.from(new Set([cleanVer, dottedVer].filter(Boolean)));
+  const baseName = getDefaultBundleFile().replace(/^dist\//, '');
+  const isDevEd = typeof ASTARIA_EDITION !== 'undefined' && ASTARIA_EDITION === 'dev';
+  const edTag = isDevEd ? ' [开发版]' : '';
+  const tryUrls = urls.slice();
+  if (!o.fetcher && repo) {
+    const altRefs = Array.from(new Set(
+      [normalizeCdnRef(rawVer)]
+        .concat(verVariants.flatMap(v => ['v' + v, v]))
+        .concat(['main'])
+        .filter(Boolean)
+    ));
+    const altPaths = [getDefaultBundleFile(), baseName];
+    altRefs.forEach(rf => {
+      altPaths.forEach(fp => {
+        JSDELIVR_HOSTS.forEach(dom => {
+          const u = `https://${dom}/gh/${repo}@${rf}/${fp}`;
+          if (!tryUrls.includes(u)) tryUrls.push(u);
+        });
+      });
+    });
+    if (cleanVer && !/^(main|master)$/i.test(cleanVer)) {
+      const jsonCandidates = verVariants.flatMap(v => [
+        `阿斯塔利亚 · 世界天象预报${edTag} v${v}.json`,
+        `阿斯塔利亚 · 世界天象预报${edTag}v${v}.json`,
+        `阿斯塔利亚 · 世界天象预报 v${v}.json`,
+        `阿斯塔利亚 · 世界天象预报v${v}.json`
+      ]);
+      jsonCandidates.forEach(fname => {
+        const encName = encodeURIComponent(fname);
+        JSDELIVR_HOSTS.forEach(dom => {
+          const u = `https://${dom}/gh/${repo}@main/${encName}`;
+          if (!tryUrls.includes(u)) tryUrls.push(u);
+        });
+      });
+    }
+  }
+
+  let lastErr = '';
+  let fetchedCode = '';
+  let fetchedFrom = '';
+  for (const url of tryUrls) {
+    try {
+      const fetchOpts = { cache: 'no-store' };
+      if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+        fetchOpts.signal = AbortSignal.timeout(10000);
+      }
+      const res = await fetcher(url, fetchOpts);
+      if (!res || !res.ok) {
+        lastErr = `HTTP ${(res && res.status) || 'ERR'}`;
+        continue;
+      }
+      const ct = (res.headers && typeof res.headers.get === 'function') ? String(res.headers.get('content-type') || '') : '';
+      if (ct && !/^(application|text)\/(x-)?javascript|application\/json|text\/plain/i.test(ct)) {
+        lastErr = `MIME 异常(${ct})`;
+        continue;
+      }
+      let txt = typeof res.text === 'function' ? await res.text() : '';
+      if (txt && txt.trim().startsWith('{')) {
+        try {
+          const parsed = JSON.parse(txt);
+          if (parsed && typeof parsed.content === 'string') txt = parsed.content;
+        } catch (e) { /* keep raw */ }
+      }
+      if (!txt || txt.length < 80 || /^\s*</.test(txt)) {
+        lastErr = '返回内容非有效 JS 脚本';
+        continue;
+      }
+      fetchedCode = txt;
+      fetchedFrom = url;
+      break;
+    } catch (e) {
+      lastErr = (e && e.message) ? e.message : '网络请求失败';
+    }
+  }
+
+  if (!fetchedCode) {
+    return { ok: false, reason: 'fetch_failed', message: `CDN 节点拉取失败（${lastErr || '请检查仓库名与版本标签'}）` };
+  }
+
+  if (o.dryRunExecutor) {
+    if (typeof TOP.__astariaWeatherTeardown === 'function') {
+      try { TOP.__astariaWeatherTeardown(); } catch (e) { /* ignore */ }
+    }
+    TOP.__ASTARIA_CDN_BOOT_GUARD__ = normalizeCdnRef(cfg && cfg.targetVersion);
+    await o.dryRunExecutor(fetchedCode, fetchedFrom);
+    return { ok: true, url: fetchedFrom, message: `已热更加载 ${normalizeCdnRef(cfg && cfg.targetVersion)}（${fetchedFrom.split('/')[2]}）` };
+  }
+
+  try {
+    TOP.__ASTARIA_CDN_BOOT_GUARD__ = normalizeCdnRef(cfg && cfg.targetVersion);
+    if (typeof TOP.__astariaWeatherTeardown === 'function') {
+      try { TOP.__astariaWeatherTeardown(); } catch (e) { /* ignore */ }
+    }
+    const blob = new Blob([fetchedCode], { type: 'application/javascript;charset=utf-8' });
+    const moduleUrl = URL.createObjectURL(blob);
+    try {
+      await import(moduleUrl);
+    } catch (impErr) {
+      // Fallback for WebViews whose CSP restricts blob: module imports
+      (0, eval)(fetchedCode);
+    } finally {
+      try { URL.revokeObjectURL(moduleUrl); } catch (e) { /* ignore */ }
+    }
+    return { ok: true, url: fetchedFrom, message: `已从 jsDelivr 热更载入 ${normalizeCdnRef(cfg && cfg.targetVersion)}，无需重导脚本` };
+  } catch (e) {
+    TOP.__ASTARIA_CDN_BOOT_GUARD__ = '';
+    return { ok: false, reason: 'exec_failed', message: `脚本执行失败：${(e && e.message) || '未知错误'}` };
+  }
+}
+
+function scheduleInitialAutoReload(host, opts) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const o = opts || {};
+  let topW = h;
+  try { if (h.top) topW = h.top; } catch (e) { topW = h; }
+  const loc = (topW && topW.location) || h.location;
+  if (!loc || typeof loc.reload !== 'function') {
+    return { scheduled: false, reason: 'no_reload_api' };
+  }
+  const storage = (topW && topW.localStorage) || h.localStorage || (typeof localStorage !== 'undefined' ? localStorage : null);
+  if (!storage || typeof storage.getItem !== 'function' || typeof storage.setItem !== 'function') {
+    return { scheduled: false, reason: 'no_storage' };
+  }
+  const buildToken = (o.buildToken != null && String(o.buildToken))
+    ? String(o.buildToken)
+    : ((typeof ASTARIA_BUILD_TOKEN !== 'undefined' && ASTARIA_BUILD_TOKEN) ? String(ASTARIA_BUILD_TOKEN) : SCRIPT_VERSION);
+
+  let reloadingNow = false;
+  if (topW && topW !== h && !h.__awUnloadHooked && typeof h.addEventListener === 'function') {
+    h.__awUnloadHooked = true;
+    const markStopped = () => {
+      if (reloadingNow) return;
+      try { topW.__awStoppedInSameTab = true; } catch (e) { /* ignore */ }
+    };
+    try {
+      h.addEventListener('pagehide', markStopped);
+      h.addEventListener('unload', markStopped);
+    } catch (e) { /* ignore */ }
+  }
+
+  let reimportedInTab = false;
+  try {
+    reimportedInTab = Boolean(topW && topW !== h && topW.__awStoppedInSameTab === true);
+    if (storage.getItem(AUTO_RELOAD_VER_KEY) === buildToken && !reimportedInTab) {
+      return { scheduled: false, reason: 'already_reloaded' };
+    }
+  } catch (e) {
+    return { scheduled: false, reason: 'storage_error' };
+  }
+
+  const totalSec = typeof o.seconds === 'number' && isFinite(o.seconds) ? Math.max(1, Math.round(o.seconds)) : 5;
+  const stepMs = typeof o.stepMs === 'number' && isFinite(o.stepMs) ? Math.max(5, Math.round(o.stepMs)) : 1000;
+  let rem = totalSec;
+  let timer = null;
+  let notice = null;
+
+  const doc = (topW && topW.document) || h.document;
+  const renderNotice = () => {
+    if (!doc || !doc.body || typeof doc.createElement !== 'function') return;
+    if (!notice) {
+      notice = doc.getElementById('__aw_reload_notice__') || doc.createElement('div');
+      notice.id = '__aw_reload_notice__';
+      notice.style.cssText = [
+        'position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:99995;',
+        'max-width:min(520px,calc(100vw - 24px));padding:9px 14px;border-radius:10px;',
+        'display:flex;align-items:center;gap:8px;flex-wrap:wrap;',
+        'border:1px solid var(--theme-card-border,rgba(145,114,70,0.58));',
+        'background:var(--theme-card-bg,rgba(248,241,226,0.97));',
+        'color:var(--theme-text-primary,#2b2015);',
+        'font:12px/1.55 "Noto Serif SC","Noto Sans SC","Microsoft YaHei",serif;',
+        'box-shadow:0 10px 28px rgba(0,0,0,0.34);backdrop-filter:blur(6px);'
+      ].join('');
+      if (!notice.parentElement) doc.body.appendChild(notice);
+    }
+    notice.innerHTML = `<span style="flex:1;min-width:190px">✦ 《阿斯塔利亚 · 世界天象预报 v${SCRIPT_VERSION}》（创作者：<b>蛋黄鸟派</b>）已启用，<b>${rem} 秒</b>后将自动刷新网页以确保世界书与天象完整载入…</span>` +
+      '<button type="button" data-aw-rld="now" style="padding:3px 9px;border-radius:999px;cursor:pointer;font-size:11px;font-weight:700;border:1px solid var(--theme-primary-bg,#8b3a2b);background:var(--theme-primary-bg,#8b3a2b);color:var(--theme-primary-text,#fffaf0)">立即刷新</button>' +
+      '<button type="button" data-aw-rld="cancel" style="padding:3px 8px;border-radius:999px;cursor:pointer;font-size:11px;border:1px solid var(--theme-card-border,rgba(145,114,70,0.5));background:transparent;color:var(--theme-text-secondary,#5a4632)">暂不刷新</button>';
+    const nowBtn = notice.querySelector ? notice.querySelector('[data-aw-rld="now"]') : null;
+    if (nowBtn) nowBtn.onclick = () => doReload();
+    const cancelBtn = notice.querySelector ? notice.querySelector('[data-aw-rld="cancel"]') : null;
+    if (cancelBtn) cancelBtn.onclick = () => cancel();
+  };
+
+  const cleanup = () => {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    if (notice && typeof notice.remove === 'function') notice.remove();
+    notice = null;
+  };
+
+  const markDone = () => {
+    try { storage.setItem(AUTO_RELOAD_VER_KEY, buildToken); } catch (e) { /* ignore */ }
+    try { if (topW && topW !== h) topW.__awStoppedInSameTab = false; } catch (e) { /* ignore */ }
+  };
+
+  const doReload = () => {
+    reloadingNow = true;
+    cleanup();
+    markDone();
+    try { loc.reload(); } catch (e) { /* ignore */ }
+  };
+
+  const cancel = () => {
+    cleanup();
+    markDone();
+  };
+
+  const tick = () => {
+    rem -= 1;
+    if (rem <= 0) {
+      doReload();
+      return;
+    }
+    renderNotice();
+    timer = setTimeout(tick, stepMs);
+  };
+
+  renderNotice();
+  timer = setTimeout(tick, stepMs);
+  return { scheduled: true, seconds: totalSec, cancel, doReload };
+}
+
+function bootAstariaWeather(host) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const TOP = (() => { try { return h.top || h; } catch (e) { return h; } })();
+  const instanceToken = {};
+
+  if (typeof TOP.__astariaWeatherTeardown === 'function') {
+    try { TOP.__astariaWeatherTeardown(); } catch (e) { /* ignore */ }
+  }
+  TOP.__astariaActiveToken = instanceToken;
+
+  const STATE = {
+    catalog: parseLoreEntries([]),
+    lastScanAt: 0,
+    lastSnapshot: null,
+    uiCtrl: null,
+    textFloatCtrl: null,
+    memoBookCtrl: null,
+    booted: false,
+    lastSlotKey: '',
+    busy: false
+  };
+
+  TOP.__astariaWeatherTeardown = () => {
+    try {
+      if (STATE.uiCtrl && typeof STATE.uiCtrl.destroy === 'function') STATE.uiCtrl.destroy();
+      if (STATE.textFloatCtrl && typeof STATE.textFloatCtrl.destroy === 'function') STATE.textFloatCtrl.destroy();
+      if (STATE.memoBookCtrl && typeof STATE.memoBookCtrl.destroy === 'function') STATE.memoBookCtrl.destroy();
+    } catch (e) { /* ignore */ }
+  };
+
+  function log(...a) {
+    try { console.log('%c[AstariaWeather]', 'color:#d97706;font-weight:bold', ...a); } catch (e) { /* ignore */ }
+  }
+
+  function getLatestMessageId() {
+    try {
+      if (typeof h.getLastMessageId === 'function') {
+        const id = h.getLastMessageId();
+        if (id != null && isFinite(Number(id))) return Number(id);
+      }
+    } catch (e) { /* ignore */ }
+    try {
+      if (typeof h.SillyTavern !== 'undefined' && Array.isArray(h.SillyTavern.chat) && h.SillyTavern.chat.length) {
+        return h.SillyTavern.chat.length - 1;
+      }
+    } catch (e) { /* ignore */ }
+    return null;
+  }
+
+  function readStatData(msgId) {
+    const idsToTry = msgId != null ? [msgId] : ['latest', -1, -2];
+    for (const mid of idsToTry) {
+      try {
+        if (typeof h.getVariables === 'function') {
+          const mv = h.getVariables({ type: 'message', message_id: mid }) || {};
+          const root = mv.stat_data ? mv : (mv.variables || mv);
+          if (root && root.stat_data) return root.stat_data;
+        }
+      } catch (e) { /* ignore */ }
+    }
+    try {
+      if (typeof h.getMessageVar === 'function') {
+        const sd = h.getMessageVar('stat_data');
+        if (sd && typeof sd === 'object') return sd;
+      }
+    } catch (e) { /* ignore */ }
+    return {};
+  }
+
+  function getOrCreateSeed() {
+    try {
+      if (typeof h.getVariables === 'function') {
+        const cv = h.getVariables({ type: 'chat' }) || {};
+        if (cv[SEED_KEY]) return String(cv[SEED_KEY]);
+        const fresh = 'ast-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+        if (typeof h.insertOrAssignVariables === 'function') {
+          h.insertOrAssignVariables({ [SEED_KEY]: fresh }, { type: 'chat' });
+        }
+        return fresh;
+      }
+    } catch (e) { /* ignore */ }
+    return 'astaria-default';
+  }
+
+  function getEternalOverride() {
+    try {
+      if (typeof h.getVariables === 'function') {
+        const cv = h.getVariables({ type: 'chat' }) || {};
+        const v = cv[ETERNAL_MODE_KEY];
+        if (v === 'on' || v === 'off' || v === 'auto') return v;
+      }
+    } catch (e) { /* ignore */ }
+    return 'auto';
+  }
+
+  function setEternalOverride(mode) {
+    const next = (mode === 'on' || mode === 'off') ? mode : 'auto';
+    try {
+      if (typeof h.insertOrAssignVariables === 'function') {
+        h.insertOrAssignVariables({ [ETERNAL_MODE_KEY]: next }, { type: 'chat' });
+      }
+    } catch (e) { /* ignore */ }
+    return next;
+  }
+
+  function getMageBias() {
+    try {
+      if (typeof h.getVariables === 'function') {
+        const cv = h.getVariables({ type: 'chat' }) || {};
+        const b = cv[VAR_MAGE_BIAS];
+        if (b && typeof b === 'object') {
+          return {
+            temp: Math.max(-35, Math.min(35, Number(b.temp) || 0)),
+            moist: Math.max(-35, Math.min(35, Number(b.moist) || 0)),
+            magic: Math.max(-35, Math.min(35, Number(b.magic) || 0))
+          };
+        }
+      }
+    } catch (e) { /* ignore */ }
+    return { temp: 0, moist: 0, magic: 0 };
+  }
+
+  function setMageBias(nextBias) {
+    const clean = {
+      temp: Math.max(-35, Math.min(35, Math.round(Number(nextBias && nextBias.temp) || 0))),
+      moist: Math.max(-35, Math.min(35, Math.round(Number(nextBias && nextBias.moist) || 0))),
+      magic: Math.max(-35, Math.min(35, Math.round(Number(nextBias && nextBias.magic) || 0)))
+    };
+    try {
+      if (typeof h.insertOrAssignVariables === 'function') {
+        h.insertOrAssignVariables({ [VAR_MAGE_BIAS]: clean }, { type: 'chat' });
+      }
+    } catch (e) { /* ignore */ }
+    return clean;
+  }
+
+  async function refreshCatalog(force) {
+    const now = Date.now();
+    if (!force && STATE.lastScanAt && now - STATE.lastScanAt < 8000) return STATE.catalog;
+    try {
+      STATE.catalog = await scanActiveWorldbooks(h);
+      STATE.lastScanAt = now;
+    } catch (e) { /* keep previous */ }
+    return STATE.catalog;
+  }
+
+  function readChatSlice(msgId) {
+    try {
+      if (typeof h.getChatMessages === 'function') {
+        const range = msgId != null ? `0-${Math.max(0, Number(msgId))}` : -8;
+        const list = h.getChatMessages(range);
+        if (Array.isArray(list)) return list;
+      }
+    } catch (e) { /* ignore */ }
+    try {
+      if (typeof h.SillyTavern !== 'undefined' && Array.isArray(h.SillyTavern.chat)) {
+        return msgId != null ? h.SillyTavern.chat.slice(0, Number(msgId) + 1) : h.SillyTavern.chat;
+      }
+    } catch (e) { /* ignore */ }
+    return null;
+  }
+
+  function readRecentUserMessages(msgId, limit) {
+    const maxUsers = limit || 2;
+    const out = [];
+    const chat = readChatSlice(msgId);
+    if (!Array.isArray(chat)) return out;
+
+    for (let i = chat.length - 1; i >= 0 && out.length < maxUsers; i--) {
+      const m = chat[i];
+      if (!m) continue;
+      const isUser = m.is_user === true || m.role === 'user';
+      if (!isUser) continue;
+      const txt = String(m.message != null ? m.message : (m.mes != null ? m.mes : '')).trim();
+      if (!txt || /^(?:\/ooc|[（(]\s*ooc)/i.test(txt)) continue;
+      out.push(txt.slice(0, 900));
+    }
+    return out;
+  }
+
+  function readRecentAssistantMessages(msgId, limit) {
+    const maxAi = limit || 2;
+    const out = [];
+    const chat = readChatSlice(msgId);
+    if (!Array.isArray(chat)) return out;
+
+    for (let i = chat.length - 1; i >= 0 && out.length < maxAi; i--) {
+      const m = chat[i];
+      if (!m) continue;
+      const isUser = m.is_user === true || m.role === 'user';
+      if (isUser || m.role === 'system') continue;
+      const txt = String(m.message != null ? m.message : (m.mes != null ? m.mes : '')).trim();
+      if (!txt) continue;
+      out.push(txt.slice(0, 6000));
+    }
+    return out;
+  }
+
+  function hasPlayerStartedStory(msgId) {
+    try {
+      const chat = h.SillyTavern && Array.isArray(h.SillyTavern.chat) ? h.SillyTavern.chat : null;
+      if (chat && chat.length > 0) {
+        const hasUser = chat.some(m => m && (m.is_user === true || m.role === 'user'));
+        if (!hasUser && (msgId === 0 || chat.length <= 1)) return false;
+      }
+    } catch (e) { /* ignore */ }
+    return true;
+  }
+
+  function computeForMessage(msgId) {
+    const statData = readStatData(msgId);
+    const world = (statData && statData.世界) || {};
+    const worldTime = world.时间 || '';
+    const worldLocation = world.地点 || '';
+    const seed = getOrCreateSeed();
+    const userTexts = readRecentUserMessages(msgId, 2);
+    const aiTexts = readRecentAssistantMessages(msgId, 2);
+    const chasedNames = extractChasedPhenomena(userTexts, STATE.catalog);
+    const pins = loadChasePins(h);
+    const blacklistNames = loadBlacklist(h);
+    return computeWorldWeather({
+      seed,
+      worldTime,
+      worldLocation,
+      statData,
+      loreCatalog: STATE.catalog,
+      eternalOverride: getEternalOverride(),
+      chasedNames,
+      blacklistedNames: blacklistNames,
+      chasePins: pins.items,
+      msgId,
+      mageBias: getMageBias(),
+      aiTexts
+    });
+  }
+
+  async function syncLatest(forceCatalog) {
+    if (STATE.busy) return STATE.lastSnapshot;
+    STATE.busy = true;
+    try {
+      await refreshCatalog(Boolean(forceCatalog));
+      const msgId = getLatestMessageId();
+      const snap = computeForMessage(msgId);
+      const aiTexts = readRecentAssistantMessages(msgId, 1);
+      STATE.lastSnapshot = snap;
+      saveWeatherToChat(h, msgId, snap);
+      if (hasPlayerStartedStory(msgId)) {
+        const autoMintMemo = STATE.uiCtrl ? Boolean(STATE.uiCtrl.UI.modMemoAutoCollect) : false;
+        const codexRes = recordCodexFromSnapshot(h, snap, {
+          aiTexts,
+          loreCatalog: STATE.catalog,
+          msgId,
+          blacklistNames: loadBlacklist(h),
+          autoMintMemo
+        });
+        if (STATE.memoBookCtrl) {
+          const hasNovelHit = Boolean(
+            codexRes && (
+              (Array.isArray(codexRes.newlyUnlocked) && codexRes.newlyUnlocked.length) ||
+              (Array.isArray(codexRes.inboxAdded) && codexRes.inboxAdded.length) ||
+              codexRes.narrativeMatchedCount > 0 ||
+              (snap && snap.currentRegion && snap.currentRegion.special) ||
+              (snap && snap.localSurprise)
+            )
+          );
+          if (hasNovelHit) {
+            STATE.memoBookCtrl.setPurpleGlow(true);
+          }
+        }
+      }
+      if (STATE.uiCtrl) STATE.uiCtrl.notifyUpdated();
+      if (STATE.textFloatCtrl) STATE.textFloatCtrl.scheduleScan(120);
+      if (STATE.memoBookCtrl) STATE.memoBookCtrl.refresh();
+      return snap;
+    } finally {
+      STATE.busy = false;
+    }
+  }
+
+  function wireEvents() {
+    if (typeof h.eventOn === 'function' && typeof h.tavern_events !== 'undefined') {
+      const EV = h.tavern_events;
+      if (EV.CHAT_CHANGED) {
+        try {
+          h.eventOn(EV.CHAT_CHANGED, () => {
+            if (TOP.__astariaActiveToken !== instanceToken) return;
+            setTimeout(() => { syncLatest(true); }, 80);
+            if (STATE.textFloatCtrl) STATE.textFloatCtrl.scheduleScan(300);
+          });
+        } catch (e) { /* ignore */ }
+      }
+      ['MESSAGE_RECEIVED', 'MESSAGE_DELETED'].forEach(k => {
+        if (EV[k]) {
+          try {
+            h.eventOn(EV[k], () => {
+              if (TOP.__astariaActiveToken !== instanceToken) return;
+              if (k === 'MESSAGE_RECEIVED' && loadMemoShare(h)) {
+                clearMemoShare(h);
+              }
+              syncLatest(false);
+              if (STATE.textFloatCtrl) STATE.textFloatCtrl.scheduleScan(260);
+              if (k === 'MESSAGE_RECEIVED') {
+                setTimeout(() => { syncLatest(false); }, 350);
+              }
+            });
+          } catch (e) { /* ignore */ }
+        }
+      });
+      ['MESSAGE_EDITED', 'MESSAGE_UPDATED', 'MESSAGE_SWIPED'].forEach(k => {
+        if (EV[k]) {
+          try {
+            h.eventOn(EV[k], () => {
+              if (TOP.__astariaActiveToken !== instanceToken) return;
+              setTimeout(() => { syncLatest(false); }, 60);
+              if (STATE.textFloatCtrl) STATE.textFloatCtrl.scheduleScan(240);
+            });
+          } catch (e) { /* ignore */ }
+        }
+      });
+      const evSent = EV.MESSAGE_SENT || EV.GENERATION_AFTER_COMMANDS;
+      if (evSent) {
+        try {
+          h.eventOn(evSent, () => {
+            if (TOP.__astariaActiveToken !== instanceToken) return;
+            syncLatest(true);
+          });
+        } catch (e) { /* ignore */ }
+      }
+    }
+  }
+
+  async function init() {
+    await ensureWeatherBridgeWorldbook(h);
+    await syncLatest(true);
+    wireEvents();
+
+    STATE.uiCtrl = createMapUiController(h, {
+      computeFallback: (msgId) => computeForMessage(msgId),
+      getEternalOverride,
+      setEternalOverride: async (mode) => {
+        setEternalOverride(mode);
+        await syncLatest(false);
+      },
+      getMageBias,
+      setMageBias: async (bias) => {
+        setMageBias(bias);
+        await syncLatest(false);
+      },
+      getCatalog: () => STATE.catalog,
+      getCodex: () => loadCodex(h),
+      getChasePins: () => loadChasePins(h),
+      toggleChasePin: async (name, regionId) => {
+        const curMsgId = getLatestMessageId();
+        const res = toggleChasePin(h, name, regionId, curMsgId);
+        await syncLatest(false);
+        return res;
+      },
+      getBlacklist: () => loadBlacklist(h),
+      toggleBlacklist: async (name) => {
+        const res = toggleBlacklist(h, name);
+        await syncLatest(false);
+        return res;
+      },
+      clearBlacklist: async () => {
+        const res = clearBlacklist(h);
+        await syncLatest(false);
+        return res;
+      },
+      onModulePrefsChanged: () => {
+        if (STATE.textFloatCtrl) STATE.textFloatCtrl.refresh();
+        if (STATE.memoBookCtrl) STATE.memoBookCtrl.refresh();
+      },
+      onMemoSizeChanged: () => {
+        if (STATE.memoBookCtrl) STATE.memoBookCtrl.refresh();
+      },
+      onOpenMemoBook: (termName) => {
+        if (STATE.memoBookCtrl) STATE.memoBookCtrl.openBook(termName);
+      },
+      scriptVersion: SCRIPT_VERSION,
+      defaultCdnRepo: DEFAULT_CDN_REPO,
+      getCdnConfig: () => loadCdnConfig(h),
+      applyCdnUpdate: async (patch) => {
+        const nextCfg = saveCdnConfig(h, patch);
+        return fetchAndRunCdnBundle(h, nextCfg);
+      },
+      disableCdnUpdate: () => saveCdnConfig(h, { enabled: false }),
+      refreshCatalog: () => syncLatest(true),
+      onWarn: (e) => log('UI warning:', e && e.message)
+    });
+    STATE.uiCtrl.start();
+
+    STATE.memoBookCtrl = createMemoBookController(h, {
+      getCatalog: () => STATE.catalog,
+      getCodex: () => loadCodex(h),
+      getSnapshot: () => STATE.lastSnapshot,
+      getStatData: () => readStatData(getLatestMessageId()),
+      getAiTexts: () => readRecentAssistantMessages(getLatestMessageId(), 1),
+      getSaveLabel: () => {
+        try {
+          const ctx = h.SillyTavern && typeof h.SillyTavern.getContext === 'function' ? h.SillyTavern.getContext() : null;
+          if (ctx && ctx.name2) return String(ctx.name2);
+          const sd = readStatData(getLatestMessageId());
+          if (sd && sd.主角 && (sd.主角.姓名 || sd.主角.名字)) return String(sd.主角.姓名 || sd.主角.名字);
+        } catch (e) { /* ignore */ }
+        return '阿斯塔利亚存档';
+      },
+      getEnabled: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.modMemoBook : true),
+      getBookSize: () => (STATE.uiCtrl ? { widthPct: STATE.uiCtrl.UI.memoWidthPct, heightPct: STATE.uiCtrl.UI.memoHeightPct } : { widthPct: 0, heightPct: 0 }),
+      getIconMode: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.iconMode : 'svg'),
+      getThemeDoc: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.doc : null),
+      onCodexChanged: () => {
+        if (STATE.uiCtrl && typeof STATE.uiCtrl.notifyUpdated === 'function') STATE.uiCtrl.notifyUpdated();
+        if (STATE.textFloatCtrl && typeof STATE.textFloatCtrl.scheduleScan === 'function') STATE.textFloatCtrl.scheduleScan(60);
+      },
+      onMemoShareChanged: () => {
+        syncLatest(false);
+      }
+    });
+    STATE.memoBookCtrl.start();
+
+    STATE.textFloatCtrl = createTextFloatController(h, {
+      getCatalog: () => STATE.catalog,
+      getCodex: () => loadCodex(h),
+      getEnabled: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.modTextFloat : true),
+      getCodexEnabled: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.modCodexEntry : true),
+      getMemoEnabled: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.modMemoBook : true),
+      getIconMode: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.iconMode : 'svg'),
+      getCodexTheme: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.codexTheme : 'journal'),
+      getThemeDoc: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.doc : null),
+      onOpenMemo: (termName) => {
+        if (STATE.memoBookCtrl) STATE.memoBookCtrl.openBook(termName);
+      },
+      onWarn: (e) => log('TextFloat warning:', e && e.message)
+    });
+    STATE.textFloatCtrl.start();
+    STATE.booted = true;
+
+    try {
+      TOP.__astariaWeatherDiag = () => ({
+        version: SCRIPT_VERSION,
+        loreEntriesTotal: STATE.catalog.all.length,
+        loreEntriesEnabled: STATE.catalog.enabled.length,
+        latestMsgId: getLatestMessageId(),
+        currentRegion: STATE.lastSnapshot && STATE.lastSnapshot.location,
+        time: STATE.lastSnapshot && STATE.lastSnapshot.time,
+        disasters: STATE.lastSnapshot && STATE.lastSnapshot.disasters,
+        ascension: STATE.lastSnapshot && STATE.lastSnapshot.ascension,
+        uiMounted: Boolean(STATE.uiCtrl && STATE.uiCtrl.UI.canvas && STATE.uiCtrl.UI.canvas.isConnected)
+      });
+    } catch (e) { /* ignore */ }
+
+    const editionLabel = (typeof ASTARIA_EDITION !== 'undefined' && ASTARIA_EDITION === 'dev') ? ' [开发版]' : '';
+    log(`阿斯塔利亚 · 世界天象预报${editionLabel} v${SCRIPT_VERSION}（作者：蛋黄鸟派）已启动，已扫描启用天象条目：` + STATE.catalog.enabled.length);
+    scheduleInitialAutoReload(h);
+  }
+
+  // Wait until TavernHelper APIs are ready, then honor remote jsDelivr version override if configured
+  (function waitEnv(retries) {
+    if (typeof h.getVariables !== 'function') {
+      if (retries > 0) return setTimeout(() => waitEnv(retries - 1), 400);
+      log('getVariables 不可用：请在酒馆助手环境中启用本脚本');
+      return;
+    }
+    const cdnCfg = loadCdnConfig(h);
+    const wantRef = normalizeCdnRef(cdnCfg.targetVersion);
+    const curRef = normalizeCdnRef(SCRIPT_VERSION);
+    if (cdnCfg.enabled && cdnCfg.repo && wantRef !== curRef && TOP.__ASTARIA_CDN_BOOT_GUARD__ !== wantRef) {
+      fetchAndRunCdnBundle(h, cdnCfg).then(res => {
+        if (!res || !res.ok) {
+          log('云端版本热更回退内置版：', res && res.message);
+          init();
+        }
+      }).catch(() => init());
+      return;
+    }
+    init();
+  })(25);
+
+  return STATE;
+}
+
+if (typeof window !== 'undefined' && typeof globalThis !== 'undefined' && !globalThis.__ASTARIA_WEATHER_TEST__) {
+  bootAstariaWeather(globalThis);
+}
+
+module.exports = {
+  bootAstariaWeather,
+  scheduleInitialAutoReload,
+  loadCdnConfig,
+  saveCdnConfig,
+  buildJsdelivrUrls,
+  fetchAndRunCdnBundle
+};

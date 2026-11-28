@@ -1,0 +1,429 @@
+// Dynamic Worldbook Scanner for Astaria Weather & Celestial DLC
+// Scans enabled [DLC][天气][...] & [DLC][灾厄][...] entries from active SillyTavern worldbooks.
+// Supports both existing 106-entry lorebook formats AND optional future metadata tags:
+//   预报简介 / 天象层级 / 气象图标 / 适用大区 / 触发时段 / 适用月份
+
+const { REGIONS } = require('./regions');
+
+const META_SKIP_NAMES = new Set([
+  '世界天象总览',
+  '交融天象论',
+  '随机灾厄调度器',
+  '前端天象同步注入'
+]);
+
+const MICRO_NAMES = new Set([
+  '凝露', '瞬霜', '游光', '纱虹', '归火石息', '大地骤醒',
+  '圣艾尔摩之火', '铁火云幕群', '血色残阳', '冷火雾', '紫梦晚风',
+  '微灵游火', '绿闪', '云海光环', '太阳雨', '海市蜃楼', '钻石尘'
+]);
+
+const SOVEREIGN_NAMES = new Set([
+  '不落黄昏', '声浪', '沙寂夜', '垂天', '蚀日',
+  '眠霜', '焦梦', '地雨', '地动'
+]);
+
+const GRACE_NAMES = new Set([
+  '祝圣恩典日', '旅者的金风', '彩绘色天穹', '怜生之慈雨', '裂云之光瀑'
+]);
+
+const CELESTIAL_NAMES = new Set([
+  '流星雨', '彩影之夜', '火龙吐息之夜', '弓与翼的霜辉',
+  '星环连闪', '金丝垂星', '夜之眼', '天帷大彗',
+  '星钟归中', '掩映双星之摆', '映天'
+]);
+
+const MANA_NAMES = new Set([
+  '魔力涨潮', '魔力落潮', '魔力失衡'
+]);
+
+function extractField(content, labels) {
+  for (const label of labels) {
+    const re = new RegExp(`(?:^|\\n)\\s*${label}\\s*[:：]\\s*([^\\n]+)`, 'm');
+    const m = re.exec(content);
+    if (m && m[1]) return m[1].trim();
+  }
+  return '';
+}
+
+function collectFields(content, labels) {
+  const parts = [];
+  for (const label of labels) {
+    const re = new RegExp(`(?:^|\\n)\\s*${label}\\s*[:：]\\s*([^\\n]+)`, 'm');
+    const m = re.exec(content);
+    if (m && m[1]) parts.push(m[1].trim());
+  }
+  return parts.join(' ');
+}
+
+function firstSentence(text, maxLen) {
+  const clean = String(text || '').replace(/^["“]|["”]$/g, '').replace(/\s+/g, ' ').trim();
+  if (!clean) return '';
+  const cut = clean.split(/[。！？；\n]/)[0].trim();
+  const res = cut || clean;
+  if (res.length <= maxLen) return res;
+  return res.slice(0, maxLen - 1) + '…';
+}
+
+function parseMonths(text) {
+  const s = String(text || '');
+  if (!s) return null;
+  const set = new Set();
+
+  // Explicit numeric range like "4至8月" or "10至3月"
+  const rangeRe = /(\d{1,2})\s*[至到~-]\s*(\d{1,2})\s*月/g;
+  let m;
+  while ((m = rangeRe.exec(s)) !== null) {
+    const a = Number(m[1]), b = Number(m[2]);
+    if (a >= 1 && a <= 12 && b >= 1 && b <= 12) {
+      let cur = a;
+      for (let i = 0; i < 12; i++) {
+        set.add(cur);
+        if (cur === b) break;
+        cur = cur === 12 ? 1 : cur + 1;
+      }
+    }
+  }
+
+  // Entries explicitly marked "全年 / 不依四季 / 无固定季节" without a numeric month window run all year
+  if (set.size === 0 && /全年|四季皆|不依四季|无固定季节/.test(s)) {
+    return null;
+  }
+
+  // Explicit single months like "12月" or "4月与10月"
+  const singleRe = /(?:^|[^\d-])(\d{1,2})\s*月/g;
+  while ((m = singleRe.exec(s)) !== null) {
+    const num = Number(m[1]);
+    if (num >= 1 && num <= 12) set.add(num);
+  }
+
+  // Seasonal words if no explicit numeric month found
+  if (set.size === 0) {
+    if (/初春|早春|暮春|春季|春末|春夏/.test(s)) [1, 2, 3].forEach(x => set.add(x));
+    if (/盛夏|夏初|夏季|仲夏|春夏|夏秋/.test(s)) [4, 5, 6].forEach(x => set.add(x));
+    if (/金秋|初秋|深秋|秋季|秋初|夏秋/.test(s)) [7, 8, 9].forEach(x => set.add(x));
+    if (/寒冬|严冬|初冬|冬季|冬晨|冬夜|秋冬/.test(s)) [10, 11, 12].forEach(x => set.add(x));
+  }
+
+  return set.size ? Array.from(set).sort((a, b) => a - b) : null;
+}
+
+function parsePeriods(text) {
+  const s = String(text || '')
+    .replace(/直到入夜[^，。；\n]*/g, '')
+    .replace(/入夜[^，。；\n]*(?:散去|消融|歇火|停歇)[^，。；\n]*/g, '')
+    .replace(/随夜色[^，。；\n]*(?:散去|消融)[^，。；\n]*/g, '');
+  if (!s) return null;
+  if (/无关何时|昼夜皆|白天黑夜|白昼亦|昼夜不息/.test(s)) return null;
+  const set = new Set();
+  if (/清晨|破晓|黎明|日出|上午|晨/.test(s)) set.add('morning');
+  if (/午后|正午|白昼|白天|烈日/.test(s)) set.add('noon');
+  if (/黄昏|傍晚|日落|斜阳|日没|暮/.test(s)) set.add('dusk');
+  if (/夜晚|深夜|入夜|夜空|夜幕|极夜|寒夜|暖夜|夏夜|冬夜|晴夜|夜/.test(s) && !/白夜|昼夜/.test(s)) set.add('night');
+  return set.size ? Array.from(set) : null;
+}
+
+function parseRegionIds(text, allowAllContinent) {
+  // Strip exclusion clauses ("...亦不可见", "...不发", "极少波及...") so forbidden zones aren't treated as targets
+  const s = String(text || '')
+    .replace(/[^，。；\n]*(?:亦不可见|不可见|不发|极少波及)[^，。；\n]*/g, '');
+  if (!s) return allowAllContinent ? REGIONS.map(r => r.id) : [];
+  if ((/全大陆|大陆任意|各陆地|各地皆|各地常见/.test(s) || allowAllContinent) && !/仅限/.test(s)) {
+    return REGIONS.map(r => r.id);
+  }
+  const matched = new Set();
+  const matchedTokens = [];
+  for (const r of REGIONS) {
+    if (s.includes(r.name)) { matched.add(r.id); matchedTokens.push(r.name); }
+    if (s.includes(r.shortName)) { matched.add(r.id); matchedTokens.push(r.shortName); }
+    for (const kw of r.keywords) {
+      if (s.includes(kw)) {
+        matched.add(r.id);
+        matchedTokens.push(kw);
+      }
+    }
+  }
+  // Remove explicitly matched sub-place names before running generic terrain fallbacks
+  // so named spots like "风泣雪原" or "暴风沙漠" don't bleed into unrelated regions via "雪原"/"沙漠".
+  let genericProbe = s;
+  matchedTokens.sort((a, b) => b.length - a.length);
+  for (const tok of matchedTokens) {
+    if (tok && genericProbe.includes(tok)) {
+      genericProbe = genericProbe.split(tok).join(' ');
+    }
+  }
+  if (/人类诸国|人类城镇|各大城邦|主要官道|教堂|修道院/.test(genericProbe)) {
+    matched.add('augustium');
+    matched.add('solentis');
+    matched.add('nosgard');
+    matched.add('bernes_fog');
+    matched.add('frost_ridge');
+  }
+  if (/极北|冰原|雪原/.test(genericProbe)) {
+    matched.add('exile_frozen');
+    matched.add('nosgard');
+    matched.add('frost_ridge');
+  }
+  if (/草原/.test(genericProbe)) matched.add('beast_steppe');
+  if (/沙漠|沙海/.test(genericProbe)) { matched.add('sahra'); matched.add('storm_desert'); }
+  if (/无尽海|远洋|海港|沿海|海岸/.test(genericProbe)) {
+    matched.add('solentis');
+    matched.add('elven_court');
+    matched.add('bernes_fog');
+    matched.add('nosgard');
+  }
+  if (/高山|群山|山巅|断崖/.test(genericProbe)) {
+    matched.add('vania_peaks');
+    matched.add('frost_ridge');
+    matched.add('dragon_spine');
+  }
+  if (/湿地|沼泽/.test(genericProbe)) {
+    matched.add('wailing_swamp');
+    matched.add('dragon_spine');
+  }
+  if (/森林|林地|雨林/.test(genericProbe)) {
+    matched.add('elven_court');
+    matched.add('endless_trees');
+    matched.add('frost_ridge');
+  }
+  if (matched.size === 0 && /荒野|废墟|古战场|地脉|各处|各地/.test(s)) {
+    return REGIONS.map(r => r.id);
+  }
+  return Array.from(matched);
+}
+
+function inferTier(name, categoryTag, content, explicitTier) {
+  const t = String(explicitTier || '').trim();
+  if (/忽略|meta/i.test(t)) return 'skip';
+  if (/灾厄/.test(t) || categoryTag === '灾厄' || /^灾厄天象-/.test(content)) return 'disaster';
+  if (/神恩/.test(t) || GRACE_NAMES.has(name) || /^神恩天象-/.test(content)) return 'grace';
+  if (/尊位/.test(t) || SOVEREIGN_NAMES.has(name)) return 'sovereign';
+  if (/星穹/.test(t) || CELESTIAL_NAMES.has(name) || /^星穹天象-/.test(content)) return 'celestial';
+  if (/魔力/.test(t) || MANA_NAMES.has(name) || /^魔力天象-/.test(content)) return 'mana';
+  if (/微观/.test(t) || MICRO_NAMES.has(name)) return 'micro';
+  if (/大区/.test(t)) return 'region';
+
+  // Future unknown entries: classify via source/body heuristics
+  if (/^奇幻天象-/.test(content) && /法则余波|龙眠梦潮|巡天巨兽|吐息/.test(content)) return 'sovereign';
+  if (/极短暂片刻|短短片刻|短短几息|一刻钟内|工坊街区/.test(content)) return 'micro';
+  return 'region';
+}
+
+function inferWeatherCondition(name, content) {
+  if (name === '飓风' || name === '云海与云瀑' || name === '裂云之光瀑' || name === '魔力失衡' || name === '地动') return 'any';
+  if (name === '海浩') return 'snow_or_cold';
+  if (/太阳雨/.test(name)) return 'rain_light';
+  if (name === '云海光环' || name === '纱虹' || name === '流星雨' || name === '星钟归中' || name === '天帷大彗' || name === '夜之眼') return 'clear';
+
+  // Collect ALL condition/scene cues (excluding 常见地带/显现地带 so place names like 照雾台地 don't poison mist)
+  const rawCue = collectFields(content, ['出现条件', '时令倾向', '触发倾向', '源头', '交融源头', '景象']);
+  const text = (name + ' ' + (rawCue || content))
+    .replace(/无风无雨|没有半滴水|并未聚集雨云|干燥的雪/g, '');
+
+  if (/暴雨|黑雨|洪涝|雷暴|雷雨|翠雷|冰雹/.test(text)) return 'storm';
+  if (/细雨|阵雨|降雨|生之雨|怜生之慈雨|史莱姆雨|地雨|大地骤醒/.test(text)) return 'rain';
+  if (/暴风雪|落雪|大雪|暖雪|雪卷|瞬霜|冻雨/.test(text)) return 'snow_or_cold';
+  if (/雾天|冷火雾|浓雾|白雾|迷岚|菌群|毒瘴|死霾|黑霾|浊雾|海雾|薄雾/.test(text)) return 'mist';
+  if (/台风|龙卷风|沙尘暴|黑沙|蒲公英天|彩鳞风|干热风|兽祖的风息/.test(text)) return 'wind';
+  if (/晴朗|晴空|无云|晴夜|清朗|烈日|日光|斜阳/.test(text) && !/暴雨|乌云|黑云|雷暴/.test(name)) {
+    if (/幻日|钻石尘|极光|寒夜/.test(text)) return 'clear_cold';
+    return 'clear';
+  }
+  return 'any';
+}
+
+function inferIconKey(name, tier, explicitIcon) {
+  if (explicitIcon) return explicitIcon;
+  if (tier === 'disaster') return 'disaster';
+  if (tier === 'grace') return 'grace';
+  if (tier === 'sovereign') return 'sovereign';
+  if (/雪|霜|冰|冬|白霜/.test(name)) return 'snow';
+  if (/雷|电/.test(name)) return 'thunder';
+  if (/雨|露|潮|水母|海天/.test(name)) return 'rain';
+  if (/雾|瘴|霾|岚|菌|云/.test(name)) return 'fog';
+  if (/沙|旱|焦|灰|火/.test(name)) return 'sand_heat';
+  if (/风|台|飓|龙卷/.test(name)) return 'wind';
+  if (/星|月|彗|极光|幻日|虹|霞|光|日|夜|白夜/.test(name)) return 'celestial';
+  return 'magic';
+}
+
+/**
+ * Parse an array of World Info entries into structured weather definitions.
+ */
+function parseLoreEntries(rawEntries) {
+  const list = Array.isArray(rawEntries) ? rawEntries : Object.values(rawEntries || {});
+  const items = [];
+  const byName = {};
+
+  for (const raw of list) {
+    if (!raw) continue;
+    const title = String(raw.comment || raw.name || '').trim();
+    const disabled = raw.disable === true || raw.enabled === false;
+    const content = String(raw.content || '');
+    const m = /\[DLC\]\[(天气|灾厄|气象)\]\[([^\]]+)\]/.exec(title);
+    if (!m) continue;
+
+    const categoryTag = m[1];
+    const name = m[2].trim();
+    if (META_SKIP_NAMES.has(name)) continue;
+
+    const explicitTier = extractField(content, ['天象层级', '气象层级']);
+    const tier = inferTier(name, categoryTag, content, explicitTier);
+    if (tier === 'skip') continue;
+
+    const explicitSummary = extractField(content, ['预报简介', '地图简介']);
+    const sceneText = extractField(content, ['景象', '星象纪要', '旅人手记']);
+    const summary = explicitSummary || firstSentence(sceneText, 56) || `${name}已降临`;
+
+    const explicitRegions = extractField(content, ['适用大区', '影响大区']);
+    const areaText = explicitRegions || extractField(content, ['常见地带', '显现地带', '出现条件', '触发倾向']);
+    const regionIds = parseRegionIds(areaText, /全大陆|大陆任意/.test(areaText));
+
+    const explicitMonths = extractField(content, ['适用月份']);
+    const seasonText = explicitMonths || collectFields(content, ['时令倾向', '出现条件', '触发倾向', '源头与门槛', '源头']);
+    const months = parseMonths(seasonText);
+
+    const explicitPeriods = extractField(content, ['触发时段']);
+    const periodText = explicitPeriods || collectFields(content, ['时令倾向', '出现条件', '触发倾向', '源头', '景象']);
+    const periods = parsePeriods(periodText);
+
+    const explicitIcon = extractField(content, ['气象图标', '图标']);
+    const iconKey = inferIconKey(name, tier, explicitIcon);
+    const weatherCondition = inferWeatherCondition(name, content);
+    const rawImg = extractField(content, ['图鉴配图', '配图', '插图', '图片']).replace(/^["'“‘<\s]+|["'”’>\s]+$/g, '');
+    const imageUrl = /^https?:\/\/[^\s"'<>]+$/i.test(rawImg) ? rawImg : '';
+
+    const rec = {
+      name,
+      title,
+      categoryTag,
+      tier,
+      disabled,
+      summary,
+      regionIds,
+      months,
+      periods,
+      iconKey,
+      explicitIcon,
+      imageUrl,
+      weatherCondition,
+      content,
+      sourceWorld: raw.world || raw._world || ''
+    };
+
+    // Prefer enabled entry if duplicate names exist across worldbooks
+    if (!byName[name] || (byName[name].disabled && !rec.disabled)) {
+      byName[name] = rec;
+    }
+    items.push(rec);
+  }
+
+  const enabled = Object.values(byName).filter(x => !x.disabled);
+  return {
+    all: items,
+    byName,
+    enabled,
+    enabledByTier: {
+      region: enabled.filter(x => x.tier === 'region'),
+      micro: enabled.filter(x => x.tier === 'micro'),
+      celestial: enabled.filter(x => x.tier === 'celestial'),
+      mana: enabled.filter(x => x.tier === 'mana'),
+      grace: enabled.filter(x => x.tier === 'grace'),
+      sovereign: enabled.filter(x => x.tier === 'sovereign'),
+      disaster: enabled.filter(x => x.tier === 'disaster')
+    }
+  };
+}
+
+/**
+ * Browser/TavernHelper runtime loader: collects all entries across character primary/additional,
+ * chat, and global worldbooks using TavernHelper APIs.
+ */
+async function scanActiveWorldbooks(host) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  if (typeof h.getWorldbook !== 'function') {
+    return parseLoreEntries([]);
+  }
+  const bookNames = new Set();
+  try {
+    if (typeof h.getCharWorldbookNames === 'function') {
+      const charBooks = h.getCharWorldbookNames('current');
+      if (charBooks) {
+        if (charBooks.primary) bookNames.add(charBooks.primary);
+        if (Array.isArray(charBooks.additional)) charBooks.additional.forEach(n => n && bookNames.add(n));
+      }
+    }
+  } catch (e) { /* ignore */ }
+  try {
+    if (typeof h.getChatWorldbookName === 'function') {
+      const chatBook = h.getChatWorldbookName('current');
+      if (chatBook) bookNames.add(chatBook);
+    }
+  } catch (e) { /* ignore */ }
+  try {
+    if (typeof h.getGlobalWorldbookNames === 'function') {
+      const globals = h.getGlobalWorldbookNames();
+      if (Array.isArray(globals)) globals.forEach(n => n && bookNames.add(n));
+    }
+  } catch (e) { /* ignore */ }
+
+  const allEntries = [];
+  for (const wbName of bookNames) {
+    try {
+      const entries = await h.getWorldbook(wbName);
+      if (Array.isArray(entries)) {
+        for (const e of entries) {
+          if (e) allEntries.push(Object.assign({ _world: wbName }, e));
+        }
+      }
+    } catch (e) { /* ignore unreadable book */ }
+  }
+  return parseLoreEntries(allEntries);
+}
+
+/**
+ * Zero-heuristic deterministic matcher: extracts ONLY phenomena explicitly enclosed
+ * in `「精确全名」` brackets inside AI narrative text (e.g. "「地动」", "「不落黄昏」").
+ * Eliminates all bare-word prose false positives (like "尖耳好奇地动了动" or "苍白夜晚")
+ * permanently without maintaining brittle Chinese idiom blacklists.
+ */
+function findBracketedLoreTerms(text, namesOrCatalog) {
+  const s = String(text || '');
+  if (!s || !s.includes('「')) return [];
+  let nameSet;
+  if (Array.isArray(namesOrCatalog)) {
+    nameSet = new Set(namesOrCatalog.filter(n => typeof n === 'string' && n.length >= 2));
+  } else {
+    const enabled = (namesOrCatalog && Array.isArray(namesOrCatalog.enabled)) ? namesOrCatalog.enabled : [];
+    nameSet = new Set(enabled.map(e => e && e.name).filter(n => typeof n === 'string' && n.length >= 2));
+  }
+  if (!nameSet.size) return [];
+
+  const winners = [];
+  const re = /「([^「」\r\n]{2,28})」/g;
+  let m;
+  while ((m = re.exec(s)) !== null) {
+    const inner = String(m[1] || '').trim();
+    if (!inner || !nameSet.has(inner)) continue;
+    const termStart = m.index + 1 + m[1].indexOf(inner);
+    winners.push({
+      term: inner,
+      start: termStart,
+      end: termStart + inner.length
+    });
+  }
+  return winners;
+}
+
+module.exports = {
+  META_SKIP_NAMES,
+  MICRO_NAMES,
+  SOVEREIGN_NAMES,
+  GRACE_NAMES,
+  CELESTIAL_NAMES,
+  MANA_NAMES,
+  parseLoreEntries,
+  scanActiveWorldbooks,
+  findBracketedLoreTerms,
+  findWinningLoreTerms: findBracketedLoreTerms
+};

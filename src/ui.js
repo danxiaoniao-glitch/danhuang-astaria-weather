@@ -1,0 +1,4176 @@
+// OpenSeadragon Map Overlay & Native-Theme Weather Forecast UI
+// Integrates cleanly onto data-page="map" without floating balls or clashing with map-r14.
+
+const { renderWeatherIcon, renderMoonDot } = require('./icons');
+const { readWeatherForFloor } = require('./bridge');
+const { REGION_BY_ID } = require('./regions');
+const { openImageLightbox } = require('./textFloat');
+const { COVENANT_CLAUSES, AUTHOR_DEDICATION, COVENANT_AUTHOR_TIP } = require('./devEditor');
+
+const IMG_W = 4864;
+const IMG_H = 2774;
+const PREFS_KEY = '__astaria_weather_prefs__';
+const DEFAULT_GH_REPO = 'danxiaoniao-glitch/danhuang-astaria-weather';
+const AUTHOR_DISCORD_URL = 'https://discord.com/channels/@danhuangniaopai';
+const AW_CHANGELOG_CUR_KEY = '__astaria_weather_changelog_cur__';
+const AW_CHANGELOG_PREV_KEY = '__astaria_weather_changelog_prev__';
+// If author deploys a FormSubmit anonymous token ID or Worker URL, paste here without exposing personal email in plaintext:
+const FEEDBACK_ENDPOINT = '';
+
+const BUILT_IN_INSTALL_NOTICE_MD = [
+  '### 版本安装须知',
+  '> 本拓展的所有前端视觉与交互模块均采用**独立解耦设计**：你可以随时在右上角「前端模块总控」关闭任意或全部前端界面（地图视图、正文浮窗、图鉴入口、天象手札本）。',
+  '> 关闭视觉界面**不会影响**世界书注入、底层天气演算、`<weather_current>` 同步与剧情运行。请根据设备性能与个人阅读习惯**量力而行、按需开启**。'
+].join('\n');
+
+const BUILT_IN_CHANGELOG_MD = [
+  '## v1.3.3 更新内容（2026-11-28）',
+  '### 1. 云端热更全面兼容免 Tag 上传 + 内置公告支持母版编辑',
+  '- 永久绑定官方仓库 `danxiaoniao-glitch/danhuang-astaria-weather`，兼容 `@main` 目录下的 `阿斯塔利亚 · 世界天象预报 vX.X.X.json` 与 `dist/astaria-weather.bundle.js` 自动拉取。',
+  '- 更新公告弹窗支持 Markdown 渲染与顶部常驻「版本安装须知」，支持直接进入编辑并设为当前公告母版、还原上一次公告与复制 Markdown。',
+  '### 2. 图鉴「权重降低」与天象手札真图层分离',
+  '- 针对“天帷大彗”等高频跨月天象，总图鉴新增 **权重降低**（降至极低随机权重，保留图鉴完整阅读，顶栏支持筛选 `已降权(N)` 或 `全部恢复权重`）。',
+  '- 手札贴纸与文字框实现真图层分离：选中控制框与底部调节栏独立悬浮在最高层，不再破坏真实前后叠放顺序；`▲` / `▼` 支持跨层清晰调序，图片保留无损原图。',
+  '- 取消正文结束自动弹窗与开局强行写入，「手札自动收录」默认关闭，新风物仅以左下角紫色漏纸角标静默提醒。',
+  '### 3. 界面统一与多分区反馈直达',
+  '- 统一「前端模块总控」内手札宽高调节滑条样式（与「天象视图调节」一致），清理多余彩色图标。',
+  '- 折叠式反馈窗口扩展为 `使用 Bug / 优化建议 / 天象灵感 / 授权联系 / 其他反馈`，支持前往作者 Discord、复制规范报告或提交至 GitHub Issues。',
+  '',
+  '---',
+  '## v1.3.2 更新内容（2026-11-27）',
+  '- 新增手账「递给角色看」（纯文字估算 Token / 整页快照+防遮挡文字双模）、重复触发纸页收容筐、撕页销毁与 `???` 跨档新途纸页。',
+  '- 新增「Aa 字体/纸纹」单页独立定制、5 种纸页格式、自定义导入字体/底图与单角三向自由拉伸。'
+].join('\n');
+
+function renderMiniMarkdown(md) {
+  const inlineFmt = raw => {
+    let s = esc(raw);
+    s = s.replace(/`([^`]+)`/g, (_, c) => `<code>${c}</code>`);
+    s = s.replace(/\*\*([^*]+)\*\*/g, (_, b) => `<strong>${b}</strong>`);
+    return s;
+  };
+  const lines = String(md || '').replace(/\r\n?/g, '\n').split('\n');
+  const out = [];
+  let inUl = false;
+  const closeUl = () => { if (inUl) { out.push('</ul>'); inUl = false; } };
+  for (const line of lines) {
+    const t = line.trim();
+    if (!t) { closeUl(); continue; }
+    if (/^---+$/.test(t)) { closeUl(); out.push('<hr>'); continue; }
+    if (t.startsWith('### ')) { closeUl(); out.push(`<h3>${inlineFmt(t.slice(4))}</h3>`); continue; }
+    if (t.startsWith('## ')) { closeUl(); out.push(`<h2>${inlineFmt(t.slice(3))}</h2>`); continue; }
+    if (t.startsWith('# ')) { closeUl(); out.push(`<h2>${inlineFmt(t.slice(2))}</h2>`); continue; }
+    if (t.startsWith('> ')) { closeUl(); out.push(`<blockquote>${inlineFmt(t.slice(2))}</blockquote>`); continue; }
+    if (t.startsWith('- ') || t.startsWith('* ')) {
+      if (!inUl) { out.push('<ul>'); inUl = true; }
+      out.push(`<li>${inlineFmt(t.slice(2))}</li>`);
+      continue;
+    }
+    closeUl();
+    out.push(`<p>${inlineFmt(t)}</p>`);
+  }
+  closeUl();
+  return out.join('');
+}
+
+const BUILT_IN_CHANGELOGS = [
+  {
+    version: 'v1.3.3',
+    date: '2026-11-28',
+    title: '体验大修、黑名单降频、手札无损原图与云端热更常态化',
+    items: [
+      '「云端版本热更」永久挂载官方仓库（danxiaoniao-glitch/danhuang-astaria-weather），玩家无需手填链接，在「⚙ 模块总控」里改版本号即可拉取新版。',
+      '「📜 内置更新公告弹窗」：在「⚙ 前端模块总控」直接点击即可上下滑动查看当前版本更新日志。',
+      '「🚫 主动拉黑（极低频保留图鉴）」：针对“天帷大彗”等高频天象，可在总图鉴内一键主动拉黑（降至约 4% 极低权重，图鉴仍完整显示，并支持“一键全部放出”）。',
+      '「手札无损原图 & 图层优先级 & 零闪回拖拽」：上传/粘贴图片保留原图画质不模糊；选中贴纸面板永远置于最上层不被遮挡；新增 顶/▲/▼/底 图层控制；修复拖拽贴纸边缘时突然闪回偏移的 bug。',
+      '「📱 手机端防占满 & 空白关闭 & 紫色手札提示」：在「⚙ 模块总控」支持自由拖动调节手札本宽高；手机默认不再铺满全屏，轻点手札外空白即可直接关闭；取消正文结束自动弹日记与强制自动写入，仅在左下角点亮紫色带漏纸角标手札图标。',
+      '「📬 折叠式问题反馈窗口」：在「⚙ 模块总控」底部集成带分区与固定格式模板的反馈箱，支持选传多张截图、一键复制规范格式报告或直投仓库追踪。'
+    ]
+  },
+  {
+    version: 'v1.3.2',
+    date: '2026-11-27',
+    title: '递给角色看、纸页收容筐、撕页销毁与单角三向排版',
+    items: [
+      '新增手账「递给角色看」（纯文字估算 Token / 整页快照+防遮挡文字双模）、重复触发纸页收容筐、撕页销毁与「???」跨档新途纸页。',
+      '新增「Aa 字体/纸纹」单页独立定制、5 种纸页格式、自定义导入字体/底图、工具栏去杂乱表情与右下角单柄三向拉伸 + 字号直输。'
+    ]
+  }
+];
+
+const VEIL_PALETTE = {
+  snow: 'rgba(125, 211, 252, 0.20)',
+  rain: 'rgba(59, 130, 246, 0.18)',
+  thunder: 'rgba(139, 92, 246, 0.22)',
+  fog: 'rgba(148, 163, 184, 0.22)',
+  sand_heat: 'rgba(245, 158, 11, 0.18)',
+  wind: 'rgba(45, 212, 191, 0.15)',
+  celestial: 'rgba(192, 132, 252, 0.16)',
+  magic: 'rgba(20, 184, 166, 0.16)',
+  disaster: 'rgba(220, 38, 38, 0.30)',
+  sun: 'rgba(251, 191, 36, 0.08)',
+  clear_night: 'rgba(99, 102, 241, 0.12)',
+  partly: 'rgba(251, 191, 36, 0.06)',
+  cloudy: 'rgba(148, 163, 184, 0.10)'
+};
+
+function norm(s) {
+  return String(s == null ? '' : s).trim().toLowerCase()
+    .replace(/（/g, '(').replace(/）/g, ')')
+    .replace(/[\s\u3000]+/g, '');
+}
+
+function stripParen(s) {
+  return String(s == null ? '' : s).replace(/[（(][^）)]*[）)]/g, '').trim();
+}
+
+function num(v) {
+  const n = parseFloat(v);
+  return isFinite(n) ? n : null;
+}
+
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[c]));
+}
+
+function createMapUiController(host, options) {
+  const opts = options || {};
+  const UI = {
+    doc: null,
+    canvas: null,
+    overlayHost: null,
+    svg: null,
+    eternalVeil: null,
+    fxCanvas: null,
+    badgesHost: null,
+    toolbar: null,
+    settingsPop: null,
+    modulesPop: null,
+    sovereignBanner: null,
+    astroBar: null,
+    detailCard: null,
+    codexModal: null,
+    refEls: [],
+    markerById: {},
+    markerIdx: {},
+    placeNamesById: {},
+    k: 0,
+    ox: 0,
+    oy: 0,
+    estimated: false,
+    estSize: null,
+    msgId: null,
+    snapshot: null,
+    selectedRegionId: null,
+    forecastMode: false,
+    settingsOpen: false,
+    modulesOpen: false,
+    codexOpen: false,
+    codexBrowseAll: false,
+    codexFilterStatus: 'all', // 'all' | 'here' | 'unlocked'
+    codexFilterTier: 'all',
+    codexSearch: '',
+    codexSelectedName: '',
+    codexTheme: 'journal', // 'journal' | 'parchment' | 'archive' | 'minimal'
+    codexDevOpen: false,
+    codexCovenantOpen: false,
+    _covChecks: [false, false, false, false],
+    covenantSigned: false,
+    modMapView: true,
+    modTextFloat: true,
+    modCodexEntry: true,
+    modMemoBook: true,
+    modMemoAutoCollect: false,
+    memoWidthPct: 0,
+    memoHeightPct: 0,
+    cdnStatusMsg: '',
+    changelogOpen: false,
+    changelogModal: null,
+    changelogEditMode: false,
+    changelogDraft: '',
+    changelogStatusMsg: '',
+    feedbackOpen: false,
+    feedbackCategory: 'bug',
+    feedbackBody: '',
+    feedbackExpect: '',
+    feedbackContact: '',
+    feedbackImages: [],
+    feedbackStatusMsg: '',
+    _lastCxFilterSig: '',
+    devForm: null,
+    showMageTuner: false,
+    iconMode: 'svg', // 'svg' | 'emoji'
+    fxLevel: 'dynamic', // 'off' | 'veil' | 'dynamic'
+    showVeil: true,
+    markerOpacity: 0, // 0..100 (0 = hide native city markers cleanly in Forecast Mode)
+    cardWidth: 350, // 240..520 px
+    cardMaxHeightPct: 76, // 45..92 %
+    settingsWidth: 256, // 210..440 px
+    settingsMaxHeightPct: 62, // 34..88 %
+    fontScale: 1, // 0.9 | 1 | 1.15
+    badgeScale: 1, // 0.65..1.30
+    badgeTheme: 'serif', // 'serif' | 'scroll' | 'glass' | 'clean'
+    candsCollapsed: true,
+    astroCollapsed: false,
+    showCornerBadge: true,
+    observer: null,
+    badgeMap: {},
+    veilMap: {},
+    ringMap: {},
+    gradMap: {},
+    rafId: null,
+    fxLastTs: 0,
+    fxParticles: null,
+    dragCleanup: null,
+    mountedTimer: null,
+    destroyed: false
+  };
+
+  function loadPrefs() {
+    try {
+      const raw = (host.localStorage || localStorage).getItem(PREFS_KEY);
+      if (!raw) return;
+      const o = JSON.parse(raw);
+      if (o.iconMode === 'svg' || o.iconMode === 'emoji') UI.iconMode = o.iconMode;
+      if (o.fxLevel === 'off' || o.fxLevel === 'veil' || o.fxLevel === 'dynamic') {
+        UI.fxLevel = o.fxLevel;
+      } else if (typeof o.showVeil === 'boolean') {
+        UI.fxLevel = o.showVeil ? 'dynamic' : 'off';
+      }
+      UI.showVeil = UI.fxLevel !== 'off';
+      if (typeof o.astroCollapsed === 'boolean') UI.astroCollapsed = o.astroCollapsed;
+      if (typeof o.candsCollapsed === 'boolean') UI.candsCollapsed = o.candsCollapsed;
+      if (typeof o.showCornerBadge === 'boolean') UI.showCornerBadge = o.showCornerBadge;
+      if (typeof o.markerOpacity === 'number' && isFinite(o.markerOpacity)) {
+        UI.markerOpacity = Math.max(0, Math.min(100, Math.round(o.markerOpacity)));
+      }
+      if (typeof o.cardWidth === 'number' && isFinite(o.cardWidth)) {
+        UI.cardWidth = Math.max(240, Math.min(540, Math.round(o.cardWidth)));
+      }
+      if (typeof o.cardMaxHeightPct === 'number' && isFinite(o.cardMaxHeightPct)) {
+        UI.cardMaxHeightPct = Math.max(40, Math.min(92, Math.round(o.cardMaxHeightPct)));
+      }
+      if (typeof o.settingsWidth === 'number' && isFinite(o.settingsWidth)) {
+        UI.settingsWidth = Math.max(210, Math.min(440, Math.round(o.settingsWidth)));
+      }
+      if (typeof o.settingsMaxHeightPct === 'number' && isFinite(o.settingsMaxHeightPct)) {
+        UI.settingsMaxHeightPct = Math.max(34, Math.min(88, Math.round(o.settingsMaxHeightPct)));
+      }
+      if (typeof o.fontScale === 'number' && isFinite(o.fontScale)) {
+        UI.fontScale = Math.max(0.85, Math.min(1.25, o.fontScale));
+      }
+      if (typeof o.badgeScale === 'number' && isFinite(o.badgeScale)) {
+        UI.badgeScale = Math.max(0.65, Math.min(1.30, Number(o.badgeScale.toFixed(2))));
+      }
+      if (o.badgeTheme === 'serif' || o.badgeTheme === 'scroll' || o.badgeTheme === 'glass' || o.badgeTheme === 'clean') {
+        UI.badgeTheme = o.badgeTheme;
+      }
+      if (o.codexTheme === 'journal' || o.codexTheme === 'parchment' || o.codexTheme === 'archive' || o.codexTheme === 'minimal') {
+        UI.codexTheme = o.codexTheme;
+      }
+      if (typeof o.modMapView === 'boolean') UI.modMapView = o.modMapView;
+      if (typeof o.modTextFloat === 'boolean') UI.modTextFloat = o.modTextFloat;
+      if (typeof o.modCodexEntry === 'boolean') UI.modCodexEntry = o.modCodexEntry;
+      if (typeof o.modMemoBook === 'boolean') UI.modMemoBook = o.modMemoBook;
+      if (typeof o.modMemoAutoCollect === 'boolean') UI.modMemoAutoCollect = o.modMemoAutoCollect;
+      if (typeof o.memoWidthPct === 'number' && isFinite(o.memoWidthPct)) {
+        UI.memoWidthPct = o.memoWidthPct <= 0 ? 0 : Math.max(55, Math.min(98, Math.round(o.memoWidthPct)));
+      }
+      if (typeof o.memoHeightPct === 'number' && isFinite(o.memoHeightPct)) {
+        UI.memoHeightPct = o.memoHeightPct <= 0 ? 0 : Math.max(40, Math.min(94, Math.round(o.memoHeightPct)));
+      }
+      if (typeof o.covenantSigned === 'boolean') UI.covenantSigned = o.covenantSigned;
+    } catch (e) { /* ignore */ }
+  }
+
+  function savePrefs() {
+    try {
+      (host.localStorage || localStorage).setItem(PREFS_KEY, JSON.stringify({
+        iconMode: UI.iconMode,
+        fxLevel: UI.fxLevel,
+        showVeil: UI.fxLevel !== 'off',
+        astroCollapsed: UI.astroCollapsed,
+        candsCollapsed: UI.candsCollapsed,
+        showCornerBadge: UI.showCornerBadge,
+        markerOpacity: UI.markerOpacity,
+        cardWidth: UI.cardWidth,
+        cardMaxHeightPct: UI.cardMaxHeightPct,
+        settingsWidth: UI.settingsWidth,
+        settingsMaxHeightPct: UI.settingsMaxHeightPct,
+        fontScale: UI.fontScale,
+        badgeScale: UI.badgeScale,
+        badgeTheme: UI.badgeTheme,
+        codexTheme: UI.codexTheme,
+        modMapView: UI.modMapView,
+        modTextFloat: UI.modTextFloat,
+        modCodexEntry: UI.modCodexEntry,
+        modMemoBook: UI.modMemoBook,
+        modMemoAutoCollect: UI.modMemoAutoCollect,
+        memoWidthPct: UI.memoWidthPct,
+        memoHeightPct: UI.memoHeightPct,
+        covenantSigned: UI.covenantSigned
+      }));
+    } catch (e) { /* ignore */ }
+  }
+
+  function rectInTop(win, rect) {
+    let x = rect.left, y = rect.top, w = win, guard = 0;
+    const topW = host.top || host;
+    while (w && w !== topW && guard++ < 12) {
+      let fe = null;
+      try { fe = w.frameElement; } catch (e) { break; }
+      if (!fe) break;
+      let r = null;
+      try { r = fe.getBoundingClientRect(); } catch (e) { break; }
+      x += r.left;
+      y += r.top;
+      let pd = null;
+      try { pd = fe.ownerDocument; } catch (e) { break; }
+      w = pd && pd.defaultView;
+    }
+    return { x, y, w: rect.width, h: rect.height };
+  }
+
+  function visibleAreaInTop(win, rect) {
+    let r = null;
+    try { r = rectInTop(win, rect); } catch (e) { return 0; }
+    let vw = 0, vh = 0;
+    try {
+      const t = host.top || host;
+      vw = t.innerWidth || 0;
+      vh = t.innerHeight || 0;
+    } catch (e) {
+      vw = host.innerWidth || 0;
+      vh = host.innerHeight || 0;
+    }
+    if (!vw || !vh) return r.w * r.h;
+    const ix = Math.max(0, Math.min(r.x + r.w, vw) - Math.max(r.x, 0));
+    const iy = Math.max(0, Math.min(r.y + r.h, vh) - Math.max(r.y, 0));
+    return ix * iy;
+  }
+
+  function classifyMapPage(canvas) {
+    let el = canvas, depth = 0, isStatus = false, isOther = false;
+    while (el && depth++ < 16) {
+      try {
+        const page = el.getAttribute && el.getAttribute('data-page');
+        if (page) {
+          if (page === 'map') isStatus = true;
+          else isOther = true;
+        }
+        const cls = el.classList;
+        if (cls && (cls.contains('creator-app') || cls.contains('location-map'))) isOther = true;
+      } catch (e) { /* ignore */ }
+      el = el.parentElement;
+    }
+    return { isStatus, isOther };
+  }
+
+  function findMap() {
+    const wins = [], docs = [];
+    const seenW = new Set(), seenD = new Set();
+    const pushW = (w) => { try { if (w && !seenW.has(w)) { seenW.add(w); wins.push(w); } } catch (e) { /* ignore */ } };
+    let topW = host;
+    try { if (host.top) topW = host.top; } catch (e) { /* ignore */ }
+    pushW(topW);
+    pushW(host);
+    for (let i = 0; i < wins.length && i < 40; i++) {
+      let fr = null;
+      try { fr = wins[i].frames; } catch (e) { continue; }
+      if (!fr) continue;
+      for (let k = 0; k < fr.length && k < 40; k++) pushW(fr[k]);
+    }
+    wins.forEach(w => {
+      let d = null;
+      try { d = w.document; } catch (e) { /* ignore */ }
+      if (d && !seenD.has(d)) { seenD.add(d); docs.push(d); }
+    });
+
+    const cands = [];
+    const seenCanvas = new Set();
+    docs.forEach((d, di) => {
+      let list = [];
+      try { list = Array.from(d.querySelectorAll('.openseadragon-canvas')); } catch (e) { return; }
+      for (const canvas of list) {
+        if (seenCanvas.has(canvas) || !canvas.isConnected) continue;
+        seenCanvas.add(canvas);
+        let anc = canvas.parentElement, isNav = false, g = 0;
+        while (anc && g++ < 6) {
+          if (anc.classList && anc.classList.contains('openseadragon-navigator')) { isNav = true; break; }
+          anc = anc.parentElement;
+        }
+        if (isNav) continue;
+        const page = classifyMapPage(canvas);
+        if (!page.isStatus && page.isOther) continue;
+        if (!canvas.parentElement) continue;
+        let r = null;
+        try { r = canvas.getBoundingClientRect(); } catch (e) { /* ignore */ }
+        if (!r || r.width * r.height <= 0) continue;
+        let overlayHost = null;
+        try {
+          const wrap = canvas.querySelector('.openseadragon-overlay-wrapper');
+          if (wrap && wrap.parentElement) overlayHost = wrap.parentElement;
+        } catch (e) { /* ignore */ }
+        let Win = null;
+        try { Win = d.defaultView; } catch (e) { /* ignore */ }
+        cands.push({
+          doc: d,
+          canvas,
+          overlayHost,
+          area: r.width * r.height,
+          vis: visibleAreaInTop(Win, r),
+          docIndex: di
+        });
+      }
+    });
+    if (!cands.length) return null;
+    cands.sort((a, b) => (b.vis - a.vis) || (b.docIndex - a.docIndex) || (b.area - a.area));
+    let best = cands[0];
+    const cur = UI.canvas ? cands.find(c => c.canvas === UI.canvas) : null;
+    if (cur && cur.canvas && cur.canvas.isConnected && best.canvas !== cur.canvas) {
+      if (cur.vis === 0 && best.vis === 0) best = cur;
+      else if (cur.vis > 0 && best.vis < cur.vis * 1.4) best = cur;
+    }
+    return best;
+  }
+
+  function refreshMarkerIndex() {
+    let markers = [];
+    try {
+      const chr = typeof host.getVariables === 'function' ? host.getVariables({ type: 'character' }) : null;
+      if (chr && Array.isArray(chr.map_markers)) markers = chr.map_markers;
+    } catch (e) { markers = []; }
+
+    const byName = {}, byId = {};
+    for (const m of markers) {
+      if (!m || !m.name || !m.position) continue;
+      const nx = num(m.position.nx), ny = num(m.position.ny);
+      if (nx == null || ny == null) continue;
+      const rec = { nx, ny, id: m.id ? String(m.id) : '', name: String(m.name), group: String(m.group || '') };
+      const k = norm(m.name);
+      if (k && !byName[k]) byName[k] = rec;
+      const stem = norm(stripParen(m.name));
+      if (stem && !byName[stem]) byName[stem] = rec;
+      if (rec.id) byId[rec.id] = rec;
+    }
+    UI.markerIdx = byName;
+    UI.markerById = byId;
+  }
+
+  function markerIdOf(el) {
+    try {
+      if (el.dataset && el.dataset.markerId) return String(el.dataset.markerId);
+      const inner = el.querySelector ? el.querySelector('[data-marker-id]') : null;
+      if (inner && inner.dataset && inner.dataset.markerId) return String(inner.dataset.markerId);
+    } catch (e) { /* ignore */ }
+    return '';
+  }
+
+  function setupRefs() {
+    const hostEl = UI.overlayHost, doc = UI.doc;
+    if (!hostEl || !doc) return [];
+    refreshMarkerIndex();
+    const wraps = Array.from(hostEl.querySelectorAll('.openseadragon-overlay-wrapper'));
+    const all = [];
+    for (const el of wraps) {
+      const name = (el.textContent || '').trim();
+      const mid = markerIdOf(el);
+      const m = (mid && UI.markerById[mid]) || UI.markerIdx[norm(name)] || UI.markerIdx[norm(stripParen(name))];
+      if (!m) continue;
+      all.push({
+        el,
+        name: m.name,
+        nx: m.nx,
+        ny: m.ny,
+        hw: (el.offsetWidth || 18) / 2,
+        hh: (el.offsetHeight || 18) / 2
+      });
+    }
+    if (all.length < 2) {
+      UI.refEls = all;
+      return all;
+    }
+    const pick = new Set();
+    const byNx = all.slice().sort((a, b) => a.nx - b.nx);
+    const byNy = all.slice().sort((a, b) => a.ny - b.ny);
+    pick.add(byNx[0]);
+    pick.add(byNx[byNx.length - 1]);
+    pick.add(byNy[0]);
+    pick.add(byNy[byNy.length - 1]);
+    UI.refEls = Array.from(pick);
+    return UI.refEls;
+  }
+
+  function collectRefs() {
+    if (UI.refEls.some(r => !r.el.isConnected)) {
+      UI.refEls = [];
+      return [];
+    }
+    return UI.refEls.map(r => {
+      r.left = num(r.el.style.left);
+      r.top = num(r.el.style.top);
+      return r;
+    }).filter(r => r.left != null && r.top != null);
+  }
+
+  function solveTransform(refs) {
+    if (!refs || refs.length < 2) return false;
+    const pts = refs.map(r => ({
+      u: r.nx * IMG_W,
+      v: r.ny * IMG_H,
+      X: r.left + r.hw,
+      Y: r.top + r.hh
+    }));
+    const n = pts.length;
+    const mu = pts.reduce((s, p) => s + p.u, 0) / n;
+    const mv = pts.reduce((s, p) => s + p.v, 0) / n;
+    const mX = pts.reduce((s, p) => s + p.X, 0) / n;
+    const mY = pts.reduce((s, p) => s + p.Y, 0) / n;
+    let nu = 0, de = 0;
+    for (const p of pts) {
+      nu += (p.u - mu) * (p.X - mX) + (p.v - mv) * (p.Y - mY);
+      de += (p.u - mu) * (p.u - mu) + (p.v - mv) * (p.v - mv);
+    }
+    if (!de) return false;
+    const k = nu / de;
+    if (!isFinite(k) || Math.abs(k) < 1e-9) return false;
+    UI.k = k;
+    UI.ox = mX - k * mu;
+    UI.oy = mY - k * mv;
+    return true;
+  }
+
+  function estimateTransform() {
+    const canvas = UI.canvas;
+    if (!canvas) return false;
+    const W = canvas.clientWidth || canvas.offsetWidth || 0;
+    const H = canvas.clientHeight || canvas.offsetHeight || 0;
+    if (!W || !H) return false;
+    if (UI.estimated && UI.estSize && UI.estSize.w === W && UI.estSize.h === H) return true;
+    const aspect = IMG_W / IMG_H;
+    const fitW = Math.min(W, H * aspect);
+    const fitH = fitW / aspect;
+    const k = fitW / IMG_W;
+    if (!isFinite(k) || k <= 0) return false;
+    UI.k = k;
+    UI.ox = (W - fitW) / 2;
+    UI.oy = (H - fitH) / 2;
+    UI.estSize = { w: W, h: H };
+    return true;
+  }
+
+  function toCanvasPx(nx, ny) {
+    return [
+      UI.k * (nx * IMG_W) + UI.ox,
+      UI.k * (ny * IMG_H) + UI.oy
+    ];
+  }
+
+  function detectMessageId(doc) {
+    if (!doc) return null;
+    const win = doc.defaultView;
+    try {
+      if (win && typeof win.getCurrentMessageId === 'function') {
+        const id = win.getCurrentMessageId();
+        if (typeof id === 'number' && id >= 0) return id;
+      }
+    } catch (e) { /* ignore */ }
+    try {
+      let el = win && win.frameElement;
+      for (let i = 0; el && i < 14; i++) {
+        const v = el.getAttribute && el.getAttribute('mesid');
+        if (v != null && v !== '' && isFinite(Number(v))) return Number(v);
+        el = el.parentElement;
+      }
+    } catch (e) { /* ignore */ }
+    return null;
+  }
+
+  const STYLE_VER = '1.3.2';
+
+  function ensureStyles(doc) {
+    if (!doc) return;
+    const prev = doc.getElementById('__astaria_weather_css__');
+    if (prev && prev.getAttribute && prev.getAttribute('data-aw-style-ver') === STYLE_VER) return;
+    const st = prev || doc.createElement('style');
+    st.id = '__astaria_weather_css__';
+    if (typeof st.setAttribute === 'function') st.setAttribute('data-aw-style-ver', STYLE_VER);
+    st.textContent = `
+      @keyframes awPulseDisaster {
+        0%, 100% { transform: translate(-50%, -50%) scale(var(--aw-badge-scale, 1)); box-shadow: 0 0 0 0 rgba(220,38,38,0.45); }
+        50% { transform: translate(-50%, -50%) scale(calc(var(--aw-badge-scale, 1) * 1.04)); box-shadow: 0 0 0 7px rgba(220,38,38,0); }
+      }
+      @keyframes awHereRing {
+        0% { transform: rotate(45deg) scale(0.85); opacity: 0.72; }
+        75% { transform: rotate(45deg) scale(2.05); opacity: 0; }
+        100% { transform: rotate(45deg) scale(2.05); opacity: 0; }
+      }
+      @keyframes awHereDot {
+        0%, 100% { transform: rotate(45deg) scale(0.92); opacity: 0.88; }
+        50% { transform: rotate(45deg) scale(1.16); opacity: 1; }
+      }
+      #__aw_toolbar__ {
+        position: absolute; top: 10px; right: 10px; z-index: 8920;
+        display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+        font-family: "Noto Serif SC", "Microsoft YaHei", serif;
+        pointer-events: auto; user-select: none;
+      }
+      .aw-btn {
+        display: inline-flex; align-items: center; gap: 5px;
+        padding: 5px 11px; border-radius: 999px; cursor: pointer;
+        font-size: 11.5px; font-weight: 600; letter-spacing: 0.3px;
+        border: 1px solid var(--theme-card-border, rgba(145, 114, 70, 0.45));
+        background: var(--theme-card-bg, rgba(246, 238, 220, 0.92));
+        color: var(--theme-text-primary, #2e2216);
+        box-shadow: 0 2px 10px rgba(0,0,0,0.22);
+        backdrop-filter: blur(4px);
+        transition: all 0.16s ease;
+      }
+      .aw-btn:hover { filter: brightness(1.05); transform: translateY(-1px); }
+      .aw-btn--active {
+        background: var(--theme-primary-bg, #8b3a2b);
+        color: var(--theme-primary-text, #fffaf0);
+        border-color: var(--theme-primary-bg, #8b3a2b);
+      }
+      .aw-btn--mini { padding: 4px 8px; font-size: 10.5px; font-weight: 500; }
+      .aw-corner-pill {
+        display: inline-flex; align-items: center; gap: 5px;
+        padding: 4px 10px; border-radius: 999px; font-size: 11px;
+        border: 1px solid var(--theme-card-border, rgba(145, 114, 70, 0.35));
+        background: var(--theme-card-bg, rgba(246, 238, 220, 0.88));
+        color: var(--theme-text-secondary, #5a4632);
+        box-shadow: 0 2px 8px rgba(0,0,0,0.16);
+        cursor: pointer;
+      }
+      #__aw_badges__ {
+        position: absolute; inset: 0; pointer-events: none; z-index: 8820; overflow: hidden;
+      }
+      .aw-region-badge {
+        position: absolute; transform: translate(-50%, -50%) scale(var(--aw-badge-scale, 1));
+        pointer-events: auto; cursor: pointer;
+        display: inline-flex; align-items: center; gap: 5px;
+        padding: 3px 9px; border-radius: 999px;
+        border: 1px solid var(--theme-card-border, rgba(130, 100, 62, 0.52));
+        background: color-mix(in srgb, var(--theme-card-bg, rgba(247, 239, 222, 0.94)) 92%, transparent);
+        color: var(--theme-text-primary, #2b2015);
+        font: 11px/1.3 "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", Georgia, serif;
+        box-shadow: inset 0 1px 0 rgba(255,255,255,0.35), 0 2px 9px rgba(24,16,8,0.30);
+        backdrop-filter: blur(4px);
+        white-space: nowrap;
+        transition: transform 0.14s ease, border-color 0.14s ease;
+      }
+      .aw-badges--serif .aw-badge-name { letter-spacing: 0.6px; font-size: 11px; }
+      .aw-badges--scroll .aw-region-badge {
+        border-radius: 7px;
+        border-color: rgba(152, 115, 62, 0.72);
+        background: linear-gradient(180deg, rgba(249, 240, 218, 0.96), rgba(235, 218, 184, 0.94));
+        color: #352514;
+        box-shadow: inset 0 0 0 1px rgba(176, 138, 80, 0.25), 0 3px 10px rgba(24, 15, 6, 0.34);
+      }
+      .aw-badges--scroll .aw-badge-name { letter-spacing: 0.75px; font-size: 11px; }
+      .aw-badges--scroll .aw-badge-spec { color: #a14912; }
+      .aw-badges--glass .aw-region-badge {
+        background: rgba(20, 24, 36, 0.84);
+        border-color: rgba(214, 178, 114, 0.45);
+        color: #f3ece0;
+        box-shadow: inset 0 1px 0 rgba(255,255,255,0.12), 0 3px 12px rgba(0,0,0,0.42);
+      }
+      .aw-badges--glass .aw-badge-spec { color: #fbbf24; }
+      .aw-badges--clean .aw-region-badge {
+        font-family: "Noto Sans SC", "Microsoft YaHei", sans-serif;
+        box-shadow: 0 2px 8px rgba(0,0,0,0.26);
+      }
+      .aw-badges--clean .aw-badge-name { letter-spacing: 0.2px; font-size: 10.5px; }
+      .aw-region-badge:hover {
+        transform: translate(-50%, -54%) scale(calc(var(--aw-badge-scale, 1) * 1.05));
+        z-index: 8850;
+      }
+      .aw-region-badge--selected {
+        border-color: var(--theme-primary-bg, #9a3f2e);
+        box-shadow: 0 0 0 2px color-mix(in srgb, var(--theme-primary-bg, #9a3f2e) 35%, transparent), 0 4px 12px rgba(0,0,0,0.32);
+        z-index: 8851;
+      }
+      .aw-region-badge--here {
+        border-color: rgba(217, 119, 6, 0.82);
+        box-shadow: 0 0 0 1.5px rgba(217, 119, 6, 0.24), 0 3px 10px rgba(0,0,0,0.3);
+      }
+      .aw-region-badge.aw-region-badge--disaster {
+        border-color: #dc2626;
+        background: rgba(65, 16, 16, 0.92);
+        color: #fee2e2;
+        animation: awPulseDisaster 2.2s ease-in-out infinite;
+      }
+      .aw-here-beacon {
+        position: relative; display: inline-flex; align-items: center; justify-content: center;
+        width: 10px; height: 10px; margin-left: 4px; vertical-align: middle; flex-shrink: 0;
+      }
+      .aw-here-pulse {
+        position: absolute; inset: 2px; border-radius: 1.5px;
+        border: 1.3px solid #d97706;
+        animation: awHereRing 2.4s ease-out infinite;
+      }
+      .aw-here-dot {
+        width: 5.5px; height: 5.5px; border-radius: 1px;
+        background: #d97706;
+        box-shadow: 0 0 4px rgba(217, 119, 6, 0.65);
+        animation: awHereDot 2.4s ease-in-out infinite;
+      }
+      html:not([data-theme-mode="light"]) .aw-here-dot, .aw-badges--glass .aw-here-dot { background: #fbbf24; }
+      html:not([data-theme-mode="light"]) .aw-here-pulse, .aw-badges--glass .aw-here-pulse { border-color: #fbbf24; }
+      .aw-badge-text { display: flex; flex-direction: column; line-height: 1.24; }
+      .aw-badge-name { font-weight: 700; font-size: 11px; opacity: 0.94; display: inline-flex; align-items: center; }
+      .aw-badge-weather { font-size: 10px; opacity: 0.86; }
+      .aw-badge-spec { font-size: 9.5px; color: #b45309; font-weight: 700; }
+      .aw-region-badge--disaster .aw-badge-spec { color: #fca5a5; }
+      html:not([data-theme-mode="light"]) .aw-badge-spec { color: #fbbf24; }
+      #__aw_astro_bar__ {
+        position: absolute; left: 10px; bottom: 10px; z-index: 8910;
+        max-width: min(560px, calc(100% - 290px));
+        border: 1px solid var(--theme-card-border, rgba(130, 100, 62, 0.45));
+        border-radius: 10px;
+        background: color-mix(in srgb, var(--theme-card-bg, rgba(247, 239, 222, 0.95)) 94%, transparent);
+        color: var(--theme-text-primary, #2b2015);
+        font: 11px/1.55 "Noto Sans SC", "Microsoft YaHei", sans-serif;
+        box-shadow: 0 4px 18px rgba(0,0,0,0.28);
+        backdrop-filter: blur(5px);
+        pointer-events: auto;
+      }
+      .aw-astro-head {
+        display: flex; align-items: center; gap: 8px; padding: 6px 10px; cursor: pointer;
+        border-bottom: 1px dashed color-mix(in srgb, var(--theme-card-border, rgba(130,100,62,0.3)) 70%, transparent);
+      }
+      .aw-astro-head--collapsed { border-bottom: none; }
+      .aw-astro-title { font-weight: 700; font-size: 11.5px; letter-spacing: 0.4px; }
+      .aw-astro-body { padding: 7px 10px; display: flex; flex-direction: column; gap: 5px; }
+      .aw-moons-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+      .aw-moon-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; }
+      .aw-moon-orb {
+        display: inline-block; width: 10px; height: 10px; border-radius: 50%;
+        background: var(--moon-tint, #e2e8f0); border: 1px solid rgba(0,0,0,0.25);
+      }
+      .aw-astro-meta { font-size: 10.5px; color: var(--theme-text-secondary, #5c4935); display: flex; flex-wrap: wrap; gap: 4px 10px; }
+      .aw-astro-upcoming { display: flex; flex-wrap: wrap; gap: 4px; }
+      .aw-tag-pill {
+        padding: 1px 6px; border-radius: 999px; font-size: 9.5px; font-weight: 600;
+        background: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 12%, transparent);
+        border: 1px solid color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 35%, transparent);
+        color: var(--theme-primary-bg, #8b3a2b);
+      }
+      .aw-tag-pill--warn { background: rgba(220,38,38,0.14); border-color: rgba(220,38,38,0.45); color: #dc2626; }
+      #__aw_settings_pop__ {
+        position: absolute; top: 44px; right: 10px; z-index: 8925;
+        width: min(var(--aw-set-w, 256px), calc(100% - 20px));
+        max-height: min(var(--aw-set-mh, 62%), calc(100% - 62px));
+        overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
+        -webkit-overflow-scrolling: touch;
+        border: 1px solid var(--theme-card-border, rgba(130, 100, 62, 0.55));
+        border-radius: 10px;
+        background: color-mix(in srgb, var(--theme-card-bg, rgba(248, 241, 226, 0.97)) 97%, transparent);
+        color: var(--theme-text-primary, #2b2015);
+        font: calc(11px * var(--aw-font-scale, 1))/1.48 "Noto Sans SC", "Microsoft YaHei", sans-serif;
+        box-shadow: 0 8px 26px rgba(0,0,0,0.34);
+        backdrop-filter: blur(6px);
+        pointer-events: auto; padding: 8px 10px 14px 10px;
+      }
+      #__aw_settings_pop__.aw-card--resizing {
+        border-color: var(--theme-primary-bg, #8b3a2b);
+        box-shadow: 0 0 0 2px color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 30%, transparent), 0 10px 28px rgba(0,0,0,0.4);
+      }
+      .aw-set-row { display: flex; flex-direction: column; gap: 3px; padding: 5px 0; border-top: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 38%, transparent); }
+      .aw-set-row:first-of-type { border-top: none; padding-top: 2px; }
+      .aw-set-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-weight: 700; font-size: 11px; }
+      .aw-set-val { font-weight: 600; font-size: 10.5px; color: var(--theme-primary-bg, #8b3a2b); }
+      .aw-slider { width: 100%; accent-color: var(--theme-primary-bg, #8b3a2b); cursor: pointer; height: 18px; touch-action: pan-x; }
+      .aw-markers-locked .openseadragon-overlay-wrapper,
+      .aw-markers-locked .openseadragon-overlay-wrapper * {
+        pointer-events: none !important;
+      }
+      .aw-markers-hidden .openseadragon-overlay-wrapper,
+      .aw-markers-hidden .openseadragon-overlay-wrapper * {
+        visibility: hidden !important;
+        pointer-events: none !important;
+      }
+      .aw-chip-row { display: flex; flex-wrap: wrap; gap: 4px; }
+      .aw-chip {
+        padding: 2px 7px; border-radius: 999px; font-size: 10px; cursor: pointer;
+        border: 1px solid var(--theme-card-border, rgba(130, 100, 62, 0.45));
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.12)) 75%, transparent);
+        color: var(--theme-text-primary, #2b2015);
+      }
+      .aw-chip--on {
+        background: var(--theme-primary-bg, #8b3a2b);
+        color: var(--theme-primary-text, #fffaf0);
+        border-color: var(--theme-primary-bg, #8b3a2b);
+      }
+      #__aw_detail_card__ {
+        position: absolute; top: 48px; right: 10px; z-index: 8930;
+        width: min(var(--aw-card-w, 350px), calc(100% - 20px));
+        max-height: min(var(--aw-card-mh, 76%), calc(100% - 62px));
+        overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
+        -webkit-overflow-scrolling: touch;
+        border: 1px solid var(--theme-card-border, rgba(130, 100, 62, 0.55));
+        border-radius: 10px;
+        background: color-mix(in srgb, var(--theme-card-bg, rgba(248, 241, 226, 0.97)) 97%, transparent);
+        color: var(--theme-text-primary, #2b2015);
+        font: calc(11.5px * var(--aw-font-scale, 1))/1.6 "Noto Sans SC", "Microsoft YaHei", sans-serif;
+        box-shadow: 0 8px 26px rgba(0,0,0,0.36);
+        backdrop-filter: blur(6px);
+        pointer-events: auto;
+        padding: 10px 12px 14px 12px;
+      }
+      #__aw_detail_card__::-webkit-scrollbar, #__aw_settings_pop__::-webkit-scrollbar { width: 5px; }
+      #__aw_detail_card__::-webkit-scrollbar-thumb, #__aw_settings_pop__::-webkit-scrollbar-thumb {
+        background: color-mix(in srgb, var(--theme-card-border, #8b7355) 55%, transparent);
+        border-radius: 999px;
+      }
+      .aw-resize-grip {
+        position: sticky; bottom: -10px; float: left; margin: 4px 8px -8px -6px;
+        width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center;
+        border-radius: 7px; cursor: nesw-resize; touch-action: none; user-select: none;
+        font-size: 13px; font-weight: 700; opacity: 0.82;
+        background: color-mix(in srgb, var(--theme-card-bg, rgba(248,241,226,0.96)) 92%, transparent);
+        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 65%, transparent);
+        color: var(--theme-text-secondary, #5c4935);
+        box-shadow: 0 2px 6px rgba(0,0,0,0.16);
+      }
+      .aw-resize-grip:hover { opacity: 1; border-color: var(--theme-primary-bg, #8b3a2b); }
+      #__aw_detail_card__.aw-card--resizing {
+        border-color: var(--theme-primary-bg, #8b3a2b);
+        box-shadow: 0 0 0 2px color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 30%, transparent), 0 10px 28px rgba(0,0,0,0.4);
+      }
+      .aw-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+      .aw-card-title { font-size: calc(13px * var(--aw-font-scale, 1)); font-weight: 800; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+      .aw-close-btn {
+        background: transparent; border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 60%, transparent);
+        color: var(--theme-text-secondary, #5c4935); border-radius: 6px; cursor: pointer; padding: 1px 7px; font-size: 11px; flex-shrink: 0;
+      }
+      .aw-card-sec { margin-top: 8px; padding-top: 7px; border-top: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 45%, transparent); }
+      .aw-sec-label { font-size: calc(10.5px * var(--aw-font-scale, 1)); font-weight: 700; color: var(--theme-text-secondary, #6b543c); margin-bottom: 4px; }
+      .aw-periods-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+      .aw-period-cell {
+        display: flex; flex-direction: column; align-items: center; gap: 2px;
+        padding: 4px 3px; border-radius: 6px; text-align: center; font-size: calc(10px * var(--aw-font-scale, 1));
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.12)) 70%, transparent);
+        border: 1px solid transparent;
+      }
+      .aw-period-cell--now {
+        border-color: var(--theme-primary-bg, #8b3a2b);
+        background: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 10%, transparent);
+        font-weight: 700;
+      }
+      .aw-forecast-row {
+        display: grid; grid-template-columns: 78px minmax(0, 1fr); gap: 6px; padding: 3px 0; font-size: calc(11px * var(--aw-font-scale, 1));
+      }
+      .aw-special-box {
+        padding: 7px 9px; border-radius: 7px; font-size: calc(11px * var(--aw-font-scale, 1)); line-height: 1.6;
+        background: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 9%, transparent);
+        border-left: 3px solid var(--theme-primary-bg, #8b3a2b);
+      }
+      .aw-special-box--disaster { background: rgba(220, 38, 38, 0.12); border-left-color: #dc2626; }
+      .aw-note-muted { font-size: calc(10.5px * var(--aw-font-scale, 1)); color: var(--theme-text-muted, #7d6b56); }
+      .aw-axes-box { display: flex; flex-direction: column; gap: 5px; margin-top: 4px; }
+      .aw-axis-row { display: grid; grid-template-columns: 54px minmax(0, 1fr) 74px; align-items: center; gap: 6px; font-size: calc(10.5px * var(--aw-font-scale, 1)); }
+      .aw-axis-track {
+        height: 7px; border-radius: 999px; overflow: hidden;
+        background: color-mix(in srgb, var(--theme-card-border, #8b7355) 22%, transparent);
+      }
+      .aw-axis-fill { height: 100%; border-radius: 999px; transition: width 0.25s ease; }
+      .aw-axis-fill--temp { background: #c98a5b; }
+      .aw-axis-fill--moist { background: #5a9498; }
+      .aw-axis-fill--magic { background: #8578aa; }
+      .aw-mage-row { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; align-items: center; }
+      .aw-mage-grp { display: inline-flex; align-items: center; gap: 2px; font-size: 10px; padding: 2px 5px; border-radius: 6px; background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.12)) 75%, transparent); }
+      .aw-mini-step {
+        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 45%, transparent);
+        background: transparent; color: var(--theme-text-primary, #2b2015);
+        border-radius: 4px; cursor: pointer; font-size: 10px; padding: 0 4px; line-height: 1.4;
+      }
+      .aw-cands-toggle {
+        width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 6px;
+        background: transparent; border: none; padding: 0; margin: 0; cursor: pointer;
+        font: inherit; color: var(--theme-text-muted, #7d6b56); text-align: left;
+      }
+      .aw-cands-toggle:hover { color: var(--theme-text-primary, #2b2015); }
+      .aw-cand-wrap {
+        display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px;
+        max-height: 108px; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
+        padding-right: 2px;
+      }
+      .aw-cand-pill {
+        display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 999px;
+        font-size: calc(10px * var(--aw-font-scale, 1)); cursor: pointer; transition: filter 0.14s ease;
+        border: 1px solid rgba(77, 124, 91, 0.36); background: rgba(77, 124, 91, 0.10); color: #2f6f4e;
+      }
+      .aw-cand-pill:hover { filter: brightness(1.06); }
+      .aw-cand-pill--high {
+        border-color: rgba(180, 83, 9, 0.45); background: rgba(217, 119, 6, 0.13); color: #9a4a0c; font-weight: 600;
+      }
+      .aw-cand-pill--disaster { border-color: rgba(220,38,38,0.45); background: rgba(220,38,38,0.12); color: #dc2626; font-weight: 700; }
+      .aw-cand-pill--chased {
+        border-color: #9333ea !important; box-shadow: 0 0 0 1px rgba(147, 51, 234, 0.25); font-weight: 700;
+      }
+      .aw-chase-bar {
+        display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 5px;
+        padding: 4px 6px; border-radius: 6px; font-size: calc(10px * var(--aw-font-scale, 1));
+        background: rgba(147, 51, 234, 0.08); border: 1px dashed rgba(147, 51, 234, 0.36);
+      }
+      html:not([data-theme-mode="light"]) .aw-cand-pill { color: #86efac; border-color: rgba(110, 231, 183, 0.32); background: rgba(16, 185, 129, 0.12); }
+      html:not([data-theme-mode="light"]) .aw-cand-pill--high { color: #fcd34d; border-color: rgba(251, 191, 36, 0.42); background: rgba(245, 158, 11, 0.16); }
+      html:not([data-theme-mode="light"]) .aw-cand-pill--chased { border-color: #c084fc !important; box-shadow: 0 0 0 1px rgba(192, 132, 252, 0.32); }
+      #__aw_codex_modal__ {
+        position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 8945;
+        width: min(760px, calc(100% - 20px)); height: min(540px, calc(100% - 24px));
+        display: flex; flex-direction: column; overflow: hidden;
+        border: 1px solid var(--theme-card-border, rgba(130, 100, 62, 0.6));
+        border-radius: 12px;
+        background: color-mix(in srgb, var(--theme-card-bg, rgba(248, 241, 226, 0.98)) 98%, transparent);
+        color: var(--theme-text-primary, #2b2015);
+        font: 11.5px/1.55 "Noto Sans SC", "Microsoft YaHei", sans-serif;
+        box-shadow: 0 14px 40px rgba(0,0,0,0.44);
+        backdrop-filter: blur(8px);
+        pointer-events: auto;
+      }
+      .aw-codex-head {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+        padding: 9px 12px; border-bottom: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 45%, transparent);
+      }
+      .aw-codex-filters {
+        display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center;
+        padding: 7px 12px; border-bottom: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent);
+      }
+      .aw-codex-search {
+        margin-left: auto; width: 144px; max-width: 100%; padding: 3px 9px; border-radius: 999px; font-size: 11px;
+        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 45%, transparent);
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.10)) 70%, transparent);
+        color: var(--theme-text-primary, #2b2015);
+        outline: none;
+      }
+      .aw-codex-search:focus { border-color: var(--theme-primary-bg, #8b3a2b); }
+      .aw-codex-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.25fr); }
+      .aw-codex-list {
+        overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 8px;
+        border-right: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent);
+        display: flex; flex-direction: column; gap: 5px;
+      }
+      .aw-codex-reader {
+        overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 11px 13px;
+      }
+      .aw-codex-item {
+        display: flex; align-items: center; gap: 7px; padding: 6px 8px; border-radius: 8px; cursor: pointer; text-align: left;
+        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 30%, transparent);
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.08)) 60%, transparent);
+        color: var(--theme-text-primary, #2b2015);
+      }
+      .aw-codex-item--sel { border-color: var(--theme-primary-bg, #8b3a2b); box-shadow: 0 0 0 1px color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 40%, transparent); }
+      .aw-codex-item--high { border-color: rgba(180, 83, 9, 0.48); background: rgba(217, 119, 6, 0.10); }
+      .aw-codex-item--ok { border-color: rgba(77, 124, 91, 0.42); background: rgba(77, 124, 91, 0.09); }
+      .aw-codex-item--locked { opacity: 0.72; }
+      .aw-lore-quote {
+        margin-top: 8px; padding: 8px 10px; border-radius: 8px; font-style: italic; line-height: 1.68; font-size: 11.5px;
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.12)) 80%, transparent);
+        border-left: 3px solid color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 70%, transparent);
+      }
+      .aw-lore-meta {
+        margin-top: 8px; padding: 7px 9px; border-radius: 8px; display: flex; flex-direction: column; gap: 4px;
+        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 28%, transparent);
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.06)) 65%, transparent);
+        font-size: 11px; line-height: 1.55;
+      }
+      .aw-lore-chip {
+        display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: 10px; font-weight: 700; margin-right: 5px;
+        background: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 13%, transparent);
+        color: var(--theme-primary-bg, #8b3a2b);
+      }
+      .aw-lore-sec {
+        margin-top: 8px; padding: 7px 9px; border-radius: 8px;
+        border: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 28%, transparent);
+        font-size: 11.5px; line-height: 1.68;
+      }
+      .aw-lore-hook {
+        margin-top: 8px; padding: 7px 9px; border-radius: 8px;
+        background: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 8%, transparent);
+        border: 1px solid color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 24%, transparent);
+        font-size: 11.2px; line-height: 1.64;
+      }
+      .aw-lore-lbl { font-size: 10.5px; font-weight: 800; letter-spacing: 0.4px; color: var(--theme-primary-bg, #8b3a2b); margin-bottom: 3px; }
+      .aw-lore-txt { white-space: pre-wrap; }
+      .aw-lore-para { white-space: pre-wrap; line-height: 1.7; font-size: 11.5px; margin-top: 6px; }
+      .aw-codex-themes { display: inline-flex; align-items: center; gap: 3px; flex-wrap: wrap; }
+      .aw-codex-reader--parchment {
+        font-family: "Noto Serif SC", "Songti SC", serif;
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(190,155,100,0.12)) 55%, transparent);
+      }
+      .aw-codex-reader--parchment .aw-lore-quote {
+        border-left: 2px double var(--theme-primary-bg, #8b3a2b);
+        border-right: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent);
+        border-radius: 2px; font-style: normal;
+      }
+      .aw-codex-reader--parchment .aw-lore-sec, .aw-codex-reader--parchment .aw-lore-meta {
+        border-style: double; border-width: 3px; border-radius: 4px;
+      }
+      .aw-lore-scroll-div {
+        text-align: center; font-size: 10px; letter-spacing: 3px; opacity: 0.55; margin: 6px 0 2px 0;
+      }
+      .aw-codex-reader--archive .aw-lore-table {
+        width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 11px;
+        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 40%, transparent);
+      }
+      .aw-lore-table th, .aw-lore-table td {
+        padding: 5px 7px; border-bottom: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 28%, transparent);
+        vertical-align: top; text-align: left;
+      }
+      .aw-lore-table th {
+        width: 74px; font-weight: 700; color: var(--theme-primary-bg, #8b3a2b);
+        background: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 7%, transparent);
+      }
+      .aw-codex-reader--minimal .aw-lore-para {
+        font-family: "Consolas", "Noto Sans SC", monospace; font-size: 11px;
+        padding: 8px 10px; border-radius: 6px;
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.08)) 65%, transparent);
+      }
+      .aw-dev-wrap { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); }
+      .aw-dev-form { overflow-y: auto; overscroll-behavior: contain; padding: 10px 12px; display: flex; flex-direction: column; gap: 7px; border-right: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent); }
+      .aw-dev-preview { overflow-y: auto; overscroll-behavior: contain; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+      .aw-dev-row { display: flex; flex-direction: column; gap: 3px; }
+      .aw-dev-row label { font-size: 10.5px; font-weight: 700; color: var(--theme-text-secondary, #5c4935); }
+      .aw-dev-inp, .aw-dev-sel, .aw-dev-ta {
+        width: 100%; box-sizing: border-box; padding: 4px 7px; border-radius: 6px; font: inherit; font-size: 11px;
+        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 48%, transparent);
+        background: color-mix(in srgb, var(--theme-card-bg, #fff) 80%, transparent);
+        color: var(--theme-text-primary, #2b2015);
+      }
+      .aw-dev-ta { min-height: 52px; resize: vertical; line-height: 1.5; }
+      .aw-dev-raw {
+        white-space: pre-wrap; font-family: "Consolas", "Noto Sans SC", monospace; font-size: 10px; line-height: 1.5;
+        padding: 7px 9px; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 32%, transparent);
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.10)) 70%, transparent);
+      }
+      @media (max-width: 640px) {
+        #__aw_astro_bar__ { max-width: calc(100% - 20px); }
+        #__aw_detail_card__ { top: 44px; right: 8px; }
+        #__aw_sovereign_banner__ { max-width: calc(100% - 150px); padding: 4px 8px; font-size: 10.5px; }
+        .aw-codex-body { grid-template-columns: 1fr; grid-template-rows: 46% 54%; }
+        .aw-codex-list { border-right: none; border-bottom: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent); }
+        .aw-dev-wrap { grid-template-columns: 1fr; grid-template-rows: 56% 44%; }
+        .aw-dev-form { border-right: none; border-bottom: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent); }
+      }
+      @keyframes awCrownShimmer {
+        0%, 100% { box-shadow: 0 2px 14px rgba(180, 130, 45, 0.28), inset 0 1px 0 rgba(255, 240, 195, 0.45); }
+        50% { box-shadow: 0 3px 20px rgba(217, 155, 48, 0.46), inset 0 1px 0 rgba(255, 245, 210, 0.65); }
+      }
+      .aw-btn--master {
+        padding: 4px 8px; min-width: 28px; justify-content: center;
+        font-size: 12px; opacity: 0.90;
+      }
+      #__aw_modules_pop__ {
+        position: absolute; top: 44px; right: 10px; z-index: 8940;
+        width: min(312px, calc(100% - 20px));
+        max-height: min(76vh, 540px); overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
+        border: 1px solid var(--theme-card-border, rgba(130, 100, 62, 0.58));
+        border-radius: 10px;
+        background: color-mix(in srgb, var(--theme-card-bg, rgba(248, 241, 226, 0.98)) 97%, transparent);
+        color: var(--theme-text-primary, #2b2015);
+        font: 11px/1.5 "Noto Sans SC", "Microsoft YaHei", sans-serif;
+        box-shadow: 0 10px 28px rgba(0,0,0,0.36);
+        backdrop-filter: blur(7px);
+        pointer-events: auto; padding: 9px 11px;
+      }
+      #__aw_changelog_modal__ {
+        position: fixed; inset: 0; z-index: 99993; display: none; align-items: center; justify-content: center;
+        padding: 16px; background: rgba(14, 11, 8, 0.34); backdrop-filter: blur(2px);
+        font-family: "Noto Sans SC", "Microsoft YaHei", sans-serif;
+      }
+      .aw-changelog-card {
+        width: min(560px, 92vw); max-height: min(76vh, 580px); display: flex; flex-direction: column;
+        border-radius: 12px; border: 1.5px solid var(--theme-card-border, rgba(130, 100, 62, 0.65));
+        background: var(--theme-card-bg, rgba(248, 241, 226, 0.98));
+        color: var(--theme-text-primary, #2b2015);
+        box-shadow: 0 18px 46px rgba(0, 0, 0, 0.38); overflow: hidden;
+      }
+      .aw-changelog-head {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        padding: 10px 14px; border-bottom: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 45%, transparent);
+      }
+      .aw-changelog-body {
+        flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 12px 15px; font-size: 11.5px; line-height: 1.68;
+      }
+      .aw-notice-pin {
+        margin-bottom: 12px; padding: 8px 11px; border-radius: 8px;
+        border: 1px solid color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 35%, transparent);
+        background: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 7%, transparent);
+      }
+      .aw-md-view h2 { font-size: 13px; margin: 10px 0 5px; color: var(--theme-primary-bg, #8b3a2b); }
+      .aw-md-view h3 { font-size: 12px; margin: 8px 0 4px; color: var(--theme-text-primary, #2b2015); }
+      .aw-md-view p { margin: 4px 0; }
+      .aw-md-view ul { margin: 4px 0 8px; padding-left: 18px; }
+      .aw-md-view li { margin-bottom: 4px; }
+      .aw-md-view blockquote {
+        margin: 4px 0; padding: 4px 9px; border-left: 3px solid var(--theme-primary-bg, #8b3a2b);
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.08)) 70%, transparent);
+        border-radius: 4px; font-size: 11px;
+      }
+      .aw-md-view code {
+        padding: 1px 4px; border-radius: 4px; font-family: Consolas, monospace; font-size: 10.5px;
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.14)) 85%, transparent);
+      }
+      .aw-md-view hr { border: none; border-top: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 45%, transparent); margin: 10px 0; }
+      .aw-changelog-foot {
+        display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 8px 14px;
+        border-top: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 45%, transparent);
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.06)) 80%, transparent);
+      }
+      .aw-fb-box {
+        display: flex; flex-direction: column; gap: 5px; margin-top: 4px; padding: 7px 8px; border-radius: 8px;
+        border: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 42%, transparent);
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.08)) 70%, transparent);
+      }
+      .aw-fb-ta {
+        width: 100%; min-height: 54px; resize: vertical; box-sizing: border-box; padding: 4px 6px; border-radius: 6px;
+        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 45%, transparent);
+        background: color-mix(in srgb, var(--theme-card-bg, #fff) 84%, transparent);
+        color: var(--theme-text-primary, #2b2015); font: inherit; font-size: 10.5px;
+      }
+      .aw-mod-row {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        padding: 6px 0; border-top: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent);
+      }
+      .aw-mod-row:first-of-type { border-top: none; }
+      .aw-mod-info { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+      .aw-mod-name { font-weight: 700; font-size: 11.5px; }
+      .aw-mod-desc { font-size: 10px; color: var(--theme-text-muted, #7d6b56); }
+      .aw-mod-toggle {
+        padding: 3px 9px; border-radius: 999px; font-size: 10.5px; font-weight: 700; cursor: pointer; flex-shrink: 0;
+        border: 1px solid var(--theme-card-border, rgba(130, 100, 62, 0.48));
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.12)) 75%, transparent);
+        color: var(--theme-text-secondary, #5c4935);
+      }
+      .aw-mod-toggle--on {
+        background: var(--theme-primary-bg, #8b3a2b);
+        color: var(--theme-primary-text, #fffaf0);
+        border-color: var(--theme-primary-bg, #8b3a2b);
+      }
+      .aw-set-row--subtle { opacity: 0.84; }
+      #__aw_sovereign_banner__ {
+        position: absolute; top: 10px; left: 10px; z-index: 8915;
+        max-width: min(530px, calc(100% - 230px));
+        display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+        padding: 5px 11px; border-radius: 999px;
+        border: 1px solid rgba(202, 150, 56, 0.72);
+        background: linear-gradient(135deg, rgba(36, 26, 16, 0.90), rgba(62, 42, 20, 0.88));
+        color: #fef3c7;
+        font: 11px/1.35 "Noto Serif SC", "Songti SC", Georgia, serif;
+        pointer-events: auto;
+        animation: awCrownShimmer 3.6s ease-in-out infinite;
+      }
+      .aw-sov-title { font-weight: 800; letter-spacing: 0.6px; color: #fde68a; }
+      .aw-sov-pill {
+        padding: 1px 7px; border-radius: 999px; font-size: 10px;
+        background: rgba(251, 191, 36, 0.16);
+        border: 1px solid rgba(251, 191, 36, 0.42);
+        color: #fef3c7;
+      }
+      .aw-sov-night {
+        padding: 1px 7px; border-radius: 999px; font-size: 10px;
+        background: rgba(99, 102, 241, 0.25);
+        border: 1px solid rgba(165, 180, 252, 0.50);
+        color: #e0e7ff;
+      }
+      .aw-codex-img-wrap {
+        margin-top: 8px; border-radius: 9px; overflow: hidden; position: relative;
+        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 45%, transparent);
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(0,0,0,0.08)) 65%, transparent);
+        cursor: zoom-in;
+      }
+      .aw-codex-img {
+        display: block; width: 100%; max-height: 170px; object-fit: cover;
+        transition: transform 0.24s ease;
+      }
+      .aw-codex-img-wrap:hover .aw-codex-img { transform: scale(1.02); }
+      .aw-codex-img-hint {
+        position: absolute; right: 7px; bottom: 6px;
+        padding: 2px 7px; border-radius: 999px; font-size: 10px;
+        background: rgba(15, 18, 28, 0.72); color: #f8fafc; pointer-events: none;
+      }
+      .aw-covenant-wrap {
+        flex: 1; min-height: 0; overflow-y: auto; padding: 14px 18px;
+        display: flex; flex-direction: column; align-items: center;
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(190,155,100,0.10)) 55%, transparent);
+      }
+      .aw-covenant-scroll {
+        width: min(560px, 100%); padding: 16px 18px; border-radius: 10px;
+        border: 2px double color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 55%, var(--theme-card-border, #8b7355));
+        background: var(--theme-card-bg, rgba(248, 241, 226, 0.96));
+        box-shadow: 0 6px 24px rgba(0,0,0,0.16);
+        font-family: "Noto Serif SC", "Songti SC", Georgia, serif;
+      }
+      .aw-covenant-title {
+        text-align: center; font-size: 15px; font-weight: 800; letter-spacing: 1px;
+        color: var(--theme-primary-bg, #8b3a2b); margin-bottom: 6px;
+      }
+      .aw-covenant-sub {
+        text-align: center; font-size: 11px; color: var(--theme-text-muted, #7d6b56);
+        margin-bottom: 5px;
+      }
+      .aw-covenant-heart {
+        text-align: center; font-size: clamp(9.5px, 2.3vw, 11.5px); font-weight: 700;
+        color: var(--theme-primary-bg, #8b3a2b);
+        margin-bottom: 12px; padding-bottom: 8px;
+        border-bottom: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 42%, transparent);
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      }
+      .aw-cov-clause {
+        display: flex; align-items: flex-start; gap: 8px; padding: 7px 9px; margin-bottom: 7px;
+        border-radius: 7px; cursor: pointer;
+        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 30%, transparent);
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.08)) 60%, transparent);
+      }
+      .aw-cov-clause:hover { border-color: var(--theme-primary-bg, #8b3a2b); }
+      .aw-cov-clause input { margin-top: 3px; flex-shrink: 0; accent-color: var(--theme-primary-bg, #8b3a2b); }
+      .aw-cov-actions {
+        display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 12px; flex-wrap: wrap;
+      }
+      .aw-cov-tip {
+        margin-top: 11px; padding: 6px 9px; border-radius: 6px;
+        font-size: 10.5px; line-height: 1.5; text-align: right;
+        color: var(--theme-text-muted, #7d6b56);
+        border-top: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent);
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.06)) 45%, transparent);
+        opacity: 0.92;
+      }
+      .aw-btn--disabled { opacity: 0.42; cursor: not-allowed; filter: grayscale(0.5); }
+      .aw-curtain-stage {
+        position: absolute; inset: 0; z-index: 8960; overflow: hidden;
+        display: flex; align-items: center; justify-content: center;
+        background: radial-gradient(circle at center, rgba(28, 22, 16, 0.94), rgba(12, 10, 10, 0.98));
+        transition: opacity 0.55s ease;
+      }
+      .aw-curtain-panel {
+        position: absolute; top: 0; bottom: 0; width: 52%;
+        background: linear-gradient(90deg, #2b1414, #4a1c1c 60%, #2a1010);
+        border-right: 2px solid rgba(214, 178, 114, 0.55);
+        box-shadow: inset 0 0 36px rgba(0, 0, 0, 0.65);
+        transition: transform 1.25s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      .aw-curtain-left { left: 0; }
+      .aw-curtain-right { right: 0; border-right: none; border-left: 2px solid rgba(214, 178, 114, 0.55); }
+      .aw-curtain-stage--open .aw-curtain-left { transform: translateX(-96%); }
+      .aw-curtain-stage--open .aw-curtain-right { transform: translateX(96%); }
+      .aw-curtain-msg {
+        position: relative; z-index: 2; max-width: 82%; text-align: center; padding: 18px 22px;
+        font-family: "Noto Serif SC", "Songti SC", Georgia, serif;
+        color: #f8ecd4; line-height: 1.95; font-size: 14px; letter-spacing: 0.8px;
+        text-shadow: 0 2px 14px rgba(217, 155, 48, 0.35);
+        opacity: 0; transform: translateY(8px);
+        transition: opacity 0.85s ease, transform 0.85s ease;
+      }
+      .aw-curtain-stage--open .aw-curtain-msg { opacity: 1; transform: translateY(0); }
+      .aw-curtain-skip {
+        margin-top: 14px; font-size: 10.5px; color: rgba(248, 236, 212, 0.62); cursor: pointer;
+      }
+    `;
+    if (!prev) (doc.head || doc.documentElement).appendChild(st);
+  }
+
+  function applyForecastMarkerFade() {
+    const scope = UI.canvas || UI.overlayHost;
+    if (!scope) return;
+    const hide = UI.modMapView && UI.forecastMode;
+    const targetOp = Math.max(0, Math.min(1, UI.markerOpacity / 100));
+    const lockClicks = hide && targetOp <= 0.45;
+    const hardHide = hide && targetOp === 0;
+
+    if (UI.canvas && UI.canvas.classList) {
+      if (lockClicks) UI.canvas.classList.add('aw-markers-locked');
+      else UI.canvas.classList.remove('aw-markers-locked');
+      if (hardHide) UI.canvas.classList.add('aw-markers-hidden');
+      else UI.canvas.classList.remove('aw-markers-hidden');
+    }
+    if (UI.overlayHost && UI.overlayHost.style) {
+      UI.overlayHost.style.pointerEvents = lockClicks ? 'none' : '';
+    }
+
+    let els = [];
+    try { els = Array.from(scope.querySelectorAll('.openseadragon-overlay-wrapper')); } catch (e) { return; }
+    const fadeKey = `${hide ? '1' : '0'}|${targetOp}|${els.length}`;
+    if (scope._awLastFadeKey === fadeKey) return;
+    scope._awLastFadeKey = fadeKey;
+    for (const el of els) {
+      if (hide) {
+        if (el.dataset.awPrevOp === undefined) {
+          el.dataset.awPrevOp = el.style.opacity || '';
+          el.dataset.awPrevPe = el.style.pointerEvents || '';
+          el.dataset.awPrevVis = el.style.visibility || '';
+        }
+        el.style.opacity = String(targetOp);
+        el.style.visibility = hardHide ? 'hidden' : (el.dataset.awPrevVis || '');
+        el.style.pointerEvents = lockClicks ? 'none' : (el.dataset.awPrevPe || '');
+      } else if (el.dataset.awPrevOp !== undefined) {
+        el.style.opacity = el.dataset.awPrevOp;
+        el.style.pointerEvents = el.dataset.awPrevPe || '';
+        el.style.visibility = el.dataset.awPrevVis || '';
+        delete el.dataset.awPrevOp;
+        delete el.dataset.awPrevPe;
+        delete el.dataset.awPrevVis;
+      }
+    }
+  }
+
+  function applyBadgeScale() {
+    const bh = UI.badgesHost;
+    if (!bh) return;
+    if (bh.style && typeof bh.style.setProperty === 'function') {
+      bh.style.setProperty('--aw-badge-scale', String(UI.badgeScale));
+    }
+    const theme = UI.badgeTheme || 'serif';
+    if (typeof bh.setAttribute === 'function') {
+      bh.setAttribute('class', `aw-badges--${theme}`);
+    } else if (bh.className !== undefined) {
+      bh.className = `aw-badges--${theme}`;
+    }
+  }
+
+  function applyCardSizing() {
+    applyBadgeScale();
+    const dc = UI.detailCard;
+    if (dc && dc.style) {
+      if (typeof dc.style.setProperty === 'function') {
+        dc.style.setProperty('--aw-card-w', UI.cardWidth + 'px');
+        dc.style.setProperty('--aw-card-mh', UI.cardMaxHeightPct + '%');
+        dc.style.setProperty('--aw-font-scale', String(UI.fontScale));
+      } else {
+        dc.style.width = UI.cardWidth + 'px';
+        dc.style.maxHeight = UI.cardMaxHeightPct + '%';
+      }
+    }
+    const sp = UI.settingsPop;
+    if (sp && sp.style) {
+      if (typeof sp.style.setProperty === 'function') {
+        sp.style.setProperty('--aw-set-w', UI.settingsWidth + 'px');
+        sp.style.setProperty('--aw-set-mh', UI.settingsMaxHeightPct + '%');
+        sp.style.setProperty('--aw-font-scale', String(UI.fontScale));
+      } else {
+        sp.style.width = UI.settingsWidth + 'px';
+        sp.style.maxHeight = UI.settingsMaxHeightPct + '%';
+      }
+    }
+  }
+
+  function ensureLayers() {
+    const doc = UI.doc, canvas = UI.canvas;
+    if (!doc || !canvas || !canvas.parentElement) return false;
+    const anchor = canvas.parentElement;
+    ensureStyles(doc);
+
+    const w = canvas.clientWidth || canvas.offsetWidth || 1;
+    const h = canvas.clientHeight || canvas.offsetHeight || 1;
+
+    // 1. SVG Climate Veil inside canvas (underneath markers, matching map-r14's layering)
+    if (!UI.svg || UI.svg.parentElement !== canvas) {
+      const svg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.id = '__aw_veil_svg__';
+      svg.setAttribute('width', w);
+      svg.setAttribute('height', h);
+      svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+      svg.style.cssText = 'position:absolute;left:0;top:0;overflow:visible;pointer-events:none';
+      const ov = UI.overlayHost;
+      if (ov && ov.parentElement === canvas) canvas.insertBefore(svg, ov);
+      else canvas.appendChild(svg);
+      UI.svg = svg;
+      UI.eternalVeil = null;
+      UI.veilMap = {};
+      UI.ringMap = {};
+      UI.gradMap = {};
+    } else if (+UI.svg.getAttribute('width') !== w || +UI.svg.getAttribute('height') !== h) {
+      UI.svg.setAttribute('width', w);
+      UI.svg.setAttribute('height', h);
+      UI.svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+    }
+
+    // 1b. Dynamic animated weather FX canvas inside canvas (above SVG veil, below region badges)
+    if (!UI.fxCanvas || UI.fxCanvas.parentElement !== canvas) {
+      const fx = doc.createElement('canvas');
+      fx.id = '__aw_fx_canvas__';
+      fx.width = w;
+      fx.height = h;
+      fx.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none';
+      const ov = UI.overlayHost;
+      if (ov && ov.parentElement === canvas) canvas.insertBefore(fx, ov);
+      else canvas.appendChild(fx);
+      UI.fxCanvas = fx;
+    } else if (UI.fxCanvas.width !== w || UI.fxCanvas.height !== h) {
+      UI.fxCanvas.width = w;
+      UI.fxCanvas.height = h;
+    }
+
+    // 2. Region Badges container inside anchor
+    if (!UI.badgesHost || UI.badgesHost.parentElement !== anchor) {
+      const bh = doc.createElement('div');
+      bh.id = '__aw_badges__';
+      anchor.appendChild(bh);
+      UI.badgesHost = bh;
+      UI.badgeMap = {};
+    }
+    applyBadgeScale();
+
+    // 3. Top-right minimal toolbar & collapsible Settings Popover
+    if (!UI.toolbar || UI.toolbar.parentElement !== anchor) {
+      const tb = doc.createElement('div');
+      tb.id = '__aw_toolbar__';
+      ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick'].forEach(t =>
+        tb.addEventListener(t, ev => ev.stopPropagation(), { capture: true })
+      );
+      anchor.appendChild(tb);
+      UI.toolbar = tb;
+    }
+
+    if (!UI.settingsPop || UI.settingsPop.parentElement !== anchor) {
+      const sp = doc.createElement('div');
+      sp.id = '__aw_settings_pop__';
+      sp.style.display = 'none';
+      // Stop bubbling to OpenSeadragon WITHOUT capturing, so child range sliders drag smoothly
+      ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick', 'click'].forEach(t =>
+        sp.addEventListener(t, ev => ev.stopPropagation(), false)
+      );
+      anchor.appendChild(sp);
+      UI.settingsPop = sp;
+    }
+
+    if (!UI.modulesPop || UI.modulesPop.parentElement !== anchor) {
+      const mp = doc.createElement('div');
+      mp.id = '__aw_modules_pop__';
+      mp.style.display = 'none';
+      ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick', 'click'].forEach(t =>
+        mp.addEventListener(t, ev => ev.stopPropagation(), false)
+      );
+      anchor.appendChild(mp);
+      UI.modulesPop = mp;
+    }
+
+    if (!UI.sovereignBanner || UI.sovereignBanner.parentElement !== anchor) {
+      const sb = doc.createElement('div');
+      sb.id = '__aw_sovereign_banner__';
+      sb.style.display = 'none';
+      ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick', 'click'].forEach(t =>
+        sb.addEventListener(t, ev => ev.stopPropagation(), false)
+      );
+      anchor.appendChild(sb);
+      UI.sovereignBanner = sb;
+    }
+
+    // 4. Bottom-left Astaria Celestial Bar
+    if (!UI.astroBar || UI.astroBar.parentElement !== anchor) {
+      const ab = doc.createElement('div');
+      ab.id = '__aw_astro_bar__';
+      ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick', 'click'].forEach(t =>
+        ab.addEventListener(t, ev => ev.stopPropagation(), false)
+      );
+      anchor.appendChild(ab);
+      UI.astroBar = ab;
+    }
+
+    // 5. Region Detail Card
+    if (!UI.detailCard || UI.detailCard.parentElement !== anchor) {
+      const dc = doc.createElement('div');
+      dc.id = '__aw_detail_card__';
+      dc.style.display = 'none';
+      // Bubble-phase stopPropagation lets child resize grip & scrollable text work normally
+      ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick', 'click'].forEach(t =>
+        dc.addEventListener(t, ev => ev.stopPropagation(), false)
+      );
+      anchor.appendChild(dc);
+      UI.detailCard = dc;
+    }
+
+    // 6. Weather Codex Wiki Modal
+    if (!UI.codexModal || UI.codexModal.parentElement !== anchor) {
+      const cm = doc.createElement('div');
+      cm.id = '__aw_codex_modal__';
+      cm.style.display = 'none';
+      ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick', 'click'].forEach(t =>
+        cm.addEventListener(t, ev => ev.stopPropagation(), false)
+      );
+      anchor.appendChild(cm);
+      UI.codexModal = cm;
+    }
+
+    return true;
+  }
+
+  function renderSovereignBanner() {
+    const sb = UI.sovereignBanner;
+    const snap = UI.snapshot;
+    if (!sb) return;
+    const asc = snap && snap.ascension;
+    if (!UI.modMapView || !asc || !asc.active) {
+      sb.style.display = 'none';
+      return;
+    }
+    const lawsTxt = asc.laws && asc.laws.length ? asc.laws.slice(0, 3).join(' · ') : '';
+    const nightConcurrent = Boolean(snap && snap.eternalNight);
+    const key = `${asc.tierLabel}|${asc.divineTitle}|${lawsTxt}|${asc.kingdomName}|${nightConcurrent}`;
+    sb.style.display = 'flex';
+    if (sb._awKey === key) return;
+    sb._awKey = key;
+
+    let html = `<span class="aw-sov-title">✦ 尊位冠冕 · ${esc(asc.tierLabel)}共鸣</span>`;
+    if (asc.divineTitle) html += `<span class="aw-sov-pill">神位·${esc(asc.divineTitle)}</span>`;
+    if (lawsTxt) html += `<span class="aw-sov-pill">法则·${esc(lawsTxt)}</span>`;
+    if (asc.kingdomName) html += `<span class="aw-sov-pill">神国·${esc(asc.kingdomName)}</span>`;
+    if (nightConcurrent) html += `<span class="aw-sov-night">☾ 永夜并发</span>`;
+    sb.innerHTML = html;
+    sb.onclick = ev => {
+      ev.stopPropagation();
+      if (snap && snap.location && UI.modMapView) {
+        UI.forecastMode = true;
+        UI.settingsOpen = false;
+        UI.modulesOpen = false;
+        UI.selectedRegionId = snap.location.regionId;
+        renderAll();
+      }
+    };
+  }
+
+  function getChangelogStorage() {
+    try {
+      return (host && host.localStorage) || (UI.doc && UI.doc.defaultView && UI.doc.defaultView.localStorage) || (typeof localStorage !== 'undefined' ? localStorage : null);
+    } catch (e) { return null; }
+  }
+
+  function readChangelogStore(key, fallback) {
+    try {
+      const st = getChangelogStorage();
+      const v = st && st.getItem(key);
+      return v && String(v).trim() ? String(v) : fallback;
+    } catch (e) { return fallback; }
+  }
+
+  function writeChangelogStore(key, val) {
+    try {
+      const st = getChangelogStorage();
+      if (st && typeof st.setItem === 'function') st.setItem(key, String(val));
+    } catch (e) { /* ignore */ }
+  }
+
+  function formatFeedbackMarkdown(curVer) {
+    const catLabels = {
+      bug: '使用 Bug 反馈',
+      opt: '功能优化建议',
+      idea: '天象灵感投递',
+      auth: '授权 / 合作联系',
+      other: '其他综合反馈'
+    };
+    const catText = catLabels[UI.feedbackCategory] || '问题反馈';
+    const Win = (UI.doc && UI.doc.defaultView) || host;
+    const vw = (Win && Win.innerWidth) || 0;
+    const devSide = vw && vw <= 640 ? `手机端 (${vw}px)` : `桌面端 (${vw || '?'}px)`;
+    const lines = [
+      `## [${catText}] 《阿斯塔利亚 · 世界天象预报》 v${curVer}`,
+      `- 运行环境：${devSide}`,
+      `- 反馈分区：${catText}`,
+      UI.feedbackContact ? `- 反馈称呼/联系：${UI.feedbackContact}` : '',
+      `- 现象 / 内容描述：\n${UI.feedbackBody || '（未填写）'}`,
+      UI.feedbackExpect ? `- 补充说明 / 期待效果：\n${UI.feedbackExpect}` : '',
+      UI.feedbackImages.length ? `- 附带截图数量：${UI.feedbackImages.length} 张` : ''
+    ].filter(Boolean);
+    return lines.join('\n');
+  }
+
+  function renderChangelogModal() {
+    const doc = UI.doc;
+    if (!doc) return;
+    let cm = UI.changelogModal && UI.changelogModal.isConnected ? UI.changelogModal : doc.getElementById('__aw_changelog_modal__');
+    if (!UI.changelogOpen) {
+      if (cm && cm.style) cm.style.display = 'none';
+      return;
+    }
+    if (!cm) {
+      cm = doc.createElement('div');
+      cm.id = '__aw_changelog_modal__';
+      cm.setAttribute('data-aw-ignore', '1');
+      (doc.body || doc.documentElement).appendChild(cm);
+      cm.onclick = ev => {
+        if (ev && ev.target === cm) {
+          UI.changelogOpen = false;
+          UI.changelogEditMode = false;
+          renderChangelogModal();
+        }
+      };
+    }
+    UI.changelogModal = cm;
+    const curMd = readChangelogStore(AW_CHANGELOG_CUR_KEY, BUILT_IN_CHANGELOG_MD);
+    const prevMd = readChangelogStore(AW_CHANGELOG_PREV_KEY, '');
+    const pinHtml = `<div class="aw-notice-pin aw-md-view">${renderMiniMarkdown(BUILT_IN_INSTALL_NOTICE_MD)}</div>`;
+    const contentHtml = UI.changelogEditMode
+      ? `<textarea class="aw-fb-ta" data-aw-cl-editor="1" style="width:100%;box-sizing:border-box;min-height:210px;font-family:Consolas,'Noto Sans SC',monospace" placeholder="支持标准 Markdown 语法（## 标题、- 列表、**加粗**、> 引用）">${esc(UI.changelogDraft)}</textarea>`
+      : `<div class="aw-md-view" data-aw-cl-rendered="1">${renderMiniMarkdown(curMd)}</div>`;
+    const footBtns = UI.changelogEditMode
+      ? '<button type="button" class="aw-mod-toggle aw-mod-toggle--on" data-aw-cl-save="1">确定并设为当前公告母版</button><button type="button" class="aw-chip" data-aw-cl-cancel="1">取消</button>'
+      : `<button type="button" class="aw-chip" data-aw-cl-edit="1">编辑公告</button>${prevMd ? '<button type="button" class="aw-chip" data-aw-cl-restore="1">还原上一次公告</button>' : ''}<button type="button" class="aw-chip" data-aw-cl-copy="1">复制公告 Markdown</button>`;
+    cm.innerHTML = `<div class="aw-changelog-card" data-aw-cl-card="1">
+      <div class="aw-changelog-head">
+        <span style="font-weight:800;font-size:13px">版本更新公告</span>
+        <button type="button" class="aw-close-btn" data-aw-cl-close="1">✕</button>
+      </div>
+      <div class="aw-changelog-body">${pinHtml}${contentHtml}</div>
+      <div class="aw-changelog-foot">${footBtns}${UI.changelogStatusMsg ? `<span class="aw-note-muted" style="margin-left:auto">${esc(UI.changelogStatusMsg)}</span>` : ''}</div>
+    </div>`;
+    cm.style.display = 'flex';
+    const cBtn = cm.querySelector('[data-aw-cl-close]');
+    if (cBtn) {
+      cBtn.onclick = ev => {
+        ev.stopPropagation();
+        UI.changelogOpen = false;
+        UI.changelogEditMode = false;
+        renderChangelogModal();
+      };
+    }
+    const edTa = cm.querySelector('[data-aw-cl-editor]');
+    if (edTa) {
+      edTa.onclick = ev => ev.stopPropagation();
+      edTa.oninput = () => { UI.changelogDraft = edTa.value; };
+    }
+    const edBtn = cm.querySelector('[data-aw-cl-edit]');
+    if (edBtn) {
+      edBtn.onclick = ev => {
+        ev.stopPropagation();
+        UI.changelogDraft = readChangelogStore(AW_CHANGELOG_CUR_KEY, BUILT_IN_CHANGELOG_MD);
+        UI.changelogEditMode = true;
+        UI.changelogStatusMsg = '';
+        renderChangelogModal();
+      };
+    }
+    const cancelBtn = cm.querySelector('[data-aw-cl-cancel]');
+    if (cancelBtn) {
+      cancelBtn.onclick = ev => {
+        ev.stopPropagation();
+        UI.changelogEditMode = false;
+        UI.changelogStatusMsg = '';
+        renderChangelogModal();
+      };
+    }
+    const saveBtn = cm.querySelector('[data-aw-cl-save]');
+    if (saveBtn) {
+      saveBtn.onclick = ev => {
+        ev.stopPropagation();
+        const nextMd = String(UI.changelogDraft || '').trim();
+        if (!nextMd) {
+          UI.changelogStatusMsg = '公告内容不能为空';
+          renderChangelogModal();
+          return;
+        }
+        const beforeMd = readChangelogStore(AW_CHANGELOG_CUR_KEY, BUILT_IN_CHANGELOG_MD);
+        if (beforeMd !== nextMd) writeChangelogStore(AW_CHANGELOG_PREV_KEY, beforeMd);
+        writeChangelogStore(AW_CHANGELOG_CUR_KEY, nextMd);
+        UI.changelogEditMode = false;
+        UI.changelogStatusMsg = '已保存并设为当前公告母版';
+        renderChangelogModal();
+      };
+    }
+    const restoreBtn = cm.querySelector('[data-aw-cl-restore]');
+    if (restoreBtn) {
+      restoreBtn.onclick = ev => {
+        ev.stopPropagation();
+        const backup = readChangelogStore(AW_CHANGELOG_PREV_KEY, '');
+        if (!backup) return;
+        const current = readChangelogStore(AW_CHANGELOG_CUR_KEY, BUILT_IN_CHANGELOG_MD);
+        writeChangelogStore(AW_CHANGELOG_CUR_KEY, backup);
+        writeChangelogStore(AW_CHANGELOG_PREV_KEY, current);
+        UI.changelogStatusMsg = '已还原为上一次保存的公告版本';
+        renderChangelogModal();
+      };
+    }
+    const copyBtn = cm.querySelector('[data-aw-cl-copy]');
+    if (copyBtn) {
+      copyBtn.onclick = ev => {
+        ev.stopPropagation();
+        const mdTxt = readChangelogStore(AW_CHANGELOG_CUR_KEY, BUILT_IN_CHANGELOG_MD);
+        try {
+          const nav = (UI.doc && UI.doc.defaultView && UI.doc.defaultView.navigator) || (typeof navigator !== 'undefined' ? navigator : null);
+          if (nav && nav.clipboard && typeof nav.clipboard.writeText === 'function') {
+            nav.clipboard.writeText(mdTxt);
+            UI.changelogStatusMsg = '已复制当前公告 Markdown';
+          } else {
+            UI.changelogStatusMsg = '可点击「编辑公告」全选复制源码';
+          }
+        } catch (e) { UI.changelogStatusMsg = '可点击「编辑公告」全选复制源码'; }
+        renderChangelogModal();
+      };
+    }
+  }
+
+  function renderModulesPop(forceRebuild) {
+    const mp = UI.modulesPop;
+    if (!mp) return;
+    if (!UI.modulesOpen) {
+      mp.style.display = 'none';
+      return;
+    }
+    mp.style.display = 'block';
+    const defaultRepo = String(opts.defaultCdnRepo || DEFAULT_GH_REPO);
+    const cdnCfg = typeof opts.getCdnConfig === 'function'
+      ? opts.getCdnConfig()
+      : { enabled: false, repo: defaultRepo, targetVersion: opts.scriptVersion || '1.3.3', activeVersion: opts.scriptVersion || '1.3.3' };
+    const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || '1.3.3');
+    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.modCodexEntry}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${UI.memoWidthPct}|${UI.memoHeightPct}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackImages.length}|${UI.feedbackStatusMsg}`;
+    if (!forceRebuild && mp._awKey === key) return;
+    mp._awKey = key;
+
+    const rows = [
+      ['map', '地图天象视图', '气象气泡、气候渲染、星穹条与预报模式', UI.modMapView],
+      ['text', '正文天象浮窗', 'AI 正文专有天象词条高亮与随文解释卡', UI.modTextFloat],
+      ['codex', '图鉴 Wiki 入口', '天象百科图鉴与天象创作台入口', UI.modCodexEntry],
+      ['memo', '天象手札本', '旅途天象备忘录书卷（关闭仅隐藏入口，已写内容保留）', UI.modMemoBook],
+      ['memoAuto', '手札自动收录', '默认关闭：关闭时新天象仅点亮左下紫色图标，不强行建页', UI.modMemoAutoCollect]
+    ];
+
+    let html = '<div class="aw-card-head"><span style="font-weight:800;font-size:12px">⚙ 前端模块总控</span><button type="button" class="aw-close-btn" data-aw-mod-close="1">✕</button></div>';
+    rows.forEach(([id, title, desc, on]) => {
+      html += `<div class="aw-mod-row">
+        <div class="aw-mod-info"><span class="aw-mod-name">${esc(title)}</span><span class="aw-mod-desc">${esc(desc)}</span></div>
+        <button type="button" class="aw-mod-toggle ${on ? 'aw-mod-toggle--on' : ''}" data-aw-mod="${id}">${on ? '已开启' : '已关闭'}</button>
+      </div>`;
+    });
+
+    // MemoBook Window Size Adjustment (aligned visually with ⚙ 天象视图调节)
+    const wDisp = UI.memoWidthPct > 0 ? `${UI.memoWidthPct}%` : '默认(防占满)';
+    const hDisp = UI.memoHeightPct > 0 ? `${UI.memoHeightPct}%` : '默认(防占满)';
+    html += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:4px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
+        <span class="aw-mod-name">手札窗口大小调节</span>
+        <button type="button" class="aw-chip" data-aw-mbsize-reset="1">恢复默认</button>
+      </div>
+      <div class="aw-set-row" style="border-top:none;padding:3px 0">
+        <div class="aw-set-head"><span>宽度</span><span class="aw-set-val">${esc(wDisp)}</span></div>
+        <input type="range" class="aw-slider" min="55" max="98" step="2" value="${UI.memoWidthPct > 0 ? UI.memoWidthPct : 86}" data-aw-mbsize-w="1">
+      </div>
+      <div class="aw-set-row" style="padding:3px 0">
+        <div class="aw-set-head"><span>高度</span><span class="aw-set-val">${esc(hDisp)}</span></div>
+        <input type="range" class="aw-slider" min="40" max="94" step="2" value="${UI.memoHeightPct > 0 ? UI.memoHeightPct : 62}" data-aw-mbsize-h="1">
+      </div>
+    </div>`;
+
+    // Version Changelog + jsDelivr One-Click Version Updater (Repo built-in by default!)
+    html += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:5px;margin-top:2px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
+        <span class="aw-mod-name">✦ 云端热更新与公告</span>
+        <button type="button" class="aw-chip" data-aw-open-changelog="1">查看更新公告</button>
+      </div>
+      <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
+        <label style="font-size:10px;opacity:0.8">目标版本</label>
+        <input type="text" class="aw-codex-search" style="width:76px;flex:0 0 auto;padding:2px 6px;font-size:10.5px" data-aw-cdn-ver="1" value="${esc(cdnCfg.targetVersion || curVer)}" placeholder="${esc(curVer)}">
+        <button type="button" class="aw-mod-toggle aw-mod-toggle--on" data-aw-cdn-apply="1">拉取更新</button>
+        <button type="button" class="aw-mod-toggle" data-aw-cdn-local="1">${cdnCfg.enabled ? '切回本地' : '当前:内置'}</button>
+      </div>
+      <details style="font-size:10px;opacity:0.78">
+        <summary style="cursor:pointer;user-select:none">已绑定官方仓库（高阶可展开改源） · 当前内核 v${esc(curVer)}</summary>
+        <input type="text" class="aw-codex-search" style="width:100%;box-sizing:border-box;margin-top:4px;padding:2px 6px;font-size:10px" data-aw-cdn-repo="1" value="${esc(cdnCfg.repo || defaultRepo)}" placeholder="用户名/仓库名">
+      </details>
+      <div class="aw-mod-desc" data-aw-cdn-status="1">${esc(UI.cdnStatusMsg || '输入目标版本号（如 ' + curVer + ' / 1.4.0）点拉取即可热更，兼容免 Tag 直传文件')}</div>
+    </div>`;
+
+    // Collapsible Player Feedback Drawer
+    const fbCats = [
+      ['bug', '使用 Bug'],
+      ['opt', '优化建议'],
+      ['idea', '天象灵感'],
+      ['auth', '授权联系'],
+      ['other', '其他反馈']
+    ].map(([id, lbl]) => `<button type="button" class="aw-chip ${UI.feedbackCategory === id ? 'aw-chip--on' : ''}" data-aw-fb-cat="${id}">${lbl}</button>`).join('');
+    const fbImgThumbs = UI.feedbackImages.map((img, idx) =>
+      `<span style="position:relative;display:inline-flex;width:36px;height:36px;border-radius:5px;overflow:hidden;border:1px solid rgba(130,100,62,0.45)"><img src="${esc(img.dataUrl)}" alt="截图" style="width:100%;height:100%;object-fit:cover"><button type="button" data-aw-fb-delimg="${idx}" style="position:absolute;top:0;right:0;padding:0 3px;font-size:9px;background:rgba(0,0,0,0.7);color:#fff;border:none;cursor:pointer">×</button></span>`
+    ).join('');
+
+    html += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:5px">
+      <button type="button" class="aw-cands-toggle" data-aw-fb-toggle="1">
+        <span class="aw-mod-name">问题反馈与交流窗口</span>
+        <span style="font-size:10px;opacity:0.75">${UI.feedbackOpen ? '收起 ▾' : '展开 ▸'}</span>
+      </button>
+      ${UI.feedbackOpen ? `<div class="aw-fb-box" data-aw-fb-panel="1">
+        <div style="display:flex;gap:4px;flex-wrap:wrap">${fbCats}</div>
+        <textarea class="aw-fb-ta" data-aw-fb-body="1" placeholder="【必填】描述遇到的问题、优化建议、天象灵感投稿或授权联系说明…">${esc(UI.feedbackBody)}</textarea>
+        <input type="text" class="aw-codex-search" style="width:100%;box-sizing:border-box;padding:3px 6px;font-size:10px" data-aw-fb-expect="1" value="${esc(UI.feedbackExpect)}" placeholder="期待修复后效果 / 灵感补充设定（选填）">
+        <input type="text" class="aw-codex-search" style="width:100%;box-sizing:border-box;padding:3px 6px;font-size:10px" data-aw-fb-contact="1" value="${esc(UI.feedbackContact)}" placeholder="你的称呼 / Discord 或 QQ 备注（选填）">
+        <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
+          <button type="button" class="aw-chip" data-aw-fb-pickimg="1">上传截图(${UI.feedbackImages.length}/4)</button>
+          ${fbImgThumbs}
+        </div>
+        <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
+          <button type="button" class="aw-mod-toggle aw-mod-toggle--on" data-aw-fb-dc="1">前往作者 Discord</button>
+          ${FEEDBACK_ENDPOINT ? '<button type="button" class="aw-mod-toggle aw-mod-toggle--on" data-aw-fb-send="1">直达投递</button>' : ''}
+          <button type="button" class="aw-mod-toggle" data-aw-fb-copy="1">复制规范报告</button>
+          <button type="button" class="aw-mod-toggle" data-aw-fb-gh="1">提交到 GitHub</button>
+        </div>
+        ${UI.feedbackStatusMsg ? `<div class="aw-mod-desc" style="color:var(--theme-primary-bg, #8b3a2b)">${esc(UI.feedbackStatusMsg)}</div>` : ''}
+        <div class="aw-mod-desc" style="font-size:9.5px;opacity:0.78">提示：建议先填写上方内容并点击「复制规范报告」，再跳转作者 Discord 或 GitHub 直接粘贴附带截图；恶意辱骂将直接屏蔽。</div>
+      </div>` : ''}
+    </div>`;
+
+    html += '<div class="aw-note-muted" style="margin-top:6px;padding-top:5px;border-top:1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent);font-size:10px">✦ 底层天气演算、&lt;weather_current&gt; 注入与 &lt;tp&gt; 同步永久静默运行，不受界面开关影响。</div>';
+    mp.innerHTML = html;
+
+    const closeBtn = mp.querySelector('[data-aw-mod-close]');
+    if (closeBtn) {
+      closeBtn.onclick = ev => {
+        ev.stopPropagation();
+        UI.modulesOpen = false;
+        renderToolbar();
+        renderModulesPop(true);
+      };
+    }
+    const clBtn = mp.querySelector('[data-aw-open-changelog]');
+    if (clBtn) {
+      clBtn.onclick = ev => {
+        ev.stopPropagation();
+        UI.changelogOpen = true;
+        renderChangelogModal();
+      };
+    }
+    const mbWInp = mp.querySelector('[data-aw-mbsize-w]');
+    const mbHInp = mp.querySelector('[data-aw-mbsize-h]');
+    const mbReset = mp.querySelector('[data-aw-mbsize-reset]');
+    if (mbWInp) {
+      mbWInp.onclick = ev => ev.stopPropagation();
+      mbWInp.oninput = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        UI.memoWidthPct = Math.max(55, Math.min(98, Math.round(Number(mbWInp.value) || 86)));
+        savePrefs();
+        if (typeof opts.onMemoSizeChanged === 'function') opts.onMemoSizeChanged();
+        renderModulesPop(true);
+      };
+    }
+    if (mbHInp) {
+      mbHInp.onclick = ev => ev.stopPropagation();
+      mbHInp.oninput = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        UI.memoHeightPct = Math.max(40, Math.min(94, Math.round(Number(mbHInp.value) || 62)));
+        savePrefs();
+        if (typeof opts.onMemoSizeChanged === 'function') opts.onMemoSizeChanged();
+        renderModulesPop(true);
+      };
+    }
+    if (mbReset) {
+      mbReset.onclick = ev => {
+        ev.stopPropagation();
+        UI.memoWidthPct = 0;
+        UI.memoHeightPct = 0;
+        savePrefs();
+        if (typeof opts.onMemoSizeChanged === 'function') opts.onMemoSizeChanged();
+        renderModulesPop(true);
+      };
+    }
+
+    const verInp = mp.querySelector('[data-aw-cdn-ver]');
+    const repoInp = mp.querySelector('[data-aw-cdn-repo]');
+    if (verInp) verInp.onclick = ev => ev.stopPropagation();
+    if (repoInp) repoInp.onclick = ev => ev.stopPropagation();
+    const applyCdnBtn = mp.querySelector('[data-aw-cdn-apply]');
+    if (applyCdnBtn) {
+      applyCdnBtn.onclick = async ev => {
+        ev.stopPropagation();
+        const ver = verInp ? String(verInp.value || '').trim() : curVer;
+        const repo = (repoInp ? String(repoInp.value || '').trim() : '') || String(cdnCfg.repo || defaultRepo);
+        UI.cdnStatusMsg = `正在从 jsDelivr 拉取 ${ver || curVer}...`;
+        renderModulesPop(true);
+        if (typeof opts.applyCdnUpdate === 'function') {
+          try {
+            const res = await opts.applyCdnUpdate({ enabled: true, repo, targetVersion: ver || curVer });
+            UI.cdnStatusMsg = (res && res.message) ? res.message : '已完成热更新检查';
+          } catch (e) {
+            UI.cdnStatusMsg = '拉取失败：' + (e && e.message ? e.message : '网络或版本号有误');
+          }
+          renderModulesPop(true);
+        }
+      };
+    }
+    const localCdnBtn = mp.querySelector('[data-aw-cdn-local]');
+    if (localCdnBtn) {
+      localCdnBtn.onclick = ev => {
+        ev.stopPropagation();
+        if (typeof opts.disableCdnUpdate === 'function') {
+          opts.disableCdnUpdate();
+        }
+        UI.cdnStatusMsg = '已切回本地内置脚本（刷新后不再联网检测）';
+        renderModulesPop(true);
+      };
+    }
+    const fbToggle = mp.querySelector('[data-aw-fb-toggle]');
+    if (fbToggle) {
+      fbToggle.onclick = ev => {
+        ev.stopPropagation();
+        UI.feedbackOpen = !UI.feedbackOpen;
+        renderModulesPop(true);
+      };
+    }
+    if (UI.feedbackOpen) {
+      mp.querySelectorAll('[data-aw-fb-cat]').forEach(cb => {
+        cb.onclick = ev => {
+          ev.stopPropagation();
+          UI.feedbackCategory = cb.getAttribute('data-aw-fb-cat') || 'bug';
+          renderModulesPop(true);
+        };
+      });
+      const fbBodyInp = mp.querySelector('[data-aw-fb-body]');
+      const fbExpInp = mp.querySelector('[data-aw-fb-expect]');
+      const fbConInp = mp.querySelector('[data-aw-fb-contact]');
+      if (fbBodyInp) {
+        fbBodyInp.onclick = ev => ev.stopPropagation();
+        fbBodyInp.oninput = () => { UI.feedbackBody = fbBodyInp.value || ''; };
+      }
+      if (fbExpInp) {
+        fbExpInp.onclick = ev => ev.stopPropagation();
+        fbExpInp.oninput = () => { UI.feedbackExpect = fbExpInp.value || ''; };
+      }
+      if (fbConInp) {
+        fbConInp.onclick = ev => ev.stopPropagation();
+        fbConInp.oninput = () => { UI.feedbackContact = fbConInp.value || ''; };
+      }
+      const fbPick = mp.querySelector('[data-aw-fb-pickimg]');
+      if (fbPick && UI.doc) {
+        fbPick.onclick = ev => {
+          ev.stopPropagation();
+          const inp = UI.doc.createElement('input');
+          inp.type = 'file';
+          inp.accept = 'image/*';
+          inp.multiple = true;
+          inp.style.display = 'none';
+          inp.onchange = () => {
+            const files = Array.from(inp.files || []).slice(0, Math.max(0, 4 - UI.feedbackImages.length));
+            if (!files.length || typeof FileReader === 'undefined') return;
+            let rem = files.length;
+            files.forEach(file => {
+              const fr = new FileReader();
+              fr.onload = () => {
+                UI.feedbackImages.push({ file, dataUrl: String(fr.result || ''), name: file.name || 'screenshot.png' });
+                if (--rem <= 0) renderModulesPop(true);
+              };
+              fr.onerror = () => { if (--rem <= 0) renderModulesPop(true); };
+              fr.readAsDataURL(file);
+            });
+          };
+          (UI.doc.body || UI.doc.documentElement).appendChild(inp);
+          if (typeof inp.click === 'function') inp.click();
+          setTimeout(() => { try { if (inp.remove) inp.remove(); } catch (e) { /* ignore */ } }, 1200);
+        };
+      }
+      mp.querySelectorAll('[data-aw-fb-delimg]').forEach(db => {
+        db.onclick = ev => {
+          ev.stopPropagation();
+          const idx = Number(db.getAttribute('data-aw-fb-delimg'));
+          if (isFinite(idx)) UI.feedbackImages.splice(idx, 1);
+          renderModulesPop(true);
+        };
+      });
+      const fbCopy = mp.querySelector('[data-aw-fb-copy]');
+      if (fbCopy) {
+        fbCopy.onclick = ev => {
+          ev.stopPropagation();
+          const md = formatFeedbackMarkdown(curVer);
+          try {
+            const nav = (UI.doc && UI.doc.defaultView && UI.doc.defaultView.navigator) || (typeof navigator !== 'undefined' ? navigator : null);
+            if (nav && nav.clipboard && typeof nav.clipboard.writeText === 'function') {
+              nav.clipboard.writeText(md);
+              UI.feedbackStatusMsg = '已复制规范反馈模板，可直接粘贴发给作者 ✓';
+            } else {
+              UI.feedbackStatusMsg = '已生成规范文本：请在开发工具或文本区复制';
+            }
+          } catch (e) {
+            UI.feedbackStatusMsg = '请手动复制内容';
+          }
+          renderModulesPop(true);
+        };
+      }
+      const fbDc = mp.querySelector('[data-aw-fb-dc]');
+      if (fbDc) {
+        fbDc.onclick = ev => {
+          ev.stopPropagation();
+          try {
+            const Win = (UI.doc && UI.doc.defaultView) || host;
+            if (Win && typeof Win.open === 'function') Win.open(AUTHOR_DISCORD_URL, '_blank', 'noopener');
+            UI.feedbackStatusMsg = '已打开作者 Discord 页面（可点击「复制规范报告」粘贴发送）';
+          } catch (e) {
+            UI.feedbackStatusMsg = '请前往 Discord：' + AUTHOR_DISCORD_URL;
+          }
+          renderModulesPop(true);
+        };
+      }
+      const fbGh = mp.querySelector('[data-aw-fb-gh]');
+      if (fbGh) {
+        fbGh.onclick = ev => {
+          ev.stopPropagation();
+          const repoSlug = (cdnCfg && cdnCfg.repo) || defaultRepo;
+          const title = encodeURIComponent(`[${UI.feedbackCategory}] ${(UI.feedbackBody || '反馈').slice(0, 36)}`);
+          const body = encodeURIComponent(formatFeedbackMarkdown(curVer));
+          const issueUrl = `https://github.com/${repoSlug}/issues/new?title=${title}&body=${body}`;
+          try {
+            const Win = (UI.doc && UI.doc.defaultView) || host;
+            if (Win && typeof Win.open === 'function') Win.open(issueUrl, '_blank', 'noopener');
+            UI.feedbackStatusMsg = '已打开反馈提交页（可直接拖拽/粘贴已选截图）✓';
+          } catch (e) {
+            UI.feedbackStatusMsg = '请访问：' + issueUrl;
+          }
+          renderModulesPop(true);
+        };
+      }
+      const fbSend = mp.querySelector('[data-aw-fb-send]');
+      if (fbSend && FEEDBACK_ENDPOINT) {
+        fbSend.onclick = async ev => {
+          ev.stopPropagation();
+          UI.feedbackStatusMsg = '正在投递反馈...';
+          renderModulesPop(true);
+          try {
+            const fd = new FormData();
+            fd.append('category', UI.feedbackCategory);
+            fd.append('message', formatFeedbackMarkdown(curVer));
+            UI.feedbackImages.forEach((im, idx) => {
+              if (im && im.file) fd.append(`screenshot_${idx + 1}`, im.file, im.name || `shot_${idx + 1}.png`);
+            });
+            const ffn = (host && host.fetch) || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
+            const r = ffn ? await ffn(FEEDBACK_ENDPOINT, { method: 'POST', body: fd }) : null;
+            UI.feedbackStatusMsg = r && r.ok ? '已成功投递至开发者反馈箱，感谢建议！' : '投递未成功，可点「复制规范报告」或前往 GitHub 提交';
+          } catch (e) {
+            UI.feedbackStatusMsg = '网络异常，可点「复制规范报告」或前往 GitHub 提交';
+          }
+          renderModulesPop(true);
+        };
+      }
+    }
+    mp.querySelectorAll('[data-aw-mod]').forEach(btn => {
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        const k = btn.getAttribute('data-aw-mod');
+        if (k === 'map') {
+          UI.modMapView = !UI.modMapView;
+          if (!UI.modMapView) {
+            UI.forecastMode = false;
+            UI.selectedRegionId = null;
+            UI.settingsOpen = false;
+          }
+        } else if (k === 'text') {
+          UI.modTextFloat = !UI.modTextFloat;
+        } else if (k === 'codex') {
+          UI.modCodexEntry = !UI.modCodexEntry;
+          if (!UI.modCodexEntry) UI.codexOpen = false;
+        } else if (k === 'memo') {
+          UI.modMemoBook = !UI.modMemoBook;
+        } else if (k === 'memoAuto') {
+          UI.modMemoAutoCollect = !UI.modMemoAutoCollect;
+        }
+        savePrefs();
+        if (typeof opts.onModulePrefsChanged === 'function') {
+          opts.onModulePrefsChanged({
+            modMapView: UI.modMapView,
+            modTextFloat: UI.modTextFloat,
+            modCodexEntry: UI.modCodexEntry,
+            modMemoBook: UI.modMemoBook,
+            modMemoAutoCollect: UI.modMemoAutoCollect
+          });
+        }
+        renderAll(true);
+      };
+    });
+  }
+
+  function renderToolbar() {
+    const tb = UI.toolbar;
+    if (!tb) return;
+    const snap = UI.snapshot;
+    if (!UI.modMapView) {
+      UI.forecastMode = false;
+      UI.selectedRegionId = null;
+      UI.settingsOpen = false;
+    }
+    if (!UI.modCodexEntry) {
+      UI.codexOpen = false;
+    }
+    let html = '';
+
+    if (UI.modMapView && !UI.forecastMode && UI.showCornerBadge && snap && snap.location) {
+      const reg = snap.regions && snap.regions[snap.location.regionId];
+      if (reg) {
+        const label = snap.location.sanctuary ? '结界晴和' : reg.base.label;
+        const iconKey = snap.location.sanctuary ? 'grace' : (reg.special ? reg.special.icon : reg.base.icon);
+        html += `<div class="aw-corner-pill" data-aw-act="open-cur" title="点击查看当前地区天象详情">${renderWeatherIcon(iconKey, UI.iconMode, 14)}<span>${esc(reg.shortName)} · ${esc(label)}</span></div>`;
+      }
+    }
+
+    if (UI.modMapView && UI.forecastMode) {
+      const em = typeof opts.getEternalOverride === 'function' ? opts.getEternalOverride() : 'auto';
+      const showEternalPill = Boolean(snap && snap.eternalNight) || em === 'on';
+      if (snap && snap.ascension && snap.ascension.active) {
+        html += `<span class="aw-tag-pill" title="尊位冠冕 · ${esc(snap.ascension.tierLabel)}共鸣">✦ 尊位冠冕</span>`;
+      }
+      if (showEternalPill) {
+        const emText = em === 'on' ? '☾ 永夜:开' : '☾ 永夜中';
+        html += `<button type="button" class="aw-btn aw-btn--mini aw-btn--active" data-aw-act="cycle-eternal" title="当前处于阿斯塔利亚的永夜；点击可切换 自动/开/关">${emText}</button>`;
+      }
+    }
+
+    if (UI.modCodexEntry && (UI.forecastMode || !UI.modMapView)) {
+      html += `<button type="button" class="aw-btn aw-btn--mini ${UI.codexOpen ? 'aw-btn--active' : ''}" data-aw-act="toggle-codex" title="打开阿斯塔利亚天象图鉴 Wiki（自然探索点亮 / 全览）">📖 图鉴</button>`;
+    }
+
+    if (UI.modMemoBook && (UI.forecastMode || !UI.modMapView) && typeof opts.onOpenMemoBook === 'function') {
+      html += `<button type="button" class="aw-btn aw-btn--mini" data-aw-act="open-memo" title="打开阿斯塔利亚天象手札（记录你的旅途感触 · 零 Token 消耗）">📓 手札</button>`;
+    }
+
+    if (UI.modMapView && UI.forecastMode) {
+      html += `<button type="button" class="aw-btn aw-btn--mini ${UI.settingsOpen ? 'aw-btn--active' : ''}" data-aw-act="toggle-settings" title="调节城市地标显示、窗口宽窄、字号与渲染档位">🎛 调节</button>`;
+    }
+
+    if (UI.modMapView) {
+      html += `<button type="button" class="aw-btn ${UI.forecastMode ? 'aw-btn--active' : ''}" data-aw-act="toggle-mode">${renderWeatherIcon(UI.forecastMode ? 'celestial' : 'partly', UI.iconMode, 14)}<span>${UI.forecastMode ? '返回地图' : '天象预报'}</span></button>`;
+    }
+
+    html += `<button type="button" class="aw-btn aw-btn--mini aw-btn--master ${UI.modulesOpen ? 'aw-btn--active' : ''}" data-aw-act="toggle-modules" title="前端模块总控（独立开关地图天象视图、正文解释浮窗、图鉴入口）">⚙</button>`;
+
+    if (tb._awLastHtml === html) return;
+    tb._awLastHtml = html;
+    tb.innerHTML = html;
+
+    tb.querySelectorAll('[data-aw-act]').forEach(el => {
+      el.onclick = ev => {
+        ev.stopPropagation();
+        const act = el.getAttribute('data-aw-act');
+        if (act === 'toggle-modules') {
+          UI.modulesOpen = !UI.modulesOpen;
+          if (UI.modulesOpen) {
+            UI.settingsOpen = false;
+            UI.codexOpen = false;
+            UI.selectedRegionId = null;
+          }
+          renderAll(true);
+        } else if (act === 'toggle-mode') {
+          UI.forecastMode = !UI.forecastMode;
+          UI.modulesOpen = false;
+          if (!UI.forecastMode) {
+            UI.selectedRegionId = null;
+            UI.settingsOpen = false;
+            UI.codexOpen = false;
+          }
+          renderAll();
+        } else if (act === 'toggle-codex') {
+          UI.codexOpen = !UI.codexOpen;
+          UI.modulesOpen = false;
+          if (UI.codexOpen) {
+            UI.settingsOpen = false;
+            renderSettingsPop(false);
+          }
+          renderAll(true);
+        } else if (act === 'open-memo' && typeof opts.onOpenMemoBook === 'function') {
+          UI.modulesOpen = false;
+          opts.onOpenMemoBook('');
+        } else if (act === 'toggle-settings') {
+          UI.settingsOpen = !UI.settingsOpen;
+          UI.modulesOpen = false;
+          if (UI.settingsOpen) {
+            UI.selectedRegionId = null;
+            UI.codexOpen = false;
+            renderBadgesContent();
+            renderDetailCard();
+            renderCodexModal(false);
+          }
+          renderToolbar();
+          renderModulesPop(false);
+          renderSettingsPop(true);
+        } else if (act === 'cycle-eternal') {
+          const cur = typeof opts.getEternalOverride === 'function' ? opts.getEternalOverride() : 'auto';
+          const next = cur === 'auto' ? 'on' : (cur === 'on' ? 'off' : 'auto');
+          if (typeof opts.setEternalOverride === 'function') {
+            Promise.resolve(opts.setEternalOverride(next)).then(() => {
+              renderAll(true);
+            });
+          }
+        } else if (act === 'open-cur' && snap && snap.location && UI.modMapView) {
+          UI.forecastMode = true;
+          UI.settingsOpen = false;
+          UI.modulesOpen = false;
+          UI.selectedRegionId = snap.location.regionId;
+          renderAll();
+        }
+      };
+    });
+  }
+
+  function renderSettingsPop(forceRebuild) {
+    const sp = UI.settingsPop;
+    if (!sp) return;
+    if (!UI.modMapView || !UI.forecastMode || !UI.settingsOpen) {
+      sp.style.display = 'none';
+      return;
+    }
+    applyCardSizing();
+    sp.style.display = 'block';
+    const em = typeof opts.getEternalOverride === 'function' ? opts.getEternalOverride() : 'auto';
+    const badgePct = Math.round(UI.badgeScale * 100);
+    const BADGE_THEMES = { serif: '典雅衬线', scroll: '古籍手卷', glass: '琉璃夜影', clean: '极简清晰' };
+    const stateKey = `${UI.markerOpacity}|${UI.fontScale}|${UI.badgeScale}|${UI.badgeTheme}|${UI.fxLevel}|${UI.iconMode}|${em}`;
+    if (!forceRebuild && sp._awKey === stateKey) return;
+    sp._awKey = stateKey;
+
+    const opText = UI.markerOpacity === 0 ? '已隐藏 (防误触)' : `${UI.markerOpacity}%`;
+    const fontText = UI.fontScale < 0.95 ? '小' : (UI.fontScale > 1.05 ? '大' : '适中');
+    let html = '<div class="aw-card-head"><span style="font-weight:800;font-size:12px">⚙ 天象视图调节</span><button type="button" class="aw-close-btn" data-aw-act="close-settings">✕</button></div>';
+
+    html += `<div class="aw-set-row">
+      <div class="aw-set-head"><span>原版城市地标显隐</span><span class="aw-set-val" data-aw-val="marker">${opText}</span></div>
+      <input type="range" class="aw-slider" min="0" max="100" step="5" value="${UI.markerOpacity}" data-aw-range="markerOpacity">
+      <div class="aw-chip-row">
+        <button type="button" class="aw-chip ${UI.markerOpacity === 0 ? 'aw-chip--on' : ''}" data-aw-act="marker-0">全隐(防误触)</button>
+        <button type="button" class="aw-chip ${UI.markerOpacity === 20 ? 'aw-chip--on' : ''}" data-aw-act="marker-20">淡淡透底</button>
+        <button type="button" class="aw-chip ${UI.markerOpacity === 100 ? 'aw-chip--on' : ''}" data-aw-act="marker-100">全显</button>
+      </div>
+    </div>`;
+
+    html += `<div class="aw-set-row">
+      <div class="aw-set-head"><span>大区天气标签大小</span><span class="aw-set-val" data-aw-val="bs">${badgePct}%</span></div>
+      <input type="range" class="aw-slider" min="0.65" max="1.30" step="0.05" value="${UI.badgeScale}" data-aw-range="badgeScale">
+      <div class="aw-chip-row">
+        <button type="button" class="aw-chip ${badgePct <= 78 ? 'aw-chip--on' : ''}" data-aw-act="badge-0.75">紧凑 75%</button>
+        <button type="button" class="aw-chip ${badgePct >= 95 && badgePct <= 105 ? 'aw-chip--on' : ''}" data-aw-act="badge-1">标准 100%</button>
+        <button type="button" class="aw-chip ${badgePct >= 115 ? 'aw-chip--on' : ''}" data-aw-act="badge-1.2">大号 120%</button>
+      </div>
+    </div>`;
+
+    html += `<div class="aw-set-row">
+      <div class="aw-set-head"><span>大区标签字体与风格</span><span class="aw-set-val">${BADGE_THEMES[UI.badgeTheme] || '典雅衬线'}</span></div>
+      <div class="aw-chip-row">
+        ${Object.entries(BADGE_THEMES).map(([k, lbl]) => `<button type="button" class="aw-chip ${UI.badgeTheme === k ? 'aw-chip--on' : ''}" data-aw-act="btheme-${k}">${lbl}</button>`).join('')}
+      </div>
+    </div>`;
+
+    html += `<div class="aw-set-row">
+      <div class="aw-set-head"><span>窗口文字大小</span><span class="aw-set-val">${fontText}</span></div>
+      <div class="aw-chip-row">
+        <button type="button" class="aw-chip ${UI.fontScale < 0.95 ? 'aw-chip--on' : ''}" data-aw-act="font-0.9">小</button>
+        <button type="button" class="aw-chip ${UI.fontScale >= 0.95 && UI.fontScale <= 1.05 ? 'aw-chip--on' : ''}" data-aw-act="font-1">适中</button>
+        <button type="button" class="aw-chip ${UI.fontScale > 1.05 ? 'aw-chip--on' : ''}" data-aw-act="font-1.15">大</button>
+      </div>
+    </div>`;
+
+    const fxText = UI.fxLevel === 'off' ? '零渲染(极简省电)' : (UI.fxLevel === 'veil' ? '静态薄雾(v1省电)' : '动态云层(特效)');
+    html += `<div class="aw-set-row">
+      <div class="aw-set-head"><span>气象渲染档位 (防卡顿分层)</span><span class="aw-set-val">${fxText}</span></div>
+      <div class="aw-chip-row">
+        <button type="button" class="aw-chip ${UI.fxLevel === 'off' ? 'aw-chip--on' : ''}" data-aw-act="fx-off">全关(零负载)</button>
+        <button type="button" class="aw-chip ${UI.fxLevel === 'veil' ? 'aw-chip--on' : ''}" data-aw-act="fx-veil">静态薄雾(v1)</button>
+        <button type="button" class="aw-chip ${UI.fxLevel === 'dynamic' ? 'aw-chip--on' : ''}" data-aw-act="fx-dynamic">动态云层</button>
+      </div>
+    </div>`;
+
+    html += `<div class="aw-set-row">
+      <div class="aw-set-head"><span>天气图标风格</span></div>
+      <div class="aw-chip-row">
+        <button type="button" class="aw-chip" data-aw-act="toggle-icon">${UI.iconMode === 'svg' ? '当前:矢量SVG (点击切Emoji)' : '当前:Emoji (点击切矢量)'}</button>
+      </div>
+    </div>`;
+
+    html += `<div class="aw-set-row aw-set-row--subtle">
+      <div class="aw-set-head"><span>永夜试演覆写</span><span class="aw-set-val">${em === 'on' ? '强制开' : (em === 'off' ? '强制关' : '自动识别')}</span></div>
+      <div class="aw-chip-row">
+        <button type="button" class="aw-chip ${em === 'auto' ? 'aw-chip--on' : ''}" data-aw-act="eternal-auto">自动</button>
+        <button type="button" class="aw-chip ${em === 'on' ? 'aw-chip--on' : ''}" data-aw-act="eternal-on">开</button>
+        <button type="button" class="aw-chip ${em === 'off' ? 'aw-chip--on' : ''}" data-aw-act="eternal-off">关</button>
+      </div>
+    </div>`;
+
+    html += '<div class="aw-resize-grip" data-aw-resize="settings" title="按住斜拉调整调节窗口宽高">↙</div>';
+    sp.innerHTML = html;
+    bindCornerResizeGrip(sp, {
+      getW: () => UI.settingsWidth,
+      setW: v => { UI.settingsWidth = v; },
+      getH: () => UI.settingsMaxHeightPct,
+      setH: v => { UI.settingsMaxHeightPct = v; },
+      minW: 210, maxW: 440, minH: 34, maxH: 88
+    });
+
+    sp.querySelectorAll('[data-aw-range]').forEach(inp => {
+      inp.oninput = ev => {
+        ev.stopPropagation();
+        const key = inp.getAttribute('data-aw-range');
+        const val = Number(inp.value);
+        if (!isFinite(val)) return;
+        if (key === 'markerOpacity') {
+          UI.markerOpacity = val;
+          const lbl = sp.querySelector('[data-aw-val="marker"]');
+          if (lbl) lbl.textContent = val === 0 ? '已隐藏 (防误触)' : `${val}%`;
+          applyForecastMarkerFade();
+        } else if (key === 'badgeScale') {
+          UI.badgeScale = Math.max(0.65, Math.min(1.30, Number(val.toFixed(2))));
+          const lbl = sp.querySelector('[data-aw-val="bs"]');
+          if (lbl) lbl.textContent = `${Math.round(UI.badgeScale * 100)}%`;
+          applyBadgeScale();
+        }
+        savePrefs();
+      };
+      inp.onchange = () => {
+        renderSettingsPop(true);
+      };
+    });
+
+    sp.querySelectorAll('[data-aw-act]').forEach(el => {
+      el.onclick = ev => {
+        ev.stopPropagation();
+        const act = el.getAttribute('data-aw-act');
+        if (act === 'close-settings') {
+          UI.settingsOpen = false;
+          renderToolbar();
+          renderSettingsPop(true);
+        } else if (act.startsWith('marker-')) {
+          UI.markerOpacity = Number(act.slice(7)) || 0;
+          savePrefs();
+          applyForecastMarkerFade();
+          renderSettingsPop(true);
+        } else if (act.startsWith('badge-')) {
+          UI.badgeScale = Math.max(0.65, Math.min(1.30, Number(act.slice(6)) || 1));
+          savePrefs();
+          applyBadgeScale();
+          renderSettingsPop(true);
+        } else if (act.startsWith('btheme-')) {
+          const bt = act.slice(7);
+          if (bt === 'serif' || bt === 'scroll' || bt === 'glass' || bt === 'clean') {
+            UI.badgeTheme = bt;
+            savePrefs();
+            applyBadgeScale();
+            renderSettingsPop(true);
+          }
+        } else if (act.startsWith('font-')) {
+          UI.fontScale = Number(act.slice(5)) || 1;
+          savePrefs();
+          applyCardSizing();
+          renderSettingsPop(true);
+        } else if (act === 'fx-off' || act === 'fx-veil' || act === 'fx-dynamic') {
+          UI.fxLevel = act.slice(3);
+          UI.showVeil = UI.fxLevel !== 'off';
+          savePrefs();
+          renderVeilAndBadges();
+          renderSettingsPop(true);
+        } else if (act === 'toggle-veil') {
+          UI.fxLevel = UI.fxLevel === 'off' ? 'dynamic' : 'off';
+          UI.showVeil = UI.fxLevel !== 'off';
+          savePrefs();
+          renderVeilAndBadges();
+          renderSettingsPop(true);
+        } else if (act === 'toggle-icon') {
+          UI.iconMode = UI.iconMode === 'svg' ? 'emoji' : 'svg';
+          savePrefs();
+          renderAll(true);
+        } else if (act === 'eternal-auto' || act === 'eternal-on' || act === 'eternal-off') {
+          const mode = act.slice(8);
+          if (typeof opts.setEternalOverride === 'function') {
+            Promise.resolve(opts.setEternalOverride(mode)).then(() => {
+              renderAll(true);
+            });
+          }
+        } else if (act === 'cycle-eternal') {
+          const next = em === 'auto' ? 'on' : (em === 'on' ? 'off' : 'auto');
+          if (typeof opts.setEternalOverride === 'function') {
+            Promise.resolve(opts.setEternalOverride(next)).then(() => {
+              renderAll(true);
+            });
+          }
+        }
+      };
+    });
+  }
+
+  function stopFxLoop() {
+    if (UI.rafId) {
+      try {
+        const Win = (UI.doc && UI.doc.defaultView) || host;
+        if (Win && typeof Win.cancelAnimationFrame === 'function') Win.cancelAnimationFrame(UI.rafId);
+        else clearTimeout(UI.rafId);
+      } catch (e) { /* ignore */ }
+      UI.rafId = null;
+    }
+  }
+
+  function ensureFxParticles() {
+    if (UI.fxParticles) return UI.fxParticles;
+    const list = [];
+    for (let i = 0; i < 12; i++) {
+      list.push({
+        u: (i * 0.6180339887) % 1,
+        v: ((i * 0.381966 + 0.17) % 1),
+        s: 0.55 + ((i * 7) % 5) * 0.18,
+        ph: i * 1.37
+      });
+    }
+    UI.fxParticles = list;
+    return list;
+  }
+
+  function drawFxFrame(ts) {
+    UI.rafId = null;
+    const cvs = UI.fxCanvas;
+    const snap = UI.snapshot;
+    if (UI.destroyed || !UI.forecastMode || UI.fxLevel !== 'dynamic' || !cvs || !snap || !snap.regions) return;
+    if (typeof cvs.getContext !== 'function') return;
+
+    const Win = (UI.doc && UI.doc.defaultView) || host;
+    const nowTs = ts || Date.now();
+    // Cap FX canvas at ~30fps so map panning/zooming and startup stay snappy and light
+    if (UI.fxLastTs && nowTs - UI.fxLastTs < 32) {
+      if (Win && typeof Win.requestAnimationFrame === 'function') {
+        UI.rafId = Win.requestAnimationFrame(drawFxFrame);
+      }
+      return;
+    }
+    UI.fxLastTs = nowTs;
+
+    const ctx = cvs.getContext('2d');
+    if (!ctx) return;
+
+    const w = cvs.width || 0, h = cvs.height || 0;
+    if (!w || !h) return;
+    const sec = nowTs / 1000;
+    ctx.clearRect(0, 0, w, h);
+
+    const pts = ensureFxParticles();
+    const radiusPx = Math.max(46, Math.min(150, 350 * (UI.k || 0.25)));
+
+    // Normalized [0..1) global drifting starlight dust during Eternal Night (zero modulo jump on resize)
+    if (snap.eternalNight) {
+      ctx.save();
+      for (let i = 0; i < 24; i++) {
+        const pxNorm = ((i * 0.6180339 + sec * 0.006) % 1 + 1) % 1;
+        const pyNorm = ((i * 0.381966 + 0.13) % 1);
+        const sx = pxNorm * w;
+        const sy = pyNorm * h + Math.sin(sec * 0.5 + i) * 4;
+        const tw = 0.25 + 0.45 * (0.5 + 0.5 * Math.sin(sec * 1.9 + i * 1.7));
+        ctx.fillStyle = `rgba(199, 210, 254, ${tw.toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(sx, sy, (i % 3 === 0) ? 1.6 : 1.0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    for (const [rid, reg] of Object.entries(snap.regions)) {
+      const [px, py] = toCanvasPx(reg.nx, reg.ny);
+      const R = reg.hasDisaster ? radiusPx * 1.15 : radiusPx;
+      if (px < -R || py < -R || px > w + R || py > h + R) continue;
+      const iconKey = reg.special ? reg.special.icon : reg.base.icon;
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(px, py, R * 0.92, 0, Math.PI * 2);
+      ctx.clip();
+
+      if (iconKey === 'sun') {
+        const pulse = 0.5 + 0.5 * Math.sin(sec * 1.2 + reg.nx * 10);
+        ctx.fillStyle = `rgba(251, 191, 36, ${(0.08 + 0.05 * pulse).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(px, py, R * (0.34 + 0.06 * pulse), 0, Math.PI * 2);
+        ctx.fill();
+      } else if (iconKey === 'clear_night') {
+        for (let i = 0; i < 5; i++) {
+          const p = pts[i];
+          const tw = 0.24 + 0.52 * (0.5 + 0.5 * Math.sin(sec * 2.2 + p.ph + reg.ny * 8));
+          ctx.fillStyle = `rgba(224, 231, 255, ${tw.toFixed(2)})`;
+          ctx.beginPath();
+          ctx.arc(px + (p.u - 0.5) * R * 1.05, py + (p.v - 0.5) * R * 0.9, 1.3, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      if (iconKey === 'cloudy' || iconKey === 'partly' || iconKey === 'fog' || iconKey === 'rain' || iconKey === 'thunder') {
+        // Normalized 0..1 drifting cloud / mist phase -> scaling R during wheel zoom NEVER causes jumps!
+        const darkCloud = iconKey === 'rain' || iconKey === 'thunder';
+        const isFog = iconKey === 'fog';
+        ctx.fillStyle = darkCloud ? 'rgba(51, 65, 85, 0.24)' : (isFog ? 'rgba(226, 232, 240, 0.26)' : 'rgba(255, 255, 255, 0.24)');
+        for (let ci = 0; ci < 3; ci++) {
+          const prog = (sec * (0.045 + ci * 0.015) + ci * 0.33 + reg.nx * 0.7) % 1;
+          const dx = (prog - 0.5) * R * 1.9;
+          const cy = py + (ci - 1) * R * 0.26;
+          ctx.beginPath();
+          ctx.ellipse(px + dx, cy, R * (isFog ? 0.42 : 0.32 + ci * 0.04), R * (isFog ? 0.10 : 0.14), 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      if (iconKey === 'rain' || iconKey === 'thunder') {
+        const isThunder = iconKey === 'thunder';
+        const emerald = isThunder && reg.special && /翠雷/.test(reg.special.name);
+        ctx.strokeStyle = emerald ? 'rgba(110, 231, 183, 0.55)' : (isThunder ? 'rgba(196, 181, 253, 0.55)' : 'rgba(147, 197, 253, 0.52)');
+        ctx.lineWidth = 1.2;
+        for (let i = 0; i < 8; i++) {
+          const p = pts[i];
+          const prog = (sec * (1.15 + p.s * 0.35) + p.v) % 1;
+          const rx = px + (p.u - 0.5) * R * 1.3 - prog * R * 0.12;
+          const ry = py - R * 0.65 + prog * R * 1.3;
+          ctx.beginPath();
+          ctx.moveTo(rx, ry);
+          ctx.lineTo(rx - 4, ry + 10);
+          ctx.stroke();
+        }
+        if (isThunder && Math.sin(sec * 6.3 + reg.nx * 31) > 0.92) {
+          ctx.fillStyle = emerald ? 'rgba(167, 243, 208, 0.20)' : 'rgba(233, 213, 255, 0.20)';
+          ctx.fillRect(px - R, py - R, R * 2, R * 2);
+        }
+      } else if (iconKey === 'snow') {
+        ctx.fillStyle = 'rgba(240, 249, 255, 0.78)';
+        for (let i = 0; i < 9; i++) {
+          const p = pts[i];
+          const prog = (sec * (0.40 + p.s * 0.18) + p.v) % 1;
+          const sx = px + (p.u - 0.5) * R * 1.3 + Math.sin(sec * 2.0 + p.ph) * 7;
+          const sy = py - R * 0.65 + prog * R * 1.3;
+          ctx.beginPath();
+          ctx.arc(sx, sy, 1.3 + (i % 2) * 0.6, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (iconKey === 'wind' || iconKey === 'sand_heat') {
+        const isSand = iconKey === 'sand_heat';
+        ctx.strokeStyle = isSand ? 'rgba(251, 191, 36, 0.50)' : 'rgba(153, 246, 228, 0.50)';
+        ctx.lineWidth = 1.4;
+        for (let wi = 0; wi < 3; wi++) {
+          // Normalized 0..1 wind phase -> completely immune to zoom wheel jitter!
+          const prog = (sec * (0.34 + wi * 0.06) + wi * 0.33 + reg.ny * 0.5) % 1;
+          const shift = (prog - 0.5) * R * 1.7;
+          const wy = py + (wi - 1) * R * 0.25;
+          ctx.beginPath();
+          ctx.moveTo(px + shift - R * 0.26, wy);
+          ctx.quadraticCurveTo(px + shift, wy - R * 0.08 * Math.sin(sec * 2.4 + wi), px + shift + R * 0.28, wy);
+          ctx.stroke();
+        }
+        if (isSand) {
+          ctx.fillStyle = 'rgba(245, 158, 11, 0.45)';
+          for (let i = 0; i < 6; i++) {
+            const p = pts[i];
+            const prog = (sec * (0.28 + p.s * 0.08) + p.u) % 1;
+            const gx = px + (prog - 0.5) * R * 1.4;
+            const gy = py + (p.v - 0.5) * R * 0.85;
+            ctx.beginPath();
+            ctx.arc(gx, gy, 1.2, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      } else if (iconKey === 'celestial' || iconKey === 'grace' || iconKey === 'sovereign' || iconKey === 'magic') {
+        const c1 = iconKey === 'grace' ? 'rgba(253, 224, 71, ' : (iconKey === 'magic' ? 'rgba(45, 212, 191, ' : (iconKey === 'sovereign' ? 'rgba(251, 146, 60, ' : 'rgba(192, 132, 252, '));
+        ctx.strokeStyle = c1 + '0.35)';
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        ctx.moveTo(px - R * 0.62, py - R * 0.20 + Math.sin(sec * 1.3) * 5);
+        ctx.quadraticCurveTo(px, py - R * 0.44 + Math.cos(sec * 1.1) * 7, px + R * 0.62, py - R * 0.16 + Math.sin(sec * 1.5 + 1) * 5);
+        ctx.stroke();
+        for (let i = 0; i < 5; i++) {
+          const p = pts[i];
+          const tw = 0.25 + 0.60 * (0.5 + 0.5 * Math.sin(sec * 2.6 + p.ph));
+          ctx.fillStyle = c1 + tw.toFixed(2) + ')';
+          ctx.beginPath();
+          ctx.arc(px + (p.u - 0.5) * R * 1.1, py + (p.v - 0.5) * R * 0.9, 1.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (iconKey === 'disaster') {
+        const pulse = 0.5 + 0.5 * Math.sin(sec * 3.6);
+        ctx.strokeStyle = `rgba(248, 113, 113, ${(0.28 + 0.36 * pulse).toFixed(2)})`;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.arc(px, py, R * (0.44 + 0.32 * pulse), 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    if (Win && typeof Win.requestAnimationFrame === 'function') {
+      UI.rafId = Win.requestAnimationFrame(drawFxFrame);
+    }
+  }
+
+  function startFxLoop() {
+    if (UI.rafId || UI.destroyed || !UI.forecastMode || UI.fxLevel !== 'dynamic' || !UI.fxCanvas) return;
+    if (typeof UI.fxCanvas.getContext !== 'function') return;
+    const Win = (UI.doc && UI.doc.defaultView) || host;
+    if (Win && typeof Win.requestAnimationFrame === 'function') {
+      UI.rafId = Win.requestAnimationFrame(drawFxFrame);
+    }
+  }
+
+  function rgbaWithAlpha(rgbaStr, newAlpha) {
+    const m = /rgba?\(([^)]+)\)/.exec(String(rgbaStr || ''));
+    if (!m) return `rgba(148, 163, 184, ${newAlpha})`;
+    const parts = m[1].split(',').map(x => x.trim());
+    return `rgba(${parts[0] || 148}, ${parts[1] || 163}, ${parts[2] || 184}, ${newAlpha})`;
+  }
+
+  function ensureVeilGradient(doc, defs, iconKey) {
+    if (UI.gradMap[iconKey]) return UI.gradMap[iconKey];
+    const baseCol = VEIL_PALETTE[iconKey] || VEIL_PALETTE.cloudy;
+    const gid = `__aw_rg_${iconKey}__`;
+    const rg = doc.createElementNS('http://www.w3.org/2000/svg', 'radialGradient');
+    rg.id = gid;
+    rg.setAttribute('id', gid);
+    const s1 = doc.createElementNS('http://www.w3.org/2000/svg', 'stop');
+    s1.setAttribute('offset', '0%');
+    s1.setAttribute('stop-color', rgbaWithAlpha(baseCol, iconKey === 'disaster' ? 0.50 : 0.46));
+    const s2 = doc.createElementNS('http://www.w3.org/2000/svg', 'stop');
+    s2.setAttribute('offset', '58%');
+    s2.setAttribute('stop-color', rgbaWithAlpha(baseCol, iconKey === 'disaster' ? 0.26 : 0.22));
+    const s3 = doc.createElementNS('http://www.w3.org/2000/svg', 'stop');
+    s3.setAttribute('offset', '100%');
+    s3.setAttribute('stop-color', rgbaWithAlpha(baseCol, 0));
+    rg.appendChild(s1);
+    rg.appendChild(s2);
+    rg.appendChild(s3);
+    defs.appendChild(rg);
+    UI.gradMap[iconKey] = `url(#${gid})`;
+    return UI.gradMap[iconKey];
+  }
+
+  function renderVeilAndBadges() {
+    const snap = UI.snapshot;
+    if (!UI.svg || !UI.badgesHost) return;
+
+    const show = UI.modMapView && UI.forecastMode && snap && snap.regions;
+    const showSvg = show && UI.fxLevel !== 'off';
+    const showFx = show && UI.fxLevel === 'dynamic';
+    UI.svg.style.display = showSvg ? 'block' : 'none';
+    if (UI.fxCanvas) UI.fxCanvas.style.display = showFx ? 'block' : 'none';
+    UI.badgesHost.style.display = show ? 'block' : 'none';
+    if (!show) {
+      stopFxLoop();
+      return;
+    }
+
+    const doc = UI.doc;
+    // Build or update full-map Eternal Night wash + soft radial-gradient climate clouds
+    if (!UI.eternalVeil && UI.svg) {
+      const ev = doc.createElementNS('http://www.w3.org/2000/svg', 'rect');
+      ev.id = '__aw_eternal_veil__';
+      ev.setAttribute('x', '0');
+      ev.setAttribute('y', '0');
+      ev.setAttribute('width', '100%');
+      ev.setAttribute('height', '100%');
+      ev.setAttribute('fill', 'rgba(10, 14, 42, 0.40)');
+      ev.setAttribute('pointer-events', 'none');
+      ev.style.display = 'none';
+      UI.svg.appendChild(ev);
+      UI.eternalVeil = ev;
+    }
+    if (UI.eternalVeil) {
+      UI.eternalVeil.style.display = snap.eternalNight ? 'block' : 'none';
+    }
+
+    let defs = UI.svg.querySelector ? UI.svg.querySelector('defs') : null;
+    if (!defs) {
+      defs = doc.createElementNS('http://www.w3.org/2000/svg', 'defs');
+      UI.svg.appendChild(defs);
+    }
+
+    if (Object.keys(UI.veilMap).length === 0) {
+      for (const rid of Object.keys(snap.regions)) {
+        const c = doc.createElementNS('http://www.w3.org/2000/svg', 'circle');
+        c.setAttribute('pointer-events', 'none');
+        UI.svg.appendChild(c);
+        UI.veilMap[rid] = c;
+
+        const ring = doc.createElementNS('http://www.w3.org/2000/svg', 'circle');
+        ring.setAttribute('pointer-events', 'none');
+        ring.setAttribute('fill', 'none');
+        ring.setAttribute('stroke-dasharray', '4 5');
+        ring.setAttribute('stroke-width', '1.2');
+        UI.svg.appendChild(ring);
+        UI.ringMap[rid] = ring;
+      }
+    }
+
+    // Build badges if missing
+    if (Object.keys(UI.badgeMap).length === 0) {
+      for (const rid of Object.keys(snap.regions)) {
+        const btn = doc.createElement('button');
+        btn.type = 'button';
+        btn.className = 'aw-region-badge';
+        btn.dataset.regionId = rid;
+        btn.onclick = ev => {
+          ev.stopPropagation();
+          UI.selectedRegionId = UI.selectedRegionId === rid ? null : rid;
+          if (UI.selectedRegionId) UI.settingsOpen = false;
+          renderToolbar();
+          renderSettingsPop(false);
+          renderBadgesContent();
+          renderDetailCard(true);
+        };
+        ['pointerdown', 'mousedown', 'touchstart'].forEach(t =>
+          btn.addEventListener(t, ev => ev.stopPropagation(), { capture: true })
+        );
+        UI.badgesHost.appendChild(btn);
+        UI.badgeMap[rid] = btn;
+      }
+    }
+
+    renderBadgesContent(defs);
+    positionOverlayElements();
+    if (UI.fxLevel === 'dynamic') startFxLoop();
+    else stopFxLoop();
+  }
+
+  function renderBadgesContent(defs) {
+    const snap = UI.snapshot;
+    if (!snap || !snap.regions) return;
+    const hereId = snap.location ? snap.location.regionId : '';
+    const svgDefs = defs || (UI.svg && UI.svg.querySelector ? UI.svg.querySelector('defs') : null);
+
+    for (const [rid, reg] of Object.entries(snap.regions)) {
+      const el = UI.badgeMap[rid];
+      const veil = UI.veilMap[rid];
+      const ring = UI.ringMap[rid];
+      const iconKey = reg.special ? reg.special.icon : reg.base.icon;
+
+      if (veil) {
+        const fill = svgDefs ? ensureVeilGradient(UI.doc, svgDefs, iconKey) : (VEIL_PALETTE[iconKey] || VEIL_PALETTE.cloudy);
+        veil.setAttribute('fill', fill);
+        veil.setAttribute('opacity', reg.hasDisaster ? '1' : '0.92');
+      }
+      if (ring) {
+        const showRing = reg.hasDisaster || iconKey === 'rain' || iconKey === 'thunder' || iconKey === 'snow' || iconKey === 'wind' || iconKey === 'sand_heat' || Boolean(reg.special);
+        ring.style.display = showRing ? 'block' : 'none';
+        if (showRing) {
+          const strokeCol = reg.hasDisaster ? 'rgba(239, 68, 68, 0.55)' : rgbaWithAlpha(VEIL_PALETTE[iconKey] || VEIL_PALETTE.cloudy, 0.36);
+          ring.setAttribute('stroke', strokeCol);
+        }
+      }
+
+      if (el) {
+        el.className = 'aw-region-badge' +
+          (UI.selectedRegionId === rid ? ' aw-region-badge--selected' : '') +
+          (hereId === rid ? ' aw-region-badge--here' : '') +
+          (reg.hasDisaster ? ' aw-region-badge--disaster' : '');
+        const specTxt = reg.special ? `<span class="aw-badge-spec">· ${esc(reg.special.name)}</span>` : '';
+        const hereDot = hereId === rid ? '<span class="aw-here-beacon" title="当前所在大区"><span class="aw-here-pulse"></span><span class="aw-here-dot"></span></span>' : '';
+        const nextHtml = `${renderWeatherIcon(iconKey, UI.iconMode, 15)}<span class="aw-badge-text"><span class="aw-badge-name">${esc(reg.shortName)}${hereDot}</span><span class="aw-badge-weather">${esc(reg.base.label)} ${specTxt}</span></span>`;
+        if (el._awLastHtml !== nextHtml) {
+          el._awLastHtml = nextHtml;
+          el.innerHTML = nextHtml;
+        }
+      }
+    }
+  }
+
+  function positionOverlayElements() {
+    const snap = UI.snapshot;
+    if (!UI.forecastMode || !snap || !snap.regions) return;
+    const radiusPx = Math.max(46, Math.min(150, 350 * (UI.k || 0.25)));
+
+    for (const [rid, reg] of Object.entries(snap.regions)) {
+      const [px, py] = toCanvasPx(reg.nx, reg.ny);
+      const r = reg.hasDisaster ? radiusPx * 1.15 : radiusPx;
+      const veil = UI.veilMap[rid];
+      if (veil) {
+        veil.setAttribute('cx', px.toFixed(1));
+        veil.setAttribute('cy', py.toFixed(1));
+        veil.setAttribute('r', r.toFixed(1));
+      }
+      const ring = UI.ringMap[rid];
+      if (ring) {
+        ring.setAttribute('cx', px.toFixed(1));
+        ring.setAttribute('cy', py.toFixed(1));
+        ring.setAttribute('r', (r * 0.72).toFixed(1));
+      }
+      const badge = UI.badgeMap[rid];
+      if (badge) {
+        badge.style.left = px.toFixed(1) + 'px';
+        badge.style.top = py.toFixed(1) + 'px';
+      }
+    }
+  }
+
+  function renderAstroBar() {
+    const ab = UI.astroBar;
+    const snap = UI.snapshot;
+    if (!ab) return;
+    if (!UI.modMapView || !UI.forecastMode || !snap || !snap.time || !snap.celestial) {
+      ab.style.display = 'none';
+      return;
+    }
+    ab.style.display = 'block';
+    const t = snap.time;
+    const cel = snap.celestial;
+
+    let html = `<div class="aw-astro-head ${UI.astroCollapsed ? 'aw-astro-head--collapsed' : ''}" data-aw-astro-toggle="1">`;
+    html += `<span class="aw-astro-title">✦ ${esc(t.era)}纪元${t.year}年 ${t.month}月${t.day}日 (${esc(t.season)}·${esc(t.monthName)}) · ${esc(t.weekday)} [${esc(t.periodLabel)}]</span>`;
+    if (snap.eternalNight) html += `<span class="aw-tag-pill aw-tag-pill--warn">☾ 阿斯塔利亚的永夜笼罩中</span>`;
+    if (t.festival) html += `<span class="aw-tag-pill">${esc(t.festival)}</span>`;
+    (snap.disasters || []).forEach(d => {
+      html += `<span class="aw-tag-pill aw-tag-pill--warn">⚠ ${esc(d.name)}·${esc(d.stage)}</span>`;
+    });
+    html += `<span style="margin-left:auto;font-size:10px;opacity:0.75">${UI.astroCollapsed ? '展开 ▴' : '收起 ▾'}</span></div>`;
+
+    if (!UI.astroCollapsed) {
+      html += '<div class="aw-astro-body">';
+      html += '<div class="aw-moons-row">';
+      html += `<span class="aw-moon-chip">${renderMoonDot(cel.redMoon.illum, '#f97316')} 赤月:${esc(cel.redMoon.label)}</span>`;
+      html += `<span class="aw-moon-chip">${renderMoonDot(cel.silverMoon.illum, '#e2e8f0')} 银月:${esc(cel.silverMoon.label)}</span>`;
+      html += `<span class="aw-moon-chip">${renderMoonDot(cel.blueMoon.illum, '#34d399')} 青月:${esc(cel.blueMoon.label)}</span>`;
+      html += '</div>';
+
+      html += '<div class="aw-astro-meta">';
+      html += `<span>星环: ${esc(cel.ringState)}</span>`;
+      html += `<span>双星: ${esc(cel.doubleStar)}</span>`;
+      html += `<span>天帷彗星: ${esc(cel.cometStatus)}</span>`;
+      if (cel.skyClockWindow) html += `<span style="color:#0284c7;font-weight:700">✦ 星钟归中时刻</span>`;
+      html += '</div>';
+
+      if (snap.upcomingCelestial && snap.upcomingCelestial.length) {
+        html += '<div class="aw-astro-upcoming">';
+        snap.upcomingCelestial.forEach(item => {
+          html += `<span class="aw-tag-pill">${esc(item.label)}(${esc(item.date)}): ${esc(item.tags.join('·'))}</span>`;
+        });
+        html += '</div>';
+      }
+      html += '</div>';
+    }
+
+    ab.innerHTML = html;
+    const head = ab.querySelector('[data-aw-astro-toggle]');
+    if (head) {
+      head.onclick = ev => {
+        ev.stopPropagation();
+        UI.astroCollapsed = !UI.astroCollapsed;
+        savePrefs();
+        renderAstroBar();
+      };
+    }
+  }
+
+  function bindCornerResizeGrip(boxEl, cfg) {
+    const grip = boxEl && boxEl.querySelector ? boxEl.querySelector('[data-aw-resize]') : null;
+    const doc = UI.doc;
+    if (!grip || !doc || !cfg) return;
+    const Win = doc.defaultView || host;
+
+    const getPt = ev => {
+      if (ev.touches && ev.touches[0]) return { x: ev.touches[0].clientX, y: ev.touches[0].clientY };
+      if (ev.changedTouches && ev.changedTouches[0]) return { x: ev.changedTouches[0].clientX, y: ev.changedTouches[0].clientY };
+      return { x: ev.clientX || 0, y: ev.clientY || 0 };
+    };
+
+    const startDrag = ev => {
+      if (ev.stopPropagation) ev.stopPropagation();
+      if (ev.preventDefault) ev.preventDefault();
+      if (UI.dragCleanup) UI.dragCleanup();
+
+      const p0 = getPt(ev);
+      const startW = cfg.getW();
+      const startPct = cfg.getH();
+      const hostH = (UI.canvas && (UI.canvas.clientHeight || UI.canvas.offsetHeight)) || 600;
+      if (boxEl.classList && typeof boxEl.classList.add === 'function') boxEl.classList.add('aw-card--resizing');
+      try {
+        if (ev.pointerId != null && typeof grip.setPointerCapture === 'function') {
+          grip.setPointerCapture(ev.pointerId);
+        }
+      } catch (e) { /* ignore */ }
+
+      const onMove = mv => {
+        if (mv.stopPropagation) mv.stopPropagation();
+        if (mv.preventDefault) mv.preventDefault();
+        const p1 = getPt(mv);
+        cfg.setW(Math.max(cfg.minW, Math.min(cfg.maxW, Math.round(startW + (p0.x - p1.x)))));
+        const deltaPct = ((p1.y - p0.y) / Math.max(240, hostH)) * 100;
+        cfg.setH(Math.max(cfg.minH, Math.min(cfg.maxH, Math.round(startPct + deltaPct))));
+        applyCardSizing();
+      };
+
+      const targets = [doc];
+      if (Win && Win !== doc && typeof Win.addEventListener === 'function') targets.push(Win);
+
+      const cleanup = () => {
+        targets.forEach(tgt => {
+          if (!tgt || typeof tgt.removeEventListener !== 'function') return;
+          tgt.removeEventListener('pointermove', onMove, true);
+          tgt.removeEventListener('mousemove', onMove, true);
+          tgt.removeEventListener('touchmove', onMove, true);
+          tgt.removeEventListener('pointerup', cleanup, true);
+          tgt.removeEventListener('mouseup', cleanup, true);
+          tgt.removeEventListener('touchend', cleanup, true);
+          tgt.removeEventListener('touchcancel', cleanup, true);
+        });
+        if (boxEl.classList && typeof boxEl.classList.remove === 'function') boxEl.classList.remove('aw-card--resizing');
+        UI.dragCleanup = null;
+        savePrefs();
+      };
+
+      UI.dragCleanup = cleanup;
+      targets.forEach(tgt => {
+        if (!tgt || typeof tgt.addEventListener !== 'function') return;
+        tgt.addEventListener('pointermove', onMove, true);
+        tgt.addEventListener('mousemove', onMove, true);
+        tgt.addEventListener('touchmove', onMove, { capture: true, passive: false });
+        tgt.addEventListener('pointerup', cleanup, true);
+        tgt.addEventListener('mouseup', cleanup, true);
+        tgt.addEventListener('touchend', cleanup, true);
+        tgt.addEventListener('touchcancel', cleanup, true);
+      });
+    };
+
+    grip.onpointerdown = startDrag;
+    grip.onmousedown = startDrag;
+    grip.ontouchstart = startDrag;
+  }
+
+  const TIER_NAMES = {
+    region: '大区奇观',
+    celestial: '星穹',
+    micro: '微观瞬间',
+    mana: '魔力',
+    grace: '神恩',
+    sovereign: '尊位余波',
+    disaster: '灾厄'
+  };
+
+  function formatArrow(delta) {
+    if (delta >= 4) return ' ↗';
+    if (delta <= -4) return ' ↘';
+    return '';
+  }
+
+  function renderDetailCard(forceRebuild) {
+    const dc = UI.detailCard;
+    const snap = UI.snapshot;
+    if (!dc) return;
+    const rid = UI.selectedRegionId;
+    if (!UI.modMapView || !UI.forecastMode || !rid || !snap || !snap.regions || !snap.regions[rid]) {
+      dc.style.display = 'none';
+      return;
+    }
+
+    applyCardSizing();
+    const reg = snap.regions[rid];
+    const isHere = snap.location && snap.location.regionId === rid;
+    const meta = REGION_BY_ID[rid];
+    const ax = reg.axes || {};
+    const effT = ax.effectiveTemp != null ? ax.effectiveTemp : 50;
+    const effW = ax.effectiveMoist != null ? ax.effectiveMoist : 50;
+    const effM = ax.effectiveMagic != null ? ax.effectiveMagic : 50;
+    const curBias = (typeof opts.getMageBias === 'function' ? opts.getMageBias() : null) || { temp: 0, moist: 0, magic: 0 };
+    const pinsAll = (typeof opts.getChasePins === 'function' ? opts.getChasePins() : null) || { items: [] };
+    const pinsHere = (pinsAll.items || []).filter(it => it.regionId === rid);
+    const pinSig = pinsHere.map(p => `${p.name}@${p.activeFromMsgId}`).join(',');
+    const syncRaw = reg.narrativeSync ? reg.narrativeSync.rawText : '';
+    const cardKey = `${UI.msgId}|${rid}|${UI.iconMode}|${reg.base.label}|${reg.special && reg.special.name}|${isHere && snap.localSurprise && snap.localSurprise.name}|${snap.eternalNight}|${effT}|${effW}|${effM}|${UI.showMageTuner}|${UI.candsCollapsed}|${syncRaw}|${pinSig}|${curBias.temp},${curBias.moist},${curBias.magic}`;
+    const wasVisible = dc.style.display === 'block';
+    dc.style.display = 'block';
+    if (!forceRebuild && wasVisible && dc._awKey === cardKey) return;
+    dc._awKey = cardKey;
+
+    let html = '<div class="aw-card-head">';
+    html += `<div class="aw-card-title">${renderWeatherIcon(reg.special ? reg.special.icon : reg.base.icon, UI.iconMode, 18)}<span>${esc(reg.name)}</span>${isHere ? '<span class="aw-tag-pill">当前所在</span>' : ''}${isHere && snap.ascension && snap.ascension.active ? `<span class="aw-tag-pill" title="尊位冠冕共鸣">✦ ${esc(snap.ascension.tierLabel)}</span>` : ''}${reg.narrativeSync ? `<span class="aw-tag-pill" title="已自动从正文${esc(reg.narrativeSync.source)}同步最新气象">${esc(reg.narrativeSync.source)}同步</span>` : ''}</div>`;
+    html += '<button type="button" class="aw-close-btn" data-aw-close="1">✕</button>';
+    html += '</div>';
+
+    html += `<div class="aw-note-muted">实况：<b>${esc(reg.base.label)}</b> ｜ 体感：${esc(reg.tempLabel)} ｜ 湿风：${esc(reg.moistLabel)}${reg.droughtWarn ? ' ｜ <span style="color:#d97706;font-weight:700">旱情积累警戒</span>' : ''}</div>`;
+
+    // Three-axis meteorological state bars (寒暑 / 水汽 / 魔力浓度)
+    html += '<div class="aw-card-sec"><div class="aw-sec-label" style="display:flex;align-items:center;justify-content:space-between"><span>天地三维实况</span>';
+    if (isHere) {
+      html += `<button type="button" class="aw-chip ${UI.showMageTuner || snap.isWeatherMage || snap.hasMageBias ? 'aw-chip--on' : ''}" data-aw-card-act="toggle-mage" title="天象术师/外力三维调律">${snap.hasMageBias ? '✦ 术法扰动中' : '✦ 术法调律'}</button>`;
+    }
+    html += '</div><div class="aw-axes-box">';
+    html += `<div class="aw-axis-row"><span>寒暑</span><div class="aw-axis-track"><div class="aw-axis-fill aw-axis-fill--temp" style="width:${effT}%"></div></div><span class="aw-note-muted">${effT}·${esc(reg.tempLabel)}${formatArrow(ax.dTemp || 0)}</span></div>`;
+    html += `<div class="aw-axis-row"><span>水汽</span><div class="aw-axis-track"><div class="aw-axis-fill aw-axis-fill--moist" style="width:${effW}%"></div></div><span class="aw-note-muted">${effW}·${esc(reg.moistLabel)}${formatArrow(ax.dMoist || 0)}</span></div>`;
+    html += `<div class="aw-axis-row"><span>魔力</span><div class="aw-axis-track"><div class="aw-axis-fill aw-axis-fill--magic" style="width:${effM}%"></div></div><span class="aw-note-muted">${effM}·${esc(reg.magicLabel || '平稳')}${formatArrow(ax.dMagic || 0)}</span></div>`;
+    html += '</div>';
+
+    if (isHere && (snap.isWeatherMage || UI.showMageTuner)) {
+      const fmtB = v => (v > 0 ? `+${v}` : `${v}`);
+      html += `<div class="aw-mage-row">
+        <span class="aw-mage-grp">寒暑 ${fmtB(curBias.temp)} <button type="button" class="aw-mini-step" data-aw-mage="temp:-10">-</button><button type="button" class="aw-mini-step" data-aw-mage="temp:+10">+</button></span>
+        <span class="aw-mage-grp">水汽 ${fmtB(curBias.moist)} <button type="button" class="aw-mini-step" data-aw-mage="moist:-10">-</button><button type="button" class="aw-mini-step" data-aw-mage="moist:+10">+</button></span>
+        <span class="aw-mage-grp">魔力 ${fmtB(curBias.magic)} <button type="button" class="aw-mini-step" data-aw-mage="magic:-10">-</button><button type="button" class="aw-mini-step" data-aw-mage="magic:+10">+</button></span>
+        <button type="button" class="aw-mini-step" data-aw-mage="reset:0">复原</button>
+      </div>`;
+    }
+    html += '</div>';
+
+    if (isHere && snap.location.sanctuary) {
+      html += `<div class="aw-special-box" style="margin-top:6px"><b>结界庇护 · ${esc(snap.location.sanctuary.name)}</b><br>${esc(snap.location.sanctuary.desc)}</div>`;
+    }
+
+    if (reg.special) {
+      html += `<div class="aw-card-sec"><div class="aw-special-box ${reg.hasDisaster ? 'aw-special-box--disaster' : ''}"><b>${reg.hasDisaster ? '⚠ 灾厄警报' : '✦ 正在显现'}：${esc(reg.special.name)}</b><br>${esc(reg.special.summary)}</div></div>`;
+    }
+
+    if (isHere && snap.localSurprise && (!reg.special || reg.special.name !== snap.localSurprise.name)) {
+      html += `<div class="aw-card-sec"><div class="aw-special-box"><b>✧ 局部偶遇天象：${esc(snap.localSurprise.name)}</b><br>${esc(snap.localSurprise.summary)}</div></div>`;
+    }
+
+    // Live candidate trigger probabilities from active Worldbook entries (collapsible + scrollable; left-click codex, right-click chase weight)
+    const cands = Array.isArray(reg.candidates) ? reg.candidates : [];
+    const pinMapHere = {};
+    pinsHere.forEach(p => { pinMapHere[p.name] = p; });
+    if (cands.length > 0 || pinsHere.length > 0) {
+      const topC = cands[0];
+      const topHint = topC ? ` · 最高 ${esc(topC.name)} ${topC.probPct}%` : '';
+      const chaseHint = pinsHere.length ? ` · ✦追寻${pinsHere.length}项` : '';
+      html += `<div class="aw-card-sec">
+        <button type="button" class="aw-cands-toggle" data-aw-card-act="toggle-cands" title="点击展开或收起当前气候条件下可能显现的天象概率">
+          <span>此刻可遇天象概率 (${cands.length})${esc(chaseHint)}${UI.candsCollapsed ? esc(topHint) : ''}</span>
+          <span>${UI.candsCollapsed ? '展开 ▸' : '收起 ▾'}</span>
+        </button>`;
+      if (pinsHere.length > 0) {
+        const curNum = UI.msgId != null && isFinite(Number(UI.msgId)) ? Number(UI.msgId) : 0;
+        html += '<div class="aw-chase-bar"><span>✦ 寻象加权：</span>';
+        pinsHere.forEach(p => {
+          const isAct = curNum >= (Number(p.activeFromMsgId) || 0);
+          html += `<button type="button" class="aw-chip aw-chip--on" data-aw-unpin="${esc(p.name)}" title="点击取消对「${esc(p.name)}」的寻象追寻">${esc(p.name)}·${isAct ? '加权中' : '下轮生效'} ✕</button>`;
+        });
+        html += '</div>';
+      }
+      if (!UI.candsCollapsed && cands.length > 0) {
+        html += '<div class="aw-note-muted" style="margin-top:3px;font-size:10px">左键看图鉴 ｜ 右键(或长按)设/消寻象加权（下轮起提升概率，非必出）</div>';
+        html += '<div class="aw-cand-wrap">';
+        cands.slice(0, 24).forEach(c => {
+          const pin = pinMapHere[c.name];
+          const isPinned = Boolean(pin);
+          const isChasedNow = Boolean(c.isChased || isPinned);
+          const cls = (c.tier === 'disaster' ? 'aw-cand-pill aw-cand-pill--disaster' : (c.isHighProb ? 'aw-cand-pill aw-cand-pill--high' : 'aw-cand-pill')) +
+            (isChasedNow ? ' aw-cand-pill--chased' : '');
+          const mark = c.tier === 'disaster' ? '⚠' : (c.isHighProb ? '◎' : '◌');
+          const tip = isPinned
+            ? `✦ 正在追寻中（下回合起纳入寻象加权，右键取消）｜${c.summary || c.name}`
+            : `${c.summary || c.name}（左键看图鉴 / 右键追寻加权）`;
+          html += `<button type="button" class="${cls}" data-aw-codex-jump="${esc(c.name)}" title="${esc(tip)}">${mark} ${esc(c.name)} ${c.probPct}%${isChasedNow ? ' ✦' : ''}</button>`;
+        });
+        html += '</div>';
+      }
+      html += '</div>';
+    }
+
+    html += '<div class="aw-card-sec"><div class="aw-sec-label">今日四时段推演</div><div class="aw-periods-grid">';
+    (reg.todayPeriods || []).forEach(p => {
+      html += `<div class="aw-period-cell ${p.isCurrent ? 'aw-period-cell--now' : ''}"><span>${esc(p.periodLabel)}</span>${renderWeatherIcon(p.icon, UI.iconMode, 14)}<span>${esc(p.label)}</span></div>`;
+    });
+    html += '</div></div>';
+
+    html += '<div class="aw-card-sec"><div class="aw-sec-label">未来三日气象与星穹趋势</div>';
+    (reg.forecast || []).forEach(f => {
+      html += `<div class="aw-forecast-row"><span class="aw-note-muted">${esc(f.dateLabel)}</span><span>${renderWeatherIcon(f.icon, UI.iconMode, 12)} <b>${esc(f.dayLabel)}</b>${f.celestialHint ? ` <span class="aw-tag-pill">${esc(f.celestialHint)}</span>` : ''}</span></div>`;
+    });
+    html += '</div>';
+
+    if (meta && meta.notes) {
+      html += `<div class="aw-card-sec aw-note-muted">区域气候志：${esc(meta.notes)}</div>`;
+    }
+    html += '<div class="aw-resize-grip" data-aw-resize="1" title="按住斜拉调整天象详情窗口宽高">↙</div>';
+
+    dc.innerHTML = html;
+    bindCornerResizeGrip(dc, {
+      getW: () => UI.cardWidth,
+      setW: v => { UI.cardWidth = v; },
+      getH: () => UI.cardMaxHeightPct,
+      setH: v => { UI.cardMaxHeightPct = v; },
+      minW: 240, maxW: 540, minH: 40, maxH: 92
+    });
+    const closeBtn = dc.querySelector('[data-aw-close]');
+    if (closeBtn) {
+      closeBtn.onclick = ev => {
+        ev.stopPropagation();
+        UI.selectedRegionId = null;
+        renderBadgesContent();
+        renderDetailCard();
+      };
+    }
+    const mageToggle = dc.querySelector('[data-aw-card-act="toggle-mage"]');
+    if (mageToggle) {
+      mageToggle.onclick = ev => {
+        ev.stopPropagation();
+        UI.showMageTuner = !UI.showMageTuner;
+        renderDetailCard(true);
+      };
+    }
+    const candsToggle = dc.querySelector('[data-aw-card-act="toggle-cands"]');
+    if (candsToggle) {
+      candsToggle.onclick = ev => {
+        ev.stopPropagation();
+        UI.candsCollapsed = !UI.candsCollapsed;
+        savePrefs();
+        renderDetailCard(true);
+      };
+    }
+    dc.querySelectorAll('[data-aw-mage]').forEach(btn => {
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        const [k, deltaStr] = btn.getAttribute('data-aw-mage').split(':');
+        if (typeof opts.setMageBias !== 'function') return;
+        const next = k === 'reset'
+          ? { temp: 0, moist: 0, magic: 0 }
+          : Object.assign({}, curBias, { [k]: (curBias[k] || 0) + Number(deltaStr || 0) });
+        Promise.resolve(opts.setMageBias(next)).then(() => {
+          renderAll(true);
+        });
+      };
+    });
+    dc.querySelectorAll('[data-aw-unpin]').forEach(btn => {
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        const cname = btn.getAttribute('data-aw-unpin') || '';
+        if (cname && typeof opts.toggleChasePin === 'function') {
+          Promise.resolve(opts.toggleChasePin(cname, rid)).then(() => {
+            renderDetailCard(true);
+          });
+        }
+      };
+    });
+    dc.querySelectorAll('[data-aw-codex-jump]').forEach(btn => {
+      let longPressFired = false;
+      let pressTimer = null;
+      const fireTogglePin = () => {
+        const cname = btn.getAttribute('data-aw-codex-jump') || '';
+        if (!cname || typeof opts.toggleChasePin !== 'function') return;
+        Promise.resolve(opts.toggleChasePin(cname, rid)).then(() => {
+          renderDetailCard(true);
+        });
+      };
+      btn.oncontextmenu = ev => {
+        if (ev && ev.preventDefault) ev.preventDefault();
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        fireTogglePin();
+      };
+      btn.ontouchstart = () => {
+        longPressFired = false;
+        if (pressTimer) clearTimeout(pressTimer);
+        pressTimer = setTimeout(() => {
+          longPressFired = true;
+          fireTogglePin();
+        }, 520);
+      };
+      btn.ontouchmove = () => { if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; } };
+      btn.ontouchend = () => { if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; } };
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        if (longPressFired) { longPressFired = false; return; }
+        UI.codexSelectedName = btn.getAttribute('data-aw-codex-jump') || '';
+        UI.codexOpen = true;
+        UI.settingsOpen = false;
+        renderSettingsPop(false);
+        renderToolbar();
+        renderCodexModal(true);
+      };
+    });
+  }
+
+  const CODEX_THEMES = [
+    ['journal', '典雅手札'],
+    ['parchment', '羊皮卷轴'],
+    ['archive', '星穹档案'],
+    ['minimal', '极简纯文']
+  ];
+
+  function isDevEditionAvailable() {
+    return typeof buildTavernWorldbookEntry === 'function';
+  }
+
+  function isPlayerEdition() {
+    return typeof ASTARIA_EDITION !== 'undefined' && ASTARIA_EDITION === 'player';
+  }
+
+  function formatLoreSections(rawContent, entryName, fallbackSummary, themeId) {
+    const theme = themeId || UI.codexTheme || 'journal';
+    const raw = String(rawContent || '').trim();
+    if (!raw) return `<div class="aw-lore-para">${esc(fallbackSummary || '暂无详细记述。')}</div>`;
+    if (theme === 'minimal') {
+      return `<div class="aw-lore-para">${esc(raw)}</div>`;
+    }
+
+    const lines = raw.split(/\r?\n/);
+    const sections = [];
+    let cur = null;
+
+    lines.forEach((orig, idx) => {
+      const line = orig.trim();
+      if (!line) return;
+      // Strip redundant top entry title like "星穹天象-夜之眼:" or "自然天象-流星雨："
+      if (idx === 0 && /^[^：:]{2,18}[-—][^：:]{1,24}[：:]\s*$/.test(line)) return;
+      if (idx === 0 && entryName && line.replace(/[：:]\s*$/, '').endsWith(entryName)) return;
+
+      const kv = line.match(/^([^\s：:]{2,12})[：:]\s*(.*)$/);
+      if (kv) {
+        cur = { key: kv[1], lines: kv[2] ? [kv[2]] : [] };
+        sections.push(cur);
+      } else if (cur) {
+        cur.lines.push(line);
+      } else {
+        cur = { key: '', lines: [line] };
+        sections.push(cur);
+      }
+    });
+
+    if (!sections.length) {
+      return `<div class="aw-lore-para">${esc(fallbackSummary || raw)}</div>`;
+    }
+
+    const QUOTE_KEYS = /^(?:旅人手记|星象纪要|灾厄纪要|纪要|手记)$/;
+    const META_KEYS = /^(?:天象层级|气象层级|气象图标|图标|预报简介|地图简介|常见地带|显现地带|时令倾向|出现条件|触发倾向|源头|交融源头|触发与门槛|灾厄门槛|门槛)$/;
+    const HOOK_KEYS = /^(?:旅途钩子|观测影响|余韵|交互提示)$/;
+
+    let out = theme === 'parchment' ? '<div class="aw-lore-scroll-div">══ ✦ ══</div>' : '';
+    const metaRows = [];
+    const flushMeta = () => {
+      if (!metaRows.length) return;
+      if (theme === 'archive') {
+        out += '<table class="aw-lore-table">';
+        metaRows.forEach(m => {
+          out += `<tr><th>${esc(m.key)}</th><td>${esc(m.text)}</td></tr>`;
+        });
+        out += '</table>';
+      } else {
+        out += '<div class="aw-lore-meta">';
+        metaRows.forEach(m => {
+          out += `<div><span class="aw-lore-chip">${esc(m.key)}</span><span>${esc(m.text)}</span></div>`;
+        });
+        out += '</div>';
+      }
+      metaRows.length = 0;
+    };
+
+    sections.forEach(sec => {
+      if (/^(?:图鉴配图|配图|插图|图片)$/.test(sec.key)) return;
+      const text = sec.lines.join('\n').trim();
+      if (!text && !sec.key) return;
+      if (META_KEYS.test(sec.key)) {
+        metaRows.push({ key: sec.key, text });
+        return;
+      }
+      flushMeta();
+      if (QUOTE_KEYS.test(sec.key)) {
+        out += `<div class="aw-lore-quote"><div class="aw-lore-lbl">✦ ${esc(sec.key)}</div><div class="aw-lore-txt">${esc(text)}</div></div>`;
+      } else if (HOOK_KEYS.test(sec.key)) {
+        out += `<div class="aw-lore-hook"><div class="aw-lore-lbl">⚑ ${esc(sec.key)}</div><div class="aw-lore-txt">${esc(text)}</div></div>`;
+      } else if (sec.key) {
+        const icon = sec.key === '景象' ? '☀ ' : '◈ ';
+        out += `<div class="aw-lore-sec"><div class="aw-lore-lbl">${icon}${esc(sec.key)}</div><div class="aw-lore-txt">${esc(text)}</div></div>`;
+      } else {
+        out += `<div class="aw-lore-para">${esc(text)}</div>`;
+      }
+    });
+    flushMeta();
+    return out;
+  }
+
+  function renderDevPreviewOnly(previewEl, f) {
+    if (!previewEl || !isDevEditionAvailable()) return;
+    const rawContent = buildLoreEntryContent(f);
+    const meta = DEV_TIER_META[f.tier] || DEV_TIER_META.region;
+    const themeCls = `aw-codex-reader--${UI.codexTheme || 'journal'}`;
+    let html = `<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
+      <b style="font-size:12px">实时图鉴预览（${esc(CODEX_THEMES.find(x => x[0] === UI.codexTheme)?.[1] || '典雅手札')}）</b>
+      <div class="aw-chip-row">
+        <button type="button" class="aw-chip" data-aw-dev="copy-raw">复制条目文本</button>
+        <button type="button" class="aw-chip" data-aw-dev="copy-guide">复制二创格式规范</button>
+      </div>
+    </div>`;
+    const cleanPreviewImg = String(f.imageUrl || '').trim().replace(/^["'“‘<\s]+|["'”’>\s]+$/g, '');
+    const previewImgHtml = /^https?:\/\/[^\s"'<>]+$/i.test(cleanPreviewImg)
+      ? `<div class="aw-codex-img-wrap" style="margin-top:6px"><img class="aw-codex-img" src="${esc(cleanPreviewImg)}" alt="${esc(f.name || '配图预览')}" loading="lazy"></div>`
+      : '';
+    html += `<div class="aw-lore-sec ${themeCls}" style="border-style:solid">
+      <div class="aw-card-title">${renderWeatherIcon(f.icon === 'auto' ? 'celestial' : f.icon, UI.iconMode, 16)}<span>${esc(f.name || '未命名天象')}</span><span class="aw-tag-pill">${esc(meta.label)}</span></div>
+      ${previewImgHtml}
+      ${formatLoreSections(rawContent, f.name, f.summary, UI.codexTheme)}
+    </div>`;
+    html += `<div><div class="aw-sec-label">即将写入世界书的标准原文（标题: [DLC][${esc(meta.cat)}][${esc(f.name || '未命名天象')}]）</div><div class="aw-dev-raw">${esc(rawContent)}</div></div>`;
+    previewEl.innerHTML = html;
+    const prevImg = previewEl.querySelector('.aw-codex-img');
+    if (prevImg) {
+      prevImg.onerror = () => {
+        if (prevImg.parentElement) prevImg.parentElement.style.display = 'none';
+      };
+    }
+
+    const copyRaw = previewEl.querySelector('[data-aw-dev="copy-raw"]');
+    if (copyRaw) {
+      copyRaw.onclick = ev => {
+        ev.stopPropagation();
+        try {
+          const nav = (UI.doc && UI.doc.defaultView && UI.doc.defaultView.navigator) || (typeof navigator !== 'undefined' ? navigator : null);
+          if (nav && nav.clipboard && typeof nav.clipboard.writeText === 'function') nav.clipboard.writeText(rawContent);
+          f.statusMsg = '已复制标准条目原文到剪贴板';
+        } catch (e) { f.statusMsg = '请手动选中下方原文复制'; }
+        const stEl = previewEl.parentElement && previewEl.parentElement.querySelector ? previewEl.parentElement.querySelector('[data-aw-dev-status]') : null;
+        if (stEl) stEl.textContent = f.statusMsg;
+      };
+    }
+    const copyGuide = previewEl.querySelector('[data-aw-dev="copy-guide"]');
+    if (copyGuide) {
+      copyGuide.onclick = ev => {
+        ev.stopPropagation();
+        try {
+          const nav = (UI.doc && UI.doc.defaultView && UI.doc.defaultView.navigator) || (typeof navigator !== 'undefined' ? navigator : null);
+          if (nav && nav.clipboard && typeof nav.clipboard.writeText === 'function') nav.clipboard.writeText(buildAuthoringGuideText());
+          f.statusMsg = '已复制《二创天象兼容格式规范》到剪贴板';
+        } catch (e) { f.statusMsg = '已生成二创规范'; }
+        const stEl = previewEl.parentElement && previewEl.parentElement.querySelector ? previewEl.parentElement.querySelector('[data-aw-dev-status]') : null;
+        if (stEl) stEl.textContent = f.statusMsg;
+      };
+    }
+  }
+
+  function renderDevStudioPane(shell) {
+    if (!isDevEditionAvailable()) return;
+    if (!UI.devForm) UI.devForm = createDefaultDevForm();
+    const f = UI.devForm;
+    const books = listAvailableWorldbooks(host);
+    if (!f.targetBook && books.length) f.targetBook = books[0];
+
+    shell.bodyDiv.setAttribute('class', 'aw-dev-wrap');
+    shell.bodyDiv.innerHTML = '';
+
+    const doc = UI.doc;
+    const formDiv = doc.createElement('div');
+    formDiv.setAttribute('class', 'aw-dev-form');
+    const previewDiv = doc.createElement('div');
+    previewDiv.setAttribute('class', 'aw-dev-preview');
+
+    let fh = `<div class="aw-dev-row"><label>目标世界书（自由选择已有或新建，不绑定角色/对话）</label>
+      <div class="aw-chip-row">
+        <button type="button" class="aw-chip ${f.bookMode === 'existing' ? 'aw-chip--on' : ''}" data-aw-dev="mode-existing">选择已有世界书</button>
+        <button type="button" class="aw-chip ${f.bookMode === 'new' ? 'aw-chip--on' : ''}" data-aw-dev="mode-new">+ 新建世界书</button>
+      </div>`;
+    if (f.bookMode === 'new') {
+      fh += `<input type="text" class="aw-dev-inp" placeholder="输入新世界书名称…" value="${esc(f.newBookName)}" data-aw-dev-inp="newBookName">`;
+    } else {
+      fh += `<select class="aw-dev-sel" data-aw-dev-sel="targetBook">`;
+      if (!books.length) fh += '<option value="">(暂未发现已有世界书，可切到新建)</option>';
+      books.forEach(b => { fh += `<option value="${esc(b)}" ${f.targetBook === b ? 'selected' : ''}>${esc(b)}</option>`; });
+      fh += '</select>';
+    }
+    fh += `<label style="display:flex;align-items:center;gap:5px;font-weight:500;cursor:pointer"><input type="checkbox" ${f.bindGlobal ? 'checked' : ''} data-aw-dev="bind-global"> 保存后顺便挂载为全局启用（不勾则仅静默写入书库）</label></div>`;
+
+    fh += `<div style="display:grid;grid-template-columns:1.2fr 0.9fr 0.9fr;gap:6px">
+      <div class="aw-dev-row"><label>天象名称</label><input type="text" class="aw-dev-inp" placeholder="如：霜星坠野" value="${esc(f.name)}" data-aw-dev-inp="name"></div>
+      <div class="aw-dev-row"><label>天象层级</label><select class="aw-dev-sel" data-aw-dev-sel="tier">
+        ${Object.entries(DEV_TIER_META).map(([k, v]) => `<option value="${k}" ${f.tier === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}
+      </select></div>
+      <div class="aw-dev-row"><label>气象图标</label><select class="aw-dev-sel" data-aw-dev-sel="icon">
+        <option value="auto" ${f.icon === 'auto' ? 'selected' : ''}>自动推演</option>
+        <option value="sun" ${f.icon === 'sun' ? 'selected' : ''}>☀ 晴朗</option>
+        <option value="celestial" ${f.icon === 'celestial' ? 'selected' : ''}>✨ 星穹</option>
+        <option value="rain" ${f.icon === 'rain' ? 'selected' : ''}>🌧 降雨</option>
+        <option value="thunder" ${f.icon === 'thunder' ? 'selected' : ''}>⚡ 雷暴</option>
+        <option value="snow" ${f.icon === 'snow' ? 'selected' : ''}>❄ 冰雪</option>
+        <option value="wind" ${f.icon === 'wind' ? 'selected' : ''}>🌪 风系</option>
+        <option value="fog" ${f.icon === 'fog' ? 'selected' : ''}>🌫 雾岚</option>
+        <option value="magic" ${f.icon === 'magic' ? 'selected' : ''}>💠 魔力</option>
+        <option value="grace" ${f.icon === 'grace' ? 'selected' : ''}>🕊 神恩</option>
+        <option value="disaster" ${f.icon === 'disaster' ? 'selected' : ''}>⚠ 灾厄</option>
+      </select></div>
+    </div>`;
+
+    fh += `<div class="aw-dev-row"><label>显现大区（点选即同步，不影响自由手写）</label>
+      <div class="aw-chip-row">
+        <button type="button" class="aw-chip ${f.allRegions ? 'aw-chip--on' : ''}" data-aw-dev="all-regions">全大陆</button>
+        ${REGIONS.map(r => `<button type="button" class="aw-chip ${!f.allRegions && f.regionIds.includes(r.id) ? 'aw-chip--on' : ''}" data-aw-dev-reg="${r.id}">${esc(r.shortName)}</button>`).join('')}
+      </div>
+    </div>`;
+
+    fh += `<div style="display:grid;grid-template-columns:1fr 0.9fr 0.9fr;gap:6px">
+      <div class="aw-dev-row"><label>时令/月份</label><input type="text" class="aw-dev-inp" value="${esc(f.monthsText)}" placeholder="全年皆可 / 4至6月" data-aw-dev-inp="monthsText"></div>
+      <div class="aw-dev-row"><label>触发时段</label><select class="aw-dev-sel" data-aw-dev-sel="periodId">
+        <option value="all" ${f.periodId === 'all' ? 'selected' : ''}>昼夜皆可</option>
+        <option value="morning" ${f.periodId === 'morning' ? 'selected' : ''}>清晨</option>
+        <option value="noon" ${f.periodId === 'noon' ? 'selected' : ''}>正午</option>
+        <option value="dusk" ${f.periodId === 'dusk' ? 'selected' : ''}>黄昏</option>
+        <option value="night" ${f.periodId === 'night' ? 'selected' : ''}>夜晚</option>
+      </select></div>
+      <div class="aw-dev-row"><label>天色前提</label><select class="aw-dev-sel" data-aw-dev-sel="weatherPremise">
+        <option value="晴朗" ${f.weatherPremise === '晴朗' ? 'selected' : ''}>晴朗天空</option>
+        <option value="降雨" ${f.weatherPremise === '降雨' ? 'selected' : ''}>降雨期间</option>
+        <option value="暴雪" ${f.weatherPremise === '暴雪' ? 'selected' : ''}>寒潮/雪天</option>
+        <option value="起雾" ${f.weatherPremise === '起雾' ? 'selected' : ''}>薄雾/阴湿</option>
+        <option value="大风" ${f.weatherPremise === '大风' ? 'selected' : ''}>大风/扬沙</option>
+        <option value="任意" ${f.weatherPremise === '任意' ? 'selected' : ''}>不限天色</option>
+      </select></div>
+    </div>`;
+
+    fh += `<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+      <div class="aw-dev-row"><label>预报简介（地图与概率条悬停展示，可选）</label><input type="text" class="aw-dev-inp" value="${esc(f.summary)}" placeholder="一句话简述" data-aw-dev-inp="summary"></div>
+      <div class="aw-dev-row"><label>形成源头（可选）</label><input type="text" class="aw-dev-inp" value="${esc(f.source)}" placeholder="如：魔力涌流与霜气交融" data-aw-dev-inp="source"></div>
+    </div>`;
+    fh += `<div class="aw-dev-row"><label>图鉴配图外链（选填，支持 imgBB 等直链，留空则零占位）</label><input type="text" class="aw-dev-inp" value="${esc(f.imageUrl || '')}" placeholder="https://i.ibb.co/..." data-aw-dev-inp="imageUrl"></div>`;
+
+    fh += `<div class="aw-dev-row"><label>旅人手记 / 星象纪要（显示为图鉴引言框）</label><textarea class="aw-dev-ta" placeholder="第一人称旅途见闻…" data-aw-dev-ta="quote">${esc(f.quote)}</textarea></div>`;
+    fh += `<div class="aw-dev-row"><label>景象（核心视觉描写，推荐必填）</label><textarea class="aw-dev-ta" placeholder="天空与大地呈现出什么异象…" data-aw-dev-ta="scene">${esc(f.scene)}</textarea></div>`;
+    fh += `<div class="aw-dev-row"><label>旅途钩子（角色与玩法互动提示）</label><textarea class="aw-dev-ta" placeholder="旅人、学者或冒险者会有何反应…" data-aw-dev-ta="hook">${esc(f.hook)}</textarea></div>`;
+
+    fh += `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:4px">
+      <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-dev="save">💾 保存并写入所选世界书</button>
+      <button type="button" class="aw-btn aw-btn--mini" data-aw-dev="reset">清空表单</button>
+      <button type="button" class="aw-btn aw-btn--mini" data-aw-dev="reload-page" title="保存并挂载世界书后，刷新网页即可立即重新读取并搜到新增条目">🔄 刷新网页生效</button>
+      <button type="button" class="aw-chip" style="margin-left:auto" data-aw-dev="rewatch-covenant" title="重温共创公约与蛋黄鸟派序言寄语">📜 重温公约与寄语</button>
+      <span class="aw-note-muted" data-aw-dev-status="1" style="width:100%;line-height:1.5">${esc(f.statusMsg || '')}</span>
+    </div>`;
+
+    formDiv.innerHTML = fh;
+    shell.bodyDiv.appendChild(formDiv);
+    shell.bodyDiv.appendChild(previewDiv);
+    renderDevPreviewOnly(previewDiv, f);
+
+    ['pointerdown', 'mousedown', 'touchstart', 'keydown', 'keyup'].forEach(evt => {
+      formDiv.addEventListener(evt, ev => { if (ev && ev.stopPropagation) ev.stopPropagation(); });
+    });
+
+    formDiv.querySelectorAll('[data-aw-dev-inp],[data-aw-dev-ta]').forEach(el => {
+      el.oninput = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        const k = el.getAttribute('data-aw-dev-inp') || el.getAttribute('data-aw-dev-ta');
+        if (k) f[k] = el.value || '';
+        renderDevPreviewOnly(previewDiv, f);
+      };
+    });
+    formDiv.querySelectorAll('[data-aw-dev-sel]').forEach(el => {
+      el.onchange = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        const k = el.getAttribute('data-aw-dev-sel');
+        if (k) f[k] = el.value || '';
+        renderDevPreviewOnly(previewDiv, f);
+      };
+    });
+    formDiv.querySelectorAll('[data-aw-dev-reg]').forEach(btn => {
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        const rid = btn.getAttribute('data-aw-dev-reg');
+        f.allRegions = false;
+        const ix = f.regionIds.indexOf(rid);
+        if (ix >= 0) f.regionIds.splice(ix, 1);
+        else f.regionIds.push(rid);
+        if (f.regionIds.length === 0) f.allRegions = true;
+        renderDevStudioPane(shell);
+      };
+    });
+    formDiv.querySelectorAll('[data-aw-dev]').forEach(el => {
+      const act = el.getAttribute('data-aw-dev');
+      if (act === 'bind-global') {
+        el.onchange = ev => { ev.stopPropagation(); f.bindGlobal = Boolean(el.checked); };
+        return;
+      }
+      el.onclick = ev => {
+        ev.stopPropagation();
+        if (act === 'mode-existing') { f.bookMode = 'existing'; renderDevStudioPane(shell); }
+        else if (act === 'mode-new') { f.bookMode = 'new'; renderDevStudioPane(shell); }
+        else if (act === 'all-regions') { f.allRegions = true; f.regionIds = []; renderDevStudioPane(shell); }
+        else if (act === 'rewatch-covenant') {
+          UI.codexDevOpen = false;
+          UI.codexCovenantOpen = true;
+          UI._covChecks = COVENANT_CLAUSES.map(() => true);
+          renderCodexModal(true);
+        } else if (act === 'reset') {
+          UI.devForm = createDefaultDevForm();
+          UI.devForm.bookMode = f.bookMode;
+          UI.devForm.targetBook = f.targetBook;
+          UI.devForm.newBookName = f.newBookName;
+          renderDevStudioPane(shell);
+        } else if (act === 'reload-page') {
+          try {
+            const topW = (host && host.top) || host;
+            if (topW && topW.location && typeof topW.location.reload === 'function') {
+              topW.location.reload();
+            }
+          } catch (e) { /* ignore */ }
+        } else if (act === 'save') {
+          Promise.resolve(savePhenomenonToWorldbook(host, f)).then(res => {
+            if (!res || !res.ok) {
+              f.statusMsg = (res && res.error) || '写入失败';
+              const stEl = formDiv.querySelector('[data-aw-dev-status]');
+              if (stEl) stEl.textContent = f.statusMsg;
+              return;
+            }
+            f.statusMsg = `✓ 已${res.replaced ? '更新' : '新增'} ${res.entryName} -> ${res.book}（共${res.count}条）` +
+              (f.bindGlobal
+                ? ' · 已挂载全局世界书！请记得刷新网页（或点击上方「🔄 刷新网页生效」），只有刷新网页后脚本才会重新读取世界书，从而搜索到新增条目。'
+                : ' · 请记得在启用目标世界书后刷新网页，只有刷新网页后脚本才会重新读取，从而搜索到新增条目。');
+            const refreshP = typeof opts.refreshCatalog === 'function' ? opts.refreshCatalog() : Promise.resolve();
+            Promise.resolve(refreshP).then(() => {
+              const stEl = formDiv.querySelector('[data-aw-dev-status]');
+              if (stEl) stEl.textContent = f.statusMsg;
+            });
+          });
+        }
+      };
+    });
+  }
+
+  function ensureCodexShell(cm, doc) {
+    if (cm._awShell && cm._awShell.searchInp && cm._awShell.bodyDiv && cm._awShell.headDiv && cm._awShell.filterBtnsSpan) {
+      return cm._awShell;
+    }
+    cm.innerHTML = '';
+    const headDiv = doc.createElement('div');
+    headDiv.setAttribute('class', 'aw-codex-head');
+
+    const filtersDiv = doc.createElement('div');
+    filtersDiv.setAttribute('class', 'aw-codex-filters');
+
+    const filterBtnsSpan = doc.createElement('div');
+    filterBtnsSpan.style.cssText = 'display:flex;flex-wrap:wrap;gap:4px 6px;flex:1;min-width:180px;align-items:center;';
+
+    const searchInp = doc.createElement('input');
+    searchInp.type = 'text';
+    searchInp.setAttribute('class', 'aw-codex-search');
+    searchInp.setAttribute('placeholder', '搜天象/关键词…');
+    searchInp.setAttribute('data-aw-cx-search', '1');
+
+    // Keep <input> alive across live updates so CJK IME composition boxes never break
+    let composing = false;
+    searchInp.addEventListener('compositionstart', () => {
+      composing = true;
+    });
+    searchInp.addEventListener('compositionend', () => {
+      composing = false;
+      UI.codexSearch = searchInp.value || '';
+      renderCodexModal(true);
+    });
+    searchInp.oninput = ev => {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      if (composing || (ev && ev.isComposing)) return;
+      UI.codexSearch = searchInp.value || '';
+      renderCodexModal(true);
+    };
+    ['pointerdown', 'mousedown', 'touchstart', 'keydown', 'keyup'].forEach(evt =>
+      searchInp.addEventListener(evt, ev => { if (ev && ev.stopPropagation) ev.stopPropagation(); })
+    );
+
+    filtersDiv.appendChild(filterBtnsSpan);
+    filtersDiv.appendChild(searchInp);
+
+    const bodyDiv = doc.createElement('div');
+    bodyDiv.setAttribute('class', 'aw-codex-body');
+
+    cm.appendChild(headDiv);
+    cm.appendChild(filtersDiv);
+    cm.appendChild(bodyDiv);
+
+    cm._awShell = { headDiv, filtersDiv, filterBtnsSpan, searchInp, bodyDiv, isComposing: () => composing };
+    return cm._awShell;
+  }
+
+  function playCurtainReveal(cm, onDone) {
+    const doc = UI.doc;
+    if (!cm || !doc) {
+      if (typeof onDone === 'function') onDone();
+      return;
+    }
+    const prev = cm.querySelector('.aw-curtain-stage');
+    if (prev && typeof prev.remove === 'function') prev.remove();
+
+    const stage = doc.createElement('div');
+    stage.setAttribute('class', 'aw-curtain-stage');
+    stage.innerHTML = `
+      <div class="aw-curtain-panel aw-curtain-left"></div>
+      <div class="aw-curtain-panel aw-curtain-right"></div>
+      <div class="aw-curtain-msg">
+        <div>“${esc(AUTHOR_DEDICATION.line1)}”<br>“${esc(AUTHOR_DEDICATION.line2)}”</div>
+        <div style="margin-top:8px;font-size:12px;letter-spacing:1.2px;color:#fde68a;opacity:0.92">—— ${esc(AUTHOR_DEDICATION.author || '蛋黄鸟派')}</div>
+        <div class="aw-curtain-skip" data-aw-curtain-skip="1">轻点此处即可步入舞台 ✦</div>
+      </div>
+    `;
+    cm.appendChild(stage);
+
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      stage.style.opacity = '0';
+      setTimeout(() => {
+        if (typeof stage.remove === 'function') stage.remove();
+        if (typeof onDone === 'function') onDone();
+      }, 280);
+    };
+
+    setTimeout(() => {
+      if (stage.classList && typeof stage.classList.add === 'function') {
+        stage.classList.add('aw-curtain-stage--open');
+      } else {
+        stage.className = 'aw-curtain-stage aw-curtain-stage--open';
+      }
+    }, 30);
+
+    stage.onclick = ev => {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      finish();
+    };
+  }
+
+  function renderCovenantScrollPane(shell) {
+    shell.bodyDiv.setAttribute('class', 'aw-covenant-wrap');
+    const clauses = Array.isArray(COVENANT_CLAUSES) ? COVENANT_CLAUSES : [];
+    if (!Array.isArray(UI._covChecks) || UI._covChecks.length !== clauses.length) {
+      UI._covChecks = clauses.map(() => Boolean(UI.covenantSigned));
+    }
+    const allChecked = clauses.length > 0 && UI._covChecks.every(Boolean);
+
+    let html = `<div class="aw-covenant-scroll">
+      <div class="aw-covenant-title">📜 《阿斯塔利亚 · 天象共创公约》</div>
+      <div class="aw-covenant-sub">原作者 / 共创发起：<b>蛋黄鸟派</b> ｜ 在推开天象创作台的幕布前，请逐项确认并共护这份约定</div>
+      <div class="aw-covenant-heart">喜欢这份内容的话，记得给我的帖子和创意工坊版本点个心！这很重要！</div>`;
+
+    clauses.forEach((c, idx) => {
+      const ck = Boolean(UI._covChecks[idx]);
+      html += `<label class="aw-cov-clause">
+        <input type="checkbox" ${ck ? 'checked' : ''} data-aw-cov-chk="${idx}">
+        <div><div style="font-weight:700;font-size:12px">${idx + 1}. ${esc(c.title)}</div><div class="aw-note-muted" style="margin-top:2px;line-height:1.55">${esc(c.desc)}</div></div>
+      </label>`;
+    });
+
+    html += `<div class="aw-cov-actions">
+      <button type="button" class="aw-btn aw-btn--mini" data-aw-cov-act="cancel">暂不签署，返回图鉴</button>
+      <button type="button" class="aw-btn aw-btn--active ${allChecked ? '' : 'aw-btn--disabled'}" ${allChecked ? '' : 'disabled'} data-aw-cov-act="sign">${UI.covenantSigned ? '✦ 重温帷幕寄语并步入舞台' : '✦ 签署公约，步入舞台'}</button>
+    </div>
+    <div class="aw-cov-tip">${esc(COVENANT_AUTHOR_TIP)}</div>
+    </div>`;
+
+    shell.bodyDiv.innerHTML = html;
+    shell.bodyDiv.querySelectorAll('[data-aw-cov-chk]').forEach(inp => {
+      inp.onchange = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        const i = Number(inp.getAttribute('data-aw-cov-chk'));
+        if (isFinite(i)) {
+          UI._covChecks[i] = Boolean(inp.checked);
+          renderCovenantScrollPane(shell);
+        }
+      };
+    });
+
+    const cancelBtn = shell.bodyDiv.querySelector('[data-aw-cov-act="cancel"]');
+    if (cancelBtn) {
+      cancelBtn.onclick = ev => {
+        ev.stopPropagation();
+        UI.codexCovenantOpen = false;
+        renderCodexModal(true);
+      };
+    }
+    const signBtn = shell.bodyDiv.querySelector('[data-aw-cov-act="sign"]');
+    if (signBtn) {
+      signBtn.onclick = ev => {
+        ev.stopPropagation();
+        if (!UI._covChecks.every(Boolean)) return;
+        UI.covenantSigned = true;
+        savePrefs();
+        UI.codexCovenantOpen = false;
+        playCurtainReveal(UI.codexModal, () => {
+          UI.codexDevOpen = true;
+          renderCodexModal(true);
+        });
+      };
+    }
+  }
+
+  function renderCodexModal(forceRebuild) {
+    const cm = UI.codexModal;
+    const snap = UI.snapshot;
+    if (!cm) return;
+    if (!UI.modCodexEntry || !UI.codexOpen) {
+      cm.style.display = 'none';
+      return;
+    }
+    cm.style.display = 'flex';
+
+    const isDev = isDevEditionAvailable();
+    if (!isDev) {
+      UI.codexDevOpen = false;
+      UI.codexCovenantOpen = false;
+    }
+    const cat = typeof opts.getCatalog === 'function' ? opts.getCatalog() : null;
+    const entries = (cat && Array.isArray(cat.enabled)) ? cat.enabled : [];
+    const codex = (typeof opts.getCodex === 'function' ? opts.getCodex() : null) || { unlocked: {} };
+    const unlocked = codex.unlocked || {};
+    const blacklistArr = typeof opts.getBlacklist === 'function' ? (opts.getBlacklist() || []) : [];
+    const blacklistSet = new Set(blacklistArr);
+    const curReg = snap && snap.currentRegion;
+    const candMap = {};
+    ((curReg && curReg.candidates) || []).forEach(c => { candMap[c.name] = c; });
+
+    const stateKey = `${entries.length}|${Object.keys(unlocked).length}|${blacklistArr.join(',')}|${curReg ? curReg.id : ''}|${((curReg && curReg.candidates) || []).length}|${UI.codexBrowseAll}|${UI.codexFilterStatus}|${UI.codexFilterTier}|${UI.codexSearch}|${UI.codexSelectedName}|${UI.codexTheme}|${UI.codexDevOpen}|${UI.codexCovenantOpen}|${UI.iconMode}`;
+    if (!forceRebuild && cm._awKey === stateKey) return;
+    cm._awKey = stateKey;
+
+    const shell = ensureCodexShell(cm, UI.doc);
+    if (!shell.isComposing() && shell.searchInp.value !== (UI.codexSearch || '')) {
+      shell.searchInp.value = UI.codexSearch || '';
+    }
+    shell.filtersDiv.style.display = (UI.codexDevOpen || UI.codexCovenantOpen) ? 'none' : 'flex';
+
+    const searchLow = String(UI.codexSearch || '').trim().toLowerCase();
+    const totalCount = entries.length;
+    const unlockedCount = entries.filter(e => Boolean(unlocked[e.name])).length;
+    const senseCount = entries.filter(e => Boolean(candMap[e.name])).length;
+
+    const filtered = entries.filter(e => {
+      if (UI.codexFilterTier !== 'all' && e.tier !== UI.codexFilterTier) return false;
+      const isUnl = Boolean(unlocked[e.name]);
+      const cand = candMap[e.name];
+      if (UI.codexFilterStatus === 'unlocked' && !isUnl) return false;
+      if (UI.codexFilterStatus === 'here' && !cand) return false;
+      if (UI.codexFilterStatus === 'blacklisted' && !blacklistSet.has(e.name)) return false;
+      if (searchLow) {
+        const revealed = isUnl || Boolean(cand) || UI.codexBrowseAll;
+        const hay = revealed ? `${e.name} ${e.summary} ${e.content}`.toLowerCase() : `${TIER_NAMES[e.tier] || ''} ${(e.regionIds || []).join(' ')}`.toLowerCase();
+        if (!hay.includes(searchLow)) return false;
+      }
+      return true;
+    });
+
+    // Sort: current-region high prob -> current-region eligible -> unlocked -> others
+    filtered.sort((a, b) => {
+      const ca = candMap[a.name] ? candMap[a.name].probPct : -1;
+      const cb = candMap[b.name] ? candMap[b.name].probPct : -1;
+      if (cb !== ca) return cb - ca;
+      const ua = unlocked[a.name] ? 1 : 0;
+      const ub = unlocked[b.name] ? 1 : 0;
+      if (ub !== ua) return ub - ua;
+      return a.name.localeCompare(b.name, 'zh');
+    });
+
+    let selected = filtered.find(e => e.name === UI.codexSelectedName) || entries.find(e => e.name === UI.codexSelectedName) || filtered[0] || null;
+    if (selected && !UI.codexSelectedName) UI.codexSelectedName = selected.name;
+
+    // 1. Update Header (with 4 Codex Theme Switcher chips + Creator Studio button)
+    const inStudio = UI.codexDevOpen || UI.codexCovenantOpen;
+    const headKey = `${unlockedCount}|${totalCount}|${senseCount}|${UI.codexBrowseAll}|${UI.codexTheme}|${inStudio}|${isDev}`;
+    if (shell.headDiv._awKey !== headKey) {
+      shell.headDiv._awKey = headKey;
+      const themeChips = CODEX_THEMES.map(([tid, lbl]) =>
+        `<button type="button" class="aw-chip ${UI.codexTheme === tid ? 'aw-chip--on' : ''}" data-aw-cx="theme-${tid}">${lbl}</button>`
+      ).join('');
+      const devBtn = isDev
+        ? `<button type="button" class="aw-chip ${inStudio ? 'aw-chip--on' : ''}" data-aw-cx="toggle-dev" title="天象创作台：人工书写自定义天象并写入任意世界书">${inStudio ? '← 返回图鉴' : '✍ 天象创作台'}</button>`
+        : '';
+
+      shell.headDiv.innerHTML = `<div class="aw-card-title">📖 阿斯塔利亚天象图鉴 <span class="aw-note-muted" style="font-size:10px;font-weight:500">原案·蛋黄鸟派</span> <span class="aw-tag-pill">已收录 ${unlockedCount}/${totalCount}</span>${senseCount ? `<span class="aw-tag-pill">本区感应 ${senseCount}</span>` : ''}</div>
+        <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
+          <div class="aw-codex-themes" title="切换图鉴美化排版风格">${themeChips}</div>
+          ${devBtn}
+          <button type="button" class="aw-chip ${UI.codexBrowseAll ? 'aw-chip--on' : ''}" data-aw-cx="toggle-all" title="探索图鉴会保留未遇见天象的神秘剪影；全览模式可直接阅读所有已启用条目的设定">${UI.codexBrowseAll ? '当前:全览模式' : '当前:探索图鉴'}</button>
+          <button type="button" class="aw-close-btn" data-aw-cx="close">✕</button>
+        </div>`;
+
+      const closeCx = shell.headDiv.querySelector('[data-aw-cx="close"]');
+      if (closeCx) {
+        closeCx.onclick = ev => {
+          ev.stopPropagation();
+          UI.codexOpen = false;
+          renderToolbar();
+          renderCodexModal(false);
+        };
+      }
+      const togAll = shell.headDiv.querySelector('[data-aw-cx="toggle-all"]');
+      if (togAll) {
+        togAll.onclick = ev => {
+          ev.stopPropagation();
+          UI.codexBrowseAll = !UI.codexBrowseAll;
+          UI.codexDevOpen = false;
+          UI.codexCovenantOpen = false;
+          renderCodexModal(true);
+        };
+      }
+      const togDev = shell.headDiv.querySelector('[data-aw-cx="toggle-dev"]');
+      if (togDev) {
+        togDev.onclick = ev => {
+          ev.stopPropagation();
+          if (UI.codexDevOpen || UI.codexCovenantOpen) {
+            UI.codexDevOpen = false;
+            UI.codexCovenantOpen = false;
+          } else if (isPlayerEdition() && !UI.covenantSigned) {
+            UI._covChecks = (COVENANT_CLAUSES || []).map(() => false);
+            UI.codexCovenantOpen = true;
+          } else {
+            UI.codexDevOpen = true;
+          }
+          renderCodexModal(true);
+        };
+      }
+      shell.headDiv.querySelectorAll('[data-aw-cx^="theme-"]').forEach(tb => {
+        tb.onclick = ev => {
+          ev.stopPropagation();
+          const tid = tb.getAttribute('data-aw-cx').slice(6);
+          if (tid) {
+            UI.codexTheme = tid;
+            savePrefs();
+            renderCodexModal(true);
+          }
+        };
+      });
+    }
+
+    if (UI.codexCovenantOpen && isDev) {
+      renderCovenantScrollPane(shell);
+      return;
+    }
+
+    if (UI.codexDevOpen && isDev) {
+      renderDevStudioPane(shell);
+      return;
+    }
+
+    shell.bodyDiv.setAttribute('class', 'aw-codex-body');
+
+    // 2. Update Filter Chips ONLY (never touches <input data-aw-cx-search>)
+    const filterKey = `${UI.codexFilterStatus}|${UI.codexFilterTier}|${blacklistArr.length}`;
+    if (shell.filterBtnsSpan._awKey !== filterKey) {
+      shell.filterBtnsSpan._awKey = filterKey;
+      let fHtml = '';
+      [['all', '全部'], ['here', '本区可遇'], ['unlocked', '已收录'], ['blacklisted', `已降权(${blacklistArr.length})`]].forEach(([id, lbl]) => {
+        fHtml += `<button type="button" class="aw-chip ${UI.codexFilterStatus === id ? 'aw-chip--on' : ''}" data-aw-cx-st="${id}">${lbl}</button>`;
+      });
+      if (blacklistArr.length > 0 && typeof opts.clearBlacklist === 'function') {
+        fHtml += '<button type="button" class="aw-chip" data-aw-cx-unblockall="1" title="恢复所有降权天象的正常随机权重">全部恢复权重</button>';
+      }
+      [['all', '全层级'], ['region', '大区'], ['celestial', '星穹'], ['micro', '微观'], ['mana', '魔力'], ['grace', '神恩'], ['sovereign', '尊位'], ['disaster', '灾厄']].forEach(([id, lbl]) => {
+        fHtml += `<button type="button" class="aw-chip ${UI.codexFilterTier === id ? 'aw-chip--on' : ''}" data-aw-cx-tr="${id}">${lbl}</button>`;
+      });
+      shell.filterBtnsSpan.innerHTML = fHtml;
+
+      shell.filterBtnsSpan.querySelectorAll('[data-aw-cx-st]').forEach(b => {
+        b.onclick = ev => {
+          ev.stopPropagation();
+          UI.codexFilterStatus = b.getAttribute('data-aw-cx-st') || 'all';
+          renderCodexModal(true);
+        };
+      });
+      const unblockAllBtn = shell.filterBtnsSpan.querySelector('[data-aw-cx-unblockall]');
+      if (unblockAllBtn && typeof opts.clearBlacklist === 'function') {
+        unblockAllBtn.onclick = ev => {
+          ev.stopPropagation();
+          Promise.resolve(opts.clearBlacklist()).then(() => { renderCodexModal(true); });
+        };
+      }
+      shell.filterBtnsSpan.querySelectorAll('[data-aw-cx-tr]').forEach(b => {
+        b.onclick = ev => {
+          ev.stopPropagation();
+          UI.codexFilterTier = b.getAttribute('data-aw-cx-tr') || 'all';
+          renderCodexModal(true);
+        };
+      });
+    }
+
+    const prevListEl = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('.aw-codex-list') : null;
+    const prevListScroll = prevListEl ? (prevListEl.scrollTop || 0) : 0;
+    const curFilterSig = `${UI.codexBrowseAll}|${UI.codexFilterStatus}|${UI.codexFilterTier}|${UI.codexSearch}`;
+    const shouldKeepListScroll = UI._lastCxFilterSig === curFilterSig;
+    UI._lastCxFilterSig = curFilterSig;
+
+    // 3. Update Body List + Formatted Pokedex Reader
+    let bHtml = '<div class="aw-codex-list">';
+    if (!filtered.length) {
+      bHtml += '<div class="aw-note-muted" style="padding:12px">当前筛选条件下暂无天象条目（未启用/灰灯条目会自动隐去）。</div>';
+    } else {
+      filtered.forEach(e => {
+        const unl = unlocked[e.name];
+        const cand = candMap[e.name];
+        const isBlk = blacklistSet.has(e.name);
+        const revealed = Boolean(unl || cand || UI.codexBrowseAll);
+        const isSel = selected && selected.name === e.name;
+        const itemCls = 'aw-codex-item' +
+          (isSel ? ' aw-codex-item--sel' : '') +
+          (cand ? (cand.isHighProb ? ' aw-codex-item--high' : ' aw-codex-item--ok') : '') +
+          (!revealed ? ' aw-codex-item--locked' : '');
+
+        const statusBadge = isBlk
+          ? '<span class="aw-tag-pill" style="opacity:0.78">权重降低</span>'
+          : (unl
+            ? '<span class="aw-tag-pill">★ 已收录</span>'
+            : (cand ? `<span class="${cand.isHighProb ? 'aw-cand-pill aw-cand-pill--high' : 'aw-cand-pill'}">${cand.isHighProb ? '◎ 高概率' : '◌ 可遇'} ${cand.probPct}%</span>` : '<span class="aw-note-muted">？ 未遇见</span>'));
+        const displayName = revealed ? e.name : `??? · 未知${TIER_NAMES[e.tier] || '天象'}`;
+        bHtml += `<button type="button" class="${itemCls}" data-aw-cx-pick="${esc(e.name)}">${renderWeatherIcon(revealed ? e.iconKey : 'cloudy', UI.iconMode, 15)}<span style="flex:1;min-width:0"><b>${esc(displayName)}</b> <span class="aw-note-muted">[${esc(TIER_NAMES[e.tier] || e.tier)}]</span></span>${statusBadge}</button>`;
+      });
+    }
+    bHtml += `</div><div class="aw-codex-reader aw-codex-reader--${esc(UI.codexTheme || 'journal')}">`;
+
+    if (!selected) {
+      bHtml += '<div class="aw-note-muted">点击左侧条目查看风物纪要与触发线索。</div>';
+    } else {
+      const unl = unlocked[selected.name];
+      const cand = candMap[selected.name];
+      const isBlkSel = blacklistSet.has(selected.name);
+      const revealed = Boolean(unl || cand || UI.codexBrowseAll);
+      const regNames = (selected.regionIds || []).map(id => (REGION_BY_ID[id] && REGION_BY_ID[id].shortName) || id);
+      const regionHint = regNames.length >= 13 ? '全大陆广域' : (regNames.slice(0, 5).join('、') + (regNames.length > 5 ? ' 等地' : '') || '待探索');
+      const monthHint = selected.months && selected.months.length ? `${selected.months.join('/')}月` : '全年皆可';
+
+      const blkBtnHtml = typeof opts.toggleBlacklist === 'function'
+        ? `<button type="button" class="aw-chip ${isBlkSel ? 'aw-chip--on' : ''}" data-aw-cx-blk="${esc(selected.name)}" title="保留图鉴展示但压低随机权重至极低频（约 4%），对天帷大彗等长周期天象尤佳">${isBlkSel ? '恢复权重' : '权重降低'}</button>`
+        : '';
+
+      if (!revealed) {
+        bHtml += `<div class="aw-card-title">${renderWeatherIcon('cloudy', UI.iconMode, 18)}<span>??? · 未知${esc(TIER_NAMES[selected.tier] || '天象')}</span><span style="margin-left:auto">${blkBtnHtml}</span></div>`;
+        bHtml += `<div class="aw-lore-meta">
+          <div><span class="aw-lore-chip">出没大区</span><span>${esc(regionHint)}</span></div>
+          <div><span class="aw-lore-chip">时令窗口</span><span>${esc(monthHint)}</span></div>
+        </div>`;
+        bHtml += '<div class="aw-lore-hook"><div class="aw-lore-lbl">⚑ 探索提示</div><div class="aw-lore-txt">在对应地带满足气象与时令条件、或身处高概率感应区即可自然点亮并收录本条目；也可点击右上「当前:探索图鉴」切至全览模式直接查阅。</div></div>';
+      } else {
+        const memoBtnHtml = (UI.modMemoBook && typeof opts.onOpenMemoBook === 'function')
+          ? `<button type="button" class="aw-chip" data-aw-cx-memo="${esc(selected.name)}" title="在天象手札本中书写此天象的旅途感想（零Token消耗）">✎ 记入天象手札</button>`
+          : '';
+        bHtml += `<div class="aw-card-title">${renderWeatherIcon(selected.iconKey, UI.iconMode, 18)}<span>${esc(selected.name)}</span><span class="aw-tag-pill">${esc(TIER_NAMES[selected.tier] || selected.tier)}</span><span style="margin-left:auto;display:inline-flex;gap:5px;flex-wrap:wrap">${blkBtnHtml}${memoBtnHtml}</span></div>`;
+        if (unl) {
+          bHtml += `<div class="aw-note-muted" style="margin-top:4px">★ 首次收录：${esc(unl.firstAt || '本存档')} · ${esc(unl.region || '阿斯塔利亚')}</div>`;
+        } else if (cand) {
+          bHtml += `<div class="aw-special-box" style="margin-top:6px"><b>${cand.isHighProb ? '◎ 高概率感应就绪' : '◌ 当前地区可触发'}</b>：此刻在「${esc(curReg.shortName)}」的数学触发概率约为 <b>${cand.probPct}%</b>${cand.isChased ? '（✦ 含你的主动寻象共鸣加成）' : ''}。</div>`;
+        }
+        bHtml += `<div class="aw-note-muted" style="margin-top:6px">收录范围：${esc(regionHint)} ｜ 时令窗口：${esc(monthHint)}</div>`;
+        if (selected.imageUrl) {
+          bHtml += `<div class="aw-codex-img-wrap" data-aw-cx-img-wrap="1" title="点击查看大图"><img class="aw-codex-img" src="${esc(selected.imageUrl)}" alt="${esc(selected.name)}" loading="lazy" data-aw-cx-img="1"><span class="aw-codex-img-hint">🔍 点击看大图</span></div>`;
+        }
+        bHtml += formatLoreSections(selected.content, selected.name, selected.summary, UI.codexTheme);
+      }
+    }
+    bHtml += '</div>';
+
+    shell.bodyDiv.innerHTML = bHtml;
+    const nextListEl = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('.aw-codex-list') : null;
+    if (nextListEl && shouldKeepListScroll && prevListScroll > 0) {
+      nextListEl.scrollTop = prevListScroll;
+    }
+    const blkBtn = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('[data-aw-cx-blk]') : null;
+    if (blkBtn && typeof opts.toggleBlacklist === 'function') {
+      blkBtn.onclick = ev => {
+        ev.stopPropagation();
+        const nm = blkBtn.getAttribute('data-aw-cx-blk') || '';
+        if (nm) Promise.resolve(opts.toggleBlacklist(nm)).then(() => { renderCodexModal(true); });
+      };
+    }
+    const memoJumpBtn = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('[data-aw-cx-memo]') : null;
+    if (memoJumpBtn && typeof opts.onOpenMemoBook === 'function') {
+      memoJumpBtn.onclick = ev => {
+        ev.stopPropagation();
+        const nm = memoJumpBtn.getAttribute('data-aw-cx-memo') || '';
+        opts.onOpenMemoBook(nm);
+      };
+    }
+    const cxImg = shell.bodyDiv.querySelector('[data-aw-cx-img]');
+    const cxImgWrap = shell.bodyDiv.querySelector('[data-aw-cx-img-wrap]');
+    if (cxImg) {
+      cxImg.onerror = () => {
+        if (cxImgWrap && typeof cxImgWrap.remove === 'function') cxImgWrap.remove();
+        else if (cxImgWrap && cxImgWrap.style) cxImgWrap.style.display = 'none';
+      };
+    }
+    if (cxImgWrap && selected && selected.imageUrl) {
+      cxImgWrap.onclick = ev => {
+        ev.stopPropagation();
+        openImageLightbox(UI.doc, selected.imageUrl, selected.name, TIER_NAMES[selected.tier] || selected.tier);
+      };
+    }
+    shell.bodyDiv.querySelectorAll('[data-aw-cx-pick]').forEach(b => {
+      b.onclick = ev => {
+        ev.stopPropagation();
+        UI.codexSelectedName = b.getAttribute('data-aw-cx-pick') || '';
+        renderCodexModal(true);
+      };
+    });
+  }
+
+  function renderAll(forceRebuild) {
+    applyForecastMarkerFade();
+    renderToolbar();
+    renderSovereignBanner();
+    renderModulesPop(Boolean(forceRebuild));
+    renderSettingsPop(Boolean(forceRebuild));
+    renderVeilAndBadges();
+    renderAstroBar();
+    renderDetailCard(Boolean(forceRebuild));
+    renderCodexModal(Boolean(forceRebuild));
+  }
+
+  function syncNow() {
+    if (!UI.doc || !UI.canvas || !UI.forecastMode) return;
+    const rs = collectRefs();
+    if (rs.length >= 2 && solveTransform(rs)) {
+      UI.estimated = false;
+      positionOverlayElements();
+    } else if (estimateTransform()) {
+      UI.estimated = true;
+      positionOverlayElements();
+    }
+  }
+
+  function attachObserver() {
+    if (UI.observer) {
+      try { UI.observer.disconnect(); } catch (e) { /* ignore */ }
+      UI.observer = null;
+    }
+    const ov = UI.overlayHost, Win = UI.doc && UI.doc.defaultView;
+    if (!ov || !Win || !Win.MutationObserver) return;
+    UI.observer = new Win.MutationObserver(() => syncNow());
+    for (const r of UI.refEls) {
+      try { UI.observer.observe(r.el, { attributes: true, attributeFilter: ['style'] }); } catch (e) { /* ignore */ }
+    }
+    try { UI.observer.observe(ov, { childList: true }); } catch (e) { /* ignore */ }
+  }
+
+  function unmountFrom(canvas) {
+    if (!canvas) return;
+    stopFxLoop();
+    if (UI.dragCleanup) UI.dragCleanup();
+    try {
+      canvas.querySelectorAll('#__aw_veil_svg__, #__aw_fx_canvas__').forEach(el => el.remove());
+      const par = canvas.parentElement;
+      if (par) {
+        par.querySelectorAll('#__aw_badges__, #__aw_toolbar__, #__aw_settings_pop__, #__aw_modules_pop__, #__aw_sovereign_banner__, #__aw_astro_bar__, #__aw_detail_card__, #__aw_codex_modal__').forEach(el => el.remove());
+      }
+      if (canvas.classList) {
+        canvas.classList.remove('aw-markers-locked');
+        canvas.classList.remove('aw-markers-hidden');
+      }
+      if (UI.overlayHost && UI.overlayHost.style) UI.overlayHost.style.pointerEvents = '';
+      canvas.querySelectorAll('.openseadragon-overlay-wrapper').forEach(el => {
+        if (el.dataset.awPrevOp !== undefined) {
+          el.style.opacity = el.dataset.awPrevOp;
+          el.style.pointerEvents = el.dataset.awPrevPe || '';
+          el.style.visibility = el.dataset.awPrevVis || '';
+          delete el.dataset.awPrevOp;
+          delete el.dataset.awPrevPe;
+          delete el.dataset.awPrevVis;
+        }
+      });
+    } catch (e) { /* ignore */ }
+  }
+
+  function resetMap() {
+    stopFxLoop();
+    if (UI.observer) {
+      try { UI.observer.disconnect(); } catch (e) { /* ignore */ }
+      UI.observer = null;
+    }
+    unmountFrom(UI.canvas);
+    UI.doc = null;
+    UI.canvas = null;
+    UI.overlayHost = null;
+    UI.svg = null;
+    UI.eternalVeil = null;
+    UI.fxCanvas = null;
+    UI.badgesHost = null;
+    UI.toolbar = null;
+    UI.settingsPop = null;
+    UI.modulesPop = null;
+    UI.sovereignBanner = null;
+    UI.astroBar = null;
+    UI.detailCard = null;
+    UI.codexModal = null;
+    UI.refEls = [];
+    UI.badgeMap = {};
+    UI.veilMap = {};
+    UI.ringMap = {};
+    UI.gradMap = {};
+  }
+
+  function refreshSnapshot() {
+    const msgId = detectMessageId(UI.doc);
+    UI.msgId = msgId;
+    let snap = readWeatherForFloor(host, msgId);
+    if (!snap && typeof opts.computeFallback === 'function') {
+      snap = opts.computeFallback(msgId);
+    }
+    UI.snapshot = snap;
+  }
+
+  function tick() {
+    if (UI.destroyed) return;
+    try {
+      if (UI.canvas && !UI.canvas.isConnected) resetMap();
+      else if (UI.overlayHost && !UI.overlayHost.isConnected) resetMap();
+
+      const m = findMap();
+      if (m) {
+        const remount = !UI.canvas || !UI.toolbar || m.doc !== UI.doc || m.canvas !== UI.canvas || m.overlayHost !== UI.overlayHost;
+        if (remount) {
+          if (m.doc !== UI.doc || m.canvas !== UI.canvas) {
+            unmountFrom(UI.canvas);
+            UI.svg = null;
+            UI.eternalVeil = null;
+            UI.fxCanvas = null;
+            UI.badgesHost = null;
+            UI.toolbar = null;
+            UI.settingsPop = null;
+            UI.modulesPop = null;
+            UI.sovereignBanner = null;
+            UI.astroBar = null;
+            UI.detailCard = null;
+            UI.codexModal = null;
+            UI.badgeMap = {};
+            UI.veilMap = {};
+            UI.ringMap = {};
+            UI.gradMap = {};
+            UI.refEls = [];
+          } else if (m.overlayHost !== UI.overlayHost) {
+            UI.refEls = [];
+          }
+          UI.doc = m.doc;
+          UI.canvas = m.canvas;
+          UI.overlayHost = m.overlayHost;
+          refreshSnapshot();
+        }
+      }
+
+      if (UI.doc && UI.canvas) {
+        if (!UI.snapshot) refreshSnapshot();
+        if (ensureLayers()) {
+          if (!UI.refEls.length && UI.overlayHost) {
+            setupRefs();
+            if (UI.refEls.length >= 2) attachObserver();
+          }
+          const rs = collectRefs();
+          if (rs.length >= 2 && solveTransform(rs)) {
+            UI.estimated = false;
+          } else {
+            estimateTransform();
+            UI.estimated = true;
+          }
+          renderAll(false);
+        }
+      }
+    } catch (e) {
+      if (typeof opts.onWarn === 'function') opts.onWarn(e);
+    }
+    UI.mountedTimer = setTimeout(tick, UI.forecastMode && !UI.refEls.length ? 300 : 850);
+  }
+
+  function start() {
+    loadPrefs();
+    tick();
+  }
+
+  function notifyUpdated() {
+    if (UI.doc && UI.canvas) {
+      refreshSnapshot();
+      renderAll(true);
+    }
+  }
+
+  function destroy() {
+    UI.destroyed = true;
+    stopFxLoop();
+    if (UI.mountedTimer) clearTimeout(UI.mountedTimer);
+    if (UI.changelogModal && typeof UI.changelogModal.remove === 'function') UI.changelogModal.remove();
+    UI.changelogModal = null;
+    resetMap();
+  }
+
+  function openCodexForTerm(termName) {
+    if (!UI.modCodexEntry) return false;
+    UI.codexSelectedName = String(termName || '');
+    UI.codexOpen = true;
+    UI.codexDevOpen = false;
+    UI.codexCovenantOpen = false;
+    UI.settingsOpen = false;
+    UI.modulesOpen = false;
+    renderAll(true);
+    return true;
+  }
+
+  return {
+    UI,
+    start,
+    notifyUpdated,
+    renderModulesPop,
+    openCodexForTerm,
+    destroy,
+    findMap,
+    detectMessageId
+  };
+}
+
+module.exports = {
+  createMapUiController,
+  VEIL_PALETTE
+};
