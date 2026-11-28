@@ -2730,6 +2730,14 @@ test('v1.3.2: jsDelivr Cloud Hot-Update Loader (Dual-Mirror Failover, Teardown) 
     __astariaWeatherTeardown: () => { teardownCalled++; }
   };
 
+  const legacyHost = {
+    localStorage: {
+      getItem: () => JSON.stringify({ enabled: true, repo: 'old-placeholder/stale-repo', targetVersion: '1.3.2' }),
+      setItem: () => {}
+    }
+  };
+  assert.strictEqual(loadCdnConfig(legacyHost).repo, 'danxiaoniao-glitch/danhuang-astaria-weather', 'Legacy localStorage without customRepo automatically heals back to official repo');
+
   const defaultCfg = loadCdnConfig(host);
   assert.strictEqual(defaultCfg.repo, 'danxiaoniao-glitch/danhuang-astaria-weather', 'Built-in CDN config pre-binds official author GitHub repo without user typing');
   const saved = saveCdnConfig(host, { enabled: true, repo: 'https://github.com/eggpie/astaria-weather/', targetVersion: '1.4.0' });

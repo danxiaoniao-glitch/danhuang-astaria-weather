@@ -1764,8 +1764,11 @@ function createMapUiController(host, options) {
         <button type="button" class="aw-mod-toggle" data-aw-cdn-local="1">${cdnCfg.enabled ? '切回本地' : '当前:内置'}</button>
       </div>
       <details style="font-size:10px;opacity:0.78">
-        <summary style="cursor:pointer;user-select:none">已绑定官方仓库（高阶可展开改源） · 当前内核 v${esc(curVer)}</summary>
-        <input type="text" class="aw-codex-search" style="width:100%;box-sizing:border-box;margin-top:4px;padding:2px 6px;font-size:10px" data-aw-cdn-repo="1" value="${esc(cdnCfg.repo || defaultRepo)}" placeholder="用户名/仓库名">
+        <summary style="cursor:pointer;user-select:none">官方源：${esc(cdnCfg.repo || defaultRepo)}（展开可改） · 当前内核 v${esc(curVer)}</summary>
+        <div style="display:flex;gap:4px;margin-top:4px">
+          <input type="text" class="aw-codex-search" style="flex:1;min-width:0;padding:2px 6px;font-size:10px" data-aw-cdn-repo="1" value="${esc(cdnCfg.repo || defaultRepo)}" placeholder="用户名/仓库名">
+          <button type="button" class="aw-chip" data-aw-cdn-resetrepo="1">恢复官方源</button>
+        </div>
       </details>
       <div class="aw-mod-desc" data-aw-cdn-status="1">${esc(UI.cdnStatusMsg || '输入目标版本号（如 ' + curVer + ' / 1.4.0）点拉取即可热更，兼容免 Tag 直传文件')}</div>
     </div>`;
@@ -1863,8 +1866,19 @@ function createMapUiController(host, options) {
 
     const verInp = mp.querySelector('[data-aw-cdn-ver]');
     const repoInp = mp.querySelector('[data-aw-cdn-repo]');
+    const resetRepoBtn = mp.querySelector('[data-aw-cdn-resetrepo]');
     if (verInp) verInp.onclick = ev => ev.stopPropagation();
     if (repoInp) repoInp.onclick = ev => ev.stopPropagation();
+    if (resetRepoBtn) {
+      resetRepoBtn.onclick = ev => {
+        ev.stopPropagation();
+        if (repoInp) repoInp.value = defaultRepo;
+        if (typeof opts.applyCdnUpdate === 'function') {
+          UI.cdnStatusMsg = '已重置为官方源：' + defaultRepo;
+        }
+        renderModulesPop(true);
+      };
+    }
     const applyCdnBtn = mp.querySelector('[data-aw-cdn-apply]');
     if (applyCdnBtn) {
       applyCdnBtn.onclick = async ev => {

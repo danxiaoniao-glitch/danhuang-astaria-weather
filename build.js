@@ -119,7 +119,7 @@ function buildCdnLoader() {
     "  const DEFAULT_VER = '1.3.3'; // 改此处版本号（如 '1.4.0'）或直接在游戏内「⚙ 前端模块总控」修改",
     "  const FILE_PATH = 'dist/astaria-weather.bundle.js';",
     "  const CFG_KEY = '__astaria_weather_cdn_cfg__';",
-    "  const HOSTS = ['cdn.jsdelivr.net', 'testingcf.jsdelivr.net'];",
+    "  const HOSTS = ['testingcf.jsdelivr.net', 'fastly.jsdelivr.net', 'gcore.jsdelivr.net', 'cdn.jsdelivr.net'];",
     '  const st = (() => { try { return (window.top || window).localStorage; } catch (e) { return localStorage; } })();',
     '  let cfg = { enabled: true, repo: DEFAULT_REPO, targetVersion: DEFAULT_VER, filePath: FILE_PATH };',
     '  try {',

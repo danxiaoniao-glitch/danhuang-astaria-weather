@@ -14,6 +14,7 @@ const CDN_CFG_KEY = '__astaria_weather_cdn_cfg__';
 const SCRIPT_VERSION = '1.3.3';
 const DEFAULT_CDN_REPO = 'danxiaoniao-glitch/danhuang-astaria-weather';
 const JSDELIVR_HOSTS = ['cdn.jsdelivr.net', 'testingcf.jsdelivr.net'];
+const EXTENDED_JSDELIVR_HOSTS = ['testingcf.jsdelivr.net', 'fastly.jsdelivr.net', 'gcore.jsdelivr.net', 'cdn.jsdelivr.net'];
 
 function getStorageSafe(host) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
@@ -62,7 +63,8 @@ function loadCdnConfig(host) {
     if (!obj || typeof obj !== 'object') return def;
     return {
       enabled: Boolean(obj.enabled),
-      repo: normalizeCdnRepo(obj.repo || def.repo) || DEFAULT_CDN_REPO,
+      repo: obj.customRepo ? (normalizeCdnRepo(obj.repo || def.repo) || DEFAULT_CDN_REPO) : DEFAULT_CDN_REPO,
+      customRepo: Boolean(obj.customRepo),
       targetVersion: String(obj.targetVersion || def.targetVersion).trim() || def.targetVersion,
       filePath: String(obj.filePath || def.filePath).replace(/^\/+/, '') || def.filePath
     };
@@ -75,6 +77,11 @@ function saveCdnConfig(host, patch) {
   const prev = loadCdnConfig(host);
   const next = Object.assign({}, prev, patch || {});
   next.repo = normalizeCdnRepo(next.repo || DEFAULT_CDN_REPO) || DEFAULT_CDN_REPO;
+  if (patch && Object.prototype.hasOwnProperty.call(patch, 'repo')) {
+    next.customRepo = next.repo !== DEFAULT_CDN_REPO;
+  } else {
+    next.customRepo = Boolean(prev.customRepo && next.repo !== DEFAULT_CDN_REPO);
+  }
   next.targetVersion = String(next.targetVersion || SCRIPT_VERSION).trim() || SCRIPT_VERSION;
   next.filePath = String(next.filePath || getDefaultBundleFile()).replace(/^\/+/, '');
   try {
@@ -124,7 +131,7 @@ async function fetchAndRunCdnBundle(host, cfg, opts) {
     const altPaths = [getDefaultBundleFile(), baseName];
     altRefs.forEach(rf => {
       altPaths.forEach(fp => {
-        JSDELIVR_HOSTS.forEach(dom => {
+        EXTENDED_JSDELIVR_HOSTS.forEach(dom => {
           const u = `https://${dom}/gh/${repo}@${rf}/${fp}`;
           if (!tryUrls.includes(u)) tryUrls.push(u);
         });
@@ -139,7 +146,7 @@ async function fetchAndRunCdnBundle(host, cfg, opts) {
       ]);
       jsonCandidates.forEach(fname => {
         const encName = encodeURIComponent(fname);
-        JSDELIVR_HOSTS.forEach(dom => {
+        EXTENDED_JSDELIVR_HOSTS.forEach(dom => {
           const u = `https://${dom}/gh/${repo}@main/${encName}`;
           if (!tryUrls.includes(u)) tryUrls.push(u);
         });
@@ -186,7 +193,7 @@ async function fetchAndRunCdnBundle(host, cfg, opts) {
   }
 
   if (!fetchedCode) {
-    return { ok: false, reason: 'fetch_failed', message: `CDN 节点拉取失败（${lastErr || '请检查仓库名与版本标签'}）` };
+    return { ok: false, reason: 'fetch_failed', message: `CDN 节点拉取失败（${lastErr || '请检查仓库名与版本标签'} · ${repo}@${normalizeCdnRef(rawVer)}）` };
   }
 
   if (o.dryRunExecutor) {
