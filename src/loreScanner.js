@@ -127,11 +127,23 @@ function parsePeriods(text) {
   return set.size ? Array.from(set) : null;
 }
 
-function parseRegionIds(text, allowAllContinent) {
+function parseRegionIds(text, allowAllContinent, allowCelestialFallback) {
+  const raw = String(text || '');
   // Strip exclusion clauses ("...亦不可见", "...不发", "极少波及...") so forbidden zones aren't treated as targets
-  const s = String(text || '')
-    .replace(/[^，。；\n]*(?:亦不可见|不可见|不发|极少波及)[^，。；\n]*/g, '');
-  if (!s) return allowAllContinent ? REGIONS.map(r => r.id) : [];
+  const exclMatches = raw.match(/[^，。；\n]*(?:亦不可见|不可见|不发|极少波及)[^，。；\n]*/g) || [];
+  const s = raw.replace(/[^，。；\n]*(?:亦不可见|不可见|不发|极少波及)[^，。；\n]*/g, '');
+  if (!s) {
+    if (allowAllContinent || allowCelestialFallback) {
+      const excluded = new Set();
+      exclMatches.forEach(cl => {
+        REGIONS.forEach(r => {
+          if (cl.includes(r.name) || cl.includes(r.shortName) || r.keywords.some(kw => cl.includes(kw))) excluded.add(r.id);
+        });
+      });
+      return REGIONS.map(r => r.id).filter(id => !excluded.has(id));
+    }
+    return [];
+  }
   if ((/全大陆|大陆任意|各陆地|各地皆|各地常见/.test(s) || allowAllContinent) && !/仅限/.test(s)) {
     return REGIONS.map(r => r.id);
   }
@@ -156,7 +168,7 @@ function parseRegionIds(text, allowAllContinent) {
       genericProbe = genericProbe.split(tok).join(' ');
     }
   }
-  if (/人类诸国|人类城镇|各大城邦|主要官道|教堂|修道院/.test(genericProbe)) {
+  if (/人类诸国|人类城镇|各大城邦|密集城邦|城邦|主要官道|村镇|街区|教堂|修道院/.test(genericProbe)) {
     matched.add('augustium');
     matched.add('solentis');
     matched.add('nosgard');
@@ -170,7 +182,7 @@ function parseRegionIds(text, allowAllContinent) {
   }
   if (/草原/.test(genericProbe)) matched.add('beast_steppe');
   if (/沙漠|沙海/.test(genericProbe)) { matched.add('sahra'); matched.add('storm_desert'); }
-  if (/无尽海|远洋|海港|沿海|海岸/.test(genericProbe)) {
+  if (/无尽海|远洋|海港|港口|沿海|海岸/.test(genericProbe)) {
     matched.add('solentis');
     matched.add('elven_court');
     matched.add('bernes_fog');
@@ -190,8 +202,14 @@ function parseRegionIds(text, allowAllContinent) {
     matched.add('endless_trees');
     matched.add('frost_ridge');
   }
-  if (matched.size === 0 && /荒野|废墟|古战场|地脉|各处|各地/.test(s)) {
-    return REGIONS.map(r => r.id);
+  if (matched.size === 0 && (/荒野|废墟|古战场|地脉|各处|各地/.test(s) || (allowCelestialFallback && !/仅限/.test(s)))) {
+    const excluded = new Set();
+    exclMatches.forEach(cl => {
+      REGIONS.forEach(r => {
+        if (cl.includes(r.name) || cl.includes(r.shortName) || r.keywords.some(kw => cl.includes(kw))) excluded.add(r.id);
+      });
+    });
+    return REGIONS.map(r => r.id).filter(id => !excluded.has(id));
   }
   return Array.from(matched);
 }
@@ -281,7 +299,7 @@ function parseLoreEntries(rawEntries) {
 
     const explicitRegions = extractField(content, ['适用大区', '影响大区']);
     const areaText = explicitRegions || extractField(content, ['常见地带', '显现地带', '出现条件', '触发倾向']);
-    const regionIds = parseRegionIds(areaText, /全大陆|大陆任意/.test(areaText));
+    const regionIds = parseRegionIds(areaText, /全大陆|大陆任意/.test(areaText), tier === 'celestial');
 
     const explicitMonths = extractField(content, ['适用月份']);
     const seasonText = explicitMonths || collectFields(content, ['时令倾向', '出现条件', '触发倾向', '源头与门槛', '源头']);

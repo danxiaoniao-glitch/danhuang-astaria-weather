@@ -42,6 +42,16 @@ const BUILT_IN_CHANGELOG_MD = [
   '> 不管是好奇，还是在游玩的过程中有了一些新问题，或许更新内容中藏着答案。',
   '',
   '---',
+  '## v1.4.0 稳定正式版（2026-11-29）',
+  '### 1. 「⚙ 前端模块总控」瘦身 + 折叠说明 + 左下角缩放小抓手',
+  '- **默认不霸屏**：为「⚙ 前端模块总控」收紧默认高度并补齐与「天象视图调节」一致的左下角缩放小抓手（`↙` 拖拽调宽高并记忆）。',
+  '- **解释全部收进折叠区**：将「天象交互演算强度」「附带全大陆14区简况」「正文天象识别框」下方的大段规则解释与 Token 实算明细收进可点开折叠栏，默认只保留清晰的标题、按钮与核心切换项。',
+  '### 2. 问题反馈窗口移除无效的「上传截图」按钮',
+  '- 去掉了此前无法随剪贴板/跳转带走的「上传截图(0/4)」按钮，简化为：填写报告后点「复制规范报告」，再到作者 Discord / GitHub 主页粘贴并直接附上截图即可。',
+  '### 3. 世界书 1.0.2（11 版）全条目扫描与双区兼容性加固',
+  '- 全量核验《世界天象拓展 1.0.2》106 条目，补全 `星环连闪`（星穹全域排极北）与 `黑色地狱`（城邦/村镇/街区/港口）的大区映射，确保 103 条启用条目 100% 正常触发与入鉴。',
+  '',
+  '---',
   '## v1.3.9 常驻命名去版本号优化（2026-11-29）',
   '- **脚本名称去除版本号后缀**：导出脚本正式统一命名为 **`阿斯塔利亚 · 世界天象预报`**（开发版为 **`阿斯塔利亚 · 世界天象预报 [开发版]`**），保留原脚本唯一 `id` 以便玩家覆盖升级；从此使用「⚙ 前端模块总控 → 云端热更新」升版时，不再出现酒馆列表名仍停留在旧版本号（如 `v1.3.4`）的视觉错位，实际运行内核版本直接在「⚙ 前端模块总控」标题栏实时显示。',
   '',
@@ -290,7 +300,6 @@ function createMapUiController(host, options) {
     feedbackBody: '',
     feedbackExpect: '',
     feedbackContact: '',
-    feedbackImages: [],
     feedbackStatusMsg: '',
     _lastCxFilterSig: '',
     devForm: null,
@@ -303,6 +312,8 @@ function createMapUiController(host, options) {
     cardMaxHeightPct: 76, // 45..92 %
     settingsWidth: 256, // 210..440 px
     settingsMaxHeightPct: 62, // 34..88 %
+    modulesWidth: 304, // 250..480 px
+    modulesMaxHeightPct: 58, // 34..88 %
     fontScale: 1, // 0.9 | 1 | 1.15
     badgeScale: 1, // 0.65..1.30
     badgeTheme: 'serif', // 'serif' | 'scroll' | 'glass' | 'clean'
@@ -352,6 +363,12 @@ function createMapUiController(host, options) {
       if (typeof o.settingsMaxHeightPct === 'number' && isFinite(o.settingsMaxHeightPct)) {
         UI.settingsMaxHeightPct = Math.max(34, Math.min(88, Math.round(o.settingsMaxHeightPct)));
       }
+      if (typeof o.modulesWidth === 'number' && isFinite(o.modulesWidth)) {
+        UI.modulesWidth = Math.max(250, Math.min(480, Math.round(o.modulesWidth)));
+      }
+      if (typeof o.modulesMaxHeightPct === 'number' && isFinite(o.modulesMaxHeightPct)) {
+        UI.modulesMaxHeightPct = Math.max(34, Math.min(88, Math.round(o.modulesMaxHeightPct)));
+      }
       if (typeof o.fontScale === 'number' && isFinite(o.fontScale)) {
         UI.fontScale = Math.max(0.85, Math.min(1.25, o.fontScale));
       }
@@ -398,6 +415,8 @@ function createMapUiController(host, options) {
         cardMaxHeightPct: UI.cardMaxHeightPct,
         settingsWidth: UI.settingsWidth,
         settingsMaxHeightPct: UI.settingsMaxHeightPct,
+        modulesWidth: UI.modulesWidth,
+        modulesMaxHeightPct: UI.modulesMaxHeightPct,
         fontScale: UI.fontScale,
         badgeScale: UI.badgeScale,
         badgeTheme: UI.badgeTheme,
@@ -689,7 +708,7 @@ function createMapUiController(host, options) {
     return null;
   }
 
-  const STYLE_VER = '1.3.4';
+  const STYLE_VER = '1.4.0';
 
   function ensureStyles(doc) {
     if (!doc) return;
@@ -921,8 +940,8 @@ function createMapUiController(host, options) {
         pointer-events: auto;
         padding: 10px 12px 14px 12px;
       }
-      #__aw_detail_card__::-webkit-scrollbar, #__aw_settings_pop__::-webkit-scrollbar { width: 5px; }
-      #__aw_detail_card__::-webkit-scrollbar-thumb, #__aw_settings_pop__::-webkit-scrollbar-thumb {
+      #__aw_detail_card__::-webkit-scrollbar, #__aw_settings_pop__::-webkit-scrollbar, #__aw_modules_pop__::-webkit-scrollbar { width: 5px; }
+      #__aw_detail_card__::-webkit-scrollbar-thumb, #__aw_settings_pop__::-webkit-scrollbar-thumb, #__aw_modules_pop__::-webkit-scrollbar-thumb {
         background: color-mix(in srgb, var(--theme-card-border, #8b7355) 55%, transparent);
         border-radius: 999px;
       }
@@ -1199,16 +1218,34 @@ function createMapUiController(host, options) {
       }
       #__aw_modules_pop__ {
         position: absolute; top: 44px; right: 10px; z-index: 8940;
-        width: min(312px, calc(100% - 20px));
-        max-height: min(76vh, 540px); overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
+        width: min(var(--aw-mod-w, 304px), calc(100% - 20px));
+        max-height: min(var(--aw-mod-mh, 58%), calc(100% - 62px));
+        overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
+        -webkit-overflow-scrolling: touch;
         border: 1px solid var(--theme-card-border, rgba(130, 100, 62, 0.58));
         border-radius: 10px;
         background: color-mix(in srgb, var(--theme-card-bg, rgba(248, 241, 226, 0.98)) 97%, transparent);
         color: var(--theme-text-primary, #2b2015);
-        font: 11px/1.5 "Noto Sans SC", "Microsoft YaHei", sans-serif;
+        font: calc(11px * var(--aw-font-scale, 1))/1.48 "Noto Sans SC", "Microsoft YaHei", sans-serif;
         box-shadow: 0 10px 28px rgba(0,0,0,0.36);
         backdrop-filter: blur(7px);
-        pointer-events: auto; padding: 9px 11px;
+        pointer-events: auto; padding: 9px 11px 14px 11px;
+      }
+      #__aw_modules_pop__.aw-card--resizing {
+        border-color: var(--theme-primary-bg, #8b3a2b);
+        box-shadow: 0 0 0 2px color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 30%, transparent), 0 10px 28px rgba(0,0,0,0.4);
+      }
+      .aw-mod-details {
+        font-size: 10px; line-height: 1.5;
+        color: var(--theme-text-secondary, #5a4632);
+      }
+      .aw-mod-details > summary {
+        cursor: pointer; user-select: none; opacity: 0.85;
+        color: var(--theme-primary-bg, #8b3a2b);
+      }
+      .aw-mod-details > div {
+        margin-top: 3px; padding: 4px 6px; border-radius: 6px;
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.10)) 75%, transparent);
       }
       #__aw_changelog_modal__ {
         position: fixed; inset: 0; z-index: 99993; display: none; align-items: center; justify-content: center;
@@ -1489,6 +1526,17 @@ function createMapUiController(host, options) {
         sp.style.maxHeight = UI.settingsMaxHeightPct + '%';
       }
     }
+    const mp = UI.modulesPop;
+    if (mp && mp.style) {
+      if (typeof mp.style.setProperty === 'function') {
+        mp.style.setProperty('--aw-mod-w', UI.modulesWidth + 'px');
+        mp.style.setProperty('--aw-mod-mh', UI.modulesMaxHeightPct + '%');
+        mp.style.setProperty('--aw-font-scale', String(UI.fontScale));
+      } else {
+        mp.style.width = UI.modulesWidth + 'px';
+        mp.style.maxHeight = UI.modulesMaxHeightPct + '%';
+      }
+    }
   }
 
   function ensureLayers() {
@@ -1723,8 +1771,7 @@ function createMapUiController(host, options) {
       `- 反馈分区：${catText}`,
       UI.feedbackContact ? `- 反馈称呼/联系：${UI.feedbackContact}` : '',
       `- 现象 / 内容描述：\n${UI.feedbackBody || '（未填写）'}`,
-      UI.feedbackExpect ? `- 补充说明 / 期待效果：\n${UI.feedbackExpect}` : '',
-      UI.feedbackImages.length ? `- 附带截图数量：${UI.feedbackImages.length} 张` : ''
+      UI.feedbackExpect ? `- 补充说明 / 期待效果：\n${UI.feedbackExpect}` : ''
     ].filter(Boolean);
     return lines.join('\n');
   }
@@ -1751,7 +1798,7 @@ function createMapUiController(host, options) {
       };
     }
     UI.changelogModal = cm;
-    syncChangelogVersion(opts.scriptVersion || '1.3.9');
+    syncChangelogVersion(opts.scriptVersion || '1.4.0');
     const curMd = readChangelogStore(AW_CHANGELOG_CUR_KEY, BUILT_IN_CHANGELOG_MD);
     const prevMd = readChangelogStore(AW_CHANGELOG_PREV_KEY, '');
     const trimmedCur = curMd.trim();
@@ -1869,11 +1916,12 @@ function createMapUiController(host, options) {
       return;
     }
     mp.style.display = 'block';
+    applyCardSizing();
     const defaultRepo = String(opts.defaultCdnRepo || DEFAULT_GH_REPO);
     const cdnCfg = typeof opts.getCdnConfig === 'function'
       ? opts.getCdnConfig()
-      : { enabled: false, repo: defaultRepo, targetVersion: opts.scriptVersion || '1.3.9', activeVersion: opts.scriptVersion || '1.3.9' };
-    const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || '1.3.9');
+      : { enabled: false, repo: defaultRepo, targetVersion: opts.scriptVersion || '1.4.0', activeVersion: opts.scriptVersion || '1.4.0' };
+    const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || '1.4.0');
     const rMode = typeof opts.getRealismMode === 'function' ? (opts.getRealismMode() || UI.realismMode) : UI.realismMode;
     const bRaw = typeof opts.getWeatherBracket === 'function' ? (opts.getWeatherBracket() || UI.weatherBracket) : UI.weatherBracket;
     const bPair = parseBracketPair(bRaw);
@@ -1881,7 +1929,7 @@ function createMapUiController(host, options) {
     const tStats = typeof opts.getTokenStats === 'function'
       ? opts.getTokenStats(rMode, bPair.raw, cBrief)
       : getRealismTokenStats(UI.snapshot, { realismMode: rMode, bracketPair: bPair.raw, continentBrief: cBrief });
-    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.modCodexEntry}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackImages.length}|${UI.feedbackStatusMsg}`;
+    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.modCodexEntry}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}`;
     if (!forceRebuild && mp._awKey === key) return;
     mp._awKey = key;
 
@@ -1909,15 +1957,26 @@ function createMapUiController(host, options) {
           <button type="button" class="aw-chip ${rMode === 'realism' ? 'aw-chip--on' : ''}" data-aw-realism="realism">最真实演算(测试版)</button>
         </span>
       </div>
-      <span class="aw-mod-desc">${rMode === 'realism'
-        ? '已切换【最真实演算 · 测试版】：下雨触电、冰雹扣血、狂风暴雨生死风险与刮来意外探索机遇等极端交互将真实影响剧情与战斗（试行机制，稳定度观察中）。'
-        : '默认【氛围感渲染】：天象仅作生态氛围与非战斗互动，严禁AI借天象改战斗数值或制造绝境；需要强生存交互可点右侧体验测试版。'}</span>
-      <span class="aw-mod-desc" style="color:var(--theme-primary-bg, #92400e);opacity:0.9">📊 Token 上传透明公示：氛围感规则 ${tStats.atmosChars} 字（约 ${tStats.atmosTokens} Tokens）｜最真实演算规则 ${tStats.realismChars} 字（约 ${tStats.realismTokens} Tokens，仅净增 +${tStats.deltaChars} 字 / 约 +${tStats.deltaTokens} Tokens）${tStats.totalTokens ? ` · 当前完整 &lt;weather_current&gt; 实算 ${tStats.totalChars} 字 / 约 ${tStats.totalTokens} Tokens` : ''}</span>
+      <details class="aw-mod-details">
+        <summary>展开规则说明与 Token 上传透明公示</summary>
+        <div>
+          <div>${rMode === 'realism'
+            ? '已切换【最真实演算 · 测试版】：下雨触电、冰雹扣血、狂风暴雨生死风险与刮来意外探索机遇等极端交互将真实影响剧情与战斗（试行机制，稳定度观察中）。'
+            : '默认【氛围感渲染】：天象仅作生态氛围与非战斗互动，严禁AI借天象改战斗数值或制造绝境；需要强生存交互可点上方体验测试版。'}</div>
+          <div style="margin-top:3px;color:var(--theme-primary-bg, #92400e)">📊 Token 上传透明公示：氛围感规则 ${tStats.atmosChars} 字（约 ${tStats.atmosTokens} Tokens）｜最真实演算规则 ${tStats.realismChars} 字（约 ${tStats.realismTokens} Tokens，仅净增 +${tStats.deltaChars} 字 / 约 +${tStats.deltaTokens} Tokens）${tStats.totalTokens ? ` · 当前本轮注入 AI 实算 ${tStats.totalChars} 字 / 约 ${tStats.totalTokens} Tokens` : ''}</div>
+        </div>
+      </details>
     </div>`;
 
-    html += `<div class="aw-mod-row">
-      <div class="aw-mod-info"><span class="aw-mod-name">附带全大陆14区简况</span><span class="aw-mod-desc">${cBrief ? '开启(默认)：每轮附带其余14区简况供千里远望/传讯参照（约 +164 字）' : '已关闭(极简省流)：仅传当前所在地，单轮 &lt;weather_current&gt; 降至约 282 字'}</span></div>
-      <button type="button" class="aw-mod-toggle ${cBrief ? 'aw-mod-toggle--on' : ''}" data-aw-cbrief="1">${cBrief ? '已开启' : '已关闭'}</button>
+    html += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:3px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+        <span class="aw-mod-name">附带全大陆14区简况</span>
+        <button type="button" class="aw-mod-toggle ${cBrief ? 'aw-mod-toggle--on' : ''}" data-aw-cbrief="1">${cBrief ? '已开启' : '已关闭'}</button>
+      </div>
+      <details class="aw-mod-details">
+        <summary>展开简况省流说明</summary>
+        <div>${cBrief ? '开启(默认)：每轮附带其余14区简况供千里远望/传讯参照（约 +164 字）' : '已关闭(极简省流)：仅传当前所在地，单轮 &lt;weather_current&gt; 降至约 285 字'}</div>
+      </details>
     </div>`;
 
     const bracketPresets = [
@@ -1939,7 +1998,10 @@ function createMapUiController(host, options) {
         <input type="text" class="aw-codex-search" style="flex:1;min-width:92px;padding:2px 6px;font-size:10.5px" data-aw-bracket-input="1" value="${esc(UI.bracketDraft || bPair.raw)}" placeholder="自定义成对框如 〔〕 或 << >>">
         <button type="button" class="aw-chip" data-aw-bracket-apply="1">应用自定义</button>
       </div>
-      <span class="aw-mod-desc">若使用 can改预设 等用「…」包裹人物对白的预设，请勿选「」，推荐用『』/【】/[]或自定义括号：脚本仅提取你指定框内的天象词条，并同步要求 AI 照此输出，避免引号撞车截断对白。</span>
+      <details class="aw-mod-details">
+        <summary>展开识别框与对白冲突说明</summary>
+        <div>若使用 can改预设 等用「…」包裹人物对白的预设，请勿选「」，推荐用『』/【】/[]或自定义括号：脚本仅提取你指定框内的天象词条，并同步要求 AI 照此输出，避免引号撞车截断对白。</div>
+      </details>
     </div>`;
 
     // MemoBook Window Size Adjustment (aligned visually with ⚙ 天象视图调节)
@@ -1990,9 +2052,6 @@ function createMapUiController(host, options) {
       ['auth', '授权联系'],
       ['other', '其他反馈']
     ].map(([id, lbl]) => `<button type="button" class="aw-chip ${UI.feedbackCategory === id ? 'aw-chip--on' : ''}" data-aw-fb-cat="${id}">${lbl}</button>`).join('');
-    const fbImgThumbs = UI.feedbackImages.map((img, idx) =>
-      `<span style="position:relative;display:inline-flex;width:36px;height:36px;border-radius:5px;overflow:hidden;border:1px solid rgba(130,100,62,0.45)"><img src="${esc(img.dataUrl)}" alt="截图" style="width:100%;height:100%;object-fit:cover"><button type="button" data-aw-fb-delimg="${idx}" style="position:absolute;top:0;right:0;padding:0 3px;font-size:9px;background:rgba(0,0,0,0.7);color:#fff;border:none;cursor:pointer">×</button></span>`
-    ).join('');
 
     html += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:5px">
       <button type="button" class="aw-cands-toggle" data-aw-fb-toggle="1">
@@ -2005,22 +2064,26 @@ function createMapUiController(host, options) {
         <input type="text" class="aw-codex-search" style="width:100%;box-sizing:border-box;padding:3px 6px;font-size:10px" data-aw-fb-expect="1" value="${esc(UI.feedbackExpect)}" placeholder="期待修复后效果 / 灵感补充设定（选填）">
         <input type="text" class="aw-codex-search" style="width:100%;box-sizing:border-box;padding:3px 6px;font-size:10px" data-aw-fb-contact="1" value="${esc(UI.feedbackContact)}" placeholder="你的称呼 / Discord 或 QQ 备注（选填）">
         <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
-          <button type="button" class="aw-chip" data-aw-fb-pickimg="1">上传截图(${UI.feedbackImages.length}/4)</button>
-          ${fbImgThumbs}
-        </div>
-        <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
           <button type="button" class="aw-mod-toggle aw-mod-toggle--on" data-aw-fb-dc="1">前往作者 Discord</button>
           ${FEEDBACK_ENDPOINT ? '<button type="button" class="aw-mod-toggle aw-mod-toggle--on" data-aw-fb-send="1">直达投递</button>' : ''}
           <button type="button" class="aw-mod-toggle" data-aw-fb-copy="1">复制规范报告</button>
           <button type="button" class="aw-mod-toggle" data-aw-fb-gh="1">提交到 GitHub</button>
         </div>
         ${UI.feedbackStatusMsg ? `<div class="aw-mod-desc" style="color:var(--theme-primary-bg, #8b3a2b)">${esc(UI.feedbackStatusMsg)}</div>` : ''}
-        <div class="aw-mod-desc" style="font-size:9.5px;opacity:0.78">提示：建议先填写上方内容并点击「复制规范报告」，再跳转作者 Discord 或 GitHub 直接粘贴附带截图；恶意辱骂将直接屏蔽。</div>
+        <div class="aw-mod-desc" style="font-size:9.5px;opacity:0.78">提示：填写上方内容后点「复制规范报告」，直达作者 Discord 或 GitHub 主页粘贴并附上截图发送即可；恶意辱骂将直接屏蔽。</div>
       </div>` : ''}
     </div>`;
 
     html += '<div class="aw-note-muted" style="margin-top:6px;padding-top:5px;border-top:1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent);font-size:10px">✦ 底层天气演算、&lt;weather_current&gt; 注入与 &lt;tp&gt; 同步永久静默运行，不受界面开关影响。</div>';
+    html += '<div class="aw-resize-grip" data-aw-resize="modules" title="按住斜拉调整总控窗口宽高">↙</div>';
     mp.innerHTML = html;
+    bindCornerResizeGrip(mp, {
+      getW: () => UI.modulesWidth,
+      setW: v => { UI.modulesWidth = v; },
+      getH: () => UI.modulesMaxHeightPct,
+      setH: v => { UI.modulesMaxHeightPct = v; },
+      minW: 250, maxW: 480, minH: 34, maxH: 88
+    });
 
     const closeBtn = mp.querySelector('[data-aw-mod-close]');
     if (closeBtn) {
@@ -2149,42 +2212,6 @@ function createMapUiController(host, options) {
         fbConInp.onclick = ev => ev.stopPropagation();
         fbConInp.oninput = () => { UI.feedbackContact = fbConInp.value || ''; };
       }
-      const fbPick = mp.querySelector('[data-aw-fb-pickimg]');
-      if (fbPick && UI.doc) {
-        fbPick.onclick = ev => {
-          ev.stopPropagation();
-          const inp = UI.doc.createElement('input');
-          inp.type = 'file';
-          inp.accept = 'image/*';
-          inp.multiple = true;
-          inp.style.display = 'none';
-          inp.onchange = () => {
-            const files = Array.from(inp.files || []).slice(0, Math.max(0, 4 - UI.feedbackImages.length));
-            if (!files.length || typeof FileReader === 'undefined') return;
-            let rem = files.length;
-            files.forEach(file => {
-              const fr = new FileReader();
-              fr.onload = () => {
-                UI.feedbackImages.push({ file, dataUrl: String(fr.result || ''), name: file.name || 'screenshot.png' });
-                if (--rem <= 0) renderModulesPop(true);
-              };
-              fr.onerror = () => { if (--rem <= 0) renderModulesPop(true); };
-              fr.readAsDataURL(file);
-            });
-          };
-          (UI.doc.body || UI.doc.documentElement).appendChild(inp);
-          if (typeof inp.click === 'function') inp.click();
-          setTimeout(() => { try { if (inp.remove) inp.remove(); } catch (e) { /* ignore */ } }, 1200);
-        };
-      }
-      mp.querySelectorAll('[data-aw-fb-delimg]').forEach(db => {
-        db.onclick = ev => {
-          ev.stopPropagation();
-          const idx = Number(db.getAttribute('data-aw-fb-delimg'));
-          if (isFinite(idx)) UI.feedbackImages.splice(idx, 1);
-          renderModulesPop(true);
-        };
-      });
       const fbCopy = mp.querySelector('[data-aw-fb-copy]');
       if (fbCopy) {
         fbCopy.onclick = ev => {
@@ -2229,7 +2256,7 @@ function createMapUiController(host, options) {
           try {
             const Win = (UI.doc && UI.doc.defaultView) || host;
             if (Win && typeof Win.open === 'function') Win.open(issueUrl, '_blank', 'noopener');
-            UI.feedbackStatusMsg = '已打开反馈提交页（可直接拖拽/粘贴已选截图）✓';
+            UI.feedbackStatusMsg = '已打开反馈提交页（如有截图请在页面直接粘贴）✓';
           } catch (e) {
             UI.feedbackStatusMsg = '请访问：' + issueUrl;
           }
@@ -2246,9 +2273,6 @@ function createMapUiController(host, options) {
             const fd = new FormData();
             fd.append('category', UI.feedbackCategory);
             fd.append('message', formatFeedbackMarkdown(curVer));
-            UI.feedbackImages.forEach((im, idx) => {
-              if (im && im.file) fd.append(`screenshot_${idx + 1}`, im.file, im.name || `shot_${idx + 1}.png`);
-            });
             const ffn = (host && host.fetch) || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
             const r = ffn ? await ffn(FEEDBACK_ENDPOINT, { method: 'POST', body: fd }) : null;
             UI.feedbackStatusMsg = r && r.ok ? '已成功投递至开发者反馈箱，感谢建议！' : '投递未成功，可点「复制规范报告」或前往 GitHub 提交';

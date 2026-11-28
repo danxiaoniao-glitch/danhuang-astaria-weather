@@ -1545,7 +1545,7 @@ test('Auto-reload triggers once 5s after first enabling script (naming 蛋黄鸟
     setTimeout(() => {
       try {
         assert.strictEqual(reloadCount, 1, 'Triggers reload once after countdown completes');
-        assert.strictEqual(ls.getItem('__astaria_weather_auto_reloaded_ver__'), '1.3.9', 'Persists version flag before reload');
+        assert.strictEqual(ls.getItem('__astaria_weather_auto_reloaded_ver__'), '1.4.0', 'Persists version flag before reload');
         const res2 = scheduleInitialAutoReload(mockHost, { seconds: 5, stepMs: 12 });
         assert.strictEqual(res2.scheduled, false);
         assert.strictEqual(res2.reason, 'already_reloaded', 'Subsequent boot after reload never loops');
@@ -2925,7 +2925,7 @@ test('v1.3.2: jsDelivr Cloud Hot-Update Loader (Dual-Mirror Failover, Teardown) 
   // Test collapsible Feedback Drawer (expanded categories + Discord link)
   uiCtrl.UI.modulesPop.querySelector('[data-aw-fb-toggle]').onclick({ stopPropagation() {} });
   const fbBody = uiCtrl.UI.modulesPop.querySelector('[data-aw-fb-body]');
-  assert.ok(fbBody && uiCtrl.UI.modulesPop.querySelector('[data-aw-fb-pickimg]') && uiCtrl.UI.modulesPop.querySelector('[data-aw-fb-dc]') && uiCtrl.UI.modulesPop.innerHTML.includes('天象灵感'), 'Feedback drawer expands with 天象灵感/授权联系 categories & Discord link');
+  assert.ok(fbBody && !uiCtrl.UI.modulesPop.querySelector('[data-aw-fb-pickimg]') && uiCtrl.UI.modulesPop.querySelector('[data-aw-fb-dc]') && uiCtrl.UI.modulesPop.innerHTML.includes('天象灵感'), 'Feedback drawer expands cleanly without unused screenshot upload button');
   fbBody.value = '测试手札拖拽';
   fbBody.oninput();
   uiCtrl.UI.modulesPop.querySelector('[data-aw-fb-copy]').onclick({ stopPropagation() {} });
@@ -3372,7 +3372,7 @@ test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Pu
     { is_user: false, message: '『不落黄昏』正笼罩天际。' }
   ];
   const evChatVars = {};
-  const evLs = { _m: { '__astaria_weather_auto_reloaded_ver__': '1.3.9' }, getItem(k) { return this._m[k] || null; }, setItem(k, v) { this._m[k] = String(v); }, removeItem(k) { delete this._m[k]; } };
+  const evLs = { _m: { '__astaria_weather_auto_reloaded_ver__': '1.4.0' }, getItem(k) { return this._m[k] || null; }, setItem(k, v) { this._m[k] = String(v); }, removeItem(k) { delete this._m[k]; } };
   const evHost = {
     document: evDoc,
     localStorage: evLs,
@@ -3457,8 +3457,8 @@ test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Pu
   const upgLs = { getItem: k => upgStore[k] || null, setItem: (k, v) => { upgStore[k] = String(v); }, removeItem: k => { delete upgStore[k]; } };
   let briefToggledTo = null;
   const upgCtrl = createMapUiController({ document: evDoc, localStorage: upgLs }, {
-    scriptVersion: '1.3.9',
-    getCdnConfig: () => ({ enabled: false, repo: 'danxiaoniao-glitch/danhuang-astaria-weather', targetVersion: '1.3.9' }),
+    scriptVersion: '1.4.0',
+    getCdnConfig: () => ({ enabled: false, repo: 'danxiaoniao-glitch/danhuang-astaria-weather', targetVersion: '1.4.0' }),
     getRealismMode: () => 'atmosphere',
     getWeatherBracket: () => '『』',
     getContinentBrief: () => loadContinentBrief(bHost),
@@ -3469,14 +3469,22 @@ test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Pu
   upgCtrl.UI.modulesPop = mkEl3('div', evDoc);
   upgCtrl.UI.modulesOpen = true;
   upgCtrl.renderModulesPop(true);
-  assert.ok(upgCtrl.UI.modulesPop.innerHTML.includes('运行 v1.3.9') && upgCtrl.UI.modulesPop.innerHTML.includes('鸽子乐园') && upgCtrl.UI.modulesPop.innerHTML.includes('附带全大陆14区简况'), 'Cloud updater displays live running v1.3.9 header, 鸽子乐园 guidance and 14-region brief toggle');
+  assert.ok(upgCtrl.UI.modulesPop.innerHTML.includes('运行 v1.4.0') && upgCtrl.UI.modulesPop.innerHTML.includes('鸽子乐园') && upgCtrl.UI.modulesPop.innerHTML.includes('附带全大陆14区简况') && upgCtrl.UI.modulesPop.innerHTML.includes('data-aw-resize="modules"') && upgCtrl.UI.modulesPop.innerHTML.includes('aw-mod-details'), 'Cloud updater displays live running v1.4.0 header, 鸽子乐园 guidance, resize grip & collapsible details');
   upgCtrl.UI.modulesPop.querySelector('[data-aw-cbrief]').onclick({ stopPropagation() {} });
   assert.strictEqual(briefToggledTo, true, 'Clicking 14-region brief toggle switches it back on');
   upgCtrl.UI.modulesPop.querySelector('[data-aw-open-changelog]').onclick({ stopPropagation() {} });
   const clUpd = evDoc.getElementById('__aw_changelog_modal__');
-  assert.ok(clUpd && clUpd.innerHTML.includes('v1.3.7') && clUpd.innerHTML.includes('日常Token不足1000') && clUpd.innerHTML.includes('思维链') && clUpd.innerHTML.includes('鸽子乐园'), 'Auto-syncs built-in changelog to v1.3.7 with 1000-token wording');
+  assert.ok(clUpd && clUpd.innerHTML.includes('v1.4.0') && clUpd.innerHTML.includes('日常Token不足1000') && clUpd.innerHTML.includes('思维链') && clUpd.innerHTML.includes('鸽子乐园'), 'Auto-syncs built-in changelog to v1.4.0 with 1000-token wording');
   assert.ok(upgStore['__astaria_weather_changelog_prev__'].includes('v1.3.3 旧缓存公告'), 'Backs up previous cached changelog for restore');
   upgCtrl.destroy();
+
+  // 6. Verify v1.4.0 LoreScanner compatibility for 星环连闪 & 黑色地狱
+  const wb11Sample = parseLoreEntries([
+    { comment: '[DLC][天气][星环连闪]', enabled: true, content: '星穹天象-星环连闪:\n  出现条件: 盛夏及春末秋初的晴朗夜晚最明亮壮观；春分与秋分星环隐没不见，永冻冰原北部与白港等极北之地亦不可见\n  景象: 跨越天穹的老银色星环流光闪耀。' },
+    { comment: '[DLC][灾厄][黑色地狱]', enabled: true, content: '灾厄天象-黑色地狱:\n  常见地带: 爆发广域疫病的人类与混居人口密集城邦、贫民区、港口街区、战后难民营与湿热村镇\n  景象: 疫城上空终日笼罩黑霾。' }
+  ]);
+  assert.ok(wb11Sample.byName['星环连闪'].regionIds.includes('augustium') && !wb11Sample.byName['星环连闪'].regionIds.includes('exile_frozen'), '星环连闪 covers continent while excluding arctic frozen zone');
+  assert.ok(wb11Sample.byName['黑色地狱'].regionIds.includes('augustium') && wb11Sample.byName['黑色地狱'].regionIds.includes('solentis'), '黑色地狱 covers human city-states & ports cleanly');
 });
 
 runAll();
