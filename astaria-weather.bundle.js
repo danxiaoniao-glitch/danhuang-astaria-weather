@@ -1,5 +1,5 @@
 // ============================================================
-// 阿斯塔利亚 · 世界天象与全大陆天气预报 v1.3.1
+// 阿斯塔利亚 · 世界天象与全大陆天气预报 v1.3.2
 // 创作者 / 原世界书作者：蛋黄鸟派
 // 适配《命定之诗与黄昏之歌 v4.3》原版地图与《世界天象拓展》世界书
 // 特性：思维链零误触天象高亮 · 纯净实体手札(自动收纳工具/自由长文与表情包贴图) · 零悬浮球
@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '1.3.1-player-58088de6';
+  const ASTARIA_BUILD_TOKEN = '1.3.2-player-d47c6a24';
 
 // ---- calendar.js ----
 // Astaria 360-day calendar & celestial rhythm calculator
@@ -2275,7 +2275,7 @@ function computeWorldWeather(params) {
   }
 
   return {
-    version: '1.3.1',
+    version: '1.3.2',
     time: parsed,
     celestial: cel,
     upcomingCelestial,
@@ -2681,7 +2681,7 @@ async function ensureWeatherBridgeWorldbook(host) {
     probability: 100,
     recursion: { prevent_incoming: true, prevent_outgoing: true, delay_until: null },
     effect: { sticky: null, cooldown: null, delay: null },
-    extra: { source: 'astaria-weather', version: '1.3.1' }
+    extra: { source: 'astaria-weather', version: '1.3.2' }
   };
 
   try {
@@ -3039,8 +3039,8 @@ function normalizeSticker(st) {
       target: String(st.target || 'desk'),
       xPct: isFinite(x) ? Math.max(2, Math.min(94, x)) : 50,
       yPct: isFinite(y) ? Math.max(2, Math.min(94, y)) : 50,
-      size: isFinite(sz) ? Math.max(24, Math.min(480, sz)) : 84,
-      boxH: isFinite(bh) && bh > 0 ? Math.max(24, Math.min(480, bh)) : 0,
+      size: isFinite(sz) ? Math.max(24, Math.min(520, sz)) : 84,
+      boxH: isFinite(bh) && bh > 0 ? Math.max(24, Math.min(520, bh)) : 0,
       rot: isFinite(rot) ? Math.max(-180, Math.min(180, rot)) : 0
     };
   }
@@ -3063,9 +3063,9 @@ function normalizeSticker(st) {
     target: String(st.target || 'desk'),
     xPct: isFinite(x) ? Math.max(2, Math.min(94, x)) : 50,
     yPct: isFinite(y) ? Math.max(2, Math.min(94, y)) : 50,
-    size: isFinite(sz) ? Math.max(10, Math.min(140, sz)) : (inferredKind === 'text' ? 18 : 26),
-    boxW: isFinite(bw) && bw > 0 ? Math.max(60, Math.min(540, bw)) : 0,
-    boxH: isFinite(bh) && bh > 0 ? Math.max(24, Math.min(380, bh)) : 0,
+    size: isFinite(sz) ? Math.max(8, Math.min(160, sz)) : (inferredKind === 'text' ? 18 : 26),
+    boxW: isFinite(bw) && bw > 0 ? Math.max(48, Math.min(560, bw)) : 0,
+    boxH: isFinite(bh) && bh > 0 ? Math.max(20, Math.min(420, bh)) : 0,
     rot: isFinite(rot) ? Math.max(-180, Math.min(180, rot)) : 0
   };
 }
@@ -3234,6 +3234,7 @@ function importMemoDiaryText(host, rawInput, currentCodex, optsImp) {
         note: incomingNote,
         pinned: srcPinned,
         groupId: targetGroupId,
+        originTitle: src.originTitle || groupName,
         crossSave: isCrossSave,
         updatedAt: src.updatedAt || Date.now()
       };
@@ -3244,6 +3245,10 @@ function importMemoDiaryText(host, rawInput, currentCodex, optsImp) {
       let touched = false;
       if (!existing.groupId && targetGroupId) {
         existing.groupId = targetGroupId;
+        touched = true;
+      }
+      if (!existing.originTitle && (src.originTitle || groupName)) {
+        existing.originTitle = src.originTitle || groupName;
         touched = true;
       }
       if (srcPinned && !existing.pinned) {
@@ -3304,12 +3309,32 @@ function importMemoDiaryText(host, rawInput, currentCodex, optsImp) {
   };
 }
 
+function normalizeInboxItem(it) {
+  if (!it || typeof it !== 'object' || !it.name) return null;
+  const name = String(it.name || '').trim();
+  if (!name) return null;
+  return {
+    id: String(it.id || (`inb_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`)),
+    name,
+    baseName: String(it.baseName || name).trim(),
+    tier: String(it.tier || ''),
+    iconKey: String(it.iconKey || 'celestial'),
+    firstAt: String(it.firstAt || ''),
+    region: String(it.region || ''),
+    dedupKey: String(it.dedupKey || ''),
+    createdAt: Number(it.createdAt) || Date.now()
+  };
+}
+
 function loadMemoBook(host, codexOpt) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
   let entries = {};
   let order = [];
   let groups = {};
   let stickers = [];
+  let inbox = [];
+  let torn = {};
+  let seenInboxKeys = [];
   let syncCodex = false;
   try {
     if (typeof h.getVariables === 'function') {
@@ -3320,6 +3345,11 @@ function loadMemoBook(host, codexOpt) {
         if (Array.isArray(m.order)) order = m.order.map(String).filter(n => n && entries[n]);
         if (m.groups && typeof m.groups === 'object') groups = Object.assign({}, m.groups);
         if (Array.isArray(m.stickers)) stickers = m.stickers.map(normalizeSticker).filter(Boolean);
+        if (Array.isArray(m.inbox)) inbox = m.inbox.map(normalizeInboxItem).filter(Boolean).slice(0, 40);
+        if (m.torn && typeof m.torn === 'object') {
+          Object.keys(m.torn).forEach(k => { if (m.torn[k]) torn[k] = true; });
+        }
+        if (Array.isArray(m.seenInboxKeys)) seenInboxKeys = m.seenInboxKeys.map(String).slice(-120);
         syncCodex = Boolean(m.syncCodex);
       }
     }
@@ -3331,15 +3361,17 @@ function loadMemoBook(host, codexOpt) {
     if (ent && typeof ent === 'object') {
       ent.pinned = Boolean(ent.pinned);
       ent.groupId = ent.groupId ? String(ent.groupId) : '';
+      ent.originTitle = ent.originTitle ? String(ent.originTitle) : '';
+      ent.baseName = ent.baseName ? String(ent.baseName) : '';
     }
   });
 
-  // Ensure any previously unlocked Codex entries appear as writable pages in the book
+  // Ensure previously unlocked Codex entries appear as writable pages (unless explicitly torn out by the player)
   const codex = codexOpt || loadCodex(h);
   const unlocked = (codex && codex.unlocked) || {};
   Object.keys(unlocked).forEach(name => {
     const info = unlocked[name];
-    if (!entries[name]) {
+    if (!entries[name] && !torn[name]) {
       entries[name] = {
         name,
         firstAt: (info && info.firstAt) || '',
@@ -3350,13 +3382,13 @@ function loadMemoBook(host, codexOpt) {
         updatedAt: 0
       };
     }
-    if (!order.includes(name)) order.push(name);
+    if (entries[name] && !order.includes(name)) order.push(name);
   });
   Object.keys(entries).forEach(name => {
     if (!order.includes(name)) order.push(name);
   });
 
-  return { entries, order, groups, stickers, syncCodex };
+  return { entries, order, groups, stickers, inbox, torn, seenInboxKeys, syncCodex };
 }
 
 function persistMemoBook(host, memoBook, saveLabelOpt) {
@@ -3369,6 +3401,9 @@ function persistMemoBook(host, memoBook, saveLabelOpt) {
         order: Array.isArray(memoBook.order) ? memoBook.order : [],
         groups: (memoBook.groups && typeof memoBook.groups === 'object') ? memoBook.groups : {},
         stickers: Array.isArray(memoBook.stickers) ? memoBook.stickers : [],
+        inbox: Array.isArray(memoBook.inbox) ? memoBook.inbox.slice(0, 40) : [],
+        torn: (memoBook.torn && typeof memoBook.torn === 'object') ? memoBook.torn : {},
+        seenInboxKeys: Array.isArray(memoBook.seenInboxKeys) ? memoBook.seenInboxKeys.slice(-120) : [],
         syncCodex: Boolean(memoBook.syncCodex)
       }
     }, { type: 'chat' });
@@ -3460,6 +3495,71 @@ function removeMemoSticker(host, stickerId) {
   return persistMemoBook(h, cur);
 }
 
+function tearMemoPage(host, pageName) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const cleanName = String(pageName || '').trim();
+  const cur = loadMemoBook(h);
+  if (!cleanName || !cur.entries[cleanName]) return cur;
+  delete cur.entries[cleanName];
+  cur.order = (cur.order || []).filter(n => n !== cleanName);
+  cur.stickers = (cur.stickers || []).filter(s => s && s.target !== cleanName);
+  cur.torn = Object.assign({}, cur.torn, { [cleanName]: true });
+  return persistMemoBook(h, cur);
+}
+
+function claimInboxPaper(host, inboxId) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const id = String(inboxId || '').trim();
+  const cur = loadMemoBook(h);
+  const idx = (cur.inbox || []).findIndex(x => x && x.id === id);
+  if (idx < 0) return { pageName: '', memoBook: cur };
+  const item = cur.inbox[idx];
+  cur.inbox.splice(idx, 1);
+
+  const baseName = item.baseName || item.name;
+  let targetName = baseName;
+  if (cur.entries[targetName]) {
+    let n = 2;
+    while (cur.entries[`${baseName} · 拾页${n}`] && n < 99) n += 1;
+    targetName = `${baseName} · 拾页${n}`;
+  } else if (cur.torn && cur.torn[baseName]) {
+    delete cur.torn[baseName];
+  }
+
+  cur.entries[targetName] = {
+    name: targetName,
+    baseName,
+    tier: item.tier || '',
+    iconKey: item.iconKey || 'celestial',
+    firstAt: item.firstAt || '',
+    region: item.region || '',
+    note: '',
+    pinned: false,
+    groupId: '',
+    originTitle: '',
+    updatedAt: Date.now()
+  };
+  if (!cur.order.includes(targetName)) cur.order.push(targetName);
+  const saved = persistMemoBook(h, cur);
+  return { pageName: targetName, memoBook: saved };
+}
+
+function dismissInboxPaper(host, inboxId) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const id = String(inboxId || '').trim();
+  const cur = loadMemoBook(h);
+  if (!id) return cur;
+  cur.inbox = (cur.inbox || []).filter(x => x && x.id !== id);
+  return persistMemoBook(h, cur);
+}
+
+function clearInboxPapers(host) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const cur = loadMemoBook(h);
+  cur.inbox = [];
+  return persistMemoBook(h, cur);
+}
+
 function applyMemoCodexSync(host, enableSync) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
   const codex = loadCodex(h);
@@ -3511,29 +3611,27 @@ function recordCodexFromSnapshot(host, snapshot, extra) {
   const t = snapshot.time;
   const when = formatSnapshotTimestamp(t);
   const where = (snapshot.currentRegion && snapshot.currentRegion.shortName) || '';
+  const turnKey = (extra && extra.msgId != null && String(extra.msgId) !== '')
+    ? String(extra.msgId)
+    : `${when}|${where}`;
   let changed = false;
   const newlyUnlocked = [];
+  const newlyGrantedPages = [];
+  const hitList = [];
+  const seenTurnNames = new Set();
 
-  const unlockName = (name, regLabel) => {
-    if (!name) return;
-    if (!unlocked[name]) {
-      unlocked[name] = { firstAt: when, region: regLabel || where, count: 1 };
-      changed = true;
-      newlyUnlocked.push(name);
-    } else if (unlocked[name].syncedFromMemo) {
-      delete unlocked[name].syncedFromMemo;
-      if (!unlocked[name].firstAt && when) unlocked[name].firstAt = when;
-      if (!unlocked[name].region && (regLabel || where)) unlocked[name].region = regLabel || where;
-      changed = true;
-    }
+  const recordHit = (name, regLabel) => {
+    if (!name || seenTurnNames.has(name)) return;
+    seenTurnNames.add(name);
+    hitList.push({ name, region: regLabel || where });
   };
 
   if (snapshot.currentRegion) {
-    if (snapshot.currentRegion.special) unlockName(snapshot.currentRegion.special.name, snapshot.currentRegion.shortName);
-    if (snapshot.currentRegion.base && snapshot.currentRegion.base.label === '白夜') unlockName('白夜', snapshot.currentRegion.shortName);
+    if (snapshot.currentRegion.special) recordHit(snapshot.currentRegion.special.name, snapshot.currentRegion.shortName);
+    if (snapshot.currentRegion.base && snapshot.currentRegion.base.label === '白夜') recordHit('白夜', snapshot.currentRegion.shortName);
   }
   if (snapshot.localSurprise) {
-    unlockName(snapshot.localSurprise.name, where);
+    recordHit(snapshot.localSurprise.name, where);
   }
 
   // Record simultaneous objective celestial phenomena active in the current snapshot
@@ -3544,61 +3642,123 @@ function recordCodexFromSnapshot(host, snapshot, extra) {
   if (cel && !cel.eternalNight) {
     const isClear = curBase && curBase.kind === 'clear';
     const isDark = (t && t.periodId === 'night') || cel.eternalNight;
-    if (isClear && (cel.cometPeak || cel.cometDaylight) && hasEnabled('天帷大彗')) unlockName('天帷大彗', where);
-    if (isClear && isDark && cel.meteorPeak && hasEnabled('流星雨')) unlockName('流星雨', where);
-    if (isClear && cel.skyClockWindow && hasEnabled('星钟归中')) unlockName('星钟归中', where);
-    if (cel.blueMoon && cel.blueMoon.manaTide && hasEnabled('魔力涨潮')) unlockName('魔力涨潮', where);
-    if (cel.blueMoon && cel.blueMoon.manaEbb && hasEnabled('魔力落潮')) unlockName('魔力落潮', where);
+    if (isClear && (cel.cometPeak || cel.cometDaylight) && hasEnabled('天帷大彗')) recordHit('天帷大彗', where);
+    if (isClear && isDark && cel.meteorPeak && hasEnabled('流星雨')) recordHit('流星雨', where);
+    if (isClear && cel.skyClockWindow && hasEnabled('星钟归中')) recordHit('星钟归中', where);
+    if (cel.blueMoon && cel.blueMoon.manaTide && hasEnabled('魔力涨潮')) recordHit('魔力涨潮', where);
+    if (cel.blueMoon && cel.blueMoon.manaEbb && hasEnabled('魔力落潮')) recordHit('魔力落潮', where);
   }
 
-  // Also unlock any enabled lorebook phenomena explicitly enclosed in `「精确全名」` inside the AI story body
+  // Also record any enabled lorebook phenomena explicitly enclosed in `「精确全名」` inside the AI story body
   const aiTexts = extra && Array.isArray(extra.aiTexts) ? extra.aiTexts : [];
   if (aiTexts.length && loreCat && Array.isArray(loreCat.enabled)) {
     const cleanBody = extractNarrativeBodyForCodex(aiTexts[0]);
     const hits = findBracketedLoreTerms(cleanBody, loreCat);
     for (let i = 0; i < hits.length; i++) {
-      unlockName(hits[i].term, where);
+      recordHit(hits[i].term, where);
     }
   }
+
+  const repeatHits = [];
+  hitList.forEach(hit => {
+    const { name, region } = hit;
+    if (!unlocked[name]) {
+      unlocked[name] = { firstAt: when, region: region || where, count: 1 };
+      changed = true;
+      newlyUnlocked.push(name);
+    } else if (unlocked[name].syncedFromMemo) {
+      delete unlocked[name].syncedFromMemo;
+      if (!unlocked[name].firstAt && when) unlocked[name].firstAt = when;
+      if (!unlocked[name].region && (region || where)) unlocked[name].region = region || where;
+      changed = true;
+    } else {
+      repeatHits.push(hit);
+    }
+  });
 
   if (changed) {
     try {
       h.insertOrAssignVariables({ [VAR_CODEX]: { unlocked } }, { type: 'chat' });
     } catch (e) { /* ignore */ }
-    // Automatically prepare blank writable pages in the player's Travelogue Memo Book (preserving existing notes)
-    if (newlyUnlocked.length) {
-      const memo = loadMemoBook(h, { unlocked });
-      let memoDirty = false;
-      newlyUnlocked.forEach(n => {
-        const metaEntry = loreCat && loreCat.byName && loreCat.byName[n];
-        if (!memo.entries[n]) {
-          memo.entries[n] = {
-            name: n,
-            tier: (metaEntry && metaEntry.tier) || '',
-            iconKey: (metaEntry && metaEntry.iconKey) || '',
+    // Grant crisp first-time writable pages cleanly (preserving imported crossSave archives!)
+    const memo = loadMemoBook(h, { unlocked });
+    let memoDirty = false;
+    newlyUnlocked.forEach(n => {
+      const metaEntry = loreCat && loreCat.byName && loreCat.byName[n];
+      if (memo.torn && memo.torn[n]) {
+        delete memo.torn[n];
+        memoDirty = true;
+      }
+      if (!memo.entries[n]) {
+        memo.entries[n] = {
+          name: n,
+          tier: (metaEntry && metaEntry.tier) || '',
+          iconKey: (metaEntry && metaEntry.iconKey) || '',
+          firstAt: unlocked[n] ? unlocked[n].firstAt : when,
+          region: unlocked[n] ? unlocked[n].region : where,
+          note: '',
+          updatedAt: 0
+        };
+        if (!memo.order.includes(n)) memo.order.push(n);
+        newlyGrantedPages.push(n);
+        memoDirty = true;
+      } else if (memo.entries[n].crossSave) {
+        // Cross-save stayed in ??? mystery mode: keep old save archive page untouched & grant a fresh paper for THIS journey!
+        const freshKey = `${n}（新途）`;
+        if (!memo.entries[freshKey]) {
+          memo.entries[freshKey] = {
+            name: freshKey,
+            baseName: n,
+            tier: (metaEntry && metaEntry.tier) || memo.entries[n].tier || '',
+            iconKey: (metaEntry && metaEntry.iconKey) || memo.entries[n].iconKey || '',
             firstAt: unlocked[n] ? unlocked[n].firstAt : when,
             region: unlocked[n] ? unlocked[n].region : where,
             note: '',
+            crossSave: false,
             updatedAt: 0
           };
-          if (!memo.order.includes(n)) memo.order.push(n);
+          if (!memo.order.includes(freshKey)) memo.order.push(freshKey);
+          newlyGrantedPages.push(freshKey);
           memoDirty = true;
         }
-      });
-      if (memoDirty) persistMemoBook(h, memo);
-    }
-    // Clear crossSave marker once naturally experienced in the current save
-    const curMemo = loadMemoBook(h, { unlocked });
-    let clearedCross = false;
-    Object.keys(unlocked).forEach(n => {
-      if (curMemo.entries[n] && curMemo.entries[n].crossSave) {
-        curMemo.entries[n].crossSave = false;
-        clearedCross = true;
       }
     });
-    if (clearedCross) persistMemoBook(h, curMemo);
+    if (memoDirty) persistMemoBook(h, memo);
   }
-  return { unlocked, newlyUnlocked };
+
+  // Repeat triggers of already-unlocked phenomena go quietly into Paper Inbox instead of minting new pages directly
+  const inboxAdded = [];
+  if (repeatHits.length) {
+    const curMemo = loadMemoBook(h, { unlocked });
+    const existingKeys = new Set((curMemo.seenInboxKeys || []).concat((curMemo.inbox || []).map(x => x.dedupKey)));
+    let inboxDirty = false;
+    repeatHits.forEach(hit => {
+      const n = hit.name;
+      const dedupKey = `${turnKey}|${when}|${n}`;
+      if (existingKeys.has(dedupKey)) return;
+      existingKeys.add(dedupKey);
+      const metaEntry = loreCat && loreCat.byName && loreCat.byName[n];
+      const sheet = normalizeInboxItem({
+        name: n,
+        baseName: n,
+        tier: (metaEntry && metaEntry.tier) || (curMemo.entries[n] && curMemo.entries[n].tier) || '',
+        iconKey: (metaEntry && metaEntry.iconKey) || (curMemo.entries[n] && curMemo.entries[n].iconKey) || 'celestial',
+        firstAt: when,
+        region: hit.region || where,
+        dedupKey,
+        createdAt: Date.now()
+      });
+      if (sheet) {
+        curMemo.inbox = [sheet].concat(curMemo.inbox || []).slice(0, 40);
+        curMemo.seenInboxKeys = (curMemo.seenInboxKeys || []).concat(dedupKey).slice(-120);
+        inboxAdded.push(sheet);
+        inboxDirty = true;
+      }
+    });
+    if (inboxDirty) persistMemoBook(h, curMemo);
+  }
+
+  return { unlocked, newlyUnlocked, newlyGrantedPages, inboxAdded };
 }
 
 function loadChasePins(host) {
@@ -3945,11 +4105,11 @@ function buildAuthoringGuideText() {
 }
 
 // ---- memoBook.js ----
-// Sky Phenomenon Travelogue & Physical Open-Book Memo Controller (v1.3.1)
+// Sky Phenomenon Travelogue & Physical Open-Book Memo Controller (v1.3.2)
 // Zero AI prompt token overhead: persists purely in TavernHelper chat variables (astaria_weather_memo).
-// Features pure physical hardcover book (collapsible corner utility panel), selectable fonts & paper textures,
-// icon-only sticker drawer + free custom text/meme-image pasting & upload, and intuitive drag/rotate/resize handles.
-const MB_STYLE_VER = '1.3.4';
+// Features pure physical hardcover book (collapsible corner utility panel), paper inbox for repeat triggers & tear-page support,
+// selectable fonts/font-size/rulings/custom imports, panel-safe sticker placement & auto-ghost drag mode.
+const MB_STYLE_VER = '1.3.6';
 const MB_THEME_CACHE_KEY = '__astaria_weather_theme_cache__';
 const MB_PREFS_KEY = '__astaria_weather_mb_prefs__';
 const MB_TOAST_POS_KEY = '__astaria_weather_mb_toast_pos__';
@@ -4290,6 +4450,11 @@ function ensureMemoBookStyles(doc) {
       color: #f6e7cb; font-size: 11px;
       box-shadow: 0 14px 36px rgba(0, 0, 0, 0.42);
       backdrop-filter: blur(8px);
+      transition: opacity 0.16s ease;
+    }
+    .aw-mb-float-panel--ghost {
+      opacity: 0.14 !important;
+      pointer-events: none !important;
     }
     .aw-mb-drawer-row {
       display: flex; align-items: center; gap: 5px; flex-wrap: wrap;
@@ -4400,17 +4565,42 @@ function ensureMemoBookStyles(doc) {
       background-color: var(--aw-mb-page-bg, #f3e5c7);
       color: var(--aw-mb-ink, #2d2013);
     }
-    .aw-mb-tex--rough_parchment .aw-mb-page {
+    .aw-mb-tex--rough_parchment .aw-mb-page, .aw-mb-page.aw-mb-tex--rough_parchment {
       background-image: ${PARCHMENT_GRAIN_BG}, radial-gradient(ellipse at center, transparent 58%, rgba(154, 112, 58, 0.12) 100%);
     }
-    .aw-mb-tex--linen_ivory .aw-mb-page {
+    .aw-mb-tex--eye_cream .aw-mb-page, .aw-mb-page.aw-mb-tex--eye_cream {
+      background-image: none;
+    }
+    .aw-mb-tex--linen_ivory .aw-mb-page, .aw-mb-page.aw-mb-tex--linen_ivory {
       background-image: ${LINEN_WEAVE_BG};
     }
-    .aw-mb-tex--night_ink .aw-mb-page {
+    .aw-mb-tex--night_ink .aw-mb-page, .aw-mb-page.aw-mb-tex--night_ink {
       background-image: radial-gradient(ellipse at center, rgba(255, 220, 165, 0.03), rgba(0, 0, 0, 0.14) 100%);
     }
     .aw-mb-page--left { padding-right: 22px; }
     .aw-mb-page--right { padding-left: 22px; }
+    .aw-mb-page-origin {
+      position: relative; z-index: 2;
+      display: inline-flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;
+      margin-bottom: 4px; padding: 2px 7px; border-radius: 6px;
+      font-size: 10.5px; font-weight: 700;
+      color: var(--aw-mb-accent, #8f652c);
+      background: color-mix(in srgb, var(--aw-mb-accent, #8f652c) 11%, transparent);
+      border-left: 2.5px solid var(--aw-mb-accent, #8f652c);
+    }
+    .aw-mb-inbox-drawer {
+      position: relative; z-index: 4;
+      margin-top: 6px; padding: 6px 8px; border-radius: 7px;
+      border: 1px dashed var(--aw-mb-accent, #8f652c);
+      background: color-mix(in srgb, var(--aw-mb-accent, #8f652c) 8%, var(--aw-mb-page-bg, #f7eed6));
+      max-height: 155px; overflow-y: auto;
+      display: flex; flex-direction: column; gap: 4px; font-size: 10.5px;
+    }
+    .aw-mb-inbox-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      padding: 3px 2px;
+      border-bottom: 1px dashed color-mix(in srgb, var(--aw-mb-border, rgba(130, 96, 52, 0.35)) 60%, transparent);
+    }
     .aw-mb-page-head {
       position: relative; z-index: 2;
       display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;
@@ -4625,22 +4815,6 @@ function ensureMemoBookStyles(doc) {
       border: 1px solid rgba(214, 178, 114, 0.55);
       box-shadow: 0 2px 5px rgba(0, 0, 0, 0.32);
     }
-    .aw-mb-stk-w-grip {
-      position: absolute; top: 50%; right: -8px; width: 12px; height: 22px; transform: translateY(-50%);
-      border-radius: 4px; cursor: ew-resize; display: inline-flex; align-items: center; justify-content: center;
-      font-size: 9px; line-height: 1; font-weight: 700;
-      background: rgba(34, 24, 16, 0.88); color: #fde6ba;
-      border: 1px solid rgba(214, 178, 114, 0.55);
-      box-shadow: 0 2px 5px rgba(0, 0, 0, 0.3);
-    }
-    .aw-mb-stk-h-grip {
-      position: absolute; bottom: -8px; left: 50%; width: 22px; height: 12px; transform: translateX(-50%);
-      border-radius: 4px; cursor: ns-resize; display: inline-flex; align-items: center; justify-content: center;
-      font-size: 9px; line-height: 1; font-weight: 700;
-      background: rgba(34, 24, 16, 0.88); color: #fde6ba;
-      border: 1px solid rgba(214, 178, 114, 0.55);
-      box-shadow: 0 2px 5px rgba(0, 0, 0, 0.3);
-    }
     .aw-mb-stk-bar {
       position: absolute; top: calc(100% + 12px); left: 50%; transform: translateX(-50%); z-index: 12;
       display: inline-flex; align-items: center; gap: 4px; padding: 3px 7px; border-radius: 999px;
@@ -4652,6 +4826,14 @@ function ensureMemoBookStyles(doc) {
       padding: 1px 5px; font-size: 10px; font-weight: 700; cursor: pointer; font-family: inherit;
     }
     .aw-mb-stk-bar button:hover { background: rgba(214, 178, 114, 0.32); }
+    .aw-mb-stk-fsinp {
+      width: 34px; padding: 1px 2px; border-radius: 4px; text-align: center;
+      border: 1px solid rgba(214, 178, 114, 0.45);
+      background: rgba(255, 250, 240, 0.12); color: #fde6ba;
+      font-size: 10px; font-weight: 700; font-family: inherit; outline: none;
+    }
+    .aw-mb-stk-fsinp::-webkit-outer-spin-button,
+    .aw-mb-stk-fsinp::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
     @media (max-width: 640px) {
       .aw-mb-desk { width: 96vw; height: 86vh; }
       .aw-mb-jacket { padding: 7px; }
@@ -4693,11 +4875,15 @@ function createMemoBookController(host, options) {
     customFontSrc: '',
     customBgSrc: '',
     customBgMode: 'veil', // 'veil' | 'clear' | 'tile'
+    styleScope: 'current', // 'current' | 'left' | 'right' | 'global'
+    pageStyles: {},
     prefsLoaded: false,
     spreadIdx: 0,
     mobilePageOffset: 0,
     focusTermName: '',
     onlyAnnotated: false,
+    inboxOpen: false,
+    confirmTearTerm: '',
     shareMenuTerm: '',
     toastKind: '', // '' | 'unlock' | 'share'
     toastDismissed: false,
@@ -4744,6 +4930,20 @@ function createMemoBookController(host, options) {
     }
   }
 
+  function normalizePageStyleObj(p) {
+    if (!p || typeof p !== 'object') return {};
+    const out = {};
+    if (MB_FONTS[p.fontId]) out.fontId = p.fontId;
+    if (MB_TEXTURES[p.textureId]) out.textureId = p.textureId;
+    if (MB_RULINGS[p.rulingId]) out.rulingId = p.rulingId;
+    if (isFinite(Number(p.fontSize))) out.fontSize = Math.max(11, Math.min(26, Math.round(Number(p.fontSize))));
+    if (typeof p.customFontName === 'string') out.customFontName = p.customFontName.slice(0, 80);
+    if (typeof p.customFontSrc === 'string') out.customFontSrc = p.customFontSrc.slice(0, 1800000);
+    if (typeof p.customBgSrc === 'string') out.customBgSrc = p.customBgSrc.slice(0, 600000);
+    if (p.customBgMode === 'veil' || p.customBgMode === 'clear' || p.customBgMode === 'tile') out.customBgMode = p.customBgMode;
+    return out;
+  }
+
   function loadBookPrefs(doc) {
     if (MB.prefsLoaded) return;
     MB.prefsLoaded = true;
@@ -4761,6 +4961,14 @@ function createMemoBookController(host, options) {
         if (p && typeof p.customFontSrc === 'string') MB.customFontSrc = p.customFontSrc.slice(0, 1800000);
         if (p && typeof p.customBgSrc === 'string') MB.customBgSrc = p.customBgSrc.slice(0, 600000);
         if (p && (p.customBgMode === 'veil' || p.customBgMode === 'clear' || p.customBgMode === 'tile')) MB.customBgMode = p.customBgMode;
+        if (p && p.pageStyles && typeof p.pageStyles === 'object') {
+          const ps = {};
+          Object.keys(p.pageStyles).forEach(k => {
+            const norm = normalizePageStyleObj(p.pageStyles[k]);
+            if (Object.keys(norm).length) ps[k] = norm;
+          });
+          MB.pageStyles = ps;
+        }
       }
     } catch (e) { /* ignore */ }
   }
@@ -4776,12 +4984,12 @@ function createMemoBookController(host, options) {
       customFontName: MB.customFontName,
       customFontSrc: MB.customFontSrc,
       customBgSrc: MB.customBgSrc,
-      customBgMode: MB.customBgMode
+      customBgMode: MB.customBgMode,
+      pageStyles: MB.pageStyles || {}
     };
     try {
       st.setItem(MB_PREFS_KEY, JSON.stringify(payload));
     } catch (e) {
-      // Fallback: if oversized custom data URL overflows localStorage, preserve lighter prefs without bulky inline data URI
       try {
         st.setItem(MB_PREFS_KEY, JSON.stringify(Object.assign({}, payload, {
           customFontSrc: payload.customFontSrc.startsWith('data:') ? '' : payload.customFontSrc,
@@ -4789,6 +4997,55 @@ function createMemoBookController(host, options) {
         })));
       } catch (e2) { /* ignore */ }
     }
+  }
+
+  function getGlobalStyleObj() {
+    return {
+      fontId: MB.fontId,
+      textureId: MB.textureId,
+      rulingId: MB.rulingId,
+      fontSize: MB.fontSize,
+      customFontName: MB.customFontName,
+      customFontSrc: MB.customFontSrc,
+      customBgSrc: MB.customBgSrc,
+      customBgMode: MB.customBgMode
+    };
+  }
+
+  function resolvePageStyle(pageKey) {
+    const base = getGlobalStyleObj();
+    const ov = (pageKey && pageKey !== '__global__' && MB.pageStyles && MB.pageStyles[pageKey]) || null;
+    if (!ov) return Object.assign(base, { hasCustom: false });
+    return Object.assign(base, ov, { hasCustom: Object.keys(ov).length > 0 });
+  }
+
+  function getStyleScopeContext(leftPage, rightPage, doc) {
+    const leftKey = leftPage ? (leftPage.kind === 'index' ? '__index__' : leftPage.name) : '__blank_left__';
+    const leftLabel = leftPage ? (leftPage.kind === 'index' ? '扉页' : leftPage.name) : '左留白页';
+    const rightKey = rightPage ? rightPage.name : '__blank_right__';
+    const rightLabel = rightPage ? rightPage.name : '右留白页';
+    const Win = (doc && doc.defaultView) || host;
+    const isNarrow = Boolean(Win && Win.innerWidth && Win.innerWidth <= 640);
+
+    let activeSide = MB.styleScope;
+    if (activeSide === 'current') {
+      if (isNarrow) activeSide = MB.mobilePageOffset === 0 ? 'left' : 'right';
+      else if (MB.focusTermName && MB.focusTermName === leftKey) activeSide = 'left';
+      else activeSide = rightPage ? 'right' : 'left';
+    }
+    const targetKey = activeSide === 'global' ? '__global__' : (activeSide === 'left' ? leftKey : rightKey);
+    const targetLabel = activeSide === 'global' ? '全本通用' : (activeSide === 'left' ? leftLabel : rightLabel);
+    return {
+      scope: MB.styleScope,
+      activeSide,
+      targetKey,
+      targetLabel,
+      leftKey,
+      leftLabel,
+      rightKey,
+      rightLabel,
+      style: resolvePageStyle(targetKey)
+    };
   }
 
   function hexToRgba(hex, alpha) {
@@ -4802,37 +5059,54 @@ function createMemoBookController(host, options) {
     return `rgba(243, 229, 199, ${alpha})`;
   }
 
-  function getActiveFontStack() {
-    const base = (MB_FONTS[MB.fontId] || MB_FONTS.serif).stack;
-    if (MB.customFontName) {
-      const safeName = MB.customFontName.replace(/["'\\;]/g, '');
+  function getActiveFontStack(stOpt) {
+    const st = stOpt || getGlobalStyleObj();
+    const base = (MB_FONTS[st.fontId] || MB_FONTS.serif).stack;
+    if (st.customFontName) {
+      const safeName = st.customFontName.replace(/["'\\;]/g, '');
       return `"${safeName}", ${base}`;
     }
     return base;
   }
 
-  function syncCustomFontTag(doc) {
+  function syncCustomFontTag(doc, styleListOpt) {
     if (!doc || !doc.head) return;
+    const list = Array.isArray(styleListOpt) && styleListOpt.length ? styleListOpt : [getGlobalStyleObj()];
+    const cssLinks = [];
+    const faceRules = [];
+    const seen = new Set();
+    list.forEach(st => {
+      if (!st || !st.customFontSrc) return;
+      const sig = `${st.customFontName}|${st.customFontSrc}`;
+      if (seen.has(sig)) return;
+      seen.add(sig);
+      if (/^https?:\/\/.+\.css/i.test(st.customFontSrc)) {
+        cssLinks.push(st.customFontSrc);
+      } else if (st.customFontName && /^(?:data:|https?:\/\/|\/)/i.test(st.customFontSrc)) {
+        const safeFam = st.customFontName.replace(/["'\\;]/g, '');
+        const safeUrl = st.customFontSrc.replace(/["'\\]/g, '');
+        faceRules.push(`@font-face { font-family: "${safeFam}"; src: url("${safeUrl}"); font-display: swap; }`);
+      }
+    });
+
     const oldStyle = doc.getElementById('__aw_mb_custom_font__');
     const oldLink = doc.getElementById('__aw_mb_custom_font_css__');
-    if (MB.customFontSrc && /^https?:\/\/.+\.css/i.test(MB.customFontSrc)) {
-      if (oldStyle && oldStyle.remove) oldStyle.remove();
+    if (cssLinks.length) {
       const lnk = oldLink || doc.createElement('link');
       lnk.id = '__aw_mb_custom_font_css__';
       lnk.rel = 'stylesheet';
-      lnk.href = MB.customFontSrc;
+      lnk.href = cssLinks[0];
       if (!oldLink) doc.head.appendChild(lnk);
-    } else if (MB.customFontSrc && MB.customFontName && /^(?:data:|https?:\/\/|\/)/i.test(MB.customFontSrc)) {
-      if (oldLink && oldLink.remove) oldLink.remove();
-      const st = oldStyle || doc.createElement('style');
-      st.id = '__aw_mb_custom_font__';
-      const safeFam = MB.customFontName.replace(/["'\\;]/g, '');
-      const safeUrl = MB.customFontSrc.replace(/["'\\]/g, '');
-      st.textContent = `@font-face { font-family: "${safeFam}"; src: url("${safeUrl}"); font-display: swap; }`;
-      if (!oldStyle) doc.head.appendChild(st);
-    } else {
-      if (oldStyle && oldStyle.remove) oldStyle.remove();
-      if (oldLink && oldLink.remove) oldLink.remove();
+    } else if (oldLink && oldLink.remove) {
+      oldLink.remove();
+    }
+    if (faceRules.length) {
+      const stEl = oldStyle || doc.createElement('style');
+      stEl.id = '__aw_mb_custom_font__';
+      stEl.textContent = faceRules.join('\n');
+      if (!oldStyle) doc.head.appendChild(stEl);
+    } else if (oldStyle && oldStyle.remove) {
+      oldStyle.remove();
     }
   }
 
@@ -4900,13 +5174,14 @@ function createMemoBookController(host, options) {
     } catch (e) { /* ignore */ }
   }
 
-  function applyBookTypographyAndPaper(el, doc) {
+  function applyBookTypographyAndPaper(el, doc, styleOpt, allStylesOpt) {
     if (!el || !el.style || typeof el.style.setProperty !== 'function') return;
-    syncCustomFontTag(doc || MB.doc);
-    const t = MB_TEXTURES[MB.textureId] || MB_TEXTURES.rough_parchment;
-    const fs = Math.max(11, Math.min(26, Math.round(Number(MB.fontSize) || 14)));
+    const st = styleOpt || getGlobalStyleObj();
+    syncCustomFontTag(doc || MB.doc, allStylesOpt || [st]);
+    const t = MB_TEXTURES[st.textureId] || MB_TEXTURES.rough_parchment;
+    const fs = Math.max(11, Math.min(26, Math.round(Number(st.fontSize) || 14)));
     const lh = Math.max(22, Math.round(fs * 2));
-    el.style.setProperty('--aw-mb-font', getActiveFontStack());
+    el.style.setProperty('--aw-mb-font', getActiveFontStack(st));
     el.style.setProperty('--aw-mb-font-size', `${fs}px`);
     el.style.setProperty('--aw-mb-line-h', `${lh}px`);
     el.style.setProperty('--aw-mb-page-bg', t.pageBg);
@@ -4914,29 +5189,37 @@ function createMemoBookController(host, options) {
     el.style.setProperty('--aw-mb-muted', t.muted);
     el.style.setProperty('--aw-mb-accent', t.accent);
     el.style.setProperty('--aw-mb-border', t.border);
-    el.style.setProperty('--aw-mb-line-bg', makePageRulingBg(MB.rulingId, t.lineStroke, lh));
+    el.style.setProperty('--aw-mb-line-bg', makePageRulingBg(st.rulingId || 'dashed', t.lineStroke, lh));
   }
 
-  function applyCustomPageBackground(modal) {
-    if (!modal || !MB.customBgSrc) return;
-    const t = MB_TEXTURES[MB.textureId] || MB_TEXTURES.rough_parchment;
-    const safeBg = String(MB.customBgSrc).replace(/["'\\]/g, '');
-    const pages = modal.querySelectorAll ? modal.querySelectorAll('.aw-mb-page') : [];
-    const alpha = MB.customBgMode === 'clear' ? 0.56 : (MB.customBgMode === 'tile' ? 0.62 : 0.80);
-    const veil = hexToRgba(t.pageBg, alpha);
-    pages.forEach(pg => {
-      if (!pg || !pg.style) return;
-      pg.style.backgroundImage = `linear-gradient(to bottom, ${veil}, ${veil}), url("${safeBg}")`;
-      if (MB.customBgMode === 'tile') {
-        pg.style.backgroundRepeat = 'repeat';
-        pg.style.backgroundSize = '220px auto';
-        pg.style.backgroundPosition = 'top left';
+  function buildPageInlineStyle(pageKey) {
+    const st = resolvePageStyle(pageKey);
+    const t = MB_TEXTURES[st.textureId] || MB_TEXTURES.rough_parchment;
+    const fs = Math.max(11, Math.min(26, Math.round(Number(st.fontSize) || 14)));
+    const lh = Math.max(22, Math.round(fs * 2));
+    const vars = [
+      `--aw-mb-font:${getActiveFontStack(st)}`,
+      `--aw-mb-font-size:${fs}px`,
+      `--aw-mb-line-h:${lh}px`,
+      `--aw-mb-page-bg:${t.pageBg}`,
+      `--aw-mb-ink:${t.ink}`,
+      `--aw-mb-muted:${t.muted}`,
+      `--aw-mb-accent:${t.accent}`,
+      `--aw-mb-border:${t.border}`,
+      `--aw-mb-line-bg:${makePageRulingBg(st.rulingId || 'dashed', t.lineStroke, lh)}`
+    ];
+    if (st.customBgSrc) {
+      const safeBg = String(st.customBgSrc).replace(/["'\\]/g, '');
+      const alpha = st.customBgMode === 'clear' ? 0.56 : (st.customBgMode === 'tile' ? 0.62 : 0.80);
+      const veil = hexToRgba(t.pageBg, alpha);
+      vars.push(`background-image:linear-gradient(to bottom,${veil},${veil}),url("${safeBg}")`);
+      if (st.customBgMode === 'tile') {
+        vars.push('background-repeat:repeat', 'background-size:220px auto', 'background-position:top left');
       } else {
-        pg.style.backgroundRepeat = 'no-repeat';
-        pg.style.backgroundSize = 'cover';
-        pg.style.backgroundPosition = 'center center';
+        vars.push('background-repeat:no-repeat', 'background-size:cover', 'background-position:center center');
       }
-    });
+    }
+    return { st, texCls: `aw-mb-tex--${t.id}`, styleAttr: vars.join(';') };
   }
 
   function syncChatBarShareBadge(btn) {
@@ -5000,9 +5283,13 @@ function createMemoBookController(host, options) {
     const pages = names.map(name => {
       const rec = memo.entries[name] || { name, firstAt: '', region: '', note: '', pinned: false, groupId: '' };
       const catEntry = byName[name] || null;
+      const originTitle = (memo.groups && rec.groupId && memo.groups[rec.groupId] && memo.groups[rec.groupId].name)
+        || rec.originTitle
+        || '';
       return {
         kind: 'entry',
         name,
+        baseName: rec.baseName || '',
         tier: (catEntry && catEntry.tier) || rec.tier || '',
         iconKey: (catEntry && catEntry.iconKey) || rec.iconKey || 'celestial',
         firstAt: rec.firstAt || '',
@@ -5010,6 +5297,7 @@ function createMemoBookController(host, options) {
         note: rec.note || '',
         pinned: Boolean(rec.pinned),
         groupId: rec.groupId || '',
+        originTitle,
         crossSave: Boolean(rec.crossSave) && !(codex.unlocked && codex.unlocked[name]),
         updatedAt: rec.updatedAt || 0
       };
@@ -5020,6 +5308,7 @@ function createMemoBookController(host, options) {
       memo,
       allPages: pages,
       indexEntries: filteredIdx,
+      inbox: Array.isArray(memo.inbox) ? memo.inbox : [],
       totalCollected: pages.length,
       totalAnnotated: pages.filter(p => String(p.note || '').trim().length > 0).length
     };
@@ -5105,7 +5394,7 @@ function createMemoBookController(host, options) {
         }
         const styleStr = `left:${s.xPct}%;top:${s.yPct}%;${dimStyle}transform:translate(-50%,-50%) rotate(${s.rot}deg);`;
         const handles = isSel
-          ? `<span class="aw-mb-stk-rot-stem"></span><span class="aw-mb-stk-rot-knob" data-aw-mb-stkrot="${escMb(s.id)}" title="按住围绕中心自由旋转（支持倒转）"></span><button type="button" class="aw-mb-stk-del-x" data-aw-mb-stkdel="${escMb(s.id)}" title="撕下贴纸">✕</button><span class="aw-mb-stk-w-grip" data-aw-mb-stkw="${escMb(s.id)}" title="按住左右拉宽/拉窄排版宽度">↔</span><span class="aw-mb-stk-h-grip" data-aw-mb-stkh="${escMb(s.id)}" title="按住上下拉伸高度">↕</span><span class="aw-mb-stk-resize-grip" data-aw-mb-stksize="${escMb(s.id)}" title="按住斜拉自由放大/缩小字号与尺寸">↘</span>`
+          ? `<span class="aw-mb-stk-rot-stem"></span><span class="aw-mb-stk-rot-knob" data-aw-mb-stkrot="${escMb(s.id)}" title="按住围绕中心自由旋转（支持倒转）"></span><button type="button" class="aw-mb-stk-del-x" data-aw-mb-stkdel="${escMb(s.id)}" title="撕下贴纸">✕</button><span class="aw-mb-stk-resize-grip" data-aw-mb-stksize="${escMb(s.id)}" title="按住单角自由拉宽、拉高与缩放">↘</span>`
           : '';
         const bodyHtml = isImg
           ? `<img class="aw-mb-stk-img" src="${escMb(resolvedSrc)}" alt="${escMb(s.label || '贴图')}" draggable="false">`
@@ -5120,7 +5409,7 @@ function createMemoBookController(host, options) {
           const resetBtn = (hasBoxW || hasBoxH)
             ? `<button type="button" data-aw-mb-stkreset="${escMb(s.id)}" title="还原默认自适应宽高">↺</button>`
             : '';
-          selBar = `<span class="aw-mb-stk-bar" data-aw-mb-stkbar="1">${colorBtns}<button type="button" data-aw-mb-stkfs="${escMb(s.id)}:-${stepVal}" title="缩小字号/尺寸">${isImg ? '🔍-' : 'A-'}</button><span style="opacity:0.78">${s.size}</span><button type="button" data-aw-mb-stkfs="${escMb(s.id)}:${stepVal}" title="放大字号/尺寸">${isImg ? '🔍+' : 'A+'}</button>${resetBtn}</span>`;
+          selBar = `<span class="aw-mb-stk-bar" data-aw-mb-stkbar="1">${colorBtns}<button type="button" data-aw-mb-stkfs="${escMb(s.id)}:-${stepVal}" title="缩小字号/尺寸">${isImg ? '小-' : 'A-'}</button><input type="number" class="aw-mb-stk-fsinp" min="${isImg ? 24 : 8}" max="${isImg ? 520 : 160}" value="${s.size}" data-aw-mb-stkfsinp="${escMb(s.id)}" title="直接输入数字修改字号/大小"><button type="button" data-aw-mb-stkfs="${escMb(s.id)}:${stepVal}" title="放大字号/尺寸">${isImg ? '大+' : 'A+'}</button>${resetBtn}</span>`;
         }
         const cls = `aw-mb-sticker${isText ? ' aw-mb-sticker--text' : ''}${isSel ? ' aw-mb-sticker--sel' : ''}`;
         return `<span class="${cls}" data-aw-mb-stkid="${escMb(s.id)}" style="${styleStr}" title="拖拽移动 · 点选后可旋转/横竖拉伸/换色缩放">${handles}${bodyHtml}${selBar}</span>`;
@@ -5128,18 +5417,20 @@ function createMemoBookController(host, options) {
       '</div>';
   }
 
-  function renderFloatingPanelHtml(curPhenom, spreadIdx, maxSpread, favList) {
+  function renderFloatingPanelHtml(curPhenom, spreadIdx, maxSpread, favList, scopeCtx) {
     if (!MB.panelOpen) return '';
+    const sc = scopeCtx || { activeSide: 'global', targetKey: '__global__', targetLabel: '全本通用', leftLabel: '左页', rightLabel: '右页', style: getGlobalStyleObj() };
+    const st = sc.style || getGlobalStyleObj();
     let tabBody = '';
     if (MB.drawerTab === 'style') {
       const fontChips = Object.values(MB_FONTS).map(f =>
-        `<button type="button" class="aw-mb-chip${MB.fontId === f.id && !MB.customFontName ? ' aw-mb-chip--on' : ''}" style="font-family:${escMb(f.stack)}" data-aw-mb-font="${escMb(f.id)}">${escMb(f.label)}</button>`
+        `<button type="button" class="aw-mb-chip${st.fontId === f.id && !st.customFontName ? ' aw-mb-chip--on' : ''}" style="font-family:${escMb(f.stack)}" data-aw-mb-font="${escMb(f.id)}">${escMb(f.label)}</button>`
       ).join('');
       const texChips = Object.values(MB_TEXTURES).map(t =>
-        `<button type="button" class="aw-mb-chip${MB.textureId === t.id ? ' aw-mb-chip--on' : ''}" data-aw-mb-tex="${escMb(t.id)}"><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${t.pageBg};border:1px solid rgba(255,255,255,0.45);vertical-align:-1px;margin-right:4px"></span>${escMb(t.label)}</button>`
+        `<button type="button" class="aw-mb-chip${st.textureId === t.id ? ' aw-mb-chip--on' : ''}" data-aw-mb-tex="${escMb(t.id)}"><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${t.pageBg};border:1px solid rgba(255,255,255,0.45);vertical-align:-1px;margin-right:4px"></span>${escMb(t.label)}</button>`
       ).join('');
       const rulingChips = Object.values(MB_RULINGS).map(r =>
-        `<button type="button" class="aw-mb-chip${MB.rulingId === r.id ? ' aw-mb-chip--on' : ''}" data-aw-mb-ruling="${escMb(r.id)}">${escMb(r.label)}</button>`
+        `<button type="button" class="aw-mb-chip${st.rulingId === r.id ? ' aw-mb-chip--on' : ''}" data-aw-mb-ruling="${escMb(r.id)}">${escMb(r.label)}</button>`
       ).join('');
       const sizePresets = [
         { sz: 12, label: '小 12' },
@@ -5148,48 +5439,56 @@ function createMemoBookController(host, options) {
         { sz: 19, label: '大号 19' },
         { sz: 22, label: '特大 22' }
       ].map(sp =>
-        `<button type="button" class="aw-mb-chip${MB.fontSize === sp.sz ? ' aw-mb-chip--on' : ''}" data-aw-mb-fspreset="${sp.sz}">${sp.label}</button>`
+        `<button type="button" class="aw-mb-chip${st.fontSize === sp.sz ? ' aw-mb-chip--on' : ''}" data-aw-mb-fspreset="${sp.sz}">${sp.label}</button>`
       ).join('');
-      const bgModeChips = MB.customBgSrc ? [
+      const bgModeChips = st.customBgSrc ? [
         { id: 'veil', label: '淡雅垫底' },
         { id: 'clear', label: '轻纱透图' },
         { id: 'tile', label: '平铺纸纹' }
       ].map(m =>
-        `<button type="button" class="aw-mb-chip${MB.customBgMode === m.id ? ' aw-mb-chip--on' : ''}" data-aw-mb-bgmode="${m.id}">${m.label}</button>`
+        `<button type="button" class="aw-mb-chip${st.customBgMode === m.id ? ' aw-mb-chip--on' : ''}" data-aw-mb-bgmode="${m.id}">${m.label}</button>`
       ).join('') : '';
 
-      tabBody = `<div class="aw-mb-drawer-row"><span style="opacity:0.78">✒️ 字体：</span>${fontChips}${MB.customFontName ? `<span class="aw-mb-chip aw-mb-chip--on">✨ ${escMb(MB.customFontName)}</span>` : ''}</div>
+      tabBody = `<div class="aw-mb-drawer-row" style="padding-bottom:4px;border-bottom:1px dashed rgba(214,178,114,0.28)">
+          <span style="opacity:0.78">生效范围：</span>
+          <button type="button" class="aw-mb-chip${sc.activeSide === 'left' ? ' aw-mb-chip--on' : ''}" data-aw-mb-stylescope="left" title="只独立修改左页样式，不影响手账本其它页">左页 · ${escMb(sc.leftLabel)}</button>
+          <button type="button" class="aw-mb-chip${sc.activeSide === 'right' ? ' aw-mb-chip--on' : ''}" data-aw-mb-stylescope="right" title="只独立修改右页样式，适合单页留白拼贴">右页 · ${escMb(sc.rightLabel)}</button>
+          <button type="button" class="aw-mb-chip${sc.activeSide === 'global' ? ' aw-mb-chip--on' : ''}" data-aw-mb-stylescope="global" title="修改全本默认样式">全本通用</button>
+          <button type="button" class="aw-mb-chip" data-aw-mb-act="style-apply-all" title="将此刻选定样式一键应用到全本所有纸页">✦ 一键全本兼容</button>
+          ${(sc.targetKey !== '__global__' && st.hasCustom) ? '<button type="button" class="aw-mb-chip" data-aw-mb-act="style-reset-page" title="清除本页独立样式，恢复跟随全本默认">↺ 本页恢复全本</button>' : ''}
+        </div>
+        <div class="aw-mb-drawer-row"><span style="opacity:0.78">字体：</span>${fontChips}${st.customFontName ? `<span class="aw-mb-chip aw-mb-chip--on">✦ ${escMb(st.customFontName)}</span>` : ''}</div>
         <div class="aw-mb-drawer-row">
-          <span style="opacity:0.78">🔎 字号：</span>
+          <span style="opacity:0.78">字号：</span>
           <button type="button" class="aw-mb-chip" data-aw-mb-fsdelta="-1">A-</button>
-          <input type="range" min="11" max="26" step="1" value="${MB.fontSize}" data-aw-mb-fsrange="1" style="width:92px;accent-color:#d8ab62;cursor:pointer">
-          <span style="min-width:34px;text-align:center;font-weight:700;color:#fde6ba" data-aw-mb-fslbl="1">${MB.fontSize}px</span>
+          <input type="range" min="11" max="26" step="1" value="${st.fontSize}" data-aw-mb-fsrange="1" style="width:92px;accent-color:#d8ab62;cursor:pointer">
+          <span style="min-width:34px;text-align:center;font-weight:700;color:#fde6ba" data-aw-mb-fslbl="1">${st.fontSize}px</span>
           <button type="button" class="aw-mb-chip" data-aw-mb-fsdelta="1">A+</button>
           ${sizePresets}
         </div>
-        <div class="aw-mb-drawer-row"><span style="opacity:0.78">📃 纸页格式：</span>${rulingChips}</div>
-        <div class="aw-mb-drawer-row"><span style="opacity:0.78">📜 纸纹配色：</span>${texChips}</div>
+        <div class="aw-mb-drawer-row"><span style="opacity:0.78">纸页格式：</span>${rulingChips}</div>
+        <div class="aw-mb-drawer-row"><span style="opacity:0.78">纸纹配色：</span>${texChips}</div>
         <div class="aw-mb-drawer-row">
-          <span style="opacity:0.78">🔤 导入字体：</span>
-          <input type="text" class="aw-mb-custom-emoji" style="min-width:170px" data-aw-mb-cfont-inp="1" value="${escMb(MB.customFontSrc || MB.customFontName || '')}" placeholder="输入系统字体名（如 霞鹜文楷）或字体 CSS 链接…">
+          <span style="opacity:0.78">导入字体：</span>
+          <input type="text" class="aw-mb-custom-emoji" style="min-width:170px" data-aw-mb-cfont-inp="1" value="${escMb(st.customFontSrc || st.customFontName || '')}" placeholder="输入系统字体名（如 霞鹜文楷）或字体 CSS 链接…">
           <button type="button" class="aw-mb-chip aw-mb-chip--on" data-aw-mb-act="apply-cfont">套用</button>
-          <button type="button" class="aw-mb-chip" data-aw-mb-act="pick-cfont-file" title="导入本地 .ttf / .otf / .woff2 字体文件">📁 上传字体文件</button>
-          ${(MB.customFontName || MB.customFontSrc) ? '<button type="button" class="aw-mb-chip" data-aw-mb-act="clear-cfont">↺ 还原</button>' : ''}
+          <button type="button" class="aw-mb-chip" data-aw-mb-act="pick-cfont-file" title="导入本地 .ttf / .otf / .woff2 字体文件">上传字体文件</button>
+          ${(st.customFontName || st.customFontSrc) ? '<button type="button" class="aw-mb-chip" data-aw-mb-act="clear-cfont">↺ 还原</button>' : ''}
         </div>
         <div class="aw-mb-drawer-row">
-          <span style="opacity:0.78">🖼️ 导入底图/纸纹：</span>
-          <input type="text" class="aw-mb-custom-emoji" style="min-width:160px" data-aw-mb-cbg-inp="1" value="${escMb(MB.customBgSrc && !MB.customBgSrc.startsWith('data:') ? MB.customBgSrc : '')}" placeholder="粘贴底图/平铺纸纹 URL，或点右侧上传…">
+          <span style="opacity:0.78">导入底图/纸纹：</span>
+          <input type="text" class="aw-mb-custom-emoji" style="min-width:160px" data-aw-mb-cbg-inp="1" value="${escMb(st.customBgSrc && !st.customBgSrc.startsWith('data:') ? st.customBgSrc : '')}" placeholder="粘贴底图/平铺纸纹 URL，或点右侧上传…">
           <button type="button" class="aw-mb-chip aw-mb-chip--on" data-aw-mb-act="apply-cbg">套用</button>
-          <button type="button" class="aw-mb-chip" data-aw-mb-act="pick-cbg-file">🖼️ 上传图片</button>
+          <button type="button" class="aw-mb-chip" data-aw-mb-act="pick-cbg-file">上传图片</button>
           ${bgModeChips}
-          ${MB.customBgSrc ? '<button type="button" class="aw-mb-chip" data-aw-mb-act="clear-cbg">✖ 清除底图</button>' : ''}
+          ${st.customBgSrc ? '<button type="button" class="aw-mb-chip" data-aw-mb-act="clear-cbg">✕ 清除底图</button>' : ''}
         </div>`;
     } else if (MB.drawerTab === 'stickers') {
       const cats = Object.keys(MB_STICKER_PACKS);
       const favCount = (favList && favList.length) || 0;
       const catTabs = cats.map(k =>
         `<button type="button" class="aw-mb-chip${MB.stickerCat === k ? ' aw-mb-chip--on' : ''}" data-aw-mb-stkcat="${escMb(k)}">${escMb(MB_STICKER_PACKS[k].label)}</button>`
-      ).join('') + `<button type="button" class="aw-mb-chip${MB.stickerCat === 'fav' ? ' aw-mb-chip--on' : ''}" data-aw-mb-stkcat="fav">❤️ 常用表情(${favCount})</button>`;
+      ).join('') + `<button type="button" class="aw-mb-chip${MB.stickerCat === 'fav' ? ' aw-mb-chip--on' : ''}" data-aw-mb-stkcat="fav">常用表情(${favCount})</button>`;
       const targets = [
         { id: 'auto', label: '当前页' },
         { id: 'left', label: '左页' },
@@ -5203,7 +5502,7 @@ function createMemoBookController(host, options) {
       if (MB.stickerCat === 'fav') {
         itemsHtml = favCount
           ? favList.map(fv => `<span class="aw-mb-fav-wrap" draggable="true" data-aw-mb-usefav="${escMb(fv.id)}" title="${escMb(fv.label)}（点击或拖进书页）"><img class="aw-mb-fav-img" src="${escMb(fv.src)}" alt="${escMb(fv.label)}"><button type="button" class="aw-mb-fav-del" data-aw-mb-delfav="${escMb(fv.id)}" title="从常用库移除">×</button></span>`).join('')
-          : '<span style="opacity:0.72;font-size:10.5px">尚未上传常用表情包，点击下方「🖼️ 上传常用表情包」即可跨存档永久收藏并随时拖入书页～（直接 Ctrl+V 粘贴只做一次性贴图，不进常用栏）</span>';
+          : '<span style="opacity:0.72;font-size:10.5px">尚未上传常用表情包，点击下方「上传常用表情包」即可跨存档永久收藏并随时拖入书页～（直接 Ctrl+V 粘贴只做一次性贴图，不进常用栏）</span>';
       } else {
         const curCat = MB_STICKER_PACKS[MB.stickerCat] || MB_STICKER_PACKS.wiki;
         itemsHtml = curCat.items.map(it =>
@@ -5223,19 +5522,20 @@ function createMemoBookController(host, options) {
           <input type="text" class="aw-mb-custom-emoji" data-aw-mb-customemoji="1" placeholder="写短句/颜文字，或 Ctrl+V 临时贴图/贴图网址…">
           <span style="display:inline-flex;align-items:center;gap:4px">${colorDots}</span>
           <button type="button" class="aw-mb-chip aw-mb-chip--on" data-aw-mb-act="add-custom-emoji">＋ 贴上</button>
-          <button type="button" class="aw-mb-chip" data-aw-mb-act="pick-stk-img" title="上传图片并永久加入「❤️ 常用表情」库，跨存档全局可用">🖼️ 上传常用表情包</button>
-        </div>`;
+          <button type="button" class="aw-mb-chip" data-aw-mb-act="pick-stk-img" title="上传图片并永久加入「常用表情」库，跨存档全局可用">上传常用表情包</button>
+        </div>
+        <div style="font-size:10px;opacity:0.74;line-height:1.4">提示：点选表情或上传图片默认落在工具窗外下方空白区（不会叠在窗底误点）；按住贴纸或拖曳入页时，工具栏会自动半透明隐身~</div>`;
     }
 
     return `<div class="aw-mb-float-panel" data-aw-mb-panel="1">
       <div class="aw-mb-drawer-row" style="justify-content:space-between">
-        <span style="font-weight:700;color:#fde6ba">📖 手札随身工具 · 第 ${spreadIdx + 1}/${maxSpread + 1} 跨页</span>
+        <span style="font-weight:700;color:#fde6ba">✦ 手札随身工具 · 第 ${spreadIdx + 1}/${maxSpread + 1} 跨页</span>
         <span style="display:inline-flex;gap:5px;flex-wrap:wrap">
           ${curPhenom ? `<button type="button" class="aw-mb-top-btn" data-aw-mb-act="add-cur">＋ 记「${escMb(curPhenom)}」</button>` : ''}
-          <button type="button" class="aw-mb-top-btn ${MB.drawerTab === 'stickers' && !MB.archiveMode ? 'aw-mb-top-btn--on' : ''}" data-aw-mb-act="tab-stickers">🎨 贴纸/插图</button>
+          <button type="button" class="aw-mb-top-btn ${MB.drawerTab === 'stickers' && !MB.archiveMode ? 'aw-mb-top-btn--on' : ''}" data-aw-mb-act="tab-stickers">贴纸/插图</button>
           <button type="button" class="aw-mb-top-btn ${MB.drawerTab === 'style' && !MB.archiveMode ? 'aw-mb-top-btn--on' : ''}" data-aw-mb-act="tab-style">Aa 字体/纸纹</button>
-          <button type="button" class="aw-mb-top-btn ${MB.archiveMode ? 'aw-mb-top-btn--on' : ''}" data-aw-mb-act="toggle-archive">📤 提取/同步</button>
-          <button type="button" class="aw-mb-top-btn" data-aw-mb-act="go-index">📑 扉页</button>
+          <button type="button" class="aw-mb-top-btn ${MB.archiveMode ? 'aw-mb-top-btn--on' : ''}" data-aw-mb-act="toggle-archive">提取/同步</button>
+          <button type="button" class="aw-mb-top-btn" data-aw-mb-act="go-index">扉页</button>
           <button type="button" class="aw-mb-top-btn" data-aw-mb-act="tuck-panel">收起 ▴</button>
         </span>
       </div>
@@ -5252,14 +5552,14 @@ function createMemoBookController(host, options) {
     const vaultRows = vaults.map((v, idx) => {
       const dt = v.updatedAt ? new Date(v.updatedAt).toISOString().slice(5, 16).replace('T', ' ') : '';
       return `<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:3px;font-size:10px">
-        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">🛡️ ${escMb(v.saveLabel)}（${v.noteCount}篇/${v.stickerCount}贴 · ${dt}）</span>
+        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">▪ ${escMb(v.saveLabel)}（${v.noteCount}篇/${v.stickerCount}贴 · ${dt}）</span>
         <button type="button" class="aw-mb-action-link" data-aw-mb-vault="${idx}">一键捞回</button>
       </div>`;
     }).join('');
 
     const leftHtml = `<div class="aw-mb-page aw-mb-page--left">
       <div class="aw-mb-page-head">
-        <span class="aw-mb-page-title">📤 提取本存档《天象日记》</span>
+        <span class="aw-mb-page-title">✦ 提取本存档《天象日记》</span>
         <span class="aw-mb-pill">${memo.order.length} 页 · ${(memo.stickers || []).length} 贴纸</span>
       </div>
       <div style="margin-top:6px;display:flex;align-items:center;gap:6px;font-size:10.5px">
@@ -5272,8 +5572,8 @@ function createMemoBookController(host, options) {
       </label>
       <textarea class="aw-mb-arch-box" readonly data-aw-mb-exp="1">${escMb(exportedText)}</textarea>
       <div style="margin-top:7px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
-        <button type="button" class="aw-mb-btn-solid" data-aw-mb-act="dl-txt">💾 导出日记文档 (.txt)</button>
-        <button type="button" class="aw-mb-action-link" data-aw-mb-act="copy-txt">📋 复制全文</button>
+        <button type="button" class="aw-mb-btn-solid" data-aw-mb-act="dl-txt">导出日记文档 (.txt)</button>
+        <button type="button" class="aw-mb-action-link" data-aw-mb-act="copy-txt">复制全文</button>
         <button type="button" class="aw-mb-action-link" data-aw-mb-act="go-index">‹ 返回手札</button>
       </div>
       ${MB.archiveMsg ? `<div style="margin-top:4px;font-size:10.5px;color:var(--aw-mb-accent,#8f652c)">${escMb(MB.archiveMsg)}</div>` : ''}
@@ -5281,7 +5581,7 @@ function createMemoBookController(host, options) {
 
     const rightHtml = `<div class="aw-mb-page aw-mb-page--right">
       <div class="aw-mb-page-head">
-        <span class="aw-mb-page-title">📥 跨存档同步导入 / 防炸档保险箱</span>
+        <span class="aw-mb-page-title">✦ 跨存档同步导入 / 防炸档保险箱</span>
         <span class="aw-mb-pill">自动归入分区</span>
       </div>
       <div style="margin-top:5px;display:flex;align-items:center;gap:6px;font-size:10.5px">
@@ -5302,9 +5602,9 @@ function createMemoBookController(host, options) {
       <textarea class="aw-mb-arch-box" data-aw-mb-imp="1" placeholder="粘贴此前导出的天象日记全文（支持 .txt / .md / .json，或在下方选择文件）…"></textarea>
       <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
         <button type="button" class="aw-mb-btn-solid" data-aw-mb-act="run-import">✦ 合并同步至当前手札</button>
-        <button type="button" class="aw-mb-action-link" data-aw-mb-act="pick-file">📂 选择文件导入</button>
+        <button type="button" class="aw-mb-action-link" data-aw-mb-act="pick-file">选择文件导入</button>
       </div>
-      ${vaultRows ? `<div class="aw-mb-sync-box" style="margin-top:6px"><div style="font-weight:700">🛡️ 本机防炸档保险箱（旧档炸了也能直接捞回）：</div>${vaultRows}</div>` : ''}
+      ${vaultRows ? `<div class="aw-mb-sync-box" style="margin-top:6px"><div style="font-weight:700">✦ 本机防炸档保险箱（旧档炸了也能直接捞回）：</div>${vaultRows}</div>` : ''}
     </div>`;
 
     return leftHtml + rightHtml;
@@ -5334,8 +5634,10 @@ function createMemoBookController(host, options) {
     const stickers = optsPage.stickers || [];
 
     if (!page) {
-      return `<div class="aw-mb-page aw-mb-page--${side}${smHidden}" data-aw-mb-drop="__blank_${side}__">
-        ${renderStickersForTarget(stickers, `__blank_${side}__`, optsPage.favMap)}
+      const blankKey = `__blank_${side}__`;
+      const blankMeta = buildPageInlineStyle(blankKey);
+      return `<div class="aw-mb-page aw-mb-page--${side} ${blankMeta.texCls}${smHidden}" style="${escMb(blankMeta.styleAttr)}" data-aw-mb-drop="${blankKey}">
+        ${renderStickersForTarget(stickers, blankKey, optsPage.favMap)}
         <div class="aw-mb-page-head"><span class="aw-mb-page-title" style="opacity:0.58">✦ 留白日记页</span></div>
         <div style="flex:1;display:flex;align-items:center;justify-content:center;text-align:center;opacity:0.55;font-size:11.5px;padding:18px;line-height:1.9">
           故事的书页仍敞开着，<br>下一次遇见新天象或导入过往记忆时，<br>这一页会为你写满回忆。
@@ -5346,6 +5648,7 @@ function createMemoBookController(host, options) {
     }
 
     if (page.kind === 'index') {
+      const idxMeta = buildPageInlineStyle('__index__');
       const groups = (page.memo && page.memo.groups) || {};
       const entries = page.indexEntries || [];
       const pinnedList = entries.filter(e => e.pinned);
@@ -5390,21 +5693,43 @@ function createMemoBookController(host, options) {
       const rowsHtml = sections.join('') || '<div style="opacity:0.6;font-size:11px;padding:12px">尚无记录。剧情遇见天象会自动生成专属页，也可以点右上角「⚙ 工具」新增天象页或同步旧存档～</div>';
       const syncOn = Boolean(page.memo && page.memo.syncCodex);
       const anyShare = optsPage.activeShare && optsPage.activeShare.active ? optsPage.activeShare : null;
+      const inboxList = Array.isArray(page.memo && page.memo.inbox) ? page.memo.inbox : [];
+      const inboxHtml = (MB.inboxOpen)
+        ? `<div class="aw-mb-inbox-drawer" data-aw-mb-inboxdrawer="1">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;font-weight:700">
+              <span>重复触发纸页收容筐（图鉴已有条目不直接发页）</span>
+              ${inboxList.length ? '<button type="button" class="aw-mb-action-link" data-aw-mb-act="clear-inbox" title="一键销毁所有囤积空白纸页">清空纸库</button>' : ''}
+            </div>
+            ${inboxList.length
+              ? inboxList.map(ib => `<div class="aw-mb-inbox-item" data-aw-mb-inboxid="${escMb(ib.id)}">
+                  <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><b>${escMb(ib.name)}</b> <span style="opacity:0.72">(${escMb([ib.firstAt, ib.region].filter(Boolean).join(' · ') || '重复邂逅')})</span></span>
+                  <span style="display:inline-flex;gap:5px;flex-shrink:0">
+                    <button type="button" class="aw-mb-action-link" data-aw-mb-claiminbox="${escMb(ib.id)}" title="取一张写进手账">取页</button>
+                    <button type="button" class="aw-mb-action-link" data-aw-mb-dropinbox="${escMb(ib.id)}" title="撕毁这张重复触发纸页">销毁</button>
+                  </span>
+                </div>`).join('')
+              : '<div style="opacity:0.68;padding:3px 0">当前没有待领取的重复天象纸页。</div>'}
+          </div>`
+        : '';
 
-      return `<div class="aw-mb-page aw-mb-page--left${smHidden}" data-aw-mb-drop="__index__">
+      return `<div class="aw-mb-page aw-mb-page--left ${idxMeta.texCls}${smHidden}" style="${escMb(idxMeta.styleAttr)}" data-aw-mb-drop="__index__">
         ${renderStickersForTarget(stickers, '__index__', optsPage.favMap)}
         <div class="aw-mb-page-head">
-          <span class="aw-mb-page-title">📖 扉页 · 天象回忆录</span>
+          <span class="aw-mb-page-title">✦ 扉页 · 天象回忆录</span>
           <span class="aw-mb-pill">已写 ${page.totalAnnotated}/${page.totalCollected}</span>
         </div>
         <div class="aw-mb-stamp">
           <button type="button" class="aw-mb-action-link" data-aw-mb-act="toggle-codex-sync" title="切换是否将手札记录同步点亮到大图鉴">
-            ${syncOn ? '🔓 图鉴联动：已同步点亮' : '🔒 图鉴联动：保持未收录'}
+            ${syncOn ? '图鉴联动：已同步点亮' : '图鉴联动：保持未收录'}
           </button>
-          <button type="button" class="aw-mb-action-link" data-aw-mb-act="toggle-filter">${MB.onlyAnnotated ? '查看全部' : '仅看已写'}</button>
+          <span style="display:inline-flex;align-items:center;gap:6px">
+            <button type="button" class="aw-mb-action-link ${inboxList.length ? 'aw-mb-action-link--share' : ''}" data-aw-mb-act="toggle-inbox" title="查看已收录天象再次触发时收容进来的纸页，可自由取页或销毁">纸页收容(${inboxList.length})</button>
+            <button type="button" class="aw-mb-action-link" data-aw-mb-act="toggle-filter">${MB.onlyAnnotated ? '查看全部' : '仅看已写'}</button>
+          </span>
         </div>
+        ${inboxHtml}
         ${anyShare ? `<div class="aw-mb-share-armed-bar" style="margin-top:5px" data-aw-mb-idxshare="1">
-          <span>✅ 下轮递出：「${escMb(anyShare.name)}」（${anyShare.mode === 'image' ? '快照+文字' : '纯文字'}）</span>
+          <span>✓ 下轮递出：「${escMb(anyShare.name)}」（${anyShare.mode === 'image' ? '快照+文字' : '纯文字'}）</span>
           <span style="display:inline-flex;gap:5px">
             <button type="button" class="aw-mb-action-link" data-aw-mb-jump="${escMb(anyShare.name)}">查看页</button>
             <button type="button" class="aw-mb-action-link" data-aw-mb-sharecancel="${escMb(anyShare.name)}">取消启用</button>
@@ -5416,6 +5741,7 @@ function createMemoBookController(host, options) {
       </div>`;
     }
 
+    const pageMeta = buildPageInlineStyle(page.name);
     const tierLbl = MB_TIER_LABELS[page.tier] || '天象';
     const stampText = [page.firstAt || '旅途拾遗', page.region].filter(Boolean).join(' · ');
     const savedMark = String(page.note || '').trim() ? '✓ 已留存' : '✎ 轻点虚线记下此刻';
@@ -5423,20 +5749,26 @@ function createMemoBookController(host, options) {
       ? optsPage.activeShare
       : null;
     const isShareMenuOpen = MB.shareMenuTerm === page.name;
+    const isConfirmTear = MB.confirmTearTerm === page.name;
     const shareStats = estimateShareTextStats(page.note, page.name, stampText);
-    return `<div class="aw-mb-page aw-mb-page--${side}${smHidden}" data-aw-mb-drop="${escMb(page.name)}">
+    const tearCtrlHtml = isConfirmTear
+      ? `<span style="display:inline-flex;align-items:center;gap:4px" data-aw-mb-tearbox="${escMb(page.name)}"><button type="button" class="aw-mb-action-link aw-mb-action-link--armed" data-aw-mb-tearconfirm="${escMb(page.name)}">确认撕毁</button><button type="button" class="aw-mb-action-link" data-aw-mb-tearcancel="1">取消</button></span>`
+      : `<button type="button" class="aw-mb-action-link" data-aw-mb-tear="${escMb(page.name)}" title="从手账中撕掉并销毁这一页（不会删除大图鉴收录记录）">撕页</button>`;
+    return `<div class="aw-mb-page aw-mb-page--${side} ${pageMeta.texCls}${smHidden}" style="${escMb(pageMeta.styleAttr)}" data-aw-mb-drop="${escMb(page.name)}">
       ${renderStickersForTarget(stickers, page.name, optsPage.favMap)}
+      ${page.originTitle ? `<div class="aw-mb-page-origin" data-aw-mb-origin="${escMb(page.name)}"><span>溯源 · ${escMb(page.originTitle)}</span>${page.crossSave ? '<span class="aw-mb-pill">跨档回忆</span>' : ''}</div>` : ''}
       <div class="aw-mb-page-head">
-        <span class="aw-mb-page-title">${renderWeatherIcon(page.iconKey, iconMode, 15)}<span>${escMb(page.name)}</span>${page.crossSave ? '<span class="aw-mb-pill">跨档回忆</span>' : ''}</span>
+        <span class="aw-mb-page-title">${renderWeatherIcon(page.iconKey, iconMode, 15)}<span>${escMb(page.name)}</span>${(!page.originTitle && page.crossSave) ? '<span class="aw-mb-pill">跨档回忆</span>' : ''}</span>
         <span style="display:inline-flex;align-items:center;gap:4px">
-          <button type="button" class="aw-mb-action-link" data-aw-mb-pin="${escMb(page.name)}" title="${page.pinned ? '从置顶区移出' : '置顶到扉页收藏区'}">${page.pinned ? '⭐ 已置顶' : '☆ 置顶'}</button>
+          <button type="button" class="aw-mb-action-link" data-aw-mb-pin="${escMb(page.name)}" title="${page.pinned ? '从置顶区移出' : '置顶到扉页收藏区'}">${page.pinned ? '★ 已置顶' : '☆ 置顶'}</button>
+          ${tearCtrlHtml}
           <span class="aw-mb-pill">${escMb(tierLbl)}</span>
         </span>
       </div>
       <div class="aw-mb-stamp">
-        <span>★ ${escMb(stampText)}</span>
+        <span>★ ${escMb(stampText)}${pageMeta.st.hasCustom ? ' <span class="aw-mb-pill" title="该页拥有独立纸页/字体/底图设置">✦ 独立纸页</span>' : ''}</span>
         <span style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">
-          ${activeShare ? `<span class="aw-mb-pill" data-aw-mb-sharestatus="${escMb(page.name)}">✅ 已启用递送(${activeShare.mode === 'image' ? '快照+文字' : '纯文字'})</span><button type="button" class="aw-mb-action-link" data-aw-mb-sharecancel="${escMb(page.name)}">取消启用</button>` : ''}
+          ${activeShare ? `<span class="aw-mb-pill" data-aw-mb-sharestatus="${escMb(page.name)}">✓ 已启用递送(${activeShare.mode === 'image' ? '快照+文字' : '纯文字'})</span><button type="button" class="aw-mb-action-link" data-aw-mb-sharecancel="${escMb(page.name)}">取消启用</button>` : ''}
           <span data-aw-mb-saved="${escMb(page.name)}" style="opacity:0.74">${savedMark}</span>
         </span>
       </div>
@@ -5445,19 +5777,19 @@ function createMemoBookController(host, options) {
         <button type="button" class="aw-mb-action-link" data-aw-mb-cap="chars:${escMb(page.name)}" title="从角色管理器导入此刻在场角色与心绪">＋ 在场人物</button>
         <button type="button" class="aw-mb-action-link" data-aw-mb-cap="snippet:${escMb(page.name)}" title="摘录当前正文里的对话或环境独白">＋ 正文独白</button>
         <button type="button" class="aw-mb-action-link" data-aw-mb-cap="stamp:${escMb(page.name)}" title="在文末落款当前年份日期与地点">＋ 落款</button>
-        <button type="button" class="aw-mb-action-link ${activeShare ? 'aw-mb-action-link--armed' : 'aw-mb-action-link--share'}" data-aw-mb-sharemenu="${escMb(page.name)}" title="${activeShare ? '当前已启用下轮递送，点击可切换模式或取消启用' : '将这一页手账在下一轮对话递给正文角色看'}">${activeShare ? `✅ 已启用(${activeShare.mode === 'image' ? '快照+文字' : '纯文字'})` : '📨 递给角色看'}</button>
+        <button type="button" class="aw-mb-action-link ${activeShare ? 'aw-mb-action-link--armed' : 'aw-mb-action-link--share'}" data-aw-mb-sharemenu="${escMb(page.name)}" title="${activeShare ? '当前已启用下轮递送，点击可切换模式或取消启用' : '将这一页手账在下一轮对话递给正文角色看'}">${activeShare ? `✓ 已启用(${activeShare.mode === 'image' ? '快照+文字' : '纯文字'})` : '✦ 递给角色看'}</button>
       </div>
       ${isShareMenuOpen ? `<div class="aw-mb-share-box" data-aw-mb-sharebox="${escMb(page.name)}">
         ${activeShare ? `<div class="aw-mb-share-armed-bar">
-          <span>✅ 本页已启用下轮递送（${activeShare.mode === 'image' ? '快照+文字对照' : '纯文字'}，重复点只覆盖不叠加）</span>
-          <button type="button" class="aw-mb-action-link" data-aw-mb-sharecancel="${escMb(page.name)}">✖ 取消启用</button>
+          <span>✓ 本页已启用下轮递送（${activeShare.mode === 'image' ? '快照+文字对照' : '纯文字'}，重复点只覆盖不叠加）</span>
+          <button type="button" class="aw-mb-action-link" data-aw-mb-sharecancel="${escMb(page.name)}">✕ 取消启用</button>
         </div>` : ''}
         <div class="aw-mb-share-btns">
-          <button type="button" class="aw-mb-btn-solid" data-aw-mb-sharetext="${escMb(page.name)}">📝 ${activeShare && activeShare.mode === 'text' ? '更新文字递送' : '仅传这页文字'}（${shareStats.charCount}字 · 约${shareStats.totalTextModeTokens} Tokens）</button>
-          <button type="button" class="aw-mb-action-link aw-mb-action-link--share" data-aw-mb-shareimg="${escMb(page.name)}">📸 ${activeShare && activeShare.mode === 'image' ? '重拍快照+文字' : '拍这页快照+文字给AI看'}</button>
+          <button type="button" class="aw-mb-btn-solid" data-aw-mb-sharetext="${escMb(page.name)}">${activeShare && activeShare.mode === 'text' ? '更新文字递送' : '仅传这页文字'}（${shareStats.charCount}字 · 约${shareStats.totalTextModeTokens} Tokens）</button>
+          <button type="button" class="aw-mb-action-link aw-mb-action-link--share" data-aw-mb-shareimg="${escMb(page.name)}">${activeShare && activeShare.mode === 'image' ? '重拍快照+文字' : '拍这页快照+文字给AI看'}</button>
           <button type="button" class="aw-mb-action-link" data-aw-mb-shareclose="1">收起</button>
         </div>
-        <div class="aw-mb-share-note">📊 动态估算：本页手写共 <b>${shareStats.charCount} 字</b> — <b>纯文字</b>本轮约耗 <b>${shareStats.totalTextModeTokens} Tokens</b>（静默后置，不占输入框）；<b>拍快照+附文字</b>会同时把整页表情拼贴截成 PNG 挂进发图栏（图片约 260~990 Tokens）并附带文字原文（+${shareStats.totalImgCompanionTokens} Tokens，防止贴图/贴纸挡住文字让 AI 看不清）；两者发完本轮均自动卸下。<br><i>（记得在故事里铺垫一下翻开手账递过去哦~）</i></div>
+        <div class="aw-mb-share-note">动态估算：本页手写共 <b>${shareStats.charCount} 字</b> — <b>纯文字</b>本轮约耗 <b>${shareStats.totalTextModeTokens} Tokens</b>（静默后置，不占输入框）；<b>拍快照+附文字</b>会同时把整页表情拼贴截成 PNG 挂进发图栏（图片约 260~990 Tokens）并附带文字原文（+${shareStats.totalImgCompanionTokens} Tokens，防止贴图/贴纸挡住文字让 AI 看不清）；两者发完本轮均自动卸下。<br><i>（记得在故事里铺垫一下翻开手账递过去哦~）</i></div>
       </div>` : ''}
       <textarea class="aw-mb-paper" data-aw-mb-name="${escMb(page.name)}" placeholder="第一行可写日期与在场同行，慢慢写下这一刻的故事、心事或拾取本轮剧情……">${escMb(page.note)}</textarea>
       ${isLeft
@@ -5587,7 +5919,7 @@ function createMemoBookController(host, options) {
       ctx.font = `700 28px ${fontStack}`;
       ctx.textBaseline = 'top';
       ctx.textAlign = 'left';
-      const titleStr = `天象手札 · ${page.name || ''}`;
+      const titleStr = page.originTitle ? `📖 ${page.originTitle} · ${page.name || ''}` : `天象手札 · ${page.name || ''}`;
       ctx.fillText(titleStr, 44, 38);
 
       const tierLbl = MB_TIER_LABELS[page.tier] || '天象';
@@ -5840,6 +6172,35 @@ function createMemoBookController(host, options) {
     };
   }
 
+  function setPanelDragGhost(modal, active) {
+    const fp = modal && modal.querySelector ? modal.querySelector('[data-aw-mb-panel]') : null;
+    if (!fp || !fp.classList) return;
+    if (active) fp.classList.add('aw-mb-float-panel--ghost');
+    else fp.classList.remove('aw-mb-float-panel--ghost');
+  }
+
+  function pickPanelSafeSpawnCoords(modal, targetKey, stickersList) {
+    const sameList = (stickersList || []).filter(s => s && s.target === targetKey);
+    const n = sameList.length;
+    let minSafeY = MB.panelOpen ? 62 : 24;
+    if (MB.panelOpen && modal && modal.querySelector) {
+      try {
+        const panelEl = modal.querySelector('[data-aw-mb-panel]');
+        const dropEl = modal.querySelector(`[data-aw-mb-drop="${targetKey}"]`);
+        const pRect = panelEl && typeof panelEl.getBoundingClientRect === 'function' ? panelEl.getBoundingClientRect() : null;
+        const hRect = dropEl && typeof dropEl.getBoundingClientRect === 'function' ? dropEl.getBoundingClientRect() : null;
+        if (pRect && hRect && hRect.height > 40 && pRect.bottom > hRect.top) {
+          const pct = Math.ceil(((pRect.bottom - hRect.top) / hRect.height) * 100) + 8;
+          minSafeY = Math.max(58, Math.min(84, pct));
+        }
+      } catch (e) { /* ignore */ }
+    }
+    return {
+      xPct: Math.max(16, Math.min(84, 74 - (n % 4) * 16)),
+      yPct: Math.min(86, minSafeY + Math.floor(n / 4) * 13)
+    };
+  }
+
   function wireStickerInteractions(modal, doc) {
     const getPoint = ev => (ev && ev.touches && ev.touches[0]) || ev || {};
 
@@ -5887,7 +6248,7 @@ function createMemoBookController(host, options) {
       knob.ontouchstart = startRot;
     });
 
-    // 2. Diagonal Corner Resize Handle (font/image scale freely without cramped limits)
+    // 2. Unified Single Corner Resize Handle (↘): stretches width (dx), height (dy), or diagonal scale together
     modal.querySelectorAll('[data-aw-mb-stksize]').forEach(grip => {
       const startResize = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
@@ -5901,20 +6262,34 @@ function createMemoBookController(host, options) {
         const pt0 = getPoint(ev);
         const sx = Number(pt0.clientX) || 0;
         const sy = Number(pt0.clientY) || 0;
+        const rect = typeof stEl.getBoundingClientRect === 'function' ? stEl.getBoundingClientRect() : null;
         const isImg = found.kind === 'image';
-        const minSz = isImg ? 24 : 10;
-        const maxSz = isImg ? 480 : 140;
-        const startSz = found.size || (isImg ? 88 : 28);
-        let latestSz = startSz;
+        const isTxt = found.kind === 'text';
+        const baseSz = found.size || (isImg ? 88 : 28);
+        const baseW = isImg ? (found.size || 88) : (found.boxW > 0 ? found.boxW : Math.round((rect && rect.width) || 180));
+        const baseH = found.boxH > 0 ? found.boxH : Math.round((rect && rect.height) || (isImg ? 88 : 54));
+        let latestSz = baseSz;
+        let latestW = baseW;
+        let latestH = baseH;
 
         const onMove = mv => {
           const pt = getPoint(mv);
           const dx = (Number(pt.clientX) || sx) - sx;
           const dy = (Number(pt.clientY) || sy) - sy;
-          const delta = isImg ? (dx + dy) * 0.7 : (dx + dy) * 0.38;
-          latestSz = Math.max(minSz, Math.min(maxSz, Math.round(startSz + delta)));
-          if (isImg) stEl.style.width = `${latestSz}px`;
-          else stEl.style.fontSize = `${latestSz}px`;
+          if (isImg) {
+            latestW = Math.max(24, Math.min(520, Math.round(baseW + dx * 1.8)));
+            latestH = Math.max(24, Math.min(520, Math.round(baseH + dy * 1.8)));
+            stEl.style.width = `${latestW}px`;
+            stEl.style.height = `${latestH}px`;
+          } else if (isTxt) {
+            latestW = Math.max(48, Math.min(560, Math.round(baseW + dx * 1.8)));
+            latestH = Math.max(20, Math.min(420, Math.round(baseH + dy * 1.8)));
+            stEl.style.width = `${latestW}px`;
+            stEl.style.minHeight = `${latestH}px`;
+          } else {
+            latestSz = Math.max(8, Math.min(160, Math.round(baseSz + (dx + dy) * 0.42)));
+            stEl.style.fontSize = `${latestSz}px`;
+          }
         };
         const onUp = () => {
           if (typeof doc.removeEventListener === 'function') {
@@ -5923,7 +6298,10 @@ function createMemoBookController(host, options) {
             doc.removeEventListener('touchmove', onMove);
             doc.removeEventListener('touchend', onUp);
           }
-          upsertMemoSticker(host, Object.assign({}, found, { size: latestSz }));
+          const patch = isImg
+            ? { size: latestW, boxH: latestH }
+            : (isTxt ? { boxW: latestW, boxH: latestH } : { size: latestSz });
+          upsertMemoSticker(host, Object.assign({}, found, patch));
           renderBook();
         };
         if (typeof doc.addEventListener === 'function') {
@@ -5937,96 +6315,7 @@ function createMemoBookController(host, options) {
       grip.ontouchstart = startResize;
     });
 
-    // 2b. Horizontal Width Drag Handle (↔) — freely widen/narrow wrap width
-    modal.querySelectorAll('[data-aw-mb-stkw]').forEach(grip => {
-      const startW = ev => {
-        if (ev && ev.stopPropagation) ev.stopPropagation();
-        if (ev && ev.preventDefault) ev.preventDefault();
-        const stId = grip.getAttribute('data-aw-mb-stkw');
-        const stEl = grip.parentElement;
-        if (!stId || !stEl) return;
-        const curMemo = loadMemoBook(host);
-        const found = (curMemo.stickers || []).find(x => x.id === stId);
-        if (!found) return;
-        const pt0 = getPoint(ev);
-        const sx = Number(pt0.clientX) || 0;
-        const rect = typeof stEl.getBoundingClientRect === 'function' ? stEl.getBoundingClientRect() : null;
-        const isImg = found.kind === 'image';
-        const baseW = isImg ? (found.size || 88) : (found.boxW > 0 ? found.boxW : Math.round((rect && rect.width) || 180));
-        let latestW = baseW;
-        const onMove = mv => {
-          const pt = getPoint(mv);
-          const dx = (Number(pt.clientX) || sx) - sx;
-          latestW = Math.max(isImg ? 24 : 60, Math.min(isImg ? 480 : 540, Math.round(baseW + dx * 2)));
-          stEl.style.width = `${latestW}px`;
-        };
-        const onUp = () => {
-          if (typeof doc.removeEventListener === 'function') {
-            doc.removeEventListener('mousemove', onMove);
-            doc.removeEventListener('mouseup', onUp);
-            doc.removeEventListener('touchmove', onMove);
-            doc.removeEventListener('touchend', onUp);
-          }
-          upsertMemoSticker(host, isImg ? Object.assign({}, found, { size: latestW }) : Object.assign({}, found, { boxW: latestW }));
-          renderBook();
-        };
-        if (typeof doc.addEventListener === 'function') {
-          doc.addEventListener('mousemove', onMove);
-          doc.addEventListener('mouseup', onUp);
-          doc.addEventListener('touchmove', onMove);
-          doc.addEventListener('touchend', onUp);
-        }
-      };
-      grip.onmousedown = startW;
-      grip.ontouchstart = startW;
-    });
-
-    // 2c. Vertical Height Drag Handle (↕) — stretch height freely
-    modal.querySelectorAll('[data-aw-mb-stkh]').forEach(grip => {
-      const startH = ev => {
-        if (ev && ev.stopPropagation) ev.stopPropagation();
-        if (ev && ev.preventDefault) ev.preventDefault();
-        const stId = grip.getAttribute('data-aw-mb-stkh');
-        const stEl = grip.parentElement;
-        if (!stId || !stEl) return;
-        const curMemo = loadMemoBook(host);
-        const found = (curMemo.stickers || []).find(x => x.id === stId);
-        if (!found) return;
-        const pt0 = getPoint(ev);
-        const sy = Number(pt0.clientY) || 0;
-        const rect = typeof stEl.getBoundingClientRect === 'function' ? stEl.getBoundingClientRect() : null;
-        const isImg = found.kind === 'image';
-        const baseH = found.boxH > 0 ? found.boxH : Math.round((rect && rect.height) || (isImg ? 88 : 60));
-        let latestH = baseH;
-        const onMove = mv => {
-          const pt = getPoint(mv);
-          const dy = (Number(pt.clientY) || sy) - sy;
-          latestH = Math.max(24, Math.min(isImg ? 480 : 380, Math.round(baseH + dy * 2)));
-          if (isImg) stEl.style.height = `${latestH}px`;
-          else stEl.style.minHeight = `${latestH}px`;
-        };
-        const onUp = () => {
-          if (typeof doc.removeEventListener === 'function') {
-            doc.removeEventListener('mousemove', onMove);
-            doc.removeEventListener('mouseup', onUp);
-            doc.removeEventListener('touchmove', onMove);
-            doc.removeEventListener('touchend', onUp);
-          }
-          upsertMemoSticker(host, Object.assign({}, found, { boxH: latestH }));
-          renderBook();
-        };
-        if (typeof doc.addEventListener === 'function') {
-          doc.addEventListener('mousemove', onMove);
-          doc.addEventListener('mouseup', onUp);
-          doc.addEventListener('touchmove', onMove);
-          doc.addEventListener('touchend', onUp);
-        }
-      };
-      grip.onmousedown = startH;
-      grip.ontouchstart = startH;
-    });
-
-    // 2d. Direct Mini-Toolbar actions for selected sticker (Instant Recolor + A-/A+ + Reset)
+    // 2d. Direct Mini-Toolbar actions for selected sticker (Instant Recolor + A-/A+/Input + Reset)
     modal.querySelectorAll('[data-aw-mb-stkrecolor]').forEach(btn => {
       btn.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
@@ -6066,11 +6355,35 @@ function createMemoBookController(host, options) {
         const delta = Number(spec.slice(sep + 1)) || 0;
         const found = (loadMemoBook(host).stickers || []).find(x => x.id === stId);
         if (found && delta) {
-          const minSz = found.kind === 'image' ? 24 : 10;
-          const maxSz = found.kind === 'image' ? 480 : 140;
+          const minSz = found.kind === 'image' ? 24 : 8;
+          const maxSz = found.kind === 'image' ? 520 : 160;
           const nextSz = Math.max(minSz, Math.min(maxSz, Math.round((found.size || 20) + delta)));
           upsertMemoSticker(host, Object.assign({}, found, { size: nextSz }));
           renderBook();
+        }
+      };
+    });
+    modal.querySelectorAll('[data-aw-mb-stkfsinp]').forEach(inp => {
+      inp.onclick = ev => { if (ev && ev.stopPropagation) ev.stopPropagation(); };
+      inp.onmousedown = ev => { if (ev && ev.stopPropagation) ev.stopPropagation(); };
+      const applyTypedSize = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        const stId = inp.getAttribute('data-aw-mb-stkfsinp');
+        const raw = Number(inp.value);
+        const found = (loadMemoBook(host).stickers || []).find(x => x.id === stId);
+        if (found && isFinite(raw) && raw > 0) {
+          const minSz = found.kind === 'image' ? 24 : 8;
+          const maxSz = found.kind === 'image' ? 520 : 160;
+          const nextSz = Math.max(minSz, Math.min(maxSz, Math.round(raw)));
+          upsertMemoSticker(host, Object.assign({}, found, { size: nextSz }));
+          renderBook();
+        }
+      };
+      inp.onchange = applyTypedSize;
+      inp.onkeydown = ev => {
+        if (ev && ev.key === 'Enter') {
+          if (ev.preventDefault) ev.preventDefault();
+          applyTypedSize(ev);
         }
       };
     });
@@ -6126,6 +6439,7 @@ function createMemoBookController(host, options) {
           const dx = (Number(pt.clientX) || startX) - startX;
           const dy = (Number(pt.clientY) || startY) - startY;
           if (!moved && Math.abs(dx) + Math.abs(dy) < 4) return;
+          if (!moved) setPanelDragGhost(modal, true);
           moved = true;
           latestX = Math.max(4, Math.min(94, (((Number(pt.clientX) || startX) - rect.left) / rect.width) * 100));
           latestY = Math.max(4, Math.min(94, (((Number(pt.clientY) || startY) - rect.top) / rect.height) * 100));
@@ -6133,6 +6447,7 @@ function createMemoBookController(host, options) {
           stEl.style.top = `${latestY.toFixed(1)}%`;
         };
         const onUp = () => {
+          setPanelDragGhost(modal, false);
           if (typeof doc.removeEventListener === 'function') {
             doc.removeEventListener('mousemove', onMove);
             doc.removeEventListener('mouseup', onUp);
@@ -6162,26 +6477,31 @@ function createMemoBookController(host, options) {
       stEl.ontouchstart = startDrag;
     });
 
-    // 5. HTML5 Drag-and-drop from sticker / favorite meme drawer onto pages or jacket
+    // 5. HTML5 Drag-and-drop from sticker / favorite meme drawer onto pages or jacket (with ghost panel fade!)
     modal.querySelectorAll('[data-aw-mb-addstk]').forEach(btn => {
       btn.ondragstart = ev => {
+        setPanelDragGhost(modal, true);
         if (ev && ev.dataTransfer) {
           ev.dataTransfer.setData('text/plain', 'stk:' + (btn.getAttribute('data-aw-mb-addstk') || ''));
         }
       };
+      btn.ondragend = () => setPanelDragGhost(modal, false);
     });
     modal.querySelectorAll('[data-aw-mb-usefav]').forEach(btn => {
       btn.ondragstart = ev => {
+        setPanelDragGhost(modal, true);
         if (ev && ev.dataTransfer) {
           ev.dataTransfer.setData('text/plain', 'fav:' + (btn.getAttribute('data-aw-mb-usefav') || ''));
         }
       };
+      btn.ondragend = () => setPanelDragGhost(modal, false);
     });
     modal.querySelectorAll('[data-aw-mb-drop]').forEach(zone => {
       zone.ondragover = ev => {
         if (ev && ev.preventDefault) ev.preventDefault();
       };
       zone.ondrop = ev => {
+        setPanelDragGhost(modal, false);
         if (!ev || !ev.dataTransfer) return;
         const payload = String(ev.dataTransfer.getData('text/plain') || '');
         if (!payload) return;
@@ -6237,7 +6557,6 @@ function createMemoBookController(host, options) {
     }
     MB.bookModal = modal;
     syncThemeTo(modal, doc);
-    applyBookTypographyAndPaper(modal, doc);
 
     const data = getBookPages();
     const flatPages = [
@@ -6252,6 +6571,12 @@ function createMemoBookController(host, options) {
     const rightIdx = leftIdx + 1;
     const leftPage = flatPages[leftIdx] || null;
     const rightPage = flatPages[rightIdx] || null;
+    const scopeCtx = getStyleScopeContext(leftPage, rightPage, doc);
+    applyBookTypographyAndPaper(modal, doc, scopeCtx.style, [
+      getGlobalStyleObj(),
+      resolvePageStyle(scopeCtx.leftKey),
+      resolvePageStyle(scopeCtx.rightKey)
+    ]);
 
     const snap = typeof opts.getSnapshot === 'function' ? opts.getSnapshot() : null;
     const curReg = snap && snap.currentRegion;
@@ -6273,7 +6598,7 @@ function createMemoBookController(host, options) {
         <button type="button" class="aw-mb-corner-btn ${MB.panelOpen ? 'aw-mb-corner-btn--on' : ''}" data-aw-mb-act="toggle-panel" title="展开/收起手札工具盒（字体/纸纹/贴纸贴图/跨存档同步）">⚙ 工具</button>
         <button type="button" class="aw-mb-corner-btn" data-aw-mb-act="close" title="合上手札">✕</button>
       </div>
-      ${renderFloatingPanelHtml(curPhenom, MB.spreadIdx, maxSpread, favList)}
+      ${renderFloatingPanelHtml(curPhenom, MB.spreadIdx, maxSpread, favList, scopeCtx)}
       <div class="aw-mb-jacket" data-aw-mb-jacket="1">
         <div class="aw-mb-ribbon"></div>
         <div class="aw-mb-spread">
@@ -6285,7 +6610,6 @@ function createMemoBookController(host, options) {
         </div>
       </div>
     </div>`;
-    applyCustomPageBackground(modal);
     modal.style.display = 'flex';
 
     const deskEl = modal.querySelector('[data-aw-mb-desk]');
@@ -6329,13 +6653,13 @@ function createMemoBookController(host, options) {
       const val = String(rawVal || '').trim();
       if (!val) return;
       const targetKey = resolveTargetKey(leftPage, rightPage);
-      const countSame = (stickers || []).filter(s => s.target === targetKey).length;
+      const pos = pickPanelSafeSpawnCoords(modal, targetKey, stickers);
       const st = buildStickerObject(val, {
         label: labelHint,
         target: targetKey,
         color: MB.customTextColor,
-        xPct: Math.max(14, Math.min(86, 76 - (countSame % 4) * 14)),
-        yPct: Math.max(14, Math.min(84, 22 + Math.floor(countSame / 4) * 16)),
+        xPct: pos.xPct,
+        yPct: pos.yPct,
         rot: 0
       });
       placeStickerObj(st);
@@ -6354,7 +6678,8 @@ function createMemoBookController(host, options) {
             compressImageFileToDataUrl(doc, file, dataUrl => {
               if (!dataUrl) return;
               const targetKey = resolveTargetKey(leftPage, rightPage);
-              placeStickerObj(buildStickerObject('', { src: dataUrl, label: '粘贴表情包', target: targetKey, xPct: 72, yPct: 30 }));
+              const pos = pickPanelSafeSpawnCoords(modal, targetKey, stickers);
+              placeStickerObj(buildStickerObject('', { src: dataUrl, label: '粘贴表情包', target: targetKey, xPct: pos.xPct, yPct: pos.yPct }));
             });
             return;
           }
@@ -6405,16 +6730,67 @@ function createMemoBookController(host, options) {
       };
     }
 
+    const updateScopedStyle = (patch, skipRender) => {
+      if (scopeCtx.targetKey === '__global__') {
+        Object.assign(MB, patch);
+      } else {
+        if (!MB.pageStyles || typeof MB.pageStyles !== 'object') MB.pageStyles = {};
+        const curOv = Object.assign({}, MB.pageStyles[scopeCtx.targetKey] || {}, patch);
+        MB.pageStyles[scopeCtx.targetKey] = curOv;
+      }
+      saveBookPrefs(doc);
+      if (!skipRender) renderBook();
+    };
+
+    modal.querySelectorAll('[data-aw-mb-stylescope]').forEach(b => {
+      b.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        const scVal = b.getAttribute('data-aw-mb-stylescope');
+        if (scVal === 'left' || scVal === 'right' || scVal === 'global') {
+          MB.styleScope = scVal;
+          renderBook();
+        }
+      };
+    });
+
+    const applyAllBtn = modal.querySelector('[data-aw-mb-act="style-apply-all"]');
+    if (applyAllBtn) {
+      applyAllBtn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        const stNow = resolvePageStyle(scopeCtx.targetKey);
+        MB.fontId = stNow.fontId;
+        MB.textureId = stNow.textureId;
+        MB.rulingId = stNow.rulingId;
+        MB.fontSize = stNow.fontSize;
+        MB.customFontName = stNow.customFontName || '';
+        MB.customFontSrc = stNow.customFontSrc || '';
+        MB.customBgSrc = stNow.customBgSrc || '';
+        MB.customBgMode = stNow.customBgMode || 'veil';
+        MB.pageStyles = {};
+        MB.styleScope = 'global';
+        saveBookPrefs(doc);
+        renderBook();
+      };
+    }
+
+    const resetPageBtn = modal.querySelector('[data-aw-mb-act="style-reset-page"]');
+    if (resetPageBtn) {
+      resetPageBtn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        if (MB.pageStyles && scopeCtx.targetKey && MB.pageStyles[scopeCtx.targetKey]) {
+          delete MB.pageStyles[scopeCtx.targetKey];
+          saveBookPrefs(doc);
+        }
+        renderBook();
+      };
+    }
+
     modal.querySelectorAll('[data-aw-mb-font]').forEach(b => {
       b.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         const fid = b.getAttribute('data-aw-mb-font');
         if (fid && MB_FONTS[fid]) {
-          MB.fontId = fid;
-          MB.customFontName = '';
-          MB.customFontSrc = '';
-          saveBookPrefs(doc);
-          renderBook();
+          updateScopedStyle({ fontId: fid, customFontName: '', customFontSrc: '' });
         }
       };
     });
@@ -6424,9 +6800,7 @@ function createMemoBookController(host, options) {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         const tid = b.getAttribute('data-aw-mb-tex');
         if (tid && MB_TEXTURES[tid]) {
-          MB.textureId = tid;
-          saveBookPrefs(doc);
-          renderBook();
+          updateScopedStyle({ textureId: tid });
         }
       };
     });
@@ -6436,18 +6810,14 @@ function createMemoBookController(host, options) {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         const rid = b.getAttribute('data-aw-mb-ruling');
         if (rid && MB_RULINGS[rid]) {
-          MB.rulingId = rid;
-          saveBookPrefs(doc);
-          renderBook();
+          updateScopedStyle({ rulingId: rid });
         }
       };
     });
 
     const applyFontSize = sz => {
       const next = Math.max(11, Math.min(26, Math.round(Number(sz) || 14)));
-      MB.fontSize = next;
-      saveBookPrefs(doc);
-      renderBook();
+      updateScopedStyle({ fontSize: next });
     };
     modal.querySelectorAll('[data-aw-mb-fspreset]').forEach(b => {
       b.onclick = ev => {
@@ -6458,17 +6828,29 @@ function createMemoBookController(host, options) {
     modal.querySelectorAll('[data-aw-mb-fsdelta]').forEach(b => {
       b.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
-        applyFontSize((MB.fontSize || 14) + (Number(b.getAttribute('data-aw-mb-fsdelta')) || 0));
+        const curFs = (scopeCtx.style && scopeCtx.style.fontSize) || 14;
+        applyFontSize(curFs + (Number(b.getAttribute('data-aw-mb-fsdelta')) || 0));
       };
     });
     const fsRange = modal.querySelector('[data-aw-mb-fsrange]');
     if (fsRange) {
       fsRange.oninput = () => {
         const next = Math.max(11, Math.min(26, Math.round(Number(fsRange.value) || 14)));
-        MB.fontSize = next;
+        updateScopedStyle({ fontSize: next }, true);
         const lbl = modal.querySelector('[data-aw-mb-fslbl]');
         if (lbl) lbl.textContent = `${next}px`;
-        applyBookTypographyAndPaper(modal, doc);
+        const liveSt = resolvePageStyle(scopeCtx.targetKey);
+        applyBookTypographyAndPaper(modal, doc, liveSt);
+        if (scopeCtx.targetKey !== '__global__') {
+          const pgEl = modal.querySelector(`[data-aw-mb-drop="${scopeCtx.targetKey}"]`);
+          if (pgEl && pgEl.style) {
+            const lh = Math.max(22, Math.round(next * 2));
+            const t = MB_TEXTURES[liveSt.textureId] || MB_TEXTURES.rough_parchment;
+            pgEl.style.setProperty('--aw-mb-font-size', `${next}px`);
+            pgEl.style.setProperty('--aw-mb-line-h', `${lh}px`);
+            pgEl.style.setProperty('--aw-mb-line-bg', makePageRulingBg(liveSt.rulingId || 'dashed', t.lineStroke, lh));
+          }
+        }
       };
       fsRange.onchange = () => applyFontSize(fsRange.value);
     }
@@ -6481,17 +6863,15 @@ function createMemoBookController(host, options) {
         const raw = String(cfontInp.value || '').trim();
         if (!raw) return;
         if (/^https?:\/\//i.test(raw)) {
-          MB.customFontSrc = raw;
-          if (!MB.customFontName) {
-            const famMatch = raw.match(/[?&]family=([^:&]+)/i);
-            MB.customFontName = famMatch ? decodeURIComponent(famMatch[1]).replace(/\+/g, ' ') : 'AstariaCustomFont';
-          }
+          const famMatch = raw.match(/[?&]family=([^:&]+)/i);
+          const curName = (scopeCtx.style && scopeCtx.style.customFontName) || '';
+          updateScopedStyle({
+            customFontSrc: raw,
+            customFontName: curName || (famMatch ? decodeURIComponent(famMatch[1]).replace(/\+/g, ' ') : 'AstariaCustomFont')
+          });
         } else {
-          MB.customFontName = raw.slice(0, 80);
-          MB.customFontSrc = '';
+          updateScopedStyle({ customFontName: raw.slice(0, 80), customFontSrc: '' });
         }
-        saveBookPrefs(doc);
-        renderBook();
       };
     }
     const pickCfontBtn = modal.querySelector('[data-aw-mb-act="pick-cfont-file"]');
@@ -6510,10 +6890,7 @@ function createMemoBookController(host, options) {
             const dataUrl = String(fr.result || '');
             if (!dataUrl) return;
             const fam = (file.name ? file.name.replace(/\.[^.]+$/, '') : 'ImportedFont').slice(0, 40) || 'ImportedFont';
-            MB.customFontName = fam;
-            MB.customFontSrc = dataUrl;
-            saveBookPrefs(doc);
-            renderBook();
+            updateScopedStyle({ customFontName: fam, customFontSrc: dataUrl });
           };
           fr.readAsDataURL(file);
         };
@@ -6526,10 +6903,7 @@ function createMemoBookController(host, options) {
     if (clearCfontBtn) {
       clearCfontBtn.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
-        MB.customFontName = '';
-        MB.customFontSrc = '';
-        saveBookPrefs(doc);
-        renderBook();
+        updateScopedStyle({ customFontName: '', customFontSrc: '' });
       };
     }
 
@@ -6540,9 +6914,7 @@ function createMemoBookController(host, options) {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         const raw = String(cbgInp.value || '').trim();
         if (/^(?:data:image\/|https?:\/\/|\/)/i.test(raw)) {
-          MB.customBgSrc = raw.slice(0, 600000);
-          saveBookPrefs(doc);
-          renderBook();
+          updateScopedStyle({ customBgSrc: raw.slice(0, 600000) });
         }
       };
     }
@@ -6559,9 +6931,7 @@ function createMemoBookController(host, options) {
           if (!file) return;
           compressImageFileToDataUrl(doc, file, dataUrl => {
             if (!dataUrl) return;
-            MB.customBgSrc = dataUrl;
-            saveBookPrefs(doc);
-            renderBook();
+            updateScopedStyle({ customBgSrc: dataUrl });
           }, 960);
         };
         (doc.body || doc.documentElement).appendChild(inp);
@@ -6574,9 +6944,7 @@ function createMemoBookController(host, options) {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         const mode = b.getAttribute('data-aw-mb-bgmode');
         if (mode === 'veil' || mode === 'clear' || mode === 'tile') {
-          MB.customBgMode = mode;
-          saveBookPrefs(doc);
-          renderBook();
+          updateScopedStyle({ customBgMode: mode });
         }
       };
     });
@@ -6584,9 +6952,7 @@ function createMemoBookController(host, options) {
     if (clearCbgBtn) {
       clearCbgBtn.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
-        MB.customBgSrc = '';
-        saveBookPrefs(doc);
-        renderBook();
+        updateScopedStyle({ customBgSrc: '' });
       };
     }
 
@@ -6652,11 +7018,12 @@ function createMemoBookController(host, options) {
             const lbl = file.name ? file.name.replace(/\.[^.]+$/, '').slice(0, 18) : '常用表情包';
             const savedFav = addFavoriteMeme(host, dataUrl, lbl);
             const targetKey = resolveTargetKey(leftPage, rightPage);
+            const pos = pickPanelSafeSpawnCoords(modal, targetKey, stickers);
             MB.stickerCat = 'fav';
             if (savedFav) {
-              placeStickerObj(buildStickerObject('', { favId: savedFav.id, label: savedFav.label, target: targetKey, xPct: 72, yPct: 30 }));
+              placeStickerObj(buildStickerObject('', { favId: savedFav.id, label: savedFav.label, target: targetKey, xPct: pos.xPct, yPct: pos.yPct }));
             } else {
-              placeStickerObj(buildStickerObject('', { src: dataUrl, label: lbl, target: targetKey, xPct: 72, yPct: 30 }));
+              placeStickerObj(buildStickerObject('', { src: dataUrl, label: lbl, target: targetKey, xPct: pos.xPct, yPct: pos.yPct }));
             }
           });
         };
@@ -6685,13 +7052,13 @@ function createMemoBookController(host, options) {
         const fv = loadFavoriteMemes(host).find(x => x.id === fid);
         if (!fv) return;
         const targetKey = resolveTargetKey(leftPage, rightPage);
-        const countSame = (stickers || []).filter(s => s.target === targetKey).length;
+        const pos = pickPanelSafeSpawnCoords(modal, targetKey, stickers);
         placeStickerObj(buildStickerObject('', {
           favId: fv.id,
           label: fv.label,
           target: targetKey,
-          xPct: Math.max(14, Math.min(86, 74 - (countSame % 4) * 14)),
-          yPct: Math.max(14, Math.min(84, 24 + Math.floor(countSame / 4) * 16))
+          xPct: pos.xPct,
+          yPct: pos.yPct
         }));
       };
     });
@@ -6871,6 +7238,82 @@ function createMemoBookController(host, options) {
         renderBook();
       };
     }
+
+    const inboxBtn = modal.querySelector('[data-aw-mb-act="toggle-inbox"]');
+    if (inboxBtn) {
+      inboxBtn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        MB.inboxOpen = !MB.inboxOpen;
+        renderBook();
+      };
+    }
+
+    const clearInboxBtn = modal.querySelector('[data-aw-mb-act="clear-inbox"]');
+    if (clearInboxBtn) {
+      clearInboxBtn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        clearInboxPapers(host);
+        renderBook();
+      };
+    }
+
+    modal.querySelectorAll('[data-aw-mb-claiminbox]').forEach(b => {
+      b.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        const id = b.getAttribute('data-aw-mb-claiminbox') || '';
+        const res = claimInboxPaper(host, id);
+        if (res && res.pageName) {
+          jumpToTerm(res.pageName);
+        } else {
+          renderBook();
+        }
+      };
+    });
+
+    modal.querySelectorAll('[data-aw-mb-dropinbox]').forEach(b => {
+      b.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        const id = b.getAttribute('data-aw-mb-dropinbox') || '';
+        dismissInboxPaper(host, id);
+        renderBook();
+      };
+    });
+
+    modal.querySelectorAll('[data-aw-mb-tear]').forEach(b => {
+      b.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        MB.confirmTearTerm = b.getAttribute('data-aw-mb-tear') || '';
+        renderBook();
+      };
+    });
+
+    modal.querySelectorAll('[data-aw-mb-tearcancel]').forEach(b => {
+      b.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        MB.confirmTearTerm = '';
+        renderBook();
+      };
+    });
+
+    modal.querySelectorAll('[data-aw-mb-tearconfirm]').forEach(b => {
+      b.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        const nm = b.getAttribute('data-aw-mb-tearconfirm') || '';
+        MB.confirmTearTerm = '';
+        if (nm) {
+          const shareNow = loadMemoShare(host);
+          if (shareNow && shareNow.active && shareNow.name === nm) {
+            clearMemoShare(host);
+            if (typeof opts.onMemoShareChanged === 'function') opts.onMemoShareChanged();
+            syncShareToast();
+            syncChatBarShareBadge(MB.chatBtn);
+          }
+          tearMemoPage(host, nm);
+          if (MB.focusTermName === nm) MB.focusTermName = '';
+        }
+        renderBook();
+      };
+    });
 
     modal.querySelectorAll('[data-aw-mb-grpedit]').forEach(b => {
       b.onclick = ev => {
@@ -7094,14 +7537,15 @@ function createMemoBookController(host, options) {
         loadFavoriteMemes(host).forEach(f => { freshFavMap[f.id] = f.src; });
         const snapName = `${sanitizeFilename(nm)}_手账快照.png`;
 
+        const pageSt = resolvePageStyle(nm);
         renderMemoPageSnapshotBlob(doc, pageObj, curMemo.stickers || [], freshFavMap, {
-          fontId: MB.fontId,
-          textureId: MB.textureId,
-          rulingId: MB.rulingId,
-          fontSize: MB.fontSize,
-          customFontStack: getActiveFontStack(),
-          customBgSrc: MB.customBgSrc,
-          customBgMode: MB.customBgMode,
+          fontId: pageSt.fontId,
+          textureId: pageSt.textureId,
+          rulingId: pageSt.rulingId,
+          fontSize: pageSt.fontSize,
+          customFontStack: getActiveFontStack(pageSt),
+          customBgSrc: pageSt.customBgSrc,
+          customBgMode: pageSt.customBgMode,
           pageNum
         }).then(blob => {
           setMemoShare(host, {
@@ -7366,13 +7810,14 @@ function createMemoBookController(host, options) {
     }
   }
 
-  function notifyNewUnlock(names) {
+  function notifyNewUnlock(names, grantedPages) {
     if (!isEnabled() || !Array.isArray(names) || !names.length) return;
     const doc = MB.doc || findHostDoc();
     if (!doc) return;
     MB.doc = doc;
     ensureMemoBookStyles(doc);
     const targetName = names[0];
+    const openPageKey = (Array.isArray(grantedPages) && grantedPages[0]) ? grantedPages[0] : targetName;
     let toast = MB.toastEl && MB.toastEl.isConnected ? MB.toastEl : doc.getElementById('__aw_memo_toast__');
     if (!toast) {
       toast = doc.createElement('div');
@@ -7384,7 +7829,7 @@ function createMemoBookController(host, options) {
     MB.toastKind = 'unlock';
     syncThemeTo(toast, doc);
     const extra = names.length > 1 ? ` 等 ${names.length} 项` : '';
-    toast.innerHTML = `<div class="aw-mb-toast-body" style="align-items:center;flex-wrap:wrap"><span>📓 新收录「<b>${escMb(targetName)}</b>」${extra}，要拾取此刻见闻写入手札吗？</span>
+    toast.innerHTML = `<div class="aw-mb-toast-body" style="align-items:center;flex-wrap:wrap"><span>📓 新收录「<b>${escMb(targetName)}</b>」${extra}，已为你递来新纸页，要写入手札吗？</span>
       <button type="button" class="aw-mb-action-link" data-aw-mt-open="1">打开手札</button>
       <button type="button" style="background:transparent;border:none;cursor:pointer;opacity:0.65;color:inherit;font-size:12px" data-aw-mt-close="1">✕</button></div>`;
     toast.style.display = 'flex';
@@ -7394,7 +7839,7 @@ function createMemoBookController(host, options) {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         toast.style.display = 'none';
         MB.toastKind = '';
-        openBook(targetName);
+        openBook(openPageKey);
       };
     }
     const closeBtn = toast.querySelector('[data-aw-mt-close]');
@@ -9152,6 +9597,7 @@ function createMapUiController(host, options) {
     modTextFloat: true,
     modCodexEntry: true,
     modMemoBook: true,
+    cdnStatusMsg: '',
     _lastCxFilterSig: '',
     devForm: null,
     showMageTuner: false,
@@ -9532,7 +9978,7 @@ function createMapUiController(host, options) {
     return null;
   }
 
-  const STYLE_VER = '1.3.1';
+  const STYLE_VER = '1.3.2';
 
   function ensureStyles(doc) {
     if (!doc) return;
@@ -10428,7 +10874,11 @@ function createMapUiController(host, options) {
       return;
     }
     mp.style.display = 'block';
-    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.modCodexEntry}|${UI.modMemoBook}`;
+    const cdnCfg = typeof opts.getCdnConfig === 'function'
+      ? opts.getCdnConfig()
+      : { enabled: false, repo: '', targetVersion: opts.scriptVersion || '1.3.2', activeVersion: opts.scriptVersion || '1.3.2' };
+    const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || '1.3.2');
+    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.modCodexEntry}|${UI.modMemoBook}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}`;
     if (!forceRebuild && mp._awKey === key) return;
     mp._awKey = key;
 
@@ -10446,6 +10896,22 @@ function createMapUiController(host, options) {
         <button type="button" class="aw-mod-toggle ${on ? 'aw-mod-toggle--on' : ''}" data-aw-mod="${id}">${on ? '已开启' : '已关闭'}</button>
       </div>`;
     });
+    html += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:5px;margin-top:4px;padding-top:7px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
+        <span class="aw-mod-name">✦ 云端热更新 (jsDelivr)</span>
+        <span style="font-size:10px;opacity:0.75">当前内核 v${esc(curVer)}</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
+        <label style="font-size:10px;opacity:0.8">版本号</label>
+        <input type="text" class="aw-codex-search" style="width:76px;flex:0 0 auto;padding:2px 6px;font-size:10.5px" data-aw-cdn-ver="1" value="${esc(cdnCfg.targetVersion || curVer)}" placeholder="1.3.2">
+        <input type="text" class="aw-codex-search" style="flex:1;min-width:118px;padding:2px 6px;font-size:10.5px" data-aw-cdn-repo="1" value="${esc(cdnCfg.repo || '')}" placeholder="GitHub仓库: 用户名/astaria-weather">
+      </div>
+      <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
+        <button type="button" class="aw-mod-toggle aw-mod-toggle--on" data-aw-cdn-apply="1">保存版本并热更</button>
+        <button type="button" class="aw-mod-toggle" data-aw-cdn-local="1">${cdnCfg.enabled ? '切回内置离线版' : '当前：内置离线'}</button>
+      </div>
+      <div class="aw-mod-desc" data-aw-cdn-status="1">${esc(UI.cdnStatusMsg || (cdnCfg.enabled && cdnCfg.repo ? `已启用 jsDelivr 追踪 ${cdnCfg.repo}@${cdnCfg.targetVersion}，改版本号点热更即可` : '填写发布仓库并改版本号后，即可不重新导入脚本直接拉取新版'))}</div>
+    </div>`;
     html += '<div class="aw-note-muted" style="margin-top:6px;padding-top:5px;border-top:1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent);font-size:10px">✦ 底层天气演算、&lt;weather_current&gt; 注入与 &lt;tp&gt; 同步永久静默运行，不受界面开关影响。</div>';
     mp.innerHTML = html;
 
@@ -10455,6 +10921,45 @@ function createMapUiController(host, options) {
         ev.stopPropagation();
         UI.modulesOpen = false;
         renderToolbar();
+        renderModulesPop(true);
+      };
+    }
+    const verInp = mp.querySelector('[data-aw-cdn-ver]');
+    const repoInp = mp.querySelector('[data-aw-cdn-repo]');
+    if (verInp) verInp.onclick = ev => ev.stopPropagation();
+    if (repoInp) repoInp.onclick = ev => ev.stopPropagation();
+    const applyCdnBtn = mp.querySelector('[data-aw-cdn-apply]');
+    if (applyCdnBtn) {
+      applyCdnBtn.onclick = async ev => {
+        ev.stopPropagation();
+        const ver = verInp ? String(verInp.value || '').trim() : curVer;
+        const repo = repoInp ? String(repoInp.value || '').trim() : '';
+        if (!repo || !repo.includes('/')) {
+          UI.cdnStatusMsg = '请先填写「用户名/仓库名」后再开启云端热更';
+          renderModulesPop(true);
+          return;
+        }
+        UI.cdnStatusMsg = `正在从 jsDelivr 拉取 ${ver || curVer}...`;
+        renderModulesPop(true);
+        if (typeof opts.applyCdnUpdate === 'function') {
+          try {
+            const res = await opts.applyCdnUpdate({ enabled: true, repo, targetVersion: ver || curVer });
+            UI.cdnStatusMsg = (res && res.message) ? res.message : '已完成热更新检查';
+          } catch (e) {
+            UI.cdnStatusMsg = '拉取失败：' + (e && e.message ? e.message : '网络或版本号有误');
+          }
+          renderModulesPop(true);
+        }
+      };
+    }
+    const localCdnBtn = mp.querySelector('[data-aw-cdn-local]');
+    if (localCdnBtn) {
+      localCdnBtn.onclick = ev => {
+        ev.stopPropagation();
+        if (typeof opts.disableCdnUpdate === 'function') {
+          opts.disableCdnUpdate();
+        }
+        UI.cdnStatusMsg = '已切回本地内置脚本（刷新后不再联网检测）';
         renderModulesPop(true);
       };
     }
@@ -12550,6 +13055,7 @@ function createMapUiController(host, options) {
     UI,
     start,
     notifyUpdated,
+    renderModulesPop,
     openCodexForTerm,
     destroy,
     findMap,
@@ -12562,7 +13068,162 @@ function createMapUiController(host, options) {
 const SEED_KEY = 'astaria_weather_seed';
 const ETERNAL_MODE_KEY = 'astaria_weather_eternal_mode';
 const AUTO_RELOAD_VER_KEY = '__astaria_weather_auto_reloaded_ver__';
-const SCRIPT_VERSION = '1.3.1';
+const CDN_CFG_KEY = '__astaria_weather_cdn_cfg__';
+const SCRIPT_VERSION = '1.3.2';
+const JSDELIVR_HOSTS = ['cdn.jsdelivr.net', 'testingcf.jsdelivr.net'];
+
+function getStorageSafe(host) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  try {
+    if (h.top && h.top.localStorage && typeof h.top.localStorage.getItem === 'function') return h.top.localStorage;
+  } catch (e) { /* ignore */ }
+  try {
+    if (h.localStorage && typeof h.localStorage.getItem === 'function') return h.localStorage;
+  } catch (e) { /* ignore */ }
+  try {
+    if (typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function') return localStorage;
+  } catch (e) { /* ignore */ }
+  return null;
+}
+
+function getDefaultBundleFile() {
+  return (typeof ASTARIA_EDITION !== 'undefined' && ASTARIA_EDITION === 'dev')
+    ? 'dist/astaria-weather.dev.bundle.js'
+    : 'dist/astaria-weather.bundle.js';
+}
+
+function normalizeCdnRepo(raw) {
+  return String(raw || '').trim().replace(/^https?:\/\/(?:github\.com|cdn\.jsdelivr\.net\/gh|testingcf\.jsdelivr\.net\/gh)\//i, '').replace(/^\/+|\/+$/g, '').split('@')[0];
+}
+
+function normalizeCdnRef(ver) {
+  const v = String(ver || '').trim();
+  if (!v) return 'v' + SCRIPT_VERSION;
+  if (/^(main|master|latest)$/i.test(v)) return v.toLowerCase() === 'latest' ? 'main' : v;
+  return v.startsWith('v') ? v : ('v' + v);
+}
+
+function loadCdnConfig(host) {
+  const def = {
+    enabled: false,
+    repo: (host && host.__ASTARIA_DEFAULT_CDN_REPO__) ? normalizeCdnRepo(host.__ASTARIA_DEFAULT_CDN_REPO__) : '',
+    targetVersion: SCRIPT_VERSION,
+    filePath: getDefaultBundleFile()
+  };
+  try {
+    const st = getStorageSafe(host);
+    if (!st) return def;
+    const raw = st.getItem(CDN_CFG_KEY);
+    if (!raw) return def;
+    const obj = JSON.parse(raw);
+    if (!obj || typeof obj !== 'object') return def;
+    return {
+      enabled: Boolean(obj.enabled),
+      repo: normalizeCdnRepo(obj.repo || def.repo),
+      targetVersion: String(obj.targetVersion || def.targetVersion).trim() || def.targetVersion,
+      filePath: String(obj.filePath || def.filePath).replace(/^\/+/, '') || def.filePath
+    };
+  } catch (e) {
+    return def;
+  }
+}
+
+function saveCdnConfig(host, patch) {
+  const prev = loadCdnConfig(host);
+  const next = Object.assign({}, prev, patch || {});
+  next.repo = normalizeCdnRepo(next.repo);
+  next.targetVersion = String(next.targetVersion || SCRIPT_VERSION).trim() || SCRIPT_VERSION;
+  next.filePath = String(next.filePath || getDefaultBundleFile()).replace(/^\/+/, '');
+  try {
+    const st = getStorageSafe(host);
+    if (st && typeof st.setItem === 'function') {
+      st.setItem(CDN_CFG_KEY, JSON.stringify(next));
+    }
+  } catch (e) { /* ignore */ }
+  return next;
+}
+
+function buildJsdelivrUrls(cfg) {
+  const repo = normalizeCdnRepo(cfg && cfg.repo);
+  if (!repo || !repo.includes('/')) return [];
+  const ref = normalizeCdnRef(cfg && cfg.targetVersion);
+  const filePath = String((cfg && cfg.filePath) || getDefaultBundleFile()).replace(/^\/+/, '');
+  return JSDELIVR_HOSTS.map(domain => `https://${domain}/gh/${repo}@${ref}/${filePath}`);
+}
+
+async function fetchAndRunCdnBundle(host, cfg, opts) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const TOP = (() => { try { return h.top || h; } catch (e) { return h; } })();
+  const o = opts || {};
+  const urls = buildJsdelivrUrls(cfg);
+  if (!urls.length) return { ok: false, reason: 'invalid_repo', message: '未配置有效的 GitHub 仓库（格式：用户名/仓库名）' };
+
+  const fetcher = o.fetcher || h.fetch || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
+  if (typeof fetcher !== 'function') return { ok: false, reason: 'no_fetch', message: '当前环境不支持 fetch 网络请求' };
+
+  let lastErr = '';
+  let fetchedCode = '';
+  let fetchedFrom = '';
+  for (const url of urls) {
+    try {
+      const fetchOpts = { cache: 'no-store' };
+      if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+        fetchOpts.signal = AbortSignal.timeout(10000);
+      }
+      const res = await fetcher(url, fetchOpts);
+      if (!res || !res.ok) {
+        lastErr = `HTTP ${(res && res.status) || 'ERR'}`;
+        continue;
+      }
+      const ct = (res.headers && typeof res.headers.get === 'function') ? String(res.headers.get('content-type') || '') : '';
+      if (ct && !/^(application|text)\/(x-)?javascript|text\/plain/i.test(ct)) {
+        lastErr = `MIME 异常(${ct})`;
+        continue;
+      }
+      const txt = typeof res.text === 'function' ? await res.text() : '';
+      if (!txt || txt.length < 80 || /^\s*</.test(txt)) {
+        lastErr = '返回内容非有效 JS 脚本';
+        continue;
+      }
+      fetchedCode = txt;
+      fetchedFrom = url;
+      break;
+    } catch (e) {
+      lastErr = (e && e.message) ? e.message : '网络请求失败';
+    }
+  }
+
+  if (!fetchedCode) {
+    return { ok: false, reason: 'fetch_failed', message: `CDN 节点拉取失败（${lastErr || '请检查仓库名与版本标签'}）` };
+  }
+
+  if (o.dryRunExecutor) {
+    if (typeof TOP.__astariaWeatherTeardown === 'function') {
+      try { TOP.__astariaWeatherTeardown(); } catch (e) { /* ignore */ }
+    }
+    TOP.__ASTARIA_CDN_BOOT_GUARD__ = normalizeCdnRef(cfg && cfg.targetVersion);
+    await o.dryRunExecutor(fetchedCode, fetchedFrom);
+    return { ok: true, url: fetchedFrom, message: `已热更加载 ${normalizeCdnRef(cfg && cfg.targetVersion)}（${fetchedFrom.split('/')[2]}）` };
+  }
+
+  try {
+    TOP.__ASTARIA_CDN_BOOT_GUARD__ = normalizeCdnRef(cfg && cfg.targetVersion);
+    if (typeof TOP.__astariaWeatherTeardown === 'function') {
+      try { TOP.__astariaWeatherTeardown(); } catch (e) { /* ignore */ }
+    }
+    const blob = new Blob([fetchedCode], { type: 'application/javascript;charset=utf-8' });
+    const moduleUrl = URL.createObjectURL(blob);
+    try {
+      await import(moduleUrl);
+    } finally {
+      try { URL.revokeObjectURL(moduleUrl); } catch (e) { /* ignore */ }
+    }
+    return { ok: true, url: fetchedFrom, message: `已从 jsDelivr 热更载入 ${normalizeCdnRef(cfg && cfg.targetVersion)}，无需重导脚本` };
+  } catch (e) {
+    TOP.__ASTARIA_CDN_BOOT_GUARD__ = '';
+    return { ok: false, reason: 'exec_failed', message: `脚本执行失败：${(e && e.message) || '未知错误'}` };
+  }
+}
 
 function scheduleInitialAutoReload(host, opts) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
@@ -12681,6 +13342,12 @@ function scheduleInitialAutoReload(host, opts) {
 function bootAstariaWeather(host) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
   const TOP = (() => { try { return h.top || h; } catch (e) { return h; } })();
+  const instanceToken = {};
+
+  if (typeof TOP.__astariaWeatherTeardown === 'function') {
+    try { TOP.__astariaWeatherTeardown(); } catch (e) { /* ignore */ }
+  }
+  TOP.__astariaActiveToken = instanceToken;
 
   const STATE = {
     catalog: parseLoreEntries([]),
@@ -12692,6 +13359,14 @@ function bootAstariaWeather(host) {
     booted: false,
     lastSlotKey: '',
     busy: false
+  };
+
+  TOP.__astariaWeatherTeardown = () => {
+    try {
+      if (STATE.uiCtrl && typeof STATE.uiCtrl.destroy === 'function') STATE.uiCtrl.destroy();
+      if (STATE.textFloatCtrl && typeof STATE.textFloatCtrl.destroy === 'function') STATE.textFloatCtrl.destroy();
+      if (STATE.memoBookCtrl && typeof STATE.memoBookCtrl.destroy === 'function') STATE.memoBookCtrl.destroy();
+    } catch (e) { /* ignore */ }
   };
 
   function log(...a) {
@@ -12897,9 +13572,9 @@ function bootAstariaWeather(host) {
       const aiTexts = readRecentAssistantMessages(msgId, 1);
       STATE.lastSnapshot = snap;
       saveWeatherToChat(h, msgId, snap);
-      const codexRes = recordCodexFromSnapshot(h, snap, { aiTexts, loreCatalog: STATE.catalog });
+      const codexRes = recordCodexFromSnapshot(h, snap, { aiTexts, loreCatalog: STATE.catalog, msgId });
       if (STATE.booted && codexRes && Array.isArray(codexRes.newlyUnlocked) && codexRes.newlyUnlocked.length && STATE.memoBookCtrl) {
-        STATE.memoBookCtrl.notifyNewUnlock(codexRes.newlyUnlocked);
+        STATE.memoBookCtrl.notifyNewUnlock(codexRes.newlyUnlocked, codexRes.newlyGrantedPages);
       }
       if (STATE.uiCtrl) STATE.uiCtrl.notifyUpdated();
       if (STATE.textFloatCtrl) STATE.textFloatCtrl.scheduleScan(120);
@@ -12916,6 +13591,7 @@ function bootAstariaWeather(host) {
       if (EV.CHAT_CHANGED) {
         try {
           h.eventOn(EV.CHAT_CHANGED, () => {
+            if (TOP.__astariaActiveToken !== instanceToken) return;
             setTimeout(() => { syncLatest(true); }, 80);
             if (STATE.textFloatCtrl) STATE.textFloatCtrl.scheduleScan(300);
           });
@@ -12925,6 +13601,7 @@ function bootAstariaWeather(host) {
         if (EV[k]) {
           try {
             h.eventOn(EV[k], () => {
+              if (TOP.__astariaActiveToken !== instanceToken) return;
               if (k === 'MESSAGE_RECEIVED' && loadMemoShare(h)) {
                 clearMemoShare(h);
               }
@@ -12941,6 +13618,7 @@ function bootAstariaWeather(host) {
         if (EV[k]) {
           try {
             h.eventOn(EV[k], () => {
+              if (TOP.__astariaActiveToken !== instanceToken) return;
               setTimeout(() => { syncLatest(false); }, 60);
               if (STATE.textFloatCtrl) STATE.textFloatCtrl.scheduleScan(240);
             });
@@ -12949,7 +13627,12 @@ function bootAstariaWeather(host) {
       });
       const evSent = EV.MESSAGE_SENT || EV.GENERATION_AFTER_COMMANDS;
       if (evSent) {
-        try { h.eventOn(evSent, () => { syncLatest(true); }); } catch (e) { /* ignore */ }
+        try {
+          h.eventOn(evSent, () => {
+            if (TOP.__astariaActiveToken !== instanceToken) return;
+            syncLatest(true);
+          });
+        } catch (e) { /* ignore */ }
       }
     }
   }
@@ -12987,6 +13670,13 @@ function bootAstariaWeather(host) {
       onOpenMemoBook: (termName) => {
         if (STATE.memoBookCtrl) STATE.memoBookCtrl.openBook(termName);
       },
+      scriptVersion: SCRIPT_VERSION,
+      getCdnConfig: () => loadCdnConfig(h),
+      applyCdnUpdate: async (patch) => {
+        const nextCfg = saveCdnConfig(h, patch);
+        return fetchAndRunCdnBundle(h, nextCfg);
+      },
+      disableCdnUpdate: () => saveCdnConfig(h, { enabled: false }),
       refreshCatalog: () => syncLatest(true),
       onWarn: (e) => log('UI warning:', e && e.message)
     });
@@ -13039,7 +13729,7 @@ function bootAstariaWeather(host) {
 
     try {
       TOP.__astariaWeatherDiag = () => ({
-        version: '1.3.1',
+        version: '1.3.2',
         loreEntriesTotal: STATE.catalog.all.length,
         loreEntriesEnabled: STATE.catalog.enabled.length,
         latestMsgId: getLatestMessageId(),
@@ -13052,15 +13742,27 @@ function bootAstariaWeather(host) {
     } catch (e) { /* ignore */ }
 
     const editionLabel = (typeof ASTARIA_EDITION !== 'undefined' && ASTARIA_EDITION === 'dev') ? ' [开发版]' : '';
-    log(`阿斯塔利亚 · 世界天象预报${editionLabel} v1.3.1（作者：蛋黄鸟派）已启动，已扫描启用天象条目：` + STATE.catalog.enabled.length);
+    log(`阿斯塔利亚 · 世界天象预报${editionLabel} v1.3.2（作者：蛋黄鸟派）已启动，已扫描启用天象条目：` + STATE.catalog.enabled.length);
     scheduleInitialAutoReload(h);
   }
 
-  // Wait until TavernHelper APIs are ready
+  // Wait until TavernHelper APIs are ready, then honor remote jsDelivr version override if configured
   (function waitEnv(retries) {
     if (typeof h.getVariables !== 'function') {
       if (retries > 0) return setTimeout(() => waitEnv(retries - 1), 400);
       log('getVariables 不可用：请在酒馆助手环境中启用本脚本');
+      return;
+    }
+    const cdnCfg = loadCdnConfig(h);
+    const wantRef = normalizeCdnRef(cdnCfg.targetVersion);
+    const curRef = normalizeCdnRef(SCRIPT_VERSION);
+    if (cdnCfg.enabled && cdnCfg.repo && wantRef !== curRef && TOP.__ASTARIA_CDN_BOOT_GUARD__ !== wantRef) {
+      fetchAndRunCdnBundle(h, cdnCfg).then(res => {
+        if (!res || !res.ok) {
+          log('云端版本热更回退内置版：', res && res.message);
+          init();
+        }
+      }).catch(() => init());
       return;
     }
     init();
