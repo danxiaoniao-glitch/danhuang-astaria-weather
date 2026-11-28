@@ -1,0 +1,5906 @@
+// ============================================================
+// 阿斯塔利亚 · 世界天象与全大陆天气预报 v1.1.0
+// 适配《命定之诗与黄昏之歌 v4.3》原版地图与《世界天象拓展》世界书
+// 特性：零悬浮球 · 零正文输出负担 · 零额外API调用 · 0-100三轴气候 · 动态扫描世界书
+// 卸载：在酒馆助手中停用本脚本（可按需删除全局世界书「阿斯塔利亚天象同步」）
+// ============================================================
+(() => {
+  'use strict';
+  const ASTARIA_EDITION = 'player';
+
+// ---- calendar.js ----
+// Astaria 360-day calendar & celestial rhythm calculator
+// Pure module: works identically in Node tests and TavernHelper browser bundle.
+
+const SEASONS = ['初春', '初春', '初春', '盛夏', '盛夏', '盛夏', '金秋', '金秋', '金秋', '寒冬', '寒冬', '寒冬'];
+const MONTH_NAMES = [
+  '苏醒之月', '新芽之月', '风信之月',
+  '辉光之月', '繁盛之月', '旅人之月',
+  '丰收之月', '赤叶之月', '静谧之月',
+  '霜降之月', '长夜之月', '星见之月'
+];
+const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
+
+const PERIODS = [
+  { id: 'morning', label: '晨', startHour: 5, endHour: 10 },
+  { id: 'noon', label: '午', startHour: 11, endHour: 16 },
+  { id: 'dusk', label: '暮', startHour: 17, endHour: 19 },
+  { id: 'night', label: '夜', startHour: 20, endHour: 4 }
+];
+
+const FESTIVALS = {
+  '1-1': '创生之日',
+  '5-1': '夏至祭',
+  '9-1': '慰灵日',
+  '12-21': '冬至夜',
+  '12-30': '神恩日',
+  '12-31': '神恩日'
+};
+
+function periodFromHour(hour) {
+  const h = ((Number(hour) || 0) % 24 + 24) % 24;
+  if (h >= 5 && h <= 10) return 'morning';
+  if (h >= 11 && h <= 16) return 'noon';
+  if (h >= 17 && h <= 19) return 'dusk';
+  return 'night';
+}
+
+function periodLabel(periodId) {
+  const p = PERIODS.find(x => x.id === periodId);
+  return p ? p.label : '午';
+}
+
+function periodIndex(periodId) {
+  const idx = PERIODS.findIndex(x => x.id === periodId);
+  return idx >= 0 ? idx : 1;
+}
+
+/**
+ * Parse Astaria world time string, e.g. "复兴纪元488年-3月-15日-星期一-14:00".
+ * Supports 30-day canonical months and safely clamps/tolerates day=31 if AI writes Gregorian days.
+ */
+function parseWorldTime(raw) {
+  const str = String(raw || '').trim();
+  if (!str) return null;
+  const m = /^(.*?)纪元\s*(\d+)年-(\d{1,2})月-(\d{1,2})日-星期([一二三四五六日天])-(\d{1,2})[:：](\d{2})$/.exec(str);
+  if (!m) return null;
+
+  const era = m[1].trim() || '复兴';
+  const year = Number(m[2]);
+  const month = Number(m[3]);
+  const rawDay = Number(m[4]);
+  const weekdayChar = m[5] === '天' ? '日' : m[5];
+  const hour = Number(m[6]);
+  const minute = Number(m[7]);
+
+  if (![year, month, rawDay, hour, minute].every(Number.isFinite)) return null;
+  if (month < 1 || month > 12 || rawDay < 1 || rawDay > 31 || hour < 0 || hour > 23 || minute < 0 || minute > 59) {
+    return null;
+  }
+
+  // Canonical 30-day calendar index (clamp day 31 onto day 30 slot for 360-day celestial phase alignment)
+  const day = Math.min(30, rawDay);
+  const dayOfYear = (month - 1) * 30 + (day - 1); // 0..359
+  const totalDays = (year - 1) * 360 + dayOfYear;
+  const periodId = periodFromHour(hour);
+  const pIdx = periodIndex(periodId);
+  const totalSlots = totalDays * 4 + pIdx;
+
+  return {
+    raw: str,
+    era,
+    year,
+    month,
+    day: rawDay,
+    canonicalDay: day,
+    weekday: '星期' + weekdayChar,
+    weekdayChar,
+    hour,
+    minute,
+    periodId,
+    periodLabel: periodLabel(periodId),
+    periodIndex: pIdx,
+    season: SEASONS[month - 1],
+    seasonIndex: Math.floor((month - 1) / 3), // 0春 1夏 2秋 3冬
+    monthName: MONTH_NAMES[month - 1],
+    festival: FESTIVALS[`${month}-${rawDay}`] || '',
+    dayOfYear,
+    totalDays,
+    totalSlots
+  };
+}
+
+/**
+ * Advance a parsed date by `deltaDays` in the 360-day Astaria calendar.
+ */
+function addDays(parsed, deltaDays) {
+  if (!parsed) return null;
+  const targetTotalDays = parsed.totalDays + deltaDays;
+  const year = Math.floor(targetTotalDays / 360) + 1;
+  const rem = ((targetTotalDays % 360) + 360) % 360;
+  const month = Math.floor(rem / 30) + 1;
+  const day = (rem % 30) + 1;
+  const curWdIdx = WEEKDAYS.indexOf(parsed.weekdayChar);
+  const nextWdChar = curWdIdx >= 0 ? WEEKDAYS[((curWdIdx + deltaDays) % 7 + 7) % 7] : '一';
+  return {
+    era: parsed.era,
+    year,
+    month,
+    day,
+    canonicalDay: day,
+    weekday: '星期' + nextWdChar,
+    weekdayChar: nextWdChar,
+    hour: parsed.hour,
+    minute: parsed.minute,
+    periodId: parsed.periodId,
+    periodLabel: parsed.periodLabel,
+    periodIndex: parsed.periodIndex,
+    season: SEASONS[month - 1],
+    seasonIndex: Math.floor((month - 1) / 3),
+    monthName: MONTH_NAMES[month - 1],
+    festival: FESTIVALS[`${month}-${day}`] || '',
+    dayOfYear: rem,
+    totalDays: targetTotalDays,
+    totalSlots: targetTotalDays * 4 + parsed.periodIndex
+  };
+}
+
+/**
+ * Compute moon phases, star ring, Tianwei comet & meteor shower, Double Star pendulum, Sky Clock.
+ */
+function getCelestialState(parsed, opts) {
+  if (!parsed) return null;
+  const o = opts || {};
+  const isArctic = Boolean(o.isArctic);
+  const eternalNight = Boolean(o.eternalNight);
+  const { year, month, canonicalDay, rawDay = parsed.day, hour, minute, weekdayChar, totalDays } = parsed;
+
+  // 1. Blue Moon (青月/风月): 30-day cycle; 15-16 full (魔力涨潮), 30 & 1 new (魔力落潮)
+  const bluePhase = (canonicalDay - 1) / 30; // 0 = new moon on day 1, 0.5 = full moon on day 16
+  let blueLabel = '盈凸月';
+  let blueIllum = Math.round((1 - Math.cos(2 * Math.PI * ((canonicalDay - 1) / 29))) * 50);
+  const manaTide = canonicalDay === 15 || canonicalDay === 16;
+  const manaEbb = canonicalDay === 30 || canonicalDay === 1;
+  if (manaEbb) { blueLabel = '新月(朔)'; blueIllum = canonicalDay === 30 ? 3 : 2; }
+  else if (canonicalDay >= 2 && canonicalDay <= 6) { blueLabel = '蛾眉月'; }
+  else if (canonicalDay >= 7 && canonicalDay <= 9) { blueLabel = '上弦月'; }
+  else if (canonicalDay >= 10 && canonicalDay <= 14) { blueLabel = '盈凸月'; }
+  else if (manaTide) { blueLabel = '满月(望)'; blueIllum = 100; }
+  else if (canonicalDay >= 17 && canonicalDay <= 21) { blueLabel = '亏凸月'; }
+  else if (canonicalDay >= 22 && canonicalDay <= 24) { blueLabel = '下弦月'; }
+  else { blueLabel = '残月'; }
+
+  // 2. Silver Moon (银月/霜月): 7/3 = 2.3333 day cycle; Bow & Wings on new/crescent/waning crescent
+  const silverPeriod = 7 / 3;
+  const silverFrac = (((totalDays + 0.35) % silverPeriod) + silverPeriod) % silverPeriod / silverPeriod;
+  const silverIllum = Math.round((1 - Math.cos(2 * Math.PI * silverFrac)) * 50);
+  const bowAndWingsWindow = silverIllum <= 38; // roughly 3-4 alternating nights per week
+  let silverLabel = silverIllum >= 85 ? '满辉' : (silverIllum <= 18 ? '新月隐辉' : (bowAndWingsWindow ? '残/蛾眉(弓与翼)' : '半辉'));
+
+  // 3. Red Moon (赤月/火月): 7/6 = 1.1667 day cycle
+  const redPeriod = 7 / 6;
+  const redFrac = (((totalDays + 0.1) % redPeriod) + redPeriod) % redPeriod / redPeriod;
+  const redIllum = Math.round((1 - Math.cos(2 * Math.PI * redFrac)) * 50);
+  const redLabel = redIllum >= 82 ? '盈辉' : (redIllum <= 20 ? '晦暗' : '半辉');
+
+  // 4. White Night in Arctic (5-6月)
+  const arcticWhiteNight = isArctic && !eternalNight && (month === 5 || month === 6);
+
+  // 5. Star Ring (老银星环): hidden in Arctic (永冻冰原/白港) & during equinoxes (approx 3/15 & 9/15)
+  const nearEquinox = (month === 3 && canonicalDay >= 13 && canonicalDay <= 17) || (month === 9 && canonicalDay >= 13 && canonicalDay <= 17);
+  let ringState = '明亮反射期';
+  if (isArctic) ringState = '极北圈不可见';
+  else if (nearEquinox) ringState = '分点掠射隐没';
+  else if (month >= 4 && month <= 8) ringState = '夏期明亮（星闪活跃）';
+  else ringState = '冬期透光暗淡';
+
+  // 6. Tianwei Comet (天帷星大彗): 8-year cycle anchored at 488 (8n prelude) & 489 (8n+1 return)
+  const mod8 = ((year - 488) % 8 + 8) % 8;
+  let cometStatus = '常规潜行（约半长彗尾）';
+  let cometDaylight = false;
+  let cometPeak = false;
+  if (mod8 === 0) {
+    // 488 prelude year: Mar-Aug all-day visible, Apr brightest (-8.1 mag)
+    if (month >= 3 && month <= 8) {
+      cometDaylight = true;
+      cometPeak = month === 4;
+      cometStatus = month === 4
+        ? '回归前奏最盛（白昼可见·三层巨尾横天）'
+        : '回归前奏（白昼隐约可见·彗尾绵长）';
+    } else {
+      cometStatus = '回归前奏期（晴夜明亮巨彗）';
+    }
+  } else if (mod8 === 1) {
+    // 489 return year: Jun-Nov all-day visible, Oct brightest (-8.9 mag)
+    if (month >= 6 && month <= 11) {
+      cometDaylight = true;
+      cometPeak = month === 10;
+      cometStatus = month === 10
+        ? '大彗回归极盛（白昼耀目·三层巨尾贯穹）'
+        : '大彗回归期（白昼可见·彗尾绚烂）';
+    } else {
+      cometStatus = '大彗回归年（晴夜炽亮巨彗）';
+    }
+  } else if ((mod8 >= 5 && month === 4) || (mod8 >= 2 && mod8 <= 4 && month === 10)) {
+    cometDaylight = true;
+    cometStatus = '常规亮期（半长彗尾·晴日亦辨）';
+  }
+
+  // 7. Tianwei Meteor Shower: Main 4.1-4.10 (peak 4.2-4.4 & 4.8-4.9), Secondary 9.15-10.15 (peak 9.28-10.7, max 10.2)
+  let meteorStatus = '';
+  let meteorPeak = false;
+  if (month === 4 && rawDay >= 1 && rawDay <= 10) {
+    meteorPeak = (rawDay >= 2 && rawDay <= 4) || (rawDay >= 8 && rawDay <= 9);
+    meteorStatus = meteorPeak ? '天帷星主季流星雨·极盛暴雨期' : '天帷星主季流星雨';
+  } else if ((month === 9 && rawDay >= 15) || (month === 10 && rawDay <= 15)) {
+    meteorPeak = (month === 9 && rawDay >= 28) || (month === 10 && rawDay <= 7);
+    meteorStatus = meteorPeak ? '天帷星副季流星雨·高峰期' : '天帷星副季流星雨';
+  }
+
+  // 8. Double Star Pendulum (掩映双星之摆)
+  let doubleStar = '双星并悬';
+  if (weekdayChar === '日') doubleStar = '炽炬星遮掩守望星（日间微明·礼拜日）';
+  else if (weekdayChar === '一' || weekdayChar === '二') doubleStar = '炽炬星居守望星之东';
+  else if (weekdayChar === '三' || weekdayChar === '四') doubleStar = '守望星遮掩炽炬星（蓝红晕彩）';
+  else doubleStar = '炽炬星居守望星之西';
+
+  // 9. Sky Clock (星钟归中): 11:30-12:30 or 23:30-00:30
+  const minsInDay = hour * 60 + minute;
+  const skyClockWindow =
+    (minsInDay >= 11 * 60 + 30 && minsInDay <= 12 * 60 + 30) ||
+    minsInDay >= 23 * 60 + 30 ||
+    minsInDay <= 30;
+
+  return {
+    blueMoon: { label: blueLabel, illum: blueIllum, manaTide, manaEbb },
+    silverMoon: { label: silverLabel, illum: silverIllum, bowAndWingsWindow },
+    redMoon: { label: redLabel, illum: redIllum },
+    ringState,
+    ringVisible: !isArctic && !nearEquinox && !arcticWhiteNight,
+    cometStatus,
+    cometDaylight,
+    cometPeak,
+    meteorStatus,
+    meteorPeak,
+    doubleStar,
+    skyClockWindow,
+    arcticWhiteNight,
+    eternalNight
+  };
+}
+
+// ---- regions.js ----
+// 15 Astaria Meteorological Macro-Regions, Sanctuary Barriers, Micro-Terrain Tags & 11-to-15 Disaster Mapping
+// Pure module: works identically in Node tests and TavernHelper browser bundle.
+
+const REGIONS = [
+  {
+    id: 'exile_frozen',
+    name: '永冻冰原与放逐之地',
+    shortName: '永冻冰原',
+    adminRegions: ['诺斯加德', '阿斯塔利亚'],
+    nx: 0.305,
+    ny: 0.275,
+    climateType: 'arctic',
+    // [spring, summer, autumn, winter] -> [temp, moist, magic] in 0..100
+    seasonal: [
+      [14, 34, 46],
+      [28, 38, 48],
+      [16, 42, 47],
+      [6, 46, 50]
+    ],
+    ringHidden: true,
+    whiteNightRegion: true,
+    coldBias: true,
+    tags: ['arctic', 'snowfield', 'exile', 'ancient_ruin'],
+    keywords: ['永冻冰原', '放逐之地', '绝东关', '血苔原', '废渣山', '毒麦原', '隐风关', '永冻冰港', '北部冻海', '深海大漩涡', '破冰船', '寒渊海峡'],
+    notes: '极北酷寒，星环不可见；5至6月白夜整夜浅暮不见星穹与极光；受白霜之潮直接威胁。'
+  },
+  {
+    id: 'nosgard',
+    name: '诺斯加德联盟',
+    shortName: '诺斯加德',
+    adminRegions: ['诺斯加德'],
+    nx: 0.635,
+    ny: 0.365,
+    climateType: 'subarctic_maritime',
+    seasonal: [
+      [28, 48, 48],
+      [44, 52, 50],
+      [30, 56, 49],
+      [16, 62, 50]
+    ],
+    ringHiddenAreas: ['白港'],
+    whiteNightAreas: ['白港', '长夜之境'],
+    tags: ['arctic_edge', 'coast', 'snowfield', 'forest', 'hotspring'],
+    keywords: ['诺斯加德', '苍白海', '内苍白海', '外苍白海', '白港', '凛风渡', '霜镜港', '雾凇海岸', '白曜城', '云息盆地', '鎏金沃土', '琥珀加德', '灰岩镇', '霜叶之森', '林歌城', '风切半岛', '风切堡', '龙吼堡垒', '长夜之境', '永夜长垣', '挽歌堡', '凛冬大学', '诸王陵寝', '北境内海船', '热泉坊'],
+    notes: '受苍白海调节较冰原温和，冬季多雪与海浩；白港北段属极北圈，星环不可见且盛夏有白夜。'
+  },
+  {
+    id: 'frost_ridge',
+    name: '碎冕冰脊与碧霜寒地',
+    shortName: '碎冕·碧霜',
+    adminRegions: ['诺斯加德', '奥古斯提姆'],
+    nx: 0.510,
+    ny: 0.420,
+    climateType: 'alpine_cold',
+    seasonal: [
+      [26, 46, 46],
+      [42, 48, 48],
+      [28, 50, 47],
+      [15, 58, 48]
+    ],
+    tags: ['mountain', 'snowfield', 'forest', 'cold'],
+    keywords: ['碎冕冰脊', '低语针叶林', '碧霜省', '霜临城', '银溪镇', '圣日镇', '冰峨镇', '雪下小屋', '白石镇', '白石修道院'],
+    notes: '高寒山脊与针叶林过渡带，干冷多风，冬季常有幻日、钻石尘与暴风雪。'
+  },
+  {
+    id: 'augustium',
+    name: '奥古斯提姆帝国腹地',
+    shortName: '帝国腹地',
+    adminRegions: ['奥古斯提姆'],
+    nx: 0.535,
+    ny: 0.565,
+    climateType: 'temperate_plain',
+    seasonal: [
+      [50, 48, 50],
+      [66, 52, 52],
+      [48, 46, 50],
+      [32, 44, 48]
+    ],
+    tags: ['plain', 'city', 'farmland', 'road', 'church', 'forge', 'battlefield'],
+    keywords: ['奥古斯提姆', '艾瑟嘉德', '艾瑟尼亚', '辉光台地', '维里迪斯', '金谷城', '红丘省', '暮林城', '风车镇', '索莱尔', '翠庭城', '渡鸦港', '驰原省', '红叶镇', '铁炉堡', '熔铁城', '帝国'],
+    notes: '四季分明的大陆中心平原，官道与农垦繁盛；沿海渡鸦港偶受海风影响。'
+  },
+  {
+    id: 'bernes_fog',
+    name: '伯伦斯法环与雾晶港',
+    shortName: '伯伦斯·雾晶',
+    adminRegions: ['雾晶港'],
+    nx: 0.678,
+    ny: 0.558,
+    climateType: 'mist_coast',
+    seasonal: [
+      [42, 66, 62],
+      [56, 64, 65],
+      [44, 68, 63],
+      [30, 52, 66]
+    ],
+    tags: ['coast', 'port', 'mist', 'arcane', 'academy'],
+    keywords: ['雾晶港', '伯伦斯', '伯伦斯法环', '伯伦斯枢纽', '汐潮学园区', '照雾台地', '雾晶学院'],
+    notes: '终年多雨雪与三色海雾，唯12月（星见之月）海雾散尽极易见极光；枢纽与雾晶学院受结界庇护。'
+  },
+  {
+    id: 'vania_peaks',
+    name: '神迹群山与梵尼亚',
+    shortName: '梵尼亚云巅',
+    adminRegions: ['梵尼亚'],
+    nx: 0.403,
+    ny: 0.495,
+    climateType: 'high_alpine',
+    seasonal: [
+      [34, 52, 56],
+      [48, 56, 58],
+      [36, 50, 56],
+      [20, 54, 55]
+    ],
+    tags: ['mountain', 'high_altitude', 'cliff', 'cloudsea', 'holy'],
+    keywords: ['梵尼亚', '翼民圣国', '神迹群山', '圣都', '主峰圣域', '穹顶圣域', '群峰地带', '栖羽城', '净羽台', '光砾坪', '曙峰', '月岭', '浴羽屿', '群山空域', '泣歌云海', '泣空遗迹', '艾琉德雷姆', '山脚聚集地', '风切崖'],
+    notes: '高海拔云巅圣域，垂直气候剧烈；雨后破晓黄昏极易生云海云瀑，高空慎防空层错位与乱流。'
+  },
+  {
+    id: 'beast_steppe',
+    name: '兽族大草原',
+    shortName: '兽族大草原',
+    adminRegions: ['兽族联盟'],
+    nx: 0.255,
+    ny: 0.585,
+    climateType: 'steppe',
+    seasonal: [
+      [48, 42, 48],
+      [64, 46, 50],
+      [46, 36, 48],
+      [26, 38, 46]
+    ],
+    tags: ['grassland', 'plain', 'wind', 'steppe'],
+    keywords: ['兽族联盟', '卡拉什利亚斯', '风语草原', '恒风草原', '月隐谷原', '风痕草原', '风信子城', '石蒜城', '鼠族王国', '比比喇泊', '兽爪湖', '葱茵湖', '鹿鸣峡湾', '风泣雪原', '巨熊城', '天霜王国'],
+    notes: '风脉辽阔的长风草海，春多绒风、夏秋警惕旱季火风暴、初冬警惕冻灾封原。'
+  },
+  {
+    id: 'storm_desert',
+    name: '暴风沙漠',
+    shortName: '暴风沙漠',
+    adminRegions: ['兽族联盟'],
+    nx: 0.239,
+    ny: 0.525,
+    climateType: 'storm_desert',
+    seasonal: [
+      [62, 22, 54],
+      [78, 24, 55],
+      [60, 20, 54],
+      [42, 20, 52]
+    ],
+    fiveDayRainRule: true,
+    tags: ['desert', 'wind', 'mineral'],
+    keywords: ['暴风沙漠', '巡天王庭', '巡天巨兽', '啸风沙原', '沉沙砾谷', '巨兽背庭', '晶脉荒丘', '匿泉'],
+    notes: '干燥多烈风与沙尘，严格遵循「每五日必降雨一次」特殊法则；巡天巨兽移步时偶发地动。'
+  },
+  {
+    id: 'dragon_spine',
+    name: '龙脊山脉与冬帷林海',
+    shortName: '龙脊·冬帷',
+    adminRegions: ['兽族联盟'],
+    nx: 0.112,
+    ny: 0.558,
+    climateType: 'volcanic_geothermal',
+    seasonal: [
+      [54, 62, 56],
+      [70, 68, 58],
+      [52, 60, 56],
+      [34, 58, 55]
+    ],
+    tags: ['volcano', 'mountain', 'forest', 'hotspring', 'wetland'],
+    keywords: ['龙脊山脉', '龙眠之地', '冬帷林海', '冬帷林盘', '蒸云腹林', '烬骨谷', '龙眠余烬', '天镜湖', '龙渊京', '蝾螈王朝', '炽岭'],
+    notes: '活火山地热与湿热林海交织，温差大、多蒸汽热雾与暖雪；深处受曜日龙姬眠梦余波影响。'
+  },
+  {
+    id: 'kemosh',
+    name: '克摩什大陆',
+    shortName: '克摩什大陆',
+    adminRegions: ['克摩什大陆'],
+    nx: 0.088,
+    ny: 0.855,
+    climateType: 'dragon_wild',
+    seasonal: [
+      [64, 46, 66],
+      [82, 48, 70],
+      [66, 44, 66],
+      [48, 42, 64]
+    ],
+    tags: ['volcano', 'dragon', 'ash', 'ruin'],
+    keywords: ['克摩什', '巨龙大陆', '龙头大陆', '绝望之巢', '巨龙之井', '尖刺山'],
+    notes: '极西巨龙盘踞之异土，多火山灰与燥热乱流；全大陆唯有此处可见上位奇观「蚀日」。'
+  },
+  {
+    id: 'elven_court',
+    name: '精灵王庭 · 卢森提亚',
+    shortName: '精灵王庭',
+    adminRegions: ['精灵王庭'],
+    nx: 0.205,
+    ny: 0.835,
+    climateType: 'magical_forest_coast',
+    seasonal: [
+      [52, 56, 68],
+      [66, 60, 70],
+      [50, 54, 68],
+      [38, 50, 66]
+    ],
+    tags: ['forest', 'coast', 'arcane', 'fairy', 'cliff'],
+    keywords: ['精灵王庭', '卢森提亚', '卢泰西亚', '艾尔文海姆', '眠根谷', '星辰崖', '烁露林间', '白焰港', '星冕港', '暗澜群岛', '沉月城', '黑方舟', '西部海峡', '北部边境带', '东部山林区', '中央平原区', '南部沿海带', '东南山海区', '曙光瞭望'],
+    notes: '世界树与海洋滋养的丰沛魔力半岛，德鲁伊元素与星穹天象交融极盛，外海暗澜群岛暗流涌动。'
+  },
+  {
+    id: 'endless_trees',
+    name: '无尽树海与瓦伦蒂亚',
+    shortName: '无尽树海',
+    adminRegions: ['无尽树海', '奥古斯提姆'],
+    nx: 0.390,
+    ny: 0.770,
+    climateType: 'rainforest',
+    seasonal: [
+      [52, 78, 62],
+      [64, 84, 65],
+      [52, 76, 62],
+      [42, 70, 60]
+    ],
+    tags: ['rainforest', 'forest', 'river', 'ruin', 'academy'],
+    keywords: ['无尽树海', '瓦伦蒂亚', '诺瓦·瓦伦蒂亚', '诺瓦尔河', '诺瓦尔峡谷', '永寂雷林', '永寂密林', '真菌洼地', '埋骨圣所', '第一前哨站', '黑色据点', '白色据点', '文明哨站', '生态瓶', '臭鱼窝', '无尽地城', '辰钟省', '时钟塔', '迷雾村', '边陲之国'],
+    notes: '受渊脉龙姬影响终年湿冷多雨的巨型魔法雨林；瓦伦蒂亚内城与时钟塔内城有气候结界护持。'
+  },
+  {
+    id: 'wailing_swamp',
+    name: '悲鸣沼泽',
+    shortName: '悲鸣沼泽',
+    adminRegions: ['悲鸣沼泽'],
+    nx: 0.468,
+    ny: 0.848,
+    climateType: 'necrotic_swamp',
+    seasonal: [
+      [46, 74, 58],
+      [58, 76, 60],
+      [44, 72, 58],
+      [34, 68, 56]
+    ],
+    tags: ['swamp', 'undead', 'ruin', 'mist'],
+    keywords: ['悲鸣沼泽', '骸响之都', '伯恩·瑞瑟喃斯', '永夜盟约', '诺克瓦罗斯', '黑沼镇', '龙骨丘陵', '亡灵帝国'],
+    notes: '亡灵死气与阴冷浓雾终年徘徊的南境绝域，雾夜易生冷火鬼火与死霾。'
+  },
+  {
+    id: 'sahra',
+    name: '萨赫拉赤金沙海',
+    shortName: '萨赫拉沙海',
+    adminRegions: ['萨赫拉'],
+    nx: 0.528,
+    ny: 0.735,
+    climateType: 'arid_desert',
+    seasonal: [
+      [70, 14, 44],
+      [90, 10, 46],
+      [74, 16, 45],
+      [52, 18, 44]
+    ],
+    tags: ['desert', 'oasis', 'canyon', 'coast_east'],
+    keywords: ['萨赫拉', '赤金沙海', '绿洲城邦区', '阿兹哈尔', '拜特·纳尔', '拜特纳尔', '达尔·苏克', '达尔苏克', '巴哈尔港', '鹰之山脉', '阿勒穆特', '金蚀荒海', '金砂旱坡'],
+    notes: '烈日炎烤的赤金汪洋，8月进入沙暴高发季；日落岩壁偶现归火石息，夜空星象澄澈。'
+  },
+  {
+    id: 'solentis',
+    name: '索伦蒂斯与碎星群岛',
+    shortName: '索伦蒂斯',
+    adminRegions: ['索伦蒂斯'],
+    nx: 0.695,
+    ny: 0.785,
+    climateType: 'tropical_marine',
+    seasonal: [
+      [60, 58, 54],
+      [76, 68, 56],
+      [62, 60, 55],
+      [48, 52, 52]
+    ],
+    tags: ['coast', 'ocean', 'port', 'island'],
+    keywords: ['索伦蒂斯', '潮汐王座', '漂流环礁', '银月湾', '银帆城', '珍珠湾', '风暴堡', '怒涛海峡', '镇海坝', '琉璃镇', '香氛港', '冲积大平原', '赛瑞利亚', '苍籁剧场', '碎星群岛', '蓝泪岛', '星眠之岛', '落星之岛', '龙角港', '外海岛链', '东海航线', '无尽海', '商船', '魔导客船', '魔导战船'],
+    notes: '温暖繁荣的海洋贸易带，盛夏至初秋沿海谨防台风；潮汐王座内环受深海法阵庇护。'
+  }
+];
+
+const REGION_BY_ID = {};
+REGIONS.forEach(r => { REGION_BY_ID[r.id] = r; });
+
+// Five climate barrier sanctuaries defined in [DLC][天气][世界天象总览]
+const SANCTUARIES = [
+  { name: '雾晶学院结界', pattern: /雾晶学院/, regionId: 'bernes_fog', desc: '学院细雨结界隔绝外界浓毒海雾与严寒暴风' },
+  { name: '瓦伦蒂亚内城', pattern: /瓦伦蒂亚(?!.*外环)|诺瓦·瓦伦蒂亚/, regionId: 'endless_trees', desc: '大型气候法阵护持，城内免受极端暴雨与腐雨直袭' },
+  { name: '时钟塔内城', pattern: /时钟塔(?!.*外)/, regionId: 'endless_trees', desc: '时钟塔魔导结界稳固城内温湿与晴雨' },
+  { name: '潮汐王座内环', pattern: /潮汐王座(?!.*(外环|漂流环礁))/, regionId: 'solentis', desc: '深海潮汐结界庇护内环海域免受狂风巨浪侵袭' },
+  { name: '伯伦斯枢纽', pattern: /伯伦斯枢纽|伯伦斯法环(?!.*(雾晶|外))/, regionId: 'bernes_fog', desc: '高空公理结界维持云巅枢纽恒温晴朗' }
+];
+
+// Explicit mapping from uid=105 11 admin regions + disaster name -> exact meteorological region IDs
+const ADMIN_TO_REGIONS = {
+  '雾晶港': ['bernes_fog'],
+  '索伦蒂斯': ['solentis'],
+  '萨赫拉': ['sahra'],
+  '精灵王庭': ['elven_court'],
+  '无尽树海': ['endless_trees'],
+  '悲鸣沼泽': ['wailing_swamp'],
+  '兽族联盟': ['beast_steppe', 'storm_desert', 'dragon_spine'],
+  '诺斯加德': ['nosgard', 'exile_frozen', 'frost_ridge'],
+  '梵尼亚': ['vania_peaks'],
+  '奥古斯提姆': ['augustium', 'frost_ridge', 'endless_trees'],
+  '克摩什大陆': ['kemosh'],
+  '阿斯塔利亚': ['augustium']
+};
+
+const DISASTER_REGION_OVERRIDES = {
+  '火风暴': ['beast_steppe'],
+  '黑沙过境': ['sahra'],
+  '三色海雾登陆': ['bernes_fog'],
+  '咆哮带南移': ['solentis'],
+  '蚀界魔力倒灌': ['elven_court'],
+  '腐雨': ['endless_trees'],
+  '绿瘴': ['endless_trees'],
+  '空层错位': ['vania_peaks'],
+  '死霾': ['wailing_swamp'],
+  '白霜': ['exile_frozen', 'nosgard'],
+  '大雪灾': ['nosgard', 'frost_ridge'],
+  '冻灾': ['beast_steppe', 'augustium']
+};
+
+function mapDisasterToRegions(disasterName, adminRegion, playerLocation) {
+  const name = String(disasterName || '').trim();
+  const admin = String(adminRegion || '').trim();
+  const loc = String(playerLocation || '').trim();
+
+  if (name === '白霜') return ['exile_frozen', 'nosgard'];
+
+  // If disaster is strictly bound to one meteorological zone, do not spill into unrelated sub-zones (e.g. 火风暴 != 暴风沙漠)
+  if (DISASTER_REGION_OVERRIDES[name]) {
+    const base = DISASTER_REGION_OVERRIDES[name];
+    // For multi-zone disasters (like 冻灾 / 大雪灾), narrow by adminRegion when possible
+    if (admin === '兽族联盟' && name === '冻灾') return ['beast_steppe'];
+    if (admin === '奥古斯提姆' && name === '冻灾') return ['augustium', 'frost_ridge'];
+    if (admin === '诺斯加德' && name === '大雪灾') return ['nosgard'];
+    if (admin === '奥古斯提姆' && name === '大雪灾') return ['frost_ridge'];
+    return base;
+  }
+
+  // Generic continental disasters (地震, 海啸, 黑色地狱, 地脉断裂, 陨石坠落, 蝗灾, 大旱, 魔力干涸, 魔力爆鸣)
+  if (loc) {
+    const resolved = resolveLocation(loc);
+    if (resolved && resolved.region) {
+      const candidates = ADMIN_TO_REGIONS[admin] || [];
+      if (!candidates.length || candidates.includes(resolved.regionId)) {
+        return [resolved.regionId];
+      }
+    }
+  }
+  const list = ADMIN_TO_REGIONS[admin];
+  if (list && list.length) return [list[0]];
+  return ['augustium'];
+}
+
+function detectMaritimeFallback(loc) {
+  if (/苍白海|内苍白海|外苍白海|北境内海船|破冰船/.test(loc)) {
+    if (/外苍白海|破冰船/.test(loc)) return 'exile_frozen';
+    return 'nosgard';
+  }
+  if (/西部海峡/.test(loc)) return 'elven_court';
+  if (/无尽海|东海航线|远洋|大洋|商船|魔导客船|魔导战船/.test(loc)) {
+    if (/巴哈尔/.test(loc)) return 'sahra';
+    if (/渡鸦/.test(loc)) return 'augustium';
+    if (/白焰|星冕|精灵/.test(loc)) return 'elven_court';
+    return 'solentis';
+  }
+  return null;
+}
+
+/**
+ * Resolve `stat_data.世界.地点` into a meteorological region + sanctuary + micro-environment tags.
+ */
+function resolveLocation(rawLocation) {
+  const loc = String(Array.isArray(rawLocation) ? rawLocation.join('-') : (rawLocation || '')).trim();
+  const segments = loc.split(/[-－—>＞/／,，、;；\s]+/).filter(Boolean);
+
+  // Match from most-specific segment (rightmost) to broadest (leftmost)
+  let matchedRegion = null;
+  for (let i = segments.length - 1; i >= 0 && !matchedRegion; i--) {
+    const seg = segments[i];
+    for (const r of REGIONS) {
+      if (r.keywords.some(kw => seg.includes(kw) || kw.includes(seg) && seg.length >= 2)) {
+        matchedRegion = r;
+        break;
+      }
+    }
+  }
+  if (!matchedRegion && loc) {
+    for (const r of REGIONS) {
+      if (r.keywords.some(kw => loc.includes(kw))) {
+        matchedRegion = r;
+        break;
+      }
+    }
+  }
+  if (!matchedRegion && loc) {
+    const seaId = detectMaritimeFallback(loc);
+    if (seaId) matchedRegion = REGION_BY_ID[seaId];
+  }
+
+  const region = matchedRegion || REGION_BY_ID.augustium;
+
+  // Sanctuary check
+  let sanctuary = null;
+  for (const s of SANCTUARIES) {
+    if (s.pattern.test(loc)) {
+      sanctuary = s;
+      break;
+    }
+  }
+
+  const isIndoor = /(?:室内|屋内|房间|酒馆内|旅馆内|宫殿内|大殿|教堂内|书房|地窖|密室|工坊内|帐篷内|石屋|木屋|地下城|矿坑深处)/.test(loc);
+  const isMaritime = /(?:无尽海|苍白海|海峡|远洋|大洋|海面|甲板|商船|客船|战船|破冰船|海船|船上)/.test(loc);
+  const isArcticSpot = region.id === 'exile_frozen' ||
+    (region.ringHiddenAreas && region.ringHiddenAreas.some(a => loc.includes(a))) ||
+    (region.whiteNightAreas && region.whiteNightAreas.some(a => loc.includes(a)));
+
+  const microTags = {
+    forest: /林|树海|森|花丘|果园|溪谷|营地/.test(loc) || region.tags.includes('forest') || region.tags.includes('rainforest'),
+    coast: isMaritime || /港|海|湾|岸|岛|礁|峡湾/.test(loc) || region.tags.includes('coast'),
+    mountain: /山|崖|峰|谷|脊|圣都|梵尼亚|浮岛/.test(loc) || region.tags.includes('mountain'),
+    desert: /沙|绿洲|戈壁|旱坡/.test(loc) || region.tags.includes('desert'),
+    swamp: /沼泽|湿地|坟|墓|泥/.test(loc) || region.tags.includes('swamp'),
+    forge: /熔铁|铁炉|工坊|锻造|炉|矮人/.test(loc),
+    battlefield: /古战场|战痕|废墟|残垣|埋骨|裂隙|放逐之地/.test(loc),
+    church: /教堂|修道院|圣殿|神殿|圣都|梵尼亚|圣日镇/.test(loc),
+    road: /官道|驿道|商道|驿站|大道|石桥|荒野|旷野/.test(loc),
+    citySquare: /城|镇|广场|喷泉|集市|学院/.test(loc),
+    hotspring: /热泉|温泉|火山|地热|冬帷/.test(loc)
+  };
+
+  return {
+    raw: loc,
+    regionId: region.id,
+    region,
+    sanctuary,
+    isOutdoor: !isIndoor,
+    isMaritime,
+    isArcticSpot,
+    ringHidden: Boolean(region.ringHidden || (region.ringHiddenAreas && region.ringHiddenAreas.some(a => loc.includes(a)))),
+    whiteNightPossible: Boolean(region.whiteNightRegion || (region.whiteNightAreas && region.whiteNightAreas.some(a => loc.includes(a)))),
+    microTags
+  };
+}
+
+// ---- loreScanner.js ----
+// Dynamic Worldbook Scanner for Astaria Weather & Celestial DLC
+// Scans enabled [DLC][天气][...] & [DLC][灾厄][...] entries from active SillyTavern worldbooks.
+// Supports both existing 106-entry lorebook formats AND optional future metadata tags:
+//   预报简介 / 天象层级 / 气象图标 / 适用大区 / 触发时段 / 适用月份
+const META_SKIP_NAMES = new Set([
+  '世界天象总览',
+  '交融天象论',
+  '随机灾厄调度器',
+  '前端天象同步注入'
+]);
+
+const MICRO_NAMES = new Set([
+  '凝露', '瞬霜', '游光', '纱虹', '归火石息', '大地骤醒',
+  '圣艾尔摩之火', '铁火云幕群', '血色残阳', '冷火雾', '紫梦晚风',
+  '微灵游火', '绿闪', '云海光环', '太阳雨', '海市蜃楼', '钻石尘'
+]);
+
+const SOVEREIGN_NAMES = new Set([
+  '不落黄昏', '声浪', '沙寂夜', '垂天', '蚀日',
+  '眠霜', '焦梦', '地雨', '地动'
+]);
+
+const GRACE_NAMES = new Set([
+  '祝圣恩典日', '旅者的金风', '彩绘色天穹', '怜生之慈雨', '裂云之光瀑'
+]);
+
+const CELESTIAL_NAMES = new Set([
+  '流星雨', '彩影之夜', '火龙吐息之夜', '弓与翼的霜辉',
+  '星环连闪', '金丝垂星', '夜之眼', '天帷大彗',
+  '星钟归中', '掩映双星之摆', '映天'
+]);
+
+const MANA_NAMES = new Set([
+  '魔力涨潮', '魔力落潮', '魔力失衡'
+]);
+
+function extractField(content, labels) {
+  for (const label of labels) {
+    const re = new RegExp(`(?:^|\\n)\\s*${label}\\s*[:：]\\s*([^\\n]+)`, 'm');
+    const m = re.exec(content);
+    if (m && m[1]) return m[1].trim();
+  }
+  return '';
+}
+
+function collectFields(content, labels) {
+  const parts = [];
+  for (const label of labels) {
+    const re = new RegExp(`(?:^|\\n)\\s*${label}\\s*[:：]\\s*([^\\n]+)`, 'm');
+    const m = re.exec(content);
+    if (m && m[1]) parts.push(m[1].trim());
+  }
+  return parts.join(' ');
+}
+
+function firstSentence(text, maxLen) {
+  const clean = String(text || '').replace(/^["“]|["”]$/g, '').replace(/\s+/g, ' ').trim();
+  if (!clean) return '';
+  const cut = clean.split(/[。！？；\n]/)[0].trim();
+  const res = cut || clean;
+  if (res.length <= maxLen) return res;
+  return res.slice(0, maxLen - 1) + '…';
+}
+
+function parseMonths(text) {
+  const s = String(text || '');
+  if (!s) return null;
+  const set = new Set();
+
+  // Explicit numeric range like "4至8月" or "10至3月"
+  const rangeRe = /(\d{1,2})\s*[至到~-]\s*(\d{1,2})\s*月/g;
+  let m;
+  while ((m = rangeRe.exec(s)) !== null) {
+    const a = Number(m[1]), b = Number(m[2]);
+    if (a >= 1 && a <= 12 && b >= 1 && b <= 12) {
+      let cur = a;
+      for (let i = 0; i < 12; i++) {
+        set.add(cur);
+        if (cur === b) break;
+        cur = cur === 12 ? 1 : cur + 1;
+      }
+    }
+  }
+
+  // Entries explicitly marked "全年 / 不依四季 / 无固定季节" without a numeric month window run all year
+  if (set.size === 0 && /全年|四季皆|不依四季|无固定季节/.test(s)) {
+    return null;
+  }
+
+  // Explicit single months like "12月" or "4月与10月"
+  const singleRe = /(?:^|[^\d-])(\d{1,2})\s*月/g;
+  while ((m = singleRe.exec(s)) !== null) {
+    const num = Number(m[1]);
+    if (num >= 1 && num <= 12) set.add(num);
+  }
+
+  // Seasonal words if no explicit numeric month found
+  if (set.size === 0) {
+    if (/初春|早春|暮春|春季|春末|春夏/.test(s)) [1, 2, 3].forEach(x => set.add(x));
+    if (/盛夏|夏初|夏季|仲夏|春夏|夏秋/.test(s)) [4, 5, 6].forEach(x => set.add(x));
+    if (/金秋|初秋|深秋|秋季|秋初|夏秋/.test(s)) [7, 8, 9].forEach(x => set.add(x));
+    if (/寒冬|严冬|初冬|冬季|冬晨|冬夜|秋冬/.test(s)) [10, 11, 12].forEach(x => set.add(x));
+  }
+
+  return set.size ? Array.from(set).sort((a, b) => a - b) : null;
+}
+
+function parsePeriods(text) {
+  const s = String(text || '')
+    .replace(/直到入夜[^，。；\n]*/g, '')
+    .replace(/入夜[^，。；\n]*(?:散去|消融|歇火|停歇)[^，。；\n]*/g, '')
+    .replace(/随夜色[^，。；\n]*(?:散去|消融)[^，。；\n]*/g, '');
+  if (!s) return null;
+  if (/无关何时|昼夜皆|白天黑夜|白昼亦|昼夜不息/.test(s)) return null;
+  const set = new Set();
+  if (/清晨|破晓|黎明|日出|上午|晨/.test(s)) set.add('morning');
+  if (/午后|正午|白昼|白天|烈日/.test(s)) set.add('noon');
+  if (/黄昏|傍晚|日落|斜阳|日没|暮/.test(s)) set.add('dusk');
+  if (/夜晚|深夜|入夜|夜空|夜幕|极夜|寒夜|暖夜|夏夜|冬夜|晴夜|夜/.test(s) && !/白夜|昼夜/.test(s)) set.add('night');
+  return set.size ? Array.from(set) : null;
+}
+
+function parseRegionIds(text, allowAllContinent) {
+  // Strip exclusion clauses ("...亦不可见", "...不发", "极少波及...") so forbidden zones aren't treated as targets
+  const s = String(text || '')
+    .replace(/[^，。；\n]*(?:亦不可见|不可见|不发|极少波及)[^，。；\n]*/g, '');
+  if (!s) return allowAllContinent ? REGIONS.map(r => r.id) : [];
+  if ((/全大陆|大陆任意|各陆地|各地皆|各地常见/.test(s) || allowAllContinent) && !/仅限/.test(s)) {
+    return REGIONS.map(r => r.id);
+  }
+  const matched = new Set();
+  for (const r of REGIONS) {
+    if (s.includes(r.name) || s.includes(r.shortName)) {
+      matched.add(r.id);
+      continue;
+    }
+    if (r.keywords.some(kw => s.includes(kw))) {
+      matched.add(r.id);
+    }
+  }
+  if (/人类诸国|人类城镇|各大城邦|主要官道|教堂|修道院/.test(s)) {
+    matched.add('augustium');
+    matched.add('solentis');
+    matched.add('nosgard');
+    matched.add('bernes_fog');
+    matched.add('frost_ridge');
+  }
+  if (/极北|冰原|雪原/.test(s)) {
+    matched.add('exile_frozen');
+    matched.add('nosgard');
+    matched.add('frost_ridge');
+  }
+  if (/草原/.test(s)) matched.add('beast_steppe');
+  if (/沙漠|沙海/.test(s)) { matched.add('sahra'); matched.add('storm_desert'); }
+  if (/无尽海|远洋|海港|沿海|海岸/.test(s)) {
+    matched.add('solentis');
+    matched.add('elven_court');
+    matched.add('bernes_fog');
+    matched.add('nosgard');
+  }
+  if (/高山|群山|山巅|断崖/.test(s)) {
+    matched.add('vania_peaks');
+    matched.add('frost_ridge');
+    matched.add('dragon_spine');
+  }
+  if (/湿地|沼泽/.test(s)) {
+    matched.add('wailing_swamp');
+    matched.add('dragon_spine');
+  }
+  if (/森林|林地|雨林/.test(s)) {
+    matched.add('elven_court');
+    matched.add('endless_trees');
+    matched.add('frost_ridge');
+  }
+  if (matched.size === 0 && /荒野|废墟|古战场|地脉|各处|各地/.test(s)) {
+    return REGIONS.map(r => r.id);
+  }
+  return Array.from(matched);
+}
+
+function inferTier(name, categoryTag, content, explicitTier) {
+  const t = String(explicitTier || '').trim();
+  if (/忽略|meta/i.test(t)) return 'skip';
+  if (/灾厄/.test(t) || categoryTag === '灾厄' || /^灾厄天象-/.test(content)) return 'disaster';
+  if (/神恩/.test(t) || GRACE_NAMES.has(name) || /^神恩天象-/.test(content)) return 'grace';
+  if (/尊位/.test(t) || SOVEREIGN_NAMES.has(name)) return 'sovereign';
+  if (/星穹/.test(t) || CELESTIAL_NAMES.has(name) || /^星穹天象-/.test(content)) return 'celestial';
+  if (/魔力/.test(t) || MANA_NAMES.has(name) || /^魔力天象-/.test(content)) return 'mana';
+  if (/微观/.test(t) || MICRO_NAMES.has(name)) return 'micro';
+  if (/大区/.test(t)) return 'region';
+
+  // Future unknown entries: classify via source/body heuristics
+  if (/^奇幻天象-/.test(content) && /法则余波|龙眠梦潮|巡天巨兽|吐息/.test(content)) return 'sovereign';
+  if (/极短暂片刻|短短片刻|短短几息|一刻钟内|工坊街区/.test(content)) return 'micro';
+  return 'region';
+}
+
+function inferWeatherCondition(name, content) {
+  if (name === '飓风' || name === '云海与云瀑' || name === '裂云之光瀑' || name === '魔力失衡' || name === '地动') return 'any';
+  if (name === '海浩') return 'snow_or_cold';
+  if (/太阳雨/.test(name)) return 'rain_light';
+  if (name === '云海光环' || name === '纱虹' || name === '流星雨' || name === '星钟归中' || name === '天帷大彗' || name === '夜之眼') return 'clear';
+
+  // Collect ALL condition/scene cues (excluding 常见地带/显现地带 so place names like 照雾台地 don't poison mist)
+  const rawCue = collectFields(content, ['出现条件', '时令倾向', '触发倾向', '源头', '交融源头', '景象']);
+  const text = (name + ' ' + (rawCue || content))
+    .replace(/无风无雨|没有半滴水|并未聚集雨云|干燥的雪/g, '');
+
+  if (/暴雨|黑雨|洪涝|雷暴|雷雨|翠雷|冰雹/.test(text)) return 'storm';
+  if (/细雨|阵雨|降雨|生之雨|怜生之慈雨|史莱姆雨|地雨|大地骤醒/.test(text)) return 'rain';
+  if (/暴风雪|落雪|大雪|暖雪|雪卷|瞬霜|冻雨/.test(text)) return 'snow_or_cold';
+  if (/雾天|冷火雾|浓雾|白雾|迷岚|菌群|毒瘴|死霾|黑霾|浊雾|海雾|薄雾/.test(text)) return 'mist';
+  if (/台风|龙卷风|沙尘暴|黑沙|蒲公英天|彩鳞风|干热风|兽祖的风息/.test(text)) return 'wind';
+  if (/晴朗|晴空|无云|晴夜|清朗|烈日|日光|斜阳/.test(text) && !/暴雨|乌云|黑云|雷暴/.test(name)) {
+    if (/幻日|钻石尘|极光|寒夜/.test(text)) return 'clear_cold';
+    return 'clear';
+  }
+  return 'any';
+}
+
+function inferIconKey(name, tier, explicitIcon) {
+  if (explicitIcon) return explicitIcon;
+  if (tier === 'disaster') return 'disaster';
+  if (tier === 'grace') return 'grace';
+  if (tier === 'sovereign') return 'sovereign';
+  if (/雪|霜|冰|冬|白霜/.test(name)) return 'snow';
+  if (/雷|电/.test(name)) return 'thunder';
+  if (/雨|露|潮|水母|海天/.test(name)) return 'rain';
+  if (/雾|瘴|霾|岚|菌|云/.test(name)) return 'fog';
+  if (/沙|旱|焦|灰|火/.test(name)) return 'sand_heat';
+  if (/风|台|飓|龙卷/.test(name)) return 'wind';
+  if (/星|月|彗|极光|幻日|虹|霞|光|日|夜|白夜/.test(name)) return 'celestial';
+  return 'magic';
+}
+
+/**
+ * Parse an array of World Info entries into structured weather definitions.
+ */
+function parseLoreEntries(rawEntries) {
+  const list = Array.isArray(rawEntries) ? rawEntries : Object.values(rawEntries || {});
+  const items = [];
+  const byName = {};
+
+  for (const raw of list) {
+    if (!raw) continue;
+    const title = String(raw.comment || raw.name || '').trim();
+    const disabled = raw.disable === true || raw.enabled === false;
+    const content = String(raw.content || '');
+    const m = /\[DLC\]\[(天气|灾厄|气象)\]\[([^\]]+)\]/.exec(title);
+    if (!m) continue;
+
+    const categoryTag = m[1];
+    const name = m[2].trim();
+    if (META_SKIP_NAMES.has(name)) continue;
+
+    const explicitTier = extractField(content, ['天象层级', '气象层级']);
+    const tier = inferTier(name, categoryTag, content, explicitTier);
+    if (tier === 'skip') continue;
+
+    const explicitSummary = extractField(content, ['预报简介', '地图简介']);
+    const sceneText = extractField(content, ['景象', '星象纪要', '旅人手记']);
+    const summary = explicitSummary || firstSentence(sceneText, 56) || `${name}已降临`;
+
+    const explicitRegions = extractField(content, ['适用大区', '影响大区']);
+    const areaText = explicitRegions || extractField(content, ['常见地带', '显现地带', '出现条件', '触发倾向']);
+    const regionIds = parseRegionIds(areaText, /全大陆|大陆任意/.test(areaText));
+
+    const explicitMonths = extractField(content, ['适用月份']);
+    const seasonText = explicitMonths || collectFields(content, ['时令倾向', '出现条件', '触发倾向', '源头与门槛', '源头']);
+    const months = parseMonths(seasonText);
+
+    const explicitPeriods = extractField(content, ['触发时段']);
+    const periodText = explicitPeriods || collectFields(content, ['时令倾向', '出现条件', '触发倾向', '源头', '景象']);
+    const periods = parsePeriods(periodText);
+
+    const explicitIcon = extractField(content, ['气象图标', '图标']);
+    const iconKey = inferIconKey(name, tier, explicitIcon);
+    const weatherCondition = inferWeatherCondition(name, content);
+
+    const rec = {
+      name,
+      title,
+      categoryTag,
+      tier,
+      disabled,
+      summary,
+      regionIds,
+      months,
+      periods,
+      iconKey,
+      explicitIcon,
+      weatherCondition,
+      content,
+      sourceWorld: raw.world || raw._world || ''
+    };
+
+    // Prefer enabled entry if duplicate names exist across worldbooks
+    if (!byName[name] || (byName[name].disabled && !rec.disabled)) {
+      byName[name] = rec;
+    }
+    items.push(rec);
+  }
+
+  const enabled = Object.values(byName).filter(x => !x.disabled);
+  return {
+    all: items,
+    byName,
+    enabled,
+    enabledByTier: {
+      region: enabled.filter(x => x.tier === 'region'),
+      micro: enabled.filter(x => x.tier === 'micro'),
+      celestial: enabled.filter(x => x.tier === 'celestial'),
+      mana: enabled.filter(x => x.tier === 'mana'),
+      grace: enabled.filter(x => x.tier === 'grace'),
+      sovereign: enabled.filter(x => x.tier === 'sovereign'),
+      disaster: enabled.filter(x => x.tier === 'disaster')
+    }
+  };
+}
+
+/**
+ * Browser/TavernHelper runtime loader: collects all entries across character primary/additional,
+ * chat, and global worldbooks using TavernHelper APIs.
+ */
+async function scanActiveWorldbooks(host) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  if (typeof h.getWorldbook !== 'function') {
+    return parseLoreEntries([]);
+  }
+  const bookNames = new Set();
+  try {
+    if (typeof h.getCharWorldbookNames === 'function') {
+      const charBooks = h.getCharWorldbookNames('current');
+      if (charBooks) {
+        if (charBooks.primary) bookNames.add(charBooks.primary);
+        if (Array.isArray(charBooks.additional)) charBooks.additional.forEach(n => n && bookNames.add(n));
+      }
+    }
+  } catch (e) { /* ignore */ }
+  try {
+    if (typeof h.getChatWorldbookName === 'function') {
+      const chatBook = h.getChatWorldbookName('current');
+      if (chatBook) bookNames.add(chatBook);
+    }
+  } catch (e) { /* ignore */ }
+  try {
+    if (typeof h.getGlobalWorldbookNames === 'function') {
+      const globals = h.getGlobalWorldbookNames();
+      if (Array.isArray(globals)) globals.forEach(n => n && bookNames.add(n));
+    }
+  } catch (e) { /* ignore */ }
+
+  const allEntries = [];
+  for (const wbName of bookNames) {
+    try {
+      const entries = await h.getWorldbook(wbName);
+      if (Array.isArray(entries)) {
+        for (const e of entries) {
+          if (e) allEntries.push(Object.assign({ _world: wbName }, e));
+        }
+      }
+    } catch (e) { /* ignore unreadable book */ }
+  }
+  return parseLoreEntries(allEntries);
+}
+
+// ---- engine.js ----
+// Lightweight 0-100 Three-Axis Weather Engine + Causal Companions + Anti-Spoiler 3-Day Forecast
+// Pure module: works identically in Node tests and TavernHelper browser bundle.
+function hashStr(str) {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h;
+}
+
+function rand01(seedStr) {
+  let t = hashStr(seedStr) + 0x6D2B79F5;
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+
+function clamp(v, lo, hi) {
+  return Math.max(lo, Math.min(hi, Math.round(v)));
+}
+
+function axisTier(val) {
+  if (val < 20) return -2;
+  if (val < 40) return -1;
+  if (val < 60) return 0;
+  if (val < 80) return 1;
+  return 2;
+}
+
+const TEMP_LABELS = { '-2': '极寒', '-1': '偏凉', '0': '适中', '1': '偏暖', '2': '酷热' };
+const MOIST_LABELS = { '-2': '极燥', '-1': '干爽', '0': '微润', '1': '阴湿', '2': '盛潮' };
+const MAGIC_LABELS = { '-2': '枯寂', '-1': '沉静', '0': '平稳', '1': '活跃', '2': '涌潮' };
+
+function dateFromTotalSlots(baseParsed, targetSlot) {
+  const targetTotalDays = Math.floor(targetSlot / 4);
+  const pIdx = ((targetSlot % 4) + 4) % 4;
+  const deltaDays = targetTotalDays - baseParsed.totalDays;
+  const d = addDays(baseParsed, deltaDays);
+  const p = PERIODS[pIdx] || PERIODS[1];
+  return Object.assign({}, d, {
+    periodId: p.id,
+    periodLabel: p.label,
+    periodIndex: pIdx,
+    hour: p.startHour + 1,
+    minute: 0,
+    totalSlots: targetSlot
+  });
+}
+
+/**
+ * Compute continuous 0-100 3-axis state for a region up to `targetSlot` deterministically.
+ */
+function simulateRegionAxes(seed, region, baseParsed, targetSlot, opts) {
+  const eternalNight = Boolean(opts && opts.eternalNight);
+  const bias = (opts && opts.axisBias) || null;
+  // Deterministic 64-slot epoch with 32-slot warm-up prevents discontinuity across adjacent days
+  const epochStart = Math.max(0, Math.floor(targetSlot / 64) * 64 - 32);
+
+  let tempOff = 50;
+  let moistOff = 50;
+  let magicOff = 50;
+  let prevState = null;
+
+  for (let slot = epochStart; slot <= targetSlot; slot++) {
+    const dt = dateFromTotalSlots(baseParsed, slot);
+    const keyBase = `${seed}|${region.id}|${slot}`;
+    const rT = rand01(keyBase + '|T');
+    const rW = rand01(keyBase + '|W');
+    const rM = rand01(keyBase + '|M');
+
+    // Flood-release / storm discharge ("泄洪回落"): after heavy storm/flood moisture, drain back rapidly
+    if (moistOff >= 84) {
+      moistOff -= 22 + Math.round(rW * 12);
+    }
+    if (tempOff <= 16) {
+      tempOff += 6;
+    } else if (tempOff >= 86) {
+      tempOff -= 6;
+    }
+
+    // 1. Temp offset (mean reversion + diurnal swing + random ±12)
+    const diurnal = dt.periodId === 'noon' ? 5 : (dt.periodId === 'night' ? -6 : (dt.periodId === 'morning' ? -2 : 0));
+    const nightPenalty = eternalNight ? -8 : 0;
+    const tDelta = (50 - tempOff) * 0.16 + diurnal + nightPenalty + (rT - 0.5) * 24;
+    tempOff = clamp(tempOff + tDelta, 0, 100);
+
+    // 2. Moisture/wind offset (inertia + mean reversion + random ±17, giving healthy clear & storm tails)
+    let wBias = 0;
+    if (region.id === 'bernes_fog' && dt.month === 12) wBias = -10; // 雾晶港12月散雾
+    if (eternalNight) wBias -= 3;
+    const wDelta = (50 - moistOff) * 0.11 + wBias + (rW - 0.5) * 34;
+    moistOff = clamp(moistOff + wDelta, 0, 100);
+
+    // 3. Magic offset (lunar pull on 15/16 & 30/1)
+    let mTarget = 50;
+    if (dt.canonicalDay === 15 || dt.canonicalDay === 16) mTarget = 90;
+    else if (dt.canonicalDay === 30 || dt.canonicalDay === 1) mTarget = 12;
+    const mDelta = (mTarget - magicOff) * (mTarget !== 50 ? 0.65 : 0.20) + (rM - 0.5) * 16;
+    magicOff = clamp(magicOff + mDelta, 0, 100);
+
+    if (slot === targetSlot - 1) {
+      prevState = { tempOff, moistOff, magicOff };
+    }
+  }
+
+  const targetDt = dateFromTotalSlots(baseParsed, targetSlot);
+  const seasonVec = region.seasonal[targetDt.seasonIndex] || [50, 50, 50];
+  const biasT = bias ? (Number(bias.temp) || 0) : 0;
+  const biasW = bias ? (Number(bias.moist) || 0) : 0;
+  const biasM = bias ? (Number(bias.magic) || 0) : 0;
+  const effectiveTemp = clamp(seasonVec[0] + (tempOff - 50) * 0.78 + (eternalNight ? -14 : 0) + biasT, 0, 100);
+  const effectiveMoist = clamp(seasonVec[1] + (moistOff - 50) * 1.10 + biasW, 0, 100);
+  const effectiveMagic = clamp(seasonVec[2] + (magicOff - 50) * 0.85 + biasM, 0, 100);
+
+  return {
+    tempOff,
+    moistOff,
+    magicOff,
+    tempTier: axisTier(effectiveTemp),
+    moistTier: axisTier(effectiveMoist),
+    magicTier: axisTier(effectiveMagic),
+    effectiveTemp,
+    effectiveMoist,
+    effectiveMagic,
+    prevMoistOff: prevState ? prevState.moistOff : moistOff,
+    prevTempOff: prevState ? prevState.tempOff : tempOff
+  };
+}
+
+/**
+ * Determine base weather label & icon category from simulated axes, region traits, time, and calendar.
+ */
+function pickBaseWeather(seed, region, dt, axes, opts) {
+  const eternalNight = Boolean(opts && opts.eternalNight);
+  const r = rand01(`${seed}|${region.id}|${dt.totalSlots}|base`);
+  const isNight = dt.periodId === 'night' || eternalNight;
+  const whiteNight = (region.whiteNightRegion || region.id === 'nosgard') && !eternalNight && (dt.month === 5 || dt.month === 6) && dt.periodId === 'night';
+
+  const wrapEternal = (res) => {
+    if (!eternalNight) return res;
+    const prefix = '永夜·';
+    const lbl = res.label.startsWith(prefix) ? res.label : (prefix + res.label);
+    const icon = (res.icon === 'sun' || res.icon === 'partly') ? 'clear_night' : res.icon;
+    return Object.assign({}, res, { label: lbl, icon });
+  };
+
+  // Hard law 1: Storm Desert 5-day guaranteed rain
+  if (region.fiveDayRainRule && dt.totalDays % 5 === 4 && (dt.periodId === 'noon' || dt.periodId === 'dusk')) {
+    return wrapEternal({
+      label: r < 0.5 ? '阵雨' : '细雨',
+      kind: 'rain',
+      icon: 'rain',
+      justCleared: false,
+      ruleNote: '暴风沙漠五日一雨律'
+    });
+  }
+
+  // Hard law 2: Arctic White Night (5-6月)
+  if (region.whiteNightRegion && !eternalNight && (dt.month === 5 || dt.month === 6) && dt.periodId === 'night' && axes.effectiveMoist < 72) {
+    return {
+      label: '白夜',
+      kind: 'clear',
+      icon: 'celestial',
+      justCleared: false,
+      ruleNote: '极北盛夏永昼薄暮'
+    };
+  }
+
+  const justCleared = axes.prevMoistOff >= 72 && axes.moistOff < 62;
+  const coldMode = axes.effectiveTemp <= 24;
+  const aridMode = region.climateType === 'arid_desert' || region.climateType === 'storm_desert';
+  const m = axes.effectiveMoist;
+
+  if (aridMode) {
+    if (m < 24) return wrapEternal({ label: isNight ? (eternalNight ? '晦暗星穹' : '晴朗星夜') : (axes.effectiveTemp >= 78 ? '暴晒' : '碧空'), kind: 'clear', icon: isNight ? 'clear_night' : 'sun', justCleared });
+    if (m < 40) return wrapEternal({ label: eternalNight ? '微风暗穹' : (r < 0.5 ? '晴微风' : '少云'), kind: 'clear', icon: isNight ? 'clear_night' : 'partly', justCleared });
+    if (m < 56) return wrapEternal({ label: eternalNight ? '冷燥沉云' : '阴燥', kind: 'cloudy', icon: 'cloudy', justCleared });
+    if (m < 72) return wrapEternal({ label: eternalNight ? '暗风' : '闷热风', kind: 'wind', icon: 'wind', justCleared });
+    if (m < 84) return wrapEternal({ label: '扬沙', kind: 'wind', icon: 'sand_heat', justCleared });
+    return wrapEternal({ label: '沙尘暴', kind: 'storm', icon: 'sand_heat', justCleared });
+  }
+
+  if (coldMode) {
+    if (m < 28) return wrapEternal({ label: isNight ? (eternalNight ? '寒星死寂' : '清冽星夜') : (axes.effectiveTemp <= 12 ? '冷晴' : '晴朗'), kind: 'clear', icon: isNight ? 'clear_night' : 'sun', justCleared });
+    if (m < 44) return wrapEternal({ label: eternalNight ? '暗云' : (r < 0.5 ? '少云' : '多云'), kind: 'cloudy', icon: isNight ? 'cloudy' : 'partly', justCleared });
+    if (m < 58) return wrapEternal({ label: r < 0.5 ? '阴沉' : '冻雾', kind: 'mist', icon: 'fog', justCleared });
+    if (m < 70) return wrapEternal({ label: '凛风', kind: 'wind', icon: 'wind', justCleared });
+    if (m < 82) return wrapEternal({ label: r < 0.5 ? '飘雪' : '大雪', kind: 'snow', icon: 'snow', justCleared });
+    return wrapEternal({ label: '暴风雪', kind: 'storm', icon: 'snow', justCleared });
+  }
+
+  // Temperate / Rainforest / Marine
+  if (m < 28) return wrapEternal({ label: isNight ? (eternalNight ? '暗夜星穹' : '清朗夜空') : (r < 0.4 ? '碧空' : '晴朗'), kind: 'clear', icon: isNight ? 'clear_night' : 'sun', justCleared });
+  if (m < 42) return wrapEternal({ label: isNight ? (eternalNight ? '微风晦夜' : '晴微风') : (axes.effectiveTemp >= 76 ? '晴暖' : '晴微风'), kind: 'clear', icon: isNight ? 'clear_night' : 'partly', justCleared });
+  if (m < 54) return wrapEternal({ label: eternalNight ? '暗云微风' : (r < 0.5 ? '晴间多云' : '多云微风'), kind: 'cloudy', icon: isNight ? 'cloudy' : 'partly', justCleared });
+  if (m < 64) return wrapEternal({ label: justCleared ? '阴晴不定' : (r < 0.5 ? '阴天' : '薄雾'), kind: m >= 60 ? 'mist' : 'cloudy', icon: m >= 60 ? 'fog' : 'cloudy', justCleared });
+  if (m < 74) return wrapEternal({ label: r < 0.5 ? '起风' : '毛毛雨', kind: r < 0.5 ? 'wind' : 'rain_light', icon: r < 0.5 ? 'wind' : 'rain', justCleared });
+  if (m < 84) return wrapEternal({ label: r < 0.5 ? '细雨' : '阵雨', kind: 'rain', icon: 'rain', justCleared });
+  if (m < 92) return wrapEternal({ label: '大雨', kind: 'storm', icon: 'rain', justCleared });
+  return wrapEternal({ label: r < 0.45 && dt.seasonIndex === 1 ? '雷暴' : '暴雨', kind: 'storm', icon: dt.seasonIndex === 1 ? 'thunder' : 'rain', justCleared });
+}
+
+function matchEntryCondition(entry, region, dt, base, axes, cel, locInfo, allowAllTags) {
+  if (!entry || entry.disabled) return false;
+
+  // Eternal night & arctic white-night guards
+  const isDarkSky = dt.periodId === 'night' || cel.eternalNight;
+  if (cel.eternalNight && /太阳雨|彩绘色天穹|裂云之光瀑|光尘|幻日|金丝垂星|霞光|游光|纱虹|绿闪|云海光环/.test(entry.name)) return false;
+  if (cel.arcticWhiteNight && (entry.tier === 'celestial' || /极光/.test(entry.name))) return false;
+  if (locInfo && locInfo.ringHidden && /星环/.test(entry.name)) return false;
+  if (region.id === 'exile_frozen' && /星环/.test(entry.name)) return false;
+
+  // Region check
+  if (entry.regionIds && entry.regionIds.length > 0) {
+    if (!entry.regionIds.includes(region.id)) return false;
+  }
+
+  // Month check
+  if (entry.months && entry.months.length > 0) {
+    if (!entry.months.includes(dt.month)) return false;
+  }
+
+  // Period check (under Eternal Night, nocturnal wonders may appear in day slots, but morning/noon/dusk-only rules hold)
+  if (entry.periods && entry.periods.length > 0 && !entry.periods.includes(dt.periodId)) {
+    if (!(cel.eternalNight && entry.periods.includes('night'))) return false;
+  }
+
+  // Special explicit lore rules & astrophysical/seasonal/thermal gates
+  if (entry.name === '蚀日' && region.id !== 'kemosh') return false;
+  if (entry.name === '地动' && region.id !== 'storm_desert') return false;
+  if (entry.name === '史莱姆雨' && !(cel.blueMoon.manaTide && (base.kind === 'rain' || base.kind === 'storm') && !/艾瑟嘉德|伯伦斯枢纽/.test(locInfo ? locInfo.raw : ''))) return false;
+  if (entry.name === '极光爆发') {
+    if (!isDarkSky || base.kind !== 'clear') return false;
+    if (region.id === 'bernes_fog' && dt.month !== 12) return false;
+  }
+  if (entry.name === '祝圣恩典日' && (dt.weekdayChar !== '日' || base.kind !== 'clear' || cel.eternalNight)) return false;
+  if (entry.name === '绚丽霞光' && (cel.eternalNight || !(dt.periodId === 'dusk' || dt.periodId === 'morning') || base.kind === 'snow' || base.kind === 'storm')) return false;
+  if (entry.name === '云海与云瀑' && !(base.justCleared || (base.kind === 'clear' && region.tags.includes('mountain')))) return false;
+  if (entry.name === '太阳雨' && (cel.eternalNight || !(base.kind === 'rain_light' || (base.kind === 'clear' && axes.effectiveMoist >= 45)))) return false;
+  if (entry.name === '幻日与日晕' && (cel.eternalNight || !(axes.effectiveTemp <= 24 && base.kind === 'clear' && dt.periodId === 'morning'))) return false;
+  if (entry.name === '钻石尘' && !(axes.effectiveTemp <= 18 && base.kind === 'clear' && dt.periodId === 'morning')) return false;
+  if (entry.name === '瞬霜' && !(axes.effectiveTemp <= 26 && dt.periodId === 'morning')) return false;
+  if (entry.name === '大地骤醒' && !(base.kind === 'rain' || base.kind === 'rain_light')) return false;
+  if (entry.name === '圣艾尔摩之火' && !(base.kind === 'storm' || axes.effectiveMoist >= 80)) return false;
+  if (entry.name === '铁火云幕群' && !(locInfo && locInfo.microTags.forge)) return false;
+  if (entry.name === '血色残阳' && (cel.eternalNight || !(locInfo && locInfo.microTags.battlefield && dt.periodId === 'dusk'))) return false;
+  if (entry.name === '冷火雾' && !(base.kind === 'mist' && (region.id === 'wailing_swamp' || (locInfo && (locInfo.microTags.swamp || locInfo.microTags.battlefield))))) return false;
+  if (entry.name === '凝露' && !(dt.periodId === 'morning' && base.kind !== 'snow' && (locInfo ? locInfo.microTags.forest : region.tags.includes('forest')))) return false;
+  if (entry.name === '游光' && (cel.eternalNight || !(base.kind === 'clear' && (dt.periodId === 'morning' || dt.periodId === 'noon')))) return false;
+  if (entry.name === '纱虹' && (cel.eternalNight || !(base.kind === 'clear' && dt.periodId === 'noon' && (locInfo ? locInfo.microTags.citySquare : true)))) return false;
+  if (entry.name === '归火石息' && (cel.eternalNight || !(dt.periodId === 'dusk' && base.kind === 'clear'))) return false;
+  if (entry.name === '绿闪' && (cel.eternalNight || !((dt.periodId === 'dusk' || dt.periodId === 'morning') && base.kind === 'clear' && (locInfo ? locInfo.microTags.coast : region.tags.includes('coast'))))) return false;
+  if (entry.name === '云海光环' && (cel.eternalNight || !(base.kind === 'clear' && (locInfo ? locInfo.microTags.mountain : region.tags.includes('mountain'))))) return false;
+  if (entry.name === '彩影之夜' && !(isDarkSky && base.kind === 'clear' && cel.blueMoon.manaTide)) return false;
+  if (entry.name === '弓与翼的霜辉' && !(isDarkSky && base.kind === 'clear' && cel.silverMoon.bowAndWingsWindow)) return false;
+  if (entry.name === '星环连闪' && !(isDarkSky && base.kind === 'clear' && cel.ringVisible)) return false;
+  if (entry.name === '映天' && !(isDarkSky && base.kind === 'clear')) return false;
+  if (entry.name === '金丝垂星' && (cel.eternalNight || !(dt.periodId === 'dusk' && base.kind === 'clear'))) return false;
+  if (entry.name === '星钟归中' && !(base.kind === 'clear' && cel.skyClockWindow)) return false;
+  if (entry.name === '天帷大彗' && !(base.kind === 'clear' && (cel.cometDaylight || isDarkSky))) return false;
+  if (entry.name === '夜之眼' && !(isDarkSky && base.kind === 'clear' && axes.effectiveTemp <= 44)) return false;
+  if (entry.name === '掩映双星之摆' && !(base.kind === 'clear' && (dt.weekdayChar === '日' || dt.weekdayChar === '三' || dt.weekdayChar === '四'))) return false;
+  if (entry.name === '流星雨' && !(isDarkSky && base.kind === 'clear')) return false;
+
+  // Thermal, seasonal, and diurnal plausibility guards for macro & fantasy phenomena
+  if (entry.name === '干热风' && !(axes.effectiveTemp >= 52 && axes.effectiveMoist <= 48 && !cel.eternalNight && dt.periodId !== 'night' && base.kind !== 'snow' && base.kind !== 'rain')) return false;
+  if (entry.name === '沙尘暴' && !(axes.effectiveTemp >= 38 && axes.effectiveMoist <= 42 && (base.kind === 'wind' || base.kind === 'storm' || region.climateType === 'arid_desert' || region.climateType === 'storm_desert'))) return false;
+  if (entry.name === '花瓣雨与落叶暴' && !(axes.effectiveTemp >= 38 && base.kind !== 'snow' && !cel.eternalNight && (dt.month === 3 || dt.month === 8 || dt.month === 9))) return false;
+  if ((entry.name === '彩鳞风' || entry.name === '蒲公英天') && !(axes.effectiveTemp >= 40 && !cel.eternalNight && base.kind !== 'snow' && base.kind !== 'rain' && base.kind !== 'storm')) return false;
+  if (entry.name === '兽祖的风息' && !(axes.effectiveTemp >= 36 && base.kind !== 'snow' && base.kind !== 'storm')) return false;
+  if (entry.name === '紫梦晚风' && !(axes.effectiveTemp >= 40 && (base.kind === 'clear' || base.kind === 'cloudy') && (dt.periodId === 'dusk' || dt.periodId === 'night'))) return false;
+  if (entry.name === '妖精迷岚' && !(axes.effectiveTemp >= 34 && base.kind !== 'snow' && base.kind !== 'storm' && base.kind !== 'rain')) return false;
+  if (entry.name === '银叶潮' && !(isDarkSky && base.kind !== 'snow' && base.kind !== 'storm' && (dt.month <= 3 || axes.effectiveMagic >= 52))) return false;
+  if (entry.name === '不落黄昏' && (cel.eternalNight || dt.periodId === 'night' || base.kind === 'snow' || base.kind === 'storm')) return false;
+  if (entry.name === '垂天' && !(isDarkSky || base.kind === 'cloudy' || base.kind === 'rain' || base.kind === 'storm' || base.kind === 'snow')) return false;
+
+  // General condition check
+  if (!allowAllTags) {
+    const cond = entry.weatherCondition;
+    if (cond === 'clear' && base.kind !== 'clear') return false;
+    if (cond === 'clear_cold' && (base.kind !== 'clear' || axes.effectiveTemp > 30)) return false;
+    if (cond === 'rain' && base.kind !== 'rain' && base.kind !== 'rain_light' && base.kind !== 'storm') return false;
+    if (cond === 'storm' && base.kind !== 'storm') return false;
+    if (cond === 'snow_or_cold' && base.kind !== 'snow' && axes.effectiveTemp > 32) return false;
+    if (cond === 'mist' && base.kind !== 'mist' && axes.effectiveMoist < 55) return false;
+    if (cond === 'wind' && base.kind !== 'wind' && (base.kind !== 'clear' || axes.effectiveMoist >= 60)) return false;
+  }
+
+  return true;
+}
+
+function pickWeighted(candidates, rVal, chasedSet) {
+  if (!candidates.length) return null;
+  if (!chasedSet || chasedSet.size === 0) {
+    const idx = Math.min(candidates.length - 1, Math.floor(rVal * candidates.length));
+    return candidates[idx];
+  }
+  let total = 0;
+  const weights = candidates.map(c => {
+    const w = chasedSet.has(c.name) ? 4 : 1;
+    total += w;
+    return w;
+  });
+  let target = rVal * total;
+  for (let i = 0; i < candidates.length; i++) {
+    target -= weights[i];
+    if (target < 0) return candidates[i];
+  }
+  return candidates[candidates.length - 1];
+}
+
+/**
+ * Extract enabled non-disaster, non-mana phenomena that the player actively seeks/mentions in recent input.
+ * Excludes negated mentions ("不想/不要/避开/别...") so dodging talk doesn't boost spawn odds.
+ */
+function extractChasedPhenomena(userTexts, loreCatalog) {
+  const texts = Array.isArray(userTexts) ? userTexts : (userTexts ? [String(userTexts)] : []);
+  const combined = texts.map(t => String(t || '')).filter(Boolean).join('\n');
+  if (!combined || !loreCatalog || !Array.isArray(loreCatalog.enabled)) return [];
+
+  const negBefore = /(?:不想|不要|千万别|可别|但愿别|祈祷别|别遇到|避开|躲开|逃离)[^。！？\n]{0,8}$/;
+  const chased = [];
+  const seen = new Set();
+
+  const tryAdd = (entryName, matchIdx) => {
+    if (seen.has(entryName)) return;
+    const prefix = combined.slice(Math.max(0, matchIdx - 14), matchIdx);
+    if (negBefore.test(prefix)) return;
+    seen.add(entryName);
+    chased.push(entryName);
+  };
+
+  for (const e of loreCatalog.enabled) {
+    if (!e || e.tier === 'disaster' || e.tier === 'mana' || e.tier === 'skip') continue;
+    const idx = combined.indexOf(e.name);
+    if (idx >= 0) {
+      tryAdd(e.name, idx);
+      if (chased.length >= 4) break;
+    }
+  }
+
+  // Short well-known poetic aliases when full lorebook entry name wasn't spelled out
+  const aliases = [
+    ['极光', '极光爆发'],
+    ['天帷彗星', '天帷大彗'],
+    ['天帷星', '天帷大彗'],
+    ['流星', '流星雨'],
+    ['水母潮', '海灯水母潮']
+  ];
+  for (const [alias, target] of aliases) {
+    if (chased.length >= 4) break;
+    const e = loreCatalog.byName && loreCatalog.byName[target];
+    if (!e || e.disabled || seen.has(target)) continue;
+    const idx = combined.indexOf(alias);
+    if (idx >= 0) tryAdd(target, idx);
+  }
+  return chased;
+}
+
+/**
+ * Evaluate special phenomena for a macro-region at `dt` (for the 15-region map!).
+ * Strictly EXCLUDES micro, grace, sovereign (unless player is currently there and only for current turn!).
+ */
+function evaluateRegionSpecial(seed, region, dt, base, axes, cel, loreCatalog, activeDisasters, chasedSet) {
+  // 1. Check active disasters first
+  const activeDisaster = (activeDisasters || []).find(d => d.regions.includes(region.id));
+  if (activeDisaster) {
+    const entry = loreCatalog.byName[activeDisaster.name];
+    return {
+      kind: 'disaster',
+      name: activeDisaster.name,
+      summary: entry ? entry.summary : `${activeDisaster.name}正在波及${region.shortName}`,
+      icon: 'disaster',
+      entry: entry || null,
+      stage: activeDisaster.stage || '持续中'
+    };
+  }
+
+  // 2. Hard lunar mana tides (if enabled in worldbook)
+  const rRoll = rand01(`${seed}|${region.id}|${dt.totalSlots}|spec`);
+  const rPick = rand01(`${seed}|${region.id}|${dt.totalSlots}|pick`);
+
+  if (cel.blueMoon.manaTide && loreCatalog.byName['魔力涨潮'] && !loreCatalog.byName['魔力涨潮'].disabled) {
+    // Full-moon rain outside strict barrier cities can condense into 史莱姆雨
+    const slime = loreCatalog.byName['史莱姆雨'];
+    if (slime && !slime.disabled && (base.kind === 'rain' || base.kind === 'storm') && matchEntryCondition(slime, region, dt, base, axes, cel, null, false) && rRoll < 0.45) {
+      return { kind: slime.tier, name: slime.name, summary: slime.summary, icon: slime.iconKey, entry: slime };
+    }
+    // On clear night at full moon, prefer 彩影之夜 if enabled and clear, else 魔力涨潮
+    if ((dt.periodId === 'night' || cel.eternalNight) && base.kind === 'clear' && loreCatalog.byName['彩影之夜'] && !loreCatalog.byName['彩影之夜'].disabled) {
+      const e = loreCatalog.byName['彩影之夜'];
+      return { kind: 'celestial', name: e.name, summary: e.summary, icon: e.iconKey, entry: e };
+    }
+    const e = loreCatalog.byName['魔力涨潮'];
+    return { kind: 'mana', name: e.name, summary: e.summary, icon: e.iconKey, entry: e };
+  }
+  if (cel.blueMoon.manaEbb && loreCatalog.byName['魔力落潮'] && !loreCatalog.byName['魔力落潮'].disabled) {
+    const e = loreCatalog.byName['魔力落潮'];
+    return { kind: 'mana', name: e.name, summary: e.summary, icon: e.iconKey, entry: e };
+  }
+
+  // 3. Causal companions (high chance when prerequisites align; player-chased raises odds but never guarantees)
+  const isChased = name => Boolean(chasedSet && chasedSet.has(name));
+
+  // Wujing Port December Aurora boost
+  if (region.id === 'bernes_fog' && dt.month === 12 && (dt.periodId === 'night' || cel.eternalNight) && base.kind === 'clear') {
+    const au = loreCatalog.byName['极光爆发'];
+    if (au && !au.disabled && rRoll < (isChased('极光爆发') ? 0.85 : 0.72)) {
+      return { kind: 'region', name: au.name, summary: au.summary, icon: au.iconKey, entry: au };
+    }
+  }
+
+  // Dusk after heavy rain -> 绚丽霞光
+  if (!cel.eternalNight && dt.periodId === 'dusk' && base.justCleared) {
+    const xg = loreCatalog.byName['霞光'] || loreCatalog.byName['绚丽霞光'];
+    if (xg && !xg.disabled && rRoll < (isChased(xg.name) ? 0.80 : 0.65)) {
+      return { kind: 'region', name: xg.name, summary: xg.summary, icon: xg.iconKey, entry: xg };
+    }
+  }
+
+  // Mountain cleared after rain -> 云海与云瀑
+  if (region.tags.includes('mountain') && base.justCleared) {
+    const yh = loreCatalog.byName['云海与云瀑'];
+    if (yh && !yh.disabled && rRoll < (isChased('云海与云瀑') ? 0.78 : 0.60)) {
+      return { kind: 'region', name: yh.name, summary: yh.summary, icon: yh.iconKey, entry: yh };
+    }
+  }
+
+  // Regular roll (2nd d20 equivalent: 1..12 base only, 13..20 special if candidates match)
+  // Include 魔力失衡 from mana tier when ambient magic axis is restless (>= 56)
+  const manaImbalancePool = (loreCatalog.enabledByTier.mana || [])
+    .filter(e => e.name === '魔力失衡' && axes.effectiveMagic >= 56);
+  const pool = (loreCatalog.enabledByTier.region || [])
+    .concat(loreCatalog.enabledByTier.celestial || [])
+    .concat(manaImbalancePool)
+    .filter(e => matchEntryCondition(e, region, dt, base, axes, cel, null, false));
+
+  const hasChased = Boolean(chasedSet && pool.some(e => chasedSet.has(e.name)));
+  const rollThreshold = Math.min(0.68, (cel.meteorPeak ? 0.55 : 0.34) + (hasChased ? 0.24 : 0));
+  if (rRoll > rollThreshold) return null;
+
+  const picked = pickWeighted(pool, rPick, chasedSet);
+  if (!picked) return null;
+  return {
+    kind: picked.tier,
+    name: picked.name,
+    summary: picked.summary,
+    icon: picked.iconKey,
+    entry: picked
+  };
+}
+
+/**
+ * Evaluate local-only micro / grace / sovereign phenomena for player's active scene.
+ * Never rendered on the continent-wide map; only fed to AI & shown in current-location detail card.
+ * Player-chased entries boost trigger odds & selection weights while strictly keeping preconditions and chaos.
+ */
+function evaluateLocalSurprise(seed, locInfo, dt, base, axes, cel, loreCatalog, chasedSet) {
+  if (!locInfo || !locInfo.isOutdoor || locInfo.sanctuary) return null;
+
+  const microPool = (loreCatalog.enabledByTier.micro || [])
+    .filter(e => matchEntryCondition(e, locInfo.region, dt, base, axes, cel, locInfo, false));
+  const rarePool = (loreCatalog.enabledByTier.grace || []).concat(loreCatalog.enabledByTier.sovereign || [])
+    .filter(e => matchEntryCondition(e, locInfo.region, dt, base, axes, cel, locInfo, false));
+
+  const hasChasedRare = Boolean(chasedSet && rarePool.some(e => chasedSet.has(e.name)));
+  const hasChasedMicro = Boolean(chasedSet && microPool.some(e => chasedSet.has(e.name)));
+  const rareThreshold = hasChasedRare ? 0.22 : 0.07;
+  const surpriseThreshold = hasChasedMicro ? 0.62 : 0.38;
+
+  const r = rand01(`${seed}|local|${locInfo.regionId}|${dt.totalSlots}|surprise`);
+  const rPick = rand01(`${seed}|local|${locInfo.regionId}|${dt.totalSlots}|surprisePick`);
+
+  if (r < rareThreshold && rarePool.length) {
+    const picked = pickWeighted(rarePool, rPick, chasedSet);
+    return { kind: picked.tier, name: picked.name, summary: picked.summary, entry: picked };
+  }
+
+  if (r <= surpriseThreshold && microPool.length) {
+    const picked = pickWeighted(microPool, rPick, chasedSet);
+    return { kind: picked.tier, name: picked.name, summary: picked.summary, entry: picked };
+  }
+  return null;
+}
+
+/**
+ * Detect whether Eternal Night (阿斯塔利亚的永夜) is active via manual override,
+ * MVU signals/events, or Astaria Express news (尊位行迹/灾害预警) without misfiring on 永夜盟约/永夜长垣.
+ */
+function detectEternalNight(statData, eternalOverride) {
+  if (eternalOverride === 'on' || eternalOverride === true) return true;
+  if (eternalOverride === 'off' || eternalOverride === false) return false;
+
+  const ev = (statData && statData.事件) || {};
+  const signals = Array.isArray(ev.信号) ? ev.信号.map(String) : [];
+  const doneEvents = Array.isArray(ev.已完成事件) ? ev.已完成事件.map(String) : [];
+
+  const hasEndSig = signals.includes('阿斯塔利亚的永夜_ended')
+    || signals.includes('ETERNAL_NIGHT_ended')
+    || signals.includes('阿斯塔利亚的永夜结束')
+    || doneEvents.some(x => x.includes('阿斯塔利亚的永夜'));
+  if (hasEndSig) return false;
+
+  const hasStartSig = signals.includes('阿斯塔利亚的永夜_active')
+    || signals.includes('ETERNAL_NIGHT_active')
+    || signals.includes('ETERNAL_NIGHT')
+    || signals.includes('阿斯塔利亚的永夜');
+  if (hasStartSig) return true;
+
+  if (ev.开启 === true && !ev.结束 && /阿斯塔利亚的永夜/.test(String(ev.标题 || '')) && !/结束|消散|解除|终结/.test(String(ev.阶段 || ''))) {
+    return true;
+  }
+
+  // Fallback: check MVU news / custom world weather text when <event> didn't emit a signal patch
+  const express = (statData && statData.新闻 && statData.新闻.阿斯塔利亚快讯) || {};
+  const world = (statData && statData.世界) || {};
+  const probeRaw = [
+    express.尊位行迹,
+    express.灾害预警,
+    express.势力要闻,
+    world.特殊天象,
+    world.天象
+  ].filter(Boolean).join('\n');
+
+  if (!probeRaw) return false;
+  const cleaned = probeRaw.replace(/永夜盟约|永夜长垣|永夜元老院|永夜深海|永夜穹顶|长夜之境/g, '');
+  if (/阿斯塔利亚的永夜(?:已|终于)?(?:结束|消散|解除|终结|退散|平息|破除)|永夜(?:已|终于)?(?:结束|消散|解除|终结|退散|平息|破除)|重归(?:白昼|光明|日光)/.test(cleaned)) {
+    return false;
+  }
+  return /阿斯塔利亚的永夜|永夜(?:降临|笼罩|遮天|天幕|降世|吞噬|覆盖|席卷|降下)|(?:发动|降下|开启|召唤|引动|施展)(?:了)?(?:阿斯塔利亚的)?永夜|陷入永夜|化作永夜|白昼(?:消失|终结|坠落)/.test(cleaned);
+}
+
+/**
+ * Extract active disasters from stat_data.事件
+ */
+function readActiveDisasters(statData, playerLocation, eternalOverride) {
+  const out = [];
+  const ev = (statData && statData.事件) || {};
+  const eternalNight = detectEternalNight(statData, eternalOverride);
+
+  const randDis = ev.随机灾厄;
+  if (randDis && typeof randDis === 'object' && randDis.当前灾厄 && (randDis.状态 === '爆发' || randDis.状态 === '持续中' || randDis.状态 === '平息')) {
+    out.push({
+      name: String(randDis.当前灾厄),
+      stage: String(randDis.状态),
+      adminRegion: String(randDis.所属地区 || ''),
+      regions: mapDisasterToRegions(randDis.当前灾厄, randDis.所属地区, playerLocation)
+    });
+  }
+
+  const wf = ev.白霜之潮;
+  if (wf && wf.状态 === '持续中') {
+    out.push({
+      name: '白霜',
+      stage: '持续中',
+      adminRegion: '诺斯加德',
+      regions: ['exile_frozen', 'nosgard']
+    });
+  }
+
+  return { disasters: out, eternalNight };
+}
+
+/**
+ * Detect whether the protagonist has weather/elemental/sky-mage affinity from stat_data.主角
+ */
+function detectWeatherMageAffinity(statData) {
+  const p = (statData && statData.主角) || {};
+  const parts = [];
+  if (Array.isArray(p.职业)) parts.push(p.职业.join(' '));
+  if (Array.isArray(p.身份)) parts.push(p.身份.join(' '));
+  if (p.技能 && typeof p.技能 === 'object') parts.push(Object.keys(p.技能).join(' '));
+  if (p.状态效果 && typeof p.状态效果 === 'object') parts.push(Object.keys(p.状态效果).join(' '));
+  const txt = parts.join(' ');
+  return /天象|气象|风暴|呼风唤雨|御风|唤雷|德鲁伊|元素|司辰|星象|冰霜法|火法|水法|自然法|术士|魔导|祭司|巫师|风雪|观星|占星|塑能/.test(txt);
+}
+
+/**
+ * Resolve macro-region ID mentioned in narrative/<tp> text, falling back to `defaultRegionId`.
+ */
+function resolveNarrativeRegionId(text, defaultRegionId) {
+  const s = String(text || '');
+  if (s) {
+    for (const r of REGIONS) {
+      if (s.includes(r.name) || s.includes(r.shortName)) return r.id;
+    }
+    for (const r of REGIONS) {
+      if (r.keywords && r.keywords.some(kw => kw.length >= 2 && s.includes(kw))) return r.id;
+    }
+  }
+  return defaultRegionId || 'augustium';
+}
+
+function classifyNarrativeBase(rawWeather, allowCreativeFallback) {
+  const txt = String(rawWeather || '').trim();
+  if (!txt || /\$\{[^}]*\}/.test(txt)) return null;
+  const label = txt.replace(/^["“「『【\[]+|["”」』】\]]+$/g, '').split(/[（(，,；;。!！]/)[0].trim().slice(0, 16);
+  if (!label) return null;
+
+  if (/雷暴|雷雨|闪电|紫电/.test(txt)) return { label, kind: 'storm', icon: 'thunder', justCleared: false, fromNarrative: true };
+  if (/暴风雪|暴雪|大雪|飘雪|降雪|飞雪|冻雨|冰雹|雪/.test(txt)) return { label, kind: /暴/.test(txt) ? 'storm' : 'snow', icon: 'snow', justCleared: false, fromNarrative: true };
+  if (/暴雨|狂风骤雨|倾盆|大雨|阵雨|降雨|小雨|细雨|毛毛雨|雨/.test(txt)) {
+    const isStorm = /暴雨|大雨|倾盆/.test(txt);
+    const isLight = /小雨|细雨|毛毛雨/.test(txt);
+    return { label, kind: isStorm ? 'storm' : (isLight ? 'rain_light' : 'rain'), icon: 'rain', justCleared: false, fromNarrative: true };
+  }
+  if (/沙尘暴|黑沙|扬沙/.test(txt)) return { label, kind: /沙尘暴|黑沙/.test(txt) ? 'storm' : 'wind', icon: 'sand_heat', justCleared: false, fromNarrative: true };
+  if (/台风|飓风|龙卷风|狂风|烈风|大风|凛风|微风|和风|风/.test(txt)) {
+    return { label, kind: /台风|飓风|龙卷风/.test(txt) ? 'storm' : 'wind', icon: 'wind', justCleared: false, fromNarrative: true };
+  }
+  if (/浓雾|大雾|迷雾|黑霾|死霾|毒瘴|薄雾|雾/.test(txt)) return { label, kind: 'mist', icon: 'fog', justCleared: false, fromNarrative: true };
+  if (/阴沉|阴天|乌云|密云|厚云|多云/.test(txt)) return { label, kind: 'cloudy', icon: 'cloudy', justCleared: false, fromNarrative: true };
+  if (/碧空|晴朗|晴空|烈日|艳阳|星夜|清朗|天晴|放晴|晴/.test(txt)) {
+    const isNightSky = /夜|星|月/.test(txt);
+    return { label, kind: 'clear', icon: isNightSky ? 'clear_night' : 'sun', justCleared: false, fromNarrative: true };
+  }
+  if (allowCreativeFallback) {
+    if (/星|月|光|耀|晖|煌|炽|虹/.test(txt)) return { label, kind: 'clear', icon: 'celestial', justCleared: false, fromNarrative: true };
+    if (/暗|夜|蚀|虚|灾|赤|血|渊/.test(txt)) return { label, kind: 'cloudy', icon: 'magic', justCleared: false, fromNarrative: true };
+    return { label, kind: 'cloudy', icon: 'cloudy', justCleared: false, fromNarrative: true };
+  }
+  return null;
+}
+
+/**
+ * Capture authoritative weather / celestial overrides directly from latest AI <tp> status blocks
+ * (Prime-2.1.1 official "<时间> @ <地点> | <天气及特殊气候/现象>") or explicit narrative tags.
+ */
+function parseNarrativeWeatherSync(aiTexts, loreCatalog, defaultRegionId) {
+  const texts = Array.isArray(aiTexts) ? aiTexts : (aiTexts ? [String(aiTexts)] : []);
+  const latest = String(texts[0] || '');
+  if (!latest) return null;
+
+  let captured = '';
+  let source = '';
+  let tpFull = '';
+  let tpLocHint = '';
+
+  const tpMatch = latest.match(/<tp\b[^>]*>([\s\S]*?)<\/tp>/i);
+  if (tpMatch && tpMatch[1]) {
+    tpFull = tpMatch[1].trim();
+    // 1. Prime-2.1.1 official format: "${时间} @ ${地点层级} | ${天气及特殊气候/现象}"
+    const atPipe = tpFull.match(/@([^\n|<]+)\|([^\n<>]+)/);
+    if (atPipe && atPipe[2]) {
+      tpLocHint = atPipe[1].trim();
+      captured = atPipe[2].replace(/^(?:当前)?(?:天气|气象|天象|气候)\s*[:：]\s*/, '').trim();
+      source = '<tp>';
+    } else {
+      // 2. Labeled fallback inside <tp>
+      const labeled = tpFull.match(/(?:^|[\n|｜])\s*(?:当前)?(?:天气|气象|天象|气候)\s*[:：]\s*([^\n|｜\]】<>]+)/);
+      if (labeled && labeled[1]) {
+        captured = labeled[1].trim();
+        source = '<tp>';
+      } else {
+        const parts = tpFull.split(/[\n|｜]+/).map(s => s.trim()).filter(Boolean);
+        const enabledNames = (loreCatalog && Array.isArray(loreCatalog.enabled)) ? loreCatalog.enabled.map(e => e.name) : [];
+        for (const seg of parts) {
+          if (/\d{1,4}\s*年|\d{1,2}\s*月|\d{1,2}:\d{2}|@/.test(seg) && !/天气|气象|天象/.test(seg)) continue;
+          const cleanSeg = seg.replace(/^(?:当前)?(?:天气|气象|天象|气候)\s*[:：]\s*/, '').trim();
+          if (enabledNames.some(n => cleanSeg.includes(n)) || classifyNarrativeBase(cleanSeg, false)) {
+            captured = cleanSeg;
+            source = '<tp>';
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  if (!captured) {
+    const tagMatch = latest.match(/(?:^|\n)\s*(?:【|\[)\s*(?:天象(?:变化|变更|同步)?|天气(?:变化|变更|同步)?|气候(?:变化|变更)?)\s*(?:[:：]\s*([^\n\]】]{1,48})\s*(?:】|\])|(?:】|\])\s*[:：]?\s*([^\n\]】]{1,48}))/)
+      || latest.match(/(?:^|\n)\s*(?:当前天气|当前天象|天象变更|气候变化)\s*[:：]\s*([^\n]{1,48})/);
+    if (tagMatch) {
+      const val = String(tagMatch[1] || tagMatch[2] || '').trim();
+      if (val) {
+        captured = val;
+        source = '正文标签';
+      }
+    }
+  }
+
+  if (!captured || /\$\{[^}]*\}/.test(captured)) return null;
+
+  const regionId = resolveNarrativeRegionId(captured + '\n' + tpLocHint + '\n' + tpFull, defaultRegionId);
+  let specialOverride = null;
+  if (loreCatalog && Array.isArray(loreCatalog.enabled)) {
+    const sorted = loreCatalog.enabled.slice().sort((a, b) => b.name.length - a.name.length);
+    for (const e of sorted) {
+      if (e && e.name && captured.includes(e.name)) {
+        specialOverride = {
+          kind: e.tier,
+          name: e.name,
+          summary: e.summary,
+          icon: e.iconKey,
+          entry: e,
+          fromNarrative: true
+        };
+        break;
+      }
+    }
+  }
+
+  const baseOverride = classifyNarrativeBase(captured, source === '<tp>' || source === '正文标签') || (specialOverride ? {
+    label: specialOverride.name,
+    kind: specialOverride.icon === 'snow' ? 'snow' : (specialOverride.icon === 'rain' ? 'rain' : (specialOverride.icon === 'thunder' ? 'storm' : (specialOverride.icon === 'wind' ? 'wind' : (specialOverride.icon === 'fog' ? 'mist' : 'clear')))),
+    icon: specialOverride.icon || 'cloudy',
+    justCleared: false,
+    fromNarrative: true
+  } : null);
+
+  if (!baseOverride && !specialOverride) return null;
+  return {
+    regionId,
+    rawText: captured,
+    source,
+    baseOverride,
+    specialOverride
+  };
+}
+
+/**
+ * Compute exact mathematical candidate probabilities (%) for a region & moment,
+ * matching evaluateRegionSpecial & evaluateLocalSurprise weighting truthfully.
+ */
+function evaluateRegionCandidates(region, dt, base, axes, cel, loreCatalog, activeDisasters, locInfo, chasedSet) {
+  const out = [];
+  if (!loreCatalog || !loreCatalog.enabled) return out;
+  const isChased = name => Boolean(chasedSet && chasedSet.has(name));
+  const pushCand = (entry, prob, isLocalOnly) => {
+    if (!entry || prob <= 0) return;
+    const pct = Math.max(1, Math.round(prob * 100));
+    out.push({
+      name: entry.name,
+      tier: entry.tier,
+      icon: entry.iconKey,
+      probPct: pct,
+      isHighProb: pct >= 60,
+      isChased: isChased(entry.name),
+      isLocalOnly: Boolean(isLocalOnly),
+      summary: entry.summary
+    });
+  };
+
+  // 1. Active Disaster lock
+  const activeDisaster = (activeDisasters || []).find(d => d.regions.includes(region.id));
+  if (activeDisaster) {
+    const entry = loreCatalog.byName[activeDisaster.name];
+    out.push({
+      name: activeDisaster.name,
+      tier: 'disaster',
+      icon: 'disaster',
+      probPct: 100,
+      isHighProb: true,
+      isChased: false,
+      isLocalOnly: false,
+      summary: entry ? entry.summary : `${activeDisaster.name}正在波及${region.shortName}`
+    });
+    return out;
+  }
+
+  // 2. Lunar tides + remaining pool math
+  let remP = 1;
+  if (cel.blueMoon.manaTide && loreCatalog.byName['魔力涨潮'] && !loreCatalog.byName['魔力涨潮'].disabled) {
+    const slime = loreCatalog.byName['史莱姆雨'];
+    if (slime && !slime.disabled && (base.kind === 'rain' || base.kind === 'storm') && matchEntryCondition(slime, region, dt, base, axes, cel, null, false)) {
+      pushCand(slime, 0.45, false);
+      remP = 0.55;
+    }
+    if ((dt.periodId === 'night' || cel.eternalNight) && base.kind === 'clear' && loreCatalog.byName['彩影之夜'] && !loreCatalog.byName['彩影之夜'].disabled) {
+      pushCand(loreCatalog.byName['彩影之夜'], remP, false);
+    } else {
+      pushCand(loreCatalog.byName['魔力涨潮'], remP, false);
+    }
+    remP = 0;
+  } else if (cel.blueMoon.manaEbb && loreCatalog.byName['魔力落潮'] && !loreCatalog.byName['魔力落潮'].disabled) {
+    pushCand(loreCatalog.byName['魔力落潮'], 1, false);
+    remP = 0;
+  }
+
+  // 3. Causal companions (Bernes aurora / dusk glow / mountain cloud sea)
+  if (remP > 0) {
+    let causalTaken = 0;
+    if (region.id === 'bernes_fog' && dt.month === 12 && (dt.periodId === 'night' || cel.eternalNight) && base.kind === 'clear') {
+      const au = loreCatalog.byName['极光爆发'];
+      if (au && !au.disabled) {
+        causalTaken = isChased('极光爆发') ? 0.85 : 0.72;
+        pushCand(au, causalTaken, false);
+      }
+    }
+    if (!causalTaken && !cel.eternalNight && dt.periodId === 'dusk' && base.justCleared) {
+      const xg = loreCatalog.byName['霞光'] || loreCatalog.byName['绚丽霞光'];
+      if (xg && !xg.disabled) {
+        causalTaken = isChased(xg.name) ? 0.80 : 0.65;
+        pushCand(xg, causalTaken, false);
+      }
+    }
+    if (!causalTaken && region.tags.includes('mountain') && base.justCleared) {
+      const yh = loreCatalog.byName['云海与云瀑'];
+      if (yh && !yh.disabled) {
+        causalTaken = isChased('云海与云瀑') ? 0.78 : 0.60;
+        pushCand(yh, causalTaken, false);
+      }
+    }
+
+    const manaImbalancePool = (loreCatalog.enabledByTier.mana || [])
+      .filter(e => e.name === '魔力失衡' && axes.effectiveMagic >= 56);
+    const pool = (loreCatalog.enabledByTier.region || [])
+      .concat(loreCatalog.enabledByTier.celestial || [])
+      .concat(manaImbalancePool)
+      .filter(e => matchEntryCondition(e, region, dt, base, axes, cel, null, false));
+
+    if (pool.length) {
+      const hasChased = Boolean(chasedSet && pool.some(e => chasedSet.has(e.name)));
+      const rollThreshold = Math.min(0.68, (cel.meteorPeak ? 0.55 : 0.34) + (hasChased ? 0.24 : 0));
+      const effectivePoolP = Math.max(0, rollThreshold - causalTaken);
+      if (effectivePoolP > 0) {
+        const weights = pool.map(e => (isChased(e.name) ? 4 : 1));
+        const totalW = weights.reduce((a, b) => a + b, 0) || 1;
+        pool.forEach((e, idx) => {
+          if (!out.some(x => x.name === e.name)) {
+            pushCand(e, effectivePoolP * (weights[idx] / totalW), false);
+          }
+        });
+      }
+    }
+  }
+
+  // 4. Local-only micro / grace / sovereign candidates for player's active outdoor scene
+  if (locInfo && locInfo.regionId === region.id && locInfo.isOutdoor && !locInfo.sanctuary) {
+    const microPool = (loreCatalog.enabledByTier.micro || [])
+      .filter(e => matchEntryCondition(e, region, dt, base, axes, cel, locInfo, false));
+    const rarePool = (loreCatalog.enabledByTier.grace || []).concat(loreCatalog.enabledByTier.sovereign || [])
+      .filter(e => matchEntryCondition(e, region, dt, base, axes, cel, locInfo, false));
+
+    const hasChasedRare = Boolean(chasedSet && rarePool.some(e => chasedSet.has(e.name)));
+    const hasChasedMicro = Boolean(chasedSet && microPool.some(e => chasedSet.has(e.name)));
+    const rareThreshold = hasChasedRare ? 0.22 : 0.07;
+    const surpriseThreshold = hasChasedMicro ? 0.62 : 0.38;
+
+    if (rarePool.length) {
+      const rw = rarePool.map(e => (isChased(e.name) ? 4 : 1));
+      const rSum = rw.reduce((a, b) => a + b, 0) || 1;
+      rarePool.forEach((e, idx) => pushCand(e, rareThreshold * (rw[idx] / rSum), true));
+    }
+    if (microPool.length) {
+      const microP = Math.max(0, surpriseThreshold - (rarePool.length ? rareThreshold : 0));
+      const mw = microPool.map(e => (isChased(e.name) ? 4 : 1));
+      const mSum = mw.reduce((a, b) => a + b, 0) || 1;
+      microPool.forEach((e, idx) => pushCand(e, microP * (mw[idx] / mSum), true));
+    }
+  }
+
+  out.sort((a, b) => (b.probPct - a.probPct) || a.name.localeCompare(b.name, 'zh'));
+  return out;
+}
+
+/**
+ * Compute full continent weather snapshot + 3-day non-spoiler forecasts for a given message state.
+ */
+function computeWorldWeather(params) {
+  const {
+    seed = 'astaria-default',
+    worldTime,
+    worldLocation,
+    statData,
+    loreCatalog,
+    eternalOverride = 'auto',
+    chasedNames = [],
+    chasePins = [],
+    msgId = null,
+    mageBias = null,
+    aiTexts = []
+  } = params || {};
+
+  const parsed = parseWorldTime(worldTime) || parseWorldTime('复兴纪元488年-3月-15日-星期一-14:00');
+  const locInfo = resolveLocation(worldLocation);
+  const { disasters, eternalNight } = readActiveDisasters(statData, locInfo.raw, eternalOverride);
+  const cel = getCelestialState(parsed, { isArctic: locInfo.isArcticSpot, eternalNight });
+  const chasedSet = new Set(Array.isArray(chasedNames) ? chasedNames.map(String) : []);
+  const curMsgNum = msgId != null && isFinite(Number(msgId)) ? Number(msgId) : null;
+  const activePinMap = {};
+  const annotatedPins = (Array.isArray(chasePins) ? chasePins : []).map(pin => {
+    if (!pin || !pin.name || !pin.regionId) return null;
+    const minId = isFinite(Number(pin.activeFromMsgId)) ? Number(pin.activeFromMsgId) : 0;
+    const active = curMsgNum == null ? true : curMsgNum >= minId;
+    if (active) {
+      if (!activePinMap[pin.regionId]) activePinMap[pin.regionId] = new Set();
+      activePinMap[pin.regionId].add(String(pin.name));
+    }
+    return { name: String(pin.name), regionId: String(pin.regionId), activeFromMsgId: minId, active };
+  }).filter(Boolean);
+
+  const isWeatherMage = detectWeatherMageAffinity(statData);
+  const manualBias = mageBias || {};
+  const effectiveMageBias = {
+    temp: Math.max(-35, Math.min(35, Number(manualBias.temp) || 0)),
+    moist: Math.max(-35, Math.min(35, Number(manualBias.moist) || 0)),
+    magic: Math.max(-35, Math.min(35, Number(manualBias.magic) || 0))
+  };
+  const hasMageBias = effectiveMageBias.temp !== 0 || effectiveMageBias.moist !== 0 || effectiveMageBias.magic !== 0;
+  const narrativeSync = parseNarrativeWeatherSync(aiTexts, loreCatalog, locInfo.regionId);
+
+  // 1. Compute all 15 macro-regions for current slot + 3-day non-spoiler forecast
+  const regions = {};
+  for (const region of REGIONS) {
+    const regBias = region.id === locInfo.regionId ? effectiveMageBias : null;
+    const regSync = narrativeSync && narrativeSync.regionId === region.id ? narrativeSync : null;
+    const axes = simulateRegionAxes(seed, region, parsed, parsed.totalSlots, { eternalNight, axisBias: regBias });
+    const prevDayAxes = simulateRegionAxes(seed, region, parsed, Math.max(0, parsed.totalSlots - 4), { eternalNight, axisBias: regBias });
+    axes.dTemp = axes.effectiveTemp - prevDayAxes.effectiveTemp;
+    axes.dMoist = axes.effectiveMoist - prevDayAxes.effectiveMoist;
+    axes.dMagic = axes.effectiveMagic - prevDayAxes.effectiveMagic;
+
+    let base = pickBaseWeather(seed, region, parsed, axes, { eternalNight });
+    if (regSync && regSync.baseOverride) {
+      base = Object.assign({}, base, regSync.baseOverride);
+    }
+    const regCel = getCelestialState(parsed, { isArctic: region.id === 'exile_frozen', eternalNight });
+    const regPinSet = activePinMap[region.id];
+    const regChased = new Set();
+    if (region.id === locInfo.regionId) chasedSet.forEach(n => regChased.add(n));
+    if (regPinSet) regPinSet.forEach(n => regChased.add(n));
+    const effectiveRegChased = regChased.size ? regChased : null;
+    let special = evaluateRegionSpecial(seed, region, parsed, base, axes, regCel, loreCatalog, disasters, effectiveRegChased);
+    if (regSync && regSync.specialOverride && (!special || special.kind !== 'disaster')) {
+      special = Object.assign({}, regSync.specialOverride, { fromNarrative: true, source: regSync.source });
+    }
+    const candidates = evaluateRegionCandidates(
+      region, parsed, base, axes, regCel, loreCatalog, disasters,
+      region.id === locInfo.regionId ? locInfo : null,
+      effectiveRegChased
+    );
+
+    // Today's 4 periods
+    const dayStartSlot = parsed.totalDays * 4;
+    const todayPeriods = PERIODS.map((p, idx) => {
+      const sSlot = dayStartSlot + idx;
+      const dt = dateFromTotalSlots(parsed, sSlot);
+      const ax = simulateRegionAxes(seed, region, parsed, sSlot, { eternalNight, axisBias: regBias });
+      const bw = pickBaseWeather(seed, region, dt, ax, { eternalNight });
+      const isCur = idx === parsed.periodIndex;
+      return {
+        periodId: p.id,
+        periodLabel: p.label,
+        label: isCur && regSync && regSync.baseOverride ? regSync.baseOverride.label : bw.label,
+        icon: isCur && regSync && regSync.baseOverride ? regSync.baseOverride.icon : bw.icon,
+        tempTier: ax.tempTier,
+        moistTier: ax.moistTier,
+        isCurrent: isCur
+      };
+    });
+
+    // Day +1 & Day +2 non-spoiler forecast (NO grace, NO sovereign, NO un-triggered disasters!)
+    const day1Date = addDays(parsed, 1);
+    const day1NoonSlot = day1Date.totalDays * 4 + 1;
+    const day1NightSlot = day1Date.totalDays * 4 + 3;
+    const ax1Day = simulateRegionAxes(seed, region, parsed, day1NoonSlot, { eternalNight });
+    const ax1Night = simulateRegionAxes(seed, region, parsed, day1NightSlot, { eternalNight });
+    const bw1Day = pickBaseWeather(seed, region, dateFromTotalSlots(parsed, day1NoonSlot), ax1Day, { eternalNight });
+    const bw1Night = pickBaseWeather(seed, region, dateFromTotalSlots(parsed, day1NightSlot), ax1Night, { eternalNight });
+    const cel1 = getCelestialState(day1Date, { isArctic: region.id === 'exile_frozen', eternalNight });
+
+    const day2Date = addDays(parsed, 2);
+    const day2NoonSlot = day2Date.totalDays * 4 + 1;
+    const ax2 = simulateRegionAxes(seed, region, parsed, day2NoonSlot, { eternalNight });
+    const bw2 = pickBaseWeather(seed, region, dateFromTotalSlots(parsed, day2NoonSlot), ax2, { eternalNight });
+    const cel2 = getCelestialState(day2Date, { isArctic: region.id === 'exile_frozen', eternalNight });
+
+    const day2Outlook = eternalNight ? '永夜笼罩·暗空未知' : (
+      bw2.kind === 'storm' ? '水汽偏盛·谨防风雨' :
+      bw2.kind === 'rain' || bw2.kind === 'rain_light' ? '湿润多云·间有降水' :
+      bw2.kind === 'snow' ? '寒意加深·易见降雪' :
+      bw2.kind === 'mist' ? '水汽积聚·多雾偏阴' :
+      bw2.kind === 'wind' ? '风势渐强·宜防风沙' :
+      '晴朗偏多·天宇清阔'
+    );
+
+    // Known celestial hints (only non-spoiler deterministic astronomy!)
+    const day1Hint = cel1.blueMoon.manaTide ? '满月魔力涨潮' : (cel1.blueMoon.manaEbb ? '新月魔力落潮' : (cel1.meteorPeak ? '流星雨高峰' : ''));
+    const day2Hint = cel2.blueMoon.manaTide ? '满月魔力涨潮' : (cel2.blueMoon.manaEbb ? '新月魔力落潮' : (cel2.meteorPeak ? '流星雨高峰' : ''));
+
+    // Drought warning (dry hot streak without rain)
+    const droughtWarn = !eternalNight && (region.id === 'beast_steppe' || region.id === 'augustium' || region.id === 'sahra') &&
+      axes.effectiveTemp >= 72 && axes.effectiveMoist <= 22 && dtSafeMonth(parsed.month);
+
+    regions[region.id] = {
+      id: region.id,
+      name: region.name,
+      shortName: region.shortName,
+      nx: region.nx,
+      ny: region.ny,
+      axes,
+      tempLabel: TEMP_LABELS[String(axes.tempTier)],
+      moistLabel: MOIST_LABELS[String(axes.moistTier)],
+      magicLabel: MAGIC_LABELS[String(axes.magicTier)],
+      base,
+      narrativeSync: regSync ? { rawText: regSync.rawText, source: regSync.source } : null,
+      special,
+      candidates,
+      hasDisaster: Boolean(special && special.kind === 'disaster'),
+      droughtWarn,
+      todayPeriods,
+      forecast: [
+        {
+          dayOffset: 0,
+          dateLabel: `${parsed.month}月${parsed.day}日(今日)`,
+          confidence: '实况',
+          dayLabel: base.label,
+          icon: base.icon,
+          celestialHint: regCel.blueMoon.manaTide ? '满月涨潮' : (regCel.blueMoon.manaEbb ? '新月落潮' : (regCel.meteorStatus ? '流星雨' : ''))
+        },
+        {
+          dayOffset: 1,
+          dateLabel: `${day1Date.month}月${day1Date.day}日(明日)`,
+          confidence: '高准度趋势',
+          dayLabel: bw1Day.label === bw1Night.label ? bw1Day.label : `${bw1Day.label}转${bw1Night.label}`,
+          icon: bw1Day.icon,
+          celestialHint: day1Hint
+        },
+        {
+          dayOffset: 2,
+          dateLabel: `${day2Date.month}月${day2Date.day}日(后日)`,
+          confidence: '大势展望',
+          dayLabel: day2Outlook,
+          icon: bw2.icon,
+          celestialHint: day2Hint
+        }
+      ]
+    };
+  }
+
+  // 2. Player's current local scene evaluation (including sanctuary & micro-phenomena)
+  const curRegState = regions[locInfo.regionId];
+  const localChased = new Set(chasedSet);
+  if (activePinMap[locInfo.regionId]) activePinMap[locInfo.regionId].forEach(n => localChased.add(n));
+  const localSurprise = evaluateLocalSurprise(seed, locInfo, parsed, curRegState.base, curRegState.axes, cel, loreCatalog, localChased);
+
+  // Determine 3-day upcoming celestial calendar highlights
+  const upcomingCelestial = [];
+  for (let dOff = 0; dOff <= 3; dOff++) {
+    const dt = dOff === 0 ? parsed : addDays(parsed, dOff);
+    const c = getCelestialState(dt, { isArctic: locInfo.isArcticSpot, eternalNight });
+    const tags = [];
+    if (dt.festival) tags.push(dt.festival);
+    if (c.blueMoon.manaTide) tags.push('满月·魔力涨潮');
+    if (c.blueMoon.manaEbb) tags.push('新月·魔力落潮');
+    if (c.silverMoon.bowAndWingsWindow && !c.arcticWhiteNight) tags.push('银月弓与翼窗口');
+    if (c.meteorStatus && !c.arcticWhiteNight) tags.push(c.meteorStatus);
+    if (c.cometPeak && !c.arcticWhiteNight) tags.push('天帷大彗最盛期');
+    if (tags.length) {
+      upcomingCelestial.push({
+        dayOffset: dOff,
+        label: dOff === 0 ? '今日' : (dOff === 1 ? '明日' : (dOff === 2 ? '后日' : '大后日')),
+        date: `${dt.month}月${dt.day}日`,
+        tags
+      });
+    }
+  }
+
+  return {
+    version: '1.1.0',
+    time: parsed,
+    celestial: cel,
+    upcomingCelestial,
+    location: locInfo,
+    disasters,
+    eternalNight,
+    isWeatherMage,
+    hasMageBias,
+    effectiveMageBias,
+    chasedNames: Array.from(localChased),
+    chasePins: annotatedPins,
+    regions,
+    currentRegion: curRegState,
+    localSurprise
+  };
+}
+
+function dtSafeMonth(m) {
+  return m >= 4 && m <= 9;
+}
+
+// ---- icons.js ----
+// Custom parchment/engrave-style monochrome & tinted SVG weather icons + Emoji fallback + Moon phase SVG
+
+const EMOJI_MAP = {
+  sun: '☀️',
+  clear_night: '🌙',
+  partly: '⛅',
+  cloudy: '☁️',
+  fog: '🌫️',
+  wind: '💨',
+  rain: '🌧️',
+  thunder: '⛈️',
+  snow: '❄️',
+  sand_heat: '🏜️',
+  celestial: '✨',
+  magic: '🔮',
+  grace: '🕊️',
+  sovereign: '👑',
+  disaster: '⚠️'
+};
+
+const SVG_PATHS = {
+  sun: '<circle cx="12" cy="12" r="4.5"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M18.7 5.3l-1.8 1.8M7.1 16.9l-1.8 1.8"/>',
+  clear_night: '<path d="M19.5 14.5A7.5 7.5 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10Z"/><path d="M17 5v2M16 6h2"/>',
+  partly: '<path d="M10 6.5a3.2 3.2 0 0 1 4.2 3"/><path d="M11 3v1.5M6.3 5.2l1 1M15.7 5.2l-1 1"/><path d="M7.5 18.5h9a3.5 3.5 0 0 0 .5-6.95A4.8 4.8 0 0 0 7.7 10.7a3.8 3.8 0 0 0-.2 7.8Z"/>',
+  cloudy: '<path d="M7 18.5h10a4 4 0 0 0 .6-7.95A5.2 5.2 0 0 0 7.5 9.6a4.2 4.2 0 0 0-.5 8.9Z"/>',
+  fog: '<path d="M6.5 11.5h11a3.2 3.2 0 0 0 .4-6.35A4.4 4.4 0 0 0 9.4 4.3a3.6 3.6 0 0 0-2.9 7.2Z"/><path d="M4 15h16M6 18.5h12"/>',
+  wind: '<path d="M3.5 9.5h12a2.5 2.5 0 1 0-2.5-2.5M3.5 14h15a2.5 2.5 0 1 1-2.5 2.5M3.5 17.5h7.5"/>',
+  rain: '<path d="M7 14.5h10a3.5 3.5 0 0 0 .5-6.95A4.8 4.8 0 0 0 8.2 6.7a3.8 3.8 0 0 0-1.2 7.8Z"/><path d="M8.5 17.5l-1 3M12.5 17.5l-1 3M16.5 17.5l-1 3"/>',
+  thunder: '<path d="M7 14h10a3.5 3.5 0 0 0 .5-6.95A4.8 4.8 0 0 0 8.2 6.2a3.8 3.8 0 0 0-1.2 7.8Z"/><path d="M13 14l-2.5 4h3l-2 4.5"/>',
+  snow: '<path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9"/><path d="m10 5 2 2 2-2M10 19l2-2 2 2"/>',
+  sand_heat: '<path d="M3 16.5c3-2.5 6-2.5 9 0s6 2.5 9 0M4 12h13a2.2 2.2 0 1 0-2.2-2.2"/><circle cx="17.5" cy="6.5" r="2.2"/>',
+  celestial: '<path d="M12 2.5l1.9 5.6 5.6 1.9-5.6 1.9-1.9 5.6-1.9-5.6-5.6-1.9 5.6-1.9Z"/><circle cx="18.5" cy="17.5" r="1.3"/>',
+  magic: '<path d="M12 3l3.2 5.8L21 12l-5.8 3.2L12 21l-3.2-5.8L3 12l5.8-3.2Z"/><circle cx="12" cy="12" r="2.2"/>',
+  grace: '<path d="M12 3.5c-1.5 3-4.5 5-7 5.5 1 3.5 3.8 6 7 6s6-2.5 7-6c-2.5-.5-5.5-2.5-7-5.5Z"/><path d="M12 15v5.5M9 18.5h6"/>',
+  sovereign: '<path d="M4 17l2-9 6 4 6-4 2 9H4Z"/><path d="M5 20h14"/>',
+  disaster: '<path d="M12 3.5 2.8 19.5h18.4L12 3.5Z"/><path d="M12 10v4.5M12 17.2h.01"/>'
+};
+
+const ICON_COLORS = {
+  sun: '#d97706',
+  clear_night: '#6366f1',
+  partly: '#ca8a04',
+  cloudy: '#64748b',
+  fog: '#94a3b8',
+  wind: '#0891b2',
+  rain: '#2563eb',
+  thunder: '#7c3aed',
+  snow: '#38bdf8',
+  sand_heat: '#d97706',
+  celestial: '#a855f7',
+  magic: '#14b8a6',
+  grace: '#eab308',
+  sovereign: '#ec4899',
+  disaster: '#dc2626'
+};
+
+function renderWeatherIcon(key, mode, size) {
+  const sz = size || 16;
+  const k = SVG_PATHS[key] ? key : 'magic';
+  if (mode === 'emoji') {
+    const em = EMOJI_MAP[k] || '✨';
+    return `<span class="aw-icon-emoji" style="font-size:${Math.round(sz * 0.92)}px;line-height:1">${em}</span>`;
+  }
+  const color = ICON_COLORS[k] || 'currentColor';
+  return `<svg class="aw-icon-svg" width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${SVG_PATHS[k]}</svg>`;
+}
+
+function renderMoonDot(illum, tint) {
+  const pct = Math.max(0, Math.min(100, Number(illum) || 0));
+  const op = (0.25 + 0.75 * (pct / 100)).toFixed(2);
+  return `<span class="aw-moon-orb" style="--moon-tint:${tint};opacity:${op};box-shadow:0 0 ${Math.round(pct / 14)}px ${tint}"></span>`;
+}
+
+// ---- bridge.js ----
+// AI Prompt Bridge & Per-Floor Chat Variable Persistence
+// Strictly avoids touching MVU stat_data; uses independent chat variables + 1 lightweight EJS worldbook bridge.
+
+const VAR_STATE = 'astaria_weather_state';
+const VAR_HISTORY = 'astaria_weather_history';
+const VAR_INJECT = 'astaria_weather_inject';
+const VAR_CODEX = 'astaria_weather_codex';
+const VAR_MAGE_BIAS = 'astaria_weather_mage_bias';
+const VAR_CHASE_PINS = 'astaria_weather_chase_pins';
+
+const BRIDGE_BOOK_NAME = '阿斯塔利亚天象同步';
+const BRIDGE_ENTRY_NAME = '[DLC][天气][前端天象同步注入]';
+
+function buildPromptText(snapshot) {
+  if (!snapshot || !snapshot.time || !snapshot.location || !snapshot.currentRegion) return '';
+  const t = snapshot.time;
+  const loc = snapshot.location;
+  const reg = snapshot.currentRegion;
+  const cel = snapshot.celestial;
+
+  const lines = [];
+  lines.push('<weather_current>');
+  lines.push('[系统接管声明] 本轮当前基础天色与特殊天象已由前端天象演算系统静默锁定，免取《世界天象总览》第一、二枚 d20 骰，严格按下方状态进行环境描写。');
+  lines.push(`时间节点: ${t.era}纪元${t.year}年-${t.month}月-${t.day}日(${t.season}·${t.monthName}) ${t.weekday} ${String(t.hour).padStart(2, '0')}:${String(t.minute).padStart(2, '0')} [${t.periodLabel}]${t.festival ? ` · 节庆:${t.festival}` : ''}`);
+  lines.push(`所属气象区: ${reg.name}${loc.isOutdoor ? '' : '（当前处于室内）'}`);
+
+  if (loc.sanctuary) {
+    lines.push(`气候结界: 【${loc.sanctuary.name}】庇护中（${loc.sanctuary.desc}；城内风平景和，城外气象为：${reg.base.label}）`);
+  } else {
+    lines.push(`当前天色: ${reg.base.label}（体感:${reg.tempLabel} / 湿风:${reg.moistLabel}）`);
+  }
+  if (reg.narrativeSync && reg.narrativeSync.rawText) {
+    lines.push(`正文/${reg.narrativeSync.source}同步: 已捕获剧情最新气象「${reg.narrativeSync.rawText}」，前端气象实况已同步覆写。`);
+  }
+  if (cel.eternalNight) {
+    lines.push('全域天象覆写: 【阿斯塔利亚的永夜】降临中，全大陆白昼熄灭；所有室外场景一律按永夜暗空与无光天色描写（禁止出现日光/阳光/艳阳/夕阳）。');
+  }
+  if (snapshot.hasMageBias && snapshot.effectiveMageBias) {
+    const b = snapshot.effectiveMageBias;
+    const fmt = v => (v > 0 ? `+${v}` : `${v}`);
+    lines.push(`术法三维扰动: 当前区域受天象术法/元素操纵影响（寒暑${fmt(b.temp)} / 水汽${fmt(b.moist)} / 魔力${fmt(b.magic)}），实况与概率已按扰动重算。`);
+  }
+
+  // Only inject mana status when actual tide/ebb/imbalance/drought occurs (silent mana rule)
+  const triggeredEntries = [];
+  if (reg.special && reg.special.kind !== 'disaster') {
+    lines.push(`大区天象: ${reg.special.name}（${reg.special.summary}）`);
+    if (reg.special.entry && reg.special.entry.content) {
+      triggeredEntries.push(reg.special.entry);
+    }
+  } else if (reg.special && reg.special.kind === 'disaster') {
+    lines.push(`大区灾厄: ${reg.special.name}（${reg.special.stage}）`);
+  }
+
+  if (snapshot.localSurprise && !loc.sanctuary) {
+    lines.push(`局部偶遇天象: ${snapshot.localSurprise.name}（${snapshot.localSurprise.summary}）`);
+    if (snapshot.localSurprise.entry && snapshot.localSurprise.entry.content && !triggeredEntries.some(e => e.name === snapshot.localSurprise.name)) {
+      triggeredEntries.push(snapshot.localSurprise.entry);
+    }
+  }
+
+  // Notable astronomical lines (compact, only when active or clear sky)
+  const astroNotes = [];
+  if (cel.eternalNight) astroNotes.push('阿斯塔利亚的永夜笼罩中');
+  else if (cel.arcticWhiteNight) astroNotes.push('极北白夜浅暮（星穹与极光隐没）');
+  else {
+    if (cel.blueMoon.manaTide) astroNotes.push('青月满月·全大陆魔力涨潮');
+    if (cel.blueMoon.manaEbb) astroNotes.push('青月新月·全大陆魔力落潮');
+    if (cel.meteorStatus) astroNotes.push(cel.meteorStatus);
+    if (cel.cometPeak || cel.cometDaylight) astroNotes.push(`天帷大彗:${cel.cometStatus}（暗金/琥珀/银蓝三色彗尾）`);
+    if (cel.silverMoon.bowAndWingsWindow && t.periodId === 'night') astroNotes.push('银月弓与翼观测窗口');
+    if (t.periodId === 'night' && reg.base.kind === 'clear') astroNotes.push('三轮明月外观:赤月琥珀红、银月霜白、青月冷翠');
+    if (cel.skyClockWindow) astroNotes.push('星钟归中时刻');
+    if (loc.ringHidden) astroNotes.push('极北圈内老银星环不可见');
+  }
+  if (astroNotes.length) {
+    lines.push(`星穹节点: ${astroNotes.join('；')}`);
+  }
+
+  // Compact 1-line summary of the other 14 regions' current weather for cross-region comms / 千里远望 / news
+  const otherBriefs = Object.values(snapshot.regions || {})
+    .filter(r => r && r.id !== reg.id)
+    .map(r => {
+      const sp = r.special && r.special.kind !== 'mana'
+        ? `(${r.special.name}${r.special.kind === 'disaster' ? '·灾厄' : ''})`
+        : '';
+      return `${r.shortName}:${r.base.label}${sp}`;
+    });
+  if (otherBriefs.length) {
+    lines.push(`全大陆此刻简况(仅远方传讯/书信/快讯/千里远望涉他地时参照，勿无故播报): ${otherBriefs.join(' | ')}`);
+  }
+
+  if (snapshot.chasedNames && snapshot.chasedNames.length) {
+    lines.push(`寻象追寻中: 玩家正在主动搜寻 ${snapshot.chasedNames.map(n => `「${n}」`).join('、')}（已在对应大区纳入加权演算，请勿无条件强行降临，仍依实况与自然线索铺垫）。`);
+  }
+  lines.push('红线约束: 天象仅作氛围与非战斗互动描写，严禁借天象擅改战斗协议数值或凭空制造必死绝境。');
+  lines.push('</weather_current>');
+
+  // Dynamically inline enabled WorldBook lore text for triggered non-disaster weather entries
+  if (triggeredEntries.length > 0) {
+    lines.push('');
+    lines.push('<weather_lore>');
+    for (const e of triggeredEntries.slice(0, 2)) {
+      lines.push(e.content.trim());
+    }
+    lines.push('</weather_lore>');
+  }
+
+  return lines.join('\n');
+}
+
+function buildCompactSnapshot(snapshot) {
+  if (!snapshot) return null;
+  const compactRegions = {};
+  for (const [id, r] of Object.entries(snapshot.regions || {})) {
+    compactRegions[id] = {
+      id: r.id,
+      name: r.name,
+      shortName: r.shortName,
+      nx: r.nx,
+      ny: r.ny,
+      tempLabel: r.tempLabel,
+      moistLabel: r.moistLabel,
+      magicLabel: r.magicLabel || '平稳',
+      axes: {
+        tempOff: r.axes.tempOff,
+        moistOff: r.axes.moistOff,
+        magicOff: r.axes.magicOff,
+        tempTier: r.axes.tempTier,
+        moistTier: r.axes.moistTier,
+        magicTier: r.axes.magicTier,
+        effectiveTemp: r.axes.effectiveTemp,
+        effectiveMoist: r.axes.effectiveMoist,
+        effectiveMagic: r.axes.effectiveMagic,
+        dTemp: r.axes.dTemp || 0,
+        dMoist: r.axes.dMoist || 0,
+        dMagic: r.axes.dMagic || 0
+      },
+      base: r.base,
+      narrativeSync: r.narrativeSync || null,
+      special: r.special ? {
+        kind: r.special.kind,
+        name: r.special.name,
+        summary: r.special.summary,
+        icon: r.special.icon,
+        stage: r.special.stage || ''
+      } : null,
+      candidates: (r.candidates || []).slice(0, 20),
+      hasDisaster: r.hasDisaster,
+      droughtWarn: r.droughtWarn,
+      todayPeriods: r.todayPeriods,
+      forecast: r.forecast
+    };
+  }
+  return {
+    version: snapshot.version,
+    time: snapshot.time,
+    celestial: snapshot.celestial,
+    upcomingCelestial: snapshot.upcomingCelestial,
+    location: {
+      raw: snapshot.location.raw,
+      regionId: snapshot.location.regionId,
+      regionName: snapshot.location.region.name,
+      sanctuary: snapshot.location.sanctuary ? {
+        name: snapshot.location.sanctuary.name,
+        desc: snapshot.location.sanctuary.desc
+      } : null,
+      isOutdoor: snapshot.location.isOutdoor,
+      isMaritime: snapshot.location.isMaritime,
+      ringHidden: snapshot.location.ringHidden
+    },
+    disasters: snapshot.disasters,
+    eternalNight: snapshot.eternalNight,
+    isWeatherMage: Boolean(snapshot.isWeatherMage),
+    hasMageBias: Boolean(snapshot.hasMageBias),
+    effectiveMageBias: snapshot.effectiveMageBias || { temp: 0, moist: 0, magic: 0 },
+    chasedNames: Array.isArray(snapshot.chasedNames) ? snapshot.chasedNames : [],
+    chasePins: Array.isArray(snapshot.chasePins) ? snapshot.chasePins : [],
+    localSurprise: snapshot.localSurprise ? {
+      kind: snapshot.localSurprise.kind,
+      name: snapshot.localSurprise.name,
+      summary: snapshot.localSurprise.summary
+    } : null,
+    regions: compactRegions
+  };
+}
+
+function saveWeatherToChat(host, msgId, snapshot) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  if (typeof h.getVariables !== 'function' || typeof h.insertOrAssignVariables !== 'function') return false;
+
+  const compact = buildCompactSnapshot(snapshot);
+  const promptText = buildPromptText(snapshot);
+  let chatVars = {};
+  try { chatVars = h.getVariables({ type: 'chat' }) || {}; } catch (e) { chatVars = {}; }
+
+  const history = (chatVars[VAR_HISTORY] && typeof chatVars[VAR_HISTORY] === 'object')
+    ? Object.assign({}, chatVars[VAR_HISTORY])
+    : {};
+
+  if (msgId != null && isFinite(Number(msgId))) {
+    history[String(msgId)] = compact;
+    // Cap history size to most recent 120 floors to keep chat metadata lightweight
+    const keys = Object.keys(history).map(Number).filter(Number.isFinite).sort((a, b) => a - b);
+    while (keys.length > 120) {
+      const oldest = keys.shift();
+      delete history[String(oldest)];
+    }
+  }
+
+  const injectObj = {
+    v: snapshot.version,
+    at: new Date().toISOString(),
+    msgId: msgId,
+    text: promptText
+  };
+
+  try {
+    h.insertOrAssignVariables({
+      [VAR_STATE]: compact,
+      [VAR_HISTORY]: history,
+      [VAR_INJECT]: injectObj
+    }, { type: 'chat' });
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+function readWeatherForFloor(host, msgId) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  if (typeof h.getVariables !== 'function') return null;
+  try {
+    const chatVars = h.getVariables({ type: 'chat' }) || {};
+    const history = chatVars[VAR_HISTORY];
+    if (msgId != null && history && typeof history === 'object' && history[String(msgId)]) {
+      return history[String(msgId)];
+    }
+    return chatVars[VAR_STATE] || null;
+  } catch (e) {
+    return null;
+  }
+}
+
+/**
+ * Ensure the single constant EJS bridge entry exists in a dedicated lightweight global worldbook,
+ * modeled cleanly after 冒险团面板 (party_panel.js) so players only need 1-click import!
+ */
+async function ensureWeatherBridgeWorldbook(host) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  if (typeof h.getWorldbook !== 'function' || typeof h.createOrReplaceWorldbook !== 'function') {
+    return { ok: false, reason: 'no_api' };
+  }
+
+  const ENTRY = {
+    uid: 0,
+    name: BRIDGE_ENTRY_NAME,
+    enabled: true,
+    strategy: {
+      type: 'constant',
+      keys: [],
+      keys_secondary: { logic: 'and_any', keys: [] },
+      scan_depth: 'same_as_global'
+    },
+    position: {
+      type: 'at_depth',
+      role: 'system',
+      depth: 2,
+      order: 504
+    },
+    content: [
+      '<%- (function () {',
+      "  const w = getLocalVar('astaria_weather_inject', { defaults: {} }) || {};",
+      "  if (!w || !w.text) return '';",
+      '  return w.text;',
+      '})() _%>'
+    ].join('\n'),
+    probability: 100,
+    recursion: { prevent_incoming: true, prevent_outgoing: true, delay_until: null },
+    effect: { sticky: null, cooldown: null, delay: null },
+    extra: { source: 'astaria-weather', version: '1.1.0' }
+  };
+
+  try {
+    let existing = [];
+    try { existing = await h.getWorldbook(BRIDGE_BOOK_NAME); } catch (e) { existing = []; }
+    const cur = Array.isArray(existing) ? existing.find(e => e && e.name === ENTRY.name) : null;
+    if (!cur || cur.content !== ENTRY.content || cur.enabled !== true) {
+      await h.createOrReplaceWorldbook(BRIDGE_BOOK_NAME, [ENTRY]);
+    }
+    if (typeof h.getGlobalWorldbookNames === 'function' && typeof h.rebindGlobalWorldbooks === 'function') {
+      const globals = h.getGlobalWorldbookNames() || [];
+      if (!globals.includes(BRIDGE_BOOK_NAME)) {
+        await h.rebindGlobalWorldbooks(globals.concat(BRIDGE_BOOK_NAME));
+      }
+    }
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, reason: e && e.message };
+  }
+}
+
+function loadCodex(host) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  try {
+    if (typeof h.getVariables === 'function') {
+      const cv = h.getVariables({ type: 'chat' }) || {};
+      const c = cv[VAR_CODEX];
+      if (c && typeof c === 'object' && c.unlocked && typeof c.unlocked === 'object') {
+        return c;
+      }
+    }
+  } catch (e) { /* ignore */ }
+  return { unlocked: {} };
+}
+
+function recordCodexFromSnapshot(host, snapshot) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  if (!snapshot || typeof h.getVariables !== 'function' || typeof h.insertOrAssignVariables !== 'function') return null;
+
+  const cur = loadCodex(h);
+  const unlocked = Object.assign({}, cur.unlocked);
+  const t = snapshot.time;
+  const when = t ? `${t.month}月${t.day}日 [${t.periodLabel}]` : '';
+  const where = (snapshot.currentRegion && snapshot.currentRegion.shortName) || '';
+  let changed = false;
+
+  const unlockName = (name, regLabel) => {
+    if (!name) return;
+    if (!unlocked[name]) {
+      unlocked[name] = { firstAt: when, region: regLabel || where, count: 1 };
+      changed = true;
+    }
+  };
+
+  if (snapshot.currentRegion) {
+    if (snapshot.currentRegion.special) unlockName(snapshot.currentRegion.special.name, snapshot.currentRegion.shortName);
+    if (snapshot.currentRegion.base && snapshot.currentRegion.base.label === '白夜') unlockName('白夜', snapshot.currentRegion.shortName);
+  }
+  if (snapshot.localSurprise) {
+    unlockName(snapshot.localSurprise.name, where);
+  }
+
+  if (changed) {
+    try {
+      h.insertOrAssignVariables({ [VAR_CODEX]: { unlocked } }, { type: 'chat' });
+    } catch (e) { /* ignore */ }
+  }
+  return { unlocked };
+}
+
+function loadChasePins(host) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  try {
+    if (typeof h.getVariables === 'function') {
+      const cv = h.getVariables({ type: 'chat' }) || {};
+      const p = cv[VAR_CHASE_PINS];
+      if (p && typeof p === 'object' && Array.isArray(p.items)) {
+        return {
+          items: p.items
+            .filter(it => it && it.name && it.regionId)
+            .map(it => ({
+              name: String(it.name),
+              regionId: String(it.regionId),
+              activeFromMsgId: isFinite(Number(it.activeFromMsgId)) ? Number(it.activeFromMsgId) : 0
+            }))
+        };
+      }
+    }
+  } catch (e) { /* ignore */ }
+  return { items: [] };
+}
+
+function toggleChasePin(host, name, regionId, currentMsgId) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const cleanName = String(name || '').trim();
+  const cleanReg = String(regionId || '').trim();
+  if (!cleanName || !cleanReg) return { items: [], pinned: false };
+
+  const cur = loadChasePins(h);
+  const idx = cur.items.findIndex(it => it.name === cleanName && it.regionId === cleanReg);
+  let pinned = false;
+  let nextItems;
+  if (idx >= 0) {
+    nextItems = cur.items.filter((_, i) => i !== idx);
+    pinned = false;
+  } else {
+    const curId = currentMsgId != null && isFinite(Number(currentMsgId)) ? Number(currentMsgId) : 0;
+    const nextEntry = { name: cleanName, regionId: cleanReg, activeFromMsgId: curId + 1 };
+    nextItems = cur.items.slice(-5).concat(nextEntry);
+    pinned = true;
+  }
+  const next = { items: nextItems };
+  try {
+    if (typeof h.insertOrAssignVariables === 'function') {
+      h.insertOrAssignVariables({ [VAR_CHASE_PINS]: next }, { type: 'chat' });
+    }
+  } catch (e) { /* ignore */ }
+  return { items: nextItems, pinned };
+}
+
+// ---- ui.js ----
+// OpenSeadragon Map Overlay & Native-Theme Weather Forecast UI
+// Integrates cleanly onto data-page="map" without floating balls or clashing with map-r14.
+const IMG_W = 4864;
+const IMG_H = 2774;
+const PREFS_KEY = '__astaria_weather_prefs__';
+
+const VEIL_PALETTE = {
+  snow: 'rgba(125, 211, 252, 0.20)',
+  rain: 'rgba(59, 130, 246, 0.18)',
+  thunder: 'rgba(139, 92, 246, 0.22)',
+  fog: 'rgba(148, 163, 184, 0.22)',
+  sand_heat: 'rgba(245, 158, 11, 0.18)',
+  wind: 'rgba(45, 212, 191, 0.15)',
+  celestial: 'rgba(192, 132, 252, 0.16)',
+  magic: 'rgba(20, 184, 166, 0.16)',
+  disaster: 'rgba(220, 38, 38, 0.30)',
+  sun: 'rgba(251, 191, 36, 0.08)',
+  clear_night: 'rgba(99, 102, 241, 0.12)',
+  partly: 'rgba(251, 191, 36, 0.06)',
+  cloudy: 'rgba(148, 163, 184, 0.10)'
+};
+
+function norm(s) {
+  return String(s == null ? '' : s).trim().toLowerCase()
+    .replace(/（/g, '(').replace(/）/g, ')')
+    .replace(/[\s\u3000]+/g, '');
+}
+
+function stripParen(s) {
+  return String(s == null ? '' : s).replace(/[（(][^）)]*[）)]/g, '').trim();
+}
+
+function num(v) {
+  const n = parseFloat(v);
+  return isFinite(n) ? n : null;
+}
+
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[c]));
+}
+
+function createMapUiController(host, options) {
+  const opts = options || {};
+  const UI = {
+    doc: null,
+    canvas: null,
+    overlayHost: null,
+    svg: null,
+    eternalVeil: null,
+    fxCanvas: null,
+    badgesHost: null,
+    toolbar: null,
+    settingsPop: null,
+    astroBar: null,
+    detailCard: null,
+    codexModal: null,
+    refEls: [],
+    markerById: {},
+    markerIdx: {},
+    placeNamesById: {},
+    k: 0,
+    ox: 0,
+    oy: 0,
+    estimated: false,
+    estSize: null,
+    msgId: null,
+    snapshot: null,
+    selectedRegionId: null,
+    forecastMode: false,
+    settingsOpen: false,
+    codexOpen: false,
+    codexBrowseAll: false,
+    codexFilterStatus: 'all', // 'all' | 'here' | 'unlocked'
+    codexFilterTier: 'all',
+    codexSearch: '',
+    codexSelectedName: '',
+    codexTheme: 'journal', // 'journal' | 'parchment' | 'archive' | 'minimal'
+    codexDevOpen: false,
+    devForm: null,
+    showMageTuner: false,
+    iconMode: 'svg', // 'svg' | 'emoji'
+    fxLevel: 'dynamic', // 'off' | 'veil' | 'dynamic'
+    showVeil: true,
+    markerOpacity: 0, // 0..100 (0 = hide native city markers cleanly in Forecast Mode)
+    cardWidth: 350, // 240..520 px
+    cardMaxHeightPct: 76, // 45..92 %
+    settingsWidth: 256, // 210..440 px
+    settingsMaxHeightPct: 62, // 34..88 %
+    fontScale: 1, // 0.9 | 1 | 1.15
+    badgeScale: 1, // 0.65..1.30
+    badgeTheme: 'serif', // 'serif' | 'scroll' | 'glass' | 'clean'
+    candsCollapsed: true,
+    astroCollapsed: false,
+    showCornerBadge: true,
+    observer: null,
+    badgeMap: {},
+    veilMap: {},
+    ringMap: {},
+    gradMap: {},
+    rafId: null,
+    fxLastTs: 0,
+    fxParticles: null,
+    dragCleanup: null,
+    mountedTimer: null,
+    destroyed: false
+  };
+
+  function loadPrefs() {
+    try {
+      const raw = (host.localStorage || localStorage).getItem(PREFS_KEY);
+      if (!raw) return;
+      const o = JSON.parse(raw);
+      if (o.iconMode === 'svg' || o.iconMode === 'emoji') UI.iconMode = o.iconMode;
+      if (o.fxLevel === 'off' || o.fxLevel === 'veil' || o.fxLevel === 'dynamic') {
+        UI.fxLevel = o.fxLevel;
+      } else if (typeof o.showVeil === 'boolean') {
+        UI.fxLevel = o.showVeil ? 'dynamic' : 'off';
+      }
+      UI.showVeil = UI.fxLevel !== 'off';
+      if (typeof o.astroCollapsed === 'boolean') UI.astroCollapsed = o.astroCollapsed;
+      if (typeof o.candsCollapsed === 'boolean') UI.candsCollapsed = o.candsCollapsed;
+      if (typeof o.showCornerBadge === 'boolean') UI.showCornerBadge = o.showCornerBadge;
+      if (typeof o.markerOpacity === 'number' && isFinite(o.markerOpacity)) {
+        UI.markerOpacity = Math.max(0, Math.min(100, Math.round(o.markerOpacity)));
+      }
+      if (typeof o.cardWidth === 'number' && isFinite(o.cardWidth)) {
+        UI.cardWidth = Math.max(240, Math.min(540, Math.round(o.cardWidth)));
+      }
+      if (typeof o.cardMaxHeightPct === 'number' && isFinite(o.cardMaxHeightPct)) {
+        UI.cardMaxHeightPct = Math.max(40, Math.min(92, Math.round(o.cardMaxHeightPct)));
+      }
+      if (typeof o.settingsWidth === 'number' && isFinite(o.settingsWidth)) {
+        UI.settingsWidth = Math.max(210, Math.min(440, Math.round(o.settingsWidth)));
+      }
+      if (typeof o.settingsMaxHeightPct === 'number' && isFinite(o.settingsMaxHeightPct)) {
+        UI.settingsMaxHeightPct = Math.max(34, Math.min(88, Math.round(o.settingsMaxHeightPct)));
+      }
+      if (typeof o.fontScale === 'number' && isFinite(o.fontScale)) {
+        UI.fontScale = Math.max(0.85, Math.min(1.25, o.fontScale));
+      }
+      if (typeof o.badgeScale === 'number' && isFinite(o.badgeScale)) {
+        UI.badgeScale = Math.max(0.65, Math.min(1.30, Number(o.badgeScale.toFixed(2))));
+      }
+      if (o.badgeTheme === 'serif' || o.badgeTheme === 'scroll' || o.badgeTheme === 'glass' || o.badgeTheme === 'clean') {
+        UI.badgeTheme = o.badgeTheme;
+      }
+      if (o.codexTheme === 'journal' || o.codexTheme === 'parchment' || o.codexTheme === 'archive' || o.codexTheme === 'minimal') {
+        UI.codexTheme = o.codexTheme;
+      }
+    } catch (e) { /* ignore */ }
+  }
+
+  function savePrefs() {
+    try {
+      (host.localStorage || localStorage).setItem(PREFS_KEY, JSON.stringify({
+        iconMode: UI.iconMode,
+        fxLevel: UI.fxLevel,
+        showVeil: UI.fxLevel !== 'off',
+        astroCollapsed: UI.astroCollapsed,
+        candsCollapsed: UI.candsCollapsed,
+        showCornerBadge: UI.showCornerBadge,
+        markerOpacity: UI.markerOpacity,
+        cardWidth: UI.cardWidth,
+        cardMaxHeightPct: UI.cardMaxHeightPct,
+        settingsWidth: UI.settingsWidth,
+        settingsMaxHeightPct: UI.settingsMaxHeightPct,
+        fontScale: UI.fontScale,
+        badgeScale: UI.badgeScale,
+        badgeTheme: UI.badgeTheme,
+        codexTheme: UI.codexTheme
+      }));
+    } catch (e) { /* ignore */ }
+  }
+
+  function rectInTop(win, rect) {
+    let x = rect.left, y = rect.top, w = win, guard = 0;
+    const topW = host.top || host;
+    while (w && w !== topW && guard++ < 12) {
+      let fe = null;
+      try { fe = w.frameElement; } catch (e) { break; }
+      if (!fe) break;
+      let r = null;
+      try { r = fe.getBoundingClientRect(); } catch (e) { break; }
+      x += r.left;
+      y += r.top;
+      let pd = null;
+      try { pd = fe.ownerDocument; } catch (e) { break; }
+      w = pd && pd.defaultView;
+    }
+    return { x, y, w: rect.width, h: rect.height };
+  }
+
+  function visibleAreaInTop(win, rect) {
+    let r = null;
+    try { r = rectInTop(win, rect); } catch (e) { return 0; }
+    let vw = 0, vh = 0;
+    try {
+      const t = host.top || host;
+      vw = t.innerWidth || 0;
+      vh = t.innerHeight || 0;
+    } catch (e) {
+      vw = host.innerWidth || 0;
+      vh = host.innerHeight || 0;
+    }
+    if (!vw || !vh) return r.w * r.h;
+    const ix = Math.max(0, Math.min(r.x + r.w, vw) - Math.max(r.x, 0));
+    const iy = Math.max(0, Math.min(r.y + r.h, vh) - Math.max(r.y, 0));
+    return ix * iy;
+  }
+
+  function classifyMapPage(canvas) {
+    let el = canvas, depth = 0, isStatus = false, isOther = false;
+    while (el && depth++ < 16) {
+      try {
+        const page = el.getAttribute && el.getAttribute('data-page');
+        if (page) {
+          if (page === 'map') isStatus = true;
+          else isOther = true;
+        }
+        const cls = el.classList;
+        if (cls && (cls.contains('creator-app') || cls.contains('location-map'))) isOther = true;
+      } catch (e) { /* ignore */ }
+      el = el.parentElement;
+    }
+    return { isStatus, isOther };
+  }
+
+  function findMap() {
+    const wins = [], docs = [];
+    const seenW = new Set(), seenD = new Set();
+    const pushW = (w) => { try { if (w && !seenW.has(w)) { seenW.add(w); wins.push(w); } } catch (e) { /* ignore */ } };
+    let topW = host;
+    try { if (host.top) topW = host.top; } catch (e) { /* ignore */ }
+    pushW(topW);
+    pushW(host);
+    for (let i = 0; i < wins.length && i < 40; i++) {
+      let fr = null;
+      try { fr = wins[i].frames; } catch (e) { continue; }
+      if (!fr) continue;
+      for (let k = 0; k < fr.length && k < 40; k++) pushW(fr[k]);
+    }
+    wins.forEach(w => {
+      let d = null;
+      try { d = w.document; } catch (e) { /* ignore */ }
+      if (d && !seenD.has(d)) { seenD.add(d); docs.push(d); }
+    });
+
+    const cands = [];
+    const seenCanvas = new Set();
+    docs.forEach((d, di) => {
+      let list = [];
+      try { list = Array.from(d.querySelectorAll('.openseadragon-canvas')); } catch (e) { return; }
+      for (const canvas of list) {
+        if (seenCanvas.has(canvas) || !canvas.isConnected) continue;
+        seenCanvas.add(canvas);
+        let anc = canvas.parentElement, isNav = false, g = 0;
+        while (anc && g++ < 6) {
+          if (anc.classList && anc.classList.contains('openseadragon-navigator')) { isNav = true; break; }
+          anc = anc.parentElement;
+        }
+        if (isNav) continue;
+        const page = classifyMapPage(canvas);
+        if (!page.isStatus && page.isOther) continue;
+        if (!canvas.parentElement) continue;
+        let r = null;
+        try { r = canvas.getBoundingClientRect(); } catch (e) { /* ignore */ }
+        if (!r || r.width * r.height <= 0) continue;
+        let overlayHost = null;
+        try {
+          const wrap = canvas.querySelector('.openseadragon-overlay-wrapper');
+          if (wrap && wrap.parentElement) overlayHost = wrap.parentElement;
+        } catch (e) { /* ignore */ }
+        let Win = null;
+        try { Win = d.defaultView; } catch (e) { /* ignore */ }
+        cands.push({
+          doc: d,
+          canvas,
+          overlayHost,
+          area: r.width * r.height,
+          vis: visibleAreaInTop(Win, r),
+          docIndex: di
+        });
+      }
+    });
+    if (!cands.length) return null;
+    cands.sort((a, b) => (b.vis - a.vis) || (b.docIndex - a.docIndex) || (b.area - a.area));
+    let best = cands[0];
+    const cur = UI.canvas ? cands.find(c => c.canvas === UI.canvas) : null;
+    if (cur && cur.canvas && cur.canvas.isConnected && best.canvas !== cur.canvas) {
+      if (cur.vis === 0 && best.vis === 0) best = cur;
+      else if (cur.vis > 0 && best.vis < cur.vis * 1.4) best = cur;
+    }
+    return best;
+  }
+
+  function refreshMarkerIndex() {
+    let markers = [];
+    try {
+      const chr = typeof host.getVariables === 'function' ? host.getVariables({ type: 'character' }) : null;
+      if (chr && Array.isArray(chr.map_markers)) markers = chr.map_markers;
+    } catch (e) { markers = []; }
+
+    const byName = {}, byId = {};
+    for (const m of markers) {
+      if (!m || !m.name || !m.position) continue;
+      const nx = num(m.position.nx), ny = num(m.position.ny);
+      if (nx == null || ny == null) continue;
+      const rec = { nx, ny, id: m.id ? String(m.id) : '', name: String(m.name), group: String(m.group || '') };
+      const k = norm(m.name);
+      if (k && !byName[k]) byName[k] = rec;
+      const stem = norm(stripParen(m.name));
+      if (stem && !byName[stem]) byName[stem] = rec;
+      if (rec.id) byId[rec.id] = rec;
+    }
+    UI.markerIdx = byName;
+    UI.markerById = byId;
+  }
+
+  function markerIdOf(el) {
+    try {
+      if (el.dataset && el.dataset.markerId) return String(el.dataset.markerId);
+      const inner = el.querySelector ? el.querySelector('[data-marker-id]') : null;
+      if (inner && inner.dataset && inner.dataset.markerId) return String(inner.dataset.markerId);
+    } catch (e) { /* ignore */ }
+    return '';
+  }
+
+  function setupRefs() {
+    const hostEl = UI.overlayHost, doc = UI.doc;
+    if (!hostEl || !doc) return [];
+    refreshMarkerIndex();
+    const wraps = Array.from(hostEl.querySelectorAll('.openseadragon-overlay-wrapper'));
+    const all = [];
+    for (const el of wraps) {
+      const name = (el.textContent || '').trim();
+      const mid = markerIdOf(el);
+      const m = (mid && UI.markerById[mid]) || UI.markerIdx[norm(name)] || UI.markerIdx[norm(stripParen(name))];
+      if (!m) continue;
+      all.push({
+        el,
+        name: m.name,
+        nx: m.nx,
+        ny: m.ny,
+        hw: (el.offsetWidth || 18) / 2,
+        hh: (el.offsetHeight || 18) / 2
+      });
+    }
+    if (all.length < 2) {
+      UI.refEls = all;
+      return all;
+    }
+    const pick = new Set();
+    const byNx = all.slice().sort((a, b) => a.nx - b.nx);
+    const byNy = all.slice().sort((a, b) => a.ny - b.ny);
+    pick.add(byNx[0]);
+    pick.add(byNx[byNx.length - 1]);
+    pick.add(byNy[0]);
+    pick.add(byNy[byNy.length - 1]);
+    UI.refEls = Array.from(pick);
+    return UI.refEls;
+  }
+
+  function collectRefs() {
+    if (UI.refEls.some(r => !r.el.isConnected)) {
+      UI.refEls = [];
+      return [];
+    }
+    return UI.refEls.map(r => {
+      r.left = num(r.el.style.left);
+      r.top = num(r.el.style.top);
+      return r;
+    }).filter(r => r.left != null && r.top != null);
+  }
+
+  function solveTransform(refs) {
+    if (!refs || refs.length < 2) return false;
+    const pts = refs.map(r => ({
+      u: r.nx * IMG_W,
+      v: r.ny * IMG_H,
+      X: r.left + r.hw,
+      Y: r.top + r.hh
+    }));
+    const n = pts.length;
+    const mu = pts.reduce((s, p) => s + p.u, 0) / n;
+    const mv = pts.reduce((s, p) => s + p.v, 0) / n;
+    const mX = pts.reduce((s, p) => s + p.X, 0) / n;
+    const mY = pts.reduce((s, p) => s + p.Y, 0) / n;
+    let nu = 0, de = 0;
+    for (const p of pts) {
+      nu += (p.u - mu) * (p.X - mX) + (p.v - mv) * (p.Y - mY);
+      de += (p.u - mu) * (p.u - mu) + (p.v - mv) * (p.v - mv);
+    }
+    if (!de) return false;
+    const k = nu / de;
+    if (!isFinite(k) || Math.abs(k) < 1e-9) return false;
+    UI.k = k;
+    UI.ox = mX - k * mu;
+    UI.oy = mY - k * mv;
+    return true;
+  }
+
+  function estimateTransform() {
+    const canvas = UI.canvas;
+    if (!canvas) return false;
+    const W = canvas.clientWidth || canvas.offsetWidth || 0;
+    const H = canvas.clientHeight || canvas.offsetHeight || 0;
+    if (!W || !H) return false;
+    if (UI.estimated && UI.estSize && UI.estSize.w === W && UI.estSize.h === H) return true;
+    const aspect = IMG_W / IMG_H;
+    const fitW = Math.min(W, H * aspect);
+    const fitH = fitW / aspect;
+    const k = fitW / IMG_W;
+    if (!isFinite(k) || k <= 0) return false;
+    UI.k = k;
+    UI.ox = (W - fitW) / 2;
+    UI.oy = (H - fitH) / 2;
+    UI.estSize = { w: W, h: H };
+    return true;
+  }
+
+  function toCanvasPx(nx, ny) {
+    return [
+      UI.k * (nx * IMG_W) + UI.ox,
+      UI.k * (ny * IMG_H) + UI.oy
+    ];
+  }
+
+  function detectMessageId(doc) {
+    if (!doc) return null;
+    const win = doc.defaultView;
+    try {
+      if (win && typeof win.getCurrentMessageId === 'function') {
+        const id = win.getCurrentMessageId();
+        if (typeof id === 'number' && id >= 0) return id;
+      }
+    } catch (e) { /* ignore */ }
+    try {
+      let el = win && win.frameElement;
+      for (let i = 0; el && i < 14; i++) {
+        const v = el.getAttribute && el.getAttribute('mesid');
+        if (v != null && v !== '' && isFinite(Number(v))) return Number(v);
+        el = el.parentElement;
+      }
+    } catch (e) { /* ignore */ }
+    return null;
+  }
+
+  const STYLE_VER = '1.1.1';
+
+  function ensureStyles(doc) {
+    if (!doc) return;
+    const prev = doc.getElementById('__astaria_weather_css__');
+    if (prev && prev.getAttribute && prev.getAttribute('data-aw-style-ver') === STYLE_VER) return;
+    const st = prev || doc.createElement('style');
+    st.id = '__astaria_weather_css__';
+    if (typeof st.setAttribute === 'function') st.setAttribute('data-aw-style-ver', STYLE_VER);
+    st.textContent = `
+      @keyframes awPulseDisaster {
+        0%, 100% { transform: translate(-50%, -50%) scale(var(--aw-badge-scale, 1)); box-shadow: 0 0 0 0 rgba(220,38,38,0.45); }
+        50% { transform: translate(-50%, -50%) scale(calc(var(--aw-badge-scale, 1) * 1.04)); box-shadow: 0 0 0 7px rgba(220,38,38,0); }
+      }
+      @keyframes awHereRing {
+        0% { transform: rotate(45deg) scale(0.85); opacity: 0.72; }
+        75% { transform: rotate(45deg) scale(2.05); opacity: 0; }
+        100% { transform: rotate(45deg) scale(2.05); opacity: 0; }
+      }
+      @keyframes awHereDot {
+        0%, 100% { transform: rotate(45deg) scale(0.92); opacity: 0.88; }
+        50% { transform: rotate(45deg) scale(1.16); opacity: 1; }
+      }
+      #__aw_toolbar__ {
+        position: absolute; top: 10px; right: 10px; z-index: 8920;
+        display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+        font-family: "Noto Serif SC", "Microsoft YaHei", serif;
+        pointer-events: auto; user-select: none;
+      }
+      .aw-btn {
+        display: inline-flex; align-items: center; gap: 5px;
+        padding: 5px 11px; border-radius: 999px; cursor: pointer;
+        font-size: 11.5px; font-weight: 600; letter-spacing: 0.3px;
+        border: 1px solid var(--theme-card-border, rgba(145, 114, 70, 0.45));
+        background: var(--theme-card-bg, rgba(246, 238, 220, 0.92));
+        color: var(--theme-text-primary, #2e2216);
+        box-shadow: 0 2px 10px rgba(0,0,0,0.22);
+        backdrop-filter: blur(4px);
+        transition: all 0.16s ease;
+      }
+      .aw-btn:hover { filter: brightness(1.05); transform: translateY(-1px); }
+      .aw-btn--active {
+        background: var(--theme-primary-bg, #8b3a2b);
+        color: var(--theme-primary-text, #fffaf0);
+        border-color: var(--theme-primary-bg, #8b3a2b);
+      }
+      .aw-btn--mini { padding: 4px 8px; font-size: 10.5px; font-weight: 500; }
+      .aw-corner-pill {
+        display: inline-flex; align-items: center; gap: 5px;
+        padding: 4px 10px; border-radius: 999px; font-size: 11px;
+        border: 1px solid var(--theme-card-border, rgba(145, 114, 70, 0.35));
+        background: var(--theme-card-bg, rgba(246, 238, 220, 0.88));
+        color: var(--theme-text-secondary, #5a4632);
+        box-shadow: 0 2px 8px rgba(0,0,0,0.16);
+        cursor: pointer;
+      }
+      #__aw_badges__ {
+        position: absolute; inset: 0; pointer-events: none; z-index: 8820; overflow: hidden;
+      }
+      .aw-region-badge {
+        position: absolute; transform: translate(-50%, -50%) scale(var(--aw-badge-scale, 1));
+        pointer-events: auto; cursor: pointer;
+        display: inline-flex; align-items: center; gap: 5px;
+        padding: 3px 9px; border-radius: 999px;
+        border: 1px solid var(--theme-card-border, rgba(130, 100, 62, 0.52));
+        background: color-mix(in srgb, var(--theme-card-bg, rgba(247, 239, 222, 0.94)) 92%, transparent);
+        color: var(--theme-text-primary, #2b2015);
+        font: 11px/1.3 "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", Georgia, serif;
+        box-shadow: inset 0 1px 0 rgba(255,255,255,0.35), 0 2px 9px rgba(24,16,8,0.30);
+        backdrop-filter: blur(4px);
+        white-space: nowrap;
+        transition: transform 0.14s ease, border-color 0.14s ease;
+      }
+      .aw-badges--serif .aw-badge-name { letter-spacing: 0.6px; font-size: 11px; }
+      .aw-badges--scroll .aw-region-badge {
+        border-radius: 7px;
+        border-color: rgba(152, 115, 62, 0.72);
+        background: linear-gradient(180deg, rgba(249, 240, 218, 0.96), rgba(235, 218, 184, 0.94));
+        color: #352514;
+        box-shadow: inset 0 0 0 1px rgba(176, 138, 80, 0.25), 0 3px 10px rgba(24, 15, 6, 0.34);
+      }
+      .aw-badges--scroll .aw-badge-name { letter-spacing: 0.75px; font-size: 11px; }
+      .aw-badges--scroll .aw-badge-spec { color: #a14912; }
+      .aw-badges--glass .aw-region-badge {
+        background: rgba(20, 24, 36, 0.84);
+        border-color: rgba(214, 178, 114, 0.45);
+        color: #f3ece0;
+        box-shadow: inset 0 1px 0 rgba(255,255,255,0.12), 0 3px 12px rgba(0,0,0,0.42);
+      }
+      .aw-badges--glass .aw-badge-spec { color: #fbbf24; }
+      .aw-badges--clean .aw-region-badge {
+        font-family: "Noto Sans SC", "Microsoft YaHei", sans-serif;
+        box-shadow: 0 2px 8px rgba(0,0,0,0.26);
+      }
+      .aw-badges--clean .aw-badge-name { letter-spacing: 0.2px; font-size: 10.5px; }
+      .aw-region-badge:hover {
+        transform: translate(-50%, -54%) scale(calc(var(--aw-badge-scale, 1) * 1.05));
+        z-index: 8850;
+      }
+      .aw-region-badge--selected {
+        border-color: var(--theme-primary-bg, #9a3f2e);
+        box-shadow: 0 0 0 2px color-mix(in srgb, var(--theme-primary-bg, #9a3f2e) 35%, transparent), 0 4px 12px rgba(0,0,0,0.32);
+        z-index: 8851;
+      }
+      .aw-region-badge--here {
+        border-color: rgba(217, 119, 6, 0.82);
+        box-shadow: 0 0 0 1.5px rgba(217, 119, 6, 0.24), 0 3px 10px rgba(0,0,0,0.3);
+      }
+      .aw-region-badge.aw-region-badge--disaster {
+        border-color: #dc2626;
+        background: rgba(65, 16, 16, 0.92);
+        color: #fee2e2;
+        animation: awPulseDisaster 2.2s ease-in-out infinite;
+      }
+      .aw-here-beacon {
+        position: relative; display: inline-flex; align-items: center; justify-content: center;
+        width: 10px; height: 10px; margin-left: 4px; vertical-align: middle; flex-shrink: 0;
+      }
+      .aw-here-pulse {
+        position: absolute; inset: 2px; border-radius: 1.5px;
+        border: 1.3px solid #d97706;
+        animation: awHereRing 2.4s ease-out infinite;
+      }
+      .aw-here-dot {
+        width: 5.5px; height: 5.5px; border-radius: 1px;
+        background: #d97706;
+        box-shadow: 0 0 4px rgba(217, 119, 6, 0.65);
+        animation: awHereDot 2.4s ease-in-out infinite;
+      }
+      html:not([data-theme-mode="light"]) .aw-here-dot, .aw-badges--glass .aw-here-dot { background: #fbbf24; }
+      html:not([data-theme-mode="light"]) .aw-here-pulse, .aw-badges--glass .aw-here-pulse { border-color: #fbbf24; }
+      .aw-badge-text { display: flex; flex-direction: column; line-height: 1.24; }
+      .aw-badge-name { font-weight: 700; font-size: 11px; opacity: 0.94; display: inline-flex; align-items: center; }
+      .aw-badge-weather { font-size: 10px; opacity: 0.86; }
+      .aw-badge-spec { font-size: 9.5px; color: #b45309; font-weight: 700; }
+      .aw-region-badge--disaster .aw-badge-spec { color: #fca5a5; }
+      html:not([data-theme-mode="light"]) .aw-badge-spec { color: #fbbf24; }
+      #__aw_astro_bar__ {
+        position: absolute; left: 10px; bottom: 10px; z-index: 8910;
+        max-width: min(560px, calc(100% - 290px));
+        border: 1px solid var(--theme-card-border, rgba(130, 100, 62, 0.45));
+        border-radius: 10px;
+        background: color-mix(in srgb, var(--theme-card-bg, rgba(247, 239, 222, 0.95)) 94%, transparent);
+        color: var(--theme-text-primary, #2b2015);
+        font: 11px/1.55 "Noto Sans SC", "Microsoft YaHei", sans-serif;
+        box-shadow: 0 4px 18px rgba(0,0,0,0.28);
+        backdrop-filter: blur(5px);
+        pointer-events: auto;
+      }
+      .aw-astro-head {
+        display: flex; align-items: center; gap: 8px; padding: 6px 10px; cursor: pointer;
+        border-bottom: 1px dashed color-mix(in srgb, var(--theme-card-border, rgba(130,100,62,0.3)) 70%, transparent);
+      }
+      .aw-astro-head--collapsed { border-bottom: none; }
+      .aw-astro-title { font-weight: 700; font-size: 11.5px; letter-spacing: 0.4px; }
+      .aw-astro-body { padding: 7px 10px; display: flex; flex-direction: column; gap: 5px; }
+      .aw-moons-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+      .aw-moon-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; }
+      .aw-moon-orb {
+        display: inline-block; width: 10px; height: 10px; border-radius: 50%;
+        background: var(--moon-tint, #e2e8f0); border: 1px solid rgba(0,0,0,0.25);
+      }
+      .aw-astro-meta { font-size: 10.5px; color: var(--theme-text-secondary, #5c4935); display: flex; flex-wrap: wrap; gap: 4px 10px; }
+      .aw-astro-upcoming { display: flex; flex-wrap: wrap; gap: 4px; }
+      .aw-tag-pill {
+        padding: 1px 6px; border-radius: 999px; font-size: 9.5px; font-weight: 600;
+        background: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 12%, transparent);
+        border: 1px solid color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 35%, transparent);
+        color: var(--theme-primary-bg, #8b3a2b);
+      }
+      .aw-tag-pill--warn { background: rgba(220,38,38,0.14); border-color: rgba(220,38,38,0.45); color: #dc2626; }
+      #__aw_settings_pop__ {
+        position: absolute; top: 44px; right: 10px; z-index: 8925;
+        width: min(var(--aw-set-w, 256px), calc(100% - 20px));
+        max-height: min(var(--aw-set-mh, 62%), calc(100% - 62px));
+        overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
+        -webkit-overflow-scrolling: touch;
+        border: 1px solid var(--theme-card-border, rgba(130, 100, 62, 0.55));
+        border-radius: 10px;
+        background: color-mix(in srgb, var(--theme-card-bg, rgba(248, 241, 226, 0.97)) 97%, transparent);
+        color: var(--theme-text-primary, #2b2015);
+        font: calc(11px * var(--aw-font-scale, 1))/1.48 "Noto Sans SC", "Microsoft YaHei", sans-serif;
+        box-shadow: 0 8px 26px rgba(0,0,0,0.34);
+        backdrop-filter: blur(6px);
+        pointer-events: auto; padding: 8px 10px 14px 10px;
+      }
+      #__aw_settings_pop__.aw-card--resizing {
+        border-color: var(--theme-primary-bg, #8b3a2b);
+        box-shadow: 0 0 0 2px color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 30%, transparent), 0 10px 28px rgba(0,0,0,0.4);
+      }
+      .aw-set-row { display: flex; flex-direction: column; gap: 3px; padding: 5px 0; border-top: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 38%, transparent); }
+      .aw-set-row:first-of-type { border-top: none; padding-top: 2px; }
+      .aw-set-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-weight: 700; font-size: 11px; }
+      .aw-set-val { font-weight: 600; font-size: 10.5px; color: var(--theme-primary-bg, #8b3a2b); }
+      .aw-slider { width: 100%; accent-color: var(--theme-primary-bg, #8b3a2b); cursor: pointer; height: 18px; touch-action: pan-x; }
+      .aw-markers-locked .openseadragon-overlay-wrapper,
+      .aw-markers-locked .openseadragon-overlay-wrapper * {
+        pointer-events: none !important;
+      }
+      .aw-markers-hidden .openseadragon-overlay-wrapper,
+      .aw-markers-hidden .openseadragon-overlay-wrapper * {
+        visibility: hidden !important;
+        pointer-events: none !important;
+      }
+      .aw-chip-row { display: flex; flex-wrap: wrap; gap: 4px; }
+      .aw-chip {
+        padding: 2px 7px; border-radius: 999px; font-size: 10px; cursor: pointer;
+        border: 1px solid var(--theme-card-border, rgba(130, 100, 62, 0.45));
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.12)) 75%, transparent);
+        color: var(--theme-text-primary, #2b2015);
+      }
+      .aw-chip--on {
+        background: var(--theme-primary-bg, #8b3a2b);
+        color: var(--theme-primary-text, #fffaf0);
+        border-color: var(--theme-primary-bg, #8b3a2b);
+      }
+      #__aw_detail_card__ {
+        position: absolute; top: 48px; right: 10px; z-index: 8930;
+        width: min(var(--aw-card-w, 350px), calc(100% - 20px));
+        max-height: min(var(--aw-card-mh, 76%), calc(100% - 62px));
+        overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
+        -webkit-overflow-scrolling: touch;
+        border: 1px solid var(--theme-card-border, rgba(130, 100, 62, 0.55));
+        border-radius: 10px;
+        background: color-mix(in srgb, var(--theme-card-bg, rgba(248, 241, 226, 0.97)) 97%, transparent);
+        color: var(--theme-text-primary, #2b2015);
+        font: calc(11.5px * var(--aw-font-scale, 1))/1.6 "Noto Sans SC", "Microsoft YaHei", sans-serif;
+        box-shadow: 0 8px 26px rgba(0,0,0,0.36);
+        backdrop-filter: blur(6px);
+        pointer-events: auto;
+        padding: 10px 12px 14px 12px;
+      }
+      #__aw_detail_card__::-webkit-scrollbar, #__aw_settings_pop__::-webkit-scrollbar { width: 5px; }
+      #__aw_detail_card__::-webkit-scrollbar-thumb, #__aw_settings_pop__::-webkit-scrollbar-thumb {
+        background: color-mix(in srgb, var(--theme-card-border, #8b7355) 55%, transparent);
+        border-radius: 999px;
+      }
+      .aw-resize-grip {
+        position: sticky; bottom: -10px; float: left; margin: 4px 8px -8px -6px;
+        width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center;
+        border-radius: 7px; cursor: nesw-resize; touch-action: none; user-select: none;
+        font-size: 13px; font-weight: 700; opacity: 0.82;
+        background: color-mix(in srgb, var(--theme-card-bg, rgba(248,241,226,0.96)) 92%, transparent);
+        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 65%, transparent);
+        color: var(--theme-text-secondary, #5c4935);
+        box-shadow: 0 2px 6px rgba(0,0,0,0.16);
+      }
+      .aw-resize-grip:hover { opacity: 1; border-color: var(--theme-primary-bg, #8b3a2b); }
+      #__aw_detail_card__.aw-card--resizing {
+        border-color: var(--theme-primary-bg, #8b3a2b);
+        box-shadow: 0 0 0 2px color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 30%, transparent), 0 10px 28px rgba(0,0,0,0.4);
+      }
+      .aw-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+      .aw-card-title { font-size: calc(13px * var(--aw-font-scale, 1)); font-weight: 800; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+      .aw-close-btn {
+        background: transparent; border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 60%, transparent);
+        color: var(--theme-text-secondary, #5c4935); border-radius: 6px; cursor: pointer; padding: 1px 7px; font-size: 11px; flex-shrink: 0;
+      }
+      .aw-card-sec { margin-top: 8px; padding-top: 7px; border-top: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 45%, transparent); }
+      .aw-sec-label { font-size: calc(10.5px * var(--aw-font-scale, 1)); font-weight: 700; color: var(--theme-text-secondary, #6b543c); margin-bottom: 4px; }
+      .aw-periods-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+      .aw-period-cell {
+        display: flex; flex-direction: column; align-items: center; gap: 2px;
+        padding: 4px 3px; border-radius: 6px; text-align: center; font-size: calc(10px * var(--aw-font-scale, 1));
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.12)) 70%, transparent);
+        border: 1px solid transparent;
+      }
+      .aw-period-cell--now {
+        border-color: var(--theme-primary-bg, #8b3a2b);
+        background: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 10%, transparent);
+        font-weight: 700;
+      }
+      .aw-forecast-row {
+        display: grid; grid-template-columns: 78px minmax(0, 1fr); gap: 6px; padding: 3px 0; font-size: calc(11px * var(--aw-font-scale, 1));
+      }
+      .aw-special-box {
+        padding: 7px 9px; border-radius: 7px; font-size: calc(11px * var(--aw-font-scale, 1)); line-height: 1.6;
+        background: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 9%, transparent);
+        border-left: 3px solid var(--theme-primary-bg, #8b3a2b);
+      }
+      .aw-special-box--disaster { background: rgba(220, 38, 38, 0.12); border-left-color: #dc2626; }
+      .aw-note-muted { font-size: calc(10.5px * var(--aw-font-scale, 1)); color: var(--theme-text-muted, #7d6b56); }
+      .aw-axes-box { display: flex; flex-direction: column; gap: 5px; margin-top: 4px; }
+      .aw-axis-row { display: grid; grid-template-columns: 54px minmax(0, 1fr) 74px; align-items: center; gap: 6px; font-size: calc(10.5px * var(--aw-font-scale, 1)); }
+      .aw-axis-track {
+        height: 7px; border-radius: 999px; overflow: hidden;
+        background: color-mix(in srgb, var(--theme-card-border, #8b7355) 22%, transparent);
+      }
+      .aw-axis-fill { height: 100%; border-radius: 999px; transition: width 0.25s ease; }
+      .aw-axis-fill--temp { background: #c98a5b; }
+      .aw-axis-fill--moist { background: #5a9498; }
+      .aw-axis-fill--magic { background: #8578aa; }
+      .aw-mage-row { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; align-items: center; }
+      .aw-mage-grp { display: inline-flex; align-items: center; gap: 2px; font-size: 10px; padding: 2px 5px; border-radius: 6px; background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.12)) 75%, transparent); }
+      .aw-mini-step {
+        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 45%, transparent);
+        background: transparent; color: var(--theme-text-primary, #2b2015);
+        border-radius: 4px; cursor: pointer; font-size: 10px; padding: 0 4px; line-height: 1.4;
+      }
+      .aw-cands-toggle {
+        width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 6px;
+        background: transparent; border: none; padding: 0; margin: 0; cursor: pointer;
+        font: inherit; color: var(--theme-text-muted, #7d6b56); text-align: left;
+      }
+      .aw-cands-toggle:hover { color: var(--theme-text-primary, #2b2015); }
+      .aw-cand-wrap {
+        display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px;
+        max-height: 108px; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
+        padding-right: 2px;
+      }
+      .aw-cand-pill {
+        display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 999px;
+        font-size: calc(10px * var(--aw-font-scale, 1)); cursor: pointer; transition: filter 0.14s ease;
+        border: 1px solid rgba(77, 124, 91, 0.36); background: rgba(77, 124, 91, 0.10); color: #2f6f4e;
+      }
+      .aw-cand-pill:hover { filter: brightness(1.06); }
+      .aw-cand-pill--high {
+        border-color: rgba(180, 83, 9, 0.45); background: rgba(217, 119, 6, 0.13); color: #9a4a0c; font-weight: 600;
+      }
+      .aw-cand-pill--disaster { border-color: rgba(220,38,38,0.45); background: rgba(220,38,38,0.12); color: #dc2626; font-weight: 700; }
+      .aw-cand-pill--chased {
+        border-color: #9333ea !important; box-shadow: 0 0 0 1px rgba(147, 51, 234, 0.25); font-weight: 700;
+      }
+      .aw-chase-bar {
+        display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 5px;
+        padding: 4px 6px; border-radius: 6px; font-size: calc(10px * var(--aw-font-scale, 1));
+        background: rgba(147, 51, 234, 0.08); border: 1px dashed rgba(147, 51, 234, 0.36);
+      }
+      html:not([data-theme-mode="light"]) .aw-cand-pill { color: #86efac; border-color: rgba(110, 231, 183, 0.32); background: rgba(16, 185, 129, 0.12); }
+      html:not([data-theme-mode="light"]) .aw-cand-pill--high { color: #fcd34d; border-color: rgba(251, 191, 36, 0.42); background: rgba(245, 158, 11, 0.16); }
+      html:not([data-theme-mode="light"]) .aw-cand-pill--chased { border-color: #c084fc !important; box-shadow: 0 0 0 1px rgba(192, 132, 252, 0.32); }
+      #__aw_codex_modal__ {
+        position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 8945;
+        width: min(760px, calc(100% - 20px)); height: min(540px, calc(100% - 24px));
+        display: flex; flex-direction: column; overflow: hidden;
+        border: 1px solid var(--theme-card-border, rgba(130, 100, 62, 0.6));
+        border-radius: 12px;
+        background: color-mix(in srgb, var(--theme-card-bg, rgba(248, 241, 226, 0.98)) 98%, transparent);
+        color: var(--theme-text-primary, #2b2015);
+        font: 11.5px/1.55 "Noto Sans SC", "Microsoft YaHei", sans-serif;
+        box-shadow: 0 14px 40px rgba(0,0,0,0.44);
+        backdrop-filter: blur(8px);
+        pointer-events: auto;
+      }
+      .aw-codex-head {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+        padding: 9px 12px; border-bottom: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 45%, transparent);
+      }
+      .aw-codex-filters {
+        display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center;
+        padding: 7px 12px; border-bottom: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent);
+      }
+      .aw-codex-search {
+        margin-left: auto; width: 144px; max-width: 100%; padding: 3px 9px; border-radius: 999px; font-size: 11px;
+        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 45%, transparent);
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.10)) 70%, transparent);
+        color: var(--theme-text-primary, #2b2015);
+        outline: none;
+      }
+      .aw-codex-search:focus { border-color: var(--theme-primary-bg, #8b3a2b); }
+      .aw-codex-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.25fr); }
+      .aw-codex-list {
+        overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 8px;
+        border-right: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent);
+        display: flex; flex-direction: column; gap: 5px;
+      }
+      .aw-codex-reader {
+        overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 11px 13px;
+      }
+      .aw-codex-item {
+        display: flex; align-items: center; gap: 7px; padding: 6px 8px; border-radius: 8px; cursor: pointer; text-align: left;
+        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 30%, transparent);
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.08)) 60%, transparent);
+        color: var(--theme-text-primary, #2b2015);
+      }
+      .aw-codex-item--sel { border-color: var(--theme-primary-bg, #8b3a2b); box-shadow: 0 0 0 1px color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 40%, transparent); }
+      .aw-codex-item--high { border-color: rgba(180, 83, 9, 0.48); background: rgba(217, 119, 6, 0.10); }
+      .aw-codex-item--ok { border-color: rgba(77, 124, 91, 0.42); background: rgba(77, 124, 91, 0.09); }
+      .aw-codex-item--locked { opacity: 0.72; }
+      .aw-lore-quote {
+        margin-top: 8px; padding: 8px 10px; border-radius: 8px; font-style: italic; line-height: 1.68; font-size: 11.5px;
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.12)) 80%, transparent);
+        border-left: 3px solid color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 70%, transparent);
+      }
+      .aw-lore-meta {
+        margin-top: 8px; padding: 7px 9px; border-radius: 8px; display: flex; flex-direction: column; gap: 4px;
+        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 28%, transparent);
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.06)) 65%, transparent);
+        font-size: 11px; line-height: 1.55;
+      }
+      .aw-lore-chip {
+        display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: 10px; font-weight: 700; margin-right: 5px;
+        background: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 13%, transparent);
+        color: var(--theme-primary-bg, #8b3a2b);
+      }
+      .aw-lore-sec {
+        margin-top: 8px; padding: 7px 9px; border-radius: 8px;
+        border: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 28%, transparent);
+        font-size: 11.5px; line-height: 1.68;
+      }
+      .aw-lore-hook {
+        margin-top: 8px; padding: 7px 9px; border-radius: 8px;
+        background: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 8%, transparent);
+        border: 1px solid color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 24%, transparent);
+        font-size: 11.2px; line-height: 1.64;
+      }
+      .aw-lore-lbl { font-size: 10.5px; font-weight: 800; letter-spacing: 0.4px; color: var(--theme-primary-bg, #8b3a2b); margin-bottom: 3px; }
+      .aw-lore-txt { white-space: pre-wrap; }
+      .aw-lore-para { white-space: pre-wrap; line-height: 1.7; font-size: 11.5px; margin-top: 6px; }
+      .aw-codex-themes { display: inline-flex; align-items: center; gap: 3px; flex-wrap: wrap; }
+      .aw-codex-reader--parchment {
+        font-family: "Noto Serif SC", "Songti SC", serif;
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(190,155,100,0.12)) 55%, transparent);
+      }
+      .aw-codex-reader--parchment .aw-lore-quote {
+        border-left: 2px double var(--theme-primary-bg, #8b3a2b);
+        border-right: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent);
+        border-radius: 2px; font-style: normal;
+      }
+      .aw-codex-reader--parchment .aw-lore-sec, .aw-codex-reader--parchment .aw-lore-meta {
+        border-style: double; border-width: 3px; border-radius: 4px;
+      }
+      .aw-lore-scroll-div {
+        text-align: center; font-size: 10px; letter-spacing: 3px; opacity: 0.55; margin: 6px 0 2px 0;
+      }
+      .aw-codex-reader--archive .aw-lore-table {
+        width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 11px;
+        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 40%, transparent);
+      }
+      .aw-lore-table th, .aw-lore-table td {
+        padding: 5px 7px; border-bottom: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 28%, transparent);
+        vertical-align: top; text-align: left;
+      }
+      .aw-lore-table th {
+        width: 74px; font-weight: 700; color: var(--theme-primary-bg, #8b3a2b);
+        background: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 7%, transparent);
+      }
+      .aw-codex-reader--minimal .aw-lore-para {
+        font-family: "Consolas", "Noto Sans SC", monospace; font-size: 11px;
+        padding: 8px 10px; border-radius: 6px;
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.08)) 65%, transparent);
+      }
+      .aw-dev-wrap { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); }
+      .aw-dev-form { overflow-y: auto; overscroll-behavior: contain; padding: 10px 12px; display: flex; flex-direction: column; gap: 7px; border-right: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent); }
+      .aw-dev-preview { overflow-y: auto; overscroll-behavior: contain; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+      .aw-dev-row { display: flex; flex-direction: column; gap: 3px; }
+      .aw-dev-row label { font-size: 10.5px; font-weight: 700; color: var(--theme-text-secondary, #5c4935); }
+      .aw-dev-inp, .aw-dev-sel, .aw-dev-ta {
+        width: 100%; box-sizing: border-box; padding: 4px 7px; border-radius: 6px; font: inherit; font-size: 11px;
+        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 48%, transparent);
+        background: color-mix(in srgb, var(--theme-card-bg, #fff) 80%, transparent);
+        color: var(--theme-text-primary, #2b2015);
+      }
+      .aw-dev-ta { min-height: 52px; resize: vertical; line-height: 1.5; }
+      .aw-dev-raw {
+        white-space: pre-wrap; font-family: "Consolas", "Noto Sans SC", monospace; font-size: 10px; line-height: 1.5;
+        padding: 7px 9px; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 32%, transparent);
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.10)) 70%, transparent);
+      }
+      @media (max-width: 640px) {
+        #__aw_astro_bar__ { max-width: calc(100% - 20px); }
+        #__aw_detail_card__ { top: 44px; right: 8px; }
+        .aw-codex-body { grid-template-columns: 1fr; grid-template-rows: 46% 54%; }
+        .aw-codex-list { border-right: none; border-bottom: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent); }
+        .aw-dev-wrap { grid-template-columns: 1fr; grid-template-rows: 56% 44%; }
+        .aw-dev-form { border-right: none; border-bottom: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent); }
+      }
+    `;
+    if (!prev) (doc.head || doc.documentElement).appendChild(st);
+  }
+
+  function applyForecastMarkerFade() {
+    const scope = UI.canvas || UI.overlayHost;
+    if (!scope) return;
+    const hide = UI.forecastMode;
+    const targetOp = Math.max(0, Math.min(1, UI.markerOpacity / 100));
+    const lockClicks = hide && targetOp <= 0.45;
+    const hardHide = hide && targetOp === 0;
+
+    if (UI.canvas && UI.canvas.classList) {
+      if (lockClicks) UI.canvas.classList.add('aw-markers-locked');
+      else UI.canvas.classList.remove('aw-markers-locked');
+      if (hardHide) UI.canvas.classList.add('aw-markers-hidden');
+      else UI.canvas.classList.remove('aw-markers-hidden');
+    }
+    if (UI.overlayHost && UI.overlayHost.style) {
+      UI.overlayHost.style.pointerEvents = lockClicks ? 'none' : '';
+    }
+
+    let els = [];
+    try { els = Array.from(scope.querySelectorAll('.openseadragon-overlay-wrapper')); } catch (e) { return; }
+    const fadeKey = `${hide ? '1' : '0'}|${targetOp}|${els.length}`;
+    if (scope._awLastFadeKey === fadeKey) return;
+    scope._awLastFadeKey = fadeKey;
+    for (const el of els) {
+      if (hide) {
+        if (el.dataset.awPrevOp === undefined) {
+          el.dataset.awPrevOp = el.style.opacity || '';
+          el.dataset.awPrevPe = el.style.pointerEvents || '';
+          el.dataset.awPrevVis = el.style.visibility || '';
+        }
+        el.style.opacity = String(targetOp);
+        el.style.visibility = hardHide ? 'hidden' : (el.dataset.awPrevVis || '');
+        el.style.pointerEvents = lockClicks ? 'none' : (el.dataset.awPrevPe || '');
+      } else if (el.dataset.awPrevOp !== undefined) {
+        el.style.opacity = el.dataset.awPrevOp;
+        el.style.pointerEvents = el.dataset.awPrevPe || '';
+        el.style.visibility = el.dataset.awPrevVis || '';
+        delete el.dataset.awPrevOp;
+        delete el.dataset.awPrevPe;
+        delete el.dataset.awPrevVis;
+      }
+    }
+  }
+
+  function applyBadgeScale() {
+    const bh = UI.badgesHost;
+    if (!bh) return;
+    if (bh.style && typeof bh.style.setProperty === 'function') {
+      bh.style.setProperty('--aw-badge-scale', String(UI.badgeScale));
+    }
+    const theme = UI.badgeTheme || 'serif';
+    if (typeof bh.setAttribute === 'function') {
+      bh.setAttribute('class', `aw-badges--${theme}`);
+    } else if (bh.className !== undefined) {
+      bh.className = `aw-badges--${theme}`;
+    }
+  }
+
+  function applyCardSizing() {
+    applyBadgeScale();
+    const dc = UI.detailCard;
+    if (dc && dc.style) {
+      if (typeof dc.style.setProperty === 'function') {
+        dc.style.setProperty('--aw-card-w', UI.cardWidth + 'px');
+        dc.style.setProperty('--aw-card-mh', UI.cardMaxHeightPct + '%');
+        dc.style.setProperty('--aw-font-scale', String(UI.fontScale));
+      } else {
+        dc.style.width = UI.cardWidth + 'px';
+        dc.style.maxHeight = UI.cardMaxHeightPct + '%';
+      }
+    }
+    const sp = UI.settingsPop;
+    if (sp && sp.style) {
+      if (typeof sp.style.setProperty === 'function') {
+        sp.style.setProperty('--aw-set-w', UI.settingsWidth + 'px');
+        sp.style.setProperty('--aw-set-mh', UI.settingsMaxHeightPct + '%');
+        sp.style.setProperty('--aw-font-scale', String(UI.fontScale));
+      } else {
+        sp.style.width = UI.settingsWidth + 'px';
+        sp.style.maxHeight = UI.settingsMaxHeightPct + '%';
+      }
+    }
+  }
+
+  function ensureLayers() {
+    const doc = UI.doc, canvas = UI.canvas;
+    if (!doc || !canvas || !canvas.parentElement) return false;
+    const anchor = canvas.parentElement;
+    ensureStyles(doc);
+
+    const w = canvas.clientWidth || canvas.offsetWidth || 1;
+    const h = canvas.clientHeight || canvas.offsetHeight || 1;
+
+    // 1. SVG Climate Veil inside canvas (underneath markers, matching map-r14's layering)
+    if (!UI.svg || UI.svg.parentElement !== canvas) {
+      const svg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.id = '__aw_veil_svg__';
+      svg.setAttribute('width', w);
+      svg.setAttribute('height', h);
+      svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+      svg.style.cssText = 'position:absolute;left:0;top:0;overflow:visible;pointer-events:none';
+      const ov = UI.overlayHost;
+      if (ov && ov.parentElement === canvas) canvas.insertBefore(svg, ov);
+      else canvas.appendChild(svg);
+      UI.svg = svg;
+      UI.eternalVeil = null;
+      UI.veilMap = {};
+      UI.ringMap = {};
+      UI.gradMap = {};
+    } else if (+UI.svg.getAttribute('width') !== w || +UI.svg.getAttribute('height') !== h) {
+      UI.svg.setAttribute('width', w);
+      UI.svg.setAttribute('height', h);
+      UI.svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+    }
+
+    // 1b. Dynamic animated weather FX canvas inside canvas (above SVG veil, below region badges)
+    if (!UI.fxCanvas || UI.fxCanvas.parentElement !== canvas) {
+      const fx = doc.createElement('canvas');
+      fx.id = '__aw_fx_canvas__';
+      fx.width = w;
+      fx.height = h;
+      fx.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none';
+      const ov = UI.overlayHost;
+      if (ov && ov.parentElement === canvas) canvas.insertBefore(fx, ov);
+      else canvas.appendChild(fx);
+      UI.fxCanvas = fx;
+    } else if (UI.fxCanvas.width !== w || UI.fxCanvas.height !== h) {
+      UI.fxCanvas.width = w;
+      UI.fxCanvas.height = h;
+    }
+
+    // 2. Region Badges container inside anchor
+    if (!UI.badgesHost || UI.badgesHost.parentElement !== anchor) {
+      const bh = doc.createElement('div');
+      bh.id = '__aw_badges__';
+      anchor.appendChild(bh);
+      UI.badgesHost = bh;
+      UI.badgeMap = {};
+    }
+    applyBadgeScale();
+
+    // 3. Top-right minimal toolbar & collapsible Settings Popover
+    if (!UI.toolbar || UI.toolbar.parentElement !== anchor) {
+      const tb = doc.createElement('div');
+      tb.id = '__aw_toolbar__';
+      ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick'].forEach(t =>
+        tb.addEventListener(t, ev => ev.stopPropagation(), { capture: true })
+      );
+      anchor.appendChild(tb);
+      UI.toolbar = tb;
+    }
+
+    if (!UI.settingsPop || UI.settingsPop.parentElement !== anchor) {
+      const sp = doc.createElement('div');
+      sp.id = '__aw_settings_pop__';
+      sp.style.display = 'none';
+      // Stop bubbling to OpenSeadragon WITHOUT capturing, so child range sliders drag smoothly
+      ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick', 'click'].forEach(t =>
+        sp.addEventListener(t, ev => ev.stopPropagation(), false)
+      );
+      anchor.appendChild(sp);
+      UI.settingsPop = sp;
+    }
+
+    // 4. Bottom-left Astaria Celestial Bar
+    if (!UI.astroBar || UI.astroBar.parentElement !== anchor) {
+      const ab = doc.createElement('div');
+      ab.id = '__aw_astro_bar__';
+      ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick', 'click'].forEach(t =>
+        ab.addEventListener(t, ev => ev.stopPropagation(), false)
+      );
+      anchor.appendChild(ab);
+      UI.astroBar = ab;
+    }
+
+    // 5. Region Detail Card
+    if (!UI.detailCard || UI.detailCard.parentElement !== anchor) {
+      const dc = doc.createElement('div');
+      dc.id = '__aw_detail_card__';
+      dc.style.display = 'none';
+      // Bubble-phase stopPropagation lets child resize grip & scrollable text work normally
+      ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick', 'click'].forEach(t =>
+        dc.addEventListener(t, ev => ev.stopPropagation(), false)
+      );
+      anchor.appendChild(dc);
+      UI.detailCard = dc;
+    }
+
+    // 6. Weather Codex Wiki Modal
+    if (!UI.codexModal || UI.codexModal.parentElement !== anchor) {
+      const cm = doc.createElement('div');
+      cm.id = '__aw_codex_modal__';
+      cm.style.display = 'none';
+      ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick', 'click'].forEach(t =>
+        cm.addEventListener(t, ev => ev.stopPropagation(), false)
+      );
+      anchor.appendChild(cm);
+      UI.codexModal = cm;
+    }
+
+    return true;
+  }
+
+  function renderToolbar() {
+    const tb = UI.toolbar;
+    if (!tb) return;
+    const snap = UI.snapshot;
+    let html = '';
+
+    if (!UI.forecastMode && UI.showCornerBadge && snap && snap.location) {
+      const reg = snap.regions && snap.regions[snap.location.regionId];
+      if (reg) {
+        const label = snap.location.sanctuary ? '结界晴和' : reg.base.label;
+        const iconKey = snap.location.sanctuary ? 'grace' : (reg.special ? reg.special.icon : reg.base.icon);
+        html += `<div class="aw-corner-pill" data-aw-act="open-cur" title="点击查看当前地区天象详情">${renderWeatherIcon(iconKey, UI.iconMode, 14)}<span>${esc(reg.shortName)} · ${esc(label)}</span></div>`;
+      }
+    }
+
+    if (UI.forecastMode) {
+      const em = typeof opts.getEternalOverride === 'function' ? opts.getEternalOverride() : 'auto';
+      const showEternalPill = Boolean(snap && snap.eternalNight) || em !== 'auto';
+      if (showEternalPill) {
+        const emText = em === 'on' ? '☾ 永夜:开' : (em === 'off' ? '☾ 永夜:关' : '☾ 永夜中');
+        html += `<button type="button" class="aw-btn aw-btn--mini aw-btn--active" data-aw-act="cycle-eternal" title="当前处于阿斯塔利亚的永夜；点击可切换 自动/开/关">${emText}</button>`;
+      }
+      html += `<button type="button" class="aw-btn aw-btn--mini ${UI.codexOpen ? 'aw-btn--active' : ''}" data-aw-act="toggle-codex" title="打开阿斯塔利亚天象图鉴 Wiki（自然探索点亮 / 全览）">📖 图鉴</button>`;
+      html += `<button type="button" class="aw-btn aw-btn--mini ${UI.settingsOpen ? 'aw-btn--active' : ''}" data-aw-act="toggle-settings" title="调节城市地标显示、窗口宽窄、字号与渲染档位">⚙ 调节</button>`;
+    }
+
+    html += `<button type="button" class="aw-btn ${UI.forecastMode ? 'aw-btn--active' : ''}" data-aw-act="toggle-mode">${renderWeatherIcon(UI.forecastMode ? 'celestial' : 'partly', UI.iconMode, 14)}<span>${UI.forecastMode ? '返回地图' : '天象预报'}</span></button>`;
+    if (tb._awLastHtml === html) return;
+    tb._awLastHtml = html;
+    tb.innerHTML = html;
+
+    tb.querySelectorAll('[data-aw-act]').forEach(el => {
+      el.onclick = ev => {
+        ev.stopPropagation();
+        const act = el.getAttribute('data-aw-act');
+        if (act === 'toggle-mode') {
+          UI.forecastMode = !UI.forecastMode;
+          if (!UI.forecastMode) {
+            UI.selectedRegionId = null;
+            UI.settingsOpen = false;
+            UI.codexOpen = false;
+          }
+          renderAll();
+        } else if (act === 'toggle-codex') {
+          UI.codexOpen = !UI.codexOpen;
+          if (UI.codexOpen) {
+            UI.settingsOpen = false;
+            renderSettingsPop(false);
+          }
+          renderToolbar();
+          renderCodexModal(true);
+        } else if (act === 'toggle-settings') {
+          UI.settingsOpen = !UI.settingsOpen;
+          if (UI.settingsOpen) {
+            UI.selectedRegionId = null;
+            UI.codexOpen = false;
+            renderBadgesContent();
+            renderDetailCard();
+            renderCodexModal(false);
+          }
+          renderToolbar();
+          renderSettingsPop(true);
+        } else if (act === 'cycle-eternal') {
+          const cur = typeof opts.getEternalOverride === 'function' ? opts.getEternalOverride() : 'auto';
+          const next = cur === 'auto' ? 'on' : (cur === 'on' ? 'off' : 'auto');
+          if (typeof opts.setEternalOverride === 'function') {
+            Promise.resolve(opts.setEternalOverride(next)).then(() => {
+              renderAll(true);
+            });
+          }
+        } else if (act === 'open-cur' && snap && snap.location) {
+          UI.forecastMode = true;
+          UI.settingsOpen = false;
+          UI.selectedRegionId = snap.location.regionId;
+          renderAll();
+        }
+      };
+    });
+  }
+
+  function renderSettingsPop(forceRebuild) {
+    const sp = UI.settingsPop;
+    if (!sp) return;
+    if (!UI.forecastMode || !UI.settingsOpen) {
+      sp.style.display = 'none';
+      return;
+    }
+    applyCardSizing();
+    sp.style.display = 'block';
+    const em = typeof opts.getEternalOverride === 'function' ? opts.getEternalOverride() : 'auto';
+    const badgePct = Math.round(UI.badgeScale * 100);
+    const BADGE_THEMES = { serif: '典雅衬线', scroll: '古籍手卷', glass: '琉璃夜影', clean: '极简清晰' };
+    const stateKey = `${UI.markerOpacity}|${UI.fontScale}|${UI.badgeScale}|${UI.badgeTheme}|${UI.fxLevel}|${UI.iconMode}|${em}`;
+    if (!forceRebuild && sp._awKey === stateKey) return;
+    sp._awKey = stateKey;
+
+    const opText = UI.markerOpacity === 0 ? '已隐藏 (防误触)' : `${UI.markerOpacity}%`;
+    const fontText = UI.fontScale < 0.95 ? '小' : (UI.fontScale > 1.05 ? '大' : '适中');
+    let html = '<div class="aw-card-head"><span style="font-weight:800;font-size:12px">⚙ 天象视图调节</span><button type="button" class="aw-close-btn" data-aw-act="close-settings">✕</button></div>';
+
+    html += `<div class="aw-set-row">
+      <div class="aw-set-head"><span>原版城市地标显隐</span><span class="aw-set-val" data-aw-val="marker">${opText}</span></div>
+      <input type="range" class="aw-slider" min="0" max="100" step="5" value="${UI.markerOpacity}" data-aw-range="markerOpacity">
+      <div class="aw-chip-row">
+        <button type="button" class="aw-chip ${UI.markerOpacity === 0 ? 'aw-chip--on' : ''}" data-aw-act="marker-0">全隐(防误触)</button>
+        <button type="button" class="aw-chip ${UI.markerOpacity === 20 ? 'aw-chip--on' : ''}" data-aw-act="marker-20">淡淡透底</button>
+        <button type="button" class="aw-chip ${UI.markerOpacity === 100 ? 'aw-chip--on' : ''}" data-aw-act="marker-100">全显</button>
+      </div>
+    </div>`;
+
+    html += `<div class="aw-set-row">
+      <div class="aw-set-head"><span>大区天气标签大小</span><span class="aw-set-val" data-aw-val="bs">${badgePct}%</span></div>
+      <input type="range" class="aw-slider" min="0.65" max="1.30" step="0.05" value="${UI.badgeScale}" data-aw-range="badgeScale">
+      <div class="aw-chip-row">
+        <button type="button" class="aw-chip ${badgePct <= 78 ? 'aw-chip--on' : ''}" data-aw-act="badge-0.75">紧凑 75%</button>
+        <button type="button" class="aw-chip ${badgePct >= 95 && badgePct <= 105 ? 'aw-chip--on' : ''}" data-aw-act="badge-1">标准 100%</button>
+        <button type="button" class="aw-chip ${badgePct >= 115 ? 'aw-chip--on' : ''}" data-aw-act="badge-1.2">大号 120%</button>
+      </div>
+    </div>`;
+
+    html += `<div class="aw-set-row">
+      <div class="aw-set-head"><span>大区标签字体与风格</span><span class="aw-set-val">${BADGE_THEMES[UI.badgeTheme] || '典雅衬线'}</span></div>
+      <div class="aw-chip-row">
+        ${Object.entries(BADGE_THEMES).map(([k, lbl]) => `<button type="button" class="aw-chip ${UI.badgeTheme === k ? 'aw-chip--on' : ''}" data-aw-act="btheme-${k}">${lbl}</button>`).join('')}
+      </div>
+    </div>`;
+
+    html += `<div class="aw-set-row">
+      <div class="aw-set-head"><span>窗口文字大小</span><span class="aw-set-val">${fontText}</span></div>
+      <div class="aw-chip-row">
+        <button type="button" class="aw-chip ${UI.fontScale < 0.95 ? 'aw-chip--on' : ''}" data-aw-act="font-0.9">小</button>
+        <button type="button" class="aw-chip ${UI.fontScale >= 0.95 && UI.fontScale <= 1.05 ? 'aw-chip--on' : ''}" data-aw-act="font-1">适中</button>
+        <button type="button" class="aw-chip ${UI.fontScale > 1.05 ? 'aw-chip--on' : ''}" data-aw-act="font-1.15">大</button>
+      </div>
+    </div>`;
+
+    const fxText = UI.fxLevel === 'off' ? '零渲染(极简省电)' : (UI.fxLevel === 'veil' ? '静态薄雾(v1省电)' : '动态云层(特效)');
+    html += `<div class="aw-set-row">
+      <div class="aw-set-head"><span>气象渲染档位 (防卡顿分层)</span><span class="aw-set-val">${fxText}</span></div>
+      <div class="aw-chip-row">
+        <button type="button" class="aw-chip ${UI.fxLevel === 'off' ? 'aw-chip--on' : ''}" data-aw-act="fx-off">全关(零负载)</button>
+        <button type="button" class="aw-chip ${UI.fxLevel === 'veil' ? 'aw-chip--on' : ''}" data-aw-act="fx-veil">静态薄雾(v1)</button>
+        <button type="button" class="aw-chip ${UI.fxLevel === 'dynamic' ? 'aw-chip--on' : ''}" data-aw-act="fx-dynamic">动态云层</button>
+      </div>
+    </div>`;
+
+    html += `<div class="aw-set-row">
+      <div class="aw-set-head"><span>天气图标风格</span></div>
+      <div class="aw-chip-row">
+        <button type="button" class="aw-chip" data-aw-act="toggle-icon">${UI.iconMode === 'svg' ? '当前:矢量SVG (点击切Emoji)' : '当前:Emoji (点击切矢量)'}</button>
+      </div>
+    </div>`;
+
+    html += `<div class="aw-set-row">
+      <div class="aw-set-head"><span>永夜试演覆写</span><span class="aw-set-val">${em === 'on' ? '强制开' : (em === 'off' ? '强制关' : '自动识别')}</span></div>
+      <div class="aw-chip-row">
+        <button type="button" class="aw-chip ${em === 'auto' ? 'aw-chip--on' : ''}" data-aw-act="eternal-auto">自动</button>
+        <button type="button" class="aw-chip ${em === 'on' ? 'aw-chip--on' : ''}" data-aw-act="eternal-on">开</button>
+        <button type="button" class="aw-chip ${em === 'off' ? 'aw-chip--on' : ''}" data-aw-act="eternal-off">关</button>
+      </div>
+    </div>`;
+
+    html += '<div class="aw-resize-grip" data-aw-resize="settings" title="按住斜拉调整调节窗口宽高">↙</div>';
+    sp.innerHTML = html;
+    bindCornerResizeGrip(sp, {
+      getW: () => UI.settingsWidth,
+      setW: v => { UI.settingsWidth = v; },
+      getH: () => UI.settingsMaxHeightPct,
+      setH: v => { UI.settingsMaxHeightPct = v; },
+      minW: 210, maxW: 440, minH: 34, maxH: 88
+    });
+
+    sp.querySelectorAll('[data-aw-range]').forEach(inp => {
+      inp.oninput = ev => {
+        ev.stopPropagation();
+        const key = inp.getAttribute('data-aw-range');
+        const val = Number(inp.value);
+        if (!isFinite(val)) return;
+        if (key === 'markerOpacity') {
+          UI.markerOpacity = val;
+          const lbl = sp.querySelector('[data-aw-val="marker"]');
+          if (lbl) lbl.textContent = val === 0 ? '已隐藏 (防误触)' : `${val}%`;
+          applyForecastMarkerFade();
+        } else if (key === 'badgeScale') {
+          UI.badgeScale = Math.max(0.65, Math.min(1.30, Number(val.toFixed(2))));
+          const lbl = sp.querySelector('[data-aw-val="bs"]');
+          if (lbl) lbl.textContent = `${Math.round(UI.badgeScale * 100)}%`;
+          applyBadgeScale();
+        }
+        savePrefs();
+      };
+      inp.onchange = () => {
+        renderSettingsPop(true);
+      };
+    });
+
+    sp.querySelectorAll('[data-aw-act]').forEach(el => {
+      el.onclick = ev => {
+        ev.stopPropagation();
+        const act = el.getAttribute('data-aw-act');
+        if (act === 'close-settings') {
+          UI.settingsOpen = false;
+          renderToolbar();
+          renderSettingsPop(true);
+        } else if (act.startsWith('marker-')) {
+          UI.markerOpacity = Number(act.slice(7)) || 0;
+          savePrefs();
+          applyForecastMarkerFade();
+          renderSettingsPop(true);
+        } else if (act.startsWith('badge-')) {
+          UI.badgeScale = Math.max(0.65, Math.min(1.30, Number(act.slice(6)) || 1));
+          savePrefs();
+          applyBadgeScale();
+          renderSettingsPop(true);
+        } else if (act.startsWith('btheme-')) {
+          const bt = act.slice(7);
+          if (bt === 'serif' || bt === 'scroll' || bt === 'glass' || bt === 'clean') {
+            UI.badgeTheme = bt;
+            savePrefs();
+            applyBadgeScale();
+            renderSettingsPop(true);
+          }
+        } else if (act.startsWith('font-')) {
+          UI.fontScale = Number(act.slice(5)) || 1;
+          savePrefs();
+          applyCardSizing();
+          renderSettingsPop(true);
+        } else if (act === 'fx-off' || act === 'fx-veil' || act === 'fx-dynamic') {
+          UI.fxLevel = act.slice(3);
+          UI.showVeil = UI.fxLevel !== 'off';
+          savePrefs();
+          renderVeilAndBadges();
+          renderSettingsPop(true);
+        } else if (act === 'toggle-veil') {
+          UI.fxLevel = UI.fxLevel === 'off' ? 'dynamic' : 'off';
+          UI.showVeil = UI.fxLevel !== 'off';
+          savePrefs();
+          renderVeilAndBadges();
+          renderSettingsPop(true);
+        } else if (act === 'toggle-icon') {
+          UI.iconMode = UI.iconMode === 'svg' ? 'emoji' : 'svg';
+          savePrefs();
+          renderAll(true);
+        } else if (act === 'eternal-auto' || act === 'eternal-on' || act === 'eternal-off') {
+          const mode = act.slice(8);
+          if (typeof opts.setEternalOverride === 'function') {
+            Promise.resolve(opts.setEternalOverride(mode)).then(() => {
+              renderAll(true);
+            });
+          }
+        } else if (act === 'cycle-eternal') {
+          const next = em === 'auto' ? 'on' : (em === 'on' ? 'off' : 'auto');
+          if (typeof opts.setEternalOverride === 'function') {
+            Promise.resolve(opts.setEternalOverride(next)).then(() => {
+              renderAll(true);
+            });
+          }
+        }
+      };
+    });
+  }
+
+  function stopFxLoop() {
+    if (UI.rafId) {
+      try {
+        const Win = (UI.doc && UI.doc.defaultView) || host;
+        if (Win && typeof Win.cancelAnimationFrame === 'function') Win.cancelAnimationFrame(UI.rafId);
+        else clearTimeout(UI.rafId);
+      } catch (e) { /* ignore */ }
+      UI.rafId = null;
+    }
+  }
+
+  function ensureFxParticles() {
+    if (UI.fxParticles) return UI.fxParticles;
+    const list = [];
+    for (let i = 0; i < 12; i++) {
+      list.push({
+        u: (i * 0.6180339887) % 1,
+        v: ((i * 0.381966 + 0.17) % 1),
+        s: 0.55 + ((i * 7) % 5) * 0.18,
+        ph: i * 1.37
+      });
+    }
+    UI.fxParticles = list;
+    return list;
+  }
+
+  function drawFxFrame(ts) {
+    UI.rafId = null;
+    const cvs = UI.fxCanvas;
+    const snap = UI.snapshot;
+    if (UI.destroyed || !UI.forecastMode || UI.fxLevel !== 'dynamic' || !cvs || !snap || !snap.regions) return;
+    if (typeof cvs.getContext !== 'function') return;
+
+    const Win = (UI.doc && UI.doc.defaultView) || host;
+    const nowTs = ts || Date.now();
+    // Cap FX canvas at ~30fps so map panning/zooming and startup stay snappy and light
+    if (UI.fxLastTs && nowTs - UI.fxLastTs < 32) {
+      if (Win && typeof Win.requestAnimationFrame === 'function') {
+        UI.rafId = Win.requestAnimationFrame(drawFxFrame);
+      }
+      return;
+    }
+    UI.fxLastTs = nowTs;
+
+    const ctx = cvs.getContext('2d');
+    if (!ctx) return;
+
+    const w = cvs.width || 0, h = cvs.height || 0;
+    if (!w || !h) return;
+    const sec = nowTs / 1000;
+    ctx.clearRect(0, 0, w, h);
+
+    const pts = ensureFxParticles();
+    const radiusPx = Math.max(46, Math.min(150, 350 * (UI.k || 0.25)));
+
+    // Normalized [0..1) global drifting starlight dust during Eternal Night (zero modulo jump on resize)
+    if (snap.eternalNight) {
+      ctx.save();
+      for (let i = 0; i < 24; i++) {
+        const pxNorm = ((i * 0.6180339 + sec * 0.006) % 1 + 1) % 1;
+        const pyNorm = ((i * 0.381966 + 0.13) % 1);
+        const sx = pxNorm * w;
+        const sy = pyNorm * h + Math.sin(sec * 0.5 + i) * 4;
+        const tw = 0.25 + 0.45 * (0.5 + 0.5 * Math.sin(sec * 1.9 + i * 1.7));
+        ctx.fillStyle = `rgba(199, 210, 254, ${tw.toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(sx, sy, (i % 3 === 0) ? 1.6 : 1.0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    for (const [rid, reg] of Object.entries(snap.regions)) {
+      const [px, py] = toCanvasPx(reg.nx, reg.ny);
+      const R = reg.hasDisaster ? radiusPx * 1.15 : radiusPx;
+      if (px < -R || py < -R || px > w + R || py > h + R) continue;
+      const iconKey = reg.special ? reg.special.icon : reg.base.icon;
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(px, py, R * 0.92, 0, Math.PI * 2);
+      ctx.clip();
+
+      if (iconKey === 'sun') {
+        const pulse = 0.5 + 0.5 * Math.sin(sec * 1.2 + reg.nx * 10);
+        ctx.fillStyle = `rgba(251, 191, 36, ${(0.08 + 0.05 * pulse).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(px, py, R * (0.34 + 0.06 * pulse), 0, Math.PI * 2);
+        ctx.fill();
+      } else if (iconKey === 'clear_night') {
+        for (let i = 0; i < 5; i++) {
+          const p = pts[i];
+          const tw = 0.24 + 0.52 * (0.5 + 0.5 * Math.sin(sec * 2.2 + p.ph + reg.ny * 8));
+          ctx.fillStyle = `rgba(224, 231, 255, ${tw.toFixed(2)})`;
+          ctx.beginPath();
+          ctx.arc(px + (p.u - 0.5) * R * 1.05, py + (p.v - 0.5) * R * 0.9, 1.3, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      if (iconKey === 'cloudy' || iconKey === 'partly' || iconKey === 'fog' || iconKey === 'rain' || iconKey === 'thunder') {
+        // Normalized 0..1 drifting cloud / mist phase -> scaling R during wheel zoom NEVER causes jumps!
+        const darkCloud = iconKey === 'rain' || iconKey === 'thunder';
+        const isFog = iconKey === 'fog';
+        ctx.fillStyle = darkCloud ? 'rgba(51, 65, 85, 0.24)' : (isFog ? 'rgba(226, 232, 240, 0.26)' : 'rgba(255, 255, 255, 0.24)');
+        for (let ci = 0; ci < 3; ci++) {
+          const prog = (sec * (0.045 + ci * 0.015) + ci * 0.33 + reg.nx * 0.7) % 1;
+          const dx = (prog - 0.5) * R * 1.9;
+          const cy = py + (ci - 1) * R * 0.26;
+          ctx.beginPath();
+          ctx.ellipse(px + dx, cy, R * (isFog ? 0.42 : 0.32 + ci * 0.04), R * (isFog ? 0.10 : 0.14), 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      if (iconKey === 'rain' || iconKey === 'thunder') {
+        const isThunder = iconKey === 'thunder';
+        const emerald = isThunder && reg.special && /翠雷/.test(reg.special.name);
+        ctx.strokeStyle = emerald ? 'rgba(110, 231, 183, 0.55)' : (isThunder ? 'rgba(196, 181, 253, 0.55)' : 'rgba(147, 197, 253, 0.52)');
+        ctx.lineWidth = 1.2;
+        for (let i = 0; i < 8; i++) {
+          const p = pts[i];
+          const prog = (sec * (1.15 + p.s * 0.35) + p.v) % 1;
+          const rx = px + (p.u - 0.5) * R * 1.3 - prog * R * 0.12;
+          const ry = py - R * 0.65 + prog * R * 1.3;
+          ctx.beginPath();
+          ctx.moveTo(rx, ry);
+          ctx.lineTo(rx - 4, ry + 10);
+          ctx.stroke();
+        }
+        if (isThunder && Math.sin(sec * 6.3 + reg.nx * 31) > 0.92) {
+          ctx.fillStyle = emerald ? 'rgba(167, 243, 208, 0.20)' : 'rgba(233, 213, 255, 0.20)';
+          ctx.fillRect(px - R, py - R, R * 2, R * 2);
+        }
+      } else if (iconKey === 'snow') {
+        ctx.fillStyle = 'rgba(240, 249, 255, 0.78)';
+        for (let i = 0; i < 9; i++) {
+          const p = pts[i];
+          const prog = (sec * (0.40 + p.s * 0.18) + p.v) % 1;
+          const sx = px + (p.u - 0.5) * R * 1.3 + Math.sin(sec * 2.0 + p.ph) * 7;
+          const sy = py - R * 0.65 + prog * R * 1.3;
+          ctx.beginPath();
+          ctx.arc(sx, sy, 1.3 + (i % 2) * 0.6, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (iconKey === 'wind' || iconKey === 'sand_heat') {
+        const isSand = iconKey === 'sand_heat';
+        ctx.strokeStyle = isSand ? 'rgba(251, 191, 36, 0.50)' : 'rgba(153, 246, 228, 0.50)';
+        ctx.lineWidth = 1.4;
+        for (let wi = 0; wi < 3; wi++) {
+          // Normalized 0..1 wind phase -> completely immune to zoom wheel jitter!
+          const prog = (sec * (0.34 + wi * 0.06) + wi * 0.33 + reg.ny * 0.5) % 1;
+          const shift = (prog - 0.5) * R * 1.7;
+          const wy = py + (wi - 1) * R * 0.25;
+          ctx.beginPath();
+          ctx.moveTo(px + shift - R * 0.26, wy);
+          ctx.quadraticCurveTo(px + shift, wy - R * 0.08 * Math.sin(sec * 2.4 + wi), px + shift + R * 0.28, wy);
+          ctx.stroke();
+        }
+        if (isSand) {
+          ctx.fillStyle = 'rgba(245, 158, 11, 0.45)';
+          for (let i = 0; i < 6; i++) {
+            const p = pts[i];
+            const prog = (sec * (0.28 + p.s * 0.08) + p.u) % 1;
+            const gx = px + (prog - 0.5) * R * 1.4;
+            const gy = py + (p.v - 0.5) * R * 0.85;
+            ctx.beginPath();
+            ctx.arc(gx, gy, 1.2, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      } else if (iconKey === 'celestial' || iconKey === 'grace' || iconKey === 'sovereign' || iconKey === 'magic') {
+        const c1 = iconKey === 'grace' ? 'rgba(253, 224, 71, ' : (iconKey === 'magic' ? 'rgba(45, 212, 191, ' : (iconKey === 'sovereign' ? 'rgba(251, 146, 60, ' : 'rgba(192, 132, 252, '));
+        ctx.strokeStyle = c1 + '0.35)';
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        ctx.moveTo(px - R * 0.62, py - R * 0.20 + Math.sin(sec * 1.3) * 5);
+        ctx.quadraticCurveTo(px, py - R * 0.44 + Math.cos(sec * 1.1) * 7, px + R * 0.62, py - R * 0.16 + Math.sin(sec * 1.5 + 1) * 5);
+        ctx.stroke();
+        for (let i = 0; i < 5; i++) {
+          const p = pts[i];
+          const tw = 0.25 + 0.60 * (0.5 + 0.5 * Math.sin(sec * 2.6 + p.ph));
+          ctx.fillStyle = c1 + tw.toFixed(2) + ')';
+          ctx.beginPath();
+          ctx.arc(px + (p.u - 0.5) * R * 1.1, py + (p.v - 0.5) * R * 0.9, 1.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (iconKey === 'disaster') {
+        const pulse = 0.5 + 0.5 * Math.sin(sec * 3.6);
+        ctx.strokeStyle = `rgba(248, 113, 113, ${(0.28 + 0.36 * pulse).toFixed(2)})`;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.arc(px, py, R * (0.44 + 0.32 * pulse), 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    if (Win && typeof Win.requestAnimationFrame === 'function') {
+      UI.rafId = Win.requestAnimationFrame(drawFxFrame);
+    }
+  }
+
+  function startFxLoop() {
+    if (UI.rafId || UI.destroyed || !UI.forecastMode || UI.fxLevel !== 'dynamic' || !UI.fxCanvas) return;
+    if (typeof UI.fxCanvas.getContext !== 'function') return;
+    const Win = (UI.doc && UI.doc.defaultView) || host;
+    if (Win && typeof Win.requestAnimationFrame === 'function') {
+      UI.rafId = Win.requestAnimationFrame(drawFxFrame);
+    }
+  }
+
+  function rgbaWithAlpha(rgbaStr, newAlpha) {
+    const m = /rgba?\(([^)]+)\)/.exec(String(rgbaStr || ''));
+    if (!m) return `rgba(148, 163, 184, ${newAlpha})`;
+    const parts = m[1].split(',').map(x => x.trim());
+    return `rgba(${parts[0] || 148}, ${parts[1] || 163}, ${parts[2] || 184}, ${newAlpha})`;
+  }
+
+  function ensureVeilGradient(doc, defs, iconKey) {
+    if (UI.gradMap[iconKey]) return UI.gradMap[iconKey];
+    const baseCol = VEIL_PALETTE[iconKey] || VEIL_PALETTE.cloudy;
+    const gid = `__aw_rg_${iconKey}__`;
+    const rg = doc.createElementNS('http://www.w3.org/2000/svg', 'radialGradient');
+    rg.id = gid;
+    rg.setAttribute('id', gid);
+    const s1 = doc.createElementNS('http://www.w3.org/2000/svg', 'stop');
+    s1.setAttribute('offset', '0%');
+    s1.setAttribute('stop-color', rgbaWithAlpha(baseCol, iconKey === 'disaster' ? 0.50 : 0.46));
+    const s2 = doc.createElementNS('http://www.w3.org/2000/svg', 'stop');
+    s2.setAttribute('offset', '58%');
+    s2.setAttribute('stop-color', rgbaWithAlpha(baseCol, iconKey === 'disaster' ? 0.26 : 0.22));
+    const s3 = doc.createElementNS('http://www.w3.org/2000/svg', 'stop');
+    s3.setAttribute('offset', '100%');
+    s3.setAttribute('stop-color', rgbaWithAlpha(baseCol, 0));
+    rg.appendChild(s1);
+    rg.appendChild(s2);
+    rg.appendChild(s3);
+    defs.appendChild(rg);
+    UI.gradMap[iconKey] = `url(#${gid})`;
+    return UI.gradMap[iconKey];
+  }
+
+  function renderVeilAndBadges() {
+    const snap = UI.snapshot;
+    if (!UI.svg || !UI.badgesHost) return;
+
+    const show = UI.forecastMode && snap && snap.regions;
+    const showSvg = show && UI.fxLevel !== 'off';
+    const showFx = show && UI.fxLevel === 'dynamic';
+    UI.svg.style.display = showSvg ? 'block' : 'none';
+    if (UI.fxCanvas) UI.fxCanvas.style.display = showFx ? 'block' : 'none';
+    UI.badgesHost.style.display = show ? 'block' : 'none';
+    if (!show) {
+      stopFxLoop();
+      return;
+    }
+
+    const doc = UI.doc;
+    // Build or update full-map Eternal Night wash + soft radial-gradient climate clouds
+    if (!UI.eternalVeil && UI.svg) {
+      const ev = doc.createElementNS('http://www.w3.org/2000/svg', 'rect');
+      ev.id = '__aw_eternal_veil__';
+      ev.setAttribute('x', '0');
+      ev.setAttribute('y', '0');
+      ev.setAttribute('width', '100%');
+      ev.setAttribute('height', '100%');
+      ev.setAttribute('fill', 'rgba(10, 14, 42, 0.40)');
+      ev.setAttribute('pointer-events', 'none');
+      ev.style.display = 'none';
+      UI.svg.appendChild(ev);
+      UI.eternalVeil = ev;
+    }
+    if (UI.eternalVeil) {
+      UI.eternalVeil.style.display = snap.eternalNight ? 'block' : 'none';
+    }
+
+    let defs = UI.svg.querySelector ? UI.svg.querySelector('defs') : null;
+    if (!defs) {
+      defs = doc.createElementNS('http://www.w3.org/2000/svg', 'defs');
+      UI.svg.appendChild(defs);
+    }
+
+    if (Object.keys(UI.veilMap).length === 0) {
+      for (const rid of Object.keys(snap.regions)) {
+        const c = doc.createElementNS('http://www.w3.org/2000/svg', 'circle');
+        c.setAttribute('pointer-events', 'none');
+        UI.svg.appendChild(c);
+        UI.veilMap[rid] = c;
+
+        const ring = doc.createElementNS('http://www.w3.org/2000/svg', 'circle');
+        ring.setAttribute('pointer-events', 'none');
+        ring.setAttribute('fill', 'none');
+        ring.setAttribute('stroke-dasharray', '4 5');
+        ring.setAttribute('stroke-width', '1.2');
+        UI.svg.appendChild(ring);
+        UI.ringMap[rid] = ring;
+      }
+    }
+
+    // Build badges if missing
+    if (Object.keys(UI.badgeMap).length === 0) {
+      for (const rid of Object.keys(snap.regions)) {
+        const btn = doc.createElement('button');
+        btn.type = 'button';
+        btn.className = 'aw-region-badge';
+        btn.dataset.regionId = rid;
+        btn.onclick = ev => {
+          ev.stopPropagation();
+          UI.selectedRegionId = UI.selectedRegionId === rid ? null : rid;
+          if (UI.selectedRegionId) UI.settingsOpen = false;
+          renderToolbar();
+          renderSettingsPop(false);
+          renderBadgesContent();
+          renderDetailCard(true);
+        };
+        ['pointerdown', 'mousedown', 'touchstart'].forEach(t =>
+          btn.addEventListener(t, ev => ev.stopPropagation(), { capture: true })
+        );
+        UI.badgesHost.appendChild(btn);
+        UI.badgeMap[rid] = btn;
+      }
+    }
+
+    renderBadgesContent(defs);
+    positionOverlayElements();
+    if (UI.fxLevel === 'dynamic') startFxLoop();
+    else stopFxLoop();
+  }
+
+  function renderBadgesContent(defs) {
+    const snap = UI.snapshot;
+    if (!snap || !snap.regions) return;
+    const hereId = snap.location ? snap.location.regionId : '';
+    const svgDefs = defs || (UI.svg && UI.svg.querySelector ? UI.svg.querySelector('defs') : null);
+
+    for (const [rid, reg] of Object.entries(snap.regions)) {
+      const el = UI.badgeMap[rid];
+      const veil = UI.veilMap[rid];
+      const ring = UI.ringMap[rid];
+      const iconKey = reg.special ? reg.special.icon : reg.base.icon;
+
+      if (veil) {
+        const fill = svgDefs ? ensureVeilGradient(UI.doc, svgDefs, iconKey) : (VEIL_PALETTE[iconKey] || VEIL_PALETTE.cloudy);
+        veil.setAttribute('fill', fill);
+        veil.setAttribute('opacity', reg.hasDisaster ? '1' : '0.92');
+      }
+      if (ring) {
+        const showRing = reg.hasDisaster || iconKey === 'rain' || iconKey === 'thunder' || iconKey === 'snow' || iconKey === 'wind' || iconKey === 'sand_heat' || Boolean(reg.special);
+        ring.style.display = showRing ? 'block' : 'none';
+        if (showRing) {
+          const strokeCol = reg.hasDisaster ? 'rgba(239, 68, 68, 0.55)' : rgbaWithAlpha(VEIL_PALETTE[iconKey] || VEIL_PALETTE.cloudy, 0.36);
+          ring.setAttribute('stroke', strokeCol);
+        }
+      }
+
+      if (el) {
+        el.className = 'aw-region-badge' +
+          (UI.selectedRegionId === rid ? ' aw-region-badge--selected' : '') +
+          (hereId === rid ? ' aw-region-badge--here' : '') +
+          (reg.hasDisaster ? ' aw-region-badge--disaster' : '');
+        const specTxt = reg.special ? `<span class="aw-badge-spec">· ${esc(reg.special.name)}</span>` : '';
+        const hereDot = hereId === rid ? '<span class="aw-here-beacon" title="当前所在大区"><span class="aw-here-pulse"></span><span class="aw-here-dot"></span></span>' : '';
+        const nextHtml = `${renderWeatherIcon(iconKey, UI.iconMode, 15)}<span class="aw-badge-text"><span class="aw-badge-name">${esc(reg.shortName)}${hereDot}</span><span class="aw-badge-weather">${esc(reg.base.label)} ${specTxt}</span></span>`;
+        if (el._awLastHtml !== nextHtml) {
+          el._awLastHtml = nextHtml;
+          el.innerHTML = nextHtml;
+        }
+      }
+    }
+  }
+
+  function positionOverlayElements() {
+    const snap = UI.snapshot;
+    if (!UI.forecastMode || !snap || !snap.regions) return;
+    const radiusPx = Math.max(46, Math.min(150, 350 * (UI.k || 0.25)));
+
+    for (const [rid, reg] of Object.entries(snap.regions)) {
+      const [px, py] = toCanvasPx(reg.nx, reg.ny);
+      const r = reg.hasDisaster ? radiusPx * 1.15 : radiusPx;
+      const veil = UI.veilMap[rid];
+      if (veil) {
+        veil.setAttribute('cx', px.toFixed(1));
+        veil.setAttribute('cy', py.toFixed(1));
+        veil.setAttribute('r', r.toFixed(1));
+      }
+      const ring = UI.ringMap[rid];
+      if (ring) {
+        ring.setAttribute('cx', px.toFixed(1));
+        ring.setAttribute('cy', py.toFixed(1));
+        ring.setAttribute('r', (r * 0.72).toFixed(1));
+      }
+      const badge = UI.badgeMap[rid];
+      if (badge) {
+        badge.style.left = px.toFixed(1) + 'px';
+        badge.style.top = py.toFixed(1) + 'px';
+      }
+    }
+  }
+
+  function renderAstroBar() {
+    const ab = UI.astroBar;
+    const snap = UI.snapshot;
+    if (!ab) return;
+    if (!UI.forecastMode || !snap || !snap.time || !snap.celestial) {
+      ab.style.display = 'none';
+      return;
+    }
+    ab.style.display = 'block';
+    const t = snap.time;
+    const cel = snap.celestial;
+
+    let html = `<div class="aw-astro-head ${UI.astroCollapsed ? 'aw-astro-head--collapsed' : ''}" data-aw-astro-toggle="1">`;
+    html += `<span class="aw-astro-title">✦ ${esc(t.era)}纪元${t.year}年 ${t.month}月${t.day}日 (${esc(t.season)}·${esc(t.monthName)}) · ${esc(t.weekday)} [${esc(t.periodLabel)}]</span>`;
+    if (snap.eternalNight) html += `<span class="aw-tag-pill aw-tag-pill--warn">☾ 阿斯塔利亚的永夜笼罩中</span>`;
+    if (t.festival) html += `<span class="aw-tag-pill">${esc(t.festival)}</span>`;
+    (snap.disasters || []).forEach(d => {
+      html += `<span class="aw-tag-pill aw-tag-pill--warn">⚠ ${esc(d.name)}·${esc(d.stage)}</span>`;
+    });
+    html += `<span style="margin-left:auto;font-size:10px;opacity:0.75">${UI.astroCollapsed ? '展开 ▴' : '收起 ▾'}</span></div>`;
+
+    if (!UI.astroCollapsed) {
+      html += '<div class="aw-astro-body">';
+      html += '<div class="aw-moons-row">';
+      html += `<span class="aw-moon-chip">${renderMoonDot(cel.redMoon.illum, '#f97316')} 赤月:${esc(cel.redMoon.label)}</span>`;
+      html += `<span class="aw-moon-chip">${renderMoonDot(cel.silverMoon.illum, '#e2e8f0')} 银月:${esc(cel.silverMoon.label)}</span>`;
+      html += `<span class="aw-moon-chip">${renderMoonDot(cel.blueMoon.illum, '#34d399')} 青月:${esc(cel.blueMoon.label)}</span>`;
+      html += '</div>';
+
+      html += '<div class="aw-astro-meta">';
+      html += `<span>星环: ${esc(cel.ringState)}</span>`;
+      html += `<span>双星: ${esc(cel.doubleStar)}</span>`;
+      html += `<span>天帷彗星: ${esc(cel.cometStatus)}</span>`;
+      if (cel.skyClockWindow) html += `<span style="color:#0284c7;font-weight:700">✦ 星钟归中时刻</span>`;
+      html += '</div>';
+
+      if (snap.upcomingCelestial && snap.upcomingCelestial.length) {
+        html += '<div class="aw-astro-upcoming">';
+        snap.upcomingCelestial.forEach(item => {
+          html += `<span class="aw-tag-pill">${esc(item.label)}(${esc(item.date)}): ${esc(item.tags.join('·'))}</span>`;
+        });
+        html += '</div>';
+      }
+      html += '</div>';
+    }
+
+    ab.innerHTML = html;
+    const head = ab.querySelector('[data-aw-astro-toggle]');
+    if (head) {
+      head.onclick = ev => {
+        ev.stopPropagation();
+        UI.astroCollapsed = !UI.astroCollapsed;
+        savePrefs();
+        renderAstroBar();
+      };
+    }
+  }
+
+  function bindCornerResizeGrip(boxEl, cfg) {
+    const grip = boxEl && boxEl.querySelector ? boxEl.querySelector('[data-aw-resize]') : null;
+    const doc = UI.doc;
+    if (!grip || !doc || !cfg) return;
+    const Win = doc.defaultView || host;
+
+    const getPt = ev => {
+      if (ev.touches && ev.touches[0]) return { x: ev.touches[0].clientX, y: ev.touches[0].clientY };
+      if (ev.changedTouches && ev.changedTouches[0]) return { x: ev.changedTouches[0].clientX, y: ev.changedTouches[0].clientY };
+      return { x: ev.clientX || 0, y: ev.clientY || 0 };
+    };
+
+    const startDrag = ev => {
+      if (ev.stopPropagation) ev.stopPropagation();
+      if (ev.preventDefault) ev.preventDefault();
+      if (UI.dragCleanup) UI.dragCleanup();
+
+      const p0 = getPt(ev);
+      const startW = cfg.getW();
+      const startPct = cfg.getH();
+      const hostH = (UI.canvas && (UI.canvas.clientHeight || UI.canvas.offsetHeight)) || 600;
+      if (boxEl.classList && typeof boxEl.classList.add === 'function') boxEl.classList.add('aw-card--resizing');
+      try {
+        if (ev.pointerId != null && typeof grip.setPointerCapture === 'function') {
+          grip.setPointerCapture(ev.pointerId);
+        }
+      } catch (e) { /* ignore */ }
+
+      const onMove = mv => {
+        if (mv.stopPropagation) mv.stopPropagation();
+        if (mv.preventDefault) mv.preventDefault();
+        const p1 = getPt(mv);
+        cfg.setW(Math.max(cfg.minW, Math.min(cfg.maxW, Math.round(startW + (p0.x - p1.x)))));
+        const deltaPct = ((p1.y - p0.y) / Math.max(240, hostH)) * 100;
+        cfg.setH(Math.max(cfg.minH, Math.min(cfg.maxH, Math.round(startPct + deltaPct))));
+        applyCardSizing();
+      };
+
+      const targets = [doc];
+      if (Win && Win !== doc && typeof Win.addEventListener === 'function') targets.push(Win);
+
+      const cleanup = () => {
+        targets.forEach(tgt => {
+          if (!tgt || typeof tgt.removeEventListener !== 'function') return;
+          tgt.removeEventListener('pointermove', onMove, true);
+          tgt.removeEventListener('mousemove', onMove, true);
+          tgt.removeEventListener('touchmove', onMove, true);
+          tgt.removeEventListener('pointerup', cleanup, true);
+          tgt.removeEventListener('mouseup', cleanup, true);
+          tgt.removeEventListener('touchend', cleanup, true);
+          tgt.removeEventListener('touchcancel', cleanup, true);
+        });
+        if (boxEl.classList && typeof boxEl.classList.remove === 'function') boxEl.classList.remove('aw-card--resizing');
+        UI.dragCleanup = null;
+        savePrefs();
+      };
+
+      UI.dragCleanup = cleanup;
+      targets.forEach(tgt => {
+        if (!tgt || typeof tgt.addEventListener !== 'function') return;
+        tgt.addEventListener('pointermove', onMove, true);
+        tgt.addEventListener('mousemove', onMove, true);
+        tgt.addEventListener('touchmove', onMove, { capture: true, passive: false });
+        tgt.addEventListener('pointerup', cleanup, true);
+        tgt.addEventListener('mouseup', cleanup, true);
+        tgt.addEventListener('touchend', cleanup, true);
+        tgt.addEventListener('touchcancel', cleanup, true);
+      });
+    };
+
+    grip.onpointerdown = startDrag;
+    grip.onmousedown = startDrag;
+    grip.ontouchstart = startDrag;
+  }
+
+  const TIER_NAMES = {
+    region: '大区奇观',
+    celestial: '星穹',
+    micro: '微观瞬间',
+    mana: '魔力',
+    grace: '神恩',
+    sovereign: '尊位余波',
+    disaster: '灾厄'
+  };
+
+  function formatArrow(delta) {
+    if (delta >= 4) return ' ↗';
+    if (delta <= -4) return ' ↘';
+    return '';
+  }
+
+  function renderDetailCard(forceRebuild) {
+    const dc = UI.detailCard;
+    const snap = UI.snapshot;
+    if (!dc) return;
+    const rid = UI.selectedRegionId;
+    if (!UI.forecastMode || !rid || !snap || !snap.regions || !snap.regions[rid]) {
+      dc.style.display = 'none';
+      return;
+    }
+
+    applyCardSizing();
+    const reg = snap.regions[rid];
+    const isHere = snap.location && snap.location.regionId === rid;
+    const meta = REGION_BY_ID[rid];
+    const ax = reg.axes || {};
+    const effT = ax.effectiveTemp != null ? ax.effectiveTemp : 50;
+    const effW = ax.effectiveMoist != null ? ax.effectiveMoist : 50;
+    const effM = ax.effectiveMagic != null ? ax.effectiveMagic : 50;
+    const curBias = (typeof opts.getMageBias === 'function' ? opts.getMageBias() : null) || { temp: 0, moist: 0, magic: 0 };
+    const pinsAll = (typeof opts.getChasePins === 'function' ? opts.getChasePins() : null) || { items: [] };
+    const pinsHere = (pinsAll.items || []).filter(it => it.regionId === rid);
+    const pinSig = pinsHere.map(p => `${p.name}@${p.activeFromMsgId}`).join(',');
+    const syncRaw = reg.narrativeSync ? reg.narrativeSync.rawText : '';
+    const cardKey = `${UI.msgId}|${rid}|${UI.iconMode}|${reg.base.label}|${reg.special && reg.special.name}|${isHere && snap.localSurprise && snap.localSurprise.name}|${snap.eternalNight}|${effT}|${effW}|${effM}|${UI.showMageTuner}|${UI.candsCollapsed}|${syncRaw}|${pinSig}|${curBias.temp},${curBias.moist},${curBias.magic}`;
+    const wasVisible = dc.style.display === 'block';
+    dc.style.display = 'block';
+    if (!forceRebuild && wasVisible && dc._awKey === cardKey) return;
+    dc._awKey = cardKey;
+
+    let html = '<div class="aw-card-head">';
+    html += `<div class="aw-card-title">${renderWeatherIcon(reg.special ? reg.special.icon : reg.base.icon, UI.iconMode, 18)}<span>${esc(reg.name)}</span>${isHere ? '<span class="aw-tag-pill">当前所在</span>' : ''}${reg.narrativeSync ? `<span class="aw-tag-pill" title="已自动从正文${esc(reg.narrativeSync.source)}同步最新气象">${esc(reg.narrativeSync.source)}同步</span>` : ''}</div>`;
+    html += '<button type="button" class="aw-close-btn" data-aw-close="1">✕</button>';
+    html += '</div>';
+
+    html += `<div class="aw-note-muted">实况：<b>${esc(reg.base.label)}</b> ｜ 体感：${esc(reg.tempLabel)} ｜ 湿风：${esc(reg.moistLabel)}${reg.droughtWarn ? ' ｜ <span style="color:#d97706;font-weight:700">旱情积累警戒</span>' : ''}</div>`;
+
+    // Three-axis meteorological state bars (寒暑 / 水汽 / 魔力浓度)
+    html += '<div class="aw-card-sec"><div class="aw-sec-label" style="display:flex;align-items:center;justify-content:space-between"><span>天地三维实况</span>';
+    if (isHere) {
+      html += `<button type="button" class="aw-chip ${UI.showMageTuner || snap.isWeatherMage || snap.hasMageBias ? 'aw-chip--on' : ''}" data-aw-card-act="toggle-mage" title="天象术师/外力三维调律">${snap.hasMageBias ? '✦ 术法扰动中' : '✦ 术法调律'}</button>`;
+    }
+    html += '</div><div class="aw-axes-box">';
+    html += `<div class="aw-axis-row"><span>寒暑</span><div class="aw-axis-track"><div class="aw-axis-fill aw-axis-fill--temp" style="width:${effT}%"></div></div><span class="aw-note-muted">${effT}·${esc(reg.tempLabel)}${formatArrow(ax.dTemp || 0)}</span></div>`;
+    html += `<div class="aw-axis-row"><span>水汽</span><div class="aw-axis-track"><div class="aw-axis-fill aw-axis-fill--moist" style="width:${effW}%"></div></div><span class="aw-note-muted">${effW}·${esc(reg.moistLabel)}${formatArrow(ax.dMoist || 0)}</span></div>`;
+    html += `<div class="aw-axis-row"><span>魔力</span><div class="aw-axis-track"><div class="aw-axis-fill aw-axis-fill--magic" style="width:${effM}%"></div></div><span class="aw-note-muted">${effM}·${esc(reg.magicLabel || '平稳')}${formatArrow(ax.dMagic || 0)}</span></div>`;
+    html += '</div>';
+
+    if (isHere && (snap.isWeatherMage || UI.showMageTuner)) {
+      const fmtB = v => (v > 0 ? `+${v}` : `${v}`);
+      html += `<div class="aw-mage-row">
+        <span class="aw-mage-grp">寒暑 ${fmtB(curBias.temp)} <button type="button" class="aw-mini-step" data-aw-mage="temp:-10">-</button><button type="button" class="aw-mini-step" data-aw-mage="temp:+10">+</button></span>
+        <span class="aw-mage-grp">水汽 ${fmtB(curBias.moist)} <button type="button" class="aw-mini-step" data-aw-mage="moist:-10">-</button><button type="button" class="aw-mini-step" data-aw-mage="moist:+10">+</button></span>
+        <span class="aw-mage-grp">魔力 ${fmtB(curBias.magic)} <button type="button" class="aw-mini-step" data-aw-mage="magic:-10">-</button><button type="button" class="aw-mini-step" data-aw-mage="magic:+10">+</button></span>
+        <button type="button" class="aw-mini-step" data-aw-mage="reset:0">复原</button>
+      </div>`;
+    }
+    html += '</div>';
+
+    if (isHere && snap.location.sanctuary) {
+      html += `<div class="aw-special-box" style="margin-top:6px"><b>结界庇护 · ${esc(snap.location.sanctuary.name)}</b><br>${esc(snap.location.sanctuary.desc)}</div>`;
+    }
+
+    if (reg.special) {
+      html += `<div class="aw-card-sec"><div class="aw-special-box ${reg.hasDisaster ? 'aw-special-box--disaster' : ''}"><b>${reg.hasDisaster ? '⚠ 灾厄警报' : '✦ 正在显现'}：${esc(reg.special.name)}</b><br>${esc(reg.special.summary)}</div></div>`;
+    }
+
+    if (isHere && snap.localSurprise) {
+      html += `<div class="aw-card-sec"><div class="aw-special-box"><b>✧ 局部偶遇天象：${esc(snap.localSurprise.name)}</b><br>${esc(snap.localSurprise.summary)}</div></div>`;
+    }
+
+    // Live candidate trigger probabilities from active Worldbook entries (collapsible + scrollable; left-click codex, right-click chase weight)
+    const cands = Array.isArray(reg.candidates) ? reg.candidates : [];
+    const pinMapHere = {};
+    pinsHere.forEach(p => { pinMapHere[p.name] = p; });
+    if (cands.length > 0 || pinsHere.length > 0) {
+      const topC = cands[0];
+      const topHint = topC ? ` · 最高 ${esc(topC.name)} ${topC.probPct}%` : '';
+      const chaseHint = pinsHere.length ? ` · ✦追寻${pinsHere.length}项` : '';
+      html += `<div class="aw-card-sec">
+        <button type="button" class="aw-cands-toggle" data-aw-card-act="toggle-cands" title="点击展开或收起当前气候条件下可能显现的天象概率">
+          <span>此刻可遇天象概率 (${cands.length})${esc(chaseHint)}${UI.candsCollapsed ? esc(topHint) : ''}</span>
+          <span>${UI.candsCollapsed ? '展开 ▸' : '收起 ▾'}</span>
+        </button>`;
+      if (pinsHere.length > 0) {
+        const curNum = UI.msgId != null && isFinite(Number(UI.msgId)) ? Number(UI.msgId) : 0;
+        html += '<div class="aw-chase-bar"><span>✦ 寻象加权：</span>';
+        pinsHere.forEach(p => {
+          const isAct = curNum >= (Number(p.activeFromMsgId) || 0);
+          html += `<button type="button" class="aw-chip aw-chip--on" data-aw-unpin="${esc(p.name)}" title="点击取消对「${esc(p.name)}」的寻象追寻">${esc(p.name)}·${isAct ? '加权中' : '下轮生效'} ✕</button>`;
+        });
+        html += '</div>';
+      }
+      if (!UI.candsCollapsed && cands.length > 0) {
+        html += '<div class="aw-note-muted" style="margin-top:3px;font-size:10px">左键看图鉴 ｜ 右键(或长按)设/消寻象加权（下轮起提升概率，非必出）</div>';
+        html += '<div class="aw-cand-wrap">';
+        cands.slice(0, 24).forEach(c => {
+          const pin = pinMapHere[c.name];
+          const isPinned = Boolean(pin);
+          const isChasedNow = Boolean(c.isChased || isPinned);
+          const cls = (c.tier === 'disaster' ? 'aw-cand-pill aw-cand-pill--disaster' : (c.isHighProb ? 'aw-cand-pill aw-cand-pill--high' : 'aw-cand-pill')) +
+            (isChasedNow ? ' aw-cand-pill--chased' : '');
+          const mark = c.tier === 'disaster' ? '⚠' : (c.isHighProb ? '◎' : '◌');
+          const tip = isPinned
+            ? `✦ 正在追寻中（下回合起纳入寻象加权，右键取消）｜${c.summary || c.name}`
+            : `${c.summary || c.name}（左键看图鉴 / 右键追寻加权）`;
+          html += `<button type="button" class="${cls}" data-aw-codex-jump="${esc(c.name)}" title="${esc(tip)}">${mark} ${esc(c.name)} ${c.probPct}%${isChasedNow ? ' ✦' : ''}</button>`;
+        });
+        html += '</div>';
+      }
+      html += '</div>';
+    }
+
+    html += '<div class="aw-card-sec"><div class="aw-sec-label">今日四时段推演</div><div class="aw-periods-grid">';
+    (reg.todayPeriods || []).forEach(p => {
+      html += `<div class="aw-period-cell ${p.isCurrent ? 'aw-period-cell--now' : ''}"><span>${esc(p.periodLabel)}</span>${renderWeatherIcon(p.icon, UI.iconMode, 14)}<span>${esc(p.label)}</span></div>`;
+    });
+    html += '</div></div>';
+
+    html += '<div class="aw-card-sec"><div class="aw-sec-label">未来三日气象与星穹趋势</div>';
+    (reg.forecast || []).forEach(f => {
+      html += `<div class="aw-forecast-row"><span class="aw-note-muted">${esc(f.dateLabel)}</span><span>${renderWeatherIcon(f.icon, UI.iconMode, 12)} <b>${esc(f.dayLabel)}</b>${f.celestialHint ? ` <span class="aw-tag-pill">${esc(f.celestialHint)}</span>` : ''}</span></div>`;
+    });
+    html += '</div>';
+
+    if (meta && meta.notes) {
+      html += `<div class="aw-card-sec aw-note-muted">区域气候志：${esc(meta.notes)}</div>`;
+    }
+    html += '<div class="aw-resize-grip" data-aw-resize="1" title="按住斜拉调整天象详情窗口宽高">↙</div>';
+
+    dc.innerHTML = html;
+    bindCornerResizeGrip(dc, {
+      getW: () => UI.cardWidth,
+      setW: v => { UI.cardWidth = v; },
+      getH: () => UI.cardMaxHeightPct,
+      setH: v => { UI.cardMaxHeightPct = v; },
+      minW: 240, maxW: 540, minH: 40, maxH: 92
+    });
+    const closeBtn = dc.querySelector('[data-aw-close]');
+    if (closeBtn) {
+      closeBtn.onclick = ev => {
+        ev.stopPropagation();
+        UI.selectedRegionId = null;
+        renderBadgesContent();
+        renderDetailCard();
+      };
+    }
+    const mageToggle = dc.querySelector('[data-aw-card-act="toggle-mage"]');
+    if (mageToggle) {
+      mageToggle.onclick = ev => {
+        ev.stopPropagation();
+        UI.showMageTuner = !UI.showMageTuner;
+        renderDetailCard(true);
+      };
+    }
+    const candsToggle = dc.querySelector('[data-aw-card-act="toggle-cands"]');
+    if (candsToggle) {
+      candsToggle.onclick = ev => {
+        ev.stopPropagation();
+        UI.candsCollapsed = !UI.candsCollapsed;
+        savePrefs();
+        renderDetailCard(true);
+      };
+    }
+    dc.querySelectorAll('[data-aw-mage]').forEach(btn => {
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        const [k, deltaStr] = btn.getAttribute('data-aw-mage').split(':');
+        if (typeof opts.setMageBias !== 'function') return;
+        const next = k === 'reset'
+          ? { temp: 0, moist: 0, magic: 0 }
+          : Object.assign({}, curBias, { [k]: (curBias[k] || 0) + Number(deltaStr || 0) });
+        Promise.resolve(opts.setMageBias(next)).then(() => {
+          renderAll(true);
+        });
+      };
+    });
+    dc.querySelectorAll('[data-aw-unpin]').forEach(btn => {
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        const cname = btn.getAttribute('data-aw-unpin') || '';
+        if (cname && typeof opts.toggleChasePin === 'function') {
+          Promise.resolve(opts.toggleChasePin(cname, rid)).then(() => {
+            renderDetailCard(true);
+          });
+        }
+      };
+    });
+    dc.querySelectorAll('[data-aw-codex-jump]').forEach(btn => {
+      let longPressFired = false;
+      let pressTimer = null;
+      const fireTogglePin = () => {
+        const cname = btn.getAttribute('data-aw-codex-jump') || '';
+        if (!cname || typeof opts.toggleChasePin !== 'function') return;
+        Promise.resolve(opts.toggleChasePin(cname, rid)).then(() => {
+          renderDetailCard(true);
+        });
+      };
+      btn.oncontextmenu = ev => {
+        if (ev && ev.preventDefault) ev.preventDefault();
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        fireTogglePin();
+      };
+      btn.ontouchstart = () => {
+        longPressFired = false;
+        if (pressTimer) clearTimeout(pressTimer);
+        pressTimer = setTimeout(() => {
+          longPressFired = true;
+          fireTogglePin();
+        }, 520);
+      };
+      btn.ontouchmove = () => { if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; } };
+      btn.ontouchend = () => { if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; } };
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        if (longPressFired) { longPressFired = false; return; }
+        UI.codexSelectedName = btn.getAttribute('data-aw-codex-jump') || '';
+        UI.codexOpen = true;
+        UI.settingsOpen = false;
+        renderSettingsPop(false);
+        renderToolbar();
+        renderCodexModal(true);
+      };
+    });
+  }
+
+  const CODEX_THEMES = [
+    ['journal', '典雅手札'],
+    ['parchment', '羊皮卷轴'],
+    ['archive', '星穹档案'],
+    ['minimal', '极简纯文']
+  ];
+
+  function isDevEditionAvailable() {
+    return (typeof ASTARIA_EDITION === 'undefined' || ASTARIA_EDITION === 'dev') && typeof buildTavernWorldbookEntry === 'function';
+  }
+
+  function formatLoreSections(rawContent, entryName, fallbackSummary, themeId) {
+    const theme = themeId || UI.codexTheme || 'journal';
+    const raw = String(rawContent || '').trim();
+    if (!raw) return `<div class="aw-lore-para">${esc(fallbackSummary || '暂无详细记述。')}</div>`;
+    if (theme === 'minimal') {
+      return `<div class="aw-lore-para">${esc(raw)}</div>`;
+    }
+
+    const lines = raw.split(/\r?\n/);
+    const sections = [];
+    let cur = null;
+
+    lines.forEach((orig, idx) => {
+      const line = orig.trim();
+      if (!line) return;
+      // Strip redundant top entry title like "星穹天象-夜之眼:" or "自然天象-流星雨："
+      if (idx === 0 && /^[^：:]{2,18}[-—][^：:]{1,24}[：:]\s*$/.test(line)) return;
+      if (idx === 0 && entryName && line.replace(/[：:]\s*$/, '').endsWith(entryName)) return;
+
+      const kv = line.match(/^([^\s：:]{2,12})[：:]\s*(.*)$/);
+      if (kv) {
+        cur = { key: kv[1], lines: kv[2] ? [kv[2]] : [] };
+        sections.push(cur);
+      } else if (cur) {
+        cur.lines.push(line);
+      } else {
+        cur = { key: '', lines: [line] };
+        sections.push(cur);
+      }
+    });
+
+    if (!sections.length) {
+      return `<div class="aw-lore-para">${esc(fallbackSummary || raw)}</div>`;
+    }
+
+    const QUOTE_KEYS = /^(?:旅人手记|星象纪要|灾厄纪要|纪要|手记)$/;
+    const META_KEYS = /^(?:天象层级|气象层级|气象图标|图标|预报简介|地图简介|常见地带|显现地带|时令倾向|出现条件|触发倾向|源头|交融源头|触发与门槛|灾厄门槛|门槛)$/;
+    const HOOK_KEYS = /^(?:旅途钩子|观测影响|余韵|交互提示)$/;
+
+    let out = theme === 'parchment' ? '<div class="aw-lore-scroll-div">══ ✦ ══</div>' : '';
+    const metaRows = [];
+    const flushMeta = () => {
+      if (!metaRows.length) return;
+      if (theme === 'archive') {
+        out += '<table class="aw-lore-table">';
+        metaRows.forEach(m => {
+          out += `<tr><th>${esc(m.key)}</th><td>${esc(m.text)}</td></tr>`;
+        });
+        out += '</table>';
+      } else {
+        out += '<div class="aw-lore-meta">';
+        metaRows.forEach(m => {
+          out += `<div><span class="aw-lore-chip">${esc(m.key)}</span><span>${esc(m.text)}</span></div>`;
+        });
+        out += '</div>';
+      }
+      metaRows.length = 0;
+    };
+
+    sections.forEach(sec => {
+      const text = sec.lines.join('\n').trim();
+      if (!text && !sec.key) return;
+      if (META_KEYS.test(sec.key)) {
+        metaRows.push({ key: sec.key, text });
+        return;
+      }
+      flushMeta();
+      if (QUOTE_KEYS.test(sec.key)) {
+        out += `<div class="aw-lore-quote"><div class="aw-lore-lbl">✦ ${esc(sec.key)}</div><div class="aw-lore-txt">${esc(text)}</div></div>`;
+      } else if (HOOK_KEYS.test(sec.key)) {
+        out += `<div class="aw-lore-hook"><div class="aw-lore-lbl">⚑ ${esc(sec.key)}</div><div class="aw-lore-txt">${esc(text)}</div></div>`;
+      } else if (sec.key) {
+        const icon = sec.key === '景象' ? '☀ ' : '◈ ';
+        out += `<div class="aw-lore-sec"><div class="aw-lore-lbl">${icon}${esc(sec.key)}</div><div class="aw-lore-txt">${esc(text)}</div></div>`;
+      } else {
+        out += `<div class="aw-lore-para">${esc(text)}</div>`;
+      }
+    });
+    flushMeta();
+    return out;
+  }
+
+  function renderDevPreviewOnly(previewEl, f) {
+    if (!previewEl || !isDevEditionAvailable()) return;
+    const rawContent = buildLoreEntryContent(f);
+    const meta = DEV_TIER_META[f.tier] || DEV_TIER_META.region;
+    const themeCls = `aw-codex-reader--${UI.codexTheme || 'journal'}`;
+    let html = `<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
+      <b style="font-size:12px">实时图鉴预览（${esc(CODEX_THEMES.find(x => x[0] === UI.codexTheme)?.[1] || '典雅手札')}）</b>
+      <div class="aw-chip-row">
+        <button type="button" class="aw-chip" data-aw-dev="copy-raw">复制条目文本</button>
+        <button type="button" class="aw-chip" data-aw-dev="copy-guide">复制二创格式规范</button>
+      </div>
+    </div>`;
+    html += `<div class="aw-lore-sec ${themeCls}" style="border-style:solid">
+      <div class="aw-card-title">${renderWeatherIcon(f.icon === 'auto' ? 'celestial' : f.icon, UI.iconMode, 16)}<span>${esc(f.name || '未命名天象')}</span><span class="aw-tag-pill">${esc(meta.label)}</span></div>
+      ${formatLoreSections(rawContent, f.name, f.summary, UI.codexTheme)}
+    </div>`;
+    html += `<div><div class="aw-sec-label">即将写入世界书的标准原文（标题: [DLC][${esc(meta.cat)}][${esc(f.name || '未命名天象')}]）</div><div class="aw-dev-raw">${esc(rawContent)}</div></div>`;
+    previewEl.innerHTML = html;
+
+    const copyRaw = previewEl.querySelector('[data-aw-dev="copy-raw"]');
+    if (copyRaw) {
+      copyRaw.onclick = ev => {
+        ev.stopPropagation();
+        try {
+          const nav = (UI.doc && UI.doc.defaultView && UI.doc.defaultView.navigator) || (typeof navigator !== 'undefined' ? navigator : null);
+          if (nav && nav.clipboard && typeof nav.clipboard.writeText === 'function') nav.clipboard.writeText(rawContent);
+          f.statusMsg = '已复制标准条目原文到剪贴板';
+        } catch (e) { f.statusMsg = '请手动选中下方原文复制'; }
+        const stEl = previewEl.parentElement && previewEl.parentElement.querySelector ? previewEl.parentElement.querySelector('[data-aw-dev-status]') : null;
+        if (stEl) stEl.textContent = f.statusMsg;
+      };
+    }
+    const copyGuide = previewEl.querySelector('[data-aw-dev="copy-guide"]');
+    if (copyGuide) {
+      copyGuide.onclick = ev => {
+        ev.stopPropagation();
+        try {
+          const nav = (UI.doc && UI.doc.defaultView && UI.doc.defaultView.navigator) || (typeof navigator !== 'undefined' ? navigator : null);
+          if (nav && nav.clipboard && typeof nav.clipboard.writeText === 'function') nav.clipboard.writeText(buildAuthoringGuideText());
+          f.statusMsg = '已复制《二创天象兼容格式规范》到剪贴板';
+        } catch (e) { f.statusMsg = '已生成二创规范'; }
+        const stEl = previewEl.parentElement && previewEl.parentElement.querySelector ? previewEl.parentElement.querySelector('[data-aw-dev-status]') : null;
+        if (stEl) stEl.textContent = f.statusMsg;
+      };
+    }
+  }
+
+  function renderDevStudioPane(shell) {
+    if (!isDevEditionAvailable()) return;
+    if (!UI.devForm) UI.devForm = createDefaultDevForm();
+    const f = UI.devForm;
+    const books = listAvailableWorldbooks(host);
+    if (!f.targetBook && books.length) f.targetBook = books[0];
+
+    shell.bodyDiv.setAttribute('class', 'aw-dev-wrap');
+    shell.bodyDiv.innerHTML = '';
+
+    const doc = UI.doc;
+    const formDiv = doc.createElement('div');
+    formDiv.setAttribute('class', 'aw-dev-form');
+    const previewDiv = doc.createElement('div');
+    previewDiv.setAttribute('class', 'aw-dev-preview');
+
+    let fh = `<div class="aw-dev-row"><label>目标世界书（自由选择已有或新建，不绑定角色/对话）</label>
+      <div class="aw-chip-row">
+        <button type="button" class="aw-chip ${f.bookMode === 'existing' ? 'aw-chip--on' : ''}" data-aw-dev="mode-existing">选择已有世界书</button>
+        <button type="button" class="aw-chip ${f.bookMode === 'new' ? 'aw-chip--on' : ''}" data-aw-dev="mode-new">+ 新建世界书</button>
+      </div>`;
+    if (f.bookMode === 'new') {
+      fh += `<input type="text" class="aw-dev-inp" placeholder="输入新世界书名称…" value="${esc(f.newBookName)}" data-aw-dev-inp="newBookName">`;
+    } else {
+      fh += `<select class="aw-dev-sel" data-aw-dev-sel="targetBook">`;
+      if (!books.length) fh += '<option value="">(暂未发现已有世界书，可切到新建)</option>';
+      books.forEach(b => { fh += `<option value="${esc(b)}" ${f.targetBook === b ? 'selected' : ''}>${esc(b)}</option>`; });
+      fh += '</select>';
+    }
+    fh += `<label style="display:flex;align-items:center;gap:5px;font-weight:500;cursor:pointer"><input type="checkbox" ${f.bindGlobal ? 'checked' : ''} data-aw-dev="bind-global"> 保存后顺便挂载为全局启用（不勾则仅静默写入书库）</label></div>`;
+
+    fh += `<div style="display:grid;grid-template-columns:1.2fr 0.9fr 0.9fr;gap:6px">
+      <div class="aw-dev-row"><label>天象名称</label><input type="text" class="aw-dev-inp" placeholder="如：霜星坠野" value="${esc(f.name)}" data-aw-dev-inp="name"></div>
+      <div class="aw-dev-row"><label>天象层级</label><select class="aw-dev-sel" data-aw-dev-sel="tier">
+        ${Object.entries(DEV_TIER_META).map(([k, v]) => `<option value="${k}" ${f.tier === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}
+      </select></div>
+      <div class="aw-dev-row"><label>气象图标</label><select class="aw-dev-sel" data-aw-dev-sel="icon">
+        <option value="auto" ${f.icon === 'auto' ? 'selected' : ''}>自动推演</option>
+        <option value="sun" ${f.icon === 'sun' ? 'selected' : ''}>☀ 晴朗</option>
+        <option value="celestial" ${f.icon === 'celestial' ? 'selected' : ''}>✨ 星穹</option>
+        <option value="rain" ${f.icon === 'rain' ? 'selected' : ''}>🌧 降雨</option>
+        <option value="thunder" ${f.icon === 'thunder' ? 'selected' : ''}>⚡ 雷暴</option>
+        <option value="snow" ${f.icon === 'snow' ? 'selected' : ''}>❄ 冰雪</option>
+        <option value="wind" ${f.icon === 'wind' ? 'selected' : ''}>🌪 风系</option>
+        <option value="fog" ${f.icon === 'fog' ? 'selected' : ''}>🌫 雾岚</option>
+        <option value="magic" ${f.icon === 'magic' ? 'selected' : ''}>💠 魔力</option>
+        <option value="grace" ${f.icon === 'grace' ? 'selected' : ''}>🕊 神恩</option>
+        <option value="disaster" ${f.icon === 'disaster' ? 'selected' : ''}>⚠ 灾厄</option>
+      </select></div>
+    </div>`;
+
+    fh += `<div class="aw-dev-row"><label>显现大区（点选即同步，不影响自由手写）</label>
+      <div class="aw-chip-row">
+        <button type="button" class="aw-chip ${f.allRegions ? 'aw-chip--on' : ''}" data-aw-dev="all-regions">全大陆</button>
+        ${REGIONS.map(r => `<button type="button" class="aw-chip ${!f.allRegions && f.regionIds.includes(r.id) ? 'aw-chip--on' : ''}" data-aw-dev-reg="${r.id}">${esc(r.shortName)}</button>`).join('')}
+      </div>
+    </div>`;
+
+    fh += `<div style="display:grid;grid-template-columns:1fr 0.9fr 0.9fr;gap:6px">
+      <div class="aw-dev-row"><label>时令/月份</label><input type="text" class="aw-dev-inp" value="${esc(f.monthsText)}" placeholder="全年皆可 / 4至6月" data-aw-dev-inp="monthsText"></div>
+      <div class="aw-dev-row"><label>触发时段</label><select class="aw-dev-sel" data-aw-dev-sel="periodId">
+        <option value="all" ${f.periodId === 'all' ? 'selected' : ''}>昼夜皆可</option>
+        <option value="morning" ${f.periodId === 'morning' ? 'selected' : ''}>清晨</option>
+        <option value="noon" ${f.periodId === 'noon' ? 'selected' : ''}>正午</option>
+        <option value="dusk" ${f.periodId === 'dusk' ? 'selected' : ''}>黄昏</option>
+        <option value="night" ${f.periodId === 'night' ? 'selected' : ''}>夜晚</option>
+      </select></div>
+      <div class="aw-dev-row"><label>天色前提</label><select class="aw-dev-sel" data-aw-dev-sel="weatherPremise">
+        <option value="晴朗" ${f.weatherPremise === '晴朗' ? 'selected' : ''}>晴朗天空</option>
+        <option value="降雨" ${f.weatherPremise === '降雨' ? 'selected' : ''}>降雨期间</option>
+        <option value="暴雪" ${f.weatherPremise === '暴雪' ? 'selected' : ''}>寒潮/雪天</option>
+        <option value="起雾" ${f.weatherPremise === '起雾' ? 'selected' : ''}>薄雾/阴湿</option>
+        <option value="大风" ${f.weatherPremise === '大风' ? 'selected' : ''}>大风/扬沙</option>
+        <option value="任意" ${f.weatherPremise === '任意' ? 'selected' : ''}>不限天色</option>
+      </select></div>
+    </div>`;
+
+    fh += `<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+      <div class="aw-dev-row"><label>预报简介（地图与概率条悬停展示，可选）</label><input type="text" class="aw-dev-inp" value="${esc(f.summary)}" placeholder="一句话简述" data-aw-dev-inp="summary"></div>
+      <div class="aw-dev-row"><label>形成源头（可选）</label><input type="text" class="aw-dev-inp" value="${esc(f.source)}" placeholder="如：魔力涌流与霜气交融" data-aw-dev-inp="source"></div>
+    </div>`;
+
+    fh += `<div class="aw-dev-row"><label>旅人手记 / 星象纪要（显示为图鉴引言框）</label><textarea class="aw-dev-ta" placeholder="第一人称旅途见闻…" data-aw-dev-ta="quote">${esc(f.quote)}</textarea></div>`;
+    fh += `<div class="aw-dev-row"><label>景象（核心视觉描写，推荐必填）</label><textarea class="aw-dev-ta" placeholder="天空与大地呈现出什么异象…" data-aw-dev-ta="scene">${esc(f.scene)}</textarea></div>`;
+    fh += `<div class="aw-dev-row"><label>旅途钩子（角色与玩法互动提示）</label><textarea class="aw-dev-ta" placeholder="旅人、学者或冒险者会有何反应…" data-aw-dev-ta="hook">${esc(f.hook)}</textarea></div>`;
+
+    fh += `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:4px">
+      <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-dev="save">💾 保存并写入所选世界书</button>
+      <button type="button" class="aw-btn aw-btn--mini" data-aw-dev="reset">清空表单</button>
+      <span class="aw-note-muted" data-aw-dev-status="1">${esc(f.statusMsg || '')}</span>
+    </div>`;
+
+    formDiv.innerHTML = fh;
+    shell.bodyDiv.appendChild(formDiv);
+    shell.bodyDiv.appendChild(previewDiv);
+    renderDevPreviewOnly(previewDiv, f);
+
+    ['pointerdown', 'mousedown', 'touchstart', 'keydown', 'keyup'].forEach(evt => {
+      formDiv.addEventListener(evt, ev => { if (ev && ev.stopPropagation) ev.stopPropagation(); });
+    });
+
+    formDiv.querySelectorAll('[data-aw-dev-inp],[data-aw-dev-ta]').forEach(el => {
+      el.oninput = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        const k = el.getAttribute('data-aw-dev-inp') || el.getAttribute('data-aw-dev-ta');
+        if (k) f[k] = el.value || '';
+        renderDevPreviewOnly(previewDiv, f);
+      };
+    });
+    formDiv.querySelectorAll('[data-aw-dev-sel]').forEach(el => {
+      el.onchange = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        const k = el.getAttribute('data-aw-dev-sel');
+        if (k) f[k] = el.value || '';
+        renderDevPreviewOnly(previewDiv, f);
+      };
+    });
+    formDiv.querySelectorAll('[data-aw-dev-reg]').forEach(btn => {
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        const rid = btn.getAttribute('data-aw-dev-reg');
+        f.allRegions = false;
+        const ix = f.regionIds.indexOf(rid);
+        if (ix >= 0) f.regionIds.splice(ix, 1);
+        else f.regionIds.push(rid);
+        if (f.regionIds.length === 0) f.allRegions = true;
+        renderDevStudioPane(shell);
+      };
+    });
+    formDiv.querySelectorAll('[data-aw-dev]').forEach(el => {
+      const act = el.getAttribute('data-aw-dev');
+      if (act === 'bind-global') {
+        el.onchange = ev => { ev.stopPropagation(); f.bindGlobal = Boolean(el.checked); };
+        return;
+      }
+      el.onclick = ev => {
+        ev.stopPropagation();
+        if (act === 'mode-existing') { f.bookMode = 'existing'; renderDevStudioPane(shell); }
+        else if (act === 'mode-new') { f.bookMode = 'new'; renderDevStudioPane(shell); }
+        else if (act === 'all-regions') { f.allRegions = true; f.regionIds = []; renderDevStudioPane(shell); }
+        else if (act === 'reset') {
+          UI.devForm = createDefaultDevForm();
+          UI.devForm.bookMode = f.bookMode;
+          UI.devForm.targetBook = f.targetBook;
+          UI.devForm.newBookName = f.newBookName;
+          renderDevStudioPane(shell);
+        } else if (act === 'save') {
+          Promise.resolve(savePhenomenonToWorldbook(host, f)).then(res => {
+            if (!res || !res.ok) {
+              f.statusMsg = (res && res.error) || '写入失败';
+              const stEl = formDiv.querySelector('[data-aw-dev-status]');
+              if (stEl) stEl.textContent = f.statusMsg;
+              return;
+            }
+            f.statusMsg = `✓ 已${res.replaced ? '更新' : '新增'} ${res.entryName} -> ${res.book}（共${res.count}条）`;
+            const refreshP = typeof opts.refreshCatalog === 'function' ? opts.refreshCatalog() : Promise.resolve();
+            Promise.resolve(refreshP).then(() => {
+              const stEl = formDiv.querySelector('[data-aw-dev-status]');
+              if (stEl) stEl.textContent = f.statusMsg;
+            });
+          });
+        }
+      };
+    });
+  }
+
+  function ensureCodexShell(cm, doc) {
+    if (cm._awShell && cm._awShell.searchInp && cm._awShell.bodyDiv && cm._awShell.headDiv && cm._awShell.filterBtnsSpan) {
+      return cm._awShell;
+    }
+    cm.innerHTML = '';
+    const headDiv = doc.createElement('div');
+    headDiv.setAttribute('class', 'aw-codex-head');
+
+    const filtersDiv = doc.createElement('div');
+    filtersDiv.setAttribute('class', 'aw-codex-filters');
+
+    const filterBtnsSpan = doc.createElement('div');
+    filterBtnsSpan.style.cssText = 'display:flex;flex-wrap:wrap;gap:4px 6px;flex:1;min-width:180px;align-items:center;';
+
+    const searchInp = doc.createElement('input');
+    searchInp.type = 'text';
+    searchInp.setAttribute('class', 'aw-codex-search');
+    searchInp.setAttribute('placeholder', '搜天象/关键词…');
+    searchInp.setAttribute('data-aw-cx-search', '1');
+
+    // Keep <input> alive across live updates so CJK IME composition boxes never break
+    let composing = false;
+    searchInp.addEventListener('compositionstart', () => {
+      composing = true;
+    });
+    searchInp.addEventListener('compositionend', () => {
+      composing = false;
+      UI.codexSearch = searchInp.value || '';
+      renderCodexModal(true);
+    });
+    searchInp.oninput = ev => {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      if (composing || (ev && ev.isComposing)) return;
+      UI.codexSearch = searchInp.value || '';
+      renderCodexModal(true);
+    };
+    ['pointerdown', 'mousedown', 'touchstart', 'keydown', 'keyup'].forEach(evt =>
+      searchInp.addEventListener(evt, ev => { if (ev && ev.stopPropagation) ev.stopPropagation(); })
+    );
+
+    filtersDiv.appendChild(filterBtnsSpan);
+    filtersDiv.appendChild(searchInp);
+
+    const bodyDiv = doc.createElement('div');
+    bodyDiv.setAttribute('class', 'aw-codex-body');
+
+    cm.appendChild(headDiv);
+    cm.appendChild(filtersDiv);
+    cm.appendChild(bodyDiv);
+
+    cm._awShell = { headDiv, filtersDiv, filterBtnsSpan, searchInp, bodyDiv, isComposing: () => composing };
+    return cm._awShell;
+  }
+
+  function renderCodexModal(forceRebuild) {
+    const cm = UI.codexModal;
+    const snap = UI.snapshot;
+    if (!cm) return;
+    if (!UI.forecastMode || !UI.codexOpen) {
+      cm.style.display = 'none';
+      return;
+    }
+    cm.style.display = 'flex';
+
+    const isDev = isDevEditionAvailable();
+    if (!isDev && UI.codexDevOpen) UI.codexDevOpen = false;
+    const cat = typeof opts.getCatalog === 'function' ? opts.getCatalog() : null;
+    const entries = (cat && Array.isArray(cat.enabled)) ? cat.enabled : [];
+    const codex = (typeof opts.getCodex === 'function' ? opts.getCodex() : null) || { unlocked: {} };
+    const unlocked = codex.unlocked || {};
+    const curReg = snap && snap.currentRegion;
+    const candMap = {};
+    ((curReg && curReg.candidates) || []).forEach(c => { candMap[c.name] = c; });
+
+    const stateKey = `${entries.length}|${Object.keys(unlocked).length}|${curReg ? curReg.id : ''}|${((curReg && curReg.candidates) || []).length}|${UI.codexBrowseAll}|${UI.codexFilterStatus}|${UI.codexFilterTier}|${UI.codexSearch}|${UI.codexSelectedName}|${UI.codexTheme}|${UI.codexDevOpen}|${UI.iconMode}`;
+    if (!forceRebuild && cm._awKey === stateKey) return;
+    cm._awKey = stateKey;
+
+    const shell = ensureCodexShell(cm, UI.doc);
+    if (!shell.isComposing() && shell.searchInp.value !== (UI.codexSearch || '')) {
+      shell.searchInp.value = UI.codexSearch || '';
+    }
+    shell.filtersDiv.style.display = UI.codexDevOpen ? 'none' : 'flex';
+
+    const searchLow = String(UI.codexSearch || '').trim().toLowerCase();
+    const totalCount = entries.length;
+    const unlockedCount = entries.filter(e => Boolean(unlocked[e.name])).length;
+    const senseCount = entries.filter(e => Boolean(candMap[e.name])).length;
+
+    const filtered = entries.filter(e => {
+      if (UI.codexFilterTier !== 'all' && e.tier !== UI.codexFilterTier) return false;
+      const isUnl = Boolean(unlocked[e.name]);
+      const cand = candMap[e.name];
+      if (UI.codexFilterStatus === 'unlocked' && !isUnl) return false;
+      if (UI.codexFilterStatus === 'here' && !cand) return false;
+      if (searchLow) {
+        const revealed = isUnl || Boolean(cand) || UI.codexBrowseAll;
+        const hay = revealed ? `${e.name} ${e.summary} ${e.content}`.toLowerCase() : `${TIER_NAMES[e.tier] || ''} ${(e.regionIds || []).join(' ')}`.toLowerCase();
+        if (!hay.includes(searchLow)) return false;
+      }
+      return true;
+    });
+
+    // Sort: current-region high prob -> current-region eligible -> unlocked -> others
+    filtered.sort((a, b) => {
+      const ca = candMap[a.name] ? candMap[a.name].probPct : -1;
+      const cb = candMap[b.name] ? candMap[b.name].probPct : -1;
+      if (cb !== ca) return cb - ca;
+      const ua = unlocked[a.name] ? 1 : 0;
+      const ub = unlocked[b.name] ? 1 : 0;
+      if (ub !== ua) return ub - ua;
+      return a.name.localeCompare(b.name, 'zh');
+    });
+
+    let selected = filtered.find(e => e.name === UI.codexSelectedName) || entries.find(e => e.name === UI.codexSelectedName) || filtered[0] || null;
+    if (selected && !UI.codexSelectedName) UI.codexSelectedName = selected.name;
+
+    // 1. Update Header (with 4 Codex Theme Switcher chips + Dev Studio button in Dev Edition)
+    const headKey = `${unlockedCount}|${totalCount}|${senseCount}|${UI.codexBrowseAll}|${UI.codexTheme}|${UI.codexDevOpen}|${isDev}`;
+    if (shell.headDiv._awKey !== headKey) {
+      shell.headDiv._awKey = headKey;
+      const themeChips = CODEX_THEMES.map(([tid, lbl]) =>
+        `<button type="button" class="aw-chip ${UI.codexTheme === tid ? 'aw-chip--on' : ''}" data-aw-cx="theme-${tid}">${lbl}</button>`
+      ).join('');
+      const devBtn = isDev
+        ? `<button type="button" class="aw-chip ${UI.codexDevOpen ? 'aw-chip--on' : ''}" data-aw-cx="toggle-dev" title="开发者工作台：新增自定义天象条目并写入任意世界书">${UI.codexDevOpen ? '← 返回图鉴' : '✍ 新增天象'}</button>`
+        : '';
+
+      shell.headDiv.innerHTML = `<div class="aw-card-title">📖 阿斯塔利亚天象图鉴 <span class="aw-tag-pill">已收录 ${unlockedCount}/${totalCount}</span>${senseCount ? `<span class="aw-tag-pill">本区感应 ${senseCount}</span>` : ''}</div>
+        <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
+          <div class="aw-codex-themes" title="切换图鉴美化排版风格">${themeChips}</div>
+          ${devBtn}
+          <button type="button" class="aw-chip ${UI.codexBrowseAll ? 'aw-chip--on' : ''}" data-aw-cx="toggle-all" title="探索图鉴会保留未遇见天象的神秘剪影；全览模式可直接阅读所有已启用条目的设定">${UI.codexBrowseAll ? '当前:全览模式' : '当前:探索图鉴'}</button>
+          <button type="button" class="aw-close-btn" data-aw-cx="close">✕</button>
+        </div>`;
+
+      const closeCx = shell.headDiv.querySelector('[data-aw-cx="close"]');
+      if (closeCx) {
+        closeCx.onclick = ev => {
+          ev.stopPropagation();
+          UI.codexOpen = false;
+          renderToolbar();
+          renderCodexModal(false);
+        };
+      }
+      const togAll = shell.headDiv.querySelector('[data-aw-cx="toggle-all"]');
+      if (togAll) {
+        togAll.onclick = ev => {
+          ev.stopPropagation();
+          UI.codexBrowseAll = !UI.codexBrowseAll;
+          UI.codexDevOpen = false;
+          renderCodexModal(true);
+        };
+      }
+      const togDev = shell.headDiv.querySelector('[data-aw-cx="toggle-dev"]');
+      if (togDev) {
+        togDev.onclick = ev => {
+          ev.stopPropagation();
+          UI.codexDevOpen = !UI.codexDevOpen;
+          renderCodexModal(true);
+        };
+      }
+      shell.headDiv.querySelectorAll('[data-aw-cx^="theme-"]').forEach(tb => {
+        tb.onclick = ev => {
+          ev.stopPropagation();
+          const tid = tb.getAttribute('data-aw-cx').slice(6);
+          if (tid) {
+            UI.codexTheme = tid;
+            savePrefs();
+            renderCodexModal(true);
+          }
+        };
+      });
+    }
+
+    if (UI.codexDevOpen && isDev) {
+      renderDevStudioPane(shell);
+      return;
+    }
+
+    shell.bodyDiv.setAttribute('class', 'aw-codex-body');
+
+    // 2. Update Filter Chips ONLY (never touches <input data-aw-cx-search>)
+    const filterKey = `${UI.codexFilterStatus}|${UI.codexFilterTier}`;
+    if (shell.filterBtnsSpan._awKey !== filterKey) {
+      shell.filterBtnsSpan._awKey = filterKey;
+      let fHtml = '';
+      [['all', '全部'], ['here', '本区可遇'], ['unlocked', '已收录']].forEach(([id, lbl]) => {
+        fHtml += `<button type="button" class="aw-chip ${UI.codexFilterStatus === id ? 'aw-chip--on' : ''}" data-aw-cx-st="${id}">${lbl}</button>`;
+      });
+      [['all', '全层级'], ['region', '大区'], ['celestial', '星穹'], ['micro', '微观'], ['mana', '魔力'], ['grace', '神恩'], ['sovereign', '尊位'], ['disaster', '灾厄']].forEach(([id, lbl]) => {
+        fHtml += `<button type="button" class="aw-chip ${UI.codexFilterTier === id ? 'aw-chip--on' : ''}" data-aw-cx-tr="${id}">${lbl}</button>`;
+      });
+      shell.filterBtnsSpan.innerHTML = fHtml;
+
+      shell.filterBtnsSpan.querySelectorAll('[data-aw-cx-st]').forEach(b => {
+        b.onclick = ev => {
+          ev.stopPropagation();
+          UI.codexFilterStatus = b.getAttribute('data-aw-cx-st') || 'all';
+          renderCodexModal(true);
+        };
+      });
+      shell.filterBtnsSpan.querySelectorAll('[data-aw-cx-tr]').forEach(b => {
+        b.onclick = ev => {
+          ev.stopPropagation();
+          UI.codexFilterTier = b.getAttribute('data-aw-cx-tr') || 'all';
+          renderCodexModal(true);
+        };
+      });
+    }
+
+    // 3. Update Body List + Formatted Pokedex Reader
+    let bHtml = '<div class="aw-codex-list">';
+    if (!filtered.length) {
+      bHtml += '<div class="aw-note-muted" style="padding:12px">当前筛选条件下暂无天象条目（未启用/灰灯条目会自动隐去）。</div>';
+    } else {
+      filtered.forEach(e => {
+        const unl = unlocked[e.name];
+        const cand = candMap[e.name];
+        const revealed = Boolean(unl || cand || UI.codexBrowseAll);
+        const isSel = selected && selected.name === e.name;
+        const itemCls = 'aw-codex-item' +
+          (isSel ? ' aw-codex-item--sel' : '') +
+          (cand ? (cand.isHighProb ? ' aw-codex-item--high' : ' aw-codex-item--ok') : '') +
+          (!revealed ? ' aw-codex-item--locked' : '');
+
+        const statusBadge = unl
+          ? '<span class="aw-tag-pill">★ 已收录</span>'
+          : (cand ? `<span class="${cand.isHighProb ? 'aw-cand-pill aw-cand-pill--high' : 'aw-cand-pill'}">${cand.isHighProb ? '◎ 高概率' : '◌ 可遇'} ${cand.probPct}%</span>` : '<span class="aw-note-muted">？ 未遇见</span>');
+        const displayName = revealed ? e.name : `??? · 未知${TIER_NAMES[e.tier] || '天象'}`;
+        bHtml += `<button type="button" class="${itemCls}" data-aw-cx-pick="${esc(e.name)}">${renderWeatherIcon(revealed ? e.iconKey : 'cloudy', UI.iconMode, 15)}<span style="flex:1;min-width:0"><b>${esc(displayName)}</b> <span class="aw-note-muted">[${esc(TIER_NAMES[e.tier] || e.tier)}]</span></span>${statusBadge}</button>`;
+      });
+    }
+    bHtml += `</div><div class="aw-codex-reader aw-codex-reader--${esc(UI.codexTheme || 'journal')}">`;
+
+    if (!selected) {
+      bHtml += '<div class="aw-note-muted">点击左侧条目查看风物纪要与触发线索。</div>';
+    } else {
+      const unl = unlocked[selected.name];
+      const cand = candMap[selected.name];
+      const revealed = Boolean(unl || cand || UI.codexBrowseAll);
+      const regNames = (selected.regionIds || []).map(id => (REGION_BY_ID[id] && REGION_BY_ID[id].shortName) || id);
+      const regionHint = regNames.length >= 13 ? '全大陆广域' : (regNames.slice(0, 5).join('、') + (regNames.length > 5 ? ' 等地' : '') || '待探索');
+      const monthHint = selected.months && selected.months.length ? `${selected.months.join('/')}月` : '全年皆可';
+
+      if (!revealed) {
+        bHtml += `<div class="aw-card-title">${renderWeatherIcon('cloudy', UI.iconMode, 18)}<span>??? · 未知${esc(TIER_NAMES[selected.tier] || '天象')}</span></div>`;
+        bHtml += `<div class="aw-lore-meta">
+          <div><span class="aw-lore-chip">出没大区</span><span>${esc(regionHint)}</span></div>
+          <div><span class="aw-lore-chip">时令窗口</span><span>${esc(monthHint)}</span></div>
+        </div>`;
+        bHtml += '<div class="aw-lore-hook"><div class="aw-lore-lbl">⚑ 探索提示</div><div class="aw-lore-txt">在对应地带满足气象与时令条件、或身处高概率感应区即可自然点亮并收录本条目；也可点击右上「当前:探索图鉴」切至全览模式直接查阅。</div></div>';
+      } else {
+        bHtml += `<div class="aw-card-title">${renderWeatherIcon(selected.iconKey, UI.iconMode, 18)}<span>${esc(selected.name)}</span><span class="aw-tag-pill">${esc(TIER_NAMES[selected.tier] || selected.tier)}</span></div>`;
+        if (unl) {
+          bHtml += `<div class="aw-note-muted" style="margin-top:4px">★ 首次收录：${esc(unl.firstAt || '本存档')} · ${esc(unl.region || '阿斯塔利亚')}</div>`;
+        } else if (cand) {
+          bHtml += `<div class="aw-special-box" style="margin-top:6px"><b>${cand.isHighProb ? '◎ 高概率感应就绪' : '◌ 当前地区可触发'}</b>：此刻在「${esc(curReg.shortName)}」的数学触发概率约为 <b>${cand.probPct}%</b>${cand.isChased ? '（✦ 含你的主动寻象共鸣加成）' : ''}。</div>`;
+        }
+        bHtml += `<div class="aw-note-muted" style="margin-top:6px">收录范围：${esc(regionHint)} ｜ 时令窗口：${esc(monthHint)}</div>`;
+        bHtml += formatLoreSections(selected.content, selected.name, selected.summary, UI.codexTheme);
+      }
+    }
+    bHtml += '</div>';
+
+    shell.bodyDiv.innerHTML = bHtml;
+    shell.bodyDiv.querySelectorAll('[data-aw-cx-pick]').forEach(b => {
+      b.onclick = ev => {
+        ev.stopPropagation();
+        UI.codexSelectedName = b.getAttribute('data-aw-cx-pick') || '';
+        renderCodexModal(true);
+      };
+    });
+  }
+
+  function renderAll(forceRebuild) {
+    applyForecastMarkerFade();
+    renderToolbar();
+    renderSettingsPop(Boolean(forceRebuild));
+    renderVeilAndBadges();
+    renderAstroBar();
+    renderDetailCard(Boolean(forceRebuild));
+    renderCodexModal(Boolean(forceRebuild));
+  }
+
+  function syncNow() {
+    if (!UI.doc || !UI.canvas || !UI.forecastMode) return;
+    const rs = collectRefs();
+    if (rs.length >= 2 && solveTransform(rs)) {
+      UI.estimated = false;
+      positionOverlayElements();
+    } else if (estimateTransform()) {
+      UI.estimated = true;
+      positionOverlayElements();
+    }
+  }
+
+  function attachObserver() {
+    if (UI.observer) {
+      try { UI.observer.disconnect(); } catch (e) { /* ignore */ }
+      UI.observer = null;
+    }
+    const ov = UI.overlayHost, Win = UI.doc && UI.doc.defaultView;
+    if (!ov || !Win || !Win.MutationObserver) return;
+    UI.observer = new Win.MutationObserver(() => syncNow());
+    for (const r of UI.refEls) {
+      try { UI.observer.observe(r.el, { attributes: true, attributeFilter: ['style'] }); } catch (e) { /* ignore */ }
+    }
+    try { UI.observer.observe(ov, { childList: true }); } catch (e) { /* ignore */ }
+  }
+
+  function unmountFrom(canvas) {
+    if (!canvas) return;
+    stopFxLoop();
+    if (UI.dragCleanup) UI.dragCleanup();
+    try {
+      canvas.querySelectorAll('#__aw_veil_svg__, #__aw_fx_canvas__').forEach(el => el.remove());
+      const par = canvas.parentElement;
+      if (par) {
+        par.querySelectorAll('#__aw_badges__, #__aw_toolbar__, #__aw_settings_pop__, #__aw_astro_bar__, #__aw_detail_card__, #__aw_codex_modal__').forEach(el => el.remove());
+      }
+      if (canvas.classList) {
+        canvas.classList.remove('aw-markers-locked');
+        canvas.classList.remove('aw-markers-hidden');
+      }
+      if (UI.overlayHost && UI.overlayHost.style) UI.overlayHost.style.pointerEvents = '';
+      canvas.querySelectorAll('.openseadragon-overlay-wrapper').forEach(el => {
+        if (el.dataset.awPrevOp !== undefined) {
+          el.style.opacity = el.dataset.awPrevOp;
+          el.style.pointerEvents = el.dataset.awPrevPe || '';
+          el.style.visibility = el.dataset.awPrevVis || '';
+          delete el.dataset.awPrevOp;
+          delete el.dataset.awPrevPe;
+          delete el.dataset.awPrevVis;
+        }
+      });
+    } catch (e) { /* ignore */ }
+  }
+
+  function resetMap() {
+    stopFxLoop();
+    if (UI.observer) {
+      try { UI.observer.disconnect(); } catch (e) { /* ignore */ }
+      UI.observer = null;
+    }
+    unmountFrom(UI.canvas);
+    UI.doc = null;
+    UI.canvas = null;
+    UI.overlayHost = null;
+    UI.svg = null;
+    UI.eternalVeil = null;
+    UI.fxCanvas = null;
+    UI.badgesHost = null;
+    UI.toolbar = null;
+    UI.settingsPop = null;
+    UI.astroBar = null;
+    UI.detailCard = null;
+    UI.codexModal = null;
+    UI.refEls = [];
+    UI.badgeMap = {};
+    UI.veilMap = {};
+    UI.ringMap = {};
+    UI.gradMap = {};
+  }
+
+  function refreshSnapshot() {
+    const msgId = detectMessageId(UI.doc);
+    UI.msgId = msgId;
+    let snap = readWeatherForFloor(host, msgId);
+    if (!snap && typeof opts.computeFallback === 'function') {
+      snap = opts.computeFallback(msgId);
+    }
+    UI.snapshot = snap;
+  }
+
+  function tick() {
+    if (UI.destroyed) return;
+    try {
+      if (UI.canvas && !UI.canvas.isConnected) resetMap();
+      else if (UI.overlayHost && !UI.overlayHost.isConnected) resetMap();
+
+      const m = findMap();
+      if (m) {
+        const remount = !UI.canvas || !UI.toolbar || m.doc !== UI.doc || m.canvas !== UI.canvas || m.overlayHost !== UI.overlayHost;
+        if (remount) {
+          if (m.doc !== UI.doc || m.canvas !== UI.canvas) {
+            unmountFrom(UI.canvas);
+            UI.svg = null;
+            UI.eternalVeil = null;
+            UI.fxCanvas = null;
+            UI.badgesHost = null;
+            UI.toolbar = null;
+            UI.settingsPop = null;
+            UI.astroBar = null;
+            UI.detailCard = null;
+            UI.codexModal = null;
+            UI.badgeMap = {};
+            UI.veilMap = {};
+            UI.ringMap = {};
+            UI.gradMap = {};
+            UI.refEls = [];
+          } else if (m.overlayHost !== UI.overlayHost) {
+            UI.refEls = [];
+          }
+          UI.doc = m.doc;
+          UI.canvas = m.canvas;
+          UI.overlayHost = m.overlayHost;
+          refreshSnapshot();
+        }
+      }
+
+      if (UI.doc && UI.canvas) {
+        if (!UI.snapshot) refreshSnapshot();
+        if (ensureLayers()) {
+          if (!UI.refEls.length && UI.overlayHost) {
+            setupRefs();
+            if (UI.refEls.length >= 2) attachObserver();
+          }
+          const rs = collectRefs();
+          if (rs.length >= 2 && solveTransform(rs)) {
+            UI.estimated = false;
+          } else {
+            estimateTransform();
+            UI.estimated = true;
+          }
+          renderAll(false);
+        }
+      }
+    } catch (e) {
+      if (typeof opts.onWarn === 'function') opts.onWarn(e);
+    }
+    UI.mountedTimer = setTimeout(tick, UI.forecastMode && !UI.refEls.length ? 300 : 850);
+  }
+
+  function start() {
+    loadPrefs();
+    tick();
+  }
+
+  function notifyUpdated() {
+    if (UI.doc && UI.canvas) {
+      refreshSnapshot();
+      renderAll(true);
+    }
+  }
+
+  function destroy() {
+    UI.destroyed = true;
+    stopFxLoop();
+    if (UI.mountedTimer) clearTimeout(UI.mountedTimer);
+    resetMap();
+  }
+
+  return {
+    UI,
+    start,
+    notifyUpdated,
+    destroy,
+    findMap,
+    detectMessageId
+  };
+}
+
+// ---- main.js ----
+// Main TavernHelper Orchestrator for Astaria World Weather & Celestial Forecast
+const SEED_KEY = 'astaria_weather_seed';
+const ETERNAL_MODE_KEY = 'astaria_weather_eternal_mode';
+
+function bootAstariaWeather(host) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const TOP = (() => { try { return h.top || h; } catch (e) { return h; } })();
+
+  const STATE = {
+    catalog: parseLoreEntries([]),
+    lastScanAt: 0,
+    lastSnapshot: null,
+    uiCtrl: null,
+    lastSlotKey: '',
+    busy: false
+  };
+
+  function log(...a) {
+    try { console.log('%c[AstariaWeather]', 'color:#d97706;font-weight:bold', ...a); } catch (e) { /* ignore */ }
+  }
+
+  function getLatestMessageId() {
+    try {
+      if (typeof h.getLastMessageId === 'function') {
+        const id = h.getLastMessageId();
+        if (id != null && isFinite(Number(id))) return Number(id);
+      }
+    } catch (e) { /* ignore */ }
+    try {
+      if (typeof h.SillyTavern !== 'undefined' && Array.isArray(h.SillyTavern.chat) && h.SillyTavern.chat.length) {
+        return h.SillyTavern.chat.length - 1;
+      }
+    } catch (e) { /* ignore */ }
+    return null;
+  }
+
+  function readStatData(msgId) {
+    const idsToTry = msgId != null ? [msgId] : ['latest', -1, -2];
+    for (const mid of idsToTry) {
+      try {
+        if (typeof h.getVariables === 'function') {
+          const mv = h.getVariables({ type: 'message', message_id: mid }) || {};
+          const root = mv.stat_data ? mv : (mv.variables || mv);
+          if (root && root.stat_data) return root.stat_data;
+        }
+      } catch (e) { /* ignore */ }
+    }
+    try {
+      if (typeof h.getMessageVar === 'function') {
+        const sd = h.getMessageVar('stat_data');
+        if (sd && typeof sd === 'object') return sd;
+      }
+    } catch (e) { /* ignore */ }
+    return {};
+  }
+
+  function getOrCreateSeed() {
+    try {
+      if (typeof h.getVariables === 'function') {
+        const cv = h.getVariables({ type: 'chat' }) || {};
+        if (cv[SEED_KEY]) return String(cv[SEED_KEY]);
+        const fresh = 'ast-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+        if (typeof h.insertOrAssignVariables === 'function') {
+          h.insertOrAssignVariables({ [SEED_KEY]: fresh }, { type: 'chat' });
+        }
+        return fresh;
+      }
+    } catch (e) { /* ignore */ }
+    return 'astaria-default';
+  }
+
+  function getEternalOverride() {
+    try {
+      if (typeof h.getVariables === 'function') {
+        const cv = h.getVariables({ type: 'chat' }) || {};
+        const v = cv[ETERNAL_MODE_KEY];
+        if (v === 'on' || v === 'off' || v === 'auto') return v;
+      }
+    } catch (e) { /* ignore */ }
+    return 'auto';
+  }
+
+  function setEternalOverride(mode) {
+    const next = (mode === 'on' || mode === 'off') ? mode : 'auto';
+    try {
+      if (typeof h.insertOrAssignVariables === 'function') {
+        h.insertOrAssignVariables({ [ETERNAL_MODE_KEY]: next }, { type: 'chat' });
+      }
+    } catch (e) { /* ignore */ }
+    return next;
+  }
+
+  function getMageBias() {
+    try {
+      if (typeof h.getVariables === 'function') {
+        const cv = h.getVariables({ type: 'chat' }) || {};
+        const b = cv[VAR_MAGE_BIAS];
+        if (b && typeof b === 'object') {
+          return {
+            temp: Math.max(-35, Math.min(35, Number(b.temp) || 0)),
+            moist: Math.max(-35, Math.min(35, Number(b.moist) || 0)),
+            magic: Math.max(-35, Math.min(35, Number(b.magic) || 0))
+          };
+        }
+      }
+    } catch (e) { /* ignore */ }
+    return { temp: 0, moist: 0, magic: 0 };
+  }
+
+  function setMageBias(nextBias) {
+    const clean = {
+      temp: Math.max(-35, Math.min(35, Math.round(Number(nextBias && nextBias.temp) || 0))),
+      moist: Math.max(-35, Math.min(35, Math.round(Number(nextBias && nextBias.moist) || 0))),
+      magic: Math.max(-35, Math.min(35, Math.round(Number(nextBias && nextBias.magic) || 0)))
+    };
+    try {
+      if (typeof h.insertOrAssignVariables === 'function') {
+        h.insertOrAssignVariables({ [VAR_MAGE_BIAS]: clean }, { type: 'chat' });
+      }
+    } catch (e) { /* ignore */ }
+    return clean;
+  }
+
+  async function refreshCatalog(force) {
+    const now = Date.now();
+    if (!force && STATE.lastScanAt && now - STATE.lastScanAt < 8000) return STATE.catalog;
+    try {
+      STATE.catalog = await scanActiveWorldbooks(h);
+      STATE.lastScanAt = now;
+    } catch (e) { /* keep previous */ }
+    return STATE.catalog;
+  }
+
+  function readChatSlice(msgId) {
+    try {
+      if (typeof h.getChatMessages === 'function') {
+        const range = msgId != null ? `0-${Math.max(0, Number(msgId))}` : -8;
+        const list = h.getChatMessages(range);
+        if (Array.isArray(list)) return list;
+      }
+    } catch (e) { /* ignore */ }
+    try {
+      if (typeof h.SillyTavern !== 'undefined' && Array.isArray(h.SillyTavern.chat)) {
+        return msgId != null ? h.SillyTavern.chat.slice(0, Number(msgId) + 1) : h.SillyTavern.chat;
+      }
+    } catch (e) { /* ignore */ }
+    return null;
+  }
+
+  function readRecentUserMessages(msgId, limit) {
+    const maxUsers = limit || 2;
+    const out = [];
+    const chat = readChatSlice(msgId);
+    if (!Array.isArray(chat)) return out;
+
+    for (let i = chat.length - 1; i >= 0 && out.length < maxUsers; i--) {
+      const m = chat[i];
+      if (!m) continue;
+      const isUser = m.is_user === true || m.role === 'user';
+      if (!isUser) continue;
+      const txt = String(m.message != null ? m.message : (m.mes != null ? m.mes : '')).trim();
+      if (!txt || /^(?:\/ooc|[（(]\s*ooc)/i.test(txt)) continue;
+      out.push(txt.slice(0, 900));
+    }
+    return out;
+  }
+
+  function readRecentAssistantMessages(msgId, limit) {
+    const maxAi = limit || 2;
+    const out = [];
+    const chat = readChatSlice(msgId);
+    if (!Array.isArray(chat)) return out;
+
+    for (let i = chat.length - 1; i >= 0 && out.length < maxAi; i--) {
+      const m = chat[i];
+      if (!m) continue;
+      const isUser = m.is_user === true || m.role === 'user';
+      if (isUser || m.role === 'system') continue;
+      const txt = String(m.message != null ? m.message : (m.mes != null ? m.mes : '')).trim();
+      if (!txt) continue;
+      out.push(txt.slice(0, 6000));
+    }
+    return out;
+  }
+
+  function computeForMessage(msgId) {
+    const statData = readStatData(msgId);
+    const world = (statData && statData.世界) || {};
+    const worldTime = world.时间 || '';
+    const worldLocation = world.地点 || '';
+    const seed = getOrCreateSeed();
+    const userTexts = readRecentUserMessages(msgId, 2);
+    const aiTexts = readRecentAssistantMessages(msgId, 2);
+    const chasedNames = extractChasedPhenomena(userTexts, STATE.catalog);
+    const pins = loadChasePins(h);
+    return computeWorldWeather({
+      seed,
+      worldTime,
+      worldLocation,
+      statData,
+      loreCatalog: STATE.catalog,
+      eternalOverride: getEternalOverride(),
+      chasedNames,
+      chasePins: pins.items,
+      msgId,
+      mageBias: getMageBias(),
+      aiTexts
+    });
+  }
+
+  async function syncLatest(forceCatalog) {
+    if (STATE.busy) return STATE.lastSnapshot;
+    STATE.busy = true;
+    try {
+      await refreshCatalog(Boolean(forceCatalog));
+      const msgId = getLatestMessageId();
+      const snap = computeForMessage(msgId);
+      STATE.lastSnapshot = snap;
+      saveWeatherToChat(h, msgId, snap);
+      recordCodexFromSnapshot(h, snap);
+      if (STATE.uiCtrl) STATE.uiCtrl.notifyUpdated();
+      return snap;
+    } finally {
+      STATE.busy = false;
+    }
+  }
+
+  function wireEvents() {
+    if (typeof h.eventOn === 'function' && typeof h.tavern_events !== 'undefined') {
+      const EV = h.tavern_events;
+      if (EV.CHAT_CHANGED) {
+        try {
+          h.eventOn(EV.CHAT_CHANGED, () => {
+            setTimeout(() => { syncLatest(true); }, 80);
+          });
+        } catch (e) { /* ignore */ }
+      }
+      ['MESSAGE_RECEIVED', 'MESSAGE_DELETED'].forEach(k => {
+        if (EV[k]) {
+          try {
+            h.eventOn(EV[k], () => {
+              syncLatest(false);
+              if (k === 'MESSAGE_RECEIVED') {
+                setTimeout(() => { syncLatest(false); }, 350);
+              }
+            });
+          } catch (e) { /* ignore */ }
+        }
+      });
+      ['MESSAGE_EDITED', 'MESSAGE_UPDATED', 'MESSAGE_SWIPED'].forEach(k => {
+        if (EV[k]) {
+          try { h.eventOn(EV[k], () => { setTimeout(() => { syncLatest(false); }, 60); }); } catch (e) { /* ignore */ }
+        }
+      });
+      const evSent = EV.MESSAGE_SENT || EV.GENERATION_AFTER_COMMANDS;
+      if (evSent) {
+        try { h.eventOn(evSent, () => { syncLatest(true); }); } catch (e) { /* ignore */ }
+      }
+    }
+  }
+
+  async function init() {
+    await ensureWeatherBridgeWorldbook(h);
+    await syncLatest(true);
+    wireEvents();
+
+    STATE.uiCtrl = createMapUiController(h, {
+      computeFallback: (msgId) => computeForMessage(msgId),
+      getEternalOverride,
+      setEternalOverride: async (mode) => {
+        setEternalOverride(mode);
+        await syncLatest(false);
+      },
+      getMageBias,
+      setMageBias: async (bias) => {
+        setMageBias(bias);
+        await syncLatest(false);
+      },
+      getCatalog: () => STATE.catalog,
+      getCodex: () => loadCodex(h),
+      getChasePins: () => loadChasePins(h),
+      toggleChasePin: async (name, regionId) => {
+        const curMsgId = getLatestMessageId();
+        const res = toggleChasePin(h, name, regionId, curMsgId);
+        await syncLatest(false);
+        return res;
+      },
+      refreshCatalog: () => syncLatest(true),
+      onWarn: (e) => log('UI warning:', e && e.message)
+    });
+    STATE.uiCtrl.start();
+
+    try {
+      TOP.__astariaWeatherDiag = () => ({
+        version: '1.1.0',
+        loreEntriesTotal: STATE.catalog.all.length,
+        loreEntriesEnabled: STATE.catalog.enabled.length,
+        latestMsgId: getLatestMessageId(),
+        currentRegion: STATE.lastSnapshot && STATE.lastSnapshot.location,
+        time: STATE.lastSnapshot && STATE.lastSnapshot.time,
+        disasters: STATE.lastSnapshot && STATE.lastSnapshot.disasters,
+        uiMounted: Boolean(STATE.uiCtrl && STATE.uiCtrl.UI.canvas && STATE.uiCtrl.UI.canvas.isConnected)
+      });
+    } catch (e) { /* ignore */ }
+
+    const editionLabel = (typeof ASTARIA_EDITION !== 'undefined' && ASTARIA_EDITION === 'dev') ? ' [开发版]' : '';
+    log(`阿斯塔利亚 · 世界天象预报${editionLabel} v1.1.0 已启动，已扫描启用天象条目：` + STATE.catalog.enabled.length);
+  }
+
+  // Wait until TavernHelper APIs are ready
+  (function waitEnv(retries) {
+    if (typeof h.getVariables !== 'function') {
+      if (retries > 0) return setTimeout(() => waitEnv(retries - 1), 400);
+      log('getVariables 不可用：请在酒馆助手环境中启用本脚本');
+      return;
+    }
+    init();
+  })(25);
+
+  return STATE;
+}
+
+if (typeof window !== 'undefined' && typeof globalThis !== 'undefined' && !globalThis.__ASTARIA_WEATHER_TEST__) {
+  bootAstariaWeather(globalThis);
+}
+
+})();
