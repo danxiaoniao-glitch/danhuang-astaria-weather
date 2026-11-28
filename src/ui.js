@@ -27,7 +27,7 @@ const BUILT_IN_CHANGELOG_MD = [
   '',
   '---',
   '# 现在使用这个拓展+脚本，我（玩家）能拥有什么？',
-  '1. **无额外API调用** | **日常Token不足400** | 独立前端 | 基于随机和动态三维权重抽取的**海量天气池**',
+  '1. **无额外API调用** | **日常Token不足1000**（单脚本仅约 236–393 Tokens，配世界书总览日常合计约 580–680 Tokens） | 独立前端 | 基于随机和动态三维权重抽取的**海量天气池**',
   '2. **持续更新**的世界书天气池条目，涵盖整个阿斯塔利亚大陆。不管你在哪里，本内容都可以适配',
   '3. **四大前端**内容：分别为 **天象预报 / 图鉴wiki / 天象手账本 / 正文天象浮窗**',
   '> 以下简略介绍，请自行体验探索更多。',
@@ -42,18 +42,22 @@ const BUILT_IN_CHANGELOG_MD = [
   '> 不管是好奇，还是在游玩的过程中有了一些新问题，或许更新内容中藏着答案。',
   '',
   '---',
+  '## v1.3.7 极限压缩 & 口径同步更新（2026-11-29）',
+  '### 1. 进一步压缩 `<weather_current>` + 新增「附带全大陆14区简况」省流开关',
+  '- 再次瘦身 `<weather_current>` 固定指令（去除与蓝灯重复的表述，并校准为更贴近主流模型的中文 Token 估算系数）：开启 14 区简况时日常回合仅 **`446 字 / 约 393 Tokens`**；在「⚙ 前端模块总控」关闭 **「附带全大陆14区简况」** 后，单轮 `<weather_current>` 直接降至 **`282 字 / 约 236 Tokens`**！',
+  '### 2. 全站宣传口径诚实同步为「日常Token不足1000」',
+  '- 将原先「日常Token不足400」统一更新为 **「日常Token不足1000」**（完整计入世界书蓝灯总览约 `194–290 Tokens` 与全大陆 14 区简况约 `157 Tokens`）：世界书 `(9)` + 脚本日常普通回合合计约 **`683 Tokens`**（若同步采用极简版世界书总览并关闭 14 区简况，可压低至约 **`430 Tokens`**）；触发特殊天象时动态内联 `<weather_lore>` 正文（普通晴雨天 **0 Token**），合计约 **`1,100–1,600 Tokens`**。',
+  '',
+  '---',
   '## v1.3.6 稳定更新公告（2026-11-29）',
   '### 1. 热更版本号指引 & 脚本内置公告自动同步',
   '- **热更版本号请以「鸽子乐园」为准**：在「⚙ 前端模块总控 → 云端热更新与公告」填写目标版本号时，**请输入创意工坊目前最新脚本版本号，或以鸽子乐园置顶最新版本号为主（最快同步显示为鸽子乐园）**。',
   '- **内置公告跨版本自动同步**：修复升级新版脚本后本地旧公告缓存可能遮盖新版日志的问题；每次脚本升级都将自动同步展示最新内置公告（旧自定义备注仍会自动备份至「还原上一次公告」）。',
-  '### 2. 提交给思维链/正文的格式与 Token 全透明说明（配合世界书 1.0.2）',
-  '- **传输格式**：通过全局轻量桥梁世界书 `阿斯塔利亚天象同步`（`at_depth` 深度 `2` / `system` 角色，思维链与正文均可直接读取）向上下文末尾注入纯文本 XML 标签：',
-  '  1. `<weather_current>...</weather_current>`（每轮必发）：包含 `[系统接管声明]`、当前时间节点、所属气象区、天色/结界/星穹/特殊天象、其余 14 大区一句话简况、演算规则行与正文识别框指令。',
+  '### 2. 提交给思维链/正文的格式说明',
+  '- 通过全局轻量桥梁世界书 `阿斯塔利亚天象同步`（`at_depth` 深度 `2` / `system` 角色，思维链与正文均可直接读取）向上下文末尾注入纯文本 XML 标签：',
+  '  1. `<weather_current>...</weather_current>`（每轮必发）：包含 `[系统接管声明]`、当前时间节点、所属气象区、天色/结界/星穹/特殊天象、可选的其余 14 大区简况、演算规则行与正文识别框指令。',
   '  2. `<weather_lore>...</weather_lore>`（仅当本轮触发大区特殊天象或局部偶遇天象时动态内联当轮 1~2 条完整设定正文；普通晴雨天 **0 Token**）。',
-  '- **实测 Token 消耗总览（世界书 1.0.2 + 本脚本）**：',
-  '  - 世界书常驻蓝灯 `[DLC][天气][世界天象总览]`：`338 字 / 约 394 Tokens`（`[DLC][灾厄][随机灾厄调度器]` 为本地 EJS 脚本，无灾厄时渲染输出 **0 Tokens**）。',
-  '  - **日常普通回合（无特殊天象）**：脚本 `<weather_current>` 约 `515 字 / 603 Tokens`（开最真实演算测试版约 `708 Tokens`），世界书+脚本合计约 **`997 Tokens`（氛围感）~ `1,102 Tokens`（测试版）**。',
-  '  - **触发 1 条特殊天象回合**：`<weather_current>` + `<weather_lore>` 约 `1,285 Tokens`（词条均值 `616 Tokens`），世界书+脚本合计约 **`1,500–1,900 Tokens`**。',
+  '- 世界书 `[DLC][灾厄][随机灾厄调度器]` 为本地 EJS 脚本，平时无灾厄时渲染输出 **0 Tokens**。',
   '',
   '---',
   '## v1.3.5 稳定优化版（2026-11-29）',
@@ -1736,7 +1740,7 @@ function createMapUiController(host, options) {
       };
     }
     UI.changelogModal = cm;
-    syncChangelogVersion(opts.scriptVersion || '1.3.6');
+    syncChangelogVersion(opts.scriptVersion || '1.3.7');
     const curMd = readChangelogStore(AW_CHANGELOG_CUR_KEY, BUILT_IN_CHANGELOG_MD);
     const prevMd = readChangelogStore(AW_CHANGELOG_PREV_KEY, '');
     const trimmedCur = curMd.trim();
@@ -1857,15 +1861,16 @@ function createMapUiController(host, options) {
     const defaultRepo = String(opts.defaultCdnRepo || DEFAULT_GH_REPO);
     const cdnCfg = typeof opts.getCdnConfig === 'function'
       ? opts.getCdnConfig()
-      : { enabled: false, repo: defaultRepo, targetVersion: opts.scriptVersion || '1.3.6', activeVersion: opts.scriptVersion || '1.3.6' };
-    const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || '1.3.6');
+      : { enabled: false, repo: defaultRepo, targetVersion: opts.scriptVersion || '1.3.7', activeVersion: opts.scriptVersion || '1.3.7' };
+    const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || '1.3.7');
     const rMode = typeof opts.getRealismMode === 'function' ? (opts.getRealismMode() || UI.realismMode) : UI.realismMode;
     const bRaw = typeof opts.getWeatherBracket === 'function' ? (opts.getWeatherBracket() || UI.weatherBracket) : UI.weatherBracket;
     const bPair = parseBracketPair(bRaw);
+    const cBrief = typeof opts.getContinentBrief === 'function' ? opts.getContinentBrief() !== false : true;
     const tStats = typeof opts.getTokenStats === 'function'
-      ? opts.getTokenStats(rMode, bPair.raw)
-      : getRealismTokenStats(UI.snapshot, { realismMode: rMode, bracketPair: bPair.raw });
-    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.modCodexEntry}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackImages.length}|${UI.feedbackStatusMsg}`;
+      ? opts.getTokenStats(rMode, bPair.raw, cBrief)
+      : getRealismTokenStats(UI.snapshot, { realismMode: rMode, bracketPair: bPair.raw, continentBrief: cBrief });
+    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.modCodexEntry}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackImages.length}|${UI.feedbackStatusMsg}`;
     if (!forceRebuild && mp._awKey === key) return;
     mp._awKey = key;
 
@@ -1897,6 +1902,11 @@ function createMapUiController(host, options) {
         ? '已切换【最真实演算 · 测试版】：下雨触电、冰雹扣血、狂风暴雨生死风险与刮来意外探索机遇等极端交互将真实影响剧情与战斗（试行机制，稳定度观察中）。'
         : '默认【氛围感渲染】：天象仅作生态氛围与非战斗互动，严禁AI借天象改战斗数值或制造绝境；需要强生存交互可点右侧体验测试版。'}</span>
       <span class="aw-mod-desc" style="color:var(--theme-primary-bg, #92400e);opacity:0.9">📊 Token 上传透明公示：氛围感规则 ${tStats.atmosChars} 字（约 ${tStats.atmosTokens} Tokens）｜最真实演算规则 ${tStats.realismChars} 字（约 ${tStats.realismTokens} Tokens，仅净增 +${tStats.deltaChars} 字 / 约 +${tStats.deltaTokens} Tokens）${tStats.totalTokens ? ` · 当前完整 &lt;weather_current&gt; 实算 ${tStats.totalChars} 字 / 约 ${tStats.totalTokens} Tokens` : ''}</span>
+    </div>`;
+
+    html += `<div class="aw-mod-row">
+      <div class="aw-mod-info"><span class="aw-mod-name">附带全大陆14区简况</span><span class="aw-mod-desc">${cBrief ? '开启(默认)：每轮附带其余14区简况供千里远望/传讯参照（约 +164 字）' : '已关闭(极简省流)：仅传当前所在地，单轮 &lt;weather_current&gt; 降至约 282 字'}</span></div>
+      <button type="button" class="aw-mod-toggle ${cBrief ? 'aw-mod-toggle--on' : ''}" data-aw-cbrief="1">${cBrief ? '已开启' : '已关闭'}</button>
     </div>`;
 
     const bracketPresets = [
@@ -2251,6 +2261,18 @@ function createMapUiController(host, options) {
         }
       };
     });
+    const cbBtn = mp.querySelector('[data-aw-cbrief]');
+    if (cbBtn) {
+      cbBtn.onclick = ev => {
+        ev.stopPropagation();
+        const nextBrief = !cBrief;
+        if (typeof opts.setContinentBrief === 'function') {
+          Promise.resolve(opts.setContinentBrief(nextBrief)).then(() => { renderModulesPop(true); });
+        } else {
+          renderModulesPop(true);
+        }
+      };
+    }
     const applyBracketSpec = rawSpec => {
       const nextPair = parseBracketPair(rawSpec);
       UI.weatherBracket = nextPair.raw;

@@ -13,6 +13,7 @@ const VAR_CHASE_PINS = 'astaria_weather_chase_pins';
 const VAR_MEMO_SHARE = 'astaria_weather_memo_share';
 const REALISM_MODE_KEY = '__astaria_weather_realism_mode__';
 const WEATHER_BRACKET_KEY = '__astaria_weather_bracket__';
+const CONTINENT_BRIEF_KEY = '__astaria_weather_continent_brief__';
 
 const REALISM_RULE_ATMOSPHERE = '天象规则(氛围感): 仅作氛围与非战斗互动，严禁借天象擅改战斗协议数值或造必死绝境。';
 const REALISM_RULE_BETA = '天象规则(最真实演算·测试版): 须真实演算天象与极端气象对剧情、状态、探索及战斗的实质影响（雷雨触电、冰雹/风暴伤与遮蔽视野、烈风致漂流物/探索机遇、极寒暑耗体等）；危局可致真实伤亡或逆转，须因果自洽公正，禁无端秒杀。';
@@ -69,6 +70,24 @@ function saveWeatherBracket(host, spec) {
   return next;
 }
 
+function loadContinentBrief(host) {
+  try {
+    const st = getBridgeStorage(host);
+    const v = st && st.getItem(CONTINENT_BRIEF_KEY);
+    if (v === '0' || v === 'false') return false;
+  } catch (e) { /* ignore */ }
+  return true;
+}
+
+function saveContinentBrief(host, enabled) {
+  const next = enabled !== false;
+  try {
+    const st = getBridgeStorage(host);
+    if (st && typeof st.setItem === 'function') st.setItem(CONTINENT_BRIEF_KEY, next ? '1' : '0');
+  } catch (e) { /* ignore */ }
+  return next;
+}
+
 function estimateTextTokens(text) {
   const s = String(text || '');
   if (!s) return 0;
@@ -82,7 +101,7 @@ function estimateTextTokens(text) {
       other += 1;
     }
   }
-  return Math.ceil(cjk * 1.6 + other * 0.45);
+  return Math.ceil(cjk * 1.15 + other * 0.4);
 }
 
 function getRealismTokenStats(snapshot, extraOpts) {
@@ -121,14 +140,14 @@ function buildPromptText(snapshot, extraOpts) {
 
   const lines = [];
   lines.push('<weather_current>');
-  lines.push('[系统接管声明] 依本栏与 <weather_lore> 如实填报描写，严禁推翻重抽。');
-  lines.push(`时间节点: ${t.era}纪元${t.year}年-${t.month}月-${t.day}日(${t.season}·${t.monthName}) ${t.weekday} ${String(t.hour).padStart(2, '0')}:${String(t.minute).padStart(2, '0')} [${t.periodLabel}]${t.festival ? ` · 节庆:${t.festival}` : ''}`);
-  lines.push(`所属气象区: ${reg.name}${loc.isOutdoor ? '' : '（室内）'}`);
+  lines.push('[系统接管声明] 依本栏与 <weather_lore> 描写，严禁推翻重抽。');
+  lines.push(`时间: ${t.era}纪元${t.year}年-${t.month}月-${t.day}日(${t.season}·${t.monthName}) ${t.weekday} ${String(t.hour).padStart(2, '0')}:${String(t.minute).padStart(2, '0')} [${t.periodLabel}]${t.festival ? `·${t.festival}` : ''}`);
+  lines.push(`气象区: ${reg.name}${loc.isOutdoor ? '' : '(室内)'}`);
 
   if (loc.sanctuary) {
-    lines.push(`气候结界: 【${loc.sanctuary.name}】庇护中（${loc.sanctuary.desc}；城外气象：${reg.base.label}）`);
+    lines.push(`结界: 【${loc.sanctuary.name}】庇护(${loc.sanctuary.desc}；城外:${reg.base.label})`);
   } else {
-    lines.push(`当前天色: ${reg.base.label}（体感:${reg.tempLabel} / 湿风:${reg.moistLabel}）`);
+    lines.push(`天色: ${reg.base.label}(体感:${reg.tempLabel}/湿风:${reg.moistLabel})`);
   }
   if (reg.narrativeSync && reg.narrativeSync.rawText) {
     lines.push(`正文/${reg.narrativeSync.source}同步: 已捕获「${reg.narrativeSync.rawText}」，实况已覆写。`);
@@ -178,26 +197,29 @@ function buildPromptText(snapshot, extraOpts) {
     lines.push(`星穹节点: ${astroNotes.join('；')}`);
   }
 
-  // Compact 1-line summary of the other 14 regions' current weather for cross-region comms / 千里远望 / news
-  const otherBriefs = Object.values(snapshot.regions || {})
-    .filter(r => r && r.id !== reg.id)
-    .map(r => {
-      const sp = r.special && r.special.kind !== 'mana'
-        ? `(${r.special.name}${r.special.kind === 'disaster' ? '·灾厄' : ''})`
-        : '';
-      return `${r.shortName}:${r.base.label}${sp}`;
-    });
+  // Compact 1-line summary of the other 14 regions' current weather (can be toggled off to save ~180 chars)
+  const includeBrief = !extraOpts || extraOpts.continentBrief !== false;
+  const otherBriefs = includeBrief
+    ? Object.values(snapshot.regions || {})
+      .filter(r => r && r.id !== reg.id)
+      .map(r => {
+        const sp = r.special && r.special.kind !== 'mana'
+          ? `(${r.special.name}${r.special.kind === 'disaster' ? '·灾厄' : ''})`
+          : '';
+        return `${r.shortName}:${r.base.label}${sp}`;
+      })
+    : [];
   if (otherBriefs.length) {
-    lines.push(`全大陆此刻简况(仅涉他地传讯/远望时参照，勿无故播报): ${otherBriefs.join(' | ')}`);
+    lines.push(`全大陆此刻简况(仅他地传讯/远望参照勿播报):${otherBriefs.join('|')}`);
   }
 
   const bPair = parseBracketPair(extraOpts && extraOpts.bracketPair);
   if (snapshot.chasedNames && snapshot.chasedNames.length) {
-    lines.push(`寻象追寻中: 正搜寻${snapshot.chasedNames.map(n => `${bPair.open}${n}${bPair.close}`).join('、')}（已加权，勿强行降临，依实况铺垫）。`);
+    lines.push(`寻象追寻中: 正搜寻${snapshot.chasedNames.map(n => `${bPair.open}${n}${bPair.close}`).join('、')}(已加权,勿强降)`);
   }
   const realismMode = (extraOpts && extraOpts.realismMode === 'realism') ? 'realism' : 'atmosphere';
   lines.push(realismMode === 'realism' ? REALISM_RULE_BETA : REALISM_RULE_ATMOSPHERE);
-  lines.push(`天象格式: 实写或提及天象条目必须用${bPair.open}精确全名${bPair.close}括起（含对白，如${bPair.open}不落黄昏${bPair.close}，若与总览不同以本框为准），仅据此框收录；日常词禁加。`);
+  lines.push(`天象格式: 实写/提及天象必须用${bPair.open}精确全名${bPair.close}括起(含对白如${bPair.open}不落黄昏${bPair.close})，普通词禁加。`);
   lines.push('</weather_current>');
 
   // Dynamically inline enabled WorldBook lore text for triggered non-disaster weather entries
@@ -322,7 +344,8 @@ function saveWeatherToChat(host, msgId, snapshot) {
   const memoShare = loadMemoShare(h);
   const realismMode = loadRealismMode(h);
   const bracketPair = loadWeatherBracket(h);
-  const promptText = buildPromptText(snapshot, { memoShare, realismMode, bracketPair });
+  const continentBrief = loadContinentBrief(h);
+  const promptText = buildPromptText(snapshot, { memoShare, realismMode, bracketPair, continentBrief });
   let chatVars = {};
   try { chatVars = h.getVariables({ type: 'chat' }) || {}; } catch (e) { chatVars = {}; }
 
@@ -1780,6 +1803,8 @@ module.exports = {
   saveRealismMode,
   loadWeatherBracket,
   saveWeatherBracket,
+  loadContinentBrief,
+  saveContinentBrief,
   estimateTextTokens,
   getRealismTokenStats,
   ensureWeatherBridgeWorldbook

@@ -7,7 +7,8 @@ const {
   loadMemoBook, ackMemoTurn, buildTurnKey,
   loadChasePins, toggleChasePin, loadBlacklist, toggleBlacklist, clearBlacklist,
   loadMemoShare, clearMemoShare, loadRealismMode, saveRealismMode,
-  loadWeatherBracket, saveWeatherBracket, getRealismTokenStats, VAR_MAGE_BIAS
+  loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief,
+  getRealismTokenStats, VAR_MAGE_BIAS
 } = require('./bridge');
 const { createTextFloatController } = require('./textFloat');
 const { createMemoBookController } = require('./memoBook');
@@ -17,7 +18,7 @@ const SEED_KEY = 'astaria_weather_seed';
 const ETERNAL_MODE_KEY = 'astaria_weather_eternal_mode';
 const AUTO_RELOAD_VER_KEY = '__astaria_weather_auto_reloaded_ver__';
 const CDN_CFG_KEY = '__astaria_weather_cdn_cfg__';
-const SCRIPT_VERSION = '1.3.6';
+const SCRIPT_VERSION = '1.3.7';
 const DEFAULT_CDN_REPO = 'danxiaoniao-glitch/danhuang-astaria-weather';
 const JSDELIVR_HOSTS = ['cdn.jsdelivr.net', 'testingcf.jsdelivr.net'];
 const EXTENDED_JSDELIVR_HOSTS = ['testingcf.jsdelivr.net', 'fastly.jsdelivr.net', 'gcore.jsdelivr.net', 'cdn.jsdelivr.net'];
@@ -757,9 +758,16 @@ function bootAstariaWeather(host) {
         if (STATE.textFloatCtrl) STATE.textFloatCtrl.refresh();
         return next;
       },
-      getTokenStats: (modeOverride, bracketOverride) => getRealismTokenStats(STATE.lastSnapshot, {
+      getContinentBrief: () => loadContinentBrief(h),
+      setContinentBrief: async (on) => {
+        const next = saveContinentBrief(h, on);
+        await syncLatest(false);
+        return next;
+      },
+      getTokenStats: (modeOverride, bracketOverride, briefOverride) => getRealismTokenStats(STATE.lastSnapshot, {
         realismMode: modeOverride || loadRealismMode(h),
-        bracketPair: bracketOverride || loadWeatherBracket(h)
+        bracketPair: bracketOverride || loadWeatherBracket(h),
+        continentBrief: typeof briefOverride === 'boolean' ? briefOverride : loadContinentBrief(h)
       }),
       onModulePrefsChanged: () => {
         if (STATE.textFloatCtrl) STATE.textFloatCtrl.refresh();

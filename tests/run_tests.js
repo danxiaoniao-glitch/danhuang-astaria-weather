@@ -8,7 +8,7 @@ const { REGIONS, mapDisasterToRegions, resolveLocation } = require('../src/regio
 const { parseLoreEntries, findBracketedLoreTerms, parseBracketPair } = require('../src/loreScanner');
 const { computeWorldWeather, matchEntryCondition, detectEternalNight, extractChasedPhenomena, extractAscensionState, detectWeatherMageAffinity, parseNarrativeWeatherSync, evaluateEntryRadar } = require('../src/engine');
 const { buildTavernWorldbookEntry } = require('../src/devEditor');
-const { buildPromptText, loadCodex, recordCodexFromSnapshot, loadMemoBook, exportMemoDiaryText, importMemoDiaryText, toggleMemoPin, renameMemoGroup, upsertMemoSticker, removeMemoSticker, tearMemoPage, claimInboxPaper, dismissInboxPaper, clearInboxPapers, applyMemoCodexSync, loadFavoriteMemes, addFavoriteMeme, removeFavoriteMeme, listMemoVaultSnapshots, saveMemoVaultSnapshot, loadMemoShare, setMemoShare, clearMemoShare, toggleChasePin, loadBlacklist, toggleBlacklist, clearBlacklist, loadRealismMode, saveRealismMode, loadWeatherBracket, saveWeatherBracket, getRealismTokenStats } = require('../src/bridge');
+const { buildPromptText, loadCodex, recordCodexFromSnapshot, loadMemoBook, exportMemoDiaryText, importMemoDiaryText, toggleMemoPin, renameMemoGroup, upsertMemoSticker, removeMemoSticker, tearMemoPage, claimInboxPaper, dismissInboxPaper, clearInboxPapers, applyMemoCodexSync, loadFavoriteMemes, addFavoriteMeme, removeFavoriteMeme, listMemoVaultSnapshots, saveMemoVaultSnapshot, loadMemoShare, setMemoShare, clearMemoShare, toggleChasePin, loadBlacklist, toggleBlacklist, clearBlacklist, loadRealismMode, saveRealismMode, loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief, getRealismTokenStats } = require('../src/bridge');
 const { createTextFloatController } = require('../src/textFloat');
 const { createMemoBookController, MB_FONTS, MB_TEXTURES, MB_RULINGS, MB_STICKER_PACKS } = require('../src/memoBook');
 const { createMapUiController } = require('../src/ui');
@@ -478,7 +478,7 @@ test('Player chasing phenomena boosts odds & weights while preserving preconditi
 });
 test('Bundle compiles cleanly and mounts onto mock data-page="map" without floating balls', async () => {
   require('../build.js');
-  const bundlePath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报 v1.3.6.json');
+  const bundlePath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报 v1.3.7.json');
   const raw = JSON.parse(fs.readFileSync(bundlePath, 'utf8'));
   assert.strictEqual(raw.type, 'script');
   assert.ok(raw.content.length > 10000);
@@ -905,17 +905,17 @@ test('Bundle compiles cleanly and mounts onto mock data-page="map" without float
 });
 
 test('Dev Edition bundle mounts with Creator Studio & saves custom phenomenon to standalone worldbook', async () => {
-  const devPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报 [开发版] v1.3.6.json');
+  const devPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报 [开发版] v1.3.7.json');
   const rawDev = JSON.parse(fs.readFileSync(devPath, 'utf8'));
   assert.strictEqual(rawDev.type, 'script');
-  assert.strictEqual(rawDev.name, '阿斯塔利亚 · 世界天象预报 [开发版] v1.3.6');
+  assert.strictEqual(rawDev.name, '阿斯塔利亚 · 世界天象预报 [开发版] v1.3.7');
   assert.ok(rawDev.content.includes("ASTARIA_EDITION = 'dev'"), 'Dev edition flag compiled');
 
-  const playerPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报 v1.3.6.json');
+  const playerPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报 v1.3.7.json');
   const rawPlayer = JSON.parse(fs.readFileSync(playerPath, 'utf8'));
-  assert.strictEqual(rawPlayer.name, '阿斯塔利亚 · 世界天象预报 v1.3.6');
+  assert.strictEqual(rawPlayer.name, '阿斯塔利亚 · 世界天象预报 v1.3.7');
   assert.ok(rawPlayer.content.includes("ASTARIA_EDITION = 'player'"), 'Player edition flag compiled');
-  assert.ok(rawPlayer.content.includes('// ---- devEditor.js ----'), 'Player v1.3.6 edition includes Creator Workbench module');
+  assert.ok(rawPlayer.content.includes('// ---- devEditor.js ----'), 'Player v1.3.7 edition includes Creator Workbench module');
   assert.ok(rawDev.content.includes('// ---- devEditor.js ----'), 'Dev edition includes devEditor.js module');
 
   const customBooks = { '《世界天象拓展》': [] };
@@ -1025,7 +1025,7 @@ test('Dev Edition bundle mounts with Creator Studio & saves custom phenomenon to
 });
 
 test('v1.2.0: Master Module Toggles (no deadlock), TextFloat Popover & Lightbox, Official Covenant+Curtain, and 6th-Tier Ascension Banner', async () => {
-  const playerPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报 v1.3.6.json');
+  const playerPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报 v1.3.7.json');
   const rawPlayer = JSON.parse(fs.readFileSync(playerPath, 'utf8'));
 
   // 1. Unit check: extractAscensionState & devEditor imageUrl
@@ -1545,7 +1545,7 @@ test('Auto-reload triggers once 5s after first enabling script (naming 蛋黄鸟
     setTimeout(() => {
       try {
         assert.strictEqual(reloadCount, 1, 'Triggers reload once after countdown completes');
-        assert.strictEqual(ls.getItem('__astaria_weather_auto_reloaded_ver__'), '1.3.6', 'Persists version flag before reload');
+        assert.strictEqual(ls.getItem('__astaria_weather_auto_reloaded_ver__'), '1.3.7', 'Persists version flag before reload');
         const res2 = scheduleInitialAutoReload(mockHost, { seconds: 5, stepMs: 12 });
         assert.strictEqual(res2.scheduled, false);
         assert.strictEqual(res2.reason, 'already_reloaded', 'Subsequent boot after reload never loops');
@@ -3381,7 +3381,7 @@ test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Pu
     { is_user: false, message: '『不落黄昏』正笼罩天际。' }
   ];
   const evChatVars = {};
-  const evLs = { _m: { '__astaria_weather_auto_reloaded_ver__': '1.3.6' }, getItem(k) { return this._m[k] || null; }, setItem(k, v) { this._m[k] = String(v); }, removeItem(k) { delete this._m[k]; } };
+  const evLs = { _m: { '__astaria_weather_auto_reloaded_ver__': '1.3.7' }, getItem(k) { return this._m[k] || null; }, setItem(k, v) { this._m[k] = String(v); }, removeItem(k) { delete this._m[k]; } };
   const evHost = {
     document: evDoc,
     localStorage: evLs,
@@ -3450,27 +3450,40 @@ test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Pu
   if (stateBoot.uiCtrl) stateBoot.uiCtrl.destroy();
   if (stateBoot.textFloatCtrl) stateBoot.textFloatCtrl.destroy();
 
-  // 5. Verify v1.3.6 Pigeon Paradise version hint & automatic changelog sync over stale localStorage cache
+  // 5. Verify v1.3.7 Pigeon Paradise version hint, 1000-token label, Continent Brief toggle & automatic changelog sync over stale localStorage cache
+  const briefStore = {};
+  const bHost = { localStorage: { getItem: k => briefStore[k] || null, setItem: (k, v) => { briefStore[k] = String(v); } } };
+  assert.strictEqual(loadContinentBrief(bHost), true, 'Continent brief defaults to enabled');
+  saveContinentBrief(bHost, false);
+  assert.strictEqual(loadContinentBrief(bHost), false, 'Persists Continent brief off state');
+  const pCompactOff = buildPromptText(snapEarly, { realismMode: 'atmosphere', bracketPair: '『』', continentBrief: false });
+  assert.ok(!pCompactOff.includes('全大陆此刻简况') && pCompactOff.includes('<weather_current>') && pCompactOff.includes('[系统接管声明]'), 'Turning off 14-region brief trims continent summary cleanly while retaining core directives');
+
   const upgStore = {
     '__astaria_weather_changelog_cur__': '## v1.3.3 旧缓存公告\n- 旧版本备注',
     '__astaria_weather_changelog_built_ver__': '1.3.3'
   };
   const upgLs = { getItem: k => upgStore[k] || null, setItem: (k, v) => { upgStore[k] = String(v); }, removeItem: k => { delete upgStore[k]; } };
+  let briefToggledTo = null;
   const upgCtrl = createMapUiController({ document: evDoc, localStorage: upgLs }, {
-    scriptVersion: '1.3.6',
-    getCdnConfig: () => ({ enabled: false, repo: 'danxiaoniao-glitch/danhuang-astaria-weather', targetVersion: '1.3.6' }),
+    scriptVersion: '1.3.7',
+    getCdnConfig: () => ({ enabled: false, repo: 'danxiaoniao-glitch/danhuang-astaria-weather', targetVersion: '1.3.7' }),
     getRealismMode: () => 'atmosphere',
     getWeatherBracket: () => '『』',
-    getTokenStats: () => ({ atmosChars: 42, atmosTokens: 63, realismChars: 110, realismTokens: 168, deltaChars: 68, deltaTokens: 105, totalChars: 515, totalTokens: 603 })
+    getContinentBrief: () => loadContinentBrief(bHost),
+    setContinentBrief: (on) => { briefToggledTo = on; saveContinentBrief(bHost, on); },
+    getTokenStats: (m, b, cb) => getRealismTokenStats(snapEarly, { realismMode: m, bracketPair: b, continentBrief: cb })
   });
   upgCtrl.UI.doc = evDoc;
   upgCtrl.UI.modulesPop = mkEl3('div', evDoc);
   upgCtrl.UI.modulesOpen = true;
   upgCtrl.renderModulesPop(true);
-  assert.ok(upgCtrl.UI.modulesPop.innerHTML.includes('鸽子乐园') && upgCtrl.UI.modulesPop.innerHTML.includes('创意工坊'), 'Cloud updater displays 鸽子乐园 & 创意工坊 version guidance');
+  assert.ok(upgCtrl.UI.modulesPop.innerHTML.includes('鸽子乐园') && upgCtrl.UI.modulesPop.innerHTML.includes('附带全大陆14区简况'), 'Cloud updater displays 鸽子乐园 guidance and 14-region brief toggle');
+  upgCtrl.UI.modulesPop.querySelector('[data-aw-cbrief]').onclick({ stopPropagation() {} });
+  assert.strictEqual(briefToggledTo, true, 'Clicking 14-region brief toggle switches it back on');
   upgCtrl.UI.modulesPop.querySelector('[data-aw-open-changelog]').onclick({ stopPropagation() {} });
   const clUpd = evDoc.getElementById('__aw_changelog_modal__');
-  assert.ok(clUpd && clUpd.innerHTML.includes('v1.3.6') && clUpd.innerHTML.includes('思维链') && clUpd.innerHTML.includes('鸽子乐园'), 'Auto-syncs built-in changelog to v1.3.6 even when old localStorage cache existed');
+  assert.ok(clUpd && clUpd.innerHTML.includes('v1.3.7') && clUpd.innerHTML.includes('日常Token不足1000') && clUpd.innerHTML.includes('思维链') && clUpd.innerHTML.includes('鸽子乐园'), 'Auto-syncs built-in changelog to v1.3.7 with 1000-token wording');
   assert.ok(upgStore['__astaria_weather_changelog_prev__'].includes('v1.3.3 旧缓存公告'), 'Backs up previous cached changelog for restore');
   upgCtrl.destroy();
 });
