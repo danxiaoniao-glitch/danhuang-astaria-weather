@@ -2740,6 +2740,11 @@ test('v1.3.2: jsDelivr Cloud Hot-Update Loader (Dual-Mirror Failover, Teardown) 
 
   const defaultCfg = loadCdnConfig(host);
   assert.strictEqual(defaultCfg.repo, 'danxiaoniao-glitch/danhuang-astaria-weather', 'Built-in CDN config pre-binds official author GitHub repo without user typing');
+  assert.strictEqual(
+    saveCdnConfig(host, { repo: 'danxiaoniao-glitch/danhuang-astaria-weather/blob/main/%E9%98%BF...json' }).repo,
+    'danxiaoniao-glitch/danhuang-astaria-weather',
+    'Strips /blob/main/... file suffix cleanly down to owner/repo'
+  );
   const saved = saveCdnConfig(host, { enabled: true, repo: 'https://github.com/eggpie/astaria-weather/', targetVersion: '1.4.0' });
   assert.strictEqual(saved.repo, 'eggpie/astaria-weather', 'Normalizes full GitHub URL into owner/repo');
   const urls = buildJsdelivrUrls(saved);

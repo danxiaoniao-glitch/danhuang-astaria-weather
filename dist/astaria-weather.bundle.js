@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '1.3.3-player-67e98935';
+  const ASTARIA_BUILD_TOKEN = '1.3.3-player-1cfe07cb';
 
 // ---- calendar.js ----
 // Astaria 360-day calendar & celestial rhythm calculator
@@ -13934,7 +13934,16 @@ function getDefaultBundleFile() {
 }
 
 function normalizeCdnRepo(raw) {
-  return String(raw || '').trim().replace(/^https?:\/\/(?:github\.com|cdn\.jsdelivr\.net\/gh|testingcf\.jsdelivr\.net\/gh)\//i, '').replace(/^\/+|\/+$/g, '').split('@')[0];
+  let s = String(raw || '').trim()
+    .replace(/^https?:\/\/(?:github\.com|raw\.githubusercontent\.com|cdn\.jsdelivr\.net\/gh|testingcf\.jsdelivr\.net\/gh|fastly\.jsdelivr\.net\/gh|gcore\.jsdelivr\.net\/gh)\//i, '')
+    .replace(/^\/+|\/+$/g, '')
+    .split('@')[0]
+    .split(/[?#]/)[0];
+  const parts = s.split('/').filter(Boolean);
+  if (parts.length >= 2) {
+    return parts[0] + '/' + parts[1].replace(/\.git$/i, '');
+  }
+  return s;
 }
 
 function normalizeCdnRef(ver) {

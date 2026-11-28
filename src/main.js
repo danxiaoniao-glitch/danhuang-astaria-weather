@@ -37,7 +37,16 @@ function getDefaultBundleFile() {
 }
 
 function normalizeCdnRepo(raw) {
-  return String(raw || '').trim().replace(/^https?:\/\/(?:github\.com|cdn\.jsdelivr\.net\/gh|testingcf\.jsdelivr\.net\/gh)\//i, '').replace(/^\/+|\/+$/g, '').split('@')[0];
+  let s = String(raw || '').trim()
+    .replace(/^https?:\/\/(?:github\.com|raw\.githubusercontent\.com|cdn\.jsdelivr\.net\/gh|testingcf\.jsdelivr\.net\/gh|fastly\.jsdelivr\.net\/gh|gcore\.jsdelivr\.net\/gh)\//i, '')
+    .replace(/^\/+|\/+$/g, '')
+    .split('@')[0]
+    .split(/[?#]/)[0];
+  const parts = s.split('/').filter(Boolean);
+  if (parts.length >= 2) {
+    return parts[0] + '/' + parts[1].replace(/\.git$/i, '');
+  }
+  return s;
 }
 
 function normalizeCdnRef(ver) {
