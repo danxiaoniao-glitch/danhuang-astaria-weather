@@ -23,6 +23,10 @@ const SKIP_TAGS = new Set([
   'CODE', 'PRE', 'DETAILS', 'SUMMARY', 'SCRIPT', 'STYLE', 'NOSCRIPT',
   'TEXTAREA', 'INPUT', 'SELECT', 'OPTION', 'BUTTON', 'A', 'SVG', 'CANVAS', 'IMG'
 ]);
+const SKIP_CLASSES = new Set([
+  'mes_reasoning', 'mes_reasoning_edit', 'reasoning', 'cot', 'cot-box',
+  'thought', 'thoughts', 'thinking', 'analysis', 'analysis-box'
+]);
 
 function escTf(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({
@@ -132,7 +136,8 @@ function isNodeSkipped(node) {
       const tag = String(cur.tagName || '').toUpperCase();
       if (SKIP_TAGS.has(tag)) return true;
       if (cur.id === '__aw_text_popover__' || cur.id === '__aw_mini_codex__' || cur.id === '__aw_lightbox__') return true;
-      if (cur.classList && typeof cur.classList.contains === 'function' && cur.classList.contains('aw-lore-term')) return true;
+      if (cur.classList && typeof cur.classList.contains === 'function' &&
+        (cur.classList.contains('aw-lore-term') || Array.from(SKIP_CLASSES).some(c => cur.classList.contains(c)))) return true;
       if (typeof cur.getAttribute === 'function' && cur.getAttribute('data-aw-ignore') != null) return true;
     }
     cur = cur.parentElement || cur.parentNode;
@@ -1612,5 +1617,6 @@ module.exports = {
   createTextFloatController,
   openImageLightbox,
   distillBrief,
-  collectTextNodes
+  collectTextNodes,
+  isNodeSkipped
 };

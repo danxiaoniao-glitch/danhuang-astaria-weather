@@ -405,18 +405,24 @@ function saveWeatherToChat(host, msgId, snapshot) {
   let chatVars = {};
   try { chatVars = h.getVariables({ type: 'chat' }) || {}; } catch (e) { chatVars = {}; }
 
-  const history = (chatVars[VAR_HISTORY] && typeof chatVars[VAR_HISTORY] === 'object')
-    ? Object.assign({}, chatVars[VAR_HISTORY])
-    : {};
-
+  // Store new history as a capped array. TavernHelper deep-merges objects, so
+  // deleting old object keys (or writing null tombstones) still leaves dead keys
+  // growing forever. Arrays are scalar-replaced by the host and remain bounded.
+  let history = [];
+  const storedHistory = chatVars[VAR_HISTORY];
+  if (Array.isArray(storedHistory)) {
+    history = storedHistory.filter(item => item && item.snapshot && item.msgId != null);
+  } else if (storedHistory && typeof storedHistory === 'object') {
+    history = Object.keys(storedHistory)
+      .map(key => ({ msgId: Number(key), snapshot: storedHistory[key] }))
+      .filter(item => Number.isFinite(item.msgId) && item.snapshot);
+  }
   if (msgId != null && isFinite(Number(msgId))) {
-    history[String(msgId)] = compact;
-    // Cap history size to most recent 120 floors to keep chat metadata lightweight
-    const keys = Object.keys(history).map(Number).filter(Number.isFinite).sort((a, b) => a - b);
-    while (keys.length > 120) {
-      const oldest = keys.shift();
-      delete history[String(oldest)];
-    }
+    const id = Number(msgId);
+    history = history.filter(item => Number(item.msgId) !== id);
+    history.push({ msgId: id, snapshot: compact });
+    history.sort((a, b) => Number(a.msgId) - Number(b.msgId));
+    history = history.slice(-120);
   }
 
   const injectObj = {
@@ -444,8 +450,11 @@ function readWeatherForFloor(host, msgId) {
   try {
     const chatVars = h.getVariables({ type: 'chat' }) || {};
     const history = chatVars[VAR_HISTORY];
-    if (msgId != null && history && typeof history === 'object' && history[String(msgId)]) {
-      return history[String(msgId)];
+    if (msgId != null && Array.isArray(history)) {
+      const hit = history.find(item => item && Number(item.msgId) === Number(msgId) && item.snapshot);
+      if (hit) return hit.snapshot;
+    } else if (msgId != null && history && typeof history === 'object' && history[String(msgId)]) {
+      return history[String(msgId)] || null;
     }
     return chatVars[VAR_STATE] || null;
   } catch (e) {
@@ -518,7 +527,8 @@ function loadCodex(host) {
       const cv = h.getVariables({ type: 'chat' }) || {};
       const c = cv[VAR_CODEX];
       if (c && typeof c === 'object' && c.unlocked && typeof c.unlocked === 'object') {
-        return c;
+        const unlocked = Object.fromEntries(Object.entries(c.unlocked).filter(([, value]) => value != null));
+        return Object.assign({}, c, { unlocked });
       }
     }
   } catch (e) { /* ignore */ }
@@ -537,15 +547,11 @@ function extractNarrativeBodyForCodex(rawText) {
   let body = gametxtMatches.length
     ? gametxtMatches.join('\n')
     : raw
-        .replace(/<recorder_thinking\b[^>]*>[\s\S]*?<\/recorder_thinking>/gi, ' ')
-        .replace(/<thinking\b[^>]*>[\s\S]*?<\/thinking>/gi, ' ')
-        .replace(/<thought\b[^>]*>[\s\S]*?<\/thought>/gi, ' ')
-        .replace(/<tp\b[^>]*>[\s\S]*?<\/tp>/gi, ' ')
-        .replace(/<weather_current\b[^>]*>[\s\S]*?<\/weather_current>/gi, ' ')
-        .replace(/<weather_lore\b[^>]*>[\s\S]*?<\/weather_lore>/gi, ' ')
-        .replace(/<details\b[^>]*>[\s\S]*?<\/details>/gi, ' ')
-        .replace(/<summary\b[^>]*>[\s\S]*?<\/summary>/gi, ' ');
-  return body.replace(/(?:没有|未出现|并未|不是|不可能|不会出现|绝不会|禁止出现)[^。！？\n]{0,22}/g, ' ');
+        .replace(/<(recorder_thinking|thinking|thought|think|cot|reasoning|analysis|tp|weather_current|weather_lore|details|summary)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
+        // Streaming responses can end inside a non-narrative block. Drop from
+        // the opening tag to EOF rather than allowing hidden CoT to unlock lore.
+        .replace(/<(?:recorder_thinking|thinking|thought|think|cot|reasoning|analysis|tp|weather_current|weather_lore|details|summary)\b[^>]*>[\s\S]*$/i, ' ');
+  return body.replace(/(?:没有|未出现|并未|不是|不可能|不会出现|绝不会|禁止出现)[^。！？\n]{0,22}/g, ' ').trim();
 }
 
 function formatSnapshotTimestamp(t) {
@@ -695,9 +701,13 @@ const POOL_POLICY_KEY = '__astaria_weather_pool_policy__';
 function getBridgeLocalStorage(host) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
   try {
-    if (h.localStorage) return h.localStorage;
-    if (h.top && h.top.localStorage) return h.top.localStorage;
-    if (typeof localStorage !== 'undefined') return localStorage;
+    if (h.top && h.top.localStorage && typeof h.top.localStorage.getItem === 'function') return h.top.localStorage;
+  } catch (e) { /* ignore */ }
+  try {
+    if (h.localStorage && typeof h.localStorage.getItem === 'function') return h.localStorage;
+  } catch (e) { /* ignore */ }
+  try {
+    if (typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function') return localStorage;
   } catch (e) { /* ignore */ }
   return null;
 }
@@ -1547,7 +1557,9 @@ function applyMemoCodexSync(host, enableSync) {
   } else {
     Object.keys(unlocked).forEach(name => {
       if (unlocked[name] && unlocked[name].syncedFromMemo) {
-        delete unlocked[name];
+        // Null is a scalar overwrite under TavernHelper deep-merge semantics;
+        // unlike delete, it cannot resurrect the previous nested object.
+        unlocked[name] = null;
         if (curMemo.entries[name]) curMemo.entries[name].crossSave = true;
         codexChanged = true;
       }
@@ -1958,5 +1970,6 @@ module.exports = {
   saveSubRegionBrief,
   estimateTextTokens,
   getRealismTokenStats,
+  extractNarrativeBodyForCodex,
   ensureWeatherBridgeWorldbook
 };
