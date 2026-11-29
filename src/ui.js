@@ -4,6 +4,7 @@
 const { renderWeatherIcon, renderMoonDot } = require('./icons');
 const { readWeatherForFloor, getRealismTokenStats } = require('./bridge');
 const { parseBracketPair, DEFAULT_WEATHER_BRACKET } = require('./loreScanner');
+const { SCRIPT_VERSION, WORLDBOOK_VERSION, compareSemVer, evaluateUpdateState } = require('./versioning');
 const { evaluateEntryRadar, computeRegionSubRegions, buildRegionSchedule, resolveDisplayMoistLabel, resolvePhenomenonBaseOverride } = require('./engine');
 const { REGIONS, REGION_BY_ID } = require('./regions');
 const { parseWorldTime } = require('./calendar');
@@ -47,6 +48,10 @@ const BUILT_IN_CHANGELOG_MD = [
   '> 不管是好奇，还是在游玩的过程中有了一些新问题，或许更新内容中藏着答案。',
   '',
   '---',
+  '## v1.6.0 三段式版本规范与更新红点提醒',
+  '- **版本基准绑定**：实行 `v大版本.小版本.维护号` 规范（前端 `v1.6.0` / 配套世界书基准 `v1.6.0`），并在世界书「世界天象总览」加入 `@version` 版本标识；仅前端修 Bug 时维护号递增，玩家无需重导世界书。',
+  '- **无打扰更新红点**：打开或展开面板时静默校验世界书兼容性与远端 GitHub/jsDelivr Tag（带 5 分钟本地缓存冷却）；发现新版、版本高低不匹配或世界书未开启/新旧冲突时在「总控」右上角亮起小红点，支持一键热切换兼容版或最新版。',
+  '',
   '## v1.5.5 正文浮窗与宿主兼容修复',
   '- **宿主兼容**：支持通过 `await import` 加载时解析 `TavernHelper` 命名空间，并隔离初始化各环节的异常。',
   '- **正文天象浮窗**：重新开启即恢复高亮，支持跨加粗等内联标签识别，并自动补扫流式文本。',
@@ -436,7 +441,7 @@ function createMapUiController(host, options) {
       }
       if (typeof o.modMapView === 'boolean') UI.modMapView = o.modMapView;
       if (typeof o.modTextFloat === 'boolean') UI.modTextFloat = o.modTextFloat;
-      if ((o.prefsVer && String(o.prefsVer) >= '1.5.3') || o.memoExplicit === true) {
+      if ((o.prefsVer && compareSemVer(String(o.prefsVer), '1.5.3') >= 0) || o.memoExplicit === true) {
         if (typeof o.modMemoBook === 'boolean') UI.modMemoBook = o.modMemoBook;
         UI.memoExplicit = Boolean(o.memoExplicit);
       } else {
@@ -482,7 +487,7 @@ function createMapUiController(host, options) {
   function savePrefs() {
     try {
       (host.localStorage || localStorage).setItem(PREFS_KEY, JSON.stringify({
-        prefsVer: '1.5.5',
+        prefsVer: '1.6.0',
         iconMode: UI.iconMode,
         fxLevel: UI.fxLevel,
         showVeil: UI.fxLevel !== 'off',
@@ -787,7 +792,7 @@ function createMapUiController(host, options) {
     return null;
   }
 
-  const STYLE_VER = '1.5.5';
+  const STYLE_VER = '1.6.0';
 
   function ensureStyles(doc) {
     if (!doc) return;
@@ -892,6 +897,7 @@ function createMapUiController(host, options) {
       }
       .aw-subreg-bar-fill { display: block; height: 100%; border-radius: 999px; }
       .aw-btn {
+        position: relative;
         display: inline-flex; align-items: center; gap: 5px;
         padding: 5px 11px; border-radius: 999px; cursor: pointer;
         font-size: 11.5px; font-weight: 600; letter-spacing: 0.3px;
@@ -901,6 +907,45 @@ function createMapUiController(host, options) {
         box-shadow: 0 2px 10px rgba(0,0,0,0.22);
         backdrop-filter: blur(4px);
         transition: all 0.16s ease;
+      }
+      .aw-red-dot {
+        position: absolute; top: -3px; right: -3px;
+        width: 8px; height: 8px; border-radius: 50%;
+        background: #e11d48;
+        border: 1.5px solid var(--theme-card-bg, #fffaf0);
+        box-shadow: 0 0 0 1px rgba(225, 29, 72, 0.32);
+        pointer-events: none;
+      }
+      .aw-ver-card {
+        display: flex; flex-direction: column; gap: 4px;
+        padding: 7px 8px; border-radius: 8px;
+        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 42%, transparent);
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.10)) 72%, transparent);
+      }
+      .aw-ver-row {
+        display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;
+        font-size: 10.5px; line-height: 1.45;
+      }
+      .aw-ver-badge {
+        display: inline-flex; align-items: center; gap: 3px;
+        padding: 1px 6px; border-radius: 999px; font-size: 9.5px; font-weight: 700; white-space: nowrap;
+      }
+      .aw-ver-badge--ok {
+        background: rgba(22, 163, 74, 0.14); color: #15803d;
+        border: 1px solid rgba(22, 163, 74, 0.35);
+      }
+      .aw-ver-badge--warn {
+        background: rgba(217, 119, 6, 0.14); color: #b45309;
+        border: 1px solid rgba(217, 119, 6, 0.4);
+      }
+      .aw-ver-badge--err {
+        background: rgba(220, 38, 38, 0.14); color: #b91c1c;
+        border: 1px solid rgba(220, 38, 38, 0.42);
+      }
+      .aw-ver-hint {
+        font-size: 10px; line-height: 1.48; padding: 4px 6px; border-radius: 6px;
+        background: rgba(217, 119, 6, 0.10); color: #92400e;
+        border-left: 2.5px solid #d97706;
       }
       .aw-btn:hover { filter: brightness(1.05); transform: translateY(-1px); }
       .aw-btn--active {
@@ -2155,6 +2200,26 @@ function createMapUiController(host, options) {
     };
   }
 
+  function readVersionState() {
+    if (typeof opts.getVersionState === 'function') {
+      const st = opts.getVersionState();
+      if (st && typeof st === 'object') return st;
+    }
+    return evaluateUpdateState({
+      scriptVersion: opts.scriptVersion || SCRIPT_VERSION,
+      worldbookVersion: opts.worldbookVersion || WORLDBOOK_VERSION
+    });
+  }
+
+  let _silentCheckAt = 0;
+  function triggerSilentVersionCheck(force) {
+    if (typeof opts.checkVersionUpdates !== 'function') return;
+    const now = Date.now();
+    if (!force && now - _silentCheckAt < 15000) return;
+    _silentCheckAt = now;
+    Promise.resolve(opts.checkVersionUpdates(Boolean(force))).catch(() => {});
+  }
+
   function renderModulesPop(forceRebuild) {
     const mp = UI.modulesPop;
     if (!mp) return;
@@ -2167,8 +2232,9 @@ function createMapUiController(host, options) {
     const defaultRepo = String(opts.defaultCdnRepo || DEFAULT_GH_REPO);
     const cdnCfg = typeof opts.getCdnConfig === 'function'
       ? opts.getCdnConfig()
-      : { enabled: false, repo: defaultRepo, targetVersion: opts.scriptVersion || '1.5.5', activeVersion: opts.scriptVersion || '1.5.5' };
-    const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || '1.5.5');
+      : { enabled: false, repo: defaultRepo, targetVersion: opts.scriptVersion || SCRIPT_VERSION, activeVersion: opts.scriptVersion || SCRIPT_VERSION };
+    const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || SCRIPT_VERSION);
+    const verState = readVersionState();
     const rMode = typeof opts.getRealismMode === 'function' ? (opts.getRealismMode() || UI.realismMode) : UI.realismMode;
     const bRaw = typeof opts.getWeatherBracket === 'function' ? (opts.getWeatherBracket() || UI.weatherBracket) : UI.weatherBracket;
     const bPair = parseBracketPair(bRaw);
@@ -2178,7 +2244,8 @@ function createMapUiController(host, options) {
     const tStats = typeof opts.getTokenStats === 'function'
       ? opts.getTokenStats(rMode, bPair.raw, cBrief, srBrief)
       : getRealismTokenStats(UI.snapshot, { realismMode: rMode, bracketPair: bPair.raw, continentBrief: cBrief, subRegionBrief: srBrief });
-    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}`;
+    const verSig = `${verState.showRedDot}|${verState.wbReport.status}|${verState.wbReport.installedWorldbookLabel}|${verState.latestFrontend ? verState.latestFrontend.raw : ''}|${verState.compatibleFrontend ? verState.compatibleFrontend.raw : ''}|${verState.checkedAt}|${verState.remoteError}`;
+    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${verSig}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}`;
     const tokenText = `Token 公示：氛围感 ${tStats.atmosChars} 字（约 ${tStats.atmosTokens} Tokens）｜真实演算 ${tStats.realismChars} 字（约 ${tStats.realismTokens} Tokens，净增 +${tStats.deltaTokens} Tokens）${tStats.totalTokens ? ` · 本轮实算约 ${tStats.totalTokens} Tokens` : ''}`;
     if (!forceRebuild && mp._awKey === key) {
       const statsEl = mp.querySelector('[data-aw-token-stats]');
@@ -2292,11 +2359,46 @@ function createMapUiController(host, options) {
       </details>
     </div>`;
 
-    // Version Changelog + jsDelivr One-Click Version Updater (Repo built-in by default!)
+    // Version Compatibility + Red-Dot Check + jsDelivr One-Click Version Updater (Repo built-in by default!)
+    const wbRep = verState.wbReport || {};
+    const wbBadgeCls = wbRep.status === 'matched'
+      ? 'aw-ver-badge--ok'
+      : (wbRep.status === 'wb_outdated' || wbRep.status === 'script_outdated' ? 'aw-ver-badge--warn' : 'aw-ver-badge--err');
+    const wbBadgeTxt = wbRep.status === 'matched' ? `✓ ${wbRep.statusLabel}` : wbRep.statusLabel;
+    const compatSwitchTarget = (wbRep.status === 'wb_outdated' && verState.compatibleFrontend && verState.compatibleFrontend.raw !== curVer)
+      ? { ver: verState.compatibleFrontend.raw, label: `切回兼容版 ${verState.compatibleFrontend.tag}` }
+      : (verState.hasCompatibleUpdate && verState.compatibleFrontend
+        ? { ver: verState.compatibleFrontend.raw, label: `切换至 ${verState.compatibleFrontend.tag}` }
+        : null);
+    const latestSwitchTarget = (verState.hasFrontendUpdate && verState.latestFrontend && (!compatSwitchTarget || compatSwitchTarget.ver !== verState.latestFrontend.raw))
+      ? { ver: verState.latestFrontend.raw, label: `更新至 ${verState.latestFrontend.tag}` }
+      : null;
+    const checkSourceLbl = verState.remoteOk
+      ? (verState.remoteSource === 'jsdelivr' ? 'jsDelivr' : 'GitHub') + (verState.fromCache ? '·缓存' : '')
+      : (verState.remoteError ? '离线/本地' : '未检查');
+
     html += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:5px;margin-top:2px">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
-        <span class="aw-mod-name">云端热更新与公告</span>
-        <button type="button" class="aw-chip" data-aw-open-changelog="1">查看更新公告</button>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
+        <span class="aw-mod-name">版本匹配与更新${verState.showRedDot ? ' · <span style="color:#e11d48;font-weight:700">待处理</span>' : ''}</span>
+        <span style="display:inline-flex;gap:4px;flex-wrap:wrap">
+          <button type="button" class="aw-chip" data-aw-ver-check="1" title="检查 GitHub / jsDelivr 最新版本">${esc('检查更新 · ' + checkSourceLbl)}</button>
+          <button type="button" class="aw-chip" data-aw-open-changelog="1">查看更新公告</button>
+        </span>
+      </div>
+      <div class="aw-ver-card" data-aw-ver-card="1">
+        <div class="aw-ver-row">
+          <span>${esc(verState.wbLine)}</span>
+          <span class="aw-ver-badge ${wbBadgeCls}">${esc(wbBadgeTxt)}</span>
+        </div>
+        <div class="aw-ver-row">
+          <span>${esc(verState.compatLine)}</span>
+          ${compatSwitchTarget ? `<button type="button" class="aw-mod-toggle aw-mod-toggle--on" data-aw-cdn-quick="${esc(compatSwitchTarget.ver)}">${esc(compatSwitchTarget.label)}</button>` : ''}
+        </div>
+        <div class="aw-ver-row" style="opacity:0.86;font-size:10px">
+          <span>${esc(verState.scriptLine)} ｜ 配套世界书：${esc(verState.worldbookTag)}</span>
+          ${latestSwitchTarget ? `<button type="button" class="aw-mod-toggle aw-mod-toggle--on" data-aw-cdn-quick="${esc(latestSwitchTarget.ver)}">${esc(latestSwitchTarget.label)}</button>` : ''}
+        </div>
+        ${wbRep.detailMessage ? `<div class="aw-ver-hint">${esc(wbRep.detailMessage)}</div>` : ''}
       </div>
       <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
         <label style="font-size:10px;opacity:0.8">目标版本</label>
@@ -2311,7 +2413,7 @@ function createMapUiController(host, options) {
           <button type="button" class="aw-chip" data-aw-cdn-resetrepo="1">恢复官方源</button>
         </div>
       </details>
-      <div class="aw-mod-desc" data-aw-cdn-status="1">${esc(UI.cdnStatusMsg || '输入创意工坊目前最新脚本版本号，或以鸽子乐园置顶最新版本号为主（最快同步显示为鸽子乐园）；当前 v' + curVer)}</div>
+      <div class="aw-mod-desc" data-aw-cdn-status="1">${esc(UI.cdnStatusMsg || '输入创意工坊目前最新脚本版本号，或以鸽子乐园置顶最新版本号为主（支持 GitHub/jsDelivr 自动查新与 5 分钟缓存冷却）；当前 v' + curVer)}</div>
     </div>`;
 
     // Collapsible Player Feedback Drawer
@@ -2420,6 +2522,45 @@ function createMapUiController(host, options) {
         renderModulesPop(true);
       };
     }
+    const verCheckBtn = mp.querySelector('[data-aw-ver-check]');
+    if (verCheckBtn) {
+      verCheckBtn.onclick = async ev => {
+        ev.stopPropagation();
+        UI.cdnStatusMsg = '正在检查 GitHub / jsDelivr 最新版本...';
+        renderModulesPop(true);
+        if (typeof opts.checkVersionUpdates === 'function') {
+          try {
+            const st = await opts.checkVersionUpdates(true);
+            UI.cdnStatusMsg = st && st.remoteOk
+              ? `检查完成（${st.remoteSource === 'jsdelivr' ? 'jsDelivr' : 'GitHub'}）：最新前端 ${st.latestFrontend ? st.latestFrontend.tag : 'v' + curVer}，最新世界书 ${st.latestWorldbook ? st.latestWorldbook.wbTag : verState.worldbookTag}`
+              : `版本检查未连接（${(st && st.remoteError) || '请检查网络'}），已保留本地世界书检测`;
+          } catch (e) {
+            UI.cdnStatusMsg = '版本检查失败：' + (e && e.message ? e.message : '网络异常');
+          }
+          renderToolbar();
+          renderModulesPop(true);
+        }
+      };
+    }
+    mp.querySelectorAll('[data-aw-cdn-quick]').forEach(qBtn => {
+      qBtn.onclick = async ev => {
+        ev.stopPropagation();
+        const ver = String(qBtn.getAttribute('data-aw-cdn-quick') || '').trim();
+        const repo = (repoInp ? String(repoInp.value || '').trim() : '') || String(cdnCfg.repo || defaultRepo);
+        if (!ver) return;
+        UI.cdnStatusMsg = `正在从 jsDelivr 热切换至 v${ver}...`;
+        renderModulesPop(true);
+        if (typeof opts.applyCdnUpdate === 'function') {
+          try {
+            const res = await opts.applyCdnUpdate({ enabled: true, repo, targetVersion: ver });
+            UI.cdnStatusMsg = (res && res.message) ? res.message : `已切换至 v${ver}`;
+          } catch (e) {
+            UI.cdnStatusMsg = '切换失败：' + (e && e.message ? e.message : '网络或版本号有误');
+          }
+          renderModulesPop(true);
+        }
+      };
+    });
     const applyCdnBtn = mp.querySelector('[data-aw-cdn-apply]');
     if (applyCdnBtn) {
       applyCdnBtn.onclick = async ev => {
@@ -2710,6 +2851,13 @@ function createMapUiController(host, options) {
       UI.settingsOpen = false;
     }
     const isCollapsed = Boolean(UI.toolbarCollapsed);
+    const verState = readVersionState();
+    const dotTitle = verState.showRedDot && verState.reasons && verState.reasons.length
+      ? verState.reasons.join(' · ')
+      : '有可用更新或世界书版本异常';
+    const redDotHtml = verState.showRedDot
+      ? `<span class="aw-red-dot" data-aw-red-dot="1" title="${esc(dotTitle)}"></span>`
+      : '';
     let html = '';
 
     if (UI.modMapView && !UI.forecastMode && UI.showCornerBadge && snap && snap.location) {
@@ -2738,14 +2886,14 @@ function createMapUiController(host, options) {
         html += `<button type="button" class="aw-btn aw-btn--mini ${UI.settingsOpen ? 'aw-btn--active' : ''}" data-aw-act="toggle-settings" title="调节城市地标显示、窗口宽窄、字号与渲染档位">调节</button>`;
       }
 
-      html += `<button type="button" class="aw-btn aw-btn--mini aw-btn--master ${UI.modulesOpen ? 'aw-btn--active' : ''}" data-aw-act="toggle-modules" title="前端模块总控">总控</button>`;
+      html += `<button type="button" class="aw-btn aw-btn--mini aw-btn--master ${UI.modulesOpen ? 'aw-btn--active' : ''}" data-aw-act="toggle-modules" title="前端模块总控">总控${redDotHtml}</button>`;
     }
 
     if (UI.modMapView) {
       html += `<button type="button" class="aw-btn ${UI.forecastMode ? 'aw-btn--active' : ''}" data-aw-act="toggle-mode"><span>${UI.forecastMode ? '返回地图' : '天象预报'}</span></button>`;
     }
 
-    html += `<button type="button" class="aw-btn aw-btn--mini aw-btn--fold ${!isCollapsed ? 'aw-btn--active' : ''}" data-aw-act="toggle-tb-fold" title="${isCollapsed ? '展开图鉴、子区、调节与总控' : '收起右上角工具栏'}">${isCollapsed ? '天象 ▾' : '收起 ▴'}</button>`;
+    html += `<button type="button" class="aw-btn aw-btn--mini aw-btn--fold ${!isCollapsed ? 'aw-btn--active' : ''}" data-aw-act="toggle-tb-fold" title="${isCollapsed ? '展开图鉴、子区、调节与总控' : '收起右上角工具栏'}">${isCollapsed ? `天象 ▾${redDotHtml}` : '收起 ▴'}</button>`;
 
     if (tb._awLastHtml === html) return;
     tb._awLastHtml = html;
@@ -2758,10 +2906,14 @@ function createMapUiController(host, options) {
         if (act === 'toggle-tb-fold') {
           UI.toolbarCollapsed = !UI.toolbarCollapsed;
           savePrefs();
+          if (!UI.toolbarCollapsed) triggerSilentVersionCheck(false);
           renderAll(true);
         } else if (act === 'toggle-modules') {
           const nextOpen = !UI.modulesOpen;
-          if (nextOpen) closeOtherPanels('modules');
+          if (nextOpen) {
+            closeOtherPanels('modules');
+            triggerSilentVersionCheck(false);
+          }
           UI.modulesOpen = nextOpen;
           renderAll(true);
         } else if (act === 'toggle-mode') {

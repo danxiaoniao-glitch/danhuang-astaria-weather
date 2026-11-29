@@ -1,0 +1,514 @@
+// Three-part Semantic Versioning (Major.Minor.Patch), Worldbook Compatibility & Remote Update Checker
+// Minor branch (Major.Minor.0) binds frontend scripts and worldbooks; Patch bumps remain backwards-compatible.
+
+const SCRIPT_VERSION = '1.6.0';
+const WORLDBOOK_VERSION = '1.6.0';
+const REMOTE_TAGS_CACHE_KEY = '__astaria_weather_remote_tags_cache__';
+const REMOTE_TAGS_CACHE_TTL_MS = 5 * 60 * 1000;
+
+function parseSemVer(raw) {
+  const s = String(raw == null ? '' : raw).trim();
+  const m = /^v?(\d+)\.(\d+)\.(\d+)$/i.exec(s);
+  if (!m) return null;
+  const major = Number(m[1]);
+  const minor = Number(m[2]);
+  const patch = Number(m[3]);
+  if (!Number.isFinite(major) || !Number.isFinite(minor) || !Number.isFinite(patch)) return null;
+  const canonical = `${major}.${minor}.${patch}`;
+  const wbVersion = `${major}.${minor}.0`;
+  return {
+    major,
+    minor,
+    patch,
+    raw: canonical,
+    tag: `v${canonical}`,
+    minorKey: `${major}.${minor}`,
+    wbVersion,
+    wbTag: `v${wbVersion}`
+  };
+}
+
+function compareSemVer(a, b) {
+  const pa = typeof a === 'object' && a && Number.isFinite(a.major) ? a : parseSemVer(a);
+  const pb = typeof b === 'object' && b && Number.isFinite(b.major) ? b : parseSemVer(b);
+  if (!pa && !pb) return 0;
+  if (!pa) return -1;
+  if (!pb) return 1;
+  if (pa.major !== pb.major) return pa.major > pb.major ? 1 : -1;
+  if (pa.minor !== pb.minor) return pa.minor > pb.minor ? 1 : -1;
+  if (pa.patch !== pb.patch) return pa.patch > pb.patch ? 1 : -1;
+  return 0;
+}
+
+function deriveWorldbookVersion(raw) {
+  const p = typeof raw === 'object' && raw && Number.isFinite(raw.major) ? raw : parseSemVer(raw);
+  return p ? p.wbVersion : null;
+}
+
+function isSameMinorBranch(a, b) {
+  const pa = typeof a === 'object' && a && Number.isFinite(a.major) ? a : parseSemVer(a);
+  const pb = typeof b === 'object' && b && Number.isFinite(b.major) ? b : parseSemVer(b);
+  return Boolean(pa && pb && pa.major === pb.major && pa.minor === pb.minor);
+}
+
+function resolveRemoteVersionsFromTags(tagNames, currentWbVer) {
+  const seen = new Map();
+  for (const name of (Array.isArray(tagNames) ? tagNames : [])) {
+    const parsed = parseSemVer(name);
+    if (!parsed) continue;
+    if (!seen.has(parsed.raw)) seen.set(parsed.raw, parsed);
+  }
+  const sorted = Array.from(seen.values()).sort((a, b) => compareSemVer(b, a));
+  const latestFrontend = sorted[0] || null;
+  const latestWorldbook = latestFrontend ? parseSemVer(latestFrontend.wbVersion) : null;
+  const curWb = typeof currentWbVer === 'object' && currentWbVer && Number.isFinite(currentWbVer.major)
+    ? currentWbVer
+    : parseSemVer(currentWbVer);
+  const compatibleFrontend = curWb
+    ? (sorted.find(v => v.major === curWb.major && v.minor === curWb.minor) || null)
+    : null;
+  return {
+    tags: sorted.map(v => v.tag),
+    parsedTags: sorted,
+    latestFrontend,
+    latestWorldbook,
+    compatibleFrontend
+  };
+}
+
+function extractEntryVersion(rawEntry) {
+  if (!rawEntry || typeof rawEntry !== 'object') return null;
+  const content = String(rawEntry.content || '');
+  const title = String(rawEntry.comment || rawEntry.name || '');
+
+  // 1. Prefer explicit content top-comment fallback (// @version v1.6.0, <!-- @version v1.6.0 -->, <%# @version v1.6.0 %>)
+  const contentMatch = /(?:^|\n)\s*(?:\/\/|<%#|\*|<!--)?\s*@version\s+v?(\d+\.\d+\.\d+)\b/im.exec(content);
+  if (contentMatch) {
+    const parsed = parseSemVer(contentMatch[1]);
+    if (parsed) return parsed;
+  }
+
+  // 2. Title suffix/tag (e.g. [DLC][天气][世界天象总览] v1.6.0 or [DLC][天气][世界天象总览 v1.6.0])
+  const titleMatch = /\bv?(\d+\.\d+\.\d+)\b(?=\s*(?:\]|$))/i.exec(title) || /\bv(\d+\.\d+\.\d+)\b/i.exec(title);
+  if (titleMatch) {
+    const parsed = parseSemVer(titleMatch[1]);
+    if (parsed) return parsed;
+  }
+
+  return null;
+}
+
+function isOverviewTitle(title) {
+  const s = String(title || '').trim();
+  return /\[DLC\]\[(?:天气|灾厄|气象)\]\[世界天象总览(?:\s*v?\d+\.\d+\.\d+)?\]/i.test(s) || /^世界天象总览(?:\s*v?\d+\.\d+\.\d+)?$/i.test(s);
+}
+
+function isWeatherDlcTitle(title) {
+  return /\[DLC\]\[(?:天气|灾厄|气象)\]\[([^\]]+)\]/.test(String(title || '').trim());
+}
+
+function isBridgeEntry(rawEntry) {
+  if (!rawEntry || typeof rawEntry !== 'object') return false;
+  const nm = String(rawEntry.comment || rawEntry.name || '').trim();
+  const wb = String(rawEntry._world || rawEntry.world || '').trim();
+  return nm === '前端天象同步注入' || wb === '阿斯塔利亚天象同步';
+}
+
+function inspectWorldbookCompatibility(rawEntries, opts) {
+  const o = opts || {};
+  const scriptSem = parseSemVer(o.scriptVersion || SCRIPT_VERSION) || parseSemVer(SCRIPT_VERSION);
+  const expectedWbSem = parseSemVer(o.worldbookVersion || WORLDBOOK_VERSION)
+    || parseSemVer(deriveWorldbookVersion(scriptSem));
+  const list = Array.isArray(rawEntries) ? rawEntries : Object.values(rawEntries || {});
+
+  const overviewEntries = [];
+  const loreEntries = [];
+  const bridgeEntries = [];
+  const enabledVersions = new Map();
+
+  for (const raw of list) {
+    if (!raw || typeof raw !== 'object') continue;
+    const title = String(raw.comment || raw.name || '').trim();
+    const disabled = raw.disable === true || raw.enabled === false;
+    const ver = extractEntryVersion(raw);
+
+    if (isBridgeEntry(raw)) {
+      bridgeEntries.push({ raw, disabled, ver });
+      continue;
+    }
+
+    if (isOverviewTitle(title)) {
+      overviewEntries.push({ raw, disabled, ver, title });
+      if (!disabled && ver) enabledVersions.set(ver.wbVersion, ver);
+      continue;
+    }
+
+    if (isWeatherDlcTitle(title)) {
+      const m = /\[DLC\]\[(?:天气|灾厄|气象)\]\[([^\]]+)\]/.exec(title);
+      const innerName = m ? m[1].trim() : '';
+      if (innerName === '交融天象论' || innerName === '随机灾厄调度器' || innerName === '前端天象同步注入') {
+        if (!disabled && ver) enabledVersions.set(ver.wbVersion, ver);
+        continue;
+      }
+      loreEntries.push({ raw, disabled, ver, title });
+      if (!disabled && ver) enabledVersions.set(ver.wbVersion, ver);
+    }
+  }
+
+  const enabledOverview = overviewEntries.filter(x => !x.disabled);
+  const enabledLore = loreEntries.filter(x => !x.disabled);
+  const enabledBridge = bridgeEntries.filter(x => !x.disabled);
+  const anomalies = [];
+
+  // Detect conflicting minor versions enabled at the same time
+  const distinctMinorBranches = Array.from(enabledVersions.values()).sort((a, b) => compareSemVer(a, b));
+  const hasMultipleOverviewEnabled = enabledOverview.length > 1;
+  const hasMixedUnversionedAndVersionedOverview = enabledOverview.length > 1
+    && enabledOverview.some(x => x.ver)
+    && enabledOverview.some(x => !x.ver);
+
+  let installedWbSem = null;
+  let installedWorldbookLabel = '未检测到';
+  let status = 'matched';
+  let statusLabel = '与脚本匹配';
+  let detailMessage = '';
+
+  const bridgeDisabled = bridgeEntries.length > 0 && enabledBridge.length === 0;
+  const bridgeMissingHint = o.bridgeResult && o.bridgeResult.ok === false && o.bridgeResult.reason && o.bridgeResult.reason !== 'no_api';
+
+  if (overviewEntries.length === 0 && loreEntries.length === 0) {
+    status = 'wb_missing';
+    statusLabel = '未开启/未导入';
+    detailMessage = '未检测到《世界天象拓展》世界书，请确认已导入并开启（全局或角色世界书）。';
+    anomalies.push(detailMessage);
+  } else if (enabledOverview.length === 0 && enabledLore.length === 0) {
+    status = 'wb_disabled';
+    statusLabel = '条目未开启';
+    detailMessage = '检测到世界书条目但均未开启，请勾选启用「世界天象总览」与天象词条。';
+    anomalies.push(detailMessage);
+  } else if (distinctMinorBranches.length > 1 || hasMixedUnversionedAndVersionedOverview) {
+    status = 'wb_conflict';
+    statusLabel = '新旧版本冲突';
+    const labels = distinctMinorBranches.map(v => v.wbTag);
+    if (hasMixedUnversionedAndVersionedOverview) labels.unshift('未标版本(旧版)');
+    const highest = distinctMinorBranches[distinctMinorBranches.length - 1] || null;
+    installedWbSem = highest;
+    installedWorldbookLabel = labels.join(' / ');
+    detailMessage = `检测到多个版本世界书条目同时启用（${installedWorldbookLabel}），请停用旧版条目避免冲突。`;
+    anomalies.push(detailMessage);
+  } else if (hasMultipleOverviewEnabled) {
+    const onlyVer = (enabledOverview.find(x => x.ver) || {}).ver || distinctMinorBranches[0] || null;
+    installedWbSem = onlyVer ? parseSemVer(onlyVer.wbVersion) : null;
+    installedWorldbookLabel = installedWbSem ? installedWbSem.wbTag : '旧版(未标版本)';
+    status = 'wb_conflict';
+    statusLabel = '重复条目冲突';
+    detailMessage = `检测到 ${enabledOverview.length} 条「世界天象总览」同时启用，请仅保留当前版本条目。`;
+    anomalies.push(detailMessage);
+  } else {
+    const detected = (enabledOverview[0] && enabledOverview[0].ver)
+      || (distinctMinorBranches.length ? distinctMinorBranches[0] : null);
+    installedWbSem = detected ? parseSemVer(detected.wbVersion) : null;
+    const isUnversionedLegacy = !installedWbSem && (enabledOverview.length > 0 || enabledLore.length > 0);
+    installedWorldbookLabel = installedWbSem
+      ? installedWbSem.wbTag
+      : (isUnversionedLegacy ? '旧版(未标版本)' : '未检测到');
+
+    if (enabledOverview.length === 0 && enabledLore.length > 0) {
+      status = 'wb_partial_disabled';
+      statusLabel = '双条目缺失';
+      detailMessage = overviewEntries.length > 0
+        ? '仅开启了天象词条，未开启「世界天象总览」条目，请同时勾选启用。'
+        : '仅开启了天象词条，缺少「世界天象总览」规则条目。';
+      anomalies.push(detailMessage);
+    } else if (enabledOverview.length > 0 && enabledLore.length === 0) {
+      status = 'wb_partial_disabled';
+      statusLabel = '词条未开启';
+      detailMessage = '已开启「世界天象总览」，但未开启任何天象/灾厄词条。';
+      anomalies.push(detailMessage);
+    } else if (bridgeDisabled || bridgeMissingHint) {
+      status = 'wb_partial_disabled';
+      statusLabel = '注入桥接未开启';
+      detailMessage = '「阿斯塔利亚天象同步 / 前端天象同步注入」未开启，请启用以保证天象注入生效。';
+      anomalies.push(detailMessage);
+    } else if (isUnversionedLegacy) {
+      if (expectedWbSem && compareSemVer(expectedWbSem, '1.6.0') >= 0) {
+        status = 'wb_outdated';
+        statusLabel = '世界书过旧';
+        detailMessage = `当前世界书为未标版本的旧版（< ${expectedWbSem.wbTag}），建议更新世界书至 ${expectedWbSem.wbTag}。`;
+      } else {
+        status = 'matched';
+        statusLabel = '与脚本匹配';
+      }
+    } else if (installedWbSem && expectedWbSem) {
+      const cmp = compareSemVer(installedWbSem, expectedWbSem);
+      if (cmp < 0) {
+        status = 'wb_outdated';
+        statusLabel = '世界书过旧';
+        detailMessage = `世界书过旧（${installedWbSem.wbTag} < ${expectedWbSem.wbTag}），建议更新世界书至 ${expectedWbSem.wbTag}。`;
+      } else if (cmp > 0) {
+        status = 'script_outdated';
+        statusLabel = '脚本偏低';
+        detailMessage = `脚本版本偏低（当前世界书 ${installedWbSem.wbTag} > 脚本配套 ${expectedWbSem.wbTag}），请更新/切换脚本至 v${installedWbSem.major}.${installedWbSem.minor}.x（无需改动世界书）。`;
+      } else {
+        status = 'matched';
+        statusLabel = '与脚本匹配';
+      }
+    }
+  }
+
+  return {
+    status,
+    statusLabel,
+    detailMessage,
+    anomalies,
+    scriptVersion: scriptSem ? scriptSem.raw : SCRIPT_VERSION,
+    expectedWorldbook: expectedWbSem ? expectedWbSem.wbVersion : WORLDBOOK_VERSION,
+    expectedWorldbookTag: expectedWbSem ? expectedWbSem.wbTag : `v${WORLDBOOK_VERSION}`,
+    installedWorldbook: installedWbSem ? installedWbSem.wbVersion : null,
+    installedWorldbookTag: installedWbSem ? installedWbSem.wbTag : null,
+    installedWorldbookLabel,
+    overviewCount: overviewEntries.length,
+    enabledOverviewCount: enabledOverview.length,
+    loreCount: loreEntries.length,
+    enabledLoreCount: enabledLore.length,
+    bridgeDisabled
+  };
+}
+
+function extractTagsFromJsdelivrPayload(data) {
+  if (!data || typeof data !== 'object') return [];
+  const raw = [];
+  if (Array.isArray(data.versions)) {
+    for (const item of data.versions) {
+      if (typeof item === 'string') raw.push(item);
+      else if (item && typeof item.version === 'string') raw.push(item.version);
+    }
+  } else if (Array.isArray(data)) {
+    for (const item of data) {
+      if (typeof item === 'string') raw.push(item);
+      else if (item && typeof item.name === 'string') raw.push(item.name);
+      else if (item && typeof item.version === 'string') raw.push(item.version);
+    }
+  }
+  if (data.tags && typeof data.tags === 'object') {
+    for (const val of Object.values(data.tags)) {
+      if (typeof val === 'string') raw.push(val);
+    }
+  }
+  return raw;
+}
+
+function readRemoteTagsCache(storage, repo, nowMs) {
+  if (!storage || typeof storage.getItem !== 'function') return null;
+  try {
+    const raw = storage.getItem(REMOTE_TAGS_CACHE_KEY);
+    if (!raw) return null;
+    const obj = JSON.parse(raw);
+    if (!obj || typeof obj !== 'object' || !Array.isArray(obj.tags)) return null;
+    if (repo && obj.repo && obj.repo !== repo) return null;
+    const age = (nowMs || Date.now()) - Number(obj.checkedAt || 0);
+    if (!Number.isFinite(age) || age < 0 || age > REMOTE_TAGS_CACHE_TTL_MS) return null;
+    return obj;
+  } catch (e) {
+    return null;
+  }
+}
+
+function writeRemoteTagsCache(storage, payload) {
+  if (!storage || typeof storage.setItem !== 'function' || !payload) return;
+  try {
+    storage.setItem(REMOTE_TAGS_CACHE_KEY, JSON.stringify(payload));
+  } catch (e) { /* ignore quota */ }
+}
+
+async function fetchRemoteVersionTags(opts) {
+  const o = opts || {};
+  const repo = String(o.repo || '').trim();
+  if (!repo || !repo.includes('/')) {
+    return { ok: false, source: 'invalid_repo', tags: [], checkedAt: 0, fromCache: false, error: '仓库地址无效' };
+  }
+  const nowMs = typeof o.now === 'function' ? o.now() : Date.now();
+  const storage = o.storage || null;
+
+  if (!o.force) {
+    const cached = readRemoteTagsCache(storage, repo, nowMs);
+    if (cached) {
+      return {
+        ok: true,
+        source: 'cache',
+        originSource: cached.source || 'github',
+        tags: cached.tags.slice(),
+        checkedAt: cached.checkedAt,
+        fromCache: true,
+        error: ''
+      };
+    }
+  }
+
+  const fetcher = o.fetcher || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
+  if (typeof fetcher !== 'function') {
+    return { ok: false, source: 'no_fetch', tags: [], checkedAt: 0, fromCache: false, error: '当前环境不支持网络请求' };
+  }
+
+  const timeoutSignal = () => {
+    try {
+      return (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function')
+        ? AbortSignal.timeout(6000)
+        : undefined;
+    } catch (e) {
+      return undefined;
+    }
+  };
+
+  let lastErr = '';
+  // 1. Primary: GitHub Tags API
+  try {
+    const ghUrl = `https://api.github.com/repos/${repo}/tags?per_page=100`;
+    const ghOpts = { cache: 'no-store', headers: { Accept: 'application/vnd.github+json' } };
+    const sig = timeoutSignal();
+    if (sig) ghOpts.signal = sig;
+    const res = await fetcher(ghUrl, ghOpts);
+    if (res && res.ok) {
+      const data = typeof res.json === 'function' ? await res.json() : JSON.parse(await res.text());
+      if (Array.isArray(data)) {
+        const tags = data.map(t => t && t.name).filter(Boolean);
+        const entry = { repo, checkedAt: nowMs, source: 'github', tags };
+        writeRemoteTagsCache(storage, entry);
+        return { ok: true, source: 'github', originSource: 'github', tags, checkedAt: nowMs, fromCache: false, error: '' };
+      }
+      lastErr = 'GitHub 标签格式异常';
+    } else {
+      lastErr = `GitHub HTTP ${(res && res.status) || 'ERR'}`;
+    }
+  } catch (e) {
+    lastErr = (e && e.message) ? e.message : 'GitHub 请求失败';
+  }
+
+  // 2. Fallback: jsDelivr package version API
+  try {
+    const jsdUrl = `https://data.jsdelivr.com/v1/package/gh/${repo}`;
+    const jsdOpts = { cache: 'no-store' };
+    const sig = timeoutSignal();
+    if (sig) jsdOpts.signal = sig;
+    const res = await fetcher(jsdUrl, jsdOpts);
+    if (res && res.ok) {
+      const data = typeof res.json === 'function' ? await res.json() : JSON.parse(await res.text());
+      const tags = extractTagsFromJsdelivrPayload(data);
+      if (tags.length) {
+        const entry = { repo, checkedAt: nowMs, source: 'jsdelivr', tags };
+        writeRemoteTagsCache(storage, entry);
+        return { ok: true, source: 'jsdelivr', originSource: 'jsdelivr', tags, checkedAt: nowMs, fromCache: false, error: '' };
+      }
+      lastErr = 'jsDelivr 无可用版本标签';
+    } else {
+      lastErr = `jsDelivr HTTP ${(res && res.status) || 'ERR'}`;
+    }
+  } catch (e) {
+    lastErr = (e && e.message) ? e.message : 'jsDelivr 请求失败';
+  }
+
+  return { ok: false, source: 'error', tags: [], checkedAt: nowMs, fromCache: false, error: lastErr || '版本检查失败' };
+}
+
+function evaluateUpdateState(params) {
+  const p = params || {};
+  const scriptSem = parseSemVer(p.scriptVersion || SCRIPT_VERSION) || parseSemVer(SCRIPT_VERSION);
+  const expectedWbSem = parseSemVer(p.worldbookVersion || WORLDBOOK_VERSION)
+    || parseSemVer(deriveWorldbookVersion(scriptSem));
+  const wbReport = p.wbReport || inspectWorldbookCompatibility([], {
+    scriptVersion: scriptSem.raw,
+    worldbookVersion: expectedWbSem.raw
+  });
+  const remoteRaw = p.remoteReport || null;
+  const resolved = remoteRaw && remoteRaw.ok
+    ? resolveRemoteVersionsFromTags(remoteRaw.tags, wbReport.installedWorldbook || expectedWbSem.raw)
+    : { tags: [], latestFrontend: null, latestWorldbook: null, compatibleFrontend: null };
+
+  const latestFrontend = resolved.latestFrontend;
+  const latestWorldbook = resolved.latestWorldbook;
+  const compatibleFrontend = resolved.compatibleFrontend;
+
+  const hasFrontendUpdate = Boolean(latestFrontend && compareSemVer(latestFrontend, scriptSem) > 0);
+  const hasCompatibleUpdate = Boolean(compatibleFrontend && compareSemVer(compatibleFrontend, scriptSem) > 0);
+  const installedWbSem = wbReport.installedWorldbook ? parseSemVer(wbReport.installedWorldbook) : null;
+  const effectiveWbForCompare = installedWbSem || expectedWbSem;
+  const hasWorldbookUpdate = Boolean(
+    latestWorldbook && (
+      (wbReport.status === 'wb_outdated' && !installedWbSem)
+      || compareSemVer(latestWorldbook, effectiveWbForCompare) > 0
+    )
+  );
+
+  const wbAnomaly = wbReport.status !== 'matched';
+  const showRedDot = Boolean(wbAnomaly || hasFrontendUpdate || hasCompatibleUpdate || hasWorldbookUpdate);
+
+  const reasons = [];
+  if (wbAnomaly) reasons.push(wbReport.statusLabel);
+  if (hasCompatibleUpdate) reasons.push(`适配新版 ${compatibleFrontend.tag}`);
+  else if (hasFrontendUpdate) reasons.push(`最新前端 ${latestFrontend.tag}`);
+  if (hasWorldbookUpdate && latestWorldbook) reasons.push(`最新世界书 ${latestWorldbook.wbTag}`);
+
+  const latestWbDisplay = latestWorldbook ? latestWorldbook.wbTag : expectedWbSem.wbTag;
+  const latestFeDisplay = latestFrontend ? latestFrontend.tag : scriptSem.tag;
+  const wbLine = `当前世界书：${wbReport.installedWorldbookLabel}（最新：${latestWbDisplay}）`;
+
+  let compatLine = '';
+  if (wbReport.status === 'wb_outdated' && compatibleFrontend) {
+    const sameAsRunning = compareSemVer(compatibleFrontend, scriptSem) === 0;
+    compatLine = `适配当前世界书最新前端：${compatibleFrontend.tag}${sameAsRunning ? '（当前运行中）' : '（可热切换）'}`;
+  } else if (compatibleFrontend) {
+    compatLine = hasCompatibleUpdate
+      ? `适配当前最新前端：${compatibleFrontend.tag}（可更新）`
+      : `适配当前最新前端：${compatibleFrontend.tag}（已是最新）`;
+  } else if (wbReport.installedWorldbook) {
+    compatLine = `适配当前最新前端：${scriptSem.tag}（本地）`;
+  } else {
+    compatLine = `适配当前最新前端：${latestFeDisplay}`;
+  }
+
+  const scriptLine = `当前脚本：${scriptSem.tag} ｜ 最新前端：${latestFeDisplay}`;
+
+  return {
+    scriptVersion: scriptSem.raw,
+    scriptTag: scriptSem.tag,
+    worldbookVersion: expectedWbSem.raw,
+    worldbookTag: expectedWbSem.wbTag,
+    wbReport,
+    remoteOk: Boolean(remoteRaw && remoteRaw.ok),
+    remoteSource: remoteRaw ? (remoteRaw.originSource || remoteRaw.source || '') : '',
+    fromCache: Boolean(remoteRaw && remoteRaw.fromCache),
+    checkedAt: remoteRaw ? Number(remoteRaw.checkedAt || 0) : 0,
+    remoteError: remoteRaw && !remoteRaw.ok ? (remoteRaw.error || '') : '',
+    latestFrontend,
+    latestWorldbook,
+    compatibleFrontend,
+    hasFrontendUpdate,
+    hasCompatibleUpdate,
+    hasWorldbookUpdate,
+    wbAnomaly,
+    showRedDot,
+    reasons,
+    wbLine,
+    compatLine,
+    scriptLine
+  };
+}
+
+module.exports = {
+  SCRIPT_VERSION,
+  WORLDBOOK_VERSION,
+  REMOTE_TAGS_CACHE_KEY,
+  REMOTE_TAGS_CACHE_TTL_MS,
+  parseSemVer,
+  compareSemVer,
+  deriveWorldbookVersion,
+  isSameMinorBranch,
+  resolveRemoteVersionsFromTags,
+  extractEntryVersion,
+  inspectWorldbookCompatibility,
+  extractTagsFromJsdelivrPayload,
+  readRemoteTagsCache,
+  writeRemoteTagsCache,
+  fetchRemoteVersionTags,
+  evaluateUpdateState
+};

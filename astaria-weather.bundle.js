@@ -1,5 +1,5 @@
 // ============================================================
-// 阿斯塔利亚 · 世界天象与全大陆天气预报 (内核 v1.5.5)
+// 阿斯塔利亚 · 世界天象与全大陆天气预报 (内核 v1.6.0)
 // 创作者 / 原世界书作者：蛋黄鸟派
 // 适配《命定之诗与黄昏之歌 v4.3》原版地图与《世界天象拓展》世界书
 // 特性：地图天象预报 · 正文天象浮窗 · 图鉴百科 · 手账本 · jsDelivr云端热更
@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '1.5.5-player-eb020294';
+  const ASTARIA_BUILD_TOKEN = '1.6.0-player-86024874';
 
 // ---- calendar.js ----
 // Astaria 360-day calendar & celestial rhythm calculator
@@ -840,6 +840,503 @@ function resolveLocation(rawLocation) {
   };
 }
 
+// ---- versioning.js ----
+// Three-part Semantic Versioning (Major.Minor.Patch), Worldbook Compatibility & Remote Update Checker
+// Minor branch (Major.Minor.0) binds frontend scripts and worldbooks; Patch bumps remain backwards-compatible.
+
+const SCRIPT_VERSION = '1.6.0';
+const WORLDBOOK_VERSION = '1.6.0';
+const REMOTE_TAGS_CACHE_KEY = '__astaria_weather_remote_tags_cache__';
+const REMOTE_TAGS_CACHE_TTL_MS = 5 * 60 * 1000;
+
+function parseSemVer(raw) {
+  const s = String(raw == null ? '' : raw).trim();
+  const m = /^v?(\d+)\.(\d+)\.(\d+)$/i.exec(s);
+  if (!m) return null;
+  const major = Number(m[1]);
+  const minor = Number(m[2]);
+  const patch = Number(m[3]);
+  if (!Number.isFinite(major) || !Number.isFinite(minor) || !Number.isFinite(patch)) return null;
+  const canonical = `${major}.${minor}.${patch}`;
+  const wbVersion = `${major}.${minor}.0`;
+  return {
+    major,
+    minor,
+    patch,
+    raw: canonical,
+    tag: `v${canonical}`,
+    minorKey: `${major}.${minor}`,
+    wbVersion,
+    wbTag: `v${wbVersion}`
+  };
+}
+
+function compareSemVer(a, b) {
+  const pa = typeof a === 'object' && a && Number.isFinite(a.major) ? a : parseSemVer(a);
+  const pb = typeof b === 'object' && b && Number.isFinite(b.major) ? b : parseSemVer(b);
+  if (!pa && !pb) return 0;
+  if (!pa) return -1;
+  if (!pb) return 1;
+  if (pa.major !== pb.major) return pa.major > pb.major ? 1 : -1;
+  if (pa.minor !== pb.minor) return pa.minor > pb.minor ? 1 : -1;
+  if (pa.patch !== pb.patch) return pa.patch > pb.patch ? 1 : -1;
+  return 0;
+}
+
+function deriveWorldbookVersion(raw) {
+  const p = typeof raw === 'object' && raw && Number.isFinite(raw.major) ? raw : parseSemVer(raw);
+  return p ? p.wbVersion : null;
+}
+
+function isSameMinorBranch(a, b) {
+  const pa = typeof a === 'object' && a && Number.isFinite(a.major) ? a : parseSemVer(a);
+  const pb = typeof b === 'object' && b && Number.isFinite(b.major) ? b : parseSemVer(b);
+  return Boolean(pa && pb && pa.major === pb.major && pa.minor === pb.minor);
+}
+
+function resolveRemoteVersionsFromTags(tagNames, currentWbVer) {
+  const seen = new Map();
+  for (const name of (Array.isArray(tagNames) ? tagNames : [])) {
+    const parsed = parseSemVer(name);
+    if (!parsed) continue;
+    if (!seen.has(parsed.raw)) seen.set(parsed.raw, parsed);
+  }
+  const sorted = Array.from(seen.values()).sort((a, b) => compareSemVer(b, a));
+  const latestFrontend = sorted[0] || null;
+  const latestWorldbook = latestFrontend ? parseSemVer(latestFrontend.wbVersion) : null;
+  const curWb = typeof currentWbVer === 'object' && currentWbVer && Number.isFinite(currentWbVer.major)
+    ? currentWbVer
+    : parseSemVer(currentWbVer);
+  const compatibleFrontend = curWb
+    ? (sorted.find(v => v.major === curWb.major && v.minor === curWb.minor) || null)
+    : null;
+  return {
+    tags: sorted.map(v => v.tag),
+    parsedTags: sorted,
+    latestFrontend,
+    latestWorldbook,
+    compatibleFrontend
+  };
+}
+
+function extractEntryVersion(rawEntry) {
+  if (!rawEntry || typeof rawEntry !== 'object') return null;
+  const content = String(rawEntry.content || '');
+  const title = String(rawEntry.comment || rawEntry.name || '');
+
+  // 1. Prefer explicit content top-comment fallback (// @version v1.6.0, <!-- @version v1.6.0 -->, <%# @version v1.6.0 %>)
+  const contentMatch = /(?:^|\n)\s*(?:\/\/|<%#|\*|<!--)?\s*@version\s+v?(\d+\.\d+\.\d+)\b/im.exec(content);
+  if (contentMatch) {
+    const parsed = parseSemVer(contentMatch[1]);
+    if (parsed) return parsed;
+  }
+
+  // 2. Title suffix/tag (e.g. [DLC][天气][世界天象总览] v1.6.0 or [DLC][天气][世界天象总览 v1.6.0])
+  const titleMatch = /\bv?(\d+\.\d+\.\d+)\b(?=\s*(?:\]|$))/i.exec(title) || /\bv(\d+\.\d+\.\d+)\b/i.exec(title);
+  if (titleMatch) {
+    const parsed = parseSemVer(titleMatch[1]);
+    if (parsed) return parsed;
+  }
+
+  return null;
+}
+
+function isOverviewTitle(title) {
+  const s = String(title || '').trim();
+  return /\[DLC\]\[(?:天气|灾厄|气象)\]\[世界天象总览(?:\s*v?\d+\.\d+\.\d+)?\]/i.test(s) || /^世界天象总览(?:\s*v?\d+\.\d+\.\d+)?$/i.test(s);
+}
+
+function isWeatherDlcTitle(title) {
+  return /\[DLC\]\[(?:天气|灾厄|气象)\]\[([^\]]+)\]/.test(String(title || '').trim());
+}
+
+function isBridgeEntry(rawEntry) {
+  if (!rawEntry || typeof rawEntry !== 'object') return false;
+  const nm = String(rawEntry.comment || rawEntry.name || '').trim();
+  const wb = String(rawEntry._world || rawEntry.world || '').trim();
+  return nm === '前端天象同步注入' || wb === '阿斯塔利亚天象同步';
+}
+
+function inspectWorldbookCompatibility(rawEntries, opts) {
+  const o = opts || {};
+  const scriptSem = parseSemVer(o.scriptVersion || SCRIPT_VERSION) || parseSemVer(SCRIPT_VERSION);
+  const expectedWbSem = parseSemVer(o.worldbookVersion || WORLDBOOK_VERSION)
+    || parseSemVer(deriveWorldbookVersion(scriptSem));
+  const list = Array.isArray(rawEntries) ? rawEntries : Object.values(rawEntries || {});
+
+  const overviewEntries = [];
+  const loreEntries = [];
+  const bridgeEntries = [];
+  const enabledVersions = new Map();
+
+  for (const raw of list) {
+    if (!raw || typeof raw !== 'object') continue;
+    const title = String(raw.comment || raw.name || '').trim();
+    const disabled = raw.disable === true || raw.enabled === false;
+    const ver = extractEntryVersion(raw);
+
+    if (isBridgeEntry(raw)) {
+      bridgeEntries.push({ raw, disabled, ver });
+      continue;
+    }
+
+    if (isOverviewTitle(title)) {
+      overviewEntries.push({ raw, disabled, ver, title });
+      if (!disabled && ver) enabledVersions.set(ver.wbVersion, ver);
+      continue;
+    }
+
+    if (isWeatherDlcTitle(title)) {
+      const m = /\[DLC\]\[(?:天气|灾厄|气象)\]\[([^\]]+)\]/.exec(title);
+      const innerName = m ? m[1].trim() : '';
+      if (innerName === '交融天象论' || innerName === '随机灾厄调度器' || innerName === '前端天象同步注入') {
+        if (!disabled && ver) enabledVersions.set(ver.wbVersion, ver);
+        continue;
+      }
+      loreEntries.push({ raw, disabled, ver, title });
+      if (!disabled && ver) enabledVersions.set(ver.wbVersion, ver);
+    }
+  }
+
+  const enabledOverview = overviewEntries.filter(x => !x.disabled);
+  const enabledLore = loreEntries.filter(x => !x.disabled);
+  const enabledBridge = bridgeEntries.filter(x => !x.disabled);
+  const anomalies = [];
+
+  // Detect conflicting minor versions enabled at the same time
+  const distinctMinorBranches = Array.from(enabledVersions.values()).sort((a, b) => compareSemVer(a, b));
+  const hasMultipleOverviewEnabled = enabledOverview.length > 1;
+  const hasMixedUnversionedAndVersionedOverview = enabledOverview.length > 1
+    && enabledOverview.some(x => x.ver)
+    && enabledOverview.some(x => !x.ver);
+
+  let installedWbSem = null;
+  let installedWorldbookLabel = '未检测到';
+  let status = 'matched';
+  let statusLabel = '与脚本匹配';
+  let detailMessage = '';
+
+  const bridgeDisabled = bridgeEntries.length > 0 && enabledBridge.length === 0;
+  const bridgeMissingHint = o.bridgeResult && o.bridgeResult.ok === false && o.bridgeResult.reason && o.bridgeResult.reason !== 'no_api';
+
+  if (overviewEntries.length === 0 && loreEntries.length === 0) {
+    status = 'wb_missing';
+    statusLabel = '未开启/未导入';
+    detailMessage = '未检测到《世界天象拓展》世界书，请确认已导入并开启（全局或角色世界书）。';
+    anomalies.push(detailMessage);
+  } else if (enabledOverview.length === 0 && enabledLore.length === 0) {
+    status = 'wb_disabled';
+    statusLabel = '条目未开启';
+    detailMessage = '检测到世界书条目但均未开启，请勾选启用「世界天象总览」与天象词条。';
+    anomalies.push(detailMessage);
+  } else if (distinctMinorBranches.length > 1 || hasMixedUnversionedAndVersionedOverview) {
+    status = 'wb_conflict';
+    statusLabel = '新旧版本冲突';
+    const labels = distinctMinorBranches.map(v => v.wbTag);
+    if (hasMixedUnversionedAndVersionedOverview) labels.unshift('未标版本(旧版)');
+    const highest = distinctMinorBranches[distinctMinorBranches.length - 1] || null;
+    installedWbSem = highest;
+    installedWorldbookLabel = labels.join(' / ');
+    detailMessage = `检测到多个版本世界书条目同时启用（${installedWorldbookLabel}），请停用旧版条目避免冲突。`;
+    anomalies.push(detailMessage);
+  } else if (hasMultipleOverviewEnabled) {
+    const onlyVer = (enabledOverview.find(x => x.ver) || {}).ver || distinctMinorBranches[0] || null;
+    installedWbSem = onlyVer ? parseSemVer(onlyVer.wbVersion) : null;
+    installedWorldbookLabel = installedWbSem ? installedWbSem.wbTag : '旧版(未标版本)';
+    status = 'wb_conflict';
+    statusLabel = '重复条目冲突';
+    detailMessage = `检测到 ${enabledOverview.length} 条「世界天象总览」同时启用，请仅保留当前版本条目。`;
+    anomalies.push(detailMessage);
+  } else {
+    const detected = (enabledOverview[0] && enabledOverview[0].ver)
+      || (distinctMinorBranches.length ? distinctMinorBranches[0] : null);
+    installedWbSem = detected ? parseSemVer(detected.wbVersion) : null;
+    const isUnversionedLegacy = !installedWbSem && (enabledOverview.length > 0 || enabledLore.length > 0);
+    installedWorldbookLabel = installedWbSem
+      ? installedWbSem.wbTag
+      : (isUnversionedLegacy ? '旧版(未标版本)' : '未检测到');
+
+    if (enabledOverview.length === 0 && enabledLore.length > 0) {
+      status = 'wb_partial_disabled';
+      statusLabel = '双条目缺失';
+      detailMessage = overviewEntries.length > 0
+        ? '仅开启了天象词条，未开启「世界天象总览」条目，请同时勾选启用。'
+        : '仅开启了天象词条，缺少「世界天象总览」规则条目。';
+      anomalies.push(detailMessage);
+    } else if (enabledOverview.length > 0 && enabledLore.length === 0) {
+      status = 'wb_partial_disabled';
+      statusLabel = '词条未开启';
+      detailMessage = '已开启「世界天象总览」，但未开启任何天象/灾厄词条。';
+      anomalies.push(detailMessage);
+    } else if (bridgeDisabled || bridgeMissingHint) {
+      status = 'wb_partial_disabled';
+      statusLabel = '注入桥接未开启';
+      detailMessage = '「阿斯塔利亚天象同步 / 前端天象同步注入」未开启，请启用以保证天象注入生效。';
+      anomalies.push(detailMessage);
+    } else if (isUnversionedLegacy) {
+      if (expectedWbSem && compareSemVer(expectedWbSem, '1.6.0') >= 0) {
+        status = 'wb_outdated';
+        statusLabel = '世界书过旧';
+        detailMessage = `当前世界书为未标版本的旧版（< ${expectedWbSem.wbTag}），建议更新世界书至 ${expectedWbSem.wbTag}。`;
+      } else {
+        status = 'matched';
+        statusLabel = '与脚本匹配';
+      }
+    } else if (installedWbSem && expectedWbSem) {
+      const cmp = compareSemVer(installedWbSem, expectedWbSem);
+      if (cmp < 0) {
+        status = 'wb_outdated';
+        statusLabel = '世界书过旧';
+        detailMessage = `世界书过旧（${installedWbSem.wbTag} < ${expectedWbSem.wbTag}），建议更新世界书至 ${expectedWbSem.wbTag}。`;
+      } else if (cmp > 0) {
+        status = 'script_outdated';
+        statusLabel = '脚本偏低';
+        detailMessage = `脚本版本偏低（当前世界书 ${installedWbSem.wbTag} > 脚本配套 ${expectedWbSem.wbTag}），请更新/切换脚本至 v${installedWbSem.major}.${installedWbSem.minor}.x（无需改动世界书）。`;
+      } else {
+        status = 'matched';
+        statusLabel = '与脚本匹配';
+      }
+    }
+  }
+
+  return {
+    status,
+    statusLabel,
+    detailMessage,
+    anomalies,
+    scriptVersion: scriptSem ? scriptSem.raw : SCRIPT_VERSION,
+    expectedWorldbook: expectedWbSem ? expectedWbSem.wbVersion : WORLDBOOK_VERSION,
+    expectedWorldbookTag: expectedWbSem ? expectedWbSem.wbTag : `v${WORLDBOOK_VERSION}`,
+    installedWorldbook: installedWbSem ? installedWbSem.wbVersion : null,
+    installedWorldbookTag: installedWbSem ? installedWbSem.wbTag : null,
+    installedWorldbookLabel,
+    overviewCount: overviewEntries.length,
+    enabledOverviewCount: enabledOverview.length,
+    loreCount: loreEntries.length,
+    enabledLoreCount: enabledLore.length,
+    bridgeDisabled
+  };
+}
+
+function extractTagsFromJsdelivrPayload(data) {
+  if (!data || typeof data !== 'object') return [];
+  const raw = [];
+  if (Array.isArray(data.versions)) {
+    for (const item of data.versions) {
+      if (typeof item === 'string') raw.push(item);
+      else if (item && typeof item.version === 'string') raw.push(item.version);
+    }
+  } else if (Array.isArray(data)) {
+    for (const item of data) {
+      if (typeof item === 'string') raw.push(item);
+      else if (item && typeof item.name === 'string') raw.push(item.name);
+      else if (item && typeof item.version === 'string') raw.push(item.version);
+    }
+  }
+  if (data.tags && typeof data.tags === 'object') {
+    for (const val of Object.values(data.tags)) {
+      if (typeof val === 'string') raw.push(val);
+    }
+  }
+  return raw;
+}
+
+function readRemoteTagsCache(storage, repo, nowMs) {
+  if (!storage || typeof storage.getItem !== 'function') return null;
+  try {
+    const raw = storage.getItem(REMOTE_TAGS_CACHE_KEY);
+    if (!raw) return null;
+    const obj = JSON.parse(raw);
+    if (!obj || typeof obj !== 'object' || !Array.isArray(obj.tags)) return null;
+    if (repo && obj.repo && obj.repo !== repo) return null;
+    const age = (nowMs || Date.now()) - Number(obj.checkedAt || 0);
+    if (!Number.isFinite(age) || age < 0 || age > REMOTE_TAGS_CACHE_TTL_MS) return null;
+    return obj;
+  } catch (e) {
+    return null;
+  }
+}
+
+function writeRemoteTagsCache(storage, payload) {
+  if (!storage || typeof storage.setItem !== 'function' || !payload) return;
+  try {
+    storage.setItem(REMOTE_TAGS_CACHE_KEY, JSON.stringify(payload));
+  } catch (e) { /* ignore quota */ }
+}
+
+async function fetchRemoteVersionTags(opts) {
+  const o = opts || {};
+  const repo = String(o.repo || '').trim();
+  if (!repo || !repo.includes('/')) {
+    return { ok: false, source: 'invalid_repo', tags: [], checkedAt: 0, fromCache: false, error: '仓库地址无效' };
+  }
+  const nowMs = typeof o.now === 'function' ? o.now() : Date.now();
+  const storage = o.storage || null;
+
+  if (!o.force) {
+    const cached = readRemoteTagsCache(storage, repo, nowMs);
+    if (cached) {
+      return {
+        ok: true,
+        source: 'cache',
+        originSource: cached.source || 'github',
+        tags: cached.tags.slice(),
+        checkedAt: cached.checkedAt,
+        fromCache: true,
+        error: ''
+      };
+    }
+  }
+
+  const fetcher = o.fetcher || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
+  if (typeof fetcher !== 'function') {
+    return { ok: false, source: 'no_fetch', tags: [], checkedAt: 0, fromCache: false, error: '当前环境不支持网络请求' };
+  }
+
+  const timeoutSignal = () => {
+    try {
+      return (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function')
+        ? AbortSignal.timeout(6000)
+        : undefined;
+    } catch (e) {
+      return undefined;
+    }
+  };
+
+  let lastErr = '';
+  // 1. Primary: GitHub Tags API
+  try {
+    const ghUrl = `https://api.github.com/repos/${repo}/tags?per_page=100`;
+    const ghOpts = { cache: 'no-store', headers: { Accept: 'application/vnd.github+json' } };
+    const sig = timeoutSignal();
+    if (sig) ghOpts.signal = sig;
+    const res = await fetcher(ghUrl, ghOpts);
+    if (res && res.ok) {
+      const data = typeof res.json === 'function' ? await res.json() : JSON.parse(await res.text());
+      if (Array.isArray(data)) {
+        const tags = data.map(t => t && t.name).filter(Boolean);
+        const entry = { repo, checkedAt: nowMs, source: 'github', tags };
+        writeRemoteTagsCache(storage, entry);
+        return { ok: true, source: 'github', originSource: 'github', tags, checkedAt: nowMs, fromCache: false, error: '' };
+      }
+      lastErr = 'GitHub 标签格式异常';
+    } else {
+      lastErr = `GitHub HTTP ${(res && res.status) || 'ERR'}`;
+    }
+  } catch (e) {
+    lastErr = (e && e.message) ? e.message : 'GitHub 请求失败';
+  }
+
+  // 2. Fallback: jsDelivr package version API
+  try {
+    const jsdUrl = `https://data.jsdelivr.com/v1/package/gh/${repo}`;
+    const jsdOpts = { cache: 'no-store' };
+    const sig = timeoutSignal();
+    if (sig) jsdOpts.signal = sig;
+    const res = await fetcher(jsdUrl, jsdOpts);
+    if (res && res.ok) {
+      const data = typeof res.json === 'function' ? await res.json() : JSON.parse(await res.text());
+      const tags = extractTagsFromJsdelivrPayload(data);
+      if (tags.length) {
+        const entry = { repo, checkedAt: nowMs, source: 'jsdelivr', tags };
+        writeRemoteTagsCache(storage, entry);
+        return { ok: true, source: 'jsdelivr', originSource: 'jsdelivr', tags, checkedAt: nowMs, fromCache: false, error: '' };
+      }
+      lastErr = 'jsDelivr 无可用版本标签';
+    } else {
+      lastErr = `jsDelivr HTTP ${(res && res.status) || 'ERR'}`;
+    }
+  } catch (e) {
+    lastErr = (e && e.message) ? e.message : 'jsDelivr 请求失败';
+  }
+
+  return { ok: false, source: 'error', tags: [], checkedAt: nowMs, fromCache: false, error: lastErr || '版本检查失败' };
+}
+
+function evaluateUpdateState(params) {
+  const p = params || {};
+  const scriptSem = parseSemVer(p.scriptVersion || SCRIPT_VERSION) || parseSemVer(SCRIPT_VERSION);
+  const expectedWbSem = parseSemVer(p.worldbookVersion || WORLDBOOK_VERSION)
+    || parseSemVer(deriveWorldbookVersion(scriptSem));
+  const wbReport = p.wbReport || inspectWorldbookCompatibility([], {
+    scriptVersion: scriptSem.raw,
+    worldbookVersion: expectedWbSem.raw
+  });
+  const remoteRaw = p.remoteReport || null;
+  const resolved = remoteRaw && remoteRaw.ok
+    ? resolveRemoteVersionsFromTags(remoteRaw.tags, wbReport.installedWorldbook || expectedWbSem.raw)
+    : { tags: [], latestFrontend: null, latestWorldbook: null, compatibleFrontend: null };
+
+  const latestFrontend = resolved.latestFrontend;
+  const latestWorldbook = resolved.latestWorldbook;
+  const compatibleFrontend = resolved.compatibleFrontend;
+
+  const hasFrontendUpdate = Boolean(latestFrontend && compareSemVer(latestFrontend, scriptSem) > 0);
+  const hasCompatibleUpdate = Boolean(compatibleFrontend && compareSemVer(compatibleFrontend, scriptSem) > 0);
+  const installedWbSem = wbReport.installedWorldbook ? parseSemVer(wbReport.installedWorldbook) : null;
+  const effectiveWbForCompare = installedWbSem || expectedWbSem;
+  const hasWorldbookUpdate = Boolean(
+    latestWorldbook && (
+      (wbReport.status === 'wb_outdated' && !installedWbSem)
+      || compareSemVer(latestWorldbook, effectiveWbForCompare) > 0
+    )
+  );
+
+  const wbAnomaly = wbReport.status !== 'matched';
+  const showRedDot = Boolean(wbAnomaly || hasFrontendUpdate || hasCompatibleUpdate || hasWorldbookUpdate);
+
+  const reasons = [];
+  if (wbAnomaly) reasons.push(wbReport.statusLabel);
+  if (hasCompatibleUpdate) reasons.push(`适配新版 ${compatibleFrontend.tag}`);
+  else if (hasFrontendUpdate) reasons.push(`最新前端 ${latestFrontend.tag}`);
+  if (hasWorldbookUpdate && latestWorldbook) reasons.push(`最新世界书 ${latestWorldbook.wbTag}`);
+
+  const latestWbDisplay = latestWorldbook ? latestWorldbook.wbTag : expectedWbSem.wbTag;
+  const latestFeDisplay = latestFrontend ? latestFrontend.tag : scriptSem.tag;
+  const wbLine = `当前世界书：${wbReport.installedWorldbookLabel}（最新：${latestWbDisplay}）`;
+
+  let compatLine = '';
+  if (wbReport.status === 'wb_outdated' && compatibleFrontend) {
+    const sameAsRunning = compareSemVer(compatibleFrontend, scriptSem) === 0;
+    compatLine = `适配当前世界书最新前端：${compatibleFrontend.tag}${sameAsRunning ? '（当前运行中）' : '（可热切换）'}`;
+  } else if (compatibleFrontend) {
+    compatLine = hasCompatibleUpdate
+      ? `适配当前最新前端：${compatibleFrontend.tag}（可更新）`
+      : `适配当前最新前端：${compatibleFrontend.tag}（已是最新）`;
+  } else if (wbReport.installedWorldbook) {
+    compatLine = `适配当前最新前端：${scriptSem.tag}（本地）`;
+  } else {
+    compatLine = `适配当前最新前端：${latestFeDisplay}`;
+  }
+
+  const scriptLine = `当前脚本：${scriptSem.tag} ｜ 最新前端：${latestFeDisplay}`;
+
+  return {
+    scriptVersion: scriptSem.raw,
+    scriptTag: scriptSem.tag,
+    worldbookVersion: expectedWbSem.raw,
+    worldbookTag: expectedWbSem.wbTag,
+    wbReport,
+    remoteOk: Boolean(remoteRaw && remoteRaw.ok),
+    remoteSource: remoteRaw ? (remoteRaw.originSource || remoteRaw.source || '') : '',
+    fromCache: Boolean(remoteRaw && remoteRaw.fromCache),
+    checkedAt: remoteRaw ? Number(remoteRaw.checkedAt || 0) : 0,
+    remoteError: remoteRaw && !remoteRaw.ok ? (remoteRaw.error || '') : '',
+    latestFrontend,
+    latestWorldbook,
+    compatibleFrontend,
+    hasFrontendUpdate,
+    hasCompatibleUpdate,
+    hasWorldbookUpdate,
+    wbAnomaly,
+    showRedDot,
+    reasons,
+    wbLine,
+    compatLine,
+    scriptLine
+  };
+}
+
 // ---- loreScanner.js ----
 // Dynamic Worldbook Scanner for Astaria Weather & Celestial DLC
 // Scans enabled [DLC][天气][...] & [DLC][灾厄][...] entries from active SillyTavern worldbooks.
@@ -1216,7 +1713,7 @@ function inferIconKey(name, tier, explicitIcon) {
 /**
  * Parse an array of World Info entries into structured weather definitions.
  */
-function parseLoreEntries(rawEntries) {
+function parseLoreEntries(rawEntries, opts) {
   const list = Array.isArray(rawEntries) ? rawEntries : Object.values(rawEntries || {});
   const items = [];
   const byName = {};
@@ -1231,7 +1728,8 @@ function parseLoreEntries(rawEntries) {
 
     const categoryTag = m[1];
     const name = m[2].trim();
-    if (META_SKIP_NAMES.has(name)) continue;
+    const metaBaseName = name.replace(/\s+v?\d+\.\d+\.\d+$/i, '').trim();
+    if (META_SKIP_NAMES.has(name) || META_SKIP_NAMES.has(metaBaseName)) continue;
 
     const explicitTier = extractField(content, ['天象层级', '气象层级']);
     const tier = inferTier(name, categoryTag, content, explicitTier);
@@ -1288,10 +1786,12 @@ function parseLoreEntries(rawEntries) {
   }
 
   const enabled = Object.values(byName).filter(x => !x.disabled);
+  const worldbookMeta = inspectWorldbookCompatibility(list, opts);
   return {
     all: items,
     byName,
     enabled,
+    worldbookMeta,
     enabledByTier: {
       region: enabled.filter(x => x.tier === 'region'),
       micro: enabled.filter(x => x.tier === 'micro'),
@@ -1308,8 +1808,12 @@ function parseLoreEntries(rawEntries) {
  * Browser/TavernHelper runtime loader: collects all entries across character primary/additional,
  * chat, and global worldbooks using TavernHelper APIs.
  */
-async function scanActiveWorldbooks(host, onScanReport) {
+async function scanActiveWorldbooks(host, onScanReportOrOpts) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const scanOpts = typeof onScanReportOrOpts === 'function'
+    ? { onScanReport: onScanReportOrOpts }
+    : (onScanReportOrOpts || {});
+  const onScanReport = scanOpts.onScanReport;
   const resolve = name => {
     let helper;
     try {
@@ -1373,7 +1877,11 @@ async function scanActiveWorldbooks(host, onScanReport) {
       books.push({ name: wbName, status: 'read_failed', error: e?.message });
     }
   }
-  const catalog = parseLoreEntries(allEntries);
+  const catalog = parseLoreEntries(allEntries, {
+    bridgeResult: scanOpts.bridgeResult,
+    scriptVersion: scanOpts.scriptVersion,
+    worldbookVersion: scanOpts.worldbookVersion
+  });
   report({
     status: 'completed', books, rawEntryCount: allEntries.length, totalCount: catalog.all.length,
     enabledCount: catalog.enabled.length, firstEnabledNames: catalog.enabled.slice(0, 5).map(entry => entry.name)
@@ -2959,7 +3467,7 @@ function computeWorldWeather(params) {
   }
 
   return {
-    version: '1.5.5',
+    version: '1.6.0',
     seed,
     time: parsed,
     celestial: cel,
@@ -9800,7 +10308,7 @@ function createMemoBookController(host, options) {
 // ---- textFloat.js ----
 // Chat Message Lore Highlighter, Daoyuan-Style Instant Popover & Centered HD Lightbox
 // DOM-safe TreeWalker highlighting inside visible AI .mes_text nodes without regex collisions.
-const TF_STYLE_VER = '1.5.5';
+const TF_STYLE_VER = '1.6.0';
 const TF_STYLE_ID = '__astaria_text_float_css__';
 const TF_DEBUG_PREFIX = '[AstariaWeather][TF-DBG]';
 const TF_DEBUG_INTERVAL = 4000;
@@ -11773,6 +12281,10 @@ const BUILT_IN_CHANGELOG_MD = [
   '> 不管是好奇，还是在游玩的过程中有了一些新问题，或许更新内容中藏着答案。',
   '',
   '---',
+  '## v1.6.0 三段式版本规范与更新红点提醒',
+  '- **版本基准绑定**：实行 `v大版本.小版本.维护号` 规范（前端 `v1.6.0` / 配套世界书基准 `v1.6.0`），并在世界书「世界天象总览」加入 `@version` 版本标识；仅前端修 Bug 时维护号递增，玩家无需重导世界书。',
+  '- **无打扰更新红点**：打开或展开面板时静默校验世界书兼容性与远端 GitHub/jsDelivr Tag（带 5 分钟本地缓存冷却）；发现新版、版本高低不匹配或世界书未开启/新旧冲突时在「总控」右上角亮起小红点，支持一键热切换兼容版或最新版。',
+  '',
   '## v1.5.5 正文浮窗与宿主兼容修复',
   '- **宿主兼容**：支持通过 `await import` 加载时解析 `TavernHelper` 命名空间，并隔离初始化各环节的异常。',
   '- **正文天象浮窗**：重新开启即恢复高亮，支持跨加粗等内联标签识别，并自动补扫流式文本。',
@@ -12162,7 +12674,7 @@ function createMapUiController(host, options) {
       }
       if (typeof o.modMapView === 'boolean') UI.modMapView = o.modMapView;
       if (typeof o.modTextFloat === 'boolean') UI.modTextFloat = o.modTextFloat;
-      if ((o.prefsVer && String(o.prefsVer) >= '1.5.3') || o.memoExplicit === true) {
+      if ((o.prefsVer && compareSemVer(String(o.prefsVer), '1.5.3') >= 0) || o.memoExplicit === true) {
         if (typeof o.modMemoBook === 'boolean') UI.modMemoBook = o.modMemoBook;
         UI.memoExplicit = Boolean(o.memoExplicit);
       } else {
@@ -12208,7 +12720,7 @@ function createMapUiController(host, options) {
   function savePrefs() {
     try {
       (host.localStorage || localStorage).setItem(PREFS_KEY, JSON.stringify({
-        prefsVer: '1.5.5',
+        prefsVer: '1.6.0',
         iconMode: UI.iconMode,
         fxLevel: UI.fxLevel,
         showVeil: UI.fxLevel !== 'off',
@@ -12513,7 +13025,7 @@ function createMapUiController(host, options) {
     return null;
   }
 
-  const STYLE_VER = '1.5.5';
+  const STYLE_VER = '1.6.0';
 
   function ensureStyles(doc) {
     if (!doc) return;
@@ -12618,6 +13130,7 @@ function createMapUiController(host, options) {
       }
       .aw-subreg-bar-fill { display: block; height: 100%; border-radius: 999px; }
       .aw-btn {
+        position: relative;
         display: inline-flex; align-items: center; gap: 5px;
         padding: 5px 11px; border-radius: 999px; cursor: pointer;
         font-size: 11.5px; font-weight: 600; letter-spacing: 0.3px;
@@ -12627,6 +13140,45 @@ function createMapUiController(host, options) {
         box-shadow: 0 2px 10px rgba(0,0,0,0.22);
         backdrop-filter: blur(4px);
         transition: all 0.16s ease;
+      }
+      .aw-red-dot {
+        position: absolute; top: -3px; right: -3px;
+        width: 8px; height: 8px; border-radius: 50%;
+        background: #e11d48;
+        border: 1.5px solid var(--theme-card-bg, #fffaf0);
+        box-shadow: 0 0 0 1px rgba(225, 29, 72, 0.32);
+        pointer-events: none;
+      }
+      .aw-ver-card {
+        display: flex; flex-direction: column; gap: 4px;
+        padding: 7px 8px; border-radius: 8px;
+        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 42%, transparent);
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.10)) 72%, transparent);
+      }
+      .aw-ver-row {
+        display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;
+        font-size: 10.5px; line-height: 1.45;
+      }
+      .aw-ver-badge {
+        display: inline-flex; align-items: center; gap: 3px;
+        padding: 1px 6px; border-radius: 999px; font-size: 9.5px; font-weight: 700; white-space: nowrap;
+      }
+      .aw-ver-badge--ok {
+        background: rgba(22, 163, 74, 0.14); color: #15803d;
+        border: 1px solid rgba(22, 163, 74, 0.35);
+      }
+      .aw-ver-badge--warn {
+        background: rgba(217, 119, 6, 0.14); color: #b45309;
+        border: 1px solid rgba(217, 119, 6, 0.4);
+      }
+      .aw-ver-badge--err {
+        background: rgba(220, 38, 38, 0.14); color: #b91c1c;
+        border: 1px solid rgba(220, 38, 38, 0.42);
+      }
+      .aw-ver-hint {
+        font-size: 10px; line-height: 1.48; padding: 4px 6px; border-radius: 6px;
+        background: rgba(217, 119, 6, 0.10); color: #92400e;
+        border-left: 2.5px solid #d97706;
       }
       .aw-btn:hover { filter: brightness(1.05); transform: translateY(-1px); }
       .aw-btn--active {
@@ -13881,6 +14433,26 @@ function createMapUiController(host, options) {
     };
   }
 
+  function readVersionState() {
+    if (typeof opts.getVersionState === 'function') {
+      const st = opts.getVersionState();
+      if (st && typeof st === 'object') return st;
+    }
+    return evaluateUpdateState({
+      scriptVersion: opts.scriptVersion || SCRIPT_VERSION,
+      worldbookVersion: opts.worldbookVersion || WORLDBOOK_VERSION
+    });
+  }
+
+  let _silentCheckAt = 0;
+  function triggerSilentVersionCheck(force) {
+    if (typeof opts.checkVersionUpdates !== 'function') return;
+    const now = Date.now();
+    if (!force && now - _silentCheckAt < 15000) return;
+    _silentCheckAt = now;
+    Promise.resolve(opts.checkVersionUpdates(Boolean(force))).catch(() => {});
+  }
+
   function renderModulesPop(forceRebuild) {
     const mp = UI.modulesPop;
     if (!mp) return;
@@ -13893,8 +14465,9 @@ function createMapUiController(host, options) {
     const defaultRepo = String(opts.defaultCdnRepo || DEFAULT_GH_REPO);
     const cdnCfg = typeof opts.getCdnConfig === 'function'
       ? opts.getCdnConfig()
-      : { enabled: false, repo: defaultRepo, targetVersion: opts.scriptVersion || '1.5.5', activeVersion: opts.scriptVersion || '1.5.5' };
-    const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || '1.5.5');
+      : { enabled: false, repo: defaultRepo, targetVersion: opts.scriptVersion || SCRIPT_VERSION, activeVersion: opts.scriptVersion || SCRIPT_VERSION };
+    const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || SCRIPT_VERSION);
+    const verState = readVersionState();
     const rMode = typeof opts.getRealismMode === 'function' ? (opts.getRealismMode() || UI.realismMode) : UI.realismMode;
     const bRaw = typeof opts.getWeatherBracket === 'function' ? (opts.getWeatherBracket() || UI.weatherBracket) : UI.weatherBracket;
     const bPair = parseBracketPair(bRaw);
@@ -13904,7 +14477,8 @@ function createMapUiController(host, options) {
     const tStats = typeof opts.getTokenStats === 'function'
       ? opts.getTokenStats(rMode, bPair.raw, cBrief, srBrief)
       : getRealismTokenStats(UI.snapshot, { realismMode: rMode, bracketPair: bPair.raw, continentBrief: cBrief, subRegionBrief: srBrief });
-    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}`;
+    const verSig = `${verState.showRedDot}|${verState.wbReport.status}|${verState.wbReport.installedWorldbookLabel}|${verState.latestFrontend ? verState.latestFrontend.raw : ''}|${verState.compatibleFrontend ? verState.compatibleFrontend.raw : ''}|${verState.checkedAt}|${verState.remoteError}`;
+    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${verSig}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}`;
     const tokenText = `Token 公示：氛围感 ${tStats.atmosChars} 字（约 ${tStats.atmosTokens} Tokens）｜真实演算 ${tStats.realismChars} 字（约 ${tStats.realismTokens} Tokens，净增 +${tStats.deltaTokens} Tokens）${tStats.totalTokens ? ` · 本轮实算约 ${tStats.totalTokens} Tokens` : ''}`;
     if (!forceRebuild && mp._awKey === key) {
       const statsEl = mp.querySelector('[data-aw-token-stats]');
@@ -14018,11 +14592,46 @@ function createMapUiController(host, options) {
       </details>
     </div>`;
 
-    // Version Changelog + jsDelivr One-Click Version Updater (Repo built-in by default!)
+    // Version Compatibility + Red-Dot Check + jsDelivr One-Click Version Updater (Repo built-in by default!)
+    const wbRep = verState.wbReport || {};
+    const wbBadgeCls = wbRep.status === 'matched'
+      ? 'aw-ver-badge--ok'
+      : (wbRep.status === 'wb_outdated' || wbRep.status === 'script_outdated' ? 'aw-ver-badge--warn' : 'aw-ver-badge--err');
+    const wbBadgeTxt = wbRep.status === 'matched' ? `✓ ${wbRep.statusLabel}` : wbRep.statusLabel;
+    const compatSwitchTarget = (wbRep.status === 'wb_outdated' && verState.compatibleFrontend && verState.compatibleFrontend.raw !== curVer)
+      ? { ver: verState.compatibleFrontend.raw, label: `切回兼容版 ${verState.compatibleFrontend.tag}` }
+      : (verState.hasCompatibleUpdate && verState.compatibleFrontend
+        ? { ver: verState.compatibleFrontend.raw, label: `切换至 ${verState.compatibleFrontend.tag}` }
+        : null);
+    const latestSwitchTarget = (verState.hasFrontendUpdate && verState.latestFrontend && (!compatSwitchTarget || compatSwitchTarget.ver !== verState.latestFrontend.raw))
+      ? { ver: verState.latestFrontend.raw, label: `更新至 ${verState.latestFrontend.tag}` }
+      : null;
+    const checkSourceLbl = verState.remoteOk
+      ? (verState.remoteSource === 'jsdelivr' ? 'jsDelivr' : 'GitHub') + (verState.fromCache ? '·缓存' : '')
+      : (verState.remoteError ? '离线/本地' : '未检查');
+
     html += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:5px;margin-top:2px">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
-        <span class="aw-mod-name">云端热更新与公告</span>
-        <button type="button" class="aw-chip" data-aw-open-changelog="1">查看更新公告</button>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
+        <span class="aw-mod-name">版本匹配与更新${verState.showRedDot ? ' · <span style="color:#e11d48;font-weight:700">待处理</span>' : ''}</span>
+        <span style="display:inline-flex;gap:4px;flex-wrap:wrap">
+          <button type="button" class="aw-chip" data-aw-ver-check="1" title="检查 GitHub / jsDelivr 最新版本">${esc('检查更新 · ' + checkSourceLbl)}</button>
+          <button type="button" class="aw-chip" data-aw-open-changelog="1">查看更新公告</button>
+        </span>
+      </div>
+      <div class="aw-ver-card" data-aw-ver-card="1">
+        <div class="aw-ver-row">
+          <span>${esc(verState.wbLine)}</span>
+          <span class="aw-ver-badge ${wbBadgeCls}">${esc(wbBadgeTxt)}</span>
+        </div>
+        <div class="aw-ver-row">
+          <span>${esc(verState.compatLine)}</span>
+          ${compatSwitchTarget ? `<button type="button" class="aw-mod-toggle aw-mod-toggle--on" data-aw-cdn-quick="${esc(compatSwitchTarget.ver)}">${esc(compatSwitchTarget.label)}</button>` : ''}
+        </div>
+        <div class="aw-ver-row" style="opacity:0.86;font-size:10px">
+          <span>${esc(verState.scriptLine)} ｜ 配套世界书：${esc(verState.worldbookTag)}</span>
+          ${latestSwitchTarget ? `<button type="button" class="aw-mod-toggle aw-mod-toggle--on" data-aw-cdn-quick="${esc(latestSwitchTarget.ver)}">${esc(latestSwitchTarget.label)}</button>` : ''}
+        </div>
+        ${wbRep.detailMessage ? `<div class="aw-ver-hint">${esc(wbRep.detailMessage)}</div>` : ''}
       </div>
       <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
         <label style="font-size:10px;opacity:0.8">目标版本</label>
@@ -14037,7 +14646,7 @@ function createMapUiController(host, options) {
           <button type="button" class="aw-chip" data-aw-cdn-resetrepo="1">恢复官方源</button>
         </div>
       </details>
-      <div class="aw-mod-desc" data-aw-cdn-status="1">${esc(UI.cdnStatusMsg || '输入创意工坊目前最新脚本版本号，或以鸽子乐园置顶最新版本号为主（最快同步显示为鸽子乐园）；当前 v' + curVer)}</div>
+      <div class="aw-mod-desc" data-aw-cdn-status="1">${esc(UI.cdnStatusMsg || '输入创意工坊目前最新脚本版本号，或以鸽子乐园置顶最新版本号为主（支持 GitHub/jsDelivr 自动查新与 5 分钟缓存冷却）；当前 v' + curVer)}</div>
     </div>`;
 
     // Collapsible Player Feedback Drawer
@@ -14146,6 +14755,45 @@ function createMapUiController(host, options) {
         renderModulesPop(true);
       };
     }
+    const verCheckBtn = mp.querySelector('[data-aw-ver-check]');
+    if (verCheckBtn) {
+      verCheckBtn.onclick = async ev => {
+        ev.stopPropagation();
+        UI.cdnStatusMsg = '正在检查 GitHub / jsDelivr 最新版本...';
+        renderModulesPop(true);
+        if (typeof opts.checkVersionUpdates === 'function') {
+          try {
+            const st = await opts.checkVersionUpdates(true);
+            UI.cdnStatusMsg = st && st.remoteOk
+              ? `检查完成（${st.remoteSource === 'jsdelivr' ? 'jsDelivr' : 'GitHub'}）：最新前端 ${st.latestFrontend ? st.latestFrontend.tag : 'v' + curVer}，最新世界书 ${st.latestWorldbook ? st.latestWorldbook.wbTag : verState.worldbookTag}`
+              : `版本检查未连接（${(st && st.remoteError) || '请检查网络'}），已保留本地世界书检测`;
+          } catch (e) {
+            UI.cdnStatusMsg = '版本检查失败：' + (e && e.message ? e.message : '网络异常');
+          }
+          renderToolbar();
+          renderModulesPop(true);
+        }
+      };
+    }
+    mp.querySelectorAll('[data-aw-cdn-quick]').forEach(qBtn => {
+      qBtn.onclick = async ev => {
+        ev.stopPropagation();
+        const ver = String(qBtn.getAttribute('data-aw-cdn-quick') || '').trim();
+        const repo = (repoInp ? String(repoInp.value || '').trim() : '') || String(cdnCfg.repo || defaultRepo);
+        if (!ver) return;
+        UI.cdnStatusMsg = `正在从 jsDelivr 热切换至 v${ver}...`;
+        renderModulesPop(true);
+        if (typeof opts.applyCdnUpdate === 'function') {
+          try {
+            const res = await opts.applyCdnUpdate({ enabled: true, repo, targetVersion: ver });
+            UI.cdnStatusMsg = (res && res.message) ? res.message : `已切换至 v${ver}`;
+          } catch (e) {
+            UI.cdnStatusMsg = '切换失败：' + (e && e.message ? e.message : '网络或版本号有误');
+          }
+          renderModulesPop(true);
+        }
+      };
+    });
     const applyCdnBtn = mp.querySelector('[data-aw-cdn-apply]');
     if (applyCdnBtn) {
       applyCdnBtn.onclick = async ev => {
@@ -14436,6 +15084,13 @@ function createMapUiController(host, options) {
       UI.settingsOpen = false;
     }
     const isCollapsed = Boolean(UI.toolbarCollapsed);
+    const verState = readVersionState();
+    const dotTitle = verState.showRedDot && verState.reasons && verState.reasons.length
+      ? verState.reasons.join(' · ')
+      : '有可用更新或世界书版本异常';
+    const redDotHtml = verState.showRedDot
+      ? `<span class="aw-red-dot" data-aw-red-dot="1" title="${esc(dotTitle)}"></span>`
+      : '';
     let html = '';
 
     if (UI.modMapView && !UI.forecastMode && UI.showCornerBadge && snap && snap.location) {
@@ -14464,14 +15119,14 @@ function createMapUiController(host, options) {
         html += `<button type="button" class="aw-btn aw-btn--mini ${UI.settingsOpen ? 'aw-btn--active' : ''}" data-aw-act="toggle-settings" title="调节城市地标显示、窗口宽窄、字号与渲染档位">调节</button>`;
       }
 
-      html += `<button type="button" class="aw-btn aw-btn--mini aw-btn--master ${UI.modulesOpen ? 'aw-btn--active' : ''}" data-aw-act="toggle-modules" title="前端模块总控">总控</button>`;
+      html += `<button type="button" class="aw-btn aw-btn--mini aw-btn--master ${UI.modulesOpen ? 'aw-btn--active' : ''}" data-aw-act="toggle-modules" title="前端模块总控">总控${redDotHtml}</button>`;
     }
 
     if (UI.modMapView) {
       html += `<button type="button" class="aw-btn ${UI.forecastMode ? 'aw-btn--active' : ''}" data-aw-act="toggle-mode"><span>${UI.forecastMode ? '返回地图' : '天象预报'}</span></button>`;
     }
 
-    html += `<button type="button" class="aw-btn aw-btn--mini aw-btn--fold ${!isCollapsed ? 'aw-btn--active' : ''}" data-aw-act="toggle-tb-fold" title="${isCollapsed ? '展开图鉴、子区、调节与总控' : '收起右上角工具栏'}">${isCollapsed ? '天象 ▾' : '收起 ▴'}</button>`;
+    html += `<button type="button" class="aw-btn aw-btn--mini aw-btn--fold ${!isCollapsed ? 'aw-btn--active' : ''}" data-aw-act="toggle-tb-fold" title="${isCollapsed ? '展开图鉴、子区、调节与总控' : '收起右上角工具栏'}">${isCollapsed ? `天象 ▾${redDotHtml}` : '收起 ▴'}</button>`;
 
     if (tb._awLastHtml === html) return;
     tb._awLastHtml = html;
@@ -14484,10 +15139,14 @@ function createMapUiController(host, options) {
         if (act === 'toggle-tb-fold') {
           UI.toolbarCollapsed = !UI.toolbarCollapsed;
           savePrefs();
+          if (!UI.toolbarCollapsed) triggerSilentVersionCheck(false);
           renderAll(true);
         } else if (act === 'toggle-modules') {
           const nextOpen = !UI.modulesOpen;
-          if (nextOpen) closeOtherPanels('modules');
+          if (nextOpen) {
+            closeOtherPanels('modules');
+            triggerSilentVersionCheck(false);
+          }
           UI.modulesOpen = nextOpen;
           renderAll(true);
         } else if (act === 'toggle-mode') {
@@ -17282,7 +17941,6 @@ const SEED_KEY = 'astaria_weather_seed';
 const ETERNAL_MODE_KEY = 'astaria_weather_eternal_mode';
 const AUTO_RELOAD_VER_KEY = '__astaria_weather_auto_reloaded_ver__';
 const CDN_CFG_KEY = '__astaria_weather_cdn_cfg__';
-const SCRIPT_VERSION = '1.5.5';
 const DEFAULT_CDN_REPO = 'danxiaoniao-glitch/danhuang-astaria-weather';
 const JSDELIVR_HOSTS = ['cdn.jsdelivr.net', 'testingcf.jsdelivr.net'];
 const EXTENDED_JSDELIVR_HOSTS = ['testingcf.jsdelivr.net', 'fastly.jsdelivr.net', 'gcore.jsdelivr.net', 'cdn.jsdelivr.net'];
@@ -17725,7 +18383,10 @@ function bootAstariaWeather(host) {
     ackedPurpleTurnKey: '',
     pendingPurpleGlow: false,
     busy: false,
-    queuedSync: null
+    queuedSync: null,
+    bridgeResult: null,
+    remoteUpdateReport: null,
+    remoteCheckPromise: null
   };
   let worldbookReport = null;
   let lastWorldbookLog = '';
@@ -17864,10 +18525,50 @@ function bootAstariaWeather(host) {
     const now = Date.now();
     if (!force && STATE.lastScanAt && now - STATE.lastScanAt < 8000) return STATE.catalog;
     try {
-      STATE.catalog = await scanActiveWorldbooks(h, reportWorldbooks);
+      STATE.catalog = await scanActiveWorldbooks(h, {
+        onScanReport: reportWorldbooks,
+        bridgeResult: STATE.bridgeResult,
+        scriptVersion: SCRIPT_VERSION,
+        worldbookVersion: WORLDBOOK_VERSION
+      });
       STATE.lastScanAt = now;
     } catch (e) { /* keep previous */ }
     return STATE.catalog;
+  }
+
+  function getVersionState() {
+    return evaluateUpdateState({
+      scriptVersion: SCRIPT_VERSION,
+      worldbookVersion: WORLDBOOK_VERSION,
+      wbReport: STATE.catalog && STATE.catalog.worldbookMeta,
+      remoteReport: STATE.remoteUpdateReport
+    });
+  }
+
+  function checkVersionUpdates(force) {
+    if (!force && STATE.remoteCheckPromise) return STATE.remoteCheckPromise;
+    const cdnCfg = loadCdnConfig(h);
+    const repo = (cdnCfg && cdnCfg.repo) || DEFAULT_CDN_REPO;
+    const browserFetch = (typeof fetch === 'function' && !(typeof globalThis !== 'undefined' && globalThis.__ASTARIA_WEATHER_TEST__))
+      ? fetch.bind(globalThis)
+      : null;
+    const fetcher = readHostProp(rawHost, 'fetch') || readHostProp(TOP, 'fetch') || browserFetch;
+    const p = fetchRemoteVersionTags({
+      repo,
+      force: Boolean(force),
+      storage: getStorageSafe(h),
+      fetcher
+    }).then(res => {
+      STATE.remoteUpdateReport = res;
+      if (STATE.uiCtrl && typeof STATE.uiCtrl.notifyUpdated === 'function') {
+        STATE.uiCtrl.notifyUpdated();
+      }
+      return getVersionState();
+    }).catch(() => getVersionState()).finally(() => {
+      if (STATE.remoteCheckPromise === p) STATE.remoteCheckPromise = null;
+    });
+    STATE.remoteCheckPromise = p;
+    return p;
   }
 
   function readChatSlice(msgId) {
@@ -18094,7 +18795,7 @@ function bootAstariaWeather(host) {
   }
 
   async function init() {
-    try { await ensureWeatherBridgeWorldbook(h); } catch (e) { log('初始化 ensureWeatherBridgeWorldbook 失败：', e); }
+    try { STATE.bridgeResult = await ensureWeatherBridgeWorldbook(h); } catch (e) { log('初始化 ensureWeatherBridgeWorldbook 失败：', e); }
     if (TOP.__astariaActiveToken !== instanceToken) return;
     try { await syncLatest(true); } catch (e) { log('初始化 syncLatest 失败：', e); }
     if (TOP.__astariaActiveToken !== instanceToken) return;
@@ -18114,6 +18815,7 @@ function bootAstariaWeather(host) {
       log('初始化 textFloatCtrl.start 失败：', e);
     }
     STATE.booted = true;
+    Promise.resolve(checkVersionUpdates(false)).catch(() => {});
 
     const editionLabel = (typeof ASTARIA_EDITION !== 'undefined' && ASTARIA_EDITION === 'dev') ? ' [开发版]' : '';
     log(`阿斯塔利亚 · 世界天象预报${editionLabel} v${SCRIPT_VERSION}（作者：蛋黄鸟派）已启动，已扫描启用天象条目：` + STATE.catalog.enabled.length);
@@ -18259,8 +18961,11 @@ function bootAstariaWeather(host) {
         if (STATE.memoBookCtrl) STATE.memoBookCtrl.closeBook();
       },
       scriptVersion: SCRIPT_VERSION,
+      worldbookVersion: WORLDBOOK_VERSION,
       defaultCdnRepo: DEFAULT_CDN_REPO,
       getCdnConfig: () => loadCdnConfig(h),
+      getVersionState,
+      checkVersionUpdates: (force) => checkVersionUpdates(force),
       applyCdnUpdate: async (patch) => {
         const nextCfg = saveCdnConfig(h, patch);
         return fetchAndRunCdnBundle(h, nextCfg);
@@ -18340,6 +19045,8 @@ function bootAstariaWeather(host) {
     try {
       TOP.__astariaWeatherDiag = () => ({
         version: SCRIPT_VERSION,
+        worldbookVersion: WORLDBOOK_VERSION,
+        versionState: getVersionState(),
         apiSources: getApiSources(),
         worldbookScan: worldbookReport,
         cdn: cdnReport,

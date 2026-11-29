@@ -4,6 +4,7 @@
 //   预报简介 / 天象层级 / 气象图标 / 适用大区 / 触发时段 / 适用月份
 
 const { REGIONS, SUBREGION_BY_ID } = require('./regions');
+const { inspectWorldbookCompatibility } = require('./versioning');
 
 const META_SKIP_NAMES = new Set([
   '世界天象总览',
@@ -376,7 +377,7 @@ function inferIconKey(name, tier, explicitIcon) {
 /**
  * Parse an array of World Info entries into structured weather definitions.
  */
-function parseLoreEntries(rawEntries) {
+function parseLoreEntries(rawEntries, opts) {
   const list = Array.isArray(rawEntries) ? rawEntries : Object.values(rawEntries || {});
   const items = [];
   const byName = {};
@@ -391,7 +392,8 @@ function parseLoreEntries(rawEntries) {
 
     const categoryTag = m[1];
     const name = m[2].trim();
-    if (META_SKIP_NAMES.has(name)) continue;
+    const metaBaseName = name.replace(/\s+v?\d+\.\d+\.\d+$/i, '').trim();
+    if (META_SKIP_NAMES.has(name) || META_SKIP_NAMES.has(metaBaseName)) continue;
 
     const explicitTier = extractField(content, ['天象层级', '气象层级']);
     const tier = inferTier(name, categoryTag, content, explicitTier);
@@ -448,10 +450,12 @@ function parseLoreEntries(rawEntries) {
   }
 
   const enabled = Object.values(byName).filter(x => !x.disabled);
+  const worldbookMeta = inspectWorldbookCompatibility(list, opts);
   return {
     all: items,
     byName,
     enabled,
+    worldbookMeta,
     enabledByTier: {
       region: enabled.filter(x => x.tier === 'region'),
       micro: enabled.filter(x => x.tier === 'micro'),
@@ -468,8 +472,12 @@ function parseLoreEntries(rawEntries) {
  * Browser/TavernHelper runtime loader: collects all entries across character primary/additional,
  * chat, and global worldbooks using TavernHelper APIs.
  */
-async function scanActiveWorldbooks(host, onScanReport) {
+async function scanActiveWorldbooks(host, onScanReportOrOpts) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const scanOpts = typeof onScanReportOrOpts === 'function'
+    ? { onScanReport: onScanReportOrOpts }
+    : (onScanReportOrOpts || {});
+  const onScanReport = scanOpts.onScanReport;
   const resolve = name => {
     let helper;
     try {
@@ -533,7 +541,11 @@ async function scanActiveWorldbooks(host, onScanReport) {
       books.push({ name: wbName, status: 'read_failed', error: e?.message });
     }
   }
-  const catalog = parseLoreEntries(allEntries);
+  const catalog = parseLoreEntries(allEntries, {
+    bridgeResult: scanOpts.bridgeResult,
+    scriptVersion: scanOpts.scriptVersion,
+    worldbookVersion: scanOpts.worldbookVersion
+  });
   report({
     status: 'completed', books, rawEntryCount: allEntries.length, totalCount: catalog.all.length,
     enabledCount: catalog.enabled.length, firstEnabledNames: catalog.enabled.slice(0, 5).map(entry => entry.name)

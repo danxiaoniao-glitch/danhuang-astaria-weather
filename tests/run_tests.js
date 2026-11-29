@@ -6,6 +6,11 @@ const vm = require('vm');
 const { parseWorldTime, addDays, getCelestialState } = require('../src/calendar');
 const { REGIONS, mapDisasterToRegions, resolveLocation, getSubRegionsForRegion } = require('../src/regions');
 const { parseLoreEntries, findBracketedLoreTerms, parseBracketPair } = require('../src/loreScanner');
+const {
+  SCRIPT_VERSION, WORLDBOOK_VERSION, REMOTE_TAGS_CACHE_KEY, REMOTE_TAGS_CACHE_TTL_MS,
+  parseSemVer, compareSemVer, deriveWorldbookVersion, resolveRemoteVersionsFromTags,
+  inspectWorldbookCompatibility, fetchRemoteVersionTags, evaluateUpdateState
+} = require('../src/versioning');
 const { computeWorldWeather, computeRegionSubRegions, matchEntryCondition, detectEternalNight, extractChasedPhenomena, extractAscensionState, detectWeatherMageAffinity, parseNarrativeWeatherSync, evaluateEntryRadar, resolvePhenomenonBaseOverride, resolveDisplayMoistLabel, evaluateRegionCandidates } = require('../src/engine');
 const { buildTavernWorldbookEntry } = require('../src/devEditor');
 const { buildPromptText, buildPromptResult, formatWeatherLoreForPrompt, loadCodex, recordCodexFromSnapshot, loadMemoBook, exportMemoDiaryText, importMemoDiaryText, toggleMemoPin, renameMemoGroup, upsertMemoSticker, removeMemoSticker, tearMemoPage, claimInboxPaper, dismissInboxPaper, clearInboxPapers, applyMemoCodexSync, loadFavoriteMemes, addFavoriteMeme, removeFavoriteMeme, listMemoVaultSnapshots, saveMemoVaultSnapshot, loadMemoShare, setMemoShare, clearMemoShare, toggleChasePin, loadBlacklist, toggleBlacklist, clearBlacklist, loadMutedPool, toggleMutedPool, clearMutedPool, loadPoolPolicy, savePoolPolicy, loadRealismMode, saveRealismMode, loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief, loadSubRegionBrief, saveSubRegionBrief, getRealismTokenStats, extractNarrativeBodyForCodex, saveWeatherToChat } = require('../src/bridge');
@@ -1635,7 +1640,7 @@ function makeFloatBootFixture({ inline = false, failInitialSync = false, reasoni
       }
     });
   }
-  const storage = new Map([['__astaria_weather_auto_reloaded_ver__', '1.5.5']]);
+  const storage = new Map([['__astaria_weather_auto_reloaded_ver__', '1.6.0']]);
   const api = {
     getVariables({ type }) {
       return type === 'chat' ? variables : { stat_data: { 世界: {
@@ -1758,7 +1763,7 @@ test('Auto-reload triggers once 5s after first enabling script (naming 蛋黄鸟
     setTimeout(() => {
       try {
         assert.strictEqual(reloadCount, 1, 'Triggers reload once after countdown completes');
-        assert.strictEqual(ls.getItem('__astaria_weather_auto_reloaded_ver__'), '1.5.5', 'Persists version flag before reload');
+        assert.strictEqual(ls.getItem('__astaria_weather_auto_reloaded_ver__'), '1.6.0', 'Persists version flag before reload');
         const res2 = scheduleInitialAutoReload(mockHost, { seconds: 5, stepMs: 12 });
         assert.strictEqual(res2.scheduled, false);
         assert.strictEqual(res2.reason, 'already_reloaded', 'Subsequent boot after reload never loops');
@@ -3784,8 +3789,9 @@ test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Pu
   const upgLs = { getItem: k => upgStore[k] || null, setItem: (k, v) => { upgStore[k] = String(v); }, removeItem: k => { delete upgStore[k]; } };
   let briefToggledTo = null;
   const upgCtrl = createMapUiController({ document: evDoc, localStorage: upgLs }, {
-    scriptVersion: '1.5.5',
-    getCdnConfig: () => ({ enabled: false, repo: 'danxiaoniao-glitch/danhuang-astaria-weather', targetVersion: '1.5.5' }),
+    scriptVersion: '1.6.0',
+    worldbookVersion: '1.6.0',
+    getCdnConfig: () => ({ enabled: false, repo: 'danxiaoniao-glitch/danhuang-astaria-weather', targetVersion: '1.6.0' }),
     getRealismMode: () => 'atmosphere',
     getWeatherBracket: () => '『』',
     getContinentBrief: () => loadContinentBrief(bHost),
@@ -3796,13 +3802,13 @@ test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Pu
   upgCtrl.UI.modulesPop = mkEl3('div', evDoc);
   upgCtrl.UI.modulesOpen = true;
   upgCtrl.renderModulesPop(true);
-  assert.ok(upgCtrl.UI.modulesPop.innerHTML.includes('运行 v1.5.5') && !upgCtrl.UI.modulesPop.innerHTML.includes('尊位冠冕横幅') && upgCtrl.UI.modulesPop.innerHTML.includes('鸽子乐园') && upgCtrl.UI.modulesPop.innerHTML.includes('附带全大陆14区简况') && upgCtrl.UI.modulesPop.innerHTML.includes('附带本大区子区实况') && upgCtrl.UI.modulesPop.innerHTML.includes('data-aw-resize="modules"') && upgCtrl.UI.modulesPop.innerHTML.includes('aw-mod-details'), 'Cloud updater displays live running v1.5.5 header, removes sovereign toggle, keeps subRegion brief toggle, 鸽子乐园 guidance, resize grip & collapsible details');
+  assert.ok(upgCtrl.UI.modulesPop.innerHTML.includes('运行 v1.6.0') && !upgCtrl.UI.modulesPop.innerHTML.includes('尊位冠冕横幅') && upgCtrl.UI.modulesPop.innerHTML.includes('鸽子乐园') && upgCtrl.UI.modulesPop.innerHTML.includes('附带全大陆14区简况') && upgCtrl.UI.modulesPop.innerHTML.includes('附带本大区子区实况') && upgCtrl.UI.modulesPop.innerHTML.includes('data-aw-resize="modules"') && upgCtrl.UI.modulesPop.innerHTML.includes('aw-mod-details'), 'Cloud updater displays live running v1.6.0 header, removes sovereign toggle, keeps subRegion brief toggle, 鸽子乐园 guidance, resize grip & collapsible details');
   upgCtrl.UI.modulesPop.querySelector('[data-aw-cbrief]').onclick({ stopPropagation() {} });
   assert.strictEqual(briefToggledTo, false, 'Clicking 14-region brief toggle switches it off');
   upgCtrl.UI.modulesPop.querySelector('[data-aw-open-changelog]').onclick({ stopPropagation() {} });
   const clUpd = evDoc.getElementById('__aw_changelog_modal__');
-  assert.ok(clUpd && ['v1.5.5', 'v1.5.4', 'v1.5.3 极简回归重构', '日常Token不足1000', '思维链', '鸽子乐园'].every(text => clUpd.innerHTML.includes(text)), 'Changelog sync adds v1.5.5 and preserves previous entries');
-  assert.ok(clUpd.innerHTML.indexOf('v1.5.5') < clUpd.innerHTML.indexOf('v1.5.4') && clUpd.innerHTML.indexOf('v1.5.4') < clUpd.innerHTML.indexOf('v1.5.3 极简回归重构'), 'Recent changelog versions are in reverse chronological order');
+  assert.ok(clUpd && ['v1.6.0', 'v1.5.5', 'v1.5.4', 'v1.5.3 极简回归重构', '日常Token不足1000', '思维链', '鸽子乐园'].every(text => clUpd.innerHTML.includes(text)), 'Changelog sync adds v1.6.0 and preserves previous entries');
+  assert.ok(clUpd.innerHTML.indexOf('v1.6.0') < clUpd.innerHTML.indexOf('v1.5.5') && clUpd.innerHTML.indexOf('v1.5.5') < clUpd.innerHTML.indexOf('v1.5.4') && clUpd.innerHTML.indexOf('v1.5.4') < clUpd.innerHTML.indexOf('v1.5.3 极简回归重构'), 'Recent changelog versions are in reverse chronological order');
   assert.ok(upgStore['__astaria_weather_changelog_prev__'].includes('v1.3.3 旧缓存公告'), 'Backs up previous cached changelog for restore');
 
   // 6. Verify v1.5.3 Sovereign pill renders compact single-line inside bottom-left astroBar ONLY when ascension.active is true
@@ -4440,7 +4446,7 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   }
-  assert.ok(loaderJson.content.includes("const DEFAULT_VER = '1.5.5';"), 'Cloud loader targets v1.5.5');
+  assert.ok(loaderJson.content.includes("const DEFAULT_VER = '1.6.0';"), 'Cloud loader targets v1.6.0');
 
   const testCat = parseLoreEntries([
     { comment: '[DLC][天气][生之雨]', enabled: true, content: '元素天象-生之雨:\n  适用大区: 奥古斯提姆帝国\n  预报简介: 翡翠微光雨丝洒落。\n  景象: 细密温软的雨丝斜斜洒下。' },
@@ -4454,7 +4460,7 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
     loreCatalog: testCat,
     statData: { 主角: { 生命层级: '第三层级/高阶', 登神长阶: { 是否开启: false } } }
   });
-  assert.strictEqual(snapTier3.version, '1.5.5', 'Engine snapshot emits version 1.5.5');
+  assert.strictEqual(snapTier3.version, '1.6.0', 'Engine snapshot emits version 1.6.0');
   assert.strictEqual(snapTier3.ascension.active, false, 'Tier 3 protagonist has ascension.active = false');
 
   const snapTier6 = computeWorldWeather({
@@ -4950,6 +4956,215 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   await new Promise(r => setTimeout(r, 10));
   assert.strictEqual(chasedSet.has('生之雨'), false, 'Unified seg 常态 resets weight to normal in one tap');
   ctrlFresh.destroy();
+});
+
+test('v1.6.0: Three-part SemVer compatibility, worldbook anomaly detection, GitHub->jsDelivr 5m cache & red-dot alerts', async () => {
+  assert.strictEqual(SCRIPT_VERSION, '1.6.0');
+  assert.strictEqual(WORLDBOOK_VERSION, '1.6.0');
+  assert.strictEqual(deriveWorldbookVersion('1.6.4'), '1.6.0');
+  assert.strictEqual(compareSemVer('v1.10.0', 'v1.6.0'), 1);
+
+  // 1. Tag list resolution filters out beta/short tags and computes latest & branch-compatible frontend
+  const resolved12 = resolveRemoteVersionsFromTags(
+    ['v1.1', 'v1.5.5beta', 'v1.2.0', 'v1.2.3', 'v1.3.0', 'v1.3.1', 'v1.2.1'],
+    '1.2.0'
+  );
+  assert.strictEqual(resolved12.latestFrontend.tag, 'v1.3.1');
+  assert.strictEqual(resolved12.latestWorldbook.wbTag, 'v1.3.0');
+  assert.strictEqual(resolved12.compatibleFrontend.tag, 'v1.2.3');
+
+  // 2. Actual repository worldbook parses cleanly as matched v1.6.0
+  const wbJson = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'worldbooks', '[DLC][拓展][世界天象拓展].json'), 'utf8'));
+  const wbCat = parseLoreEntries(wbJson.entries, { scriptVersion: '1.6.0', worldbookVersion: '1.6.0' });
+  assert.strictEqual(wbCat.worldbookMeta.status, 'matched');
+  assert.strictEqual(wbCat.worldbookMeta.installedWorldbookTag, 'v1.6.0');
+  assert.ok(wbCat.enabled.length >= 100, 'Repository worldbook lore entries remain intact after v1.6.0 annotation');
+
+  // 3. Version mismatch directions & anomalies
+  const mkOv = (comment, content, disable = false) => ({ comment, content, disable });
+  const mkLore = (name = '流星雨', disable = false) => ({ comment: `[DLC][天气][${name}]`, content: '自然天象-流星雨:\n  景象: 星落。', disable });
+  const mkBridge = (disable = false) => ({ comment: '前端天象同步注入', _world: '阿斯塔利亚天象同步', content: '<%- "" _%>', disable });
+
+  // 3a. Worldbook < Script (v1.5.0 vs v1.6.0)
+  const wbOld = inspectWorldbookCompatibility([
+    mkOv('[DLC][天气][世界天象总览] v1.5.0', '// @version v1.5.0\n总览'),
+    mkLore(),
+    mkBridge()
+  ], { scriptVersion: '1.6.0', worldbookVersion: '1.6.0' });
+  assert.strictEqual(wbOld.status, 'wb_outdated');
+  assert.ok(wbOld.detailMessage.includes('v1.6.0'));
+
+  // 3b. Worldbook > Script (v1.7.0 vs v1.6.0) -> must advise updating script, NEVER downgrading worldbook
+  const wbNew = inspectWorldbookCompatibility([
+    mkOv('[DLC][天气][世界天象总览] v1.7.0', '// @version v1.7.0\n总览'),
+    mkLore(),
+    mkBridge()
+  ], { scriptVersion: '1.6.0', worldbookVersion: '1.6.0' });
+  assert.strictEqual(wbNew.status, 'script_outdated');
+  assert.ok(wbNew.detailMessage.includes('脚本版本偏低') && wbNew.detailMessage.includes('v1.7.x') && !wbNew.detailMessage.includes('降级'));
+
+  // 3c. Missing / Disabled / Partial / Conflict
+  assert.strictEqual(inspectWorldbookCompatibility([]).status, 'wb_missing');
+  assert.strictEqual(inspectWorldbookCompatibility([mkOv('[DLC][天气][世界天象总览]', '// @version v1.6.0', true), mkLore('流星雨', true)]).status, 'wb_disabled');
+  assert.strictEqual(inspectWorldbookCompatibility([mkOv('[DLC][天气][世界天象总览]', '// @version v1.6.0'), mkLore('流星雨', true)]).status, 'wb_partial_disabled');
+  assert.strictEqual(inspectWorldbookCompatibility([mkOv('[DLC][天气][世界天象总览]', '// @version v1.6.0'), mkLore(), mkBridge(true)]).status, 'wb_partial_disabled');
+  assert.strictEqual(inspectWorldbookCompatibility([
+    mkOv('[DLC][天气][世界天象总览] v1.5.0', '// @version v1.5.0'),
+    mkOv('[DLC][天气][世界天象总览] v1.6.0', '// @version v1.6.0'),
+    mkLore()
+  ]).status, 'wb_conflict');
+
+  // 4. GitHub Tags API -> jsDelivr fallback & 5-minute local cache cooldown
+  const tagStore = {};
+  const tagLs = { getItem: k => tagStore[k] ?? null, setItem: (k, v) => { tagStore[k] = String(v); } };
+  let curNow = 1000000;
+  let calls = [];
+  const ghPrimary = await fetchRemoteVersionTags({
+    repo: 'danxiaoniao-glitch/danhuang-astaria-weather',
+    storage: tagLs,
+    now: () => curNow,
+    fetcher: async (url) => {
+      calls.push(url);
+      return { ok: true, async json() { return [{ name: 'v1.6.0' }, { name: 'v1.6.1' }]; } };
+    }
+  });
+  assert.strictEqual(ghPrimary.ok, true);
+  assert.strictEqual(ghPrimary.source, 'github');
+  assert.strictEqual(calls.length, 1);
+
+  curNow += 60 * 1000; // 1 min later -> cache hit
+  const cachedHit = await fetchRemoteVersionTags({
+    repo: 'danxiaoniao-glitch/danhuang-astaria-weather',
+    storage: tagLs,
+    now: () => curNow,
+    fetcher: async () => { throw new Error('should use cache'); }
+  });
+  assert.strictEqual(cachedHit.ok, true);
+  assert.strictEqual(cachedHit.fromCache, true);
+
+  curNow += REMOTE_TAGS_CACHE_TTL_MS + 1000; // Past 5-min TTL -> GitHub fails -> jsDelivr fallback succeeds
+  const fallbackUrls = [];
+  const jsdRes = await fetchRemoteVersionTags({
+    repo: 'danxiaoniao-glitch/danhuang-astaria-weather',
+    storage: tagLs,
+    now: () => curNow,
+    fetcher: async (url) => {
+      fallbackUrls.push(url);
+      if (url.includes('api.github.com')) return { ok: false, status: 403 };
+      return { ok: true, async json() { return { versions: ['1.6.0', '1.6.2'] }; } };
+    }
+  });
+  assert.strictEqual(jsdRes.ok, true);
+  assert.strictEqual(jsdRes.source, 'jsdelivr');
+  assert.strictEqual(fallbackUrls.length, 2);
+
+  // 5. Evaluate update alert + UI red-dot rendering (collapsed fold dot & expanded master dot)
+  const cleanState = evaluateUpdateState({
+    scriptVersion: '1.6.0',
+    worldbookVersion: '1.6.0',
+    wbReport: wbCat.worldbookMeta,
+    remoteReport: { ok: true, source: 'github', tags: ['v1.6.0'], checkedAt: curNow }
+  });
+  assert.strictEqual(cleanState.showRedDot, false);
+
+  const updateState = evaluateUpdateState({
+    scriptVersion: '1.6.0',
+    worldbookVersion: '1.6.0',
+    wbReport: wbCat.worldbookMeta,
+    remoteReport: jsdRes
+  });
+  assert.strictEqual(updateState.showRedDot, true);
+  assert.strictEqual(updateState.hasCompatibleUpdate, true);
+  assert.strictEqual(updateState.compatibleFrontend.tag, 'v1.6.2');
+
+  const mkUiDoc = () => {
+    const mk = tag => {
+      const n = {
+        nodeType: 1, tagName: tag.toUpperCase(), style: {}, dataset: {}, attributes: {}, childNodes: [], children: [],
+        _ih: '',
+        classList: { _s: new Set(), add(c) { this._s.add(c); }, remove(c) { this._s.delete(c); }, contains(c) { return this._s.has(c); } },
+        setAttribute(k, v) { this.attributes[k] = String(v); if (k === 'class') this.classList._s = new Set(String(v).split(/\s+/).filter(Boolean)); },
+        getAttribute(k) { return this.attributes[k] ?? null; },
+        appendChild(c) { c.parentElement = n; c.parentNode = n; n.childNodes.push(c); n.children.push(c); return c; },
+        remove() { if (n.parentElement) n.parentElement.children = n.parentElement.children.filter(x => x !== n); },
+        querySelectorAll(sel) {
+          const out = [];
+          const mEq = /^\[([^=\]]+)="([^"]*)"\]$/.exec(sel);
+          const mHas = /^\[([^=\]]+)\]$/.exec(sel);
+          const hit = x => {
+            if (mEq) return x.attributes[mEq[1]] === mEq[2];
+            if (mHas) return x.attributes[mHas[1]] != null;
+            return false;
+          };
+          const walk = x => { for (const c of x.children || []) { if (hit(c)) out.push(c); walk(c); } };
+          walk(n);
+          return out;
+        },
+        querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+      };
+      Object.defineProperty(n, 'innerHTML', {
+        get() { return this._ih; },
+        set(v) {
+          this._ih = String(v || '');
+          this.children = [];
+          const actMatches = [...this._ih.matchAll(/data-aw-act="([^"]+)"/g)];
+          actMatches.forEach(m => {
+            const b = mk('button');
+            b.setAttribute('data-aw-act', m[1]);
+            this.appendChild(b);
+          });
+          if (this._ih.includes('data-aw-red-dot="1"')) {
+            const rd = mk('span');
+            rd.setAttribute('data-aw-red-dot', '1');
+            this.appendChild(rd);
+          }
+          const qm = /data-aw-cdn-quick="([^"]+)"/.exec(this._ih);
+          if (qm) {
+            const qb = mk('button');
+            qb.setAttribute('data-aw-cdn-quick', qm[1]);
+            this.appendChild(qb);
+          }
+        }
+      });
+      return n;
+    };
+    const doc = { createElement: t => mk(t), getElementById: () => null, head: mk('head'), body: mk('body') };
+    return { doc, mk };
+  };
+  const { doc: rdDoc, mk: rdMk } = mkUiDoc();
+  let curVerState = cleanState;
+  let switchedTo = '';
+  let silentChecks = 0;
+  const rdCtrl = createMapUiController({ document: rdDoc, localStorage: tagLs }, {
+    scriptVersion: '1.6.0',
+    worldbookVersion: '1.6.0',
+    getVersionState: () => curVerState,
+    checkVersionUpdates: async () => { silentChecks += 1; curVerState = updateState; return curVerState; },
+    applyCdnUpdate: async patch => { switchedTo = patch.targetVersion; return { ok: true, message: `已切换 ${patch.targetVersion}` }; }
+  });
+  rdCtrl.UI.doc = rdDoc;
+  rdCtrl.UI.toolbar = rdMk('div');
+  rdCtrl.UI.modulesPop = rdMk('div');
+  rdCtrl.renderAll(true);
+  assert.strictEqual(rdCtrl.UI.toolbar.querySelectorAll('[data-aw-red-dot]').length, 0, 'Red dot hidden when matched and latest');
+
+  curVerState = updateState;
+  rdCtrl.renderAll(true);
+  assert.ok(rdCtrl.UI.toolbar.innerHTML.includes('天象 ▾<span class="aw-red-dot"'), 'Collapsed fold button shows red dot when update exists');
+
+  // Expand toolbar -> 总控 shows red dot; open 总控 -> concise 3-line panel + quick-switch button
+  rdCtrl.UI.toolbar.querySelector('[data-aw-act="toggle-tb-fold"]').onclick({ stopPropagation() {} });
+  assert.ok(rdCtrl.UI.toolbar.innerHTML.includes('总控<span class="aw-red-dot"'), 'Expanded 总控 button shows red dot');
+  assert.ok(silentChecks >= 1, 'Expanding toolbar triggers silent background update check');
+
+  rdCtrl.UI.toolbar.querySelector('[data-aw-act="toggle-modules"]').onclick({ stopPropagation() {} });
+  assert.ok(rdCtrl.UI.modulesPop.innerHTML.includes('当前世界书：v1.6.0（最新：v1.6.0）') && rdCtrl.UI.modulesPop.innerHTML.includes('✓ 与脚本匹配'));
+  assert.ok(rdCtrl.UI.modulesPop.innerHTML.includes('适配当前最新前端：v1.6.2（可更新）'));
+  assert.ok(rdCtrl.UI.modulesPop.innerHTML.includes('当前脚本：v1.6.0 ｜ 最新前端：v1.6.2'));
+  const qSwitch = rdCtrl.UI.modulesPop.querySelector('[data-aw-cdn-quick]');
+  assert.ok(qSwitch && qSwitch.getAttribute('data-aw-cdn-quick') === '1.6.2', 'Renders quick-switch button for v1.6.2');
+  await qSwitch.onclick({ stopPropagation() {} });
+  assert.strictEqual(switchedTo, '1.6.2', 'Quick-switch triggers hot update to compatible v1.6.2');
 });
 
 runAll();

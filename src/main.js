@@ -1,6 +1,9 @@
 // Main TavernHelper Orchestrator for Astaria World Weather & Celestial Forecast
 
 const { scanActiveWorldbooks, parseLoreEntries } = require('./loreScanner');
+const {
+  SCRIPT_VERSION, WORLDBOOK_VERSION, fetchRemoteVersionTags, evaluateUpdateState
+} = require('./versioning');
 const { computeWorldWeather, computeRegionSubRegions, extractChasedPhenomena } = require('./engine');
 const {
   saveWeatherToChat, ensureWeatherBridgeWorldbook, loadCodex, recordCodexFromSnapshot,
@@ -20,7 +23,6 @@ const SEED_KEY = 'astaria_weather_seed';
 const ETERNAL_MODE_KEY = 'astaria_weather_eternal_mode';
 const AUTO_RELOAD_VER_KEY = '__astaria_weather_auto_reloaded_ver__';
 const CDN_CFG_KEY = '__astaria_weather_cdn_cfg__';
-const SCRIPT_VERSION = '1.5.5';
 const DEFAULT_CDN_REPO = 'danxiaoniao-glitch/danhuang-astaria-weather';
 const JSDELIVR_HOSTS = ['cdn.jsdelivr.net', 'testingcf.jsdelivr.net'];
 const EXTENDED_JSDELIVR_HOSTS = ['testingcf.jsdelivr.net', 'fastly.jsdelivr.net', 'gcore.jsdelivr.net', 'cdn.jsdelivr.net'];
@@ -463,7 +465,10 @@ function bootAstariaWeather(host) {
     ackedPurpleTurnKey: '',
     pendingPurpleGlow: false,
     busy: false,
-    queuedSync: null
+    queuedSync: null,
+    bridgeResult: null,
+    remoteUpdateReport: null,
+    remoteCheckPromise: null
   };
   let worldbookReport = null;
   let lastWorldbookLog = '';
@@ -602,10 +607,50 @@ function bootAstariaWeather(host) {
     const now = Date.now();
     if (!force && STATE.lastScanAt && now - STATE.lastScanAt < 8000) return STATE.catalog;
     try {
-      STATE.catalog = await scanActiveWorldbooks(h, reportWorldbooks);
+      STATE.catalog = await scanActiveWorldbooks(h, {
+        onScanReport: reportWorldbooks,
+        bridgeResult: STATE.bridgeResult,
+        scriptVersion: SCRIPT_VERSION,
+        worldbookVersion: WORLDBOOK_VERSION
+      });
       STATE.lastScanAt = now;
     } catch (e) { /* keep previous */ }
     return STATE.catalog;
+  }
+
+  function getVersionState() {
+    return evaluateUpdateState({
+      scriptVersion: SCRIPT_VERSION,
+      worldbookVersion: WORLDBOOK_VERSION,
+      wbReport: STATE.catalog && STATE.catalog.worldbookMeta,
+      remoteReport: STATE.remoteUpdateReport
+    });
+  }
+
+  function checkVersionUpdates(force) {
+    if (!force && STATE.remoteCheckPromise) return STATE.remoteCheckPromise;
+    const cdnCfg = loadCdnConfig(h);
+    const repo = (cdnCfg && cdnCfg.repo) || DEFAULT_CDN_REPO;
+    const browserFetch = (typeof fetch === 'function' && !(typeof globalThis !== 'undefined' && globalThis.__ASTARIA_WEATHER_TEST__))
+      ? fetch.bind(globalThis)
+      : null;
+    const fetcher = readHostProp(rawHost, 'fetch') || readHostProp(TOP, 'fetch') || browserFetch;
+    const p = fetchRemoteVersionTags({
+      repo,
+      force: Boolean(force),
+      storage: getStorageSafe(h),
+      fetcher
+    }).then(res => {
+      STATE.remoteUpdateReport = res;
+      if (STATE.uiCtrl && typeof STATE.uiCtrl.notifyUpdated === 'function') {
+        STATE.uiCtrl.notifyUpdated();
+      }
+      return getVersionState();
+    }).catch(() => getVersionState()).finally(() => {
+      if (STATE.remoteCheckPromise === p) STATE.remoteCheckPromise = null;
+    });
+    STATE.remoteCheckPromise = p;
+    return p;
   }
 
   function readChatSlice(msgId) {
@@ -832,7 +877,7 @@ function bootAstariaWeather(host) {
   }
 
   async function init() {
-    try { await ensureWeatherBridgeWorldbook(h); } catch (e) { log('初始化 ensureWeatherBridgeWorldbook 失败：', e); }
+    try { STATE.bridgeResult = await ensureWeatherBridgeWorldbook(h); } catch (e) { log('初始化 ensureWeatherBridgeWorldbook 失败：', e); }
     if (TOP.__astariaActiveToken !== instanceToken) return;
     try { await syncLatest(true); } catch (e) { log('初始化 syncLatest 失败：', e); }
     if (TOP.__astariaActiveToken !== instanceToken) return;
@@ -852,6 +897,7 @@ function bootAstariaWeather(host) {
       log('初始化 textFloatCtrl.start 失败：', e);
     }
     STATE.booted = true;
+    Promise.resolve(checkVersionUpdates(false)).catch(() => {});
 
     const editionLabel = (typeof ASTARIA_EDITION !== 'undefined' && ASTARIA_EDITION === 'dev') ? ' [开发版]' : '';
     log(`阿斯塔利亚 · 世界天象预报${editionLabel} v${SCRIPT_VERSION}（作者：蛋黄鸟派）已启动，已扫描启用天象条目：` + STATE.catalog.enabled.length);
@@ -997,8 +1043,11 @@ function bootAstariaWeather(host) {
         if (STATE.memoBookCtrl) STATE.memoBookCtrl.closeBook();
       },
       scriptVersion: SCRIPT_VERSION,
+      worldbookVersion: WORLDBOOK_VERSION,
       defaultCdnRepo: DEFAULT_CDN_REPO,
       getCdnConfig: () => loadCdnConfig(h),
+      getVersionState,
+      checkVersionUpdates: (force) => checkVersionUpdates(force),
       applyCdnUpdate: async (patch) => {
         const nextCfg = saveCdnConfig(h, patch);
         return fetchAndRunCdnBundle(h, nextCfg);
@@ -1078,6 +1127,8 @@ function bootAstariaWeather(host) {
     try {
       TOP.__astariaWeatherDiag = () => ({
         version: SCRIPT_VERSION,
+        worldbookVersion: WORLDBOOK_VERSION,
+        versionState: getVersionState(),
         apiSources: getApiSources(),
         worldbookScan: worldbookReport,
         cdn: cdnReport,
