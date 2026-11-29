@@ -168,7 +168,7 @@ function parseRegionIds(text, allowAllContinent, allowCelestialFallback) {
       genericProbe = genericProbe.split(tok).join(' ');
     }
   }
-  if (/人类诸国|人类城镇|各大城邦|密集城邦|城邦|主要官道|村镇|街区|教堂|修道院/.test(genericProbe)) {
+  if (/人类诸国|人类城镇|各大城邦|密集城邦|城邦|城市|主城|城镇|聚落|主要官道|村镇|街区|教堂|修道院/.test(genericProbe)) {
     matched.add('augustium');
     matched.add('solentis');
     matched.add('nosgard');
