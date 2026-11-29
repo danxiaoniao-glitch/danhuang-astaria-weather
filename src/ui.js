@@ -4,8 +4,9 @@
 const { renderWeatherIcon, renderMoonDot } = require('./icons');
 const { readWeatherForFloor, getRealismTokenStats } = require('./bridge');
 const { parseBracketPair, DEFAULT_WEATHER_BRACKET } = require('./loreScanner');
-const { evaluateEntryRadar, computeRegionSubRegions } = require('./engine');
+const { evaluateEntryRadar, computeRegionSubRegions, buildRegionSchedule, resolveDisplayMoistLabel, resolvePhenomenonBaseOverride } = require('./engine');
 const { REGIONS, REGION_BY_ID } = require('./regions');
+const { parseWorldTime } = require('./calendar');
 const { openImageLightbox } = require('./textFloat');
 const {
   DEV_TIER_META, COVENANT_CLAUSES, AUTHOR_DEDICATION, COVENANT_AUTHOR_TIP,
@@ -46,6 +47,12 @@ const BUILT_IN_CHANGELOG_MD = [
   '> 不管是好奇，还是在游玩的过程中有了一些新问题，或许更新内容中藏着答案。',
   '',
   '---',
+  '## v1.5.2 子区真值一统 · 突发覆写 · 五处自洽修复 · Token 深度瘦身与低饱和莫兰迪视觉（2026-11-29）',
+  '- **子区实况为唯一真值 + 突发覆写**：取消大区与当前子区两张皮，当前大区与 `<weather_current>` 直接同步当前所在子区；若突发强天象/灾厄与基础天色冲突，强制覆写当前天色并标注「突发覆写 · 原预报」，详卡并入本大区各子区极简实况且支持点选子区联动未来三日与四时段预报。',
+  '- **五处气象与地理逻辑自洽修复**：极北白夜全面禁用「星夜/夜空」文案并屏蔽纯夜天象；雨雪/浓雾展示湿度至少托底「微润」；结界内改以「恒温常润（庇护生效中）」为主条并将城外雪暴退为灰色副注；全大陆魔力涨/落潮期间避让局部魔力异象；移除帝都残余宽泛别名、对齐「地动」跨风语草原设定并修正「祝圣恩典日」举例锁死。',
+  '- **大幅压缩日常 Token**：`<weather_lore>` 仅按第一视角手记+景象+旅途钩子白名单投递并剥除本地条件字段，同天象连续 2～3 回合仅投递 25 字续效提醒（支持删楼/重 roll 回溯重算）；`<weather_current>` 精简单行键值，「全大陆14区简况」默认关闭（可按需自选）；星穹节点同步遵循暂退随机池与禁用状态。',
+  '- **莫兰迪低饱和度纯色三维条**：统一大区详卡与子区列表的寒暑（暖陶赭 `#c4885a`）、水汽（莫兰迪灰蓝 `#688fad`）、魔力（莫兰迪灰紫 `#8c80ab`）极简低饱和纯色视觉。',
+  '',
   '## v1.5.1 专项深度审计修复 · 子区视图重构 · 布局拖拽与全窗缩放（2026-11-29）',
   '- **子区排除与子区误锁修正**：`parseSubRegionIds` 过滤「帝国」等大区泛指词及 `（如…）` 示例清单，消除「台风」「太阳雨」等天象误锁入帝都等内陆子区的问题；对齐「索莱尔沿海」地理描述，并修复分号/括号后排除子句（如 `亦不可见`）被截断漏剔与白港等局部子区排除失效问题。',
   '- **霞光闸门与叙事清洗加固**：兼容世界书词条名 `霞光` / `绚丽霞光`，恢复晨昏与非雪非暴风条件限制；`<gametxt>` 正文提取后强制同步剥离嵌套 `<thinking>` / `<thought>` / `<cot>` / `<reasoning>` / `<analysis>` / `<details>` 等思考块，防止误解锁图鉴。',
@@ -304,6 +311,7 @@ function createMapUiController(host, options) {
     modulesOpen: false,
     subRegOpen: false,
     subRegRegionId: '',
+    detailSubRegionMap: {},
     subRegWidth: 340,
     subRegHeight: 420,
     hudEditMode: false,
@@ -781,7 +789,7 @@ function createMapUiController(host, options) {
     return null;
   }
 
-  const STYLE_VER = '1.5.1';
+  const STYLE_VER = '1.5.2';
 
   function ensureStyles(doc) {
     if (!doc) return;
@@ -1189,9 +1197,32 @@ function createMapUiController(host, options) {
         background: color-mix(in srgb, var(--theme-card-border, #8b7355) 22%, transparent);
       }
       .aw-axis-fill { height: 100%; border-radius: 999px; transition: width 0.25s ease; }
-      .aw-axis-fill--temp { background: #c98a5b; }
-      .aw-axis-fill--moist { background: #5a9498; }
-      .aw-axis-fill--magic { background: #8578aa; }
+      .aw-axis-fill--temp { background: #c4885a; }
+      .aw-axis-fill--moist { background: #688fad; }
+      .aw-axis-fill--magic { background: #8c80ab; }
+      .aw-subreg-bar-fill--temp { background: #c4885a; }
+      .aw-subreg-bar-fill--moist { background: #688fad; }
+      .aw-subreg-bar-fill--magic { background: #8c80ab; }
+      .aw-sanctuary-out-note {
+        padding: 6px 8px; border-radius: 7px; font-size: calc(10px * var(--aw-font-scale, 1)); line-height: 1.5;
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(135,125,110,0.10)) 72%, transparent);
+        border: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 36%, transparent);
+        color: var(--theme-text-muted, #7d6b56);
+      }
+      .aw-card-subs-grid { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
+      .aw-card-sub-chip {
+        display: flex; align-items: center; justify-content: space-between; gap: 6px;
+        width: 100%; text-align: left; cursor: pointer;
+        padding: 5px 8px; border-radius: 7px;
+        font-size: calc(10.5px * var(--aw-font-scale, 1));
+        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 34%, transparent);
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(180,150,100,0.08)) 60%, transparent);
+        color: var(--theme-text-primary, #2b2015);
+      }
+      .aw-card-sub-chip--active {
+        border-color: var(--theme-primary-bg, #8b3a2b);
+        background: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 9%, transparent);
+      }
       .aw-mage-row { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; align-items: center; }
       .aw-mage-grp { display: inline-flex; align-items: center; gap: 2px; font-size: 10px; padding: 2px 5px; border-radius: 6px; background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.12)) 75%, transparent); }
       .aw-mini-step {
@@ -2339,7 +2370,7 @@ function createMapUiController(host, options) {
       </div>
       <details class="aw-mod-details">
         <summary>展开简况省流说明</summary>
-        <div>「本大区子区实况」上传当前大区下各子区的局部天象；若日常只看本地可关闭「全大陆14区简况」进一步省流（也可双开以兼顾千里传讯）。</div>
+        <div>「本大区子区实况」上传当前大区下各子区的局部天象；「全大陆14区简况」默认关闭以大幅节省日常 Token，需要跨区传讯或远望时再按需开启。</div>
       </details>
     </div>`;
 
@@ -2842,7 +2873,7 @@ function createMapUiController(host, options) {
     if (UI.modMapView && !UI.forecastMode && UI.showCornerBadge && snap && snap.location) {
       const reg = snap.regions && snap.regions[snap.location.regionId];
       if (reg) {
-        const label = snap.location.sanctuary ? '结界晴和' : reg.base.label;
+        const label = snap.location.sanctuary ? '结界恒温常润' : reg.base.label;
         const iconKey = snap.location.sanctuary ? 'grace' : (reg.special ? reg.special.icon : reg.base.icon);
         html += `<div class="aw-corner-pill" data-aw-act="open-cur" title="点击查看当前地区天象详情">${renderWeatherIcon(iconKey, UI.iconMode, 14)}<span>${esc(reg.shortName)} · ${esc(label)}</span></div>`;
       }
@@ -3717,9 +3748,6 @@ function createMapUiController(host, options) {
     const isHere = snap.location && snap.location.regionId === rid;
     const meta = REGION_BY_ID[rid];
     const ax = reg.axes || {};
-    const effT = ax.effectiveTemp != null ? ax.effectiveTemp : 50;
-    const effW = ax.effectiveMoist != null ? ax.effectiveMoist : 50;
-    const effM = ax.effectiveMagic != null ? ax.effectiveMagic : 50;
     const curBias = (typeof opts.getMageBias === 'function' ? opts.getMageBias() : null) || { temp: 0, moist: 0, magic: 0 };
     const pinsAll = (typeof opts.getChasePins === 'function' ? opts.getChasePins() : null) || { items: [] };
     const pinsHere = (pinsAll.items || []).filter(it => it.regionId === rid || it.regionId === '__all__');
@@ -3727,28 +3755,87 @@ function createMapUiController(host, options) {
     const globalListCard = Array.isArray(snap.globalPhenomena) ? snap.globalPhenomena : [];
     const globalSig = globalListCard.map(g => g.name).join(',');
     const syncRaw = reg.narrativeSync ? reg.narrativeSync.rawText : '';
-    const cardKey = `${UI.msgId}|${rid}|${UI.iconMode}|${reg.base.label}|${reg.special && reg.special.name}|${isHere && snap.localSurprise && snap.localSurprise.name}|${snap.eternalNight}|${globalSig}|${effT}|${effW}|${effM}|${UI.showMageTuner}|${UI.candsCollapsed}|${syncRaw}|${pinSig}|${curBias.temp},${curBias.moist},${curBias.magic}`;
+
+    const curSubId = UI.detailSubRegionMap[rid] || (isHere
+      ? ((snap.currentSubRegion && snap.currentSubRegion.id) || (snap.location && snap.location.subRegionId) || reg.activeSubRegionId || '')
+      : (reg.activeSubRegionId || ''));
+    const cardSubs = (Array.isArray(reg.subRegions) && reg.subRegions.length)
+      ? reg.subRegions
+      : (typeof opts.getRegionSubRegions === 'function' ? (opts.getRegionSubRegions(rid, snap) || []) : []);
+    const activeSubRow = cardSubs.find(s => s && s.id === curSubId) || cardSubs[0] || null;
+    const isSanctuaryHere = Boolean(isHere && snap.location && snap.location.sanctuary);
+    const displaySubId = activeSubRow ? activeSubRow.id : curSubId;
+
+    const effT = (activeSubRow && activeSubRow.axes && activeSubRow.axes.effectiveTemp != null) ? activeSubRow.axes.effectiveTemp : (ax.effectiveTemp != null ? ax.effectiveTemp : 50);
+    const effW = (activeSubRow && activeSubRow.axes && activeSubRow.axes.effectiveMoist != null) ? activeSubRow.axes.effectiveMoist : (ax.effectiveMoist != null ? ax.effectiveMoist : 50);
+    const effM = (activeSubRow && activeSubRow.axes && activeSubRow.axes.effectiveMagic != null) ? activeSubRow.axes.effectiveMagic : (ax.effectiveMagic != null ? ax.effectiveMagic : 50);
+    const dispBase = (activeSubRow && activeSubRow.base) || reg.base;
+    const dispTempLabel = (activeSubRow && activeSubRow.tempLabel) || reg.tempLabel;
+    const dispMoistLabel = (activeSubRow && activeSubRow.moistLabel) || resolveDisplayMoistLabel(dispBase, activeSubRow ? activeSubRow.axes : ax);
+    const dispMagicLabel = (activeSubRow && activeSubRow.magicLabel) || reg.magicLabel || '平稳';
+    const dispSpecial = isSanctuaryHere ? null : ((activeSubRow && activeSubRow.special !== undefined) ? activeSubRow.special : reg.special);
+
+    let viewTodayPeriods = reg.todayPeriods || [];
+    let viewForecast = reg.forecast || [];
+    const parsedTime = (snap && snap.time && snap.time.totalDays != null) ? snap.time : null;
+    if (activeSubRow && activeSubRow.id && activeSubRow.id !== reg.activeSubRegionId && meta && Array.isArray(meta.subRegions) && parsedTime) {
+      const subMetaObj = meta.subRegions.find(s => s.id === activeSubRow.id);
+      if (subMetaObj) {
+        const subDelta = subMetaObj.axisDelta || {};
+        const subBias = {
+          temp: (isHere ? curBias.temp : 0) + (Number(subDelta.temp) || 0),
+          moist: (isHere ? curBias.moist : 0) + (Number(subDelta.moist) || 0),
+          magic: (isHere ? curBias.magic : 0) + (Number(subDelta.magic) || 0)
+        };
+        const subSched = buildRegionSchedule({
+          seedScope: `${snap.seed || 'astaria-default'}|${subMetaObj.id}`,
+          region: meta,
+          parsed: parsedTime,
+          eternalNight: Boolean(snap.eternalNight),
+          axisBias: subBias,
+          regSync: null,
+          curBase: dispBase,
+          curCel: snap.celestial || {},
+          subWhiteNight: Boolean(meta.whiteNightRegion || meta.id === 'nosgard')
+        });
+        viewTodayPeriods = subSched.todayPeriods;
+        viewForecast = subSched.forecast;
+      }
+    }
+
+    const cardKey = `${UI.msgId}|${rid}|${displaySubId}|${isSanctuaryHere}|${UI.iconMode}|${dispBase.label}|${dispSpecial && dispSpecial.name}|${isHere && snap.localSurprise && snap.localSurprise.name}|${snap.eternalNight}|${globalSig}|${effT}|${effW}|${effM}|${UI.showMageTuner}|${UI.candsCollapsed}|${syncRaw}|${pinSig}|${curBias.temp},${curBias.moist},${curBias.magic}`;
     const wasVisible = dc.style.display === 'block';
     dc.style.display = 'block';
     if (!forceRebuild && wasVisible && dc._awKey === cardKey) return;
     dc._awKey = cardKey;
 
     let html = '<div class="aw-card-head">';
-    html += `<div class="aw-card-title">${renderWeatherIcon(reg.special ? reg.special.icon : reg.base.icon, UI.iconMode, 18)}<span>${esc(reg.name)}</span>${isHere ? '<span class="aw-tag-pill">当前所在</span>' : ''}${isHere && snap.currentSubRegion ? `<span class="aw-tag-pill">${esc(snap.currentSubRegion.name)}</span>` : ''}${isHere && snap.ascension && snap.ascension.active ? `<span class="aw-tag-pill" title="尊位冠冕共鸣">${esc(snap.ascension.tierLabel)}</span>` : ''}${reg.narrativeSync ? `<span class="aw-tag-pill" title="已自动从正文${esc(reg.narrativeSync.source)}同步最新气象">${esc(reg.narrativeSync.source)}同步</span>` : ''}</div>`;
-    html += `<span style="display:inline-flex;align-items:center;gap:4px"><button type="button" class="aw-chip" data-aw-open-subreg="${esc(rid)}" title="查看该大区全部气象子区竖版实况">子区实况</button><button type="button" class="aw-close-btn" data-aw-close="1">✕</button></span>`;
+    const headIcon = isSanctuaryHere ? 'grace' : (dispSpecial ? dispSpecial.icon : dispBase.icon);
+    const subTagName = activeSubRow ? activeSubRow.name : ((isHere && snap.currentSubRegion) ? snap.currentSubRegion.name : '');
+    html += `<div class="aw-card-title">${renderWeatherIcon(headIcon, UI.iconMode, 18)}<span>${esc(reg.name)}</span>${isHere ? '<span class="aw-tag-pill">当前所在</span>' : ''}${subTagName ? `<span class="aw-tag-pill">${esc(subTagName)}</span>` : ''}${isHere && snap.ascension && snap.ascension.active ? `<span class="aw-tag-pill" title="尊位冠冕共鸣">${esc(snap.ascension.tierLabel)}</span>` : ''}${reg.narrativeSync ? `<span class="aw-tag-pill" title="已自动从正文${esc(reg.narrativeSync.source)}同步最新气象">${esc(reg.narrativeSync.source)}同步</span>` : ''}</div>`;
+    html += `<span style="display:inline-flex;align-items:center;gap:4px"><button type="button" class="aw-chip" data-aw-open-subreg="${esc(rid)}" title="查看全大陆15大区竖版子区天气预报">子区实况</button><button type="button" class="aw-close-btn" data-aw-close="1">✕</button></span>`;
     html += '</div>';
 
-    html += `<div class="aw-note-muted">实况：<b>${esc(reg.base.label)}</b> ｜ 体感：${esc(reg.tempLabel)} ｜ 湿风：${esc(reg.moistLabel)}${reg.droughtWarn ? ' ｜ <span style="color:#d97706;font-weight:700">旱情积累警戒</span>' : ''}</div>`;
+    if (isSanctuaryHere) {
+      html += `<div class="aw-note-muted">实况：<b>结界内：恒温常润（庇护生效中）</b></div>`;
+      html += `<div class="aw-special-box" style="margin-top:6px"><b>结界庇护 · ${esc(snap.location.sanctuary.name)}</b><br>${esc(snap.location.sanctuary.desc)}</div>`;
+      html += `<div class="aw-card-sec"><div class="aw-sanctuary-out-note">城外天候（已被结界隔绝）：${esc(dispBase.label)} ｜ 体感：${esc(dispTempLabel)} ｜ 湿风：${esc(dispMoistLabel)}${reg.special ? ` ｜ 城外异象：${esc(reg.special.name)}（${esc(reg.special.stage || reg.special.summary || '隔离中')}）` : ''}</div></div>`;
+    } else {
+      const overridePill = dispBase && dispBase.overriddenFrom
+        ? ` <span class="aw-tag-pill" title="受突发强天象/灾厄影响已实时覆写天色">突发覆写 · 原预报：${esc(dispBase.overriddenFrom)}</span>`
+        : '';
+      html += `<div class="aw-note-muted">实况：<b>${esc(dispBase.label)}</b>${overridePill} ｜ 体感：${esc(dispTempLabel)} ｜ 湿风：${esc(dispMoistLabel)}${reg.droughtWarn ? ' ｜ <span style="color:#b45309;font-weight:700">旱情积累警戒</span>' : ''}</div>`;
+    }
 
-    // Three-axis meteorological state bars (寒暑 / 水汽 / 魔力浓度)
+    // Three-axis meteorological state bars (寒暑 / 水汽 / 魔力浓度) — Unified low-saturation Morandi palette
     html += '<div class="aw-card-sec"><div class="aw-sec-label" style="display:flex;align-items:center;justify-content:space-between"><span>天地三维实况</span>';
     if (isHere) {
       html += `<button type="button" class="aw-chip ${UI.showMageTuner || snap.isWeatherMage || snap.hasMageBias ? 'aw-chip--on' : ''}" data-aw-card-act="toggle-mage" title="天象术师/外力三维调律">${snap.hasMageBias ? '✦ 术法扰动中' : '✦ 术法调律'}</button>`;
     }
     html += '</div><div class="aw-axes-box">';
-    html += `<div class="aw-axis-row"><span>寒暑</span><div class="aw-axis-track"><div class="aw-axis-fill aw-axis-fill--temp" style="width:${effT}%"></div></div><span class="aw-note-muted">${effT}·${esc(reg.tempLabel)}${formatArrow(ax.dTemp || 0)}</span></div>`;
-    html += `<div class="aw-axis-row"><span>水汽</span><div class="aw-axis-track"><div class="aw-axis-fill aw-axis-fill--moist" style="width:${effW}%"></div></div><span class="aw-note-muted">${effW}·${esc(reg.moistLabel)}${formatArrow(ax.dMoist || 0)}</span></div>`;
-    html += `<div class="aw-axis-row"><span>魔力</span><div class="aw-axis-track"><div class="aw-axis-fill aw-axis-fill--magic" style="width:${effM}%"></div></div><span class="aw-note-muted">${effM}·${esc(reg.magicLabel || '平稳')}${formatArrow(ax.dMagic || 0)}</span></div>`;
+    html += `<div class="aw-axis-row"><span>寒暑</span><div class="aw-axis-track"><div class="aw-axis-fill aw-axis-fill--temp" style="width:${effT}%"></div></div><span class="aw-note-muted">${effT}·${esc(dispTempLabel)}${formatArrow(ax.dTemp || 0)}</span></div>`;
+    html += `<div class="aw-axis-row"><span>水汽</span><div class="aw-axis-track"><div class="aw-axis-fill aw-axis-fill--moist" style="width:${effW}%"></div></div><span class="aw-note-muted">${effW}·${esc(dispMoistLabel)}${formatArrow(ax.dMoist || 0)}</span></div>`;
+    html += `<div class="aw-axis-row"><span>魔力</span><div class="aw-axis-track"><div class="aw-axis-fill aw-axis-fill--magic" style="width:${effM}%"></div></div><span class="aw-note-muted">${effM}·${esc(dispMagicLabel)}${formatArrow(ax.dMagic || 0)}</span></div>`;
     html += '</div>';
 
     if (isHere && (snap.isWeatherMage || UI.showMageTuner)) {
@@ -3762,20 +3849,32 @@ function createMapUiController(host, options) {
     }
     html += '</div>';
 
-    if (isHere && snap.location.sanctuary) {
-      html += `<div class="aw-special-box" style="margin-top:6px"><b>结界庇护 · ${esc(snap.location.sanctuary.name)}</b><br>${esc(snap.location.sanctuary.desc)}</div>`;
-    }
-
-    if (reg.special) {
-      html += `<div class="aw-card-sec"><div class="aw-special-box ${reg.hasDisaster ? 'aw-special-box--disaster' : ''}"><b>${reg.hasDisaster ? '⚠ 灾厄警报' : '✦ 正在显现'}：${esc(reg.special.name)}</b><br>${esc(reg.special.summary)}</div></div>`;
+    if (!isSanctuaryHere && dispSpecial) {
+      html += `<div class="aw-card-sec"><div class="aw-special-box ${reg.hasDisaster || dispSpecial.kind === 'disaster' ? 'aw-special-box--disaster' : ''}"><b>${reg.hasDisaster || dispSpecial.kind === 'disaster' ? '⚠ 灾厄警报' : '✦ 正在显现'}：${esc(dispSpecial.name)}</b><br>${esc(dispSpecial.summary)}</div></div>`;
     }
 
     if (globalListCard.length) {
-      html += `<div class="aw-card-sec"><div class="aw-special-box"><b>🌌 全大陆共鸣天象</b>：${globalListCard.map(g => `<button type="button" class="aw-chip" style="margin:2px 4px 0 0" data-aw-codex-jump="${esc(g.name)}">${esc(g.name)}</button>`).join('')}</div></div>`;
+      html += `<div class="aw-card-sec"><div class="aw-special-box"><b>全大陆共鸣天象</b>：${globalListCard.map(g => `<button type="button" class="aw-chip" style="margin:2px 4px 0 0" data-aw-codex-jump="${esc(g.name)}">${esc(g.name)}</button>`).join('')}</div></div>`;
     }
 
-    if (isHere && snap.localSurprise && (!reg.special || reg.special.name !== snap.localSurprise.name)) {
+    if (!isSanctuaryHere && isHere && snap.localSurprise && (!dispSpecial || dispSpecial.name !== snap.localSurprise.name)) {
       html += `<div class="aw-card-sec"><div class="aw-special-box"><b>✧ 局部偶遇天象：${esc(snap.localSurprise.name)}</b><br>${esc(snap.localSurprise.summary)}</div></div>`;
+    }
+
+    if (cardSubs.length > 0) {
+      html += `<div class="aw-card-sec"><div class="aw-sec-label">辖境各子区实况（点选切换下方预报视角）</div><div class="aw-card-subs-grid">`;
+      cardSubs.forEach((sr, idx) => {
+        const isSel = sr.id === displaySubId;
+        const srSp = sr.special && !sr.special.isGlobalBanner ? ` · ${sr.special.name}` : '';
+        const srOvr = sr.base && sr.base.overriddenFrom ? ' [覆写]' : '';
+        const srBadge = sr.isHere ? '<span class="aw-tag-pill">当前</span>' : (idx === 0 ? '<span class="aw-tag-pill">首府</span>' : '');
+        const srIcon = (sr.special && !sr.special.isGlobalBanner && sr.special.icon) || (sr.base ? sr.base.icon : 'partly');
+        html += `<button type="button" class="aw-card-sub-chip ${isSel ? 'aw-card-sub-chip--active' : ''}" data-aw-card-sub="${esc(sr.id)}">
+          <span style="display:inline-flex;align-items:center;gap:5px;min-width:0">${renderWeatherIcon(srIcon, UI.iconMode, 13)}<span>${esc(sr.name)}</span>${srBadge}</span>
+          <span style="flex-shrink:0;font-weight:700">${esc(sr.base ? sr.base.label : '')}${esc(srSp)}${esc(srOvr)}</span>
+        </button>`;
+      });
+      html += '</div></div>';
     }
 
     // Live candidate trigger probabilities from active Worldbook entries (click opens Codex where weight controls live)
@@ -3819,13 +3918,13 @@ function createMapUiController(host, options) {
     }
 
     html += '<div class="aw-card-sec"><div class="aw-sec-label">今日四时段推演</div><div class="aw-periods-grid">';
-    (reg.todayPeriods || []).forEach(p => {
+    viewTodayPeriods.forEach(p => {
       html += `<div class="aw-period-cell ${p.isCurrent ? 'aw-period-cell--now' : ''}"><span>${esc(p.periodLabel)}</span>${renderWeatherIcon(p.icon, UI.iconMode, 14)}<span>${esc(p.label)}</span></div>`;
     });
     html += '</div></div>';
 
     html += '<div class="aw-card-sec"><div class="aw-sec-label">未来三日气象与星穹趋势</div>';
-    (reg.forecast || []).forEach(f => {
+    viewForecast.forEach(f => {
       html += `<div class="aw-forecast-row"><span class="aw-note-muted">${esc(f.dateLabel)}</span><span>${renderWeatherIcon(f.icon, UI.iconMode, 12)} <b>${esc(f.dayLabel)}</b>${f.celestialHint ? ` <span class="aw-tag-pill">${esc(f.celestialHint)}</span>` : ''}</span></div>`;
     });
     html += '</div>';
@@ -3904,15 +4003,20 @@ function createMapUiController(host, options) {
         }
       };
     });
+    dc.querySelectorAll('[data-aw-card-sub]').forEach(btn => {
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        UI.detailSubRegionMap[rid] = btn.getAttribute('data-aw-card-sub') || '';
+        renderDetailCard(true);
+      };
+    });
     dc.querySelectorAll('[data-aw-codex-jump]').forEach(btn => {
       btn.onclick = ev => {
         ev.stopPropagation();
+        closeOtherPanels('codex');
         UI.codexSelectedName = btn.getAttribute('data-aw-codex-jump') || '';
         UI.codexOpen = true;
-        UI.settingsOpen = false;
-        renderSettingsPop(false);
-        renderToolbar();
-        renderCodexModal(true);
+        renderAll(true);
       };
     });
   }
@@ -4959,9 +5063,9 @@ function createMapUiController(host, options) {
         const aVal = sr.axes && isFinite(Number(sr.axes.effectiveMagic)) ? Math.max(0, Math.min(100, Math.round(sr.axes.effectiveMagic))) : null;
         const barsHtml = (tVal != null && mVal != null && aVal != null)
           ? `<div class="aw-subreg-bars">
-              <span class="aw-subreg-bar-item"><span>寒暑 ${esc(sr.tempLabel || tVal)}</span><span class="aw-subreg-bar-track"><span class="aw-subreg-bar-fill" style="width:${tVal}%;background:#d97706"></span></span></span>
-              <span class="aw-subreg-bar-item"><span>水汽 ${esc(sr.moistLabel || mVal)}</span><span class="aw-subreg-bar-track"><span class="aw-subreg-bar-fill" style="width:${mVal}%;background:#2563eb"></span></span></span>
-              <span class="aw-subreg-bar-item"><span>魔力 ${esc(sr.magicLabel || aVal)}</span><span class="aw-subreg-bar-track"><span class="aw-subreg-bar-fill" style="width:${aVal}%;background:#7c3aed"></span></span></span>
+              <span class="aw-subreg-bar-item"><span>寒暑 ${esc(sr.tempLabel || tVal)}</span><span class="aw-subreg-bar-track"><span class="aw-subreg-bar-fill aw-subreg-bar-fill--temp" style="width:${tVal}%"></span></span></span>
+              <span class="aw-subreg-bar-item"><span>水汽 ${esc(sr.moistLabel || mVal)}</span><span class="aw-subreg-bar-track"><span class="aw-subreg-bar-fill aw-subreg-bar-fill--moist" style="width:${mVal}%"></span></span></span>
+              <span class="aw-subreg-bar-item"><span>魔力 ${esc(sr.magicLabel || aVal)}</span><span class="aw-subreg-bar-track"><span class="aw-subreg-bar-fill aw-subreg-bar-fill--magic" style="width:${aVal}%"></span></span></span>
             </div>`
           : `<div class="aw-subreg-bars"><span>${esc([sr.tempLabel, sr.moistLabel].filter(Boolean).join(' · ') || '常态气象')}</span></div>`;
         return `<div class="aw-subreg-row ${hasSp ? 'aw-subreg-row--special' : ''} ${sr.isHere ? 'aw-subreg-row--here' : ''}">

@@ -129,6 +129,7 @@ function parsePeriods(text) {
 
 const EXCL_CLAUSE_RE = /(?:亦不可见|不可见|不会出现|绝不会|不发(?:生)?|罕有|极少波及)/;
 const EXAMPLE_PAREN_RE = /[（(](?:如|例如|譬如|比如)[^）)]*[）)]/g;
+const RHETORICAL_EXAMPLE_RE = /(?:^|[，。；\s）)])(?:尤以|常以|并以|其中以|而以|以)[^，。；\n]*?最为(?:显著|常见|动人|壮观)/g;
 const MACRO_BROAD_ALIASES = {
   augustium: ['帝国', '帝国平原', '帝国腹地', '奥古斯提姆'],
   bernes_fog: ['伯伦斯', '伯伦斯法环', '法环'],
@@ -280,7 +281,9 @@ function parseSubRegionIds(explicitSubText, areaText, regionIds) {
   const rawArea = String(areaText || '');
   const { excl } = splitAreaClauses(rawArea);
   const { excludedSub } = resolveExcludedSets(excl);
-  const cleanedForExamples = rawArea.replace(EXAMPLE_PAREN_RE, '');
+  const cleanedForExamples = rawArea
+    .replace(EXAMPLE_PAREN_RE, '')
+    .replace(RHETORICAL_EXAMPLE_RE, '');
   const { incl } = splitAreaClauses(cleanedForExamples);
   const area = incl.join(' ').trim();
   if ((!area || /全大陆|大陆任意|各陆地|各地皆|各地常见/.test(area)) && excludedSub.size === 0) return null;
@@ -395,7 +398,7 @@ function parseLoreEntries(rawEntries) {
     if (tier === 'skip') continue;
 
     const explicitSummary = extractField(content, ['预报简介', '地图简介']);
-    const sceneText = extractField(content, ['景象', '星象纪要', '旅人手记']);
+    const sceneText = extractField(content, ['景象', '星象纪要', '旅人手记', '观察手记']);
     const summary = explicitSummary || firstSentence(sceneText, 56) || `${name}已降临`;
 
     const explicitRegions = extractField(content, ['适用大区', '影响大区']);

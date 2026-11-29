@@ -7,9 +7,9 @@ const os = require('os');
 const { parseWorldTime, addDays, getCelestialState } = require('../src/calendar');
 const { REGIONS, mapDisasterToRegions, resolveLocation, getSubRegionsForRegion } = require('../src/regions');
 const { parseLoreEntries, findBracketedLoreTerms, parseBracketPair } = require('../src/loreScanner');
-const { computeWorldWeather, computeRegionSubRegions, matchEntryCondition, detectEternalNight, extractChasedPhenomena, extractAscensionState, detectWeatherMageAffinity, parseNarrativeWeatherSync, evaluateEntryRadar } = require('../src/engine');
+const { computeWorldWeather, computeRegionSubRegions, matchEntryCondition, detectEternalNight, extractChasedPhenomena, extractAscensionState, detectWeatherMageAffinity, parseNarrativeWeatherSync, evaluateEntryRadar, resolvePhenomenonBaseOverride, resolveDisplayMoistLabel, evaluateRegionCandidates } = require('../src/engine');
 const { buildTavernWorldbookEntry } = require('../src/devEditor');
-const { buildPromptText, loadCodex, recordCodexFromSnapshot, loadMemoBook, exportMemoDiaryText, importMemoDiaryText, toggleMemoPin, renameMemoGroup, upsertMemoSticker, removeMemoSticker, tearMemoPage, claimInboxPaper, dismissInboxPaper, clearInboxPapers, applyMemoCodexSync, loadFavoriteMemes, addFavoriteMeme, removeFavoriteMeme, listMemoVaultSnapshots, saveMemoVaultSnapshot, loadMemoShare, setMemoShare, clearMemoShare, toggleChasePin, loadBlacklist, toggleBlacklist, clearBlacklist, loadMutedPool, toggleMutedPool, clearMutedPool, loadPoolPolicy, savePoolPolicy, loadRealismMode, saveRealismMode, loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief, loadSubRegionBrief, saveSubRegionBrief, getRealismTokenStats, extractNarrativeBodyForCodex, saveWeatherToChat } = require('../src/bridge');
+const { buildPromptText, buildPromptResult, formatWeatherLoreForPrompt, loadCodex, recordCodexFromSnapshot, loadMemoBook, exportMemoDiaryText, importMemoDiaryText, toggleMemoPin, renameMemoGroup, upsertMemoSticker, removeMemoSticker, tearMemoPage, claimInboxPaper, dismissInboxPaper, clearInboxPapers, applyMemoCodexSync, loadFavoriteMemes, addFavoriteMeme, removeFavoriteMeme, listMemoVaultSnapshots, saveMemoVaultSnapshot, loadMemoShare, setMemoShare, clearMemoShare, toggleChasePin, loadBlacklist, toggleBlacklist, clearBlacklist, loadMutedPool, toggleMutedPool, clearMutedPool, loadPoolPolicy, savePoolPolicy, loadRealismMode, saveRealismMode, loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief, loadSubRegionBrief, saveSubRegionBrief, getRealismTokenStats, extractNarrativeBodyForCodex, saveWeatherToChat } = require('../src/bridge');
 const { createTextFloatController, isNodeSkipped } = require('../src/textFloat');
 const { createMemoBookController, MB_FONTS, MB_TEXTURES, MB_RULINGS, MB_STICKER_PACKS } = require('../src/memoBook');
 const { createMapUiController } = require('../src/ui');
@@ -202,14 +202,16 @@ test('Engine is deterministic, enforces Storm Desert 5-day rain & non-spoiler 3-
     }
   }
 
-  // Silent mana rule on non-tide day (day 5) + cross-region brief check
+  // Silent mana rule on non-tide day (day 5) + default off vs opt-in 14-region brief check
   const promptNormal = buildPromptText(snapA);
   assert.ok(promptNormal.includes('[系统接管声明]'));
   assert.ok(promptNormal.includes('严禁借天象擅改战斗协议数值'));
   assert.ok(!promptNormal.includes('魔力浓度'));
-  assert.ok(promptNormal.includes('全大陆此刻简况'));
-  assert.ok(promptNormal.includes('索伦蒂斯:'));
-  assert.ok(promptNormal.includes('兽族大草原:') && promptNormal.includes('(火风暴·灾厄)'));
+  assert.ok(!promptNormal.includes('全大陆此刻简况'), '14-region brief defaults to OFF in v1.5.2 to save tokens');
+  const promptWithBrief = buildPromptText(snapA, { continentBrief: true });
+  assert.ok(promptWithBrief.includes('全大陆此刻简况'));
+  assert.ok(promptWithBrief.includes('索伦蒂斯:'));
+  assert.ok(promptWithBrief.includes('兽族大草原:') && promptWithBrief.includes('(火风暴·灾厄)'));
 
   // Full moon day 15 injects mana tide without repeating (魔力涨潮) 14 times in the all-region summary
   const snapTide = computeWorldWeather({
@@ -219,7 +221,7 @@ test('Engine is deterministic, enforces Storm Desert 5-day rain & non-spoiler 3-
     statData: { 事件: { 信号: [] } },
     loreCatalog: catalog
   });
-  const promptTide = buildPromptText(snapTide);
+  const promptTide = buildPromptText(snapTide, { continentBrief: true });
   assert.ok(promptTide.includes('魔力涨潮'));
   const briefLine = promptTide.split('\n').find(l => l.startsWith('全大陆此刻简况')) || '';
   assert.ok(briefLine && !briefLine.includes('(魔力涨潮)'));
@@ -1548,7 +1550,7 @@ test('Auto-reload triggers once 5s after first enabling script (naming 蛋黄鸟
     setTimeout(() => {
       try {
         assert.strictEqual(reloadCount, 1, 'Triggers reload once after countdown completes');
-        assert.strictEqual(ls.getItem('__astaria_weather_auto_reloaded_ver__'), '1.5.1', 'Persists version flag before reload');
+        assert.strictEqual(ls.getItem('__astaria_weather_auto_reloaded_ver__'), '1.5.2', 'Persists version flag before reload');
         const res2 = scheduleInitialAutoReload(mockHost, { seconds: 5, stepMs: 12 });
         assert.strictEqual(res2.scheduled, false);
         assert.strictEqual(res2.reason, 'already_reloaded', 'Subsequent boot after reload never loops');
@@ -3420,7 +3422,7 @@ test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Pu
     { is_user: false, message: '『不落黄昏』正笼罩天际。' }
   ];
   const evChatVars = {};
-  const evLs = { _m: { '__astaria_weather_auto_reloaded_ver__': '1.5.1' }, getItem(k) { return this._m[k] || null; }, setItem(k, v) { this._m[k] = String(v); }, removeItem(k) { delete this._m[k]; } };
+  const evLs = { _m: { '__astaria_weather_auto_reloaded_ver__': '1.5.2' }, getItem(k) { return this._m[k] || null; }, setItem(k, v) { this._m[k] = String(v); }, removeItem(k) { delete this._m[k]; } };
   const evHost = {
     document: evDoc,
     localStorage: evLs,
@@ -3489,12 +3491,12 @@ test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Pu
   if (stateBoot.uiCtrl) stateBoot.uiCtrl.destroy();
   if (stateBoot.textFloatCtrl) stateBoot.textFloatCtrl.destroy();
 
-  // 5. Verify v1.3.7 Pigeon Paradise version hint, 1000-token label, Continent Brief toggle & automatic changelog sync over stale localStorage cache
+  // 5. Verify v1.5.2 Continent Brief defaults OFF + toggle & automatic changelog sync over stale localStorage cache
   const briefStore = {};
   const bHost = { localStorage: { getItem: k => briefStore[k] || null, setItem: (k, v) => { briefStore[k] = String(v); } } };
-  assert.strictEqual(loadContinentBrief(bHost), true, 'Continent brief defaults to enabled');
-  saveContinentBrief(bHost, false);
-  assert.strictEqual(loadContinentBrief(bHost), false, 'Persists Continent brief off state');
+  assert.strictEqual(loadContinentBrief(bHost), false, 'Continent brief defaults to OFF in v1.5.2');
+  saveContinentBrief(bHost, true);
+  assert.strictEqual(loadContinentBrief(bHost), true, 'Persists Continent brief opt-in state');
   const pCompactOff = buildPromptText(snapEarly, { realismMode: 'atmosphere', bracketPair: '『』', continentBrief: false });
   assert.ok(!pCompactOff.includes('全大陆此刻简况') && pCompactOff.includes('<weather_current>') && pCompactOff.includes('[系统接管声明]'), 'Turning off 14-region brief trims continent summary cleanly while retaining core directives');
 
@@ -3505,8 +3507,8 @@ test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Pu
   const upgLs = { getItem: k => upgStore[k] || null, setItem: (k, v) => { upgStore[k] = String(v); }, removeItem: k => { delete upgStore[k]; } };
   let briefToggledTo = null;
   const upgCtrl = createMapUiController({ document: evDoc, localStorage: upgLs }, {
-    scriptVersion: '1.5.1',
-    getCdnConfig: () => ({ enabled: false, repo: 'danxiaoniao-glitch/danhuang-astaria-weather', targetVersion: '1.5.1' }),
+    scriptVersion: '1.5.2',
+    getCdnConfig: () => ({ enabled: false, repo: 'danxiaoniao-glitch/danhuang-astaria-weather', targetVersion: '1.5.2' }),
     getRealismMode: () => 'atmosphere',
     getWeatherBracket: () => '『』',
     getContinentBrief: () => loadContinentBrief(bHost),
@@ -3517,12 +3519,12 @@ test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Pu
   upgCtrl.UI.modulesPop = mkEl3('div', evDoc);
   upgCtrl.UI.modulesOpen = true;
   upgCtrl.renderModulesPop(true);
-  assert.ok(upgCtrl.UI.modulesPop.innerHTML.includes('运行 v1.5.1') && upgCtrl.UI.modulesPop.innerHTML.includes('尊位冠冕横幅') && upgCtrl.UI.modulesPop.innerHTML.includes('鸽子乐园') && upgCtrl.UI.modulesPop.innerHTML.includes('附带全大陆14区简况') && upgCtrl.UI.modulesPop.innerHTML.includes('附带本大区子区实况') && upgCtrl.UI.modulesPop.innerHTML.includes('data-aw-resize="modules"') && upgCtrl.UI.modulesPop.innerHTML.includes('aw-mod-details'), 'Cloud updater displays live running v1.5.1 header, sovereign toggle, subRegion brief toggle, 鸽子乐园 guidance, resize grip & collapsible details');
+  assert.ok(upgCtrl.UI.modulesPop.innerHTML.includes('运行 v1.5.2') && upgCtrl.UI.modulesPop.innerHTML.includes('尊位冠冕横幅') && upgCtrl.UI.modulesPop.innerHTML.includes('鸽子乐园') && upgCtrl.UI.modulesPop.innerHTML.includes('附带全大陆14区简况') && upgCtrl.UI.modulesPop.innerHTML.includes('附带本大区子区实况') && upgCtrl.UI.modulesPop.innerHTML.includes('data-aw-resize="modules"') && upgCtrl.UI.modulesPop.innerHTML.includes('aw-mod-details'), 'Cloud updater displays live running v1.5.2 header, sovereign toggle, subRegion brief toggle, 鸽子乐园 guidance, resize grip & collapsible details');
   upgCtrl.UI.modulesPop.querySelector('[data-aw-cbrief]').onclick({ stopPropagation() {} });
-  assert.strictEqual(briefToggledTo, true, 'Clicking 14-region brief toggle switches it back on');
+  assert.strictEqual(briefToggledTo, false, 'Clicking 14-region brief toggle switches it off');
   upgCtrl.UI.modulesPop.querySelector('[data-aw-open-changelog]').onclick({ stopPropagation() {} });
   const clUpd = evDoc.getElementById('__aw_changelog_modal__');
-  assert.ok(clUpd && clUpd.innerHTML.includes('v1.5.1') && clUpd.innerHTML.includes('日常Token不足1000') && clUpd.innerHTML.includes('思维链') && clUpd.innerHTML.includes('鸽子乐园'), 'Auto-syncs built-in changelog to v1.5.1 with 1000-token wording');
+  assert.ok(clUpd && clUpd.innerHTML.includes('v1.5.2') && clUpd.innerHTML.includes('日常Token不足1000') && clUpd.innerHTML.includes('思维链') && clUpd.innerHTML.includes('鸽子乐园'), 'Auto-syncs built-in changelog to v1.5.2 with 1000-token wording');
   assert.ok(upgStore['__astaria_weather_changelog_prev__'].includes('v1.3.3 旧缓存公告'), 'Backs up previous cached changelog for restore');
 
   // 6. Verify v1.4.1 Sovereign Banner collapses long 400-char divineTitle by default, expands on click, and hides via × or master toggle
@@ -3703,7 +3705,7 @@ test('v1.4.3: Codex Weight Controls, Tear-Page Deep-Merge Fix, Mobile Album Pick
   let chaseArg = null;
   let muteArg = null;
   const ui4 = createMapUiController({ document: d4, localStorage: uiLs4 }, {
-    scriptVersion: '1.5.1',
+    scriptVersion: '1.5.2',
     computeFallback: () => ebbSnap,
     getCatalog: () => globalCat,
     getCodex: () => ({ unlocked: { '流星雨': { firstAt: '1日' } } }),
@@ -4001,6 +4003,190 @@ test('Regression: generic settlement lore, CoT stripping, DOM reasoning skip, st
   vars.astaria_weather_memo = { order: ['Old'], entries: { Old: { name: 'Old', firstAt: '1日' } }, syncCodex: true };
   applyMemoCodexSync(host, false);
   assert.strictEqual(loadCodex(host).unlocked.Old, undefined, 'deep-merge codex deletion does not resurrect stale entry');
+});
+
+test('v1.5.2: Sub-Region Ground Truth, Phenomenon Base Override, 5 Consistency Fixes, Token Pruning & Mute/Disabled Star Filtering', () => {
+  // 1. Sub-region as single ground truth + distinct sub-region forecast schedules (渡鸦港沿海 vs 铁炉堡)
+  const augRavenSnap = computeWorldWeather({
+    seed: 'sub-truth-1',
+    worldTime: '复兴纪元488年-7月-10日-星期二-14:00',
+    worldLocation: '奥古斯提姆帝国-渡鸦港',
+    loreCatalog: parseLoreEntries([])
+  });
+  const augForgeSnap = computeWorldWeather({
+    seed: 'sub-truth-1',
+    worldTime: '复兴纪元488年-7月-10日-星期二-14:00',
+    worldLocation: '奥古斯提姆帝国-铁炉堡',
+    loreCatalog: parseLoreEntries([])
+  });
+  assert.deepStrictEqual(augRavenSnap.currentRegion.base, augRavenSnap.currentSubRegion.base, 'Macro currentRegion.base equals currentSubRegion.base with zero split-brain');
+  assert.deepStrictEqual(augRavenSnap.currentRegion.axes, augRavenSnap.currentSubRegion.axes, 'Macro currentRegion.axes equals currentSubRegion.axes');
+  assert.deepStrictEqual(augForgeSnap.currentRegion.base, augForgeSnap.currentSubRegion.base, 'Forge macro base equals Forge sub-region base');
+  assert.notStrictEqual(augRavenSnap.currentRegion.activeSubRegionId, augForgeSnap.currentRegion.activeSubRegionId, 'Different sub-regions within same macro-region preserve independent forecast tracks');
+  const augRegMeta = REGIONS.find(r => r.id === 'augustium');
+  const ravenDelta = augRegMeta.subRegions.find(s => s.id === 'augustium_raven').axisDelta;
+  const forgeDelta = augRegMeta.subRegions.find(s => s.id === 'augustium_forge').axisDelta;
+  assert.ok(ravenDelta.moist > forgeDelta.moist && forgeDelta.temp > ravenDelta.temp, 'Coastal vs Forge microclimate offsets pull weather axes in physically consistent directions');
+
+  // 2. Sudden phenomenon / disaster overrides base weather cleanly while preserving original forecast
+  const ovClear = resolvePhenomenonBaseOverride(
+    { name: '暴风雪', kind: 'region', entry: { weatherCondition: 'snow_or_cold' } },
+    { label: '晴朗', kind: 'clear', icon: 'sun' },
+    { periodId: 'noon' },
+    { arcticWhiteNight: false, eternalNight: false }
+  );
+  assert.strictEqual(ovClear.label, '暴风雪');
+  assert.strictEqual(ovClear.kind, 'storm');
+  assert.strictEqual(ovClear.overriddenFrom, '晴朗', 'Phenomenon override retains original forecasted sky in overriddenFrom');
+
+  const ovTyphoon = resolvePhenomenonBaseOverride(
+    { name: '台风', kind: 'disaster', entry: { weatherCondition: 'wind' } },
+    { label: '晴微风', kind: 'clear', icon: 'partly' },
+    { periodId: 'noon' },
+    { arcticWhiteNight: false, eternalNight: false }
+  );
+  assert.strictEqual(ovTyphoon.label, '狂风暴雨');
+  assert.strictEqual(ovTyphoon.overriddenFrom, '晴微风');
+
+  // 3. Arctic White Night forbids night-sky labels (even at high humidity) & blocks night-only phenomena
+  const whiteNightCatalog = parseLoreEntries([
+    { comment: '[DLC][天气][流星雨]', enabled: true, content: '星穹天象-流星雨:\n  出现条件: 全大陆晴夜可见\n  景象: 流星划破夜空。' },
+    { comment: '[DLC][天气][银叶潮]', enabled: true, content: '奇幻天象-银叶潮:\n  触发时段: 夜晚\n  常见地带: 诺斯加德\n  景象: 银叶入夜浮空。' }
+  ]);
+  const whiteSnap = computeWorldWeather({
+    seed: 'wn-test-high-moist',
+    worldTime: '复兴纪元488年-6月-12日-星期四-22:00',
+    worldLocation: '诺斯加德-白港',
+    mageBias: { temp: 0, moist: 35, magic: 0 },
+    loreCatalog: whiteNightCatalog
+  });
+  const whiteLabel = whiteSnap.currentRegion.base.label;
+  assert.ok(!/星夜|夜空|暗夜|晦夜/.test(whiteLabel), `White Night forbids night labels (got: ${whiteLabel})`);
+  const regNos = REGIONS.find(r => r.id === 'nosgard');
+  const dtWn = { month: 6, periodId: 'night', weekdayChar: '四' };
+  const celWn = { eternalNight: false, arcticWhiteNight: true, blueMoon: {}, silverMoon: {}, ringVisible: false };
+  assert.strictEqual(matchEntryCondition(whiteNightCatalog.byName['流星雨'], regNos, dtWn, { kind: 'clear' }, { effectiveTemp: 30, effectiveMoist: 30, effectiveMagic: 50 }, celWn), false, 'White Night blocks celestial流星雨');
+  assert.strictEqual(matchEntryCondition(whiteNightCatalog.byName['银叶潮'], regNos, dtWn, { kind: 'clear' }, { effectiveTemp: 42, effectiveMoist: 40, effectiveMagic: 55 }, celWn), false, 'White Night blocks night-only phenomena');
+
+  // 4. Precipitation & fog display moisture clamps at >= 微润
+  assert.strictEqual(resolveDisplayMoistLabel({ label: '阵雨', kind: 'rain' }, { moistTier: -2 }), '微润', 'Rain clamps 极燥 display moisture up to 微润');
+  assert.strictEqual(resolveDisplayMoistLabel({ label: '浓雾', kind: 'mist' }, { moistTier: -1 }), '微润', 'Mist clamps 干爽 display moisture up to 微润');
+  assert.strictEqual(resolveDisplayMoistLabel({ label: '沙尘暴', kind: 'storm' }, { moistTier: -2 }), '极燥', 'Arid sandstorm preserves 极燥');
+
+  // 5. Sanctuary inversion + Global mana resonance conflict avoidance + 祝圣恩典日/地动/帝都 cleanup + muted star hiding
+  const sancSnap = computeWorldWeather({
+    seed: 'sanc-invert-1',
+    worldTime: '复兴纪元488年-12月-10日-星期一-14:00',
+    worldLocation: '伯伦斯法环-雾晶港-雾晶学院结界内',
+    statData: { 事件: { 随机灾厄: { 状态: '持续中', 当前灾厄: '三色海雾登陆', 所属地区: '雾晶港' }, 信号: [] } },
+    loreCatalog: parseLoreEntries([
+      { comment: '[DLC][天气][魔力涨潮]', enabled: true, content: '魔力天象-魔力涨潮:\n  触发倾向: 15日\n  景象: 魔力大涨。' },
+      { comment: '[DLC][天气][魔力失衡]', enabled: true, content: '魔力天象-魔力失衡:\n  常见地带: 全大陆各地\n  景象: 魔力乱流。' }
+    ])
+  });
+  const sancPrompt = buildPromptText(sancSnap);
+  assert.ok(sancPrompt.includes('结界内: 恒温常润(雾晶学院结界庇护生效中; 城外:'), 'Sanctuary prompt puts 恒温常润 primary and pushes outside storm/disaster to secondary');
+
+  const dSanc = { _byId: {}, createElement() { return { style: { setProperty() {} }, classList: { add() {}, remove() {} }, setAttribute() {}, addEventListener() {}, appendChild() {}, querySelector() { return null; }, querySelectorAll() { return []; }, set innerHTML(v) { this._h = v; }, get innerHTML() { return this._h || ''; } }; } };
+  const uiSanc = createMapUiController({ document: dSanc }, { scriptVersion: '1.5.2', computeFallback: () => sancSnap });
+  uiSanc.UI.doc = dSanc;
+  uiSanc.UI.canvas = dSanc.createElement('div');
+  uiSanc.UI.detailCard = dSanc.createElement('div');
+  uiSanc.UI.snapshot = sancSnap;
+  uiSanc.UI.modMapView = true;
+  uiSanc.UI.forecastMode = true;
+  uiSanc.UI.selectedRegionId = 'bernes_fog';
+  uiSanc.notifyUpdated();
+  assert.ok(uiSanc.UI.detailCard.innerHTML.includes('<b>结界内：恒温常润') && uiSanc.UI.detailCard.innerHTML.includes('aw-sanctuary-out-note'), 'UI DetailCard renders Sanctuary primary header and muted outside weather note');
+  uiSanc.destroy();
+
+  // Global mana resonance filters conflicting local mana imbalance
+  const tideCat = parseLoreEntries([
+    { comment: '[DLC][天气][魔力涨潮]', enabled: true, content: '魔力天象-魔力涨潮:\n  景象: 全域涨潮。' },
+    { comment: '[DLC][天气][魔力失衡]', enabled: true, content: '魔力天象-魔力失衡:\n  常见地带: 全大陆各地\n  景象: 失衡。' }
+  ]);
+  const tideCands = evaluateRegionCandidates(
+    REGIONS[0],
+    { month: 3, periodId: 'night', weekdayChar: '一', totalDays: 14, totalSlots: 59 },
+    { kind: 'clear', label: '晴朗', icon: 'clear_night' },
+    { effectiveTemp: 50, effectiveMoist: 50, effectiveMagic: 80 },
+    { eternalNight: false, arcticWhiteNight: false, blueMoon: { manaTide: true, manaEbb: false }, silverMoon: {}, meteorPeak: false },
+    tideCat, [], null, null, null, null
+  );
+  assert.ok(!tideCands.some(c => c.name === '魔力失衡'), 'Global 魔力涨潮 suppresses conflicting local 魔力失衡');
+
+  // Regions & WorldBook sweep alignment checks
+  const capMeta = REGIONS.find(r => r.id === 'augustium').subRegions.find(sr => sr.id === 'augustium_capital');
+  assert.ok(!capMeta.keywords.includes('帝国') && !capMeta.keywords.includes('奥古斯提姆'), 'augustium_capital strips broad 帝国/奥古斯提姆 aliases');
+  const regSteppe = REGIONS.find(r => r.id === 'beast_steppe');
+  const eqCat = parseLoreEntries([
+    { comment: '[DLC][天气][地动]', enabled: true, content: '奇幻天象-地动:\n  显现地带: 暴风沙漠全境、风语草原北缘\n  景象: 沙丘微震。' },
+    { comment: '[DLC][天气][祝圣恩典日]', enabled: true, content: '元素天象-祝圣恩典日:\n  触发倾向: 礼拜日（星期日）以圣日镇及各大教堂修道院上空最为显著\n  景象: 金尘洒下。' }
+  ]);
+  assert.strictEqual(matchEntryCondition(eqCat.byName['地动'], regSteppe, { month: 4, periodId: 'noon', weekdayChar: '一' }, { kind: 'clear' }, { effectiveTemp: 60, effectiveMoist: 40, effectiveMagic: 50 }, { eternalNight: false, blueMoon: {} }, { subRegionId: 'beast_kalash' }), true, '地动 aligns with 风语草原 (beast_steppe)');
+  assert.strictEqual(eqCat.byName['祝圣恩典日'].subRegionIds, null, '祝圣恩典日 rhetorical example clause does not narrow-lock subRegionIds');
+
+  // Star node hides muted / disabled entries in <weather_current>
+  const starCat = parseLoreEntries([
+    { comment: '[DLC][天气][天帷大彗]', enabled: true, content: '星穹天象-天帷大彗:\n  观察手记: 观察手记第一视角文本。\n  景象: 三色巨尾。\n  常见地带: 全大陆各地' },
+    { comment: '[DLC][天气][流星雨]', enabled: false, content: '星穹天象-流星雨:\n  景象: 漫天流星。' }
+  ]);
+  const starSnap = computeWorldWeather({
+    seed: 'star-mute-check',
+    worldTime: '复兴纪元488年-3月-12日-星期一-21:00',
+    worldLocation: '奥古斯提姆-艾瑟嘉德',
+    mutedNames: ['天帷大彗'],
+    loreCatalog: starCat
+  });
+  const starPrompt = buildPromptText(starSnap, { loreCatalog: starCat });
+  assert.ok(!starPrompt.includes('天帷大彗:') && !starPrompt.includes('流星雨'), '星穹节点 suppresses muted (天帷大彗) and disabled (流星雨) entries');
+
+  // 6. <weather_lore> whitelist pruning & floor-aware deduplication (2-3 turn follow-up + delete/reroll safety)
+  const sampleLore = {
+    name: '绚丽霞光',
+    content: [
+      '自然天象-绚丽霞光:',
+      '  天象层级: region',
+      '  预报简介: 短简介',
+      '  常见地带: 全大陆各地',
+      '  触发时段: 清晨、黄昏',
+      '  观察手记: "抬头望向暮云的瞬间，仿佛金红与紫罗兰同时倾泻。"',
+      '  景象: "云霞铺满天际。"',
+      '  旅途钩子: "旅人常在桥头驻足。"'
+    ].join('\n')
+  };
+  const pruned = formatWeatherLoreForPrompt(sampleLore);
+  assert.ok(pruned.includes('观察手记:') && pruned.includes('景象:') && pruned.includes('旅途钩子:') && !pruned.includes('常见地带:') && !pruned.includes('天象层级:') && !pruned.includes('预报简介:'), 'formatWeatherLoreForPrompt whitelists narrative fields & strips metadata');
+
+  const dedupHistVars = {};
+  const dedupHost = {
+    getVariables: () => dedupHistVars,
+    insertOrAssignVariables: p => Object.assign(dedupHistVars, p),
+    localStorage: { getItem: () => null, setItem() {} }
+  };
+  const loreSnap = {
+    version: '1.5.2',
+    time: augRavenSnap.time,
+    celestial: augRavenSnap.celestial,
+    upcomingCelestial: [],
+    hiddenLoreNames: [],
+    location: augRavenSnap.location,
+    currentRegion: Object.assign({}, augRavenSnap.currentRegion, {
+      special: { kind: 'region', name: '绚丽霞光', summary: '云霞', entry: sampleLore },
+      candidates: [], subRegions: []
+    }),
+    regions: { augustium: augRavenSnap.currentRegion },
+    globalPhenomena: []
+  };
+  saveWeatherToChat(dedupHost, 10, loreSnap);
+  const msg10Prompt = dedupHistVars.astaria_weather_inject.text;
+  assert.ok(msg10Prompt.includes('观察手记:') && !msg10Prompt.includes('续效：'), 'First floor emits full pruned <weather_lore>');
+  saveWeatherToChat(dedupHost, 11, loreSnap);
+  const msg11Prompt = dedupHistVars.astaria_weather_inject.text;
+  assert.ok(msg11Prompt.includes('续效：『绚丽霞光』仍在持续') && !msg11Prompt.includes('观察手记:'), 'Consecutive floor within 3 turns downgrades to compact continuation reminder');
+  // Reroll at msgId=10 only reads history < 10 -> re-emits full <weather_lore>
+  saveWeatherToChat(dedupHost, 10, loreSnap);
+  assert.ok(dedupHistVars.astaria_weather_inject.text.includes('观察手记:'), 'Reroll/deleted floor recalculates strictly from < curMsgId without losing full lore');
 });
 
 runAll();

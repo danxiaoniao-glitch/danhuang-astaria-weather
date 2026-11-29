@@ -75,9 +75,9 @@ function loadContinentBrief(host) {
   try {
     const st = getBridgeStorage(host);
     const v = st && st.getItem(CONTINENT_BRIEF_KEY);
-    if (v === '0' || v === 'false') return false;
+    if (v === '1' || v === 'true') return true;
   } catch (e) { /* ignore */ }
-  return true;
+  return false;
 }
 
 function saveContinentBrief(host, enabled) {
@@ -150,51 +150,132 @@ function getRealismTokenStats(snapshot, extraOpts) {
 const BRIDGE_BOOK_NAME = '阿斯塔利亚天象同步';
 const BRIDGE_ENTRY_NAME = '[DLC][天气][前端天象同步注入]';
 
-function buildPromptText(snapshot, extraOpts) {
-  if (!snapshot || !snapshot.time || !snapshot.location || !snapshot.currentRegion) return '';
+const LORE_KEEP_FIELDS = new Set(['旅人手记', '星象纪要', '观察手记', '景象', '旅途钩子']);
+const LORE_SHORT_GATE_FIELDS = new Set(['源头', '交融源头', '核心门槛']);
+const LORE_STRIP_FIELDS = new Set([
+  '天象层级', '气象层级', '预报简介', '地图简介', '适用大区', '影响大区',
+  '适用子区', '专属子区', '精细子区', '触发时段', '适用月份', '气象图标',
+  '图标', '图鉴配图', '配图', '插图', '图片', '常见地带', '显现地带',
+  '出现条件', '触发倾向', '时令倾向', '影响提示'
+]);
+
+function formatWeatherLoreForPrompt(entry) {
+  const raw = String((entry && entry.content) || '').trim();
+  if (!raw) return '';
+  const lines = raw.split(/\r?\n/);
+  const head = (lines[0] && /:/.test(lines[0]) && !/^\s/.test(lines[0])) ? lines[0].trim() : '';
+  const bodyLines = head ? lines.slice(1) : lines;
+
+  const parsedFields = [];
+  let curField = '';
+  let curBuf = [];
+  const flushField = () => {
+    if (!curField && !curBuf.length) return;
+    parsedFields.push({ field: curField, text: curBuf.join(' ').trim() });
+    curField = '';
+    curBuf = [];
+  };
+
+  for (const ln of bodyLines) {
+    const m = /^\s*([^:\n：]{1,18})\s*[:：]\s*(.*)$/.exec(ln);
+    if (m) {
+      flushField();
+      curField = m[1].trim();
+      if (m[2].trim()) curBuf.push(m[2].trim());
+    } else if (ln.trim()) {
+      curBuf.push(ln.trim());
+    }
+  }
+  flushField();
+
+  if (!parsedFields.some(f => f.field)) {
+    return raw;
+  }
+
+  const kept = [];
+  for (const f of parsedFields) {
+    if (!f.field) continue;
+    if (LORE_STRIP_FIELDS.has(f.field)) continue;
+    if (LORE_KEEP_FIELDS.has(f.field)) {
+      if (f.text) kept.push(`  ${f.field}: ${f.text}`);
+    } else if (LORE_SHORT_GATE_FIELDS.has(f.field) && f.text) {
+      const compactGate = f.text.length > 65 ? `${f.text.slice(0, 62)}…` : f.text;
+      kept.push(`  ${f.field}: ${compactGate}`);
+    }
+  }
+
+  if (!kept.length) return raw;
+  return (head ? [head, ...kept] : kept).join('\n');
+}
+
+function collectRecentFullLoreNames(history, currentMsgId) {
+  const names = new Set();
+  if (!Array.isArray(history) || currentMsgId == null || !isFinite(Number(currentMsgId))) return names;
+  const curId = Number(currentMsgId);
+  const recentFloors = history
+    .filter(item => item && item.msgId != null && Number.isFinite(Number(item.msgId)) && Number(item.msgId) < curId)
+    .sort((a, b) => Number(b.msgId) - Number(a.msgId))
+    .slice(0, 3);
+  recentFloors.forEach(item => {
+    const arr = Array.isArray(item.loreFull) ? item.loreFull : [];
+    arr.forEach(n => { if (n) names.add(String(n)); });
+  });
+  return names;
+}
+
+function buildPromptResult(snapshot, extraOpts) {
+  if (!snapshot || !snapshot.time || !snapshot.location || !snapshot.currentRegion) {
+    return { text: '', fullDeliveredNames: [] };
+  }
   const t = snapshot.time;
   const loc = snapshot.location;
   const reg = snapshot.currentRegion;
   const cel = snapshot.celestial;
+  const opt = extraOpts || {};
+
+  const hiddenSet = new Set(Array.isArray(snapshot.hiddenLoreNames) ? snapshot.hiddenLoreNames.map(String) : []);
+  if (Array.isArray(opt.mutedNames)) opt.mutedNames.forEach(n => hiddenSet.add(String(n)));
+  const catalogByName = opt.loreCatalog && opt.loreCatalog.byName ? opt.loreCatalog.byName : null;
+  const isAstroHidden = nm => Boolean(hiddenSet.has(nm) || (catalogByName && catalogByName[nm] && catalogByName[nm].disabled));
 
   const lines = [];
   lines.push('<weather_current>');
   lines.push('[系统接管声明] 依本栏与 <weather_lore> 描写，严禁推翻重抽。');
-  lines.push(`时间: ${t.era}纪元${t.year}年-${t.month}月-${t.day}日(${t.season}·${t.monthName}) ${t.weekday} ${String(t.hour).padStart(2, '0')}:${String(t.minute).padStart(2, '0')} [${t.periodLabel}]${t.festival ? `·${t.festival}` : ''}`);
   const subName = (snapshot.currentSubRegion && snapshot.currentSubRegion.name) || (loc.subRegion && loc.subRegion.name) || '';
-  lines.push(`气象区: ${reg.name}${subName ? ` · ${subName}` : ''}${loc.isOutdoor ? '' : '(室内)'}`);
+  const shortDay = String(t.weekday || '').replace(/^星期/, '周');
+  lines.push(`时间:${t.era}纪元${t.year}年${t.month}月${t.day}日[${t.periodLabel}·${shortDay}]${t.festival ? `·${t.festival}` : ''} | 地:${reg.name}${subName ? ` · ${subName}` : ''}${loc.isOutdoor ? '' : '(室内)'}`);
 
   if (loc.sanctuary) {
-    lines.push(`结界: 【${loc.sanctuary.name}】庇护(${loc.sanctuary.desc}；城外:${reg.base.label})`);
+    lines.push(`结界内: 恒温常润(${loc.sanctuary.name}庇护生效中; 城外:${reg.base.label}${reg.special ? `·${reg.special.name}` : ''})`);
   } else {
-    lines.push(`天色: ${reg.base.label}(体感:${reg.tempLabel}/湿风:${reg.moistLabel})`);
+    const overrideNote = reg.base && reg.base.overriddenFrom ? `(突发覆写,原预报:${reg.base.overriddenFrom})` : '';
+    lines.push(`天色:${reg.base.label}${overrideNote} | 体感:${reg.tempLabel} | 湿风:${reg.moistLabel}`);
   }
   if (reg.narrativeSync && reg.narrativeSync.rawText) {
     lines.push(`正文/${reg.narrativeSync.source}同步: 已捕获「${reg.narrativeSync.rawText}」，实况已覆写。`);
   }
   if (cel.eternalNight) {
-    lines.push('全域天象覆写: 【阿斯塔利亚的永夜】降临中，全大陆白昼熄灭，室外一律无光暗夜（禁日光/艳阳/夕阳）。');
+    lines.push('全域天象覆写: 【阿斯塔利亚的永夜】降临中，室外无光暗夜（禁日光/夕阳）。');
   }
   if (snapshot.hasMageBias && snapshot.effectiveMageBias) {
     const b = snapshot.effectiveMageBias;
     const fmt = v => (v > 0 ? `+${v}` : `${v}`);
-    lines.push(`术法三维扰动: 寒暑${fmt(b.temp)}/水汽${fmt(b.moist)}/魔力${fmt(b.magic)}（实况已重算）。`);
+    lines.push(`术法三维扰动: 寒暑${fmt(b.temp)}/水汽${fmt(b.moist)}/魔力${fmt(b.magic)}`);
   }
 
-  // Only inject mana status when actual tide/ebb/imbalance/drought occurs (silent mana rule)
   const triggeredEntries = [];
-  if (reg.special && reg.special.kind !== 'disaster') {
-    lines.push(`大区天象: ${reg.special.name}（${reg.special.summary}）`);
-    if (reg.special.entry && reg.special.entry.content) {
-      triggeredEntries.push(reg.special.entry);
+  if (!loc.sanctuary) {
+    if (reg.special && reg.special.kind !== 'disaster') {
+      lines.push(`大区天象: ${reg.special.name}（${reg.special.summary}）`);
+      if (reg.special.entry && reg.special.entry.content) triggeredEntries.push(reg.special.entry);
+    } else if (reg.special && reg.special.kind === 'disaster') {
+      lines.push(`大区灾厄: ${reg.special.name}（${reg.special.stage}）`);
     }
-  } else if (reg.special && reg.special.kind === 'disaster') {
-    lines.push(`大区灾厄: ${reg.special.name}（${reg.special.stage}）`);
   }
 
   const globalList = Array.isArray(snapshot.globalPhenomena) ? snapshot.globalPhenomena : [];
   if (globalList.length) {
-    lines.push(`全大陆共鸣天象: ${globalList.map(g => `${g.name}${g.summary ? `（${g.summary}）` : ''}`).join('；')}`);
+    lines.push(`全大陆共鸣: ${globalList.map(g => `${g.name}${g.summary ? `（${g.summary}）` : ''}`).join('；')}`);
     globalList.forEach(g => {
       if (g && g.entry && g.entry.content && !triggeredEntries.some(e => e.name === g.name)) {
         triggeredEntries.push(g.entry);
@@ -203,32 +284,31 @@ function buildPromptText(snapshot, extraOpts) {
   }
 
   if (snapshot.localSurprise && !loc.sanctuary && (!reg.special || reg.special.name !== snapshot.localSurprise.name)) {
-    lines.push(`局部偶遇天象: ${snapshot.localSurprise.name}（${snapshot.localSurprise.summary}）`);
+    lines.push(`局部天象: ${snapshot.localSurprise.name}（${snapshot.localSurprise.summary}）`);
     if (snapshot.localSurprise.entry && snapshot.localSurprise.entry.content && !triggeredEntries.some(e => e.name === snapshot.localSurprise.name)) {
       triggeredEntries.push(snapshot.localSurprise.entry);
     }
   }
 
-  // Notable astronomical lines (compact, only when active or clear sky)
+  // Notable astronomical lines (filtered against mutedPool / disabled lorebook entries)
   const astroNotes = [];
   if (cel.eternalNight) astroNotes.push('阿斯塔利亚的永夜笼罩中');
   else if (cel.arcticWhiteNight) astroNotes.push('极北白夜浅暮（星穹与极光隐没）');
   else {
-    if (cel.blueMoon.manaTide && !globalList.some(g => g.name === '魔力涨潮')) astroNotes.push('青月满月·全大陆魔力涨潮');
-    if (cel.blueMoon.manaEbb && !globalList.some(g => g.name === '魔力落潮')) astroNotes.push('青月新月·全大陆魔力落潮');
-    if (cel.meteorStatus) astroNotes.push(cel.meteorStatus);
-    if (cel.cometPeak || cel.cometDaylight) astroNotes.push(`天帷大彗:${cel.cometStatus}（暗金/琥珀/银蓝三色彗尾）`);
-    if (cel.silverMoon.bowAndWingsWindow && t.periodId === 'night') astroNotes.push('银月弓与翼观测窗口');
+    if (cel.blueMoon.manaTide && !globalList.some(g => g.name === '魔力涨潮') && !isAstroHidden('魔力涨潮')) astroNotes.push('青月满月·全大陆魔力涨潮');
+    if (cel.blueMoon.manaEbb && !globalList.some(g => g.name === '魔力落潮') && !isAstroHidden('魔力落潮')) astroNotes.push('青月新月·全大陆魔力落潮');
+    if (cel.meteorStatus && !isAstroHidden('流星雨')) astroNotes.push(cel.meteorStatus);
+    if ((cel.cometPeak || cel.cometDaylight) && !isAstroHidden('天帷大彗')) astroNotes.push(`天帷大彗:${cel.cometStatus}（暗金/琥珀/银蓝三色彗尾）`);
+    if (cel.silverMoon.bowAndWingsWindow && t.periodId === 'night' && !isAstroHidden('弓与翼的霜辉')) astroNotes.push('银月弓与翼观测窗口');
     if (t.periodId === 'night' && reg.base.kind === 'clear') astroNotes.push('三轮明月外观:赤月琥珀红、银月霜白、青月冷翠');
-    if (cel.skyClockWindow) astroNotes.push('星钟归中时刻');
+    if (cel.skyClockWindow && !isAstroHidden('星钟归中')) astroNotes.push('星钟归中时刻');
     if (loc.ringHidden) astroNotes.push('极北圈内老银星环不可见');
   }
   if (astroNotes.length) {
     lines.push(`星穹节点: ${astroNotes.join('；')}`);
   }
 
-  // Compact 1-line summary of the player's current macro-region sub-regions (enabled by default; controllable in settings)
-  const includeSubBrief = !extraOpts || extraOpts.subRegionBrief !== false;
+  const includeSubBrief = opt.subRegionBrief !== false;
   const subList = Array.isArray(reg.subRegions) ? reg.subRegions : [];
   if (includeSubBrief && subList.length > 1) {
     const curSubId = (snapshot.currentSubRegion && snapshot.currentSubRegion.id) || (loc && loc.subRegionId) || '';
@@ -243,8 +323,8 @@ function buildPromptText(snapshot, extraOpts) {
     }
   }
 
-  // Compact 1-line summary of the other 14 regions' current weather (can be toggled off to save ~180 chars)
-  const includeBrief = !extraOpts || extraOpts.continentBrief !== false;
+  // Default OFF in v1.5.2 unless player explicitly enables continentBrief
+  const includeBrief = opt.continentBrief === true;
   const otherBriefs = includeBrief
     ? Object.values(snapshot.regions || {})
       .filter(r => r && r.id !== reg.id)
@@ -259,27 +339,38 @@ function buildPromptText(snapshot, extraOpts) {
     lines.push(`全大陆此刻简况(仅他地传讯/远望参照勿播报):${otherBriefs.join('|')}`);
   }
 
-  const bPair = parseBracketPair(extraOpts && extraOpts.bracketPair);
+  const bPair = parseBracketPair(opt.bracketPair);
   if (snapshot.chasedNames && snapshot.chasedNames.length) {
-    lines.push(`寻象追寻中: 正搜寻${snapshot.chasedNames.map(n => `${bPair.open}${n}${bPair.close}`).join('、')}(已加权,勿强降)`);
+    lines.push(`寻象追寻中: ${snapshot.chasedNames.map(n => `${bPair.open}${n}${bPair.close}`).join('、')}(已加权,禁强降)`);
   }
-  const realismMode = (extraOpts && extraOpts.realismMode === 'realism') ? 'realism' : 'atmosphere';
+  const realismMode = (opt.realismMode === 'realism') ? 'realism' : 'atmosphere';
   lines.push(realismMode === 'realism' ? REALISM_RULE_BETA : REALISM_RULE_ATMOSPHERE);
-  lines.push(`天象格式: 实写/提及天象必须用${bPair.open}精确全名${bPair.close}括起(含对白如${bPair.open}不落黄昏${bPair.close})，普通词禁加。`);
+  lines.push(`天象格式: 天象名必须用${bPair.open}精确全名${bPair.close}括起，普通词禁加。`);
   lines.push('</weather_current>');
 
-  // Dynamically inline enabled WorldBook lore text for triggered non-disaster weather entries
+  const recentLoreSet = opt.recentLoreNames instanceof Set
+    ? opt.recentLoreNames
+    : new Set(Array.isArray(opt.recentLoreNames) ? opt.recentLoreNames.map(String) : []);
+  const fullDeliveredNames = [];
+
   if (triggeredEntries.length > 0) {
     lines.push('');
     lines.push('<weather_lore>');
     for (const e of triggeredEntries.slice(0, 2)) {
-      lines.push(e.content.trim());
+      if (recentLoreSet.has(e.name)) {
+        lines.push(`续效：${bPair.open}${e.name}${bPair.close}仍在持续，沿用前文景象与设定。`);
+      } else {
+        const trimmed = formatWeatherLoreForPrompt(e);
+        if (trimmed) {
+          lines.push(trimmed);
+          fullDeliveredNames.push(e.name);
+        }
+      }
     }
     lines.push('</weather_lore>');
   }
 
-  // One-shot Travelogue Page Handoff (armed by player for the current turn, auto-cleared on AI reply)
-  const ms = extraOpts && extraOpts.memoShare;
+  const ms = opt.memoShare;
   if (ms && ms.active && ms.name) {
     lines.push('');
     lines.push('<memo_page_shown>');
@@ -302,7 +393,11 @@ function buildPromptText(snapshot, extraOpts) {
     lines.push('</memo_page_shown>');
   }
 
-  return lines.join('\n');
+  return { text: lines.join('\n'), fullDeliveredNames };
+}
+
+function buildPromptText(snapshot, extraOpts) {
+  return buildPromptResult(snapshot, extraOpts).text;
 }
 
 function buildCompactSnapshot(snapshot) {
@@ -315,6 +410,8 @@ function buildCompactSnapshot(snapshot) {
       shortName: r.shortName,
       nx: r.nx,
       ny: r.ny,
+      activeSubRegionId: r.activeSubRegionId || '',
+      activeSubRegionName: r.activeSubRegionName || '',
       tempLabel: r.tempLabel,
       moistLabel: r.moistLabel,
       magicLabel: r.magicLabel || '平稳',
@@ -339,7 +436,8 @@ function buildCompactSnapshot(snapshot) {
         name: r.special.name,
         summary: r.special.summary,
         icon: r.special.icon,
-        stage: r.special.stage || ''
+        stage: r.special.stage || '',
+        isGlobalBanner: Boolean(r.special.isGlobalBanner)
       } : null,
       candidates: (r.candidates || []).slice(0, 20),
       hasDisaster: r.hasDisaster,
@@ -375,6 +473,7 @@ function buildCompactSnapshot(snapshot) {
     time: snapshot.time,
     celestial: snapshot.celestial,
     upcomingCelestial: snapshot.upcomingCelestial,
+    hiddenLoreNames: Array.isArray(snapshot.hiddenLoreNames) ? snapshot.hiddenLoreNames : [],
     location: {
       raw: snapshot.location.raw,
       regionId: snapshot.location.regionId,
@@ -416,7 +515,6 @@ function saveWeatherToChat(host, msgId, snapshot) {
   const bracketPair = loadWeatherBracket(h);
   const continentBrief = loadContinentBrief(h);
   const subRegionBrief = loadSubRegionBrief(h);
-  const promptText = buildPromptText(snapshot, { memoShare, realismMode, bracketPair, continentBrief, subRegionBrief });
   let chatVars = {};
   try { chatVars = h.getVariables({ type: 'chat' }) || {}; } catch (e) { chatVars = {}; }
 
@@ -432,10 +530,21 @@ function saveWeatherToChat(host, msgId, snapshot) {
       .map(key => ({ msgId: Number(key), snapshot: storedHistory[key] }))
       .filter(item => Number.isFinite(item.msgId) && item.snapshot);
   }
+  const recentLoreNames = collectRecentFullLoreNames(history, msgId);
+  const promptRes = buildPromptResult(snapshot, {
+    memoShare,
+    realismMode,
+    bracketPair,
+    continentBrief,
+    subRegionBrief,
+    recentLoreNames
+  });
+  const promptText = promptRes.text;
+
   if (msgId != null && isFinite(Number(msgId))) {
     const id = Number(msgId);
     history = history.filter(item => Number(item.msgId) !== id);
-    history.push({ msgId: id, snapshot: compact });
+    history.push({ msgId: id, snapshot: compact, loreFull: promptRes.fullDeliveredNames });
     history.sort((a, b) => Number(a.msgId) - Number(b.msgId));
     history = history.slice(-120);
   }
@@ -1940,6 +2049,8 @@ module.exports = {
   exportMemoDiaryText,
   importMemoDiaryText,
   buildPromptText,
+  buildPromptResult,
+  formatWeatherLoreForPrompt,
   buildCompactSnapshot,
   saveWeatherToChat,
   readWeatherForFloor,
