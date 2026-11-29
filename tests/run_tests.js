@@ -1763,7 +1763,7 @@ test('Auto-reload triggers once 5s after first enabling script (naming 蛋黄鸟
     setTimeout(() => {
       try {
         assert.strictEqual(reloadCount, 1, 'Triggers reload once after countdown completes');
-        assert.strictEqual(ls.getItem('__astaria_weather_auto_reloaded_ver__'), '1.6.1', 'Persists version flag before reload');
+        assert.strictEqual(ls.getItem('__astaria_weather_auto_reloaded_ver__'), '1.6.2', 'Persists version flag before reload');
         const res2 = scheduleInitialAutoReload(mockHost, { seconds: 5, stepMs: 12 });
         assert.strictEqual(res2.scheduled, false);
         assert.strictEqual(res2.reason, 'already_reloaded', 'Subsequent boot after reload never loops');
@@ -3789,9 +3789,9 @@ test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Pu
   const upgLs = { getItem: k => upgStore[k] || null, setItem: (k, v) => { upgStore[k] = String(v); }, removeItem: k => { delete upgStore[k]; } };
   let briefToggledTo = null;
   const upgCtrl = createMapUiController({ document: evDoc, localStorage: upgLs }, {
-    scriptVersion: '1.6.1',
+    scriptVersion: '1.6.2',
     worldbookVersion: '1.6.0',
-    getCdnConfig: () => ({ enabled: false, repo: 'danxiaoniao-glitch/danhuang-astaria-weather', targetVersion: '1.6.1' }),
+    getCdnConfig: () => ({ enabled: false, repo: 'danxiaoniao-glitch/danhuang-astaria-weather', targetVersion: '1.6.2' }),
     getRealismMode: () => 'atmosphere',
     getWeatherBracket: () => '『』',
     getContinentBrief: () => loadContinentBrief(bHost),
@@ -3802,13 +3802,13 @@ test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Pu
   upgCtrl.UI.modulesPop = mkEl3('div', evDoc);
   upgCtrl.UI.modulesOpen = true;
   upgCtrl.renderModulesPop(true);
-  assert.ok(upgCtrl.UI.modulesPop.innerHTML.includes('运行 v1.6.1') && !upgCtrl.UI.modulesPop.innerHTML.includes('尊位冠冕横幅') && upgCtrl.UI.modulesPop.innerHTML.includes('鸽子乐园') && upgCtrl.UI.modulesPop.innerHTML.includes('附带全大陆14区简况') && upgCtrl.UI.modulesPop.innerHTML.includes('附带本大区子区实况') && upgCtrl.UI.modulesPop.innerHTML.includes('data-aw-resize="modules"') && upgCtrl.UI.modulesPop.innerHTML.includes('aw-mod-details'), 'Cloud updater displays live running v1.6.1 header, removes sovereign toggle, keeps subRegion brief toggle, 鸽子乐园 guidance, resize grip & collapsible details');
+  assert.ok(upgCtrl.UI.modulesPop.innerHTML.includes('运行 v1.6.2') && !upgCtrl.UI.modulesPop.innerHTML.includes('尊位冠冕横幅') && upgCtrl.UI.modulesPop.innerHTML.includes('鸽子乐园') && upgCtrl.UI.modulesPop.innerHTML.includes('附带全大陆14区简况') && upgCtrl.UI.modulesPop.innerHTML.includes('附带本大区子区实况') && upgCtrl.UI.modulesPop.innerHTML.includes('data-aw-resize="modules"') && upgCtrl.UI.modulesPop.innerHTML.includes('aw-mod-details') && upgCtrl.UI.modulesPop.innerHTML.includes('下一轮Token上传公示'), 'Cloud updater displays live running v1.6.2 header, removes sovereign toggle, keeps subRegion brief toggle, collapsed Token disclosure, resize grip & collapsible details');
   upgCtrl.UI.modulesPop.querySelector('[data-aw-cbrief]').onclick({ stopPropagation() {} });
   assert.strictEqual(briefToggledTo, false, 'Clicking 14-region brief toggle switches it off');
   upgCtrl.UI.modulesPop.querySelector('[data-aw-open-changelog]').onclick({ stopPropagation() {} });
   const clUpd = evDoc.getElementById('__aw_changelog_modal__');
-  assert.ok(clUpd && ['v1.6.1', 'v1.6.0', 'v1.5.5', 'v1.5.4', 'v1.5.3 极简回归重构', '日常Token不足1000', '思维链', '鸽子乐园'].every(text => clUpd.innerHTML.includes(text)), 'Changelog sync adds v1.6.1 and preserves previous entries');
-  assert.ok(clUpd.innerHTML.indexOf('v1.6.1') < clUpd.innerHTML.indexOf('v1.6.0') && clUpd.innerHTML.indexOf('v1.6.0') < clUpd.innerHTML.indexOf('v1.5.5') && clUpd.innerHTML.indexOf('v1.5.5') < clUpd.innerHTML.indexOf('v1.5.4') && clUpd.innerHTML.indexOf('v1.5.4') < clUpd.innerHTML.indexOf('v1.5.3 极简回归重构'), 'Recent changelog versions are in reverse chronological order');
+  assert.ok(clUpd && ['v1.6.2', 'v1.6.1', 'v1.6.0', 'v1.5.5', 'v1.5.4', 'v1.5.3 极简回归重构', '日常Token不足1000', '思维链', '鸽子乐园'].every(text => clUpd.innerHTML.includes(text)), 'Changelog sync adds v1.6.2 and preserves previous entries');
+  assert.ok(clUpd.innerHTML.indexOf('v1.6.2') < clUpd.innerHTML.indexOf('v1.6.1') && clUpd.innerHTML.indexOf('v1.6.1') < clUpd.innerHTML.indexOf('v1.6.0') && clUpd.innerHTML.indexOf('v1.6.0') < clUpd.innerHTML.indexOf('v1.5.5') && clUpd.innerHTML.indexOf('v1.5.5') < clUpd.innerHTML.indexOf('v1.5.4') && clUpd.innerHTML.indexOf('v1.5.4') < clUpd.innerHTML.indexOf('v1.5.3 极简回归重构'), 'Recent changelog versions are in reverse chronological order');
   assert.ok(upgStore['__astaria_weather_changelog_prev__'].includes('v1.3.3 旧缓存公告'), 'Backs up previous cached changelog for restore');
 
   // 6. Verify v1.5.3 Sovereign pill renders compact single-line inside bottom-left astroBar ONLY when ascension.active is true
@@ -4446,7 +4446,7 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   }
-  assert.ok(loaderJson.content.includes("const DEFAULT_VER = '1.6.1';"), 'Cloud loader targets v1.6.1');
+  assert.ok(loaderJson.content.includes("const DEFAULT_VER = '1.6.2';"), 'Cloud loader targets v1.6.2');
 
   const testCat = parseLoreEntries([
     { comment: '[DLC][天气][生之雨]', enabled: true, content: '元素天象-生之雨:\n  适用大区: 奥古斯提姆帝国\n  预报简介: 翡翠微光雨丝洒落。\n  景象: 细密温软的雨丝斜斜洒下。' },
@@ -4460,7 +4460,7 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
     loreCatalog: testCat,
     statData: { 主角: { 生命层级: '第三层级/高阶', 登神长阶: { 是否开启: false } } }
   });
-  assert.strictEqual(snapTier3.version, '1.6.1', 'Engine snapshot emits version 1.6.1');
+  assert.strictEqual(snapTier3.version, '1.6.2', 'Engine snapshot emits version 1.6.2');
   assert.strictEqual(snapTier3.ascension.active, false, 'Tier 3 protagonist has ascension.active = false');
 
   const snapTier6 = computeWorldWeather({
@@ -4696,11 +4696,14 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   assert.ok(modHtml.includes('地图天象预报') && modHtml.includes('正文天象浮窗') && modHtml.includes('手账本'), 'Modules popover retains map, text and memo controls');
   assert.doesNotMatch(modHtml, /地图天象视图|图鉴 Wiki 入口|天象手札本|尊位冠冕横幅|data-aw-quick|图鉴百科|子区预报|视图调节|data-aw-mod="codex"/, 'Modules popover has no obsolete or duplicate controls');
   assert.match(modHtml, /界面布局编辑/);
+  assert.match(modHtml, /data-aw-tb-orient[^>]*>工具栏:横排<\/button>/);
   assert.match(modHtml, /data-aw-hud-edit[^>]*>自定义布局<\/button>/);
   assert.match(modHtml, /data-aw-window-reset[^>]*>重置<\/button>/);
   const layoutRow = modHtml.match(/界面布局编辑<\/span>([\s\S]*?)<\/div>/)?.[1] || '';
-  assert.deepStrictEqual(Array.from(layoutRow.matchAll(/<button[^>]*>(.*?)<\/button>/g), match => match[1]), ['自定义布局', '重置'], 'Layout section has exactly two controls');
-  assert.ok(modHtml.indexOf('Token 公示') >= 0 && modHtml.indexOf('Token 公示') < modHtml.indexOf('<details'), 'Token disclosure appears before collapsed settings');
+  assert.deepStrictEqual(Array.from(layoutRow.matchAll(/<button[^>]*>(.*?)<\/button>/g), match => match[1]), ['工具栏:横排', '自定义布局', '重置'], 'Layout section exposes orientation toggle, custom layout & reset');
+  assert.ok(modHtml.includes('aw-mod-token-details') && modHtml.includes('<summary>下一轮Token上传公示'), 'Token banner collapses into a single summary line by default');
+  assert.doesNotMatch(modHtml, /data-aw-token-details="1"\s+open/, 'Token disclosure stays collapsed until user opens it');
+  assert.ok(modHtml.indexOf('下一轮Token上传公示') >= 0 && modHtml.indexOf('下一轮Token上传公示') < modHtml.indexOf('高级偏好'), 'Collapsed Token disclosure appears before collapsed settings');
   ctrlFresh.UI.modulesPop.querySelector('[data-aw-float-fs="+1"]').onclick({ stopPropagation() {} });
   ctrlFresh.UI.modulesPop.querySelector('[data-aw-float-fs="+1"]').onclick({ stopPropagation() {} });
   assert.strictEqual(ctrlFresh.UI.textFloatFontSize, 17, 'Float font-size + stepper increments to 17px');
@@ -4783,11 +4786,10 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   const cornerWindows = { subreg: ctrlFresh.UI.subRegPop, settings: ctrlFresh.UI.settingsPop, modules: ctrlFresh.UI.modulesPop };
   const cornerCss = injectedCss.match(/\.aw-corner-pop\s*\{([^}]+)\}/)?.[1] || '';
   assert.match(cornerCss, /position:\s*absolute;\s*top:\s*44px;\s*right:/, 'All three windows anchor below the top-right toolbar');
-  assert.match(cornerCss, /transform-origin:\s*top right/, 'Scaling keeps the top-right corner fixed');
-  assert.match(cornerCss, /width:[^;]*100%[^;]*\/\s*var\(--aw-window-scale/, 'Width accounts for scale to avoid clipping');
-  assert.match(cornerCss, /--aw-window-max-height:[^;]*100%[^;]*\/\s*var\(--aw-window-scale/, 'Height accounts for scale to avoid clipping');
+  assert.doesNotMatch(cornerCss, /transform:\s*scale/, 'Corner popups resize natively by width/height instead of locked transform:scale');
+  assert.match(injectedCss, /#__aw_toolbar__\.aw-tb--col\s*\{[^}]*flex-direction:\s*column/, 'Vertical toolbar CSS supports column layout');
+  assert.match(injectedCss, /\.aw-pop-foot,\s*\.aw-detail-foot\s*\{[^}]*flex-shrink:\s*0/, 'Popups reserve non-overlapping footer bar for corner grip');
   assert.match(injectedCss, /@media\s*\(max-width:\s*720px\)\s*\{(?:[^{}]|\{[^{}]*\})*?\.aw-corner-pop\s*\{[^}]*--aw-window-right:\s*8px/);
-  assert.match(injectedCss, /\.aw-corner-pop\s*>\s*\.aw-resize-grip\s*\{[^}]*position:\s*absolute[^}]*left:\s*5px[^}]*bottom:\s*5px/);
   assert.doesNotMatch(injectedCss, /aw-hud-editing-map[^{}]*\.openseadragon-overlay-wrapper/, 'Layout editing never applies marker-specific hide styles');
 
   const clickToolbar = key => ctrlFresh.UI.toolbar.querySelector(`[data-aw-act="toggle-${key}"]`).onclick({ stopPropagation() {} });
@@ -4805,30 +4807,61 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
     doc1.emit('pointermove', ptr(400 + dx, 200 + dy));
     doc1.emit(end, ptr(400 + dx, 200 + dy));
   };
-  const currentScale = pop => Number(pop.style.getPropertyValue('--aw-window-scale'));
-  const expectedScales = {};
+  const dimVal = (pop, prop) => pop.style.getPropertyValue(prop);
+  const windowDefaults = {
+    subreg: { w: '340px', h: '420px' },
+    settings: { w: '256px', h: '62%' },
+    modules: { w: '304px', h: '58%' }
+  };
   for (const [key, pop] of Object.entries(cornerWindows)) {
     clickToolbar(key);
     assertOnlyOpen(key);
     const grip = pop.querySelector(`[data-aw-resize="${key}"]`);
     assert.ok(grip && typeof grip.onpointerdown === 'function', `${key} binds a Pointer Events resize grip`);
-    assert.match(pop.innerHTML, new RegExp(`data-aw-resize="${key}"[^>]*>↙<`), `${key} displays the same ↙ glyph`);
-    drag(grip, -400, 400);
-    assert.strictEqual(currentScale(pop), 1.45, `${key} grows toward lower left and clamps at 145%`);
-    drag(grip, 400, -400, 'pointercancel');
-    assert.strictEqual(currentScale(pop), 0.7, `${key} shrinks toward upper right and clamps at 70%`);
+    assert.match(pop.innerHTML, new RegExp(`data-aw-resize="${key}"[^>]*>↙<`), `${key} displays the same ↙ glyph inside .aw-pop-foot`);
+    assert.strictEqual(pop.style.transform, '', `${key} uses zero proportional CSS scale transform`);
+
+    // Drag horizontally ONLY -> width changes while height stays unchanged (independent axes!)
+    const hBefore = dimVal(pop, '--aw-window-height');
+    drag(grip, -60, 0);
+    const wWide = parseFloat(dimVal(pop, '--aw-window-width'));
+    assert.strictEqual(wWide, parseFloat(windowDefaults[key].w) + 60, `${key} supports horizontal-only free width expansion`);
+    assert.strictEqual(dimVal(pop, '--aw-window-height'), hBefore, `${key} width drag does NOT lock or alter height`);
+
+    // Drag vertically ONLY -> height changes while width stays unchanged!
+    drag(grip, 0, 80, 'pointercancel');
+    assert.strictEqual(parseFloat(dimVal(pop, '--aw-window-width')), wWide, `${key} vertical drag does NOT lock or alter width`);
+    assert.ok(parseFloat(dimVal(pop, '--aw-window-height')) > parseFloat(hBefore), `${key} supports vertical-only free height expansion`);
+
+    // Double click resets both axes cleanly
     grip.ondblclick(ptr(400, 200));
-    assert.strictEqual(currentScale(pop), 1, `${key} resets to 100% on double-click`);
-    drag(grip, -24, 24);
-    expectedScales[key] = currentScale(pop);
-    assert.ok(expectedScales[key] > 1 && expectedScales[key] < 1.45, `${key} supports an intermediate scale`);
+    assert.strictEqual(dimVal(pop, '--aw-window-width'), windowDefaults[key].w, `${key} width resets on double-click`);
+    assert.strictEqual(dimVal(pop, '--aw-window-height'), windowDefaults[key].h, `${key} height resets on double-click`);
+
+    // Set an asymmetric custom width+height to verify persistence
+    drag(grip, -35, 64);
   }
-  const savedWindowPrefs = () => JSON.parse(lsFresh.getItem('__astaria_weather_prefs__')).windowScales;
-  assert.deepStrictEqual(savedWindowPrefs(), expectedScales, 'Resizing persists all three windows independently');
-  const reopened = createMapUiController({ document: makeDoc(), localStorage: lsFresh }, { scriptVersion: '1.5.5' });
+  const savedAfterDrag = JSON.parse(lsFresh.getItem('__astaria_weather_prefs__'));
+  assert.strictEqual(savedAfterDrag.subRegWidth, 375);
+  assert.strictEqual(savedAfterDrag.subRegHeight, 484);
+  assert.strictEqual(savedAfterDrag.settingsWidth, 291);
+  assert.strictEqual(savedAfterDrag.modulesWidth, 339);
+  const reopened = createMapUiController({ document: makeDoc(), localStorage: lsFresh }, { scriptVersion: '1.6.2' });
   reopened.start();
-  assert.deepStrictEqual(reopened.UI.windowScales, expectedScales, 'Saved window sizes reload');
+  assert.strictEqual(reopened.UI.subRegWidth, 375, 'Saved independent subreg width reloads');
+  assert.strictEqual(reopened.UI.subRegHeight, 484, 'Saved independent subreg height reloads');
+  assert.strictEqual(reopened.UI.settingsWidth, 291, 'Saved independent settings width reloads');
+  assert.strictEqual(reopened.UI.modulesWidth, 339, 'Saved independent modules width reloads');
   reopened.destroy();
+
+  // Test toolbar vertical vs horizontal orientation switch (modules is already open from the loop above)
+  assertOnlyOpen('modules');
+  ctrlFresh.UI.modulesPop.querySelector('[data-aw-tb-orient]').onclick({ stopPropagation() {} });
+  assert.strictEqual(ctrlFresh.UI.toolbarOrientation, 'col', 'Clicking 工具栏:横排 switches toolbar to vertical column mode');
+  assert.ok(ctrlFresh.UI.toolbar.classList.contains('aw-tb--col'), 'Toolbar receives .aw-tb--col class when expanded in vertical mode');
+  ctrlFresh.UI.modulesPop.querySelector('[data-aw-tb-orient]').onclick({ stopPropagation() {} });
+  assert.strictEqual(ctrlFresh.UI.toolbarOrientation, 'row', 'Clicking again switches toolbar back to horizontal row mode');
+  assert.ok(!ctrlFresh.UI.toolbar.classList.contains('aw-tb--col'), 'Toolbar removes .aw-tb--col in row mode');
 
   clickToolbar('codex');
   assertOnlyOpen('codex');
@@ -4847,6 +4880,7 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
     assert.strictEqual(ctrlFresh.UI.hudEditMode, true);
     const editor = doc1.getElementById('__aw_hud_editor__');
     assert.ok(editor?.querySelector('#__aw_hud_edit_bar__'), 'Entering layout editing mounts the control bar');
+    assert.ok(editor.querySelector('[data-aw-layout-orient]'), 'Layout bar provides direct horizontal/vertical toolbar toggle');
     assert.match(editor.innerHTML, /完成编辑/);
     assert.match(editor.innerHTML, /重置布局/);
     for (const key of ['toolbar', 'astro', 'detail', 'subreg', 'settings', 'modules']) {
@@ -4859,19 +4893,30 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   let editor = enterLayout();
   const moveGrip = () => doc1.querySelector('.aw-layout-outline');
   const scaleGrip = () => doc1.querySelector('[data-aw-layout-scale]');
-  drag(moveGrip(), -80, 48);
+  // Drag toolbar all the way down to bottom border (zero bottom reserve, 0px border hugging!)
+  drag(moveGrip(), 400, 900);
   assert.ok(Number.isFinite(ctrlFresh.UI.hudPos.toolbar?.x) && Number.isFinite(ctrlFresh.UI.hudPos.toolbar?.y), 'Moving the toolbar stores an explicit position');
+  assert.strictEqual(ctrlFresh.UI.hudPos.toolbar.x, 1, 'Right-edge drag snaps flush to x=1 (0px right border)');
+  assert.strictEqual(ctrlFresh.UI.hudPos.toolbar.y, 1, 'Bottom-edge drag reaches y=1 (0px bottom border with no reserve block)');
+  assert.strictEqual(scaleGrip().getAttribute('data-direction'), 'sw', 'Toolbar resize handle sits at bottom-left corner away from top-right move handle');
+
   editor.querySelector('[data-aw-layout-target="astro"]').onclick({ stopPropagation() {} });
   assert.strictEqual(scaleGrip().textContent, '↗', 'The bottom-left resonance bar scales away from its anchor');
+  assert.ok(moveGrip().classList.contains('aw-layout-outline--left'), 'Resonance bar ne handle pushes move handle to left so handles never overlap');
   drag(scaleGrip(), 38, -38);
   assert.ok(ctrlFresh.UI.hudPos.astro?.scale > 1, 'Dragging the resonance bar handle up-right increases scale');
+
+  // Corner preview in HUD layout editor now resizes independent width & height instead of locked ratio
   editor.querySelector('[data-aw-layout-target="subreg"]').onclick({ stopPropagation() {} });
   assert.strictEqual(scaleGrip().textContent, '↙');
-  drag(scaleGrip(), -45, 45);
-  assert.ok(ctrlFresh.UI.windowScales.subreg > expectedScales.subreg, 'Dragging the corner preview handle down-left increases scale');
+  const prevSubW = ctrlFresh.UI.subRegWidth;
+  const prevSubH = ctrlFresh.UI.subRegHeight;
+  drag(scaleGrip(), -50, 0);
+  assert.strictEqual(ctrlFresh.UI.subRegWidth, prevSubW + 50, 'HUD editor subreg handle resizes width independently');
+  assert.strictEqual(ctrlFresh.UI.subRegHeight, prevSubH, 'HUD editor subreg handle does not lock height to width');
+
   const savedLayout = JSON.parse(lsFresh.getItem('__astaria_weather_prefs__')).hudLayout;
   assert.deepStrictEqual(savedLayout, ctrlFresh.UI.hudPos, 'Layout edits are written to preferences');
-  assert.strictEqual(savedWindowPrefs().subreg, ctrlFresh.UI.windowScales.subreg, 'Corner preview resizing uses normal window scale preferences');
 
   editor.querySelector('[data-aw-layout-done]').onclick({ stopPropagation() {} });
   assert.strictEqual(ctrlFresh.UI.hudEditMode, false);
@@ -4880,7 +4925,7 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   assert.strictEqual(moveGrip(), null, 'Finishing editing removes the drag handles');
   assertMarkerInteractive();
   assert.deepStrictEqual(ctrlFresh.UI.hudPos, savedLayout, 'Layout stays applied after exiting editing');
-  const restored = createMapUiController({ document: makeDoc(), localStorage: lsFresh }, { scriptVersion: '1.5.5' });
+  const restored = createMapUiController({ document: makeDoc(), localStorage: lsFresh }, { scriptVersion: '1.6.2' });
   restored.start();
   assert.deepStrictEqual(restored.UI.hudPos, savedLayout, 'Explicit custom layout reloads');
   restored.destroy();
@@ -4892,7 +4937,10 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   const assertLayoutReset = () => {
     assert.deepStrictEqual(ctrlFresh.UI.hudPos, {}, 'Reset clears map layout edits');
     assert.deepStrictEqual(JSON.parse(lsFresh.getItem('__astaria_weather_prefs__')).hudLayout, {}, 'Reset clears persisted map layout edits');
-    assert.deepStrictEqual(savedWindowPrefs(), { subreg: 1, settings: 1, modules: 1 }, 'Reset returns every corner window to 100%');
+    assert.strictEqual(ctrlFresh.UI.subRegWidth, 340, 'Reset restores subreg width');
+    assert.strictEqual(ctrlFresh.UI.subRegHeight, 420, 'Reset restores subreg height');
+    assert.strictEqual(ctrlFresh.UI.settingsWidth, 256, 'Reset restores settings width');
+    assert.strictEqual(ctrlFresh.UI.modulesWidth, 304, 'Reset restores modules width');
   };
   ctrlFresh.UI.modulesPop.querySelector('[data-aw-window-reset]').onclick({ stopPropagation() {} });
   assertLayoutReset();
@@ -4958,8 +5006,8 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   ctrlFresh.destroy();
 });
 
-test('v1.6.1: Three-part SemVer compatibility, decoupled script/worldbook versions, anomaly detection, GitHub->jsDelivr 5m cache & red-dot alerts', async () => {
-  assert.strictEqual(SCRIPT_VERSION, '1.6.1');
+test('v1.6.2: Three-part SemVer compatibility, decoupled script/worldbook versions, anomaly detection, GitHub->jsDelivr 5m cache & red-dot alerts', async () => {
+  assert.strictEqual(SCRIPT_VERSION, '1.6.2');
   assert.strictEqual(WORLDBOOK_VERSION, '1.6.0');
   assert.strictEqual(MIN_WORLDBOOK_VERSION, '1.6.0');
   assert.strictEqual(deriveWorldbookVersion('1.6.4'), '1.6.0');
