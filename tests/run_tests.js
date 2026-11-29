@@ -1545,7 +1545,7 @@ test('Auto-reload triggers once 5s after first enabling script (naming 蛋黄鸟
     setTimeout(() => {
       try {
         assert.strictEqual(reloadCount, 1, 'Triggers reload once after countdown completes');
-        assert.strictEqual(ls.getItem('__astaria_weather_auto_reloaded_ver__'), '1.4.0', 'Persists version flag before reload');
+        assert.strictEqual(ls.getItem('__astaria_weather_auto_reloaded_ver__'), '1.4.1', 'Persists version flag before reload');
         const res2 = scheduleInitialAutoReload(mockHost, { seconds: 5, stepMs: 12 });
         assert.strictEqual(res2.scheduled, false);
         assert.strictEqual(res2.reason, 'already_reloaded', 'Subsequent boot after reload never loops');
@@ -3372,7 +3372,7 @@ test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Pu
     { is_user: false, message: '『不落黄昏』正笼罩天际。' }
   ];
   const evChatVars = {};
-  const evLs = { _m: { '__astaria_weather_auto_reloaded_ver__': '1.4.0' }, getItem(k) { return this._m[k] || null; }, setItem(k, v) { this._m[k] = String(v); }, removeItem(k) { delete this._m[k]; } };
+  const evLs = { _m: { '__astaria_weather_auto_reloaded_ver__': '1.4.1' }, getItem(k) { return this._m[k] || null; }, setItem(k, v) { this._m[k] = String(v); }, removeItem(k) { delete this._m[k]; } };
   const evHost = {
     document: evDoc,
     localStorage: evLs,
@@ -3457,8 +3457,8 @@ test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Pu
   const upgLs = { getItem: k => upgStore[k] || null, setItem: (k, v) => { upgStore[k] = String(v); }, removeItem: k => { delete upgStore[k]; } };
   let briefToggledTo = null;
   const upgCtrl = createMapUiController({ document: evDoc, localStorage: upgLs }, {
-    scriptVersion: '1.4.0',
-    getCdnConfig: () => ({ enabled: false, repo: 'danxiaoniao-glitch/danhuang-astaria-weather', targetVersion: '1.4.0' }),
+    scriptVersion: '1.4.1',
+    getCdnConfig: () => ({ enabled: false, repo: 'danxiaoniao-glitch/danhuang-astaria-weather', targetVersion: '1.4.1' }),
     getRealismMode: () => 'atmosphere',
     getWeatherBracket: () => '『』',
     getContinentBrief: () => loadContinentBrief(bHost),
@@ -3469,13 +3469,36 @@ test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Pu
   upgCtrl.UI.modulesPop = mkEl3('div', evDoc);
   upgCtrl.UI.modulesOpen = true;
   upgCtrl.renderModulesPop(true);
-  assert.ok(upgCtrl.UI.modulesPop.innerHTML.includes('运行 v1.4.0') && upgCtrl.UI.modulesPop.innerHTML.includes('鸽子乐园') && upgCtrl.UI.modulesPop.innerHTML.includes('附带全大陆14区简况') && upgCtrl.UI.modulesPop.innerHTML.includes('data-aw-resize="modules"') && upgCtrl.UI.modulesPop.innerHTML.includes('aw-mod-details'), 'Cloud updater displays live running v1.4.0 header, 鸽子乐园 guidance, resize grip & collapsible details');
+  assert.ok(upgCtrl.UI.modulesPop.innerHTML.includes('运行 v1.4.1') && upgCtrl.UI.modulesPop.innerHTML.includes('尊位冠冕横幅') && upgCtrl.UI.modulesPop.innerHTML.includes('鸽子乐园') && upgCtrl.UI.modulesPop.innerHTML.includes('附带全大陆14区简况') && upgCtrl.UI.modulesPop.innerHTML.includes('data-aw-resize="modules"') && upgCtrl.UI.modulesPop.innerHTML.includes('aw-mod-details'), 'Cloud updater displays live running v1.4.1 header, sovereign toggle, 鸽子乐园 guidance, resize grip & collapsible details');
   upgCtrl.UI.modulesPop.querySelector('[data-aw-cbrief]').onclick({ stopPropagation() {} });
   assert.strictEqual(briefToggledTo, true, 'Clicking 14-region brief toggle switches it back on');
   upgCtrl.UI.modulesPop.querySelector('[data-aw-open-changelog]').onclick({ stopPropagation() {} });
   const clUpd = evDoc.getElementById('__aw_changelog_modal__');
-  assert.ok(clUpd && clUpd.innerHTML.includes('v1.4.0') && clUpd.innerHTML.includes('日常Token不足1000') && clUpd.innerHTML.includes('思维链') && clUpd.innerHTML.includes('鸽子乐园'), 'Auto-syncs built-in changelog to v1.4.0 with 1000-token wording');
+  assert.ok(clUpd && clUpd.innerHTML.includes('v1.4.1') && clUpd.innerHTML.includes('日常Token不足1000') && clUpd.innerHTML.includes('思维链') && clUpd.innerHTML.includes('鸽子乐园'), 'Auto-syncs built-in changelog to v1.4.1 with 1000-token wording');
   assert.ok(upgStore['__astaria_weather_changelog_prev__'].includes('v1.3.3 旧缓存公告'), 'Backs up previous cached changelog for restore');
+
+  // 6. Verify v1.4.1 Sovereign Banner collapses long 400-char divineTitle by default, expands on click, and hides via × or master toggle
+  const sovEl = mkEl3('div', evDoc);
+  upgCtrl.UI.sovereignBanner = sovEl;
+  upgCtrl.UI.snapshot = Object.assign({}, snapEarly, {
+    ascension: {
+      active: true,
+      tierLabel: '第七层级',
+      divineTitle: '永曜终焉与和平裁决之神座（第七层级领域主宰）。1. 领域统治权：常驻全五维属性检定+10，攻击命中修正+15。2. 领域解释权：完全免疫控制。',
+      laws: ['黑曜终焉法则', '时序回溯法则', '终末万骸归葬法则'],
+      kingdomName: '永曜晨星神国'
+    }
+  });
+  upgCtrl.renderSovereignBanner();
+  assert.strictEqual(sovEl.style.display, 'flex');
+  assert.ok(!sovEl.innerHTML.includes('领域解释权') && sovEl.querySelector('[data-aw-sov-tog]') && sovEl.querySelector('[data-aw-sov-hide]'), 'Long divineTitle collapses by default with expand & hide buttons');
+  sovEl.querySelector('[data-aw-sov-tog]').onclick({ stopPropagation() {} });
+  assert.ok(sovEl.innerHTML.includes('领域解释权'), 'Clicking 详情 expands full divineTitle cleanly');
+  sovEl.querySelector('[data-aw-sov-hide]').onclick({ stopPropagation() {} });
+  assert.strictEqual(sovEl.style.display, 'none', 'Clicking × hides Sovereign Banner cleanly');
+  assert.strictEqual(upgCtrl.UI.modSovereignBanner, false);
+  upgCtrl.UI.modulesPop.querySelector('[data-aw-mod="sovereign"]').onclick({ stopPropagation() {} });
+  assert.strictEqual(upgCtrl.UI.modSovereignBanner, true, 'Master toggle re-enables Sovereign Banner cleanly');
   upgCtrl.destroy();
 
   // 6. Verify v1.4.0 LoreScanner compatibility for 星环连闪 & 黑色地狱

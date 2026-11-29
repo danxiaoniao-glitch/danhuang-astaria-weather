@@ -42,6 +42,11 @@ const BUILT_IN_CHANGELOG_MD = [
   '> 不管是好奇，还是在游玩的过程中有了一些新问题，或许更新内容中藏着答案。',
   '',
   '---',
+  '## v1.4.1 尊位冠冕折叠与总控开关修复（2026-11-29）',
+  '- **解决手机端「尊位冠冕」长文本霸屏**：若存档 `神位/法则` 字段写有整段战斗技能说明书，顶部尊位横幅默认自动收敛为单行短标题胶囊（不再撑成半屏椭圆大块）；如有完整全文，可点横幅上的 **`详情 ▾`** 在限高可滑动浮层内查看或收起。',
+  '- **新增随时关闭入口**：横幅右上角新增 **`×`** 一键隐藏按钮，同时在 **「⚙ 前端模块总控」** 内新增 **`尊位冠冕横幅`** 独立开关（默认开启，可随时一键关闭）。',
+  '',
+  '---',
   '## v1.4.0 稳定正式版（2026-11-29）',
   '### 1. 「⚙ 前端模块总控」瘦身 + 折叠说明 + 左下角缩放小抓手',
   '- **默认不霸屏**：为「⚙ 前端模块总控」收紧默认高度并补齐与「天象视图调节」一致的左下角缩放小抓手（`↙` 拖拽调宽高并记忆）。',
@@ -284,6 +289,8 @@ function createMapUiController(host, options) {
     modCodexEntry: true,
     modMemoBook: true,
     modMemoAutoCollect: false,
+    modSovereignBanner: true,
+    sovereignExpanded: false,
     realismMode: 'atmosphere', // 'atmosphere' | 'realism' (beta)
     weatherBracket: DEFAULT_WEATHER_BRACKET,
     bracketDraft: DEFAULT_WEATHER_BRACKET,
@@ -386,6 +393,7 @@ function createMapUiController(host, options) {
       if (typeof o.modCodexEntry === 'boolean') UI.modCodexEntry = o.modCodexEntry;
       if (typeof o.modMemoBook === 'boolean') UI.modMemoBook = o.modMemoBook;
       if (typeof o.modMemoAutoCollect === 'boolean') UI.modMemoAutoCollect = o.modMemoAutoCollect;
+      if (typeof o.modSovereignBanner === 'boolean') UI.modSovereignBanner = o.modSovereignBanner;
       if (o.realismMode === 'realism' || o.realismMode === 'atmosphere') UI.realismMode = o.realismMode;
       if (typeof o.weatherBracket === 'string' && o.weatherBracket.trim()) {
         UI.weatherBracket = parseBracketPair(o.weatherBracket).raw;
@@ -426,6 +434,7 @@ function createMapUiController(host, options) {
         modCodexEntry: UI.modCodexEntry,
         modMemoBook: UI.modMemoBook,
         modMemoAutoCollect: UI.modMemoAutoCollect,
+        modSovereignBanner: UI.modSovereignBanner,
         realismMode: UI.realismMode,
         weatherBracket: UI.weatherBracket,
         memoWidthPct: UI.memoWidthPct,
@@ -708,7 +717,7 @@ function createMapUiController(host, options) {
     return null;
   }
 
-  const STYLE_VER = '1.4.0';
+  const STYLE_VER = '1.4.1';
 
   function ensureStyles(doc) {
     if (!doc) return;
@@ -1202,7 +1211,7 @@ function createMapUiController(host, options) {
       @media (max-width: 640px) {
         #__aw_astro_bar__ { max-width: calc(100% - 20px); }
         #__aw_detail_card__ { top: 44px; right: 8px; }
-        #__aw_sovereign_banner__ { max-width: calc(100% - 150px); padding: 4px 8px; font-size: 10.5px; }
+        #__aw_sovereign_banner__ { top: 44px; left: 10px; max-width: calc(100% - 20px); padding: 4px 8px; font-size: 10.5px; }
         .aw-codex-body { grid-template-columns: 1fr; grid-template-rows: 46% 54%; }
         .aw-codex-list { border-right: none; border-bottom: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent); }
         .aw-dev-wrap { grid-template-columns: 1fr; grid-template-rows: 56% 44%; }
@@ -1325,9 +1334,9 @@ function createMapUiController(host, options) {
       .aw-set-row--subtle { opacity: 0.84; }
       #__aw_sovereign_banner__ {
         position: absolute; top: 10px; left: 10px; z-index: 8915;
-        max-width: min(530px, calc(100% - 230px));
-        display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
-        padding: 5px 11px; border-radius: 999px;
+        max-width: min(500px, calc(100% - 250px));
+        display: flex; flex-direction: column; align-items: stretch; gap: 4px;
+        padding: 4px 10px; border-radius: 12px;
         border: 1px solid rgba(202, 150, 56, 0.72);
         background: linear-gradient(135deg, rgba(36, 26, 16, 0.90), rgba(62, 42, 20, 0.88));
         color: #fef3c7;
@@ -1335,12 +1344,28 @@ function createMapUiController(host, options) {
         pointer-events: auto;
         animation: awCrownShimmer 3.6s ease-in-out infinite;
       }
-      .aw-sov-title { font-weight: 800; letter-spacing: 0.6px; color: #fde68a; }
+      .aw-sov-row {
+        display: flex; align-items: center; gap: 5px; flex-wrap: wrap;
+      }
+      .aw-sov-title { font-weight: 800; letter-spacing: 0.5px; color: #fde68a; white-space: nowrap; }
       .aw-sov-pill {
-        padding: 1px 7px; border-radius: 999px; font-size: 10px;
+        padding: 1px 7px; border-radius: 999px; font-size: 10px; max-width: 190px;
+        overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
         background: rgba(251, 191, 36, 0.16);
         border: 1px solid rgba(251, 191, 36, 0.42);
         color: #fef3c7;
+      }
+      .aw-sov-btn {
+        padding: 1px 6px; border-radius: 999px; font-size: 9.5px; cursor: pointer; font-family: inherit;
+        background: rgba(251, 191, 36, 0.14); border: 1px solid rgba(251, 191, 36, 0.40);
+        color: #fde68a; line-height: 1.3;
+      }
+      .aw-sov-btn:hover { background: rgba(251, 191, 36, 0.28); }
+      .aw-sov-detail {
+        max-height: min(36vh, 210px); overflow-y: auto; overscroll-behavior: contain;
+        padding-top: 5px; margin-top: 1px;
+        border-top: 1px dashed rgba(251, 191, 36, 0.32);
+        font-size: 10.5px; line-height: 1.5; color: #fef3c7; white-space: pre-wrap;
       }
       .aw-sov-night {
         padding: 1px 7px; border-radius: 999px; font-size: 10px;
@@ -1680,28 +1705,77 @@ function createMapUiController(host, options) {
     return true;
   }
 
+  function shortSovText(raw, maxLen) {
+    const s = String(raw || '').trim();
+    if (!s) return '';
+    const first = s.split(/[\r\n。！？；]|(?:\s+\d+\.\s)/)[0].trim() || s;
+    if (first.length <= maxLen) return first;
+    return first.slice(0, Math.max(4, maxLen - 1)) + '…';
+  }
+
   function renderSovereignBanner() {
     const sb = UI.sovereignBanner;
     const snap = UI.snapshot;
     if (!sb) return;
     const asc = snap && snap.ascension;
-    if (!UI.modMapView || !asc || !asc.active) {
+    if (!UI.modMapView || !UI.modSovereignBanner || !asc || !asc.active) {
       sb.style.display = 'none';
       return;
     }
-    const lawsTxt = asc.laws && asc.laws.length ? asc.laws.slice(0, 3).join(' · ') : '';
+    const lawsFull = asc.laws && asc.laws.length ? asc.laws.join(' · ') : '';
+    const lawsShort = asc.laws && asc.laws.length ? shortSovText(asc.laws.slice(0, 3).join(' · '), 20) : '';
+    const titleShort = shortSovText(asc.divineTitle, 16);
+    const kingShort = shortSovText(asc.kingdomName, 14);
+    const hasLongDetail = Boolean(
+      (asc.divineTitle && asc.divineTitle !== titleShort) ||
+      (lawsFull && lawsFull !== lawsShort) ||
+      (asc.kingdomName && asc.kingdomName !== kingShort)
+    );
     const nightConcurrent = Boolean(snap && snap.eternalNight);
-    const key = `${asc.tierLabel}|${asc.divineTitle}|${lawsTxt}|${asc.kingdomName}|${nightConcurrent}`;
+    const key = `${asc.tierLabel}|${asc.divineTitle}|${lawsFull}|${asc.kingdomName}|${nightConcurrent}|${UI.sovereignExpanded}`;
     sb.style.display = 'flex';
     if (sb._awKey === key) return;
     sb._awKey = key;
 
-    let html = `<span class="aw-sov-title">✦ 尊位冠冕 · ${esc(asc.tierLabel)}共鸣</span>`;
-    if (asc.divineTitle) html += `<span class="aw-sov-pill">神位·${esc(asc.divineTitle)}</span>`;
-    if (lawsTxt) html += `<span class="aw-sov-pill">法则·${esc(lawsTxt)}</span>`;
-    if (asc.kingdomName) html += `<span class="aw-sov-pill">神国·${esc(asc.kingdomName)}</span>`;
+    let html = '<div class="aw-sov-row">';
+    html += `<span class="aw-sov-title">✦ 尊位冠冕 · ${esc(asc.tierLabel)}共鸣</span>`;
+    if (titleShort) html += `<span class="aw-sov-pill">神位·${esc(titleShort)}</span>`;
+    if (lawsShort) html += `<span class="aw-sov-pill">法则·${esc(lawsShort)}</span>`;
+    if (kingShort) html += `<span class="aw-sov-pill">神国·${esc(kingShort)}</span>`;
     if (nightConcurrent) html += `<span class="aw-sov-night">☾ 永夜并发</span>`;
+    if (hasLongDetail) {
+      html += `<button type="button" class="aw-sov-btn" data-aw-sov-tog="1">${UI.sovereignExpanded ? '收起 ▾' : '详情 ▸'}</button>`;
+    }
+    html += '<button type="button" class="aw-sov-btn" data-aw-sov-hide="1" title="关闭尊位冠冕横幅（可在前端模块总控重新开启）">×</button>';
+    html += '</div>';
+
+    if (UI.sovereignExpanded && hasLongDetail) {
+      const detLines = [];
+      if (asc.divineTitle) detLines.push(`神位：${asc.divineTitle}`);
+      if (lawsFull) detLines.push(`法则：${lawsFull}`);
+      if (asc.kingdomName) detLines.push(`神国：${asc.kingdomName}`);
+      html += `<div class="aw-sov-detail">${esc(detLines.join('\n'))}</div>`;
+    }
+
     sb.innerHTML = html;
+    const togBtn = sb.querySelector ? sb.querySelector('[data-aw-sov-tog]') : null;
+    if (togBtn) {
+      togBtn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        UI.sovereignExpanded = !UI.sovereignExpanded;
+        renderSovereignBanner();
+      };
+    }
+    const hideBtn = sb.querySelector ? sb.querySelector('[data-aw-sov-hide]') : null;
+    if (hideBtn) {
+      hideBtn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        UI.modSovereignBanner = false;
+        savePrefs();
+        renderSovereignBanner();
+        renderModulesPop(true);
+      };
+    }
     sb.onclick = ev => {
       ev.stopPropagation();
       if (snap && snap.location && UI.modMapView) {
@@ -1798,7 +1872,7 @@ function createMapUiController(host, options) {
       };
     }
     UI.changelogModal = cm;
-    syncChangelogVersion(opts.scriptVersion || '1.4.0');
+    syncChangelogVersion(opts.scriptVersion || '1.4.1');
     const curMd = readChangelogStore(AW_CHANGELOG_CUR_KEY, BUILT_IN_CHANGELOG_MD);
     const prevMd = readChangelogStore(AW_CHANGELOG_PREV_KEY, '');
     const trimmedCur = curMd.trim();
@@ -1920,8 +1994,8 @@ function createMapUiController(host, options) {
     const defaultRepo = String(opts.defaultCdnRepo || DEFAULT_GH_REPO);
     const cdnCfg = typeof opts.getCdnConfig === 'function'
       ? opts.getCdnConfig()
-      : { enabled: false, repo: defaultRepo, targetVersion: opts.scriptVersion || '1.4.0', activeVersion: opts.scriptVersion || '1.4.0' };
-    const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || '1.4.0');
+      : { enabled: false, repo: defaultRepo, targetVersion: opts.scriptVersion || '1.4.1', activeVersion: opts.scriptVersion || '1.4.1' };
+    const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || '1.4.1');
     const rMode = typeof opts.getRealismMode === 'function' ? (opts.getRealismMode() || UI.realismMode) : UI.realismMode;
     const bRaw = typeof opts.getWeatherBracket === 'function' ? (opts.getWeatherBracket() || UI.weatherBracket) : UI.weatherBracket;
     const bPair = parseBracketPair(bRaw);
@@ -1929,7 +2003,7 @@ function createMapUiController(host, options) {
     const tStats = typeof opts.getTokenStats === 'function'
       ? opts.getTokenStats(rMode, bPair.raw, cBrief)
       : getRealismTokenStats(UI.snapshot, { realismMode: rMode, bracketPair: bPair.raw, continentBrief: cBrief });
-    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.modCodexEntry}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}`;
+    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.modCodexEntry}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${UI.modSovereignBanner}|${rMode}|${cBrief}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}`;
     if (!forceRebuild && mp._awKey === key) return;
     mp._awKey = key;
 
@@ -1938,7 +2012,8 @@ function createMapUiController(host, options) {
       ['text', '正文天象浮窗', 'AI 正文专有天象词条高亮与随文解释卡', UI.modTextFloat],
       ['codex', '图鉴 Wiki 入口', '天象百科图鉴与天象创作台入口', UI.modCodexEntry],
       ['memo', '天象手札本', '旅途天象备忘录书卷（关闭仅隐藏入口，已写内容保留）', UI.modMemoBook],
-      ['memoAuto', '手札自动收录', '默认关闭：关闭时新天象仅点亮左下紫色图标，不强行建页', UI.modMemoAutoCollect]
+      ['memoAuto', '手札自动收录', '默认关闭：关闭时新天象仅点亮左下紫色图标，不强行建页', UI.modMemoAutoCollect],
+      ['sovereign', '尊位冠冕横幅', '高阶主角登神长阶顶部横幅（可折叠长描述，关闭即隐）', UI.modSovereignBanner]
     ];
 
     let html = `<div class="aw-card-head"><span style="font-weight:800;font-size:12px">⚙ 前端模块总控 <span class="aw-tag-pill">运行 v${esc(curVer)}</span></span><button type="button" class="aw-close-btn" data-aw-mod-close="1">✕</button></div>`;
@@ -2363,6 +2438,8 @@ function createMapUiController(host, options) {
           UI.modMemoBook = !UI.modMemoBook;
         } else if (k === 'memoAuto') {
           UI.modMemoAutoCollect = !UI.modMemoAutoCollect;
+        } else if (k === 'sovereign') {
+          UI.modSovereignBanner = !UI.modSovereignBanner;
         }
         savePrefs();
         if (typeof opts.onModulePrefsChanged === 'function') {
@@ -2371,7 +2448,8 @@ function createMapUiController(host, options) {
             modTextFloat: UI.modTextFloat,
             modCodexEntry: UI.modCodexEntry,
             modMemoBook: UI.modMemoBook,
-            modMemoAutoCollect: UI.modMemoAutoCollect
+            modMemoAutoCollect: UI.modMemoAutoCollect,
+            modSovereignBanner: UI.modSovereignBanner
           });
         }
         renderAll(true);
@@ -2405,7 +2483,7 @@ function createMapUiController(host, options) {
     if (UI.modMapView && UI.forecastMode) {
       const em = typeof opts.getEternalOverride === 'function' ? opts.getEternalOverride() : 'auto';
       const showEternalPill = Boolean(snap && snap.eternalNight) || em === 'on';
-      if (snap && snap.ascension && snap.ascension.active) {
+      if (UI.modSovereignBanner && snap && snap.ascension && snap.ascension.active) {
         html += `<span class="aw-tag-pill" title="尊位冠冕 · ${esc(snap.ascension.tierLabel)}共鸣">✦ 尊位冠冕</span>`;
       }
       if (showEternalPill) {
@@ -4548,6 +4626,7 @@ function createMapUiController(host, options) {
     start,
     notifyUpdated,
     renderModulesPop,
+    renderSovereignBanner,
     openCodexForTerm,
     destroy,
     findMap,
