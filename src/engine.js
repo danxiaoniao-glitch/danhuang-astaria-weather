@@ -1261,7 +1261,8 @@ function computeWorldWeather(params) {
     return { name: String(pin.name), regionId: String(pin.regionId), activeFromMsgId: minId, active };
   }).filter(Boolean);
 
-  const policyMode = (poolPolicy && poolPolicy.unlockedMode) || 'normal';
+  const requestedMode = poolPolicy && poolPolicy.unlockedMode;
+  const policyMode = requestedMode === 'normal' || requestedMode === 'mute' ? requestedMode : 'downweight';
   const manualPinnedSet = new Set(chasedSet);
   Object.values(activePinMap).forEach(s => { if (s) s.forEach(n => manualPinnedSet.add(n)); });
   const unlockedSet = new Set(Array.isArray(unlockedNames) ? unlockedNames.map(String) : []);

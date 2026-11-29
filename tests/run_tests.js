@@ -3069,6 +3069,21 @@ test('v1.3.3: Phenomenon Blacklist (4% Low-Weight + Keep Codex), Sticker zIndex 
   const blockedComet = blockedEng.currentRegion.candidates.find(c => c.name === '天帷大彗');
   assert.ok(blockedComet && blockedComet.isBlacklisted === true && blockedComet.probPct < unblockedComet.probPct, 'Blacklisted 天帷大彗 stays visible in pool with sharply crushed weight');
 
+  const seenCometParams = {
+    seed: 'blk-test',
+    worldTime: '复兴纪元488年-3月-12日-星期一-21:00',
+    worldLocation: '奥古斯提姆帝国-艾瑟嘉德',
+    loreCatalog: cat,
+    unlockedNames: ['天帷大彗']
+  };
+  const seenComet = poolPolicy => computeWorldWeather({ ...seenCometParams, poolPolicy })
+    .currentRegion.candidates.find(c => c.name === '天帷大彗');
+  for (const policy of [undefined, {}, { unlockedMode: 'downweight' }]) {
+    assert.deepStrictEqual(seenComet(policy), blockedComet, 'Unlocked comet uses the established 4% weighting by default');
+  }
+  assert.deepStrictEqual(seenComet({ unlockedMode: 'normal' }), unblockedComet, 'Explicit normal preserves full candidate weight');
+  assert.strictEqual(seenComet({ unlockedMode: 'mute' }), undefined, 'Explicit mute removes the unlocked candidate');
+
   // Ambient celestial check won't auto-unlock 天帷大彗 while blacklisted, AND autoMintMemo=false keeps diary empty of forced pages!
   const hitRes = recordCodexFromSnapshot(host, cometSnap, { loreCatalog: cat, msgId: 2, blacklistNames: loadBlacklist(host), autoMintMemo: false });
   assert.strictEqual(hitRes.unlocked['天帷大彗'], undefined, 'Blacklisted 天帷大彗 does not spam auto-unlocks during 2-year comet window');
@@ -3386,7 +3401,12 @@ test('v1.3.3: Astaria Weather Radar (Dynamic 3D Axes Math, Actionable Tips & Pro
   modCtrl.UI.modulesOpen = true;
   modCtrl.renderModulesPop(true);
   const popHtml = modCtrl.UI.modulesPop.innerHTML;
-  assert.ok(popHtml.includes('最真实演算(测试版)') && popHtml.includes('Token 公示') && popHtml.includes('正文天象识别框'), 'Modules popover displays realism beta switch, live Token stats, and bracket switcher');
+  assert.ok(popHtml.includes('最真实演算(测试版)') && popHtml.includes('正文天象识别框'), 'Advanced settings retain realism and bracket controls');
+  const detailsStart = popHtml.indexOf('<details class="aw-mod-details">');
+  const tokenBar = popHtml.match(/<div[^>]*data-aw-token-stats="1"[^>]*>([^<]*)<\/div>/);
+  assert.ok(tokenBar && detailsStart > tokenBar.index, 'Token disclosure is always visible before collapsed preferences');
+  assert.match(tokenBar[1], /Token 公示：氛围感.*真实演算.*本轮实算约 \d+ Tokens/);
+  assert.match(popHtml, /class="aw-chip aw-chip--on" data-aw-unlmode="downweight"/, 'Default pool mode is highlighted in the module panel');
   modCtrl.UI.modulesPop.querySelector('[data-aw-realism="atmosphere"]').onclick({ stopPropagation() {} });
   assert.strictEqual(setModeCalled, 'atmosphere', 'Clicking 氛围感渲染 toggles back cleanly');
   modCtrl.UI.modulesPop.querySelector('[data-aw-bracket="[]"]').onclick({ stopPropagation() {} });
@@ -3708,8 +3728,13 @@ test('v1.4.3: Codex Weight Controls, Tear-Page Deep-Merge Fix, Mobile Album Pick
   });
   assert.ok(!(mutedSnap.currentRegion.candidates || []).some(c => c.name === '流星雨'), 'Muted entry temporarily exits random pool & candidate list');
   clearMutedPool(muteHost);
-  savePoolPolicy(muteHost, { unlockedMode: 'mute', hideSeenOnMap: true });
-  assert.deepStrictEqual(loadPoolPolicy(muteHost), { unlockedMode: 'mute', hideSeenOnMap: true }, 'Persists anti-fatigue pool policy');
+  assert.deepStrictEqual(loadPoolPolicy(muteHost), { unlockedMode: 'downweight', hideSeenOnMap: false }, 'Unset policy defaults to automatic downweight');
+  muteHost.localStorage.setItem('__astaria_weather_pool_policy__', JSON.stringify({ hideSeenOnMap: true }));
+  assert.deepStrictEqual(loadPoolPolicy(muteHost), { unlockedMode: 'downweight', hideSeenOnMap: true }, 'A partial stored policy fills only the missing mode');
+  for (const unlockedMode of ['normal', 'mute', 'downweight']) {
+    savePoolPolicy(muteHost, { unlockedMode, hideSeenOnMap: true });
+    assert.deepStrictEqual(loadPoolPolicy({ localStorage: muteHost.localStorage }), { unlockedMode, hideSeenOnMap: true }, 'Reload preserves an explicit stored mode');
+  }
 
   // Render UI & verify bottom-left vertical stack + detail card free of long-press + Codex unified weight buttons + hideSeenOnMap
   const mkEl4 = (tag, doc) => {
@@ -4464,7 +4489,7 @@ test('v1.5.3: Module controls, memo entry, Sovereign pill, shared corner windows
   ctrlFresh.UI.toolbar.querySelector('[data-aw-act="toggle-modules"]').onclick({ stopPropagation() {} });
   const modHtml = ctrlFresh.UI.modulesPop.innerHTML;
   assert.ok(modHtml.includes('地图天象预报') && modHtml.includes('正文天象浮窗') && modHtml.includes('手账本'), 'Modules popover retains map, text and memo controls');
-  assert.doesNotMatch(modHtml, /地图天象视图|图鉴 Wiki 入口|天象手札本|尊位冠冕横幅|data-aw-quick="memo"|图鉴百科|子区预报|布局编辑|data-aw-mod="codex"/, 'Modules popover has no obsolete or duplicate controls');
+  assert.doesNotMatch(modHtml, /地图天象视图|图鉴 Wiki 入口|天象手札本|尊位冠冕横幅|data-aw-quick|图鉴百科|子区预报|视图调节|布局编辑|data-aw-mod="codex"/, 'Modules popover has no obsolete or duplicate controls');
   ctrlFresh.UI.modulesPop.querySelector('[data-aw-float-fs="+1"]').onclick({ stopPropagation() {} });
   ctrlFresh.UI.modulesPop.querySelector('[data-aw-float-fs="+1"]').onclick({ stopPropagation() {} });
   assert.strictEqual(ctrlFresh.UI.textFloatFontSize, 17, 'Float font-size + stepper increments to 17px');

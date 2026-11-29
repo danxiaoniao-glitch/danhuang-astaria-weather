@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '1.5.3-player-ef419e5d';
+  const ASTARIA_BUILD_TOKEN = '1.5.3-player-948f621b';
 
 // ---- calendar.js ----
 // Astaria 360-day calendar & celestial rhythm calculator
@@ -2674,7 +2674,8 @@ function computeWorldWeather(params) {
     return { name: String(pin.name), regionId: String(pin.regionId), activeFromMsgId: minId, active };
   }).filter(Boolean);
 
-  const policyMode = (poolPolicy && poolPolicy.unlockedMode) || 'normal';
+  const requestedMode = poolPolicy && poolPolicy.unlockedMode;
+  const policyMode = requestedMode === 'normal' || requestedMode === 'mute' ? requestedMode : 'downweight';
   const manualPinnedSet = new Set(chasedSet);
   Object.values(activePinMap).forEach(s => { if (s) s.forEach(n => manualPinnedSet.add(n)); });
   const unlockedSet = new Set(Array.isArray(unlockedNames) ? unlockedNames.map(String) : []);
@@ -4092,20 +4093,21 @@ function clearMutedPool(host) {
 function loadPoolPolicy(host) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
   const st = getBridgeLocalStorage(h);
-  const def = { unlockedMode: 'normal', hideSeenOnMap: false };
+  const def = { unlockedMode: 'downweight', hideSeenOnMap: false };
+  const normalize = o => ({
+    unlockedMode: o.unlockedMode === 'normal' || o.unlockedMode === 'mute' ? o.unlockedMode : def.unlockedMode,
+    hideSeenOnMap: Boolean(o.hideSeenOnMap)
+  });
   try {
     const raw = st ? st.getItem(POOL_POLICY_KEY) : null;
     if (raw) {
       const o = JSON.parse(raw);
       if (o && typeof o === 'object') {
-        return {
-          unlockedMode: (o.unlockedMode === 'downweight' || o.unlockedMode === 'mute') ? o.unlockedMode : 'normal',
-          hideSeenOnMap: Boolean(o.hideSeenOnMap)
-        };
+        return normalize(o);
       }
     }
   } catch (e) { /* ignore */ }
-  return (h.__awPoolPolicyMem && typeof h.__awPoolPolicyMem === 'object') ? Object.assign({}, def, h.__awPoolPolicyMem) : def;
+  return (h.__awPoolPolicyMem && typeof h.__awPoolPolicyMem === 'object') ? normalize(h.__awPoolPolicyMem) : def;
 }
 
 function savePoolPolicy(host, patch) {
@@ -12143,7 +12145,7 @@ function createMapUiController(host, options) {
     return null;
   }
 
-  const STYLE_VER = '1.5.3-uifix';
+  const STYLE_VER = '1.5.3-uifix2';
 
   function ensureStyles(doc) {
     if (!doc) return;
@@ -12842,6 +12844,12 @@ function createMapUiController(host, options) {
         border-color: var(--theme-primary-bg, #8b3a2b);
         box-shadow: 0 0 0 2px color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 30%, transparent), 0 10px 28px rgba(0,0,0,0.4);
       }
+      .aw-mod-token-stats {
+        margin: 0 0 4px; padding: 4px 7px; border-radius: 6px;
+        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 32%, transparent);
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.12)) 70%, transparent);
+        color: var(--theme-text-secondary, #5a4632); font-size: 10px; line-height: 1.45;
+      }
       .aw-mod-details {
         font-size: 10px; line-height: 1.5;
         color: var(--theme-text-secondary, #5a4632);
@@ -13473,6 +13481,15 @@ function createMapUiController(host, options) {
     }
   }
 
+  function readUiPoolPolicy() {
+    const policy = typeof opts.getPoolPolicy === 'function' ? opts.getPoolPolicy() : null;
+    const mode = policy && policy.unlockedMode;
+    return {
+      unlockedMode: mode === 'normal' || mode === 'mute' ? mode : 'downweight',
+      hideSeenOnMap: Boolean(policy && policy.hideSeenOnMap)
+    };
+  }
+
   function renderModulesPop(forceRebuild) {
     const mp = UI.modulesPop;
     if (!mp) return;
@@ -13492,12 +13509,17 @@ function createMapUiController(host, options) {
     const bPair = parseBracketPair(bRaw);
     const cBrief = typeof opts.getContinentBrief === 'function' ? opts.getContinentBrief() !== false : true;
     const srBrief = typeof opts.getSubRegionBrief === 'function' ? opts.getSubRegionBrief() !== false : true;
-    const poolPolicy = typeof opts.getPoolPolicy === 'function' ? (opts.getPoolPolicy() || { unlockedMode: 'normal', hideSeenOnMap: false }) : { unlockedMode: 'normal', hideSeenOnMap: false };
+    const poolPolicy = readUiPoolPolicy();
     const tStats = typeof opts.getTokenStats === 'function'
       ? opts.getTokenStats(rMode, bPair.raw, cBrief, srBrief)
       : getRealismTokenStats(UI.snapshot, { realismMode: rMode, bracketPair: bPair.raw, continentBrief: cBrief, subRegionBrief: srBrief });
     const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}`;
-    if (!forceRebuild && mp._awKey === key) return;
+    const tokenText = `Token 公示：氛围感 ${tStats.atmosChars} 字（约 ${tStats.atmosTokens} Tokens）｜真实演算 ${tStats.realismChars} 字（约 ${tStats.realismTokens} Tokens，净增 +${tStats.deltaTokens} Tokens）${tStats.totalTokens ? ` · 本轮实算约 ${tStats.totalTokens} Tokens` : ''}`;
+    if (!forceRebuild && mp._awKey === key) {
+      const statsEl = mp.querySelector('[data-aw-token-stats]');
+      if (statsEl && statsEl.textContent !== tokenText) statsEl.textContent = tokenText;
+      return;
+    }
     mp._awKey = key;
 
     const rows = [
@@ -13507,6 +13529,7 @@ function createMapUiController(host, options) {
     ];
 
     let html = `<div class="aw-card-head"><span style="font-weight:800;font-size:12px">前端模块总控 <span class="aw-tag-pill">运行 v${esc(curVer)}</span></span><button type="button" class="aw-close-btn" data-aw-mod-close="1">×</button></div>`;
+    html += `<div class="aw-mod-token-stats" data-aw-token-stats="1">${esc(tokenText)}</div>`;
     rows.forEach(([id, title, desc, on]) => {
       const fsCtrlHtml = id === 'text'
         ? `<div style="display:flex;align-items:center;gap:5px;margin-top:4px;font-size:10px;color:var(--theme-text-secondary,#5c4935)">
@@ -13546,7 +13569,7 @@ function createMapUiController(host, options) {
       <details class="aw-mod-details">
         <summary>高级偏好（随机池避让 / 演算强度 / 识别框 / 手账参数）</summary>
         <div style="display:flex;flex-direction:column;gap:7px">
-          <button type="button" class="aw-chip" style="align-self:flex-start" data-aw-window-reset="1">重置窗口大小</button>
+          <button type="button" class="aw-chip" style="align-self:flex-start" data-aw-window-reset="1">重置窗口</button>
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
             <span class="aw-mod-name">防看腻：预报隐藏已收录天象</span>
             <button type="button" class="aw-mod-toggle ${poolPolicy.hideSeenOnMap ? 'aw-mod-toggle--on' : ''}" data-aw-hideseen="1">${poolPolicy.hideSeenOnMap ? '已开启' : '已关闭'}</button>
@@ -13566,7 +13589,6 @@ function createMapUiController(host, options) {
               <button type="button" class="aw-chip ${rMode === 'realism' ? 'aw-chip--on' : ''}" data-aw-realism="realism">最真实演算(测试版)</button>
             </span>
           </div>
-          <div style="font-size:9.5px;opacity:0.82">Token 公示：氛围感 ${tStats.atmosChars} 字（约 ${tStats.atmosTokens} Tokens）｜真实演算 ${tStats.realismChars} 字（约 ${tStats.realismTokens} Tokens，净增 +${tStats.deltaTokens} Tokens）${tStats.totalTokens ? ` · 本轮实算约 ${tStats.totalTokens} Tokens` : ''}</div>
           <div style="display:flex;flex-direction:column;gap:4px">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
               <span class="aw-mod-name">正文天象识别框</span>
@@ -13947,7 +13969,7 @@ function createMapUiController(host, options) {
     mp.querySelectorAll('[data-aw-unlmode]').forEach(btn => {
       btn.onclick = ev => {
         ev.stopPropagation();
-        const mode = btn.getAttribute('data-aw-unlmode') || 'normal';
+        const mode = btn.getAttribute('data-aw-unlmode') || 'downweight';
         if (typeof opts.setPoolPolicy === 'function') {
           Promise.resolve(opts.setPoolPolicy({ unlockedMode: mode })).then(() => { renderAll(true); });
         } else {
@@ -15783,7 +15805,7 @@ function createMapUiController(host, options) {
     const pinsAll = (typeof opts.getChasePins === 'function' ? opts.getChasePins() : null) || { items: [] };
     const chasedArr = Array.from(new Set((pinsAll.items || []).map(it => it && it.name).filter(Boolean)));
     const chasedSet = new Set(chasedArr);
-    const poolPolicy = typeof opts.getPoolPolicy === 'function' ? (opts.getPoolPolicy() || { unlockedMode: 'normal', hideSeenOnMap: false }) : { unlockedMode: 'normal', hideSeenOnMap: false };
+    const poolPolicy = readUiPoolPolicy();
     const curReg = snap && snap.currentRegion;
     const candMap = {};
     ((curReg && curReg.candidates) || []).forEach(c => { candMap[c.name] = c; });
@@ -15952,7 +15974,7 @@ function createMapUiController(host, options) {
       const tierBtnLbl = activeTierShort ? `层级:${activeTierShort} ▾` : '层级 ▾';
       fHtml += `<button type="button" class="aw-chip ${(UI.codexFilterTier !== 'all' || UI.codexTierMenuOpen) ? 'aw-chip--on' : ''}" data-aw-cx-menu="tier" title="按天象层级筛选">${esc(tierBtnLbl)}</button>`;
 
-      const um = poolPolicy.unlockedMode || 'normal';
+      const um = poolPolicy.unlockedMode;
       const hasPrefActive = um !== 'normal' || Boolean(poolPolicy.hideSeenOnMap);
       fHtml += `<button type="button" class="aw-chip ${(hasPrefActive || UI.codexPrefMenuOpen) ? 'aw-chip--on' : ''}" data-aw-cx-menu="pref" title="展开随机池避让与预报显隐偏好">偏好 ▾</button>`;
 

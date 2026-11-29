@@ -916,20 +916,21 @@ function clearMutedPool(host) {
 function loadPoolPolicy(host) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
   const st = getBridgeLocalStorage(h);
-  const def = { unlockedMode: 'normal', hideSeenOnMap: false };
+  const def = { unlockedMode: 'downweight', hideSeenOnMap: false };
+  const normalize = o => ({
+    unlockedMode: o.unlockedMode === 'normal' || o.unlockedMode === 'mute' ? o.unlockedMode : def.unlockedMode,
+    hideSeenOnMap: Boolean(o.hideSeenOnMap)
+  });
   try {
     const raw = st ? st.getItem(POOL_POLICY_KEY) : null;
     if (raw) {
       const o = JSON.parse(raw);
       if (o && typeof o === 'object') {
-        return {
-          unlockedMode: (o.unlockedMode === 'downweight' || o.unlockedMode === 'mute') ? o.unlockedMode : 'normal',
-          hideSeenOnMap: Boolean(o.hideSeenOnMap)
-        };
+        return normalize(o);
       }
     }
   } catch (e) { /* ignore */ }
-  return (h.__awPoolPolicyMem && typeof h.__awPoolPolicyMem === 'object') ? Object.assign({}, def, h.__awPoolPolicyMem) : def;
+  return (h.__awPoolPolicyMem && typeof h.__awPoolPolicyMem === 'object') ? normalize(h.__awPoolPolicyMem) : def;
 }
 
 function savePoolPolicy(host, patch) {
