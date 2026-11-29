@@ -1,10 +1,10 @@
 const { stripWorkshopMeta } = require('./loreScanner');
 const { REGIONS, REGION_BY_ID, SUBREGION_BY_ID } = require('./regions');
 
-// The exported book uses expansion labels in both comment and runtime name.
-const CREATURE_TITLE = /^(?:\[[^\]]+\])*\[DLC\]\[扩展\]\[(魔兽拓展(?:II|III)?|神兽拓展IV|亚龙拓展V|元素拓展VI|死灵拓展VII|异种拓展VIII)\]\s*(.+)$/;
+const CREATURE_TITLE = /\[(生物|生态|魔物)\]|\[DLC\]\[扩展\]\[([^\]]+)\]/;
 const EVENT_TITLE = /^(?:\[[^\]]+\])*\[DLC\]\[事件\]\[(潮陆裂天)\]\[<(神兽拓展IV)\](本体)$/;
-const CORE_FIELDS = ['生物分类', '核心定义', '生命层级', '栖息地', '生态与习性'];
+const CREATURE_IDENTITY_FIELDS = ['生物分类', '生命层级', '核心定义'];
+const DOSSIER_FIELDS = new Set([...CREATURE_IDENTITY_FIELDS, '名称', '栖息地', '外形', '体型', '生态与习性', '稀有度', '别名', '别称', '俗称', '又名']);
 const LEVELS = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6 };
 const HABITAT_LANDMARKS = {
   storm_desert: ['风蚀荒原'],
@@ -28,28 +28,40 @@ const PLACES = REGIONS.map(region => {
   };
 });
 
-// Split top-level YAML-style headings only. Nested ability names and bullets stay in their fields.
+function unquote(value) {
+  return value.trim().replace(/^(["'])((?:.|\n)*)\1$/, '$2');
+}
+
+// Read the dossier's field level, leaving nested abilities and lists in their parent fields.
 function parseFields(body) {
-  const lines = body.split(/\r?\n/);
-  const heading = /^([^\s:：][^:：]*)[:：]\s*$/.exec(lines.shift() || '');
-  if (!heading) return null;
+  const lines = body.replace(/^```(?:ya?ml)?[ \t]*\r?\n|\r?\n```$/gi, '').split(/\r?\n/)
+    .filter(line => !/^(?:---|\.\.\.)\s*$/.test(line));
+  const first = lines.findIndex(line => line.trim() && !line.trimStart().startsWith('#'));
+  const heading = /^([^\s:：][^:：]*)[:：]\s*$/.exec(lines[first] || '');
+  const headingName = heading ? unquote(heading[1]) : '';
+  const childIndent = headingName && !DOSSIER_FIELDS.has(headingName)
+    && lines.slice(first + 1).find(line => line.trim() && !line.trimStart().startsWith('#'))?.match(/^[ \t]+/)?.[0];
   const fields = {};
-  const indent = lines.find(line => line.trim())?.match(/^[ \t]+/)?.[0];
-  if (!indent) return null;
+  const indent = childIndent || '';
   let key;
-  for (const line of lines) {
+  for (const line of lines.slice(first + (childIndent ? 1 : 0))) {
     if (!line.startsWith(indent)) continue;
     const stripped = line.slice(indent.length);
+    if (stripped.trimStart().startsWith('#')) continue;
     const field = /^([^\s:：][^:：]*?)\s*[:：]\s*(.*)$/.exec(stripped);
     if (field && !field[1].startsWith('- ')) {
-      key = field[1];
-      fields[key] = field[2];
+      key = unquote(field[1]);
+      if (Object.hasOwn(Object.prototype, key)) {
+        key = undefined;
+        continue;
+      }
+      fields[key] = /^[|>][+-]?$/.test(field[2]) ? '' : unquote(field[2]);
     } else if (key && stripped.trim()) {
       fields[key] += `\n${stripped.trimEnd()}`;
     }
   }
   for (const field of Object.keys(fields)) fields[field] = fields[field].replace(/^\n/, '').trimEnd();
-  return { name: heading[1].trim(), fields };
+  return { name: childIndent ? headingName : '', fields };
 }
 
 function parseLevels(text) {
@@ -102,6 +114,60 @@ function parseSizeClass(name, text = '') {
 }
 
 const RARITY_BASE = { 常见: 1, 少见: 0.45, 稀有: 0.16, 传说: 0.05 };
+
+function classifyCreature(classification, sourceGroup, definition) {
+  const [kind, subtype = ''] = classification.split(/\s*[-－—]\s*/);
+  if (kind === '自然魔物') {
+    if (subtype.startsWith('亚龙类')) return '亚龙';
+    if (subtype.startsWith('传说级')) return '传说级';
+    return '自然';
+  }
+  const known = { 元素生物: '元素', 不死生物: '不死', 异种魔物: '异种' };
+  if (Object.hasOwn(known, kind)) return known[kind];
+  if (/普通动物|家养|野兽|生态/.test(kind)) return '自然';
+  if (kind) return kind;
+  const expansionKind = /^(元素|死灵|异种|亚龙|神兽)拓展/.exec(sourceGroup)?.[1];
+  if (expansionKind) return ({ 死灵: '不死', 神兽: '传说级' })[expansionKind] || expansionKind;
+  const inferredKind = /元素生物|不死生物|异种魔物/.exec(definition)?.[0];
+  return known[inferredKind] || '自然';
+}
+
+const ALIAS_SEPARATOR = /[、，,；;／/|\n]+/;
+const APPEARANCE_CUE = /身|体|翼|翅|羽|鳞|毛|皮|尾|角|眼|瞳|牙|喙|爪|肢|壳|甲|蹄|须|颈|背|胸|骨|轮廓|质地|透明|光球|光晕|球形|雾团|火团|晶核|颜色/;
+const NONVISUAL_CUE = /别称|别名|又名|俗称|栖息|分布|觅食|捕食|为食|狩猎|闻名|传说|用于|能够|具有.{0,8}能力|擅长|影响|干扰|性格|温顺|危险|领地|寿命|层级/;
+
+function buildSilhouette(fields, raw, names) {
+  // Literal trigger keys also include alternate names in exported books.
+  const aliases = [raw.aliases, raw.key, raw.keysecondary, fields['别名'], fields['别称'], fields['俗称'], fields['又名']];
+  const hidden = [...new Set([...names, ...aliases.flatMap(value => Array.isArray(value) ? value : [value])
+    .flatMap(value => typeof value === 'string' ? value.split(ALIAS_SEPARATOR) : [])]
+    .map(value => unquote(value.trim().replace(/^[\[【「『“、\s-]+|[\]】」』”\s]+$/g, '')).normalize('NFKC'))
+    .filter(Boolean))].sort((a, b) => b.length - a.length);
+  const stripNames = text => {
+    for (const alias of hidden) text = text.replace(new RegExp(alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu'), '');
+    return text;
+  };
+  const parts = (value, definition) => stripNames((value || '').normalize('NFKC'))
+    .split(/[。！？；;，,\n]+/).map(clause => clause.trim().replace(/^\s*(?:[-*]\s+|["“「『])|["”」』]+$/g, ''))
+    .filter(clause => clause && !NONVISUAL_CUE.test(clause) && (!definition || APPEARANCE_CUE.test(clause)));
+  const appearance = parts(fields['外形'], false);
+  const definition = parts(fields['核心定义'], true);
+  const clauses = [...new Set([...appearance, ...definition])];
+  const glyphs = text => Array.from(text);
+  let silhouette = '';
+  for (const clause of clauses) {
+    const next = silhouette ? `${silhouette}，${clause}` : clause;
+    if (glyphs(next).length > 35 && glyphs(silhouette).length >= 20) break;
+    silhouette = next;
+    if (glyphs(silhouette).length >= 20) break;
+  }
+  if (glyphs(silhouette).length < 20) {
+    const distant = silhouette ? '远看轮廓朦胧' : '远处只隐约显出一团朦胧的轮廓，细部仍难以辨清';
+    silhouette = silhouette ? `${silhouette}，${distant}` : distant;
+    if (glyphs(silhouette).length < 20) silhouette += '，细部仍难以辨清';
+  }
+  return glyphs(stripNames(silhouette)).slice(0, 35).join('').replace(/[，、：\s]+$/, '');
+}
 
 function inferRarity(group, classification, habitat, level) {
   if (group === '神兽拓展IV' || level.min >= 5 || /传说级/.test(classification)) return '传说';
@@ -275,35 +341,36 @@ function parseCreatureEntries(entries) {
   const creatures = new Map();
   for (const raw of list) {
     if (!raw) continue;
-    const rawTitle = String(raw.comment || raw.name || '').trim();
-    const title = CREATURE_TITLE.exec(rawTitle);
-    const event = EVENT_TITLE.exec(rawTitle);
-    if (!title && !event) continue;
+    const titles = [raw.comment, raw.name].map(value => String(value || '').trim()).filter(Boolean);
+    const title = titles.map(value => CREATURE_TITLE.exec(value)).find(Boolean);
+    const event = titles.map(value => EVENT_TITLE.exec(value)).find(Boolean);
     const body = stripWorkshopMeta(raw.content);
     const disabled = Boolean(event) || raw.disable === true || raw.enabled === false;
-    const name = event ? `${event[1]}·${event[3]}` : title[2].trim();
-    const sourceGroup = event ? event[2] : title[1];
-    const previous = creatures.get(name);
-    if (previous && (!previous.disabled || disabled)) continue;
 
     // The event wrapper is itself a codex record. Its script is preserved as inert text.
     const parsed = event ? null : parseFields(body);
-    if (!event && (!parsed || parsed.name !== name || !CORE_FIELDS.every(field => parsed.fields[field]))) continue;
     const fields = parsed?.fields || {};
+    const hasCreatureFields = fields['栖息地'] && CREATURE_IDENTITY_FIELDS.some(field => fields[field]);
+    if (!event && !title && (disabled || !hasCreatureFields)) continue;
+    const bareTitles = titles.map(value => value.replace(/^(?:\[[^\]]+\]\s*)+/, '').trim()).filter(Boolean);
+    const taggedName = title?.input.replace(/^(?:\[[^\]]+\]\s*)+/, '').trim();
+    const name = event ? `${event[1]}·${event[3]}` : parsed.name || fields['名称'] || taggedName || bareTitles[0];
+    if (!name) continue;
+    const sourceGroup = event ? event[2] : title?.[2] || title?.[1] || '生物';
+    const previous = creatures.get(name);
+    if (previous && (!previous.disabled || disabled)) continue;
     const classification = fields['生物分类'] || '';
-    const [kind, subtype = ''] = classification.split('-');
-    const category = event ? '事件总纲' : kind === '自然魔物'
-      ? (subtype.startsWith('亚龙类') ? '亚龙' : subtype.startsWith('传说级') ? '传说级' : '自然')
-      : ({ 元素生物: '元素', 不死生物: '不死', 异种魔物: '异种' })[kind] || kind;
+    const category = event ? '事件总纲' : classifyCreature(classification, sourceGroup, fields['核心定义'] || '');
     const habitat = fields['栖息地'] || '';
     const lifeLevel = parseLevels(fields['生命层级'] || '');
     const lifeLevels = lifeLevel.min === null ? [] : Array.from(
       { length: lifeLevel.max - lifeLevel.min + 1 }, (_, index) => lifeLevel.min + index
     );
-    const definition = fields['核心定义'] || '潮陆裂天事件条目';
+    const definition = fields['核心定义'] || fields['外形'] || (event ? '潮陆裂天事件条目' : classification || body);
     const sentence = definition.split(/[。！？；\r\n]/, 1)[0];
     const summary = sentence.length > 64 ? `${sentence.slice(0, 63)}…` : sentence;
-    const rarityLabel = inferRarity(sourceGroup, classification, habitat, lifeLevel);
+    const rarity = fields['稀有度'];
+    const rarityLabel = Object.hasOwn(RARITY_BASE, rarity) ? rarity : inferRarity(sourceGroup, classification, habitat, lifeLevel);
     const sizeClass = parseSizeClass(name, fields['体型']);
     creatures.set(name, {
       name,
@@ -314,6 +381,7 @@ function parseCreatureEntries(entries) {
       tier: lifeLevel.max,
       body,
       summary,
+      silhouette: event ? '' : buildSilhouette(fields, raw, [name, ...bareTitles]),
       subdomain: 'monster',
       disabled,
       classification,
@@ -374,47 +442,74 @@ function readCreatureSite(context) {
   return { regionId, region, localSub, selectedSub, tags, raw };
 }
 
+function readStandardEnvironment(context) {
+  return [context, context.environment, context.currentRegion?.environment].find(view => view?.schemaVersion === 1);
+}
+
 function getCreaturePoolGateMode(snapshot = {}) {
-  const location = snapshot.location;
+  const context = readStandardEnvironment(snapshot) || snapshot;
+  const location = context.location;
   if (location?.sanctuary) return 'sanctuary';
-  const { tags, selectedSub, raw } = readCreatureSite(snapshot);
+  const { tags, selectedSub, raw } = readCreatureSite(context);
   const humanSettlement = ['city', 'citySquare', 'academy', 'church', 'indoor'].some(tag => tags.has(tag))
     || (location?.microTags?.citySquare && (selectedSub || !raw || /城|镇|广场|集市|学院/.test(raw)));
   const exposed = ['battlefield', 'swamp', 'exile'].some(tag => tags.has(tag) || location?.microTags?.[tag]);
   return humanSettlement && !exposed ? 'city' : 'wild';
 }
 
-function readEnvironment(context) {
-  const { location, currentRegion, currentSubRegion, celestial, time } = context;
-  const { regionId, region, localSub, selectedSub, tags, raw } = readCreatureSite(context);
+function normalizeLegacyAxes(readings) {
+  return {
+    temperature: readings.effectiveTemp ?? readings.temp,
+    moisture: readings.effectiveMoist ?? readings.moist,
+    mana: readings.effectiveMagic ?? readings.magic ?? 50
+  };
+}
+
+function readLegacyWeather(context, regionId, localSub) {
+  const { currentRegion, currentSubRegion } = context;
   const regionRow = currentRegion?.id === regionId ? currentRegion : null;
   const subRow = currentSubRegion?.id === localSub?.id ? currentSubRegion : regionRow?.subRegions?.find(row => row.id === localSub?.id);
   const readings = context.axes || subRow?.axes || regionRow?.axes || {};
   const base = context.base || subRow?.base || regionRow?.base;
-  const disaster = context.hasDisaster || context.special?.kind === 'disaster'
-    || base?.kind === 'disaster' || (subRow ? subRow.special?.kind === 'disaster' : regionRow?.hasDisaster || regionRow?.special?.kind === 'disaster');
-  const temperature = readings.effectiveTemp ?? readings.temp;
-  const moisture = readings.effectiveMoist ?? readings.moist;
+  return {
+    axes: normalizeLegacyAxes(readings),
+    weather: base,
+    hasDisaster: context.hasDisaster || context.special?.kind === 'disaster'
+      || base?.kind === 'disaster' || (subRow ? subRow.special?.kind === 'disaster' : regionRow?.hasDisaster || regionRow?.special?.kind === 'disaster'),
+    activityWeather: subRegionId => context.base || regionRow?.subRegions?.find(row => row.id === subRegionId)?.base || base
+  };
+}
+
+function readEnvironment(context) {
+  const standard = readStandardEnvironment(context);
+  const scene = standard || context;
+  const { location, celestial, time } = scene;
+  const { regionId, region, localSub, selectedSub, tags, raw } = readCreatureSite(scene);
+  const weatherState = standard || readLegacyWeather(context, regionId, localSub);
+  // Legacy callers may pass explicit per-evaluation overrides alongside a full snapshot.
+  const overrides = context === standard ? {} : context;
+  const { temperature, moisture, mana } = overrides.axes ? normalizeLegacyAxes(overrides.axes) : weatherState.axes;
+  const base = overrides.base || weatherState.weather;
+  const hasDisaster = weatherState.hasDisaster || base?.kind === 'disaster' || overrides.hasDisaster || overrides.special?.kind === 'disaster';
   const thermalExtremity = Number.isFinite(temperature) ? 2 * Math.abs(clampCreatureAxis(temperature) - 50) : 0;
   const moistureExtremity = Number.isFinite(moisture) ? 2 * Math.abs(clampCreatureAxis(moisture) - 50) : 0;
   const severity = WEATHER_SEVERITY[base?.kind] ?? 5;
   const safety = clampCreatureAxis((REGION_SAFETY[regionId] ?? 50) + Object.entries(LOCAL_SAFETY)
-    .reduce((sum, [tag, delta]) => sum + (tags.has(tag) ? delta : 0), 0) - severity * 0.23 - (disaster ? 32 : 0));
-  const intensity = clampCreatureAxis(0.35 * thermalExtremity + 0.20 * moistureExtremity + 0.45 * severity + (disaster ? 40 : 0));
-  const mana = readings.effectiveMagic ?? readings.magic ?? 50;
-  const eternalNight = context.eternalNight || celestial?.eternalNight;
+    .reduce((sum, [tag, delta]) => sum + (tags.has(tag) ? delta : 0), 0) - severity * 0.23 - (hasDisaster ? 32 : 0));
+  const intensity = clampCreatureAxis(0.35 * thermalExtremity + 0.20 * moistureExtremity + 0.45 * severity + (hasDisaster ? 40 : 0));
+  const eternalNight = scene.eternalNight || celestial?.eternalNight;
   const whiteNight = !eternalNight && (base?.whiteNight || celestial?.arcticWhiteNight);
-  const period = eternalNight ? 'night' : whiteNight ? 'noon' : context.periodId || time?.periodId;
-  const month = context.month ?? time?.month;
-  const seasonIndex = context.seasonIndex ?? time?.seasonIndex ?? (month >= 1 && month <= 12 ? Math.floor((month - 1) / 3) : null);
-  const season = SEASON_NAMES[seasonIndex] || SEASON_NAMES.find(name => (context.season || time?.season || '').includes(name));
+  const period = eternalNight ? 'night' : whiteNight ? 'noon' : scene.periodId || time?.periodId;
+  const month = scene.month ?? time?.month;
+  const seasonIndex = scene.seasonIndex ?? time?.seasonIndex ?? (month >= 1 && month <= 12 ? Math.floor((month - 1) / 3) : null);
+  const season = SEASON_NAMES[seasonIndex] || SEASON_NAMES.find(name => (scene.season || time?.season || '').includes(name));
   // Macro coast tags coexist with inland subregions. Use them only when the site is macro-level.
   const hasWater = location?.isMaritime || WATER_LOCATION.test(raw)
     || WATER_TAGS.some(tag => tags.has(tag) || (!selectedSub && region?.tags.includes(tag)));
   const maxSize = NARROW_TAGS.some(tag => tags.has(tag)) ? 'medium'
     : !selectedSub || OPEN_TAGS.some(tag => tags.has(tag)) ? 'colossal' : 'large';
-  const site = readEcologySite(context, region, raw);
-  const activityBase = context.base || regionRow?.subRegions?.find(row => row.id === site.subRegionId)?.base || base;
+  const site = readEcologySite(scene, region, raw);
+  const activityBase = overrides.base || (standard ? standard.subRegionWeather?.[site.subRegionId] || base : weatherState.activityWeather(site.subRegionId));
   return {
     regionId, region, temperature, moisture, safety, mana: clampCreatureAxis(mana), intensity,
     hasWater, maxSize, period, season, weather: base?.label, activityBase, site, celestial

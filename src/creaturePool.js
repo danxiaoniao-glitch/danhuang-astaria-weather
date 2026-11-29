@@ -1,6 +1,5 @@
-const { rand01 } = require('./engine');
 const { evaluateCreature, getCreaturePoolGateMode } = require('./creatures');
-const { BLACKLIST_WEIGHT, getCandidateWeight, resolvePoolPolicy, pickPoolRow, recentPoolIds } = require('./poolKernel');
+const { rand01, BLACKLIST_WEIGHT, getCandidateWeight, resolvePoolPolicy, pickPoolRow, recentPoolIds } = require('./poolKernel');
 
 const CREATURE_POOL_GATES = {
   sanctuary: { limit: 0, label: '结界庇护' },
@@ -10,7 +9,31 @@ const CREATURE_POOL_GATES = {
 const CREATURE_RECENT_WEIGHT = 0.15;
 const CREATURE_POOL_MODES = new Set(['up', 'normal', 'down']);
 
-function computeCreaturePool(entries, snapshot, { enabled, msgId, history, unlocked, poolModes, mutedIds, unlockedMode } = {}) {
+const COOLDOWN_TURNS = 5;
+
+function creatureSceneKey(snapshot) {
+  const view = snapshot?.environment || snapshot;
+  const { location, time } = view || {};
+  const seed = snapshot?.seed ?? view?.seed;
+  if (!location?.regionId || !time?.periodId) return null;
+  const day = time.totalDays ?? [time.year, time.month, time.day].join('-');
+  return JSON.stringify([seed, location.regionId, location.subRegionId || '', day, time.periodId]);
+}
+
+function creatureResidence(history, msgId, turn, sceneKey) {
+  const floors = (Array.isArray(history) ? history : []).filter(floor => floor?.msgId != null && Number(floor.msgId) <= Number(msgId));
+  const latest = floors.reduce((last, floor) => !last || Number(floor.msgId) > Number(last.msgId) ? floor : last, null);
+  if (!sceneKey || !latest) return null;
+  const scene = latest.creatureScene;
+  if (scene) return scene.key === sceneKey ? scene : null;
+  // Histories from the previous release did not persist a scene record.
+  const legacy = floors.filter(floor => floor.creaturePicked?.length && creatureSceneKey(floor.snapshot) === sceneKey)
+    .sort((a, b) => Number(b.msgId) - Number(a.msgId))[0];
+  if (!legacy || creatureSceneKey(latest.snapshot) !== sceneKey) return null;
+  return { key: sceneKey, turn: turn - (Number(msgId) - Number(legacy.msgId)), msgId: Number(legacy.msgId), id: legacy.creaturePicked[0] };
+}
+
+function computeCreaturePool(entries, snapshot, { enabled, msgId, turnIndex, history, unlocked, poolModes, mutedIds, unlockedMode } = {}) {
   const modes = Object.entries(poolModes || {});
   const boosted = new Set(modes.filter(([, mode]) => mode === 'up').map(([id]) => id));
   const explicit = new Set(modes.filter(([, mode]) => CREATURE_POOL_MODES.has(mode)).map(([id]) => id));
@@ -54,22 +77,40 @@ function computeCreaturePool(entries, snapshot, { enabled, msgId, history, unloc
     row.poolShare = total > 0 ? row.weight / total : 0;
     row.probability = chance * row.poolShare;
   }
-  const rollKey = `creature:${snapshot?.seed}:${snapshot?.time?.totalSlots}:${snapshot?.location?.regionId}:${snapshot?.location?.subRegionId}:${msgId}`;
-  const selected = total > 0 && rand01(`${rollKey}:gate`) < chance
-    ? pickPoolRow(rows, rand01(`${rollKey}:pick`), total)?.entry || null
-    : null;
-  return { rows, selected, ...poolSummary };
+  const key = creatureSceneKey(snapshot);
+  const turn = Number.isFinite(turnIndex) ? turnIndex : Number(msgId) || 0;
+  const residence = creatureResidence(history, msgId, turn, key);
+  const cycle = Math.floor(turn / COOLDOWN_TURNS);
+  const locked = residence?.turn != null && turn >= residence.turn && (residence.id
+    ? turn - residence.turn <= COOLDOWN_TURNS
+    : Math.floor(residence.turn / COOLDOWN_TURNS) === cycle);
+  const cooldownActive = Boolean(enabled && locked && residence.id);
+  const resident = cooldownActive ? candidates.find(row => row.entry.codexId === residence.id)?.entry || null : null;
+  const rollKey = `creature:${key}:${cycle}`;
+  const canRoll = chance > 0 && key && !locked;
+  const selected = canRoll && rand01(`${rollKey}:gate`) < chance
+    ? pickPoolRow(rows, rand01(`${rollKey}:pick`), total)?.entry || null : null;
+  const scene = key && (locked ? residence : canRoll ? { key, turn, msgId: Number(msgId), id: selected?.codexId || null } : { key });
+  return { rows, selected, resident, scene, cooldownActive, ...poolSummary };
 }
 
-function buildCreaturePrompt(entry, bracketPair) {
+function hasCreatureApproachIntent(text) {
+  const input = String(text || '').trim();
+  if (/^(?:\/|[（(]\s*ooc)/i.test(input)) return false;
+  return input.split(/[。！？；\n，]/).some(clause => {
+    if (/^(?:\/|[（(]\s*ooc)|不(?:想|要|去|再|会|敢|打算|必)?(?:靠近|接近|观察|追踪|追查)|别(?:靠近|接近|观察|追踪|追查)/i.test(clause.trim())) return false;
+    return /靠近|接近|走近|凑近|追踪|追查|跟踪|仔细观察|上前查看|近处看看|观察/.test(clause);
+  });
+}
+
+function buildCreaturePrompt(entry, bracketPair, opts = {}) {
   if (!entry) return '';
-  return [
-    '<creature_ecology>',
-    `[生态候选] 当前地貌与天象下可自然引入${bracketPair.open}${entry.name}${bracketPair.close}。按场景决定是否出现与如何互动。`,
-    `分类:${entry.category} | 生命层级:${entry.tier || '未标注'}`,
-    entry.summary,
-    '</creature_ecology>'
-  ].filter(Boolean).join('\n');
+  const revealed = opts.phase === 'revealed' || opts.revealed === true || hasCreatureApproachIntent(opts.userText);
+  const appearance = entry.silhouette || '远处有一道轮廓模糊的身影在视野边缘缓缓移动';
+  const hook = revealed
+    ? `[靠近揭晓] 远景中的同一生物是${bracketPair.open}${entry.name}${bracketPair.close}。分类：${entry.category}，生命层级：${entry.tier || '未标注'}。外貌：${appearance}。`
+    : `[远景微候 · 勿强行展开] ${appearance}。仅在需要环境点缀时一笔带过；除非主角主动靠近观察或追查，否则勿主动发起交互，勿提前编造全名。`;
+  return `<creature_ecology>\n${hook}\n</creature_ecology>`;
 }
 
-module.exports = { CREATURE_POOL_MODES, computeCreaturePool, buildCreaturePrompt };
+module.exports = { CREATURE_POOL_MODES, COOLDOWN_TURNS, computeCreaturePool, buildCreaturePrompt, hasCreatureApproachIntent };

@@ -67,7 +67,7 @@ function buildEdition(opts) {
 
   const bundledJs = [
     '// ============================================================',
-    `// 阿斯塔利亚 · 世界天象与全大陆天气预报${editionTag} (内核 v1.5.5)`,
+    `// 阿斯塔利亚 · 世界 Demo${editionTag} (内核 v1.5.5)`,
     '// 创作者 / 原世界书作者：蛋黄鸟派',
     '// 适配《命定之诗与黄昏之歌 v4.3》原版地图与《世界天象拓展》世界书',
     isDev
@@ -90,7 +90,7 @@ function buildEdition(opts) {
   const scriptJson = {
     type: 'script',
     enabled: true,
-    name: `阿斯塔利亚 · 世界天象预报${editionTag}`,
+    name: `阿斯塔利亚 · 世界 Demo${editionTag}`,
     id: isDev ? 'a7c3f8d2-9e14-4b65-a821-7f4e90c3b211' : 'a7c3f8d2-9e14-4b65-a821-7f4e90c3b210',
     content: bundledJs,
     info: isDev

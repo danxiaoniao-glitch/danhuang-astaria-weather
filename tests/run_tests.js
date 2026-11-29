@@ -15,7 +15,7 @@ const { createMapUiController, formatCreatureSections } = require('../src/ui');
 const { bootAstariaWeather, scheduleInitialAutoReload, loadCdnConfig, saveCdnConfig, buildJsdelivrUrls, fetchAndRunCdnBundle } = require('../src/main');
 const { build } = require('../build');
 const { parseCreatureEntries, evaluateCreature } = require('../src/creatures');
-const { computeCreaturePool, buildCreaturePrompt } = require('../src/creaturePool');
+const { computeCreaturePool, buildCreaturePrompt, COOLDOWN_TURNS } = require('../src/creaturePool');
 const { getCandidateWeight, pickWeighted, resolvePoolPolicy, recentPoolIds } = require('../src/poolKernel');
 const creatureBook = require('../worldbooks/魔物世界书.json');
 
@@ -953,10 +953,10 @@ test('Dev Edition bundle mounts with Creator Studio & saves custom phenomenon to
     }
   }
   assert.strictEqual(rawDev.type, 'script');
-  assert.strictEqual(rawDev.name, '阿斯塔利亚 · 世界天象预报 [开发版]');
+  assert.strictEqual(rawDev.name, '阿斯塔利亚 · 世界 Demo [开发版]');
   assert.ok(rawDev.content.includes("ASTARIA_EDITION = 'dev'"), 'Dev edition flag compiled');
 
-  assert.strictEqual(rawPlayer.name, '阿斯塔利亚 · 世界天象预报');
+  assert.strictEqual(rawPlayer.name, '阿斯塔利亚 · 世界 Demo');
   assert.ok(rawPlayer.content.includes("ASTARIA_EDITION = 'player'"), 'Player edition flag compiled');
   assert.ok(rawPlayer.content.includes('// ---- devEditor.js ----'), 'Player edition includes Creator Workbench module');
   assert.ok(rawDev.content.includes('// ---- devEditor.js ----'), 'Dev edition includes devEditor.js module');
@@ -4960,7 +4960,7 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   const cxHead = cx.querySelector('.aw-codex-head');
   const cxFilterBtns = cx._awShell.filterBtnsSpan;
   const cxBody = cx.querySelector('.aw-codex-body');
-  assert.ok(!cxHead.innerHTML.includes('📖') && !cxHead.innerHTML.includes('🎨') && !cxHead.innerHTML.includes('✍') && cxHead.innerHTML.includes('阿斯塔利亚天象图鉴'), 'Almanac header removes emojis');
+  assert.ok(!cxHead.innerHTML.includes('📖') && !cxHead.innerHTML.includes('🎨') && !cxHead.innerHTML.includes('✍') && cxHead.innerHTML.includes('阿斯塔利亚 · 世界 Demo') && cxHead.innerHTML.includes('天象图鉴'), 'Almanac header removes emojis');
   assert.ok(cxHead.innerHTML.includes('样式 ▾') && !cxHead.innerHTML.includes('典雅手札') && cxHead.innerHTML.includes('>隐藏<'), 'Almanac collapses styles into 样式 ▾ and uses 2-char 隐藏 toggle');
   assert.ok(cxBody.innerHTML.includes('点右上「隐藏」切至「全览」直接查阅'), 'Unrevealed reader hint updated to match 隐藏/全览');
   assert.ok(
@@ -5004,6 +5004,48 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   await new Promise(r => setTimeout(r, 10));
   assert.strictEqual(chasedSet.has('生之雨'), false, 'Unified seg 常态 resets weight to normal in one tap');
   ctrlFresh.destroy();
+});
+
+test('Creature pool uses scene residence and cooldown instead of msgId reseeding', () => {
+  const entries = parseCreatureEntries(creatureBook).filter(entry => !entry.disabled);
+  const snapshot = ecologyFixture('诺斯加德-风切半岛');
+  const first = computeCreaturePool(entries, { ...snapshot, seed: 'cooldown-test' }, { enabled: true, msgId: 0, turnIndex: 0 });
+  assert.ok(first.selected || first.scene?.id == null);
+  const picked = first.selected || first.rows.find(row => row.weight > 0)?.entry;
+  assert.ok(picked);
+  const history = [{ msgId: 0, snapshot: { ...snapshot, seed: 'cooldown-test' }, creaturePicked: [picked.codexId], creatureScene: { ...first.scene, id: picked.codexId, turn: 0 } }];
+  for (let turn = 1; turn <= COOLDOWN_TURNS; turn++) {
+    const current = computeCreaturePool(entries, { ...snapshot, seed: 'cooldown-test' }, { enabled: true, msgId: turn, turnIndex: turn, history });
+    assert.equal(current.selected, null);
+    assert.equal(current.cooldownActive, true);
+    assert.equal(current.scene.id, picked.codexId);
+  }
+  const changedPeriod = snapshot.time.periodId === 'night' ? 'noon' : 'night';
+  const periodSnapshot = { ...snapshot, seed: 'cooldown-test', time: { ...snapshot.time, periodId: changedPeriod }, environment: { ...snapshot.environment, time: { ...snapshot.environment.time, periodId: changedPeriod } } };
+  const periodChange = computeCreaturePool(entries, periodSnapshot, { enabled: true, msgId: 1, turnIndex: 1, history });
+  assert.equal(periodChange.cooldownActive, false);
+  const after = computeCreaturePool(entries, { ...snapshot, seed: 'cooldown-test' }, { enabled: true, msgId: COOLDOWN_TURNS + 1, turnIndex: COOLDOWN_TURNS + 1, history });
+  assert.equal(after.cooldownActive, false);
+});
+
+test('Creature prompt defaults to a name-free silhouette and reveals only on approach', () => {
+  const entry = parseCreatureEntries(creatureBook).find(item => item.name === '霞翼蝶');
+  const distant = buildCreaturePrompt(entry, parseBracketPair('『』'));
+  assert.doesNotMatch(distant, new RegExp(entry.name));
+  assert.match(distant, /远景微候/);
+  assert.match(distant, new RegExp(entry.silhouette));
+  const revealed = buildCreaturePrompt(entry, parseBracketPair('『』'), { userText: '我走近仔细观察它' });
+  assert.match(revealed, new RegExp(`『${entry.name}』`));
+});
+
+test('Generic creature worldbooks enter through markers and explicit rarity without code changes', () => {
+  const generic = [{ name: '[生态][日常生态] 砂糖猫', enabled: true, content: '砂糖猫:\n  生物分类: 普通生态\n  核心定义: 一只会在屋檐下打盹的普通动物。\n  生命层级: 第一层级\n  稀有度: 少见\n  栖息地: 奥古斯提姆红丘省\n  外形: 柔软短毛与圆耳。\n  体型: 小型。' }];
+  const [entry] = parseCreatureEntries(generic);
+  assert.equal(entry.name, '砂糖猫');
+  assert.equal(entry.category, '自然');
+  assert.equal(entry.rarityLabel, '少见');
+  assert.equal(entry.silhouette.includes(entry.name), false);
+  assert.ok(evaluateCreature(entry, ecologyFixture('奥古斯提姆帝国-红丘省-旷野')).weight > 0);
 });
 
 test('Creature Demo parses all 112 real entries, retaining the disabled source entry without Workshop metadata', () => {
@@ -5105,7 +5147,7 @@ test('Creature ecology peaks at the preference center and spreads same-rarity pr
   assert.ok(Math.max(...common.map(row => row.probability)) > 2 * Math.min(...common.map(row => row.probability)));
   const entry = common[0].entry;
   const [min, max] = entry.ecologicalProfile.preferences.mana;
-  const assess = effectiveMagic => evaluateCreature(entry, { ...snapshot, axes: { effectiveMagic } });
+  const assess = mana => evaluateCreature(entry, { ...snapshot.environment, axes: { ...snapshot.environment.axes, mana } });
   const middle = assess((min + max) / 2);
   const edge = assess(min);
   const outside = assess(min - 1);
@@ -5137,9 +5179,10 @@ test('Named habitats and matching weather shift weights without changing the har
   const mouse = parseCreatureEntries(creatureBook).find(entry => entry.name === '雷囊跳鼠');
   const forge = ecologyFixture('奥古斯提姆帝国-铁炉堡');
   const capital = ecologyFixture('奥古斯提姆帝国-艾瑟嘉德');
-  const thunder = evaluateCreature(mouse, { ...forge, base: { kind: 'storm', label: '雷暴' } });
-  const snow = evaluateCreature(mouse, { ...forge, base: { kind: 'storm', label: '暴雪' } });
-  const city = evaluateCreature(mouse, { ...capital, base: { kind: 'storm', label: '雷暴' } });
+  const weather = label => ({ kind: 'storm', label });
+  const thunder = evaluateCreature(mouse, { ...forge.environment, weather: weather('雷暴'), subRegionWeather: {} });
+  const snow = evaluateCreature(mouse, { ...forge.environment, weather: weather('暴雪'), subRegionWeather: {} });
+  const city = evaluateCreature(mouse, { ...capital.environment, weather: weather('雷暴'), subRegionWeather: {} });
   assert.equal(thunder.ecology.landmark, '铁炉堡');
   assert.equal(thunder.ecology.habitatMultiplier, 2.2);
   assert.ok(city.ecology.habitatMultiplier < 2.2);
@@ -5236,7 +5279,7 @@ test('Shared pool resolves policy, rolls weighted entries, and avoids only past-
   assert.strictEqual(computeCreaturePool(entries, snapshot, { enabled: false }).selected, null);
   const allDown = computeCreaturePool([entries[1]], snapshot, opts);
   assert.strictEqual(allDown.rows[0].probability, 0.04);
-  assert.match(buildCreaturePrompt(entries[0], parseBracketPair('『』')), /<creature_ecology>[\s\S]+『.+』[\s\S]+<\/creature_ecology>/);
+  assert.match(buildCreaturePrompt(entries[0], parseBracketPair('『』'), { revealed: true }), /<creature_ecology>[\s\S]+『.+』[\s\S]+<\/creature_ecology>/);
 });
 
 test('Creature Demo highlights both domains through inline tags while ignoring reasoning', () => withFloatBoot({ reasoning: true, creatures: true }, ({ host, prose, thoughts, strong, variables }) => {

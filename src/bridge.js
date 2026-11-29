@@ -542,12 +542,14 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature) {
   if (msgId != null && isFinite(Number(msgId))) {
     const id = Number(msgId);
     const prior = history.find(item => Number(item.msgId) === id);
-    const creaturePicked = creature?.enabled
-      ? (creature.pickedId ? [creature.pickedId] : [])
-      : (prior?.creaturePicked || []);
+    const sameScene = creature?.scene && creature.scene.key === prior?.creatureScene?.key;
+    const creaturePicked = creature?.pickedId ? [creature.pickedId]
+      : sameScene || !creature?.enabled ? prior?.creaturePicked || [] : [];
     history = history.filter(item => Number(item.msgId) !== id);
     const floor = { msgId: id, snapshot: compact, loreFull: promptRes.fullDeliveredNames };
     if (creaturePicked.length) floor.creaturePicked = creaturePicked;
+    if (creature?.scene) floor.creatureScene = creature.scene;
+    if (creature?.revealedId) floor.creatureRevealed = creature.revealedId;
     history.push(floor);
     history.sort((a, b) => Number(a.msgId) - Number(b.msgId));
     history = history.slice(-120);

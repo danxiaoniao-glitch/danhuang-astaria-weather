@@ -2358,7 +2358,7 @@ function createMapUiController(host, options) {
       rows.push(['creature', '生物生态 Demo', '启用生物随机池、尾部注入与正文生物词条浮窗', creatureEnabled]);
     }
 
-    let html = `<div class="aw-card-head"><span style="font-weight:800;font-size:12px">前端模块总控 <span class="aw-tag-pill">运行 v${esc(curVer)}</span></span><button type="button" class="aw-close-btn" data-aw-mod-close="1">×</button></div>`;
+    let html = `<div class="aw-card-head"><span style="font-weight:800;font-size:12px">阿斯塔利亚 · 世界 Demo <span class="aw-tag-pill">前端模块总控 · 运行 v${esc(curVer)}</span></span><button type="button" class="aw-close-btn" data-aw-mod-close="1">×</button></div>`;
     html += `<div class="aw-mod-token-stats" data-aw-token-stats="1">${esc(tokenText)}</div>`;
     rows.forEach(([id, title, desc, on]) => {
       const fsCtrlHtml = id === 'text'
@@ -4745,7 +4745,7 @@ function createMapUiController(host, options) {
     const setupKey = JSON.stringify([categories, view.category, view.level, view.status, state.enabled, collected, entries.length, view.browseAll]);
     if (domainChanged || shell.creatureSetupKey !== setupKey) {
       shell.creatureSetupKey = setupKey;
-      headDiv.innerHTML = `<div class="aw-card-title">阿斯塔利亚生物图鉴 <span class="aw-tag-pill">已收录 ${collected}/${entries.length}</span>${state.enabled ? '' : ' <span class="aw-tag-pill">Demo 已关闭</span>'}</div>
+      headDiv.innerHTML = `<div class="aw-card-title">阿斯塔利亚 · 世界 Demo <span class="aw-note-muted">生物图鉴</span> <span class="aw-tag-pill">已收录 ${collected}/${entries.length}</span>${state.enabled ? '' : ' <span class="aw-tag-pill">Demo 已关闭</span>'}</div>
         <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
           <button type="button" class="aw-chip ${view.browseAll ? 'aw-chip--on' : ''}" data-aw-creature-explore="1" aria-pressed="${view.browseAll}" title="隐藏：保留未收录生物剪影；全览：查阅全部档案">${view.browseAll ? '全览' : '隐藏'}</button>
           <button type="button" class="aw-close-btn" data-aw-cx="close" aria-label="关闭生物图鉴">×</button>
@@ -4987,7 +4987,7 @@ function createMapUiController(host, options) {
         ? `<button type="button" class="aw-chip ${inStudio ? 'aw-chip--on' : ''}" data-aw-cx="toggle-dev" title="天象创作台：人工书写自定义天象并写入世界书">${inStudio ? '返回图鉴' : '天象创作台'}</button>`
         : '';
 
-      shell.headDiv.innerHTML = `<div class="aw-card-title">阿斯塔利亚天象图鉴 <span class="aw-note-muted" style="font-size:10px;font-weight:500">原案·蛋黄鸟派</span> <span class="aw-tag-pill">已收录 ${unlockedCount}/${totalCount}</span>${senseCount ? `<span class="aw-tag-pill">本区 ${senseCount}</span>` : ''}</div>
+      shell.headDiv.innerHTML = `<div class="aw-card-title">阿斯塔利亚 · 世界 Demo <span class="aw-note-muted">天象图鉴</span> <span class="aw-note-muted" style="font-size:10px;font-weight:500">原案·蛋黄鸟派</span> <span class="aw-tag-pill">已收录 ${unlockedCount}/${totalCount}</span>${senseCount ? `<span class="aw-tag-pill">本区 ${senseCount}</span>` : ''}</div>
         <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
           ${devBtn}
           ${styleMenuHtml}

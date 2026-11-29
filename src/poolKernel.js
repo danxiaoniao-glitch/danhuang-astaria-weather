@@ -2,6 +2,22 @@
 const BLACKLIST_WEIGHT = 0.04;
 const POOL_BOOST_WEIGHT = 4;
 
+function hashStr(str) {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h;
+}
+
+function rand01(seedStr) {
+  let t = hashStr(seedStr) + 0x6D2B79F5;
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+
 function getCandidateWeight(id, boosted, downweighted) {
   if (downweighted?.has(id)) return BLACKLIST_WEIGHT;
   if (boosted?.has(id)) return POOL_BOOST_WEIGHT;
@@ -61,5 +77,5 @@ function recentPoolIds(history, msgId, field, limit = 3) {
 }
 
 module.exports = {
-  BLACKLIST_WEIGHT, getCandidateWeight, resolvePoolPolicy, pickPoolRow, pickWeighted, recentPoolIds
+  hashStr, rand01, BLACKLIST_WEIGHT, getCandidateWeight, resolvePoolPolicy, pickPoolRow, pickWeighted, recentPoolIds
 };

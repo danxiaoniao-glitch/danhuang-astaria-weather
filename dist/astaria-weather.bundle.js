@@ -1,5 +1,5 @@
 // ============================================================
-// 阿斯塔利亚 · 世界天象与全大陆天气预报 (内核 v1.5.5)
+// 阿斯塔利亚 · 世界 Demo (内核 v1.5.5)
 // 创作者 / 原世界书作者：蛋黄鸟派
 // 适配《命定之诗与黄昏之歌 v4.3》原版地图与《世界天象拓展》世界书
 // 特性：地图天象预报 · 正文天象浮窗 · 图鉴百科 · 手账本 · jsDelivr云端热更
@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '1.5.5-player-a54e6146';
+  const ASTARIA_BUILD_TOKEN = '1.5.5-player-e1d91891';
 
 // ---- calendar.js ----
 // Astaria 360-day calendar & celestial rhythm calculator
@@ -1452,6 +1452,22 @@ function findBracketedLoreTerms(text, namesOrCatalog, bracketSpec) {
 const BLACKLIST_WEIGHT = 0.04;
 const POOL_BOOST_WEIGHT = 4;
 
+function hashStr(str) {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h;
+}
+
+function rand01(seedStr) {
+  let t = hashStr(seedStr) + 0x6D2B79F5;
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+
 function getCandidateWeight(id, boosted, downweighted) {
   if (downweighted?.has(id)) return BLACKLIST_WEIGHT;
   if (boosted?.has(id)) return POOL_BOOST_WEIGHT;
@@ -1513,22 +1529,6 @@ function recentPoolIds(history, msgId, field, limit = 3) {
 // ---- engine.js ----
 // Lightweight 0-100 Three-Axis Weather Engine + Causal Companions + Anti-Spoiler 3-Day Forecast
 // Pure module: works identically in Node tests and TavernHelper browser bundle.
-function hashStr(str) {
-  let h = 2166136261 >>> 0;
-  for (let i = 0; i < str.length; i++) {
-    h ^= str.charCodeAt(i);
-    h = Math.imul(h, 16777619) >>> 0;
-  }
-  return h;
-}
-
-function rand01(seedStr) {
-  let t = hashStr(seedStr) + 0x6D2B79F5;
-  t = Math.imul(t ^ (t >>> 15), t | 1);
-  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-}
-
 function clamp(v, lo, hi) {
   return Math.max(lo, Math.min(hi, Math.round(v)));
 }
@@ -2563,12 +2563,16 @@ function buildSubRegionLocInfo(reg, sr, baseLocInfo) {
 function buildRegionSchedule(opts) {
   const { seedScope, region, parsed, eternalNight, axisBias, regSync, curBase, curCel, subWhiteNight } = opts;
   const dayStartSlot = parsed.totalDays * 4;
-  const todayPeriods = PERIODS.map((p, idx) => {
-    const sSlot = dayStartSlot + idx;
-    const dt = dateFromTotalSlots(parsed, sSlot);
-    const ax = simulateRegionAxes(seedScope, region, parsed, sSlot, { eternalNight, axisBias });
-    const bw = pickBaseWeather(seedScope, region, dt, ax, { eternalNight, whiteNight: subWhiteNight });
-    const isCur = idx === parsed.periodIndex;
+  const readSlot = totalSlots => {
+    const time = dateFromTotalSlots(parsed, totalSlots);
+    const axes = simulateRegionAxes(seedScope, region, parsed, totalSlots, { eternalNight, axisBias });
+    const weather = pickBaseWeather(seedScope, region, time, axes, { eternalNight, whiteNight: subWhiteNight });
+    return { time, axes, weather };
+  };
+  const todaySlots = PERIODS.map((_, idx) => readSlot(dayStartSlot + idx));
+  const todayPeriods = todaySlots.map(({ time, axes: ax, weather: bw }) => {
+    const p = PERIODS[time.periodIndex];
+    const isCur = time.periodIndex === parsed.periodIndex;
     return {
       periodId: p.id,
       periodLabel: p.label,
@@ -2607,8 +2611,14 @@ function buildRegionSchedule(opts) {
   const day1Hint = cel1.blueMoon.manaTide ? '满月魔力涨潮' : (cel1.blueMoon.manaEbb ? '新月魔力落潮' : (cel1.meteorPeak ? '流星雨高峰' : ''));
   const day2Hint = cel2.blueMoon.manaTide ? '满月魔力涨潮' : (cel2.blueMoon.manaEbb ? '新月魔力落潮' : (cel2.meteorPeak ? '流星雨高峰' : ''));
 
+  const forecastNext = [1, 2].map(slotOffset => {
+    const totalSlots = parsed.totalSlots + slotOffset;
+    const { time, axes, weather } = todaySlots[totalSlots - dayStartSlot] || readSlot(totalSlots);
+    return Object.freeze({ slotOffset, time: readEnvironmentTime(time), axes: readEnvironmentAxes(axes), weather: readEnvironmentWeather(weather) });
+  });
   return {
     todayPeriods,
+    forecastNext: Object.freeze(forecastNext),
     forecast: [
       {
         dayOffset: 0,
@@ -2696,6 +2706,42 @@ function computeRegionSubRegions(regionId, ctx) {
       special,
       isHere: Boolean(locInfo && locInfo.regionId === reg.id && locInfo.subRegionId === sr.id)
     };
+  });
+}
+
+function readEnvironmentTime(time) {
+  const { year, month, day, totalDays, totalSlots, periodId, seasonIndex, season } = time;
+  return Object.freeze({ year, month, day, totalDays, totalSlots, periodId, seasonIndex, season });
+}
+
+function readEnvironmentAxes({ effectiveTemp, effectiveMoist, effectiveMagic }) {
+  return Object.freeze({ temperature: effectiveTemp, moisture: effectiveMoist, mana: effectiveMagic });
+}
+
+function readEnvironmentWeather({ kind, label, icon, whiteNight }) {
+  return Object.freeze({ kind, label, icon, whiteNight: Boolean(whiteNight) });
+}
+
+// Publish the resolved local conditions after all current-weather overrides have been applied.
+function buildEnvironmentView(seed, location, time, celestial, region, subRegion) {
+  const { raw, regionId, subRegionId, isOutdoor, isMaritime, sanctuary, microTags } = location;
+  const weather = readEnvironmentWeather(subRegion?.base || region.base);
+  const subRegionWeather = Object.fromEntries(region.subRegions.map(row => [row.id, readEnvironmentWeather(row.base)]));
+  return Object.freeze({
+    schemaVersion: 1,
+    seed,
+    location: Object.freeze({ raw, regionId, subRegionId, isOutdoor, isMaritime, sanctuary: Boolean(sanctuary), microTags: Object.freeze({ ...microTags }) }),
+    time: readEnvironmentTime(time),
+    axes: readEnvironmentAxes(subRegion?.axes || region.axes),
+    weather,
+    subRegionWeather: Object.freeze(subRegionWeather),
+    hasDisaster: weather.kind === 'disaster' || (subRegion ? subRegion.special : region.special)?.kind === 'disaster',
+    celestial: Object.freeze({
+      eternalNight: celestial.eternalNight,
+      arcticWhiteNight: celestial.arcticWhiteNight,
+      blueMoon: Object.freeze({ manaTide: celestial.blueMoon.manaTide, manaEbb: celestial.blueMoon.manaEbb })
+    }),
+    forecastNext: region.forecastNext
   });
 }
 
@@ -2875,6 +2921,7 @@ function computeWorldWeather(params) {
       droughtWarn,
       subRegions: subRows,
       todayPeriods: schedule.todayPeriods,
+      forecastNext: schedule.forecastNext,
       forecast: schedule.forecast
     };
   }
@@ -2985,9 +3032,14 @@ function computeWorldWeather(params) {
     }
   }
 
+  const environment = buildEnvironmentView(seed, locInfo, parsed, cel, curRegState, currentSubRegion);
+  curRegState.environment = environment;
+
   return {
     version: '1.5.5',
     seed,
+    environment,
+    forecastNext: environment.forecastNext,
     time: parsed,
     celestial: cel,
     upcomingCelestial,
@@ -3163,10 +3215,10 @@ function dtSafeMonth(m) {
 }
 
 // ---- creatures.js ----
-// The exported book uses expansion labels in both comment and runtime name.
-const CREATURE_TITLE = /^(?:\[[^\]]+\])*\[DLC\]\[扩展\]\[(魔兽拓展(?:II|III)?|神兽拓展IV|亚龙拓展V|元素拓展VI|死灵拓展VII|异种拓展VIII)\]\s*(.+)$/;
+const CREATURE_TITLE = /\[(生物|生态|魔物)\]|\[DLC\]\[扩展\]\[([^\]]+)\]/;
 const EVENT_TITLE = /^(?:\[[^\]]+\])*\[DLC\]\[事件\]\[(潮陆裂天)\]\[<(神兽拓展IV)\](本体)$/;
-const CORE_FIELDS = ['生物分类', '核心定义', '生命层级', '栖息地', '生态与习性'];
+const CREATURE_IDENTITY_FIELDS = ['生物分类', '生命层级', '核心定义'];
+const DOSSIER_FIELDS = new Set([...CREATURE_IDENTITY_FIELDS, '名称', '栖息地', '外形', '体型', '生态与习性', '稀有度', '别名', '别称', '俗称', '又名']);
 const LEVELS = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6 };
 const HABITAT_LANDMARKS = {
   storm_desert: ['风蚀荒原'],
@@ -3190,28 +3242,40 @@ const PLACES = REGIONS.map(region => {
   };
 });
 
-// Split top-level YAML-style headings only. Nested ability names and bullets stay in their fields.
+function unquote(value) {
+  return value.trim().replace(/^(["'])((?:.|\n)*)\1$/, '$2');
+}
+
+// Read the dossier's field level, leaving nested abilities and lists in their parent fields.
 function parseFields(body) {
-  const lines = body.split(/\r?\n/);
-  const heading = /^([^\s:：][^:：]*)[:：]\s*$/.exec(lines.shift() || '');
-  if (!heading) return null;
+  const lines = body.replace(/^```(?:ya?ml)?[ \t]*\r?\n|\r?\n```$/gi, '').split(/\r?\n/)
+    .filter(line => !/^(?:---|\.\.\.)\s*$/.test(line));
+  const first = lines.findIndex(line => line.trim() && !line.trimStart().startsWith('#'));
+  const heading = /^([^\s:：][^:：]*)[:：]\s*$/.exec(lines[first] || '');
+  const headingName = heading ? unquote(heading[1]) : '';
+  const childIndent = headingName && !DOSSIER_FIELDS.has(headingName)
+    && lines.slice(first + 1).find(line => line.trim() && !line.trimStart().startsWith('#'))?.match(/^[ \t]+/)?.[0];
   const fields = {};
-  const indent = lines.find(line => line.trim())?.match(/^[ \t]+/)?.[0];
-  if (!indent) return null;
+  const indent = childIndent || '';
   let key;
-  for (const line of lines) {
+  for (const line of lines.slice(first + (childIndent ? 1 : 0))) {
     if (!line.startsWith(indent)) continue;
     const stripped = line.slice(indent.length);
+    if (stripped.trimStart().startsWith('#')) continue;
     const field = /^([^\s:：][^:：]*?)\s*[:：]\s*(.*)$/.exec(stripped);
     if (field && !field[1].startsWith('- ')) {
-      key = field[1];
-      fields[key] = field[2];
+      key = unquote(field[1]);
+      if (Object.hasOwn(Object.prototype, key)) {
+        key = undefined;
+        continue;
+      }
+      fields[key] = /^[|>][+-]?$/.test(field[2]) ? '' : unquote(field[2]);
     } else if (key && stripped.trim()) {
       fields[key] += `\n${stripped.trimEnd()}`;
     }
   }
   for (const field of Object.keys(fields)) fields[field] = fields[field].replace(/^\n/, '').trimEnd();
-  return { name: heading[1].trim(), fields };
+  return { name: childIndent ? headingName : '', fields };
 }
 
 function parseLevels(text) {
@@ -3265,6 +3329,60 @@ function parseSizeClass(name, text = '') {
 
 const RARITY_BASE = { 常见: 1, 少见: 0.45, 稀有: 0.16, 传说: 0.05 };
 
+function classifyCreature(classification, sourceGroup, definition) {
+  const [kind, subtype = ''] = classification.split(/\s*[-－—]\s*/);
+  if (kind === '自然魔物') {
+    if (subtype.startsWith('亚龙类')) return '亚龙';
+    if (subtype.startsWith('传说级')) return '传说级';
+    return '自然';
+  }
+  const known = { 元素生物: '元素', 不死生物: '不死', 异种魔物: '异种' };
+  if (Object.hasOwn(known, kind)) return known[kind];
+  if (/普通动物|家养|野兽|生态/.test(kind)) return '自然';
+  if (kind) return kind;
+  const expansionKind = /^(元素|死灵|异种|亚龙|神兽)拓展/.exec(sourceGroup)?.[1];
+  if (expansionKind) return ({ 死灵: '不死', 神兽: '传说级' })[expansionKind] || expansionKind;
+  const inferredKind = /元素生物|不死生物|异种魔物/.exec(definition)?.[0];
+  return known[inferredKind] || '自然';
+}
+
+const ALIAS_SEPARATOR = /[、，,；;／/|\n]+/;
+const APPEARANCE_CUE = /身|体|翼|翅|羽|鳞|毛|皮|尾|角|眼|瞳|牙|喙|爪|肢|壳|甲|蹄|须|颈|背|胸|骨|轮廓|质地|透明|光球|光晕|球形|雾团|火团|晶核|颜色/;
+const NONVISUAL_CUE = /别称|别名|又名|俗称|栖息|分布|觅食|捕食|为食|狩猎|闻名|传说|用于|能够|具有.{0,8}能力|擅长|影响|干扰|性格|温顺|危险|领地|寿命|层级/;
+
+function buildSilhouette(fields, raw, names) {
+  // Literal trigger keys also include alternate names in exported books.
+  const aliases = [raw.aliases, raw.key, raw.keysecondary, fields['别名'], fields['别称'], fields['俗称'], fields['又名']];
+  const hidden = [...new Set([...names, ...aliases.flatMap(value => Array.isArray(value) ? value : [value])
+    .flatMap(value => typeof value === 'string' ? value.split(ALIAS_SEPARATOR) : [])]
+    .map(value => unquote(value.trim().replace(/^[\[【「『“、\s-]+|[\]】」』”\s]+$/g, '')).normalize('NFKC'))
+    .filter(Boolean))].sort((a, b) => b.length - a.length);
+  const stripNames = text => {
+    for (const alias of hidden) text = text.replace(new RegExp(alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu'), '');
+    return text;
+  };
+  const parts = (value, definition) => stripNames((value || '').normalize('NFKC'))
+    .split(/[。！？；;，,\n]+/).map(clause => clause.trim().replace(/^\s*(?:[-*]\s+|["“「『])|["”」』]+$/g, ''))
+    .filter(clause => clause && !NONVISUAL_CUE.test(clause) && (!definition || APPEARANCE_CUE.test(clause)));
+  const appearance = parts(fields['外形'], false);
+  const definition = parts(fields['核心定义'], true);
+  const clauses = [...new Set([...appearance, ...definition])];
+  const glyphs = text => Array.from(text);
+  let silhouette = '';
+  for (const clause of clauses) {
+    const next = silhouette ? `${silhouette}，${clause}` : clause;
+    if (glyphs(next).length > 35 && glyphs(silhouette).length >= 20) break;
+    silhouette = next;
+    if (glyphs(silhouette).length >= 20) break;
+  }
+  if (glyphs(silhouette).length < 20) {
+    const distant = silhouette ? '远看轮廓朦胧' : '远处只隐约显出一团朦胧的轮廓，细部仍难以辨清';
+    silhouette = silhouette ? `${silhouette}，${distant}` : distant;
+    if (glyphs(silhouette).length < 20) silhouette += '，细部仍难以辨清';
+  }
+  return glyphs(stripNames(silhouette)).slice(0, 35).join('').replace(/[，、：\s]+$/, '');
+}
+
 function inferRarity(group, classification, habitat, level) {
   if (group === '神兽拓展IV' || level.min >= 5 || /传说级/.test(classification)) return '传说';
   if (/稀有|罕见|稀少/.test(classification) || /^(?:极为罕见|极为稀少|罕见|仅见于|仅存于)/.test(habitat)) return '稀有';
@@ -3282,7 +3400,7 @@ const SITE_LANDMARKS = { sahra: ['古代星宫'] };
 // Section 3 also treats the butterfly's low-angle light as a clear-weather cue.
 const CLEAR_TWILIGHT_SPECIES = new Set(['霞翼蝶']);
 const MACRO_NAMES = new Set(REGIONS.flatMap(region => [region.name, region.shortName, ...region.adminRegions]));
-const GENERIC_LOOKUP_HINTS = /^(?:商船|破冰船|魔导客船|魔导战船|北境内海船|圣都|赤金沙海)$/;
+const GENERIC_LOOKUP_HINTS = /^(?:商船|破冰船|魔导客船|魔导战船|北境内海船|圣都|赤金沙海|苍白海|龙脊山脉|神迹群山)$/;
 const HABITAT_SUBREGIONS = new Map(REGIONS.map(region => [region.id, region.subRegions.map(sub => ({
   id: sub.id,
   names: placeNames(sub).filter(name => !MACRO_NAMES.has(name) && !GENERIC_LOOKUP_HINTS.test(name))
@@ -3437,35 +3555,36 @@ function parseCreatureEntries(entries) {
   const creatures = new Map();
   for (const raw of list) {
     if (!raw) continue;
-    const rawTitle = String(raw.comment || raw.name || '').trim();
-    const title = CREATURE_TITLE.exec(rawTitle);
-    const event = EVENT_TITLE.exec(rawTitle);
-    if (!title && !event) continue;
+    const titles = [raw.comment, raw.name].map(value => String(value || '').trim()).filter(Boolean);
+    const title = titles.map(value => CREATURE_TITLE.exec(value)).find(Boolean);
+    const event = titles.map(value => EVENT_TITLE.exec(value)).find(Boolean);
     const body = stripWorkshopMeta(raw.content);
     const disabled = Boolean(event) || raw.disable === true || raw.enabled === false;
-    const name = event ? `${event[1]}·${event[3]}` : title[2].trim();
-    const sourceGroup = event ? event[2] : title[1];
-    const previous = creatures.get(name);
-    if (previous && (!previous.disabled || disabled)) continue;
 
     // The event wrapper is itself a codex record. Its script is preserved as inert text.
     const parsed = event ? null : parseFields(body);
-    if (!event && (!parsed || parsed.name !== name || !CORE_FIELDS.every(field => parsed.fields[field]))) continue;
     const fields = parsed?.fields || {};
+    const hasCreatureFields = fields['栖息地'] && CREATURE_IDENTITY_FIELDS.some(field => fields[field]);
+    if (!event && !title && (disabled || !hasCreatureFields)) continue;
+    const bareTitles = titles.map(value => value.replace(/^(?:\[[^\]]+\]\s*)+/, '').trim()).filter(Boolean);
+    const taggedName = title?.input.replace(/^(?:\[[^\]]+\]\s*)+/, '').trim();
+    const name = event ? `${event[1]}·${event[3]}` : parsed.name || fields['名称'] || taggedName || bareTitles[0];
+    if (!name) continue;
+    const sourceGroup = event ? event[2] : title?.[2] || title?.[1] || '生物';
+    const previous = creatures.get(name);
+    if (previous && (!previous.disabled || disabled)) continue;
     const classification = fields['生物分类'] || '';
-    const [kind, subtype = ''] = classification.split('-');
-    const category = event ? '事件总纲' : kind === '自然魔物'
-      ? (subtype.startsWith('亚龙类') ? '亚龙' : subtype.startsWith('传说级') ? '传说级' : '自然')
-      : ({ 元素生物: '元素', 不死生物: '不死', 异种魔物: '异种' })[kind] || kind;
+    const category = event ? '事件总纲' : classifyCreature(classification, sourceGroup, fields['核心定义'] || '');
     const habitat = fields['栖息地'] || '';
     const lifeLevel = parseLevels(fields['生命层级'] || '');
     const lifeLevels = lifeLevel.min === null ? [] : Array.from(
       { length: lifeLevel.max - lifeLevel.min + 1 }, (_, index) => lifeLevel.min + index
     );
-    const definition = fields['核心定义'] || '潮陆裂天事件条目';
+    const definition = fields['核心定义'] || fields['外形'] || (event ? '潮陆裂天事件条目' : classification || body);
     const sentence = definition.split(/[。！？；\r\n]/, 1)[0];
     const summary = sentence.length > 64 ? `${sentence.slice(0, 63)}…` : sentence;
-    const rarityLabel = inferRarity(sourceGroup, classification, habitat, lifeLevel);
+    const rarity = fields['稀有度'];
+    const rarityLabel = Object.hasOwn(RARITY_BASE, rarity) ? rarity : inferRarity(sourceGroup, classification, habitat, lifeLevel);
     const sizeClass = parseSizeClass(name, fields['体型']);
     creatures.set(name, {
       name,
@@ -3476,6 +3595,7 @@ function parseCreatureEntries(entries) {
       tier: lifeLevel.max,
       body,
       summary,
+      silhouette: event ? '' : buildSilhouette(fields, raw, [name, ...bareTitles]),
       subdomain: 'monster',
       disabled,
       classification,
@@ -3536,47 +3656,74 @@ function readCreatureSite(context) {
   return { regionId, region, localSub, selectedSub, tags, raw };
 }
 
+function readStandardEnvironment(context) {
+  return [context, context.environment, context.currentRegion?.environment].find(view => view?.schemaVersion === 1);
+}
+
 function getCreaturePoolGateMode(snapshot = {}) {
-  const location = snapshot.location;
+  const context = readStandardEnvironment(snapshot) || snapshot;
+  const location = context.location;
   if (location?.sanctuary) return 'sanctuary';
-  const { tags, selectedSub, raw } = readCreatureSite(snapshot);
+  const { tags, selectedSub, raw } = readCreatureSite(context);
   const humanSettlement = ['city', 'citySquare', 'academy', 'church', 'indoor'].some(tag => tags.has(tag))
     || (location?.microTags?.citySquare && (selectedSub || !raw || /城|镇|广场|集市|学院/.test(raw)));
   const exposed = ['battlefield', 'swamp', 'exile'].some(tag => tags.has(tag) || location?.microTags?.[tag]);
   return humanSettlement && !exposed ? 'city' : 'wild';
 }
 
-function readEnvironment(context) {
-  const { location, currentRegion, currentSubRegion, celestial, time } = context;
-  const { regionId, region, localSub, selectedSub, tags, raw } = readCreatureSite(context);
+function normalizeLegacyAxes(readings) {
+  return {
+    temperature: readings.effectiveTemp ?? readings.temp,
+    moisture: readings.effectiveMoist ?? readings.moist,
+    mana: readings.effectiveMagic ?? readings.magic ?? 50
+  };
+}
+
+function readLegacyWeather(context, regionId, localSub) {
+  const { currentRegion, currentSubRegion } = context;
   const regionRow = currentRegion?.id === regionId ? currentRegion : null;
   const subRow = currentSubRegion?.id === localSub?.id ? currentSubRegion : regionRow?.subRegions?.find(row => row.id === localSub?.id);
   const readings = context.axes || subRow?.axes || regionRow?.axes || {};
   const base = context.base || subRow?.base || regionRow?.base;
-  const disaster = context.hasDisaster || context.special?.kind === 'disaster'
-    || base?.kind === 'disaster' || (subRow ? subRow.special?.kind === 'disaster' : regionRow?.hasDisaster || regionRow?.special?.kind === 'disaster');
-  const temperature = readings.effectiveTemp ?? readings.temp;
-  const moisture = readings.effectiveMoist ?? readings.moist;
+  return {
+    axes: normalizeLegacyAxes(readings),
+    weather: base,
+    hasDisaster: context.hasDisaster || context.special?.kind === 'disaster'
+      || base?.kind === 'disaster' || (subRow ? subRow.special?.kind === 'disaster' : regionRow?.hasDisaster || regionRow?.special?.kind === 'disaster'),
+    activityWeather: subRegionId => context.base || regionRow?.subRegions?.find(row => row.id === subRegionId)?.base || base
+  };
+}
+
+function readEnvironment(context) {
+  const standard = readStandardEnvironment(context);
+  const scene = standard || context;
+  const { location, celestial, time } = scene;
+  const { regionId, region, localSub, selectedSub, tags, raw } = readCreatureSite(scene);
+  const weatherState = standard || readLegacyWeather(context, regionId, localSub);
+  // Legacy callers may pass explicit per-evaluation overrides alongside a full snapshot.
+  const overrides = context === standard ? {} : context;
+  const { temperature, moisture, mana } = overrides.axes ? normalizeLegacyAxes(overrides.axes) : weatherState.axes;
+  const base = overrides.base || weatherState.weather;
+  const hasDisaster = weatherState.hasDisaster || base?.kind === 'disaster' || overrides.hasDisaster || overrides.special?.kind === 'disaster';
   const thermalExtremity = Number.isFinite(temperature) ? 2 * Math.abs(clampCreatureAxis(temperature) - 50) : 0;
   const moistureExtremity = Number.isFinite(moisture) ? 2 * Math.abs(clampCreatureAxis(moisture) - 50) : 0;
   const severity = WEATHER_SEVERITY[base?.kind] ?? 5;
   const safety = clampCreatureAxis((REGION_SAFETY[regionId] ?? 50) + Object.entries(LOCAL_SAFETY)
-    .reduce((sum, [tag, delta]) => sum + (tags.has(tag) ? delta : 0), 0) - severity * 0.23 - (disaster ? 32 : 0));
-  const intensity = clampCreatureAxis(0.35 * thermalExtremity + 0.20 * moistureExtremity + 0.45 * severity + (disaster ? 40 : 0));
-  const mana = readings.effectiveMagic ?? readings.magic ?? 50;
-  const eternalNight = context.eternalNight || celestial?.eternalNight;
+    .reduce((sum, [tag, delta]) => sum + (tags.has(tag) ? delta : 0), 0) - severity * 0.23 - (hasDisaster ? 32 : 0));
+  const intensity = clampCreatureAxis(0.35 * thermalExtremity + 0.20 * moistureExtremity + 0.45 * severity + (hasDisaster ? 40 : 0));
+  const eternalNight = scene.eternalNight || celestial?.eternalNight;
   const whiteNight = !eternalNight && (base?.whiteNight || celestial?.arcticWhiteNight);
-  const period = eternalNight ? 'night' : whiteNight ? 'noon' : context.periodId || time?.periodId;
-  const month = context.month ?? time?.month;
-  const seasonIndex = context.seasonIndex ?? time?.seasonIndex ?? (month >= 1 && month <= 12 ? Math.floor((month - 1) / 3) : null);
-  const season = SEASON_NAMES[seasonIndex] || SEASON_NAMES.find(name => (context.season || time?.season || '').includes(name));
+  const period = eternalNight ? 'night' : whiteNight ? 'noon' : scene.periodId || time?.periodId;
+  const month = scene.month ?? time?.month;
+  const seasonIndex = scene.seasonIndex ?? time?.seasonIndex ?? (month >= 1 && month <= 12 ? Math.floor((month - 1) / 3) : null);
+  const season = SEASON_NAMES[seasonIndex] || SEASON_NAMES.find(name => (scene.season || time?.season || '').includes(name));
   // Macro coast tags coexist with inland subregions. Use them only when the site is macro-level.
   const hasWater = location?.isMaritime || WATER_LOCATION.test(raw)
     || WATER_TAGS.some(tag => tags.has(tag) || (!selectedSub && region?.tags.includes(tag)));
   const maxSize = NARROW_TAGS.some(tag => tags.has(tag)) ? 'medium'
     : !selectedSub || OPEN_TAGS.some(tag => tags.has(tag)) ? 'colossal' : 'large';
-  const site = readEcologySite(context, region, raw);
-  const activityBase = context.base || regionRow?.subRegions?.find(row => row.id === site.subRegionId)?.base || base;
+  const site = readEcologySite(scene, region, raw);
+  const activityBase = overrides.base || (standard ? standard.subRegionWeather?.[site.subRegionId] || base : weatherState.activityWeather(site.subRegionId));
   return {
     regionId, region, temperature, moisture, safety, mana: clampCreatureAxis(mana), intensity,
     hasWater, maxSize, period, season, weather: base?.label, activityBase, site, celestial
@@ -3669,6 +3816,7 @@ function evaluateEcologicalFit(creature, profile, env) {
   const landmark = (creature.habitatLandmarks || []).find(hit => hit.regionId === env.regionId
     && (hit.subRegionId ? hit.subRegionId === site.subRegionId : site.landmarks.includes(hit.name)))?.name || null;
   const terrainMatches = site.terrain.filter(tag => profile.habitatTerrain?.includes(tag));
+  // Keep even three terrain matches below a named habitat (1.28^3 < 2.2).
   const habitatMultiplier = landmark ? 2.2 : terrainMatches.length ? 1.28 ** Math.min(terrainMatches.length, 3)
     : site.terrain.length ? 0.78 : 1;
 
@@ -3753,7 +3901,31 @@ const CREATURE_POOL_GATES = {
 const CREATURE_RECENT_WEIGHT = 0.15;
 const CREATURE_POOL_MODES = new Set(['up', 'normal', 'down']);
 
-function computeCreaturePool(entries, snapshot, { enabled, msgId, history, unlocked, poolModes, mutedIds, unlockedMode } = {}) {
+const COOLDOWN_TURNS = 5;
+
+function creatureSceneKey(snapshot) {
+  const view = snapshot?.environment || snapshot;
+  const { location, time } = view || {};
+  const seed = snapshot?.seed ?? view?.seed;
+  if (!location?.regionId || !time?.periodId) return null;
+  const day = time.totalDays ?? [time.year, time.month, time.day].join('-');
+  return JSON.stringify([seed, location.regionId, location.subRegionId || '', day, time.periodId]);
+}
+
+function creatureResidence(history, msgId, turn, sceneKey) {
+  const floors = (Array.isArray(history) ? history : []).filter(floor => floor?.msgId != null && Number(floor.msgId) <= Number(msgId));
+  const latest = floors.reduce((last, floor) => !last || Number(floor.msgId) > Number(last.msgId) ? floor : last, null);
+  if (!sceneKey || !latest) return null;
+  const scene = latest.creatureScene;
+  if (scene) return scene.key === sceneKey ? scene : null;
+  // Histories from the previous release did not persist a scene record.
+  const legacy = floors.filter(floor => floor.creaturePicked?.length && creatureSceneKey(floor.snapshot) === sceneKey)
+    .sort((a, b) => Number(b.msgId) - Number(a.msgId))[0];
+  if (!legacy || creatureSceneKey(latest.snapshot) !== sceneKey) return null;
+  return { key: sceneKey, turn: turn - (Number(msgId) - Number(legacy.msgId)), msgId: Number(legacy.msgId), id: legacy.creaturePicked[0] };
+}
+
+function computeCreaturePool(entries, snapshot, { enabled, msgId, turnIndex, history, unlocked, poolModes, mutedIds, unlockedMode } = {}) {
   const modes = Object.entries(poolModes || {});
   const boosted = new Set(modes.filter(([, mode]) => mode === 'up').map(([id]) => id));
   const explicit = new Set(modes.filter(([, mode]) => CREATURE_POOL_MODES.has(mode)).map(([id]) => id));
@@ -3797,22 +3969,40 @@ function computeCreaturePool(entries, snapshot, { enabled, msgId, history, unloc
     row.poolShare = total > 0 ? row.weight / total : 0;
     row.probability = chance * row.poolShare;
   }
-  const rollKey = `creature:${snapshot?.seed}:${snapshot?.time?.totalSlots}:${snapshot?.location?.regionId}:${snapshot?.location?.subRegionId}:${msgId}`;
-  const selected = total > 0 && rand01(`${rollKey}:gate`) < chance
-    ? pickPoolRow(rows, rand01(`${rollKey}:pick`), total)?.entry || null
-    : null;
-  return { rows, selected, ...poolSummary };
+  const key = creatureSceneKey(snapshot);
+  const turn = Number.isFinite(turnIndex) ? turnIndex : Number(msgId) || 0;
+  const residence = creatureResidence(history, msgId, turn, key);
+  const cycle = Math.floor(turn / COOLDOWN_TURNS);
+  const locked = residence?.turn != null && turn >= residence.turn && (residence.id
+    ? turn - residence.turn <= COOLDOWN_TURNS
+    : Math.floor(residence.turn / COOLDOWN_TURNS) === cycle);
+  const cooldownActive = Boolean(enabled && locked && residence.id);
+  const resident = cooldownActive ? candidates.find(row => row.entry.codexId === residence.id)?.entry || null : null;
+  const rollKey = `creature:${key}:${cycle}`;
+  const canRoll = chance > 0 && key && !locked;
+  const selected = canRoll && rand01(`${rollKey}:gate`) < chance
+    ? pickPoolRow(rows, rand01(`${rollKey}:pick`), total)?.entry || null : null;
+  const scene = key && (locked ? residence : canRoll ? { key, turn, msgId: Number(msgId), id: selected?.codexId || null } : { key });
+  return { rows, selected, resident, scene, cooldownActive, ...poolSummary };
 }
 
-function buildCreaturePrompt(entry, bracketPair) {
+function hasCreatureApproachIntent(text) {
+  const input = String(text || '').trim();
+  if (/^(?:\/|[（(]\s*ooc)/i.test(input)) return false;
+  return input.split(/[。！？；\n，]/).some(clause => {
+    if (/^(?:\/|[（(]\s*ooc)|不(?:想|要|去|再|会|敢|打算|必)?(?:靠近|接近|观察|追踪|追查)|别(?:靠近|接近|观察|追踪|追查)/i.test(clause.trim())) return false;
+    return /靠近|接近|走近|凑近|追踪|追查|跟踪|仔细观察|上前查看|近处看看|观察/.test(clause);
+  });
+}
+
+function buildCreaturePrompt(entry, bracketPair, opts = {}) {
   if (!entry) return '';
-  return [
-    '<creature_ecology>',
-    `[生态候选] 当前地貌与天象下可自然引入${bracketPair.open}${entry.name}${bracketPair.close}。按场景决定是否出现与如何互动。`,
-    `分类:${entry.category} | 生命层级:${entry.tier || '未标注'}`,
-    entry.summary,
-    '</creature_ecology>'
-  ].filter(Boolean).join('\n');
+  const revealed = opts.phase === 'revealed' || opts.revealed === true || hasCreatureApproachIntent(opts.userText);
+  const appearance = entry.silhouette || '远处有一道轮廓模糊的身影在视野边缘缓缓移动';
+  const hook = revealed
+    ? `[靠近揭晓] 远景中的同一生物是${bracketPair.open}${entry.name}${bracketPair.close}。分类：${entry.category}，生命层级：${entry.tier || '未标注'}。外貌：${appearance}。`
+    : `[远景微候 · 勿强行展开] ${appearance}。仅在需要环境点缀时一笔带过；除非主角主动靠近观察或追查，否则勿主动发起交互，勿提前编造全名。`;
+  return `<creature_ecology>\n${hook}\n</creature_ecology>`;
 }
 
 // ---- icons.js ----
@@ -4430,12 +4620,14 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature) {
   if (msgId != null && isFinite(Number(msgId))) {
     const id = Number(msgId);
     const prior = history.find(item => Number(item.msgId) === id);
-    const creaturePicked = creature?.enabled
-      ? (creature.pickedId ? [creature.pickedId] : [])
-      : (prior?.creaturePicked || []);
+    const sameScene = creature?.scene && creature.scene.key === prior?.creatureScene?.key;
+    const creaturePicked = creature?.pickedId ? [creature.pickedId]
+      : sameScene || !creature?.enabled ? prior?.creaturePicked || [] : [];
     history = history.filter(item => Number(item.msgId) !== id);
     const floor = { msgId: id, snapshot: compact, loreFull: promptRes.fullDeliveredNames };
     if (creaturePicked.length) floor.creaturePicked = creaturePicked;
+    if (creature?.scene) floor.creatureScene = creature.scene;
+    if (creature?.revealedId) floor.creatureRevealed = creature.revealedId;
     history.push(floor);
     history.sort((a, b) => Number(a.msgId) - Number(b.msgId));
     history = history.slice(-120);
@@ -14834,7 +15026,7 @@ function createMapUiController(host, options) {
       rows.push(['creature', '生物生态 Demo', '启用生物随机池、尾部注入与正文生物词条浮窗', creatureEnabled]);
     }
 
-    let html = `<div class="aw-card-head"><span style="font-weight:800;font-size:12px">前端模块总控 <span class="aw-tag-pill">运行 v${esc(curVer)}</span></span><button type="button" class="aw-close-btn" data-aw-mod-close="1">×</button></div>`;
+    let html = `<div class="aw-card-head"><span style="font-weight:800;font-size:12px">阿斯塔利亚 · 世界 Demo <span class="aw-tag-pill">前端模块总控 · 运行 v${esc(curVer)}</span></span><button type="button" class="aw-close-btn" data-aw-mod-close="1">×</button></div>`;
     html += `<div class="aw-mod-token-stats" data-aw-token-stats="1">${esc(tokenText)}</div>`;
     rows.forEach(([id, title, desc, on]) => {
       const fsCtrlHtml = id === 'text'
@@ -17221,7 +17413,7 @@ function createMapUiController(host, options) {
     const setupKey = JSON.stringify([categories, view.category, view.level, view.status, state.enabled, collected, entries.length, view.browseAll]);
     if (domainChanged || shell.creatureSetupKey !== setupKey) {
       shell.creatureSetupKey = setupKey;
-      headDiv.innerHTML = `<div class="aw-card-title">阿斯塔利亚生物图鉴 <span class="aw-tag-pill">已收录 ${collected}/${entries.length}</span>${state.enabled ? '' : ' <span class="aw-tag-pill">Demo 已关闭</span>'}</div>
+      headDiv.innerHTML = `<div class="aw-card-title">阿斯塔利亚 · 世界 Demo <span class="aw-note-muted">生物图鉴</span> <span class="aw-tag-pill">已收录 ${collected}/${entries.length}</span>${state.enabled ? '' : ' <span class="aw-tag-pill">Demo 已关闭</span>'}</div>
         <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
           <button type="button" class="aw-chip ${view.browseAll ? 'aw-chip--on' : ''}" data-aw-creature-explore="1" aria-pressed="${view.browseAll}" title="隐藏：保留未收录生物剪影；全览：查阅全部档案">${view.browseAll ? '全览' : '隐藏'}</button>
           <button type="button" class="aw-close-btn" data-aw-cx="close" aria-label="关闭生物图鉴">×</button>
@@ -17463,7 +17655,7 @@ function createMapUiController(host, options) {
         ? `<button type="button" class="aw-chip ${inStudio ? 'aw-chip--on' : ''}" data-aw-cx="toggle-dev" title="天象创作台：人工书写自定义天象并写入世界书">${inStudio ? '返回图鉴' : '天象创作台'}</button>`
         : '';
 
-      shell.headDiv.innerHTML = `<div class="aw-card-title">阿斯塔利亚天象图鉴 <span class="aw-note-muted" style="font-size:10px;font-weight:500">原案·蛋黄鸟派</span> <span class="aw-tag-pill">已收录 ${unlockedCount}/${totalCount}</span>${senseCount ? `<span class="aw-tag-pill">本区 ${senseCount}</span>` : ''}</div>
+      shell.headDiv.innerHTML = `<div class="aw-card-title">阿斯塔利亚 · 世界 Demo <span class="aw-note-muted">天象图鉴</span> <span class="aw-note-muted" style="font-size:10px;font-weight:500">原案·蛋黄鸟派</span> <span class="aw-tag-pill">已收录 ${unlockedCount}/${totalCount}</span>${senseCount ? `<span class="aw-tag-pill">本区 ${senseCount}</span>` : ''}</div>
         <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
           ${devBtn}
           ${styleMenuHtml}
@@ -19206,13 +19398,24 @@ function bootAstariaWeather(host) {
         if (!unlocked[codexId]) unlocked[codexId] = { msgId };
       }
     }
-    const { rows, selected, ...poolSummary } = computeCreaturePool(state.entries, snapshot, {
-      enabled: state.enabled, msgId, history, unlocked,
+    const chat = readChatSlice(msgId) || [];
+    const isUser = message => message?.is_user === true || message?.role === 'user';
+    const turnIndex = chat.length ? chat.filter(isUser).length : undefined;
+    const latest = chat.at(-1);
+    const userText = isUser(latest) ? latest.message ?? latest.mes : '';
+    const { rows, selected, resident, scene, cooldownActive, ...poolSummary } = computeCreaturePool(state.entries, snapshot, {
+      enabled: state.enabled, msgId, turnIndex, history, unlocked,
       poolModes: state.poolModes, mutedIds: state.mutedIds, unlockedMode: loadPoolPolicy(h).unlockedMode
     });
-    const promptText = buildCreaturePrompt(selected, parseBracketPair(bracketSpec));
-    Object.assign(state, { rows, unlocked, promptText, poolSummary });
-    return { enabled: state.enabled, promptText, unlocked, pickedId: selected?.codexId };
+    const revealing = resident && !scene.revealed && hasCreatureApproachIntent(userText);
+    const replayReveal = resident && scene.revealedAt === Number(msgId);
+    const reveal = Boolean(revealing || replayReveal);
+    const distant = selected || (resident && scene.msgId === Number(msgId) && !scene.revealed ? resident : null);
+    const promptText = buildCreaturePrompt(reveal ? resident : distant, parseBracketPair(bracketSpec), { revealed: reveal });
+    const nextScene = revealing ? { ...scene, revealed: true, revealedAt: Number(msgId) } : scene;
+    if (revealing && !unlocked[resident.codexId]) unlocked[resident.codexId] = { msgId };
+    Object.assign(state, { rows, unlocked, promptText, poolSummary, cooldownActive });
+    return { enabled: state.enabled, promptText, unlocked, scene: nextScene, pickedId: selected?.codexId, revealedId: reveal ? resident.codexId : null };
   }
 
   async function syncLatest(forceCatalog, syncOpts) {
@@ -19622,6 +19825,7 @@ function bootAstariaWeather(host) {
         textFloatDebug: STATE.textFloatCtrl?.getDebugReport?.() ?? null,
         loreEntriesTotal: STATE.catalog.all.length,
         loreEntriesEnabled: STATE.catalog.enabled.length,
+        creatureCooldownActive: Boolean(STATE.creature.cooldownActive),
         creatureEntriesTotal: STATE.creature.entries.length,
         creatureEntriesEnabled: STATE.creature.entries.filter(entry => !entry.disabled).length,
         modCreature: STATE.creature.enabled,

@@ -2,7 +2,7 @@
 
 const { scanActiveWorldbooks, parseLoreEntries, findBracketedLoreTerms, parseBracketPair } = require('./loreScanner');
 const { parseCreatureEntries } = require('./creatures');
-const { CREATURE_POOL_MODES, computeCreaturePool, buildCreaturePrompt } = require('./creaturePool');
+const { CREATURE_POOL_MODES, computeCreaturePool, buildCreaturePrompt, hasCreatureApproachIntent } = require('./creaturePool');
 const { computeWorldWeather, computeRegionSubRegions, extractChasedPhenomena } = require('./engine');
 const {
   saveWeatherToChat, ensureWeatherBridgeWorldbook, loadCodex, recordCodexFromSnapshot,
@@ -741,13 +741,24 @@ function bootAstariaWeather(host) {
         if (!unlocked[codexId]) unlocked[codexId] = { msgId };
       }
     }
-    const { rows, selected, ...poolSummary } = computeCreaturePool(state.entries, snapshot, {
-      enabled: state.enabled, msgId, history, unlocked,
+    const chat = readChatSlice(msgId) || [];
+    const isUser = message => message?.is_user === true || message?.role === 'user';
+    const turnIndex = chat.length ? chat.filter(isUser).length : undefined;
+    const latest = chat.at(-1);
+    const userText = isUser(latest) ? latest.message ?? latest.mes : '';
+    const { rows, selected, resident, scene, cooldownActive, ...poolSummary } = computeCreaturePool(state.entries, snapshot, {
+      enabled: state.enabled, msgId, turnIndex, history, unlocked,
       poolModes: state.poolModes, mutedIds: state.mutedIds, unlockedMode: loadPoolPolicy(h).unlockedMode
     });
-    const promptText = buildCreaturePrompt(selected, parseBracketPair(bracketSpec));
-    Object.assign(state, { rows, unlocked, promptText, poolSummary });
-    return { enabled: state.enabled, promptText, unlocked, pickedId: selected?.codexId };
+    const revealing = resident && !scene.revealed && hasCreatureApproachIntent(userText);
+    const replayReveal = resident && scene.revealedAt === Number(msgId);
+    const reveal = Boolean(revealing || replayReveal);
+    const distant = selected || (resident && scene.msgId === Number(msgId) && !scene.revealed ? resident : null);
+    const promptText = buildCreaturePrompt(reveal ? resident : distant, parseBracketPair(bracketSpec), { revealed: reveal });
+    const nextScene = revealing ? { ...scene, revealed: true, revealedAt: Number(msgId) } : scene;
+    if (revealing && !unlocked[resident.codexId]) unlocked[resident.codexId] = { msgId };
+    Object.assign(state, { rows, unlocked, promptText, poolSummary, cooldownActive });
+    return { enabled: state.enabled, promptText, unlocked, scene: nextScene, pickedId: selected?.codexId, revealedId: reveal ? resident.codexId : null };
   }
 
   async function syncLatest(forceCatalog, syncOpts) {
@@ -1157,6 +1168,7 @@ function bootAstariaWeather(host) {
         textFloatDebug: STATE.textFloatCtrl?.getDebugReport?.() ?? null,
         loreEntriesTotal: STATE.catalog.all.length,
         loreEntriesEnabled: STATE.catalog.enabled.length,
+        creatureCooldownActive: Boolean(STATE.creature.cooldownActive),
         creatureEntriesTotal: STATE.creature.entries.length,
         creatureEntriesEnabled: STATE.creature.entries.filter(entry => !entry.disabled).length,
         modCreature: STATE.creature.enabled,

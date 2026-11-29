@@ -4,21 +4,7 @@
 const { PERIODS, parseWorldTime, addDays, getCelestialState } = require('./calendar');
 const { REGIONS, REGION_BY_ID, mapDisasterToRegions, resolveLocation } = require('./regions');
 
-function hashStr(str) {
-  let h = 2166136261 >>> 0;
-  for (let i = 0; i < str.length; i++) {
-    h ^= str.charCodeAt(i);
-    h = Math.imul(h, 16777619) >>> 0;
-  }
-  return h;
-}
-
-function rand01(seedStr) {
-  let t = hashStr(seedStr) + 0x6D2B79F5;
-  t = Math.imul(t ^ (t >>> 15), t | 1);
-  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-}
+const { hashStr, rand01 } = require('./poolKernel');
 
 function clamp(v, lo, hi) {
   return Math.max(lo, Math.min(hi, Math.round(v)));
@@ -1057,12 +1043,16 @@ function buildSubRegionLocInfo(reg, sr, baseLocInfo) {
 function buildRegionSchedule(opts) {
   const { seedScope, region, parsed, eternalNight, axisBias, regSync, curBase, curCel, subWhiteNight } = opts;
   const dayStartSlot = parsed.totalDays * 4;
-  const todayPeriods = PERIODS.map((p, idx) => {
-    const sSlot = dayStartSlot + idx;
-    const dt = dateFromTotalSlots(parsed, sSlot);
-    const ax = simulateRegionAxes(seedScope, region, parsed, sSlot, { eternalNight, axisBias });
-    const bw = pickBaseWeather(seedScope, region, dt, ax, { eternalNight, whiteNight: subWhiteNight });
-    const isCur = idx === parsed.periodIndex;
+  const readSlot = totalSlots => {
+    const time = dateFromTotalSlots(parsed, totalSlots);
+    const axes = simulateRegionAxes(seedScope, region, parsed, totalSlots, { eternalNight, axisBias });
+    const weather = pickBaseWeather(seedScope, region, time, axes, { eternalNight, whiteNight: subWhiteNight });
+    return { time, axes, weather };
+  };
+  const todaySlots = PERIODS.map((_, idx) => readSlot(dayStartSlot + idx));
+  const todayPeriods = todaySlots.map(({ time, axes: ax, weather: bw }) => {
+    const p = PERIODS[time.periodIndex];
+    const isCur = time.periodIndex === parsed.periodIndex;
     return {
       periodId: p.id,
       periodLabel: p.label,
@@ -1101,8 +1091,14 @@ function buildRegionSchedule(opts) {
   const day1Hint = cel1.blueMoon.manaTide ? '满月魔力涨潮' : (cel1.blueMoon.manaEbb ? '新月魔力落潮' : (cel1.meteorPeak ? '流星雨高峰' : ''));
   const day2Hint = cel2.blueMoon.manaTide ? '满月魔力涨潮' : (cel2.blueMoon.manaEbb ? '新月魔力落潮' : (cel2.meteorPeak ? '流星雨高峰' : ''));
 
+  const forecastNext = [1, 2].map(slotOffset => {
+    const totalSlots = parsed.totalSlots + slotOffset;
+    const { time, axes, weather } = todaySlots[totalSlots - dayStartSlot] || readSlot(totalSlots);
+    return Object.freeze({ slotOffset, time: readEnvironmentTime(time), axes: readEnvironmentAxes(axes), weather: readEnvironmentWeather(weather) });
+  });
   return {
     todayPeriods,
+    forecastNext: Object.freeze(forecastNext),
     forecast: [
       {
         dayOffset: 0,
@@ -1190,6 +1186,42 @@ function computeRegionSubRegions(regionId, ctx) {
       special,
       isHere: Boolean(locInfo && locInfo.regionId === reg.id && locInfo.subRegionId === sr.id)
     };
+  });
+}
+
+function readEnvironmentTime(time) {
+  const { year, month, day, totalDays, totalSlots, periodId, seasonIndex, season } = time;
+  return Object.freeze({ year, month, day, totalDays, totalSlots, periodId, seasonIndex, season });
+}
+
+function readEnvironmentAxes({ effectiveTemp, effectiveMoist, effectiveMagic }) {
+  return Object.freeze({ temperature: effectiveTemp, moisture: effectiveMoist, mana: effectiveMagic });
+}
+
+function readEnvironmentWeather({ kind, label, icon, whiteNight }) {
+  return Object.freeze({ kind, label, icon, whiteNight: Boolean(whiteNight) });
+}
+
+// Publish the resolved local conditions after all current-weather overrides have been applied.
+function buildEnvironmentView(seed, location, time, celestial, region, subRegion) {
+  const { raw, regionId, subRegionId, isOutdoor, isMaritime, sanctuary, microTags } = location;
+  const weather = readEnvironmentWeather(subRegion?.base || region.base);
+  const subRegionWeather = Object.fromEntries(region.subRegions.map(row => [row.id, readEnvironmentWeather(row.base)]));
+  return Object.freeze({
+    schemaVersion: 1,
+    seed,
+    location: Object.freeze({ raw, regionId, subRegionId, isOutdoor, isMaritime, sanctuary: Boolean(sanctuary), microTags: Object.freeze({ ...microTags }) }),
+    time: readEnvironmentTime(time),
+    axes: readEnvironmentAxes(subRegion?.axes || region.axes),
+    weather,
+    subRegionWeather: Object.freeze(subRegionWeather),
+    hasDisaster: weather.kind === 'disaster' || (subRegion ? subRegion.special : region.special)?.kind === 'disaster',
+    celestial: Object.freeze({
+      eternalNight: celestial.eternalNight,
+      arcticWhiteNight: celestial.arcticWhiteNight,
+      blueMoon: Object.freeze({ manaTide: celestial.blueMoon.manaTide, manaEbb: celestial.blueMoon.manaEbb })
+    }),
+    forecastNext: region.forecastNext
   });
 }
 
@@ -1369,6 +1401,7 @@ function computeWorldWeather(params) {
       droughtWarn,
       subRegions: subRows,
       todayPeriods: schedule.todayPeriods,
+      forecastNext: schedule.forecastNext,
       forecast: schedule.forecast
     };
   }
@@ -1479,9 +1512,14 @@ function computeWorldWeather(params) {
     }
   }
 
+  const environment = buildEnvironmentView(seed, locInfo, parsed, cel, curRegState, currentSubRegion);
+  curRegState.environment = environment;
+
   return {
     version: '1.5.5',
     seed,
+    environment,
+    forecastNext: environment.forecastNext,
     time: parsed,
     celestial: cel,
     upcomingCelestial,
