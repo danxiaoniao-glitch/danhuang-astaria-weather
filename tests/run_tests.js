@@ -5046,7 +5046,7 @@ test('Creature admission requires a supported title even when unmarked lore has 
   for (const name of ['[生物] 砂糖猫', '[DLC][生物] 砂糖猫', '[生态][日常生态] 砂糖猫', '砂糖猫', '标题提及[魔物]']) {
     assert.deepEqual(parseCreatureEntries([{ name, enabled: true, content }]), [], name);
   }
-  for (const prefix of ['[魔物]', '[魔物][异种]', '[DLC][魔物][异种]', '[WS][DLC][扩展][异种]']) {
+  for (const prefix of ['[魔物]', '[魔物][异种]', '[DLC][魔物][异种]', '[WS][DLC][扩展][异种拓展VIII]']) {
     const [entry] = parseCreatureEntries([{ comment: `${prefix} 砂糖猫`, enabled: true, content }]);
     assert.equal(entry.name, '砂糖猫');
     assert.equal(entry.classification, '普通生态');
@@ -5066,6 +5066,16 @@ test('Creature Demo parses all 112 real entries, retaining the disabled source e
   assert.strictEqual(entries.filter(e => e.disabled).length, 1);
   assert.ok(entries.every(e => e.name && e.body && e.summary && !JSON.stringify(e).includes('<%#')));
   assert.ok(source.every(e => e.content.includes('<%# poem-workshop-meta:')));
+});
+
+test('Creature codex rejects unrelated DLC expansions mixed with the real monster book', () => {
+  const source = Object.values(creatureBook.entries);
+  const unrelated = ['东方龙裔(lili-很中国风的小龙人)', '地理与治理', '都城城区', '地下墓穴', '异种', '魔兽拓展IV']
+    .map(label => ({ name: `[DLC][扩展][${label}]`, enabled: true, content: `${label}:\n  生物分类: 自然\n  核心定义: 测试条目。` }));
+  assert.deepEqual(parseCreatureEntries([...source, ...unrelated]), parseCreatureEntries(source));
+  assert.equal(parseCreatureEntries([...source, ...unrelated]).length, 112);
+  const [entry] = parseCreatureEntries([{ name: '[DLC][魔物][测试兽]', enabled: true, content: '测试兽:\n  生物分类: 自然' }]);
+  assert.equal(entry.name, '测试兽');
 });
 
 function ecologyFixture(location, weather = {}) {
@@ -5223,16 +5233,21 @@ test('Chat bridge emits one sensory line for active phenology and none in pure c
   }
   assert.deepEqual(vars.astaria_weather_history[0].snapshot.environment.axes, hot.environment.axes);
   let phenology;
-  assert.ok(saveWeatherToChat(host, 8, hot, undefined, result => { phenology = result; }));
+  const prepareCreature = () => ({ enabled: true, promptText: '<creature_ecology>远处有动静。</creature_ecology>', unlocked: {} });
+  assert.ok(saveWeatherToChat(host, 8, hot, prepareCreature, result => { phenology = result; }));
+  assert.match(vars.astaria_weather_inject.text, /\[自由让步\].*以玩家正文为先/);
+  assert.match(vars.astaria_creature_inject.text, /\[自由让步\].*以玩家正文为先/);
   const thaw = phenology.active.find(entry => entry.id === 'glacier_thaw');
   assert.ok(thaw);
   assert.equal(vars.astaria_weather_inject.text.split('\n').filter(line => line === thaw.summary).length, 1);
   for (const entry of phenology.entries) assert.doesNotMatch(entry.summary, /[0-9%％]|阈值|压力|概率|百分比|[A-Za-z]/);
   for (const entry of phenology.active) assert.ok(!vars.astaria_weather_inject.text.includes(entry.name));
   pure = true;
-  assert.ok(saveWeatherToChat(host, 8, hot, undefined, result => { phenology = result; }));
+  assert.ok(saveWeatherToChat(host, 8, hot, prepareCreature, result => { phenology = result; }));
   assert.ok(phenology.active.some(entry => entry.id === 'glacier_thaw'));
   assert.match(vars.astaria_weather_inject.text, /纯底盘留白模式/);
+  assert.doesNotMatch(vars.astaria_weather_inject.text, /\[自由让步\]/);
+  assert.equal(vars.astaria_creature_inject.text, '');
   assert.ok(!vars.astaria_weather_inject.text.includes(thaw.summary));
   assert.ok(!vars.astaria_weather_inject.text.includes(thaw.name));
 });

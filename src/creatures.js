@@ -1,7 +1,7 @@
 const { stripWorkshopMeta } = require('./loreScanner');
 const { REGIONS, REGION_BY_ID, SUBREGION_BY_ID } = require('./regions');
 
-const CREATURE_TITLE = /^(?:\[[^\]]+\]\s*)*?(?:\[(魔物)\]|\[DLC\]\[扩展\]\[([^\]]+)\])/;
+const CREATURE_TITLE = /^(?:\[[^\]]+\]\s*)*?(?:\[(魔物)\]|\[DLC\]\[扩展\]\[(魔兽拓展(?:II|III)?|神兽拓展IV|亚龙拓展V|元素拓展VI|死灵拓展VII|异种拓展VIII)\])/;
 const EVENT_TITLE = /^(?:\[[^\]]+\])*\[DLC\]\[事件\]\[(潮陆裂天)\]\[<(神兽拓展IV)\](本体)$/;
 const CREATURE_IDENTITY_FIELDS = ['生物分类', '生命层级', '核心定义'];
 const DOSSIER_FIELDS = new Set([...CREATURE_IDENTITY_FIELDS, '名称', '栖息地', '外形', '体型', '生态与习性', '稀有度', '别名', '别称', '俗称', '又名']);

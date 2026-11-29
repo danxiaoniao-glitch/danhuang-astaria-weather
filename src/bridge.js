@@ -9,6 +9,7 @@ const VAR_STATE = 'astaria_weather_state';
 const VAR_HISTORY = 'astaria_weather_history';
 const VAR_INJECT = 'astaria_weather_inject';
 const VAR_CREATURE_INJECT = 'astaria_creature_inject';
+const STORY_YIELD_RULE = '[自由让步] 天气与遭遇以玩家正文为先，不强行套用词条。';
 const VAR_CREATURE_CODEX = 'astaria_creature_codex';
 const VAR_CODEX = 'astaria_weather_codex';
 const VAR_MEMO = 'astaria_weather_memo';
@@ -377,7 +378,7 @@ function buildPromptResult(snapshot, extraOpts) {
   lines.push(`天象格式: 天象名必须用${bPair.open}精确全名${bPair.close}括起，普通词禁加。`);
   const phenology = opt.phenology?.active?.[0];
   if (phenology) lines.push(phenology.summary);
-  lines.push('</weather_current>');
+  lines.push(STORY_YIELD_RULE, '</weather_current>');
 
   const recentLoreSet = opt.recentLoreNames instanceof Set
     ? opt.recentLoreNames
@@ -617,7 +618,10 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology) 
       [VAR_HISTORY]: history,
       [VAR_INJECT]: injectObj,
       ...(creature ? {
-        [VAR_CREATURE_INJECT]: { msgId, text: creature.promptText },
+        [VAR_CREATURE_INJECT]: {
+          msgId,
+          text: creature.promptText ? `${creature.promptText}\n${STORY_YIELD_RULE}` : ''
+        },
         [VAR_CREATURE_CODEX]: creature.unlocked
       } : {})
     }, { type: 'chat' });

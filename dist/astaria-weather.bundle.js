@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '1.5.5-player-6c3484f4';
+  const ASTARIA_BUILD_TOKEN = '1.5.5-player-aed28786';
 
 // ---- calendar.js ----
 // Astaria 360-day calendar & celestial rhythm calculator
@@ -3229,7 +3229,7 @@ function dtSafeMonth(m) {
 }
 
 // ---- creatures.js ----
-const CREATURE_TITLE = /^(?:\[[^\]]+\]\s*)*?(?:\[(魔物)\]|\[DLC\]\[扩展\]\[([^\]]+)\])/;
+const CREATURE_TITLE = /^(?:\[[^\]]+\]\s*)*?(?:\[(魔物)\]|\[DLC\]\[扩展\]\[(魔兽拓展(?:II|III)?|神兽拓展IV|亚龙拓展V|元素拓展VI|死灵拓展VII|异种拓展VIII)\])/;
 const EVENT_TITLE = /^(?:\[[^\]]+\])*\[DLC\]\[事件\]\[(潮陆裂天)\]\[<(神兽拓展IV)\](本体)$/;
 const CREATURE_IDENTITY_FIELDS = ['生物分类', '生命层级', '核心定义'];
 const DOSSIER_FIELDS = new Set([...CREATURE_IDENTITY_FIELDS, '名称', '栖息地', '外形', '体型', '生态与习性', '稀有度', '别名', '别称', '俗称', '又名']);
@@ -4327,6 +4327,7 @@ const VAR_STATE = 'astaria_weather_state';
 const VAR_HISTORY = 'astaria_weather_history';
 const VAR_INJECT = 'astaria_weather_inject';
 const VAR_CREATURE_INJECT = 'astaria_creature_inject';
+const STORY_YIELD_RULE = '[自由让步] 天气与遭遇以玩家正文为先，不强行套用词条。';
 const VAR_CREATURE_CODEX = 'astaria_creature_codex';
 const VAR_CODEX = 'astaria_weather_codex';
 const VAR_MEMO = 'astaria_weather_memo';
@@ -4695,7 +4696,7 @@ function buildPromptResult(snapshot, extraOpts) {
   lines.push(`天象格式: 天象名必须用${bPair.open}精确全名${bPair.close}括起，普通词禁加。`);
   const phenology = opt.phenology?.active?.[0];
   if (phenology) lines.push(phenology.summary);
-  lines.push('</weather_current>');
+  lines.push(STORY_YIELD_RULE, '</weather_current>');
 
   const recentLoreSet = opt.recentLoreNames instanceof Set
     ? opt.recentLoreNames
@@ -4935,7 +4936,10 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology) 
       [VAR_HISTORY]: history,
       [VAR_INJECT]: injectObj,
       ...(creature ? {
-        [VAR_CREATURE_INJECT]: { msgId, text: creature.promptText },
+        [VAR_CREATURE_INJECT]: {
+          msgId,
+          text: creature.promptText ? `${creature.promptText}\n${STORY_YIELD_RULE}` : ''
+        },
         [VAR_CREATURE_CODEX]: creature.unlocked
       } : {})
     }, { type: 'chat' });
@@ -14420,12 +14424,9 @@ function createMapUiController(host, options) {
       .aw-creature-pool-summary--minimal { border-width: 0 0 1px; border-radius: 0; }
       [data-aw-codex-domain="phenology"] .aw-codex-body { display:block; overflow:auto; overscroll-behavior:contain; }
       .aw-phenology-layout { display:grid; grid-template-columns:minmax(0,.72fr) minmax(0,1.28fr); gap:10px; min-width:0; padding:8px; }
-      .aw-phenology-list { display:grid; align-content:start; gap:4px; min-width:0; }
-      .aw-phenology-item { display:flex; justify-content:space-between; align-items:baseline; gap:5px; width:100%; padding:7px 6px; border:0; border-bottom:1px solid color-mix(in srgb,var(--theme-card-border,#8b7355) 28%,transparent); background:transparent; color:inherit; text-align:left; font:inherit; cursor:pointer; }
-      .aw-phenology-item--on { color:var(--theme-primary-bg,#8b3a2b); font-weight:700; }
-      .aw-phenology-item { overflow-wrap:anywhere; }
-      .aw-phenology-item small { color:var(--theme-text-secondary,#765f48); font-size:10px; }
-      .aw-phenology-reader, .aw-phenology-panel { min-width:0; }
+      .aw-phenology-list, .aw-phenology-reader, .aw-phenology-panel { min-width:0; }
+      .aw-phenology-list .aw-codex-item { min-width:0; }
+      .aw-phenology-item-label { flex:1; min-width:0; overflow-wrap:anywhere; }
       .aw-phenology-columns { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); align-items:end; gap:6px; padding:8px 4px 4px; }
       .aw-phenology-column { display:grid; justify-items:center; gap:4px; color:var(--theme-text-secondary,#765f48); font-size:10px; }
       .aw-phenology-column strong { color:var(--theme-text-primary,#2b2015); font-size:11px; }
@@ -14434,8 +14435,8 @@ function createMapUiController(host, options) {
       .aw-phenology-column--focus .aw-phenology-track { border-color:var(--theme-primary-bg,#8b3a2b); outline:1px solid var(--theme-primary-bg,#8b3a2b); }
       .aw-phenology-track i { position:absolute; inset:auto 0 0; }
       .aw-phenology-track b { position:absolute; left:0; right:0; border-top:2px dashed #8d2f2f; filter:drop-shadow(0 1px #fff8e9); }
-      .aw-phenology-requirements { font-size:11px; overflow-wrap:anywhere; }
-      @media (max-width:520px) { .aw-phenology-layout { grid-template-columns:minmax(0,1fr); } .aw-phenology-list { grid-template-columns:repeat(2,minmax(0,1fr)); } .aw-phenology-columns { gap:3px; } }
+      .aw-phenology-detail { margin-top:8px; }
+      @media (max-width:520px) { .aw-phenology-layout { grid-template-columns:minmax(0,1fr); } .aw-phenology-list { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); } .aw-phenology-columns { gap:3px; } }
       [data-aw-creature-radar-panel] .aw-radar-ax { grid-template-columns: 44px minmax(0, 1fr) auto; }
       [data-aw-creature-radar-panel] .aw-radar-ax > span,
       [data-aw-creature-radar-panel] .aw-lore-chip { white-space: nowrap; }
@@ -15382,7 +15383,7 @@ function createMapUiController(host, options) {
     const hDisp = UI.memoHeightPct > 0 ? `${UI.memoHeightPct}%` : '默认';
     html += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:4px">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-        <span class="aw-mod-info"><span class="aw-mod-name">纯底盘推演（自由留白）</span><span class="aw-mod-desc">开启后停止向 AI 注入具体天象、物候与魔物词条，仅保留基础时空、气候、魔力与治安感官底盘供自由剧情推演</span></span>
+        <span class="aw-mod-info"><span class="aw-mod-name">纯底盘推演（自由留白）</span><span class="aw-mod-desc">开启后停用预设图鉴抽卡，只给 AI 基本天色、气候和环境感受，剧情怎么演由你决定。</span></span>
         <button type="button" class="aw-mod-toggle ${pureChassis ? 'aw-mod-toggle--on' : ''}" data-aw-pure-chassis="1">${pureChassis ? '已开启' : '已关闭'}</button>
       </div>
     </div>`;
@@ -17874,7 +17875,13 @@ function createMapUiController(host, options) {
     const slotColor = value => value >= 75 ? '#8d2f2f' : value >= 45 ? '#ad7134' : '#2f6f4e';
     shell.filtersDiv.style.display = 'none';
     shell.headDiv.innerHTML = `<div class="aw-card-title">阿斯塔利亚 · 世界 Demo <span class="aw-note-muted">物候原型</span> <span class="aw-tag-pill">${result.active.length ? `已激活 ${result.active.length}` : '压力监测'}</span></div><button type="button" class="aw-close-btn" data-aw-cx="close">×</button>`;
-    const list = result.entries.map(entry => `<button type="button" class="aw-phenology-item ${entry.id === selected?.id ? 'aw-phenology-item--on' : ''}" data-aw-phenology-pick="${esc(entry.id)}"><span>${esc(entry.name)}</span><small>[${esc(entry.category)}] · ${entry.active ? '已激活' : `蓄压 ${Math.round(Math.min(...entry.requirements.map(requirement => requirement.ratio)) * 100)}%`}</small></button>`).join('');
+    const list = result.entries.map(entry => {
+      const progress = Math.round(Math.min(...entry.requirements.map(requirement => requirement.ratio)) * 100);
+      return `<button type="button" class="aw-codex-item${entry === selected ? ' aw-codex-item--sel' : ''}" data-aw-phenology-pick="${esc(entry.id)}" aria-pressed="${entry === selected}">
+        <span class="aw-phenology-item-label"><b>${esc(entry.name)}</b> <span class="aw-note-muted">[${esc(entry.category)}]</span></span>
+        <span class="aw-tag-pill">${entry.active ? '已激活' : `蓄压 ${progress}%`}</span>
+      </button>`;
+    }).join('');
     const columns = slots.map(id => {
       const slot = result.slots[id] || { value: 0, threshold: 75, trend: 'steady', label: labels[id] };
       const value = Number(slot.value || 0);
@@ -17884,8 +17891,27 @@ function createMapUiController(host, options) {
       const threshold = requirement?.min ?? requirement?.max ?? slot.threshold;
       return `<div class="aw-phenology-column ${marked ? 'aw-phenology-column--focus' : ''}" data-aw-pressure-slot="${id}"><strong>${Math.round(value)}%</strong><div class="aw-phenology-track" data-aw-pressure-track="${id}" title="阈值 ${threshold}%"><i style="height:${value}%;background:${slotColor(value)}"></i><b style="bottom:${threshold}%"></b></div><span>${labels[id]}</span><small aria-label="趋势">${trend}</small></div>`;
     }).join('');
-    const requirements = selected?.requirements?.map(requirement => `${labels[requirement.slot]} ${requirement.min != null ? `≥${requirement.min}%` : `≤${requirement.max}%`} ${requirement.met ? '已达成' : '未达成'}`).join(' · ') || '选择物候原型查看触发条件';
-    shell.bodyDiv.innerHTML = `<div class="aw-phenology-layout aw-phenology-layout--${esc(UI.codexTheme || 'journal')}"><div class="aw-phenology-list" data-aw-phenology-list="1">${list}</div><div class="aw-phenology-reader aw-codex-reader--${esc(UI.codexTheme || 'journal')}"><section class="aw-radar-panel aw-phenology-panel" data-aw-phenology-panel="1"><h3>◎ 物候蓄压监测台</h3><h4>${esc(selected?.name || '物候原型')}</h4><div class="aw-phenology-columns">${columns}</div><p class="aw-radar-formula">${esc(selected?.summary || '压力槽随时令、气候与环境变化蓄积，并在爆发后自然泄压。')}</p><p class="aw-phenology-requirements">${esc(requirements)}</p></section></div></div>`;
+    const requirements = selected?.requirements.map(requirement => {
+      const threshold = requirement.min != null ? `≥${requirement.min}%` : `≤${requirement.max}%`;
+      return `<div>${esc(labels[requirement.slot])} ${esc(threshold)} · ${requirement.met ? '已达成' : '未达成'}</div>`;
+    }).join('');
+    const detail = selected ? `<section class="aw-lore-sec aw-phenology-detail" data-aw-phenology-detail="1">
+      <div class="aw-card-title">${esc(selected.name)}</div>
+      <div class="aw-chip-row"><span class="aw-tag-pill">${esc(selected.category)}</span></div>
+      <div class="aw-note-muted">原型占位，待接入实际 [物候] 世界书条目。</div>
+      <div class="aw-lore-meta"><div class="aw-lore-lbl">蓄压达成条件</div>${requirements}</div>
+      <div class="aw-lore-quote"><div class="aw-lore-lbl">感官表现</div><div>${esc(selected.summary)}</div></div>
+    </section>` : '';
+    const theme = esc(UI.codexTheme || 'journal');
+    shell.bodyDiv.innerHTML = `<div class="aw-phenology-layout aw-phenology-layout--${theme}">
+      <div class="aw-codex-list aw-phenology-list" data-aw-phenology-list="1">${list}</div>
+      <div class="aw-codex-reader aw-phenology-reader aw-codex-reader--${theme}">
+        <section class="aw-radar-panel aw-phenology-panel" data-aw-phenology-panel="1">
+          <h3>◎ 物候蓄压监测台</h3><div class="aw-phenology-columns">${columns}</div>
+        </section>
+        ${detail}
+      </div>
+    </div>`;
     shell.bodyDiv.querySelectorAll('[data-aw-phenology-pick]').forEach(button => {
       button.onclick = () => { UI.phenologySelectedId = button.getAttribute('data-aw-phenology-pick'); renderCodexModal(true); };
     });
