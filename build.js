@@ -36,6 +36,8 @@ const ORDER_DEV = [
 ];
 
 function stripCommonJs(code, filename) {
+  // Keep generated bundles stable regardless of the checkout's working-tree EOL.
+  code = String(code).replace(/\r\n/g, '\n');
   // Remove require(...) lines that reference local sibling modules
   let out = code.replace(/^\s*const\s+\{[^}]+\}\s*=\s*require\(['"]\.\/[^'"]+['"]\);\s*\r?\n?/gm, '');
   // Remove trailing module.exports = { ... };
@@ -45,6 +47,7 @@ function stripCommonJs(code, filename) {
 
 function buildEdition(opts) {
   const isDev = Boolean(opts && opts.isDev);
+  const outputDir = (opts && (opts.outputDir || opts.outDir)) || DIST;
   const order = isDev ? ORDER_DEV : ORDER_PLAYER;
   const editionTag = isDev ? ' [开发版]' : '';
 
@@ -98,15 +101,18 @@ function buildEdition(opts) {
     }
   };
 
-  const outJsonPath = path.join(DIST, `阿斯塔利亚 · 世界天象预报${editionTag}.json`);
-  const outJsPath = path.join(DIST, isDev ? 'astaria-weather.dev.bundle.js' : 'astaria-weather.bundle.js');
+  if (!fs.existsSync(outputDir)) fs.mkdirSync(outputDir, { recursive: true });
+  const outJsonPath = path.join(outputDir, `阿斯塔利亚 · 世界天象预报${editionTag}.json`);
+  const outJsPath = path.join(outputDir, isDev ? 'astaria-weather.dev.bundle.js' : 'astaria-weather.bundle.js');
   fs.writeFileSync(outJsonPath, JSON.stringify(scriptJson, null, 2), 'utf8');
   fs.writeFileSync(outJsPath, bundledJs, 'utf8');
 
   console.log('Built:', outJsonPath, '(' + Math.round(fs.statSync(outJsonPath).size / 1024) + ' KB)');
+  return { json: outJsonPath, js: outJsPath };
 }
 
-function buildCdnLoader() {
+function buildCdnLoader(opts) {
+  const outputDir = (opts && (opts.outputDir || opts.outDir)) || DIST;
   const loaderJs = [
     '// ============================================================',
     '// 阿斯塔利亚 · 世界天象预报 [云端热更加载器]',
@@ -177,16 +183,30 @@ function buildCdnLoader() {
     export_with: { data: true, button: true }
   };
 
-  const outLoaderPath = path.join(DIST, '阿斯塔利亚 · 世界天象预报 [云端热更加载器].json');
+  if (!fs.existsSync(outputDir)) fs.mkdirSync(outputDir, { recursive: true });
+  const outLoaderPath = path.join(outputDir, '阿斯塔利亚 · 世界天象预报 [云端热更加载器].json');
   fs.writeFileSync(outLoaderPath, JSON.stringify(loaderJson, null, 2), 'utf8');
   console.log('Built:', outLoaderPath, '(' + Math.round(fs.statSync(outLoaderPath).size / 1024) + ' KB)');
+  return outLoaderPath;
 }
 
-function build() {
-  if (!fs.existsSync(DIST)) fs.mkdirSync(DIST, { recursive: true });
-  buildEdition({ isDev: false });
-  buildEdition({ isDev: true });
-  buildCdnLoader();
+function build(opts) {
+  const outputDir = (opts && (opts.outputDir || opts.outDir)) || DIST;
+  if (!fs.existsSync(outputDir)) fs.mkdirSync(outputDir, { recursive: true });
+  const player = buildEdition({ isDev: false, outputDir });
+  const dev = buildEdition({ isDev: true, outputDir });
+  const loader = buildCdnLoader({ outputDir });
+  // The repository historically publishes the same five release artifacts both
+  // at its root and under dist/. Keep that release convention, but never mirror
+  // when a caller supplies a temporary output directory for tests.
+  if (path.resolve(outputDir) === path.resolve(DIST)) {
+    [player.json, player.js, dev.json, dev.js, loader].forEach(file => {
+      fs.copyFileSync(file, path.join(ROOT, path.basename(file)));
+    });
+  }
+  return { player, dev, loader, outputDir };
 }
 
-build();
+module.exports = { build, buildEdition, buildCdnLoader, stripCommonJs };
+
+if (require.main === module) build();

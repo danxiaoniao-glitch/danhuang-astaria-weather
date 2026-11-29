@@ -2,17 +2,19 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const os = require('os');
 
 const { parseWorldTime, addDays, getCelestialState } = require('../src/calendar');
 const { REGIONS, mapDisasterToRegions, resolveLocation, getSubRegionsForRegion } = require('../src/regions');
 const { parseLoreEntries, findBracketedLoreTerms, parseBracketPair } = require('../src/loreScanner');
 const { computeWorldWeather, computeRegionSubRegions, matchEntryCondition, detectEternalNight, extractChasedPhenomena, extractAscensionState, detectWeatherMageAffinity, parseNarrativeWeatherSync, evaluateEntryRadar } = require('../src/engine');
 const { buildTavernWorldbookEntry } = require('../src/devEditor');
-const { buildPromptText, loadCodex, recordCodexFromSnapshot, loadMemoBook, exportMemoDiaryText, importMemoDiaryText, toggleMemoPin, renameMemoGroup, upsertMemoSticker, removeMemoSticker, tearMemoPage, claimInboxPaper, dismissInboxPaper, clearInboxPapers, applyMemoCodexSync, loadFavoriteMemes, addFavoriteMeme, removeFavoriteMeme, listMemoVaultSnapshots, saveMemoVaultSnapshot, loadMemoShare, setMemoShare, clearMemoShare, toggleChasePin, loadBlacklist, toggleBlacklist, clearBlacklist, loadMutedPool, toggleMutedPool, clearMutedPool, loadPoolPolicy, savePoolPolicy, loadRealismMode, saveRealismMode, loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief, loadSubRegionBrief, saveSubRegionBrief, getRealismTokenStats } = require('../src/bridge');
-const { createTextFloatController } = require('../src/textFloat');
+const { buildPromptText, loadCodex, recordCodexFromSnapshot, loadMemoBook, exportMemoDiaryText, importMemoDiaryText, toggleMemoPin, renameMemoGroup, upsertMemoSticker, removeMemoSticker, tearMemoPage, claimInboxPaper, dismissInboxPaper, clearInboxPapers, applyMemoCodexSync, loadFavoriteMemes, addFavoriteMeme, removeFavoriteMeme, listMemoVaultSnapshots, saveMemoVaultSnapshot, loadMemoShare, setMemoShare, clearMemoShare, toggleChasePin, loadBlacklist, toggleBlacklist, clearBlacklist, loadMutedPool, saveMutedPool, toggleMutedPool, clearMutedPool, loadPoolPolicy, savePoolPolicy, loadRealismMode, saveRealismMode, loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief, loadSubRegionBrief, saveSubRegionBrief, getRealismTokenStats, extractNarrativeBodyForCodex, saveWeatherToChat } = require('../src/bridge');
+const { createTextFloatController, isNodeSkipped } = require('../src/textFloat');
 const { createMemoBookController, MB_FONTS, MB_TEXTURES, MB_RULINGS, MB_STICKER_PACKS } = require('../src/memoBook');
 const { createMapUiController } = require('../src/ui');
 const { scheduleInitialAutoReload, loadCdnConfig, saveCdnConfig, buildJsdelivrUrls, fetchAndRunCdnBundle } = require('../src/main');
+const { build } = require('../build');
 
 let passed = 0;
 const queue = [];
@@ -477,8 +479,9 @@ test('Player chasing phenomena boosts odds & weights while preserving preconditi
   assert.strictEqual(etSnap.currentRegion.forecast[2].dayLabel, '永夜笼罩·暗空未知');
 });
 test('Bundle compiles cleanly and mounts onto mock data-page="map" without floating balls', async () => {
-  require('../build.js');
-  const bundlePath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报.json');
+  const buildDir = fs.mkdtempSync(path.join(os.tmpdir(), 'astaria-weather-build-'));
+  build({ outputDir: buildDir });
+  const bundlePath = path.join(buildDir, '阿斯塔利亚 · 世界天象预报.json');
   const raw = JSON.parse(fs.readFileSync(bundlePath, 'utf8'));
   assert.strictEqual(raw.type, 'script');
   assert.ok(raw.content.length > 10000);
@@ -3777,6 +3780,41 @@ test('v1.5.0: 15-Region Fine Sub-Regions, WorldBook Sub-Region Filtering & Dynam
   const srHost = { localStorage: { getItem: k => srTok[k] || null, setItem: (k, v) => { srTok[k] = String(v); } } };
   saveSubRegionBrief(srHost, false);
   assert.strictEqual(loadSubRegionBrief(srHost), false, 'Persists subRegionBrief toggle');
+});
+
+test('Regression: generic settlement lore, CoT stripping, DOM reasoning skip, storage priority and deep-merge tombstones', () => {
+  const settlement = parseLoreEntries([{
+    comment: '[DLC][灾厄][黑色地狱]', enabled: true,
+    content: '灾厄天象-黑色地狱:\n  常见地带: 城镇、城市、主城、聚落\n  景象: 黑霾'
+  }]);
+  assert.ok(settlement.byName['黑色地狱'].regionIds.includes('augustium'), '城镇类区域描述 maps to human macro regions');
+
+  assert.strictEqual(extractNarrativeBodyForCodex('<think>『流星雨』</think>正文'), '正文', 'closed think block is excluded');
+  assert.strictEqual(extractNarrativeBodyForCodex('<analysis>『流星雨』'), '', 'truncated analysis block is excluded');
+  assert.strictEqual(extractNarrativeBodyForCodex('<details><summary>标题</summary>『流星雨』</details>正文'), '正文', 'nested details and summary are removed as one non-narrative block');
+  const reasoning = { nodeType: 1, tagName: 'DIV', classList: { contains: c => c === 'mes_reasoning' }, parentNode: null };
+  const hiddenText = { nodeType: 3, parentNode: reasoning, parentElement: reasoning };
+  assert.strictEqual(isNodeSkipped(hiddenText), true, 'common reasoning container is skipped by DOM scanner');
+
+  const topStore = { getItem: () => 'realism', setItem() {} };
+  const frameStore = { getItem: () => 'atmosphere', setItem() {} };
+  assert.strictEqual(loadRealismMode({ top: { localStorage: topStore }, localStorage: frameStore }), 'realism', 'top localStorage has one consistent priority');
+
+  const deepMerge = (dst, src) => Object.keys(src).forEach(k => {
+    if (src[k] && typeof src[k] === 'object' && !Array.isArray(src[k])) {
+      if (!dst[k] || typeof dst[k] !== 'object') dst[k] = {};
+      deepMerge(dst[k], src[k]);
+    } else dst[k] = src[k];
+  });
+  const vars = { astaria_weather_history: {}, astaria_weather_codex: { unlocked: { Old: { syncedFromMemo: true } } } };
+  const host = { getVariables: () => vars, insertOrAssignVariables: p => deepMerge(vars, p) };
+  const snap = computeWorldWeather({ seed: 'history-regression', worldTime: '复兴纪元488年-4月-8日-星期三-12:00', worldLocation: '奥古斯提姆-艾瑟嘉德', loreCatalog: parseLoreEntries([]), statData: { 事件: { 信号: [] } } });
+  for (let i = 0; i < 125; i++) saveWeatherToChat(host, i, snap);
+  const liveHistory = Object.values(vars.astaria_weather_history).filter(Boolean);
+  assert.strictEqual(liveHistory.length, 120, 'deep-merge history keeps exactly 120 live floors');
+  vars.astaria_weather_memo = { order: ['Old'], entries: { Old: { name: 'Old', firstAt: '1日' } }, syncCodex: true };
+  applyMemoCodexSync(host, false);
+  assert.strictEqual(loadCodex(host).unlocked.Old, undefined, 'deep-merge codex deletion does not resurrect stale entry');
 });
 
 runAll();
