@@ -31,15 +31,20 @@ function computeCreaturePool(entries, snapshot, { enabled, msgId, history, unloc
     else if (entry.disabled) labels.push('原世界书已停用');
     else if (isMuted) labels.push('暂退');
     else if (isRecent) labels.push('近期抽中 · 避让');
-    const weight = enabled && snapshot && !entry.disabled && !isMuted
-      ? assessment.weight * getCandidateWeight(codexId, boosted, blacklistSet) * (isRecent ? CREATURE_RECENT_WEIGHT : 1)
-      : 0;
+    const policyMultiplier = getCandidateWeight(codexId, boosted, blacklistSet);
+    const historyMultiplier = isRecent ? CREATURE_RECENT_WEIGHT : 1;
+    const poolMultiplier = enabled && snapshot && !entry.disabled && !isMuted ? policyMultiplier * historyMultiplier : 0;
+    const weight = assessment.weight * poolMultiplier;
     total += weight;
-    return { ...assessment, entry, weight, labels, poolMode, basePoolMode, probability: 0 };
+    return { ...assessment, entry, weight, labels, poolMode, basePoolMode, poolMultiplier, policyMultiplier, historyMultiplier };
   });
   const allDownweighted = total > 0 && rows.every(row => !row.weight || row.poolMode === 'down');
   const chance = allDownweighted ? BLACKLIST_WEIGHT : CREATURE_ROLL_CHANCE;
-  for (const row of rows) if (total > 0) row.probability = chance * row.weight / total;
+  for (const row of rows) {
+    row.gate = total > 0 ? chance : 0;
+    row.totalWeight = total;
+    row.probability = total > 0 ? chance * row.weight / total : 0;
+  }
   const rollKey = `creature:${snapshot?.seed}:${snapshot?.time?.totalSlots}:${snapshot?.location?.regionId}:${snapshot?.location?.subRegionId}:${msgId}`;
   const selected = total > 0 && rand01(`${rollKey}:gate`) < chance
     ? pickPoolRow(rows, rand01(`${rollKey}:pick`), total)?.entry || null

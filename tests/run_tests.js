@@ -11,10 +11,10 @@ const { buildTavernWorldbookEntry } = require('../src/devEditor');
 const { buildPromptText, buildPromptResult, formatWeatherLoreForPrompt, loadCodex, recordCodexFromSnapshot, loadMemoBook, exportMemoDiaryText, importMemoDiaryText, toggleMemoPin, renameMemoGroup, upsertMemoSticker, removeMemoSticker, tearMemoPage, claimInboxPaper, dismissInboxPaper, clearInboxPapers, applyMemoCodexSync, loadFavoriteMemes, addFavoriteMeme, removeFavoriteMeme, listMemoVaultSnapshots, saveMemoVaultSnapshot, loadMemoShare, setMemoShare, clearMemoShare, toggleChasePin, loadBlacklist, toggleBlacklist, clearBlacklist, loadMutedPool, toggleMutedPool, clearMutedPool, loadPoolPolicy, savePoolPolicy, loadRealismMode, saveRealismMode, loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief, loadSubRegionBrief, saveSubRegionBrief, getRealismTokenStats, extractNarrativeBodyForCodex, saveWeatherToChat } = require('../src/bridge');
 const { createTextFloatController, isNodeSkipped } = require('../src/textFloat');
 const { createMemoBookController, MB_FONTS, MB_TEXTURES, MB_RULINGS, MB_STICKER_PACKS } = require('../src/memoBook');
-const { createMapUiController } = require('../src/ui');
+const { createMapUiController, formatCreatureSections } = require('../src/ui');
 const { bootAstariaWeather, scheduleInitialAutoReload, loadCdnConfig, saveCdnConfig, buildJsdelivrUrls, fetchAndRunCdnBundle } = require('../src/main');
 const { build } = require('../build');
-const { parseCreatureEntries, evaluateCreature } = require('../src/creatures');
+const { parseCreatureEntries, evaluateCreature, describeCreatureRadar } = require('../src/creatures');
 const { computeCreaturePool, buildCreaturePrompt } = require('../src/creaturePool');
 const { getCandidateWeight, pickWeighted, resolvePoolPolicy, recentPoolIds } = require('../src/poolKernel');
 const creatureBook = require('../worldbooks/魔物世界书.json');
@@ -4612,9 +4612,12 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   let blkSet = new Set();
   let muteSet = new Set();
   let poolPol = { unlockedMode: 'normal', hideSeenOnMap: false };
+  const creatureEntries = parseCreatureEntries(creatureBook);
+  const creatureState = { enabled: true, entries: creatureEntries, rows: computeCreaturePool(creatureEntries, snapTier3, { enabled: true }).rows };
   const ctrlFresh = createMapUiController({ document: doc1, localStorage: lsFresh }, {
     scriptVersion: '1.5.5',
     computeFallback: () => snapTier3,
+    getCreatureState: () => creatureState,
     getCatalog: () => testCat,
     getCodex: () => ({ unlocked: { '生之雨': { firstAt: '3月12日', region: '帝国腹地' } } }),
     getBlacklist: () => Array.from(blkSet),
@@ -4917,6 +4920,14 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   assertOnlyOpen('settings');
 
   // 5. Almanac minimalist refactor: emoji-free, 样式 ▾, 隐藏/全览, 2-char filters, 层级 ▾ / 偏好 ▾ drawers, and merged [降权|常态|增权 · 暂退]
+  ctrlFresh.openCodexForTerm('霞翼蝶', 'creature');
+  const creatureShell = ctrlFresh.UI.codexModal._awShell;
+  assert.match(creatureShell.bodyDiv.innerHTML, /霞翼蝶[\s\S]+霞光迷幕/);
+  creatureShell.filterBtnsSpan.querySelector('[data-aw-creature-explore]').onclick();
+  assert.match(creatureShell.bodyDiv.innerHTML, /\?\?\?[\s\S]+◎ 生物雷达/);
+  assert.doesNotMatch(creatureShell.bodyDiv.innerHTML, /霞翼蝶|霞光迷幕|花粉安抚|逐光迁徙/);
+  creatureShell.bodyDiv.querySelector('[data-aw-creature-radar-toggle]').onclick();
+  assert.match(creatureShell.bodyDiv.innerHTML, /<svg[\s\S]+如何提高遇见概率/);
   ctrlFresh.openCodexForTerm('星钟归中');
   const cx = ctrlFresh.UI.codexModal;
   const cxHead = cx.querySelector('.aw-codex-head');
@@ -5043,5 +5054,53 @@ test('Creature Demo highlights both domains through inline tags while ignoring r
   assert.match(variables.astaria_weather_inject.text, /<weather_current>/);
   assert.ok('text' in variables.astaria_creature_inject);
 }));
+
+test('Creature dossier families come from 生物分类 for all 112 entries', () => {
+  const counts = {};
+  for (const entry of parseCreatureEntries(creatureBook)) {
+    const expected = [
+      [/^自然魔物-亚龙类/, '亚龙'], [/^自然魔物-传说级/, '传说级'], [/^自然魔物-/, '自然'],
+      [/^元素生物-/, '元素'], [/^不死生物-/, '不死'], [/^异种魔物-/, '异种']
+    ].find(([pattern]) => pattern.test(entry.classification))?.[1];
+    if (!expected) assert.ok(entry.disabled && entry.name === '潮陆裂天·本体');
+    assert.strictEqual(entry.category, expected || '事件总纲', entry.name);
+    counts[entry.category] = (counts[entry.category] || 0) + 1;
+  }
+  assert.deepStrictEqual(counts, { 自然: 53, 元素: 20, 亚龙: 10, 不死: 10, 异种: 8, 传说级: 10, 事件总纲: 1 });
+});
+
+test('Creature radar describes five live axes, direct pool factors, and actionable preferences', () => {
+  const entries = parseCreatureEntries(creatureBook);
+  const entry = entries.find(e => e.name === '霞翼蝶');
+  assert.strictEqual(entry.category, '自然');
+  const context = { regionId: 'elven_court', periodId: 'dusk', axes: { effectiveTemp: 70, effectiveMoist: 80, effectiveMagic: 60 } };
+  const opts = { enabled: true, msgId: 5, history: [{ msgId: 4, creaturePicked: [entry.codexId] }], poolModes: { [entry.codexId]: 'up' } };
+  const row = computeCreaturePool(entries, context, opts).rows.find(r => r.entry === entry);
+  const radar = describeCreatureRadar(row);
+  assert.deepStrictEqual(radar.axes.map(a => a.label), ['温度', '水汽', '魔力', '昼夜', '地貌']);
+  assert.deepStrictEqual(radar.axes.map(a => a.current).slice(0, 4), ['70/100', '80/100', '60/100', '黄昏']);
+  assert.match(radar.tips.join(' '), /精灵王庭.*清晨或黄昏/);
+  assert.ok(radar.axes.every(a => a.fit >= 0 && a.fit <= 100));
+  assert.strictEqual(row.gate, 0.34);
+  assert.strictEqual(row.poolMultiplier, 4 * 0.15);
+  const weight = Object.values(row.factors).reduce((a, b) => a * b, 1) * row.poolMultiplier;
+  assert.strictEqual(row.probability, row.gate * weight / row.totalWeight);
+});
+
+test('Creature dossier nests 霞翼蝶 ability cards and renders its other structured fields in each reading theme', () => {
+  const entry = parseCreatureEntries(creatureBook).find(e => e.name === '霞翼蝶');
+  for (const theme of ['journal', 'parchment', 'minimal']) {
+    const html = formatCreatureSections(entry, theme);
+    const ability = /<section[^>]+data-aw-creature-section="能力"[^>]*>([\s\S]*?)<\/section>/.exec(html)?.[1];
+    assert.ok(ability, theme);
+    assert.strictEqual((ability.match(/<h3\b/g) || []).length, 1);
+    for (const name of ['霞光迷幕', '花粉安抚', '逐光迁徙']) {
+      assert.match(ability, new RegExp(`<strong[^>]+>${name}</strong><div[^>]+>[^<]+</div>`));
+    }
+    assert.match(html, /<dl[^>]+aw-creature-basics/);
+    assert.match(html, /data-aw-creature-section="生态与习性"[\s\S]*?<ul[^>]*>[\s\S]*?<li/);
+    assert.doesNotMatch(html, /<%#|诗工坊|data-aw-creature-section="(?:生物分类|霞光迷幕)"|<h3[^>]*>\s*<\/h3>/);
+  }
+});
 
 runAll();

@@ -74,10 +74,10 @@ function parseFields(body) {
       key = field[1];
       fields[key] = field[2];
     } else if (key && stripped.trim()) {
-      fields[key] += `\n${stripped.trim()}`;
+      fields[key] += `\n${stripped.trimEnd()}`;
     }
   }
-  for (const field of Object.keys(fields)) fields[field] = fields[field].trim();
+  for (const field of Object.keys(fields)) fields[field] = fields[field].replace(/^\n/, '').trimEnd();
   return { name: heading[1].trim(), fields };
 }
 
@@ -130,9 +130,9 @@ const WEATHER_RULES = {
   clear: /(?:晴夜|晴朗时|晴空下|晴天|晴日)(?=[^，。；]*?(?:活跃|出没|出猎|现身|聚集|迁徙|出现|扩张|繁殖|诞生))/
 };
 const PERIOD_RULES = {
-  morning: /(?:清晨|黎明|破晓|日出|晨间)(?=[^，。；]*?(?:活跃|出没|活动|出猎|现身|觅食|聚集|迁徙|出现|繁殖|鸣叫))|(?:清晨|黎明|破晓)最为活跃/,
+  morning: /(?:清晨|黎明|破晓|日出|晨间)(?=[^，。；]*?(?:活跃|出没|活动|出猎|现身|觅食|聚集|迁徙|出现|繁殖|鸣叫|飞舞))|(?:清晨|黎明|破晓)最为活跃/,
   noon: /(?:日间|白天|白昼|正午|午后)(?=[^，。；]*?(?:活跃|出没|活动|出猎|现身|觅食|聚集|迁徙|出现|繁殖))/,
-  dusk: /(?:黄昏|傍晚|日落|暮色)(?=[^，。；]*?(?:活跃|出没|活动|出猎|现身|觅食|聚集|迁徙|出现|繁殖))/,
+  dusk: /(?:黄昏|傍晚|日落|暮色)(?=[^，。；]*?(?:活跃|出没|活动|出猎|现身|觅食|聚集|迁徙|出现|繁殖|飞舞))/,
   night: /夜行|昼伏夜出|(?:夜间|深夜|夜晚|入夜|夜幕|月夜|夜里)(?=[^，。；]*?(?:活跃|出没|活动|出猎|现身|觅食|聚集|迁徙|出现|繁殖))|以夜空散逸的星界魔力为食/
 };
 
@@ -160,7 +160,7 @@ const TAMING_SCORES = { 极易: 0, 容易: 25, 低: 25, 中: 50, 中等: 50, 高
 
 function parseTaming(fields) {
   const text = fields['驯养难度'] || fields['驯服难度'] || fields['驯化难度']
-    || /^(?:驯养难度|驯服难度|驯化难度)\s*[:：]\s*([^\n]+)/m.exec(fields['驯养与用途'] || '')?.[1] || '';
+    || /^[ \t]*(?:驯养难度|驯服难度|驯化难度)\s*[:：]\s*([^\n]+)/m.exec(fields['驯养与用途'] || '')?.[1] || '';
   const [ordinary] = text.normalize('NFKC').split(/[;；]/, 1);
   const values = ordinary.trim().split(/\s*[至到~～—-]\s*/).map(value => {
     if (Object.hasOwn(TAMING_SCORES, value)) return TAMING_SCORES[value];
@@ -198,7 +198,7 @@ function parseCreatureEntries(entries) {
     const body = stripWorkshopMeta(raw.content);
     const disabled = Boolean(event) || raw.disable === true || raw.enabled === false;
     const name = event ? `${event[1]}·${event[3]}` : title[2].trim();
-    const category = event ? event[2] : title[1];
+    const sourceGroup = event ? event[2] : title[1];
     const previous = creatures.get(name);
     if (previous && (!previous.disabled || disabled)) continue;
 
@@ -207,6 +207,10 @@ function parseCreatureEntries(entries) {
     if (!event && (!parsed || parsed.name !== name || !CORE_FIELDS.every(field => parsed.fields[field]))) continue;
     const fields = parsed?.fields || {};
     const classification = fields['生物分类'] || '';
+    const [kind, subtype = ''] = classification.split('-');
+    const category = event ? '事件总纲' : kind === '自然魔物'
+      ? (subtype.startsWith('亚龙类') ? '亚龙' : subtype.startsWith('传说级') ? '传说级' : '自然')
+      : ({ 元素生物: '元素', 不死生物: '不死', 异种魔物: '异种' })[kind] || kind;
     const habitat = fields['栖息地'] || '';
     const ecology = fields['生态与习性'] || '';
     const lifeLevel = parseLevels(fields['生命层级'] || '');
@@ -220,6 +224,8 @@ function parseCreatureEntries(entries) {
       name,
       codexId: `creature:${name}`,
       category,
+      sourceGroup,
+      fields,
       tier: lifeLevel.max,
       body,
       summary,
@@ -234,7 +240,7 @@ function parseCreatureEntries(entries) {
       ecology,
       geography: inferGeography(habitat),
       activityProfile: inferActivity(habitat, ecology, classification),
-      rarity: inferRarity(category, classification, habitat, lifeLevel)
+      rarity: inferRarity(sourceGroup, classification, habitat, lifeLevel)
     });
   }
   return [...creatures.values()];
@@ -309,8 +315,58 @@ function evaluateCreature(creature, context = {}) {
     weight,
     labels: [geography.label, activityLabel, threatLabel, rarityLabel],
     geography: geography.score,
-    activityAxes
+    activityAxes,
+    weatherAdjustment,
+    factors: { geographyWeight, activityWeight, threatWeight, rarityWeight },
+    environment: {
+      regionName: REGION_BY_ID[regionId]?.name || '区域未知',
+      subRegionName: SUBREGION_BY_ID[subRegionId]?.name,
+      temperature: axes.effectiveTemp,
+      moisture: axes.effectiveMoist,
+      mana: axes.effectiveMagic,
+      period,
+      whiteNight,
+      weather: base?.label
+    }
   };
 }
 
-module.exports = { parseCreatureEntries, evaluateCreature };
+const CREATURE_PERIOD_LABELS = { morning: '清晨', noon: '白天', dusk: '黄昏', night: '夜间' };
+const CREATURE_WEATHER_LABELS = { storm: '雷暴或风暴', rain: '降雨', snow: '降雪', mist: '起雾', wind: '强风', clear: '晴朗' };
+
+function describeCreatureRadar(row) {
+  const { entry, activityAxes, environment } = row;
+  const { activityProfile: profile, geography } = entry;
+  const thermal = { cold: '偏冷', hot: '偏热' };
+  const humid = { dry: '偏干', wet: '偏湿' };
+  const periodNames = profile.periods.map(id => CREATURE_PERIOD_LABELS[id]);
+  const temperature = profile.temperature.map(key => thermal[key]);
+  const moisture = profile.moisture.map(key => humid[key]);
+  const regions = geography.regionIds.map(id => REGION_BY_ID[id]?.name).filter(Boolean);
+  const aliases = geography.softRegionIds.filter(id => !geography.regionIds.includes(id)).map(id => REGION_BY_ID[id]?.name).filter(Boolean);
+  const subRegions = geography.subRegionIds.map(id => SUBREGION_BY_ID[id]?.name).filter(Boolean);
+  const weather = profile.weather.map(id => CREATURE_WEATHER_LABELS[id]);
+  const preferred = values => values.join(' / ') || '无明确偏好';
+  const reading = value => Number.isFinite(value) ? `${Math.round(value)}/100` : '待演算';
+  const axes = [
+    { label: '温度', fit: activityAxes.temperature, current: reading(environment.temperature), preference: preferred(temperature) },
+    { label: '水汽', fit: activityAxes.moisture, current: reading(environment.moisture), preference: preferred(moisture) },
+    { label: '魔力', fit: activityAxes.mana, current: reading(environment.mana), preference: profile.mana ? '高魔力' : '无明确偏好' },
+    { label: '昼夜', fit: activityAxes.time, current: `${CREATURE_PERIOD_LABELS[environment.period] || '待演算'}${environment.whiteNight && environment.period === 'night' ? '（白夜）' : ''}`, preference: preferred(periodNames) },
+    { label: '地貌', fit: row.geography, current: [environment.regionName, environment.subRegionName].filter(Boolean).join(' · '), preference: preferred(regions.length ? regions : aliases) }
+  ];
+  const tips = [];
+  if (entry.disabled) tips.push('这是停用的事件总纲，不参与生态抽样。');
+  else {
+    if (regions.length) tips.push(`优先前往有分布记载的地区：${regions.join('、')}。${subRegions.length ? `可在 ${subRegions.join('、')} 一带等候。` : ''}`);
+    if (aliases.length) tips.push(`也可在地貌相符的 ${aliases.join('、')} 一带尝试。`);
+    if (weather.length) tips.push(`等到${weather.join('、')}时再探索。`);
+    if (periodNames.length) tips.push(`把探索安排在${periodNames.join('或')}。`);
+    if (temperature.length || moisture.length) tips.push(`挑${[temperature.join('或'), moisture.join('或')].filter(Boolean).join('、')}的环境。`);
+    if (profile.mana) tips.push('等当地魔力升高时再探索。');
+    if (!tips.length) tips.push('暂无明确生态偏好，可在不同楼层继续探索，等待新一轮抽样。');
+  }
+  return { axes, tips, fit: Math.round(axes.reduce((sum, axis) => sum + axis.fit, 0) / axes.length) };
+}
+
+module.exports = { parseCreatureEntries, evaluateCreature, describeCreatureRadar };

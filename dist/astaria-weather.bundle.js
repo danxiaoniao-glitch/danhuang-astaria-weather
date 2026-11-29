@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '1.5.5-player-de084a03';
+  const ASTARIA_BUILD_TOKEN = '1.5.5-player-1f0e9c98';
 
 // ---- calendar.js ----
 // Astaria 360-day calendar & celestial rhythm calculator
@@ -3236,10 +3236,10 @@ function parseFields(body) {
       key = field[1];
       fields[key] = field[2];
     } else if (key && stripped.trim()) {
-      fields[key] += `\n${stripped.trim()}`;
+      fields[key] += `\n${stripped.trimEnd()}`;
     }
   }
-  for (const field of Object.keys(fields)) fields[field] = fields[field].trim();
+  for (const field of Object.keys(fields)) fields[field] = fields[field].replace(/^\n/, '').trimEnd();
   return { name: heading[1].trim(), fields };
 }
 
@@ -3292,9 +3292,9 @@ const WEATHER_RULES = {
   clear: /(?:晴夜|晴朗时|晴空下|晴天|晴日)(?=[^，。；]*?(?:活跃|出没|出猎|现身|聚集|迁徙|出现|扩张|繁殖|诞生))/
 };
 const PERIOD_RULES = {
-  morning: /(?:清晨|黎明|破晓|日出|晨间)(?=[^，。；]*?(?:活跃|出没|活动|出猎|现身|觅食|聚集|迁徙|出现|繁殖|鸣叫))|(?:清晨|黎明|破晓)最为活跃/,
+  morning: /(?:清晨|黎明|破晓|日出|晨间)(?=[^，。；]*?(?:活跃|出没|活动|出猎|现身|觅食|聚集|迁徙|出现|繁殖|鸣叫|飞舞))|(?:清晨|黎明|破晓)最为活跃/,
   noon: /(?:日间|白天|白昼|正午|午后)(?=[^，。；]*?(?:活跃|出没|活动|出猎|现身|觅食|聚集|迁徙|出现|繁殖))/,
-  dusk: /(?:黄昏|傍晚|日落|暮色)(?=[^，。；]*?(?:活跃|出没|活动|出猎|现身|觅食|聚集|迁徙|出现|繁殖))/,
+  dusk: /(?:黄昏|傍晚|日落|暮色)(?=[^，。；]*?(?:活跃|出没|活动|出猎|现身|觅食|聚集|迁徙|出现|繁殖|飞舞))/,
   night: /夜行|昼伏夜出|(?:夜间|深夜|夜晚|入夜|夜幕|月夜|夜里)(?=[^，。；]*?(?:活跃|出没|活动|出猎|现身|觅食|聚集|迁徙|出现|繁殖))|以夜空散逸的星界魔力为食/
 };
 
@@ -3322,7 +3322,7 @@ const TAMING_SCORES = { 极易: 0, 容易: 25, 低: 25, 中: 50, 中等: 50, 高
 
 function parseTaming(fields) {
   const text = fields['驯养难度'] || fields['驯服难度'] || fields['驯化难度']
-    || /^(?:驯养难度|驯服难度|驯化难度)\s*[:：]\s*([^\n]+)/m.exec(fields['驯养与用途'] || '')?.[1] || '';
+    || /^[ \t]*(?:驯养难度|驯服难度|驯化难度)\s*[:：]\s*([^\n]+)/m.exec(fields['驯养与用途'] || '')?.[1] || '';
   const [ordinary] = text.normalize('NFKC').split(/[;；]/, 1);
   const values = ordinary.trim().split(/\s*[至到~～—-]\s*/).map(value => {
     if (Object.hasOwn(TAMING_SCORES, value)) return TAMING_SCORES[value];
@@ -3360,7 +3360,7 @@ function parseCreatureEntries(entries) {
     const body = stripWorkshopMeta(raw.content);
     const disabled = Boolean(event) || raw.disable === true || raw.enabled === false;
     const name = event ? `${event[1]}·${event[3]}` : title[2].trim();
-    const category = event ? event[2] : title[1];
+    const sourceGroup = event ? event[2] : title[1];
     const previous = creatures.get(name);
     if (previous && (!previous.disabled || disabled)) continue;
 
@@ -3369,6 +3369,10 @@ function parseCreatureEntries(entries) {
     if (!event && (!parsed || parsed.name !== name || !CORE_FIELDS.every(field => parsed.fields[field]))) continue;
     const fields = parsed?.fields || {};
     const classification = fields['生物分类'] || '';
+    const [kind, subtype = ''] = classification.split('-');
+    const category = event ? '事件总纲' : kind === '自然魔物'
+      ? (subtype.startsWith('亚龙类') ? '亚龙' : subtype.startsWith('传说级') ? '传说级' : '自然')
+      : ({ 元素生物: '元素', 不死生物: '不死', 异种魔物: '异种' })[kind] || kind;
     const habitat = fields['栖息地'] || '';
     const ecology = fields['生态与习性'] || '';
     const lifeLevel = parseLevels(fields['生命层级'] || '');
@@ -3382,6 +3386,8 @@ function parseCreatureEntries(entries) {
       name,
       codexId: `creature:${name}`,
       category,
+      sourceGroup,
+      fields,
       tier: lifeLevel.max,
       body,
       summary,
@@ -3396,7 +3402,7 @@ function parseCreatureEntries(entries) {
       ecology,
       geography: inferGeography(habitat),
       activityProfile: inferActivity(habitat, ecology, classification),
-      rarity: inferRarity(category, classification, habitat, lifeLevel)
+      rarity: inferRarity(sourceGroup, classification, habitat, lifeLevel)
     });
   }
   return [...creatures.values()];
@@ -3471,8 +3477,58 @@ function evaluateCreature(creature, context = {}) {
     weight,
     labels: [geography.label, activityLabel, threatLabel, rarityLabel],
     geography: geography.score,
-    activityAxes
+    activityAxes,
+    weatherAdjustment,
+    factors: { geographyWeight, activityWeight, threatWeight, rarityWeight },
+    environment: {
+      regionName: REGION_BY_ID[regionId]?.name || '区域未知',
+      subRegionName: SUBREGION_BY_ID[subRegionId]?.name,
+      temperature: axes.effectiveTemp,
+      moisture: axes.effectiveMoist,
+      mana: axes.effectiveMagic,
+      period,
+      whiteNight,
+      weather: base?.label
+    }
   };
+}
+
+const CREATURE_PERIOD_LABELS = { morning: '清晨', noon: '白天', dusk: '黄昏', night: '夜间' };
+const CREATURE_WEATHER_LABELS = { storm: '雷暴或风暴', rain: '降雨', snow: '降雪', mist: '起雾', wind: '强风', clear: '晴朗' };
+
+function describeCreatureRadar(row) {
+  const { entry, activityAxes, environment } = row;
+  const { activityProfile: profile, geography } = entry;
+  const thermal = { cold: '偏冷', hot: '偏热' };
+  const humid = { dry: '偏干', wet: '偏湿' };
+  const periodNames = profile.periods.map(id => CREATURE_PERIOD_LABELS[id]);
+  const temperature = profile.temperature.map(key => thermal[key]);
+  const moisture = profile.moisture.map(key => humid[key]);
+  const regions = geography.regionIds.map(id => REGION_BY_ID[id]?.name).filter(Boolean);
+  const aliases = geography.softRegionIds.filter(id => !geography.regionIds.includes(id)).map(id => REGION_BY_ID[id]?.name).filter(Boolean);
+  const subRegions = geography.subRegionIds.map(id => SUBREGION_BY_ID[id]?.name).filter(Boolean);
+  const weather = profile.weather.map(id => CREATURE_WEATHER_LABELS[id]);
+  const preferred = values => values.join(' / ') || '无明确偏好';
+  const reading = value => Number.isFinite(value) ? `${Math.round(value)}/100` : '待演算';
+  const axes = [
+    { label: '温度', fit: activityAxes.temperature, current: reading(environment.temperature), preference: preferred(temperature) },
+    { label: '水汽', fit: activityAxes.moisture, current: reading(environment.moisture), preference: preferred(moisture) },
+    { label: '魔力', fit: activityAxes.mana, current: reading(environment.mana), preference: profile.mana ? '高魔力' : '无明确偏好' },
+    { label: '昼夜', fit: activityAxes.time, current: `${CREATURE_PERIOD_LABELS[environment.period] || '待演算'}${environment.whiteNight && environment.period === 'night' ? '（白夜）' : ''}`, preference: preferred(periodNames) },
+    { label: '地貌', fit: row.geography, current: [environment.regionName, environment.subRegionName].filter(Boolean).join(' · '), preference: preferred(regions.length ? regions : aliases) }
+  ];
+  const tips = [];
+  if (entry.disabled) tips.push('这是停用的事件总纲，不参与生态抽样。');
+  else {
+    if (regions.length) tips.push(`优先前往有分布记载的地区：${regions.join('、')}。${subRegions.length ? `可在 ${subRegions.join('、')} 一带等候。` : ''}`);
+    if (aliases.length) tips.push(`也可在地貌相符的 ${aliases.join('、')} 一带尝试。`);
+    if (weather.length) tips.push(`等到${weather.join('、')}时再探索。`);
+    if (periodNames.length) tips.push(`把探索安排在${periodNames.join('或')}。`);
+    if (temperature.length || moisture.length) tips.push(`挑${[temperature.join('或'), moisture.join('或')].filter(Boolean).join('、')}的环境。`);
+    if (profile.mana) tips.push('等当地魔力升高时再探索。');
+    if (!tips.length) tips.push('暂无明确生态偏好，可在不同楼层继续探索，等待新一轮抽样。');
+  }
+  return { axes, tips, fit: Math.round(axes.reduce((sum, axis) => sum + axis.fit, 0) / axes.length) };
 }
 
 // ---- creaturePool.js ----
@@ -3505,15 +3561,20 @@ function computeCreaturePool(entries, snapshot, { enabled, msgId, history, unloc
     else if (entry.disabled) labels.push('原世界书已停用');
     else if (isMuted) labels.push('暂退');
     else if (isRecent) labels.push('近期抽中 · 避让');
-    const weight = enabled && snapshot && !entry.disabled && !isMuted
-      ? assessment.weight * getCandidateWeight(codexId, boosted, blacklistSet) * (isRecent ? CREATURE_RECENT_WEIGHT : 1)
-      : 0;
+    const policyMultiplier = getCandidateWeight(codexId, boosted, blacklistSet);
+    const historyMultiplier = isRecent ? CREATURE_RECENT_WEIGHT : 1;
+    const poolMultiplier = enabled && snapshot && !entry.disabled && !isMuted ? policyMultiplier * historyMultiplier : 0;
+    const weight = assessment.weight * poolMultiplier;
     total += weight;
-    return { ...assessment, entry, weight, labels, poolMode, basePoolMode, probability: 0 };
+    return { ...assessment, entry, weight, labels, poolMode, basePoolMode, poolMultiplier, policyMultiplier, historyMultiplier };
   });
   const allDownweighted = total > 0 && rows.every(row => !row.weight || row.poolMode === 'down');
   const chance = allDownweighted ? BLACKLIST_WEIGHT : CREATURE_ROLL_CHANCE;
-  for (const row of rows) if (total > 0) row.probability = chance * row.weight / total;
+  for (const row of rows) {
+    row.gate = total > 0 ? chance : 0;
+    row.totalWeight = total;
+    row.probability = total > 0 ? chance * row.weight / total : 0;
+  }
   const rollKey = `creature:${snapshot?.seed}:${snapshot?.time?.totalSlots}:${snapshot?.location?.regionId}:${snapshot?.location?.subRegionId}:${msgId}`;
   const selected = total > 0 && rand01(`${rollKey}:gate`) < chance
     ? pickPoolRow(rows, rand01(`${rollKey}:pick`), total)?.entry || null
@@ -12483,6 +12544,88 @@ function esc(s) {
   }[c]));
 }
 
+function formatCreatureSections(entry, themeId) {
+  const theme = ['journal', 'parchment', 'archive', 'minimal'].includes(themeId) ? themeId : 'journal';
+  const clean = value => String(value ?? '').replace(/<%[\s\S]*?%>/g, '');
+  const fields = Object.entries(entry?.fields || {})
+    .map(([name, value]) => [clean(name).trim(), clean(value).trimEnd()])
+    .filter(([name, value]) => name && name !== '生物分类' && value.trim());
+  const quote = '核心定义';
+  const basicFields = ['生命层级', '外形', '体型', '栖息地'];
+  const sections = [];
+  const heading = name => `<h3 class="aw-lore-lbl aw-creature-heading">${esc(name)}</h3>`;
+  const text = value => `<div class="aw-lore-txt">${esc(value.trim())}</div>`;
+
+  const definition = fields.find(([name]) => name === quote);
+  if (definition) {
+    sections.push(`<section class="aw-lore-quote" data-aw-creature-section="${quote}">${heading(quote)}${text(definition[1])}</section>`);
+  }
+  const basic = fields.filter(([name]) => basicFields.includes(name));
+  if (basic.length) {
+    const rows = basic.map(([name, value]) => `<div class="aw-creature-fact"><dt class="aw-lore-chip">${esc(name)}</dt><dd class="aw-lore-txt">${esc(value.trim())}</dd></div>`);
+    sections.push(`<dl class="aw-lore-meta aw-creature-basics" data-aw-creature-section="basics">${rows.join('')}</dl>`);
+  }
+
+  const renderItems = value => {
+    const lines = value.split(/\r?\n/);
+    const childIndent = Math.min(...lines.filter(line => line.trim() && /^[ \t]/.test(line))
+      .map(line => line.match(/^[ \t]+/)[0].length));
+    const items = [];
+    for (const line of lines) {
+      const content = line.trim();
+      const indent = line.length - line.trimStart().length;
+      const bullet = (indent === childIndent || indent === 0) && /^-\s+(.+)$/.exec(content);
+      const child = !bullet && indent === childIndent && /^([^:：]+?)\s*[:：]\s*(\S.*)$/.exec(content);
+      const previous = items.at(-1);
+      if (bullet) {
+        items.push({ kind: 'bullet', text: bullet[1] });
+      } else if (child) {
+        items.push({ kind: 'child', name: child[1], text: child[2] });
+      } else if (previous && (!content || indent > childIndent || previous.kind === 'prose')) {
+        previous.text += `\n${line}`;
+      } else if (content) {
+        items.push({ kind: 'prose', text: line });
+      }
+    }
+
+    const blocks = [];
+    let bullets = [];
+    const flushBullets = () => {
+      if (!bullets.length) return;
+      blocks.push(`<ul class="aw-creature-bullets">${bullets.join('')}</ul>`);
+      bullets = [];
+    };
+    for (const item of items) {
+      if (item.kind === 'bullet') {
+        bullets.push(`<li class="aw-lore-txt">${esc(item.text.trim())}</li>`);
+        continue;
+      }
+      flushBullets();
+      blocks.push(item.kind === 'child'
+        ? `<div class="aw-creature-child"><strong class="aw-lore-chip aw-creature-child-name">${esc(item.name)}</strong>${text(item.text)}</div>`
+        : text(item.text));
+    }
+    flushBullets();
+    return blocks.join('');
+  };
+
+  for (const [name, value] of fields) {
+    if (name === quote || basicFields.includes(name)) continue;
+    sections.push(`<section class="aw-lore-sec" data-aw-creature-section="${esc(name)}">${heading(name)}<div class="aw-creature-items">${renderItems(value)}</div></section>`);
+  }
+  if (!sections.length) {
+    const body = entry?.category === '事件总纲'
+      ? clean(entry.body).replace(/<!--\s*SYSTEM_COMMAND_START\s*-->[\s\S]*?<!--\s*SYSTEM_COMMAND_END\s*-->/g, '').trim()
+      : '';
+    const fallback = body || clean(entry?.summary).trim() || '暂无详细记述。';
+    sections.push(`<div class="aw-lore-para">${esc(fallback)}</div>`);
+  }
+  if (theme === 'parchment') {
+    sections.unshift('<div class="aw-lore-scroll-div" aria-hidden="true">══ ✦ ══</div>');
+  }
+  return `<div class="aw-creature-dossier" data-aw-creature-theme="${theme}">${sections.join('')}</div>`;
+}
+
 function createMapUiController(host, options) {
   const opts = options || {};
   const UI = {
@@ -12526,7 +12669,7 @@ function createMapUiController(host, options) {
     hudEditor: null,
     codexOpen: false,
     codexDomain: 'weather',
-    creatureCodex: { category: 'all', level: 'all', status: 'all', search: '', selected: '' },
+    creatureCodex: { category: 'all', level: 'all', status: 'all', search: '', selected: '', explore: false, radarOpen: false },
     codexBrowseAll: false,
     codexFilterStatus: 'all', // 'all' | 'here' | 'unlocked' | 'chased' | 'blacklisted' | 'muted'
     codexFilterTier: 'all',
@@ -13554,6 +13697,29 @@ function createMapUiController(host, options) {
       .aw-lore-lbl { font-size: 10.5px; font-weight: 800; letter-spacing: 0.4px; color: var(--theme-primary-bg, #8b3a2b); margin-bottom: 3px; }
       .aw-lore-txt { white-space: pre-wrap; }
       .aw-lore-para { white-space: pre-wrap; line-height: 1.7; font-size: 11.5px; margin-top: 6px; }
+      .aw-creature-dossier { overflow-wrap: anywhere; }
+      .aw-creature-heading { margin: 0 0 5px; font-style: normal; }
+      .aw-lore-meta.aw-creature-basics {
+        display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
+        align-items: start; gap: 6px 12px; margin-bottom: 0;
+      }
+      .aw-creature-fact dd { margin: 2px 0 0; }
+      .aw-creature-items { display: grid; gap: 5px; }
+      .aw-creature-bullets { display: grid; gap: 3px; margin: 0; padding-inline-start: 18px; }
+      .aw-creature-bullets li::marker { color: var(--theme-primary-bg, #8b3a2b); }
+      .aw-creature-child {
+        padding: 5px 7px; border-radius: 6px;
+        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 25%, transparent);
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.08)) 70%, transparent);
+      }
+      .aw-creature-child-name { margin: 0 0 2px; }
+      [data-aw-creature-theme="archive"] .aw-creature-fact {
+        padding-bottom: 4px;
+        border-bottom: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 28%, transparent);
+      }
+      [data-aw-creature-theme="minimal"] :is(.aw-lore-sec, .aw-lore-meta, .aw-creature-child) {
+        background: none; border: 0; padding-inline: 0;
+      }
       .aw-codex-themes { display: inline-flex; align-items: center; gap: 3px; flex-wrap: wrap; }
       .aw-codex-pop-wrap { position: relative; display: inline-flex; align-items: center; }
       .aw-codex-pop-menu {
@@ -16684,6 +16850,36 @@ function createMapUiController(host, options) {
     return `本区概率 ${pct > 0 && pct < 0.01 ? '<0.01' : Number(pct.toFixed(2))}%`;
   }
 
+  function formatCreatureRadar(row, open) {
+    if (!row) return '';
+    const { axes, tips, fit } = describeCreatureRadar(row);
+    const point = (index, fraction) => {
+      const angle = index * 2 * Math.PI / axes.length - Math.PI / 2;
+      return `${(80 + Math.cos(angle) * 54 * fraction).toFixed(1)},${(80 + Math.sin(angle) * 54 * fraction).toFixed(1)}`;
+    };
+    const polygon = (fraction, attrs) => `<polygon ${attrs} points="${axes.map((axis, index) => point(index, typeof fraction === 'number' ? fraction : axis.fit / 100)).join(' ')}"/>`;
+    const number = value => Number(value.toPrecision(4));
+    const { geographyWeight, activityWeight, threatWeight, rarityWeight } = row.factors;
+    return `<button type="button" class="aw-radar-toggle" data-aw-creature-radar-toggle="1" aria-expanded="${open}">
+      <span><b>◎ 生物雷达</b> · ${esc(row.environment.regionName)} · ${esc(creatureProbabilityLabel(row))} · 生态契合 ${fit}%</span>
+      <span>展开生态演算 ${open ? '▾' : '▸'}</span>
+    </button>${open ? `<div class="aw-radar-panel aw-radar-panel--${esc(UI.codexTheme)}" data-aw-creature-radar-panel>
+      <div class="aw-radar-formula">P = 池门控 × (栖息地权 × 活跃度权 × 威胁权 × 稀缺权 × 池调度乘子) ÷ 总权重<br>
+        ${row.gate && row.totalWeight ? `${Math.round(row.gate * 100)}% × (${[geographyWeight, activityWeight, threatWeight, rarityWeight, row.poolMultiplier].map(number).join(' × ')}) ÷ ${number(row.totalWeight)} ≈ ${esc(creatureProbabilityLabel(row))}` : '0% · 当前无有效抽样池'}</div>
+      <div class="aw-radar-grid">
+        <svg viewBox="0 0 160 160" width="145" height="145" role="img" aria-label="温度、水汽、魔力、昼夜、地貌契合雷达图" style="color:var(--theme-text-primary,#675748)">
+          ${[0.25, 0.5, 0.75, 1].map(scale => polygon(scale, 'fill="none" stroke="currentColor" stroke-opacity=".22"')).join('')}
+          ${axes.map((axis, index) => `<line x1="80" y1="80" x2="${point(index, 1).split(',')[0]}" y2="${point(index, 1).split(',')[1]}" stroke="currentColor" opacity=".22"/>`).join('')}
+          ${polygon(null, 'fill="currentColor" fill-opacity=".19" stroke="currentColor" stroke-width="1.5"')}
+          ${axes.map((axis, index) => { const [x,y] = point(index, 1.22).split(','); return `<text x="${x}" y="${y}" text-anchor="middle" dominant-baseline="middle" font-size="9" fill="currentColor">${axis.label}</text>`; }).join('')}
+        </svg>
+        <div>${axes.map(axis => `<div class="aw-radar-ax"><b>${axis.label}契合 ${axis.fit}%</b> · 当前 ${esc(axis.current)} · 偏好 ${esc(axis.preference)}</div>`).join('')}
+          <div class="aw-radar-ax">活跃度 ${row.activity} · 威胁度 ${row.threat} · 稀缺度 ${row.rarity} · 天气 ${esc(row.environment.weather || '待演算')} ${row.weatherAdjustment >= 0 ? '+' : ''}${row.weatherAdjustment}</div>
+          <div class="aw-radar-ax">池乘子 ${number(row.poolMultiplier)} · 调度 ×${row.policyMultiplier} · 近期避让 ×${row.historyMultiplier}</div></div>
+      </div><b>如何提高遇见概率</b><ul class="aw-radar-tips">${tips.map(tip => `<li>${esc(tip)}</li>`).join('')}</ul>
+    </div>` : ''}`;
+  }
+
   function renderCreatureCodex(shell, state, domainChanged) {
     const { headDiv, filtersDiv, filterBtnsSpan, searchInp, bodyDiv } = shell;
     const view = UI.creatureCodex;
@@ -16692,13 +16888,12 @@ function createMapUiController(host, options) {
     const modes = state.poolModes || {};
     const mutedIds = new Set(state.mutedIds || []);
     const rows = new Map((state.rows || []).map(row => [row.entry.codexId, row]));
-    // Group editions of the same source expansion under its bestiary category.
-    const group = entry => entry.category.replace(/[IVX]+$/, '');
-    const groupNames = { 元素拓展: '元素生物', 异种拓展: '异种', 亚龙拓展: '亚龙', 死灵拓展: '死灵', 神兽拓展: '神兽', 魔兽拓展: '魔兽' };
-    const groupLabel = category => groupNames[category] || category;
-    const categories = Array.from(new Set(entries.map(group)));
+    const categories = ['自然', '元素', '亚龙', '不死', '异种', '传说级', '事件总纲'];
+    const badge = entry => ({ 传说级: '传说', 事件总纲: '总纲' })[entry.category] || entry.category;
+    const hidden = entry => view.explore && !unlocked[entry.codexId];
+    const pickKeys = new Map(entries.map((entry, index) => [entry, hidden(entry) ? `unknown-${index}` : entry.codexId]));
     const collected = entries.filter(entry => Boolean(unlocked[entry.codexId])).length;
-    const setupKey = JSON.stringify([categories, view.category, view.level, view.status, state.enabled, collected, entries.length]);
+    const setupKey = JSON.stringify([categories, view.category, view.level, view.status, state.enabled, collected, entries.length, view.explore]);
     if (domainChanged || shell.creatureSetupKey !== setupKey) {
       shell.creatureSetupKey = setupKey;
       headDiv.innerHTML = `<div class="aw-card-title">阿斯塔利亚生物图鉴 <span class="aw-tag-pill">已收录 ${collected}/${entries.length}</span>${state.enabled ? '' : ' <span class="aw-tag-pill">Demo 已关闭</span>'}</div>
@@ -16713,9 +16908,15 @@ function createMapUiController(host, options) {
         `<option value="${esc(value)}"${view[key] === value ? ' selected' : ''}>${esc(text)}</option>`).join('')}</select></label>`;
       filterBtnsSpan.innerHTML = `<button type="button" class="aw-chip aw-chip--on" aria-pressed="true">魔物</button>
         <button type="button" class="aw-chip" disabled title="普通生态子区尚无条目">普通生态</button>
-        ${filter('category', '大类', [['all', '全部'], ...categories.map(category => [category, groupLabel(category)])])}
+        <button type="button" class="aw-chip${view.explore ? ' aw-chip--on' : ''}" data-aw-creature-explore="1" aria-pressed="${view.explore}">${view.explore ? '探索模式' : '全览'}</button>
+        ${filter('category', '大类', [['all', '全部'], ...categories.map(category => [category, category])])}
         ${filter('level', '生命层级', [['all', '全部'], ...[1, 2, 3, 4, 5, 6].map(level => [String(level), `${level} 级`])])}
         ${filter('status', '收录状态', [['all', '全部'], ['unlocked', '已收录'], ['locked', '未收录']])}`;
+      filterBtnsSpan.querySelector('[data-aw-creature-explore]').onclick = () => {
+        view.explore = !view.explore;
+        view.search = '';
+        renderCodexModal(true);
+      };
       filterBtnsSpan.querySelectorAll('[data-aw-creature-filter]').forEach(select => {
         select.onchange = () => {
           view[select.getAttribute('data-aw-creature-filter')] = select.value;
@@ -16728,21 +16929,24 @@ function createMapUiController(host, options) {
     if (!shell.isComposing() && searchInp.value !== view.search) searchInp.value = view.search;
     bodyDiv.setAttribute('class', 'aw-codex-body');
 
-    const cleanLore = value => String(value || '').replace(/<%[\s\S]*?%>/g, '').trim();
     const needle = view.search.trim().toLowerCase();
     const filtered = entries.filter(entry => {
-      if (view.category !== 'all' && group(entry) !== view.category) return false;
+      if (view.category !== 'all' && entry.category !== view.category) return false;
       if (view.level !== 'all' && !entry.lifeLevels.includes(Number(view.level))) return false;
       if (view.status !== 'all' && Boolean(unlocked[entry.codexId]) !== (view.status === 'unlocked')) return false;
-      return !needle || `${entry.name} ${groupLabel(group(entry))} ${entry.category} ${cleanLore(entry.body)}`.toLowerCase().includes(needle);
+      return !needle || (hidden(entry) ? entry.category : `${entry.name} ${entry.category} ${entry.body}`).toLowerCase().includes(needle);
     });
-    filtered.sort((a, b) => (rows.get(b.codexId)?.probability || 0) - (rows.get(a.codexId)?.probability || 0) || a.name.localeCompare(b.name, 'zh'));
+    filtered.sort((a, b) => (rows.get(b.codexId)?.probability || 0) - (rows.get(a.codexId)?.probability || 0)
+      || (hidden(a) || hidden(b) ? 0 : a.name.localeCompare(b.name, 'zh')));
     const selected = filtered.find(entry => entry.codexId === view.selected || entry.name === view.selected) || filtered[0];
     view.selected = selected?.codexId || '';
-    const tierLabel = entry => entry.lifeLevel.text || '层级未标注';
+    const tierLabel = entry => {
+      const { min, max } = entry.lifeLevel;
+      return min == null ? '层级未标注' : min === max ? `第${min}层级` : `第${min}–${max}层级`;
+    };
     const statusLabel = entry => unlocked[entry.codexId] ? '已收录' : '未收录';
-    const listHtml = filtered.map(entry => `<button type="button" class="aw-codex-item${entry === selected ? ' aw-codex-item--sel' : ''}" data-aw-creature-pick="${esc(entry.codexId)}">
-        <span style="flex:1;min-width:0"><b>${esc(entry.name)}</b><br><span class="aw-note-muted">${esc(groupLabel(group(entry)))} · ${esc(tierLabel(entry))} · ${statusLabel(entry)}</span></span>
+    const listHtml = filtered.map(entry => `<button type="button" class="aw-codex-item${entry === selected ? ' aw-codex-item--sel' : ''}" data-aw-creature-pick="${esc(pickKeys.get(entry))}">
+        <span style="flex:1;min-width:0"><b>${hidden(entry) ? '???' : esc(entry.name)}</b> <span class="aw-note-muted">[${esc(badge(entry))}] · ${esc(tierLabel(entry))}</span></span>
         <span class="aw-tag-pill">${esc(creatureProbabilityLabel(rows.get(entry.codexId)))}</span>
       </button>`).join('');
     let detailHtml = '<div class="aw-note-muted">当前筛选条件下暂无魔物条目。</div>';
@@ -16758,16 +16962,18 @@ function createMapUiController(host, options) {
       const controls = weights || muteToggle
         ? `<span class="aw-weight-seg" data-aw-weight-ctrl="1" aria-label="生物随机池">${weights}${weights && muteToggle ? '<span class="aw-seg-div"></span>' : ''}${muteToggle}</span>` : '';
       const metric = (label, value) => value == null ? '' : `<span class="aw-tag-pill">${label} ${esc(typeof value === 'number' ? Number(value.toFixed(2)) : value)}</span>`;
-      detailHtml = `<div class="aw-card-title">${esc(selected.name)}</div>
-        <div class="aw-chip-row"><span class="aw-tag-pill">${esc(groupLabel(group(selected)))}</span><span class="aw-tag-pill">${esc(tierLabel(selected))}</span><span class="aw-tag-pill">${statusLabel(selected)}</span>${controls}</div>
+      const concealed = hidden(selected);
+      detailHtml = `<div class="aw-card-title">${concealed ? '???' : esc(selected.name)}</div>
+        ${formatCreatureRadar(row, view.radarOpen)}
+        <div class="aw-chip-row"><span class="aw-tag-pill">${esc(selected.category)}</span><span class="aw-tag-pill">${esc(tierLabel(selected))}</span><span class="aw-tag-pill">${statusLabel(selected)}</span>${controls}</div>
         <div class="aw-lore-meta"><div class="aw-chip-row"><span class="aw-tag-pill">${esc(creatureProbabilityLabel(row))}</span>${metric('活跃度', row?.activity)}${metric('威胁', row?.threat)}${metric('稀缺度', row?.rarity)}</div>
           <div class="aw-chip-row">${(row?.labels || []).map(label => metric('', label)).join('')}</div>
         </div>
-        ${formatLoreSections(cleanLore(selected.body), selected.name, cleanLore(selected.summary), UI.codexTheme)}`;
+        ${concealed ? '' : formatCreatureSections(selected, UI.codexTheme)}`;
     }
 
     const html = `<div class="aw-codex-list">${listHtml}</div><div class="aw-codex-reader aw-codex-reader--${esc(UI.codexTheme)}">${detailHtml}</div>`;
-    const filterKey = JSON.stringify([view.category, view.level, view.status, view.search]);
+    const filterKey = JSON.stringify([view.category, view.level, view.status, view.search, view.explore]);
     if (!domainChanged && shell.creatureBodyHtml === html && shell.creatureFilterKey === filterKey) return;
     const keepList = !domainChanged && shell.creatureFilterKey === filterKey;
     const keepReader = !domainChanged && shell.creatureSelected === view.selected;
@@ -16782,10 +16988,17 @@ function createMapUiController(host, options) {
     bodyDiv.querySelectorAll('[data-aw-creature-pick]').forEach(button => {
       button.onclick = ev => {
         ev.stopPropagation();
-        view.selected = button.getAttribute('data-aw-creature-pick');
+        const key = button.getAttribute('data-aw-creature-pick');
+        view.selected = filtered.find(entry => pickKeys.get(entry) === key)?.codexId || '';
         renderCodexModal(true);
       };
     });
+    const radarToggle = bodyDiv.querySelector('[data-aw-creature-radar-toggle]');
+    if (radarToggle) radarToggle.onclick = () => {
+      view.radarOpen = !view.radarOpen;
+      renderCodexModal(true);
+      bodyDiv.querySelector('[data-aw-creature-radar-toggle]')?.focus?.({ preventScroll: true });
+    };
     const poolButtons = bodyDiv.querySelectorAll('[data-aw-creature-pool]');
     poolButtons.forEach(button => {
       button.onclick = async ev => {
@@ -17903,7 +18116,7 @@ function createMapUiController(host, options) {
     const name = String(termName || '');
     UI.codexDomain = domain === 'creature' && typeof opts.getCreatureState === 'function' ? 'creature' : 'weather';
     if (UI.codexDomain === 'creature') {
-      UI.creatureCodex = { category: 'all', level: 'all', status: 'all', search: '', selected: name };
+      Object.assign(UI.creatureCodex, { category: 'all', level: 'all', status: 'all', search: '', selected: name });
     } else {
       UI.codexSelectedName = name;
     }
