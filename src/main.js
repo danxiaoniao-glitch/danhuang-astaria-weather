@@ -175,6 +175,7 @@ async function fetchAndRunCdnBundle(host, cfg, opts) {
     }
   }
 
+  logTextFloatDebug('CDN fetch', { status: 'starting', repo, targetRef: normalizeCdnRef(rawVer), candidateCount: tryUrls.length });
   let lastErr = '';
   let fetchedCode = '';
   let fetchedFrom = '';
@@ -214,6 +215,7 @@ async function fetchAndRunCdnBundle(host, cfg, opts) {
   }
 
   if (!fetchedCode) {
+    logTextFloatDebug('CDN fetch', { status: 'failed', lastError: lastErr });
     return { ok: false, reason: 'fetch_failed', message: `CDN 节点拉取失败（${lastErr || '请检查仓库名与版本标签'} · ${repo}@${normalizeCdnRef(rawVer)}）` };
   }
 
@@ -231,19 +233,23 @@ async function fetchAndRunCdnBundle(host, cfg, opts) {
     if (typeof TOP.__astariaWeatherTeardown === 'function') {
       try { TOP.__astariaWeatherTeardown(); } catch (e) { /* ignore */ }
     }
+    logTextFloatDebug('CDN execute', { status: 'starting', url: fetchedFrom, targetRef: TOP.__ASTARIA_CDN_BOOT_GUARD__ });
     const blob = new Blob([fetchedCode], { type: 'application/javascript;charset=utf-8' });
     const moduleUrl = URL.createObjectURL(blob);
     try {
       await import(moduleUrl);
     } catch (impErr) {
       // Fallback for WebViews whose CSP restricts blob: module imports
+      logTextFloatDebug('CDN execute', { status: 'blob_import_failed_try_eval', error: impErr?.message });
       (0, eval)(fetchedCode);
     } finally {
       try { URL.revokeObjectURL(moduleUrl); } catch (e) { /* ignore */ }
     }
+    logTextFloatDebug('CDN execute', { status: 'remote_script_executed', url: fetchedFrom });
     return { ok: true, url: fetchedFrom, message: `已从 jsDelivr 热更载入 ${normalizeCdnRef(cfg && cfg.targetVersion)}，无需重导脚本` };
   } catch (e) {
     TOP.__ASTARIA_CDN_BOOT_GUARD__ = '';
+    logTextFloatDebug('CDN execute', { status: 'failed', url: fetchedFrom, error: e?.message });
     return { ok: false, reason: 'exec_failed', message: `脚本执行失败：${(e && e.message) || '未知错误'}` };
   }
 }
@@ -376,20 +382,33 @@ function getHostTop(rawHost) {
   return rawHost;
 }
 
+function logTextFloatDebug(stage, details) {
+  try { console.log('[AstariaWeather][TF-DBG]', stage, details); } catch (e) { /* Diagnostics only. */ }
+}
+
 function createResolvedHost(rawHost, topWin = getHostTop(rawHost)) {
-  return new Proxy({}, {
+  function resolveApi(key) {
+    const isFunction = HOST_API_FUNCTIONS.has(key);
+    const scopes = topWin === rawHost ? [[rawHost, 'rawHost']] : [[rawHost, 'rawHost'], [topWin, 'top']];
+    for (const [scope, source] of scopes) {
+      const direct = readHostProp(scope, key);
+      if (isFunction ? typeof direct === 'function' : direct != null) {
+        return { value: direct, owner: scope, source };
+      }
+      const helper = readHostProp(scope, 'TavernHelper');
+      const nested = readHostProp(helper, key);
+      if (isFunction ? typeof nested === 'function' : nested != null) {
+        return { value: nested, owner: helper, source: `${source}.TavernHelper` };
+      }
+    }
+    return { source: 'missing' };
+  }
+
+  const apiHost = new Proxy({}, {
     get(_target, key) {
-      const isApiFunction = HOST_API_FUNCTIONS.has(key);
-      if (isApiFunction || HOST_API_OBJECTS.has(key)) {
-        const hosts = topWin === rawHost ? [rawHost] : [rawHost, topWin];
-        for (const scope of hosts) {
-          for (const owner of [scope, readHostProp(scope, 'TavernHelper')]) {
-            const value = readHostProp(owner, key);
-            if (isApiFunction && typeof value === 'function') return value.bind(owner);
-            if (!isApiFunction && value != null) return value;
-          }
-        }
-        return undefined;
+      if (HOST_API_FUNCTIONS.has(key) || HOST_API_OBJECTS.has(key)) {
+        const { value, owner } = resolveApi(key);
+        return HOST_API_FUNCTIONS.has(key) && typeof value === 'function' ? value.bind(owner) : value;
       }
       if (key === 'top') return topWin;
       const value = readHostProp(rawHost, key);
@@ -403,12 +422,27 @@ function createResolvedHost(rawHost, topWin = getHostTop(rawHost)) {
       return Reflect.set(rawHost, key, value);
     }
   });
+  return {
+    apiHost,
+    getApiSources: () => Object.fromEntries(
+      [...HOST_API_FUNCTIONS, ...HOST_API_OBJECTS].map(key => [key, resolveApi(key).source])
+    )
+  };
 }
 
 function bootAstariaWeather(host) {
   const rawHost = host || (typeof globalThis !== 'undefined' ? globalThis : {});
   const TOP = getHostTop(rawHost);
-  const h = createResolvedHost(rawHost, TOP);
+  const { apiHost: h, getApiSources } = createResolvedHost(rawHost, TOP);
+  const executionWindow = typeof window === 'undefined' ? rawHost : window;
+  const executionTop = readHostProp(executionWindow, 'top');
+  logTextFloatDebug('bootAstariaWeather', {
+    href: readHostProp(readHostProp(executionWindow, 'location'), 'href') ?? null,
+    isTopWindow: executionWindow === executionTop,
+    scriptVersion: SCRIPT_VERSION,
+    buildToken: typeof ASTARIA_BUILD_TOKEN === 'undefined' ? null : ASTARIA_BUILD_TOKEN,
+    apiSources: getApiSources()
+  });
   TOP.__astariaBootWithHost = bootAstariaWeather;
   const instanceToken = {};
 
@@ -431,6 +465,24 @@ function bootAstariaWeather(host) {
     busy: false,
     queuedSync: null
   };
+  let worldbookReport = null;
+  let lastWorldbookLog = '';
+  let cdnReport = null;
+  let textFloatStartStatus = 'pending';
+  publishDiagnostics();
+
+  function reportWorldbooks(report) {
+    worldbookReport = report;
+    const signature = JSON.stringify(report);
+    if (signature === lastWorldbookLog) return;
+    lastWorldbookLog = signature;
+    logTextFloatDebug('scanActiveWorldbooks', report);
+  }
+
+  function reportCdn(report) {
+    cdnReport = report;
+    logTextFloatDebug('CDN', report);
+  }
 
   TOP.__astariaWeatherTeardown = () => {
     try {
@@ -550,7 +602,7 @@ function bootAstariaWeather(host) {
     const now = Date.now();
     if (!force && STATE.lastScanAt && now - STATE.lastScanAt < 8000) return STATE.catalog;
     try {
-      STATE.catalog = await scanActiveWorldbooks(h);
+      STATE.catalog = await scanActiveWorldbooks(h, reportWorldbooks);
       STATE.lastScanAt = now;
     } catch (e) { /* keep previous */ }
     return STATE.catalog;
@@ -788,9 +840,18 @@ function bootAstariaWeather(host) {
 
     try { startMap(); } catch (e) { log('初始化 uiCtrl.start 失败：', e); }
     try { startMemo(); } catch (e) { log('初始化 memoBookCtrl.start 失败：', e); }
-    try { startTextFloat(); } catch (e) { log('初始化 textFloatCtrl.start 失败：', e); }
+    textFloatStartStatus = 'starting';
+    logTextFloatDebug('textFloatCtrl.start', { status: textFloatStartStatus });
+    try {
+      startTextFloat();
+      textFloatStartStatus = STATE.textFloatCtrl?.TF.doc ? 'started_with_document' : 'started_waiting_for_document';
+      logTextFloatDebug('textFloatCtrl.start', { status: textFloatStartStatus });
+    } catch (e) {
+      textFloatStartStatus = 'failed';
+      logTextFloatDebug('textFloatCtrl.start', { status: textFloatStartStatus, error: e?.message });
+      log('初始化 textFloatCtrl.start 失败：', e);
+    }
     STATE.booted = true;
-    publishDiagnostics();
 
     const editionLabel = (typeof ASTARIA_EDITION !== 'undefined' && ASTARIA_EDITION === 'dev') ? ' [开发版]' : '';
     log(`阿斯塔利亚 · 世界天象预报${editionLabel} v${SCRIPT_VERSION}（作者：蛋黄鸟派）已启动，已扫描启用天象条目：` + STATE.catalog.enabled.length);
@@ -1017,6 +1078,11 @@ function bootAstariaWeather(host) {
     try {
       TOP.__astariaWeatherDiag = () => ({
         version: SCRIPT_VERSION,
+        apiSources: getApiSources(),
+        worldbookScan: worldbookReport,
+        cdn: cdnReport,
+        textFloatStartStatus,
+        textFloatDebug: STATE.textFloatCtrl?.getDebugReport?.() ?? null,
         loreEntriesTotal: STATE.catalog.all.length,
         loreEntriesEnabled: STATE.catalog.enabled.length,
         modTextFloat: STATE.uiCtrl?.UI.modTextFloat ?? true,
@@ -1038,19 +1104,31 @@ function bootAstariaWeather(host) {
     if (TOP.__astariaActiveToken !== instanceToken) return;
     if (typeof h.getVariables !== 'function') {
       if (retries > 0) return setTimeout(() => waitEnv(retries - 1), 400);
+      logTextFloatDebug('waitEnv', { status: 'missing_getVariables', apiSources: getApiSources() });
       log('getVariables 不可用：请在酒馆助手环境中启用本脚本');
       return;
     }
     const cdnCfg = loadCdnConfig(h);
     const wantRef = normalizeCdnRef(cdnCfg.targetVersion);
     const curRef = normalizeCdnRef(SCRIPT_VERSION);
-    if (cdnCfg.enabled && cdnCfg.repo && wantRef !== curRef && TOP.__ASTARIA_CDN_BOOT_GUARD__ !== wantRef) {
+    const guard = TOP.__ASTARIA_CDN_BOOT_GUARD__ || '';
+    const decision = !cdnCfg.enabled ? 'disabled' : !cdnCfg.repo ? 'missing_repo'
+      : wantRef === curRef ? 'same_version' : guard === wantRef ? 'already_loading_target' : 'attempt_remote_takeover';
+    const check = { enabled: cdnCfg.enabled, repo: cdnCfg.repo, targetRef: wantRef, localRef: curRef, guard, decision };
+    reportCdn({ ...check, status: 'checked' });
+    if (decision === 'attempt_remote_takeover') {
       fetchAndRunCdnBundle(h, cdnCfg).then(res => {
-        if (!res || !res.ok) {
+        if (res?.ok) {
+          reportCdn({ ...check, status: 'remote_script_executed', url: res.url });
+        } else {
+          reportCdn({ ...check, status: 'fallback_to_local', reason: res?.reason, message: res?.message });
           log('云端版本热更回退内置版：', res && res.message);
           init();
         }
-      }).catch(() => init());
+      }).catch(e => {
+        reportCdn({ ...check, status: 'fallback_to_local', message: e?.message });
+        init();
+      });
       return;
     }
     init();

@@ -1572,17 +1572,32 @@ async function checkTextFloatAndMap(rawPlayer) {
   });
 }
 
-function makeFloatBootFixture({ inline = false, failInitialSync = false } = {}) {
+function makeFloatBootFixture({ inline = false, failInitialSync = false, reasoning = false } = {}) {
   const { tfDoc } = makeTextFloatDocument();
   const chat = tfDoc.createElement('div');
   chat.setAttribute('id', 'chat');
   const message = tfDoc.createElement('div');
-  message.setAttribute('class', 'mes');
+  message.setAttribute('class', reasoning ? 'mes reasoning last_mes last_swipe active-message' : 'mes');
   message.setAttribute('is_user', 'false');
   const body = tfDoc.createElement('div');
   body.setAttribute('class', 'mes_text');
   let strong = null;
-  if (inline) {
+  let prose = null;
+  let thoughts = null;
+  if (reasoning) {
+    prose = tfDoc.createElement('p');
+    prose.setAttribute('class', 'gametxt-prose');
+    const quote = tfDoc.createElement('q');
+    quote.textContent = '『魔力涨潮』';
+    prose.appendChild(quote);
+    thoughts = tfDoc.createElement('div');
+    thoughts.setAttribute('class', 'mes_reasoning');
+    const thoughtQuote = tfDoc.createElement('q');
+    thoughtQuote.textContent = '『彩影之夜』';
+    thoughts.appendChild(thoughtQuote);
+    body.appendChild(prose);
+    body.appendChild(thoughts);
+  } else if (inline) {
     strong = tfDoc.createElement('strong');
     strong.textContent = '魔力涨潮';
     body.appendChild(tfDoc.createTextNode('『'));
@@ -1591,7 +1606,14 @@ function makeFloatBootFixture({ inline = false, failInitialSync = false } = {}) 
   } else {
     body.textContent = '『魔力涨潮』';
   }
-  message.appendChild(body);
+  if (reasoning) {
+    const block = tfDoc.createElement('div');
+    block.setAttribute('class', 'mes_block');
+    block.appendChild(body);
+    message.appendChild(block);
+  } else {
+    message.appendChild(body);
+  }
   chat.appendChild(message);
   tfDoc.body.appendChild(chat);
 
@@ -1633,7 +1655,7 @@ function makeFloatBootFixture({ inline = false, failInitialSync = false } = {}) 
     localStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, String(value)) },
     TavernHelper: api
   };
-  return { host, body, strong, listeners, didSyncFail: () => syncFailed };
+  return { host, body, strong, prose, thoughts, listeners, didSyncFail: () => syncFailed };
 }
 
 async function withFloatBoot(options, verify) {
@@ -1667,8 +1689,15 @@ test('v1.5.5: TavernHelper-only host scans 103 enabled lore entries and highligh
   assert.strictEqual(diag.modTextFloat, true);
   assert.strictEqual(diag.weatherBracket, '『』');
   assert.strictEqual(diag.textFloatDocFound, true);
+  assert.strictEqual(diag.apiSources.getWorldbook, 'rawHost.TavernHelper');
+  assert.strictEqual(diag.worldbookScan.enabledCount, 103);
+  assert.strictEqual(diag.cdn.decision, 'disabled');
+  assert.strictEqual(diag.textFloatStartStatus, 'started_with_document');
+  assert.strictEqual(diag.textFloatDebug.scan.matcherNamesCount, 103);
   assert.strictEqual(typeof listeners.get('fixture_message_edited'), 'function');
   clickManaTide(body, host.document);
+  assert.strictEqual(host.__astariaWeatherDiag().textFloatDebug.click.term, '魔力涨潮');
+  assert.strictEqual(host.__astariaWeatherDiag().textFloatDebug.click.display, 'block');
 }));
 
 test('v1.5.5: Initial sync rejection leaves text float usable', () => withFloatBoot({ failInitialSync: true }, ({ host, body, didSyncFail }) => {
@@ -1689,6 +1718,13 @@ test('v1.5.5: Master module toggle restores the same highlight immediately after
   assert.strictEqual(body.textContent, '『魔力涨潮』');
   toggle();
   clickManaTide(body, host.document);
+}));
+
+test('v1.5.5: The reasoning message state leaves prose scannable and keeps inner reasoning skipped', () => withFloatBoot({ reasoning: true }, ({ host, prose, thoughts }) => {
+  const term = clickManaTide(prose, host.document);
+  assert.strictEqual(term.parentNode.tagName.toUpperCase(), 'Q');
+  assert.strictEqual(thoughts.textContent, '『彩影之夜』');
+  assert.strictEqual(thoughts.querySelectorAll('.aw-lore-term').length, 0);
 }));
 
 test('v1.5.5: Bracketed lore spanning inline DOM nodes preserves markup and opens popover', () => withFloatBoot({ inline: true }, ({ host, body, strong }) => {

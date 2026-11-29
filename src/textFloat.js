@@ -6,6 +6,12 @@ const { findBracketedLoreTerms, parseBracketPair, DEFAULT_WEATHER_BRACKET } = re
 const { REGION_BY_ID } = require('./regions');
 
 const TF_STYLE_VER = '1.5.5';
+const TF_STYLE_ID = '__astaria_text_float_css__';
+const TF_DEBUG_PREFIX = '[AstariaWeather][TF-DBG]';
+const TF_DEBUG_INTERVAL = 4000;
+const TF_DEBUG_DOC_LIMIT = 30;
+const TF_DEBUG_SHADOW_LIMIT = 2000;
+const TF_DEBUG_TERMS = ['魔力涨潮', '彩影之夜'];
 const TF_PREFS_KEY = '__astaria_weather_tf_prefs__';
 const TF_THEME_CACHE_KEY = '__astaria_weather_theme_cache__';
 
@@ -133,10 +139,11 @@ function formatLoreJournalHtml(entry, themeId) {
   return h;
 }
 
-function isNodeSkipped(node) {
+function isNodeSkipped(node, stopRoot) {
   let cur = node;
   let guard = 0;
-  while (cur && guard++ < 24) {
+  // The message wrapper may carry a reasoning state class even when its prose should be scanned.
+  while (cur && cur !== stopRoot && guard++ < 24) {
     if (cur.nodeType === 1) {
       const tag = String(cur.tagName || '').toUpperCase();
       if (SKIP_TAGS.has(tag)) return true;
@@ -159,7 +166,7 @@ function collectTextNodes(root, doc) {
       const walker = doc.createTreeWalker(root, SHOW_TEXT, null);
       let n;
       while ((n = walker.nextNode())) {
-        if (n.nodeValue && n.nodeValue.trim() && !isNodeSkipped(n.parentNode || n.parentElement)) {
+        if (n.nodeValue && n.nodeValue.trim() && !isNodeSkipped(n.parentNode || n.parentElement, root)) {
           out.push(n);
         }
       }
@@ -172,7 +179,7 @@ function collectTextNodes(root, doc) {
       if (el.nodeValue && el.nodeValue.trim()) out.push(el);
       return;
     }
-    if (el.nodeType === 1 && isNodeSkipped(el)) return;
+    if (el !== root && el.nodeType === 1 && isNodeSkipped(el, root)) return;
     const ch = el.childNodes || el.children || [];
     for (let i = 0; i < ch.length; i++) walk(ch[i]);
   };
@@ -209,7 +216,7 @@ function scanInlineRuns(root, names, pair, choose) {
       text += node.nodeValue;
       nodes.push({ node, start, end: text.length });
     } else if (node.nodeType === 1) {
-      if (isNodeSkipped(node)) {
+      if (node !== root && isNodeSkipped(node, root)) {
         flush();
         return;
       }
@@ -226,10 +233,10 @@ function scanInlineRuns(root, names, pair, choose) {
 
 function ensureTextFloatStyles(doc) {
   if (!doc) return;
-  const prev = doc.getElementById('__astaria_text_float_css__');
-  if (prev && prev.getAttribute && prev.getAttribute('data-aw-tf-ver') === TF_STYLE_VER) return;
+  const prev = doc.getElementById(TF_STYLE_ID);
+  if (prev && prev.getAttribute && prev.getAttribute('data-aw-tf-ver') === TF_STYLE_VER) return 'reused';
   const st = prev || doc.createElement('style');
-  st.id = '__astaria_text_float_css__';
+  st.id = TF_STYLE_ID;
   if (typeof st.setAttribute === 'function') st.setAttribute('data-aw-tf-ver', TF_STYLE_VER);
   st.textContent = `
     .aw-lore-term {
@@ -531,6 +538,50 @@ function ensureTextFloatStyles(doc) {
     }
   `;
   if (!prev) (doc.head || doc.documentElement).appendChild(st);
+  return prev ? 'updated' : 'injected';
+}
+
+function debugDescribeElement(el) {
+  return el ? {
+    tag: String(el.tagName || '').slice(0, 80),
+    id: String(el.id || '').slice(0, 100),
+    class: String((typeof el.getAttribute === 'function' && el.getAttribute('class')) || '').slice(0, 160)
+  } : null;
+}
+
+function debugDocHref(doc) {
+  try { return String(doc.URL || (doc.location && doc.location.href) || '').slice(0, 512); }
+  catch (e) { return ''; }
+}
+
+function debugSelectorCount(scope, selector) {
+  if (!scope) return null;
+  try { return scope.querySelectorAll(selector).length; }
+  catch (e) { return null; }
+}
+
+function debugAlternativeStructures(doc) {
+  const selectors = ['[mesid]', '.mes', '.chat-message', '[role="log"]', 'iframe', 'iframe:not([src]), iframe[srcdoc]'];
+  const counts = Object.fromEntries(selectors.map(selector => [selector, debugSelectorCount(doc, selector)]));
+  const shadow = { visitedElements: 0, openRoots: 0, mesTextCount: 0, samples: [], truncated: false };
+  // Follow open roots and cap the walk independently of the size of the chat.
+  const pending = [];
+  let el = doc.documentElement;
+  while (el && shadow.visitedElements < TF_DEBUG_SHADOW_LIMIT) {
+    shadow.visitedElements++;
+    const root = el.shadowRoot;
+    if (root) {
+      const mesTextCount = debugSelectorCount(root, '.mes_text');
+      shadow.openRoots++;
+      shadow.mesTextCount += mesTextCount || 0;
+      if (shadow.samples.length < 5) shadow.samples.push({ host: debugDescribeElement(el), mesTextCount });
+    }
+    if (el.nextElementSibling) pending.push(el.nextElementSibling);
+    if (root && root.firstElementChild) pending.push(root.firstElementChild);
+    el = el.firstElementChild || pending.pop();
+  }
+  shadow.truncated = Boolean(el);
+  return { href: debugDocHref(doc), selectors: counts, shadow };
 }
 
 function openImageLightbox(doc, imageUrl, title, subtitle) {
@@ -618,6 +669,46 @@ function createTextFloatController(host, options) {
       fontSize: 15
     }
   };
+
+  const debug = { discovery: null, style: null, observer: null, scan: null, click: null };
+  let debugDiscoveryKey = '';
+  let debugHadTarget = false;
+  let debugMatcherVersion = 0;
+  let debugLastScanState = '';
+  let debugLastScanDetail = '';
+  let debugLastScanLogAt = 0;
+  let debugPopoverPosition = null;
+
+  function debugLog(event, value, level = 'debug') {
+    if (typeof console === 'undefined') return;
+    const log = console[level] || console.log;
+    if (typeof log === 'function') log.call(console, TF_DEBUG_PREFIX, event, value);
+  }
+
+  function getDebugReport() {
+    return JSON.parse(JSON.stringify(debug));
+  }
+
+  function ensureStyle(targetChanged = false) {
+    const doc = TF.doc;
+    const action = ensureTextFloatStyles(doc);
+    const style = doc.getElementById(TF_STYLE_ID);
+    const parent = style && (style.parentElement || style.parentNode);
+    const previous = debug.style;
+    const snapshot = {
+      id: TF_STYLE_ID,
+      version: TF_STYLE_VER,
+      href: debugDocHref(doc),
+      isSameAsScriptDoc: typeof document !== 'undefined' && doc === document,
+      parent: debugDescribeElement(parent),
+      inHead: Boolean(parent && parent === doc.head)
+    };
+    if (targetChanged || action !== 'reused' || !previous ||
+        Object.keys(snapshot).some(key => JSON.stringify(snapshot[key]) !== JSON.stringify(previous[key]))) {
+      debug.style = { ...snapshot, action };
+      debugLog('ensureStyle', debug.style);
+    }
+  }
 
   function getTfStorage() {
     try {
@@ -783,27 +874,75 @@ function createTextFloatController(host, options) {
   function findChatDoc() {
     const wins = [];
     const seen = new Set();
-    const pushW = (w) => { try { if (w && !seen.has(w)) { seen.add(w); wins.push(w); } } catch (e) { /* ignore */ } };
-    try { if (host.top) pushW(host.top); } catch (e) { /* ignore */ }
+    const skipped = new Set();
+    let readableDocCount = 0;
+    let found = null;
+    const documents = [];
+    const probeDocs = [];
+    const pushW = w => {
+      if (w && !seen.has(w)) {
+        seen.add(w);
+        wins.push(w);
+      }
+    };
+    try { if (host.top) pushW(host.top); } catch (e) { skipped.add(host); }
     pushW(host);
     for (let i = 0; i < wins.length && i < 30; i++) {
-      let fr = null;
-      try { fr = wins[i].frames; } catch (e) { continue; }
-      if (!fr) continue;
-      for (let k = 0; k < fr.length && k < 30; k++) pushW(fr[k]);
-    }
-    for (const w of wins) {
-      let d = null;
-      try { d = w.document; } catch (e) { continue; }
-      if (!d) continue;
+      const w = wins[i];
       try {
-        const chatEl = d.querySelector('#chat');
-        if (chatEl) return { doc: d, root: chatEl };
-        const mesEl = d.querySelector('.mes_text');
-        if (mesEl) return { doc: d, root: d.body || d.documentElement };
-      } catch (e) { /* ignore */ }
+        const fr = w.frames;
+        if (!fr) continue;
+        for (let k = 0; k < fr.length && k < 30; k++) pushW(fr[k]);
+      } catch (e) { skipped.add(w); }
     }
-    return null;
+    const scriptDoc = typeof document !== 'undefined' ? document : null;
+    let selectedDoc = null;
+    for (const w of wins) {
+      try {
+        const doc = w.document;
+        if (!doc) continue;
+        const chatEl = doc.querySelector('#chat');
+        const mesEl = !found && !chatEl && doc.querySelector('.mes_text');
+        readableDocCount++;
+        const isSelected = !found && Boolean(chatEl || mesEl);
+        const capture = documents.length < TF_DEBUG_DOC_LIMIT;
+        const info = capture || isSelected ? {
+          href: debugDocHref(doc),
+          hasChatEl: Boolean(chatEl),
+          mesTextCount: debugSelectorCount(doc, '.mes_text'),
+          isSameAsScriptDoc: doc === scriptDoc
+        } : null;
+        if (capture) documents.push(info);
+        if (probeDocs.length < 3 && !probeDocs.includes(doc)) probeDocs.push(doc);
+        if (isSelected) {
+          found = { doc, root: chatEl || doc.body || doc.documentElement };
+          selectedDoc = info;
+        }
+      } catch (e) { skipped.add(w); }
+    }
+    const snapshot = {
+      windowCount: wins.length,
+      skippedWindowCount: skipped.size,
+      readableDocCount,
+      omittedDocCount: readableDocCount - documents.length,
+      documents,
+      selectedDoc,
+      chatRoot: debugDescribeElement(found && found.root),
+      error: found ? null : '未能定位到任何 #chat 或 .mes_text'
+    };
+    if (!found) {
+      if (scriptDoc && !probeDocs.includes(scriptDoc)) probeDocs[2] = scriptDoc;
+      snapshot.alternatives = probeDocs.filter(Boolean).map(debugAlternativeStructures);
+    }
+    const key = JSON.stringify(snapshot);
+    const targetChanged = found && (!debugHadTarget || TF.doc !== found.doc || TF.chatRoot !== found.root);
+    if (targetChanged || (!found && debugDiscoveryKey !== key)) {
+      debugLog('findChatDoc', snapshot, found ? 'debug' : 'error');
+    }
+    debug.discovery = snapshot;
+    debugDiscoveryKey = key;
+    debugHadTarget = Boolean(found);
+    return found;
   }
 
   function buildCatalogMatcher() {
@@ -821,8 +960,9 @@ function createTextFloatController(host, options) {
     if (sig !== TF.lastCatSig) {
       TF.lastCatSig = sig;
       TF.compiledNames = names;
+      debugMatcherVersion++;
     }
-    return { cat, sig, names: TF.compiledNames, bracket };
+    return { cat, sig, names: TF.compiledNames, bracket, enabledCount: enabled.length };
   }
 
   function unwrapContainer(root) {
@@ -926,8 +1066,15 @@ function createTextFloatController(host, options) {
       top = Math.max(10, vh - popH - 10);
     }
 
-    pop.style.left = Math.round(left) + 'px';
-    pop.style.top = Math.round(top) + 'px';
+    const roundedLeft = Math.round(left);
+    const roundedTop = Math.round(top);
+    pop.style.left = roundedLeft + 'px';
+    pop.style.top = roundedTop + 'px';
+    debugPopoverPosition = {
+      left: roundedLeft,
+      top: roundedTop,
+      rect: { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height }
+    };
   }
 
   function positionMiniCodex(anchorEl) {
@@ -1231,7 +1378,7 @@ function createTextFloatController(host, options) {
       if (TF.miniCodex) TF.miniCodex.style.display = 'none';
       return;
     }
-    ensureTextFloatStyles(doc);
+    ensureStyle();
     const shell = ensureMiniCodexShell(doc);
     const mc = TF.miniCodex;
     syncThemeVarsTo(mc);
@@ -1374,16 +1521,30 @@ function createTextFloatController(host, options) {
     return true;
   }
 
-  function showPopoverForTerm(termEl, name) {
-    if (!isEnabled() || !TF.doc || !termEl || !name) return;
+  function findCatalogEntry(name) {
     const cat = typeof opts.getCatalog === 'function' ? opts.getCatalog() : null;
-    const entry = cat && cat.byName && cat.byName[name];
-    if (!entry || entry.disabled) return;
+    return cat && cat.byName && cat.byName[name];
+  }
+
+  function showPopoverForTerm(termEl, name, click) {
+    if (!isEnabled() || !TF.doc || !termEl || !name) {
+      if (click) click.reason = 'precondition';
+      return;
+    }
+    const entry = findCatalogEntry(name);
+    if (click) click.catalogHit = Boolean(entry);
+    if (!entry || entry.disabled) {
+      if (click) click.reason = entry ? 'entry-disabled' : 'entry-missing';
+      return;
+    }
 
     cancelCloseTimer();
-    ensureTextFloatStyles(TF.doc);
+    ensureStyle();
     const pop = ensurePopover();
-    if (!pop) return;
+    if (!pop) {
+      if (click) click.reason = 'popover-unavailable';
+      return;
+    }
     syncThemeVarsTo(pop);
     applySizeVars(pop, 'pop');
 
@@ -1417,6 +1578,7 @@ function createTextFloatController(host, options) {
     TF.activeTermEl = termEl;
     TF.activeName = name;
     positionPopover(termEl);
+    if (click) click.reason = 'shown';
 
     const popGrip = pop.querySelector('[data-aw-tf-resize="pop"]');
     if (popGrip) wireCornerResize(popGrip, pop, 'pop');
@@ -1456,27 +1618,55 @@ function createTextFloatController(host, options) {
     }
   }
 
-  function highlightMesText(mesText, matcher) {
-    if (!mesText || !matcher.names || !matcher.names.length || !TF.doc) return;
+  function highlightMesText(mesText, matcher, detail, blockedReason) {
+    if (!mesText || (!detail && (!matcher.names.length || !TF.doc))) return;
     const mesWrap = typeof mesText.closest === 'function' ? mesText.closest('.mes') : null;
-    if (mesWrap && mesWrap.getAttribute && mesWrap.getAttribute('is_user') === 'true') return;
+    const isUser = Boolean(mesWrap && mesWrap.getAttribute && mesWrap.getAttribute('is_user') === 'true');
+    if (isUser && !detail) return;
 
     const bPair = matcher.bracket || parseBracketPair(DEFAULT_WEATHER_BRACKET);
     const rawTxt = mesText.textContent || '';
-    const hasBrackets = rawTxt.includes(bPair.open) && rawTxt.includes(bPair.close);
+    const hasOpenBracket = rawTxt.includes(bPair.open);
+    const hasCloseBracket = rawTxt.includes(bPair.close);
+    const hasBrackets = hasOpenBracket && hasCloseBracket;
     // Use the full text so same-length edits in the middle of a streamed message invalidate the cache.
     const sig = `${matcher.sig}|${rawTxt}`;
-    if (mesText._awLoreSig === sig && (!hasBrackets || mesText.querySelector('.aw-lore-term'))) return;
+    const sigMatch = mesText._awLoreSig === sig;
+    if (detail) {
+      const idWrap = typeof mesText.closest === 'function' ? mesText.closest('[mesid]') || mesWrap : mesWrap;
+      const mesid = idWrap && idWrap.getAttribute && idWrap.getAttribute('mesid');
+      Object.assign(detail, {
+        mesid: mesid == null ? null : String(mesid).slice(0, 80),
+        mesClasses: debugDescribeElement(mesWrap)?.class ?? null,
+        isUser,
+        textLen: rawTxt.length,
+        preview40: rawTxt.slice(0, 40),
+        sigMatch,
+        hasOpenBracket,
+        hasCloseBracket,
+        singleNodeHits: 0,
+        crossNodeHits: 0,
+        existingSpanCount: debugSelectorCount(mesText, '.aw-lore-term')
+      });
+    }
+    const skipReason = blockedReason || (!matcher.names.length ? 'no-matcher-names' :
+      isUser ? 'user-message' : sigMatch && (!hasBrackets || mesText.querySelector('.aw-lore-term')) ? 'signature-cache' : null);
+    if (skipReason) {
+      if (detail) detail.skipReason = skipReason;
+      return;
+    }
 
     unwrapContainer(mesText);
     if (!hasBrackets) {
       mesText._awLoreSig = sig;
+      if (detail) detail.skipReason = 'missing-brackets';
       return;
     }
 
     const seenInMsg = new Set();
     const chosenByNode = new Map();
-    const choose = (node, match) => {
+    const choose = (node, match, path) => {
+      if (detail) detail[path]++;
       if (seenInMsg.has(match.term)) return;
       seenInMsg.add(match.term);
       if (!chosenByNode.has(node)) chosenByNode.set(node, []);
@@ -1487,12 +1677,13 @@ function createTextFloatController(host, options) {
     for (const tn of collectTextNodes(mesText, TF.doc)) {
       const val = tn.nodeValue;
       if (!val || !val.includes(bPair.open) || !val.includes(bPair.close)) continue;
-      for (const match of findBracketedLoreTerms(val, matcher.names, bPair.raw)) choose(tn, match);
+      for (const match of findBracketedLoreTerms(val, matcher.names, bPair.raw)) choose(tn, match, 'singleNodeHits');
     }
 
     if (seenInMsg.size < matcher.names.length) {
-      scanInlineRuns(mesText, matcher.names, bPair, choose);
+      scanInlineRuns(mesText, matcher.names, bPair, (node, match) => choose(node, match, 'crossNodeHits'));
     }
+    if (detail) detail.skipReason = chosenByNode.size ? null : 'no-term-match';
 
     TF.mutating = true;
     try {
@@ -1540,11 +1731,21 @@ function createTextFloatController(host, options) {
     span.onmouseleave = () => scheduleClosePopover();
     span.onclick = ev => {
       if (ev && ev.stopPropagation) ev.stopPropagation();
+      const click = { term: String(term).slice(0, 120), catalogHit: null, reason: null };
       if (TF.activeTermEl === span && TF.popover && TF.popover.style.display === 'block') {
         hidePopover(true);
+        click.reason = 'toggled-closed';
+        try { click.catalogHit = Boolean(findCatalogEntry(term)); } catch (e) { /* diagnostic lookup only */ }
       } else {
-        showPopoverForTerm(span, term);
+        showPopoverForTerm(span, term, click);
+        if (click.catalogHit === null) {
+          try { click.catalogHit = Boolean(findCatalogEntry(term)); } catch (e) { /* diagnostic lookup only */ }
+        }
       }
+      click.display = TF.popover ? TF.popover.style.display : null;
+      click.position = click.reason === 'shown' || click.reason === 'toggled-closed' ? debugPopoverPosition : null;
+      debug.click = click;
+      debugLog('term click', click);
     };
   }
 
@@ -1581,63 +1782,124 @@ function createTextFloatController(host, options) {
     const doc = TF.doc;
     const root = TF.chatRoot || (doc && (doc.body || doc.documentElement));
     const Win = doc && doc.defaultView;
-    if (!root || !Win || !Win.MutationObserver) return;
-    TF.observer = new Win.MutationObserver(() => {
-      if (TF.mutating || !isEnabled()) return;
-      scheduleScan(220);
-    });
-    try {
-      TF.observer.observe(root, { childList: true, subtree: true, characterData: true });
-    } catch (e) { /* ignore */ }
+    const activity = {
+      status: 'unavailable',
+      href: doc ? debugDocHref(doc) : '',
+      root: debugDescribeElement(root),
+      callbacks: 0,
+      scheduled: 0,
+      skipped: 0,
+      lastRecordCount: 0
+    };
+    debug.observer = activity;
+    if (root && Win && Win.MutationObserver) {
+      TF.observer = new Win.MutationObserver(records => {
+        activity.callbacks++;
+        activity.lastRecordCount = records ? records.length : 0;
+        if (TF.mutating || !isEnabled()) {
+          activity.skipped++;
+          return;
+        }
+        activity.scheduled++;
+        scheduleScan(220, 'mutation');
+      });
+      try {
+        TF.observer.observe(root, { childList: true, subtree: true, characterData: true });
+        activity.status = 'observing';
+      } catch (e) { activity.status = 'observe-failed'; }
+    }
+    debugLog('MutationObserver', { ...activity });
   }
 
-  function scanNow() {
-    if (TF.destroyed) return;
-    if (!isEnabled()) {
-      clearAllHighlights();
-      return;
+  function reportScan(state, detail, source, targetChanged) {
+    debug.scan = { ...state, ...detail, source };
+    const stateKey = JSON.stringify(state);
+    const detailKey = JSON.stringify(detail);
+    const now = Date.now();
+    if (source === 'start' || targetChanged || stateKey !== debugLastScanState ||
+        (detailKey !== debugLastScanDetail && now - debugLastScanLogAt >= TF_DEBUG_INTERVAL)) {
+      debugLastScanState = stateKey;
+      debugLastScanDetail = detailKey;
+      debugLastScanLogAt = now;
+      debugLog('scanNow', { ...debug.scan, observer: debug.observer && { ...debug.observer } });
     }
-    const found = findChatDoc();
-    if (!found) return;
-    if (TF.doc !== found.doc || TF.chatRoot !== found.root) {
+  }
+
+  function scanNow(source = 'manual') {
+    if (TF.destroyed) return;
+    const enabled = isEnabled();
+    const found = enabled ? findChatDoc() : null;
+    const targetChanged = Boolean(found && (TF.doc !== found.doc || TF.chatRoot !== found.root));
+    if (!enabled) {
+      clearAllHighlights();
+    } else if (targetChanged) {
       TF.doc = found.doc;
       TF.chatRoot = found.root;
       TF.docBound = false;
-      ensureTextFloatStyles(TF.doc);
+      ensureStyle(true);
       bindDocListeners(TF.doc);
       attachObserver();
+    } else if (found) {
+      ensureStyle();
+    }
+
+    let matcher;
+    if (enabled && found) {
+      matcher = buildCatalogMatcher();
     } else {
-      ensureTextFloatStyles(TF.doc);
+      // These paths previously returned before reading the catalog. Keep debug-only failures isolated.
+      try { matcher = buildCatalogMatcher(); } catch (e) {
+        matcher = { bracket: parseBracketPair(DEFAULT_WEATHER_BRACKET), enabledCount: null, names: [], sig: '' };
+      }
     }
-
-    const matcher = buildCatalogMatcher();
-    if (!matcher.names || !matcher.names.length) return;
-
-    let nodes = [];
-    try {
-      nodes = Array.from((TF.chatRoot || TF.doc).querySelectorAll('.mes_text'));
-    } catch (e) { return; }
-    for (const mesText of nodes) {
-      highlightMesText(mesText, matcher);
+    const doc = enabled ? found && found.doc : TF.doc;
+    const root = enabled ? found && (found.root || found.doc) : TF.chatRoot || doc;
+    let nodes = null;
+    try { if (root) nodes = Array.from(root.querySelectorAll('.mes_text')); } catch (e) { /* report below */ }
+    const docMesTextCount = doc && doc === root ? (nodes && nodes.length) : debugSelectorCount(doc, '.mes_text');
+    const reason = !enabled ? 'disabled' : !found ? 'chat-document-missing' : !nodes ? 'message-query-failed' : null;
+    const state = {
+      enabled,
+      reason,
+      bracketPair: { open: matcher.bracket.open, close: matcher.bracket.close, raw: matcher.bracket.raw.slice(0, 80) },
+      catalogEnabledCount: matcher.enabledCount,
+      matcherVersion: debugMatcherVersion,
+      matcherNamesCount: matcher.names.length,
+      matcherNamesPreview: matcher.names.slice(0, 5).map(name => name.slice(0, 120)),
+      watchedTerms: Object.fromEntries(TF_DEBUG_TERMS.map(term => [term, matcher.names.includes(term)])),
+      rootMesTextCount: nodes ? nodes.length : null,
+      docMesTextCount
+    };
+    const detail = { messages: [] };
+    if (docMesTextCount === 0) detail.alternatives = debugAlternativeStructures(doc);
+    if (nodes) {
+      const firstSample = Math.max(0, nodes.length - 3);
+      const startIndex = reason || !matcher.names.length ? firstSample : 0;
+      for (let idx = startIndex; idx < nodes.length; idx++) {
+        const sample = idx >= firstSample ? { idx } : null;
+        highlightMesText(nodes[idx], matcher, sample, reason);
+        if (sample) detail.messages.push(sample);
+      }
     }
+    reportScan(state, detail, source, targetChanged);
   }
 
-  function scheduleScan(delayMs) {
+  function scheduleScan(delayMs, source = 'scheduled') {
     if (TF.destroyed) return;
     if (TF.scanTimer) clearTimeout(TF.scanTimer);
     TF.scanTimer = setTimeout(() => {
       TF.scanTimer = null;
-      scanNow();
+      scanNow(source);
     }, typeof delayMs === 'number' ? delayMs : 120);
   }
 
   function start() {
     loadTfPrefs();
-    scanNow();
+    scanNow('start');
     const tickChat = () => {
       if (TF.destroyed) return;
       if (isEnabled() && (!TF.doc || !TF.chatRoot || !TF.chatRoot.isConnected)) {
-        scanNow();
+        scanNow('poll');
       }
       TF.pollTimer = setTimeout(tickChat, 1600);
     };
@@ -1648,11 +1910,7 @@ function createTextFloatController(host, options) {
     loadTfPrefs();
     if (TF.popover) applySizeVars(TF.popover, 'pop');
     if (TF.miniCodex) applySizeVars(TF.miniCodex, 'mini');
-    if (!isEnabled()) {
-      clearAllHighlights();
-    } else {
-      scanNow();
-    }
+    scanNow('refresh');
   }
 
   function destroy() {
@@ -1663,12 +1921,14 @@ function createTextFloatController(host, options) {
     if (TF.observer) {
       try { TF.observer.disconnect(); } catch (e) { /* ignore */ }
       TF.observer = null;
+      if (debug.observer) debug.observer.status = 'disconnected';
     }
     clearAllHighlights();
   }
 
   return {
     TF,
+    getDebugReport,
     start,
     scanNow,
     scheduleScan,

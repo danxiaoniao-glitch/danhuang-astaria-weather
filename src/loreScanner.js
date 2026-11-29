@@ -468,7 +468,7 @@ function parseLoreEntries(rawEntries) {
  * Browser/TavernHelper runtime loader: collects all entries across character primary/additional,
  * chat, and global worldbooks using TavernHelper APIs.
  */
-async function scanActiveWorldbooks(host) {
+async function scanActiveWorldbooks(host, onScanReport) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
   const resolve = name => {
     let helper;
@@ -482,8 +482,13 @@ async function scanActiveWorldbooks(host) {
       return typeof fn === 'function' ? fn.bind(helper) : null;
     } catch (e) { return null; }
   };
+  function report(details) {
+    if (typeof onScanReport !== 'function') return;
+    try { onScanReport(details); } catch (e) { /* Diagnostics only. */ }
+  }
   const getWorldbook = resolve('getWorldbook');
   if (!getWorldbook) {
+    report({ status: 'missing_getWorldbook', books: [], totalCount: 0, enabledCount: 0, firstEnabledNames: [] });
     console.warn('[AstariaWeather] 未检测到 getWorldbook API，无法扫描天象世界书。');
     return parseLoreEntries([]);
   }
@@ -514,17 +519,25 @@ async function scanActiveWorldbooks(host) {
   } catch (e) { /* ignore */ }
 
   const allEntries = [];
+  const books = [];
   for (const wbName of bookNames) {
     try {
       const entries = await getWorldbook(wbName);
+      books.push({ name: wbName, status: Array.isArray(entries) ? 'read' : 'unexpected_response', entryCount: Array.isArray(entries) ? entries.length : 0 });
       if (Array.isArray(entries)) {
         for (const e of entries) {
           if (e) allEntries.push(Object.assign({ _world: wbName }, e));
         }
       }
-    } catch (e) { /* ignore unreadable book */ }
+    } catch (e) {
+      books.push({ name: wbName, status: 'read_failed', error: e?.message });
+    }
   }
   const catalog = parseLoreEntries(allEntries);
+  report({
+    status: 'completed', books, rawEntryCount: allEntries.length, totalCount: catalog.all.length,
+    enabledCount: catalog.enabled.length, firstEnabledNames: catalog.enabled.slice(0, 5).map(entry => entry.name)
+  });
   if (!catalog.enabled.length) console.warn('[AstariaWeather] 当前世界书未开启天象条目。');
   return catalog;
 }
