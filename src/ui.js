@@ -48,6 +48,9 @@ const BUILT_IN_CHANGELOG_MD = [
   '> 不管是好奇，还是在游玩的过程中有了一些新问题，或许更新内容中藏着答案。',
   '',
   '---',
+  '## v1.6.1 脚本与世界书版本解耦兼容',
+  '- **独立演进无误报**：新增 `MIN_WORLDBOOK_VERSION` 与构建清单 `version.json` 远端探测；即使未来脚本升至 `v1.7.0` / `v2.0.0` 而世界书仍保持 `v1.6.0`（或仅作局部小改），均不会误报「世界书过旧」，并可直接识别新版前端对当前世界书完全兼容。',
+  '',
   '## v1.6.0 三段式版本规范与更新红点提醒',
   '- **版本基准绑定**：实行 `v大版本.小版本.维护号` 规范（前端 `v1.6.0` / 配套世界书基准 `v1.6.0`），并在世界书「世界天象总览」加入 `@version` 版本标识；仅前端修 Bug 时维护号递增，玩家无需重导世界书。',
   '- **无打扰更新红点**：打开或展开面板时静默校验世界书兼容性与远端 GitHub/jsDelivr Tag（带 5 分钟本地缓存冷却）；发现新版、版本高低不匹配或世界书未开启/新旧冲突时在「总控」右上角亮起小红点，支持一键热切换兼容版或最新版。',
@@ -487,7 +490,7 @@ function createMapUiController(host, options) {
   function savePrefs() {
     try {
       (host.localStorage || localStorage).setItem(PREFS_KEY, JSON.stringify({
-        prefsVer: '1.6.0',
+        prefsVer: '1.6.1',
         iconMode: UI.iconMode,
         fxLevel: UI.fxLevel,
         showVeil: UI.fxLevel !== 'off',
@@ -792,7 +795,7 @@ function createMapUiController(host, options) {
     return null;
   }
 
-  const STYLE_VER = '1.6.0';
+  const STYLE_VER = '1.6.1';
 
   function ensureStyles(doc) {
     if (!doc) return;
@@ -2532,7 +2535,7 @@ function createMapUiController(host, options) {
           try {
             const st = await opts.checkVersionUpdates(true);
             UI.cdnStatusMsg = st && st.remoteOk
-              ? `检查完成（${st.remoteSource === 'jsdelivr' ? 'jsDelivr' : 'GitHub'}）：最新前端 ${st.latestFrontend ? st.latestFrontend.tag : 'v' + curVer}，最新世界书 ${st.latestWorldbook ? st.latestWorldbook.wbTag : verState.worldbookTag}`
+              ? `检查完成（${st.remoteSource === 'jsdelivr' ? 'jsDelivr' : 'GitHub'}）：最新前端 ${st.latestFrontend ? st.latestFrontend.tag : 'v' + curVer}，最新世界书 ${st.latestWorldbook ? st.latestWorldbook.tag : verState.worldbookTag}`
               : `版本检查未连接（${(st && st.remoteError) || '请检查网络'}），已保留本地世界书检测`;
           } catch (e) {
             UI.cdnStatusMsg = '版本检查失败：' + (e && e.message ? e.message : '网络异常');

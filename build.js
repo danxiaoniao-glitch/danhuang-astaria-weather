@@ -2,6 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { SCRIPT_VERSION, WORLDBOOK_VERSION, MIN_WORLDBOOK_VERSION } = require('./src/versioning');
 
 const ROOT = __dirname;
 const SRC = path.join(ROOT, 'src');
@@ -59,11 +60,11 @@ function buildEdition(opts) {
   });
   const editionName = isDev ? 'dev' : 'player';
   const buildHash = crypto.createHash('sha256').update(parts.join('\n')).digest('hex').slice(0, 8);
-  const buildToken = `1.6.0-${editionName}-${buildHash}`;
+  const buildToken = `${SCRIPT_VERSION}-${editionName}-${buildHash}`;
 
   const bundledJs = [
     '// ============================================================',
-    `// 阿斯塔利亚 · 世界天象与全大陆天气预报${editionTag} (内核 v1.6.0)`,
+    `// 阿斯塔利亚 · 世界天象与全大陆天气预报${editionTag} (内核 v${SCRIPT_VERSION})`,
     '// 创作者 / 原世界书作者：蛋黄鸟派',
     '// 适配《命定之诗与黄昏之歌 v4.3》原版地图与《世界天象拓展》世界书',
     isDev
@@ -124,7 +125,7 @@ function buildCdnLoader(opts) {
     '(async () => {',
     "  'use strict';",
     "  const DEFAULT_REPO = 'danxiaoniao-glitch/danhuang-astaria-weather';",
-    "  const DEFAULT_VER = '1.6.0'; // 改此处版本号（如 '1.6.0'）或直接在游戏内「前端模块总控」修改",
+    `  const DEFAULT_VER = '${SCRIPT_VERSION}'; // 改此处版本号（如 '${SCRIPT_VERSION}'）或直接在游戏内「前端模块总控」修改`,
     "  const FILE_PATH = 'dist/astaria-weather.bundle.js';",
     "  const CFG_KEY = '__astaria_weather_cdn_cfg__';",
     "  const HOSTS = ['testingcf.jsdelivr.net', 'fastly.jsdelivr.net', 'gcore.jsdelivr.net', 'cdn.jsdelivr.net'];",
@@ -192,23 +193,37 @@ function buildCdnLoader(opts) {
   return outLoaderPath;
 }
 
+function buildVersionManifest(opts) {
+  const outputDir = (opts && (opts.outputDir || opts.outDir)) || DIST;
+  if (!fs.existsSync(outputDir)) fs.mkdirSync(outputDir, { recursive: true });
+  const manifestPath = path.join(outputDir, 'version.json');
+  const payload = {
+    scriptVersion: SCRIPT_VERSION,
+    worldbookVersion: WORLDBOOK_VERSION,
+    minWorldbookVersion: MIN_WORLDBOOK_VERSION
+  };
+  fs.writeFileSync(manifestPath, JSON.stringify(payload, null, 2) + '\n', 'utf8');
+  return manifestPath;
+}
+
 function build(opts) {
   const outputDir = (opts && (opts.outputDir || opts.outDir)) || DIST;
   if (!fs.existsSync(outputDir)) fs.mkdirSync(outputDir, { recursive: true });
   const player = buildEdition({ isDev: false, outputDir });
   const dev = buildEdition({ isDev: true, outputDir });
   const loader = buildCdnLoader({ outputDir });
-  // The repository historically publishes the same five release artifacts both
+  const manifest = buildVersionManifest({ outputDir });
+  // The repository historically publishes the same release artifacts both
   // at its root and under dist/. Keep that release convention, but never mirror
   // when a caller supplies a temporary output directory for tests.
   if (path.resolve(outputDir) === path.resolve(DIST)) {
-    [player.json, player.js, dev.json, dev.js, loader].forEach(file => {
+    [player.json, player.js, dev.json, dev.js, loader, manifest].forEach(file => {
       fs.copyFileSync(file, path.join(ROOT, path.basename(file)));
     });
   }
-  return { player, dev, loader, outputDir };
+  return { player, dev, loader, manifest, outputDir };
 }
 
-module.exports = { build, buildEdition, buildCdnLoader, stripCommonJs };
+module.exports = { build, buildEdition, buildCdnLoader, buildVersionManifest, stripCommonJs };
 
 if (require.main === module) build();
