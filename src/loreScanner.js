@@ -470,13 +470,28 @@ function parseLoreEntries(rawEntries) {
  */
 async function scanActiveWorldbooks(host) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
-  if (typeof h.getWorldbook !== 'function') {
+  const resolve = name => {
+    let helper;
+    try {
+      const fn = h[name];
+      if (typeof fn === 'function') return fn.bind(h);
+    } catch (e) { /* Try the namespace next. */ }
+    try {
+      helper = h.TavernHelper;
+      const fn = helper?.[name];
+      return typeof fn === 'function' ? fn.bind(helper) : null;
+    } catch (e) { return null; }
+  };
+  const getWorldbook = resolve('getWorldbook');
+  if (!getWorldbook) {
+    console.warn('[AstariaWeather] 未检测到 getWorldbook API，无法扫描天象世界书。');
     return parseLoreEntries([]);
   }
   const bookNames = new Set();
   try {
-    if (typeof h.getCharWorldbookNames === 'function') {
-      const charBooks = h.getCharWorldbookNames('current');
+    const getCharWorldbookNames = resolve('getCharWorldbookNames');
+    if (getCharWorldbookNames) {
+      const charBooks = await getCharWorldbookNames('current');
       if (charBooks) {
         if (charBooks.primary) bookNames.add(charBooks.primary);
         if (Array.isArray(charBooks.additional)) charBooks.additional.forEach(n => n && bookNames.add(n));
@@ -484,14 +499,16 @@ async function scanActiveWorldbooks(host) {
     }
   } catch (e) { /* ignore */ }
   try {
-    if (typeof h.getChatWorldbookName === 'function') {
-      const chatBook = h.getChatWorldbookName('current');
+    const getChatWorldbookName = resolve('getChatWorldbookName');
+    if (getChatWorldbookName) {
+      const chatBook = await getChatWorldbookName('current');
       if (chatBook) bookNames.add(chatBook);
     }
   } catch (e) { /* ignore */ }
   try {
-    if (typeof h.getGlobalWorldbookNames === 'function') {
-      const globals = h.getGlobalWorldbookNames();
+    const getGlobalWorldbookNames = resolve('getGlobalWorldbookNames');
+    if (getGlobalWorldbookNames) {
+      const globals = await getGlobalWorldbookNames();
       if (Array.isArray(globals)) globals.forEach(n => n && bookNames.add(n));
     }
   } catch (e) { /* ignore */ }
@@ -499,7 +516,7 @@ async function scanActiveWorldbooks(host) {
   const allEntries = [];
   for (const wbName of bookNames) {
     try {
-      const entries = await h.getWorldbook(wbName);
+      const entries = await getWorldbook(wbName);
       if (Array.isArray(entries)) {
         for (const e of entries) {
           if (e) allEntries.push(Object.assign({ _world: wbName }, e));
@@ -507,7 +524,9 @@ async function scanActiveWorldbooks(host) {
       }
     } catch (e) { /* ignore unreadable book */ }
   }
-  return parseLoreEntries(allEntries);
+  const catalog = parseLoreEntries(allEntries);
+  if (!catalog.enabled.length) console.warn('[AstariaWeather] 当前世界书未开启天象条目。');
+  return catalog;
 }
 
 const DEFAULT_WEATHER_BRACKET = '『』';

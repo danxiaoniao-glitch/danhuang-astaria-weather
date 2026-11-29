@@ -1,5 +1,5 @@
 // ============================================================
-// 阿斯塔利亚 · 世界天象与全大陆天气预报 (内核 v1.5.4)
+// 阿斯塔利亚 · 世界天象与全大陆天气预报 (内核 v1.5.5)
 // 创作者 / 原世界书作者：蛋黄鸟派
 // 适配《命定之诗与黄昏之歌 v4.3》原版地图与《世界天象拓展》世界书
 // 特性：地图天象预报 · 正文天象浮窗 · 图鉴百科 · 手账本 · jsDelivr云端热更
@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '1.5.4-player-610c694f';
+  const ASTARIA_BUILD_TOKEN = '1.5.5-player-9d3fc3e7';
 
 // ---- calendar.js ----
 // Astaria 360-day calendar & celestial rhythm calculator
@@ -1310,13 +1310,28 @@ function parseLoreEntries(rawEntries) {
  */
 async function scanActiveWorldbooks(host) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
-  if (typeof h.getWorldbook !== 'function') {
+  const resolve = name => {
+    let helper;
+    try {
+      const fn = h[name];
+      if (typeof fn === 'function') return fn.bind(h);
+    } catch (e) { /* Try the namespace next. */ }
+    try {
+      helper = h.TavernHelper;
+      const fn = helper?.[name];
+      return typeof fn === 'function' ? fn.bind(helper) : null;
+    } catch (e) { return null; }
+  };
+  const getWorldbook = resolve('getWorldbook');
+  if (!getWorldbook) {
+    console.warn('[AstariaWeather] 未检测到 getWorldbook API，无法扫描天象世界书。');
     return parseLoreEntries([]);
   }
   const bookNames = new Set();
   try {
-    if (typeof h.getCharWorldbookNames === 'function') {
-      const charBooks = h.getCharWorldbookNames('current');
+    const getCharWorldbookNames = resolve('getCharWorldbookNames');
+    if (getCharWorldbookNames) {
+      const charBooks = await getCharWorldbookNames('current');
       if (charBooks) {
         if (charBooks.primary) bookNames.add(charBooks.primary);
         if (Array.isArray(charBooks.additional)) charBooks.additional.forEach(n => n && bookNames.add(n));
@@ -1324,14 +1339,16 @@ async function scanActiveWorldbooks(host) {
     }
   } catch (e) { /* ignore */ }
   try {
-    if (typeof h.getChatWorldbookName === 'function') {
-      const chatBook = h.getChatWorldbookName('current');
+    const getChatWorldbookName = resolve('getChatWorldbookName');
+    if (getChatWorldbookName) {
+      const chatBook = await getChatWorldbookName('current');
       if (chatBook) bookNames.add(chatBook);
     }
   } catch (e) { /* ignore */ }
   try {
-    if (typeof h.getGlobalWorldbookNames === 'function') {
-      const globals = h.getGlobalWorldbookNames();
+    const getGlobalWorldbookNames = resolve('getGlobalWorldbookNames');
+    if (getGlobalWorldbookNames) {
+      const globals = await getGlobalWorldbookNames();
       if (Array.isArray(globals)) globals.forEach(n => n && bookNames.add(n));
     }
   } catch (e) { /* ignore */ }
@@ -1339,7 +1356,7 @@ async function scanActiveWorldbooks(host) {
   const allEntries = [];
   for (const wbName of bookNames) {
     try {
-      const entries = await h.getWorldbook(wbName);
+      const entries = await getWorldbook(wbName);
       if (Array.isArray(entries)) {
         for (const e of entries) {
           if (e) allEntries.push(Object.assign({ _world: wbName }, e));
@@ -1347,7 +1364,9 @@ async function scanActiveWorldbooks(host) {
       }
     } catch (e) { /* ignore unreadable book */ }
   }
-  return parseLoreEntries(allEntries);
+  const catalog = parseLoreEntries(allEntries);
+  if (!catalog.enabled.length) console.warn('[AstariaWeather] 当前世界书未开启天象条目。');
+  return catalog;
 }
 
 const DEFAULT_WEATHER_BRACKET = '『』';
@@ -2927,7 +2946,7 @@ function computeWorldWeather(params) {
   }
 
   return {
-    version: '1.5.4',
+    version: '1.5.5',
     seed,
     time: parsed,
     celestial: cel,
@@ -9768,7 +9787,7 @@ function createMemoBookController(host, options) {
 // ---- textFloat.js ----
 // Chat Message Lore Highlighter, Daoyuan-Style Instant Popover & Centered HD Lightbox
 // DOM-safe TreeWalker highlighting inside visible AI .mes_text nodes without regex collisions.
-const TF_STYLE_VER = '1.5.4';
+const TF_STYLE_VER = '1.5.5';
 const TF_PREFS_KEY = '__astaria_weather_tf_prefs__';
 const TF_THEME_CACHE_KEY = '__astaria_weather_theme_cache__';
 
@@ -9789,6 +9808,11 @@ const SKIP_TAGS = new Set([
 const SKIP_CLASSES = new Set([
   'mes_reasoning', 'mes_reasoning_edit', 'reasoning', 'cot', 'cot-box',
   'thought', 'thoughts', 'thinking', 'analysis', 'analysis-box'
+]);
+const INLINE_TEXT_TAGS = new Set([
+  'ABBR', 'B', 'BDI', 'BDO', 'CITE', 'DATA', 'DEL', 'DFN', 'EM', 'FONT', 'I',
+  'INS', 'MARK', 'Q', 'S', 'SMALL', 'SPAN', 'STRIKE', 'STRONG', 'SUB', 'SUP',
+  'TIME', 'U', 'VAR'
 ]);
 
 function escTf(s) {
@@ -9936,6 +9960,50 @@ function collectTextNodes(root, doc) {
   };
   walk(root);
   return out;
+}
+
+function scanInlineRuns(root, names, pair, choose) {
+  let text = '';
+  const nodes = [];
+
+  const flush = () => {
+    if (nodes.length > 1 && text.includes(pair.open) && text.includes(pair.close)) {
+      let index = 0;
+      for (const match of findBracketedLoreTerms(text, names, pair.raw)) {
+        const { term, start, end } = match;
+        const bracketStart = start - pair.open.length;
+        const bracketEnd = end + pair.close.length;
+        // The fallback only matches the exact enclosure and wraps terms contained in one node.
+        if (bracketStart < 0 || !text.startsWith(pair.open, bracketStart) || !text.startsWith(pair.close, end)) continue;
+        while (index < nodes.length && start >= nodes[index].end) index++;
+        const part = nodes[index];
+        if (!part || end > part.end || (bracketStart >= part.start && bracketEnd <= part.end)) continue;
+        choose(part.node, { term, start: start - part.start, end: end - part.start });
+      }
+    }
+    text = '';
+    nodes.length = 0;
+  };
+
+  const walk = (node) => {
+    if (node.nodeType === 3 && node.nodeValue) {
+      const start = text.length;
+      text += node.nodeValue;
+      nodes.push({ node, start, end: text.length });
+    } else if (node.nodeType === 1) {
+      if (isNodeSkipped(node)) {
+        flush();
+        return;
+      }
+      const boundary = !INLINE_TEXT_TAGS.has(String(node.tagName || '').toUpperCase());
+      if (boundary) flush();
+      for (const child of (node.childNodes || [])) walk(child);
+      if (boundary) flush();
+    }
+  };
+
+  walk(root);
+  flush();
 }
 
 function ensureTextFloatStyles(doc) {
@@ -10569,14 +10637,14 @@ function createTextFloatController(host, options) {
   }
 
   function clearAllHighlights() {
-    if (TF.doc) {
-      const scope = TF.chatRoot || TF.doc;
-      unwrapContainer(scope);
-      try {
-        scope.querySelectorAll('.mes_text').forEach(el => {
-          delete el._awLoreSig;
-        });
-      } catch (e) { /* ignore */ }
+    const messages = new Set();
+    for (const scope of [TF.chatRoot, TF.doc]) {
+      if (!scope || typeof scope.querySelectorAll !== 'function') continue;
+      for (const el of scope.querySelectorAll('.mes_text')) messages.add(el);
+    }
+    for (const el of messages) {
+      delete el._awLoreSig;
+      unwrapContainer(el);
     }
     closeMiniCodex();
     hidePopover(true);
@@ -11175,47 +11243,49 @@ function createTextFloatController(host, options) {
     const mesWrap = typeof mesText.closest === 'function' ? mesText.closest('.mes') : null;
     if (mesWrap && mesWrap.getAttribute && mesWrap.getAttribute('is_user') === 'true') return;
 
+    const bPair = matcher.bracket || parseBracketPair(DEFAULT_WEATHER_BRACKET);
     const rawTxt = mesText.textContent || '';
-    const sig = `${matcher.sig}|${rawTxt.length}|${rawTxt.slice(0, 32)}|${rawTxt.slice(-32)}`;
-    if (mesText._awLoreSig === sig) return;
+    const hasBrackets = rawTxt.includes(bPair.open) && rawTxt.includes(bPair.close);
+    // Use the full text so same-length edits in the middle of a streamed message invalidate the cache.
+    const sig = `${matcher.sig}|${rawTxt}`;
+    if (mesText._awLoreSig === sig && (!hasBrackets || mesText.querySelector('.aw-lore-term'))) return;
 
-    // Unwrap any prior spans in this message cleanly before re-scanning
     unwrapContainer(mesText);
-
-    const textNodes = collectTextNodes(mesText, TF.doc);
-    if (!textNodes.length) {
+    if (!hasBrackets) {
       mesText._awLoreSig = sig;
       return;
     }
 
     const seenInMsg = new Set();
+    const chosenByNode = new Map();
+    const choose = (node, match) => {
+      if (seenInMsg.has(match.term)) return;
+      seenInMsg.add(match.term);
+      if (!chosenByNode.has(node)) chosenByNode.set(node, []);
+      chosenByNode.get(node).push(match);
+    };
+
+    // Keep the single-text-node fast path and its existing match order.
+    for (const tn of collectTextNodes(mesText, TF.doc)) {
+      const val = tn.nodeValue;
+      if (!val || !val.includes(bPair.open) || !val.includes(bPair.close)) continue;
+      for (const match of findBracketedLoreTerms(val, matcher.names, bPair.raw)) choose(tn, match);
+    }
+
+    if (seenInMsg.size < matcher.names.length) {
+      scanInlineRuns(mesText, matcher.names, bPair, choose);
+    }
+
     TF.mutating = true;
     try {
-      const bPair = matcher.bracket || parseBracketPair(DEFAULT_WEATHER_BRACKET);
-      for (const tn of textNodes) {
+      for (const [tn, chosen] of chosenByNode) {
         const val = tn.nodeValue;
-        if (!val || !val.includes(bPair.open) || !val.includes(bPair.close)) continue;
-
-        // Deterministic bracket matching: ONLY exact user-configured bracketed lore names match!
-        const allWinners = findBracketedLoreTerms(val, matcher.names, bPair.raw);
-        if (!allWinners.length) continue;
-
-        const chosen = [];
-        for (let i = 0; i < allWinners.length; i++) {
-          const w = allWinners[i];
-          if (!seenInMsg.has(w.term)) {
-            seenInMsg.add(w.term);
-            chosen.push(w);
-          }
-        }
-        if (!chosen.length) continue;
-
+        chosen.sort((a, b) => a.start - b.start);
         const frag = typeof TF.doc.createDocumentFragment === 'function'
           ? TF.doc.createDocumentFragment()
           : TF.doc.createElement('span');
         let lastIdx = 0;
-        for (let i = 0; i < chosen.length; i++) {
-          const w = chosen[i];
+        for (const w of chosen) {
           if (w.start > lastIdx) {
             frag.appendChild(TF.doc.createTextNode(val.slice(lastIdx, w.start)));
           }
@@ -11299,7 +11369,7 @@ function createTextFloatController(host, options) {
       scheduleScan(220);
     });
     try {
-      TF.observer.observe(root, { childList: true, subtree: true });
+      TF.observer.observe(root, { childList: true, subtree: true, characterData: true });
     } catch (e) { /* ignore */ }
   }
 
@@ -11430,6 +11500,10 @@ const BUILT_IN_CHANGELOG_MD = [
   '> 不管是好奇，还是在游玩的过程中有了一些新问题，或许更新内容中藏着答案。',
   '',
   '---',
+  '## v1.5.5 正文浮窗与宿主兼容修复',
+  '- **宿主兼容**：支持通过 `await import` 加载时解析 `TavernHelper` 命名空间，并隔离初始化各环节的异常。',
+  '- **正文天象浮窗**：重新开启即恢复高亮，支持跨加粗等内联标签识别，并自动补扫流式文本。',
+  '',
   '## v1.5.4 自定义布局回归',
   '- **界面布局**：在总控进入自定义布局，拖移工具栏、星穹条和详情卡，缩放各区块；右上三窗跟随工具栏并独立记忆大小，一键重置。',
   '- **总控常驻公示**：打开即可查看 Token 消耗估算；已收录天象默认按原权重的 4% 参与随机池。',
@@ -11861,7 +11935,7 @@ function createMapUiController(host, options) {
   function savePrefs() {
     try {
       (host.localStorage || localStorage).setItem(PREFS_KEY, JSON.stringify({
-        prefsVer: '1.5.4',
+        prefsVer: '1.5.5',
         iconMode: UI.iconMode,
         fxLevel: UI.fxLevel,
         showVeil: UI.fxLevel !== 'off',
@@ -12166,7 +12240,7 @@ function createMapUiController(host, options) {
     return null;
   }
 
-  const STYLE_VER = '1.5.4';
+  const STYLE_VER = '1.5.5';
 
   function ensureStyles(doc) {
     if (!doc) return;
@@ -13546,8 +13620,8 @@ function createMapUiController(host, options) {
     const defaultRepo = String(opts.defaultCdnRepo || DEFAULT_GH_REPO);
     const cdnCfg = typeof opts.getCdnConfig === 'function'
       ? opts.getCdnConfig()
-      : { enabled: false, repo: defaultRepo, targetVersion: opts.scriptVersion || '1.5.4', activeVersion: opts.scriptVersion || '1.5.4' };
-    const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || '1.5.4');
+      : { enabled: false, repo: defaultRepo, targetVersion: opts.scriptVersion || '1.5.5', activeVersion: opts.scriptVersion || '1.5.5' };
+    const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || '1.5.5');
     const rMode = typeof opts.getRealismMode === 'function' ? (opts.getRealismMode() || UI.realismMode) : UI.realismMode;
     const bRaw = typeof opts.getWeatherBracket === 'function' ? (opts.getWeatherBracket() || UI.weatherBracket) : UI.weatherBracket;
     const bPair = parseBracketPair(bRaw);
@@ -16935,7 +17009,7 @@ const SEED_KEY = 'astaria_weather_seed';
 const ETERNAL_MODE_KEY = 'astaria_weather_eternal_mode';
 const AUTO_RELOAD_VER_KEY = '__astaria_weather_auto_reloaded_ver__';
 const CDN_CFG_KEY = '__astaria_weather_cdn_cfg__';
-const SCRIPT_VERSION = '1.5.4';
+const SCRIPT_VERSION = '1.5.5';
 const DEFAULT_CDN_REPO = 'danxiaoniao-glitch/danhuang-astaria-weather';
 const JSDELIVR_HOSTS = ['cdn.jsdelivr.net', 'testingcf.jsdelivr.net'];
 const EXTENDED_JSDELIVR_HOSTS = ['testingcf.jsdelivr.net', 'fastly.jsdelivr.net', 'gcore.jsdelivr.net', 'cdn.jsdelivr.net'];
@@ -17267,9 +17341,64 @@ function scheduleInitialAutoReload(host, opts) {
   return { scheduled: true, seconds: totalSec, cancel, doReload };
 }
 
+const HOST_API_FUNCTIONS = new Set([
+  'getVariables', 'insertOrAssignVariables', 'getMessageVar', 'getWorldbook',
+  'getCharWorldbookNames', 'getChatWorldbookName', 'getGlobalWorldbookNames',
+  'createOrReplaceWorldbook', 'rebindGlobalWorldbooks', 'getChatMessages', 'getLastMessageId', 'eventOn'
+]);
+const HOST_API_OBJECTS = new Set(['tavern_events', 'SillyTavern', 'TavernHelper']);
+
+function readHostProp(owner, key) {
+  try { return owner?.[key]; } catch (e) { return undefined; }
+}
+
+function getHostTop(rawHost) {
+  const localWindow = typeof window === 'undefined' ? rawHost : window;
+  const top = readHostProp(rawHost, 'top') || readHostProp(localWindow, 'top') || localWindow;
+  if (top && top !== rawHost) {
+    try {
+      // Reading WindowProxy.top can succeed even when accessing the parent is forbidden.
+      void top.document;
+      return top;
+    } catch (e) { /* Keep lifecycle state on the accessible host. */ }
+  }
+  return rawHost;
+}
+
+function createResolvedHost(rawHost, topWin = getHostTop(rawHost)) {
+  return new Proxy({}, {
+    get(_target, key) {
+      const isApiFunction = HOST_API_FUNCTIONS.has(key);
+      if (isApiFunction || HOST_API_OBJECTS.has(key)) {
+        const hosts = topWin === rawHost ? [rawHost] : [rawHost, topWin];
+        for (const scope of hosts) {
+          for (const owner of [scope, readHostProp(scope, 'TavernHelper')]) {
+            const value = readHostProp(owner, key);
+            if (isApiFunction && typeof value === 'function') return value.bind(owner);
+            if (!isApiFunction && value != null) return value;
+          }
+        }
+        return undefined;
+      }
+      if (key === 'top') return topWin;
+      const value = readHostProp(rawHost, key);
+      if (value !== undefined || rawHost === topWin || (typeof key === 'string' && key.startsWith('__aw'))) {
+        return typeof value === 'function' ? value.bind(rawHost) : value;
+      }
+      const fallback = readHostProp(topWin, key);
+      return typeof fallback === 'function' ? fallback.bind(topWin) : fallback;
+    },
+    set(_target, key, value) {
+      return Reflect.set(rawHost, key, value);
+    }
+  });
+}
+
 function bootAstariaWeather(host) {
-  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
-  const TOP = (() => { try { return h.top || h; } catch (e) { return h; } })();
+  const rawHost = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const TOP = getHostTop(rawHost);
+  const h = createResolvedHost(rawHost, TOP);
+  TOP.__astariaBootWithHost = bootAstariaWeather;
   const instanceToken = {};
 
   if (typeof TOP.__astariaWeatherTeardown === 'function') {
@@ -17640,10 +17769,24 @@ function bootAstariaWeather(host) {
   }
 
   async function init() {
-    await ensureWeatherBridgeWorldbook(h);
-    await syncLatest(true);
-    wireEvents();
+    try { await ensureWeatherBridgeWorldbook(h); } catch (e) { log('初始化 ensureWeatherBridgeWorldbook 失败：', e); }
+    if (TOP.__astariaActiveToken !== instanceToken) return;
+    try { await syncLatest(true); } catch (e) { log('初始化 syncLatest 失败：', e); }
+    if (TOP.__astariaActiveToken !== instanceToken) return;
+    try { wireEvents(); } catch (e) { log('初始化 wireEvents 失败：', e); }
 
+    try { startMap(); } catch (e) { log('初始化 uiCtrl.start 失败：', e); }
+    try { startMemo(); } catch (e) { log('初始化 memoBookCtrl.start 失败：', e); }
+    try { startTextFloat(); } catch (e) { log('初始化 textFloatCtrl.start 失败：', e); }
+    STATE.booted = true;
+    publishDiagnostics();
+
+    const editionLabel = (typeof ASTARIA_EDITION !== 'undefined' && ASTARIA_EDITION === 'dev') ? ' [开发版]' : '';
+    log(`阿斯塔利亚 · 世界天象预报${editionLabel} v${SCRIPT_VERSION}（作者：蛋黄鸟派）已启动，已扫描启用天象条目：` + STATE.catalog.enabled.length);
+    scheduleInitialAutoReload(h);
+  }
+
+  function startMap() {
     STATE.uiCtrl = createMapUiController(h, {
       computeFallback: (msgId) => computeForMessage(msgId),
       getEternalOverride,
@@ -17793,7 +17936,9 @@ function bootAstariaWeather(host) {
       onWarn: (e) => log('UI warning:', e && e.message)
     });
     STATE.uiCtrl.start();
+  }
 
+  function startMemo() {
     STATE.memoBookCtrl = createMemoBookController(h, {
       getCatalog: () => STATE.catalog,
       getCodex: () => loadCodex(h),
@@ -17835,11 +17980,14 @@ function bootAstariaWeather(host) {
       STATE.memoBookCtrl.setPurpleGlow(true);
       STATE.pendingPurpleGlow = false;
     }
+  }
 
+  function startTextFloat() {
     STATE.textFloatCtrl = createTextFloatController(h, {
       getCatalog: () => STATE.catalog,
       getCodex: () => loadCodex(h),
       getEnabled: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.modTextFloat : true),
+      getCodexEnabled: () => STATE.uiCtrl?.UI.modCodexEntry ?? true,
       getMemoEnabled: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.modMemoBook : false),
       getFontSize: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.textFloatFontSize : 15),
       getIconMode: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.iconMode : 'svg'),
@@ -17852,13 +18000,18 @@ function bootAstariaWeather(host) {
       onWarn: (e) => log('TextFloat warning:', e && e.message)
     });
     STATE.textFloatCtrl.start();
-    STATE.booted = true;
+  }
 
+  function publishDiagnostics() {
     try {
       TOP.__astariaWeatherDiag = () => ({
         version: SCRIPT_VERSION,
         loreEntriesTotal: STATE.catalog.all.length,
         loreEntriesEnabled: STATE.catalog.enabled.length,
+        modTextFloat: STATE.uiCtrl?.UI.modTextFloat ?? true,
+        weatherBracket: loadWeatherBracket(h),
+        textFloatDocFound: Boolean(STATE.textFloatCtrl?.TF.doc),
+        hasGetWorldbook: typeof h.getWorldbook === 'function',
         latestMsgId: getLatestMessageId(),
         currentRegion: STATE.lastSnapshot && STATE.lastSnapshot.location,
         time: STATE.lastSnapshot && STATE.lastSnapshot.time,
@@ -17867,14 +18020,11 @@ function bootAstariaWeather(host) {
         uiMounted: Boolean(STATE.uiCtrl && STATE.uiCtrl.UI.canvas && STATE.uiCtrl.UI.canvas.isConnected)
       });
     } catch (e) { /* ignore */ }
-
-    const editionLabel = (typeof ASTARIA_EDITION !== 'undefined' && ASTARIA_EDITION === 'dev') ? ' [开发版]' : '';
-    log(`阿斯塔利亚 · 世界天象预报${editionLabel} v${SCRIPT_VERSION}（作者：蛋黄鸟派）已启动，已扫描启用天象条目：` + STATE.catalog.enabled.length);
-    scheduleInitialAutoReload(h);
   }
 
   // Wait until TavernHelper APIs are ready, then honor remote jsDelivr version override if configured
   (function waitEnv(retries) {
+    if (TOP.__astariaActiveToken !== instanceToken) return;
     if (typeof h.getVariables !== 'function') {
       if (retries > 0) return setTimeout(() => waitEnv(retries - 1), 400);
       log('getVariables 不可用：请在酒馆助手环境中启用本脚本');
@@ -17899,6 +18049,7 @@ function bootAstariaWeather(host) {
 }
 
 if (typeof window !== 'undefined' && typeof globalThis !== 'undefined' && !globalThis.__ASTARIA_WEATHER_TEST__) {
+  getHostTop(globalThis).__astariaBootWithHost = bootAstariaWeather;
   bootAstariaWeather(globalThis);
 }
 

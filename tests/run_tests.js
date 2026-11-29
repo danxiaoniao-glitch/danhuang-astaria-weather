@@ -12,7 +12,7 @@ const { buildPromptText, buildPromptResult, formatWeatherLoreForPrompt, loadCode
 const { createTextFloatController, isNodeSkipped } = require('../src/textFloat');
 const { createMemoBookController, MB_FONTS, MB_TEXTURES, MB_RULINGS, MB_STICKER_PACKS } = require('../src/memoBook');
 const { createMapUiController } = require('../src/ui');
-const { scheduleInitialAutoReload, loadCdnConfig, saveCdnConfig, buildJsdelivrUrls, fetchAndRunCdnBundle } = require('../src/main');
+const { bootAstariaWeather, scheduleInitialAutoReload, loadCdnConfig, saveCdnConfig, buildJsdelivrUrls, fetchAndRunCdnBundle } = require('../src/main');
 const { build } = require('../build');
 
 let passed = 0;
@@ -1093,7 +1093,10 @@ test('v1.2.0: Master Module Toggles (no deadlock), TextFloat Popover & Lightbox,
   }, 1);
   assert.ok(imgEntry.content.includes('图鉴配图: https://i.ibb.co/example/silver-rain.png'));
 
-  // 2. Real DOM-tree mock for TextFloat TreeWalker + Popover + Lightbox
+  await checkTextFloatAndMap(rawPlayer);
+});
+
+function makeTextFloatDocument() {
   function mkTfNode(type, val, doc) {
     const node = {
       nodeType: type,
@@ -1239,7 +1242,7 @@ test('v1.2.0: Master Module Toggles (no deadlock), TextFloat Popover & Lightbox,
         this._html = String(v);
         this.childNodes = [];
         this.children = [];
-        const tagRe = /<(div|img|button|span)\b([^>]*)>/g;
+        const tagRe = /<(div|img|button|span|input|textarea)\b([^>]*)>/g;
         let m;
         while ((m = tagRe.exec(this._html)) !== null) {
           const ch = mkTfNode(1, m[1], doc);
@@ -1273,7 +1276,12 @@ test('v1.2.0: Master Module Toggles (no deadlock), TextFloat Popover & Lightbox,
   tfDoc.body = mkTfNode(1, 'body', tfDoc);
   tfDoc.documentElement.appendChild(tfDoc.head);
   tfDoc.documentElement.appendChild(tfDoc.body);
+  return { tfDoc, mkTfNode };
+}
 
+async function checkTextFloatAndMap(rawPlayer) {
+  // 2. Real DOM-tree mock for TextFloat TreeWalker + Popover + Lightbox
+  const { tfDoc, mkTfNode } = makeTextFloatDocument();
   const chat = mkTfNode(1, 'div', tfDoc); chat.setAttribute('id', 'chat');
   const aiMes = mkTfNode(1, 'div', tfDoc); aiMes.setAttribute('class', 'mes'); aiMes.setAttribute('is_user', 'false');
   const aiMesText = mkTfNode(1, 'div', tfDoc); aiMesText.setAttribute('class', 'mes_text');
@@ -1562,7 +1570,134 @@ test('v1.2.0: Master Module Toggles (no deadlock), TextFloat Popover & Lightbox,
       } catch (e1) { reject(e1); }
     }, 110);
   });
-});
+}
+
+function makeFloatBootFixture({ inline = false, failInitialSync = false } = {}) {
+  const { tfDoc } = makeTextFloatDocument();
+  const chat = tfDoc.createElement('div');
+  chat.setAttribute('id', 'chat');
+  const message = tfDoc.createElement('div');
+  message.setAttribute('class', 'mes');
+  message.setAttribute('is_user', 'false');
+  const body = tfDoc.createElement('div');
+  body.setAttribute('class', 'mes_text');
+  let strong = null;
+  if (inline) {
+    strong = tfDoc.createElement('strong');
+    strong.textContent = '魔力涨潮';
+    body.appendChild(tfDoc.createTextNode('『'));
+    body.appendChild(strong);
+    body.appendChild(tfDoc.createTextNode('』'));
+  } else {
+    body.textContent = '『魔力涨潮』';
+  }
+  message.appendChild(body);
+  chat.appendChild(message);
+  tfDoc.body.appendChild(chat);
+
+  // Use the release worldbook as returned by the host and the real controller wiring.
+  const worldbookName = '[DLC][拓展][世界天象拓展]';
+  const worldbook = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'worldbooks', `${worldbookName}.json`), 'utf8'));
+  const entries = Object.values(worldbook.entries);
+  const variables = {};
+  const listeners = new Map();
+  let syncFailed = false;
+  if (failInitialSync) {
+    Object.defineProperty(variables, 'astaria_weather_history', {
+      configurable: true,
+      get() {
+        // Read during saveWeatherToChat, after refreshCatalog has succeeded.
+        delete variables.astaria_weather_history;
+        syncFailed = true;
+        throw new Error('fixture: initial sync history unavailable');
+      }
+    });
+  }
+  const storage = new Map([['__astaria_weather_auto_reloaded_ver__', '1.5.5']]);
+  const api = {
+    getVariables({ type }) {
+      return type === 'chat' ? variables : { stat_data: { 世界: {
+        时间: '复兴纪元488年-4月-15日-星期一-14:00', 地点: '奥古斯提姆帝国-艾瑟嘉德'
+      } } };
+    },
+    insertOrAssignVariables(patch) { Object.assign(variables, patch); },
+    getGlobalWorldbookNames() { return [worldbookName]; },
+    async getWorldbook(name) { return name === worldbookName ? entries : []; },
+    getLastMessageId() { return 0; },
+    getChatMessages() { return [{ is_user: false, message: '『魔力涨潮』' }]; },
+    eventOn(name, fn) { listeners.set(name, fn); },
+    tavern_events: { MESSAGE_EDITED: 'fixture_message_edited' }
+  };
+  const host = {
+    document: tfDoc,
+    localStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, String(value)) },
+    TavernHelper: api
+  };
+  return { host, body, strong, listeners, didSyncFail: () => syncFailed };
+}
+
+async function withFloatBoot(options, verify) {
+  const fixture = makeFloatBootFixture(options);
+  const state = bootAstariaWeather(fixture.host);
+  try {
+    const deadline = Date.now() + 1200;
+    while (!state.booted && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10));
+    assert.ok(state.booted, 'Host completes weather initialization');
+    await verify({ ...fixture, state });
+  } finally {
+    fixture.host.__astariaWeatherTeardown?.();
+  }
+}
+
+function clickManaTide(body, doc) {
+  const terms = body.querySelectorAll('.aw-lore-term');
+  assert.strictEqual(terms.length, 1, 'Exactly one visible highlight for 魔力涨潮');
+  assert.strictEqual(terms[0].getAttribute('data-aw-term'), '魔力涨潮');
+  terms[0].onclick({ stopPropagation() {} });
+  const pop = doc.getElementById('__aw_text_popover__');
+  assert.ok(pop && pop.style.display === 'block' && pop.innerHTML.includes('魔力涨潮'), 'Highlight click opens the corresponding popover');
+  return terms[0];
+}
+
+test('v1.5.5: TavernHelper-only host scans 103 enabled lore entries and highlights chat', () => withFloatBoot({}, ({ host, body, listeners }) => {
+  assert.strictEqual(host.__astariaBootWithHost, bootAstariaWeather);
+  const diag = host.__astariaWeatherDiag();
+  assert.strictEqual(diag.loreEntriesEnabled, 103);
+  assert.strictEqual(diag.hasGetWorldbook, true);
+  assert.strictEqual(diag.modTextFloat, true);
+  assert.strictEqual(diag.weatherBracket, '『』');
+  assert.strictEqual(diag.textFloatDocFound, true);
+  assert.strictEqual(typeof listeners.get('fixture_message_edited'), 'function');
+  clickManaTide(body, host.document);
+}));
+
+test('v1.5.5: Initial sync rejection leaves text float usable', () => withFloatBoot({ failInitialSync: true }, ({ host, body, didSyncFail }) => {
+  assert.strictEqual(didSyncFail(), true, 'The initial synchronization reached the injected failing history read');
+  clickManaTide(body, host.document);
+}));
+
+test('v1.5.5: Master module toggle restores the same highlight immediately after off/on', () => withFloatBoot({}, ({ host, state, body }) => {
+  clickManaTide(body, host.document);
+  // The chat DOM fixture supplies the module panel normally created on the map page.
+  const map = state.uiCtrl;
+  map.UI.modulesPop = host.document.createElement('div');
+  map.UI.modulesOpen = true;
+  map.renderModulesPop(true);
+  const toggle = () => map.UI.modulesPop.querySelector('[data-aw-mod="text"]').onclick({ stopPropagation() {} });
+  toggle();
+  assert.strictEqual(body.querySelectorAll('.aw-lore-term').length, 0);
+  assert.strictEqual(body.textContent, '『魔力涨潮』');
+  toggle();
+  clickManaTide(body, host.document);
+}));
+
+test('v1.5.5: Bracketed lore spanning inline DOM nodes preserves markup and opens popover', () => withFloatBoot({ inline: true }, ({ host, body, strong }) => {
+  assert.strictEqual(body.textContent, '『魔力涨潮』');
+  assert.strictEqual(strong.parentNode, body);
+  const term = clickManaTide(body, host.document);
+  assert.strictEqual(term.parentNode, strong);
+  assert.strictEqual(strong.textContent, '魔力涨潮');
+}));
 
 test('Auto-reload triggers once 5s after first enabling script (naming 蛋黄鸟派) and never loops after refresh', () => {
   let reloadCount = 0;
@@ -1587,7 +1722,7 @@ test('Auto-reload triggers once 5s after first enabling script (naming 蛋黄鸟
     setTimeout(() => {
       try {
         assert.strictEqual(reloadCount, 1, 'Triggers reload once after countdown completes');
-        assert.strictEqual(ls.getItem('__astaria_weather_auto_reloaded_ver__'), '1.5.4', 'Persists version flag before reload');
+        assert.strictEqual(ls.getItem('__astaria_weather_auto_reloaded_ver__'), '1.5.5', 'Persists version flag before reload');
         const res2 = scheduleInitialAutoReload(mockHost, { seconds: 5, stepMs: 12 });
         assert.strictEqual(res2.scheduled, false);
         assert.strictEqual(res2.reason, 'already_reloaded', 'Subsequent boot after reload never loops');
@@ -3417,7 +3552,6 @@ test('v1.3.3: Astaria Weather Radar (Dynamic 3D Axes Math, Actionable Tips & Pro
 });
 
 test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Purple-Badge Turn Ack', async () => {
-  const { bootAstariaWeather } = require('../src/main');
   const cat = parseLoreEntries([
     { comment: '[DLC][天气][不落黄昏]', enabled: true, content: '尊位天象-不落黄昏:\n  景象: 暮色永驻。' }
   ]);
@@ -3523,7 +3657,7 @@ test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Pu
   const evChatVars = {};
   const evLs = {
     _m: {
-      '__astaria_weather_auto_reloaded_ver__': '1.5.4',
+      '__astaria_weather_auto_reloaded_ver__': '1.5.5',
       '__astaria_weather_prefs__': JSON.stringify({ prefsVer: '1.5.3', modMemoBook: true, memoExplicit: true })
     },
     getItem(k) { return this._m[k] || null; },
@@ -3614,8 +3748,8 @@ test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Pu
   const upgLs = { getItem: k => upgStore[k] || null, setItem: (k, v) => { upgStore[k] = String(v); }, removeItem: k => { delete upgStore[k]; } };
   let briefToggledTo = null;
   const upgCtrl = createMapUiController({ document: evDoc, localStorage: upgLs }, {
-    scriptVersion: '1.5.4',
-    getCdnConfig: () => ({ enabled: false, repo: 'danxiaoniao-glitch/danhuang-astaria-weather', targetVersion: '1.5.4' }),
+    scriptVersion: '1.5.5',
+    getCdnConfig: () => ({ enabled: false, repo: 'danxiaoniao-glitch/danhuang-astaria-weather', targetVersion: '1.5.5' }),
     getRealismMode: () => 'atmosphere',
     getWeatherBracket: () => '『』',
     getContinentBrief: () => loadContinentBrief(bHost),
@@ -3626,13 +3760,13 @@ test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Pu
   upgCtrl.UI.modulesPop = mkEl3('div', evDoc);
   upgCtrl.UI.modulesOpen = true;
   upgCtrl.renderModulesPop(true);
-  assert.ok(upgCtrl.UI.modulesPop.innerHTML.includes('运行 v1.5.4') && !upgCtrl.UI.modulesPop.innerHTML.includes('尊位冠冕横幅') && upgCtrl.UI.modulesPop.innerHTML.includes('鸽子乐园') && upgCtrl.UI.modulesPop.innerHTML.includes('附带全大陆14区简况') && upgCtrl.UI.modulesPop.innerHTML.includes('附带本大区子区实况') && upgCtrl.UI.modulesPop.innerHTML.includes('data-aw-resize="modules"') && upgCtrl.UI.modulesPop.innerHTML.includes('aw-mod-details'), 'Cloud updater displays live running v1.5.4 header, removes sovereign toggle, keeps subRegion brief toggle, 鸽子乐园 guidance, resize grip & collapsible details');
+  assert.ok(upgCtrl.UI.modulesPop.innerHTML.includes('运行 v1.5.5') && !upgCtrl.UI.modulesPop.innerHTML.includes('尊位冠冕横幅') && upgCtrl.UI.modulesPop.innerHTML.includes('鸽子乐园') && upgCtrl.UI.modulesPop.innerHTML.includes('附带全大陆14区简况') && upgCtrl.UI.modulesPop.innerHTML.includes('附带本大区子区实况') && upgCtrl.UI.modulesPop.innerHTML.includes('data-aw-resize="modules"') && upgCtrl.UI.modulesPop.innerHTML.includes('aw-mod-details'), 'Cloud updater displays live running v1.5.5 header, removes sovereign toggle, keeps subRegion brief toggle, 鸽子乐园 guidance, resize grip & collapsible details');
   upgCtrl.UI.modulesPop.querySelector('[data-aw-cbrief]').onclick({ stopPropagation() {} });
   assert.strictEqual(briefToggledTo, false, 'Clicking 14-region brief toggle switches it off');
   upgCtrl.UI.modulesPop.querySelector('[data-aw-open-changelog]').onclick({ stopPropagation() {} });
   const clUpd = evDoc.getElementById('__aw_changelog_modal__');
-  assert.ok(clUpd && clUpd.innerHTML.includes('v1.5.4') && clUpd.innerHTML.includes('v1.5.3 极简回归重构') && clUpd.innerHTML.includes('日常Token不足1000') && clUpd.innerHTML.includes('思维链') && clUpd.innerHTML.includes('鸽子乐园'), 'Changelog sync adds v1.5.4 and preserves the v1.5.3 entry');
-  assert.ok(clUpd.innerHTML.indexOf('v1.5.4') < clUpd.innerHTML.indexOf('v1.5.3 极简回归重构'), 'The new changelog entry precedes v1.5.3');
+  assert.ok(clUpd && ['v1.5.5', 'v1.5.4', 'v1.5.3 极简回归重构', '日常Token不足1000', '思维链', '鸽子乐园'].every(text => clUpd.innerHTML.includes(text)), 'Changelog sync adds v1.5.5 and preserves previous entries');
+  assert.ok(clUpd.innerHTML.indexOf('v1.5.5') < clUpd.innerHTML.indexOf('v1.5.4') && clUpd.innerHTML.indexOf('v1.5.4') < clUpd.innerHTML.indexOf('v1.5.3 极简回归重构'), 'Recent changelog versions are in reverse chronological order');
   assert.ok(upgStore['__astaria_weather_changelog_prev__'].includes('v1.3.3 旧缓存公告'), 'Backs up previous cached changelog for restore');
 
   // 6. Verify v1.5.3 Sovereign pill renders compact single-line inside bottom-left astroBar ONLY when ascension.active is true
@@ -4237,7 +4371,7 @@ test('v1.5.2: Sub-Region Ground Truth, Phenomenon Base Override, 5 Consistency F
   assert.ok(dedupHistVars.astaria_weather_inject.text.includes('观察手记:'), 'Reroll/deleted floor recalculates strictly from < curMsgId without losing full lore');
 });
 
-test('v1.5.4: Layout editor, shared corner windows, module controls, memo entry, Sovereign pill, and minimalist Almanac', async () => {
+test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry, Sovereign pill, and minimalist Almanac', async () => {
   const loaderPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报 [云端热更加载器].json');
   const playerPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报.json');
   const devPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报 [开发版].json');
@@ -4262,7 +4396,7 @@ test('v1.5.4: Layout editor, shared corner windows, module controls, memo entry,
   } else {
     const scratch = path.join(__dirname, '..', 'roming', 'astaria-v153');
     fs.mkdirSync(scratch, { recursive: true });
-    const tmpDir = fs.mkdtempSync(path.join(scratch, 'aw-v154-test-'));
+    const tmpDir = fs.mkdtempSync(path.join(scratch, 'aw-v155-test-'));
     try {
       build({ outputDir: tmpDir });
       loaderJson = JSON.parse(fs.readFileSync(path.join(tmpDir, '阿斯塔利亚 · 世界天象预报 [云端热更加载器].json'), 'utf8'));
@@ -4270,7 +4404,7 @@ test('v1.5.4: Layout editor, shared corner windows, module controls, memo entry,
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   }
-  assert.ok(loaderJson.content.includes("const DEFAULT_VER = '1.5.4';"), 'Cloud loader targets v1.5.4');
+  assert.ok(loaderJson.content.includes("const DEFAULT_VER = '1.5.5';"), 'Cloud loader targets v1.5.5');
 
   const testCat = parseLoreEntries([
     { comment: '[DLC][天气][生之雨]', enabled: true, content: '元素天象-生之雨:\n  适用大区: 奥古斯提姆帝国\n  预报简介: 翡翠微光雨丝洒落。\n  景象: 细密温软的雨丝斜斜洒下。' },
@@ -4284,7 +4418,7 @@ test('v1.5.4: Layout editor, shared corner windows, module controls, memo entry,
     loreCatalog: testCat,
     statData: { 主角: { 生命层级: '第三层级/高阶', 登神长阶: { 是否开启: false } } }
   });
-  assert.strictEqual(snapTier3.version, '1.5.4', 'Engine snapshot emits version 1.5.4');
+  assert.strictEqual(snapTier3.version, '1.5.5', 'Engine snapshot emits version 1.5.5');
   assert.strictEqual(snapTier3.ascension.active, false, 'Tier 3 protagonist has ascension.active = false');
 
   const snapTier6 = computeWorldWeather({
@@ -4427,7 +4561,7 @@ test('v1.5.4: Layout editor, shared corner windows, module controls, memo entry,
   let muteSet = new Set();
   let poolPol = { unlockedMode: 'normal', hideSeenOnMap: false };
   const ctrlFresh = createMapUiController({ document: doc1, localStorage: lsFresh }, {
-    scriptVersion: '1.5.4',
+    scriptVersion: '1.5.5',
     computeFallback: () => snapTier3,
     getCatalog: () => testCat,
     getCodex: () => ({ unlocked: { '生之雨': { firstAt: '3月12日', region: '帝国腹地' } } }),
@@ -4456,16 +4590,16 @@ test('v1.5.4: Layout editor, shared corner windows, module controls, memo entry,
     getItem(k) { return this._m[k] || null; },
     setItem(k, v) { this._m[k] = String(v); }
   };
-  const ctrlLegacy = createMapUiController({ document: makeDoc(), localStorage: lsLegacy }, { scriptVersion: '1.5.4' });
+  const ctrlLegacy = createMapUiController({ document: makeDoc(), localStorage: lsLegacy }, { scriptVersion: '1.5.5' });
   ctrlLegacy.start();
   assert.strictEqual(ctrlLegacy.UI.modMemoBook, false, 'Legacy pre-1.5.3 prefs without explicit opt-in migrate modMemoBook to false');
   assert.deepStrictEqual(ctrlLegacy.UI.hudPos, {}, 'Ambiguous legacy HUD coordinates are ignored');
   ctrlLegacy.destroy();
 
   lsLegacy.setItem('__astaria_weather_prefs__', JSON.stringify({ prefsVer: '1.5.3', modMemoBook: true }));
-  const ctrl153 = createMapUiController({ document: makeDoc(), localStorage: lsLegacy }, { scriptVersion: '1.5.4' });
+  const ctrl153 = createMapUiController({ document: makeDoc(), localStorage: lsLegacy }, { scriptVersion: '1.5.5' });
   ctrl153.start();
-  assert.strictEqual(ctrl153.UI.modMemoBook, true, 'A v1.5.3 memo opt-in survives a v1.5.4 upgrade');
+  assert.strictEqual(ctrl153.UI.modMemoBook, true, 'A v1.5.3 memo opt-in survives a v1.5.5 upgrade');
   ctrl153.destroy();
 
   // Mount map container + native city marker to test toolbar, corner windows, and sovereign pill
@@ -4532,9 +4666,9 @@ test('v1.5.4: Layout editor, shared corner windows, module controls, memo entry,
   assert.strictEqual(JSON.parse(lsFresh.getItem('__astaria_weather_prefs__')).textFloatFontSize, 17, 'Persists custom float font-size in localStorage');
   ctrlFresh.UI.modulesPop.querySelector('[data-aw-mod="memo"]').onclick({ stopPropagation() {} });
   assert.strictEqual(ctrlFresh.UI.modMemoBook, true, 'User can explicitly enable 手账本');
-  const ctrlReloaded = createMapUiController({ document: makeDoc(), localStorage: lsFresh }, { scriptVersion: '1.5.4' });
+  const ctrlReloaded = createMapUiController({ document: makeDoc(), localStorage: lsFresh }, { scriptVersion: '1.5.5' });
   ctrlReloaded.start();
-  assert.strictEqual(ctrlReloaded.UI.modMemoBook, true, 'Explicitly enabled 手账本 persists across reloads in v1.5.4');
+  assert.strictEqual(ctrlReloaded.UI.modMemoBook, true, 'Explicitly enabled 手账本 persists across reloads in v1.5.5');
   assert.strictEqual(ctrlReloaded.UI.textFloatFontSize, 17, 'Custom float font-size reloads cleanly');
   ctrlReloaded.destroy();
 
@@ -4649,7 +4783,7 @@ test('v1.5.4: Layout editor, shared corner windows, module controls, memo entry,
   }
   const savedWindowPrefs = () => JSON.parse(lsFresh.getItem('__astaria_weather_prefs__')).windowScales;
   assert.deepStrictEqual(savedWindowPrefs(), expectedScales, 'Resizing persists all three windows independently');
-  const reopened = createMapUiController({ document: makeDoc(), localStorage: lsFresh }, { scriptVersion: '1.5.4' });
+  const reopened = createMapUiController({ document: makeDoc(), localStorage: lsFresh }, { scriptVersion: '1.5.5' });
   reopened.start();
   assert.deepStrictEqual(reopened.UI.windowScales, expectedScales, 'Saved window sizes reload');
   reopened.destroy();
@@ -4704,7 +4838,7 @@ test('v1.5.4: Layout editor, shared corner windows, module controls, memo entry,
   assert.strictEqual(moveGrip(), null, 'Finishing editing removes the drag handles');
   assertMarkerInteractive();
   assert.deepStrictEqual(ctrlFresh.UI.hudPos, savedLayout, 'Layout stays applied after exiting editing');
-  const restored = createMapUiController({ document: makeDoc(), localStorage: lsFresh }, { scriptVersion: '1.5.4' });
+  const restored = createMapUiController({ document: makeDoc(), localStorage: lsFresh }, { scriptVersion: '1.5.5' });
   restored.start();
   assert.deepStrictEqual(restored.UI.hudPos, savedLayout, 'Explicit custom layout reloads');
   restored.destroy();

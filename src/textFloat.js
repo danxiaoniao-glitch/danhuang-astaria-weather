@@ -5,7 +5,7 @@ const { renderWeatherIcon } = require('./icons');
 const { findBracketedLoreTerms, parseBracketPair, DEFAULT_WEATHER_BRACKET } = require('./loreScanner');
 const { REGION_BY_ID } = require('./regions');
 
-const TF_STYLE_VER = '1.5.4';
+const TF_STYLE_VER = '1.5.5';
 const TF_PREFS_KEY = '__astaria_weather_tf_prefs__';
 const TF_THEME_CACHE_KEY = '__astaria_weather_theme_cache__';
 
@@ -26,6 +26,11 @@ const SKIP_TAGS = new Set([
 const SKIP_CLASSES = new Set([
   'mes_reasoning', 'mes_reasoning_edit', 'reasoning', 'cot', 'cot-box',
   'thought', 'thoughts', 'thinking', 'analysis', 'analysis-box'
+]);
+const INLINE_TEXT_TAGS = new Set([
+  'ABBR', 'B', 'BDI', 'BDO', 'CITE', 'DATA', 'DEL', 'DFN', 'EM', 'FONT', 'I',
+  'INS', 'MARK', 'Q', 'S', 'SMALL', 'SPAN', 'STRIKE', 'STRONG', 'SUB', 'SUP',
+  'TIME', 'U', 'VAR'
 ]);
 
 function escTf(s) {
@@ -173,6 +178,50 @@ function collectTextNodes(root, doc) {
   };
   walk(root);
   return out;
+}
+
+function scanInlineRuns(root, names, pair, choose) {
+  let text = '';
+  const nodes = [];
+
+  const flush = () => {
+    if (nodes.length > 1 && text.includes(pair.open) && text.includes(pair.close)) {
+      let index = 0;
+      for (const match of findBracketedLoreTerms(text, names, pair.raw)) {
+        const { term, start, end } = match;
+        const bracketStart = start - pair.open.length;
+        const bracketEnd = end + pair.close.length;
+        // The fallback only matches the exact enclosure and wraps terms contained in one node.
+        if (bracketStart < 0 || !text.startsWith(pair.open, bracketStart) || !text.startsWith(pair.close, end)) continue;
+        while (index < nodes.length && start >= nodes[index].end) index++;
+        const part = nodes[index];
+        if (!part || end > part.end || (bracketStart >= part.start && bracketEnd <= part.end)) continue;
+        choose(part.node, { term, start: start - part.start, end: end - part.start });
+      }
+    }
+    text = '';
+    nodes.length = 0;
+  };
+
+  const walk = (node) => {
+    if (node.nodeType === 3 && node.nodeValue) {
+      const start = text.length;
+      text += node.nodeValue;
+      nodes.push({ node, start, end: text.length });
+    } else if (node.nodeType === 1) {
+      if (isNodeSkipped(node)) {
+        flush();
+        return;
+      }
+      const boundary = !INLINE_TEXT_TAGS.has(String(node.tagName || '').toUpperCase());
+      if (boundary) flush();
+      for (const child of (node.childNodes || [])) walk(child);
+      if (boundary) flush();
+    }
+  };
+
+  walk(root);
+  flush();
 }
 
 function ensureTextFloatStyles(doc) {
@@ -806,14 +855,14 @@ function createTextFloatController(host, options) {
   }
 
   function clearAllHighlights() {
-    if (TF.doc) {
-      const scope = TF.chatRoot || TF.doc;
-      unwrapContainer(scope);
-      try {
-        scope.querySelectorAll('.mes_text').forEach(el => {
-          delete el._awLoreSig;
-        });
-      } catch (e) { /* ignore */ }
+    const messages = new Set();
+    for (const scope of [TF.chatRoot, TF.doc]) {
+      if (!scope || typeof scope.querySelectorAll !== 'function') continue;
+      for (const el of scope.querySelectorAll('.mes_text')) messages.add(el);
+    }
+    for (const el of messages) {
+      delete el._awLoreSig;
+      unwrapContainer(el);
     }
     closeMiniCodex();
     hidePopover(true);
@@ -1412,47 +1461,49 @@ function createTextFloatController(host, options) {
     const mesWrap = typeof mesText.closest === 'function' ? mesText.closest('.mes') : null;
     if (mesWrap && mesWrap.getAttribute && mesWrap.getAttribute('is_user') === 'true') return;
 
+    const bPair = matcher.bracket || parseBracketPair(DEFAULT_WEATHER_BRACKET);
     const rawTxt = mesText.textContent || '';
-    const sig = `${matcher.sig}|${rawTxt.length}|${rawTxt.slice(0, 32)}|${rawTxt.slice(-32)}`;
-    if (mesText._awLoreSig === sig) return;
+    const hasBrackets = rawTxt.includes(bPair.open) && rawTxt.includes(bPair.close);
+    // Use the full text so same-length edits in the middle of a streamed message invalidate the cache.
+    const sig = `${matcher.sig}|${rawTxt}`;
+    if (mesText._awLoreSig === sig && (!hasBrackets || mesText.querySelector('.aw-lore-term'))) return;
 
-    // Unwrap any prior spans in this message cleanly before re-scanning
     unwrapContainer(mesText);
-
-    const textNodes = collectTextNodes(mesText, TF.doc);
-    if (!textNodes.length) {
+    if (!hasBrackets) {
       mesText._awLoreSig = sig;
       return;
     }
 
     const seenInMsg = new Set();
+    const chosenByNode = new Map();
+    const choose = (node, match) => {
+      if (seenInMsg.has(match.term)) return;
+      seenInMsg.add(match.term);
+      if (!chosenByNode.has(node)) chosenByNode.set(node, []);
+      chosenByNode.get(node).push(match);
+    };
+
+    // Keep the single-text-node fast path and its existing match order.
+    for (const tn of collectTextNodes(mesText, TF.doc)) {
+      const val = tn.nodeValue;
+      if (!val || !val.includes(bPair.open) || !val.includes(bPair.close)) continue;
+      for (const match of findBracketedLoreTerms(val, matcher.names, bPair.raw)) choose(tn, match);
+    }
+
+    if (seenInMsg.size < matcher.names.length) {
+      scanInlineRuns(mesText, matcher.names, bPair, choose);
+    }
+
     TF.mutating = true;
     try {
-      const bPair = matcher.bracket || parseBracketPair(DEFAULT_WEATHER_BRACKET);
-      for (const tn of textNodes) {
+      for (const [tn, chosen] of chosenByNode) {
         const val = tn.nodeValue;
-        if (!val || !val.includes(bPair.open) || !val.includes(bPair.close)) continue;
-
-        // Deterministic bracket matching: ONLY exact user-configured bracketed lore names match!
-        const allWinners = findBracketedLoreTerms(val, matcher.names, bPair.raw);
-        if (!allWinners.length) continue;
-
-        const chosen = [];
-        for (let i = 0; i < allWinners.length; i++) {
-          const w = allWinners[i];
-          if (!seenInMsg.has(w.term)) {
-            seenInMsg.add(w.term);
-            chosen.push(w);
-          }
-        }
-        if (!chosen.length) continue;
-
+        chosen.sort((a, b) => a.start - b.start);
         const frag = typeof TF.doc.createDocumentFragment === 'function'
           ? TF.doc.createDocumentFragment()
           : TF.doc.createElement('span');
         let lastIdx = 0;
-        for (let i = 0; i < chosen.length; i++) {
-          const w = chosen[i];
+        for (const w of chosen) {
           if (w.start > lastIdx) {
             frag.appendChild(TF.doc.createTextNode(val.slice(lastIdx, w.start)));
           }
@@ -1536,7 +1587,7 @@ function createTextFloatController(host, options) {
       scheduleScan(220);
     });
     try {
-      TF.observer.observe(root, { childList: true, subtree: true });
+      TF.observer.observe(root, { childList: true, subtree: true, characterData: true });
     } catch (e) { /* ignore */ }
   }
 

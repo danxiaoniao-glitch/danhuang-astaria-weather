@@ -20,7 +20,7 @@ const SEED_KEY = 'astaria_weather_seed';
 const ETERNAL_MODE_KEY = 'astaria_weather_eternal_mode';
 const AUTO_RELOAD_VER_KEY = '__astaria_weather_auto_reloaded_ver__';
 const CDN_CFG_KEY = '__astaria_weather_cdn_cfg__';
-const SCRIPT_VERSION = '1.5.4';
+const SCRIPT_VERSION = '1.5.5';
 const DEFAULT_CDN_REPO = 'danxiaoniao-glitch/danhuang-astaria-weather';
 const JSDELIVR_HOSTS = ['cdn.jsdelivr.net', 'testingcf.jsdelivr.net'];
 const EXTENDED_JSDELIVR_HOSTS = ['testingcf.jsdelivr.net', 'fastly.jsdelivr.net', 'gcore.jsdelivr.net', 'cdn.jsdelivr.net'];
@@ -352,9 +352,64 @@ function scheduleInitialAutoReload(host, opts) {
   return { scheduled: true, seconds: totalSec, cancel, doReload };
 }
 
+const HOST_API_FUNCTIONS = new Set([
+  'getVariables', 'insertOrAssignVariables', 'getMessageVar', 'getWorldbook',
+  'getCharWorldbookNames', 'getChatWorldbookName', 'getGlobalWorldbookNames',
+  'createOrReplaceWorldbook', 'rebindGlobalWorldbooks', 'getChatMessages', 'getLastMessageId', 'eventOn'
+]);
+const HOST_API_OBJECTS = new Set(['tavern_events', 'SillyTavern', 'TavernHelper']);
+
+function readHostProp(owner, key) {
+  try { return owner?.[key]; } catch (e) { return undefined; }
+}
+
+function getHostTop(rawHost) {
+  const localWindow = typeof window === 'undefined' ? rawHost : window;
+  const top = readHostProp(rawHost, 'top') || readHostProp(localWindow, 'top') || localWindow;
+  if (top && top !== rawHost) {
+    try {
+      // Reading WindowProxy.top can succeed even when accessing the parent is forbidden.
+      void top.document;
+      return top;
+    } catch (e) { /* Keep lifecycle state on the accessible host. */ }
+  }
+  return rawHost;
+}
+
+function createResolvedHost(rawHost, topWin = getHostTop(rawHost)) {
+  return new Proxy({}, {
+    get(_target, key) {
+      const isApiFunction = HOST_API_FUNCTIONS.has(key);
+      if (isApiFunction || HOST_API_OBJECTS.has(key)) {
+        const hosts = topWin === rawHost ? [rawHost] : [rawHost, topWin];
+        for (const scope of hosts) {
+          for (const owner of [scope, readHostProp(scope, 'TavernHelper')]) {
+            const value = readHostProp(owner, key);
+            if (isApiFunction && typeof value === 'function') return value.bind(owner);
+            if (!isApiFunction && value != null) return value;
+          }
+        }
+        return undefined;
+      }
+      if (key === 'top') return topWin;
+      const value = readHostProp(rawHost, key);
+      if (value !== undefined || rawHost === topWin || (typeof key === 'string' && key.startsWith('__aw'))) {
+        return typeof value === 'function' ? value.bind(rawHost) : value;
+      }
+      const fallback = readHostProp(topWin, key);
+      return typeof fallback === 'function' ? fallback.bind(topWin) : fallback;
+    },
+    set(_target, key, value) {
+      return Reflect.set(rawHost, key, value);
+    }
+  });
+}
+
 function bootAstariaWeather(host) {
-  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
-  const TOP = (() => { try { return h.top || h; } catch (e) { return h; } })();
+  const rawHost = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const TOP = getHostTop(rawHost);
+  const h = createResolvedHost(rawHost, TOP);
+  TOP.__astariaBootWithHost = bootAstariaWeather;
   const instanceToken = {};
 
   if (typeof TOP.__astariaWeatherTeardown === 'function') {
@@ -725,10 +780,24 @@ function bootAstariaWeather(host) {
   }
 
   async function init() {
-    await ensureWeatherBridgeWorldbook(h);
-    await syncLatest(true);
-    wireEvents();
+    try { await ensureWeatherBridgeWorldbook(h); } catch (e) { log('初始化 ensureWeatherBridgeWorldbook 失败：', e); }
+    if (TOP.__astariaActiveToken !== instanceToken) return;
+    try { await syncLatest(true); } catch (e) { log('初始化 syncLatest 失败：', e); }
+    if (TOP.__astariaActiveToken !== instanceToken) return;
+    try { wireEvents(); } catch (e) { log('初始化 wireEvents 失败：', e); }
 
+    try { startMap(); } catch (e) { log('初始化 uiCtrl.start 失败：', e); }
+    try { startMemo(); } catch (e) { log('初始化 memoBookCtrl.start 失败：', e); }
+    try { startTextFloat(); } catch (e) { log('初始化 textFloatCtrl.start 失败：', e); }
+    STATE.booted = true;
+    publishDiagnostics();
+
+    const editionLabel = (typeof ASTARIA_EDITION !== 'undefined' && ASTARIA_EDITION === 'dev') ? ' [开发版]' : '';
+    log(`阿斯塔利亚 · 世界天象预报${editionLabel} v${SCRIPT_VERSION}（作者：蛋黄鸟派）已启动，已扫描启用天象条目：` + STATE.catalog.enabled.length);
+    scheduleInitialAutoReload(h);
+  }
+
+  function startMap() {
     STATE.uiCtrl = createMapUiController(h, {
       computeFallback: (msgId) => computeForMessage(msgId),
       getEternalOverride,
@@ -878,7 +947,9 @@ function bootAstariaWeather(host) {
       onWarn: (e) => log('UI warning:', e && e.message)
     });
     STATE.uiCtrl.start();
+  }
 
+  function startMemo() {
     STATE.memoBookCtrl = createMemoBookController(h, {
       getCatalog: () => STATE.catalog,
       getCodex: () => loadCodex(h),
@@ -920,11 +991,14 @@ function bootAstariaWeather(host) {
       STATE.memoBookCtrl.setPurpleGlow(true);
       STATE.pendingPurpleGlow = false;
     }
+  }
 
+  function startTextFloat() {
     STATE.textFloatCtrl = createTextFloatController(h, {
       getCatalog: () => STATE.catalog,
       getCodex: () => loadCodex(h),
       getEnabled: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.modTextFloat : true),
+      getCodexEnabled: () => STATE.uiCtrl?.UI.modCodexEntry ?? true,
       getMemoEnabled: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.modMemoBook : false),
       getFontSize: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.textFloatFontSize : 15),
       getIconMode: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.iconMode : 'svg'),
@@ -937,13 +1011,18 @@ function bootAstariaWeather(host) {
       onWarn: (e) => log('TextFloat warning:', e && e.message)
     });
     STATE.textFloatCtrl.start();
-    STATE.booted = true;
+  }
 
+  function publishDiagnostics() {
     try {
       TOP.__astariaWeatherDiag = () => ({
         version: SCRIPT_VERSION,
         loreEntriesTotal: STATE.catalog.all.length,
         loreEntriesEnabled: STATE.catalog.enabled.length,
+        modTextFloat: STATE.uiCtrl?.UI.modTextFloat ?? true,
+        weatherBracket: loadWeatherBracket(h),
+        textFloatDocFound: Boolean(STATE.textFloatCtrl?.TF.doc),
+        hasGetWorldbook: typeof h.getWorldbook === 'function',
         latestMsgId: getLatestMessageId(),
         currentRegion: STATE.lastSnapshot && STATE.lastSnapshot.location,
         time: STATE.lastSnapshot && STATE.lastSnapshot.time,
@@ -952,14 +1031,11 @@ function bootAstariaWeather(host) {
         uiMounted: Boolean(STATE.uiCtrl && STATE.uiCtrl.UI.canvas && STATE.uiCtrl.UI.canvas.isConnected)
       });
     } catch (e) { /* ignore */ }
-
-    const editionLabel = (typeof ASTARIA_EDITION !== 'undefined' && ASTARIA_EDITION === 'dev') ? ' [开发版]' : '';
-    log(`阿斯塔利亚 · 世界天象预报${editionLabel} v${SCRIPT_VERSION}（作者：蛋黄鸟派）已启动，已扫描启用天象条目：` + STATE.catalog.enabled.length);
-    scheduleInitialAutoReload(h);
   }
 
   // Wait until TavernHelper APIs are ready, then honor remote jsDelivr version override if configured
   (function waitEnv(retries) {
+    if (TOP.__astariaActiveToken !== instanceToken) return;
     if (typeof h.getVariables !== 'function') {
       if (retries > 0) return setTimeout(() => waitEnv(retries - 1), 400);
       log('getVariables 不可用：请在酒馆助手环境中启用本脚本');
@@ -984,6 +1060,7 @@ function bootAstariaWeather(host) {
 }
 
 if (typeof window !== 'undefined' && typeof globalThis !== 'undefined' && !globalThis.__ASTARIA_WEATHER_TEST__) {
+  getHostTop(globalThis).__astariaBootWithHost = bootAstariaWeather;
   bootAstariaWeather(globalThis);
 }
 
