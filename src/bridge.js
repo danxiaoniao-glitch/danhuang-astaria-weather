@@ -3,6 +3,7 @@
 
 const { findBracketedLoreTerms, parseBracketPair, DEFAULT_WEATHER_BRACKET } = require('./loreScanner');
 const { recentPoolIds } = require('./poolKernel');
+const { evaluatePhenology } = require('./phenology');
 
 const VAR_STATE = 'astaria_weather_state';
 const VAR_HISTORY = 'astaria_weather_history';
@@ -374,6 +375,8 @@ function buildPromptResult(snapshot, extraOpts) {
   const realismMode = (opt.realismMode === 'realism') ? 'realism' : 'atmosphere';
   lines.push(realismMode === 'realism' ? REALISM_RULE_BETA : REALISM_RULE_ATMOSPHERE);
   lines.push(`天象格式: 天象名必须用${bPair.open}精确全名${bPair.close}括起，普通词禁加。`);
+  const phenology = opt.phenology?.active?.[0];
+  if (phenology) lines.push(phenology.summary);
   lines.push('</weather_current>');
 
   const recentLoreSet = opt.recentLoreNames instanceof Set
@@ -515,6 +518,14 @@ function buildCompactSnapshot(snapshot) {
       isMaritime: snapshot.location.isMaritime,
       ringHidden: snapshot.location.ringHidden
     },
+    ...(snapshot.environment ? { environment: {
+      location: snapshot.environment.location,
+      time: snapshot.environment.time,
+      axes: snapshot.environment.axes,
+      weather: snapshot.environment.weather,
+      hasDisaster: snapshot.environment.hasDisaster,
+      celestial: snapshot.environment.celestial
+    } } : {}),
     disasters: snapshot.disasters,
     eternalNight: snapshot.eternalNight,
     globalPhenomena: Array.isArray(snapshot.globalPhenomena) ? snapshot.globalPhenomena.map(g => ({ name: g.name, kind: g.kind, icon: g.icon, summary: g.summary, tagLabel: g.tagLabel })) : [],
@@ -533,7 +544,7 @@ function buildCompactSnapshot(snapshot) {
   };
 }
 
-function saveWeatherToChat(host, msgId, snapshot, prepareCreature) {
+function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
   if (typeof h.getVariables !== 'function' || typeof h.insertOrAssignVariables !== 'function') return false;
 
@@ -560,16 +571,18 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature) {
       .filter(item => Number.isFinite(item.msgId) && item.snapshot);
   }
   const recentLoreNames = collectRecentFullLoreNames(history, msgId);
-  const promptRes = pureChassisMode
-    ? { text: buildPureChassisPrompt(snapshot), fullDeliveredNames: [] }
-    : buildPromptResult(snapshot, {
-      memoShare,
-      realismMode,
-      bracketPair,
-      continentBrief,
-      subRegionBrief,
-      recentLoreNames
-    });
+  const phenology = !pureChassisMode || onPhenology ? evaluatePhenology(snapshot, history) : null;
+  onPhenology?.(phenology);
+  const promptRes = buildPromptResult(snapshot, {
+    pureChassisMode,
+    memoShare,
+    realismMode,
+    bracketPair,
+    continentBrief,
+    subRegionBrief,
+    recentLoreNames,
+    phenology
+  });
   const promptText = promptRes.text;
   const creature = pureChassisMode
     ? { enabled: true, promptText: '', unlocked: chatVars[VAR_CREATURE_CODEX] || {} }

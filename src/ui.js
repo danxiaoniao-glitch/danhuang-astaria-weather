@@ -435,6 +435,7 @@ function createMapUiController(host, options) {
     codexFilterTier: 'all',
     codexSearch: '',
     codexSelectedName: '',
+    phenologySelectedId: '',
     codexRadarExpanded: false,
     codexTheme: 'journal', // 'journal' | 'parchment' | 'archive' | 'minimal'
     codexStyleMenuOpen: false,
@@ -1460,6 +1461,24 @@ function createMapUiController(host, options) {
       .aw-creature-pool-summary--journal { background: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 7%, transparent); }
       .aw-creature-pool-summary--parchment { background: color-mix(in srgb, #ad854c 12%, transparent); }
       .aw-creature-pool-summary--minimal { border-width: 0 0 1px; border-radius: 0; }
+      [data-aw-codex-domain="phenology"] .aw-codex-body { display:block; overflow:auto; overscroll-behavior:contain; }
+      .aw-phenology-layout { display:grid; grid-template-columns:minmax(0,.72fr) minmax(0,1.28fr); gap:10px; min-width:0; padding:8px; }
+      .aw-phenology-list { display:grid; align-content:start; gap:4px; min-width:0; }
+      .aw-phenology-item { display:flex; justify-content:space-between; align-items:baseline; gap:5px; width:100%; padding:7px 6px; border:0; border-bottom:1px solid color-mix(in srgb,var(--theme-card-border,#8b7355) 28%,transparent); background:transparent; color:inherit; text-align:left; font:inherit; cursor:pointer; }
+      .aw-phenology-item--on { color:var(--theme-primary-bg,#8b3a2b); font-weight:700; }
+      .aw-phenology-item { overflow-wrap:anywhere; }
+      .aw-phenology-item small { color:var(--theme-text-secondary,#765f48); font-size:10px; }
+      .aw-phenology-reader, .aw-phenology-panel { min-width:0; }
+      .aw-phenology-columns { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); align-items:end; gap:6px; padding:8px 4px 4px; }
+      .aw-phenology-column { display:grid; justify-items:center; gap:4px; color:var(--theme-text-secondary,#765f48); font-size:10px; }
+      .aw-phenology-column strong { color:var(--theme-text-primary,#2b2015); font-size:11px; }
+      .aw-phenology-column--focus { color:var(--theme-primary-bg,#8b3a2b); font-weight:700; }
+      .aw-phenology-track { position:relative; box-sizing:border-box; width:min(100%,40px); height:125px; border:1px solid color-mix(in srgb,var(--theme-card-border,#8b7355) 60%,transparent); border-radius:5px; background:color-mix(in srgb,var(--theme-surface-muted,#e9dbbd) 55%,transparent); overflow:hidden; }
+      .aw-phenology-column--focus .aw-phenology-track { border-color:var(--theme-primary-bg,#8b3a2b); outline:1px solid var(--theme-primary-bg,#8b3a2b); }
+      .aw-phenology-track i { position:absolute; inset:auto 0 0; }
+      .aw-phenology-track b { position:absolute; left:0; right:0; border-top:2px dashed #8d2f2f; filter:drop-shadow(0 1px #fff8e9); }
+      .aw-phenology-requirements { font-size:11px; overflow-wrap:anywhere; }
+      @media (max-width:520px) { .aw-phenology-layout { grid-template-columns:minmax(0,1fr); } .aw-phenology-list { grid-template-columns:repeat(2,minmax(0,1fr)); } .aw-phenology-columns { gap:3px; } }
       [data-aw-creature-radar-panel] .aw-radar-ax { grid-template-columns: 44px minmax(0, 1fr) auto; }
       [data-aw-creature-radar-panel] .aw-radar-ax > span,
       [data-aw-creature-radar-panel] .aw-lore-chip { white-space: nowrap; }
@@ -4494,7 +4513,8 @@ function createMapUiController(host, options) {
     if (typeof opts.getCreatureState === 'function') {
       domainTabs.setAttribute('aria-label', '图鉴主区');
       domainTabs.innerHTML = `<button type="button" class="aw-chip" data-aw-cx-domain="weather">天象</button>
-        <button type="button" class="aw-chip" data-aw-cx-domain="creature">生物</button>`;
+        <button type="button" class="aw-chip" data-aw-cx-domain="creature">生物</button>
+        <button type="button" class="aw-chip" data-aw-cx-domain="phenology">物候 (Demo)</button>`;
       domainTabs.querySelectorAll('[data-aw-cx-domain]').forEach(button => {
         button.onclick = ev => {
           ev.stopPropagation();
@@ -4888,6 +4908,33 @@ function createMapUiController(host, options) {
     });
   }
 
+  function renderPhenologyCodex(shell, state) {
+    const result = state || { slots: {}, entries: [], active: [] };
+    const slots = ['heat', 'cold', 'drought', 'mana', 'imbalance'];
+    const labels = { heat: '炽暖', cold: '严寒', drought: '旱燥', mana: '魔力', imbalance: '失衡' };
+    const selected = result.entries.find(entry => entry.id === UI.phenologySelectedId) || result.entries[0];
+    const activeIds = new Set(selected?.requirements?.map(requirement => requirement.slot) || []);
+    const slotColor = value => value >= 75 ? '#8d2f2f' : value >= 45 ? '#ad7134' : '#2f6f4e';
+    shell.filtersDiv.style.display = 'none';
+    shell.headDiv.innerHTML = `<div class="aw-card-title">阿斯塔利亚 · 世界 Demo <span class="aw-note-muted">物候原型</span> <span class="aw-tag-pill">${result.active.length ? `已激活 ${result.active.length}` : '压力监测'}</span></div><button type="button" class="aw-close-btn" data-aw-cx="close">×</button>`;
+    const list = result.entries.map(entry => `<button type="button" class="aw-phenology-item ${entry.id === selected?.id ? 'aw-phenology-item--on' : ''}" data-aw-phenology-pick="${esc(entry.id)}"><span>${esc(entry.name)}</span><small>[${esc(entry.category)}] · ${entry.active ? '已激活' : `蓄压 ${Math.round(Math.min(...entry.requirements.map(requirement => requirement.ratio)) * 100)}%`}</small></button>`).join('');
+    const columns = slots.map(id => {
+      const slot = result.slots[id] || { value: 0, threshold: 75, trend: 'steady', label: labels[id] };
+      const value = Number(slot.value || 0);
+      const marked = activeIds.has(id);
+      const trend = slot.trend === 'rising' ? '↑' : slot.trend === 'falling' ? '↓' : '→';
+      const requirement = selected?.requirements.find(bound => bound.slot === id);
+      const threshold = requirement?.min ?? requirement?.max ?? slot.threshold;
+      return `<div class="aw-phenology-column ${marked ? 'aw-phenology-column--focus' : ''}" data-aw-pressure-slot="${id}"><strong>${Math.round(value)}%</strong><div class="aw-phenology-track" data-aw-pressure-track="${id}" title="阈值 ${threshold}%"><i style="height:${value}%;background:${slotColor(value)}"></i><b style="bottom:${threshold}%"></b></div><span>${labels[id]}</span><small aria-label="趋势">${trend}</small></div>`;
+    }).join('');
+    const requirements = selected?.requirements?.map(requirement => `${labels[requirement.slot]} ${requirement.min != null ? `≥${requirement.min}%` : `≤${requirement.max}%`} ${requirement.met ? '已达成' : '未达成'}`).join(' · ') || '选择物候原型查看触发条件';
+    shell.bodyDiv.innerHTML = `<div class="aw-phenology-layout aw-phenology-layout--${esc(UI.codexTheme || 'journal')}"><div class="aw-phenology-list" data-aw-phenology-list="1">${list}</div><div class="aw-phenology-reader aw-codex-reader--${esc(UI.codexTheme || 'journal')}"><section class="aw-radar-panel aw-phenology-panel" data-aw-phenology-panel="1"><h3>◎ 物候蓄压监测台</h3><h4>${esc(selected?.name || '物候原型')}</h4><div class="aw-phenology-columns">${columns}</div><p class="aw-radar-formula">${esc(selected?.summary || '压力槽随时令、气候与环境变化蓄积，并在爆发后自然泄压。')}</p><p class="aw-phenology-requirements">${esc(requirements)}</p></section></div></div>`;
+    shell.bodyDiv.querySelectorAll('[data-aw-phenology-pick]').forEach(button => {
+      button.onclick = () => { UI.phenologySelectedId = button.getAttribute('data-aw-phenology-pick'); renderCodexModal(true); };
+    });
+    shell.headDiv.querySelector('[data-aw-cx="close"]').onclick = () => closeCodex();
+  }
+
   function renderCodexModal(forceRebuild) {
     const cm = UI.codexModal;
     const snap = UI.snapshot;
@@ -4914,6 +4961,10 @@ function createMapUiController(host, options) {
     }
     if (UI.codexDomain === 'creature') {
       renderCreatureCodex(shell, opts.getCreatureState() || {}, domainChanged);
+      return;
+    }
+    if (UI.codexDomain === 'phenology') {
+      renderPhenologyCodex(shell, typeof opts.getPhenology === 'function' ? opts.getPhenology() : null);
       return;
     }
     shell.searchInp.setAttribute('placeholder', '搜天象/关键词…');

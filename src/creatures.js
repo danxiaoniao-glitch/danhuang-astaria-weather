@@ -1,7 +1,7 @@
 const { stripWorkshopMeta } = require('./loreScanner');
 const { REGIONS, REGION_BY_ID, SUBREGION_BY_ID } = require('./regions');
 
-const CREATURE_TITLE = /\[(生物|生态|魔物)\]|\[DLC\]\[扩展\]\[([^\]]+)\]/;
+const CREATURE_TITLE = /^(?:\[[^\]]+\]\s*)*?(?:\[(魔物)\]|\[DLC\]\[扩展\]\[([^\]]+)\])/;
 const EVENT_TITLE = /^(?:\[[^\]]+\])*\[DLC\]\[事件\]\[(潮陆裂天)\]\[<(神兽拓展IV)\](本体)$/;
 const CREATURE_IDENTITY_FIELDS = ['生物分类', '生命层级', '核心定义'];
 const DOSSIER_FIELDS = new Set([...CREATURE_IDENTITY_FIELDS, '名称', '栖息地', '外形', '体型', '生态与习性', '稀有度', '别名', '别称', '俗称', '又名']);
@@ -344,19 +344,18 @@ function parseCreatureEntries(entries) {
     const titles = [raw.comment, raw.name].map(value => String(value || '').trim()).filter(Boolean);
     const title = titles.map(value => CREATURE_TITLE.exec(value)).find(Boolean);
     const event = titles.map(value => EVENT_TITLE.exec(value)).find(Boolean);
+    if (!event && !title) continue;
     const body = stripWorkshopMeta(raw.content);
     const disabled = Boolean(event) || raw.disable === true || raw.enabled === false;
 
     // The event wrapper is itself a codex record. Its script is preserved as inert text.
     const parsed = event ? null : parseFields(body);
     const fields = parsed?.fields || {};
-    const hasCreatureFields = fields['栖息地'] && CREATURE_IDENTITY_FIELDS.some(field => fields[field]);
-    if (!event && !title && (disabled || !hasCreatureFields)) continue;
     const bareTitles = titles.map(value => value.replace(/^(?:\[[^\]]+\]\s*)+/, '').trim()).filter(Boolean);
     const taggedName = title?.input.replace(/^(?:\[[^\]]+\]\s*)+/, '').trim();
     const name = event ? `${event[1]}·${event[3]}` : parsed.name || fields['名称'] || taggedName || bareTitles[0];
     if (!name) continue;
-    const sourceGroup = event ? event[2] : title?.[2] || title?.[1] || '生物';
+    const sourceGroup = event ? event[2] : title[2] || title[1];
     const previous = creatures.get(name);
     if (previous && (!previous.disabled || disabled)) continue;
     const classification = fields['生物分类'] || '';

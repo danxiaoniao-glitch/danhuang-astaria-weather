@@ -17,6 +17,7 @@ const {
 const { createTextFloatController } = require('./textFloat');
 const { createMemoBookController } = require('./memoBook');
 const { createMapUiController } = require('./ui');
+const { evaluatePhenology } = require('./phenology');
 
 const SEED_KEY = 'astaria_weather_seed';
 const CREATURE_ENABLED_KEY = '__astaria_creature_enabled__';
@@ -780,7 +781,9 @@ function bootAstariaWeather(host) {
       const aiTexts = readRecentAssistantMessages(msgId, 1);
       STATE.lastSnapshot = snap;
       const collect = !skipCodex && hasPlayerStartedStory(msgId);
-      saveWeatherToChat(h, msgId, snap, (history, codex) => prepareCreatureForFloor(snap, msgId, history, codex, aiTexts, collect));
+      saveWeatherToChat(h, msgId, snap,
+        (history, codex) => prepareCreatureForFloor(snap, msgId, history, codex, aiTexts, collect),
+        phenology => { STATE.phenology = phenology; });
       if (collect) {
         const autoMintMemo = STATE.uiCtrl ? Boolean(STATE.uiCtrl.UI.modMemoAutoCollect) : false;
         const codexRes = recordCodexFromSnapshot(h, snap, {
@@ -1024,6 +1027,7 @@ function bootAstariaWeather(host) {
       },
       getSubRegionBrief: () => loadSubRegionBrief(h),
       getPureChassisMode: () => loadPureChassisMode(h),
+      getPhenology: () => STATE.phenology || evaluatePhenology(STATE.lastSnapshot || {}),
       setPureChassisMode: async (on) => {
         const next = savePureChassisMode(h, on);
         await syncLatest(false);
@@ -1062,6 +1066,7 @@ function bootAstariaWeather(host) {
         continentBrief: typeof briefOverride === 'boolean' ? briefOverride : loadContinentBrief(h),
         subRegionBrief: typeof subBriefOverride === 'boolean' ? subBriefOverride : loadSubRegionBrief(h),
         pureChassisMode: loadPureChassisMode(h),
+        phenology: STATE.phenology,
         creatureText: STATE.creature.enabled && !loadPureChassisMode(h) ? STATE.creature.promptText : ''
       }),
       onModulePrefsChanged: () => {

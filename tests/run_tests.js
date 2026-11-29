@@ -17,6 +17,7 @@ const { build } = require('../build');
 const { parseCreatureEntries, evaluateCreature } = require('../src/creatures');
 const { computeCreaturePool, buildCreaturePrompt, COOLDOWN_TURNS } = require('../src/creaturePool');
 const { getCandidateWeight, pickWeighted, resolvePoolPolicy, recentPoolIds } = require('../src/poolKernel');
+const { computePressureSlots, evaluatePhenology } = require('../src/phenology');
 const creatureBook = require('../worldbooks/魔物世界书.json');
 
 let passed = 0;
@@ -944,7 +945,9 @@ test('Dev Edition bundle mounts with Creator Studio & saves custom phenomenon to
   if (fs.existsSync(devDistPath)) {
     rawDev = JSON.parse(fs.readFileSync(devDistPath, 'utf8'));
   } else {
-    const tmpDir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'aw-dev-test-'));
+    const scratch = path.join(__dirname, '..', 'roming', 'demo-weather-creature');
+    fs.mkdirSync(scratch, { recursive: true });
+    const tmpDir = fs.mkdtempSync(path.join(scratch, 'aw-dev-test-'));
     try {
       build({ outputDir: tmpDir });
       rawDev = JSON.parse(fs.readFileSync(path.join(tmpDir, '阿斯塔利亚 · 世界天象预报 [开发版].json'), 'utf8'));
@@ -5038,14 +5041,20 @@ test('Creature prompt defaults to a name-free silhouette and reveals only on app
   assert.match(revealed, new RegExp(`『${entry.name}』`));
 });
 
-test('Generic creature worldbooks enter through markers and explicit rarity without code changes', () => {
-  const generic = [{ name: '[生态][日常生态] 砂糖猫', enabled: true, content: '砂糖猫:\n  生物分类: 普通生态\n  核心定义: 一只会在屋檐下打盹的普通动物。\n  生命层级: 第一层级\n  稀有度: 少见\n  栖息地: 奥古斯提姆红丘省\n  外形: 柔软短毛与圆耳。\n  体型: 小型。' }];
-  const [entry] = parseCreatureEntries(generic);
-  assert.equal(entry.name, '砂糖猫');
-  assert.equal(entry.category, '自然');
-  assert.equal(entry.rarityLabel, '少见');
-  assert.equal(entry.silhouette.includes(entry.name), false);
-  assert.ok(evaluateCreature(entry, ecologyFixture('奥古斯提姆帝国-红丘省-旷野')).weight > 0);
+test('Creature admission requires a supported title even when unmarked lore has creature fields', () => {
+  const content = '砂糖猫:\n  生物分类: 普通生态\n  核心定义: 一只会在屋檐下打盹的普通动物。\n  生命层级: 第一层级\n  稀有度: 少见\n  栖息地: 奥古斯提姆红丘省\n  外形: 柔软短毛与圆耳。\n  体型: 小型。';
+  for (const name of ['[生物] 砂糖猫', '[DLC][生物] 砂糖猫', '[生态][日常生态] 砂糖猫', '砂糖猫', '标题提及[魔物]']) {
+    assert.deepEqual(parseCreatureEntries([{ name, enabled: true, content }]), [], name);
+  }
+  for (const prefix of ['[魔物]', '[魔物][异种]', '[DLC][魔物][异种]', '[WS][DLC][扩展][异种]']) {
+    const [entry] = parseCreatureEntries([{ comment: `${prefix} 砂糖猫`, enabled: true, content }]);
+    assert.equal(entry.name, '砂糖猫');
+    assert.equal(entry.classification, '普通生态');
+    assert.equal(entry.category, '自然');
+    assert.equal(entry.rarityLabel, '少见');
+    assert.equal(entry.silhouette.includes(entry.name), false);
+    assert.ok(evaluateCreature(entry, ecologyFixture('奥古斯提姆帝国-红丘省-旷野')).weight > 0);
+  }
 });
 
 test('Creature Demo parses all 112 real entries, retaining the disabled source entry without Workshop metadata', () => {
@@ -5151,6 +5160,81 @@ test('Pure chassis mode keeps only sensory environment and silences lore and cre
   assert.equal(savePureChassisMode({ localStorage: storage }, true), true);
   assert.equal(loadPureChassisMode({ localStorage: storage }), true);
   assert.equal(savePureChassisMode({ localStorage: storage }, false), false);
+});
+
+test('Phenology heat accumulates, vents after a peak and declines under normal weather', () => {
+  const base = ecologyFixture('诺斯加德-风切半岛').environment;
+  const reading = (offset, temperature) => ({ ...base, time: { ...base.time, totalSlots: base.time.totalSlots + offset },
+    axes: { ...base.axes, temperature }, weather: { kind: 'clear' } });
+  const hot = Array.from({ length: 14 }, (_, slot) => reading(slot, 90));
+  assert.ok(!evaluatePhenology(hot[0]).active.some(entry => entry.id === 'glacier_thaw'));
+  const stages = hot.map((sample, index) => evaluatePhenology(sample, hot.slice(0, index)));
+  const thaw = stages.findIndex(stage => stage.active.some(entry => entry.id === 'glacier_thaw'));
+  const peak = stages.findIndex(stage => stage.slots.heat.released);
+  assert.ok(thaw > 0 && peak > thaw && peak < stages.length - 1);
+  assert.deepEqual(Object.keys(stages[peak].slots), ['heat', 'cold', 'drought', 'mana', 'imbalance']);
+  assert.equal(stages[peak].entries.length, 6);
+  assert.ok(stages[peak + 1].slots.heat.value < stages[peak].slots.heat.value);
+  assert.equal(stages[peak + 1].slots.heat.trend, 'falling');
+  const mild = Array.from({ length: 12 }, (_, slot) => reading(slot + hot.length, 45));
+  const recovered = evaluatePhenology(mild.at(-1), hot.concat(mild.slice(0, -1)));
+  assert.ok(recovered.slots.heat.value < 68);
+  assert.ok(!recovered.worldTags.includes('glacier_thaw'));
+  assert.deepEqual(computePressureSlots(mild.at(-1), hot.concat(mild.slice(0, -1))), recovered.slots);
+});
+
+test('Leyline resentment requires both mana and imbalance at a matching site', () => {
+  const base = ecologyFixture('奥古斯提姆帝国-驰原省-古战场').environment;
+  const active = (mana, intensity, safety) => {
+    const timeline = Array.from({ length: 9 }, (_, offset) => ({ ...base,
+      time: { ...base.time, totalSlots: base.time.totalSlots + offset },
+      axes: { ...base.axes, mana, intensity, safety }, manaTide: false, hasDisaster: false
+    }));
+    return evaluatePhenology(timeline.at(-1), timeline.slice(0, -1)).active.some(entry => entry.id === 'leyline_resentment');
+  };
+  assert.equal(active(100, 100, 10), true);
+  assert.equal(active(35, 100, 10), false);
+  assert.equal(active(100, 15, 70), false);
+});
+
+test('Phenology dependency graph has no cycles or imports into the engine or creatures', () => {
+  const walk = (file, stack = []) => {
+    assert.ok(!stack.includes(file), [...stack, file].join(' -> '));
+    assert.doesNotMatch(path.basename(file), /^(engine|creatures|creaturePool|bridge|main|ui)\.js$/);
+    const code = fs.readFileSync(file, 'utf8');
+    for (const [, dependency] of code.matchAll(/\brequire\(['"](\.[^'"]+)['"]\)/g)) {
+      walk(require.resolve(path.resolve(path.dirname(file), dependency)), [...stack, file]);
+    }
+  };
+  walk(require.resolve('../src/phenology'));
+});
+
+test('Chat bridge emits one sensory line for active phenology and none in pure chassis mode', () => {
+  const snapshot = ecologyFixture('诺斯加德-风切半岛');
+  const base = snapshot.environment;
+  const hot = { ...snapshot, environment: { ...base, axes: { ...base.axes, temperature: 90 } } };
+  let vars = {};
+  let pure = false;
+  const host = { getVariables: () => vars, insertOrAssignVariables: patch => { vars = { ...vars, ...patch }; },
+    localStorage: { getItem: key => pure && key === '__astaria_weather_pure_chassis__' ? '1' : null } };
+  for (let msgId = 0; msgId < 8; msgId++) {
+    const time = { ...base.time, totalSlots: base.time.totalSlots - 8 + msgId };
+    assert.ok(saveWeatherToChat(host, msgId, { ...hot, environment: { ...hot.environment, time } }));
+  }
+  assert.deepEqual(vars.astaria_weather_history[0].snapshot.environment.axes, hot.environment.axes);
+  let phenology;
+  assert.ok(saveWeatherToChat(host, 8, hot, undefined, result => { phenology = result; }));
+  const thaw = phenology.active.find(entry => entry.id === 'glacier_thaw');
+  assert.ok(thaw);
+  assert.equal(vars.astaria_weather_inject.text.split('\n').filter(line => line === thaw.summary).length, 1);
+  for (const entry of phenology.entries) assert.doesNotMatch(entry.summary, /[0-9%％]|阈值|压力|概率|百分比|[A-Za-z]/);
+  for (const entry of phenology.active) assert.ok(!vars.astaria_weather_inject.text.includes(entry.name));
+  pure = true;
+  assert.ok(saveWeatherToChat(host, 8, hot, undefined, result => { phenology = result; }));
+  assert.ok(phenology.active.some(entry => entry.id === 'glacier_thaw'));
+  assert.match(vars.astaria_weather_inject.text, /纯底盘留白模式/);
+  assert.ok(!vars.astaria_weather_inject.text.includes(thaw.summary));
+  assert.ok(!vars.astaria_weather_inject.text.includes(thaw.name));
 });
 
 test('Creature ecology peaks at the preference center and spreads same-rarity probabilities', () => {
