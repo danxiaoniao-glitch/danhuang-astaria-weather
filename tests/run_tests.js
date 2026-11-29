@@ -4614,7 +4614,8 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   let muteSet = new Set();
   let poolPol = { unlockedMode: 'normal', hideSeenOnMap: false };
   const creatureEntries = parseCreatureEntries(creatureBook);
-  const creatureState = { enabled: true, entries: creatureEntries, rows: computeCreaturePool(creatureEntries, snapTier3, { enabled: true }).rows };
+  const creaturePool = computeCreaturePool(creatureEntries, snapTier3, { enabled: true });
+  const creatureState = { enabled: true, entries: creatureEntries, rows: creaturePool.rows, poolSummary: creaturePool };
   const ctrlFresh = createMapUiController({ document: doc1, localStorage: lsFresh }, {
     scriptVersion: '1.5.5',
     computeFallback: () => snapTier3,
@@ -4929,7 +4930,8 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   creatureShell.bodyDiv.querySelector('[data-aw-creature-radar-toggle]').onclick();
   const radarHtml = creatureShell.bodyDiv.innerHTML;
   assert.match(radarHtml, /<svg[\s\S]+如何提高遇见概率/);
-  assert.match(radarHtml, /class="aw-radar-formula">P = [^<]+（[^<]+ · 安全\d+\/魔力\d+\/烈度\d+ · 权重 [^<]+）<\/div>/);
+  assert.match(radarHtml, /data-aw-creature-pool-summary="1">本区遭遇总率 \d+%/);
+  assert.match(radarHtml, /class="aw-radar-formula">总硬币 \d+% × 池内占比 [^<]+ = [^<]+（共 \d+ 项竞争，本项权 [^<]+ \/ 总权 [^<]+）<\/div>/);
   assert.deepStrictEqual([...radarHtml.matchAll(/<polygon points="([^"]+)"/g)].map(hit => hit[1].split(' ').length), [3, 3, 3, 3, 3, 3]);
   assert.deepStrictEqual([...radarHtml.matchAll(/class="aw-radar-ax"><span>([^<]+)/g)].map(hit => hit[1]), ['环境安全', '魔力浓度', '气候烈度']);
   assert.deepStrictEqual([...radarHtml.matchAll(/class="aw-lore-chip"[^>]*>[✓✕] ([^<]*)/g)].map(hit => hit[1]), ['地貌大区', '体型空间', '时段休眠', '冷暖生境']);
@@ -4943,13 +4945,14 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
     ctrlFresh.UI.codexTheme = theme;
     ctrlFresh.openCodexForTerm('霞翼蝶', 'creature');
     assert.ok(creatureShell.bodyDiv.innerHTML.includes(`aw-radar-panel--${theme}`));
+    assert.ok(creatureShell.bodyDiv.innerHTML.includes(`aw-creature-pool-summary--${theme}`));
     assert.ok(creatureShell.bodyDiv.innerHTML.includes(`data-aw-creature-theme="${theme}"`));
   }
   ctrlFresh.UI.codexTheme = originalTheme;
   const originalRows = creatureState.rows;
   creatureState.rows = computeCreaturePool(creatureEntries, snapTier3, { enabled: false }).rows;
   ctrlFresh.openCodexForTerm('霞翼蝶', 'creature');
-  assert.match(creatureShell.bodyDiv.innerHTML, /class="aw-radar-formula">P = 0%（[^<]+ · 生物 Demo 已关闭）<\/div>/);
+  assert.match(creatureShell.bodyDiv.innerHTML, /class="aw-radar-formula">P = 0%（原因：生物 Demo 已关闭）<\/div>/);
   creatureState.rows = originalRows;
   ctrlFresh.openCodexForTerm('星钟归中');
   const cx = ctrlFresh.UI.codexModal;
@@ -5061,6 +5064,54 @@ test('Ecology city size gate rejects large and colossal plus preserves normal ti
   assert.ok(rows.filter(r => ['large', 'colossal'].includes(r.entry.sizeClass)).every(r => !r.gates[1].ok && r.probability === 0));
 });
 
+test('Creature encounter coin follows sanctuary, city, exposed sites and all-downweighted policy', () => {
+  const entries = parseCreatureEntries(creatureBook);
+  const options = { enabled: true, msgId: 8 };
+  const city = ecologyFixture('奥古斯提姆帝国-艾瑟嘉德');
+  const wild = ecologyFixture('奥古斯提姆帝国-红丘省-旷野');
+  assert.equal(wild.location.regionId, city.location.regionId);
+  const sanctuary = ecologyFixture('艾瑟嘉德皇宫内院');
+  assert.ok(sanctuary.location.sanctuary);
+  for (const [snapshot, mode, pct] of [
+    [city, 'city', 4], [wild, 'wild', 34], [sanctuary, 'sanctuary', 0],
+    [ecologyFixture('奥古斯提姆帝国-驰原省-古战场-房间'), 'wild', 34]
+  ]) {
+    const pool = computeCreaturePool(entries, snapshot, options);
+    assert.equal(pool.poolGateMode, mode);
+    assert.equal(pool.poolGatePct, pct);
+    assert.ok(pool.rows.every(row => row.poolGateMode === mode && row.poolGatePct === pct && row.poolGateLabel === pool.poolGateLabel));
+    assert.ok(Math.abs(pool.rows.reduce((sum, row) => sum + row.probability, 0) - pct / 100) < 1e-12);
+  }
+  for (let msgId = 0; msgId < 16; msgId++) {
+    const pool = computeCreaturePool(entries, sanctuary, { ...options, msgId });
+    assert.equal(pool.selected, null);
+    assert.equal(pool.passCount, 0);
+    assert.equal(pool.rows[0].poolBlock, '结界庇护总率 0%');
+    assert.equal(getRealismTokenStats(sanctuary, { creatureText: buildCreaturePrompt(pool.selected, parseBracketPair('『』')) }).creatureTokens, 0);
+  }
+  const poolModes = Object.fromEntries(entries.map(entry => [entry.codexId, 'down']));
+  for (const snapshot of [city, wild]) {
+    assert.equal(computeCreaturePool(entries, snapshot, { ...options, poolModes }).poolGatePct, 4);
+  }
+});
+
+test('Creature ecology peaks at the preference center and spreads same-rarity probabilities', () => {
+  const entries = parseCreatureEntries(creatureBook);
+  const snapshot = ecologyFixture('奥古斯提姆帝国-红丘省-旷野');
+  const { rows } = computeCreaturePool(entries, snapshot, { enabled: true, msgId: 8 });
+  const common = rows.filter(row => row.probability > 0 && row.entry.rarityLabel === '常见');
+  assert.ok(new Set(common.map(row => row.probability.toFixed(4))).size >= 5);
+  assert.ok(Math.max(...common.map(row => row.probability)) > 2 * Math.min(...common.map(row => row.probability)));
+  const entry = common[0].entry;
+  const [min, max] = entry.ecologicalProfile.preferences.mana;
+  const assess = effectiveMagic => evaluateCreature(entry, { ...snapshot, axes: { effectiveMagic } });
+  const middle = assess((min + max) / 2);
+  const edge = assess(min);
+  const outside = assess(min - 1);
+  assert.ok(min > 0 && middle.axes.mana.ok && edge.axes.mana.ok && !outside.axes.mana.ok);
+  assert.ok(middle.weight > edge.weight && edge.weight > outside.weight && outside.weight > 0);
+});
+
 test('Ecology ranks eligible creatures in the capital, northern coast, black marsh and volcano', () => {
   const entries = parseCreatureEntries(creatureBook);
   const loreCatalog = parseLoreEntries(require('../worldbooks/[DLC][拓展][世界天象拓展].json').entries);
@@ -5068,15 +5119,15 @@ test('Ecology ranks eligible creatures in the capital, northern coast, black mar
     ['奥古斯提姆帝国-艾瑟嘉德', 4, '14:00', '余烬跳火', 30],
     ['诺斯加德-风切半岛', 1, '22:00', '滚砾地灵', 34],
     ['悲鸣沼泽-黑沼镇', 4, '22:00', '锈甲骷髅', 21],
-    ['克摩什大陆-绝望之巢-火山', 7, '14:00', '眠穴土龙', 35]
+    ['克摩什大陆-绝望之巢-火山', 7, '14:00', '阴暗淫蔓触手怪', 35]
   ]) {
     const snapshot = ecologyFixture(site, { loreCatalog, worldTime: `复兴纪元488年-${month}月-15日-星期一-${hour}` });
-    const { rows } = computeCreaturePool(entries, snapshot, { enabled: true, msgId: 8 });
+    const { rows, poolGatePct } = computeCreaturePool(entries, snapshot, { enabled: true, msgId: 8 });
     const candidates = rows.filter(row => row.weight > 0).sort((a, b) => b.weight - a.weight);
     assert.equal(candidates.length, eligible, site);
     assert.equal(candidates[0].entry.name, leader, site);
     assert.ok(candidates.every(row => row.entry.geography.regionIds.includes(snapshot.location.regionId) && row.gates.every(gate => gate.ok)), site);
-    assert.ok(Math.abs(candidates.reduce((sum, row) => sum + row.probability, 0) - 0.34) < 1e-12, site);
+    assert.ok(Math.abs(candidates.reduce((sum, row) => sum + row.probability, 0) - poolGatePct / 100) < 1e-12, site);
     if (snapshot.location.regionId === 'kemosh') {
       assert.equal(rows.find(row => row.entry.name === '毒藻海龙').gates[3].ok, false);
     }
@@ -5189,10 +5240,11 @@ test('Creature radar uses three live environment axes and the static rarity weig
   assert.equal(row.axes.mana.current, 60);
   assert.match(row.tips.join(' '), /清晨或黄昏/);
   assert.ok(Object.values(row.axes).every(a => a.current >= 0 && a.current <= 100 && a.min < a.max));
-  assert.strictEqual(row.gate, 0.34);
+  assert.strictEqual(row.poolGatePct, 34);
   assert.strictEqual(row.poolMultiplier, 4 * 0.15);
   const weight = evaluateCreature(entry, context).weight * row.poolMultiplier;
-  assert.strictEqual(row.probability, row.gate * weight / row.totalWeight);
+  assert.strictEqual(row.poolShare, weight / row.totalWeight);
+  assert.strictEqual(row.probability, 0.34 * row.poolShare);
 });
 
 test('Creature dossier nests 霞翼蝶 ability cards and renders its other structured fields in each reading theme', () => {

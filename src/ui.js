@@ -1431,7 +1431,15 @@ function createMapUiController(host, options) {
       }
       @media (max-width: 540px) { .aw-radar-grid { grid-template-columns: 1fr; } }
       [data-aw-creature-radar-panel] { container-type: inline-size; }
-      [data-aw-creature-radar-panel] .aw-radar-formula { white-space: nowrap; overflow-x: auto; }
+      [data-aw-creature-radar-panel] .aw-radar-formula { white-space: normal; overflow-wrap: anywhere; }
+      .aw-creature-pool-summary {
+        margin: 0 0 5px; padding: 5px 7px; font-size: 11px; line-height: 1.45;
+        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 40%, transparent);
+        border-radius: 6px; overflow-wrap: anywhere;
+      }
+      .aw-creature-pool-summary--journal { background: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 7%, transparent); }
+      .aw-creature-pool-summary--parchment { background: color-mix(in srgb, #ad854c 12%, transparent); }
+      .aw-creature-pool-summary--minimal { border-width: 0 0 1px; border-radius: 0; }
       [data-aw-creature-radar-panel] .aw-radar-ax { grid-template-columns: 44px minmax(0, 1fr) auto; }
       [data-aw-creature-radar-panel] .aw-radar-ax > span,
       [data-aw-creature-radar-panel] .aw-lore-chip { white-space: nowrap; }
@@ -4599,10 +4607,26 @@ function createMapUiController(host, options) {
     }
   }
 
+  function formatEncounterPercent(fraction) {
+    const pct = fraction * 100;
+    return `${pct > 0 && pct < 0.01 ? '<0.01' : Number(pct.toFixed(2))}%`;
+  }
+
   function creatureProbabilityLabel(row) {
     if (!Number.isFinite(row?.probability)) return '本区概率待演算';
-    const pct = row.probability * 100;
-    return `本区概率 ${pct > 0 && pct < 0.01 ? '<0.01' : Number(pct.toFixed(2))}%`;
+    return `本区概率 ${formatEncounterPercent(row.probability)}`;
+  }
+
+  function creaturePoolExplanation(enabled, pool) {
+    if (!enabled) return '生物 Demo 暂未开启 · 0% 注入';
+    if (!pool) return '本区遭遇总率待演算';
+    const { poolGateMode, poolGatePct, poolGateLabel, passCount } = pool;
+    if (poolGateMode === 'sanctuary') return '本区遭遇总率 0% · 结界绝对庇护（魔物不刷新）';
+    if (!passCount) return '本区遭遇总率 0% · 当前无可抽样生物';
+    const intro = `本区遭遇总率 ${poolGatePct}% · `;
+    if (poolGateMode === 'city') return `${intro}城邦高安全压制（先按 ${poolGatePct}% 判遇怪，再按列表占比抽 1 只）`;
+    const context = poolGateLabel === '全池降权' ? `全池降权 · 共 ${passCount} 项过门控` : `共 ${passCount} 项过门控`;
+    return `${intro}${context}（先按 ${poolGatePct}% 判遇怪，再由下表按占比互斥抽 1 只）`;
   }
 
   function renderCreatureRadarPanel({ axes, gates, tips, formula }) {
@@ -4653,10 +4677,11 @@ function createMapUiController(host, options) {
 
   function formatCreatureRadar(row, open) {
     if (!row) return '';
-    const { tips, fit, gates } = row;
+    const { tips, gates, poolGatePct, passCount } = row;
     const { regionName } = row.environment;
+    const probPct = formatEncounterPercent(row.probability);
     const summary = `<button type="button" class="aw-radar-toggle" data-aw-creature-radar-toggle="1" aria-expanded="${open}">
-      <span><b>◎ 生物雷达</b> · ${esc(regionName)} · ${esc(creatureProbabilityLabel(row))} · 生态契合 ${fit}%</span>
+      <span><b>◎ 生物雷达</b> · ${esc(regionName)} · 总率 ${poolGatePct}% → 本项 ${esc(probPct)}</span>
       <span class="aw-note-muted">${open ? '收起雷达 ▾' : '展开三维演算 ▸'}</span>
     </button>`;
     if (!open) return summary;
@@ -4666,15 +4691,11 @@ function createMapUiController(host, options) {
       return { label: labels[key], current, reference: (min + max) / 2, ok, status: `${min}–${max} ${ok ? '✓' : '△'}` };
     });
     const weightText = value => Number(value.toPrecision(4));
-    const probability = row.probability * 100;
-    const probPct = probability > 0 && probability < 0.01 ? '<0.01' : Number(probability.toFixed(2));
-    const current = row.axes;
-    const environment = `${regionName} · 安全${current.safety.current}/魔力${current.mana.current}/烈度${current.intensity.current}`;
     const blockedGates = gates.filter(gate => !gate.ok).map(gate => gate.label);
     const reason = row.poolBlock || (blockedGates.length ? `${blockedGates.join('、')}未放行` : '当前环境安宁 · 本区静默');
     const formula = row.weight > 0 && row.totalWeight > 0
-      ? `P = ${probPct}%（${environment} · 权重 ${weightText(row.weight)}/${weightText(row.totalWeight)}）`
-      : `P = 0%（${environment} · ${reason}）`;
+      ? `总硬币 ${poolGatePct}% × 池内占比 ${formatEncounterPercent(row.poolShare)} = ${probPct}（共 ${passCount} 项竞争，本项权 ${weightText(row.weight)} / 总权 ${weightText(row.totalWeight)}）`
+      : `P = 0%（原因：${reason}）`;
     return summary + renderCreatureRadarPanel({ axes, gates, tips, formula });
   }
 
@@ -4777,7 +4798,10 @@ function createMapUiController(host, options) {
         ${concealed ? exploration : formatCreatureSections(selected, UI.codexTheme)}`;
     }
 
-    const html = `<div class="aw-codex-list">${listHtml}</div><div class="aw-codex-reader aw-codex-reader--${esc(UI.codexTheme)}">${detailHtml}</div>`;
+    const theme = esc(UI.codexTheme || 'journal');
+    const explanation = creaturePoolExplanation(state.enabled, state.poolSummary);
+    const poolBanner = `<div class="aw-creature-pool-summary aw-creature-pool-summary--${theme}" data-aw-creature-pool-summary="1">${esc(explanation)}</div>`;
+    const html = `<div class="aw-codex-list">${poolBanner}${listHtml}</div><div class="aw-codex-reader aw-codex-reader--${theme}">${detailHtml}</div>`;
     const filterKey = JSON.stringify([view.category, view.level, view.status, view.search, view.browseAll]);
     if (!domainChanged && shell.creatureBodyHtml === html && shell.creatureFilterKey === filterKey) return;
     const keepList = !domainChanged && shell.creatureFilterKey === filterKey;

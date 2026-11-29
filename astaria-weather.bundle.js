@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '1.5.5-player-3e0b9b12';
+  const ASTARIA_BUILD_TOKEN = '1.5.5-player-a762c3ae';
 
 // ---- calendar.js ----
 // Astaria 360-day calendar & celestial rhythm calculator
@@ -3398,8 +3398,8 @@ const NARROW_TAGS = ['city', 'church', 'indoor', 'alley', 'academy'];
 const OPEN_TAGS = ['mountain', 'coast', 'ocean', 'plain', 'exile', 'battlefield', 'swamp', 'desert', 'volcano', 'grassland', 'steppe', 'snowfield', 'high_altitude', 'cliff', 'cloudsea', 'river', 'wetland', 'island'];
 const clampCreatureAxis = value => Math.max(0, Math.min(100, value));
 
-function readEnvironment(context) {
-  const { location, currentRegion, currentSubRegion, celestial, time } = context;
+function readCreatureSite(context) {
+  const { location, currentRegion, currentSubRegion } = context;
   const regionId = context.regionId || context.region?.id || location?.regionId || currentRegion?.id;
   const region = REGION_BY_ID[regionId];
   const subId = context.subRegionId || location?.subRegionId || currentSubRegion?.id || currentRegion?.activeSubRegionId;
@@ -3424,6 +3424,22 @@ function readEnvironment(context) {
   if (/官道|驿道|商道/.test(raw)) tags.add('road');
   if (/古战场|战痕|埋骨/.test(raw)) tags.add('battlefield');
   if (/沼泽|湿地/.test(raw)) tags.add('swamp');
+  return { regionId, region, localSub, selectedSub, tags, raw };
+}
+
+function getCreaturePoolGateMode(snapshot = {}) {
+  const location = snapshot.location;
+  if (location?.sanctuary) return 'sanctuary';
+  const { tags, selectedSub, raw } = readCreatureSite(snapshot);
+  const humanSettlement = ['city', 'citySquare', 'academy', 'church', 'indoor'].some(tag => tags.has(tag))
+    || (location?.microTags?.citySquare && (selectedSub || !raw || /城|镇|广场|集市|学院/.test(raw)));
+  const exposed = ['battlefield', 'swamp', 'exile'].some(tag => tags.has(tag) || location?.microTags?.[tag]);
+  return humanSettlement && !exposed ? 'city' : 'wild';
+}
+
+function readEnvironment(context) {
+  const { location, currentRegion, currentSubRegion, celestial, time } = context;
+  const { regionId, region, localSub, selectedSub, tags, raw } = readCreatureSite(context);
   const regionRow = currentRegion?.id === regionId ? currentRegion : null;
   const subRow = currentSubRegion?.id === localSub?.id ? currentSubRegion : regionRow?.subRegions?.find(row => row.id === localSub?.id);
   const readings = context.axes || subRow?.axes || regionRow?.axes || {};
@@ -3517,7 +3533,12 @@ function evaluateCreature(creature, context = {}) {
     const distance = Math.max(0, min - current, current - max);
     axes[key] = { current, min, max, ok: distance === 0 };
     const scale = key === 'mana' && profile.manaDependent && current < min ? 17 : 42;
-    fitFactor *= Math.exp(-distance / scale);
+    const halfWidth = Math.max(1, (max - min) / 2);
+    const offset = Math.abs(current - (min + max) / 2) / halfWidth;
+    const axisFit = distance > 0 ? 0.38 * Math.exp(-distance / scale)
+      : min === 0 && max === 100 ? 1 - 0.10 * offset ** 2
+        : 0.38 + 0.62 * Math.cos(offset * Math.PI / 2);
+    fitFactor *= axisFit;
   }
   return {
     weight: !creature.disabled && gates.every(item => item.ok) ? fitFactor * creature.rarityBase : 0,
@@ -3530,7 +3551,11 @@ function evaluateCreature(creature, context = {}) {
 }
 
 // ---- creaturePool.js ----
-const CREATURE_ROLL_CHANCE = 0.34;
+const CREATURE_POOL_GATES = {
+  sanctuary: { limit: 0, label: '结界庇护' },
+  city: { limit: 0.04, label: '城镇压制' },
+  wild: { limit: 0.34, label: '荒野常率' }
+};
 const CREATURE_RECENT_WEIGHT = 0.15;
 const CREATURE_POOL_MODES = new Set(['up', 'normal', 'down']);
 
@@ -3546,6 +3571,8 @@ function computeCreaturePool(entries, snapshot, { enabled, msgId, history, unloc
     pinned: explicit
   });
   const recent = recentPoolIds(history, msgId, 'creaturePicked');
+  const poolGateMode = getCreaturePoolGateMode(snapshot || {});
+  const { limit, label } = CREATURE_POOL_GATES[poolGateMode];
   let total = 0;
   const rows = entries.map(entry => {
     const assessment = evaluateCreature(entry, snapshot || {});
@@ -3556,8 +3583,9 @@ function computeCreaturePool(entries, snapshot, { enabled, msgId, history, unloc
     const poolMode = isMuted ? 'mute' : basePoolMode;
     const poolBlock = !enabled ? '生物 Demo 已关闭'
       : !snapshot ? '环境待演算'
-        : entry.disabled ? '原世界书已停用'
-          : isMuted ? '已暂退随机池' : '';
+        : poolGateMode === 'sanctuary' ? '结界庇护总率 0%'
+          : entry.disabled ? '原世界书已停用'
+            : isMuted ? '已暂退随机池' : '';
     const policyMultiplier = getCandidateWeight(codexId, boosted, blacklistSet);
     const historyMultiplier = isRecent ? CREATURE_RECENT_WEIGHT : 1;
     const poolMultiplier = poolBlock ? 0 : policyMultiplier * historyMultiplier;
@@ -3565,18 +3593,21 @@ function computeCreaturePool(entries, snapshot, { enabled, msgId, history, unloc
     total += weight;
     return { ...assessment, entry, weight, poolBlock, poolMode, basePoolMode, poolMultiplier, policyMultiplier, historyMultiplier };
   });
-  const allDownweighted = total > 0 && rows.every(row => !row.weight || row.poolMode === 'down');
-  const chance = allDownweighted ? BLACKLIST_WEIGHT : CREATURE_ROLL_CHANCE;
+  const candidates = rows.filter(row => row.weight > 0);
+  const passCount = candidates.length;
+  const allDownweighted = passCount > 0 && candidates.every(row => row.poolMode === 'down');
+  const chance = !passCount ? 0 : allDownweighted ? Math.min(limit, BLACKLIST_WEIGHT) : limit;
+  const poolSummary = { poolGateMode, poolGatePct: Math.round(chance * 100), poolGateLabel: poolGateMode === 'wild' && allDownweighted ? '全池降权' : label, passCount };
   for (const row of rows) {
-    row.gate = total > 0 ? chance : 0;
-    row.totalWeight = total;
-    row.probability = total > 0 ? chance * row.weight / total : 0;
+    Object.assign(row, poolSummary, { totalWeight: total });
+    row.poolShare = total > 0 ? row.weight / total : 0;
+    row.probability = chance * row.poolShare;
   }
   const rollKey = `creature:${snapshot?.seed}:${snapshot?.time?.totalSlots}:${snapshot?.location?.regionId}:${snapshot?.location?.subRegionId}:${msgId}`;
   const selected = total > 0 && rand01(`${rollKey}:gate`) < chance
     ? pickPoolRow(rows, rand01(`${rollKey}:pick`), total)?.entry || null
     : null;
-  return { rows, selected };
+  return { rows, selected, ...poolSummary };
 }
 
 function buildCreaturePrompt(entry, bracketPair) {
@@ -13682,7 +13713,15 @@ function createMapUiController(host, options) {
       }
       @media (max-width: 540px) { .aw-radar-grid { grid-template-columns: 1fr; } }
       [data-aw-creature-radar-panel] { container-type: inline-size; }
-      [data-aw-creature-radar-panel] .aw-radar-formula { white-space: nowrap; overflow-x: auto; }
+      [data-aw-creature-radar-panel] .aw-radar-formula { white-space: normal; overflow-wrap: anywhere; }
+      .aw-creature-pool-summary {
+        margin: 0 0 5px; padding: 5px 7px; font-size: 11px; line-height: 1.45;
+        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 40%, transparent);
+        border-radius: 6px; overflow-wrap: anywhere;
+      }
+      .aw-creature-pool-summary--journal { background: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 7%, transparent); }
+      .aw-creature-pool-summary--parchment { background: color-mix(in srgb, #ad854c 12%, transparent); }
+      .aw-creature-pool-summary--minimal { border-width: 0 0 1px; border-radius: 0; }
       [data-aw-creature-radar-panel] .aw-radar-ax { grid-template-columns: 44px minmax(0, 1fr) auto; }
       [data-aw-creature-radar-panel] .aw-radar-ax > span,
       [data-aw-creature-radar-panel] .aw-lore-chip { white-space: nowrap; }
@@ -16850,10 +16889,26 @@ function createMapUiController(host, options) {
     }
   }
 
+  function formatEncounterPercent(fraction) {
+    const pct = fraction * 100;
+    return `${pct > 0 && pct < 0.01 ? '<0.01' : Number(pct.toFixed(2))}%`;
+  }
+
   function creatureProbabilityLabel(row) {
     if (!Number.isFinite(row?.probability)) return '本区概率待演算';
-    const pct = row.probability * 100;
-    return `本区概率 ${pct > 0 && pct < 0.01 ? '<0.01' : Number(pct.toFixed(2))}%`;
+    return `本区概率 ${formatEncounterPercent(row.probability)}`;
+  }
+
+  function creaturePoolExplanation(enabled, pool) {
+    if (!enabled) return '生物 Demo 暂未开启 · 0% 注入';
+    if (!pool) return '本区遭遇总率待演算';
+    const { poolGateMode, poolGatePct, poolGateLabel, passCount } = pool;
+    if (poolGateMode === 'sanctuary') return '本区遭遇总率 0% · 结界绝对庇护（魔物不刷新）';
+    if (!passCount) return '本区遭遇总率 0% · 当前无可抽样生物';
+    const intro = `本区遭遇总率 ${poolGatePct}% · `;
+    if (poolGateMode === 'city') return `${intro}城邦高安全压制（先按 ${poolGatePct}% 判遇怪，再按列表占比抽 1 只）`;
+    const context = poolGateLabel === '全池降权' ? `全池降权 · 共 ${passCount} 项过门控` : `共 ${passCount} 项过门控`;
+    return `${intro}${context}（先按 ${poolGatePct}% 判遇怪，再由下表按占比互斥抽 1 只）`;
   }
 
   function renderCreatureRadarPanel({ axes, gates, tips, formula }) {
@@ -16904,10 +16959,11 @@ function createMapUiController(host, options) {
 
   function formatCreatureRadar(row, open) {
     if (!row) return '';
-    const { tips, fit, gates } = row;
+    const { tips, gates, poolGatePct, passCount } = row;
     const { regionName } = row.environment;
+    const probPct = formatEncounterPercent(row.probability);
     const summary = `<button type="button" class="aw-radar-toggle" data-aw-creature-radar-toggle="1" aria-expanded="${open}">
-      <span><b>◎ 生物雷达</b> · ${esc(regionName)} · ${esc(creatureProbabilityLabel(row))} · 生态契合 ${fit}%</span>
+      <span><b>◎ 生物雷达</b> · ${esc(regionName)} · 总率 ${poolGatePct}% → 本项 ${esc(probPct)}</span>
       <span class="aw-note-muted">${open ? '收起雷达 ▾' : '展开三维演算 ▸'}</span>
     </button>`;
     if (!open) return summary;
@@ -16917,15 +16973,11 @@ function createMapUiController(host, options) {
       return { label: labels[key], current, reference: (min + max) / 2, ok, status: `${min}–${max} ${ok ? '✓' : '△'}` };
     });
     const weightText = value => Number(value.toPrecision(4));
-    const probability = row.probability * 100;
-    const probPct = probability > 0 && probability < 0.01 ? '<0.01' : Number(probability.toFixed(2));
-    const current = row.axes;
-    const environment = `${regionName} · 安全${current.safety.current}/魔力${current.mana.current}/烈度${current.intensity.current}`;
     const blockedGates = gates.filter(gate => !gate.ok).map(gate => gate.label);
     const reason = row.poolBlock || (blockedGates.length ? `${blockedGates.join('、')}未放行` : '当前环境安宁 · 本区静默');
     const formula = row.weight > 0 && row.totalWeight > 0
-      ? `P = ${probPct}%（${environment} · 权重 ${weightText(row.weight)}/${weightText(row.totalWeight)}）`
-      : `P = 0%（${environment} · ${reason}）`;
+      ? `总硬币 ${poolGatePct}% × 池内占比 ${formatEncounterPercent(row.poolShare)} = ${probPct}（共 ${passCount} 项竞争，本项权 ${weightText(row.weight)} / 总权 ${weightText(row.totalWeight)}）`
+      : `P = 0%（原因：${reason}）`;
     return summary + renderCreatureRadarPanel({ axes, gates, tips, formula });
   }
 
@@ -17028,7 +17080,10 @@ function createMapUiController(host, options) {
         ${concealed ? exploration : formatCreatureSections(selected, UI.codexTheme)}`;
     }
 
-    const html = `<div class="aw-codex-list">${listHtml}</div><div class="aw-codex-reader aw-codex-reader--${esc(UI.codexTheme)}">${detailHtml}</div>`;
+    const theme = esc(UI.codexTheme || 'journal');
+    const explanation = creaturePoolExplanation(state.enabled, state.poolSummary);
+    const poolBanner = `<div class="aw-creature-pool-summary aw-creature-pool-summary--${theme}" data-aw-creature-pool-summary="1">${esc(explanation)}</div>`;
+    const html = `<div class="aw-codex-list">${poolBanner}${listHtml}</div><div class="aw-codex-reader aw-codex-reader--${theme}">${detailHtml}</div>`;
     const filterKey = JSON.stringify([view.category, view.level, view.status, view.search, view.browseAll]);
     if (!domainChanged && shell.creatureBodyHtml === html && shell.creatureFilterKey === filterKey) return;
     const keepList = !domainChanged && shell.creatureFilterKey === filterKey;
@@ -18926,12 +18981,12 @@ function bootAstariaWeather(host) {
         if (!unlocked[codexId]) unlocked[codexId] = { msgId };
       }
     }
-    const { rows, selected } = computeCreaturePool(state.entries, snapshot, {
+    const { rows, selected, ...poolSummary } = computeCreaturePool(state.entries, snapshot, {
       enabled: state.enabled, msgId, history, unlocked,
       poolModes: state.poolModes, mutedIds: state.mutedIds, unlockedMode: loadPoolPolicy(h).unlockedMode
     });
     const promptText = buildCreaturePrompt(selected, parseBracketPair(bracketSpec));
-    Object.assign(state, { rows, unlocked, promptText });
+    Object.assign(state, { rows, unlocked, promptText, poolSummary });
     return { enabled: state.enabled, promptText, unlocked, pickedId: selected?.codexId };
   }
 

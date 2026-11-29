@@ -236,8 +236,8 @@ const NARROW_TAGS = ['city', 'church', 'indoor', 'alley', 'academy'];
 const OPEN_TAGS = ['mountain', 'coast', 'ocean', 'plain', 'exile', 'battlefield', 'swamp', 'desert', 'volcano', 'grassland', 'steppe', 'snowfield', 'high_altitude', 'cliff', 'cloudsea', 'river', 'wetland', 'island'];
 const clampCreatureAxis = value => Math.max(0, Math.min(100, value));
 
-function readEnvironment(context) {
-  const { location, currentRegion, currentSubRegion, celestial, time } = context;
+function readCreatureSite(context) {
+  const { location, currentRegion, currentSubRegion } = context;
   const regionId = context.regionId || context.region?.id || location?.regionId || currentRegion?.id;
   const region = REGION_BY_ID[regionId];
   const subId = context.subRegionId || location?.subRegionId || currentSubRegion?.id || currentRegion?.activeSubRegionId;
@@ -262,6 +262,22 @@ function readEnvironment(context) {
   if (/官道|驿道|商道/.test(raw)) tags.add('road');
   if (/古战场|战痕|埋骨/.test(raw)) tags.add('battlefield');
   if (/沼泽|湿地/.test(raw)) tags.add('swamp');
+  return { regionId, region, localSub, selectedSub, tags, raw };
+}
+
+function getCreaturePoolGateMode(snapshot = {}) {
+  const location = snapshot.location;
+  if (location?.sanctuary) return 'sanctuary';
+  const { tags, selectedSub, raw } = readCreatureSite(snapshot);
+  const humanSettlement = ['city', 'citySquare', 'academy', 'church', 'indoor'].some(tag => tags.has(tag))
+    || (location?.microTags?.citySquare && (selectedSub || !raw || /城|镇|广场|集市|学院/.test(raw)));
+  const exposed = ['battlefield', 'swamp', 'exile'].some(tag => tags.has(tag) || location?.microTags?.[tag]);
+  return humanSettlement && !exposed ? 'city' : 'wild';
+}
+
+function readEnvironment(context) {
+  const { location, currentRegion, currentSubRegion, celestial, time } = context;
+  const { regionId, region, localSub, selectedSub, tags, raw } = readCreatureSite(context);
   const regionRow = currentRegion?.id === regionId ? currentRegion : null;
   const subRow = currentSubRegion?.id === localSub?.id ? currentSubRegion : regionRow?.subRegions?.find(row => row.id === localSub?.id);
   const readings = context.axes || subRow?.axes || regionRow?.axes || {};
@@ -355,7 +371,12 @@ function evaluateCreature(creature, context = {}) {
     const distance = Math.max(0, min - current, current - max);
     axes[key] = { current, min, max, ok: distance === 0 };
     const scale = key === 'mana' && profile.manaDependent && current < min ? 17 : 42;
-    fitFactor *= Math.exp(-distance / scale);
+    const halfWidth = Math.max(1, (max - min) / 2);
+    const offset = Math.abs(current - (min + max) / 2) / halfWidth;
+    const axisFit = distance > 0 ? 0.38 * Math.exp(-distance / scale)
+      : min === 0 && max === 100 ? 1 - 0.10 * offset ** 2
+        : 0.38 + 0.62 * Math.cos(offset * Math.PI / 2);
+    fitFactor *= axisFit;
   }
   return {
     weight: !creature.disabled && gates.every(item => item.ok) ? fitFactor * creature.rarityBase : 0,
@@ -367,4 +388,4 @@ function evaluateCreature(creature, context = {}) {
   };
 }
 
-module.exports = { parseCreatureEntries, evaluateCreature };
+module.exports = { parseCreatureEntries, evaluateCreature, getCreaturePoolGateMode };

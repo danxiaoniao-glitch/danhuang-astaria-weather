@@ -741,12 +741,12 @@ function bootAstariaWeather(host) {
         if (!unlocked[codexId]) unlocked[codexId] = { msgId };
       }
     }
-    const { rows, selected } = computeCreaturePool(state.entries, snapshot, {
+    const { rows, selected, ...poolSummary } = computeCreaturePool(state.entries, snapshot, {
       enabled: state.enabled, msgId, history, unlocked,
       poolModes: state.poolModes, mutedIds: state.mutedIds, unlockedMode: loadPoolPolicy(h).unlockedMode
     });
     const promptText = buildCreaturePrompt(selected, parseBracketPair(bracketSpec));
-    Object.assign(state, { rows, unlocked, promptText });
+    Object.assign(state, { rows, unlocked, promptText, poolSummary });
     return { enabled: state.enabled, promptText, unlocked, pickedId: selected?.codexId };
   }
 
