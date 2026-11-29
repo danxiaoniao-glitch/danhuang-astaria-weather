@@ -42,6 +42,11 @@ const BUILT_IN_CHANGELOG_MD = [
   '> 不管是好奇，还是在游玩的过程中有了一些新问题，或许更新内容中藏着答案。',
   '',
   '---',
+  '## v1.4.2 手机端手札红色书签拖动与位置记忆（2026-11-29）',
+  '- **手札新增底部红丝带/外框拖动与记忆**：按住手札底部的 **红色书签丝带（或手札外圈皮革边缘）** 即可自由拖动整本手札，松手自动 **记忆位置** 并在下次打开时恢复；**双击红色书签** 可一键居中复位。',
+  '- **手机端防顶部裁切夹紧**：手札容器改用动态视口高度（`100dvh`）并结合可视区域边界夹紧，打开或重绘时自动把越界偏移拉回可见屏幕内，避免手札上移只露下半截。',
+  '',
+  '---',
   '## v1.4.1 尊位冠冕折叠与总控开关修复（2026-11-29）',
   '- **解决手机端「尊位冠冕」长文本霸屏**：若存档 `神位/法则` 字段写有整段战斗技能说明书，顶部尊位横幅默认自动收敛为单行短标题胶囊（不再撑成半屏椭圆大块）；如有完整全文，可点横幅上的 **`详情 ▾`** 在限高可滑动浮层内查看或收起。',
   '- **新增随时关闭入口**：横幅右上角新增 **`×`** 一键隐藏按钮，同时在 **「⚙ 前端模块总控」** 内新增 **`尊位冠冕横幅`** 独立开关（默认开启，可随时一键关闭）。',
@@ -717,7 +722,7 @@ function createMapUiController(host, options) {
     return null;
   }
 
-  const STYLE_VER = '1.4.1';
+  const STYLE_VER = '1.4.2';
 
   function ensureStyles(doc) {
     if (!doc) return;
@@ -1872,7 +1877,7 @@ function createMapUiController(host, options) {
       };
     }
     UI.changelogModal = cm;
-    syncChangelogVersion(opts.scriptVersion || '1.4.1');
+    syncChangelogVersion(opts.scriptVersion || '1.4.2');
     const curMd = readChangelogStore(AW_CHANGELOG_CUR_KEY, BUILT_IN_CHANGELOG_MD);
     const prevMd = readChangelogStore(AW_CHANGELOG_PREV_KEY, '');
     const trimmedCur = curMd.trim();
@@ -1994,8 +1999,8 @@ function createMapUiController(host, options) {
     const defaultRepo = String(opts.defaultCdnRepo || DEFAULT_GH_REPO);
     const cdnCfg = typeof opts.getCdnConfig === 'function'
       ? opts.getCdnConfig()
-      : { enabled: false, repo: defaultRepo, targetVersion: opts.scriptVersion || '1.4.1', activeVersion: opts.scriptVersion || '1.4.1' };
-    const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || '1.4.1');
+      : { enabled: false, repo: defaultRepo, targetVersion: opts.scriptVersion || '1.4.2', activeVersion: opts.scriptVersion || '1.4.2' };
+    const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || '1.4.2');
     const rMode = typeof opts.getRealismMode === 'function' ? (opts.getRealismMode() || UI.realismMode) : UI.realismMode;
     const bRaw = typeof opts.getWeatherBracket === 'function' ? (opts.getWeatherBracket() || UI.weatherBracket) : UI.weatherBracket;
     const bPair = parseBracketPair(bRaw);

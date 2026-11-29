@@ -1545,7 +1545,7 @@ test('Auto-reload triggers once 5s after first enabling script (naming 蛋黄鸟
     setTimeout(() => {
       try {
         assert.strictEqual(reloadCount, 1, 'Triggers reload once after countdown completes');
-        assert.strictEqual(ls.getItem('__astaria_weather_auto_reloaded_ver__'), '1.4.1', 'Persists version flag before reload');
+        assert.strictEqual(ls.getItem('__astaria_weather_auto_reloaded_ver__'), '1.4.2', 'Persists version flag before reload');
         const res2 = scheduleInitialAutoReload(mockHost, { seconds: 5, stepMs: 12 });
         assert.strictEqual(res2.scheduled, false);
         assert.strictEqual(res2.reason, 'already_reloaded', 'Subsequent boot after reload never loops');
@@ -3223,8 +3223,50 @@ test('v1.3.3: Astaria Weather Radar (Dynamic 3D Axes Math, Actionable Tips & Pro
     mc.destroy();
     return { txt, ver };
   })();
-  assert.strictEqual(mbCssNode.ver, '1.3.10', 'Bumps MB_STYLE_VER so open browser tabs refresh stale drag/blur/border CSS');
-  assert.ok(!mbCssNode.txt.includes('filter: drop-shadow') && !mbCssNode.txt.includes('box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16)') && mbCssNode.txt.includes('touch-action: none') && mbCssNode.txt.includes('max-height: min(72vh, 460px)') && mbCssNode.txt.includes('#__aw_mb_drag_proxy__'), 'Removes drop-shadow & soft card box-shadow on PNG stickers, enforces opaque drag proxy & mobile guard');
+  assert.strictEqual(mbCssNode.ver, '1.3.11', 'Bumps MB_STYLE_VER so open browser tabs refresh mobile drag & viewport CSS');
+  assert.ok(!mbCssNode.txt.includes('filter: drop-shadow') && !mbCssNode.txt.includes('box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16)') && mbCssNode.txt.includes('touch-action: none') && mbCssNode.txt.includes('100dvh') && mbCssNode.txt.includes('max-height: min(72vh, 460px)') && mbCssNode.txt.includes('#__aw_mb_drag_proxy__'), 'Removes soft card box-shadow on PNG stickers, enforces opaque drag proxy & mobile 100dvh guard');
+
+  // Verify v1.4.2 MemoBook bottom ribbon drag, position persistence, double-click reset & mobile top-clipping auto-clamp
+  (() => {
+    const mbStore = {};
+    const mbLs = { getItem: k => mbStore[k] || null, setItem: (k, v) => { mbStore[k] = String(v); }, removeItem: k => { delete mbStore[k]; } };
+    const listeners = {};
+    const d = {
+      defaultView: { innerWidth: 390, innerHeight: 740, visualViewport: { width: 390, height: 740, offsetTop: 0, offsetLeft: 0 } },
+      addEventListener(t, fn) { if (!listeners[t]) listeners[t] = []; listeners[t].push(fn); },
+      removeEventListener(t, fn) { if (listeners[t]) listeners[t] = listeners[t].filter(f => f !== fn); },
+      createElement: t => mkEl(t, d),
+      getElementById(id) { return this.documentElement.querySelector('#' + id); },
+      querySelector(s) { return this.documentElement.querySelector(s); },
+      querySelectorAll(s) { return this.documentElement.querySelectorAll(s); }
+    };
+    d.documentElement = mkEl('html', d); d.head = mkEl('head', d); d.body = mkEl('body', d);
+    d.documentElement.appendChild(d.head); d.documentElement.appendChild(d.body);
+    const mc = createMemoBookController({ document: d, localStorage: mbLs }, { getCatalog: () => dirtyCat, getCodex: () => ({ unlocked: {} }), getSnapshot: () => coldSnap });
+    mc.start();
+    mc.openBook();
+    const modal = d.getElementById('__aw_memo_book__');
+    const desk = modal.querySelector('[data-aw-mb-desk]');
+    const ribbon = modal.querySelector('[data-aw-mb-dragbook="1"]');
+    assert.ok(desk && ribbon, 'MemoBook renders draggable desk wrapper & bottom ribbon grip');
+    // Mock a layout rect where book is visible inside mobile viewport and test dragging via ribbon
+    desk.getBoundingClientRect = () => ({ left: 26, top: 140, width: 338, height: 420 });
+    ribbon.ontouchstart({ touches: [{ clientX: 195, clientY: 560 }], stopPropagation() {}, cancelable: true, preventDefault() {} });
+    (listeners.touchmove || []).forEach(fn => fn({ touches: [{ clientX: 215, clientY: 620 }], cancelable: true, preventDefault() {} }));
+    (listeners.touchend || []).forEach(fn => fn({}));
+    const savedPos = JSON.parse(mbStore.__astaria_weather_mb_pos__ || '{}');
+    assert.strictEqual(savedPos.dx, 18, 'Horizontal drag offset persists & clamps safely to viewport margin');
+    assert.strictEqual(savedPos.dy, 60, 'Vertical drag offset from ribbon persists in localStorage');
+    assert.ok(String(desk.style.transform || '').includes('translate3d(18px, 60px, 0)'), 'Applies persisted drag transform immediately');
+    // Re-render restores saved position (set desk rect unclipped at left:26, top:140)
+    mc.openBook();
+    const desk2 = modal.querySelector('[data-aw-mb-desk]');
+    assert.ok(String(desk2.style.transform || '').includes('translate3d(18px, 60px, 0)'), 'Re-opening MemoBook remembers dragged position');
+    // Double-click ribbon resets position cleanly
+    modal.querySelector('[data-aw-mb-dragbook="1"]').ondblclick({ stopPropagation() {} });
+    assert.strictEqual(mbStore.__astaria_weather_mb_pos__, '{"dx":0,"dy":0}', 'Double-clicking red ribbon resets book position to center');
+    mc.destroy();
+  })();
 
   // Verify v1.3.4 Realism Beta Switch + Token Transparency + Configurable Dialogue-Safe Bracket Delimiters
   const lsStore = {};
@@ -3372,7 +3414,7 @@ test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Pu
     { is_user: false, message: '『不落黄昏』正笼罩天际。' }
   ];
   const evChatVars = {};
-  const evLs = { _m: { '__astaria_weather_auto_reloaded_ver__': '1.4.1' }, getItem(k) { return this._m[k] || null; }, setItem(k, v) { this._m[k] = String(v); }, removeItem(k) { delete this._m[k]; } };
+  const evLs = { _m: { '__astaria_weather_auto_reloaded_ver__': '1.4.2' }, getItem(k) { return this._m[k] || null; }, setItem(k, v) { this._m[k] = String(v); }, removeItem(k) { delete this._m[k]; } };
   const evHost = {
     document: evDoc,
     localStorage: evLs,
@@ -3457,8 +3499,8 @@ test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Pu
   const upgLs = { getItem: k => upgStore[k] || null, setItem: (k, v) => { upgStore[k] = String(v); }, removeItem: k => { delete upgStore[k]; } };
   let briefToggledTo = null;
   const upgCtrl = createMapUiController({ document: evDoc, localStorage: upgLs }, {
-    scriptVersion: '1.4.1',
-    getCdnConfig: () => ({ enabled: false, repo: 'danxiaoniao-glitch/danhuang-astaria-weather', targetVersion: '1.4.1' }),
+    scriptVersion: '1.4.2',
+    getCdnConfig: () => ({ enabled: false, repo: 'danxiaoniao-glitch/danhuang-astaria-weather', targetVersion: '1.4.2' }),
     getRealismMode: () => 'atmosphere',
     getWeatherBracket: () => '『』',
     getContinentBrief: () => loadContinentBrief(bHost),
@@ -3469,12 +3511,12 @@ test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Pu
   upgCtrl.UI.modulesPop = mkEl3('div', evDoc);
   upgCtrl.UI.modulesOpen = true;
   upgCtrl.renderModulesPop(true);
-  assert.ok(upgCtrl.UI.modulesPop.innerHTML.includes('运行 v1.4.1') && upgCtrl.UI.modulesPop.innerHTML.includes('尊位冠冕横幅') && upgCtrl.UI.modulesPop.innerHTML.includes('鸽子乐园') && upgCtrl.UI.modulesPop.innerHTML.includes('附带全大陆14区简况') && upgCtrl.UI.modulesPop.innerHTML.includes('data-aw-resize="modules"') && upgCtrl.UI.modulesPop.innerHTML.includes('aw-mod-details'), 'Cloud updater displays live running v1.4.1 header, sovereign toggle, 鸽子乐园 guidance, resize grip & collapsible details');
+  assert.ok(upgCtrl.UI.modulesPop.innerHTML.includes('运行 v1.4.2') && upgCtrl.UI.modulesPop.innerHTML.includes('尊位冠冕横幅') && upgCtrl.UI.modulesPop.innerHTML.includes('鸽子乐园') && upgCtrl.UI.modulesPop.innerHTML.includes('附带全大陆14区简况') && upgCtrl.UI.modulesPop.innerHTML.includes('data-aw-resize="modules"') && upgCtrl.UI.modulesPop.innerHTML.includes('aw-mod-details'), 'Cloud updater displays live running v1.4.2 header, sovereign toggle, 鸽子乐园 guidance, resize grip & collapsible details');
   upgCtrl.UI.modulesPop.querySelector('[data-aw-cbrief]').onclick({ stopPropagation() {} });
   assert.strictEqual(briefToggledTo, true, 'Clicking 14-region brief toggle switches it back on');
   upgCtrl.UI.modulesPop.querySelector('[data-aw-open-changelog]').onclick({ stopPropagation() {} });
   const clUpd = evDoc.getElementById('__aw_changelog_modal__');
-  assert.ok(clUpd && clUpd.innerHTML.includes('v1.4.1') && clUpd.innerHTML.includes('日常Token不足1000') && clUpd.innerHTML.includes('思维链') && clUpd.innerHTML.includes('鸽子乐园'), 'Auto-syncs built-in changelog to v1.4.1 with 1000-token wording');
+  assert.ok(clUpd && clUpd.innerHTML.includes('v1.4.2') && clUpd.innerHTML.includes('日常Token不足1000') && clUpd.innerHTML.includes('思维链') && clUpd.innerHTML.includes('鸽子乐园'), 'Auto-syncs built-in changelog to v1.4.2 with 1000-token wording');
   assert.ok(upgStore['__astaria_weather_changelog_prev__'].includes('v1.3.3 旧缓存公告'), 'Backs up previous cached changelog for restore');
 
   // 6. Verify v1.4.1 Sovereign Banner collapses long 400-char divineTitle by default, expands on click, and hides via × or master toggle

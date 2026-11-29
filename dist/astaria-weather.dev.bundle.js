@@ -1,5 +1,5 @@
 // ============================================================
-// 阿斯塔利亚 · 世界天象与全大陆天气预报 [开发版] (内核 v1.4.1)
+// 阿斯塔利亚 · 世界天象与全大陆天气预报 [开发版] (内核 v1.4.2)
 // 创作者 / 原世界书作者：蛋黄鸟派
 // 适配《命定之诗与黄昏之歌 v4.3》原版地图与《世界天象拓展》世界书
 // 特性：含图鉴「✍ 天象创作台」· 天象雷达(三维演算) · 真实感演算开关[测试版] · 手札与云端热更
@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '1.4.1-dev-5ff6eb56';
+  const ASTARIA_BUILD_TOKEN = '1.4.2-dev-4a197b0e';
 
 // ---- calendar.js ----
 // Astaria 360-day calendar & celestial rhythm calculator
@@ -2351,7 +2351,7 @@ function computeWorldWeather(params) {
   }
 
   return {
-    version: '1.4.1',
+    version: '1.4.2',
     time: parsed,
     celestial: cel,
     upcomingCelestial,
@@ -4586,10 +4586,11 @@ function buildAuthoringGuideText() {
 // Zero AI prompt token overhead: persists purely in TavernHelper chat variables (astaria_weather_memo).
 // Features pure physical hardcover book (collapsible corner utility panel), paper inbox for repeat triggers & tear-page support,
 // selectable fonts/font-size/rulings/custom imports, panel-safe sticker placement & auto-ghost drag mode.
-const MB_STYLE_VER = '1.3.10';
+const MB_STYLE_VER = '1.3.11';
 const MB_THEME_CACHE_KEY = '__astaria_weather_theme_cache__';
 const MB_PREFS_KEY = '__astaria_weather_mb_prefs__';
 const MB_TOAST_POS_KEY = '__astaria_weather_mb_toast_pos__';
+const MB_POS_KEY = '__astaria_weather_mb_pos__';
 
 const MB_RULINGS = {
   dashed: { id: 'dashed', label: '虚线纸页' },
@@ -4857,11 +4858,14 @@ function ensureMemoBookStyles(doc) {
     }
     #__aw_memo_book__ {
       position: fixed; inset: 0; z-index: 99994;
+      width: 100%; height: 100vh; height: 100dvh; max-height: 100dvh;
+      box-sizing: border-box;
       display: none; align-items: center; justify-content: center;
-      padding: 16px;
+      padding: max(12px, env(safe-area-inset-top, 12px)) 16px max(18px, env(safe-area-inset-bottom, 18px));
       background: rgba(14, 11, 8, 0.24);
       font-family: var(--aw-chat-font, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif);
       pointer-events: auto;
+      overflow: hidden;
     }
     /* Transparent outer wrapper (no ugly dark workbench bars!) holding the pure physical book */
     .aw-mb-desk {
@@ -4870,10 +4874,16 @@ function ensureMemoBookStyles(doc) {
       max-width: calc(100vw - 20px);
       height: var(--aw-mb-desk-h, min(552px, 84vh));
       max-height: calc(100vh - 28px);
+      max-height: calc(100dvh - 34px);
       display: flex; flex-direction: column;
       background: transparent; border: none; box-shadow: none; padding: 0;
       box-sizing: border-box;
       overflow: visible;
+      will-change: transform;
+    }
+    .aw-mb-desk--dragging,
+    .aw-mb-desk--dragging * {
+      user-select: none; -webkit-user-select: none;
     }
     /* Discreet corner tabs clipped to upper-right of the leather book cover */
     .aw-mb-corner-tabs {
@@ -5000,11 +5010,30 @@ function ensureMemoBookStyles(doc) {
       pointer-events: none;
     }
     .aw-mb-ribbon {
-      position: absolute; bottom: -12px; left: calc(50% - 7px); width: 14px; height: 22px; z-index: 4;
-      background: linear-gradient(180deg, #98302c, #6c1f1c);
+      position: absolute; bottom: -14px; left: calc(50% - 11px); width: 22px; height: 26px; z-index: 8;
+      background: linear-gradient(180deg, #a83530, #6c1f1c);
       clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 72%, 0 100%);
-      box-shadow: 0 3px 6px rgba(0, 0, 0, 0.35);
+      box-shadow: 0 3px 8px rgba(0, 0, 0, 0.42);
+      pointer-events: auto;
+      cursor: grab;
+      touch-action: none;
+      user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .aw-mb-ribbon::before {
+      content: ""; position: absolute; top: 5px; left: 5px; right: 5px; height: 2px;
+      border-radius: 2px;
+      background: rgba(255, 226, 172, 0.72);
+      box-shadow: 0 4px 0 rgba(255, 226, 172, 0.55);
       pointer-events: none;
+    }
+    .aw-mb-ribbon::after {
+      content: ""; position: absolute; inset: -14px -20px;
+      pointer-events: auto;
+    }
+    .aw-mb-ribbon:active,
+    .aw-mb-desk--dragging .aw-mb-ribbon {
+      cursor: grabbing;
     }
     /* Dual-Page Stacked Paper Spread */
     .aw-mb-spread {
@@ -5325,8 +5354,8 @@ function ensureMemoBookStyles(doc) {
     .aw-mb-stk-fsinp::-webkit-outer-spin-button,
     .aw-mb-stk-fsinp::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
     @media (max-width: 640px) {
-      #__aw_memo_book__ { padding: 10px; }
-      .aw-mb-desk { width: var(--aw-mb-desk-w, 86vw); height: var(--aw-mb-desk-h, 62vh); max-height: 560px; max-width: calc(100vw - 20px); }
+      #__aw_memo_book__ { padding: max(10px, env(safe-area-inset-top, 10px)) 10px max(18px, env(safe-area-inset-bottom, 18px)); }
+      .aw-mb-desk { width: var(--aw-mb-desk-w, 86vw); height: var(--aw-mb-desk-h, 62vh); max-height: 560px; max-height: calc(100dvh - 36px); max-width: calc(100vw - 20px); }
       .aw-mb-jacket { padding: 7px; }
       .aw-mb-page { padding: 11px 12px 26px; }
       .aw-mb-spread { grid-template-columns: minmax(0, 1fr); }
@@ -5380,6 +5409,7 @@ function createMemoBookController(host, options) {
     shareMenuTerm: '',
     hasPurpleGlow: false,
     _dragGuardUntil: 0,
+    deskOffset: null,
     toastKind: '', // '' | 'unlock' | 'share'
     toastDismissed: false,
     lastSharePreviewUrl: '',
@@ -7383,7 +7413,7 @@ function createMemoBookController(host, options) {
       </div>
       ${renderFloatingPanelHtml(curPhenom, MB.spreadIdx, maxSpread, favList, scopeCtx)}
       <div class="aw-mb-jacket" data-aw-mb-jacket="1">
-        <div class="aw-mb-ribbon"></div>
+        <div class="aw-mb-ribbon" data-aw-mb-dragbook="1" title="按住红色书签或书皮边缘可拖动移动手札位置（双击复位）"></div>
         <div class="aw-mb-spread">
           <div class="aw-mb-spine"></div>
           ${MB.archiveMode
@@ -7397,6 +7427,13 @@ function createMemoBookController(host, options) {
 
     const deskEl = modal.querySelector('[data-aw-mb-desk]');
     if (deskEl) {
+      applySavedDeskOffset(deskEl, doc);
+      wireBookDeskDrag(
+        deskEl,
+        modal.querySelector('[data-aw-mb-dragbook="1"]'),
+        modal.querySelector('[data-aw-mb-jacket="1"]'),
+        doc
+      );
       deskEl.onclick = ev => {
         if (MB._dragGuardUntil && Date.now() < MB._dragGuardUntil) return;
         if (ev && ev.target === deskEl) {
@@ -8434,6 +8471,188 @@ function createMemoBookController(host, options) {
     MB.selectedStickerId = '';
     MB.shareMenuTerm = '';
     if (MB.bookModal) MB.bookModal.style.display = 'none';
+  }
+
+  function getBookViewportBox(doc) {
+    const Win = (doc && doc.defaultView) || host;
+    const vv = Win && Win.visualViewport;
+    const iw = (Win && Number(Win.innerWidth)) || 0;
+    const ih = (Win && Number(Win.innerHeight)) || 0;
+    const vvw = (vv && Number(vv.width)) || 0;
+    const vvh = (vv && Number(vv.height)) || 0;
+    const vw = (iw && vvw ? Math.min(iw, vvw) : (vvw || iw)) || 1024;
+    const vh = (ih && vvh ? Math.min(ih, vvh) : (vvh || ih)) || 768;
+    const offTop = (vv && Number(vv.offsetTop)) || 0;
+    const offLeft = (vv && Number(vv.offsetLeft)) || 0;
+    return { vw, vh, offTop, offLeft };
+  }
+
+  function loadBookDeskPos(doc) {
+    if (MB.deskOffset && isFinite(Number(MB.deskOffset.dx)) && isFinite(Number(MB.deskOffset.dy))) {
+      return MB.deskOffset;
+    }
+    const st = getStorage(doc);
+    if (st) {
+      try {
+        const raw = st.getItem(MB_POS_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && isFinite(Number(parsed.dx)) && isFinite(Number(parsed.dy))) {
+            MB.deskOffset = { dx: Math.round(Number(parsed.dx)), dy: Math.round(Number(parsed.dy)) };
+            return MB.deskOffset;
+          }
+        }
+      } catch (e) { /* ignore */ }
+    }
+    MB.deskOffset = { dx: 0, dy: 0 };
+    return MB.deskOffset;
+  }
+
+  function saveBookDeskPos(doc, pos) {
+    const clean = {
+      dx: Math.round(Number(pos && pos.dx) || 0),
+      dy: Math.round(Number(pos && pos.dy) || 0)
+    };
+    MB.deskOffset = clean;
+    const st = getStorage(doc);
+    if (st) {
+      try { st.setItem(MB_POS_KEY, JSON.stringify(clean)); } catch (e) { /* ignore */ }
+    }
+    return clean;
+  }
+
+  function setDeskTransform(deskEl, dx, dy) {
+    if (!deskEl || !deskEl.style) return;
+    const x = Math.round(Number(dx) || 0);
+    const y = Math.round(Number(dy) || 0);
+    deskEl.style.transform = (x === 0 && y === 0) ? '' : `translate3d(${x}px, ${y}px, 0)`;
+  }
+
+  function clampDeskOffsetForRect(rect, doc, candDx, candDy, appliedDx, appliedDy) {
+    const { vw, vh, offLeft, offTop } = getBookViewportBox(doc);
+    if (!rect || !(rect.width > 0) || !(rect.height > 0)) {
+      return { dx: Math.round(Number(candDx) || 0), dy: Math.round(Number(candDy) || 0) };
+    }
+    const baseLeft = rect.left - (Number(appliedDx) || 0);
+    const baseTop = rect.top - (Number(appliedDy) || 0);
+    const marginX = 8;
+    const topSafe = offTop + 8;
+    const bottomSafe = offTop + vh - 18; // leave space so the bottom ribbon grip stays visible
+    const minLeft = rect.width <= vw - marginX * 2 ? offLeft + marginX : offLeft + vw - rect.width - marginX;
+    const maxLeft = rect.width <= vw - marginX * 2 ? offLeft + vw - rect.width - marginX : offLeft + marginX;
+    const availH = bottomSafe - topSafe;
+    const minTop = rect.height <= availH ? topSafe : bottomSafe - rect.height;
+    const maxTop = rect.height <= availH ? bottomSafe - rect.height : topSafe;
+    const clampedLeft = Math.max(minLeft, Math.min(maxLeft, baseLeft + (Number(candDx) || 0)));
+    const clampedTop = Math.max(minTop, Math.min(maxTop, baseTop + (Number(candDy) || 0)));
+    return {
+      dx: Math.round(clampedLeft - baseLeft),
+      dy: Math.round(clampedTop - baseTop)
+    };
+  }
+
+  function applySavedDeskOffset(deskEl, doc) {
+    if (!deskEl || !doc) return;
+    const saved = loadBookDeskPos(doc);
+    let dx = Number(saved.dx) || 0;
+    let dy = Number(saved.dy) || 0;
+    setDeskTransform(deskEl, dx, dy);
+    if (typeof deskEl.getBoundingClientRect === 'function') {
+      const rect = deskEl.getBoundingClientRect();
+      if (rect && rect.width > 0 && rect.height > 0) {
+        const clamped = clampDeskOffsetForRect(rect, doc, dx, dy, dx, dy);
+        if (clamped.dx !== dx || clamped.dy !== dy) {
+          dx = clamped.dx;
+          dy = clamped.dy;
+          setDeskTransform(deskEl, dx, dy);
+          MB.deskOffset = { dx, dy };
+        }
+      }
+    }
+  }
+
+  function wireBookDeskDrag(deskEl, ribbonEl, jacketEl, doc) {
+    if (!deskEl || !doc) return;
+    const getPt = e => (e && e.touches && e.touches[0]) || (e && e.changedTouches && e.changedTouches[0]) || e || {};
+    const onDragStart = (ev, requireRimHit) => {
+      if (ev && ev.button && ev.button !== 0) return;
+      const t = ev && ev.target;
+      if (requireRimHit) {
+        if (!t) return;
+        const hitControl = t.closest && (
+          t.closest('.aw-mb-spread')
+          || t.closest('button, textarea, input, select, a, label')
+          || t.closest('[data-aw-mb-stkid]')
+          || t.closest('[data-aw-mb-panel]')
+        );
+        if (hitControl) return;
+      }
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      if (ev && ev.cancelable && typeof ev.preventDefault === 'function') ev.preventDefault();
+      const pt0 = getPt(ev);
+      const sx = Number(pt0.clientX) || 0;
+      const sy = Number(pt0.clientY) || 0;
+      const startOffset = loadBookDeskPos(doc);
+      let latest = { dx: Number(startOffset.dx) || 0, dy: Number(startOffset.dy) || 0 };
+      const rect0 = typeof deskEl.getBoundingClientRect === 'function' ? deskEl.getBoundingClientRect() : null;
+      let moved = false;
+      if (deskEl.classList) deskEl.classList.add('aw-mb-desk--dragging');
+
+      const onMove = mv => {
+        const pt = getPt(mv);
+        const mx = (Number(pt.clientX) || sx) - sx;
+        const my = (Number(pt.clientY) || sy) - sy;
+        if (!moved && (Math.abs(mx) > 3 || Math.abs(my) > 3)) {
+          moved = true;
+          MB._dragGuardUntil = Date.now() + 280;
+        }
+        if (mv && mv.cancelable && typeof mv.preventDefault === 'function') mv.preventDefault();
+        const candDx = (Number(startOffset.dx) || 0) + mx;
+        const candDy = (Number(startOffset.dy) || 0) + my;
+        latest = rect0 && rect0.width > 0 && rect0.height > 0
+          ? clampDeskOffsetForRect(rect0, doc, candDx, candDy, startOffset.dx, startOffset.dy)
+          : { dx: Math.round(candDx), dy: Math.round(candDy) };
+        setDeskTransform(deskEl, latest.dx, latest.dy);
+      };
+
+      const onUp = () => {
+        if (typeof doc.removeEventListener === 'function') {
+          doc.removeEventListener('mousemove', onMove);
+          doc.removeEventListener('mouseup', onUp);
+          doc.removeEventListener('touchmove', onMove, { passive: false });
+          doc.removeEventListener('touchend', onUp);
+          doc.removeEventListener('touchcancel', onUp);
+        }
+        if (deskEl.classList) deskEl.classList.remove('aw-mb-desk--dragging');
+        if (moved) {
+          MB._dragGuardUntil = Date.now() + 280;
+          saveBookDeskPos(doc, latest);
+        }
+      };
+
+      if (typeof doc.addEventListener === 'function') {
+        doc.addEventListener('mousemove', onMove);
+        doc.addEventListener('mouseup', onUp);
+        doc.addEventListener('touchmove', onMove, { passive: false });
+        doc.addEventListener('touchend', onUp);
+        doc.addEventListener('touchcancel', onUp);
+      }
+    };
+
+    if (ribbonEl) {
+      ribbonEl.onmousedown = ev => onDragStart(ev, false);
+      ribbonEl.ontouchstart = ev => onDragStart(ev, false);
+      ribbonEl.ondblclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        const resetPos = saveBookDeskPos(doc, { dx: 0, dy: 0 });
+        setDeskTransform(deskEl, resetPos.dx, resetPos.dy);
+        applySavedDeskOffset(deskEl, doc);
+      };
+    }
+    if (jacketEl) {
+      jacketEl.onmousedown = ev => onDragStart(ev, true);
+      jacketEl.ontouchstart = ev => onDragStart(ev, true);
+    }
   }
 
   function applySavedToastPosition(toast, doc) {
@@ -10322,6 +10541,11 @@ const BUILT_IN_CHANGELOG_MD = [
   '> 不管是好奇，还是在游玩的过程中有了一些新问题，或许更新内容中藏着答案。',
   '',
   '---',
+  '## v1.4.2 手机端手札红色书签拖动与位置记忆（2026-11-29）',
+  '- **手札新增底部红丝带/外框拖动与记忆**：按住手札底部的 **红色书签丝带（或手札外圈皮革边缘）** 即可自由拖动整本手札，松手自动 **记忆位置** 并在下次打开时恢复；**双击红色书签** 可一键居中复位。',
+  '- **手机端防顶部裁切夹紧**：手札容器改用动态视口高度（`100dvh`）并结合可视区域边界夹紧，打开或重绘时自动把越界偏移拉回可见屏幕内，避免手札上移只露下半截。',
+  '',
+  '---',
   '## v1.4.1 尊位冠冕折叠与总控开关修复（2026-11-29）',
   '- **解决手机端「尊位冠冕」长文本霸屏**：若存档 `神位/法则` 字段写有整段战斗技能说明书，顶部尊位横幅默认自动收敛为单行短标题胶囊（不再撑成半屏椭圆大块）；如有完整全文，可点横幅上的 **`详情 ▾`** 在限高可滑动浮层内查看或收起。',
   '- **新增随时关闭入口**：横幅右上角新增 **`×`** 一键隐藏按钮，同时在 **「⚙ 前端模块总控」** 内新增 **`尊位冠冕横幅`** 独立开关（默认开启，可随时一键关闭）。',
@@ -10997,7 +11221,7 @@ function createMapUiController(host, options) {
     return null;
   }
 
-  const STYLE_VER = '1.4.1';
+  const STYLE_VER = '1.4.2';
 
   function ensureStyles(doc) {
     if (!doc) return;
@@ -12152,7 +12376,7 @@ function createMapUiController(host, options) {
       };
     }
     UI.changelogModal = cm;
-    syncChangelogVersion(opts.scriptVersion || '1.4.1');
+    syncChangelogVersion(opts.scriptVersion || '1.4.2');
     const curMd = readChangelogStore(AW_CHANGELOG_CUR_KEY, BUILT_IN_CHANGELOG_MD);
     const prevMd = readChangelogStore(AW_CHANGELOG_PREV_KEY, '');
     const trimmedCur = curMd.trim();
@@ -12274,8 +12498,8 @@ function createMapUiController(host, options) {
     const defaultRepo = String(opts.defaultCdnRepo || DEFAULT_GH_REPO);
     const cdnCfg = typeof opts.getCdnConfig === 'function'
       ? opts.getCdnConfig()
-      : { enabled: false, repo: defaultRepo, targetVersion: opts.scriptVersion || '1.4.1', activeVersion: opts.scriptVersion || '1.4.1' };
-    const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || '1.4.1');
+      : { enabled: false, repo: defaultRepo, targetVersion: opts.scriptVersion || '1.4.2', activeVersion: opts.scriptVersion || '1.4.2' };
+    const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || '1.4.2');
     const rMode = typeof opts.getRealismMode === 'function' ? (opts.getRealismMode() || UI.realismMode) : UI.realismMode;
     const bRaw = typeof opts.getWeatherBracket === 'function' ? (opts.getWeatherBracket() || UI.weatherBracket) : UI.weatherBracket;
     const bPair = parseBracketPair(bRaw);
@@ -14920,7 +15144,7 @@ const SEED_KEY = 'astaria_weather_seed';
 const ETERNAL_MODE_KEY = 'astaria_weather_eternal_mode';
 const AUTO_RELOAD_VER_KEY = '__astaria_weather_auto_reloaded_ver__';
 const CDN_CFG_KEY = '__astaria_weather_cdn_cfg__';
-const SCRIPT_VERSION = '1.4.1';
+const SCRIPT_VERSION = '1.4.2';
 const DEFAULT_CDN_REPO = 'danxiaoniao-glitch/danhuang-astaria-weather';
 const JSDELIVR_HOSTS = ['cdn.jsdelivr.net', 'testingcf.jsdelivr.net'];
 const EXTENDED_JSDELIVR_HOSTS = ['testingcf.jsdelivr.net', 'fastly.jsdelivr.net', 'gcore.jsdelivr.net', 'cdn.jsdelivr.net'];
