@@ -1,5 +1,5 @@
 // ============================================================
-// 阿斯塔利亚 · 世界天象与全大陆天气预报 (内核 v1.5.3)
+// 阿斯塔利亚 · 世界天象与全大陆天气预报 (内核 v1.5.4)
 // 创作者 / 原世界书作者：蛋黄鸟派
 // 适配《命定之诗与黄昏之歌 v4.3》原版地图与《世界天象拓展》世界书
 // 特性：地图天象预报 · 正文天象浮窗 · 图鉴百科 · 手账本 · jsDelivr云端热更
@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '1.5.3-player-948f621b';
+  const ASTARIA_BUILD_TOKEN = '1.5.4-player-610c694f';
 
 // ---- calendar.js ----
 // Astaria 360-day calendar & celestial rhythm calculator
@@ -2927,7 +2927,7 @@ function computeWorldWeather(params) {
   }
 
   return {
-    version: '1.5.3',
+    version: '1.5.4',
     seed,
     time: parsed,
     celestial: cel,
@@ -9768,7 +9768,7 @@ function createMemoBookController(host, options) {
 // ---- textFloat.js ----
 // Chat Message Lore Highlighter, Daoyuan-Style Instant Popover & Centered HD Lightbox
 // DOM-safe TreeWalker highlighting inside visible AI .mes_text nodes without regex collisions.
-const TF_STYLE_VER = '1.5.3';
+const TF_STYLE_VER = '1.5.4';
 const TF_PREFS_KEY = '__astaria_weather_tf_prefs__';
 const TF_THEME_CACHE_KEY = '__astaria_weather_theme_cache__';
 
@@ -11430,6 +11430,10 @@ const BUILT_IN_CHANGELOG_MD = [
   '> 不管是好奇，还是在游玩的过程中有了一些新问题，或许更新内容中藏着答案。',
   '',
   '---',
+  '## v1.5.4 自定义布局回归',
+  '- **界面布局**：在总控进入自定义布局，拖移工具栏、星穹条和详情卡，缩放各区块；右上三窗跟随工具栏并独立记忆大小，一键重置。',
+  '- **总控常驻公示**：打开即可查看 Token 消耗估算；已收录天象默认按原权重的 4% 参与随机池。',
+  '',
   '## v1.5.3 极简回归重构（2026-11-30）',
   '- **回归三大支柱与前端模块收口**：总控集中管理 **地图天象预报 / 正文天象浮窗 / 手账本**，图鉴由地图工具栏直接打开；「手账本」默认关闭并仅保留酒馆魔棒菜单（`#extensionsMenu`）唯一入口；取消顶部尊位长横幅与独立开关，迁入左下角共鸣小条且仅在第六层级以上单行紧凑显现。',
   '- **地图右上角总收纳开关**：新增持久化总收纳按钮（默认收起），桌面与移动端（`<= 720px`）清爽不挡地图，点击一键展开图鉴、子区、调节与总控。',
@@ -11703,6 +11707,10 @@ function createMapUiController(host, options) {
     detailSubRegionMap: {},
     toolbarCollapsed: true,
     windowScales: { subreg: 1, settings: 1, modules: 1 },
+    hudPos: {},
+    hudEditMode: false,
+    hudEditTarget: 'toolbar',
+    hudEditor: null,
     codexOpen: false,
     codexBrowseAll: false,
     codexFilterStatus: 'all', // 'all' | 'here' | 'unlocked' | 'chased' | 'blacklisted' | 'muted'
@@ -11831,6 +11839,18 @@ function createMapUiController(host, options) {
         UI.memoHeightPct = o.memoHeightPct <= 0 ? 0 : Math.max(40, Math.min(94, Math.round(o.memoHeightPct)));
       }
       if (typeof o.covenantSigned === 'boolean') UI.covenantSigned = o.covenantSigned;
+      // Older hudPos records included implicit coordinates. Only load explicit v1.5.4 layout edits.
+      for (const key of ['toolbar', 'astro', 'detail']) {
+        const pos = o.hudLayout && o.hudLayout[key];
+        if (!pos || typeof pos !== 'object') continue;
+        const clean = {};
+        if (Number.isFinite(pos.x) && Number.isFinite(pos.y)) {
+          clean.x = clampUnit(pos.x);
+          clean.y = clampUnit(pos.y);
+        }
+        if (Number.isFinite(pos.scale)) clean.scale = clampWindowScale(pos.scale);
+        UI.hudPos[key] = clean;
+      }
       for (const key of Object.keys(UI.windowScales)) {
         const scale = o.windowScales && o.windowScales[key];
         if (Number.isFinite(scale)) UI.windowScales[key] = clampWindowScale(scale);
@@ -11841,7 +11861,7 @@ function createMapUiController(host, options) {
   function savePrefs() {
     try {
       (host.localStorage || localStorage).setItem(PREFS_KEY, JSON.stringify({
-        prefsVer: '1.5.3',
+        prefsVer: '1.5.4',
         iconMode: UI.iconMode,
         fxLevel: UI.fxLevel,
         showVeil: UI.fxLevel !== 'off',
@@ -11867,7 +11887,8 @@ function createMapUiController(host, options) {
         memoWidthPct: UI.memoWidthPct,
         memoHeightPct: UI.memoHeightPct,
         covenantSigned: UI.covenantSigned,
-        windowScales: UI.windowScales
+        windowScales: UI.windowScales,
+        hudLayout: UI.hudPos
       }));
     } catch (e) { /* ignore */ }
   }
@@ -12145,7 +12166,7 @@ function createMapUiController(host, options) {
     return null;
   }
 
-  const STYLE_VER = '1.5.3-uifix2';
+  const STYLE_VER = '1.5.4';
 
   function ensureStyles(doc) {
     if (!doc) return;
@@ -12178,9 +12199,9 @@ function createMapUiController(host, options) {
       }
       .aw-corner-pop {
         --aw-window-right: 10px;
-        --aw-window-max-height: min(var(--aw-window-height), calc((100% - 62px) / var(--aw-window-scale, 1)));
+        --aw-window-max-height: min(var(--aw-window-height), calc((var(--aw-window-room-y, 100% - 62px)) / var(--aw-window-scale, 1)));
         position: absolute; top: 44px; right: var(--aw-window-right); box-sizing: border-box;
-        width: min(var(--aw-window-width), calc((100% - 20px) / var(--aw-window-scale, 1)));
+        width: min(var(--aw-window-width), calc((var(--aw-window-room-x, 100% - 20px)) / var(--aw-window-scale, 1)));
         max-height: var(--aw-window-max-height);
         display: none; flex-direction: column; overflow: hidden;
         transform-origin: top right; transform: scale(var(--aw-window-scale, 1));
@@ -12844,6 +12865,28 @@ function createMapUiController(host, options) {
         border-color: var(--theme-primary-bg, #8b3a2b);
         box-shadow: 0 0 0 2px color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 30%, transparent), 0 10px 28px rgba(0,0,0,0.4);
       }
+      #__aw_hud_editor__ { position: absolute; inset: 0; z-index: 8960; touch-action: none; }
+      #__aw_hud_edit_bar__ {
+        position: absolute; top: 6px; left: 50%; transform: translateX(-50%);
+        width: max-content; max-width: calc(100% - 12px); box-sizing: border-box;
+        display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 7px;
+        padding: 5px 8px; border-radius: 8px; z-index: 1;
+      }
+      #__aw_hud_edit_bar__, .aw-layout-handle {
+        background: var(--theme-card-bg, #f8f1e2); color: var(--theme-text-primary, #2b2015);
+        border: 1px solid var(--theme-card-border, #ae9879); font: 10.5px/1.4 "Microsoft YaHei", sans-serif;
+        box-shadow: 0 2px 9px rgba(58, 39, 24, .16);
+      }
+      .aw-layout-outline {
+        position: absolute; box-sizing: border-box; border: 1.5px dashed var(--theme-card-border, #9d7855);
+        border-radius: 8px; cursor: grab;
+      }
+      .aw-layout-handle { position: absolute; bottom: 3px; width: 28px; height: 28px; border-radius: 7px; touch-action: none; }
+      [data-aw-layout-move] { cursor: grab; left: 3px; }
+      [data-aw-layout-scale] { cursor: nwse-resize; right: 3px; }
+      .aw-layout-outline--corner [data-aw-layout-move] { left: auto; right: 3px; }
+      [data-aw-layout-scale][data-direction="sw"] { right: auto; left: 3px; cursor: nesw-resize; }
+      [data-aw-layout-scale][data-direction="ne"] { bottom: auto; top: 3px; cursor: nesw-resize; }
       .aw-mod-token-stats {
         margin: 0 0 4px; padding: 4px 7px; border-radius: 6px;
         border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 32%, transparent);
@@ -13093,6 +13136,7 @@ function createMapUiController(host, options) {
   }
 
   function closeOtherPanels(keepKey) {
+    stopHudEdit();
     if (UI.dragCleanup) UI.dragCleanup();
     if (keepKey !== 'changelog' && UI.changelogOpen) {
       UI.changelogOpen = false;
@@ -13493,7 +13537,7 @@ function createMapUiController(host, options) {
   function renderModulesPop(forceRebuild) {
     const mp = UI.modulesPop;
     if (!mp) return;
-    if (!UI.modulesOpen) {
+    if (!UI.modulesOpen && !editingTarget('modules')) {
       mp.style.display = 'none';
       return;
     }
@@ -13502,8 +13546,8 @@ function createMapUiController(host, options) {
     const defaultRepo = String(opts.defaultCdnRepo || DEFAULT_GH_REPO);
     const cdnCfg = typeof opts.getCdnConfig === 'function'
       ? opts.getCdnConfig()
-      : { enabled: false, repo: defaultRepo, targetVersion: opts.scriptVersion || '1.5.3', activeVersion: opts.scriptVersion || '1.5.3' };
-    const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || '1.5.3');
+      : { enabled: false, repo: defaultRepo, targetVersion: opts.scriptVersion || '1.5.4', activeVersion: opts.scriptVersion || '1.5.4' };
+    const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || '1.5.4');
     const rMode = typeof opts.getRealismMode === 'function' ? (opts.getRealismMode() || UI.realismMode) : UI.realismMode;
     const bRaw = typeof opts.getWeatherBracket === 'function' ? (opts.getWeatherBracket() || UI.weatherBracket) : UI.weatherBracket;
     const bPair = parseBracketPair(bRaw);
@@ -13556,6 +13600,14 @@ function createMapUiController(host, options) {
       </div>
     </div>`;
 
+    html += `<div class="aw-mod-row">
+      <span class="aw-mod-name">界面布局编辑</span>
+      <span class="aw-chip-row">
+        <button type="button" class="aw-chip" data-aw-hud-edit="1">自定义布局</button>
+        <button type="button" class="aw-chip" data-aw-window-reset="1">重置</button>
+      </span>
+    </div>`;
+
     const bracketPresets = [
       ['『』', '『』推荐'],
       ['「」', '「」原版'],
@@ -13569,7 +13621,6 @@ function createMapUiController(host, options) {
       <details class="aw-mod-details">
         <summary>高级偏好（随机池避让 / 演算强度 / 识别框 / 手账参数）</summary>
         <div style="display:flex;flex-direction:column;gap:7px">
-          <button type="button" class="aw-chip" style="align-self:flex-start" data-aw-window-reset="1">重置窗口</button>
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
             <span class="aw-mod-name">防看腻：预报隐藏已收录天象</span>
             <button type="button" class="aw-mod-toggle ${poolPolicy.hideSeenOnMap ? 'aw-mod-toggle--on' : ''}" data-aw-hideseen="1">${poolPolicy.hideSeenOnMap ? '已开启' : '已关闭'}</button>
@@ -13675,16 +13726,10 @@ function createMapUiController(host, options) {
     html += '<div class="aw-note-muted" style="margin-top:6px;padding-top:5px;border-top:1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent);font-size:10px">✦ 底层天气演算、&lt;weather_current&gt; 注入与 &lt;tp&gt; 同步永久静默运行，不受界面开关影响。</div>';
     mp.innerHTML = `<div class="aw-corner-scroll">${html}</div>${cornerGripHtml('modules')}`;
     bindWindowScaleGrip(mp, 'modules');
+    const editLayout = mp.querySelector('[data-aw-hud-edit]');
+    if (editLayout) editLayout.onclick = startHudEdit;
     const resetWindows = mp.querySelector('[data-aw-window-reset]');
-    if (resetWindows) {
-      resetWindows.onclick = ev => {
-        ev.stopPropagation();
-        if (UI.dragCleanup) UI.dragCleanup();
-        for (const key of Object.keys(UI.windowScales)) UI.windowScales[key] = 1;
-        applyCardSizing();
-        savePrefs();
-      };
-    }
+    if (resetWindows) resetWindows.onclick = resetHudLayout;
 
     const closeBtn = mp.querySelector('[data-aw-mod-close]');
     if (closeBtn) {
@@ -14145,7 +14190,7 @@ function createMapUiController(host, options) {
   function renderSettingsPop(forceRebuild) {
     const sp = UI.settingsPop;
     if (!sp) return;
-    if (!UI.modMapView || !UI.forecastMode || !UI.settingsOpen) {
+    if (!editingTarget('settings') && (!UI.modMapView || !UI.forecastMode || !UI.settingsOpen)) {
       sp.style.display = 'none';
       return;
     }
@@ -14724,7 +14769,7 @@ function createMapUiController(host, options) {
     const ab = UI.astroBar;
     const snap = UI.snapshot;
     if (!ab) return;
-    if (!UI.modMapView || !UI.forecastMode || !snap || !snap.time || !snap.celestial) {
+    if ((!editingTarget('astro') && (!UI.modMapView || !UI.forecastMode)) || !snap || !snap.time || !snap.celestial) {
       ab.style.display = 'none';
       return;
     }
@@ -14980,8 +15025,9 @@ function createMapUiController(host, options) {
     const dc = UI.detailCard;
     const snap = UI.snapshot;
     if (!dc) return;
-    const rid = UI.selectedRegionId;
-    if (!UI.modMapView || !UI.forecastMode || !rid || !snap || !snap.regions || !snap.regions[rid]) {
+    const preview = editingTarget('detail');
+    const rid = preview && snap?.regions ? (snap.location?.regionId || Object.keys(snap.regions)[0]) : UI.selectedRegionId;
+    if ((!preview && (!UI.modMapView || !UI.forecastMode)) || !rid || !snap || !snap.regions || !snap.regions[rid]) {
       dc.style.display = 'none';
       return;
     }
@@ -16314,7 +16360,7 @@ function createMapUiController(host, options) {
     const pop = UI.subRegPop;
     const snap = UI.snapshot;
     if (!pop) return;
-    if (!UI.modMapView || !UI.forecastMode || !UI.subRegOpen || !snap || !snap.regions) {
+    if ((!editingTarget('subreg') && (!UI.modMapView || !UI.forecastMode || !UI.subRegOpen)) || !snap || !snap.regions) {
       pop.style.display = 'none';
       return;
     }
@@ -16427,6 +16473,245 @@ function createMapUiController(host, options) {
     });
   }
 
+  const layoutTargets = {
+    toolbar: ['toolbar', '工具栏'], astro: ['astroBar', '星穹 / 共鸣'], detail: ['detailCard', '地区详情'],
+    subreg: ['subRegPop', '子区'], settings: ['settingsPop', '调节'], modules: ['modulesPop', '总控']
+  };
+
+  function clampUnit(value) {
+    return Math.max(0, Math.min(1, value));
+  }
+
+  function editingTarget(key) {
+    return UI.hudEditMode && UI.hudEditTarget === key;
+  }
+
+  function localRect(el, anchor) {
+    const rect = el.getBoundingClientRect();
+    const parent = anchor.getBoundingClientRect();
+    const xScale = parent.width / anchor.offsetWidth || 1;
+    const yScale = parent.height / anchor.offsetHeight || 1;
+    return {
+      x: (rect.left - parent.left) / xScale - (anchor.clientLeft || 0),
+      y: (rect.top - parent.top) / yScale - (anchor.clientTop || 0),
+      w: rect.width / xScale, h: rect.height / yScale, xScale, yScale
+    };
+  }
+
+  function applyHudLayout() {
+    const anchor = UI.toolbar && UI.toolbar.parentElement;
+    if (!anchor || !anchor.getBoundingClientRect) return;
+    for (const key of ['toolbar', 'astro', 'detail']) {
+      const el = UI[layoutTargets[key][0]];
+      if (!el) continue;
+      const pos = UI.hudPos[key];
+      const moved = pos && Number.isFinite(pos.x);
+      const preferredScale = pos && pos.scale || 1;
+      let scale = preferredScale;
+      if (preferredScale > 1 && el.offsetWidth && el.offsetHeight && anchor.clientWidth && anchor.clientHeight) {
+        scale = Math.min(preferredScale, Math.max(1, Math.min(
+          (anchor.clientWidth - 20) / el.offsetWidth, (anchor.clientHeight - 20) / el.offsetHeight
+        )));
+      }
+      el.style.transform = scale === 1 ? '' : `scale(${scale})`;
+      el.style.transformOrigin = moved ? 'top left' : key === 'astro' ? 'bottom left' : 'top right';
+      el.style.left = el.style.top = el.style.right = el.style.bottom = '';
+      if (key !== 'detail') el.style.width = moved ? 'max-content' : '';
+      if (moved && el.getBoundingClientRect) {
+        el.style.right = el.style.bottom = 'auto';
+        el.style.left = el.style.top = '0px';
+        const rect = localRect(el, anchor);
+        el.style.left = `${pos.x * Math.max(0, anchor.clientWidth - rect.w)}px`;
+        el.style.top = `${pos.y * layoutTravelY(anchor, key, rect.h)}px`;
+      }
+    }
+    const toolbar = UI.hudPos.toolbar;
+    const customToolbar = toolbar && (Number.isFinite(toolbar.x) || toolbar.scale !== undefined && toolbar.scale !== 1);
+    const rect = customToolbar ? localRect(UI.toolbar, anchor) : null;
+    for (const key of ['subreg', 'settings', 'modules']) {
+      const el = UI[layoutTargets[key][0]];
+      if (!el) continue;
+      const width = anchor.clientWidth;
+      const height = anchor.clientHeight;
+      const below = rect && rect.y + rect.h + 5;
+      const rightEdge = rect && Math.max(Math.min(160, width - 8), Math.min(width - 8, rect.x + rect.w));
+      el.style.right = rect ? `${width - rightEdge}px` : '';
+      el.style.top = rect ? `${below}px` : '';
+      if (el.style.setProperty) {
+        el.style.setProperty('--aw-window-room-x', rect ? `${Math.max(0, rightEdge - 5)}px` : '');
+        el.style.setProperty('--aw-window-room-y', rect ? `${Math.max(0, height - below - 5)}px` : '');
+      }
+    }
+  }
+
+  function layoutTravelY(anchor, key, height) {
+    const reserve = key === 'toolbar' ? Math.min(165, anchor.clientHeight * 0.48) : 0;
+    return Math.max(0, anchor.clientHeight - height - reserve);
+  }
+
+  function resetHudLayout(ev) {
+    ev.stopPropagation();
+    if (UI.dragCleanup) UI.dragCleanup();
+    UI.hudPos = {};
+    for (const key of Object.keys(UI.windowScales)) UI.windowScales[key] = 1;
+    UI.cardWidth = 350;
+    UI.cardMaxHeightPct = 76;
+    savePrefs();
+    applyCardSizing();
+    applyHudLayout();
+    updateHudOutline();
+  }
+
+  function startHudEdit(ev) {
+    ev.stopPropagation();
+    if (!UI.toolbar || !UI.toolbar.parentElement || !UI.doc) return;
+    closeOtherPanels('none');
+    UI.hudEditMode = true;
+    UI.hudEditTarget = 'toolbar';
+    renderAll(true);
+  }
+
+  function updateHudOutline() {
+    const editor = UI.hudEditor;
+    if (!editor) return;
+    const outline = editor.querySelector('.aw-layout-outline');
+    const el = UI[layoutTargets[UI.hudEditTarget][0]];
+    const anchor = editor.parentElement;
+    if (!outline || !el || !anchor || !el.getBoundingClientRect) return;
+    const rect = localRect(el, anchor);
+    const target = UI.hudEditTarget;
+    const moved = Number.isFinite(UI.hudPos[target]?.x);
+    const direction = target in UI.windowScales || (!moved && target !== 'astro') ? 'sw' : moved ? 'se' : 'ne';
+    const handle = editor.querySelector('[data-aw-layout-scale]');
+    if (handle) {
+      handle.setAttribute('data-direction', direction);
+      handle.textContent = {sw: '↙', se: '↘', ne: '↗'}[direction];
+    }
+    const bar = editor.querySelector('#__aw_hud_edit_bar__');
+    if (bar) {
+      const dockBottom = rect.y < (bar.offsetHeight || 60) + 10;
+      bar.style.top = dockBottom ? 'auto' : '';
+      bar.style.bottom = dockBottom ? '6px' : '';
+    }
+    outline.style.left = `${rect.w ? rect.x : 12}px`;
+    outline.style.top = `${rect.h ? rect.y : 70}px`;
+    outline.style.width = `${rect.w || 130}px`;
+    outline.style.height = `${rect.h || 38}px`;
+  }
+
+  function beginHudGesture(ev, resize) {
+    if (ev.isPrimary === false || (ev.button != null && ev.button !== 0)) return;
+    ev.stopPropagation();
+    if (ev.preventDefault) ev.preventDefault();
+    if (UI.dragCleanup) UI.dragCleanup();
+    const doc = UI.doc;
+    const target = UI.hudEditTarget;
+    const corner = target in UI.windowScales;
+    const key = corner && !resize ? 'toolbar' : target;
+    const el = UI[layoutTargets[key][0]];
+    const anchor = UI.hudEditor.parentElement;
+    if (!el || !anchor || !el.getBoundingClientRect) return;
+    let rect = localRect(el, anchor);
+    if (!rect.w || !rect.h) {
+      const outline = UI.hudEditor.querySelector('.aw-layout-outline');
+      if (outline?.getBoundingClientRect) rect = localRect(outline, anchor);
+    }
+    const scale = corner && resize ? UI.windowScales[target] : UI.hudPos[key]?.scale || 1;
+    const { clientX, clientY, pointerId } = ev;
+    const onMove = move => {
+      if (move.pointerId !== pointerId) return;
+      move.stopPropagation();
+      const dx = (move.clientX - clientX) / rect.xScale;
+      const dy = (move.clientY - clientY) / rect.yScale;
+      if (Math.abs(dx) + Math.abs(dy) < 2 && !changed) return;
+      changed = true;
+      if (resize) {
+        const positioned = Number.isFinite(UI.hudPos[key]?.x);
+        const growX = corner || (!positioned && key !== 'astro') ? -dx : dx;
+        const growY = !positioned && key === 'astro' ? -dy : dy;
+        const next = clampWindowScale(scale + (growX + growY) / 440);
+        if (corner) UI.windowScales[target] = next;
+        else UI.hudPos[key] = { ...UI.hudPos[key], scale: next };
+      } else {
+        UI.hudPos[key] = {
+          ...UI.hudPos[key],
+          x: clampUnit((rect.x + dx) / Math.max(1, anchor.clientWidth - rect.w)),
+          y: clampUnit((rect.y + dy) / Math.max(1, layoutTravelY(anchor, key, rect.h)))
+        };
+      }
+      applyCardSizing();
+      applyHudLayout();
+      updateHudOutline();
+    };
+    let changed = false;
+    const onEnd = end => { if (end.pointerId === pointerId) cleanup(); };
+    const cleanup = () => {
+      doc.removeEventListener('pointermove', onMove, true);
+      doc.removeEventListener('pointerup', onEnd, true);
+      doc.removeEventListener('pointercancel', onEnd, true);
+      UI.dragCleanup = null;
+      if (changed) savePrefs();
+    };
+    UI.dragCleanup = cleanup;
+    doc.addEventListener('pointermove', onMove, true);
+    doc.addEventListener('pointerup', onEnd, true);
+    doc.addEventListener('pointercancel', onEnd, true);
+    try { ev.target?.setPointerCapture?.(pointerId); } catch (e) { /* Document listeners track the drag. */ }
+  }
+
+  function renderHudEditor() {
+    if (!UI.hudEditMode) return;
+    const anchor = UI.toolbar && UI.toolbar.parentElement;
+    if (!anchor) return;
+    if (!UI.hudEditor) {
+      const editor = UI.doc.createElement('div');
+      editor.id = '__aw_hud_editor__';
+      ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'click', 'dblclick'].forEach(type =>
+        editor.addEventListener(type, ev => ev.stopPropagation())
+      );
+      anchor.appendChild(editor);
+      UI.hudEditor = editor;
+    }
+    const editor = UI.hudEditor;
+    const target = UI.hudEditTarget;
+    const corner = target in UI.windowScales;
+    if (editor._awTarget !== target) {
+      editor._awTarget = target;
+      editor.innerHTML = `<div id="__aw_hud_edit_bar__">
+        ${Object.entries(layoutTargets).map(([key, [, label]]) => `<button type="button" class="aw-chip${key === target ? ' aw-chip--on' : ''}" data-aw-layout-target="${key}" aria-pressed="${key === target}">${label}</button>`).join('')}
+        <span>${corner ? '拖移三窗共用锚点' : '拖框移位'} · 拖角缩放</span>
+        <button type="button" class="aw-chip" data-aw-layout-reset="1">重置布局</button>
+        <button type="button" class="aw-chip aw-chip--on" data-aw-layout-done="1">完成编辑</button>
+      </div><div class="aw-layout-outline${corner ? ' aw-layout-outline--corner' : ''}">
+        <button type="button" class="aw-layout-handle" data-aw-layout-move="1" aria-label="拖移">✥</button>
+        <button type="button" class="aw-layout-handle" data-aw-layout-scale="1" aria-label="拖角缩放">${corner ? '↙' : '↘'}</button>
+      </div>`;
+      for (const btn of editor.querySelectorAll('[data-aw-layout-target]')) {
+        btn.onclick = () => {
+          if (UI.dragCleanup) UI.dragCleanup();
+          UI.hudEditTarget = btn.getAttribute('data-aw-layout-target');
+          renderAll(true);
+        };
+      }
+      editor.querySelector('[data-aw-layout-reset]').onclick = resetHudLayout;
+      editor.querySelector('[data-aw-layout-done]').onclick = () => {
+        stopHudEdit();
+        renderAll(true);
+      };
+      editor.querySelector('.aw-layout-outline').onpointerdown = ev => beginHudGesture(ev, false);
+      editor.querySelector('[data-aw-layout-scale]').onpointerdown = ev => beginHudGesture(ev, true);
+    }
+    updateHudOutline();
+  }
+
+  function stopHudEdit() {
+    if (!UI.hudEditMode) return;
+    if (UI.dragCleanup) UI.dragCleanup();
+    UI.hudEditMode = false;
+    if (UI.hudEditor) UI.hudEditor.remove();
+    UI.hudEditor = null;
+  }
+
   function renderAll(forceRebuild) {
     applyForecastMarkerFade();
     renderToolbar();
@@ -16438,6 +16723,8 @@ function createMapUiController(host, options) {
     renderDetailCard(Boolean(forceRebuild));
     renderCodexModal(Boolean(forceRebuild));
     applyCardSizing();
+    applyHudLayout();
+    renderHudEditor();
   }
 
   function syncNow() {
@@ -16467,6 +16754,7 @@ function createMapUiController(host, options) {
   }
 
   function unmountFrom(canvas) {
+    stopHudEdit();
     if (!canvas) return;
     stopFxLoop();
     if (UI.dragCleanup) UI.dragCleanup();
@@ -16647,7 +16935,7 @@ const SEED_KEY = 'astaria_weather_seed';
 const ETERNAL_MODE_KEY = 'astaria_weather_eternal_mode';
 const AUTO_RELOAD_VER_KEY = '__astaria_weather_auto_reloaded_ver__';
 const CDN_CFG_KEY = '__astaria_weather_cdn_cfg__';
-const SCRIPT_VERSION = '1.5.3';
+const SCRIPT_VERSION = '1.5.4';
 const DEFAULT_CDN_REPO = 'danxiaoniao-glitch/danhuang-astaria-weather';
 const JSDELIVR_HOSTS = ['cdn.jsdelivr.net', 'testingcf.jsdelivr.net'];
 const EXTENDED_JSDELIVR_HOSTS = ['testingcf.jsdelivr.net', 'fastly.jsdelivr.net', 'gcore.jsdelivr.net', 'cdn.jsdelivr.net'];

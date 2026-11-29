@@ -5,7 +5,7 @@ const { renderWeatherIcon } = require('./icons');
 const { findBracketedLoreTerms, parseBracketPair, DEFAULT_WEATHER_BRACKET } = require('./loreScanner');
 const { REGION_BY_ID } = require('./regions');
 
-const TF_STYLE_VER = '1.5.3';
+const TF_STYLE_VER = '1.5.4';
 const TF_PREFS_KEY = '__astaria_weather_tf_prefs__';
 const TF_THEME_CACHE_KEY = '__astaria_weather_theme_cache__';
 

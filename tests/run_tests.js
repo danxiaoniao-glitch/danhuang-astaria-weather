@@ -751,7 +751,7 @@ test('Bundle compiles cleanly and mounts onto mock data-page="map" without float
           assert.ok(pop && pop.className.split(/\s+/).includes('aw-corner-pop'), `${id} mounts in the map with the shared corner anchor`);
           assert.strictEqual(pop.parentElement, tb.parentElement, `${id} shares the toolbar positioning container`);
         }
-        assert.strictEqual(mockDoc.getElementById('__aw_hud_edit_bar__'), null, 'No global layout editor is mounted');
+        assert.strictEqual(mockDoc.getElementById('__aw_hud_edit_bar__'), null, 'Normal map mount does not show the layout editor');
 
         // Original city pins default hidden (opacity 0 + visibility hidden + pointer-events none + CSS lock classes)
         const firstMarker = osdContainer.querySelector('.openseadragon-overlay-wrapper');
@@ -1587,7 +1587,7 @@ test('Auto-reload triggers once 5s after first enabling script (naming 蛋黄鸟
     setTimeout(() => {
       try {
         assert.strictEqual(reloadCount, 1, 'Triggers reload once after countdown completes');
-        assert.strictEqual(ls.getItem('__astaria_weather_auto_reloaded_ver__'), '1.5.3', 'Persists version flag before reload');
+        assert.strictEqual(ls.getItem('__astaria_weather_auto_reloaded_ver__'), '1.5.4', 'Persists version flag before reload');
         const res2 = scheduleInitialAutoReload(mockHost, { seconds: 5, stepMs: 12 });
         assert.strictEqual(res2.scheduled, false);
         assert.strictEqual(res2.reason, 'already_reloaded', 'Subsequent boot after reload never loops');
@@ -3523,7 +3523,7 @@ test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Pu
   const evChatVars = {};
   const evLs = {
     _m: {
-      '__astaria_weather_auto_reloaded_ver__': '1.5.3',
+      '__astaria_weather_auto_reloaded_ver__': '1.5.4',
       '__astaria_weather_prefs__': JSON.stringify({ prefsVer: '1.5.3', modMemoBook: true, memoExplicit: true })
     },
     getItem(k) { return this._m[k] || null; },
@@ -3614,8 +3614,8 @@ test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Pu
   const upgLs = { getItem: k => upgStore[k] || null, setItem: (k, v) => { upgStore[k] = String(v); }, removeItem: k => { delete upgStore[k]; } };
   let briefToggledTo = null;
   const upgCtrl = createMapUiController({ document: evDoc, localStorage: upgLs }, {
-    scriptVersion: '1.5.3',
-    getCdnConfig: () => ({ enabled: false, repo: 'danxiaoniao-glitch/danhuang-astaria-weather', targetVersion: '1.5.3' }),
+    scriptVersion: '1.5.4',
+    getCdnConfig: () => ({ enabled: false, repo: 'danxiaoniao-glitch/danhuang-astaria-weather', targetVersion: '1.5.4' }),
     getRealismMode: () => 'atmosphere',
     getWeatherBracket: () => '『』',
     getContinentBrief: () => loadContinentBrief(bHost),
@@ -3626,12 +3626,13 @@ test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Pu
   upgCtrl.UI.modulesPop = mkEl3('div', evDoc);
   upgCtrl.UI.modulesOpen = true;
   upgCtrl.renderModulesPop(true);
-  assert.ok(upgCtrl.UI.modulesPop.innerHTML.includes('运行 v1.5.3') && !upgCtrl.UI.modulesPop.innerHTML.includes('尊位冠冕横幅') && upgCtrl.UI.modulesPop.innerHTML.includes('鸽子乐园') && upgCtrl.UI.modulesPop.innerHTML.includes('附带全大陆14区简况') && upgCtrl.UI.modulesPop.innerHTML.includes('附带本大区子区实况') && upgCtrl.UI.modulesPop.innerHTML.includes('data-aw-resize="modules"') && upgCtrl.UI.modulesPop.innerHTML.includes('aw-mod-details'), 'Cloud updater displays live running v1.5.3 header, removes sovereign toggle, keeps subRegion brief toggle, 鸽子乐园 guidance, resize grip & collapsible details');
+  assert.ok(upgCtrl.UI.modulesPop.innerHTML.includes('运行 v1.5.4') && !upgCtrl.UI.modulesPop.innerHTML.includes('尊位冠冕横幅') && upgCtrl.UI.modulesPop.innerHTML.includes('鸽子乐园') && upgCtrl.UI.modulesPop.innerHTML.includes('附带全大陆14区简况') && upgCtrl.UI.modulesPop.innerHTML.includes('附带本大区子区实况') && upgCtrl.UI.modulesPop.innerHTML.includes('data-aw-resize="modules"') && upgCtrl.UI.modulesPop.innerHTML.includes('aw-mod-details'), 'Cloud updater displays live running v1.5.4 header, removes sovereign toggle, keeps subRegion brief toggle, 鸽子乐园 guidance, resize grip & collapsible details');
   upgCtrl.UI.modulesPop.querySelector('[data-aw-cbrief]').onclick({ stopPropagation() {} });
   assert.strictEqual(briefToggledTo, false, 'Clicking 14-region brief toggle switches it off');
   upgCtrl.UI.modulesPop.querySelector('[data-aw-open-changelog]').onclick({ stopPropagation() {} });
   const clUpd = evDoc.getElementById('__aw_changelog_modal__');
-  assert.ok(clUpd && clUpd.innerHTML.includes('v1.5.3 极简回归重构') && clUpd.innerHTML.includes('日常Token不足1000') && clUpd.innerHTML.includes('思维链') && clUpd.innerHTML.includes('鸽子乐园'), 'Auto-syncs built-in changelog to v1.5.3 with 1000-token wording');
+  assert.ok(clUpd && clUpd.innerHTML.includes('v1.5.4') && clUpd.innerHTML.includes('v1.5.3 极简回归重构') && clUpd.innerHTML.includes('日常Token不足1000') && clUpd.innerHTML.includes('思维链') && clUpd.innerHTML.includes('鸽子乐园'), 'Changelog sync adds v1.5.4 and preserves the v1.5.3 entry');
+  assert.ok(clUpd.innerHTML.indexOf('v1.5.4') < clUpd.innerHTML.indexOf('v1.5.3 极简回归重构'), 'The new changelog entry precedes v1.5.3');
   assert.ok(upgStore['__astaria_weather_changelog_prev__'].includes('v1.3.3 旧缓存公告'), 'Backs up previous cached changelog for restore');
 
   // 6. Verify v1.5.3 Sovereign pill renders compact single-line inside bottom-left astroBar ONLY when ascension.active is true
@@ -4236,7 +4237,7 @@ test('v1.5.2: Sub-Region Ground Truth, Phenomenon Base Override, 5 Consistency F
   assert.ok(dedupHistVars.astaria_weather_inject.text.includes('观察手记:'), 'Reroll/deleted floor recalculates strictly from < curMsgId without losing full lore');
 });
 
-test('v1.5.3: Module controls, memo entry, Sovereign pill, shared corner windows, stable native markers, and minimalist Almanac', async () => {
+test('v1.5.4: Layout editor, shared corner windows, module controls, memo entry, Sovereign pill, and minimalist Almanac', async () => {
   const loaderPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报 [云端热更加载器].json');
   const playerPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报.json');
   const devPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报 [开发版].json');
@@ -4244,8 +4245,13 @@ test('v1.5.3: Module controls, memo entry, Sovereign pill, shared corner windows
   const rootDevPath = path.join(__dirname, '..', '阿斯塔利亚 · 世界天象预报 [开发版].json');
   const rootLoaderPath = path.join(__dirname, '..', '阿斯塔利亚 · 世界天象预报 [云端热更加载器].json');
 
-  // 1. Version 1.5.3 & dist === root artifact consistency (dev/loader checked if tracked, else via temp build)
-  assert.strictEqual(fs.readFileSync(playerPath, 'utf8'), fs.readFileSync(rootPlayerPath, 'utf8'), 'Root player JSON matches dist/');
+  // 1. Release version and byte-for-byte player artifact consistency.
+  assert.deepStrictEqual(fs.readFileSync(playerPath), fs.readFileSync(rootPlayerPath), 'Root player JSON matches dist/');
+  assert.deepStrictEqual(
+    fs.readFileSync(path.join(__dirname, '..', 'dist', 'astaria-weather.bundle.js')),
+    fs.readFileSync(path.join(__dirname, '..', 'astaria-weather.bundle.js')),
+    'Root player bundle matches dist/'
+  );
   if (fs.existsSync(devPath) && fs.existsSync(rootDevPath)) {
     assert.strictEqual(fs.readFileSync(devPath, 'utf8'), fs.readFileSync(rootDevPath, 'utf8'), 'Root dev JSON matches dist/');
   }
@@ -4254,7 +4260,9 @@ test('v1.5.3: Module controls, memo entry, Sovereign pill, shared corner windows
     assert.strictEqual(fs.readFileSync(loaderPath, 'utf8'), fs.readFileSync(rootLoaderPath, 'utf8'), 'Root loader JSON matches dist/');
     loaderJson = JSON.parse(fs.readFileSync(loaderPath, 'utf8'));
   } else {
-    const tmpDir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'aw-v153-test-'));
+    const scratch = path.join(__dirname, '..', 'roming', 'astaria-v153');
+    fs.mkdirSync(scratch, { recursive: true });
+    const tmpDir = fs.mkdtempSync(path.join(scratch, 'aw-v154-test-'));
     try {
       build({ outputDir: tmpDir });
       loaderJson = JSON.parse(fs.readFileSync(path.join(tmpDir, '阿斯塔利亚 · 世界天象预报 [云端热更加载器].json'), 'utf8'));
@@ -4262,7 +4270,7 @@ test('v1.5.3: Module controls, memo entry, Sovereign pill, shared corner windows
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   }
-  assert.ok(loaderJson.content.includes("const DEFAULT_VER = '1.5.3';"), 'Cloud loader targets v1.5.3');
+  assert.ok(loaderJson.content.includes("const DEFAULT_VER = '1.5.4';"), 'Cloud loader targets v1.5.4');
 
   const testCat = parseLoreEntries([
     { comment: '[DLC][天气][生之雨]', enabled: true, content: '元素天象-生之雨:\n  适用大区: 奥古斯提姆帝国\n  预报简介: 翡翠微光雨丝洒落。\n  景象: 细密温软的雨丝斜斜洒下。' },
@@ -4276,7 +4284,7 @@ test('v1.5.3: Module controls, memo entry, Sovereign pill, shared corner windows
     loreCatalog: testCat,
     statData: { 主角: { 生命层级: '第三层级/高阶', 登神长阶: { 是否开启: false } } }
   });
-  assert.strictEqual(snapTier3.version, '1.5.3', 'Engine snapshot emits version 1.5.3');
+  assert.strictEqual(snapTier3.version, '1.5.4', 'Engine snapshot emits version 1.5.4');
   assert.strictEqual(snapTier3.ascension.active, false, 'Tier 3 protagonist has ascension.active = false');
 
   const snapTier6 = computeWorldWeather({
@@ -4332,8 +4340,12 @@ test('v1.5.3: Module controls, memo entry, Sovereign pill, shared corner windows
       remove() {
         el.isConnected = false;
         if (el.parentElement) {
-          el.parentElement.children = el.parentElement.children.filter(x => x !== el);
+          const siblings = el.parentElement.children;
+          const index = siblings.indexOf(el);
+          if (index !== -1) siblings.splice(index, 1);
+          el.parentElement = null;
         }
+        if (docRef && docRef._byId[el.id] === el) delete docRef._byId[el.id];
       },
       addEventListener(t, fn) { (el._listeners[t] = el._listeners[t] || []).push(fn); },
       removeEventListener(t, fn) { if (el._listeners[t]) el._listeners[t] = el._listeners[t].filter(x => x !== fn); },
@@ -4415,7 +4427,7 @@ test('v1.5.3: Module controls, memo entry, Sovereign pill, shared corner windows
   let muteSet = new Set();
   let poolPol = { unlockedMode: 'normal', hideSeenOnMap: false };
   const ctrlFresh = createMapUiController({ document: doc1, localStorage: lsFresh }, {
-    scriptVersion: '1.5.3',
+    scriptVersion: '1.5.4',
     computeFallback: () => snapTier3,
     getCatalog: () => testCat,
     getCodex: () => ({ unlocked: { '生之雨': { firstAt: '3月12日', region: '帝国腹地' } } }),
@@ -4435,15 +4447,32 @@ test('v1.5.3: Module controls, memo entry, Sovereign pill, shared corner windows
   assert.strictEqual(ctrlFresh.UI.textFloatFontSize, 15, 'Fresh install defaults textFloatFontSize to 15px');
 
   // Legacy v1.5.2 prefs without prefsVer/memoExplicit must migrate modMemoBook -> false
-  const lsLegacy = { _m: { '__astaria_weather_prefs__': JSON.stringify({ iconMode: 'svg', modMemoBook: true }) }, getItem(k) { return this._m[k] || null; }, setItem(k, v) { this._m[k] = String(v); } };
-  const ctrlLegacy = createMapUiController({ document: makeDoc(), localStorage: lsLegacy }, { scriptVersion: '1.5.3' });
+  const lsLegacy = {
+    _m: { '__astaria_weather_prefs__': JSON.stringify({
+      iconMode: 'svg',
+      modMemoBook: true,
+      hudPos: { toolbar: { x: 8, y: 690 }, subreg: { x: 8, y: 640 }, settings: { x: 760, y: 640 } }
+    }) },
+    getItem(k) { return this._m[k] || null; },
+    setItem(k, v) { this._m[k] = String(v); }
+  };
+  const ctrlLegacy = createMapUiController({ document: makeDoc(), localStorage: lsLegacy }, { scriptVersion: '1.5.4' });
   ctrlLegacy.start();
   assert.strictEqual(ctrlLegacy.UI.modMemoBook, false, 'Legacy pre-1.5.3 prefs without explicit opt-in migrate modMemoBook to false');
+  assert.deepStrictEqual(ctrlLegacy.UI.hudPos, {}, 'Ambiguous legacy HUD coordinates are ignored');
   ctrlLegacy.destroy();
+
+  lsLegacy.setItem('__astaria_weather_prefs__', JSON.stringify({ prefsVer: '1.5.3', modMemoBook: true }));
+  const ctrl153 = createMapUiController({ document: makeDoc(), localStorage: lsLegacy }, { scriptVersion: '1.5.4' });
+  ctrl153.start();
+  assert.strictEqual(ctrl153.UI.modMemoBook, true, 'A v1.5.3 memo opt-in survives a v1.5.4 upgrade');
+  ctrl153.destroy();
 
   // Mount map container + native city marker to test toolbar, corner windows, and sovereign pill
   const mapAnchor = mkNode('div', doc1);
   mapAnchor.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1000, height: 800 });
+  mapAnchor.clientWidth = mapAnchor.offsetWidth = 1000;
+  mapAnchor.clientHeight = mapAnchor.offsetHeight = 800;
   const osdCanvas = mkNode('div', doc1);
   osdCanvas.setAttribute('class', 'openseadragon-canvas');
   const overlayHost = mkNode('div', doc1);
@@ -4489,7 +4518,13 @@ test('v1.5.3: Module controls, memo entry, Sovereign pill, shared corner windows
   ctrlFresh.UI.toolbar.querySelector('[data-aw-act="toggle-modules"]').onclick({ stopPropagation() {} });
   const modHtml = ctrlFresh.UI.modulesPop.innerHTML;
   assert.ok(modHtml.includes('地图天象预报') && modHtml.includes('正文天象浮窗') && modHtml.includes('手账本'), 'Modules popover retains map, text and memo controls');
-  assert.doesNotMatch(modHtml, /地图天象视图|图鉴 Wiki 入口|天象手札本|尊位冠冕横幅|data-aw-quick|图鉴百科|子区预报|视图调节|布局编辑|data-aw-mod="codex"/, 'Modules popover has no obsolete or duplicate controls');
+  assert.doesNotMatch(modHtml, /地图天象视图|图鉴 Wiki 入口|天象手札本|尊位冠冕横幅|data-aw-quick|图鉴百科|子区预报|视图调节|data-aw-mod="codex"/, 'Modules popover has no obsolete or duplicate controls');
+  assert.match(modHtml, /界面布局编辑/);
+  assert.match(modHtml, /data-aw-hud-edit[^>]*>自定义布局<\/button>/);
+  assert.match(modHtml, /data-aw-window-reset[^>]*>重置<\/button>/);
+  const layoutRow = modHtml.match(/界面布局编辑<\/span>([\s\S]*?)<\/div>/)?.[1] || '';
+  assert.deepStrictEqual(Array.from(layoutRow.matchAll(/<button[^>]*>(.*?)<\/button>/g), match => match[1]), ['自定义布局', '重置'], 'Layout section has exactly two controls');
+  assert.ok(modHtml.indexOf('Token 公示') >= 0 && modHtml.indexOf('Token 公示') < modHtml.indexOf('<details'), 'Token disclosure appears before collapsed settings');
   ctrlFresh.UI.modulesPop.querySelector('[data-aw-float-fs="+1"]').onclick({ stopPropagation() {} });
   ctrlFresh.UI.modulesPop.querySelector('[data-aw-float-fs="+1"]').onclick({ stopPropagation() {} });
   assert.strictEqual(ctrlFresh.UI.textFloatFontSize, 17, 'Float font-size + stepper increments to 17px');
@@ -4497,9 +4532,9 @@ test('v1.5.3: Module controls, memo entry, Sovereign pill, shared corner windows
   assert.strictEqual(JSON.parse(lsFresh.getItem('__astaria_weather_prefs__')).textFloatFontSize, 17, 'Persists custom float font-size in localStorage');
   ctrlFresh.UI.modulesPop.querySelector('[data-aw-mod="memo"]').onclick({ stopPropagation() {} });
   assert.strictEqual(ctrlFresh.UI.modMemoBook, true, 'User can explicitly enable 手账本');
-  const ctrlReloaded = createMapUiController({ document: makeDoc(), localStorage: lsFresh }, { scriptVersion: '1.5.3' });
+  const ctrlReloaded = createMapUiController({ document: makeDoc(), localStorage: lsFresh }, { scriptVersion: '1.5.4' });
   ctrlReloaded.start();
-  assert.strictEqual(ctrlReloaded.UI.modMemoBook, true, 'Explicitly enabled 手账本 persists across reloads in v1.5.3');
+  assert.strictEqual(ctrlReloaded.UI.modMemoBook, true, 'Explicitly enabled 手账本 persists across reloads in v1.5.4');
   assert.strictEqual(ctrlReloaded.UI.textFloatFontSize, 17, 'Custom float font-size reloads cleanly');
   ctrlReloaded.destroy();
 
@@ -4577,7 +4612,7 @@ test('v1.5.3: Module controls, memo entry, Sovereign pill, shared corner windows
   assert.match(cornerCss, /--aw-window-max-height:[^;]*100%[^;]*\/\s*var\(--aw-window-scale/, 'Height accounts for scale to avoid clipping');
   assert.match(injectedCss, /@media\s*\(max-width:\s*720px\)\s*\{(?:[^{}]|\{[^{}]*\})*?\.aw-corner-pop\s*\{[^}]*--aw-window-right:\s*8px/);
   assert.match(injectedCss, /\.aw-corner-pop\s*>\s*\.aw-resize-grip\s*\{[^}]*position:\s*absolute[^}]*left:\s*5px[^}]*bottom:\s*5px/);
-  assert.doesNotMatch(injectedCss, /aw-hud-edit|aw-hud-editable/);
+  assert.doesNotMatch(injectedCss, /aw-hud-editing-map[^{}]*\.openseadragon-overlay-wrapper/, 'Layout editing never applies marker-specific hide styles');
 
   const clickToolbar = key => ctrlFresh.UI.toolbar.querySelector(`[data-aw-act="toggle-${key}"]`).onclick({ stopPropagation() {} });
   const assertOnlyOpen = key => {
@@ -4614,7 +4649,7 @@ test('v1.5.3: Module controls, memo entry, Sovereign pill, shared corner windows
   }
   const savedWindowPrefs = () => JSON.parse(lsFresh.getItem('__astaria_weather_prefs__')).windowScales;
   assert.deepStrictEqual(savedWindowPrefs(), expectedScales, 'Resizing persists all three windows independently');
-  const reopened = createMapUiController({ document: makeDoc(), localStorage: lsFresh }, { scriptVersion: '1.5.3' });
+  const reopened = createMapUiController({ document: makeDoc(), localStorage: lsFresh }, { scriptVersion: '1.5.4' });
   reopened.start();
   assert.deepStrictEqual(reopened.UI.windowScales, expectedScales, 'Saved window sizes reload');
   reopened.destroy();
@@ -4625,10 +4660,75 @@ test('v1.5.3: Module controls, memo entry, Sovereign pill, shared corner windows
   assertOnlyOpen('settings');
   clickToolbar('settings');
   assertOnlyOpen(null);
-  clickToolbar('modules');
+  const assertMarkerInteractive = () => {
+    assert.strictEqual(cityMarker.style.visibility, 'visible');
+    assert.strictEqual(cityMarker.style.opacity, '1');
+    assert.strictEqual(cityMarker.style.pointerEvents, 'auto');
+  };
+  const enterLayout = () => {
+    clickToolbar('modules');
+    ctrlFresh.UI.modulesPop.querySelector('[data-aw-hud-edit]').onclick({ stopPropagation() {} });
+    assert.strictEqual(ctrlFresh.UI.hudEditMode, true);
+    const editor = doc1.getElementById('__aw_hud_editor__');
+    assert.ok(editor?.querySelector('#__aw_hud_edit_bar__'), 'Entering layout editing mounts the control bar');
+    assert.match(editor.innerHTML, /完成编辑/);
+    assert.match(editor.innerHTML, /重置布局/);
+    for (const key of ['toolbar', 'astro', 'detail', 'subreg', 'settings', 'modules']) {
+      assert.ok(editor.querySelector(`[data-aw-layout-target="${key}"]`), `Editor can select ${key}`);
+    }
+    assert.ok(editor.querySelector('[data-aw-layout-move]'), 'The outline identifies where to drag');
+    assertMarkerInteractive();
+    return editor;
+  };
+  let editor = enterLayout();
+  const moveGrip = () => doc1.querySelector('.aw-layout-outline');
+  const scaleGrip = () => doc1.querySelector('[data-aw-layout-scale]');
+  drag(moveGrip(), -80, 48);
+  assert.ok(Number.isFinite(ctrlFresh.UI.hudPos.toolbar?.x) && Number.isFinite(ctrlFresh.UI.hudPos.toolbar?.y), 'Moving the toolbar stores an explicit position');
+  editor.querySelector('[data-aw-layout-target="astro"]').onclick({ stopPropagation() {} });
+  assert.strictEqual(scaleGrip().textContent, '↗', 'The bottom-left resonance bar scales away from its anchor');
+  drag(scaleGrip(), 38, -38);
+  assert.ok(ctrlFresh.UI.hudPos.astro?.scale > 1, 'Dragging the resonance bar handle up-right increases scale');
+  editor.querySelector('[data-aw-layout-target="subreg"]').onclick({ stopPropagation() {} });
+  assert.strictEqual(scaleGrip().textContent, '↙');
+  drag(scaleGrip(), -45, 45);
+  assert.ok(ctrlFresh.UI.windowScales.subreg > expectedScales.subreg, 'Dragging the corner preview handle down-left increases scale');
+  const savedLayout = JSON.parse(lsFresh.getItem('__astaria_weather_prefs__')).hudLayout;
+  assert.deepStrictEqual(savedLayout, ctrlFresh.UI.hudPos, 'Layout edits are written to preferences');
+  assert.strictEqual(savedWindowPrefs().subreg, ctrlFresh.UI.windowScales.subreg, 'Corner preview resizing uses normal window scale preferences');
+
+  editor.querySelector('[data-aw-layout-done]').onclick({ stopPropagation() {} });
+  assert.strictEqual(ctrlFresh.UI.hudEditMode, false);
+  assert.strictEqual(doc1.getElementById('__aw_hud_editor__'), null, 'Finishing editing removes the editor and map gesture shield');
+  assert.strictEqual(doc1.querySelector('#__aw_hud_edit_bar__'), null, 'Finishing editing removes the control bar');
+  assert.strictEqual(moveGrip(), null, 'Finishing editing removes the drag handles');
+  assertMarkerInteractive();
+  assert.deepStrictEqual(ctrlFresh.UI.hudPos, savedLayout, 'Layout stays applied after exiting editing');
+  const restored = createMapUiController({ document: makeDoc(), localStorage: lsFresh }, { scriptVersion: '1.5.4' });
+  restored.start();
+  assert.deepStrictEqual(restored.UI.hudPos, savedLayout, 'Explicit custom layout reloads');
+  restored.destroy();
+
+  for (const key of ['subreg', 'settings', 'modules']) {
+    clickToolbar(key);
+    assertOnlyOpen(key);
+  }
+  const assertLayoutReset = () => {
+    assert.deepStrictEqual(ctrlFresh.UI.hudPos, {}, 'Reset clears map layout edits');
+    assert.deepStrictEqual(JSON.parse(lsFresh.getItem('__astaria_weather_prefs__')).hudLayout, {}, 'Reset clears persisted map layout edits');
+    assert.deepStrictEqual(savedWindowPrefs(), { subreg: 1, settings: 1, modules: 1 }, 'Reset returns every corner window to 100%');
+  };
   ctrlFresh.UI.modulesPop.querySelector('[data-aw-window-reset]').onclick({ stopPropagation() {} });
-  assert.deepStrictEqual(savedWindowPrefs(), { subreg: 1, settings: 1, modules: 1 }, 'Reset returns every corner window to 100%');
-  assert.strictEqual(ctrlFresh.UI.toolbar.querySelector('[data-aw-hud-scale-grip]'), null, 'Toolbar no longer exposes global resizing');
+  assertLayoutReset();
+  clickToolbar('modules');
+  editor = enterLayout();
+  drag(moveGrip(), -60, 32);
+  assert.ok(ctrlFresh.UI.hudPos.toolbar, 'Editing remains usable after resetting');
+  editor.querySelector('[data-aw-layout-reset]').onclick({ stopPropagation() {} });
+  assertLayoutReset();
+  editor.querySelector('[data-aw-layout-done]').onclick({ stopPropagation() {} });
+  clickToolbar('settings');
+  assertOnlyOpen('settings');
 
   // 5. Almanac minimalist refactor: emoji-free, 样式 ▾, 隐藏/全览, 2-char filters, 层级 ▾ / 偏好 ▾ drawers, and merged [降权|常态|增权 · 暂退]
   ctrlFresh.openCodexForTerm('星钟归中');
