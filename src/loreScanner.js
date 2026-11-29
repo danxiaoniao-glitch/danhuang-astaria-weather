@@ -3,7 +3,7 @@
 // Supports both existing 106-entry lorebook formats AND optional future metadata tags:
 //   预报简介 / 天象层级 / 气象图标 / 适用大区 / 触发时段 / 适用月份
 
-const { REGIONS } = require('./regions');
+const { REGIONS, SUBREGION_BY_ID } = require('./regions');
 
 const META_SKIP_NAMES = new Set([
   '世界天象总览',
@@ -214,6 +214,36 @@ function parseRegionIds(text, allowAllContinent, allowCelestialFallback) {
   return Array.from(matched);
 }
 
+function parseSubRegionIds(explicitSubText, areaText, regionIds) {
+  const allowedReg = new Set(Array.isArray(regionIds) ? regionIds : []);
+  const srcExplicit = String(explicitSubText || '').trim();
+  if (srcExplicit) {
+    const out = new Set();
+    Object.values(SUBREGION_BY_ID).forEach(sr => {
+      if (!allowedReg.size || allowedReg.has(sr.regionId)) {
+        if (srcExplicit.includes(sr.id) || srcExplicit.includes(sr.name) || (sr.keywords || []).some(kw => srcExplicit.includes(kw))) {
+          out.add(sr.id);
+        }
+      }
+    });
+    return out.size ? Array.from(out) : null;
+  }
+
+  const area = String(areaText || '').replace(/[^，。；\n]*(?:亦不可见|不可见|不发|极少波及)[^，。；\n]*/g, '');
+  if (!area || /全大陆|大陆任意|各陆地|各地皆|各地常见/.test(area)) return null;
+  const narrowed = [];
+  for (const r of REGIONS) {
+    if (!allowedReg.has(r.id) || !Array.isArray(r.subRegions) || !r.subRegions.length) continue;
+    const mentionsBroadMacro = area.includes(r.name) || area.includes(r.shortName) || (r.adminRegions || []).some(a => area.includes(a));
+    if (mentionsBroadMacro) continue;
+    const subHits = r.subRegions.filter(sr => area.includes(sr.name) || (sr.keywords || []).some(kw => area.includes(kw)));
+    if (subHits.length > 0 && subHits.length < r.subRegions.length) {
+      subHits.forEach(sr => narrowed.push(sr.id));
+    }
+  }
+  return narrowed.length ? Array.from(new Set(narrowed)) : null;
+}
+
 function inferTier(name, categoryTag, content, explicitTier) {
   const t = String(explicitTier || '').trim();
   if (/忽略|meta/i.test(t)) return 'skip';
@@ -300,6 +330,8 @@ function parseLoreEntries(rawEntries) {
     const explicitRegions = extractField(content, ['适用大区', '影响大区']);
     const areaText = explicitRegions || extractField(content, ['常见地带', '显现地带', '出现条件', '触发倾向']);
     const regionIds = parseRegionIds(areaText, /全大陆|大陆任意/.test(areaText), tier === 'celestial');
+    const explicitSubRegions = extractField(content, ['适用子区', '专属子区', '精细子区']);
+    const subRegionIds = parseSubRegionIds(explicitSubRegions, areaText, regionIds);
 
     const explicitMonths = extractField(content, ['适用月份']);
     const seasonText = explicitMonths || collectFields(content, ['时令倾向', '出现条件', '触发倾向', '源头与门槛', '源头']);
@@ -323,6 +355,7 @@ function parseLoreEntries(rawEntries) {
       disabled,
       summary,
       regionIds,
+      subRegionIds,
       months,
       periods,
       iconKey,

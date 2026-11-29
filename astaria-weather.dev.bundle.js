@@ -1,5 +1,5 @@
 // ============================================================
-// 阿斯塔利亚 · 世界天象与全大陆天气预报 [开发版] (内核 v1.4.3)
+// 阿斯塔利亚 · 世界天象与全大陆天气预报 [开发版] (内核 v1.5.0)
 // 创作者 / 原世界书作者：蛋黄鸟派
 // 适配《命定之诗与黄昏之歌 v4.3》原版地图与《世界天象拓展》世界书
 // 特性：含图鉴「✍ 天象创作台」· 天象雷达(三维演算) · 真实感演算开关[测试版] · 手札与云端热更
@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '1.4.3-dev-d1c78126';
+  const ASTARIA_BUILD_TOKEN = '1.5.0-dev-7d2f74b3';
 
 // ---- calendar.js ----
 // Astaria 360-day calendar & celestial rhythm calculator
@@ -296,6 +296,11 @@ const REGIONS = [
     coldBias: true,
     tags: ['arctic', 'snowfield', 'exile', 'ancient_ruin'],
     keywords: ['永冻冰原', '放逐之地', '绝东关', '血苔原', '废渣山', '毒麦原', '隐风关', '永冻冰港', '北部冻海', '深海大漩涡', '破冰船', '寒渊海峡'],
+    subRegions: [
+      { id: 'exile_ice_port', name: '永冻冰港与冻海', axisDelta: { temp: -2, moist: 8, magic: 0 }, tags: ['coast', 'arctic'], keywords: ['永冻冰港', '北部冻海', '深海大漩涡', '破冰船', '外苍白海'], notes: '浮冰与冰海交接的极寒航道。' },
+      { id: 'exile_blood_tundra', name: '血苔原与绝东放逐带', axisDelta: { temp: 0, moist: -4, magic: 4 }, tags: ['arctic', 'snowfield', 'exile', 'battlefield'], keywords: ['血苔原', '废渣山', '毒麦原', '绝东关', '放逐之地'], notes: '干寒风雪与古战痕交错的荒原。' },
+      { id: 'exile_hidden_wind', name: '隐风关与寒渊海峡', axisDelta: { temp: -4, moist: 2, magic: 2 }, tags: ['mountain', 'arctic', 'coast'], keywords: ['隐风关', '寒渊海峡', '永冻冰原'], notes: '凛风穿峡的冰原前沿关隘。' }
+    ],
     notes: '极北酷寒，星环不可见；5至6月白夜整夜浅暮不见星穹与极光；受白霜之潮直接威胁。'
   },
   {
@@ -316,6 +321,12 @@ const REGIONS = [
     whiteNightAreas: ['白港', '长夜之境'],
     tags: ['arctic_edge', 'coast', 'snowfield', 'forest', 'hotspring'],
     keywords: ['诺斯加德', '苍白海', '内苍白海', '外苍白海', '白港', '凛风渡', '霜镜港', '雾凇海岸', '白曜城', '云息盆地', '鎏金沃土', '琥珀加德', '灰岩镇', '霜叶之森', '林歌城', '风切半岛', '风切堡', '龙吼堡垒', '长夜之境', '永夜长垣', '挽歌堡', '凛冬大学', '诸王陵寝', '北境内海船', '热泉坊'],
+    subRegions: [
+      { id: 'nosgard_whiteport', name: '白港（极北白夜圈）', axisDelta: { temp: -4, moist: 8, magic: 2 }, tags: ['coast', 'arctic_edge', 'city'], keywords: ['白港', '内苍白海', '挽歌堡'], notes: '极北不冻海港，星环不可见且盛夏有白夜。' },
+      { id: 'nosgard_frostcoast', name: '霜镜与雾凇海岸', axisDelta: { temp: -2, moist: 6, magic: 0 }, tags: ['coast', 'snowfield', 'hotspring'], keywords: ['凛风渡', '霜镜港', '雾凇海岸', '热泉坊', '北境内海船'], notes: '湿寒多海雾与地热温泉的北境沿岸。' },
+      { id: 'nosgard_valleys', name: '鎏金沃土与琥珀谷', axisDelta: { temp: 4, moist: -2, magic: 0 }, tags: ['forest', 'plain', 'hotspring'], keywords: ['鎏金沃土', '琥珀加德', '云息盆地', '灰岩镇', '霜叶之森', '林歌城', '白曜城', '凛冬大学'], notes: '受地热谷地温润调节的诺斯加德内陆。' },
+      { id: 'nosgard_windcut', name: '风切半岛与长夜边塞', axisDelta: { temp: -6, moist: 0, magic: 4 }, tags: ['coast', 'mountain', 'snowfield'], keywords: ['风切半岛', '风切堡', '龙吼堡垒', '长夜之境', '永夜长垣', '诸王陵寝', '诺斯加德', '苍白海'], notes: '寒风呼啸、近接长夜幕线的北疆要塞。' }
+    ],
     notes: '受苍白海调节较冰原温和，冬季多雪与海浩；白港北段属极北圈，星环不可见且盛夏有白夜。'
   },
   {
@@ -334,6 +345,11 @@ const REGIONS = [
     ],
     tags: ['mountain', 'snowfield', 'forest', 'cold'],
     keywords: ['碎冕冰脊', '低语针叶林', '碧霜省', '霜临城', '银溪镇', '圣日镇', '冰峨镇', '雪下小屋', '白石镇', '白石修道院'],
+    subRegions: [
+      { id: 'frost_ridge_spine', name: '碎冕高脊与低语针叶林', axisDelta: { temp: -4, moist: 0, magic: 2 }, tags: ['mountain', 'forest', 'snowfield'], keywords: ['碎冕冰脊', '低语针叶林', '冰峨镇', '雪下小屋'], notes: '高寒针叶林脊线，冬日多钻石尘。' },
+      { id: 'frost_ridge_bishops', name: '碧霜省（霜临城/银溪）', axisDelta: { temp: 2, moist: 2, magic: 0 }, tags: ['snowfield', 'cold', 'city'], keywords: ['碧霜省', '霜临城', '银溪镇', '圣日镇'], notes: '碧霜城镇河谷，雪霁常现日晕。' },
+      { id: 'frost_ridge_whitestone', name: '白石修道院山道', axisDelta: { temp: -2, moist: -4, magic: 4 }, tags: ['mountain', 'church', 'road'], keywords: ['白石镇', '白石修道院'], notes: '山道冷冽清肃，钟声透雪传远。' }
+    ],
     notes: '高寒山脊与针叶林过渡带，干冷多风，冬季常有幻日、钻石尘与暴风雪。'
   },
   {
@@ -352,6 +368,13 @@ const REGIONS = [
     ],
     tags: ['plain', 'city', 'farmland', 'road', 'church', 'forge', 'battlefield'],
     keywords: ['奥古斯提姆', '艾瑟嘉德', '艾瑟尼亚', '辉光台地', '维里迪斯', '金谷城', '红丘省', '暮林城', '风车镇', '索莱尔', '翠庭城', '渡鸦港', '驰原省', '红叶镇', '铁炉堡', '熔铁城', '帝国'],
+    subRegions: [
+      { id: 'augustium_capital', name: '帝都辉光台地', axisDelta: { temp: 2, moist: 0, magic: 4 }, tags: ['city', 'church', 'plain'], keywords: ['艾瑟嘉德', '艾瑟尼亚', '辉光台地', '维里迪斯', '金谷城', '奥古斯提姆', '帝国'], notes: '中心王都与台地城邦，气候平和繁华。' },
+      { id: 'augustium_redhill', name: '红丘农垦与暮林带', axisDelta: { temp: 0, moist: 4, magic: 0 }, tags: ['plain', 'farmland', 'forest'], keywords: ['红丘省', '暮林城', '风车镇'], notes: '多晨露薄雾的丰饶农林丘陵。' },
+      { id: 'augustium_chiyuan', name: '驰原商道与索莱尔', axisDelta: { temp: 2, moist: -4, magic: 0 }, tags: ['road', 'plain', 'battlefield'], keywords: ['索莱尔', '翠庭城', '驰原省', '红叶镇'], notes: '开阔官道与秋林古道交错地带。' },
+      { id: 'augustium_raven', name: '渡鸦港沿海', axisDelta: { temp: 0, moist: 10, magic: 2 }, tags: ['coast', 'port', 'city'], keywords: ['渡鸦港'], notes: '受海风调节、较腹地湿润的帝国商港。' },
+      { id: 'augustium_forge', name: '铁炉堡与熔铁矿区', axisDelta: { temp: 8, moist: -8, magic: 2 }, tags: ['forge', 'mountain'], keywords: ['铁炉堡', '熔铁城'], notes: '炉火余温与燥风并存的工匠重镇。' }
+    ],
     notes: '四季分明的大陆中心平原，官道与农垦繁盛；沿海渡鸦港偶受海风影响。'
   },
   {
@@ -370,6 +393,11 @@ const REGIONS = [
     ],
     tags: ['coast', 'port', 'mist', 'arcane', 'academy'],
     keywords: ['雾晶港', '伯伦斯', '伯伦斯法环', '伯伦斯枢纽', '汐潮学园区', '照雾台地', '雾晶学院'],
+    subRegions: [
+      { id: 'bernes_port', name: '雾晶港湾与照雾台地', axisDelta: { temp: 0, moist: 6, magic: 0 }, tags: ['coast', 'port', 'mist'], keywords: ['雾晶港', '照雾台地', '伯伦斯'], notes: '三色海雾常聚港湾，12月多澄澈极光。' },
+      { id: 'bernes_academy', name: '汐潮学园区（雾晶学院）', axisDelta: { temp: 2, moist: 0, magic: 6 }, tags: ['academy', 'arcane', 'mist'], keywords: ['汐潮学园区', '雾晶学院'], notes: '受细雨结界护持的高阶魔导学园。' },
+      { id: 'bernes_nexus', name: '伯伦斯法环与高空枢纽', axisDelta: { temp: -4, moist: -10, magic: 10 }, tags: ['arcane', 'mountain', 'holy'], keywords: ['伯伦斯法环', '伯伦斯枢纽'], notes: '公理结界稳定的高空浮枢魔力带。' }
+    ],
     notes: '终年多雨雪与三色海雾，唯12月（星见之月）海雾散尽极易见极光；枢纽与雾晶学院受结界庇护。'
   },
   {
@@ -388,6 +416,11 @@ const REGIONS = [
     ],
     tags: ['mountain', 'high_altitude', 'cliff', 'cloudsea', 'holy'],
     keywords: ['梵尼亚', '翼民圣国', '神迹群山', '圣都', '主峰圣域', '穹顶圣域', '群峰地带', '栖羽城', '净羽台', '光砾坪', '曙峰', '月岭', '浴羽屿', '群山空域', '泣歌云海', '泣空遗迹', '艾琉德雷姆', '山脚聚集地', '风切崖'],
+    subRegions: [
+      { id: 'vania_sanctum', name: '圣都主峰圣域', axisDelta: { temp: -2, moist: -4, magic: 8 }, tags: ['holy', 'mountain', 'high_altitude'], keywords: ['圣都', '主峰圣域', '穹顶圣域', '梵尼亚', '翼民圣国'], notes: '翼民圣都云顶，魔力圣辉较盛。' },
+      { id: 'vania_peaks_high', name: '栖羽曙月群峰', axisDelta: { temp: -6, moist: 4, magic: 2 }, tags: ['mountain', 'high_altitude', 'cloudsea'], keywords: ['群峰地带', '栖羽城', '净羽台', '光砾坪', '曙峰', '月岭', '浴羽屿', '群山空域', '艾琉德雷姆'], notes: '陡峭高空群峰与浮岛，强风与云隙多。' },
+      { id: 'vania_cloudsea', name: '泣歌云海与风切崖', axisDelta: { temp: -4, moist: 8, magic: 4 }, tags: ['cliff', 'cloudsea', 'ruin'], keywords: ['泣歌云海', '泣空遗迹', '山脚聚集地', '风切崖', '神迹群山'], notes: '雨后云瀑最易汇聚的山腰与悬崖。' }
+    ],
     notes: '高海拔云巅圣域，垂直气候剧烈；雨后破晓黄昏极易生云海云瀑，高空慎防空层错位与乱流。'
   },
   {
@@ -406,6 +439,11 @@ const REGIONS = [
     ],
     tags: ['grassland', 'plain', 'wind', 'steppe'],
     keywords: ['兽族联盟', '卡拉什利亚斯', '风语草原', '恒风草原', '月隐谷原', '风痕草原', '风信子城', '石蒜城', '鼠族王国', '比比喇泊', '兽爪湖', '葱茵湖', '鹿鸣峡湾', '风泣雪原', '巨熊城', '天霜王国'],
+    subRegions: [
+      { id: 'beast_kalash', name: '风语与恒风大草原', axisDelta: { temp: 2, moist: -4, magic: 0 }, tags: ['grassland', 'wind', 'steppe'], keywords: ['卡拉什利亚斯', '风语草原', '恒风草原', '月隐谷原', '风痕草原', '风信子城', '石蒜城', '兽族联盟'], notes: '长风不息的开阔牧场与部落王庭。' },
+      { id: 'beast_lakes', name: '河湖峡湾与鼠族谷', axisDelta: { temp: 0, moist: 10, magic: 0 }, tags: ['plain', 'grassland', 'coast'], keywords: ['鼠族王国', '比比喇泊', '兽爪湖', '葱茵湖', '鹿鸣峡湾'], notes: '水系滋养、雾露偏丰的河湖绿谷。' },
+      { id: 'beast_frost', name: '风泣雪原与天霜北疆', axisDelta: { temp: -14, moist: 4, magic: 2 }, tags: ['snowfield', 'cold', 'steppe'], keywords: ['风泣雪原', '巨熊城', '天霜王国'], notes: '紧邻寒带的北疆雪原，常比草原更早降雪。' }
+    ],
     notes: '风脉辽阔的长风草海，春多绒风、夏秋警惕旱季火风暴、初冬警惕冻灾封原。'
   },
   {
@@ -425,6 +463,11 @@ const REGIONS = [
     fiveDayRainRule: true,
     tags: ['desert', 'wind', 'mineral'],
     keywords: ['暴风沙漠', '巡天王庭', '巡天巨兽', '啸风沙原', '沉沙砾谷', '巨兽背庭', '晶脉荒丘', '匿泉'],
+    subRegions: [
+      { id: 'storm_desert_sands', name: '啸风沙原与沉沙谷', axisDelta: { temp: 2, moist: -2, magic: 0 }, tags: ['desert', 'wind'], keywords: ['暴风沙漠', '啸风沙原', '沉沙砾谷'], notes: '黄沙与烈风肆虐的核心大漠，五日必雨。' },
+      { id: 'storm_desert_behemoth', name: '巡天王庭（巨兽背庭）', axisDelta: { temp: -2, moist: 0, magic: 8 }, tags: ['desert', 'wind', 'holy'], keywords: ['巡天王庭', '巡天巨兽', '巨兽背庭'], notes: '巡天巨兽背甲王庭，易受巨兽地动余波。' },
+      { id: 'storm_desert_crystal', name: '晶脉荒丘与匿泉', axisDelta: { temp: -2, moist: 10, magic: 6 }, tags: ['desert', 'mineral', 'oasis'], keywords: ['晶脉荒丘', '匿泉'], notes: '矿晶与地下匿泉润泽的绿洲微区。' }
+    ],
     notes: '干燥多烈风与沙尘，严格遵循「每五日必降雨一次」特殊法则；巡天巨兽移步时偶发地动。'
   },
   {
@@ -443,6 +486,11 @@ const REGIONS = [
     ],
     tags: ['volcano', 'mountain', 'forest', 'hotspring', 'wetland'],
     keywords: ['龙脊山脉', '龙眠之地', '冬帷林海', '冬帷林盘', '蒸云腹林', '烬骨谷', '龙眠余烬', '天镜湖', '龙渊京', '蝾螈王朝', '炽岭'],
+    subRegions: [
+      { id: 'dragon_winter_forest', name: '冬帷与蒸云腹林', axisDelta: { temp: 2, moist: 8, magic: 0 }, tags: ['forest', 'hotspring', 'wetland'], keywords: ['冬帷林海', '冬帷林盘', '蒸云腹林', '龙脊山脉'], notes: '热泉水汽升腾、四季常见暖雾的密林。' },
+      { id: 'dragon_mirror_lake', name: '龙渊京与天镜湖', axisDelta: { temp: 0, moist: 4, magic: 6 }, tags: ['hotspring', 'city', 'mountain'], keywords: ['龙渊京', '天镜湖', '蝾螈王朝', '龙眠之地'], notes: '湖光映空、受古龙眠梦魔力余波浸润。' },
+      { id: 'dragon_ember_ridge', name: '烬骨谷与炽岭火山带', axisDelta: { temp: 12, moist: -10, magic: 8 }, tags: ['volcano', 'hotspring', 'ash'], keywords: ['烬骨谷', '龙眠余烬', '炽岭'], notes: '地热炙烤与火山灰气交织的高温荒谷。' }
+    ],
     notes: '活火山地热与湿热林海交织，温差大、多蒸汽热雾与暖雪；深处受曜日龙姬眠梦余波影响。'
   },
   {
@@ -461,6 +509,10 @@ const REGIONS = [
     ],
     tags: ['volcano', 'dragon', 'ash', 'ruin'],
     keywords: ['克摩什', '巨龙大陆', '龙头大陆', '绝望之巢', '巨龙之井', '尖刺山'],
+    subRegions: [
+      { id: 'kemosh_nest', name: '绝望之巢与灰烬荒岭', axisDelta: { temp: 4, moist: -4, magic: 4 }, tags: ['volcano', 'ash', 'dragon'], keywords: ['绝望之巢', '克摩什', '巨龙大陆', '龙头大陆'], notes: '炽灰漫空、巨龙气息盘桓的高热地段。' },
+      { id: 'kemosh_well', name: '巨龙之井与尖刺山', axisDelta: { temp: -2, moist: 2, magic: 10 }, tags: ['volcano', 'ruin', 'dragon'], keywords: ['巨龙之井', '尖刺山'], notes: '魔力乱流最为活跃的险峻群峰与深井。' }
+    ],
     notes: '极西巨龙盘踞之异土，多火山灰与燥热乱流；全大陆唯有此处可见上位奇观「蚀日」。'
   },
   {
@@ -479,6 +531,12 @@ const REGIONS = [
     ],
     tags: ['forest', 'coast', 'arcane', 'fairy', 'cliff'],
     keywords: ['精灵王庭', '卢森提亚', '卢泰西亚', '艾尔文海姆', '眠根谷', '星辰崖', '烁露林间', '白焰港', '星冕港', '暗澜群岛', '沉月城', '黑方舟', '西部海峡', '北部边境带', '东部山林区', '中央平原区', '南部沿海带', '东南山海区', '曙光瞭望'],
+    subRegions: [
+      { id: 'elven_capital', name: '卢森提亚王城与林间平原', axisDelta: { temp: 0, moist: 0, magic: 6 }, tags: ['forest', 'arcane', 'fairy'], keywords: ['精灵王庭', '卢森提亚', '卢泰西亚', '中央平原区', '烁露林间', '东部山林区'], notes: '世界树根脉拂润的常青古林王都。' },
+      { id: 'elven_root_cliff', name: '眠根谷与星辰北崖', axisDelta: { temp: -4, moist: 4, magic: 4 }, tags: ['forest', 'cliff', 'fairy'], keywords: ['艾尔文海姆', '眠根谷', '星辰崖', '北部边境带', '曙光瞭望'], notes: '临崖星风凉爽、易赏夜空星辉的北缘谷地。' },
+      { id: 'elven_ports', name: '白焰星冕沿海港带', axisDelta: { temp: 2, moist: 8, magic: 2 }, tags: ['coast', 'port', 'arcane'], keywords: ['白焰港', '星冕港', '南部沿海带', '东南山海区', '西部海峡'], notes: '暖湿海风与港口魔法灯火相映的海岸。' },
+      { id: 'elven_dark_isles', name: '暗澜群岛与沉月黑方舟', axisDelta: { temp: -4, moist: 10, magic: 8 }, tags: ['coast', 'island', 'arcane'], keywords: ['暗澜群岛', '沉月城', '黑方舟'], notes: '魔流沉郁、海雾深锁的外海群岛。' }
+    ],
     notes: '世界树与海洋滋养的丰沛魔力半岛，德鲁伊元素与星穹天象交融极盛，外海暗澜群岛暗流涌动。'
   },
   {
@@ -497,6 +555,11 @@ const REGIONS = [
     ],
     tags: ['rainforest', 'forest', 'river', 'ruin', 'academy'],
     keywords: ['无尽树海', '瓦伦蒂亚', '诺瓦·瓦伦蒂亚', '诺瓦尔河', '诺瓦尔峡谷', '永寂雷林', '永寂密林', '真菌洼地', '埋骨圣所', '第一前哨站', '黑色据点', '白色据点', '文明哨站', '生态瓶', '臭鱼窝', '无尽地城', '辰钟省', '时钟塔', '迷雾村', '边陲之国'],
+    subRegions: [
+      { id: 'trees_valencia', name: '瓦伦蒂亚与辰钟内城', axisDelta: { temp: 2, moist: -6, magic: 6 }, tags: ['academy', 'city', 'rainforest'], keywords: ['瓦伦蒂亚', '诺瓦·瓦伦蒂亚', '辰钟省', '时钟塔', '无尽地城'], notes: '结界法阵调律温湿的林海枢纽城邦。' },
+      { id: 'trees_thunder_rot', name: '永寂雷林与真菌洼地', axisDelta: { temp: -2, moist: 8, magic: 6 }, tags: ['rainforest', 'ruin', 'swamp'], keywords: ['永寂雷林', '永寂密林', '真菌洼地', '埋骨圣所', '无尽树海'], notes: '终年闷湿多雷暴与菌雾的深邃原始雨林。' },
+      { id: 'trees_outposts', name: '诺瓦尔河谷与前哨带', axisDelta: { temp: 0, moist: 4, magic: -2 }, tags: ['river', 'road', 'forest'], keywords: ['诺瓦尔河', '诺瓦尔峡谷', '第一前哨站', '黑色据点', '白色据点', '文明哨站', '生态瓶', '臭鱼窝', '迷雾村', '边陲之国'], notes: '河谷湿气与外围边陲营地聚落带。' }
+    ],
     notes: '受渊脉龙姬影响终年湿冷多雨的巨型魔法雨林；瓦伦蒂亚内城与时钟塔内城有气候结界护持。'
   },
   {
@@ -515,6 +578,11 @@ const REGIONS = [
     ],
     tags: ['swamp', 'undead', 'ruin', 'mist'],
     keywords: ['悲鸣沼泽', '骸响之都', '伯恩·瑞瑟喃斯', '永夜盟约', '诺克瓦罗斯', '黑沼镇', '龙骨丘陵', '亡灵帝国'],
+    subRegions: [
+      { id: 'swamp_resonance', name: '骸响之都（永夜盟约）', axisDelta: { temp: -2, moist: -4, magic: 6 }, tags: ['city', 'undead', 'swamp'], keywords: ['骸响之都', '伯恩·瑞瑟喃斯', '永夜盟约', '亡灵帝国', '悲鸣沼泽'], notes: '亡灵都会，阴凉魔导暗灯与冷雾交织。' },
+      { id: 'swamp_blackmire', name: '黑沼镇与深沼雾区', axisDelta: { temp: 0, moist: 8, magic: 2 }, tags: ['swamp', 'mist'], keywords: ['黑沼镇'], notes: '湿泥重雾弥漫、多鬼火冷光的沼泽低地。' },
+      { id: 'swamp_bonehills', name: '龙骨丘陵与诺克瓦罗斯', axisDelta: { temp: -4, moist: 0, magic: 8 }, tags: ['ruin', 'undead', 'swamp'], keywords: ['龙骨丘陵', '诺克瓦罗斯'], notes: '荒丘遗骸遍布、阴寒魔力凝聚之域。' }
+    ],
     notes: '亡灵死气与阴冷浓雾终年徘徊的南境绝域，雾夜易生冷火鬼火与死霾。'
   },
   {
@@ -533,6 +601,12 @@ const REGIONS = [
     ],
     tags: ['desert', 'oasis', 'canyon', 'coast_east'],
     keywords: ['萨赫拉', '赤金沙海', '绿洲城邦区', '阿兹哈尔', '拜特·纳尔', '拜特纳尔', '达尔·苏克', '达尔苏克', '巴哈尔港', '鹰之山脉', '阿勒穆特', '金蚀荒海', '金砂旱坡'],
+    subRegions: [
+      { id: 'sahra_oasis', name: '阿兹哈尔绿洲城邦', axisDelta: { temp: -4, moist: 12, magic: 0 }, tags: ['oasis', 'city', 'desert'], keywords: ['绿洲城邦区', '阿兹哈尔', '拜特·纳尔', '拜特纳尔', '达尔·苏克', '达尔苏克'], notes: '坎儿井与棕榈荫蔽下的凉爽绿洲聚落。' },
+      { id: 'sahra_dunes', name: '赤金与金蚀沙海腹地', axisDelta: { temp: 4, moist: -4, magic: 0 }, tags: ['desert', 'wind'], keywords: ['萨赫拉', '赤金沙海', '金蚀荒海', '金砂旱坡'], notes: '极旱炽日与流沙狂飙的核心荒漠。' },
+      { id: 'sahra_coast', name: '巴哈尔港东岸', axisDelta: { temp: -2, moist: 16, magic: 2 }, tags: ['coast', 'port', 'desert'], keywords: ['巴哈尔港'], notes: '面临无尽东海、兼具海汽与热风的港口。' },
+      { id: 'sahra_eagle', name: '鹰之山脉岩岭', axisDelta: { temp: -8, moist: -2, magic: 4 }, tags: ['mountain', 'canyon', 'desert'], keywords: ['鹰之山脉', '阿勒穆特'], notes: '高峻风化峡谷，日落后岩壁偶现归火石息。' }
+    ],
     notes: '烈日炎烤的赤金汪洋，8月进入沙暴高发季；日落岩壁偶现归火石息，夜空星象澄澈。'
   },
   {
@@ -551,12 +625,30 @@ const REGIONS = [
     ],
     tags: ['coast', 'ocean', 'port', 'island'],
     keywords: ['索伦蒂斯', '潮汐王座', '漂流环礁', '银月湾', '银帆城', '珍珠湾', '风暴堡', '怒涛海峡', '镇海坝', '琉璃镇', '香氛港', '冲积大平原', '赛瑞利亚', '苍籁剧场', '碎星群岛', '蓝泪岛', '星眠之岛', '落星之岛', '龙角港', '外海岛链', '东海航线', '无尽海', '商船', '魔导客船', '魔导战船'],
+    subRegions: [
+      { id: 'solentis_bay', name: '银月珍珠湾与内陆平原', axisDelta: { temp: 0, moist: 0, magic: 0 }, tags: ['coast', 'port', 'plain'], keywords: ['索伦蒂斯', '银月湾', '银帆城', '珍珠湾', '香氛港', '冲积大平原', '赛瑞利亚', '苍籁剧场', '琉璃镇'], notes: '气候温煦宜人的港湾都会与商贸平原。' },
+      { id: 'solentis_throne', name: '潮汐王座与漂流环礁', axisDelta: { temp: -2, moist: 6, magic: 8 }, tags: ['ocean', 'island', 'arcane'], keywords: ['潮汐王座', '漂流环礁'], notes: '魔力涌潮强盛的环礁深海法阵区。' },
+      { id: 'solentis_roaring', name: '怒涛海峡与风暴堡', axisDelta: { temp: -4, moist: 8, magic: 2 }, tags: ['ocean', 'coast', 'wind'], keywords: ['风暴堡', '怒涛海峡', '镇海坝'], notes: '风浪奔涌、夏秋多阵风与海涌的海峡前哨。' },
+      { id: 'solentis_shattered', name: '碎星外海群岛与航线', axisDelta: { temp: 2, moist: 10, magic: 4 }, tags: ['ocean', 'island'], keywords: ['碎星群岛', '蓝泪岛', '星眠之岛', '落星之岛', '龙角港', '外海岛链', '东海航线', '无尽海', '商船', '魔导客船', '魔导战船'], notes: '星辉海面与零散群岛航道。' }
+    ],
     notes: '温暖繁荣的海洋贸易带，盛夏至初秋沿海谨防台风；潮汐王座内环受深海法阵庇护。'
   }
 ];
 
 const REGION_BY_ID = {};
-REGIONS.forEach(r => { REGION_BY_ID[r.id] = r; });
+const SUBREGION_BY_ID = {};
+REGIONS.forEach(r => {
+  REGION_BY_ID[r.id] = r;
+  (r.subRegions || []).forEach(sr => {
+    sr.regionId = r.id;
+    SUBREGION_BY_ID[sr.id] = sr;
+  });
+});
+
+function getSubRegionsForRegion(regionId) {
+  const reg = REGION_BY_ID[regionId];
+  return (reg && Array.isArray(reg.subRegions)) ? reg.subRegions : [];
+}
 
 // Five climate barrier sanctuaries defined in [DLC][天气][世界天象总览]
 const SANCTUARIES = [
@@ -679,6 +771,28 @@ function resolveLocation(rawLocation) {
 
   const region = matchedRegion || REGION_BY_ID.augustium;
 
+  // Resolve fine-grained subRegion within the matched region
+  const subList = region.subRegions || [];
+  let matchedSub = null;
+  for (let i = segments.length - 1; i >= 0 && !matchedSub; i--) {
+    const seg = segments[i];
+    for (const sr of subList) {
+      if (sr.keywords.some(kw => seg.includes(kw) || (kw.includes(seg) && seg.length >= 2))) {
+        matchedSub = sr;
+        break;
+      }
+    }
+  }
+  if (!matchedSub && loc) {
+    for (const sr of subList) {
+      if (sr.keywords.some(kw => loc.includes(kw))) {
+        matchedSub = sr;
+        break;
+      }
+    }
+  }
+  const subRegion = matchedSub || subList[0] || null;
+
   // Sanctuary check
   let sanctuary = null;
   for (const s of SANCTUARIES) {
@@ -694,24 +808,27 @@ function resolveLocation(rawLocation) {
     (region.ringHiddenAreas && region.ringHiddenAreas.some(a => loc.includes(a))) ||
     (region.whiteNightAreas && region.whiteNightAreas.some(a => loc.includes(a)));
 
+  const subTags = (subRegion && Array.isArray(subRegion.tags)) ? subRegion.tags : [];
   const microTags = {
-    forest: /林|树海|森|花丘|果园|溪谷|营地/.test(loc) || region.tags.includes('forest') || region.tags.includes('rainforest'),
-    coast: isMaritime || /港|海|湾|岸|岛|礁|峡湾/.test(loc) || region.tags.includes('coast'),
-    mountain: /山|崖|峰|谷|脊|圣都|梵尼亚|浮岛/.test(loc) || region.tags.includes('mountain'),
-    desert: /沙|绿洲|戈壁|旱坡/.test(loc) || region.tags.includes('desert'),
-    swamp: /沼泽|湿地|坟|墓|泥/.test(loc) || region.tags.includes('swamp'),
-    forge: /熔铁|铁炉|工坊|锻造|炉|矮人/.test(loc),
-    battlefield: /古战场|战痕|废墟|残垣|埋骨|裂隙|放逐之地/.test(loc),
-    church: /教堂|修道院|圣殿|神殿|圣都|梵尼亚|圣日镇/.test(loc),
-    road: /官道|驿道|商道|驿站|大道|石桥|荒野|旷野/.test(loc),
-    citySquare: /城|镇|广场|喷泉|集市|学院/.test(loc),
-    hotspring: /热泉|温泉|火山|地热|冬帷/.test(loc)
+    forest: /林|树海|森|花丘|果园|溪谷|营地/.test(loc) || subTags.includes('forest') || subTags.includes('rainforest') || region.tags.includes('forest') || region.tags.includes('rainforest'),
+    coast: isMaritime || /港|海|湾|岸|岛|礁|峡湾/.test(loc) || subTags.includes('coast') || subTags.includes('ocean') || region.tags.includes('coast'),
+    mountain: /山|崖|峰|谷|脊|圣都|梵尼亚|浮岛/.test(loc) || subTags.includes('mountain') || region.tags.includes('mountain'),
+    desert: /沙|绿洲|戈壁|旱坡/.test(loc) || subTags.includes('desert') || region.tags.includes('desert'),
+    swamp: /沼泽|湿地|坟|墓|泥/.test(loc) || subTags.includes('swamp') || region.tags.includes('swamp'),
+    forge: /熔铁|铁炉|工坊|锻造|炉|矮人/.test(loc) || subTags.includes('forge'),
+    battlefield: /古战场|战痕|废墟|残垣|埋骨|裂隙|放逐之地/.test(loc) || subTags.includes('battlefield'),
+    church: /教堂|修道院|圣殿|神殿|圣都|梵尼亚|圣日镇/.test(loc) || subTags.includes('church') || subTags.includes('holy'),
+    road: /官道|驿道|商道|驿站|大道|石桥|荒野|旷野/.test(loc) || subTags.includes('road'),
+    citySquare: /城|镇|广场|喷泉|集市|学院/.test(loc) || subTags.includes('city') || subTags.includes('academy'),
+    hotspring: /热泉|温泉|火山|地热|冬帷/.test(loc) || subTags.includes('hotspring') || subTags.includes('volcano')
   };
 
   return {
     raw: loc,
     regionId: region.id,
     region,
+    subRegionId: subRegion ? subRegion.id : '',
+    subRegion,
     sanctuary,
     isOutdoor: !isIndoor,
     isMaritime,
@@ -936,6 +1053,36 @@ function parseRegionIds(text, allowAllContinent, allowCelestialFallback) {
   return Array.from(matched);
 }
 
+function parseSubRegionIds(explicitSubText, areaText, regionIds) {
+  const allowedReg = new Set(Array.isArray(regionIds) ? regionIds : []);
+  const srcExplicit = String(explicitSubText || '').trim();
+  if (srcExplicit) {
+    const out = new Set();
+    Object.values(SUBREGION_BY_ID).forEach(sr => {
+      if (!allowedReg.size || allowedReg.has(sr.regionId)) {
+        if (srcExplicit.includes(sr.id) || srcExplicit.includes(sr.name) || (sr.keywords || []).some(kw => srcExplicit.includes(kw))) {
+          out.add(sr.id);
+        }
+      }
+    });
+    return out.size ? Array.from(out) : null;
+  }
+
+  const area = String(areaText || '').replace(/[^，。；\n]*(?:亦不可见|不可见|不发|极少波及)[^，。；\n]*/g, '');
+  if (!area || /全大陆|大陆任意|各陆地|各地皆|各地常见/.test(area)) return null;
+  const narrowed = [];
+  for (const r of REGIONS) {
+    if (!allowedReg.has(r.id) || !Array.isArray(r.subRegions) || !r.subRegions.length) continue;
+    const mentionsBroadMacro = area.includes(r.name) || area.includes(r.shortName) || (r.adminRegions || []).some(a => area.includes(a));
+    if (mentionsBroadMacro) continue;
+    const subHits = r.subRegions.filter(sr => area.includes(sr.name) || (sr.keywords || []).some(kw => area.includes(kw)));
+    if (subHits.length > 0 && subHits.length < r.subRegions.length) {
+      subHits.forEach(sr => narrowed.push(sr.id));
+    }
+  }
+  return narrowed.length ? Array.from(new Set(narrowed)) : null;
+}
+
 function inferTier(name, categoryTag, content, explicitTier) {
   const t = String(explicitTier || '').trim();
   if (/忽略|meta/i.test(t)) return 'skip';
@@ -1022,6 +1169,8 @@ function parseLoreEntries(rawEntries) {
     const explicitRegions = extractField(content, ['适用大区', '影响大区']);
     const areaText = explicitRegions || extractField(content, ['常见地带', '显现地带', '出现条件', '触发倾向']);
     const regionIds = parseRegionIds(areaText, /全大陆|大陆任意/.test(areaText), tier === 'celestial');
+    const explicitSubRegions = extractField(content, ['适用子区', '专属子区', '精细子区']);
+    const subRegionIds = parseSubRegionIds(explicitSubRegions, areaText, regionIds);
 
     const explicitMonths = extractField(content, ['适用月份']);
     const seasonText = explicitMonths || collectFields(content, ['时令倾向', '出现条件', '触发倾向', '源头与门槛', '源头']);
@@ -1045,6 +1194,7 @@ function parseLoreEntries(rawEntries) {
       disabled,
       summary,
       regionIds,
+      subRegionIds,
       months,
       periods,
       iconKey,
@@ -1408,6 +1558,13 @@ function matchEntryCondition(entry, region, dt, base, axes, cel, locInfo, allowA
     if (!entry.regionIds.includes(region.id)) return false;
   }
 
+  // Sub-region check (when lorebook entry targets specific sub-regions within this macro-region)
+  if (entry.subRegionIds && entry.subRegionIds.length > 0 && locInfo && locInfo.subRegionId) {
+    const regSubs = (region.subRegions || []).map(sr => sr.id);
+    const targetedInReg = entry.subRegionIds.filter(sid => regSubs.includes(sid));
+    if (targetedInReg.length > 0 && !targetedInReg.includes(locInfo.subRegionId)) return false;
+  }
+
   // Month check
   if (entry.months && entry.months.length > 0) {
     if (!entry.months.includes(dt.month)) return false;
@@ -1567,7 +1724,7 @@ function extractChasedPhenomena(userTexts, loreCatalog) {
  * Evaluate special phenomena for a macro-region at `dt` (for the 15-region map!).
  * Strictly EXCLUDES micro, grace, sovereign (unless player is currently there and only for current turn!).
  */
-function evaluateRegionSpecial(seed, region, dt, base, axes, cel, loreCatalog, activeDisasters, chasedSet, blacklistSet, mutedSet) {
+function evaluateRegionSpecial(seed, region, dt, base, axes, cel, loreCatalog, activeDisasters, chasedSet, blacklistSet, mutedSet, locInfoOpt) {
   // 1. Check active disasters first
   const activeDisaster = (activeDisasters || []).find(d => d.regions.includes(region.id));
   if (activeDisaster) {
@@ -1582,8 +1739,9 @@ function evaluateRegionSpecial(seed, region, dt, base, axes, cel, loreCatalog, a
     };
   }
 
-  const rRoll = rand01(`${seed}|${region.id}|${dt.totalSlots}|spec`);
-  const rPick = rand01(`${seed}|${region.id}|${dt.totalSlots}|pick`);
+  const salt = (locInfoOpt && locInfoOpt.subRegionId) ? `${region.id}|${locInfoOpt.subRegionId}` : region.id;
+  const rRoll = rand01(`${seed}|${salt}|${dt.totalSlots}|spec`);
+  const rPick = rand01(`${seed}|${salt}|${dt.totalSlots}|pick`);
   const isMuted = name => Boolean(mutedSet && mutedSet.has(name));
   const isBlocked = name => Boolean(blacklistSet && blacklistSet.has(name));
   const isChased = name => Boolean(chasedSet && chasedSet.has(name)) && !isBlocked(name) && !isMuted(name);
@@ -1592,7 +1750,7 @@ function evaluateRegionSpecial(seed, region, dt, base, axes, cel, loreCatalog, a
   if (cel.blueMoon.manaTide && loreCatalog.byName['魔力涨潮'] && !loreCatalog.byName['魔力涨潮'].disabled) {
     const slime = loreCatalog.byName['史莱姆雨'];
     const slimeOdds = slime && isBlocked(slime.name) ? 0.03 : 0.45;
-    if (slime && !slime.disabled && !isMuted(slime.name) && (base.kind === 'rain' || base.kind === 'storm') && matchEntryCondition(slime, region, dt, base, axes, cel, null, false) && rRoll < slimeOdds) {
+    if (slime && !slime.disabled && !isMuted(slime.name) && (base.kind === 'rain' || base.kind === 'storm') && matchEntryCondition(slime, region, dt, base, axes, cel, locInfoOpt || null, false) && rRoll < slimeOdds) {
       return { kind: slime.tier, name: slime.name, summary: slime.summary, icon: slime.iconKey, entry: slime };
     }
     if ((dt.periodId === 'night' || cel.eternalNight) && base.kind === 'clear' && loreCatalog.byName['彩影之夜'] && !loreCatalog.byName['彩影之夜'].disabled && !isMuted('彩影之夜') && (!isBlocked('彩影之夜') || rRoll < 0.04)) {
@@ -1633,7 +1791,7 @@ function evaluateRegionSpecial(seed, region, dt, base, axes, cel, loreCatalog, a
   const pool = (loreCatalog.enabledByTier.region || [])
     .concat(loreCatalog.enabledByTier.celestial || [])
     .concat(manaImbalancePool)
-    .filter(e => !isMuted(e.name) && matchEntryCondition(e, region, dt, base, axes, cel, null, false));
+    .filter(e => !isMuted(e.name) && matchEntryCondition(e, region, dt, base, axes, cel, locInfoOpt || null, false));
 
   if (!pool.length) return null;
   const hasChased = Boolean(chasedSet && pool.some(e => chasedSet.has(e.name) && !isBlocked(e.name)));
@@ -2073,7 +2231,7 @@ function evaluateRegionCandidates(region, dt, base, axes, cel, loreCatalog, acti
   const pool = (loreCatalog.enabledByTier.region || [])
     .concat(loreCatalog.enabledByTier.celestial || [])
     .concat(manaImbalancePool)
-    .filter(e => !isMuted(e.name) && matchEntryCondition(e, region, dt, base, axes, cel, null, false));
+    .filter(e => !isMuted(e.name) && matchEntryCondition(e, region, dt, base, axes, cel, locInfo || null, false));
 
   if (pool.length) {
     const hasChased = Boolean(chasedSet && pool.some(e => chasedSet.has(e.name) && !isBlocked(e.name)));
@@ -2118,6 +2276,79 @@ function evaluateRegionCandidates(region, dt, base, axes, cel, loreCatalog, acti
 
   out.sort((a, b) => (b.probPct - a.probPct) || a.name.localeCompare(b.name, 'zh'));
   return out;
+}
+
+/**
+ * Evaluate fine-grained sub-regions inside any macro-region deterministically.
+ */
+function computeRegionSubRegions(regionId, ctx) {
+  const reg = REGION_BY_ID[regionId];
+  if (!reg || !Array.isArray(reg.subRegions) || !reg.subRegions.length) return [];
+  const o = ctx || {};
+  const seed = o.seed || 'astaria-default';
+  const parsed = o.time || parseWorldTime('复兴纪元488年-3月-15日-星期一-14:00');
+  const eternalNight = Boolean(o.eternalNight);
+  const disasters = Array.isArray(o.disasters) ? o.disasters : [];
+  const loreCatalog = o.loreCatalog || { enabled: [], byName: {}, enabledByTier: {} };
+  const chasedSet = o.chasedSet || null;
+  const blacklistSet = o.blacklistSet || null;
+  const mutedSet = o.mutedSet || null;
+  const locInfo = o.locInfo || null;
+  const regBias = o.regBias || null;
+  const globalSet = new Set(Array.isArray(o.globalNames) ? o.globalNames : []);
+
+  return reg.subRegions.map(sr => {
+    const delta = sr.axisDelta || {};
+    const combinedBias = {
+      temp: (regBias ? (Number(regBias.temp) || 0) : 0) + (Number(delta.temp) || 0),
+      moist: (regBias ? (Number(regBias.moist) || 0) : 0) + (Number(delta.moist) || 0),
+      magic: (regBias ? (Number(regBias.magic) || 0) : 0) + (Number(delta.magic) || 0)
+    };
+    const axes = simulateRegionAxes(`${seed}|${sr.id}`, reg, parsed, parsed.totalSlots, { eternalNight, axisBias: combinedBias });
+    const base = pickBaseWeather(`${seed}|${sr.id}`, reg, parsed, axes, { eternalNight });
+    const isArcticSub = reg.id === 'exile_frozen' || (reg.whiteNightAreas && sr.keywords.some(k => reg.whiteNightAreas.includes(k)));
+    const srCel = getCelestialState(parsed, { isArctic: Boolean(isArcticSub), eternalNight });
+    const srTags = Array.isArray(sr.tags) ? sr.tags : [];
+    const srLoc = {
+      regionId: reg.id,
+      region: reg,
+      subRegionId: sr.id,
+      subRegion: sr,
+      isOutdoor: true,
+      ringHidden: Boolean(reg.ringHidden || (reg.ringHiddenAreas && sr.keywords.some(k => reg.ringHiddenAreas.includes(k)))),
+      microTags: {
+        forest: srTags.includes('forest') || srTags.includes('rainforest'),
+        coast: srTags.includes('coast') || srTags.includes('ocean'),
+        mountain: srTags.includes('mountain') || srTags.includes('cliff'),
+        desert: srTags.includes('desert'),
+        swamp: srTags.includes('swamp'),
+        forge: srTags.includes('forge'),
+        battlefield: srTags.includes('battlefield'),
+        church: srTags.includes('church') || srTags.includes('holy'),
+        road: srTags.includes('road'),
+        citySquare: srTags.includes('city') || srTags.includes('academy'),
+        hotspring: srTags.includes('hotspring') || srTags.includes('volcano')
+      }
+    };
+    let special = evaluateRegionSpecial(seed, reg, parsed, base, axes, srCel, loreCatalog, disasters, chasedSet, blacklistSet, mutedSet, srLoc);
+    if (special && globalSet.has(special.name)) {
+      special = Object.assign({}, special, { isGlobalBanner: true });
+    }
+    return {
+      id: sr.id,
+      regionId: reg.id,
+      name: sr.name,
+      notes: sr.notes || '',
+      tags: srTags,
+      axes,
+      tempLabel: TEMP_LABELS[String(axes.tempTier)],
+      moistLabel: MOIST_LABELS[String(axes.moistTier)],
+      magicLabel: MAGIC_LABELS[String(axes.magicTier)],
+      base,
+      special,
+      isHere: Boolean(locInfo && locInfo.regionId === reg.id && locInfo.subRegionId === sr.id)
+    };
+  });
 }
 
 /**
@@ -2373,6 +2604,31 @@ function computeWorldWeather(params) {
     }
   });
 
+  const globalNamesArr = globalPhenomena.map(g => g.name);
+  if (curRegState) {
+    const curSubBias = effectiveMageBias;
+    const curPinSet = activePinMap[locInfo.regionId];
+    const curRegChased = new Set(chasedSet);
+    if (activePinMap['__all__']) activePinMap['__all__'].forEach(n => curRegChased.add(n));
+    if (curPinSet) curPinSet.forEach(n => curRegChased.add(n));
+    curRegState.subRegions = computeRegionSubRegions(locInfo.regionId, {
+      seed,
+      time: parsed,
+      eternalNight,
+      disasters,
+      loreCatalog,
+      chasedSet: curRegChased.size ? curRegChased : null,
+      blacklistSet,
+      mutedSet,
+      locInfo,
+      regBias: curSubBias,
+      globalNames: globalNamesArr
+    });
+  }
+  const currentSubRegion = (curRegState && Array.isArray(curRegState.subRegions))
+    ? (curRegState.subRegions.find(s => s.id === locInfo.subRegionId) || curRegState.subRegions[0] || null)
+    : null;
+
   // Determine 3-day upcoming celestial calendar highlights
   const upcomingCelestial = [];
   for (let dOff = 0; dOff <= 3; dOff++) {
@@ -2396,7 +2652,8 @@ function computeWorldWeather(params) {
   }
 
   return {
-    version: '1.4.3',
+    version: '1.5.0',
+    seed,
     time: parsed,
     celestial: cel,
     upcomingCelestial,
@@ -2412,6 +2669,7 @@ function computeWorldWeather(params) {
     chasePins: annotatedPins,
     regions,
     currentRegion: curRegState,
+    currentSubRegion,
     localSurprise
   };
 }
@@ -2530,9 +2788,9 @@ function evaluateEntryRadar(entry, snapshot, opts) {
     tips.push('微观/特殊场景：当前处于室内或结界庇护区，走入对应户外场景才会参与局部判定。');
   }
   if (isBlocked) {
-    tips.push('当前已启用「权重降低」(权重 0.04)，在上方点击「恢复权重」即可立刻还原 100% 正常权重。');
+    tips.push('当前已启用「降低权重」(权重 0.04)，在上方点击「已降权(4%)」即可还原 100% 正常权重。');
   } else if (!isChased) {
-    tips.push('提升比重：在地图详情卡右键(或长按)设本天象为寻象追寻，或正文主动提及，抽选权重立刻提升至 4 倍！');
+    tips.push('提升比重：在图鉴顶部点击「提高权重」，或正文主动提及，抽选权重立刻提升至 4 倍！');
   }
   if (!tips.length) {
     tips.push(`三维数值与天穹环境全契合！目前在 ${Math.max(1, cands.length)} 个并发候选中占权重 ${weight}（总权 ${totalWeight.toFixed(1).replace(/\.0$/, '')}），可随时静待显现。`);
@@ -2657,6 +2915,7 @@ const VAR_MEMO_SHARE = 'astaria_weather_memo_share';
 const REALISM_MODE_KEY = '__astaria_weather_realism_mode__';
 const WEATHER_BRACKET_KEY = '__astaria_weather_bracket__';
 const CONTINENT_BRIEF_KEY = '__astaria_weather_continent_brief__';
+const SUBREGION_BRIEF_KEY = '__astaria_weather_subregion_brief__';
 
 const REALISM_RULE_ATMOSPHERE = '天象规则(氛围感): 仅作氛围与非战斗互动，严禁借天象擅改战斗协议数值或造必死绝境。';
 const REALISM_RULE_BETA = '天象规则(最真实演算·测试版): 须真实演算天象与极端气象对剧情、状态、探索及战斗的实质影响（雷雨触电、冰雹/风暴伤与遮蔽视野、烈风致漂流物/探索机遇、极寒暑耗体等）；危局可致真实伤亡或逆转，须因果自洽公正，禁无端秒杀。';
@@ -2731,6 +2990,24 @@ function saveContinentBrief(host, enabled) {
   return next;
 }
 
+function loadSubRegionBrief(host) {
+  try {
+    const st = getBridgeStorage(host);
+    const v = st && st.getItem(SUBREGION_BRIEF_KEY);
+    if (v === '0' || v === 'false') return false;
+  } catch (e) { /* ignore */ }
+  return true;
+}
+
+function saveSubRegionBrief(host, enabled) {
+  const next = enabled !== false;
+  try {
+    const st = getBridgeStorage(host);
+    if (st && typeof st.setItem === 'function') st.setItem(SUBREGION_BRIEF_KEY, next ? '1' : '0');
+  } catch (e) { /* ignore */ }
+  return next;
+}
+
 function estimateTextTokens(text) {
   const s = String(text || '');
   if (!s) return 0;
@@ -2785,7 +3062,8 @@ function buildPromptText(snapshot, extraOpts) {
   lines.push('<weather_current>');
   lines.push('[系统接管声明] 依本栏与 <weather_lore> 描写，严禁推翻重抽。');
   lines.push(`时间: ${t.era}纪元${t.year}年-${t.month}月-${t.day}日(${t.season}·${t.monthName}) ${t.weekday} ${String(t.hour).padStart(2, '0')}:${String(t.minute).padStart(2, '0')} [${t.periodLabel}]${t.festival ? `·${t.festival}` : ''}`);
-  lines.push(`气象区: ${reg.name}${loc.isOutdoor ? '' : '(室内)'}`);
+  const subName = (snapshot.currentSubRegion && snapshot.currentSubRegion.name) || (loc.subRegion && loc.subRegion.name) || '';
+  lines.push(`气象区: ${reg.name}${subName ? ` · ${subName}` : ''}${loc.isOutdoor ? '' : '(室内)'}`);
 
   if (loc.sanctuary) {
     lines.push(`结界: 【${loc.sanctuary.name}】庇护(${loc.sanctuary.desc}；城外:${reg.base.label})`);
@@ -2848,6 +3126,22 @@ function buildPromptText(snapshot, extraOpts) {
   }
   if (astroNotes.length) {
     lines.push(`星穹节点: ${astroNotes.join('；')}`);
+  }
+
+  // Compact 1-line summary of the player's current macro-region sub-regions (enabled by default; controllable in settings)
+  const includeSubBrief = !extraOpts || extraOpts.subRegionBrief !== false;
+  const subList = Array.isArray(reg.subRegions) ? reg.subRegions : [];
+  if (includeSubBrief && subList.length > 1) {
+    const curSubId = (snapshot.currentSubRegion && snapshot.currentSubRegion.id) || (loc && loc.subRegionId) || '';
+    const subParts = subList
+      .filter(sr => sr && sr.id !== curSubId)
+      .map(sr => {
+        const sp = sr.special && sr.special.kind !== 'mana' && !sr.special.isGlobalBanner ? `(${sr.special.name})` : '';
+        return `${sr.name}:${sr.base ? sr.base.label : ''}${sp}`;
+      });
+    if (subParts.length) {
+      lines.push(`本区各子区实况:${subParts.join('|')}`);
+    }
   }
 
   // Compact 1-line summary of the other 14 regions' current weather (can be toggled off to save ~180 chars)
@@ -2951,6 +3245,13 @@ function buildCompactSnapshot(snapshot) {
       candidates: (r.candidates || []).slice(0, 20),
       hasDisaster: r.hasDisaster,
       droughtWarn: r.droughtWarn,
+      subRegions: Array.isArray(r.subRegions) ? r.subRegions.map(sr => ({
+        id: sr.id,
+        name: sr.name,
+        base: sr.base,
+        special: sr.special ? { kind: sr.special.kind, name: sr.special.name, summary: sr.special.summary, isGlobalBanner: Boolean(sr.special.isGlobalBanner) } : null,
+        isHere: Boolean(sr.isHere)
+      })) : undefined,
       todayPeriods: r.todayPeriods,
       forecast: r.forecast
     };
@@ -2964,6 +3265,7 @@ function buildCompactSnapshot(snapshot) {
       raw: snapshot.location.raw,
       regionId: snapshot.location.regionId,
       regionName: snapshot.location.region.name,
+      subRegionId: snapshot.location.subRegionId || '',
       sanctuary: snapshot.location.sanctuary ? {
         name: snapshot.location.sanctuary.name,
         desc: snapshot.location.sanctuary.desc
@@ -2974,6 +3276,7 @@ function buildCompactSnapshot(snapshot) {
     },
     disasters: snapshot.disasters,
     eternalNight: snapshot.eternalNight,
+    globalPhenomena: Array.isArray(snapshot.globalPhenomena) ? snapshot.globalPhenomena.map(g => ({ name: g.name, kind: g.kind, icon: g.icon, summary: g.summary, tagLabel: g.tagLabel })) : [],
     ascension: snapshot.ascension || { active: false },
     isWeatherMage: Boolean(snapshot.isWeatherMage),
     hasMageBias: Boolean(snapshot.hasMageBias),
@@ -2998,7 +3301,8 @@ function saveWeatherToChat(host, msgId, snapshot) {
   const realismMode = loadRealismMode(h);
   const bracketPair = loadWeatherBracket(h);
   const continentBrief = loadContinentBrief(h);
-  const promptText = buildPromptText(snapshot, { memoShare, realismMode, bracketPair, continentBrief });
+  const subRegionBrief = loadSubRegionBrief(h);
+  const promptText = buildPromptText(snapshot, { memoShare, realismMode, bracketPair, continentBrief, subRegionBrief });
   let chatVars = {};
   try { chatVars = h.getVariables({ type: 'chat' }) || {}; } catch (e) { chatVars = {}; }
 
@@ -4729,7 +5033,7 @@ function buildAuthoringGuideText() {
 // Zero AI prompt token overhead: persists purely in TavernHelper chat variables (astaria_weather_memo).
 // Features pure physical hardcover book (collapsible corner utility panel), paper inbox for repeat triggers & tear-page support,
 // selectable fonts/font-size/rulings/custom imports, panel-safe sticker placement & auto-ghost drag mode.
-const MB_STYLE_VER = '1.3.11';
+const MB_STYLE_VER = '1.3.12';
 const MB_THEME_CACHE_KEY = '__astaria_weather_theme_cache__';
 const MB_PREFS_KEY = '__astaria_weather_mb_prefs__';
 const MB_TOAST_POS_KEY = '__astaria_weather_mb_toast_pos__';
@@ -4946,32 +5250,24 @@ function ensureMemoBookStyles(doc) {
   st.id = '__astaria_memo_book_css__';
   if (typeof st.setAttribute === 'function') st.setAttribute('data-aw-mb-ver', MB_STYLE_VER);
   st.textContent = `
-    .aw-chat-memo-btn {
-      position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 3px;
-      padding: 4px 7px; border-radius: 6px; cursor: pointer;
-      background: transparent; border: 1px solid transparent;
+    .aw-ext-memo-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 6px 10px; border-radius: 6px; cursor: pointer;
       color: var(--SmartThemeBodyColor, var(--theme-text-primary, inherit));
-      font-size: 13px; line-height: 1; opacity: 0.78;
-      transition: opacity 0.16s ease, background 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+      font-size: 13px; line-height: 1.35;
+      transition: background 0.16s ease, color 0.16s ease;
     }
-    .aw-chat-memo-btn:hover {
-      opacity: 1;
+    .aw-ext-memo-item:hover {
       background: color-mix(in srgb, var(--theme-primary-bg, #967238) 14%, transparent);
     }
-    .aw-chat-memo-btn--purple {
-      opacity: 1;
-      border-color: rgba(139, 92, 246, 0.72);
-      background: color-mix(in srgb, #8b5cf6 16%, transparent);
-      color: #7c3aed;
-      box-shadow: 0 0 8px rgba(139, 92, 246, 0.28);
+    .aw-ext-memo-tag {
+      font-size: 11px; padding: 1px 7px; border-radius: 999px;
+      border: 1px solid rgba(214, 158, 62, 0.72);
+      color: #b77718; font-weight: 700;
     }
-    .aw-chat-memo-btn--armed {
-      opacity: 1;
-      border-color: rgba(214, 158, 62, 0.88);
-      background: color-mix(in srgb, #d49635 20%, transparent);
-      color: #b77718;
-      font-weight: 700;
-      box-shadow: 0 0 0 1px rgba(212, 150, 53, 0.25);
+    .aw-ext-memo-tag--new {
+      border-color: rgba(139, 92, 246, 0.72);
+      color: #7c3aed;
     }
     #__aw_memo_toast__ {
       position: fixed; bottom: 72px; right: 18px; z-index: 99986;
@@ -5890,31 +6186,6 @@ function createMemoBookController(host, options) {
     return { st, texCls: `aw-mb-tex--${t.id}`, styleAttr: vars.join(';') };
   }
 
-  function renderChatNotebookSvg(state) {
-    // state: 'armed' (gold share) | 'purple' (active celestial peeking-paper glow) | 'idle'
-    if (state === 'armed') {
-      return '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true">' +
-        '<rect x="5" y="4" width="14" height="17" rx="2.5" fill="#d97706" stroke="#fde68a" stroke-width="1.4"/>' +
-        '<path d="M8 4v17" stroke="#fef3c7" stroke-width="1.3"/>' +
-        '<rect x="10.5" y="7.5" width="5.5" height="2" rx="1" fill="#fffbeb"/>' +
-        '<path d="M18.5 3.5l1 2.2 2.2 1-2.2 1-1 2.2-1-2.2-2.2-1 2.2-1z" fill="#fbbf24"/>' +
-        '</svg>';
-    }
-    if (state === 'purple') {
-      return '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true">' +
-        '<path d="M9.5 4.2l4.8-2.1 2.6 3.5H9.5z" fill="#f5f3ff" stroke="#c4b5fd" stroke-width="1"/>' +
-        '<rect x="5" y="4.8" width="14" height="16.4" rx="2.4" fill="#7c3aed" stroke="#c4b5fd" stroke-width="1.3"/>' +
-        '<path d="M8.2 4.8v16.4" stroke="#ddd6fe" stroke-width="1.3"/>' +
-        '<rect x="10.8" y="8.2" width="5.4" height="2.2" rx="1" fill="#f5f3ff"/>' +
-        '</svg>';
-    }
-    return '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true">' +
-      '<rect x="5.5" y="4" width="13" height="16.5" rx="2.2" stroke="currentColor" stroke-width="1.7"/>' +
-      '<path d="M8.5 4v16.5" stroke="currentColor" stroke-width="1.4"/>' +
-      '<path d="M11 8.5h4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>' +
-      '</svg>';
-  }
-
   function syncChatBarShareBadge(btn) {
     if (!btn) return;
     const active = loadMemoShare(host);
@@ -5922,51 +6193,65 @@ function createMemoBookController(host, options) {
     const purple = !armed && Boolean(MB.hasPurpleGlow);
     const st = armed ? 'armed' : (purple ? 'purple' : 'idle');
     const cls = armed
-      ? 'aw-chat-memo-btn aw-chat-memo-btn--armed interactable'
-      : (purple ? 'aw-chat-memo-btn aw-chat-memo-btn--purple interactable' : 'aw-chat-memo-btn interactable');
+      ? 'list-group-item flex-container flexGap5 interactable aw-ext-memo-item aw-ext-memo-item--armed'
+      : (purple ? 'list-group-item flex-container flexGap5 interactable aw-ext-memo-item aw-ext-memo-item--purple' : 'list-group-item flex-container flexGap5 interactable aw-ext-memo-item');
     if (typeof btn.setAttribute === 'function') {
       btn.setAttribute('class', cls);
       btn.setAttribute('data-aw-state', st);
       btn.setAttribute(
         'title',
         armed
-          ? `✓ 已启用下轮递送手账：「${active.name}」（${active.mode === 'image' ? '快照+文字' : '纯文字'}），点此打开查看或取消启用`
+          ? `已启用下轮递送手账：「${active.name}」（${active.mode === 'image' ? '快照+文字' : '纯文字'}），点此打开查看或取消启用`
           : (purple
-            ? '✦ 本轮天象已显露（可点击打开手札本拾取新纸页或写下此刻 · 手动决定是否记入）'
-            : '打开阿斯塔利亚天象日记本（记录旅途天象与同伴记忆 · 零Token · 支持跨存档同步）')
+            ? '本轮天象已显露（可点击打开手札本拾取新纸页或写下此刻）'
+            : '打开阿斯塔利亚天象手账本（记录旅途天象与同伴记忆 · 零Token）')
       );
     }
-    btn.innerHTML = renderChatNotebookSvg(st);
+    const tagHtml = armed
+      ? '<span class="aw-ext-memo-tag">待递送</span>'
+      : (purple ? '<span class="aw-ext-memo-tag aw-ext-memo-tag--new">新纸页</span>' : '');
+    btn.innerHTML = `<span>天象手账本</span>${tagHtml}`;
   }
 
   function ensureChatBarBtn() {
     const doc = MB.doc;
     if (!doc) return;
+    const extMenu = doc.querySelector ? doc.querySelector('#extensionsMenu') : null;
     let btn = MB.chatBtn && MB.chatBtn.isConnected ? MB.chatBtn : doc.getElementById('__aw_chat_memo_btn__');
-    if (!isEnabled()) {
+    // Always remove legacy leftSendForm / rightSendForm button so mobile muscle memory stays clean
+    if (btn && extMenu && btn.parentElement && btn.parentElement !== extMenu) {
+      try { if (typeof btn.remove === 'function') btn.remove(); } catch (e) { /* ignore */ }
+      btn = null;
+      MB.chatBtn = null;
+    }
+    if (!isEnabled() || !extMenu) {
       if (btn && btn.style) btn.style.display = 'none';
       return;
     }
     if (!btn) {
-      const anchor = (doc.querySelector && (doc.querySelector('#leftSendForm') || doc.querySelector('#rightSendForm') || doc.querySelector('#top-settings-holder'))) || null;
-      if (!anchor) return;
-      btn = doc.createElement('button');
-      btn.type = 'button';
+      btn = doc.createElement('div');
       btn.id = '__aw_chat_memo_btn__';
-      btn.setAttribute('data-aw-ignore', '1');
+      if (typeof btn.setAttribute === 'function') {
+        btn.setAttribute('role', 'button');
+        btn.setAttribute('tabindex', '0');
+        btn.setAttribute('data-aw-ignore', '1');
+      }
       btn.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
+        try {
+          if (extMenu.style) extMenu.style.display = 'none';
+          const wandBtn = doc.querySelector && doc.querySelector('#extensionsMenuButton');
+          if (wandBtn && wandBtn.classList && wandBtn.classList.contains('active') && typeof wandBtn.click === 'function') {
+            wandBtn.click();
+          }
+        } catch (e) { /* ignore */ }
         const active = loadMemoShare(host);
         openBook(active && active.active && active.name ? active.name : '');
       };
-      if (anchor.id === 'rightSendForm' && anchor.firstChild && typeof anchor.insertBefore === 'function') {
-        anchor.insertBefore(btn, anchor.firstChild);
-      } else {
-        anchor.appendChild(btn);
-      }
+      extMenu.appendChild(btn);
     }
     syncChatBarShareBadge(btn);
-    btn.style.display = 'inline-flex';
+    if (btn.style) btn.style.display = 'flex';
     MB.chatBtn = btn;
   }
 
@@ -10698,6 +10983,12 @@ const BUILT_IN_CHANGELOG_MD = [
   '> 不管是好奇，还是在游玩的过程中有了一些新问题，或许更新内容中藏着答案。',
   '',
   '---',
+  '## v1.5.0 气象子区竖版预报 · 魔棒手账入口 · 去Emoji与布局自定义（2026-11-29）',
+  '- **15 大区细分气象子区 + 竖版气象预报**：依据阿斯塔利亚真实地理将 15 大区细分为 50 余处微气候子区（支持世界书按具体地名或 `适用子区:` 精准生效）；工具栏与详卡新增 **「子区预报」** 竖版可滑动列表，总控新增 **「附带本大区子区实况」** 与 **「全大陆14区简况」** 自由搭配省流。',
+  '- **天象手账本迁入右侧魔棒菜单（`#extensionsMenu`）**：移除输入栏左下角易误触的图标，改为魔棒扩展菜单内的纯文字 **`天象手账本`** 入口，归还聊天输入栏原生肌肉记忆。',
+  '- **全界面去 Emoji + 界面布局自定义编辑**：清理图鉴、手札、调节及权重按钮的多余 Emoji；手机端工具栏右对齐防重叠；总控新增 **「界面布局编辑」**，可独立显隐顶部快捷按钮、按住任意拖动工具条/星穹栏/尊位条并单独缩放大小且持久记忆。',
+  '',
+  '---',
   '## v1.4.3 权重控制迁入图鉴 · 全域竖排横幅 · 手账撕页/相册修复（2026-11-29）',
   '- **权重控制全面迁入图鉴**：移除地图预报详卡内易误触的手机端长按/右键加权，将 **「🎯 提高权重」「⏬ 降低权重(4%)」「🚫 暂退随机池」** 全部统一收纳到 **「📖 图鉴」** 顶栏按钮中，一键开启/取消且互斥防冲突。',
   '- **图鉴防看腻与随机池调度拓展**：图鉴与总控新增 **「已收录自动避让（正常 / 自动降权 4% / 自动暂退随机池）」** 与 **「防看腻：预报隐藏已收录天象」** 开关，已解锁条目完整保留在图鉴中随时可查阅或恢复。',
@@ -10925,6 +11216,8 @@ function createMapUiController(host, options) {
     astroBar: null,
     detailCard: null,
     codexModal: null,
+    subRegPop: null,
+    hudEditBar: null,
     refEls: [],
     markerById: {},
     markerIdx: {},
@@ -10940,6 +11233,13 @@ function createMapUiController(host, options) {
     forecastMode: false,
     settingsOpen: false,
     modulesOpen: false,
+    subRegOpen: false,
+    subRegRegionId: '',
+    subRegWidth: 320,
+    subRegMaxHeightPct: 68,
+    hudEditMode: false,
+    hudToolbarShow: { codex: true, memo: true, settings: true, subregions: true },
+    hudPos: { toolbar: null, astro: null, sovereign: null },
     codexOpen: false,
     codexBrowseAll: false,
     codexFilterStatus: 'all', // 'all' | 'here' | 'unlocked'
@@ -11074,6 +11374,28 @@ function createMapUiController(host, options) {
         UI.memoHeightPct = o.memoHeightPct <= 0 ? 0 : Math.max(40, Math.min(94, Math.round(o.memoHeightPct)));
       }
       if (typeof o.covenantSigned === 'boolean') UI.covenantSigned = o.covenantSigned;
+      if (typeof o.subRegWidth === 'number' && isFinite(o.subRegWidth)) UI.subRegWidth = Math.max(240, Math.min(520, Math.round(o.subRegWidth)));
+      if (typeof o.subRegMaxHeightPct === 'number' && isFinite(o.subRegMaxHeightPct)) UI.subRegMaxHeightPct = Math.max(36, Math.min(90, Math.round(o.subRegMaxHeightPct)));
+      if (o.hudToolbarShow && typeof o.hudToolbarShow === 'object') {
+        UI.hudToolbarShow = {
+          codex: o.hudToolbarShow.codex !== false,
+          memo: o.hudToolbarShow.memo !== false,
+          settings: o.hudToolbarShow.settings !== false,
+          subregions: o.hudToolbarShow.subregions !== false
+        };
+      }
+      if (o.hudPos && typeof o.hudPos === 'object') {
+        ['toolbar', 'astro', 'sovereign'].forEach(k => {
+          const p = o.hudPos[k];
+          if (p && typeof p === 'object') {
+            UI.hudPos[k] = {
+              leftPct: isFinite(Number(p.leftPct)) ? Math.max(0, Math.min(92, Number(p.leftPct))) : null,
+              topPct: isFinite(Number(p.topPct)) ? Math.max(0, Math.min(92, Number(p.topPct))) : null,
+              scale: isFinite(Number(p.scale)) ? Math.max(0.7, Math.min(1.35, Number(p.scale))) : 1
+            };
+          }
+        });
+      }
     } catch (e) { /* ignore */ }
   }
 
@@ -11093,6 +11415,8 @@ function createMapUiController(host, options) {
         settingsMaxHeightPct: UI.settingsMaxHeightPct,
         modulesWidth: UI.modulesWidth,
         modulesMaxHeightPct: UI.modulesMaxHeightPct,
+        subRegWidth: UI.subRegWidth,
+        subRegMaxHeightPct: UI.subRegMaxHeightPct,
         fontScale: UI.fontScale,
         badgeScale: UI.badgeScale,
         badgeTheme: UI.badgeTheme,
@@ -11107,7 +11431,9 @@ function createMapUiController(host, options) {
         weatherBracket: UI.weatherBracket,
         memoWidthPct: UI.memoWidthPct,
         memoHeightPct: UI.memoHeightPct,
-        covenantSigned: UI.covenantSigned
+        covenantSigned: UI.covenantSigned,
+        hudToolbarShow: UI.hudToolbarShow,
+        hudPos: UI.hudPos
       }));
     } catch (e) { /* ignore */ }
   }
@@ -11385,7 +11711,7 @@ function createMapUiController(host, options) {
     return null;
   }
 
-  const STYLE_VER = '1.4.3';
+  const STYLE_VER = '1.5.0';
 
   function ensureStyles(doc) {
     if (!doc) return;
@@ -11410,9 +11736,67 @@ function createMapUiController(host, options) {
       }
       #__aw_toolbar__ {
         position: absolute; top: 10px; right: 10px; z-index: 8920;
-        display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+        max-width: calc(100% - 20px);
+        display: flex; align-items: center; justify-content: flex-end; gap: 5px; flex-wrap: wrap;
         font-family: "Noto Serif SC", "Microsoft YaHei", serif;
         pointer-events: auto; user-select: none;
+        transform-origin: top right;
+      }
+      .aw-hud-editable {
+        outline: 1.5px dashed rgba(217, 155, 48, 0.92) !important;
+        outline-offset: 2px;
+        cursor: grab !important;
+        pointer-events: auto !important;
+      }
+      .aw-hud-editable:active { cursor: grabbing !important; }
+      #__aw_hud_edit_bar__ {
+        position: absolute; top: 54px; left: 50%; transform: translateX(-50%); z-index: 8960;
+        max-width: min(440px, calc(100% - 20px));
+        display: none; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: 10px;
+        border: 1.5px solid rgba(217, 155, 48, 0.78);
+        background: color-mix(in srgb, var(--theme-card-bg, rgba(248, 241, 226, 0.98)) 98%, transparent);
+        color: var(--theme-text-primary, #2b2015);
+        font: 11px/1.45 "Noto Sans SC", "Microsoft YaHei", sans-serif;
+        box-shadow: 0 10px 28px rgba(0,0,0,0.34);
+        pointer-events: auto;
+      }
+      #__aw_subreg_pop__ {
+        position: absolute; top: 44px; right: 10px; z-index: 8932;
+        width: min(var(--aw-sub-w, 320px), calc(100% - 20px));
+        max-height: min(var(--aw-sub-mh, 68%), calc(100% - 62px));
+        display: none; flex-direction: column;
+        border: 1px solid var(--theme-card-border, rgba(130, 100, 62, 0.55));
+        border-radius: 10px;
+        background: color-mix(in srgb, var(--theme-card-bg, rgba(248, 241, 226, 0.97)) 97%, transparent);
+        color: var(--theme-text-primary, #2b2015);
+        font: calc(11.5px * var(--aw-font-scale, 1))/1.48 "Noto Sans SC", "Microsoft YaHei", sans-serif;
+        box-shadow: 0 10px 28px rgba(0,0,0,0.34);
+        backdrop-filter: blur(6px);
+        pointer-events: auto; overflow: hidden;
+      }
+      .aw-subreg-head {
+        display: flex; align-items: center; justify-content: space-between; gap: 6px;
+        padding: 8px 10px 6px;
+        border-bottom: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 40%, transparent);
+      }
+      .aw-subreg-tabs {
+        display: flex; gap: 4px; overflow-x: auto; padding: 6px 10px; scrollbar-width: thin;
+        border-bottom: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 30%, transparent);
+      }
+      .aw-subreg-tabs .aw-chip { flex-shrink: 0; }
+      .aw-subreg-list {
+        flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
+        -webkit-overflow-scrolling: touch; padding: 6px 10px 14px;
+        display: flex; flex-direction: column; gap: 6px;
+      }
+      .aw-subreg-row {
+        display: flex; flex-direction: column; gap: 3px; padding: 7px 9px; border-radius: 8px;
+        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 36%, transparent);
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(180,150,100,0.08)) 65%, transparent);
+      }
+      .aw-subreg-row--here {
+        border-color: var(--theme-primary-bg, #8b3a2b);
+        background: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 9%, transparent);
       }
       .aw-btn {
         display: inline-flex; align-items: center; gap: 5px;
@@ -11908,9 +12292,12 @@ function createMapUiController(host, options) {
         background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.10)) 70%, transparent);
       }
       @media (max-width: 640px) {
+        #__aw_toolbar__ { top: 8px; right: 8px; gap: 4px; max-width: calc(100% - 56px); }
+        #__aw_toolbar__ .aw-btn { padding: 3px 8px; font-size: 10.5px; }
+        #__aw_toolbar__ .aw-btn--mini { padding: 3px 7px; font-size: 10px; }
         #__aw_astro_bar__ { max-width: calc(100% - 20px); }
-        #__aw_detail_card__ { top: 44px; right: 8px; }
-        #__aw_sovereign_banner__ { top: 44px; left: 10px; max-width: calc(100% - 20px); padding: 4px 8px; font-size: 10.5px; }
+        #__aw_detail_card__ { top: 48px; right: 8px; }
+        #__aw_sovereign_banner__ { top: 48px; left: 8px; max-width: calc(100% - 16px); padding: 4px 8px; font-size: 10.5px; }
         .aw-codex-body { grid-template-columns: 1fr; grid-template-rows: 46% 54%; }
         .aw-codex-list { border-right: none; border-bottom: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent); }
         .aw-dev-wrap { grid-template-columns: 1fr; grid-template-rows: 56% 44%; }
@@ -12401,6 +12788,30 @@ function createMapUiController(host, options) {
       UI.codexModal = cm;
     }
 
+    // 7. Vertical Scrollable Sub-Region Weather Report Drawer
+    if (!UI.subRegPop || UI.subRegPop.parentElement !== anchor) {
+      const srp = doc.createElement('div');
+      srp.id = '__aw_subreg_pop__';
+      srp.style.display = 'none';
+      ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick', 'click'].forEach(t =>
+        srp.addEventListener(t, ev => ev.stopPropagation(), false)
+      );
+      anchor.appendChild(srp);
+      UI.subRegPop = srp;
+    }
+
+    // 8. HUD Custom Layout Editor Bar
+    if (!UI.hudEditBar || UI.hudEditBar.parentElement !== anchor) {
+      const heb = doc.createElement('div');
+      heb.id = '__aw_hud_edit_bar__';
+      heb.style.display = 'none';
+      ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick', 'click'].forEach(t =>
+        heb.addEventListener(t, ev => ev.stopPropagation(), false)
+      );
+      anchor.appendChild(heb);
+      UI.hudEditBar = heb;
+    }
+
     return true;
   }
 
@@ -12571,7 +12982,7 @@ function createMapUiController(host, options) {
       };
     }
     UI.changelogModal = cm;
-    syncChangelogVersion(opts.scriptVersion || '1.4.3');
+    syncChangelogVersion(opts.scriptVersion || '1.5.0');
     const curMd = readChangelogStore(AW_CHANGELOG_CUR_KEY, BUILT_IN_CHANGELOG_MD);
     const prevMd = readChangelogStore(AW_CHANGELOG_PREV_KEY, '');
     const trimmedCur = curMd.trim();
@@ -12693,17 +13104,18 @@ function createMapUiController(host, options) {
     const defaultRepo = String(opts.defaultCdnRepo || DEFAULT_GH_REPO);
     const cdnCfg = typeof opts.getCdnConfig === 'function'
       ? opts.getCdnConfig()
-      : { enabled: false, repo: defaultRepo, targetVersion: opts.scriptVersion || '1.4.3', activeVersion: opts.scriptVersion || '1.4.3' };
-    const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || '1.4.3');
+      : { enabled: false, repo: defaultRepo, targetVersion: opts.scriptVersion || '1.5.0', activeVersion: opts.scriptVersion || '1.5.0' };
+    const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || '1.5.0');
     const rMode = typeof opts.getRealismMode === 'function' ? (opts.getRealismMode() || UI.realismMode) : UI.realismMode;
     const bRaw = typeof opts.getWeatherBracket === 'function' ? (opts.getWeatherBracket() || UI.weatherBracket) : UI.weatherBracket;
     const bPair = parseBracketPair(bRaw);
     const cBrief = typeof opts.getContinentBrief === 'function' ? opts.getContinentBrief() !== false : true;
+    const srBrief = typeof opts.getSubRegionBrief === 'function' ? opts.getSubRegionBrief() !== false : true;
     const poolPolicy = typeof opts.getPoolPolicy === 'function' ? (opts.getPoolPolicy() || { unlockedMode: 'normal', hideSeenOnMap: false }) : { unlockedMode: 'normal', hideSeenOnMap: false };
     const tStats = typeof opts.getTokenStats === 'function'
-      ? opts.getTokenStats(rMode, bPair.raw, cBrief)
-      : getRealismTokenStats(UI.snapshot, { realismMode: rMode, bracketPair: bPair.raw, continentBrief: cBrief });
-    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.modCodexEntry}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${UI.modSovereignBanner}|${rMode}|${cBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}`;
+      ? opts.getTokenStats(rMode, bPair.raw, cBrief, srBrief)
+      : getRealismTokenStats(UI.snapshot, { realismMode: rMode, bracketPair: bPair.raw, continentBrief: cBrief, subRegionBrief: srBrief });
+    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.modCodexEntry}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${UI.modSovereignBanner}|${UI.hudEditMode}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}`;
     if (!forceRebuild && mp._awKey === key) return;
     mp._awKey = key;
 
@@ -12762,14 +13174,34 @@ function createMapUiController(host, options) {
       </details>
     </div>`;
 
-    html += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:3px">
+    html += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:4px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
+        <span class="aw-mod-name">界面布局编辑与快捷直达</span>
+        <span style="display:inline-flex;gap:4px;flex-wrap:wrap">
+          <button type="button" class="aw-chip ${UI.hudEditMode ? 'aw-chip--on' : ''}" data-aw-hud-edit="1">${UI.hudEditMode ? '完成布局编辑' : '自定义拖动/缩放'}</button>
+          <button type="button" class="aw-chip" data-aw-hud-reset="1">重置布局</button>
+        </span>
+      </div>
+      <div style="display:flex;gap:4px;flex-wrap:wrap">
+        ${UI.modCodexEntry ? '<button type="button" class="aw-chip" data-aw-quick="codex">打开图鉴</button>' : ''}
+        ${UI.modMemoBook && typeof opts.onOpenMemoBook === 'function' ? '<button type="button" class="aw-chip" data-aw-quick="memo">打开手札</button>' : ''}
+        ${UI.modMapView ? '<button type="button" class="aw-chip" data-aw-quick="subreg">子区竖版预报</button>' : ''}
+        ${UI.modMapView && UI.forecastMode ? '<button type="button" class="aw-chip" data-aw-quick="settings">视图调节</button>' : ''}
+      </div>
+    </div>`;
+
+    html += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:4px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+        <span class="aw-mod-name">附带本大区子区实况</span>
+        <button type="button" class="aw-mod-toggle ${srBrief ? 'aw-mod-toggle--on' : ''}" data-aw-srbrief="1">${srBrief ? '已开启' : '已关闭'}</button>
+      </div>
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
         <span class="aw-mod-name">附带全大陆14区简况</span>
         <button type="button" class="aw-mod-toggle ${cBrief ? 'aw-mod-toggle--on' : ''}" data-aw-cbrief="1">${cBrief ? '已开启' : '已关闭'}</button>
       </div>
       <details class="aw-mod-details">
         <summary>展开简况省流说明</summary>
-        <div>${cBrief ? '开启(默认)：每轮附带其余14区简况供千里远望/传讯参照（约 +164 字）' : '已关闭(极简省流)：仅传当前所在地，单轮 &lt;weather_current&gt; 降至约 285 字'}</div>
+        <div>「本大区子区实况」上传当前大区下各子区的局部天象；若日常只看本地可关闭「全大陆14区简况」进一步省流（也可双开以兼顾千里传讯）。</div>
       </details>
     </div>`;
 
@@ -13113,6 +13545,49 @@ function createMapUiController(host, options) {
         renderModulesPop(true);
       }
     };
+    const srBriefBtn = mp.querySelector('[data-aw-srbrief]');
+    if (srBriefBtn) {
+      srBriefBtn.onclick = ev => {
+        ev.stopPropagation();
+        const nextSr = !srBrief;
+        if (typeof opts.setSubRegionBrief === 'function') {
+          Promise.resolve(opts.setSubRegionBrief(nextSr)).then(() => { renderModulesPop(true); });
+        } else {
+          renderModulesPop(true);
+        }
+      };
+    }
+    const hudEditBtn = mp.querySelector('[data-aw-hud-edit]');
+    if (hudEditBtn) {
+      hudEditBtn.onclick = ev => {
+        ev.stopPropagation();
+        UI.hudEditMode = !UI.hudEditMode;
+        if (UI.hudEditMode) UI.modulesOpen = false;
+        renderAll(true);
+      };
+    }
+    const hudResetBtn = mp.querySelector('[data-aw-hud-reset]');
+    if (hudResetBtn) {
+      hudResetBtn.onclick = ev => {
+        ev.stopPropagation();
+        UI.hudToolbarShow = { codex: true, memo: true, settings: true, subregions: true };
+        UI.hudPos = { toolbar: null, astro: null, sovereign: null };
+        savePrefs();
+        renderAll(true);
+      };
+    }
+    mp.querySelectorAll('[data-aw-quick]').forEach(qbtn => {
+      qbtn.onclick = ev => {
+        ev.stopPropagation();
+        const q = qbtn.getAttribute('data-aw-quick');
+        UI.modulesOpen = false;
+        if (q === 'codex') UI.codexOpen = true;
+        else if (q === 'memo' && typeof opts.onOpenMemoBook === 'function') { opts.onOpenMemoBook(''); return; }
+        else if (q === 'subreg') { UI.forecastMode = true; UI.subRegOpen = true; }
+        else if (q === 'settings') { UI.forecastMode = true; UI.settingsOpen = true; }
+        renderAll(true);
+      };
+    });
     const hideSeenBtn = mp.querySelector('[data-aw-hideseen]');
     if (hideSeenBtn) {
       hideSeenBtn.onclick = ev => {
@@ -13234,23 +13709,29 @@ function createMapUiController(host, options) {
       }
     }
 
-    if (UI.modCodexEntry && (UI.forecastMode || !UI.modMapView)) {
-      html += `<button type="button" class="aw-btn aw-btn--mini ${UI.codexOpen ? 'aw-btn--active' : ''}" data-aw-act="toggle-codex" title="打开阿斯塔利亚天象图鉴 Wiki（自然探索点亮 / 全览）">📖 图鉴</button>`;
+    const tbShow = UI.hudToolbarShow || { codex: true, memo: true, settings: true, subregions: true };
+
+    if (UI.modCodexEntry && tbShow.codex !== false && (UI.forecastMode || !UI.modMapView)) {
+      html += `<button type="button" class="aw-btn aw-btn--mini ${UI.codexOpen ? 'aw-btn--active' : ''}" data-aw-act="toggle-codex" title="打开阿斯塔利亚天象图鉴">图鉴</button>`;
     }
 
-    if (UI.modMemoBook && (UI.forecastMode || !UI.modMapView) && typeof opts.onOpenMemoBook === 'function') {
-      html += `<button type="button" class="aw-btn aw-btn--mini" data-aw-act="open-memo" title="打开阿斯塔利亚天象手札（记录你的旅途感触 · 零 Token 消耗）">📓 手札</button>`;
+    if (UI.modMemoBook && tbShow.memo !== false && (UI.forecastMode || !UI.modMapView) && typeof opts.onOpenMemoBook === 'function') {
+      html += `<button type="button" class="aw-btn aw-btn--mini" data-aw-act="open-memo" title="打开阿斯塔利亚天象手札本（零 Token 消耗）">手札</button>`;
     }
 
-    if (UI.modMapView && UI.forecastMode) {
-      html += `<button type="button" class="aw-btn aw-btn--mini ${UI.settingsOpen ? 'aw-btn--active' : ''}" data-aw-act="toggle-settings" title="调节城市地标显示、窗口宽窄、字号与渲染档位">🎛 调节</button>`;
+    if (UI.modMapView && UI.forecastMode && tbShow.subregions !== false) {
+      html += `<button type="button" class="aw-btn aw-btn--mini ${UI.subRegOpen ? 'aw-btn--active' : ''}" data-aw-act="toggle-subreg" title="展开当前或任意大区的极简竖版子区天气预报">子区</button>`;
+    }
+
+    if (UI.modMapView && UI.forecastMode && tbShow.settings !== false) {
+      html += `<button type="button" class="aw-btn aw-btn--mini ${UI.settingsOpen ? 'aw-btn--active' : ''}" data-aw-act="toggle-settings" title="调节城市地标显示、窗口宽窄、字号与渲染档位">调节</button>`;
     }
 
     if (UI.modMapView) {
-      html += `<button type="button" class="aw-btn ${UI.forecastMode ? 'aw-btn--active' : ''}" data-aw-act="toggle-mode">${renderWeatherIcon(UI.forecastMode ? 'celestial' : 'partly', UI.iconMode, 14)}<span>${UI.forecastMode ? '返回地图' : '天象预报'}</span></button>`;
+      html += `<button type="button" class="aw-btn ${UI.forecastMode ? 'aw-btn--active' : ''}" data-aw-act="toggle-mode"><span>${UI.forecastMode ? '返回地图' : '天象预报'}</span></button>`;
     }
 
-    html += `<button type="button" class="aw-btn aw-btn--mini aw-btn--master ${UI.modulesOpen ? 'aw-btn--active' : ''}" data-aw-act="toggle-modules" title="前端模块总控（独立开关地图天象视图、正文解释浮窗、图鉴入口）">⚙</button>`;
+    html += `<button type="button" class="aw-btn aw-btn--mini aw-btn--master ${UI.modulesOpen ? 'aw-btn--active' : ''}" data-aw-act="toggle-modules" title="前端模块总控">总控</button>`;
 
     if (tb._awLastHtml === html) return;
     tb._awLastHtml = html;
@@ -13288,6 +13769,14 @@ function createMapUiController(host, options) {
         } else if (act === 'open-memo' && typeof opts.onOpenMemoBook === 'function') {
           UI.modulesOpen = false;
           opts.onOpenMemoBook('');
+        } else if (act === 'toggle-subreg') {
+          UI.subRegOpen = !UI.subRegOpen;
+          UI.modulesOpen = false;
+          if (UI.subRegOpen) {
+            UI.settingsOpen = false;
+            UI.selectedRegionId = null;
+          }
+          renderAll(true);
         } else if (act === 'toggle-settings') {
           UI.settingsOpen = !UI.settingsOpen;
           UI.modulesOpen = false;
@@ -14113,8 +14602,8 @@ function createMapUiController(host, options) {
     dc._awKey = cardKey;
 
     let html = '<div class="aw-card-head">';
-    html += `<div class="aw-card-title">${renderWeatherIcon(reg.special ? reg.special.icon : reg.base.icon, UI.iconMode, 18)}<span>${esc(reg.name)}</span>${isHere ? '<span class="aw-tag-pill">当前所在</span>' : ''}${isHere && snap.ascension && snap.ascension.active ? `<span class="aw-tag-pill" title="尊位冠冕共鸣">✦ ${esc(snap.ascension.tierLabel)}</span>` : ''}${reg.narrativeSync ? `<span class="aw-tag-pill" title="已自动从正文${esc(reg.narrativeSync.source)}同步最新气象">${esc(reg.narrativeSync.source)}同步</span>` : ''}</div>`;
-    html += '<button type="button" class="aw-close-btn" data-aw-close="1">✕</button>';
+    html += `<div class="aw-card-title">${renderWeatherIcon(reg.special ? reg.special.icon : reg.base.icon, UI.iconMode, 18)}<span>${esc(reg.name)}</span>${isHere ? '<span class="aw-tag-pill">当前所在</span>' : ''}${isHere && snap.currentSubRegion ? `<span class="aw-tag-pill">${esc(snap.currentSubRegion.name)}</span>` : ''}${isHere && snap.ascension && snap.ascension.active ? `<span class="aw-tag-pill" title="尊位冠冕共鸣">${esc(snap.ascension.tierLabel)}</span>` : ''}${reg.narrativeSync ? `<span class="aw-tag-pill" title="已自动从正文${esc(reg.narrativeSync.source)}同步最新气象">${esc(reg.narrativeSync.source)}同步</span>` : ''}</div>`;
+    html += `<span style="display:inline-flex;align-items:center;gap:4px"><button type="button" class="aw-chip" data-aw-open-subreg="${esc(rid)}" title="查看该大区全部气象子区竖版实况">子区实况</button><button type="button" class="aw-close-btn" data-aw-close="1">✕</button></span>`;
     html += '</div>';
 
     html += `<div class="aw-note-muted">实况：<b>${esc(reg.base.label)}</b> ｜ 体感：${esc(reg.tempLabel)} ｜ 湿风：${esc(reg.moistLabel)}${reg.droughtWarn ? ' ｜ <span style="color:#d97706;font-weight:700">旱情积累警戒</span>' : ''}</div>`;
@@ -14229,6 +14718,18 @@ function createMapUiController(host, options) {
         UI.selectedRegionId = null;
         renderBadgesContent();
         renderDetailCard();
+      };
+    }
+    const subRegCardBtn = dc.querySelector('[data-aw-open-subreg]');
+    if (subRegCardBtn) {
+      subRegCardBtn.onclick = ev => {
+        ev.stopPropagation();
+        UI.subRegRegionId = subRegCardBtn.getAttribute('data-aw-open-subreg') || rid;
+        UI.subRegOpen = true;
+        UI.selectedRegionId = null;
+        UI.settingsOpen = false;
+        UI.modulesOpen = false;
+        renderAll(true);
       };
     }
     const mageToggle = dc.querySelector('[data-aw-card-act="toggle-mage"]');
@@ -14957,9 +15458,9 @@ function createMapUiController(host, options) {
         ['all', '全部'],
         ['here', '本区可遇'],
         ['unlocked', '已收录'],
-        ['chased', `🎯 已增权(${chasedArr.length})`],
-        ['blacklisted', `⏬ 已降权(${blacklistArr.length})`],
-        ['muted', `🚫 已暂退(${mutedArr.length})`]
+        ['chased', `已增权(${chasedArr.length})`],
+        ['blacklisted', `已降权(${blacklistArr.length})`],
+        ['muted', `已暂退(${mutedArr.length})`]
       ].forEach(([id, lbl]) => {
         fHtml += `<button type="button" class="aw-chip ${UI.codexFilterStatus === id ? 'aw-chip--on' : ''}" data-aw-cx-st="${id}">${lbl}</button>`;
       });
@@ -15044,14 +15545,14 @@ function createMapUiController(host, options) {
           (!revealed ? ' aw-codex-item--locked' : '');
 
         const statusBadge = isMuted
-          ? '<span class="aw-tag-pill" style="opacity:0.78">🚫 暂退池</span>'
+          ? '<span class="aw-tag-pill" style="opacity:0.78">暂退池</span>'
           : (isBlk
-            ? '<span class="aw-tag-pill" style="opacity:0.78">⏬ 降权</span>'
+            ? '<span class="aw-tag-pill" style="opacity:0.78">降权</span>'
             : (isChased
-              ? '<span class="aw-tag-pill" style="border-color:rgba(217,119,6,0.55)">🎯 增权</span>'
+              ? '<span class="aw-tag-pill" style="border-color:rgba(217,119,6,0.55)">增权</span>'
               : (unl
-                ? '<span class="aw-tag-pill">★ 已收录</span>'
-                : (cand ? `<span class="${cand.isHighProb ? 'aw-cand-pill aw-cand-pill--high' : 'aw-cand-pill'}">${cand.isHighProb ? '◎ 高概率' : '◌ 可遇'} ${cand.probPct}%</span>` : '<span class="aw-note-muted">？ 未遇见</span>'))));
+                ? '<span class="aw-tag-pill">已收录</span>'
+                : (cand ? `<span class="${cand.isHighProb ? 'aw-cand-pill aw-cand-pill--high' : 'aw-cand-pill'}">${cand.isHighProb ? '高概率' : '可遇'} ${cand.probPct}%</span>` : '<span class="aw-note-muted">未遇见</span>'))));
         const displayName = revealed ? e.name : `??? · 未知${TIER_NAMES[e.tier] || '天象'}`;
         bHtml += `<button type="button" class="${itemCls}" data-aw-cx-pick="${esc(e.name)}">${renderWeatherIcon(revealed ? e.iconKey : 'cloudy', UI.iconMode, 15)}<span style="flex:1;min-width:0"><b>${esc(displayName)}</b> <span class="aw-note-muted">[${esc(TIER_NAMES[e.tier] || e.tier)}]</span></span>${statusBadge}</button>`;
       });
@@ -15073,13 +15574,13 @@ function createMapUiController(host, options) {
 
       const isDisasterEntry = selected.tier === 'disaster';
       const chaseBtnHtml = (!isDisasterEntry && typeof opts.toggleChasePin === 'function')
-        ? `<button type="button" class="aw-chip ${isChasedSel ? 'aw-chip--on' : ''}" data-aw-cx-chase="${esc(selected.name)}" title="在全适配大区中提高此天象的随机权重（4倍权重，非必出），点此开关">${isChasedSel ? '✓ 已提高权重' : '🎯 提高权重'}</button>`
+        ? `<button type="button" class="aw-chip ${isChasedSel ? 'aw-chip--on' : ''}" data-aw-cx-chase="${esc(selected.name)}" title="在全适配大区中提高此天象的随机权重（4倍权重，非必出），点此开关">${isChasedSel ? '已提高权重' : '提高权重'}</button>`
         : '';
       const blkBtnHtml = (!isDisasterEntry && typeof opts.toggleBlacklist === 'function')
-        ? `<button type="button" class="aw-chip ${isBlkSel ? 'aw-chip--on' : ''}" data-aw-cx-blk="${esc(selected.name)}" title="保留图鉴展示但压低随机权重至极低频（约 4%），对天帷大彗等长周期天象尤佳">${isBlkSel ? '✓ 已降权(4%)' : '⏬ 降低权重'}</button>`
+        ? `<button type="button" class="aw-chip ${isBlkSel ? 'aw-chip--on' : ''}" data-aw-cx-blk="${esc(selected.name)}" title="保留图鉴展示但压低随机权重至极低频（约 4%），对天帷大彗等长周期天象尤佳">${isBlkSel ? '已降权(4%)' : '降低权重'}</button>`
         : '';
       const muteBtnHtml = (!isDisasterEntry && typeof opts.toggleMutedPool === 'function')
-        ? `<button type="button" class="aw-chip ${isMutedSel ? 'aw-chip--on' : ''}" data-aw-cx-mute="${esc(selected.name)}" title="图鉴中完整保留查阅记录，但本天象暂时退出随机池不再刷出（可随时放回）">${isMutedSel ? '↩ 放回随机池' : '🚫 暂退随机池'}</button>`
+        ? `<button type="button" class="aw-chip ${isMutedSel ? 'aw-chip--on' : ''}" data-aw-cx-mute="${esc(selected.name)}" title="图鉴中完整保留查阅记录，但本天象暂时退出随机池不再刷出（可随时放回）">${isMutedSel ? '放回随机池' : '暂退随机池'}</button>`
         : '';
       const weightGroupHtml = `<span style="display:inline-flex;gap:4px;flex-wrap:wrap">${chaseBtnHtml}${blkBtnHtml}${muteBtnHtml}</span>`;
 
@@ -15247,16 +15748,278 @@ function createMapUiController(host, options) {
     });
   }
 
+  function renderSubRegionPop(forceRebuild) {
+    const pop = UI.subRegPop;
+    const snap = UI.snapshot;
+    if (!pop) return;
+    if (!UI.modMapView || !UI.forecastMode || !UI.subRegOpen || !snap || !snap.regions) {
+      pop.style.display = 'none';
+      return;
+    }
+    pop.style.display = 'flex';
+    if (pop.style && typeof pop.style.setProperty === 'function') {
+      pop.style.setProperty('--aw-sub-w', `${UI.subRegWidth}px`);
+      pop.style.setProperty('--aw-sub-mh', `${UI.subRegMaxHeightPct}%`);
+    }
+    const targetRid = (UI.subRegRegionId && snap.regions[UI.subRegRegionId])
+      ? UI.subRegRegionId
+      : ((snap.location && snap.location.regionId) || 'augustium');
+    UI.subRegRegionId = targetRid;
+    const regObj = snap.regions[targetRid] || snap.currentRegion;
+    const subRows = (regObj && Array.isArray(regObj.subRegions) && regObj.subRegions.length)
+      ? regObj.subRegions
+      : (typeof opts.getRegionSubRegions === 'function'
+        ? (opts.getRegionSubRegions(targetRid, snap) || [])
+        : computeRegionSubRegions(targetRid, {
+          seed: snap.seed || 'astaria-default',
+          time: snap.time,
+          eternalNight: snap.eternalNight,
+          disasters: snap.disasters,
+          loreCatalog: typeof opts.getCatalog === 'function' ? opts.getCatalog() : { enabled: [], byName: {}, enabledByTier: {} },
+          locInfo: snap.location,
+          globalNames: (snap.globalPhenomena || []).map(g => g.name)
+        }));
+    const key = `${targetRid}|${UI.msgId}|${UI.iconMode}|${subRows.map(s => `${s.id}:${s.base && s.base.label}:${s.special && s.special.name}:${s.isHere}`).join(',')}`;
+    if (!forceRebuild && pop._awKey === key) return;
+    pop._awKey = key;
+
+    const tabsHtml = REGIONS.map(r =>
+      `<button type="button" class="aw-chip ${r.id === targetRid ? 'aw-chip--on' : ''}" data-aw-sr-tab="${esc(r.id)}">${esc(r.shortName)}</button>`
+    ).join('');
+
+    const rowsHtml = subRows.length
+      ? subRows.map(sr => {
+        const hasSp = sr.special && !sr.special.isGlobalBanner;
+        const iconKey = hasSp ? sr.special.icon : (sr.base ? sr.base.icon : 'partly');
+        const spPill = hasSp
+          ? `<button type="button" class="aw-chip aw-chip--on" data-aw-sr-codex="${esc(sr.special.name)}" style="font-size:10px;padding:1px 6px">${esc(sr.special.name)}</button>`
+          : '';
+        return `<div class="aw-subreg-row ${sr.isHere ? 'aw-subreg-row--here' : ''}">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
+            <span style="display:inline-flex;align-items:center;gap:5px;font-weight:700">${renderWeatherIcon(iconKey, UI.iconMode, 14)}<span>${esc(sr.name)}</span>${sr.isHere ? '<span class="aw-tag-pill">当前</span>' : ''}</span>
+            <span style="display:inline-flex;align-items:center;gap:4px">${spPill}<span style="font-weight:700">${esc(sr.base ? sr.base.label : '')}</span></span>
+          </div>
+          <div class="aw-note-muted" style="display:flex;justify-content:space-between;gap:8px;font-size:10px">
+            <span>${esc(sr.notes || '')}</span>
+            <span style="flex-shrink:0">${esc(sr.tempLabel)} · ${esc(sr.moistLabel)}</span>
+          </div>
+        </div>`;
+      }).join('')
+      : '<div class="aw-note-muted" style="padding:10px">暂无子区数据</div>';
+
+    pop.innerHTML = `<div class="aw-subreg-head">
+        <span style="font-weight:800;font-size:12px">子区天气预报 · ${esc((regObj && regObj.shortName) || '')}</span>
+        <button type="button" class="aw-close-btn" data-aw-sr-close="1">✕</button>
+      </div>
+      <div class="aw-subreg-tabs">${tabsHtml}</div>
+      <div class="aw-subreg-list">${rowsHtml}</div>
+      <div class="aw-resize-grip" data-aw-resize="subreg" title="按住斜拉调整子区预报窗口宽高">↙</div>`;
+
+    bindCornerResizeGrip(pop, {
+      getW: () => UI.subRegWidth,
+      setW: v => { UI.subRegWidth = v; },
+      getH: () => UI.subRegMaxHeightPct,
+      setH: v => { UI.subRegMaxHeightPct = v; },
+      minW: 240, maxW: 520, minH: 36, maxH: 90
+    });
+    const closeBtn = pop.querySelector('[data-aw-sr-close]');
+    if (closeBtn) {
+      closeBtn.onclick = ev => {
+        ev.stopPropagation();
+        UI.subRegOpen = false;
+        renderAll(true);
+      };
+    }
+    pop.querySelectorAll('[data-aw-sr-tab]').forEach(btn => {
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        UI.subRegRegionId = btn.getAttribute('data-aw-sr-tab') || targetRid;
+        renderSubRegionPop(true);
+      };
+    });
+    pop.querySelectorAll('[data-aw-sr-codex]').forEach(btn => {
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        UI.codexSelectedName = btn.getAttribute('data-aw-sr-codex') || '';
+        UI.codexOpen = true;
+        renderAll(true);
+      };
+    });
+  }
+
+  function applySingleHudBox(el, slotKey) {
+    if (!el || !el.style) return;
+    const cfg = UI.hudPos && UI.hudPos[slotKey];
+    if (cfg && cfg.leftPct != null && cfg.topPct != null) {
+      el.style.left = `${cfg.leftPct}%`;
+      el.style.top = `${cfg.topPct}%`;
+      el.style.right = 'auto';
+      el.style.bottom = 'auto';
+    } else {
+      el.style.left = '';
+      el.style.top = '';
+      el.style.right = '';
+      el.style.bottom = '';
+    }
+    const sc = cfg && isFinite(Number(cfg.scale)) ? Number(cfg.scale) : 1;
+    el.style.transform = sc !== 1 ? `scale(${sc.toFixed(2)})` : '';
+    if (el.classList) {
+      if (UI.hudEditMode) el.classList.add('aw-hud-editable');
+      else el.classList.remove('aw-hud-editable');
+    }
+  }
+
+  function wireHudDrag(el, slotKey) {
+    if (!el) return;
+    if (!UI.hudEditMode) {
+      el._awHudDragStart = null;
+      if (el.onmousedown && el._awIsHudBound) el.onmousedown = null;
+      if (el.ontouchstart && el._awIsHudBound) el.ontouchstart = null;
+      el._awIsHudBound = false;
+      return;
+    }
+    const doc = UI.doc;
+    const par = el.parentElement;
+    if (!doc || !par || el._awIsHudBound) return;
+    const getPt = e => (e && e.touches && e.touches[0]) || (e && e.changedTouches && e.changedTouches[0]) || e || {};
+    const onStart = ev => {
+      if (!UI.hudEditMode) return;
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      if (ev && ev.cancelable && typeof ev.preventDefault === 'function') ev.preventDefault();
+      const pr = typeof par.getBoundingClientRect === 'function' ? par.getBoundingClientRect() : null;
+      const er = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
+      if (!pr || !er || pr.width <= 0 || pr.height <= 0) return;
+      const pt0 = getPt(ev);
+      const sx = Number(pt0.clientX) || 0;
+      const sy = Number(pt0.clientY) || 0;
+      const baseLeftPct = ((er.left - pr.left) / pr.width) * 100;
+      const baseTopPct = ((er.top - pr.top) / pr.height) * 100;
+      let curL = baseLeftPct;
+      let curT = baseTopPct;
+      const onMove = mv => {
+        if (mv && mv.cancelable && typeof mv.preventDefault === 'function') mv.preventDefault();
+        const pt = getPt(mv);
+        const dxPct = (((Number(pt.clientX) || sx) - sx) / pr.width) * 100;
+        const dyPct = (((Number(pt.clientY) || sy) - sy) / pr.height) * 100;
+        curL = Math.max(0, Math.min(88, Number((baseLeftPct + dxPct).toFixed(1))));
+        curT = Math.max(0, Math.min(88, Number((baseTopPct + dyPct).toFixed(1))));
+        const prevScale = (UI.hudPos[slotKey] && UI.hudPos[slotKey].scale) || 1;
+        UI.hudPos[slotKey] = { leftPct: curL, topPct: curT, scale: prevScale };
+        applySingleHudBox(el, slotKey);
+      };
+      const onUp = () => {
+        doc.removeEventListener('mousemove', onMove);
+        doc.removeEventListener('mouseup', onUp);
+        doc.removeEventListener('touchmove', onMove, { passive: false });
+        doc.removeEventListener('touchend', onUp);
+        savePrefs();
+      };
+      doc.addEventListener('mousemove', onMove);
+      doc.addEventListener('mouseup', onUp);
+      doc.addEventListener('touchmove', onMove, { passive: false });
+      doc.addEventListener('touchend', onUp);
+    };
+    el.onmousedown = onStart;
+    el.ontouchstart = onStart;
+    el._awIsHudBound = true;
+  }
+
+  function applyHudLayouts() {
+    applySingleHudBox(UI.toolbar, 'toolbar');
+    applySingleHudBox(UI.astroBar, 'astro');
+    applySingleHudBox(UI.sovereignBanner, 'sovereign');
+    wireHudDrag(UI.toolbar, 'toolbar');
+    wireHudDrag(UI.astroBar, 'astro');
+    wireHudDrag(UI.sovereignBanner, 'sovereign');
+  }
+
+  function renderHudEditBar() {
+    const eb = UI.hudEditBar;
+    if (!eb) return;
+    if (!UI.hudEditMode) {
+      eb.style.display = 'none';
+      return;
+    }
+    eb.style.display = 'flex';
+    const show = UI.hudToolbarShow || { codex: true, memo: true, settings: true, subregions: true };
+    const tbScale = Math.round((((UI.hudPos.toolbar && UI.hudPos.toolbar.scale) || 1)) * 100);
+    const abScale = Math.round((((UI.hudPos.astro && UI.hudPos.astro.scale) || 1)) * 100);
+    const sbScale = Math.round((((UI.hudPos.sovereign && UI.hudPos.sovereign.scale) || 1)) * 100);
+    eb.innerHTML = `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+        <span style="font-weight:800">布局编辑模式（按住虚线框可拖动）</span>
+        <span style="display:inline-flex;gap:4px">
+          <button type="button" class="aw-chip" data-aw-he-reset="1">重置</button>
+          <button type="button" class="aw-chip aw-chip--on" data-aw-he-done="1">完成</button>
+        </span>
+      </div>
+      <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap">
+        <span class="aw-note-muted">顶部入口显隐：</span>
+        <button type="button" class="aw-chip ${show.codex !== false ? 'aw-chip--on' : ''}" data-aw-he-vis="codex">图鉴</button>
+        <button type="button" class="aw-chip ${show.memo !== false ? 'aw-chip--on' : ''}" data-aw-he-vis="memo">手札</button>
+        <button type="button" class="aw-chip ${show.subregions !== false ? 'aw-chip--on' : ''}" data-aw-he-vis="subregions">子区</button>
+        <button type="button" class="aw-chip ${show.settings !== false ? 'aw-chip--on' : ''}" data-aw-he-vis="settings">调节</button>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+        <span>工具栏 ${tbScale}% <button type="button" class="aw-mini-step" data-aw-he-scale="toolbar:-0.1">-</button><button type="button" class="aw-mini-step" data-aw-he-scale="toolbar:+0.1">+</button></span>
+        <span>星穹栏 ${abScale}% <button type="button" class="aw-mini-step" data-aw-he-scale="astro:-0.1">-</button><button type="button" class="aw-mini-step" data-aw-he-scale="astro:+0.1">+</button></span>
+        <span>尊位条 ${sbScale}% <button type="button" class="aw-mini-step" data-aw-he-scale="sovereign:-0.1">-</button><button type="button" class="aw-mini-step" data-aw-he-scale="sovereign:+0.1">+</button></span>
+      </div>`;
+
+    eb.querySelectorAll('[data-aw-he-vis]').forEach(b => {
+      b.onclick = ev => {
+        ev.stopPropagation();
+        const k = b.getAttribute('data-aw-he-vis');
+        UI.hudToolbarShow[k] = UI.hudToolbarShow[k] === false;
+        savePrefs();
+        renderAll(true);
+      };
+    });
+    eb.querySelectorAll('[data-aw-he-scale]').forEach(b => {
+      b.onclick = ev => {
+        ev.stopPropagation();
+        const [slot, deltaStr] = b.getAttribute('data-aw-he-scale').split(':');
+        const cur = UI.hudPos[slot] || { leftPct: null, topPct: null, scale: 1 };
+        const nextScale = Math.max(0.7, Math.min(1.35, Number(((cur.scale || 1) + Number(deltaStr || 0)).toFixed(2))));
+        UI.hudPos[slot] = Object.assign({}, cur, { scale: nextScale });
+        savePrefs();
+        applyHudLayouts();
+        renderHudEditBar();
+      };
+    });
+    const rBtn = eb.querySelector('[data-aw-he-reset]');
+    if (rBtn) {
+      rBtn.onclick = ev => {
+        ev.stopPropagation();
+        UI.hudToolbarShow = { codex: true, memo: true, settings: true, subregions: true };
+        UI.hudPos = { toolbar: null, astro: null, sovereign: null };
+        savePrefs();
+        renderAll(true);
+      };
+    }
+    const dBtn = eb.querySelector('[data-aw-he-done]');
+    if (dBtn) {
+      dBtn.onclick = ev => {
+        ev.stopPropagation();
+        UI.hudEditMode = false;
+        savePrefs();
+        renderAll(true);
+      };
+    }
+  }
+
   function renderAll(forceRebuild) {
     applyForecastMarkerFade();
     renderToolbar();
     renderSovereignBanner();
     renderModulesPop(Boolean(forceRebuild));
     renderSettingsPop(Boolean(forceRebuild));
+    renderSubRegionPop(Boolean(forceRebuild));
     renderVeilAndBadges();
     renderAstroBar();
     renderDetailCard(Boolean(forceRebuild));
     renderCodexModal(Boolean(forceRebuild));
+    renderHudEditBar();
+    applyHudLayouts();
   }
 
   function syncNow() {
@@ -15293,7 +16056,7 @@ function createMapUiController(host, options) {
       canvas.querySelectorAll('#__aw_veil_svg__, #__aw_fx_canvas__').forEach(el => el.remove());
       const par = canvas.parentElement;
       if (par) {
-        par.querySelectorAll('#__aw_badges__, #__aw_toolbar__, #__aw_settings_pop__, #__aw_modules_pop__, #__aw_sovereign_banner__, #__aw_astro_bar__, #__aw_detail_card__, #__aw_codex_modal__').forEach(el => el.remove());
+        par.querySelectorAll('#__aw_badges__, #__aw_toolbar__, #__aw_settings_pop__, #__aw_modules_pop__, #__aw_sovereign_banner__, #__aw_astro_bar__, #__aw_detail_card__, #__aw_codex_modal__, #__aw_subreg_pop__, #__aw_hud_edit_bar__').forEach(el => el.remove());
       }
       if (canvas.classList) {
         canvas.classList.remove('aw-markers-locked');
@@ -15334,6 +16097,8 @@ function createMapUiController(host, options) {
     UI.astroBar = null;
     UI.detailCard = null;
     UI.codexModal = null;
+    UI.subRegPop = null;
+    UI.hudEditBar = null;
     UI.refEls = [];
     UI.badgeMap = {};
     UI.veilMap = {};
@@ -15464,7 +16229,7 @@ const SEED_KEY = 'astaria_weather_seed';
 const ETERNAL_MODE_KEY = 'astaria_weather_eternal_mode';
 const AUTO_RELOAD_VER_KEY = '__astaria_weather_auto_reloaded_ver__';
 const CDN_CFG_KEY = '__astaria_weather_cdn_cfg__';
-const SCRIPT_VERSION = '1.4.3';
+const SCRIPT_VERSION = '1.5.0';
 const DEFAULT_CDN_REPO = 'danxiaoniao-glitch/danhuang-astaria-weather';
 const JSDELIVR_HOSTS = ['cdn.jsdelivr.net', 'testingcf.jsdelivr.net'];
 const EXTENDED_JSDELIVR_HOSTS = ['testingcf.jsdelivr.net', 'fastly.jsdelivr.net', 'gcore.jsdelivr.net', 'cdn.jsdelivr.net'];
@@ -16238,10 +17003,39 @@ function bootAstariaWeather(host) {
         await syncLatest(false);
         return next;
       },
-      getTokenStats: (modeOverride, bracketOverride, briefOverride) => getRealismTokenStats(STATE.lastSnapshot, {
+      getSubRegionBrief: () => loadSubRegionBrief(h),
+      setSubRegionBrief: async (on) => {
+        const next = saveSubRegionBrief(h, on);
+        await syncLatest(false);
+        return next;
+      },
+      getRegionSubRegions: (rid, snapRef) => {
+        const s = snapRef || STATE.lastSnapshot;
+        if (!s) return [];
+        const pins = loadChasePins(h);
+        const chasedSet = new Set(s.chasedNames || []);
+        (pins.items || []).forEach(p => {
+          if (p && p.name && (p.regionId === '__all__' || p.regionId === rid)) chasedSet.add(p.name);
+        });
+        return computeRegionSubRegions(rid, {
+          seed: s.seed || getOrCreateSeed(),
+          time: s.time,
+          eternalNight: s.eternalNight,
+          disasters: s.disasters,
+          loreCatalog: STATE.catalog,
+          chasedSet,
+          blacklistSet: new Set(loadBlacklist(h)),
+          mutedSet: new Set(loadMutedPool(h)),
+          locInfo: s.location,
+          regBias: s.location && s.location.regionId === rid ? s.effectiveMageBias : null,
+          globalNames: (s.globalPhenomena || []).map(g => g.name)
+        });
+      },
+      getTokenStats: (modeOverride, bracketOverride, briefOverride, subBriefOverride) => getRealismTokenStats(STATE.lastSnapshot, {
         realismMode: modeOverride || loadRealismMode(h),
         bracketPair: bracketOverride || loadWeatherBracket(h),
-        continentBrief: typeof briefOverride === 'boolean' ? briefOverride : loadContinentBrief(h)
+        continentBrief: typeof briefOverride === 'boolean' ? briefOverride : loadContinentBrief(h),
+        subRegionBrief: typeof subBriefOverride === 'boolean' ? subBriefOverride : loadSubRegionBrief(h)
       }),
       onModulePrefsChanged: () => {
         if (STATE.textFloatCtrl) STATE.textFloatCtrl.refresh();

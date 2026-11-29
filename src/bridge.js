@@ -14,6 +14,7 @@ const VAR_MEMO_SHARE = 'astaria_weather_memo_share';
 const REALISM_MODE_KEY = '__astaria_weather_realism_mode__';
 const WEATHER_BRACKET_KEY = '__astaria_weather_bracket__';
 const CONTINENT_BRIEF_KEY = '__astaria_weather_continent_brief__';
+const SUBREGION_BRIEF_KEY = '__astaria_weather_subregion_brief__';
 
 const REALISM_RULE_ATMOSPHERE = '天象规则(氛围感): 仅作氛围与非战斗互动，严禁借天象擅改战斗协议数值或造必死绝境。';
 const REALISM_RULE_BETA = '天象规则(最真实演算·测试版): 须真实演算天象与极端气象对剧情、状态、探索及战斗的实质影响（雷雨触电、冰雹/风暴伤与遮蔽视野、烈风致漂流物/探索机遇、极寒暑耗体等）；危局可致真实伤亡或逆转，须因果自洽公正，禁无端秒杀。';
@@ -88,6 +89,24 @@ function saveContinentBrief(host, enabled) {
   return next;
 }
 
+function loadSubRegionBrief(host) {
+  try {
+    const st = getBridgeStorage(host);
+    const v = st && st.getItem(SUBREGION_BRIEF_KEY);
+    if (v === '0' || v === 'false') return false;
+  } catch (e) { /* ignore */ }
+  return true;
+}
+
+function saveSubRegionBrief(host, enabled) {
+  const next = enabled !== false;
+  try {
+    const st = getBridgeStorage(host);
+    if (st && typeof st.setItem === 'function') st.setItem(SUBREGION_BRIEF_KEY, next ? '1' : '0');
+  } catch (e) { /* ignore */ }
+  return next;
+}
+
 function estimateTextTokens(text) {
   const s = String(text || '');
   if (!s) return 0;
@@ -142,7 +161,8 @@ function buildPromptText(snapshot, extraOpts) {
   lines.push('<weather_current>');
   lines.push('[系统接管声明] 依本栏与 <weather_lore> 描写，严禁推翻重抽。');
   lines.push(`时间: ${t.era}纪元${t.year}年-${t.month}月-${t.day}日(${t.season}·${t.monthName}) ${t.weekday} ${String(t.hour).padStart(2, '0')}:${String(t.minute).padStart(2, '0')} [${t.periodLabel}]${t.festival ? `·${t.festival}` : ''}`);
-  lines.push(`气象区: ${reg.name}${loc.isOutdoor ? '' : '(室内)'}`);
+  const subName = (snapshot.currentSubRegion && snapshot.currentSubRegion.name) || (loc.subRegion && loc.subRegion.name) || '';
+  lines.push(`气象区: ${reg.name}${subName ? ` · ${subName}` : ''}${loc.isOutdoor ? '' : '(室内)'}`);
 
   if (loc.sanctuary) {
     lines.push(`结界: 【${loc.sanctuary.name}】庇护(${loc.sanctuary.desc}；城外:${reg.base.label})`);
@@ -205,6 +225,22 @@ function buildPromptText(snapshot, extraOpts) {
   }
   if (astroNotes.length) {
     lines.push(`星穹节点: ${astroNotes.join('；')}`);
+  }
+
+  // Compact 1-line summary of the player's current macro-region sub-regions (enabled by default; controllable in settings)
+  const includeSubBrief = !extraOpts || extraOpts.subRegionBrief !== false;
+  const subList = Array.isArray(reg.subRegions) ? reg.subRegions : [];
+  if (includeSubBrief && subList.length > 1) {
+    const curSubId = (snapshot.currentSubRegion && snapshot.currentSubRegion.id) || (loc && loc.subRegionId) || '';
+    const subParts = subList
+      .filter(sr => sr && sr.id !== curSubId)
+      .map(sr => {
+        const sp = sr.special && sr.special.kind !== 'mana' && !sr.special.isGlobalBanner ? `(${sr.special.name})` : '';
+        return `${sr.name}:${sr.base ? sr.base.label : ''}${sp}`;
+      });
+    if (subParts.length) {
+      lines.push(`本区各子区实况:${subParts.join('|')}`);
+    }
   }
 
   // Compact 1-line summary of the other 14 regions' current weather (can be toggled off to save ~180 chars)
@@ -308,6 +344,13 @@ function buildCompactSnapshot(snapshot) {
       candidates: (r.candidates || []).slice(0, 20),
       hasDisaster: r.hasDisaster,
       droughtWarn: r.droughtWarn,
+      subRegions: Array.isArray(r.subRegions) ? r.subRegions.map(sr => ({
+        id: sr.id,
+        name: sr.name,
+        base: sr.base,
+        special: sr.special ? { kind: sr.special.kind, name: sr.special.name, summary: sr.special.summary, isGlobalBanner: Boolean(sr.special.isGlobalBanner) } : null,
+        isHere: Boolean(sr.isHere)
+      })) : undefined,
       todayPeriods: r.todayPeriods,
       forecast: r.forecast
     };
@@ -321,6 +364,7 @@ function buildCompactSnapshot(snapshot) {
       raw: snapshot.location.raw,
       regionId: snapshot.location.regionId,
       regionName: snapshot.location.region.name,
+      subRegionId: snapshot.location.subRegionId || '',
       sanctuary: snapshot.location.sanctuary ? {
         name: snapshot.location.sanctuary.name,
         desc: snapshot.location.sanctuary.desc
@@ -331,6 +375,7 @@ function buildCompactSnapshot(snapshot) {
     },
     disasters: snapshot.disasters,
     eternalNight: snapshot.eternalNight,
+    globalPhenomena: Array.isArray(snapshot.globalPhenomena) ? snapshot.globalPhenomena.map(g => ({ name: g.name, kind: g.kind, icon: g.icon, summary: g.summary, tagLabel: g.tagLabel })) : [],
     ascension: snapshot.ascension || { active: false },
     isWeatherMage: Boolean(snapshot.isWeatherMage),
     hasMageBias: Boolean(snapshot.hasMageBias),
@@ -355,7 +400,8 @@ function saveWeatherToChat(host, msgId, snapshot) {
   const realismMode = loadRealismMode(h);
   const bracketPair = loadWeatherBracket(h);
   const continentBrief = loadContinentBrief(h);
-  const promptText = buildPromptText(snapshot, { memoShare, realismMode, bracketPair, continentBrief });
+  const subRegionBrief = loadSubRegionBrief(h);
+  const promptText = buildPromptText(snapshot, { memoShare, realismMode, bracketPair, continentBrief, subRegionBrief });
   let chatVars = {};
   try { chatVars = h.getVariables({ type: 'chat' }) || {}; } catch (e) { chatVars = {}; }
 
@@ -1908,6 +1954,8 @@ module.exports = {
   saveWeatherBracket,
   loadContinentBrief,
   saveContinentBrief,
+  loadSubRegionBrief,
+  saveSubRegionBrief,
   estimateTextTokens,
   getRealismTokenStats,
   ensureWeatherBridgeWorldbook

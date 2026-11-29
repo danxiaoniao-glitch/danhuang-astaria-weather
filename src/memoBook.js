@@ -31,7 +31,7 @@ const {
   clearMemoShare
 } = require('./bridge');
 
-const MB_STYLE_VER = '1.3.11';
+const MB_STYLE_VER = '1.3.12';
 const MB_THEME_CACHE_KEY = '__astaria_weather_theme_cache__';
 const MB_PREFS_KEY = '__astaria_weather_mb_prefs__';
 const MB_TOAST_POS_KEY = '__astaria_weather_mb_toast_pos__';
@@ -248,32 +248,24 @@ function ensureMemoBookStyles(doc) {
   st.id = '__astaria_memo_book_css__';
   if (typeof st.setAttribute === 'function') st.setAttribute('data-aw-mb-ver', MB_STYLE_VER);
   st.textContent = `
-    .aw-chat-memo-btn {
-      position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 3px;
-      padding: 4px 7px; border-radius: 6px; cursor: pointer;
-      background: transparent; border: 1px solid transparent;
+    .aw-ext-memo-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 6px 10px; border-radius: 6px; cursor: pointer;
       color: var(--SmartThemeBodyColor, var(--theme-text-primary, inherit));
-      font-size: 13px; line-height: 1; opacity: 0.78;
-      transition: opacity 0.16s ease, background 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+      font-size: 13px; line-height: 1.35;
+      transition: background 0.16s ease, color 0.16s ease;
     }
-    .aw-chat-memo-btn:hover {
-      opacity: 1;
+    .aw-ext-memo-item:hover {
       background: color-mix(in srgb, var(--theme-primary-bg, #967238) 14%, transparent);
     }
-    .aw-chat-memo-btn--purple {
-      opacity: 1;
-      border-color: rgba(139, 92, 246, 0.72);
-      background: color-mix(in srgb, #8b5cf6 16%, transparent);
-      color: #7c3aed;
-      box-shadow: 0 0 8px rgba(139, 92, 246, 0.28);
+    .aw-ext-memo-tag {
+      font-size: 11px; padding: 1px 7px; border-radius: 999px;
+      border: 1px solid rgba(214, 158, 62, 0.72);
+      color: #b77718; font-weight: 700;
     }
-    .aw-chat-memo-btn--armed {
-      opacity: 1;
-      border-color: rgba(214, 158, 62, 0.88);
-      background: color-mix(in srgb, #d49635 20%, transparent);
-      color: #b77718;
-      font-weight: 700;
-      box-shadow: 0 0 0 1px rgba(212, 150, 53, 0.25);
+    .aw-ext-memo-tag--new {
+      border-color: rgba(139, 92, 246, 0.72);
+      color: #7c3aed;
     }
     #__aw_memo_toast__ {
       position: fixed; bottom: 72px; right: 18px; z-index: 99986;
@@ -1192,31 +1184,6 @@ function createMemoBookController(host, options) {
     return { st, texCls: `aw-mb-tex--${t.id}`, styleAttr: vars.join(';') };
   }
 
-  function renderChatNotebookSvg(state) {
-    // state: 'armed' (gold share) | 'purple' (active celestial peeking-paper glow) | 'idle'
-    if (state === 'armed') {
-      return '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true">' +
-        '<rect x="5" y="4" width="14" height="17" rx="2.5" fill="#d97706" stroke="#fde68a" stroke-width="1.4"/>' +
-        '<path d="M8 4v17" stroke="#fef3c7" stroke-width="1.3"/>' +
-        '<rect x="10.5" y="7.5" width="5.5" height="2" rx="1" fill="#fffbeb"/>' +
-        '<path d="M18.5 3.5l1 2.2 2.2 1-2.2 1-1 2.2-1-2.2-2.2-1 2.2-1z" fill="#fbbf24"/>' +
-        '</svg>';
-    }
-    if (state === 'purple') {
-      return '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true">' +
-        '<path d="M9.5 4.2l4.8-2.1 2.6 3.5H9.5z" fill="#f5f3ff" stroke="#c4b5fd" stroke-width="1"/>' +
-        '<rect x="5" y="4.8" width="14" height="16.4" rx="2.4" fill="#7c3aed" stroke="#c4b5fd" stroke-width="1.3"/>' +
-        '<path d="M8.2 4.8v16.4" stroke="#ddd6fe" stroke-width="1.3"/>' +
-        '<rect x="10.8" y="8.2" width="5.4" height="2.2" rx="1" fill="#f5f3ff"/>' +
-        '</svg>';
-    }
-    return '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true">' +
-      '<rect x="5.5" y="4" width="13" height="16.5" rx="2.2" stroke="currentColor" stroke-width="1.7"/>' +
-      '<path d="M8.5 4v16.5" stroke="currentColor" stroke-width="1.4"/>' +
-      '<path d="M11 8.5h4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>' +
-      '</svg>';
-  }
-
   function syncChatBarShareBadge(btn) {
     if (!btn) return;
     const active = loadMemoShare(host);
@@ -1224,51 +1191,65 @@ function createMemoBookController(host, options) {
     const purple = !armed && Boolean(MB.hasPurpleGlow);
     const st = armed ? 'armed' : (purple ? 'purple' : 'idle');
     const cls = armed
-      ? 'aw-chat-memo-btn aw-chat-memo-btn--armed interactable'
-      : (purple ? 'aw-chat-memo-btn aw-chat-memo-btn--purple interactable' : 'aw-chat-memo-btn interactable');
+      ? 'list-group-item flex-container flexGap5 interactable aw-ext-memo-item aw-ext-memo-item--armed'
+      : (purple ? 'list-group-item flex-container flexGap5 interactable aw-ext-memo-item aw-ext-memo-item--purple' : 'list-group-item flex-container flexGap5 interactable aw-ext-memo-item');
     if (typeof btn.setAttribute === 'function') {
       btn.setAttribute('class', cls);
       btn.setAttribute('data-aw-state', st);
       btn.setAttribute(
         'title',
         armed
-          ? `✓ 已启用下轮递送手账：「${active.name}」（${active.mode === 'image' ? '快照+文字' : '纯文字'}），点此打开查看或取消启用`
+          ? `已启用下轮递送手账：「${active.name}」（${active.mode === 'image' ? '快照+文字' : '纯文字'}），点此打开查看或取消启用`
           : (purple
-            ? '✦ 本轮天象已显露（可点击打开手札本拾取新纸页或写下此刻 · 手动决定是否记入）'
-            : '打开阿斯塔利亚天象日记本（记录旅途天象与同伴记忆 · 零Token · 支持跨存档同步）')
+            ? '本轮天象已显露（可点击打开手札本拾取新纸页或写下此刻）'
+            : '打开阿斯塔利亚天象手账本（记录旅途天象与同伴记忆 · 零Token）')
       );
     }
-    btn.innerHTML = renderChatNotebookSvg(st);
+    const tagHtml = armed
+      ? '<span class="aw-ext-memo-tag">待递送</span>'
+      : (purple ? '<span class="aw-ext-memo-tag aw-ext-memo-tag--new">新纸页</span>' : '');
+    btn.innerHTML = `<span>天象手账本</span>${tagHtml}`;
   }
 
   function ensureChatBarBtn() {
     const doc = MB.doc;
     if (!doc) return;
+    const extMenu = doc.querySelector ? doc.querySelector('#extensionsMenu') : null;
     let btn = MB.chatBtn && MB.chatBtn.isConnected ? MB.chatBtn : doc.getElementById('__aw_chat_memo_btn__');
-    if (!isEnabled()) {
+    // Always remove legacy leftSendForm / rightSendForm button so mobile muscle memory stays clean
+    if (btn && extMenu && btn.parentElement && btn.parentElement !== extMenu) {
+      try { if (typeof btn.remove === 'function') btn.remove(); } catch (e) { /* ignore */ }
+      btn = null;
+      MB.chatBtn = null;
+    }
+    if (!isEnabled() || !extMenu) {
       if (btn && btn.style) btn.style.display = 'none';
       return;
     }
     if (!btn) {
-      const anchor = (doc.querySelector && (doc.querySelector('#leftSendForm') || doc.querySelector('#rightSendForm') || doc.querySelector('#top-settings-holder'))) || null;
-      if (!anchor) return;
-      btn = doc.createElement('button');
-      btn.type = 'button';
+      btn = doc.createElement('div');
       btn.id = '__aw_chat_memo_btn__';
-      btn.setAttribute('data-aw-ignore', '1');
+      if (typeof btn.setAttribute === 'function') {
+        btn.setAttribute('role', 'button');
+        btn.setAttribute('tabindex', '0');
+        btn.setAttribute('data-aw-ignore', '1');
+      }
       btn.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
+        try {
+          if (extMenu.style) extMenu.style.display = 'none';
+          const wandBtn = doc.querySelector && doc.querySelector('#extensionsMenuButton');
+          if (wandBtn && wandBtn.classList && wandBtn.classList.contains('active') && typeof wandBtn.click === 'function') {
+            wandBtn.click();
+          }
+        } catch (e) { /* ignore */ }
         const active = loadMemoShare(host);
         openBook(active && active.active && active.name ? active.name : '');
       };
-      if (anchor.id === 'rightSendForm' && anchor.firstChild && typeof anchor.insertBefore === 'function') {
-        anchor.insertBefore(btn, anchor.firstChild);
-      } else {
-        anchor.appendChild(btn);
-      }
+      extMenu.appendChild(btn);
     }
     syncChatBarShareBadge(btn);
-    btn.style.display = 'inline-flex';
+    if (btn.style) btn.style.display = 'flex';
     MB.chatBtn = btn;
   }
 

@@ -4,11 +4,11 @@ const path = require('path');
 const vm = require('vm');
 
 const { parseWorldTime, addDays, getCelestialState } = require('../src/calendar');
-const { REGIONS, mapDisasterToRegions, resolveLocation } = require('../src/regions');
+const { REGIONS, mapDisasterToRegions, resolveLocation, getSubRegionsForRegion } = require('../src/regions');
 const { parseLoreEntries, findBracketedLoreTerms, parseBracketPair } = require('../src/loreScanner');
-const { computeWorldWeather, matchEntryCondition, detectEternalNight, extractChasedPhenomena, extractAscensionState, detectWeatherMageAffinity, parseNarrativeWeatherSync, evaluateEntryRadar } = require('../src/engine');
+const { computeWorldWeather, computeRegionSubRegions, matchEntryCondition, detectEternalNight, extractChasedPhenomena, extractAscensionState, detectWeatherMageAffinity, parseNarrativeWeatherSync, evaluateEntryRadar } = require('../src/engine');
 const { buildTavernWorldbookEntry } = require('../src/devEditor');
-const { buildPromptText, loadCodex, recordCodexFromSnapshot, loadMemoBook, exportMemoDiaryText, importMemoDiaryText, toggleMemoPin, renameMemoGroup, upsertMemoSticker, removeMemoSticker, tearMemoPage, claimInboxPaper, dismissInboxPaper, clearInboxPapers, applyMemoCodexSync, loadFavoriteMemes, addFavoriteMeme, removeFavoriteMeme, listMemoVaultSnapshots, saveMemoVaultSnapshot, loadMemoShare, setMemoShare, clearMemoShare, toggleChasePin, loadBlacklist, toggleBlacklist, clearBlacklist, loadMutedPool, toggleMutedPool, clearMutedPool, loadPoolPolicy, savePoolPolicy, loadRealismMode, saveRealismMode, loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief, getRealismTokenStats } = require('../src/bridge');
+const { buildPromptText, loadCodex, recordCodexFromSnapshot, loadMemoBook, exportMemoDiaryText, importMemoDiaryText, toggleMemoPin, renameMemoGroup, upsertMemoSticker, removeMemoSticker, tearMemoPage, claimInboxPaper, dismissInboxPaper, clearInboxPapers, applyMemoCodexSync, loadFavoriteMemes, addFavoriteMeme, removeFavoriteMeme, listMemoVaultSnapshots, saveMemoVaultSnapshot, loadMemoShare, setMemoShare, clearMemoShare, toggleChasePin, loadBlacklist, toggleBlacklist, clearBlacklist, loadMutedPool, toggleMutedPool, clearMutedPool, loadPoolPolicy, savePoolPolicy, loadRealismMode, saveRealismMode, loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief, loadSubRegionBrief, saveSubRegionBrief, getRealismTokenStats } = require('../src/bridge');
 const { createTextFloatController } = require('../src/textFloat');
 const { createMemoBookController, MB_FONTS, MB_TEXTURES, MB_RULINGS, MB_STICKER_PACKS } = require('../src/memoBook');
 const { createMapUiController } = require('../src/ui');
@@ -1545,7 +1545,7 @@ test('Auto-reload triggers once 5s after first enabling script (naming 蛋黄鸟
     setTimeout(() => {
       try {
         assert.strictEqual(reloadCount, 1, 'Triggers reload once after countdown completes');
-        assert.strictEqual(ls.getItem('__astaria_weather_auto_reloaded_ver__'), '1.4.3', 'Persists version flag before reload');
+        assert.strictEqual(ls.getItem('__astaria_weather_auto_reloaded_ver__'), '1.5.0', 'Persists version flag before reload');
         const res2 = scheduleInitialAutoReload(mockHost, { seconds: 5, stepMs: 12 });
         assert.strictEqual(res2.scheduled, false);
         assert.strictEqual(res2.reason, 'already_reloaded', 'Subsequent boot after reload never loops');
@@ -1861,7 +1861,9 @@ test('Travelogue Open Book records year, flips spreads, zero-token & preserves n
   mbDoc.head = mkMbEl('head', mbDoc);
   mbDoc.body = mkMbEl('body', mbDoc);
   const leftSend = mkMbEl('div', mbDoc); leftSend.setAttribute('id', 'leftSendForm');
+  const extMenu = mkMbEl('div', mbDoc); extMenu.setAttribute('id', 'extensionsMenu');
   mbDoc.body.appendChild(leftSend);
+  mbDoc.body.appendChild(extMenu);
   mbDoc.documentElement.appendChild(mbDoc.head);
   mbDoc.documentElement.appendChild(mbDoc.body);
 
@@ -1898,8 +1900,9 @@ test('Travelogue Open Book records year, flips spreads, zero-token & preserves n
     'Book CSS enforces !important borderless dashed lines, 3-layer desk/jacket/spread hierarchy & soft backdrop'
   );
 
-  const chatBtn = leftSend.querySelector('#__aw_chat_memo_btn__');
-  assert.ok(chatBtn && chatBtn.style.display === 'inline-flex', 'Memo button mounts natively inside #leftSendForm without floating ball');
+  const chatBtn = extMenu.querySelector('#__aw_chat_memo_btn__');
+  assert.ok(!leftSend.querySelector('#__aw_chat_memo_btn__'), 'Does NOT mount MemoBook button onto #leftSendForm (preserves mobile muscle memory)');
+  assert.ok(chatBtn && chatBtn.style.display === 'flex' && chatBtn.innerHTML.includes('天象手账本'), 'Plain-text 天象手账本 entry mounts inside #extensionsMenu without emojis');
   chatBtn.onclick({ stopPropagation() {} });
   const modal = mbDoc.getElementById('__aw_memo_book__');
   assert.ok(modal && modal.style.display === 'flex' && modal.innerHTML.includes('aw-mb-spread') && modal.innerHTML.includes('复兴纪元488年'), 'Open Book spread displays frontispiece + first entry with Year stamp');
@@ -1929,7 +1932,7 @@ test('Travelogue Open Book records year, flips spreads, zero-token & preserves n
   assert.strictEqual(modal.style.display, 'none', 'Disabling module closes book cleanly');
   memoEnabled = true;
   mbCtrl.refresh();
-  assert.strictEqual(chatBtn.style.display, 'inline-flex', 'Re-enabling restores button');
+  assert.strictEqual(chatBtn.style.display, 'flex', 'Re-enabling restores magic-wand menu entry');
   chatBtn.onclick({ stopPropagation() {} });
   const savedMemo = loadMemoBook(host);
   assert.ok(savedMemo.entries['夜之眼'].note.includes('今晚抬头看见苍白眼眸，风很轻。'), 'Disabling and re-enabling module NEVER loses diary notes');
@@ -2389,9 +2392,9 @@ test('Travelogue Page Handoff to Story Characters (Text silent injection + Canva
     doc.documentElement = mkEl('html', doc);
     doc.head = mkEl('head', doc);
     doc.body = mkEl('body', doc);
-    const leftSend = mkEl('div', doc); leftSend.setAttribute('id', 'leftSendForm');
+    const extMenu = mkEl('div', doc); extMenu.setAttribute('id', 'extensionsMenu');
     const fileInp = mkEl('input', doc); fileInp.setAttribute('id', 'file_form_input');
-    doc.body.appendChild(leftSend);
+    doc.body.appendChild(extMenu);
     doc.body.appendChild(fileInp);
     doc.documentElement.appendChild(doc.head);
     doc.documentElement.appendChild(doc.body);
@@ -2439,8 +2442,8 @@ test('Travelogue Page Handoff to Story Characters (Text silent injection + Canva
   assert.strictEqual(toastEl.style.display, 'none', 'Clicking X hides floating reminder window');
   assert.ok(loadMemoShare(host) && loadMemoShare(host).active === true, 'Closing reminder with X does NOT disarm active share');
   const chatBtnEl = mockDocs.doc.getElementById('__aw_chat_memo_btn__');
-  assert.strictEqual(chatBtnEl.getAttribute('data-aw-state'), 'armed', 'Chat button keeps armed state even when floating box is closed');
-  assert.ok(chatBtnEl.classList.contains('aw-chat-memo-btn--armed'), 'Chat button carries gold armed CSS class');
+  assert.strictEqual(chatBtnEl.getAttribute('data-aw-state'), 'armed', 'Extension menu entry keeps armed state even when floating box is closed');
+  assert.ok(chatBtnEl.classList.contains('aw-ext-memo-item--armed'), 'Extension menu entry carries armed CSS class');
 
   // Clicking 取消启用 inside book disarms cleanly & removes chat badge
   modal.querySelector('[data-aw-mb-sharecancel="不落黄昏"]').onclick({ stopPropagation() {} });
@@ -2671,8 +2674,8 @@ test('v1.3.2: Repeat-Trigger Paper Inbox, Tear Page, ??? Cross-Save Direct Trigg
   const doc = { createElement(t) { return mkEl(t, doc); }, getElementById(id) { return this.documentElement.querySelector('#' + id); }, querySelector(s) { return this.documentElement.querySelector(s); }, querySelectorAll(s) { return this.documentElement.querySelectorAll(s); } };
   doc.defaultView = { innerWidth: 1024, innerHeight: 768 };
   doc.documentElement = mkEl('html', doc); doc.head = mkEl('head', doc); doc.body = mkEl('body', doc);
-  const leftSend = mkEl('div', doc); leftSend.setAttribute('id', 'leftSendForm');
-  doc.body.appendChild(leftSend); doc.documentElement.appendChild(doc.head); doc.documentElement.appendChild(doc.body);
+  const extMenu = mkEl('div', doc); extMenu.setAttribute('id', 'extensionsMenu');
+  doc.body.appendChild(extMenu); doc.documentElement.appendChild(doc.head); doc.documentElement.appendChild(doc.body);
 
   const ctrl = createMemoBookController(Object.assign({ document: doc }, newHost), {
     getCatalog: () => cat,
@@ -3048,8 +3051,8 @@ test('v1.3.3: Phenomenon Blacklist (4% Low-Weight + Keep Codex), Sticker zIndex 
   const mobDoc = { createElement: t => mkEl(t, mobDoc), getElementById(id) { return this.documentElement.querySelector('#' + id); }, querySelector(s) { return this.documentElement.querySelector(s); }, querySelectorAll(s) { return this.documentElement.querySelectorAll(s); } };
   mobDoc.defaultView = { innerWidth: 390, innerHeight: 844 };
   mobDoc.documentElement = mkEl('html', mobDoc); mobDoc.head = mkEl('head', mobDoc); mobDoc.body = mkEl('body', mobDoc);
-  const leftSend = mkEl('div', mobDoc); leftSend.setAttribute('id', 'leftSendForm');
-  mobDoc.body.appendChild(leftSend); mobDoc.documentElement.appendChild(mobDoc.head); mobDoc.documentElement.appendChild(mobDoc.body);
+  const extMenu = mkEl('div', mobDoc); extMenu.setAttribute('id', 'extensionsMenu');
+  mobDoc.body.appendChild(extMenu); mobDoc.documentElement.appendChild(mobDoc.head); mobDoc.documentElement.appendChild(mobDoc.body);
 
   const mbCtrl = createMemoBookController(Object.assign({ document: mobDoc }, host), {
     getCatalog: () => cat,
@@ -3131,7 +3134,7 @@ test('v1.3.3: Astaria Weather Radar (Dynamic 3D Axes Math, Actionable Tips & Pro
 
   const hotRadar = evaluateEntryRadar(hotWind, warmSnap);
   assert.ok(hotRadar.tips.some(t => t.includes('地理门槛')), 'Actionable tips explicitly diagnose region travel requirement');
-  assert.ok(!hotRadar.tips.join('\n').includes('干热风') && hotRadar.tips.some(t => t.includes('设本天象为寻象追寻')), 'Radar tips NEVER leak secret entry name on locked ??? entries');
+  assert.ok(!hotRadar.tips.join('\n').includes('干热风') && hotRadar.tips.some(t => t.includes('在图鉴顶部点击「提高权重」')), 'Radar tips NEVER leak secret entry name on locked ??? entries');
 
   // Verify Progressive Disclosure inside Codex UI (collapsed compact bar -> click -> expanded 3D SVG radar)
   function mkEl(tag, dRef) {
@@ -3223,7 +3226,7 @@ test('v1.3.3: Astaria Weather Radar (Dynamic 3D Axes Math, Actionable Tips & Pro
     mc.destroy();
     return { txt, ver };
   })();
-  assert.strictEqual(mbCssNode.ver, '1.3.11', 'Bumps MB_STYLE_VER so open browser tabs refresh mobile drag & viewport CSS');
+  assert.strictEqual(mbCssNode.ver, '1.3.12', 'Bumps MB_STYLE_VER so open browser tabs refresh extensionsMenu & mobile drag CSS');
   assert.ok(!mbCssNode.txt.includes('filter: drop-shadow') && !mbCssNode.txt.includes('box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16)') && mbCssNode.txt.includes('touch-action: none') && mbCssNode.txt.includes('100dvh') && mbCssNode.txt.includes('max-height: min(72vh, 460px)') && mbCssNode.txt.includes('#__aw_mb_drag_proxy__'), 'Removes soft card box-shadow on PNG stickers, enforces opaque drag proxy & mobile 100dvh guard');
 
   // Verify v1.4.2 MemoBook bottom ribbon drag, position persistence, double-click reset & mobile top-clipping auto-clamp
@@ -3405,8 +3408,8 @@ test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Pu
   }
   const evDoc = { createElement: t => mkEl3(t, evDoc), getElementById(id) { return this.documentElement.querySelector('#' + id); }, querySelector(s) { return this.documentElement.querySelector(s); }, querySelectorAll(s) { return this.documentElement.querySelectorAll(s); }, defaultView: { innerWidth: 1200, innerHeight: 800 } };
   evDoc.documentElement = mkEl3('html', evDoc); evDoc.head = mkEl3('head', evDoc); evDoc.body = mkEl3('body', evDoc);
-  const leftSend = mkEl3('div', evDoc); leftSend.setAttribute('id', 'leftSendForm');
-  evDoc.body.appendChild(leftSend); evDoc.documentElement.appendChild(evDoc.head); evDoc.documentElement.appendChild(evDoc.body);
+  const extMenu = mkEl3('div', evDoc); extMenu.setAttribute('id', 'extensionsMenu');
+  evDoc.body.appendChild(extMenu); evDoc.documentElement.appendChild(evDoc.head); evDoc.documentElement.appendChild(evDoc.body);
 
   const listeners = {};
   const chatMsgs = [
@@ -3414,7 +3417,7 @@ test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Pu
     { is_user: false, message: '『不落黄昏』正笼罩天际。' }
   ];
   const evChatVars = {};
-  const evLs = { _m: { '__astaria_weather_auto_reloaded_ver__': '1.4.3' }, getItem(k) { return this._m[k] || null; }, setItem(k, v) { this._m[k] = String(v); }, removeItem(k) { delete this._m[k]; } };
+  const evLs = { _m: { '__astaria_weather_auto_reloaded_ver__': '1.5.0' }, getItem(k) { return this._m[k] || null; }, setItem(k, v) { this._m[k] = String(v); }, removeItem(k) { delete this._m[k]; } };
   const evHost = {
     document: evDoc,
     localStorage: evLs,
@@ -3499,8 +3502,8 @@ test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Pu
   const upgLs = { getItem: k => upgStore[k] || null, setItem: (k, v) => { upgStore[k] = String(v); }, removeItem: k => { delete upgStore[k]; } };
   let briefToggledTo = null;
   const upgCtrl = createMapUiController({ document: evDoc, localStorage: upgLs }, {
-    scriptVersion: '1.4.3',
-    getCdnConfig: () => ({ enabled: false, repo: 'danxiaoniao-glitch/danhuang-astaria-weather', targetVersion: '1.4.3' }),
+    scriptVersion: '1.5.0',
+    getCdnConfig: () => ({ enabled: false, repo: 'danxiaoniao-glitch/danhuang-astaria-weather', targetVersion: '1.5.0' }),
     getRealismMode: () => 'atmosphere',
     getWeatherBracket: () => '『』',
     getContinentBrief: () => loadContinentBrief(bHost),
@@ -3511,12 +3514,12 @@ test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Pu
   upgCtrl.UI.modulesPop = mkEl3('div', evDoc);
   upgCtrl.UI.modulesOpen = true;
   upgCtrl.renderModulesPop(true);
-  assert.ok(upgCtrl.UI.modulesPop.innerHTML.includes('运行 v1.4.3') && upgCtrl.UI.modulesPop.innerHTML.includes('尊位冠冕横幅') && upgCtrl.UI.modulesPop.innerHTML.includes('鸽子乐园') && upgCtrl.UI.modulesPop.innerHTML.includes('附带全大陆14区简况') && upgCtrl.UI.modulesPop.innerHTML.includes('data-aw-resize="modules"') && upgCtrl.UI.modulesPop.innerHTML.includes('aw-mod-details'), 'Cloud updater displays live running v1.4.3 header, sovereign toggle, 鸽子乐园 guidance, resize grip & collapsible details');
+  assert.ok(upgCtrl.UI.modulesPop.innerHTML.includes('运行 v1.5.0') && upgCtrl.UI.modulesPop.innerHTML.includes('尊位冠冕横幅') && upgCtrl.UI.modulesPop.innerHTML.includes('鸽子乐园') && upgCtrl.UI.modulesPop.innerHTML.includes('附带全大陆14区简况') && upgCtrl.UI.modulesPop.innerHTML.includes('附带本大区子区实况') && upgCtrl.UI.modulesPop.innerHTML.includes('data-aw-resize="modules"') && upgCtrl.UI.modulesPop.innerHTML.includes('aw-mod-details'), 'Cloud updater displays live running v1.5.0 header, sovereign toggle, subRegion brief toggle, 鸽子乐园 guidance, resize grip & collapsible details');
   upgCtrl.UI.modulesPop.querySelector('[data-aw-cbrief]').onclick({ stopPropagation() {} });
   assert.strictEqual(briefToggledTo, true, 'Clicking 14-region brief toggle switches it back on');
   upgCtrl.UI.modulesPop.querySelector('[data-aw-open-changelog]').onclick({ stopPropagation() {} });
   const clUpd = evDoc.getElementById('__aw_changelog_modal__');
-  assert.ok(clUpd && clUpd.innerHTML.includes('v1.4.3') && clUpd.innerHTML.includes('日常Token不足1000') && clUpd.innerHTML.includes('思维链') && clUpd.innerHTML.includes('鸽子乐园'), 'Auto-syncs built-in changelog to v1.4.3 with 1000-token wording');
+  assert.ok(clUpd && clUpd.innerHTML.includes('v1.5.0') && clUpd.innerHTML.includes('日常Token不足1000') && clUpd.innerHTML.includes('思维链') && clUpd.innerHTML.includes('鸽子乐园'), 'Auto-syncs built-in changelog to v1.5.0 with 1000-token wording');
   assert.ok(upgStore['__astaria_weather_changelog_prev__'].includes('v1.3.3 旧缓存公告'), 'Backs up previous cached changelog for restore');
 
   // 6. Verify v1.4.1 Sovereign Banner collapses long 400-char divineTitle by default, expands on click, and hides via × or master toggle
@@ -3633,7 +3636,8 @@ test('v1.4.3: Codex Weight Controls, Tear-Page Deep-Merge Fix, Mobile Album Pick
       _textContent: '',
       appendChild(c) { c.parentElement = this; this.children.push(c); return c; },
       remove() { if (this.parentElement) { this.parentElement.children = this.parentElement.children.filter(x => x !== this); this.parentElement = null; } },
-      setAttribute(k, v) { this._attrs[k] = String(v); if (k === 'id') this.id = String(v); if (k === 'class') this.className = String(v); },
+      setAttribute(k, v) { this._attrs[k] = String(v); if (k === 'id') this.id = String(v); if (k === 'class') { this.className = String(v); this.classList._s = new Set(String(v).split(/\s+/).filter(Boolean)); } },
+      classList: { _s: new Set(), add(c) { this._s.add(c); }, remove(c) { this._s.delete(c); }, contains(c) { return this._s.has(c); } },
       getAttribute(k) { return k === 'id' ? (this.id || null) : (k in this._attrs ? this._attrs[k] : null); },
       hasAttribute(k) { return k === 'id' ? Boolean(this.id) : (k in this._attrs); },
       addEventListener() {},
@@ -3696,7 +3700,8 @@ test('v1.4.3: Codex Weight Controls, Tear-Page Deep-Merge Fix, Mobile Album Pick
   let chaseArg = null;
   let muteArg = null;
   const ui4 = createMapUiController({ document: d4, localStorage: uiLs4 }, {
-    scriptVersion: '1.4.3',
+    scriptVersion: '1.5.0',
+    computeFallback: () => ebbSnap,
     getCatalog: () => globalCat,
     getCodex: () => ({ unlocked: { '流星雨': { firstAt: '1日' } } }),
     getPoolPolicy: () => loadPoolPolicy(muteHost),
@@ -3709,22 +3714,69 @@ test('v1.4.3: Codex Weight Controls, Tear-Page Deep-Merge Fix, Mobile Album Pick
     toggleChasePin: (nm, reg) => { chaseArg = { nm, reg }; return { items: [{ name: nm, regionId: reg }], pinned: true }; }
   });
   ui4.UI.doc = d4;
+  ui4.UI.canvas = mkEl4('div', d4);
   ui4.UI.snapshot = ebbSnap;
   ui4.UI.forecastMode = true;
   ui4.UI.astroBar = mkEl4('div', d4);
   ui4.UI.codexModal = mkEl4('div', d4);
+  ui4.UI.toolbar = mkEl4('div', d4);
+  ui4.UI.subRegPop = mkEl4('div', d4);
+  ui4.UI.hudEditBar = mkEl4('div', d4);
   ui4.openCodexForTerm('流星雨');
   assert.ok(ui4.UI.astroBar.innerHTML.includes('aw-global-stack') && ui4.UI.astroBar.innerHTML.includes('永夜笼罩中') && ui4.UI.astroBar.innerHTML.includes('魔力落潮'), 'Bottom-left astroBar stacks Eternal Night and 魔力落潮 vertically inside aw-global-stack');
-  // Verify all 3 weight controls work inside Codex reader (with __all__ chase target)
+  // Verify all 3 emoji-free weight controls work inside Codex reader (with __all__ chase target)
   const cxModal = ui4.UI.codexModal;
   const cxChaseBtn = cxModal.querySelector('[data-aw-cx-chase]');
   const cxMuteBtn = cxModal.querySelector('[data-aw-cx-mute]');
-  assert.ok(cxChaseBtn && cxModal.querySelector('[data-aw-cx-blk]') && cxMuteBtn, 'Codex renders unified 🎯 提高权重 / ⏬ 降低权重 / 🚫 暂退随机池 buttons');
+  assert.ok(cxChaseBtn && cxModal.querySelector('[data-aw-cx-blk]') && cxMuteBtn, 'Codex renders unified emoji-free 提高权重 / 降低权重 / 暂退随机池 buttons');
+  assert.ok(!cxModal.innerHTML.includes('🎯') && !cxModal.innerHTML.includes('⏬') && !cxModal.innerHTML.includes('🚫'), 'Removes colorful emojis from Codex weight chips and filter labels');
   cxChaseBtn.onclick({ stopPropagation() {} });
   cxMuteBtn.onclick({ stopPropagation() {} });
-  assert.deepStrictEqual(chaseArg, { nm: '流星雨', reg: '__all__' }, 'Codex 🎯 提高权重 applies across all matching regions (__all__)');
-  assert.strictEqual(muteArg, '流星雨', 'Codex 🚫 暂退随机池 toggles entry pause cleanly');
+  assert.deepStrictEqual(chaseArg, { nm: '流星雨', reg: '__all__' }, 'Codex 提高权重 applies across all matching regions (__all__)');
+  assert.strictEqual(muteArg, '流星雨', 'Codex 暂退随机池 toggles entry pause cleanly');
+
+  // Verify v1.5.0 clean emoji-free toolbar, HUD layout editing & sub-region forecast vertical report
+  assert.ok(!ui4.UI.toolbar.innerHTML.includes('📖') && !ui4.UI.toolbar.innerHTML.includes('📓') && !ui4.UI.toolbar.innerHTML.includes('🎛') && ui4.UI.toolbar.innerHTML.includes('子区'), 'Toolbar strips 📖/📓/🎛 emojis and adds clean 子区 vertical report pill');
+  ui4.UI.toolbar.querySelector('[data-aw-act="toggle-subreg"]').onclick({ stopPropagation() {} });
+  assert.ok(ui4.UI.subRegOpen && ui4.UI.subRegPop.innerHTML.includes('子区天气预报') && ui4.UI.subRegPop.innerHTML.includes('帝都辉光台地'), 'Clicking 子区 opens vertical scrollable sub-region weather drawer');
+  ui4.UI.hudEditMode = true;
+  ui4.notifyUpdated();
+  assert.strictEqual(ui4.UI.hudEditBar.style.display, 'flex', 'HUD layout editor bar displays when hudEditMode is enabled');
+  ui4.UI.hudEditBar.querySelector('[data-aw-he-vis="memo"]').onclick({ stopPropagation() {} });
+  assert.strictEqual(ui4.UI.hudToolbarShow.memo, false, 'HUD layout editor toggles individual top toolbar entry visibility');
+  assert.ok(!ui4.UI.toolbar.innerHTML.includes('data-aw-act="open-memo"'), 'Hides top toolbar button cleanly when toggled off in HUD layout editor');
   ui4.destroy();
+});
+
+test('v1.5.0: 15-Region Fine Sub-Regions, WorldBook Sub-Region Filtering & Dynamic Prompt Token Scope', () => {
+  assert.strictEqual(REGIONS.length, 15);
+  assert.ok(REGIONS.every(r => Array.isArray(r.subRegions) && r.subRegions.length >= 2), 'All 15 macro-regions define structured subRegions');
+  const wpLoc = resolveLocation('诺斯加德-白港码头');
+  assert.strictEqual(wpLoc.regionId, 'nosgard');
+  assert.strictEqual(wpLoc.subRegionId, 'nosgard_whiteport', 'resolveLocation detects exact subRegionId within macro-region');
+
+  const subCat = parseLoreEntries([
+    { comment: '[DLC][天气][港雾迷灯]', enabled: true, content: '大区天象-港雾迷灯:\n  适用大区: 诺斯加德\n  适用子区: 白港\n  景象: 白港独有的海雾冷灯。' }
+  ]);
+  assert.deepStrictEqual(subCat.byName['港雾迷灯'].subRegionIds, ['nosgard_whiteport'], 'LoreScanner parses explicit 适用子区 narrowly');
+
+  const subSnap = computeWorldWeather({
+    seed: 'subreg-seed-1',
+    worldTime: '复兴纪元488年-3月-15日-星期一-14:00',
+    worldLocation: '诺斯加德-白港',
+    loreCatalog: subCat
+  });
+  assert.ok(subSnap.currentSubRegion && subSnap.currentSubRegion.id === 'nosgard_whiteport', 'Snapshot resolves currentSubRegion');
+  assert.ok(Array.isArray(subSnap.currentRegion.subRegions) && subSnap.currentRegion.subRegions.length === 4, 'Evaluates all subRegions inside current macro-region');
+  const promptWithSub = buildPromptText(subSnap, { continentBrief: false, subRegionBrief: true });
+  const promptNoSub = buildPromptText(subSnap, { continentBrief: false, subRegionBrief: false });
+  assert.ok(promptWithSub.includes('诺斯加德联盟 · 白港（极北白夜圈）') && promptWithSub.includes('本区各子区实况:'), 'Prompt includes current subRegion header and local sub-regions summary when enabled');
+  assert.ok(!promptNoSub.includes('本区各子区实况:'), 'Sub-region summary omits cleanly when subRegionBrief=false');
+  assert.strictEqual(loadSubRegionBrief({ localStorage: { getItem: () => null } }), true, 'subRegionBrief defaults to enabled');
+  const srTok = {};
+  const srHost = { localStorage: { getItem: k => srTok[k] || null, setItem: (k, v) => { srTok[k] = String(v); } } };
+  saveSubRegionBrief(srHost, false);
+  assert.strictEqual(loadSubRegionBrief(srHost), false, 'Persists subRegionBrief toggle');
 });
 
 runAll();
