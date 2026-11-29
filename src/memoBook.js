@@ -31,7 +31,7 @@ const {
   clearMemoShare
 } = require('./bridge');
 
-const MB_STYLE_VER = '1.3.12';
+const MB_STYLE_VER = '1.3.13';
 const MB_THEME_CACHE_KEY = '__astaria_weather_theme_cache__';
 const MB_PREFS_KEY = '__astaria_weather_mb_prefs__';
 const MB_TOAST_POS_KEY = '__astaria_weather_mb_toast_pos__';
@@ -354,6 +354,9 @@ function ensureMemoBookStyles(doc) {
       box-shadow: 0 14px 36px rgba(0, 0, 0, 0.42);
       transition: opacity 0.14s ease;
     }
+    .aw-mb-float-panel--style {
+      box-sizing: border-box; max-width: calc(100% - 12px);
+    }
     .aw-mb-float-panel--ghost {
       opacity: 0.12 !important;
       transition: none !important;
@@ -384,6 +387,36 @@ function ensureMemoBookStyles(doc) {
     .aw-mb-chip--on {
       border-color: #fde4af; background: rgba(214, 178, 114, 0.32); color: #fffaf0; font-weight: 700;
     }
+    .aw-mb-style-row {
+      display: flex; flex-wrap: nowrap; align-items: center; gap: 5px; min-width: 0;
+      overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin;
+      scrollbar-color: rgba(214, 178, 114, 0.45) transparent;
+      padding: 2px; white-space: nowrap;
+    }
+    .aw-mb-style-row > * { flex: none; }
+    .aw-mb-style-stepper {
+      display: inline-flex; align-items: center; min-height: 26px; border-radius: 7px;
+      border: 1px solid rgba(214, 178, 114, 0.34);
+      background: linear-gradient(180deg, #faedce, #eedaba); color: #503923;
+    }
+    .aw-mb-style-stepper button {
+      flex: none; width: 21px; min-height: 26px; padding: 0; margin: 0; border: 0;
+      border-radius: 6px; background: transparent; color: #705135; cursor: pointer;
+      font: inherit; font-size: 17px; line-height: 1;
+    }
+    .aw-mb-style-stepper button:hover { background: rgba(143, 101, 44, 0.16); }
+    .aw-mb-style-stepper button:focus-visible { outline: 1px solid #8f652c; outline-offset: -2px; }
+    .aw-mb-style-value {
+      min-width: var(--aw-mb-style-value-width); max-width: var(--aw-mb-style-value-width);
+      overflow: hidden; text-overflow: ellipsis; text-align: center; font-weight: 700;
+    }
+    .aw-mb-style-row > .aw-mb-chip { min-height: 28px; margin: 0; }
+    .aw-mb-style-import {
+      padding: 5px 7px; border-radius: 7px; border: 1px solid rgba(214, 178, 114, 0.28);
+      background: rgba(255, 248, 232, 0.05);
+    }
+    .aw-mb-style-import[hidden] { display: none !important; }
+    .aw-mb-style-import .aw-mb-drawer-row + .aw-mb-drawer-row { margin-top: 4px; }
     .aw-mb-stk-btn {
       display: inline-flex; align-items: center; justify-content: center;
       width: 28px; height: 28px; padding: 0; border-radius: 7px; cursor: grab; font-size: 16px;
@@ -1412,30 +1445,24 @@ function createMemoBookController(host, options) {
     return `<div class="aw-mb-sticker-layer" data-aw-mb-stklayer="${escMb(targetKey)}">` + itemsHtml + selCtrlHtml + '</div>';
   }
 
-  function renderFloatingPanelHtml(curPhenom, spreadIdx, maxSpread, favList, scopeCtx) {
+  function renderStyleStepper(key, label, value, width, title = value) {
+    const arrow = (direction, glyph, verb) => `<button type="button" data-aw-mb-style-step="${key}:${direction}" aria-label="${verb}${label}" title="${verb}${label}">${glyph}</button>`;
+    return `<span class="aw-mb-style-stepper" data-aw-mb-stepper="${key}" role="group" aria-label="${label}" style="--aw-mb-style-value-width:${width}">
+      ${arrow(-1, '‹', '上一项')}
+      <span class="aw-mb-style-value" title="${escMb(title)}">${escMb(value)}</span>
+      ${arrow(1, '›', '下一项')}
+    </span>`;
+  }
+
+  function renderFloatingPanelHtml(curPhenom, spreadIdx, maxSpread, favList, scopeCtx, importOpen) {
     if (!MB.panelOpen) return '';
     const sc = scopeCtx || { activeSide: 'global', targetKey: '__global__', targetLabel: '全本通用', leftLabel: '左页', rightLabel: '右页', style: getGlobalStyleObj() };
     const st = sc.style || getGlobalStyleObj();
     let tabBody = '';
     if (MB.drawerTab === 'style') {
-      const fontChips = Object.values(MB_FONTS).map(f =>
-        `<button type="button" class="aw-mb-chip${st.fontId === f.id && !st.customFontName ? ' aw-mb-chip--on' : ''}" style="font-family:${escMb(f.stack)}" data-aw-mb-font="${escMb(f.id)}">${escMb(f.label)}</button>`
-      ).join('');
-      const texChips = Object.values(MB_TEXTURES).map(t =>
-        `<button type="button" class="aw-mb-chip${st.textureId === t.id ? ' aw-mb-chip--on' : ''}" data-aw-mb-tex="${escMb(t.id)}"><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${t.pageBg};border:1px solid rgba(255,255,255,0.45);vertical-align:-1px;margin-right:4px"></span>${escMb(t.label)}</button>`
-      ).join('');
-      const rulingChips = Object.values(MB_RULINGS).map(r =>
-        `<button type="button" class="aw-mb-chip${st.rulingId === r.id ? ' aw-mb-chip--on' : ''}" data-aw-mb-ruling="${escMb(r.id)}">${escMb(r.label)}</button>`
-      ).join('');
-      const sizePresets = [
-        { sz: 12, label: '小 12' },
-        { sz: 14, label: '标准 14' },
-        { sz: 16, label: '舒适 16' },
-        { sz: 19, label: '大号 19' },
-        { sz: 22, label: '特大 22' }
-      ].map(sp =>
-        `<button type="button" class="aw-mb-chip${st.fontSize === sp.sz ? ' aw-mb-chip--on' : ''}" data-aw-mb-fspreset="${sp.sz}">${sp.label}</button>`
-      ).join('');
+      const scopeLabel = { left: '左页', right: '右页', global: '全本' }[sc.activeSide];
+      const fontLabel = st.customFontName || MB_FONTS[st.fontId].label;
+      const customFontUrl = st.customFontSrc || st.customFontName || '';
       const bgModeChips = st.customBgSrc ? [
         { id: 'veil', label: '淡雅垫底' },
         { id: 'clear', label: '轻纱透图' },
@@ -1444,39 +1471,30 @@ function createMemoBookController(host, options) {
         `<button type="button" class="aw-mb-chip${st.customBgMode === m.id ? ' aw-mb-chip--on' : ''}" data-aw-mb-bgmode="${m.id}">${m.label}</button>`
       ).join('') : '';
 
-      tabBody = `<div class="aw-mb-drawer-row" style="padding-bottom:4px;border-bottom:1px dashed rgba(214,178,114,0.28)">
-          <span style="opacity:0.78">生效范围：</span>
-          <button type="button" class="aw-mb-chip${sc.activeSide === 'left' ? ' aw-mb-chip--on' : ''}" data-aw-mb-stylescope="left" title="只独立修改左页样式，不影响手账本其它页">左页 · ${escMb(sc.leftLabel)}</button>
-          <button type="button" class="aw-mb-chip${sc.activeSide === 'right' ? ' aw-mb-chip--on' : ''}" data-aw-mb-stylescope="right" title="只独立修改右页样式，适合单页留白拼贴">右页 · ${escMb(sc.rightLabel)}</button>
-          <button type="button" class="aw-mb-chip${sc.activeSide === 'global' ? ' aw-mb-chip--on' : ''}" data-aw-mb-stylescope="global" title="修改全本默认样式">全本通用</button>
-          <button type="button" class="aw-mb-chip" data-aw-mb-act="style-apply-all" title="将此刻选定样式一键应用到全本所有纸页">✦ 一键全本兼容</button>
-          ${(sc.targetKey !== '__global__' && st.hasCustom) ? '<button type="button" class="aw-mb-chip" data-aw-mb-act="style-reset-page" title="清除本页独立样式，恢复跟随全本默认">↺ 本页恢复全本</button>' : ''}
+      tabBody = `<div class="aw-mb-style-row" data-aw-mb-style-row="1">
+          ${renderStyleStepper('scope', '生效范围', scopeLabel, '24px', sc.targetLabel)}
+          ${renderStyleStepper('font', '字体', fontLabel, '48px')}
+          ${renderStyleStepper('size', '字号', `${st.fontSize}px`, '28px')}
+          ${renderStyleStepper('ruling', '纸页格式', MB_RULINGS[st.rulingId].label, '48px')}
+          ${renderStyleStepper('texture', '纸纹配色', MB_TEXTURES[st.textureId].label, '58px')}
+          <button type="button" class="aw-mb-chip" data-aw-mb-act="toggle-style-import" aria-controls="__aw_mb_style_import__" aria-expanded="${Boolean(importOpen)}">导入 ${importOpen ? '▴' : '▾'}</button>
+          <button type="button" class="aw-mb-chip" data-aw-mb-act="style-apply-all" title="将此刻选定样式一键应用到全本所有纸页">同步全本</button>
+          ${(sc.targetKey !== '__global__' && st.hasCustom) ? '<button type="button" class="aw-mb-chip" data-aw-mb-act="style-reset-page" title="清除本页独立样式，恢复跟随全本默认">重置本页</button>' : ''}
         </div>
-        <div class="aw-mb-drawer-row"><span style="opacity:0.78">字体：</span>${fontChips}${st.customFontName ? `<span class="aw-mb-chip aw-mb-chip--on">✦ ${escMb(st.customFontName)}</span>` : ''}</div>
-        <div class="aw-mb-drawer-row">
-          <span style="opacity:0.78">字号：</span>
-          <button type="button" class="aw-mb-chip" data-aw-mb-fsdelta="-1">A-</button>
-          <input type="range" min="11" max="26" step="1" value="${st.fontSize}" data-aw-mb-fsrange="1" style="width:92px;accent-color:#d8ab62;cursor:pointer">
-          <span style="min-width:34px;text-align:center;font-weight:700;color:#fde6ba" data-aw-mb-fslbl="1">${st.fontSize}px</span>
-          <button type="button" class="aw-mb-chip" data-aw-mb-fsdelta="1">A+</button>
-          ${sizePresets}
-        </div>
-        <div class="aw-mb-drawer-row"><span style="opacity:0.78">纸页格式：</span>${rulingChips}</div>
-        <div class="aw-mb-drawer-row"><span style="opacity:0.78">纸纹配色：</span>${texChips}</div>
-        <div class="aw-mb-drawer-row">
-          <span style="opacity:0.78">导入字体：</span>
-          <input type="text" class="aw-mb-custom-emoji" style="min-width:170px" data-aw-mb-cfont-inp="1" value="${escMb(st.customFontSrc || st.customFontName || '')}" placeholder="输入系统字体名（如 霞鹜文楷）或字体 CSS 链接…">
-          <button type="button" class="aw-mb-chip aw-mb-chip--on" data-aw-mb-act="apply-cfont">套用</button>
-          <button type="button" class="aw-mb-chip" data-aw-mb-act="pick-cfont-file" title="导入本地 .ttf / .otf / .woff2 字体文件">上传字体文件</button>
-          ${(st.customFontName || st.customFontSrc) ? '<button type="button" class="aw-mb-chip" data-aw-mb-act="clear-cfont">↺ 还原</button>' : ''}
-        </div>
-        <div class="aw-mb-drawer-row">
-          <span style="opacity:0.78">导入底图/纸纹：</span>
-          <input type="text" class="aw-mb-custom-emoji" style="min-width:160px" data-aw-mb-cbg-inp="1" value="${escMb(st.customBgSrc && !st.customBgSrc.startsWith('data:') ? st.customBgSrc : '')}" placeholder="粘贴底图/平铺纸纹 URL，或点右侧上传…">
-          <button type="button" class="aw-mb-chip aw-mb-chip--on" data-aw-mb-act="apply-cbg">套用</button>
-          <button type="button" class="aw-mb-chip" data-aw-mb-act="pick-cbg-file">上传图片</button>
-          ${bgModeChips}
-          ${st.customBgSrc ? '<button type="button" class="aw-mb-chip" data-aw-mb-act="clear-cbg">✕ 清除底图</button>' : ''}
+        <div class="aw-mb-style-import" id="__aw_mb_style_import__" data-aw-mb-style-import="1"${importOpen ? '' : ' hidden'}>
+          <div class="aw-mb-drawer-row">
+            <input type="text" class="aw-mb-custom-emoji" data-aw-mb-cfont-inp="1" aria-label="字体名称或 CSS 链接" value="${escMb(customFontUrl)}" placeholder="系统字体名或字体 CSS 链接…">
+            <button type="button" class="aw-mb-chip aw-mb-chip--on" data-aw-mb-act="apply-cfont">套用字体</button>
+            <button type="button" class="aw-mb-chip" data-aw-mb-act="pick-cfont-file" title="导入本地 .ttf / .otf / .woff2 字体文件">上传字体</button>
+            ${customFontUrl ? '<button type="button" class="aw-mb-chip" data-aw-mb-act="clear-cfont">↺ 还原字体</button>' : ''}
+          </div>
+          <div class="aw-mb-drawer-row">
+            <input type="text" class="aw-mb-custom-emoji" data-aw-mb-cbg-inp="1" aria-label="底图或纸纹链接" value="${escMb(st.customBgSrc && !st.customBgSrc.startsWith('data:') ? st.customBgSrc : '')}" placeholder="底图或平铺纸纹 URL…">
+            <button type="button" class="aw-mb-chip aw-mb-chip--on" data-aw-mb-act="apply-cbg">套用底图</button>
+            <button type="button" class="aw-mb-chip" data-aw-mb-act="pick-cbg-file">上传图片</button>
+            ${bgModeChips}
+            ${st.customBgSrc ? '<button type="button" class="aw-mb-chip" data-aw-mb-act="clear-cbg">✕ 清除底图</button>' : ''}
+          </div>
         </div>`;
     } else if (MB.drawerTab === 'stickers') {
       const cats = Object.keys(MB_STICKER_PACKS);
@@ -1523,7 +1541,7 @@ function createMemoBookController(host, options) {
         <div style="font-size:10px;opacity:0.74;line-height:1.4">提示：手机端可直接在弹出面板点选「图库/相册」选图；点选或上传后自动贴在空白书页区，按住贴纸或拖曳入页时工具栏会半透明让路。</div>`;
     }
 
-    return `<div class="aw-mb-float-panel" data-aw-mb-panel="1">
+    return `<div class="aw-mb-float-panel${MB.drawerTab === 'style' && !MB.archiveMode ? ' aw-mb-float-panel--style' : ''}" data-aw-mb-panel="1">
       <div class="aw-mb-drawer-row" style="justify-content:space-between">
         <span style="font-weight:700;color:#fde6ba">✦ 手账随身工具 · 第 ${spreadIdx + 1}/${maxSpread + 1} 跨页</span>
         <span style="display:inline-flex;gap:5px;flex-wrap:wrap">
@@ -2835,13 +2853,22 @@ function createMemoBookController(host, options) {
     favList.forEach(f => { favMap[f.id] = f.src; });
     const activeShare = loadMemoShare(host);
 
+    const previousPanel = modal.querySelector('[data-aw-mb-panel]');
+    const keepStyleUi = previousPanel && previousPanel.style.display !== 'none' && modal.style.display !== 'none';
+    const previousStyleRow = keepStyleUi && modal.querySelector('[data-aw-mb-style-row]');
+    const previousImport = keepStyleUi && modal.querySelector('[data-aw-mb-style-import]');
+    const importOpen = Boolean(previousImport && previousImport.hidden === false);
+    const styleScrollLeft = previousStyleRow ? previousStyleRow.scrollLeft : 0;
+    const focusedStepper = previousStyleRow && doc.activeElement && previousStyleRow.contains(doc.activeElement)
+      ? doc.activeElement.getAttribute('data-aw-mb-style-step') : '';
+
     modal.innerHTML = `<div class="aw-mb-desk ${texClass}" data-aw-mb-desk="1" data-aw-mb-drop="desk">
       ${renderStickersForTarget(stickers, 'desk', favMap)}
       <div class="aw-mb-corner-tabs">
         <button type="button" class="aw-mb-corner-btn ${MB.panelOpen ? 'aw-mb-corner-btn--on' : ''}" data-aw-mb-act="toggle-panel" title="展开/收起手札工具盒（字体/纸纹/贴纸贴图/跨存档同步）">⚙ 工具</button>
         <button type="button" class="aw-mb-corner-btn" data-aw-mb-act="close" title="合上手札">✕</button>
       </div>
-      ${renderFloatingPanelHtml(curPhenom, MB.spreadIdx, maxSpread, favList, scopeCtx)}
+      ${renderFloatingPanelHtml(curPhenom, MB.spreadIdx, maxSpread, favList, scopeCtx, importOpen)}
       <div class="aw-mb-jacket" data-aw-mb-jacket="1">
         <div class="aw-mb-ribbon" data-aw-mb-dragbook="1" title="按住红色书签或书皮边缘可拖动移动手札位置（双击复位）"></div>
         <div class="aw-mb-spread">
@@ -2854,6 +2881,15 @@ function createMemoBookController(host, options) {
       </div>
     </div>`;
     modal.style.display = 'flex';
+
+    const styleRow = modal.querySelector('[data-aw-mb-style-row]');
+    if (styleRow) {
+      if (focusedStepper) {
+        const step = styleRow.querySelector(`[data-aw-mb-style-step="${focusedStepper}"]`);
+        if (step && typeof step.focus === 'function') step.focus({ preventScroll: true });
+      }
+      styleRow.scrollLeft = styleScrollLeft;
+    }
 
     const deskEl = modal.querySelector('[data-aw-mb-desk]');
     if (deskEl) {
@@ -2985,7 +3021,19 @@ function createMemoBookController(host, options) {
       };
     }
 
-    const updateScopedStyle = (patch, skipRender) => {
+    const toggleStyleImport = modal.querySelector('[data-aw-mb-act="toggle-style-import"]');
+    const styleImport = modal.querySelector('[data-aw-mb-style-import]');
+    if (toggleStyleImport && styleImport) {
+      const setImportOpen = open => {
+        styleImport.hidden = !open;
+        toggleStyleImport.setAttribute('aria-expanded', String(open));
+        toggleStyleImport.textContent = open ? '导入 ▴' : '导入 ▾';
+      };
+      setImportOpen(importOpen);
+      toggleStyleImport.onclick = () => setImportOpen(styleImport.hidden);
+    }
+
+    const updateScopedStyle = patch => {
       if (scopeCtx.targetKey === '__global__') {
         Object.assign(MB, patch);
       } else {
@@ -2994,16 +3042,41 @@ function createMemoBookController(host, options) {
         MB.pageStyles[scopeCtx.targetKey] = curOv;
       }
       saveBookPrefs(doc);
-      if (!skipRender) renderBook();
+      renderBook();
     };
 
-    modal.querySelectorAll('[data-aw-mb-stylescope]').forEach(b => {
-      b.onclick = ev => {
+    modal.querySelectorAll('[data-aw-mb-style-step]').forEach(button => {
+      button.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
-        const scVal = b.getAttribute('data-aw-mb-stylescope');
-        if (scVal === 'left' || scVal === 'right' || scVal === 'global') {
-          MB.styleScope = scVal;
-          renderBook();
+        const [key, offset] = button.getAttribute('data-aw-mb-style-step').split(':');
+        const direction = Number(offset);
+        const wrap = (index, length) => (index + direction + length) % length;
+        const cycle = (values, current) => values[wrap(values.indexOf(current), values.length)];
+        const st = scopeCtx.style;
+        switch (key) {
+          case 'scope': {
+            const next = cycle(['left', 'right', 'global'], scopeCtx.activeSide);
+            MB.styleScope = next;
+            const win = doc.defaultView || host;
+            if (win && win.innerWidth <= 640 && next !== 'global') MB.mobilePageOffset = next === 'left' ? 0 : 1;
+            renderBook();
+            break;
+          }
+          case 'font': {
+            const fonts = Object.keys(MB_FONTS);
+            const fontId = st.customFontName ? fonts[direction < 0 ? fonts.length - 1 : 0] : cycle(fonts, st.fontId);
+            updateScopedStyle({ fontId, customFontName: '', customFontSrc: '' });
+            break;
+          }
+          case 'size':
+            updateScopedStyle({ fontSize: 11 + wrap(st.fontSize - 11, 16) });
+            break;
+          case 'ruling':
+            updateScopedStyle({ rulingId: cycle(Object.keys(MB_RULINGS), st.rulingId) });
+            break;
+          case 'texture':
+            updateScopedStyle({ textureId: cycle(Object.keys(MB_TEXTURES), st.textureId) });
+            break;
         }
       };
     });
@@ -3038,76 +3111,6 @@ function createMemoBookController(host, options) {
         }
         renderBook();
       };
-    }
-
-    modal.querySelectorAll('[data-aw-mb-font]').forEach(b => {
-      b.onclick = ev => {
-        if (ev && ev.stopPropagation) ev.stopPropagation();
-        const fid = b.getAttribute('data-aw-mb-font');
-        if (fid && MB_FONTS[fid]) {
-          updateScopedStyle({ fontId: fid, customFontName: '', customFontSrc: '' });
-        }
-      };
-    });
-
-    modal.querySelectorAll('[data-aw-mb-tex]').forEach(b => {
-      b.onclick = ev => {
-        if (ev && ev.stopPropagation) ev.stopPropagation();
-        const tid = b.getAttribute('data-aw-mb-tex');
-        if (tid && MB_TEXTURES[tid]) {
-          updateScopedStyle({ textureId: tid });
-        }
-      };
-    });
-
-    modal.querySelectorAll('[data-aw-mb-ruling]').forEach(b => {
-      b.onclick = ev => {
-        if (ev && ev.stopPropagation) ev.stopPropagation();
-        const rid = b.getAttribute('data-aw-mb-ruling');
-        if (rid && MB_RULINGS[rid]) {
-          updateScopedStyle({ rulingId: rid });
-        }
-      };
-    });
-
-    const applyFontSize = sz => {
-      const next = Math.max(11, Math.min(26, Math.round(Number(sz) || 14)));
-      updateScopedStyle({ fontSize: next });
-    };
-    modal.querySelectorAll('[data-aw-mb-fspreset]').forEach(b => {
-      b.onclick = ev => {
-        if (ev && ev.stopPropagation) ev.stopPropagation();
-        applyFontSize(b.getAttribute('data-aw-mb-fspreset'));
-      };
-    });
-    modal.querySelectorAll('[data-aw-mb-fsdelta]').forEach(b => {
-      b.onclick = ev => {
-        if (ev && ev.stopPropagation) ev.stopPropagation();
-        const curFs = (scopeCtx.style && scopeCtx.style.fontSize) || 14;
-        applyFontSize(curFs + (Number(b.getAttribute('data-aw-mb-fsdelta')) || 0));
-      };
-    });
-    const fsRange = modal.querySelector('[data-aw-mb-fsrange]');
-    if (fsRange) {
-      fsRange.oninput = () => {
-        const next = Math.max(11, Math.min(26, Math.round(Number(fsRange.value) || 14)));
-        updateScopedStyle({ fontSize: next }, true);
-        const lbl = modal.querySelector('[data-aw-mb-fslbl]');
-        if (lbl) lbl.textContent = `${next}px`;
-        const liveSt = resolvePageStyle(scopeCtx.targetKey);
-        applyBookTypographyAndPaper(modal, doc, liveSt);
-        if (scopeCtx.targetKey !== '__global__') {
-          const pgEl = modal.querySelector(`[data-aw-mb-drop="${scopeCtx.targetKey}"]`);
-          if (pgEl && pgEl.style) {
-            const lh = Math.max(22, Math.round(next * 2));
-            const t = MB_TEXTURES[liveSt.textureId] || MB_TEXTURES.rough_parchment;
-            pgEl.style.setProperty('--aw-mb-font-size', `${next}px`);
-            pgEl.style.setProperty('--aw-mb-line-h', `${lh}px`);
-            pgEl.style.setProperty('--aw-mb-line-bg', makePageRulingBg(liveSt.rulingId || 'dashed', t.lineStroke, lh));
-          }
-        }
-      };
-      fsRange.onchange = () => applyFontSize(fsRange.value);
     }
 
     const applyCfontBtn = modal.querySelector('[data-aw-mb-act="apply-cfont"]');
@@ -3879,6 +3882,7 @@ function createMemoBookController(host, options) {
     if (!isEnabled()) return false;
     MB.doc = MB.doc || findHostDoc();
     if (!MB.doc) return false;
+    if (!MB.open && typeof opts.onOpen === 'function') opts.onOpen();
     MB.open = true;
     MB.archiveMode = Boolean(optsOpen && optsOpen.archiveMode);
     MB.archiveMsg = '';
@@ -3965,20 +3969,11 @@ function createMemoBookController(host, options) {
     return clean;
   }
 
-  function getBookScaleVal() {
-    const raw = typeof opts.getBookScale === 'function' ? Number(opts.getBookScale()) : 1;
-    return isFinite(raw) && raw > 0 ? Math.max(0.7, Math.min(1.35, raw)) : 1;
-  }
-
   function setDeskTransform(deskEl, dx, dy) {
     if (!deskEl || !deskEl.style) return;
     const x = Math.round(Number(dx) || 0);
     const y = Math.round(Number(dy) || 0);
-    const sc = getBookScaleVal();
-    const tPart = (x === 0 && y === 0) ? '' : `translate3d(${x}px, ${y}px, 0)`;
-    const sPart = Math.abs(sc - 1) > 0.005 ? `scale(${sc.toFixed(2)})` : '';
-    deskEl.style.transformOrigin = 'center center';
-    deskEl.style.transform = [tPart, sPart].filter(Boolean).join(' ');
+    deskEl.style.transform = (x === 0 && y === 0) ? '' : `translate3d(${x}px, ${y}px, 0)`;
   }
 
   function clampDeskOffsetForRect(rect, doc, candDx, candDy, appliedDx, appliedDy) {

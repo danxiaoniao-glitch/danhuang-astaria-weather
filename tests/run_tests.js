@@ -2,7 +2,6 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
-const os = require('os');
 
 const { parseWorldTime, addDays, getCelestialState } = require('../src/calendar');
 const { REGIONS, mapDisasterToRegions, resolveLocation, getSubRegionsForRegion } = require('../src/regions');
@@ -20,6 +19,15 @@ let passed = 0;
 const queue = [];
 function test(name, fn) {
   queue.push({ name, fn });
+}
+
+function stepMemoAppearance(modal, setting, direction, count = 1) {
+  for (let i = 0; i < count; i++) {
+    const selector = `[data-aw-mb-style-step="${setting}:${direction}"]`;
+    const button = modal.querySelector(selector);
+    assert.ok(button && typeof button.onclick === 'function', `Appearance stepper ${setting}:${direction} is interactive`);
+    button.onclick({ stopPropagation() {} });
+  }
 }
 
 async function runAll() {
@@ -481,10 +489,17 @@ test('Player chasing phenomena boosts odds & weights while preserving preconditi
   assert.strictEqual(etSnap.currentRegion.forecast[2].dayLabel, '永夜笼罩·暗空未知');
 });
 test('Bundle compiles cleanly and mounts onto mock data-page="map" without floating balls', async () => {
-  const buildDir = fs.mkdtempSync(path.join(os.tmpdir(), 'astaria-weather-build-'));
-  build({ outputDir: buildDir });
-  const bundlePath = path.join(buildDir, '阿斯塔利亚 · 世界天象预报.json');
-  const raw = JSON.parse(fs.readFileSync(bundlePath, 'utf8'));
+  const scratch = path.join(__dirname, '..', 'roming', 'astaria-v153');
+  fs.mkdirSync(scratch, { recursive: true });
+  const buildDir = fs.mkdtempSync(path.join(scratch, 'test-build-'));
+  let raw;
+  try {
+    build({ outputDir: buildDir });
+    const bundlePath = path.join(buildDir, '阿斯塔利亚 · 世界天象预报.json');
+    raw = JSON.parse(fs.readFileSync(bundlePath, 'utf8'));
+  } finally {
+    fs.rmSync(buildDir, { recursive: true, force: true });
+  }
   assert.strictEqual(raw.type, 'script');
   assert.ok(raw.content.length > 10000);
 
@@ -731,6 +746,12 @@ test('Bundle compiles cleanly and mounts onto mock data-page="map" without float
         foldBtn.onclick({ stopPropagation() {} });
         assert.ok(tb.querySelector('[data-aw-act="toggle-settings"]'), 'Settings toggle present after expanding toolbar');
         assert.ok(osdContainer.querySelector('#__aw_fx_canvas__'), 'Dynamic FX canvas mounted');
+        for (const id of ['__aw_subreg_pop__', '__aw_settings_pop__', '__aw_modules_pop__']) {
+          const pop = osdContainer.querySelector(`#${id}`);
+          assert.ok(pop && pop.className.split(/\s+/).includes('aw-corner-pop'), `${id} mounts in the map with the shared corner anchor`);
+          assert.strictEqual(pop.parentElement, tb.parentElement, `${id} shares the toolbar positioning container`);
+        }
+        assert.strictEqual(mockDoc.getElementById('__aw_hud_edit_bar__'), null, 'No global layout editor is mounted');
 
         // Original city pins default hidden (opacity 0 + visibility hidden + pointer-events none + CSS lock classes)
         const firstMarker = osdContainer.querySelector('.openseadragon-overlay-wrapper');
@@ -828,17 +849,11 @@ test('Bundle compiles cleanly and mounts onto mock data-page="map" without float
         assert.strictEqual(detail.style['--aw-card-w'], '420px', 'Dragging corner grip updates card width live');
         assert.strictEqual(JSON.parse(sandbox.localStorage.getItem('__astaria_weather_prefs__')).cardWidth, 420, 'Resized width persisted');
 
-        // Open Settings Popover -> verify redundant width/height sliders removed, corner grip resizes settings popover, adjust badgeScale & marker opacity
+        // Open Settings Popover -> verify redundant width/height sliders removed, adjust badgeScale & marker opacity
         tb.querySelector('[data-aw-act="toggle-settings"]').onclick({ stopPropagation() {} });
         const settingsPop = osdContainer.querySelector('#__aw_settings_pop__');
-        assert.strictEqual(settingsPop.style.display, 'block');
+        assert.strictEqual(settingsPop.style.display, 'flex');
         assert.ok(!settingsPop.innerHTML.includes('详情窗口宽幅') && !settingsPop.innerHTML.includes('详情窗口高度上限'), 'Redundant detail-card sliders removed from settings');
-        const setGrip = settingsPop.querySelector('[data-aw-resize]');
-        assert.ok(setGrip && typeof setGrip.onmousedown === 'function', 'Settings popover has corner resize grip');
-        setGrip.onmousedown({ clientX: 500, clientY: 300, stopPropagation() {}, preventDefault() {} });
-        mockDoc.dispatchDoc('mousemove', { clientX: 460, clientY: 330, stopPropagation() {}, preventDefault() {} });
-        mockDoc.dispatchDoc('mouseup', { stopPropagation() {}, preventDefault() {} });
-        assert.strictEqual(settingsPop.style['--aw-set-w'], '296px', 'Dragging settings grip updates settings width live');
         settingsPop.querySelector('[data-aw-act="badge-0.75"]').onclick({ stopPropagation() {} });
         assert.strictEqual(badgesHost.style['--aw-badge-scale'], '0.75', 'Unified badge scale CSS variable updated');
         assert.strictEqual(JSON.parse(sandbox.localStorage.getItem('__astaria_weather_prefs__')).badgeScale, 0.75, 'Badge scale persisted');
@@ -918,14 +933,25 @@ test('Bundle compiles cleanly and mounts onto mock data-page="map" without float
 });
 
 test('Dev Edition bundle mounts with Creator Studio & saves custom phenomenon to standalone worldbook', async () => {
-  const devPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报 [开发版].json');
-  const rawDev = JSON.parse(fs.readFileSync(devPath, 'utf8'));
+  const playerPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报.json');
+  const rawPlayer = JSON.parse(fs.readFileSync(playerPath, 'utf8'));
+  const devDistPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报 [开发版].json');
+  let rawDev;
+  if (fs.existsSync(devDistPath)) {
+    rawDev = JSON.parse(fs.readFileSync(devDistPath, 'utf8'));
+  } else {
+    const tmpDir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'aw-dev-test-'));
+    try {
+      build({ outputDir: tmpDir });
+      rawDev = JSON.parse(fs.readFileSync(path.join(tmpDir, '阿斯塔利亚 · 世界天象预报 [开发版].json'), 'utf8'));
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }
   assert.strictEqual(rawDev.type, 'script');
   assert.strictEqual(rawDev.name, '阿斯塔利亚 · 世界天象预报 [开发版]');
   assert.ok(rawDev.content.includes("ASTARIA_EDITION = 'dev'"), 'Dev edition flag compiled');
 
-  const playerPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报.json');
-  const rawPlayer = JSON.parse(fs.readFileSync(playerPath, 'utf8'));
   assert.strictEqual(rawPlayer.name, '阿斯塔利亚 · 世界天象预报');
   assert.ok(rawPlayer.content.includes("ASTARIA_EDITION = 'player'"), 'Player edition flag compiled');
   assert.ok(rawPlayer.content.includes('// ---- devEditor.js ----'), 'Player edition includes Creator Workbench module');
@@ -1477,18 +1503,17 @@ test('v1.2.0: Master Module Toggles (no deadlock), TextFloat Popover & Lightbox,
         assert.ok(modBtn, 'Permanent master module control button exists when expanded');
         modBtn.onclick({ stopPropagation() {} });
         const modPop = oc.querySelector('#__aw_modules_pop__');
-        assert.strictEqual(modPop.style.display, 'block');
+        assert.strictEqual(modPop.style.display, 'flex');
         modPop.querySelector('[data-aw-mod="map"]').onclick({ stopPropagation() {} });
         modPop.querySelector('[data-aw-mod="text"]').onclick({ stopPropagation() {} });
-        modPop.querySelector('[data-aw-mod="codex"]').onclick({ stopPropagation() {} });
         assert.strictEqual(astroOnMap.style.display, 'none', 'Turning Map View OFF hides map overlays');
         assert.strictEqual(tb.querySelector('[data-aw-act="toggle-mode"]'), null, 'Turning Map View OFF hides forecast entry');
-        assert.strictEqual(tb.querySelector('[data-aw-act="toggle-codex"]'), null, 'Turning Codex OFF hides codex entry');
-        assert.ok(tb.querySelector('[data-aw-act="toggle-modules"]'), 'Master control button NEVER disappears even when all 3 modules are OFF');
+        assert.strictEqual(modPop.querySelector('[data-aw-mod="codex"]'), null, 'Codex has no duplicate module toggle');
+        assert.ok(tb.querySelector('[data-aw-act="toggle-codex"]'), 'Codex remains accessible directly from the toolbar');
+        assert.ok(tb.querySelector('[data-aw-act="toggle-modules"]'), 'Master control stays accessible when map and text modules are off');
 
-        // Re-enable Map View + Codex -> open Codex -> click 天象创作台 -> Covenant gate -> Curtain dedication
+        // Re-enable Map View -> open Codex -> click 天象创作台 -> Covenant gate -> Curtain dedication
         modPop.querySelector('[data-aw-mod="map"]').onclick({ stopPropagation() {} });
-        modPop.querySelector('[data-aw-mod="codex"]').onclick({ stopPropagation() {} });
         tb.querySelector('[data-aw-act="toggle-mode"]').onclick({ stopPropagation() {} });
         tb.querySelector('[data-aw-act="toggle-codex"]').onclick({ stopPropagation() {} });
         const cm = oc.querySelector('#__aw_codex_modal__');
@@ -2099,8 +2124,8 @@ test('v1.3.1: Pure Physical Book, Icon-Only Stickers, Handwritten Notes & Meme I
   // Open corner utility panel, switch font to kaiti and paper texture to night_ink & verify persistence
   modal.querySelector('[data-aw-mb-act="toggle-panel"]').onclick({ stopPropagation() {} });
   modal.querySelector('[data-aw-mb-act="tab-style"]').onclick({ stopPropagation() {} });
-  modal.querySelector('[data-aw-mb-font="kaiti"]').onclick({ stopPropagation() {} });
-  modal.querySelector('[data-aw-mb-tex="night_ink"]').onclick({ stopPropagation() {} });
+  stepMemoAppearance(modal, 'font', 1);
+  stepMemoAppearance(modal, 'texture', -1);
   assert.ok(modal.style['--aw-mb-font'].includes('KaiTi') && modal.innerHTML.includes('aw-mb-tex--night_ink'), 'Applies selected font and paper texture to active page');
   const savedPrefs = JSON.parse(lsStore['__astaria_weather_mb_prefs__']);
   assert.strictEqual(savedPrefs.pageStyles['夜之眼'].fontId, 'kaiti');
@@ -2381,6 +2406,7 @@ test('Travelogue Page Handoff to Story Characters (Text silent injection + Canva
             const are = /([a-zA-Z0-9_-]+)="([^"]*)"/g;
             let am;
             while ((am = are.exec(attrStr))) ch.setAttribute(am[1], am[2]);
+            ch.hidden = /(?:^|\s)hidden(?=\s|$)/.test(attrStr);
             if (tg === 'textarea') {
               const after = _html.slice(re.lastIndex);
               const endIdx = after.indexOf('</textarea>');
@@ -2488,14 +2514,43 @@ test('Travelogue Page Handoff to Story Characters (Text silent injection + Canva
   ctrl.openBook('不落黄昏');
   modal.querySelector('[data-aw-mb-act="toggle-panel"]').onclick({ stopPropagation() {} });
   modal.querySelector('[data-aw-mb-act="tab-style"]').onclick({ stopPropagation() {} });
-  modal.querySelector('[data-aw-mb-fspreset="19"]').onclick({ stopPropagation() {} });
-  assert.strictEqual(modal.style['--aw-mb-font-size'], '19px', 'Applies selected reading font-size preset (19px) to book CSS variable');
+  const rowHtml = modal.innerHTML.match(/<div[^>]+data-aw-mb-style-row="1"[^>]*>([\s\S]*?)<\/div>/);
+  assert.ok(rowHtml, 'All primary appearance controls share one row');
+  for (const key of ['scope', 'font', 'size', 'ruling', 'texture']) {
+    assert.match(rowHtml[1], new RegExp(`data-aw-mb-style-step="${key}:-1"[^>]*>‹<[\\s\\S]*?data-aw-mb-style-step="${key}:1"[^>]*>›<`), `${key} has both arrows in the same row`);
+  }
+  assert.match(rowHtml[1], /toggle-style-import[\s\S]*style-apply-all/);
+  assert.doesNotMatch(rowHtml[1], /<input\b|data-aw-mb-fspreset=/);
+  assert.match(cssEl.textContent, /\.aw-mb-style-row\s*\{[^}]*flex-wrap:\s*nowrap[^}]*overflow-x:\s*auto/, 'Appearance row scrolls instead of wrapping on narrow screens');
+  assert.match(cssEl.textContent, /\.aw-mb-style-import\[hidden\]\s*\{\s*display:\s*none/);
+
+  stepMemoAppearance(modal, 'font', 1);
+  assert.match(modal.style['--aw-mb-font'], /KaiTi/);
+  stepMemoAppearance(modal, 'font', -1);
+  assert.match(modal.style['--aw-mb-font'], /Songti/);
+  stepMemoAppearance(modal, 'texture', -1);
+  assert.match(modal.innerHTML, /aw-mb-tex--night_ink/);
+  stepMemoAppearance(modal, 'texture', 1);
+  assert.doesNotMatch(modal.innerHTML, /aw-mb-tex--night_ink/);
+  stepMemoAppearance(modal, 'size', 1, 6);
+  stepMemoAppearance(modal, 'size', -1);
+  assert.strictEqual(modal.style['--aw-mb-font-size'], '19px', 'Both size arrows update the reading font size');
   assert.strictEqual(modal.style['--aw-mb-line-h'], '38px', 'Scales lined paper SVG height proportionally (38px) with font size');
-  modal.querySelector('[data-aw-mb-ruling="blank"]').onclick({ stopPropagation() {} });
+  stepMemoAppearance(modal, 'ruling', 1);
   assert.strictEqual(modal.style['--aw-mb-line-bg'], 'none', 'Switching to 空白纸页 removes ruling lines cleanly');
-  modal.querySelector('[data-aw-mb-ruling="grid"]').onclick({ stopPropagation() {} });
+  stepMemoAppearance(modal, 'ruling', -1, 3);
   assert.ok(modal.style['--aw-mb-line-bg'].includes('%3Cpath'), 'Switching to 方格手账 renders aligned SVG grid');
 
+  const importDrawer = modal.querySelector('[data-aw-mb-style-import]');
+  const importBtn = modal.querySelector('[data-aw-mb-act="toggle-style-import"]');
+  assert.strictEqual(importDrawer.hidden, true, 'Long import controls are hidden by default');
+  assert.strictEqual(importBtn.getAttribute('aria-expanded'), 'false');
+  importBtn.onclick();
+  assert.strictEqual(importDrawer.hidden, false, 'Import button reveals secondary controls');
+  assert.strictEqual(importBtn.getAttribute('aria-expanded'), 'true');
+  importBtn.onclick();
+  assert.strictEqual(importDrawer.hidden, true, 'Import button collapses secondary controls again');
+  importBtn.onclick();
   const cfontInp = modal.querySelector('[data-aw-mb-cfont-inp]');
   cfontInp.value = '霞鹜文楷';
   modal.querySelector('[data-aw-mb-act="apply-cfont"]').onclick({ stopPropagation() {} });
@@ -2730,15 +2785,23 @@ test('v1.3.2: Repeat-Trigger Paper Inbox, Tear Page, ??? Cross-Save Direct Trigg
   assert.strictEqual(loadMemoBook(newHost).entries['夜之眼 · 拾页2'], undefined, 'Confirming tear destroys page cleanly');
 
   // 4. Per-Page Independent Styling vs One-Click Whole-Book Compatibility:
-  // Back to Spread 0 (Left=__index__, Right=夜之眼) -> edit Left Page (__index__) to 空白纸页 + night_ink + 20px while keeping Right Page (夜之眼) as 虚线纸页 + rough_parchment + 14px!
+  // Back to Spread 0 (Left=__index__, Right=夜之眼) -> edit only the left page.
   ctrl.MB.spreadIdx = 0;
   ctrl.MB.panelOpen = true;
   ctrl.refresh();
   modal.querySelector('[data-aw-mb-act="tab-style"]').onclick({ stopPropagation() {} });
-  modal.querySelector('[data-aw-mb-stylescope="left"]').onclick({ stopPropagation() {} });
-  modal.querySelector('[data-aw-mb-ruling="blank"]').onclick({ stopPropagation() {} });
-  modal.querySelector('[data-aw-mb-tex="night_ink"]').onclick({ stopPropagation() {} });
-  modal.querySelector('[data-aw-mb-fspreset="19"]').onclick({ stopPropagation() {} });
+  stepMemoAppearance(modal, 'scope', -1);
+  assert.strictEqual(ctrl.MB.styleScope, 'left');
+  stepMemoAppearance(modal, 'scope', 1);
+  assert.strictEqual(ctrl.MB.styleScope, 'right');
+  stepMemoAppearance(modal, 'scope', 1);
+  assert.strictEqual(ctrl.MB.styleScope, 'global');
+  stepMemoAppearance(modal, 'scope', 1);
+  assert.strictEqual(ctrl.MB.styleScope, 'left', 'Scope cycles through all three values and wraps');
+  stepMemoAppearance(modal, 'ruling', 1);
+  stepMemoAppearance(modal, 'texture', -1);
+  stepMemoAppearance(modal, 'size', 1, 5);
+  assert.strictEqual(ctrl.MB.pageStyles['__index__'].fontSize, 19);
   assert.ok(modal.innerHTML.includes('aw-mb-page--left aw-mb-tex--night_ink') && modal.innerHTML.includes('aw-mb-page--right aw-mb-tex--rough_parchment'), 'Left page turns 空白+夜灯柔棕 while opposite right page stays untouched 羊皮纸+虚线格');
   assert.strictEqual(ctrl.MB.pageStyles['__index__'].rulingId, 'blank');
   assert.strictEqual(ctrl.MB.pageStyles['夜之眼'], undefined, 'Right page remains cleanly untouched by left-page edits');
@@ -2921,6 +2984,7 @@ test('v1.3.2: jsDelivr Cloud Hot-Update Loader (Dual-Mirror Failover, Teardown) 
 
   // Test built-in scrollable Markdown Changelog popup + edit/save/restore cycle (including editable 独立解绑 版本安装须知!)
   uiCtrl.UI.modulesPop.querySelector('[data-aw-open-changelog]').onclick({ stopPropagation() {} });
+  assert.strictEqual(uiCtrl.UI.modulesPop.style.display, 'none', 'Opening changelog closes the overlapping modules window');
   const clModal = fakeDoc.getElementById('__aw_changelog_modal__');
   assert.ok(clModal && clModal.style.display === 'flex' && clModal.innerHTML.includes('v1.3.3') && clModal.innerHTML.includes('版本更新公告') && clModal.innerHTML.includes('<h1>【版本安装须知】</h1>') && clModal.innerHTML.includes('独立解绑设计'), 'Built-in Markdown Changelog modal renders large 【版本安装须知】 heading + 独立解绑 wording');
   clModal.querySelector('[data-aw-cl-edit]').onclick({ stopPropagation() {} });
@@ -2934,6 +2998,9 @@ test('v1.3.2: jsDelivr Cloud Hot-Update Loader (Dual-Mirror Failover, Teardown) 
   clModal.onclick({ target: clModal });
   assert.strictEqual(clModal.style.display, 'none', 'Clicking outside Changelog popup closes it cleanly');
 
+  // Reopen the modules window in this mock (there is no toolbar mounted).
+  uiCtrl.UI.modulesOpen = true;
+  uiCtrl.renderModulesPop(true);
   // Test MemoBook size sliders (unified aw-slider styling + anti-fullscreen mobile control)
   const wRange = uiCtrl.UI.modulesPop.querySelector('[data-aw-mbsize-w]');
   assert.ok(wRange && (wRange.getAttribute('class') || '').includes('aw-slider'), 'MemoBook size slider shares unified .aw-slider styling');
@@ -3243,7 +3310,7 @@ test('v1.3.3: Astaria Weather Radar (Dynamic 3D Axes Math, Actionable Tips & Pro
     mc.destroy();
     return { txt, ver };
   })();
-  assert.strictEqual(mbCssNode.ver, '1.3.12', 'Bumps MB_STYLE_VER so open browser tabs refresh extensionsMenu & mobile drag CSS');
+  assert.strictEqual(mbCssNode.ver, '1.3.13', 'Bumps MB_STYLE_VER so open browser tabs refresh the appearance toolbar CSS');
   assert.ok(!mbCssNode.txt.includes('filter: drop-shadow') && !mbCssNode.txt.includes('box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16)') && mbCssNode.txt.includes('touch-action: none') && mbCssNode.txt.includes('100dvh') && mbCssNode.txt.includes('max-height: min(72vh, 460px)') && mbCssNode.txt.includes('#__aw_mb_drag_proxy__'), 'Removes soft card box-shadow on PNG stickers, enforces opaque drag proxy & mobile 100dvh guard');
 
   // Verify v1.4.2 MemoBook bottom ribbon drag, position persistence, double-click reset & mobile top-clipping auto-clamp
@@ -3743,7 +3810,6 @@ test('v1.4.3: Codex Weight Controls, Tear-Page Deep-Merge Fix, Mobile Album Pick
   ui4.UI.codexModal = mkEl4('div', d4);
   ui4.UI.toolbar = mkEl4('div', d4);
   ui4.UI.subRegPop = mkEl4('div', d4);
-  ui4.UI.hudEditBar = mkEl4('div', d4);
   ui4.openCodexForTerm('流星雨');
   assert.ok(ui4.UI.astroBar.innerHTML.includes('aw-global-stack') && ui4.UI.astroBar.innerHTML.includes('永夜笼罩中') && ui4.UI.astroBar.innerHTML.includes('魔力落潮'), 'Bottom-left astroBar stacks Eternal Night and 魔力落潮 vertically inside aw-global-stack');
   // Verify all 3 emoji-free weight controls work inside Codex reader (with __all__ chase target)
@@ -3757,17 +3823,14 @@ test('v1.4.3: Codex Weight Controls, Tear-Page Deep-Merge Fix, Mobile Album Pick
   assert.deepStrictEqual(chaseArg, { nm: '流星雨', reg: '__all__' }, 'Codex 提高权重 applies across all matching regions (__all__)');
   assert.strictEqual(muteArg, '流星雨', 'Codex 暂退随机池 toggles entry pause cleanly');
 
-  // Verify v1.5.3 clean emoji-free folded toolbar, HUD layout editing & sub-region forecast vertical report
+  // Verify v1.5.3 clean emoji-free folded toolbar & sub-region forecast vertical report
   assert.strictEqual(ui4.UI.toolbarCollapsed, true, 'Toolbar defaults collapsed');
   assert.ok(!ui4.UI.toolbar.innerHTML.includes('data-aw-act="open-memo"'), 'Toolbar permanently removes 手札 entry');
   ui4.UI.toolbar.querySelector('[data-aw-act="toggle-tb-fold"]').onclick({ stopPropagation() {} });
   assert.ok(!ui4.UI.toolbar.innerHTML.includes('📖') && !ui4.UI.toolbar.innerHTML.includes('📓') && !ui4.UI.toolbar.innerHTML.includes('🎛') && ui4.UI.toolbar.innerHTML.includes('子区'), 'Expanded toolbar strips emojis and renders 子区 button');
   ui4.UI.toolbar.querySelector('[data-aw-act="toggle-subreg"]').onclick({ stopPropagation() {} });
   assert.ok(ui4.UI.subRegOpen && ui4.UI.subRegPop.innerHTML.includes('子区天气预报') && ui4.UI.subRegPop.innerHTML.includes('帝都辉光台地'), 'Clicking 子区 opens vertical scrollable sub-region weather drawer');
-  ui4.UI.hudEditMode = true;
-  ui4.notifyUpdated();
-  assert.strictEqual(ui4.UI.hudEditBar.style.display, 'flex', 'HUD layout editor bar displays when hudEditMode is enabled');
-  assert.ok(!ui4.UI.hudEditBar.innerHTML.includes('顶部入口显隐') && !ui4.UI.hudEditBar.innerHTML.includes('data-aw-he-scale') && ui4.UI.hudEditBar.querySelector('[data-aw-he-reset]') && ui4.UI.hudEditBar.querySelector('[data-aw-he-done]'), 'HUD edit bar stripped to minimalist hint + 重置/完成');
+  assert.strictEqual(ui4.UI.codexModal.style.display, 'none', 'Opening the sub-region drawer closes Codex');
   ui4.destroy();
 });
 
@@ -3802,7 +3865,7 @@ test('v1.5.0: 15-Region Fine Sub-Regions, WorldBook Sub-Region Filtering & Dynam
   assert.strictEqual(loadSubRegionBrief(srHost), false, 'Persists subRegionBrief toggle');
 });
 
-test('v1.5.1: Sub-Region Exclusions & Broad Aliases, Dawn Glow Gate, <gametxt> Thinking Strip, Mutual Exclusion & Full Window Scaling', () => {
+test('v1.5.1: Sub-Region Exclusions & Broad Aliases, Dawn Glow Gate, <gametxt> Thinking Strip and Codex Mutual Exclusion', () => {
   const { parsePeriodAndCondition, extractNarrativeBodyForCodex, buildCompactSnapshot } = require('../src/bridge');
   const { matchEntryCondition } = require('../src/engine');
 
@@ -3836,7 +3899,7 @@ test('v1.5.1: Sub-Region Exclusions & Broad Aliases, Dawn Glow Gate, <gametxt> T
   );
   assert.ok(stripped.includes('『霞光』') && !stripped.includes('地动') && !stripped.includes('星环连闪') && !stripped.includes('台风') && !stripped.includes('极光爆发'), 'Strips <thinking>/<cot>/<reasoning>/<details> inside <gametxt> cleanly');
 
-  // 3. buildCompactSnapshot keeps subRegions metadata (notes, tempLabel, moistLabel, axes) & UI mutual exclusion / HUD drag / 4-window scaling
+  // 3. buildCompactSnapshot keeps subRegions metadata (notes, tempLabel, moistLabel, axes) for the sub-region drawer
   const fullSnap = computeWorldWeather({
     seed: 'v151-audit-seed',
     worldTime: '复兴纪元488年-4月-10日-星期二-18:00',
@@ -3881,39 +3944,9 @@ test('v1.5.1: Sub-Region Exclusions & Broad Aliases, Dawn Glow Gate, <gametxt> T
       querySelector(sel) {
         if (sel === '[data-aw-resize]') return this._html && this._html.includes('data-aw-resize') ? (this._cache.resize || (this._cache.resize = mkEl5('div', docRef))) : null;
         if (sel === '[data-aw-sr-close]') return this._cache.srClose || (this._cache.srClose = mkEl5('button', docRef));
-        if (sel === '[data-aw-hud-scale-grip]') {
-          const m = /data-aw-hud-scale-grip="([^"]+)"/.exec(this._html || '');
-          if (!m) return null;
-          if (!this._cache.hudScaleGrip) {
-            const g = mkEl5('div', docRef);
-            g.setAttribute('data-aw-hud-scale-grip', m[1]);
-            this._cache.hudScaleGrip = g;
-          }
-          return this._cache.hudScaleGrip;
-        }
-        if (sel === '[data-aw-hud-tag]') {
-          if (!(this._html || '').includes('data-aw-hud-tag')) return null;
-          return this._cache.hudTag || (this._cache.hudTag = mkEl5('span', docRef));
-        }
         return null;
       },
-      querySelectorAll(sel) {
-        if (this._cache[sel]) return this._cache[sel];
-        if (sel === '[data-aw-he-scale]') {
-          const out = [];
-          const re = /data-aw-he-scale="([^"]+)"/g;
-          let m;
-          while ((m = re.exec(this._html || '')) !== null) {
-            const val = m[1];
-            const b = mkEl5('button', docRef);
-            b.setAttribute('data-aw-he-scale', val);
-            out.push(b);
-          }
-          this._cache[sel] = out;
-          return out;
-        }
-        return [];
-      }
+      querySelectorAll() { return []; }
     };
     return node;
   };
@@ -3927,7 +3960,6 @@ test('v1.5.1: Sub-Region Exclusions & Broad Aliases, Dawn Glow Gate, <gametxt> T
     emitDoc(t, ev) { (this._listeners[t] || []).forEach(fn => fn(ev)); }
   };
   let closedMemoCount = 0;
-  let hudScaleChangedCount = 0;
   const ui5Ls = { _m: {}, getItem(k) { return this._m[k] || null; }, setItem(k, v) { this._m[k] = String(v); } };
   const parent5 = mkEl5('div', d5);
   parent5.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1000, height: 800 });
@@ -3935,8 +3967,7 @@ test('v1.5.1: Sub-Region Exclusions & Broad Aliases, Dawn Glow Gate, <gametxt> T
     scriptVersion: '1.5.1',
     computeFallback: () => compact,
     getCatalog: () => loreCheck,
-    onCloseMemoBook: () => { closedMemoCount += 1; },
-    onHudScaleChanged: () => { hudScaleChangedCount += 1; }
+    onCloseMemoBook: () => { closedMemoCount += 1; }
   });
   ui5.UI.doc = d5;
   ui5.UI.canvas = mkEl5('div', d5);
@@ -3950,59 +3981,15 @@ test('v1.5.1: Sub-Region Exclusions & Broad Aliases, Dawn Glow Gate, <gametxt> T
   ui5.UI.settingsPop = mkEl5('div', d5); parent5.appendChild(ui5.UI.settingsPop);
   ui5.UI.modulesPop = mkEl5('div', d5); parent5.appendChild(ui5.UI.modulesPop);
   ui5.UI.codexModal = mkEl5('div', d5); parent5.appendChild(ui5.UI.codexModal);
-  ui5.UI.hudEditBar = mkEl5('div', d5); parent5.appendChild(ui5.UI.hudEditBar);
 
   // Open subReg -> then openCodexForTerm -> mutual exclusion closes subReg & memoBook
   ui5.UI.subRegOpen = true;
   ui5.notifyUpdated();
   assert.ok(ui5.UI.subRegPop.innerHTML.includes('aw-subreg-bars') && ui5.UI.subRegPop.innerHTML.includes('center王都'.replace('center', '中心')), 'Sub-region drawer renders rich notes & compact 3-axis bars');
-  assert.strictEqual(ui5.UI.subRegPop.style.getPropertyValue('--aw-sub-h'), '420px', 'Sub-region drawer uses pixel height CSS var');
   ui5.openCodexForTerm('霞光');
   assert.strictEqual(ui5.UI.subRegOpen, false, 'Mutual exclusion closes subRegPop when Codex opens');
   assert.ok(closedMemoCount >= 1, 'Mutual exclusion invokes onCloseMemoBook');
-
-  // Enable HUD edit mode & verify direct drag + corner scale grip (0.7 ~ 1.45) on floated HUD blocks
-  ui5.UI.hudEditMode = true;
-  ui5.notifyUpdated();
-  assert.ok(ui5.UI.toolbar.classList.contains('aw-hud-editable') && typeof ui5.UI.toolbar.onpointerdown === 'function', 'HUD edit mode binds onpointerdown drag cleanly');
-  ui5.UI.toolbar.onpointerdown({ pointerId: 1, clientX: 720, clientY: 20, stopPropagation() {}, preventDefault() {}, cancelable: true });
-  d5.emitDoc('pointermove', { clientX: 520, clientY: 120, stopPropagation() {}, preventDefault() {}, cancelable: true });
-  d5.emitDoc('pointerup', {});
-  assert.strictEqual(ui5.UI.toolbar.style.transformOrigin, 'top left', 'Dragged toolbar switches transformOrigin to top left');
-  assert.ok(ui5.UI.hudPos.toolbar && ui5.UI.hudPos.toolbar.leftPct === 50, 'Dragged toolbar computes and saves exact leftPct');
-
-  const subGrip = ui5.UI.subRegPop.querySelector('[data-aw-hud-scale-grip]');
-  assert.ok(subGrip && typeof subGrip.onpointerdown === 'function', 'Floated subRegPop renders direct corner scale grip');
-  subGrip.onpointerdown({ pointerId: 2, clientX: 200, clientY: 200, stopPropagation() {}, preventDefault() {}, cancelable: true });
-  d5.emitDoc('pointermove', { clientX: 189, clientY: 200, stopPropagation() {}, preventDefault() {}, cancelable: true });
-  d5.emitDoc('pointerup', {});
-  assert.strictEqual(ui5.UI.hudPos.subreg.scale, 0.95, 'Corner grip drag updates hudPos.subreg.scale smoothly');
-  assert.strictEqual(ui5.UI.subRegPop.style.getPropertyValue('--aw-subreg-scale'), '0.95', 'Applies subreg scale CSS var');
-  ui5.UI.hudPos.memo = { leftPct: null, topPct: null, scale: 1.05 };
-  ui5.UI.hudPos.codex = { leftPct: null, topPct: null, scale: 0.95 };
-  ui5.UI.hudPos.modules = { leftPct: null, topPct: null, scale: 1.05 };
-  ui5.notifyUpdated();
-  assert.strictEqual(ui5.UI.codexModal.style.getPropertyValue('--aw-codex-scale'), '0.95', 'Applies codex scale CSS var');
-  assert.strictEqual(ui5.UI.modulesPop.style.getPropertyValue('--aw-modules-scale'), '1.05', 'Applies modules scale CSS var');
-
-  // Verify memoBook scale combines with desk transform cleanly
-  const mbDoc = {
-    body: mkEl5('div', d5), head: mkEl5('div', d5),
-    getElementById(id) { return this._byId && this._byId[id] || null; },
-    _byId: {},
-    createElement(t) { return mkEl5(t, this); }
-  };
-  const mbCtrl = createMemoBookController({ document: mbDoc, localStorage: ui5Ls }, {
-    getBookScale: () => ui5.UI.hudPos.memo.scale,
-    getSnapshot: () => compact,
-    getCatalog: () => loreCheck,
-    getCodex: () => ({ unlocked: {} }),
-    getStatData: () => ({})
-  });
-  // Ensure clean unit scaling test
-  ui5.UI.hudPos.memo.scale = 1.1;
   ui5.destroy();
-  mbCtrl.destroy();
 });
 
 test('Regression: generic settlement lore, CoT stripping, DOM reasoning skip, storage priority and deep-merge tombstones', () => {
@@ -4224,7 +4211,7 @@ test('v1.5.2: Sub-Region Ground Truth, Phenomenon Base Override, 5 Consistency F
   assert.ok(dedupHistVars.astaria_weather_inject.text.includes('观察手记:'), 'Reroll/deleted floor recalculates strictly from < curMsgId without losing full lore');
 });
 
-test('v1.5.3: Minimalist Regression Refactor — 4 Modules & MemoBook Default Off, Sole Wand Entry, 6th-Tier Sovereign Pill, Master Toolbar Fold, TextFloat Font Customizer, Game-HUD Free Drag/Scale & Marker Hide, and Minimalist Almanac', async () => {
+test('v1.5.3: Module controls, memo entry, Sovereign pill, shared corner windows, stable native markers, and minimalist Almanac', async () => {
   const loaderPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报 [云端热更加载器].json');
   const playerPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报.json');
   const devPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报 [开发版].json');
@@ -4232,11 +4219,24 @@ test('v1.5.3: Minimalist Regression Refactor — 4 Modules & MemoBook Default Of
   const rootDevPath = path.join(__dirname, '..', '阿斯塔利亚 · 世界天象预报 [开发版].json');
   const rootLoaderPath = path.join(__dirname, '..', '阿斯塔利亚 · 世界天象预报 [云端热更加载器].json');
 
-  // 1. Version 1.5.3 & dist === root artifact consistency
+  // 1. Version 1.5.3 & dist === root artifact consistency (dev/loader checked if tracked, else via temp build)
   assert.strictEqual(fs.readFileSync(playerPath, 'utf8'), fs.readFileSync(rootPlayerPath, 'utf8'), 'Root player JSON matches dist/');
-  assert.strictEqual(fs.readFileSync(devPath, 'utf8'), fs.readFileSync(rootDevPath, 'utf8'), 'Root dev JSON matches dist/');
-  assert.strictEqual(fs.readFileSync(loaderPath, 'utf8'), fs.readFileSync(rootLoaderPath, 'utf8'), 'Root loader JSON matches dist/');
-  const loaderJson = JSON.parse(fs.readFileSync(loaderPath, 'utf8'));
+  if (fs.existsSync(devPath) && fs.existsSync(rootDevPath)) {
+    assert.strictEqual(fs.readFileSync(devPath, 'utf8'), fs.readFileSync(rootDevPath, 'utf8'), 'Root dev JSON matches dist/');
+  }
+  let loaderJson;
+  if (fs.existsSync(loaderPath) && fs.existsSync(rootLoaderPath)) {
+    assert.strictEqual(fs.readFileSync(loaderPath, 'utf8'), fs.readFileSync(rootLoaderPath, 'utf8'), 'Root loader JSON matches dist/');
+    loaderJson = JSON.parse(fs.readFileSync(loaderPath, 'utf8'));
+  } else {
+    const tmpDir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'aw-v153-test-'));
+    try {
+      build({ outputDir: tmpDir });
+      loaderJson = JSON.parse(fs.readFileSync(path.join(tmpDir, '阿斯塔利亚 · 世界天象预报 [云端热更加载器].json'), 'utf8'));
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }
   assert.ok(loaderJson.content.includes("const DEFAULT_VER = '1.5.3';"), 'Cloud loader targets v1.5.3');
 
   const testCat = parseLoreEntries([
@@ -4416,7 +4416,7 @@ test('v1.5.3: Minimalist Regression Refactor — 4 Modules & MemoBook Default Of
   assert.strictEqual(ctrlLegacy.UI.modMemoBook, false, 'Legacy pre-1.5.3 prefs without explicit opt-in migrate modMemoBook to false');
   ctrlLegacy.destroy();
 
-  // Mount map container + native city marker to test toolbar, modulesPop, HUD edit mode, and sovereign pill
+  // Mount map container + native city marker to test toolbar, corner windows, and sovereign pill
   const mapAnchor = mkNode('div', doc1);
   mapAnchor.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1000, height: 800 });
   const osdCanvas = mkNode('div', doc1);
@@ -4443,7 +4443,6 @@ test('v1.5.3: Minimalist Regression Refactor — 4 Modules & MemoBook Default Of
   ctrlFresh.UI.detailCard = mkNode('div', doc1); mapAnchor.appendChild(ctrlFresh.UI.detailCard);
   ctrlFresh.UI.subRegPop = mkNode('div', doc1); mapAnchor.appendChild(ctrlFresh.UI.subRegPop);
   ctrlFresh.UI.codexModal = mkNode('div', doc1); mapAnchor.appendChild(ctrlFresh.UI.codexModal);
-  ctrlFresh.UI.hudEditBar = mkNode('div', doc1); mapAnchor.appendChild(ctrlFresh.UI.hudEditBar);
   ctrlFresh.UI.svg = mkNode('svg', doc1); osdCanvas.appendChild(ctrlFresh.UI.svg);
   ctrlFresh.UI.badgesHost = mkNode('div', doc1); mapAnchor.appendChild(ctrlFresh.UI.badgesHost);
   ctrlFresh.renderAll(true);
@@ -4461,11 +4460,11 @@ test('v1.5.3: Minimalist Regression Refactor — 4 Modules & MemoBook Default Of
   assert.ok(ctrlFresh.UI.toolbar.querySelector('[data-aw-act="toggle-codex"]') && ctrlFresh.UI.toolbar.querySelector('[data-aw-act="toggle-subreg"]') && ctrlFresh.UI.toolbar.querySelector('[data-aw-act="toggle-settings"]') && ctrlFresh.UI.toolbar.querySelector('[data-aw-act="toggle-modules"]'), 'Expanded toolbar reveals [图鉴] [子区] [调节] [总控]');
   assert.strictEqual(ctrlFresh.UI.toolbar.querySelector('[data-aw-act="open-memo"]'), null, 'Toolbar has zero 手札 button');
 
-  // Verify 4 renamed modules, explicit memo opt-in persistence, no sovereign toggle, no quick memo button, and float font-size stepper
+  // Verify remaining modules, memo opt-in persistence, and float font-size stepper
   ctrlFresh.UI.toolbar.querySelector('[data-aw-act="toggle-modules"]').onclick({ stopPropagation() {} });
   const modHtml = ctrlFresh.UI.modulesPop.innerHTML;
-  assert.ok(modHtml.includes('地图天象预报') && modHtml.includes('正文天象浮窗') && modHtml.includes('图鉴百科') && modHtml.includes('手账本'), 'Modules popover displays exact 4 renamed modules');
-  assert.ok(!modHtml.includes('地图天象视图') && !modHtml.includes('图鉴 Wiki 入口') && !modHtml.includes('天象手札本') && !modHtml.includes('尊位冠冕横幅') && !modHtml.includes('data-aw-quick="memo"'), 'Modules popover removes old names, sovereign toggle & quick memo link');
+  assert.ok(modHtml.includes('地图天象预报') && modHtml.includes('正文天象浮窗') && modHtml.includes('手账本'), 'Modules popover retains map, text and memo controls');
+  assert.doesNotMatch(modHtml, /地图天象视图|图鉴 Wiki 入口|天象手札本|尊位冠冕横幅|data-aw-quick="memo"|图鉴百科|子区预报|布局编辑|data-aw-mod="codex"/, 'Modules popover has no obsolete or duplicate controls');
   ctrlFresh.UI.modulesPop.querySelector('[data-aw-float-fs="+1"]').onclick({ stopPropagation() {} });
   ctrlFresh.UI.modulesPop.querySelector('[data-aw-float-fs="+1"]').onclick({ stopPropagation() {} });
   assert.strictEqual(ctrlFresh.UI.textFloatFontSize, 17, 'Float font-size + stepper increments to 17px');
@@ -4535,8 +4534,9 @@ test('v1.5.3: Minimalist Regression Refactor — 4 Modules & MemoBook Default Of
   assert.strictEqual(mbCtrl.MB.open, false, 'Second click on #extensionsMenu 手账本 closes book cleanly');
   mbCtrl.destroy();
 
-  // 4. Bottom-left Sovereign pill (only Tier >= 6) + Game-HUD Edit Mode (native marker hide/restore, full float-out, 0.7~1.45 corner scale)
+  // 4. Sovereign pill and corner windows retain their positions and never hide native markers.
   ctrlFresh.UI.forecastMode = true;
+  ctrlFresh.UI.markerOpacity = 100;
   ctrlFresh.UI.snapshot = snapTier3;
   ctrlFresh.renderAll(true);
   assert.ok(!ctrlFresh.UI.astroBar.innerHTML.includes('data-aw-sovereign-pill'), 'Tier 3 omits sovereign pill from bottom-left resonance bar');
@@ -4544,43 +4544,66 @@ test('v1.5.3: Minimalist Regression Refactor — 4 Modules & MemoBook Default Of
   ctrlFresh.renderAll(true);
   assert.ok(ctrlFresh.UI.astroBar.innerHTML.includes('data-aw-sovereign-pill="1"') && ctrlFresh.UI.astroBar.innerHTML.includes('尊位 · 第六层级 · 晨星守望者'), 'Tier 6 renders single-line 尊位 pill inside bottom-left resonance bar');
 
-  // Switch back to normal map (forecastMode = false, markerOpacity = 100) then enter HUD Edit Mode -> native city markers hide, all 5 HUD blocks float out!
-  ctrlFresh.UI.forecastMode = false;
-  ctrlFresh.UI.markerOpacity = 100;
-  ctrlFresh.UI.subRegOpen = false;
-  ctrlFresh.UI.settingsOpen = false;
-  ctrlFresh.UI.selectedRegionId = null;
-  ctrlFresh.renderAll(true);
-  assert.strictEqual(cityMarker.style.visibility, 'visible', 'Native city marker visible on normal map');
+  const cornerWindows = { subreg: ctrlFresh.UI.subRegPop, settings: ctrlFresh.UI.settingsPop, modules: ctrlFresh.UI.modulesPop };
+  const cornerCss = injectedCss.match(/\.aw-corner-pop\s*\{([^}]+)\}/)?.[1] || '';
+  assert.match(cornerCss, /position:\s*absolute;\s*top:\s*44px;\s*right:/, 'All three windows anchor below the top-right toolbar');
+  assert.match(cornerCss, /transform-origin:\s*top right/, 'Scaling keeps the top-right corner fixed');
+  assert.match(cornerCss, /width:[^;]*100%[^;]*\/\s*var\(--aw-window-scale/, 'Width accounts for scale to avoid clipping');
+  assert.match(cornerCss, /--aw-window-max-height:[^;]*100%[^;]*\/\s*var\(--aw-window-scale/, 'Height accounts for scale to avoid clipping');
+  assert.match(injectedCss, /@media\s*\(max-width:\s*720px\)\s*\{(?:[^{}]|\{[^{}]*\})*?\.aw-corner-pop\s*\{[^}]*--aw-window-right:\s*8px/);
+  assert.match(injectedCss, /\.aw-corner-pop\s*>\s*\.aw-resize-grip\s*\{[^}]*position:\s*absolute[^}]*left:\s*5px[^}]*bottom:\s*5px/);
+  assert.doesNotMatch(injectedCss, /aw-hud-edit|aw-hud-editable/);
 
-  ctrlFresh.UI.hudEditMode = true;
-  ctrlFresh.renderAll(true);
-  assert.ok(osdCanvas.classList.contains('aw-hud-editing-map') && cityMarker.style.visibility === 'hidden' && cityMarker.style.opacity === '0', 'Entering HUD edit mode hides native map city markers cleanly');
-  assert.strictEqual(ctrlFresh.UI.astroBar.style.display, 'flex', 'HUD edit mode floats out astroBar even when forecastMode is off');
-  assert.strictEqual(ctrlFresh.UI.detailCard.style.display, 'block', 'HUD edit mode floats out detailCard even when closed');
-  assert.strictEqual(ctrlFresh.UI.subRegPop.style.display, 'flex', 'HUD edit mode floats out subRegPop even when closed');
-  assert.strictEqual(ctrlFresh.UI.settingsPop.style.display, 'block', 'HUD edit mode floats out settingsPop even when closed');
+  const clickToolbar = key => ctrlFresh.UI.toolbar.querySelector(`[data-aw-act="toggle-${key}"]`).onclick({ stopPropagation() {} });
+  const assertOnlyOpen = key => {
+    for (const [name, pop] of Object.entries({ ...cornerWindows, codex: ctrlFresh.UI.codexModal })) {
+      assert.strictEqual(pop.style.display, name === key ? 'flex' : 'none', `${name} visibility when ${key || 'no window'} is open`);
+    }
+    assert.strictEqual(cityMarker.style.visibility, 'visible', 'Opening or closing windows leaves native markers visible');
+    assert.strictEqual(cityMarker.style.opacity, '1', 'Opening or closing windows leaves native markers at full opacity');
+    assert.strictEqual(ctrlFresh.UI.astroBar.style.display, 'flex', 'Bottom-left resonance bar stays visible');
+  };
+  const ptr = (clientX, clientY) => ({ pointerId: 1, button: 0, clientX, clientY, stopPropagation() {}, preventDefault() {}, cancelable: true });
+  const drag = (grip, dx, dy, end = 'pointerup') => {
+    grip.onpointerdown(ptr(400, 200));
+    doc1.emit('pointermove', ptr(400 + dx, 200 + dy));
+    doc1.emit(end, ptr(400 + dx, 200 + dy));
+  };
+  const currentScale = pop => Number(pop.style.getPropertyValue('--aw-window-scale'));
+  const expectedScales = {};
+  for (const [key, pop] of Object.entries(cornerWindows)) {
+    clickToolbar(key);
+    assertOnlyOpen(key);
+    const grip = pop.querySelector(`[data-aw-resize="${key}"]`);
+    assert.ok(grip && typeof grip.onpointerdown === 'function', `${key} binds a Pointer Events resize grip`);
+    assert.match(pop.innerHTML, new RegExp(`data-aw-resize="${key}"[^>]*>↙<`), `${key} displays the same ↙ glyph`);
+    drag(grip, -400, 400);
+    assert.strictEqual(currentScale(pop), 1.45, `${key} grows toward lower left and clamps at 145%`);
+    drag(grip, 400, -400, 'pointercancel');
+    assert.strictEqual(currentScale(pop), 0.7, `${key} shrinks toward upper right and clamps at 70%`);
+    grip.ondblclick(ptr(400, 200));
+    assert.strictEqual(currentScale(pop), 1, `${key} resets to 100% on double-click`);
+    drag(grip, -24, 24);
+    expectedScales[key] = currentScale(pop);
+    assert.ok(expectedScales[key] > 1 && expectedScales[key] < 1.45, `${key} supports an intermediate scale`);
+  }
+  const savedWindowPrefs = () => JSON.parse(lsFresh.getItem('__astaria_weather_prefs__')).windowScales;
+  assert.deepStrictEqual(savedWindowPrefs(), expectedScales, 'Resizing persists all three windows independently');
+  const reopened = createMapUiController({ document: makeDoc(), localStorage: lsFresh }, { scriptVersion: '1.5.3' });
+  reopened.start();
+  assert.deepStrictEqual(reopened.UI.windowScales, expectedScales, 'Saved window sizes reload');
+  reopened.destroy();
 
-  // Drag toolbar scale handle past upper & lower bounds -> clamps strictly to [0.7, 1.45] and persists after clicking 完成
-  const tbGrip = ctrlFresh.UI.toolbar.querySelector('[data-aw-hud-scale-grip="toolbar"]');
-  assert.ok(tbGrip, 'Toolbar renders bottom-right HUD scale grip');
-  tbGrip.onpointerdown({ pointerId: 1, clientX: 100, clientY: 100, stopPropagation() {}, preventDefault() {}, cancelable: true });
-  doc1.emit('pointermove', { clientX: 400, clientY: 400, stopPropagation() {}, preventDefault() {}, cancelable: true });
-  doc1.emit('pointerup', {});
-  assert.strictEqual(ctrlFresh.UI.hudPos.toolbar.scale, 1.45, 'HUD corner scale clamps upper bound at 1.45');
-  tbGrip.onpointerdown({ pointerId: 2, clientX: 400, clientY: 400, stopPropagation() {}, preventDefault() {}, cancelable: true });
-  doc1.emit('pointermove', { clientX: 0, clientY: 0, stopPropagation() {}, preventDefault() {}, cancelable: true });
-  doc1.emit('pointerup', {});
-  assert.strictEqual(ctrlFresh.UI.hudPos.toolbar.scale, 0.7, 'HUD corner scale clamps lower bound at 0.7');
-  tbGrip.onpointerdown({ pointerId: 3, clientX: 100, clientY: 100, stopPropagation() {}, preventDefault() {}, cancelable: true });
-  doc1.emit('pointermove', { clientX: 177, clientY: 177, stopPropagation() {}, preventDefault() {}, cancelable: true });
-  doc1.emit('pointerup', {});
-  assert.strictEqual(ctrlFresh.UI.hudPos.toolbar.scale, 1.4, 'HUD corner scale computes intermediate 1.40 scale');
-
-  ctrlFresh.UI.hudEditBar.querySelector('[data-aw-he-done="1"]').onclick({ stopPropagation() {} });
-  assert.strictEqual(ctrlFresh.UI.hudEditMode, false, 'Clicking 完成 exits HUD edit mode');
-  assert.ok(!osdCanvas.classList.contains('aw-hud-editing-map') && cityMarker.style.visibility === 'visible' && cityMarker.style.opacity === '1', 'Exiting HUD edit mode restores native city markers completely');
-  assert.strictEqual(ctrlFresh.UI.toolbar.style.transform, 'scale(1.40)', 'Scaled HUD block stays effective in normal mode');
+  clickToolbar('codex');
+  assertOnlyOpen('codex');
+  clickToolbar('settings');
+  assertOnlyOpen('settings');
+  clickToolbar('settings');
+  assertOnlyOpen(null);
+  clickToolbar('modules');
+  ctrlFresh.UI.modulesPop.querySelector('[data-aw-window-reset]').onclick({ stopPropagation() {} });
+  assert.deepStrictEqual(savedWindowPrefs(), { subreg: 1, settings: 1, modules: 1 }, 'Reset returns every corner window to 100%');
+  assert.strictEqual(ctrlFresh.UI.toolbar.querySelector('[data-aw-hud-scale-grip]'), null, 'Toolbar no longer exposes global resizing');
 
   // 5. Almanac minimalist refactor: emoji-free, 样式 ▾, 隐藏/全览, 2-char filters, 层级 ▾ / 偏好 ▾ drawers, and merged [降权|常态|增权 · 暂退]
   ctrlFresh.openCodexForTerm('星钟归中');

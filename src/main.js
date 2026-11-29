@@ -853,9 +853,6 @@ function bootAstariaWeather(host) {
       onMemoSizeChanged: () => {
         if (STATE.memoBookCtrl) STATE.memoBookCtrl.refresh();
       },
-      onHudScaleChanged: () => {
-        if (STATE.memoBookCtrl) STATE.memoBookCtrl.refresh();
-      },
       onTextFloatFontSizeChanged: (fs) => {
         if (STATE.textFloatCtrl && typeof STATE.textFloatCtrl.setFontSize === 'function') {
           STATE.textFloatCtrl.setFontSize(fs);
@@ -898,11 +895,8 @@ function bootAstariaWeather(host) {
         return '阿斯塔利亚存档';
       },
       getEnabled: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.modMemoBook : false),
+      onOpen: () => { if (STATE.uiCtrl) STATE.uiCtrl.closePanelsForMemo(); },
       getBookSize: () => (STATE.uiCtrl ? { widthPct: STATE.uiCtrl.UI.memoWidthPct, heightPct: STATE.uiCtrl.UI.memoHeightPct } : { widthPct: 0, heightPct: 0 }),
-      getBookScale: () => {
-        const hp = STATE.uiCtrl && STATE.uiCtrl.UI && STATE.uiCtrl.UI.hudPos;
-        return hp && hp.memo && isFinite(Number(hp.memo.scale)) ? Number(hp.memo.scale) : 1;
-      },
       getIconMode: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.iconMode : 'svg'),
       getThemeDoc: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.doc : null),
       onCodexChanged: () => {
@@ -931,7 +925,6 @@ function bootAstariaWeather(host) {
       getCatalog: () => STATE.catalog,
       getCodex: () => loadCodex(h),
       getEnabled: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.modTextFloat : true),
-      getCodexEnabled: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.modCodexEntry : true),
       getMemoEnabled: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.modMemoBook : false),
       getFontSize: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.textFloatFontSize : 15),
       getIconMode: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.iconMode : 'svg'),

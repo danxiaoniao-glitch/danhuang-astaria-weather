@@ -48,10 +48,11 @@ const BUILT_IN_CHANGELOG_MD = [
   '',
   '---',
   '## v1.5.3 极简回归重构（2026-11-30）',
-  '- **回归三大支柱与前端模块收口**：四大模块统一更名为 **地图天象预报 / 正文天象浮窗 / 图鉴百科 / 手账本**；「手账本」默认关闭并仅保留酒馆魔棒菜单（`#extensionsMenu`）唯一入口；取消顶部尊位长横幅与独立开关，迁入左下角共鸣小条且仅在第六层级以上单行紧凑显现。',
+  '- **回归三大支柱与前端模块收口**：总控集中管理 **地图天象预报 / 正文天象浮窗 / 手账本**，图鉴由地图工具栏直接打开；「手账本」默认关闭并仅保留酒馆魔棒菜单（`#extensionsMenu`）唯一入口；取消顶部尊位长横幅与独立开关，迁入左下角共鸣小条且仅在第六层级以上单行紧凑显现。',
   '- **地图右上角总收纳开关**：新增持久化总收纳按钮（默认收起），桌面与移动端（`<= 720px`）清爽不挡地图，点击一键展开图鉴、子区、调节与总控。',
   '- **正文天象浮窗放大与字号自定义**：默认正文字号提升至 `15px`（标题 `16px` / 行高 `1.65`），支持在前端模块总控内实时调节字号并持久保存，清理浮窗冗余按钮。',
-  '- **游戏级 HUD 自由布局编辑**：精简顶部编辑提示条，进入编辑态自动隐去原版地图城市标点，全部地图 HUD 区块虚线全浮出，支持自由拖拽移位与右下角拖拉无级缩放（`70%~145%`）。',
+  '- **右上角小窗口适配**：子区、调节、总控统一在工具栏下方互斥展开；左下角 `↙` 拖拉缩放（`70%~145%`）并分别记忆，双击拉手或在总控重置。取消全地图布局编辑，不再因布局设置移动地图元素或隐藏原版标点。',
+  '- **手账外观单行切换**：作用范围、字体、字号、纸页、配色合为一排左右切换器；导入按需展开，小屏可横向滚动。',
   '- **天象图鉴极简减负**：全面去 Emoji，风格收进 `样式 ▾`、探索切换精简为两字 `隐藏 / 全览`、主筛选两字化（`全部 / 本区 / 已录 / 增权 / 降权 / 暂退`）、层级与全局池规则分别折叠收进 `层级 ▾` 与 `偏好 ▾`，详情页权重与暂退合并为紧凑分段控件。',
   '',
   '## v1.5.2 子区真值一统 · 突发覆写 · 五处自洽修复 · Token 深度瘦身与低饱和莫兰迪视觉（2026-11-29）',
@@ -299,7 +300,6 @@ function createMapUiController(host, options) {
     detailCard: null,
     codexModal: null,
     subRegPop: null,
-    hudEditBar: null,
     refEls: [],
     markerById: {},
     markerIdx: {},
@@ -318,11 +318,8 @@ function createMapUiController(host, options) {
     subRegOpen: false,
     subRegRegionId: '',
     detailSubRegionMap: {},
-    subRegWidth: 340,
-    subRegHeight: 420,
-    hudEditMode: false,
     toolbarCollapsed: true,
-    hudPos: { toolbar: null, astro: null, detail: null, subreg: null, settings: null, modules: null, codex: null, memo: null },
+    windowScales: { subreg: 1, settings: 1, modules: 1 },
     codexOpen: false,
     codexBrowseAll: false,
     codexFilterStatus: 'all', // 'all' | 'here' | 'unlocked' | 'chased' | 'blacklisted' | 'muted'
@@ -340,7 +337,6 @@ function createMapUiController(host, options) {
     covenantSigned: false,
     modMapView: true,
     modTextFloat: true,
-    modCodexEntry: true,
     modMemoBook: false,
     memoExplicit: false,
     modMemoAutoCollect: false,
@@ -371,10 +367,6 @@ function createMapUiController(host, options) {
     markerOpacity: 0, // 0..100 (0 = hide native city markers cleanly in Forecast Mode)
     cardWidth: 350, // 240..520 px
     cardMaxHeightPct: 76, // 45..92 %
-    settingsWidth: 256, // 210..440 px
-    settingsMaxHeightPct: 62, // 34..88 %
-    modulesWidth: 304, // 250..480 px
-    modulesMaxHeightPct: 58, // 34..88 %
     fontScale: 1, // 0.9 | 1 | 1.15
     badgeScale: 1, // 0.65..1.30
     badgeTheme: 'serif', // 'serif' | 'scroll' | 'glass' | 'clean'
@@ -418,18 +410,6 @@ function createMapUiController(host, options) {
       if (typeof o.cardMaxHeightPct === 'number' && isFinite(o.cardMaxHeightPct)) {
         UI.cardMaxHeightPct = Math.max(40, Math.min(92, Math.round(o.cardMaxHeightPct)));
       }
-      if (typeof o.settingsWidth === 'number' && isFinite(o.settingsWidth)) {
-        UI.settingsWidth = Math.max(210, Math.min(440, Math.round(o.settingsWidth)));
-      }
-      if (typeof o.settingsMaxHeightPct === 'number' && isFinite(o.settingsMaxHeightPct)) {
-        UI.settingsMaxHeightPct = Math.max(34, Math.min(88, Math.round(o.settingsMaxHeightPct)));
-      }
-      if (typeof o.modulesWidth === 'number' && isFinite(o.modulesWidth)) {
-        UI.modulesWidth = Math.max(250, Math.min(480, Math.round(o.modulesWidth)));
-      }
-      if (typeof o.modulesMaxHeightPct === 'number' && isFinite(o.modulesMaxHeightPct)) {
-        UI.modulesMaxHeightPct = Math.max(34, Math.min(88, Math.round(o.modulesMaxHeightPct)));
-      }
       if (typeof o.fontScale === 'number' && isFinite(o.fontScale)) {
         UI.fontScale = Math.max(0.85, Math.min(1.25, o.fontScale));
       }
@@ -444,7 +424,6 @@ function createMapUiController(host, options) {
       }
       if (typeof o.modMapView === 'boolean') UI.modMapView = o.modMapView;
       if (typeof o.modTextFloat === 'boolean') UI.modTextFloat = o.modTextFloat;
-      if (typeof o.modCodexEntry === 'boolean') UI.modCodexEntry = o.modCodexEntry;
       if ((o.prefsVer && String(o.prefsVer) >= '1.5.3') || o.memoExplicit === true) {
         if (typeof o.modMemoBook === 'boolean') UI.modMemoBook = o.modMemoBook;
         UI.memoExplicit = Boolean(o.memoExplicit);
@@ -469,20 +448,9 @@ function createMapUiController(host, options) {
         UI.memoHeightPct = o.memoHeightPct <= 0 ? 0 : Math.max(40, Math.min(94, Math.round(o.memoHeightPct)));
       }
       if (typeof o.covenantSigned === 'boolean') UI.covenantSigned = o.covenantSigned;
-      if (typeof o.subRegWidth === 'number' && isFinite(o.subRegWidth)) UI.subRegWidth = Math.max(240, Math.min(640, Math.round(o.subRegWidth)));
-      if (typeof o.subRegHeight === 'number' && isFinite(o.subRegHeight)) UI.subRegHeight = Math.max(220, Math.min(780, Math.round(o.subRegHeight)));
-      else if (typeof o.subRegMaxHeightPct === 'number' && isFinite(o.subRegMaxHeightPct)) UI.subRegHeight = Math.max(220, Math.min(780, Math.round(o.subRegMaxHeightPct * 6)));
-      if (o.hudPos && typeof o.hudPos === 'object') {
-        ['toolbar', 'astro', 'detail', 'subreg', 'settings', 'modules', 'codex', 'memo'].forEach(k => {
-          const p = o.hudPos[k];
-          if (p && typeof p === 'object') {
-            UI.hudPos[k] = {
-              leftPct: isFinite(Number(p.leftPct)) ? Math.max(0, Math.min(92, Number(p.leftPct))) : null,
-              topPct: isFinite(Number(p.topPct)) ? Math.max(0, Math.min(92, Number(p.topPct))) : null,
-              scale: isFinite(Number(p.scale)) ? Math.max(0.7, Math.min(1.45, Number(p.scale))) : 1
-            };
-          }
-        });
+      for (const key of Object.keys(UI.windowScales)) {
+        const scale = o.windowScales && o.windowScales[key];
+        if (Number.isFinite(scale)) UI.windowScales[key] = clampWindowScale(scale);
       }
     } catch (e) { /* ignore */ }
   }
@@ -500,19 +468,12 @@ function createMapUiController(host, options) {
         markerOpacity: UI.markerOpacity,
         cardWidth: UI.cardWidth,
         cardMaxHeightPct: UI.cardMaxHeightPct,
-        settingsWidth: UI.settingsWidth,
-        settingsMaxHeightPct: UI.settingsMaxHeightPct,
-        modulesWidth: UI.modulesWidth,
-        modulesMaxHeightPct: UI.modulesMaxHeightPct,
-        subRegWidth: UI.subRegWidth,
-        subRegHeight: UI.subRegHeight,
         fontScale: UI.fontScale,
         badgeScale: UI.badgeScale,
         badgeTheme: UI.badgeTheme,
         codexTheme: UI.codexTheme,
         modMapView: UI.modMapView,
         modTextFloat: UI.modTextFloat,
-        modCodexEntry: UI.modCodexEntry,
         modMemoBook: UI.modMemoBook,
         memoExplicit: UI.memoExplicit,
         modMemoAutoCollect: UI.modMemoAutoCollect,
@@ -523,7 +484,7 @@ function createMapUiController(host, options) {
         memoWidthPct: UI.memoWidthPct,
         memoHeightPct: UI.memoHeightPct,
         covenantSigned: UI.covenantSigned,
-        hudPos: UI.hudPos
+        windowScales: UI.windowScales
       }));
     } catch (e) { /* ignore */ }
   }
@@ -801,7 +762,7 @@ function createMapUiController(host, options) {
     return null;
   }
 
-  const STYLE_VER = '1.5.3';
+  const STYLE_VER = '1.5.3-uifix';
 
   function ensureStyles(doc) {
     if (!doc) return;
@@ -832,71 +793,23 @@ function createMapUiController(host, options) {
         pointer-events: auto; user-select: none;
         transform-origin: top right;
       }
-      .aw-hud-editable {
-        outline: 1.5px dashed rgba(217, 155, 48, 0.92) !important;
-        outline-offset: 2px;
-        cursor: grab !important;
-        pointer-events: auto !important;
-        touch-action: none !important;
-        user-select: none !important;
-        -webkit-user-select: none !important;
-        overflow: visible !important;
+      .aw-corner-pop {
+        --aw-window-right: 10px;
+        --aw-window-max-height: min(var(--aw-window-height), calc((100% - 62px) / var(--aw-window-scale, 1)));
+        position: absolute; top: 44px; right: var(--aw-window-right); box-sizing: border-box;
+        width: min(var(--aw-window-width), calc((100% - 20px) / var(--aw-window-scale, 1)));
+        max-height: var(--aw-window-max-height);
+        display: none; flex-direction: column; overflow: hidden;
+        transform-origin: top right; transform: scale(var(--aw-window-scale, 1));
       }
-      .aw-hud-editable > *, .aw-hud-editable * { pointer-events: none !important; }
-      .aw-hud-editable > .aw-hud-scale-handle,
-      .aw-hud-editable .aw-hud-scale-handle {
-        pointer-events: auto !important;
-        cursor: nwse-resize !important;
-      }
-      .aw-hud-editable:active { cursor: grabbing !important; }
-      .aw-hud-slot-tag {
-        position: absolute; left: 0; top: -18px; z-index: 25;
-        padding: 1px 6px; border-radius: 4px; font-size: 9.5px; font-weight: 700; line-height: 1.3;
-        background: rgba(34, 26, 18, 0.86); color: #fde68a;
-        border: 1px solid rgba(217, 155, 48, 0.65);
-        white-space: nowrap; pointer-events: none !important;
-      }
-      .aw-hud-scale-handle {
-        position: absolute; right: -7px; bottom: -7px; z-index: 26;
-        width: 22px; height: 22px; border-radius: 6px;
-        display: inline-flex; align-items: center; justify-content: center;
-        font-size: 11px; font-weight: 800; line-height: 1;
-        background: rgba(34, 26, 18, 0.92); color: #fde68a;
-        border: 1.5px solid rgba(217, 155, 48, 0.92);
-        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.36);
-        touch-action: none !important; user-select: none !important;
-      }
-      .aw-hud-scale-handle:hover { filter: brightness(1.15); transform: scale(1.06); }
-      #__aw_subreg_pop__.aw-hud-editable { left: 12px; top: 52px; right: auto; max-height: min(260px, 46%); }
-      #__aw_detail_card__.aw-hud-editable { max-height: min(270px, 48%); }
-      #__aw_settings_pop__.aw-hud-editable { right: 12px; bottom: 12px; top: auto; max-height: min(220px, 42%); }
-      .aw-hud-editing-map .openseadragon-overlay-wrapper,
-      .aw-hud-editing-map .openseadragon-overlay-wrapper *,
-      .aw-hud-editing-map [data-marker-id],
-      .aw-hud-editing-anchor .map-marker:not([id^="__aw_"]),
-      .aw-hud-editing-anchor [data-marker-id]:not([id^="__aw_"]) {
-        visibility: hidden !important;
-        opacity: 0 !important;
-        pointer-events: none !important;
-      }
-      #__aw_hud_edit_bar__ {
-        position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 8960;
-        max-width: min(420px, calc(100% - 20px));
-        display: none; align-items: center; gap: 10px; padding: 6px 12px; border-radius: 999px;
-        border: 1.5px solid rgba(217, 155, 48, 0.82);
-        background: color-mix(in srgb, var(--theme-card-bg, rgba(248, 241, 226, 0.98)) 98%, transparent);
-        color: var(--theme-text-primary, #2b2015);
-        font: 11px/1.4 "Noto Sans SC", "Microsoft YaHei", sans-serif;
-        box-shadow: 0 8px 24px rgba(0,0,0,0.30);
-        pointer-events: auto; white-space: nowrap;
+      .aw-corner-scroll {
+        min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
+        -webkit-overflow-scrolling: touch; padding: 8px 10px 38px;
       }
       #__aw_subreg_pop__ {
-        position: absolute; top: 44px; right: 10px; z-index: 8932;
-        width: min(var(--aw-sub-w, 340px), calc(100% - 20px));
-        height: min(var(--aw-sub-h, 420px), calc(100% - 62px));
-        max-height: calc(100% - 62px);
-        display: none; flex-direction: column;
-        transform-origin: top right; transform: scale(var(--aw-subreg-scale, 1));
+        z-index: 8932; --aw-window-width: 340px;
+        --aw-window-height: 420px;
+        height: var(--aw-window-max-height);
         border: 1px solid var(--theme-card-border, rgba(130, 100, 62, 0.55));
         border-radius: 10px;
         background: color-mix(in srgb, var(--theme-card-bg, rgba(248, 241, 226, 0.97)) 97%, transparent);
@@ -928,7 +841,7 @@ function createMapUiController(host, options) {
         -webkit-overflow-scrolling: touch; padding: 7px 10px 30px;
         display: flex; flex-direction: column; gap: 6px;
       }
-      #__aw_subreg_pop__ .aw-resize-grip {
+      .aw-corner-pop > .aw-resize-grip {
         position: absolute; left: 5px; bottom: 5px; margin: 0; float: none; z-index: 4;
       }
       .aw-subreg-row {
@@ -1133,12 +1046,8 @@ function createMapUiController(host, options) {
       }
       .aw-tag-pill--warn { background: rgba(220,38,38,0.14); border-color: rgba(220,38,38,0.45); color: #dc2626; }
       #__aw_settings_pop__ {
-        position: absolute; top: 44px; right: 10px; z-index: 8925;
-        width: min(var(--aw-set-w, 256px), calc(100% - 20px));
-        max-height: min(var(--aw-set-mh, 62%), calc(100% - 62px));
-        transform-origin: top right; transform: scale(var(--aw-modules-scale, 1));
-        overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
-        -webkit-overflow-scrolling: touch;
+        z-index: 8925; --aw-window-width: 256px;
+        --aw-window-height: 62%;
         border: 1px solid var(--theme-card-border, rgba(130, 100, 62, 0.55));
         border-radius: 10px;
         background: color-mix(in srgb, var(--theme-card-bg, rgba(248, 241, 226, 0.97)) 97%, transparent);
@@ -1146,7 +1055,7 @@ function createMapUiController(host, options) {
         font: calc(11px * var(--aw-font-scale, 1))/1.48 "Noto Sans SC", "Microsoft YaHei", sans-serif;
         box-shadow: 0 8px 26px rgba(0,0,0,0.34);
         backdrop-filter: blur(6px);
-        pointer-events: auto; padding: 8px 10px 14px 10px;
+        pointer-events: auto;
       }
       #__aw_settings_pop__.aw-card--resizing {
         border-color: var(--theme-primary-bg, #8b3a2b);
@@ -1194,8 +1103,8 @@ function createMapUiController(host, options) {
         pointer-events: auto;
         padding: 10px 12px 14px 12px;
       }
-      #__aw_detail_card__::-webkit-scrollbar, #__aw_settings_pop__::-webkit-scrollbar, #__aw_modules_pop__::-webkit-scrollbar { width: 5px; }
-      #__aw_detail_card__::-webkit-scrollbar-thumb, #__aw_settings_pop__::-webkit-scrollbar-thumb, #__aw_modules_pop__::-webkit-scrollbar-thumb {
+      #__aw_detail_card__::-webkit-scrollbar, .aw-corner-scroll::-webkit-scrollbar, .aw-subreg-list::-webkit-scrollbar { width: 5px; }
+      #__aw_detail_card__::-webkit-scrollbar-thumb, .aw-corner-scroll::-webkit-scrollbar-thumb, .aw-subreg-list::-webkit-scrollbar-thumb {
         background: color-mix(in srgb, var(--theme-card-border, #8b7355) 55%, transparent);
         border-radius: 999px;
       }
@@ -1317,7 +1226,7 @@ function createMapUiController(host, options) {
       html:not([data-theme-mode="light"]) .aw-cand-pill--high { color: #fcd34d; border-color: rgba(251, 191, 36, 0.42); background: rgba(245, 158, 11, 0.16); }
       html:not([data-theme-mode="light"]) .aw-cand-pill--chased { border-color: #c084fc !important; box-shadow: 0 0 0 1px rgba(192, 132, 252, 0.32); }
       #__aw_codex_modal__ {
-        position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%) scale(var(--aw-codex-scale, 1)); z-index: 8945;
+        position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 8945;
         width: min(760px, calc(100% - 20px)); height: min(540px, calc(100% - 24px));
         display: flex; flex-direction: column; overflow: hidden;
         border: 1px solid var(--theme-card-border, rgba(130, 100, 62, 0.6));
@@ -1521,9 +1430,9 @@ function createMapUiController(host, options) {
         #__aw_toolbar__ { top: 8px; right: 8px; gap: 4px; max-width: calc(100% - 20px); }
         #__aw_toolbar__ .aw-btn { padding: 3px 8px; font-size: 10.5px; }
         #__aw_toolbar__ .aw-btn--mini { padding: 3px 7px; font-size: 10px; }
+        .aw-corner-pop { --aw-window-right: 8px; }
         #__aw_astro_bar__ { max-width: calc(100% - 20px); }
         #__aw_detail_card__ { top: 46px; right: 8px; }
-        #__aw_hud_edit_bar__ { font-size: 10px; padding: 5px 9px; gap: 6px; }
         .aw-codex-body { grid-template-columns: 1fr; grid-template-rows: 46% 54%; }
         .aw-codex-list { border-right: none; border-bottom: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent); }
         .aw-dev-wrap { grid-template-columns: 1fr; grid-template-rows: 56% 44%; }
@@ -1537,12 +1446,8 @@ function createMapUiController(host, options) {
         padding: 4px 9px; font-size: 10.5px; font-weight: 600;
       }
       #__aw_modules_pop__ {
-        position: absolute; top: 44px; right: 10px; z-index: 8940;
-        width: min(var(--aw-mod-w, 304px), calc(100% - 20px));
-        max-height: min(var(--aw-mod-mh, 58%), calc(100% - 62px));
-        transform-origin: top right; transform: scale(var(--aw-modules-scale, 1));
-        overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
-        -webkit-overflow-scrolling: touch;
+        z-index: 8940; --aw-window-width: 304px;
+        --aw-window-height: 58%;
         border: 1px solid var(--theme-card-border, rgba(130, 100, 62, 0.58));
         border-radius: 10px;
         background: color-mix(in srgb, var(--theme-card-bg, rgba(248, 241, 226, 0.98)) 97%, transparent);
@@ -1550,7 +1455,7 @@ function createMapUiController(host, options) {
         font: calc(11px * var(--aw-font-scale, 1))/1.48 "Noto Sans SC", "Microsoft YaHei", sans-serif;
         box-shadow: 0 10px 28px rgba(0,0,0,0.36);
         backdrop-filter: blur(7px);
-        pointer-events: auto; padding: 9px 11px 14px 11px;
+        pointer-events: auto;
       }
       #__aw_modules_pop__.aw-card--resizing {
         border-color: var(--theme-primary-bg, #8b3a2b);
@@ -1743,29 +1648,16 @@ function createMapUiController(host, options) {
   function applyForecastMarkerFade() {
     const scope = UI.canvas || UI.overlayHost;
     if (!scope) return;
-    const editHide = Boolean(UI.hudEditMode);
-    const forecastHide = UI.modMapView && UI.forecastMode;
-    const hide = editHide || forecastHide;
-    const targetOp = editHide ? 0 : Math.max(0, Math.min(1, UI.markerOpacity / 100));
-    const lockClicks = editHide || (forecastHide && targetOp <= 0.45);
-    const hardHide = editHide || (forecastHide && targetOp === 0);
+    const hide = UI.modMapView && UI.forecastMode;
+    const targetOp = Math.max(0, Math.min(1, UI.markerOpacity / 100));
+    const lockClicks = hide && targetOp <= 0.45;
+    const hardHide = hide && targetOp === 0;
 
     if (UI.canvas && UI.canvas.classList) {
-      if (editHide) UI.canvas.classList.add('aw-hud-editing-map');
-      else UI.canvas.classList.remove('aw-hud-editing-map');
       if (lockClicks) UI.canvas.classList.add('aw-markers-locked');
       else UI.canvas.classList.remove('aw-markers-locked');
       if (hardHide) UI.canvas.classList.add('aw-markers-hidden');
       else UI.canvas.classList.remove('aw-markers-hidden');
-    }
-    const anchor = UI.canvas && UI.canvas.parentElement;
-    if (anchor && anchor.classList) {
-      if (editHide) anchor.classList.add('aw-hud-editing-anchor');
-      else anchor.classList.remove('aw-hud-editing-anchor');
-    }
-    if (UI.doc && UI.doc.body && UI.doc.body.classList) {
-      if (editHide) UI.doc.body.classList.add('aw-hud-editing-body');
-      else UI.doc.body.classList.remove('aw-hud-editing-body');
     }
     if (UI.overlayHost && UI.overlayHost.style) {
       UI.overlayHost.style.pointerEvents = lockClicks ? 'none' : '';
@@ -1773,7 +1665,7 @@ function createMapUiController(host, options) {
 
     let els = [];
     try { els = Array.from(scope.querySelectorAll('.openseadragon-overlay-wrapper')); } catch (e) { return; }
-    const fadeKey = `${hide ? '1' : '0'}|${editHide ? '1' : '0'}|${targetOp}|${els.length}`;
+    const fadeKey = `${hide ? '1' : '0'}|${targetOp}|${els.length}`;
     if (scope._awLastFadeKey === fadeKey) return;
     scope._awLastFadeKey = fadeKey;
     for (const el of els) {
@@ -1812,6 +1704,12 @@ function createMapUiController(host, options) {
   }
 
   function closeOtherPanels(keepKey) {
+    if (UI.dragCleanup) UI.dragCleanup();
+    if (keepKey !== 'changelog' && UI.changelogOpen) {
+      UI.changelogOpen = false;
+      UI.changelogEditMode = false;
+      renderChangelogModal();
+    }
     if (keepKey !== 'detail') UI.selectedRegionId = null;
     if (keepKey !== 'subreg') UI.subRegOpen = false;
     if (keepKey !== 'settings') UI.settingsOpen = false;
@@ -1828,10 +1726,6 @@ function createMapUiController(host, options) {
 
   function applyCardSizing() {
     applyBadgeScale();
-    const hp = UI.hudPos || {};
-    const modSc = hp.modules && isFinite(Number(hp.modules.scale)) ? Number(hp.modules.scale) : 1;
-    const subSc = hp.subreg && isFinite(Number(hp.subreg.scale)) ? Number(hp.subreg.scale) : 1;
-    const cxSc = hp.codex && isFinite(Number(hp.codex.scale)) ? Number(hp.codex.scale) : 1;
     const dc = UI.detailCard;
     if (dc && dc.style) {
       if (typeof dc.style.setProperty === 'function') {
@@ -1843,45 +1737,11 @@ function createMapUiController(host, options) {
         dc.style.maxHeight = UI.cardMaxHeightPct + '%';
       }
     }
-    const sp = UI.settingsPop;
-    if (sp && sp.style) {
-      if (typeof sp.style.setProperty === 'function') {
-        sp.style.setProperty('--aw-set-w', UI.settingsWidth + 'px');
-        sp.style.setProperty('--aw-set-mh', UI.settingsMaxHeightPct + '%');
-        sp.style.setProperty('--aw-font-scale', String(UI.fontScale));
-        sp.style.setProperty('--aw-modules-scale', String(modSc));
-      } else {
-        sp.style.width = UI.settingsWidth + 'px';
-        sp.style.maxHeight = UI.settingsMaxHeightPct + '%';
+    for (const [key, el] of [['subreg', UI.subRegPop], ['settings', UI.settingsPop], ['modules', UI.modulesPop]]) {
+      if (el && el.style && typeof el.style.setProperty === 'function') {
+        el.style.setProperty('--aw-font-scale', String(UI.fontScale));
+        el.style.setProperty('--aw-window-scale', String(UI.windowScales[key]));
       }
-    }
-    const mp = UI.modulesPop;
-    if (mp && mp.style) {
-      if (typeof mp.style.setProperty === 'function') {
-        mp.style.setProperty('--aw-mod-w', UI.modulesWidth + 'px');
-        mp.style.setProperty('--aw-mod-mh', UI.modulesMaxHeightPct + '%');
-        mp.style.setProperty('--aw-font-scale', String(UI.fontScale));
-        mp.style.setProperty('--aw-modules-scale', String(modSc));
-      } else {
-        mp.style.width = UI.modulesWidth + 'px';
-        mp.style.maxHeight = UI.modulesMaxHeightPct + '%';
-      }
-    }
-    const srp = UI.subRegPop;
-    if (srp && srp.style) {
-      if (typeof srp.style.setProperty === 'function') {
-        srp.style.setProperty('--aw-sub-w', UI.subRegWidth + 'px');
-        srp.style.setProperty('--aw-sub-h', UI.subRegHeight + 'px');
-        srp.style.setProperty('--aw-font-scale', String(UI.fontScale));
-        srp.style.setProperty('--aw-subreg-scale', String(subSc));
-      } else {
-        srp.style.width = UI.subRegWidth + 'px';
-        srp.style.height = UI.subRegHeight + 'px';
-      }
-    }
-    const cm = UI.codexModal;
-    if (cm && cm.style && typeof cm.style.setProperty === 'function') {
-      cm.style.setProperty('--aw-codex-scale', String(cxSc));
     }
   }
 
@@ -1956,6 +1816,7 @@ function createMapUiController(host, options) {
     if (!UI.settingsPop || UI.settingsPop.parentElement !== anchor) {
       const sp = doc.createElement('div');
       sp.id = '__aw_settings_pop__';
+      sp.className = 'aw-corner-pop';
       sp.style.display = 'none';
       // Stop bubbling to OpenSeadragon WITHOUT capturing, so child range sliders drag smoothly
       ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick', 'click'].forEach(t =>
@@ -1968,6 +1829,7 @@ function createMapUiController(host, options) {
     if (!UI.modulesPop || UI.modulesPop.parentElement !== anchor) {
       const mp = doc.createElement('div');
       mp.id = '__aw_modules_pop__';
+      mp.className = 'aw-corner-pop';
       mp.style.display = 'none';
       ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick', 'click'].forEach(t =>
         mp.addEventListener(t, ev => ev.stopPropagation(), false)
@@ -2016,24 +1878,13 @@ function createMapUiController(host, options) {
     if (!UI.subRegPop || UI.subRegPop.parentElement !== anchor) {
       const srp = doc.createElement('div');
       srp.id = '__aw_subreg_pop__';
+      srp.className = 'aw-corner-pop';
       srp.style.display = 'none';
       ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick', 'click'].forEach(t =>
         srp.addEventListener(t, ev => ev.stopPropagation(), false)
       );
       anchor.appendChild(srp);
       UI.subRegPop = srp;
-    }
-
-    // 8. HUD Custom Layout Editor Bar
-    if (!UI.hudEditBar || UI.hudEditBar.parentElement !== anchor) {
-      const heb = doc.createElement('div');
-      heb.id = '__aw_hud_edit_bar__';
-      heb.style.display = 'none';
-      ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick', 'click'].forEach(t =>
-        heb.addEventListener(t, ev => ev.stopPropagation(), false)
-      );
-      anchor.appendChild(heb);
-      UI.hudEditBar = heb;
     }
 
     return true;
@@ -2045,13 +1896,6 @@ function createMapUiController(host, options) {
     const first = s.split(/[\r\n。！？；（(]|(?:\s+\d+\.\s)/)[0].trim() || s;
     if (first.length <= maxLen) return first;
     return first.slice(0, Math.max(4, maxLen - 1)) + '…';
-  }
-
-  function hudEditDecorHtml(slotKey, label) {
-    if (!UI.hudEditMode) return '';
-    const sc = (UI.hudPos && UI.hudPos[slotKey] && isFinite(Number(UI.hudPos[slotKey].scale))) ? Number(UI.hudPos[slotKey].scale) : 1;
-    return `<span class="aw-hud-slot-tag" data-aw-hud-tag="${esc(slotKey)}">${esc(label)} · ${Math.round(sc * 100)}%</span>` +
-      `<div class="aw-hud-scale-handle" data-aw-hud-scale-grip="${esc(slotKey)}" title="按住拖拉缩放 (70%~145%)">↘</div>`;
   }
 
   function getChangelogStorage() {
@@ -2255,7 +2099,7 @@ function createMapUiController(host, options) {
       mp.style.display = 'none';
       return;
     }
-    mp.style.display = 'block';
+    mp.style.display = 'flex';
     applyCardSizing();
     const defaultRepo = String(opts.defaultCdnRepo || DEFAULT_GH_REPO);
     const cdnCfg = typeof opts.getCdnConfig === 'function'
@@ -2271,14 +2115,13 @@ function createMapUiController(host, options) {
     const tStats = typeof opts.getTokenStats === 'function'
       ? opts.getTokenStats(rMode, bPair.raw, cBrief, srBrief)
       : getRealismTokenStats(UI.snapshot, { realismMode: rMode, bracketPair: bPair.raw, continentBrief: cBrief, subRegionBrief: srBrief });
-    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modCodexEntry}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${UI.hudEditMode}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}`;
+    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}`;
     if (!forceRebuild && mp._awKey === key) return;
     mp._awKey = key;
 
     const rows = [
       ['map', '地图天象预报', '大区气象、子区实况、星穹共鸣与三日预报', UI.modMapView],
       ['text', '正文天象浮窗', '正文专有天象词条高亮与随文解释浮窗', UI.modTextFloat],
-      ['codex', '图鉴百科', '阿斯塔利亚天象图鉴与天象创作台', UI.modCodexEntry],
       ['memo', '手账本', '默认关闭；开启后从酒馆魔棒菜单打开（已写内容永久保留）', UI.modMemoBook]
     ];
 
@@ -2297,21 +2140,6 @@ function createMapUiController(host, options) {
         <button type="button" class="aw-mod-toggle ${on ? 'aw-mod-toggle--on' : ''}" data-aw-mod="${id}">${on ? '已开启' : '已关闭'}</button>
       </div>`;
     });
-
-    html += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:4px">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
-        <span class="aw-mod-name">界面布局编辑</span>
-        <span style="display:inline-flex;gap:4px;flex-wrap:wrap">
-          <button type="button" class="aw-chip ${UI.hudEditMode ? 'aw-chip--on' : ''}" data-aw-hud-edit="1">${UI.hudEditMode ? '完成编辑' : '自定义布局'}</button>
-          <button type="button" class="aw-chip" data-aw-hud-reset="1">重置</button>
-        </span>
-      </div>
-      <div style="display:flex;gap:4px;flex-wrap:wrap">
-        ${UI.modCodexEntry ? '<button type="button" class="aw-chip" data-aw-quick="codex">图鉴百科</button>' : ''}
-        ${UI.modMapView ? '<button type="button" class="aw-chip" data-aw-quick="subreg">子区预报</button>' : ''}
-        ${UI.modMapView && UI.forecastMode ? '<button type="button" class="aw-chip" data-aw-quick="settings">视图调节</button>' : ''}
-      </div>
-    </div>`;
 
     html += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:4px">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
@@ -2337,6 +2165,7 @@ function createMapUiController(host, options) {
       <details class="aw-mod-details">
         <summary>高级偏好（随机池避让 / 演算强度 / 识别框 / 手账参数）</summary>
         <div style="display:flex;flex-direction:column;gap:7px">
+          <button type="button" class="aw-chip" style="align-self:flex-start" data-aw-window-reset="1">重置窗口大小</button>
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
             <span class="aw-mod-name">防看腻：预报隐藏已收录天象</span>
             <button type="button" class="aw-mod-toggle ${poolPolicy.hideSeenOnMap ? 'aw-mod-toggle--on' : ''}" data-aw-hideseen="1">${poolPolicy.hideSeenOnMap ? '已开启' : '已关闭'}</button>
@@ -2441,15 +2270,18 @@ function createMapUiController(host, options) {
     </div>`;
 
     html += '<div class="aw-note-muted" style="margin-top:6px;padding-top:5px;border-top:1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent);font-size:10px">✦ 底层天气演算、&lt;weather_current&gt; 注入与 &lt;tp&gt; 同步永久静默运行，不受界面开关影响。</div>';
-    html += '<div class="aw-resize-grip" data-aw-resize="modules" title="按住斜拉调整总控窗口宽高">↙</div>';
-    mp.innerHTML = html;
-    bindCornerResizeGrip(mp, {
-      getW: () => UI.modulesWidth,
-      setW: v => { UI.modulesWidth = v; },
-      getH: () => UI.modulesMaxHeightPct,
-      setH: v => { UI.modulesMaxHeightPct = v; },
-      minW: 250, maxW: 480, minH: 34, maxH: 88
-    });
+    mp.innerHTML = `<div class="aw-corner-scroll">${html}</div>${cornerGripHtml('modules')}`;
+    bindWindowScaleGrip(mp, 'modules');
+    const resetWindows = mp.querySelector('[data-aw-window-reset]');
+    if (resetWindows) {
+      resetWindows.onclick = ev => {
+        ev.stopPropagation();
+        if (UI.dragCleanup) UI.dragCleanup();
+        for (const key of Object.keys(UI.windowScales)) UI.windowScales[key] = 1;
+        applyCardSizing();
+        savePrefs();
+      };
+    }
 
     const closeBtn = mp.querySelector('[data-aw-mod-close]');
     if (closeBtn) {
@@ -2464,7 +2296,9 @@ function createMapUiController(host, options) {
     if (clBtn) {
       clBtn.onclick = ev => {
         ev.stopPropagation();
+        closeOtherPanels('changelog');
         UI.changelogOpen = true;
+        renderAll();
         renderChangelogModal();
       };
     }
@@ -2697,25 +2531,6 @@ function createMapUiController(host, options) {
         }
       };
     }
-    const hudEditBtn = mp.querySelector('[data-aw-hud-edit]');
-    if (hudEditBtn) {
-      hudEditBtn.onclick = ev => {
-        ev.stopPropagation();
-        UI.hudEditMode = !UI.hudEditMode;
-        if (UI.hudEditMode) UI.modulesOpen = false;
-        renderAll(true);
-      };
-    }
-    const hudResetBtn = mp.querySelector('[data-aw-hud-reset]');
-    if (hudResetBtn) {
-      hudResetBtn.onclick = ev => {
-        ev.stopPropagation();
-        UI.hudPos = { toolbar: null, astro: null, detail: null, subreg: null, settings: null, modules: null, codex: null, memo: null };
-        savePrefs();
-        if (typeof opts.onHudScaleChanged === 'function') opts.onHudScaleChanged();
-        renderAll(true);
-      };
-    }
     mp.querySelectorAll('[data-aw-float-fs]').forEach(btn => {
       btn.onclick = ev => {
         ev.stopPropagation();
@@ -2736,25 +2551,6 @@ function createMapUiController(host, options) {
         renderModulesPop(true);
       };
     }
-    mp.querySelectorAll('[data-aw-quick]').forEach(qbtn => {
-      qbtn.onclick = ev => {
-        ev.stopPropagation();
-        const q = qbtn.getAttribute('data-aw-quick');
-        if (q === 'codex') {
-          closeOtherPanels('codex');
-          UI.codexOpen = true;
-        } else if (q === 'subreg') {
-          closeOtherPanels('subreg');
-          UI.forecastMode = true;
-          UI.subRegOpen = true;
-        } else if (q === 'settings') {
-          closeOtherPanels('settings');
-          UI.forecastMode = true;
-          UI.settingsOpen = true;
-        }
-        renderAll(true);
-      };
-    });
     const hideSeenBtn = mp.querySelector('[data-aw-hideseen]');
     if (hideSeenBtn) {
       hideSeenBtn.onclick = ev => {
@@ -2815,9 +2611,6 @@ function createMapUiController(host, options) {
           }
         } else if (k === 'text') {
           UI.modTextFloat = !UI.modTextFloat;
-        } else if (k === 'codex') {
-          UI.modCodexEntry = !UI.modCodexEntry;
-          if (!UI.modCodexEntry) UI.codexOpen = false;
         } else if (k === 'memo') {
           UI.modMemoBook = !UI.modMemoBook;
           UI.memoExplicit = true;
@@ -2829,7 +2622,6 @@ function createMapUiController(host, options) {
           opts.onModulePrefsChanged({
             modMapView: UI.modMapView,
             modTextFloat: UI.modTextFloat,
-            modCodexEntry: UI.modCodexEntry,
             modMemoBook: UI.modMemoBook,
             modMemoAutoCollect: UI.modMemoAutoCollect
           });
@@ -2848,10 +2640,7 @@ function createMapUiController(host, options) {
       UI.selectedRegionId = null;
       UI.settingsOpen = false;
     }
-    if (!UI.modCodexEntry) {
-      UI.codexOpen = false;
-    }
-    const isCollapsed = UI.hudEditMode ? false : Boolean(UI.toolbarCollapsed);
+    const isCollapsed = Boolean(UI.toolbarCollapsed);
     let html = '';
 
     if (UI.modMapView && !UI.forecastMode && UI.showCornerBadge && snap && snap.location) {
@@ -2873,9 +2662,7 @@ function createMapUiController(host, options) {
         }
       }
 
-      if (UI.modCodexEntry) {
-        html += `<button type="button" class="aw-btn aw-btn--mini ${UI.codexOpen ? 'aw-btn--active' : ''}" data-aw-act="toggle-codex" title="打开阿斯塔利亚天象图鉴">图鉴</button>`;
-      }
+      html += `<button type="button" class="aw-btn aw-btn--mini ${UI.codexOpen ? 'aw-btn--active' : ''}" data-aw-act="toggle-codex" title="打开阿斯塔利亚天象图鉴">图鉴</button>`;
 
       if (UI.modMapView) {
         html += `<button type="button" class="aw-btn aw-btn--mini ${UI.subRegOpen ? 'aw-btn--active' : ''}" data-aw-act="toggle-subreg" title="展开当前或任意大区的极简竖版子区天气预报">子区</button>`;
@@ -2890,11 +2677,9 @@ function createMapUiController(host, options) {
     }
 
     html += `<button type="button" class="aw-btn aw-btn--mini aw-btn--fold ${!isCollapsed ? 'aw-btn--active' : ''}" data-aw-act="toggle-tb-fold" title="${isCollapsed ? '展开图鉴、子区、调节与总控' : '收起右上角工具栏'}">${isCollapsed ? '天象 ▾' : '收起 ▴'}</button>`;
-    html += hudEditDecorHtml('toolbar', '工具栏');
 
     if (tb._awLastHtml === html) return;
     tb._awLastHtml = html;
-    tb._awIsHudBound = false;
     tb.innerHTML = html;
 
     tb.querySelectorAll('[data-aw-act]').forEach(el => {
@@ -2957,19 +2742,18 @@ function createMapUiController(host, options) {
   function renderSettingsPop(forceRebuild) {
     const sp = UI.settingsPop;
     if (!sp) return;
-    if (!UI.hudEditMode && (!UI.modMapView || !UI.forecastMode || !UI.settingsOpen)) {
+    if (!UI.modMapView || !UI.forecastMode || !UI.settingsOpen) {
       sp.style.display = 'none';
       return;
     }
     applyCardSizing();
-    sp.style.display = 'block';
+    sp.style.display = 'flex';
     const em = typeof opts.getEternalOverride === 'function' ? opts.getEternalOverride() : 'auto';
     const badgePct = Math.round(UI.badgeScale * 100);
     const BADGE_THEMES = { serif: '典雅衬线', scroll: '古籍手卷', glass: '琉璃夜影', clean: '极简清晰' };
-    const stateKey = `${UI.hudEditMode ? 'edit' : 'norm'}|${UI.markerOpacity}|${UI.fontScale}|${UI.badgeScale}|${UI.badgeTheme}|${UI.fxLevel}|${UI.iconMode}|${em}`;
+    const stateKey = `${UI.markerOpacity}|${UI.fontScale}|${UI.badgeScale}|${UI.badgeTheme}|${UI.fxLevel}|${UI.iconMode}|${em}`;
     if (!forceRebuild && sp._awKey === stateKey) return;
     sp._awKey = stateKey;
-    sp._awIsHudBound = false;
 
     const opText = UI.markerOpacity === 0 ? '已隐藏 (防误触)' : `${UI.markerOpacity}%`;
     const fontText = UI.fontScale < 0.95 ? '小' : (UI.fontScale > 1.05 ? '大' : '适中');
@@ -3037,16 +2821,8 @@ function createMapUiController(host, options) {
       </div>
     </div>`;
 
-    html += '<div class="aw-resize-grip" data-aw-resize="settings" title="按住斜拉调整调节窗口宽高">↙</div>';
-    html += hudEditDecorHtml('settings', '视图调节');
-    sp.innerHTML = html;
-    bindCornerResizeGrip(sp, {
-      getW: () => UI.settingsWidth,
-      setW: v => { UI.settingsWidth = v; },
-      getH: () => UI.settingsMaxHeightPct,
-      setH: v => { UI.settingsMaxHeightPct = v; },
-      minW: 210, maxW: 440, minH: 34, maxH: 88
-    });
+    sp.innerHTML = `<div class="aw-corner-scroll">${html}</div>${cornerGripHtml('settings')}`;
+    bindWindowScaleGrip(sp, 'settings');
 
     sp.querySelectorAll('[data-aw-range]').forEach(inp => {
       inp.oninput = ev => {
@@ -3385,7 +3161,7 @@ function createMapUiController(host, options) {
     const snap = UI.snapshot;
     if (!UI.svg || !UI.badgesHost) return;
 
-    const show = !UI.hudEditMode && UI.modMapView && UI.forecastMode && snap && snap.regions;
+    const show = UI.modMapView && UI.forecastMode && snap && snap.regions;
     const showSvg = show && UI.fxLevel !== 'off';
     const showFx = show && UI.fxLevel === 'dynamic';
     UI.svg.style.display = showSvg ? 'block' : 'none';
@@ -3545,18 +3321,11 @@ function createMapUiController(host, options) {
     const ab = UI.astroBar;
     const snap = UI.snapshot;
     if (!ab) return;
-    if (!UI.hudEditMode && (!UI.modMapView || !UI.forecastMode || !snap || !snap.time || !snap.celestial)) {
+    if (!UI.modMapView || !UI.forecastMode || !snap || !snap.time || !snap.celestial) {
       ab.style.display = 'none';
       return;
     }
     ab.style.display = 'flex';
-    ab._awIsHudBound = false;
-    if (UI.hudEditMode && (!snap || !snap.time || !snap.celestial)) {
-      ab.innerHTML = `<div class="aw-global-stack" data-aw-global-stack="1"><span class="aw-global-banner aw-global-banner--mana">魔力潮汐 / 尊位共鸣（布局预览）</span></div>` +
-        `<div class="aw-astro-card"><div class="aw-astro-head aw-astro-head--collapsed"><span class="aw-astro-title">✦ 星穹与三月初相栏（布局预览）</span></div></div>` +
-        hudEditDecorHtml('astro', '星穹共鸣');
-      return;
-    }
     const t = snap.time;
     const cel = snap.celestial;
     const globalList = Array.isArray(snap.globalPhenomena) ? snap.globalPhenomena : [];
@@ -3564,7 +3333,7 @@ function createMapUiController(host, options) {
     const showSovereign = Boolean(asc && asc.active);
 
     let html = '';
-    if (snap.eternalNight || globalList.length || showSovereign || UI.hudEditMode) {
+    if (snap.eternalNight || globalList.length || showSovereign) {
       html += '<div class="aw-global-stack" data-aw-global-stack="1">';
       if (showSovereign) {
         const sovTier = asc.tierLabel || '第六层级';
@@ -3579,9 +3348,6 @@ function createMapUiController(host, options) {
         const cls = gp.kind === 'disaster' ? 'aw-global-banner aw-global-banner--warn' : 'aw-global-banner aw-global-banner--mana';
         html += `<button type="button" class="${cls}" data-aw-global-jump="${esc(gp.name)}" title="${esc(gp.summary || gp.name)}（全大陆共见天象 · 点击查看图鉴）">${renderWeatherIcon(gp.icon || 'celestial', UI.iconMode, 13)}<span>${esc(gp.tagLabel || gp.name)} · 全域生效</span></button>`;
       });
-      if (UI.hudEditMode && !showSovereign && !snap.eternalNight && !globalList.length) {
-        html += `<span class="aw-global-banner aw-global-banner--mana">共鸣小条（魔力潮汐 / 尊位预览）</span>`;
-      }
       html += '</div>';
     }
 
@@ -3622,29 +3388,25 @@ function createMapUiController(host, options) {
       html += '</div>';
     }
     html += '</div>';
-    html += hudEditDecorHtml('astro', '星穹共鸣');
 
     ab.innerHTML = html;
     const sovPill = ab.querySelector('[data-aw-sovereign-pill]');
     if (sovPill) {
       sovPill.onclick = ev => {
         ev.stopPropagation();
-        if (UI.modCodexEntry) {
-          UI.codexFilterTier = 'sovereign';
-          closeOtherPanels('codex');
-          UI.codexOpen = true;
-          renderAll(true);
-        }
+        UI.codexFilterTier = 'sovereign';
+        closeOtherPanels('codex');
+        UI.codexOpen = true;
+        renderAll(true);
       };
     }
     ab.querySelectorAll('[data-aw-global-jump]').forEach(btn => {
       btn.onclick = ev => {
         ev.stopPropagation();
+        closeOtherPanels('codex');
         UI.codexSelectedName = btn.getAttribute('data-aw-global-jump') || '';
         UI.codexOpen = true;
-        UI.settingsOpen = false;
-        renderSettingsPop(false);
-        renderCodexModal(true);
+        renderAll(true);
       };
     });
     const head = ab.querySelector('[data-aw-astro-toggle]');
@@ -3656,6 +3418,64 @@ function createMapUiController(host, options) {
         renderAstroBar();
       };
     }
+  }
+
+  function clampWindowScale(scale) {
+    return Math.max(0.7, Math.min(1.45, scale));
+  }
+
+  function cornerGripHtml(key) {
+    return `<div class="aw-resize-grip" data-aw-resize="${key}" title="向左下拖动放大 · 双击恢复原始大小">↙</div>`;
+  }
+
+  function bindWindowScaleGrip(box, key) {
+    const grip = box.querySelector('[data-aw-resize]');
+    const doc = UI.doc;
+    if (!grip || !doc) return;
+
+    const setScale = scale => {
+      UI.windowScales[key] = clampWindowScale(scale);
+      applyCardSizing();
+    };
+    grip.ondblclick = ev => {
+      ev.stopPropagation();
+      if (UI.dragCleanup) UI.dragCleanup();
+      setScale(1);
+      savePrefs();
+    };
+    grip.onpointerdown = ev => {
+      if (ev.isPrimary === false || (ev.button != null && ev.button !== 0)) return;
+      ev.stopPropagation();
+      if (ev.preventDefault) ev.preventDefault();
+      if (UI.dragCleanup) UI.dragCleanup();
+
+      const { clientX: x, clientY: y, pointerId } = ev;
+      const startScale = UI.windowScales[key];
+      const onMove = mv => {
+        if (mv.pointerId !== pointerId) return;
+        mv.stopPropagation();
+        setScale(startScale + ((x - mv.clientX) + (mv.clientY - y)) / 440);
+      };
+      const onEnd = end => {
+        if (end.pointerId === pointerId) cleanup();
+      };
+      const cleanup = () => {
+        doc.removeEventListener('pointermove', onMove, true);
+        doc.removeEventListener('pointerup', onEnd, true);
+        doc.removeEventListener('pointercancel', onEnd, true);
+        box.classList.remove('aw-card--resizing');
+        UI.dragCleanup = null;
+        savePrefs();
+      };
+      UI.dragCleanup = cleanup;
+      box.classList.add('aw-card--resizing');
+      try {
+        if (pointerId != null && grip.setPointerCapture) grip.setPointerCapture(pointerId);
+      } catch (e) { /* Track on the document even without capture. */ }
+      doc.addEventListener('pointermove', onMove, true);
+      doc.addEventListener('pointerup', onEnd, true);
+      doc.addEventListener('pointercancel', onEnd, true);
+    };
   }
 
   function bindCornerResizeGrip(boxEl, cfg) {
@@ -3757,20 +3577,13 @@ function createMapUiController(host, options) {
     const dc = UI.detailCard;
     const snap = UI.snapshot;
     if (!dc) return;
-    const rid = UI.selectedRegionId || (UI.hudEditMode ? ((snap && snap.location && snap.location.regionId) || (snap && snap.regions && Object.keys(snap.regions)[0]) || 'augustium') : null);
-    if (!UI.hudEditMode && (!UI.modMapView || !UI.forecastMode || !UI.selectedRegionId || !snap || !snap.regions || !snap.regions[rid])) {
+    const rid = UI.selectedRegionId;
+    if (!UI.modMapView || !UI.forecastMode || !rid || !snap || !snap.regions || !snap.regions[rid]) {
       dc.style.display = 'none';
       return;
     }
 
     applyCardSizing();
-    if (UI.hudEditMode && (!snap || !snap.regions || !snap.regions[rid])) {
-      dc.style.display = 'block';
-      dc._awKey = 'edit-preview';
-      dc._awIsHudBound = false;
-      dc.innerHTML = `<div class="aw-card-head"><div class="aw-card-title"><span>地区天象详情卡（布局预览）</span></div></div><div class="aw-note-muted">按住虚线框拖移位置，拖动右下角缩放大小</div>${hudEditDecorHtml('detail', '地区详卡')}`;
-      return;
-    }
     const reg = snap.regions[rid];
     const isHere = snap.location && snap.location.regionId === rid;
     const meta = REGION_BY_ID[rid];
@@ -3830,12 +3643,11 @@ function createMapUiController(host, options) {
       }
     }
 
-    const cardKey = `${UI.hudEditMode ? 'edit' : 'norm'}|${UI.msgId}|${rid}|${displaySubId}|${isSanctuaryHere}|${UI.iconMode}|${dispBase.label}|${dispSpecial && dispSpecial.name}|${isHere && snap.localSurprise && snap.localSurprise.name}|${snap.eternalNight}|${globalSig}|${effT}|${effW}|${effM}|${UI.showMageTuner}|${UI.candsCollapsed}|${syncRaw}|${pinSig}|${curBias.temp},${curBias.moist},${curBias.magic}`;
+    const cardKey = `${UI.msgId}|${rid}|${displaySubId}|${isSanctuaryHere}|${UI.iconMode}|${dispBase.label}|${dispSpecial && dispSpecial.name}|${isHere && snap.localSurprise && snap.localSurprise.name}|${snap.eternalNight}|${globalSig}|${effT}|${effW}|${effM}|${UI.showMageTuner}|${UI.candsCollapsed}|${syncRaw}|${pinSig}|${curBias.temp},${curBias.moist},${curBias.magic}`;
     const wasVisible = dc.style.display === 'block';
     dc.style.display = 'block';
     if (!forceRebuild && wasVisible && dc._awKey === cardKey) return;
     dc._awKey = cardKey;
-    dc._awIsHudBound = false;
 
     let html = '<div class="aw-card-head">';
     const headIcon = isSanctuaryHere ? 'grace' : (dispSpecial ? dispSpecial.icon : dispBase.icon);
@@ -3961,7 +3773,6 @@ function createMapUiController(host, options) {
       html += `<div class="aw-card-sec aw-note-muted">区域气候志：${esc(meta.notes)}</div>`;
     }
     html += '<div class="aw-resize-grip" data-aw-resize="1" title="按住斜拉调整天象详情窗口宽高">↙</div>';
-    html += hudEditDecorHtml('detail', '地区详卡');
 
     dc.innerHTML = html;
     bindCornerResizeGrip(dc, {
@@ -4569,7 +4380,7 @@ function createMapUiController(host, options) {
     const cm = UI.codexModal;
     const snap = UI.snapshot;
     if (!cm) return;
-    if (!UI.modCodexEntry || !UI.codexOpen) {
+    if (!UI.codexOpen) {
       cm.style.display = 'none';
       return;
     }
@@ -5100,18 +4911,12 @@ function createMapUiController(host, options) {
     const pop = UI.subRegPop;
     const snap = UI.snapshot;
     if (!pop) return;
-    if (!UI.hudEditMode && (!UI.modMapView || !UI.forecastMode || !UI.subRegOpen || !snap || !snap.regions)) {
+    if (!UI.modMapView || !UI.forecastMode || !UI.subRegOpen || !snap || !snap.regions) {
       pop.style.display = 'none';
       return;
     }
     pop.style.display = 'flex';
     applyCardSizing();
-    if (UI.hudEditMode && (!snap || !snap.regions)) {
-      pop._awKey = 'edit-preview';
-      pop._awIsHudBound = false;
-      pop.innerHTML = `<div class="aw-subreg-head"><span style="font-weight:800;font-size:12px">子区天气预报（布局预览）</span></div><div class="aw-subreg-list"><div class="aw-note-muted" style="padding:10px">按住虚线框拖移位置，拖动右下角缩放大小</div></div>${hudEditDecorHtml('subreg', '子区预报')}`;
-      return;
-    }
     const targetRid = (UI.subRegRegionId && snap.regions[UI.subRegRegionId])
       ? UI.subRegRegionId
       : ((snap.location && snap.location.regionId) || 'augustium');
@@ -5149,10 +4954,9 @@ function createMapUiController(host, options) {
       pop.style.setProperty('--aw-sub-head-bg', SUBREG_CLIMATE_TINT[headIconKey] || SUBREG_CLIMATE_TINT.partly);
     }
 
-    const key = `${UI.hudEditMode ? 'edit' : 'norm'}|${targetRid}|${UI.msgId}|${UI.iconMode}|${subRows.map(s => `${s.id}:${s.base && s.base.label}:${s.special && s.special.name}:${s.isHere}:${Boolean(s.notes)}`).join(',')}`;
+    const key = `${targetRid}|${UI.msgId}|${UI.iconMode}|${subRows.map(s => `${s.id}:${s.base && s.base.label}:${s.special && s.special.name}:${s.isHere}:${Boolean(s.notes)}`).join(',')}`;
     if (!forceRebuild && pop._awKey === key) return;
     pop._awKey = key;
-    pop._awIsHudBound = false;
 
     const tabsHtml = REGIONS.map(r =>
       `<button type="button" class="aw-chip ${r.id === targetRid ? 'aw-chip--on' : ''}" data-aw-sr-tab="${esc(r.id)}">${esc(r.shortName)}</button>`
@@ -5192,17 +4996,8 @@ function createMapUiController(host, options) {
       </div>
       <div class="aw-subreg-tabs">${tabsHtml}</div>
       <div class="aw-subreg-list">${rowsHtml}</div>
-      <div class="aw-resize-grip" data-aw-resize="subreg" title="按住斜拉调整子区预报窗口宽高">↙</div>
-      ${hudEditDecorHtml('subreg', '子区预报')}`;
-
-    bindCornerResizeGrip(pop, {
-      unit: 'px',
-      getW: () => UI.subRegWidth,
-      setW: v => { UI.subRegWidth = v; },
-      getH: () => UI.subRegHeight,
-      setH: v => { UI.subRegHeight = v; },
-      minW: 240, maxW: 640, minH: 220, maxH: 780
-    });
+      ${cornerGripHtml('subreg')}`;
+    bindWindowScaleGrip(pop, 'subreg');
     const closeBtn = pop.querySelector('[data-aw-sr-close]');
     if (closeBtn) {
       closeBtn.onclick = ev => {
@@ -5229,229 +5024,6 @@ function createMapUiController(host, options) {
     });
   }
 
-  function applySingleHudBox(el, slotKey, slotLabel) {
-    if (!el || !el.style) return;
-    const cfg = UI.hudPos && UI.hudPos[slotKey];
-    if (cfg && cfg.leftPct != null && cfg.topPct != null) {
-      el.style.left = `${cfg.leftPct}%`;
-      el.style.top = `${cfg.topPct}%`;
-      el.style.right = 'auto';
-      el.style.bottom = 'auto';
-      el.style.transformOrigin = 'top left';
-    } else {
-      el.style.left = '';
-      el.style.top = '';
-      el.style.right = '';
-      el.style.bottom = '';
-      el.style.transformOrigin = '';
-    }
-    const sc = cfg && isFinite(Number(cfg.scale)) ? Math.max(0.7, Math.min(1.45, Number(cfg.scale))) : 1;
-    el.style.transform = sc !== 1 ? `scale(${sc.toFixed(2)})` : '';
-    if (UI.hudEditMode && slotLabel && el.querySelector) {
-      const tagEl = el.querySelector('[data-aw-hud-tag]');
-      if (tagEl) tagEl.textContent = `${slotLabel} · ${Math.round(sc * 100)}%`;
-    }
-    if (el.classList) {
-      if (UI.hudEditMode) el.classList.add('aw-hud-editable');
-      else el.classList.remove('aw-hud-editable');
-    }
-  }
-
-  function wireHudDrag(el, slotKey, slotLabel) {
-    if (!el) return;
-    if (!UI.hudEditMode) {
-      el._awHudDragStart = null;
-      el._awHudDragging = false;
-      el._awHudScaling = false;
-      if (el.onpointerdown && el._awIsHudBound) el.onpointerdown = null;
-      if (el.onmousedown && el._awIsHudBound) el.onmousedown = null;
-      if (el.ontouchstart && el._awIsHudBound) el.ontouchstart = null;
-      el._awIsHudBound = false;
-      return;
-    }
-    const doc = UI.doc;
-    const par = el.parentElement;
-    if (!doc || !par) return;
-    const Win = doc.defaultView || host;
-    const getPt = e => (e && e.touches && e.touches[0]) || (e && e.changedTouches && e.changedTouches[0]) || e || {};
-
-    const scaleGrip = el.querySelector ? el.querySelector('[data-aw-hud-scale-grip]') : null;
-    if (scaleGrip && !scaleGrip._awIsGripBound) {
-      const onScaleStart = ev => {
-        if (!UI.hudEditMode || el._awHudScaling) return;
-        if (ev && ev.stopPropagation) ev.stopPropagation();
-        if (ev && ev.cancelable && typeof ev.preventDefault === 'function') ev.preventDefault();
-        el._awHudScaling = true;
-        const pt0 = getPt(ev);
-        const sx = Number(pt0.clientX) || 0;
-        const sy = Number(pt0.clientY) || 0;
-        const cur0 = (UI.hudPos && UI.hudPos[slotKey]) || { leftPct: null, topPct: null, scale: 1 };
-        const baseScale = isFinite(Number(cur0.scale)) ? Math.max(0.7, Math.min(1.45, Number(cur0.scale))) : 1;
-        const targets = [doc];
-        if (Win && Win !== doc && typeof Win.addEventListener === 'function') targets.push(Win);
-        const onScaleMove = mv => {
-          if (mv && mv.stopPropagation) mv.stopPropagation();
-          if (mv && mv.cancelable && typeof mv.preventDefault === 'function') mv.preventDefault();
-          const pt = getPt(mv);
-          const cxPt = isFinite(Number(pt.clientX)) ? Number(pt.clientX) : sx;
-          const cyPt = isFinite(Number(pt.clientY)) ? Number(pt.clientY) : sy;
-          const delta = ((cxPt - sx) + (cyPt - sy)) / 220;
-          const nextScale = Math.max(0.7, Math.min(1.45, Number((baseScale + delta).toFixed(2))));
-          const cur = (UI.hudPos && UI.hudPos[slotKey]) || { leftPct: null, topPct: null, scale: 1 };
-          UI.hudPos[slotKey] = { leftPct: cur.leftPct, topPct: cur.topPct, scale: nextScale };
-          applySingleHudBox(el, slotKey, slotLabel);
-          applyCardSizing();
-        };
-        const onScaleUp = () => {
-          el._awHudScaling = false;
-          targets.forEach(tgt => {
-            if (!tgt || typeof tgt.removeEventListener !== 'function') return;
-            tgt.removeEventListener('pointermove', onScaleMove, true);
-            tgt.removeEventListener('mousemove', onScaleMove, true);
-            tgt.removeEventListener('touchmove', onScaleMove, true);
-            tgt.removeEventListener('pointerup', onScaleUp, true);
-            tgt.removeEventListener('mouseup', onScaleUp, true);
-            tgt.removeEventListener('touchend', onScaleUp, true);
-            tgt.removeEventListener('touchcancel', onScaleUp, true);
-          });
-          savePrefs();
-        };
-        targets.forEach(tgt => {
-          if (!tgt || typeof tgt.addEventListener !== 'function') return;
-          tgt.addEventListener('pointermove', onScaleMove, true);
-          tgt.addEventListener('mousemove', onScaleMove, true);
-          tgt.addEventListener('touchmove', onScaleMove, { capture: true, passive: false });
-          tgt.addEventListener('pointerup', onScaleUp, true);
-          tgt.addEventListener('mouseup', onScaleUp, true);
-          tgt.addEventListener('touchend', onScaleUp, true);
-          tgt.addEventListener('touchcancel', onScaleUp, true);
-        });
-      };
-      scaleGrip.onpointerdown = onScaleStart;
-      scaleGrip.onmousedown = onScaleStart;
-      scaleGrip.ontouchstart = onScaleStart;
-      scaleGrip._awIsGripBound = true;
-    }
-
-    if (el._awIsHudBound) return;
-    const onStart = ev => {
-      if (!UI.hudEditMode || el._awHudDragging || el._awHudScaling) return;
-      if (ev && ev.target && ev.target.getAttribute && ev.target.getAttribute('data-aw-hud-scale-grip')) return;
-      if (ev && ev.stopPropagation) ev.stopPropagation();
-      if (ev && ev.cancelable && typeof ev.preventDefault === 'function') ev.preventDefault();
-      const pr = typeof par.getBoundingClientRect === 'function' ? par.getBoundingClientRect() : null;
-      const er = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
-      if (!pr || !er || pr.width <= 0 || pr.height <= 0) return;
-      el._awHudDragging = true;
-      const pt0 = getPt(ev);
-      const sx = Number(pt0.clientX) || 0;
-      const sy = Number(pt0.clientY) || 0;
-      const baseLeftPct = ((er.left - pr.left) / pr.width) * 100;
-      const baseTopPct = ((er.top - pr.top) / pr.height) * 100;
-      let curL = baseLeftPct;
-      let curT = baseTopPct;
-      try {
-        if (ev && ev.pointerId != null && typeof el.setPointerCapture === 'function') {
-          el.setPointerCapture(ev.pointerId);
-        }
-      } catch (e) { /* ignore */ }
-      const onMove = mv => {
-        if (mv && mv.stopPropagation) mv.stopPropagation();
-        if (mv && mv.cancelable && typeof mv.preventDefault === 'function') mv.preventDefault();
-        const pt = getPt(mv);
-        const cxPt = isFinite(Number(pt.clientX)) ? Number(pt.clientX) : sx;
-        const cyPt = isFinite(Number(pt.clientY)) ? Number(pt.clientY) : sy;
-        const dxPct = ((cxPt - sx) / pr.width) * 100;
-        const dyPct = ((cyPt - sy) / pr.height) * 100;
-        curL = Math.max(0, Math.min(88, Number((baseLeftPct + dxPct).toFixed(1))));
-        curT = Math.max(0, Math.min(88, Number((baseTopPct + dyPct).toFixed(1))));
-        const prevScale = (UI.hudPos[slotKey] && UI.hudPos[slotKey].scale) || 1;
-        UI.hudPos[slotKey] = { leftPct: curL, topPct: curT, scale: prevScale };
-        applySingleHudBox(el, slotKey, slotLabel);
-      };
-      const targets = [doc];
-      if (Win && Win !== doc && typeof Win.addEventListener === 'function') targets.push(Win);
-      const onUp = () => {
-        el._awHudDragging = false;
-        targets.forEach(tgt => {
-          if (!tgt || typeof tgt.removeEventListener !== 'function') return;
-          tgt.removeEventListener('pointermove', onMove, true);
-          tgt.removeEventListener('mousemove', onMove, true);
-          tgt.removeEventListener('touchmove', onMove, true);
-          tgt.removeEventListener('pointerup', onUp, true);
-          tgt.removeEventListener('mouseup', onUp, true);
-          tgt.removeEventListener('touchend', onUp, true);
-          tgt.removeEventListener('touchcancel', onUp, true);
-        });
-        savePrefs();
-      };
-      targets.forEach(tgt => {
-        if (!tgt || typeof tgt.addEventListener !== 'function') return;
-        tgt.addEventListener('pointermove', onMove, true);
-        tgt.addEventListener('mousemove', onMove, true);
-        tgt.addEventListener('touchmove', onMove, { capture: true, passive: false });
-        tgt.addEventListener('pointerup', onUp, true);
-        tgt.addEventListener('mouseup', onUp, true);
-        tgt.addEventListener('touchend', onUp, true);
-        tgt.addEventListener('touchcancel', onUp, true);
-      });
-    };
-    el.onpointerdown = onStart;
-    el.onmousedown = onStart;
-    el.ontouchstart = onStart;
-    el._awIsHudBound = true;
-  }
-
-  function applyHudLayouts() {
-    const hudBlocks = [
-      [UI.toolbar, 'toolbar', '工具栏'],
-      [UI.astroBar, 'astro', '星穹共鸣'],
-      [UI.detailCard, 'detail', '地区详卡'],
-      [UI.subRegPop, 'subreg', '子区预报'],
-      [UI.settingsPop, 'settings', '视图调节']
-    ];
-    hudBlocks.forEach(([el, slot, label]) => {
-      applySingleHudBox(el, slot, label);
-      wireHudDrag(el, slot, label);
-    });
-    applyCardSizing();
-  }
-
-  function renderHudEditBar() {
-    const eb = UI.hudEditBar;
-    if (!eb) return;
-    if (!UI.hudEditMode) {
-      eb.style.display = 'none';
-      return;
-    }
-    eb.style.display = 'flex';
-    eb.innerHTML = `<span style="font-weight:700">布局编辑 · 拖框移位 · 拖右下角缩放</span>
-      <span style="display:inline-flex;gap:5px;flex-shrink:0">
-        <button type="button" class="aw-chip" data-aw-he-reset="1">重置</button>
-        <button type="button" class="aw-chip aw-chip--on" data-aw-he-done="1">完成</button>
-      </span>`;
-
-    const rBtn = eb.querySelector('[data-aw-he-reset]');
-    if (rBtn) {
-      rBtn.onclick = ev => {
-        ev.stopPropagation();
-        UI.hudPos = { toolbar: null, astro: null, detail: null, subreg: null, settings: null, modules: null, codex: null, memo: null };
-        savePrefs();
-        if (typeof opts.onHudScaleChanged === 'function') opts.onHudScaleChanged();
-        renderAll(true);
-      };
-    }
-    const dBtn = eb.querySelector('[data-aw-he-done]');
-    if (dBtn) {
-      dBtn.onclick = ev => {
-        ev.stopPropagation();
-        UI.hudEditMode = false;
-        savePrefs();
-        renderAll(true);
-      };
-    }
-  }
-
   function renderAll(forceRebuild) {
     applyForecastMarkerFade();
     renderToolbar();
@@ -5462,8 +5034,7 @@ function createMapUiController(host, options) {
     renderAstroBar();
     renderDetailCard(Boolean(forceRebuild));
     renderCodexModal(Boolean(forceRebuild));
-    renderHudEditBar();
-    applyHudLayouts();
+    applyCardSizing();
   }
 
   function syncNow() {
@@ -5500,16 +5071,11 @@ function createMapUiController(host, options) {
       canvas.querySelectorAll('#__aw_veil_svg__, #__aw_fx_canvas__').forEach(el => el.remove());
       const par = canvas.parentElement;
       if (par) {
-        par.querySelectorAll('#__aw_badges__, #__aw_toolbar__, #__aw_settings_pop__, #__aw_modules_pop__, #__aw_astro_bar__, #__aw_detail_card__, #__aw_codex_modal__, #__aw_subreg_pop__, #__aw_hud_edit_bar__').forEach(el => el.remove());
-        if (par.classList) par.classList.remove('aw-hud-editing-anchor');
+        par.querySelectorAll('#__aw_badges__, #__aw_toolbar__, #__aw_settings_pop__, #__aw_modules_pop__, #__aw_astro_bar__, #__aw_detail_card__, #__aw_codex_modal__, #__aw_subreg_pop__').forEach(el => el.remove());
       }
       if (canvas.classList) {
         canvas.classList.remove('aw-markers-locked');
         canvas.classList.remove('aw-markers-hidden');
-        canvas.classList.remove('aw-hud-editing-map');
-      }
-      if (UI.doc && UI.doc.body && UI.doc.body.classList) {
-        UI.doc.body.classList.remove('aw-hud-editing-body');
       }
       if (UI.overlayHost && UI.overlayHost.style) UI.overlayHost.style.pointerEvents = '';
       canvas.querySelectorAll('.openseadragon-overlay-wrapper').forEach(el => {
@@ -5546,7 +5112,6 @@ function createMapUiController(host, options) {
     UI.detailCard = null;
     UI.codexModal = null;
     UI.subRegPop = null;
-    UI.hudEditBar = null;
     UI.refEls = [];
     UI.badgeMap = {};
     UI.veilMap = {};
@@ -5646,7 +5211,6 @@ function createMapUiController(host, options) {
   }
 
   function openCodexForTerm(termName) {
-    if (!UI.modCodexEntry) return false;
     closeOtherPanels('codex');
     UI.codexSelectedName = String(termName || '');
     UI.codexOpen = true;
@@ -5664,6 +5228,10 @@ function createMapUiController(host, options) {
     renderAstroBar,
     renderAll,
     openCodexForTerm,
+    closePanelsForMemo() {
+      closeOtherPanels('memo');
+      renderAll();
+    },
     destroy,
     findMap,
     detectMessageId
