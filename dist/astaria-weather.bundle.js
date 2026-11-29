@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '1.5.0-player-7d2f74b3';
+  const ASTARIA_BUILD_TOKEN = '1.5.0-player-0f318225';
 
 // ---- calendar.js ----
 // Astaria 360-day calendar & celestial rhythm calculator
@@ -1007,7 +1007,7 @@ function parseRegionIds(text, allowAllContinent, allowCelestialFallback) {
       genericProbe = genericProbe.split(tok).join(' ');
     }
   }
-  if (/人类诸国|人类城镇|各大城邦|密集城邦|城邦|主要官道|村镇|街区|教堂|修道院/.test(genericProbe)) {
+  if (/人类诸国|人类城镇|各大城邦|密集城邦|城邦|城市|主城|城镇|聚落|主要官道|村镇|街区|教堂|修道院/.test(genericProbe)) {
     matched.add('augustium');
     matched.add('solentis');
     matched.add('nosgard');
@@ -3306,18 +3306,24 @@ function saveWeatherToChat(host, msgId, snapshot) {
   let chatVars = {};
   try { chatVars = h.getVariables({ type: 'chat' }) || {}; } catch (e) { chatVars = {}; }
 
-  const history = (chatVars[VAR_HISTORY] && typeof chatVars[VAR_HISTORY] === 'object')
-    ? Object.assign({}, chatVars[VAR_HISTORY])
-    : {};
-
+  // Store new history as a capped array. TavernHelper deep-merges objects, so
+  // deleting old object keys (or writing null tombstones) still leaves dead keys
+  // growing forever. Arrays are scalar-replaced by the host and remain bounded.
+  let history = [];
+  const storedHistory = chatVars[VAR_HISTORY];
+  if (Array.isArray(storedHistory)) {
+    history = storedHistory.filter(item => item && item.snapshot && item.msgId != null);
+  } else if (storedHistory && typeof storedHistory === 'object') {
+    history = Object.keys(storedHistory)
+      .map(key => ({ msgId: Number(key), snapshot: storedHistory[key] }))
+      .filter(item => Number.isFinite(item.msgId) && item.snapshot);
+  }
   if (msgId != null && isFinite(Number(msgId))) {
-    history[String(msgId)] = compact;
-    // Cap history size to most recent 120 floors to keep chat metadata lightweight
-    const keys = Object.keys(history).map(Number).filter(Number.isFinite).sort((a, b) => a - b);
-    while (keys.length > 120) {
-      const oldest = keys.shift();
-      delete history[String(oldest)];
-    }
+    const id = Number(msgId);
+    history = history.filter(item => Number(item.msgId) !== id);
+    history.push({ msgId: id, snapshot: compact });
+    history.sort((a, b) => Number(a.msgId) - Number(b.msgId));
+    history = history.slice(-120);
   }
 
   const injectObj = {
@@ -3345,8 +3351,11 @@ function readWeatherForFloor(host, msgId) {
   try {
     const chatVars = h.getVariables({ type: 'chat' }) || {};
     const history = chatVars[VAR_HISTORY];
-    if (msgId != null && history && typeof history === 'object' && history[String(msgId)]) {
-      return history[String(msgId)];
+    if (msgId != null && Array.isArray(history)) {
+      const hit = history.find(item => item && Number(item.msgId) === Number(msgId) && item.snapshot);
+      if (hit) return hit.snapshot;
+    } else if (msgId != null && history && typeof history === 'object' && history[String(msgId)]) {
+      return history[String(msgId)] || null;
     }
     return chatVars[VAR_STATE] || null;
   } catch (e) {
@@ -3419,7 +3428,8 @@ function loadCodex(host) {
       const cv = h.getVariables({ type: 'chat' }) || {};
       const c = cv[VAR_CODEX];
       if (c && typeof c === 'object' && c.unlocked && typeof c.unlocked === 'object') {
-        return c;
+        const unlocked = Object.fromEntries(Object.entries(c.unlocked).filter(([, value]) => value != null));
+        return Object.assign({}, c, { unlocked });
       }
     }
   } catch (e) { /* ignore */ }
@@ -3438,15 +3448,11 @@ function extractNarrativeBodyForCodex(rawText) {
   let body = gametxtMatches.length
     ? gametxtMatches.join('\n')
     : raw
-        .replace(/<recorder_thinking\b[^>]*>[\s\S]*?<\/recorder_thinking>/gi, ' ')
-        .replace(/<thinking\b[^>]*>[\s\S]*?<\/thinking>/gi, ' ')
-        .replace(/<thought\b[^>]*>[\s\S]*?<\/thought>/gi, ' ')
-        .replace(/<tp\b[^>]*>[\s\S]*?<\/tp>/gi, ' ')
-        .replace(/<weather_current\b[^>]*>[\s\S]*?<\/weather_current>/gi, ' ')
-        .replace(/<weather_lore\b[^>]*>[\s\S]*?<\/weather_lore>/gi, ' ')
-        .replace(/<details\b[^>]*>[\s\S]*?<\/details>/gi, ' ')
-        .replace(/<summary\b[^>]*>[\s\S]*?<\/summary>/gi, ' ');
-  return body.replace(/(?:没有|未出现|并未|不是|不可能|不会出现|绝不会|禁止出现)[^。！？\n]{0,22}/g, ' ');
+        .replace(/<(recorder_thinking|thinking|thought|think|cot|reasoning|analysis|tp|weather_current|weather_lore|details|summary)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
+        // Streaming responses can end inside a non-narrative block. Drop from
+        // the opening tag to EOF rather than allowing hidden CoT to unlock lore.
+        .replace(/<(?:recorder_thinking|thinking|thought|think|cot|reasoning|analysis|tp|weather_current|weather_lore|details|summary)\b[^>]*>[\s\S]*$/i, ' ');
+  return body.replace(/(?:没有|未出现|并未|不是|不可能|不会出现|绝不会|禁止出现)[^。！？\n]{0,22}/g, ' ').trim();
 }
 
 function formatSnapshotTimestamp(t) {
@@ -3596,9 +3602,13 @@ const POOL_POLICY_KEY = '__astaria_weather_pool_policy__';
 function getBridgeLocalStorage(host) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
   try {
-    if (h.localStorage) return h.localStorage;
-    if (h.top && h.top.localStorage) return h.top.localStorage;
-    if (typeof localStorage !== 'undefined') return localStorage;
+    if (h.top && h.top.localStorage && typeof h.top.localStorage.getItem === 'function') return h.top.localStorage;
+  } catch (e) { /* ignore */ }
+  try {
+    if (h.localStorage && typeof h.localStorage.getItem === 'function') return h.localStorage;
+  } catch (e) { /* ignore */ }
+  try {
+    if (typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function') return localStorage;
   } catch (e) { /* ignore */ }
   return null;
 }
@@ -4448,7 +4458,9 @@ function applyMemoCodexSync(host, enableSync) {
   } else {
     Object.keys(unlocked).forEach(name => {
       if (unlocked[name] && unlocked[name].syncedFromMemo) {
-        delete unlocked[name];
+        // Null is a scalar overwrite under TavernHelper deep-merge semantics;
+        // unlike delete, it cannot resurrect the previous nested object.
+        unlocked[name] = null;
         if (curMemo.entries[name]) curMemo.entries[name].crossSave = true;
         codexChanged = true;
       }
@@ -9362,6 +9374,10 @@ const SKIP_TAGS = new Set([
   'CODE', 'PRE', 'DETAILS', 'SUMMARY', 'SCRIPT', 'STYLE', 'NOSCRIPT',
   'TEXTAREA', 'INPUT', 'SELECT', 'OPTION', 'BUTTON', 'A', 'SVG', 'CANVAS', 'IMG'
 ]);
+const SKIP_CLASSES = new Set([
+  'mes_reasoning', 'mes_reasoning_edit', 'reasoning', 'cot', 'cot-box',
+  'thought', 'thoughts', 'thinking', 'analysis', 'analysis-box'
+]);
 
 function escTf(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({
@@ -9471,7 +9487,8 @@ function isNodeSkipped(node) {
       const tag = String(cur.tagName || '').toUpperCase();
       if (SKIP_TAGS.has(tag)) return true;
       if (cur.id === '__aw_text_popover__' || cur.id === '__aw_mini_codex__' || cur.id === '__aw_lightbox__') return true;
-      if (cur.classList && typeof cur.classList.contains === 'function' && cur.classList.contains('aw-lore-term')) return true;
+      if (cur.classList && typeof cur.classList.contains === 'function' &&
+        (cur.classList.contains('aw-lore-term') || Array.from(SKIP_CLASSES).some(c => cur.classList.contains(c)))) return true;
       if (typeof cur.getAttribute === 'function' && cur.getAttribute('data-aw-ignore') != null) return true;
     }
     cur = cur.parentElement || cur.parentNode;
@@ -16582,7 +16599,8 @@ function bootAstariaWeather(host) {
     lastSlotKey: '',
     ackedPurpleTurnKey: '',
     pendingPurpleGlow: false,
-    busy: false
+    busy: false,
+    queuedSync: null
   };
 
   TOP.__astariaWeatherTeardown = () => {
@@ -16807,7 +16825,15 @@ function bootAstariaWeather(host) {
   }
 
   async function syncLatest(forceCatalog, syncOpts) {
-    if (STATE.busy) return STATE.lastSnapshot;
+    if (STATE.busy) {
+      const next = STATE.queuedSync || { forceCatalog: false, skipCodex: false };
+      next.forceCatalog = Boolean(next.forceCatalog || forceCatalog);
+      // Any ordinary sync must win over a coalesced fire-and-forget sync;
+      // only an all-skip queue may remain skipCodex=true.
+      next.skipCodex = Boolean(next.skipCodex && Boolean(syncOpts && syncOpts.skipCodex));
+      STATE.queuedSync = next;
+      return STATE.lastSnapshot;
+    }
     STATE.busy = true;
     const skipCodex = Boolean(syncOpts && syncOpts.skipCodex);
     try {
@@ -16862,7 +16888,10 @@ function bootAstariaWeather(host) {
       if (STATE.memoBookCtrl) STATE.memoBookCtrl.refresh();
       return snap;
     } finally {
+      const queued = STATE.queuedSync;
+      STATE.queuedSync = null;
       STATE.busy = false;
+      if (queued) await syncLatest(queued.forceCatalog, { skipCodex: queued.skipCodex });
     }
   }
 
