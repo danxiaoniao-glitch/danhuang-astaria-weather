@@ -127,25 +127,79 @@ function parsePeriods(text) {
   return set.size ? Array.from(set) : null;
 }
 
+const EXCL_CLAUSE_RE = /(?:亦不可见|不可见|不会出现|绝不会|不发(?:生)?|罕有|极少波及)/;
+const EXAMPLE_PAREN_RE = /[（(](?:如|例如|譬如|比如)[^）)]*[）)]/g;
+const MACRO_BROAD_ALIASES = {
+  augustium: ['帝国', '帝国平原', '帝国腹地', '奥古斯提姆'],
+  bernes_fog: ['伯伦斯', '伯伦斯法环', '法环'],
+  solentis: ['索伦蒂斯'],
+  endless_trees: ['树海', '无尽树海'],
+  elven_court: ['精灵', '精灵王庭'],
+  beast_steppe: ['兽族', '兽族大草原', '大草原'],
+  dragon_spine: ['龙脊'],
+  nosgard: ['北境', '诺斯加德']
+};
+
+function splitAreaClauses(rawText) {
+  const parts = String(rawText || '').split(/[，。；;\n（）()]+/);
+  const incl = [];
+  const excl = [];
+  for (const part of parts) {
+    const cl = String(part || '').trim();
+    if (!cl) continue;
+    if (EXCL_CLAUSE_RE.test(cl)) excl.push(cl);
+    else incl.push(cl);
+  }
+  return { incl, excl };
+}
+
+function resolveExcludedSets(exclClauses) {
+  const excludedMacro = new Set();
+  const excludedSub = new Set();
+  for (const cl of exclClauses || []) {
+    for (const r of REGIONS) {
+      const hasBroadMacro = cl.includes(r.name)
+        || cl.includes(r.shortName)
+        || (r.adminRegions || []).some(a => cl.includes(a))
+        || (MACRO_BROAD_ALIASES[r.id] || []).some(a => cl.includes(a));
+      const macroOnlySet = new Set([
+        r.name,
+        r.shortName,
+        ...(r.adminRegions || []),
+        ...(MACRO_BROAD_ALIASES[r.id] || [])
+      ]);
+      const subs = Array.isArray(r.subRegions) ? r.subRegions : [];
+      const strictSubHits = subs.filter(sr =>
+        cl.includes(sr.name) || (sr.keywords || []).some(kw => !macroOnlySet.has(kw) && cl.includes(kw))
+      );
+      if (hasBroadMacro && strictSubHits.length === 0) {
+        excludedMacro.add(r.id);
+      } else if (strictSubHits.length > 0 && strictSubHits.length < subs.length) {
+        strictSubHits.forEach(sr => excludedSub.add(sr.id));
+      } else if (r.keywords.some(kw => cl.includes(kw))) {
+        excludedMacro.add(r.id);
+      }
+    }
+  }
+  return { excludedMacro, excludedSub };
+}
+
 function parseRegionIds(text, allowAllContinent, allowCelestialFallback) {
   const raw = String(text || '');
-  // Strip exclusion clauses ("...亦不可见", "...不发", "极少波及...") so forbidden zones aren't treated as targets
-  const exclMatches = raw.match(/[^，。；\n]*(?:亦不可见|不可见|不发|极少波及)[^，。；\n]*/g) || [];
-  const s = raw.replace(/[^，。；\n]*(?:亦不可见|不可见|不发|极少波及)[^，。；\n]*/g, '');
+  // Split by delimiters (including ; and parens) so trailing exclusion clauses like "；白港亦不可见" are cleanly isolated
+  const { incl, excl } = splitAreaClauses(raw);
+  const { excludedMacro } = resolveExcludedSets(excl);
+  const s = incl.join(' ');
+  const filterExcl = ids => ids.filter(id => !excludedMacro.has(id));
+
   if (!s) {
     if (allowAllContinent || allowCelestialFallback) {
-      const excluded = new Set();
-      exclMatches.forEach(cl => {
-        REGIONS.forEach(r => {
-          if (cl.includes(r.name) || cl.includes(r.shortName) || r.keywords.some(kw => cl.includes(kw))) excluded.add(r.id);
-        });
-      });
-      return REGIONS.map(r => r.id).filter(id => !excluded.has(id));
+      return filterExcl(REGIONS.map(r => r.id));
     }
     return [];
   }
   if ((/全大陆|大陆任意|各陆地|各地皆|各地常见/.test(s) || allowAllContinent) && !/仅限/.test(s)) {
-    return REGIONS.map(r => r.id);
+    return filterExcl(REGIONS.map(r => r.id));
   }
   const matched = new Set();
   const matchedTokens = [];
@@ -203,15 +257,9 @@ function parseRegionIds(text, allowAllContinent, allowCelestialFallback) {
     matched.add('frost_ridge');
   }
   if (matched.size === 0 && (/荒野|废墟|古战场|地脉|各处|各地/.test(s) || (allowCelestialFallback && !/仅限/.test(s)))) {
-    const excluded = new Set();
-    exclMatches.forEach(cl => {
-      REGIONS.forEach(r => {
-        if (cl.includes(r.name) || cl.includes(r.shortName) || r.keywords.some(kw => cl.includes(kw))) excluded.add(r.id);
-      });
-    });
-    return REGIONS.map(r => r.id).filter(id => !excluded.has(id));
+    return filterExcl(REGIONS.map(r => r.id));
   }
-  return Array.from(matched);
+  return filterExcl(Array.from(matched));
 }
 
 function parseSubRegionIds(explicitSubText, areaText, regionIds) {
@@ -229,16 +277,39 @@ function parseSubRegionIds(explicitSubText, areaText, regionIds) {
     return out.size ? Array.from(out) : null;
   }
 
-  const area = String(areaText || '').replace(/[^，。；\n]*(?:亦不可见|不可见|不发|极少波及)[^，。；\n]*/g, '');
-  if (!area || /全大陆|大陆任意|各陆地|各地皆|各地常见/.test(area)) return null;
+  const rawArea = String(areaText || '');
+  const { excl } = splitAreaClauses(rawArea);
+  const { excludedSub } = resolveExcludedSets(excl);
+  const cleanedForExamples = rawArea.replace(EXAMPLE_PAREN_RE, '');
+  const { incl } = splitAreaClauses(cleanedForExamples);
+  const area = incl.join(' ').trim();
+  if ((!area || /全大陆|大陆任意|各陆地|各地皆|各地常见/.test(area)) && excludedSub.size === 0) return null;
+
   const narrowed = [];
   for (const r of REGIONS) {
     if (!allowedReg.has(r.id) || !Array.isArray(r.subRegions) || !r.subRegions.length) continue;
-    const mentionsBroadMacro = area.includes(r.name) || area.includes(r.shortName) || (r.adminRegions || []).some(a => area.includes(a));
-    if (mentionsBroadMacro) continue;
-    const subHits = r.subRegions.filter(sr => area.includes(sr.name) || (sr.keywords || []).some(kw => area.includes(kw)));
-    if (subHits.length > 0 && subHits.length < r.subRegions.length) {
-      subHits.forEach(sr => narrowed.push(sr.id));
+    const macroOnlySet = new Set([
+      r.name,
+      r.shortName,
+      ...(r.adminRegions || []),
+      ...(MACRO_BROAD_ALIASES[r.id] || [])
+    ]);
+    const strictSubHits = r.subRegions.filter(sr =>
+      !excludedSub.has(sr.id) &&
+      (area.includes(sr.name) || (sr.keywords || []).some(kw => !macroOnlySet.has(kw) && area.includes(kw)))
+    );
+    const mentionsExplicitMacro = area.includes(r.name)
+      || area.includes(r.shortName)
+      || (r.adminRegions || []).some(a => area.includes(a));
+    const mentionsMacroAlias = (MACRO_BROAD_ALIASES[r.id] || []).some(a => area.includes(a));
+    const excludedInReg = r.subRegions.filter(sr => excludedSub.has(sr.id));
+
+    if (!mentionsExplicitMacro && strictSubHits.length > 0 && strictSubHits.length < r.subRegions.length) {
+      strictSubHits.forEach(sr => narrowed.push(sr.id));
+    } else if (excludedInReg.length > 0 && excludedInReg.length < r.subRegions.length) {
+      r.subRegions.filter(sr => !excludedSub.has(sr.id)).forEach(sr => narrowed.push(sr.id));
+    } else if (mentionsMacroAlias && strictSubHits.length === 0) {
+      continue;
     }
   }
   return narrowed.length ? Array.from(new Set(narrowed)) : null;

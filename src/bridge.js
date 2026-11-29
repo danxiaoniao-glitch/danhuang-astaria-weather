@@ -347,8 +347,23 @@ function buildCompactSnapshot(snapshot) {
       subRegions: Array.isArray(r.subRegions) ? r.subRegions.map(sr => ({
         id: sr.id,
         name: sr.name,
+        notes: sr.notes || '',
+        tempLabel: sr.tempLabel || '',
+        moistLabel: sr.moistLabel || '',
+        magicLabel: sr.magicLabel || '平稳',
+        axes: sr.axes ? {
+          effectiveTemp: sr.axes.effectiveTemp,
+          effectiveMoist: sr.axes.effectiveMoist,
+          effectiveMagic: sr.axes.effectiveMagic
+        } : null,
         base: sr.base,
-        special: sr.special ? { kind: sr.special.kind, name: sr.special.name, summary: sr.special.summary, isGlobalBanner: Boolean(sr.special.isGlobalBanner) } : null,
+        special: sr.special ? {
+          kind: sr.special.kind,
+          name: sr.special.name,
+          summary: sr.special.summary,
+          icon: sr.special.icon || '',
+          isGlobalBanner: Boolean(sr.special.isGlobalBanner)
+        } : null,
         isHere: Boolean(sr.isHere)
       })) : undefined,
       todayPeriods: r.todayPeriods,
@@ -535,6 +550,14 @@ function loadCodex(host) {
   return { unlocked: {} };
 }
 
+function stripNonNarrativeBlocks(text) {
+  return String(text || '')
+    .replace(/<(recorder_thinking|thinking|thought|think|cot|reasoning|analysis|tp|weather_current|weather_lore|details|summary)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
+    // Streaming responses can end inside a non-narrative block. Drop from
+    // the opening tag to EOF rather than allowing hidden CoT to unlock lore.
+    .replace(/<(?:recorder_thinking|thinking|thought|think|cot|reasoning|analysis|tp|weather_current|weather_lore|details|summary)\b[^>]*>[\s\S]*$/i, ' ');
+}
+
 function extractNarrativeBodyForCodex(rawText) {
   const raw = String(rawText || '');
   if (!raw) return '';
@@ -544,13 +567,8 @@ function extractNarrativeBodyForCodex(rawText) {
   while ((gm = gmRe.exec(raw)) !== null) {
     if (gm[1]) gametxtMatches.push(gm[1]);
   }
-  let body = gametxtMatches.length
-    ? gametxtMatches.join('\n')
-    : raw
-        .replace(/<(recorder_thinking|thinking|thought|think|cot|reasoning|analysis|tp|weather_current|weather_lore|details|summary)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
-        // Streaming responses can end inside a non-narrative block. Drop from
-        // the opening tag to EOF rather than allowing hidden CoT to unlock lore.
-        .replace(/<(?:recorder_thinking|thinking|thought|think|cot|reasoning|analysis|tp|weather_current|weather_lore|details|summary)\b[^>]*>[\s\S]*$/i, ' ');
+  const source = gametxtMatches.length ? gametxtMatches.join('\n') : raw;
+  const body = stripNonNarrativeBlocks(source);
   return body.replace(/(?:没有|未出现|并未|不是|不可能|不会出现|绝不会|禁止出现)[^。！？\n]{0,22}/g, ' ').trim();
 }
 

@@ -97,7 +97,7 @@ const REGIONS = [
     subRegions: [
       { id: 'augustium_capital', name: '帝都辉光台地', axisDelta: { temp: 2, moist: 0, magic: 4 }, tags: ['city', 'church', 'plain'], keywords: ['艾瑟嘉德', '艾瑟尼亚', '辉光台地', '维里迪斯', '金谷城', '奥古斯提姆', '帝国'], notes: '中心王都与台地城邦，气候平和繁华。' },
       { id: 'augustium_redhill', name: '红丘农垦与暮林带', axisDelta: { temp: 0, moist: 4, magic: 0 }, tags: ['plain', 'farmland', 'forest'], keywords: ['红丘省', '暮林城', '风车镇'], notes: '多晨露薄雾的丰饶农林丘陵。' },
-      { id: 'augustium_chiyuan', name: '驰原商道与索莱尔', axisDelta: { temp: 2, moist: -4, magic: 0 }, tags: ['road', 'plain', 'battlefield'], keywords: ['索莱尔', '翠庭城', '驰原省', '红叶镇'], notes: '开阔官道与秋林古道交错地带。' },
+      { id: 'augustium_chiyuan', name: '驰原商道与索莱尔', axisDelta: { temp: 2, moist: -4, magic: 0 }, tags: ['road', 'plain', 'battlefield'], keywords: ['索莱尔', '索莱尔省', '索莱尔沿海', '翠庭城', '驰原省', '红叶镇'], notes: '开阔官道、秋林古道与索莱尔东南缘沿海地带。' },
       { id: 'augustium_raven', name: '渡鸦港沿海', axisDelta: { temp: 0, moist: 10, magic: 2 }, tags: ['coast', 'port', 'city'], keywords: ['渡鸦港'], notes: '受海风调节、较腹地湿润的帝国商港。' },
       { id: 'augustium_forge', name: '铁炉堡与熔铁矿区', axisDelta: { temp: 8, moist: -8, magic: 2 }, tags: ['forge', 'mountain'], keywords: ['铁炉堡', '熔铁城'], notes: '炉火余温与燥风并存的工匠重镇。' }
     ],

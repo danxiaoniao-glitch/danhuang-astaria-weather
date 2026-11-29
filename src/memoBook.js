@@ -3961,11 +3961,20 @@ function createMemoBookController(host, options) {
     return clean;
   }
 
+  function getBookScaleVal() {
+    const raw = typeof opts.getBookScale === 'function' ? Number(opts.getBookScale()) : 1;
+    return isFinite(raw) && raw > 0 ? Math.max(0.7, Math.min(1.35, raw)) : 1;
+  }
+
   function setDeskTransform(deskEl, dx, dy) {
     if (!deskEl || !deskEl.style) return;
     const x = Math.round(Number(dx) || 0);
     const y = Math.round(Number(dy) || 0);
-    deskEl.style.transform = (x === 0 && y === 0) ? '' : `translate3d(${x}px, ${y}px, 0)`;
+    const sc = getBookScaleVal();
+    const tPart = (x === 0 && y === 0) ? '' : `translate3d(${x}px, ${y}px, 0)`;
+    const sPart = Math.abs(sc - 1) > 0.005 ? `scale(${sc.toFixed(2)})` : '';
+    deskEl.style.transformOrigin = 'center center';
+    deskEl.style.transform = [tPart, sPart].filter(Boolean).join(' ');
   }
 
   function clampDeskOffsetForRect(rect, doc, candDx, candDy, appliedDx, appliedDy) {

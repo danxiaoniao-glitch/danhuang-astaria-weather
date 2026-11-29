@@ -20,7 +20,7 @@ const SEED_KEY = 'astaria_weather_seed';
 const ETERNAL_MODE_KEY = 'astaria_weather_eternal_mode';
 const AUTO_RELOAD_VER_KEY = '__astaria_weather_auto_reloaded_ver__';
 const CDN_CFG_KEY = '__astaria_weather_cdn_cfg__';
-const SCRIPT_VERSION = '1.5.0';
+const SCRIPT_VERSION = '1.5.1';
 const DEFAULT_CDN_REPO = 'danxiaoniao-glitch/danhuang-astaria-weather';
 const JSDELIVR_HOSTS = ['cdn.jsdelivr.net', 'testingcf.jsdelivr.net'];
 const EXTENDED_JSDELIVR_HOSTS = ['testingcf.jsdelivr.net', 'fastly.jsdelivr.net', 'gcore.jsdelivr.net', 'cdn.jsdelivr.net'];
@@ -847,8 +847,14 @@ function bootAstariaWeather(host) {
       onMemoSizeChanged: () => {
         if (STATE.memoBookCtrl) STATE.memoBookCtrl.refresh();
       },
+      onHudScaleChanged: () => {
+        if (STATE.memoBookCtrl) STATE.memoBookCtrl.refresh();
+      },
       onOpenMemoBook: (termName) => {
         if (STATE.memoBookCtrl) STATE.memoBookCtrl.openBook(termName);
+      },
+      onCloseMemoBook: () => {
+        if (STATE.memoBookCtrl) STATE.memoBookCtrl.closeBook();
       },
       scriptVersion: SCRIPT_VERSION,
       defaultCdnRepo: DEFAULT_CDN_REPO,
@@ -880,6 +886,10 @@ function bootAstariaWeather(host) {
       },
       getEnabled: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.modMemoBook : true),
       getBookSize: () => (STATE.uiCtrl ? { widthPct: STATE.uiCtrl.UI.memoWidthPct, heightPct: STATE.uiCtrl.UI.memoHeightPct } : { widthPct: 0, heightPct: 0 }),
+      getBookScale: () => {
+        const hp = STATE.uiCtrl && STATE.uiCtrl.UI && STATE.uiCtrl.UI.hudPos;
+        return hp && hp.memo && isFinite(Number(hp.memo.scale)) ? Number(hp.memo.scale) : 1;
+      },
       getIconMode: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.iconMode : 'svg'),
       getThemeDoc: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.doc : null),
       onCodexChanged: () => {

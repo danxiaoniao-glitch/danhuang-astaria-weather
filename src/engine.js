@@ -246,7 +246,7 @@ function matchEntryCondition(entry, region, dt, base, axes, cel, locInfo, allowA
     if (region.id === 'bernes_fog' && dt.month !== 12) return false;
   }
   if (entry.name === '祝圣恩典日' && (dt.weekdayChar !== '日' || base.kind !== 'clear' || cel.eternalNight)) return false;
-  if (entry.name === '绚丽霞光' && (cel.eternalNight || !(dt.periodId === 'dusk' || dt.periodId === 'morning') || base.kind === 'snow' || base.kind === 'storm')) return false;
+  if ((entry.name === '霞光' || entry.name === '绚丽霞光') && (cel.eternalNight || !(dt.periodId === 'dusk' || dt.periodId === 'morning') || base.kind === 'snow' || base.kind === 'storm')) return false;
   if (entry.name === '云海与云瀑' && !(base.justCleared || (base.kind === 'clear' && region.tags.includes('mountain')))) return false;
   if (entry.name === '太阳雨' && (cel.eternalNight || !(base.kind === 'rain_light' || (base.kind === 'clear' && axes.effectiveMoist >= 45)))) return false;
   if (entry.name === '幻日与日晕' && (cel.eternalNight || !(axes.effectiveTemp <= 24 && base.kind === 'clear' && dt.periodId === 'morning'))) return false;
@@ -1314,7 +1314,7 @@ function computeWorldWeather(params) {
   }
 
   return {
-    version: '1.5.0',
+    version: '1.5.1',
     seed,
     time: parsed,
     celestial: cel,
