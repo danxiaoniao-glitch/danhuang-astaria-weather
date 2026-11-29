@@ -296,16 +296,25 @@ function formatCreatureSections(entry, themeId) {
   const clean = value => String(value ?? '').replace(/<%[\s\S]*?%>/g, '');
   const fields = Object.entries(entry?.fields || {})
     .map(([name, value]) => [clean(name).trim(), clean(value).trimEnd()])
-    .filter(([name, value]) => name && name !== '生物分类' && value.trim());
+    .filter(([name, value]) => name && value.trim());
+  const classification = fields.find(([name]) => name === '生物分类');
+  const treatments = {
+    生态与习性: ['aw-lore-sec aw-creature-ecology', '◈'],
+    能力: ['aw-creature-abilities', '✧'],
+    驯养与用途: ['aw-creature-taming', '⚒'],
+    互动与用途: ['aw-creature-taming', '⚒'],
+    材料价值: ['aw-lore-hook aw-creature-materials', '⚑'],
+    材料与信物: ['aw-lore-hook aw-creature-materials', '⚑']
+  };
   const quote = '核心定义';
   const basicFields = ['生命层级', '外形', '体型', '栖息地'];
   const sections = [];
-  const heading = name => `<h3 class="aw-lore-lbl aw-creature-heading">${esc(name)}</h3>`;
+  const heading = (name, icon) => `<h3 class="aw-lore-lbl aw-creature-heading">${icon ? `<span aria-hidden="true">${icon}</span> ` : ''}${esc(name)}</h3>`;
   const text = value => `<div class="aw-lore-txt">${esc(value.trim())}</div>`;
 
   const definition = fields.find(([name]) => name === quote);
   if (definition) {
-    sections.push(`<section class="aw-lore-quote" data-aw-creature-section="${quote}">${heading(quote)}${text(definition[1])}</section>`);
+    sections.push(`<section class="aw-lore-quote aw-creature-definition" data-aw-creature-section="${quote}">${heading(quote, '✦')}${text(definition[1])}</section>`);
   }
   const basic = fields.filter(([name]) => basicFields.includes(name));
   if (basic.length) {
@@ -357,8 +366,12 @@ function formatCreatureSections(entry, themeId) {
   };
 
   for (const [name, value] of fields) {
-    if (name === quote || basicFields.includes(name)) continue;
-    sections.push(`<section class="aw-lore-sec" data-aw-creature-section="${esc(name)}">${heading(name)}<div class="aw-creature-items">${renderItems(value)}</div></section>`);
+    if (name === quote || name === '生物分类' || basicFields.includes(name)) continue;
+    const [style, icon] = Object.hasOwn(treatments, name) ? treatments[name] : ['aw-lore-sec', ''];
+    sections.push(`<section class="${style}" data-aw-creature-section="${esc(name)}">${heading(name, icon)}<div class="aw-creature-items">${renderItems(value)}</div></section>`);
+  }
+  if (classification) {
+    sections.push(`<div class="aw-creature-classification"><span class="aw-lore-chip">${esc(classification[0])}</span>${esc(classification[1])}</div>`);
   }
   if (!sections.length) {
     const body = entry?.category === '事件总纲'
@@ -1431,11 +1444,18 @@ function createMapUiController(host, options) {
       }
       @media (max-width: 540px) { .aw-radar-grid { grid-template-columns: 1fr; } }
       [data-aw-creature-radar-panel] { container-type: inline-size; }
-      [data-aw-creature-radar-panel] .aw-radar-formula { white-space: normal; overflow-wrap: anywhere; }
+      #__aw_codex_modal__[data-aw-codex-domain="creature"] {
+        font-family: "Noto Serif SC", "Songti SC", "Microsoft YaHei", serif;
+        color: var(--theme-text-primary, #2b2015); line-height: 1.65;
+      }
+      #__aw_codex_modal__[data-aw-codex-domain="creature"] :is(button, input, select, .aw-lore-para) { font-family: inherit; }
+      [data-aw-creature-radar-panel] .aw-radar-formula {
+        font-family: inherit; font-size: 11px; white-space: normal; overflow-x: visible; overflow-wrap: anywhere;
+      }
       .aw-creature-pool-summary {
-        margin: 0 0 5px; padding: 5px 7px; font-size: 11px; line-height: 1.45;
+        flex: none; margin: 0 0 5px; padding: 4px 6px; font-size: 11px; line-height: 1.45;
         border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 40%, transparent);
-        border-radius: 6px; overflow-wrap: anywhere;
+        border-radius: 6px; overflow-wrap: anywhere; min-width: 0;
       }
       .aw-creature-pool-summary--journal { background: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 7%, transparent); }
       .aw-creature-pool-summary--parchment { background: color-mix(in srgb, #ad854c 12%, transparent); }
@@ -1462,25 +1482,40 @@ function createMapUiController(host, options) {
       .aw-lore-para { white-space: pre-wrap; line-height: 1.7; font-size: 11.5px; margin-top: 6px; }
       .aw-creature-dossier { overflow-wrap: anywhere; }
       .aw-creature-heading { margin: 0 0 5px; font-style: normal; }
-      .aw-lore-meta.aw-creature-basics {
-        display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
-        align-items: start; gap: 6px 12px; margin-bottom: 0;
+      #__aw_codex_modal__ .aw-creature-definition {
+        border-width: 0 0 0 3px; border-left-style: solid; border-radius: 0;
+        font-style: italic; background: transparent;
       }
-      .aw-creature-fact dd { margin: 2px 0 0; }
-      .aw-creature-items { display: grid; gap: 5px; }
+      .aw-creature-dossier .aw-creature-basics { margin-bottom: 0; line-height: 1.65; }
+      .aw-creature-fact, .aw-creature-child {
+        display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 7px;
+      }
+      .aw-creature-fact dd, .aw-creature-child > .aw-lore-txt { flex: 1 1 85px; min-width: 0; margin: 0; }
+      .aw-creature-fact dt, .aw-creature-child-name { max-width: 100%; margin: 0; }
+      .aw-creature-items { display: grid; gap: 3px; }
+      #__aw_codex_modal__ .aw-creature-ecology {
+        border: 0; background: color-mix(in srgb, var(--theme-surface-muted, #e9dbbd) 65%, transparent);
+      }
       .aw-creature-bullets { display: grid; gap: 3px; margin: 0; padding-inline-start: 18px; }
-      .aw-creature-bullets li::marker { color: var(--theme-primary-bg, #8b3a2b); }
-      .aw-creature-child {
-        padding: 5px 7px; border-radius: 6px;
-        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 25%, transparent);
-        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.08)) 70%, transparent);
+      .aw-creature-bullets li::marker { content: '▫ '; color: var(--theme-primary-bg, #8b3a2b); }
+      .aw-creature-abilities {
+        margin-top: 9px; padding: 2px 0 2px 8px; font-size: 11.5px;
+        border-left: 2px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 75%, transparent);
       }
-      .aw-creature-child-name { margin: 0 0 2px; }
+      .aw-creature-abilities .aw-creature-child + .aw-creature-child {
+        padding-top: 3px; border-top: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 30%, transparent);
+      }
+      .aw-creature-taming {
+        margin-top: 9px; padding: 4px 8px; font-size: 11px;
+        border-block: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 34%, transparent);
+      }
+      .aw-creature-materials { border-style: dashed; }
+      .aw-creature-classification { margin-top: 8px; font-size: 11px; }
       [data-aw-creature-theme="archive"] .aw-creature-fact {
         padding-bottom: 4px;
         border-bottom: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 28%, transparent);
       }
-      [data-aw-creature-theme="minimal"] :is(.aw-lore-sec, .aw-lore-meta, .aw-creature-child) {
+      [data-aw-creature-theme="minimal"] :is(.aw-lore-sec:not(.aw-creature-ecology), .aw-lore-meta) {
         background: none; border: 0; padding-inline: 0;
       }
       .aw-codex-themes { display: inline-flex; align-items: center; gap: 3px; flex-wrap: wrap; }
@@ -4618,15 +4653,11 @@ function createMapUiController(host, options) {
   }
 
   function creaturePoolExplanation(enabled, pool) {
-    if (!enabled) return '生物 Demo 暂未开启 · 0% 注入';
-    if (!pool) return '本区遭遇总率待演算';
-    const { poolGateMode, poolGatePct, poolGateLabel, passCount } = pool;
-    if (poolGateMode === 'sanctuary') return '本区遭遇总率 0% · 结界绝对庇护（魔物不刷新）';
-    if (!passCount) return '本区遭遇总率 0% · 当前无可抽样生物';
-    const intro = `本区遭遇总率 ${poolGatePct}% · `;
-    if (poolGateMode === 'city') return `${intro}城邦高安全压制（先按 ${poolGatePct}% 判遇怪，再按列表占比抽 1 只）`;
-    const context = poolGateLabel === '全池降权' ? `全池降权 · 共 ${passCount} 项过门控` : `共 ${passCount} 项过门控`;
-    return `${intro}${context}（先按 ${poolGatePct}% 判遇怪，再由下表按占比互斥抽 1 只）`;
+    if (!enabled) return '生物 Demo 暂未开启 · 随机池数量: 0';
+    if (!pool) return '遭遇总概率待演算';
+    const { poolGateMode, poolGatePct, passCount } = pool;
+    if (poolGateMode === 'sanctuary') return '遭遇总概率 0% · 结界庇护（魔物不刷新）';
+    return `遭遇总概率 ${poolGatePct}% · 随机池数量: ${passCount}${passCount ? '（以下按概率抽取）' : ''}`;
   }
 
   function renderCreatureRadarPanel({ axes, gates, tips, formula }) {
@@ -4681,7 +4712,7 @@ function createMapUiController(host, options) {
     const { regionName } = row.environment;
     const probPct = formatEncounterPercent(row.probability);
     const summary = `<button type="button" class="aw-radar-toggle" data-aw-creature-radar-toggle="1" aria-expanded="${open}">
-      <span><b>◎ 生物雷达</b> · ${esc(regionName)} · 总率 ${poolGatePct}% → 本项 ${esc(probPct)}</span>
+      <span><b>◎ 生物雷达</b> · ${esc(regionName)} · 本项 ${esc(probPct)}</span>
       <span class="aw-note-muted">${open ? '收起雷达 ▾' : '展开三维演算 ▸'}</span>
     </button>`;
     if (!open) return summary;
@@ -4690,12 +4721,11 @@ function createMapUiController(host, options) {
       const { current, min, max, ok } = row.axes[key];
       return { label: labels[key], current, reference: (min + max) / 2, ok, status: `${min}–${max} ${ok ? '✓' : '△'}` };
     });
-    const weightText = value => Number(value.toPrecision(4));
     const blockedGates = gates.filter(gate => !gate.ok).map(gate => gate.label);
     const reason = row.poolBlock || (blockedGates.length ? `${blockedGates.join('、')}未放行` : '当前环境安宁 · 本区静默');
     const formula = row.weight > 0 && row.totalWeight > 0
-      ? `总硬币 ${poolGatePct}% × 池内占比 ${formatEncounterPercent(row.poolShare)} = ${probPct}（共 ${passCount} 项竞争，本项权 ${weightText(row.weight)} / 总权 ${weightText(row.totalWeight)}）`
-      : `P = 0%（原因：${reason}）`;
+      ? `P = ${probPct}（遭遇总概率 ${poolGatePct}% · 随机池数量: ${passCount}）`
+      : `P = 0%（${reason}）`;
     return summary + renderCreatureRadarPanel({ axes, gates, tips, formula });
   }
 
@@ -4858,6 +4888,7 @@ function createMapUiController(host, options) {
     const domainChanged = shell.domain !== UI.codexDomain;
     if (domainChanged) {
       shell.domain = UI.codexDomain;
+      cm.setAttribute('data-aw-codex-domain', shell.domain);
       cm._awKey = null;
       shell.headDiv._awKey = null;
       shell.filterBtnsSpan._awKey = null;

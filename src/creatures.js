@@ -115,12 +115,114 @@ const SEASON_NAMES = ['春', '夏', '秋', '冬'];
 const PERIOD_LABELS = { morning: '清晨', noon: '白天', dusk: '黄昏', night: '夜间' };
 const WATER_TAGS = ['coast', 'ocean', 'coast_east', 'river', 'lake', 'wetland', 'swamp', 'oasis', 'hotspring', 'water', 'maritime'];
 const WATER_LOCATION = /黑滩|海岸|海边|海港|港口|海峡|远洋|大洋|海面|甲板|海船|船上|海底|海湾|外海|礁|湖|湿地|沼泽|深潭|河道|河床|暗河|温泉|热泉/;
+// Some habitat landmarks are below the resolution of the weather map.
+const SITE_LANDMARKS = { sahra: ['古代星宫'] };
+// Section 3 also treats the butterfly's low-angle light as a clear-weather cue.
+const CLEAR_TWILIGHT_SPECIES = new Set(['霞翼蝶']);
+const MACRO_NAMES = new Set(REGIONS.flatMap(region => [region.name, region.shortName, ...region.adminRegions]));
+const GENERIC_LOOKUP_HINTS = /^(?:商船|破冰船|魔导客船|魔导战船|北境内海船|圣都|赤金沙海|苍白海|龙脊山脉|神迹群山)$/;
+const HABITAT_SUBREGIONS = new Map(REGIONS.map(region => [region.id, region.subRegions.map(sub => ({
+  id: sub.id,
+  names: placeNames(sub).filter(name => !MACRO_NAMES.has(name) && !GENERIC_LOOKUP_HINTS.test(name))
+}))]));
+
+function findSiteLandmarks(text, regionId) {
+  const matches = [];
+  const places = HABITAT_SUBREGIONS.get(regionId) || [];
+  for (const { id, names } of [...places, { id: null, names: SITE_LANDMARKS[regionId] || [] }]) {
+    for (const name of names) {
+      for (let start = text.indexOf(name); start !== -1; start = text.indexOf(name, start + name.length)) {
+        matches.push({ id, name, start, end: start + name.length });
+      }
+    }
+  }
+  return matches.filter(hit => !matches.some(other => other.id !== hit.id && (
+    // In 驰原省铁炉堡 the province qualifies the more specific landmark.
+    (hit.name.endsWith('省') && other.start === hit.end)
+    || (other.start <= hit.start && other.end >= hit.end && other.name.length > hit.name.length)
+  )));
+}
+
+const ECOLOGY_TERRAIN_PATTERNS = {
+  forest: /森林|树林|林地|密林|树海|果林|花海|花园|果园|林隙|针叶林|暮林|山林/,
+  mountain: /山脉|山地|山道|山路|山坡|山谷|高山|山脚|山麓|高脊|峰|峭壁|风口|岩岭|峡谷|岩柱/,
+  coast: /海岸|海边|海港|港口|海峡|远洋|大洋|海面|海湾|外海|沿海|礁|岛|航线/,
+  desert: /沙漠|沙海|荒漠|戈壁|沙地|流沙|旱坡|绿洲|匿泉/,
+  swamp: /沼泽|湿地|深沼|泥地|菌洼/,
+  forge: /铁炉堡|熔铁|锻造|熔炉|矿场|矿区|采石场|矿坑|矿道|矿洞|晶窟|工坊/,
+  battlefield: /古战场|战场|战痕|埋骨/,
+  church: /教堂|修道院|圣殿|神殿|圣域/,
+  road: /官道|军道|商道|驿道|驿站|道路|山路/,
+  citySquare: /城区|城内|市区|城镇|广场|集市|学院|王城|王庭|宫殿|古城屋檐/,
+  hotspring: /温泉|热泉|地热|暖泉|泉眼|热池/,
+  plain: /平原|台地|旷野/,
+  grassland: /草原|草地|草甸|草场|牧场|牧区|草坡|草带/,
+  farmland: /农田|麦田|田野|农垦|耕地/,
+  snowfield: /雪原|冰原|雪地|冻土|冰川|冰脊|积雪/,
+  river: /河谷|河道|河床|河滩|河流|暗河/,
+  lake: /湖|深潭/,
+  ocean: /深海|远洋|远海|大洋|外海深层/,
+  oasis: /绿洲|匿泉/,
+  volcano: /火山|熔岩|岩浆/,
+  ruin: /遗迹|废墟|旧庭|残垣|遗址/,
+  cliff: /悬崖|峭壁|高崖/,
+  cloudsea: /云海|云层|云巅/,
+  mineral: /矿脉|矿道|矿坑|矿洞|矿区|矿场|采石场|晶窟/
+};
+const WEATHER_AFFINITY_PATTERNS = {
+  thunder: /雷暴|雷雨|落雷|闪电|雷云|天雷/,
+  storm: /风暴(?!雪)|暴风(?!雨|雪)|台风|飓风/,
+  snowstorm: /暴风雪|暴雪/,
+  mist: /浓雾|大雾|雾气|雾区|雾带|海雾|云雾|菌雾|薄雾|晨雾/,
+  rain: /(?<!雷|风)雨后|雨天|阴雨|降雨|暴雨|雨中/,
+  clear: /晴朗|晴天|晴空|晴日|无云/,
+  wind: /大风(?!暴)|强风|烈风|海风|高空(?:急流|气流)|顺风/,
+  tide: /满月|月相|涨落潮|涨潮|魔力潮汐|潮汐/
+};
+const PERIOD_AFFINITY_PATTERNS = {
+  morning: /清晨|黎明|破晓|日出|早晨/,
+  noon: /白天|白昼|正午|白日/,
+  dusk: /黄昏|傍晚|日落|暮色/,
+  night: /夜晚|夜间|夜行|月夜|夜空|深夜/
+};
 const LOCALITY_INDOOR = /室内|屋内|房间|酒馆|旅馆|大殿|书房|地窖|密室|石屋|木屋|工坊内|地下城|矿坑深处/;
 const LOCALITY_ALLEY = /小巷|窄巷|巷道|街巷/;
 const LOCALITY_CHURCH = /教堂|圣殿|神殿|修道院/;
 const LOCALITY_CITY = /城区|城内|市区|城镇|广场|集市|学院/;
 
-function inferEcology(fields, category, lifeLevel) {
+const AFFINITY_ACTION = /偏好|喜[欢爱食在随乘]|喜借|活跃|最频繁|出没|活动|觅食|捕食|追逐|栖息|迁徙|迁移|迁游|移动|飞舞|漂浮|滑翔|集群|成群|浮现|游猎|巡游|进食|吞饮|才能|后(?:残留|凝聚)|随[^。；]{0,16}(?:移|游)|雷云团内部|巢穴周围常年/;
+const AFFINITY_CONTRARY = /不喜欢|不受|无视|并非|不分|休眠|冬眠|蛰伏|低活性|避暑|畏惧|畏光|讨厌|伪装|躲避|驱散|警惕|拖入|卷起|收集到|投射|现身时必然|自身就是/;
+
+function inferAffinities(habitat, definition, habits, schedule) {
+  const clauses = `${definition}。${habits}`.split(/[。；，、\n]/)
+    .filter(clause => AFFINITY_ACTION.test(clause) && !AFFINITY_CONTRARY.test(clause));
+  const habitatWeather = { thunder: /雷暴云|积雨雷云/, mist: WEATHER_AFFINITY_PATTERNS.mist, snowstorm: /暴雪云层/ };
+  const weather = Object.entries(WEATHER_AFFINITY_PATTERNS).filter(([kind, pattern]) =>
+    habitatWeather[kind]?.test(habitat) || clauses.some(clause => pattern.test(clause))).map(([kind]) => kind);
+  const periods = Object.entries(PERIOD_AFFINITY_PATTERNS).filter(([period, pattern]) =>
+    (period === 'night' && schedule === 'night') || (period === 'noon' && schedule === 'day')
+    || clauses.some(clause => pattern.test(clause))).map(([period]) => period);
+  return { weather, periods };
+}
+
+function refinePreferences(preferences, lifeLevel, sizeClass, identity, habits, predator, manaDependent) {
+  const max = lifeLevel.max ?? 2;
+  const mid = ((lifeLevel.min ?? max) + max) / 2;
+  const bulk = { tiny: -1, medium: 0, large: 1, colossal: 2 }[sizeClass];
+  const gentle = /温顺|温和|草食|食草|采蜜|吸食花蜜/.test(`${identity}。${habits}`);
+  const mineral = /矿脉|矿苔|矿盐|矿物|岩缝渗出|导电矿|矿晶|矿渣/.test(`${identity}。${habits}`);
+  const safetyShift = (2 - mid) * 4 - bulk * 3 + (gentle ? 5 : 0) - (predator ? 5 : 0);
+  const manaShift = (mid - 2) * 4 + (manaDependent ? 5 : 0) + (mineral ? 4 : 0);
+  const intensityShift = (mid - 2) * 3 + bulk * 4 + (predator ? 3 : 0) + (mineral ? 5 : 0) - (gentle ? 4 : 0);
+  const shifts = { safety: safetyShift, mana: manaShift, intensity: intensityShift };
+  const spread = max - mid;
+  return Object.fromEntries(Object.entries(preferences).map(([axis, [min, max]]) => [axis, [
+    clampCreatureAxis(Math.round(min + shifts[axis] - spread * 2)),
+    clampCreatureAxis(Math.round(max + shifts[axis] + spread * 2))
+  ]]));
+}
+
+function inferEcology(fields, category, lifeLevel, sizeClass) {
   const habitat = fields['栖息地'] || '';
   const classification = fields['生物分类'] || '';
   const definition = fields['核心定义'] || '';
@@ -152,10 +254,14 @@ function inferEcology(fields, category, lifeLevel) {
   const mana = magical ? [45, 100] : category === '亚龙' ? [30, 80] : [10, 60];
   const intensity = extremeCold || extremeHeat || /风暴|雷暴/.test(identity) ? [45, 100]
     : category === '自然' && tier <= 2 && !predator ? [5, 50] : [20, 80];
+  const habitatTerrain = Object.entries(ECOLOGY_TERRAIN_PATTERNS)
+    .filter(([, pattern]) => pattern.test(habitat)).map(([terrain]) => terrain);
+  const schedule = nocturnal === diurnal ? '' : nocturnal ? 'night' : 'day';
+  const affinities = inferAffinities(habitat, definition, habits, schedule);
   return {
-    schedule: nocturnal === diurnal ? '' : nocturnal ? 'night' : 'day',
-    dormantSeasons, extremeCold, extremeHeat, dryHabitat, deepWater, marine, aquatic, manaDependent,
-    preferences: { safety, mana, intensity },
+    schedule, dormantSeasons, extremeCold, extremeHeat, dryHabitat, deepWater, marine, aquatic, manaDependent,
+    habitatTerrain, affinities,
+    preferences: refinePreferences({ safety, mana, intensity }, lifeLevel, sizeClass, identity, habits, predator, manaDependent),
     activePeriods: Object.entries({ morning: /清晨|黎明|破晓|日出/, dusk: /黄昏|傍晚|日落/ })
       .filter(([, pattern]) => habits.split('。').some(clause => pattern.test(clause) && /活跃|出没|活动|猎|觅食|聚集|飞舞/.test(clause)))
       .map(([period]) => period)
@@ -198,6 +304,7 @@ function parseCreatureEntries(entries) {
     const sentence = definition.split(/[。！？；\r\n]/, 1)[0];
     const summary = sentence.length > 64 ? `${sentence.slice(0, 63)}…` : sentence;
     const rarityLabel = inferRarity(sourceGroup, classification, habitat, lifeLevel);
+    const sizeClass = parseSizeClass(name, fields['体型']);
     creatures.set(name, {
       name,
       codexId: `creature:${name}`,
@@ -216,10 +323,12 @@ function parseCreatureEntries(entries) {
       habitat,
       ecology: fields['生态与习性'] || '',
       geography: inferGeography(habitat),
-      sizeClass: parseSizeClass(name, fields['体型']),
+      habitatLandmarks: REGIONS.flatMap(region => findSiteLandmarks(habitat, region.id)
+        .map(({ id, name }) => ({ regionId: region.id, subRegionId: id, name }))),
+      sizeClass,
       rarityLabel,
       rarityBase: RARITY_BASE[rarityLabel],
-      ecologicalProfile: inferEcology(fields, category, lifeLevel)
+      ecologicalProfile: inferEcology(fields, category, lifeLevel, sizeClass)
     });
   }
   return [...creatures.values()];
@@ -304,7 +413,12 @@ function readEnvironment(context) {
     || WATER_TAGS.some(tag => tags.has(tag) || (!selectedSub && region?.tags.includes(tag)));
   const maxSize = NARROW_TAGS.some(tag => tags.has(tag)) ? 'medium'
     : !selectedSub || OPEN_TAGS.some(tag => tags.has(tag)) ? 'colossal' : 'large';
-  return { regionId, region, temperature, moisture, safety, mana: clampCreatureAxis(mana), intensity, hasWater, maxSize, period, season, weather: base?.label };
+  const site = readEcologySite(context, region, raw);
+  const activityBase = context.base || regionRow?.subRegions?.find(row => row.id === site.subRegionId)?.base || base;
+  return {
+    regionId, region, temperature, moisture, safety, mana: clampCreatureAxis(mana), intensity,
+    hasWater, maxSize, period, season, weather: base?.label, activityBase, site, celestial
+  };
 }
 
 function gate(label, ok, passReason, failReason) {
@@ -330,6 +444,84 @@ function evaluateGates(creature, profile, env) {
     gate('时段休眠', !sleeping && !wrongPeriod, '当前时段与季节允许活动', sleeping ? `${env.season}季休眠` : profile.schedule === 'night' ? '当前为白昼，夜行生物未活动' : '当前为夜间，昼行生物未活动'),
     gate('冷暖生境', !climateBlock, '气候与水域条件通过底限', climateBlock)
   ];
+}
+
+const TERRAIN_ALIASES = { rainforest: 'forest', port: 'coast', city: 'citySquare', academy: 'citySquare', holy: 'church', steppe: 'grassland', wetland: 'swamp' };
+const MACRO_MICRO_TAGS = new Set(['forest', 'coast', 'mountain', 'desert', 'swamp']);
+const canonicalTerrain = tag => TERRAIN_ALIASES[tag] || tag;
+
+function readEcologySite(context, region, raw) {
+  const { location, currentRegion, currentSubRegion } = context;
+  // Rightmost exact match is the most specific component of the location path.
+  const landmarks = findSiteLandmarks(raw, region?.id).sort((a, b) => b.end - a.end || b.name.length - a.name.length);
+  const namedSub = landmarks.find(hit => hit.id)?.id;
+  const requestedId = context.subRegionId || (!location && (currentSubRegion?.id || currentRegion?.activeSubRegionId));
+  const sub = SUBREGION_BY_ID[requestedId || namedSub || (!raw && location?.subRegionId)];
+  const subRegionId = sub?.regionId === region?.id ? sub?.id : undefined;
+  const sameLocation = !requestedId || !location || requestedId === location.subRegionId || requestedId === namedSub;
+  const terrain = new Set([
+    ...(subRegionId ? sub.tags : []), ...(context.tags || []), ...(sameLocation ? location?.tags || [] : [])
+  ].map(canonicalTerrain));
+  if (sameLocation) {
+    const localityText = [region?.name, region?.shortName, ...(region?.adminRegions || [])]
+      .filter(Boolean).reduce((text, name) => text.replaceAll(name, ''), raw);
+    const macroTags = new Set((region?.tags || []).map(canonicalTerrain));
+    const weatherProxyTags = new Set((SUBREGION_BY_ID[location?.subRegionId]?.tags || []).map(canonicalTerrain));
+    for (const [tag, enabled] of Object.entries(location?.microTags || {})) {
+      if (!enabled) continue;
+      const canonical = canonicalTerrain(tag);
+      // resolveLocation mixes explicit tags with macro and weather-proxy defaults.
+      const inherited = (MACRO_MICRO_TAGS.has(canonical) && macroTags.has(canonical)) || weatherProxyTags.has(canonical)
+        || (canonical === 'coast' && weatherProxyTags.has('ocean'))
+        || (canonical === 'hotspring' && weatherProxyTags.has('volcano'));
+      if (!inherited || ECOLOGY_TERRAIN_PATTERNS[canonical]?.test(localityText)) terrain.add(canonical);
+    }
+    if (location?.isMaritime) terrain.add('coast');
+    for (const [tag, pattern] of Object.entries(ECOLOGY_TERRAIN_PATTERNS)) {
+      if (pattern.test(localityText)) terrain.add(canonicalTerrain(tag));
+    }
+  }
+  return {
+    subRegionId,
+    landmarks: sameLocation ? landmarks.filter(hit => !hit.id).map(hit => hit.name) : [],
+    terrain: [...terrain].filter(tag => Object.hasOwn(ECOLOGY_TERRAIN_PATTERNS, tag))
+  };
+}
+
+function readWeatherCues(base) {
+  const { kind, label = '', icon } = base || {};
+  if (/雷暴|雷雨|闪电|紫电/.test(label) || (!label && icon === 'thunder')) return ['thunder', 'rain', 'storm'];
+  if (kind === 'storm') {
+    if (/雪/.test(label) || icon === 'snow') return ['snowstorm'];
+    if (/雨/.test(label) || icon === 'rain') return ['rain', 'storm'];
+    if (/沙/.test(label) || icon === 'sand_heat') return ['wind'];
+    if (/风/.test(label) || icon === 'wind') return ['wind', 'storm'];
+    return label ? ['storm'] : ['thunder', 'storm'];
+  }
+  if (kind === 'rain_light') return ['rain'];
+  return kind ? [kind] : [];
+}
+
+function evaluateEcologicalFit(creature, profile, env) {
+  const { site } = env;
+  const landmark = (creature.habitatLandmarks || []).find(hit => hit.regionId === env.regionId
+    && (hit.subRegionId ? hit.subRegionId === site.subRegionId : site.landmarks.includes(hit.name)))?.name || null;
+  const terrainMatches = site.terrain.filter(tag => profile.habitatTerrain?.includes(tag));
+  // Keep even three terrain matches below a named habitat (1.28^3 < 2.2).
+  const habitatMultiplier = landmark ? 2.2 : terrainMatches.length ? 1.28 ** Math.min(terrainMatches.length, 3)
+    : site.terrain.length ? 0.78 : 1;
+
+  const { weather = [], periods = [] } = profile.affinities || {};
+  const twilightLight = CLEAR_TWILIGHT_SPECIES.has(creature.name) && (env.period === 'morning' || env.period === 'dusk');
+  const weatherMatches = readWeatherCues(env.activityBase).filter(kind => weather.includes(kind) || (kind === 'clear' && twilightLight));
+  const tideMatch = weather.includes('tide') && Boolean(env.celestial?.blueMoon?.manaTide);
+  const periodMatch = periods.includes(env.period) ? env.period : null;
+  const activityMultiplier = weatherMatches.length || tideMatch || periodMatch ? 1.55 : 1;
+  return {
+    subRegionId: site.subRegionId || null, landmark, siteTerrain: site.terrain, terrainMatches,
+    weatherKind: env.activityBase?.kind || null, weatherLabel: env.activityBase?.label || null,
+    weatherMatches, tideMatch, periodMatch, habitatMultiplier, activityMultiplier
+  };
 }
 
 function describeTips(creature, profile, axes, gates) {
@@ -378,9 +570,12 @@ function evaluateCreature(creature, context = {}) {
         : 0.38 + 0.62 * Math.cos(offset * Math.PI / 2);
     fitFactor *= axisFit;
   }
+  const ecology = evaluateEcologicalFit(creature, profile, env);
   return {
-    weight: !creature.disabled && gates.every(item => item.ok) ? fitFactor * creature.rarityBase : 0,
+    weight: !creature.disabled && gates.every(item => item.ok)
+      ? fitFactor * creature.rarityBase * ecology.habitatMultiplier * ecology.activityMultiplier : 0,
     fit: Math.round(fitFactor * 100),
+    ecology,
     axes,
     gates,
     environment: { regionName: env.region?.name || '区域未知', weather: env.weather },

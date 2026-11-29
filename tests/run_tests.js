@@ -4930,8 +4930,9 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   creatureShell.bodyDiv.querySelector('[data-aw-creature-radar-toggle]').onclick();
   const radarHtml = creatureShell.bodyDiv.innerHTML;
   assert.match(radarHtml, /<svg[\s\S]+如何提高遇见概率/);
-  assert.match(radarHtml, /data-aw-creature-pool-summary="1">本区遭遇总率 \d+%/);
-  assert.match(radarHtml, /class="aw-radar-formula">总硬币 \d+% × 池内占比 [^<]+ = [^<]+（共 \d+ 项竞争，本项权 [^<]+ \/ 总权 [^<]+）<\/div>/);
+  assert.match(radarHtml, /data-aw-creature-pool-summary="1">遭遇总概率 \d+% · 随机池数量: \d+/);
+  assert.match(radarHtml, /class="aw-radar-formula">P = [^<]+%（遭遇总概率 \d+% · 随机池数量: \d+）<\/div>/);
+  assert.doesNotMatch(radarHtml, /总硬币|池内占比/);
   assert.deepStrictEqual([...radarHtml.matchAll(/<polygon points="([^"]+)"/g)].map(hit => hit[1].split(' ').length), [3, 3, 3, 3, 3, 3]);
   assert.deepStrictEqual([...radarHtml.matchAll(/class="aw-radar-ax"><span>([^<]+)/g)].map(hit => hit[1]), ['环境安全', '魔力浓度', '气候烈度']);
   assert.deepStrictEqual([...radarHtml.matchAll(/class="aw-lore-chip"[^>]*>[✓✕] ([^<]*)/g)].map(hit => hit[1]), ['地貌大区', '体型空间', '时段休眠', '冷暖生境']);
@@ -4952,7 +4953,7 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   const originalRows = creatureState.rows;
   creatureState.rows = computeCreaturePool(creatureEntries, snapTier3, { enabled: false }).rows;
   ctrlFresh.openCodexForTerm('霞翼蝶', 'creature');
-  assert.match(creatureShell.bodyDiv.innerHTML, /class="aw-radar-formula">P = 0%（原因：生物 Demo 已关闭）<\/div>/);
+  assert.match(creatureShell.bodyDiv.innerHTML, /class="aw-radar-formula">P = 0%（生物 Demo 已关闭）<\/div>/);
   creatureState.rows = originalRows;
   ctrlFresh.openCodexForTerm('星钟归中');
   const cx = ctrlFresh.UI.codexModal;
@@ -5112,13 +5113,51 @@ test('Creature ecology peaks at the preference center and spreads same-rarity pr
   assert.ok(middle.weight > edge.weight && edge.weight > outside.weight && outside.weight > 0);
 });
 
+test('Augustium subregions change the probability ranking and conditional shares', () => {
+  const entries = parseCreatureEntries(creatureBook);
+  const capital = ecologyFixture('奥古斯提姆帝国-艾瑟嘉德');
+  const chiyuan = ecologyFixture('奥古斯提姆帝国-驰原省-旷野');
+  assert.equal(capital.location.regionId, 'augustium');
+  assert.equal(chiyuan.location.regionId, capital.location.regionId);
+  assert.equal(chiyuan.location.subRegionId, 'augustium_chiyuan');
+  const rank = snapshot => computeCreaturePool(entries, snapshot, { enabled: true, msgId: 8 }).rows
+    .filter(row => row.probability > 0).sort((a, b) => b.probability - a.probability);
+  const city = rank(capital);
+  const wild = rank(chiyuan);
+  const top = rows => rows.slice(0, 5).map(row => row.entry.codexId);
+  assert.ok(top(wild).some(id => !top(city).includes(id)));
+  for (const rows of [city, wild]) {
+    assert.ok(new Set(rows.map(row => row.probability.toFixed(4))).size >= 8);
+  }
+  const cityShare = new Map(city.map(row => [row.entry.codexId, row.poolShare]));
+  assert.ok(wild.some(row => cityShare.has(row.entry.codexId) && Math.abs(row.poolShare - cityShare.get(row.entry.codexId)) >= 0.015));
+});
+
+test('Named habitats and matching weather shift weights without changing the hard gates', () => {
+  const mouse = parseCreatureEntries(creatureBook).find(entry => entry.name === '雷囊跳鼠');
+  const forge = ecologyFixture('奥古斯提姆帝国-铁炉堡');
+  const capital = ecologyFixture('奥古斯提姆帝国-艾瑟嘉德');
+  const thunder = evaluateCreature(mouse, { ...forge, base: { kind: 'storm', label: '雷暴' } });
+  const snow = evaluateCreature(mouse, { ...forge, base: { kind: 'storm', label: '暴雪' } });
+  const city = evaluateCreature(mouse, { ...capital, base: { kind: 'storm', label: '雷暴' } });
+  assert.equal(thunder.ecology.landmark, '铁炉堡');
+  assert.equal(thunder.ecology.habitatMultiplier, 2.2);
+  assert.ok(city.ecology.habitatMultiplier < 2.2);
+  assert.deepStrictEqual(thunder.gates, snow.gates);
+  assert.deepStrictEqual(thunder.axes, snow.axes);
+  assert.deepStrictEqual(thunder.ecology.weatherMatches, ['thunder']);
+  assert.deepStrictEqual(snow.ecology.weatherMatches, []);
+  assert.ok(snow.weight > 0);
+  assert.ok(Math.abs(thunder.weight / snow.weight - 1.55) < 1e-12);
+});
+
 test('Ecology ranks eligible creatures in the capital, northern coast, black marsh and volcano', () => {
   const entries = parseCreatureEntries(creatureBook);
   const loreCatalog = parseLoreEntries(require('../worldbooks/[DLC][拓展][世界天象拓展].json').entries);
   for (const [site, month, hour, leader, eligible] of [
-    ['奥古斯提姆帝国-艾瑟嘉德', 4, '14:00', '余烬跳火', 30],
+    ['奥古斯提姆帝国-艾瑟嘉德', 4, '14:00', '风絮小灵', 30],
     ['诺斯加德-风切半岛', 1, '22:00', '滚砾地灵', 34],
-    ['悲鸣沼泽-黑沼镇', 4, '22:00', '锈甲骷髅', 21],
+    ['悲鸣沼泽-黑沼镇', 4, '22:00', '骨弓守卫', 21],
     ['克摩什大陆-绝望之巢-火山', 7, '14:00', '阴暗淫蔓触手怪', 35]
   ]) {
     const snapshot = ecologyFixture(site, { loreCatalog, worldTime: `复兴纪元488年-${month}月-15日-星期一-${hour}` });
@@ -5257,7 +5296,13 @@ test('Creature dossier nests 霞翼蝶 ability cards and renders its other struc
     for (const name of ['霞光迷幕', '花粉安抚', '逐光迁徙']) {
       assert.match(ability, new RegExp(`<strong[^>]+>${name}</strong><div[^>]+>[^<]+</div>`));
     }
-    assert.match(html, /<dl[^>]+aw-creature-basics/);
+    assert.match(html, /class="aw-lore-quote aw-creature-definition"[^>]*>[\s\S]*?✦<\/span> 核心定义/);
+    assert.match(html, /<dl class="aw-lore-meta aw-creature-basics"[^>]*>[\s\S]*?<dt[^>]*>生命层级<\/dt><dd[^>]*>/);
+    assert.match(html, /class="aw-lore-sec aw-creature-ecology"[^>]*>[\s\S]*?◈<\/span> 生态与习性/);
+    assert.match(html, /class="aw-creature-abilities"[^>]*>[\s\S]*?✧<\/span> 能力/);
+    assert.match(html, /class="aw-creature-taming"[^>]*>[\s\S]*?⚒<\/span> 驯养与用途[\s\S]*?>驯养难度<\/strong><div[^>]*>低至中<\/div>/);
+    assert.match(html, /class="aw-lore-hook aw-creature-materials"[^>]*>[\s\S]*?⚑<\/span> 材料价值/);
+    assert.match(html, /生物分类<\/span>自然魔物-幻光蝶群/);
     assert.match(html, /data-aw-creature-section="生态与习性"[\s\S]*?<ul[^>]*>[\s\S]*?<li/);
     assert.doesNotMatch(html, /<%#|诗工坊|data-aw-creature-section="(?:生物分类|霞光迷幕)"|<h3[^>]*>\s*<\/h3>/);
   }
