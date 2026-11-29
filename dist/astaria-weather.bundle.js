@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '1.5.5-player-e1d91891';
+  const ASTARIA_BUILD_TOKEN = '1.5.5-player-157359a1';
 
 // ---- calendar.js ----
 // Astaria 360-day calendar & celestial rhythm calculator
@@ -2722,17 +2722,31 @@ function readEnvironmentWeather({ kind, label, icon, whiteNight }) {
   return Object.freeze({ kind, label, icon, whiteNight: Boolean(whiteNight) });
 }
 
+const ENVIRONMENT_WEATHER_SEVERITY = { clear: 5, partly: 10, cloudy: 18, mist: 27, rain_light: 32, wind: 42, rain: 52, snow: 60, storm: 88, disaster: 100 };
+function readEnvironmentSafety(location, region, weather) {
+  const settlement = (region.tags || []).some(tag => ['city', 'church', 'academy'].includes(tag));
+  const local = location.sanctuary ? 100 : location.isOutdoor === false ? 82 : settlement ? 72 : 48;
+  return clamp(local - (ENVIRONMENT_WEATHER_SEVERITY[weather.kind] || 5) * 0.23 - (weather.kind === 'disaster' ? 28 : 0), 0, 100);
+}
+function readEnvironmentIntensity(weather, axes) {
+  const thermal = 2 * Math.abs((axes.effectiveTemp ?? 50) - 50);
+  const moisture = 2 * Math.abs((axes.effectiveMoist ?? 50) - 50);
+  const severity = ENVIRONMENT_WEATHER_SEVERITY[weather.kind] || 5;
+  return clamp(0.35 * thermal + 0.2 * moisture + 0.45 * severity, 0, 100);
+}
+
 // Publish the resolved local conditions after all current-weather overrides have been applied.
 function buildEnvironmentView(seed, location, time, celestial, region, subRegion) {
   const { raw, regionId, subRegionId, isOutdoor, isMaritime, sanctuary, microTags } = location;
   const weather = readEnvironmentWeather(subRegion?.base || region.base);
+  const axes = subRegion?.axes || region.axes;
   const subRegionWeather = Object.fromEntries(region.subRegions.map(row => [row.id, readEnvironmentWeather(row.base)]));
   return Object.freeze({
     schemaVersion: 1,
     seed,
     location: Object.freeze({ raw, regionId, subRegionId, isOutdoor, isMaritime, sanctuary: Boolean(sanctuary), microTags: Object.freeze({ ...microTags }) }),
     time: readEnvironmentTime(time),
-    axes: readEnvironmentAxes(subRegion?.axes || region.axes),
+    axes: Object.freeze({ ...readEnvironmentAxes(axes), safety: readEnvironmentSafety(location, region, weather), intensity: readEnvironmentIntensity(weather, axes) }),
     weather,
     subRegionWeather: Object.freeze(subRegionWeather),
     hasDisaster: weather.kind === 'disaster' || (subRegion ? subRegion.special : region.special)?.kind === 'disaster',
@@ -4096,6 +4110,7 @@ const REALISM_MODE_KEY = '__astaria_weather_realism_mode__';
 const WEATHER_BRACKET_KEY = '__astaria_weather_bracket__';
 const CONTINENT_BRIEF_KEY = '__astaria_weather_continent_brief__';
 const SUBREGION_BRIEF_KEY = '__astaria_weather_subregion_brief__';
+const PURE_CHASSIS_KEY = '__astaria_weather_pure_chassis__';
 
 const REALISM_RULE_ATMOSPHERE = '天象规则(氛围感): 仅作氛围与非战斗互动，严禁借天象擅改战斗协议数值或造必死绝境。';
 const REALISM_RULE_BETA = '天象规则(最真实演算·测试版): 须真实演算天象与极端气象对剧情、状态、探索及战斗的实质影响（雷雨触电、冰雹/风暴伤与遮蔽视野、烈风致漂流物/探索机遇、极寒暑耗体等）；危局可致真实伤亡或逆转，须因果自洽公正，禁无端秒杀。';
@@ -4168,6 +4183,35 @@ function saveContinentBrief(host, enabled) {
     if (st && typeof st.setItem === 'function') st.setItem(CONTINENT_BRIEF_KEY, next ? '1' : '0');
   } catch (e) { /* ignore */ }
   return next;
+}
+
+function loadPureChassisMode(host) {
+  try { return getBridgeStorage(host)?.getItem(PURE_CHASSIS_KEY) === '1'; } catch (e) { return false; }
+}
+
+function savePureChassisMode(host, enabled) {
+  const next = enabled === true;
+  try { getBridgeStorage(host)?.setItem(PURE_CHASSIS_KEY, next ? '1' : '0'); } catch (e) { /* ignore */ }
+  return next;
+}
+
+function buildPureChassisPrompt(snapshot) {
+  const t = snapshot.time || {};
+  const loc = snapshot.location || {};
+  const reg = snapshot.currentRegion || {};
+  const sub = snapshot.currentSubRegion || {};
+  const env = snapshot.environment || {};
+  const axes = env.axes || {};
+  const weather = env.weather || reg.base || {};
+  const safety = axes.safety ?? (loc.sanctuary ? 90 : loc.isOutdoor ? 45 : 70);
+  const mana = axes.magic ?? axes.mana ?? 50;
+  const intensity = axes.intensity ?? 40;
+  const security = loc.sanctuary ? '结界内安宁隔绝' : safety >= 75 ? '城垣安宁平稳' : safety >= 45 ? '乡野平缓' : '荒野暗藏杀机';
+  const pulse = mana < 30 ? '魔力微弱沉寂' : mana < 65 ? '魔力清润流转' : '魔力如潮躁动';
+  const futureKind = Array.isArray(env.forecastNext) ? env.forecastNext[0]?.weather?.kind : '';
+  const trend = futureKind === weather.kind ? '天色暂稳' : /snow|cold/.test(futureKind) ? '寒意将深' : /clear/.test(futureKind) ? '晴朗渐开' : '阴云渐合，似有风雨欲来';
+  const sky = snapshot.celestial?.eternalNight ? '极夜幽暗无日' : snapshot.celestial?.arcticWhiteNight ? '白夜浅暮，光照不落' : snapshot.celestial?.blueMoon?.manaTide ? '青月潮汐牵动空气与月光' : '三轮明月依时显影';
+  return `<weather_current>\n[纯底盘留白模式] 时空：${t.era || '当前'}纪元${t.year || ''}年${t.month || ''}月${t.day || ''}日，${t.periodLabel || ''}；地点：${reg.name || '所在大区'}${sub.name ? ` · ${sub.name}` : ''}。\n底色：${weather.label || '基础天色'}，${reg.tempLabel || '冷暖适中'}，${reg.moistLabel || '湿风平缓'}，${sky}。\n环境感官：${security}，${pulse}，${intensity >= 70 ? '风暴烈势' : intensity >= 40 ? '气候起伏' : '气候平缓'}；${trend}。\n[纯底盘留白模式] 仅提供客观时令、气候与环境底色；未知异变、特殊遭遇与生态反应均由当前剧情自由推演，禁止强行套用外部图鉴词条。\n</weather_current>`;
 }
 
 function loadSubRegionBrief(host) {
@@ -4299,6 +4343,7 @@ function collectRecentFullLoreNames(history, currentMsgId) {
 }
 
 function buildPromptResult(snapshot, extraOpts) {
+  if (extraOpts?.pureChassisMode) return { text: buildPureChassisPrompt(snapshot), fullDeliveredNames: [] };
   if (!snapshot || !snapshot.time || !snapshot.location || !snapshot.currentRegion) {
     return { text: '', fullDeliveredNames: [] };
   }
@@ -4587,6 +4632,7 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature) {
   const compact = buildCompactSnapshot(snapshot);
   const memoShare = loadMemoShare(h);
   const realismMode = loadRealismMode(h);
+  const pureChassisMode = loadPureChassisMode(h);
   const bracketPair = loadWeatherBracket(h);
   const continentBrief = loadContinentBrief(h);
   const subRegionBrief = loadSubRegionBrief(h);
@@ -4606,16 +4652,20 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature) {
       .filter(item => Number.isFinite(item.msgId) && item.snapshot);
   }
   const recentLoreNames = collectRecentFullLoreNames(history, msgId);
-  const promptRes = buildPromptResult(snapshot, {
-    memoShare,
-    realismMode,
-    bracketPair,
-    continentBrief,
-    subRegionBrief,
-    recentLoreNames
-  });
+  const promptRes = pureChassisMode
+    ? { text: buildPureChassisPrompt(snapshot), fullDeliveredNames: [] }
+    : buildPromptResult(snapshot, {
+      memoShare,
+      realismMode,
+      bracketPair,
+      continentBrief,
+      subRegionBrief,
+      recentLoreNames
+    });
   const promptText = promptRes.text;
-  const creature = prepareCreature?.(history, chatVars[VAR_CREATURE_CODEX] || {});
+  const creature = pureChassisMode
+    ? { enabled: true, promptText: '', unlocked: chatVars[VAR_CREATURE_CODEX] || {} }
+    : prepareCreature?.(history, chatVars[VAR_CREATURE_CODEX] || {});
 
   if (msgId != null && isFinite(Number(msgId))) {
     const id = Number(msgId);
@@ -14996,6 +15046,7 @@ function createMapUiController(host, options) {
       : { enabled: false, repo: defaultRepo, targetVersion: opts.scriptVersion || '1.5.5', activeVersion: opts.scriptVersion || '1.5.5' };
     const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || '1.5.5');
     const rMode = typeof opts.getRealismMode === 'function' ? (opts.getRealismMode() || UI.realismMode) : UI.realismMode;
+    const pureChassis = typeof opts.getPureChassisMode === 'function' ? Boolean(opts.getPureChassisMode()) : false;
     const bRaw = typeof opts.getWeatherBracket === 'function' ? (opts.getWeatherBracket() || UI.weatherBracket) : UI.weatherBracket;
     const bPair = parseBracketPair(bRaw);
     const cBrief = typeof opts.getContinentBrief === 'function' ? opts.getContinentBrief() !== false : true;
@@ -15007,7 +15058,7 @@ function createMapUiController(host, options) {
     const hasCreature = typeof opts.getCreatureState === 'function';
     const creatureEnabled = hasCreature && (typeof opts.getCreatureEnabled === 'function'
       ? Boolean(opts.getCreatureEnabled()) : Boolean(opts.getCreatureState()?.enabled));
-    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}|${creatureEnabled}`;
+    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}|${creatureEnabled}|${pureChassis}`;
     const creatureTokens = hasCreature ? `｜生物 ${tStats.creatureChars || 0} 字（约 ${tStats.creatureTokens || 0} Tokens${creatureEnabled ? '' : '，已关闭'}）` : '';
     const tokenText = `Token 公示：氛围感 ${tStats.atmosChars} 字（约 ${tStats.atmosTokens} Tokens）｜真实演算 ${tStats.realismChars} 字（约 ${tStats.realismTokens} Tokens，净增 +${tStats.deltaTokens} Tokens）${creatureTokens}${tStats.totalTokens ? ` · 本轮实算约 ${tStats.totalTokens} Tokens` : ''}`;
     if (!forceRebuild && mp._awKey === key) {
@@ -15071,6 +15122,13 @@ function createMapUiController(host, options) {
     ];
     const wDisp = UI.memoWidthPct > 0 ? `${UI.memoWidthPct}%` : '默认';
     const hDisp = UI.memoHeightPct > 0 ? `${UI.memoHeightPct}%` : '默认';
+    html += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:4px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+        <span class="aw-mod-info"><span class="aw-mod-name">纯底盘推演（自由留白）</span><span class="aw-mod-desc">开启后停止向 AI 注入具体天象、物候与魔物词条，仅保留基础时空、气候、魔力与治安感官底盘供自由剧情推演</span></span>
+        <button type="button" class="aw-mod-toggle ${pureChassis ? 'aw-mod-toggle--on' : ''}" data-aw-pure-chassis="1">${pureChassis ? '已开启' : '已关闭'}</button>
+      </div>
+    </div>`;
+
     html += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:4px">
       <details class="aw-mod-details">
         <summary>高级偏好（随机池避让 / 演算强度 / 识别框 / 手账参数）</summary>
@@ -15385,6 +15443,11 @@ function createMapUiController(host, options) {
         };
       }
     }
+    const pureBtn = mp.querySelector('[data-aw-pure-chassis]');
+    if (pureBtn) pureBtn.onclick = () => {
+      if (typeof opts.setPureChassisMode !== 'function') return;
+      Promise.resolve(opts.setPureChassisMode(!pureChassis)).then(() => renderModulesPop(true));
+    };
     mp.querySelectorAll('[data-aw-realism]').forEach(btn => {
       btn.onclick = ev => {
         ev.stopPropagation();
@@ -19680,6 +19743,12 @@ function bootAstariaWeather(host) {
         return next;
       },
       getSubRegionBrief: () => loadSubRegionBrief(h),
+      getPureChassisMode: () => loadPureChassisMode(h),
+      setPureChassisMode: async (on) => {
+        const next = savePureChassisMode(h, on);
+        await syncLatest(false);
+        return next;
+      },
       setSubRegionBrief: async (on) => {
         const next = saveSubRegionBrief(h, on);
         await syncLatest(false);
@@ -19712,7 +19781,8 @@ function bootAstariaWeather(host) {
         bracketPair: bracketOverride || loadWeatherBracket(h),
         continentBrief: typeof briefOverride === 'boolean' ? briefOverride : loadContinentBrief(h),
         subRegionBrief: typeof subBriefOverride === 'boolean' ? subBriefOverride : loadSubRegionBrief(h),
-        creatureText: STATE.creature.enabled ? STATE.creature.promptText : ''
+        pureChassisMode: loadPureChassisMode(h),
+        creatureText: STATE.creature.enabled && !loadPureChassisMode(h) ? STATE.creature.promptText : ''
       }),
       onModulePrefsChanged: () => {
         if (STATE.textFloatCtrl) STATE.textFloatCtrl.refresh();

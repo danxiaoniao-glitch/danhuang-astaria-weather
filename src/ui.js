@@ -2328,6 +2328,7 @@ function createMapUiController(host, options) {
       : { enabled: false, repo: defaultRepo, targetVersion: opts.scriptVersion || '1.5.5', activeVersion: opts.scriptVersion || '1.5.5' };
     const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || '1.5.5');
     const rMode = typeof opts.getRealismMode === 'function' ? (opts.getRealismMode() || UI.realismMode) : UI.realismMode;
+    const pureChassis = typeof opts.getPureChassisMode === 'function' ? Boolean(opts.getPureChassisMode()) : false;
     const bRaw = typeof opts.getWeatherBracket === 'function' ? (opts.getWeatherBracket() || UI.weatherBracket) : UI.weatherBracket;
     const bPair = parseBracketPair(bRaw);
     const cBrief = typeof opts.getContinentBrief === 'function' ? opts.getContinentBrief() !== false : true;
@@ -2339,7 +2340,7 @@ function createMapUiController(host, options) {
     const hasCreature = typeof opts.getCreatureState === 'function';
     const creatureEnabled = hasCreature && (typeof opts.getCreatureEnabled === 'function'
       ? Boolean(opts.getCreatureEnabled()) : Boolean(opts.getCreatureState()?.enabled));
-    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}|${creatureEnabled}`;
+    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}|${creatureEnabled}|${pureChassis}`;
     const creatureTokens = hasCreature ? `｜生物 ${tStats.creatureChars || 0} 字（约 ${tStats.creatureTokens || 0} Tokens${creatureEnabled ? '' : '，已关闭'}）` : '';
     const tokenText = `Token 公示：氛围感 ${tStats.atmosChars} 字（约 ${tStats.atmosTokens} Tokens）｜真实演算 ${tStats.realismChars} 字（约 ${tStats.realismTokens} Tokens，净增 +${tStats.deltaTokens} Tokens）${creatureTokens}${tStats.totalTokens ? ` · 本轮实算约 ${tStats.totalTokens} Tokens` : ''}`;
     if (!forceRebuild && mp._awKey === key) {
@@ -2403,6 +2404,13 @@ function createMapUiController(host, options) {
     ];
     const wDisp = UI.memoWidthPct > 0 ? `${UI.memoWidthPct}%` : '默认';
     const hDisp = UI.memoHeightPct > 0 ? `${UI.memoHeightPct}%` : '默认';
+    html += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:4px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+        <span class="aw-mod-info"><span class="aw-mod-name">纯底盘推演（自由留白）</span><span class="aw-mod-desc">开启后停止向 AI 注入具体天象、物候与魔物词条，仅保留基础时空、气候、魔力与治安感官底盘供自由剧情推演</span></span>
+        <button type="button" class="aw-mod-toggle ${pureChassis ? 'aw-mod-toggle--on' : ''}" data-aw-pure-chassis="1">${pureChassis ? '已开启' : '已关闭'}</button>
+      </div>
+    </div>`;
+
     html += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:4px">
       <details class="aw-mod-details">
         <summary>高级偏好（随机池避让 / 演算强度 / 识别框 / 手账参数）</summary>
@@ -2717,6 +2725,11 @@ function createMapUiController(host, options) {
         };
       }
     }
+    const pureBtn = mp.querySelector('[data-aw-pure-chassis]');
+    if (pureBtn) pureBtn.onclick = () => {
+      if (typeof opts.setPureChassisMode !== 'function') return;
+      Promise.resolve(opts.setPureChassisMode(!pureChassis)).then(() => renderModulesPop(true));
+    };
     mp.querySelectorAll('[data-aw-realism]').forEach(btn => {
       btn.onclick = ev => {
         ev.stopPropagation();

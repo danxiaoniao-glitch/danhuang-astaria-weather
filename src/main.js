@@ -11,7 +11,7 @@ const {
   loadMutedPool, saveMutedPool, toggleMutedPool, clearMutedPool, loadPoolPolicy, savePoolPolicy,
   loadMemoShare, clearMemoShare, loadRealismMode, saveRealismMode,
   loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief,
-  loadSubRegionBrief, saveSubRegionBrief,
+  loadSubRegionBrief, saveSubRegionBrief, loadPureChassisMode, savePureChassisMode,
   getRealismTokenStats, extractNarrativeBodyForCodex, VAR_MAGE_BIAS
 } = require('./bridge');
 const { createTextFloatController } = require('./textFloat');
@@ -1023,6 +1023,12 @@ function bootAstariaWeather(host) {
         return next;
       },
       getSubRegionBrief: () => loadSubRegionBrief(h),
+      getPureChassisMode: () => loadPureChassisMode(h),
+      setPureChassisMode: async (on) => {
+        const next = savePureChassisMode(h, on);
+        await syncLatest(false);
+        return next;
+      },
       setSubRegionBrief: async (on) => {
         const next = saveSubRegionBrief(h, on);
         await syncLatest(false);
@@ -1055,7 +1061,8 @@ function bootAstariaWeather(host) {
         bracketPair: bracketOverride || loadWeatherBracket(h),
         continentBrief: typeof briefOverride === 'boolean' ? briefOverride : loadContinentBrief(h),
         subRegionBrief: typeof subBriefOverride === 'boolean' ? subBriefOverride : loadSubRegionBrief(h),
-        creatureText: STATE.creature.enabled ? STATE.creature.promptText : ''
+        pureChassisMode: loadPureChassisMode(h),
+        creatureText: STATE.creature.enabled && !loadPureChassisMode(h) ? STATE.creature.promptText : ''
       }),
       onModulePrefsChanged: () => {
         if (STATE.textFloatCtrl) STATE.textFloatCtrl.refresh();

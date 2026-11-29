@@ -8,7 +8,7 @@ const { REGIONS, mapDisasterToRegions, resolveLocation, getSubRegionsForRegion }
 const { parseLoreEntries, findBracketedLoreTerms, parseBracketPair } = require('../src/loreScanner');
 const { computeWorldWeather, computeRegionSubRegions, matchEntryCondition, detectEternalNight, extractChasedPhenomena, extractAscensionState, detectWeatherMageAffinity, parseNarrativeWeatherSync, evaluateEntryRadar, resolvePhenomenonBaseOverride, resolveDisplayMoistLabel, evaluateRegionCandidates } = require('../src/engine');
 const { buildTavernWorldbookEntry } = require('../src/devEditor');
-const { buildPromptText, buildPromptResult, formatWeatherLoreForPrompt, loadCodex, recordCodexFromSnapshot, loadMemoBook, exportMemoDiaryText, importMemoDiaryText, toggleMemoPin, renameMemoGroup, upsertMemoSticker, removeMemoSticker, tearMemoPage, claimInboxPaper, dismissInboxPaper, clearInboxPapers, applyMemoCodexSync, loadFavoriteMemes, addFavoriteMeme, removeFavoriteMeme, listMemoVaultSnapshots, saveMemoVaultSnapshot, loadMemoShare, setMemoShare, clearMemoShare, toggleChasePin, loadBlacklist, toggleBlacklist, clearBlacklist, loadMutedPool, toggleMutedPool, clearMutedPool, loadPoolPolicy, savePoolPolicy, loadRealismMode, saveRealismMode, loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief, loadSubRegionBrief, saveSubRegionBrief, getRealismTokenStats, extractNarrativeBodyForCodex, saveWeatherToChat } = require('../src/bridge');
+const { buildPromptText, buildPromptResult, formatWeatherLoreForPrompt, loadCodex, recordCodexFromSnapshot, loadMemoBook, exportMemoDiaryText, importMemoDiaryText, toggleMemoPin, renameMemoGroup, upsertMemoSticker, removeMemoSticker, tearMemoPage, claimInboxPaper, dismissInboxPaper, clearInboxPapers, applyMemoCodexSync, loadFavoriteMemes, addFavoriteMeme, removeFavoriteMeme, listMemoVaultSnapshots, saveMemoVaultSnapshot, loadMemoShare, setMemoShare, clearMemoShare, toggleChasePin, loadBlacklist, toggleBlacklist, clearBlacklist, loadMutedPool, toggleMutedPool, clearMutedPool, loadPoolPolicy, savePoolPolicy, loadRealismMode, saveRealismMode, loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief, loadSubRegionBrief, saveSubRegionBrief, loadPureChassisMode, savePureChassisMode, getRealismTokenStats, extractNarrativeBodyForCodex, saveWeatherToChat } = require('../src/bridge');
 const { createTextFloatController, isNodeSkipped } = require('../src/textFloat');
 const { createMemoBookController, MB_FONTS, MB_TEXTURES, MB_RULINGS, MB_STICKER_PACKS } = require('../src/memoBook');
 const { createMapUiController, formatCreatureSections } = require('../src/ui');
@@ -5136,6 +5136,21 @@ test('Creature encounter coin follows sanctuary, city, exposed sites and all-dow
   for (const snapshot of [city, wild]) {
     assert.equal(computeCreaturePool(entries, snapshot, { ...options, poolModes }).poolGatePct, 4);
   }
+});
+
+test('Pure chassis mode keeps only sensory environment and silences lore and creatures', () => {
+  const snapshot = computeWorldWeather({ seed: 'pure-v8', worldTime: '复兴纪元488年-4月-15日-星期一-14:00', worldLocation: '奥古斯提姆帝国-艾瑟嘉德', loreCatalog: parseLoreEntries([]) });
+  const pure = buildPromptResult(snapshot, { pureChassisMode: true, continentBrief: true, creatureText: '<creature_ecology>should disappear</creature_ecology>' }).text;
+  assert.match(pure, /纯底盘留白模式|城垣安宁平稳|魔力|天色/);
+  assert.doesNotMatch(pure, /<weather_lore>|大区天象:|局部天象:|全大陆共鸣:|<creature_ecology>|安全度|气候烈度|\d+\/100/);
+  assert.doesNotMatch(pure, /不落黄昏|魔力涨潮|彩影之夜/);
+  const off = buildPromptResult(snapshot, { pureChassisMode: false, continentBrief: false });
+  assert.match(off.text, /<weather_current>/);
+  assert.ok(loadPureChassisMode({ localStorage: { getItem: () => '1' } }));
+  const storage = { value: null, getItem: () => storage.value, setItem: (key, value) => { storage.value = value; } };
+  assert.equal(savePureChassisMode({ localStorage: storage }, true), true);
+  assert.equal(loadPureChassisMode({ localStorage: storage }), true);
+  assert.equal(savePureChassisMode({ localStorage: storage }, false), false);
 });
 
 test('Creature ecology peaks at the preference center and spreads same-rarity probabilities', () => {

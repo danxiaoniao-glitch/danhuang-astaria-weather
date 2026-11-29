@@ -18,6 +18,7 @@ const REALISM_MODE_KEY = '__astaria_weather_realism_mode__';
 const WEATHER_BRACKET_KEY = '__astaria_weather_bracket__';
 const CONTINENT_BRIEF_KEY = '__astaria_weather_continent_brief__';
 const SUBREGION_BRIEF_KEY = '__astaria_weather_subregion_brief__';
+const PURE_CHASSIS_KEY = '__astaria_weather_pure_chassis__';
 
 const REALISM_RULE_ATMOSPHERE = '天象规则(氛围感): 仅作氛围与非战斗互动，严禁借天象擅改战斗协议数值或造必死绝境。';
 const REALISM_RULE_BETA = '天象规则(最真实演算·测试版): 须真实演算天象与极端气象对剧情、状态、探索及战斗的实质影响（雷雨触电、冰雹/风暴伤与遮蔽视野、烈风致漂流物/探索机遇、极寒暑耗体等）；危局可致真实伤亡或逆转，须因果自洽公正，禁无端秒杀。';
@@ -90,6 +91,35 @@ function saveContinentBrief(host, enabled) {
     if (st && typeof st.setItem === 'function') st.setItem(CONTINENT_BRIEF_KEY, next ? '1' : '0');
   } catch (e) { /* ignore */ }
   return next;
+}
+
+function loadPureChassisMode(host) {
+  try { return getBridgeStorage(host)?.getItem(PURE_CHASSIS_KEY) === '1'; } catch (e) { return false; }
+}
+
+function savePureChassisMode(host, enabled) {
+  const next = enabled === true;
+  try { getBridgeStorage(host)?.setItem(PURE_CHASSIS_KEY, next ? '1' : '0'); } catch (e) { /* ignore */ }
+  return next;
+}
+
+function buildPureChassisPrompt(snapshot) {
+  const t = snapshot.time || {};
+  const loc = snapshot.location || {};
+  const reg = snapshot.currentRegion || {};
+  const sub = snapshot.currentSubRegion || {};
+  const env = snapshot.environment || {};
+  const axes = env.axes || {};
+  const weather = env.weather || reg.base || {};
+  const safety = axes.safety ?? (loc.sanctuary ? 90 : loc.isOutdoor ? 45 : 70);
+  const mana = axes.magic ?? axes.mana ?? 50;
+  const intensity = axes.intensity ?? 40;
+  const security = loc.sanctuary ? '结界内安宁隔绝' : safety >= 75 ? '城垣安宁平稳' : safety >= 45 ? '乡野平缓' : '荒野暗藏杀机';
+  const pulse = mana < 30 ? '魔力微弱沉寂' : mana < 65 ? '魔力清润流转' : '魔力如潮躁动';
+  const futureKind = Array.isArray(env.forecastNext) ? env.forecastNext[0]?.weather?.kind : '';
+  const trend = futureKind === weather.kind ? '天色暂稳' : /snow|cold/.test(futureKind) ? '寒意将深' : /clear/.test(futureKind) ? '晴朗渐开' : '阴云渐合，似有风雨欲来';
+  const sky = snapshot.celestial?.eternalNight ? '极夜幽暗无日' : snapshot.celestial?.arcticWhiteNight ? '白夜浅暮，光照不落' : snapshot.celestial?.blueMoon?.manaTide ? '青月潮汐牵动空气与月光' : '三轮明月依时显影';
+  return `<weather_current>\n[纯底盘留白模式] 时空：${t.era || '当前'}纪元${t.year || ''}年${t.month || ''}月${t.day || ''}日，${t.periodLabel || ''}；地点：${reg.name || '所在大区'}${sub.name ? ` · ${sub.name}` : ''}。\n底色：${weather.label || '基础天色'}，${reg.tempLabel || '冷暖适中'}，${reg.moistLabel || '湿风平缓'}，${sky}。\n环境感官：${security}，${pulse}，${intensity >= 70 ? '风暴烈势' : intensity >= 40 ? '气候起伏' : '气候平缓'}；${trend}。\n[纯底盘留白模式] 仅提供客观时令、气候与环境底色；未知异变、特殊遭遇与生态反应均由当前剧情自由推演，禁止强行套用外部图鉴词条。\n</weather_current>`;
 }
 
 function loadSubRegionBrief(host) {
@@ -221,6 +251,7 @@ function collectRecentFullLoreNames(history, currentMsgId) {
 }
 
 function buildPromptResult(snapshot, extraOpts) {
+  if (extraOpts?.pureChassisMode) return { text: buildPureChassisPrompt(snapshot), fullDeliveredNames: [] };
   if (!snapshot || !snapshot.time || !snapshot.location || !snapshot.currentRegion) {
     return { text: '', fullDeliveredNames: [] };
   }
@@ -509,6 +540,7 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature) {
   const compact = buildCompactSnapshot(snapshot);
   const memoShare = loadMemoShare(h);
   const realismMode = loadRealismMode(h);
+  const pureChassisMode = loadPureChassisMode(h);
   const bracketPair = loadWeatherBracket(h);
   const continentBrief = loadContinentBrief(h);
   const subRegionBrief = loadSubRegionBrief(h);
@@ -528,16 +560,20 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature) {
       .filter(item => Number.isFinite(item.msgId) && item.snapshot);
   }
   const recentLoreNames = collectRecentFullLoreNames(history, msgId);
-  const promptRes = buildPromptResult(snapshot, {
-    memoShare,
-    realismMode,
-    bracketPair,
-    continentBrief,
-    subRegionBrief,
-    recentLoreNames
-  });
+  const promptRes = pureChassisMode
+    ? { text: buildPureChassisPrompt(snapshot), fullDeliveredNames: [] }
+    : buildPromptResult(snapshot, {
+      memoShare,
+      realismMode,
+      bracketPair,
+      continentBrief,
+      subRegionBrief,
+      recentLoreNames
+    });
   const promptText = promptRes.text;
-  const creature = prepareCreature?.(history, chatVars[VAR_CREATURE_CODEX] || {});
+  const creature = pureChassisMode
+    ? { enabled: true, promptText: '', unlocked: chatVars[VAR_CREATURE_CODEX] || {} }
+    : prepareCreature?.(history, chatVars[VAR_CREATURE_CODEX] || {});
 
   if (msgId != null && isFinite(Number(msgId))) {
     const id = Number(msgId);
@@ -2118,6 +2154,8 @@ module.exports = {
   saveContinentBrief,
   loadSubRegionBrief,
   saveSubRegionBrief,
+  loadPureChassisMode,
+  savePureChassisMode,
   estimateTextTokens,
   getRealismTokenStats,
   extractNarrativeBodyForCodex,
