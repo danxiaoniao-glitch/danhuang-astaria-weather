@@ -1199,16 +1199,16 @@ function createMemoBookController(host, options) {
       btn.setAttribute(
         'title',
         armed
-          ? `已启用下轮递送手账：「${active.name}」（${active.mode === 'image' ? '快照+文字' : '纯文字'}），点此打开查看或取消启用`
+          ? `已启用下轮递送手账：「${active.name}」（${active.mode === 'image' ? '快照+文字' : '纯文字'}），点此打开或收起`
           : (purple
-            ? '本轮天象已显露（可点击打开手札本拾取新纸页或写下此刻）'
-            : '打开阿斯塔利亚天象手账本（记录旅途天象与同伴记忆 · 零Token）')
+            ? '本轮天象已显露（可点击打开手账本拾取新纸页或写下此刻）'
+            : '打开或收起阿斯塔利亚手账本（记录旅途天象与同伴记忆 · 零Token）')
       );
     }
     const tagHtml = armed
       ? '<span class="aw-ext-memo-tag">待递送</span>'
       : (purple ? '<span class="aw-ext-memo-tag aw-ext-memo-tag--new">新纸页</span>' : '');
-    btn.innerHTML = `<span>天象手账本</span>${tagHtml}`;
+    btn.innerHTML = `<span>手账本</span>${tagHtml}`;
   }
 
   function ensureChatBarBtn() {
@@ -1243,6 +1243,10 @@ function createMemoBookController(host, options) {
             wandBtn.click();
           }
         } catch (e) { /* ignore */ }
+        if (MB.open) {
+          closeBook();
+          return;
+        }
         const active = loadMemoShare(host);
         openBook(active && active.active && active.name ? active.name : '');
       };
@@ -1521,7 +1525,7 @@ function createMemoBookController(host, options) {
 
     return `<div class="aw-mb-float-panel" data-aw-mb-panel="1">
       <div class="aw-mb-drawer-row" style="justify-content:space-between">
-        <span style="font-weight:700;color:#fde6ba">✦ 手札随身工具 · 第 ${spreadIdx + 1}/${maxSpread + 1} 跨页</span>
+        <span style="font-weight:700;color:#fde6ba">✦ 手账随身工具 · 第 ${spreadIdx + 1}/${maxSpread + 1} 跨页</span>
         <span style="display:inline-flex;gap:5px;flex-wrap:wrap">
           ${curPhenom ? `<button type="button" class="aw-mb-top-btn" data-aw-mb-act="add-cur">＋ 记「${escMb(curPhenom)}」</button>` : ''}
           <button type="button" class="aw-mb-top-btn ${MB.drawerTab === 'stickers' && !MB.archiveMode ? 'aw-mb-top-btn--on' : ''}" data-aw-mb-act="tab-stickers">贴纸/插图</button>

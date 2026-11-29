@@ -1,14 +1,14 @@
 // ============================================================
-// 阿斯塔利亚 · 世界天象与全大陆天气预报 [开发版] (内核 v1.5.2)
+// 阿斯塔利亚 · 世界天象与全大陆天气预报 [开发版] (内核 v1.5.3)
 // 创作者 / 原世界书作者：蛋黄鸟派
 // 适配《命定之诗与黄昏之歌 v4.3》原版地图与《世界天象拓展》世界书
-// 特性：含图鉴「✍ 天象创作台」· 天象雷达(三维演算) · 真实感演算开关[测试版] · 手札与云端热更
+// 特性：含图鉴「天象创作台」· 地图天象预报 · 正文天象浮窗 · 图鉴百科 · 手账本与云端热更
 // 卸载：在酒馆助手中停用本脚本（可按需删除全局世界书「阿斯塔利亚天象同步」）
 // ============================================================
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '1.5.2-dev-54242236';
+  const ASTARIA_BUILD_TOKEN = '1.5.3-dev-f36f34e7';
 
 // ---- calendar.js ----
 // Astaria 360-day calendar & celestial rhythm calculator
@@ -2926,7 +2926,7 @@ function computeWorldWeather(params) {
   }
 
   return {
-    version: '1.5.2',
+    version: '1.5.3',
     seed,
     time: parsed,
     celestial: cel,
@@ -6615,16 +6615,16 @@ function createMemoBookController(host, options) {
       btn.setAttribute(
         'title',
         armed
-          ? `已启用下轮递送手账：「${active.name}」（${active.mode === 'image' ? '快照+文字' : '纯文字'}），点此打开查看或取消启用`
+          ? `已启用下轮递送手账：「${active.name}」（${active.mode === 'image' ? '快照+文字' : '纯文字'}），点此打开或收起`
           : (purple
-            ? '本轮天象已显露（可点击打开手札本拾取新纸页或写下此刻）'
-            : '打开阿斯塔利亚天象手账本（记录旅途天象与同伴记忆 · 零Token）')
+            ? '本轮天象已显露（可点击打开手账本拾取新纸页或写下此刻）'
+            : '打开或收起阿斯塔利亚手账本（记录旅途天象与同伴记忆 · 零Token）')
       );
     }
     const tagHtml = armed
       ? '<span class="aw-ext-memo-tag">待递送</span>'
       : (purple ? '<span class="aw-ext-memo-tag aw-ext-memo-tag--new">新纸页</span>' : '');
-    btn.innerHTML = `<span>天象手账本</span>${tagHtml}`;
+    btn.innerHTML = `<span>手账本</span>${tagHtml}`;
   }
 
   function ensureChatBarBtn() {
@@ -6659,6 +6659,10 @@ function createMemoBookController(host, options) {
             wandBtn.click();
           }
         } catch (e) { /* ignore */ }
+        if (MB.open) {
+          closeBook();
+          return;
+        }
         const active = loadMemoShare(host);
         openBook(active && active.active && active.name ? active.name : '');
       };
@@ -6937,7 +6941,7 @@ function createMemoBookController(host, options) {
 
     return `<div class="aw-mb-float-panel" data-aw-mb-panel="1">
       <div class="aw-mb-drawer-row" style="justify-content:space-between">
-        <span style="font-weight:700;color:#fde6ba">✦ 手札随身工具 · 第 ${spreadIdx + 1}/${maxSpread + 1} 跨页</span>
+        <span style="font-weight:700;color:#fde6ba">✦ 手账随身工具 · 第 ${spreadIdx + 1}/${maxSpread + 1} 跨页</span>
         <span style="display:inline-flex;gap:5px;flex-wrap:wrap">
           ${curPhenom ? `<button type="button" class="aw-mb-top-btn" data-aw-mb-act="add-cur">＋ 记「${escMb(curPhenom)}」</button>` : ''}
           <button type="button" class="aw-mb-top-btn ${MB.drawerTab === 'stickers' && !MB.archiveMode ? 'aw-mb-top-btn--on' : ''}" data-aw-mb-act="tab-stickers">贴纸/插图</button>
@@ -9767,7 +9771,7 @@ function createMemoBookController(host, options) {
 // ---- textFloat.js ----
 // Chat Message Lore Highlighter, Daoyuan-Style Instant Popover & Centered HD Lightbox
 // DOM-safe TreeWalker highlighting inside visible AI .mes_text nodes without regex collisions.
-const TF_STYLE_VER = '1.2.6';
+const TF_STYLE_VER = '1.5.3';
 const TF_PREFS_KEY = '__astaria_weather_tf_prefs__';
 const TF_THEME_CACHE_KEY = '__astaria_weather_theme_cache__';
 
@@ -9963,19 +9967,20 @@ function ensureTextFloatStyles(doc) {
     #__aw_text_popover__ {
       position: fixed;
       z-index: 99990;
+      --aw-float-fs: 15px;
       width: min(var(--aw-pop-w, 268px), calc(100vw - 20px));
-      max-height: min(var(--aw-pop-mh, 260px), calc(100vh - 24px));
+      max-height: min(var(--aw-pop-mh, 300px), calc(100vh - 24px));
       overflow-y: auto;
       pointer-events: auto;
       display: none;
       border-radius: 10px;
-      padding: 10px 12px 14px;
+      padding: 11px 13px 15px;
       border: 1px solid var(--theme-card-border, rgba(145, 114, 70, 0.55));
       background: var(--theme-card-bg, rgba(248, 241, 226, 0.97));
       color: var(--theme-text-primary, #2b2015);
       font-family: var(--aw-chat-font, var(--mainFontFamily, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif));
-      font-size: 11.5px;
-      line-height: 1.58;
+      font-size: var(--aw-float-fs, 15px);
+      line-height: 1.65;
       box-shadow: 0 10px 30px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.25);
       backdrop-filter: blur(8px);
       box-sizing: border-box;
@@ -10016,14 +10021,14 @@ function ensureTextFloatStyles(doc) {
     }
     .aw-pop-title {
       display: inline-flex; align-items: center; gap: 5px;
-      font-weight: 800; font-size: 12.5px; min-width: 0;
+      font-weight: 800; font-size: calc(var(--aw-float-fs, 15px) + 1px); min-width: 0;
       color: var(--theme-text-primary, #2b2015);
     }
     .aw-pop-pills {
       display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0;
     }
     .aw-pop-pill {
-      padding: 1px 6px; border-radius: 999px; font-size: 9.5px; font-weight: 700;
+      padding: 2px 7px; border-radius: 999px; font-size: calc(var(--aw-float-fs, 15px) - 3.5px); font-weight: 700;
       border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 42%, transparent);
       background: var(--theme-surface-muted, rgba(160, 130, 90, 0.14));
       color: var(--theme-text-secondary, #5a4632);
@@ -10037,7 +10042,7 @@ function ensureTextFloatStyles(doc) {
     .aw-pop-pill--jump { cursor: pointer; }
     .aw-pop-pill--jump:hover { filter: brightness(1.08); }
     .aw-pop-body {
-      font-size: 11px; line-height: 1.66; white-space: pre-wrap;
+      font-size: var(--aw-float-fs, 15px); line-height: 1.65; white-space: pre-wrap;
       color: var(--theme-text-secondary, #4b3a28);
     }
     .aw-pop-img-wrap {
@@ -10058,12 +10063,13 @@ function ensureTextFloatStyles(doc) {
       pointer-events: none;
     }
     .aw-pop-close {
-      background: transparent; border: none; padding: 0 3px; cursor: pointer;
-      color: var(--theme-text-muted, #7d6b56); font-size: 11px; line-height: 1;
+      background: transparent; border: none; padding: 0 4px; cursor: pointer;
+      color: var(--theme-text-muted, #7d6b56); font-size: 14px; line-height: 1;
     }
     #__aw_mini_codex__ {
       position: fixed;
       z-index: 99992;
+      --aw-float-fs: 15px;
       width: min(var(--aw-mini-w, 460px), calc(100vw - 20px));
       height: min(var(--aw-mini-h, 360px), calc(100vh - 24px));
       display: none;
@@ -10073,8 +10079,8 @@ function ensureTextFloatStyles(doc) {
       background: var(--theme-card-bg, rgba(248, 241, 226, 0.98));
       color: var(--theme-text-primary, #2b2015);
       font-family: var(--aw-chat-font, var(--mainFontFamily, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif));
-      font-size: 11.5px;
-      line-height: 1.55;
+      font-size: calc(var(--aw-float-fs, 15px) - 1px);
+      line-height: 1.6;
       box-shadow: 0 14px 36px rgba(0, 0, 0, 0.36);
       backdrop-filter: blur(8px);
       overflow: hidden;
@@ -10325,7 +10331,8 @@ function createTextFloatController(host, options) {
       popWidth: 268,
       popMaxHeight: 0,
       miniWidth: 460,
-      miniHeight: 360
+      miniHeight: 360,
+      fontSize: 15
     }
   };
 
@@ -10338,10 +10345,33 @@ function createTextFloatController(host, options) {
     return null;
   }
 
+  function clampFontSize(v) {
+    const n = Number(v);
+    if (!isFinite(n)) return 15;
+    return Math.max(12, Math.min(22, Math.round(n)));
+  }
+
+  function resolveFontSize() {
+    if (typeof opts.getFontSize === 'function') {
+      const ext = opts.getFontSize();
+      if (ext != null && isFinite(Number(ext))) return clampFontSize(ext);
+    }
+    return clampFontSize(TF.prefs.fontSize || 15);
+  }
+
   function loadTfPrefs() {
     try {
       const st = getTfStorage();
       if (!st) return;
+      const uiRaw = st.getItem('__astaria_weather_prefs__');
+      if (uiRaw) {
+        try {
+          const uo = JSON.parse(uiRaw);
+          if (uo && typeof uo.textFloatFontSize === 'number' && isFinite(uo.textFloatFontSize)) {
+            TF.prefs.fontSize = clampFontSize(uo.textFloatFontSize);
+          }
+        } catch (e) { /* ignore */ }
+      }
       const raw = st.getItem(TF_PREFS_KEY);
       if (!raw) return;
       const o = JSON.parse(raw);
@@ -10358,6 +10388,9 @@ function createTextFloatController(host, options) {
       if (typeof o.miniHeight === 'number' && isFinite(o.miniHeight)) {
         TF.prefs.miniHeight = Math.max(220, Math.min(620, Math.round(o.miniHeight)));
       }
+      if (typeof o.fontSize === 'number' && isFinite(o.fontSize)) {
+        TF.prefs.fontSize = clampFontSize(o.fontSize);
+      }
     } catch (e) { /* ignore */ }
   }
 
@@ -10371,13 +10404,23 @@ function createTextFloatController(host, options) {
 
   function applySizeVars(el, kind) {
     if (!el || !el.style || typeof el.style.setProperty !== 'function') return;
+    const fs = resolveFontSize();
+    el.style.setProperty('--aw-float-fs', fs + 'px');
     if (kind === 'pop') {
       el.style.setProperty('--aw-pop-w', TF.prefs.popWidth + 'px');
-      el.style.setProperty('--aw-pop-mh', TF.prefs.popMaxHeight > 0 ? TF.prefs.popMaxHeight + 'px' : '260px');
+      el.style.setProperty('--aw-pop-mh', TF.prefs.popMaxHeight > 0 ? TF.prefs.popMaxHeight + 'px' : '300px');
     } else if (kind === 'mini') {
       el.style.setProperty('--aw-mini-w', TF.prefs.miniWidth + 'px');
       el.style.setProperty('--aw-mini-h', TF.prefs.miniHeight + 'px');
     }
+  }
+
+  function setFontSize(nextFs) {
+    TF.prefs.fontSize = clampFontSize(nextFs);
+    saveTfPrefs();
+    if (TF.popover) applySizeVars(TF.popover, 'pop');
+    if (TF.miniCodex) applySizeVars(TF.miniCodex, 'mini');
+    return TF.prefs.fontSize;
   }
 
   function wireCornerResize(gripEl, boxEl, kind) {
@@ -10796,18 +10839,15 @@ function createTextFloatController(host, options) {
         <div><span class="aw-mj-chip">出没大区</span><span>${escTf(regionHint)}</span></div>
         <div><span class="aw-mj-chip">时令窗口</span><span>${escTf(monthHint)}</span></div>
       </div>`;
-      mh += `<div class="aw-mj-hook"><div class="aw-mj-lbl">⚑ 探索提示</div><div>在对应地带满足气象与时令条件即可点亮收录；点右上「当前:探索」可切全览查阅。</div></div>`;
+      mh += `<div class="aw-mj-hook"><div class="aw-mj-lbl">探索提示</div><div>在对应地带满足气象与时令条件即可点亮收录；点右上「隐藏」切至「全览」查阅。</div></div>`;
       return mh;
     }
 
     let h = `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
       ${renderWeatherIcon(entry.iconKey, iconMode, 16)}
-      <b style="font-size:12.5px">${escTf(entry.name)}</b>
+      <b style="font-size:13.5px">${escTf(entry.name)}</b>
       <span class="aw-pop-pill">${escTf(tierLbl)}</span>
-      <span class="aw-pop-pill ${isUnl ? 'aw-pop-pill--unlocked' : ''}">${isUnl ? '★ 已收录' : '？ 未遇见'}</span>
-      ${(typeof opts.onOpenMemo === 'function' && (typeof opts.getMemoEnabled !== 'function' || opts.getMemoEnabled()))
-        ? `<button type="button" class="aw-pop-pill aw-pop-pill--jump" data-aw-mc-memo="${escTf(entry.name)}" title="打开天象手札书卷写一句感触">✎ 手札</button>`
-        : ''}
+      <span class="aw-pop-pill ${isUnl ? 'aw-pop-pill--unlocked' : ''}">${isUnl ? '已收录' : '未遇见'}</span>
     </div>`;
     if (isUnl && (unlockedObj.firstAt || unlockedObj.region)) {
       h += `<div style="font-size:10px;opacity:0.75;margin-top:4px">★ 首次收录：${escTf(unlockedObj.region || '阿斯塔利亚')} · ${escTf(unlockedObj.firstAt || '')}</div>`;
@@ -10954,13 +10994,13 @@ function createTextFloatController(host, options) {
       || null;
     if (selected && !TF.miniSelectedName) TF.miniSelectedName = selected.name;
 
-    shell.headDiv.innerHTML = `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-weight:800;font-size:12px">
-        <span>📖 天象图鉴</span>
+    shell.headDiv.innerHTML = `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-weight:800;font-size:12.5px">
+        <span>天象图鉴</span>
         <span class="aw-pop-pill">已收录 ${unlockedCount}/${entries.length}</span>
       </div>
       <div style="display:flex;align-items:center;gap:5px">
-        <button type="button" class="aw-mini-chip ${TF.miniBrowseAll ? 'aw-mini-chip--on' : ''}" data-aw-mc-act="toggle-all">${TF.miniBrowseAll ? '当前:全览' : '当前:探索'}</button>
-        <button type="button" class="aw-pop-close" data-aw-mc-act="close" title="关闭图鉴小窗">✕</button>
+        <button type="button" class="aw-mini-chip ${TF.miniBrowseAll ? 'aw-mini-chip--on' : ''}" data-aw-mc-act="toggle-all">${TF.miniBrowseAll ? '全览' : '隐藏'}</button>
+        <button type="button" class="aw-pop-close" data-aw-mc-act="close" title="关闭图鉴小窗">×</button>
       </div>`;
     const closeBtn = shell.headDiv.querySelector('[data-aw-mc-act="close"]');
     if (closeBtn) closeBtn.onclick = ev => { if (ev && ev.stopPropagation) ev.stopPropagation(); closeMiniCodex(); };
@@ -11029,16 +11069,6 @@ function createTextFloatController(host, options) {
     const activeTheme = getActiveCodexTheme();
     shell.detailDiv.setAttribute('class', `aw-mini-detail aw-mini-detail--${activeTheme}`);
     shell.detailDiv.innerHTML = formatMiniDetailHtml(selected, selected ? unlocked[selected.name] : null, isRevealed, iconMode);
-    const mcMemoBtn = shell.detailDiv.querySelector('[data-aw-mc-memo]');
-    if (mcMemoBtn && typeof opts.onOpenMemo === 'function') {
-      mcMemoBtn.onclick = ev => {
-        if (ev && ev.stopPropagation) ev.stopPropagation();
-        const nm = mcMemoBtn.getAttribute('data-aw-mc-memo') || (selected && selected.name) || '';
-        closeMiniCodex();
-        hidePopover(true);
-        opts.onOpenMemo(nm);
-      };
-    }
     const mcZoom = shell.detailDiv.querySelector('[data-aw-mc-zoom]');
     if (mcZoom && selected && selected.imageUrl) {
       mcZoom.onclick = ev => {
@@ -11078,17 +11108,15 @@ function createTextFloatController(host, options) {
     const unlocked = Boolean(codex.unlocked && codex.unlocked[name]);
     const iconMode = typeof opts.getIconMode === 'function' ? opts.getIconMode() : 'svg';
     const codexEnabled = typeof opts.getCodexEnabled === 'function' ? Boolean(opts.getCodexEnabled()) : true;
-    const memoEnabled = (typeof opts.onOpenMemo === 'function') && (typeof opts.getMemoEnabled !== 'function' || Boolean(opts.getMemoEnabled()));
     const tierLbl = TF_TIER_LABELS[entry.tier] || '天象';
     const brief = distillBrief(entry);
 
     let html = `<div class="aw-pop-head">
-      <div class="aw-pop-title">${renderWeatherIcon(entry.iconKey, iconMode, 14)}<span>${escTf(entry.name)}</span></div>
+      <div class="aw-pop-title">${renderWeatherIcon(entry.iconKey, iconMode, 15)}<span>${escTf(entry.name)}</span></div>
       <div class="aw-pop-pills">
         <span class="aw-pop-pill">${escTf(tierLbl)}</span>
         <span class="aw-pop-pill ${unlocked ? 'aw-pop-pill--unlocked' : ''} ${codexEnabled ? 'aw-pop-pill--jump' : ''}" ${codexEnabled ? 'data-aw-pop-jump="1" title="点击在旁边展开图鉴目录详情"' : ''}>${unlocked ? '已收录' : '未收录'}</span>
-        ${memoEnabled ? `<span class="aw-pop-pill aw-pop-pill--jump" data-aw-pop-memo="1" title="打开天象手札写一句旅途备忘">✎ 手札</span>` : ''}
-        <button type="button" class="aw-pop-close" data-aw-pop-close="1" title="收起">✕</button>
+        <button type="button" class="aw-pop-close" data-aw-pop-close="1" title="收起">×</button>
       </div>
     </div>`;
     html += `<div class="aw-pop-body">${escTf(brief)}</div>`;
@@ -11125,16 +11153,6 @@ function createTextFloatController(host, options) {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         if (typeof opts.onJumpToCodex === 'function') opts.onJumpToCodex(name);
         openMiniCodex(name, termEl);
-      };
-    }
-
-    const memoBtn = pop.querySelector('[data-aw-pop-memo]');
-    if (memoBtn && typeof opts.onOpenMemo === 'function') {
-      memoBtn.onclick = ev => {
-        if (ev && ev.stopPropagation) ev.stopPropagation();
-        closeMiniCodex();
-        hidePopover(true);
-        opts.onOpenMemo(name);
       };
     }
 
@@ -11342,6 +11360,9 @@ function createTextFloatController(host, options) {
   }
 
   function refresh() {
+    loadTfPrefs();
+    if (TF.popover) applySizeVars(TF.popover, 'pop');
+    if (TF.miniCodex) applySizeVars(TF.miniCodex, 'mini');
     if (!isEnabled()) {
       clearAllHighlights();
     } else {
@@ -11367,6 +11388,7 @@ function createTextFloatController(host, options) {
     scanNow,
     scheduleScan,
     refresh,
+    setFontSize,
     showPopoverForTerm,
     hidePopover,
     openMiniCodex,
@@ -11391,26 +11413,33 @@ const FEEDBACK_ENDPOINT = '';
 
 const BUILT_IN_CHANGELOG_MD = [
   '# 【版本安装须知】',
-  '> 本拓展的所有前端视觉与交互模块均采用**独立解绑设计**：你可以随时在右上角「前端模块总控」关闭任意或全部前端界面（地图视图、正文天象浮窗、图鉴 Wiki 入口、天象手札本）。',
+  '> 本拓展的所有前端视觉与交互模块均采用**独立解绑设计**：你可以随时在右上角「前端模块总控」关闭任意或全部前端界面（地图天象预报、正文天象浮窗、图鉴百科、手账本）。',
   '> 关闭视觉界面**不会影响**世界书注入、底层天气演算、`<weather_current>` 同步与剧情运行——即便全部关掉，**后台也会照常运转一切必要内容**。请根据自己设备的性能与个人阅读习惯**量力而行、按需开启**。',
   '',
   '---',
   '# 现在使用这个拓展+脚本，我（玩家）能拥有什么？',
   '1. **无额外API调用** | **日常Token不足1000**（单脚本仅约 236–393 Tokens，配世界书总览日常合计约 580–680 Tokens） | 独立前端 | 基于随机和动态三维权重抽取的**海量天气池**',
   '2. **持续更新**的世界书天气池条目，涵盖整个阿斯塔利亚大陆。不管你在哪里，本内容都可以适配',
-  '3. **四大前端**内容：分别为 **天象预报 / 图鉴wiki / 天象手账本 / 正文天象浮窗**',
+  '3. **四大前端**内容：分别为 **地图天象预报 / 正文天象浮窗 / 图鉴百科 / 手账本**',
   '> 以下简略介绍，请自行体验探索更多。',
-  '- **天象预报**：前端显示15个气象大区天气，全域兼容，再也不会发生永远大晴天或者单一天气。',
-  '- **图鉴wiki**：连接目前为正确格式(`[DLC][天气/灾厄][xx天象]`)的前端适配wiki图鉴，不用再去翻冗杂的世界书。',
-  '- **天象手账本**：下载本拓展后，可记录你的一切天象经历，支持存档转移，永久跟随。',
-  '- **正文天象浮窗**：在正文触发天象条目之后，触发适配小窗口，并可跳转小图鉴查看天象介绍。',
+  '- **地图天象预报**：前端显示15个气象大区与细分微气候子区天气，全域兼容，告别单一天气。',
+  '- **图鉴百科**：连接标准格式(`[DLC][天气/灾厄][xx天象]`)的前端图鉴百科，不用再去翻冗杂的世界书。',
+  '- **手账本**：默认关闭，按需在酒馆魔棒菜单开启，记录旅途天象经历并支持跨存档同步。',
+  '- **正文天象浮窗**：在正文触发天象条目之后，触发可读字号随文浮窗，并可跳转查看图鉴详情。',
   '### Q：哇，好多呀，但是我手机/其他设备不适配其中几个或者全部内容怎么办呢？这个天象拓展还能用吗？',
   'A：当然可以，抬头看一眼【版本安装须知】，所有的前端内容都是给玩家增加的本脚本真正效果的**视觉适配**，即便全关了，**后台也会运转一切必要内容**。',
   '### Q：哇，那...',
-  'A：其他问题就留给以下**更新内容**解答吧，以下内容更新日报为脚本 **v1.2 ~ v1.3.x** 系列的所有更新内容，更早的就不贴了，看完这些再想想还有什么问题吧。',
+  'A：其他问题就留给以下**更新内容**解答吧，以下内容更新日报为脚本 **v1.2 ~ v1.5.x** 系列的所有更新内容，更早的就不贴了，看完这些再想想还有什么问题吧。',
   '> 不管是好奇，还是在游玩的过程中有了一些新问题，或许更新内容中藏着答案。',
   '',
   '---',
+  '## v1.5.3 极简回归重构（2026-11-30）',
+  '- **回归三大支柱与前端模块收口**：四大模块统一更名为 **地图天象预报 / 正文天象浮窗 / 图鉴百科 / 手账本**；「手账本」默认关闭并仅保留酒馆魔棒菜单（`#extensionsMenu`）唯一入口；取消顶部尊位长横幅与独立开关，迁入左下角共鸣小条且仅在第六层级以上单行紧凑显现。',
+  '- **地图右上角总收纳开关**：新增持久化总收纳按钮（默认收起），桌面与移动端（`<= 720px`）清爽不挡地图，点击一键展开图鉴、子区、调节与总控。',
+  '- **正文天象浮窗放大与字号自定义**：默认正文字号提升至 `15px`（标题 `16px` / 行高 `1.65`），支持在前端模块总控内实时调节字号并持久保存，清理浮窗冗余按钮。',
+  '- **游戏级 HUD 自由布局编辑**：精简顶部编辑提示条，进入编辑态自动隐去原版地图城市标点，全部地图 HUD 区块虚线全浮出，支持自由拖拽移位与右下角拖拉无级缩放（`70%~145%`）。',
+  '- **天象图鉴极简减负**：全面去 Emoji，风格收进 `样式 ▾`、探索切换精简为两字 `隐藏 / 全览`、主筛选两字化（`全部 / 本区 / 已录 / 增权 / 降权 / 暂退`）、层级与全局池规则分别折叠收进 `层级 ▾` 与 `偏好 ▾`，详情页权重与暂退合并为紧凑分段控件。',
+  '',
   '## v1.5.2 子区真值一统 · 突发覆写 · 五处自洽修复 · Token 深度瘦身与低饱和莫兰迪视觉（2026-11-29）',
   '- **子区实况为唯一真值 + 突发覆写**：取消大区与当前子区两张皮，当前大区与 `<weather_current>` 直接同步当前所在子区；若突发强天象/灾厄与基础天色冲突，强制覆写当前天色并标注「突发覆写 · 原预报」，详卡并入本大区各子区极简实况且支持点选子区联动未来三日与四时段预报。',
   '- **五处气象与地理逻辑自洽修复**：极北白夜全面禁用「星夜/夜空」文案并屏蔽纯夜天象；雨雪/浓雾展示湿度至少托底「微润」；结界内改以「恒温常润（庇护生效中）」为主条并将城外雪暴退为灰色副注；全大陆魔力涨/落潮期间避让局部魔力异象；移除帝都残余宽泛别名、对齐「地动」跨风语草原设定并修正「祝圣恩典日」举例锁死。',
@@ -11652,7 +11681,6 @@ function createMapUiController(host, options) {
     toolbar: null,
     settingsPop: null,
     modulesPop: null,
-    sovereignBanner: null,
     astroBar: null,
     detailCard: null,
     codexModal: null,
@@ -11679,16 +11707,19 @@ function createMapUiController(host, options) {
     subRegWidth: 340,
     subRegHeight: 420,
     hudEditMode: false,
-    hudToolbarShow: { codex: true, memo: true, settings: true, subregions: true },
-    hudPos: { toolbar: null, astro: null, sovereign: null, codex: null, memo: null, subreg: null, modules: null },
+    toolbarCollapsed: true,
+    hudPos: { toolbar: null, astro: null, detail: null, subreg: null, settings: null, modules: null, codex: null, memo: null },
     codexOpen: false,
     codexBrowseAll: false,
-    codexFilterStatus: 'all', // 'all' | 'here' | 'unlocked'
+    codexFilterStatus: 'all', // 'all' | 'here' | 'unlocked' | 'chased' | 'blacklisted' | 'muted'
     codexFilterTier: 'all',
     codexSearch: '',
     codexSelectedName: '',
     codexRadarExpanded: false,
     codexTheme: 'journal', // 'journal' | 'parchment' | 'archive' | 'minimal'
+    codexStyleMenuOpen: false,
+    codexTierMenuOpen: false,
+    codexPrefMenuOpen: false,
     codexDevOpen: false,
     codexCovenantOpen: false,
     _covChecks: [false, false, false, false],
@@ -11696,10 +11727,10 @@ function createMapUiController(host, options) {
     modMapView: true,
     modTextFloat: true,
     modCodexEntry: true,
-    modMemoBook: true,
+    modMemoBook: false,
+    memoExplicit: false,
     modMemoAutoCollect: false,
-    modSovereignBanner: true,
-    sovereignExpanded: false,
+    textFloatFontSize: 15,
     realismMode: 'atmosphere', // 'atmosphere' | 'realism' (beta)
     weatherBracket: DEFAULT_WEATHER_BRACKET,
     bracketDraft: DEFAULT_WEATHER_BRACKET,
@@ -11800,9 +11831,18 @@ function createMapUiController(host, options) {
       if (typeof o.modMapView === 'boolean') UI.modMapView = o.modMapView;
       if (typeof o.modTextFloat === 'boolean') UI.modTextFloat = o.modTextFloat;
       if (typeof o.modCodexEntry === 'boolean') UI.modCodexEntry = o.modCodexEntry;
-      if (typeof o.modMemoBook === 'boolean') UI.modMemoBook = o.modMemoBook;
+      if ((o.prefsVer && String(o.prefsVer) >= '1.5.3') || o.memoExplicit === true) {
+        if (typeof o.modMemoBook === 'boolean') UI.modMemoBook = o.modMemoBook;
+        UI.memoExplicit = Boolean(o.memoExplicit);
+      } else {
+        UI.modMemoBook = false;
+        UI.memoExplicit = false;
+      }
       if (typeof o.modMemoAutoCollect === 'boolean') UI.modMemoAutoCollect = o.modMemoAutoCollect;
-      if (typeof o.modSovereignBanner === 'boolean') UI.modSovereignBanner = o.modSovereignBanner;
+      if (typeof o.toolbarCollapsed === 'boolean') UI.toolbarCollapsed = o.toolbarCollapsed;
+      if (typeof o.textFloatFontSize === 'number' && isFinite(o.textFloatFontSize)) {
+        UI.textFloatFontSize = Math.max(12, Math.min(22, Math.round(o.textFloatFontSize)));
+      }
       if (o.realismMode === 'realism' || o.realismMode === 'atmosphere') UI.realismMode = o.realismMode;
       if (typeof o.weatherBracket === 'string' && o.weatherBracket.trim()) {
         UI.weatherBracket = parseBracketPair(o.weatherBracket).raw;
@@ -11818,22 +11858,14 @@ function createMapUiController(host, options) {
       if (typeof o.subRegWidth === 'number' && isFinite(o.subRegWidth)) UI.subRegWidth = Math.max(240, Math.min(640, Math.round(o.subRegWidth)));
       if (typeof o.subRegHeight === 'number' && isFinite(o.subRegHeight)) UI.subRegHeight = Math.max(220, Math.min(780, Math.round(o.subRegHeight)));
       else if (typeof o.subRegMaxHeightPct === 'number' && isFinite(o.subRegMaxHeightPct)) UI.subRegHeight = Math.max(220, Math.min(780, Math.round(o.subRegMaxHeightPct * 6)));
-      if (o.hudToolbarShow && typeof o.hudToolbarShow === 'object') {
-        UI.hudToolbarShow = {
-          codex: o.hudToolbarShow.codex !== false,
-          memo: o.hudToolbarShow.memo !== false,
-          settings: o.hudToolbarShow.settings !== false,
-          subregions: o.hudToolbarShow.subregions !== false
-        };
-      }
       if (o.hudPos && typeof o.hudPos === 'object') {
-        ['toolbar', 'astro', 'sovereign', 'codex', 'memo', 'subreg', 'modules'].forEach(k => {
+        ['toolbar', 'astro', 'detail', 'subreg', 'settings', 'modules', 'codex', 'memo'].forEach(k => {
           const p = o.hudPos[k];
           if (p && typeof p === 'object') {
             UI.hudPos[k] = {
               leftPct: isFinite(Number(p.leftPct)) ? Math.max(0, Math.min(92, Number(p.leftPct))) : null,
               topPct: isFinite(Number(p.topPct)) ? Math.max(0, Math.min(92, Number(p.topPct))) : null,
-              scale: isFinite(Number(p.scale)) ? Math.max(0.7, Math.min(1.35, Number(p.scale))) : 1
+              scale: isFinite(Number(p.scale)) ? Math.max(0.7, Math.min(1.45, Number(p.scale))) : 1
             };
           }
         });
@@ -11844,6 +11876,7 @@ function createMapUiController(host, options) {
   function savePrefs() {
     try {
       (host.localStorage || localStorage).setItem(PREFS_KEY, JSON.stringify({
+        prefsVer: '1.5.3',
         iconMode: UI.iconMode,
         fxLevel: UI.fxLevel,
         showVeil: UI.fxLevel !== 'off',
@@ -11867,14 +11900,15 @@ function createMapUiController(host, options) {
         modTextFloat: UI.modTextFloat,
         modCodexEntry: UI.modCodexEntry,
         modMemoBook: UI.modMemoBook,
+        memoExplicit: UI.memoExplicit,
         modMemoAutoCollect: UI.modMemoAutoCollect,
-        modSovereignBanner: UI.modSovereignBanner,
+        toolbarCollapsed: UI.toolbarCollapsed,
+        textFloatFontSize: UI.textFloatFontSize,
         realismMode: UI.realismMode,
         weatherBracket: UI.weatherBracket,
         memoWidthPct: UI.memoWidthPct,
         memoHeightPct: UI.memoHeightPct,
         covenantSigned: UI.covenantSigned,
-        hudToolbarShow: UI.hudToolbarShow,
         hudPos: UI.hudPos
       }));
     } catch (e) { /* ignore */ }
@@ -12153,7 +12187,7 @@ function createMapUiController(host, options) {
     return null;
   }
 
-  const STYLE_VER = '1.5.2';
+  const STYLE_VER = '1.5.3';
 
   function ensureStyles(doc) {
     if (!doc) return;
@@ -12192,19 +12226,55 @@ function createMapUiController(host, options) {
         touch-action: none !important;
         user-select: none !important;
         -webkit-user-select: none !important;
+        overflow: visible !important;
       }
       .aw-hud-editable > *, .aw-hud-editable * { pointer-events: none !important; }
+      .aw-hud-editable > .aw-hud-scale-handle,
+      .aw-hud-editable .aw-hud-scale-handle {
+        pointer-events: auto !important;
+        cursor: nwse-resize !important;
+      }
       .aw-hud-editable:active { cursor: grabbing !important; }
+      .aw-hud-slot-tag {
+        position: absolute; left: 0; top: -18px; z-index: 25;
+        padding: 1px 6px; border-radius: 4px; font-size: 9.5px; font-weight: 700; line-height: 1.3;
+        background: rgba(34, 26, 18, 0.86); color: #fde68a;
+        border: 1px solid rgba(217, 155, 48, 0.65);
+        white-space: nowrap; pointer-events: none !important;
+      }
+      .aw-hud-scale-handle {
+        position: absolute; right: -7px; bottom: -7px; z-index: 26;
+        width: 22px; height: 22px; border-radius: 6px;
+        display: inline-flex; align-items: center; justify-content: center;
+        font-size: 11px; font-weight: 800; line-height: 1;
+        background: rgba(34, 26, 18, 0.92); color: #fde68a;
+        border: 1.5px solid rgba(217, 155, 48, 0.92);
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.36);
+        touch-action: none !important; user-select: none !important;
+      }
+      .aw-hud-scale-handle:hover { filter: brightness(1.15); transform: scale(1.06); }
+      #__aw_subreg_pop__.aw-hud-editable { left: 12px; top: 52px; right: auto; max-height: min(260px, 46%); }
+      #__aw_detail_card__.aw-hud-editable { max-height: min(270px, 48%); }
+      #__aw_settings_pop__.aw-hud-editable { right: 12px; bottom: 12px; top: auto; max-height: min(220px, 42%); }
+      .aw-hud-editing-map .openseadragon-overlay-wrapper,
+      .aw-hud-editing-map .openseadragon-overlay-wrapper *,
+      .aw-hud-editing-map [data-marker-id],
+      .aw-hud-editing-anchor .map-marker:not([id^="__aw_"]),
+      .aw-hud-editing-anchor [data-marker-id]:not([id^="__aw_"]) {
+        visibility: hidden !important;
+        opacity: 0 !important;
+        pointer-events: none !important;
+      }
       #__aw_hud_edit_bar__ {
-        position: absolute; top: 54px; left: 50%; transform: translateX(-50%); z-index: 8960;
-        max-width: min(460px, calc(100% - 20px));
-        display: none; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: 10px;
-        border: 1.5px solid rgba(217, 155, 48, 0.78);
+        position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 8960;
+        max-width: min(420px, calc(100% - 20px));
+        display: none; align-items: center; gap: 10px; padding: 6px 12px; border-radius: 999px;
+        border: 1.5px solid rgba(217, 155, 48, 0.82);
         background: color-mix(in srgb, var(--theme-card-bg, rgba(248, 241, 226, 0.98)) 98%, transparent);
         color: var(--theme-text-primary, #2b2015);
-        font: 11px/1.45 "Noto Sans SC", "Microsoft YaHei", sans-serif;
-        box-shadow: 0 10px 28px rgba(0,0,0,0.34);
-        pointer-events: auto;
+        font: 11px/1.4 "Noto Sans SC", "Microsoft YaHei", sans-serif;
+        box-shadow: 0 8px 24px rgba(0,0,0,0.30);
+        pointer-events: auto; white-space: nowrap;
       }
       #__aw_subreg_pop__ {
         position: absolute; top: 44px; right: 10px; z-index: 8932;
@@ -12409,6 +12479,12 @@ function createMapUiController(host, options) {
         background: color-mix(in srgb, #065f46 22%, var(--theme-card-bg, rgba(247, 239, 222, 0.95)));
         border-color: rgba(16, 185, 129, 0.55);
         color: var(--theme-text-primary, #064e3b);
+      }
+      .aw-global-banner--sovereign {
+        flex-wrap: nowrap; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        background: color-mix(in srgb, #92400e 16%, var(--theme-card-bg, rgba(247, 239, 222, 0.96)));
+        border-color: rgba(180, 130, 56, 0.62);
+        color: var(--theme-text-primary, #5c3a16);
       }
       .aw-astro-card {
         width: 100%;
@@ -12737,6 +12813,47 @@ function createMapUiController(host, options) {
       .aw-lore-txt { white-space: pre-wrap; }
       .aw-lore-para { white-space: pre-wrap; line-height: 1.7; font-size: 11.5px; margin-top: 6px; }
       .aw-codex-themes { display: inline-flex; align-items: center; gap: 3px; flex-wrap: wrap; }
+      .aw-codex-pop-wrap { position: relative; display: inline-flex; align-items: center; }
+      .aw-codex-pop-menu {
+        position: absolute; top: calc(100% + 5px); right: 0; z-index: 30;
+        display: flex; align-items: center; gap: 4px; padding: 5px 7px; border-radius: 8px;
+        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 55%, transparent);
+        background: var(--theme-card-bg, rgba(248, 241, 226, 0.99));
+        box-shadow: 0 8px 22px rgba(0,0,0,0.28); white-space: nowrap;
+      }
+      .aw-codex-subdrawer {
+        width: 100%; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px;
+        margin-top: 3px; padding-top: 5px;
+        border-top: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 32%, transparent);
+      }
+      .aw-cx-cnt {
+        margin-left: 2px; font-size: 9px; opacity: 0.78; font-weight: 600;
+      }
+      .aw-weight-seg {
+        display: inline-flex; align-items: center; border-radius: 999px; overflow: hidden;
+        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 50%, transparent);
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.10)) 72%, transparent);
+      }
+      .aw-seg-btn {
+        border: none; background: transparent; cursor: pointer; font: inherit;
+        padding: 2px 7px; font-size: 10px; line-height: 1.35;
+        color: var(--theme-text-secondary, #5c4935); white-space: nowrap;
+      }
+      .aw-seg-btn:hover { background: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 10%, transparent); }
+      .aw-seg-btn--on {
+        background: var(--theme-primary-bg, #8b3a2b);
+        color: var(--theme-primary-text, #fffaf0);
+        font-weight: 700;
+      }
+      .aw-seg-btn--mute-on {
+        background: color-mix(in srgb, #64748b 82%, #334155);
+        color: #f8fafc;
+        font-weight: 700;
+      }
+      .aw-seg-div {
+        width: 1px; height: 12px; flex-shrink: 0;
+        background: color-mix(in srgb, var(--theme-card-border, #8b7355) 42%, transparent);
+      }
       .aw-codex-reader--parchment {
         font-family: "Noto Serif SC", "Songti SC", serif;
         background: color-mix(in srgb, var(--theme-surface-muted, rgba(190,155,100,0.12)) 55%, transparent);
@@ -12786,25 +12903,24 @@ function createMapUiController(host, options) {
         padding: 7px 9px; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 32%, transparent);
         background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.10)) 70%, transparent);
       }
-      @media (max-width: 640px) {
-        #__aw_toolbar__ { top: 8px; right: 8px; gap: 4px; max-width: calc(100% - 56px); }
+      @media (max-width: 720px) {
+        #__aw_toolbar__ { top: 8px; right: 8px; gap: 4px; max-width: calc(100% - 20px); }
         #__aw_toolbar__ .aw-btn { padding: 3px 8px; font-size: 10.5px; }
         #__aw_toolbar__ .aw-btn--mini { padding: 3px 7px; font-size: 10px; }
         #__aw_astro_bar__ { max-width: calc(100% - 20px); }
-        #__aw_detail_card__ { top: 48px; right: 8px; }
-        #__aw_sovereign_banner__ { top: 48px; left: 8px; max-width: calc(100% - 16px); padding: 4px 8px; font-size: 10.5px; }
+        #__aw_detail_card__ { top: 46px; right: 8px; }
+        #__aw_hud_edit_bar__ { font-size: 10px; padding: 5px 9px; gap: 6px; }
         .aw-codex-body { grid-template-columns: 1fr; grid-template-rows: 46% 54%; }
         .aw-codex-list { border-right: none; border-bottom: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent); }
         .aw-dev-wrap { grid-template-columns: 1fr; grid-template-rows: 56% 44%; }
         .aw-dev-form { border-right: none; border-bottom: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent); }
       }
-      @keyframes awCrownShimmer {
-        0%, 100% { box-shadow: 0 2px 14px rgba(180, 130, 45, 0.28), inset 0 1px 0 rgba(255, 240, 195, 0.45); }
-        50% { box-shadow: 0 3px 20px rgba(217, 155, 48, 0.46), inset 0 1px 0 rgba(255, 245, 210, 0.65); }
-      }
       .aw-btn--master {
         padding: 4px 8px; min-width: 28px; justify-content: center;
-        font-size: 12px; opacity: 0.90;
+        font-size: 10.5px; opacity: 0.92;
+      }
+      .aw-btn--fold {
+        padding: 4px 9px; font-size: 10.5px; font-weight: 600;
       }
       #__aw_modules_pop__ {
         position: absolute; top: 44px; right: 10px; z-index: 8940;
@@ -12914,47 +13030,6 @@ function createMapUiController(host, options) {
         border-color: var(--theme-primary-bg, #8b3a2b);
       }
       .aw-set-row--subtle { opacity: 0.84; }
-      #__aw_sovereign_banner__ {
-        position: absolute; top: 10px; left: 10px; z-index: 8915;
-        max-width: min(500px, calc(100% - 250px));
-        display: flex; flex-direction: column; align-items: stretch; gap: 4px;
-        padding: 4px 10px; border-radius: 12px;
-        border: 1px solid rgba(202, 150, 56, 0.72);
-        background: linear-gradient(135deg, rgba(36, 26, 16, 0.90), rgba(62, 42, 20, 0.88));
-        color: #fef3c7;
-        font: 11px/1.35 "Noto Serif SC", "Songti SC", Georgia, serif;
-        pointer-events: auto;
-        animation: awCrownShimmer 3.6s ease-in-out infinite;
-      }
-      .aw-sov-row {
-        display: flex; align-items: center; gap: 5px; flex-wrap: wrap;
-      }
-      .aw-sov-title { font-weight: 800; letter-spacing: 0.5px; color: #fde68a; white-space: nowrap; }
-      .aw-sov-pill {
-        padding: 1px 7px; border-radius: 999px; font-size: 10px; max-width: 190px;
-        overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-        background: rgba(251, 191, 36, 0.16);
-        border: 1px solid rgba(251, 191, 36, 0.42);
-        color: #fef3c7;
-      }
-      .aw-sov-btn {
-        padding: 1px 6px; border-radius: 999px; font-size: 9.5px; cursor: pointer; font-family: inherit;
-        background: rgba(251, 191, 36, 0.14); border: 1px solid rgba(251, 191, 36, 0.40);
-        color: #fde68a; line-height: 1.3;
-      }
-      .aw-sov-btn:hover { background: rgba(251, 191, 36, 0.28); }
-      .aw-sov-detail {
-        max-height: min(36vh, 210px); overflow-y: auto; overscroll-behavior: contain;
-        padding-top: 5px; margin-top: 1px;
-        border-top: 1px dashed rgba(251, 191, 36, 0.32);
-        font-size: 10.5px; line-height: 1.5; color: #fef3c7; white-space: pre-wrap;
-      }
-      .aw-sov-night {
-        padding: 1px 7px; border-radius: 999px; font-size: 10px;
-        background: rgba(99, 102, 241, 0.25);
-        border: 1px solid rgba(165, 180, 252, 0.50);
-        color: #e0e7ff;
-      }
       .aw-codex-img-wrap {
         margin-top: 8px; border-radius: 9px; overflow: hidden; position: relative;
         border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 45%, transparent);
@@ -13054,16 +13129,29 @@ function createMapUiController(host, options) {
   function applyForecastMarkerFade() {
     const scope = UI.canvas || UI.overlayHost;
     if (!scope) return;
-    const hide = UI.modMapView && UI.forecastMode;
-    const targetOp = Math.max(0, Math.min(1, UI.markerOpacity / 100));
-    const lockClicks = hide && targetOp <= 0.45;
-    const hardHide = hide && targetOp === 0;
+    const editHide = Boolean(UI.hudEditMode);
+    const forecastHide = UI.modMapView && UI.forecastMode;
+    const hide = editHide || forecastHide;
+    const targetOp = editHide ? 0 : Math.max(0, Math.min(1, UI.markerOpacity / 100));
+    const lockClicks = editHide || (forecastHide && targetOp <= 0.45);
+    const hardHide = editHide || (forecastHide && targetOp === 0);
 
     if (UI.canvas && UI.canvas.classList) {
+      if (editHide) UI.canvas.classList.add('aw-hud-editing-map');
+      else UI.canvas.classList.remove('aw-hud-editing-map');
       if (lockClicks) UI.canvas.classList.add('aw-markers-locked');
       else UI.canvas.classList.remove('aw-markers-locked');
       if (hardHide) UI.canvas.classList.add('aw-markers-hidden');
       else UI.canvas.classList.remove('aw-markers-hidden');
+    }
+    const anchor = UI.canvas && UI.canvas.parentElement;
+    if (anchor && anchor.classList) {
+      if (editHide) anchor.classList.add('aw-hud-editing-anchor');
+      else anchor.classList.remove('aw-hud-editing-anchor');
+    }
+    if (UI.doc && UI.doc.body && UI.doc.body.classList) {
+      if (editHide) UI.doc.body.classList.add('aw-hud-editing-body');
+      else UI.doc.body.classList.remove('aw-hud-editing-body');
     }
     if (UI.overlayHost && UI.overlayHost.style) {
       UI.overlayHost.style.pointerEvents = lockClicks ? 'none' : '';
@@ -13071,7 +13159,7 @@ function createMapUiController(host, options) {
 
     let els = [];
     try { els = Array.from(scope.querySelectorAll('.openseadragon-overlay-wrapper')); } catch (e) { return; }
-    const fadeKey = `${hide ? '1' : '0'}|${targetOp}|${els.length}`;
+    const fadeKey = `${hide ? '1' : '0'}|${editHide ? '1' : '0'}|${targetOp}|${els.length}`;
     if (scope._awLastFadeKey === fadeKey) return;
     scope._awLastFadeKey = fadeKey;
     for (const el of els) {
@@ -13274,18 +13362,7 @@ function createMapUiController(host, options) {
       UI.modulesPop = mp;
     }
 
-    if (!UI.sovereignBanner || UI.sovereignBanner.parentElement !== anchor) {
-      const sb = doc.createElement('div');
-      sb.id = '__aw_sovereign_banner__';
-      sb.style.display = 'none';
-      ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick', 'click'].forEach(t =>
-        sb.addEventListener(t, ev => ev.stopPropagation(), false)
-      );
-      anchor.appendChild(sb);
-      UI.sovereignBanner = sb;
-    }
-
-    // 4. Bottom-left Astaria Celestial Bar
+    // 4. Bottom-left Astaria Celestial & Resonance Bar
     if (!UI.astroBar || UI.astroBar.parentElement !== anchor) {
       const ab = doc.createElement('div');
       ab.id = '__aw_astro_bar__';
@@ -13351,84 +13428,16 @@ function createMapUiController(host, options) {
   function shortSovText(raw, maxLen) {
     const s = String(raw || '').trim();
     if (!s) return '';
-    const first = s.split(/[\r\n。！？；]|(?:\s+\d+\.\s)/)[0].trim() || s;
+    const first = s.split(/[\r\n。！？；（(]|(?:\s+\d+\.\s)/)[0].trim() || s;
     if (first.length <= maxLen) return first;
     return first.slice(0, Math.max(4, maxLen - 1)) + '…';
   }
 
-  function renderSovereignBanner() {
-    const sb = UI.sovereignBanner;
-    const snap = UI.snapshot;
-    if (!sb) return;
-    const asc = snap && snap.ascension;
-    if (!UI.modMapView || !UI.modSovereignBanner || !asc || !asc.active) {
-      sb.style.display = 'none';
-      return;
-    }
-    const lawsFull = asc.laws && asc.laws.length ? asc.laws.join(' · ') : '';
-    const lawsShort = asc.laws && asc.laws.length ? shortSovText(asc.laws.slice(0, 3).join(' · '), 20) : '';
-    const titleShort = shortSovText(asc.divineTitle, 16);
-    const kingShort = shortSovText(asc.kingdomName, 14);
-    const hasLongDetail = Boolean(
-      (asc.divineTitle && asc.divineTitle !== titleShort) ||
-      (lawsFull && lawsFull !== lawsShort) ||
-      (asc.kingdomName && asc.kingdomName !== kingShort)
-    );
-    const nightConcurrent = Boolean(snap && snap.eternalNight);
-    const key = `${asc.tierLabel}|${asc.divineTitle}|${lawsFull}|${asc.kingdomName}|${nightConcurrent}|${UI.sovereignExpanded}`;
-    sb.style.display = 'flex';
-    if (sb._awKey === key) return;
-    sb._awKey = key;
-
-    let html = '<div class="aw-sov-row">';
-    html += `<span class="aw-sov-title">✦ 尊位冠冕 · ${esc(asc.tierLabel)}共鸣</span>`;
-    if (titleShort) html += `<span class="aw-sov-pill">神位·${esc(titleShort)}</span>`;
-    if (lawsShort) html += `<span class="aw-sov-pill">法则·${esc(lawsShort)}</span>`;
-    if (kingShort) html += `<span class="aw-sov-pill">神国·${esc(kingShort)}</span>`;
-    if (nightConcurrent) html += `<span class="aw-sov-night">☾ 永夜并发</span>`;
-    if (hasLongDetail) {
-      html += `<button type="button" class="aw-sov-btn" data-aw-sov-tog="1">${UI.sovereignExpanded ? '收起 ▾' : '详情 ▸'}</button>`;
-    }
-    html += '<button type="button" class="aw-sov-btn" data-aw-sov-hide="1" title="关闭尊位冠冕横幅（可在前端模块总控重新开启）">×</button>';
-    html += '</div>';
-
-    if (UI.sovereignExpanded && hasLongDetail) {
-      const detLines = [];
-      if (asc.divineTitle) detLines.push(`神位：${asc.divineTitle}`);
-      if (lawsFull) detLines.push(`法则：${lawsFull}`);
-      if (asc.kingdomName) detLines.push(`神国：${asc.kingdomName}`);
-      html += `<div class="aw-sov-detail">${esc(detLines.join('\n'))}</div>`;
-    }
-
-    sb.innerHTML = html;
-    const togBtn = sb.querySelector ? sb.querySelector('[data-aw-sov-tog]') : null;
-    if (togBtn) {
-      togBtn.onclick = ev => {
-        if (ev && ev.stopPropagation) ev.stopPropagation();
-        UI.sovereignExpanded = !UI.sovereignExpanded;
-        renderSovereignBanner();
-      };
-    }
-    const hideBtn = sb.querySelector ? sb.querySelector('[data-aw-sov-hide]') : null;
-    if (hideBtn) {
-      hideBtn.onclick = ev => {
-        if (ev && ev.stopPropagation) ev.stopPropagation();
-        UI.modSovereignBanner = false;
-        savePrefs();
-        renderSovereignBanner();
-        renderModulesPop(true);
-      };
-    }
-    sb.onclick = ev => {
-      ev.stopPropagation();
-      if (snap && snap.location && UI.modMapView) {
-        UI.forecastMode = true;
-        UI.settingsOpen = false;
-        UI.modulesOpen = false;
-        UI.selectedRegionId = snap.location.regionId;
-        renderAll();
-      }
-    };
+  function hudEditDecorHtml(slotKey, label) {
+    if (!UI.hudEditMode) return '';
+    const sc = (UI.hudPos && UI.hudPos[slotKey] && isFinite(Number(UI.hudPos[slotKey].scale))) ? Number(UI.hudPos[slotKey].scale) : 1;
+    return `<span class="aw-hud-slot-tag" data-aw-hud-tag="${esc(slotKey)}">${esc(label)} · ${Math.round(sc * 100)}%</span>` +
+      `<div class="aw-hud-scale-handle" data-aw-hud-scale-grip="${esc(slotKey)}" title="按住拖拉缩放 (70%~145%)">↘</div>`;
   }
 
   function getChangelogStorage() {
@@ -13637,8 +13646,8 @@ function createMapUiController(host, options) {
     const defaultRepo = String(opts.defaultCdnRepo || DEFAULT_GH_REPO);
     const cdnCfg = typeof opts.getCdnConfig === 'function'
       ? opts.getCdnConfig()
-      : { enabled: false, repo: defaultRepo, targetVersion: opts.scriptVersion || '1.5.0', activeVersion: opts.scriptVersion || '1.5.0' };
-    const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || '1.5.0');
+      : { enabled: false, repo: defaultRepo, targetVersion: opts.scriptVersion || '1.5.3', activeVersion: opts.scriptVersion || '1.5.3' };
+    const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || '1.5.3');
     const rMode = typeof opts.getRealismMode === 'function' ? (opts.getRealismMode() || UI.realismMode) : UI.realismMode;
     const bRaw = typeof opts.getWeatherBracket === 'function' ? (opts.getWeatherBracket() || UI.weatherBracket) : UI.weatherBracket;
     const bPair = parseBracketPair(bRaw);
@@ -13648,77 +13657,44 @@ function createMapUiController(host, options) {
     const tStats = typeof opts.getTokenStats === 'function'
       ? opts.getTokenStats(rMode, bPair.raw, cBrief, srBrief)
       : getRealismTokenStats(UI.snapshot, { realismMode: rMode, bracketPair: bPair.raw, continentBrief: cBrief, subRegionBrief: srBrief });
-    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.modCodexEntry}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${UI.modSovereignBanner}|${UI.hudEditMode}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}`;
+    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modCodexEntry}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${UI.hudEditMode}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}`;
     if (!forceRebuild && mp._awKey === key) return;
     mp._awKey = key;
 
     const rows = [
-      ['map', '地图天象视图', '气象气泡、气候渲染、星穹条与预报模式', UI.modMapView],
-      ['text', '正文天象浮窗', 'AI 正文专有天象词条高亮与随文解释卡', UI.modTextFloat],
-      ['codex', '图鉴 Wiki 入口', '天象百科图鉴与天象创作台入口', UI.modCodexEntry],
-      ['memo', '天象手札本', '旅途天象备忘录书卷（关闭仅隐藏入口，已写内容保留）', UI.modMemoBook],
-      ['memoAuto', '手札自动收录', '默认关闭：关闭时新天象仅点亮左下紫色图标，不强行建页', UI.modMemoAutoCollect],
-      ['sovereign', '尊位冠冕横幅', '高阶主角登神长阶顶部横幅（可折叠长描述，关闭即隐）', UI.modSovereignBanner]
+      ['map', '地图天象预报', '大区气象、子区实况、星穹共鸣与三日预报', UI.modMapView],
+      ['text', '正文天象浮窗', '正文专有天象词条高亮与随文解释浮窗', UI.modTextFloat],
+      ['codex', '图鉴百科', '阿斯塔利亚天象图鉴与天象创作台', UI.modCodexEntry],
+      ['memo', '手账本', '默认关闭；开启后从酒馆魔棒菜单打开（已写内容永久保留）', UI.modMemoBook]
     ];
 
-    let html = `<div class="aw-card-head"><span style="font-weight:800;font-size:12px">⚙ 前端模块总控 <span class="aw-tag-pill">运行 v${esc(curVer)}</span></span><button type="button" class="aw-close-btn" data-aw-mod-close="1">✕</button></div>`;
+    let html = `<div class="aw-card-head"><span style="font-weight:800;font-size:12px">前端模块总控 <span class="aw-tag-pill">运行 v${esc(curVer)}</span></span><button type="button" class="aw-close-btn" data-aw-mod-close="1">×</button></div>`;
     rows.forEach(([id, title, desc, on]) => {
+      const fsCtrlHtml = id === 'text'
+        ? `<div style="display:flex;align-items:center;gap:5px;margin-top:4px;font-size:10px;color:var(--theme-text-secondary,#5c4935)">
+            <span>浮窗字号</span>
+            <button type="button" class="aw-mini-step" data-aw-float-fs="-1" title="减小浮窗字号">-</button>
+            <button type="button" class="aw-chip" data-aw-float-fs-reset="1" title="点击恢复默认 15px" style="padding:1px 6px">${UI.textFloatFontSize}px</button>
+            <button type="button" class="aw-mini-step" data-aw-float-fs="+1" title="增大浮窗字号">+</button>
+          </div>`
+        : '';
       html += `<div class="aw-mod-row">
-        <div class="aw-mod-info"><span class="aw-mod-name">${esc(title)}</span><span class="aw-mod-desc">${esc(desc)}</span></div>
+        <div class="aw-mod-info"><span class="aw-mod-name">${esc(title)}</span><span class="aw-mod-desc">${esc(desc)}</span>${fsCtrlHtml}</div>
         <button type="button" class="aw-mod-toggle ${on ? 'aw-mod-toggle--on' : ''}" data-aw-mod="${id}">${on ? '已开启' : '已关闭'}</button>
       </div>`;
     });
 
     html += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:4px">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-        <span class="aw-mod-name">防看腻：预报隐藏已收录天象</span>
-        <button type="button" class="aw-mod-toggle ${poolPolicy.hideSeenOnMap ? 'aw-mod-toggle--on' : ''}" data-aw-hideseen="1">${poolPolicy.hideSeenOnMap ? '已开启' : '已关闭'}</button>
-      </div>
       <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
-        <span class="aw-mod-name">已收录自动避让 <span class="aw-tag-pill">保留图鉴</span></span>
+        <span class="aw-mod-name">界面布局编辑</span>
         <span style="display:inline-flex;gap:4px;flex-wrap:wrap">
-          <button type="button" class="aw-chip ${poolPolicy.unlockedMode === 'normal' ? 'aw-chip--on' : ''}" data-aw-unlmode="normal">正常</button>
-          <button type="button" class="aw-chip ${poolPolicy.unlockedMode === 'downweight' ? 'aw-chip--on' : ''}" data-aw-unlmode="downweight">自动降权4%</button>
-          <button type="button" class="aw-chip ${poolPolicy.unlockedMode === 'mute' ? 'aw-chip--on' : ''}" data-aw-unlmode="mute">暂退随机池</button>
-        </span>
-      </div>
-      <details class="aw-mod-details">
-        <summary>展开防看腻与随机池调度说明</summary>
-        <div>开启「预报隐藏已收录」后，地图大区气泡不重复展示图鉴已收集的非灾厄天象（全大陆星穹如魔力涨/落潮移至左下横幅）；设「自动降权」或「暂退随机池」可让你在图鉴完整保留条目，同时大幅或彻底避开已见过的天象（图鉴单条可手动例外加权）。</div>
-      </details>
-    </div>`;
-
-    html += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:4px">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
-        <span class="aw-mod-name">天象交互演算强度 <span class="aw-tag-pill">含测试版</span></span>
-        <span style="display:inline-flex;gap:4px">
-          <button type="button" class="aw-chip ${rMode !== 'realism' ? 'aw-chip--on' : ''}" data-aw-realism="atmosphere">氛围感渲染</button>
-          <button type="button" class="aw-chip ${rMode === 'realism' ? 'aw-chip--on' : ''}" data-aw-realism="realism">最真实演算(测试版)</button>
-        </span>
-      </div>
-      <details class="aw-mod-details">
-        <summary>展开规则说明与 Token 上传透明公示</summary>
-        <div>
-          <div>${rMode === 'realism'
-            ? '已切换【最真实演算 · 测试版】：下雨触电、冰雹扣血、狂风暴雨生死风险与刮来意外探索机遇等极端交互将真实影响剧情与战斗（试行机制，稳定度观察中）。'
-            : '默认【氛围感渲染】：天象仅作生态氛围与非战斗互动，严禁AI借天象改战斗数值或制造绝境；需要强生存交互可点上方体验测试版。'}</div>
-          <div style="margin-top:3px;color:var(--theme-primary-bg, #92400e)">📊 Token 上传透明公示：氛围感规则 ${tStats.atmosChars} 字（约 ${tStats.atmosTokens} Tokens）｜最真实演算规则 ${tStats.realismChars} 字（约 ${tStats.realismTokens} Tokens，仅净增 +${tStats.deltaChars} 字 / 约 +${tStats.deltaTokens} Tokens）${tStats.totalTokens ? ` · 当前本轮注入 AI 实算 ${tStats.totalChars} 字 / 约 ${tStats.totalTokens} Tokens` : ''}</div>
-        </div>
-      </details>
-    </div>`;
-
-    html += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:4px">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
-        <span class="aw-mod-name">界面布局编辑与快捷直达</span>
-        <span style="display:inline-flex;gap:4px;flex-wrap:wrap">
-          <button type="button" class="aw-chip ${UI.hudEditMode ? 'aw-chip--on' : ''}" data-aw-hud-edit="1">${UI.hudEditMode ? '完成布局编辑' : '自定义拖动/缩放'}</button>
-          <button type="button" class="aw-chip" data-aw-hud-reset="1">重置布局</button>
+          <button type="button" class="aw-chip ${UI.hudEditMode ? 'aw-chip--on' : ''}" data-aw-hud-edit="1">${UI.hudEditMode ? '完成编辑' : '自定义布局'}</button>
+          <button type="button" class="aw-chip" data-aw-hud-reset="1">重置</button>
         </span>
       </div>
       <div style="display:flex;gap:4px;flex-wrap:wrap">
-        ${UI.modCodexEntry ? '<button type="button" class="aw-chip" data-aw-quick="codex">打开图鉴</button>' : ''}
-        ${UI.modMemoBook && typeof opts.onOpenMemoBook === 'function' ? '<button type="button" class="aw-chip" data-aw-quick="memo">打开手札</button>' : ''}
-        ${UI.modMapView ? '<button type="button" class="aw-chip" data-aw-quick="subreg">子区竖版预报</button>' : ''}
+        ${UI.modCodexEntry ? '<button type="button" class="aw-chip" data-aw-quick="codex">图鉴百科</button>' : ''}
+        ${UI.modMapView ? '<button type="button" class="aw-chip" data-aw-quick="subreg">子区预报</button>' : ''}
         ${UI.modMapView && UI.forecastMode ? '<button type="button" class="aw-chip" data-aw-quick="settings">视图调节</button>' : ''}
       </div>
     </div>`;
@@ -13732,10 +13708,6 @@ function createMapUiController(host, options) {
         <span class="aw-mod-name">附带全大陆14区简况</span>
         <button type="button" class="aw-mod-toggle ${cBrief ? 'aw-mod-toggle--on' : ''}" data-aw-cbrief="1">${cBrief ? '已开启' : '已关闭'}</button>
       </div>
-      <details class="aw-mod-details">
-        <summary>展开简况省流说明</summary>
-        <div>「本大区子区实况」上传当前大区下各子区的局部天象；「全大陆14区简况」默认关闭以大幅节省日常 Token，需要跨区传讯或远望时再按需开启。</div>
-      </details>
     </div>`;
 
     const bracketPresets = [
@@ -13745,46 +13717,67 @@ function createMapUiController(host, options) {
       ['[]', '[]'],
       ['《》', '《》']
     ];
+    const wDisp = UI.memoWidthPct > 0 ? `${UI.memoWidthPct}%` : '默认';
+    const hDisp = UI.memoHeightPct > 0 ? `${UI.memoHeightPct}%` : '默认';
     html += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:4px">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
-        <span class="aw-mod-name">正文天象识别框 <span class="aw-tag-pill">兼容对白协议</span></span>
-        <span style="font-size:10px;opacity:0.82">当前：<b>${esc(bPair.open)}天象名${esc(bPair.close)}</b></span>
-      </div>
-      <div style="display:flex;gap:4px;flex-wrap:wrap">
-        ${bracketPresets.map(([val, lbl]) => `<button type="button" class="aw-chip ${bPair.raw === val ? 'aw-chip--on' : ''}" data-aw-bracket="${esc(val)}">${esc(lbl)}</button>`).join('')}
-      </div>
-      <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap">
-        <input type="text" class="aw-codex-search" style="flex:1;min-width:92px;padding:2px 6px;font-size:10.5px" data-aw-bracket-input="1" value="${esc(UI.bracketDraft || bPair.raw)}" placeholder="自定义成对框如 〔〕 或 << >>">
-        <button type="button" class="aw-chip" data-aw-bracket-apply="1">应用自定义</button>
-      </div>
       <details class="aw-mod-details">
-        <summary>展开识别框与对白冲突说明</summary>
-        <div>若使用 can改预设 等用「…」包裹人物对白的预设，请勿选「」，推荐用『』/【】/[]或自定义括号：脚本仅提取你指定框内的天象词条，并同步要求 AI 照此输出，避免引号撞车截断对白。</div>
+        <summary>高级偏好（随机池避让 / 演算强度 / 识别框 / 手账参数）</summary>
+        <div style="display:flex;flex-direction:column;gap:7px">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+            <span class="aw-mod-name">防看腻：预报隐藏已收录天象</span>
+            <button type="button" class="aw-mod-toggle ${poolPolicy.hideSeenOnMap ? 'aw-mod-toggle--on' : ''}" data-aw-hideseen="1">${poolPolicy.hideSeenOnMap ? '已开启' : '已关闭'}</button>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
+            <span class="aw-mod-name">已收录自动避让</span>
+            <span style="display:inline-flex;gap:4px;flex-wrap:wrap">
+              <button type="button" class="aw-chip ${poolPolicy.unlockedMode === 'normal' ? 'aw-chip--on' : ''}" data-aw-unlmode="normal">正常</button>
+              <button type="button" class="aw-chip ${poolPolicy.unlockedMode === 'downweight' ? 'aw-chip--on' : ''}" data-aw-unlmode="downweight">自动降权4%</button>
+              <button type="button" class="aw-chip ${poolPolicy.unlockedMode === 'mute' ? 'aw-chip--on' : ''}" data-aw-unlmode="mute">暂退随机池</button>
+            </span>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
+            <span class="aw-mod-name">天象交互演算强度</span>
+            <span style="display:inline-flex;gap:4px">
+              <button type="button" class="aw-chip ${rMode !== 'realism' ? 'aw-chip--on' : ''}" data-aw-realism="atmosphere">氛围感渲染</button>
+              <button type="button" class="aw-chip ${rMode === 'realism' ? 'aw-chip--on' : ''}" data-aw-realism="realism">最真实演算(测试版)</button>
+            </span>
+          </div>
+          <div style="font-size:9.5px;opacity:0.82">Token 公示：氛围感 ${tStats.atmosChars} 字（约 ${tStats.atmosTokens} Tokens）｜真实演算 ${tStats.realismChars} 字（约 ${tStats.realismTokens} Tokens，净增 +${tStats.deltaTokens} Tokens）${tStats.totalTokens ? ` · 本轮实算约 ${tStats.totalTokens} Tokens` : ''}</div>
+          <div style="display:flex;flex-direction:column;gap:4px">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
+              <span class="aw-mod-name">正文天象识别框</span>
+              <span style="font-size:10px;opacity:0.82">当前：<b>${esc(bPair.open)}天象名${esc(bPair.close)}</b></span>
+            </div>
+            <div style="display:flex;gap:4px;flex-wrap:wrap">
+              ${bracketPresets.map(([val, lbl]) => `<button type="button" class="aw-chip ${bPair.raw === val ? 'aw-chip--on' : ''}" data-aw-bracket="${esc(val)}">${esc(lbl)}</button>`).join('')}
+            </div>
+            <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap">
+              <input type="text" class="aw-codex-search" style="flex:1;min-width:92px;padding:2px 6px;font-size:10.5px" data-aw-bracket-input="1" value="${esc(UI.bracketDraft || bPair.raw)}" placeholder="自定义成对框如 〔〕">
+              <button type="button" class="aw-chip" data-aw-bracket-apply="1">应用自定义</button>
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+            <span class="aw-mod-name">手账自动收录</span>
+            <button type="button" class="aw-mod-toggle ${UI.modMemoAutoCollect ? 'aw-mod-toggle--on' : ''}" data-aw-mod="memoAuto">${UI.modMemoAutoCollect ? '已开启' : '已关闭'}</button>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:3px">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
+              <span class="aw-mod-name">手账窗口大小</span>
+              <button type="button" class="aw-chip" data-aw-mbsize-reset="1">恢复默认</button>
+            </div>
+            <div class="aw-set-head"><span>宽度</span><span class="aw-set-val">${esc(wDisp)}</span></div>
+            <input type="range" class="aw-slider" min="55" max="98" step="2" value="${UI.memoWidthPct > 0 ? UI.memoWidthPct : 86}" data-aw-mbsize-w="1">
+            <div class="aw-set-head"><span>高度</span><span class="aw-set-val">${esc(hDisp)}</span></div>
+            <input type="range" class="aw-slider" min="40" max="94" step="2" value="${UI.memoHeightPct > 0 ? UI.memoHeightPct : 62}" data-aw-mbsize-h="1">
+          </div>
+        </div>
       </details>
-    </div>`;
-
-    // MemoBook Window Size Adjustment (aligned visually with ⚙ 天象视图调节)
-    const wDisp = UI.memoWidthPct > 0 ? `${UI.memoWidthPct}%` : '默认(防占满)';
-    const hDisp = UI.memoHeightPct > 0 ? `${UI.memoHeightPct}%` : '默认(防占满)';
-    html += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:4px">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
-        <span class="aw-mod-name">手札窗口大小调节</span>
-        <button type="button" class="aw-chip" data-aw-mbsize-reset="1">恢复默认</button>
-      </div>
-      <div class="aw-set-row" style="border-top:none;padding:3px 0">
-        <div class="aw-set-head"><span>宽度</span><span class="aw-set-val">${esc(wDisp)}</span></div>
-        <input type="range" class="aw-slider" min="55" max="98" step="2" value="${UI.memoWidthPct > 0 ? UI.memoWidthPct : 86}" data-aw-mbsize-w="1">
-      </div>
-      <div class="aw-set-row" style="padding:3px 0">
-        <div class="aw-set-head"><span>高度</span><span class="aw-set-val">${esc(hDisp)}</span></div>
-        <input type="range" class="aw-slider" min="40" max="94" step="2" value="${UI.memoHeightPct > 0 ? UI.memoHeightPct : 62}" data-aw-mbsize-h="1">
-      </div>
     </div>`;
 
     // Version Changelog + jsDelivr One-Click Version Updater (Repo built-in by default!)
     html += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:5px;margin-top:2px">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
-        <span class="aw-mod-name">✦ 云端热更新与公告</span>
+        <span class="aw-mod-name">云端热更新与公告</span>
         <button type="button" class="aw-chip" data-aw-open-changelog="1">查看更新公告</button>
       </div>
       <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
@@ -14103,11 +14096,30 @@ function createMapUiController(host, options) {
     if (hudResetBtn) {
       hudResetBtn.onclick = ev => {
         ev.stopPropagation();
-        UI.hudToolbarShow = { codex: true, memo: true, settings: true, subregions: true };
-        UI.hudPos = { toolbar: null, astro: null, sovereign: null, codex: null, memo: null, subreg: null, modules: null };
+        UI.hudPos = { toolbar: null, astro: null, detail: null, subreg: null, settings: null, modules: null, codex: null, memo: null };
         savePrefs();
         if (typeof opts.onHudScaleChanged === 'function') opts.onHudScaleChanged();
         renderAll(true);
+      };
+    }
+    mp.querySelectorAll('[data-aw-float-fs]').forEach(btn => {
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        const d = Number(btn.getAttribute('data-aw-float-fs')) || 0;
+        UI.textFloatFontSize = Math.max(12, Math.min(22, Math.round((UI.textFloatFontSize || 15) + d)));
+        savePrefs();
+        if (typeof opts.onTextFloatFontSizeChanged === 'function') opts.onTextFloatFontSizeChanged(UI.textFloatFontSize);
+        renderModulesPop(true);
+      };
+    });
+    const fsResetBtn = mp.querySelector('[data-aw-float-fs-reset]');
+    if (fsResetBtn) {
+      fsResetBtn.onclick = ev => {
+        ev.stopPropagation();
+        UI.textFloatFontSize = 15;
+        savePrefs();
+        if (typeof opts.onTextFloatFontSizeChanged === 'function') opts.onTextFloatFontSizeChanged(UI.textFloatFontSize);
+        renderModulesPop(true);
       };
     }
     mp.querySelectorAll('[data-aw-quick]').forEach(qbtn => {
@@ -14117,11 +14129,6 @@ function createMapUiController(host, options) {
         if (q === 'codex') {
           closeOtherPanels('codex');
           UI.codexOpen = true;
-        } else if (q === 'memo' && typeof opts.onOpenMemoBook === 'function') {
-          closeOtherPanels('memo');
-          renderAll();
-          opts.onOpenMemoBook('');
-          return;
         } else if (q === 'subreg') {
           closeOtherPanels('subreg');
           UI.forecastMode = true;
@@ -14199,10 +14206,9 @@ function createMapUiController(host, options) {
           if (!UI.modCodexEntry) UI.codexOpen = false;
         } else if (k === 'memo') {
           UI.modMemoBook = !UI.modMemoBook;
+          UI.memoExplicit = true;
         } else if (k === 'memoAuto') {
           UI.modMemoAutoCollect = !UI.modMemoAutoCollect;
-        } else if (k === 'sovereign') {
-          UI.modSovereignBanner = !UI.modSovereignBanner;
         }
         savePrefs();
         if (typeof opts.onModulePrefsChanged === 'function') {
@@ -14211,8 +14217,7 @@ function createMapUiController(host, options) {
             modTextFloat: UI.modTextFloat,
             modCodexEntry: UI.modCodexEntry,
             modMemoBook: UI.modMemoBook,
-            modMemoAutoCollect: UI.modMemoAutoCollect,
-            modSovereignBanner: UI.modSovereignBanner
+            modMemoAutoCollect: UI.modMemoAutoCollect
           });
         }
         renderAll(true);
@@ -14232,6 +14237,7 @@ function createMapUiController(host, options) {
     if (!UI.modCodexEntry) {
       UI.codexOpen = false;
     }
+    const isCollapsed = UI.hudEditMode ? false : Boolean(UI.toolbarCollapsed);
     let html = '';
 
     if (UI.modMapView && !UI.forecastMode && UI.showCornerBadge && snap && snap.location) {
@@ -14243,51 +14249,49 @@ function createMapUiController(host, options) {
       }
     }
 
-    if (UI.modMapView && UI.forecastMode) {
-      const em = typeof opts.getEternalOverride === 'function' ? opts.getEternalOverride() : 'auto';
-      const showEternalPill = Boolean(snap && snap.eternalNight) || em === 'on';
-      if (UI.modSovereignBanner && snap && snap.ascension && snap.ascension.active) {
-        html += `<span class="aw-tag-pill" title="尊位冠冕 · ${esc(snap.ascension.tierLabel)}共鸣">✦ 尊位冠冕</span>`;
+    if (!isCollapsed) {
+      if (UI.modMapView && UI.forecastMode) {
+        const em = typeof opts.getEternalOverride === 'function' ? opts.getEternalOverride() : 'auto';
+        const showEternalPill = Boolean(snap && snap.eternalNight) || em === 'on';
+        if (showEternalPill) {
+          const emText = em === 'on' ? '永夜:开' : '永夜中';
+          html += `<button type="button" class="aw-btn aw-btn--mini aw-btn--active" data-aw-act="cycle-eternal" title="当前处于阿斯塔利亚的永夜；点击可切换 自动/开/关">${emText}</button>`;
+        }
       }
-      if (showEternalPill) {
-        const emText = em === 'on' ? '☾ 永夜:开' : '☾ 永夜中';
-        html += `<button type="button" class="aw-btn aw-btn--mini aw-btn--active" data-aw-act="cycle-eternal" title="当前处于阿斯塔利亚的永夜；点击可切换 自动/开/关">${emText}</button>`;
+
+      if (UI.modCodexEntry) {
+        html += `<button type="button" class="aw-btn aw-btn--mini ${UI.codexOpen ? 'aw-btn--active' : ''}" data-aw-act="toggle-codex" title="打开阿斯塔利亚天象图鉴">图鉴</button>`;
       }
-    }
 
-    const tbShow = UI.hudToolbarShow || { codex: true, memo: true, settings: true, subregions: true };
+      if (UI.modMapView) {
+        html += `<button type="button" class="aw-btn aw-btn--mini ${UI.subRegOpen ? 'aw-btn--active' : ''}" data-aw-act="toggle-subreg" title="展开当前或任意大区的极简竖版子区天气预报">子区</button>`;
+        html += `<button type="button" class="aw-btn aw-btn--mini ${UI.settingsOpen ? 'aw-btn--active' : ''}" data-aw-act="toggle-settings" title="调节城市地标显示、窗口宽窄、字号与渲染档位">调节</button>`;
+      }
 
-    if (UI.modCodexEntry && tbShow.codex !== false && (UI.forecastMode || !UI.modMapView)) {
-      html += `<button type="button" class="aw-btn aw-btn--mini ${UI.codexOpen ? 'aw-btn--active' : ''}" data-aw-act="toggle-codex" title="打开阿斯塔利亚天象图鉴">图鉴</button>`;
-    }
-
-    if (UI.modMemoBook && tbShow.memo !== false && (UI.forecastMode || !UI.modMapView) && typeof opts.onOpenMemoBook === 'function') {
-      html += `<button type="button" class="aw-btn aw-btn--mini" data-aw-act="open-memo" title="打开阿斯塔利亚天象手札本（零 Token 消耗）">手札</button>`;
-    }
-
-    if (UI.modMapView && UI.forecastMode && tbShow.subregions !== false) {
-      html += `<button type="button" class="aw-btn aw-btn--mini ${UI.subRegOpen ? 'aw-btn--active' : ''}" data-aw-act="toggle-subreg" title="展开当前或任意大区的极简竖版子区天气预报">子区</button>`;
-    }
-
-    if (UI.modMapView && UI.forecastMode && tbShow.settings !== false) {
-      html += `<button type="button" class="aw-btn aw-btn--mini ${UI.settingsOpen ? 'aw-btn--active' : ''}" data-aw-act="toggle-settings" title="调节城市地标显示、窗口宽窄、字号与渲染档位">调节</button>`;
+      html += `<button type="button" class="aw-btn aw-btn--mini aw-btn--master ${UI.modulesOpen ? 'aw-btn--active' : ''}" data-aw-act="toggle-modules" title="前端模块总控">总控</button>`;
     }
 
     if (UI.modMapView) {
       html += `<button type="button" class="aw-btn ${UI.forecastMode ? 'aw-btn--active' : ''}" data-aw-act="toggle-mode"><span>${UI.forecastMode ? '返回地图' : '天象预报'}</span></button>`;
     }
 
-    html += `<button type="button" class="aw-btn aw-btn--mini aw-btn--master ${UI.modulesOpen ? 'aw-btn--active' : ''}" data-aw-act="toggle-modules" title="前端模块总控">总控</button>`;
+    html += `<button type="button" class="aw-btn aw-btn--mini aw-btn--fold ${!isCollapsed ? 'aw-btn--active' : ''}" data-aw-act="toggle-tb-fold" title="${isCollapsed ? '展开图鉴、子区、调节与总控' : '收起右上角工具栏'}">${isCollapsed ? '天象 ▾' : '收起 ▴'}</button>`;
+    html += hudEditDecorHtml('toolbar', '工具栏');
 
     if (tb._awLastHtml === html) return;
     tb._awLastHtml = html;
+    tb._awIsHudBound = false;
     tb.innerHTML = html;
 
     tb.querySelectorAll('[data-aw-act]').forEach(el => {
       el.onclick = ev => {
         ev.stopPropagation();
         const act = el.getAttribute('data-aw-act');
-        if (act === 'toggle-modules') {
+        if (act === 'toggle-tb-fold') {
+          UI.toolbarCollapsed = !UI.toolbarCollapsed;
+          savePrefs();
+          renderAll(true);
+        } else if (act === 'toggle-modules') {
           const nextOpen = !UI.modulesOpen;
           if (nextOpen) closeOtherPanels('modules');
           UI.modulesOpen = nextOpen;
@@ -14302,18 +14306,20 @@ function createMapUiController(host, options) {
           if (nextOpen) closeOtherPanels('codex');
           UI.codexOpen = nextOpen;
           renderAll(true);
-        } else if (act === 'open-memo' && typeof opts.onOpenMemoBook === 'function') {
-          closeOtherPanels('memo');
-          renderAll();
-          opts.onOpenMemoBook('');
         } else if (act === 'toggle-subreg') {
           const nextOpen = !UI.subRegOpen;
-          if (nextOpen) closeOtherPanels('subreg');
+          if (nextOpen) {
+            closeOtherPanels('subreg');
+            UI.forecastMode = true;
+          }
           UI.subRegOpen = nextOpen;
           renderAll(true);
         } else if (act === 'toggle-settings') {
           const nextOpen = !UI.settingsOpen;
-          if (nextOpen) closeOtherPanels('settings');
+          if (nextOpen) {
+            closeOtherPanels('settings');
+            UI.forecastMode = true;
+          }
           UI.settingsOpen = nextOpen;
           renderAll(true);
         } else if (act === 'cycle-eternal') {
@@ -14337,7 +14343,7 @@ function createMapUiController(host, options) {
   function renderSettingsPop(forceRebuild) {
     const sp = UI.settingsPop;
     if (!sp) return;
-    if (!UI.modMapView || !UI.forecastMode || !UI.settingsOpen) {
+    if (!UI.hudEditMode && (!UI.modMapView || !UI.forecastMode || !UI.settingsOpen)) {
       sp.style.display = 'none';
       return;
     }
@@ -14346,13 +14352,14 @@ function createMapUiController(host, options) {
     const em = typeof opts.getEternalOverride === 'function' ? opts.getEternalOverride() : 'auto';
     const badgePct = Math.round(UI.badgeScale * 100);
     const BADGE_THEMES = { serif: '典雅衬线', scroll: '古籍手卷', glass: '琉璃夜影', clean: '极简清晰' };
-    const stateKey = `${UI.markerOpacity}|${UI.fontScale}|${UI.badgeScale}|${UI.badgeTheme}|${UI.fxLevel}|${UI.iconMode}|${em}`;
+    const stateKey = `${UI.hudEditMode ? 'edit' : 'norm'}|${UI.markerOpacity}|${UI.fontScale}|${UI.badgeScale}|${UI.badgeTheme}|${UI.fxLevel}|${UI.iconMode}|${em}`;
     if (!forceRebuild && sp._awKey === stateKey) return;
     sp._awKey = stateKey;
+    sp._awIsHudBound = false;
 
     const opText = UI.markerOpacity === 0 ? '已隐藏 (防误触)' : `${UI.markerOpacity}%`;
     const fontText = UI.fontScale < 0.95 ? '小' : (UI.fontScale > 1.05 ? '大' : '适中');
-    let html = '<div class="aw-card-head"><span style="font-weight:800;font-size:12px">⚙ 天象视图调节</span><button type="button" class="aw-close-btn" data-aw-act="close-settings">✕</button></div>';
+    let html = '<div class="aw-card-head"><span style="font-weight:800;font-size:12px">天象视图调节</span><button type="button" class="aw-close-btn" data-aw-act="close-settings">×</button></div>';
 
     html += `<div class="aw-set-row">
       <div class="aw-set-head"><span>原版城市地标显隐</span><span class="aw-set-val" data-aw-val="marker">${opText}</span></div>
@@ -14417,6 +14424,7 @@ function createMapUiController(host, options) {
     </div>`;
 
     html += '<div class="aw-resize-grip" data-aw-resize="settings" title="按住斜拉调整调节窗口宽高">↙</div>';
+    html += hudEditDecorHtml('settings', '视图调节');
     sp.innerHTML = html;
     bindCornerResizeGrip(sp, {
       getW: () => UI.settingsWidth,
@@ -14763,7 +14771,7 @@ function createMapUiController(host, options) {
     const snap = UI.snapshot;
     if (!UI.svg || !UI.badgesHost) return;
 
-    const show = UI.modMapView && UI.forecastMode && snap && snap.regions;
+    const show = !UI.hudEditMode && UI.modMapView && UI.forecastMode && snap && snap.regions;
     const showSvg = show && UI.fxLevel !== 'off';
     const showFx = show && UI.fxLevel === 'dynamic';
     UI.svg.style.display = showSvg ? 'block' : 'none';
@@ -14923,31 +14931,49 @@ function createMapUiController(host, options) {
     const ab = UI.astroBar;
     const snap = UI.snapshot;
     if (!ab) return;
-    if (!UI.modMapView || !UI.forecastMode || !snap || !snap.time || !snap.celestial) {
+    if (!UI.hudEditMode && (!UI.modMapView || !UI.forecastMode || !snap || !snap.time || !snap.celestial)) {
       ab.style.display = 'none';
       return;
     }
     ab.style.display = 'flex';
+    ab._awIsHudBound = false;
+    if (UI.hudEditMode && (!snap || !snap.time || !snap.celestial)) {
+      ab.innerHTML = `<div class="aw-global-stack" data-aw-global-stack="1"><span class="aw-global-banner aw-global-banner--mana">魔力潮汐 / 尊位共鸣（布局预览）</span></div>` +
+        `<div class="aw-astro-card"><div class="aw-astro-head aw-astro-head--collapsed"><span class="aw-astro-title">✦ 星穹与三月初相栏（布局预览）</span></div></div>` +
+        hudEditDecorHtml('astro', '星穹共鸣');
+      return;
+    }
     const t = snap.time;
     const cel = snap.celestial;
     const globalList = Array.isArray(snap.globalPhenomena) ? snap.globalPhenomena : [];
+    const asc = snap.ascension;
+    const showSovereign = Boolean(asc && asc.active);
 
     let html = '';
-    if (snap.eternalNight || globalList.length) {
+    if (snap.eternalNight || globalList.length || showSovereign || UI.hudEditMode) {
       html += '<div class="aw-global-stack" data-aw-global-stack="1">';
+      if (showSovereign) {
+        const sovTier = asc.tierLabel || '第六层级';
+        const sovTitle = shortSovText(asc.divineTitle, 12);
+        const sovLine = `尊位 · ${sovTier}${sovTitle ? ` · ${sovTitle}` : ''}`;
+        html += `<button type="button" class="aw-global-banner aw-global-banner--sovereign" data-aw-sovereign-pill="1" title="尊位共鸣生效中（点击查看图鉴尊位层级）"><span>${esc(sovLine)}</span></button>`;
+      }
       if (snap.eternalNight) {
-        html += `<span class="aw-global-banner aw-global-banner--warn" title="全大陆进入永夜状态；可在右上状态条点击切换">☾ 阿斯塔利亚的永夜笼罩中</span>`;
+        html += `<span class="aw-global-banner aw-global-banner--warn" title="全大陆进入永夜状态；可在右上状态条点击切换">阿斯塔利亚的永夜笼罩中</span>`;
       }
       globalList.forEach(gp => {
         const cls = gp.kind === 'disaster' ? 'aw-global-banner aw-global-banner--warn' : 'aw-global-banner aw-global-banner--mana';
         html += `<button type="button" class="${cls}" data-aw-global-jump="${esc(gp.name)}" title="${esc(gp.summary || gp.name)}（全大陆共见天象 · 点击查看图鉴）">${renderWeatherIcon(gp.icon || 'celestial', UI.iconMode, 13)}<span>${esc(gp.tagLabel || gp.name)} · 全域生效</span></button>`;
       });
+      if (UI.hudEditMode && !showSovereign && !snap.eternalNight && !globalList.length) {
+        html += `<span class="aw-global-banner aw-global-banner--mana">共鸣小条（魔力潮汐 / 尊位预览）</span>`;
+      }
       html += '</div>';
     }
 
     html += '<div class="aw-astro-card">';
     html += `<div class="aw-astro-head ${UI.astroCollapsed ? 'aw-astro-head--collapsed' : ''}" data-aw-astro-toggle="1">`;
-    html += `<span class="aw-astro-title">✦ ${esc(t.era)}纪元${t.year}年 ${t.month}月${t.day}日 (${esc(t.season)}·${esc(t.monthName)}) · ${esc(t.weekday)} [${esc(t.periodLabel)}]</span>`;
+    html += `<span class="aw-astro-title">${esc(t.era)}纪元${t.year}年 ${t.month}月${t.day}日 (${esc(t.season)}·${esc(t.monthName)}) · ${esc(t.weekday)} [${esc(t.periodLabel)}]</span>`;
     if (t.festival) html += `<span class="aw-tag-pill">${esc(t.festival)}</span>`;
     (snap.disasters || []).forEach(d => {
       html += `<span class="aw-tag-pill aw-tag-pill--warn">⚠ ${esc(d.name)}·${esc(d.stage)}</span>`;
@@ -14956,17 +14982,20 @@ function createMapUiController(host, options) {
 
     if (!UI.astroCollapsed) {
       html += '<div class="aw-astro-body">';
+      const rm = cel.redMoon || {};
+      const sm = cel.silverMoon || {};
+      const bm = cel.blueMoon || {};
       html += '<div class="aw-moons-row">';
-      html += `<span class="aw-moon-chip">${renderMoonDot(cel.redMoon.illum, '#f97316')} 赤月:${esc(cel.redMoon.label)}</span>`;
-      html += `<span class="aw-moon-chip">${renderMoonDot(cel.silverMoon.illum, '#e2e8f0')} 银月:${esc(cel.silverMoon.label)}</span>`;
-      html += `<span class="aw-moon-chip">${renderMoonDot(cel.blueMoon.illum, '#34d399')} 青月:${esc(cel.blueMoon.label)}</span>`;
+      html += `<span class="aw-moon-chip">${renderMoonDot(rm.illum || 0, '#f97316')} 赤月:${esc(rm.label || '-')}</span>`;
+      html += `<span class="aw-moon-chip">${renderMoonDot(sm.illum || 0, '#e2e8f0')} 银月:${esc(sm.label || '-')}</span>`;
+      html += `<span class="aw-moon-chip">${renderMoonDot(bm.illum || 0, '#34d399')} 青月:${esc(bm.label || '-')}</span>`;
       html += '</div>';
 
       html += '<div class="aw-astro-meta">';
       html += `<span>星环: ${esc(cel.ringState)}</span>`;
       html += `<span>双星: ${esc(cel.doubleStar)}</span>`;
       html += `<span>天帷彗星: ${esc(cel.cometStatus)}</span>`;
-      if (cel.skyClockWindow) html += `<span style="color:#0284c7;font-weight:700">✦ 星钟归中时刻</span>`;
+      if (cel.skyClockWindow) html += `<span style="color:#0284c7;font-weight:700">星钟归中时刻</span>`;
       html += '</div>';
 
       if (snap.upcomingCelestial && snap.upcomingCelestial.length) {
@@ -14979,8 +15008,21 @@ function createMapUiController(host, options) {
       html += '</div>';
     }
     html += '</div>';
+    html += hudEditDecorHtml('astro', '星穹共鸣');
 
     ab.innerHTML = html;
+    const sovPill = ab.querySelector('[data-aw-sovereign-pill]');
+    if (sovPill) {
+      sovPill.onclick = ev => {
+        ev.stopPropagation();
+        if (UI.modCodexEntry) {
+          UI.codexFilterTier = 'sovereign';
+          closeOtherPanels('codex');
+          UI.codexOpen = true;
+          renderAll(true);
+        }
+      };
+    }
     ab.querySelectorAll('[data-aw-global-jump]').forEach(btn => {
       btn.onclick = ev => {
         ev.stopPropagation();
@@ -15101,13 +15143,20 @@ function createMapUiController(host, options) {
     const dc = UI.detailCard;
     const snap = UI.snapshot;
     if (!dc) return;
-    const rid = UI.selectedRegionId;
-    if (!UI.modMapView || !UI.forecastMode || !rid || !snap || !snap.regions || !snap.regions[rid]) {
+    const rid = UI.selectedRegionId || (UI.hudEditMode ? ((snap && snap.location && snap.location.regionId) || (snap && snap.regions && Object.keys(snap.regions)[0]) || 'augustium') : null);
+    if (!UI.hudEditMode && (!UI.modMapView || !UI.forecastMode || !UI.selectedRegionId || !snap || !snap.regions || !snap.regions[rid])) {
       dc.style.display = 'none';
       return;
     }
 
     applyCardSizing();
+    if (UI.hudEditMode && (!snap || !snap.regions || !snap.regions[rid])) {
+      dc.style.display = 'block';
+      dc._awKey = 'edit-preview';
+      dc._awIsHudBound = false;
+      dc.innerHTML = `<div class="aw-card-head"><div class="aw-card-title"><span>地区天象详情卡（布局预览）</span></div></div><div class="aw-note-muted">按住虚线框拖移位置，拖动右下角缩放大小</div>${hudEditDecorHtml('detail', '地区详卡')}`;
+      return;
+    }
     const reg = snap.regions[rid];
     const isHere = snap.location && snap.location.regionId === rid;
     const meta = REGION_BY_ID[rid];
@@ -15167,11 +15216,12 @@ function createMapUiController(host, options) {
       }
     }
 
-    const cardKey = `${UI.msgId}|${rid}|${displaySubId}|${isSanctuaryHere}|${UI.iconMode}|${dispBase.label}|${dispSpecial && dispSpecial.name}|${isHere && snap.localSurprise && snap.localSurprise.name}|${snap.eternalNight}|${globalSig}|${effT}|${effW}|${effM}|${UI.showMageTuner}|${UI.candsCollapsed}|${syncRaw}|${pinSig}|${curBias.temp},${curBias.moist},${curBias.magic}`;
+    const cardKey = `${UI.hudEditMode ? 'edit' : 'norm'}|${UI.msgId}|${rid}|${displaySubId}|${isSanctuaryHere}|${UI.iconMode}|${dispBase.label}|${dispSpecial && dispSpecial.name}|${isHere && snap.localSurprise && snap.localSurprise.name}|${snap.eternalNight}|${globalSig}|${effT}|${effW}|${effM}|${UI.showMageTuner}|${UI.candsCollapsed}|${syncRaw}|${pinSig}|${curBias.temp},${curBias.moist},${curBias.magic}`;
     const wasVisible = dc.style.display === 'block';
     dc.style.display = 'block';
     if (!forceRebuild && wasVisible && dc._awKey === cardKey) return;
     dc._awKey = cardKey;
+    dc._awIsHudBound = false;
 
     let html = '<div class="aw-card-head">';
     const headIcon = isSanctuaryHere ? 'grace' : (dispSpecial ? dispSpecial.icon : dispBase.icon);
@@ -15264,7 +15314,7 @@ function createMapUiController(host, options) {
         html += '</div>';
       }
       if (!UI.candsCollapsed && cands.length > 0) {
-        html += '<div class="aw-note-muted" style="margin-top:3px;font-size:10px">点击条目直达图鉴｜提高权重 / 降权 / 暂退随机池请前往「📖 图鉴」统一一键操作</div>';
+        html += '<div class="aw-note-muted" style="margin-top:3px;font-size:10px">点击条目直达图鉴｜权重与暂退请前往「图鉴」统一调节</div>';
         html += '<div class="aw-cand-wrap">';
         cands.slice(0, 24).forEach(c => {
           const pin = pinMapHere[c.name];
@@ -15297,6 +15347,7 @@ function createMapUiController(host, options) {
       html += `<div class="aw-card-sec aw-note-muted">区域气候志：${esc(meta.notes)}</div>`;
     }
     html += '<div class="aw-resize-grip" data-aw-resize="1" title="按住斜拉调整天象详情窗口宽高">↙</div>';
+    html += hudEditDecorHtml('detail', '地区详卡');
 
     dc.innerHTML = html;
     bindCornerResizeGrip(dc, {
@@ -15386,11 +15437,21 @@ function createMapUiController(host, options) {
   }
 
   const CODEX_THEMES = [
-    ['journal', '典雅手札'],
-    ['parchment', '羊皮卷轴'],
-    ['archive', '星穹档案'],
-    ['minimal', '极简纯文']
+    ['journal', '手札'],
+    ['parchment', '卷轴'],
+    ['archive', '星穹'],
+    ['minimal', '纯文']
   ];
+
+  const TIER_SHORT = {
+    region: '大区',
+    celestial: '星穹',
+    micro: '微观',
+    mana: '魔力',
+    grace: '神恩',
+    sovereign: '尊位',
+    disaster: '灾厄'
+  };
 
   function isDevEditionAvailable() {
     return typeof buildTavernWorldbookEntry === 'function';
@@ -15489,7 +15550,7 @@ function createMapUiController(host, options) {
     const meta = DEV_TIER_META[f.tier] || DEV_TIER_META.region;
     const themeCls = `aw-codex-reader--${UI.codexTheme || 'journal'}`;
     let html = `<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
-      <b style="font-size:12px">实时图鉴预览（${esc(CODEX_THEMES.find(x => x[0] === UI.codexTheme)?.[1] || '典雅手札')}）</b>
+      <b style="font-size:12px">实时图鉴预览（${esc(CODEX_THEMES.find(x => x[0] === UI.codexTheme)?.[1] || '手札')}）</b>
       <div class="aw-chip-row">
         <button type="button" class="aw-chip" data-aw-dev="copy-raw">复制条目文本</button>
         <button type="button" class="aw-chip" data-aw-dev="copy-guide">复制二创格式规范</button>
@@ -15921,7 +15982,7 @@ function createMapUiController(host, options) {
     const candMap = {};
     ((curReg && curReg.candidates) || []).forEach(c => { candMap[c.name] = c; });
 
-    const stateKey = `${entries.length}|${Object.keys(unlocked).length}|${blacklistArr.join(',')}|${mutedArr.join(',')}|${chasedArr.join(',')}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${curReg ? curReg.id : ''}|${((curReg && curReg.candidates) || []).length}|${UI.codexBrowseAll}|${UI.codexFilterStatus}|${UI.codexFilterTier}|${UI.codexSearch}|${UI.codexSelectedName}|${UI.codexRadarExpanded}|${UI.codexTheme}|${UI.codexDevOpen}|${UI.codexCovenantOpen}|${UI.iconMode}`;
+    const stateKey = `${entries.length}|${Object.keys(unlocked).length}|${blacklistArr.join(',')}|${mutedArr.join(',')}|${chasedArr.join(',')}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${curReg ? curReg.id : ''}|${((curReg && curReg.candidates) || []).length}|${UI.codexBrowseAll}|${UI.codexFilterStatus}|${UI.codexFilterTier}|${UI.codexSearch}|${UI.codexSelectedName}|${UI.codexRadarExpanded}|${UI.codexTheme}|${UI.codexStyleMenuOpen}|${UI.codexTierMenuOpen}|${UI.codexPrefMenuOpen}|${UI.codexDevOpen}|${UI.codexCovenantOpen}|${UI.iconMode}`;
     if (!forceRebuild && cm._awKey === stateKey) return;
     cm._awKey = stateKey;
 
@@ -15967,24 +16028,28 @@ function createMapUiController(host, options) {
     let selected = filtered.find(e => e.name === UI.codexSelectedName) || entries.find(e => e.name === UI.codexSelectedName) || filtered[0] || null;
     if (selected && !UI.codexSelectedName) UI.codexSelectedName = selected.name;
 
-    // 1. Update Header (with 4 Codex Theme Switcher chips + Creator Studio button)
+    // 1. Update Minimalist Header (emoji-free, collapsible 样式 ▾ menu, 2-char 隐藏/全览 toggle)
     const inStudio = UI.codexDevOpen || UI.codexCovenantOpen;
-    const headKey = `${unlockedCount}|${totalCount}|${senseCount}|${UI.codexBrowseAll}|${UI.codexTheme}|${inStudio}|${isDev}`;
+    const headKey = `${unlockedCount}|${totalCount}|${senseCount}|${UI.codexBrowseAll}|${UI.codexTheme}|${UI.codexStyleMenuOpen}|${inStudio}|${isDev}`;
     if (shell.headDiv._awKey !== headKey) {
       shell.headDiv._awKey = headKey;
       const themeChips = CODEX_THEMES.map(([tid, lbl]) =>
         `<button type="button" class="aw-chip ${UI.codexTheme === tid ? 'aw-chip--on' : ''}" data-aw-cx="theme-${tid}">${lbl}</button>`
       ).join('');
+      const styleMenuHtml = `<div class="aw-codex-pop-wrap">
+          <button type="button" class="aw-chip ${UI.codexStyleMenuOpen ? 'aw-chip--on' : ''}" data-aw-cx="toggle-style-menu" title="切换图鉴排版风格">样式 ▾</button>
+          ${UI.codexStyleMenuOpen ? `<div class="aw-codex-pop-menu" data-aw-cx-style-menu="1">${themeChips}</div>` : ''}
+        </div>`;
       const devBtn = isDev
-        ? `<button type="button" class="aw-chip ${inStudio ? 'aw-chip--on' : ''}" data-aw-cx="toggle-dev" title="天象创作台：人工书写自定义天象并写入任意世界书">${inStudio ? '← 返回图鉴' : '✍ 天象创作台'}</button>`
+        ? `<button type="button" class="aw-chip ${inStudio ? 'aw-chip--on' : ''}" data-aw-cx="toggle-dev" title="天象创作台：人工书写自定义天象并写入世界书">${inStudio ? '返回图鉴' : '天象创作台'}</button>`
         : '';
 
-      shell.headDiv.innerHTML = `<div class="aw-card-title">📖 阿斯塔利亚天象图鉴 <span class="aw-note-muted" style="font-size:10px;font-weight:500">原案·蛋黄鸟派</span> <span class="aw-tag-pill">已收录 ${unlockedCount}/${totalCount}</span>${senseCount ? `<span class="aw-tag-pill">本区感应 ${senseCount}</span>` : ''}</div>
+      shell.headDiv.innerHTML = `<div class="aw-card-title">阿斯塔利亚天象图鉴 <span class="aw-note-muted" style="font-size:10px;font-weight:500">原案·蛋黄鸟派</span> <span class="aw-tag-pill">已收录 ${unlockedCount}/${totalCount}</span>${senseCount ? `<span class="aw-tag-pill">本区 ${senseCount}</span>` : ''}</div>
         <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
-          <div class="aw-codex-themes" title="切换图鉴美化排版风格">${themeChips}</div>
           ${devBtn}
-          <button type="button" class="aw-chip ${UI.codexBrowseAll ? 'aw-chip--on' : ''}" data-aw-cx="toggle-all" title="探索图鉴会保留未遇见天象的神秘剪影；全览模式可直接阅读所有已启用条目的设定">${UI.codexBrowseAll ? '当前:全览模式' : '当前:探索图鉴'}</button>
-          <button type="button" class="aw-close-btn" data-aw-cx="close">✕</button>
+          ${styleMenuHtml}
+          <button type="button" class="aw-chip ${UI.codexBrowseAll ? 'aw-chip--on' : ''}" data-aw-cx="toggle-all" title="隐藏：保留未遇见天象剪影；全览：直接查阅全部已启用天象">${UI.codexBrowseAll ? '全览' : '隐藏'}</button>
+          <button type="button" class="aw-close-btn" data-aw-cx="close">×</button>
         </div>`;
 
       const closeCx = shell.headDiv.querySelector('[data-aw-cx="close"]');
@@ -15992,8 +16057,19 @@ function createMapUiController(host, options) {
         closeCx.onclick = ev => {
           ev.stopPropagation();
           UI.codexOpen = false;
+          UI.codexStyleMenuOpen = false;
+          UI.codexTierMenuOpen = false;
+          UI.codexPrefMenuOpen = false;
           renderToolbar();
           renderCodexModal(false);
+        };
+      }
+      const togStyle = shell.headDiv.querySelector('[data-aw-cx="toggle-style-menu"]');
+      if (togStyle) {
+        togStyle.onclick = ev => {
+          ev.stopPropagation();
+          UI.codexStyleMenuOpen = !UI.codexStyleMenuOpen;
+          renderCodexModal(true);
         };
       }
       const togAll = shell.headDiv.querySelector('[data-aw-cx="toggle-all"]');
@@ -16010,6 +16086,7 @@ function createMapUiController(host, options) {
       if (togDev) {
         togDev.onclick = ev => {
           ev.stopPropagation();
+          UI.codexStyleMenuOpen = false;
           if (UI.codexDevOpen || UI.codexCovenantOpen) {
             UI.codexDevOpen = false;
             UI.codexCovenantOpen = false;
@@ -16028,6 +16105,7 @@ function createMapUiController(host, options) {
           const tid = tb.getAttribute('data-aw-cx').slice(6);
           if (tid) {
             UI.codexTheme = tid;
+            UI.codexStyleMenuOpen = false;
             savePrefs();
             renderCodexModal(true);
           }
@@ -16047,40 +16125,73 @@ function createMapUiController(host, options) {
 
     shell.bodyDiv.setAttribute('class', 'aw-codex-body');
 
-    // 2. Update Filter Chips ONLY (never touches <input data-aw-cx-search>)
-    const filterKey = `${UI.codexFilterStatus}|${UI.codexFilterTier}|${blacklistArr.length}|${mutedArr.length}|${chasedArr.length}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}`;
+    // 2. Update Minimalist 2-Char Filter Chips + Collapsible 层级 ▾ & 偏好 ▾ Drawers
+    const filterKey = `${UI.codexFilterStatus}|${UI.codexFilterTier}|${UI.codexTierMenuOpen}|${UI.codexPrefMenuOpen}|${blacklistArr.length}|${mutedArr.length}|${chasedArr.length}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}`;
     if (shell.filterBtnsSpan._awKey !== filterKey) {
       shell.filterBtnsSpan._awKey = filterKey;
       let fHtml = '';
+      const cntTag = n => (n > 0 ? `<sup class="aw-cx-cnt">${n}</sup>` : '');
       [
-        ['all', '全部'],
-        ['here', '本区可遇'],
-        ['unlocked', '已收录'],
-        ['chased', `已增权(${chasedArr.length})`],
-        ['blacklisted', `已降权(${blacklistArr.length})`],
-        ['muted', `已暂退(${mutedArr.length})`]
-      ].forEach(([id, lbl]) => {
-        fHtml += `<button type="button" class="aw-chip ${UI.codexFilterStatus === id ? 'aw-chip--on' : ''}" data-aw-cx-st="${id}">${lbl}</button>`;
+        ['all', '全部', 0],
+        ['here', '本区', 0],
+        ['unlocked', '已录', 0],
+        ['chased', '增权', chasedArr.length],
+        ['blacklisted', '降权', blacklistArr.length],
+        ['muted', '暂退', mutedArr.length]
+      ].forEach(([id, lbl, cnt]) => {
+        fHtml += `<button type="button" class="aw-chip ${UI.codexFilterStatus === id ? 'aw-chip--on' : ''}" data-aw-cx-st="${id}">${lbl}${cntTag(cnt)}</button>`;
       });
-      if ((blacklistArr.length > 0 || mutedArr.length > 0) && (typeof opts.clearBlacklist === 'function' || typeof opts.clearMutedPool === 'function')) {
-        fHtml += '<button type="button" class="aw-chip" data-aw-cx-unblockall="1" title="恢复所有降权/暂退天象的正常随机权重">全部恢复权重</button>';
+
+      const activeTierShort = UI.codexFilterTier !== 'all' ? (TIER_SHORT[UI.codexFilterTier] || '') : '';
+      const tierBtnLbl = activeTierShort ? `层级:${activeTierShort} ▾` : '层级 ▾';
+      fHtml += `<button type="button" class="aw-chip ${(UI.codexFilterTier !== 'all' || UI.codexTierMenuOpen) ? 'aw-chip--on' : ''}" data-aw-cx-menu="tier" title="按天象层级筛选">${esc(tierBtnLbl)}</button>`;
+
+      const um = poolPolicy.unlockedMode || 'normal';
+      const hasPrefActive = um !== 'normal' || Boolean(poolPolicy.hideSeenOnMap);
+      fHtml += `<button type="button" class="aw-chip ${(hasPrefActive || UI.codexPrefMenuOpen) ? 'aw-chip--on' : ''}" data-aw-cx-menu="pref" title="展开随机池避让与预报显隐偏好">偏好 ▾</button>`;
+
+      if (UI.codexTierMenuOpen) {
+        fHtml += '<div class="aw-codex-subdrawer" data-aw-cx-drawer="tier">';
+        [['all', '全部'], ['region', '大区'], ['celestial', '星穹'], ['micro', '微观'], ['mana', '魔力'], ['grace', '神恩'], ['sovereign', '尊位'], ['disaster', '灾厄']].forEach(([id, lbl]) => {
+          fHtml += `<button type="button" class="aw-chip ${UI.codexFilterTier === id ? 'aw-chip--on' : ''}" data-aw-cx-tr="${id}">${lbl}</button>`;
+        });
+        fHtml += '</div>';
       }
-      if (typeof opts.setPoolPolicy === 'function') {
-        const um = poolPolicy.unlockedMode || 'normal';
-        const nextUm = um === 'normal' ? 'downweight' : (um === 'downweight' ? 'mute' : 'normal');
-        const umLabel = um === 'mute' ? '已收录:暂退随机池' : (um === 'downweight' ? '已收录:自动降权4%' : '已收录:正常抽取');
-        fHtml += `<button type="button" class="aw-chip ${um !== 'normal' ? 'aw-chip--on' : ''}" data-aw-cx-unlmode="${nextUm}" title="点击切换已收录天象的随机池策略（正常 → 自动降权4% → 暂退随机池；图鉴仍完整保留，单条可手动增权）">${umLabel}</button>`;
-        fHtml += `<button type="button" class="aw-chip ${poolPolicy.hideSeenOnMap ? 'aw-chip--on' : ''}" data-aw-cx-hideseen="1" title="防看腻：开启后地图大区气泡不再显示已收录的非灾厄天象">${poolPolicy.hideSeenOnMap ? '✓ 预报隐已收录' : '预报显已收录'}</button>`;
+
+      if (UI.codexPrefMenuOpen) {
+        fHtml += '<div class="aw-codex-subdrawer" data-aw-cx-drawer="pref">';
+        if (typeof opts.setPoolPolicy === 'function') {
+          const nextUm = um === 'normal' ? 'downweight' : (um === 'downweight' ? 'mute' : 'normal');
+          const umLabel = um === 'mute' ? '已录池:暂退' : (um === 'downweight' ? '已录池:降权4%' : '已录池:常态');
+          fHtml += `<button type="button" class="aw-chip ${um !== 'normal' ? 'aw-chip--on' : ''}" data-aw-cx-unlmode="${nextUm}" title="点击切换已收录天象的随机池策略（常态 → 降权4% → 暂退）">${umLabel}</button>`;
+          fHtml += `<button type="button" class="aw-chip ${poolPolicy.hideSeenOnMap ? 'aw-chip--on' : ''}" data-aw-cx-hideseen="1" title="开启后地图大区气泡不再显示已收录的非灾厄天象">${poolPolicy.hideSeenOnMap ? '预报隐已录:开' : '预报隐已录:关'}</button>`;
+        }
+        if ((blacklistArr.length > 0 || mutedArr.length > 0) && (typeof opts.clearBlacklist === 'function' || typeof opts.clearMutedPool === 'function')) {
+          fHtml += '<button type="button" class="aw-chip" data-aw-cx-unblockall="1" title="恢复所有降权/暂退天象的正常随机权重">恢复权重</button>';
+        }
+        fHtml += '</div>';
       }
-      [['all', '全层级'], ['region', '大区'], ['celestial', '星穹'], ['micro', '微观'], ['mana', '魔力'], ['grace', '神恩'], ['sovereign', '尊位'], ['disaster', '灾厄']].forEach(([id, lbl]) => {
-        fHtml += `<button type="button" class="aw-chip ${UI.codexFilterTier === id ? 'aw-chip--on' : ''}" data-aw-cx-tr="${id}">${lbl}</button>`;
-      });
+
       shell.filterBtnsSpan.innerHTML = fHtml;
 
       shell.filterBtnsSpan.querySelectorAll('[data-aw-cx-st]').forEach(b => {
         b.onclick = ev => {
           ev.stopPropagation();
           UI.codexFilterStatus = b.getAttribute('data-aw-cx-st') || 'all';
+          renderCodexModal(true);
+        };
+      });
+      shell.filterBtnsSpan.querySelectorAll('[data-aw-cx-menu]').forEach(b => {
+        b.onclick = ev => {
+          ev.stopPropagation();
+          const m = b.getAttribute('data-aw-cx-menu');
+          if (m === 'tier') {
+            UI.codexTierMenuOpen = !UI.codexTierMenuOpen;
+            if (UI.codexTierMenuOpen) UI.codexPrefMenuOpen = false;
+          } else if (m === 'pref') {
+            UI.codexPrefMenuOpen = !UI.codexPrefMenuOpen;
+            if (UI.codexPrefMenuOpen) UI.codexTierMenuOpen = false;
+          }
           renderCodexModal(true);
         };
       });
@@ -16113,6 +16224,7 @@ function createMapUiController(host, options) {
         b.onclick = ev => {
           ev.stopPropagation();
           UI.codexFilterTier = b.getAttribute('data-aw-cx-tr') || 'all';
+          UI.codexTierMenuOpen = false;
           renderCodexModal(true);
         };
       });
@@ -16171,16 +16283,16 @@ function createMapUiController(host, options) {
       const monthHint = selected.months && selected.months.length ? `${selected.months.join('/')}月` : '全年皆可';
 
       const isDisasterEntry = selected.tier === 'disaster';
-      const chaseBtnHtml = (!isDisasterEntry && typeof opts.toggleChasePin === 'function')
-        ? `<button type="button" class="aw-chip ${isChasedSel ? 'aw-chip--on' : ''}" data-aw-cx-chase="${esc(selected.name)}" title="在全适配大区中提高此天象的随机权重（4倍权重，非必出），点此开关">${isChasedSel ? '已提高权重' : '提高权重'}</button>`
+      const canWeightCtrl = !isDisasterEntry && (typeof opts.toggleChasePin === 'function' || typeof opts.toggleBlacklist === 'function' || typeof opts.toggleMutedPool === 'function');
+      const isNormSel = !isChasedSel && !isBlkSel && !isMutedSel;
+      const weightGroupHtml = canWeightCtrl
+        ? `<span class="aw-weight-seg" data-aw-weight-ctrl="1">` +
+            (typeof opts.toggleBlacklist === 'function' ? `<button type="button" class="aw-seg-btn ${isBlkSel ? 'aw-seg-btn--on' : ''}" data-aw-cx-blk="${esc(selected.name)}" title="压低随机权重至极低频（约 4%）">降权</button>` : '') +
+            `<button type="button" class="aw-seg-btn ${isNormSel ? 'aw-seg-btn--on' : ''}" data-aw-cx-norm="${esc(selected.name)}" title="恢复默认随机权重与随机池状态">常态</button>` +
+            (typeof opts.toggleChasePin === 'function' ? `<button type="button" class="aw-seg-btn ${isChasedSel ? 'aw-seg-btn--on' : ''}" data-aw-cx-chase="${esc(selected.name)}" title="提高此天象随机权重（4倍权重）">增权</button>` : '') +
+            (typeof opts.toggleMutedPool === 'function' ? `<span class="aw-seg-div"></span><button type="button" class="aw-seg-btn ${isMutedSel ? 'aw-seg-btn--mute-on' : ''}" data-aw-cx-mute="${esc(selected.name)}" title="暂时退出随机池（图鉴仍完整保留）">${isMutedSel ? '已退' : '暂退'}</button>` : '') +
+          `</span>`
         : '';
-      const blkBtnHtml = (!isDisasterEntry && typeof opts.toggleBlacklist === 'function')
-        ? `<button type="button" class="aw-chip ${isBlkSel ? 'aw-chip--on' : ''}" data-aw-cx-blk="${esc(selected.name)}" title="保留图鉴展示但压低随机权重至极低频（约 4%），对天帷大彗等长周期天象尤佳">${isBlkSel ? '已降权(4%)' : '降低权重'}</button>`
-        : '';
-      const muteBtnHtml = (!isDisasterEntry && typeof opts.toggleMutedPool === 'function')
-        ? `<button type="button" class="aw-chip ${isMutedSel ? 'aw-chip--on' : ''}" data-aw-cx-mute="${esc(selected.name)}" title="图鉴中完整保留查阅记录，但本天象暂时退出随机池不再刷出（可随时放回）">${isMutedSel ? '放回随机池' : '暂退随机池'}</button>`
-        : '';
-      const weightGroupHtml = `<span style="display:inline-flex;gap:4px;flex-wrap:wrap">${chaseBtnHtml}${blkBtnHtml}${muteBtnHtml}</span>`;
 
       const radar = evaluateEntryRadar(selected, snap, { isBlacklisted: isBlkSel });
       let radarHtml = '';
@@ -16257,12 +16369,9 @@ function createMapUiController(host, options) {
           <div><span class="aw-lore-chip">出没大区</span><span>${esc(regionHint)}</span></div>
           <div><span class="aw-lore-chip">时令窗口</span><span>${esc(monthHint)}</span></div>
         </div>`;
-        bHtml += '<div class="aw-lore-hook"><div class="aw-lore-lbl">⚑ 探索提示</div><div class="aw-lore-txt">在对应地带满足气象与时令条件、或身处高概率感应区即可自然点亮并收录本条目；也可点击右上「当前:探索图鉴」切至全览模式直接查阅。</div></div>';
+        bHtml += '<div class="aw-lore-hook"><div class="aw-lore-lbl">探索提示</div><div class="aw-lore-txt">在对应地带满足气象与时令条件、或身处高概率感应区即可自然点亮并收录本条目；也可点右上「隐藏」切至「全览」直接查阅。</div></div>';
       } else {
-        const memoBtnHtml = (UI.modMemoBook && typeof opts.onOpenMemoBook === 'function')
-          ? `<button type="button" class="aw-chip" data-aw-cx-memo="${esc(selected.name)}" title="在天象手札本中书写此天象的旅途感想（零Token消耗）">✎ 记入天象手札</button>`
-          : '';
-        bHtml += `<div class="aw-card-title">${renderWeatherIcon(selected.iconKey, UI.iconMode, 18)}<span>${esc(selected.name)}</span><span class="aw-tag-pill">${esc(TIER_NAMES[selected.tier] || selected.tier)}</span><span style="margin-left:auto;display:inline-flex;gap:5px;flex-wrap:wrap">${weightGroupHtml}${memoBtnHtml}</span></div>`;
+        bHtml += `<div class="aw-card-title">${renderWeatherIcon(selected.iconKey, UI.iconMode, 18)}<span>${esc(selected.name)}</span><span class="aw-tag-pill">${esc(TIER_NAMES[selected.tier] || selected.tier)}</span><span style="margin-left:auto;display:inline-flex;gap:5px;flex-wrap:wrap">${weightGroupHtml}</span></div>`;
         if (unl) {
           bHtml += `<div class="aw-note-muted" style="margin-top:4px">★ 首次收录：${esc(unl.firstAt || '本存档')} · ${esc(unl.region || '阿斯塔利亚')}</div>`;
         } else if (cand) {
@@ -16271,7 +16380,7 @@ function createMapUiController(host, options) {
         bHtml += radarHtml;
         bHtml += `<div class="aw-note-muted" style="margin-top:6px">收录范围：${esc(regionHint)} ｜ 时令窗口：${esc(monthHint)}</div>`;
         if (selected.imageUrl) {
-          bHtml += `<div class="aw-codex-img-wrap" data-aw-cx-img-wrap="1" title="点击查看大图"><img class="aw-codex-img" src="${esc(selected.imageUrl)}" alt="${esc(selected.name)}" loading="lazy" data-aw-cx-img="1"><span class="aw-codex-img-hint">🔍 点击看大图</span></div>`;
+          bHtml += `<div class="aw-codex-img-wrap" data-aw-cx-img-wrap="1" title="点击查看大图"><img class="aw-codex-img" src="${esc(selected.imageUrl)}" alt="${esc(selected.name)}" loading="lazy" data-aw-cx-img="1"><span class="aw-codex-img-hint">点击看大图</span></div>`;
         }
         bHtml += formatLoreSections(selected.content, selected.name, selected.summary, UI.codexTheme);
       }
@@ -16296,7 +16405,25 @@ function createMapUiController(host, options) {
       blkBtn.onclick = ev => {
         ev.stopPropagation();
         const nm = blkBtn.getAttribute('data-aw-cx-blk') || '';
-        if (nm) Promise.resolve(opts.toggleBlacklist(nm)).then(() => { renderCodexModal(true); });
+        if (!nm) return;
+        const tasks = [Promise.resolve(opts.toggleBlacklist(nm))];
+        if (selected && chasedSet.has(nm) && !blacklistSet.has(nm) && typeof opts.toggleChasePin === 'function') {
+          tasks.push(Promise.resolve(opts.toggleChasePin(nm, '__all__')));
+        }
+        Promise.all(tasks).then(() => { renderCodexModal(true); });
+      };
+    }
+    const normBtn = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('[data-aw-cx-norm]') : null;
+    if (normBtn) {
+      normBtn.onclick = ev => {
+        ev.stopPropagation();
+        const nm = normBtn.getAttribute('data-aw-cx-norm') || '';
+        if (!nm) return;
+        const tasks = [];
+        if (chasedSet.has(nm) && typeof opts.toggleChasePin === 'function') tasks.push(Promise.resolve(opts.toggleChasePin(nm, '__all__')));
+        if (blacklistSet.has(nm) && typeof opts.toggleBlacklist === 'function') tasks.push(Promise.resolve(opts.toggleBlacklist(nm)));
+        if (mutedSet.has(nm) && typeof opts.toggleMutedPool === 'function') tasks.push(Promise.resolve(opts.toggleMutedPool(nm)));
+        if (tasks.length) Promise.all(tasks).then(() => { renderCodexModal(true); });
       };
     }
     const muteBtn = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('[data-aw-cx-mute]') : null;
@@ -16304,7 +16431,12 @@ function createMapUiController(host, options) {
       muteBtn.onclick = ev => {
         ev.stopPropagation();
         const nm = muteBtn.getAttribute('data-aw-cx-mute') || '';
-        if (nm) Promise.resolve(opts.toggleMutedPool(nm)).then(() => { renderCodexModal(true); });
+        if (!nm) return;
+        const tasks = [Promise.resolve(opts.toggleMutedPool(nm))];
+        if (selected && chasedSet.has(nm) && !mutedSet.has(nm) && typeof opts.toggleChasePin === 'function') {
+          tasks.push(Promise.resolve(opts.toggleChasePin(nm, '__all__')));
+        }
+        Promise.all(tasks).then(() => { renderCodexModal(true); });
       };
     }
     const radarTogBtn = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('[data-aw-cx-radartog]') : null;
@@ -16313,16 +16445,6 @@ function createMapUiController(host, options) {
         ev.stopPropagation();
         UI.codexRadarExpanded = !UI.codexRadarExpanded;
         renderCodexModal(true);
-      };
-    }
-    const memoJumpBtn = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('[data-aw-cx-memo]') : null;
-    if (memoJumpBtn && typeof opts.onOpenMemoBook === 'function') {
-      memoJumpBtn.onclick = ev => {
-        ev.stopPropagation();
-        const nm = memoJumpBtn.getAttribute('data-aw-cx-memo') || '';
-        closeOtherPanels('memo');
-        renderAll();
-        opts.onOpenMemoBook(nm);
       };
     }
     const cxImg = shell.bodyDiv.querySelector('[data-aw-cx-img]');
@@ -16364,12 +16486,18 @@ function createMapUiController(host, options) {
     const pop = UI.subRegPop;
     const snap = UI.snapshot;
     if (!pop) return;
-    if (!UI.modMapView || !UI.forecastMode || !UI.subRegOpen || !snap || !snap.regions) {
+    if (!UI.hudEditMode && (!UI.modMapView || !UI.forecastMode || !UI.subRegOpen || !snap || !snap.regions)) {
       pop.style.display = 'none';
       return;
     }
     pop.style.display = 'flex';
     applyCardSizing();
+    if (UI.hudEditMode && (!snap || !snap.regions)) {
+      pop._awKey = 'edit-preview';
+      pop._awIsHudBound = false;
+      pop.innerHTML = `<div class="aw-subreg-head"><span style="font-weight:800;font-size:12px">子区天气预报（布局预览）</span></div><div class="aw-subreg-list"><div class="aw-note-muted" style="padding:10px">按住虚线框拖移位置，拖动右下角缩放大小</div></div>${hudEditDecorHtml('subreg', '子区预报')}`;
+      return;
+    }
     const targetRid = (UI.subRegRegionId && snap.regions[UI.subRegRegionId])
       ? UI.subRegRegionId
       : ((snap.location && snap.location.regionId) || 'augustium');
@@ -16407,9 +16535,10 @@ function createMapUiController(host, options) {
       pop.style.setProperty('--aw-sub-head-bg', SUBREG_CLIMATE_TINT[headIconKey] || SUBREG_CLIMATE_TINT.partly);
     }
 
-    const key = `${targetRid}|${UI.msgId}|${UI.iconMode}|${subRows.map(s => `${s.id}:${s.base && s.base.label}:${s.special && s.special.name}:${s.isHere}:${Boolean(s.notes)}`).join(',')}`;
+    const key = `${UI.hudEditMode ? 'edit' : 'norm'}|${targetRid}|${UI.msgId}|${UI.iconMode}|${subRows.map(s => `${s.id}:${s.base && s.base.label}:${s.special && s.special.name}:${s.isHere}:${Boolean(s.notes)}`).join(',')}`;
     if (!forceRebuild && pop._awKey === key) return;
     pop._awKey = key;
+    pop._awIsHudBound = false;
 
     const tabsHtml = REGIONS.map(r =>
       `<button type="button" class="aw-chip ${r.id === targetRid ? 'aw-chip--on' : ''}" data-aw-sr-tab="${esc(r.id)}">${esc(r.shortName)}</button>`
@@ -16445,11 +16574,12 @@ function createMapUiController(host, options) {
 
     pop.innerHTML = `<div class="aw-subreg-head">
         <span style="display:inline-flex;align-items:center;gap:5px;font-weight:800;font-size:12px">${renderWeatherIcon(headIconKey, UI.iconMode, 15)}<span>子区天气预报 · ${esc((regObj && regObj.shortName) || '')}</span></span>
-        <button type="button" class="aw-close-btn" data-aw-sr-close="1">✕</button>
+        <button type="button" class="aw-close-btn" data-aw-sr-close="1">×</button>
       </div>
       <div class="aw-subreg-tabs">${tabsHtml}</div>
       <div class="aw-subreg-list">${rowsHtml}</div>
-      <div class="aw-resize-grip" data-aw-resize="subreg" title="按住斜拉调整子区预报窗口宽高">↙</div>`;
+      <div class="aw-resize-grip" data-aw-resize="subreg" title="按住斜拉调整子区预报窗口宽高">↙</div>
+      ${hudEditDecorHtml('subreg', '子区预报')}`;
 
     bindCornerResizeGrip(pop, {
       unit: 'px',
@@ -16485,7 +16615,7 @@ function createMapUiController(host, options) {
     });
   }
 
-  function applySingleHudBox(el, slotKey) {
+  function applySingleHudBox(el, slotKey, slotLabel) {
     if (!el || !el.style) return;
     const cfg = UI.hudPos && UI.hudPos[slotKey];
     if (cfg && cfg.leftPct != null && cfg.topPct != null) {
@@ -16501,19 +16631,24 @@ function createMapUiController(host, options) {
       el.style.bottom = '';
       el.style.transformOrigin = '';
     }
-    const sc = cfg && isFinite(Number(cfg.scale)) ? Number(cfg.scale) : 1;
+    const sc = cfg && isFinite(Number(cfg.scale)) ? Math.max(0.7, Math.min(1.45, Number(cfg.scale))) : 1;
     el.style.transform = sc !== 1 ? `scale(${sc.toFixed(2)})` : '';
+    if (UI.hudEditMode && slotLabel && el.querySelector) {
+      const tagEl = el.querySelector('[data-aw-hud-tag]');
+      if (tagEl) tagEl.textContent = `${slotLabel} · ${Math.round(sc * 100)}%`;
+    }
     if (el.classList) {
       if (UI.hudEditMode) el.classList.add('aw-hud-editable');
       else el.classList.remove('aw-hud-editable');
     }
   }
 
-  function wireHudDrag(el, slotKey) {
+  function wireHudDrag(el, slotKey, slotLabel) {
     if (!el) return;
     if (!UI.hudEditMode) {
       el._awHudDragStart = null;
       el._awHudDragging = false;
+      el._awHudScaling = false;
       if (el.onpointerdown && el._awIsHudBound) el.onpointerdown = null;
       if (el.onmousedown && el._awIsHudBound) el.onmousedown = null;
       if (el.ontouchstart && el._awIsHudBound) el.ontouchstart = null;
@@ -16522,11 +16657,72 @@ function createMapUiController(host, options) {
     }
     const doc = UI.doc;
     const par = el.parentElement;
-    if (!doc || !par || el._awIsHudBound) return;
+    if (!doc || !par) return;
     const Win = doc.defaultView || host;
     const getPt = e => (e && e.touches && e.touches[0]) || (e && e.changedTouches && e.changedTouches[0]) || e || {};
+
+    const scaleGrip = el.querySelector ? el.querySelector('[data-aw-hud-scale-grip]') : null;
+    if (scaleGrip && !scaleGrip._awIsGripBound) {
+      const onScaleStart = ev => {
+        if (!UI.hudEditMode || el._awHudScaling) return;
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        if (ev && ev.cancelable && typeof ev.preventDefault === 'function') ev.preventDefault();
+        el._awHudScaling = true;
+        const pt0 = getPt(ev);
+        const sx = Number(pt0.clientX) || 0;
+        const sy = Number(pt0.clientY) || 0;
+        const cur0 = (UI.hudPos && UI.hudPos[slotKey]) || { leftPct: null, topPct: null, scale: 1 };
+        const baseScale = isFinite(Number(cur0.scale)) ? Math.max(0.7, Math.min(1.45, Number(cur0.scale))) : 1;
+        const targets = [doc];
+        if (Win && Win !== doc && typeof Win.addEventListener === 'function') targets.push(Win);
+        const onScaleMove = mv => {
+          if (mv && mv.stopPropagation) mv.stopPropagation();
+          if (mv && mv.cancelable && typeof mv.preventDefault === 'function') mv.preventDefault();
+          const pt = getPt(mv);
+          const cxPt = isFinite(Number(pt.clientX)) ? Number(pt.clientX) : sx;
+          const cyPt = isFinite(Number(pt.clientY)) ? Number(pt.clientY) : sy;
+          const delta = ((cxPt - sx) + (cyPt - sy)) / 220;
+          const nextScale = Math.max(0.7, Math.min(1.45, Number((baseScale + delta).toFixed(2))));
+          const cur = (UI.hudPos && UI.hudPos[slotKey]) || { leftPct: null, topPct: null, scale: 1 };
+          UI.hudPos[slotKey] = { leftPct: cur.leftPct, topPct: cur.topPct, scale: nextScale };
+          applySingleHudBox(el, slotKey, slotLabel);
+          applyCardSizing();
+        };
+        const onScaleUp = () => {
+          el._awHudScaling = false;
+          targets.forEach(tgt => {
+            if (!tgt || typeof tgt.removeEventListener !== 'function') return;
+            tgt.removeEventListener('pointermove', onScaleMove, true);
+            tgt.removeEventListener('mousemove', onScaleMove, true);
+            tgt.removeEventListener('touchmove', onScaleMove, true);
+            tgt.removeEventListener('pointerup', onScaleUp, true);
+            tgt.removeEventListener('mouseup', onScaleUp, true);
+            tgt.removeEventListener('touchend', onScaleUp, true);
+            tgt.removeEventListener('touchcancel', onScaleUp, true);
+          });
+          savePrefs();
+        };
+        targets.forEach(tgt => {
+          if (!tgt || typeof tgt.addEventListener !== 'function') return;
+          tgt.addEventListener('pointermove', onScaleMove, true);
+          tgt.addEventListener('mousemove', onScaleMove, true);
+          tgt.addEventListener('touchmove', onScaleMove, { capture: true, passive: false });
+          tgt.addEventListener('pointerup', onScaleUp, true);
+          tgt.addEventListener('mouseup', onScaleUp, true);
+          tgt.addEventListener('touchend', onScaleUp, true);
+          tgt.addEventListener('touchcancel', onScaleUp, true);
+        });
+      };
+      scaleGrip.onpointerdown = onScaleStart;
+      scaleGrip.onmousedown = onScaleStart;
+      scaleGrip.ontouchstart = onScaleStart;
+      scaleGrip._awIsGripBound = true;
+    }
+
+    if (el._awIsHudBound) return;
     const onStart = ev => {
-      if (!UI.hudEditMode || el._awHudDragging) return;
+      if (!UI.hudEditMode || el._awHudDragging || el._awHudScaling) return;
+      if (ev && ev.target && ev.target.getAttribute && ev.target.getAttribute('data-aw-hud-scale-grip')) return;
       if (ev && ev.stopPropagation) ev.stopPropagation();
       if (ev && ev.cancelable && typeof ev.preventDefault === 'function') ev.preventDefault();
       const pr = typeof par.getBoundingClientRect === 'function' ? par.getBoundingClientRect() : null;
@@ -16549,13 +16745,15 @@ function createMapUiController(host, options) {
         if (mv && mv.stopPropagation) mv.stopPropagation();
         if (mv && mv.cancelable && typeof mv.preventDefault === 'function') mv.preventDefault();
         const pt = getPt(mv);
-        const dxPct = (((Number(pt.clientX) || sx) - sx) / pr.width) * 100;
-        const dyPct = (((Number(pt.clientY) || sy) - sy) / pr.height) * 100;
+        const cxPt = isFinite(Number(pt.clientX)) ? Number(pt.clientX) : sx;
+        const cyPt = isFinite(Number(pt.clientY)) ? Number(pt.clientY) : sy;
+        const dxPct = ((cxPt - sx) / pr.width) * 100;
+        const dyPct = ((cyPt - sy) / pr.height) * 100;
         curL = Math.max(0, Math.min(88, Number((baseLeftPct + dxPct).toFixed(1))));
         curT = Math.max(0, Math.min(88, Number((baseTopPct + dyPct).toFixed(1))));
         const prevScale = (UI.hudPos[slotKey] && UI.hudPos[slotKey].scale) || 1;
         UI.hudPos[slotKey] = { leftPct: curL, topPct: curT, scale: prevScale };
-        applySingleHudBox(el, slotKey);
+        applySingleHudBox(el, slotKey, slotLabel);
       };
       const targets = [doc];
       if (Win && Win !== doc && typeof Win.addEventListener === 'function') targets.push(Win);
@@ -16591,12 +16789,17 @@ function createMapUiController(host, options) {
   }
 
   function applyHudLayouts() {
-    applySingleHudBox(UI.toolbar, 'toolbar');
-    applySingleHudBox(UI.astroBar, 'astro');
-    applySingleHudBox(UI.sovereignBanner, 'sovereign');
-    wireHudDrag(UI.toolbar, 'toolbar');
-    wireHudDrag(UI.astroBar, 'astro');
-    wireHudDrag(UI.sovereignBanner, 'sovereign');
+    const hudBlocks = [
+      [UI.toolbar, 'toolbar', '工具栏'],
+      [UI.astroBar, 'astro', '星穹共鸣'],
+      [UI.detailCard, 'detail', '地区详卡'],
+      [UI.subRegPop, 'subreg', '子区预报'],
+      [UI.settingsPop, 'settings', '视图调节']
+    ];
+    hudBlocks.forEach(([el, slot, label]) => {
+      applySingleHudBox(el, slot, label);
+      wireHudDrag(el, slot, label);
+    });
     applyCardSizing();
   }
 
@@ -16608,62 +16811,17 @@ function createMapUiController(host, options) {
       return;
     }
     eb.style.display = 'flex';
-    const show = UI.hudToolbarShow || { codex: true, memo: true, settings: true, subregions: true };
-    const pctOf = slot => Math.round((((UI.hudPos[slot] && UI.hudPos[slot].scale) || 1)) * 100);
-    eb.innerHTML = `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-        <span style="font-weight:800">布局编辑模式（按住虚线框可拖动）</span>
-        <span style="display:inline-flex;gap:4px">
-          <button type="button" class="aw-chip" data-aw-he-reset="1">重置</button>
-          <button type="button" class="aw-chip aw-chip--on" data-aw-he-done="1">完成</button>
-        </span>
-      </div>
-      <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap">
-        <span class="aw-note-muted">顶部入口显隐：</span>
-        <button type="button" class="aw-chip ${show.codex !== false ? 'aw-chip--on' : ''}" data-aw-he-vis="codex">图鉴</button>
-        <button type="button" class="aw-chip ${show.memo !== false ? 'aw-chip--on' : ''}" data-aw-he-vis="memo">手札</button>
-        <button type="button" class="aw-chip ${show.subregions !== false ? 'aw-chip--on' : ''}" data-aw-he-vis="subregions">子区</button>
-        <button type="button" class="aw-chip ${show.settings !== false ? 'aw-chip--on' : ''}" data-aw-he-vis="settings">调节</button>
-      </div>
-      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-        <span>工具栏 ${pctOf('toolbar')}% <button type="button" class="aw-mini-step" data-aw-he-scale="toolbar:-0.1">-</button><button type="button" class="aw-mini-step" data-aw-he-scale="toolbar:+0.1">+</button></span>
-        <span>星穹栏 ${pctOf('astro')}% <button type="button" class="aw-mini-step" data-aw-he-scale="astro:-0.1">-</button><button type="button" class="aw-mini-step" data-aw-he-scale="astro:+0.1">+</button></span>
-        <span>尊位条 ${pctOf('sovereign')}% <button type="button" class="aw-mini-step" data-aw-he-scale="sovereign:-0.1">-</button><button type="button" class="aw-mini-step" data-aw-he-scale="sovereign:+0.1">+</button></span>
-      </div>
-      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:3px;border-top:1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 36%, transparent)">
-        <span>图鉴窗 ${pctOf('codex')}% <button type="button" class="aw-mini-step" data-aw-he-scale="codex:-0.05">-</button><button type="button" class="aw-mini-step" data-aw-he-scale="codex:+0.05">+</button></span>
-        <span>手札窗 ${pctOf('memo')}% <button type="button" class="aw-mini-step" data-aw-he-scale="memo:-0.05">-</button><button type="button" class="aw-mini-step" data-aw-he-scale="memo:+0.05">+</button></span>
-        <span>子区窗 ${pctOf('subreg')}% <button type="button" class="aw-mini-step" data-aw-he-scale="subreg:-0.05">-</button><button type="button" class="aw-mini-step" data-aw-he-scale="subreg:+0.05">+</button></span>
-        <span>调节窗 ${pctOf('modules')}% <button type="button" class="aw-mini-step" data-aw-he-scale="modules:-0.05">-</button><button type="button" class="aw-mini-step" data-aw-he-scale="modules:+0.05">+</button></span>
-      </div>`;
+    eb.innerHTML = `<span style="font-weight:700">布局编辑 · 拖框移位 · 拖右下角缩放</span>
+      <span style="display:inline-flex;gap:5px;flex-shrink:0">
+        <button type="button" class="aw-chip" data-aw-he-reset="1">重置</button>
+        <button type="button" class="aw-chip aw-chip--on" data-aw-he-done="1">完成</button>
+      </span>`;
 
-    eb.querySelectorAll('[data-aw-he-vis]').forEach(b => {
-      b.onclick = ev => {
-        ev.stopPropagation();
-        const k = b.getAttribute('data-aw-he-vis');
-        UI.hudToolbarShow[k] = UI.hudToolbarShow[k] === false;
-        savePrefs();
-        renderAll(true);
-      };
-    });
-    eb.querySelectorAll('[data-aw-he-scale]').forEach(b => {
-      b.onclick = ev => {
-        ev.stopPropagation();
-        const [slot, deltaStr] = b.getAttribute('data-aw-he-scale').split(':');
-        const cur = UI.hudPos[slot] || { leftPct: null, topPct: null, scale: 1 };
-        const nextScale = Math.max(0.7, Math.min(1.35, Number(((cur.scale || 1) + Number(deltaStr || 0)).toFixed(2))));
-        UI.hudPos[slot] = Object.assign({}, cur, { scale: nextScale });
-        savePrefs();
-        applyHudLayouts();
-        if (slot === 'memo' && typeof opts.onHudScaleChanged === 'function') opts.onHudScaleChanged();
-        renderHudEditBar();
-      };
-    });
     const rBtn = eb.querySelector('[data-aw-he-reset]');
     if (rBtn) {
       rBtn.onclick = ev => {
         ev.stopPropagation();
-        UI.hudToolbarShow = { codex: true, memo: true, settings: true, subregions: true };
-        UI.hudPos = { toolbar: null, astro: null, sovereign: null, codex: null, memo: null, subreg: null, modules: null };
+        UI.hudPos = { toolbar: null, astro: null, detail: null, subreg: null, settings: null, modules: null, codex: null, memo: null };
         savePrefs();
         if (typeof opts.onHudScaleChanged === 'function') opts.onHudScaleChanged();
         renderAll(true);
@@ -16683,7 +16841,6 @@ function createMapUiController(host, options) {
   function renderAll(forceRebuild) {
     applyForecastMarkerFade();
     renderToolbar();
-    renderSovereignBanner();
     renderModulesPop(Boolean(forceRebuild));
     renderSettingsPop(Boolean(forceRebuild));
     renderSubRegionPop(Boolean(forceRebuild));
@@ -16729,11 +16886,16 @@ function createMapUiController(host, options) {
       canvas.querySelectorAll('#__aw_veil_svg__, #__aw_fx_canvas__').forEach(el => el.remove());
       const par = canvas.parentElement;
       if (par) {
-        par.querySelectorAll('#__aw_badges__, #__aw_toolbar__, #__aw_settings_pop__, #__aw_modules_pop__, #__aw_sovereign_banner__, #__aw_astro_bar__, #__aw_detail_card__, #__aw_codex_modal__, #__aw_subreg_pop__, #__aw_hud_edit_bar__').forEach(el => el.remove());
+        par.querySelectorAll('#__aw_badges__, #__aw_toolbar__, #__aw_settings_pop__, #__aw_modules_pop__, #__aw_astro_bar__, #__aw_detail_card__, #__aw_codex_modal__, #__aw_subreg_pop__, #__aw_hud_edit_bar__').forEach(el => el.remove());
+        if (par.classList) par.classList.remove('aw-hud-editing-anchor');
       }
       if (canvas.classList) {
         canvas.classList.remove('aw-markers-locked');
         canvas.classList.remove('aw-markers-hidden');
+        canvas.classList.remove('aw-hud-editing-map');
+      }
+      if (UI.doc && UI.doc.body && UI.doc.body.classList) {
+        UI.doc.body.classList.remove('aw-hud-editing-body');
       }
       if (UI.overlayHost && UI.overlayHost.style) UI.overlayHost.style.pointerEvents = '';
       canvas.querySelectorAll('.openseadragon-overlay-wrapper').forEach(el => {
@@ -16766,7 +16928,6 @@ function createMapUiController(host, options) {
     UI.toolbar = null;
     UI.settingsPop = null;
     UI.modulesPop = null;
-    UI.sovereignBanner = null;
     UI.astroBar = null;
     UI.detailCard = null;
     UI.codexModal = null;
@@ -16808,7 +16969,6 @@ function createMapUiController(host, options) {
             UI.toolbar = null;
             UI.settingsPop = null;
             UI.modulesPop = null;
-            UI.sovereignBanner = null;
             UI.astroBar = null;
             UI.detailCard = null;
             UI.codexModal = null;
@@ -16887,7 +17047,8 @@ function createMapUiController(host, options) {
     start,
     notifyUpdated,
     renderModulesPop,
-    renderSovereignBanner,
+    renderAstroBar,
+    renderAll,
     openCodexForTerm,
     destroy,
     findMap,
@@ -16901,7 +17062,7 @@ const SEED_KEY = 'astaria_weather_seed';
 const ETERNAL_MODE_KEY = 'astaria_weather_eternal_mode';
 const AUTO_RELOAD_VER_KEY = '__astaria_weather_auto_reloaded_ver__';
 const CDN_CFG_KEY = '__astaria_weather_cdn_cfg__';
-const SCRIPT_VERSION = '1.5.2';
+const SCRIPT_VERSION = '1.5.3';
 const DEFAULT_CDN_REPO = 'danxiaoniao-glitch/danhuang-astaria-weather';
 const JSDELIVR_HOSTS = ['cdn.jsdelivr.net', 'testingcf.jsdelivr.net'];
 const EXTENDED_JSDELIVR_HOSTS = ['testingcf.jsdelivr.net', 'fastly.jsdelivr.net', 'gcore.jsdelivr.net', 'cdn.jsdelivr.net'];
@@ -17640,6 +17801,9 @@ function bootAstariaWeather(host) {
         const res = toggleBlacklist(h, name);
         if (res && res.blacklisted && name) {
           saveMutedPool(h, loadMutedPool(h).filter(x => x !== name));
+          if (loadChasePins(h).items.some(it => it && it.name === name)) {
+            toggleChasePin(h, name, '__all__', getLatestMessageId());
+          }
         }
         await syncLatest(false);
         return res;
@@ -17654,6 +17818,9 @@ function bootAstariaWeather(host) {
         const res = toggleMutedPool(h, name);
         if (res && res.muted && name) {
           saveBlacklist(h, loadBlacklist(h).filter(x => x !== name));
+          if (loadChasePins(h).items.some(it => it && it.name === name)) {
+            toggleChasePin(h, name, '__all__', getLatestMessageId());
+          }
         }
         await syncLatest(false);
         return res;
@@ -17731,6 +17898,13 @@ function bootAstariaWeather(host) {
       onHudScaleChanged: () => {
         if (STATE.memoBookCtrl) STATE.memoBookCtrl.refresh();
       },
+      onTextFloatFontSizeChanged: (fs) => {
+        if (STATE.textFloatCtrl && typeof STATE.textFloatCtrl.setFontSize === 'function') {
+          STATE.textFloatCtrl.setFontSize(fs);
+        } else if (STATE.textFloatCtrl) {
+          STATE.textFloatCtrl.refresh();
+        }
+      },
       onOpenMemoBook: (termName) => {
         if (STATE.memoBookCtrl) STATE.memoBookCtrl.openBook(termName);
       },
@@ -17765,7 +17939,7 @@ function bootAstariaWeather(host) {
         } catch (e) { /* ignore */ }
         return '阿斯塔利亚存档';
       },
-      getEnabled: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.modMemoBook : true),
+      getEnabled: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.modMemoBook : false),
       getBookSize: () => (STATE.uiCtrl ? { widthPct: STATE.uiCtrl.UI.memoWidthPct, heightPct: STATE.uiCtrl.UI.memoHeightPct } : { widthPct: 0, heightPct: 0 }),
       getBookScale: () => {
         const hp = STATE.uiCtrl && STATE.uiCtrl.UI && STATE.uiCtrl.UI.hudPos;
@@ -17800,7 +17974,8 @@ function bootAstariaWeather(host) {
       getCodex: () => loadCodex(h),
       getEnabled: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.modTextFloat : true),
       getCodexEnabled: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.modCodexEntry : true),
-      getMemoEnabled: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.modMemoBook : true),
+      getMemoEnabled: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.modMemoBook : false),
+      getFontSize: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.textFloatFontSize : 15),
       getIconMode: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.iconMode : 'svg'),
       getCodexTheme: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.codexTheme : 'journal'),
       getWeatherBracket: () => loadWeatherBracket(h),

@@ -5,7 +5,7 @@ const { renderWeatherIcon } = require('./icons');
 const { findBracketedLoreTerms, parseBracketPair, DEFAULT_WEATHER_BRACKET } = require('./loreScanner');
 const { REGION_BY_ID } = require('./regions');
 
-const TF_STYLE_VER = '1.2.6';
+const TF_STYLE_VER = '1.5.3';
 const TF_PREFS_KEY = '__astaria_weather_tf_prefs__';
 const TF_THEME_CACHE_KEY = '__astaria_weather_theme_cache__';
 
@@ -201,19 +201,20 @@ function ensureTextFloatStyles(doc) {
     #__aw_text_popover__ {
       position: fixed;
       z-index: 99990;
+      --aw-float-fs: 15px;
       width: min(var(--aw-pop-w, 268px), calc(100vw - 20px));
-      max-height: min(var(--aw-pop-mh, 260px), calc(100vh - 24px));
+      max-height: min(var(--aw-pop-mh, 300px), calc(100vh - 24px));
       overflow-y: auto;
       pointer-events: auto;
       display: none;
       border-radius: 10px;
-      padding: 10px 12px 14px;
+      padding: 11px 13px 15px;
       border: 1px solid var(--theme-card-border, rgba(145, 114, 70, 0.55));
       background: var(--theme-card-bg, rgba(248, 241, 226, 0.97));
       color: var(--theme-text-primary, #2b2015);
       font-family: var(--aw-chat-font, var(--mainFontFamily, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif));
-      font-size: 11.5px;
-      line-height: 1.58;
+      font-size: var(--aw-float-fs, 15px);
+      line-height: 1.65;
       box-shadow: 0 10px 30px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.25);
       backdrop-filter: blur(8px);
       box-sizing: border-box;
@@ -254,14 +255,14 @@ function ensureTextFloatStyles(doc) {
     }
     .aw-pop-title {
       display: inline-flex; align-items: center; gap: 5px;
-      font-weight: 800; font-size: 12.5px; min-width: 0;
+      font-weight: 800; font-size: calc(var(--aw-float-fs, 15px) + 1px); min-width: 0;
       color: var(--theme-text-primary, #2b2015);
     }
     .aw-pop-pills {
       display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0;
     }
     .aw-pop-pill {
-      padding: 1px 6px; border-radius: 999px; font-size: 9.5px; font-weight: 700;
+      padding: 2px 7px; border-radius: 999px; font-size: calc(var(--aw-float-fs, 15px) - 3.5px); font-weight: 700;
       border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 42%, transparent);
       background: var(--theme-surface-muted, rgba(160, 130, 90, 0.14));
       color: var(--theme-text-secondary, #5a4632);
@@ -275,7 +276,7 @@ function ensureTextFloatStyles(doc) {
     .aw-pop-pill--jump { cursor: pointer; }
     .aw-pop-pill--jump:hover { filter: brightness(1.08); }
     .aw-pop-body {
-      font-size: 11px; line-height: 1.66; white-space: pre-wrap;
+      font-size: var(--aw-float-fs, 15px); line-height: 1.65; white-space: pre-wrap;
       color: var(--theme-text-secondary, #4b3a28);
     }
     .aw-pop-img-wrap {
@@ -296,12 +297,13 @@ function ensureTextFloatStyles(doc) {
       pointer-events: none;
     }
     .aw-pop-close {
-      background: transparent; border: none; padding: 0 3px; cursor: pointer;
-      color: var(--theme-text-muted, #7d6b56); font-size: 11px; line-height: 1;
+      background: transparent; border: none; padding: 0 4px; cursor: pointer;
+      color: var(--theme-text-muted, #7d6b56); font-size: 14px; line-height: 1;
     }
     #__aw_mini_codex__ {
       position: fixed;
       z-index: 99992;
+      --aw-float-fs: 15px;
       width: min(var(--aw-mini-w, 460px), calc(100vw - 20px));
       height: min(var(--aw-mini-h, 360px), calc(100vh - 24px));
       display: none;
@@ -311,8 +313,8 @@ function ensureTextFloatStyles(doc) {
       background: var(--theme-card-bg, rgba(248, 241, 226, 0.98));
       color: var(--theme-text-primary, #2b2015);
       font-family: var(--aw-chat-font, var(--mainFontFamily, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif));
-      font-size: 11.5px;
-      line-height: 1.55;
+      font-size: calc(var(--aw-float-fs, 15px) - 1px);
+      line-height: 1.6;
       box-shadow: 0 14px 36px rgba(0, 0, 0, 0.36);
       backdrop-filter: blur(8px);
       overflow: hidden;
@@ -563,7 +565,8 @@ function createTextFloatController(host, options) {
       popWidth: 268,
       popMaxHeight: 0,
       miniWidth: 460,
-      miniHeight: 360
+      miniHeight: 360,
+      fontSize: 15
     }
   };
 
@@ -576,10 +579,33 @@ function createTextFloatController(host, options) {
     return null;
   }
 
+  function clampFontSize(v) {
+    const n = Number(v);
+    if (!isFinite(n)) return 15;
+    return Math.max(12, Math.min(22, Math.round(n)));
+  }
+
+  function resolveFontSize() {
+    if (typeof opts.getFontSize === 'function') {
+      const ext = opts.getFontSize();
+      if (ext != null && isFinite(Number(ext))) return clampFontSize(ext);
+    }
+    return clampFontSize(TF.prefs.fontSize || 15);
+  }
+
   function loadTfPrefs() {
     try {
       const st = getTfStorage();
       if (!st) return;
+      const uiRaw = st.getItem('__astaria_weather_prefs__');
+      if (uiRaw) {
+        try {
+          const uo = JSON.parse(uiRaw);
+          if (uo && typeof uo.textFloatFontSize === 'number' && isFinite(uo.textFloatFontSize)) {
+            TF.prefs.fontSize = clampFontSize(uo.textFloatFontSize);
+          }
+        } catch (e) { /* ignore */ }
+      }
       const raw = st.getItem(TF_PREFS_KEY);
       if (!raw) return;
       const o = JSON.parse(raw);
@@ -596,6 +622,9 @@ function createTextFloatController(host, options) {
       if (typeof o.miniHeight === 'number' && isFinite(o.miniHeight)) {
         TF.prefs.miniHeight = Math.max(220, Math.min(620, Math.round(o.miniHeight)));
       }
+      if (typeof o.fontSize === 'number' && isFinite(o.fontSize)) {
+        TF.prefs.fontSize = clampFontSize(o.fontSize);
+      }
     } catch (e) { /* ignore */ }
   }
 
@@ -609,13 +638,23 @@ function createTextFloatController(host, options) {
 
   function applySizeVars(el, kind) {
     if (!el || !el.style || typeof el.style.setProperty !== 'function') return;
+    const fs = resolveFontSize();
+    el.style.setProperty('--aw-float-fs', fs + 'px');
     if (kind === 'pop') {
       el.style.setProperty('--aw-pop-w', TF.prefs.popWidth + 'px');
-      el.style.setProperty('--aw-pop-mh', TF.prefs.popMaxHeight > 0 ? TF.prefs.popMaxHeight + 'px' : '260px');
+      el.style.setProperty('--aw-pop-mh', TF.prefs.popMaxHeight > 0 ? TF.prefs.popMaxHeight + 'px' : '300px');
     } else if (kind === 'mini') {
       el.style.setProperty('--aw-mini-w', TF.prefs.miniWidth + 'px');
       el.style.setProperty('--aw-mini-h', TF.prefs.miniHeight + 'px');
     }
+  }
+
+  function setFontSize(nextFs) {
+    TF.prefs.fontSize = clampFontSize(nextFs);
+    saveTfPrefs();
+    if (TF.popover) applySizeVars(TF.popover, 'pop');
+    if (TF.miniCodex) applySizeVars(TF.miniCodex, 'mini');
+    return TF.prefs.fontSize;
   }
 
   function wireCornerResize(gripEl, boxEl, kind) {
@@ -1034,18 +1073,15 @@ function createTextFloatController(host, options) {
         <div><span class="aw-mj-chip">出没大区</span><span>${escTf(regionHint)}</span></div>
         <div><span class="aw-mj-chip">时令窗口</span><span>${escTf(monthHint)}</span></div>
       </div>`;
-      mh += `<div class="aw-mj-hook"><div class="aw-mj-lbl">⚑ 探索提示</div><div>在对应地带满足气象与时令条件即可点亮收录；点右上「当前:探索」可切全览查阅。</div></div>`;
+      mh += `<div class="aw-mj-hook"><div class="aw-mj-lbl">探索提示</div><div>在对应地带满足气象与时令条件即可点亮收录；点右上「隐藏」切至「全览」查阅。</div></div>`;
       return mh;
     }
 
     let h = `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
       ${renderWeatherIcon(entry.iconKey, iconMode, 16)}
-      <b style="font-size:12.5px">${escTf(entry.name)}</b>
+      <b style="font-size:13.5px">${escTf(entry.name)}</b>
       <span class="aw-pop-pill">${escTf(tierLbl)}</span>
-      <span class="aw-pop-pill ${isUnl ? 'aw-pop-pill--unlocked' : ''}">${isUnl ? '★ 已收录' : '？ 未遇见'}</span>
-      ${(typeof opts.onOpenMemo === 'function' && (typeof opts.getMemoEnabled !== 'function' || opts.getMemoEnabled()))
-        ? `<button type="button" class="aw-pop-pill aw-pop-pill--jump" data-aw-mc-memo="${escTf(entry.name)}" title="打开天象手札书卷写一句感触">✎ 手札</button>`
-        : ''}
+      <span class="aw-pop-pill ${isUnl ? 'aw-pop-pill--unlocked' : ''}">${isUnl ? '已收录' : '未遇见'}</span>
     </div>`;
     if (isUnl && (unlockedObj.firstAt || unlockedObj.region)) {
       h += `<div style="font-size:10px;opacity:0.75;margin-top:4px">★ 首次收录：${escTf(unlockedObj.region || '阿斯塔利亚')} · ${escTf(unlockedObj.firstAt || '')}</div>`;
@@ -1192,13 +1228,13 @@ function createTextFloatController(host, options) {
       || null;
     if (selected && !TF.miniSelectedName) TF.miniSelectedName = selected.name;
 
-    shell.headDiv.innerHTML = `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-weight:800;font-size:12px">
-        <span>📖 天象图鉴</span>
+    shell.headDiv.innerHTML = `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-weight:800;font-size:12.5px">
+        <span>天象图鉴</span>
         <span class="aw-pop-pill">已收录 ${unlockedCount}/${entries.length}</span>
       </div>
       <div style="display:flex;align-items:center;gap:5px">
-        <button type="button" class="aw-mini-chip ${TF.miniBrowseAll ? 'aw-mini-chip--on' : ''}" data-aw-mc-act="toggle-all">${TF.miniBrowseAll ? '当前:全览' : '当前:探索'}</button>
-        <button type="button" class="aw-pop-close" data-aw-mc-act="close" title="关闭图鉴小窗">✕</button>
+        <button type="button" class="aw-mini-chip ${TF.miniBrowseAll ? 'aw-mini-chip--on' : ''}" data-aw-mc-act="toggle-all">${TF.miniBrowseAll ? '全览' : '隐藏'}</button>
+        <button type="button" class="aw-pop-close" data-aw-mc-act="close" title="关闭图鉴小窗">×</button>
       </div>`;
     const closeBtn = shell.headDiv.querySelector('[data-aw-mc-act="close"]');
     if (closeBtn) closeBtn.onclick = ev => { if (ev && ev.stopPropagation) ev.stopPropagation(); closeMiniCodex(); };
@@ -1267,16 +1303,6 @@ function createTextFloatController(host, options) {
     const activeTheme = getActiveCodexTheme();
     shell.detailDiv.setAttribute('class', `aw-mini-detail aw-mini-detail--${activeTheme}`);
     shell.detailDiv.innerHTML = formatMiniDetailHtml(selected, selected ? unlocked[selected.name] : null, isRevealed, iconMode);
-    const mcMemoBtn = shell.detailDiv.querySelector('[data-aw-mc-memo]');
-    if (mcMemoBtn && typeof opts.onOpenMemo === 'function') {
-      mcMemoBtn.onclick = ev => {
-        if (ev && ev.stopPropagation) ev.stopPropagation();
-        const nm = mcMemoBtn.getAttribute('data-aw-mc-memo') || (selected && selected.name) || '';
-        closeMiniCodex();
-        hidePopover(true);
-        opts.onOpenMemo(nm);
-      };
-    }
     const mcZoom = shell.detailDiv.querySelector('[data-aw-mc-zoom]');
     if (mcZoom && selected && selected.imageUrl) {
       mcZoom.onclick = ev => {
@@ -1316,17 +1342,15 @@ function createTextFloatController(host, options) {
     const unlocked = Boolean(codex.unlocked && codex.unlocked[name]);
     const iconMode = typeof opts.getIconMode === 'function' ? opts.getIconMode() : 'svg';
     const codexEnabled = typeof opts.getCodexEnabled === 'function' ? Boolean(opts.getCodexEnabled()) : true;
-    const memoEnabled = (typeof opts.onOpenMemo === 'function') && (typeof opts.getMemoEnabled !== 'function' || Boolean(opts.getMemoEnabled()));
     const tierLbl = TF_TIER_LABELS[entry.tier] || '天象';
     const brief = distillBrief(entry);
 
     let html = `<div class="aw-pop-head">
-      <div class="aw-pop-title">${renderWeatherIcon(entry.iconKey, iconMode, 14)}<span>${escTf(entry.name)}</span></div>
+      <div class="aw-pop-title">${renderWeatherIcon(entry.iconKey, iconMode, 15)}<span>${escTf(entry.name)}</span></div>
       <div class="aw-pop-pills">
         <span class="aw-pop-pill">${escTf(tierLbl)}</span>
         <span class="aw-pop-pill ${unlocked ? 'aw-pop-pill--unlocked' : ''} ${codexEnabled ? 'aw-pop-pill--jump' : ''}" ${codexEnabled ? 'data-aw-pop-jump="1" title="点击在旁边展开图鉴目录详情"' : ''}>${unlocked ? '已收录' : '未收录'}</span>
-        ${memoEnabled ? `<span class="aw-pop-pill aw-pop-pill--jump" data-aw-pop-memo="1" title="打开天象手札写一句旅途备忘">✎ 手札</span>` : ''}
-        <button type="button" class="aw-pop-close" data-aw-pop-close="1" title="收起">✕</button>
+        <button type="button" class="aw-pop-close" data-aw-pop-close="1" title="收起">×</button>
       </div>
     </div>`;
     html += `<div class="aw-pop-body">${escTf(brief)}</div>`;
@@ -1363,16 +1387,6 @@ function createTextFloatController(host, options) {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         if (typeof opts.onJumpToCodex === 'function') opts.onJumpToCodex(name);
         openMiniCodex(name, termEl);
-      };
-    }
-
-    const memoBtn = pop.querySelector('[data-aw-pop-memo]');
-    if (memoBtn && typeof opts.onOpenMemo === 'function') {
-      memoBtn.onclick = ev => {
-        if (ev && ev.stopPropagation) ev.stopPropagation();
-        closeMiniCodex();
-        hidePopover(true);
-        opts.onOpenMemo(name);
       };
     }
 
@@ -1580,6 +1594,9 @@ function createTextFloatController(host, options) {
   }
 
   function refresh() {
+    loadTfPrefs();
+    if (TF.popover) applySizeVars(TF.popover, 'pop');
+    if (TF.miniCodex) applySizeVars(TF.miniCodex, 'mini');
     if (!isEnabled()) {
       clearAllHighlights();
     } else {
@@ -1605,6 +1622,7 @@ function createTextFloatController(host, options) {
     scanNow,
     scheduleScan,
     refresh,
+    setFontSize,
     showPopoverForTerm,
     hidePopover,
     openMiniCodex,

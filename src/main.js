@@ -20,7 +20,7 @@ const SEED_KEY = 'astaria_weather_seed';
 const ETERNAL_MODE_KEY = 'astaria_weather_eternal_mode';
 const AUTO_RELOAD_VER_KEY = '__astaria_weather_auto_reloaded_ver__';
 const CDN_CFG_KEY = '__astaria_weather_cdn_cfg__';
-const SCRIPT_VERSION = '1.5.2';
+const SCRIPT_VERSION = '1.5.3';
 const DEFAULT_CDN_REPO = 'danxiaoniao-glitch/danhuang-astaria-weather';
 const JSDELIVR_HOSTS = ['cdn.jsdelivr.net', 'testingcf.jsdelivr.net'];
 const EXTENDED_JSDELIVR_HOSTS = ['testingcf.jsdelivr.net', 'fastly.jsdelivr.net', 'gcore.jsdelivr.net', 'cdn.jsdelivr.net'];
@@ -759,6 +759,9 @@ function bootAstariaWeather(host) {
         const res = toggleBlacklist(h, name);
         if (res && res.blacklisted && name) {
           saveMutedPool(h, loadMutedPool(h).filter(x => x !== name));
+          if (loadChasePins(h).items.some(it => it && it.name === name)) {
+            toggleChasePin(h, name, '__all__', getLatestMessageId());
+          }
         }
         await syncLatest(false);
         return res;
@@ -773,6 +776,9 @@ function bootAstariaWeather(host) {
         const res = toggleMutedPool(h, name);
         if (res && res.muted && name) {
           saveBlacklist(h, loadBlacklist(h).filter(x => x !== name));
+          if (loadChasePins(h).items.some(it => it && it.name === name)) {
+            toggleChasePin(h, name, '__all__', getLatestMessageId());
+          }
         }
         await syncLatest(false);
         return res;
@@ -850,6 +856,13 @@ function bootAstariaWeather(host) {
       onHudScaleChanged: () => {
         if (STATE.memoBookCtrl) STATE.memoBookCtrl.refresh();
       },
+      onTextFloatFontSizeChanged: (fs) => {
+        if (STATE.textFloatCtrl && typeof STATE.textFloatCtrl.setFontSize === 'function') {
+          STATE.textFloatCtrl.setFontSize(fs);
+        } else if (STATE.textFloatCtrl) {
+          STATE.textFloatCtrl.refresh();
+        }
+      },
       onOpenMemoBook: (termName) => {
         if (STATE.memoBookCtrl) STATE.memoBookCtrl.openBook(termName);
       },
@@ -884,7 +897,7 @@ function bootAstariaWeather(host) {
         } catch (e) { /* ignore */ }
         return '阿斯塔利亚存档';
       },
-      getEnabled: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.modMemoBook : true),
+      getEnabled: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.modMemoBook : false),
       getBookSize: () => (STATE.uiCtrl ? { widthPct: STATE.uiCtrl.UI.memoWidthPct, heightPct: STATE.uiCtrl.UI.memoHeightPct } : { widthPct: 0, heightPct: 0 }),
       getBookScale: () => {
         const hp = STATE.uiCtrl && STATE.uiCtrl.UI && STATE.uiCtrl.UI.hudPos;
@@ -919,7 +932,8 @@ function bootAstariaWeather(host) {
       getCodex: () => loadCodex(h),
       getEnabled: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.modTextFloat : true),
       getCodexEnabled: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.modCodexEntry : true),
-      getMemoEnabled: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.modMemoBook : true),
+      getMemoEnabled: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.modMemoBook : false),
+      getFontSize: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.textFloatFontSize : 15),
       getIconMode: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.iconMode : 'svg'),
       getCodexTheme: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.codexTheme : 'journal'),
       getWeatherBracket: () => loadWeatherBracket(h),

@@ -723,9 +723,13 @@ test('Bundle compiles cleanly and mounts onto mock data-page="map" without float
         assert.strictEqual(badgesHost.style.display, 'block');
         assert.strictEqual(badgesHost.children.length, 15, 'All 15 region badges rendered');
 
-        // Normal daylight: Eternal Night pill MUST NOT clutter toolbar, while Settings gear & FX canvas mount
+        // Normal daylight: toolbar defaults collapsed; clicking master fold reveals [图鉴] [子区] [调节] [总控]
         assert.strictEqual(tb.querySelector('[data-aw-act="cycle-eternal"]'), null, 'No Eternal Night button when not active');
-        assert.ok(tb.querySelector('[data-aw-act="toggle-settings"]'), 'Settings toggle present');
+        assert.strictEqual(tb.querySelector('[data-aw-act="toggle-settings"]'), null, 'Toolbar defaults collapsed on initial mount');
+        const foldBtn = tb.querySelector('[data-aw-act="toggle-tb-fold"]');
+        assert.ok(foldBtn, 'Master toolbar fold button present');
+        foldBtn.onclick({ stopPropagation() {} });
+        assert.ok(tb.querySelector('[data-aw-act="toggle-settings"]'), 'Settings toggle present after expanding toolbar');
         assert.ok(osdContainer.querySelector('#__aw_fx_canvas__'), 'Dynamic FX canvas mounted');
 
         // Original city pins default hidden (opacity 0 + visibility hidden + pointer-events none + CSS lock classes)
@@ -781,10 +785,10 @@ test('Bundle compiles cleanly and mounts onto mock data-page="map" without float
         const codexHead = codexModal.querySelector('.aw-codex-head');
         const codexBody = codexModal.querySelector('.aw-codex-body');
         const searchInpBefore = codexModal.querySelector('[data-aw-cx-search="1"]');
-        assert.ok(codexHead.innerHTML.includes('当前:探索图鉴'), 'Codex defaults to Pokedex exploration mode');
-        assert.ok(codexBody.innerHTML.includes('aw-codex-reader--journal'), 'Codex opens with 典雅手札 journal style by default');
+        assert.ok(codexHead.innerHTML.includes('>隐藏<'), 'Codex defaults to 2-char 隐藏 exploration mode');
+        assert.ok(codexBody.innerHTML.includes('aw-codex-reader--journal'), 'Codex opens with 手札 journal style by default');
         codexHead.querySelector('[data-aw-cx="toggle-all"]').onclick({ stopPropagation() {} });
-        assert.ok(codexHead.innerHTML.includes('当前:全览模式'), 'Codex switches to browse-all mode');
+        assert.ok(codexHead.innerHTML.includes('>全览<'), 'Codex switches to 2-char 全览 mode');
         // Verify clicking another entry in Map Codex preserves .aw-codex-list scrollTop without jumping back to top
         const cxListEl = codexBody.querySelector('.aw-codex-list');
         if (cxListEl) cxListEl.scrollTop = 180;
@@ -792,12 +796,16 @@ test('Bundle compiles cleanly and mounts onto mock data-page="map" without float
         if (cxPickBtns.length) cxPickBtns[0].onclick({ stopPropagation() {} });
         const cxListAfter = codexBody.querySelector('.aw-codex-list');
         assert.strictEqual(cxListAfter ? cxListAfter.scrollTop : 180, 180, 'Clicking entry in Map Codex preserves scroll position without snapping to top');
-        assert.ok(codexHead.querySelector('[data-aw-cx="toggle-dev"]'), 'Official v1.3.3 edition includes 天象创作台 button');
+        assert.ok(codexHead.querySelector('[data-aw-cx="toggle-dev"]'), 'Official edition includes emoji-free 天象创作台 button');
         assert.ok(codexBody.innerHTML.includes('aw-lore-quote') && codexBody.innerHTML.includes('aw-lore-meta') && codexBody.innerHTML.includes('aw-lore-hook'), 'Codex formats lore entries as Pokedex cards (journal)');
+        assert.strictEqual(codexHead.querySelector('[data-aw-cx="theme-archive"]'), null, '4 style buttons default collapsed inside 样式 ▾');
+        codexHead.querySelector('[data-aw-cx="toggle-style-menu"]').onclick({ stopPropagation() {} });
         codexHead.querySelector('[data-aw-cx="theme-archive"]').onclick({ stopPropagation() {} });
         assert.ok(codexBody.innerHTML.includes('aw-lore-table'), 'Codex switches to archive table layout');
+        codexHead.querySelector('[data-aw-cx="toggle-style-menu"]').onclick({ stopPropagation() {} });
         codexHead.querySelector('[data-aw-cx="theme-minimal"]').onclick({ stopPropagation() {} });
         assert.ok(codexBody.innerHTML.includes('aw-lore-para'), 'Codex switches to minimal raw layout');
+        codexHead.querySelector('[data-aw-cx="toggle-style-menu"]').onclick({ stopPropagation() {} });
         codexHead.querySelector('[data-aw-cx="theme-journal"]').onclick({ stopPropagation() {} });
         // Verify IME composition guard + input element stability across live filtering
         searchInpBefore.value = 's';
@@ -1003,6 +1011,7 @@ test('Dev Edition bundle mounts with Creator Studio & saves custom phenomenon to
       try {
         const tb = oc.querySelector('#__aw_toolbar__');
         tb.querySelector('[data-aw-act="toggle-mode"]').onclick({ stopPropagation() {} });
+        tb.querySelector('[data-aw-act="toggle-tb-fold"]').onclick({ stopPropagation() {} });
         tb.querySelector('[data-aw-act="toggle-codex"]').onclick({ stopPropagation() {} });
         const cm = oc.querySelector('#__aw_codex_modal__');
         const devBtn = cm.querySelector('[data-aw-cx="toggle-dev"]');
@@ -1455,21 +1464,24 @@ test('v1.2.0: Master Module Toggles (no deadlock), TextFloat Popover & Lightbox,
     setTimeout(() => {
       try {
         const tb = oc.querySelector('#__aw_toolbar__');
-        const sovBanner = oc.querySelector('#__aw_sovereign_banner__');
-        assert.ok(sovBanner && sovBanner.style.display === 'flex', '6th-tier Ascension banner mounts cleanly');
-        assert.ok(sovBanner.innerHTML.includes('尊位冠冕') && sovBanner.innerHTML.includes('第六层级') && sovBanner.innerHTML.includes('守望星旅') && sovBanner.innerHTML.includes('晨光流律'), 'Sovereign banner shows tier, divine title, and laws');
-        assert.ok(sovBanner.innerHTML.includes('永夜并发'), 'Eternal Night coexists independently without overwriting Ascension banner');
+        assert.strictEqual(oc.querySelector('#__aw_sovereign_banner__'), null, 'Independent top sovereign banner removed in v1.5.3');
+        tb.querySelector('[data-aw-act="toggle-mode"]').onclick({ stopPropagation() {} });
+        const astroOnMap = oc.querySelector('#__aw_astro_bar__');
+        assert.ok(astroOnMap && astroOnMap.style.display === 'flex', 'Bottom-left astro & resonance bar mounts in Forecast Mode');
+        assert.ok(astroOnMap.innerHTML.includes('data-aw-sovereign-pill="1"') && astroOnMap.innerHTML.includes('尊位 · 第六层级 · 守望星旅'), '6th-tier Sovereign pill renders compact single-line inside bottom-left resonance bar');
+        assert.ok(astroOnMap.innerHTML.includes('阿斯塔利亚的永夜笼罩中'), 'Eternal Night coexists independently in bottom-left resonance stack');
 
-        // Master module control prevents deadlock when ALL 3 modules are turned OFF
+        // Expand master toolbar fold -> Master module control prevents deadlock when ALL modules are turned OFF
+        tb.querySelector('[data-aw-act="toggle-tb-fold"]').onclick({ stopPropagation() {} });
         const modBtn = tb.querySelector('[data-aw-act="toggle-modules"]');
-        assert.ok(modBtn, 'Permanent master module control button exists');
+        assert.ok(modBtn, 'Permanent master module control button exists when expanded');
         modBtn.onclick({ stopPropagation() {} });
         const modPop = oc.querySelector('#__aw_modules_pop__');
         assert.strictEqual(modPop.style.display, 'block');
         modPop.querySelector('[data-aw-mod="map"]').onclick({ stopPropagation() {} });
         modPop.querySelector('[data-aw-mod="text"]').onclick({ stopPropagation() {} });
         modPop.querySelector('[data-aw-mod="codex"]').onclick({ stopPropagation() {} });
-        assert.strictEqual(sovBanner.style.display, 'none', 'Turning Map View OFF hides map overlays');
+        assert.strictEqual(astroOnMap.style.display, 'none', 'Turning Map View OFF hides map overlays');
         assert.strictEqual(tb.querySelector('[data-aw-act="toggle-mode"]'), null, 'Turning Map View OFF hides forecast entry');
         assert.strictEqual(tb.querySelector('[data-aw-act="toggle-codex"]'), null, 'Turning Codex OFF hides codex entry');
         assert.ok(tb.querySelector('[data-aw-act="toggle-modules"]'), 'Master control button NEVER disappears even when all 3 modules are OFF');
@@ -1550,7 +1562,7 @@ test('Auto-reload triggers once 5s after first enabling script (naming 蛋黄鸟
     setTimeout(() => {
       try {
         assert.strictEqual(reloadCount, 1, 'Triggers reload once after countdown completes');
-        assert.strictEqual(ls.getItem('__astaria_weather_auto_reloaded_ver__'), '1.5.2', 'Persists version flag before reload');
+        assert.strictEqual(ls.getItem('__astaria_weather_auto_reloaded_ver__'), '1.5.3', 'Persists version flag before reload');
         const res2 = scheduleInitialAutoReload(mockHost, { seconds: 5, stepMs: 12 });
         assert.strictEqual(res2.scheduled, false);
         assert.strictEqual(res2.reason, 'already_reloaded', 'Subsequent boot after reload never loops');
@@ -1907,7 +1919,7 @@ test('Travelogue Open Book records year, flips spreads, zero-token & preserves n
 
   const chatBtn = extMenu.querySelector('#__aw_chat_memo_btn__');
   assert.ok(!leftSend.querySelector('#__aw_chat_memo_btn__'), 'Does NOT mount MemoBook button onto #leftSendForm (preserves mobile muscle memory)');
-  assert.ok(chatBtn && chatBtn.style.display === 'flex' && chatBtn.innerHTML.includes('天象手账本'), 'Plain-text 天象手账本 entry mounts inside #extensionsMenu without emojis');
+  assert.ok(chatBtn && chatBtn.style.display === 'flex' && chatBtn.innerHTML.includes('<span>手账本</span>'), 'Plain-text 手账本 entry mounts inside #extensionsMenu without emojis');
   chatBtn.onclick({ stopPropagation() {} });
   const modal = mbDoc.getElementById('__aw_memo_book__');
   assert.ok(modal && modal.style.display === 'flex' && modal.innerHTML.includes('aw-mb-spread') && modal.innerHTML.includes('复兴纪元488年'), 'Open Book spread displays frontispiece + first entry with Year stamp');
@@ -3307,7 +3319,7 @@ test('v1.3.3: Astaria Weather Radar (Dynamic 3D Axes Math, Actionable Tips & Pro
   modCtrl.UI.modulesOpen = true;
   modCtrl.renderModulesPop(true);
   const popHtml = modCtrl.UI.modulesPop.innerHTML;
-  assert.ok(popHtml.includes('最真实演算(测试版)') && popHtml.includes('Token 上传透明公示') && popHtml.includes('正文天象识别框'), 'Modules popover displays realism beta switch, live Token stats, and bracket switcher');
+  assert.ok(popHtml.includes('最真实演算(测试版)') && popHtml.includes('Token 公示') && popHtml.includes('正文天象识别框'), 'Modules popover displays realism beta switch, live Token stats, and bracket switcher');
   modCtrl.UI.modulesPop.querySelector('[data-aw-realism="atmosphere"]').onclick({ stopPropagation() {} });
   assert.strictEqual(setModeCalled, 'atmosphere', 'Clicking 氛围感渲染 toggles back cleanly');
   modCtrl.UI.modulesPop.querySelector('[data-aw-bracket="[]"]').onclick({ stopPropagation() {} });
@@ -3422,7 +3434,15 @@ test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Pu
     { is_user: false, message: '『不落黄昏』正笼罩天际。' }
   ];
   const evChatVars = {};
-  const evLs = { _m: { '__astaria_weather_auto_reloaded_ver__': '1.5.2' }, getItem(k) { return this._m[k] || null; }, setItem(k, v) { this._m[k] = String(v); }, removeItem(k) { delete this._m[k]; } };
+  const evLs = {
+    _m: {
+      '__astaria_weather_auto_reloaded_ver__': '1.5.3',
+      '__astaria_weather_prefs__': JSON.stringify({ prefsVer: '1.5.3', modMemoBook: true, memoExplicit: true })
+    },
+    getItem(k) { return this._m[k] || null; },
+    setItem(k, v) { this._m[k] = String(v); },
+    removeItem(k) { delete this._m[k]; }
+  };
   const evHost = {
     document: evDoc,
     localStorage: evLs,
@@ -3507,8 +3527,8 @@ test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Pu
   const upgLs = { getItem: k => upgStore[k] || null, setItem: (k, v) => { upgStore[k] = String(v); }, removeItem: k => { delete upgStore[k]; } };
   let briefToggledTo = null;
   const upgCtrl = createMapUiController({ document: evDoc, localStorage: upgLs }, {
-    scriptVersion: '1.5.2',
-    getCdnConfig: () => ({ enabled: false, repo: 'danxiaoniao-glitch/danhuang-astaria-weather', targetVersion: '1.5.2' }),
+    scriptVersion: '1.5.3',
+    getCdnConfig: () => ({ enabled: false, repo: 'danxiaoniao-glitch/danhuang-astaria-weather', targetVersion: '1.5.3' }),
     getRealismMode: () => 'atmosphere',
     getWeatherBracket: () => '『』',
     getContinentBrief: () => loadContinentBrief(bHost),
@@ -3519,17 +3539,18 @@ test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Pu
   upgCtrl.UI.modulesPop = mkEl3('div', evDoc);
   upgCtrl.UI.modulesOpen = true;
   upgCtrl.renderModulesPop(true);
-  assert.ok(upgCtrl.UI.modulesPop.innerHTML.includes('运行 v1.5.2') && upgCtrl.UI.modulesPop.innerHTML.includes('尊位冠冕横幅') && upgCtrl.UI.modulesPop.innerHTML.includes('鸽子乐园') && upgCtrl.UI.modulesPop.innerHTML.includes('附带全大陆14区简况') && upgCtrl.UI.modulesPop.innerHTML.includes('附带本大区子区实况') && upgCtrl.UI.modulesPop.innerHTML.includes('data-aw-resize="modules"') && upgCtrl.UI.modulesPop.innerHTML.includes('aw-mod-details'), 'Cloud updater displays live running v1.5.2 header, sovereign toggle, subRegion brief toggle, 鸽子乐园 guidance, resize grip & collapsible details');
+  assert.ok(upgCtrl.UI.modulesPop.innerHTML.includes('运行 v1.5.3') && !upgCtrl.UI.modulesPop.innerHTML.includes('尊位冠冕横幅') && upgCtrl.UI.modulesPop.innerHTML.includes('鸽子乐园') && upgCtrl.UI.modulesPop.innerHTML.includes('附带全大陆14区简况') && upgCtrl.UI.modulesPop.innerHTML.includes('附带本大区子区实况') && upgCtrl.UI.modulesPop.innerHTML.includes('data-aw-resize="modules"') && upgCtrl.UI.modulesPop.innerHTML.includes('aw-mod-details'), 'Cloud updater displays live running v1.5.3 header, removes sovereign toggle, keeps subRegion brief toggle, 鸽子乐园 guidance, resize grip & collapsible details');
   upgCtrl.UI.modulesPop.querySelector('[data-aw-cbrief]').onclick({ stopPropagation() {} });
   assert.strictEqual(briefToggledTo, false, 'Clicking 14-region brief toggle switches it off');
   upgCtrl.UI.modulesPop.querySelector('[data-aw-open-changelog]').onclick({ stopPropagation() {} });
   const clUpd = evDoc.getElementById('__aw_changelog_modal__');
-  assert.ok(clUpd && clUpd.innerHTML.includes('v1.5.2') && clUpd.innerHTML.includes('日常Token不足1000') && clUpd.innerHTML.includes('思维链') && clUpd.innerHTML.includes('鸽子乐园'), 'Auto-syncs built-in changelog to v1.5.2 with 1000-token wording');
+  assert.ok(clUpd && clUpd.innerHTML.includes('v1.5.3 极简回归重构') && clUpd.innerHTML.includes('日常Token不足1000') && clUpd.innerHTML.includes('思维链') && clUpd.innerHTML.includes('鸽子乐园'), 'Auto-syncs built-in changelog to v1.5.3 with 1000-token wording');
   assert.ok(upgStore['__astaria_weather_changelog_prev__'].includes('v1.3.3 旧缓存公告'), 'Backs up previous cached changelog for restore');
 
-  // 6. Verify v1.4.1 Sovereign Banner collapses long 400-char divineTitle by default, expands on click, and hides via × or master toggle
-  const sovEl = mkEl3('div', evDoc);
-  upgCtrl.UI.sovereignBanner = sovEl;
+  // 6. Verify v1.5.3 Sovereign pill renders compact single-line inside bottom-left astroBar ONLY when ascension.active is true
+  const astroSovEl = mkEl3('div', evDoc);
+  upgCtrl.UI.astroBar = astroSovEl;
+  upgCtrl.UI.forecastMode = true;
   upgCtrl.UI.snapshot = Object.assign({}, snapEarly, {
     ascension: {
       active: true,
@@ -3539,16 +3560,12 @@ test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Pu
       kingdomName: '永曜晨星神国'
     }
   });
-  upgCtrl.renderSovereignBanner();
-  assert.strictEqual(sovEl.style.display, 'flex');
-  assert.ok(!sovEl.innerHTML.includes('领域解释权') && sovEl.querySelector('[data-aw-sov-tog]') && sovEl.querySelector('[data-aw-sov-hide]'), 'Long divineTitle collapses by default with expand & hide buttons');
-  sovEl.querySelector('[data-aw-sov-tog]').onclick({ stopPropagation() {} });
-  assert.ok(sovEl.innerHTML.includes('领域解释权'), 'Clicking 详情 expands full divineTitle cleanly');
-  sovEl.querySelector('[data-aw-sov-hide]').onclick({ stopPropagation() {} });
-  assert.strictEqual(sovEl.style.display, 'none', 'Clicking × hides Sovereign Banner cleanly');
-  assert.strictEqual(upgCtrl.UI.modSovereignBanner, false);
-  upgCtrl.UI.modulesPop.querySelector('[data-aw-mod="sovereign"]').onclick({ stopPropagation() {} });
-  assert.strictEqual(upgCtrl.UI.modSovereignBanner, true, 'Master toggle re-enables Sovereign Banner cleanly');
+  upgCtrl.renderAstroBar();
+  assert.strictEqual(astroSovEl.style.display, 'flex');
+  assert.ok(astroSovEl.innerHTML.includes('尊位 · 第七层级') && !astroSovEl.innerHTML.includes('领域解释权') && !astroSovEl.querySelector('[data-aw-sov-tog]'), 'Bottom-left sovereign pill stays compact single-line without giant multi-line expansion');
+  upgCtrl.UI.snapshot = Object.assign({}, snapEarly, { ascension: { active: false, tierNum: 3 } });
+  upgCtrl.renderAstroBar();
+  assert.ok(!astroSovEl.innerHTML.includes('data-aw-sovereign-pill'), 'Sovereign pill omitted when below 6th tier');
   upgCtrl.destroy();
 
   // 6. Verify v1.4.0 LoreScanner compatibility for 星环连闪 & 黑色地狱
@@ -3740,16 +3757,17 @@ test('v1.4.3: Codex Weight Controls, Tear-Page Deep-Merge Fix, Mobile Album Pick
   assert.deepStrictEqual(chaseArg, { nm: '流星雨', reg: '__all__' }, 'Codex 提高权重 applies across all matching regions (__all__)');
   assert.strictEqual(muteArg, '流星雨', 'Codex 暂退随机池 toggles entry pause cleanly');
 
-  // Verify v1.5.0 clean emoji-free toolbar, HUD layout editing & sub-region forecast vertical report
-  assert.ok(!ui4.UI.toolbar.innerHTML.includes('📖') && !ui4.UI.toolbar.innerHTML.includes('📓') && !ui4.UI.toolbar.innerHTML.includes('🎛') && ui4.UI.toolbar.innerHTML.includes('子区'), 'Toolbar strips 📖/📓/🎛 emojis and adds clean 子区 vertical report pill');
+  // Verify v1.5.3 clean emoji-free folded toolbar, HUD layout editing & sub-region forecast vertical report
+  assert.strictEqual(ui4.UI.toolbarCollapsed, true, 'Toolbar defaults collapsed');
+  assert.ok(!ui4.UI.toolbar.innerHTML.includes('data-aw-act="open-memo"'), 'Toolbar permanently removes 手札 entry');
+  ui4.UI.toolbar.querySelector('[data-aw-act="toggle-tb-fold"]').onclick({ stopPropagation() {} });
+  assert.ok(!ui4.UI.toolbar.innerHTML.includes('📖') && !ui4.UI.toolbar.innerHTML.includes('📓') && !ui4.UI.toolbar.innerHTML.includes('🎛') && ui4.UI.toolbar.innerHTML.includes('子区'), 'Expanded toolbar strips emojis and renders 子区 button');
   ui4.UI.toolbar.querySelector('[data-aw-act="toggle-subreg"]').onclick({ stopPropagation() {} });
   assert.ok(ui4.UI.subRegOpen && ui4.UI.subRegPop.innerHTML.includes('子区天气预报') && ui4.UI.subRegPop.innerHTML.includes('帝都辉光台地'), 'Clicking 子区 opens vertical scrollable sub-region weather drawer');
   ui4.UI.hudEditMode = true;
   ui4.notifyUpdated();
   assert.strictEqual(ui4.UI.hudEditBar.style.display, 'flex', 'HUD layout editor bar displays when hudEditMode is enabled');
-  ui4.UI.hudEditBar.querySelector('[data-aw-he-vis="memo"]').onclick({ stopPropagation() {} });
-  assert.strictEqual(ui4.UI.hudToolbarShow.memo, false, 'HUD layout editor toggles individual top toolbar entry visibility');
-  assert.ok(!ui4.UI.toolbar.innerHTML.includes('data-aw-act="open-memo"'), 'Hides top toolbar button cleanly when toggled off in HUD layout editor');
+  assert.ok(!ui4.UI.hudEditBar.innerHTML.includes('顶部入口显隐') && !ui4.UI.hudEditBar.innerHTML.includes('data-aw-he-scale') && ui4.UI.hudEditBar.querySelector('[data-aw-he-reset]') && ui4.UI.hudEditBar.querySelector('[data-aw-he-done]'), 'HUD edit bar stripped to minimalist hint + 重置/完成');
   ui4.destroy();
 });
 
@@ -3863,6 +3881,20 @@ test('v1.5.1: Sub-Region Exclusions & Broad Aliases, Dawn Glow Gate, <gametxt> T
       querySelector(sel) {
         if (sel === '[data-aw-resize]') return this._html && this._html.includes('data-aw-resize') ? (this._cache.resize || (this._cache.resize = mkEl5('div', docRef))) : null;
         if (sel === '[data-aw-sr-close]') return this._cache.srClose || (this._cache.srClose = mkEl5('button', docRef));
+        if (sel === '[data-aw-hud-scale-grip]') {
+          const m = /data-aw-hud-scale-grip="([^"]+)"/.exec(this._html || '');
+          if (!m) return null;
+          if (!this._cache.hudScaleGrip) {
+            const g = mkEl5('div', docRef);
+            g.setAttribute('data-aw-hud-scale-grip', m[1]);
+            this._cache.hudScaleGrip = g;
+          }
+          return this._cache.hudScaleGrip;
+        }
+        if (sel === '[data-aw-hud-tag]') {
+          if (!(this._html || '').includes('data-aw-hud-tag')) return null;
+          return this._cache.hudTag || (this._cache.hudTag = mkEl5('span', docRef));
+        }
         return null;
       },
       querySelectorAll(sel) {
@@ -3929,7 +3961,7 @@ test('v1.5.1: Sub-Region Exclusions & Broad Aliases, Dawn Glow Gate, <gametxt> T
   assert.strictEqual(ui5.UI.subRegOpen, false, 'Mutual exclusion closes subRegPop when Codex opens');
   assert.ok(closedMemoCount >= 1, 'Mutual exclusion invokes onCloseMemoBook');
 
-  // Enable HUD edit mode & verify drag works via pointerdown/pointermove + 4-window scales
+  // Enable HUD edit mode & verify direct drag + corner scale grip (0.7 ~ 1.45) on floated HUD blocks
   ui5.UI.hudEditMode = true;
   ui5.notifyUpdated();
   assert.ok(ui5.UI.toolbar.classList.contains('aw-hud-editable') && typeof ui5.UI.toolbar.onpointerdown === 'function', 'HUD edit mode binds onpointerdown drag cleanly');
@@ -3939,16 +3971,19 @@ test('v1.5.1: Sub-Region Exclusions & Broad Aliases, Dawn Glow Gate, <gametxt> T
   assert.strictEqual(ui5.UI.toolbar.style.transformOrigin, 'top left', 'Dragged toolbar switches transformOrigin to top left');
   assert.ok(ui5.UI.hudPos.toolbar && ui5.UI.hudPos.toolbar.leftPct === 50, 'Dragged toolbar computes and saves exact leftPct');
 
-  const scaleBtns = ui5.UI.hudEditBar.querySelectorAll('[data-aw-he-scale]');
-  const findScaleBtn = target => scaleBtns.find(b => b.getAttribute('data-aw-he-scale') === target);
-  findScaleBtn('codex:-0.05').onclick({ stopPropagation() {} });
-  findScaleBtn('memo:+0.05').onclick({ stopPropagation() {} });
-  findScaleBtn('subreg:-0.05').onclick({ stopPropagation() {} });
-  findScaleBtn('modules:+0.05').onclick({ stopPropagation() {} });
-  assert.strictEqual(ui5.UI.codexModal.style.getPropertyValue('--aw-codex-scale'), '0.95', 'Applies codex scale CSS var');
+  const subGrip = ui5.UI.subRegPop.querySelector('[data-aw-hud-scale-grip]');
+  assert.ok(subGrip && typeof subGrip.onpointerdown === 'function', 'Floated subRegPop renders direct corner scale grip');
+  subGrip.onpointerdown({ pointerId: 2, clientX: 200, clientY: 200, stopPropagation() {}, preventDefault() {}, cancelable: true });
+  d5.emitDoc('pointermove', { clientX: 189, clientY: 200, stopPropagation() {}, preventDefault() {}, cancelable: true });
+  d5.emitDoc('pointerup', {});
+  assert.strictEqual(ui5.UI.hudPos.subreg.scale, 0.95, 'Corner grip drag updates hudPos.subreg.scale smoothly');
   assert.strictEqual(ui5.UI.subRegPop.style.getPropertyValue('--aw-subreg-scale'), '0.95', 'Applies subreg scale CSS var');
+  ui5.UI.hudPos.memo = { leftPct: null, topPct: null, scale: 1.05 };
+  ui5.UI.hudPos.codex = { leftPct: null, topPct: null, scale: 0.95 };
+  ui5.UI.hudPos.modules = { leftPct: null, topPct: null, scale: 1.05 };
+  ui5.notifyUpdated();
+  assert.strictEqual(ui5.UI.codexModal.style.getPropertyValue('--aw-codex-scale'), '0.95', 'Applies codex scale CSS var');
   assert.strictEqual(ui5.UI.modulesPop.style.getPropertyValue('--aw-modules-scale'), '1.05', 'Applies modules scale CSS var');
-  assert.strictEqual(hudScaleChangedCount, 1, 'Notifies memoBook controller on memo window scale change');
 
   // Verify memoBook scale combines with desk transform cleanly
   const mbDoc = {
@@ -4187,6 +4222,416 @@ test('v1.5.2: Sub-Region Ground Truth, Phenomenon Base Override, 5 Consistency F
   // Reroll at msgId=10 only reads history < 10 -> re-emits full <weather_lore>
   saveWeatherToChat(dedupHost, 10, loreSnap);
   assert.ok(dedupHistVars.astaria_weather_inject.text.includes('观察手记:'), 'Reroll/deleted floor recalculates strictly from < curMsgId without losing full lore');
+});
+
+test('v1.5.3: Minimalist Regression Refactor — 4 Modules & MemoBook Default Off, Sole Wand Entry, 6th-Tier Sovereign Pill, Master Toolbar Fold, TextFloat Font Customizer, Game-HUD Free Drag/Scale & Marker Hide, and Minimalist Almanac', async () => {
+  const loaderPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报 [云端热更加载器].json');
+  const playerPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报.json');
+  const devPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报 [开发版].json');
+  const rootPlayerPath = path.join(__dirname, '..', '阿斯塔利亚 · 世界天象预报.json');
+  const rootDevPath = path.join(__dirname, '..', '阿斯塔利亚 · 世界天象预报 [开发版].json');
+  const rootLoaderPath = path.join(__dirname, '..', '阿斯塔利亚 · 世界天象预报 [云端热更加载器].json');
+
+  // 1. Version 1.5.3 & dist === root artifact consistency
+  assert.strictEqual(fs.readFileSync(playerPath, 'utf8'), fs.readFileSync(rootPlayerPath, 'utf8'), 'Root player JSON matches dist/');
+  assert.strictEqual(fs.readFileSync(devPath, 'utf8'), fs.readFileSync(rootDevPath, 'utf8'), 'Root dev JSON matches dist/');
+  assert.strictEqual(fs.readFileSync(loaderPath, 'utf8'), fs.readFileSync(rootLoaderPath, 'utf8'), 'Root loader JSON matches dist/');
+  const loaderJson = JSON.parse(fs.readFileSync(loaderPath, 'utf8'));
+  assert.ok(loaderJson.content.includes("const DEFAULT_VER = '1.5.3';"), 'Cloud loader targets v1.5.3');
+
+  const testCat = parseLoreEntries([
+    { comment: '[DLC][天气][生之雨]', enabled: true, content: '元素天象-生之雨:\n  适用大区: 奥古斯提姆帝国\n  预报简介: 翡翠微光雨丝洒落。\n  景象: 细密温软的雨丝斜斜洒下。' },
+    { comment: '[DLC][天气][星钟归中]', enabled: true, content: '星穹天象-星钟归中:\n  景象: 双星重合悬于天顶。' }
+  ]);
+  const snapTier3 = computeWorldWeather({
+    seed: 'v153-tier3',
+    timeStr: '复兴纪元488年-3月-12日-星期一-14:00',
+    locStr: '奥古斯提姆帝国-艾瑟嘉德',
+    signals: [],
+    loreCatalog: testCat,
+    statData: { 主角: { 生命层级: '第三层级/高阶', 登神长阶: { 是否开启: false } } }
+  });
+  assert.strictEqual(snapTier3.version, '1.5.3', 'Engine snapshot emits version 1.5.3');
+  assert.strictEqual(snapTier3.ascension.active, false, 'Tier 3 protagonist has ascension.active = false');
+
+  const snapTier6 = computeWorldWeather({
+    seed: 'v153-tier6',
+    timeStr: '复兴纪元488年-3月-12日-星期一-14:00',
+    locStr: '奥古斯提姆帝国-艾瑟嘉德',
+    signals: [],
+    loreCatalog: testCat,
+    statData: { 主角: { 生命层级: '第六层级/神灵', 登神长阶: { 是否开启: true, 神位: '晨星守望者' } } }
+  });
+  assert.strictEqual(snapTier6.ascension.active, true, 'Tier 6 protagonist activates ascension');
+
+  // Rich mock DOM helper for full interactive testing
+  function mkNode(tag, docRef) {
+    const attrs = {};
+    const children = [];
+    let _html = '';
+    const el = {
+      nodeType: 1,
+      tagName: String(tag || 'div').toUpperCase(),
+      style: {
+        _vars: {},
+        setProperty(k, v) { this[k] = String(v); this._vars[k] = String(v); },
+        getPropertyValue(k) { return this._vars[k] || this[k] || ''; },
+        removeProperty(k) { delete this[k]; delete this._vars[k]; }
+      },
+      dataset: {},
+      attributes: attrs,
+      children,
+      parentElement: null,
+      isConnected: true,
+      textContent: '',
+      value: '',
+      _listeners: {},
+      get id() { return attrs.id || ''; },
+      set id(v) { attrs.id = String(v); if (docRef && docRef._byId) docRef._byId[String(v)] = el; },
+      get className() { return attrs.class || ''; },
+      set className(v) { el.setAttribute('class', v); },
+      classList: {
+        _s: new Set(),
+        add(c) { this._s.add(c); attrs.class = Array.from(this._s).join(' '); },
+        remove(c) { this._s.delete(c); attrs.class = Array.from(this._s).join(' '); },
+        contains(c) { return this._s.has(c); }
+      },
+      setAttribute(k, v) {
+        attrs[k] = String(v);
+        if (k === 'id' && docRef && docRef._byId) docRef._byId[String(v)] = el;
+        if (k === 'class') el.classList._s = new Set(String(v).split(/\s+/).filter(Boolean));
+      },
+      getAttribute(k) { return attrs[k] !== undefined ? attrs[k] : null; },
+      appendChild(c) { c.parentElement = el; children.push(c); return c; },
+      insertBefore(c) { c.parentElement = el; children.unshift(c); return c; },
+      remove() {
+        el.isConnected = false;
+        if (el.parentElement) {
+          el.parentElement.children = el.parentElement.children.filter(x => x !== el);
+        }
+      },
+      addEventListener(t, fn) { (el._listeners[t] = el._listeners[t] || []).push(fn); },
+      removeEventListener(t, fn) { if (el._listeners[t]) el._listeners[t] = el._listeners[t].filter(x => x !== fn); },
+      getBoundingClientRect: () => ({ left: 600, top: 20, width: 220, height: 40 }),
+      querySelector(sel) { return el.querySelectorAll(sel)[0] || null; },
+      querySelectorAll(sel) {
+        const out = [];
+        const parts = String(sel).split(',').map(s => s.trim()).filter(Boolean);
+        const matchOne = (node, s) => {
+          if (s.startsWith('#')) return node.id === s.slice(1);
+          if (s.startsWith('.')) return node.classList && node.classList.contains(s.slice(1));
+          const m = s.match(/^\[([a-zA-Z0-9_-]+)(?:(\^=|=)"([^"]*)")?\]$/);
+          if (m) {
+            const g = node.getAttribute(m[1]);
+            if (g === null) return false;
+            if (!m[2]) return true;
+            if (m[2] === '=') return g === m[3];
+            if (m[2] === '^=') return g.startsWith(m[3]);
+          }
+          return false;
+        };
+        const walk = n => {
+          for (const c of (n.children || [])) {
+            if (parts.some(p => matchOne(c, p))) out.push(c);
+            walk(c);
+          }
+        };
+        walk(el);
+        return out;
+      }
+    };
+    Object.defineProperty(el, 'innerHTML', {
+      get() { return _html; },
+      set(val) {
+        _html = String(val || '');
+        children.length = 0;
+        const re = /<(button|div|span|input|textarea|details|summary|sup|img)\b([^>]*)>/gi;
+        let m;
+        while ((m = re.exec(_html)) !== null) {
+          const ch = mkNode(m[1], docRef);
+          const are = /([a-zA-Z0-9_-]+)="([^"]*)"/g;
+          let am;
+          while ((am = are.exec(m[2])) !== null) ch.setAttribute(am[1], am[2]);
+          el.appendChild(ch);
+        }
+      }
+    });
+    return el;
+  }
+
+  const makeDoc = () => {
+    const d = {
+      _byId: {},
+      _listeners: {},
+      createElement: t => mkNode(t, d),
+      createElementNS: (_ns, t) => mkNode(t, d),
+      getElementById(id) { return this._byId[id] || this.documentElement.querySelector('#' + id); },
+      querySelector(s) { return this.documentElement.querySelector(s); },
+      querySelectorAll(s) { return this.documentElement.querySelectorAll(s); },
+      addEventListener(t, fn) { (this._listeners[t] = this._listeners[t] || []).push(fn); },
+      removeEventListener(t, fn) { if (this._listeners[t]) this._listeners[t] = this._listeners[t].filter(x => x !== fn); },
+      emit(t, ev) { (this._listeners[t] || []).forEach(fn => fn(ev)); }
+    };
+    d.defaultView = { innerWidth: 1280, innerHeight: 800, getComputedStyle: () => ({ fontFamily: '"PingFang SC", sans-serif' }) };
+    d.documentElement = mkNode('html', d);
+    d.head = mkNode('head', d);
+    d.body = mkNode('body', d);
+    d.documentElement.appendChild(d.head);
+    d.documentElement.appendChild(d.body);
+    return d;
+  };
+
+  // 2. Module names, modMemoBook default OFF + pre-1.5.3 migration + explicit user opt-in preservation
+  const lsFresh = { _m: {}, getItem(k) { return this._m[k] || null; }, setItem(k, v) { this._m[k] = String(v); } };
+  const doc1 = makeDoc();
+  let syncedFloatFs = 15;
+  let chasedSet = new Set();
+  let blkSet = new Set();
+  let muteSet = new Set();
+  let poolPol = { unlockedMode: 'normal', hideSeenOnMap: false };
+  const ctrlFresh = createMapUiController({ document: doc1, localStorage: lsFresh }, {
+    scriptVersion: '1.5.3',
+    computeFallback: () => snapTier3,
+    getCatalog: () => testCat,
+    getCodex: () => ({ unlocked: { '生之雨': { firstAt: '3月12日', region: '帝国腹地' } } }),
+    getBlacklist: () => Array.from(blkSet),
+    toggleBlacklist: nm => { if (blkSet.has(nm)) blkSet.delete(nm); else { blkSet.add(nm); muteSet.delete(nm); } return { blacklisted: blkSet.has(nm) }; },
+    getMutedPool: () => Array.from(muteSet),
+    toggleMutedPool: nm => { if (muteSet.has(nm)) muteSet.delete(nm); else { muteSet.add(nm); blkSet.delete(nm); } return { muted: muteSet.has(nm) }; },
+    getChasePins: () => ({ items: Array.from(chasedSet).map(name => ({ name, regionId: '__all__', activeFromMsgId: 1 })) }),
+    toggleChasePin: nm => { if (chasedSet.has(nm)) chasedSet.delete(nm); else { chasedSet.add(nm); blkSet.delete(nm); muteSet.delete(nm); } return { pinned: chasedSet.has(nm) }; },
+    getPoolPolicy: () => poolPol,
+    setPoolPolicy: p => { Object.assign(poolPol, p); return poolPol; },
+    onOpenMemoBook: () => { throw new Error('Non-wand memo entry should never exist'); },
+    onTextFloatFontSizeChanged: fs => { syncedFloatFs = fs; }
+  });
+  assert.strictEqual(ctrlFresh.UI.modMemoBook, false, 'Fresh install defaults modMemoBook to false');
+  assert.strictEqual(ctrlFresh.UI.toolbarCollapsed, true, 'Fresh install defaults toolbarCollapsed to true');
+  assert.strictEqual(ctrlFresh.UI.textFloatFontSize, 15, 'Fresh install defaults textFloatFontSize to 15px');
+
+  // Legacy v1.5.2 prefs without prefsVer/memoExplicit must migrate modMemoBook -> false
+  const lsLegacy = { _m: { '__astaria_weather_prefs__': JSON.stringify({ iconMode: 'svg', modMemoBook: true }) }, getItem(k) { return this._m[k] || null; }, setItem(k, v) { this._m[k] = String(v); } };
+  const ctrlLegacy = createMapUiController({ document: makeDoc(), localStorage: lsLegacy }, { scriptVersion: '1.5.3' });
+  ctrlLegacy.start();
+  assert.strictEqual(ctrlLegacy.UI.modMemoBook, false, 'Legacy pre-1.5.3 prefs without explicit opt-in migrate modMemoBook to false');
+  ctrlLegacy.destroy();
+
+  // Mount map container + native city marker to test toolbar, modulesPop, HUD edit mode, and sovereign pill
+  const mapAnchor = mkNode('div', doc1);
+  mapAnchor.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1000, height: 800 });
+  const osdCanvas = mkNode('div', doc1);
+  osdCanvas.setAttribute('class', 'openseadragon-canvas');
+  const overlayHost = mkNode('div', doc1);
+  const cityMarker = mkNode('div', doc1);
+  cityMarker.setAttribute('class', 'openseadragon-overlay-wrapper');
+  cityMarker.style.opacity = '1';
+  cityMarker.style.visibility = 'visible';
+  cityMarker.style.pointerEvents = 'auto';
+  overlayHost.appendChild(cityMarker);
+  osdCanvas.appendChild(overlayHost);
+  mapAnchor.appendChild(osdCanvas);
+  doc1.body.appendChild(mapAnchor);
+
+  ctrlFresh.UI.doc = doc1;
+  ctrlFresh.UI.canvas = osdCanvas;
+  ctrlFresh.UI.overlayHost = overlayHost;
+  ctrlFresh.UI.snapshot = snapTier3;
+  ctrlFresh.UI.toolbar = mkNode('div', doc1); mapAnchor.appendChild(ctrlFresh.UI.toolbar);
+  ctrlFresh.UI.modulesPop = mkNode('div', doc1); mapAnchor.appendChild(ctrlFresh.UI.modulesPop);
+  ctrlFresh.UI.settingsPop = mkNode('div', doc1); mapAnchor.appendChild(ctrlFresh.UI.settingsPop);
+  ctrlFresh.UI.astroBar = mkNode('div', doc1); mapAnchor.appendChild(ctrlFresh.UI.astroBar);
+  ctrlFresh.UI.detailCard = mkNode('div', doc1); mapAnchor.appendChild(ctrlFresh.UI.detailCard);
+  ctrlFresh.UI.subRegPop = mkNode('div', doc1); mapAnchor.appendChild(ctrlFresh.UI.subRegPop);
+  ctrlFresh.UI.codexModal = mkNode('div', doc1); mapAnchor.appendChild(ctrlFresh.UI.codexModal);
+  ctrlFresh.UI.hudEditBar = mkNode('div', doc1); mapAnchor.appendChild(ctrlFresh.UI.hudEditBar);
+  ctrlFresh.UI.svg = mkNode('svg', doc1); osdCanvas.appendChild(ctrlFresh.UI.svg);
+  ctrlFresh.UI.badgesHost = mkNode('div', doc1); mapAnchor.appendChild(ctrlFresh.UI.badgesHost);
+  ctrlFresh.renderAll(true);
+
+  const styleCss = (doc1.getElementById('__astaria_weather_css__') || { textContent: '' }).textContent;
+  ctrlFresh.start();
+  const injectedCss = (doc1.getElementById('__astaria_weather_css__') || { textContent: styleCss }).textContent;
+  assert.ok(injectedCss.includes('@media (max-width: 720px)') && !injectedCss.includes('#__aw_sovereign_banner__'), 'UI CSS includes <=720px mobile responsive rules and removes legacy top sovereign banner CSS');
+
+  // Verify toolbar master fold & persistence
+  assert.strictEqual(ctrlFresh.UI.toolbar.querySelector('[data-aw-act="toggle-codex"]'), null, 'Collapsed toolbar hides secondary buttons');
+  ctrlFresh.UI.toolbar.querySelector('[data-aw-act="toggle-tb-fold"]').onclick({ stopPropagation() {} });
+  assert.strictEqual(ctrlFresh.UI.toolbarCollapsed, false, 'Clicking 天象 ▾ expands toolbar');
+  assert.strictEqual(JSON.parse(lsFresh.getItem('__astaria_weather_prefs__')).toolbarCollapsed, false, 'Toolbar fold state persists to localStorage');
+  assert.ok(ctrlFresh.UI.toolbar.querySelector('[data-aw-act="toggle-codex"]') && ctrlFresh.UI.toolbar.querySelector('[data-aw-act="toggle-subreg"]') && ctrlFresh.UI.toolbar.querySelector('[data-aw-act="toggle-settings"]') && ctrlFresh.UI.toolbar.querySelector('[data-aw-act="toggle-modules"]'), 'Expanded toolbar reveals [图鉴] [子区] [调节] [总控]');
+  assert.strictEqual(ctrlFresh.UI.toolbar.querySelector('[data-aw-act="open-memo"]'), null, 'Toolbar has zero 手札 button');
+
+  // Verify 4 renamed modules, explicit memo opt-in persistence, no sovereign toggle, no quick memo button, and float font-size stepper
+  ctrlFresh.UI.toolbar.querySelector('[data-aw-act="toggle-modules"]').onclick({ stopPropagation() {} });
+  const modHtml = ctrlFresh.UI.modulesPop.innerHTML;
+  assert.ok(modHtml.includes('地图天象预报') && modHtml.includes('正文天象浮窗') && modHtml.includes('图鉴百科') && modHtml.includes('手账本'), 'Modules popover displays exact 4 renamed modules');
+  assert.ok(!modHtml.includes('地图天象视图') && !modHtml.includes('图鉴 Wiki 入口') && !modHtml.includes('天象手札本') && !modHtml.includes('尊位冠冕横幅') && !modHtml.includes('data-aw-quick="memo"'), 'Modules popover removes old names, sovereign toggle & quick memo link');
+  ctrlFresh.UI.modulesPop.querySelector('[data-aw-float-fs="+1"]').onclick({ stopPropagation() {} });
+  ctrlFresh.UI.modulesPop.querySelector('[data-aw-float-fs="+1"]').onclick({ stopPropagation() {} });
+  assert.strictEqual(ctrlFresh.UI.textFloatFontSize, 17, 'Float font-size + stepper increments to 17px');
+  assert.strictEqual(syncedFloatFs, 17, 'Notifies TextFloat controller immediately');
+  assert.strictEqual(JSON.parse(lsFresh.getItem('__astaria_weather_prefs__')).textFloatFontSize, 17, 'Persists custom float font-size in localStorage');
+  ctrlFresh.UI.modulesPop.querySelector('[data-aw-mod="memo"]').onclick({ stopPropagation() {} });
+  assert.strictEqual(ctrlFresh.UI.modMemoBook, true, 'User can explicitly enable 手账本');
+  const ctrlReloaded = createMapUiController({ document: makeDoc(), localStorage: lsFresh }, { scriptVersion: '1.5.3' });
+  ctrlReloaded.start();
+  assert.strictEqual(ctrlReloaded.UI.modMemoBook, true, 'Explicitly enabled 手账本 persists across reloads in v1.5.3');
+  assert.strictEqual(ctrlReloaded.UI.textFloatFontSize, 17, 'Custom float font-size reloads cleanly');
+  ctrlReloaded.destroy();
+
+  // 3. TextFloat 15px default, live custom font-size sync, and header without 手札 button + MemoBook sole #extensionsMenu toggle
+  const tfDoc = makeDoc();
+  const chatRoot = mkNode('div', tfDoc); chatRoot.id = 'chat';
+  const aiMes = mkNode('div', tfDoc); aiMes.setAttribute('class', 'mes'); aiMes.setAttribute('is_user', 'false');
+  const mesTxt = mkNode('div', tfDoc); mesTxt.setAttribute('class', 'mes_text');
+  mesTxt.children.push({ nodeType: 3, nodeValue: '窗外落下了「生之雨」。', parentElement: mesTxt });
+  mesTxt.replaceChild = (frag, oldNode) => {
+    const idx = mesTxt.children.indexOf(oldNode);
+    if (idx >= 0) mesTxt.children.splice(idx, 1, ...(frag.children || [frag]));
+  };
+  tfDoc.createDocumentFragment = () => ({ children: [], appendChild(c) { this.children.push(c); return c; } });
+  tfDoc.createTextNode = txt => ({ nodeType: 3, nodeValue: txt });
+  aiMes.appendChild(mesTxt);
+  chatRoot.appendChild(aiMes);
+  const extMenu = mkNode('div', tfDoc); extMenu.id = 'extensionsMenu';
+  tfDoc.body.appendChild(chatRoot);
+  tfDoc.body.appendChild(extMenu);
+
+  const tfLs = { _m: {}, getItem(k) { return this._m[k] || null; }, setItem(k, v) { this._m[k] = String(v); } };
+  const tfCtrl = createTextFloatController({ document: tfDoc, localStorage: tfLs, innerWidth: 1024, innerHeight: 768 }, {
+    getCatalog: () => testCat,
+    getCodex: () => ({ unlocked: { '生之雨': { firstAt: '3月12日' } } }),
+    getEnabled: () => true,
+    getCodexEnabled: () => true,
+    getMemoEnabled: () => true,
+    onOpenMemo: () => { throw new Error('TextFloat memo button must be removed'); }
+  });
+  tfCtrl.start();
+  const tfCss = (tfDoc.getElementById('__astaria_text_float_css__') || { textContent: '' }).textContent;
+  assert.ok(tfCss.includes('--aw-float-fs: 15px') && tfCss.includes('line-height: 1.65') && tfCss.includes('calc(var(--aw-float-fs, 15px) + 1px)'), 'TextFloat CSS defaults to --aw-float-fs: 15px, title 16px & line-height 1.65');
+  tfCtrl.showPopoverForTerm(aiMes, '生之雨');
+  const tfPop = tfDoc.getElementById('__aw_text_popover__');
+  assert.strictEqual(tfPop.style.getPropertyValue('--aw-float-fs'), '15px', 'Popover applies default 15px --aw-float-fs');
+  assert.ok(!tfPop.innerHTML.includes('手札') && !tfPop.innerHTML.includes('data-aw-pop-memo') && tfPop.innerHTML.includes('已收录') && tfPop.innerHTML.includes('data-aw-pop-close="1"'), 'Popover header stripped to [层级] [已收录] [×] with zero 手札 button');
+  tfCtrl.setFontSize(18);
+  assert.strictEqual(tfPop.style.getPropertyValue('--aw-float-fs'), '18px', 'setFontSize updates live popover --aw-float-fs immediately');
+  assert.strictEqual(JSON.parse(tfLs.getItem('__astaria_weather_tf_prefs__')).fontSize, 18, 'TextFloat persists fontSize in localStorage');
+  tfCtrl.destroy();
+
+  // MemoBook #extensionsMenu opens AND closes on click, and 手账随身工具 defaults collapsed
+  const mbCtrl = createMemoBookController({ document: tfDoc, localStorage: tfLs }, {
+    getEnabled: () => true,
+    getSnapshot: () => snapTier3,
+    getCatalog: () => testCat,
+    getCodex: () => ({ unlocked: { '生之雨': { firstAt: '3月12日' } } })
+  });
+  mbCtrl.start();
+  const wandBtn = extMenu.querySelector('#__aw_chat_memo_btn__');
+  assert.ok(wandBtn && wandBtn.innerHTML.includes('<span>手账本</span>'), '#extensionsMenu mounts sole 手账本 entry');
+  wandBtn.onclick({ stopPropagation() {} });
+  assert.strictEqual(mbCtrl.MB.open, true, 'First click on #extensionsMenu 手账本 opens book');
+  assert.strictEqual(mbCtrl.MB.panelOpen, false, '手账随身工具 toolbar defaults collapsed without blocking spread');
+  wandBtn.onclick({ stopPropagation() {} });
+  assert.strictEqual(mbCtrl.MB.open, false, 'Second click on #extensionsMenu 手账本 closes book cleanly');
+  mbCtrl.destroy();
+
+  // 4. Bottom-left Sovereign pill (only Tier >= 6) + Game-HUD Edit Mode (native marker hide/restore, full float-out, 0.7~1.45 corner scale)
+  ctrlFresh.UI.forecastMode = true;
+  ctrlFresh.UI.snapshot = snapTier3;
+  ctrlFresh.renderAll(true);
+  assert.ok(!ctrlFresh.UI.astroBar.innerHTML.includes('data-aw-sovereign-pill'), 'Tier 3 omits sovereign pill from bottom-left resonance bar');
+  ctrlFresh.UI.snapshot = snapTier6;
+  ctrlFresh.renderAll(true);
+  assert.ok(ctrlFresh.UI.astroBar.innerHTML.includes('data-aw-sovereign-pill="1"') && ctrlFresh.UI.astroBar.innerHTML.includes('尊位 · 第六层级 · 晨星守望者'), 'Tier 6 renders single-line 尊位 pill inside bottom-left resonance bar');
+
+  // Switch back to normal map (forecastMode = false, markerOpacity = 100) then enter HUD Edit Mode -> native city markers hide, all 5 HUD blocks float out!
+  ctrlFresh.UI.forecastMode = false;
+  ctrlFresh.UI.markerOpacity = 100;
+  ctrlFresh.UI.subRegOpen = false;
+  ctrlFresh.UI.settingsOpen = false;
+  ctrlFresh.UI.selectedRegionId = null;
+  ctrlFresh.renderAll(true);
+  assert.strictEqual(cityMarker.style.visibility, 'visible', 'Native city marker visible on normal map');
+
+  ctrlFresh.UI.hudEditMode = true;
+  ctrlFresh.renderAll(true);
+  assert.ok(osdCanvas.classList.contains('aw-hud-editing-map') && cityMarker.style.visibility === 'hidden' && cityMarker.style.opacity === '0', 'Entering HUD edit mode hides native map city markers cleanly');
+  assert.strictEqual(ctrlFresh.UI.astroBar.style.display, 'flex', 'HUD edit mode floats out astroBar even when forecastMode is off');
+  assert.strictEqual(ctrlFresh.UI.detailCard.style.display, 'block', 'HUD edit mode floats out detailCard even when closed');
+  assert.strictEqual(ctrlFresh.UI.subRegPop.style.display, 'flex', 'HUD edit mode floats out subRegPop even when closed');
+  assert.strictEqual(ctrlFresh.UI.settingsPop.style.display, 'block', 'HUD edit mode floats out settingsPop even when closed');
+
+  // Drag toolbar scale handle past upper & lower bounds -> clamps strictly to [0.7, 1.45] and persists after clicking 完成
+  const tbGrip = ctrlFresh.UI.toolbar.querySelector('[data-aw-hud-scale-grip="toolbar"]');
+  assert.ok(tbGrip, 'Toolbar renders bottom-right HUD scale grip');
+  tbGrip.onpointerdown({ pointerId: 1, clientX: 100, clientY: 100, stopPropagation() {}, preventDefault() {}, cancelable: true });
+  doc1.emit('pointermove', { clientX: 400, clientY: 400, stopPropagation() {}, preventDefault() {}, cancelable: true });
+  doc1.emit('pointerup', {});
+  assert.strictEqual(ctrlFresh.UI.hudPos.toolbar.scale, 1.45, 'HUD corner scale clamps upper bound at 1.45');
+  tbGrip.onpointerdown({ pointerId: 2, clientX: 400, clientY: 400, stopPropagation() {}, preventDefault() {}, cancelable: true });
+  doc1.emit('pointermove', { clientX: 0, clientY: 0, stopPropagation() {}, preventDefault() {}, cancelable: true });
+  doc1.emit('pointerup', {});
+  assert.strictEqual(ctrlFresh.UI.hudPos.toolbar.scale, 0.7, 'HUD corner scale clamps lower bound at 0.7');
+  tbGrip.onpointerdown({ pointerId: 3, clientX: 100, clientY: 100, stopPropagation() {}, preventDefault() {}, cancelable: true });
+  doc1.emit('pointermove', { clientX: 177, clientY: 177, stopPropagation() {}, preventDefault() {}, cancelable: true });
+  doc1.emit('pointerup', {});
+  assert.strictEqual(ctrlFresh.UI.hudPos.toolbar.scale, 1.4, 'HUD corner scale computes intermediate 1.40 scale');
+
+  ctrlFresh.UI.hudEditBar.querySelector('[data-aw-he-done="1"]').onclick({ stopPropagation() {} });
+  assert.strictEqual(ctrlFresh.UI.hudEditMode, false, 'Clicking 完成 exits HUD edit mode');
+  assert.ok(!osdCanvas.classList.contains('aw-hud-editing-map') && cityMarker.style.visibility === 'visible' && cityMarker.style.opacity === '1', 'Exiting HUD edit mode restores native city markers completely');
+  assert.strictEqual(ctrlFresh.UI.toolbar.style.transform, 'scale(1.40)', 'Scaled HUD block stays effective in normal mode');
+
+  // 5. Almanac minimalist refactor: emoji-free, 样式 ▾, 隐藏/全览, 2-char filters, 层级 ▾ / 偏好 ▾ drawers, and merged [降权|常态|增权 · 暂退]
+  ctrlFresh.openCodexForTerm('星钟归中');
+  const cx = ctrlFresh.UI.codexModal;
+  const cxHead = cx.querySelector('.aw-codex-head');
+  const cxFilterBtns = cx._awShell.filterBtnsSpan;
+  const cxBody = cx.querySelector('.aw-codex-body');
+  assert.ok(!cxHead.innerHTML.includes('📖') && !cxHead.innerHTML.includes('🎨') && !cxHead.innerHTML.includes('✍') && cxHead.innerHTML.includes('阿斯塔利亚天象图鉴'), 'Almanac header removes emojis');
+  assert.ok(cxHead.innerHTML.includes('样式 ▾') && !cxHead.innerHTML.includes('典雅手札') && cxHead.innerHTML.includes('>隐藏<'), 'Almanac collapses styles into 样式 ▾ and uses 2-char 隐藏 toggle');
+  assert.ok(cxBody.innerHTML.includes('点右上「隐藏」切至「全览」直接查阅'), 'Unrevealed reader hint updated to match 隐藏/全览');
+  assert.ok(
+    cxFilterBtns.innerHTML.includes('>全部<') &&
+    cxFilterBtns.innerHTML.includes('>本区<') &&
+    cxFilterBtns.innerHTML.includes('>已录<') &&
+    cxFilterBtns.innerHTML.includes('>增权<') &&
+    cxFilterBtns.innerHTML.includes('>降权<') &&
+    cxFilterBtns.innerHTML.includes('>暂退<') &&
+    cxFilterBtns.innerHTML.includes('层级 ▾') &&
+    cxFilterBtns.innerHTML.includes('偏好 ▾') &&
+    !cxFilterBtns.innerHTML.includes('data-aw-cx-tr=') &&
+    !cxFilterBtns.innerHTML.includes('data-aw-cx-unlmode='),
+    'Almanac filter bar uses 2-char main tabs and collapses tier & preference switches by default'
+  );
+
+  // Expand 层级 ▾ -> select 星穹 -> collapses back showing 层级:星穹 ▾
+  cxFilterBtns.querySelector('[data-aw-cx-menu="tier"]').onclick({ stopPropagation() {} });
+  assert.ok(cxFilterBtns.querySelector('[data-aw-cx-tr="celestial"]'), 'Clicking 层级 ▾ reveals tier options');
+  cxFilterBtns.querySelector('[data-aw-cx-tr="celestial"]').onclick({ stopPropagation() {} });
+  assert.ok(cxFilterBtns.innerHTML.includes('层级:星穹 ▾') && !cxFilterBtns.querySelector('[data-aw-cx-tr="celestial"]'), 'Selecting 星穹 collapses drawer and shows 层级:星穹 ▾');
+  cxFilterBtns.querySelector('[data-aw-cx-menu="tier"]').onclick({ stopPropagation() {} });
+  cxFilterBtns.querySelector('[data-aw-cx-tr="all"]').onclick({ stopPropagation() {} });
+
+  // Expand 偏好 ▾ -> toggle hideSeenOnMap
+  cxFilterBtns.querySelector('[data-aw-cx-menu="pref"]').onclick({ stopPropagation() {} });
+  assert.ok(cxFilterBtns.querySelector('[data-aw-cx-unlmode]') && cxFilterBtns.querySelector('[data-aw-cx-hideseen]'), 'Clicking 偏好 ▾ reveals global pool & hideSeen switches');
+  cxFilterBtns.querySelector('[data-aw-cx-hideseen]').onclick({ stopPropagation() {} });
+  await new Promise(r => setTimeout(r, 10));
+  assert.strictEqual(poolPol.hideSeenOnMap, true, 'Toggling 预报隐已录 inside 偏好 ▾ updates pool policy');
+
+  // Switch to 生之雨 (unlocked) -> verify zero 记入天象手札 button & unified .aw-weight-seg [降权 | 常态 | 增权 · 暂退]
+  ctrlFresh.openCodexForTerm('生之雨');
+  assert.ok(!cxBody.innerHTML.includes('记入天象手札') && !cxBody.querySelector('[data-aw-cx-memo]'), 'Almanac detail removes 记入天象手札 button');
+  const weightSeg = cxBody.querySelector('[data-aw-weight-ctrl="1"]');
+  assert.ok(weightSeg, 'Almanac detail renders unified compact .aw-weight-seg control');
+  cxBody.querySelector('[data-aw-cx-chase="生之雨"]').onclick({ stopPropagation() {} });
+  await new Promise(r => setTimeout(r, 10));
+  assert.strictEqual(chasedSet.has('生之雨'), true, 'Unified seg 增权 pins entry');
+  cxBody.querySelector('[data-aw-cx-norm="生之雨"]').onclick({ stopPropagation() {} });
+  await new Promise(r => setTimeout(r, 10));
+  assert.strictEqual(chasedSet.has('生之雨'), false, 'Unified seg 常态 resets weight to normal in one tap');
+  ctrlFresh.destroy();
 });
 
 runAll();

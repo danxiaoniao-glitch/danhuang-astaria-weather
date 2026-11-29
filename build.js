@@ -57,16 +57,16 @@ function buildEdition(opts) {
   });
   const editionName = isDev ? 'dev' : 'player';
   const buildHash = crypto.createHash('sha256').update(parts.join('\n')).digest('hex').slice(0, 8);
-  const buildToken = `1.5.2-${editionName}-${buildHash}`;
+  const buildToken = `1.5.3-${editionName}-${buildHash}`;
 
   const bundledJs = [
     '// ============================================================',
-    `// 阿斯塔利亚 · 世界天象与全大陆天气预报${editionTag} (内核 v1.5.2)`,
+    `// 阿斯塔利亚 · 世界天象与全大陆天气预报${editionTag} (内核 v1.5.3)`,
     '// 创作者 / 原世界书作者：蛋黄鸟派',
     '// 适配《命定之诗与黄昏之歌 v4.3》原版地图与《世界天象拓展》世界书',
     isDev
-      ? '// 特性：含图鉴「✍ 天象创作台」· 天象雷达(三维演算) · 真实感演算开关[测试版] · 手札与云端热更'
-      : '// 特性：天象雷达(三维演算) · 真实感演算[测试版] · 天象手札本 · 图鉴降权 · jsDelivr云端热更',
+      ? '// 特性：含图鉴「天象创作台」· 地图天象预报 · 正文天象浮窗 · 图鉴百科 · 手账本与云端热更'
+      : '// 特性：地图天象预报 · 正文天象浮窗 · 图鉴百科 · 手账本 · jsDelivr云端热更',
     '// 卸载：在酒馆助手中停用本脚本（可按需删除全局世界书「阿斯塔利亚天象同步」）',
     '// ============================================================',
     '(() => {',
@@ -122,7 +122,7 @@ function buildCdnLoader(opts) {
     '(async () => {',
     "  'use strict';",
     "  const DEFAULT_REPO = 'danxiaoniao-glitch/danhuang-astaria-weather';",
-    "  const DEFAULT_VER = '1.5.2'; // 改此处版本号（如 '1.5.2'）或直接在游戏内「⚙ 前端模块总控」修改",
+    "  const DEFAULT_VER = '1.5.3'; // 改此处版本号（如 '1.5.3'）或直接在游戏内「前端模块总控」修改",
     "  const FILE_PATH = 'dist/astaria-weather.bundle.js';",
     "  const CFG_KEY = '__astaria_weather_cdn_cfg__';",
     "  const HOSTS = ['testingcf.jsdelivr.net', 'fastly.jsdelivr.net', 'gcore.jsdelivr.net', 'cdn.jsdelivr.net'];",

@@ -1513,7 +1513,7 @@ function computeWorldWeather(params) {
   }
 
   return {
-    version: '1.5.2',
+    version: '1.5.3',
     seed,
     time: parsed,
     celestial: cel,
