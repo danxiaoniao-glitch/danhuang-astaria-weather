@@ -14,6 +14,10 @@ const { createMemoBookController, MB_FONTS, MB_TEXTURES, MB_RULINGS, MB_STICKER_
 const { createMapUiController } = require('../src/ui');
 const { bootAstariaWeather, scheduleInitialAutoReload, loadCdnConfig, saveCdnConfig, buildJsdelivrUrls, fetchAndRunCdnBundle } = require('../src/main');
 const { build } = require('../build');
+const { parseCreatureEntries, evaluateCreature } = require('../src/creatures');
+const { computeCreaturePool, buildCreaturePrompt } = require('../src/creaturePool');
+const { getCandidateWeight, pickWeighted, resolvePoolPolicy, recentPoolIds } = require('../src/poolKernel');
+const creatureBook = require('../worldbooks/魔物世界书.json');
 
 let passed = 0;
 const queue = [];
@@ -1572,7 +1576,7 @@ async function checkTextFloatAndMap(rawPlayer) {
   });
 }
 
-function makeFloatBootFixture({ inline = false, failInitialSync = false, reasoning = false } = {}) {
+function makeFloatBootFixture({ inline = false, failInitialSync = false, reasoning = false, creatures = false } = {}) {
   const { tfDoc } = makeTextFloatDocument();
   const chat = tfDoc.createElement('div');
   chat.setAttribute('id', 'chat');
@@ -1590,10 +1594,17 @@ function makeFloatBootFixture({ inline = false, failInitialSync = false, reasoni
     const quote = tfDoc.createElement('q');
     quote.textContent = '『魔力涨潮』';
     prose.appendChild(quote);
+    if (creatures) {
+      quote.appendChild(tfDoc.createTextNode('、『'));
+      strong = tfDoc.createElement('strong');
+      strong.textContent = '山核巨灵';
+      quote.appendChild(strong);
+      quote.appendChild(tfDoc.createTextNode('』'));
+    }
     thoughts = tfDoc.createElement('div');
     thoughts.setAttribute('class', 'mes_reasoning');
     const thoughtQuote = tfDoc.createElement('q');
-    thoughtQuote.textContent = '『彩影之夜』';
+    thoughtQuote.textContent = creatures ? '『彩影之夜』『山核巨灵』' : '『彩影之夜』';
     thoughts.appendChild(thoughtQuote);
     body.appendChild(prose);
     body.appendChild(thoughts);
@@ -1636,6 +1647,7 @@ function makeFloatBootFixture({ inline = false, failInitialSync = false, reasoni
     });
   }
   const storage = new Map([['__astaria_weather_auto_reloaded_ver__', '1.5.5']]);
+  if (creatures) storage.set('__astaria_creature_enabled__', 'true');
   const api = {
     getVariables({ type }) {
       return type === 'chat' ? variables : { stat_data: { 世界: {
@@ -1643,10 +1655,14 @@ function makeFloatBootFixture({ inline = false, failInitialSync = false, reasoni
       } } };
     },
     insertOrAssignVariables(patch) { Object.assign(variables, patch); },
-    getGlobalWorldbookNames() { return [worldbookName]; },
-    async getWorldbook(name) { return name === worldbookName ? entries : []; },
+    getGlobalWorldbookNames() { return creatures ? [worldbookName, '魔物世界书'] : [worldbookName]; },
+    async getWorldbook(name) {
+      if (name === worldbookName) return entries;
+      if (name === '魔物世界书') return Object.values(creatureBook.entries);
+      return [];
+    },
     getLastMessageId() { return 0; },
-    getChatMessages() { return [{ is_user: false, message: '『魔力涨潮』' }]; },
+    getChatMessages() { return [{ is_user: false, message: creatures ? '<gametxt>『魔力涨潮』『山核巨灵』<thinking>『烬羽火精』</thinking></gametxt>' : '『魔力涨潮』' }]; },
     eventOn(name, fn) { listeners.set(name, fn); },
     tavern_events: { MESSAGE_EDITED: 'fixture_message_edited' }
   };
@@ -1655,7 +1671,7 @@ function makeFloatBootFixture({ inline = false, failInitialSync = false, reasoni
     localStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, String(value)) },
     TavernHelper: api
   };
-  return { host, body, strong, prose, thoughts, listeners, didSyncFail: () => syncFailed };
+  return { host, body, strong, prose, thoughts, listeners, variables, didSyncFail: () => syncFailed };
 }
 
 async function withFloatBoot(options, verify) {
@@ -4951,5 +4967,81 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   assert.strictEqual(chasedSet.has('生之雨'), false, 'Unified seg 常态 resets weight to normal in one tap');
   ctrlFresh.destroy();
 });
+
+test('Creature Demo parses all 112 real entries, retaining the disabled source entry without Workshop metadata', () => {
+  const source = Object.values(creatureBook.entries);
+  const entries = parseCreatureEntries(creatureBook);
+  assert.strictEqual(entries.length, source.length);
+  assert.strictEqual(entries.length, 112);
+  assert.strictEqual(new Set(entries.map(e => e.codexId)).size, 112);
+  assert.strictEqual(entries.filter(e => e.disabled).length, 1);
+  assert.ok(entries.every(e => e.name && e.body && e.summary && !JSON.stringify(e).includes('<%#')));
+  assert.ok(source.every(e => e.content.includes('<%# poem-workshop-meta:')));
+});
+
+test('Creature Demo geography, missing months and four weather axes use soft weights', () => {
+  const entries = parseCreatureEntries(creatureBook).filter(e => !e.disabled);
+  const match = entries.find(e => e.name === '炉心炎灵');
+  assert.ok(match.geography.softRegionIds.includes('kemosh') && !match.geography.regionIds.includes('kemosh'), '灼脊火山带 resolves softly to kemosh');
+  const context = { regionId: 'kemosh', location: { regionId: 'kemosh' }, time: { periodId: 'noon' } };
+  const matched = evaluateCreature(match, context);
+  const unmatched = evaluateCreature(match, { ...context, regionId: '?' });
+  assert.ok(matched.weight > unmatched.weight && unmatched.weight > 0);
+  const axisContext = { regionId: 'storm_desert', periodId: 'noon', axes: { effectiveTemp: 50, effectiveMoist: 50, effectiveMagic: 50 } };
+  for (const [axis, affinity, preferred] of [
+    ['effectiveTemp', p => p.temperature.includes('cold') && !p.temperature.includes('hot'), 5],
+    ['effectiveMoist', p => p.moisture.includes('wet') && !p.moisture.includes('dry'), 95],
+    ['effectiveMagic', p => p.mana, 95]
+  ]) {
+    const entry = entries.find(e => affinity(e.activityProfile));
+    assert.ok(entry, `Real entries include affinity for ${axis}`);
+    assert.ok(evaluateCreature(entry, { ...axisContext, axes: { ...axisContext.axes, [axis]: preferred } }).activity > evaluateCreature(entry, axisContext).activity, axis);
+  }
+  const nocturnal = entries.find(e => e.activityProfile.periods.includes('night') && !e.activityProfile.periods.includes('noon'));
+  assert.ok(nocturnal);
+  assert.ok(evaluateCreature(nocturnal, { ...axisContext, periodId: 'night' }).activity > evaluateCreature(nocturnal, axisContext).activity);
+  const { rows } = computeCreaturePool(entries, { ...context, seed: 'ecology' }, { enabled: true, msgId: 1 });
+  assert.ok(rows.every(row => row.probability > 0), 'Missing numeric months never removes an enabled candidate');
+});
+
+test('Shared pool resolves policy, rolls weighted entries, and avoids only past-floor history', () => {
+  const modes = resolvePoolPolicy({ mode: 'downweight', muted: ['m'], downweighted: ['d'], unlocked: ['d', 'old', 'm', 'pinned'], pinned: new Set(['pinned']) });
+  assert.deepStrictEqual([...modes.blacklistSet], ['d', 'old']);
+  assert.strictEqual(getCandidateWeight('d', new Set(['d']), modes.blacklistSet), 0.04);
+  assert.strictEqual(getCandidateWeight('pinned', new Set(['pinned']), modes.blacklistSet), 4);
+  assert.strictEqual(pickWeighted([{ name: 'd' }, { name: 'pinned' }], 0.25, new Set(['pinned']), modes.blacklistSet).name, 'pinned');
+  assert.deepStrictEqual([...recentPoolIds([0, 1, 2, 3, 4, 5].map(msgId => ({ msgId, sample: [String(msgId)] })), 4, 'sample')], ['3', '2', '1']);
+  const entries = parseCreatureEntries(creatureBook).filter(e => !e.disabled).slice(0, 4);
+  const [up, down, mute, last] = entries.map(e => e.codexId);
+  const snapshot = { seed: 'pool-test', location: { regionId: 'storm_desert' }, time: { totalSlots: 3 } };
+  const opts = { enabled: true, msgId: 10, unlocked: { [down]: {} }, poolModes: { [up]: 'up', [mute]: 'down' }, mutedIds: [mute] };
+  const baseline = computeCreaturePool(entries, snapshot, opts);
+  const recent = computeCreaturePool(entries, snapshot, { ...opts, history: [{ msgId: 9, creaturePicked: [last] }, { msgId: 10, creaturePicked: [up] }] });
+  assert.deepStrictEqual(baseline.rows.map(r => r.poolMode), ['up', 'down', 'mute', 'normal']);
+  assert.strictEqual(recent.rows[0].weight, baseline.rows[0].weight);
+  assert.strictEqual(recent.rows[2].probability, 0);
+  assert.strictEqual(recent.rows[2].basePoolMode, 'down');
+  assert.strictEqual(computeCreaturePool(entries, snapshot, { ...opts, mutedIds: [] }).rows[2].poolMode, 'down');
+  assert.ok(recent.rows[3].probability < baseline.rows[3].probability);
+  assert.strictEqual(computeCreaturePool(entries, snapshot, { enabled: false }).selected, null);
+  const allDown = computeCreaturePool([entries[1]], snapshot, opts);
+  assert.strictEqual(allDown.rows[0].probability, 0.04);
+  assert.match(buildCreaturePrompt(entries[0], parseBracketPair('『』')), /<creature_ecology>[\s\S]+『.+』[\s\S]+<\/creature_ecology>/);
+});
+
+test('Creature Demo highlights both domains through inline tags while ignoring reasoning', () => withFloatBoot({ reasoning: true, creatures: true }, ({ host, prose, thoughts, strong, variables }) => {
+  assert.deepStrictEqual(prose.querySelectorAll('.aw-lore-term').map(el => el.getAttribute('data-aw-term')), ['魔力涨潮', '山核巨灵']);
+  assert.strictEqual(thoughts.querySelectorAll('.aw-lore-term').length, 0);
+  const term = strong.querySelector('.aw-lore-term');
+  assert.ok(term && term.parentNode === strong && strong.parentNode.tagName.toUpperCase() === 'Q');
+  term.onclick({ stopPropagation() {} });
+  const pop = host.document.getElementById('__aw_text_popover__');
+  assert.ok(pop && pop.style.display === 'block' && pop.innerHTML.includes('山核巨灵') && !pop.innerHTML.includes('<%#'));
+  assert.ok(pop.innerHTML.includes('已收录'));
+  assert.strictEqual(host.__astariaWeatherDiag().creatureEntriesTotal, 112);
+  assert.deepStrictEqual(Object.keys(variables.astaria_creature_codex), ['creature:山核巨灵']);
+  assert.match(variables.astaria_weather_inject.text, /<weather_current>/);
+  assert.ok('text' in variables.astaria_creature_inject);
+}));
 
 runAll();

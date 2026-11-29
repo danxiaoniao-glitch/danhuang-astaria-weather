@@ -410,35 +410,7 @@ function matchEntryCondition(entry, region, dt, base, axes, cel, locInfo, allowA
   return true;
 }
 
-const BLACKLIST_WEIGHT = 0.04;
-
-function getCandidateWeight(name, chasedSet, blacklistSet) {
-  if (blacklistSet && blacklistSet.has(name)) return BLACKLIST_WEIGHT;
-  if (chasedSet && chasedSet.has(name)) return 4;
-  return 1;
-}
-
-function pickWeighted(candidates, rVal, chasedSet, blacklistSet) {
-  if (!candidates.length) return null;
-  const hasChased = Boolean(chasedSet && chasedSet.size > 0);
-  const hasBlocked = Boolean(blacklistSet && blacklistSet.size > 0 && candidates.some(c => blacklistSet.has(c.name)));
-  if (!hasChased && !hasBlocked) {
-    const idx = Math.min(candidates.length - 1, Math.floor(rVal * candidates.length));
-    return candidates[idx];
-  }
-  let total = 0;
-  const weights = candidates.map(c => {
-    const w = getCandidateWeight(c.name, chasedSet, blacklistSet);
-    total += w;
-    return w;
-  });
-  let target = rVal * total;
-  for (let i = 0; i < candidates.length; i++) {
-    target -= weights[i];
-    if (target < 0) return candidates[i];
-  }
-  return candidates[candidates.length - 1];
-}
+const { BLACKLIST_WEIGHT, getCandidateWeight, pickWeighted, resolvePoolPolicy } = require('./poolKernel');
 
 /**
  * Extract enabled non-disaster, non-mana phenomena that the player actively seeks/mentions in recent input.
@@ -1267,20 +1239,14 @@ function computeWorldWeather(params) {
   Object.values(activePinMap).forEach(s => { if (s) s.forEach(n => manualPinnedSet.add(n)); });
   const unlockedSet = new Set(Array.isArray(unlockedNames) ? unlockedNames.map(String) : []);
 
-  const mutedSet = new Set(Array.isArray(mutedNames) ? mutedNames.map(String) : []);
-  if (policyMode === 'mute') {
-    unlockedSet.forEach(n => {
-      const ent = loreCatalog && loreCatalog.byName && loreCatalog.byName[n];
-      if ((!ent || ent.tier !== 'disaster') && !manualPinnedSet.has(n)) mutedSet.add(n);
-    });
-  }
-  const blacklistSet = new Set(Array.isArray(blacklistedNames) ? blacklistedNames.map(String) : []);
-  if (policyMode === 'downweight') {
-    unlockedSet.forEach(n => {
-      const ent = loreCatalog && loreCatalog.byName && loreCatalog.byName[n];
-      if ((!ent || ent.tier !== 'disaster') && !manualPinnedSet.has(n) && !mutedSet.has(n)) blacklistSet.add(n);
-    });
-  }
+  const { mutedSet, blacklistSet } = resolvePoolPolicy({
+    mode: policyMode,
+    muted: Array.isArray(mutedNames) ? mutedNames.map(String) : [],
+    downweighted: Array.isArray(blacklistedNames) ? blacklistedNames.map(String) : [],
+    unlocked: unlockedSet,
+    pinned: manualPinnedSet,
+    isExempt: name => loreCatalog?.byName?.[name]?.tier === 'disaster'
+  });
 
   const isWeatherMage = detectWeatherMageAffinity(statData);
   const ascension = extractAscensionState(statData);

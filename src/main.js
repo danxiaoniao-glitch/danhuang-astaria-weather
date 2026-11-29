@@ -1,6 +1,8 @@
 // Main TavernHelper Orchestrator for Astaria World Weather & Celestial Forecast
 
-const { scanActiveWorldbooks, parseLoreEntries } = require('./loreScanner');
+const { scanActiveWorldbooks, parseLoreEntries, findBracketedLoreTerms, parseBracketPair } = require('./loreScanner');
+const { parseCreatureEntries } = require('./creatures');
+const { CREATURE_POOL_MODES, computeCreaturePool, buildCreaturePrompt } = require('./creaturePool');
 const { computeWorldWeather, computeRegionSubRegions, extractChasedPhenomena } = require('./engine');
 const {
   saveWeatherToChat, ensureWeatherBridgeWorldbook, loadCodex, recordCodexFromSnapshot,
@@ -10,13 +12,16 @@ const {
   loadMemoShare, clearMemoShare, loadRealismMode, saveRealismMode,
   loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief,
   loadSubRegionBrief, saveSubRegionBrief,
-  getRealismTokenStats, VAR_MAGE_BIAS
+  getRealismTokenStats, extractNarrativeBodyForCodex, VAR_MAGE_BIAS
 } = require('./bridge');
 const { createTextFloatController } = require('./textFloat');
 const { createMemoBookController } = require('./memoBook');
 const { createMapUiController } = require('./ui');
 
 const SEED_KEY = 'astaria_weather_seed';
+const CREATURE_ENABLED_KEY = '__astaria_creature_enabled__';
+const CREATURE_MODES_KEY = '__astaria_creature_pool_modes__';
+const CREATURE_MUTED_KEY = '__astaria_creature_muted__';
 const ETERNAL_MODE_KEY = 'astaria_weather_eternal_mode';
 const AUTO_RELOAD_VER_KEY = '__astaria_weather_auto_reloaded_ver__';
 const CDN_CFG_KEY = '__astaria_weather_cdn_cfg__';
@@ -451,8 +456,23 @@ function bootAstariaWeather(host) {
   }
   TOP.__astariaActiveToken = instanceToken;
 
+  function readCreaturePreference(key, fallback) {
+    try { return JSON.parse(getStorageSafe(h)?.getItem(key) || 'null') ?? fallback; }
+    catch (e) { return fallback; }
+  }
+
+  function writeCreaturePreference(key, value) {
+    try { getStorageSafe(h)?.setItem(key, JSON.stringify(value)); } catch (e) { /* Session state stays active. */ }
+  }
+
   const STATE = {
     catalog: parseLoreEntries([]),
+    creature: {
+      enabled: readCreaturePreference(CREATURE_ENABLED_KEY, false) === true,
+      poolModes: readCreaturePreference(CREATURE_MODES_KEY, {}),
+      mutedIds: readCreaturePreference(CREATURE_MUTED_KEY, []),
+      entries: [], rows: [], unlocked: {}, promptText: ''
+    },
     lastScanAt: 0,
     lastSnapshot: null,
     uiCtrl: null,
@@ -602,7 +622,11 @@ function bootAstariaWeather(host) {
     const now = Date.now();
     if (!force && STATE.lastScanAt && now - STATE.lastScanAt < 8000) return STATE.catalog;
     try {
-      STATE.catalog = await scanActiveWorldbooks(h, reportWorldbooks);
+      let creatureEntries = [];
+      STATE.catalog = await scanActiveWorldbooks(h, reportWorldbooks, rawEntries => {
+        creatureEntries = parseCreatureEntries(rawEntries);
+      });
+      STATE.creature.entries = creatureEntries;
       STATE.lastScanAt = now;
     } catch (e) { /* keep previous */ }
     return STATE.catalog;
@@ -705,6 +729,27 @@ function bootAstariaWeather(host) {
     });
   }
 
+  function prepareCreatureForFloor(snapshot, msgId, history, storedCodex, aiTexts, collect) {
+    const state = STATE.creature;
+    const unlocked = { ...storedCodex };
+    const bracketSpec = loadWeatherBracket(h);
+    if (state.enabled && collect && aiTexts[0]) {
+      const byName = new Map(state.entries.filter(entry => !entry.disabled).map(entry => [entry.name, entry]));
+      const prose = extractNarrativeBodyForCodex(aiTexts[0]);
+      for (const { term } of findBracketedLoreTerms(prose, [...byName.keys()], bracketSpec)) {
+        const { codexId } = byName.get(term);
+        if (!unlocked[codexId]) unlocked[codexId] = { msgId };
+      }
+    }
+    const { rows, selected } = computeCreaturePool(state.entries, snapshot, {
+      enabled: state.enabled, msgId, history, unlocked,
+      poolModes: state.poolModes, mutedIds: state.mutedIds, unlockedMode: loadPoolPolicy(h).unlockedMode
+    });
+    const promptText = buildCreaturePrompt(selected, parseBracketPair(bracketSpec));
+    Object.assign(state, { rows, unlocked, promptText });
+    return { enabled: state.enabled, promptText, unlocked, pickedId: selected?.codexId };
+  }
+
   async function syncLatest(forceCatalog, syncOpts) {
     if (STATE.busy) {
       const next = STATE.queuedSync || { forceCatalog: false, skipCodex: false };
@@ -723,8 +768,9 @@ function bootAstariaWeather(host) {
       const snap = computeForMessage(msgId);
       const aiTexts = readRecentAssistantMessages(msgId, 1);
       STATE.lastSnapshot = snap;
-      saveWeatherToChat(h, msgId, snap);
-      if (!skipCodex && hasPlayerStartedStory(msgId)) {
+      const collect = !skipCodex && hasPlayerStartedStory(msgId);
+      saveWeatherToChat(h, msgId, snap, (history, codex) => prepareCreatureForFloor(snap, msgId, history, codex, aiTexts, collect));
+      if (collect) {
         const autoMintMemo = STATE.uiCtrl ? Boolean(STATE.uiCtrl.UI.modMemoAutoCollect) : false;
         const codexRes = recordCodexFromSnapshot(h, snap, {
           aiTexts,
@@ -873,6 +919,29 @@ function bootAstariaWeather(host) {
       },
       getCatalog: () => STATE.catalog,
       getCodex: () => loadCodex(h),
+      getCreatureState: () => STATE.creature,
+      getCreatureEnabled: () => STATE.creature.enabled,
+      setCreatureEnabled: async (enabled) => {
+        STATE.creature.enabled = enabled === true;
+        writeCreaturePreference(CREATURE_ENABLED_KEY, STATE.creature.enabled);
+        STATE.textFloatCtrl?.refresh();
+        await syncLatest(false, { skipCodex: true });
+        return STATE.creature.enabled;
+      },
+      setCreaturePoolMode: async (id, mode) => {
+        if (!STATE.creature.entries.some(entry => entry.codexId === id) || !CREATURE_POOL_MODES.has(mode)) return;
+        STATE.creature.poolModes = { ...STATE.creature.poolModes, [id]: mode };
+        writeCreaturePreference(CREATURE_MODES_KEY, STATE.creature.poolModes);
+        await syncLatest(false, { skipCodex: true });
+      },
+      toggleCreatureMuted: async (id) => {
+        if (!STATE.creature.entries.some(entry => entry.codexId === id)) return;
+        const muted = new Set(STATE.creature.mutedIds);
+        if (!muted.delete(id)) muted.add(id);
+        STATE.creature.mutedIds = [...muted];
+        writeCreaturePreference(CREATURE_MUTED_KEY, STATE.creature.mutedIds);
+        await syncLatest(false, { skipCodex: true });
+      },
       getChasePins: () => loadChasePins(h),
       toggleChasePin: async (name, regionId) => {
         const curMsgId = getLatestMessageId();
@@ -974,7 +1043,8 @@ function bootAstariaWeather(host) {
         realismMode: modeOverride || loadRealismMode(h),
         bracketPair: bracketOverride || loadWeatherBracket(h),
         continentBrief: typeof briefOverride === 'boolean' ? briefOverride : loadContinentBrief(h),
-        subRegionBrief: typeof subBriefOverride === 'boolean' ? subBriefOverride : loadSubRegionBrief(h)
+        subRegionBrief: typeof subBriefOverride === 'boolean' ? subBriefOverride : loadSubRegionBrief(h),
+        creatureText: STATE.creature.enabled ? STATE.creature.promptText : ''
       }),
       onModulePrefsChanged: () => {
         if (STATE.textFloatCtrl) STATE.textFloatCtrl.refresh();
@@ -1058,6 +1128,8 @@ function bootAstariaWeather(host) {
     STATE.textFloatCtrl = createTextFloatController(h, {
       getCatalog: () => STATE.catalog,
       getCodex: () => loadCodex(h),
+      getCreatureState: () => STATE.creature,
+      onOpenCodex: (termName, domain) => STATE.uiCtrl?.openCodexForTerm(termName, domain),
       getEnabled: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.modTextFloat : true),
       getCodexEnabled: () => STATE.uiCtrl?.UI.modCodexEntry ?? true,
       getMemoEnabled: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.modMemoBook : false),
@@ -1085,6 +1157,9 @@ function bootAstariaWeather(host) {
         textFloatDebug: STATE.textFloatCtrl?.getDebugReport?.() ?? null,
         loreEntriesTotal: STATE.catalog.all.length,
         loreEntriesEnabled: STATE.catalog.enabled.length,
+        creatureEntriesTotal: STATE.creature.entries.length,
+        creatureEntriesEnabled: STATE.creature.entries.filter(entry => !entry.disabled).length,
+        modCreature: STATE.creature.enabled,
         modTextFloat: STATE.uiCtrl?.UI.modTextFloat ?? true,
         weatherBracket: loadWeatherBracket(h),
         textFloatDocFound: Boolean(STATE.textFloatCtrl?.TF.doc),

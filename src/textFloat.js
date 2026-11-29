@@ -2,7 +2,7 @@
 // DOM-safe TreeWalker highlighting inside visible AI .mes_text nodes without regex collisions.
 
 const { renderWeatherIcon } = require('./icons');
-const { findBracketedLoreTerms, parseBracketPair, DEFAULT_WEATHER_BRACKET } = require('./loreScanner');
+const { findBracketedLoreTerms, parseBracketPair, stripWorkshopMeta, DEFAULT_WEATHER_BRACKET } = require('./loreScanner');
 const { REGION_BY_ID } = require('./regions');
 
 const TF_STYLE_VER = '1.5.5';
@@ -652,6 +652,7 @@ function createTextFloatController(host, options) {
     miniBrowseAll: false,
     activeTermEl: null,
     activeName: '',
+    activeFromClick: false,
     closeTimer: null,
     scanTimer: null,
     pollTimer: null,
@@ -945,24 +946,34 @@ function createTextFloatController(host, options) {
     return found;
   }
 
+  function getEnabledCreatureState() {
+    const state = typeof opts.getCreatureState === 'function' ? opts.getCreatureState() : null;
+    return state && state.enabled ? state : null;
+  }
+
   function buildCatalogMatcher() {
     const cat = typeof opts.getCatalog === 'function' ? opts.getCatalog() : null;
     const enabled = (cat && Array.isArray(cat.enabled)) ? cat.enabled : [];
+    const creatures = getEnabledCreatureState();
+    const creatureEntries = Array.isArray(creatures?.entries) ? creatures.entries : [];
     const bracketRaw = typeof opts.getWeatherBracket === 'function'
       ? (opts.getWeatherBracket() || DEFAULT_WEATHER_BRACKET)
       : DEFAULT_WEATHER_BRACKET;
     const bracket = parseBracketPair(bracketRaw);
-    const names = enabled
-      .map(e => e && e.name)
-      .filter(n => typeof n === 'string' && n.length >= 2)
-      .sort((a, b) => b.length - a.length);
-    const sig = `${bracket.raw}||${names.join('|')}`;
-    if (sig !== TF.lastCatSig) {
+    const validName = name => typeof name === 'string' && name.length >= 2;
+    const weatherNames = new Set(enabled.map(e => e && e.name).filter(validName));
+    const creatureNames = new Set(creatureEntries.filter(e => e && !e.disabled).map(e => e.name).filter(validName));
+    // The same brackets mark both domains. Keep weather precedence for names already recognized there.
+    for (const name of weatherNames) creatureNames.delete(name);
+    const names = [...weatherNames, ...creatureNames].sort((a, b) => b.length - a.length);
+    const sig = JSON.stringify([bracket.raw, names, [...creatureNames]]);
+    const changed = sig !== TF.lastCatSig;
+    if (changed) {
       TF.lastCatSig = sig;
       TF.compiledNames = names;
       debugMatcherVersion++;
     }
-    return { cat, sig, names: TF.compiledNames, bracket, enabledCount: enabled.length };
+    return { sig, changed, names: TF.compiledNames, creatureNames, bracket, enabledCount: enabled.length };
   }
 
   function unwrapContainer(root) {
@@ -1039,6 +1050,7 @@ function createTextFloatController(host, options) {
     }
     TF.activeTermEl = null;
     TF.activeName = '';
+    TF.activeFromClick = false;
   }
 
   function positionPopover(termEl) {
@@ -1526,12 +1538,21 @@ function createTextFloatController(host, options) {
     return cat && cat.byName && cat.byName[name];
   }
 
+  function findTermEntry(name, isCreature) {
+    if (!isCreature) return { entry: findCatalogEntry(name), row: null };
+    const state = getEnabledCreatureState();
+    const entry = state?.entries?.find(e => e?.name === name && !e.disabled);
+    const row = entry && state.rows?.find(r => r?.entry?.codexId === entry.codexId && r?.entry?.name === name);
+    return { entry, row };
+  }
+
   function showPopoverForTerm(termEl, name, click) {
     if (!isEnabled() || !TF.doc || !termEl || !name) {
       if (click) click.reason = 'precondition';
       return;
     }
-    const entry = findCatalogEntry(name);
+    const isCreature = termEl.getAttribute?.('data-aw-domain') === 'creature';
+    const { entry, row } = findTermEntry(name, isCreature);
     if (click) click.catalogHit = Boolean(entry);
     if (!entry || entry.disabled) {
       if (click) click.reason = entry ? 'entry-disabled' : 'entry-missing';
@@ -1549,20 +1570,40 @@ function createTextFloatController(host, options) {
     applySizeVars(pop, 'pop');
 
     const codex = (typeof opts.getCodex === 'function' ? opts.getCodex() : null) || { unlocked: {} };
-    const unlocked = Boolean(codex.unlocked && codex.unlocked[name]);
+    const unlocked = isCreature
+      ? Boolean(getEnabledCreatureState()?.unlocked?.[entry.codexId])
+      : Boolean(codex.unlocked?.[name]);
     const iconMode = typeof opts.getIconMode === 'function' ? opts.getIconMode() : 'svg';
     const codexEnabled = typeof opts.getCodexEnabled === 'function' ? Boolean(opts.getCodexEnabled()) : true;
-    const tierLbl = TF_TIER_LABELS[entry.tier] || '天象';
-    const brief = distillBrief(entry);
+    const canJump = codexEnabled && (!isCreature || typeof opts.onOpenCodex === 'function');
+    const jumpTitle = isCreature ? '点击查看生物图鉴详情' : '点击在旁边展开图鉴目录详情';
+    const tierLbl = isCreature
+      ? (entry.subdomain === 'monster' ? '魔物' : '普通生态')
+      : (TF_TIER_LABELS[entry.tier] || '天象');
+    const brief = isCreature
+      ? stripWorkshopMeta(entry.summary) || stripWorkshopMeta(entry.body).split(/[。！？\r\n]/)[0]
+      : distillBrief(entry);
+    const icon = isCreature ? '' : renderWeatherIcon(entry.iconKey, iconMode, 15);
 
     let html = `<div class="aw-pop-head">
-      <div class="aw-pop-title">${renderWeatherIcon(entry.iconKey, iconMode, 15)}<span>${escTf(entry.name)}</span></div>
+      <div class="aw-pop-title">${icon}<span>${escTf(entry.name)}</span></div>
       <div class="aw-pop-pills">
         <span class="aw-pop-pill">${escTf(tierLbl)}</span>
-        <span class="aw-pop-pill ${unlocked ? 'aw-pop-pill--unlocked' : ''} ${codexEnabled ? 'aw-pop-pill--jump' : ''}" ${codexEnabled ? 'data-aw-pop-jump="1" title="点击在旁边展开图鉴目录详情"' : ''}>${unlocked ? '已收录' : '未收录'}</span>
+        <span class="aw-pop-pill ${unlocked ? 'aw-pop-pill--unlocked' : ''} ${canJump ? 'aw-pop-pill--jump' : ''}" ${canJump ? `data-aw-pop-jump="1" title="${jumpTitle}"` : ''}>${unlocked ? '已收录' : '未收录'}</span>
         <button type="button" class="aw-pop-close" data-aw-pop-close="1" title="收起">×</button>
       </div>
     </div>`;
+    if (isCreature) {
+      const fields = [
+        ['分类', entry.classification || entry.category],
+        ['生命层级', entry.lifeLevel?.text || entry.tier],
+        ['威胁', row?.threatLabel || row?.threat],
+        ['活跃度', row?.activityLabel || row?.activity]
+      ];
+      const rows = fields.filter(([, value]) => value != null && value !== '').map(([label, value]) =>
+        `<div><span class="aw-mj-chip">${label}</span><span>${escTf(value)}</span></div>`);
+      if (rows.length) html += `<div class="aw-mj-meta">${rows.join('')}</div>`;
+    }
     html += `<div class="aw-pop-body">${escTf(brief)}</div>`;
 
     if (entry.imageUrl) {
@@ -1577,6 +1618,7 @@ function createTextFloatController(host, options) {
     pop.style.display = 'block';
     TF.activeTermEl = termEl;
     TF.activeName = name;
+    TF.activeFromClick = Boolean(click);
     positionPopover(termEl);
     if (click) click.reason = 'shown';
 
@@ -1596,8 +1638,14 @@ function createTextFloatController(host, options) {
     if (jumpBtn) {
       jumpBtn.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
-        if (typeof opts.onJumpToCodex === 'function') opts.onJumpToCodex(name);
-        openMiniCodex(name, termEl);
+        if (isCreature) {
+          closeMiniCodex();
+          hidePopover(true);
+          opts.onOpenCodex(name, 'creature');
+        } else {
+          if (typeof opts.onJumpToCodex === 'function') opts.onJumpToCodex(name);
+          openMiniCodex(name, termEl);
+        }
       };
     }
 
@@ -1619,7 +1667,7 @@ function createTextFloatController(host, options) {
   }
 
   function highlightMesText(mesText, matcher, detail, blockedReason) {
-    if (!mesText || (!detail && (!matcher.names.length || !TF.doc))) return;
+    if (!mesText || (!detail && !TF.doc)) return;
     const mesWrap = typeof mesText.closest === 'function' ? mesText.closest('.mes') : null;
     const isUser = Boolean(mesWrap && mesWrap.getAttribute && mesWrap.getAttribute('is_user') === 'true');
     if (isUser && !detail) return;
@@ -1652,6 +1700,7 @@ function createTextFloatController(host, options) {
     const skipReason = blockedReason || (!matcher.names.length ? 'no-matcher-names' :
       isUser ? 'user-message' : sigMatch && (!hasBrackets || mesText.querySelector('.aw-lore-term')) ? 'signature-cache' : null);
     if (skipReason) {
+      if (skipReason === 'no-matcher-names' && matcher.changed) unwrapContainer(mesText);
       if (detail) detail.skipReason = skipReason;
       return;
     }
@@ -1703,7 +1752,9 @@ function createTextFloatController(host, options) {
           span.setAttribute('data-aw-term', w.term);
           span.setAttribute('tabindex', '0');
           span.textContent = w.term;
-          bindTermEvents(span, w.term);
+          const isCreature = matcher.creatureNames.has(w.term);
+          if (isCreature) span.setAttribute('data-aw-domain', 'creature');
+          bindTermEvents(span, w.term, isCreature);
           frag.appendChild(span);
           lastIdx = w.end;
         }
@@ -1726,21 +1777,20 @@ function createTextFloatController(host, options) {
     }
   }
 
-  function bindTermEvents(span, term) {
+  function bindTermEvents(span, term, isCreature) {
     span.onmouseenter = () => showPopoverForTerm(span, term);
     span.onmouseleave = () => scheduleClosePopover();
     span.onclick = ev => {
       if (ev && ev.stopPropagation) ev.stopPropagation();
       const click = { term: String(term).slice(0, 120), catalogHit: null, reason: null };
-      if (TF.activeTermEl === span && TF.popover && TF.popover.style.display === 'block') {
+      if (TF.activeTermEl === span && TF.popover?.style.display === 'block' && (!isCreature || TF.activeFromClick)) {
         hidePopover(true);
         click.reason = 'toggled-closed';
-        try { click.catalogHit = Boolean(findCatalogEntry(term)); } catch (e) { /* diagnostic lookup only */ }
       } else {
         showPopoverForTerm(span, term, click);
-        if (click.catalogHit === null) {
-          try { click.catalogHit = Boolean(findCatalogEntry(term)); } catch (e) { /* diagnostic lookup only */ }
-        }
+      }
+      if (click.catalogHit === null) {
+        try { click.catalogHit = Boolean(findTermEntry(term, isCreature).entry); } catch (e) { /* diagnostic lookup only */ }
       }
       click.display = TF.popover ? TF.popover.style.display : null;
       click.position = click.reason === 'shown' || click.reason === 'toggled-closed' ? debugPopoverPosition : null;
@@ -1874,7 +1924,9 @@ function createTextFloatController(host, options) {
     if (docMesTextCount === 0) detail.alternatives = debugAlternativeStructures(doc);
     if (nodes) {
       const firstSample = Math.max(0, nodes.length - 3);
-      const startIndex = reason || !matcher.names.length ? firstSample : 0;
+      if (!reason && TF.activeTermEl?.getAttribute('data-aw-domain') === 'creature' &&
+          !matcher.creatureNames.has(TF.activeName)) hidePopover(true);
+      const startIndex = reason || (!matcher.names.length && !matcher.changed) ? firstSample : 0;
       for (let idx = startIndex; idx < nodes.length; idx++) {
         const sample = idx >= firstSample ? { idx } : null;
         highlightMesText(nodes[idx], matcher, sample, reason);

@@ -333,6 +333,8 @@ function createMapUiController(host, options) {
     hudEditTarget: 'toolbar',
     hudEditor: null,
     codexOpen: false,
+    codexDomain: 'weather',
+    creatureCodex: { category: 'all', level: 'all', status: 'all', search: '', selected: '' },
     codexBrowseAll: false,
     codexFilterStatus: 'all', // 'all' | 'here' | 'unlocked' | 'chased' | 'blacklisted' | 'muted'
     codexFilterTier: 'all',
@@ -2178,8 +2180,12 @@ function createMapUiController(host, options) {
     const tStats = typeof opts.getTokenStats === 'function'
       ? opts.getTokenStats(rMode, bPair.raw, cBrief, srBrief)
       : getRealismTokenStats(UI.snapshot, { realismMode: rMode, bracketPair: bPair.raw, continentBrief: cBrief, subRegionBrief: srBrief });
-    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}`;
-    const tokenText = `Token 公示：氛围感 ${tStats.atmosChars} 字（约 ${tStats.atmosTokens} Tokens）｜真实演算 ${tStats.realismChars} 字（约 ${tStats.realismTokens} Tokens，净增 +${tStats.deltaTokens} Tokens）${tStats.totalTokens ? ` · 本轮实算约 ${tStats.totalTokens} Tokens` : ''}`;
+    const hasCreature = typeof opts.getCreatureState === 'function';
+    const creatureEnabled = hasCreature && (typeof opts.getCreatureEnabled === 'function'
+      ? Boolean(opts.getCreatureEnabled()) : Boolean(opts.getCreatureState()?.enabled));
+    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}|${creatureEnabled}`;
+    const creatureTokens = hasCreature ? `｜生物 ${tStats.creatureChars || 0} 字（约 ${tStats.creatureTokens || 0} Tokens${creatureEnabled ? '' : '，已关闭'}）` : '';
+    const tokenText = `Token 公示：氛围感 ${tStats.atmosChars} 字（约 ${tStats.atmosTokens} Tokens）｜真实演算 ${tStats.realismChars} 字（约 ${tStats.realismTokens} Tokens，净增 +${tStats.deltaTokens} Tokens）${creatureTokens}${tStats.totalTokens ? ` · 本轮实算约 ${tStats.totalTokens} Tokens` : ''}`;
     if (!forceRebuild && mp._awKey === key) {
       const statsEl = mp.querySelector('[data-aw-token-stats]');
       if (statsEl && statsEl.textContent !== tokenText) statsEl.textContent = tokenText;
@@ -2192,6 +2198,9 @@ function createMapUiController(host, options) {
       ['text', '正文天象浮窗', '正文专有天象词条高亮与随文解释浮窗', UI.modTextFloat],
       ['memo', '手账本', '默认关闭；开启后从酒馆魔棒菜单打开（已写内容永久保留）', UI.modMemoBook]
     ];
+    if (hasCreature && typeof opts.setCreatureEnabled === 'function') {
+      rows.push(['creature', '生物生态 Demo', '启用生物随机池、尾部注入与正文生物词条浮窗', creatureEnabled]);
+    }
 
     let html = `<div class="aw-card-head"><span style="font-weight:800;font-size:12px">前端模块总控 <span class="aw-tag-pill">运行 v${esc(curVer)}</span></span><button type="button" class="aw-close-btn" data-aw-mod-close="1">×</button></div>`;
     html += `<div class="aw-mod-token-stats" data-aw-token-stats="1">${esc(tokenText)}</div>`;
@@ -2671,6 +2680,13 @@ function createMapUiController(host, options) {
       btn.onclick = ev => {
         ev.stopPropagation();
         const k = btn.getAttribute('data-aw-mod');
+        if (k === 'creature') {
+          btn.disabled = true;
+          Promise.resolve(opts.setCreatureEnabled(!creatureEnabled)).then(() => renderAll(true)).finally(() => {
+            btn.disabled = false;
+          });
+          return;
+        }
         if (k === 'map') {
           UI.modMapView = !UI.modMapView;
           if (!UI.modMapView) {
@@ -3464,6 +3480,7 @@ function createMapUiController(host, options) {
       sovPill.onclick = ev => {
         ev.stopPropagation();
         UI.codexFilterTier = 'sovereign';
+        UI.codexDomain = 'weather';
         closeOtherPanels('codex');
         UI.codexOpen = true;
         renderAll(true);
@@ -3473,6 +3490,7 @@ function createMapUiController(host, options) {
       btn.onclick = ev => {
         ev.stopPropagation();
         closeOtherPanels('codex');
+        UI.codexDomain = 'weather';
         UI.codexSelectedName = btn.getAttribute('data-aw-global-jump') || '';
         UI.codexOpen = true;
         renderAll(true);
@@ -3924,6 +3942,7 @@ function createMapUiController(host, options) {
       btn.onclick = ev => {
         ev.stopPropagation();
         closeOtherPanels('codex');
+        UI.codexDomain = 'weather';
         UI.codexSelectedName = btn.getAttribute('data-aw-codex-jump') || '';
         UI.codexOpen = true;
         renderAll(true);
@@ -4301,21 +4320,42 @@ function createMapUiController(host, options) {
     searchInp.setAttribute('placeholder', '搜天象/关键词…');
     searchInp.setAttribute('data-aw-cx-search', '1');
 
+    const domainTabs = doc.createElement('div');
+    domainTabs.setAttribute('class', 'aw-codex-filters');
+    if (typeof opts.getCreatureState === 'function') {
+      domainTabs.setAttribute('aria-label', '图鉴主区');
+      domainTabs.innerHTML = `<button type="button" class="aw-chip" data-aw-cx-domain="weather">天象</button>
+        <button type="button" class="aw-chip" data-aw-cx-domain="creature">生物</button>`;
+      domainTabs.querySelectorAll('[data-aw-cx-domain]').forEach(button => {
+        button.onclick = ev => {
+          ev.stopPropagation();
+          const domain = button.getAttribute('data-aw-cx-domain');
+          if (UI.codexDomain === domain) return;
+          UI.codexDomain = domain;
+          renderCodexModal(true);
+        };
+      });
+      cm.appendChild(domainTabs);
+    }
+
     // Keep <input> alive across live updates so CJK IME composition boxes never break
+    function saveSearch() {
+      if (UI.codexDomain === 'creature') UI.creatureCodex.search = searchInp.value || '';
+      else UI.codexSearch = searchInp.value || '';
+      renderCodexModal(true);
+    }
     let composing = false;
     searchInp.addEventListener('compositionstart', () => {
       composing = true;
     });
     searchInp.addEventListener('compositionend', () => {
       composing = false;
-      UI.codexSearch = searchInp.value || '';
-      renderCodexModal(true);
+      saveSearch();
     });
     searchInp.oninput = ev => {
       if (ev && ev.stopPropagation) ev.stopPropagation();
       if (composing || (ev && ev.isComposing)) return;
-      UI.codexSearch = searchInp.value || '';
-      renderCodexModal(true);
+      saveSearch();
     };
     ['pointerdown', 'mousedown', 'touchstart', 'keydown', 'keyup'].forEach(evt =>
       searchInp.addEventListener(evt, ev => { if (ev && ev.stopPropagation) ev.stopPropagation(); })
@@ -4331,7 +4371,7 @@ function createMapUiController(host, options) {
     cm.appendChild(filtersDiv);
     cm.appendChild(bodyDiv);
 
-    cm._awShell = { headDiv, filtersDiv, filterBtnsSpan, searchInp, bodyDiv, isComposing: () => composing };
+    cm._awShell = { domainTabs, headDiv, filtersDiv, filterBtnsSpan, searchInp, bodyDiv, isComposing: () => composing };
     return cm._awShell;
   }
 
@@ -4446,6 +4486,131 @@ function createMapUiController(host, options) {
     }
   }
 
+  function creatureProbabilityLabel(row) {
+    if (!Number.isFinite(row?.probability)) return '本区概率待演算';
+    const pct = row.probability * 100;
+    return `本区概率 ${pct > 0 && pct < 0.01 ? '<0.01' : Number(pct.toFixed(2))}%`;
+  }
+
+  function renderCreatureCodex(shell, state, domainChanged) {
+    const { headDiv, filtersDiv, filterBtnsSpan, searchInp, bodyDiv } = shell;
+    const view = UI.creatureCodex;
+    const entries = (state.entries || []).filter(entry => entry.subdomain === 'monster');
+    const unlocked = state.unlocked || {};
+    const modes = state.poolModes || {};
+    const mutedIds = new Set(state.mutedIds || []);
+    const rows = new Map((state.rows || []).map(row => [row.entry.codexId, row]));
+    // Group editions of the same source expansion under its bestiary category.
+    const group = entry => entry.category.replace(/[IVX]+$/, '');
+    const groupNames = { 元素拓展: '元素生物', 异种拓展: '异种', 亚龙拓展: '亚龙', 死灵拓展: '死灵', 神兽拓展: '神兽', 魔兽拓展: '魔兽' };
+    const groupLabel = category => groupNames[category] || category;
+    const categories = Array.from(new Set(entries.map(group)));
+    const collected = entries.filter(entry => Boolean(unlocked[entry.codexId])).length;
+    const setupKey = JSON.stringify([categories, view.category, view.level, view.status, state.enabled, collected, entries.length]);
+    if (domainChanged || shell.creatureSetupKey !== setupKey) {
+      shell.creatureSetupKey = setupKey;
+      headDiv.innerHTML = `<div class="aw-card-title">阿斯塔利亚生物图鉴 <span class="aw-tag-pill">已收录 ${collected}/${entries.length}</span>${state.enabled ? '' : ' <span class="aw-tag-pill">Demo 已关闭</span>'}</div>
+        <button type="button" class="aw-close-btn" data-aw-cx="close" aria-label="关闭生物图鉴">×</button>`;
+      headDiv.querySelector('[data-aw-cx="close"]').onclick = ev => {
+        ev.stopPropagation();
+        UI.codexOpen = false;
+        renderToolbar();
+        renderCodexModal(false);
+      };
+      const filter = (key, label, choices) => `<label>${label} <select class="aw-chip" data-aw-creature-filter="${key}" aria-label="${label}">${choices.map(([value, text]) =>
+        `<option value="${esc(value)}"${view[key] === value ? ' selected' : ''}>${esc(text)}</option>`).join('')}</select></label>`;
+      filterBtnsSpan.innerHTML = `<button type="button" class="aw-chip aw-chip--on" aria-pressed="true">魔物</button>
+        <button type="button" class="aw-chip" disabled title="普通生态子区尚无条目">普通生态</button>
+        ${filter('category', '大类', [['all', '全部'], ...categories.map(category => [category, groupLabel(category)])])}
+        ${filter('level', '生命层级', [['all', '全部'], ...[1, 2, 3, 4, 5, 6].map(level => [String(level), `${level} 级`])])}
+        ${filter('status', '收录状态', [['all', '全部'], ['unlocked', '已收录'], ['locked', '未收录']])}`;
+      filterBtnsSpan.querySelectorAll('[data-aw-creature-filter]').forEach(select => {
+        select.onchange = () => {
+          view[select.getAttribute('data-aw-creature-filter')] = select.value;
+          renderCodexModal(true);
+        };
+      });
+    }
+    filtersDiv.style.display = 'flex';
+    searchInp.setAttribute('placeholder', '搜生物/关键词…');
+    if (!shell.isComposing() && searchInp.value !== view.search) searchInp.value = view.search;
+    bodyDiv.setAttribute('class', 'aw-codex-body');
+
+    const cleanLore = value => String(value || '').replace(/<%[\s\S]*?%>/g, '').trim();
+    const needle = view.search.trim().toLowerCase();
+    const filtered = entries.filter(entry => {
+      if (view.category !== 'all' && group(entry) !== view.category) return false;
+      if (view.level !== 'all' && !entry.lifeLevels.includes(Number(view.level))) return false;
+      if (view.status !== 'all' && Boolean(unlocked[entry.codexId]) !== (view.status === 'unlocked')) return false;
+      return !needle || `${entry.name} ${groupLabel(group(entry))} ${entry.category} ${cleanLore(entry.body)}`.toLowerCase().includes(needle);
+    });
+    filtered.sort((a, b) => (rows.get(b.codexId)?.probability || 0) - (rows.get(a.codexId)?.probability || 0) || a.name.localeCompare(b.name, 'zh'));
+    const selected = filtered.find(entry => entry.codexId === view.selected || entry.name === view.selected) || filtered[0];
+    view.selected = selected?.codexId || '';
+    const tierLabel = entry => entry.lifeLevel.text || '层级未标注';
+    const statusLabel = entry => unlocked[entry.codexId] ? '已收录' : '未收录';
+    const listHtml = filtered.map(entry => `<button type="button" class="aw-codex-item${entry === selected ? ' aw-codex-item--sel' : ''}" data-aw-creature-pick="${esc(entry.codexId)}">
+        <span style="flex:1;min-width:0"><b>${esc(entry.name)}</b><br><span class="aw-note-muted">${esc(groupLabel(group(entry)))} · ${esc(tierLabel(entry))} · ${statusLabel(entry)}</span></span>
+        <span class="aw-tag-pill">${esc(creatureProbabilityLabel(rows.get(entry.codexId)))}</span>
+      </button>`).join('');
+    let detailHtml = '<div class="aw-note-muted">当前筛选条件下暂无魔物条目。</div>';
+    if (selected) {
+      const row = rows.get(selected.codexId);
+      const mode = modes[selected.codexId] || row?.basePoolMode || 'normal';
+      const muted = mutedIds.has(selected.codexId);
+      const modeButton = (id, label, active, style = 'aw-seg-btn--on') => `<button type="button" class="aw-seg-btn${active ? ` ${style}` : ''}" data-aw-creature-pool="${id}" aria-pressed="${active}">${label}</button>`;
+      const weights = typeof opts.setCreaturePoolMode === 'function'
+        ? `${modeButton('down', '降权', mode === 'down')}${modeButton('normal', '常态', mode === 'normal')}${modeButton('up', '增权', mode === 'up')}` : '';
+      const muteToggle = typeof opts.toggleCreatureMuted === 'function'
+        ? modeButton('mute', muted ? '已退' : '暂退', muted, 'aw-seg-btn--mute-on') : '';
+      const controls = weights || muteToggle
+        ? `<span class="aw-weight-seg" data-aw-weight-ctrl="1" aria-label="生物随机池">${weights}${weights && muteToggle ? '<span class="aw-seg-div"></span>' : ''}${muteToggle}</span>` : '';
+      const metric = (label, value) => value == null ? '' : `<span class="aw-tag-pill">${label} ${esc(typeof value === 'number' ? Number(value.toFixed(2)) : value)}</span>`;
+      detailHtml = `<div class="aw-card-title">${esc(selected.name)}</div>
+        <div class="aw-chip-row"><span class="aw-tag-pill">${esc(groupLabel(group(selected)))}</span><span class="aw-tag-pill">${esc(tierLabel(selected))}</span><span class="aw-tag-pill">${statusLabel(selected)}</span>${controls}</div>
+        <div class="aw-lore-meta"><div class="aw-chip-row"><span class="aw-tag-pill">${esc(creatureProbabilityLabel(row))}</span>${metric('活跃度', row?.activity)}${metric('威胁', row?.threat)}${metric('稀缺度', row?.rarity)}</div>
+          <div class="aw-chip-row">${(row?.labels || []).map(label => metric('', label)).join('')}</div>
+        </div>
+        ${formatLoreSections(cleanLore(selected.body), selected.name, cleanLore(selected.summary), UI.codexTheme)}`;
+    }
+
+    const html = `<div class="aw-codex-list">${listHtml}</div><div class="aw-codex-reader aw-codex-reader--${esc(UI.codexTheme)}">${detailHtml}</div>`;
+    const filterKey = JSON.stringify([view.category, view.level, view.status, view.search]);
+    if (!domainChanged && shell.creatureBodyHtml === html && shell.creatureFilterKey === filterKey) return;
+    const keepList = !domainChanged && shell.creatureFilterKey === filterKey;
+    const keepReader = !domainChanged && shell.creatureSelected === view.selected;
+    const listScroll = keepList ? bodyDiv.querySelector('.aw-codex-list')?.scrollTop : 0;
+    const readerScroll = keepReader ? bodyDiv.querySelector('.aw-codex-reader')?.scrollTop : 0;
+    shell.creatureBodyHtml = html;
+    shell.creatureFilterKey = filterKey;
+    shell.creatureSelected = view.selected;
+    bodyDiv.innerHTML = html;
+    if (listScroll) bodyDiv.querySelector('.aw-codex-list').scrollTop = listScroll;
+    if (readerScroll) bodyDiv.querySelector('.aw-codex-reader').scrollTop = readerScroll;
+    bodyDiv.querySelectorAll('[data-aw-creature-pick]').forEach(button => {
+      button.onclick = ev => {
+        ev.stopPropagation();
+        view.selected = button.getAttribute('data-aw-creature-pick');
+        renderCodexModal(true);
+      };
+    });
+    const poolButtons = bodyDiv.querySelectorAll('[data-aw-creature-pool]');
+    poolButtons.forEach(button => {
+      button.onclick = async ev => {
+        ev.stopPropagation();
+        const choice = button.getAttribute('data-aw-creature-pool');
+        poolButtons.forEach(control => { control.disabled = true; });
+        try {
+          if (choice === 'mute') await opts.toggleCreatureMuted(selected.codexId);
+          else await opts.setCreaturePoolMode(selected.codexId, choice);
+          renderCodexModal(true);
+        } finally {
+          poolButtons.forEach(control => { control.disabled = false; });
+        }
+      };
+    });
+  }
+
   function renderCodexModal(forceRebuild) {
     const cm = UI.codexModal;
     const snap = UI.snapshot;
@@ -4455,6 +4620,25 @@ function createMapUiController(host, options) {
       return;
     }
     cm.style.display = 'flex';
+    const shell = ensureCodexShell(cm, UI.doc);
+    const domainChanged = shell.domain !== UI.codexDomain;
+    if (domainChanged) {
+      shell.domain = UI.codexDomain;
+      cm._awKey = null;
+      shell.headDiv._awKey = null;
+      shell.filterBtnsSpan._awKey = null;
+      UI._lastCxFilterSig = null;
+      shell.domainTabs.querySelectorAll('[data-aw-cx-domain]').forEach(button => {
+        const active = button.getAttribute('data-aw-cx-domain') === shell.domain;
+        button.className = `aw-chip${active ? ' aw-chip--on' : ''}`;
+        button.setAttribute('aria-pressed', String(active));
+      });
+    }
+    if (UI.codexDomain === 'creature') {
+      renderCreatureCodex(shell, opts.getCreatureState() || {}, domainChanged);
+      return;
+    }
+    shell.searchInp.setAttribute('placeholder', '搜天象/关键词…');
 
     const isDev = isDevEditionAvailable();
     if (!isDev) {
@@ -4481,7 +4665,6 @@ function createMapUiController(host, options) {
     if (!forceRebuild && cm._awKey === stateKey) return;
     cm._awKey = stateKey;
 
-    const shell = ensureCodexShell(cm, UI.doc);
     if (!shell.isComposing() && shell.searchInp.value !== (UI.codexSearch || '')) {
       shell.searchInp.value = UI.codexSearch || '';
     }
@@ -5086,6 +5269,7 @@ function createMapUiController(host, options) {
     pop.querySelectorAll('[data-aw-sr-codex]').forEach(btn => {
       btn.onclick = ev => {
         ev.stopPropagation();
+        UI.codexDomain = 'weather';
         UI.codexSelectedName = btn.getAttribute('data-aw-sr-codex') || '';
         closeOtherPanels('codex');
         UI.codexOpen = true;
@@ -5522,9 +5706,15 @@ function createMapUiController(host, options) {
     resetMap();
   }
 
-  function openCodexForTerm(termName) {
+  function openCodexForTerm(termName, domain) {
     closeOtherPanels('codex');
-    UI.codexSelectedName = String(termName || '');
+    const name = String(termName || '');
+    UI.codexDomain = domain === 'creature' && typeof opts.getCreatureState === 'function' ? 'creature' : 'weather';
+    if (UI.codexDomain === 'creature') {
+      UI.creatureCodex = { category: 'all', level: 'all', status: 'all', search: '', selected: name };
+    } else {
+      UI.codexSelectedName = name;
+    }
     UI.codexOpen = true;
     UI.codexDevOpen = false;
     UI.codexCovenantOpen = false;

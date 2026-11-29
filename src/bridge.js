@@ -2,10 +2,13 @@
 // Strictly avoids touching MVU stat_data; uses independent chat variables + 1 lightweight EJS worldbook bridge.
 
 const { findBracketedLoreTerms, parseBracketPair, DEFAULT_WEATHER_BRACKET } = require('./loreScanner');
+const { recentPoolIds } = require('./poolKernel');
 
 const VAR_STATE = 'astaria_weather_state';
 const VAR_HISTORY = 'astaria_weather_history';
 const VAR_INJECT = 'astaria_weather_inject';
+const VAR_CREATURE_INJECT = 'astaria_creature_inject';
+const VAR_CREATURE_CODEX = 'astaria_creature_codex';
 const VAR_CODEX = 'astaria_weather_codex';
 const VAR_MEMO = 'astaria_weather_memo';
 const VAR_MAGE_BIAS = 'astaria_weather_mage_bias';
@@ -135,6 +138,9 @@ function getRealismTokenStats(snapshot, extraOpts) {
     totalChars = fullTxt.length;
     totalTokens = estimateTextTokens(fullTxt);
   }
+  const creatureText = extraOpts?.creatureText || '';
+  const creatureChars = creatureText.length;
+  const creatureTokens = estimateTextTokens(creatureText);
   return {
     atmosChars,
     atmosTokens,
@@ -142,8 +148,10 @@ function getRealismTokenStats(snapshot, extraOpts) {
     realismTokens,
     deltaChars: Math.max(0, realismChars - atmosChars),
     deltaTokens: Math.max(0, realismTokens - atmosTokens),
-    totalChars,
-    totalTokens
+    creatureChars,
+    creatureTokens,
+    totalChars: totalChars + creatureChars,
+    totalTokens: totalTokens + creatureTokens
   };
 }
 
@@ -209,18 +217,7 @@ function formatWeatherLoreForPrompt(entry) {
 }
 
 function collectRecentFullLoreNames(history, currentMsgId) {
-  const names = new Set();
-  if (!Array.isArray(history) || currentMsgId == null || !isFinite(Number(currentMsgId))) return names;
-  const curId = Number(currentMsgId);
-  const recentFloors = history
-    .filter(item => item && item.msgId != null && Number.isFinite(Number(item.msgId)) && Number(item.msgId) < curId)
-    .sort((a, b) => Number(b.msgId) - Number(a.msgId))
-    .slice(0, 3);
-  recentFloors.forEach(item => {
-    const arr = Array.isArray(item.loreFull) ? item.loreFull : [];
-    arr.forEach(n => { if (n) names.add(String(n)); });
-  });
-  return names;
+  return recentPoolIds(history, currentMsgId, 'loreFull');
 }
 
 function buildPromptResult(snapshot, extraOpts) {
@@ -505,7 +502,7 @@ function buildCompactSnapshot(snapshot) {
   };
 }
 
-function saveWeatherToChat(host, msgId, snapshot) {
+function saveWeatherToChat(host, msgId, snapshot, prepareCreature) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
   if (typeof h.getVariables !== 'function' || typeof h.insertOrAssignVariables !== 'function') return false;
 
@@ -540,11 +537,18 @@ function saveWeatherToChat(host, msgId, snapshot) {
     recentLoreNames
   });
   const promptText = promptRes.text;
+  const creature = prepareCreature?.(history, chatVars[VAR_CREATURE_CODEX] || {});
 
   if (msgId != null && isFinite(Number(msgId))) {
     const id = Number(msgId);
+    const prior = history.find(item => Number(item.msgId) === id);
+    const creaturePicked = creature?.enabled
+      ? (creature.pickedId ? [creature.pickedId] : [])
+      : (prior?.creaturePicked || []);
     history = history.filter(item => Number(item.msgId) !== id);
-    history.push({ msgId: id, snapshot: compact, loreFull: promptRes.fullDeliveredNames });
+    const floor = { msgId: id, snapshot: compact, loreFull: promptRes.fullDeliveredNames };
+    if (creaturePicked.length) floor.creaturePicked = creaturePicked;
+    history.push(floor);
     history.sort((a, b) => Number(a.msgId) - Number(b.msgId));
     history = history.slice(-120);
   }
@@ -560,7 +564,11 @@ function saveWeatherToChat(host, msgId, snapshot) {
     h.insertOrAssignVariables({
       [VAR_STATE]: compact,
       [VAR_HISTORY]: history,
-      [VAR_INJECT]: injectObj
+      [VAR_INJECT]: injectObj,
+      ...(creature ? {
+        [VAR_CREATURE_INJECT]: { msgId, text: creature.promptText },
+        [VAR_CREATURE_CODEX]: creature.unlocked
+      } : {})
     }, { type: 'chat' });
     return true;
   } catch (e) {
@@ -587,7 +595,7 @@ function readWeatherForFloor(host, msgId) {
 }
 
 /**
- * Ensure the single constant EJS bridge entry exists in a dedicated lightweight global worldbook,
+ * Ensure the constant EJS bridge slots exist in a dedicated lightweight global worldbook,
  * modeled cleanly after 冒险团面板 (party_panel.js) so players only need 1-click import!
  */
 async function ensureWeatherBridgeWorldbook(host) {
@@ -625,15 +633,25 @@ async function ensureWeatherBridgeWorldbook(host) {
     extra: { source: 'astaria-weather', version: '1.3.2' }
   };
 
+  const creatureEntry = {
+    ...ENTRY,
+    uid: 1,
+    name: '[DLC][生物][前端生物生态注入]',
+    position: { type: 'at_depth', role: 'system', depth: 0, order: 505 },
+    content: ENTRY.content.replace(VAR_INJECT, VAR_CREATURE_INJECT)
+  };
+  const slots = [ENTRY, creatureEntry];
   try {
     let existing = [];
     try { existing = await h.getWorldbook(BRIDGE_BOOK_NAME); } catch (e) { existing = []; }
-    const cur = Array.isArray(existing) ? existing.find(e => e && e.name === ENTRY.name) : null;
-    if (!cur || cur.content !== ENTRY.content || cur.enabled !== true) {
-      await h.createOrReplaceWorldbook(BRIDGE_BOOK_NAME, [ENTRY]);
+    if (slots.some(slot => {
+      const current = Array.isArray(existing) && existing.find(e => e && e.name === slot.name);
+      return !current || current.content !== slot.content || current.enabled !== true;
+    })) {
+      await h.createOrReplaceWorldbook(BRIDGE_BOOK_NAME, slots);
     }
     if (typeof h.getGlobalWorldbookNames === 'function' && typeof h.rebindGlobalWorldbooks === 'function') {
-      const globals = h.getGlobalWorldbookNames() || [];
+      const globals = await h.getGlobalWorldbookNames() || [];
       if (!globals.includes(BRIDGE_BOOK_NAME)) {
         await h.rebindGlobalWorldbooks(globals.concat(BRIDGE_BOOK_NAME));
       }

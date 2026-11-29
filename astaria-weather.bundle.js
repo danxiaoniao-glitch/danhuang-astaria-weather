@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '1.5.5-player-eb020294';
+  const ASTARIA_BUILD_TOKEN = '1.5.5-player-de084a03';
 
 // ---- calendar.js ----
 // Astaria 360-day calendar & celestial rhythm calculator
@@ -1308,7 +1308,7 @@ function parseLoreEntries(rawEntries) {
  * Browser/TavernHelper runtime loader: collects all entries across character primary/additional,
  * chat, and global worldbooks using TavernHelper APIs.
  */
-async function scanActiveWorldbooks(host, onScanReport) {
+async function scanActiveWorldbooks(host, onScanReport, onRawEntries) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
   const resolve = name => {
     let helper;
@@ -1374,6 +1374,7 @@ async function scanActiveWorldbooks(host, onScanReport) {
     }
   }
   const catalog = parseLoreEntries(allEntries);
+  if (typeof onRawEntries === 'function') onRawEntries(allEntries);
   report({
     status: 'completed', books, rawEntryCount: allEntries.length, totalCount: catalog.all.length,
     enabledCount: catalog.enabled.length, firstEnabledNames: catalog.enabled.slice(0, 5).map(entry => entry.name)
@@ -1444,6 +1445,69 @@ function findBracketedLoreTerms(text, namesOrCatalog, bracketSpec) {
     });
   }
   return winners;
+}
+
+// ---- poolKernel.js ----
+// Domain-independent pool policy, weighted selection and floor history.
+const BLACKLIST_WEIGHT = 0.04;
+const POOL_BOOST_WEIGHT = 4;
+
+function getCandidateWeight(id, boosted, downweighted) {
+  if (downweighted?.has(id)) return BLACKLIST_WEIGHT;
+  if (boosted?.has(id)) return POOL_BOOST_WEIGHT;
+  return 1;
+}
+
+function resolvePoolPolicy(options) {
+  const { muted, downweighted, unlocked, pinned, isExempt, mode } = options;
+  const mutedSet = new Set(muted);
+  const blacklistSet = new Set(downweighted);
+  if (mode === 'normal') return { mutedSet, blacklistSet };
+  for (const id of unlocked) {
+    if (isExempt?.(id) || pinned.has(id)) continue;
+    if (mode === 'mute') mutedSet.add(id);
+    else if (!mutedSet.has(id)) blacklistSet.add(id);
+  }
+  return { mutedSet, blacklistSet };
+}
+
+function pickPoolRow(rows, roll, total) {
+  if (!(total > 0)) return null;
+  let target = roll * total;
+  let last = null;
+  for (const row of rows) {
+    if (!(row.weight > 0)) continue;
+    last = row;
+    target -= row.weight;
+    if (target < 0) return row;
+  }
+  return last;
+}
+
+function pickWeighted(candidates, rVal, chasedSet, blacklistSet) {
+  if (!candidates.length) return null;
+  const hasChased = Boolean(chasedSet?.size);
+  const hasBlocked = Boolean(blacklistSet?.size && candidates.some(c => blacklistSet.has(c.name)));
+  if (!hasChased && !hasBlocked) {
+    const idx = Math.min(candidates.length - 1, Math.floor(rVal * candidates.length));
+    return candidates[idx];
+  }
+  let total = 0;
+  const rows = candidates.map(entry => {
+    const weight = getCandidateWeight(entry.name, chasedSet, blacklistSet);
+    total += weight;
+    return { entry, weight };
+  });
+  return pickPoolRow(rows, rVal, total).entry;
+}
+
+function recentPoolIds(history, msgId, field, limit = 3) {
+  if (!Array.isArray(history) || msgId == null || !Number.isFinite(Number(msgId))) return new Set();
+  const recent = history
+    .filter(item => item && item.msgId != null && Number.isFinite(Number(item.msgId)) && Number(item.msgId) < Number(msgId))
+    .sort((a, b) => Number(b.msgId) - Number(a.msgId))
+    .slice(0, limit);
+  return new Set(recent.flatMap(item => Array.isArray(item[field]) ? item[field].filter(Boolean).map(String) : []));
 }
 
 // ---- engine.js ----
@@ -1854,37 +1918,6 @@ function matchEntryCondition(entry, region, dt, base, axes, cel, locInfo, allowA
 
   return true;
 }
-
-const BLACKLIST_WEIGHT = 0.04;
-
-function getCandidateWeight(name, chasedSet, blacklistSet) {
-  if (blacklistSet && blacklistSet.has(name)) return BLACKLIST_WEIGHT;
-  if (chasedSet && chasedSet.has(name)) return 4;
-  return 1;
-}
-
-function pickWeighted(candidates, rVal, chasedSet, blacklistSet) {
-  if (!candidates.length) return null;
-  const hasChased = Boolean(chasedSet && chasedSet.size > 0);
-  const hasBlocked = Boolean(blacklistSet && blacklistSet.size > 0 && candidates.some(c => blacklistSet.has(c.name)));
-  if (!hasChased && !hasBlocked) {
-    const idx = Math.min(candidates.length - 1, Math.floor(rVal * candidates.length));
-    return candidates[idx];
-  }
-  let total = 0;
-  const weights = candidates.map(c => {
-    const w = getCandidateWeight(c.name, chasedSet, blacklistSet);
-    total += w;
-    return w;
-  });
-  let target = rVal * total;
-  for (let i = 0; i < candidates.length; i++) {
-    target -= weights[i];
-    if (target < 0) return candidates[i];
-  }
-  return candidates[candidates.length - 1];
-}
-
 /**
  * Extract enabled non-disaster, non-mana phenomena that the player actively seeks/mentions in recent input.
  * Excludes negated mentions ("不想/不要/避开/别...") so dodging talk doesn't boost spawn odds.
@@ -2712,20 +2745,14 @@ function computeWorldWeather(params) {
   Object.values(activePinMap).forEach(s => { if (s) s.forEach(n => manualPinnedSet.add(n)); });
   const unlockedSet = new Set(Array.isArray(unlockedNames) ? unlockedNames.map(String) : []);
 
-  const mutedSet = new Set(Array.isArray(mutedNames) ? mutedNames.map(String) : []);
-  if (policyMode === 'mute') {
-    unlockedSet.forEach(n => {
-      const ent = loreCatalog && loreCatalog.byName && loreCatalog.byName[n];
-      if ((!ent || ent.tier !== 'disaster') && !manualPinnedSet.has(n)) mutedSet.add(n);
-    });
-  }
-  const blacklistSet = new Set(Array.isArray(blacklistedNames) ? blacklistedNames.map(String) : []);
-  if (policyMode === 'downweight') {
-    unlockedSet.forEach(n => {
-      const ent = loreCatalog && loreCatalog.byName && loreCatalog.byName[n];
-      if ((!ent || ent.tier !== 'disaster') && !manualPinnedSet.has(n) && !mutedSet.has(n)) blacklistSet.add(n);
-    });
-  }
+  const { mutedSet, blacklistSet } = resolvePoolPolicy({
+    mode: policyMode,
+    muted: Array.isArray(mutedNames) ? mutedNames.map(String) : [],
+    downweighted: Array.isArray(blacklistedNames) ? blacklistedNames.map(String) : [],
+    unlocked: unlockedSet,
+    pinned: manualPinnedSet,
+    isExempt: name => loreCatalog?.byName?.[name]?.tier === 'disaster'
+  });
 
   const isWeatherMage = detectWeatherMageAffinity(statData);
   const ascension = extractAscensionState(statData);
@@ -3135,6 +3162,376 @@ function dtSafeMonth(m) {
   return m >= 4 && m <= 9;
 }
 
+// ---- creatures.js ----
+// The exported book uses expansion labels in both comment and runtime name.
+const CREATURE_TITLE = /^(?:\[[^\]]+\])*\[DLC\]\[扩展\]\[(魔兽拓展(?:II|III)?|神兽拓展IV|亚龙拓展V|元素拓展VI|死灵拓展VII|异种拓展VIII)\]\s*(.+)$/;
+const EVENT_TITLE = /^(?:\[[^\]]+\])*\[DLC\]\[事件\]\[(潮陆裂天)\]\[<(神兽拓展IV)\](本体)$/;
+const CORE_FIELDS = ['生物分类', '核心定义', '生命层级', '栖息地', '生态与习性'];
+const LEVELS = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6 };
+
+// Habitat prose sometimes names a local landmark or terrain rather than the map region.
+const SOFT_ALIASES = {
+  exile_frozen: /极北|冻土|冰原|冻海|冰川/,
+  nosgard: /北境|冰封峡湾|霜雾|雪原|冻土/,
+  frost_ridge: /高寒山地|雪岭|雪峰|冰脊|针叶林|雪原/,
+  augustium: /帝都|天穹旧庭|人类城镇|农垦|农田|古战场/,
+  bernes_fog: /三色海雾|蓝胶浮岛|雾沼猎场|雾港/,
+  vania_peaks: /高空浮岛|云巅|云海|高空乱流|悬空群岛/,
+  beast_steppe: /草原|草海|牧场|旷野/,
+  storm_desert: /风蚀荒原|沙尘暴|沙漠|沙丘|沙地|沙原|沙海|戈壁/,
+  dragon_spine: /火山|地热|温泉|热泉|暖雾/,
+  kemosh: /火山|熔岩|岩浆|熔流|灰烬荒/,
+  elven_court: /世界树|精灵林地|古林|森林|林地/,
+  endless_trees: /雨林|密林|魔法森林|地下城|林海|树海/,
+  wailing_swamp: /沼泽|坟场|墓地|亡灵废墟|死气/,
+  sahra: /绿洲|沙漠|沙丘|沙海|戈壁|古代星宫/,
+  solentis: /远洋|深海|岛链|珊瑚礁|外海|海沟|潮间带/
+};
+
+const TERRAIN = {
+  forest: /森林|林地|密林|林海|树海|雨林/,
+  coast: /沿海|海岸|礁|岛链|浅海|海湾|潮间带/,
+  mountain: /山地|山脉|山谷|山崖|山峰|高山|山脊/,
+  desert: /沙漠|沙海|沙丘|戈壁|绿洲/,
+  swamp: /沼泽|湿地|泥潭/,
+  forge: /矿坑|炉窑|锻造|矿脉/,
+  battlefield: /古战场|废墟|战痕/,
+  church: /教堂|圣殿|神殿|修道院/,
+  road: /官道|驿道|商道/,
+  citySquare: /城市|城镇|聚落|集市|学园/,
+  hotspring: /温泉|热泉|地热|火山/
+};
+
+function placeNames(place) {
+  return [...new Set([place.name, place.shortName, ...place.keywords].filter(Boolean))];
+}
+
+// A macro name reused as a sub-region lookup hint does not indicate a sub-region habitat.
+const PLACES = REGIONS.map(region => {
+  const macroNames = new Set([region.name, region.shortName, ...region.adminRegions]);
+  return {
+    id: region.id,
+    names: placeNames(region),
+    subRegions: region.subRegions.map(sub => ({
+      id: sub.id,
+      names: placeNames(sub).filter(name => !macroNames.has(name))
+    }))
+  };
+});
+
+// Split top-level YAML-style headings only. Nested ability names and bullets stay in their fields.
+function parseFields(body) {
+  const lines = body.split(/\r?\n/);
+  const heading = /^([^\s:：][^:：]*)[:：]\s*$/.exec(lines.shift() || '');
+  if (!heading) return null;
+  const fields = {};
+  const indent = lines.find(line => line.trim())?.match(/^[ \t]+/)?.[0];
+  if (!indent) return null;
+  let key;
+  for (const line of lines) {
+    if (!line.startsWith(indent)) continue;
+    const stripped = line.slice(indent.length);
+    const field = /^([^\s:：][^:：]*?)\s*[:：]\s*(.*)$/.exec(stripped);
+    if (field && !field[1].startsWith('- ')) {
+      key = field[1];
+      fields[key] = field[2];
+    } else if (key && stripped.trim()) {
+      fields[key] += `\n${stripped.trim()}`;
+    }
+  }
+  for (const field of Object.keys(fields)) fields[field] = fields[field].trim();
+  return { name: heading[1].trim(), fields };
+}
+
+function parseLevels(text) {
+  const [ordinary, ...exceptions] = text.split(/[；;]/);
+  const levels = value => Array.from(
+    value.matchAll(/(?:第\s*)?([一二三四五六1-6１-６])(?:\s*层级|(?=\s*[至到~～—-]))/g),
+    match => LEVELS[match[1]] ?? Number(match[1].normalize('NFKC'))
+  );
+  const usual = levels(ordinary);
+  if (!usual.length) return { min: null, max: null, exceptionalMax: null, text };
+  const max = Math.max(...usual);
+  return { min: Math.min(...usual), max, exceptionalMax: Math.max(max, ...levels(exceptions.join('；'))), text };
+}
+
+function inferGeography(habitat) {
+  const regionIds = [];
+  const subRegionIds = [];
+  const tokens = new Set();
+  for (const region of PLACES) {
+    let hit = false;
+    for (const place of [region, ...region.subRegions]) {
+      for (const name of place.names) {
+        if (!habitat.includes(name)) continue;
+        tokens.add(name);
+        hit = true;
+        if (place !== region && !subRegionIds.includes(place.id)) subRegionIds.push(place.id);
+      }
+    }
+    if (hit) regionIds.push(region.id);
+  }
+  let generic = habitat;
+  for (const token of [...tokens].sort((a, b) => b.length - a.length)) {
+    generic = generic.split(token).join(' ');
+  }
+  return {
+    regionIds,
+    subRegionIds,
+    softRegionIds: Object.keys(SOFT_ALIASES).filter(id => SOFT_ALIASES[id].test(generic)),
+    terrain: Object.keys(TERRAIN).filter(tag => TERRAIN[tag].test(generic))
+  };
+}
+
+const WEATHER_RULES = {
+  storm: /(?:随|趁|追逐|偏好)(?:着)?(?:雷暴|雷雨|风暴|暴风)|(?:雷暴|雷雨|风暴|暴风)(?:中|时|后|前夕)(?=[^，。；]*?(?:活跃|出没|出猎|现身|聚集|迁徙|出现|扩张|诞生))|(?:以|依靠|汲取|吸收)(?:风暴|雷电|闪电|雷暴)/,
+  rain: /(?:雨后|雨季|降雨时|雨中|暴雨后)(?=[^，。；]*?(?:活跃|出没|出猎|现身|聚集|迁徙|出现|扩张|繁殖|诞生))|(?:随|趁)(?:着)?(?:季雨|降雨)/,
+  snow: /(?:雪中|雪后|风雪中|降雪时|暴雪中)(?=[^，。；]*?(?:活跃|出没|出猎|现身|聚集|迁徙|出现|扩张|繁殖|诞生))/,
+  mist: /(?:雾中|浓雾时|起雾时|雾季|雾夜|晨雾时)(?=[^，。；]*?(?:活跃|出没|出猎|现身|聚集|迁徙|出现|扩张|繁殖|诞生))|随(?:湿度与海风|浓雾|海雾)迁徙/,
+  wind: /(?:随|借助|乘着|追逐)(?:高空|强劲)?(?:风向|强风|气流|季风|风脉)(?=[^，。；]*?(?:迁徙|飞行|活动|出猎|聚集|现身))/,
+  clear: /(?:晴夜|晴朗时|晴空下|晴天|晴日)(?=[^，。；]*?(?:活跃|出没|出猎|现身|聚集|迁徙|出现|扩张|繁殖|诞生))/
+};
+const PERIOD_RULES = {
+  morning: /(?:清晨|黎明|破晓|日出|晨间)(?=[^，。；]*?(?:活跃|出没|活动|出猎|现身|觅食|聚集|迁徙|出现|繁殖|鸣叫))|(?:清晨|黎明|破晓)最为活跃/,
+  noon: /(?:日间|白天|白昼|正午|午后)(?=[^，。；]*?(?:活跃|出没|活动|出猎|现身|觅食|聚集|迁徙|出现|繁殖))/,
+  dusk: /(?:黄昏|傍晚|日落|暮色)(?=[^，。；]*?(?:活跃|出没|活动|出猎|现身|觅食|聚集|迁徙|出现|繁殖))/,
+  night: /夜行|昼伏夜出|(?:夜间|深夜|夜晚|入夜|夜幕|月夜|夜里)(?=[^，。；]*?(?:活跃|出没|活动|出猎|现身|觅食|聚集|迁徙|出现|繁殖))|以夜空散逸的星界魔力为食/
+};
+
+function inferActivity(habitat, ecology, category) {
+  const habits = ecology.split(/[\n。；，]/).filter(clause => !/不受|无需|皆|昼夜|无论|即使|哪怕|并非/.test(clause)).join('。');
+  const temperature = [
+    /冰原|冰川|冰隙|冻土|冻海|浮冰|高寒|极寒|寒水|严寒/.test(habitat) ? 'cold' : '',
+    /岩浆|熔岩|热泉|温泉|沙漠|火山口|高温地脉|炎热/.test(habitat) ? 'hot' : ''
+  ].filter(Boolean);
+  const moisture = [
+    /干燥草坡|干旱|沙漠|沙丘|荒漠|戈壁/.test(habitat) ? 'dry' : '',
+    /沼泽|湿地|雨林|雾区|潮湿|暖雾|真菌洼地|凝露/.test(habitat) ? 'wet' : ''
+  ].filter(Boolean);
+  return {
+    weather: Object.keys(WEATHER_RULES).filter(key => WEATHER_RULES[key].test(habits)),
+    periods: Object.keys(PERIOD_RULES).filter(key => PERIOD_RULES[key].test(habits)),
+    temperature,
+    moisture,
+    mana: /元素生物/.test(category) || /魔力乱流|魔力汇聚|魔力涌潮|元素交汇|地脉节点/.test(habitat)
+      || /(?:随|依赖|汲取|吸收)(?:强盛的|环境中的)?魔力/.test(habits)
+  };
+}
+
+const TAMING_SCORES = { 极易: 0, 容易: 25, 低: 25, 中: 50, 中等: 50, 高: 75, 困难: 75, 极高: 100, 极难: 100, 不可驯养: 100, 无法驯养: 100 };
+
+function parseTaming(fields) {
+  const text = fields['驯养难度'] || fields['驯服难度'] || fields['驯化难度']
+    || /^(?:驯养难度|驯服难度|驯化难度)\s*[:：]\s*([^\n]+)/m.exec(fields['驯养与用途'] || '')?.[1] || '';
+  const [ordinary] = text.normalize('NFKC').split(/[;；]/, 1);
+  const values = ordinary.trim().split(/\s*[至到~～—-]\s*/).map(value => {
+    if (Object.hasOwn(TAMING_SCORES, value)) return TAMING_SCORES[value];
+    const number = /^(\d+(?:\.\d+)?)\s*(?:%|\/\s*(\d+(?:\.\d+)?))?$/.exec(value);
+    if (!number) return null;
+    const denominator = Number(number[2] ?? 100);
+    const numerator = Number(number[1]);
+    if (denominator <= 0 || numerator > denominator) return null;
+    return (numerator / denominator) * 100;
+  });
+  const score = values.some(value => value === null) ? 50 : values.reduce((sum, value) => sum + value, 0) / values.length;
+  return { text, score };
+}
+
+function inferRarity(group, classification, habitat, level) {
+  if (group === '神兽拓展IV' || level.min >= 5) return 95;
+  if (/极稀有|极罕见|极为罕见|极其稀少/.test(classification)) return 90;
+  if (/稀有|罕见|稀少/.test(classification)) return 75;
+  if (/^(?:极为罕见|极为稀少|罕见|仅见于|仅存于)/.test(habitat)) return 75;
+  if (/(?:遍布|广布|广泛分布|各地常见)/.test(habitat)) return 15;
+  return [35, 22, 35, 55, 76, 95, 98][level.max ?? 0];
+}
+
+/** Parse a runtime array, ID map, or exported book. Disabled records remain available to the codex. */
+function parseCreatureEntries(entries) {
+  const source = entries?.entries && typeof entries.entries !== 'function' ? entries.entries : entries;
+  const list = Array.isArray(source) ? source : Object.values(source || {});
+  const creatures = new Map();
+  for (const raw of list) {
+    if (!raw) continue;
+    const rawTitle = String(raw.comment || raw.name || '').trim();
+    const title = CREATURE_TITLE.exec(rawTitle);
+    const event = EVENT_TITLE.exec(rawTitle);
+    if (!title && !event) continue;
+    const body = stripWorkshopMeta(raw.content);
+    const disabled = Boolean(event) || raw.disable === true || raw.enabled === false;
+    const name = event ? `${event[1]}·${event[3]}` : title[2].trim();
+    const category = event ? event[2] : title[1];
+    const previous = creatures.get(name);
+    if (previous && (!previous.disabled || disabled)) continue;
+
+    // The event wrapper is itself a codex record. Its script is preserved as inert text.
+    const parsed = event ? null : parseFields(body);
+    if (!event && (!parsed || parsed.name !== name || !CORE_FIELDS.every(field => parsed.fields[field]))) continue;
+    const fields = parsed?.fields || {};
+    const classification = fields['生物分类'] || '';
+    const habitat = fields['栖息地'] || '';
+    const ecology = fields['生态与习性'] || '';
+    const lifeLevel = parseLevels(fields['生命层级'] || '');
+    const lifeLevels = lifeLevel.min === null ? [] : Array.from(
+      { length: lifeLevel.max - lifeLevel.min + 1 }, (_, index) => lifeLevel.min + index
+    );
+    const definition = fields['核心定义'] || '潮陆裂天事件条目';
+    const sentence = definition.split(/[。！？；\r\n]/, 1)[0];
+    const summary = sentence.length > 64 ? `${sentence.slice(0, 63)}…` : sentence;
+    creatures.set(name, {
+      name,
+      codexId: `creature:${name}`,
+      category,
+      tier: lifeLevel.max,
+      body,
+      summary,
+      subdomain: 'monster',
+      disabled,
+      classification,
+      sourceWorld: raw.world || raw._world || '',
+      lifeLevel,
+      lifeLevels,
+      taming: parseTaming(fields),
+      habitat,
+      ecology,
+      geography: inferGeography(habitat),
+      activityProfile: inferActivity(habitat, ecology, classification),
+      rarity: inferRarity(category, classification, habitat, lifeLevel)
+    });
+  }
+  return [...creatures.values()];
+}
+
+const RAIN_KINDS = ['rain_light', 'rain', 'storm'];
+const clampScore = n => Math.max(0, Math.min(100, n));
+
+function evaluateGeography(geography, regionId, subRegionId, location) {
+  if (!REGION_BY_ID[regionId]) return { score: 0, label: '区域未知' };
+  if (SUBREGION_BY_ID[subRegionId]?.regionId === regionId && geography.subRegionIds.includes(subRegionId)) {
+    return { score: 100, label: '栖息地明确' };
+  }
+  if (geography.regionIds.includes(regionId)) return { score: 84, label: '大区有记载' };
+  if (geography.softRegionIds.includes(regionId)) return { score: 54, label: '地貌相符' };
+  if (geography.terrain.some(tag => location?.microTags?.[tag])) return { score: 35, label: '局部地貌相符' };
+  return { score: 0, label: '未见分布记载' };
+}
+
+function weatherFit(preferences, kind, icon) {
+  if (!preferences.length || !kind) return 50;
+  if (preferences.includes(kind) || (preferences.includes('rain') && RAIN_KINDS.includes(kind)) ||
+    (preferences.includes('snow') && kind === 'storm' && icon === 'snow') ||
+    (preferences.includes('wind') && kind === 'storm' && ['wind', 'sand_heat'].includes(icon))) return 100;
+  return 20;
+}
+
+function climateFit(preferences, value, low, high) {
+  if (!preferences.length || !Number.isFinite(value)) return 50;
+  const lowFit = clampScore(50 + (low - value) * 2);
+  const highFit = clampScore(50 + (value - high) * 2);
+  return Math.max(...preferences.map(pref => /cold|dry/.test(pref) ? lowFit : highFit));
+}
+
+/** Score a creature against a flat context or the weather engine's current snapshot. Scores are 0–100. */
+function evaluateCreature(creature, context = {}) {
+  const { location, currentRegion, time, celestial } = context;
+  const regionId = context.regionId || context.region?.id || location?.regionId || currentRegion?.id;
+  const subRegionId = context.subRegionId || location?.subRegionId || context.currentSubRegion?.id || currentRegion?.activeSubRegionId;
+  const axes = context.axes || context.currentSubRegion?.axes || currentRegion?.axes || {};
+  const base = context.base || context.currentSubRegion?.base || currentRegion?.base;
+  const period = context.eternalNight || celestial?.eternalNight ? 'night' : context.periodId || time?.periodId;
+  const whiteNight = base?.whiteNight || celestial?.arcticWhiteNight;
+  const profile = creature.activityProfile;
+  const geography = evaluateGeography(creature.geography, regionId, subRegionId, location);
+  const temperature = climateFit(profile.temperature, axes.effectiveTemp, 32, 68);
+  const moisture = climateFit(profile.moisture, axes.effectiveMoist, 32, 65);
+  const activityAxes = {
+    temperature,
+    moisture,
+    mana: profile.mana && Number.isFinite(axes.effectiveMagic) ? clampScore(50 + (axes.effectiveMagic - 50) * 2) : 50,
+    time: !profile.periods.length || !period ? 50 : profile.periods.includes(period) && !(whiteNight && period === 'night') ? 100 : 20
+  };
+  const weatherAdjustment = (weatherFit(profile.weather, base?.kind, base?.icon) - 50) * 0.3;
+  const activity = clampScore((temperature + moisture + activityAxes.mana + activityAxes.time) / 4 + weatherAdjustment);
+  const baseThreat = [40, 16, 34, 54, 74, 94, 100][creature.tier ?? 0];
+  const threat = clampScore(baseThreat + ((creature.taming?.score ?? 50) - 50) * 0.3);
+  const rarity = creature.rarity;
+  const activityLabel = activity >= 65 ? '活跃' : activity >= 40 ? '常态' : '低活跃';
+  const threatLabel = threat >= 90 ? '极高威胁' : threat >= 68 ? '高威胁' : threat >= 45 ? '显著威胁' : threat >= 25 ? '中等威胁' : '低威胁';
+  const rarityLabel = rarity >= 90 ? '传说' : rarity >= 70 ? '稀有' : rarity >= 50 ? '少见' : '常见';
+  // A geography floor keeps activity, threat and rarity relevant even outside recorded habitats.
+  const geographyWeight = 0.02 + 0.98 * geography.score / 100;
+  const activityWeight = 0.25 + 0.75 * activity / 100;
+  const threatWeight = 1 - 0.5 * threat / 100;
+  const rarityWeight = 1 - 0.95 * rarity / 100;
+  const weight = creature.disabled ? 0 : geographyWeight * activityWeight * threatWeight * rarityWeight;
+  return {
+    activity,
+    threat,
+    rarity,
+    weight,
+    labels: [geography.label, activityLabel, threatLabel, rarityLabel],
+    geography: geography.score,
+    activityAxes
+  };
+}
+
+// ---- creaturePool.js ----
+const CREATURE_ROLL_CHANCE = 0.34;
+const CREATURE_RECENT_WEIGHT = 0.15;
+const CREATURE_POOL_MODES = new Set(['up', 'normal', 'down']);
+
+function computeCreaturePool(entries, snapshot, { enabled, msgId, history, unlocked, poolModes, mutedIds, unlockedMode } = {}) {
+  const modes = Object.entries(poolModes || {});
+  const boosted = new Set(modes.filter(([, mode]) => mode === 'up').map(([id]) => id));
+  const explicit = new Set(modes.filter(([, mode]) => CREATURE_POOL_MODES.has(mode)).map(([id]) => id));
+  const { mutedSet, blacklistSet } = resolvePoolPolicy({
+    mode: unlockedMode,
+    muted: mutedIds,
+    downweighted: modes.filter(([, mode]) => mode === 'down').map(([id]) => id),
+    unlocked: Object.keys(unlocked || {}),
+    pinned: explicit
+  });
+  const recent = recentPoolIds(history, msgId, 'creaturePicked');
+  let total = 0;
+  const rows = entries.map(entry => {
+    const assessment = evaluateCreature(entry, snapshot || {});
+    const { codexId } = entry;
+    const isMuted = mutedSet.has(codexId);
+    const isRecent = recent.has(codexId);
+    const basePoolMode = blacklistSet.has(codexId) ? 'down' : boosted.has(codexId) ? 'up' : 'normal';
+    const poolMode = isMuted ? 'mute' : basePoolMode;
+    const labels = [...assessment.labels];
+    if (!enabled) labels.push('生物 Demo 已关闭');
+    else if (entry.disabled) labels.push('原世界书已停用');
+    else if (isMuted) labels.push('暂退');
+    else if (isRecent) labels.push('近期抽中 · 避让');
+    const weight = enabled && snapshot && !entry.disabled && !isMuted
+      ? assessment.weight * getCandidateWeight(codexId, boosted, blacklistSet) * (isRecent ? CREATURE_RECENT_WEIGHT : 1)
+      : 0;
+    total += weight;
+    return { ...assessment, entry, weight, labels, poolMode, basePoolMode, probability: 0 };
+  });
+  const allDownweighted = total > 0 && rows.every(row => !row.weight || row.poolMode === 'down');
+  const chance = allDownweighted ? BLACKLIST_WEIGHT : CREATURE_ROLL_CHANCE;
+  for (const row of rows) if (total > 0) row.probability = chance * row.weight / total;
+  const rollKey = `creature:${snapshot?.seed}:${snapshot?.time?.totalSlots}:${snapshot?.location?.regionId}:${snapshot?.location?.subRegionId}:${msgId}`;
+  const selected = total > 0 && rand01(`${rollKey}:gate`) < chance
+    ? pickPoolRow(rows, rand01(`${rollKey}:pick`), total)?.entry || null
+    : null;
+  return { rows, selected };
+}
+
+function buildCreaturePrompt(entry, bracketPair) {
+  if (!entry) return '';
+  return [
+    '<creature_ecology>',
+    `[生态候选] 当前地貌与天象下可自然引入${bracketPair.open}${entry.name}${bracketPair.close}。按场景决定是否出现与如何互动。`,
+    `分类:${entry.category} | 生命层级:${entry.tier || '未标注'}`,
+    entry.summary,
+    '</creature_ecology>'
+  ].filter(Boolean).join('\n');
+}
+
 // ---- icons.js ----
 // Custom parchment/engrave-style monochrome & tinted SVG weather icons + Emoji fallback + Moon phase SVG
 
@@ -3215,6 +3612,8 @@ function renderMoonDot(illum, tint) {
 const VAR_STATE = 'astaria_weather_state';
 const VAR_HISTORY = 'astaria_weather_history';
 const VAR_INJECT = 'astaria_weather_inject';
+const VAR_CREATURE_INJECT = 'astaria_creature_inject';
+const VAR_CREATURE_CODEX = 'astaria_creature_codex';
 const VAR_CODEX = 'astaria_weather_codex';
 const VAR_MEMO = 'astaria_weather_memo';
 const VAR_MAGE_BIAS = 'astaria_weather_mage_bias';
@@ -3344,6 +3743,9 @@ function getRealismTokenStats(snapshot, extraOpts) {
     totalChars = fullTxt.length;
     totalTokens = estimateTextTokens(fullTxt);
   }
+  const creatureText = extraOpts?.creatureText || '';
+  const creatureChars = creatureText.length;
+  const creatureTokens = estimateTextTokens(creatureText);
   return {
     atmosChars,
     atmosTokens,
@@ -3351,8 +3753,10 @@ function getRealismTokenStats(snapshot, extraOpts) {
     realismTokens,
     deltaChars: Math.max(0, realismChars - atmosChars),
     deltaTokens: Math.max(0, realismTokens - atmosTokens),
-    totalChars,
-    totalTokens
+    creatureChars,
+    creatureTokens,
+    totalChars: totalChars + creatureChars,
+    totalTokens: totalTokens + creatureTokens
   };
 }
 
@@ -3418,18 +3822,7 @@ function formatWeatherLoreForPrompt(entry) {
 }
 
 function collectRecentFullLoreNames(history, currentMsgId) {
-  const names = new Set();
-  if (!Array.isArray(history) || currentMsgId == null || !isFinite(Number(currentMsgId))) return names;
-  const curId = Number(currentMsgId);
-  const recentFloors = history
-    .filter(item => item && item.msgId != null && Number.isFinite(Number(item.msgId)) && Number(item.msgId) < curId)
-    .sort((a, b) => Number(b.msgId) - Number(a.msgId))
-    .slice(0, 3);
-  recentFloors.forEach(item => {
-    const arr = Array.isArray(item.loreFull) ? item.loreFull : [];
-    arr.forEach(n => { if (n) names.add(String(n)); });
-  });
-  return names;
+  return recentPoolIds(history, currentMsgId, 'loreFull');
 }
 
 function buildPromptResult(snapshot, extraOpts) {
@@ -3714,7 +4107,7 @@ function buildCompactSnapshot(snapshot) {
   };
 }
 
-function saveWeatherToChat(host, msgId, snapshot) {
+function saveWeatherToChat(host, msgId, snapshot, prepareCreature) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
   if (typeof h.getVariables !== 'function' || typeof h.insertOrAssignVariables !== 'function') return false;
 
@@ -3749,11 +4142,18 @@ function saveWeatherToChat(host, msgId, snapshot) {
     recentLoreNames
   });
   const promptText = promptRes.text;
+  const creature = prepareCreature?.(history, chatVars[VAR_CREATURE_CODEX] || {});
 
   if (msgId != null && isFinite(Number(msgId))) {
     const id = Number(msgId);
+    const prior = history.find(item => Number(item.msgId) === id);
+    const creaturePicked = creature?.enabled
+      ? (creature.pickedId ? [creature.pickedId] : [])
+      : (prior?.creaturePicked || []);
     history = history.filter(item => Number(item.msgId) !== id);
-    history.push({ msgId: id, snapshot: compact, loreFull: promptRes.fullDeliveredNames });
+    const floor = { msgId: id, snapshot: compact, loreFull: promptRes.fullDeliveredNames };
+    if (creaturePicked.length) floor.creaturePicked = creaturePicked;
+    history.push(floor);
     history.sort((a, b) => Number(a.msgId) - Number(b.msgId));
     history = history.slice(-120);
   }
@@ -3769,7 +4169,11 @@ function saveWeatherToChat(host, msgId, snapshot) {
     h.insertOrAssignVariables({
       [VAR_STATE]: compact,
       [VAR_HISTORY]: history,
-      [VAR_INJECT]: injectObj
+      [VAR_INJECT]: injectObj,
+      ...(creature ? {
+        [VAR_CREATURE_INJECT]: { msgId, text: creature.promptText },
+        [VAR_CREATURE_CODEX]: creature.unlocked
+      } : {})
     }, { type: 'chat' });
     return true;
   } catch (e) {
@@ -3796,7 +4200,7 @@ function readWeatherForFloor(host, msgId) {
 }
 
 /**
- * Ensure the single constant EJS bridge entry exists in a dedicated lightweight global worldbook,
+ * Ensure the constant EJS bridge slots exist in a dedicated lightweight global worldbook,
  * modeled cleanly after 冒险团面板 (party_panel.js) so players only need 1-click import!
  */
 async function ensureWeatherBridgeWorldbook(host) {
@@ -3834,15 +4238,25 @@ async function ensureWeatherBridgeWorldbook(host) {
     extra: { source: 'astaria-weather', version: '1.3.2' }
   };
 
+  const creatureEntry = {
+    ...ENTRY,
+    uid: 1,
+    name: '[DLC][生物][前端生物生态注入]',
+    position: { type: 'at_depth', role: 'system', depth: 0, order: 505 },
+    content: ENTRY.content.replace(VAR_INJECT, VAR_CREATURE_INJECT)
+  };
+  const slots = [ENTRY, creatureEntry];
   try {
     let existing = [];
     try { existing = await h.getWorldbook(BRIDGE_BOOK_NAME); } catch (e) { existing = []; }
-    const cur = Array.isArray(existing) ? existing.find(e => e && e.name === ENTRY.name) : null;
-    if (!cur || cur.content !== ENTRY.content || cur.enabled !== true) {
-      await h.createOrReplaceWorldbook(BRIDGE_BOOK_NAME, [ENTRY]);
+    if (slots.some(slot => {
+      const current = Array.isArray(existing) && existing.find(e => e && e.name === slot.name);
+      return !current || current.content !== slot.content || current.enabled !== true;
+    })) {
+      await h.createOrReplaceWorldbook(BRIDGE_BOOK_NAME, slots);
     }
     if (typeof h.getGlobalWorldbookNames === 'function' && typeof h.rebindGlobalWorldbooks === 'function') {
-      const globals = h.getGlobalWorldbookNames() || [];
+      const globals = await h.getGlobalWorldbookNames() || [];
       if (!globals.includes(BRIDGE_BOOK_NAME)) {
         await h.rebindGlobalWorldbooks(globals.concat(BRIDGE_BOOK_NAME));
       }
@@ -10447,6 +10861,7 @@ function createTextFloatController(host, options) {
     miniBrowseAll: false,
     activeTermEl: null,
     activeName: '',
+    activeFromClick: false,
     closeTimer: null,
     scanTimer: null,
     pollTimer: null,
@@ -10740,24 +11155,34 @@ function createTextFloatController(host, options) {
     return found;
   }
 
+  function getEnabledCreatureState() {
+    const state = typeof opts.getCreatureState === 'function' ? opts.getCreatureState() : null;
+    return state && state.enabled ? state : null;
+  }
+
   function buildCatalogMatcher() {
     const cat = typeof opts.getCatalog === 'function' ? opts.getCatalog() : null;
     const enabled = (cat && Array.isArray(cat.enabled)) ? cat.enabled : [];
+    const creatures = getEnabledCreatureState();
+    const creatureEntries = Array.isArray(creatures?.entries) ? creatures.entries : [];
     const bracketRaw = typeof opts.getWeatherBracket === 'function'
       ? (opts.getWeatherBracket() || DEFAULT_WEATHER_BRACKET)
       : DEFAULT_WEATHER_BRACKET;
     const bracket = parseBracketPair(bracketRaw);
-    const names = enabled
-      .map(e => e && e.name)
-      .filter(n => typeof n === 'string' && n.length >= 2)
-      .sort((a, b) => b.length - a.length);
-    const sig = `${bracket.raw}||${names.join('|')}`;
-    if (sig !== TF.lastCatSig) {
+    const validName = name => typeof name === 'string' && name.length >= 2;
+    const weatherNames = new Set(enabled.map(e => e && e.name).filter(validName));
+    const creatureNames = new Set(creatureEntries.filter(e => e && !e.disabled).map(e => e.name).filter(validName));
+    // The same brackets mark both domains. Keep weather precedence for names already recognized there.
+    for (const name of weatherNames) creatureNames.delete(name);
+    const names = [...weatherNames, ...creatureNames].sort((a, b) => b.length - a.length);
+    const sig = JSON.stringify([bracket.raw, names, [...creatureNames]]);
+    const changed = sig !== TF.lastCatSig;
+    if (changed) {
       TF.lastCatSig = sig;
       TF.compiledNames = names;
       debugMatcherVersion++;
     }
-    return { cat, sig, names: TF.compiledNames, bracket, enabledCount: enabled.length };
+    return { sig, changed, names: TF.compiledNames, creatureNames, bracket, enabledCount: enabled.length };
   }
 
   function unwrapContainer(root) {
@@ -10834,6 +11259,7 @@ function createTextFloatController(host, options) {
     }
     TF.activeTermEl = null;
     TF.activeName = '';
+    TF.activeFromClick = false;
   }
 
   function positionPopover(termEl) {
@@ -11321,12 +11747,21 @@ function createTextFloatController(host, options) {
     return cat && cat.byName && cat.byName[name];
   }
 
+  function findTermEntry(name, isCreature) {
+    if (!isCreature) return { entry: findCatalogEntry(name), row: null };
+    const state = getEnabledCreatureState();
+    const entry = state?.entries?.find(e => e?.name === name && !e.disabled);
+    const row = entry && state.rows?.find(r => r?.entry?.codexId === entry.codexId && r?.entry?.name === name);
+    return { entry, row };
+  }
+
   function showPopoverForTerm(termEl, name, click) {
     if (!isEnabled() || !TF.doc || !termEl || !name) {
       if (click) click.reason = 'precondition';
       return;
     }
-    const entry = findCatalogEntry(name);
+    const isCreature = termEl.getAttribute?.('data-aw-domain') === 'creature';
+    const { entry, row } = findTermEntry(name, isCreature);
     if (click) click.catalogHit = Boolean(entry);
     if (!entry || entry.disabled) {
       if (click) click.reason = entry ? 'entry-disabled' : 'entry-missing';
@@ -11344,20 +11779,40 @@ function createTextFloatController(host, options) {
     applySizeVars(pop, 'pop');
 
     const codex = (typeof opts.getCodex === 'function' ? opts.getCodex() : null) || { unlocked: {} };
-    const unlocked = Boolean(codex.unlocked && codex.unlocked[name]);
+    const unlocked = isCreature
+      ? Boolean(getEnabledCreatureState()?.unlocked?.[entry.codexId])
+      : Boolean(codex.unlocked?.[name]);
     const iconMode = typeof opts.getIconMode === 'function' ? opts.getIconMode() : 'svg';
     const codexEnabled = typeof opts.getCodexEnabled === 'function' ? Boolean(opts.getCodexEnabled()) : true;
-    const tierLbl = TF_TIER_LABELS[entry.tier] || '天象';
-    const brief = distillBrief(entry);
+    const canJump = codexEnabled && (!isCreature || typeof opts.onOpenCodex === 'function');
+    const jumpTitle = isCreature ? '点击查看生物图鉴详情' : '点击在旁边展开图鉴目录详情';
+    const tierLbl = isCreature
+      ? (entry.subdomain === 'monster' ? '魔物' : '普通生态')
+      : (TF_TIER_LABELS[entry.tier] || '天象');
+    const brief = isCreature
+      ? stripWorkshopMeta(entry.summary) || stripWorkshopMeta(entry.body).split(/[。！？\r\n]/)[0]
+      : distillBrief(entry);
+    const icon = isCreature ? '' : renderWeatherIcon(entry.iconKey, iconMode, 15);
 
     let html = `<div class="aw-pop-head">
-      <div class="aw-pop-title">${renderWeatherIcon(entry.iconKey, iconMode, 15)}<span>${escTf(entry.name)}</span></div>
+      <div class="aw-pop-title">${icon}<span>${escTf(entry.name)}</span></div>
       <div class="aw-pop-pills">
         <span class="aw-pop-pill">${escTf(tierLbl)}</span>
-        <span class="aw-pop-pill ${unlocked ? 'aw-pop-pill--unlocked' : ''} ${codexEnabled ? 'aw-pop-pill--jump' : ''}" ${codexEnabled ? 'data-aw-pop-jump="1" title="点击在旁边展开图鉴目录详情"' : ''}>${unlocked ? '已收录' : '未收录'}</span>
+        <span class="aw-pop-pill ${unlocked ? 'aw-pop-pill--unlocked' : ''} ${canJump ? 'aw-pop-pill--jump' : ''}" ${canJump ? `data-aw-pop-jump="1" title="${jumpTitle}"` : ''}>${unlocked ? '已收录' : '未收录'}</span>
         <button type="button" class="aw-pop-close" data-aw-pop-close="1" title="收起">×</button>
       </div>
     </div>`;
+    if (isCreature) {
+      const fields = [
+        ['分类', entry.classification || entry.category],
+        ['生命层级', entry.lifeLevel?.text || entry.tier],
+        ['威胁', row?.threatLabel || row?.threat],
+        ['活跃度', row?.activityLabel || row?.activity]
+      ];
+      const rows = fields.filter(([, value]) => value != null && value !== '').map(([label, value]) =>
+        `<div><span class="aw-mj-chip">${label}</span><span>${escTf(value)}</span></div>`);
+      if (rows.length) html += `<div class="aw-mj-meta">${rows.join('')}</div>`;
+    }
     html += `<div class="aw-pop-body">${escTf(brief)}</div>`;
 
     if (entry.imageUrl) {
@@ -11372,6 +11827,7 @@ function createTextFloatController(host, options) {
     pop.style.display = 'block';
     TF.activeTermEl = termEl;
     TF.activeName = name;
+    TF.activeFromClick = Boolean(click);
     positionPopover(termEl);
     if (click) click.reason = 'shown';
 
@@ -11391,8 +11847,14 @@ function createTextFloatController(host, options) {
     if (jumpBtn) {
       jumpBtn.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
-        if (typeof opts.onJumpToCodex === 'function') opts.onJumpToCodex(name);
-        openMiniCodex(name, termEl);
+        if (isCreature) {
+          closeMiniCodex();
+          hidePopover(true);
+          opts.onOpenCodex(name, 'creature');
+        } else {
+          if (typeof opts.onJumpToCodex === 'function') opts.onJumpToCodex(name);
+          openMiniCodex(name, termEl);
+        }
       };
     }
 
@@ -11414,7 +11876,7 @@ function createTextFloatController(host, options) {
   }
 
   function highlightMesText(mesText, matcher, detail, blockedReason) {
-    if (!mesText || (!detail && (!matcher.names.length || !TF.doc))) return;
+    if (!mesText || (!detail && !TF.doc)) return;
     const mesWrap = typeof mesText.closest === 'function' ? mesText.closest('.mes') : null;
     const isUser = Boolean(mesWrap && mesWrap.getAttribute && mesWrap.getAttribute('is_user') === 'true');
     if (isUser && !detail) return;
@@ -11447,6 +11909,7 @@ function createTextFloatController(host, options) {
     const skipReason = blockedReason || (!matcher.names.length ? 'no-matcher-names' :
       isUser ? 'user-message' : sigMatch && (!hasBrackets || mesText.querySelector('.aw-lore-term')) ? 'signature-cache' : null);
     if (skipReason) {
+      if (skipReason === 'no-matcher-names' && matcher.changed) unwrapContainer(mesText);
       if (detail) detail.skipReason = skipReason;
       return;
     }
@@ -11498,7 +11961,9 @@ function createTextFloatController(host, options) {
           span.setAttribute('data-aw-term', w.term);
           span.setAttribute('tabindex', '0');
           span.textContent = w.term;
-          bindTermEvents(span, w.term);
+          const isCreature = matcher.creatureNames.has(w.term);
+          if (isCreature) span.setAttribute('data-aw-domain', 'creature');
+          bindTermEvents(span, w.term, isCreature);
           frag.appendChild(span);
           lastIdx = w.end;
         }
@@ -11521,21 +11986,20 @@ function createTextFloatController(host, options) {
     }
   }
 
-  function bindTermEvents(span, term) {
+  function bindTermEvents(span, term, isCreature) {
     span.onmouseenter = () => showPopoverForTerm(span, term);
     span.onmouseleave = () => scheduleClosePopover();
     span.onclick = ev => {
       if (ev && ev.stopPropagation) ev.stopPropagation();
       const click = { term: String(term).slice(0, 120), catalogHit: null, reason: null };
-      if (TF.activeTermEl === span && TF.popover && TF.popover.style.display === 'block') {
+      if (TF.activeTermEl === span && TF.popover?.style.display === 'block' && (!isCreature || TF.activeFromClick)) {
         hidePopover(true);
         click.reason = 'toggled-closed';
-        try { click.catalogHit = Boolean(findCatalogEntry(term)); } catch (e) { /* diagnostic lookup only */ }
       } else {
         showPopoverForTerm(span, term, click);
-        if (click.catalogHit === null) {
-          try { click.catalogHit = Boolean(findCatalogEntry(term)); } catch (e) { /* diagnostic lookup only */ }
-        }
+      }
+      if (click.catalogHit === null) {
+        try { click.catalogHit = Boolean(findTermEntry(term, isCreature).entry); } catch (e) { /* diagnostic lookup only */ }
       }
       click.display = TF.popover ? TF.popover.style.display : null;
       click.position = click.reason === 'shown' || click.reason === 'toggled-closed' ? debugPopoverPosition : null;
@@ -11669,7 +12133,9 @@ function createTextFloatController(host, options) {
     if (docMesTextCount === 0) detail.alternatives = debugAlternativeStructures(doc);
     if (nodes) {
       const firstSample = Math.max(0, nodes.length - 3);
-      const startIndex = reason || !matcher.names.length ? firstSample : 0;
+      if (!reason && TF.activeTermEl?.getAttribute('data-aw-domain') === 'creature' &&
+          !matcher.creatureNames.has(TF.activeName)) hidePopover(true);
+      const startIndex = reason || (!matcher.names.length && !matcher.changed) ? firstSample : 0;
       for (let idx = startIndex; idx < nodes.length; idx++) {
         const sample = idx >= firstSample ? { idx } : null;
         highlightMesText(nodes[idx], matcher, sample, reason);
@@ -12059,6 +12525,8 @@ function createMapUiController(host, options) {
     hudEditTarget: 'toolbar',
     hudEditor: null,
     codexOpen: false,
+    codexDomain: 'weather',
+    creatureCodex: { category: 'all', level: 'all', status: 'all', search: '', selected: '' },
     codexBrowseAll: false,
     codexFilterStatus: 'all', // 'all' | 'here' | 'unlocked' | 'chased' | 'blacklisted' | 'muted'
     codexFilterTier: 'all',
@@ -13904,8 +14372,12 @@ function createMapUiController(host, options) {
     const tStats = typeof opts.getTokenStats === 'function'
       ? opts.getTokenStats(rMode, bPair.raw, cBrief, srBrief)
       : getRealismTokenStats(UI.snapshot, { realismMode: rMode, bracketPair: bPair.raw, continentBrief: cBrief, subRegionBrief: srBrief });
-    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}`;
-    const tokenText = `Token 公示：氛围感 ${tStats.atmosChars} 字（约 ${tStats.atmosTokens} Tokens）｜真实演算 ${tStats.realismChars} 字（约 ${tStats.realismTokens} Tokens，净增 +${tStats.deltaTokens} Tokens）${tStats.totalTokens ? ` · 本轮实算约 ${tStats.totalTokens} Tokens` : ''}`;
+    const hasCreature = typeof opts.getCreatureState === 'function';
+    const creatureEnabled = hasCreature && (typeof opts.getCreatureEnabled === 'function'
+      ? Boolean(opts.getCreatureEnabled()) : Boolean(opts.getCreatureState()?.enabled));
+    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}|${creatureEnabled}`;
+    const creatureTokens = hasCreature ? `｜生物 ${tStats.creatureChars || 0} 字（约 ${tStats.creatureTokens || 0} Tokens${creatureEnabled ? '' : '，已关闭'}）` : '';
+    const tokenText = `Token 公示：氛围感 ${tStats.atmosChars} 字（约 ${tStats.atmosTokens} Tokens）｜真实演算 ${tStats.realismChars} 字（约 ${tStats.realismTokens} Tokens，净增 +${tStats.deltaTokens} Tokens）${creatureTokens}${tStats.totalTokens ? ` · 本轮实算约 ${tStats.totalTokens} Tokens` : ''}`;
     if (!forceRebuild && mp._awKey === key) {
       const statsEl = mp.querySelector('[data-aw-token-stats]');
       if (statsEl && statsEl.textContent !== tokenText) statsEl.textContent = tokenText;
@@ -13918,6 +14390,9 @@ function createMapUiController(host, options) {
       ['text', '正文天象浮窗', '正文专有天象词条高亮与随文解释浮窗', UI.modTextFloat],
       ['memo', '手账本', '默认关闭；开启后从酒馆魔棒菜单打开（已写内容永久保留）', UI.modMemoBook]
     ];
+    if (hasCreature && typeof opts.setCreatureEnabled === 'function') {
+      rows.push(['creature', '生物生态 Demo', '启用生物随机池、尾部注入与正文生物词条浮窗', creatureEnabled]);
+    }
 
     let html = `<div class="aw-card-head"><span style="font-weight:800;font-size:12px">前端模块总控 <span class="aw-tag-pill">运行 v${esc(curVer)}</span></span><button type="button" class="aw-close-btn" data-aw-mod-close="1">×</button></div>`;
     html += `<div class="aw-mod-token-stats" data-aw-token-stats="1">${esc(tokenText)}</div>`;
@@ -14397,6 +14872,13 @@ function createMapUiController(host, options) {
       btn.onclick = ev => {
         ev.stopPropagation();
         const k = btn.getAttribute('data-aw-mod');
+        if (k === 'creature') {
+          btn.disabled = true;
+          Promise.resolve(opts.setCreatureEnabled(!creatureEnabled)).then(() => renderAll(true)).finally(() => {
+            btn.disabled = false;
+          });
+          return;
+        }
         if (k === 'map') {
           UI.modMapView = !UI.modMapView;
           if (!UI.modMapView) {
@@ -15190,6 +15672,7 @@ function createMapUiController(host, options) {
       sovPill.onclick = ev => {
         ev.stopPropagation();
         UI.codexFilterTier = 'sovereign';
+        UI.codexDomain = 'weather';
         closeOtherPanels('codex');
         UI.codexOpen = true;
         renderAll(true);
@@ -15199,6 +15682,7 @@ function createMapUiController(host, options) {
       btn.onclick = ev => {
         ev.stopPropagation();
         closeOtherPanels('codex');
+        UI.codexDomain = 'weather';
         UI.codexSelectedName = btn.getAttribute('data-aw-global-jump') || '';
         UI.codexOpen = true;
         renderAll(true);
@@ -15650,6 +16134,7 @@ function createMapUiController(host, options) {
       btn.onclick = ev => {
         ev.stopPropagation();
         closeOtherPanels('codex');
+        UI.codexDomain = 'weather';
         UI.codexSelectedName = btn.getAttribute('data-aw-codex-jump') || '';
         UI.codexOpen = true;
         renderAll(true);
@@ -16027,21 +16512,42 @@ function createMapUiController(host, options) {
     searchInp.setAttribute('placeholder', '搜天象/关键词…');
     searchInp.setAttribute('data-aw-cx-search', '1');
 
+    const domainTabs = doc.createElement('div');
+    domainTabs.setAttribute('class', 'aw-codex-filters');
+    if (typeof opts.getCreatureState === 'function') {
+      domainTabs.setAttribute('aria-label', '图鉴主区');
+      domainTabs.innerHTML = `<button type="button" class="aw-chip" data-aw-cx-domain="weather">天象</button>
+        <button type="button" class="aw-chip" data-aw-cx-domain="creature">生物</button>`;
+      domainTabs.querySelectorAll('[data-aw-cx-domain]').forEach(button => {
+        button.onclick = ev => {
+          ev.stopPropagation();
+          const domain = button.getAttribute('data-aw-cx-domain');
+          if (UI.codexDomain === domain) return;
+          UI.codexDomain = domain;
+          renderCodexModal(true);
+        };
+      });
+      cm.appendChild(domainTabs);
+    }
+
     // Keep <input> alive across live updates so CJK IME composition boxes never break
+    function saveSearch() {
+      if (UI.codexDomain === 'creature') UI.creatureCodex.search = searchInp.value || '';
+      else UI.codexSearch = searchInp.value || '';
+      renderCodexModal(true);
+    }
     let composing = false;
     searchInp.addEventListener('compositionstart', () => {
       composing = true;
     });
     searchInp.addEventListener('compositionend', () => {
       composing = false;
-      UI.codexSearch = searchInp.value || '';
-      renderCodexModal(true);
+      saveSearch();
     });
     searchInp.oninput = ev => {
       if (ev && ev.stopPropagation) ev.stopPropagation();
       if (composing || (ev && ev.isComposing)) return;
-      UI.codexSearch = searchInp.value || '';
-      renderCodexModal(true);
+      saveSearch();
     };
     ['pointerdown', 'mousedown', 'touchstart', 'keydown', 'keyup'].forEach(evt =>
       searchInp.addEventListener(evt, ev => { if (ev && ev.stopPropagation) ev.stopPropagation(); })
@@ -16057,7 +16563,7 @@ function createMapUiController(host, options) {
     cm.appendChild(filtersDiv);
     cm.appendChild(bodyDiv);
 
-    cm._awShell = { headDiv, filtersDiv, filterBtnsSpan, searchInp, bodyDiv, isComposing: () => composing };
+    cm._awShell = { domainTabs, headDiv, filtersDiv, filterBtnsSpan, searchInp, bodyDiv, isComposing: () => composing };
     return cm._awShell;
   }
 
@@ -16172,6 +16678,131 @@ function createMapUiController(host, options) {
     }
   }
 
+  function creatureProbabilityLabel(row) {
+    if (!Number.isFinite(row?.probability)) return '本区概率待演算';
+    const pct = row.probability * 100;
+    return `本区概率 ${pct > 0 && pct < 0.01 ? '<0.01' : Number(pct.toFixed(2))}%`;
+  }
+
+  function renderCreatureCodex(shell, state, domainChanged) {
+    const { headDiv, filtersDiv, filterBtnsSpan, searchInp, bodyDiv } = shell;
+    const view = UI.creatureCodex;
+    const entries = (state.entries || []).filter(entry => entry.subdomain === 'monster');
+    const unlocked = state.unlocked || {};
+    const modes = state.poolModes || {};
+    const mutedIds = new Set(state.mutedIds || []);
+    const rows = new Map((state.rows || []).map(row => [row.entry.codexId, row]));
+    // Group editions of the same source expansion under its bestiary category.
+    const group = entry => entry.category.replace(/[IVX]+$/, '');
+    const groupNames = { 元素拓展: '元素生物', 异种拓展: '异种', 亚龙拓展: '亚龙', 死灵拓展: '死灵', 神兽拓展: '神兽', 魔兽拓展: '魔兽' };
+    const groupLabel = category => groupNames[category] || category;
+    const categories = Array.from(new Set(entries.map(group)));
+    const collected = entries.filter(entry => Boolean(unlocked[entry.codexId])).length;
+    const setupKey = JSON.stringify([categories, view.category, view.level, view.status, state.enabled, collected, entries.length]);
+    if (domainChanged || shell.creatureSetupKey !== setupKey) {
+      shell.creatureSetupKey = setupKey;
+      headDiv.innerHTML = `<div class="aw-card-title">阿斯塔利亚生物图鉴 <span class="aw-tag-pill">已收录 ${collected}/${entries.length}</span>${state.enabled ? '' : ' <span class="aw-tag-pill">Demo 已关闭</span>'}</div>
+        <button type="button" class="aw-close-btn" data-aw-cx="close" aria-label="关闭生物图鉴">×</button>`;
+      headDiv.querySelector('[data-aw-cx="close"]').onclick = ev => {
+        ev.stopPropagation();
+        UI.codexOpen = false;
+        renderToolbar();
+        renderCodexModal(false);
+      };
+      const filter = (key, label, choices) => `<label>${label} <select class="aw-chip" data-aw-creature-filter="${key}" aria-label="${label}">${choices.map(([value, text]) =>
+        `<option value="${esc(value)}"${view[key] === value ? ' selected' : ''}>${esc(text)}</option>`).join('')}</select></label>`;
+      filterBtnsSpan.innerHTML = `<button type="button" class="aw-chip aw-chip--on" aria-pressed="true">魔物</button>
+        <button type="button" class="aw-chip" disabled title="普通生态子区尚无条目">普通生态</button>
+        ${filter('category', '大类', [['all', '全部'], ...categories.map(category => [category, groupLabel(category)])])}
+        ${filter('level', '生命层级', [['all', '全部'], ...[1, 2, 3, 4, 5, 6].map(level => [String(level), `${level} 级`])])}
+        ${filter('status', '收录状态', [['all', '全部'], ['unlocked', '已收录'], ['locked', '未收录']])}`;
+      filterBtnsSpan.querySelectorAll('[data-aw-creature-filter]').forEach(select => {
+        select.onchange = () => {
+          view[select.getAttribute('data-aw-creature-filter')] = select.value;
+          renderCodexModal(true);
+        };
+      });
+    }
+    filtersDiv.style.display = 'flex';
+    searchInp.setAttribute('placeholder', '搜生物/关键词…');
+    if (!shell.isComposing() && searchInp.value !== view.search) searchInp.value = view.search;
+    bodyDiv.setAttribute('class', 'aw-codex-body');
+
+    const cleanLore = value => String(value || '').replace(/<%[\s\S]*?%>/g, '').trim();
+    const needle = view.search.trim().toLowerCase();
+    const filtered = entries.filter(entry => {
+      if (view.category !== 'all' && group(entry) !== view.category) return false;
+      if (view.level !== 'all' && !entry.lifeLevels.includes(Number(view.level))) return false;
+      if (view.status !== 'all' && Boolean(unlocked[entry.codexId]) !== (view.status === 'unlocked')) return false;
+      return !needle || `${entry.name} ${groupLabel(group(entry))} ${entry.category} ${cleanLore(entry.body)}`.toLowerCase().includes(needle);
+    });
+    filtered.sort((a, b) => (rows.get(b.codexId)?.probability || 0) - (rows.get(a.codexId)?.probability || 0) || a.name.localeCompare(b.name, 'zh'));
+    const selected = filtered.find(entry => entry.codexId === view.selected || entry.name === view.selected) || filtered[0];
+    view.selected = selected?.codexId || '';
+    const tierLabel = entry => entry.lifeLevel.text || '层级未标注';
+    const statusLabel = entry => unlocked[entry.codexId] ? '已收录' : '未收录';
+    const listHtml = filtered.map(entry => `<button type="button" class="aw-codex-item${entry === selected ? ' aw-codex-item--sel' : ''}" data-aw-creature-pick="${esc(entry.codexId)}">
+        <span style="flex:1;min-width:0"><b>${esc(entry.name)}</b><br><span class="aw-note-muted">${esc(groupLabel(group(entry)))} · ${esc(tierLabel(entry))} · ${statusLabel(entry)}</span></span>
+        <span class="aw-tag-pill">${esc(creatureProbabilityLabel(rows.get(entry.codexId)))}</span>
+      </button>`).join('');
+    let detailHtml = '<div class="aw-note-muted">当前筛选条件下暂无魔物条目。</div>';
+    if (selected) {
+      const row = rows.get(selected.codexId);
+      const mode = modes[selected.codexId] || row?.basePoolMode || 'normal';
+      const muted = mutedIds.has(selected.codexId);
+      const modeButton = (id, label, active, style = 'aw-seg-btn--on') => `<button type="button" class="aw-seg-btn${active ? ` ${style}` : ''}" data-aw-creature-pool="${id}" aria-pressed="${active}">${label}</button>`;
+      const weights = typeof opts.setCreaturePoolMode === 'function'
+        ? `${modeButton('down', '降权', mode === 'down')}${modeButton('normal', '常态', mode === 'normal')}${modeButton('up', '增权', mode === 'up')}` : '';
+      const muteToggle = typeof opts.toggleCreatureMuted === 'function'
+        ? modeButton('mute', muted ? '已退' : '暂退', muted, 'aw-seg-btn--mute-on') : '';
+      const controls = weights || muteToggle
+        ? `<span class="aw-weight-seg" data-aw-weight-ctrl="1" aria-label="生物随机池">${weights}${weights && muteToggle ? '<span class="aw-seg-div"></span>' : ''}${muteToggle}</span>` : '';
+      const metric = (label, value) => value == null ? '' : `<span class="aw-tag-pill">${label} ${esc(typeof value === 'number' ? Number(value.toFixed(2)) : value)}</span>`;
+      detailHtml = `<div class="aw-card-title">${esc(selected.name)}</div>
+        <div class="aw-chip-row"><span class="aw-tag-pill">${esc(groupLabel(group(selected)))}</span><span class="aw-tag-pill">${esc(tierLabel(selected))}</span><span class="aw-tag-pill">${statusLabel(selected)}</span>${controls}</div>
+        <div class="aw-lore-meta"><div class="aw-chip-row"><span class="aw-tag-pill">${esc(creatureProbabilityLabel(row))}</span>${metric('活跃度', row?.activity)}${metric('威胁', row?.threat)}${metric('稀缺度', row?.rarity)}</div>
+          <div class="aw-chip-row">${(row?.labels || []).map(label => metric('', label)).join('')}</div>
+        </div>
+        ${formatLoreSections(cleanLore(selected.body), selected.name, cleanLore(selected.summary), UI.codexTheme)}`;
+    }
+
+    const html = `<div class="aw-codex-list">${listHtml}</div><div class="aw-codex-reader aw-codex-reader--${esc(UI.codexTheme)}">${detailHtml}</div>`;
+    const filterKey = JSON.stringify([view.category, view.level, view.status, view.search]);
+    if (!domainChanged && shell.creatureBodyHtml === html && shell.creatureFilterKey === filterKey) return;
+    const keepList = !domainChanged && shell.creatureFilterKey === filterKey;
+    const keepReader = !domainChanged && shell.creatureSelected === view.selected;
+    const listScroll = keepList ? bodyDiv.querySelector('.aw-codex-list')?.scrollTop : 0;
+    const readerScroll = keepReader ? bodyDiv.querySelector('.aw-codex-reader')?.scrollTop : 0;
+    shell.creatureBodyHtml = html;
+    shell.creatureFilterKey = filterKey;
+    shell.creatureSelected = view.selected;
+    bodyDiv.innerHTML = html;
+    if (listScroll) bodyDiv.querySelector('.aw-codex-list').scrollTop = listScroll;
+    if (readerScroll) bodyDiv.querySelector('.aw-codex-reader').scrollTop = readerScroll;
+    bodyDiv.querySelectorAll('[data-aw-creature-pick]').forEach(button => {
+      button.onclick = ev => {
+        ev.stopPropagation();
+        view.selected = button.getAttribute('data-aw-creature-pick');
+        renderCodexModal(true);
+      };
+    });
+    const poolButtons = bodyDiv.querySelectorAll('[data-aw-creature-pool]');
+    poolButtons.forEach(button => {
+      button.onclick = async ev => {
+        ev.stopPropagation();
+        const choice = button.getAttribute('data-aw-creature-pool');
+        poolButtons.forEach(control => { control.disabled = true; });
+        try {
+          if (choice === 'mute') await opts.toggleCreatureMuted(selected.codexId);
+          else await opts.setCreaturePoolMode(selected.codexId, choice);
+          renderCodexModal(true);
+        } finally {
+          poolButtons.forEach(control => { control.disabled = false; });
+        }
+      };
+    });
+  }
+
   function renderCodexModal(forceRebuild) {
     const cm = UI.codexModal;
     const snap = UI.snapshot;
@@ -16181,6 +16812,25 @@ function createMapUiController(host, options) {
       return;
     }
     cm.style.display = 'flex';
+    const shell = ensureCodexShell(cm, UI.doc);
+    const domainChanged = shell.domain !== UI.codexDomain;
+    if (domainChanged) {
+      shell.domain = UI.codexDomain;
+      cm._awKey = null;
+      shell.headDiv._awKey = null;
+      shell.filterBtnsSpan._awKey = null;
+      UI._lastCxFilterSig = null;
+      shell.domainTabs.querySelectorAll('[data-aw-cx-domain]').forEach(button => {
+        const active = button.getAttribute('data-aw-cx-domain') === shell.domain;
+        button.className = `aw-chip${active ? ' aw-chip--on' : ''}`;
+        button.setAttribute('aria-pressed', String(active));
+      });
+    }
+    if (UI.codexDomain === 'creature') {
+      renderCreatureCodex(shell, opts.getCreatureState() || {}, domainChanged);
+      return;
+    }
+    shell.searchInp.setAttribute('placeholder', '搜天象/关键词…');
 
     const isDev = isDevEditionAvailable();
     if (!isDev) {
@@ -16207,7 +16857,6 @@ function createMapUiController(host, options) {
     if (!forceRebuild && cm._awKey === stateKey) return;
     cm._awKey = stateKey;
 
-    const shell = ensureCodexShell(cm, UI.doc);
     if (!shell.isComposing() && shell.searchInp.value !== (UI.codexSearch || '')) {
       shell.searchInp.value = UI.codexSearch || '';
     }
@@ -16812,6 +17461,7 @@ function createMapUiController(host, options) {
     pop.querySelectorAll('[data-aw-sr-codex]').forEach(btn => {
       btn.onclick = ev => {
         ev.stopPropagation();
+        UI.codexDomain = 'weather';
         UI.codexSelectedName = btn.getAttribute('data-aw-sr-codex') || '';
         closeOtherPanels('codex');
         UI.codexOpen = true;
@@ -17248,9 +17898,15 @@ function createMapUiController(host, options) {
     resetMap();
   }
 
-  function openCodexForTerm(termName) {
+  function openCodexForTerm(termName, domain) {
     closeOtherPanels('codex');
-    UI.codexSelectedName = String(termName || '');
+    const name = String(termName || '');
+    UI.codexDomain = domain === 'creature' && typeof opts.getCreatureState === 'function' ? 'creature' : 'weather';
+    if (UI.codexDomain === 'creature') {
+      UI.creatureCodex = { category: 'all', level: 'all', status: 'all', search: '', selected: name };
+    } else {
+      UI.codexSelectedName = name;
+    }
     UI.codexOpen = true;
     UI.codexDevOpen = false;
     UI.codexCovenantOpen = false;
@@ -17279,6 +17935,9 @@ function createMapUiController(host, options) {
 // ---- main.js ----
 // Main TavernHelper Orchestrator for Astaria World Weather & Celestial Forecast
 const SEED_KEY = 'astaria_weather_seed';
+const CREATURE_ENABLED_KEY = '__astaria_creature_enabled__';
+const CREATURE_MODES_KEY = '__astaria_creature_pool_modes__';
+const CREATURE_MUTED_KEY = '__astaria_creature_muted__';
 const ETERNAL_MODE_KEY = 'astaria_weather_eternal_mode';
 const AUTO_RELOAD_VER_KEY = '__astaria_weather_auto_reloaded_ver__';
 const CDN_CFG_KEY = '__astaria_weather_cdn_cfg__';
@@ -17713,8 +18372,23 @@ function bootAstariaWeather(host) {
   }
   TOP.__astariaActiveToken = instanceToken;
 
+  function readCreaturePreference(key, fallback) {
+    try { return JSON.parse(getStorageSafe(h)?.getItem(key) || 'null') ?? fallback; }
+    catch (e) { return fallback; }
+  }
+
+  function writeCreaturePreference(key, value) {
+    try { getStorageSafe(h)?.setItem(key, JSON.stringify(value)); } catch (e) { /* Session state stays active. */ }
+  }
+
   const STATE = {
     catalog: parseLoreEntries([]),
+    creature: {
+      enabled: readCreaturePreference(CREATURE_ENABLED_KEY, false) === true,
+      poolModes: readCreaturePreference(CREATURE_MODES_KEY, {}),
+      mutedIds: readCreaturePreference(CREATURE_MUTED_KEY, []),
+      entries: [], rows: [], unlocked: {}, promptText: ''
+    },
     lastScanAt: 0,
     lastSnapshot: null,
     uiCtrl: null,
@@ -17864,7 +18538,11 @@ function bootAstariaWeather(host) {
     const now = Date.now();
     if (!force && STATE.lastScanAt && now - STATE.lastScanAt < 8000) return STATE.catalog;
     try {
-      STATE.catalog = await scanActiveWorldbooks(h, reportWorldbooks);
+      let creatureEntries = [];
+      STATE.catalog = await scanActiveWorldbooks(h, reportWorldbooks, rawEntries => {
+        creatureEntries = parseCreatureEntries(rawEntries);
+      });
+      STATE.creature.entries = creatureEntries;
       STATE.lastScanAt = now;
     } catch (e) { /* keep previous */ }
     return STATE.catalog;
@@ -17967,6 +18645,27 @@ function bootAstariaWeather(host) {
     });
   }
 
+  function prepareCreatureForFloor(snapshot, msgId, history, storedCodex, aiTexts, collect) {
+    const state = STATE.creature;
+    const unlocked = { ...storedCodex };
+    const bracketSpec = loadWeatherBracket(h);
+    if (state.enabled && collect && aiTexts[0]) {
+      const byName = new Map(state.entries.filter(entry => !entry.disabled).map(entry => [entry.name, entry]));
+      const prose = extractNarrativeBodyForCodex(aiTexts[0]);
+      for (const { term } of findBracketedLoreTerms(prose, [...byName.keys()], bracketSpec)) {
+        const { codexId } = byName.get(term);
+        if (!unlocked[codexId]) unlocked[codexId] = { msgId };
+      }
+    }
+    const { rows, selected } = computeCreaturePool(state.entries, snapshot, {
+      enabled: state.enabled, msgId, history, unlocked,
+      poolModes: state.poolModes, mutedIds: state.mutedIds, unlockedMode: loadPoolPolicy(h).unlockedMode
+    });
+    const promptText = buildCreaturePrompt(selected, parseBracketPair(bracketSpec));
+    Object.assign(state, { rows, unlocked, promptText });
+    return { enabled: state.enabled, promptText, unlocked, pickedId: selected?.codexId };
+  }
+
   async function syncLatest(forceCatalog, syncOpts) {
     if (STATE.busy) {
       const next = STATE.queuedSync || { forceCatalog: false, skipCodex: false };
@@ -17985,8 +18684,9 @@ function bootAstariaWeather(host) {
       const snap = computeForMessage(msgId);
       const aiTexts = readRecentAssistantMessages(msgId, 1);
       STATE.lastSnapshot = snap;
-      saveWeatherToChat(h, msgId, snap);
-      if (!skipCodex && hasPlayerStartedStory(msgId)) {
+      const collect = !skipCodex && hasPlayerStartedStory(msgId);
+      saveWeatherToChat(h, msgId, snap, (history, codex) => prepareCreatureForFloor(snap, msgId, history, codex, aiTexts, collect));
+      if (collect) {
         const autoMintMemo = STATE.uiCtrl ? Boolean(STATE.uiCtrl.UI.modMemoAutoCollect) : false;
         const codexRes = recordCodexFromSnapshot(h, snap, {
           aiTexts,
@@ -18135,6 +18835,29 @@ function bootAstariaWeather(host) {
       },
       getCatalog: () => STATE.catalog,
       getCodex: () => loadCodex(h),
+      getCreatureState: () => STATE.creature,
+      getCreatureEnabled: () => STATE.creature.enabled,
+      setCreatureEnabled: async (enabled) => {
+        STATE.creature.enabled = enabled === true;
+        writeCreaturePreference(CREATURE_ENABLED_KEY, STATE.creature.enabled);
+        STATE.textFloatCtrl?.refresh();
+        await syncLatest(false, { skipCodex: true });
+        return STATE.creature.enabled;
+      },
+      setCreaturePoolMode: async (id, mode) => {
+        if (!STATE.creature.entries.some(entry => entry.codexId === id) || !CREATURE_POOL_MODES.has(mode)) return;
+        STATE.creature.poolModes = { ...STATE.creature.poolModes, [id]: mode };
+        writeCreaturePreference(CREATURE_MODES_KEY, STATE.creature.poolModes);
+        await syncLatest(false, { skipCodex: true });
+      },
+      toggleCreatureMuted: async (id) => {
+        if (!STATE.creature.entries.some(entry => entry.codexId === id)) return;
+        const muted = new Set(STATE.creature.mutedIds);
+        if (!muted.delete(id)) muted.add(id);
+        STATE.creature.mutedIds = [...muted];
+        writeCreaturePreference(CREATURE_MUTED_KEY, STATE.creature.mutedIds);
+        await syncLatest(false, { skipCodex: true });
+      },
       getChasePins: () => loadChasePins(h),
       toggleChasePin: async (name, regionId) => {
         const curMsgId = getLatestMessageId();
@@ -18236,7 +18959,8 @@ function bootAstariaWeather(host) {
         realismMode: modeOverride || loadRealismMode(h),
         bracketPair: bracketOverride || loadWeatherBracket(h),
         continentBrief: typeof briefOverride === 'boolean' ? briefOverride : loadContinentBrief(h),
-        subRegionBrief: typeof subBriefOverride === 'boolean' ? subBriefOverride : loadSubRegionBrief(h)
+        subRegionBrief: typeof subBriefOverride === 'boolean' ? subBriefOverride : loadSubRegionBrief(h),
+        creatureText: STATE.creature.enabled ? STATE.creature.promptText : ''
       }),
       onModulePrefsChanged: () => {
         if (STATE.textFloatCtrl) STATE.textFloatCtrl.refresh();
@@ -18320,6 +19044,8 @@ function bootAstariaWeather(host) {
     STATE.textFloatCtrl = createTextFloatController(h, {
       getCatalog: () => STATE.catalog,
       getCodex: () => loadCodex(h),
+      getCreatureState: () => STATE.creature,
+      onOpenCodex: (termName, domain) => STATE.uiCtrl?.openCodexForTerm(termName, domain),
       getEnabled: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.modTextFloat : true),
       getCodexEnabled: () => STATE.uiCtrl?.UI.modCodexEntry ?? true,
       getMemoEnabled: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.modMemoBook : false),
@@ -18347,6 +19073,9 @@ function bootAstariaWeather(host) {
         textFloatDebug: STATE.textFloatCtrl?.getDebugReport?.() ?? null,
         loreEntriesTotal: STATE.catalog.all.length,
         loreEntriesEnabled: STATE.catalog.enabled.length,
+        creatureEntriesTotal: STATE.creature.entries.length,
+        creatureEntriesEnabled: STATE.creature.entries.filter(entry => !entry.disabled).length,
+        modCreature: STATE.creature.enabled,
         modTextFloat: STATE.uiCtrl?.UI.modTextFloat ?? true,
         weatherBracket: loadWeatherBracket(h),
         textFloatDocFound: Boolean(STATE.textFloatCtrl?.TF.doc),

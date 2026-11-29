@@ -468,7 +468,7 @@ function parseLoreEntries(rawEntries) {
  * Browser/TavernHelper runtime loader: collects all entries across character primary/additional,
  * chat, and global worldbooks using TavernHelper APIs.
  */
-async function scanActiveWorldbooks(host, onScanReport) {
+async function scanActiveWorldbooks(host, onScanReport, onRawEntries) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
   const resolve = name => {
     let helper;
@@ -534,6 +534,7 @@ async function scanActiveWorldbooks(host, onScanReport) {
     }
   }
   const catalog = parseLoreEntries(allEntries);
+  if (typeof onRawEntries === 'function') onRawEntries(allEntries);
   report({
     status: 'completed', books, rawEntryCount: allEntries.length, totalCount: catalog.all.length,
     enabledCount: catalog.enabled.length, firstEnabledNames: catalog.enabled.slice(0, 5).map(entry => entry.name)
