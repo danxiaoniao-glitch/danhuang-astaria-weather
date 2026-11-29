@@ -1597,8 +1597,9 @@ function createTextFloatController(host, options) {
       const fields = [
         ['分类', entry.classification || entry.category],
         ['生命层级', entry.lifeLevel?.text || entry.tier],
-        ['威胁', row?.threatLabel || row?.threat],
-        ['活跃度', row?.activityLabel || row?.activity]
+        ['稀有度', entry.rarityLabel],
+        ['生态契合', Number.isFinite(row?.fit) ? `${row.fit}%` : ''],
+        ['当前出没', row && (row.weight > 0 ? '可参与抽样' : '本区静默')]
       ];
       const rows = fields.filter(([, value]) => value != null && value !== '').map(([label, value]) =>
         `<div><span class="aw-mj-chip">${label}</span><span>${escTf(value)}</span></div>`);

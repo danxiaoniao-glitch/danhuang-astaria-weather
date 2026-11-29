@@ -26,17 +26,16 @@ function computeCreaturePool(entries, snapshot, { enabled, msgId, history, unloc
     const isRecent = recent.has(codexId);
     const basePoolMode = blacklistSet.has(codexId) ? 'down' : boosted.has(codexId) ? 'up' : 'normal';
     const poolMode = isMuted ? 'mute' : basePoolMode;
-    const labels = [...assessment.labels];
-    if (!enabled) labels.push('生物 Demo 已关闭');
-    else if (entry.disabled) labels.push('原世界书已停用');
-    else if (isMuted) labels.push('暂退');
-    else if (isRecent) labels.push('近期抽中 · 避让');
+    const poolBlock = !enabled ? '生物 Demo 已关闭'
+      : !snapshot ? '环境待演算'
+        : entry.disabled ? '原世界书已停用'
+          : isMuted ? '已暂退随机池' : '';
     const policyMultiplier = getCandidateWeight(codexId, boosted, blacklistSet);
     const historyMultiplier = isRecent ? CREATURE_RECENT_WEIGHT : 1;
-    const poolMultiplier = enabled && snapshot && !entry.disabled && !isMuted ? policyMultiplier * historyMultiplier : 0;
+    const poolMultiplier = poolBlock ? 0 : policyMultiplier * historyMultiplier;
     const weight = assessment.weight * poolMultiplier;
     total += weight;
-    return { ...assessment, entry, weight, labels, poolMode, basePoolMode, poolMultiplier, policyMultiplier, historyMultiplier };
+    return { ...assessment, entry, weight, poolBlock, poolMode, basePoolMode, poolMultiplier, policyMultiplier, historyMultiplier };
   });
   const allDownweighted = total > 0 && rows.every(row => !row.weight || row.poolMode === 'down');
   const chance = allDownweighted ? BLACKLIST_WEIGHT : CREATURE_ROLL_CHANCE;

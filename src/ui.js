@@ -8,7 +8,6 @@ const { evaluateEntryRadar, computeRegionSubRegions, buildRegionSchedule, resolv
 const { REGIONS, REGION_BY_ID } = require('./regions');
 const { parseWorldTime } = require('./calendar');
 const { openImageLightbox } = require('./textFloat');
-const { describeCreatureRadar } = require('./creatures');
 const {
   DEV_TIER_META, COVENANT_CLAUSES, AUTHOR_DEDICATION, COVENANT_AUTHOR_TIP,
   createDefaultDevForm, buildLoreEntryContent, buildTavernWorldbookEntry,
@@ -1433,6 +1432,7 @@ function createMapUiController(host, options) {
       @media (max-width: 540px) { .aw-radar-grid { grid-template-columns: 1fr; } }
       [data-aw-creature-radar-panel] { container-type: inline-size; }
       [data-aw-creature-radar-panel] .aw-radar-formula { white-space: nowrap; overflow-x: auto; }
+      [data-aw-creature-radar-panel] .aw-radar-ax { grid-template-columns: 44px minmax(0, 1fr) auto; }
       [data-aw-creature-radar-panel] .aw-radar-ax > span,
       [data-aw-creature-radar-panel] .aw-lore-chip { white-space: nowrap; }
       @container (max-width: 268px) {
@@ -4640,7 +4640,7 @@ function createMapUiController(host, options) {
             <polygon points="${points(axes.map(axis => axis.reference))}" fill="none" stroke="#2f6f4e" stroke-dasharray="3,2" stroke-width="1.2"/>
             <polygon points="${points(axes.map(axis => axis.current))}" fill="var(--theme-primary-bg, #8b3a2b)" fill-opacity="0.22" stroke="var(--theme-primary-bg, #8b3a2b)" stroke-width="1.6"/>
             ${dots}${captions}
-          </svg><span class="aw-note-muted" style="font-size:9.5px;white-space:nowrap">实线=当前 · 虚线=基准中值</span>
+          </svg><span class="aw-note-muted" style="font-size:9.5px;white-space:nowrap">实线=当前 · 虚线=目标中值</span>
         </div>
         <div style="display:flex;flex-direction:column;gap:5px"><div>${lights}</div>${rows}</div>
       </div>
@@ -4653,33 +4653,28 @@ function createMapUiController(host, options) {
 
   function formatCreatureRadar(row, open) {
     if (!row) return '';
-    const { tips, fit } = describeCreatureRadar(row);
-    const { regionName, weather } = row.environment;
+    const { tips, fit, gates } = row;
+    const { regionName } = row.environment;
     const summary = `<button type="button" class="aw-radar-toggle" data-aw-creature-radar-toggle="1" aria-expanded="${open}">
       <span><b>◎ 生物雷达</b> · ${esc(regionName)} · ${esc(creatureProbabilityLabel(row))} · 生态契合 ${fit}%</span>
       <span class="aw-note-muted">${open ? '收起雷达 ▾' : '展开三维演算 ▸'}</span>
     </button>`;
     if (!open) return summary;
-    const climate = Object.values(row.activityAxes);
-    const active = row.activity >= 50;
-    const gates = [
-      { label: '栖息地', ok: row.geography > 0 },
-      { label: '气候契合', ok: climate.reduce((sum, score) => sum + score, 0) / climate.length >= 45 },
-      { label: '生态活跃', ok: active },
-      { label: '生态门控', ok: row.poolMultiplier > 0 }
-    ];
-    const axes = [
-      { label: '活跃度', current: row.activity, reference: 75, ok: active, status: `${row.labels[1]} ${active ? '✓' : '△'}` },
-      { label: '稀缺度', current: row.rarity, reference: row.rarity, ok: true, status: row.labels[3] },
-      { label: '威胁度', current: row.threat, reference: row.threat, ok: true, status: row.labels[2] }
-    ];
+    const labels = { safety: '环境安全', intensity: '气候烈度', mana: '魔力浓度' };
+    const axes = ['safety', 'intensity', 'mana'].map(key => {
+      const { current, min, max, ok } = row.axes[key];
+      return { label: labels[key], current, reference: (min + max) / 2, ok, status: `${min}–${max} ${ok ? '✓' : '△'}` };
+    });
     const weightText = value => Number(value.toPrecision(4));
     const probability = row.probability * 100;
     const probPct = probability > 0 && probability < 0.01 ? '<0.01' : Number(probability.toFixed(2));
-    const environment = `${regionName} · ${weather || '天象待演算'}`;
+    const current = row.axes;
+    const environment = `${regionName} · 安全${current.safety.current}/魔力${current.mana.current}/烈度${current.intensity.current}`;
+    const blockedGates = gates.filter(gate => !gate.ok).map(gate => gate.label);
+    const reason = row.poolBlock || (blockedGates.length ? `${blockedGates.join('、')}未放行` : '当前环境安宁 · 本区静默');
     const formula = row.weight > 0 && row.totalWeight > 0
-      ? `P = ${probPct}%（实时环境：${environment} · 占权重 ${weightText(row.weight)}/${weightText(row.totalWeight)}）`
-      : `P = 0%（实时环境：${environment} · 需开启生物开关或满足生态条件）`;
+      ? `P = ${probPct}%（${environment} · 权重 ${weightText(row.weight)}/${weightText(row.totalWeight)}）`
+      : `P = 0%（${environment} · ${reason}）`;
     return summary + renderCreatureRadarPanel({ axes, gates, tips, formula });
   }
 
@@ -4769,7 +4764,7 @@ function createMapUiController(host, options) {
       const controls = weights || muteToggle
         ? `<span class="aw-weight-seg" data-aw-weight-ctrl="1" aria-label="生物随机池">${weights}${weights && muteToggle ? '<span class="aw-seg-div"></span>' : ''}${muteToggle}</span>` : '';
       const concealed = hidden(selected);
-      const regionHints = [...new Set([...selected.geography.regionIds, ...selected.geography.softRegionIds])]
+      const regionHints = selected.geography.regionIds
         .slice(0, 3).map(id => REGION_BY_ID[id]?.name).filter(Boolean);
       const exploration = `<div class="aw-lore-sec" data-aw-creature-clue="1">
         <div class="aw-lore-lbl">出没线索</div>
@@ -4777,7 +4772,7 @@ function createMapUiController(host, options) {
         <div class="aw-note-muted">沿雷达建议探索，遇见并收录后即可查看完整档案。也可在标题栏切换全览。</div>
       </div>`;
       detailHtml = `<div class="aw-card-title">${concealed ? `??? · 未知${esc(selected.category)}生物` : esc(selected.name)}</div>
-        <div class="aw-chip-row"><span class="aw-tag-pill">${esc(selected.category)}</span><span class="aw-tag-pill">${esc(tierLabel(selected))}</span><span class="aw-tag-pill">${statusLabel(selected)}</span>${controls}</div>
+        <div class="aw-chip-row"><span class="aw-tag-pill">${esc(selected.category)}</span><span class="aw-tag-pill">${esc(tierLabel(selected))}</span><span class="aw-tag-pill">${statusLabel(selected)}</span>${selected.rarityLabel ? `<span class="aw-tag-pill" data-aw-creature-rarity="1">${esc(selected.rarityLabel)}</span>` : ''}${controls}</div>
         ${formatCreatureRadar(row, view.radarOpen)}
         ${concealed ? exploration : formatCreatureSections(selected, UI.codexTheme)}`;
     }

@@ -14,7 +14,7 @@ const { createMemoBookController, MB_FONTS, MB_TEXTURES, MB_RULINGS, MB_STICKER_
 const { createMapUiController, formatCreatureSections } = require('../src/ui');
 const { bootAstariaWeather, scheduleInitialAutoReload, loadCdnConfig, saveCdnConfig, buildJsdelivrUrls, fetchAndRunCdnBundle } = require('../src/main');
 const { build } = require('../build');
-const { parseCreatureEntries, evaluateCreature, describeCreatureRadar } = require('../src/creatures');
+const { parseCreatureEntries, evaluateCreature } = require('../src/creatures');
 const { computeCreaturePool, buildCreaturePrompt } = require('../src/creaturePool');
 const { getCandidateWeight, pickWeighted, resolvePoolPolicy, recentPoolIds } = require('../src/poolKernel');
 const creatureBook = require('../worldbooks/魔物世界书.json');
@@ -1576,7 +1576,7 @@ async function checkTextFloatAndMap(rawPlayer) {
   });
 }
 
-function makeFloatBootFixture({ inline = false, failInitialSync = false, reasoning = false, creatures = false } = {}) {
+function makeFloatBootFixture({ inline = false, failInitialSync = false, reasoning = false, creatures = false, location = '奥古斯提姆帝国-艾瑟嘉德', mutedCreatureIds = [] } = {}) {
   const { tfDoc } = makeTextFloatDocument();
   const chat = tfDoc.createElement('div');
   chat.setAttribute('id', 'chat');
@@ -1648,10 +1648,11 @@ function makeFloatBootFixture({ inline = false, failInitialSync = false, reasoni
   }
   const storage = new Map([['__astaria_weather_auto_reloaded_ver__', '1.5.5']]);
   if (creatures) storage.set('__astaria_creature_enabled__', 'true');
+  if (mutedCreatureIds.length) storage.set('__astaria_creature_muted__', JSON.stringify(mutedCreatureIds));
   const api = {
     getVariables({ type }) {
       return type === 'chat' ? variables : { stat_data: { 世界: {
-        时间: '复兴纪元488年-4月-15日-星期一-14:00', 地点: '奥古斯提姆帝国-艾瑟嘉德'
+        时间: '复兴纪元488年-4月-15日-星期一-14:00', 地点: location
       } } };
     },
     insertOrAssignVariables(patch) { Object.assign(variables, patch); },
@@ -4928,14 +4929,15 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   creatureShell.bodyDiv.querySelector('[data-aw-creature-radar-toggle]').onclick();
   const radarHtml = creatureShell.bodyDiv.innerHTML;
   assert.match(radarHtml, /<svg[\s\S]+如何提高遇见概率/);
-  assert.match(radarHtml, /class="aw-radar-formula">P = [^<]+（实时环境：[^<]+ · 占权重 [^<]+）<\/div>/);
+  assert.match(radarHtml, /class="aw-radar-formula">P = [^<]+（[^<]+ · 安全\d+\/魔力\d+\/烈度\d+ · 权重 [^<]+）<\/div>/);
   assert.deepStrictEqual([...radarHtml.matchAll(/<polygon points="([^"]+)"/g)].map(hit => hit[1].split(' ').length), [3, 3, 3, 3, 3, 3]);
-  assert.deepStrictEqual([...radarHtml.matchAll(/class="aw-radar-ax"><span>([^<]+)/g)].map(hit => hit[1]), ['活跃度', '威胁度', '稀缺度']);
-  assert.deepStrictEqual([...radarHtml.matchAll(/class="aw-lore-chip"[^>]*>[✓✕] ([^<]*)/g)].map(hit => hit[1]), ['栖息地', '气候契合', '生态活跃', '生态门控']);
+  assert.deepStrictEqual([...radarHtml.matchAll(/class="aw-radar-ax"><span>([^<]+)/g)].map(hit => hit[1]), ['环境安全', '魔力浓度', '气候烈度']);
+  assert.deepStrictEqual([...radarHtml.matchAll(/class="aw-lore-chip"[^>]*>[✓✕] ([^<]*)/g)].map(hit => hit[1]), ['地貌大区', '体型空间', '时段休眠', '冷暖生境']);
   creatureShell.headDiv.querySelector('[data-aw-creature-explore]').onclick({ stopPropagation() {} });
   assert.match(creatureShell.headDiv.innerHTML, />全览<\/button>/);
   assert.match(creatureShell.bodyDiv.innerHTML, /霞翼蝶[\s\S]+霞光迷幕/);
-  assert.doesNotMatch(creatureShell.bodyDiv.innerHTML, /data-aw-creature-clue/);
+  assert.doesNotMatch(creatureShell.bodyDiv.innerHTML, /data-aw-creature-clue|稀缺度/);
+  assert.match(creatureShell.bodyDiv.innerHTML, /data-aw-creature-rarity="1">(?:常见|少见|稀有|传说)<\/span>/);
   const originalTheme = ctrlFresh.UI.codexTheme;
   for (const theme of ['journal', 'parchment', 'minimal']) {
     ctrlFresh.UI.codexTheme = theme;
@@ -4947,8 +4949,7 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   const originalRows = creatureState.rows;
   creatureState.rows = computeCreaturePool(creatureEntries, snapTier3, { enabled: false }).rows;
   ctrlFresh.openCodexForTerm('霞翼蝶', 'creature');
-  assert.match(creatureShell.bodyDiv.innerHTML, /class="aw-radar-formula">P = 0%（实时环境：[^<]+ · 需开启生物开关或满足生态条件）<\/div>/);
-  assert.match(creatureShell.bodyDiv.innerHTML, />✕ 生态门控<\/span>/);
+  assert.match(creatureShell.bodyDiv.innerHTML, /class="aw-radar-formula">P = 0%（[^<]+ · 生物 Demo 已关闭）<\/div>/);
   creatureState.rows = originalRows;
   ctrlFresh.openCodexForTerm('星钟归中');
   const cx = ctrlFresh.UI.codexModal;
@@ -5012,30 +5013,115 @@ test('Creature Demo parses all 112 real entries, retaining the disabled source e
   assert.ok(source.every(e => e.content.includes('<%# poem-workshop-meta:')));
 });
 
-test('Creature Demo geography, missing months and four weather axes use soft weights', () => {
-  const entries = parseCreatureEntries(creatureBook).filter(e => !e.disabled);
-  const match = entries.find(e => e.name === '炉心炎灵');
-  assert.ok(match.geography.softRegionIds.includes('kemosh') && !match.geography.regionIds.includes('kemosh'), '灼脊火山带 resolves softly to kemosh');
-  const context = { regionId: 'kemosh', location: { regionId: 'kemosh' }, time: { periodId: 'noon' } };
-  const matched = evaluateCreature(match, context);
-  const unmatched = evaluateCreature(match, { ...context, regionId: '?' });
-  assert.ok(matched.weight > unmatched.weight && unmatched.weight > 0);
-  const axisContext = { regionId: 'storm_desert', periodId: 'noon', axes: { effectiveTemp: 50, effectiveMoist: 50, effectiveMagic: 50 } };
-  for (const [axis, affinity, preferred] of [
-    ['effectiveTemp', p => p.temperature.includes('cold') && !p.temperature.includes('hot'), 5],
-    ['effectiveMoist', p => p.moisture.includes('wet') && !p.moisture.includes('dry'), 95],
-    ['effectiveMagic', p => p.mana, 95]
-  ]) {
-    const entry = entries.find(e => affinity(e.activityProfile));
-    assert.ok(entry, `Real entries include affinity for ${axis}`);
-    assert.ok(evaluateCreature(entry, { ...axisContext, axes: { ...axisContext.axes, [axis]: preferred } }).activity > evaluateCreature(entry, axisContext).activity, axis);
-  }
-  const nocturnal = entries.find(e => e.activityProfile.periods.includes('night') && !e.activityProfile.periods.includes('noon'));
-  assert.ok(nocturnal);
-  assert.ok(evaluateCreature(nocturnal, { ...axisContext, periodId: 'night' }).activity > evaluateCreature(nocturnal, axisContext).activity);
-  const { rows } = computeCreaturePool(entries, { ...context, seed: 'ecology' }, { enabled: true, msgId: 1 });
-  assert.ok(rows.every(row => row.probability > 0), 'Missing numeric months never removes an enabled candidate');
+function ecologyFixture(location, weather = {}) {
+  return computeWorldWeather({
+    seed: 'eco-v4-fixture', worldTime: '复兴纪元488年-4月-15日-星期一-14:00',
+    worldLocation: location, loreCatalog: parseLoreEntries([]), ...weather
+  });
+}
+
+test('Creature geography rejects regions absent from the original habitat even with a matching terrain alias', () => {
+  const entries = parseCreatureEntries(creatureBook);
+  const match = entries.find(e => e.name === '山核巨灵');
+  const result = evaluateCreature(match, ecologyFixture('暴风沙漠'));
+  assert.equal(result.gates[0].ok, false);
+  assert.equal(result.weight, 0);
 });
+
+test('Storm Desert recognizes all 20 Wind-Eroded Wasteland habitats and still enforces local gates', () => {
+  const entries = parseCreatureEntries(creatureBook);
+  const desertEntries = entries.filter(entry => entry.habitat.includes('风蚀荒原'));
+  assert.equal(desertEntries.length, 20);
+  assert.deepStrictEqual(entries.filter(entry => entry.geography.regionIds.includes('storm_desert')), desertEntries);
+  const opts = { enabled: true, msgId: 8 };
+  const day = ecologyFixture('暴风沙漠');
+  const night = ecologyFixture('暴风沙漠', { worldTime: '复兴纪元488年-4月-15日-星期一-22:00' });
+  const daytime = computeCreaturePool(entries, day, opts).rows;
+  const nighttime = computeCreaturePool(entries, night, opts).rows;
+  const leopard = daytime.find(row => row.entry.name === '炽爪沙豹');
+  assert.equal(leopard.gates[0].ok, true);
+  assert.equal(leopard.gates[2].ok, false);
+  assert.equal(leopard.probability, 0);
+  for (const name of ['炽爪沙豹', '沙颚地龙', '雷暴元素', '暴翼角飞龙']) {
+    assert.ok(nighttime.find(row => row.entry.name === name).probability > 0, name);
+  }
+});
+
+test('Ecology city size gate rejects large and colossal plus preserves normal tiny and medium encounters', () => {
+  const entries = parseCreatureEntries(creatureBook);
+  const city = ecologyFixture('奥古斯提姆帝国-艾瑟嘉德');
+  const { rows } = computeCreaturePool(entries, city, { enabled: true, msgId: 8 });
+  const giant = rows.find(r => r.entry.name === '山核巨灵');
+  assert.equal(giant.entry.sizeClass, 'colossal');
+  assert.equal(giant.gates[1].ok, false);
+  assert.equal(giant.probability, 0);
+  for (const sizeClass of ['tiny', 'medium']) {
+    assert.ok(rows.some(r => r.entry.sizeClass === sizeClass && r.probability > 0), sizeClass);
+  }
+  assert.ok(rows.filter(r => ['large', 'colossal'].includes(r.entry.sizeClass)).every(r => !r.gates[1].ok && r.probability === 0));
+});
+
+test('Ecology ranks eligible creatures in the capital, northern coast, black marsh and volcano', () => {
+  const entries = parseCreatureEntries(creatureBook);
+  const loreCatalog = parseLoreEntries(require('../worldbooks/[DLC][拓展][世界天象拓展].json').entries);
+  for (const [site, month, hour, leader, eligible] of [
+    ['奥古斯提姆帝国-艾瑟嘉德', 4, '14:00', '余烬跳火', 30],
+    ['诺斯加德-风切半岛', 1, '22:00', '滚砾地灵', 34],
+    ['悲鸣沼泽-黑沼镇', 4, '22:00', '锈甲骷髅', 21],
+    ['克摩什大陆-绝望之巢-火山', 7, '14:00', '眠穴土龙', 35]
+  ]) {
+    const snapshot = ecologyFixture(site, { loreCatalog, worldTime: `复兴纪元488年-${month}月-15日-星期一-${hour}` });
+    const { rows } = computeCreaturePool(entries, snapshot, { enabled: true, msgId: 8 });
+    const candidates = rows.filter(row => row.weight > 0).sort((a, b) => b.weight - a.weight);
+    assert.equal(candidates.length, eligible, site);
+    assert.equal(candidates[0].entry.name, leader, site);
+    assert.ok(candidates.every(row => row.entry.geography.regionIds.includes(snapshot.location.regionId) && row.gates.every(gate => gate.ok)), site);
+    assert.ok(Math.abs(candidates.reduce((sum, row) => sum + row.probability, 0) - 0.34) < 1e-12, site);
+    if (snapshot.location.regionId === 'kemosh') {
+      assert.equal(rows.find(row => row.entry.name === '毒藻海龙').gates[3].ok, false);
+    }
+  }
+});
+
+test('Explicit schedules and extreme habitats can stop otherwise regional candidates', () => {
+  const entries = parseCreatureEntries(creatureBook);
+  const owl = entries.find(entry => entry.name === '雾羽圆鸮');
+  const owlSite = { regionId: owl.geography.regionIds[0] };
+  assert.equal(evaluateCreature(owl, { ...owlSite, periodId: 'noon' }).gates[2].ok, false);
+  assert.equal(evaluateCreature(owl, { ...owlSite, periodId: 'night' }).gates[2].ok, true);
+  const penguin = entries.find(entry => entry.name === '霜鳍企鹅');
+  const penguinSite = { regionId: penguin.geography.regionIds[0] };
+  assert.equal(evaluateCreature(penguin, { ...penguinSite, axes: { effectiveTemp: 90, effectiveMoist: 14 } }).gates[3].ok, false);
+  const fire = entries.find(entry => entry.name === '熔岩地龙');
+  const fireSite = { regionId: fire.geography.regionIds[0] };
+  assert.equal(evaluateCreature(fire, { ...fireSite, axes: { effectiveTemp: 9 } }).gates[3].ok, false);
+  assert.equal(evaluateCreature(fire, { ...fireSite, axes: { effectiveTemp: 65 } }).gates[3].ok, true);
+});
+
+test('Empty ecology pool stays silent through weighted rolls and prompt token accounting', () => {
+  const entries = parseCreatureEntries(creatureBook).filter(entry => !entry.disabled && !entry.habitat.includes('风蚀荒原'));
+  assert.ok(entries.length > 0);
+  const desert = ecologyFixture('暴风沙漠');
+  for (let msgId = 0; msgId < 16; msgId++) {
+    const { rows, selected } = computeCreaturePool(entries, desert, { enabled: true, msgId, poolModes: { 'creature:山核巨灵': 'up' } });
+    assert.equal(selected, null);
+    assert.ok(rows.every(r => r.weight === 0 && r.probability === 0 && r.totalWeight === 0));
+    const creatureText = buildCreaturePrompt(selected, parseBracketPair('『』'));
+    assert.equal(creatureText, '');
+    assert.equal(getRealismTokenStats(desert, { creatureText }).creatureTokens, 0);
+  }
+});
+
+test('Muting all eligible Storm Desert creatures writes an empty tail slot alongside the weather prompt', () => withFloatBoot({
+  creatures: true,
+  location: '暴风沙漠',
+  mutedCreatureIds: parseCreatureEntries(creatureBook).filter(entry => entry.habitat.includes('风蚀荒原')).map(entry => entry.codexId)
+}, ({ variables, state }) => {
+  assert.ok(state.creature.rows.some(row => row.gates.every(gate => gate.ok) && row.poolMode === 'mute'));
+  assert.equal(variables.astaria_creature_inject.text, '');
+  assert.match(variables.astaria_weather_inject.text, /<weather_current>/);
+  assert.ok(state.creature.rows.length === 112 && state.creature.rows.every(row => row.probability === 0));
+}));
 
 test('Shared pool resolves policy, rolls weighted entries, and avoids only past-floor history', () => {
   const modes = resolvePoolPolicy({ mode: 'downweight', muted: ['m'], downweighted: ['d'], unlocked: ['d', 'old', 'm', 'pinned'], pinned: new Set(['pinned']) });
@@ -5044,9 +5130,10 @@ test('Shared pool resolves policy, rolls weighted entries, and avoids only past-
   assert.strictEqual(getCandidateWeight('pinned', new Set(['pinned']), modes.blacklistSet), 4);
   assert.strictEqual(pickWeighted([{ name: 'd' }, { name: 'pinned' }], 0.25, new Set(['pinned']), modes.blacklistSet).name, 'pinned');
   assert.deepStrictEqual([...recentPoolIds([0, 1, 2, 3, 4, 5].map(msgId => ({ msgId, sample: [String(msgId)] })), 4, 'sample')], ['3', '2', '1']);
-  const entries = parseCreatureEntries(creatureBook).filter(e => !e.disabled).slice(0, 4);
+  const snapshot = ecologyFixture('奥古斯提姆帝国-艾瑟嘉德');
+  const entries = parseCreatureEntries(creatureBook).filter(entry => evaluateCreature(entry, snapshot).weight > 0).slice(0, 4);
+  assert.equal(entries.length, 4);
   const [up, down, mute, last] = entries.map(e => e.codexId);
-  const snapshot = { seed: 'pool-test', location: { regionId: 'storm_desert' }, time: { totalSlots: 3 } };
   const opts = { enabled: true, msgId: 10, unlocked: { [down]: {} }, poolModes: { [up]: 'up', [mute]: 'down' }, mutedIds: [mute] };
   const baseline = computeCreaturePool(entries, snapshot, opts);
   const recent = computeCreaturePool(entries, snapshot, { ...opts, history: [{ msgId: 9, creaturePicked: [last] }, { msgId: 10, creaturePicked: [up] }] });
@@ -5091,21 +5178,20 @@ test('Creature dossier families come from 生物分类 for all 112 entries', () 
   assert.deepStrictEqual(counts, { 自然: 53, 元素: 20, 亚龙: 10, 不死: 10, 异种: 8, 传说级: 10, 事件总纲: 1 });
 });
 
-test('Creature radar describes five live axes, direct pool factors, and actionable preferences', () => {
+test('Creature radar uses three live environment axes and the static rarity weight', () => {
   const entries = parseCreatureEntries(creatureBook);
   const entry = entries.find(e => e.name === '霞翼蝶');
   assert.strictEqual(entry.category, '自然');
   const context = { regionId: 'elven_court', periodId: 'dusk', axes: { effectiveTemp: 70, effectiveMoist: 80, effectiveMagic: 60 } };
   const opts = { enabled: true, msgId: 5, history: [{ msgId: 4, creaturePicked: [entry.codexId] }], poolModes: { [entry.codexId]: 'up' } };
   const row = computeCreaturePool(entries, context, opts).rows.find(r => r.entry === entry);
-  const radar = describeCreatureRadar(row);
-  assert.deepStrictEqual(radar.axes.map(a => a.label), ['温度', '水汽', '魔力', '昼夜', '地貌']);
-  assert.deepStrictEqual(radar.axes.map(a => a.current).slice(0, 4), ['70/100', '80/100', '60/100', '黄昏']);
-  assert.match(radar.tips.join(' '), /精灵王庭.*清晨或黄昏/);
-  assert.ok(radar.axes.every(a => a.fit >= 0 && a.fit <= 100));
+  assert.deepStrictEqual(Object.keys(row.axes).sort(), ['intensity', 'mana', 'safety']);
+  assert.equal(row.axes.mana.current, 60);
+  assert.match(row.tips.join(' '), /清晨或黄昏/);
+  assert.ok(Object.values(row.axes).every(a => a.current >= 0 && a.current <= 100 && a.min < a.max));
   assert.strictEqual(row.gate, 0.34);
   assert.strictEqual(row.poolMultiplier, 4 * 0.15);
-  const weight = Object.values(row.factors).reduce((a, b) => a * b, 1) * row.poolMultiplier;
+  const weight = evaluateCreature(entry, context).weight * row.poolMultiplier;
   assert.strictEqual(row.probability, row.gate * weight / row.totalWeight);
 });
 
