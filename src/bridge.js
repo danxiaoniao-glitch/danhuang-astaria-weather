@@ -172,6 +172,16 @@ function buildPromptText(snapshot, extraOpts) {
     lines.push(`大区灾厄: ${reg.special.name}（${reg.special.stage}）`);
   }
 
+  const globalList = Array.isArray(snapshot.globalPhenomena) ? snapshot.globalPhenomena : [];
+  if (globalList.length) {
+    lines.push(`全大陆共鸣天象: ${globalList.map(g => `${g.name}${g.summary ? `（${g.summary}）` : ''}`).join('；')}`);
+    globalList.forEach(g => {
+      if (g && g.entry && g.entry.content && !triggeredEntries.some(e => e.name === g.name)) {
+        triggeredEntries.push(g.entry);
+      }
+    });
+  }
+
   if (snapshot.localSurprise && !loc.sanctuary && (!reg.special || reg.special.name !== snapshot.localSurprise.name)) {
     lines.push(`局部偶遇天象: ${snapshot.localSurprise.name}（${snapshot.localSurprise.summary}）`);
     if (snapshot.localSurprise.entry && snapshot.localSurprise.entry.content && !triggeredEntries.some(e => e.name === snapshot.localSurprise.name)) {
@@ -184,8 +194,8 @@ function buildPromptText(snapshot, extraOpts) {
   if (cel.eternalNight) astroNotes.push('阿斯塔利亚的永夜笼罩中');
   else if (cel.arcticWhiteNight) astroNotes.push('极北白夜浅暮（星穹与极光隐没）');
   else {
-    if (cel.blueMoon.manaTide) astroNotes.push('青月满月·全大陆魔力涨潮');
-    if (cel.blueMoon.manaEbb) astroNotes.push('青月新月·全大陆魔力落潮');
+    if (cel.blueMoon.manaTide && !globalList.some(g => g.name === '魔力涨潮')) astroNotes.push('青月满月·全大陆魔力涨潮');
+    if (cel.blueMoon.manaEbb && !globalList.some(g => g.name === '魔力落潮')) astroNotes.push('青月新月·全大陆魔力落潮');
     if (cel.meteorStatus) astroNotes.push(cel.meteorStatus);
     if (cel.cometPeak || cel.cometDaylight) astroNotes.push(`天帷大彗:${cel.cometStatus}（暗金/琥珀/银蓝三色彗尾）`);
     if (cel.silverMoon.bowAndWingsWindow && t.periodId === 'night') astroNotes.push('银月弓与翼观测窗口');
@@ -203,7 +213,7 @@ function buildPromptText(snapshot, extraOpts) {
     ? Object.values(snapshot.regions || {})
       .filter(r => r && r.id !== reg.id)
       .map(r => {
-        const sp = r.special && r.special.kind !== 'mana'
+        const sp = r.special && r.special.kind !== 'mana' && !r.special.isGlobalBanner
           ? `(${r.special.name}${r.special.kind === 'disaster' ? '·灾厄' : ''})`
           : '';
         return `${r.shortName}:${r.base.label}${sp}`;
@@ -633,6 +643,8 @@ function extractStorySnippetForMemo(aiTexts, phenomName) {
 const FAV_MEMES_KEY = '__astaria_weather_fav_memes__';
 const MEMO_VAULT_KEY = '__astaria_weather_memo_vault__';
 const BLACKLIST_KEY = '__astaria_weather_blacklist__';
+const MUTED_POOL_KEY = '__astaria_weather_muted_pool__';
+const POOL_POLICY_KEY = '__astaria_weather_pool_policy__';
 
 function getBridgeLocalStorage(host) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
@@ -679,6 +691,78 @@ function toggleBlacklist(host, name) {
 
 function clearBlacklist(host) {
   return saveBlacklist(host, []);
+}
+
+function loadMutedPool(host) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const st = getBridgeLocalStorage(h);
+  try {
+    const raw = st ? st.getItem(MUTED_POOL_KEY) : null;
+    if (raw) {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr)) return Array.from(new Set(arr.map(x => String(x || '').trim()).filter(Boolean)));
+    }
+  } catch (e) { /* ignore */ }
+  return Array.isArray(h.__awMutedPoolMem) ? h.__awMutedPoolMem.slice() : [];
+}
+
+function saveMutedPool(host, list) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const clean = Array.from(new Set((Array.isArray(list) ? list : []).map(x => String(x || '').trim()).filter(Boolean))).slice(0, 200);
+  h.__awMutedPoolMem = clean;
+  const st = getBridgeLocalStorage(h);
+  if (st) {
+    try { st.setItem(MUTED_POOL_KEY, JSON.stringify(clean)); } catch (e) { /* ignore */ }
+  }
+  return clean;
+}
+
+function toggleMutedPool(host, name) {
+  const cleanName = String(name || '').trim();
+  const cur = loadMutedPool(host);
+  if (!cleanName) return { items: cur, muted: false };
+  const exists = cur.includes(cleanName);
+  const next = exists ? cur.filter(x => x !== cleanName) : cur.concat(cleanName);
+  return { items: saveMutedPool(host, next), muted: !exists };
+}
+
+function clearMutedPool(host) {
+  return saveMutedPool(host, []);
+}
+
+function loadPoolPolicy(host) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const st = getBridgeLocalStorage(h);
+  const def = { unlockedMode: 'normal', hideSeenOnMap: false };
+  try {
+    const raw = st ? st.getItem(POOL_POLICY_KEY) : null;
+    if (raw) {
+      const o = JSON.parse(raw);
+      if (o && typeof o === 'object') {
+        return {
+          unlockedMode: (o.unlockedMode === 'downweight' || o.unlockedMode === 'mute') ? o.unlockedMode : 'normal',
+          hideSeenOnMap: Boolean(o.hideSeenOnMap)
+        };
+      }
+    }
+  } catch (e) { /* ignore */ }
+  return (h.__awPoolPolicyMem && typeof h.__awPoolPolicyMem === 'object') ? Object.assign({}, def, h.__awPoolPolicyMem) : def;
+}
+
+function savePoolPolicy(host, patch) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const cur = loadPoolPolicy(h);
+  const src = patch && typeof patch === 'object' ? patch : {};
+  const next = {
+    unlockedMode: (src.unlockedMode === 'downweight' || src.unlockedMode === 'mute' || src.unlockedMode === 'normal') ? src.unlockedMode : cur.unlockedMode,
+    hideSeenOnMap: typeof src.hideSeenOnMap === 'boolean' ? src.hideSeenOnMap : cur.hideSeenOnMap
+  };
+  h.__awPoolPolicyMem = next;
+  const st = getBridgeLocalStorage(h);
+  if (st) {
+    try { st.setItem(POOL_POLICY_KEY, JSON.stringify(next)); } catch (e) { /* ignore */ }
+  }
+  return next;
 }
 
 function loadFavoriteMemes(host) {
@@ -1153,16 +1237,19 @@ function loadMemoBook(host, codexOpt) {
     }
   } catch (e) { /* ignore */ }
 
-  // Normalize entry flags
+  // Purge any entry already marked torn BEFORE normalizing or repairing order (prevents deep-merge resurrection!)
   Object.keys(entries).forEach(n => {
     const ent = entries[n];
-    if (ent && typeof ent === 'object') {
-      ent.pinned = Boolean(ent.pinned);
-      ent.groupId = ent.groupId ? String(ent.groupId) : '';
-      ent.originTitle = ent.originTitle ? String(ent.originTitle) : '';
-      ent.baseName = ent.baseName ? String(ent.baseName) : '';
+    if (torn[n] || !ent || typeof ent !== 'object' || ent._torn === true) {
+      delete entries[n];
+      return;
     }
+    ent.pinned = Boolean(ent.pinned);
+    ent.groupId = ent.groupId ? String(ent.groupId) : '';
+    ent.originTitle = ent.originTitle ? String(ent.originTitle) : '';
+    ent.baseName = ent.baseName ? String(ent.baseName) : '';
   });
+  order = order.filter(n => n && entries[n] && !torn[n]);
 
   // Ensure previously unlocked Codex entries appear as writable pages ONLY when auto-collect is active (not manualMode)
   if (!manualMode) {
@@ -1467,15 +1554,24 @@ function recordCodexFromSnapshot(host, snapshot, extra) {
   const curBase = snapshot.currentRegion && snapshot.currentRegion.base;
   const loreCat = extra && extra.loreCatalog;
   const blkSet = new Set(Array.isArray(extra && extra.blacklistNames) ? extra.blacklistNames.map(String) : loadBlacklist(h));
+  const muteSet = new Set(Array.isArray(extra && extra.mutedNames) ? extra.mutedNames.map(String) : loadMutedPool(h));
+  const isSuppressed = n => blkSet.has(n) || muteSet.has(n);
   const hasEnabled = n => !loreCat || !loreCat.byName || (loreCat.byName[n] && !loreCat.byName[n].disabled);
   if (cel && !cel.eternalNight) {
     const isClear = curBase && curBase.kind === 'clear';
     const isDark = (t && t.periodId === 'night') || cel.eternalNight;
-    if (isClear && (cel.cometPeak || cel.cometDaylight) && hasEnabled('天帷大彗') && !blkSet.has('天帷大彗')) recordHit('天帷大彗', where);
-    if (isClear && isDark && cel.meteorPeak && hasEnabled('流星雨') && !blkSet.has('流星雨')) recordHit('流星雨', where);
-    if (isClear && cel.skyClockWindow && hasEnabled('星钟归中') && !blkSet.has('星钟归中')) recordHit('星钟归中', where);
-    if (cel.blueMoon && cel.blueMoon.manaTide && hasEnabled('魔力涨潮') && !blkSet.has('魔力涨潮')) recordHit('魔力涨潮', where);
-    if (cel.blueMoon && cel.blueMoon.manaEbb && hasEnabled('魔力落潮') && !blkSet.has('魔力落潮')) recordHit('魔力落潮', where);
+    if (isClear && (cel.cometPeak || cel.cometDaylight) && hasEnabled('天帷大彗') && !isSuppressed('天帷大彗')) recordHit('天帷大彗', where);
+    if (isClear && isDark && cel.meteorPeak && hasEnabled('流星雨') && !isSuppressed('流星雨')) recordHit('流星雨', where);
+    if (isClear && cel.skyClockWindow && hasEnabled('星钟归中') && !isSuppressed('星钟归中')) recordHit('星钟归中', where);
+    if (cel.blueMoon && cel.blueMoon.manaTide && hasEnabled('魔力涨潮') && !isSuppressed('魔力涨潮')) recordHit('魔力涨潮', where);
+    if (cel.blueMoon && cel.blueMoon.manaEbb && hasEnabled('魔力落潮') && !isSuppressed('魔力落潮')) recordHit('魔力落潮', where);
+  }
+  if (Array.isArray(snapshot.globalPhenomena)) {
+    snapshot.globalPhenomena.forEach(gp => {
+      if (gp && gp.name && hasEnabled(gp.name) && !isSuppressed(gp.name)) {
+        recordHit(gp.name, '阿斯塔利亚全境');
+      }
+    });
   }
 
   // Also record any enabled lorebook phenomena explicitly enclosed in the configured brackets inside the AI story body
@@ -1666,20 +1762,21 @@ function loadChasePins(host) {
 function toggleChasePin(host, name, regionId, currentMsgId) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
   const cleanName = String(name || '').trim();
-  const cleanReg = String(regionId || '').trim();
-  if (!cleanName || !cleanReg) return { items: [], pinned: false };
+  const cleanReg = String(regionId || '__all__').trim() || '__all__';
+  if (!cleanName) return { items: [], pinned: false };
 
   const cur = loadChasePins(h);
-  const idx = cur.items.findIndex(it => it.name === cleanName && it.regionId === cleanReg);
+  const idx = cur.items.findIndex(it => it.name === cleanName && (it.regionId === cleanReg || cleanReg === '__all__' || it.regionId === '__all__'));
   let pinned = false;
   let nextItems;
   if (idx >= 0) {
-    nextItems = cur.items.filter((_, i) => i !== idx);
+    nextItems = cur.items.filter(it => !(it.name === cleanName && (cleanReg === '__all__' || it.regionId === cleanReg || it.regionId === '__all__')));
     pinned = false;
   } else {
     const curId = currentMsgId != null && isFinite(Number(currentMsgId)) ? Number(currentMsgId) : 0;
+    const baseItems = cleanReg === '__all__' ? cur.items.filter(it => it.name !== cleanName) : cur.items;
     const nextEntry = { name: cleanName, regionId: cleanReg, activeFromMsgId: curId + 1 };
-    nextItems = cur.items.slice(-5).concat(nextEntry);
+    nextItems = baseItems.slice(-7).concat(nextEntry);
     pinned = true;
   }
   const next = { items: nextItems };
@@ -1799,6 +1896,12 @@ module.exports = {
   saveBlacklist,
   toggleBlacklist,
   clearBlacklist,
+  loadMutedPool,
+  saveMutedPool,
+  toggleMutedPool,
+  clearMutedPool,
+  loadPoolPolicy,
+  savePoolPolicy,
   loadRealismMode,
   saveRealismMode,
   loadWeatherBracket,

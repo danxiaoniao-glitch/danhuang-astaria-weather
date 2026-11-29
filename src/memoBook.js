@@ -1532,10 +1532,10 @@ function createMemoBookController(host, options) {
           <input type="text" class="aw-mb-custom-emoji" data-aw-mb-customemoji="1" placeholder="写短句/颜文字，或 Ctrl+V 临时贴图/贴图网址…">
           <span style="display:inline-flex;align-items:center;gap:4px">${colorDots}</span>
           <button type="button" class="aw-mb-chip aw-mb-chip--on" data-aw-mb-act="add-custom-emoji">＋ 贴上</button>
-          <button type="button" class="aw-mb-chip" data-aw-mb-act="pick-temp-img" title="上传 PNG/JPG/WebP 等图片仅作为一次性临时贴图贴到当前页（不加入常用库）">上传临时贴图</button>
-          <button type="button" class="aw-mb-chip" data-aw-mb-act="pick-stk-img" title="上传图片并永久加入「常用表情」库，跨存档全局可用">上传常用表情</button>
+          <button type="button" class="aw-mb-chip" data-aw-mb-act="pick-temp-img" title="从手机相册或电脑选取图片作为一次性临时贴图贴到当前页（不加入常用库）">📷 相册/上传临时贴图</button>
+          <button type="button" class="aw-mb-chip" data-aw-mb-act="pick-stk-img" title="从手机相册或电脑选取图片并永久加入「常用表情」库，跨存档全局可用">🖼 相册/上传常用表情</button>
         </div>
-        <div style="font-size:10px;opacity:0.74;line-height:1.4">提示：点选表情、上传临时贴图或常用表情都会自动贴在空白书页区；按住贴纸或拖曳入页时工具栏会半透明让路，松手立即恢复。</div>`;
+        <div style="font-size:10px;opacity:0.74;line-height:1.4">提示：手机端可直接在弹出面板点选「图库/相册」选图；点选或上传后自动贴在空白书页区，按住贴纸或拖曳入页时工具栏会半透明让路。</div>`;
     }
 
     return `<div class="aw-mb-float-panel" data-aw-mb-panel="1">
@@ -3188,25 +3188,39 @@ function createMemoBookController(host, options) {
         }
       };
     }
+    const openImageAlbumPicker = (onFile) => {
+      const inp = doc.createElement('input');
+      inp.type = 'file';
+      inp.accept = 'image/*';
+      // Keep offscreen (not display:none) & stay alive long enough for mobile photo gallery selection
+      inp.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0;pointer-events:none;';
+      let cleaned = false;
+      const cleanup = () => {
+        if (cleaned) return;
+        cleaned = true;
+        try { if (inp.remove) inp.remove(); } catch (e) { /* ignore */ }
+      };
+      inp.onchange = () => {
+        const file = inp.files && inp.files[0];
+        cleanup();
+        if (file && typeof onFile === 'function') onFile(file);
+      };
+      inp.oncancel = cleanup;
+      (doc.body || doc.documentElement).appendChild(inp);
+      if (typeof inp.click === 'function') inp.click();
+      setTimeout(cleanup, 120000);
+    };
+
     const pickCbgBtn = modal.querySelector('[data-aw-mb-act="pick-cbg-file"]');
     if (pickCbgBtn) {
       pickCbgBtn.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
-        const inp = doc.createElement('input');
-        inp.type = 'file';
-        inp.accept = 'image/*';
-        inp.style.display = 'none';
-        inp.onchange = () => {
-          const file = inp.files && inp.files[0];
-          if (!file) return;
+        openImageAlbumPicker(file => {
           compressImageFileToDataUrl(doc, file, dataUrl => {
             if (!dataUrl) return;
             updateScopedStyle({ customBgSrc: dataUrl });
           }, 960);
-        };
-        (doc.body || doc.documentElement).appendChild(inp);
-        if (typeof inp.click === 'function') inp.click();
-        setTimeout(() => { try { if (inp.remove) inp.remove(); } catch (e) { /* ignore */ } }, 1200);
+        });
       };
     }
     modal.querySelectorAll('[data-aw-mb-bgmode]').forEach(b => {
@@ -3278,13 +3292,7 @@ function createMemoBookController(host, options) {
       if (!btn) return;
       btn.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
-        const inp = doc.createElement('input');
-        inp.type = 'file';
-        inp.accept = 'image/*';
-        inp.style.display = 'none';
-        inp.onchange = () => {
-          const file = inp.files && inp.files[0];
-          if (!file) return;
+        openImageAlbumPicker(file => {
           compressImageFileToDataUrl(doc, file, dataUrl => {
             if (!dataUrl) return;
             const lbl = file.name ? file.name.replace(/\.[^.]+$/, '').slice(0, 18) : (saveToFav ? '常用表情' : '临时贴图');
@@ -3300,10 +3308,7 @@ function createMemoBookController(host, options) {
             }
             placeStickerObj(buildStickerObject('', { src: dataUrl, label: lbl, target: targetKey, xPct: pos.xPct, yPct: pos.yPct }));
           });
-        };
-        (doc.body || doc.documentElement).appendChild(inp);
-        if (typeof inp.click === 'function') inp.click();
-        setTimeout(() => { try { if (inp.remove) inp.remove(); } catch (e) { /* ignore */ } }, 1200);
+        });
       };
     };
     wireUploadStickerBtn('[data-aw-mb-act="pick-temp-img"]', false);
@@ -3587,6 +3592,13 @@ function createMemoBookController(host, options) {
         const nm = b.getAttribute('data-aw-mb-tearconfirm') || '';
         MB.confirmTearTerm = '';
         if (nm) {
+          if (MB.saveTimer) {
+            clearTimeout(MB.saveTimer);
+            MB.saveTimer = null;
+          }
+          modal.querySelectorAll('textarea[data-aw-mb-name]').forEach(ta => {
+            if (ta.getAttribute('data-aw-mb-name') === nm) ta._awDirty = false;
+          });
           const shareNow = loadMemoShare(host);
           if (shareNow && shareNow.active && shareNow.name === nm) {
             clearMemoShare(host);
@@ -3683,6 +3695,8 @@ function createMemoBookController(host, options) {
       const savedLbl = modal.querySelector(`[data-aw-mb-saved="${nm}"]`);
       const commitNow = () => {
         ta._awDirty = false;
+        const memoNow = loadMemoBook(host);
+        if (memoNow && memoNow.torn && memoNow.torn[nm]) return;
         const catEntry = cat && cat.byName && cat.byName[nm];
         const fallbackWhen = snap && snap.time ? formatSnapshotTimestamp(snap.time) : '';
         const fallbackReg = (snap && snap.currentRegion && snap.currentRegion.shortName) || '';

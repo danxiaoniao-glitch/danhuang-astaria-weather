@@ -1,5 +1,5 @@
 // ============================================================
-// 阿斯塔利亚 · 世界天象与全大陆天气预报 [开发版] (内核 v1.4.2)
+// 阿斯塔利亚 · 世界天象与全大陆天气预报 [开发版] (内核 v1.4.3)
 // 创作者 / 原世界书作者：蛋黄鸟派
 // 适配《命定之诗与黄昏之歌 v4.3》原版地图与《世界天象拓展》世界书
 // 特性：含图鉴「✍ 天象创作台」· 天象雷达(三维演算) · 真实感演算开关[测试版] · 手札与云端热更
@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '1.4.2-dev-4a197b0e';
+  const ASTARIA_BUILD_TOKEN = '1.4.3-dev-d1c78126';
 
 // ---- calendar.js ----
 // Astaria 360-day calendar & celestial rhythm calculator
@@ -1567,7 +1567,7 @@ function extractChasedPhenomena(userTexts, loreCatalog) {
  * Evaluate special phenomena for a macro-region at `dt` (for the 15-region map!).
  * Strictly EXCLUDES micro, grace, sovereign (unless player is currently there and only for current turn!).
  */
-function evaluateRegionSpecial(seed, region, dt, base, axes, cel, loreCatalog, activeDisasters, chasedSet, blacklistSet) {
+function evaluateRegionSpecial(seed, region, dt, base, axes, cel, loreCatalog, activeDisasters, chasedSet, blacklistSet, mutedSet) {
   // 1. Check active disasters first
   const activeDisaster = (activeDisasters || []).find(d => d.regions.includes(region.id));
   if (activeDisaster) {
@@ -1582,42 +1582,30 @@ function evaluateRegionSpecial(seed, region, dt, base, axes, cel, loreCatalog, a
     };
   }
 
-  // 2. Hard lunar mana tides (if enabled in worldbook)
   const rRoll = rand01(`${seed}|${region.id}|${dt.totalSlots}|spec`);
   const rPick = rand01(`${seed}|${region.id}|${dt.totalSlots}|pick`);
+  const isMuted = name => Boolean(mutedSet && mutedSet.has(name));
   const isBlocked = name => Boolean(blacklistSet && blacklistSet.has(name));
+  const isChased = name => Boolean(chasedSet && chasedSet.has(name)) && !isBlocked(name) && !isMuted(name);
 
+  // 2. Lunar mana tide local expressions (史莱姆雨 / 彩影之夜); continent-wide 魔力涨潮/落潮 lift to bottom-left global banners
   if (cel.blueMoon.manaTide && loreCatalog.byName['魔力涨潮'] && !loreCatalog.byName['魔力涨潮'].disabled) {
-    // Full-moon rain outside strict barrier cities can condense into 史莱姆雨
     const slime = loreCatalog.byName['史莱姆雨'];
     const slimeOdds = slime && isBlocked(slime.name) ? 0.03 : 0.45;
-    if (slime && !slime.disabled && (base.kind === 'rain' || base.kind === 'storm') && matchEntryCondition(slime, region, dt, base, axes, cel, null, false) && rRoll < slimeOdds) {
+    if (slime && !slime.disabled && !isMuted(slime.name) && (base.kind === 'rain' || base.kind === 'storm') && matchEntryCondition(slime, region, dt, base, axes, cel, null, false) && rRoll < slimeOdds) {
       return { kind: slime.tier, name: slime.name, summary: slime.summary, icon: slime.iconKey, entry: slime };
     }
-    // On clear night at full moon, prefer 彩影之夜 if enabled and clear, else 魔力涨潮
-    if ((dt.periodId === 'night' || cel.eternalNight) && base.kind === 'clear' && loreCatalog.byName['彩影之夜'] && !loreCatalog.byName['彩影之夜'].disabled && (!isBlocked('彩影之夜') || rRoll < 0.04)) {
+    if ((dt.periodId === 'night' || cel.eternalNight) && base.kind === 'clear' && loreCatalog.byName['彩影之夜'] && !loreCatalog.byName['彩影之夜'].disabled && !isMuted('彩影之夜') && (!isBlocked('彩影之夜') || rRoll < 0.04)) {
       const e = loreCatalog.byName['彩影之夜'];
       return { kind: 'celestial', name: e.name, summary: e.summary, icon: e.iconKey, entry: e };
     }
-    const e = loreCatalog.byName['魔力涨潮'];
-    if (!isBlocked(e.name) || rRoll < 0.05) {
-      return { kind: 'mana', name: e.name, summary: e.summary, icon: e.iconKey, entry: e };
-    }
-  }
-  if (cel.blueMoon.manaEbb && loreCatalog.byName['魔力落潮'] && !loreCatalog.byName['魔力落潮'].disabled) {
-    const e = loreCatalog.byName['魔力落潮'];
-    if (!isBlocked(e.name) || rRoll < 0.05) {
-      return { kind: 'mana', name: e.name, summary: e.summary, icon: e.iconKey, entry: e };
-    }
   }
 
-  // 3. Causal companions (high chance when prerequisites align; player-chased raises odds, blacklisted drops near zero)
-  const isChased = name => Boolean(chasedSet && chasedSet.has(name)) && !isBlocked(name);
-
+  // 3. Causal companions (high chance when prerequisites align; player-chased raises odds, blacklisted drops near zero, muted skips)
   // Wujing Port December Aurora boost
   if (region.id === 'bernes_fog' && dt.month === 12 && (dt.periodId === 'night' || cel.eternalNight) && base.kind === 'clear') {
     const au = loreCatalog.byName['极光爆发'];
-    if (au && !au.disabled && rRoll < (isBlocked(au.name) ? 0.03 : (isChased('极光爆发') ? 0.85 : 0.72))) {
+    if (au && !au.disabled && !isMuted(au.name) && rRoll < (isBlocked(au.name) ? 0.03 : (isChased('极光爆发') ? 0.85 : 0.72))) {
       return { kind: 'region', name: au.name, summary: au.summary, icon: au.iconKey, entry: au };
     }
   }
@@ -1625,7 +1613,7 @@ function evaluateRegionSpecial(seed, region, dt, base, axes, cel, loreCatalog, a
   // Dusk after heavy rain -> 绚丽霞光
   if (!cel.eternalNight && dt.periodId === 'dusk' && base.justCleared) {
     const xg = loreCatalog.byName['霞光'] || loreCatalog.byName['绚丽霞光'];
-    if (xg && !xg.disabled && rRoll < (isBlocked(xg.name) ? 0.03 : (isChased(xg.name) ? 0.80 : 0.65))) {
+    if (xg && !xg.disabled && !isMuted(xg.name) && rRoll < (isBlocked(xg.name) ? 0.03 : (isChased(xg.name) ? 0.80 : 0.65))) {
       return { kind: 'region', name: xg.name, summary: xg.summary, icon: xg.iconKey, entry: xg };
     }
   }
@@ -1633,7 +1621,7 @@ function evaluateRegionSpecial(seed, region, dt, base, axes, cel, loreCatalog, a
   // Mountain cleared after rain -> 云海与云瀑
   if (region.tags.includes('mountain') && base.justCleared) {
     const yh = loreCatalog.byName['云海与云瀑'];
-    if (yh && !yh.disabled && rRoll < (isBlocked(yh.name) ? 0.03 : (isChased('云海与云瀑') ? 0.78 : 0.60))) {
+    if (yh && !yh.disabled && !isMuted(yh.name) && rRoll < (isBlocked(yh.name) ? 0.03 : (isChased('云海与云瀑') ? 0.78 : 0.60))) {
       return { kind: 'region', name: yh.name, summary: yh.summary, icon: yh.iconKey, entry: yh };
     }
   }
@@ -1645,8 +1633,9 @@ function evaluateRegionSpecial(seed, region, dt, base, axes, cel, loreCatalog, a
   const pool = (loreCatalog.enabledByTier.region || [])
     .concat(loreCatalog.enabledByTier.celestial || [])
     .concat(manaImbalancePool)
-    .filter(e => matchEntryCondition(e, region, dt, base, axes, cel, null, false));
+    .filter(e => !isMuted(e.name) && matchEntryCondition(e, region, dt, base, axes, cel, null, false));
 
+  if (!pool.length) return null;
   const hasChased = Boolean(chasedSet && pool.some(e => chasedSet.has(e.name) && !isBlocked(e.name)));
   const allBlocked = pool.length > 0 && pool.every(e => isBlocked(e.name));
   const rollThreshold = allBlocked ? 0.04 : Math.min(0.68, (cel.meteorPeak ? 0.55 : 0.34) + (hasChased ? 0.24 : 0));
@@ -1668,17 +1657,18 @@ function evaluateRegionSpecial(seed, region, dt, base, axes, cel, loreCatalog, a
  * Never rendered on the continent-wide map; only fed to AI & shown in current-location detail card.
  * Player-chased entries boost trigger odds & selection weights; blacklisted entries drop to ~4% weight without removal.
  */
-function evaluateLocalSurprise(seed, locInfo, dt, base, axes, cel, loreCatalog, chasedSet, excludeNames, blacklistSet) {
+function evaluateLocalSurprise(seed, locInfo, dt, base, axes, cel, loreCatalog, chasedSet, excludeNames, blacklistSet, mutedSet) {
   if (!locInfo || !locInfo.isOutdoor || locInfo.sanctuary) return null;
   const excl = excludeNames instanceof Set
     ? excludeNames
     : new Set(Array.isArray(excludeNames) ? excludeNames : (excludeNames ? [excludeNames] : []));
+  const isMuted = name => Boolean(mutedSet && mutedSet.has(name));
   const isBlocked = name => Boolean(blacklistSet && blacklistSet.has(name));
 
   const microPool = (loreCatalog.enabledByTier.micro || [])
-    .filter(e => !excl.has(e.name) && matchEntryCondition(e, locInfo.region, dt, base, axes, cel, locInfo, false));
+    .filter(e => !excl.has(e.name) && !isMuted(e.name) && matchEntryCondition(e, locInfo.region, dt, base, axes, cel, locInfo, false));
   const rarePool = (loreCatalog.enabledByTier.grace || []).concat(loreCatalog.enabledByTier.sovereign || [])
-    .filter(e => !excl.has(e.name) && matchEntryCondition(e, locInfo.region, dt, base, axes, cel, locInfo, false));
+    .filter(e => !excl.has(e.name) && !isMuted(e.name) && matchEntryCondition(e, locInfo.region, dt, base, axes, cel, locInfo, false));
 
   const hasChasedRare = Boolean(chasedSet && rarePool.some(e => chasedSet.has(e.name) && !isBlocked(e.name)));
   const hasChasedMicro = Boolean(chasedSet && microPool.some(e => chasedSet.has(e.name) && !isBlocked(e.name)));
@@ -2004,11 +1994,12 @@ function parseNarrativeWeatherSync(aiTexts, loreCatalog, defaultRegionId) {
  * Compute exact mathematical candidate probabilities (%) for a region & moment,
  * matching evaluateRegionSpecial & evaluateLocalSurprise weighting truthfully.
  */
-function evaluateRegionCandidates(region, dt, base, axes, cel, loreCatalog, activeDisasters, locInfo, chasedSet, blacklistSet) {
+function evaluateRegionCandidates(region, dt, base, axes, cel, loreCatalog, activeDisasters, locInfo, chasedSet, blacklistSet, mutedSet) {
   const out = [];
   if (!loreCatalog || !loreCatalog.enabled) return out;
+  const isMuted = name => Boolean(mutedSet && mutedSet.has(name));
   const isBlocked = name => Boolean(blacklistSet && blacklistSet.has(name));
-  const isChased = name => Boolean(chasedSet && chasedSet.has(name)) && !isBlocked(name);
+  const isChased = name => Boolean(chasedSet && chasedSet.has(name)) && !isBlocked(name) && !isMuted(name);
   const pushCand = (entry, prob, isLocalOnly) => {
     if (!entry || prob <= 0) return;
     const pct = Math.max(1, Math.round(prob * 100));
@@ -2042,80 +2033,70 @@ function evaluateRegionCandidates(region, dt, base, axes, cel, loreCatalog, acti
     return out;
   }
 
-  // 2. Lunar tides + remaining pool math
-  let remP = 1;
+  // 2. Lunar tides (local expressions only if clear/rain; global tide itself shows in global banner)
   if (cel.blueMoon.manaTide && loreCatalog.byName['魔力涨潮'] && !loreCatalog.byName['魔力涨潮'].disabled) {
     const slime = loreCatalog.byName['史莱姆雨'];
-    if (slime && !slime.disabled && (base.kind === 'rain' || base.kind === 'storm') && matchEntryCondition(slime, region, dt, base, axes, cel, null, false)) {
+    if (slime && !slime.disabled && !isMuted(slime.name) && (base.kind === 'rain' || base.kind === 'storm') && matchEntryCondition(slime, region, dt, base, axes, cel, null, false)) {
       pushCand(slime, 0.45, false);
-      remP = 0.55;
     }
-    if ((dt.periodId === 'night' || cel.eternalNight) && base.kind === 'clear' && loreCatalog.byName['彩影之夜'] && !loreCatalog.byName['彩影之夜'].disabled) {
-      pushCand(loreCatalog.byName['彩影之夜'], remP, false);
-    } else {
-      pushCand(loreCatalog.byName['魔力涨潮'], remP, false);
+    if ((dt.periodId === 'night' || cel.eternalNight) && base.kind === 'clear' && loreCatalog.byName['彩影之夜'] && !loreCatalog.byName['彩影之夜'].disabled && !isMuted('彩影之夜')) {
+      pushCand(loreCatalog.byName['彩影之夜'], 0.85, false);
     }
-    remP = 0;
-  } else if (cel.blueMoon.manaEbb && loreCatalog.byName['魔力落潮'] && !loreCatalog.byName['魔力落潮'].disabled) {
-    pushCand(loreCatalog.byName['魔力落潮'], 1, false);
-    remP = 0;
   }
 
   // 3. Causal companions (Bernes aurora / dusk glow / mountain cloud sea)
-  if (remP > 0) {
-    let causalTaken = 0;
-    if (region.id === 'bernes_fog' && dt.month === 12 && (dt.periodId === 'night' || cel.eternalNight) && base.kind === 'clear') {
-      const au = loreCatalog.byName['极光爆发'];
-      if (au && !au.disabled) {
-        causalTaken = isChased('极光爆发') ? 0.85 : 0.72;
-        pushCand(au, causalTaken, false);
-      }
+  let causalTaken = 0;
+  if (region.id === 'bernes_fog' && dt.month === 12 && (dt.periodId === 'night' || cel.eternalNight) && base.kind === 'clear') {
+    const au = loreCatalog.byName['极光爆发'];
+    if (au && !au.disabled && !isMuted(au.name)) {
+      causalTaken = isChased('极光爆发') ? 0.85 : 0.72;
+      pushCand(au, causalTaken, false);
     }
-    if (!causalTaken && !cel.eternalNight && dt.periodId === 'dusk' && base.justCleared) {
-      const xg = loreCatalog.byName['霞光'] || loreCatalog.byName['绚丽霞光'];
-      if (xg && !xg.disabled) {
-        causalTaken = isChased(xg.name) ? 0.80 : 0.65;
-        pushCand(xg, causalTaken, false);
-      }
+  }
+  if (!causalTaken && !cel.eternalNight && dt.periodId === 'dusk' && base.justCleared) {
+    const xg = loreCatalog.byName['霞光'] || loreCatalog.byName['绚丽霞光'];
+    if (xg && !xg.disabled && !isMuted(xg.name)) {
+      causalTaken = isChased(xg.name) ? 0.80 : 0.65;
+      pushCand(xg, causalTaken, false);
     }
-    if (!causalTaken && region.tags.includes('mountain') && base.justCleared) {
-      const yh = loreCatalog.byName['云海与云瀑'];
-      if (yh && !yh.disabled) {
-        causalTaken = isChased('云海与云瀑') ? 0.78 : 0.60;
-        pushCand(yh, causalTaken, false);
-      }
+  }
+  if (!causalTaken && region.tags.includes('mountain') && base.justCleared) {
+    const yh = loreCatalog.byName['云海与云瀑'];
+    if (yh && !yh.disabled && !isMuted(yh.name)) {
+      causalTaken = isChased('云海与云瀑') ? 0.78 : 0.60;
+      pushCand(yh, causalTaken, false);
     }
+  }
 
-    const manaImbalancePool = (loreCatalog.enabledByTier.mana || [])
-      .filter(e => e.name === '魔力失衡' && axes.effectiveMagic >= 56);
-    const pool = (loreCatalog.enabledByTier.region || [])
-      .concat(loreCatalog.enabledByTier.celestial || [])
-      .concat(manaImbalancePool)
-      .filter(e => matchEntryCondition(e, region, dt, base, axes, cel, null, false));
+  const manaImbalancePool = (loreCatalog.enabledByTier.mana || [])
+    .filter(e => e.name === '魔力失衡' && axes.effectiveMagic >= 56);
+  const pool = (loreCatalog.enabledByTier.region || [])
+    .concat(loreCatalog.enabledByTier.celestial || [])
+    .concat(manaImbalancePool)
+    .filter(e => !isMuted(e.name) && matchEntryCondition(e, region, dt, base, axes, cel, null, false));
 
-    if (pool.length) {
-      const hasChased = Boolean(chasedSet && pool.some(e => chasedSet.has(e.name) && !isBlocked(e.name)));
-      const allBlocked = pool.every(e => isBlocked(e.name));
-      const rollThreshold = allBlocked ? 0.04 : Math.min(0.68, (cel.meteorPeak ? 0.55 : 0.34) + (hasChased ? 0.24 : 0));
-      const effectivePoolP = Math.max(0, rollThreshold - causalTaken);
-      if (effectivePoolP > 0) {
-        const weights = pool.map(e => getCandidateWeight(e.name, chasedSet, blacklistSet));
-        const totalW = weights.reduce((a, b) => a + b, 0) || 1;
-        pool.forEach((e, idx) => {
-          if (!out.some(x => x.name === e.name)) {
-            pushCand(e, effectivePoolP * (weights[idx] / totalW), false);
-          }
-        });
-      }
+  if (pool.length) {
+    const hasChased = Boolean(chasedSet && pool.some(e => chasedSet.has(e.name) && !isBlocked(e.name)));
+    const allBlocked = pool.every(e => isBlocked(e.name));
+    const rollThreshold = allBlocked ? 0.04 : Math.min(0.68, (cel.meteorPeak ? 0.55 : 0.34) + (hasChased ? 0.24 : 0));
+    const effectivePoolP = Math.max(0, rollThreshold - causalTaken);
+    if (effectivePoolP > 0) {
+      const weights = pool.map(e => getCandidateWeight(e.name, chasedSet, blacklistSet));
+      const totalW = weights.reduce((a, b) => a + b, 0) || 1;
+      pool.forEach((e, idx) => {
+        if (!out.some(x => x.name === e.name)) {
+          pushCand(e, effectivePoolP * (weights[idx] / totalW), false);
+        }
+      });
     }
   }
 
   // 4. Local-only micro / grace / sovereign candidates for player's active outdoor scene
   if (locInfo && locInfo.regionId === region.id && locInfo.isOutdoor && !locInfo.sanctuary) {
     const microPool = (loreCatalog.enabledByTier.micro || [])
-      .filter(e => matchEntryCondition(e, region, dt, base, axes, cel, locInfo, false));
+      .filter(e => !isMuted(e.name) && matchEntryCondition(e, region, dt, base, axes, cel, locInfo, false));
     const rarePool = (loreCatalog.enabledByTier.grace || []).concat(loreCatalog.enabledByTier.sovereign || [])
-      .filter(e => matchEntryCondition(e, region, dt, base, axes, cel, locInfo, false));
+      .filter(e => !isMuted(e.name) && matchEntryCondition(e, region, dt, base, axes, cel, locInfo, false));
 
     const hasChasedRare = Boolean(chasedSet && rarePool.some(e => chasedSet.has(e.name) && !isBlocked(e.name)));
     const hasChasedMicro = Boolean(chasedSet && microPool.some(e => chasedSet.has(e.name) && !isBlocked(e.name)));
@@ -2152,6 +2133,9 @@ function computeWorldWeather(params) {
     eternalOverride = 'auto',
     chasedNames = [],
     blacklistedNames = [],
+    mutedNames = [],
+    unlockedNames = [],
+    poolPolicy = null,
     chasePins = [],
     msgId = null,
     mageBias = null,
@@ -2163,7 +2147,6 @@ function computeWorldWeather(params) {
   const { disasters, eternalNight } = readActiveDisasters(statData, locInfo.raw, eternalOverride);
   const cel = getCelestialState(parsed, { isArctic: locInfo.isArcticSpot, eternalNight });
   const chasedSet = new Set(Array.isArray(chasedNames) ? chasedNames.map(String) : []);
-  const blacklistSet = new Set(Array.isArray(blacklistedNames) ? blacklistedNames.map(String) : []);
   const curMsgNum = msgId != null && isFinite(Number(msgId)) ? Number(msgId) : null;
   const activePinMap = {};
   const annotatedPins = (Array.isArray(chasePins) ? chasePins : []).map(pin => {
@@ -2176,6 +2159,26 @@ function computeWorldWeather(params) {
     }
     return { name: String(pin.name), regionId: String(pin.regionId), activeFromMsgId: minId, active };
   }).filter(Boolean);
+
+  const policyMode = (poolPolicy && poolPolicy.unlockedMode) || 'normal';
+  const manualPinnedSet = new Set(chasedSet);
+  Object.values(activePinMap).forEach(s => { if (s) s.forEach(n => manualPinnedSet.add(n)); });
+  const unlockedSet = new Set(Array.isArray(unlockedNames) ? unlockedNames.map(String) : []);
+
+  const mutedSet = new Set(Array.isArray(mutedNames) ? mutedNames.map(String) : []);
+  if (policyMode === 'mute') {
+    unlockedSet.forEach(n => {
+      const ent = loreCatalog && loreCatalog.byName && loreCatalog.byName[n];
+      if ((!ent || ent.tier !== 'disaster') && !manualPinnedSet.has(n)) mutedSet.add(n);
+    });
+  }
+  const blacklistSet = new Set(Array.isArray(blacklistedNames) ? blacklistedNames.map(String) : []);
+  if (policyMode === 'downweight') {
+    unlockedSet.forEach(n => {
+      const ent = loreCatalog && loreCatalog.byName && loreCatalog.byName[n];
+      if ((!ent || ent.tier !== 'disaster') && !manualPinnedSet.has(n) && !mutedSet.has(n)) blacklistSet.add(n);
+    });
+  }
 
   const isWeatherMage = detectWeatherMageAffinity(statData);
   const ascension = extractAscensionState(statData);
@@ -2205,11 +2208,13 @@ function computeWorldWeather(params) {
     }
     const regCel = getCelestialState(parsed, { isArctic: region.id === 'exile_frozen', eternalNight });
     const regPinSet = activePinMap[region.id];
+    const allPinSet = activePinMap['__all__'];
     const regChased = new Set();
     if (region.id === locInfo.regionId) chasedSet.forEach(n => regChased.add(n));
+    if (allPinSet) allPinSet.forEach(n => regChased.add(n));
     if (regPinSet) regPinSet.forEach(n => regChased.add(n));
     const effectiveRegChased = regChased.size ? regChased : null;
-    let special = evaluateRegionSpecial(seed, region, parsed, base, axes, regCel, loreCatalog, disasters, effectiveRegChased, blacklistSet);
+    let special = evaluateRegionSpecial(seed, region, parsed, base, axes, regCel, loreCatalog, disasters, effectiveRegChased, blacklistSet, mutedSet);
     if (regSync && regSync.specialOverride && (!special || special.kind !== 'disaster')) {
       special = Object.assign({}, regSync.specialOverride, { fromNarrative: true, source: regSync.source });
     }
@@ -2217,7 +2222,8 @@ function computeWorldWeather(params) {
       region, parsed, base, axes, regCel, loreCatalog, disasters,
       region.id === locInfo.regionId ? locInfo : null,
       effectiveRegChased,
-      blacklistSet
+      blacklistSet,
+      mutedSet
     );
 
     // Today's 4 periods
@@ -2321,12 +2327,51 @@ function computeWorldWeather(params) {
   // 2. Player's current local scene evaluation (including sanctuary & micro-phenomena)
   const curRegState = regions[locInfo.regionId];
   const localChased = new Set(chasedSet);
+  if (activePinMap['__all__']) activePinMap['__all__'].forEach(n => localChased.add(n));
   if (activePinMap[locInfo.regionId]) activePinMap[locInfo.regionId].forEach(n => localChased.add(n));
   const localExcl = curRegState.special ? [curRegState.special.name] : null;
-  let localSurprise = evaluateLocalSurprise(seed, locInfo, parsed, curRegState.base, curRegState.axes, cel, loreCatalog, localChased, localExcl, blacklistSet);
+  let localSurprise = evaluateLocalSurprise(seed, locInfo, parsed, curRegState.base, curRegState.axes, cel, loreCatalog, localChased, localExcl, blacklistSet, mutedSet);
   if (localSurprise && curRegState.special && localSurprise.name === curRegState.special.name) {
     localSurprise = null;
   }
+
+  // 2.5 Continent-wide / all-region phenomena (魔力涨潮, 魔力落潮 & widespread global celestial events -> bottom-left vertical stack!)
+  const globalPhenomena = [];
+  const addGlobalItem = (entry, fallbackName, fallbackIcon, tagLabel) => {
+    const nm = (entry && entry.name) || fallbackName;
+    if (!nm || globalPhenomena.some(g => g.name === nm)) return;
+    globalPhenomena.push({
+      name: nm,
+      kind: (entry && entry.tier) || 'celestial',
+      icon: (entry && entry.iconKey) || fallbackIcon || 'celestial',
+      summary: (entry && entry.summary) || '',
+      tagLabel: tagLabel || nm,
+      entry: entry || null
+    });
+  };
+  if (cel.blueMoon.manaTide && loreCatalog && loreCatalog.byName && loreCatalog.byName['魔力涨潮'] && !loreCatalog.byName['魔力涨潮'].disabled && !mutedSet.has('魔力涨潮')) {
+    addGlobalItem(loreCatalog.byName['魔力涨潮'], '魔力涨潮', 'mana', '满月·魔力涨潮');
+  } else if (cel.blueMoon.manaEbb && loreCatalog && loreCatalog.byName && loreCatalog.byName['魔力落潮'] && !loreCatalog.byName['魔力落潮'].disabled && !mutedSet.has('魔力落潮')) {
+    addGlobalItem(loreCatalog.byName['魔力落潮'], '魔力落潮', 'mana', '新月·魔力落潮');
+  }
+  const specSpreadCounts = {};
+  Object.values(regions).forEach(r => {
+    const sp = r && r.special;
+    if (!sp || sp.kind === 'disaster' || sp.fromNarrative) return;
+    specSpreadCounts[sp.name] = (specSpreadCounts[sp.name] || 0) + 1;
+  });
+  Object.keys(specSpreadCounts).forEach(spName => {
+    const ent = loreCatalog && loreCatalog.byName && loreCatalog.byName[spName];
+    const isContinentScope = Boolean(ent && ((Array.isArray(ent.regionIds) && ent.regionIds.length >= 13) || ent.tier === 'mana' || ent.tier === 'celestial'));
+    if (isContinentScope && specSpreadCounts[spName] >= 6) {
+      addGlobalItem(ent, spName, (ent && ent.iconKey) || 'celestial', `${spName}·全大陆共见`);
+      Object.values(regions).forEach(r => {
+        if (r && r.special && r.special.name === spName) {
+          r.special = Object.assign({}, r.special, { isGlobalBanner: true });
+        }
+      });
+    }
+  });
 
   // Determine 3-day upcoming celestial calendar highlights
   const upcomingCelestial = [];
@@ -2351,13 +2396,14 @@ function computeWorldWeather(params) {
   }
 
   return {
-    version: '1.4.2',
+    version: '1.4.3',
     time: parsed,
     celestial: cel,
     upcomingCelestial,
     location: locInfo,
     disasters,
     eternalNight,
+    globalPhenomena,
     ascension,
     isWeatherMage,
     hasMageBias,
@@ -2769,6 +2815,16 @@ function buildPromptText(snapshot, extraOpts) {
     lines.push(`大区灾厄: ${reg.special.name}（${reg.special.stage}）`);
   }
 
+  const globalList = Array.isArray(snapshot.globalPhenomena) ? snapshot.globalPhenomena : [];
+  if (globalList.length) {
+    lines.push(`全大陆共鸣天象: ${globalList.map(g => `${g.name}${g.summary ? `（${g.summary}）` : ''}`).join('；')}`);
+    globalList.forEach(g => {
+      if (g && g.entry && g.entry.content && !triggeredEntries.some(e => e.name === g.name)) {
+        triggeredEntries.push(g.entry);
+      }
+    });
+  }
+
   if (snapshot.localSurprise && !loc.sanctuary && (!reg.special || reg.special.name !== snapshot.localSurprise.name)) {
     lines.push(`局部偶遇天象: ${snapshot.localSurprise.name}（${snapshot.localSurprise.summary}）`);
     if (snapshot.localSurprise.entry && snapshot.localSurprise.entry.content && !triggeredEntries.some(e => e.name === snapshot.localSurprise.name)) {
@@ -2781,8 +2837,8 @@ function buildPromptText(snapshot, extraOpts) {
   if (cel.eternalNight) astroNotes.push('阿斯塔利亚的永夜笼罩中');
   else if (cel.arcticWhiteNight) astroNotes.push('极北白夜浅暮（星穹与极光隐没）');
   else {
-    if (cel.blueMoon.manaTide) astroNotes.push('青月满月·全大陆魔力涨潮');
-    if (cel.blueMoon.manaEbb) astroNotes.push('青月新月·全大陆魔力落潮');
+    if (cel.blueMoon.manaTide && !globalList.some(g => g.name === '魔力涨潮')) astroNotes.push('青月满月·全大陆魔力涨潮');
+    if (cel.blueMoon.manaEbb && !globalList.some(g => g.name === '魔力落潮')) astroNotes.push('青月新月·全大陆魔力落潮');
     if (cel.meteorStatus) astroNotes.push(cel.meteorStatus);
     if (cel.cometPeak || cel.cometDaylight) astroNotes.push(`天帷大彗:${cel.cometStatus}（暗金/琥珀/银蓝三色彗尾）`);
     if (cel.silverMoon.bowAndWingsWindow && t.periodId === 'night') astroNotes.push('银月弓与翼观测窗口');
@@ -2800,7 +2856,7 @@ function buildPromptText(snapshot, extraOpts) {
     ? Object.values(snapshot.regions || {})
       .filter(r => r && r.id !== reg.id)
       .map(r => {
-        const sp = r.special && r.special.kind !== 'mana'
+        const sp = r.special && r.special.kind !== 'mana' && !r.special.isGlobalBanner
           ? `(${r.special.name}${r.special.kind === 'disaster' ? '·灾厄' : ''})`
           : '';
         return `${r.shortName}:${r.base.label}${sp}`;
@@ -3230,6 +3286,8 @@ function extractStorySnippetForMemo(aiTexts, phenomName) {
 const FAV_MEMES_KEY = '__astaria_weather_fav_memes__';
 const MEMO_VAULT_KEY = '__astaria_weather_memo_vault__';
 const BLACKLIST_KEY = '__astaria_weather_blacklist__';
+const MUTED_POOL_KEY = '__astaria_weather_muted_pool__';
+const POOL_POLICY_KEY = '__astaria_weather_pool_policy__';
 
 function getBridgeLocalStorage(host) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
@@ -3276,6 +3334,78 @@ function toggleBlacklist(host, name) {
 
 function clearBlacklist(host) {
   return saveBlacklist(host, []);
+}
+
+function loadMutedPool(host) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const st = getBridgeLocalStorage(h);
+  try {
+    const raw = st ? st.getItem(MUTED_POOL_KEY) : null;
+    if (raw) {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr)) return Array.from(new Set(arr.map(x => String(x || '').trim()).filter(Boolean)));
+    }
+  } catch (e) { /* ignore */ }
+  return Array.isArray(h.__awMutedPoolMem) ? h.__awMutedPoolMem.slice() : [];
+}
+
+function saveMutedPool(host, list) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const clean = Array.from(new Set((Array.isArray(list) ? list : []).map(x => String(x || '').trim()).filter(Boolean))).slice(0, 200);
+  h.__awMutedPoolMem = clean;
+  const st = getBridgeLocalStorage(h);
+  if (st) {
+    try { st.setItem(MUTED_POOL_KEY, JSON.stringify(clean)); } catch (e) { /* ignore */ }
+  }
+  return clean;
+}
+
+function toggleMutedPool(host, name) {
+  const cleanName = String(name || '').trim();
+  const cur = loadMutedPool(host);
+  if (!cleanName) return { items: cur, muted: false };
+  const exists = cur.includes(cleanName);
+  const next = exists ? cur.filter(x => x !== cleanName) : cur.concat(cleanName);
+  return { items: saveMutedPool(host, next), muted: !exists };
+}
+
+function clearMutedPool(host) {
+  return saveMutedPool(host, []);
+}
+
+function loadPoolPolicy(host) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const st = getBridgeLocalStorage(h);
+  const def = { unlockedMode: 'normal', hideSeenOnMap: false };
+  try {
+    const raw = st ? st.getItem(POOL_POLICY_KEY) : null;
+    if (raw) {
+      const o = JSON.parse(raw);
+      if (o && typeof o === 'object') {
+        return {
+          unlockedMode: (o.unlockedMode === 'downweight' || o.unlockedMode === 'mute') ? o.unlockedMode : 'normal',
+          hideSeenOnMap: Boolean(o.hideSeenOnMap)
+        };
+      }
+    }
+  } catch (e) { /* ignore */ }
+  return (h.__awPoolPolicyMem && typeof h.__awPoolPolicyMem === 'object') ? Object.assign({}, def, h.__awPoolPolicyMem) : def;
+}
+
+function savePoolPolicy(host, patch) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const cur = loadPoolPolicy(h);
+  const src = patch && typeof patch === 'object' ? patch : {};
+  const next = {
+    unlockedMode: (src.unlockedMode === 'downweight' || src.unlockedMode === 'mute' || src.unlockedMode === 'normal') ? src.unlockedMode : cur.unlockedMode,
+    hideSeenOnMap: typeof src.hideSeenOnMap === 'boolean' ? src.hideSeenOnMap : cur.hideSeenOnMap
+  };
+  h.__awPoolPolicyMem = next;
+  const st = getBridgeLocalStorage(h);
+  if (st) {
+    try { st.setItem(POOL_POLICY_KEY, JSON.stringify(next)); } catch (e) { /* ignore */ }
+  }
+  return next;
 }
 
 function loadFavoriteMemes(host) {
@@ -3750,16 +3880,19 @@ function loadMemoBook(host, codexOpt) {
     }
   } catch (e) { /* ignore */ }
 
-  // Normalize entry flags
+  // Purge any entry already marked torn BEFORE normalizing or repairing order (prevents deep-merge resurrection!)
   Object.keys(entries).forEach(n => {
     const ent = entries[n];
-    if (ent && typeof ent === 'object') {
-      ent.pinned = Boolean(ent.pinned);
-      ent.groupId = ent.groupId ? String(ent.groupId) : '';
-      ent.originTitle = ent.originTitle ? String(ent.originTitle) : '';
-      ent.baseName = ent.baseName ? String(ent.baseName) : '';
+    if (torn[n] || !ent || typeof ent !== 'object' || ent._torn === true) {
+      delete entries[n];
+      return;
     }
+    ent.pinned = Boolean(ent.pinned);
+    ent.groupId = ent.groupId ? String(ent.groupId) : '';
+    ent.originTitle = ent.originTitle ? String(ent.originTitle) : '';
+    ent.baseName = ent.baseName ? String(ent.baseName) : '';
   });
+  order = order.filter(n => n && entries[n] && !torn[n]);
 
   // Ensure previously unlocked Codex entries appear as writable pages ONLY when auto-collect is active (not manualMode)
   if (!manualMode) {
@@ -4064,15 +4197,24 @@ function recordCodexFromSnapshot(host, snapshot, extra) {
   const curBase = snapshot.currentRegion && snapshot.currentRegion.base;
   const loreCat = extra && extra.loreCatalog;
   const blkSet = new Set(Array.isArray(extra && extra.blacklistNames) ? extra.blacklistNames.map(String) : loadBlacklist(h));
+  const muteSet = new Set(Array.isArray(extra && extra.mutedNames) ? extra.mutedNames.map(String) : loadMutedPool(h));
+  const isSuppressed = n => blkSet.has(n) || muteSet.has(n);
   const hasEnabled = n => !loreCat || !loreCat.byName || (loreCat.byName[n] && !loreCat.byName[n].disabled);
   if (cel && !cel.eternalNight) {
     const isClear = curBase && curBase.kind === 'clear';
     const isDark = (t && t.periodId === 'night') || cel.eternalNight;
-    if (isClear && (cel.cometPeak || cel.cometDaylight) && hasEnabled('天帷大彗') && !blkSet.has('天帷大彗')) recordHit('天帷大彗', where);
-    if (isClear && isDark && cel.meteorPeak && hasEnabled('流星雨') && !blkSet.has('流星雨')) recordHit('流星雨', where);
-    if (isClear && cel.skyClockWindow && hasEnabled('星钟归中') && !blkSet.has('星钟归中')) recordHit('星钟归中', where);
-    if (cel.blueMoon && cel.blueMoon.manaTide && hasEnabled('魔力涨潮') && !blkSet.has('魔力涨潮')) recordHit('魔力涨潮', where);
-    if (cel.blueMoon && cel.blueMoon.manaEbb && hasEnabled('魔力落潮') && !blkSet.has('魔力落潮')) recordHit('魔力落潮', where);
+    if (isClear && (cel.cometPeak || cel.cometDaylight) && hasEnabled('天帷大彗') && !isSuppressed('天帷大彗')) recordHit('天帷大彗', where);
+    if (isClear && isDark && cel.meteorPeak && hasEnabled('流星雨') && !isSuppressed('流星雨')) recordHit('流星雨', where);
+    if (isClear && cel.skyClockWindow && hasEnabled('星钟归中') && !isSuppressed('星钟归中')) recordHit('星钟归中', where);
+    if (cel.blueMoon && cel.blueMoon.manaTide && hasEnabled('魔力涨潮') && !isSuppressed('魔力涨潮')) recordHit('魔力涨潮', where);
+    if (cel.blueMoon && cel.blueMoon.manaEbb && hasEnabled('魔力落潮') && !isSuppressed('魔力落潮')) recordHit('魔力落潮', where);
+  }
+  if (Array.isArray(snapshot.globalPhenomena)) {
+    snapshot.globalPhenomena.forEach(gp => {
+      if (gp && gp.name && hasEnabled(gp.name) && !isSuppressed(gp.name)) {
+        recordHit(gp.name, '阿斯塔利亚全境');
+      }
+    });
   }
 
   // Also record any enabled lorebook phenomena explicitly enclosed in the configured brackets inside the AI story body
@@ -4263,20 +4405,21 @@ function loadChasePins(host) {
 function toggleChasePin(host, name, regionId, currentMsgId) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
   const cleanName = String(name || '').trim();
-  const cleanReg = String(regionId || '').trim();
-  if (!cleanName || !cleanReg) return { items: [], pinned: false };
+  const cleanReg = String(regionId || '__all__').trim() || '__all__';
+  if (!cleanName) return { items: [], pinned: false };
 
   const cur = loadChasePins(h);
-  const idx = cur.items.findIndex(it => it.name === cleanName && it.regionId === cleanReg);
+  const idx = cur.items.findIndex(it => it.name === cleanName && (it.regionId === cleanReg || cleanReg === '__all__' || it.regionId === '__all__'));
   let pinned = false;
   let nextItems;
   if (idx >= 0) {
-    nextItems = cur.items.filter((_, i) => i !== idx);
+    nextItems = cur.items.filter(it => !(it.name === cleanName && (cleanReg === '__all__' || it.regionId === cleanReg || it.regionId === '__all__')));
     pinned = false;
   } else {
     const curId = currentMsgId != null && isFinite(Number(currentMsgId)) ? Number(currentMsgId) : 0;
+    const baseItems = cleanReg === '__all__' ? cur.items.filter(it => it.name !== cleanName) : cur.items;
     const nextEntry = { name: cleanName, regionId: cleanReg, activeFromMsgId: curId + 1 };
-    nextItems = cur.items.slice(-5).concat(nextEntry);
+    nextItems = baseItems.slice(-7).concat(nextEntry);
     pinned = true;
   }
   const next = { items: nextItems };
@@ -6087,10 +6230,10 @@ function createMemoBookController(host, options) {
           <input type="text" class="aw-mb-custom-emoji" data-aw-mb-customemoji="1" placeholder="写短句/颜文字，或 Ctrl+V 临时贴图/贴图网址…">
           <span style="display:inline-flex;align-items:center;gap:4px">${colorDots}</span>
           <button type="button" class="aw-mb-chip aw-mb-chip--on" data-aw-mb-act="add-custom-emoji">＋ 贴上</button>
-          <button type="button" class="aw-mb-chip" data-aw-mb-act="pick-temp-img" title="上传 PNG/JPG/WebP 等图片仅作为一次性临时贴图贴到当前页（不加入常用库）">上传临时贴图</button>
-          <button type="button" class="aw-mb-chip" data-aw-mb-act="pick-stk-img" title="上传图片并永久加入「常用表情」库，跨存档全局可用">上传常用表情</button>
+          <button type="button" class="aw-mb-chip" data-aw-mb-act="pick-temp-img" title="从手机相册或电脑选取图片作为一次性临时贴图贴到当前页（不加入常用库）">📷 相册/上传临时贴图</button>
+          <button type="button" class="aw-mb-chip" data-aw-mb-act="pick-stk-img" title="从手机相册或电脑选取图片并永久加入「常用表情」库，跨存档全局可用">🖼 相册/上传常用表情</button>
         </div>
-        <div style="font-size:10px;opacity:0.74;line-height:1.4">提示：点选表情、上传临时贴图或常用表情都会自动贴在空白书页区；按住贴纸或拖曳入页时工具栏会半透明让路，松手立即恢复。</div>`;
+        <div style="font-size:10px;opacity:0.74;line-height:1.4">提示：手机端可直接在弹出面板点选「图库/相册」选图；点选或上传后自动贴在空白书页区，按住贴纸或拖曳入页时工具栏会半透明让路。</div>`;
     }
 
     return `<div class="aw-mb-float-panel" data-aw-mb-panel="1">
@@ -7743,25 +7886,39 @@ function createMemoBookController(host, options) {
         }
       };
     }
+    const openImageAlbumPicker = (onFile) => {
+      const inp = doc.createElement('input');
+      inp.type = 'file';
+      inp.accept = 'image/*';
+      // Keep offscreen (not display:none) & stay alive long enough for mobile photo gallery selection
+      inp.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0;pointer-events:none;';
+      let cleaned = false;
+      const cleanup = () => {
+        if (cleaned) return;
+        cleaned = true;
+        try { if (inp.remove) inp.remove(); } catch (e) { /* ignore */ }
+      };
+      inp.onchange = () => {
+        const file = inp.files && inp.files[0];
+        cleanup();
+        if (file && typeof onFile === 'function') onFile(file);
+      };
+      inp.oncancel = cleanup;
+      (doc.body || doc.documentElement).appendChild(inp);
+      if (typeof inp.click === 'function') inp.click();
+      setTimeout(cleanup, 120000);
+    };
+
     const pickCbgBtn = modal.querySelector('[data-aw-mb-act="pick-cbg-file"]');
     if (pickCbgBtn) {
       pickCbgBtn.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
-        const inp = doc.createElement('input');
-        inp.type = 'file';
-        inp.accept = 'image/*';
-        inp.style.display = 'none';
-        inp.onchange = () => {
-          const file = inp.files && inp.files[0];
-          if (!file) return;
+        openImageAlbumPicker(file => {
           compressImageFileToDataUrl(doc, file, dataUrl => {
             if (!dataUrl) return;
             updateScopedStyle({ customBgSrc: dataUrl });
           }, 960);
-        };
-        (doc.body || doc.documentElement).appendChild(inp);
-        if (typeof inp.click === 'function') inp.click();
-        setTimeout(() => { try { if (inp.remove) inp.remove(); } catch (e) { /* ignore */ } }, 1200);
+        });
       };
     }
     modal.querySelectorAll('[data-aw-mb-bgmode]').forEach(b => {
@@ -7833,13 +7990,7 @@ function createMemoBookController(host, options) {
       if (!btn) return;
       btn.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
-        const inp = doc.createElement('input');
-        inp.type = 'file';
-        inp.accept = 'image/*';
-        inp.style.display = 'none';
-        inp.onchange = () => {
-          const file = inp.files && inp.files[0];
-          if (!file) return;
+        openImageAlbumPicker(file => {
           compressImageFileToDataUrl(doc, file, dataUrl => {
             if (!dataUrl) return;
             const lbl = file.name ? file.name.replace(/\.[^.]+$/, '').slice(0, 18) : (saveToFav ? '常用表情' : '临时贴图');
@@ -7855,10 +8006,7 @@ function createMemoBookController(host, options) {
             }
             placeStickerObj(buildStickerObject('', { src: dataUrl, label: lbl, target: targetKey, xPct: pos.xPct, yPct: pos.yPct }));
           });
-        };
-        (doc.body || doc.documentElement).appendChild(inp);
-        if (typeof inp.click === 'function') inp.click();
-        setTimeout(() => { try { if (inp.remove) inp.remove(); } catch (e) { /* ignore */ } }, 1200);
+        });
       };
     };
     wireUploadStickerBtn('[data-aw-mb-act="pick-temp-img"]', false);
@@ -8142,6 +8290,13 @@ function createMemoBookController(host, options) {
         const nm = b.getAttribute('data-aw-mb-tearconfirm') || '';
         MB.confirmTearTerm = '';
         if (nm) {
+          if (MB.saveTimer) {
+            clearTimeout(MB.saveTimer);
+            MB.saveTimer = null;
+          }
+          modal.querySelectorAll('textarea[data-aw-mb-name]').forEach(ta => {
+            if (ta.getAttribute('data-aw-mb-name') === nm) ta._awDirty = false;
+          });
           const shareNow = loadMemoShare(host);
           if (shareNow && shareNow.active && shareNow.name === nm) {
             clearMemoShare(host);
@@ -8238,6 +8393,8 @@ function createMemoBookController(host, options) {
       const savedLbl = modal.querySelector(`[data-aw-mb-saved="${nm}"]`);
       const commitNow = () => {
         ta._awDirty = false;
+        const memoNow = loadMemoBook(host);
+        if (memoNow && memoNow.torn && memoNow.torn[nm]) return;
         const catEntry = cat && cat.byName && cat.byName[nm];
         const fallbackWhen = snap && snap.time ? formatSnapshotTimestamp(snap.time) : '';
         const fallbackReg = (snap && snap.currentRegion && snap.currentRegion.shortName) || '';
@@ -10541,6 +10698,13 @@ const BUILT_IN_CHANGELOG_MD = [
   '> 不管是好奇，还是在游玩的过程中有了一些新问题，或许更新内容中藏着答案。',
   '',
   '---',
+  '## v1.4.3 权重控制迁入图鉴 · 全域竖排横幅 · 手账撕页/相册修复（2026-11-29）',
+  '- **权重控制全面迁入图鉴**：移除地图预报详卡内易误触的手机端长按/右键加权，将 **「🎯 提高权重」「⏬ 降低权重(4%)」「🚫 暂退随机池」** 全部统一收纳到 **「📖 图鉴」** 顶栏按钮中，一键开启/取消且互斥防冲突。',
+  '- **图鉴防看腻与随机池调度拓展**：图鉴与总控新增 **「已收录自动避让（正常 / 自动降权 4% / 自动暂退随机池）」** 与 **「防看腻：预报隐藏已收录天象」** 开关，已解锁条目完整保留在图鉴中随时可查阅或恢复。',
+  '- **全域通用天象（如魔力涨潮/魔力落潮）左下角竖排并列**：全大陆同期通用的星穹/魔力潮汐不再重复刷屏挂满 14 个地区气泡，而是与 **「☾ 永夜」** 统一收纳在地图左下角 **竖向并列小横幅区**，同时触发时上下整齐并列，点击横幅直达图鉴。',
+  '- **手账本撕页与手机端相册选图修复**：修复酒馆变量深度合并导致的「撕掉的纸页复活到排序末尾」Bug；优化移动端相册触发器寿命与离屏挂载，手机端选择图片可正常拉起系统相册/图库并完成贴纸/自定义纸页。',
+  '',
+  '---',
   '## v1.4.2 手机端手札红色书签拖动与位置记忆（2026-11-29）',
   '- **手札新增底部红丝带/外框拖动与记忆**：按住手札底部的 **红色书签丝带（或手札外圈皮革边缘）** 即可自由拖动整本手札，松手自动 **记忆位置** 并在下次打开时恢复；**双击红色书签** 可一键居中复位。',
   '- **手机端防顶部裁切夹紧**：手札容器改用动态视口高度（`100dvh`）并结合可视区域边界夹紧，打开或重绘时自动把越界偏移拉回可见屏幕内，避免手札上移只露下半截。',
@@ -11221,7 +11385,7 @@ function createMapUiController(host, options) {
     return null;
   }
 
-  const STYLE_VER = '1.4.2';
+  const STYLE_VER = '1.4.3';
 
   function ensureStyles(doc) {
     if (!doc) return;
@@ -11361,11 +11525,42 @@ function createMapUiController(host, options) {
       #__aw_astro_bar__ {
         position: absolute; left: 10px; bottom: 10px; z-index: 8910;
         max-width: min(560px, calc(100% - 290px));
+        display: flex; flex-direction: column; align-items: flex-start; gap: 5px;
+        background: transparent; border: none; box-shadow: none; padding: 0;
+        font: 11px/1.55 "Noto Sans SC", "Microsoft YaHei", sans-serif;
+        pointer-events: none;
+      }
+      .aw-global-stack {
+        display: flex; flex-direction: column; align-items: flex-start; gap: 4px;
+        max-width: 100%; pointer-events: none;
+      }
+      .aw-global-banner {
+        display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap;
+        max-width: 100%; padding: 3px 9px; border-radius: 999px;
+        font-size: 10.5px; font-weight: 700; line-height: 1.35;
+        border: 1px solid var(--theme-card-border, rgba(130, 100, 62, 0.5));
+        background: color-mix(in srgb, var(--theme-card-bg, rgba(247, 239, 222, 0.94)) 92%, transparent);
+        color: var(--theme-text-primary, #2b2015);
+        box-shadow: 0 3px 12px rgba(0,0,0,0.24);
+        backdrop-filter: blur(5px);
+        pointer-events: auto; cursor: pointer;
+      }
+      .aw-global-banner--warn {
+        background: rgba(127, 29, 29, 0.88);
+        border-color: rgba(248, 113, 113, 0.6);
+        color: #fee2e2;
+      }
+      .aw-global-banner--mana {
+        background: color-mix(in srgb, #065f46 22%, var(--theme-card-bg, rgba(247, 239, 222, 0.95)));
+        border-color: rgba(16, 185, 129, 0.55);
+        color: var(--theme-text-primary, #064e3b);
+      }
+      .aw-astro-card {
+        width: 100%;
         border: 1px solid var(--theme-card-border, rgba(130, 100, 62, 0.45));
         border-radius: 10px;
         background: color-mix(in srgb, var(--theme-card-bg, rgba(247, 239, 222, 0.95)) 94%, transparent);
         color: var(--theme-text-primary, #2b2015);
-        font: 11px/1.55 "Noto Sans SC", "Microsoft YaHei", sans-serif;
         box-shadow: 0 4px 18px rgba(0,0,0,0.28);
         backdrop-filter: blur(5px);
         pointer-events: auto;
@@ -12376,7 +12571,7 @@ function createMapUiController(host, options) {
       };
     }
     UI.changelogModal = cm;
-    syncChangelogVersion(opts.scriptVersion || '1.4.2');
+    syncChangelogVersion(opts.scriptVersion || '1.4.3');
     const curMd = readChangelogStore(AW_CHANGELOG_CUR_KEY, BUILT_IN_CHANGELOG_MD);
     const prevMd = readChangelogStore(AW_CHANGELOG_PREV_KEY, '');
     const trimmedCur = curMd.trim();
@@ -12498,16 +12693,17 @@ function createMapUiController(host, options) {
     const defaultRepo = String(opts.defaultCdnRepo || DEFAULT_GH_REPO);
     const cdnCfg = typeof opts.getCdnConfig === 'function'
       ? opts.getCdnConfig()
-      : { enabled: false, repo: defaultRepo, targetVersion: opts.scriptVersion || '1.4.2', activeVersion: opts.scriptVersion || '1.4.2' };
-    const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || '1.4.2');
+      : { enabled: false, repo: defaultRepo, targetVersion: opts.scriptVersion || '1.4.3', activeVersion: opts.scriptVersion || '1.4.3' };
+    const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || '1.4.3');
     const rMode = typeof opts.getRealismMode === 'function' ? (opts.getRealismMode() || UI.realismMode) : UI.realismMode;
     const bRaw = typeof opts.getWeatherBracket === 'function' ? (opts.getWeatherBracket() || UI.weatherBracket) : UI.weatherBracket;
     const bPair = parseBracketPair(bRaw);
     const cBrief = typeof opts.getContinentBrief === 'function' ? opts.getContinentBrief() !== false : true;
+    const poolPolicy = typeof opts.getPoolPolicy === 'function' ? (opts.getPoolPolicy() || { unlockedMode: 'normal', hideSeenOnMap: false }) : { unlockedMode: 'normal', hideSeenOnMap: false };
     const tStats = typeof opts.getTokenStats === 'function'
       ? opts.getTokenStats(rMode, bPair.raw, cBrief)
       : getRealismTokenStats(UI.snapshot, { realismMode: rMode, bracketPair: bPair.raw, continentBrief: cBrief });
-    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.modCodexEntry}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${UI.modSovereignBanner}|${rMode}|${cBrief}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}`;
+    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.modCodexEntry}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${UI.modSovereignBanner}|${rMode}|${cBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}`;
     if (!forceRebuild && mp._awKey === key) return;
     mp._awKey = key;
 
@@ -12527,6 +12723,25 @@ function createMapUiController(host, options) {
         <button type="button" class="aw-mod-toggle ${on ? 'aw-mod-toggle--on' : ''}" data-aw-mod="${id}">${on ? '已开启' : '已关闭'}</button>
       </div>`;
     });
+
+    html += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:4px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+        <span class="aw-mod-name">防看腻：预报隐藏已收录天象</span>
+        <button type="button" class="aw-mod-toggle ${poolPolicy.hideSeenOnMap ? 'aw-mod-toggle--on' : ''}" data-aw-hideseen="1">${poolPolicy.hideSeenOnMap ? '已开启' : '已关闭'}</button>
+      </div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
+        <span class="aw-mod-name">已收录自动避让 <span class="aw-tag-pill">保留图鉴</span></span>
+        <span style="display:inline-flex;gap:4px;flex-wrap:wrap">
+          <button type="button" class="aw-chip ${poolPolicy.unlockedMode === 'normal' ? 'aw-chip--on' : ''}" data-aw-unlmode="normal">正常</button>
+          <button type="button" class="aw-chip ${poolPolicy.unlockedMode === 'downweight' ? 'aw-chip--on' : ''}" data-aw-unlmode="downweight">自动降权4%</button>
+          <button type="button" class="aw-chip ${poolPolicy.unlockedMode === 'mute' ? 'aw-chip--on' : ''}" data-aw-unlmode="mute">暂退随机池</button>
+        </span>
+      </div>
+      <details class="aw-mod-details">
+        <summary>展开防看腻与随机池调度说明</summary>
+        <div>开启「预报隐藏已收录」后，地图大区气泡不重复展示图鉴已收集的非灾厄天象（全大陆星穹如魔力涨/落潮移至左下横幅）；设「自动降权」或「暂退随机池」可让你在图鉴完整保留条目，同时大幅或彻底避开已见过的天象（图鉴单条可手动例外加权）。</div>
+      </details>
+    </div>`;
 
     html += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:4px">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
@@ -12898,6 +13113,29 @@ function createMapUiController(host, options) {
         renderModulesPop(true);
       }
     };
+    const hideSeenBtn = mp.querySelector('[data-aw-hideseen]');
+    if (hideSeenBtn) {
+      hideSeenBtn.onclick = ev => {
+        ev.stopPropagation();
+        const nextHide = !poolPolicy.hideSeenOnMap;
+        if (typeof opts.setPoolPolicy === 'function') {
+          Promise.resolve(opts.setPoolPolicy({ hideSeenOnMap: nextHide })).then(() => { renderAll(true); });
+        } else {
+          renderAll(true);
+        }
+      };
+    }
+    mp.querySelectorAll('[data-aw-unlmode]').forEach(btn => {
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        const mode = btn.getAttribute('data-aw-unlmode') || 'normal';
+        if (typeof opts.setPoolPolicy === 'function') {
+          Promise.resolve(opts.setPoolPolicy({ unlockedMode: mode })).then(() => { renderAll(true); });
+        } else {
+          renderAll(true);
+        }
+      };
+    });
     mp.querySelectorAll('[data-aw-bracket]').forEach(btn => {
       btn.onclick = ev => {
         ev.stopPropagation();
@@ -13599,6 +13837,10 @@ function createMapUiController(host, options) {
     if (!snap || !snap.regions) return;
     const hereId = snap.location ? snap.location.regionId : '';
     const svgDefs = defs || (UI.svg && UI.svg.querySelector ? UI.svg.querySelector('defs') : null);
+    const poolPolicy = typeof opts.getPoolPolicy === 'function' ? (opts.getPoolPolicy() || {}) : {};
+    const hideSeen = Boolean(poolPolicy.hideSeenOnMap);
+    const codexData = hideSeen && typeof opts.getCodex === 'function' ? (opts.getCodex() || {}) : {};
+    const unlockedMap = codexData.unlocked || {};
 
     for (const [rid, reg] of Object.entries(snap.regions)) {
       const el = UI.badgeMap[rid];
@@ -13625,7 +13867,8 @@ function createMapUiController(host, options) {
           (UI.selectedRegionId === rid ? ' aw-region-badge--selected' : '') +
           (hereId === rid ? ' aw-region-badge--here' : '') +
           (reg.hasDisaster ? ' aw-region-badge--disaster' : '');
-        const specTxt = reg.special ? `<span class="aw-badge-spec">· ${esc(reg.special.name)}</span>` : '';
+        const hideSpec = Boolean(reg.special && (reg.special.isGlobalBanner || (hideSeen && reg.special.kind !== 'disaster' && unlockedMap[reg.special.name])));
+        const specTxt = (reg.special && !hideSpec) ? `<span class="aw-badge-spec">· ${esc(reg.special.name)}</span>` : '';
         const hereDot = hereId === rid ? '<span class="aw-here-beacon" title="当前所在大区"><span class="aw-here-pulse"></span><span class="aw-here-dot"></span></span>' : '';
         const nextHtml = `${renderWeatherIcon(iconKey, UI.iconMode, 15)}<span class="aw-badge-text"><span class="aw-badge-name">${esc(reg.shortName)}${hereDot}</span><span class="aw-badge-weather">${esc(reg.base.label)} ${specTxt}</span></span>`;
         if (el._awLastHtml !== nextHtml) {
@@ -13672,13 +13915,27 @@ function createMapUiController(host, options) {
       ab.style.display = 'none';
       return;
     }
-    ab.style.display = 'block';
+    ab.style.display = 'flex';
     const t = snap.time;
     const cel = snap.celestial;
+    const globalList = Array.isArray(snap.globalPhenomena) ? snap.globalPhenomena : [];
 
-    let html = `<div class="aw-astro-head ${UI.astroCollapsed ? 'aw-astro-head--collapsed' : ''}" data-aw-astro-toggle="1">`;
+    let html = '';
+    if (snap.eternalNight || globalList.length) {
+      html += '<div class="aw-global-stack" data-aw-global-stack="1">';
+      if (snap.eternalNight) {
+        html += `<span class="aw-global-banner aw-global-banner--warn" title="全大陆进入永夜状态；可在右上状态条点击切换">☾ 阿斯塔利亚的永夜笼罩中</span>`;
+      }
+      globalList.forEach(gp => {
+        const cls = gp.kind === 'disaster' ? 'aw-global-banner aw-global-banner--warn' : 'aw-global-banner aw-global-banner--mana';
+        html += `<button type="button" class="${cls}" data-aw-global-jump="${esc(gp.name)}" title="${esc(gp.summary || gp.name)}（全大陆共见天象 · 点击查看图鉴）">${renderWeatherIcon(gp.icon || 'celestial', UI.iconMode, 13)}<span>${esc(gp.tagLabel || gp.name)} · 全域生效</span></button>`;
+      });
+      html += '</div>';
+    }
+
+    html += '<div class="aw-astro-card">';
+    html += `<div class="aw-astro-head ${UI.astroCollapsed ? 'aw-astro-head--collapsed' : ''}" data-aw-astro-toggle="1">`;
     html += `<span class="aw-astro-title">✦ ${esc(t.era)}纪元${t.year}年 ${t.month}月${t.day}日 (${esc(t.season)}·${esc(t.monthName)}) · ${esc(t.weekday)} [${esc(t.periodLabel)}]</span>`;
-    if (snap.eternalNight) html += `<span class="aw-tag-pill aw-tag-pill--warn">☾ 阿斯塔利亚的永夜笼罩中</span>`;
     if (t.festival) html += `<span class="aw-tag-pill">${esc(t.festival)}</span>`;
     (snap.disasters || []).forEach(d => {
       html += `<span class="aw-tag-pill aw-tag-pill--warn">⚠ ${esc(d.name)}·${esc(d.stage)}</span>`;
@@ -13709,8 +13966,19 @@ function createMapUiController(host, options) {
       }
       html += '</div>';
     }
+    html += '</div>';
 
     ab.innerHTML = html;
+    ab.querySelectorAll('[data-aw-global-jump]').forEach(btn => {
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        UI.codexSelectedName = btn.getAttribute('data-aw-global-jump') || '';
+        UI.codexOpen = true;
+        UI.settingsOpen = false;
+        renderSettingsPop(false);
+        renderCodexModal(true);
+      };
+    });
     const head = ab.querySelector('[data-aw-astro-toggle]');
     if (head) {
       head.onclick = ev => {
@@ -13833,10 +14101,12 @@ function createMapUiController(host, options) {
     const effM = ax.effectiveMagic != null ? ax.effectiveMagic : 50;
     const curBias = (typeof opts.getMageBias === 'function' ? opts.getMageBias() : null) || { temp: 0, moist: 0, magic: 0 };
     const pinsAll = (typeof opts.getChasePins === 'function' ? opts.getChasePins() : null) || { items: [] };
-    const pinsHere = (pinsAll.items || []).filter(it => it.regionId === rid);
+    const pinsHere = (pinsAll.items || []).filter(it => it.regionId === rid || it.regionId === '__all__');
     const pinSig = pinsHere.map(p => `${p.name}@${p.activeFromMsgId}`).join(',');
+    const globalListCard = Array.isArray(snap.globalPhenomena) ? snap.globalPhenomena : [];
+    const globalSig = globalListCard.map(g => g.name).join(',');
     const syncRaw = reg.narrativeSync ? reg.narrativeSync.rawText : '';
-    const cardKey = `${UI.msgId}|${rid}|${UI.iconMode}|${reg.base.label}|${reg.special && reg.special.name}|${isHere && snap.localSurprise && snap.localSurprise.name}|${snap.eternalNight}|${effT}|${effW}|${effM}|${UI.showMageTuner}|${UI.candsCollapsed}|${syncRaw}|${pinSig}|${curBias.temp},${curBias.moist},${curBias.magic}`;
+    const cardKey = `${UI.msgId}|${rid}|${UI.iconMode}|${reg.base.label}|${reg.special && reg.special.name}|${isHere && snap.localSurprise && snap.localSurprise.name}|${snap.eternalNight}|${globalSig}|${effT}|${effW}|${effM}|${UI.showMageTuner}|${UI.candsCollapsed}|${syncRaw}|${pinSig}|${curBias.temp},${curBias.moist},${curBias.magic}`;
     const wasVisible = dc.style.display === 'block';
     dc.style.display = 'block';
     if (!forceRebuild && wasVisible && dc._awKey === cardKey) return;
@@ -13879,11 +14149,15 @@ function createMapUiController(host, options) {
       html += `<div class="aw-card-sec"><div class="aw-special-box ${reg.hasDisaster ? 'aw-special-box--disaster' : ''}"><b>${reg.hasDisaster ? '⚠ 灾厄警报' : '✦ 正在显现'}：${esc(reg.special.name)}</b><br>${esc(reg.special.summary)}</div></div>`;
     }
 
+    if (globalListCard.length) {
+      html += `<div class="aw-card-sec"><div class="aw-special-box"><b>🌌 全大陆共鸣天象</b>：${globalListCard.map(g => `<button type="button" class="aw-chip" style="margin:2px 4px 0 0" data-aw-codex-jump="${esc(g.name)}">${esc(g.name)}</button>`).join('')}</div></div>`;
+    }
+
     if (isHere && snap.localSurprise && (!reg.special || reg.special.name !== snap.localSurprise.name)) {
       html += `<div class="aw-card-sec"><div class="aw-special-box"><b>✧ 局部偶遇天象：${esc(snap.localSurprise.name)}</b><br>${esc(snap.localSurprise.summary)}</div></div>`;
     }
 
-    // Live candidate trigger probabilities from active Worldbook entries (collapsible + scrollable; left-click codex, right-click chase weight)
+    // Live candidate trigger probabilities from active Worldbook entries (click opens Codex where weight controls live)
     const cands = Array.isArray(reg.candidates) ? reg.candidates : [];
     const pinMapHere = {};
     pinsHere.forEach(p => { pinMapHere[p.name] = p; });
@@ -13901,12 +14175,12 @@ function createMapUiController(host, options) {
         html += '<div class="aw-chase-bar"><span>✦ 寻象加权：</span>';
         pinsHere.forEach(p => {
           const isAct = curNum >= (Number(p.activeFromMsgId) || 0);
-          html += `<button type="button" class="aw-chip aw-chip--on" data-aw-unpin="${esc(p.name)}" title="点击取消对「${esc(p.name)}」的寻象追寻">${esc(p.name)}·${isAct ? '加权中' : '下轮生效'} ✕</button>`;
+          html += `<button type="button" class="aw-chip aw-chip--on" data-aw-unpin="${esc(p.name)}" data-aw-unpin-reg="${esc(p.regionId)}" title="点击取消对「${esc(p.name)}」的寻象追寻">${esc(p.name)}·${isAct ? '加权中' : '下轮生效'} ✕</button>`;
         });
         html += '</div>';
       }
       if (!UI.candsCollapsed && cands.length > 0) {
-        html += '<div class="aw-note-muted" style="margin-top:3px;font-size:10px">左键看图鉴 ｜ 右键(或长按)设/消寻象加权（下轮起提升概率，非必出）</div>';
+        html += '<div class="aw-note-muted" style="margin-top:3px;font-size:10px">点击条目直达图鉴｜提高权重 / 降权 / 暂退随机池请前往「📖 图鉴」统一一键操作</div>';
         html += '<div class="aw-cand-wrap">';
         cands.slice(0, 24).forEach(c => {
           const pin = pinMapHere[c.name];
@@ -13915,9 +14189,7 @@ function createMapUiController(host, options) {
           const cls = (c.tier === 'disaster' ? 'aw-cand-pill aw-cand-pill--disaster' : (c.isHighProb ? 'aw-cand-pill aw-cand-pill--high' : 'aw-cand-pill')) +
             (isChasedNow ? ' aw-cand-pill--chased' : '');
           const mark = c.tier === 'disaster' ? '⚠' : (c.isHighProb ? '◎' : '◌');
-          const tip = isPinned
-            ? `✦ 正在追寻中（下回合起纳入寻象加权，右键取消）｜${c.summary || c.name}`
-            : `${c.summary || c.name}（左键看图鉴 / 右键追寻加权）`;
+          const tip = `${c.summary || c.name}（点击在图鉴查看详情与权重开关）`;
           html += `<button type="button" class="${cls}" data-aw-codex-jump="${esc(c.name)}" title="${esc(tip)}">${mark} ${esc(c.name)} ${c.probPct}%${isChasedNow ? ' ✦' : ''}</button>`;
         });
         html += '</div>';
@@ -13993,41 +14265,17 @@ function createMapUiController(host, options) {
       btn.onclick = ev => {
         ev.stopPropagation();
         const cname = btn.getAttribute('data-aw-unpin') || '';
+        const pinReg = btn.getAttribute('data-aw-unpin-reg') || rid;
         if (cname && typeof opts.toggleChasePin === 'function') {
-          Promise.resolve(opts.toggleChasePin(cname, rid)).then(() => {
+          Promise.resolve(opts.toggleChasePin(cname, pinReg)).then(() => {
             renderDetailCard(true);
           });
         }
       };
     });
     dc.querySelectorAll('[data-aw-codex-jump]').forEach(btn => {
-      let longPressFired = false;
-      let pressTimer = null;
-      const fireTogglePin = () => {
-        const cname = btn.getAttribute('data-aw-codex-jump') || '';
-        if (!cname || typeof opts.toggleChasePin !== 'function') return;
-        Promise.resolve(opts.toggleChasePin(cname, rid)).then(() => {
-          renderDetailCard(true);
-        });
-      };
-      btn.oncontextmenu = ev => {
-        if (ev && ev.preventDefault) ev.preventDefault();
-        if (ev && ev.stopPropagation) ev.stopPropagation();
-        fireTogglePin();
-      };
-      btn.ontouchstart = () => {
-        longPressFired = false;
-        if (pressTimer) clearTimeout(pressTimer);
-        pressTimer = setTimeout(() => {
-          longPressFired = true;
-          fireTogglePin();
-        }, 520);
-      };
-      btn.ontouchmove = () => { if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; } };
-      btn.ontouchend = () => { if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; } };
       btn.onclick = ev => {
         ev.stopPropagation();
-        if (longPressFired) { longPressFired = false; return; }
         UI.codexSelectedName = btn.getAttribute('data-aw-codex-jump') || '';
         UI.codexOpen = true;
         UI.settingsOpen = false;
@@ -14564,11 +14812,17 @@ function createMapUiController(host, options) {
     const unlocked = codex.unlocked || {};
     const blacklistArr = typeof opts.getBlacklist === 'function' ? (opts.getBlacklist() || []) : [];
     const blacklistSet = new Set(blacklistArr);
+    const mutedArr = typeof opts.getMutedPool === 'function' ? (opts.getMutedPool() || []) : [];
+    const mutedSet = new Set(mutedArr);
+    const pinsAll = (typeof opts.getChasePins === 'function' ? opts.getChasePins() : null) || { items: [] };
+    const chasedArr = Array.from(new Set((pinsAll.items || []).map(it => it && it.name).filter(Boolean)));
+    const chasedSet = new Set(chasedArr);
+    const poolPolicy = typeof opts.getPoolPolicy === 'function' ? (opts.getPoolPolicy() || { unlockedMode: 'normal', hideSeenOnMap: false }) : { unlockedMode: 'normal', hideSeenOnMap: false };
     const curReg = snap && snap.currentRegion;
     const candMap = {};
     ((curReg && curReg.candidates) || []).forEach(c => { candMap[c.name] = c; });
 
-    const stateKey = `${entries.length}|${Object.keys(unlocked).length}|${blacklistArr.join(',')}|${curReg ? curReg.id : ''}|${((curReg && curReg.candidates) || []).length}|${UI.codexBrowseAll}|${UI.codexFilterStatus}|${UI.codexFilterTier}|${UI.codexSearch}|${UI.codexSelectedName}|${UI.codexRadarExpanded}|${UI.codexTheme}|${UI.codexDevOpen}|${UI.codexCovenantOpen}|${UI.iconMode}`;
+    const stateKey = `${entries.length}|${Object.keys(unlocked).length}|${blacklistArr.join(',')}|${mutedArr.join(',')}|${chasedArr.join(',')}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${curReg ? curReg.id : ''}|${((curReg && curReg.candidates) || []).length}|${UI.codexBrowseAll}|${UI.codexFilterStatus}|${UI.codexFilterTier}|${UI.codexSearch}|${UI.codexSelectedName}|${UI.codexRadarExpanded}|${UI.codexTheme}|${UI.codexDevOpen}|${UI.codexCovenantOpen}|${UI.iconMode}`;
     if (!forceRebuild && cm._awKey === stateKey) return;
     cm._awKey = stateKey;
 
@@ -14589,7 +14843,9 @@ function createMapUiController(host, options) {
       const cand = candMap[e.name];
       if (UI.codexFilterStatus === 'unlocked' && !isUnl) return false;
       if (UI.codexFilterStatus === 'here' && !cand) return false;
+      if (UI.codexFilterStatus === 'chased' && !chasedSet.has(e.name)) return false;
       if (UI.codexFilterStatus === 'blacklisted' && !blacklistSet.has(e.name)) return false;
+      if (UI.codexFilterStatus === 'muted' && !mutedSet.has(e.name)) return false;
       if (searchLow) {
         const revealed = isUnl || Boolean(cand) || UI.codexBrowseAll;
         const hay = revealed ? `${e.name} ${e.summary} ${e.content}`.toLowerCase() : `${TIER_NAMES[e.tier] || ''} ${(e.regionIds || []).join(' ')}`.toLowerCase();
@@ -14693,15 +14949,29 @@ function createMapUiController(host, options) {
     shell.bodyDiv.setAttribute('class', 'aw-codex-body');
 
     // 2. Update Filter Chips ONLY (never touches <input data-aw-cx-search>)
-    const filterKey = `${UI.codexFilterStatus}|${UI.codexFilterTier}|${blacklistArr.length}`;
+    const filterKey = `${UI.codexFilterStatus}|${UI.codexFilterTier}|${blacklistArr.length}|${mutedArr.length}|${chasedArr.length}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}`;
     if (shell.filterBtnsSpan._awKey !== filterKey) {
       shell.filterBtnsSpan._awKey = filterKey;
       let fHtml = '';
-      [['all', '全部'], ['here', '本区可遇'], ['unlocked', '已收录'], ['blacklisted', `已降权(${blacklistArr.length})`]].forEach(([id, lbl]) => {
+      [
+        ['all', '全部'],
+        ['here', '本区可遇'],
+        ['unlocked', '已收录'],
+        ['chased', `🎯 已增权(${chasedArr.length})`],
+        ['blacklisted', `⏬ 已降权(${blacklistArr.length})`],
+        ['muted', `🚫 已暂退(${mutedArr.length})`]
+      ].forEach(([id, lbl]) => {
         fHtml += `<button type="button" class="aw-chip ${UI.codexFilterStatus === id ? 'aw-chip--on' : ''}" data-aw-cx-st="${id}">${lbl}</button>`;
       });
-      if (blacklistArr.length > 0 && typeof opts.clearBlacklist === 'function') {
-        fHtml += '<button type="button" class="aw-chip" data-aw-cx-unblockall="1" title="恢复所有降权天象的正常随机权重">全部恢复权重</button>';
+      if ((blacklistArr.length > 0 || mutedArr.length > 0) && (typeof opts.clearBlacklist === 'function' || typeof opts.clearMutedPool === 'function')) {
+        fHtml += '<button type="button" class="aw-chip" data-aw-cx-unblockall="1" title="恢复所有降权/暂退天象的正常随机权重">全部恢复权重</button>';
+      }
+      if (typeof opts.setPoolPolicy === 'function') {
+        const um = poolPolicy.unlockedMode || 'normal';
+        const nextUm = um === 'normal' ? 'downweight' : (um === 'downweight' ? 'mute' : 'normal');
+        const umLabel = um === 'mute' ? '已收录:暂退随机池' : (um === 'downweight' ? '已收录:自动降权4%' : '已收录:正常抽取');
+        fHtml += `<button type="button" class="aw-chip ${um !== 'normal' ? 'aw-chip--on' : ''}" data-aw-cx-unlmode="${nextUm}" title="点击切换已收录天象的随机池策略（正常 → 自动降权4% → 暂退随机池；图鉴仍完整保留，单条可手动增权）">${umLabel}</button>`;
+        fHtml += `<button type="button" class="aw-chip ${poolPolicy.hideSeenOnMap ? 'aw-chip--on' : ''}" data-aw-cx-hideseen="1" title="防看腻：开启后地图大区气泡不再显示已收录的非灾厄天象">${poolPolicy.hideSeenOnMap ? '✓ 预报隐已收录' : '预报显已收录'}</button>`;
       }
       [['all', '全层级'], ['region', '大区'], ['celestial', '星穹'], ['micro', '微观'], ['mana', '魔力'], ['grace', '神恩'], ['sovereign', '尊位'], ['disaster', '灾厄']].forEach(([id, lbl]) => {
         fHtml += `<button type="button" class="aw-chip ${UI.codexFilterTier === id ? 'aw-chip--on' : ''}" data-aw-cx-tr="${id}">${lbl}</button>`;
@@ -14716,10 +14986,28 @@ function createMapUiController(host, options) {
         };
       });
       const unblockAllBtn = shell.filterBtnsSpan.querySelector('[data-aw-cx-unblockall]');
-      if (unblockAllBtn && typeof opts.clearBlacklist === 'function') {
+      if (unblockAllBtn) {
         unblockAllBtn.onclick = ev => {
           ev.stopPropagation();
-          Promise.resolve(opts.clearBlacklist()).then(() => { renderCodexModal(true); });
+          Promise.all([
+            typeof opts.clearBlacklist === 'function' ? Promise.resolve(opts.clearBlacklist()) : Promise.resolve(),
+            typeof opts.clearMutedPool === 'function' ? Promise.resolve(opts.clearMutedPool()) : Promise.resolve()
+          ]).then(() => { renderCodexModal(true); });
+        };
+      }
+      const cxUnlBtn = shell.filterBtnsSpan.querySelector('[data-aw-cx-unlmode]');
+      if (cxUnlBtn && typeof opts.setPoolPolicy === 'function') {
+        cxUnlBtn.onclick = ev => {
+          ev.stopPropagation();
+          const nextMode = cxUnlBtn.getAttribute('data-aw-cx-unlmode') || 'normal';
+          Promise.resolve(opts.setPoolPolicy({ unlockedMode: nextMode })).then(() => { renderCodexModal(true); });
+        };
+      }
+      const cxHideBtn = shell.filterBtnsSpan.querySelector('[data-aw-cx-hideseen]');
+      if (cxHideBtn && typeof opts.setPoolPolicy === 'function') {
+        cxHideBtn.onclick = ev => {
+          ev.stopPropagation();
+          Promise.resolve(opts.setPoolPolicy({ hideSeenOnMap: !poolPolicy.hideSeenOnMap })).then(() => { renderCodexModal(true); });
         };
       }
       shell.filterBtnsSpan.querySelectorAll('[data-aw-cx-tr]').forEach(b => {
@@ -14746,6 +15034,8 @@ function createMapUiController(host, options) {
         const unl = unlocked[e.name];
         const cand = candMap[e.name];
         const isBlk = blacklistSet.has(e.name);
+        const isMuted = mutedSet.has(e.name);
+        const isChased = chasedSet.has(e.name);
         const revealed = Boolean(unl || cand || UI.codexBrowseAll);
         const isSel = selected && selected.name === e.name;
         const itemCls = 'aw-codex-item' +
@@ -14753,11 +15043,15 @@ function createMapUiController(host, options) {
           (cand ? (cand.isHighProb ? ' aw-codex-item--high' : ' aw-codex-item--ok') : '') +
           (!revealed ? ' aw-codex-item--locked' : '');
 
-        const statusBadge = isBlk
-          ? '<span class="aw-tag-pill" style="opacity:0.78">权重降低</span>'
-          : (unl
-            ? '<span class="aw-tag-pill">★ 已收录</span>'
-            : (cand ? `<span class="${cand.isHighProb ? 'aw-cand-pill aw-cand-pill--high' : 'aw-cand-pill'}">${cand.isHighProb ? '◎ 高概率' : '◌ 可遇'} ${cand.probPct}%</span>` : '<span class="aw-note-muted">？ 未遇见</span>'));
+        const statusBadge = isMuted
+          ? '<span class="aw-tag-pill" style="opacity:0.78">🚫 暂退池</span>'
+          : (isBlk
+            ? '<span class="aw-tag-pill" style="opacity:0.78">⏬ 降权</span>'
+            : (isChased
+              ? '<span class="aw-tag-pill" style="border-color:rgba(217,119,6,0.55)">🎯 增权</span>'
+              : (unl
+                ? '<span class="aw-tag-pill">★ 已收录</span>'
+                : (cand ? `<span class="${cand.isHighProb ? 'aw-cand-pill aw-cand-pill--high' : 'aw-cand-pill'}">${cand.isHighProb ? '◎ 高概率' : '◌ 可遇'} ${cand.probPct}%</span>` : '<span class="aw-note-muted">？ 未遇见</span>'))));
         const displayName = revealed ? e.name : `??? · 未知${TIER_NAMES[e.tier] || '天象'}`;
         bHtml += `<button type="button" class="${itemCls}" data-aw-cx-pick="${esc(e.name)}">${renderWeatherIcon(revealed ? e.iconKey : 'cloudy', UI.iconMode, 15)}<span style="flex:1;min-width:0"><b>${esc(displayName)}</b> <span class="aw-note-muted">[${esc(TIER_NAMES[e.tier] || e.tier)}]</span></span>${statusBadge}</button>`;
       });
@@ -14770,14 +15064,24 @@ function createMapUiController(host, options) {
       const unl = unlocked[selected.name];
       const cand = candMap[selected.name];
       const isBlkSel = blacklistSet.has(selected.name);
+      const isMutedSel = mutedSet.has(selected.name);
+      const isChasedSel = chasedSet.has(selected.name);
       const revealed = Boolean(unl || cand || UI.codexBrowseAll);
       const regNames = (selected.regionIds || []).map(id => (REGION_BY_ID[id] && REGION_BY_ID[id].shortName) || id);
       const regionHint = regNames.length >= 13 ? '全大陆广域' : (regNames.slice(0, 5).join('、') + (regNames.length > 5 ? ' 等地' : '') || '待探索');
       const monthHint = selected.months && selected.months.length ? `${selected.months.join('/')}月` : '全年皆可';
 
-      const blkBtnHtml = typeof opts.toggleBlacklist === 'function'
-        ? `<button type="button" class="aw-chip ${isBlkSel ? 'aw-chip--on' : ''}" data-aw-cx-blk="${esc(selected.name)}" title="保留图鉴展示但压低随机权重至极低频（约 4%），对天帷大彗等长周期天象尤佳">${isBlkSel ? '恢复权重' : '权重降低'}</button>`
+      const isDisasterEntry = selected.tier === 'disaster';
+      const chaseBtnHtml = (!isDisasterEntry && typeof opts.toggleChasePin === 'function')
+        ? `<button type="button" class="aw-chip ${isChasedSel ? 'aw-chip--on' : ''}" data-aw-cx-chase="${esc(selected.name)}" title="在全适配大区中提高此天象的随机权重（4倍权重，非必出），点此开关">${isChasedSel ? '✓ 已提高权重' : '🎯 提高权重'}</button>`
         : '';
+      const blkBtnHtml = (!isDisasterEntry && typeof opts.toggleBlacklist === 'function')
+        ? `<button type="button" class="aw-chip ${isBlkSel ? 'aw-chip--on' : ''}" data-aw-cx-blk="${esc(selected.name)}" title="保留图鉴展示但压低随机权重至极低频（约 4%），对天帷大彗等长周期天象尤佳">${isBlkSel ? '✓ 已降权(4%)' : '⏬ 降低权重'}</button>`
+        : '';
+      const muteBtnHtml = (!isDisasterEntry && typeof opts.toggleMutedPool === 'function')
+        ? `<button type="button" class="aw-chip ${isMutedSel ? 'aw-chip--on' : ''}" data-aw-cx-mute="${esc(selected.name)}" title="图鉴中完整保留查阅记录，但本天象暂时退出随机池不再刷出（可随时放回）">${isMutedSel ? '↩ 放回随机池' : '🚫 暂退随机池'}</button>`
+        : '';
+      const weightGroupHtml = `<span style="display:inline-flex;gap:4px;flex-wrap:wrap">${chaseBtnHtml}${blkBtnHtml}${muteBtnHtml}</span>`;
 
       const radar = evaluateEntryRadar(selected, snap, { isBlacklisted: isBlkSel });
       let radarHtml = '';
@@ -14848,7 +15152,7 @@ function createMapUiController(host, options) {
       }
 
       if (!revealed) {
-        bHtml += `<div class="aw-card-title">${renderWeatherIcon('cloudy', UI.iconMode, 18)}<span>??? · 未知${esc(TIER_NAMES[selected.tier] || '天象')}</span><span style="margin-left:auto">${blkBtnHtml}</span></div>`;
+        bHtml += `<div class="aw-card-title">${renderWeatherIcon('cloudy', UI.iconMode, 18)}<span>??? · 未知${esc(TIER_NAMES[selected.tier] || '天象')}</span><span style="margin-left:auto">${weightGroupHtml}</span></div>`;
         bHtml += radarHtml;
         bHtml += `<div class="aw-lore-meta">
           <div><span class="aw-lore-chip">出没大区</span><span>${esc(regionHint)}</span></div>
@@ -14859,7 +15163,7 @@ function createMapUiController(host, options) {
         const memoBtnHtml = (UI.modMemoBook && typeof opts.onOpenMemoBook === 'function')
           ? `<button type="button" class="aw-chip" data-aw-cx-memo="${esc(selected.name)}" title="在天象手札本中书写此天象的旅途感想（零Token消耗）">✎ 记入天象手札</button>`
           : '';
-        bHtml += `<div class="aw-card-title">${renderWeatherIcon(selected.iconKey, UI.iconMode, 18)}<span>${esc(selected.name)}</span><span class="aw-tag-pill">${esc(TIER_NAMES[selected.tier] || selected.tier)}</span><span style="margin-left:auto;display:inline-flex;gap:5px;flex-wrap:wrap">${blkBtnHtml}${memoBtnHtml}</span></div>`;
+        bHtml += `<div class="aw-card-title">${renderWeatherIcon(selected.iconKey, UI.iconMode, 18)}<span>${esc(selected.name)}</span><span class="aw-tag-pill">${esc(TIER_NAMES[selected.tier] || selected.tier)}</span><span style="margin-left:auto;display:inline-flex;gap:5px;flex-wrap:wrap">${weightGroupHtml}${memoBtnHtml}</span></div>`;
         if (unl) {
           bHtml += `<div class="aw-note-muted" style="margin-top:4px">★ 首次收录：${esc(unl.firstAt || '本存档')} · ${esc(unl.region || '阿斯塔利亚')}</div>`;
         } else if (cand) {
@@ -14880,12 +15184,28 @@ function createMapUiController(host, options) {
     if (nextListEl && shouldKeepListScroll && prevListScroll > 0) {
       nextListEl.scrollTop = prevListScroll;
     }
+    const chaseBtn = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('[data-aw-cx-chase]') : null;
+    if (chaseBtn && typeof opts.toggleChasePin === 'function') {
+      chaseBtn.onclick = ev => {
+        ev.stopPropagation();
+        const nm = chaseBtn.getAttribute('data-aw-cx-chase') || '';
+        if (nm) Promise.resolve(opts.toggleChasePin(nm, '__all__')).then(() => { renderCodexModal(true); });
+      };
+    }
     const blkBtn = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('[data-aw-cx-blk]') : null;
     if (blkBtn && typeof opts.toggleBlacklist === 'function') {
       blkBtn.onclick = ev => {
         ev.stopPropagation();
         const nm = blkBtn.getAttribute('data-aw-cx-blk') || '';
         if (nm) Promise.resolve(opts.toggleBlacklist(nm)).then(() => { renderCodexModal(true); });
+      };
+    }
+    const muteBtn = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('[data-aw-cx-mute]') : null;
+    if (muteBtn && typeof opts.toggleMutedPool === 'function') {
+      muteBtn.onclick = ev => {
+        ev.stopPropagation();
+        const nm = muteBtn.getAttribute('data-aw-cx-mute') || '';
+        if (nm) Promise.resolve(opts.toggleMutedPool(nm)).then(() => { renderCodexModal(true); });
       };
     }
     const radarTogBtn = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('[data-aw-cx-radartog]') : null;
@@ -15144,7 +15464,7 @@ const SEED_KEY = 'astaria_weather_seed';
 const ETERNAL_MODE_KEY = 'astaria_weather_eternal_mode';
 const AUTO_RELOAD_VER_KEY = '__astaria_weather_auto_reloaded_ver__';
 const CDN_CFG_KEY = '__astaria_weather_cdn_cfg__';
-const SCRIPT_VERSION = '1.4.2';
+const SCRIPT_VERSION = '1.4.3';
 const DEFAULT_CDN_REPO = 'danxiaoniao-glitch/danhuang-astaria-weather';
 const JSDELIVR_HOSTS = ['cdn.jsdelivr.net', 'testingcf.jsdelivr.net'];
 const EXTENDED_JSDELIVR_HOSTS = ['testingcf.jsdelivr.net', 'fastly.jsdelivr.net', 'gcore.jsdelivr.net', 'cdn.jsdelivr.net'];
@@ -15698,6 +16018,10 @@ function bootAstariaWeather(host) {
     const chasedNames = extractChasedPhenomena(userTexts, STATE.catalog);
     const pins = loadChasePins(h);
     const blacklistNames = loadBlacklist(h);
+    const mutedNames = loadMutedPool(h);
+    const poolPolicy = loadPoolPolicy(h);
+    const codexData = loadCodex(h);
+    const unlockedNames = Object.keys((codexData && codexData.unlocked) || {});
     return computeWorldWeather({
       seed,
       worldTime,
@@ -15707,6 +16031,9 @@ function bootAstariaWeather(host) {
       eternalOverride: getEternalOverride(),
       chasedNames,
       blacklistedNames: blacklistNames,
+      mutedNames,
+      unlockedNames,
+      poolPolicy,
       chasePins: pins.items,
       msgId,
       mageBias: getMageBias(),
@@ -15732,6 +16059,7 @@ function bootAstariaWeather(host) {
           loreCatalog: STATE.catalog,
           msgId,
           blacklistNames: loadBlacklist(h),
+          mutedNames: loadMutedPool(h),
           autoMintMemo
         });
         const curTurnKey = buildTurnKey(snap, msgId);
@@ -15850,18 +16178,45 @@ function bootAstariaWeather(host) {
       getChasePins: () => loadChasePins(h),
       toggleChasePin: async (name, regionId) => {
         const curMsgId = getLatestMessageId();
-        const res = toggleChasePin(h, name, regionId, curMsgId);
+        const res = toggleChasePin(h, name, regionId || '__all__', curMsgId);
+        if (res && res.pinned && name) {
+          saveBlacklist(h, loadBlacklist(h).filter(x => x !== name));
+          saveMutedPool(h, loadMutedPool(h).filter(x => x !== name));
+        }
         await syncLatest(false);
         return res;
       },
       getBlacklist: () => loadBlacklist(h),
       toggleBlacklist: async (name) => {
         const res = toggleBlacklist(h, name);
+        if (res && res.blacklisted && name) {
+          saveMutedPool(h, loadMutedPool(h).filter(x => x !== name));
+        }
         await syncLatest(false);
         return res;
       },
       clearBlacklist: async () => {
         const res = clearBlacklist(h);
+        await syncLatest(false);
+        return res;
+      },
+      getMutedPool: () => loadMutedPool(h),
+      toggleMutedPool: async (name) => {
+        const res = toggleMutedPool(h, name);
+        if (res && res.muted && name) {
+          saveBlacklist(h, loadBlacklist(h).filter(x => x !== name));
+        }
+        await syncLatest(false);
+        return res;
+      },
+      clearMutedPool: async () => {
+        const res = clearMutedPool(h);
+        await syncLatest(false);
+        return res;
+      },
+      getPoolPolicy: () => loadPoolPolicy(h),
+      setPoolPolicy: async (patch) => {
+        const res = savePoolPolicy(h, patch);
         await syncLatest(false);
         return res;
       },

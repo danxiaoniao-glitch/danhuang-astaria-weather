@@ -42,6 +42,13 @@ const BUILT_IN_CHANGELOG_MD = [
   '> 不管是好奇，还是在游玩的过程中有了一些新问题，或许更新内容中藏着答案。',
   '',
   '---',
+  '## v1.4.3 权重控制迁入图鉴 · 全域竖排横幅 · 手账撕页/相册修复（2026-11-29）',
+  '- **权重控制全面迁入图鉴**：移除地图预报详卡内易误触的手机端长按/右键加权，将 **「🎯 提高权重」「⏬ 降低权重(4%)」「🚫 暂退随机池」** 全部统一收纳到 **「📖 图鉴」** 顶栏按钮中，一键开启/取消且互斥防冲突。',
+  '- **图鉴防看腻与随机池调度拓展**：图鉴与总控新增 **「已收录自动避让（正常 / 自动降权 4% / 自动暂退随机池）」** 与 **「防看腻：预报隐藏已收录天象」** 开关，已解锁条目完整保留在图鉴中随时可查阅或恢复。',
+  '- **全域通用天象（如魔力涨潮/魔力落潮）左下角竖排并列**：全大陆同期通用的星穹/魔力潮汐不再重复刷屏挂满 14 个地区气泡，而是与 **「☾ 永夜」** 统一收纳在地图左下角 **竖向并列小横幅区**，同时触发时上下整齐并列，点击横幅直达图鉴。',
+  '- **手账本撕页与手机端相册选图修复**：修复酒馆变量深度合并导致的「撕掉的纸页复活到排序末尾」Bug；优化移动端相册触发器寿命与离屏挂载，手机端选择图片可正常拉起系统相册/图库并完成贴纸/自定义纸页。',
+  '',
+  '---',
   '## v1.4.2 手机端手札红色书签拖动与位置记忆（2026-11-29）',
   '- **手札新增底部红丝带/外框拖动与记忆**：按住手札底部的 **红色书签丝带（或手札外圈皮革边缘）** 即可自由拖动整本手札，松手自动 **记忆位置** 并在下次打开时恢复；**双击红色书签** 可一键居中复位。',
   '- **手机端防顶部裁切夹紧**：手札容器改用动态视口高度（`100dvh`）并结合可视区域边界夹紧，打开或重绘时自动把越界偏移拉回可见屏幕内，避免手札上移只露下半截。',
@@ -722,7 +729,7 @@ function createMapUiController(host, options) {
     return null;
   }
 
-  const STYLE_VER = '1.4.2';
+  const STYLE_VER = '1.4.3';
 
   function ensureStyles(doc) {
     if (!doc) return;
@@ -862,11 +869,42 @@ function createMapUiController(host, options) {
       #__aw_astro_bar__ {
         position: absolute; left: 10px; bottom: 10px; z-index: 8910;
         max-width: min(560px, calc(100% - 290px));
+        display: flex; flex-direction: column; align-items: flex-start; gap: 5px;
+        background: transparent; border: none; box-shadow: none; padding: 0;
+        font: 11px/1.55 "Noto Sans SC", "Microsoft YaHei", sans-serif;
+        pointer-events: none;
+      }
+      .aw-global-stack {
+        display: flex; flex-direction: column; align-items: flex-start; gap: 4px;
+        max-width: 100%; pointer-events: none;
+      }
+      .aw-global-banner {
+        display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap;
+        max-width: 100%; padding: 3px 9px; border-radius: 999px;
+        font-size: 10.5px; font-weight: 700; line-height: 1.35;
+        border: 1px solid var(--theme-card-border, rgba(130, 100, 62, 0.5));
+        background: color-mix(in srgb, var(--theme-card-bg, rgba(247, 239, 222, 0.94)) 92%, transparent);
+        color: var(--theme-text-primary, #2b2015);
+        box-shadow: 0 3px 12px rgba(0,0,0,0.24);
+        backdrop-filter: blur(5px);
+        pointer-events: auto; cursor: pointer;
+      }
+      .aw-global-banner--warn {
+        background: rgba(127, 29, 29, 0.88);
+        border-color: rgba(248, 113, 113, 0.6);
+        color: #fee2e2;
+      }
+      .aw-global-banner--mana {
+        background: color-mix(in srgb, #065f46 22%, var(--theme-card-bg, rgba(247, 239, 222, 0.95)));
+        border-color: rgba(16, 185, 129, 0.55);
+        color: var(--theme-text-primary, #064e3b);
+      }
+      .aw-astro-card {
+        width: 100%;
         border: 1px solid var(--theme-card-border, rgba(130, 100, 62, 0.45));
         border-radius: 10px;
         background: color-mix(in srgb, var(--theme-card-bg, rgba(247, 239, 222, 0.95)) 94%, transparent);
         color: var(--theme-text-primary, #2b2015);
-        font: 11px/1.55 "Noto Sans SC", "Microsoft YaHei", sans-serif;
         box-shadow: 0 4px 18px rgba(0,0,0,0.28);
         backdrop-filter: blur(5px);
         pointer-events: auto;
@@ -1877,7 +1915,7 @@ function createMapUiController(host, options) {
       };
     }
     UI.changelogModal = cm;
-    syncChangelogVersion(opts.scriptVersion || '1.4.2');
+    syncChangelogVersion(opts.scriptVersion || '1.4.3');
     const curMd = readChangelogStore(AW_CHANGELOG_CUR_KEY, BUILT_IN_CHANGELOG_MD);
     const prevMd = readChangelogStore(AW_CHANGELOG_PREV_KEY, '');
     const trimmedCur = curMd.trim();
@@ -1999,16 +2037,17 @@ function createMapUiController(host, options) {
     const defaultRepo = String(opts.defaultCdnRepo || DEFAULT_GH_REPO);
     const cdnCfg = typeof opts.getCdnConfig === 'function'
       ? opts.getCdnConfig()
-      : { enabled: false, repo: defaultRepo, targetVersion: opts.scriptVersion || '1.4.2', activeVersion: opts.scriptVersion || '1.4.2' };
-    const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || '1.4.2');
+      : { enabled: false, repo: defaultRepo, targetVersion: opts.scriptVersion || '1.4.3', activeVersion: opts.scriptVersion || '1.4.3' };
+    const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || '1.4.3');
     const rMode = typeof opts.getRealismMode === 'function' ? (opts.getRealismMode() || UI.realismMode) : UI.realismMode;
     const bRaw = typeof opts.getWeatherBracket === 'function' ? (opts.getWeatherBracket() || UI.weatherBracket) : UI.weatherBracket;
     const bPair = parseBracketPair(bRaw);
     const cBrief = typeof opts.getContinentBrief === 'function' ? opts.getContinentBrief() !== false : true;
+    const poolPolicy = typeof opts.getPoolPolicy === 'function' ? (opts.getPoolPolicy() || { unlockedMode: 'normal', hideSeenOnMap: false }) : { unlockedMode: 'normal', hideSeenOnMap: false };
     const tStats = typeof opts.getTokenStats === 'function'
       ? opts.getTokenStats(rMode, bPair.raw, cBrief)
       : getRealismTokenStats(UI.snapshot, { realismMode: rMode, bracketPair: bPair.raw, continentBrief: cBrief });
-    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.modCodexEntry}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${UI.modSovereignBanner}|${rMode}|${cBrief}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}`;
+    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.modCodexEntry}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${UI.modSovereignBanner}|${rMode}|${cBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}`;
     if (!forceRebuild && mp._awKey === key) return;
     mp._awKey = key;
 
@@ -2028,6 +2067,25 @@ function createMapUiController(host, options) {
         <button type="button" class="aw-mod-toggle ${on ? 'aw-mod-toggle--on' : ''}" data-aw-mod="${id}">${on ? '已开启' : '已关闭'}</button>
       </div>`;
     });
+
+    html += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:4px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+        <span class="aw-mod-name">防看腻：预报隐藏已收录天象</span>
+        <button type="button" class="aw-mod-toggle ${poolPolicy.hideSeenOnMap ? 'aw-mod-toggle--on' : ''}" data-aw-hideseen="1">${poolPolicy.hideSeenOnMap ? '已开启' : '已关闭'}</button>
+      </div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
+        <span class="aw-mod-name">已收录自动避让 <span class="aw-tag-pill">保留图鉴</span></span>
+        <span style="display:inline-flex;gap:4px;flex-wrap:wrap">
+          <button type="button" class="aw-chip ${poolPolicy.unlockedMode === 'normal' ? 'aw-chip--on' : ''}" data-aw-unlmode="normal">正常</button>
+          <button type="button" class="aw-chip ${poolPolicy.unlockedMode === 'downweight' ? 'aw-chip--on' : ''}" data-aw-unlmode="downweight">自动降权4%</button>
+          <button type="button" class="aw-chip ${poolPolicy.unlockedMode === 'mute' ? 'aw-chip--on' : ''}" data-aw-unlmode="mute">暂退随机池</button>
+        </span>
+      </div>
+      <details class="aw-mod-details">
+        <summary>展开防看腻与随机池调度说明</summary>
+        <div>开启「预报隐藏已收录」后，地图大区气泡不重复展示图鉴已收集的非灾厄天象（全大陆星穹如魔力涨/落潮移至左下横幅）；设「自动降权」或「暂退随机池」可让你在图鉴完整保留条目，同时大幅或彻底避开已见过的天象（图鉴单条可手动例外加权）。</div>
+      </details>
+    </div>`;
 
     html += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:4px">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
@@ -2399,6 +2457,29 @@ function createMapUiController(host, options) {
         renderModulesPop(true);
       }
     };
+    const hideSeenBtn = mp.querySelector('[data-aw-hideseen]');
+    if (hideSeenBtn) {
+      hideSeenBtn.onclick = ev => {
+        ev.stopPropagation();
+        const nextHide = !poolPolicy.hideSeenOnMap;
+        if (typeof opts.setPoolPolicy === 'function') {
+          Promise.resolve(opts.setPoolPolicy({ hideSeenOnMap: nextHide })).then(() => { renderAll(true); });
+        } else {
+          renderAll(true);
+        }
+      };
+    }
+    mp.querySelectorAll('[data-aw-unlmode]').forEach(btn => {
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        const mode = btn.getAttribute('data-aw-unlmode') || 'normal';
+        if (typeof opts.setPoolPolicy === 'function') {
+          Promise.resolve(opts.setPoolPolicy({ unlockedMode: mode })).then(() => { renderAll(true); });
+        } else {
+          renderAll(true);
+        }
+      };
+    });
     mp.querySelectorAll('[data-aw-bracket]').forEach(btn => {
       btn.onclick = ev => {
         ev.stopPropagation();
@@ -3100,6 +3181,10 @@ function createMapUiController(host, options) {
     if (!snap || !snap.regions) return;
     const hereId = snap.location ? snap.location.regionId : '';
     const svgDefs = defs || (UI.svg && UI.svg.querySelector ? UI.svg.querySelector('defs') : null);
+    const poolPolicy = typeof opts.getPoolPolicy === 'function' ? (opts.getPoolPolicy() || {}) : {};
+    const hideSeen = Boolean(poolPolicy.hideSeenOnMap);
+    const codexData = hideSeen && typeof opts.getCodex === 'function' ? (opts.getCodex() || {}) : {};
+    const unlockedMap = codexData.unlocked || {};
 
     for (const [rid, reg] of Object.entries(snap.regions)) {
       const el = UI.badgeMap[rid];
@@ -3126,7 +3211,8 @@ function createMapUiController(host, options) {
           (UI.selectedRegionId === rid ? ' aw-region-badge--selected' : '') +
           (hereId === rid ? ' aw-region-badge--here' : '') +
           (reg.hasDisaster ? ' aw-region-badge--disaster' : '');
-        const specTxt = reg.special ? `<span class="aw-badge-spec">· ${esc(reg.special.name)}</span>` : '';
+        const hideSpec = Boolean(reg.special && (reg.special.isGlobalBanner || (hideSeen && reg.special.kind !== 'disaster' && unlockedMap[reg.special.name])));
+        const specTxt = (reg.special && !hideSpec) ? `<span class="aw-badge-spec">· ${esc(reg.special.name)}</span>` : '';
         const hereDot = hereId === rid ? '<span class="aw-here-beacon" title="当前所在大区"><span class="aw-here-pulse"></span><span class="aw-here-dot"></span></span>' : '';
         const nextHtml = `${renderWeatherIcon(iconKey, UI.iconMode, 15)}<span class="aw-badge-text"><span class="aw-badge-name">${esc(reg.shortName)}${hereDot}</span><span class="aw-badge-weather">${esc(reg.base.label)} ${specTxt}</span></span>`;
         if (el._awLastHtml !== nextHtml) {
@@ -3173,13 +3259,27 @@ function createMapUiController(host, options) {
       ab.style.display = 'none';
       return;
     }
-    ab.style.display = 'block';
+    ab.style.display = 'flex';
     const t = snap.time;
     const cel = snap.celestial;
+    const globalList = Array.isArray(snap.globalPhenomena) ? snap.globalPhenomena : [];
 
-    let html = `<div class="aw-astro-head ${UI.astroCollapsed ? 'aw-astro-head--collapsed' : ''}" data-aw-astro-toggle="1">`;
+    let html = '';
+    if (snap.eternalNight || globalList.length) {
+      html += '<div class="aw-global-stack" data-aw-global-stack="1">';
+      if (snap.eternalNight) {
+        html += `<span class="aw-global-banner aw-global-banner--warn" title="全大陆进入永夜状态；可在右上状态条点击切换">☾ 阿斯塔利亚的永夜笼罩中</span>`;
+      }
+      globalList.forEach(gp => {
+        const cls = gp.kind === 'disaster' ? 'aw-global-banner aw-global-banner--warn' : 'aw-global-banner aw-global-banner--mana';
+        html += `<button type="button" class="${cls}" data-aw-global-jump="${esc(gp.name)}" title="${esc(gp.summary || gp.name)}（全大陆共见天象 · 点击查看图鉴）">${renderWeatherIcon(gp.icon || 'celestial', UI.iconMode, 13)}<span>${esc(gp.tagLabel || gp.name)} · 全域生效</span></button>`;
+      });
+      html += '</div>';
+    }
+
+    html += '<div class="aw-astro-card">';
+    html += `<div class="aw-astro-head ${UI.astroCollapsed ? 'aw-astro-head--collapsed' : ''}" data-aw-astro-toggle="1">`;
     html += `<span class="aw-astro-title">✦ ${esc(t.era)}纪元${t.year}年 ${t.month}月${t.day}日 (${esc(t.season)}·${esc(t.monthName)}) · ${esc(t.weekday)} [${esc(t.periodLabel)}]</span>`;
-    if (snap.eternalNight) html += `<span class="aw-tag-pill aw-tag-pill--warn">☾ 阿斯塔利亚的永夜笼罩中</span>`;
     if (t.festival) html += `<span class="aw-tag-pill">${esc(t.festival)}</span>`;
     (snap.disasters || []).forEach(d => {
       html += `<span class="aw-tag-pill aw-tag-pill--warn">⚠ ${esc(d.name)}·${esc(d.stage)}</span>`;
@@ -3210,8 +3310,19 @@ function createMapUiController(host, options) {
       }
       html += '</div>';
     }
+    html += '</div>';
 
     ab.innerHTML = html;
+    ab.querySelectorAll('[data-aw-global-jump]').forEach(btn => {
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        UI.codexSelectedName = btn.getAttribute('data-aw-global-jump') || '';
+        UI.codexOpen = true;
+        UI.settingsOpen = false;
+        renderSettingsPop(false);
+        renderCodexModal(true);
+      };
+    });
     const head = ab.querySelector('[data-aw-astro-toggle]');
     if (head) {
       head.onclick = ev => {
@@ -3334,10 +3445,12 @@ function createMapUiController(host, options) {
     const effM = ax.effectiveMagic != null ? ax.effectiveMagic : 50;
     const curBias = (typeof opts.getMageBias === 'function' ? opts.getMageBias() : null) || { temp: 0, moist: 0, magic: 0 };
     const pinsAll = (typeof opts.getChasePins === 'function' ? opts.getChasePins() : null) || { items: [] };
-    const pinsHere = (pinsAll.items || []).filter(it => it.regionId === rid);
+    const pinsHere = (pinsAll.items || []).filter(it => it.regionId === rid || it.regionId === '__all__');
     const pinSig = pinsHere.map(p => `${p.name}@${p.activeFromMsgId}`).join(',');
+    const globalListCard = Array.isArray(snap.globalPhenomena) ? snap.globalPhenomena : [];
+    const globalSig = globalListCard.map(g => g.name).join(',');
     const syncRaw = reg.narrativeSync ? reg.narrativeSync.rawText : '';
-    const cardKey = `${UI.msgId}|${rid}|${UI.iconMode}|${reg.base.label}|${reg.special && reg.special.name}|${isHere && snap.localSurprise && snap.localSurprise.name}|${snap.eternalNight}|${effT}|${effW}|${effM}|${UI.showMageTuner}|${UI.candsCollapsed}|${syncRaw}|${pinSig}|${curBias.temp},${curBias.moist},${curBias.magic}`;
+    const cardKey = `${UI.msgId}|${rid}|${UI.iconMode}|${reg.base.label}|${reg.special && reg.special.name}|${isHere && snap.localSurprise && snap.localSurprise.name}|${snap.eternalNight}|${globalSig}|${effT}|${effW}|${effM}|${UI.showMageTuner}|${UI.candsCollapsed}|${syncRaw}|${pinSig}|${curBias.temp},${curBias.moist},${curBias.magic}`;
     const wasVisible = dc.style.display === 'block';
     dc.style.display = 'block';
     if (!forceRebuild && wasVisible && dc._awKey === cardKey) return;
@@ -3380,11 +3493,15 @@ function createMapUiController(host, options) {
       html += `<div class="aw-card-sec"><div class="aw-special-box ${reg.hasDisaster ? 'aw-special-box--disaster' : ''}"><b>${reg.hasDisaster ? '⚠ 灾厄警报' : '✦ 正在显现'}：${esc(reg.special.name)}</b><br>${esc(reg.special.summary)}</div></div>`;
     }
 
+    if (globalListCard.length) {
+      html += `<div class="aw-card-sec"><div class="aw-special-box"><b>🌌 全大陆共鸣天象</b>：${globalListCard.map(g => `<button type="button" class="aw-chip" style="margin:2px 4px 0 0" data-aw-codex-jump="${esc(g.name)}">${esc(g.name)}</button>`).join('')}</div></div>`;
+    }
+
     if (isHere && snap.localSurprise && (!reg.special || reg.special.name !== snap.localSurprise.name)) {
       html += `<div class="aw-card-sec"><div class="aw-special-box"><b>✧ 局部偶遇天象：${esc(snap.localSurprise.name)}</b><br>${esc(snap.localSurprise.summary)}</div></div>`;
     }
 
-    // Live candidate trigger probabilities from active Worldbook entries (collapsible + scrollable; left-click codex, right-click chase weight)
+    // Live candidate trigger probabilities from active Worldbook entries (click opens Codex where weight controls live)
     const cands = Array.isArray(reg.candidates) ? reg.candidates : [];
     const pinMapHere = {};
     pinsHere.forEach(p => { pinMapHere[p.name] = p; });
@@ -3402,12 +3519,12 @@ function createMapUiController(host, options) {
         html += '<div class="aw-chase-bar"><span>✦ 寻象加权：</span>';
         pinsHere.forEach(p => {
           const isAct = curNum >= (Number(p.activeFromMsgId) || 0);
-          html += `<button type="button" class="aw-chip aw-chip--on" data-aw-unpin="${esc(p.name)}" title="点击取消对「${esc(p.name)}」的寻象追寻">${esc(p.name)}·${isAct ? '加权中' : '下轮生效'} ✕</button>`;
+          html += `<button type="button" class="aw-chip aw-chip--on" data-aw-unpin="${esc(p.name)}" data-aw-unpin-reg="${esc(p.regionId)}" title="点击取消对「${esc(p.name)}」的寻象追寻">${esc(p.name)}·${isAct ? '加权中' : '下轮生效'} ✕</button>`;
         });
         html += '</div>';
       }
       if (!UI.candsCollapsed && cands.length > 0) {
-        html += '<div class="aw-note-muted" style="margin-top:3px;font-size:10px">左键看图鉴 ｜ 右键(或长按)设/消寻象加权（下轮起提升概率，非必出）</div>';
+        html += '<div class="aw-note-muted" style="margin-top:3px;font-size:10px">点击条目直达图鉴｜提高权重 / 降权 / 暂退随机池请前往「📖 图鉴」统一一键操作</div>';
         html += '<div class="aw-cand-wrap">';
         cands.slice(0, 24).forEach(c => {
           const pin = pinMapHere[c.name];
@@ -3416,9 +3533,7 @@ function createMapUiController(host, options) {
           const cls = (c.tier === 'disaster' ? 'aw-cand-pill aw-cand-pill--disaster' : (c.isHighProb ? 'aw-cand-pill aw-cand-pill--high' : 'aw-cand-pill')) +
             (isChasedNow ? ' aw-cand-pill--chased' : '');
           const mark = c.tier === 'disaster' ? '⚠' : (c.isHighProb ? '◎' : '◌');
-          const tip = isPinned
-            ? `✦ 正在追寻中（下回合起纳入寻象加权，右键取消）｜${c.summary || c.name}`
-            : `${c.summary || c.name}（左键看图鉴 / 右键追寻加权）`;
+          const tip = `${c.summary || c.name}（点击在图鉴查看详情与权重开关）`;
           html += `<button type="button" class="${cls}" data-aw-codex-jump="${esc(c.name)}" title="${esc(tip)}">${mark} ${esc(c.name)} ${c.probPct}%${isChasedNow ? ' ✦' : ''}</button>`;
         });
         html += '</div>';
@@ -3494,41 +3609,17 @@ function createMapUiController(host, options) {
       btn.onclick = ev => {
         ev.stopPropagation();
         const cname = btn.getAttribute('data-aw-unpin') || '';
+        const pinReg = btn.getAttribute('data-aw-unpin-reg') || rid;
         if (cname && typeof opts.toggleChasePin === 'function') {
-          Promise.resolve(opts.toggleChasePin(cname, rid)).then(() => {
+          Promise.resolve(opts.toggleChasePin(cname, pinReg)).then(() => {
             renderDetailCard(true);
           });
         }
       };
     });
     dc.querySelectorAll('[data-aw-codex-jump]').forEach(btn => {
-      let longPressFired = false;
-      let pressTimer = null;
-      const fireTogglePin = () => {
-        const cname = btn.getAttribute('data-aw-codex-jump') || '';
-        if (!cname || typeof opts.toggleChasePin !== 'function') return;
-        Promise.resolve(opts.toggleChasePin(cname, rid)).then(() => {
-          renderDetailCard(true);
-        });
-      };
-      btn.oncontextmenu = ev => {
-        if (ev && ev.preventDefault) ev.preventDefault();
-        if (ev && ev.stopPropagation) ev.stopPropagation();
-        fireTogglePin();
-      };
-      btn.ontouchstart = () => {
-        longPressFired = false;
-        if (pressTimer) clearTimeout(pressTimer);
-        pressTimer = setTimeout(() => {
-          longPressFired = true;
-          fireTogglePin();
-        }, 520);
-      };
-      btn.ontouchmove = () => { if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; } };
-      btn.ontouchend = () => { if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; } };
       btn.onclick = ev => {
         ev.stopPropagation();
-        if (longPressFired) { longPressFired = false; return; }
         UI.codexSelectedName = btn.getAttribute('data-aw-codex-jump') || '';
         UI.codexOpen = true;
         UI.settingsOpen = false;
@@ -4065,11 +4156,17 @@ function createMapUiController(host, options) {
     const unlocked = codex.unlocked || {};
     const blacklistArr = typeof opts.getBlacklist === 'function' ? (opts.getBlacklist() || []) : [];
     const blacklistSet = new Set(blacklistArr);
+    const mutedArr = typeof opts.getMutedPool === 'function' ? (opts.getMutedPool() || []) : [];
+    const mutedSet = new Set(mutedArr);
+    const pinsAll = (typeof opts.getChasePins === 'function' ? opts.getChasePins() : null) || { items: [] };
+    const chasedArr = Array.from(new Set((pinsAll.items || []).map(it => it && it.name).filter(Boolean)));
+    const chasedSet = new Set(chasedArr);
+    const poolPolicy = typeof opts.getPoolPolicy === 'function' ? (opts.getPoolPolicy() || { unlockedMode: 'normal', hideSeenOnMap: false }) : { unlockedMode: 'normal', hideSeenOnMap: false };
     const curReg = snap && snap.currentRegion;
     const candMap = {};
     ((curReg && curReg.candidates) || []).forEach(c => { candMap[c.name] = c; });
 
-    const stateKey = `${entries.length}|${Object.keys(unlocked).length}|${blacklistArr.join(',')}|${curReg ? curReg.id : ''}|${((curReg && curReg.candidates) || []).length}|${UI.codexBrowseAll}|${UI.codexFilterStatus}|${UI.codexFilterTier}|${UI.codexSearch}|${UI.codexSelectedName}|${UI.codexRadarExpanded}|${UI.codexTheme}|${UI.codexDevOpen}|${UI.codexCovenantOpen}|${UI.iconMode}`;
+    const stateKey = `${entries.length}|${Object.keys(unlocked).length}|${blacklistArr.join(',')}|${mutedArr.join(',')}|${chasedArr.join(',')}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${curReg ? curReg.id : ''}|${((curReg && curReg.candidates) || []).length}|${UI.codexBrowseAll}|${UI.codexFilterStatus}|${UI.codexFilterTier}|${UI.codexSearch}|${UI.codexSelectedName}|${UI.codexRadarExpanded}|${UI.codexTheme}|${UI.codexDevOpen}|${UI.codexCovenantOpen}|${UI.iconMode}`;
     if (!forceRebuild && cm._awKey === stateKey) return;
     cm._awKey = stateKey;
 
@@ -4090,7 +4187,9 @@ function createMapUiController(host, options) {
       const cand = candMap[e.name];
       if (UI.codexFilterStatus === 'unlocked' && !isUnl) return false;
       if (UI.codexFilterStatus === 'here' && !cand) return false;
+      if (UI.codexFilterStatus === 'chased' && !chasedSet.has(e.name)) return false;
       if (UI.codexFilterStatus === 'blacklisted' && !blacklistSet.has(e.name)) return false;
+      if (UI.codexFilterStatus === 'muted' && !mutedSet.has(e.name)) return false;
       if (searchLow) {
         const revealed = isUnl || Boolean(cand) || UI.codexBrowseAll;
         const hay = revealed ? `${e.name} ${e.summary} ${e.content}`.toLowerCase() : `${TIER_NAMES[e.tier] || ''} ${(e.regionIds || []).join(' ')}`.toLowerCase();
@@ -4194,15 +4293,29 @@ function createMapUiController(host, options) {
     shell.bodyDiv.setAttribute('class', 'aw-codex-body');
 
     // 2. Update Filter Chips ONLY (never touches <input data-aw-cx-search>)
-    const filterKey = `${UI.codexFilterStatus}|${UI.codexFilterTier}|${blacklistArr.length}`;
+    const filterKey = `${UI.codexFilterStatus}|${UI.codexFilterTier}|${blacklistArr.length}|${mutedArr.length}|${chasedArr.length}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}`;
     if (shell.filterBtnsSpan._awKey !== filterKey) {
       shell.filterBtnsSpan._awKey = filterKey;
       let fHtml = '';
-      [['all', '全部'], ['here', '本区可遇'], ['unlocked', '已收录'], ['blacklisted', `已降权(${blacklistArr.length})`]].forEach(([id, lbl]) => {
+      [
+        ['all', '全部'],
+        ['here', '本区可遇'],
+        ['unlocked', '已收录'],
+        ['chased', `🎯 已增权(${chasedArr.length})`],
+        ['blacklisted', `⏬ 已降权(${blacklistArr.length})`],
+        ['muted', `🚫 已暂退(${mutedArr.length})`]
+      ].forEach(([id, lbl]) => {
         fHtml += `<button type="button" class="aw-chip ${UI.codexFilterStatus === id ? 'aw-chip--on' : ''}" data-aw-cx-st="${id}">${lbl}</button>`;
       });
-      if (blacklistArr.length > 0 && typeof opts.clearBlacklist === 'function') {
-        fHtml += '<button type="button" class="aw-chip" data-aw-cx-unblockall="1" title="恢复所有降权天象的正常随机权重">全部恢复权重</button>';
+      if ((blacklistArr.length > 0 || mutedArr.length > 0) && (typeof opts.clearBlacklist === 'function' || typeof opts.clearMutedPool === 'function')) {
+        fHtml += '<button type="button" class="aw-chip" data-aw-cx-unblockall="1" title="恢复所有降权/暂退天象的正常随机权重">全部恢复权重</button>';
+      }
+      if (typeof opts.setPoolPolicy === 'function') {
+        const um = poolPolicy.unlockedMode || 'normal';
+        const nextUm = um === 'normal' ? 'downweight' : (um === 'downweight' ? 'mute' : 'normal');
+        const umLabel = um === 'mute' ? '已收录:暂退随机池' : (um === 'downweight' ? '已收录:自动降权4%' : '已收录:正常抽取');
+        fHtml += `<button type="button" class="aw-chip ${um !== 'normal' ? 'aw-chip--on' : ''}" data-aw-cx-unlmode="${nextUm}" title="点击切换已收录天象的随机池策略（正常 → 自动降权4% → 暂退随机池；图鉴仍完整保留，单条可手动增权）">${umLabel}</button>`;
+        fHtml += `<button type="button" class="aw-chip ${poolPolicy.hideSeenOnMap ? 'aw-chip--on' : ''}" data-aw-cx-hideseen="1" title="防看腻：开启后地图大区气泡不再显示已收录的非灾厄天象">${poolPolicy.hideSeenOnMap ? '✓ 预报隐已收录' : '预报显已收录'}</button>`;
       }
       [['all', '全层级'], ['region', '大区'], ['celestial', '星穹'], ['micro', '微观'], ['mana', '魔力'], ['grace', '神恩'], ['sovereign', '尊位'], ['disaster', '灾厄']].forEach(([id, lbl]) => {
         fHtml += `<button type="button" class="aw-chip ${UI.codexFilterTier === id ? 'aw-chip--on' : ''}" data-aw-cx-tr="${id}">${lbl}</button>`;
@@ -4217,10 +4330,28 @@ function createMapUiController(host, options) {
         };
       });
       const unblockAllBtn = shell.filterBtnsSpan.querySelector('[data-aw-cx-unblockall]');
-      if (unblockAllBtn && typeof opts.clearBlacklist === 'function') {
+      if (unblockAllBtn) {
         unblockAllBtn.onclick = ev => {
           ev.stopPropagation();
-          Promise.resolve(opts.clearBlacklist()).then(() => { renderCodexModal(true); });
+          Promise.all([
+            typeof opts.clearBlacklist === 'function' ? Promise.resolve(opts.clearBlacklist()) : Promise.resolve(),
+            typeof opts.clearMutedPool === 'function' ? Promise.resolve(opts.clearMutedPool()) : Promise.resolve()
+          ]).then(() => { renderCodexModal(true); });
+        };
+      }
+      const cxUnlBtn = shell.filterBtnsSpan.querySelector('[data-aw-cx-unlmode]');
+      if (cxUnlBtn && typeof opts.setPoolPolicy === 'function') {
+        cxUnlBtn.onclick = ev => {
+          ev.stopPropagation();
+          const nextMode = cxUnlBtn.getAttribute('data-aw-cx-unlmode') || 'normal';
+          Promise.resolve(opts.setPoolPolicy({ unlockedMode: nextMode })).then(() => { renderCodexModal(true); });
+        };
+      }
+      const cxHideBtn = shell.filterBtnsSpan.querySelector('[data-aw-cx-hideseen]');
+      if (cxHideBtn && typeof opts.setPoolPolicy === 'function') {
+        cxHideBtn.onclick = ev => {
+          ev.stopPropagation();
+          Promise.resolve(opts.setPoolPolicy({ hideSeenOnMap: !poolPolicy.hideSeenOnMap })).then(() => { renderCodexModal(true); });
         };
       }
       shell.filterBtnsSpan.querySelectorAll('[data-aw-cx-tr]').forEach(b => {
@@ -4247,6 +4378,8 @@ function createMapUiController(host, options) {
         const unl = unlocked[e.name];
         const cand = candMap[e.name];
         const isBlk = blacklistSet.has(e.name);
+        const isMuted = mutedSet.has(e.name);
+        const isChased = chasedSet.has(e.name);
         const revealed = Boolean(unl || cand || UI.codexBrowseAll);
         const isSel = selected && selected.name === e.name;
         const itemCls = 'aw-codex-item' +
@@ -4254,11 +4387,15 @@ function createMapUiController(host, options) {
           (cand ? (cand.isHighProb ? ' aw-codex-item--high' : ' aw-codex-item--ok') : '') +
           (!revealed ? ' aw-codex-item--locked' : '');
 
-        const statusBadge = isBlk
-          ? '<span class="aw-tag-pill" style="opacity:0.78">权重降低</span>'
-          : (unl
-            ? '<span class="aw-tag-pill">★ 已收录</span>'
-            : (cand ? `<span class="${cand.isHighProb ? 'aw-cand-pill aw-cand-pill--high' : 'aw-cand-pill'}">${cand.isHighProb ? '◎ 高概率' : '◌ 可遇'} ${cand.probPct}%</span>` : '<span class="aw-note-muted">？ 未遇见</span>'));
+        const statusBadge = isMuted
+          ? '<span class="aw-tag-pill" style="opacity:0.78">🚫 暂退池</span>'
+          : (isBlk
+            ? '<span class="aw-tag-pill" style="opacity:0.78">⏬ 降权</span>'
+            : (isChased
+              ? '<span class="aw-tag-pill" style="border-color:rgba(217,119,6,0.55)">🎯 增权</span>'
+              : (unl
+                ? '<span class="aw-tag-pill">★ 已收录</span>'
+                : (cand ? `<span class="${cand.isHighProb ? 'aw-cand-pill aw-cand-pill--high' : 'aw-cand-pill'}">${cand.isHighProb ? '◎ 高概率' : '◌ 可遇'} ${cand.probPct}%</span>` : '<span class="aw-note-muted">？ 未遇见</span>'))));
         const displayName = revealed ? e.name : `??? · 未知${TIER_NAMES[e.tier] || '天象'}`;
         bHtml += `<button type="button" class="${itemCls}" data-aw-cx-pick="${esc(e.name)}">${renderWeatherIcon(revealed ? e.iconKey : 'cloudy', UI.iconMode, 15)}<span style="flex:1;min-width:0"><b>${esc(displayName)}</b> <span class="aw-note-muted">[${esc(TIER_NAMES[e.tier] || e.tier)}]</span></span>${statusBadge}</button>`;
       });
@@ -4271,14 +4408,24 @@ function createMapUiController(host, options) {
       const unl = unlocked[selected.name];
       const cand = candMap[selected.name];
       const isBlkSel = blacklistSet.has(selected.name);
+      const isMutedSel = mutedSet.has(selected.name);
+      const isChasedSel = chasedSet.has(selected.name);
       const revealed = Boolean(unl || cand || UI.codexBrowseAll);
       const regNames = (selected.regionIds || []).map(id => (REGION_BY_ID[id] && REGION_BY_ID[id].shortName) || id);
       const regionHint = regNames.length >= 13 ? '全大陆广域' : (regNames.slice(0, 5).join('、') + (regNames.length > 5 ? ' 等地' : '') || '待探索');
       const monthHint = selected.months && selected.months.length ? `${selected.months.join('/')}月` : '全年皆可';
 
-      const blkBtnHtml = typeof opts.toggleBlacklist === 'function'
-        ? `<button type="button" class="aw-chip ${isBlkSel ? 'aw-chip--on' : ''}" data-aw-cx-blk="${esc(selected.name)}" title="保留图鉴展示但压低随机权重至极低频（约 4%），对天帷大彗等长周期天象尤佳">${isBlkSel ? '恢复权重' : '权重降低'}</button>`
+      const isDisasterEntry = selected.tier === 'disaster';
+      const chaseBtnHtml = (!isDisasterEntry && typeof opts.toggleChasePin === 'function')
+        ? `<button type="button" class="aw-chip ${isChasedSel ? 'aw-chip--on' : ''}" data-aw-cx-chase="${esc(selected.name)}" title="在全适配大区中提高此天象的随机权重（4倍权重，非必出），点此开关">${isChasedSel ? '✓ 已提高权重' : '🎯 提高权重'}</button>`
         : '';
+      const blkBtnHtml = (!isDisasterEntry && typeof opts.toggleBlacklist === 'function')
+        ? `<button type="button" class="aw-chip ${isBlkSel ? 'aw-chip--on' : ''}" data-aw-cx-blk="${esc(selected.name)}" title="保留图鉴展示但压低随机权重至极低频（约 4%），对天帷大彗等长周期天象尤佳">${isBlkSel ? '✓ 已降权(4%)' : '⏬ 降低权重'}</button>`
+        : '';
+      const muteBtnHtml = (!isDisasterEntry && typeof opts.toggleMutedPool === 'function')
+        ? `<button type="button" class="aw-chip ${isMutedSel ? 'aw-chip--on' : ''}" data-aw-cx-mute="${esc(selected.name)}" title="图鉴中完整保留查阅记录，但本天象暂时退出随机池不再刷出（可随时放回）">${isMutedSel ? '↩ 放回随机池' : '🚫 暂退随机池'}</button>`
+        : '';
+      const weightGroupHtml = `<span style="display:inline-flex;gap:4px;flex-wrap:wrap">${chaseBtnHtml}${blkBtnHtml}${muteBtnHtml}</span>`;
 
       const radar = evaluateEntryRadar(selected, snap, { isBlacklisted: isBlkSel });
       let radarHtml = '';
@@ -4349,7 +4496,7 @@ function createMapUiController(host, options) {
       }
 
       if (!revealed) {
-        bHtml += `<div class="aw-card-title">${renderWeatherIcon('cloudy', UI.iconMode, 18)}<span>??? · 未知${esc(TIER_NAMES[selected.tier] || '天象')}</span><span style="margin-left:auto">${blkBtnHtml}</span></div>`;
+        bHtml += `<div class="aw-card-title">${renderWeatherIcon('cloudy', UI.iconMode, 18)}<span>??? · 未知${esc(TIER_NAMES[selected.tier] || '天象')}</span><span style="margin-left:auto">${weightGroupHtml}</span></div>`;
         bHtml += radarHtml;
         bHtml += `<div class="aw-lore-meta">
           <div><span class="aw-lore-chip">出没大区</span><span>${esc(regionHint)}</span></div>
@@ -4360,7 +4507,7 @@ function createMapUiController(host, options) {
         const memoBtnHtml = (UI.modMemoBook && typeof opts.onOpenMemoBook === 'function')
           ? `<button type="button" class="aw-chip" data-aw-cx-memo="${esc(selected.name)}" title="在天象手札本中书写此天象的旅途感想（零Token消耗）">✎ 记入天象手札</button>`
           : '';
-        bHtml += `<div class="aw-card-title">${renderWeatherIcon(selected.iconKey, UI.iconMode, 18)}<span>${esc(selected.name)}</span><span class="aw-tag-pill">${esc(TIER_NAMES[selected.tier] || selected.tier)}</span><span style="margin-left:auto;display:inline-flex;gap:5px;flex-wrap:wrap">${blkBtnHtml}${memoBtnHtml}</span></div>`;
+        bHtml += `<div class="aw-card-title">${renderWeatherIcon(selected.iconKey, UI.iconMode, 18)}<span>${esc(selected.name)}</span><span class="aw-tag-pill">${esc(TIER_NAMES[selected.tier] || selected.tier)}</span><span style="margin-left:auto;display:inline-flex;gap:5px;flex-wrap:wrap">${weightGroupHtml}${memoBtnHtml}</span></div>`;
         if (unl) {
           bHtml += `<div class="aw-note-muted" style="margin-top:4px">★ 首次收录：${esc(unl.firstAt || '本存档')} · ${esc(unl.region || '阿斯塔利亚')}</div>`;
         } else if (cand) {
@@ -4381,12 +4528,28 @@ function createMapUiController(host, options) {
     if (nextListEl && shouldKeepListScroll && prevListScroll > 0) {
       nextListEl.scrollTop = prevListScroll;
     }
+    const chaseBtn = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('[data-aw-cx-chase]') : null;
+    if (chaseBtn && typeof opts.toggleChasePin === 'function') {
+      chaseBtn.onclick = ev => {
+        ev.stopPropagation();
+        const nm = chaseBtn.getAttribute('data-aw-cx-chase') || '';
+        if (nm) Promise.resolve(opts.toggleChasePin(nm, '__all__')).then(() => { renderCodexModal(true); });
+      };
+    }
     const blkBtn = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('[data-aw-cx-blk]') : null;
     if (blkBtn && typeof opts.toggleBlacklist === 'function') {
       blkBtn.onclick = ev => {
         ev.stopPropagation();
         const nm = blkBtn.getAttribute('data-aw-cx-blk') || '';
         if (nm) Promise.resolve(opts.toggleBlacklist(nm)).then(() => { renderCodexModal(true); });
+      };
+    }
+    const muteBtn = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('[data-aw-cx-mute]') : null;
+    if (muteBtn && typeof opts.toggleMutedPool === 'function') {
+      muteBtn.onclick = ev => {
+        ev.stopPropagation();
+        const nm = muteBtn.getAttribute('data-aw-cx-mute') || '';
+        if (nm) Promise.resolve(opts.toggleMutedPool(nm)).then(() => { renderCodexModal(true); });
       };
     }
     const radarTogBtn = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('[data-aw-cx-radartog]') : null;

@@ -5,7 +5,8 @@ const { computeWorldWeather, extractChasedPhenomena } = require('./engine');
 const {
   saveWeatherToChat, ensureWeatherBridgeWorldbook, loadCodex, recordCodexFromSnapshot,
   loadMemoBook, ackMemoTurn, buildTurnKey,
-  loadChasePins, toggleChasePin, loadBlacklist, toggleBlacklist, clearBlacklist,
+  loadChasePins, toggleChasePin, loadBlacklist, saveBlacklist, toggleBlacklist, clearBlacklist,
+  loadMutedPool, saveMutedPool, toggleMutedPool, clearMutedPool, loadPoolPolicy, savePoolPolicy,
   loadMemoShare, clearMemoShare, loadRealismMode, saveRealismMode,
   loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief,
   getRealismTokenStats, VAR_MAGE_BIAS
@@ -18,7 +19,7 @@ const SEED_KEY = 'astaria_weather_seed';
 const ETERNAL_MODE_KEY = 'astaria_weather_eternal_mode';
 const AUTO_RELOAD_VER_KEY = '__astaria_weather_auto_reloaded_ver__';
 const CDN_CFG_KEY = '__astaria_weather_cdn_cfg__';
-const SCRIPT_VERSION = '1.4.2';
+const SCRIPT_VERSION = '1.4.3';
 const DEFAULT_CDN_REPO = 'danxiaoniao-glitch/danhuang-astaria-weather';
 const JSDELIVR_HOSTS = ['cdn.jsdelivr.net', 'testingcf.jsdelivr.net'];
 const EXTENDED_JSDELIVR_HOSTS = ['testingcf.jsdelivr.net', 'fastly.jsdelivr.net', 'gcore.jsdelivr.net', 'cdn.jsdelivr.net'];
@@ -572,6 +573,10 @@ function bootAstariaWeather(host) {
     const chasedNames = extractChasedPhenomena(userTexts, STATE.catalog);
     const pins = loadChasePins(h);
     const blacklistNames = loadBlacklist(h);
+    const mutedNames = loadMutedPool(h);
+    const poolPolicy = loadPoolPolicy(h);
+    const codexData = loadCodex(h);
+    const unlockedNames = Object.keys((codexData && codexData.unlocked) || {});
     return computeWorldWeather({
       seed,
       worldTime,
@@ -581,6 +586,9 @@ function bootAstariaWeather(host) {
       eternalOverride: getEternalOverride(),
       chasedNames,
       blacklistedNames: blacklistNames,
+      mutedNames,
+      unlockedNames,
+      poolPolicy,
       chasePins: pins.items,
       msgId,
       mageBias: getMageBias(),
@@ -606,6 +614,7 @@ function bootAstariaWeather(host) {
           loreCatalog: STATE.catalog,
           msgId,
           blacklistNames: loadBlacklist(h),
+          mutedNames: loadMutedPool(h),
           autoMintMemo
         });
         const curTurnKey = buildTurnKey(snap, msgId);
@@ -724,18 +733,45 @@ function bootAstariaWeather(host) {
       getChasePins: () => loadChasePins(h),
       toggleChasePin: async (name, regionId) => {
         const curMsgId = getLatestMessageId();
-        const res = toggleChasePin(h, name, regionId, curMsgId);
+        const res = toggleChasePin(h, name, regionId || '__all__', curMsgId);
+        if (res && res.pinned && name) {
+          saveBlacklist(h, loadBlacklist(h).filter(x => x !== name));
+          saveMutedPool(h, loadMutedPool(h).filter(x => x !== name));
+        }
         await syncLatest(false);
         return res;
       },
       getBlacklist: () => loadBlacklist(h),
       toggleBlacklist: async (name) => {
         const res = toggleBlacklist(h, name);
+        if (res && res.blacklisted && name) {
+          saveMutedPool(h, loadMutedPool(h).filter(x => x !== name));
+        }
         await syncLatest(false);
         return res;
       },
       clearBlacklist: async () => {
         const res = clearBlacklist(h);
+        await syncLatest(false);
+        return res;
+      },
+      getMutedPool: () => loadMutedPool(h),
+      toggleMutedPool: async (name) => {
+        const res = toggleMutedPool(h, name);
+        if (res && res.muted && name) {
+          saveBlacklist(h, loadBlacklist(h).filter(x => x !== name));
+        }
+        await syncLatest(false);
+        return res;
+      },
+      clearMutedPool: async () => {
+        const res = clearMutedPool(h);
+        await syncLatest(false);
+        return res;
+      },
+      getPoolPolicy: () => loadPoolPolicy(h),
+      setPoolPolicy: async (patch) => {
+        const res = savePoolPolicy(h, patch);
         await syncLatest(false);
         return res;
       },

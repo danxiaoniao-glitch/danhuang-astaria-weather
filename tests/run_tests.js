@@ -8,7 +8,7 @@ const { REGIONS, mapDisasterToRegions, resolveLocation } = require('../src/regio
 const { parseLoreEntries, findBracketedLoreTerms, parseBracketPair } = require('../src/loreScanner');
 const { computeWorldWeather, matchEntryCondition, detectEternalNight, extractChasedPhenomena, extractAscensionState, detectWeatherMageAffinity, parseNarrativeWeatherSync, evaluateEntryRadar } = require('../src/engine');
 const { buildTavernWorldbookEntry } = require('../src/devEditor');
-const { buildPromptText, loadCodex, recordCodexFromSnapshot, loadMemoBook, exportMemoDiaryText, importMemoDiaryText, toggleMemoPin, renameMemoGroup, upsertMemoSticker, removeMemoSticker, tearMemoPage, claimInboxPaper, dismissInboxPaper, clearInboxPapers, applyMemoCodexSync, loadFavoriteMemes, addFavoriteMeme, removeFavoriteMeme, listMemoVaultSnapshots, saveMemoVaultSnapshot, loadMemoShare, setMemoShare, clearMemoShare, toggleChasePin, loadBlacklist, toggleBlacklist, clearBlacklist, loadRealismMode, saveRealismMode, loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief, getRealismTokenStats } = require('../src/bridge');
+const { buildPromptText, loadCodex, recordCodexFromSnapshot, loadMemoBook, exportMemoDiaryText, importMemoDiaryText, toggleMemoPin, renameMemoGroup, upsertMemoSticker, removeMemoSticker, tearMemoPage, claimInboxPaper, dismissInboxPaper, clearInboxPapers, applyMemoCodexSync, loadFavoriteMemes, addFavoriteMeme, removeFavoriteMeme, listMemoVaultSnapshots, saveMemoVaultSnapshot, loadMemoShare, setMemoShare, clearMemoShare, toggleChasePin, loadBlacklist, toggleBlacklist, clearBlacklist, loadMutedPool, toggleMutedPool, clearMutedPool, loadPoolPolicy, savePoolPolicy, loadRealismMode, saveRealismMode, loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief, getRealismTokenStats } = require('../src/bridge');
 const { createTextFloatController } = require('../src/textFloat');
 const { createMemoBookController, MB_FONTS, MB_TEXTURES, MB_RULINGS, MB_STICKER_PACKS } = require('../src/memoBook');
 const { createMapUiController } = require('../src/ui');
@@ -1545,7 +1545,7 @@ test('Auto-reload triggers once 5s after first enabling script (naming 蛋黄鸟
     setTimeout(() => {
       try {
         assert.strictEqual(reloadCount, 1, 'Triggers reload once after countdown completes');
-        assert.strictEqual(ls.getItem('__astaria_weather_auto_reloaded_ver__'), '1.4.2', 'Persists version flag before reload');
+        assert.strictEqual(ls.getItem('__astaria_weather_auto_reloaded_ver__'), '1.4.3', 'Persists version flag before reload');
         const res2 = scheduleInitialAutoReload(mockHost, { seconds: 5, stepMs: 12 });
         assert.strictEqual(res2.scheduled, false);
         assert.strictEqual(res2.reason, 'already_reloaded', 'Subsequent boot after reload never loops');
@@ -3414,7 +3414,7 @@ test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Pu
     { is_user: false, message: '『不落黄昏』正笼罩天际。' }
   ];
   const evChatVars = {};
-  const evLs = { _m: { '__astaria_weather_auto_reloaded_ver__': '1.4.2' }, getItem(k) { return this._m[k] || null; }, setItem(k, v) { this._m[k] = String(v); }, removeItem(k) { delete this._m[k]; } };
+  const evLs = { _m: { '__astaria_weather_auto_reloaded_ver__': '1.4.3' }, getItem(k) { return this._m[k] || null; }, setItem(k, v) { this._m[k] = String(v); }, removeItem(k) { delete this._m[k]; } };
   const evHost = {
     document: evDoc,
     localStorage: evLs,
@@ -3499,8 +3499,8 @@ test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Pu
   const upgLs = { getItem: k => upgStore[k] || null, setItem: (k, v) => { upgStore[k] = String(v); }, removeItem: k => { delete upgStore[k]; } };
   let briefToggledTo = null;
   const upgCtrl = createMapUiController({ document: evDoc, localStorage: upgLs }, {
-    scriptVersion: '1.4.2',
-    getCdnConfig: () => ({ enabled: false, repo: 'danxiaoniao-glitch/danhuang-astaria-weather', targetVersion: '1.4.2' }),
+    scriptVersion: '1.4.3',
+    getCdnConfig: () => ({ enabled: false, repo: 'danxiaoniao-glitch/danhuang-astaria-weather', targetVersion: '1.4.3' }),
     getRealismMode: () => 'atmosphere',
     getWeatherBracket: () => '『』',
     getContinentBrief: () => loadContinentBrief(bHost),
@@ -3511,12 +3511,12 @@ test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Pu
   upgCtrl.UI.modulesPop = mkEl3('div', evDoc);
   upgCtrl.UI.modulesOpen = true;
   upgCtrl.renderModulesPop(true);
-  assert.ok(upgCtrl.UI.modulesPop.innerHTML.includes('运行 v1.4.2') && upgCtrl.UI.modulesPop.innerHTML.includes('尊位冠冕横幅') && upgCtrl.UI.modulesPop.innerHTML.includes('鸽子乐园') && upgCtrl.UI.modulesPop.innerHTML.includes('附带全大陆14区简况') && upgCtrl.UI.modulesPop.innerHTML.includes('data-aw-resize="modules"') && upgCtrl.UI.modulesPop.innerHTML.includes('aw-mod-details'), 'Cloud updater displays live running v1.4.2 header, sovereign toggle, 鸽子乐园 guidance, resize grip & collapsible details');
+  assert.ok(upgCtrl.UI.modulesPop.innerHTML.includes('运行 v1.4.3') && upgCtrl.UI.modulesPop.innerHTML.includes('尊位冠冕横幅') && upgCtrl.UI.modulesPop.innerHTML.includes('鸽子乐园') && upgCtrl.UI.modulesPop.innerHTML.includes('附带全大陆14区简况') && upgCtrl.UI.modulesPop.innerHTML.includes('data-aw-resize="modules"') && upgCtrl.UI.modulesPop.innerHTML.includes('aw-mod-details'), 'Cloud updater displays live running v1.4.3 header, sovereign toggle, 鸽子乐园 guidance, resize grip & collapsible details');
   upgCtrl.UI.modulesPop.querySelector('[data-aw-cbrief]').onclick({ stopPropagation() {} });
   assert.strictEqual(briefToggledTo, true, 'Clicking 14-region brief toggle switches it back on');
   upgCtrl.UI.modulesPop.querySelector('[data-aw-open-changelog]').onclick({ stopPropagation() {} });
   const clUpd = evDoc.getElementById('__aw_changelog_modal__');
-  assert.ok(clUpd && clUpd.innerHTML.includes('v1.4.2') && clUpd.innerHTML.includes('日常Token不足1000') && clUpd.innerHTML.includes('思维链') && clUpd.innerHTML.includes('鸽子乐园'), 'Auto-syncs built-in changelog to v1.4.2 with 1000-token wording');
+  assert.ok(clUpd && clUpd.innerHTML.includes('v1.4.3') && clUpd.innerHTML.includes('日常Token不足1000') && clUpd.innerHTML.includes('思维链') && clUpd.innerHTML.includes('鸽子乐园'), 'Auto-syncs built-in changelog to v1.4.3 with 1000-token wording');
   assert.ok(upgStore['__astaria_weather_changelog_prev__'].includes('v1.3.3 旧缓存公告'), 'Backs up previous cached changelog for restore');
 
   // 6. Verify v1.4.1 Sovereign Banner collapses long 400-char divineTitle by default, expands on click, and hides via × or master toggle
@@ -3550,6 +3550,181 @@ test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Pu
   ]);
   assert.ok(wb11Sample.byName['星环连闪'].regionIds.includes('augustium') && !wb11Sample.byName['星环连闪'].regionIds.includes('exile_frozen'), '星环连闪 covers continent while excluding arctic frozen zone');
   assert.ok(wb11Sample.byName['黑色地狱'].regionIds.includes('augustium') && wb11Sample.byName['黑色地狱'].regionIds.includes('solentis'), '黑色地狱 covers human city-states & ports cleanly');
+});
+
+test('v1.4.3: Codex Weight Controls, Tear-Page Deep-Merge Fix, Mobile Album Picker, Global Bottom-Left Banners & Anti-Fatigue Policy', () => {
+  // 1. Deep-merge insertOrAssignVariables simulation must NEVER resurrect a torn page at the end of order
+  const deepMerge = (dst, src) => {
+    Object.keys(src).forEach(k => {
+      if (Array.isArray(src[k])) dst[k] = src[k].slice();
+      else if (src[k] && typeof src[k] === 'object' && !Array.isArray(src[k])) {
+        if (!dst[k] || typeof dst[k] !== 'object' || Array.isArray(dst[k])) dst[k] = {};
+        deepMerge(dst[k], src[k]);
+      } else dst[k] = src[k];
+    });
+  };
+  const dmStore = {
+    astaria_weather_memo: {
+      entries: {
+        '不落黄昏': { name: '不落黄昏', note: 'keep1', pinned: false, groupId: '', updatedAt: 1 },
+        '极光爆发': { name: '极光爆发', note: 'tear-me', pinned: false, groupId: '', updatedAt: 2 },
+        '翠雷': { name: '翠雷', note: 'keep2', pinned: false, groupId: '', updatedAt: 3 }
+      },
+      order: ['不落黄昏', '极光爆发', '翠雷'],
+      torn: {}
+    },
+    astaria_weather_codex: { unlocked: { '不落黄昏': { firstAt: '1日' }, '极光爆发': { firstAt: '2日' }, '翠雷': { firstAt: '3日' } } }
+  };
+  const dmHost = {
+    getVariables: () => dmStore,
+    insertOrAssignVariables: patch => deepMerge(dmStore, patch)
+  };
+  tearMemoPage(dmHost, '极光爆发', 'turn-1');
+  const reloadedMemo = loadMemoBook(dmHost);
+  assert.deepStrictEqual(reloadedMemo.order, ['不落黄昏', '翠雷'], 'Torn page permanently removed under deep-merge without drifting to end of order');
+  assert.strictEqual(reloadedMemo.entries['极光爆发'], undefined, 'Purges leftover deep-merged torn entry cleanly on load');
+
+  // 2. Continent-wide phenomena (魔力落潮/魔力涨潮) lift into snapshot.globalPhenomena + render vertically in bottom-left #__aw_astro_bar__ instead of polluting all 14 region badges
+  const globalCat = parseLoreEntries([
+    { comment: '[DLC][天气][魔力涨潮]', enabled: true, content: '魔力天象-魔力涨潮:\n  常见地带: 全大陆\n  景象: 青月满月带来全境魔力潮汐。' },
+    { comment: '[DLC][天气][魔力落潮]', enabled: true, content: '魔力天象-魔力落潮:\n  常见地带: 全大陆\n  景象: 青月新月引起全境魔力退潮。' },
+    { comment: '[DLC][天气][流星雨]', enabled: true, content: '星穹天象-流星雨:\n  常见地带: 帝都、草原\n  出现条件: 夜晚晴空\n  景象: 流星划破夜空。' }
+  ]);
+  const ebbSnap = computeWorldWeather({
+    seed: 'global-banner-test',
+    worldTime: '复兴纪元488年-5月-30日-星期六-14:00',
+    worldLocation: '帝国腹地·帝都奥古斯都',
+    loreCatalog: globalCat,
+    statData: { 事件: { 信号: ['ETERNAL_NIGHT_active'] } }
+  });
+  assert.ok(ebbSnap.globalPhenomena.some(g => g.name === '魔力落潮') && ebbSnap.eternalNight === true, 'Detects 魔力落潮 alongside Eternal Night as continent-wide globalPhenomena');
+  assert.ok(Object.values(ebbSnap.regions).every(r => !r.special || r.special.name !== '魔力落潮'), 'Region badges do not spam · 魔力落潮 across all 14 macro-regions');
+
+  // 3. Muted pool (暂退随机池) & Anti-fatigue Pool Policy + Codex-only weight transfer + Hide Seen on Map
+  const muteLsMem = {};
+  const muteHost = {
+    localStorage: { getItem: k => muteLsMem[k] || null, setItem: (k, v) => { muteLsMem[k] = String(v); }, removeItem: k => { delete muteLsMem[k]; } }
+  };
+  toggleMutedPool(muteHost, '流星雨');
+  assert.deepStrictEqual(loadMutedPool(muteHost), ['流星雨'], 'Persists 暂退随机池 entry cleanly');
+  const mutedSnap = computeWorldWeather({
+    seed: 'global-banner-test',
+    worldTime: '复兴纪元488年-5月-30日-星期六-22:00',
+    worldLocation: '帝国腹地·帝都奥古斯都',
+    loreCatalog: globalCat,
+    mutedNames: loadMutedPool(muteHost)
+  });
+  assert.ok(!(mutedSnap.currentRegion.candidates || []).some(c => c.name === '流星雨'), 'Muted entry temporarily exits random pool & candidate list');
+  clearMutedPool(muteHost);
+  savePoolPolicy(muteHost, { unlockedMode: 'mute', hideSeenOnMap: true });
+  assert.deepStrictEqual(loadPoolPolicy(muteHost), { unlockedMode: 'mute', hideSeenOnMap: true }, 'Persists anti-fatigue pool policy');
+
+  // Render UI & verify bottom-left vertical stack + detail card free of long-press + Codex unified weight buttons + hideSeenOnMap
+  const mkEl4 = (tag, doc) => {
+    const el = {
+      tagName: String(tag || 'DIV').toUpperCase(),
+      style: {},
+      className: '',
+      dataset: {},
+      children: [],
+      parentElement: null,
+      _attrs: {},
+      _innerHTML: '',
+      _textContent: '',
+      appendChild(c) { c.parentElement = this; this.children.push(c); return c; },
+      remove() { if (this.parentElement) { this.parentElement.children = this.parentElement.children.filter(x => x !== this); this.parentElement = null; } },
+      setAttribute(k, v) { this._attrs[k] = String(v); if (k === 'id') this.id = String(v); if (k === 'class') this.className = String(v); },
+      getAttribute(k) { return k === 'id' ? (this.id || null) : (k in this._attrs ? this._attrs[k] : null); },
+      hasAttribute(k) { return k === 'id' ? Boolean(this.id) : (k in this._attrs); },
+      addEventListener() {},
+      removeEventListener() {},
+      closest() { return null; }
+    };
+    const parseAttrs = raw => {
+      const m = {};
+      raw.replace(/([\w-]+)=("([^"]*)"|'([^']*)')/g, (_, k, __, d, s) => { m[k] = d != null ? d : (s || ''); return ''; });
+      return m;
+    };
+    const matchSel = (node, sel) => {
+      if (!node || !sel) return false;
+      if (sel.startsWith('#')) return node.id === sel.slice(1);
+      const bm = sel.match(/^\[([^=\]]+)(?:="([^"]*)")?\]$/);
+      if (bm) return bm[2] != null ? node.getAttribute(bm[1]) === bm[2] : node.hasAttribute(bm[1]);
+      return false;
+    };
+    Object.defineProperty(el, 'innerHTML', {
+      get() { return el._innerHTML; },
+      set(val) {
+        el._innerHTML = String(val || '');
+        el._virtualNodes = [];
+        const re = /<(button|span|div|input|summary|details)\b([^>]*)>/gi;
+        let mt;
+        while ((mt = re.exec(el._innerHTML)) !== null) {
+          const vn = mkEl4(mt[1], doc);
+          const attrs = parseAttrs(mt[2]);
+          Object.keys(attrs).forEach(ak => vn.setAttribute(ak, attrs[ak]));
+          el._virtualNodes.push(vn);
+        }
+      }
+    });
+    Object.defineProperty(el, 'textContent', {
+      get() { return el._textContent || el._innerHTML.replace(/<[^>]+>/g, ''); },
+      set(val) { el._textContent = String(val || ''); }
+    });
+    el.querySelectorAll = sel => {
+      const res = [];
+      const walk = n => {
+        if (matchSel(n, sel)) res.push(n);
+        (n._virtualNodes || []).forEach(v => { if (matchSel(v, sel)) res.push(v); });
+        (n.children || []).forEach(walk);
+      };
+      walk(el);
+      return res;
+    };
+    el.querySelector = sel => el.querySelectorAll(sel)[0] || null;
+    return el;
+  };
+  const d4 = {
+    createElement: t => mkEl4(t, d4),
+    getElementById(id) { return this.documentElement.querySelector('#' + id); },
+    querySelector(s) { return this.documentElement.querySelector(s); },
+    querySelectorAll(s) { return this.documentElement.querySelectorAll(s); }
+  };
+  d4.documentElement = mkEl4('html', d4); d4.head = mkEl4('head', d4); d4.body = mkEl4('body', d4);
+  d4.documentElement.appendChild(d4.head); d4.documentElement.appendChild(d4.body);
+  const uiLs4 = { _m: {}, getItem(k) { return this._m[k] || null; }, setItem(k, v) { this._m[k] = String(v); }, removeItem(k) { delete this._m[k]; } };
+  let chaseArg = null;
+  let muteArg = null;
+  const ui4 = createMapUiController({ document: d4, localStorage: uiLs4 }, {
+    scriptVersion: '1.4.3',
+    getCatalog: () => globalCat,
+    getCodex: () => ({ unlocked: { '流星雨': { firstAt: '1日' } } }),
+    getPoolPolicy: () => loadPoolPolicy(muteHost),
+    setPoolPolicy: p => savePoolPolicy(muteHost, p),
+    getMutedPool: () => loadMutedPool(muteHost),
+    toggleMutedPool: nm => { muteArg = nm; return toggleMutedPool(muteHost, nm); },
+    getBlacklist: () => [],
+    toggleBlacklist: nm => ({ items: [nm], blacklisted: true }),
+    getChasePins: () => ({ items: [] }),
+    toggleChasePin: (nm, reg) => { chaseArg = { nm, reg }; return { items: [{ name: nm, regionId: reg }], pinned: true }; }
+  });
+  ui4.UI.doc = d4;
+  ui4.UI.snapshot = ebbSnap;
+  ui4.UI.forecastMode = true;
+  ui4.UI.astroBar = mkEl4('div', d4);
+  ui4.UI.codexModal = mkEl4('div', d4);
+  ui4.openCodexForTerm('流星雨');
+  assert.ok(ui4.UI.astroBar.innerHTML.includes('aw-global-stack') && ui4.UI.astroBar.innerHTML.includes('永夜笼罩中') && ui4.UI.astroBar.innerHTML.includes('魔力落潮'), 'Bottom-left astroBar stacks Eternal Night and 魔力落潮 vertically inside aw-global-stack');
+  // Verify all 3 weight controls work inside Codex reader (with __all__ chase target)
+  const cxModal = ui4.UI.codexModal;
+  const cxChaseBtn = cxModal.querySelector('[data-aw-cx-chase]');
+  const cxMuteBtn = cxModal.querySelector('[data-aw-cx-mute]');
+  assert.ok(cxChaseBtn && cxModal.querySelector('[data-aw-cx-blk]') && cxMuteBtn, 'Codex renders unified 🎯 提高权重 / ⏬ 降低权重 / 🚫 暂退随机池 buttons');
+  cxChaseBtn.onclick({ stopPropagation() {} });
+  cxMuteBtn.onclick({ stopPropagation() {} });
+  assert.deepStrictEqual(chaseArg, { nm: '流星雨', reg: '__all__' }, 'Codex 🎯 提高权重 applies across all matching regions (__all__)');
+  assert.strictEqual(muteArg, '流星雨', 'Codex 🚫 暂退随机池 toggles entry pause cleanly');
+  ui4.destroy();
 });
 
 runAll();
