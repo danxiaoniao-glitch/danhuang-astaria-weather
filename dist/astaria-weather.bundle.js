@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '1.5.5-player-1f0e9c98';
+  const ASTARIA_BUILD_TOKEN = '1.5.5-player-cc3adab7';
 
 // ---- calendar.js ----
 // Astaria 360-day calendar & celestial rhythm calculator
@@ -12669,7 +12669,7 @@ function createMapUiController(host, options) {
     hudEditor: null,
     codexOpen: false,
     codexDomain: 'weather',
-    creatureCodex: { category: 'all', level: 'all', status: 'all', search: '', selected: '', explore: false, radarOpen: false },
+    creatureCodex: { category: 'all', level: 'all', status: 'all', search: '', selected: '', browseAll: false, radarOpen: false },
     codexBrowseAll: false,
     codexFilterStatus: 'all', // 'all' | 'here' | 'unlocked' | 'chased' | 'blacklisted' | 'muted'
     codexFilterTier: 'all',
@@ -13683,6 +13683,13 @@ function createMapUiController(host, options) {
         display: grid; grid-template-columns: 126px minmax(0, 1fr); gap: 10px; align-items: center;
       }
       @media (max-width: 540px) { .aw-radar-grid { grid-template-columns: 1fr; } }
+      [data-aw-creature-radar-panel] { container-type: inline-size; }
+      [data-aw-creature-radar-panel] .aw-radar-formula { white-space: nowrap; overflow-x: auto; }
+      [data-aw-creature-radar-panel] .aw-radar-ax > span,
+      [data-aw-creature-radar-panel] .aw-lore-chip { white-space: nowrap; }
+      @container (max-width: 268px) {
+        [data-aw-creature-radar-panel] .aw-radar-grid { grid-template-columns: minmax(0, 1fr); }
+      }
       .aw-radar-formula {
         font-family: Consolas, "Noto Sans SC", monospace; font-size: 10px; padding: 4px 7px; border-radius: 5px;
         border: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 38%, transparent);
@@ -16850,34 +16857,82 @@ function createMapUiController(host, options) {
     return `本区概率 ${pct > 0 && pct < 0.01 ? '<0.01' : Number(pct.toFixed(2))}%`;
   }
 
+  function renderCreatureRadarPanel({ axes, gates, tips, formula }) {
+    const angles = [-Math.PI / 2, Math.PI / 6, 5 * Math.PI / 6];
+    const point = (index, value) => {
+      const radius = 42 * Math.max(0.08, Math.min(1, value / 100));
+      return [(62 + Math.cos(angles[index]) * radius).toFixed(1), (62 + Math.sin(angles[index]) * radius).toFixed(1)];
+    };
+    const points = values => values.map((value, index) => point(index, value).join(',')).join(' ');
+    const rings = [25, 50, 75, 100].map(value => `<polygon points="${points([value, value, value])}" fill="none" stroke="currentColor" stroke-opacity="0.18" stroke-dasharray="${value < 100 ? '2,2' : ''}"/>`).join('');
+    const rays = angles.map((_, index) => {
+      const [x, y] = point(index, 100);
+      return `<line x1="62" y1="62" x2="${x}" y2="${y}" stroke="currentColor" stroke-opacity="0.22"/>`;
+    }).join('');
+    const statusColor = ok => ok ? '#2f6f4e' : '#b45309';
+    const dots = axes.map((axis, index) => {
+      const [x, y] = point(index, axis.current);
+      return `<circle cx="${x}" cy="${y}" r="2.7" fill="${statusColor(axis.ok)}"/>`;
+    }).join('');
+    const captions = axes.map((axis, index) => {
+      const [x, y, anchor] = [[62, 13, 'middle'], [123, 96, 'end'], [1, 96, 'start']][index];
+      return `<text x="${x}" y="${y}" text-anchor="${anchor}" font-size="9" fill="currentColor">${esc(axis.label)} ${axis.current}</text>`;
+    }).join('');
+    const rows = [0, 2, 1].map(index => {
+      const axis = axes[index];
+      return `<div class="aw-radar-ax"><span>${esc(axis.label)}</span><div class="aw-axis-track"><div class="aw-axis-fill" style="width:${axis.current}%;background:${statusColor(axis.ok)}"></div></div><span class="aw-note-muted">${axis.current} / ${esc(axis.status)}</span></div>`;
+    }).join('');
+    const lights = gates.map(gate => `<span class="aw-lore-chip" style="opacity:${gate.ok ? '1' : '0.55'};color:${statusColor(gate.ok)}">${gate.ok ? '✓' : '✕'} ${esc(gate.label)}</span>`).join('');
+    return `<div class="aw-radar-panel aw-radar-panel--${esc(UI.codexTheme || 'journal')}" data-aw-creature-radar-panel="1">
+      <div class="aw-radar-formula">${esc(formula)}</div>
+      <div class="aw-radar-grid">
+        <div style="display:flex;flex-direction:column;align-items:center;gap:2px">
+          <svg viewBox="0 0 124 124" width="120" height="120" role="img" aria-label="${esc(axes.map(axis => axis.label).join('、'))}" style="display:block;color:var(--theme-text-primary,#2b2015)">
+            ${rings}${rays}
+            <polygon points="${points(axes.map(axis => axis.reference))}" fill="none" stroke="#2f6f4e" stroke-dasharray="3,2" stroke-width="1.2"/>
+            <polygon points="${points(axes.map(axis => axis.current))}" fill="var(--theme-primary-bg, #8b3a2b)" fill-opacity="0.22" stroke="var(--theme-primary-bg, #8b3a2b)" stroke-width="1.6"/>
+            ${dots}${captions}
+          </svg><span class="aw-note-muted" style="font-size:9.5px;white-space:nowrap">实线=当前 · 虚线=基准中值</span>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:5px"><div>${lights}</div>${rows}</div>
+      </div>
+      <div style="border-top:1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent);padding-top:5px">
+        <div class="aw-lore-lbl" style="margin-bottom:2px">如何提高遇见概率</div>
+        <ul class="aw-radar-tips">${tips.map(tip => `<li>${esc(tip)}</li>`).join('')}</ul>
+      </div>
+    </div>`;
+  }
+
   function formatCreatureRadar(row, open) {
     if (!row) return '';
-    const { axes, tips, fit } = describeCreatureRadar(row);
-    const point = (index, fraction) => {
-      const angle = index * 2 * Math.PI / axes.length - Math.PI / 2;
-      return `${(80 + Math.cos(angle) * 54 * fraction).toFixed(1)},${(80 + Math.sin(angle) * 54 * fraction).toFixed(1)}`;
-    };
-    const polygon = (fraction, attrs) => `<polygon ${attrs} points="${axes.map((axis, index) => point(index, typeof fraction === 'number' ? fraction : axis.fit / 100)).join(' ')}"/>`;
-    const number = value => Number(value.toPrecision(4));
-    const { geographyWeight, activityWeight, threatWeight, rarityWeight } = row.factors;
-    return `<button type="button" class="aw-radar-toggle" data-aw-creature-radar-toggle="1" aria-expanded="${open}">
-      <span><b>◎ 生物雷达</b> · ${esc(row.environment.regionName)} · ${esc(creatureProbabilityLabel(row))} · 生态契合 ${fit}%</span>
-      <span>展开生态演算 ${open ? '▾' : '▸'}</span>
-    </button>${open ? `<div class="aw-radar-panel aw-radar-panel--${esc(UI.codexTheme)}" data-aw-creature-radar-panel>
-      <div class="aw-radar-formula">P = 池门控 × (栖息地权 × 活跃度权 × 威胁权 × 稀缺权 × 池调度乘子) ÷ 总权重<br>
-        ${row.gate && row.totalWeight ? `${Math.round(row.gate * 100)}% × (${[geographyWeight, activityWeight, threatWeight, rarityWeight, row.poolMultiplier].map(number).join(' × ')}) ÷ ${number(row.totalWeight)} ≈ ${esc(creatureProbabilityLabel(row))}` : '0% · 当前无有效抽样池'}</div>
-      <div class="aw-radar-grid">
-        <svg viewBox="0 0 160 160" width="145" height="145" role="img" aria-label="温度、水汽、魔力、昼夜、地貌契合雷达图" style="color:var(--theme-text-primary,#675748)">
-          ${[0.25, 0.5, 0.75, 1].map(scale => polygon(scale, 'fill="none" stroke="currentColor" stroke-opacity=".22"')).join('')}
-          ${axes.map((axis, index) => `<line x1="80" y1="80" x2="${point(index, 1).split(',')[0]}" y2="${point(index, 1).split(',')[1]}" stroke="currentColor" opacity=".22"/>`).join('')}
-          ${polygon(null, 'fill="currentColor" fill-opacity=".19" stroke="currentColor" stroke-width="1.5"')}
-          ${axes.map((axis, index) => { const [x,y] = point(index, 1.22).split(','); return `<text x="${x}" y="${y}" text-anchor="middle" dominant-baseline="middle" font-size="9" fill="currentColor">${axis.label}</text>`; }).join('')}
-        </svg>
-        <div>${axes.map(axis => `<div class="aw-radar-ax"><b>${axis.label}契合 ${axis.fit}%</b> · 当前 ${esc(axis.current)} · 偏好 ${esc(axis.preference)}</div>`).join('')}
-          <div class="aw-radar-ax">活跃度 ${row.activity} · 威胁度 ${row.threat} · 稀缺度 ${row.rarity} · 天气 ${esc(row.environment.weather || '待演算')} ${row.weatherAdjustment >= 0 ? '+' : ''}${row.weatherAdjustment}</div>
-          <div class="aw-radar-ax">池乘子 ${number(row.poolMultiplier)} · 调度 ×${row.policyMultiplier} · 近期避让 ×${row.historyMultiplier}</div></div>
-      </div><b>如何提高遇见概率</b><ul class="aw-radar-tips">${tips.map(tip => `<li>${esc(tip)}</li>`).join('')}</ul>
-    </div>` : ''}`;
+    const { tips, fit } = describeCreatureRadar(row);
+    const { regionName, weather } = row.environment;
+    const summary = `<button type="button" class="aw-radar-toggle" data-aw-creature-radar-toggle="1" aria-expanded="${open}">
+      <span><b>◎ 生物雷达</b> · ${esc(regionName)} · ${esc(creatureProbabilityLabel(row))} · 生态契合 ${fit}%</span>
+      <span class="aw-note-muted">${open ? '收起雷达 ▾' : '展开三维演算 ▸'}</span>
+    </button>`;
+    if (!open) return summary;
+    const climate = Object.values(row.activityAxes);
+    const active = row.activity >= 50;
+    const gates = [
+      { label: '栖息地', ok: row.geography > 0 },
+      { label: '气候契合', ok: climate.reduce((sum, score) => sum + score, 0) / climate.length >= 45 },
+      { label: '生态活跃', ok: active },
+      { label: '生态门控', ok: row.poolMultiplier > 0 }
+    ];
+    const axes = [
+      { label: '活跃度', current: row.activity, reference: 75, ok: active, status: `${row.labels[1]} ${active ? '✓' : '△'}` },
+      { label: '稀缺度', current: row.rarity, reference: row.rarity, ok: true, status: row.labels[3] },
+      { label: '威胁度', current: row.threat, reference: row.threat, ok: true, status: row.labels[2] }
+    ];
+    const weightText = value => Number(value.toPrecision(4));
+    const probability = row.probability * 100;
+    const probPct = probability > 0 && probability < 0.01 ? '<0.01' : Number(probability.toFixed(2));
+    const environment = `${regionName} · ${weather || '天象待演算'}`;
+    const formula = row.weight > 0 && row.totalWeight > 0
+      ? `P = ${probPct}%（实时环境：${environment} · 占权重 ${weightText(row.weight)}/${weightText(row.totalWeight)}）`
+      : `P = 0%（实时环境：${environment} · 需开启生物开关或满足生态条件）`;
+    return summary + renderCreatureRadarPanel({ axes, gates, tips, formula });
   }
 
   function renderCreatureCodex(shell, state, domainChanged) {
@@ -16890,14 +16945,24 @@ function createMapUiController(host, options) {
     const rows = new Map((state.rows || []).map(row => [row.entry.codexId, row]));
     const categories = ['自然', '元素', '亚龙', '不死', '异种', '传说级', '事件总纲'];
     const badge = entry => ({ 传说级: '传说', 事件总纲: '总纲' })[entry.category] || entry.category;
-    const hidden = entry => view.explore && !unlocked[entry.codexId];
+    const hidden = entry => !view.browseAll && !unlocked[entry.codexId];
     const pickKeys = new Map(entries.map((entry, index) => [entry, hidden(entry) ? `unknown-${index}` : entry.codexId]));
     const collected = entries.filter(entry => Boolean(unlocked[entry.codexId])).length;
-    const setupKey = JSON.stringify([categories, view.category, view.level, view.status, state.enabled, collected, entries.length, view.explore]);
+    const setupKey = JSON.stringify([categories, view.category, view.level, view.status, state.enabled, collected, entries.length, view.browseAll]);
     if (domainChanged || shell.creatureSetupKey !== setupKey) {
       shell.creatureSetupKey = setupKey;
       headDiv.innerHTML = `<div class="aw-card-title">阿斯塔利亚生物图鉴 <span class="aw-tag-pill">已收录 ${collected}/${entries.length}</span>${state.enabled ? '' : ' <span class="aw-tag-pill">Demo 已关闭</span>'}</div>
-        <button type="button" class="aw-close-btn" data-aw-cx="close" aria-label="关闭生物图鉴">×</button>`;
+        <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
+          <button type="button" class="aw-chip ${view.browseAll ? 'aw-chip--on' : ''}" data-aw-creature-explore="1" aria-pressed="${view.browseAll}" title="隐藏：保留未收录生物剪影；全览：查阅全部档案">${view.browseAll ? '全览' : '隐藏'}</button>
+          <button type="button" class="aw-close-btn" data-aw-cx="close" aria-label="关闭生物图鉴">×</button>
+        </div>`;
+      headDiv.querySelector('[data-aw-creature-explore]').onclick = ev => {
+        ev.stopPropagation();
+        view.browseAll = !view.browseAll;
+        view.search = '';
+        renderCodexModal(true);
+        headDiv.querySelector('[data-aw-creature-explore]')?.focus?.({ preventScroll: true });
+      };
       headDiv.querySelector('[data-aw-cx="close"]').onclick = ev => {
         ev.stopPropagation();
         UI.codexOpen = false;
@@ -16908,15 +16973,9 @@ function createMapUiController(host, options) {
         `<option value="${esc(value)}"${view[key] === value ? ' selected' : ''}>${esc(text)}</option>`).join('')}</select></label>`;
       filterBtnsSpan.innerHTML = `<button type="button" class="aw-chip aw-chip--on" aria-pressed="true">魔物</button>
         <button type="button" class="aw-chip" disabled title="普通生态子区尚无条目">普通生态</button>
-        <button type="button" class="aw-chip${view.explore ? ' aw-chip--on' : ''}" data-aw-creature-explore="1" aria-pressed="${view.explore}">${view.explore ? '探索模式' : '全览'}</button>
         ${filter('category', '大类', [['all', '全部'], ...categories.map(category => [category, category])])}
         ${filter('level', '生命层级', [['all', '全部'], ...[1, 2, 3, 4, 5, 6].map(level => [String(level), `${level} 级`])])}
         ${filter('status', '收录状态', [['all', '全部'], ['unlocked', '已收录'], ['locked', '未收录']])}`;
-      filterBtnsSpan.querySelector('[data-aw-creature-explore]').onclick = () => {
-        view.explore = !view.explore;
-        view.search = '';
-        renderCodexModal(true);
-      };
       filterBtnsSpan.querySelectorAll('[data-aw-creature-filter]').forEach(select => {
         select.onchange = () => {
           view[select.getAttribute('data-aw-creature-filter')] = select.value;
@@ -16946,7 +17005,7 @@ function createMapUiController(host, options) {
     };
     const statusLabel = entry => unlocked[entry.codexId] ? '已收录' : '未收录';
     const listHtml = filtered.map(entry => `<button type="button" class="aw-codex-item${entry === selected ? ' aw-codex-item--sel' : ''}" data-aw-creature-pick="${esc(pickKeys.get(entry))}">
-        <span style="flex:1;min-width:0"><b>${hidden(entry) ? '???' : esc(entry.name)}</b> <span class="aw-note-muted">[${esc(badge(entry))}] · ${esc(tierLabel(entry))}</span></span>
+        <span style="flex:1;min-width:0"><b>${hidden(entry) ? `??? · 未知${esc(entry.category)}` : esc(entry.name)}</b> <span class="aw-note-muted">[${esc(badge(entry))}] · ${esc(tierLabel(entry))}</span></span>
         <span class="aw-tag-pill">${esc(creatureProbabilityLabel(rows.get(entry.codexId)))}</span>
       </button>`).join('');
     let detailHtml = '<div class="aw-note-muted">当前筛选条件下暂无魔物条目。</div>';
@@ -16961,19 +17020,22 @@ function createMapUiController(host, options) {
         ? modeButton('mute', muted ? '已退' : '暂退', muted, 'aw-seg-btn--mute-on') : '';
       const controls = weights || muteToggle
         ? `<span class="aw-weight-seg" data-aw-weight-ctrl="1" aria-label="生物随机池">${weights}${weights && muteToggle ? '<span class="aw-seg-div"></span>' : ''}${muteToggle}</span>` : '';
-      const metric = (label, value) => value == null ? '' : `<span class="aw-tag-pill">${label} ${esc(typeof value === 'number' ? Number(value.toFixed(2)) : value)}</span>`;
       const concealed = hidden(selected);
-      detailHtml = `<div class="aw-card-title">${concealed ? '???' : esc(selected.name)}</div>
-        ${formatCreatureRadar(row, view.radarOpen)}
+      const regionHints = [...new Set([...selected.geography.regionIds, ...selected.geography.softRegionIds])]
+        .slice(0, 3).map(id => REGION_BY_ID[id]?.name).filter(Boolean);
+      const exploration = `<div class="aw-lore-sec" data-aw-creature-clue="1">
+        <div class="aw-lore-lbl">出没线索</div>
+        <div>${regionHints.length ? `可在 ${esc(regionHints.join('、'))} 一带寻找。` : '暂无可确认的出没地貌。'}</div>
+        <div class="aw-note-muted">沿雷达建议探索，遇见并收录后即可查看完整档案。也可在标题栏切换全览。</div>
+      </div>`;
+      detailHtml = `<div class="aw-card-title">${concealed ? `??? · 未知${esc(selected.category)}生物` : esc(selected.name)}</div>
         <div class="aw-chip-row"><span class="aw-tag-pill">${esc(selected.category)}</span><span class="aw-tag-pill">${esc(tierLabel(selected))}</span><span class="aw-tag-pill">${statusLabel(selected)}</span>${controls}</div>
-        <div class="aw-lore-meta"><div class="aw-chip-row"><span class="aw-tag-pill">${esc(creatureProbabilityLabel(row))}</span>${metric('活跃度', row?.activity)}${metric('威胁', row?.threat)}${metric('稀缺度', row?.rarity)}</div>
-          <div class="aw-chip-row">${(row?.labels || []).map(label => metric('', label)).join('')}</div>
-        </div>
-        ${concealed ? '' : formatCreatureSections(selected, UI.codexTheme)}`;
+        ${formatCreatureRadar(row, view.radarOpen)}
+        ${concealed ? exploration : formatCreatureSections(selected, UI.codexTheme)}`;
     }
 
     const html = `<div class="aw-codex-list">${listHtml}</div><div class="aw-codex-reader aw-codex-reader--${esc(UI.codexTheme)}">${detailHtml}</div>`;
-    const filterKey = JSON.stringify([view.category, view.level, view.status, view.search, view.explore]);
+    const filterKey = JSON.stringify([view.category, view.level, view.status, view.search, view.browseAll]);
     if (!domainChanged && shell.creatureBodyHtml === html && shell.creatureFilterKey === filterKey) return;
     const keepList = !domainChanged && shell.creatureFilterKey === filterKey;
     const keepReader = !domainChanged && shell.creatureSelected === view.selected;

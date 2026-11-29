@@ -4922,12 +4922,34 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   // 5. Almanac minimalist refactor: emoji-free, 样式 ▾, 隐藏/全览, 2-char filters, 层级 ▾ / 偏好 ▾ drawers, and merged [降权|常态|增权 · 暂退]
   ctrlFresh.openCodexForTerm('霞翼蝶', 'creature');
   const creatureShell = ctrlFresh.UI.codexModal._awShell;
-  assert.match(creatureShell.bodyDiv.innerHTML, /霞翼蝶[\s\S]+霞光迷幕/);
-  creatureShell.filterBtnsSpan.querySelector('[data-aw-creature-explore]').onclick();
-  assert.match(creatureShell.bodyDiv.innerHTML, /\?\?\?[\s\S]+◎ 生物雷达/);
-  assert.doesNotMatch(creatureShell.bodyDiv.innerHTML, /霞翼蝶|霞光迷幕|花粉安抚|逐光迁徙/);
+  assert.match(creatureShell.headDiv.innerHTML, /data-aw-creature-explore="1"[^>]*>隐藏<\/button>[\s\S]*?data-aw-cx="close"/);
+  assert.match(creatureShell.bodyDiv.innerHTML, /\?\?\? · 未知自然生物[\s\S]+◎ 生物雷达[\s\S]+出没线索/);
+  assert.doesNotMatch(creatureShell.bodyDiv.innerHTML, /霞翼蝶|霞光迷幕|花粉安抚|逐光迁徙|aw-lore-meta/);
   creatureShell.bodyDiv.querySelector('[data-aw-creature-radar-toggle]').onclick();
-  assert.match(creatureShell.bodyDiv.innerHTML, /<svg[\s\S]+如何提高遇见概率/);
+  const radarHtml = creatureShell.bodyDiv.innerHTML;
+  assert.match(radarHtml, /<svg[\s\S]+如何提高遇见概率/);
+  assert.match(radarHtml, /class="aw-radar-formula">P = [^<]+（实时环境：[^<]+ · 占权重 [^<]+）<\/div>/);
+  assert.deepStrictEqual([...radarHtml.matchAll(/<polygon points="([^"]+)"/g)].map(hit => hit[1].split(' ').length), [3, 3, 3, 3, 3, 3]);
+  assert.deepStrictEqual([...radarHtml.matchAll(/class="aw-radar-ax"><span>([^<]+)/g)].map(hit => hit[1]), ['活跃度', '威胁度', '稀缺度']);
+  assert.deepStrictEqual([...radarHtml.matchAll(/class="aw-lore-chip"[^>]*>[✓✕] ([^<]*)/g)].map(hit => hit[1]), ['栖息地', '气候契合', '生态活跃', '生态门控']);
+  creatureShell.headDiv.querySelector('[data-aw-creature-explore]').onclick({ stopPropagation() {} });
+  assert.match(creatureShell.headDiv.innerHTML, />全览<\/button>/);
+  assert.match(creatureShell.bodyDiv.innerHTML, /霞翼蝶[\s\S]+霞光迷幕/);
+  assert.doesNotMatch(creatureShell.bodyDiv.innerHTML, /data-aw-creature-clue/);
+  const originalTheme = ctrlFresh.UI.codexTheme;
+  for (const theme of ['journal', 'parchment', 'minimal']) {
+    ctrlFresh.UI.codexTheme = theme;
+    ctrlFresh.openCodexForTerm('霞翼蝶', 'creature');
+    assert.ok(creatureShell.bodyDiv.innerHTML.includes(`aw-radar-panel--${theme}`));
+    assert.ok(creatureShell.bodyDiv.innerHTML.includes(`data-aw-creature-theme="${theme}"`));
+  }
+  ctrlFresh.UI.codexTheme = originalTheme;
+  const originalRows = creatureState.rows;
+  creatureState.rows = computeCreaturePool(creatureEntries, snapTier3, { enabled: false }).rows;
+  ctrlFresh.openCodexForTerm('霞翼蝶', 'creature');
+  assert.match(creatureShell.bodyDiv.innerHTML, /class="aw-radar-formula">P = 0%（实时环境：[^<]+ · 需开启生物开关或满足生态条件）<\/div>/);
+  assert.match(creatureShell.bodyDiv.innerHTML, />✕ 生态门控<\/span>/);
+  creatureState.rows = originalRows;
   ctrlFresh.openCodexForTerm('星钟归中');
   const cx = ctrlFresh.UI.codexModal;
   const cxHead = cx.querySelector('.aw-codex-head');
