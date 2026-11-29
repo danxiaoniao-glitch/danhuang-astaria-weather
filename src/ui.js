@@ -7,7 +7,11 @@ const { parseBracketPair, DEFAULT_WEATHER_BRACKET } = require('./loreScanner');
 const { evaluateEntryRadar, computeRegionSubRegions } = require('./engine');
 const { REGIONS, REGION_BY_ID } = require('./regions');
 const { openImageLightbox } = require('./textFloat');
-const { COVENANT_CLAUSES, AUTHOR_DEDICATION, COVENANT_AUTHOR_TIP } = require('./devEditor');
+const {
+  DEV_TIER_META, COVENANT_CLAUSES, AUTHOR_DEDICATION, COVENANT_AUTHOR_TIP,
+  createDefaultDevForm, buildLoreEntryContent, buildTavernWorldbookEntry,
+  listAvailableWorldbooks, savePhenomenonToWorldbook, buildAuthoringGuideText
+} = require('./devEditor');
 
 const IMG_W = 4864;
 const IMG_H = 2774;

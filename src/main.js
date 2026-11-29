@@ -373,7 +373,8 @@ function bootAstariaWeather(host) {
     lastSlotKey: '',
     ackedPurpleTurnKey: '',
     pendingPurpleGlow: false,
-    busy: false
+    busy: false,
+    queuedSync: null
   };
 
   TOP.__astariaWeatherTeardown = () => {
@@ -598,7 +599,15 @@ function bootAstariaWeather(host) {
   }
 
   async function syncLatest(forceCatalog, syncOpts) {
-    if (STATE.busy) return STATE.lastSnapshot;
+    if (STATE.busy) {
+      const next = STATE.queuedSync || { forceCatalog: false, skipCodex: false };
+      next.forceCatalog = Boolean(next.forceCatalog || forceCatalog);
+      // Any ordinary sync must win over a coalesced fire-and-forget sync;
+      // only an all-skip queue may remain skipCodex=true.
+      next.skipCodex = Boolean(next.skipCodex && Boolean(syncOpts && syncOpts.skipCodex));
+      STATE.queuedSync = next;
+      return STATE.lastSnapshot;
+    }
     STATE.busy = true;
     const skipCodex = Boolean(syncOpts && syncOpts.skipCodex);
     try {
@@ -653,7 +662,10 @@ function bootAstariaWeather(host) {
       if (STATE.memoBookCtrl) STATE.memoBookCtrl.refresh();
       return snap;
     } finally {
+      const queued = STATE.queuedSync;
+      STATE.queuedSync = null;
       STATE.busy = false;
+      if (queued) await syncLatest(queued.forceCatalog, { skipCodex: queued.skipCodex });
     }
   }
 
