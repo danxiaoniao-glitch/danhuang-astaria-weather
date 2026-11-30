@@ -5,7 +5,7 @@ const { parseCreatureEntries } = require('./creatures');
 const { CREATURE_POOL_MODES, computeCreaturePool, buildCreaturePrompt, hasCreatureApproachIntent } = require('./creaturePool');
 const { computeWorldWeather, computeRegionSubRegions, extractChasedPhenomena } = require('./engine');
 const {
-  saveWeatherToChat, ensureWeatherBridgeWorldbook, loadCodex, recordCodexFromSnapshot,
+  saveWeatherToChat, readWeatherHistory, ensureWeatherBridgeWorldbook, loadCodex, recordCodexFromSnapshot,
   loadMemoBook, ackMemoTurn, buildTurnKey,
   loadChasePins, toggleChasePin, loadBlacklist, saveBlacklist, toggleBlacklist, clearBlacklist,
   loadMutedPool, saveMutedPool, toggleMutedPool, clearMutedPool, loadPoolPolicy, savePoolPolicy,
@@ -476,6 +476,7 @@ function bootAstariaWeather(host) {
     },
     lastScanAt: 0,
     lastSnapshot: null,
+    phenology: null,
     uiCtrl: null,
     textFloatCtrl: null,
     memoBookCtrl: null,
@@ -1027,7 +1028,12 @@ function bootAstariaWeather(host) {
       },
       getSubRegionBrief: () => loadSubRegionBrief(h),
       getPureChassisMode: () => loadPureChassisMode(h),
-      getPhenology: () => STATE.phenology || evaluatePhenology(STATE.lastSnapshot || {}),
+      getPhenology: () => {
+        if (STATE.phenology) return STATE.phenology;
+        let history = [];
+        try { history = readWeatherHistory(h.getVariables?.({ type: 'chat' })); } catch (e) { /* Host not ready. */ }
+        return evaluatePhenology(STATE.lastSnapshot || history.at(-1)?.snapshot || {}, history);
+      },
       setPureChassisMode: async (on) => {
         const next = savePureChassisMode(h, on);
         await syncLatest(false);

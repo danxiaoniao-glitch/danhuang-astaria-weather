@@ -4906,31 +4906,34 @@ function createMapUiController(host, options) {
   }
 
   function renderPhenologyCodex(shell, state) {
-    const result = state || { slots: {}, entries: [], active: [] };
+    const result = state || {};
+    const gauges = result.slots || {};
+    const entries = result.entries || [];
+    const active = result.active || [];
     const slots = ['heat', 'cold', 'drought', 'mana', 'imbalance'];
     const labels = { heat: '炽暖', cold: '严寒', drought: '旱燥', mana: '魔力', imbalance: '失衡' };
-    const selected = result.entries.find(entry => entry.id === UI.phenologySelectedId) || result.entries[0];
+    const selected = entries.find(entry => entry.id === UI.phenologySelectedId) || entries[0];
     const activeIds = new Set(selected?.requirements?.map(requirement => requirement.slot) || []);
     const slotColor = value => value >= 75 ? '#8d2f2f' : value >= 45 ? '#ad7134' : '#2f6f4e';
     shell.filtersDiv.style.display = 'none';
-    shell.headDiv.innerHTML = `<div class="aw-card-title">阿斯塔利亚 · 世界 Demo <span class="aw-note-muted">物候原型</span> <span class="aw-tag-pill">${result.active.length ? `已激活 ${result.active.length}` : '压力监测'}</span></div><button type="button" class="aw-close-btn" data-aw-cx="close">×</button>`;
-    const list = result.entries.map(entry => {
-      const progress = Math.round(Math.min(...entry.requirements.map(requirement => requirement.ratio)) * 100);
+    shell.headDiv.innerHTML = `<div class="aw-card-title">阿斯塔利亚 · 世界 Demo <span class="aw-note-muted">物候原型</span> <span class="aw-tag-pill">${active.length ? `已激活 ${active.length}` : '压力监测'}</span></div><button type="button" class="aw-close-btn" data-aw-cx="close">×</button>`;
+    const list = entries.map(entry => {
+      const progress = Math.round(Math.min(1, ...(entry.requirements || []).map(requirement => requirement.ratio)) * 100);
       return `<button type="button" class="aw-codex-item${entry === selected ? ' aw-codex-item--sel' : ''}" data-aw-phenology-pick="${esc(entry.id)}" aria-pressed="${entry === selected}">
         <span class="aw-phenology-item-label"><b>${esc(entry.name)}</b> <span class="aw-note-muted">[${esc(entry.category)}]</span></span>
         <span class="aw-tag-pill">${entry.active ? '已激活' : `蓄压 ${progress}%`}</span>
       </button>`;
     }).join('');
     const columns = slots.map(id => {
-      const slot = result.slots[id] || { value: 0, threshold: 75, trend: 'steady', label: labels[id] };
+      const slot = gauges[id] || {};
       const value = Number(slot.value || 0);
       const marked = activeIds.has(id);
       const trend = slot.trend === 'rising' ? '↑' : slot.trend === 'falling' ? '↓' : '→';
-      const requirement = selected?.requirements.find(bound => bound.slot === id);
-      const threshold = requirement?.min ?? requirement?.max ?? slot.threshold;
+      const requirement = selected?.requirements?.find(bound => bound.slot === id);
+      const threshold = requirement?.min ?? requirement?.max ?? slot.threshold ?? 75;
       return `<div class="aw-phenology-column ${marked ? 'aw-phenology-column--focus' : ''}" data-aw-pressure-slot="${id}"><strong>${Math.round(value)}%</strong><div class="aw-phenology-track" data-aw-pressure-track="${id}" title="阈值 ${threshold}%"><i style="height:${value}%;background:${slotColor(value)}"></i><b style="bottom:${threshold}%"></b></div><span>${labels[id]}</span><small aria-label="趋势">${trend}</small></div>`;
     }).join('');
-    const requirements = selected?.requirements.map(requirement => {
+    const requirements = (selected?.requirements || []).map(requirement => {
       const threshold = requirement.min != null ? `≥${requirement.min}%` : `≤${requirement.max}%`;
       return `<div>${esc(labels[requirement.slot])} ${esc(threshold)} · ${requirement.met ? '已达成' : '未达成'}</div>`;
     }).join('');
@@ -4947,6 +4950,7 @@ function createMapUiController(host, options) {
       <div class="aw-codex-reader aw-phenology-reader aw-codex-reader--${theme}">
         <section class="aw-radar-panel aw-phenology-panel" data-aw-phenology-panel="1">
           <h3>◎ 物候蓄压监测台</h3><div class="aw-phenology-columns">${columns}</div>
+          ${result.projection?.cue ? `<div class="aw-note-muted" data-aw-phenology-cue>${esc(result.projection.cue)}</div>` : ''}
         </section>
         ${detail}
       </div>
@@ -4954,7 +4958,12 @@ function createMapUiController(host, options) {
     shell.bodyDiv.querySelectorAll('[data-aw-phenology-pick]').forEach(button => {
       button.onclick = () => { UI.phenologySelectedId = button.getAttribute('data-aw-phenology-pick'); renderCodexModal(true); };
     });
-    shell.headDiv.querySelector('[data-aw-cx="close"]').onclick = () => closeCodex();
+    shell.headDiv.querySelector('[data-aw-cx="close"]').onclick = ev => {
+      ev.stopPropagation();
+      UI.codexOpen = false;
+      renderToolbar();
+      renderCodexModal(false);
+    };
   }
 
   function renderCodexModal(forceRebuild) {

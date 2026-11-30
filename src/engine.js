@@ -3,6 +3,7 @@
 
 const { PERIODS, parseWorldTime, addDays, getCelestialState } = require('./calendar');
 const { REGIONS, REGION_BY_ID, mapDisasterToRegions, resolveLocation } = require('./regions');
+const { readPhenologySiteTags, readEnvironmentSafety, readEnvironmentIntensity } = require('./phenology');
 
 const { hashStr, rand01 } = require('./poolKernel');
 
@@ -1202,37 +1203,31 @@ function readEnvironmentWeather({ kind, label, icon, whiteNight }) {
   return Object.freeze({ kind, label, icon, whiteNight: Boolean(whiteNight) });
 }
 
-const ENVIRONMENT_WEATHER_SEVERITY = { clear: 5, partly: 10, cloudy: 18, mist: 27, rain_light: 32, wind: 42, rain: 52, snow: 60, storm: 88, disaster: 100 };
-function readEnvironmentSafety(location, region, weather) {
-  const settlement = (region.tags || []).some(tag => ['city', 'church', 'academy'].includes(tag));
-  const local = location.sanctuary ? 100 : location.isOutdoor === false ? 82 : settlement ? 72 : 48;
-  return clamp(local - (ENVIRONMENT_WEATHER_SEVERITY[weather.kind] || 5) * 0.23 - (weather.kind === 'disaster' ? 28 : 0), 0, 100);
-}
-function readEnvironmentIntensity(weather, axes) {
-  const thermal = 2 * Math.abs((axes.effectiveTemp ?? 50) - 50);
-  const moisture = 2 * Math.abs((axes.effectiveMoist ?? 50) - 50);
-  const severity = ENVIRONMENT_WEATHER_SEVERITY[weather.kind] || 5;
-  return clamp(0.35 * thermal + 0.2 * moisture + 0.45 * severity, 0, 100);
-}
-
 // Publish the resolved local conditions after all current-weather overrides have been applied.
 function buildEnvironmentView(seed, location, time, celestial, region, subRegion) {
   const { raw, regionId, subRegionId, isOutdoor, isMaritime, sanctuary, microTags } = location;
   const weather = readEnvironmentWeather(subRegion?.base || region.base);
   const axes = subRegion?.axes || region.axes;
+  const { tags } = readPhenologySiteTags(location);
+  const specialKind = (subRegion ? subRegion.special : region.special)?.kind;
+  const hasDisaster = weather.kind === 'disaster' || specialKind === 'disaster';
   const subRegionWeather = Object.fromEntries(region.subRegions.map(row => [row.id, readEnvironmentWeather(row.base)]));
   return Object.freeze({
     schemaVersion: 1,
     seed,
     location: Object.freeze({ raw, regionId, subRegionId, isOutdoor, isMaritime, sanctuary: Boolean(sanctuary), microTags: Object.freeze({ ...microTags }) }),
     time: readEnvironmentTime(time),
-    axes: Object.freeze({ ...readEnvironmentAxes(axes), safety: readEnvironmentSafety(location, region, weather), intensity: readEnvironmentIntensity(weather, axes) }),
+    axes: Object.freeze({ ...readEnvironmentAxes(axes), safety: readEnvironmentSafety(location, tags, weather, hasDisaster), intensity: readEnvironmentIntensity(weather, axes) }),
     weather,
     subRegionWeather: Object.freeze(subRegionWeather),
-    hasDisaster: weather.kind === 'disaster' || (subRegion ? subRegion.special : region.special)?.kind === 'disaster',
+    hasDisaster,
+    specialKind,
+    droughtWarn: region.droughtWarn,
     celestial: Object.freeze({
       eternalNight: celestial.eternalNight,
       arcticWhiteNight: celestial.arcticWhiteNight,
+      cometPeak: celestial.cometPeak,
+      meteorPeak: celestial.meteorPeak,
       blueMoon: Object.freeze({ manaTide: celestial.blueMoon.manaTide, manaEbb: celestial.blueMoon.manaEbb })
     }),
     forecastNext: region.forecastNext

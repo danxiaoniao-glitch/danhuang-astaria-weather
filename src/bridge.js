@@ -3,7 +3,7 @@
 
 const { findBracketedLoreTerms, parseBracketPair, DEFAULT_WEATHER_BRACKET } = require('./loreScanner');
 const { recentPoolIds } = require('./poolKernel');
-const { evaluatePhenology } = require('./phenology');
+const { evaluatePhenology, environmentOf, CALM_PROJECTION_CUE, readPhenologySiteTags } = require('./phenology');
 
 const VAR_STATE = 'astaria_weather_state';
 const VAR_HISTORY = 'astaria_weather_history';
@@ -105,23 +105,47 @@ function savePureChassisMode(host, enabled) {
   return next;
 }
 
-function buildPureChassisPrompt(snapshot) {
-  const t = snapshot.time || {};
-  const loc = snapshot.location || {};
-  const reg = snapshot.currentRegion || {};
-  const sub = snapshot.currentSubRegion || {};
-  const env = snapshot.environment || {};
-  const axes = env.axes || {};
-  const weather = env.weather || reg.base || {};
-  const safety = axes.safety ?? (loc.sanctuary ? 90 : loc.isOutdoor ? 45 : 70);
-  const mana = axes.magic ?? axes.mana ?? 50;
-  const intensity = axes.intensity ?? 40;
-  const security = loc.sanctuary ? '结界内安宁隔绝' : safety >= 75 ? '城垣安宁平稳' : safety >= 45 ? '乡野平缓' : '荒野暗藏杀机';
+function formatPureChassisPhenologyLine(phenology, location) {
+  const labels = { heat: '炽暖', cold: '严寒', drought: '旱燥', mana: '魔力', imbalance: '失衡' };
+  const arrows = { rising: '↑', falling: '↓', steady: '→' };
+  const slots = Object.values(phenology.slots).sort((a, b) => b.value - a.value);
+  const elevated = slots.filter(slot => slot.value >= 45);
+  const cue = phenology.projection.cue;
+  const reading = slot => `${Math.round(slot.value)}%${arrows[slot.trend]}`;
+  if (location?.sanctuary) {
+    if (!elevated.length) return '物候监测：[结界隔绝 · 外域诸槽平缓] 帷幕内外时序安稳，结界内维持恒温常润。';
+    const outside = elevated.slice(0, 2).map(slot => `${labels[slot.id]} ${reading(slot)}`).join(' | ');
+    return `物候监测：[结界隔绝 · 外域${outside}] ${cue}。`;
+  }
+  if (!elevated.length) {
+    const [peak] = slots;
+    return `物候监测：[诸槽平缓 · 峰值${labels[peak.id]} ${reading(peak)}] ${CALM_PROJECTION_CUE}。`;
+  }
+  const top = elevated.slice(0, 3).map(slot => {
+    const band = slot.released || (slot.cooldown > 0 && slot.value >= 65) ? '宣泄回落' : slot.value >= 75 ? '盈极' : '蓄势';
+    return `${labels[slot.id]}${reading(slot)}·${band}`;
+  });
+  return `物候监测：[${top.join(' | ')}] ${cue}。`;
+}
+
+function buildPureChassisPrompt(snapshot, phenologyInput) {
+  const env = environmentOf(snapshot);
+  const t = snapshot.time || env.time || {};
+  const loc = env.location || snapshot.location || {};
+  const reg = snapshot.currentRegion || snapshot.regions?.[loc.regionId] || {};
+  const sub = snapshot.currentSubRegion || reg.subRegions?.find(row => row.id === loc.subRegionId) || {};
+  const weather = env.weather || sub.base || reg.base || {};
+  const { safety, mana, intensity } = env.axes || {};
+  const { tags } = readPhenologySiteTags(loc);
+  const settled = ['city', 'church', 'academy', 'port', 'citySquare'].some(tag => tags.has(tag));
+  const security = loc.sanctuary ? '结界内安宁隔绝' : safety >= 75 || (settled && safety >= 62) ? '城垣安宁平稳' : safety >= 45 ? '乡野平缓' : '荒野暗藏杀机';
   const pulse = mana < 30 ? '魔力微弱沉寂' : mana < 65 ? '魔力清润流转' : '魔力如潮躁动';
-  const futureKind = Array.isArray(env.forecastNext) ? env.forecastNext[0]?.weather?.kind : '';
-  const trend = futureKind === weather.kind ? '天色暂稳' : /snow|cold/.test(futureKind) ? '寒意将深' : /clear/.test(futureKind) ? '晴朗渐开' : '阴云渐合，似有风雨欲来';
-  const sky = snapshot.celestial?.eternalNight ? '极夜幽暗无日' : snapshot.celestial?.arcticWhiteNight ? '白夜浅暮，光照不落' : snapshot.celestial?.blueMoon?.manaTide ? '青月潮汐牵动空气与月光' : '三轮明月依时显影';
-  return `<weather_current>\n[纯底盘留白模式] 时空：${t.era || '当前'}纪元${t.year || ''}年${t.month || ''}月${t.day || ''}日，${t.periodLabel || ''}；地点：${reg.name || '所在大区'}${sub.name ? ` · ${sub.name}` : ''}。\n底色：${weather.label || '基础天色'}，${reg.tempLabel || '冷暖适中'}，${reg.moistLabel || '湿风平缓'}，${sky}。\n环境感官：${security}，${pulse}，${intensity >= 70 ? '风暴烈势' : intensity >= 40 ? '气候起伏' : '气候平缓'}；${trend}。\n[纯底盘留白模式] 仅提供客观时令、气候与环境底色；未知异变、特殊遭遇与生态反应均由当前剧情自由推演，禁止强行套用外部图鉴词条。\n</weather_current>`;
+  const futureKind = env.forecastNext?.[0]?.weather?.kind || env.forecastNextKind || '';
+  const trend = !futureKind || futureKind === weather.kind ? '天色暂稳' : /snow|cold/.test(futureKind) ? '寒意将深' : /clear/.test(futureKind) ? '晴朗渐开' : '阴云渐合，似有风雨欲来';
+  const sky = env.celestial?.eternalNight ? '极夜幽暗无日' : env.celestial?.arcticWhiteNight ? '白夜浅暮，光照不落' : env.celestial?.blueMoon?.manaTide ? '青月潮汐牵动空气与月光' : '三轮明月依时显影';
+  const phenology = phenologyInput || evaluatePhenology(snapshot);
+  const phenologyMonitorLine = formatPureChassisPhenologyLine(phenology, loc);
+  return `<weather_current>\n[纯底盘留白模式] 时空：${t.era || '当前'}纪元${t.year || ''}年${t.month || ''}月${t.day || ''}日，${t.periodLabel || ''}；地点：${reg.name || '所在大区'}${sub.name ? ` · ${sub.name}` : ''}。\n底色：${weather.label || '基础天色'}，${reg.tempLabel || '冷暖适中'}，${reg.moistLabel || '湿风平缓'}，${sky}。\n环境感官：${security}，${pulse}，${intensity >= 70 ? '风暴烈势' : intensity >= 40 ? '气候起伏' : '气候平缓'}；${trend}。\n${phenologyMonitorLine}\n[纯底盘留白模式] 仅提供客观时令、天色与物候蓄压监测底色；蓄压读数仅表水土气候演化倾向而非既定剧情事件，未知异变、特殊遭遇与生态反应均由当前剧情自由推演，严禁强行套用外部世界书或图鉴固定词条。\n</weather_current>`;
 }
 
 function loadSubRegionBrief(host) {
@@ -253,7 +277,7 @@ function collectRecentFullLoreNames(history, currentMsgId) {
 }
 
 function buildPromptResult(snapshot, extraOpts) {
-  if (extraOpts?.pureChassisMode) return { text: buildPureChassisPrompt(snapshot), fullDeliveredNames: [] };
+  if (extraOpts?.pureChassisMode) return { text: buildPureChassisPrompt(snapshot, extraOpts.phenology), fullDeliveredNames: [] };
   if (!snapshot || !snapshot.time || !snapshot.location || !snapshot.currentRegion) {
     return { text: '', fullDeliveredNames: [] };
   }
@@ -517,15 +541,20 @@ function buildCompactSnapshot(snapshot) {
       } : null,
       isOutdoor: snapshot.location.isOutdoor,
       isMaritime: snapshot.location.isMaritime,
-      ringHidden: snapshot.location.ringHidden
+      ringHidden: snapshot.location.ringHidden,
+      microTags: snapshot.location.microTags
     },
     ...(snapshot.environment ? { environment: {
+      seed: snapshot.environment.seed,
       location: snapshot.environment.location,
       time: snapshot.environment.time,
       axes: snapshot.environment.axes,
       weather: snapshot.environment.weather,
       hasDisaster: snapshot.environment.hasDisaster,
-      celestial: snapshot.environment.celestial
+      specialKind: snapshot.environment.specialKind,
+      droughtWarn: snapshot.environment.droughtWarn,
+      celestial: snapshot.environment.celestial,
+      forecastNextKind: snapshot.environment.forecastNext?.[0]?.weather?.kind || snapshot.environment.forecastNextKind || ''
     } } : {}),
     disasters: snapshot.disasters,
     eternalNight: snapshot.eternalNight,
@@ -562,17 +591,12 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology) 
   // Store new history as a capped array. TavernHelper deep-merges objects, so
   // deleting old object keys (or writing null tombstones) still leaves dead keys
   // growing forever. Arrays are scalar-replaced by the host and remain bounded.
-  let history = [];
-  const storedHistory = chatVars[VAR_HISTORY];
-  if (Array.isArray(storedHistory)) {
-    history = storedHistory.filter(item => item && item.snapshot && item.msgId != null);
-  } else if (storedHistory && typeof storedHistory === 'object') {
-    history = Object.keys(storedHistory)
-      .map(key => ({ msgId: Number(key), snapshot: storedHistory[key] }))
-      .filter(item => Number.isFinite(item.msgId) && item.snapshot);
-  }
+  let history = readWeatherHistory(chatVars);
   const recentLoreNames = collectRecentFullLoreNames(history, msgId);
-  const phenology = !pureChassisMode || onPhenology ? evaluatePhenology(snapshot, history) : null;
+  const creature = pureChassisMode
+    ? { enabled: true, promptText: '', unlocked: chatVars[VAR_CREATURE_CODEX] || {} }
+    : prepareCreature?.(history, chatVars[VAR_CREATURE_CODEX] || {});
+  const phenology = evaluatePhenology(creature?.pickedId ? { ...snapshot, creaturePicked: [creature.pickedId] } : snapshot, history);
   onPhenology?.(phenology);
   const promptRes = buildPromptResult(snapshot, {
     pureChassisMode,
@@ -585,9 +609,6 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology) 
     phenology
   });
   const promptText = promptRes.text;
-  const creature = pureChassisMode
-    ? { enabled: true, promptText: '', unlocked: chatVars[VAR_CREATURE_CODEX] || {} }
-    : prepareCreature?.(history, chatVars[VAR_CREATURE_CODEX] || {});
 
   if (msgId != null && isFinite(Number(msgId))) {
     const id = Number(msgId);
@@ -629,6 +650,14 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology) 
   } catch (e) {
     return false;
   }
+}
+
+function readWeatherHistory(chatVars) {
+  const history = chatVars?.[VAR_HISTORY];
+  if (Array.isArray(history)) return history.filter(item => item && item.snapshot && item.msgId != null);
+  if (!history || typeof history !== 'object') return [];
+  return Object.entries(history).map(([key, snapshot]) => ({ msgId: Number(key), snapshot }))
+    .filter(item => Number.isFinite(item.msgId) && item.snapshot);
 }
 
 function readWeatherForFloor(host, msgId) {
@@ -2126,6 +2155,7 @@ module.exports = {
   buildPromptResult,
   formatWeatherLoreForPrompt,
   buildCompactSnapshot,
+  readWeatherHistory,
   saveWeatherToChat,
   readWeatherForFloor,
   loadCodex,

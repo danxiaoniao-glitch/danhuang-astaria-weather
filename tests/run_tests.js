@@ -17,7 +17,8 @@ const { build } = require('../build');
 const { parseCreatureEntries, evaluateCreature } = require('../src/creatures');
 const { computeCreaturePool, buildCreaturePrompt, COOLDOWN_TURNS } = require('../src/creaturePool');
 const { getCandidateWeight, pickWeighted, resolvePoolPolicy, recentPoolIds } = require('../src/poolKernel');
-const { computePressureSlots, evaluatePhenology } = require('../src/phenology');
+const { computePressureSlots, evaluatePhenology, projectPhysicalTempC, environmentOf, readPhenologySiteTags,
+  PHENOLOGY_PROTOTYPES, CLIMATE_FAMILY_BY_TYPE, CLIMATE_PROJECTION_MATRIX, COMPOUND_PROJECTION_RULES } = require('../src/phenology');
 const creatureBook = require('../worldbooks/魔物世界书.json');
 
 let passed = 0;
@@ -5160,7 +5161,8 @@ test('Creature encounter coin follows sanctuary, city, exposed sites and all-dow
 test('Pure chassis mode keeps only sensory environment and silences lore and creatures', () => {
   const snapshot = computeWorldWeather({ seed: 'pure-v8', worldTime: '复兴纪元488年-4月-15日-星期一-14:00', worldLocation: '奥古斯提姆帝国-艾瑟嘉德', loreCatalog: parseLoreEntries([]) });
   const pure = buildPromptResult(snapshot, { pureChassisMode: true, continentBrief: true, creatureText: '<creature_ecology>should disappear</creature_ecology>' }).text;
-  assert.match(pure, /纯底盘留白模式|城垣安宁平稳|魔力|天色/);
+  assert.match(pure, /\[纯底盘留白模式\]/);
+  assert.match(pure, /^物候监测：\[/m);
   assert.doesNotMatch(pure, /<weather_lore>|大区天象:|局部天象:|全大陆共鸣:|<creature_ecology>|安全度|气候烈度|\d+\/100/);
   assert.doesNotMatch(pure, /不落黄昏|魔力涨潮|彩影之夜/);
   const off = buildPromptResult(snapshot, { pureChassisMode: false, continentBrief: false });
@@ -5182,13 +5184,21 @@ test('Phenology heat accumulates, vents after a peak and declines under normal w
   const thaw = stages.findIndex(stage => stage.active.some(entry => entry.id === 'glacier_thaw'));
   const peak = stages.findIndex(stage => stage.slots.heat.released);
   assert.ok(thaw > 0 && peak > thaw && peak < stages.length - 1);
-  assert.deepEqual(Object.keys(stages[peak].slots), ['heat', 'cold', 'drought', 'mana', 'imbalance']);
+  const peakSlots = stages[peak].slots;
+  assert.deepEqual(Object.keys(peakSlots), ['heat', 'cold', 'drought', 'mana', 'imbalance']);
+  assert.ok(Object.values(peakSlots).every(slot => slot.releaseThreshold === 88));
   assert.equal(stages[peak].entries.length, 6);
-  assert.ok(stages[peak + 1].slots.heat.value < stages[peak].slots.heat.value);
-  assert.equal(stages[peak + 1].slots.heat.trend, 'falling');
+  assert.ok(stages[peak - 1].slots.heat.value < 88);
+  assert.ok(peakSlots.heat.value >= 88 && peakSlots.heat.value < 92, 'Must release before the former threshold');
+  assert.equal(peakSlots.heat.cooldown, 2);
+  const vented = stages[peak + 1].slots.heat;
+  assert.equal(vented.value, peakSlots.heat.value * 0.84);
+  assert.equal(vented.cooldown, 1);
+  assert.equal(vented.released, false);
+  assert.equal(vented.trend, 'falling');
   const mild = Array.from({ length: 12 }, (_, slot) => reading(slot + hot.length, 45));
   const recovered = evaluatePhenology(mild.at(-1), hot.concat(mild.slice(0, -1)));
-  assert.ok(recovered.slots.heat.value < 68);
+  assert.ok(recovered.slots.heat.value < 38);
   assert.ok(!recovered.worldTags.includes('glacier_thaw'));
   assert.deepEqual(computePressureSlots(mild.at(-1), hot.concat(mild.slice(0, -1))), recovered.slots);
 });
@@ -5219,7 +5229,7 @@ test('Phenology dependency graph has no cycles or imports into the engine or cre
   walk(require.resolve('../src/phenology'));
 });
 
-test('Chat bridge emits one sensory line for active phenology and none in pure chassis mode', () => {
+test('Chat bridge keeps objective monitoring but excludes fixed phenology entries in pure chassis mode', () => {
   const snapshot = ecologyFixture('诺斯加德-风切半岛');
   const base = snapshot.environment;
   const hot = { ...snapshot, environment: { ...base, axes: { ...base.axes, temperature: 90 } } };
@@ -5245,11 +5255,188 @@ test('Chat bridge emits one sensory line for active phenology and none in pure c
   pure = true;
   assert.ok(saveWeatherToChat(host, 8, hot, prepareCreature, result => { phenology = result; }));
   assert.ok(phenology.active.some(entry => entry.id === 'glacier_thaw'));
-  assert.match(vars.astaria_weather_inject.text, /纯底盘留白模式/);
-  assert.doesNotMatch(vars.astaria_weather_inject.text, /\[自由让步\]/);
+  assert.match(vars.astaria_weather_inject.text, /\[纯底盘留白模式\]/);
+  assert.match(vars.astaria_weather_inject.text, /^物候监测：\[/m);
+  assert.ok(vars.astaria_weather_inject.text.includes(phenology.projection.cue));
+  assert.deepEqual(Object.keys(phenology.slots), ['heat', 'cold', 'drought', 'mana', 'imbalance']);
+  assert.doesNotMatch(vars.astaria_weather_inject.text, /<weather_lore>|<creature_ecology>|大区天象:|局部天象:|全大陆共鸣:|\[自由让步\]|安全度|气候烈度|\d+\/100/);
   assert.equal(vars.astaria_creature_inject.text, '');
-  assert.ok(!vars.astaria_weather_inject.text.includes(thaw.summary));
-  assert.ok(!vars.astaria_weather_inject.text.includes(thaw.name));
+  for (const { name, summary } of PHENOLOGY_PROTOTYPES) {
+    assert.ok(!vars.astaria_weather_inject.text.includes(summary));
+    assert.ok(!vars.astaria_weather_inject.text.includes(name));
+  }
+  const withCallback = vars.astaria_weather_inject.text;
+  assert.ok(saveWeatherToChat(host, 8, hot, () => assert.fail('Pure chassis must not draw a creature')));
+  assert.equal(vars.astaria_weather_inject.text, withCallback);
+  const unencountered = phenology.slots.imbalance.value;
+  pure = false;
+  assert.ok(saveWeatherToChat(host, 8, hot, () => ({ ...prepareCreature(), pickedId: 'creature:test' }),
+    result => { phenology = result; }));
+  assert.ok(phenology.slots.imbalance.value > unencountered);
+  assert.deepEqual(vars.astaria_weather_history.at(-1).creaturePicked, ['creature:test']);
+});
+
+function phenologyTrace(base, length, overrides) {
+  const samples = Array.from({ length }, (_, offset) => ({ ...base, ...overrides,
+    time: { ...base.time, totalSlots: base.time.totalSlots + offset } }));
+  return samples.map((sample, index) => evaluatePhenology(sample, samples.slice(0, index)));
+}
+
+test('A northern blizzard builds more cold pressure than ordinary snow and crosses 70 before slot 12', () => {
+  const base = ecologyFixture('诺斯加德-风切半岛').environment;
+  const trace = kind => phenologyTrace(base, 12, { weather: { kind, icon: 'snow' },
+    axes: { temperature: 24, moisture: 60, mana: 50, intensity: 65, safety: 30 } });
+  const blizzard = trace('storm');
+  const snow = trace('snow');
+  assert.ok(blizzard.every((result, index) => !index || result.slots.cold.value > blizzard[index - 1].slots.cold.value));
+  assert.ok(blizzard.at(-1).slots.cold.value > snow.at(-1).slots.cold.value + 5);
+  assert.ok(blizzard.slice(0, -1).some(result => result.active.some(entry => entry.id === 'deep_freeze')));
+});
+
+test('Weather relief and moon ebb actively flush existing pressure', () => {
+  const base = ecologyFixture('萨赫拉-金蚀荒海').environment;
+  const starting = { ...base, axes: { temperature: 62, moisture: 12, mana: 72, intensity: 55, safety: 42 }, weather: { kind: 'wind', icon: 'sand_heat' }, celestial: {} };
+  const prior = Array.from({ length: 6 }, (_, index) => ({ ...starting, time: { ...base.time, totalSlots: base.time.totalSlots - 6 + index } }));
+  const next = (weather, blueMoon, localSurprise) => evaluatePhenology({ ...starting, weather, celestial: { blueMoon }, localSurprise }, prior).slots;
+  const calm = next({ kind: 'unclassified' }, { manaTide: false, manaEbb: false });
+  const relief = next({ kind: 'storm', icon: 'thunder' }, { manaTide: false, manaEbb: true });
+  assert.ok(relief.drought.value < calm.drought.value);
+  assert.ok(relief.heat.value < calm.heat.value);
+  assert.ok(relief.mana.value < calm.mana.value);
+  const offsettingGrace = next({ kind: 'storm', icon: 'thunder' }, { manaTide: false, manaEbb: true }, { kind: 'grace' });
+  assert.equal(offsettingGrace.mana.value, calm.mana.value);
+  assert.ok(next({ kind: 'storm', icon: 'sand_heat' }, {}).drought.value > calm.drought.value);
+  assert.ok(next({ kind: 'unclassified' }, {}, { kind: 'grace' }).imbalance.value < calm.imbalance.value);
+});
+
+test('Resolved and legacy snapshots agree on safety, intensity and severe weather replay', () => {
+  const { buildCompactSnapshot } = require('../src/bridge');
+  const plain = ecologyFixture('兽族联盟-风语草原');
+  const disaster = ecologyFixture('兽族联盟-风语草原', { statData: {
+    事件: { 随机灾厄: { 状态: '爆发', 当前灾厄: '火风暴', 所属地区: '兽族联盟' } }
+  } });
+  const city = ecologyFixture('奥古斯提姆帝国-艾瑟嘉德广场');
+  assert.ok(city.environment.axes.safety >= 50);
+  assert.ok(disaster.environment.hasDisaster);
+  const legacy = snapshot => {
+    const compact = buildCompactSnapshot(snapshot);
+    delete compact.environment;
+    return compact;
+  };
+  for (const snapshot of [city, plain, disaster]) {
+    assert.deepEqual(environmentOf(legacy(snapshot)).axes, snapshot.environment.axes);
+  }
+  const legacyDisaster = legacy(disaster);
+  const local = legacyDisaster.regions[legacyDisaster.location.regionId].subRegions.find(row => row.id === legacyDisaster.location.subRegionId);
+  local.base = { kind: 'storm', icon: 'sand_heat' };
+  const active = evaluatePhenology(legacyDisaster).slots;
+  const activeSafety = environmentOf(legacyDisaster).axes.safety;
+  local.special = null;
+  const safetyWithoutDisaster = environmentOf(legacyDisaster).axes.safety;
+  assert.equal(activeSafety, Math.max(0, safetyWithoutDisaster - 28));
+  assert.ok(safetyWithoutDisaster > activeSafety);
+  assert.ok(active.imbalance.value > evaluatePhenology(legacyDisaster).slots.imbalance.value);
+  const legacyNorth = legacy(ecologyFixture('诺斯加德-风切半岛'));
+  const north = legacyNorth.regions.nosgard.subRegions.find(row => row.id === 'nosgard_windcut');
+  north.base = { kind: 'clear', icon: 'sun' };
+  const preBlizzard = environmentOf(legacyNorth).axes.safety;
+  const calmNorth = evaluatePhenology(legacyNorth).slots.imbalance.value;
+  north.base = { kind: 'storm', icon: 'snow' };
+  assert.ok(environmentOf(legacyNorth).axes.safety < preBlizzard);
+  assert.ok(evaluatePhenology(legacyNorth).slots.imbalance.value > calmNorth);
+  const historical = asLegacy => {
+    const snapshot = asLegacy ? legacyNorth : { ...legacyNorth, environment: environmentOf(legacyNorth) };
+    return Array.from({ length: 8 }, (_, index) => {
+      const time = { ...snapshot.time, totalSlots: snapshot.time.totalSlots - 8 + index };
+      return { snapshot: { ...snapshot, time, ...(snapshot.environment ? { environment: { ...snapshot.environment, time } } : {}) } };
+    });
+  };
+  assert.deepEqual(computePressureSlots(legacyNorth, historical(true)), computePressureSlots(legacyNorth, historical(false)));
+});
+
+test('Site inherits only regional climate tags; lake, holy peak and capital gates reject anomalies', () => {
+  const { tags } = readPhenologySiteTags(resolveLocation('伯伦斯法环与雾晶港-汐潮学园区'));
+  assert.ok(tags.has('mist') && tags.has('academy') && !tags.has('coast') && !tags.has('port'));
+  assert.ok(readPhenologySiteTags(resolveLocation('诺斯加德-风切半岛')).tags.has('forest'));
+  const activeAt = (raw, axes, weather) => phenologyTrace(ecologyFixture(raw).environment, 10, { axes, weather }).at(-1).active.map(entry => entry.id);
+  const hot = { temperature: 90, moisture: 5, mana: 95, intensity: 90, safety: 20 };
+  const storm = { kind: 'storm', icon: 'thunder' };
+  assert.ok(!activeAt('兽族大草原-兽爪湖', hot, storm).includes('ocean_warm_current_shift'));
+  assert.ok(!activeAt('梵尼亚-圣都主峰圣域', hot, storm).includes('leyline_resentment'));
+  assert.ok(!activeAt('奥古斯提姆-艾瑟嘉德广场', { ...hot, safety: 51.76 }, storm).includes('leyline_resentment'));
+  assert.ok(!activeAt('永冻冰原-血苔原', { ...hot, temperature: 10 }, { kind: 'storm', icon: 'snow' }).includes('wilderness_pestilence'));
+});
+
+test('Projection matrix covers all climate types and all 76 matrix/compound strings are sensory', () => {
+  assert.deepEqual(new Set(Object.keys(CLIMATE_FAMILY_BY_TYPE)), new Set(REGIONS.map(region => region.climateType)));
+  const families = Object.values(CLIMATE_PROJECTION_MATRIX);
+  assert.equal(families.length, 7);
+  const text = families.flatMap(cells => {
+    assert.deepEqual(Object.keys(cells), ['heat', 'cold', 'drought', 'mana', 'imbalance']);
+    return Object.values(cells).flatMap(cell => {
+      assert.deepEqual(Object.keys(cell), ['elevated', 'critical']);
+      return Object.values(cell);
+    });
+  }).concat(Object.values(COMPOUND_PROJECTION_RULES));
+  assert.equal(text.length, 76);
+  for (const cue of text.concat(PHENOLOGY_PROTOTYPES.map(entry => entry.summary))) {
+    assert.ok(cue);
+    assert.doesNotMatch(cue, /[0-9%％A-Za-z]|阈值|压力|概率|百分比/);
+  }
+  const desert = ecologyFixture('萨赫拉-金蚀荒海').environment;
+  const trace = phenologyTrace(desert, 14, { weather: { kind: 'storm', icon: 'sand_heat' },
+    axes: { temperature: 90, moisture: 5, mana: 35, intensity: 70, safety: 30 } });
+  const peak = trace.find(result => result.projection.tier === 'releasing');
+  assert.ok(peak);
+  assert.match(peak.projection.cue, /；燥热彼此叠压，水汽消散尤快$/);
+  assert.ok(peak.projection.dominantSlots.every((slot, index, sorted) => slot.value >= 45 && (!index || slot.value <= sorted[index - 1].value)));
+  const wrapped = phenologyTrace({ ...desert, location: { ...desert.location, sanctuary: true } }, 14, {
+    weather: { kind: 'storm', icon: 'sand_heat' }, axes: { temperature: 90, moisture: 5, mana: 35, intensity: 70, safety: 30 }
+  }).at(-1).projection;
+  assert.match(wrapped.cue, /^结界外.+，帷幕内仍维持恒温静谧$/);
+});
+
+test('Pure chassis monitor renders exact calm, sanctuary, ranked and venting syntax', () => {
+  const snap = ecologyFixture('萨赫拉-金蚀荒海');
+  const options = { pureChassisMode: true };
+  const monitor = (readings, sanctuary) => {
+    const snapshot = { ...snap, environment: { ...snap.environment, location: { ...snap.environment.location, sanctuary } } };
+    const slots = Object.fromEntries(readings.map(([id, value, trend, extra]) => [id, { id, value, trend, ...extra }]));
+    return buildPromptResult(snapshot, { ...options, phenology: { slots, projection: { cue: sanctuary ? '结界外风沙涌动，帷幕内仍维持恒温静谧' : '风沙涌动' } } })
+      .text.split('\n').find(line => line.startsWith('物候监测：'));
+  };
+  const readings = [['heat', 76.2, 'rising'], ['cold', 18, 'steady'], ['mana', 65, 'falling', { cooldown: 1 }], ['drought', 84, 'rising'], ['imbalance', 61, 'steady']];
+  const calm = readings.map(([id], index) => [id, 28 - index, 'steady']);
+  assert.equal(monitor(readings, false), '物候监测：[旱燥84%↑·盈极 | 炽暖76%↑·盈极 | 魔力65%↓·宣泄回落] 风沙涌动。');
+  assert.equal(monitor(calm, false), '物候监测：[诸槽平缓 · 峰值炽暖 28%→] 时序与水土气机平顺，暂无显著蓄压异动倾向。');
+  assert.equal(monitor(readings, true), '物候监测：[结界隔绝 · 外域旱燥 84%↑ | 炽暖 76%↑] 结界外风沙涌动，帷幕内仍维持恒温静谧。');
+  assert.equal(monitor(calm, true), '物候监测：[结界隔绝 · 外域诸槽平缓] 帷幕内外时序安稳，结界内维持恒温常润。');
+  const { buildCompactSnapshot } = require('../src/bridge');
+  const live = { ...snap, environment: { ...snap.environment, weather: { ...snap.environment.weather, kind: 'wind' }, forecastNext: [{ weather: { kind: 'snow' } }] } };
+  const compact = buildCompactSnapshot(live);
+  assert.equal(compact.environment.forecastNextKind, 'snow');
+  const prompt = buildPromptResult(live, options).text;
+  assert.match(prompt, /；寒意将深。/);
+  assert.equal(buildPromptResult(compact, options).text, prompt);
+  assert.ok(prompt.endsWith('[纯底盘留白模式] 仅提供客观时令、天色与物候蓄压监测底色；蓄压读数仅表水土气候演化倾向而非既定剧情事件，未知异变、特殊遭遇与生态反应均由当前剧情自由推演，严禁强行套用外部世界书或图鉴固定词条。\n</weather_current>'));
+});
+
+test('Physical reference temperature respects inertia, freezing and seasonal anchor points', () => {
+  const sample = (regionId, seasonIndex, temperature, sanctuary = false) => projectPhysicalTempC({
+    location: { regionId, sanctuary }, time: { seasonIndex }, axes: { temperature }
+  });
+  assert.equal(sample('augustium', 0, 50).celsius, 16);
+  assert.equal(sample('exile_frozen', 3, 6).celsius, -26);
+  assert.equal(sample('sahra', 1, 90).celsius, 40.5);
+  assert.equal(sample('sahra', 1, 0, true).celsius, 21);
+  assert.ok(sample('augustium', 0, 19).celsius > 0);
+  const freezing = sample('exile_frozen', 1, 28 - 4 / 0.65);
+  assert.equal(freezing.calibratedAxis, 24);
+  assert.equal(freezing.celsius, 0);
+  for (const temp of [0, 21.846, 21.847, 22, 35, 100]) {
+    const { calibratedAxis, celsius } = sample('exile_frozen', 1, temp);
+    assert.equal(calibratedAxis <= 24, celsius <= 0);
+  }
 });
 
 test('Creature ecology peaks at the preference center and spreads same-rarity probabilities', () => {
