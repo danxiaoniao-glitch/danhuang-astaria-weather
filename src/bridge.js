@@ -11,6 +11,7 @@ const VAR_INJECT = 'astaria_weather_inject';
 const VAR_CREATURE_INJECT = 'astaria_creature_inject';
 const STORY_YIELD_RULE = '[自由让步] 天气与遭遇以玩家正文为先，不强行套用词条。';
 const VAR_CREATURE_CODEX = 'astaria_creature_codex';
+const { CREATURE_JOURNAL_KEY } = require('./creatureJournal');
 const VAR_CODEX = 'astaria_weather_codex';
 const VAR_MEMO = 'astaria_weather_memo';
 const VAR_MAGE_BIAS = 'astaria_weather_mage_bias';
@@ -574,7 +575,7 @@ function buildCompactSnapshot(snapshot) {
   };
 }
 
-function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology) {
+function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, readSilentCreature) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
   if (typeof h.getVariables !== 'function' || typeof h.insertOrAssignVariables !== 'function') return false;
 
@@ -591,11 +592,11 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology) 
   // Store new history as a capped array. TavernHelper deep-merges objects, so
   // deleting old object keys (or writing null tombstones) still leaves dead keys
   // growing forever. Arrays are scalar-replaced by the host and remain bounded.
-  let history = readWeatherHistory(chatVars);
+  let history = readWeatherHistory(chatVars).filter(row => msgId == null || Number(row.msgId) <= Number(msgId));
   const recentLoreNames = collectRecentFullLoreNames(history, msgId);
   const creature = pureChassisMode
-    ? { enabled: true, promptText: '', unlocked: chatVars[VAR_CREATURE_CODEX] || {} }
-    : prepareCreature?.(history, chatVars[VAR_CREATURE_CODEX] || {});
+    ? { enabled: true, unlocked: chatVars[VAR_CREATURE_CODEX] || {}, ...readSilentCreature?.(chatVars), promptText: '' }
+    : prepareCreature?.(history, chatVars[VAR_CREATURE_CODEX] || {}, chatVars);
   const phenology = evaluatePhenology(creature?.pickedId ? { ...snapshot, creaturePicked: [creature.pickedId] } : snapshot, history);
   onPhenology?.(phenology);
   const promptRes = buildPromptResult(snapshot, {
@@ -634,7 +635,7 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology) 
   };
 
   try {
-    h.insertOrAssignVariables({
+    const patch = {
       [VAR_STATE]: compact,
       [VAR_HISTORY]: history,
       [VAR_INJECT]: injectObj,
@@ -643,9 +644,16 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology) 
           msgId,
           text: creature.promptText ? `${creature.promptText}\n${STORY_YIELD_RULE}` : ''
         },
-        [VAR_CREATURE_CODEX]: creature.unlocked
+        [VAR_CREATURE_CODEX]: creature.unlocked,
+        ...(creature.events ? { [CREATURE_JOURNAL_KEY]: creature.events } : {})
       } : {})
-    }, { type: 'chat' });
+    };
+    // Ordinary writes may deep-merge nested objects. Replace the codex projection on removals;
+    // the array journal remains authoritative even on hosts exposing only the merge API.
+    if (creature?.events && typeof h.replaceVariables === 'function' &&
+        Object.keys(chatVars[VAR_CREATURE_CODEX] || {}).some(id => !creature.unlocked[id])) {
+      h.replaceVariables({ ...chatVars, ...patch }, { type: 'chat' });
+    } else h.insertOrAssignVariables(patch, { type: 'chat' });
     return true;
   } catch (e) {
     return false;

@@ -2,7 +2,9 @@
 
 const { scanActiveWorldbooks, parseLoreEntries, findBracketedLoreTerms, parseBracketPair } = require('./loreScanner');
 const { parseCreatureEntries } = require('./creatures');
-const { CREATURE_POOL_MODES, computeCreaturePool, buildCreaturePrompt, hasCreatureApproachIntent } = require('./creaturePool');
+const { CREATURE_POOL_MODES, computeCreaturePool, buildCreaturePrompt, buildCreatureDirectory, hasCreatureApproachIntent } = require('./creaturePool');
+const { CREATURE_JOURNAL_KEY, loadCreatureJournal, replayCreatureJournal, creatureLitKeys } = require('./creatureJournal');
+const { hashStr } = require('./poolKernel');
 const { computeWorldWeather, computeRegionSubRegions, extractChasedPhenomena } = require('./engine');
 const {
   saveWeatherToChat, readWeatherHistory, ensureWeatherBridgeWorldbook, loadCodex, recordCodexFromSnapshot,
@@ -365,7 +367,7 @@ function scheduleInitialAutoReload(host, opts) {
 }
 
 const HOST_API_FUNCTIONS = new Set([
-  'getVariables', 'insertOrAssignVariables', 'getMessageVar', 'getWorldbook',
+  'getVariables', 'insertOrAssignVariables', 'replaceVariables', 'getMessageVar', 'getWorldbook',
   'getCharWorldbookNames', 'getChatWorldbookName', 'getGlobalWorldbookNames',
   'createOrReplaceWorldbook', 'rebindGlobalWorldbooks', 'getChatMessages', 'getLastMessageId', 'eventOn'
 ]);
@@ -472,7 +474,7 @@ function bootAstariaWeather(host) {
       enabled: readCreaturePreference(CREATURE_ENABLED_KEY, false) === true,
       poolModes: readCreaturePreference(CREATURE_MODES_KEY, {}),
       mutedIds: readCreaturePreference(CREATURE_MUTED_KEY, []),
-      entries: [], rows: [], unlocked: {}, promptText: ''
+      entries: [], rows: [], unlocked: {}, fragmentLights: {}, fragmentMode: 'peek', playerTierOverride: null, promptText: ''
     },
     lastScanAt: 0,
     lastSnapshot: null,
@@ -482,6 +484,7 @@ function bootAstariaWeather(host) {
     memoBookCtrl: null,
     booted: false,
     lastSlotKey: '',
+    creatureFloorStamp: null,
     ackedPurpleTurnKey: '',
     pendingPurpleGlow: false,
     busy: false,
@@ -731,36 +734,78 @@ function bootAstariaWeather(host) {
     });
   }
 
-  function prepareCreatureForFloor(snapshot, msgId, history, storedCodex, aiTexts, collect) {
+  function journalFloor() {
+    const id = getLatestMessageId();
+    return Number.isSafeInteger(id) ? id : -1;
+  }
+
+  function changeCreatureJournal(makeEvents) {
+    const floor = journalFloor();
+    if (floor < 0) return;
+    const vars = h.getVariables({ type: 'chat' }) || {};
+    const events = loadCreatureJournal(vars, floor);
+    const state = replayCreatureJournal(events, STATE.creature.entries);
+    const additions = makeEvents(state);
+    if (!additions.length) return;
+    events.push(...additions.map(e => ({ ...e, floor })));
+    h.insertOrAssignVariables({ [CREATURE_JOURNAL_KEY]: events }, { type: 'chat' });
+    Object.assign(STATE.creature, replayCreatureJournal(events, STATE.creature.entries));
+    return syncLatest(false, { skipCodex: true });
+  }
+
+  function invalidateCreatureFloor(firstInvalid) {
+    STATE.creatureFloorStamp = null;
+    const vars = h.getVariables({ type: 'chat' }) || {};
+    const events = loadCreatureJournal(vars, firstInvalid - 1);
+    const history = readWeatherHistory(vars).filter(row => Number(row.msgId) < firstInvalid);
+    h.insertOrAssignVariables({ [CREATURE_JOURNAL_KEY]: events, astaria_weather_history: history }, { type: 'chat' });
+  }
+
+  function prepareCreatureForFloor(snapshot, msgId, history, vars, collect) {
     const state = STATE.creature;
-    const unlocked = { ...storedCodex };
+    const events = loadCreatureJournal(vars, msgId ?? -1);
+    let journal = replayCreatureJournal(events, state.entries);
+    const meet = entry => {
+      if (!Number.isSafeInteger(msgId) || msgId < 0 || journal.encountered.has(entry.codexId)) return;
+      events.push({ op: 'meet', id: entry.codexId, floor: msgId });
+      journal = replayCreatureJournal(events, state.entries);
+    };
     const bracketSpec = loadWeatherBracket(h);
-    if (state.enabled && collect && aiTexts[0]) {
-      const byName = new Map(state.entries.filter(entry => !entry.disabled).map(entry => [entry.name, entry]));
-      const prose = extractNarrativeBodyForCodex(aiTexts[0]);
-      for (const { term } of findBracketedLoreTerms(prose, [...byName.keys()], bracketSpec)) {
-        const { codexId } = byName.get(term);
-        if (!unlocked[codexId]) unlocked[codexId] = { msgId };
-      }
-    }
     const chat = readChatSlice(msgId) || [];
     const isUser = message => message?.is_user === true || message?.role === 'user';
     const turnIndex = chat.length ? chat.filter(isUser).length : undefined;
     const latest = chat.at(-1);
-    const userText = isUser(latest) ? latest.message ?? latest.mes : '';
+    const userText = isUser(latest) ? latest.message ?? latest.mes ?? '' : '';
+    const assistant = [...chat].reverse().find(m => m && !isUser(m) && m.role !== 'system');
+    const raw = String(assistant?.message ?? assistant?.mes ?? '').replace(/<(char_info|creature_ecology|thinking|reasoning|recorder_thinking|details)\b[^>]*>[\s\S]*?(?:<\/\1>|$)/gi, ' ');
+    const prose = extractNarrativeBodyForCodex(raw);
+    if (state.enabled && collect && latest === assistant && /<gametxt\b[^>]*>[\s\S]*?<\/gametxt>/i.test(raw)) {
+      const index = new Map(state.entries.filter(entry => !entry.disabled).map(entry => [entry.name, entry]));
+      for (const { term } of findBracketedLoreTerms(prose, [...index.keys()], '『』')) meet(index.get(term));
+    }
     const { rows, selected, resident, scene, cooldownActive, ...poolSummary } = computeCreaturePool(state.entries, snapshot, {
-      enabled: state.enabled, msgId, turnIndex, history, unlocked,
+      enabled: state.enabled, msgId, turnIndex, history, unlocked: journal.unlocked,
       poolModes: state.poolModes, mutedIds: state.mutedIds, unlockedMode: loadPoolPolicy(h).unlockedMode
     });
     const revealing = resident && !scene.revealed && hasCreatureApproachIntent(userText);
     const replayReveal = resident && scene.revealedAt === Number(msgId);
     const reveal = Boolean(revealing || replayReveal);
     const distant = selected || (resident && scene.msgId === Number(msgId) && !scene.revealed ? resident : null);
-    const promptText = buildCreaturePrompt(reveal ? resident : distant, parseBracketPair(bracketSpec), { revealed: reveal });
+    if (reveal) meet(resident);
+    const lit = entry => creatureLitKeys(journal.fragmentLights[entry?.codexId]);
+    const mentions = state.enabled ? state.entries.filter(entry => !entry.disabled && journal.unlocked[entry.codexId]
+      && (userText.includes(entry.name) || prose.includes(entry.name))).map(entry => ({ entry, litKeys: lit(entry) })) : [];
+    const asc = snapshot.ascension;
+    const inferredTier = asc?.active || /第\s*[一二三四五六七八九十\d]+\s*(?:层级|阶)|^[1-9]\d?$/.test(asc?.lifeTier || '') ? asc.tierNum : 2;
+    const tier = journal.playerTierOverride ?? inferredTier;
+    const lookup = text => buildCreatureDirectory(state.entries, rows, text, tier, `${snapshot.seed}|${msgId}|${text}`);
+    const query = state.enabled ? lookup(userText) || lookup(prose.slice(-500)) : '';
+    const promptText = buildCreaturePrompt(reveal ? resident : distant, parseBracketPair(bracketSpec), {
+      revealed: reveal, litKeys: lit(resident), mentions, query
+    });
     const nextScene = revealing ? { ...scene, revealed: true, revealedAt: Number(msgId) } : scene;
-    if (revealing && !unlocked[resident.codexId]) unlocked[resident.codexId] = { msgId };
-    Object.assign(state, { rows, unlocked, promptText, poolSummary, cooldownActive });
-    return { enabled: state.enabled, promptText, unlocked, scene: nextScene, pickedId: selected?.codexId, revealedId: reveal ? resident.codexId : null };
+    Object.assign(state, journal, { rows, promptText, poolSummary, cooldownActive, playerTier: tier });
+    return { enabled: state.enabled, promptText, unlocked: journal.unlocked, events, scene: nextScene, pickedId: selected?.codexId, revealedId: reveal ? resident.codexId : null };
   }
 
   async function syncLatest(forceCatalog, syncOpts) {
@@ -778,13 +823,25 @@ function bootAstariaWeather(host) {
     try {
       await refreshCatalog(Boolean(forceCatalog));
       const msgId = getLatestMessageId();
+      const message = readChatSlice(msgId)?.at(-1);
+      // Some hosts regenerate via MESSAGE_RECEIVED/UPDATED without emitting MESSAGE_SWIPED.
+      // Ordinary refreshes on the same floor are not a regeneration.
+      const stamp = message && { id: msgId, hash: hashStr(JSON.stringify([message.swipe_id, message.is_user, message.role, message.message ?? message.mes])) };
+      if (stamp && STATE.creatureFloorStamp?.id === msgId && STATE.creatureFloorStamp.hash !== stamp.hash) invalidateCreatureFloor(msgId);
+      STATE.creatureFloorStamp = stamp;
       const snap = computeForMessage(msgId);
       const aiTexts = readRecentAssistantMessages(msgId, 1);
       STATE.lastSnapshot = snap;
       const collect = !skipCodex && hasPlayerStartedStory(msgId);
       saveWeatherToChat(h, msgId, snap,
-        (history, codex) => prepareCreatureForFloor(snap, msgId, history, codex, aiTexts, collect),
-        phenology => { STATE.phenology = phenology; });
+        (history, _codex, vars) => prepareCreatureForFloor(snap, msgId, history, vars, collect),
+        phenology => { STATE.phenology = phenology; },
+        vars => {
+          const events = loadCreatureJournal(vars, msgId ?? -1);
+          const journal = replayCreatureJournal(events, STATE.creature.entries);
+          Object.assign(STATE.creature, journal, { promptText: '' });
+          return { events, unlocked: journal.unlocked };
+        });
       if (collect) {
         const autoMintMemo = STATE.uiCtrl ? Boolean(STATE.uiCtrl.UI.modMemoAutoCollect) : false;
         const codexRes = recordCodexFromSnapshot(h, snap, {
@@ -845,6 +902,8 @@ function bootAstariaWeather(host) {
           h.eventOn(EV.CHAT_CHANGED, () => {
             if (TOP.__astariaActiveToken !== instanceToken) return;
             STATE.ackedPurpleTurnKey = '';
+            STATE.creatureFloorStamp = null;
+            STATE.creature.chatRevision = (STATE.creature.chatRevision || 0) + 1;
             setTimeout(() => { syncLatest(true); }, 80);
             if (STATE.textFloatCtrl) STATE.textFloatCtrl.scheduleScan(300);
           });
@@ -855,6 +914,7 @@ function bootAstariaWeather(host) {
           try {
             h.eventOn(EV[k], () => {
               if (TOP.__astariaActiveToken !== instanceToken) return;
+              if (k === 'MESSAGE_DELETED') invalidateCreatureFloor(journalFloor() + 1);
               if (k === 'MESSAGE_RECEIVED') {
                 STATE.ackedPurpleTurnKey = '';
                 if (loadMemoShare(h)) clearMemoShare(h);
@@ -871,9 +931,13 @@ function bootAstariaWeather(host) {
       ['MESSAGE_EDITED', 'MESSAGE_UPDATED', 'MESSAGE_SWIPED'].forEach(k => {
         if (EV[k]) {
           try {
-            h.eventOn(EV[k], () => {
+            h.eventOn(EV[k], id => {
               if (TOP.__astariaActiveToken !== instanceToken) return;
-              if (k === 'MESSAGE_SWIPED') STATE.ackedPurpleTurnKey = '';
+              if (k === 'MESSAGE_SWIPED' || k === 'MESSAGE_EDITED') {
+                const floor = Number.isInteger(id) && id >= 0 ? id : journalFloor();
+                invalidateCreatureFloor(floor);
+                STATE.ackedPurpleTurnKey = '';
+              }
               setTimeout(() => { syncLatest(false); }, 60);
               if (STATE.textFloatCtrl) STATE.textFloatCtrl.scheduleScan(240);
             });
@@ -936,6 +1000,20 @@ function bootAstariaWeather(host) {
       getCodex: () => loadCodex(h),
       getCreatureState: () => STATE.creature,
       getCreatureEnabled: () => STATE.creature.enabled,
+      setCreatureFragmentMode: mode => changeCreatureJournal(state => {
+        if (!['story', 'peek'].includes(mode) || mode === state.fragmentMode) return [];
+        return [...(mode === 'peek' ? [{ op: 'manualReset' }] : []), { op: 'mode', value: mode }];
+      }),
+      toggleCreatureFragment: (id, key) => changeCreatureJournal(state => {
+        const entry = STATE.creature.entries.find(e => e.codexId === id && !e.disabled);
+        if (state.fragmentMode !== 'story' || !entry?.fragments.some(f => f.key === key)) return [];
+        const lights = state.fragmentLights[id];
+        if (Object.hasOwn(lights?.encounter || {}, key)) return [];
+        return [{ op: Object.hasOwn(lights?.manual || {}, key) ? 'off' : 'on', id, key }];
+      }),
+      resetCreatureFragments: id => changeCreatureJournal(() => [{ op: 'reset', id }]),
+      setCreaturePlayerTier: value => changeCreatureJournal(() => value == null || (Number.isInteger(Number(value)) && value >= 1 && value <= 6)
+        ? [{ op: 'tier', value: value == null ? null : Number(value) }] : []),
       setCreatureEnabled: async (enabled) => {
         STATE.creature.enabled = enabled === true;
         writeCreaturePreference(CREATURE_ENABLED_KEY, STATE.creature.enabled);

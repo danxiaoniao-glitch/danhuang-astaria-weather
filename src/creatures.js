@@ -3,9 +3,21 @@ const { REGIONS, REGION_BY_ID, SUBREGION_BY_ID } = require('./regions');
 
 const CREATURE_TITLE = /^(?:\[[^\]]+\]\s*)*?(?:\[(魔物)\]|\[DLC\]\[扩展\]\[(魔兽拓展(?:II|III)?|神兽拓展IV|亚龙拓展V|元素拓展VI|死灵拓展VII|异种拓展VIII)\])/;
 const EVENT_TITLE = /^(?:\[[^\]]+\])*\[DLC\]\[事件\]\[(潮陆裂天)\]\[<(神兽拓展IV)\](本体)$/;
-const CREATURE_IDENTITY_FIELDS = ['生物分类', '生命层级', '核心定义'];
+const CREATURE_IDENTITY_FIELDS = ['真名', '名称', '生物分类', '生命层级'];
 const CREATURE_IMAGE_FIELDS = ['图鉴配图', '配图', '插图', '图片'];
-const DOSSIER_FIELDS = new Set([...CREATURE_IDENTITY_FIELDS, ...CREATURE_IMAGE_FIELDS, '名称', '栖息地', '外形', '体型', '生态与习性', '稀有度', '别名', '别称', '俗称', '又名']);
+const CREATURE_BASE_FRAGMENT_KEYS = ['appearance', 'size', 'habitat'];
+const CREATURE_FRAGMENT_FIELDS = [
+  ['definition', '核心定义'], ['nature', '生命本质'], ['appearance', '外形'], ['size', '体型'], ['habitat', '栖息地'],
+  ['ecology', '生态与习性'], ['taming', '驯养与用途', '互动与用途']
+];
+const CREATURE_FRAGMENT_GROUPS = [
+  ['ability', '能力'], ['drop', '材料价值', '材料与信物']
+];
+const DOSSIER_FIELDS = new Set([
+  ...CREATURE_IDENTITY_FIELDS, ...CREATURE_IMAGE_FIELDS,
+  ...[...CREATURE_FRAGMENT_FIELDS, ...CREATURE_FRAGMENT_GROUPS].flatMap(([, ...labels]) => labels),
+  '稀有度', '别名', '别称', '俗称', '又名'
+]);
 const LEVELS = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6 };
 const HABITAT_LANDMARKS = {
   storm_desert: ['风蚀荒原'],
@@ -63,6 +75,26 @@ function parseFields(body) {
   }
   for (const field of Object.keys(fields)) fields[field] = fields[field].replace(/^\n/, '').trimEnd();
   return { name: childIndent ? headingName : '', fields };
+}
+
+function parseCreatureFragments(fields) {
+  const readText = labels => labels.map(label => fields[label]?.trim()).filter(Boolean).join('\n');
+  return [
+    ...CREATURE_FRAGMENT_FIELDS.flatMap(([key, label, ...aliases]) => {
+      const text = readText([label, ...aliases]);
+      return text ? [{ key, label, group: 'field', name: '', text }] : [];
+    }),
+    ...CREATURE_FRAGMENT_GROUPS.flatMap(([group, label, ...aliases]) =>
+      readText([label, ...aliases]).split(/\r?\n/)
+        .map(line => line.trim().replace(/^(?:[-*•]|\d+[.)、])\s+/, ''))
+        .filter(Boolean)
+        .map((line, index) => {
+          const item = /^([^:：]+?)\s*[:：]\s*(.*)$/.exec(line);
+          const name = item ? unquote(item[1]) : '';
+          const text = item ? unquote(item[2]) : unquote(line);
+          return { key: `${group}_${index}`, label, group, name, text };
+        }))
+  ];
 }
 
 function parseLevels(text) {
@@ -356,7 +388,7 @@ function parseCreatureEntries(entries) {
     const imageUrl = /^https?:\/\/[^\s"'<>]+$/i.test(rawImg) ? rawImg : '';
     const bareTitles = titles.map(value => value.replace(/^(?:\[[^\]]+\]\s*)+/, '').trim()).filter(Boolean);
     const taggedName = title?.input.replace(/^(?:\[[^\]]+\]\s*)+/, '').trim();
-    const name = event ? `${event[1]}·${event[3]}` : parsed.name || fields['名称'] || taggedName || bareTitles[0];
+    const name = event ? `${event[1]}·${event[3]}` : fields['真名'] || parsed.name || fields['名称'] || taggedName || bareTitles[0];
     if (!name) continue;
     const sourceGroup = event ? event[2] : title[2] || title[1];
     const previous = creatures.get(name);
@@ -381,11 +413,12 @@ function parseCreatureEntries(entries) {
       category,
       sourceGroup,
       fields,
+      fragments: parseCreatureFragments(fields),
       tier: lifeLevel.max,
       body,
       summary,
       imageUrl,
-      silhouette: event ? '' : buildSilhouette(fields, raw, [name, ...bareTitles]),
+      silhouette: event ? '' : buildSilhouette(fields, raw, [name, parsed.name || '', ...bareTitles]),
       subdomain: 'monster',
       disabled,
       classification,
@@ -682,4 +715,4 @@ function evaluateCreature(creature, context = {}) {
   };
 }
 
-module.exports = { CREATURE_IMAGE_FIELDS, parseCreatureEntries, evaluateCreature, getCreaturePoolGateMode };
+module.exports = { CREATURE_IMAGE_FIELDS, CREATURE_BASE_FRAGMENT_KEYS, parseCreatureEntries, evaluateCreature, getCreaturePoolGateMode };

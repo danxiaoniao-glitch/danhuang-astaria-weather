@@ -5,7 +5,7 @@ const { renderWeatherIcon } = require('./icons');
 const { findBracketedLoreTerms, parseBracketPair, stripWorkshopMeta, DEFAULT_WEATHER_BRACKET } = require('./loreScanner');
 const { REGION_BY_ID } = require('./regions');
 
-const TF_STYLE_VER = '1.5.5';
+const TF_STYLE_VER = '1.5.5-fragment-reveal';
 const TF_STYLE_ID = '__astaria_text_float_css__';
 const TF_DEBUG_PREFIX = '[AstariaWeather][TF-DBG]';
 const TF_DEBUG_INTERVAL = 4000;
@@ -339,7 +339,7 @@ function ensureTextFloatStyles(doc) {
       margin-top: 7px; border-radius: 7px; overflow: hidden; position: relative;
       border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 40%, transparent);
       background: var(--theme-surface-muted, rgba(0, 0, 0, 0.08));
-      cursor: zoom-in;
+      cursor: pointer;
     }
     .aw-pop-img {
       display: block; width: 100%; max-height: 128px; object-fit: cover;
@@ -592,7 +592,7 @@ function formatCreatureImage(entry, concealed, surface) {
   if (!entry.imageUrl) return '';
   const css = surface === 'popover' ? 'aw-pop-img' : 'aw-codex-img';
   return `<div class="${css}-wrap ${css}-wrap--creature${concealed ? ` ${css}-wrap--silhouette` : ''}" data-aw-creature-image="1"${concealed ? '' : ' data-aw-creature-image-zoom="1" title="点击查看大图"'}>
-    <img class="${css} ${css}--contain${concealed ? ` ${css}--silhouette` : ''}" src="${escTf(entry.imageUrl)}" alt="${concealed ? '' : escTf(entry.name)}"${concealed ? ' aria-hidden="true"' : ''} loading="lazy">${concealed ? '' : `<span class="${css}-hint">点击看大图</span>`}
+    <img class="${css} ${css}--contain${concealed ? ` ${css}--silhouette` : ''}" src="${escTf(entry.imageUrl)}" alt="${concealed ? '' : escTf(entry.name)}"${concealed ? ' aria-hidden="true"' : ''} loading="lazy">${!concealed && surface === 'popover' ? '<span class="aw-pop-img-hint">点击看大图</span>' : ''}
   </div>`;
 }
 
@@ -609,6 +609,7 @@ function bindCreatureImage(container, entry, doc, subtitle, onLightbox) {
     wrap.onclick = ev => {
       ev.stopPropagation();
       const lightbox = openImageLightbox(doc, entry.imageUrl, entry.name, subtitle);
+      lightbox?.setAttribute?.('data-aw-creature-lightbox', entry.codexId);
       onLightbox?.(lightbox);
     };
   }
@@ -623,6 +624,7 @@ function openImageLightbox(doc, imageUrl, title, subtitle) {
     lb.id = '__aw_lightbox__';
     (doc.body || doc.documentElement).appendChild(lb);
   }
+  lb.removeAttribute?.('data-aw-creature-lightbox');
   lb.innerHTML = `<div class="aw-lb-card" data-aw-lb-card="1">
     <img class="aw-lb-img" src="${escTf(imageUrl)}" alt="${escTf(title || '天象配图')}">
     <div class="aw-lb-cap">
@@ -683,6 +685,8 @@ function createTextFloatController(host, options) {
     activeTermEl: null,
     activeName: '',
     activeFromClick: false,
+    activeCreatureProgress: null,
+    creatureLightbox: null,
     closeTimer: null,
     scanTimer: null,
     pollTimer: null,
@@ -1077,10 +1081,12 @@ function createTextFloatController(host, options) {
     cancelCloseTimer();
     if (TF.popover) {
       TF.popover.style.display = 'none';
+      if (TF.activeCreatureProgress) TF.popover.innerHTML = '';
     }
     TF.activeTermEl = null;
     TF.activeName = '';
     TF.activeFromClick = false;
+    TF.activeCreatureProgress = null;
   }
 
   function positionPopover(termEl) {
@@ -1329,7 +1335,6 @@ function createTextFloatController(host, options) {
     if (entry.imageUrl) {
       h += `<div class="aw-pop-img-wrap" data-aw-mc-zoom="1" title="点击查看大图">
         <img class="aw-pop-img" src="${escTf(entry.imageUrl)}" alt="${escTf(entry.name)}" loading="lazy">
-        <span class="aw-pop-img-hint">🔍 点击看大图</span>
       </div>`;
     }
 
@@ -1573,7 +1578,42 @@ function createTextFloatController(host, options) {
     const state = getEnabledCreatureState();
     const entry = state?.entries?.find(e => e?.name === name && !e.disabled);
     const row = entry && state.rows?.find(r => r?.entry?.codexId === entry.codexId && r?.entry?.name === name);
-    return { entry, row };
+    return { entry, row, state };
+  }
+
+  function creaturePopoverProgress(entry, state) {
+    const id = entry.codexId;
+    const unlocked = Boolean(state.unlocked?.[id]);
+    const light = state.fragmentLights?.[id];
+    const visible = unlocked ? (entry.fragments || []).filter(item =>
+      Object.hasOwn(light?.manual || {}, item.key) || Object.hasOwn(light?.encounter || {}, item.key)) : [];
+    const brief = visible.find(item => item.key === 'definition')?.text
+      || visible.find(item => item.key === 'appearance')?.text
+      || (unlocked ? '其余档案尚未点亮。' : entry.silhouette || '遭遇后解锁详细档案。');
+    return {
+      unlocked,
+      brief,
+      signature: JSON.stringify([state.chatRevision || 0, id, unlocked, visible.map(item => item.key), brief, entry.imageUrl])
+    };
+  }
+
+  function revalidateCreaturePopover({ close = false } = {}) {
+    if (TF.activeCreatureProgress) {
+      const { entry, state } = findTermEntry(TF.activeName, true);
+      if (close || TF.activeTermEl?.isConnected === false || !entry ||
+          creaturePopoverProgress(entry, state).signature !== TF.activeCreatureProgress) hidePopover(true);
+    }
+    const image = TF.creatureLightbox;
+    if (!image) return;
+    const state = getEnabledCreatureState();
+    if (close || !state?.unlocked?.[image.id] || (state.chatRevision || 0) !== image.revision) {
+      if (image.element.getAttribute('data-aw-creature-lightbox') === image.id) {
+        image.element.style.display = 'none';
+        image.element.innerHTML = '';
+        image.element.removeAttribute?.('data-aw-creature-lightbox');
+      }
+      TF.creatureLightbox = null;
+    }
   }
 
   function showPopoverForTerm(termEl, name, click) {
@@ -1582,7 +1622,7 @@ function createTextFloatController(host, options) {
       return;
     }
     const isCreature = termEl.getAttribute?.('data-aw-domain') === 'creature';
-    const { entry, row } = findTermEntry(name, isCreature);
+    const { entry, row, state } = findTermEntry(name, isCreature);
     if (click) click.catalogHit = Boolean(entry);
     if (!entry || entry.disabled) {
       if (click) click.reason = entry ? 'entry-disabled' : 'entry-missing';
@@ -1600,9 +1640,8 @@ function createTextFloatController(host, options) {
     applySizeVars(pop, 'pop');
 
     const codex = (typeof opts.getCodex === 'function' ? opts.getCodex() : null) || { unlocked: {} };
-    const unlocked = isCreature
-      ? Boolean(getEnabledCreatureState()?.unlocked?.[entry.codexId])
-      : Boolean(codex.unlocked?.[name]);
+    const progress = isCreature ? creaturePopoverProgress(entry, state) : null;
+    const unlocked = progress ? progress.unlocked : Boolean(codex.unlocked?.[name]);
     const iconMode = typeof opts.getIconMode === 'function' ? opts.getIconMode() : 'svg';
     const codexEnabled = typeof opts.getCodexEnabled === 'function' ? Boolean(opts.getCodexEnabled()) : true;
     const concealed = isCreature && !unlocked;
@@ -1612,9 +1651,7 @@ function createTextFloatController(host, options) {
     const tierLbl = isCreature
       ? (entry.subdomain === 'monster' ? '魔物' : '普通生态')
       : (TF_TIER_LABELS[entry.tier] || '天象');
-    const brief = isCreature
-      ? (concealed ? entry.silhouette || '遭遇后解锁详细档案。' : stripWorkshopMeta(entry.summary) || '暂无详细记述。')
-      : distillBrief(entry);
+    const brief = progress ? progress.brief : distillBrief(entry);
     const icon = isCreature ? '' : renderWeatherIcon(entry.iconKey, iconMode, 15);
 
     let html = `<div class="aw-pop-head">
@@ -1626,9 +1663,10 @@ function createTextFloatController(host, options) {
       </div>
     </div>`;
     if (isCreature && !concealed) {
+      const { min, max } = entry.lifeLevel || {};
       const fields = [
         ['分类', entry.classification || entry.category],
-        ['生命层级', entry.lifeLevel?.text || entry.tier],
+        ['生命层级', min == null ? '' : min === max ? `第${min}层级` : `第${min}–${max}层级`],
         ['稀有度', entry.rarityLabel],
         ['生态契合', Number.isFinite(row?.fit) ? `${row.fit}%` : ''],
         ['当前出没', row && (row.weight > 0 ? '可参与抽样' : '本区静默')]
@@ -1654,6 +1692,7 @@ function createTextFloatController(host, options) {
     TF.activeTermEl = termEl;
     TF.activeName = name;
     TF.activeFromClick = Boolean(click);
+    TF.activeCreatureProgress = progress?.signature || null;
     positionPopover(termEl);
     if (click) click.reason = 'shown';
 
@@ -1685,7 +1724,12 @@ function createTextFloatController(host, options) {
     }
 
     if (isCreature) {
-      bindCreatureImage(pop, entry, TF.doc, tierLbl, syncThemeVarsTo);
+      bindCreatureImage(pop, entry, TF.doc, tierLbl, lightbox => {
+        if (!lightbox) return;
+        syncThemeVarsTo(lightbox);
+        TF.creatureLightbox = { id: entry.codexId, revision: state.chatRevision || 0, element: lightbox };
+        revalidateCreaturePopover();
+      });
       return;
     }
     const imgWrap = pop.querySelector('[data-aw-pop-zoom]');
@@ -1919,6 +1963,7 @@ function createTextFloatController(host, options) {
     const enabled = isEnabled();
     const found = enabled ? findChatDoc() : null;
     const targetChanged = Boolean(found && (TF.doc !== found.doc || TF.chatRoot !== found.root));
+    revalidateCreaturePopover({ close: !found || targetChanged });
     if (!enabled) {
       clearAllHighlights();
     } else if (targetChanged) {
@@ -1963,8 +2008,6 @@ function createTextFloatController(host, options) {
     if (docMesTextCount === 0) detail.alternatives = debugAlternativeStructures(doc);
     if (nodes) {
       const firstSample = Math.max(0, nodes.length - 3);
-      if (!reason && TF.activeTermEl?.getAttribute('data-aw-domain') === 'creature' &&
-          !matcher.creatureNames.has(TF.activeName)) hidePopover(true);
       const startIndex = reason || (!matcher.names.length && !matcher.changed) ? firstSample : 0;
       for (let idx = startIndex; idx < nodes.length; idx++) {
         const sample = idx >= firstSample ? { idx } : null;
@@ -2014,6 +2057,7 @@ function createTextFloatController(host, options) {
       TF.observer = null;
       if (debug.observer) debug.observer.status = 'disconnected';
     }
+    revalidateCreaturePopover({ close: true });
     clearAllHighlights();
   }
 

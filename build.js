@@ -8,6 +8,7 @@ const SRC = path.join(ROOT, 'src');
 const DIST = path.join(ROOT, 'dist');
 
 const ORDER_PLAYER = [
+  'creatureJournal.js',
   'calendar.js',
   'regions.js',
   'loreScanner.js',
@@ -26,6 +27,7 @@ const ORDER_PLAYER = [
 ];
 
 const ORDER_DEV = [
+  'creatureJournal.js',
   'calendar.js',
   'regions.js',
   'loreScanner.js',

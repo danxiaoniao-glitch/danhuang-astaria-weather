@@ -1580,7 +1580,7 @@ async function checkTextFloatAndMap(rawPlayer) {
   });
 }
 
-function makeFloatBootFixture({ inline = false, failInitialSync = false, reasoning = false, creatures = false, location = '奥古斯提姆帝国-艾瑟嘉德', mutedCreatureIds = [] } = {}) {
+function makeFloatBootFixture({ inline = false, failInitialSync = false, reasoning = false, creatures = false, narrative, location = '奥古斯提姆帝国-艾瑟嘉德', mutedCreatureIds = [] } = {}) {
   const { tfDoc } = makeTextFloatDocument();
   const chat = tfDoc.createElement('div');
   chat.setAttribute('id', 'chat');
@@ -1667,7 +1667,7 @@ function makeFloatBootFixture({ inline = false, failInitialSync = false, reasoni
       return [];
     },
     getLastMessageId() { return 0; },
-    getChatMessages() { return [{ is_user: false, message: creatures ? '<gametxt>『魔力涨潮』『山核巨灵』<thinking>『烬羽火精』</thinking></gametxt>' : '『魔力涨潮』' }]; },
+    getChatMessages() { return [{ is_user: false, message: narrative ?? (creatures ? '<gametxt>『魔力涨潮』『山核巨灵』<thinking>『烬羽火精』</thinking></gametxt>' : '『魔力涨潮』') }]; },
     eventOn(name, fn) { listeners.set(name, fn); },
     tavern_events: { MESSAGE_EDITED: 'fixture_message_edited' }
   };
@@ -4784,7 +4784,7 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   creatureState.unlocked = { [illustrated.codexId]: {} };
   tfCtrl.showPopoverForTerm(aiMes, illustrated.name);
   assert.match(tfPop.innerHTML, /霞翼蝶[\s\S]+data-aw-pop-jump/);
-  assert.ok(tfPop.innerHTML.includes(illustrated.summary));
+  assert.ok(!tfPop.innerHTML.includes(illustrated.summary), 'A card does not unlock its dossier definition');
   assertCreatureIllustration(tfPop, tfDoc, 'aw-pop-img', illustrated, false);
   delete creatureState.unlocked;
   tfCtrl.destroy();
@@ -4965,8 +4965,10 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   assert.deepStrictEqual([...radarHtml.matchAll(/class="aw-lore-chip"[^>]*>[✓✕] ([^<]*)/g)].map(hit => hit[1]), ['地貌大区', '体型空间', '时段休眠', '冷暖生境']);
   creatureShell.headDiv.querySelector('[data-aw-creature-explore]').onclick({ stopPropagation() {} });
   assert.match(creatureShell.headDiv.innerHTML, />全览<\/button>/);
-  assert.match(creatureShell.bodyDiv.innerHTML, /霞翼蝶[\s\S]+霞光迷幕/);
-  assert.doesNotMatch(creatureShell.bodyDiv.innerHTML, /data-aw-creature-clue|稀缺度/);
+  assert.match(creatureShell.bodyDiv.innerHTML, /霞翼蝶[\s\S]+data-aw-creature-fragment="ability_0"/);
+  assert.ok(!creatureShell.bodyDiv.innerHTML.includes('霞光迷幕'));
+  assert.match(creatureShell.bodyDiv.innerHTML, /data-aw-creature-clue/);
+  assert.doesNotMatch(creatureShell.bodyDiv.innerHTML, /稀缺度/);
   assert.match(creatureShell.bodyDiv.innerHTML, /data-aw-creature-rarity="1">(?:常见|少见|稀有|传说)<\/span>/);
   const originalTheme = ctrlFresh.UI.codexTheme;
   for (const theme of ['journal', 'parchment', 'minimal']) {
@@ -5059,7 +5061,7 @@ test('Creature prompt defaults to a name-free silhouette and reveals only on app
   const entry = parseCreatureEntries(creatureBook).find(item => item.name === '霞翼蝶');
   const distant = buildCreaturePrompt(entry, parseBracketPair('『』'));
   assert.doesNotMatch(distant, new RegExp(entry.name));
-  assert.match(distant, /远景微候/);
+  assert.match(distant, /远景掠影/);
   assert.match(distant, new RegExp(entry.silhouette));
   const revealed = buildCreaturePrompt(entry, parseBracketPair('『』'), { userText: '我走近仔细观察它' });
   assert.match(revealed, new RegExp(`『${entry.name}』`));
@@ -5134,7 +5136,7 @@ test('Creature illustrations accept only HTTP(S) links and never become dossier 
   for (const key of keys) {
     const entry = parse(`测试兽:\n  生物分类: 自然\n  ${key}： “<${url}>”\n  核心定义: 其形如鸟。`);
     assert.equal(entry.imageUrl, url);
-    const html = formatCreatureSections(entry, 'journal');
+    const html = formatCreatureSections(entry, 'journal', { encounter: { definition: 1 } });
     assert.match(html, /其形如鸟/);
     assert.ok(!html.includes(key) && !html.includes(url));
   }
@@ -5618,6 +5620,7 @@ test('Empty ecology pool stays silent through weighted rolls and prompt token ac
 test('Muting all eligible Storm Desert creatures writes an empty tail slot alongside the weather prompt', () => withFloatBoot({
   creatures: true,
   location: '暴风沙漠',
+  narrative: '<gametxt>旷野无声。</gametxt>',
   mutedCreatureIds: parseCreatureEntries(creatureBook).filter(entry => entry.habitat.includes('风蚀荒原')).map(entry => entry.codexId)
 }, ({ variables, state }) => {
   assert.ok(state.creature.rows.some(row => row.gates.every(gate => gate.ok) && row.poolMode === 'mute'));
@@ -5702,7 +5705,10 @@ test('Creature radar uses three live environment axes and the static rarity weig
 test('Creature dossier nests 霞翼蝶 ability cards and renders its other structured fields in each reading theme', () => {
   const entry = parseCreatureEntries(creatureBook).find(e => e.name === '霞翼蝶');
   for (const theme of ['journal', 'parchment', 'minimal']) {
-    const html = formatCreatureSections(entry, theme);
+    const masked = formatCreatureSections(entry, theme);
+    assert.doesNotMatch(masked, /霞光迷幕|花粉安抚|逐光迁徙|霞翼粉|翅面会折射霞光/);
+    assert.equal((masked.match(/data-aw-creature-fragment-state="hidden"/g) || []).length, entry.fragments.length);
+    const html = formatCreatureSections(entry, theme, { peek: new Set(entry.fragments.map(f => f.key)) });
     const ability = /<section[^>]+data-aw-creature-section="能力"[^>]*>([\s\S]*?)<\/section>/.exec(html)?.[1];
     assert.ok(ability, theme);
     assert.strictEqual((ability.match(/<h3\b/g) || []).length, 1);
@@ -5710,15 +5716,40 @@ test('Creature dossier nests 霞翼蝶 ability cards and renders its other struc
       assert.match(ability, new RegExp(`<strong[^>]+>${name}</strong><div[^>]+>[^<]+</div>`));
     }
     assert.match(html, /class="aw-lore-quote aw-creature-definition"[^>]*>[\s\S]*?✦<\/span> 核心定义/);
-    assert.match(html, /<dl class="aw-lore-meta aw-creature-basics"[^>]*>[\s\S]*?<dt[^>]*>生命层级<\/dt><dd[^>]*>/);
+    assert.match(html, /data-aw-creature-section="体型"/);
     assert.match(html, /class="aw-lore-sec aw-creature-ecology"[^>]*>[\s\S]*?◈<\/span> 生态与习性/);
     assert.match(html, /class="aw-creature-abilities"[^>]*>[\s\S]*?✧<\/span> 能力/);
-    assert.match(html, /class="aw-creature-taming"[^>]*>[\s\S]*?⚒<\/span> 驯养与用途[\s\S]*?>驯养难度<\/strong><div[^>]*>低至中<\/div>/);
+    assert.match(html, /class="aw-creature-taming"[^>]*>[\s\S]*?⚒<\/span> 驯养与用途[\s\S]*?驯养难度[:：]\s*低至中/);
     assert.match(html, /class="aw-lore-hook aw-creature-materials"[^>]*>[\s\S]*?⚑<\/span> 材料价值/);
-    assert.match(html, /生物分类<\/span>自然魔物-幻光蝶群/);
-    assert.match(html, /data-aw-creature-section="生态与习性"[\s\S]*?<ul[^>]*>[\s\S]*?<li/);
+    assert.ok(!entry.fragments.some(f => ['生物分类', '生命层级'].includes(f.label)));
+    assert.match(html, /data-aw-creature-section="生态与习性"[\s\S]*?喜在清晨与黄昏/);
     assert.doesNotMatch(html, /<%#|诗工坊|data-aw-creature-section="(?:生物分类|霞光迷幕)"|<h3[^>]*>\s*<\/h3>/);
   }
 });
 
+test('Creature progress rolls back additions, retractions, resets and mode changes to the exact floor', () => {
+  const { loadCreatureJournal, replayCreatureJournal } = require('../src/creatureJournal');
+  const entries = parseCreatureEntries(creatureBook);
+  const { codexId: id } = entries.find(entry => entry.name === '霞翼蝶');
+  const vars = { astaria_creature_journal: [
+    { op: 'meet', floor: 4, id }, { op: 'mode', value: 'story', floor: 5 },
+    { op: 'on', id, key: 'ability_0', floor: 6 }, { op: 'on', id, key: 'ability_0', floor: 7 },
+    { op: 'off', id, key: 'ability_0', floor: 8 }, { op: 'on', id, key: 'ability_1', floor: 9 },
+    { op: 'manualReset', floor: 10 }, { op: 'mode', value: 'peek', floor: 10 }, { op: 'reset', floor: 11 }
+  ] };
+  const at = floor => replayCreatureJournal(loadCreatureJournal(vars, floor), entries);
+  const basics = { appearance: 4, size: 4, habitat: 4 };
+  assert.deepEqual(at(3).unlocked, {});
+  assert.deepEqual(at(7).fragmentLights[id], { manual: { ability_0: 6 }, encounter: basics });
+  assert.deepEqual(at(9).fragmentLights[id], { manual: { ability_1: 9 }, encounter: basics });
+  assert.equal(at(9).fragmentMode, 'story');
+  assert.deepEqual(at(10).fragmentLights[id], { manual: {}, encounter: basics });
+  assert.deepEqual(at(11).fragmentLights[id], { manual: {}, encounter: {} });
+  assert.equal(at(11).unlocked[id].msgId, 4);
+  const legacy = { astaria_creature_codex: { [id]: { msgId: 2 } } };
+  assert.equal(replayCreatureJournal(loadCreatureJournal(legacy, 5), entries).fragmentLights[id].encounter.habitat, 2);
+  assert.deepEqual(loadCreatureJournal({ ...legacy, astaria_creature_journal: [] }, 5), []);
+});
+
+require('./creature-fragment-prompts').register(test, assert);
 runAll();
