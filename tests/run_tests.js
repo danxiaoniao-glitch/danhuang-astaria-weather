@@ -3595,9 +3595,9 @@ test('v1.3.3: Astaria Weather Radar (Dynamic 3D Axes Math, Actionable Tips & Pro
   const popHtml = modCtrl.UI.modulesPop.innerHTML;
   assert.ok(popHtml.includes('最真实演算(测试版)') && popHtml.includes('正文天象识别框'), 'Advanced settings retain realism and bracket controls');
   const detailsStart = popHtml.indexOf('<details class="aw-mod-details">');
-  const tokenBar = popHtml.match(/<div[^>]*data-aw-token-stats="1"[^>]*>([^<]*)<\/div>/);
+  const tokenBar = popHtml.match(/<details[^>]*data-aw-token-stats="1"[^>]*>([\s\S]*?)<\/details>/);
   assert.ok(tokenBar && detailsStart > tokenBar.index, 'Token disclosure is always visible before collapsed preferences');
-  assert.match(tokenBar[1], /Token 公示：氛围感.*真实演算.*本轮实算约 \d+ Tokens/);
+  assert.match(tokenBar[1], /Token 公示：[\s\S]*本轮实算约[\s\S]*\d+[\s\S]*Tokens[\s\S]*天象底盘[\s\S]*氛围感[\s\S]*真实演算/);
   assert.match(popHtml, /class="aw-chip aw-chip--on" data-aw-unlmode="downweight"/, 'Default pool mode is highlighted in the module panel');
   modCtrl.UI.modulesPop.querySelector('[data-aw-realism="atmosphere"]').onclick({ stopPropagation() {} });
   assert.strictEqual(setModeCalled, 'atmosphere', 'Clicking 氛围感渲染 toggles back cleanly');
@@ -4721,7 +4721,7 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   assert.match(modHtml, /data-aw-window-reset[^>]*>重置<\/button>/);
   const layoutRow = modHtml.match(/界面布局编辑<\/span>([\s\S]*?)<\/div>/)?.[1] || '';
   assert.deepStrictEqual(Array.from(layoutRow.matchAll(/<button[^>]*>(.*?)<\/button>/g), match => match[1]), ['自定义布局', '重置'], 'Layout section has exactly two controls');
-  assert.ok(modHtml.indexOf('Token 公示') >= 0 && modHtml.indexOf('Token 公示') < modHtml.indexOf('<details'), 'Token disclosure appears before collapsed settings');
+  assert.ok(modHtml.indexOf('Token 公示') >= 0 && modHtml.indexOf('Token 公示') < modHtml.indexOf('<details class="aw-mod-details">'), 'Token disclosure appears before collapsed settings');
   ctrlFresh.UI.modulesPop.querySelector('[data-aw-float-fs="+1"]').onclick({ stopPropagation() {} });
   ctrlFresh.UI.modulesPop.querySelector('[data-aw-float-fs="+1"]').onclick({ stopPropagation() {} });
   assert.strictEqual(ctrlFresh.UI.textFloatFontSize, 17, 'Float font-size + stepper increments to 17px');
@@ -4945,8 +4945,8 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   // 5. Almanac minimalist refactor: emoji-free, 样式 ▾, 隐藏/全览, 2-char filters, 层级 ▾ / 偏好 ▾ drawers, and merged [降权|常态|增权 · 暂退]
   ctrlFresh.openCodexForTerm('霞翼蝶', 'creature');
   const creatureShell = ctrlFresh.UI.codexModal._awShell;
-  assert.match(creatureShell.headDiv.innerHTML, /data-aw-creature-explore="1"[^>]*>隐藏<\/button>[\s\S]*?data-aw-cx="close"/);
-  assert.match(creatureShell.bodyDiv.innerHTML, /\?\?\? · 未知自然生物[\s\S]+◎ 生物雷达[\s\S]+出没线索/);
+  assert.match(creatureShell.headDiv.innerHTML, /data-aw-creature-explore="1"[^>]*>探索视角<\/button>[\s\S]*?data-aw-cx="close"/);
+  assert.match(creatureShell.bodyDiv.innerHTML, /data-aw-creature-title-mask="1"[\s\S]*?\?\?\? · 未知自然生物[\s\S]+◎ 生物雷达[\s\S]+出没线索/);
   assert.doesNotMatch(creatureShell.bodyDiv.innerHTML, /霞翼蝶|霞光迷幕|花粉安抚|逐光迁徙|aw-lore-meta/);
   assertCreatureIllustration(creatureShell.bodyDiv, doc1, 'aw-codex-img', illustrated, true);
   creatureState.unlocked = { [illustrated.codexId]: {} };
@@ -4964,10 +4964,9 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   assert.deepStrictEqual([...radarHtml.matchAll(/class="aw-radar-ax"><span>([^<]+)/g)].map(hit => hit[1]), ['环境安全', '魔力浓度', '气候烈度']);
   assert.deepStrictEqual([...radarHtml.matchAll(/class="aw-lore-chip"[^>]*>[✓✕] ([^<]*)/g)].map(hit => hit[1]), ['地貌大区', '体型空间', '时段休眠', '冷暖生境']);
   creatureShell.headDiv.querySelector('[data-aw-creature-explore]').onclick({ stopPropagation() {} });
-  assert.match(creatureShell.headDiv.innerHTML, />全览<\/button>/);
+  assert.match(creatureShell.headDiv.innerHTML, />全览（我全都要看）<\/button>/);
   assert.match(creatureShell.bodyDiv.innerHTML, /霞翼蝶[\s\S]+data-aw-creature-fragment="ability_0"/);
-  assert.ok(!creatureShell.bodyDiv.innerHTML.includes('霞光迷幕'));
-  assert.match(creatureShell.bodyDiv.innerHTML, /data-aw-creature-clue/);
+  assert.ok(creatureShell.bodyDiv.innerHTML.includes('霞光迷幕'), 'Browse-all opens all masks for full reading without writing chat vars');
   assert.doesNotMatch(creatureShell.bodyDiv.innerHTML, /稀缺度/);
   assert.match(creatureShell.bodyDiv.innerHTML, /data-aw-creature-rarity="1">(?:常见|少见|稀有|传说)<\/span>/);
   const originalTheme = ctrlFresh.UI.codexTheme;
@@ -5752,4 +5751,56 @@ test('Creature progress rolls back additions, retractions, resets and mode chang
 });
 
 require('./creature-fragment-prompts').register(test, assert);
+
+test('Granular per-engine Token stats breakdown and creature title/batch journal support', () => {
+  const { loadCreatureJournal, replayCreatureJournal, creatureLitKeys } = require('../src/creatureJournal');
+  const { buildCreatureBluePrompt } = require('../src/creaturePool');
+  const entries = parseCreatureEntries(creatureBook);
+  const butterfly = entries.find(e => e.name === '霞翼蝶');
+  assert.ok(butterfly && butterfly.fragments.length > 0);
+
+  // Title-only manual unlock creates card without polluting fragment lit keys
+  const vars = {
+    astaria_creature_journal: [
+      { op: 'mode', value: 'story', floor: 2 },
+      { op: 'on', id: butterfly.codexId, key: '__title__', floor: 2 }
+    ]
+  };
+  const stateAt2 = replayCreatureJournal(loadCreatureJournal(vars, 2), entries);
+  assert.ok(stateAt2.unlocked[butterfly.codexId], 'Clicking title mask in story mode creates codex card');
+  assert.deepEqual(creatureLitKeys(stateAt2.fragmentLights[butterfly.codexId]), [], 'Title key __title__ is excluded from fragment litKeys');
+
+  // Batch feed lights all fragments on floor 3 and rolls back cleanly on floor 2
+  for (const frag of butterfly.fragments) {
+    vars.astaria_creature_journal.push({ op: 'on', id: butterfly.codexId, key: frag.key, floor: 3 });
+  }
+  const stateAt3 = replayCreatureJournal(loadCreatureJournal(vars, 3), entries);
+  assert.strictEqual(creatureLitKeys(stateAt3.fragmentLights[butterfly.codexId]).length, butterfly.fragments.length, 'Batch feed lights every fragment');
+  const rolledBack = replayCreatureJournal(loadCreatureJournal(vars, 1), entries);
+  assert.deepEqual(rolledBack.unlocked, {}, 'Deleting floor rolls back batch-fed and title-lit cards');
+
+  // Granular token stats breakdown
+  const snap = computeWorldWeather({
+    seed: 'token-breakdown-test',
+    chatText: '<tp>850年3月12日 上午 · 奥古斯都 · 皇城新城区</tp>',
+    loreCatalog: parseLoreEntries([
+      { comment: '[DLC][天气][流星雨]', enabled: true, content: '流星雨:\n  旅人手记: 星夜流火划破长空。' }
+    ])
+  });
+  const creatureText = buildCreatureBluePrompt(butterfly, butterfly.fragments.map(f => f.key));
+  const stats = getRealismTokenStats(snap, {
+    realismMode: 'realism',
+    continentBrief: true,
+    subRegionBrief: true,
+    phenology: { active: [{ summary: '物候监测：[诸槽平缓 · 峰值炽暖 12/100] 风物安然。' }] },
+    creatureText
+  });
+  assert.ok(stats.atmosBaseChars > 0 && stats.atmosBaseTokens > 0, 'atmosBase stats populated');
+  assert.ok(stats.briefChars > 0 && stats.briefTokens > 0, 'brief stats populated when subRegion/continent briefs enabled');
+  assert.ok(stats.phenologyChars > 0 && stats.phenologyTokens > 0, 'phenology stats populated when active phenology present');
+  assert.ok(stats.creatureChars === creatureText.length && stats.creatureTokens > 0, 'creature stats match creatureText');
+  assert.strictEqual(stats.weatherLoreChars >= 0 && stats.weatherLoreTokens >= 0, true, 'weatherLore stats non-negative');
+  assert.ok(stats.totalTokens >= stats.atmosBaseTokens + stats.creatureTokens, 'totalTokens accounts for sub-engines');
+});
+
 runAll();

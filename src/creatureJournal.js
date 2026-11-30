@@ -49,7 +49,7 @@ function replayCreatureJournal(events, entries) {
 }
 
 function creatureLitKeys(lights) {
-  return Object.keys({ ...lights?.encounter, ...lights?.manual });
+  return Object.keys({ ...lights?.encounter, ...lights?.manual }).filter(key => key !== '__title__');
 }
 
 module.exports = { CREATURE_JOURNAL_KEY, loadCreatureJournal, replayCreatureJournal, creatureLitKeys };

@@ -1006,10 +1006,41 @@ function bootAstariaWeather(host) {
       }),
       toggleCreatureFragment: (id, key) => changeCreatureJournal(state => {
         const entry = STATE.creature.entries.find(e => e.codexId === id && !e.disabled);
-        if (state.fragmentMode !== 'story' || !entry?.fragments.some(f => f.key === key)) return [];
+        if (state.fragmentMode !== 'story' || !entry || (key !== '__title__' && !entry.fragments.some(f => f.key === key))) return [];
         const lights = state.fragmentLights[id];
+        if (key === '__title__') {
+          if (state.encountered?.has(id)) return [];
+          const manualKeys = Object.keys(lights?.manual || {});
+          if (manualKeys.length) return manualKeys.map(k => ({ op: 'off', id, key: k }));
+          return [{ op: 'on', id, key: '__title__' }];
+        }
         if (Object.hasOwn(lights?.encounter || {}, key)) return [];
         return [{ op: Object.hasOwn(lights?.manual || {}, key) ? 'off' : 'on', id, key }];
+      }),
+      batchFeedCreatures: ids => changeCreatureJournal(state => {
+        const targetIds = Array.isArray(ids) ? ids : [];
+        const additions = [];
+        if (state.fragmentMode !== 'story') {
+          additions.push({ op: 'mode', value: 'story' });
+        }
+        for (const id of targetIds) {
+          const entry = STATE.creature.entries.find(e => e.codexId === id && !e.disabled);
+          if (!entry) continue;
+          const lights = state.fragmentLights[id];
+          const encounter = lights?.encounter || {};
+          const manual = lights?.manual || {};
+          const fragments = entry.fragments || [];
+          if (!fragments.length) {
+            if (!state.unlocked?.[id]) additions.push({ op: 'on', id, key: '__title__' });
+            continue;
+          }
+          for (const frag of fragments) {
+            if (!Object.hasOwn(encounter, frag.key) && !Object.hasOwn(manual, frag.key)) {
+              additions.push({ op: 'on', id, key: frag.key });
+            }
+          }
+        }
+        return additions;
       }),
       resetCreatureFragments: id => changeCreatureJournal(() => [{ op: 'reset', id }]),
       setCreaturePlayerTier: value => changeCreatureJournal(() => value == null || (Number.isInteger(Number(value)) && value >= 1 && value <= 6)

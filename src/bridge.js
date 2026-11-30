@@ -190,10 +190,51 @@ function getRealismTokenStats(snapshot, extraOpts) {
   const realismTokens = estimateTextTokens(REALISM_RULE_BETA);
   let totalChars = 0;
   let totalTokens = 0;
+  let atmosBaseChars = 0;
+  let atmosBaseTokens = 0;
+  let weatherLoreChars = 0;
+  let weatherLoreTokens = 0;
+  let briefChars = 0;
+  let briefTokens = 0;
+  let phenologyChars = 0;
+  let phenologyTokens = 0;
   if (snapshot && snapshot.time && snapshot.location && snapshot.currentRegion) {
     const fullTxt = buildPromptText(snapshot, extraOpts);
     totalChars = fullTxt.length;
     totalTokens = estimateTextTokens(fullTxt);
+
+    const loreMatch = fullTxt.match(/<weather_lore>[\s\S]*?<\/weather_lore>/);
+    const loreTxt = loreMatch ? loreMatch[0] : '';
+    weatherLoreChars = loreTxt.length;
+    weatherLoreTokens = estimateTextTokens(loreTxt);
+
+    const currentMatch = fullTxt.match(/<weather_current>[\s\S]*?<\/weather_current>/);
+    const currentTxt = currentMatch ? currentMatch[0] : fullTxt;
+    const currentLines = currentTxt.split('\n');
+    const briefLines = [];
+    const phenoLines = [];
+    const baseLines = [];
+    const activePhenoSummary = extraOpts?.phenology?.active?.[0]?.summary || '';
+    for (const line of currentLines) {
+      if (line.startsWith('本区各子区实况:') || line.startsWith('全大陆此刻简况(')) {
+        briefLines.push(line);
+      } else if (line.startsWith('物候监测：') || (activePhenoSummary && line === activePhenoSummary)) {
+        phenoLines.push(line);
+      } else {
+        baseLines.push(line);
+      }
+    }
+    const briefTxt = briefLines.join('\n');
+    briefChars = briefTxt.length;
+    briefTokens = estimateTextTokens(briefTxt);
+
+    const phenoTxt = phenoLines.join('\n');
+    phenologyChars = phenoTxt.length;
+    phenologyTokens = estimateTextTokens(phenoTxt);
+
+    const baseTxt = baseLines.join('\n');
+    atmosBaseChars = baseTxt.length;
+    atmosBaseTokens = estimateTextTokens(baseTxt);
   }
   const creatureText = extraOpts?.creatureText || '';
   const creatureChars = creatureText.length;
@@ -205,6 +246,14 @@ function getRealismTokenStats(snapshot, extraOpts) {
     realismTokens,
     deltaChars: Math.max(0, realismChars - atmosChars),
     deltaTokens: Math.max(0, realismTokens - atmosTokens),
+    atmosBaseChars,
+    atmosBaseTokens,
+    weatherLoreChars,
+    weatherLoreTokens,
+    briefChars,
+    briefTokens,
+    phenologyChars,
+    phenologyTokens,
     creatureChars,
     creatureTokens,
     totalChars: totalChars + creatureChars,

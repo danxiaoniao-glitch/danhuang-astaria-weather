@@ -273,5 +273,5 @@ function buildCreaturePrompt(entry, bracketPair, opts = {}) {
 }
 
 module.exports = {
-  CREATURE_POOL_MODES, COOLDOWN_TURNS, computeCreaturePool, buildCreaturePrompt, buildCreatureDirectory, hasCreatureApproachIntent
+  CREATURE_POOL_MODES, COOLDOWN_TURNS, computeCreaturePool, buildCreaturePrompt, buildCreatureBluePrompt, buildCreatureDirectory, hasCreatureApproachIntent
 };
