@@ -4945,9 +4945,25 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   // 5. Almanac minimalist refactor: emoji-free, 样式 ▾, 隐藏/全览, 2-char filters, 层级 ▾ / 偏好 ▾ drawers, and merged [降权|常态|增权 · 暂退]
   ctrlFresh.openCodexForTerm('霞翼蝶', 'creature');
   const creatureShell = ctrlFresh.UI.codexModal._awShell;
-  assert.match(creatureShell.headDiv.innerHTML, /data-aw-creature-explore="1"[^>]*>探索视角<\/button>[\s\S]*?data-aw-cx="close"/);
-  assert.match(creatureShell.bodyDiv.innerHTML, /data-aw-creature-title-mask="1"[\s\S]*?\?\?\? · 未知自然生物[\s\S]+◎ 生物雷达[\s\S]+出没线索/);
-  assert.doesNotMatch(creatureShell.bodyDiv.innerHTML, /霞翼蝶|霞光迷幕|花粉安抚|逐光迁徙|aw-lore-meta/);
+  assert.match(creatureShell.headDiv.innerHTML, /data-aw-creature-explore="1" aria-pressed="false"[^>]*>全览<\/button>[\s\S]*?data-aw-cx="close"/);
+  assert.match(creatureShell.bodyDiv.innerHTML, /data-aw-creature-title-mask="1"[^>]*aria-label="未知自然生物真名[^"]*"[^>]*><span class="aw-creature-mask" aria-hidden="true"><\/span><\/button>[\s\S]+◎ 生物雷达[\s\S]+出没线索[\s\S]+data-aw-creature-section="核心定义"[\s\S]+data-aw-creature-fragment="ability_0" data-aw-creature-fragment-state="hidden"/);
+  assert.doesNotMatch(creatureShell.bodyDiv.innerHTML, /霞翼蝶|霞光迷幕|花粉安抚|逐光迁徙|aw-lore-meta|>盖回<|>收回<|仅临时偷看 · 不提供给正文/);
+  // Peeking title on uncollected entry reveals title button (no extra 盖回 button), clicking title itself covers it back, and reset clears peek
+  assert.match(creatureShell.bodyDiv.innerHTML, /data-aw-creature-fragment-reset="entry" disabled/);
+  creatureShell.bodyDiv.querySelector('[data-aw-creature-title-mask="1"]').onclick({ stopPropagation() {} });
+  assert.match(creatureShell.bodyDiv.innerHTML, /data-aw-creature-title="peek"><button[^>]+data-aw-creature-title-mask="1"[^>]*>霞翼蝶<\/button><\/div>/);
+  assert.doesNotMatch(creatureShell.bodyDiv.innerHTML, />盖回<|>收回<|仅临时偷看 · 不提供给正文|data-aw-creature-fragment-reset="entry" disabled/);
+  // Clicking revealed title itself covers it back
+  creatureShell.bodyDiv.querySelector('[data-aw-creature-title-mask="1"]').onclick({ stopPropagation() {} });
+  assert.doesNotMatch(creatureShell.bodyDiv.innerHTML, /霞翼蝶/);
+  assert.match(creatureShell.bodyDiv.innerHTML, /data-aw-creature-fragment-reset="entry" disabled/);
+  // Peeking a field on uncollected entry enables reset button and clicking reset clears peek
+  creatureShell.bodyDiv.querySelector('[data-aw-creature-fragment="ability_0"]').onclick({ stopPropagation() {} });
+  assert.match(creatureShell.bodyDiv.innerHTML, /霞光迷幕/);
+  assert.doesNotMatch(creatureShell.bodyDiv.innerHTML, />盖回<|>收回<|仅临时偷看 · 不提供给正文|data-aw-creature-fragment-reset="entry" disabled/);
+  creatureShell.bodyDiv.querySelector('[data-aw-creature-fragment-reset="entry"]').onclick({ stopPropagation() {} });
+  assert.doesNotMatch(creatureShell.bodyDiv.innerHTML, /霞光迷幕/);
+  assert.match(creatureShell.bodyDiv.innerHTML, /data-aw-creature-fragment-reset="entry" disabled/);
   assertCreatureIllustration(creatureShell.bodyDiv, doc1, 'aw-codex-img', illustrated, true);
   creatureState.unlocked = { [illustrated.codexId]: {} };
   ctrlFresh.openCodexForTerm(illustrated.name, 'creature');
@@ -4964,8 +4980,9 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   assert.deepStrictEqual([...radarHtml.matchAll(/class="aw-radar-ax"><span>([^<]+)/g)].map(hit => hit[1]), ['环境安全', '魔力浓度', '气候烈度']);
   assert.deepStrictEqual([...radarHtml.matchAll(/class="aw-lore-chip"[^>]*>[✓✕] ([^<]*)/g)].map(hit => hit[1]), ['地貌大区', '体型空间', '时段休眠', '冷暖生境']);
   creatureShell.headDiv.querySelector('[data-aw-creature-explore]').onclick({ stopPropagation() {} });
-  assert.match(creatureShell.headDiv.innerHTML, />全览（我全都要看）<\/button>/);
+  assert.match(creatureShell.headDiv.innerHTML, /class="aw-chip aw-chip--on" data-aw-creature-explore="1" aria-pressed="true"[^>]*>全览<\/button>/);
   assert.match(creatureShell.bodyDiv.innerHTML, /霞翼蝶[\s\S]+data-aw-creature-fragment="ability_0"/);
+  assert.doesNotMatch(creatureShell.bodyDiv.innerHTML, />盖回<|>收回<|全览查阅 · 不提供给正文/);
   assert.ok(creatureShell.bodyDiv.innerHTML.includes('霞光迷幕'), 'Browse-all opens all masks for full reading without writing chat vars');
   assert.doesNotMatch(creatureShell.bodyDiv.innerHTML, /稀缺度/);
   assert.match(creatureShell.bodyDiv.innerHTML, /data-aw-creature-rarity="1">(?:常见|少见|稀有|传说)<\/span>/);

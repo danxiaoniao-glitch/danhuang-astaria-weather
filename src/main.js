@@ -1042,7 +1042,18 @@ function bootAstariaWeather(host) {
         }
         return additions;
       }),
-      resetCreatureFragments: id => changeCreatureJournal(() => [{ op: 'reset', id }]),
+      resetCreatureFragments: id => changeCreatureJournal(state => {
+        if (id) {
+          const entryLights = state.fragmentLights?.[id];
+          const hasLights = Boolean(Object.keys(entryLights?.manual || {}).length || Object.keys(entryLights?.encounter || {}).length);
+          const hasManualCard = Boolean(state.unlocked?.[id] && !state.encountered?.has(id));
+          return (hasLights || hasManualCard) ? [{ op: 'reset', id }] : [];
+        }
+        const hasAny = Object.entries(state.fragmentLights || {}).some(([card, l]) =>
+          Object.keys(l?.manual || {}).length || Object.keys(l?.encounter || {}).length || (state.unlocked?.[card] && !state.encountered?.has(card))
+        );
+        return hasAny ? [{ op: 'reset', id }] : [];
+      }),
       setCreaturePlayerTier: value => changeCreatureJournal(() => value == null || (Number.isInteger(Number(value)) && value >= 1 && value <= 6)
         ? [{ op: 'tier', value: value == null ? null : Number(value) }] : []),
       setCreatureEnabled: async (enabled) => {
@@ -1288,6 +1299,7 @@ function bootAstariaWeather(host) {
     try {
       TOP.__astariaWeatherDiag = () => ({
         version: SCRIPT_VERSION,
+        buildToken: typeof ASTARIA_BUILD_TOKEN === 'string' ? ASTARIA_BUILD_TOKEN : null,
         apiSources: getApiSources(),
         worldbookScan: worldbookReport,
         cdn: cdnReport,

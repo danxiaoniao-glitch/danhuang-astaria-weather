@@ -322,15 +322,17 @@ function formatCreatureSections(entry, themeId, { mode = 'peek', canReveal = fal
       const width = Math.max(6, Math.min(28, 4 + Math.ceil(length / 4) * 2));
       const lines = Math.max(1, Math.min(4, Math.ceil(length / 45)));
       const mask = `<span class="aw-creature-mask" aria-hidden="true" style="--aw-mask-width:${width}em;--aw-mask-lines:${lines}"></span>`;
+      const actionDesc = mode === 'story' ? '告诉故事正文' : '临时偷看';
       items.push(clickable
-        ? `<button type="button" class="aw-creature-fragment" ${attrs} aria-pressed="false" aria-label="${esc(itemLabel)}：${mode === 'story' ? '告诉故事正文' : '临时偷看'}">${mask}</button>`
-        : `<div class="aw-creature-fragment" ${attrs}>${mask}<span class="aw-creature-fragment-note">未点亮</span></div>`);
+        ? `<button type="button" class="aw-creature-fragment" ${attrs} aria-pressed="false" aria-label="${esc(itemLabel)}：${actionDesc}" title="点击翻开（${actionDesc}）">${mask}</button>`
+        : `<div class="aw-creature-fragment" ${attrs}>${mask}</div>`);
       continue;
     }
     const content = `<div class="aw-creature-child">${group !== 'field' && name ? `<strong class="aw-lore-chip aw-creature-child-name">${esc(name)}</strong>` : ''}<div class="aw-lore-txt">${esc(text)}</div></div>`;
-    const action = clickable ? `<button type="button" class="aw-chip" ${attrs} aria-pressed="true" aria-label="${esc(itemLabel)}：${isPeek ? '盖回遮罩' : '收回手动点亮'}">${isPeek ? '盖回' : '收回'}</button>` : '';
-    const note = isBrowse ? '全览查阅 · 不提供给正文' : isPeek ? '仅临时偷看 · 不提供给正文' : isManual ? '已告诉故事正文' : '';
-    items.push(`<div class="aw-creature-fragment aw-creature-fragment--${state}"${clickable ? '' : ` ${attrs}`}>${content}${note || action ? `<div class="aw-creature-fragment-note">${note} ${action}</div>` : ''}</div>`);
+    const titleHint = isPeek ? '仅临时偷看 · 点击盖回遮罩' : isManual ? '已告诉故事正文 · 点击盖回遮罩' : '';
+    items.push(clickable
+      ? `<button type="button" class="aw-creature-fragment aw-creature-fragment--${state}" ${attrs} aria-pressed="true" aria-label="${esc(itemLabel)}：${isPeek ? '盖回遮罩' : '收回手动点亮'}" title="${esc(titleHint)}">${content}</button>`
+      : `<div class="aw-creature-fragment aw-creature-fragment--${state}" ${attrs}${titleHint ? ` title="${esc(titleHint)}"` : ''}>${content}</div>`);
   }
   const sections = [];
   if (theme === 'parchment') sections.push('<div class="aw-lore-scroll-div" aria-hidden="true">══ ✦ ══</div>');
@@ -847,7 +849,7 @@ function createMapUiController(host, options) {
     return null;
   }
 
-  const STYLE_VER = '1.5.5-fragment-reveal';
+  const STYLE_VER = '1.5.6-creature-polish-v2' + (typeof ASTARIA_BUILD_TOKEN === 'string' && ASTARIA_BUILD_TOKEN ? ':' + ASTARIA_BUILD_TOKEN : '');
 
   function ensureStyles(doc) {
     if (!doc) return;
@@ -1409,6 +1411,13 @@ function createMapUiController(host, options) {
       [data-aw-creature-radar-panel] { container-type: inline-size; }
       #__aw_codex_modal__[data-aw-codex-domain="creature"] {
         color: var(--theme-text-primary, #2b2015);
+        font-family: "Noto Sans SC", "Microsoft YaHei", sans-serif;
+      }
+      #__aw_codex_modal__ :is(.aw-card-title, .aw-mod-token-stats, button, select, input, label) {
+        font-family: "Noto Sans SC", "Microsoft YaHei", sans-serif;
+      }
+      #__aw_codex_modal__ .aw-codex-reader--parchment button.aw-creature-fragment {
+        font-family: inherit;
       }
       [data-aw-creature-radar-panel] .aw-radar-formula {
         font-family: inherit; font-size: 11px; white-space: normal; overflow-x: visible; overflow-wrap: anywhere;
@@ -1479,7 +1488,10 @@ function createMapUiController(host, options) {
       }
       .aw-creature-materials { border-style: dashed; }
       .aw-creature-fragment { min-width: 0; text-align: start; }
-      button.aw-creature-fragment { font: inherit; border: 0; padding: 4px 2px; width: 100%; background: none; cursor: pointer; }
+      button.aw-creature-fragment {
+        font: inherit; color: inherit; border: 0; padding: 4px 2px; width: 100%;
+        background: none; cursor: pointer; border-radius: 4px; transition: background-color 0.14s ease;
+      }
       .aw-creature-mask {
         display: block; box-sizing: border-box; width: min(100%, var(--aw-mask-width));
         height: calc(var(--aw-mask-lines) * 0.85em); min-height: 12px;
@@ -1493,22 +1505,28 @@ function createMapUiController(host, options) {
         padding: 3px 6px; border-inline-start: 2px dotted var(--theme-card-border, #8b7355);
         background: color-mix(in srgb, var(--theme-card-border, #ab8758) 8%, transparent);
       }
+      button.aw-creature-fragment:is(.aw-creature-fragment--peek, .aw-creature-fragment--manual):hover {
+        background: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 9%, transparent);
+      }
       .aw-creature-fragment-note { font-size: 10px; color: var(--theme-text-muted, #7d6b56); font-style: normal; }
       .aw-creature-fragment-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
       .aw-creature-title-mask {
         display: inline-flex; align-items: center; width: auto; max-width: 100%; padding: 2px 0;
       }
       .aw-creature-title-mask .aw-creature-mask {
-        display: inline-flex; align-items: center; justify-content: center;
-        padding: 2px 10px; height: auto; min-height: 22px;
-        color: var(--theme-text-secondary, #5c4935); font-weight: 700; font-size: 12px;
+        display: inline-block;
+        min-width: 10.5em; width: 11.5em; height: 1.55em; min-height: 22px;
+      }
+      button.aw-creature-fragment.aw-creature-title-btn {
+        display: inline-flex; align-items: center; width: auto; max-width: 100%;
+        padding: 1px 6px; border-radius: 5px;
       }
       .aw-creature-confirm-overlay {
         position: absolute; inset: 0; z-index: 95;
         display: flex; align-items: center; justify-content: center;
         padding: 16px; box-sizing: border-box;
-        background: rgba(22, 17, 13, 0.36);
-        backdrop-filter: blur(1.5px);
+        background: rgba(18, 13, 8, 0.48);
+        backdrop-filter: blur(2px);
         pointer-events: auto;
       }
       .aw-creature-confirm {
@@ -4944,7 +4962,8 @@ function createMapUiController(host, options) {
       if (view.pending || UI.creatureCodex.confirmDialog || (opts.getCreatureState()?.chatRevision || 0) !== chatRevision) return;
       view.pending = true;
       try {
-        await action();
+        const res = action();
+        if (res && typeof res.then === 'function') await res;
         renderCodexModal(true);
         if (UI.codexOpen && UI.codexDomain === 'creature' && focusSelector && view.chatRevision === chatRevision) {
           UI.codexModal?.querySelector(focusSelector)?.focus?.({ preventScroll: true });
@@ -4982,11 +5001,11 @@ function createMapUiController(host, options) {
       headDiv.innerHTML = `<div class="aw-card-title">阿斯塔利亚 · 世界 Demo <span class="aw-note-muted">生物图鉴</span> <span class="aw-tag-pill">已收录 ${collected}/${entries.length}</span>${state.enabled ? '' : ' <span class="aw-tag-pill">Demo 已关闭</span>'}</div>
         <div class="aw-creature-fragment-controls">
           ${canSetMode ? `<span class="aw-creature-fragment-controls" role="group" aria-label="图鉴遮罩模式">
-            <button type="button" class="aw-chip${fragmentMode === 'story' ? ' aw-chip--on' : ''}" data-aw-creature-fragment-mode="story" aria-pressed="${fragmentMode === 'story'}">把条目告诉故事正文</button>
-            <button type="button" class="aw-chip${fragmentMode === 'peek' ? ' aw-chip--on' : ''}" data-aw-creature-fragment-mode="peek" aria-pressed="${fragmentMode === 'peek'}">我就偷偷看一下</button>
+            <button type="button" class="aw-chip${fragmentMode === 'story' ? ' aw-chip--on' : ''}" data-aw-creature-fragment-mode="story" aria-pressed="${fragmentMode === 'story'}" title="将手动翻开的条目与字段写入记录并喂给故事正文">告诉正文</button>
+            <button type="button" class="aw-chip${fragmentMode === 'peek' ? ' aw-chip--on' : ''}" data-aw-creature-fragment-mode="peek" aria-pressed="${fragmentMode === 'peek'}" title="仅在本地临时翻开遮罩查看，不写入聊天变量或故事正文">偷偷看</button>
           </span>` : ''}
-          ${canReset ? '<button type="button" class="aw-chip" data-aw-creature-fragment-reset="all" title="清除全部字段点亮；保留遭遇建卡，移除仅手动建卡的条目">全部重置</button>' : ''}
-          <button type="button" class="aw-chip ${view.browseAll ? 'aw-chip--on' : ''}" data-aw-creature-explore="1" aria-pressed="${view.browseAll}" title="探索视角（默认）：以手账遮罩探索未收录生物；全览（我全都要看）：拉开全部遮罩完整查阅资料，不写入聊天变量或故事正文">${view.browseAll ? '全览（我全都要看）' : '探索视角'}</button>
+          ${canReset ? '<button type="button" class="aw-chip" data-aw-creature-fragment-reset="all" title="清除全部字段点亮与临时偷看；保留遭遇建卡，移除仅手动建卡的条目">全部重置</button>' : ''}
+          <button type="button" class="aw-chip${view.browseAll ? ' aw-chip--on' : ''}" data-aw-creature-explore="1" aria-pressed="${view.browseAll}" title="默认以手账遮罩探索；开启全览后拉开全部遮罩完整查阅资料，不写入聊天变量或故事正文">全览</button>
           <button type="button" class="aw-close-btn" data-aw-cx="close" aria-label="关闭生物图鉴">×</button>
         </div>`;
       headDiv.querySelectorAll('[data-aw-creature-fragment-mode]').forEach(button => {
@@ -5034,7 +5053,7 @@ function createMapUiController(host, options) {
         ? '当前筛选条件下暂无可喂给正文的生物条目'
         : fragmentMode === 'story'
           ? '将当前筛选出的生物条目全部点亮并授权喂给故事正文（弹窗预报 Token 后确认）'
-          : '点击后将切至「把条目告诉故事正文」并把当前筛选出的生物全部点亮（弹窗预报 Token 后确认）';
+          : '点击后将切至「告诉正文」并把当前筛选出的生物全部点亮（弹窗预报 Token 后确认）';
       filterBtnsSpan.innerHTML = `<button type="button" class="aw-chip aw-chip--on" aria-pressed="true">魔物</button>
         <button type="button" class="aw-chip" disabled title="普通生态子区尚无条目">普通生态</button>
         ${filter('category', '大类', [['all', '全部'], ...categories.map(category => [category, category])])}
@@ -5112,14 +5131,16 @@ function createMapUiController(host, options) {
       const muteToggle = typeof opts.toggleCreatureMuted === 'function'
         ? modeButton('mute', muted ? '已退' : '暂退', muted, 'aw-seg-btn--mute-on') : '';
       const entryLights = lights[selected.codexId] || {};
+      const hasEntryPeek = fragmentMode === 'peek' && view.peekEntry === selected.codexId && view.peekFields.size > 0;
       const hasEntryRecord = Boolean(
+        hasEntryPeek ||
         unlocked[selected.codexId] ||
         Object.keys(entryLights.manual || {}).length ||
         Object.keys(entryLights.encounter || {}).length
       );
-      const canResetEntry = Boolean(canReset && hasEntryRecord);
+      const canResetEntry = Boolean((canReset || hasEntryPeek) && hasEntryRecord);
       const resetTitle = canResetEntry
-        ? '清除本条目字段点亮；若仅手动建卡则退回未收录'
+        ? '清除本条目字段点亮与临时偷看；若仅手动建卡则退回未收录'
         : '当前条目尚无收录或点亮记录可重置';
       const reset = `<button type="button" class="aw-seg-btn" data-aw-creature-fragment-reset="entry"${canResetEntry ? '' : ' disabled'} title="${esc(resetTitle)}">重置</button>`;
       const controls = `<span class="aw-weight-seg" data-aw-weight-ctrl="1" aria-label="生物随机池与档案">${weights}${weights && muteToggle ? '<span class="aw-seg-div"></span>' : ''}${muteToggle}${(weights || muteToggle) && reset ? '<span class="aw-seg-div"></span>' : ''}${reset}</span>`;
@@ -5128,7 +5149,7 @@ function createMapUiController(host, options) {
       const showTrueTitle = !concealed || view.browseAll || titlePeeked;
       const showTrueVisual = !concealed || view.browseAll;
       const { manual = {}, encounter = {} } = concealed ? {} : entryLights;
-      const canReveal = (!concealed || view.browseAll) && (fragmentMode === 'peek' || typeof opts.toggleCreatureFragment === 'function');
+      const canReveal = !view.browseAll && (fragmentMode === 'peek' || typeof opts.toggleCreatureFragment === 'function');
       const regionHints = (selected.geography?.regionIds || []).slice(0, 3).map(id => REGION_BY_ID[id]?.name).filter(Boolean);
       const exploration = `<div class="aw-lore-sec" data-aw-creature-clue="1">
         <div class="aw-lore-lbl">出没线索</div>
@@ -5137,19 +5158,21 @@ function createMapUiController(host, options) {
       </div>`;
       let titleHtml;
       if (!concealed || view.browseAll) {
-        const manualTitleOnly = !concealed && !state.encountered?.has(selected.codexId) && Object.hasOwn(manual, '__title__') && Object.keys(manual).length === 1 && fragmentMode === 'story';
-        titleHtml = `<div class="aw-card-title" data-aw-creature-title="${view.browseAll && concealed ? 'browse' : 'unlocked'}">${esc(selected.name)}${manualTitleOnly ? ` <span class="aw-creature-fragment-note">已建卡点亮真名 <button type="button" class="aw-chip" data-aw-creature-title-mask="1" aria-pressed="true" aria-label="生物真名：收回手动建卡">收回</button></span>` : ''}</div>`;
+        const canRetractTitle = !concealed && !view.browseAll && !state.encountered?.has(selected.codexId) && Object.keys(manual).length > 0 && fragmentMode === 'story' && typeof opts.toggleCreatureFragment === 'function';
+        titleHtml = canRetractTitle
+          ? `<div class="aw-card-title" data-aw-creature-title="unlocked"><button type="button" class="aw-creature-fragment aw-creature-fragment--manual aw-creature-title-btn" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="manual" aria-pressed="true" aria-label="生物真名：收回手动建卡" title="已手动点亮建卡 · 点击盖回遮罩">${esc(selected.name)}</button></div>`
+          : `<div class="aw-card-title" data-aw-creature-title="${view.browseAll && concealed ? 'browse' : 'unlocked'}">${esc(selected.name)}</div>`;
       } else if (titlePeeked) {
-        titleHtml = `<div class="aw-card-title" data-aw-creature-title="peek"><span>${esc(selected.name)}</span> <span class="aw-creature-fragment-note">仅临时偷看 · 不提供给正文 <button type="button" class="aw-chip" data-aw-creature-title-mask="1" aria-pressed="true" aria-label="生物真名：盖回遮罩">盖回</button></span></div>`;
+        titleHtml = `<div class="aw-card-title" data-aw-creature-title="peek"><button type="button" class="aw-creature-fragment aw-creature-fragment--peek aw-creature-title-btn" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="peek" aria-pressed="true" aria-label="生物真名：盖回遮罩" title="仅临时偷看 · 点击盖回遮罩">${esc(selected.name)}</button></div>`;
       } else {
-        titleHtml = `<div class="aw-card-title"><button type="button" class="aw-creature-fragment aw-creature-title-mask" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="hidden" aria-pressed="false" aria-label="未知${esc(selected.category)}生物真名：${fragmentMode === 'story' ? '建卡并点亮真名' : '临时偷看真名'}" title="${fragmentMode === 'story' ? '点击建卡并点亮真名（告诉故事正文）' : '点击临时翻开真名偷看一眼'}"><span class="aw-creature-mask" style="--aw-mask-width:14em;--aw-mask-lines:1.4">??? · 未知${esc(selected.category)}生物</span></button></div>`;
+        titleHtml = `<div class="aw-card-title"><button type="button" class="aw-creature-fragment aw-creature-title-mask" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="hidden" aria-pressed="false" aria-label="未知${esc(selected.category)}生物真名：${fragmentMode === 'story' ? '建卡并点亮真名' : '临时偷看真名'}" title="${fragmentMode === 'story' ? '点击建卡并点亮真名（告诉故事正文）' : '点击临时翻开真名偷看一眼'}"><span class="aw-creature-mask" aria-hidden="true"></span></button></div>`;
       }
       detailHtml = `${titleHtml}
         <div class="aw-chip-row"><span class="aw-tag-pill">${esc(showTrueTitle ? (selected.classification || selected.category) : selected.category)}</span><span class="aw-tag-pill">${esc(tierLabel(selected))}</span><span class="aw-tag-pill">${statusLabel(selected)}</span>${selected.rarityLabel ? `<span class="aw-tag-pill" data-aw-creature-rarity="1">${esc(selected.rarityLabel)}</span>` : ''}${controls}</div>
         ${formatCreatureImage(selected, !showTrueVisual, 'codex')}
         ${formatCreatureRadar(row, view.radarOpen)}
         ${concealed && !view.browseAll ? exploration : ''}
-        ${!concealed || view.browseAll ? formatCreatureSections(selected, UI.codexTheme, { mode: fragmentMode, canReveal, manual, encounter, peek: view.peekFields, browseAll: view.browseAll }) : ''}`;
+        ${formatCreatureSections(selected, UI.codexTheme, { mode: fragmentMode, canReveal, manual, encounter, peek: view.peekFields, browseAll: view.browseAll })}`;
     }
 
     const theme = esc(UI.codexTheme || 'journal');
@@ -5185,8 +5208,11 @@ function createMapUiController(host, options) {
     const resetEntry = bodyDiv.querySelector('[data-aw-creature-fragment-reset="entry"]');
     if (resetEntry) resetEntry.onclick = ev => {
       ev.stopPropagation();
-      if (UI.creatureCodex.confirmDialog || resetEntry.disabled) return;
-      updateFragments(() => { clearCreaturePeek(); return opts.resetCreatureFragments(selected.codexId); }, '[data-aw-creature-fragment-reset="entry"]');
+      if (UI.creatureCodex.confirmDialog || resetEntry.disabled || resetEntry.hasAttribute?.('disabled')) return;
+      updateFragments(() => {
+        clearCreaturePeek();
+        return canReset ? opts.resetCreatureFragments(selected.codexId) : undefined;
+      }, '[data-aw-creature-fragment-reset="entry"]');
     };
     const titleMaskBtn = bodyDiv.querySelector('[data-aw-creature-title-mask]');
     if (titleMaskBtn && selected) {
@@ -5207,13 +5233,14 @@ function createMapUiController(host, options) {
         }
       };
     }
-    bodyDiv.querySelectorAll('button[data-aw-creature-fragment]').forEach(button => {
+    bodyDiv.querySelectorAll('[data-aw-creature-fragment]').forEach(button => {
+      if (String(button.tagName || '').toLowerCase() !== 'button') return;
       button.onclick = ev => {
         ev.stopPropagation();
         if (UI.creatureCodex.confirmDialog || (opts.getCreatureState()?.chatRevision || 0) !== chatRevision) return;
         const key = button.getAttribute('data-aw-creature-fragment');
-        const focus = () => Array.from(bodyDiv.querySelectorAll('button[data-aw-creature-fragment]'))
-          .find(control => control.getAttribute('data-aw-creature-fragment') === key)?.focus?.({ preventScroll: true });
+        const focus = () => Array.from(bodyDiv.querySelectorAll('[data-aw-creature-fragment]'))
+          .find(control => String(control.tagName || '').toLowerCase() === 'button' && control.getAttribute('data-aw-creature-fragment') === key)?.focus?.({ preventScroll: true });
         if (fragmentMode === 'story') {
           updateFragments(() => opts.toggleCreatureFragment(selected.codexId, key)).then(() => {
             if (UI.codexOpen && UI.codexDomain === 'creature' && view.chatRevision === chatRevision) focus();
