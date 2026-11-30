@@ -4618,6 +4618,8 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   let muteSet = new Set();
   let poolPol = { unlockedMode: 'normal', hideSeenOnMap: false };
   const creatureEntries = parseCreatureEntries(creatureBook);
+  const illustrated = creatureEntries.find(entry => entry.name === '霞翼蝶');
+  illustrated.imageUrl = 'https://images.example.test/butterfly.webp';
   const creaturePool = computeCreaturePool(creatureEntries, snapTier3, { enabled: true });
   const creatureState = { enabled: true, entries: creatureEntries, rows: creaturePool.rows, poolSummary: creaturePool };
   const ctrlFresh = createMapUiController({ document: doc1, localStorage: lsFresh }, {
@@ -4755,6 +4757,8 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   const tfCtrl = createTextFloatController({ document: tfDoc, localStorage: tfLs, innerWidth: 1024, innerHeight: 768 }, {
     getCatalog: () => testCat,
     getCodex: () => ({ unlocked: { '生之雨': { firstAt: '3月12日' } } }),
+    getCreatureState: () => creatureState,
+    onOpenCodex: () => {},
     getEnabled: () => true,
     getCodexEnabled: () => true,
     getMemoEnabled: () => true,
@@ -4770,6 +4774,19 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   tfCtrl.setFontSize(18);
   assert.strictEqual(tfPop.style.getPropertyValue('--aw-float-fs'), '18px', 'setFontSize updates live popover --aw-float-fs immediately');
   assert.strictEqual(JSON.parse(tfLs.getItem('__astaria_weather_tf_prefs__')).fontSize, 18, 'TextFloat persists fontSize in localStorage');
+  aiMes.setAttribute('data-aw-domain', 'creature');
+  tfCtrl.showPopoverForTerm(aiMes, illustrated.name);
+  assert.match(tfPop.innerHTML, /\?\?\? · 未知自然生物/);
+  assert.ok(tfPop.innerHTML.includes(illustrated.silhouette));
+  assert.ok(!tfPop.innerHTML.includes(illustrated.summary));
+  assert.doesNotMatch(tfPop.innerHTML, /霞翼蝶|生命层级|data-aw-pop-jump/);
+  assertCreatureIllustration(tfPop, tfDoc, 'aw-pop-img', illustrated, true);
+  creatureState.unlocked = { [illustrated.codexId]: {} };
+  tfCtrl.showPopoverForTerm(aiMes, illustrated.name);
+  assert.match(tfPop.innerHTML, /霞翼蝶[\s\S]+data-aw-pop-jump/);
+  assert.ok(tfPop.innerHTML.includes(illustrated.summary));
+  assertCreatureIllustration(tfPop, tfDoc, 'aw-pop-img', illustrated, false);
+  delete creatureState.unlocked;
   tfCtrl.destroy();
 
   // MemoBook #extensionsMenu opens AND closes on click, and 手账随身工具 defaults collapsed
@@ -4931,6 +4948,12 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   assert.match(creatureShell.headDiv.innerHTML, /data-aw-creature-explore="1"[^>]*>隐藏<\/button>[\s\S]*?data-aw-cx="close"/);
   assert.match(creatureShell.bodyDiv.innerHTML, /\?\?\? · 未知自然生物[\s\S]+◎ 生物雷达[\s\S]+出没线索/);
   assert.doesNotMatch(creatureShell.bodyDiv.innerHTML, /霞翼蝶|霞光迷幕|花粉安抚|逐光迁徙|aw-lore-meta/);
+  assertCreatureIllustration(creatureShell.bodyDiv, doc1, 'aw-codex-img', illustrated, true);
+  creatureState.unlocked = { [illustrated.codexId]: {} };
+  ctrlFresh.openCodexForTerm(illustrated.name, 'creature');
+  assertCreatureIllustration(creatureShell.bodyDiv, doc1, 'aw-codex-img', illustrated, false);
+  delete creatureState.unlocked;
+  ctrlFresh.openCodexForTerm(illustrated.name, 'creature');
   creatureShell.bodyDiv.querySelector('[data-aw-creature-radar-toggle]').onclick();
   const radarHtml = creatureShell.bodyDiv.innerHTML;
   assert.match(radarHtml, /<svg[\s\S]+如何提高遇见概率/);
@@ -5077,6 +5100,52 @@ test('Creature codex rejects unrelated DLC expansions mixed with the real monste
   assert.equal(parseCreatureEntries([...source, ...unrelated]).length, 112);
   const [entry] = parseCreatureEntries([{ name: '[DLC][魔物][测试兽]', enabled: true, content: '测试兽:\n  生物分类: 自然' }]);
   assert.equal(entry.name, '测试兽');
+});
+
+function assertCreatureIllustration(container, doc, imageClass, entry, concealed) {
+  const img = container.querySelector(`.${imageClass}--contain`);
+  const wrap = container.querySelector('[data-aw-creature-image]');
+  assert.ok(img && wrap);
+  assert.equal(img.getAttribute('src'), entry.imageUrl);
+  assert.equal(img.getAttribute('alt'), concealed ? '' : entry.name);
+  assert.equal(img.getAttribute('aria-hidden'), concealed ? 'true' : null);
+  assert.equal(img.classList.contains(`${imageClass}--silhouette`), concealed);
+  if (concealed) {
+    assert.equal(wrap.getAttribute('title'), null);
+    assert.equal(wrap.getAttribute('data-aw-creature-image-zoom'), null);
+    assert.equal(wrap.onclick, undefined);
+  } else {
+    assert.equal(wrap.getAttribute('data-aw-creature-image-zoom'), '1');
+    wrap.onclick({ stopPropagation() {} });
+    const lightbox = doc.getElementById('__aw_lightbox__');
+    assert.equal(lightbox.style.display, 'flex');
+    assert.ok(lightbox.innerHTML.includes(entry.imageUrl));
+    assert.ok(lightbox.innerHTML.includes(entry.name));
+    lightbox.remove();
+  }
+  img.onerror();
+  assert.equal(container.querySelector('[data-aw-creature-image]'), null);
+}
+
+test('Creature illustrations accept only HTTP(S) links and never become dossier prose', () => {
+  const keys = ['图鉴配图', '配图', '插图', '图片'];
+  const url = 'https://images.example.test/creature.webp';
+  const parse = body => parseCreatureEntries([{ comment: '[DLC][魔物] 测试兽', content: body }])[0];
+  for (const key of keys) {
+    const entry = parse(`测试兽:\n  生物分类: 自然\n  ${key}： “<${url}>”\n  核心定义: 其形如鸟。`);
+    assert.equal(entry.imageUrl, url);
+    const html = formatCreatureSections(entry, 'journal');
+    assert.match(html, /其形如鸟/);
+    assert.ok(!html.includes(key) && !html.includes(url));
+  }
+  for (const malformed of ['javascript:alert(1)', 'file:///tmp/x.webp', '/images/x.webp', '//example.test/x.webp', 'https://foo.test/a b.webp']) {
+    assert.equal(parse(`图鉴配图: ${malformed}`).imageUrl, '');
+  }
+  const minimal = parse(`图鉴配图:\n  <${url}>`);
+  assert.equal(minimal.imageUrl, url);
+  assert.ok(!formatCreatureSections(minimal).includes(url));
+  assert.equal(parse('图鉴配图: http://example.test/x.webp').imageUrl, 'http://example.test/x.webp');
+  assert.equal(parse('生物分类: 自然').imageUrl, '');
 });
 
 function ecologyFixture(location, weather = {}) {

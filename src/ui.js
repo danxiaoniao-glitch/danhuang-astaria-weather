@@ -7,7 +7,8 @@ const { parseBracketPair, DEFAULT_WEATHER_BRACKET } = require('./loreScanner');
 const { evaluateEntryRadar, computeRegionSubRegions, buildRegionSchedule, resolveDisplayMoistLabel, resolvePhenomenonBaseOverride } = require('./engine');
 const { REGIONS, REGION_BY_ID } = require('./regions');
 const { parseWorldTime } = require('./calendar');
-const { openImageLightbox } = require('./textFloat');
+const { openImageLightbox, formatCreatureImage, bindCreatureImage } = require('./textFloat');
+const { CREATURE_IMAGE_FIELDS } = require('./creatures');
 const {
   DEV_TIER_META, COVENANT_CLAUSES, AUTHOR_DEDICATION, COVENANT_AUTHOR_TIP,
   createDefaultDevForm, buildLoreEntryContent, buildTavernWorldbookEntry,
@@ -366,7 +367,7 @@ function formatCreatureSections(entry, themeId) {
   };
 
   for (const [name, value] of fields) {
-    if (name === quote || name === '生物分类' || basicFields.includes(name)) continue;
+    if (name === quote || name === '生物分类' || basicFields.includes(name) || CREATURE_IMAGE_FIELDS.includes(name)) continue;
     const [style, icon] = Object.hasOwn(treatments, name) ? treatments[name] : ['aw-lore-sec', ''];
     sections.push(`<section class="${style}" data-aw-creature-section="${esc(name)}">${heading(name, icon)}<div class="aw-creature-items">${renderItems(value)}</div></section>`);
   }
@@ -1786,7 +1787,11 @@ function createMapUiController(host, options) {
         display: block; width: 100%; max-height: 170px; object-fit: cover;
         transition: transform 0.24s ease;
       }
-      .aw-codex-img-wrap:hover .aw-codex-img { transform: scale(1.02); }
+      .aw-codex-img-wrap:not(.aw-codex-img-wrap--creature):hover .aw-codex-img { transform: scale(1.02); }
+      .aw-codex-img-wrap--creature { background: #f3ead9; }
+      .aw-codex-img-wrap--creature .aw-codex-img--contain { object-fit: contain; max-height: 240px; transform: none; }
+      .aw-codex-img-wrap--silhouette { cursor: default; }
+      .aw-codex-img--silhouette { filter: brightness(0) drop-shadow(0 1px 2px rgba(255,255,255,0.22)); }
       .aw-codex-img-hint {
         position: absolute; right: 7px; bottom: 6px;
         padding: 2px 7px; border-radius: 999px; font-size: 10px;
@@ -4854,6 +4859,7 @@ function createMapUiController(host, options) {
       </div>`;
       detailHtml = `<div class="aw-card-title">${concealed ? `??? · 未知${esc(selected.category)}生物` : esc(selected.name)}</div>
         <div class="aw-chip-row"><span class="aw-tag-pill">${esc(selected.category)}</span><span class="aw-tag-pill">${esc(tierLabel(selected))}</span><span class="aw-tag-pill">${statusLabel(selected)}</span>${selected.rarityLabel ? `<span class="aw-tag-pill" data-aw-creature-rarity="1">${esc(selected.rarityLabel)}</span>` : ''}${controls}</div>
+        ${formatCreatureImage(selected, concealed, 'codex')}
         ${formatCreatureRadar(row, view.radarOpen)}
         ${concealed ? exploration : formatCreatureSections(selected, UI.codexTheme)}`;
     }
@@ -4882,6 +4888,7 @@ function createMapUiController(host, options) {
         renderCodexModal(true);
       };
     });
+    if (selected) bindCreatureImage(bodyDiv, selected, UI.doc, selected.category);
     const radarToggle = bodyDiv.querySelector('[data-aw-creature-radar-toggle]');
     if (radarToggle) radarToggle.onclick = () => {
       view.radarOpen = !view.radarOpen;

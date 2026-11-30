@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '1.5.5-player-95d301c1';
+  const ASTARIA_BUILD_TOKEN = '1.5.5-player-a07a0c05';
 
 // ---- calendar.js ----
 // Astaria 360-day calendar & celestial rhythm calculator
@@ -3226,7 +3226,8 @@ function dtSafeMonth(m) {
 const CREATURE_TITLE = /^(?:\[[^\]]+\]\s*)*?(?:\[(魔物)\]|\[DLC\]\[扩展\]\[(魔兽拓展(?:II|III)?|神兽拓展IV|亚龙拓展V|元素拓展VI|死灵拓展VII|异种拓展VIII)\])/;
 const EVENT_TITLE = /^(?:\[[^\]]+\])*\[DLC\]\[事件\]\[(潮陆裂天)\]\[<(神兽拓展IV)\](本体)$/;
 const CREATURE_IDENTITY_FIELDS = ['生物分类', '生命层级', '核心定义'];
-const DOSSIER_FIELDS = new Set([...CREATURE_IDENTITY_FIELDS, '名称', '栖息地', '外形', '体型', '生态与习性', '稀有度', '别名', '别称', '俗称', '又名']);
+const CREATURE_IMAGE_FIELDS = ['图鉴配图', '配图', '插图', '图片'];
+const DOSSIER_FIELDS = new Set([...CREATURE_IDENTITY_FIELDS, ...CREATURE_IMAGE_FIELDS, '名称', '栖息地', '外形', '体型', '生态与习性', '稀有度', '别名', '别称', '俗称', '又名']);
 const LEVELS = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6 };
 const HABITAT_LANDMARKS = {
   storm_desert: ['风蚀荒原'],
@@ -3573,6 +3574,8 @@ function parseCreatureEntries(entries) {
     // The event wrapper is itself a codex record. Its script is preserved as inert text.
     const parsed = event ? null : parseFields(body);
     const fields = parsed?.fields || {};
+    const rawImg = (CREATURE_IMAGE_FIELDS.map(key => fields[key]).find(Boolean) || '').replace(/^["'“‘<\s]+|["'”’>\s]+$/g, '');
+    const imageUrl = /^https?:\/\/[^\s"'<>]+$/i.test(rawImg) ? rawImg : '';
     const bareTitles = titles.map(value => value.replace(/^(?:\[[^\]]+\]\s*)+/, '').trim()).filter(Boolean);
     const taggedName = title?.input.replace(/^(?:\[[^\]]+\]\s*)+/, '').trim();
     const name = event ? `${event[1]}·${event[3]}` : parsed.name || fields['名称'] || taggedName || bareTitles[0];
@@ -3587,7 +3590,8 @@ function parseCreatureEntries(entries) {
     const lifeLevels = lifeLevel.min === null ? [] : Array.from(
       { length: lifeLevel.max - lifeLevel.min + 1 }, (_, index) => lifeLevel.min + index
     );
-    const definition = fields['核心定义'] || fields['外形'] || (event ? '潮陆裂天事件条目' : classification || body);
+    const definition = fields['核心定义'] || fields['外形'] || (event ? '潮陆裂天事件条目'
+      : classification || (!CREATURE_IMAGE_FIELDS.some(key => Object.hasOwn(fields, key)) ? body : ''));
     const sentence = definition.split(/[。！？；\r\n]/, 1)[0];
     const summary = sentence.length > 64 ? `${sentence.slice(0, 63)}…` : sentence;
     const rarity = fields['稀有度'];
@@ -3602,6 +3606,7 @@ function parseCreatureEntries(entries) {
       tier: lifeLevel.max,
       body,
       summary,
+      imageUrl,
       silhouette: event ? '' : buildSilhouette(fields, raw, [name, ...bareTitles]),
       subdomain: 'monster',
       disabled,
@@ -11593,7 +11598,11 @@ function ensureTextFloatStyles(doc) {
       display: block; width: 100%; max-height: 128px; object-fit: cover;
       transition: transform 0.22s ease;
     }
-    .aw-pop-img-wrap:hover .aw-pop-img { transform: scale(1.03); }
+    .aw-pop-img-wrap:not(.aw-pop-img-wrap--creature):hover .aw-pop-img { transform: scale(1.03); }
+    .aw-pop-img-wrap--creature { background: #f3ead9; }
+    .aw-pop-img-wrap--creature .aw-pop-img--contain { object-fit: contain; max-height: 148px; transform: none; }
+    .aw-pop-img-wrap--silhouette { cursor: default; }
+    .aw-pop-img--silhouette { filter: brightness(0) drop-shadow(0 1px 2px rgba(255,255,255,0.22)); }
     .aw-pop-img-hint {
       position: absolute; right: 5px; bottom: 4px;
       padding: 1px 6px; border-radius: 999px; font-size: 9.5px;
@@ -11830,6 +11839,32 @@ function debugAlternativeStructures(doc) {
   }
   shadow.truncated = Boolean(el);
   return { href: debugDocHref(doc), selectors: counts, shadow };
+}
+
+function formatCreatureImage(entry, concealed, surface) {
+  if (!entry.imageUrl) return '';
+  const css = surface === 'popover' ? 'aw-pop-img' : 'aw-codex-img';
+  return `<div class="${css}-wrap ${css}-wrap--creature${concealed ? ` ${css}-wrap--silhouette` : ''}" data-aw-creature-image="1"${concealed ? '' : ' data-aw-creature-image-zoom="1" title="点击查看大图"'}>
+    <img class="${css} ${css}--contain${concealed ? ` ${css}--silhouette` : ''}" src="${escTf(entry.imageUrl)}" alt="${concealed ? '' : escTf(entry.name)}"${concealed ? ' aria-hidden="true"' : ''} loading="lazy">${concealed ? '' : `<span class="${css}-hint">点击看大图</span>`}
+  </div>`;
+}
+
+function bindCreatureImage(container, entry, doc, subtitle, onLightbox) {
+  const wrap = container.querySelector('[data-aw-creature-image]');
+  const img = container.querySelector('.aw-pop-img--contain, .aw-codex-img--contain');
+  if (!wrap || !img) return;
+  img.onerror = () => wrap.remove();
+  if (img.complete && img.naturalWidth === 0) {
+    img.onerror();
+    return;
+  }
+  if (wrap.getAttribute('data-aw-creature-image-zoom') === '1') {
+    wrap.onclick = ev => {
+      ev.stopPropagation();
+      const lightbox = openImageLightbox(doc, entry.imageUrl, entry.name, subtitle);
+      onLightbox?.(lightbox);
+    };
+  }
 }
 
 function openImageLightbox(doc, imageUrl, title, subtitle) {
@@ -12823,25 +12858,27 @@ function createTextFloatController(host, options) {
       : Boolean(codex.unlocked?.[name]);
     const iconMode = typeof opts.getIconMode === 'function' ? opts.getIconMode() : 'svg';
     const codexEnabled = typeof opts.getCodexEnabled === 'function' ? Boolean(opts.getCodexEnabled()) : true;
-    const canJump = codexEnabled && (!isCreature || typeof opts.onOpenCodex === 'function');
+    const concealed = isCreature && !unlocked;
+    const canJump = codexEnabled && (!isCreature || (!concealed && typeof opts.onOpenCodex === 'function'));
+    const title = concealed ? `??? · 未知${entry.category || '魔物'}生物` : entry.name;
     const jumpTitle = isCreature ? '点击查看生物图鉴详情' : '点击在旁边展开图鉴目录详情';
     const tierLbl = isCreature
       ? (entry.subdomain === 'monster' ? '魔物' : '普通生态')
       : (TF_TIER_LABELS[entry.tier] || '天象');
     const brief = isCreature
-      ? stripWorkshopMeta(entry.summary) || stripWorkshopMeta(entry.body).split(/[。！？\r\n]/)[0]
+      ? (concealed ? entry.silhouette || '遭遇后解锁详细档案。' : stripWorkshopMeta(entry.summary) || '暂无详细记述。')
       : distillBrief(entry);
     const icon = isCreature ? '' : renderWeatherIcon(entry.iconKey, iconMode, 15);
 
     let html = `<div class="aw-pop-head">
-      <div class="aw-pop-title">${icon}<span>${escTf(entry.name)}</span></div>
+      <div class="aw-pop-title">${icon}<span>${escTf(title)}</span></div>
       <div class="aw-pop-pills">
         <span class="aw-pop-pill">${escTf(tierLbl)}</span>
         <span class="aw-pop-pill ${unlocked ? 'aw-pop-pill--unlocked' : ''} ${canJump ? 'aw-pop-pill--jump' : ''}" ${canJump ? `data-aw-pop-jump="1" title="${jumpTitle}"` : ''}>${unlocked ? '已收录' : '未收录'}</span>
         <button type="button" class="aw-pop-close" data-aw-pop-close="1" title="收起">×</button>
       </div>
     </div>`;
-    if (isCreature) {
+    if (isCreature && !concealed) {
       const fields = [
         ['分类', entry.classification || entry.category],
         ['生命层级', entry.lifeLevel?.text || entry.tier],
@@ -12855,7 +12892,9 @@ function createTextFloatController(host, options) {
     }
     html += `<div class="aw-pop-body">${escTf(brief)}</div>`;
 
-    if (entry.imageUrl) {
+    if (isCreature) {
+      html += formatCreatureImage(entry, concealed, 'popover');
+    } else if (entry.imageUrl) {
       html += `<div class="aw-pop-img-wrap" data-aw-pop-zoom="1" title="点击查看高清大图">
         <img class="aw-pop-img" src="${escTf(entry.imageUrl)}" alt="${escTf(entry.name)}" loading="lazy">
         <span class="aw-pop-img-hint">🔍 点击看大图</span>
@@ -12898,6 +12937,10 @@ function createTextFloatController(host, options) {
       };
     }
 
+    if (isCreature) {
+      bindCreatureImage(pop, entry, TF.doc, tierLbl, syncThemeVarsTo);
+      return;
+    }
     const imgWrap = pop.querySelector('[data-aw-pop-zoom]');
     const imgEl = pop.querySelector('.aw-pop-img');
     if (imgEl) {
@@ -13598,7 +13641,7 @@ function formatCreatureSections(entry, themeId) {
   };
 
   for (const [name, value] of fields) {
-    if (name === quote || name === '生物分类' || basicFields.includes(name)) continue;
+    if (name === quote || name === '生物分类' || basicFields.includes(name) || CREATURE_IMAGE_FIELDS.includes(name)) continue;
     const [style, icon] = Object.hasOwn(treatments, name) ? treatments[name] : ['aw-lore-sec', ''];
     sections.push(`<section class="${style}" data-aw-creature-section="${esc(name)}">${heading(name, icon)}<div class="aw-creature-items">${renderItems(value)}</div></section>`);
   }
@@ -15018,7 +15061,11 @@ function createMapUiController(host, options) {
         display: block; width: 100%; max-height: 170px; object-fit: cover;
         transition: transform 0.24s ease;
       }
-      .aw-codex-img-wrap:hover .aw-codex-img { transform: scale(1.02); }
+      .aw-codex-img-wrap:not(.aw-codex-img-wrap--creature):hover .aw-codex-img { transform: scale(1.02); }
+      .aw-codex-img-wrap--creature { background: #f3ead9; }
+      .aw-codex-img-wrap--creature .aw-codex-img--contain { object-fit: contain; max-height: 240px; transform: none; }
+      .aw-codex-img-wrap--silhouette { cursor: default; }
+      .aw-codex-img--silhouette { filter: brightness(0) drop-shadow(0 1px 2px rgba(255,255,255,0.22)); }
       .aw-codex-img-hint {
         position: absolute; right: 7px; bottom: 6px;
         padding: 2px 7px; border-radius: 999px; font-size: 10px;
@@ -18086,6 +18133,7 @@ function createMapUiController(host, options) {
       </div>`;
       detailHtml = `<div class="aw-card-title">${concealed ? `??? · 未知${esc(selected.category)}生物` : esc(selected.name)}</div>
         <div class="aw-chip-row"><span class="aw-tag-pill">${esc(selected.category)}</span><span class="aw-tag-pill">${esc(tierLabel(selected))}</span><span class="aw-tag-pill">${statusLabel(selected)}</span>${selected.rarityLabel ? `<span class="aw-tag-pill" data-aw-creature-rarity="1">${esc(selected.rarityLabel)}</span>` : ''}${controls}</div>
+        ${formatCreatureImage(selected, concealed, 'codex')}
         ${formatCreatureRadar(row, view.radarOpen)}
         ${concealed ? exploration : formatCreatureSections(selected, UI.codexTheme)}`;
     }
@@ -18114,6 +18162,7 @@ function createMapUiController(host, options) {
         renderCodexModal(true);
       };
     });
+    if (selected) bindCreatureImage(bodyDiv, selected, UI.doc, selected.category);
     const radarToggle = bodyDiv.querySelector('[data-aw-creature-radar-toggle]');
     if (radarToggle) radarToggle.onclick = () => {
       view.radarOpen = !view.radarOpen;

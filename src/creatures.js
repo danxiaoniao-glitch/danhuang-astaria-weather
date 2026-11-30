@@ -4,7 +4,8 @@ const { REGIONS, REGION_BY_ID, SUBREGION_BY_ID } = require('./regions');
 const CREATURE_TITLE = /^(?:\[[^\]]+\]\s*)*?(?:\[(魔物)\]|\[DLC\]\[扩展\]\[(魔兽拓展(?:II|III)?|神兽拓展IV|亚龙拓展V|元素拓展VI|死灵拓展VII|异种拓展VIII)\])/;
 const EVENT_TITLE = /^(?:\[[^\]]+\])*\[DLC\]\[事件\]\[(潮陆裂天)\]\[<(神兽拓展IV)\](本体)$/;
 const CREATURE_IDENTITY_FIELDS = ['生物分类', '生命层级', '核心定义'];
-const DOSSIER_FIELDS = new Set([...CREATURE_IDENTITY_FIELDS, '名称', '栖息地', '外形', '体型', '生态与习性', '稀有度', '别名', '别称', '俗称', '又名']);
+const CREATURE_IMAGE_FIELDS = ['图鉴配图', '配图', '插图', '图片'];
+const DOSSIER_FIELDS = new Set([...CREATURE_IDENTITY_FIELDS, ...CREATURE_IMAGE_FIELDS, '名称', '栖息地', '外形', '体型', '生态与习性', '稀有度', '别名', '别称', '俗称', '又名']);
 const LEVELS = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6 };
 const HABITAT_LANDMARKS = {
   storm_desert: ['风蚀荒原'],
@@ -351,6 +352,8 @@ function parseCreatureEntries(entries) {
     // The event wrapper is itself a codex record. Its script is preserved as inert text.
     const parsed = event ? null : parseFields(body);
     const fields = parsed?.fields || {};
+    const rawImg = (CREATURE_IMAGE_FIELDS.map(key => fields[key]).find(Boolean) || '').replace(/^["'“‘<\s]+|["'”’>\s]+$/g, '');
+    const imageUrl = /^https?:\/\/[^\s"'<>]+$/i.test(rawImg) ? rawImg : '';
     const bareTitles = titles.map(value => value.replace(/^(?:\[[^\]]+\]\s*)+/, '').trim()).filter(Boolean);
     const taggedName = title?.input.replace(/^(?:\[[^\]]+\]\s*)+/, '').trim();
     const name = event ? `${event[1]}·${event[3]}` : parsed.name || fields['名称'] || taggedName || bareTitles[0];
@@ -365,7 +368,8 @@ function parseCreatureEntries(entries) {
     const lifeLevels = lifeLevel.min === null ? [] : Array.from(
       { length: lifeLevel.max - lifeLevel.min + 1 }, (_, index) => lifeLevel.min + index
     );
-    const definition = fields['核心定义'] || fields['外形'] || (event ? '潮陆裂天事件条目' : classification || body);
+    const definition = fields['核心定义'] || fields['外形'] || (event ? '潮陆裂天事件条目'
+      : classification || (!CREATURE_IMAGE_FIELDS.some(key => Object.hasOwn(fields, key)) ? body : ''));
     const sentence = definition.split(/[。！？；\r\n]/, 1)[0];
     const summary = sentence.length > 64 ? `${sentence.slice(0, 63)}…` : sentence;
     const rarity = fields['稀有度'];
@@ -380,6 +384,7 @@ function parseCreatureEntries(entries) {
       tier: lifeLevel.max,
       body,
       summary,
+      imageUrl,
       silhouette: event ? '' : buildSilhouette(fields, raw, [name, ...bareTitles]),
       subdomain: 'monster',
       disabled,
@@ -677,4 +682,4 @@ function evaluateCreature(creature, context = {}) {
   };
 }
 
-module.exports = { parseCreatureEntries, evaluateCreature, getCreaturePoolGateMode };
+module.exports = { CREATURE_IMAGE_FIELDS, parseCreatureEntries, evaluateCreature, getCreaturePoolGateMode };
