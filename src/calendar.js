@@ -246,6 +246,8 @@ function getCelestialState(parsed, opts) {
     redMoon: { label: redLabel, illum: redIllum },
     ringState,
     ringVisible: !isArctic && !nearEquinox && !arcticWhiteNight,
+    cometVisible: cometDaylight || (!arcticWhiteNight && (eternalNight || parsed.periodId === 'night')),
+    doubleStarAlign: ['日', '三', '四'].includes(weekdayChar),
     cometStatus,
     cometDaylight,
     cometPeak,

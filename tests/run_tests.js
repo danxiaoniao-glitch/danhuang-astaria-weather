@@ -4397,7 +4397,7 @@ test('v1.5.2: Sub-Region Ground Truth, Phenomenon Base Override, 5 Consistency F
     ].join('\n')
   };
   const pruned = formatWeatherLoreForPrompt(sampleLore);
-  assert.ok(pruned.includes('观察手记:') && pruned.includes('景象:') && pruned.includes('旅途钩子:') && !pruned.includes('常见地带:') && !pruned.includes('天象层级:') && !pruned.includes('预报简介:'), 'formatWeatherLoreForPrompt whitelists narrative fields & strips metadata');
+  assert.ok(!pruned.includes('观察手记:') && pruned.includes('景象:') && pruned.includes('旅途钩子:') && !pruned.includes('常见地带:') && !pruned.includes('天象层级:') && !pruned.includes('预报简介:'), 'formatWeatherLoreForPrompt whitelists narrative fields & strips metadata');
 
   const dedupHistVars = {};
   const dedupHost = {
@@ -4421,13 +4421,13 @@ test('v1.5.2: Sub-Region Ground Truth, Phenomenon Base Override, 5 Consistency F
   };
   saveWeatherToChat(dedupHost, 10, loreSnap);
   const msg10Prompt = dedupHistVars.astaria_weather_inject.text;
-  assert.ok(msg10Prompt.includes('观察手记:') && !msg10Prompt.includes('续效：'), 'First floor emits full pruned <weather_lore>');
+  assert.ok(msg10Prompt.includes('景象:') && !msg10Prompt.includes('续效：'), 'First floor emits full pruned <weather_lore>');
   saveWeatherToChat(dedupHost, 11, loreSnap);
   const msg11Prompt = dedupHistVars.astaria_weather_inject.text;
   assert.ok(msg11Prompt.includes('续效：『绚丽霞光』仍在持续') && !msg11Prompt.includes('观察手记:'), 'Consecutive floor within 3 turns downgrades to compact continuation reminder');
   // Reroll at msgId=10 only reads history < 10 -> re-emits full <weather_lore>
   saveWeatherToChat(dedupHost, 10, loreSnap);
-  assert.ok(dedupHistVars.astaria_weather_inject.text.includes('观察手记:'), 'Reroll/deleted floor recalculates strictly from < curMsgId without losing full lore');
+  assert.ok(dedupHistVars.astaria_weather_inject.text.includes('景象:'), 'Reroll/deleted floor recalculates strictly from < curMsgId without losing full lore');
 });
 
 test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry, Sovereign pill, and minimalist Almanac', async () => {
@@ -6556,6 +6556,46 @@ test('Version checker skips loopback and reads tags and manifest for a remote re
   assert.equal(state.updateAvailable, true);
   assert.equal(urls.length, 2);
   assert.ok(urls[1].endsWith('/version.json'));
+});
+
+test('E1 four-floor physics and sampled weather retain the baseline fingerprint', () => {
+  const catalog = parseLoreEntries(require('../worldbooks/[DLC][拓展][世界天象拓展].json').entries);
+  const floors = [5, 12, 18, 23].map(hour => {
+    const snap = computeWorldWeather({ seed: 'E1-physics', worldTime: `复兴纪元488年-6月-15日-星期三-${hour}:00`, worldLocation: '诺斯加德-白港', loreCatalog: catalog });
+    return Object.values(snap.regions).map(r => [r.axes, r.base, r.special?.name, r.forecast, r.subRegions.map(t => [t.id, t.axes, t.base, t.special?.name])]);
+  });
+  assert.equal(require('crypto').createHash('sha256').update(JSON.stringify(floors)).digest('hex'), 'd6ea0850a9fd245bd5c0fbcffedbed0cde688e72198088181dbc4d23688f9f54');
+});
+
+test('E1 empty-book continental frame and sealed modifier boundary', () => {
+  const { computeRawContinentalEnvironment, createEnvironmentExtensionRegistry } = require('../src/envKernel');
+  const frame = computeRawContinentalEnvironment();
+  assert.equal(Object.keys(frame.regions).length, 15);
+  assert.equal(Object.values(frame.regions).flatMap(r => r.subRegions).length, 50);
+  assert.ok(Object.isFrozen(frame.regions.augustium.subRegions[0].axes));
+  for (const key of ['blueMoon','silverMoon','redMoon','ringState','ringVisible','cometVisible','cometPeak','cometDaylight','doubleStarAlign','skyClockWindow','meteorPeak','meteorStatus','arcticWhiteNight','eternalNight']) assert.ok(key in frame.celestial);
+  const ext = createEnvironmentExtensionRegistry();
+  const unmodified = ecologyFixture('诺斯加德-白港').environment;
+  ext.registerEnvironmentModifier({ id: 'test_patch', modify: raw => ({ axes:{temperature:99}, celsius:99, mana:99, gateModeOverride:'city', safetyDelta:-8 }) });
+  const modified = ecologyFixture('诺斯加德-白港', { extension: ext }).environment;
+  for (const key of ['temperature','moisture','mana','celsius']) assert.equal(modified.axes[key], unmodified.axes[key]);
+  assert.equal(modified.axes.safety, Math.max(0, unmodified.axes.safety - 8));
+  assert.equal(modified.ecology.gateMode, 'city');
+});
+
+test('E1 lore whitelist and exact slice accounting', () => {
+  const entry = { name:'本地', content:'本地:\n  景象: 可见\n  旅途钩子: 留步\n  源头: 绝密' };
+  assert.ok(formatWeatherLoreForPrompt(entry).includes('留步'));
+  assert.ok(!formatWeatherLoreForPrompt(entry,'adjacent').includes('留步'));
+  assert.ok(!formatWeatherLoreForPrompt(entry).includes('绝密'));
+  assert.equal(formatWeatherLoreForPrompt({content:'普通无字段文本'}), '');
+  assert.equal(formatWeatherLoreForPrompt({content:entry.content+'<% example %>'}), '');
+  const snap = ecologyFixture('奥古斯提姆帝国');
+  const opt = { memoShare:{active:true,name:'手账',noteText:'一页'}, creatureText:'魔物', customTexts:['苹果','矿石'],continentBrief:true };
+  const stats = getRealismTokenStats(snap,opt);
+  assert.equal(stats.totalChars, buildPromptText(snap,opt).length+6);
+  for (const unit of ['chars','tokens']) assert.equal(Object.values(stats.slices).reduce((sum,x)=>sum+x[unit],0),stats[unit==='chars'?'totalChars':'totalTokens']);
+  assert.ok(stats.memoShareTokens && stats.briefTokens && stats.customDomainsTokens);
 });
 
 runAll();

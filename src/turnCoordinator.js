@@ -165,7 +165,10 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         },
         unregister: id => !['weather', 'creature', 'phenology'].includes(id) && domains.unregister(id),
         list: () => domains.list().map(row => ({ ...row, enabled: policyFor(row.id).enabled })),
-        getCatalog: domains.getCatalog,
+        getCatalog(id) {
+          const catalog = domains.getCatalog(id);
+          return id === 'creature' && catalog ? { ...catalog, entries: catalog.all } : catalog;
+        },
         getEvaluatedState: id => id === 'creature' ? STATE.creature : id === 'phenology' ? operations.getPhenology() : domains.getEvaluatedState(id),
         refreshCatalogs: force => syncLatest(Boolean(force))
       },
@@ -307,7 +310,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         },
         projectPhysicalTempC: snapshot => projectPhysicalTempC(snapshot || STATE.lastSnapshot || {}),
         getMageBias, adjustMageBias: operations.setMageBias, getEternalOverride, setEternalOverride: operations.setEternalOverride,
-        registerCirculationProvider: environmentExtensions.registerCirculationProvider, registerDimension: environmentExtensions.registerDimension,
+        listDimensions: environmentExtensions.listDimensions, registerEnvironmentModifier: environmentExtensions.registerEnvironmentModifier, registerCirculationProvider: environmentExtensions.registerCirculationProvider, registerDimension: environmentExtensions.registerDimension,
         registerPhenologyPrototype: phenologyExtensions.registerPhenologyPrototype, registerPhenologyPulseRule: phenologyExtensions.registerPhenologyPulseRule
       },
       injection: { registerSlot: injection.registerSlot, previewTokenStats: previewTurnTokenStats, getTokenBreakdown: () => ({ ...operations.getTokenStats(), ...injection.getTokenBreakdown() }) },
@@ -480,7 +483,10 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
                 weather: { ...evaluated.outputs.weather, prompt: prompts.weather },
                 creature: { ...evaluated.outputs.creature, prompt: prompts.creature }
               }));
-              breakdown = computed.breakdown;
+              const fields = getRealismTokenStats(snap, { weatherText: prompts.weather.text, creatureText: prompts.creature,
+                phenology: evaluated.outputs.phenology, customTexts: Object.entries(computed.patch)
+                  .filter(([key]) => !['astaria_weather_inject', 'astaria_creature_inject'].includes(key)).map(([, slot]) => slot.text) });
+              breakdown = { ...computed.breakdown, ...fields };
               return computed.patch;
             }
           });

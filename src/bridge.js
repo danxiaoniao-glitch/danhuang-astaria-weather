@@ -180,136 +180,53 @@ function getRealismTokenStats(snapshot, extraOpts) {
   const atmosTokens = estimateTextTokens(REALISM_RULE_ATMOSPHERE);
   const realismChars = REALISM_RULE_BETA.length;
   const realismTokens = estimateTextTokens(REALISM_RULE_BETA);
-  let totalChars = 0;
-  let totalTokens = 0;
-  let atmosBaseChars = 0;
-  let atmosBaseTokens = 0;
-  let weatherLoreChars = 0;
-  let weatherLoreTokens = 0;
-  let briefChars = 0;
-  let briefTokens = 0;
-  let phenologyChars = 0;
-  let phenologyTokens = 0;
-  if (snapshot && snapshot.time && snapshot.location && snapshot.currentRegion) {
-    const fullTxt = buildPromptText(snapshot, extraOpts);
-    totalChars = fullTxt.length;
-    totalTokens = estimateTextTokens(fullTxt);
-
-    const loreMatch = fullTxt.match(/<weather_lore>[\s\S]*?<\/weather_lore>/);
-    const loreTxt = loreMatch ? loreMatch[0] : '';
-    weatherLoreChars = loreTxt.length;
-    weatherLoreTokens = estimateTextTokens(loreTxt);
-
-    const currentMatch = fullTxt.match(/<weather_current>[\s\S]*?<\/weather_current>/);
-    const currentTxt = currentMatch ? currentMatch[0] : fullTxt;
-    const currentLines = currentTxt.split('\n');
-    const briefLines = [];
-    const phenoLines = [];
-    const baseLines = [];
-    const activePhenoSummary = extraOpts?.phenology?.active?.[0]?.summary || '';
-    for (const line of currentLines) {
-      if (line.startsWith('本区各子区实况:') || line.startsWith('全大陆此刻简况(')) {
-        briefLines.push(line);
-      } else if (line.startsWith('物候监测：') || (activePhenoSummary && line === activePhenoSummary)) {
-        phenoLines.push(line);
-      } else {
-        baseLines.push(line);
-      }
+  const text = extraOpts?.weatherText ?? (snapshot?.currentRegion ? buildPromptText(snapshot, extraOpts) : '');
+  const chunks = { atmosBase: '', weatherLore: '', brief: '', phenology: '', memoShare: '', creature: extraOpts?.creatureText || '', customDomains: '' };
+  let section = 'atmosBase';
+  const active = extraOpts?.phenology?.active?.[0]?.summary;
+  for (const line of text.match(/[^\n]*\n|[^\n]+$/g) || []) {
+    const value = line.trimEnd();
+    if (value === '<weather_lore>') section = 'weatherLore';
+    if (value === '<memo_page_shown>') section = 'memoShare';
+    let key = section;
+    if (section === 'atmosBase') {
+      if (/^(本区各子区实况:|全大陆此刻简况\()/.test(value)) key = 'brief';
+      else if (value.startsWith('物候监测：') || value === active) key = 'phenology';
     }
-    const briefTxt = briefLines.join('\n');
-    briefChars = briefTxt.length;
-    briefTokens = estimateTextTokens(briefTxt);
-
-    const phenoTxt = phenoLines.join('\n');
-    phenologyChars = phenoTxt.length;
-    phenologyTokens = estimateTextTokens(phenoTxt);
-
-    const baseTxt = baseLines.join('\n');
-    atmosBaseChars = baseTxt.length;
-    atmosBaseTokens = estimateTextTokens(baseTxt);
+    chunks[key] += line;
+    if (value === '</weather_lore>' || value === '</memo_page_shown>') section = 'atmosBase';
   }
-  const creatureText = extraOpts?.creatureText || '';
-  const creatureChars = creatureText.length;
-  const creatureTokens = estimateTextTokens(creatureText);
-  return {
-    atmosChars,
-    atmosTokens,
-    realismChars,
-    realismTokens,
-    deltaChars: Math.max(0, realismChars - atmosChars),
-    deltaTokens: Math.max(0, realismTokens - atmosTokens),
-    atmosBaseChars,
-    atmosBaseTokens,
-    weatherLoreChars,
-    weatherLoreTokens,
-    briefChars,
-    briefTokens,
-    phenologyChars,
-    phenologyTokens,
-    creatureChars,
-    creatureTokens,
-    totalChars: totalChars + creatureChars,
-    totalTokens: totalTokens + creatureTokens
-  };
+  const stats = { atmosChars, atmosTokens, realismChars, realismTokens,
+    deltaChars: Math.max(0, realismChars - atmosChars), deltaTokens: Math.max(0, realismTokens - atmosTokens),
+    totalChars: 0, totalTokens: 0, slices: {} };
+  for (const [key, chunk] of Object.entries(chunks)) {
+    const texts = key === 'customDomains' ? extraOpts?.customTexts || [] : [chunk];
+    const chars = texts.reduce((n, t) => n + t.length, 0);
+    const tokens = texts.reduce((n, t) => n + estimateTextTokens(t), 0);
+    stats.slices[key] = { chars, tokens };
+    stats[`${key}Chars`] = chars;
+    stats[`${key}Tokens`] = tokens;
+    stats.totalChars += chars;
+    stats.totalTokens += tokens;
+  }
+  return stats;
 }
 
-
-const LORE_KEEP_FIELDS = new Set(['旅人手记', '星象纪要', '观察手记', '景象', '旅途钩子']);
-const LORE_SHORT_GATE_FIELDS = new Set(['源头', '交融源头', '核心门槛']);
-const LORE_STRIP_FIELDS = new Set([
-  '天象层级', '气象层级', '预报简介', '地图简介', '适用大区', '影响大区',
-  '适用子区', '专属子区', '精细子区', '触发时段', '适用月份', '气象图标',
-  '图标', '图鉴配图', '配图', '插图', '图片', '常见地带', '显现地带',
-  '出现条件', '触发倾向', '时令倾向', '影响提示'
-]);
-
-function formatWeatherLoreForPrompt(entry) {
-  const raw = String((entry && entry.content) || '').trim();
-  if (!raw) return '';
+function formatWeatherLoreForPrompt(entry, detailLevel = 'here') {
+  const raw = String(entry?.content || '').trim();
+  if (!raw || raw.includes('<%') || !['here', 'adjacent'].includes(detailLevel)) return '';
   const lines = raw.split(/\r?\n/);
-  const head = (lines[0] && /:/.test(lines[0]) && !/^\s/.test(lines[0])) ? lines[0].trim() : '';
-  const bodyLines = head ? lines.slice(1) : lines;
-
-  const parsedFields = [];
-  let curField = '';
-  let curBuf = [];
-  const flushField = () => {
-    if (!curField && !curBuf.length) return;
-    parsedFields.push({ field: curField, text: curBuf.join(' ').trim() });
-    curField = '';
-    curBuf = [];
-  };
-
-  for (const ln of bodyLines) {
-    const m = /^\s*([^:\n：]{1,18})\s*[:：]\s*(.*)$/.exec(ln);
-    if (m) {
-      flushField();
-      curField = m[1].trim();
-      if (m[2].trim()) curBuf.push(m[2].trim());
-    } else if (ln.trim()) {
-      curBuf.push(ln.trim());
-    }
-  }
-  flushField();
-
-  if (!parsedFields.some(f => f.field)) {
-    return raw;
-  }
-
+  const title = /^\S[^:：]*[:：]\s*$/.test(lines[0]) ? lines.shift() : entry.name;
   const kept = [];
-  for (const f of parsedFields) {
-    if (!f.field) continue;
-    if (LORE_STRIP_FIELDS.has(f.field)) continue;
-    if (LORE_KEEP_FIELDS.has(f.field)) {
-      if (f.text) kept.push(`  ${f.field}: ${f.text}`);
-    } else if (LORE_SHORT_GATE_FIELDS.has(f.field) && f.text) {
-      const compactGate = f.text.length > 65 ? `${f.text.slice(0, 62)}…` : f.text;
-      kept.push(`  ${f.field}: ${compactGate}`);
-    }
+  let collecting = false;
+  for (const line of lines) {
+    const m = /^\s*([^:：]+?)\s*[:：]\s*(.*)$/.exec(line);
+    if (m) {
+      collecting = m[1] === '景象' || (m[1] === '旅途钩子' && detailLevel === 'here');
+      if (collecting) kept.push(`  ${m[1]}: ${m[2]}`);
+    } else if (collecting && line.trim()) kept.push(line);
   }
-
-  if (!kept.length) return raw;
-  return (head ? [head, ...kept] : kept).join('\n');
+  return kept.length ? [title, ...kept].filter(Boolean).join('\n') : '';
 }
 
 function collectRecentFullLoreNames(history, currentMsgId) {
@@ -449,14 +366,22 @@ function buildPromptResult(snapshot, extraOpts) {
     : new Set(Array.isArray(opt.recentLoreNames) ? opt.recentLoreNames.map(String) : []);
   const fullDeliveredNames = [];
 
+  const adjacent = new Set();
+  for (const sr of includeSubBrief ? subList : []) {
+    const entry = sr.special?.entry;
+    if (!entry || sr.isHere || sr.id === loc.subRegionId || triggeredEntries.some(e => e.name === entry.name)) continue;
+    adjacent.add(entry.name);
+    triggeredEntries.push(entry);
+  }
   if (triggeredEntries.length > 0) {
     lines.push('');
     lines.push('<weather_lore>');
-    for (const e of triggeredEntries.slice(0, 2)) {
+    for (const e of triggeredEntries) {
+      const trimmed = formatWeatherLoreForPrompt(e, adjacent.has(e.name) ? 'adjacent' : 'here');
+      if (!trimmed) continue;
       if (recentLoreSet.has(e.name)) {
         lines.push(`续效：${bPair.open}${e.name}${bPair.close}仍在持续，沿用前文景象与设定。`);
       } else {
-        const trimmed = formatWeatherLoreForPrompt(e);
         if (trimmed) {
           lines.push(trimmed);
           fullDeliveredNames.push(e.name);

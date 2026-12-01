@@ -1,5 +1,7 @@
 // Read-only shared environment. A weather representative is not necessarily a creature habitat.
-const { REGION_BY_ID, SUBREGION_BY_ID } = require('./regions');
+const { rand01 } = require('./poolKernel');
+const { PERIODS, parseWorldTime, addDays, getCelestialState } = require('./calendar');
+const { REGIONS, resolveLocation, REGION_BY_ID, SUBREGION_BY_ID } = require('./regions');
 
 const REGION_SAFETY = {
   exile_frozen: 22, nosgard: 67, frost_ridge: 55, augustium: 80, bernes_fog: 68,
@@ -80,8 +82,8 @@ function readEnvironmentAxes(axes = {}) {
 }
 
 function readEnvironmentWeather(base = {}) {
-  const { kind, label, icon, whiteNight } = typeof base === 'string' ? { kind: base } : base;
-  return Object.freeze({ kind, label, icon, whiteNight: Boolean(whiteNight) });
+  const { kind, label, icon, whiteNight, justCleared, overrideBy, overriddenFrom } = typeof base === 'string' ? { kind: base } : base;
+  return Object.freeze({ kind, label, icon, whiteNight: Boolean(whiteNight), ...(justCleared ? { justCleared } : {}), ...(overrideBy ? { overrideBy, overriddenFrom } : {}) });
 }
 
 function habitatReadings(location, region, sub, weather, intensity, hasDisaster, effectivePeriod) {
@@ -146,6 +148,8 @@ function buildStandardEnvironment(input = {}, overrides = {}) {
   const changedAxes = readEnvironmentAxes(overrides.axes || {});
   const axes = { temperature: clampEnvAxis(changedAxes.temperature ?? climate.temperature ?? 50),
     moisture: clampEnvAxis(changedAxes.moisture ?? climate.moisture ?? 50), mana: clampEnvAxis(changedAxes.mana ?? climate.mana ?? 50) };
+  const physical = environmentCelsius(axes, location, time);
+  Object.assign(axes, { celsius: physical.celsius, celsiusDisplay: physical.display });
   const weather = readEnvironmentWeather(overrides.base || overrides.weather || old.base || old.weather || local.base || {});
   const specialKind = overrides.special?.kind ?? overrides.specialKind ?? old.specialKind ?? old.special?.kind ?? local.special?.kind ?? null;
   const hasDisaster = Boolean(weather.kind === 'disaster' || specialKind === 'disaster' || (overrides.hasDisaster ?? old.hasDisaster ?? (!subRow && row?.hasDisaster)));
@@ -154,9 +158,9 @@ function buildStandardEnvironment(input = {}, overrides = {}) {
   axes.safety = overrides.axes?.safety ?? (!recalculating ? old.axes?.safety ?? old.safety : null) ?? readEnvironmentSafety(location, tags, weather, hasDisaster);
   axes.intensity = overrides.axes?.intensity ?? (!recalculating ? old.axes?.intensity ?? old.intensity : null) ?? intensity;
   const sky = { ...snap.celestial, ...old.celestial, ...overrides.celestial };
-  const celestial = Object.freeze({ eternalNight: Boolean(overrides.eternalNight ?? sky.eternalNight ?? old.eternalNight ?? snap.eternalNight),
+  const celestial = frozenEnvironmentCopy({ ...sky, eternalNight: Boolean(overrides.eternalNight ?? sky.eternalNight ?? old.eternalNight ?? snap.eternalNight),
     arcticWhiteNight: Boolean(sky.arcticWhiteNight ?? old.whiteNight), cometPeak: Boolean(sky.cometPeak), meteorPeak: Boolean(sky.meteorPeak),
-    blueMoon: Object.freeze({ manaTide: sky.blueMoon?.manaTide ?? old.manaTide, manaEbb: sky.blueMoon?.manaEbb ?? old.manaEbb }) });
+    blueMoon: Object.freeze({ ...sky.blueMoon, manaTide: sky.blueMoon?.manaTide ?? old.manaTide, manaEbb: sky.blueMoon?.manaEbb ?? old.manaEbb }) });
   const period = celestial.eternalNight ? 'night' : weather.whiteNight || celestial.arcticWhiteNight ? 'noon' : time.periodId;
   const ecology = habitatReadings(location, region, subRegion, weather, intensity, hasDisaster, period);
   const subWeathers = overrides.subRegionWeather || old.subRegionWeather || Object.fromEntries((row?.subRegions || []).filter(s => s.base).map(s => [s.id, s.base]));
@@ -189,6 +193,10 @@ function environmentSeasonIndex(time) {
 
 function projectPhysicalTempC(snapshot = {}) {
   const { axes, location, time } = normalizeEnvironmentView(snapshot);
+  return environmentCelsius(axes, location, time);
+}
+
+function environmentCelsius(axes, location, time) {
   const { region, subRegion } = readPhenologySiteTags(location);
   const base = clampEnvAxis((region?.seasonal[environmentSeasonIndex(time)]?.[0] ?? 50) + (subRegion?.axisDelta?.temp || 0));
   const family = CLIMATE_FAMILY_BY_TYPE[region?.climateType] || 'temperate_open';
@@ -206,6 +214,7 @@ function projectPhysicalTempC(snapshot = {}) {
 function createEnvironmentExtensionRegistry() {
   const providers = new Map();
   const dimensions = new Map();
+  const modifiers = new Map();
   function register(table, spec, method) {
     if (!/^[a-z][a-z0-9_]*$/.test(spec?.id || '') || typeof spec[method] !== 'function') throw new TypeError('Invalid environment extension');
     const descriptor = Object.freeze({ ...spec });
@@ -229,6 +238,11 @@ function createEnvironmentExtensionRegistry() {
   }
   return Object.freeze({ sampleAnomalies,
     registerCirculationProvider: spec => register(providers, spec, 'sampleAnomalies'),
+    registerEnvironmentModifier: spec => register(modifiers, spec, 'modify'),
+    applyModifiers(raw, builtin) {
+      return sealStandardEnvironmentView(raw, [builtin, ...[...modifiers.keys()].sort().map(id => modifiers.get(id).modify(raw))]);
+    },
+    listDimensions: () => frozenEnvironmentCopy([...dimensions.values()].map(({ compute, ...meta }) => meta)),
     registerDimension(spec) {
       if (!Number.isFinite(spec?.min) || !Number.isFinite(spec?.max) || spec.min > spec.max) throw new TypeError('Invalid dimension bounds');
       return register(dimensions, spec, 'compute');
@@ -240,11 +254,437 @@ function createEnvironmentExtensionRegistry() {
         const value = spec.compute(view);
         return [id, Number.isFinite(value) ? Math.max(spec.min, Math.min(spec.max, value)) : null];
       }));
-      return Object.freeze({ ...view, extraAxes: Object.freeze(extraAxes) });
+      return Object.freeze({ ...view, extraAxes: Object.freeze(extraAxes), extraAxisMeta: this.listDimensions() });
     }
   });
 }
 
-module.exports = { createEnvironmentExtensionRegistry, buildStandardEnvironment, normalizeEnvironmentView, environmentOf, environmentSeasonIndex,
+function clamp(v, lo, hi) {
+  return Math.max(lo, Math.min(hi, Math.round(v)));
+}
+
+function axisTier(val) {
+  if (val < 20) return -2;
+  if (val < 40) return -1;
+  if (val < 60) return 0;
+  if (val < 80) return 1;
+  return 2;
+}
+
+
+function dateFromTotalSlots(baseParsed, targetSlot) {
+  const targetTotalDays = Math.floor(targetSlot / 4);
+  const pIdx = ((targetSlot % 4) + 4) % 4;
+  const deltaDays = targetTotalDays - baseParsed.totalDays;
+  const d = addDays(baseParsed, deltaDays);
+  const p = PERIODS[pIdx] || PERIODS[1];
+  return Object.assign({}, d, {
+    periodId: p.id,
+    periodLabel: p.label,
+    periodIndex: pIdx,
+    hour: p.startHour + 1,
+    minute: 0,
+    totalSlots: targetSlot
+  });
+}
+
+/**
+ * Compute continuous 0-100 3-axis state for a region up to `targetSlot` deterministically.
+ */
+function simulateRegionAxes(seed, region, baseParsed, targetSlot, opts) {
+  const eternalNight = Boolean(opts && opts.eternalNight);
+  const bias = (opts && opts.axisBias) || null;
+  // Deterministic 64-slot epoch with 32-slot warm-up prevents discontinuity across adjacent days
+  const epochStart = Math.max(0, Math.floor(targetSlot / 64) * 64 - 32);
+
+  let tempOff = 50;
+  let moistOff = 50;
+  let magicOff = 50;
+  let prevState = null;
+
+  for (let slot = epochStart; slot <= targetSlot; slot++) {
+    const dt = dateFromTotalSlots(baseParsed, slot);
+    const keyBase = `${seed}|${region.id}|${slot}`;
+    const rT = rand01(keyBase + '|T');
+    const rW = rand01(keyBase + '|W');
+    const rM = rand01(keyBase + '|M');
+
+    // Flood-release / storm discharge ("泄洪回落"): after heavy storm/flood moisture, drain back rapidly
+    if (moistOff >= 84) {
+      moistOff -= 22 + Math.round(rW * 12);
+    }
+    if (tempOff <= 16) {
+      tempOff += 6;
+    } else if (tempOff >= 86) {
+      tempOff -= 6;
+    }
+
+    // 1. Temp offset (mean reversion + diurnal swing + random ±12)
+    const diurnal = dt.periodId === 'noon' ? 5 : (dt.periodId === 'night' ? -6 : (dt.periodId === 'morning' ? -2 : 0));
+    const nightPenalty = eternalNight ? -8 : 0;
+    const tDelta = (50 - tempOff) * 0.16 + diurnal + nightPenalty + (rT - 0.5) * 24;
+    tempOff = clamp(tempOff + tDelta, 0, 100);
+
+    // 2. Moisture/wind offset (inertia + mean reversion + random ±17, giving healthy clear & storm tails)
+    let wBias = 0;
+    if (region.id === 'bernes_fog' && dt.month === 12) wBias = -10; // 雾晶港12月散雾
+    if (eternalNight) wBias -= 3;
+    const wDelta = (50 - moistOff) * 0.11 + wBias + (rW - 0.5) * 34;
+    moistOff = clamp(moistOff + wDelta, 0, 100);
+
+    // 3. Magic offset (lunar pull on 15/16 & 30/1)
+    let mTarget = 50;
+    if (dt.canonicalDay === 15 || dt.canonicalDay === 16) mTarget = 90;
+    else if (dt.canonicalDay === 30 || dt.canonicalDay === 1) mTarget = 12;
+    const mDelta = (mTarget - magicOff) * (mTarget !== 50 ? 0.65 : 0.20) + (rM - 0.5) * 16;
+    magicOff = clamp(magicOff + mDelta, 0, 100);
+
+    if (slot === targetSlot - 1) {
+      prevState = { tempOff, moistOff, magicOff };
+    }
+  }
+
+  const targetDt = dateFromTotalSlots(baseParsed, targetSlot);
+  const anomalies = opts?.extension?.sampleAnomalies(opts.worldSeed ?? seed, targetDt, { regionId: region.id, subRegionId: opts.subRegionId });
+  const seasonVec = region.seasonal[targetDt.seasonIndex] || [50, 50, 50];
+  const biasT = bias ? (Number(bias.temp) || 0) : 0;
+  const biasW = bias ? (Number(bias.moist) || 0) : 0;
+  const biasM = bias ? (Number(bias.magic) || 0) : 0;
+  const effectiveTemp = clamp(seasonVec[0] + (tempOff - 50) * 0.78 + (eternalNight ? -14 : 0) + biasT + (anomalies?.temp ?? 0), 0, 100);
+  const effectiveMoist = clamp(seasonVec[1] + (moistOff - 50) * 1.10 + biasW + (anomalies?.moist ?? 0), 0, 100);
+  const effectiveMagic = clamp(seasonVec[2] + (magicOff - 50) * 0.85 + biasM + (anomalies?.mana ?? 0), 0, 100);
+
+  return {
+    tempOff,
+    moistOff,
+    magicOff,
+    tempTier: axisTier(effectiveTemp),
+    moistTier: axisTier(effectiveMoist),
+    magicTier: axisTier(effectiveMagic),
+    effectiveTemp,
+    effectiveMoist,
+    effectiveMagic,
+    prevMoistOff: prevState ? prevState.moistOff : moistOff,
+    prevTempOff: prevState ? prevState.tempOff : tempOff,
+    ...(anomalies ? { anomalies } : {})
+  };
+}
+
+
+function pickBaseWeather(seed, region, dt, axes, opts) {
+  const eternalNight = Boolean(opts && opts.eternalNight);
+  const r = rand01(`${seed}|${region.id}|${dt.totalSlots}|base`);
+  const whiteNight = !eternalNight && (dt.month === 5 || dt.month === 6) && dt.periodId === 'night' &&
+    Boolean((opts && opts.whiteNight) || region.whiteNightRegion);
+  const isNight = !whiteNight && (dt.periodId === 'night' || eternalNight);
+
+  const wrapEternal = (res) => {
+    if (Math.abs(axes.anomalies?.wind || 0) >= 15 && ['cloudy', 'clear'].includes(res.kind) && r < 0.5) res = { ...res, label: '起风', kind: 'wind', icon: 'wind' };
+    if (whiteNight) {
+      if (res.kind === 'clear') {
+        return {
+          label: axes.effectiveMoist < 40 ? '白夜清辉' : '极昼浅暮',
+          kind: 'clear',
+          icon: 'celestial',
+          justCleared: Boolean(res.justCleared),
+          ruleNote: '极北盛夏白夜浅暮'
+        };
+      }
+      const cleanLbl = String(res.label || '')
+        .replace(/晦暗星穹|暗夜星穹|晴朗星夜|清冽星夜|清朗夜空/g, '极昼浅暮')
+        .replace(/微风晦夜/g, '浅暮微风')
+        .replace(/暗云微风/g, '浅暮微云')
+        .replace(/暗云/g, '浅暮薄云');
+      return Object.assign({}, res, {
+        label: cleanLbl,
+        icon: res.icon === 'clear_night' ? 'celestial' : res.icon
+      });
+    }
+    if (!eternalNight) return res;
+    const prefix = '永夜·';
+    const lbl = res.label.startsWith(prefix) ? res.label : (prefix + res.label);
+    const icon = (res.icon === 'sun' || res.icon === 'partly') ? 'clear_night' : res.icon;
+    return Object.assign({}, res, { label: lbl, icon });
+  };
+
+  // Hard law 1: Storm Desert 5-day guaranteed rain
+  if (region.fiveDayRainRule && dt.totalDays % 5 === 4 && (dt.periodId === 'noon' || dt.periodId === 'dusk')) {
+    return wrapEternal({
+      label: r < 0.5 ? '阵雨' : '细雨',
+      kind: 'rain',
+      icon: 'rain',
+      justCleared: false,
+      ruleNote: '暴风沙漠五日一雨律'
+    });
+  }
+
+  // Hard law 2: Arctic White Night (5-6月)
+  if (whiteNight && axes.effectiveMoist < 72) {
+    return wrapEternal({
+      label: axes.effectiveMoist < 40 ? '白夜清辉' : '极昼浅暮',
+      kind: 'clear',
+      icon: 'celestial',
+      justCleared: false,
+      ruleNote: '极北盛夏白夜浅暮'
+    });
+  }
+
+  const justCleared = axes.prevMoistOff >= 72 && axes.moistOff < 62;
+  const coldMode = axes.effectiveTemp <= 24;
+  const aridMode = region.climateType === 'arid_desert' || region.climateType === 'storm_desert';
+  const m = axes.effectiveMoist;
+
+  if (aridMode) {
+    if (m < 24) return wrapEternal({ label: isNight ? (eternalNight ? '晦暗星穹' : '晴朗星夜') : (axes.effectiveTemp >= 78 ? '暴晒' : '碧空'), kind: 'clear', icon: isNight ? 'clear_night' : 'sun', justCleared });
+    if (m < 40) return wrapEternal({ label: eternalNight ? '微风暗穹' : (r < 0.5 ? '晴微风' : '少云'), kind: 'clear', icon: isNight ? 'clear_night' : 'partly', justCleared });
+    if (m < 56) return wrapEternal({ label: eternalNight ? '冷燥沉云' : '阴燥', kind: 'cloudy', icon: 'cloudy', justCleared });
+    if (m < 72) return wrapEternal({ label: eternalNight ? '暗风' : '闷热风', kind: 'wind', icon: 'wind', justCleared });
+    if (m < 84) return wrapEternal({ label: '扬沙', kind: 'wind', icon: 'sand_heat', justCleared });
+    return wrapEternal({ label: '沙尘暴', kind: 'storm', icon: 'sand_heat', justCleared });
+  }
+
+  if (coldMode) {
+    if (m < 28) return wrapEternal({ label: isNight ? (eternalNight ? '寒星死寂' : '清冽星夜') : (axes.effectiveTemp <= 12 ? '冷晴' : '晴朗'), kind: 'clear', icon: isNight ? 'clear_night' : 'sun', justCleared });
+    if (m < 44) return wrapEternal({ label: eternalNight ? '暗云' : (r < 0.5 ? '少云' : '多云'), kind: 'cloudy', icon: isNight ? 'cloudy' : 'partly', justCleared });
+    if (m < 58) return wrapEternal({ label: r < 0.5 ? '阴沉' : '冻雾', kind: 'mist', icon: 'fog', justCleared });
+    if (m < 70) return wrapEternal({ label: '凛风', kind: 'wind', icon: 'wind', justCleared });
+    if (m < 82) return wrapEternal({ label: r < 0.5 ? '飘雪' : '大雪', kind: 'snow', icon: 'snow', justCleared });
+    return wrapEternal({ label: '暴风雪', kind: 'storm', icon: 'snow', justCleared });
+  }
+
+  // Temperate / Rainforest / Marine
+  if (m < 28) return wrapEternal({ label: isNight ? (eternalNight ? '暗夜星穹' : '清朗夜空') : (r < 0.4 ? '碧空' : '晴朗'), kind: 'clear', icon: isNight ? 'clear_night' : 'sun', justCleared });
+  if (m < 42) return wrapEternal({ label: isNight ? (eternalNight ? '微风晦夜' : '晴微风') : (axes.effectiveTemp >= 76 ? '晴暖' : '晴微风'), kind: 'clear', icon: isNight ? 'clear_night' : 'partly', justCleared });
+  if (m < 54) return wrapEternal({ label: eternalNight ? '暗云微风' : (r < 0.5 ? '晴间多云' : '多云微风'), kind: 'cloudy', icon: isNight ? 'cloudy' : 'partly', justCleared });
+  if (m < 64) return wrapEternal({ label: justCleared ? '阴晴不定' : (r < 0.5 ? '阴天' : '薄雾'), kind: m >= 60 ? 'mist' : 'cloudy', icon: m >= 60 ? 'fog' : 'cloudy', justCleared });
+  if (m < 74) return wrapEternal({ label: r < 0.5 ? '起风' : '毛毛雨', kind: r < 0.5 ? 'wind' : 'rain_light', icon: r < 0.5 ? 'wind' : 'rain', justCleared });
+  if (m < 84) return wrapEternal({ label: r < 0.5 ? '细雨' : '阵雨', kind: 'rain', icon: 'rain', justCleared });
+  if (m < 92) return wrapEternal({ label: '大雨', kind: 'storm', icon: 'rain', justCleared });
+  return wrapEternal({ label: r < 0.45 && dt.seasonIndex === 1 ? '雷暴' : '暴雨', kind: 'storm', icon: dt.seasonIndex === 1 ? 'thunder' : 'rain', justCleared });
+}
+
+
+function detectEternalNight(statData, eternalOverride) {
+  if (eternalOverride === 'on' || eternalOverride === true) return true;
+  if (eternalOverride === 'off' || eternalOverride === false) return false;
+
+  const ev = (statData && statData.事件) || {};
+  const signals = Array.isArray(ev.信号) ? ev.信号.map(String) : [];
+  const doneEvents = Array.isArray(ev.已完成事件) ? ev.已完成事件.map(String) : [];
+
+  const hasEndSig = signals.includes('阿斯塔利亚的永夜_ended')
+    || signals.includes('ETERNAL_NIGHT_ended')
+    || signals.includes('阿斯塔利亚的永夜结束')
+    || doneEvents.some(x => x.includes('阿斯塔利亚的永夜'));
+  if (hasEndSig) return false;
+
+  const hasStartSig = signals.includes('阿斯塔利亚的永夜_active')
+    || signals.includes('ETERNAL_NIGHT_active')
+    || signals.includes('ETERNAL_NIGHT')
+    || signals.includes('阿斯塔利亚的永夜');
+  if (hasStartSig) return true;
+
+  if (ev.开启 === true && !ev.结束 && /阿斯塔利亚的永夜/.test(String(ev.标题 || '')) && !/结束|消散|解除|终结/.test(String(ev.阶段 || ''))) {
+    return true;
+  }
+
+  // Fallback: check MVU news / custom world weather text when <event> didn't emit a signal patch
+  const express = (statData && statData.新闻 && statData.新闻.阿斯塔利亚快讯) || {};
+  const world = (statData && statData.世界) || {};
+  const probeRaw = [
+    express.尊位行迹,
+    express.灾害预警,
+    express.势力要闻,
+    world.特殊天象,
+    world.天象
+  ].filter(Boolean).join('\n');
+
+  if (!probeRaw) return false;
+  const cleaned = probeRaw.replace(/永夜盟约|永夜长垣|永夜元老院|永夜深海|永夜穹顶|长夜之境/g, '');
+  if (/阿斯塔利亚的永夜(?:已|终于)?(?:结束|消散|解除|终结|退散|平息|破除)|永夜(?:已|终于)?(?:结束|消散|解除|终结|退散|平息|破除)|重归(?:白昼|光明|日光)/.test(cleaned)) {
+    return false;
+  }
+  return /阿斯塔利亚的永夜|永夜(?:降临|笼罩|遮天|天幕|降世|吞噬|覆盖|席卷|降下)|(?:发动|降下|开启|召唤|引动|施展)(?:了)?(?:阿斯塔利亚的)?永夜|陷入永夜|化作永夜|白昼(?:消失|终结|坠落)/.test(cleaned);
+}
+
+
+function buildSubRegionLocInfo(reg, sr, baseLocInfo) {
+  const srTags = Array.isArray(sr.tags) ? sr.tags : [];
+  const baseRaw = baseLocInfo && baseLocInfo.regionId === reg.id ? baseLocInfo.raw : `${reg.name}-${sr.name}`;
+  const isHere = Boolean(baseLocInfo && baseLocInfo.regionId === reg.id && baseLocInfo.subRegionId === sr.id);
+  const isArcticSpot = reg.id === 'exile_frozen' || Boolean(reg.whiteNightAreas && sr.keywords.some(k => reg.whiteNightAreas.includes(k)));
+  return {
+    raw: baseRaw,
+    regionId: reg.id,
+    region: reg,
+    subRegionId: sr.id,
+    subRegion: sr,
+    sanctuary: isHere && baseLocInfo ? baseLocInfo.sanctuary : null,
+    isOutdoor: isHere && baseLocInfo ? baseLocInfo.isOutdoor : true,
+    isMaritime: isHere && baseLocInfo ? baseLocInfo.isMaritime : srTags.includes('ocean'),
+    isArcticSpot,
+    ringHidden: Boolean(reg.ringHidden || (reg.ringHiddenAreas && sr.keywords.some(k => reg.ringHiddenAreas.includes(k)))),
+    whiteNightPossible: Boolean(reg.whiteNightRegion || isArcticSpot),
+    microTags: {
+      forest: srTags.includes('forest') || srTags.includes('rainforest'),
+      coast: srTags.includes('coast') || srTags.includes('ocean'),
+      mountain: srTags.includes('mountain') || srTags.includes('cliff'),
+      desert: srTags.includes('desert'),
+      swamp: srTags.includes('swamp'),
+      forge: srTags.includes('forge'),
+      battlefield: srTags.includes('battlefield'),
+      church: srTags.includes('church') || srTags.includes('holy'),
+      road: srTags.includes('road'),
+      citySquare: srTags.includes('city') || srTags.includes('academy'),
+      hotspring: srTags.includes('hotspring') || srTags.includes('volcano')
+    }
+  };
+}
+
+function buildRegionSchedule(opts) {
+  const { seedScope, region, parsed, eternalNight, axisBias, extension, worldSeed, subRegionId, regSync, curBase, curCel, subWhiteNight } = opts;
+  const dayStartSlot = parsed.totalDays * 4;
+  const readSlot = totalSlots => {
+    const time = dateFromTotalSlots(parsed, totalSlots);
+    const axes = simulateRegionAxes(seedScope, region, parsed, totalSlots, { eternalNight, axisBias, extension, worldSeed, subRegionId });
+    const weather = pickBaseWeather(seedScope, region, time, axes, { eternalNight, whiteNight: subWhiteNight });
+    return { time, axes, weather };
+  };
+  const todaySlots = PERIODS.map((_, idx) => readSlot(dayStartSlot + idx));
+  const todayPeriods = todaySlots.map(({ time, axes: ax, weather: bw }) => {
+    const p = PERIODS[time.periodIndex];
+    const isCur = time.periodIndex === parsed.periodIndex;
+    return {
+      periodId: p.id,
+      periodLabel: p.label,
+      label: isCur && regSync && regSync.baseOverride ? regSync.baseOverride.label : bw.label,
+      icon: isCur && regSync && regSync.baseOverride ? regSync.baseOverride.icon : bw.icon,
+      tempTier: ax.tempTier,
+      moistTier: ax.moistTier,
+      isCurrent: isCur
+    };
+  });
+
+  const day1Date = addDays(parsed, 1);
+  const day1NoonSlot = day1Date.totalDays * 4 + 1;
+  const day1NightSlot = day1Date.totalDays * 4 + 3;
+  const ax1Day = simulateRegionAxes(seedScope, region, parsed, day1NoonSlot, { eternalNight, axisBias, extension, worldSeed, subRegionId });
+  const ax1Night = simulateRegionAxes(seedScope, region, parsed, day1NightSlot, { eternalNight, axisBias, extension, worldSeed, subRegionId });
+  const bw1Day = pickBaseWeather(seedScope, region, dateFromTotalSlots(parsed, day1NoonSlot), ax1Day, { eternalNight, whiteNight: subWhiteNight });
+  const bw1Night = pickBaseWeather(seedScope, region, dateFromTotalSlots(parsed, day1NightSlot), ax1Night, { eternalNight, whiteNight: subWhiteNight });
+  const cel1 = getCelestialState(day1Date, { isArctic: Boolean(subWhiteNight || region.id === 'exile_frozen'), eternalNight });
+
+  const day2Date = addDays(parsed, 2);
+  const day2NoonSlot = day2Date.totalDays * 4 + 1;
+  const ax2 = simulateRegionAxes(seedScope, region, parsed, day2NoonSlot, { eternalNight, axisBias, extension, worldSeed, subRegionId });
+  const bw2 = pickBaseWeather(seedScope, region, dateFromTotalSlots(parsed, day2NoonSlot), ax2, { eternalNight, whiteNight: subWhiteNight });
+  const cel2 = getCelestialState(day2Date, { isArctic: Boolean(subWhiteNight || region.id === 'exile_frozen'), eternalNight });
+
+  const day2Outlook = eternalNight ? '永夜笼罩·暗空未知' : (
+    bw2.kind === 'storm' ? '水汽偏盛·谨防风雨' :
+    bw2.kind === 'rain' || bw2.kind === 'rain_light' ? '湿润多云·间有降水' :
+    bw2.kind === 'snow' ? '寒意加深·易见降雪' :
+    bw2.kind === 'mist' ? '水汽积聚·多雾偏阴' :
+    bw2.kind === 'wind' ? '风势渐强·宜防风沙' :
+    '晴朗偏多·天宇清阔'
+  );
+
+  const day1Hint = cel1.blueMoon.manaTide ? '满月魔力涨潮' : (cel1.blueMoon.manaEbb ? '新月魔力落潮' : (cel1.meteorPeak ? '流星雨高峰' : ''));
+  const day2Hint = cel2.blueMoon.manaTide ? '满月魔力涨潮' : (cel2.blueMoon.manaEbb ? '新月魔力落潮' : (cel2.meteorPeak ? '流星雨高峰' : ''));
+
+  const forecastNext = [1, 2].map(slotOffset => {
+    const totalSlots = parsed.totalSlots + slotOffset;
+    const { time, axes, weather } = todaySlots[totalSlots - dayStartSlot] || readSlot(totalSlots);
+    return Object.freeze({ slotOffset, time: readEnvironmentTime(time), axes: readEnvironmentAxes(axes), weather: readEnvironmentWeather(weather) });
+  });
+  return {
+    todayPeriods,
+    forecastNext: Object.freeze(forecastNext),
+    forecast: [
+      {
+        dayOffset: 0,
+        dateLabel: `${parsed.month}月${parsed.day}日(今日)`,
+        confidence: '实况',
+        dayLabel: curBase.label,
+        icon: curBase.icon,
+        celestialHint: curCel.blueMoon.manaTide ? '满月涨潮' : (curCel.blueMoon.manaEbb ? '新月落潮' : (curCel.meteorStatus ? '流星雨' : ''))
+      },
+      {
+        dayOffset: 1,
+        dateLabel: `${day1Date.month}月${day1Date.day}日(明日)`,
+        confidence: '高准度趋势',
+        dayLabel: bw1Day.label === bw1Night.label ? bw1Day.label : `${bw1Day.label}转${bw1Night.label}`,
+        icon: bw1Day.icon,
+        celestialHint: day1Hint
+      },
+      {
+        dayOffset: 2,
+        dateLabel: `${day2Date.month}月${day2Date.day}日(后日)`,
+        confidence: '大势展望',
+        dayLabel: day2Outlook,
+        icon: bw2.icon,
+        celestialHint: day2Hint
+      }
+    ]
+  };
+}
+
+
+function computeRawSubRegion(seed, reg, sr, parsed, eternalNight, regBias, locInfo, extension) {
+  const delta = sr.axisDelta || {};
+  const combinedBias = {
+    temp: (regBias ? (Number(regBias.temp) || 0) : 0) + (Number(delta.temp) || 0),
+    moist: (regBias ? (Number(regBias.moist) || 0) : 0) + (Number(delta.moist) || 0),
+    magic: (regBias ? (Number(regBias.magic) || 0) : 0) + (Number(delta.magic) || 0)
+  };
+  const subSeed = `${seed}|${sr.id}`;
+  const axes = simulateRegionAxes(subSeed, reg, parsed, parsed.totalSlots, { eternalNight, axisBias: combinedBias, extension, worldSeed: seed, subRegionId: sr.id });
+  const prevDayAxes = simulateRegionAxes(subSeed, reg, parsed, Math.max(0, parsed.totalSlots - 4), { eternalNight, axisBias: combinedBias, extension, worldSeed: seed, subRegionId: sr.id });
+  axes.dTemp = axes.effectiveTemp - prevDayAxes.effectiveTemp;
+  axes.dMoist = axes.effectiveMoist - prevDayAxes.effectiveMoist;
+  axes.dMagic = axes.effectiveMagic - prevDayAxes.effectiveMagic;
+
+  const srLoc = buildSubRegionLocInfo(reg, sr, locInfo);
+  const srCel = getCelestialState(parsed, { isArctic: Boolean(srLoc.isArcticSpot), eternalNight });
+  const rawBase = pickBaseWeather(subSeed, reg, parsed, axes, { eternalNight, whiteNight: Boolean(srLoc.whiteNightPossible) });
+  return { id: sr.id, axes, srLoc, srCel, rawBase, physicalTemp: environmentCelsius({ temperature: axes.effectiveTemp }, srLoc, parsed), combinedBias };
+}
+
+function computeRawContinentalEnvironment({ seed = 'astaria-default', worldTime, worldLocation, time, location, statData, eternalOverride, mageBias, extension } = {}) {
+  const parsed = time || parseWorldTime(worldTime) || parseWorldTime('复兴纪元488年-3月-15日-星期一-14:00');
+  const loc = location || resolveLocation(worldLocation);
+  const eternalNight = detectEternalNight(statData, eternalOverride);
+  const regions = {};
+  for (const region of REGIONS) {
+    const here = loc.regionId === region.id;
+    const subs = region.subRegions.map(sr => computeRawSubRegion(seed, region, sr, parsed, eternalNight, here ? mageBias : null, here ? loc : null, extension));
+    const row = subs.find(sub => here && sub.id === loc.subRegionId) || subs[0];
+    const schedule = buildRegionSchedule({ seedScope: `${seed}|${row.id}`, region, parsed, eternalNight, axisBias: row.combinedBias,
+      extension, worldSeed: seed, subRegionId: row.id, curBase: row.rawBase, curCel: row.srCel, subWhiteNight: row.srLoc.whiteNightPossible });
+    const droughtWarn = !eternalNight && ['beast_steppe','augustium','sahra'].includes(region.id) && parsed.month >= 4 && parsed.month <= 9 && row.axes.effectiveTemp >= 72 && row.axes.effectiveMoist <= 22;
+    regions[region.id] = { id: region.id, axes: row.axes, physicalTemp: row.physicalTemp, base: row.rawBase, subRegions: subs, schedule, droughtWarn };
+  }
+  return frozenEnvironmentCopy({ seed, time: parsed, location: loc, celestial: getCelestialState(parsed, { isArctic: loc.isArcticSpot, eternalNight }), regions });
+}
+
+function sealStandardEnvironmentView(raw, patches = []) {
+  let view = raw;
+  for (const patch of patches) {
+    if (!patch || typeof patch !== 'object') continue;
+    const overrides = {};
+    if (patch.weatherOverride) overrides.weather = readEnvironmentWeather(patch.weatherOverride);
+    if (patch.subRegionWeatherOverrides) overrides.subRegionWeather = { ...view.subRegionWeather, ...patch.subRegionWeatherOverrides };
+    for (const key of ['hasDisaster', 'specialKind', 'localSurpriseKind']) if (Object.hasOwn(patch, key)) overrides[key] = patch[key];
+    if (Object.keys(overrides).length) view = buildStandardEnvironment(view, overrides);
+    const axes = { ...view.axes }, ecology = { ...view.ecology };
+    if (Number.isFinite(patch.safetyDelta)) axes.safety = clampEnvAxis(axes.safety + patch.safetyDelta);
+    if (Number.isFinite(patch.habitatSafetyDelta)) ecology.habitatSafety = clampEnvAxis(ecology.habitatSafety + patch.habitatSafetyDelta);
+    if (['city','wild','sanctuary'].includes(patch.gateModeOverride)) ecology.gateMode = patch.gateModeOverride;
+    view = frozenEnvironmentCopy({ ...view, axes, ecology });
+  }
+  return view;
+}
+
+module.exports = { computeRawContinentalEnvironment, sealStandardEnvironmentView, clamp, axisTier, dateFromTotalSlots, simulateRegionAxes, pickBaseWeather, detectEternalNight, buildSubRegionLocInfo, buildRegionSchedule, computeRawSubRegion, createEnvironmentExtensionRegistry, buildStandardEnvironment, normalizeEnvironmentView, environmentOf, environmentSeasonIndex,
   readEnvironmentTime, readEnvironmentWeather, readEnvironmentAxes, phenologyShelterBase, readPhenologySiteTags,
   readEnvironmentSafety, readEnvironmentIntensity, CLIMATE_FAMILY_BY_TYPE, projectPhysicalTempC };
