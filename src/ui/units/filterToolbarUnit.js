@@ -98,7 +98,7 @@ function bindSegmentedPolicyEvents(rootEl, cfg) {
   }
 }
 
-function renderDeclarativeFiltersHtml(controls) {
+function renderDeclarativeFiltersInner(controls, actionBucket) {
   if (!Array.isArray(controls) || !controls.length) return '';
   return controls.map(ctrl => {
     if (!ctrl) return '';
@@ -114,7 +114,7 @@ function renderDeclarativeFiltersHtml(controls) {
     if (ctrl.type === 'drawer') {
       if (!ctrl.open) return '';
       const attrName = ctrl.attrName || 'data-aw-cx-drawer';
-      return `<div class="aw-codex-subdrawer" ${attrName}="${esc(ctrl.id || '')}">${renderDeclarativeFiltersHtml(ctrl.controls || [])}</div>`;
+      return `<div class="aw-codex-subdrawer" ${attrName}="${esc(ctrl.id || '')}">${renderDeclarativeFiltersInner(ctrl.controls || [], actionBucket)}</div>`;
     }
     const attrName = ctrl.attrName || (ctrl.type === 'drawer-toggle' ? 'data-aw-cx-menu' : 'data-aw-filter-chip');
     const attrVal = ctrl.attrValue != null ? ctrl.attrValue : (ctrl.id != null ? ctrl.id : '1');
@@ -123,8 +123,31 @@ function renderDeclarativeFiltersHtml(controls) {
     const titleAttr = ctrl.title ? ` title="${esc(ctrl.title)}"` : '';
     const pressedAttr = ctrl.ariaPressed != null ? ` aria-pressed="${ctrl.ariaPressed ? 'true' : 'false'}"` : '';
     const cntHtml = Number(ctrl.count) > 0 ? `<sup class="aw-cx-cnt">${Number(ctrl.count)}</sup>` : '';
-    return `<button type="button" class="aw-chip${activeCls}" ${attrName}="${esc(attrVal)}"${pressedAttr}${disabledAttr}${titleAttr}>${esc(ctrl.label || '')}${cntHtml}</button>`;
+    let actIdxAttr = '';
+    if (actionBucket && typeof ctrl.onClick === 'function') {
+      const idx = actionBucket.length;
+      actionBucket.push(ctrl);
+      actIdxAttr = ` data-aw-ft-act="${idx}"`;
+    }
+    return `<button type="button" class="aw-chip${activeCls}" ${attrName}="${esc(attrVal)}"${actIdxAttr}${pressedAttr}${disabledAttr}${titleAttr}>${esc(ctrl.label || '')}${cntHtml}</button>`;
   }).join('');
+}
+
+function renderDeclarativeFiltersHtml(controls) {
+  return renderDeclarativeFiltersInner(controls, null);
+}
+
+function collectDeclarativeFilterActions(controls, out) {
+  if (!Array.isArray(controls)) return out;
+  controls.forEach(ctrl => {
+    if (!ctrl) return;
+    if (ctrl.type === 'drawer') {
+      if (ctrl.open) collectDeclarativeFilterActions(ctrl.controls, out);
+      return;
+    }
+    if (typeof ctrl.onClick === 'function') out.push(ctrl);
+  });
+  return out;
 }
 
 function bindDeclarativeFiltersEvents(rootEl, handlers) {
@@ -162,11 +185,65 @@ function bindDeclarativeFiltersEvents(rootEl, handlers) {
       };
     });
   }
+
+  if (Array.isArray(handlers._actionControls) && handlers._actionControls.length) {
+    rootEl.querySelectorAll('[data-aw-ft-act]').forEach(btn => {
+      const idx = Number(btn.getAttribute('data-aw-ft-act'));
+      const ctrl = handlers._actionControls[idx];
+      if (!ctrl || typeof ctrl.onClick !== 'function') return;
+      btn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        if (isLocked() || btn.disabled || (btn.hasAttribute && btn.hasAttribute('disabled'))) return;
+        ctrl.onClick(ev, btn);
+      };
+    });
+  }
+}
+
+function updateWorkbenchFilterBar(shell, spec) {
+  if (!shell) return false;
+  const s = spec || {};
+  const visible = s.visible !== false;
+  if (shell.filtersDiv && shell.filtersDiv.style) {
+    shell.filtersDiv.style.display = visible ? 'flex' : 'none';
+  }
+  if (!visible) return false;
+
+  const sInp = shell.searchInp || shell.searchInput;
+  if (sInp) {
+    if (s.searchPlaceholder) {
+      if (typeof sInp.setAttribute === 'function') sInp.setAttribute('placeholder', s.searchPlaceholder);
+      sInp.placeholder = s.searchPlaceholder;
+    }
+    if (s.searchValue !== undefined) {
+      const composing = typeof shell.isComposing === 'function' ? shell.isComposing() : false;
+      const curVal = String(s.searchValue || '');
+      if (!composing && sInp.value !== curVal) sInp.value = curVal;
+    }
+  }
+
+  const span = shell.filterBtnsSpan;
+  if (!span) return false;
+  if (s.filterKey != null && !s.force && span._awKey === s.filterKey) {
+    return false;
+  }
+  if (s.filterKey != null) span._awKey = s.filterKey;
+  else span._awKey = null;
+
+  const controls = Array.isArray(s.controls) ? s.controls : [];
+  const actionControls = [];
+  span.innerHTML = renderDeclarativeFiltersInner(controls, actionControls);
+  bindDeclarativeFiltersEvents(span, Object.assign({}, s.handlers || {}, {
+    _actionControls: actionControls
+  }));
+  return true;
 }
 
 module.exports = {
   renderSegmentedPolicyHtml,
   bindSegmentedPolicyEvents,
   renderDeclarativeFiltersHtml,
-  bindDeclarativeFiltersEvents
+  bindDeclarativeFiltersEvents,
+  collectDeclarativeFilterActions,
+  updateWorkbenchFilterBar
 };

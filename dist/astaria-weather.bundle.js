@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '1.6.2-player-fd2b4603';
+  const ASTARIA_BUILD_TOKEN = '1.6.2-player-563cde7e';
 
 // ---- poolKernel.js ----
 // Domain-independent pool policy, weighted selection and floor history.
@@ -10798,20 +10798,11 @@ function bindScopedConfirmEvents(containerEl, dialog, handlers) {
   cancelBtn?.focus?.({ preventScroll: true });
 }
 
-// ---- ui/styles/uiStyles.js ----
-// Stylesheet registry for Map Overlay, Weather Forecast, Codex & Unitized Workbench UI.
+// ---- ui/styles/baseAndCommonStyles.js ----
+// Shared CSS primitives: keyframes, buttons, chips, pills, sliders, token bar & curtain stage.
 
-const STYLE_VER = '1.6.2-creature-polish-v2' + (typeof ASTARIA_BUILD_TOKEN === 'string' && ASTARIA_BUILD_TOKEN ? ':' + ASTARIA_BUILD_TOKEN : '');
-
-function ensureUiStyles(doc, host) {
-  void host;
-  if (!doc) return;
-  const prev = doc.getElementById('__astaria_weather_css__');
-  if (prev && prev.getAttribute && prev.getAttribute('data-aw-style-ver') === STYLE_VER) return;
-  const st = prev || doc.createElement('style');
-  st.id = '__astaria_weather_css__';
-  if (typeof st.setAttribute === 'function') st.setAttribute('data-aw-style-ver', STYLE_VER);
-  st.textContent = `
+function getAwBaseAndCommonCss() {
+  return `
       @keyframes awPulseDisaster {
         0%, 100% { transform: translate(-50%, -50%) scale(var(--aw-badge-scale, 1)); box-shadow: 0 0 0 0 rgba(220,38,38,0.45); }
         50% { transform: translate(-50%, -50%) scale(calc(var(--aw-badge-scale, 1) * 1.04)); box-shadow: 0 0 0 7px rgba(220,38,38,0); }
@@ -10825,6 +10816,137 @@ function ensureUiStyles(doc, host) {
         0%, 100% { transform: rotate(45deg) scale(0.92); opacity: 0.88; }
         50% { transform: rotate(45deg) scale(1.16); opacity: 1; }
       }
+      .aw-btn {
+        position: relative;
+        display: inline-flex; align-items: center; gap: 5px;
+        padding: 5px 11px; border-radius: 999px; cursor: pointer;
+        font-size: 11.5px; font-weight: 600; letter-spacing: 0.3px;
+        border: 1px solid var(--theme-card-border, rgba(145, 114, 70, 0.45));
+        background: var(--theme-card-bg, rgba(246, 238, 220, 0.92));
+        color: var(--theme-text-primary, #2e2216);
+        box-shadow: 0 2px 10px rgba(0,0,0,0.22);
+        backdrop-filter: blur(4px);
+        transition: all 0.16s ease;
+      }
+      .aw-btn:hover { filter: brightness(1.05); transform: translateY(-1px); }
+      .aw-btn--active {
+        background: var(--theme-primary-bg, #8b3a2b);
+        color: var(--theme-primary-text, #fffaf0);
+        border-color: var(--theme-primary-bg, #8b3a2b);
+      }
+      .aw-btn--mini { padding: 4px 8px; font-size: 10.5px; font-weight: 500; }
+      .aw-btn--master {
+        padding: 4px 8px; min-width: 28px; justify-content: center;
+        font-size: 10.5px; opacity: 0.92;
+      }
+      .aw-btn--fold {
+        padding: 4px 9px; font-size: 10.5px; font-weight: 600;
+      }
+      .aw-btn--disabled { opacity: 0.42; cursor: not-allowed; filter: grayscale(0.5); }
+      .aw-red-dot {
+        position: absolute; top: -3px; right: -3px;
+        width: 8px; height: 8px; border-radius: 50%;
+        background: #e11d48;
+        border: 1.5px solid var(--theme-card-bg, #fffaf0);
+        box-shadow: 0 0 0 1px rgba(225, 29, 72, 0.32);
+        pointer-events: none;
+      }
+      .aw-tag-pill {
+        padding: 1px 6px; border-radius: 999px; font-size: 9.5px; font-weight: 600;
+        background: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 12%, transparent);
+        border: 1px solid color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 35%, transparent);
+        color: var(--theme-primary-bg, #8b3a2b);
+      }
+      .aw-tag-pill--warn { background: rgba(220,38,38,0.14); border-color: rgba(220,38,38,0.45); color: #dc2626; }
+      .aw-slider { width: 100%; accent-color: var(--theme-primary-bg, #8b3a2b); cursor: pointer; height: 18px; touch-action: pan-x; }
+      .aw-chip-row { display: flex; flex-wrap: wrap; gap: 4px; }
+      .aw-chip {
+        padding: 2px 7px; border-radius: 999px; font-size: 10px; cursor: pointer;
+        border: 1px solid var(--theme-card-border, rgba(130, 100, 62, 0.45));
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.12)) 75%, transparent);
+        color: var(--theme-text-primary, #2b2015);
+      }
+      .aw-chip--on {
+        background: var(--theme-primary-bg, #8b3a2b);
+        color: var(--theme-primary-text, #fffaf0);
+        border-color: var(--theme-primary-bg, #8b3a2b);
+      }
+      .aw-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+      .aw-card-title { font-size: calc(13px * var(--aw-font-scale, 1)); font-weight: 800; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+      .aw-close-btn {
+        background: transparent; border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 60%, transparent);
+        color: var(--theme-text-secondary, #5c4935); border-radius: 6px; cursor: pointer; padding: 1px 7px; font-size: 11px; flex-shrink: 0;
+      }
+      .aw-card-sec { margin-top: 8px; padding-top: 7px; border-top: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 45%, transparent); }
+      .aw-sec-label { font-size: calc(10.5px * var(--aw-font-scale, 1)); font-weight: 700; color: var(--theme-text-secondary, #6b543c); margin-bottom: 4px; }
+      .aw-note-muted { font-size: calc(10.5px * var(--aw-font-scale, 1)); color: var(--theme-text-muted, #7d6b56); }
+      .aw-mod-token-details { margin: 0 0 4px; }
+      .aw-mod-token-stats {
+        margin: 3px 0 0; padding: 5px 7px; border-radius: 6px;
+        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 32%, transparent);
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.12)) 70%, transparent);
+        color: var(--theme-text-secondary, #5a4632); font-size: 10px; line-height: 1.48;
+      }
+      .aw-token-details > summary {
+        cursor: pointer; user-select: none; list-style: none;
+        display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;
+      }
+      .aw-token-details > summary::-webkit-details-marker { display: none; }
+      .aw-token-summary-hint {
+        color: var(--theme-primary-bg, #8b3a2b); font-weight: 600; font-size: 9.8px;
+      }
+      .aw-token-breakdown {
+        margin-top: 5px; padding-top: 5px;
+        border-top: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent);
+        display: flex; flex-direction: column; gap: 3px;
+      }
+      .aw-token-row {
+        display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+      }
+      .aw-token-row--sub {
+        font-size: 9.5px; color: var(--theme-text-muted, #7d6b56); padding-left: 8px;
+      }
+      .aw-token-row--total {
+        margin-top: 2px; padding-top: 3px;
+        border-top: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 28%, transparent);
+        color: var(--theme-text-primary, #2b2015);
+      }
+      .aw-curtain-stage {
+        position: absolute; inset: 0; z-index: 8960; overflow: hidden;
+        display: flex; align-items: center; justify-content: center;
+        background: radial-gradient(circle at center, rgba(28, 22, 16, 0.94), rgba(12, 10, 10, 0.98));
+        transition: opacity 0.55s ease;
+      }
+      .aw-curtain-panel {
+        position: absolute; top: 0; bottom: 0; width: 52%;
+        background: linear-gradient(90deg, #2b1414, #4a1c1c 60%, #2a1010);
+        border-right: 2px solid rgba(214, 178, 114, 0.55);
+        box-shadow: inset 0 0 36px rgba(0, 0, 0, 0.65);
+        transition: transform 1.25s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      .aw-curtain-left { left: 0; }
+      .aw-curtain-right { right: 0; border-right: none; border-left: 2px solid rgba(214, 178, 114, 0.55); }
+      .aw-curtain-stage--open .aw-curtain-left { transform: translateX(-96%); }
+      .aw-curtain-stage--open .aw-curtain-right { transform: translateX(96%); }
+      .aw-curtain-msg {
+        position: relative; z-index: 2; max-width: 82%; text-align: center; padding: 18px 22px;
+        font-family: "Noto Serif SC", "Songti SC", Georgia, serif;
+        color: #f8ecd4; line-height: 1.95; font-size: 14px; letter-spacing: 0.8px;
+        text-shadow: 0 2px 14px rgba(217, 155, 48, 0.35);
+        opacity: 0; transform: translateY(8px);
+        transition: opacity 0.85s ease, transform 0.85s ease;
+      }
+      .aw-curtain-stage--open .aw-curtain-msg { opacity: 1; transform: translateY(0); }
+      .aw-curtain-skip {
+        margin-top: 14px; font-size: 10.5px; color: rgba(248, 236, 212, 0.62); cursor: pointer;
+      }`;
+}
+
+// ---- ui/styles/mapHudStyles.js ----
+// Map Overlay, Toolbar, Badges, Astro Bar, Corner Popovers, Detail Card, HUD Layout Editor & Changelog Modal styles.
+
+function getAwMapHudCss() {
+  return `
       #__aw_toolbar__ {
         position: absolute; top: 10px; right: 10px; z-index: 8920;
         max-width: calc(100% - 20px);
@@ -10894,9 +11016,7 @@ function ensureUiStyles(doc, host) {
         border-top: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 30%, transparent);
         background: color-mix(in srgb, var(--theme-card-bg, rgba(248, 241, 226, 0.96)) 94%, transparent);
       }
-      .aw-detail-foot {
-        margin: 8px -12px -14px; padding: 4px 8px 6px;
-      }
+      .aw-detail-foot { margin: 8px -12px -14px; padding: 4px 8px 6px; }
       .aw-pop-foot .aw-resize-grip, .aw-detail-foot .aw-resize-grip {
         position: static; float: none; margin: 0; width: 22px; height: 22px; flex-shrink: 0; z-index: 4;
       }
@@ -10925,26 +11045,6 @@ function ensureUiStyles(doc, host) {
         background: color-mix(in srgb, var(--theme-card-border, #8b7355) 24%, transparent);
       }
       .aw-subreg-bar-fill { display: block; height: 100%; border-radius: 999px; }
-      .aw-btn {
-        position: relative;
-        display: inline-flex; align-items: center; gap: 5px;
-        padding: 5px 11px; border-radius: 999px; cursor: pointer;
-        font-size: 11.5px; font-weight: 600; letter-spacing: 0.3px;
-        border: 1px solid var(--theme-card-border, rgba(145, 114, 70, 0.45));
-        background: var(--theme-card-bg, rgba(246, 238, 220, 0.92));
-        color: var(--theme-text-primary, #2e2216);
-        box-shadow: 0 2px 10px rgba(0,0,0,0.22);
-        backdrop-filter: blur(4px);
-        transition: all 0.16s ease;
-      }
-      .aw-red-dot {
-        position: absolute; top: -3px; right: -3px;
-        width: 8px; height: 8px; border-radius: 50%;
-        background: #e11d48;
-        border: 1.5px solid var(--theme-card-bg, #fffaf0);
-        box-shadow: 0 0 0 1px rgba(225, 29, 72, 0.32);
-        pointer-events: none;
-      }
       .aw-ver-card {
         display: flex; flex-direction: column; gap: 4px;
         padding: 7px 8px; border-radius: 8px;
@@ -10976,13 +11076,6 @@ function ensureUiStyles(doc, host) {
         background: rgba(217, 119, 6, 0.10); color: #92400e;
         border-left: 2.5px solid #d97706;
       }
-      .aw-btn:hover { filter: brightness(1.05); transform: translateY(-1px); }
-      .aw-btn--active {
-        background: var(--theme-primary-bg, #8b3a2b);
-        color: var(--theme-primary-text, #fffaf0);
-        border-color: var(--theme-primary-bg, #8b3a2b);
-      }
-      .aw-btn--mini { padding: 4px 8px; font-size: 10.5px; font-weight: 500; }
       .aw-corner-pill {
         display: inline-flex; align-items: center; gap: 5px;
         padding: 4px 10px; border-radius: 999px; font-size: 11px;
@@ -11137,13 +11230,6 @@ function ensureUiStyles(doc, host) {
       }
       .aw-astro-meta { font-size: 10.5px; color: var(--theme-text-secondary, #5c4935); display: flex; flex-wrap: wrap; gap: 4px 10px; }
       .aw-astro-upcoming { display: flex; flex-wrap: wrap; gap: 4px; }
-      .aw-tag-pill {
-        padding: 1px 6px; border-radius: 999px; font-size: 9.5px; font-weight: 600;
-        background: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 12%, transparent);
-        border: 1px solid color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 35%, transparent);
-        color: var(--theme-primary-bg, #8b3a2b);
-      }
-      .aw-tag-pill--warn { background: rgba(220,38,38,0.14); border-color: rgba(220,38,38,0.45); color: #dc2626; }
       #__aw_settings_pop__ {
         z-index: 8925; --aw-window-width: 256px;
         --aw-window-height: 62%;
@@ -11162,9 +11248,9 @@ function ensureUiStyles(doc, host) {
       }
       .aw-set-row { display: flex; flex-direction: column; gap: 3px; padding: 5px 0; border-top: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 38%, transparent); }
       .aw-set-row:first-of-type { border-top: none; padding-top: 2px; }
+      .aw-set-row--subtle { opacity: 0.84; }
       .aw-set-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-weight: 700; font-size: 11px; }
       .aw-set-val { font-weight: 600; font-size: 10.5px; color: var(--theme-primary-bg, #8b3a2b); }
-      .aw-slider { width: 100%; accent-color: var(--theme-primary-bg, #8b3a2b); cursor: pointer; height: 18px; touch-action: pan-x; }
       .aw-markers-locked .openseadragon-overlay-wrapper,
       .aw-markers-locked .openseadragon-overlay-wrapper * {
         pointer-events: none !important;
@@ -11173,18 +11259,6 @@ function ensureUiStyles(doc, host) {
       .aw-markers-hidden .openseadragon-overlay-wrapper * {
         visibility: hidden !important;
         pointer-events: none !important;
-      }
-      .aw-chip-row { display: flex; flex-wrap: wrap; gap: 4px; }
-      .aw-chip {
-        padding: 2px 7px; border-radius: 999px; font-size: 10px; cursor: pointer;
-        border: 1px solid var(--theme-card-border, rgba(130, 100, 62, 0.45));
-        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.12)) 75%, transparent);
-        color: var(--theme-text-primary, #2b2015);
-      }
-      .aw-chip--on {
-        background: var(--theme-primary-bg, #8b3a2b);
-        color: var(--theme-primary-text, #fffaf0);
-        border-color: var(--theme-primary-bg, #8b3a2b);
       }
       #__aw_detail_card__ {
         position: absolute; top: 48px; right: 10px; z-index: 8930;
@@ -11222,14 +11296,6 @@ function ensureUiStyles(doc, host) {
         border-color: var(--theme-primary-bg, #8b3a2b);
         box-shadow: 0 0 0 2px color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 30%, transparent), 0 10px 28px rgba(0,0,0,0.4);
       }
-      .aw-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
-      .aw-card-title { font-size: calc(13px * var(--aw-font-scale, 1)); font-weight: 800; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-      .aw-close-btn {
-        background: transparent; border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 60%, transparent);
-        color: var(--theme-text-secondary, #5c4935); border-radius: 6px; cursor: pointer; padding: 1px 7px; font-size: 11px; flex-shrink: 0;
-      }
-      .aw-card-sec { margin-top: 8px; padding-top: 7px; border-top: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 45%, transparent); }
-      .aw-sec-label { font-size: calc(10.5px * var(--aw-font-scale, 1)); font-weight: 700; color: var(--theme-text-secondary, #6b543c); margin-bottom: 4px; }
       .aw-periods-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
       .aw-period-cell {
         display: flex; flex-direction: column; align-items: center; gap: 2px;
@@ -11251,7 +11317,6 @@ function ensureUiStyles(doc, host) {
         border-left: 3px solid var(--theme-primary-bg, #8b3a2b);
       }
       .aw-special-box--disaster { background: rgba(220, 38, 38, 0.12); border-left-color: #dc2626; }
-      .aw-note-muted { font-size: calc(10.5px * var(--aw-font-scale, 1)); color: var(--theme-text-muted, #7d6b56); }
       .aw-axes-box { display: flex; flex-direction: column; gap: 5px; margin-top: 4px; }
       .aw-axis-row { display: grid; grid-template-columns: 54px minmax(0, 1fr) 74px; align-items: center; gap: 6px; font-size: calc(10.5px * var(--aw-font-scale, 1)); }
       .aw-axis-track {
@@ -11324,6 +11389,158 @@ function ensureUiStyles(doc, host) {
       html:not([data-theme-mode="light"]) .aw-cand-pill { color: #86efac; border-color: rgba(110, 231, 183, 0.32); background: rgba(16, 185, 129, 0.12); }
       html:not([data-theme-mode="light"]) .aw-cand-pill--high { color: #fcd34d; border-color: rgba(251, 191, 36, 0.42); background: rgba(245, 158, 11, 0.16); }
       html:not([data-theme-mode="light"]) .aw-cand-pill--chased { border-color: #c084fc !important; box-shadow: 0 0 0 1px rgba(192, 132, 252, 0.32); }
+      #__aw_modules_pop__ {
+        z-index: 8940; --aw-window-width: 304px;
+        --aw-window-height: 58%;
+        border: 1px solid var(--theme-card-border, rgba(130, 100, 62, 0.58));
+        border-radius: 10px;
+        background: color-mix(in srgb, var(--theme-card-bg, rgba(248, 241, 226, 0.98)) 97%, transparent);
+        color: var(--theme-text-primary, #2b2015);
+        font: calc(11px * var(--aw-font-scale, 1))/1.48 "Noto Sans SC", "Microsoft YaHei", sans-serif;
+        box-shadow: 0 10px 28px rgba(0,0,0,0.36);
+        backdrop-filter: blur(7px);
+        pointer-events: auto;
+      }
+      #__aw_modules_pop__.aw-card--resizing {
+        border-color: var(--theme-primary-bg, #8b3a2b);
+        box-shadow: 0 0 0 2px color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 30%, transparent), 0 10px 28px rgba(0,0,0,0.4);
+      }
+      #__aw_hud_editor__ { position: absolute; inset: 0; z-index: 8960; touch-action: none; }
+      #__aw_hud_edit_bar__ {
+        position: absolute; top: 6px; left: 50%; transform: translateX(-50%);
+        width: max-content; max-width: calc(100% - 12px); box-sizing: border-box;
+        display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 7px;
+        padding: 5px 8px; border-radius: 8px; z-index: 1;
+      }
+      #__aw_hud_edit_bar__, .aw-layout-handle {
+        background: var(--theme-card-bg, #f8f1e2); color: var(--theme-text-primary, #2b2015);
+        border: 1px solid var(--theme-card-border, #ae9879); font: 10.5px/1.4 "Microsoft YaHei", sans-serif;
+        box-shadow: 0 2px 9px rgba(58, 39, 24, .16);
+      }
+      .aw-layout-outline {
+        position: absolute; box-sizing: border-box; border: 1.5px dashed var(--theme-card-border, #9d7855);
+        border-radius: 8px; cursor: grab;
+      }
+      .aw-layout-handle {
+        position: absolute; width: 26px; height: 26px; border-radius: 7px; touch-action: none;
+        display: inline-flex; align-items: center; justify-content: center; z-index: 2; padding: 0;
+      }
+      [data-aw-layout-move] { cursor: grab; top: -12px; right: 2px; left: auto; bottom: auto; }
+      .aw-layout-outline--left [data-aw-layout-move] { right: auto; left: 2px; }
+      .aw-layout-outline--flip-y [data-aw-layout-move] { top: auto; bottom: -14px; }
+      [data-aw-layout-scale] { cursor: nwse-resize; right: -10px; bottom: -10px; left: auto; top: auto; }
+      [data-aw-layout-scale][data-direction="sw"] { right: auto; left: -10px; bottom: -10px; top: auto; cursor: nesw-resize; }
+      [data-aw-layout-scale][data-direction="ne"] { bottom: auto; top: -10px; right: -10px; left: auto; cursor: nesw-resize; }
+      .aw-layout-outline--edge-x [data-aw-layout-scale][data-direction="sw"] { left: 2px; }
+      .aw-layout-outline--edge-x [data-aw-layout-scale][data-direction="se"],
+      .aw-layout-outline--edge-x [data-aw-layout-scale][data-direction="ne"] { right: 2px; }
+      .aw-layout-outline--edge-y [data-aw-layout-scale][data-direction="sw"],
+      .aw-layout-outline--edge-y [data-aw-layout-scale][data-direction="se"] { bottom: 2px; }
+      .aw-layout-outline--edge-y [data-aw-layout-scale][data-direction="ne"] { top: 2px; }
+      .aw-pop--left .aw-pop-foot { justify-content: flex-end; flex-direction: row-reverse; }
+      .aw-mod-details {
+        font-size: 10px; line-height: 1.5;
+        color: var(--theme-text-secondary, #5a4632);
+      }
+      .aw-mod-details > summary {
+        cursor: pointer; user-select: none; opacity: 0.85;
+        color: var(--theme-primary-bg, #8b3a2b);
+      }
+      .aw-mod-details > div {
+        margin-top: 3px; padding: 4px 6px; border-radius: 6px;
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.10)) 75%, transparent);
+      }
+      #__aw_changelog_modal__ {
+        position: fixed; inset: 0; z-index: 99993; display: none; align-items: center; justify-content: center;
+        padding: 16px; background: rgba(14, 11, 8, 0.34); backdrop-filter: blur(2px);
+        font-family: "Noto Sans SC", "Microsoft YaHei", sans-serif;
+      }
+      .aw-changelog-card {
+        width: min(560px, 92vw); max-height: min(76vh, 580px); display: flex; flex-direction: column;
+        border-radius: 12px; border: 1.5px solid var(--theme-card-border, rgba(130, 100, 62, 0.65));
+        background: var(--theme-card-bg, rgba(248, 241, 226, 0.98));
+        color: var(--theme-text-primary, #2b2015);
+        box-shadow: 0 18px 46px rgba(0, 0, 0, 0.38); overflow: hidden;
+      }
+      .aw-changelog-head {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        padding: 10px 14px; border-bottom: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 45%, transparent);
+      }
+      .aw-changelog-body {
+        flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 12px 15px; font-size: 11.5px; line-height: 1.68;
+      }
+      .aw-notice-pin {
+        margin-bottom: 12px; padding: 9px 12px; border-radius: 8px;
+        border: 1.5px solid color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 45%, transparent);
+        background: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 9%, transparent);
+      }
+      .aw-md-view h1 { font-size: 16.5px; font-weight: 900; letter-spacing: 0.6px; margin: 4px 0 6px; color: var(--theme-primary-bg, #8b3a2b); }
+      .aw-md-view h2 { font-size: 13.5px; margin: 10px 0 5px; color: var(--theme-primary-bg, #8b3a2b); }
+      .aw-md-view h3 { font-size: 12px; margin: 8px 0 4px; color: var(--theme-text-primary, #2b2015); }
+      .aw-md-view p { margin: 4px 0; }
+      .aw-md-view ul { margin: 4px 0 8px; padding-left: 18px; }
+      .aw-md-view li { margin-bottom: 4px; }
+      .aw-md-view blockquote {
+        margin: 4px 0; padding: 4px 9px; border-left: 3px solid var(--theme-primary-bg, #8b3a2b);
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.08)) 70%, transparent);
+        border-radius: 4px; font-size: 11px;
+      }
+      .aw-md-view code {
+        padding: 1px 4px; border-radius: 4px; font-family: Consolas, monospace; font-size: 10.5px;
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.14)) 85%, transparent);
+      }
+      .aw-md-view hr { border: none; border-top: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 45%, transparent); margin: 10px 0; }
+      .aw-changelog-foot {
+        display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 8px 14px;
+        border-top: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 45%, transparent);
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.06)) 80%, transparent);
+      }
+      .aw-fb-box {
+        display: flex; flex-direction: column; gap: 5px; margin-top: 4px; padding: 7px 8px; border-radius: 8px;
+        border: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 42%, transparent);
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.08)) 70%, transparent);
+      }
+      .aw-fb-ta {
+        width: 100%; min-height: 54px; resize: vertical; box-sizing: border-box; padding: 4px 6px; border-radius: 6px;
+        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 45%, transparent);
+        background: color-mix(in srgb, var(--theme-card-bg, #fff) 84%, transparent);
+        color: var(--theme-text-primary, #2b2015); font: inherit; font-size: 10.5px;
+      }
+      .aw-mod-row {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        padding: 6px 0; border-top: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent);
+      }
+      .aw-mod-row:first-of-type { border-top: none; }
+      .aw-mod-info { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+      .aw-mod-name { font-weight: 700; font-size: 11.5px; }
+      .aw-mod-desc { font-size: 10px; color: var(--theme-text-muted, #7d6b56); }
+      .aw-mod-toggle {
+        padding: 3px 9px; border-radius: 999px; font-size: 10.5px; font-weight: 700; cursor: pointer; flex-shrink: 0;
+        border: 1px solid var(--theme-card-border, rgba(130, 100, 62, 0.48));
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.12)) 75%, transparent);
+        color: var(--theme-text-secondary, #5c4935);
+      }
+      .aw-mod-toggle--on {
+        background: var(--theme-primary-bg, #8b3a2b);
+        color: var(--theme-primary-text, #fffaf0);
+        border-color: var(--theme-primary-bg, #8b3a2b);
+      }
+      @media (max-width: 720px) {
+        #__aw_toolbar__ { top: 8px; right: 8px; gap: 4px; max-width: calc(100% - 20px); }
+        #__aw_toolbar__ .aw-btn { padding: 3px 8px; font-size: 10.5px; }
+        #__aw_toolbar__ .aw-btn--mini { padding: 3px 7px; font-size: 10px; }
+        .aw-corner-pop { --aw-window-right: 8px; }
+        #__aw_astro_bar__ { max-width: calc(100% - 20px); }
+        #__aw_detail_card__ { top: 46px; right: 8px; }
+      }`;
+}
+
+// ---- ui/styles/codexStyles.js ----
+// Codex SplitShell, DirectoryTree, FilterToolbar, NDimView, LoreArticle, Creature Dossier & Phenomena styles.
+// Layout scroll containers (.aw-codex-body, .aw-codex-list, .aw-codex-reader) are strictly isolated from content cards.
+
+function getAwCodexCss() {
+  return `
       #__aw_codex_modal__ {
         position: fixed;
         left: calc(50% + var(--aw-codex-dx, 0px));
@@ -11358,6 +11575,8 @@ function ensureUiStyles(doc, host) {
         display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
         padding: 9px 12px; border-bottom: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 45%, transparent);
       }
+      .aw-codex-token-bar { padding: 4px 12px 0; }
+      .aw-codex-token-bar .aw-mod-token-stats { margin: 0; }
       .aw-codex-filters {
         display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center;
         padding: 7px 12px; border-bottom: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent);
@@ -11420,6 +11639,9 @@ function ensureUiStyles(doc, host) {
         border: 1px solid color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 24%, transparent);
         font-size: 11.2px; line-height: 1.64;
       }
+      .aw-lore-lbl { font-size: 10.5px; font-weight: 800; letter-spacing: 0.4px; color: var(--theme-primary-bg, #8b3a2b); margin-bottom: 3px; }
+      .aw-lore-txt { white-space: pre-wrap; }
+      .aw-lore-para { white-space: pre-wrap; line-height: 1.7; font-size: 11.5px; margin-top: 6px; }
       .aw-radar-toggle {
         margin-top: 7px; width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 6px;
         padding: 5px 9px; border-radius: 7px; cursor: pointer; font: inherit; font-size: 11px; text-align: left;
@@ -11432,6 +11654,7 @@ function ensureUiStyles(doc, host) {
         background: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 10%, transparent);
       }
       .aw-radar-panel {
+        flex-shrink: 0;
         margin-top: 6px; padding: 9px 10px; border-radius: 8px;
         border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 45%, transparent);
         background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.08)) 65%, transparent);
@@ -11449,9 +11672,7 @@ function ensureUiStyles(doc, host) {
       #__aw_codex_modal__ :is(.aw-card-title, .aw-mod-token-stats, button, select, input, label) {
         font-family: "Noto Sans SC", "Microsoft YaHei", sans-serif;
       }
-      #__aw_codex_modal__ .aw-codex-reader--parchment button.aw-creature-fragment {
-        font-family: inherit;
-      }
+      #__aw_codex_modal__ .aw-codex-reader--parchment button.aw-creature-fragment { font-family: inherit; }
       [data-aw-creature-radar-panel] .aw-radar-formula {
         font-family: inherit; font-size: 11px; white-space: normal; overflow-x: visible; overflow-wrap: anywhere;
       }
@@ -11463,26 +11684,20 @@ function ensureUiStyles(doc, host) {
       .aw-creature-pool-summary--journal { background: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 7%, transparent); }
       .aw-creature-pool-summary--parchment { background: color-mix(in srgb, #ad854c 12%, transparent); }
       .aw-creature-pool-summary--minimal { border-width: 0 0 1px; border-radius: 0; }
-      .aw-phenology-list, .aw-phenology-reader { min-width:0; min-height:0; }
-      .aw-phenology-panel { min-width:0; flex-shrink:0; }
-      .aw-phenology-panel h3 { margin:0 0 2px; font-size:11px; font-weight:700; color:var(--theme-primary-bg,#8b3a2b); }
-      .aw-phenology-list .aw-codex-item { min-width:0; }
-      .aw-phenology-item-label { flex:1; min-width:0; overflow-wrap:anywhere; }
-      .aw-phenology-columns { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); align-items:end; gap:6px; padding:8px 4px 4px; }
-      .aw-phenology-column { display:grid; justify-items:center; gap:4px; color:var(--theme-text-secondary,#765f48); font-size:10px; }
-      .aw-phenology-column strong { color:var(--theme-text-primary,#2b2015); font-size:11px; }
-      .aw-phenology-column--focus { color:var(--theme-primary-bg,#8b3a2b); font-weight:700; }
-      .aw-phenology-track { position:relative; box-sizing:border-box; width:min(100%,40px); height:125px; border:1px solid color-mix(in srgb,var(--theme-card-border,#8b7355) 60%,transparent); border-radius:5px; background:color-mix(in srgb,var(--theme-surface-muted,#e9dbbd) 55%,transparent); overflow:hidden; }
-      .aw-dev-preview .aw-phenology-track { height:84px; }
-      .aw-phenology-column--focus .aw-phenology-track { border-color:var(--theme-primary-bg,#8b3a2b); outline:1px solid var(--theme-primary-bg,#8b3a2b); }
-      .aw-phenology-track i { position:absolute; inset:auto 0 0; }
-      .aw-phenology-track b { position:absolute; left:0; right:0; border-top:2px dashed #8d2f2f; filter:drop-shadow(0 1px #fff8e9); }
-      .aw-phenology-detail { margin-top:8px; }
-      @media (max-width:520px) {
-        .aw-codex-body { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(130px,38%) minmax(0,1fr); }
-        .aw-codex-list { border-right:0; border-bottom:1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent); }
-        .aw-phenology-columns { gap:3px; }
-      }
+      .aw-phenology-list, .aw-phenology-reader { min-width: 0; min-height: 0; }
+      .aw-phenology-panel { min-width: 0; flex-shrink: 0; }
+      .aw-phenology-panel h3 { margin: 0 0 2px; font-size: 11px; font-weight: 700; color: var(--theme-primary-bg, #8b3a2b); }
+      .aw-phenology-list .aw-codex-item { min-width: 0; }
+      .aw-phenology-item-label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+      .aw-phenology-columns { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); align-items: end; gap: 6px; padding: 8px 4px 4px; }
+      .aw-phenology-column { display: grid; justify-items: center; gap: 4px; color: var(--theme-text-secondary, #765f48); font-size: 10px; }
+      .aw-phenology-column strong { color: var(--theme-text-primary, #2b2015); font-size: 11px; }
+      .aw-phenology-column--focus { color: var(--theme-primary-bg, #8b3a2b); font-weight: 700; }
+      .aw-phenology-track { position: relative; box-sizing: border-box; width: min(100%, 40px); height: 125px; border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 60%, transparent); border-radius: 5px; background: color-mix(in srgb, var(--theme-surface-muted, #e9dbbd) 55%, transparent); overflow: hidden; }
+      .aw-phenology-column--focus .aw-phenology-track { border-color: var(--theme-primary-bg, #8b3a2b); outline: 1px solid var(--theme-primary-bg, #8b3a2b); }
+      .aw-phenology-track i { position: absolute; inset: auto 0 0; }
+      .aw-phenology-track b { position: absolute; left: 0; right: 0; border-top: 2px dashed #8d2f2f; filter: drop-shadow(0 1px #fff8e9); }
+      .aw-phenology-detail { margin-top: 8px; }
       [data-aw-creature-radar-panel] .aw-radar-ax { grid-template-columns: 44px minmax(0, 1fr) auto; }
       [data-aw-creature-radar-panel] .aw-radar-ax > span,
       [data-aw-creature-radar-panel] .aw-lore-chip { white-space: nowrap; }
@@ -11500,9 +11715,6 @@ function ensureUiStyles(doc, host) {
       .aw-radar-tips {
         margin: 0; padding-left: 16px; display: flex; flex-direction: column; gap: 2px; font-size: 10.5px; line-height: 1.5;
       }
-      .aw-lore-lbl { font-size: 10.5px; font-weight: 800; letter-spacing: 0.4px; color: var(--theme-primary-bg, #8b3a2b); margin-bottom: 3px; }
-      .aw-lore-txt { white-space: pre-wrap; }
-      .aw-lore-para { white-space: pre-wrap; line-height: 1.7; font-size: 11.5px; margin-top: 6px; }
       .aw-creature-dossier { overflow-wrap: anywhere; }
       .aw-creature-heading { margin: 0 0 5px; font-style: normal; }
       #__aw_codex_modal__ .aw-creature-definition {
@@ -11592,9 +11804,7 @@ function ensureUiStyles(doc, host) {
         margin-top: 3px; padding-top: 5px;
         border-top: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 32%, transparent);
       }
-      .aw-cx-cnt {
-        margin-left: 2px; font-size: 9px; opacity: 0.78; font-weight: 600;
-      }
+      .aw-cx-cnt { margin-left: 2px; font-size: 9px; opacity: 0.78; font-weight: 600; }
       .aw-weight-seg {
         display: inline-flex; align-items: center; border-radius: 999px; overflow: hidden;
         border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 50%, transparent);
@@ -11606,9 +11816,7 @@ function ensureUiStyles(doc, host) {
         color: var(--theme-text-secondary, #5c4935); white-space: nowrap;
       }
       .aw-seg-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 10%, transparent); }
-      .aw-seg-btn:disabled {
-        opacity: 0.42; cursor: not-allowed;
-      }
+      .aw-seg-btn:disabled { opacity: 0.42; cursor: not-allowed; }
       .aw-seg-btn--on {
         background: var(--theme-primary-bg, #8b3a2b);
         color: var(--theme-primary-text, #fffaf0);
@@ -11635,9 +11843,7 @@ function ensureUiStyles(doc, host) {
       .aw-codex-reader--parchment .aw-lore-sec, .aw-codex-reader--parchment .aw-lore-meta {
         border-style: double; border-width: 3px; border-radius: 4px;
       }
-      .aw-lore-scroll-div {
-        text-align: center; font-size: 10px; letter-spacing: 3px; opacity: 0.55; margin: 6px 0 2px 0;
-      }
+      .aw-lore-scroll-div { text-align: center; font-size: 10px; letter-spacing: 3px; opacity: 0.55; margin: 6px 0 2px 0; }
       .aw-codex-reader--archive .aw-lore-table {
         width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 11px;
         border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 40%, transparent);
@@ -11655,235 +11861,86 @@ function ensureUiStyles(doc, host) {
         padding: 8px 10px; border-radius: 6px;
         background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.08)) 65%, transparent);
       }
-      .aw-dev-wrap { flex: 1; min-height: 0; overflow: hidden; display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); }
-      .aw-dev-form { min-height: 0; min-width: 0; overflow-y: auto; overscroll-behavior: contain; padding: 10px 12px; display: flex; flex-direction: column; gap: 7px; border-right: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent); }
-      .aw-dev-preview { min-height: 0; min-width: 0; overflow-y: auto; overscroll-behavior: contain; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
-      .aw-dev-form > *, .aw-dev-preview > * { flex-shrink: 0; min-width: 0; }
-      .aw-dev-row { display: flex; flex-direction: column; gap: 3px; }
-      .aw-dev-row label { font-size: 10.5px; font-weight: 700; color: var(--theme-text-secondary, #5c4935); }
-      .aw-dev-inp, .aw-dev-sel, .aw-dev-ta {
-        width: 100%; box-sizing: border-box; padding: 4px 7px; border-radius: 6px; font: inherit; font-size: 11px;
-        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 48%, transparent);
-        background: color-mix(in srgb, var(--theme-card-bg, #fff) 80%, transparent);
-        color: var(--theme-text-primary, #2b2015);
-      }
-      .aw-dev-ta { min-height: 52px; resize: vertical; line-height: 1.5; }
-      .aw-dev-raw {
-        white-space: pre-wrap; font-family: "Consolas", "Noto Sans SC", monospace; font-size: 10px; line-height: 1.5;
-        padding: 7px 9px; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 32%, transparent);
-        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.10)) 70%, transparent);
-      }
-      @media (max-width: 720px) {
-        #__aw_toolbar__ { top: 8px; right: 8px; gap: 4px; max-width: calc(100% - 20px); }
-        #__aw_toolbar__ .aw-btn { padding: 3px 8px; font-size: 10.5px; }
-        #__aw_toolbar__ .aw-btn--mini { padding: 3px 7px; font-size: 10px; }
-        .aw-corner-pop { --aw-window-right: 8px; }
-        #__aw_astro_bar__ { max-width: calc(100% - 20px); }
-        #__aw_detail_card__ { top: 46px; right: 8px; }
-        .aw-codex-body { grid-template-columns: 1fr; grid-template-rows: 46% 54%; }
-        .aw-codex-list { border-right: none; border-bottom: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent); }
-        .aw-dev-wrap { grid-template-columns: 1fr; grid-template-rows: 56% 44%; }
-        .aw-dev-form { border-right: none; border-bottom: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent); }
-      }
-      .aw-btn--master {
-        padding: 4px 8px; min-width: 28px; justify-content: center;
-        font-size: 10.5px; opacity: 0.92;
-      }
-      .aw-btn--fold {
-        padding: 4px 9px; font-size: 10.5px; font-weight: 600;
-      }
-      #__aw_modules_pop__ {
-        z-index: 8940; --aw-window-width: 304px;
-        --aw-window-height: 58%;
-        border: 1px solid var(--theme-card-border, rgba(130, 100, 62, 0.58));
-        border-radius: 10px;
-        background: color-mix(in srgb, var(--theme-card-bg, rgba(248, 241, 226, 0.98)) 97%, transparent);
-        color: var(--theme-text-primary, #2b2015);
-        font: calc(11px * var(--aw-font-scale, 1))/1.48 "Noto Sans SC", "Microsoft YaHei", sans-serif;
-        box-shadow: 0 10px 28px rgba(0,0,0,0.36);
-        backdrop-filter: blur(7px);
-        pointer-events: auto;
-      }
-      #__aw_modules_pop__.aw-card--resizing {
-        border-color: var(--theme-primary-bg, #8b3a2b);
-        box-shadow: 0 0 0 2px color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 30%, transparent), 0 10px 28px rgba(0,0,0,0.4);
-      }
-      #__aw_hud_editor__ { position: absolute; inset: 0; z-index: 8960; touch-action: none; }
-      #__aw_hud_edit_bar__ {
-        position: absolute; top: 6px; left: 50%; transform: translateX(-50%);
-        width: max-content; max-width: calc(100% - 12px); box-sizing: border-box;
-        display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 7px;
-        padding: 5px 8px; border-radius: 8px; z-index: 1;
-      }
-      #__aw_hud_edit_bar__, .aw-layout-handle {
-        background: var(--theme-card-bg, #f8f1e2); color: var(--theme-text-primary, #2b2015);
-        border: 1px solid var(--theme-card-border, #ae9879); font: 10.5px/1.4 "Microsoft YaHei", sans-serif;
-        box-shadow: 0 2px 9px rgba(58, 39, 24, .16);
-      }
-      .aw-layout-outline {
-        position: absolute; box-sizing: border-box; border: 1.5px dashed var(--theme-card-border, #9d7855);
-        border-radius: 8px; cursor: grab;
-      }
-      .aw-layout-handle {
-        position: absolute; width: 26px; height: 26px; border-radius: 7px; touch-action: none;
-        display: inline-flex; align-items: center; justify-content: center; z-index: 2; padding: 0;
-      }
-      [data-aw-layout-move] { cursor: grab; top: -12px; right: 2px; left: auto; bottom: auto; }
-      .aw-layout-outline--left [data-aw-layout-move] { right: auto; left: 2px; }
-      .aw-layout-outline--flip-y [data-aw-layout-move] { top: auto; bottom: -14px; }
-      [data-aw-layout-scale] { cursor: nwse-resize; right: -10px; bottom: -10px; left: auto; top: auto; }
-      [data-aw-layout-scale][data-direction="sw"] { right: auto; left: -10px; bottom: -10px; top: auto; cursor: nesw-resize; }
-      [data-aw-layout-scale][data-direction="ne"] { bottom: auto; top: -10px; right: -10px; left: auto; cursor: nesw-resize; }
-      .aw-layout-outline--edge-x [data-aw-layout-scale][data-direction="sw"] { left: 2px; }
-      .aw-layout-outline--edge-x [data-aw-layout-scale][data-direction="se"],
-      .aw-layout-outline--edge-x [data-aw-layout-scale][data-direction="ne"] { right: 2px; }
-      .aw-layout-outline--edge-y [data-aw-layout-scale][data-direction="sw"],
-      .aw-layout-outline--edge-y [data-aw-layout-scale][data-direction="se"] { bottom: 2px; }
-      .aw-layout-outline--edge-y [data-aw-layout-scale][data-direction="ne"] { top: 2px; }
-      .aw-pop--left .aw-pop-foot { justify-content: flex-end; flex-direction: row-reverse; }
-      .aw-mod-token-details {
-        margin: 0 0 4px;
-      }
-      .aw-mod-token-stats {
-        margin: 3px 0 0; padding: 5px 7px; border-radius: 6px;
-        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 32%, transparent);
-        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.12)) 70%, transparent);
-        color: var(--theme-text-secondary, #5a4632); font-size: 10px; line-height: 1.48;
-      }
-      .aw-token-details > summary {
-        cursor: pointer; user-select: none; list-style: none;
-        display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;
-      }
-      .aw-token-details > summary::-webkit-details-marker { display: none; }
-      .aw-token-summary-hint {
-        color: var(--theme-primary-bg, #8b3a2b); font-weight: 600; font-size: 9.8px;
-      }
-      .aw-token-breakdown {
-        margin-top: 5px; padding-top: 5px;
-        border-top: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent);
-        display: flex; flex-direction: column; gap: 3px;
-      }
-      .aw-token-row {
-        display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap;
-      }
-      .aw-token-row--sub {
-        font-size: 9.5px; color: var(--theme-text-muted, #7d6b56); padding-left: 8px;
-      }
-      .aw-token-row--total {
-        margin-top: 2px; padding-top: 3px;
-        border-top: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 28%, transparent);
-        color: var(--theme-text-primary, #2b2015);
-      }
-      .aw-codex-token-bar {
-        padding: 4px 12px 0;
-      }
-      .aw-codex-token-bar .aw-mod-token-stats {
-        margin: 0;
-      }
-      .aw-mod-details {
-        font-size: 10px; line-height: 1.5;
-        color: var(--theme-text-secondary, #5a4632);
-      }
-      .aw-mod-details > summary {
-        cursor: pointer; user-select: none; opacity: 0.85;
-        color: var(--theme-primary-bg, #8b3a2b);
-      }
-      .aw-mod-details > div {
-        margin-top: 3px; padding: 4px 6px; border-radius: 6px;
-        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.10)) 75%, transparent);
-      }
-      #__aw_changelog_modal__ {
-        position: fixed; inset: 0; z-index: 99993; display: none; align-items: center; justify-content: center;
-        padding: 16px; background: rgba(14, 11, 8, 0.34); backdrop-filter: blur(2px);
-        font-family: "Noto Sans SC", "Microsoft YaHei", sans-serif;
-      }
-      .aw-changelog-card {
-        width: min(560px, 92vw); max-height: min(76vh, 580px); display: flex; flex-direction: column;
-        border-radius: 12px; border: 1.5px solid var(--theme-card-border, rgba(130, 100, 62, 0.65));
-        background: var(--theme-card-bg, rgba(248, 241, 226, 0.98));
-        color: var(--theme-text-primary, #2b2015);
-        box-shadow: 0 18px 46px rgba(0, 0, 0, 0.38); overflow: hidden;
-      }
-      .aw-changelog-head {
-        display: flex; align-items: center; justify-content: space-between; gap: 8px;
-        padding: 10px 14px; border-bottom: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 45%, transparent);
-      }
-      .aw-changelog-body {
-        flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 12px 15px; font-size: 11.5px; line-height: 1.68;
-      }
-      .aw-notice-pin {
-        margin-bottom: 12px; padding: 9px 12px; border-radius: 8px;
-        border: 1.5px solid color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 45%, transparent);
-        background: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 9%, transparent);
-      }
-      .aw-md-view h1 { font-size: 16.5px; font-weight: 900; letter-spacing: 0.6px; margin: 4px 0 6px; color: var(--theme-primary-bg, #8b3a2b); }
-      .aw-md-view h2 { font-size: 13.5px; margin: 10px 0 5px; color: var(--theme-primary-bg, #8b3a2b); }
-      .aw-md-view h3 { font-size: 12px; margin: 8px 0 4px; color: var(--theme-text-primary, #2b2015); }
-      .aw-md-view p { margin: 4px 0; }
-      .aw-md-view ul { margin: 4px 0 8px; padding-left: 18px; }
-      .aw-md-view li { margin-bottom: 4px; }
-      .aw-md-view blockquote {
-        margin: 4px 0; padding: 4px 9px; border-left: 3px solid var(--theme-primary-bg, #8b3a2b);
-        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.08)) 70%, transparent);
-        border-radius: 4px; font-size: 11px;
-      }
-      .aw-md-view code {
-        padding: 1px 4px; border-radius: 4px; font-family: Consolas, monospace; font-size: 10.5px;
-        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.14)) 85%, transparent);
-      }
-      .aw-md-view hr { border: none; border-top: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 45%, transparent); margin: 10px 0; }
-      .aw-changelog-foot {
-        display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 8px 14px;
-        border-top: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 45%, transparent);
-        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.06)) 80%, transparent);
-      }
-      .aw-fb-box {
-        display: flex; flex-direction: column; gap: 5px; margin-top: 4px; padding: 7px 8px; border-radius: 8px;
-        border: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 42%, transparent);
-        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.08)) 70%, transparent);
-      }
-      .aw-fb-ta {
-        width: 100%; min-height: 54px; resize: vertical; box-sizing: border-box; padding: 4px 6px; border-radius: 6px;
-        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 45%, transparent);
-        background: color-mix(in srgb, var(--theme-card-bg, #fff) 84%, transparent);
-        color: var(--theme-text-primary, #2b2015); font: inherit; font-size: 10.5px;
-      }
-      .aw-mod-row {
-        display: flex; align-items: center; justify-content: space-between; gap: 8px;
-        padding: 6px 0; border-top: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent);
-      }
-      .aw-mod-row:first-of-type { border-top: none; }
-      .aw-mod-info { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-      .aw-mod-name { font-weight: 700; font-size: 11.5px; }
-      .aw-mod-desc { font-size: 10px; color: var(--theme-text-muted, #7d6b56); }
-      .aw-mod-toggle {
-        padding: 3px 9px; border-radius: 999px; font-size: 10.5px; font-weight: 700; cursor: pointer; flex-shrink: 0;
-        border: 1px solid var(--theme-card-border, rgba(130, 100, 62, 0.48));
-        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.12)) 75%, transparent);
-        color: var(--theme-text-secondary, #5c4935);
-      }
-      .aw-mod-toggle--on {
-        background: var(--theme-primary-bg, #8b3a2b);
-        color: var(--theme-primary-text, #fffaf0);
-        border-color: var(--theme-primary-bg, #8b3a2b);
-      }
-      .aw-set-row--subtle { opacity: 0.84; }
       .aw-codex-img-wrap {
         margin-top: 8px; border-radius: 9px; overflow: hidden; position: relative;
         border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 45%, transparent);
         background: color-mix(in srgb, var(--theme-surface-muted, rgba(0,0,0,0.08)) 65%, transparent);
         cursor: pointer;
       }
-      .aw-codex-img {
-        display: block; width: 100%; max-height: 170px; object-fit: cover;
-        transition: transform 0.24s ease;
-      }
+      .aw-codex-img { display: block; width: 100%; max-height: 170px; object-fit: cover; transition: transform 0.24s ease; }
       .aw-codex-img-wrap:not(.aw-codex-img-wrap--creature):hover .aw-codex-img { transform: scale(1.02); }
       .aw-codex-img-wrap--creature { background: #f3ead9; }
       .aw-codex-img-wrap--creature .aw-codex-img--contain { object-fit: contain; max-height: 240px; transform: none; }
       .aw-codex-img-wrap--silhouette { cursor: default; }
       .aw-codex-img--silhouette { filter: brightness(0) drop-shadow(0 1px 2px rgba(255,255,255,0.22)); }
+      .aw-ndim-gauges {
+        display: grid;
+        grid-template-columns: repeat(var(--aw-gauge-count, 5), minmax(0, 1fr));
+        gap: 10px;
+      }
+      .aw-dir-group-hdr {
+        flex-shrink: 0;
+        display: flex; align-items: center; justify-content: space-between; gap: 6px;
+        width: 100%; box-sizing: border-box;
+        padding: 4px 8px; margin-top: 3px; border-radius: 7px; cursor: pointer;
+        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 32%, transparent);
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.10)) 72%, transparent);
+        color: var(--theme-text-secondary, #5c4935);
+        font: inherit; font-size: 10.5px; font-weight: 700; text-align: left;
+        transition: background-color 0.14s ease, border-color 0.14s ease;
+      }
+      .aw-dir-group-hdr:hover {
+        border-color: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 55%, transparent);
+        background: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 8%, transparent);
+        color: var(--theme-text-primary, #2b2015);
+      }
+      .aw-dir-group-arrow { display: inline-block; font-size: 9px; line-height: 1; transition: transform 0.16s ease; }
+      .aw-dir-group-hdr[aria-expanded="false"] .aw-dir-group-arrow,
+      .aw-dir-group-hdr--collapsed .aw-dir-group-arrow { transform: rotate(-90deg); }
+      .aw-dir-group-cnt {
+        padding: 0 5px; border-radius: 999px; font-size: 9.5px; font-weight: 600;
+        background: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 12%, transparent);
+        color: var(--theme-primary-bg, #8b3a2b);
+      }
+      .aw-ndim-matrix-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+      .aw-codex-error-boundary {
+        margin: 10px; padding: 12px 14px; border-radius: 9px;
+        border: 1.5px dashed color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 52%, var(--theme-card-border, #8b7355));
+        background: color-mix(in srgb, var(--theme-card-bg, rgba(248, 241, 226, 0.96)) 92%, var(--theme-surface-muted, rgba(160,130,90,0.12)));
+        color: var(--theme-text-primary, #2b2015);
+        display: flex; flex-direction: column; gap: 8px;
+        font-size: 11.5px; line-height: 1.55;
+      }
+      .aw-codex-error-boundary .aw-error-summary {
+        font-family: Consolas, "Noto Sans SC", monospace; font-size: 10.5px;
+        padding: 6px 8px; border-radius: 6px; overflow-wrap: anywhere;
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.12)) 80%, transparent);
+        color: var(--theme-text-secondary, #5c4935);
+      }
+      .aw-codex-error-boundary .aw-error-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+      @media (max-width: 720px) {
+        .aw-codex-body { grid-template-columns: 1fr; grid-template-rows: 46% 54%; }
+        .aw-codex-list { border-right: none; border-bottom: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent); }
+      }
+      @media (max-width: 520px) {
+        .aw-codex-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(130px, 38%) minmax(0, 1fr); }
+        .aw-codex-list { border-right: 0; border-bottom: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent); }
+        .aw-phenology-columns { gap: 3px; }
+        .aw-ndim-matrix-grid { grid-template-columns: minmax(0, 1fr); }
+      }`;
+}
+
+// ---- ui/styles/studioStyles.js ----
+// Universal Authoring Studio, Co-creation Covenant & SchemaFormUnit styles.
+
+function getAwStudioCss() {
+  return `
+      .aw-dev-shell {
+        grid-column: 1 / -1;
+        flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden;
+      }
       .aw-covenant-wrap {
+        grid-column: 1 / -1;
         flex: 1; min-height: 0; overflow-y: auto; padding: 14px 18px;
         display: flex; flex-direction: column; align-items: center;
         background: color-mix(in srgb, var(--theme-surface-muted, rgba(190,155,100,0.10)) 55%, transparent);
@@ -11929,119 +11986,41 @@ function ensureUiStyles(doc, host) {
         background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.06)) 45%, transparent);
         opacity: 0.92;
       }
-      .aw-btn--disabled { opacity: 0.42; cursor: not-allowed; filter: grayscale(0.5); }
-      .aw-curtain-stage {
-        position: absolute; inset: 0; z-index: 8960; overflow: hidden;
-        display: flex; align-items: center; justify-content: center;
-        background: radial-gradient(circle at center, rgba(28, 22, 16, 0.94), rgba(12, 10, 10, 0.98));
-        transition: opacity 0.55s ease;
-      }
-      .aw-curtain-panel {
-        position: absolute; top: 0; bottom: 0; width: 52%;
-        background: linear-gradient(90deg, #2b1414, #4a1c1c 60%, #2a1010);
-        border-right: 2px solid rgba(214, 178, 114, 0.55);
-        box-shadow: inset 0 0 36px rgba(0, 0, 0, 0.65);
-        transition: transform 1.25s cubic-bezier(0.22, 1, 0.36, 1);
-      }
-      .aw-curtain-left { left: 0; }
-      .aw-curtain-right { right: 0; border-right: none; border-left: 2px solid rgba(214, 178, 114, 0.55); }
-      .aw-curtain-stage--open .aw-curtain-left { transform: translateX(-96%); }
-      .aw-curtain-stage--open .aw-curtain-right { transform: translateX(96%); }
-      .aw-curtain-msg {
-        position: relative; z-index: 2; max-width: 82%; text-align: center; padding: 18px 22px;
-        font-family: "Noto Serif SC", "Songti SC", Georgia, serif;
-        color: #f8ecd4; line-height: 1.95; font-size: 14px; letter-spacing: 0.8px;
-        text-shadow: 0 2px 14px rgba(217, 155, 48, 0.35);
-        opacity: 0; transform: translateY(8px);
-        transition: opacity 0.85s ease, transform 0.85s ease;
-      }
-      .aw-curtain-stage--open .aw-curtain-msg { opacity: 1; transform: translateY(0); }
-      .aw-curtain-skip {
-        margin-top: 14px; font-size: 10.5px; color: rgba(248, 236, 212, 0.62); cursor: pointer;
-      }
-      /* Unitized workbench enhancements */
-      .aw-ndim-gauges {
-        display: grid;
-        grid-template-columns: repeat(var(--aw-gauge-count, 5), minmax(0, 1fr));
-        gap: 10px;
-      }
-      .aw-dir-group-hdr {
-        display: flex; align-items: center; justify-content: space-between; gap: 6px;
-        width: 100%; box-sizing: border-box;
-        padding: 4px 8px; margin-top: 3px; border-radius: 7px; cursor: pointer;
-        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 32%, transparent);
-        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.10)) 72%, transparent);
-        color: var(--theme-text-secondary, #5c4935);
-        font: inherit; font-size: 10.5px; font-weight: 700; text-align: left;
-        transition: background-color 0.14s ease, border-color 0.14s ease;
-      }
-      .aw-dir-group-hdr:hover {
-        border-color: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 55%, transparent);
-        background: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 8%, transparent);
-        color: var(--theme-text-primary, #2b2015);
-      }
-      .aw-dir-group-arrow {
-        display: inline-block; font-size: 9px; line-height: 1;
-        transition: transform 0.16s ease;
-      }
-      .aw-dir-group-hdr[aria-expanded="false"] .aw-dir-group-arrow,
-      .aw-dir-group-hdr--collapsed .aw-dir-group-arrow {
-        transform: rotate(-90deg);
-      }
-      .aw-dir-group-cnt {
-        padding: 0 5px; border-radius: 999px; font-size: 9.5px; font-weight: 600;
-        background: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 12%, transparent);
-        color: var(--theme-primary-bg, #8b3a2b);
-      }
-      .aw-ndim-matrix-grid {
-        display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 8px;
-      }
-      @media (max-width: 520px) {
-        .aw-ndim-matrix-grid { grid-template-columns: minmax(0, 1fr); }
-      }
-      .aw-codex-error-boundary {
-        margin: 10px; padding: 12px 14px; border-radius: 9px;
-        border: 1.5px dashed color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 52%, var(--theme-card-border, #8b7355));
-        background: color-mix(in srgb, var(--theme-card-bg, rgba(248, 241, 226, 0.96)) 92%, var(--theme-surface-muted, rgba(160,130,90,0.12)));
-        color: var(--theme-text-primary, #2b2015);
-        display: flex; flex-direction: column; gap: 8px;
-        font-size: 11.5px; line-height: 1.55;
-      }
-      .aw-codex-error-boundary .aw-error-summary {
-        font-family: Consolas, "Noto Sans SC", monospace; font-size: 10.5px;
-        padding: 6px 8px; border-radius: 6px; overflow-wrap: anywhere;
-        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.12)) 80%, transparent);
-        color: var(--theme-text-secondary, #5c4935);
-      }
-      .aw-codex-error-boundary .aw-error-actions {
-        display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
-      }
-      /* Universal Authoring Studio v2 */
-      .aw-dev-shell {
-        flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden;
-      }
       .aw-dev-topbar {
         flex-shrink: 0; display: flex; flex-direction: column; gap: 6px;
         padding: 7px 12px;
         border-bottom: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 42%, transparent);
         background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.10)) 70%, transparent);
       }
-      .aw-dev-domain-tabs {
-        display: flex; align-items: center; gap: 5px; flex-wrap: wrap;
-      }
-      .aw-dev-json-bar {
-        display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
-      }
-      .aw-dev-load-sel {
-        width: auto; min-width: 170px; max-width: 260px; flex: 0 1 auto;
-      }
+      .aw-dev-domain-tabs { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+      .aw-dev-json-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+      .aw-dev-load-sel { width: auto; min-width: 170px; max-width: 260px; flex: 0 1 auto; }
       .aw-dev-import-panel {
         display: flex; flex-direction: column; gap: 5px;
         padding: 7px 8px; border-radius: 7px;
         border: 1px dashed color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 45%, transparent);
         background: color-mix(in srgb, var(--theme-card-bg, #fffaf0) 88%, transparent);
+      }
+      .aw-dev-wrap { flex: 1; min-height: 0; overflow: hidden; display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); }
+      .aw-dev-form { min-height: 0; min-width: 0; overflow-y: auto; overscroll-behavior: contain; padding: 10px 12px; display: flex; flex-direction: column; gap: 7px; border-right: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent); }
+      .aw-dev-preview { min-height: 0; min-width: 0; overflow-y: auto; overscroll-behavior: contain; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+      .aw-dev-form > *, .aw-dev-preview > * { flex-shrink: 0; min-width: 0; }
+      .aw-dev-preview .aw-phenology-track { height: 84px; }
+      .aw-dev-row { display: flex; flex-direction: column; gap: 3px; }
+      .aw-dev-row label { font-size: 10.5px; font-weight: 700; color: var(--theme-text-secondary, #5c4935); }
+      .aw-dev-inp, .aw-dev-sel, .aw-dev-ta,
+      .aw-dev-input, .aw-dev-select, .aw-dev-textarea {
+        width: 100%; box-sizing: border-box; padding: 4px 7px; border-radius: 6px; font: inherit; font-size: 11px;
+        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 48%, transparent);
+        background: color-mix(in srgb, var(--theme-card-bg, #fff) 80%, transparent);
+        color: var(--theme-text-primary, #2b2015);
+      }
+      .aw-dev-ta { min-height: 52px; resize: vertical; line-height: 1.5; }
+      .aw-dev-textarea { min-height: 46px; resize: vertical; line-height: 1.5; }
+      .aw-dev-raw {
+        white-space: pre-wrap; font-family: "Consolas", "Noto Sans SC", monospace; font-size: 10px; line-height: 1.5;
+        padding: 7px 9px; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 32%, transparent);
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.10)) 70%, transparent);
       }
       .aw-dev-rule-box {
         padding: 6px 8px; border-radius: 7px;
@@ -12052,12 +12031,8 @@ function ensureUiStyles(doc, host) {
         cursor: pointer; font-size: 11px; font-weight: 700; color: var(--theme-primary-bg, #8b3a2b);
         user-select: none;
       }
-      .aw-dev-rule-body {
-        margin-top: 6px; display: flex; flex-direction: column; gap: 6px;
-      }
-      .aw-dev-range-grid {
-        display: flex; flex-direction: column; gap: 4px;
-      }
+      .aw-dev-rule-body { margin-top: 6px; display: flex; flex-direction: column; gap: 6px; }
+      .aw-dev-range-grid { display: flex; flex-direction: column; gap: 4px; }
       .aw-dev-range-row {
         display: grid; grid-template-columns: 118px 1fr 1fr; align-items: center; gap: 6px;
         font-size: 10.5px; color: var(--theme-text-secondary, #5c4935);
@@ -12078,10 +12053,7 @@ function ensureUiStyles(doc, host) {
       }
       .aw-hm-head span:first-child { text-align: left; }
       .aw-hm-grid { display: flex; flex-direction: column; gap: 2px; margin-top: 3px; }
-      .aw-hm-reg {
-        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-        color: var(--theme-text-primary, #2b2015);
-      }
+      .aw-hm-reg { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--theme-text-primary, #2b2015); }
       .aw-hm-cell {
         text-align: center; padding: 1px 3px; border-radius: 4px;
         background: rgba(139, 58, 43, var(--aw-hm-a, 0.04));
@@ -12089,15 +12061,9 @@ function ensureUiStyles(doc, host) {
       }
       .aw-hm-cell--mid { color: var(--theme-text-primary, #2b2015); font-weight: 600; }
       .aw-hm-cell--hi { color: #fffaf0; font-weight: 700; }
-      .aw-dev-kv-row {
-        display: grid; grid-template-columns: 0.75fr 1.4fr auto; gap: 4px; align-items: center;
-      }
-      .aw-dev-mfield-row {
-        display: grid; grid-template-columns: 0.9fr 0.75fr 1.1fr auto auto; gap: 4px; align-items: center;
-      }
-      .aw-dev-preview-kv {
-        display: flex; flex-direction: column; gap: 4px; font-size: 11px; line-height: 1.5; margin-top: 5px;
-      }
+      .aw-dev-kv-row { display: grid; grid-template-columns: 0.75fr 1.4fr auto; gap: 4px; align-items: center; }
+      .aw-dev-mfield-row { display: grid; grid-template-columns: 0.9fr 0.75fr 1.1fr auto auto; gap: 4px; align-items: center; }
+      .aw-dev-preview-kv { display: flex; flex-direction: column; gap: 4px; font-size: 11px; line-height: 1.5; margin-top: 5px; }
       .aw-dev-mini-ul { margin: 2px 0 0; padding-left: 16px; }
       .aw-dev-mini-ul li { margin-bottom: 2px; }
       .aw-dev-masked {
@@ -12109,9 +12075,7 @@ function ensureUiStyles(doc, host) {
         border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 36%, transparent);
         background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.08)) 65%, transparent);
       }
-      .aw-dev-sim-row {
-        display: grid; grid-template-columns: 64px 1fr 30px; align-items: center; gap: 6px; font-size: 10.5px;
-      }
+      .aw-dev-sim-row { display: grid; grid-template-columns: 64px 1fr 30px; align-items: center; gap: 6px; font-size: 10.5px; }
       .aw-dev-sim-val { text-align: right; color: var(--theme-primary-bg, #8b3a2b); }
       .aw-dev-active-badge {
         display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px;
@@ -12130,23 +12094,41 @@ function ensureUiStyles(doc, host) {
         color: var(--theme-text-primary, #2b2015);
       }
       .aw-dev-export-box { display: flex; flex-direction: column; gap: 4px; }
-      .aw-dev-json-ta {
-        min-height: 92px; font-family: Consolas, "Noto Sans SC", monospace; font-size: 10px;
-      }
+      .aw-dev-json-ta { min-height: 92px; font-family: Consolas, "Noto Sans SC", monospace; font-size: 10px; }
       .aw-schema-form { display: flex; flex-direction: column; gap: 6px; }
       .aw-sf-row { display: flex; flex-direction: column; gap: 3px; }
       .aw-sf-label { font-size: 10.5px; font-weight: 700; color: var(--theme-text-secondary, #5c4935); }
       .aw-sf-req { color: #dc2626; margin-left: 2px; }
       .aw-sf-chips { display: flex; flex-wrap: wrap; gap: 4px; }
       .aw-sf-range-pair { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 6px; }
-      .aw-dev-input, .aw-dev-select, .aw-dev-textarea {
-        width: 100%; box-sizing: border-box; padding: 4px 7px; border-radius: 6px; font: inherit; font-size: 11px;
-        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 48%, transparent);
-        background: color-mix(in srgb, var(--theme-card-bg, #fff) 80%, transparent);
-        color: var(--theme-text-primary, #2b2015);
-      }
-      .aw-dev-textarea { min-height: 46px; resize: vertical; line-height: 1.5; }
-    `;
+      @media (max-width: 720px) {
+        .aw-dev-wrap { grid-template-columns: 1fr; grid-template-rows: 56% 44%; }
+        .aw-dev-form { border-right: none; border-bottom: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent); }
+      }`;
+}
+
+// ---- ui/styles/uiStyles.js ----
+// Stylesheet registry aggregator for Map Overlay, Weather Forecast, Codex & Unitized Workbench UI.
+const STYLE_VER = '1.6.2-creature-polish-v2' + (typeof ASTARIA_BUILD_TOKEN === 'string' && ASTARIA_BUILD_TOKEN ? ':' + ASTARIA_BUILD_TOKEN : '');
+
+function buildCombinedUiStylesheet() {
+  return [
+    getAwBaseAndCommonCss(),
+    getAwMapHudCss(),
+    getAwCodexCss(),
+    getAwStudioCss()
+  ].join('\n');
+}
+
+function ensureUiStyles(doc, host) {
+  void host;
+  if (!doc) return;
+  const prev = doc.getElementById('__astaria_weather_css__');
+  if (prev && prev.getAttribute && prev.getAttribute('data-aw-style-ver') === STYLE_VER) return;
+  const st = prev || doc.createElement('style');
+  st.id = '__astaria_weather_css__';
+  if (typeof st.setAttribute === 'function') st.setAttribute('data-aw-style-ver', STYLE_VER);
+  st.textContent = buildCombinedUiStylesheet();
   if (!prev) (doc.head || doc.documentElement).appendChild(st);
 }
 
@@ -12918,7 +12900,8 @@ function bindDirectoryTreeEvents(listEl, config) {
 function mountOrUpdateDirectoryTree(containerEl, config) {
   if (!containerEl) return null;
   const cfg = config || {};
-  const isSelfList = Boolean(containerEl.classList && containerEl.classList.contains('aw-codex-list'));
+  const clsStr = String(containerEl.className || (containerEl.getAttribute && containerEl.getAttribute('class')) || '');
+  const isSelfList = Boolean((containerEl.classList && containerEl.classList.contains('aw-codex-list')) || /\baw-codex-list\b/.test(clsStr));
   const oldListEl = isSelfList
     ? containerEl
     : (containerEl.querySelector ? containerEl.querySelector('.aw-codex-list') : null);
@@ -12987,6 +12970,72 @@ function createDirectoryTreeUnit(defaultConfig) {
       return mountOrUpdateDirectoryTree(containerEl, merged);
     }
   };
+}
+
+function mountWorkbenchSplitPanes(shell, ctx, spec) {
+  const bodyDiv = shell && shell.bodyDiv;
+  if (!bodyDiv) return { listEl: null, readerEl: null };
+  const s = spec || {};
+  const UI = (ctx && ctx.UI) || {};
+  const doc = UI.doc || bodyDiv.ownerDocument;
+  const theme = String(s.theme || UI.codexTheme || 'journal');
+  const dirCfg = Object.assign({}, s.dirCfg || {});
+  const listClassSelector = s.listSelector || '.aw-codex-list';
+  const readerClassSelector = s.readerSelector || '.aw-codex-reader';
+  const readerExtra = s.readerClass ? ` ${s.readerClass}` : '';
+  const readerFullClass = `aw-codex-reader${readerExtra} aw-codex-reader--${theme}`;
+  const canReuseSplitPanes = typeof bodyDiv.cloneNode === 'function';
+  const existingListEl = bodyDiv.querySelector ? bodyDiv.querySelector(listClassSelector) : null;
+  const existingReaderEl = bodyDiv.querySelector ? bodyDiv.querySelector(readerClassSelector) : null;
+
+  const prevListScroll = existingListEl
+    ? (Number(existingListEl.scrollTop) || Number(existingListEl._awLastListScrollTop) || 0)
+    : 0;
+  const prevReaderScroll = existingReaderEl ? (Number(existingReaderEl.scrollTop) || 0) : 0;
+  if (dirCfg.savedScrollTop == null) {
+    dirCfg.savedScrollTop = s.keepListScroll !== false ? prevListScroll : 0;
+  }
+
+  bodyDiv.setAttribute('class', 'aw-codex-body');
+  if (
+    canReuseSplitPanes &&
+    existingListEl &&
+    existingReaderEl &&
+    existingListEl.parentElement === bodyDiv &&
+    existingReaderEl.parentElement === bodyDiv
+  ) {
+    mountOrUpdateDirectoryTree(existingListEl, dirCfg);
+    existingReaderEl.className = readerFullClass;
+    existingReaderEl.innerHTML = s.readerHtml || '';
+    if (s.keepReaderScroll && prevReaderScroll) existingReaderEl.scrollTop = prevReaderScroll;
+    return { listEl: existingListEl, readerEl: existingReaderEl };
+  }
+  if (canReuseSplitPanes && doc && typeof doc.createElement === 'function') {
+    bodyDiv.innerHTML = '';
+    const listNode = doc.createElement('div');
+    listNode.className = dirCfg.listClass ? `aw-codex-list ${dirCfg.listClass}` : 'aw-codex-list';
+    if (Array.isArray(s.listAttrs)) {
+      s.listAttrs.forEach(([k, v]) => listNode.setAttribute(k, v));
+    } else if (s.listDataAttr) {
+      listNode.setAttribute(s.listDataAttr, '1');
+    }
+    const readerNode = doc.createElement('div');
+    readerNode.className = readerFullClass;
+    readerNode.innerHTML = s.readerHtml || '';
+    bodyDiv.appendChild(listNode);
+    bodyDiv.appendChild(readerNode);
+    mountOrUpdateDirectoryTree(listNode, dirCfg);
+    if (s.keepReaderScroll && prevReaderScroll) readerNode.scrollTop = prevReaderScroll;
+    return { listEl: listNode, readerEl: readerNode };
+  }
+  bodyDiv.innerHTML = `${renderDirectoryTreeHtml(dirCfg)}<div class="${esc(readerFullClass)}">${s.readerHtml || ''}</div>`;
+  const fallbackList = (bodyDiv.querySelector && bodyDiv.querySelector(listClassSelector)) || bodyDiv;
+  bindDirectoryTreeEvents(fallbackList, dirCfg);
+  if (s.keepReaderScroll && prevReaderScroll && bodyDiv.querySelector) {
+    const subReader = bodyDiv.querySelector(readerClassSelector);
+    if (subReader) subReader.scrollTop = prevReaderScroll;
+  }
+  return { listEl: fallbackList, readerEl: bodyDiv };
 }
 
 // ---- ui/units/ndimViewUnit.js ----
@@ -13395,7 +13444,7 @@ function bindSegmentedPolicyEvents(rootEl, cfg) {
   }
 }
 
-function renderDeclarativeFiltersHtml(controls) {
+function renderDeclarativeFiltersInner(controls, actionBucket) {
   if (!Array.isArray(controls) || !controls.length) return '';
   return controls.map(ctrl => {
     if (!ctrl) return '';
@@ -13411,7 +13460,7 @@ function renderDeclarativeFiltersHtml(controls) {
     if (ctrl.type === 'drawer') {
       if (!ctrl.open) return '';
       const attrName = ctrl.attrName || 'data-aw-cx-drawer';
-      return `<div class="aw-codex-subdrawer" ${attrName}="${esc(ctrl.id || '')}">${renderDeclarativeFiltersHtml(ctrl.controls || [])}</div>`;
+      return `<div class="aw-codex-subdrawer" ${attrName}="${esc(ctrl.id || '')}">${renderDeclarativeFiltersInner(ctrl.controls || [], actionBucket)}</div>`;
     }
     const attrName = ctrl.attrName || (ctrl.type === 'drawer-toggle' ? 'data-aw-cx-menu' : 'data-aw-filter-chip');
     const attrVal = ctrl.attrValue != null ? ctrl.attrValue : (ctrl.id != null ? ctrl.id : '1');
@@ -13420,8 +13469,31 @@ function renderDeclarativeFiltersHtml(controls) {
     const titleAttr = ctrl.title ? ` title="${esc(ctrl.title)}"` : '';
     const pressedAttr = ctrl.ariaPressed != null ? ` aria-pressed="${ctrl.ariaPressed ? 'true' : 'false'}"` : '';
     const cntHtml = Number(ctrl.count) > 0 ? `<sup class="aw-cx-cnt">${Number(ctrl.count)}</sup>` : '';
-    return `<button type="button" class="aw-chip${activeCls}" ${attrName}="${esc(attrVal)}"${pressedAttr}${disabledAttr}${titleAttr}>${esc(ctrl.label || '')}${cntHtml}</button>`;
+    let actIdxAttr = '';
+    if (actionBucket && typeof ctrl.onClick === 'function') {
+      const idx = actionBucket.length;
+      actionBucket.push(ctrl);
+      actIdxAttr = ` data-aw-ft-act="${idx}"`;
+    }
+    return `<button type="button" class="aw-chip${activeCls}" ${attrName}="${esc(attrVal)}"${actIdxAttr}${pressedAttr}${disabledAttr}${titleAttr}>${esc(ctrl.label || '')}${cntHtml}</button>`;
   }).join('');
+}
+
+function renderDeclarativeFiltersHtml(controls) {
+  return renderDeclarativeFiltersInner(controls, null);
+}
+
+function collectDeclarativeFilterActions(controls, out) {
+  if (!Array.isArray(controls)) return out;
+  controls.forEach(ctrl => {
+    if (!ctrl) return;
+    if (ctrl.type === 'drawer') {
+      if (ctrl.open) collectDeclarativeFilterActions(ctrl.controls, out);
+      return;
+    }
+    if (typeof ctrl.onClick === 'function') out.push(ctrl);
+  });
+  return out;
 }
 
 function bindDeclarativeFiltersEvents(rootEl, handlers) {
@@ -13459,6 +13531,58 @@ function bindDeclarativeFiltersEvents(rootEl, handlers) {
       };
     });
   }
+
+  if (Array.isArray(handlers._actionControls) && handlers._actionControls.length) {
+    rootEl.querySelectorAll('[data-aw-ft-act]').forEach(btn => {
+      const idx = Number(btn.getAttribute('data-aw-ft-act'));
+      const ctrl = handlers._actionControls[idx];
+      if (!ctrl || typeof ctrl.onClick !== 'function') return;
+      btn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        if (isLocked() || btn.disabled || (btn.hasAttribute && btn.hasAttribute('disabled'))) return;
+        ctrl.onClick(ev, btn);
+      };
+    });
+  }
+}
+
+function updateWorkbenchFilterBar(shell, spec) {
+  if (!shell) return false;
+  const s = spec || {};
+  const visible = s.visible !== false;
+  if (shell.filtersDiv && shell.filtersDiv.style) {
+    shell.filtersDiv.style.display = visible ? 'flex' : 'none';
+  }
+  if (!visible) return false;
+
+  const sInp = shell.searchInp || shell.searchInput;
+  if (sInp) {
+    if (s.searchPlaceholder) {
+      if (typeof sInp.setAttribute === 'function') sInp.setAttribute('placeholder', s.searchPlaceholder);
+      sInp.placeholder = s.searchPlaceholder;
+    }
+    if (s.searchValue !== undefined) {
+      const composing = typeof shell.isComposing === 'function' ? shell.isComposing() : false;
+      const curVal = String(s.searchValue || '');
+      if (!composing && sInp.value !== curVal) sInp.value = curVal;
+    }
+  }
+
+  const span = shell.filterBtnsSpan;
+  if (!span) return false;
+  if (s.filterKey != null && !s.force && span._awKey === s.filterKey) {
+    return false;
+  }
+  if (s.filterKey != null) span._awKey = s.filterKey;
+  else span._awKey = null;
+
+  const controls = Array.isArray(s.controls) ? s.controls : [];
+  const actionControls = [];
+  span.innerHTML = renderDeclarativeFiltersInner(controls, actionControls);
+  bindDeclarativeFiltersEvents(span, Object.assign({}, s.handlers || {}, {
+    _actionControls: actionControls
+  }));
+  return true;
 }
 
 // ---- ui/units/loreArticleUnit.js ----
@@ -14553,16 +14677,18 @@ function createCodexPageRegistry(ctx) {
     // 2. Filters
     const fltSpec = resolveSpec(units.filters);
     if (fltSpec === false || fltSpec === null) {
-      if (shell.filtersDiv) shell.filtersDiv.style.display = 'none';
+      updateWorkbenchFilterBar(shell, { visible: false });
     } else {
-      if (shell.filtersDiv) shell.filtersDiv.style.display = 'flex';
       const controls = Array.isArray(fltSpec)
         ? fltSpec
         : (fltSpec && Array.isArray(fltSpec.controls) ? fltSpec.controls : []);
-      if (shell.filterBtnsSpan) {
-        shell.filterBtnsSpan._awKey = null;
-        shell.filterBtnsSpan.innerHTML = renderDeclarativeFiltersHtml(controls);
-        bindDeclarativeFiltersEvents(shell.filterBtnsSpan, {
+      updateWorkbenchFilterBar(shell, {
+        visible: true,
+        force: true,
+        searchPlaceholder: (fltSpec && fltSpec.searchPlaceholder) || `搜${page.label || page.title || '条目'}/关键词…`,
+        searchValue: String(pageState.search || ''),
+        controls,
+        handlers: {
           onChipClick: (id, btn, ev) => {
             if (!pageState.filterValues) pageState.filterValues = {};
             if (fltSpec && typeof fltSpec.onChipClick === 'function') {
@@ -14586,24 +14712,11 @@ function createCodexPageRegistry(ctx) {
               requestRender(true);
             }
           }
-        });
-      }
-      if (shell.searchInp) {
-        const ph = (fltSpec && fltSpec.searchPlaceholder) || `搜${page.label || page.title || '条目'}/关键词…`;
-        shell.searchInp.setAttribute('placeholder', ph);
-        const composing = typeof shell.isComposing === 'function' ? shell.isComposing() : false;
-        const curSearch = String(pageState.search || '');
-        if (!composing && shell.searchInp.value !== curSearch) {
-          shell.searchInp.value = curSearch;
         }
-      }
+      });
     }
 
     // 3. Body: Directory + Reader
-    shell.bodyDiv.setAttribute('class', 'aw-codex-body');
-    const prevListEl = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('.aw-codex-list') : null;
-    const prevScroll = prevListEl ? (prevListEl.scrollTop || 0) : 0;
-
     const dirSpec = resolveSpec(units.directory) || {};
     const rawItems = Array.isArray(dirSpec.items) ? dirSpec.items : [];
     const allGroupItems = [];
@@ -14625,7 +14738,6 @@ function createCodexPageRegistry(ctx) {
         : Object.assign({}, it, { active: String(it && it.id) === String(pageState.selectedId) })
     );
     const dirConfig = Object.assign({}, dirSpec, {
-      savedScrollTop: prevScroll,
       items: rawItems.map(decorateItem),
       groups: Array.isArray(dirSpec.groups)
         ? dirSpec.groups.map(g => Object.assign({}, g, {
@@ -14653,21 +14765,30 @@ function createCodexPageRegistry(ctx) {
     });
 
     // Re-evaluate reader units after auto-selecting default item
-    const ndimSpec = units.ndimView ? resolveSpec(units.ndimView) : null;
-    const policySpec = units.poolPolicy ? resolveSpec(units.poolPolicy) : null;
-    const articleSpec = units.article ? resolveSpec(units.article) : null;
+    const postDerived = typeof page.resolveContext === 'function'
+      ? (page.resolveContext(liveCtx, pageState) || {})
+      : derived;
+    const resolvePostSpec = spec => (typeof spec === 'function' ? spec(postDerived, pageState, liveCtx) : spec);
+    const ndimSpec = units.ndimView ? resolvePostSpec(units.ndimView) : null;
+    const policySpec = units.poolPolicy ? resolvePostSpec(units.poolPolicy) : null;
+    const articleSpec = units.article ? resolvePostSpec(units.article) : null;
 
     let readerHtml = '';
-    const editBtnHtml = pageState.selectedId
-      ? renderEditEntryBtnHtml(liveCtx, { domain: page.id, entryId: pageState.selectedId })
+    const editEntryTarget = (articleSpec && typeof articleSpec === 'object' && articleSpec.entry) || null;
+    const editEntryId = (articleSpec && typeof articleSpec === 'object' && articleSpec.entryId) || pageState.selectedId;
+    const editBtnHtml = editEntryId
+      ? renderEditEntryBtnHtml(liveCtx, { domain: page.id, entryId: editEntryId })
       : '';
+    const inlinePolicyInHead = Boolean(policySpec && policySpec.inlineInHead);
+    const policyHtmlStr = policySpec ? renderSegmentedPolicyHtml(policySpec) : '';
     if (articleSpec && typeof articleSpec === 'object' && articleSpec.title) {
-      readerHtml += `<div class="aw-card-head" style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap"><div class="aw-card-title">${esc(articleSpec.title)}${articleSpec.badge ? ` <span class="aw-tag-pill">${esc(articleSpec.badge)}</span>` : ''}</div>${editBtnHtml}</div>`;
+      const headRightHtml = `<div style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">${editBtnHtml}${inlinePolicyInHead ? policyHtmlStr : ''}</div>`;
+      readerHtml += `<div class="aw-card-head" style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap"><div class="aw-card-title">${esc(articleSpec.title)}${articleSpec.badge ? ` <span class="aw-tag-pill">${esc(articleSpec.badge)}</span>` : ''}</div>${headRightHtml}</div>`;
     } else if (editBtnHtml) {
       readerHtml += `<div style="display:flex;justify-content:flex-end;margin-bottom:4px">${editBtnHtml}</div>`;
     }
-    if (policySpec) {
-      readerHtml += `<div class="aw-chip-row" style="margin:6px 0">${renderSegmentedPolicyHtml(policySpec)}</div>`;
+    if (policySpec && !inlinePolicyInHead) {
+      readerHtml += `<div class="aw-chip-row" style="margin:6px 0">${policyHtmlStr}</div>`;
     }
     if (ndimSpec) {
       readerHtml += renderNDimViewHtml(Object.assign({ theme }, ndimSpec));
@@ -14690,20 +14811,17 @@ function createCodexPageRegistry(ctx) {
       readerHtml = '<div class="aw-note-muted">点击左侧条目查看详情。</div>';
     }
 
-    shell.bodyDiv.innerHTML = '';
-    const listSlot = doc.createElement('div');
-    listSlot.style.display = 'contents';
-    const readerDiv = doc.createElement('div');
-    readerDiv.setAttribute('class', `aw-codex-reader aw-codex-reader--${esc(theme)}`);
-    readerDiv.innerHTML = readerHtml;
-    shell.bodyDiv.appendChild(listSlot);
-    shell.bodyDiv.appendChild(readerDiv);
-
-    mountOrUpdateDirectoryTree(listSlot, dirConfig);
-    if (pageState.selectedId) {
+    const { readerEl: readerDiv } = mountWorkbenchSplitPanes(shell, liveCtx, {
+      keepListScroll: true,
+      listDataAttr: dirConfig.listDataAttr,
+      readerHtml,
+      dirCfg: dirConfig
+    });
+    if (editEntryId) {
       bindDetailEditEntryAction(readerDiv, liveCtx, {
         domain: page.id,
-        entryId: pageState.selectedId,
+        entry: editEntryTarget,
+        entryId: editEntryId,
         onRender: requestRender
       });
     }
@@ -14717,14 +14835,12 @@ function createCodexPageRegistry(ctx) {
         upAttr: policySpec.upAttr,
         onModeChange: (mode, val, btn, ev) => {
           if (typeof policySpec.onModeChange === 'function') {
-            policySpec.onModeChange(mode, val, pageState, liveCtx, btn, ev);
-            requestRender(true);
+            Promise.resolve(policySpec.onModeChange(mode, val, pageState, liveCtx, btn, ev)).then(() => requestRender(true));
           }
         },
         onMuteToggle: (btn, ev) => {
           if (typeof policySpec.onMuteToggle === 'function') {
-            policySpec.onMuteToggle(pageState, liveCtx, btn, ev);
-            requestRender(true);
+            Promise.resolve(policySpec.onMuteToggle(pageState, liveCtx, btn, ev)).then(() => requestRender(true));
           }
         }
       });
@@ -14762,6 +14878,110 @@ function createCodexPageRegistry(ctx) {
     }
   }
 
+  const autoManifestPages = new Set();
+
+  function createManifestCustomDomainPage(domainDesc) {
+    const domainId = domainDesc.id;
+    const opts = liveCtx.opts || {};
+    let meta = { id: domainId, label: domainDesc.label };
+    try {
+      meta = Object.assign(meta, opts.api?.authoring?.getDomainMeta?.(domainId) || {});
+    } catch (e) { /* ignore */ }
+    const title = meta.label || domainDesc.label || domainId;
+    return {
+      id: domainId,
+      label: `${meta.tabIcon || '📘'} ${title}`,
+      title,
+      order: 70,
+      initialState: () => ({ search: '', selectedId: '' }),
+      resolveContext(_ctx, st) {
+        const all = Array.isArray(opts.api?.domains?.getCatalog?.(domainId)?.all)
+          ? opts.api.domains.getCatalog(domainId).all
+          : [];
+        const q = String(st?.search || '').trim().toLowerCase();
+        const list = q
+          ? all.filter(it => `${it.name || ''} ${Object.values(it.fields || {}).join(' ')}`.toLowerCase().includes(q))
+          : all;
+        const picked = new Set(
+          Array.isArray(opts.api?.domains?.getEvaluatedState?.(domainId)?.pickedIds)
+            ? opts.api.domains.getEvaluatedState(domainId).pickedIds
+            : []
+        );
+        const sel = list.find(it => it.id === st.selectedId || it.name === st.selectedId) || list[0] || null;
+        if (sel && st) st.selectedId = sel.id;
+        const pol = sel && opts.api?.pool?.getItemPolicy
+          ? opts.api.pool.getItemPolicy(domainId, sel.id)
+          : { mode: 'normal', muted: false };
+        return { all, list, picked, sel, pol };
+      },
+      units: {
+        header: d => ({
+          title,
+          badges: [`本轮选中 ${d.picked.size}`]
+        }),
+        filters: d => ({
+          searchPlaceholder: `搜索 ${title}...`,
+          controls: [{ type: 'raw', html: `<span class="aw-note-muted">${d.list.length}/${d.all.length} 条</span>` }]
+        }),
+        directory: d => ({
+          listDataAttr: 'data-aw-cd-list',
+          pickAttrName: 'data-aw-cd-pick',
+          emptyText: '暂无词条',
+          items: d.list.map(it => ({
+            id: it.id,
+            pickAttrName: 'data-aw-cd-pick',
+            pickAttrValue: it.id,
+            active: it === d.sel,
+            title: it.name,
+            badgeHtml: d.picked.has(it.id) ? '<span class="aw-tag-pill">已选中</span>' : ''
+          }))
+        }),
+        poolPolicy: d => (d.sel && opts.api?.pool?.setItemMode ? {
+          inlineInHead: true,
+          mode: d.pol.mode,
+          muted: d.pol.muted,
+          modeAttr: 'data-aw-cd-mode',
+          muteAttr: 'data-aw-cd-mute',
+          onModeChange: m => opts.api.pool.setItemMode(domainId, d.sel.id, m),
+          onMuteToggle: () => opts.api.pool.toggleItemMuted(domainId, d.sel.id)
+        } : null),
+        article: d => (d.sel ? {
+          title: d.sel.name,
+          badge: d.picked.has(d.sel.id) ? '本轮已选中' : '待命中',
+          entry: d.sel,
+          entryId: d.sel.id || d.sel.name,
+          html: Object.entries(d.sel.fields || {})
+            .map(([k, v]) => `<div class="aw-lore-meta"><div class="aw-lore-lbl">${esc(k)}</div><div>${esc(v || '—')}</div></div>`)
+            .join('') || '<div class="aw-note-muted">暂无字段内容</div>'
+        } : '<div class="aw-note-muted">暂无条目</div>')
+      }
+    };
+  }
+
+  function syncManifestPages() {
+    const opts = liveCtx.opts || {};
+    const doms = opts.api?.domains?.list?.() || [];
+    const activeIds = new Set(doms.filter(d => d && typeof d.id === 'string' && d.id.startsWith('custom_')).map(d => d.id));
+    let changed = false;
+    for (const d of doms) {
+      if (!activeIds.has(d.id) || pages.has(d.id)) continue;
+      registerPage(createManifestCustomDomainPage(d));
+      autoManifestPages.add(d.id);
+      changed = true;
+    }
+    for (const oldId of Array.from(autoManifestPages)) {
+      if (!activeIds.has(oldId)) {
+        unregisterPage(oldId);
+        autoManifestPages.delete(oldId);
+        changed = true;
+      }
+    }
+    if (changed && liveCtx.UI?.codexModal?._awShell?.syncTabs) {
+      liveCtx.UI.codexModal._awShell.syncTabs(liveCtx);
+    }
+    return changed;
+  }
+
   // Hydrate any globally registered custom pages
   for (const customPage of AW_GLOBAL_CUSTOM_CODEX_PAGES.values()) {
     registerPage(customPage);
@@ -14784,6 +15004,7 @@ function createCodexPageRegistry(ctx) {
     getExtraTokenItems,
     renderActivePage,
     syncActiveShell,
+    syncManifestPages,
     destroy() {
       if (awActiveCodexRegistryInstance === registry) {
         awActiveCodexRegistryInstance = null;
@@ -18020,45 +18241,65 @@ function createWeatherCodexPage(ctx) {
 
     // 2. Filter Chips + Tier & Pref Sub-drawers (via FilterToolbarUnit)
     const filterKey = `${UI.codexFilterStatus}|${UI.codexFilterTier}|${UI.codexTierMenuOpen}|${UI.codexPrefMenuOpen}|${blacklistArr.length}|${mutedArr.length}|${chasedArr.length}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}`;
-    if (shell.filterBtnsSpan._awKey !== filterKey) {
-      shell.filterBtnsSpan._awKey = filterKey;
-      const activeTierShort = UI.codexFilterTier !== 'all' ? (TIER_SHORT[UI.codexFilterTier] || '') : '';
-      const tierBtnLbl = activeTierShort ? `层级:${activeTierShort} ▾` : '层级 ▾';
-      const um = poolPolicy.unlockedMode;
-      const hasPrefActive = um !== 'normal' || Boolean(poolPolicy.hideSeenOnMap);
+    const activeTierShort = UI.codexFilterTier !== 'all' ? (TIER_SHORT[UI.codexFilterTier] || '') : '';
+    const tierBtnLbl = activeTierShort ? `层级:${activeTierShort} ▾` : '层级 ▾';
+    const um = poolPolicy.unlockedMode;
+    const hasPrefActive = um !== 'normal' || Boolean(poolPolicy.hideSeenOnMap);
 
-      const prefDrawerControls = [];
-      if (canSetGlobalPolicy) {
-        const nextUm = um === 'normal' ? 'downweight' : (um === 'downweight' ? 'mute' : 'normal');
-        const umLabel = um === 'mute' ? '已录池:暂退' : (um === 'downweight' ? '已录池:降权4%' : '已录池:常态');
-        prefDrawerControls.push({
-          id: 'unlmode',
-          label: umLabel,
-          attrName: 'data-aw-cx-unlmode',
-          attrValue: nextUm,
-          active: um !== 'normal',
-          title: '点击切换已收录天象的随机池策略（常态 → 降权4% → 暂退）'
-        });
-        prefDrawerControls.push({
-          id: 'hideseen',
-          label: poolPolicy.hideSeenOnMap ? '预报隐已录:开' : '预报隐已录:关',
-          attrName: 'data-aw-cx-hideseen',
-          attrValue: '1',
-          active: Boolean(poolPolicy.hideSeenOnMap),
-          title: '开启后地图大区气泡不再显示已收录的非灾厄天象'
-        });
-      }
-      if ((blacklistArr.length > 0 || mutedArr.length > 0) && (Boolean(api?.pool?.clearDomainPolicies) || typeof opts.clearBlacklist === 'function' || typeof opts.clearMutedPool === 'function')) {
-        prefDrawerControls.push({
-          id: 'unblockall',
-          label: '恢复权重',
-          attrName: 'data-aw-cx-unblockall',
-          attrValue: '1',
-          title: '恢复所有降权/暂退天象的正常随机权重'
-        });
-      }
+    const prefDrawerControls = [];
+    if (canSetGlobalPolicy) {
+      const nextUm = um === 'normal' ? 'downweight' : (um === 'downweight' ? 'mute' : 'normal');
+      const umLabel = um === 'mute' ? '已录池:暂退' : (um === 'downweight' ? '已录池:降权4%' : '已录池:常态');
+      prefDrawerControls.push({
+        id: 'unlmode',
+        label: umLabel,
+        attrName: 'data-aw-cx-unlmode',
+        attrValue: nextUm,
+        active: um !== 'normal',
+        title: '点击切换已收录天象的随机池策略（常态 → 降权4% → 暂退）',
+        onClick: (_ev, btn) => {
+          const nextMode = btn.getAttribute('data-aw-cx-unlmode') || 'normal';
+          writeGlobalPolicy({ unlockedMode: nextMode }).then(() => { triggerRender(true); });
+        }
+      });
+      prefDrawerControls.push({
+        id: 'hideseen',
+        label: poolPolicy.hideSeenOnMap ? '预报隐已录:开' : '预报隐已录:关',
+        attrName: 'data-aw-cx-hideseen',
+        attrValue: '1',
+        active: Boolean(poolPolicy.hideSeenOnMap),
+        title: '开启后地图大区气泡不再显示已收录的非灾厄天象',
+        onClick: () => {
+          writeGlobalPolicy({ hideSeenOnMap: !poolPolicy.hideSeenOnMap }).then(() => { triggerRender(true); });
+        }
+      });
+    }
+    if ((blacklistArr.length > 0 || mutedArr.length > 0) && (Boolean(api?.pool?.clearDomainPolicies) || typeof opts.clearBlacklist === 'function' || typeof opts.clearMutedPool === 'function')) {
+      prefDrawerControls.push({
+        id: 'unblockall',
+        label: '恢复权重',
+        attrName: 'data-aw-cx-unblockall',
+        attrValue: '1',
+        title: '恢复所有降权/暂退天象的正常随机权重',
+        onClick: () => {
+          if (api?.pool?.clearDomainPolicies) {
+            Promise.resolve(api.pool.clearDomainPolicies('weather', { down: true, muted: true })).then(() => { triggerRender(true); });
+          } else {
+            Promise.all([
+              typeof opts.clearBlacklist === 'function' ? Promise.resolve(opts.clearBlacklist()) : Promise.resolve(),
+              typeof opts.clearMutedPool === 'function' ? Promise.resolve(opts.clearMutedPool()) : Promise.resolve()
+            ]).then(() => { triggerRender(true); });
+          }
+        }
+      });
+    }
 
-      const filterControls = [
+    updateWorkbenchFilterBar(shell, {
+      visible: true,
+      filterKey,
+      searchPlaceholder: '搜天象/关键词…',
+      searchValue: UI.codexSearch || '',
+      controls: [
         ...[
           ['all', '全部', 0],
           ['here', '本区', 0],
@@ -18100,7 +18341,12 @@ function createWeatherCodexPage(ctx) {
             label,
             attrName: 'data-aw-cx-tr',
             attrValue: id,
-            active: UI.codexFilterTier === id
+            active: UI.codexFilterTier === id,
+            onClick: (_ev, btn) => {
+              UI.codexFilterTier = btn.getAttribute('data-aw-cx-tr') || 'all';
+              UI.codexTierMenuOpen = false;
+              triggerRender(true);
+            }
           }))
         },
         {
@@ -18109,10 +18355,8 @@ function createWeatherCodexPage(ctx) {
           open: Boolean(UI.codexPrefMenuOpen),
           controls: prefDrawerControls
         }
-      ];
-
-      shell.filterBtnsSpan.innerHTML = renderDeclarativeFiltersHtml(filterControls);
-      bindDeclarativeFiltersEvents(shell.filterBtnsSpan, {
+      ],
+      handlers: {
         chipAttr: 'data-aw-cx-st',
         menuAttr: 'data-aw-cx-menu',
         onChipClick: st => {
@@ -18129,54 +18373,10 @@ function createWeatherCodexPage(ctx) {
           }
           triggerRender(true);
         }
-      });
-
-      const unblockAllBtn = shell.filterBtnsSpan.querySelector('[data-aw-cx-unblockall]');
-      if (unblockAllBtn) {
-        unblockAllBtn.onclick = ev => {
-          ev.stopPropagation();
-          if (api?.pool?.clearDomainPolicies) {
-            Promise.resolve(api.pool.clearDomainPolicies('weather', { down: true, muted: true })).then(() => { triggerRender(true); });
-          } else {
-            Promise.all([
-              typeof opts.clearBlacklist === 'function' ? Promise.resolve(opts.clearBlacklist()) : Promise.resolve(),
-              typeof opts.clearMutedPool === 'function' ? Promise.resolve(opts.clearMutedPool()) : Promise.resolve()
-            ]).then(() => { triggerRender(true); });
-          }
-        };
       }
-      const cxUnlBtn = shell.filterBtnsSpan.querySelector('[data-aw-cx-unlmode]');
-      if (cxUnlBtn && canSetGlobalPolicy) {
-        cxUnlBtn.onclick = ev => {
-          ev.stopPropagation();
-          const nextMode = cxUnlBtn.getAttribute('data-aw-cx-unlmode') || 'normal';
-          writeGlobalPolicy({ unlockedMode: nextMode }).then(() => { triggerRender(true); });
-        };
-      }
-      const cxHideBtn = shell.filterBtnsSpan.querySelector('[data-aw-cx-hideseen]');
-      if (cxHideBtn && canSetGlobalPolicy) {
-        cxHideBtn.onclick = ev => {
-          ev.stopPropagation();
-          writeGlobalPolicy({ hideSeenOnMap: !poolPolicy.hideSeenOnMap }).then(() => { triggerRender(true); });
-        };
-      }
-      shell.filterBtnsSpan.querySelectorAll('[data-aw-cx-tr]').forEach(b => {
-        b.onclick = ev => {
-          ev.stopPropagation();
-          UI.codexFilterTier = b.getAttribute('data-aw-cx-tr') || 'all';
-          UI.codexTierMenuOpen = false;
-          triggerRender(true);
-        };
-      });
-    }
+    });
 
     // 3. Body: DirectoryTreeUnit + Reader (NDimViewUnit + SegmentedPolicyUnit + LoreArticleUnit)
-    const canReuseSplitPanes = typeof shell.bodyDiv.cloneNode === 'function';
-    const existingListEl = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('.aw-codex-list') : null;
-    const existingReaderEl = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('.aw-codex-reader') : null;
-    const prevListScroll = existingListEl
-      ? (Number(existingListEl.scrollTop) || Number(existingListEl._awLastListScrollTop) || 0)
-      : 0;
     const curFilterSig = `${UI.codexBrowseAll}|${UI.codexFilterStatus}|${UI.codexFilterTier}|${UI.codexSearch}`;
     const shouldKeepListScroll = UI._lastCxFilterSig === curFilterSig;
     UI._lastCxFilterSig = curFilterSig;
@@ -18350,45 +18550,19 @@ function createWeatherCodexPage(ctx) {
       }
     }
 
-    const dirCfg = {
-      items: dirItems,
-      pickAttrName: 'data-aw-cx-pick',
-      savedScrollTop: shouldKeepListScroll ? prevListScroll : 0,
-      emptyText: '当前筛选条件下暂无天象条目（未启用/灰灯条目会自动隐去）。',
-      onSelect: name => {
-        UI.codexSelectedName = name || '';
-        triggerRender(true);
+    const { readerEl: readerDiv } = mountWorkbenchSplitPanes(shell, c, {
+      keepListScroll: shouldKeepListScroll,
+      readerHtml,
+      dirCfg: {
+        items: dirItems,
+        pickAttrName: 'data-aw-cx-pick',
+        emptyText: '当前筛选条件下暂无天象条目（未启用/灰灯条目会自动隐去）。',
+        onSelect: name => {
+          UI.codexSelectedName = name || '';
+          triggerRender(true);
+        }
       }
-    };
-    const readerClass = `aw-codex-reader aw-codex-reader--${UI.codexTheme || 'journal'}`;
-    let readerDiv;
-    if (
-      canReuseSplitPanes &&
-      existingListEl &&
-      existingReaderEl &&
-      existingListEl.parentElement === shell.bodyDiv &&
-      existingReaderEl.parentElement === shell.bodyDiv
-    ) {
-      mountOrUpdateDirectoryTree(existingListEl, dirCfg);
-      existingReaderEl.className = readerClass;
-      existingReaderEl.innerHTML = readerHtml;
-      readerDiv = existingReaderEl;
-    } else if (canReuseSplitPanes && UI.doc && typeof UI.doc.createElement === 'function') {
-      shell.bodyDiv.innerHTML = '';
-      const listNode = UI.doc.createElement('div');
-      listNode.className = 'aw-codex-list';
-      const readerNode = UI.doc.createElement('div');
-      readerNode.className = readerClass;
-      readerNode.innerHTML = readerHtml;
-      shell.bodyDiv.appendChild(listNode);
-      shell.bodyDiv.appendChild(readerNode);
-      mountOrUpdateDirectoryTree(listNode, dirCfg);
-      readerDiv = readerNode;
-    } else {
-      shell.bodyDiv.innerHTML = `${renderDirectoryTreeHtml(dirCfg)}<div class="${esc(readerClass)}">${readerHtml}</div>`;
-      bindDirectoryTreeEvents(shell.bodyDiv.querySelector('.aw-codex-list') || shell.bodyDiv, dirCfg);
-      readerDiv = shell.bodyDiv;
-    }
+    });
 
     if (selected) {
       bindDetailEditEntryAction(readerDiv, c, {
@@ -18834,42 +19008,45 @@ function createCreatureCodexPage(ctx) {
       return;
     }
 
-    if (domainChanged || shell.creatureSetupKey !== setupKey) {
-      shell.creatureSetupKey = setupKey;
-
-      const batchDisabled = !canBatchFeed || !filtered.length;
-      const batchTitle = !filtered.length
-        ? '当前筛选条件下暂无可喂给正文的生物条目'
-        : fragmentMode === 'story'
-          ? '将当前筛选出的生物条目全部点亮并授权喂给故事正文（弹窗预报 Token 后确认）'
-          : '点击后将切至「告诉正文」并把当前筛选出的生物全部点亮（弹窗预报 Token 后确认）';
-      const filterControls = [
-        { id: 'monster', label: '魔物', active: true, ariaPressed: true, attrName: 'data-aw-creature-subtab', attrValue: 'monster' },
-        { id: 'normal', label: '普通生态', disabled: true, title: '普通生态子区尚无条目', attrName: 'data-aw-creature-subtab', attrValue: 'normal' },
-        { type: 'select', key: 'category', label: '大类', attrName: 'data-aw-creature-filter', value: view.category, options: [['all', '全部'], ...categories.map(category => [category, category])] },
-        { type: 'select', key: 'level', label: '生命层级', attrName: 'data-aw-creature-filter', value: view.level, options: [['all', '全部'], ...[1, 2, 3, 4, 5, 6].map(level => [String(level), `${level} 级`])] },
-        { type: 'select', key: 'status', label: '收录状态', attrName: 'data-aw-creature-filter', value: view.status, options: [['all', '全部'], ['unlocked', '已收录'], ['locked', '未收录']] }
-      ];
-      if (canBatchFeed) {
-        filterControls.push({
-          id: 'batch-feed',
-          label: '按当前筛选喂给正文',
-          attrName: 'data-aw-creature-batch-feed',
-          attrValue: '1',
-          disabled: batchDisabled,
-          title: batchTitle
-        });
-      }
-      filterBtnsSpan.innerHTML = renderDeclarativeFiltersHtml(filterControls);
-      bindDeclarativeFiltersEvents(filterBtnsSpan, {
+    const batchDisabled = !canBatchFeed || !filtered.length;
+    const batchTitle = !filtered.length
+      ? '当前筛选条件下暂无可喂给正文的生物条目'
+      : fragmentMode === 'story'
+        ? '将当前筛选出的生物条目全部点亮并授权喂给故事正文（弹窗预报 Token 后确认）'
+        : '点击后将切至「告诉正文」并把当前筛选出的生物全部点亮（弹窗预报 Token 后确认）';
+    const filterControls = [
+      { id: 'monster', label: '魔物', active: true, ariaPressed: true, attrName: 'data-aw-creature-subtab', attrValue: 'monster' },
+      { id: 'normal', label: '普通生态', disabled: true, title: '普通生态子区尚无条目', attrName: 'data-aw-creature-subtab', attrValue: 'normal' },
+      { type: 'select', key: 'category', label: '大类', attrName: 'data-aw-creature-filter', value: view.category, options: [['all', '全部'], ...categories.map(category => [category, category])] },
+      { type: 'select', key: 'level', label: '生命层级', attrName: 'data-aw-creature-filter', value: view.level, options: [['all', '全部'], ...[1, 2, 3, 4, 5, 6].map(level => [String(level), `${level} 级`])] },
+      { type: 'select', key: 'status', label: '收录状态', attrName: 'data-aw-creature-filter', value: view.status, options: [['all', '全部'], ['unlocked', '已收录'], ['locked', '未收录']] }
+    ];
+    if (canBatchFeed) {
+      filterControls.push({
+        id: 'batch-feed',
+        label: '按当前筛选喂给正文',
+        attrName: 'data-aw-creature-batch-feed',
+        attrValue: '1',
+        disabled: batchDisabled,
+        title: batchTitle
+      });
+    }
+    updateWorkbenchFilterBar(shell, {
+      visible: true,
+      filterKey: setupKey,
+      force: domainChanged,
+      searchPlaceholder: '搜生物/关键词…',
+      searchValue: view.search,
+      controls: filterControls,
+      handlers: {
         selectAttr: 'data-aw-creature-filter',
         isLocked: () => Boolean(UI.creatureCodex.confirmDialog),
         onSelectChange: (key, val) => {
           view[key] = val;
           triggerRender(true);
         }
-      });
-    }
+      }
+    });
 
     const batchFeedBtn = filterBtnsSpan.querySelector('[data-aw-creature-batch-feed]');
     if (batchFeedBtn) {
@@ -18908,11 +19085,6 @@ function createCreatureCodexPage(ctx) {
         });
       };
     }
-
-    filtersDiv.style.display = 'flex';
-    searchInp.setAttribute('placeholder', '搜生物/关键词…');
-    if ((!shell.isComposing || !shell.isComposing()) && searchInp.value !== view.search) searchInp.value = view.search;
-    bodyDiv.setAttribute('class', 'aw-codex-body');
 
     const selected = filtered.find(entry => entry.codexId === view.selected || entry.name === view.selected) || filtered[0];
     view.selected = selected?.codexId || '';
@@ -19014,65 +19186,31 @@ function createCreatureCodexPage(ctx) {
     const poolBanner = `<div class="aw-creature-pool-summary aw-creature-pool-summary--${theme}" data-aw-creature-pool-summary="1">${esc(explanation)}</div>`;
     const bodySig = `${poolBanner}|${dirItems.map(i => `${i.id}:${i.active}:${i.title}:${i.badgeHtml}`).join(',')}|${detailHtml}`;
     const filterKey = JSON.stringify([view.category, view.level, view.status, view.search, view.browseAll, chatRevision]);
-    const canReuseSplitPanes = typeof bodyDiv.cloneNode === 'function';
     const existingListEl = bodyDiv.querySelector ? bodyDiv.querySelector('.aw-codex-list') : null;
     const existingReaderEl = bodyDiv.querySelector ? bodyDiv.querySelector('.aw-codex-reader') : null;
     if (!domainChanged && existingListEl && existingReaderEl && shell.creatureBodyHtml === bodySig && shell.creatureFilterKey === filterKey) return;
     const keepList = !domainChanged && shell.creatureFilterKey === filterKey;
     const keepReader = !domainChanged && shell.creatureSelected === view.selected;
-    const listScroll = keepList && existingListEl
-      ? (Number(existingListEl.scrollTop) || Number(existingListEl._awLastListScrollTop) || 0)
-      : 0;
-    const readerScroll = keepReader && existingReaderEl ? (existingReaderEl.scrollTop || 0) : 0;
     shell.creatureBodyHtml = bodySig;
     shell.creatureFilterKey = filterKey;
     shell.creatureSelected = view.selected;
 
-    const dirCfg = {
-      items: dirItems,
-      headerSlotHtml: poolBanner,
-      pickAttrName: 'data-aw-creature-pick',
-      savedScrollTop: listScroll,
-      emptyText: '当前筛选条件下暂无魔物条目。',
-      isLocked: () => Boolean(UI.creatureCodex.confirmDialog),
-      onSelect: key => {
-        view.selected = filtered.find(entry => pickKeys.get(entry) === key)?.codexId || '';
-        triggerRender(true);
+    const { readerEl: readerDiv } = mountWorkbenchSplitPanes(shell, c, {
+      keepListScroll: keepList,
+      keepReaderScroll: keepReader,
+      readerHtml: detailHtml,
+      dirCfg: {
+        items: dirItems,
+        headerSlotHtml: poolBanner,
+        pickAttrName: 'data-aw-creature-pick',
+        emptyText: '当前筛选条件下暂无魔物条目。',
+        isLocked: () => Boolean(UI.creatureCodex.confirmDialog),
+        onSelect: key => {
+          view.selected = filtered.find(entry => pickKeys.get(entry) === key)?.codexId || '';
+          triggerRender(true);
+        }
       }
-    };
-    const readerClass = `aw-codex-reader aw-codex-reader--${UI.codexTheme || 'journal'}`;
-    let readerDiv;
-    if (
-      canReuseSplitPanes &&
-      existingListEl &&
-      existingReaderEl &&
-      existingListEl.parentElement === bodyDiv &&
-      existingReaderEl.parentElement === bodyDiv
-    ) {
-      mountOrUpdateDirectoryTree(existingListEl, dirCfg);
-      existingReaderEl.className = readerClass;
-      existingReaderEl.innerHTML = detailHtml;
-      if (readerScroll) existingReaderEl.scrollTop = readerScroll;
-      readerDiv = existingReaderEl;
-    } else if (canReuseSplitPanes && UI.doc && typeof UI.doc.createElement === 'function') {
-      bodyDiv.innerHTML = '';
-      const listNode = UI.doc.createElement('div');
-      listNode.className = 'aw-codex-list';
-      const readerNode = UI.doc.createElement('div');
-      readerNode.className = readerClass;
-      readerNode.innerHTML = detailHtml;
-      bodyDiv.appendChild(listNode);
-      bodyDiv.appendChild(readerNode);
-      mountOrUpdateDirectoryTree(listNode, dirCfg);
-      if (readerScroll) readerNode.scrollTop = readerScroll;
-      readerDiv = readerNode;
-    } else {
-      bodyDiv.innerHTML = `${renderDirectoryTreeHtml(dirCfg)}<div class="aw-codex-reader aw-codex-reader--${theme}">${detailHtml}</div>`;
-      bindDirectoryTreeEvents(bodyDiv.querySelector('.aw-codex-list') || bodyDiv, dirCfg);
-      const readerEl = bodyDiv.querySelector('.aw-codex-reader');
-      if (readerScroll && readerEl) readerEl.scrollTop = readerScroll;
-      readerDiv = bodyDiv;
-    }
+    });
 
     if (selected) {
       bindDetailEditEntryAction(readerDiv, c, {
@@ -19305,24 +19443,12 @@ function createPhenologyCodexPage(ctx) {
       return;
     }
 
-    if (shell.filtersDiv) {
-      shell.filtersDiv.style.display = 'flex';
-      const searchEl = shell.searchInp || shell.searchInput;
-      if (searchEl) {
-        if (typeof searchEl.setAttribute === 'function') {
-          searchEl.setAttribute('placeholder', '搜索现象、地域、五槽或标签...');
-        }
-        searchEl.placeholder = '搜索现象、地域、五槽或标签...';
-        const curSearch = (pageState && pageState.search) || '';
-        const composing = typeof shell.isComposing === 'function' ? shell.isComposing() : false;
-        if (!composing && searchEl.value !== curSearch) {
-          searchEl.value = curSearch;
-        }
-      }
-      if (shell.filterBtnsSpan) {
-        shell.filterBtnsSpan.innerHTML = `<span class="aw-note-muted">全部现象条目：${entries.length}/${allEntries.length}</span>`;
-      }
-    }
+    updateWorkbenchFilterBar(shell, {
+      visible: true,
+      searchPlaceholder: '搜索现象、地域、五槽或标签...',
+      searchValue: (pageState && pageState.search) || '',
+      controls: [{ type: 'raw', html: `<span class="aw-note-muted">全部现象条目：${entries.length}/${allEntries.length}</span>` }]
+    });
 
     const dirItems = entries.map(entry => {
       const reqs = Array.isArray(entry.requirements) && entry.requirements.length ? entry.requirements : [];
@@ -19460,54 +19586,26 @@ function createPhenologyCodexPage(ctx) {
       });
     };
 
-    const canReuseSplitPanes = typeof shell.bodyDiv.cloneNode === 'function';
-    const existingListEl = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('.aw-phenology-list') : null;
-    const existingReaderEl = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('.aw-phenology-reader') : null;
-    const prevListScroll = existingListEl
-      ? (Number(existingListEl.scrollTop) || Number(existingListEl._awLastListScrollTop) || 0)
-      : 0;
-    const dirCfg = {
-      items: dirItems,
-      listClass: 'aw-phenology-list',
-      listAttrs: 'data-aw-phenology-list="1"',
-      pickAttrName: 'data-aw-phenology-pick',
-      savedScrollTop: prevListScroll,
-      emptyText: '暂无现象监测条目。',
-      onSelect: id => {
-        UI.phenologySelectedId = id || '';
-        triggerRender(true);
+    const { readerEl } = mountWorkbenchSplitPanes(shell, c, {
+      listSelector: '.aw-phenology-list',
+      readerSelector: '.aw-phenology-reader',
+      readerClass: 'aw-phenology-reader',
+      listDataAttr: 'data-aw-phenology-list',
+      keepListScroll: true,
+      readerHtml: `${gaugesPanelHtml}${detailHtml}`,
+      dirCfg: {
+        items: dirItems,
+        listClass: 'aw-phenology-list',
+        listAttrs: 'data-aw-phenology-list="1"',
+        pickAttrName: 'data-aw-phenology-pick',
+        emptyText: '暂无现象监测条目。',
+        onSelect: id => {
+          UI.phenologySelectedId = id || '';
+          triggerRender(true);
+        }
       }
-    };
-    shell.bodyDiv.setAttribute('class', 'aw-codex-body');
-    const readerClass = `aw-codex-reader aw-phenology-reader aw-codex-reader--${UI.codexTheme || 'journal'}`;
-    if (
-      canReuseSplitPanes &&
-      existingListEl &&
-      existingReaderEl &&
-      existingListEl.parentElement === shell.bodyDiv &&
-      existingReaderEl.parentElement === shell.bodyDiv
-    ) {
-      mountOrUpdateDirectoryTree(existingListEl, dirCfg);
-      existingReaderEl.className = readerClass;
-      existingReaderEl.innerHTML = `${gaugesPanelHtml}${detailHtml}`;
-      bindDetailPolicy(existingReaderEl);
-    } else if (canReuseSplitPanes && UI.doc && typeof UI.doc.createElement === 'function') {
-      shell.bodyDiv.innerHTML = '';
-      const listNode = UI.doc.createElement('div');
-      listNode.className = 'aw-codex-list aw-phenology-list';
-      listNode.setAttribute('data-aw-phenology-list', '1');
-      const readerNode = UI.doc.createElement('div');
-      readerNode.className = readerClass;
-      readerNode.innerHTML = `${gaugesPanelHtml}${detailHtml}`;
-      shell.bodyDiv.appendChild(listNode);
-      shell.bodyDiv.appendChild(readerNode);
-      mountOrUpdateDirectoryTree(listNode, dirCfg);
-      bindDetailPolicy(readerNode);
-    } else {
-      shell.bodyDiv.innerHTML = `${renderDirectoryTreeHtml(dirCfg)}<div class="aw-codex-reader aw-phenology-reader aw-codex-reader--${theme}">${gaugesPanelHtml}${detailHtml}</div>`;
-      bindDirectoryTreeEvents(shell.bodyDiv.querySelector('.aw-phenology-list') || shell.bodyDiv, dirCfg);
-      bindDetailPolicy(shell.bodyDiv.querySelector('.aw-phenology-reader') || shell.bodyDiv);
-    }
+    });
+    bindDetailPolicy(readerEl);
   }
 
   return {
@@ -29510,7 +29608,7 @@ function createMapUiController(host, options) {
     onDomainSwitch: domain => { UI.codexDomain = normalizeTab(domain); pageRegistry.clearSubviews(); renderCodexModal(true); },
     onSearchInput: val => pageRegistry.handleSearchInput(val)
   };
-  const hudRegistry = createHudAppletRegistry(), pageRegistry = createCodexPageRegistry(ctx), autoManifestPages = new Set();
+  const hudRegistry = createHudAppletRegistry(), pageRegistry = createCodexPageRegistry(ctx);
   Object.assign(ctx, { hudAppletRegistry: hudRegistry, pageRegistry, devStudio: createDevStudioController(ctx) });
   const weatherPage = createWeatherCodexPage(ctx), creaturePage = createCreatureCodexPage(ctx), phenologyPage = createPhenologyCodexPage(ctx);
   [weatherPage, creaturePage, phenologyPage].forEach(p => pageRegistry.registerPage(p));
@@ -29524,54 +29622,7 @@ function createMapUiController(host, options) {
   });
   const hudPanels = createMapHudPanels(ctx);
   Object.assign(ctx, { renderToolbar: hudPanels.renderToolbar, renderChangelogModal: hudPanels.renderChangelogModal });
-
-  function syncManifestCodexPages() {
-    const doms = opts.api?.domains?.list?.() || [];
-    const activeIds = new Set(doms.filter(d => d && typeof d.id === 'string' && d.id.startsWith('custom_')).map(d => d.id));
-    let changed = false;
-    for (const d of doms) {
-      if (!activeIds.has(d.id) || pageRegistry.getPage(d.id)) continue;
-      let meta = { id: d.id, label: d.label };
-      try { meta = Object.assign(meta, opts.api?.authoring?.getDomainMeta?.(d.id) || {}); } catch (e) { /* ignore */ }
-      const title = meta.label || d.label || d.id;
-      pageRegistry.registerPage({
-        id: d.id, label: `${meta.tabIcon || '📘'} ${title}`, title, order: 70, initialState: () => ({ search: '', selectedId: '' }),
-        render(_, shell, st, extraOpts) {
-          const all = Array.isArray(opts.api?.domains?.getCatalog?.(d.id)?.all) ? opts.api.domains.getCatalog(d.id).all : [];
-          const q = String(st?.search || '').trim().toLowerCase();
-          const list = q ? all.filter(it => `${it.name || ''} ${Object.values(it.fields || {}).join(' ')}`.toLowerCase().includes(q)) : all;
-          const picked = new Set(Array.isArray(opts.api?.domains?.getEvaluatedState?.(d.id)?.pickedIds) ? opts.api.domains.getEvaluatedState(d.id).pickedIds : []);
-          const sel = list.find(it => it.id === st.selectedId || it.name === st.selectedId) || list[0] || null;
-          if (sel && st) st.selectedId = sel.id;
-          updateWorkbenchShellHeader(shell, { ctx, domainId: d.id, force: true, sharedActions: true, titleHtml: `<div class="aw-card-title">${esc(title)} <span class="aw-tag-pill">本轮选中 ${picked.size}</span></div>` });
-          if (renderStudioSubviewIfActive(shell, ctx, extraOpts)) return;
-          const sInp = shell.searchInp || shell.searchInput;
-          if (shell.filtersDiv) { shell.filtersDiv.style.display = 'flex'; if (sInp) { sInp.placeholder = `搜索 ${title}...`; if (sInp.value !== (st?.search || '')) sInp.value = st?.search || ''; } if (shell.filterBtnsSpan) shell.filterBtnsSpan.innerHTML = `<span class="aw-note-muted">${list.length}/${all.length} 条</span>`; }
-          const pol = sel && opts.api?.pool?.getItemPolicy ? opts.api.pool.getItemPolicy(d.id, sel.id) : { mode: 'normal', muted: false };
-          const fieldsHtml = sel ? Object.entries(sel.fields || {}).map(([k, v]) => `<div class="aw-lore-meta"><div class="aw-lore-lbl">${esc(k)}</div><div>${esc(v || '—')}</div></div>`).join('') : '<div class="aw-note-muted">暂无条目</div>';
-          const editBtn = sel ? renderEditEntryBtnHtml(ctx, { domain: d.id, entryId: sel.id || sel.name }) : '';
-          const polHtml = sel && opts.api?.pool?.setItemMode ? renderSegmentedPolicyHtml({ mode: pol.mode, muted: pol.muted, modeAttr: 'data-aw-cd-mode', muteAttr: 'data-aw-cd-mute' }) : '';
-          shell.bodyDiv.setAttribute('class', 'aw-codex-body');
-          shell.bodyDiv.innerHTML = `<div class="aw-codex-list" data-aw-cd-list="1"></div><div class="aw-codex-reader aw-codex-reader--${esc(UI.codexTheme || 'journal')}">${sel ? `<div class="aw-card-head" style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap"><div class="aw-card-title">${esc(sel.name)} <span class="aw-tag-pill">${picked.has(sel.id) ? '本轮已选中' : '待命中'}</span></div><div style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">${editBtn}${polHtml}</div></div>` : ''}${fieldsHtml}</div>`;
-          const listEl = shell.bodyDiv.querySelector('[data-aw-cd-list]');
-          if (listEl) mountOrUpdateDirectoryTree(listEl, { items: list.map(it => ({ id: it.id, pickAttrName: 'data-aw-cd-pick', pickAttrValue: it.id, active: it === sel, title: it.name, badgeHtml: picked.has(it.id) ? '<span class="aw-tag-pill">已选中</span>' : '' })), pickAttrName: 'data-aw-cd-pick', emptyText: '暂无词条', onSelect: id => { st.selectedId = id; renderCodexModal(true); } });
-          if (sel) bindDetailEditEntryAction(shell.bodyDiv, ctx, { domain: d.id, entry: sel, entryId: sel.id || sel.name });
-          if (sel && opts.api?.pool?.setItemMode) bindSegmentedPolicyEvents(shell.bodyDiv, { modeAttr: 'data-aw-cd-mode', muteAttr: 'data-aw-cd-mute', onModeChange: m => Promise.resolve(opts.api.pool.setItemMode(d.id, sel.id, m)).then(() => renderCodexModal(true)), onMuteToggle: () => Promise.resolve(opts.api.pool.toggleItemMuted(d.id, sel.id)).then(() => renderCodexModal(true)) });
-        }
-      });
-      autoManifestPages.add(d.id);
-      changed = true;
-    }
-    for (const oldId of Array.from(autoManifestPages)) {
-      if (!activeIds.has(oldId)) {
-        pageRegistry.unregisterPage(oldId);
-        autoManifestPages.delete(oldId);
-        if (UI.codexDomain === oldId) UI.codexDomain = 'weather';
-        changed = true;
-      }
-    }
-    if (changed && UI.codexModal?._awShell?.syncTabs) UI.codexModal._awShell.syncTabs(ctx);
-  }
+  const syncManifestCodexPages = () => pageRegistry.syncManifestPages();
 
   function renderCodexModal(forceRebuild) {
     syncManifestCodexPages();

@@ -155,7 +155,8 @@ function bindDirectoryTreeEvents(listEl, config) {
 function mountOrUpdateDirectoryTree(containerEl, config) {
   if (!containerEl) return null;
   const cfg = config || {};
-  const isSelfList = Boolean(containerEl.classList && containerEl.classList.contains('aw-codex-list'));
+  const clsStr = String(containerEl.className || (containerEl.getAttribute && containerEl.getAttribute('class')) || '');
+  const isSelfList = Boolean((containerEl.classList && containerEl.classList.contains('aw-codex-list')) || /\baw-codex-list\b/.test(clsStr));
   const oldListEl = isSelfList
     ? containerEl
     : (containerEl.querySelector ? containerEl.querySelector('.aw-codex-list') : null);
@@ -226,9 +227,76 @@ function createDirectoryTreeUnit(defaultConfig) {
   };
 }
 
+function mountWorkbenchSplitPanes(shell, ctx, spec) {
+  const bodyDiv = shell && shell.bodyDiv;
+  if (!bodyDiv) return { listEl: null, readerEl: null };
+  const s = spec || {};
+  const UI = (ctx && ctx.UI) || {};
+  const doc = UI.doc || bodyDiv.ownerDocument;
+  const theme = String(s.theme || UI.codexTheme || 'journal');
+  const dirCfg = Object.assign({}, s.dirCfg || {});
+  const listClassSelector = s.listSelector || '.aw-codex-list';
+  const readerClassSelector = s.readerSelector || '.aw-codex-reader';
+  const readerExtra = s.readerClass ? ` ${s.readerClass}` : '';
+  const readerFullClass = `aw-codex-reader${readerExtra} aw-codex-reader--${theme}`;
+  const canReuseSplitPanes = typeof bodyDiv.cloneNode === 'function';
+  const existingListEl = bodyDiv.querySelector ? bodyDiv.querySelector(listClassSelector) : null;
+  const existingReaderEl = bodyDiv.querySelector ? bodyDiv.querySelector(readerClassSelector) : null;
+
+  const prevListScroll = existingListEl
+    ? (Number(existingListEl.scrollTop) || Number(existingListEl._awLastListScrollTop) || 0)
+    : 0;
+  const prevReaderScroll = existingReaderEl ? (Number(existingReaderEl.scrollTop) || 0) : 0;
+  if (dirCfg.savedScrollTop == null) {
+    dirCfg.savedScrollTop = s.keepListScroll !== false ? prevListScroll : 0;
+  }
+
+  bodyDiv.setAttribute('class', 'aw-codex-body');
+  if (
+    canReuseSplitPanes &&
+    existingListEl &&
+    existingReaderEl &&
+    existingListEl.parentElement === bodyDiv &&
+    existingReaderEl.parentElement === bodyDiv
+  ) {
+    mountOrUpdateDirectoryTree(existingListEl, dirCfg);
+    existingReaderEl.className = readerFullClass;
+    existingReaderEl.innerHTML = s.readerHtml || '';
+    if (s.keepReaderScroll && prevReaderScroll) existingReaderEl.scrollTop = prevReaderScroll;
+    return { listEl: existingListEl, readerEl: existingReaderEl };
+  }
+  if (canReuseSplitPanes && doc && typeof doc.createElement === 'function') {
+    bodyDiv.innerHTML = '';
+    const listNode = doc.createElement('div');
+    listNode.className = dirCfg.listClass ? `aw-codex-list ${dirCfg.listClass}` : 'aw-codex-list';
+    if (Array.isArray(s.listAttrs)) {
+      s.listAttrs.forEach(([k, v]) => listNode.setAttribute(k, v));
+    } else if (s.listDataAttr) {
+      listNode.setAttribute(s.listDataAttr, '1');
+    }
+    const readerNode = doc.createElement('div');
+    readerNode.className = readerFullClass;
+    readerNode.innerHTML = s.readerHtml || '';
+    bodyDiv.appendChild(listNode);
+    bodyDiv.appendChild(readerNode);
+    mountOrUpdateDirectoryTree(listNode, dirCfg);
+    if (s.keepReaderScroll && prevReaderScroll) readerNode.scrollTop = prevReaderScroll;
+    return { listEl: listNode, readerEl: readerNode };
+  }
+  bodyDiv.innerHTML = `${renderDirectoryTreeHtml(dirCfg)}<div class="${esc(readerFullClass)}">${s.readerHtml || ''}</div>`;
+  const fallbackList = (bodyDiv.querySelector && bodyDiv.querySelector(listClassSelector)) || bodyDiv;
+  bindDirectoryTreeEvents(fallbackList, dirCfg);
+  if (s.keepReaderScroll && prevReaderScroll && bodyDiv.querySelector) {
+    const subReader = bodyDiv.querySelector(readerClassSelector);
+    if (subReader) subReader.scrollTop = prevReaderScroll;
+  }
+  return { listEl: fallbackList, readerEl: bodyDiv };
+}
+
 module.exports = {
   renderDirectoryTreeHtml,
   bindDirectoryTreeEvents,
   mountOrUpdateDirectoryTree,
+  mountWorkbenchSplitPanes,
   createDirectoryTreeUnit
 };

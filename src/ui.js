@@ -1,13 +1,13 @@
 // OpenSeadragon Map Overlay & Native-Theme Weather Forecast UI (Thin Compatibility Facade)
 // Delegates rendering, registries, and interactions to modular src/ui/** units.
 const { parseBracketPair, DEFAULT_WEATHER_BRACKET } = require('./loreScanner');
-const { esc, createInitialUiState, loadUiPrefs, saveUiPrefs } = require('./ui/host/domUtils');
+const { createInitialUiState, loadUiPrefs, saveUiPrefs } = require('./ui/host/domUtils');
 const { findMapInHost, solveOsdLinear, setupMapRefs, collectMapRefs, estimateMapTransform, detectMapMessageId } = require('./ui/host/docBridge');
 const { ensureUiStyles } = require('./ui/styles/uiStyles');
-const { ensureWorkbenchShell, updateWorkbenchShellHeader, renderStudioSubviewIfActive, renderEditEntryBtnHtml, bindDetailEditEntryAction } = require('./ui/units/splitShellUnit');
+const { ensureWorkbenchShell } = require('./ui/units/splitShellUnit');
 const { renderDirectoryTreeHtml, mountOrUpdateDirectoryTree } = require('./ui/units/directoryTreeUnit');
 const { computePolygonRadarGeometry, renderNDimViewHtml } = require('./ui/units/ndimViewUnit');
-const { renderSegmentedPolicyHtml, bindSegmentedPolicyEvents } = require('./ui/units/filterToolbarUnit');
+const { renderSegmentedPolicyHtml } = require('./ui/units/filterToolbarUnit');
 const { formatCreatureSections, formatLoreSections, formatLoreJournalHtml } = require('./ui/units/loreArticleUnit');
 const { createTokenStatsHelper } = require('./ui/units/tokenStatsUnit');
 const { renderSchemaFormHtml, bindSchemaFormEvents, SchemaFormUnit } = require('./ui/units/schemaFormUnit');
@@ -38,7 +38,7 @@ function createMapUiController(host, options) {
     onDomainSwitch: domain => { UI.codexDomain = normalizeTab(domain); pageRegistry.clearSubviews(); renderCodexModal(true); },
     onSearchInput: val => pageRegistry.handleSearchInput(val)
   };
-  const hudRegistry = createHudAppletRegistry(), pageRegistry = createCodexPageRegistry(ctx), autoManifestPages = new Set();
+  const hudRegistry = createHudAppletRegistry(), pageRegistry = createCodexPageRegistry(ctx);
   Object.assign(ctx, { hudAppletRegistry: hudRegistry, pageRegistry, devStudio: createDevStudioController(ctx) });
   const weatherPage = createWeatherCodexPage(ctx), creaturePage = createCreatureCodexPage(ctx), phenologyPage = createPhenologyCodexPage(ctx);
   [weatherPage, creaturePage, phenologyPage].forEach(p => pageRegistry.registerPage(p));
@@ -52,54 +52,7 @@ function createMapUiController(host, options) {
   });
   const hudPanels = createMapHudPanels(ctx);
   Object.assign(ctx, { renderToolbar: hudPanels.renderToolbar, renderChangelogModal: hudPanels.renderChangelogModal });
-
-  function syncManifestCodexPages() {
-    const doms = opts.api?.domains?.list?.() || [];
-    const activeIds = new Set(doms.filter(d => d && typeof d.id === 'string' && d.id.startsWith('custom_')).map(d => d.id));
-    let changed = false;
-    for (const d of doms) {
-      if (!activeIds.has(d.id) || pageRegistry.getPage(d.id)) continue;
-      let meta = { id: d.id, label: d.label };
-      try { meta = Object.assign(meta, opts.api?.authoring?.getDomainMeta?.(d.id) || {}); } catch (e) { /* ignore */ }
-      const title = meta.label || d.label || d.id;
-      pageRegistry.registerPage({
-        id: d.id, label: `${meta.tabIcon || '📘'} ${title}`, title, order: 70, initialState: () => ({ search: '', selectedId: '' }),
-        render(_, shell, st, extraOpts) {
-          const all = Array.isArray(opts.api?.domains?.getCatalog?.(d.id)?.all) ? opts.api.domains.getCatalog(d.id).all : [];
-          const q = String(st?.search || '').trim().toLowerCase();
-          const list = q ? all.filter(it => `${it.name || ''} ${Object.values(it.fields || {}).join(' ')}`.toLowerCase().includes(q)) : all;
-          const picked = new Set(Array.isArray(opts.api?.domains?.getEvaluatedState?.(d.id)?.pickedIds) ? opts.api.domains.getEvaluatedState(d.id).pickedIds : []);
-          const sel = list.find(it => it.id === st.selectedId || it.name === st.selectedId) || list[0] || null;
-          if (sel && st) st.selectedId = sel.id;
-          updateWorkbenchShellHeader(shell, { ctx, domainId: d.id, force: true, sharedActions: true, titleHtml: `<div class="aw-card-title">${esc(title)} <span class="aw-tag-pill">本轮选中 ${picked.size}</span></div>` });
-          if (renderStudioSubviewIfActive(shell, ctx, extraOpts)) return;
-          const sInp = shell.searchInp || shell.searchInput;
-          if (shell.filtersDiv) { shell.filtersDiv.style.display = 'flex'; if (sInp) { sInp.placeholder = `搜索 ${title}...`; if (sInp.value !== (st?.search || '')) sInp.value = st?.search || ''; } if (shell.filterBtnsSpan) shell.filterBtnsSpan.innerHTML = `<span class="aw-note-muted">${list.length}/${all.length} 条</span>`; }
-          const pol = sel && opts.api?.pool?.getItemPolicy ? opts.api.pool.getItemPolicy(d.id, sel.id) : { mode: 'normal', muted: false };
-          const fieldsHtml = sel ? Object.entries(sel.fields || {}).map(([k, v]) => `<div class="aw-lore-meta"><div class="aw-lore-lbl">${esc(k)}</div><div>${esc(v || '—')}</div></div>`).join('') : '<div class="aw-note-muted">暂无条目</div>';
-          const editBtn = sel ? renderEditEntryBtnHtml(ctx, { domain: d.id, entryId: sel.id || sel.name }) : '';
-          const polHtml = sel && opts.api?.pool?.setItemMode ? renderSegmentedPolicyHtml({ mode: pol.mode, muted: pol.muted, modeAttr: 'data-aw-cd-mode', muteAttr: 'data-aw-cd-mute' }) : '';
-          shell.bodyDiv.setAttribute('class', 'aw-codex-body');
-          shell.bodyDiv.innerHTML = `<div class="aw-codex-list" data-aw-cd-list="1"></div><div class="aw-codex-reader aw-codex-reader--${esc(UI.codexTheme || 'journal')}">${sel ? `<div class="aw-card-head" style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap"><div class="aw-card-title">${esc(sel.name)} <span class="aw-tag-pill">${picked.has(sel.id) ? '本轮已选中' : '待命中'}</span></div><div style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">${editBtn}${polHtml}</div></div>` : ''}${fieldsHtml}</div>`;
-          const listEl = shell.bodyDiv.querySelector('[data-aw-cd-list]');
-          if (listEl) mountOrUpdateDirectoryTree(listEl, { items: list.map(it => ({ id: it.id, pickAttrName: 'data-aw-cd-pick', pickAttrValue: it.id, active: it === sel, title: it.name, badgeHtml: picked.has(it.id) ? '<span class="aw-tag-pill">已选中</span>' : '' })), pickAttrName: 'data-aw-cd-pick', emptyText: '暂无词条', onSelect: id => { st.selectedId = id; renderCodexModal(true); } });
-          if (sel) bindDetailEditEntryAction(shell.bodyDiv, ctx, { domain: d.id, entry: sel, entryId: sel.id || sel.name });
-          if (sel && opts.api?.pool?.setItemMode) bindSegmentedPolicyEvents(shell.bodyDiv, { modeAttr: 'data-aw-cd-mode', muteAttr: 'data-aw-cd-mute', onModeChange: m => Promise.resolve(opts.api.pool.setItemMode(d.id, sel.id, m)).then(() => renderCodexModal(true)), onMuteToggle: () => Promise.resolve(opts.api.pool.toggleItemMuted(d.id, sel.id)).then(() => renderCodexModal(true)) });
-        }
-      });
-      autoManifestPages.add(d.id);
-      changed = true;
-    }
-    for (const oldId of Array.from(autoManifestPages)) {
-      if (!activeIds.has(oldId)) {
-        pageRegistry.unregisterPage(oldId);
-        autoManifestPages.delete(oldId);
-        if (UI.codexDomain === oldId) UI.codexDomain = 'weather';
-        changed = true;
-      }
-    }
-    if (changed && UI.codexModal?._awShell?.syncTabs) UI.codexModal._awShell.syncTabs(ctx);
-  }
+  const syncManifestCodexPages = () => pageRegistry.syncManifestPages();
 
   function renderCodexModal(forceRebuild) {
     syncManifestCodexPages();

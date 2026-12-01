@@ -1,7 +1,7 @@
 const { esc } = require('../host/domUtils');
-const { renderDirectoryTreeHtml, bindDirectoryTreeEvents, mountOrUpdateDirectoryTree } = require('../units/directoryTreeUnit');
+const { mountWorkbenchSplitPanes } = require('../units/directoryTreeUnit');
 const { renderNDimViewHtml } = require('../units/ndimViewUnit');
-const { renderSegmentedPolicyHtml, bindSegmentedPolicyEvents } = require('../units/filterToolbarUnit');
+const { renderSegmentedPolicyHtml, bindSegmentedPolicyEvents, updateWorkbenchFilterBar } = require('../units/filterToolbarUnit');
 const { formatLoreSections } = require('../units/loreArticleUnit');
 const {
   updateWorkbenchShellHeader,
@@ -79,24 +79,12 @@ function createPhenologyCodexPage(ctx) {
       return;
     }
 
-    if (shell.filtersDiv) {
-      shell.filtersDiv.style.display = 'flex';
-      const searchEl = shell.searchInp || shell.searchInput;
-      if (searchEl) {
-        if (typeof searchEl.setAttribute === 'function') {
-          searchEl.setAttribute('placeholder', '搜索现象、地域、五槽或标签...');
-        }
-        searchEl.placeholder = '搜索现象、地域、五槽或标签...';
-        const curSearch = (pageState && pageState.search) || '';
-        const composing = typeof shell.isComposing === 'function' ? shell.isComposing() : false;
-        if (!composing && searchEl.value !== curSearch) {
-          searchEl.value = curSearch;
-        }
-      }
-      if (shell.filterBtnsSpan) {
-        shell.filterBtnsSpan.innerHTML = `<span class="aw-note-muted">全部现象条目：${entries.length}/${allEntries.length}</span>`;
-      }
-    }
+    updateWorkbenchFilterBar(shell, {
+      visible: true,
+      searchPlaceholder: '搜索现象、地域、五槽或标签...',
+      searchValue: (pageState && pageState.search) || '',
+      controls: [{ type: 'raw', html: `<span class="aw-note-muted">全部现象条目：${entries.length}/${allEntries.length}</span>` }]
+    });
 
     const dirItems = entries.map(entry => {
       const reqs = Array.isArray(entry.requirements) && entry.requirements.length ? entry.requirements : [];
@@ -234,54 +222,26 @@ function createPhenologyCodexPage(ctx) {
       });
     };
 
-    const canReuseSplitPanes = typeof shell.bodyDiv.cloneNode === 'function';
-    const existingListEl = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('.aw-phenology-list') : null;
-    const existingReaderEl = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('.aw-phenology-reader') : null;
-    const prevListScroll = existingListEl
-      ? (Number(existingListEl.scrollTop) || Number(existingListEl._awLastListScrollTop) || 0)
-      : 0;
-    const dirCfg = {
-      items: dirItems,
-      listClass: 'aw-phenology-list',
-      listAttrs: 'data-aw-phenology-list="1"',
-      pickAttrName: 'data-aw-phenology-pick',
-      savedScrollTop: prevListScroll,
-      emptyText: '暂无现象监测条目。',
-      onSelect: id => {
-        UI.phenologySelectedId = id || '';
-        triggerRender(true);
+    const { readerEl } = mountWorkbenchSplitPanes(shell, c, {
+      listSelector: '.aw-phenology-list',
+      readerSelector: '.aw-phenology-reader',
+      readerClass: 'aw-phenology-reader',
+      listDataAttr: 'data-aw-phenology-list',
+      keepListScroll: true,
+      readerHtml: `${gaugesPanelHtml}${detailHtml}`,
+      dirCfg: {
+        items: dirItems,
+        listClass: 'aw-phenology-list',
+        listAttrs: 'data-aw-phenology-list="1"',
+        pickAttrName: 'data-aw-phenology-pick',
+        emptyText: '暂无现象监测条目。',
+        onSelect: id => {
+          UI.phenologySelectedId = id || '';
+          triggerRender(true);
+        }
       }
-    };
-    shell.bodyDiv.setAttribute('class', 'aw-codex-body');
-    const readerClass = `aw-codex-reader aw-phenology-reader aw-codex-reader--${UI.codexTheme || 'journal'}`;
-    if (
-      canReuseSplitPanes &&
-      existingListEl &&
-      existingReaderEl &&
-      existingListEl.parentElement === shell.bodyDiv &&
-      existingReaderEl.parentElement === shell.bodyDiv
-    ) {
-      mountOrUpdateDirectoryTree(existingListEl, dirCfg);
-      existingReaderEl.className = readerClass;
-      existingReaderEl.innerHTML = `${gaugesPanelHtml}${detailHtml}`;
-      bindDetailPolicy(existingReaderEl);
-    } else if (canReuseSplitPanes && UI.doc && typeof UI.doc.createElement === 'function') {
-      shell.bodyDiv.innerHTML = '';
-      const listNode = UI.doc.createElement('div');
-      listNode.className = 'aw-codex-list aw-phenology-list';
-      listNode.setAttribute('data-aw-phenology-list', '1');
-      const readerNode = UI.doc.createElement('div');
-      readerNode.className = readerClass;
-      readerNode.innerHTML = `${gaugesPanelHtml}${detailHtml}`;
-      shell.bodyDiv.appendChild(listNode);
-      shell.bodyDiv.appendChild(readerNode);
-      mountOrUpdateDirectoryTree(listNode, dirCfg);
-      bindDetailPolicy(readerNode);
-    } else {
-      shell.bodyDiv.innerHTML = `${renderDirectoryTreeHtml(dirCfg)}<div class="aw-codex-reader aw-phenology-reader aw-codex-reader--${theme}">${gaugesPanelHtml}${detailHtml}</div>`;
-      bindDirectoryTreeEvents(shell.bodyDiv.querySelector('.aw-phenology-list') || shell.bodyDiv, dirCfg);
-      bindDetailPolicy(shell.bodyDiv.querySelector('.aw-phenology-reader') || shell.bodyDiv);
-    }
+    });
+    bindDetailPolicy(readerEl);
   }
 
   return {

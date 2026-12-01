@@ -1,11 +1,10 @@
 const { esc } = require('../host/domUtils');
-const { mountOrUpdateDirectoryTree } = require('../units/directoryTreeUnit');
+const { mountWorkbenchSplitPanes } = require('../units/directoryTreeUnit');
 const { renderNDimViewHtml } = require('../units/ndimViewUnit');
 const {
   renderSegmentedPolicyHtml,
   bindSegmentedPolicyEvents,
-  renderDeclarativeFiltersHtml,
-  bindDeclarativeFiltersEvents
+  updateWorkbenchFilterBar
 } = require('../units/filterToolbarUnit');
 const { formatLoreSections } = require('../units/loreArticleUnit');
 const {
@@ -367,16 +366,18 @@ function createCodexPageRegistry(ctx) {
     // 2. Filters
     const fltSpec = resolveSpec(units.filters);
     if (fltSpec === false || fltSpec === null) {
-      if (shell.filtersDiv) shell.filtersDiv.style.display = 'none';
+      updateWorkbenchFilterBar(shell, { visible: false });
     } else {
-      if (shell.filtersDiv) shell.filtersDiv.style.display = 'flex';
       const controls = Array.isArray(fltSpec)
         ? fltSpec
         : (fltSpec && Array.isArray(fltSpec.controls) ? fltSpec.controls : []);
-      if (shell.filterBtnsSpan) {
-        shell.filterBtnsSpan._awKey = null;
-        shell.filterBtnsSpan.innerHTML = renderDeclarativeFiltersHtml(controls);
-        bindDeclarativeFiltersEvents(shell.filterBtnsSpan, {
+      updateWorkbenchFilterBar(shell, {
+        visible: true,
+        force: true,
+        searchPlaceholder: (fltSpec && fltSpec.searchPlaceholder) || `搜${page.label || page.title || '条目'}/关键词…`,
+        searchValue: String(pageState.search || ''),
+        controls,
+        handlers: {
           onChipClick: (id, btn, ev) => {
             if (!pageState.filterValues) pageState.filterValues = {};
             if (fltSpec && typeof fltSpec.onChipClick === 'function') {
@@ -400,24 +401,11 @@ function createCodexPageRegistry(ctx) {
               requestRender(true);
             }
           }
-        });
-      }
-      if (shell.searchInp) {
-        const ph = (fltSpec && fltSpec.searchPlaceholder) || `搜${page.label || page.title || '条目'}/关键词…`;
-        shell.searchInp.setAttribute('placeholder', ph);
-        const composing = typeof shell.isComposing === 'function' ? shell.isComposing() : false;
-        const curSearch = String(pageState.search || '');
-        if (!composing && shell.searchInp.value !== curSearch) {
-          shell.searchInp.value = curSearch;
         }
-      }
+      });
     }
 
     // 3. Body: Directory + Reader
-    shell.bodyDiv.setAttribute('class', 'aw-codex-body');
-    const prevListEl = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('.aw-codex-list') : null;
-    const prevScroll = prevListEl ? (prevListEl.scrollTop || 0) : 0;
-
     const dirSpec = resolveSpec(units.directory) || {};
     const rawItems = Array.isArray(dirSpec.items) ? dirSpec.items : [];
     const allGroupItems = [];
@@ -439,7 +427,6 @@ function createCodexPageRegistry(ctx) {
         : Object.assign({}, it, { active: String(it && it.id) === String(pageState.selectedId) })
     );
     const dirConfig = Object.assign({}, dirSpec, {
-      savedScrollTop: prevScroll,
       items: rawItems.map(decorateItem),
       groups: Array.isArray(dirSpec.groups)
         ? dirSpec.groups.map(g => Object.assign({}, g, {
@@ -467,21 +454,30 @@ function createCodexPageRegistry(ctx) {
     });
 
     // Re-evaluate reader units after auto-selecting default item
-    const ndimSpec = units.ndimView ? resolveSpec(units.ndimView) : null;
-    const policySpec = units.poolPolicy ? resolveSpec(units.poolPolicy) : null;
-    const articleSpec = units.article ? resolveSpec(units.article) : null;
+    const postDerived = typeof page.resolveContext === 'function'
+      ? (page.resolveContext(liveCtx, pageState) || {})
+      : derived;
+    const resolvePostSpec = spec => (typeof spec === 'function' ? spec(postDerived, pageState, liveCtx) : spec);
+    const ndimSpec = units.ndimView ? resolvePostSpec(units.ndimView) : null;
+    const policySpec = units.poolPolicy ? resolvePostSpec(units.poolPolicy) : null;
+    const articleSpec = units.article ? resolvePostSpec(units.article) : null;
 
     let readerHtml = '';
-    const editBtnHtml = pageState.selectedId
-      ? renderEditEntryBtnHtml(liveCtx, { domain: page.id, entryId: pageState.selectedId })
+    const editEntryTarget = (articleSpec && typeof articleSpec === 'object' && articleSpec.entry) || null;
+    const editEntryId = (articleSpec && typeof articleSpec === 'object' && articleSpec.entryId) || pageState.selectedId;
+    const editBtnHtml = editEntryId
+      ? renderEditEntryBtnHtml(liveCtx, { domain: page.id, entryId: editEntryId })
       : '';
+    const inlinePolicyInHead = Boolean(policySpec && policySpec.inlineInHead);
+    const policyHtmlStr = policySpec ? renderSegmentedPolicyHtml(policySpec) : '';
     if (articleSpec && typeof articleSpec === 'object' && articleSpec.title) {
-      readerHtml += `<div class="aw-card-head" style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap"><div class="aw-card-title">${esc(articleSpec.title)}${articleSpec.badge ? ` <span class="aw-tag-pill">${esc(articleSpec.badge)}</span>` : ''}</div>${editBtnHtml}</div>`;
+      const headRightHtml = `<div style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">${editBtnHtml}${inlinePolicyInHead ? policyHtmlStr : ''}</div>`;
+      readerHtml += `<div class="aw-card-head" style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap"><div class="aw-card-title">${esc(articleSpec.title)}${articleSpec.badge ? ` <span class="aw-tag-pill">${esc(articleSpec.badge)}</span>` : ''}</div>${headRightHtml}</div>`;
     } else if (editBtnHtml) {
       readerHtml += `<div style="display:flex;justify-content:flex-end;margin-bottom:4px">${editBtnHtml}</div>`;
     }
-    if (policySpec) {
-      readerHtml += `<div class="aw-chip-row" style="margin:6px 0">${renderSegmentedPolicyHtml(policySpec)}</div>`;
+    if (policySpec && !inlinePolicyInHead) {
+      readerHtml += `<div class="aw-chip-row" style="margin:6px 0">${policyHtmlStr}</div>`;
     }
     if (ndimSpec) {
       readerHtml += renderNDimViewHtml(Object.assign({ theme }, ndimSpec));
@@ -504,20 +500,17 @@ function createCodexPageRegistry(ctx) {
       readerHtml = '<div class="aw-note-muted">点击左侧条目查看详情。</div>';
     }
 
-    shell.bodyDiv.innerHTML = '';
-    const listSlot = doc.createElement('div');
-    listSlot.style.display = 'contents';
-    const readerDiv = doc.createElement('div');
-    readerDiv.setAttribute('class', `aw-codex-reader aw-codex-reader--${esc(theme)}`);
-    readerDiv.innerHTML = readerHtml;
-    shell.bodyDiv.appendChild(listSlot);
-    shell.bodyDiv.appendChild(readerDiv);
-
-    mountOrUpdateDirectoryTree(listSlot, dirConfig);
-    if (pageState.selectedId) {
+    const { readerEl: readerDiv } = mountWorkbenchSplitPanes(shell, liveCtx, {
+      keepListScroll: true,
+      listDataAttr: dirConfig.listDataAttr,
+      readerHtml,
+      dirCfg: dirConfig
+    });
+    if (editEntryId) {
       bindDetailEditEntryAction(readerDiv, liveCtx, {
         domain: page.id,
-        entryId: pageState.selectedId,
+        entry: editEntryTarget,
+        entryId: editEntryId,
         onRender: requestRender
       });
     }
@@ -531,14 +524,12 @@ function createCodexPageRegistry(ctx) {
         upAttr: policySpec.upAttr,
         onModeChange: (mode, val, btn, ev) => {
           if (typeof policySpec.onModeChange === 'function') {
-            policySpec.onModeChange(mode, val, pageState, liveCtx, btn, ev);
-            requestRender(true);
+            Promise.resolve(policySpec.onModeChange(mode, val, pageState, liveCtx, btn, ev)).then(() => requestRender(true));
           }
         },
         onMuteToggle: (btn, ev) => {
           if (typeof policySpec.onMuteToggle === 'function') {
-            policySpec.onMuteToggle(pageState, liveCtx, btn, ev);
-            requestRender(true);
+            Promise.resolve(policySpec.onMuteToggle(pageState, liveCtx, btn, ev)).then(() => requestRender(true));
           }
         }
       });
@@ -576,6 +567,110 @@ function createCodexPageRegistry(ctx) {
     }
   }
 
+  const autoManifestPages = new Set();
+
+  function createManifestCustomDomainPage(domainDesc) {
+    const domainId = domainDesc.id;
+    const opts = liveCtx.opts || {};
+    let meta = { id: domainId, label: domainDesc.label };
+    try {
+      meta = Object.assign(meta, opts.api?.authoring?.getDomainMeta?.(domainId) || {});
+    } catch (e) { /* ignore */ }
+    const title = meta.label || domainDesc.label || domainId;
+    return {
+      id: domainId,
+      label: `${meta.tabIcon || '📘'} ${title}`,
+      title,
+      order: 70,
+      initialState: () => ({ search: '', selectedId: '' }),
+      resolveContext(_ctx, st) {
+        const all = Array.isArray(opts.api?.domains?.getCatalog?.(domainId)?.all)
+          ? opts.api.domains.getCatalog(domainId).all
+          : [];
+        const q = String(st?.search || '').trim().toLowerCase();
+        const list = q
+          ? all.filter(it => `${it.name || ''} ${Object.values(it.fields || {}).join(' ')}`.toLowerCase().includes(q))
+          : all;
+        const picked = new Set(
+          Array.isArray(opts.api?.domains?.getEvaluatedState?.(domainId)?.pickedIds)
+            ? opts.api.domains.getEvaluatedState(domainId).pickedIds
+            : []
+        );
+        const sel = list.find(it => it.id === st.selectedId || it.name === st.selectedId) || list[0] || null;
+        if (sel && st) st.selectedId = sel.id;
+        const pol = sel && opts.api?.pool?.getItemPolicy
+          ? opts.api.pool.getItemPolicy(domainId, sel.id)
+          : { mode: 'normal', muted: false };
+        return { all, list, picked, sel, pol };
+      },
+      units: {
+        header: d => ({
+          title,
+          badges: [`本轮选中 ${d.picked.size}`]
+        }),
+        filters: d => ({
+          searchPlaceholder: `搜索 ${title}...`,
+          controls: [{ type: 'raw', html: `<span class="aw-note-muted">${d.list.length}/${d.all.length} 条</span>` }]
+        }),
+        directory: d => ({
+          listDataAttr: 'data-aw-cd-list',
+          pickAttrName: 'data-aw-cd-pick',
+          emptyText: '暂无词条',
+          items: d.list.map(it => ({
+            id: it.id,
+            pickAttrName: 'data-aw-cd-pick',
+            pickAttrValue: it.id,
+            active: it === d.sel,
+            title: it.name,
+            badgeHtml: d.picked.has(it.id) ? '<span class="aw-tag-pill">已选中</span>' : ''
+          }))
+        }),
+        poolPolicy: d => (d.sel && opts.api?.pool?.setItemMode ? {
+          inlineInHead: true,
+          mode: d.pol.mode,
+          muted: d.pol.muted,
+          modeAttr: 'data-aw-cd-mode',
+          muteAttr: 'data-aw-cd-mute',
+          onModeChange: m => opts.api.pool.setItemMode(domainId, d.sel.id, m),
+          onMuteToggle: () => opts.api.pool.toggleItemMuted(domainId, d.sel.id)
+        } : null),
+        article: d => (d.sel ? {
+          title: d.sel.name,
+          badge: d.picked.has(d.sel.id) ? '本轮已选中' : '待命中',
+          entry: d.sel,
+          entryId: d.sel.id || d.sel.name,
+          html: Object.entries(d.sel.fields || {})
+            .map(([k, v]) => `<div class="aw-lore-meta"><div class="aw-lore-lbl">${esc(k)}</div><div>${esc(v || '—')}</div></div>`)
+            .join('') || '<div class="aw-note-muted">暂无字段内容</div>'
+        } : '<div class="aw-note-muted">暂无条目</div>')
+      }
+    };
+  }
+
+  function syncManifestPages() {
+    const opts = liveCtx.opts || {};
+    const doms = opts.api?.domains?.list?.() || [];
+    const activeIds = new Set(doms.filter(d => d && typeof d.id === 'string' && d.id.startsWith('custom_')).map(d => d.id));
+    let changed = false;
+    for (const d of doms) {
+      if (!activeIds.has(d.id) || pages.has(d.id)) continue;
+      registerPage(createManifestCustomDomainPage(d));
+      autoManifestPages.add(d.id);
+      changed = true;
+    }
+    for (const oldId of Array.from(autoManifestPages)) {
+      if (!activeIds.has(oldId)) {
+        unregisterPage(oldId);
+        autoManifestPages.delete(oldId);
+        changed = true;
+      }
+    }
+    if (changed && liveCtx.UI?.codexModal?._awShell?.syncTabs) {
+      liveCtx.UI.codexModal._awShell.syncTabs(liveCtx);
+    }
+    return changed;
+  }
+
   // Hydrate any globally registered custom pages
   for (const customPage of AW_GLOBAL_CUSTOM_CODEX_PAGES.values()) {
     registerPage(customPage);
@@ -598,6 +693,7 @@ function createCodexPageRegistry(ctx) {
     getExtraTokenItems,
     renderActivePage,
     syncActiveShell,
+    syncManifestPages,
     destroy() {
       if (awActiveCodexRegistryInstance === registry) {
         awActiveCodexRegistryInstance = null;
