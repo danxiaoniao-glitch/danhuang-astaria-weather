@@ -6154,4 +6154,29 @@ test('B5 dev server serves real builds and keeps the last success after a watch 
   }
 });
 
+test('Pure chassis suppresses objective codex and memo writes and clears the purple indicator', () => withChatTransactionFixture(async ({ a, state, host }) => {
+  await state.api.store.patchPrefs({ pureChassisMode: true });
+  const keys = Object.keys(a).filter(key => /codex|memo/.test(key));
+  const before = JSON.stringify(keys.map(key => a[key]));
+  const snap = { ...state.lastSnapshot, localSurprise: { name: '局部奇遇' },
+    globalPhenomena: [{ name: '全境天象' }], currentRegion: { ...state.lastSnapshot.currentRegion, special: { name: '区域天象' } } };
+  assert.equal(recordCodexFromSnapshot(host, snap, { autoMintMemo: false }), null);
+  await state.api.domains.refreshCatalogs(false);
+  assert.deepEqual(Object.keys(a).filter(key => /codex|memo/.test(key)), keys);
+  assert.equal(JSON.stringify(keys.map(key => a[key])), before);
+  assert.equal(state.pendingPurpleGlow, false);
+}));
+
+test('Literary weather cues and unrelated player actions do not gate encounters', () => {
+  const { hasCreatureApproachIntent } = require('../src/creaturePool');
+  const creature = { name: '山核巨灵' };
+  assert.equal(hasCreatureApproachIntent('观察路边招牌，与老板互动', creature), false);
+  assert.equal(hasCreatureApproachIntent('我查看山核巨灵', creature), true);
+  assert.equal(hasCreatureApproachIntent('我走近那道身影', creature), true);
+  assert.equal(hasCreatureApproachIntent('我们遭遇魔物', creature), true);
+  const catalog = parseLoreEntries([{ comment: '[DLC][天气][花雨试验]', content: '出现条件: 晴朗\n景象: 黑夜中花瓣如暴雨倾泻' }]);
+  assert.equal(catalog.byName['花雨试验'].weatherCondition, 'clear');
+  assert.equal(catalog.byName['花雨试验'].periods, null);
+});
+
 runAll();

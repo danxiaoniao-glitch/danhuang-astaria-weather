@@ -423,6 +423,8 @@ function mapDisasterToRegions(disasterName, adminRegion, playerLocation) {
   const loc = String(playerLocation || '').trim();
 
   if (name === '白霜') return ['exile_frozen', 'nosgard'];
+  if (name === '火风暴' && /驰原/.test(admin)) return ['augustium'];
+  if (name === '火风暴' && /奥古斯提姆|帝国/.test(admin)) return ['augustium'];
 
   // If disaster is strictly bound to one meteorological zone, do not spill into unrelated sub-zones (e.g. 火风暴 != 暴风沙漠)
   if (DISASTER_REGION_OVERRIDES[name]) {

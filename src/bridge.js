@@ -588,6 +588,7 @@ function buildCompactSnapshot(snapshot) {
       schemaVersion: snapshot.environment.schemaVersion,
       ecology: snapshot.environment.ecology,
       anomalies: snapshot.environment.anomalies,
+      extraAxes: snapshot.environment.extraAxes,
       subRegionWeather: snapshot.environment.subRegionWeather,
       localSurpriseKind: snapshot.environment.localSurpriseKind,
       seed: snapshot.environment.seed,
@@ -1792,6 +1793,7 @@ function applyMemoCodexSync(host, enableSync) {
 function recordCodexFromSnapshot(host, snapshot, extra) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
   if (!snapshot || typeof h.getVariables !== 'function' || typeof h.insertOrAssignVariables !== 'function') return null;
+  if (extra?.pureChassisMode ?? loadPureChassisMode(h)) return null;
 
   const cur = loadCodex(h);
   const unlocked = Object.assign({}, cur.unlocked);
@@ -1815,7 +1817,7 @@ function recordCodexFromSnapshot(host, snapshot, extra) {
 
   if (snapshot.currentRegion) {
     if (snapshot.currentRegion.special) recordHit(snapshot.currentRegion.special.name, snapshot.currentRegion.shortName);
-    if (snapshot.currentRegion.base && snapshot.currentRegion.base.label === '白夜') recordHit('白夜', snapshot.currentRegion.shortName);
+    if (snapshot.currentRegion.base?.whiteNight || ['白夜清辉', '极昼浅暮'].includes(snapshot.currentRegion.base?.label)) recordHit('白夜', snapshot.currentRegion.shortName);
   }
   if (snapshot.localSurprise) {
     recordHit(snapshot.localSurprise.name, where);

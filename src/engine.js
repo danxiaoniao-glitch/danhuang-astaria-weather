@@ -204,7 +204,7 @@ function pickBaseWeather(seed, region, dt, axes, opts) {
   const eternalNight = Boolean(opts && opts.eternalNight);
   const r = rand01(`${seed}|${region.id}|${dt.totalSlots}|base`);
   const whiteNight = !eternalNight && (dt.month === 5 || dt.month === 6) && dt.periodId === 'night' &&
-    Boolean((opts && opts.whiteNight) || region.whiteNightRegion || region.id === 'nosgard');
+    Boolean((opts && opts.whiteNight) || region.whiteNightRegion);
   const isNight = !whiteNight && (dt.periodId === 'night' || eternalNight);
 
   const wrapEternal = (res) => {
@@ -298,7 +298,7 @@ function matchEntryCondition(entry, region, dt, base, axes, cel, locInfo, allowA
   const isWhiteNight = Boolean(
     (cel && cel.arcticWhiteNight) ||
     (!cel.eternalNight && (dt.month === 5 || dt.month === 6) && dt.periodId === 'night' &&
-      (region.whiteNightRegion || region.id === 'nosgard' || (locInfo && locInfo.whiteNightPossible)))
+      (region.whiteNightRegion || (locInfo && locInfo.whiteNightPossible)))
   );
   const isDarkSky = !isWhiteNight && (dt.periodId === 'night' || cel.eternalNight);
   if (cel.eternalNight && /太阳雨|彩绘色天穹|裂云之光瀑|幻日|金丝垂星|霞光|游光|纱虹|绿闪|云海光环/.test(entry.name)) return false;
@@ -343,9 +343,9 @@ function matchEntryCondition(entry, region, dt, base, axes, cel, locInfo, allowA
   if (entry.name === '史莱姆雨' && !(cel.blueMoon.manaTide && (base.kind === 'rain' || base.kind === 'storm') && !/艾瑟嘉德|伯伦斯枢纽/.test(locInfo ? locInfo.raw : ''))) return false;
   if (entry.name === '极光爆发') {
     if (!isDarkSky || base.kind !== 'clear') return false;
-    if (region.id === 'bernes_fog' && dt.month !== 12) return false;
+    if (region.id === 'bernes_fog' && !(dt.month >= 10 || dt.month <= 2)) return false;
   }
-  if (entry.name === '祝圣恩典日' && (dt.weekdayChar !== '日' || base.kind !== 'clear' || cel.eternalNight)) return false;
+  if (entry.name === '祝圣恩典日' && ((dt.weekdayChar !== '日' && dt.festival !== '神恩日') || base.kind !== 'clear' || cel.eternalNight)) return false;
   if ((entry.name === '霞光' || entry.name === '绚丽霞光') && (cel.eternalNight || !(dt.periodId === 'dusk' || dt.periodId === 'morning') || base.kind === 'snow' || base.kind === 'storm')) return false;
   if (entry.name === '云海与云瀑' && !(base.justCleared || (base.kind === 'clear' && region.tags.includes('mountain')))) return false;
   if (entry.name === '太阳雨' && (cel.eternalNight || !(base.kind === 'rain_light' || (base.kind === 'clear')))) return false;
@@ -362,7 +362,7 @@ function matchEntryCondition(entry, region, dt, base, axes, cel, locInfo, allowA
   if (entry.name === '归火石息' && (cel.eternalNight || !(dt.periodId === 'dusk' && base.kind === 'clear'))) return false;
   if (entry.name === '绿闪' && (cel.eternalNight || !((dt.periodId === 'dusk' || dt.periodId === 'morning') && base.kind === 'clear' && (locInfo ? locInfo.microTags.coast : region.tags.includes('coast'))))) return false;
   if (entry.name === '云海光环' && (cel.eternalNight || !(base.kind === 'clear' && (locInfo ? locInfo.microTags.mountain : region.tags.includes('mountain'))))) return false;
-  if (entry.name === '彩影之夜' && !(isDarkSky && base.kind === 'clear' && cel.blueMoon.manaTide)) return false;
+  if (entry.name === '彩影之夜' && !(isDarkSky && base.kind === 'clear')) return false;
   if (entry.name === '弓与翼的霜辉' && !(isDarkSky && base.kind === 'clear' && cel.silverMoon.bowAndWingsWindow)) return false;
   if (entry.name === '星环连闪' && !(isDarkSky && base.kind === 'clear' && cel.ringVisible)) return false;
   if (entry.name === '映天' && !(isDarkSky && base.kind === 'clear')) return false;
@@ -376,7 +376,7 @@ function matchEntryCondition(entry, region, dt, base, axes, cel, locInfo, allowA
   // Thermal, seasonal, and diurnal plausibility guards for macro & fantasy phenomena
   if (entry.name === '干热风' && !(!cel.eternalNight && dt.periodId !== 'night' && base.kind !== 'snow' && base.kind !== 'rain')) return false;
   if (entry.name === '沙尘暴' && !((base.kind === 'wind' || base.kind === 'storm' || region.climateType === 'arid_desert' || region.climateType === 'storm_desert'))) return false;
-  if (entry.name === '花瓣雨与落叶暴' && !(base.kind !== 'snow' && !cel.eternalNight && (dt.month === 3 || dt.month === 8 || dt.month === 9))) return false;
+  if (entry.name === '花瓣雨与落叶暴' && !(base.kind !== 'snow' && !cel.eternalNight)) return false;
   if ((entry.name === '彩鳞风' || entry.name === '蒲公英天') && !(!cel.eternalNight && base.kind !== 'snow' && base.kind !== 'rain' && base.kind !== 'storm')) return false;
   if (entry.name === '兽祖的风息') {
     if (region.id === 'augustium' && !(locInfo && /驰原/.test(locInfo.raw || ''))) return false;
@@ -1320,7 +1320,7 @@ function evaluateEntryRadar(entry, snapshot, opts) {
   const regionOk = !entry.regionIds || !entry.regionIds.length || (regId ? entry.regionIds.includes(regId) : false);
   const monthOk = !entry.months || !entry.months.length || (dt.month ? entry.months.includes(dt.month) : false);
   const periodOk = !entry.periods || !entry.periods.length || (dt.periodId ? (entry.periods.includes(dt.periodId) || (snap.eternalNight && entry.periods.includes('night'))) : false);
-  const skyOk = Boolean(cand) || (regionOk && monthOk && periodOk && tFit.ok && wFit.ok && mFit.ok);
+  const skyOk = Boolean(cand) || !(regionOk && monthOk && periodOk && tFit.ok && wFit.ok && mFit.ok);
 
   const P_MAP = { morning: '晨', noon: '午', dusk: '暮', night: '夜' };
   const periodLabel = (entry.periods && entry.periods.length)
@@ -1405,7 +1405,7 @@ function resolveEntryConditionEnvelope(entry, ctx) {
   return {
     tempRange, moistRange, magicRange,
     allowedWeatherKinds: cond ? [cond] : null,
-    requiresManaTide: nm === '史莱姆雨' || nm === '彩影之夜',
+    requiresManaTide: nm === '史莱姆雨',
     requiresJustCleared: nm === '霞光' || nm === '绚丽霞光' || nm === '云海与云瀑',
     customCheck: null
   };
@@ -1430,7 +1430,8 @@ function appendPlanCandidate(out, entry, probability, channel, chasedSet, blackl
 function buildRegionSpecialPlan(seed, region, dt, base, axes, cel, loreCatalog, activeDisasters, chasedSet, blacklistSet, mutedSet, locInfoOpt, globalNames) {
   const empty = { channel: 'macro', candidates: [], disaster: null };
   if (!loreCatalog || !loreCatalog.enabled) return empty;
-  const active = (activeDisasters || []).find(d => d.regions.includes(region.id));
+  const active = (activeDisasters || []).find(d => d.regions.includes(region.id)
+    && (d.name !== '火风暴' || region.id !== 'augustium' || locInfoOpt?.subRegionId === 'augustium_chiyuan'));
   if (active) {
     const entry = loreCatalog.byName && loreCatalog.byName[active.name];
     return { channel: 'macro', candidates: [], disaster: { kind: 'disaster', name: active.name, summary: entry ? entry.summary : `${active.name}正在波及${region.shortName}`, icon: 'disaster', entry: entry || null, stage: active.stage || '持续中' } };
@@ -1449,11 +1450,13 @@ function buildRegionSpecialPlan(seed, region, dt, base, axes, cel, loreCatalog, 
   if (cel && cel.blueMoon && cel.blueMoon.manaTide && byName['魔力涨潮'] && !byName['魔力涨潮'].disabled) {
     const slime = byName['史莱姆雨'];
     if (slime && matchEntryCondition(slime, region, dt, base, axes, cel, locInfoOpt || null, false)) addStep(slime, isBlocked(slime.name) ? 0.03 : 0.45);
-    const color = byName['彩影之夜'];
-    if (color && matchEntryCondition(color, region, dt, base, axes, cel, locInfoOpt || null, false)) addStep(color, isBlocked(color.name) ? 0.04 : 1);
+  }
+  const color = byName['彩影之夜'];
+  if (cel?.blueMoon?.manaTide && color && matchEntryCondition(color, region, dt, base, axes, cel, locInfoOpt || null, false)) {
+    addStep(color, isBlocked(color.name) ? 0.04 : 0.45);
   }
   const causal = [];
-  if (region.id === 'bernes_fog' && dt.month === 12 && (dt.periodId === 'night' || (cel && cel.eternalNight)) && base.kind === 'clear') causal.push(['极光爆发', isChased('极光爆发') ? 0.85 : 0.72]);
+  if (region.id === 'bernes_fog' && (dt.month >= 10 || dt.month <= 2) && (dt.periodId === 'night' || (cel && cel.eternalNight)) && base.kind === 'clear') causal.push(['极光爆发', isChased('极光爆发') ? 0.85 : 0.72]);
   if (!(cel && cel.eternalNight) && dt.periodId === 'dusk' && base.justCleared) causal.push(['霞光', isChased('霞光') ? 0.80 : 0.65]);
   if (region.tags.includes('mountain') && base.justCleared) causal.push(['云海与云瀑', isChased('云海与云瀑') ? 0.78 : 0.60]);
   causal.forEach(([name, odds]) => {
@@ -1461,7 +1464,7 @@ function buildRegionSpecialPlan(seed, region, dt, base, axes, cel, loreCatalog, 
     if (entry && matchEntryCondition(entry, region, dt, base, axes, cel, locInfoOpt || null, false)) addStep(entry, isBlocked(entry.name) ? 0.03 : odds);
   });
   const independent = new Set(candidates.map(c => c.entry.name));
-  const mana = (loreCatalog.enabledByTier.mana || []).filter(e => e.name === '魔力失衡' && axes.effectiveMagic >= 56 && !isManaResonanceConflict(e, cel));
+  const mana = (loreCatalog.enabledByTier.mana || []).filter(e => e.name !== '魔力涨潮' && e.name !== '魔力落潮');
   const pool = (loreCatalog.enabledByTier.region || []).concat(loreCatalog.enabledByTier.celestial || [], mana)
     .filter(e => !independent.has(e.name) && !isManaResonanceConflict(e, cel, globalNames) && matchEntryCondition(e, region, dt, base, axes, cel, locInfoOpt || null, false) && !mutedSet?.has(e.name));
   if (pool.length) {
@@ -1492,7 +1495,7 @@ function buildLocalSurprisePlan(seed, locInfo, dt, base, axes, cel, loreCatalog,
   let cursor = 0;
   const addPool = (pool, mass) => { if (!pool.length) return; const weights = pool.map(e => getCandidateWeight(e.name, chasedSet, blacklistSet)); const total = weights.reduce((a, b) => a + b, 0) || 1; pool.forEach((e, i) => { const p = mass * weights[i] / total; appendPlanCandidate(result.candidates, e, p, 'local', chasedSet, blacklistSet, mutedSet); }); };
   addPool(rare, rareGate);
-  addPool(micro, Math.max(0, microGate - (rare.length ? rareGate : 0)));
+  addPool(micro, (1 - (rare.length ? rareGate : 0)) * microGate);
   result.candidates.forEach(c => { c.start = cursor; c.end = cursor + c.probability; cursor = c.end; });
   result.totalProbability = cursor;
   return result;
@@ -1538,7 +1541,7 @@ function evaluateRegionCandidates(region, dt, base, axes, cel, loreCatalog, acti
 }
 
 function getEntryAxisTarget(entry, reg, cel, dt) {
-  const env = resolveEntryConditionEnvelope(entry, { region: reg, dt: dt || {}, cel });
+  const env = resolveEntryConditionEnvelope(entry, { region: reg, dt: dt || {}, cel, base: reg?.base });
   return { tMin: env.tempRange[0], tMax: env.tempRange[1], wMin: env.moistRange[0], wMax: env.moistRange[1], mMin: env.magicRange[0], mMax: env.magicRange[1], cel };
 }
 

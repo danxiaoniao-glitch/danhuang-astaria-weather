@@ -971,17 +971,23 @@ function bootAstariaWeather(host) {
   }
 
   function changeCreatureJournal(makeEvents) {
+    const revision = chatRevision;
     const floor = journalFloor();
     if (floor < 0) return;
-    const vars = h.getVariables({ type: 'chat' }) || {};
-    const events = loadCreatureJournal(vars, floor);
-    const state = replayCreatureJournal(events, STATE.creature.entries);
-    const additions = makeEvents(state);
-    if (!additions.length) return;
-    events.push(...additions.map(e => ({ ...e, floor })));
-    h.insertOrAssignVariables({ [CREATURE_JOURNAL_KEY]: events }, { type: 'chat' });
-    Object.assign(STATE.creature, replayCreatureJournal(events, STATE.creature.entries));
-    return syncLatest(false, { skipCodex: true });
+    return enqueueTurn(async () => {
+      if (revision !== chatRevision || floor !== journalFloor()) return;
+      if (firstInvalidFloor != null) await runSyncLatest(false);
+      if (revision !== chatRevision || floor !== journalFloor() || firstInvalidFloor != null) return;
+      const updated = chatVars.run(() => {
+        const events = loadCreatureJournal(h.getVariables({ type: 'chat' }), floor);
+        const additions = makeEvents(replayCreatureJournal(events, STATE.creature.entries));
+        if (!additions.length) return false;
+        events.push(...additions.map(event => ({ ...event, floor })));
+        h.insertOrAssignVariables({ [CREATURE_JOURNAL_KEY]: events }, { type: 'chat' });
+        return true;
+      });
+      if (updated) return runSyncLatest(false, { skipCodex: true });
+    });
   }
 
   function invalidateCreatureFloor(firstInvalid) {
@@ -1015,7 +1021,7 @@ function bootAstariaWeather(host) {
       enabled: state.enabled, msgId, turnIndex, history, unlocked: journal.unlocked,
       poolModes: state.poolModes, mutedIds: state.mutedIds, unlockedMode: loadPoolPolicy(h).unlockedMode
     });
-    const revealing = resident && !scene.revealed && hasCreatureApproachIntent(userText);
+    const revealing = resident && !scene.revealed && hasCreatureApproachIntent(userText, resident);
     const replayReveal = resident && scene.revealedAt === Number(msgId);
     const reveal = Boolean(revealing || replayReveal);
     const distant = selected || (resident && scene.msgId === Number(msgId) && !scene.revealed ? resident : null);
@@ -1036,18 +1042,33 @@ function bootAstariaWeather(host) {
     return { enabled: state.enabled, promptText, unlocked: journal.unlocked, events, scene: nextScene, pickedId: selected?.codexId, revealedId: reveal ? resident.codexId : null };
   }
 
-  async function syncLatest(forceCatalog, syncOpts) {
-    if (STATE.busy) {
-      const next = STATE.queuedSync || { forceCatalog: false, skipCodex: true };
-      next.forceCatalog = Boolean(next.forceCatalog || forceCatalog);
-      // Any ordinary sync must win over a coalesced fire-and-forget sync;
-      // only an all-skip queue may remain skipCodex=true.
-      next.skipCodex = Boolean(next.skipCodex && Boolean(syncOpts && syncOpts.skipCodex));
-      STATE.queuedSync = next;
-      return STATE.lastSnapshot;
+  let turnTail = Promise.resolve();
+  function enqueueTurn(task) {
+    STATE.queuedSync = null;
+    const done = turnTail.then(task);
+    turnTail = done.catch(() => {});
+    return done;
+  }
+
+  function syncLatest(forceCatalog, syncOpts) {
+    const queued = STATE.queuedSync;
+    if (queued) {
+      queued.forceCatalog ||= Boolean(forceCatalog);
+      queued.skipCodex &&= Boolean(syncOpts?.skipCodex);
+      return queued.done;
     }
+    const request = { forceCatalog: Boolean(forceCatalog), skipCodex: Boolean(syncOpts?.skipCodex) };
+    request.done = enqueueTurn(() => {
+      if (STATE.queuedSync === request) STATE.queuedSync = null;
+      return runSyncLatest(request.forceCatalog, request);
+    });
+    STATE.queuedSync = request;
+    return request.done;
+  }
+
+  async function runSyncLatest(forceCatalog, syncOpts) {
     STATE.busy = true;
-    const skipCodex = Boolean(syncOpts && syncOpts.skipCodex);
+    const skipCodex = Boolean(syncOpts?.skipCodex);
     const revision = chatRevision;
     try {
       await refreshCatalog(Boolean(forceCatalog));
@@ -1095,7 +1116,8 @@ function bootAstariaWeather(host) {
             }
           });
           if (!saved) throw new Error('Could not stage the weather snapshot');
-          if (collect) {
+          if (turnCtx.pureChassisMode) glow = false;
+          if (collect && !turnCtx.pureChassisMode) {
             const autoMintMemo = prefsStore.get('modMemoAutoCollect');
             const codexRes = recordCodexFromSnapshot(h, snap, {
               aiTexts,
@@ -1144,6 +1166,7 @@ function bootAstariaWeather(host) {
       coordinator.commitAndPublish(turn.reduced, turn.breakdown);
       publishApi(['snapshot', 'catalog', 'pool', 'codex', 'memo', 'tokenBudget']);
       await injection.ensureBridgeWorldbookSlots(h);
+      if (TOP.__astariaActiveToken !== instanceToken || revision !== chatRevision) return STATE.lastSnapshot;
       if (glow !== undefined) {
         if (STATE.memoBookCtrl) STATE.memoBookCtrl.setPurpleGlow(glow);
         else STATE.pendingPurpleGlow = glow;
@@ -1153,10 +1176,7 @@ function bootAstariaWeather(host) {
       if (STATE.memoBookCtrl) STATE.memoBookCtrl.refresh();
       return turn.snap;
     } finally {
-      const queued = STATE.queuedSync;
-      STATE.queuedSync = null;
       STATE.busy = false;
-      if (queued) await syncLatest(queued.forceCatalog, { skipCodex: queued.skipCodex });
     }
   }
 
@@ -1446,6 +1466,7 @@ function bootAstariaWeather(host) {
           if (p && p.name && (p.regionId === '__all__' || p.regionId === rid)) chasedSet.add(p.name);
         });
         return computeRegionSubRegions(rid, {
+          extension: environmentExtensions,
           seed: s.seed || getOrCreateSeed(),
           time: s.time,
           eternalNight: s.eternalNight,
@@ -1626,7 +1647,7 @@ function bootAstariaWeather(host) {
     const curRef = normalizeCdnRef(SCRIPT_VERSION);
     const guard = TOP.__ASTARIA_CDN_BOOT_GUARD__ || '';
     const decision = !cdnCfg.enabled ? 'disabled' : !cdnCfg.repo ? 'missing_repo'
-      : wantRef === curRef ? 'same_version' : guard === wantRef ? 'already_loading_target' : 'attempt_remote_takeover';
+      : wantRef === curRef && !readLocalCdnUrl(cdnCfg.repo) ? 'same_version' : guard === wantRef ? 'already_loading_target' : 'attempt_remote_takeover';
     const check = { enabled: cdnCfg.enabled, repo: cdnCfg.repo, targetRef: wantRef, localRef: curRef, guard, decision };
     reportCdn({ ...check, status: 'checked' });
     if (decision === 'attempt_remote_takeover') {

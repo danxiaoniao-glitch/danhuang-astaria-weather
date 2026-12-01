@@ -94,15 +94,19 @@ function computeCreaturePool(entries, snapshot, { enabled, msgId, turnIndex, his
   return { rows, selected, resident, scene, cooldownActive, ...poolSummary };
 }
 
-function hasCreatureApproachIntent(text) {
+function hasCreatureApproachIntent(text, entry) {
   const input = String(text || '').trim();
   if (/^(?:\/|[（(]\s*ooc)/i.test(input)) return false;
-  const action = '靠近|接近|走近|凑近|追踪|追查|跟踪|仔细观察|上前查看|近处看看|观察|互动|交涉|交战|攻击它|揭晓';
+  const action = '靠近|接近|走近|凑近|追踪|追查|跟踪|仔细观察|上前查看|近处看看|查看|观察|互动|交涉|交战|攻击它|遇敌|遭遇(?:魔物|敌人)|揭晓';
   const positive = new RegExp(action);
   const negative = new RegExp(`(?:不是|不会|不想|不要|不去|不再|不敢|不打算|不必|不能|不宜|不|别|勿|避免|拒绝)(?:再|继续|贸然|跟它|与它|和它)?(?:${action})`);
   return input.split(/[。！？；\n，]/).some(clause => {
     if (/^(?:\/|[（(]\s*ooc)/i.test(clause.trim()) || negative.test(clause)) return false;
-    return positive.test(clause);
+    if (!positive.test(clause)) return false;
+    if (entry?.name && clause.includes(entry.name)) return true;
+    if (/遇敌|遭遇(?:魔物|敌人)|交战|攻击它|近处看看|揭晓/.test(clause)) return true;
+    return /靠近|接近|走近|凑近|追踪|追查|跟踪|观察|查看|互动|交涉/.test(clause)
+      && /身影|剪影|魔物|野兽|生物|怪物|它/.test(clause);
   });
 }
 
@@ -252,7 +256,7 @@ function buildCreatureDirectory(entries, rows, text, playerTier, seed) {
 
 function buildCreaturePrompt(entry, bracketPair, opts = {}) {
   const sections = [];
-  const revealed = entry && (opts.phase === 'revealed' || opts.revealed === true || hasCreatureApproachIntent(opts.userText));
+  const revealed = entry && (opts.phase === 'revealed' || opts.revealed === true || hasCreatureApproachIntent(opts.userText, entry));
   if (revealed) sections.push(buildNearCreaturePrompt(entry, bracketPair || { open: '『', close: '』' }, opts.litKeys));
   else if (entry) sections.push([
     '[生灵：???（远景掠影）]',

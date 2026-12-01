@@ -341,9 +341,8 @@ function inferWeatherCondition(name, content) {
   if (/太阳雨/.test(name)) return 'rain_light';
   if (name === '云海光环' || name === '纱虹' || name === '流星雨' || name === '星钟归中' || name === '天帷大彗' || name === '夜之眼') return 'clear';
 
-  // Collect ALL condition/scene cues (excluding 常见地带/显现地带 so place names like 照雾台地 don't poison mist)
-  const rawCue = collectFields(content, ['出现条件', '时令倾向', '触发倾向', '源头', '交融源头', '景象']);
-  const text = (name + ' ' + (rawCue || content))
+  const rawCue = collectFields(content, ['出现条件', '时令倾向', '触发倾向', '源头与门槛', '源头', '交融源头']);
+  const text = (name + ' ' + rawCue)
     .replace(/无风无雨|没有半滴水|并未聚集雨云|干燥的雪/g, '');
 
   if (/暴雨|黑雨|洪涝|雷暴|雷雨|翠雷|冰雹/.test(text)) return 'storm';
@@ -412,7 +411,7 @@ function parseLoreEntries(rawEntries) {
     const months = parseMonths(seasonText);
 
     const explicitPeriods = extractField(content, ['触发时段']);
-    const periodText = explicitPeriods || collectFields(content, ['时令倾向', '出现条件', '触发倾向', '源头', '景象']);
+    const periodText = explicitPeriods || collectFields(content, ['时令倾向', '出现条件', '触发倾向', '源头与门槛', '源头']);
     const periods = parsePeriods(periodText);
 
     const explicitIcon = extractField(content, ['气象图标', '图标']);
