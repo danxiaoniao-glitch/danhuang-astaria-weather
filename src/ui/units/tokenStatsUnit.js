@@ -198,7 +198,7 @@ function createTokenStatsHelper(ctx) {
           <span>${briefChars} 字 · 约 ${briefTokens} Tokens</span>
         </div>
         <div class="aw-token-row">
-          <span><b>现象引擎</b>（物候引擎 · 本轮激活时计入）</span>
+          <span><b>现象引擎</b>（本轮激活时计入）</span>
           <span>${phenologyChars} 字 · 约 ${phenologyTokens} Tokens</span>
         </div>${memoRowHtml}
         <div class="aw-token-row">

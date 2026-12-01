@@ -8,6 +8,12 @@ const {
   bindDeclarativeFiltersEvents
 } = require('../units/filterToolbarUnit');
 const { formatLoreSections } = require('../units/loreArticleUnit');
+const {
+  updateWorkbenchShellHeader,
+  renderStudioSubviewIfActive,
+  renderEditEntryBtnHtml,
+  bindDetailEditEntryAction
+} = require('../units/splitShellUnit');
 
 const AW_GLOBAL_CUSTOM_CODEX_PAGES = new Map();
 let awActiveCodexRegistryInstance = null;
@@ -331,16 +337,16 @@ function createCodexPageRegistry(ctx) {
     ).join('');
 
     if (shell.headDiv) {
-      shell.headDiv._awKey = null;
-      shell.headDiv.innerHTML = `<div class="aw-card-title">${esc(title)}${subtitle ? ` <span class="aw-note-muted">${esc(subtitle)}</span>` : ''}${badgesHtml ? ` ${badgesHtml}` : ''}</div>
-        <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">${actionsHtml}<button type="button" class="aw-close-btn" data-aw-cx="close" data-aw-cx-act="close" aria-label="关闭图鉴">×</button></div>`;
-      const closeBtn = shell.headDiv.querySelector('[data-aw-cx-act="close"], [data-aw-cx="close"]');
-      if (closeBtn) {
-        closeBtn.onclick = ev => {
-          if (ev && ev.stopPropagation) ev.stopPropagation();
-          closeModal();
-        };
-      }
+      updateWorkbenchShellHeader(shell, {
+        ctx: liveCtx,
+        domainId: page.id,
+        force: true,
+        sharedActions: true,
+        titleHtml: `<div class="aw-card-title">${esc(title)}${subtitle ? ` <span class="aw-note-muted">${esc(subtitle)}</span>` : ''}${badgesHtml ? ` ${badgesHtml}` : ''}</div>`,
+        pageActionsHtml: actionsHtml,
+        onClose: closeModal,
+        onRender: requestRender
+      });
       shell.headDiv.querySelectorAll('[data-aw-decl-act]').forEach(btn => {
         btn.onclick = ev => {
           if (ev && ev.stopPropagation) ev.stopPropagation();
@@ -352,6 +358,10 @@ function createCodexPageRegistry(ctx) {
           }
         };
       });
+    }
+
+    if (renderStudioSubviewIfActive(shell, liveCtx)) {
+      return;
     }
 
     // 2. Filters
@@ -462,8 +472,13 @@ function createCodexPageRegistry(ctx) {
     const articleSpec = units.article ? resolveSpec(units.article) : null;
 
     let readerHtml = '';
+    const editBtnHtml = pageState.selectedId
+      ? renderEditEntryBtnHtml(liveCtx, { domain: page.id, entryId: pageState.selectedId })
+      : '';
     if (articleSpec && typeof articleSpec === 'object' && articleSpec.title) {
-      readerHtml += `<div class="aw-card-title">${esc(articleSpec.title)}${articleSpec.badge ? ` <span class="aw-tag-pill">${esc(articleSpec.badge)}</span>` : ''}</div>`;
+      readerHtml += `<div class="aw-card-head" style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap"><div class="aw-card-title">${esc(articleSpec.title)}${articleSpec.badge ? ` <span class="aw-tag-pill">${esc(articleSpec.badge)}</span>` : ''}</div>${editBtnHtml}</div>`;
+    } else if (editBtnHtml) {
+      readerHtml += `<div style="display:flex;justify-content:flex-end;margin-bottom:4px">${editBtnHtml}</div>`;
     }
     if (policySpec) {
       readerHtml += `<div class="aw-chip-row" style="margin:6px 0">${renderSegmentedPolicyHtml(policySpec)}</div>`;
@@ -499,6 +514,13 @@ function createCodexPageRegistry(ctx) {
     shell.bodyDiv.appendChild(readerDiv);
 
     mountOrUpdateDirectoryTree(listSlot, dirConfig);
+    if (pageState.selectedId) {
+      bindDetailEditEntryAction(readerDiv, liveCtx, {
+        domain: page.id,
+        entryId: pageState.selectedId,
+        onRender: requestRender
+      });
+    }
 
     if (policySpec) {
       bindSegmentedPolicyEvents(readerDiv, {

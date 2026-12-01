@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '1.6.2-player-b3c0d942';
+  const ASTARIA_BUILD_TOKEN = '1.6.2-player-fd2b4603';
 
 // ---- poolKernel.js ----
 // Domain-independent pool policy, weighted selection and floor history.
@@ -11370,16 +11370,20 @@ function ensureUiStyles(doc, host) {
         outline: none;
       }
       .aw-codex-search:focus { border-color: var(--theme-primary-bg, #8b3a2b); }
-      .aw-codex-body { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--aw-workbench-cols, minmax(0, 1.05fr) minmax(0, 1.25fr)); }
+      .aw-codex-body { flex: 1; min-height: 0; overflow: hidden; display: grid; grid-template-columns: var(--aw-workbench-cols, minmax(0, 1.05fr) minmax(0, 1.25fr)); }
       .aw-codex-list {
+        min-height: 0; min-width: 0;
         overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 8px;
         border-right: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent);
         display: flex; flex-direction: column; gap: 5px;
       }
       .aw-codex-reader {
+        min-height: 0; min-width: 0;
         overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 11px 13px;
       }
+      .aw-codex-reader > * { flex-shrink: 0; }
       .aw-codex-item {
+        flex-shrink: 0;
         display: flex; align-items: center; gap: 7px; padding: 6px 8px; border-radius: 8px; cursor: pointer; text-align: left;
         border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 30%, transparent);
         background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.08)) 60%, transparent);
@@ -11459,9 +11463,9 @@ function ensureUiStyles(doc, host) {
       .aw-creature-pool-summary--journal { background: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 7%, transparent); }
       .aw-creature-pool-summary--parchment { background: color-mix(in srgb, #ad854c 12%, transparent); }
       .aw-creature-pool-summary--minimal { border-width: 0 0 1px; border-radius: 0; }
-      [data-aw-codex-domain="phenology"] .aw-codex-body { display:block; overflow:auto; overscroll-behavior:contain; }
-      .aw-phenology-layout { display:grid; grid-template-columns:minmax(0,.72fr) minmax(0,1.28fr); gap:10px; min-width:0; padding:8px; }
-      .aw-phenology-list, .aw-phenology-reader, .aw-phenology-panel { min-width:0; }
+      .aw-phenology-list, .aw-phenology-reader { min-width:0; min-height:0; }
+      .aw-phenology-panel { min-width:0; flex-shrink:0; }
+      .aw-phenology-panel h3 { margin:0 0 2px; font-size:11px; font-weight:700; color:var(--theme-primary-bg,#8b3a2b); }
       .aw-phenology-list .aw-codex-item { min-width:0; }
       .aw-phenology-item-label { flex:1; min-width:0; overflow-wrap:anywhere; }
       .aw-phenology-columns { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); align-items:end; gap:6px; padding:8px 4px 4px; }
@@ -11469,11 +11473,16 @@ function ensureUiStyles(doc, host) {
       .aw-phenology-column strong { color:var(--theme-text-primary,#2b2015); font-size:11px; }
       .aw-phenology-column--focus { color:var(--theme-primary-bg,#8b3a2b); font-weight:700; }
       .aw-phenology-track { position:relative; box-sizing:border-box; width:min(100%,40px); height:125px; border:1px solid color-mix(in srgb,var(--theme-card-border,#8b7355) 60%,transparent); border-radius:5px; background:color-mix(in srgb,var(--theme-surface-muted,#e9dbbd) 55%,transparent); overflow:hidden; }
+      .aw-dev-preview .aw-phenology-track { height:84px; }
       .aw-phenology-column--focus .aw-phenology-track { border-color:var(--theme-primary-bg,#8b3a2b); outline:1px solid var(--theme-primary-bg,#8b3a2b); }
       .aw-phenology-track i { position:absolute; inset:auto 0 0; }
       .aw-phenology-track b { position:absolute; left:0; right:0; border-top:2px dashed #8d2f2f; filter:drop-shadow(0 1px #fff8e9); }
       .aw-phenology-detail { margin-top:8px; }
-      @media (max-width:520px) { .aw-phenology-layout { grid-template-columns:minmax(0,1fr); } .aw-phenology-list { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); } .aw-phenology-columns { gap:3px; } }
+      @media (max-width:520px) {
+        .aw-codex-body { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(130px,38%) minmax(0,1fr); }
+        .aw-codex-list { border-right:0; border-bottom:1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent); }
+        .aw-phenology-columns { gap:3px; }
+      }
       [data-aw-creature-radar-panel] .aw-radar-ax { grid-template-columns: 44px minmax(0, 1fr) auto; }
       [data-aw-creature-radar-panel] .aw-radar-ax > span,
       [data-aw-creature-radar-panel] .aw-lore-chip { white-space: nowrap; }
@@ -11646,9 +11655,10 @@ function ensureUiStyles(doc, host) {
         padding: 8px 10px; border-radius: 6px;
         background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.08)) 65%, transparent);
       }
-      .aw-dev-wrap { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); }
-      .aw-dev-form { overflow-y: auto; overscroll-behavior: contain; padding: 10px 12px; display: flex; flex-direction: column; gap: 7px; border-right: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent); }
-      .aw-dev-preview { overflow-y: auto; overscroll-behavior: contain; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+      .aw-dev-wrap { flex: 1; min-height: 0; overflow: hidden; display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); }
+      .aw-dev-form { min-height: 0; min-width: 0; overflow-y: auto; overscroll-behavior: contain; padding: 10px 12px; display: flex; flex-direction: column; gap: 7px; border-right: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent); }
+      .aw-dev-preview { min-height: 0; min-width: 0; overflow-y: auto; overscroll-behavior: contain; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+      .aw-dev-form > *, .aw-dev-preview > * { flex-shrink: 0; min-width: 0; }
       .aw-dev-row { display: flex; flex-direction: column; gap: 3px; }
       .aw-dev-row label { font-size: 10.5px; font-weight: 700; color: var(--theme-text-secondary, #5c4935); }
       .aw-dev-inp, .aw-dev-sel, .aw-dev-ta {
@@ -12141,6 +12151,29 @@ function ensureUiStyles(doc, host) {
 }
 
 // ---- ui/units/splitShellUnit.js ----
+const CODEX_THEMES = [
+  ['journal', '手札'],
+  ['parchment', '卷轴'],
+  ['archive', '星穹'],
+  ['minimal', '纯文']
+];
+
+function isDevStudioAvailable(ctx) {
+  const c = ctx || {};
+  if (c.devStudio && typeof c.devStudio.isDevEditionAvailable === 'function') {
+    return Boolean(c.devStudio.isDevEditionAvailable());
+  }
+  return Boolean(c.opts && c.opts.api && c.opts.api.authoring && c.opts.api.authoring.previewEntry);
+}
+
+function isPlayerEditionFlag(ctx) {
+  const c = ctx || {};
+  if (c.devStudio && typeof c.devStudio.isPlayerEdition === 'function') {
+    return Boolean(c.devStudio.isPlayerEdition());
+  }
+  return typeof ASTARIA_EDITION !== 'undefined' && ASTARIA_EDITION === 'player';
+}
+
 function splitShellDefaultPages(ctx) {
   const showCreature = ctx && ctx.showDomainTabs != null
     ? Boolean(ctx.showDomainTabs)
@@ -12151,7 +12184,7 @@ function splitShellDefaultPages(ctx) {
   return [
     { id: 'weather', label: '天象' },
     { id: 'creature', label: '生物' },
-    { id: 'phenology', label: '物候 (Demo)' }
+    { id: 'phenology', label: '🌾 现象' }
   ];
 }
 
@@ -12508,26 +12541,225 @@ function ensureWorkbenchShell(codexModal, ctx) {
 function updateWorkbenchShellHeader(shell, headerCfg) {
   if (!shell || !shell.headDiv || !headerCfg) return false;
   const headDiv = shell.headDiv;
-  if (headerCfg.headKey != null && !headerCfg.force && headDiv._awKey === headerCfg.headKey) {
+  const c = headerCfg.ctx || shell._ctx || {};
+  const UI = c.UI || {};
+  const opts = c.opts || {};
+  const api = opts.api;
+  const useShared = Boolean(
+    headerCfg.sharedActions ||
+    headerCfg.pageActionsHtml !== undefined ||
+    headerCfg.includeDevToggle ||
+    headerCfg.includeStyleMenu
+  );
+  const isDev = headerCfg.isDev != null ? Boolean(headerCfg.isDev) : isDevStudioAvailable(c);
+  const isPlayer = headerCfg.isPlayer != null ? Boolean(headerCfg.isPlayer) : isPlayerEditionFlag(c);
+  if (!isDev && UI) {
+    UI.codexDevOpen = false;
+    UI.codexCovenantOpen = false;
+  }
+  const inStudio = Boolean(UI.codexDevOpen || UI.codexCovenantOpen);
+  const effectiveKey = headerCfg.headKey != null
+    ? (useShared
+      ? `${headerCfg.headKey}|shared:${UI.codexTheme || 'journal'}|${Boolean(UI.codexStyleMenuOpen)}|${inStudio}|${isDev}`
+      : String(headerCfg.headKey))
+    : null;
+
+  if (effectiveKey != null && !headerCfg.force && headDiv._awKey === effectiveKey) {
     return false;
   }
-  if (headerCfg.headKey != null) headDiv._awKey = headerCfg.headKey;
+  if (effectiveKey != null) headDiv._awKey = effectiveKey;
+
+  const triggerRender = (force = true) => {
+    if (typeof headerCfg.onRender === 'function') headerCfg.onRender(force);
+    else if (typeof c.renderCodexModal === 'function') c.renderCodexModal(force);
+    else if (typeof c.requestRender === 'function') c.requestRender(force);
+  };
+  const isLocked = typeof headerCfg.isLocked === 'function'
+    ? headerCfg.isLocked
+    : () => splitShellIsConfirmLocked(c);
+
   if (typeof headerCfg.html === 'string') {
     headDiv.innerHTML = headerCfg.html;
+  } else if (useShared) {
+    const showDevBtn = isDev && headerCfg.includeDevToggle !== false;
+    const showStyleMenu = headerCfg.includeStyleMenu !== false;
+    const devBtnHtml = showDevBtn
+      ? `<button type="button" class="aw-chip ${inStudio ? 'aw-chip--on' : ''}" data-aw-cx="toggle-dev" title="通用制作台：可视化创作天象/魔物/现象/自定义域词条并写入世界书">${inStudio ? '返回图鉴' : '通用制作台'}</button>`
+      : '';
+    const themeChips = CODEX_THEMES.map(([tid, lbl]) =>
+      `<button type="button" class="aw-chip ${(UI.codexTheme || 'journal') === tid ? 'aw-chip--on' : ''}" data-aw-cx="theme-${tid}">${lbl}</button>`
+    ).join('');
+    const styleMenuHtml = showStyleMenu
+      ? `<div class="aw-codex-pop-wrap">
+          <button type="button" class="aw-chip ${UI.codexStyleMenuOpen ? 'aw-chip--on' : ''}" data-aw-cx="toggle-style-menu" title="切换图鉴排版风格">样式 ▾</button>
+          ${UI.codexStyleMenuOpen ? `<div class="aw-codex-pop-menu" data-aw-cx-style-menu="1">${themeChips}</div>` : ''}
+        </div>`
+      : '';
+    const pageActionsHtml = headerCfg.pageActionsHtml || '';
+    const closeAria = headerCfg.closeAriaLabel || '关闭图鉴';
+    const closeBtnHtml = `<button type="button" class="aw-close-btn" data-aw-cx="close" data-aw-cx-act="close" aria-label="${esc(closeAria)}">×</button>`;
+    const wrapCls = headerCfg.actionsWrapClass ? ` class="${esc(headerCfg.actionsWrapClass)}"` : '';
+    headDiv.innerHTML = `${headerCfg.titleHtml || ''}<div${wrapCls} style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">${devBtnHtml}${styleMenuHtml}${pageActionsHtml}${closeBtnHtml}</div>`;
   } else {
     headDiv.innerHTML = `${headerCfg.titleHtml || ''}${headerCfg.actionsHtml || ''}`;
   }
-  if (typeof headerCfg.onClose === 'function') {
-    const closeSel = headerCfg.closeSelector || '[data-aw-cx="close"]';
-    const closeBtn = headDiv.querySelector ? headDiv.querySelector(closeSel) : null;
-    if (closeBtn) {
-      closeBtn.onclick = ev => {
-        if (ev && ev.stopPropagation) ev.stopPropagation();
+
+  const closeSel = headerCfg.closeSelector || '[data-aw-cx="close"], [data-aw-cx-act="close"]';
+  const closeBtn = headDiv.querySelector ? headDiv.querySelector(closeSel) : null;
+  if (closeBtn) {
+    closeBtn.onclick = ev => {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      if (isLocked()) return;
+      if (typeof headerCfg.onClose === 'function') {
         headerCfg.onClose(ev);
+        return;
+      }
+      UI.codexOpen = false;
+      UI.codexStyleMenuOpen = false;
+      UI.codexTierMenuOpen = false;
+      UI.codexPrefMenuOpen = false;
+      if (typeof c.renderToolbar === 'function') c.renderToolbar();
+      triggerRender(false);
+    };
+  }
+
+  if (useShared && headDiv.querySelector) {
+    const togStyle = headDiv.querySelector('[data-aw-cx="toggle-style-menu"]');
+    if (togStyle) {
+      togStyle.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        if (isLocked()) return;
+        UI.codexStyleMenuOpen = !UI.codexStyleMenuOpen;
+        triggerRender(true);
+      };
+    }
+    if (headDiv.querySelectorAll) {
+      headDiv.querySelectorAll('[data-aw-cx^="theme-"]').forEach(tb => {
+        tb.onclick = ev => {
+          if (ev && ev.stopPropagation) ev.stopPropagation();
+          if (isLocked()) return;
+          const tid = tb.getAttribute('data-aw-cx').slice(6);
+          if (tid) {
+            UI.codexTheme = tid;
+            UI.codexStyleMenuOpen = false;
+            if (typeof c.savePrefs === 'function') c.savePrefs();
+            if (api && api.store && typeof api.store.patchPrefs === 'function') {
+              api.store.patchPrefs({ codexTheme: tid });
+            }
+            triggerRender(true);
+          }
+        };
+      });
+    }
+    const togDev = headDiv.querySelector('[data-aw-cx="toggle-dev"]');
+    if (togDev) {
+      togDev.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        if (isLocked()) return;
+        UI.codexStyleMenuOpen = false;
+        if (UI.codexDevOpen || UI.codexCovenantOpen) {
+          if (c.pageRegistry && typeof c.pageRegistry.clearSubviews === 'function') {
+            c.pageRegistry.clearSubviews();
+          } else {
+            UI.codexDevOpen = false;
+            UI.codexCovenantOpen = false;
+          }
+          if (UI.codexModal) UI.codexModal._awKey = null;
+          shell.creatureBodyHtml = null;
+          shell.creatureSetupKey = null;
+        } else {
+          const targetDomain = headerCfg.domainId || UI.codexDomain || 'weather';
+          if (
+            targetDomain === 'weather' ||
+            targetDomain === 'creature' ||
+            targetDomain === 'phenology' ||
+            String(targetDomain).startsWith('custom_')
+          ) {
+            UI.devActiveDomain = targetDomain;
+          }
+          if (isPlayer && !UI.covenantSigned) {
+            UI._covChecks = (COVENANT_CLAUSES || []).map(() => false);
+            if (c.pageRegistry && typeof c.pageRegistry.pushSubview === 'function') {
+              c.pageRegistry.pushSubview('covenant');
+            } else {
+              UI.codexCovenantOpen = true;
+            }
+          } else if (c.pageRegistry && typeof c.pageRegistry.pushSubview === 'function') {
+            c.pageRegistry.pushSubview('devStudio');
+          } else {
+            UI.codexDevOpen = true;
+          }
+        }
+        triggerRender(true);
       };
     }
   }
   return true;
+}
+
+function renderStudioSubviewIfActive(shell, ctx, extraOpts) {
+  const c = ctx || (shell && shell._ctx) || {};
+  const UI = c.UI || {};
+  const devStudio = c.devStudio || null;
+  const isDev = isDevStudioAvailable(c);
+  if (!isDev || !devStudio) return false;
+  const inStudio = Boolean(UI.codexDevOpen || UI.codexCovenantOpen);
+  if (shell && shell.filtersDiv && shell.filtersDiv.style) {
+    shell.filtersDiv.style.display = inStudio ? 'none' : 'flex';
+  }
+  if (!inStudio) return false;
+  if (UI.codexModal) UI.codexModal._awKey = null;
+  if (shell) {
+    shell.creatureBodyHtml = null;
+  }
+  const cm = UI.codexModal || shell;
+  if (UI.codexCovenantOpen && typeof devStudio.renderCovenantSubview === 'function') {
+    devStudio.renderCovenantSubview(cm, shell);
+    return true;
+  }
+  if (UI.codexDevOpen && typeof devStudio.renderDevStudioPane === 'function') {
+    devStudio.renderDevStudioPane(cm, shell, {
+      fromPageRender: true,
+      forceRebuild: Boolean(extraOpts && extraOpts.forceRebuild)
+    });
+    return true;
+  }
+  return false;
+}
+
+function renderEditEntryBtnHtml(ctx, cfg) {
+  if (!isDevStudioAvailable(ctx)) return '';
+  const spec = cfg || {};
+  const domain = spec.domain || (ctx && ctx.UI && ctx.UI.codexDomain) || 'weather';
+  const label = spec.label || '✎ 编辑此条';
+  const title = spec.title || '在通用制作台中打开并编辑此词条';
+  return `<button type="button" class="aw-chip" data-aw-cx="edit-entry" data-aw-edit-domain="${esc(domain)}" title="${esc(title)}">${esc(label)}</button>`;
+}
+
+function bindDetailEditEntryAction(containerEl, ctx, cfg) {
+  if (!containerEl || typeof containerEl.querySelector !== 'function') return;
+  const c = ctx || {};
+  const spec = cfg || {};
+  const btn = containerEl.querySelector('[data-aw-cx="edit-entry"]');
+  if (!btn) return;
+  btn.onclick = ev => {
+    if (ev && ev.stopPropagation) ev.stopPropagation();
+    if (splitShellIsConfirmLocked(c)) return;
+    const domain = spec.domain || btn.getAttribute('data-aw-edit-domain') || (c.UI && c.UI.codexDomain) || 'weather';
+    const entryId = spec.entryId != null ? spec.entryId : (btn.getAttribute('data-aw-edit-id') || '');
+    const devStudio = c.devStudio || null;
+    if (devStudio && typeof devStudio.openAndLoadEntry === 'function') {
+      devStudio.openAndLoadEntry(domain, spec.entry || entryId);
+      return;
+    }
+    if (c.UI) {
+      c.UI.devActiveDomain = domain;
+      c.UI.codexDevOpen = true;
+    }
+    if (typeof spec.onRender === 'function') spec.onRender(true);
+    else if (typeof c.renderCodexModal === 'function') c.renderCodexModal(true);
+    else if (typeof c.requestRender === 'function') c.requestRender(true);
+  };
 }
 
 // ---- ui/units/directoryTreeUnit.js ----
@@ -13645,7 +13877,7 @@ function createTokenStatsHelper(ctx) {
           <span>${briefChars} 字 · 约 ${briefTokens} Tokens</span>
         </div>
         <div class="aw-token-row">
-          <span><b>现象引擎</b>（物候引擎 · 本轮激活时计入）</span>
+          <span><b>现象引擎</b>（本轮激活时计入）</span>
           <span>${phenologyChars} 字 · 约 ${phenologyTokens} Tokens</span>
         </div>${memoRowHtml}
         <div class="aw-token-row">
@@ -14291,16 +14523,16 @@ function createCodexPageRegistry(ctx) {
     ).join('');
 
     if (shell.headDiv) {
-      shell.headDiv._awKey = null;
-      shell.headDiv.innerHTML = `<div class="aw-card-title">${esc(title)}${subtitle ? ` <span class="aw-note-muted">${esc(subtitle)}</span>` : ''}${badgesHtml ? ` ${badgesHtml}` : ''}</div>
-        <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">${actionsHtml}<button type="button" class="aw-close-btn" data-aw-cx="close" data-aw-cx-act="close" aria-label="关闭图鉴">×</button></div>`;
-      const closeBtn = shell.headDiv.querySelector('[data-aw-cx-act="close"], [data-aw-cx="close"]');
-      if (closeBtn) {
-        closeBtn.onclick = ev => {
-          if (ev && ev.stopPropagation) ev.stopPropagation();
-          closeModal();
-        };
-      }
+      updateWorkbenchShellHeader(shell, {
+        ctx: liveCtx,
+        domainId: page.id,
+        force: true,
+        sharedActions: true,
+        titleHtml: `<div class="aw-card-title">${esc(title)}${subtitle ? ` <span class="aw-note-muted">${esc(subtitle)}</span>` : ''}${badgesHtml ? ` ${badgesHtml}` : ''}</div>`,
+        pageActionsHtml: actionsHtml,
+        onClose: closeModal,
+        onRender: requestRender
+      });
       shell.headDiv.querySelectorAll('[data-aw-decl-act]').forEach(btn => {
         btn.onclick = ev => {
           if (ev && ev.stopPropagation) ev.stopPropagation();
@@ -14312,6 +14544,10 @@ function createCodexPageRegistry(ctx) {
           }
         };
       });
+    }
+
+    if (renderStudioSubviewIfActive(shell, liveCtx)) {
+      return;
     }
 
     // 2. Filters
@@ -14422,8 +14658,13 @@ function createCodexPageRegistry(ctx) {
     const articleSpec = units.article ? resolveSpec(units.article) : null;
 
     let readerHtml = '';
+    const editBtnHtml = pageState.selectedId
+      ? renderEditEntryBtnHtml(liveCtx, { domain: page.id, entryId: pageState.selectedId })
+      : '';
     if (articleSpec && typeof articleSpec === 'object' && articleSpec.title) {
-      readerHtml += `<div class="aw-card-title">${esc(articleSpec.title)}${articleSpec.badge ? ` <span class="aw-tag-pill">${esc(articleSpec.badge)}</span>` : ''}</div>`;
+      readerHtml += `<div class="aw-card-head" style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap"><div class="aw-card-title">${esc(articleSpec.title)}${articleSpec.badge ? ` <span class="aw-tag-pill">${esc(articleSpec.badge)}</span>` : ''}</div>${editBtnHtml}</div>`;
+    } else if (editBtnHtml) {
+      readerHtml += `<div style="display:flex;justify-content:flex-end;margin-bottom:4px">${editBtnHtml}</div>`;
     }
     if (policySpec) {
       readerHtml += `<div class="aw-chip-row" style="margin:6px 0">${renderSegmentedPolicyHtml(policySpec)}</div>`;
@@ -14459,6 +14700,13 @@ function createCodexPageRegistry(ctx) {
     shell.bodyDiv.appendChild(readerDiv);
 
     mountOrUpdateDirectoryTree(listSlot, dirConfig);
+    if (pageState.selectedId) {
+      bindDetailEditEntryAction(readerDiv, liveCtx, {
+        domain: page.id,
+        entryId: pageState.selectedId,
+        onRender: requestRender
+      });
+    }
 
     if (policySpec) {
       bindSegmentedPolicyEvents(readerDiv, {
@@ -15171,7 +15419,7 @@ function createDevStudioController(ctx) {
     return {
       bookMode: (baseBook && baseBook.bookMode) || 'existing',
       targetBook: (baseBook && baseBook.targetBook) || '',
-      newBookName: (baseBook && baseBook.newBookName) || '《阿斯塔利亚物候现象拓展》',
+      newBookName: (baseBook && baseBook.newBookName) || '《阿斯塔利亚世界现象拓展》',
       bindGlobal: Boolean(baseBook && baseBook.bindGlobal),
       name: '',
       allRegions: true,
@@ -15451,6 +15699,8 @@ function createDevStudioController(ctx) {
     const f = ensureDevDraft();
     const { DEV_TIER_META: tierMeta } = getAuthoringMeta();
     if (!entry) return f;
+    const srcBook = entry._world || entry.world || entry.book || '';
+    if (srcBook) f.targetBook = srcBook;
     f.name = entry.name || '';
     if (entry.tier && tierMeta && tierMeta[entry.tier]) {
       f.tier = entry.tier;
@@ -15490,14 +15740,46 @@ function createDevStudioController(ctx) {
   function applyEntryToCreatureDraft(entry) {
     const cf = ensureCreatureDraft();
     if (!entry) return cf;
+    const srcBook = entry._world || entry.world || entry.book || '';
+    if (srcBook) cf.targetBook = srcBook;
     cf.name = entry.name || '';
     const parsed = parseSimpleYamlFields(entry.body || entry.content || '');
     const fd = Object.assign({}, parsed.fields, entry.fields || {});
-    if (entry.category || fd['生物分类']) cf.category = fd['生物分类'] || entry.category || cf.category;
-    if (fd['生命层级']) cf.lifeLevel = fd['生命层级'];
+    if (entry.classification || entry.category || fd['生物分类']) {
+      const rawCat = fd['生物分类'] || entry.classification || entry.category || cf.category;
+      const matchedCat = CREATURE_CATEGORIES.find(c => c === rawCat || c.includes(rawCat) || rawCat.includes(c));
+      cf.category = matchedCat || rawCat;
+    }
+    if (fd['生命层级']) {
+      cf.lifeLevel = fd['生命层级'];
+    } else if (entry.lifeLevel && Number.isFinite(entry.lifeLevel.min)) {
+      const lvIdx = Math.max(1, Math.min(6, Number(entry.lifeLevel.min))) - 1;
+      if (CREATURE_LIFE_LEVELS[lvIdx]) cf.lifeLevel = CREATURE_LIFE_LEVELS[lvIdx];
+    }
     if (entry.rarityLabel || fd['稀有度']) cf.rarity = fd['稀有度'] || entry.rarityLabel || cf.rarity;
     if (entry.sizeClass) cf.sizeClass = entry.sizeClass;
     if (entry.imageUrl || fd['图鉴配图']) cf.imageUrl = entry.imageUrl || fd['图鉴配图'] || '';
+    if (entry.geography && Array.isArray(entry.geography.regionIds) && entry.geography.regionIds.length) {
+      cf.regionIds = entry.geography.regionIds.slice();
+    }
+    if (Array.isArray(entry.fragments) && entry.fragments.length) {
+      const abFromFrags = [];
+      const drFromFrags = [];
+      entry.fragments.forEach(fr => {
+        if (!fr || !fr.key) return;
+        if (['核心定义', '生命本质', '外形', '体型', '栖息地', '生态与习性'].includes(fr.key) && fr.text) {
+          cf.fields[fr.key] = String(fr.text);
+        } else if ((fr.key === '驯养与用途' || fr.key === '互动与用途') && fr.text) {
+          cf.fields['驯养与用途'] = String(fr.text);
+        } else if (fr.key.startsWith('ability_') && (fr.name || fr.text)) {
+          abFromFrags.push({ name: String(fr.name || ''), desc: String(fr.text || '') });
+        } else if (fr.key.startsWith('drop_') && (fr.name || fr.text)) {
+          drFromFrags.push({ name: String(fr.name || ''), desc: String(fr.text || '') });
+        }
+      });
+      if (abFromFrags.length) cf.abilities = abFromFrags;
+      if (drFromFrags.length) cf.drops = drFromFrags;
+    }
     ['核心定义', '生命本质', '外形', '体型', '栖息地', '生态与习性'].forEach(k => {
       if (fd[k] != null) cf.fields[k] = String(fd[k]);
     });
@@ -15524,19 +15806,49 @@ function createDevStudioController(ctx) {
   function applyEntryToPhenologyDraft(entry) {
     const pf = ensurePhenologyDraft();
     if (!entry) return pf;
+    const srcBook = entry._world || entry.world || entry.book || '';
+    if (srcBook) pf.targetBook = srcBook;
     pf.name = entry.name || '';
     const parsed = parseSimpleYamlFields(entry.body || entry.content || '');
-    const fd = parsed.fields;
-    if (fd['现象性质']) pf.valence = fd['现象性质'];
-    else if (entry.category) pf.valence = entry.category;
-    if (fd['现象烈度']) pf.severity = fd['现象烈度'];
-    if (fd['时令']) pf.season = PHENO_SEASONS.find(s => fd['时令'].includes(s)) || pf.season;
+    const fd = Object.assign({}, parsed.fields, entry.fields || {});
+    const valenceMap = { good: '好', neutral: '中', bad: '坏' };
+    const severityMap = { trace: '极轻度', light: '轻度', moderate: '中度', severe: '剧烈', extreme: '极度剧烈' };
+    const stageMap = { low: '低', mid: '中', high: '高' };
+    if (fd['现象性质']) {
+      pf.valence = fd['现象性质'];
+    } else if (entry.rule && valenceMap[entry.rule.valence]) {
+      pf.valence = valenceMap[entry.rule.valence];
+    } else if (entry.category && ['好', '中', '坏'].includes(entry.category)) {
+      pf.valence = entry.category;
+    }
+    if (fd['现象烈度']) {
+      pf.severity = fd['现象烈度'];
+    } else if (entry.rule && severityMap[entry.rule.severity]) {
+      pf.severity = severityMap[entry.rule.severity];
+    }
+    if (fd['时令']) {
+      pf.season = PHENO_SEASONS.find(s => fd['时令'].includes(s)) || pf.season;
+    } else if (entry.rule && Array.isArray(entry.rule.seasons) && entry.rule.seasons.length === 1) {
+      const sMap = ['初春', '盛夏', '金秋', '寒冬'];
+      if (sMap[entry.rule.seasons[0]]) pf.season = sMap[entry.rule.seasons[0]];
+    }
     if (fd['显现时机']) {
       const slotFound = PHENO_SLOTS.find(([, lbl]) => fd['显现时机'].includes(lbl) || (lbl === '生态失衡' && fd['显现时机'].includes('失衡')));
       if (slotFound) pf.slotLabel = slotFound[1];
       if (fd['显现时机'].includes('高')) pf.stage = '高';
       else if (fd['显现时机'].includes('中')) pf.stage = '中';
       else pf.stage = '低';
+    } else if (entry.rule && Array.isArray(entry.rule.slotGates) && entry.rule.slotGates[0]) {
+      const gate = entry.rule.slotGates[0];
+      const slotFound = PHENO_SLOTS.find(([sid]) => sid === gate.slot);
+      if (slotFound) pf.slotLabel = slotFound[1];
+      if (stageMap[gate.stage]) pf.stage = stageMap[gate.stage];
+    } else if (Array.isArray(entry.requirements) && entry.requirements[0]) {
+      const req = entry.requirements[0];
+      const slotFound = PHENO_SLOTS.find(([sid]) => sid === req.slot);
+      if (slotFound) pf.slotLabel = slotFound[1];
+      const minVal = Number(req.min || 0);
+      pf.stage = minVal >= 88 ? '高' : (minVal >= 65 ? '中' : '低');
     }
     if (fd['景象']) pf.scene = fd['景象'];
     else if (entry.summary) pf.scene = entry.summary;
@@ -15555,6 +15867,8 @@ function createDevStudioController(ctx) {
   function applyEntryToCustomDraft(domainId, entry, meta) {
     const xf = ensureCustomDomainDraft(domainId, meta);
     if (!entry) return xf;
+    const srcBook = entry._world || entry.world || entry.book || '';
+    if (srcBook) xf.targetBook = srcBook;
     xf.name = entry.name || '';
     const parsed = parseSimpleYamlFields(entry.body || entry.content || '');
     const srcFields = Object.assign({}, parsed.fields, entry.fields || {});
@@ -15580,7 +15894,8 @@ function createDevStudioController(ctx) {
     </div>`;
   }
 
-  function renderWorldbookTargetSection(form, books) {
+  function renderWorldbookTargetSection(form, rawBooks) {
+    const books = (Array.isArray(rawBooks) ? rawBooks : []).filter(b => typeof b === 'string' && b && !b.includes('[object Promise]'));
     let fh = `<div class="aw-dev-row"><label>目标世界书（自由选择已有或新建，不绑定角色/对话）</label>
       <div class="aw-chip-row">
         <button type="button" class="aw-chip ${form.bookMode === 'existing' ? 'aw-chip--on' : ''}" data-aw-dev="mode-existing" data-aw-dev-book-mode="existing">选择已有世界书</button>
@@ -15821,11 +16136,14 @@ function createDevStudioController(ctx) {
     }
   }
 
-  function renderPhenologyPreview(previewEl, pf) {
+  function renderPhenologyPreview(previewEl, pf, onlyDynamic) {
     if (!previewEl) return;
     const UI = getUI();
     const opts = getOpts();
-    const slots = UI.devPhenoSimSlots || { heat: 52, cold: 30, drought: 25, mana: 55, imbalance: 20 };
+    if (!UI.devPhenoSimSlots) {
+      UI.devPhenoSimSlots = { heat: 52, cold: 30, drought: 25, mana: 55, imbalance: 20 };
+    }
+    const slots = UI.devPhenoSimSlots;
     const payload = buildPhenologyPayload(pf, true);
     const preview = opts.api?.authoring?.previewEntry ? opts.api.authoring.previewEntry('phenology', payload) : { title: payload.comment, content: '' };
 
@@ -15854,19 +16172,10 @@ function createDevStudioController(ctx) {
       renderer: 'vertical-gauges',
       theme: UI.codexTheme || 'journal',
       panelAttrs: 'data-aw-dev-live-radar="phenology"',
-      title: '◎ 五槽交互式蓄压推演（45 初显 · 65 盈盛 · 88 宣泄红线）',
+      title: '◎ 现象五槽蓄压推演（45 初显 · 65 盈盛 · 88 宣泄红线）',
       dimensions: gaugeDims,
       cue: (live && live.cue) || ''
     });
-
-    const simSlidersHtml = PHENO_SLOTS.map(([id, label]) => {
-      const v = clampNum(slots[id], 0, 120, 0);
-      return `<div class="aw-dev-sim-row">
-        <span>${esc(label)}</span>
-        <input type="range" class="aw-slider" min="0" max="120" value="${v}" data-aw-dev-sim-slot="${id}">
-        <b class="aw-dev-sim-val">${v}</b>
-      </div>`;
-    }).join('');
 
     const isActive = Boolean(live && live.active);
     const reqsHtml = ((live && live.requirements) || []).map(req => {
@@ -15875,14 +16184,16 @@ function createDevStudioController(ctx) {
       return `<span class="aw-lore-chip" style="color:${req.met ? '#2f6f4e' : '#b45309'}">${req.met ? '✓' : '✕'} ${esc(slotName)} ${req.value} ∈ [${req.min}..${maxStr})</span>`;
     }).join('');
 
-    previewEl.innerHTML = `
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
-        <b style="font-size:12px">物候五槽实时激活沙盘</b>
+    const topHtml = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:6px">
+        <b style="font-size:12px">现象五槽实时激活沙盘</b>
         <span class="aw-dev-active-badge ${isActive ? 'is-active' : ''}" data-aw-dev-pheno-active="${isActive ? '1' : '0'}">${isActive ? '✓ 当前槽位下已亮起激活' : '○ 当前槽位未达触发门槛'}</span>
       </div>
       ${gaugesHtml}
-      <div class="aw-dev-sim-box">${simSlidersHtml}</div>
-      ${live ? `<div class="aw-lore-sec" style="border-style:solid;padding:7px 9px;font-size:11px">
+    `;
+
+    const bottomHtml = `
+      ${live ? `<div class="aw-lore-sec" style="border-style:solid;padding:7px 9px;font-size:11px;margin-bottom:8px">
         <div class="aw-chip-row" style="margin-bottom:5px">${reqsHtml}</div>
         <div class="aw-note-muted">基础权重：<b>${esc(String(live.baseWeight ?? ''))}</b> ｜ 产出标签：<b>${esc((live.worldTags || []).join(', '))}</b> ｜ 环境契合：<b>${live.siteMatches ? '✓ 满足' : '✕ 未满'}</b></div>
         <div style="margin-top:4px"><b>提示词预览：</b>${esc(live.cue || '')}</div>
@@ -15891,13 +16202,42 @@ function createDevStudioController(ctx) {
       ${renderExportedJsonBlock()}
     `;
 
+    const topZone = onlyDynamic && previewEl.querySelector ? previewEl.querySelector('[data-aw-dev-pheno-top="1"]') : null;
+    const bottomZone = onlyDynamic && previewEl.querySelector ? previewEl.querySelector('[data-aw-dev-pheno-bottom="1"]') : null;
+    if (topZone && bottomZone) {
+      topZone.innerHTML = topHtml;
+      bottomZone.innerHTML = bottomHtml;
+      return;
+    }
+
+    const simSlidersHtml = PHENO_SLOTS.map(([id, label]) => {
+      const v = clampNum(slots[id], 0, 120, 0);
+      return `<div class="aw-dev-sim-row">
+        <span>${esc(label)}</span>
+        <input type="range" class="aw-slider" min="0" max="120" value="${v}" data-aw-dev-sim-slot="${id}">
+        <b class="aw-dev-sim-val" data-aw-dev-sim-val="${id}">${v}</b>
+      </div>`;
+    }).join('');
+
+    previewEl.innerHTML = `
+      <div data-aw-dev-pheno-top="1">${topHtml}</div>
+      <div class="aw-dev-sim-box">
+        <div class="aw-sec-label" style="margin-bottom:2px">模拟调节五槽蓄压值（拖动滑块实时验算）</div>
+        ${simSlidersHtml}
+      </div>
+      <div data-aw-dev-pheno-bottom="1">${bottomHtml}</div>
+    `;
+
     previewEl.querySelectorAll('[data-aw-dev-sim-slot]').forEach(inp => {
       inp.oninput = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         const k = inp.getAttribute('data-aw-dev-sim-slot');
         if (k) {
-          UI.devPhenoSimSlots[k] = clampNum(inp.value, 0, 120, 0);
-          renderPhenologyPreview(previewEl, pf);
+          const nextV = clampNum(inp.value, 0, 120, 0);
+          UI.devPhenoSimSlots[k] = nextV;
+          const valEl = previewEl.querySelector(`[data-aw-dev-sim-val="${k}"]`);
+          if (valEl) valEl.textContent = String(nextV);
+          renderPhenologyPreview(previewEl, pf, true);
         }
       };
     });
@@ -15919,7 +16259,7 @@ function createDevStudioController(ctx) {
       <div class="aw-dev-guard-card">
         <div style="font-weight:700;margin-bottom:3px">🛡 有边界开放 · 四道 Prompt 硬护栏说明</div>
         <ul class="aw-dev-mini-ul">
-          <li><b>共享唯一扩展汇总槽</b>：所有自建域仅汇入 <code>[DLC][扩展][前端自定义域汇总注入]</code>，不污染主天象/魔物/物候槽位。</li>
+          <li><b>共享唯一扩展汇总槽</b>：所有自建域仅汇入 <code>[DLC][扩展][前端自定义域汇总注入]</code>，不污染主天象/魔物/现象槽位。</li>
           <li><b>单域硬上限 &lt;= 200 Tokens</b>：超出部分在引擎汇编层自动截断，防止单域刷屏。</li>
           <li><b>全部自建域汇总 &lt;= 450 Tokens 熔断</b>：全局总预算硬熔断，守护上下文窗口。</li>
           <li><b>纯底盘留白总闸统管</b>：所有自建域默认 <code>skipSamplingInPureChassis: true</code>，纯底盘模式下自动静默。</li>
@@ -15964,33 +16304,122 @@ function createDevStudioController(ctx) {
   function listCatalogEntriesForDomain(domainId) {
     const opts = getOpts();
     const domains = opts.api && opts.api.domains;
-    if (!domains) return [];
     if (domainId === 'weather') {
-      const cat = domains.getCatalog && domains.getCatalog('weather');
+      const cat = (domains && domains.getCatalog && domains.getCatalog('weather'))
+        || (typeof opts.getCatalog === 'function' ? opts.getCatalog() : null);
       return (cat && (cat.enabled || cat.all)) || [];
     }
     if (domainId === 'creature') {
-      const cat = domains.getCatalog && domains.getCatalog('creature');
-      return (cat && (cat.entries || cat.all)) || [];
+      const ev = domains && domains.getEvaluatedState && domains.getEvaluatedState('creature');
+      if (ev && Array.isArray(ev.entries) && ev.entries.length) return ev.entries;
+      const cat = domains && domains.getCatalog && domains.getCatalog('creature');
+      if (cat && (cat.entries || cat.all)) return cat.entries || cat.all;
+      const st = typeof opts.getCreatureState === 'function' ? opts.getCreatureState() : null;
+      return (st && st.entries) || [];
     }
     if (domainId === 'phenology') {
-      const ev = domains.getEvaluatedState && domains.getEvaluatedState('phenology');
+      const ev = (domains && domains.getEvaluatedState && domains.getEvaluatedState('phenology'))
+        || (typeof opts.getPhenology === 'function' ? opts.getPhenology() : null);
       if (ev && Array.isArray(ev.entries) && ev.entries.length) return ev.entries;
-      const cat = domains.getCatalog && domains.getCatalog('phenology');
+      const cat = domains && domains.getCatalog && domains.getCatalog('phenology');
       return (cat && cat.all) || [];
     }
     if (domainId === '__manifest__') {
-      const list = (domains.list && domains.list()) || [];
+      const list = (domains && domains.list && domains.list()) || [];
       return list.filter(d => d && typeof d.id === 'string' && d.id.startsWith('custom_')).map(d => {
         const m = opts.api?.authoring?.getDomainMeta?.(d.id) || {};
         return { name: `${m.label || d.label || d.id} (${d.id})`, _manifest: m };
       });
     }
     if (typeof domainId === 'string' && domainId.startsWith('custom_')) {
-      const cat = domains.getCatalog && domains.getCatalog(domainId);
+      const cat = domains && domains.getCatalog && domains.getCatalog(domainId);
       return (cat && cat.all) || [];
     }
     return [];
+  }
+
+  function syncSavedEntryToCodex(domainId, entryName) {
+    const UI = getUI();
+    const clean = String(entryName || '').trim();
+    if (!clean) return;
+    if (domainId === 'weather') {
+      UI.codexSelectedName = clean;
+    } else if (domainId === 'creature') {
+      if (UI.creatureCodex) UI.creatureCodex.selected = clean;
+    } else if (domainId === 'phenology') {
+      UI.phenologySelectedId = clean;
+    }
+    if (c.pageRegistry && typeof c.pageRegistry.getPageState === 'function') {
+      const st = c.pageRegistry.getPageState(domainId);
+      if (st) st.selectedId = clean;
+    }
+    if (UI.codexModal) {
+      UI.codexModal._awKey = null;
+      if (UI.codexModal._awShell) {
+        UI.codexModal._awShell.creatureBodyHtml = null;
+        UI.codexModal._awShell.creatureSetupKey = null;
+      }
+    }
+  }
+
+  function openAndLoadEntry(domainId, entryOrId) {
+    if (!isDevEditionAvailable()) return false;
+    const UI = getUI();
+    const opts = getOpts();
+    const targetDomain = domainId === 'phenomena' ? 'phenology' : String(domainId || UI.codexDomain || 'weather');
+    UI.devActiveDomain = targetDomain;
+    UI.codexStyleMenuOpen = false;
+
+    const list = listCatalogEntriesForDomain(targetDomain);
+    let targetEntry = null;
+    if (entryOrId && typeof entryOrId === 'object') {
+      const key = String(entryOrId.id || entryOrId.codexId || entryOrId.name || '');
+      const matched = list.find(en =>
+        en && (en === entryOrId || en.id === key || en.codexId === key || en.name === entryOrId.name)
+      );
+      targetEntry = matched ? Object.assign({}, matched, entryOrId) : entryOrId;
+    } else if (entryOrId != null && String(entryOrId)) {
+      const key = String(entryOrId);
+      targetEntry = list.find(en =>
+        en && (en.id === key || en.codexId === key || en.name === key || `phenology:${en.name}` === key)
+      ) || null;
+    }
+
+    if (targetEntry) {
+      UI._devLoadedEntryKey = String(targetEntry.id || targetEntry.codexId || targetEntry.name || '');
+      if (targetDomain === 'weather') {
+        applyEntryToDevDraft(targetEntry);
+        ensureDevDraft().statusMsg = `✓ 已载入天象「${targetEntry.name}」`;
+      } else if (targetDomain === 'creature') {
+        applyEntryToCreatureDraft(targetEntry);
+        ensureCreatureDraft().statusMsg = `✓ 已载入魔物「${targetEntry.name}」`;
+      } else if (targetDomain === 'phenology') {
+        applyEntryToPhenologyDraft(targetEntry);
+        ensurePhenologyDraft().statusMsg = `✓ 已载入现象「${targetEntry.name}」`;
+      } else if (targetDomain.startsWith('custom_')) {
+        let meta = {};
+        try { meta = opts.api?.authoring?.getDomainMeta?.(targetDomain) || {}; } catch (e) { meta = {}; }
+        applyEntryToCustomDraft(targetDomain, targetEntry, meta);
+        ensureCustomDomainDraft(targetDomain, meta).statusMsg = `✓ 已载入词条「${targetEntry.name}」`;
+      }
+    }
+
+    UI._devForceRebuildNext = true;
+    const { COVENANT_CLAUSES: covClauses } = getAuthoringMeta();
+    if (isPlayerEdition() && !UI.covenantSigned) {
+      UI._covChecks = (covClauses || []).map(() => false);
+      if (c.pageRegistry && typeof c.pageRegistry.pushSubview === 'function') {
+        c.pageRegistry.pushSubview('covenant');
+      } else {
+        UI.codexCovenantOpen = true;
+      }
+    } else if (c.pageRegistry && typeof c.pageRegistry.pushSubview === 'function') {
+      c.pageRegistry.pushSubview('devStudio');
+    } else {
+      UI.codexDevOpen = true;
+    }
+    triggerRender(true);
+    return true;
   }
 
   function playCurtainReveal(cm, onDone) {
@@ -16049,9 +16478,10 @@ function createDevStudioController(ctx) {
     const opts = getOpts();
     const { DEV_TIER_META: tierMeta, COVENANT_CLAUSES: covClauses, createDefaultDevForm: createForm } = getAuthoringMeta();
 
-    const books = Array.isArray(UI._devBooksCache) && UI._devBooksCache.length
+    const rawBooks = Array.isArray(UI._devBooksCache) && UI._devBooksCache.length
       ? UI._devBooksCache
       : listAvailableWorldbooks(host);
+    const books = (Array.isArray(rawBooks) ? rawBooks : []).filter(b => typeof b === 'string' && b && b !== '[object Promise]');
 
     const customDomains = ((opts.api && opts.api.domains && opts.api.domains.list && opts.api.domains.list()) || [])
       .filter(d => d && typeof d.id === 'string' && d.id.startsWith('custom_'));
@@ -16066,7 +16496,9 @@ function createDevStudioController(ctx) {
     const studioShellSig = `${activeDomain}|${Boolean(UI.devImportOpen)}|${customDomains.map(d => `${d.id}:${d.label || ''}`).join(',')}|${UI.codexTheme || 'journal'}`;
     const existingFormEl = shell.bodyDiv && shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('.aw-dev-form') : null;
     const existingPreviewEl = shell.bodyDiv && shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('.aw-dev-preview') : null;
-    if (renderOpts && renderOpts.fromPageRender && existingFormEl && existingPreviewEl && shell.bodyDiv._awStudioShellSig === studioShellSig) {
+    const forceStudioRebuild = Boolean(UI._devForceRebuildNext);
+    if (forceStudioRebuild) UI._devForceRebuildNext = false;
+    if (!forceStudioRebuild && renderOpts && renderOpts.fromPageRender && existingFormEl && existingPreviewEl && shell.bodyDiv._awStudioShellSig === studioShellSig) {
       const envSig = `${UI.snapshot?.seed || ''}|${UI.snapshot?.location?.raw || ''}|${UI.snapshot?.time?.totalSlots || ''}`;
       if (shell.bodyDiv._awStudioEnvSig !== envSig) {
         shell.bodyDiv._awStudioEnvSig = envSig;
@@ -16094,8 +16526,21 @@ function createDevStudioController(ctx) {
     topbarDiv.setAttribute('class', 'aw-dev-topbar');
 
     const loadEntries = listCatalogEntriesForDomain(activeDomain);
+    const activeDraftName = activeDomain === 'weather'
+      ? (UI.devForm && UI.devForm.name)
+      : (activeDomain === 'creature'
+        ? (UI.devCreatureForm && UI.devCreatureForm.name)
+        : (activeDomain === 'phenology'
+          ? (UI.devPhenologyForm && UI.devPhenologyForm.name)
+          : (UI.devCustomForms && UI.devCustomForms[activeDomain] && UI.devCustomForms[activeDomain].name))) || '';
     const loadOptsHtml = `<option value="">从现有图鉴词条载入回填 ▾</option>` +
-      loadEntries.map((en, idx) => `<option value="${idx}">${esc(en.name || en.id || `#${idx}`)}</option>`).join('');
+      loadEntries.map((en, idx) => {
+        const isSel = Boolean(
+          (activeDraftName && en.name === activeDraftName) ||
+          (UI._devLoadedEntryKey && (en.id === UI._devLoadedEntryKey || en.codexId === UI._devLoadedEntryKey || en.name === UI._devLoadedEntryKey))
+        );
+        return `<option value="${idx}"${isSel ? ' selected' : ''}>${esc(en.name || en.id || `#${idx}`)}</option>`;
+      }).join('');
 
     const customTabsHtml = customDomains.map(d => {
       let meta = {};
@@ -16338,8 +16783,9 @@ function createDevStudioController(ctx) {
     const syncBooksAsync = targetForm => {
       restoreStudioScroll();
       if (!opts.api?.authoring?.listWritableBooks) return;
-      Promise.resolve(opts.api.authoring.listWritableBooks()).then(nextBooks => {
-        if (!Array.isArray(nextBooks)) return;
+      Promise.resolve(opts.api.authoring.listWritableBooks()).then(rawNextBooks => {
+        if (!Array.isArray(rawNextBooks)) return;
+        const nextBooks = rawNextBooks.filter(b => typeof b === 'string' && b && !b.includes('[object Promise]'));
         const prevSig = books.join('\n');
         const nextSig = nextBooks.join('\n');
         UI._devBooksCache = nextBooks.slice();
@@ -16625,6 +17071,7 @@ function createDevStudioController(ctx) {
                 return;
               }
               const bookName = res.bookName || res.book || '';
+              syncSavedEntryToCodex('weather', f.name);
               f.statusMsg = `✓ 已${res.replaced ? '更新' : '新增'} ${res.entryName} -> ${bookName}（共${res.count}条）` +
                 (f.bindGlobal
                   ? ' · 已挂载全局世界书！请记得刷新网页（或点击上方「🔄 刷新网页生效」），只有刷新网页后脚本才会重新读取世界书，从而搜索到新增条目。'
@@ -16633,7 +17080,7 @@ function createDevStudioController(ctx) {
                 ? Promise.resolve()
                 : (opts.api?.domains?.refreshCatalogs
                   ? opts.api.domains.refreshCatalogs(true)
-                  : (typeof opts.refreshCatalog === 'function' ? opts.refreshCatalog() : Promise.resolve()));
+                  : (typeof opts.refreshCatalog === 'function' ? opts.refreshCatalog(true) : Promise.resolve()));
               Promise.resolve(refreshP).then(() => {
                 const stEl = formDiv.querySelector('[data-aw-dev-status]');
                 if (stEl) stEl.textContent = f.statusMsg;
@@ -16833,6 +17280,7 @@ function createDevStudioController(ctx) {
           if (!opts.api?.authoring?.saveEntry) { setActiveStatus('当前环境缺少 authoring.saveEntry 接口'); return; }
           Promise.resolve(opts.api.authoring.saveEntry('creature', payload)).then(res => {
             if (!res || !res.ok) { setActiveStatus((res && res.error) || '写入失败'); return; }
+            syncSavedEntryToCodex('creature', payload.name);
             setActiveStatus(`✓ 已${res.replaced ? '更新' : '新增'}魔物 ${res.entryName} -> ${res.bookName || res.book || ''}`);
           });
         };
@@ -16848,7 +17296,7 @@ function createDevStudioController(ctx) {
       if (!pf.targetBook && books.length) pf.targetBook = books[0];
 
       let fh = renderWorldbookTargetSection(pf, books);
-      fh += `<div class="aw-dev-row"><label>物候现象名称</label><input type="text" class="aw-dev-inp" placeholder="如：霜叶初凝" value="${esc(pf.name)}" data-aw-dev-p-inp="name"></div>`;
+      fh += `<div class="aw-dev-row"><label>现象名称</label><input type="text" class="aw-dev-inp" placeholder="如：霜叶初凝" value="${esc(pf.name)}" data-aw-dev-p-inp="name"></div>`;
 
       fh += `<div class="aw-dev-row"><label>维度 1 · 地域范围（多选）</label>
         <div class="aw-chip-row">
@@ -16874,7 +17322,7 @@ function createDevStudioController(ctx) {
         <div class="aw-chip-row">${PHENO_SEVERITIES.map(sv => `<button type="button" class="aw-chip ${pf.severity === sv ? 'aw-chip--on' : ''}" data-aw-dev-p-severity="${esc(sv)}">${esc(sv)}</button>`).join('')}</div>
       </div>`;
 
-      fh += `<div class="aw-dev-row"><label>景象描写</label><textarea class="aw-dev-ta" placeholder="田野、市集或草木呈现的物候风貌…" data-aw-dev-p-ta="scene">${esc(pf.scene)}</textarea></div>`;
+      fh += `<div class="aw-dev-row"><label>景象描写</label><textarea class="aw-dev-ta" placeholder="田野、市集或草木呈现的现象风貌…" data-aw-dev-p-ta="scene">${esc(pf.scene)}</textarea></div>`;
       fh += `<div class="aw-dev-row"><label>旅途钩子</label><textarea class="aw-dev-ta" placeholder="旅人或当地居民的反应与行动…" data-aw-dev-p-ta="hook">${esc(pf.hook)}</textarea></div>`;
 
       fh += `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:4px">
@@ -16984,10 +17432,11 @@ function createDevStudioController(ctx) {
         saveP.onclick = ev => {
           ev.stopPropagation();
           const payload = buildPhenologyPayload(pf, false);
-          if (!payload.name) { setActiveStatus('请填写物候现象名称'); return; }
+          if (!payload.name) { setActiveStatus('请填写现象名称'); return; }
           if (!opts.api?.authoring?.saveEntry) { setActiveStatus('当前环境缺少 authoring.saveEntry 接口'); return; }
           Promise.resolve(opts.api.authoring.saveEntry('phenology', payload)).then(res => {
             if (!res || !res.ok) { setActiveStatus((res && res.error) || '写入失败'); return; }
+            syncSavedEntryToCodex('phenology', payload.name);
             setActiveStatus(`✓ 已${res.replaced ? '更新' : '新增'}现象 ${res.entryName} -> ${res.bookName || res.book || ''}`);
           });
         };
@@ -17273,6 +17722,7 @@ function createDevStudioController(ctx) {
         if (!opts.api?.authoring?.saveEntry) { setActiveStatus('当前环境缺少 authoring.saveEntry 接口'); return; }
         Promise.resolve(opts.api.authoring.saveEntry(activeDomain, payload)).then(res => {
           if (!res || !res.ok) { setActiveStatus((res && res.error) || '写入失败'); return; }
+          syncSavedEntryToCodex(activeDomain, payload.name);
           setActiveStatus(`✓ 已${res.replaced ? '更新' : '新增'} ${res.entryName} -> ${res.bookName || res.book || ''}`);
         });
       };
@@ -17364,6 +17814,10 @@ function createDevStudioController(ctx) {
     isPlayerEdition,
     ensureDevDraft,
     applyEntryToDevDraft,
+    applyEntryToCreatureDraft,
+    applyEntryToPhenologyDraft,
+    applyEntryToCustomDraft,
+    openAndLoadEntry,
     renderDevPreviewOnly,
     playCurtainReveal,
     renderDevStudioPane,
@@ -17528,50 +17982,20 @@ function createWeatherCodexPage(ctx) {
       pageState.search = UI.codexSearch || '';
     }
 
-    // 1. Header
-    const inStudio = UI.codexDevOpen || UI.codexCovenantOpen;
-    const headKey = `${unlockedCount}|${totalCount}|${senseCount}|${UI.codexBrowseAll}|${UI.codexTheme}|${UI.codexStyleMenuOpen}|${inStudio}|${isDev}`;
-    if (shell.headDiv._awKey !== headKey) {
-      shell.headDiv._awKey = headKey;
-      const themeChips = CODEX_THEMES.map(([tid, lbl]) =>
-        `<button type="button" class="aw-chip ${UI.codexTheme === tid ? 'aw-chip--on' : ''}" data-aw-cx="theme-${tid}">${lbl}</button>`
-      ).join('');
-      const styleMenuHtml = `<div class="aw-codex-pop-wrap">
-          <button type="button" class="aw-chip ${UI.codexStyleMenuOpen ? 'aw-chip--on' : ''}" data-aw-cx="toggle-style-menu" title="切换图鉴排版风格">样式 ▾</button>
-          ${UI.codexStyleMenuOpen ? `<div class="aw-codex-pop-menu" data-aw-cx-style-menu="1">${themeChips}</div>` : ''}
-        </div>`;
-      const devBtn = isDev
-        ? `<button type="button" class="aw-chip ${inStudio ? 'aw-chip--on' : ''}" data-aw-cx="toggle-dev" title="通用制作台：可视化创作天象/魔物/现象/自定义域词条并写入世界书">${inStudio ? '返回图鉴' : '通用制作台'}</button>`
-        : '';
-
-      shell.headDiv.innerHTML = `<div class="aw-card-title">阿斯塔利亚 · 世界 Demo <span class="aw-note-muted">天象图鉴</span> <span class="aw-note-muted" style="font-size:10px;font-weight:500">原案·蛋黄鸟派</span> <span class="aw-tag-pill">已收录 ${unlockedCount}/${totalCount}</span>${senseCount ? `<span class="aw-tag-pill">本区 ${senseCount}</span>` : ''}</div>
-        <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
-          ${devBtn}
-          ${styleMenuHtml}
-          <button type="button" class="aw-chip ${UI.codexBrowseAll ? 'aw-chip--on' : ''}" data-aw-cx="toggle-all" title="隐藏：保留未遇见天象剪影；全览：直接查阅全部已启用天象">${UI.codexBrowseAll ? '全览' : '隐藏'}</button>
-          <button type="button" class="aw-close-btn" data-aw-cx="close">×</button>
-        </div>`;
-
-      const closeCx = shell.headDiv.querySelector('[data-aw-cx="close"]');
-      if (closeCx) {
-        closeCx.onclick = ev => {
-          ev.stopPropagation();
-          UI.codexOpen = false;
-          UI.codexStyleMenuOpen = false;
-          UI.codexTierMenuOpen = false;
-          UI.codexPrefMenuOpen = false;
-          if (typeof c.renderToolbar === 'function') c.renderToolbar();
-          triggerRender(false);
-        };
-      }
-      const togStyle = shell.headDiv.querySelector('[data-aw-cx="toggle-style-menu"]');
-      if (togStyle) {
-        togStyle.onclick = ev => {
-          ev.stopPropagation();
-          UI.codexStyleMenuOpen = !UI.codexStyleMenuOpen;
-          triggerRender(true);
-        };
-      }
+    // 1. Header (via SplitShellUnit)
+    const headKey = `${unlockedCount}|${totalCount}|${senseCount}|${UI.codexBrowseAll}`;
+    const updatedHead = updateWorkbenchShellHeader(shell, {
+      ctx: c,
+      domainId: 'weather',
+      headKey,
+      sharedActions: true,
+      isDev,
+      isPlayer,
+      titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 Demo <span class="aw-note-muted">天象图鉴</span> <span class="aw-note-muted" style="font-size:10px;font-weight:500">原案·蛋黄鸟派</span> <span class="aw-tag-pill">已收录 ${unlockedCount}/${totalCount}</span>${senseCount ? `<span class="aw-tag-pill">本区 ${senseCount}</span>` : ''}</div>`,
+      pageActionsHtml: `<button type="button" class="aw-chip ${UI.codexBrowseAll ? 'aw-chip--on' : ''}" data-aw-cx="toggle-all" title="隐藏：保留未遇见天象剪影；全览：直接查阅全部已启用天象">${UI.codexBrowseAll ? '全览' : '隐藏'}</button>`,
+      onRender: triggerRender
+    });
+    if (updatedHead && shell.headDiv) {
       const togAll = shell.headDiv.querySelector('[data-aw-cx="toggle-all"]');
       if (togAll) {
         togAll.onclick = ev => {
@@ -17586,55 +18010,9 @@ function createWeatherCodexPage(ctx) {
           triggerRender(true);
         };
       }
-      const togDev = shell.headDiv.querySelector('[data-aw-cx="toggle-dev"]');
-      if (togDev) {
-        togDev.onclick = ev => {
-          ev.stopPropagation();
-          UI.codexStyleMenuOpen = false;
-          if (UI.codexDevOpen || UI.codexCovenantOpen) {
-            if (c.pageRegistry && typeof c.pageRegistry.clearSubviews === 'function') {
-              c.pageRegistry.clearSubviews();
-            } else {
-              UI.codexDevOpen = false;
-              UI.codexCovenantOpen = false;
-            }
-          } else if (isPlayer && !UI.covenantSigned) {
-            UI._covChecks = (COVENANT_CLAUSES || []).map(() => false);
-            if (c.pageRegistry && typeof c.pageRegistry.pushSubview === 'function') {
-              c.pageRegistry.pushSubview('covenant');
-            } else {
-              UI.codexCovenantOpen = true;
-            }
-          } else if (c.pageRegistry && typeof c.pageRegistry.pushSubview === 'function') {
-            c.pageRegistry.pushSubview('devStudio');
-          } else {
-            UI.codexDevOpen = true;
-          }
-          triggerRender(true);
-        };
-      }
-      shell.headDiv.querySelectorAll('[data-aw-cx^="theme-"]').forEach(tb => {
-        tb.onclick = ev => {
-          ev.stopPropagation();
-          const tid = tb.getAttribute('data-aw-cx').slice(6);
-          if (tid) {
-            UI.codexTheme = tid;
-            UI.codexStyleMenuOpen = false;
-            if (typeof c.savePrefs === 'function') c.savePrefs();
-            if (api?.store?.patchPrefs) api.store.patchPrefs({ codexTheme: tid });
-            triggerRender(true);
-          }
-        };
-      });
     }
 
-    if (UI.codexCovenantOpen && isDev && devStudio && typeof devStudio.renderCovenantSubview === 'function') {
-      devStudio.renderCovenantSubview(cm, shell);
-      return;
-    }
-
-    if (UI.codexDevOpen && isDev && devStudio && typeof devStudio.renderDevStudioPane === 'function') {
-      devStudio.renderDevStudioPane(cm, shell, { fromPageRender: true, forceRebuild });
+    if (renderStudioSubviewIfActive(shell, c, extraOpts)) {
       return;
     }
 
@@ -17943,8 +18321,13 @@ function createWeatherCodexPage(ctx) {
         });
       }
 
+      const editBtnHtml = renderEditEntryBtnHtml(c, {
+        domain: 'weather',
+        entryId: selected.name
+      });
+
       if (!revealed) {
-        readerHtml += `<div class="aw-card-title">${renderWeatherIcon('cloudy', UI.iconMode, 18)}<span>??? · 未知${esc(TIER_NAMES[selected.tier] || '天象')}</span><span style="margin-left:auto">${weightGroupHtml}</span></div>`;
+        readerHtml += `<div class="aw-card-title">${renderWeatherIcon('cloudy', UI.iconMode, 18)}<span>??? · 未知${esc(TIER_NAMES[selected.tier] || '天象')}</span><span style="margin-left:auto;display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">${editBtnHtml}${weightGroupHtml}</span></div>`;
         readerHtml += radarHtml;
         readerHtml += `<div class="aw-lore-meta">
           <div><span class="aw-lore-chip">出没大区</span><span>${esc(regionHint)}</span></div>
@@ -17952,7 +18335,7 @@ function createWeatherCodexPage(ctx) {
         </div>`;
         readerHtml += '<div class="aw-lore-hook"><div class="aw-lore-lbl">探索提示</div><div class="aw-lore-txt">在对应地带满足气象与时令条件、或身处高概率感应区即可自然点亮并收录本条目；也可点右上「隐藏」切至「全览」直接查阅。</div></div>';
       } else {
-        readerHtml += `<div class="aw-card-title">${renderWeatherIcon(selected.iconKey, UI.iconMode, 18)}<span>${esc(selected.name)}</span><span class="aw-tag-pill">${esc(TIER_NAMES[selected.tier] || selected.tier)}</span><span style="margin-left:auto;display:inline-flex;gap:5px;flex-wrap:wrap">${weightGroupHtml}</span></div>`;
+        readerHtml += `<div class="aw-card-title">${renderWeatherIcon(selected.iconKey, UI.iconMode, 18)}<span>${esc(selected.name)}</span><span class="aw-tag-pill">${esc(TIER_NAMES[selected.tier] || selected.tier)}</span><span style="margin-left:auto;display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">${editBtnHtml}${weightGroupHtml}</span></div>`;
         if (unl) {
           readerHtml += `<div class="aw-note-muted" style="margin-top:4px">★ 首次收录：${esc(unl.firstAt || '本存档')} · ${esc(unl.region || '阿斯塔利亚')}</div>`;
         } else if (cand) {
@@ -18008,6 +18391,12 @@ function createWeatherCodexPage(ctx) {
     }
 
     if (selected) {
+      bindDetailEditEntryAction(readerDiv, c, {
+        domain: 'weather',
+        entry: selected,
+        entryId: selected.name,
+        onRender: triggerRender
+      });
       bindSegmentedPolicyEvents(readerDiv, {
         downAttr: 'data-aw-cx-blk',
         normalAttr: 'data-aw-cx-norm',
@@ -18365,19 +18754,28 @@ function createCreatureCodexPage(ctx) {
       || (hidden(a) || hidden(b) ? 0 : a.name.localeCompare(b.name, 'zh')));
 
     const setupKey = JSON.stringify([view.category, view.level, view.status, state.enabled, collected, entries.length, view.browseAll, fragmentMode, chatRevision, filtered.length]);
-    if (domainChanged || shell.creatureSetupKey !== setupKey) {
-      shell.creatureSetupKey = setupKey;
-      headDiv.innerHTML = `<div class="aw-card-title">阿斯塔利亚 · 世界 Demo <span class="aw-note-muted">生物图鉴</span> <span class="aw-tag-pill">已收录 ${collected}/${entries.length}</span>${state.enabled ? '' : ' <span class="aw-tag-pill">Demo 已关闭</span>'}</div>
-        <div class="aw-creature-fragment-controls">
-          ${canSetMode ? `<span class="aw-creature-fragment-controls" role="group" aria-label="图鉴遮罩模式">
-            <button type="button" class="aw-chip${fragmentMode === 'story' ? ' aw-chip--on' : ''}" data-aw-creature-fragment-mode="story" aria-pressed="${fragmentMode === 'story'}" title="将手动翻开的条目与字段写入记录并喂给故事正文">告诉正文</button>
-            <button type="button" class="aw-chip${fragmentMode === 'peek' ? ' aw-chip--on' : ''}" data-aw-creature-fragment-mode="peek" aria-pressed="${fragmentMode === 'peek'}" title="仅在本地临时翻开遮罩查看，不写入聊天变量或故事正文">偷偷看</button>
-          </span>` : ''}
-          ${canReset ? '<button type="button" class="aw-chip" data-aw-creature-fragment-reset="all" title="清除全部字段点亮与临时偷看；保留遭遇建卡，移除仅手动建卡的条目">全部重置</button>' : ''}
-          <button type="button" class="aw-chip${view.browseAll ? ' aw-chip--on' : ''}" data-aw-creature-explore="1" aria-pressed="${view.browseAll}" title="默认以手账遮罩探索；开启全览后拉开全部遮罩完整查阅资料，不写入聊天变量或故事正文">全览</button>
-          <button type="button" class="aw-close-btn" data-aw-cx="close" aria-label="关闭生物图鉴">×</button>
-        </div>`;
+    const pageActionsHtml = `${canSetMode ? `<span class="aw-creature-fragment-controls" role="group" aria-label="图鉴遮罩模式">
+        <button type="button" class="aw-chip${fragmentMode === 'story' ? ' aw-chip--on' : ''}" data-aw-creature-fragment-mode="story" aria-pressed="${fragmentMode === 'story'}" title="将手动翻开的条目与字段写入记录并喂给故事正文">告诉正文</button>
+        <button type="button" class="aw-chip${fragmentMode === 'peek' ? ' aw-chip--on' : ''}" data-aw-creature-fragment-mode="peek" aria-pressed="${fragmentMode === 'peek'}" title="仅在本地临时翻开遮罩查看，不写入聊天变量或故事正文">偷偷看</button>
+      </span>` : ''}
+      ${canReset ? '<button type="button" class="aw-chip" data-aw-creature-fragment-reset="all" title="清除全部字段点亮与临时偷看；保留遭遇建卡，移除仅手动建卡的条目">全部重置</button>' : ''}
+      <button type="button" class="aw-chip${view.browseAll ? ' aw-chip--on' : ''}" data-aw-creature-explore="1" aria-pressed="${view.browseAll}" title="默认以手账遮罩探索；开启全览后拉开全部遮罩完整查阅资料，不写入聊天变量或故事正文">全览</button>`;
 
+    const updatedHead = updateWorkbenchShellHeader(shell, {
+      ctx: c,
+      domainId: 'creature',
+      headKey: setupKey,
+      force: domainChanged,
+      sharedActions: true,
+      closeAriaLabel: '关闭生物图鉴',
+      actionsWrapClass: 'aw-creature-fragment-controls',
+      isLocked: () => Boolean(UI.creatureCodex && UI.creatureCodex.confirmDialog),
+      titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 Demo <span class="aw-note-muted">生物图鉴</span> <span class="aw-tag-pill">已收录 ${collected}/${entries.length}</span>${state.enabled ? '' : ' <span class="aw-tag-pill">Demo 已关闭</span>'}</div>`,
+      pageActionsHtml,
+      onRender: triggerRender
+    });
+
+    if (updatedHead && headDiv) {
       headDiv.querySelectorAll('[data-aw-creature-fragment-mode]').forEach(button => {
         button.onclick = ev => {
           ev.stopPropagation();
@@ -18430,17 +18828,14 @@ function createCreatureCodexPage(ctx) {
           headDiv.querySelector('[data-aw-creature-explore]')?.focus?.({ preventScroll: true });
         };
       }
+    }
 
-      const closeBtn = headDiv.querySelector('[data-aw-cx="close"]');
-      if (closeBtn) {
-        closeBtn.onclick = ev => {
-          ev.stopPropagation();
-          if (UI.creatureCodex.confirmDialog) return;
-          UI.codexOpen = false;
-          if (typeof c.renderToolbar === 'function') c.renderToolbar();
-          triggerRender(false);
-        };
-      }
+    if (renderStudioSubviewIfActive(shell, c, extraOpts)) {
+      return;
+    }
+
+    if (domainChanged || shell.creatureSetupKey !== setupKey) {
+      shell.creatureSetupKey = setupKey;
 
       const batchDisabled = !canBatchFeed || !filtered.length;
       const batchTitle = !filtered.length
@@ -18601,8 +18996,13 @@ function createCreatureCodexPage(ctx) {
         titleHtml = `<div class="aw-card-title"><button type="button" class="aw-creature-fragment aw-creature-title-mask" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="hidden" aria-pressed="false" aria-label="未知${esc(selected.category)}生物真名：${fragmentMode === 'story' ? '建卡并点亮真名' : '临时偷看真名'}" title="${fragmentMode === 'story' ? '点击建卡并点亮真名（告诉故事正文）' : '点击临时翻开真名偷看一眼'}"><span class="aw-creature-mask" aria-hidden="true"></span></button></div>`;
       }
 
+      const editBtnHtml = renderEditEntryBtnHtml(c, {
+        domain: 'creature',
+        entryId: selected.codexId || selected.name
+      });
+
       detailHtml = `${titleHtml}
-        <div class="aw-chip-row"><span class="aw-tag-pill">${esc(showTrueTitle ? (selected.classification || selected.category) : selected.category)}</span><span class="aw-tag-pill">${esc(tierLabel(selected))}</span><span class="aw-tag-pill">${statusLabel(selected)}</span>${selected.rarityLabel ? `<span class="aw-tag-pill" data-aw-creature-rarity="1">${esc(selected.rarityLabel)}</span>` : ''}${controls}</div>
+        <div class="aw-chip-row"><span class="aw-tag-pill">${esc(showTrueTitle ? (selected.classification || selected.category) : selected.category)}</span><span class="aw-tag-pill">${esc(tierLabel(selected))}</span><span class="aw-tag-pill">${statusLabel(selected)}</span>${selected.rarityLabel ? `<span class="aw-tag-pill" data-aw-creature-rarity="1">${esc(selected.rarityLabel)}</span>` : ''}${editBtnHtml}${controls}</div>
         ${renderCreatureImageHtml(selected, !showTrueVisual)}
         ${formatCreatureRadar(row, view.radarOpen, UI.codexTheme)}
         ${concealed && !view.browseAll ? exploration : ''}
@@ -18614,11 +19014,10 @@ function createCreatureCodexPage(ctx) {
     const poolBanner = `<div class="aw-creature-pool-summary aw-creature-pool-summary--${theme}" data-aw-creature-pool-summary="1">${esc(explanation)}</div>`;
     const bodySig = `${poolBanner}|${dirItems.map(i => `${i.id}:${i.active}:${i.title}:${i.badgeHtml}`).join(',')}|${detailHtml}`;
     const filterKey = JSON.stringify([view.category, view.level, view.status, view.search, view.browseAll, chatRevision]);
-    if (!domainChanged && shell.creatureBodyHtml === bodySig && shell.creatureFilterKey === filterKey) return;
-
     const canReuseSplitPanes = typeof bodyDiv.cloneNode === 'function';
     const existingListEl = bodyDiv.querySelector ? bodyDiv.querySelector('.aw-codex-list') : null;
     const existingReaderEl = bodyDiv.querySelector ? bodyDiv.querySelector('.aw-codex-reader') : null;
+    if (!domainChanged && existingListEl && existingReaderEl && shell.creatureBodyHtml === bodySig && shell.creatureFilterKey === filterKey) return;
     const keepList = !domainChanged && shell.creatureFilterKey === filterKey;
     const keepReader = !domainChanged && shell.creatureSelected === view.selected;
     const listScroll = keepList && existingListEl
@@ -18676,6 +19075,12 @@ function createCreatureCodexPage(ctx) {
     }
 
     if (selected) {
+      bindDetailEditEntryAction(readerDiv, c, {
+        domain: 'creature',
+        entry: selected,
+        entryId: selected.codexId || selected.name,
+        onRender: triggerRender
+      });
       bindCreatureImageEl(readerDiv, selected, UI.doc, selected.category, element => {
         if (!element) return;
         view.lightbox = { id: selected.codexId, chatRevision, element };
@@ -18886,29 +19291,36 @@ function createPhenologyCodexPage(ctx) {
     if (selected && pageState) pageState.selectedId = selected.id;
     const activeIds = new Set(selected?.requirements?.map(requirement => requirement.slot) || []);
 
+    if (shell.headDiv) {
+      updateWorkbenchShellHeader(shell, {
+        ctx: c,
+        domainId: 'phenology',
+        sharedActions: true,
+        titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 Demo <span class="aw-note-muted">现象</span> <span class="aw-tag-pill">${active.length ? `当前激活现象 ${active.length}` : '现象蓄压五槽'}</span></div>`,
+        onRender: triggerRender
+      });
+    }
+
+    if (renderStudioSubviewIfActive(shell, c, extraOpts)) {
+      return;
+    }
+
     if (shell.filtersDiv) {
-      shell.filtersDiv.style.display = '';
-      if (shell.searchInput) {
-        shell.searchInput.placeholder = '搜索现象、地域、五槽或标签...';
-        if (shell.searchInput.value !== ((pageState && pageState.search) || '')) {
-          shell.searchInput.value = (pageState && pageState.search) || '';
+      shell.filtersDiv.style.display = 'flex';
+      const searchEl = shell.searchInp || shell.searchInput;
+      if (searchEl) {
+        if (typeof searchEl.setAttribute === 'function') {
+          searchEl.setAttribute('placeholder', '搜索现象、地域、五槽或标签...');
+        }
+        searchEl.placeholder = '搜索现象、地域、五槽或标签...';
+        const curSearch = (pageState && pageState.search) || '';
+        const composing = typeof shell.isComposing === 'function' ? shell.isComposing() : false;
+        if (!composing && searchEl.value !== curSearch) {
+          searchEl.value = curSearch;
         }
       }
       if (shell.filterBtnsSpan) {
         shell.filterBtnsSpan.innerHTML = `<span class="aw-note-muted">全部现象条目：${entries.length}/${allEntries.length}</span>`;
-      }
-    }
-
-    if (shell.headDiv) {
-      shell.headDiv.innerHTML = `<div class="aw-card-title">阿斯塔利亚 · 世界 Demo <span class="aw-note-muted">现象</span> <span class="aw-tag-pill">${active.length ? `当前激活现象 ${active.length}` : '现象蓄压五槽'}</span></div><button type="button" class="aw-close-btn" data-aw-cx="close">×</button>`;
-      const closeBtn = shell.headDiv.querySelector('[data-aw-cx="close"]');
-      if (closeBtn) {
-        closeBtn.onclick = ev => {
-          ev.stopPropagation();
-          UI.codexOpen = false;
-          if (typeof c.renderToolbar === 'function') c.renderToolbar();
-          triggerRender(false);
-        };
       }
     }
 
@@ -19006,11 +19418,15 @@ function createPhenologyCodexPage(ctx) {
       const sourceNote = isWorldbookEntry
         ? ''
         : '<div class="aw-note-muted">当前为内置现象条目，挂载 [现象] 世界书后将自动切换为世界书词条池。</div>';
+      const editBtnHtml = renderEditEntryBtnHtml(c, {
+        domain: 'phenology',
+        entryId: selected.id || selected.name
+      });
 
       detailHtml = `<section class="aw-lore-sec aw-phenology-detail" data-aw-phenology-detail="1">
-        <div class="aw-card-head" style="margin-bottom:6px">
+        <div class="aw-card-head" style="margin-bottom:6px;display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
           <div class="aw-card-title">${esc(selected.name)}</div>
-          ${policyHtml}
+          <div style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">${editBtnHtml}${policyHtml}</div>
         </div>
         <div class="aw-chip-row">${pills.join('')}</div>
         ${sourceNote}
@@ -19020,7 +19436,16 @@ function createPhenologyCodexPage(ctx) {
     }
 
     const bindDetailPolicy = readerEl => {
-      if (!readerEl || !hasPoolApi || !selectedItemKey) return;
+      if (!readerEl) return;
+      if (selected) {
+        bindDetailEditEntryAction(readerEl, c, {
+          domain: 'phenology',
+          entry: selected,
+          entryId: selected.id || selected.name,
+          onRender: triggerRender
+        });
+      }
+      if (!hasPoolApi || !selectedItemKey) return;
       bindSegmentedPolicyEvents(readerEl, {
         modeAttr: 'data-aw-pheno-policy-mode',
         muteAttr: 'data-aw-pheno-policy-mute',
@@ -19036,8 +19461,8 @@ function createPhenologyCodexPage(ctx) {
     };
 
     const canReuseSplitPanes = typeof shell.bodyDiv.cloneNode === 'function';
-    const existingListEl = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('.aw-codex-list.aw-phenology-list') : null;
-    const existingReaderEl = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('.aw-codex-reader.aw-phenology-reader') : null;
+    const existingListEl = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('.aw-phenology-list') : null;
+    const existingReaderEl = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('.aw-phenology-reader') : null;
     const prevListScroll = existingListEl
       ? (Number(existingListEl.scrollTop) || Number(existingListEl._awLastListScrollTop) || 0)
       : 0;
@@ -29111,22 +29536,26 @@ function createMapUiController(host, options) {
       const title = meta.label || d.label || d.id;
       pageRegistry.registerPage({
         id: d.id, label: `${meta.tabIcon || '📘'} ${title}`, title, order: 70, initialState: () => ({ search: '', selectedId: '' }),
-        render(_, shell, st) {
+        render(_, shell, st, extraOpts) {
           const all = Array.isArray(opts.api?.domains?.getCatalog?.(d.id)?.all) ? opts.api.domains.getCatalog(d.id).all : [];
           const q = String(st?.search || '').trim().toLowerCase();
           const list = q ? all.filter(it => `${it.name || ''} ${Object.values(it.fields || {}).join(' ')}`.toLowerCase().includes(q)) : all;
           const picked = new Set(Array.isArray(opts.api?.domains?.getEvaluatedState?.(d.id)?.pickedIds) ? opts.api.domains.getEvaluatedState(d.id).pickedIds : []);
-          const sel = list.find(it => it.id === st.selectedId) || list[0] || null;
+          const sel = list.find(it => it.id === st.selectedId || it.name === st.selectedId) || list[0] || null;
           if (sel && st) st.selectedId = sel.id;
-          if (shell.filtersDiv) { shell.filtersDiv.style.display = ''; if (shell.searchInput) shell.searchInput.placeholder = `搜索 ${title}...`; if (shell.filterBtnsSpan) shell.filterBtnsSpan.innerHTML = `<span class="aw-note-muted">${list.length}/${all.length} 条</span>`; }
-          if (shell.headDiv) { shell.headDiv.innerHTML = `<div class="aw-card-title">${esc(title)} <span class="aw-tag-pill">本轮选中 ${picked.size}</span></div><button type="button" class="aw-close-btn" data-aw-cx="close">×</button>`; const cb = shell.headDiv.querySelector('[data-aw-cx="close"]'); if (cb) cb.onclick = ev => { ev.stopPropagation(); UI.codexOpen = false; hudPanels.renderToolbar(); renderCodexModal(false); }; }
+          updateWorkbenchShellHeader(shell, { ctx, domainId: d.id, force: true, sharedActions: true, titleHtml: `<div class="aw-card-title">${esc(title)} <span class="aw-tag-pill">本轮选中 ${picked.size}</span></div>` });
+          if (renderStudioSubviewIfActive(shell, ctx, extraOpts)) return;
+          const sInp = shell.searchInp || shell.searchInput;
+          if (shell.filtersDiv) { shell.filtersDiv.style.display = 'flex'; if (sInp) { sInp.placeholder = `搜索 ${title}...`; if (sInp.value !== (st?.search || '')) sInp.value = st?.search || ''; } if (shell.filterBtnsSpan) shell.filterBtnsSpan.innerHTML = `<span class="aw-note-muted">${list.length}/${all.length} 条</span>`; }
           const pol = sel && opts.api?.pool?.getItemPolicy ? opts.api.pool.getItemPolicy(d.id, sel.id) : { mode: 'normal', muted: false };
           const fieldsHtml = sel ? Object.entries(sel.fields || {}).map(([k, v]) => `<div class="aw-lore-meta"><div class="aw-lore-lbl">${esc(k)}</div><div>${esc(v || '—')}</div></div>`).join('') : '<div class="aw-note-muted">暂无条目</div>';
+          const editBtn = sel ? renderEditEntryBtnHtml(ctx, { domain: d.id, entryId: sel.id || sel.name }) : '';
           const polHtml = sel && opts.api?.pool?.setItemMode ? renderSegmentedPolicyHtml({ mode: pol.mode, muted: pol.muted, modeAttr: 'data-aw-cd-mode', muteAttr: 'data-aw-cd-mute' }) : '';
           shell.bodyDiv.setAttribute('class', 'aw-codex-body');
-          shell.bodyDiv.innerHTML = `<div class="aw-codex-list" data-aw-cd-list="1"></div><div class="aw-codex-reader aw-codex-reader--${esc(UI.codexTheme || 'journal')}">${sel ? `<div class="aw-card-head"><div class="aw-card-title">${esc(sel.name)} <span class="aw-tag-pill">${picked.has(sel.id) ? '本轮已选中' : '待命中'}</span></div>${polHtml}</div>` : ''}${fieldsHtml}</div>`;
+          shell.bodyDiv.innerHTML = `<div class="aw-codex-list" data-aw-cd-list="1"></div><div class="aw-codex-reader aw-codex-reader--${esc(UI.codexTheme || 'journal')}">${sel ? `<div class="aw-card-head" style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap"><div class="aw-card-title">${esc(sel.name)} <span class="aw-tag-pill">${picked.has(sel.id) ? '本轮已选中' : '待命中'}</span></div><div style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">${editBtn}${polHtml}</div></div>` : ''}${fieldsHtml}</div>`;
           const listEl = shell.bodyDiv.querySelector('[data-aw-cd-list]');
           if (listEl) mountOrUpdateDirectoryTree(listEl, { items: list.map(it => ({ id: it.id, pickAttrName: 'data-aw-cd-pick', pickAttrValue: it.id, active: it === sel, title: it.name, badgeHtml: picked.has(it.id) ? '<span class="aw-tag-pill">已选中</span>' : '' })), pickAttrName: 'data-aw-cd-pick', emptyText: '暂无词条', onSelect: id => { st.selectedId = id; renderCodexModal(true); } });
+          if (sel) bindDetailEditEntryAction(shell.bodyDiv, ctx, { domain: d.id, entry: sel, entryId: sel.id || sel.name });
           if (sel && opts.api?.pool?.setItemMode) bindSegmentedPolicyEvents(shell.bodyDiv, { modeAttr: 'data-aw-cd-mode', muteAttr: 'data-aw-cd-mute', onModeChange: m => Promise.resolve(opts.api.pool.setItemMode(d.id, sel.id, m)).then(() => renderCodexModal(true)), onMuteToggle: () => Promise.resolve(opts.api.pool.toggleItemMuted(d.id, sel.id)).then(() => renderCodexModal(true)) });
         }
       });
@@ -29145,6 +29574,7 @@ function createMapUiController(host, options) {
   }
 
   function renderCodexModal(forceRebuild) {
+    syncManifestCodexPages();
     const cm = UI.codexModal, api = opts.api;
     const creatureState = api?.domains?.getEvaluatedState ? Object.assign({}, api.domains.getEvaluatedState('creature') || {}, api.codex?.getDomainCodex?.('creature') || {}) : opts.getCreatureState?.();
     creaturePage.revalidateCreatureCodexLightbox(creatureState);

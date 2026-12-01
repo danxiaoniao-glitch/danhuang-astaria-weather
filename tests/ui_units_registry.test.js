@@ -50,6 +50,7 @@ const { createTokenStatsHelper } = require('../src/ui/units/tokenStatsUnit');
 const { createPhenologyCodexPage } = require('../src/ui/pages/phenologyCodexPage');
 const { createDevStudioController } = require('../src/ui/pages/devStudioSubview');
 const { createMapHudPanels } = require('../src/ui/map/mapHudPanels');
+const { ensureUiStyles } = require('../src/ui/styles/uiStyles');
 
 // ---------------------------------------------------------------------------
 // Lightweight self-contained mock DOM with nested HTML parser (zero browser deps)
@@ -653,7 +654,7 @@ runTest('NDimViewUnit', 'renderNDimViewHtml renders polygon-radar, vertical-gaug
   const makeGauges = count => renderNDimViewHtml({
     renderer: 'vertical-gauges',
     theme: 'archive',
-    title: '物候蓄压',
+    title: '现象蓄压',
     cue: '风切半岛即将迎来季风转折',
     dimensions: Array.from({ length: count }, (_, i) => ({
       id: `slot_${i}`,
@@ -956,11 +957,11 @@ runTest('CodexPageRegistry', 'dynamic 4th declarative page, openCodexForTerm, se
   });
   registry.registerPage({
     id: 'phenology',
-    label: '物候',
+    label: '现象',
     order: 30,
     render(ctx, sh) {
       sh.filtersDiv.style.display = 'none';
-      sh.headDiv.innerHTML = '<div class="aw-card-title">物候</div>';
+      sh.headDiv.innerHTML = '<div class="aw-card-title">现象</div>';
       sh.bodyDiv.innerHTML = '<div class="aw-phenology-mock">phenology</div>';
     }
   });
@@ -2166,6 +2167,230 @@ runTest('Batch E3', 'Studio UX Fixes :: concise modules header, 通用制作台 
     assert.strictEqual(targetBookSelAfter, targetBookSelBefore, 'background ticks must NOT destroy/replace targetBook <select> DOM node');
     assert.strictEqual(formDivAfter.scrollTop, 240, 'formDiv.scrollTop remains at 240 without jumping back to 0');
     assert.strictEqual(targetBookSelAfter.value, '《魔物世界书》', 'targetBook selection stays preserved');
+  } finally {
+    ctrl.destroy();
+  }
+});
+
+runTest('Batch E3', 'Phenology SplitShell Fix & Universal Topbar/Direct-Edit :: no display:block override, toggle-dev available on all domains, and edit-entry jumps & hydrates studio', () => {
+  const doc = createMockDocument();
+  doc.head = doc.createElement('head');
+  doc.body.appendChild(doc.head);
+  ensureUiStyles(doc, {});
+  const styleEl = doc.getElementById('__astaria_weather_css__');
+  assert.ok(styleEl, 'stylesheet injected');
+  assert.ok(
+    !styleEl.textContent.includes('[data-aw-codex-domain="phenology"] .aw-codex-body { display:block'),
+    'phenology domain must NOT override .aw-codex-body with display:block'
+  );
+  assert.ok(
+    styleEl.textContent.includes('.aw-codex-body { flex: 1; min-height: 0; overflow: hidden; display: grid;'),
+    '.aw-codex-body retains standard SplitShell grid layout'
+  );
+
+  const host = { document: doc, localStorage: { getItem: () => null, setItem: () => {} } };
+  const snap = {
+    time: { year: 1024, month: 4, day: 12, period: '午', totalSlots: 100 },
+    location: { raw: '王都', regionId: 'imperial_heartland', subRegionId: 'imperial_heartland__core' },
+    environment: {},
+    currentRegion: { id: 'imperial_heartland', name: '帝国腹地', shortName: '腹地', base: { label: '晴朗' }, candidates: [] },
+    regions: {}
+  };
+
+  const weatherEntry = {
+    name: '星轨极光',
+    tier: 'celestial',
+    iconKey: 'celestial',
+    regionIds: ['imperial_heartland'],
+    months: [1, 2],
+    summary: '极光如星轨垂落',
+    content: '星穹天象-星轨极光:\n  预报简介: 极光如星轨垂落\n  源头: 高空魔力激荡\n  星象纪要: 夜空被幽蓝星带照亮\n  景象: 七彩极光在天幕流淌\n  旅途钩子: 观星者的最佳时机'
+  };
+  const creatureEntry = {
+    codexId: 'creature:霜冠林枭',
+    name: '霜冠林枭',
+    subdomain: 'monster',
+    category: '自然',
+    classification: '自然魔物',
+    lifeLevel: { min: 3, max: 3 },
+    lifeLevels: [3],
+    rarityLabel: '稀有',
+    sizeClass: 'medium',
+    geography: { regionIds: ['imperial_heartland'] },
+    fragments: [
+      { key: '核心定义', text: '栖息于高寒针叶林的夜行猛禽' },
+      { key: '外形', text: '羽冠凝结着永不融化的冰晶' }
+    ]
+  };
+  const phenoEntry = {
+    id: 'phenology:霜降寒潮',
+    name: '霜降寒潮',
+    category: '坏',
+    active: true,
+    baseWeight: 18,
+    summary: '寒气凝霜封锁浅滩',
+    body: '霜降寒潮:\n  现象性质: 坏\n  显现时机: 严寒-高\n  现象烈度: 剧烈\n  常见地带: 全大陆\n  时令: 寒冬\n  景象: 屋檐悬满冰棱，浅滩一夜间封冻。\n  旅途钩子: 旅人需及时寻觅炉火庇护。',
+    rule: { valence: 'bad', severity: 'severe', slotGates: [{ slot: 'cold', stage: 'high' }], regions: [] },
+    requirements: [{ slot: 'cold', min: 88, ratio: 1, met: true }]
+  };
+  const customEntry = {
+    id: '月光冷杉',
+    name: '月光冷杉',
+    fields: { '分类': '木本', '外观特征': '针叶在月夜泛起银辉' }
+  };
+
+  const mockApi = {
+    store: { getSnapshot: () => snap, getPrefs: () => ({}), subscribe: () => () => {} },
+    domains: {
+      list: () => [
+        { id: 'weather', label: '天象', enabled: true },
+        { id: 'creature', label: '生物', enabled: true },
+        { id: 'phenology', label: '现象', enabled: true },
+        { id: 'custom_flora', label: '植物', enabled: true }
+      ],
+      getCatalog: id => {
+        if (id === 'weather') return { all: [weatherEntry], enabled: [weatherEntry], byName: { [weatherEntry.name]: weatherEntry } };
+        if (id === 'creature') return { entries: [creatureEntry], all: [creatureEntry] };
+        if (id === 'phenology') return { all: [phenoEntry] };
+        if (id === 'custom_flora') return { all: [customEntry] };
+        return { all: [], enabled: [], byName: {} };
+      },
+      getEvaluatedState: id => {
+        if (id === 'creature') {
+          return {
+            enabled: true,
+            entries: [creatureEntry],
+            rows: [{ entry: creatureEntry, probability: 0.25, environment: { regionName: '帝国腹地' }, axes: { safety: { current: 50, min: 0, max: 100, ok: true }, mana: { current: 50, min: 0, max: 100, ok: true }, intensity: { current: 50, min: 0, max: 100, ok: true } }, gates: [], tips: [], poolGatePct: 50, passCount: 1 }],
+            unlocked: { [creatureEntry.codexId]: true }
+          };
+        }
+        if (id === 'phenology') {
+          return {
+            slots: { heat: { value: 30 }, cold: { value: 92 }, drought: { value: 20 }, mana: { value: 40 }, imbalance: { value: 15 } },
+            active: [phenoEntry],
+            entries: [phenoEntry]
+          };
+        }
+        if (id === 'custom_flora') {
+          return { pickedIds: ['月光冷杉'] };
+        }
+        return null;
+      }
+    },
+    codex: { getDomainCodex: id => (id === 'creature' ? { unlocked: { [creatureEntry.codexId]: true } } : { unlocked: { [weatherEntry.name]: { firstAt: '第1楼', region: '帝国腹地' } } }) },
+    pool: { listDomainPolicies: () => ({ downIds: [], mutedIds: [] }), getChasePins: () => ({ items: [] }), getGlobalPolicy: () => ({}), getItemPolicy: () => ({ mode: 'normal', muted: false }), setItemMode: () => {} },
+    environment: { listDimensions: () => [] },
+    authoring: {
+      getDomainMeta: id => {
+        if (id === 'custom_flora') {
+          return {
+            id: 'custom_flora',
+            label: '植物',
+            tabIcon: '🌿',
+            entryPrefix: '[DLC][植物]',
+            fields: [
+              { key: '分类', label: '分类', type: 'select', options: ['草本', '木本'] },
+              { key: '外观特征', label: '外观特征', type: 'textarea' }
+            ]
+          };
+        }
+        return { DEV_TIER_META: { celestial: { label: '星穹天象', cat: '天象', prefix: '星穹天象', quote: '星象纪要', area: '常见地带', season: '时令倾向' }, region: { label: '大区天象', cat: '天气', prefix: '自然天象', quote: '旅人手记', area: '常见地带', season: '时令倾向' } }, COVENANT_CLAUSES: [] };
+      },
+      listWritableBooks: () => ['《世界天象拓展》'],
+      previewEntry: (_id, f) => ({ title: `[DLC][${f.name || '未命名'}]`, content: `${f.name || '未命名'}:\n  景象: 测试`, entry: {} }),
+      evaluateDraftLive: () => null,
+      saveEntry: (_id, f) => Promise.resolve({ ok: true, replaced: true, entryName: f.name, bookName: '《世界天象拓展》', count: 1 })
+    },
+    cdn: { getVersionState: () => ({ showRedDot: false }), getConfig: () => ({}) }
+  };
+
+  const ctrl = createMapUiController(host, { api: mockApi });
+  try {
+    ctrl.UI.doc = doc;
+    ctrl.UI.snapshot = snap;
+    ctrl.UI.covenantSigned = true;
+    ctrl.UI.codexModal = doc.createElement('div');
+    ctrl.UI.codexModal.id = '__aw_codex_modal__';
+    ctrl.UI.codexOpen = true;
+    doc.body.appendChild(ctrl.UI.codexModal);
+
+    // ① Check toggle-dev presence and studio toggle across creature, phenology, and custom_flora
+    for (const domainId of ['creature', 'phenology', 'custom_flora']) {
+      ctrl.setActiveTab(domainId);
+      const devBtn = ctrl.UI.codexModal.querySelector('[data-aw-cx="toggle-dev"]');
+      assert.ok(devBtn, `[${domainId}] header renders [data-aw-cx="toggle-dev"]`);
+      assert.strictEqual(devBtn.textContent.trim(), '通用制作台', `[${domainId}] toggle-dev shows 通用制作台`);
+      assert.ok(ctrl.UI.codexModal.querySelector('[data-aw-cx="toggle-style-menu"]'), `[${domainId}] header renders shared style menu`);
+
+      if (domainId === 'phenology') {
+        assert.strictEqual(ctrl.UI.codexModal._awShell.bodyDiv.getAttribute('class'), 'aw-codex-body', 'phenology uses .aw-codex-body');
+        assert.ok(ctrl.UI.codexModal.querySelector('.aw-phenology-list'), 'phenology renders left .aw-phenology-list');
+        assert.ok(ctrl.UI.codexModal.querySelector('.aw-phenology-reader'), 'phenology renders right .aw-phenology-reader');
+      }
+
+      // Click toggle-dev -> opens DevStudio aligned to domainId
+      devBtn.onclick({ stopPropagation() {} });
+      assert.strictEqual(ctrl.UI.codexDevOpen, true, `[${domainId}] clicking toggle-dev opens studio`);
+      assert.strictEqual(ctrl.UI.devActiveDomain, domainId, `[${domainId}] studio auto-aligns devActiveDomain to ${domainId}`);
+      assert.ok(ctrl.UI.codexModal.querySelector('.aw-dev-form'), `[${domainId}] studio form mounted`);
+      const backBtn = ctrl.UI.codexModal.querySelector('[data-aw-cx="toggle-dev"]');
+      assert.strictEqual(backBtn.textContent.trim(), '返回图鉴', `[${domainId}] button text switches to 返回图鉴`);
+
+      // Click 返回图鉴 -> restores codex split view
+      backBtn.onclick({ stopPropagation() {} });
+      assert.strictEqual(ctrl.UI.codexDevOpen, false, `[${domainId}] clicking 返回图鉴 closes studio`);
+      assert.ok(ctrl.UI.codexModal.querySelector('.aw-codex-list'), `[${domainId}] split list restored after leaving studio`);
+    }
+
+    // ② Direct edit from Weather detail card
+    ctrl.setActiveTab('weather');
+    const weatherEditBtn = ctrl.UI.codexModal.querySelector('[data-aw-cx="edit-entry"]');
+    assert.ok(weatherEditBtn, 'weather detail card renders [data-aw-cx="edit-entry"]');
+    weatherEditBtn.onclick({ stopPropagation() {} });
+    assert.strictEqual(ctrl.UI.codexDevOpen, true, 'clicking weather edit-entry opens studio');
+    assert.strictEqual(ctrl.UI.devActiveDomain, 'weather', 'studio switches to weather tab');
+    assert.strictEqual(ctrl.UI.devForm.name, '星轨极光', 'studio hydrates weather name 星轨极光');
+    assert.strictEqual(ctrl.UI.devForm.scene, '七彩极光在天幕流淌', 'studio hydrates weather scene');
+    ctrl.UI.codexModal.querySelector('[data-aw-cx="toggle-dev"]').onclick({ stopPropagation() {} });
+
+    // ③ Direct edit from Phenology detail card
+    ctrl.setActiveTab('phenology');
+    const phenoEditBtn = ctrl.UI.codexModal.querySelector('[data-aw-cx="edit-entry"]');
+    assert.ok(phenoEditBtn, 'phenology detail card renders [data-aw-cx="edit-entry"]');
+    phenoEditBtn.onclick({ stopPropagation() {} });
+    assert.strictEqual(ctrl.UI.codexDevOpen, true, 'clicking phenology edit-entry opens studio');
+    assert.strictEqual(ctrl.UI.devActiveDomain, 'phenology', 'studio switches to phenology tab');
+    assert.strictEqual(ctrl.UI.devPhenologyForm.name, '霜降寒潮', 'studio hydrates phenology name 霜降寒潮');
+    assert.strictEqual(ctrl.UI.devPhenologyForm.valence, '坏', 'studio hydrates phenology valence 坏');
+    assert.strictEqual(ctrl.UI.devPhenologyForm.slotLabel, '严寒', 'studio hydrates phenology slotLabel 严寒');
+    assert.strictEqual(ctrl.UI.devPhenologyForm.stage, '高', 'studio hydrates phenology stage 高');
+    assert.strictEqual(ctrl.UI.devPhenologyForm.severity, '剧烈', 'studio hydrates phenology severity 剧烈');
+    assert.ok(ctrl.UI.devPhenologyForm.scene.includes('屋檐悬满冰棱'), 'studio hydrates phenology scene');
+    const phenoPreviewHtml = ctrl.UI.codexModal.querySelector('.aw-dev-preview').innerHTML;
+    assert.ok(phenoPreviewHtml.includes('现象五槽实时激活沙盘'), 'phenology studio uses unified 现象五槽实时激活沙盘 title');
+    assert.ok(!ctrl.UI.codexModal.innerHTML.includes('物候'), 'codex & studio UI removes all deprecated 物候 naming');
+    ctrl.UI.codexModal.querySelector('[data-aw-cx="toggle-dev"]').onclick({ stopPropagation() {} });
+
+    // ④ Direct edit from Creature detail card
+    ctrl.setActiveTab('creature');
+    const creatureEditBtn = ctrl.UI.codexModal.querySelector('[data-aw-cx="edit-entry"]');
+    assert.ok(creatureEditBtn, 'creature detail card renders [data-aw-cx="edit-entry"]');
+    creatureEditBtn.onclick({ stopPropagation() {} });
+    assert.strictEqual(ctrl.UI.codexDevOpen, true, 'clicking creature edit-entry opens studio');
+    assert.strictEqual(ctrl.UI.devActiveDomain, 'creature', 'studio switches to creature tab');
+    assert.strictEqual(ctrl.UI.devCreatureForm.name, '霜冠林枭', 'studio hydrates creature name 霜冠林枭');
+    assert.strictEqual(ctrl.UI.devCreatureForm.fields['外形'], '羽冠凝结着永不融化的冰晶', 'studio hydrates creature fragment field');
+    ctrl.UI.codexModal.querySelector('[data-aw-cx="toggle-dev"]').onclick({ stopPropagation() {} });
+
+    // ⑤ Direct edit from Custom Domain detail card
+    ctrl.setActiveTab('custom_flora');
+    const customEditBtn = ctrl.UI.codexModal.querySelector('[data-aw-cx="edit-entry"]');
+    assert.ok(customEditBtn, 'custom domain detail card renders [data-aw-cx="edit-entry"]');
+    customEditBtn.onclick({ stopPropagation() {} });
+    assert.strictEqual(ctrl.UI.codexDevOpen, true, 'clicking custom domain edit-entry opens studio');
+    assert.strictEqual(ctrl.UI.devActiveDomain, 'custom_flora', 'studio switches to custom_flora tab');
+    assert.strictEqual(ctrl.UI.devCustomForms.custom_flora.name, '月光冷杉', 'studio hydrates custom entry name 月光冷杉');
+    assert.strictEqual(ctrl.UI.devCustomForms.custom_flora.fields['外观特征'], '针叶在月夜泛起银辉', 'studio hydrates custom entry schema field');
   } finally {
     ctrl.destroy();
   }

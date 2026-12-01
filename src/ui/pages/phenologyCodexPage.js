@@ -3,6 +3,12 @@ const { renderDirectoryTreeHtml, bindDirectoryTreeEvents, mountOrUpdateDirectory
 const { renderNDimViewHtml } = require('../units/ndimViewUnit');
 const { renderSegmentedPolicyHtml, bindSegmentedPolicyEvents } = require('../units/filterToolbarUnit');
 const { formatLoreSections } = require('../units/loreArticleUnit');
+const {
+  updateWorkbenchShellHeader,
+  renderStudioSubviewIfActive,
+  renderEditEntryBtnHtml,
+  bindDetailEditEntryAction
+} = require('../units/splitShellUnit');
 
 function createPhenologyCodexPage(ctx) {
   const baseCtx = ctx || {};
@@ -59,29 +65,36 @@ function createPhenologyCodexPage(ctx) {
     if (selected && pageState) pageState.selectedId = selected.id;
     const activeIds = new Set(selected?.requirements?.map(requirement => requirement.slot) || []);
 
+    if (shell.headDiv) {
+      updateWorkbenchShellHeader(shell, {
+        ctx: c,
+        domainId: 'phenology',
+        sharedActions: true,
+        titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 Demo <span class="aw-note-muted">现象</span> <span class="aw-tag-pill">${active.length ? `当前激活现象 ${active.length}` : '现象蓄压五槽'}</span></div>`,
+        onRender: triggerRender
+      });
+    }
+
+    if (renderStudioSubviewIfActive(shell, c, extraOpts)) {
+      return;
+    }
+
     if (shell.filtersDiv) {
-      shell.filtersDiv.style.display = '';
-      if (shell.searchInput) {
-        shell.searchInput.placeholder = '搜索现象、地域、五槽或标签...';
-        if (shell.searchInput.value !== ((pageState && pageState.search) || '')) {
-          shell.searchInput.value = (pageState && pageState.search) || '';
+      shell.filtersDiv.style.display = 'flex';
+      const searchEl = shell.searchInp || shell.searchInput;
+      if (searchEl) {
+        if (typeof searchEl.setAttribute === 'function') {
+          searchEl.setAttribute('placeholder', '搜索现象、地域、五槽或标签...');
+        }
+        searchEl.placeholder = '搜索现象、地域、五槽或标签...';
+        const curSearch = (pageState && pageState.search) || '';
+        const composing = typeof shell.isComposing === 'function' ? shell.isComposing() : false;
+        if (!composing && searchEl.value !== curSearch) {
+          searchEl.value = curSearch;
         }
       }
       if (shell.filterBtnsSpan) {
         shell.filterBtnsSpan.innerHTML = `<span class="aw-note-muted">全部现象条目：${entries.length}/${allEntries.length}</span>`;
-      }
-    }
-
-    if (shell.headDiv) {
-      shell.headDiv.innerHTML = `<div class="aw-card-title">阿斯塔利亚 · 世界 Demo <span class="aw-note-muted">现象</span> <span class="aw-tag-pill">${active.length ? `当前激活现象 ${active.length}` : '现象蓄压五槽'}</span></div><button type="button" class="aw-close-btn" data-aw-cx="close">×</button>`;
-      const closeBtn = shell.headDiv.querySelector('[data-aw-cx="close"]');
-      if (closeBtn) {
-        closeBtn.onclick = ev => {
-          ev.stopPropagation();
-          UI.codexOpen = false;
-          if (typeof c.renderToolbar === 'function') c.renderToolbar();
-          triggerRender(false);
-        };
       }
     }
 
@@ -179,11 +192,15 @@ function createPhenologyCodexPage(ctx) {
       const sourceNote = isWorldbookEntry
         ? ''
         : '<div class="aw-note-muted">当前为内置现象条目，挂载 [现象] 世界书后将自动切换为世界书词条池。</div>';
+      const editBtnHtml = renderEditEntryBtnHtml(c, {
+        domain: 'phenology',
+        entryId: selected.id || selected.name
+      });
 
       detailHtml = `<section class="aw-lore-sec aw-phenology-detail" data-aw-phenology-detail="1">
-        <div class="aw-card-head" style="margin-bottom:6px">
+        <div class="aw-card-head" style="margin-bottom:6px;display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
           <div class="aw-card-title">${esc(selected.name)}</div>
-          ${policyHtml}
+          <div style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">${editBtnHtml}${policyHtml}</div>
         </div>
         <div class="aw-chip-row">${pills.join('')}</div>
         ${sourceNote}
@@ -193,7 +210,16 @@ function createPhenologyCodexPage(ctx) {
     }
 
     const bindDetailPolicy = readerEl => {
-      if (!readerEl || !hasPoolApi || !selectedItemKey) return;
+      if (!readerEl) return;
+      if (selected) {
+        bindDetailEditEntryAction(readerEl, c, {
+          domain: 'phenology',
+          entry: selected,
+          entryId: selected.id || selected.name,
+          onRender: triggerRender
+        });
+      }
+      if (!hasPoolApi || !selectedItemKey) return;
       bindSegmentedPolicyEvents(readerEl, {
         modeAttr: 'data-aw-pheno-policy-mode',
         muteAttr: 'data-aw-pheno-policy-mute',
@@ -209,8 +235,8 @@ function createPhenologyCodexPage(ctx) {
     };
 
     const canReuseSplitPanes = typeof shell.bodyDiv.cloneNode === 'function';
-    const existingListEl = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('.aw-codex-list.aw-phenology-list') : null;
-    const existingReaderEl = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('.aw-codex-reader.aw-phenology-reader') : null;
+    const existingListEl = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('.aw-phenology-list') : null;
+    const existingReaderEl = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('.aw-phenology-reader') : null;
     const prevListScroll = existingListEl
       ? (Number(existingListEl.scrollTop) || Number(existingListEl._awLastListScrollTop) || 0)
       : 0;

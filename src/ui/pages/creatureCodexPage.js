@@ -9,6 +9,12 @@ const {
   bindDeclarativeFiltersEvents
 } = require('../units/filterToolbarUnit');
 const { formatCreatureSections } = require('../units/loreArticleUnit');
+const {
+  updateWorkbenchShellHeader,
+  renderStudioSubviewIfActive,
+  renderEditEntryBtnHtml,
+  bindDetailEditEntryAction
+} = require('../units/splitShellUnit');
 const { REGION_BY_ID } = require('../../regions');
 
 function createCreatureCodexPage(ctx) {
@@ -266,19 +272,28 @@ function createCreatureCodexPage(ctx) {
       || (hidden(a) || hidden(b) ? 0 : a.name.localeCompare(b.name, 'zh')));
 
     const setupKey = JSON.stringify([view.category, view.level, view.status, state.enabled, collected, entries.length, view.browseAll, fragmentMode, chatRevision, filtered.length]);
-    if (domainChanged || shell.creatureSetupKey !== setupKey) {
-      shell.creatureSetupKey = setupKey;
-      headDiv.innerHTML = `<div class="aw-card-title">阿斯塔利亚 · 世界 Demo <span class="aw-note-muted">生物图鉴</span> <span class="aw-tag-pill">已收录 ${collected}/${entries.length}</span>${state.enabled ? '' : ' <span class="aw-tag-pill">Demo 已关闭</span>'}</div>
-        <div class="aw-creature-fragment-controls">
-          ${canSetMode ? `<span class="aw-creature-fragment-controls" role="group" aria-label="图鉴遮罩模式">
-            <button type="button" class="aw-chip${fragmentMode === 'story' ? ' aw-chip--on' : ''}" data-aw-creature-fragment-mode="story" aria-pressed="${fragmentMode === 'story'}" title="将手动翻开的条目与字段写入记录并喂给故事正文">告诉正文</button>
-            <button type="button" class="aw-chip${fragmentMode === 'peek' ? ' aw-chip--on' : ''}" data-aw-creature-fragment-mode="peek" aria-pressed="${fragmentMode === 'peek'}" title="仅在本地临时翻开遮罩查看，不写入聊天变量或故事正文">偷偷看</button>
-          </span>` : ''}
-          ${canReset ? '<button type="button" class="aw-chip" data-aw-creature-fragment-reset="all" title="清除全部字段点亮与临时偷看；保留遭遇建卡，移除仅手动建卡的条目">全部重置</button>' : ''}
-          <button type="button" class="aw-chip${view.browseAll ? ' aw-chip--on' : ''}" data-aw-creature-explore="1" aria-pressed="${view.browseAll}" title="默认以手账遮罩探索；开启全览后拉开全部遮罩完整查阅资料，不写入聊天变量或故事正文">全览</button>
-          <button type="button" class="aw-close-btn" data-aw-cx="close" aria-label="关闭生物图鉴">×</button>
-        </div>`;
+    const pageActionsHtml = `${canSetMode ? `<span class="aw-creature-fragment-controls" role="group" aria-label="图鉴遮罩模式">
+        <button type="button" class="aw-chip${fragmentMode === 'story' ? ' aw-chip--on' : ''}" data-aw-creature-fragment-mode="story" aria-pressed="${fragmentMode === 'story'}" title="将手动翻开的条目与字段写入记录并喂给故事正文">告诉正文</button>
+        <button type="button" class="aw-chip${fragmentMode === 'peek' ? ' aw-chip--on' : ''}" data-aw-creature-fragment-mode="peek" aria-pressed="${fragmentMode === 'peek'}" title="仅在本地临时翻开遮罩查看，不写入聊天变量或故事正文">偷偷看</button>
+      </span>` : ''}
+      ${canReset ? '<button type="button" class="aw-chip" data-aw-creature-fragment-reset="all" title="清除全部字段点亮与临时偷看；保留遭遇建卡，移除仅手动建卡的条目">全部重置</button>' : ''}
+      <button type="button" class="aw-chip${view.browseAll ? ' aw-chip--on' : ''}" data-aw-creature-explore="1" aria-pressed="${view.browseAll}" title="默认以手账遮罩探索；开启全览后拉开全部遮罩完整查阅资料，不写入聊天变量或故事正文">全览</button>`;
 
+    const updatedHead = updateWorkbenchShellHeader(shell, {
+      ctx: c,
+      domainId: 'creature',
+      headKey: setupKey,
+      force: domainChanged,
+      sharedActions: true,
+      closeAriaLabel: '关闭生物图鉴',
+      actionsWrapClass: 'aw-creature-fragment-controls',
+      isLocked: () => Boolean(UI.creatureCodex && UI.creatureCodex.confirmDialog),
+      titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 Demo <span class="aw-note-muted">生物图鉴</span> <span class="aw-tag-pill">已收录 ${collected}/${entries.length}</span>${state.enabled ? '' : ' <span class="aw-tag-pill">Demo 已关闭</span>'}</div>`,
+      pageActionsHtml,
+      onRender: triggerRender
+    });
+
+    if (updatedHead && headDiv) {
       headDiv.querySelectorAll('[data-aw-creature-fragment-mode]').forEach(button => {
         button.onclick = ev => {
           ev.stopPropagation();
@@ -331,17 +346,14 @@ function createCreatureCodexPage(ctx) {
           headDiv.querySelector('[data-aw-creature-explore]')?.focus?.({ preventScroll: true });
         };
       }
+    }
 
-      const closeBtn = headDiv.querySelector('[data-aw-cx="close"]');
-      if (closeBtn) {
-        closeBtn.onclick = ev => {
-          ev.stopPropagation();
-          if (UI.creatureCodex.confirmDialog) return;
-          UI.codexOpen = false;
-          if (typeof c.renderToolbar === 'function') c.renderToolbar();
-          triggerRender(false);
-        };
-      }
+    if (renderStudioSubviewIfActive(shell, c, extraOpts)) {
+      return;
+    }
+
+    if (domainChanged || shell.creatureSetupKey !== setupKey) {
+      shell.creatureSetupKey = setupKey;
 
       const batchDisabled = !canBatchFeed || !filtered.length;
       const batchTitle = !filtered.length
@@ -502,8 +514,13 @@ function createCreatureCodexPage(ctx) {
         titleHtml = `<div class="aw-card-title"><button type="button" class="aw-creature-fragment aw-creature-title-mask" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="hidden" aria-pressed="false" aria-label="未知${esc(selected.category)}生物真名：${fragmentMode === 'story' ? '建卡并点亮真名' : '临时偷看真名'}" title="${fragmentMode === 'story' ? '点击建卡并点亮真名（告诉故事正文）' : '点击临时翻开真名偷看一眼'}"><span class="aw-creature-mask" aria-hidden="true"></span></button></div>`;
       }
 
+      const editBtnHtml = renderEditEntryBtnHtml(c, {
+        domain: 'creature',
+        entryId: selected.codexId || selected.name
+      });
+
       detailHtml = `${titleHtml}
-        <div class="aw-chip-row"><span class="aw-tag-pill">${esc(showTrueTitle ? (selected.classification || selected.category) : selected.category)}</span><span class="aw-tag-pill">${esc(tierLabel(selected))}</span><span class="aw-tag-pill">${statusLabel(selected)}</span>${selected.rarityLabel ? `<span class="aw-tag-pill" data-aw-creature-rarity="1">${esc(selected.rarityLabel)}</span>` : ''}${controls}</div>
+        <div class="aw-chip-row"><span class="aw-tag-pill">${esc(showTrueTitle ? (selected.classification || selected.category) : selected.category)}</span><span class="aw-tag-pill">${esc(tierLabel(selected))}</span><span class="aw-tag-pill">${statusLabel(selected)}</span>${selected.rarityLabel ? `<span class="aw-tag-pill" data-aw-creature-rarity="1">${esc(selected.rarityLabel)}</span>` : ''}${editBtnHtml}${controls}</div>
         ${renderCreatureImageHtml(selected, !showTrueVisual)}
         ${formatCreatureRadar(row, view.radarOpen, UI.codexTheme)}
         ${concealed && !view.browseAll ? exploration : ''}
@@ -515,11 +532,10 @@ function createCreatureCodexPage(ctx) {
     const poolBanner = `<div class="aw-creature-pool-summary aw-creature-pool-summary--${theme}" data-aw-creature-pool-summary="1">${esc(explanation)}</div>`;
     const bodySig = `${poolBanner}|${dirItems.map(i => `${i.id}:${i.active}:${i.title}:${i.badgeHtml}`).join(',')}|${detailHtml}`;
     const filterKey = JSON.stringify([view.category, view.level, view.status, view.search, view.browseAll, chatRevision]);
-    if (!domainChanged && shell.creatureBodyHtml === bodySig && shell.creatureFilterKey === filterKey) return;
-
     const canReuseSplitPanes = typeof bodyDiv.cloneNode === 'function';
     const existingListEl = bodyDiv.querySelector ? bodyDiv.querySelector('.aw-codex-list') : null;
     const existingReaderEl = bodyDiv.querySelector ? bodyDiv.querySelector('.aw-codex-reader') : null;
+    if (!domainChanged && existingListEl && existingReaderEl && shell.creatureBodyHtml === bodySig && shell.creatureFilterKey === filterKey) return;
     const keepList = !domainChanged && shell.creatureFilterKey === filterKey;
     const keepReader = !domainChanged && shell.creatureSelected === view.selected;
     const listScroll = keepList && existingListEl
@@ -577,6 +593,12 @@ function createCreatureCodexPage(ctx) {
     }
 
     if (selected) {
+      bindDetailEditEntryAction(readerDiv, c, {
+        domain: 'creature',
+        entry: selected,
+        entryId: selected.codexId || selected.name,
+        onRender: triggerRender
+      });
       bindCreatureImageEl(readerDiv, selected, UI.doc, selected.category, element => {
         if (!element) return;
         view.lightbox = { id: selected.codexId, chatRevision, element };

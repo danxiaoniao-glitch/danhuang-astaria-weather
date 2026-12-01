@@ -1,4 +1,28 @@
 const { esc } = require('../host/domUtils');
+const { COVENANT_CLAUSES } = require('../../devEditor');
+
+const CODEX_THEMES = [
+  ['journal', '手札'],
+  ['parchment', '卷轴'],
+  ['archive', '星穹'],
+  ['minimal', '纯文']
+];
+
+function isDevStudioAvailable(ctx) {
+  const c = ctx || {};
+  if (c.devStudio && typeof c.devStudio.isDevEditionAvailable === 'function') {
+    return Boolean(c.devStudio.isDevEditionAvailable());
+  }
+  return Boolean(c.opts && c.opts.api && c.opts.api.authoring && c.opts.api.authoring.previewEntry);
+}
+
+function isPlayerEditionFlag(ctx) {
+  const c = ctx || {};
+  if (c.devStudio && typeof c.devStudio.isPlayerEdition === 'function') {
+    return Boolean(c.devStudio.isPlayerEdition());
+  }
+  return typeof ASTARIA_EDITION !== 'undefined' && ASTARIA_EDITION === 'player';
+}
 
 function splitShellDefaultPages(ctx) {
   const showCreature = ctx && ctx.showDomainTabs != null
@@ -10,7 +34,7 @@ function splitShellDefaultPages(ctx) {
   return [
     { id: 'weather', label: '天象' },
     { id: 'creature', label: '生物' },
-    { id: 'phenology', label: '物候 (Demo)' }
+    { id: 'phenology', label: '🌾 现象' }
   ];
 }
 
@@ -367,29 +391,232 @@ function ensureWorkbenchShell(codexModal, ctx) {
 function updateWorkbenchShellHeader(shell, headerCfg) {
   if (!shell || !shell.headDiv || !headerCfg) return false;
   const headDiv = shell.headDiv;
-  if (headerCfg.headKey != null && !headerCfg.force && headDiv._awKey === headerCfg.headKey) {
+  const c = headerCfg.ctx || shell._ctx || {};
+  const UI = c.UI || {};
+  const opts = c.opts || {};
+  const api = opts.api;
+  const useShared = Boolean(
+    headerCfg.sharedActions ||
+    headerCfg.pageActionsHtml !== undefined ||
+    headerCfg.includeDevToggle ||
+    headerCfg.includeStyleMenu
+  );
+  const isDev = headerCfg.isDev != null ? Boolean(headerCfg.isDev) : isDevStudioAvailable(c);
+  const isPlayer = headerCfg.isPlayer != null ? Boolean(headerCfg.isPlayer) : isPlayerEditionFlag(c);
+  if (!isDev && UI) {
+    UI.codexDevOpen = false;
+    UI.codexCovenantOpen = false;
+  }
+  const inStudio = Boolean(UI.codexDevOpen || UI.codexCovenantOpen);
+  const effectiveKey = headerCfg.headKey != null
+    ? (useShared
+      ? `${headerCfg.headKey}|shared:${UI.codexTheme || 'journal'}|${Boolean(UI.codexStyleMenuOpen)}|${inStudio}|${isDev}`
+      : String(headerCfg.headKey))
+    : null;
+
+  if (effectiveKey != null && !headerCfg.force && headDiv._awKey === effectiveKey) {
     return false;
   }
-  if (headerCfg.headKey != null) headDiv._awKey = headerCfg.headKey;
+  if (effectiveKey != null) headDiv._awKey = effectiveKey;
+
+  const triggerRender = (force = true) => {
+    if (typeof headerCfg.onRender === 'function') headerCfg.onRender(force);
+    else if (typeof c.renderCodexModal === 'function') c.renderCodexModal(force);
+    else if (typeof c.requestRender === 'function') c.requestRender(force);
+  };
+  const isLocked = typeof headerCfg.isLocked === 'function'
+    ? headerCfg.isLocked
+    : () => splitShellIsConfirmLocked(c);
+
   if (typeof headerCfg.html === 'string') {
     headDiv.innerHTML = headerCfg.html;
+  } else if (useShared) {
+    const showDevBtn = isDev && headerCfg.includeDevToggle !== false;
+    const showStyleMenu = headerCfg.includeStyleMenu !== false;
+    const devBtnHtml = showDevBtn
+      ? `<button type="button" class="aw-chip ${inStudio ? 'aw-chip--on' : ''}" data-aw-cx="toggle-dev" title="通用制作台：可视化创作天象/魔物/现象/自定义域词条并写入世界书">${inStudio ? '返回图鉴' : '通用制作台'}</button>`
+      : '';
+    const themeChips = CODEX_THEMES.map(([tid, lbl]) =>
+      `<button type="button" class="aw-chip ${(UI.codexTheme || 'journal') === tid ? 'aw-chip--on' : ''}" data-aw-cx="theme-${tid}">${lbl}</button>`
+    ).join('');
+    const styleMenuHtml = showStyleMenu
+      ? `<div class="aw-codex-pop-wrap">
+          <button type="button" class="aw-chip ${UI.codexStyleMenuOpen ? 'aw-chip--on' : ''}" data-aw-cx="toggle-style-menu" title="切换图鉴排版风格">样式 ▾</button>
+          ${UI.codexStyleMenuOpen ? `<div class="aw-codex-pop-menu" data-aw-cx-style-menu="1">${themeChips}</div>` : ''}
+        </div>`
+      : '';
+    const pageActionsHtml = headerCfg.pageActionsHtml || '';
+    const closeAria = headerCfg.closeAriaLabel || '关闭图鉴';
+    const closeBtnHtml = `<button type="button" class="aw-close-btn" data-aw-cx="close" data-aw-cx-act="close" aria-label="${esc(closeAria)}">×</button>`;
+    const wrapCls = headerCfg.actionsWrapClass ? ` class="${esc(headerCfg.actionsWrapClass)}"` : '';
+    headDiv.innerHTML = `${headerCfg.titleHtml || ''}<div${wrapCls} style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">${devBtnHtml}${styleMenuHtml}${pageActionsHtml}${closeBtnHtml}</div>`;
   } else {
     headDiv.innerHTML = `${headerCfg.titleHtml || ''}${headerCfg.actionsHtml || ''}`;
   }
-  if (typeof headerCfg.onClose === 'function') {
-    const closeSel = headerCfg.closeSelector || '[data-aw-cx="close"]';
-    const closeBtn = headDiv.querySelector ? headDiv.querySelector(closeSel) : null;
-    if (closeBtn) {
-      closeBtn.onclick = ev => {
-        if (ev && ev.stopPropagation) ev.stopPropagation();
+
+  const closeSel = headerCfg.closeSelector || '[data-aw-cx="close"], [data-aw-cx-act="close"]';
+  const closeBtn = headDiv.querySelector ? headDiv.querySelector(closeSel) : null;
+  if (closeBtn) {
+    closeBtn.onclick = ev => {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      if (isLocked()) return;
+      if (typeof headerCfg.onClose === 'function') {
         headerCfg.onClose(ev);
+        return;
+      }
+      UI.codexOpen = false;
+      UI.codexStyleMenuOpen = false;
+      UI.codexTierMenuOpen = false;
+      UI.codexPrefMenuOpen = false;
+      if (typeof c.renderToolbar === 'function') c.renderToolbar();
+      triggerRender(false);
+    };
+  }
+
+  if (useShared && headDiv.querySelector) {
+    const togStyle = headDiv.querySelector('[data-aw-cx="toggle-style-menu"]');
+    if (togStyle) {
+      togStyle.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        if (isLocked()) return;
+        UI.codexStyleMenuOpen = !UI.codexStyleMenuOpen;
+        triggerRender(true);
+      };
+    }
+    if (headDiv.querySelectorAll) {
+      headDiv.querySelectorAll('[data-aw-cx^="theme-"]').forEach(tb => {
+        tb.onclick = ev => {
+          if (ev && ev.stopPropagation) ev.stopPropagation();
+          if (isLocked()) return;
+          const tid = tb.getAttribute('data-aw-cx').slice(6);
+          if (tid) {
+            UI.codexTheme = tid;
+            UI.codexStyleMenuOpen = false;
+            if (typeof c.savePrefs === 'function') c.savePrefs();
+            if (api && api.store && typeof api.store.patchPrefs === 'function') {
+              api.store.patchPrefs({ codexTheme: tid });
+            }
+            triggerRender(true);
+          }
+        };
+      });
+    }
+    const togDev = headDiv.querySelector('[data-aw-cx="toggle-dev"]');
+    if (togDev) {
+      togDev.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        if (isLocked()) return;
+        UI.codexStyleMenuOpen = false;
+        if (UI.codexDevOpen || UI.codexCovenantOpen) {
+          if (c.pageRegistry && typeof c.pageRegistry.clearSubviews === 'function') {
+            c.pageRegistry.clearSubviews();
+          } else {
+            UI.codexDevOpen = false;
+            UI.codexCovenantOpen = false;
+          }
+          if (UI.codexModal) UI.codexModal._awKey = null;
+          shell.creatureBodyHtml = null;
+          shell.creatureSetupKey = null;
+        } else {
+          const targetDomain = headerCfg.domainId || UI.codexDomain || 'weather';
+          if (
+            targetDomain === 'weather' ||
+            targetDomain === 'creature' ||
+            targetDomain === 'phenology' ||
+            String(targetDomain).startsWith('custom_')
+          ) {
+            UI.devActiveDomain = targetDomain;
+          }
+          if (isPlayer && !UI.covenantSigned) {
+            UI._covChecks = (COVENANT_CLAUSES || []).map(() => false);
+            if (c.pageRegistry && typeof c.pageRegistry.pushSubview === 'function') {
+              c.pageRegistry.pushSubview('covenant');
+            } else {
+              UI.codexCovenantOpen = true;
+            }
+          } else if (c.pageRegistry && typeof c.pageRegistry.pushSubview === 'function') {
+            c.pageRegistry.pushSubview('devStudio');
+          } else {
+            UI.codexDevOpen = true;
+          }
+        }
+        triggerRender(true);
       };
     }
   }
   return true;
 }
 
+function renderStudioSubviewIfActive(shell, ctx, extraOpts) {
+  const c = ctx || (shell && shell._ctx) || {};
+  const UI = c.UI || {};
+  const devStudio = c.devStudio || null;
+  const isDev = isDevStudioAvailable(c);
+  if (!isDev || !devStudio) return false;
+  const inStudio = Boolean(UI.codexDevOpen || UI.codexCovenantOpen);
+  if (shell && shell.filtersDiv && shell.filtersDiv.style) {
+    shell.filtersDiv.style.display = inStudio ? 'none' : 'flex';
+  }
+  if (!inStudio) return false;
+  if (UI.codexModal) UI.codexModal._awKey = null;
+  if (shell) {
+    shell.creatureBodyHtml = null;
+  }
+  const cm = UI.codexModal || shell;
+  if (UI.codexCovenantOpen && typeof devStudio.renderCovenantSubview === 'function') {
+    devStudio.renderCovenantSubview(cm, shell);
+    return true;
+  }
+  if (UI.codexDevOpen && typeof devStudio.renderDevStudioPane === 'function') {
+    devStudio.renderDevStudioPane(cm, shell, {
+      fromPageRender: true,
+      forceRebuild: Boolean(extraOpts && extraOpts.forceRebuild)
+    });
+    return true;
+  }
+  return false;
+}
+
+function renderEditEntryBtnHtml(ctx, cfg) {
+  if (!isDevStudioAvailable(ctx)) return '';
+  const spec = cfg || {};
+  const domain = spec.domain || (ctx && ctx.UI && ctx.UI.codexDomain) || 'weather';
+  const label = spec.label || '✎ 编辑此条';
+  const title = spec.title || '在通用制作台中打开并编辑此词条';
+  return `<button type="button" class="aw-chip" data-aw-cx="edit-entry" data-aw-edit-domain="${esc(domain)}" title="${esc(title)}">${esc(label)}</button>`;
+}
+
+function bindDetailEditEntryAction(containerEl, ctx, cfg) {
+  if (!containerEl || typeof containerEl.querySelector !== 'function') return;
+  const c = ctx || {};
+  const spec = cfg || {};
+  const btn = containerEl.querySelector('[data-aw-cx="edit-entry"]');
+  if (!btn) return;
+  btn.onclick = ev => {
+    if (ev && ev.stopPropagation) ev.stopPropagation();
+    if (splitShellIsConfirmLocked(c)) return;
+    const domain = spec.domain || btn.getAttribute('data-aw-edit-domain') || (c.UI && c.UI.codexDomain) || 'weather';
+    const entryId = spec.entryId != null ? spec.entryId : (btn.getAttribute('data-aw-edit-id') || '');
+    const devStudio = c.devStudio || null;
+    if (devStudio && typeof devStudio.openAndLoadEntry === 'function') {
+      devStudio.openAndLoadEntry(domain, spec.entry || entryId);
+      return;
+    }
+    if (c.UI) {
+      c.UI.devActiveDomain = domain;
+      c.UI.codexDevOpen = true;
+    }
+    if (typeof spec.onRender === 'function') spec.onRender(true);
+    else if (typeof c.renderCodexModal === 'function') c.renderCodexModal(true);
+    else if (typeof c.requestRender === 'function') c.requestRender(true);
+  };
+}
+
 module.exports = {
   ensureWorkbenchShell,
-  updateWorkbenchShellHeader
+  updateWorkbenchShellHeader,
+  renderStudioSubviewIfActive,
+  renderEditEntryBtnHtml,
+  bindDetailEditEntryAction,
+  isDevStudioAvailable
 };

@@ -271,7 +271,7 @@ function createDevStudioController(ctx) {
     return {
       bookMode: (baseBook && baseBook.bookMode) || 'existing',
       targetBook: (baseBook && baseBook.targetBook) || '',
-      newBookName: (baseBook && baseBook.newBookName) || '《阿斯塔利亚物候现象拓展》',
+      newBookName: (baseBook && baseBook.newBookName) || '《阿斯塔利亚世界现象拓展》',
       bindGlobal: Boolean(baseBook && baseBook.bindGlobal),
       name: '',
       allRegions: true,
@@ -551,6 +551,8 @@ function createDevStudioController(ctx) {
     const f = ensureDevDraft();
     const { DEV_TIER_META: tierMeta } = getAuthoringMeta();
     if (!entry) return f;
+    const srcBook = entry._world || entry.world || entry.book || '';
+    if (srcBook) f.targetBook = srcBook;
     f.name = entry.name || '';
     if (entry.tier && tierMeta && tierMeta[entry.tier]) {
       f.tier = entry.tier;
@@ -590,14 +592,46 @@ function createDevStudioController(ctx) {
   function applyEntryToCreatureDraft(entry) {
     const cf = ensureCreatureDraft();
     if (!entry) return cf;
+    const srcBook = entry._world || entry.world || entry.book || '';
+    if (srcBook) cf.targetBook = srcBook;
     cf.name = entry.name || '';
     const parsed = parseSimpleYamlFields(entry.body || entry.content || '');
     const fd = Object.assign({}, parsed.fields, entry.fields || {});
-    if (entry.category || fd['生物分类']) cf.category = fd['生物分类'] || entry.category || cf.category;
-    if (fd['生命层级']) cf.lifeLevel = fd['生命层级'];
+    if (entry.classification || entry.category || fd['生物分类']) {
+      const rawCat = fd['生物分类'] || entry.classification || entry.category || cf.category;
+      const matchedCat = CREATURE_CATEGORIES.find(c => c === rawCat || c.includes(rawCat) || rawCat.includes(c));
+      cf.category = matchedCat || rawCat;
+    }
+    if (fd['生命层级']) {
+      cf.lifeLevel = fd['生命层级'];
+    } else if (entry.lifeLevel && Number.isFinite(entry.lifeLevel.min)) {
+      const lvIdx = Math.max(1, Math.min(6, Number(entry.lifeLevel.min))) - 1;
+      if (CREATURE_LIFE_LEVELS[lvIdx]) cf.lifeLevel = CREATURE_LIFE_LEVELS[lvIdx];
+    }
     if (entry.rarityLabel || fd['稀有度']) cf.rarity = fd['稀有度'] || entry.rarityLabel || cf.rarity;
     if (entry.sizeClass) cf.sizeClass = entry.sizeClass;
     if (entry.imageUrl || fd['图鉴配图']) cf.imageUrl = entry.imageUrl || fd['图鉴配图'] || '';
+    if (entry.geography && Array.isArray(entry.geography.regionIds) && entry.geography.regionIds.length) {
+      cf.regionIds = entry.geography.regionIds.slice();
+    }
+    if (Array.isArray(entry.fragments) && entry.fragments.length) {
+      const abFromFrags = [];
+      const drFromFrags = [];
+      entry.fragments.forEach(fr => {
+        if (!fr || !fr.key) return;
+        if (['核心定义', '生命本质', '外形', '体型', '栖息地', '生态与习性'].includes(fr.key) && fr.text) {
+          cf.fields[fr.key] = String(fr.text);
+        } else if ((fr.key === '驯养与用途' || fr.key === '互动与用途') && fr.text) {
+          cf.fields['驯养与用途'] = String(fr.text);
+        } else if (fr.key.startsWith('ability_') && (fr.name || fr.text)) {
+          abFromFrags.push({ name: String(fr.name || ''), desc: String(fr.text || '') });
+        } else if (fr.key.startsWith('drop_') && (fr.name || fr.text)) {
+          drFromFrags.push({ name: String(fr.name || ''), desc: String(fr.text || '') });
+        }
+      });
+      if (abFromFrags.length) cf.abilities = abFromFrags;
+      if (drFromFrags.length) cf.drops = drFromFrags;
+    }
     ['核心定义', '生命本质', '外形', '体型', '栖息地', '生态与习性'].forEach(k => {
       if (fd[k] != null) cf.fields[k] = String(fd[k]);
     });
@@ -624,19 +658,49 @@ function createDevStudioController(ctx) {
   function applyEntryToPhenologyDraft(entry) {
     const pf = ensurePhenologyDraft();
     if (!entry) return pf;
+    const srcBook = entry._world || entry.world || entry.book || '';
+    if (srcBook) pf.targetBook = srcBook;
     pf.name = entry.name || '';
     const parsed = parseSimpleYamlFields(entry.body || entry.content || '');
-    const fd = parsed.fields;
-    if (fd['现象性质']) pf.valence = fd['现象性质'];
-    else if (entry.category) pf.valence = entry.category;
-    if (fd['现象烈度']) pf.severity = fd['现象烈度'];
-    if (fd['时令']) pf.season = PHENO_SEASONS.find(s => fd['时令'].includes(s)) || pf.season;
+    const fd = Object.assign({}, parsed.fields, entry.fields || {});
+    const valenceMap = { good: '好', neutral: '中', bad: '坏' };
+    const severityMap = { trace: '极轻度', light: '轻度', moderate: '中度', severe: '剧烈', extreme: '极度剧烈' };
+    const stageMap = { low: '低', mid: '中', high: '高' };
+    if (fd['现象性质']) {
+      pf.valence = fd['现象性质'];
+    } else if (entry.rule && valenceMap[entry.rule.valence]) {
+      pf.valence = valenceMap[entry.rule.valence];
+    } else if (entry.category && ['好', '中', '坏'].includes(entry.category)) {
+      pf.valence = entry.category;
+    }
+    if (fd['现象烈度']) {
+      pf.severity = fd['现象烈度'];
+    } else if (entry.rule && severityMap[entry.rule.severity]) {
+      pf.severity = severityMap[entry.rule.severity];
+    }
+    if (fd['时令']) {
+      pf.season = PHENO_SEASONS.find(s => fd['时令'].includes(s)) || pf.season;
+    } else if (entry.rule && Array.isArray(entry.rule.seasons) && entry.rule.seasons.length === 1) {
+      const sMap = ['初春', '盛夏', '金秋', '寒冬'];
+      if (sMap[entry.rule.seasons[0]]) pf.season = sMap[entry.rule.seasons[0]];
+    }
     if (fd['显现时机']) {
       const slotFound = PHENO_SLOTS.find(([, lbl]) => fd['显现时机'].includes(lbl) || (lbl === '生态失衡' && fd['显现时机'].includes('失衡')));
       if (slotFound) pf.slotLabel = slotFound[1];
       if (fd['显现时机'].includes('高')) pf.stage = '高';
       else if (fd['显现时机'].includes('中')) pf.stage = '中';
       else pf.stage = '低';
+    } else if (entry.rule && Array.isArray(entry.rule.slotGates) && entry.rule.slotGates[0]) {
+      const gate = entry.rule.slotGates[0];
+      const slotFound = PHENO_SLOTS.find(([sid]) => sid === gate.slot);
+      if (slotFound) pf.slotLabel = slotFound[1];
+      if (stageMap[gate.stage]) pf.stage = stageMap[gate.stage];
+    } else if (Array.isArray(entry.requirements) && entry.requirements[0]) {
+      const req = entry.requirements[0];
+      const slotFound = PHENO_SLOTS.find(([sid]) => sid === req.slot);
+      if (slotFound) pf.slotLabel = slotFound[1];
+      const minVal = Number(req.min || 0);
+      pf.stage = minVal >= 88 ? '高' : (minVal >= 65 ? '中' : '低');
     }
     if (fd['景象']) pf.scene = fd['景象'];
     else if (entry.summary) pf.scene = entry.summary;
@@ -655,6 +719,8 @@ function createDevStudioController(ctx) {
   function applyEntryToCustomDraft(domainId, entry, meta) {
     const xf = ensureCustomDomainDraft(domainId, meta);
     if (!entry) return xf;
+    const srcBook = entry._world || entry.world || entry.book || '';
+    if (srcBook) xf.targetBook = srcBook;
     xf.name = entry.name || '';
     const parsed = parseSimpleYamlFields(entry.body || entry.content || '');
     const srcFields = Object.assign({}, parsed.fields, entry.fields || {});
@@ -680,7 +746,8 @@ function createDevStudioController(ctx) {
     </div>`;
   }
 
-  function renderWorldbookTargetSection(form, books) {
+  function renderWorldbookTargetSection(form, rawBooks) {
+    const books = (Array.isArray(rawBooks) ? rawBooks : []).filter(b => typeof b === 'string' && b && !b.includes('[object Promise]'));
     let fh = `<div class="aw-dev-row"><label>目标世界书（自由选择已有或新建，不绑定角色/对话）</label>
       <div class="aw-chip-row">
         <button type="button" class="aw-chip ${form.bookMode === 'existing' ? 'aw-chip--on' : ''}" data-aw-dev="mode-existing" data-aw-dev-book-mode="existing">选择已有世界书</button>
@@ -921,11 +988,14 @@ function createDevStudioController(ctx) {
     }
   }
 
-  function renderPhenologyPreview(previewEl, pf) {
+  function renderPhenologyPreview(previewEl, pf, onlyDynamic) {
     if (!previewEl) return;
     const UI = getUI();
     const opts = getOpts();
-    const slots = UI.devPhenoSimSlots || { heat: 52, cold: 30, drought: 25, mana: 55, imbalance: 20 };
+    if (!UI.devPhenoSimSlots) {
+      UI.devPhenoSimSlots = { heat: 52, cold: 30, drought: 25, mana: 55, imbalance: 20 };
+    }
+    const slots = UI.devPhenoSimSlots;
     const payload = buildPhenologyPayload(pf, true);
     const preview = opts.api?.authoring?.previewEntry ? opts.api.authoring.previewEntry('phenology', payload) : { title: payload.comment, content: '' };
 
@@ -954,19 +1024,10 @@ function createDevStudioController(ctx) {
       renderer: 'vertical-gauges',
       theme: UI.codexTheme || 'journal',
       panelAttrs: 'data-aw-dev-live-radar="phenology"',
-      title: '◎ 五槽交互式蓄压推演（45 初显 · 65 盈盛 · 88 宣泄红线）',
+      title: '◎ 现象五槽蓄压推演（45 初显 · 65 盈盛 · 88 宣泄红线）',
       dimensions: gaugeDims,
       cue: (live && live.cue) || ''
     });
-
-    const simSlidersHtml = PHENO_SLOTS.map(([id, label]) => {
-      const v = clampNum(slots[id], 0, 120, 0);
-      return `<div class="aw-dev-sim-row">
-        <span>${esc(label)}</span>
-        <input type="range" class="aw-slider" min="0" max="120" value="${v}" data-aw-dev-sim-slot="${id}">
-        <b class="aw-dev-sim-val">${v}</b>
-      </div>`;
-    }).join('');
 
     const isActive = Boolean(live && live.active);
     const reqsHtml = ((live && live.requirements) || []).map(req => {
@@ -975,14 +1036,16 @@ function createDevStudioController(ctx) {
       return `<span class="aw-lore-chip" style="color:${req.met ? '#2f6f4e' : '#b45309'}">${req.met ? '✓' : '✕'} ${esc(slotName)} ${req.value} ∈ [${req.min}..${maxStr})</span>`;
     }).join('');
 
-    previewEl.innerHTML = `
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
-        <b style="font-size:12px">物候五槽实时激活沙盘</b>
+    const topHtml = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:6px">
+        <b style="font-size:12px">现象五槽实时激活沙盘</b>
         <span class="aw-dev-active-badge ${isActive ? 'is-active' : ''}" data-aw-dev-pheno-active="${isActive ? '1' : '0'}">${isActive ? '✓ 当前槽位下已亮起激活' : '○ 当前槽位未达触发门槛'}</span>
       </div>
       ${gaugesHtml}
-      <div class="aw-dev-sim-box">${simSlidersHtml}</div>
-      ${live ? `<div class="aw-lore-sec" style="border-style:solid;padding:7px 9px;font-size:11px">
+    `;
+
+    const bottomHtml = `
+      ${live ? `<div class="aw-lore-sec" style="border-style:solid;padding:7px 9px;font-size:11px;margin-bottom:8px">
         <div class="aw-chip-row" style="margin-bottom:5px">${reqsHtml}</div>
         <div class="aw-note-muted">基础权重：<b>${esc(String(live.baseWeight ?? ''))}</b> ｜ 产出标签：<b>${esc((live.worldTags || []).join(', '))}</b> ｜ 环境契合：<b>${live.siteMatches ? '✓ 满足' : '✕ 未满'}</b></div>
         <div style="margin-top:4px"><b>提示词预览：</b>${esc(live.cue || '')}</div>
@@ -991,13 +1054,42 @@ function createDevStudioController(ctx) {
       ${renderExportedJsonBlock()}
     `;
 
+    const topZone = onlyDynamic && previewEl.querySelector ? previewEl.querySelector('[data-aw-dev-pheno-top="1"]') : null;
+    const bottomZone = onlyDynamic && previewEl.querySelector ? previewEl.querySelector('[data-aw-dev-pheno-bottom="1"]') : null;
+    if (topZone && bottomZone) {
+      topZone.innerHTML = topHtml;
+      bottomZone.innerHTML = bottomHtml;
+      return;
+    }
+
+    const simSlidersHtml = PHENO_SLOTS.map(([id, label]) => {
+      const v = clampNum(slots[id], 0, 120, 0);
+      return `<div class="aw-dev-sim-row">
+        <span>${esc(label)}</span>
+        <input type="range" class="aw-slider" min="0" max="120" value="${v}" data-aw-dev-sim-slot="${id}">
+        <b class="aw-dev-sim-val" data-aw-dev-sim-val="${id}">${v}</b>
+      </div>`;
+    }).join('');
+
+    previewEl.innerHTML = `
+      <div data-aw-dev-pheno-top="1">${topHtml}</div>
+      <div class="aw-dev-sim-box">
+        <div class="aw-sec-label" style="margin-bottom:2px">模拟调节五槽蓄压值（拖动滑块实时验算）</div>
+        ${simSlidersHtml}
+      </div>
+      <div data-aw-dev-pheno-bottom="1">${bottomHtml}</div>
+    `;
+
     previewEl.querySelectorAll('[data-aw-dev-sim-slot]').forEach(inp => {
       inp.oninput = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         const k = inp.getAttribute('data-aw-dev-sim-slot');
         if (k) {
-          UI.devPhenoSimSlots[k] = clampNum(inp.value, 0, 120, 0);
-          renderPhenologyPreview(previewEl, pf);
+          const nextV = clampNum(inp.value, 0, 120, 0);
+          UI.devPhenoSimSlots[k] = nextV;
+          const valEl = previewEl.querySelector(`[data-aw-dev-sim-val="${k}"]`);
+          if (valEl) valEl.textContent = String(nextV);
+          renderPhenologyPreview(previewEl, pf, true);
         }
       };
     });
@@ -1019,7 +1111,7 @@ function createDevStudioController(ctx) {
       <div class="aw-dev-guard-card">
         <div style="font-weight:700;margin-bottom:3px">🛡 有边界开放 · 四道 Prompt 硬护栏说明</div>
         <ul class="aw-dev-mini-ul">
-          <li><b>共享唯一扩展汇总槽</b>：所有自建域仅汇入 <code>[DLC][扩展][前端自定义域汇总注入]</code>，不污染主天象/魔物/物候槽位。</li>
+          <li><b>共享唯一扩展汇总槽</b>：所有自建域仅汇入 <code>[DLC][扩展][前端自定义域汇总注入]</code>，不污染主天象/魔物/现象槽位。</li>
           <li><b>单域硬上限 &lt;= 200 Tokens</b>：超出部分在引擎汇编层自动截断，防止单域刷屏。</li>
           <li><b>全部自建域汇总 &lt;= 450 Tokens 熔断</b>：全局总预算硬熔断，守护上下文窗口。</li>
           <li><b>纯底盘留白总闸统管</b>：所有自建域默认 <code>skipSamplingInPureChassis: true</code>，纯底盘模式下自动静默。</li>
@@ -1064,33 +1156,122 @@ function createDevStudioController(ctx) {
   function listCatalogEntriesForDomain(domainId) {
     const opts = getOpts();
     const domains = opts.api && opts.api.domains;
-    if (!domains) return [];
     if (domainId === 'weather') {
-      const cat = domains.getCatalog && domains.getCatalog('weather');
+      const cat = (domains && domains.getCatalog && domains.getCatalog('weather'))
+        || (typeof opts.getCatalog === 'function' ? opts.getCatalog() : null);
       return (cat && (cat.enabled || cat.all)) || [];
     }
     if (domainId === 'creature') {
-      const cat = domains.getCatalog && domains.getCatalog('creature');
-      return (cat && (cat.entries || cat.all)) || [];
+      const ev = domains && domains.getEvaluatedState && domains.getEvaluatedState('creature');
+      if (ev && Array.isArray(ev.entries) && ev.entries.length) return ev.entries;
+      const cat = domains && domains.getCatalog && domains.getCatalog('creature');
+      if (cat && (cat.entries || cat.all)) return cat.entries || cat.all;
+      const st = typeof opts.getCreatureState === 'function' ? opts.getCreatureState() : null;
+      return (st && st.entries) || [];
     }
     if (domainId === 'phenology') {
-      const ev = domains.getEvaluatedState && domains.getEvaluatedState('phenology');
+      const ev = (domains && domains.getEvaluatedState && domains.getEvaluatedState('phenology'))
+        || (typeof opts.getPhenology === 'function' ? opts.getPhenology() : null);
       if (ev && Array.isArray(ev.entries) && ev.entries.length) return ev.entries;
-      const cat = domains.getCatalog && domains.getCatalog('phenology');
+      const cat = domains && domains.getCatalog && domains.getCatalog('phenology');
       return (cat && cat.all) || [];
     }
     if (domainId === '__manifest__') {
-      const list = (domains.list && domains.list()) || [];
+      const list = (domains && domains.list && domains.list()) || [];
       return list.filter(d => d && typeof d.id === 'string' && d.id.startsWith('custom_')).map(d => {
         const m = opts.api?.authoring?.getDomainMeta?.(d.id) || {};
         return { name: `${m.label || d.label || d.id} (${d.id})`, _manifest: m };
       });
     }
     if (typeof domainId === 'string' && domainId.startsWith('custom_')) {
-      const cat = domains.getCatalog && domains.getCatalog(domainId);
+      const cat = domains && domains.getCatalog && domains.getCatalog(domainId);
       return (cat && cat.all) || [];
     }
     return [];
+  }
+
+  function syncSavedEntryToCodex(domainId, entryName) {
+    const UI = getUI();
+    const clean = String(entryName || '').trim();
+    if (!clean) return;
+    if (domainId === 'weather') {
+      UI.codexSelectedName = clean;
+    } else if (domainId === 'creature') {
+      if (UI.creatureCodex) UI.creatureCodex.selected = clean;
+    } else if (domainId === 'phenology') {
+      UI.phenologySelectedId = clean;
+    }
+    if (c.pageRegistry && typeof c.pageRegistry.getPageState === 'function') {
+      const st = c.pageRegistry.getPageState(domainId);
+      if (st) st.selectedId = clean;
+    }
+    if (UI.codexModal) {
+      UI.codexModal._awKey = null;
+      if (UI.codexModal._awShell) {
+        UI.codexModal._awShell.creatureBodyHtml = null;
+        UI.codexModal._awShell.creatureSetupKey = null;
+      }
+    }
+  }
+
+  function openAndLoadEntry(domainId, entryOrId) {
+    if (!isDevEditionAvailable()) return false;
+    const UI = getUI();
+    const opts = getOpts();
+    const targetDomain = domainId === 'phenomena' ? 'phenology' : String(domainId || UI.codexDomain || 'weather');
+    UI.devActiveDomain = targetDomain;
+    UI.codexStyleMenuOpen = false;
+
+    const list = listCatalogEntriesForDomain(targetDomain);
+    let targetEntry = null;
+    if (entryOrId && typeof entryOrId === 'object') {
+      const key = String(entryOrId.id || entryOrId.codexId || entryOrId.name || '');
+      const matched = list.find(en =>
+        en && (en === entryOrId || en.id === key || en.codexId === key || en.name === entryOrId.name)
+      );
+      targetEntry = matched ? Object.assign({}, matched, entryOrId) : entryOrId;
+    } else if (entryOrId != null && String(entryOrId)) {
+      const key = String(entryOrId);
+      targetEntry = list.find(en =>
+        en && (en.id === key || en.codexId === key || en.name === key || `phenology:${en.name}` === key)
+      ) || null;
+    }
+
+    if (targetEntry) {
+      UI._devLoadedEntryKey = String(targetEntry.id || targetEntry.codexId || targetEntry.name || '');
+      if (targetDomain === 'weather') {
+        applyEntryToDevDraft(targetEntry);
+        ensureDevDraft().statusMsg = `✓ 已载入天象「${targetEntry.name}」`;
+      } else if (targetDomain === 'creature') {
+        applyEntryToCreatureDraft(targetEntry);
+        ensureCreatureDraft().statusMsg = `✓ 已载入魔物「${targetEntry.name}」`;
+      } else if (targetDomain === 'phenology') {
+        applyEntryToPhenologyDraft(targetEntry);
+        ensurePhenologyDraft().statusMsg = `✓ 已载入现象「${targetEntry.name}」`;
+      } else if (targetDomain.startsWith('custom_')) {
+        let meta = {};
+        try { meta = opts.api?.authoring?.getDomainMeta?.(targetDomain) || {}; } catch (e) { meta = {}; }
+        applyEntryToCustomDraft(targetDomain, targetEntry, meta);
+        ensureCustomDomainDraft(targetDomain, meta).statusMsg = `✓ 已载入词条「${targetEntry.name}」`;
+      }
+    }
+
+    UI._devForceRebuildNext = true;
+    const { COVENANT_CLAUSES: covClauses } = getAuthoringMeta();
+    if (isPlayerEdition() && !UI.covenantSigned) {
+      UI._covChecks = (covClauses || []).map(() => false);
+      if (c.pageRegistry && typeof c.pageRegistry.pushSubview === 'function') {
+        c.pageRegistry.pushSubview('covenant');
+      } else {
+        UI.codexCovenantOpen = true;
+      }
+    } else if (c.pageRegistry && typeof c.pageRegistry.pushSubview === 'function') {
+      c.pageRegistry.pushSubview('devStudio');
+    } else {
+      UI.codexDevOpen = true;
+    }
+    triggerRender(true);
+    return true;
   }
 
   function playCurtainReveal(cm, onDone) {
@@ -1149,9 +1330,10 @@ function createDevStudioController(ctx) {
     const opts = getOpts();
     const { DEV_TIER_META: tierMeta, COVENANT_CLAUSES: covClauses, createDefaultDevForm: createForm } = getAuthoringMeta();
 
-    const books = Array.isArray(UI._devBooksCache) && UI._devBooksCache.length
+    const rawBooks = Array.isArray(UI._devBooksCache) && UI._devBooksCache.length
       ? UI._devBooksCache
       : listAvailableWorldbooks(host);
+    const books = (Array.isArray(rawBooks) ? rawBooks : []).filter(b => typeof b === 'string' && b && b !== '[object Promise]');
 
     const customDomains = ((opts.api && opts.api.domains && opts.api.domains.list && opts.api.domains.list()) || [])
       .filter(d => d && typeof d.id === 'string' && d.id.startsWith('custom_'));
@@ -1166,7 +1348,9 @@ function createDevStudioController(ctx) {
     const studioShellSig = `${activeDomain}|${Boolean(UI.devImportOpen)}|${customDomains.map(d => `${d.id}:${d.label || ''}`).join(',')}|${UI.codexTheme || 'journal'}`;
     const existingFormEl = shell.bodyDiv && shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('.aw-dev-form') : null;
     const existingPreviewEl = shell.bodyDiv && shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('.aw-dev-preview') : null;
-    if (renderOpts && renderOpts.fromPageRender && existingFormEl && existingPreviewEl && shell.bodyDiv._awStudioShellSig === studioShellSig) {
+    const forceStudioRebuild = Boolean(UI._devForceRebuildNext);
+    if (forceStudioRebuild) UI._devForceRebuildNext = false;
+    if (!forceStudioRebuild && renderOpts && renderOpts.fromPageRender && existingFormEl && existingPreviewEl && shell.bodyDiv._awStudioShellSig === studioShellSig) {
       const envSig = `${UI.snapshot?.seed || ''}|${UI.snapshot?.location?.raw || ''}|${UI.snapshot?.time?.totalSlots || ''}`;
       if (shell.bodyDiv._awStudioEnvSig !== envSig) {
         shell.bodyDiv._awStudioEnvSig = envSig;
@@ -1194,8 +1378,21 @@ function createDevStudioController(ctx) {
     topbarDiv.setAttribute('class', 'aw-dev-topbar');
 
     const loadEntries = listCatalogEntriesForDomain(activeDomain);
+    const activeDraftName = activeDomain === 'weather'
+      ? (UI.devForm && UI.devForm.name)
+      : (activeDomain === 'creature'
+        ? (UI.devCreatureForm && UI.devCreatureForm.name)
+        : (activeDomain === 'phenology'
+          ? (UI.devPhenologyForm && UI.devPhenologyForm.name)
+          : (UI.devCustomForms && UI.devCustomForms[activeDomain] && UI.devCustomForms[activeDomain].name))) || '';
     const loadOptsHtml = `<option value="">从现有图鉴词条载入回填 ▾</option>` +
-      loadEntries.map((en, idx) => `<option value="${idx}">${esc(en.name || en.id || `#${idx}`)}</option>`).join('');
+      loadEntries.map((en, idx) => {
+        const isSel = Boolean(
+          (activeDraftName && en.name === activeDraftName) ||
+          (UI._devLoadedEntryKey && (en.id === UI._devLoadedEntryKey || en.codexId === UI._devLoadedEntryKey || en.name === UI._devLoadedEntryKey))
+        );
+        return `<option value="${idx}"${isSel ? ' selected' : ''}>${esc(en.name || en.id || `#${idx}`)}</option>`;
+      }).join('');
 
     const customTabsHtml = customDomains.map(d => {
       let meta = {};
@@ -1438,8 +1635,9 @@ function createDevStudioController(ctx) {
     const syncBooksAsync = targetForm => {
       restoreStudioScroll();
       if (!opts.api?.authoring?.listWritableBooks) return;
-      Promise.resolve(opts.api.authoring.listWritableBooks()).then(nextBooks => {
-        if (!Array.isArray(nextBooks)) return;
+      Promise.resolve(opts.api.authoring.listWritableBooks()).then(rawNextBooks => {
+        if (!Array.isArray(rawNextBooks)) return;
+        const nextBooks = rawNextBooks.filter(b => typeof b === 'string' && b && !b.includes('[object Promise]'));
         const prevSig = books.join('\n');
         const nextSig = nextBooks.join('\n');
         UI._devBooksCache = nextBooks.slice();
@@ -1725,6 +1923,7 @@ function createDevStudioController(ctx) {
                 return;
               }
               const bookName = res.bookName || res.book || '';
+              syncSavedEntryToCodex('weather', f.name);
               f.statusMsg = `✓ 已${res.replaced ? '更新' : '新增'} ${res.entryName} -> ${bookName}（共${res.count}条）` +
                 (f.bindGlobal
                   ? ' · 已挂载全局世界书！请记得刷新网页（或点击上方「🔄 刷新网页生效」），只有刷新网页后脚本才会重新读取世界书，从而搜索到新增条目。'
@@ -1733,7 +1932,7 @@ function createDevStudioController(ctx) {
                 ? Promise.resolve()
                 : (opts.api?.domains?.refreshCatalogs
                   ? opts.api.domains.refreshCatalogs(true)
-                  : (typeof opts.refreshCatalog === 'function' ? opts.refreshCatalog() : Promise.resolve()));
+                  : (typeof opts.refreshCatalog === 'function' ? opts.refreshCatalog(true) : Promise.resolve()));
               Promise.resolve(refreshP).then(() => {
                 const stEl = formDiv.querySelector('[data-aw-dev-status]');
                 if (stEl) stEl.textContent = f.statusMsg;
@@ -1933,6 +2132,7 @@ function createDevStudioController(ctx) {
           if (!opts.api?.authoring?.saveEntry) { setActiveStatus('当前环境缺少 authoring.saveEntry 接口'); return; }
           Promise.resolve(opts.api.authoring.saveEntry('creature', payload)).then(res => {
             if (!res || !res.ok) { setActiveStatus((res && res.error) || '写入失败'); return; }
+            syncSavedEntryToCodex('creature', payload.name);
             setActiveStatus(`✓ 已${res.replaced ? '更新' : '新增'}魔物 ${res.entryName} -> ${res.bookName || res.book || ''}`);
           });
         };
@@ -1948,7 +2148,7 @@ function createDevStudioController(ctx) {
       if (!pf.targetBook && books.length) pf.targetBook = books[0];
 
       let fh = renderWorldbookTargetSection(pf, books);
-      fh += `<div class="aw-dev-row"><label>物候现象名称</label><input type="text" class="aw-dev-inp" placeholder="如：霜叶初凝" value="${esc(pf.name)}" data-aw-dev-p-inp="name"></div>`;
+      fh += `<div class="aw-dev-row"><label>现象名称</label><input type="text" class="aw-dev-inp" placeholder="如：霜叶初凝" value="${esc(pf.name)}" data-aw-dev-p-inp="name"></div>`;
 
       fh += `<div class="aw-dev-row"><label>维度 1 · 地域范围（多选）</label>
         <div class="aw-chip-row">
@@ -1974,7 +2174,7 @@ function createDevStudioController(ctx) {
         <div class="aw-chip-row">${PHENO_SEVERITIES.map(sv => `<button type="button" class="aw-chip ${pf.severity === sv ? 'aw-chip--on' : ''}" data-aw-dev-p-severity="${esc(sv)}">${esc(sv)}</button>`).join('')}</div>
       </div>`;
 
-      fh += `<div class="aw-dev-row"><label>景象描写</label><textarea class="aw-dev-ta" placeholder="田野、市集或草木呈现的物候风貌…" data-aw-dev-p-ta="scene">${esc(pf.scene)}</textarea></div>`;
+      fh += `<div class="aw-dev-row"><label>景象描写</label><textarea class="aw-dev-ta" placeholder="田野、市集或草木呈现的现象风貌…" data-aw-dev-p-ta="scene">${esc(pf.scene)}</textarea></div>`;
       fh += `<div class="aw-dev-row"><label>旅途钩子</label><textarea class="aw-dev-ta" placeholder="旅人或当地居民的反应与行动…" data-aw-dev-p-ta="hook">${esc(pf.hook)}</textarea></div>`;
 
       fh += `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:4px">
@@ -2084,10 +2284,11 @@ function createDevStudioController(ctx) {
         saveP.onclick = ev => {
           ev.stopPropagation();
           const payload = buildPhenologyPayload(pf, false);
-          if (!payload.name) { setActiveStatus('请填写物候现象名称'); return; }
+          if (!payload.name) { setActiveStatus('请填写现象名称'); return; }
           if (!opts.api?.authoring?.saveEntry) { setActiveStatus('当前环境缺少 authoring.saveEntry 接口'); return; }
           Promise.resolve(opts.api.authoring.saveEntry('phenology', payload)).then(res => {
             if (!res || !res.ok) { setActiveStatus((res && res.error) || '写入失败'); return; }
+            syncSavedEntryToCodex('phenology', payload.name);
             setActiveStatus(`✓ 已${res.replaced ? '更新' : '新增'}现象 ${res.entryName} -> ${res.bookName || res.book || ''}`);
           });
         };
@@ -2373,6 +2574,7 @@ function createDevStudioController(ctx) {
         if (!opts.api?.authoring?.saveEntry) { setActiveStatus('当前环境缺少 authoring.saveEntry 接口'); return; }
         Promise.resolve(opts.api.authoring.saveEntry(activeDomain, payload)).then(res => {
           if (!res || !res.ok) { setActiveStatus((res && res.error) || '写入失败'); return; }
+          syncSavedEntryToCodex(activeDomain, payload.name);
           setActiveStatus(`✓ 已${res.replaced ? '更新' : '新增'} ${res.entryName} -> ${res.bookName || res.book || ''}`);
         });
       };
@@ -2464,6 +2666,10 @@ function createDevStudioController(ctx) {
     isPlayerEdition,
     ensureDevDraft,
     applyEntryToDevDraft,
+    applyEntryToCreatureDraft,
+    applyEntryToPhenologyDraft,
+    applyEntryToCustomDraft,
+    openAndLoadEntry,
     renderDevPreviewOnly,
     playCurtainReveal,
     renderDevStudioPane,

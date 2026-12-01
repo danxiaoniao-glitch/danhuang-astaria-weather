@@ -9,10 +9,15 @@ const {
   bindDeclarativeFiltersEvents
 } = require('../units/filterToolbarUnit');
 const { formatLoreSections } = require('../units/loreArticleUnit');
+const {
+  updateWorkbenchShellHeader,
+  renderStudioSubviewIfActive,
+  renderEditEntryBtnHtml,
+  bindDetailEditEntryAction
+} = require('../units/splitShellUnit');
 const { renderWeatherIcon } = require('../../icons');
 const { evaluateEntryRadar } = require('../../engine');
 const { REGION_BY_ID } = require('../../regions');
-const { COVENANT_CLAUSES } = require('../../devEditor');
 
 function createWeatherCodexPage(ctx) {
   const baseCtx = ctx || {};
@@ -170,50 +175,20 @@ function createWeatherCodexPage(ctx) {
       pageState.search = UI.codexSearch || '';
     }
 
-    // 1. Header
-    const inStudio = UI.codexDevOpen || UI.codexCovenantOpen;
-    const headKey = `${unlockedCount}|${totalCount}|${senseCount}|${UI.codexBrowseAll}|${UI.codexTheme}|${UI.codexStyleMenuOpen}|${inStudio}|${isDev}`;
-    if (shell.headDiv._awKey !== headKey) {
-      shell.headDiv._awKey = headKey;
-      const themeChips = CODEX_THEMES.map(([tid, lbl]) =>
-        `<button type="button" class="aw-chip ${UI.codexTheme === tid ? 'aw-chip--on' : ''}" data-aw-cx="theme-${tid}">${lbl}</button>`
-      ).join('');
-      const styleMenuHtml = `<div class="aw-codex-pop-wrap">
-          <button type="button" class="aw-chip ${UI.codexStyleMenuOpen ? 'aw-chip--on' : ''}" data-aw-cx="toggle-style-menu" title="切换图鉴排版风格">样式 ▾</button>
-          ${UI.codexStyleMenuOpen ? `<div class="aw-codex-pop-menu" data-aw-cx-style-menu="1">${themeChips}</div>` : ''}
-        </div>`;
-      const devBtn = isDev
-        ? `<button type="button" class="aw-chip ${inStudio ? 'aw-chip--on' : ''}" data-aw-cx="toggle-dev" title="通用制作台：可视化创作天象/魔物/现象/自定义域词条并写入世界书">${inStudio ? '返回图鉴' : '通用制作台'}</button>`
-        : '';
-
-      shell.headDiv.innerHTML = `<div class="aw-card-title">阿斯塔利亚 · 世界 Demo <span class="aw-note-muted">天象图鉴</span> <span class="aw-note-muted" style="font-size:10px;font-weight:500">原案·蛋黄鸟派</span> <span class="aw-tag-pill">已收录 ${unlockedCount}/${totalCount}</span>${senseCount ? `<span class="aw-tag-pill">本区 ${senseCount}</span>` : ''}</div>
-        <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
-          ${devBtn}
-          ${styleMenuHtml}
-          <button type="button" class="aw-chip ${UI.codexBrowseAll ? 'aw-chip--on' : ''}" data-aw-cx="toggle-all" title="隐藏：保留未遇见天象剪影；全览：直接查阅全部已启用天象">${UI.codexBrowseAll ? '全览' : '隐藏'}</button>
-          <button type="button" class="aw-close-btn" data-aw-cx="close">×</button>
-        </div>`;
-
-      const closeCx = shell.headDiv.querySelector('[data-aw-cx="close"]');
-      if (closeCx) {
-        closeCx.onclick = ev => {
-          ev.stopPropagation();
-          UI.codexOpen = false;
-          UI.codexStyleMenuOpen = false;
-          UI.codexTierMenuOpen = false;
-          UI.codexPrefMenuOpen = false;
-          if (typeof c.renderToolbar === 'function') c.renderToolbar();
-          triggerRender(false);
-        };
-      }
-      const togStyle = shell.headDiv.querySelector('[data-aw-cx="toggle-style-menu"]');
-      if (togStyle) {
-        togStyle.onclick = ev => {
-          ev.stopPropagation();
-          UI.codexStyleMenuOpen = !UI.codexStyleMenuOpen;
-          triggerRender(true);
-        };
-      }
+    // 1. Header (via SplitShellUnit)
+    const headKey = `${unlockedCount}|${totalCount}|${senseCount}|${UI.codexBrowseAll}`;
+    const updatedHead = updateWorkbenchShellHeader(shell, {
+      ctx: c,
+      domainId: 'weather',
+      headKey,
+      sharedActions: true,
+      isDev,
+      isPlayer,
+      titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 Demo <span class="aw-note-muted">天象图鉴</span> <span class="aw-note-muted" style="font-size:10px;font-weight:500">原案·蛋黄鸟派</span> <span class="aw-tag-pill">已收录 ${unlockedCount}/${totalCount}</span>${senseCount ? `<span class="aw-tag-pill">本区 ${senseCount}</span>` : ''}</div>`,
+      pageActionsHtml: `<button type="button" class="aw-chip ${UI.codexBrowseAll ? 'aw-chip--on' : ''}" data-aw-cx="toggle-all" title="隐藏：保留未遇见天象剪影；全览：直接查阅全部已启用天象">${UI.codexBrowseAll ? '全览' : '隐藏'}</button>`,
+      onRender: triggerRender
+    });
+    if (updatedHead && shell.headDiv) {
       const togAll = shell.headDiv.querySelector('[data-aw-cx="toggle-all"]');
       if (togAll) {
         togAll.onclick = ev => {
@@ -228,55 +203,9 @@ function createWeatherCodexPage(ctx) {
           triggerRender(true);
         };
       }
-      const togDev = shell.headDiv.querySelector('[data-aw-cx="toggle-dev"]');
-      if (togDev) {
-        togDev.onclick = ev => {
-          ev.stopPropagation();
-          UI.codexStyleMenuOpen = false;
-          if (UI.codexDevOpen || UI.codexCovenantOpen) {
-            if (c.pageRegistry && typeof c.pageRegistry.clearSubviews === 'function') {
-              c.pageRegistry.clearSubviews();
-            } else {
-              UI.codexDevOpen = false;
-              UI.codexCovenantOpen = false;
-            }
-          } else if (isPlayer && !UI.covenantSigned) {
-            UI._covChecks = (COVENANT_CLAUSES || []).map(() => false);
-            if (c.pageRegistry && typeof c.pageRegistry.pushSubview === 'function') {
-              c.pageRegistry.pushSubview('covenant');
-            } else {
-              UI.codexCovenantOpen = true;
-            }
-          } else if (c.pageRegistry && typeof c.pageRegistry.pushSubview === 'function') {
-            c.pageRegistry.pushSubview('devStudio');
-          } else {
-            UI.codexDevOpen = true;
-          }
-          triggerRender(true);
-        };
-      }
-      shell.headDiv.querySelectorAll('[data-aw-cx^="theme-"]').forEach(tb => {
-        tb.onclick = ev => {
-          ev.stopPropagation();
-          const tid = tb.getAttribute('data-aw-cx').slice(6);
-          if (tid) {
-            UI.codexTheme = tid;
-            UI.codexStyleMenuOpen = false;
-            if (typeof c.savePrefs === 'function') c.savePrefs();
-            if (api?.store?.patchPrefs) api.store.patchPrefs({ codexTheme: tid });
-            triggerRender(true);
-          }
-        };
-      });
     }
 
-    if (UI.codexCovenantOpen && isDev && devStudio && typeof devStudio.renderCovenantSubview === 'function') {
-      devStudio.renderCovenantSubview(cm, shell);
-      return;
-    }
-
-    if (UI.codexDevOpen && isDev && devStudio && typeof devStudio.renderDevStudioPane === 'function') {
-      devStudio.renderDevStudioPane(cm, shell, { fromPageRender: true, forceRebuild });
+    if (renderStudioSubviewIfActive(shell, c, extraOpts)) {
       return;
     }
 
@@ -585,8 +514,13 @@ function createWeatherCodexPage(ctx) {
         });
       }
 
+      const editBtnHtml = renderEditEntryBtnHtml(c, {
+        domain: 'weather',
+        entryId: selected.name
+      });
+
       if (!revealed) {
-        readerHtml += `<div class="aw-card-title">${renderWeatherIcon('cloudy', UI.iconMode, 18)}<span>??? · 未知${esc(TIER_NAMES[selected.tier] || '天象')}</span><span style="margin-left:auto">${weightGroupHtml}</span></div>`;
+        readerHtml += `<div class="aw-card-title">${renderWeatherIcon('cloudy', UI.iconMode, 18)}<span>??? · 未知${esc(TIER_NAMES[selected.tier] || '天象')}</span><span style="margin-left:auto;display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">${editBtnHtml}${weightGroupHtml}</span></div>`;
         readerHtml += radarHtml;
         readerHtml += `<div class="aw-lore-meta">
           <div><span class="aw-lore-chip">出没大区</span><span>${esc(regionHint)}</span></div>
@@ -594,7 +528,7 @@ function createWeatherCodexPage(ctx) {
         </div>`;
         readerHtml += '<div class="aw-lore-hook"><div class="aw-lore-lbl">探索提示</div><div class="aw-lore-txt">在对应地带满足气象与时令条件、或身处高概率感应区即可自然点亮并收录本条目；也可点右上「隐藏」切至「全览」直接查阅。</div></div>';
       } else {
-        readerHtml += `<div class="aw-card-title">${renderWeatherIcon(selected.iconKey, UI.iconMode, 18)}<span>${esc(selected.name)}</span><span class="aw-tag-pill">${esc(TIER_NAMES[selected.tier] || selected.tier)}</span><span style="margin-left:auto;display:inline-flex;gap:5px;flex-wrap:wrap">${weightGroupHtml}</span></div>`;
+        readerHtml += `<div class="aw-card-title">${renderWeatherIcon(selected.iconKey, UI.iconMode, 18)}<span>${esc(selected.name)}</span><span class="aw-tag-pill">${esc(TIER_NAMES[selected.tier] || selected.tier)}</span><span style="margin-left:auto;display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">${editBtnHtml}${weightGroupHtml}</span></div>`;
         if (unl) {
           readerHtml += `<div class="aw-note-muted" style="margin-top:4px">★ 首次收录：${esc(unl.firstAt || '本存档')} · ${esc(unl.region || '阿斯塔利亚')}</div>`;
         } else if (cand) {
@@ -650,6 +584,12 @@ function createWeatherCodexPage(ctx) {
     }
 
     if (selected) {
+      bindDetailEditEntryAction(readerDiv, c, {
+        domain: 'weather',
+        entry: selected,
+        entryId: selected.name,
+        onRender: triggerRender
+      });
       bindSegmentedPolicyEvents(readerDiv, {
         downAttr: 'data-aw-cx-blk',
         normalAttr: 'data-aw-cx-norm',
