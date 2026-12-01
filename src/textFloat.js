@@ -1844,19 +1844,16 @@ function createTextFloatController(host, options) {
   function start() {
     loadTfPrefs();
     if (!unsubStore && typeof opts.api?.store?.subscribe === 'function') {
-      unsubStore = opts.api.store.subscribe(['prefs', 'catalog', 'codex', 'snapshot'], changed => {
+      unsubStore = opts.api.store.subscribe(['prefs'], changed => {
         if (TF.destroyed) return;
         const keys = Array.isArray(changed) ? changed : [];
         if (keys.includes('prefs')) {
           const p = readSharedPrefs();
-          if (p.textFloatFontSize != null && Number.isFinite(Number(p.textFloatFontSize))) {
+          if (p.textFloatFontSize != null && Number.isFinite(Number(p.textFloatFontSize)) && Number(p.textFloatFontSize) !== TF.prefs.fontSize) {
             setFontSize(p.textFloatFontSize);
+          } else {
+            refresh();
           }
-          refresh();
-          return;
-        }
-        if (keys.includes('catalog') || keys.includes('codex') || keys.includes('snapshot')) {
-          scheduleScan(120, 'store');
         }
       });
     }

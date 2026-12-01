@@ -20,6 +20,7 @@ const UI_MODULES = [
   'ui/units/filterToolbarUnit.js',
   'ui/units/loreArticleUnit.js',
   'ui/units/tokenStatsUnit.js',
+  'ui/units/schemaFormUnit.js',
   'ui/registry/codexPageRegistry.js',
   'ui/registry/hudAppletRegistry.js',
   'ui/pages/devStudioSubview.js',

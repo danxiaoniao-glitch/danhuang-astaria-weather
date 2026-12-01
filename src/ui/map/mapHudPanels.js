@@ -60,6 +60,36 @@ function createMapHudPanels(ctx) {
     return '';
   }
 
+  function buildExtraAxisDimensions(snap) {
+    const opts = getOpts();
+    const listed = opts.api?.environment?.listDimensions ? opts.api.environment.listDimensions() : null;
+    const dims = (Array.isArray(listed) && listed.length)
+      ? listed
+      : (Array.isArray(snap?.environment?.extraAxisMeta) ? snap.environment.extraAxisMeta : []);
+    const values = (snap && snap.environment && snap.environment.extraAxes) || {};
+    const out = [];
+    for (const d of dims) {
+      if (!d || !d.id) continue;
+      const raw = values[d.id];
+      if (raw == null || raw === '' || !Number.isFinite(Number(raw))) continue;
+      const rawVal = Number(raw);
+      const min = Number.isFinite(Number(d.min)) ? Number(d.min) : 0;
+      const max = Number.isFinite(Number(d.max)) ? Number(d.max) : 100;
+      const span = Math.max(1e-6, max - min);
+      const pct = Math.max(0, Math.min(100, Math.round(((rawVal - min) / span) * 100)));
+      const displayValue = `${Math.round(rawVal * 10) / 10}${d.unit || ''}`;
+      out.push({
+        id: d.id,
+        label: d.shortLabel || d.label || d.id,
+        value: pct,
+        valueText: displayValue,
+        displayValue,
+        color: d.color || '#7aa2f7'
+      });
+    }
+    return out;
+  }
+
   const changelogModal = createMapChangelogModal(c);
   const modulesAndSettings = createMapModulesAndSettings(Object.assign({}, c, {
     cornerGripHtml,
@@ -150,7 +180,9 @@ function createMapHudPanels(ctx) {
       }
     }
 
-    const cardKey = `${UI.msgId}|${rid}|${displaySubId}|${isSanctuaryHere}|${UI.iconMode}|${dispBase.label}|${dispSpecial && dispSpecial.name}|${isHere && snap.localSurprise && snap.localSurprise.name}|${snap.eternalNight}|${globalSig}|${effT}|${effW}|${effM}|${UI.showMageTuner}|${UI.candsCollapsed}|${syncRaw}|${pinSig}|${curBias.temp},${curBias.moist},${curBias.magic}`;
+    const extraAxisDims = buildExtraAxisDimensions(snap);
+    const extraAxisSig = extraAxisDims.map(d => `${d.id}:${d.displayValue}`).join(',');
+    const cardKey = `${UI.msgId}|${rid}|${displaySubId}|${isSanctuaryHere}|${UI.iconMode}|${dispBase.label}|${dispSpecial && dispSpecial.name}|${isHere && snap.localSurprise && snap.localSurprise.name}|${snap.eternalNight}|${globalSig}|${effT}|${effW}|${effM}|${extraAxisSig}|${UI.showMageTuner}|${UI.candsCollapsed}|${syncRaw}|${pinSig}|${curBias.temp},${curBias.moist},${curBias.magic}`;
     const wasVisible = dc.style.display === 'block';
     dc.style.display = 'block';
     if (!forceRebuild && wasVisible && dc._awKey === cardKey) return;
@@ -179,16 +211,18 @@ function createMapHudPanels(ctx) {
       html += `<button type="button" class="aw-chip ${UI.showMageTuner || snap.isWeatherMage || snap.hasMageBias ? 'aw-chip--on' : ''}" data-aw-card-act="toggle-mage" title="天象术师/外力三维调律">${snap.hasMageBias ? '✦ 术法扰动中' : '✦ 术法调律'}</button>`;
     }
     html += '</div>';
+    const baseDims = [
+      { id: 'temp', label: '寒暑', value: effT, fillMod: 'temp', valueText: `${effT}·${dispTempLabel}`, trend: formatArrow(ax.dTemp || 0), bias: curBias.temp },
+      { id: 'moist', label: '水汽', value: effW, fillMod: 'moist', valueText: `${effW}·${dispMoistLabel}`, trend: formatArrow(ax.dMoist || 0), bias: curBias.moist },
+      { id: 'magic', label: '魔力', value: effM, fillMod: 'magic', valueText: `${effM}·${dispMagicLabel}`, trend: formatArrow(ax.dMagic || 0), bias: curBias.magic }
+    ];
     html += renderNDimViewHtml({
       renderer: 'horizontal-tracks',
       variant: 'detail',
-      dimensions: [
-        { id: 'temp', label: '寒暑', value: effT, fillMod: 'temp', valueText: `${effT}·${dispTempLabel}`, trend: formatArrow(ax.dTemp || 0), bias: curBias.temp },
-        { id: 'moist', label: '水汽', value: effW, fillMod: 'moist', valueText: `${effW}·${dispMoistLabel}`, trend: formatArrow(ax.dMoist || 0), bias: curBias.moist },
-        { id: 'magic', label: '魔力', value: effM, fillMod: 'magic', valueText: `${effM}·${dispMagicLabel}`, trend: formatArrow(ax.dMagic || 0), bias: curBias.magic }
-      ],
+      dimensions: [...baseDims, ...extraAxisDims],
       stepper: {
         visible: Boolean(isHere && (snap.isWeatherMage || UI.showMageTuner)),
+        axes: baseDims,
         attrName: 'data-aw-mage',
         step: 10,
         resetLabel: '复原'
@@ -439,7 +473,9 @@ function createMapHudPanels(ctx) {
       pop.style.setProperty('--aw-sub-head-bg', SUBREG_CLIMATE_TINT[headIconKey] || SUBREG_CLIMATE_TINT.partly);
     }
 
-    const key = `${targetRid}|${UI.msgId}|${UI.iconMode}|${subRows.map(s => `${s.id}:${s.base && s.base.label}:${s.special && s.special.name}:${s.isHere}:${Boolean(s.notes)}`).join(',')}`;
+    const extraAxisDims = buildExtraAxisDimensions(snap);
+    const extraAxisSig = extraAxisDims.map(d => `${d.id}:${d.displayValue}`).join(',');
+    const key = `${targetRid}|${UI.msgId}|${UI.iconMode}|${extraAxisSig}|${subRows.map(s => `${s.id}:${s.base && s.base.label}:${s.special && s.special.name}:${s.isHere}:${Boolean(s.notes)}`).join(',')}`;
     if (!forceRebuild && pop._awKey === key) return;
     pop._awKey = key;
 
@@ -464,7 +500,8 @@ function createMapHudPanels(ctx) {
             dimensions: [
               { id: 'temp', label: '寒暑', value: tVal, fillMod: 'temp', valueText: String(sr.tempLabel || tVal) },
               { id: 'moist', label: '水汽', value: mVal, fillMod: 'moist', valueText: String(sr.moistLabel || mVal) },
-              { id: 'magic', label: '魔力', value: aVal, fillMod: 'magic', valueText: String(sr.magicLabel || aVal) }
+              { id: 'magic', label: '魔力', value: aVal, fillMod: 'magic', valueText: String(sr.magicLabel || aVal) },
+              ...extraAxisDims
             ]
           })
           : `<div class="aw-subreg-bars aw-subreg-axes"><span>${esc([sr.tempLabel, sr.moistLabel].filter(Boolean).join(' · ') || '常态气象')}</span></div>`;

@@ -12,12 +12,24 @@ function registerGlobalHudApplet(spec) {
   return true;
 }
 
+function unregisterGlobalHudApplet(id) {
+  const key = String(id || '').trim();
+  if (!key) return false;
+  return GLOBAL_HUD_APPLETS.delete(key);
+}
+
 function registerGlobalChatPortal(spec) {
   if (!spec || !spec.id) return false;
   const id = String(spec.id).trim();
   if (!id) return false;
   GLOBAL_CHAT_PORTALS.set(id, Object.assign({ id, order: 100 }, spec));
   return true;
+}
+
+function unregisterGlobalChatPortal(id) {
+  const key = String(id || '').trim();
+  if (!key) return false;
+  return GLOBAL_CHAT_PORTALS.delete(key);
 }
 
 function getGlobalHudApplets() {
@@ -31,6 +43,8 @@ function getGlobalChatPortals() {
 function createHudAppletRegistry(initialOpts) {
   const localApplets = new Map();
   const localPortals = new Map();
+  let lastLayerDoc = null;
+  let lastPortalDoc = null;
   const init = initialOpts || {};
 
   if (Array.isArray(init.applets)) {
@@ -52,8 +66,28 @@ function createHudAppletRegistry(initialOpts) {
     return true;
   }
 
-  function unregisterApplet(id) {
-    return localApplets.delete(String(id || ''));
+  function unregisterApplet(id, doc) {
+    const key = String(id || '').trim();
+    if (!key) return false;
+    const spec = localApplets.get(key) || GLOBAL_HUD_APPLETS.get(key) || null;
+    const removedLocal = localApplets.delete(key);
+    const removedGlobal = GLOBAL_HUD_APPLETS.delete(key);
+    const docs = [doc, lastLayerDoc, typeof document !== 'undefined' ? document : null].filter(Boolean);
+    for (const d of docs) {
+      try {
+        const elIds = [spec && spec.elementId, `__aw_applet_${key}__`].filter(Boolean);
+        for (const eid of elIds) {
+          const el = typeof d.getElementById === 'function' ? d.getElementById(eid) : null;
+          if (el && typeof el.remove === 'function') el.remove();
+        }
+        if (typeof d.querySelectorAll === 'function') {
+          d.querySelectorAll(`[data-aw-act="toggle-applet:${key}"]`).forEach(btn => {
+            if (btn && typeof btn.remove === 'function') btn.remove();
+          });
+        }
+      } catch (e) { /* ignore DOM cleanup errors */ }
+    }
+    return Boolean(removedLocal || removedGlobal);
   }
 
   function registerChatPortal(spec) {
@@ -64,12 +98,33 @@ function createHudAppletRegistry(initialOpts) {
     return true;
   }
 
-  function unregisterChatPortal(id) {
-    return localPortals.delete(String(id || ''));
+  function unregisterChatPortal(id, doc) {
+    const key = String(id || '').trim();
+    if (!key) return false;
+    const spec = localPortals.get(key) || GLOBAL_CHAT_PORTALS.get(key) || null;
+    const removedLocal = localPortals.delete(key);
+    const removedGlobal = GLOBAL_CHAT_PORTALS.delete(key);
+    const docs = [doc, lastPortalDoc, lastLayerDoc, typeof document !== 'undefined' ? document : null].filter(Boolean);
+    for (const d of docs) {
+      try {
+        if (typeof d.querySelectorAll === 'function') {
+          d.querySelectorAll(`#extensionsMenu [data-aw-chat-portal="${key}"], [data-aw-chat-portal="${key}"]`).forEach(el => {
+            if (el && typeof el.remove === 'function') el.remove();
+          });
+        }
+        const elIds = [spec && spec.elementId, `__aw_portal_${key}__`].filter(Boolean);
+        for (const eid of elIds) {
+          const el = typeof d.getElementById === 'function' ? d.getElementById(eid) : null;
+          if (el && typeof el.remove === 'function') el.remove();
+        }
+      } catch (e) { /* ignore DOM cleanup errors */ }
+    }
+    return Boolean(removedLocal || removedGlobal);
   }
 
   function mountChatPortals(doc) {
     if (!doc || typeof doc.getElementById !== 'function') return 0;
+    lastPortalDoc = doc;
     const menu = doc.getElementById('extensionsMenu');
     if (!menu) return 0;
     let mounted = 0;
@@ -141,6 +196,7 @@ function createHudAppletRegistry(initialOpts) {
     const targetDoc = doc || UI.doc;
     const targetAnchor = anchor || (UI.canvas && UI.canvas.parentElement);
     if (!targetDoc || !targetAnchor) return;
+    lastLayerDoc = targetDoc;
 
     for (const applet of getCustomApplets()) {
       if (typeof applet.ensureElement === 'function') {
@@ -312,7 +368,9 @@ function createHudAppletRegistry(initialOpts) {
 module.exports = {
   createHudAppletRegistry,
   registerGlobalHudApplet,
+  unregisterGlobalHudApplet,
   registerGlobalChatPortal,
+  unregisterGlobalChatPortal,
   getGlobalHudApplets,
   getGlobalChatPortals
 };

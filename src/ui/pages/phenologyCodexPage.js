@@ -1,10 +1,20 @@
 const { esc } = require('../host/domUtils');
 const { renderDirectoryTreeHtml, bindDirectoryTreeEvents, mountOrUpdateDirectoryTree } = require('../units/directoryTreeUnit');
 const { renderNDimViewHtml } = require('../units/ndimViewUnit');
+const { renderSegmentedPolicyHtml, bindSegmentedPolicyEvents } = require('../units/filterToolbarUnit');
 const { formatLoreSections } = require('../units/loreArticleUnit');
 
 function createPhenologyCodexPage(ctx) {
   const baseCtx = ctx || {};
+  const VALENCE_LABELS = { good: '好', neutral: '中', bad: '坏' };
+  const STAGE_LABELS = { low: '低[45..64]', mid: '中[65..87]', high: '高[>=88]' };
+  const SEVERITY_LABELS = {
+    trace: '极轻度',
+    light: '轻度',
+    moderate: '中度',
+    severe: '剧烈',
+    extreme: '极度剧烈'
+  };
 
   function renderPhenologyCodexPage(liveCtx, shell, pageState, extraOpts) {
     const c = liveCtx || baseCtx;
@@ -21,17 +31,49 @@ function createPhenologyCodexPage(ctx) {
     };
 
     const gauges = result.slots || {};
-    const entries = result.entries || [];
-    const active = result.active || [];
+    const allEntries = Array.isArray(result.entries) ? result.entries : [];
+    const active = Array.isArray(result.active) ? result.active : [];
     const slotIds = ['heat', 'cold', 'drought', 'mana', 'imbalance'];
     const labels = { heat: '炽暖', cold: '严寒', drought: '旱燥', mana: '魔力', imbalance: '失衡' };
-    const selected = entries.find(entry => entry.id === UI.phenologySelectedId) || entries[0];
+
+    const searchQuery = String((pageState && pageState.search) || '').trim().toLowerCase();
+    const entries = searchQuery
+      ? allEntries.filter(entry => {
+        const slotNames = (entry.rule?.slotGates || entry.requirements || [])
+          .map(g => labels[g.slot] || g.slot || '')
+          .join(' ');
+        const haystack = [
+          entry.name,
+          entry.category,
+          entry.summary,
+          entry.body || entry.content || '',
+          slotNames,
+          (entry.rule?.regions || []).join(' '),
+          (entry.worldTags || []).join(' ')
+        ].join(' ').toLowerCase();
+        return haystack.includes(searchQuery);
+      })
+      : allEntries;
+
+    const selected = entries.find(entry => entry.id === UI.phenologySelectedId || entry.name === UI.phenologySelectedId) || entries[0];
     if (selected && pageState) pageState.selectedId = selected.id;
     const activeIds = new Set(selected?.requirements?.map(requirement => requirement.slot) || []);
 
-    if (shell.filtersDiv) shell.filtersDiv.style.display = 'none';
+    if (shell.filtersDiv) {
+      shell.filtersDiv.style.display = '';
+      if (shell.searchInput) {
+        shell.searchInput.placeholder = '搜索现象、地域、五槽或标签...';
+        if (shell.searchInput.value !== ((pageState && pageState.search) || '')) {
+          shell.searchInput.value = (pageState && pageState.search) || '';
+        }
+      }
+      if (shell.filterBtnsSpan) {
+        shell.filterBtnsSpan.innerHTML = `<span class="aw-note-muted">全部现象条目：${entries.length}/${allEntries.length}</span>`;
+      }
+    }
+
     if (shell.headDiv) {
-      shell.headDiv.innerHTML = `<div class="aw-card-title">阿斯塔利亚 · 世界 Demo <span class="aw-note-muted">物候原型</span> <span class="aw-tag-pill">${active.length ? `已激活 ${active.length}` : '压力监测'}</span></div><button type="button" class="aw-close-btn" data-aw-cx="close">×</button>`;
+      shell.headDiv.innerHTML = `<div class="aw-card-title">阿斯塔利亚 · 世界 Demo <span class="aw-note-muted">现象</span> <span class="aw-tag-pill">${active.length ? `当前激活现象 ${active.length}` : '现象蓄压五槽'}</span></div><button type="button" class="aw-close-btn" data-aw-cx="close">×</button>`;
       const closeBtn = shell.headDiv.querySelector('[data-aw-cx="close"]');
       if (closeBtn) {
         closeBtn.onclick = ev => {
@@ -44,14 +86,18 @@ function createPhenologyCodexPage(ctx) {
     }
 
     const dirItems = entries.map(entry => {
-      const progress = Math.round(Math.min(1, ...(entry.requirements || []).map(requirement => requirement.ratio)) * 100);
+      const reqs = Array.isArray(entry.requirements) && entry.requirements.length ? entry.requirements : [];
+      const progress = reqs.length
+        ? Math.round(Math.min(1, ...reqs.map(requirement => Number(requirement.ratio) || 0)) * 100)
+        : 0;
+      const catLabel = entry.category || VALENCE_LABELS[entry.rule?.valence] || '现象';
       return {
         id: entry.id,
         pickAttrName: 'data-aw-phenology-pick',
         pickAttrValue: entry.id,
         active: entry === selected,
         title: entry.name,
-        subtitle: `[${entry.category}]`,
+        subtitle: `[${catLabel}]`,
         badgeHtml: `<span class="aw-tag-pill">${entry.active ? '已激活' : `蓄压 ${progress}%`}</span>`
       };
     });
@@ -76,29 +122,91 @@ function createPhenologyCodexPage(ctx) {
       renderer: 'vertical-gauges',
       theme: UI.codexTheme || 'journal',
       panelAttrs: 'data-aw-phenology-panel="1"',
-      title: '◎ 物候蓄压监测台',
+      title: '◎ 五槽蓄压与现象投射',
       dimensions: gaugeDims,
       cue: result.projection?.cue || ''
     });
 
     const requirements = (selected?.requirements || []).map(requirement => {
-      const threshold = requirement.min != null ? `≥${requirement.min}%` : `≤${requirement.max}%`;
-      return `<div>${esc(labels[requirement.slot])} ${esc(threshold)} · ${requirement.met ? '已达成' : '未达成'}</div>`;
+      const hasMin = requirement.min != null;
+      const hasMax = requirement.max != null && Number.isFinite(requirement.max);
+      const threshold = hasMin && hasMax
+        ? `${requirement.min}%..${requirement.max}%`
+        : (hasMin ? `≥${requirement.min}%` : `≤${requirement.max}%`);
+      return `<div>${esc(labels[requirement.slot] || requirement.slot)} ${esc(threshold)} · ${requirement.met ? '已达成' : '未达成'}</div>`;
     }).join('');
 
     let detailHtml = '';
+    const hasPoolApi = Boolean(opts.api?.pool?.setItemMode);
+    const selectedItemKey = selected ? (selected.id || selected.name) : '';
     if (selected) {
-      const loreHtml = selected.content
-        ? formatLoreSections(selected.content, selected.name, selected.summary, UI.codexTheme)
-        : `<div class="aw-lore-quote"><div class="aw-lore-lbl">感官表现</div><div>${esc(selected.summary)}</div></div>`;
+      const isWorldbookEntry = Boolean(selected.rule || selected.body || selected.baseWeight != null);
+      const pills = [];
+      const valenceText = VALENCE_LABELS[selected.rule?.valence] || selected.category || '';
+      if (valenceText) pills.push(`<span class="aw-tag-pill">性质：${esc(valenceText)}</span>`);
+      if (Array.isArray(selected.rule?.slotGates) && selected.rule.slotGates.length) {
+        const timingText = selected.rule.slotGates
+          .map(g => `${labels[g.slot] || g.slot}·${STAGE_LABELS[g.stage] || g.stage || ''}`)
+          .join(' / ');
+        pills.push(`<span class="aw-tag-pill">显现时机：${esc(timingText)}</span>`);
+      }
+      if (selected.rule?.severity) {
+        pills.push(`<span class="aw-tag-pill">烈度：${esc(SEVERITY_LABELS[selected.rule.severity] || selected.rule.severity)}</span>`);
+      }
+      if (selected.baseWeight != null && Number.isFinite(Number(selected.baseWeight))) {
+        pills.push(`<span class="aw-tag-pill">基础权重：${esc(String(selected.baseWeight))}</span>`);
+      }
+
+      let policyHtml = '';
+      if (hasPoolApi && selectedItemKey) {
+        const pol = opts.api.pool.getItemPolicy
+          ? opts.api.pool.getItemPolicy('phenology', selectedItemKey)
+          : { mode: 'normal', muted: false };
+        policyHtml = renderSegmentedPolicyHtml({
+          mode: pol.mode,
+          muted: pol.muted,
+          modeAttr: 'data-aw-pheno-policy-mode',
+          muteAttr: 'data-aw-pheno-policy-mute',
+          ariaLabel: `现象词条权重控制：${selected.name}`
+        });
+      }
+
+      const rawText = selected.body || selected.content || '';
+      const loreHtml = rawText
+        ? formatLoreSections(rawText, selected.name, selected.summary, UI.codexTheme)
+        : `<div class="aw-lore-quote"><div class="aw-lore-lbl">景象</div><div>${esc(selected.summary || '暂无景象描述。')}</div></div>`;
+
+      const sourceNote = isWorldbookEntry
+        ? ''
+        : '<div class="aw-note-muted">当前为内置现象条目，挂载 [现象] 世界书后将自动切换为世界书词条池。</div>';
+
       detailHtml = `<section class="aw-lore-sec aw-phenology-detail" data-aw-phenology-detail="1">
-        <div class="aw-card-title">${esc(selected.name)}</div>
-        <div class="aw-chip-row"><span class="aw-tag-pill">${esc(selected.category)}</span></div>
-        <div class="aw-note-muted">原型占位，待接入实际 [物候] 世界书条目。</div>
-        <div class="aw-lore-meta"><div class="aw-lore-lbl">蓄压达成条件</div>${requirements}</div>
+        <div class="aw-card-head" style="margin-bottom:6px">
+          <div class="aw-card-title">${esc(selected.name)}</div>
+          ${policyHtml}
+        </div>
+        <div class="aw-chip-row">${pills.join('')}</div>
+        ${sourceNote}
+        <div class="aw-lore-meta"><div class="aw-lore-lbl">现象规则与触发门槛</div>${requirements || '<div class="aw-note-muted">无固定五槽门槛</div>'}</div>
         ${loreHtml}
       </section>`;
     }
+
+    const bindDetailPolicy = readerEl => {
+      if (!readerEl || !hasPoolApi || !selectedItemKey) return;
+      bindSegmentedPolicyEvents(readerEl, {
+        modeAttr: 'data-aw-pheno-policy-mode',
+        muteAttr: 'data-aw-pheno-policy-mute',
+        onModeChange: mode => {
+          Promise.resolve(opts.api.pool.setItemMode('phenology', selectedItemKey, mode)).then(() => triggerRender(true));
+        },
+        onMuteToggle: () => {
+          if (typeof opts.api.pool.toggleItemMuted === 'function') {
+            Promise.resolve(opts.api.pool.toggleItemMuted('phenology', selectedItemKey)).then(() => triggerRender(true));
+          }
+        }
+      });
+    };
 
     const canReuseSplitPanes = typeof shell.bodyDiv.cloneNode === 'function';
     const existingListEl = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('.aw-codex-list.aw-phenology-list') : null;
@@ -112,7 +220,7 @@ function createPhenologyCodexPage(ctx) {
       listAttrs: 'data-aw-phenology-list="1"',
       pickAttrName: 'data-aw-phenology-pick',
       savedScrollTop: prevListScroll,
-      emptyText: '暂无物候监测条目。',
+      emptyText: '暂无现象监测条目。',
       onSelect: id => {
         UI.phenologySelectedId = id || '';
         triggerRender(true);
@@ -130,6 +238,7 @@ function createPhenologyCodexPage(ctx) {
       mountOrUpdateDirectoryTree(existingListEl, dirCfg);
       existingReaderEl.className = readerClass;
       existingReaderEl.innerHTML = `${gaugesPanelHtml}${detailHtml}`;
+      bindDetailPolicy(existingReaderEl);
     } else if (canReuseSplitPanes && UI.doc && typeof UI.doc.createElement === 'function') {
       shell.bodyDiv.innerHTML = '';
       const listNode = UI.doc.createElement('div');
@@ -141,16 +250,19 @@ function createPhenologyCodexPage(ctx) {
       shell.bodyDiv.appendChild(listNode);
       shell.bodyDiv.appendChild(readerNode);
       mountOrUpdateDirectoryTree(listNode, dirCfg);
+      bindDetailPolicy(readerNode);
     } else {
       shell.bodyDiv.innerHTML = `${renderDirectoryTreeHtml(dirCfg)}<div class="aw-codex-reader aw-phenology-reader aw-codex-reader--${theme}">${gaugesPanelHtml}${detailHtml}</div>`;
       bindDirectoryTreeEvents(shell.bodyDiv.querySelector('.aw-phenology-list') || shell.bodyDiv, dirCfg);
+      bindDetailPolicy(shell.bodyDiv.querySelector('.aw-phenology-reader') || shell.bodyDiv);
     }
   }
 
   return {
     id: 'phenology',
-    label: '物候 (Demo)',
-    title: '物候原型',
+    label: '🌾 现象',
+    tabLabel: '🌾 现象',
+    title: '现象监测',
     order: 30,
     splitRatio: [0.95, 1.35],
     isVisible: liveCtx => {

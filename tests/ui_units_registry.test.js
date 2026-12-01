@@ -39,6 +39,17 @@ const {
 const { createMapUiController } = require('../src/ui');
 const { createTextFloatController } = require('../src/textFloat');
 const { createMemoBookController } = require('../src/memoBook');
+const {
+  renderSchemaFormHtml,
+  extractSchemaFormValues,
+  bindSchemaFormEvents,
+  validateSchemaForm,
+  SchemaFormUnit
+} = require('../src/ui/units/schemaFormUnit');
+const { createTokenStatsHelper } = require('../src/ui/units/tokenStatsUnit');
+const { createPhenologyCodexPage } = require('../src/ui/pages/phenologyCodexPage');
+const { createDevStudioController } = require('../src/ui/pages/devStudioSubview');
+const { createMapHudPanels } = require('../src/ui/map/mapHudPanels');
 
 // ---------------------------------------------------------------------------
 // Lightweight self-contained mock DOM with nested HTML parser (zero browser deps)
@@ -100,6 +111,8 @@ function createMockDocument() {
       id: '',
       className: '',
       value: '',
+      type: '',
+      checked: false,
       disabled: false,
       scrollTop: 0,
       focused: false,
@@ -141,13 +154,19 @@ function createMockDocument() {
         }
         if (k === 'disabled') this.disabled = true;
         if (k === 'value') this.value = str;
+        if (k === 'type') this.type = str;
+        if (k === 'checked') this.checked = true;
       },
       getAttribute(k) {
         return Object.prototype.hasOwnProperty.call(this.attributes, k) ? this.attributes[k] : null;
       },
+      hasAttribute(k) {
+        return Object.prototype.hasOwnProperty.call(this.attributes, k);
+      },
       removeAttribute(k) {
         delete this.attributes[k];
         if (k === 'disabled') this.disabled = false;
+        if (k === 'checked') this.checked = false;
       },
       appendChild(child) {
         if (child.parentElement) {
@@ -245,7 +264,9 @@ function createMockDocument() {
         while ((m = tokenRe.exec(html)) !== null) {
           const textChunk = html.slice(lastIndex, m.index);
           if (textChunk && stack.length > 0) {
-            stack[stack.length - 1]._text += decodeHtmlAttr(textChunk);
+            const top = stack[stack.length - 1];
+            top._text += decodeHtmlAttr(textChunk);
+            if (top.tagName === 'TEXTAREA') top.value = top._text;
           }
           lastIndex = tokenRe.lastIndex;
 
@@ -268,6 +289,12 @@ function createMockDocument() {
           const attrs = parseAttributes(attrStr);
           for (const [ak, av] of Object.entries(attrs)) {
             node.setAttribute(ak, av);
+          }
+          if (tagName === 'option' && Object.prototype.hasOwnProperty.call(attrs, 'selected')) {
+            const parent = stack[stack.length - 1];
+            if (parent && parent.tagName === 'SELECT') {
+              parent.value = attrs.value != null ? attrs.value : '';
+            }
           }
           stack[stack.length - 1].appendChild(node);
           if (!selfClose) {
@@ -1537,6 +1564,512 @@ runTest('Stage 4 astariaApi Cutover', 'createTextFloatController and createMemoB
     memoCtrl.destroy();
   }
   assert.strictEqual(memoCalls.unsub, 2, 'both textFloat and memoBook unsubscribe on destroy()');
+});
+
+// ===========================================================================
+// [Group 7] Batch E3 Explicit Engine Frontend
+// ===========================================================================
+console.log('\n[Group 7] Batch E3 Explicit Engine Frontend');
+
+runTest('Batch E3 :: SchemaFormUnit', 'renders select/text/textarea/number/multiselect/tags/toggle/range-pair, binds updates, extracts & validates', () => {
+  const doc = createMockDocument();
+  const host = { document: doc, localStorage: { getItem: () => null, setItem: () => {} } };
+  const ctrl = createMapUiController(host, { scriptVersion: '1.6.2' });
+  try {
+    assert.strictEqual(host.AstariaWeather.ui.units.SchemaFormUnit, SchemaFormUnit, 'AstariaWeather.ui.units.SchemaFormUnit exposed');
+  } finally {
+    ctrl.destroy();
+  }
+
+  const schema = [
+    { key: 'kind', label: '分类', type: 'select', required: true, options: [{ value: 'herb', label: '草药' }, { value: 'tree', label: '乔木' }] },
+    { key: 'title', label: '名称', type: 'text', required: true, placeholder: '输入名称' },
+    { key: 'desc', label: '描述', type: 'textarea', rows: 3 },
+    { key: 'weight', label: '权重', type: 'number', min: 1, max: 100 },
+    { key: 'biomes', label: '生境', type: 'multiselect', options: ['森林', '雪原', '海岸'] },
+    { key: 'keywords', label: '标签', type: 'tags' },
+    { key: 'active', label: '启用', type: 'toggle' },
+    { key: 'tempRange', label: '温度区间', type: 'range-pair', min: 0, max: 100 }
+  ];
+  const values = {
+    kind: 'herb',
+    title: '霜星莲',
+    desc: '极寒雪崖绽放的冰蓝莲花',
+    weight: 42,
+    biomes: ['雪原'],
+    keywords: ['寒地', '炼金'],
+    active: true,
+    tempRange: [10, 45]
+  };
+
+  const container = doc.createElement('div');
+  container.innerHTML = renderSchemaFormHtml(schema, values);
+
+  const kindEl = container.querySelector('[data-aw-sf-field="kind"]');
+  assert.ok(kindEl && kindEl.tagName === 'SELECT', 'select rendered');
+  const titleEl = container.querySelector('[data-aw-sf-field="title"]');
+  assert.ok(titleEl && titleEl.tagName === 'INPUT', 'text rendered');
+  const descEl = container.querySelector('[data-aw-sf-field="desc"]');
+  assert.ok(descEl && descEl.tagName === 'TEXTAREA', 'textarea rendered');
+  const weightEl = container.querySelector('[data-aw-sf-field="weight"]');
+  assert.ok(weightEl && weightEl.tagName === 'INPUT' && weightEl.type === 'number', 'number rendered');
+  assert.strictEqual(container.querySelectorAll('[data-aw-sf-chip="biomes"]').length, 3, 'multiselect chips rendered');
+  assert.ok(container.querySelector('[data-aw-sf-tags="1"]'), 'tags input rendered');
+  const activeEl = container.querySelector('[data-aw-sf-field="active"]');
+  assert.ok(activeEl && activeEl.tagName === 'INPUT' && activeEl.type === 'checkbox', 'toggle checkbox rendered');
+  assert.ok(container.querySelector('[data-aw-sf-range-min="tempRange"]'), 'range-pair min rendered');
+  assert.ok(container.querySelector('[data-aw-sf-range-max="tempRange"]'), 'range-pair max rendered');
+
+  const changedKeys = [];
+  bindSchemaFormEvents(container, schema, values, (_next, k) => changedKeys.push(k));
+
+  // Mutate controls & fire handlers
+  const kindSel = container.querySelector('[data-aw-sf-field="kind"]');
+  kindSel.value = 'tree';
+  kindSel.onchange();
+
+  const titleInp = container.querySelector('[data-aw-sf-field="title"]');
+  titleInp.value = '月光冷杉';
+  titleInp.oninput();
+
+  const descTa = container.querySelector('[data-aw-sf-field="desc"]');
+  descTa.value = '在极光下泛起银辉';
+  descTa.oninput();
+
+  const weightInp = container.querySelector('[data-aw-sf-field="weight"]');
+  weightInp.value = '75';
+  weightInp.oninput();
+
+  const forestChip = container.querySelectorAll('[data-aw-sf-chip="biomes"]')[0];
+  forestChip.onclick({ stopPropagation() {} });
+
+  const tagsInp = container.querySelector('[data-aw-sf-field="keywords"]');
+  tagsInp.value = '极光, 高寒, 稀有';
+  tagsInp.oninput();
+
+  const toggleCb = container.querySelector('[data-aw-sf-field="active"]');
+  toggleCb.checked = false;
+  toggleCb.onchange();
+
+  const rangeMin = container.querySelector('[data-aw-sf-range-min="tempRange"]');
+  const rangeMax = container.querySelector('[data-aw-sf-range-max="tempRange"]');
+  rangeMin.value = '15';
+  rangeMin.oninput();
+  rangeMax.value = '60';
+  rangeMax.oninput();
+
+  const extracted = extractSchemaFormValues(container, schema, {});
+  assert.strictEqual(extracted.kind, 'tree');
+  assert.strictEqual(extracted.title, '月光冷杉');
+  assert.strictEqual(extracted.desc, '在极光下泛起银辉');
+  assert.strictEqual(extracted.weight, 75);
+  assert.deepStrictEqual(extracted.biomes, ['森林', '雪原']);
+  assert.deepStrictEqual(extracted.keywords, ['极光', '高寒', '稀有']);
+  assert.strictEqual(extracted.active, false);
+  assert.deepStrictEqual(extracted.tempRange, [15, 60]);
+  assert.ok(changedKeys.includes('kind') && changedKeys.includes('biomes') && changedKeys.includes('tempRange'));
+
+  // Validation checks
+  assert.deepStrictEqual(validateSchemaForm(schema, extracted), [], 'valid values pass validation');
+  const badIssues = validateSchemaForm(schema, {
+    kind: '',
+    title: '',
+    weight: 150,
+    tempRange: [80, 20]
+  });
+  assert.ok(badIssues.some(i => i.field === 'kind' && i.level === 'error'), 'missing required select flagged');
+  assert.ok(badIssues.some(i => i.field === 'title' && i.level === 'error'), 'missing required text flagged');
+  assert.ok(badIssues.some(i => i.field === 'weight' && i.level === 'error'), 'out-of-range number flagged');
+  assert.ok(badIssues.some(i => i.field === 'tempRange' && i.level === 'error'), 'inverted range-pair flagged');
+});
+
+runTest('Batch E3 :: DevStudioSubview', 'switches weather/creature/phenology/__manifest__, renders 15x4 heatmap, creature silhouette, phenology sim activation, and JSON export/import round-trip', () => {
+  const doc = createMockDocument();
+  const host = { document: doc, localStorage: { getItem: () => null, setItem: () => {} } };
+  const UI = {
+    doc,
+    codexTheme: 'journal',
+    iconMode: 'emoji',
+    devActiveDomain: 'weather',
+    devWorldbooks: ['测试世界书']
+  };
+  const mockAuthoring = {
+    getDomainMeta: () => null,
+    listEditableDomains: () => ['weather', 'creature', 'phenology'],
+    evaluateDraftLive: (domain, _draft, evalOpts) => {
+      if (domain === 'weather') {
+        return {
+          inCandidatePool: true,
+          probPct: 24,
+          syncPct: 86,
+          regionName: '帝国腹地',
+          poolCount: 4,
+          axes: {
+            temp: { id: 'temp', label: '寒暑', current: 50, min: 20, max: 80 },
+            moist: { id: 'moist', label: '水汽', current: 45, min: 15, max: 75 },
+            magic: { id: 'magic', label: '魔力', current: 60, min: 30, max: 90 }
+          },
+          heatmap: Array.from({ length: 15 }, (_, idx) => ({
+            regionId: `r_${idx}`,
+            seasons: [12, 24, 18, 6]
+          })),
+          gates: [],
+          tips: []
+        };
+      }
+      if (domain === 'creature') {
+        return {
+          axes: [
+            { id: 'safety', label: '庇护', current: 55, min: 25, max: 85 },
+            { id: 'mana', label: '魔力', current: 50, min: 20, max: 85 },
+            { id: 'intensity', label: '烈度', current: 40, min: 15, max: 80 }
+          ]
+        };
+      }
+      if (domain === 'phenology') {
+        const slots = (evalOpts && evalOpts.slots) || {};
+        const coldVal = Number(slots.cold || 0);
+        const met = coldVal >= 88;
+        return {
+          active: met,
+          siteMatches: true,
+          baseWeight: 18,
+          worldTags: ['霜冻'],
+          cue: met ? '寒潮已宣泄' : '寒意潜伏',
+          requirements: [{ slot: 'cold', min: 88, max: Infinity, value: coldVal, met }]
+        };
+      }
+      return null;
+    },
+    previewEntry: (domain, draft) => ({
+      title: domain === 'weather'
+        ? `[DLC][天气][${draft.name || '未命名'}]`
+        : (domain === 'creature' ? `[DLC][魔物][${draft.name || '未命名'}]` : `[DLC][现象][${draft.name || '未命名'}]`),
+      content: `名称: ${draft.name || '未命名'}\n景象: ${draft.scene || '测试景象'}`,
+      issues: []
+    }),
+    exportWorldbook: (domain, drafts) => ({
+      entries: {
+        '0': {
+          uid: 0,
+          comment: domain === 'weather' ? `[DLC][天气][${drafts[0]?.name || '导出天象'}]` : `[DLC][现象][${drafts[0]?.name || '导出现象'}]`,
+          content: `自然天象-${drafts[0]?.name || '导出天象'}:\n  常见地带: 全大陆\n  景象: ${drafts[0]?.scene || '测试景象'}`
+        }
+      }
+    }),
+    importWorldbook: (_domain, jsonText) => {
+      const obj = JSON.parse(jsonText);
+      const first = Object.values(obj.entries || {})[0] || {};
+      const m = String(first.comment || '').match(/\[([^\]]+)\]$/);
+      const name = m ? m[1] : '导入回填天象';
+      return {
+        entries: [{ name, tier: 'fantasy', scene: '来自导入的回填景象', allRegions: true, regionIds: [] }]
+      };
+    }
+  };
+  const ctx = {
+    UI,
+    host,
+    opts: {
+      api: {
+        domains: { list: () => [], getCatalog: () => ({ all: [], enabled: [], byName: {} }) },
+        authoring: mockAuthoring
+      }
+    },
+    renderCodexModal: () => {}
+  };
+  const devStudio = createDevStudioController(ctx);
+  const modal = doc.createElement('div');
+  const shell = {
+    headDiv: doc.createElement('div'),
+    filtersDiv: doc.createElement('div'),
+    bodyDiv: doc.createElement('div')
+  };
+  modal.appendChild(shell.headDiv);
+  modal.appendChild(shell.filtersDiv);
+  modal.appendChild(shell.bodyDiv);
+
+  // 1. Weather mode: 15x4 heatmap + live radar
+  UI.devActiveDomain = 'weather';
+  devStudio.renderDevStudioPane(modal, shell);
+  const hm = shell.bodyDiv.querySelector('[data-aw-dev-heatmap="15x4"]');
+  assert.ok(hm, 'weather mode renders 15x4 seasonal heatmap');
+  assert.strictEqual(hm.querySelectorAll('.aw-hm-cell').length, 60, '15x4 heatmap renders 60 seasonal cells');
+  assert.ok(shell.bodyDiv.querySelector('[data-aw-dev-live-radar="weather"]'), 'weather mode renders live radar');
+
+  // Export JSON & Import JSON round-trip
+  UI.devForm.name = '星辉回廊';
+  UI.devForm.scene = '星芒在夜幕连成光带';
+  const exportBtn = shell.bodyDiv.querySelector('[data-aw-dev-export-json="1"]');
+  assert.ok(exportBtn, 'export JSON button exists');
+  exportBtn.onclick({ stopPropagation() {} });
+  assert.ok(UI.devLastExportedJson && UI.devLastExportedJson.includes('星辉回廊'), 'exported JSON contains weather name');
+
+  const importToggle = shell.bodyDiv.querySelector('[data-aw-dev-import-toggle="1"]');
+  importToggle.onclick({ stopPropagation() {} });
+  const importTa = shell.bodyDiv.querySelector('[data-aw-dev-import-text="1"]');
+  assert.ok(importTa, 'import textarea visible after toggle');
+  importTa.value = JSON.stringify({ entries: { '0': { comment: '[DLC][天气][赤霞回廊]', content: '景象: 霞光映天' } } });
+  importTa.oninput();
+  const importApply = shell.bodyDiv.querySelector('[data-aw-dev-import-apply="1"]');
+  importApply.onclick({ stopPropagation() {} });
+  assert.strictEqual(UI.devForm.name, '赤霞回廊', 'reverse import populates weather form name');
+
+  // 2. Creature mode: dynamic abilities/drops + first-encounter mask silhouette preview
+  shell.bodyDiv.querySelector('[data-aw-dev-domain="creature"]').onclick({ stopPropagation() {} });
+  assert.strictEqual(UI.devActiveDomain, 'creature');
+  UI.devCreatureForm.name = '霜冠林枭';
+  UI.devCreatureForm.imageUrl = 'https://example.com/owl.png';
+  const initAbCount = UI.devCreatureForm.abilities.length;
+  const initDrCount = UI.devCreatureForm.drops.length;
+  shell.bodyDiv.querySelector('[data-aw-dev-c-add-ability="1"]').onclick({ stopPropagation() {} });
+  shell.bodyDiv.querySelector('[data-aw-dev-c-add-drop="1"]').onclick({ stopPropagation() {} });
+  assert.strictEqual(UI.devCreatureForm.abilities.length, initAbCount + 1, 'ability row added');
+  assert.strictEqual(UI.devCreatureForm.drops.length, initDrCount + 1, 'drop row added');
+  // Toggle mask preview to first-encounter masked silhouette
+  const maskBtn = shell.bodyDiv.querySelector('[data-aw-dev-c-mask-toggle="1"]');
+  assert.ok(maskBtn, 'creature mask preview toggle rendered');
+  if (!UI.devCreaturePreviewMasked) maskBtn.onclick({ stopPropagation() {} });
+  assert.ok(shell.bodyDiv.innerHTML.includes('aw-codex-img--silhouette'), 'first-encounter masked preview renders black silhouette class');
+  assert.ok(shell.bodyDiv.innerHTML.includes('???'), 'first-encounter masked preview masks deep fields with ???');
+
+  // 3. Phenology mode: dragging 5-slot slider triggers live active badge
+  shell.bodyDiv.querySelector('[data-aw-dev-domain="phenology"]').onclick({ stopPropagation() {} });
+  assert.strictEqual(UI.devActiveDomain, 'phenology');
+  UI.devPhenologyForm.slotLabel = '严寒';
+  UI.devPhenologyForm.stage = '高';
+  UI.devPhenoSimSlots.cold = 30;
+  devStudio.renderDevStudioPane(modal, shell);
+  let activeBadge = shell.bodyDiv.querySelector('[data-aw-dev-pheno-active]');
+  assert.strictEqual(activeBadge.getAttribute('data-aw-dev-pheno-active'), '0', 'cold=30 does not activate high stage');
+  const coldSlider = shell.bodyDiv.querySelector('[data-aw-dev-sim-slot="cold"]');
+  assert.ok(coldSlider, 'cold simulator slider exists');
+  coldSlider.value = '92';
+  coldSlider.oninput();
+  activeBadge = shell.bodyDiv.querySelector('[data-aw-dev-pheno-active]');
+  assert.strictEqual(activeBadge.getAttribute('data-aw-dev-pheno-active'), '1', 'dragging cold slider to 92 activates phenology badge');
+
+  // 4. __manifest__ mode: domain creation form
+  shell.bodyDiv.querySelector('[data-aw-dev-domain="__manifest__"]').onclick({ stopPropagation() {} });
+  assert.strictEqual(UI.devActiveDomain, '__manifest__');
+  assert.ok(shell.bodyDiv.querySelector('[data-aw-dev-m-inp="id"]'), 'manifest domain ID input rendered');
+  assert.ok(shell.bodyDiv.querySelector('[data-aw-dev-m-add-field="1"]'), 'manifest add-field button rendered');
+});
+
+runTest('Batch E3 :: Phenomena Rename & Alias', 'phenologyCodexPage renders 🌾 现象, accepts phenomena alias, and exposes worldbook pool policy controls', () => {
+  const doc = createMockDocument();
+  const host = { document: doc, localStorage: { getItem: () => null, setItem: () => {} } };
+  const policyCalls = [];
+  const mockApi = {
+    store: { getSnapshot: () => null, getPrefs: () => ({}), subscribe: () => () => {} },
+    domains: {
+      list: () => [],
+      getCatalog: () => ({ all: [], enabled: [], byName: {} }),
+      getEvaluatedState: id => (id === 'phenology' ? {
+        slots: { heat: { value: 50 }, cold: { value: 92 }, drought: { value: 20 }, mana: { value: 40 }, imbalance: { value: 15 } },
+        active: [{ id: 'p_frost', name: '霜降寒潮' }],
+        entries: [{
+          id: 'p_frost',
+          name: '霜降寒潮',
+          active: true,
+          baseWeight: 18,
+          summary: '寒气凝霜',
+          body: '景象: 屋檐悬满冰棱。',
+          rule: { valence: 'bad', severity: 'severe', slotGates: [{ slot: 'cold', stage: 'high' }] },
+          requirements: [{ slot: 'cold', min: 88, ratio: 1, met: true }]
+        }]
+      } : null)
+    },
+    pool: {
+      getItemPolicy: () => ({ mode: 'normal', muted: false }),
+      setItemMode: (domain, id, mode) => { policyCalls.push({ op: 'mode', domain, id, mode }); },
+      toggleItemMuted: (domain, id) => { policyCalls.push({ op: 'mute', domain, id }); }
+    }
+  };
+  const ctrl = createMapUiController(host, { api: mockApi });
+  try {
+    // Alias route 'phenomena' -> 'phenology'
+    assert.strictEqual(ctrl.setActiveTab('phenomena'), 'phenology', 'setActiveTab("phenomena") normalizes to "phenology"');
+    const page = createPhenologyCodexPage({ UI: ctrl.UI, opts: { api: mockApi } });
+    assert.strictEqual(page.label, '🌾 现象', 'page.label renamed to 🌾 现象');
+    assert.strictEqual(page.tabLabel, '🌾 现象', 'page.tabLabel renamed to 🌾 现象');
+
+    const shell = {
+      headDiv: doc.createElement('div'),
+      filtersDiv: doc.createElement('div'),
+      searchInput: doc.createElement('input'),
+      filterBtnsSpan: doc.createElement('span'),
+      bodyDiv: doc.createElement('div')
+    };
+    page.render({ UI: ctrl.UI, opts: { api: mockApi }, renderCodexModal: () => {} }, shell, { search: '', selectedId: '' });
+    assert.ok(shell.headDiv.innerHTML.includes('现象'), 'header shows 现象');
+    assert.ok(shell.bodyDiv.querySelector('[data-aw-pheno-policy-mode="up"]'), 'worldbook phenology pool policy controls rendered');
+    shell.bodyDiv.querySelector('[data-aw-pheno-policy-mode="up"]').onclick({ stopPropagation() {} });
+    assert.deepStrictEqual(policyCalls[0], { op: 'mode', domain: 'phenology', id: 'p_frost', mode: 'up' });
+  } finally {
+    ctrl.destroy();
+  }
+});
+
+runTest('Batch E3 :: TokenStatsUnit', 'renders 现象引擎 label, empty creature notice, exact slice sum equality, and >=440 Token custom budget warning', () => {
+  const helper = createTokenStatsHelper({
+    UI: { realismMode: 'atmos', weatherBracket: '『』' },
+    opts: {
+      api: {
+        store: { getPrefs: () => ({ realismMode: 'atmos', pureChassisMode: false, continentBrief: true, subRegionBrief: true }) },
+        domains: { getCatalog: id => (id === 'creature' ? { entries: [], all: [] } : { all: [] }) },
+        pool: { isDomainEnabled: () => true },
+        injection: {
+          previewTokenStats: () => ({
+            atmosBaseChars: 120, atmosBaseTokens: 60,
+            weatherLoreChars: 80, weatherLoreTokens: 40,
+            briefChars: 100, briefTokens: 50,
+            phenologyChars: 60, phenologyTokens: 30,
+            memoShareChars: 20, memoShareTokens: 10,
+            creatureChars: 0, creatureTokens: 0,
+            customDomainsChars: 900, customDomainsTokens: 445,
+            atmosChars: 120, atmosTokens: 60,
+            realismChars: 200, realismTokens: 100,
+            deltaTokens: 40,
+            totalChars: 9999, totalTokens: 9999
+          }),
+          getTokenBreakdown: () => null
+        }
+      }
+    }
+  });
+
+  const info = helper.computeCurrentTokenStats();
+  assert.strictEqual(info.hasCreature, false, 'empty creature catalog sets hasCreature=false');
+  const html = helper.buildCollapsibleTokenStatsHtml(info, true);
+  assert.ok(html.includes('<b>现象引擎</b>'), 'renamed to 现象引擎');
+  assert.ok(html.includes('未挂载魔物世界书（0 字）'), 'empty creature catalog shows 未挂载魔物世界书（0 字）');
+  assert.ok(html.includes('data-aw-custom-budget-warn="1"'), 'customDomainsTokens >= 440 renders 450 Token fuse warning');
+
+  const expectedChars = 120 + 80 + 100 + 60 + 20 + 0 + 900;
+  const expectedTokens = 60 + 40 + 50 + 30 + 10 + 0 + 445;
+  assert.ok(html.includes(`<b>${expectedChars} 字 · 约 ${expectedTokens} Tokens</b>`), 'total chars/tokens equals exact sum of slices');
+});
+
+runTest('Batch E3 :: ExtraAxes & Unregister Cleanup', 'mapHudPanels auto-renders 4th custom dimension track in detail card & subreg drawer, and unregisterHudApplet/unregisterChatPortal clean DOM', () => {
+  const doc = createMockDocument();
+  const store = {};
+  const ls = { getItem: k => (Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } };
+  const host = { document: doc, localStorage: ls };
+
+  const snap = {
+    time: { year: 1024, month: 4, day: 12, period: '午' },
+    location: { regionId: 'imperial_heartland', subRegionId: 'imperial_heartland__core' },
+    environment: {
+      extraAxes: { wind_shear: 60 },
+      extraAxisMeta: [{ id: 'wind_shear', label: '风切变', shortLabel: '风切', min: 0, max: 120, unit: 'km/h' }]
+    },
+    currentRegion: {
+      id: 'imperial_heartland',
+      name: '帝国腹地',
+      shortName: '腹地',
+      base: { label: '晴朗', iconKey: 'sunny' },
+      axes: { temp: 52, moist: 44, magic: 38, tempLabel: '温和', moistLabel: '适中', magicLabel: '平稳' },
+      subRegions: [{
+        id: 'imperial_heartland__core',
+        name: '王都近郊',
+        isHere: true,
+        base: { label: '晴朗', iconKey: 'sunny' },
+        axes: { temp: 52, moist: 44, magic: 38, effectiveTemp: 52, effectiveMoist: 44, effectiveMagic: 38 },
+        tempLabel: '温和',
+        moistLabel: '适中',
+        magicLabel: '平稳'
+      }],
+      todayPeriods: [],
+      forecast: []
+    },
+    regions: {}
+  };
+  snap.regions.imperial_heartland = snap.currentRegion;
+
+  const mockApi = {
+    store: { getSnapshot: () => snap, getPrefs: () => ({}), subscribe: () => () => {} },
+    domains: { list: () => [], getCatalog: () => ({ all: [], enabled: [], byName: {} }), getEvaluatedState: () => null },
+    environment: {
+      listDimensions: () => [{ id: 'wind_shear', label: '风切变', shortLabel: '风切', min: 0, max: 120, unit: 'km/h' }],
+      getMageBias: () => ({ temp: 0, moist: 0, magic: 0 })
+    },
+    pool: { getChasePins: () => ({ items: [] }) }
+  };
+
+  const UI = {
+    doc,
+    snapshot: snap,
+    modMapView: true,
+    forecastMode: true,
+    selectedRegionId: 'imperial_heartland',
+    detailSubRegionMap: {},
+    subRegOpen: true,
+    iconMode: 'emoji',
+    detailCard: doc.createElement('div'),
+    subRegPop: doc.createElement('div')
+  };
+  doc.body.appendChild(UI.detailCard);
+  doc.body.appendChild(UI.subRegPop);
+
+  const panels = createMapHudPanels({
+    UI,
+    host,
+    opts: { api: mockApi },
+    savePrefs: () => {},
+    renderAll: () => {},
+    closeOtherPanels: () => {},
+    applyCardSizing: () => {},
+    hudAppletRegistry: createHudAppletRegistry(),
+    pageRegistry: createCodexPageRegistry({ UI, opts: { api: mockApi } })
+  });
+
+  panels.renderDetailCard(true);
+  panels.renderSubRegionPop(true);
+
+  const detailRows = UI.detailCard.querySelectorAll('.aw-axis-row');
+  assert.strictEqual(detailRows.length, 4, 'detail card renders 3 built-in + 1 custom wind_shear axis');
+  assert.ok(UI.detailCard.innerHTML.includes('风切') && UI.detailCard.innerHTML.includes('60km/h'), 'detail card displays wind_shear label & value');
+
+  const subRegRows = UI.subRegPop.querySelectorAll('.aw-subreg-bar-row');
+  assert.strictEqual(subRegRows.length, 4, 'subregion drawer renders 3 built-in + 1 custom wind_shear axis');
+  assert.ok(UI.subRegPop.innerHTML.includes('风切') && UI.subRegPop.innerHTML.includes('60km/h'), 'subregion drawer displays wind_shear label & value');
+
+  // Test unregisterHudApplet & unregisterChatPortal DOM cleanup
+  const extMenu = doc.createElement('div');
+  extMenu.id = 'extensionsMenu';
+  doc.body.appendChild(extMenu);
+  const ctrl = createMapUiController(host, { api: mockApi });
+  try {
+    ctrl.UI.doc = doc;
+    ctrl.UI.toolbar = doc.createElement('div');
+    ctrl.UI.toolbarCollapsed = false;
+    doc.body.appendChild(ctrl.UI.toolbar);
+
+    host.AstariaWeather.ui.registerHudApplet({ id: 'tmp_applet', label: '临时角窗', toolbarLabel: '✦ 临', elementId: '__aw_applet_tmp_applet__' });
+    const appletEl = doc.createElement('div');
+    appletEl.id = '__aw_applet_tmp_applet__';
+    doc.body.appendChild(appletEl);
+    ctrl.renderAll(true);
+    assert.ok(ctrl.UI.toolbar.querySelector('[data-aw-act="toggle-applet:tmp_applet"]'), 'applet button mounted');
+
+    const removedApplet = host.AstariaWeather.ui.unregisterHudApplet('tmp_applet');
+    assert.strictEqual(removedApplet, true, 'unregisterHudApplet returns true');
+    assert.strictEqual(doc.getElementById('__aw_applet_tmp_applet__'), null, 'applet DOM node removed');
+    assert.strictEqual(ctrl.UI.toolbar.querySelector('[data-aw-act="toggle-applet:tmp_applet"]'), null, 'applet toolbar button removed');
+
+    host.AstariaWeather.ui.registerChatPortal({ id: 'tmp_portal', label: '临时入口' });
+    const portalEl = doc.createElement('div');
+    portalEl.setAttribute('data-aw-chat-portal', 'tmp_portal');
+    extMenu.appendChild(portalEl);
+    assert.ok(extMenu.querySelector('[data-aw-chat-portal="tmp_portal"]'), 'portal mounted in extensionsMenu');
+
+    const removedPortal = host.AstariaWeather.ui.unregisterChatPortal('tmp_portal');
+    assert.strictEqual(removedPortal, true, 'unregisterChatPortal returns true');
+    assert.strictEqual(extMenu.querySelector('[data-aw-chat-portal="tmp_portal"]'), null, 'portal DOM node removed');
+  } finally {
+    ctrl.destroy();
+  }
 });
 
 // ---------------------------------------------------------------------------
