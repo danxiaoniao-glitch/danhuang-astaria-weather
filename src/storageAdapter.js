@@ -1,3 +1,7 @@
+const CREATURE_ENABLED_KEY = '__astaria_creature_enabled__';
+const CREATURE_MODES_KEY = '__astaria_creature_pool_modes__';
+const CREATURE_MUTED_KEY = '__astaria_creature_muted__';
+
 // Chat variables are JSON data. Arrays replace whole logs on merge-only hosts.
 function vaultRecord(value) {
   return value != null && typeof value === 'object' && !Array.isArray(value);
@@ -192,4 +196,16 @@ function createSharedPrefsStore(layout, legacy) {
   return { get, patch, refresh, snapshot, subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); } };
 }
 
-module.exports = { createChatVarVault, createSharedPrefsStore, createUiLayoutVault, resolveAstariaStorage };
+function createJsonPreferences(storage) {
+  return {
+    read(key, fallback) {
+      try { return JSON.parse(storage?.getItem(key) || 'null') ?? fallback; }
+      catch { return fallback; }
+    },
+    write(key, value) {
+      try { storage?.setItem(key, JSON.stringify(value)); } catch { /* Session state stays active. */ }
+    }
+  };
+}
+
+module.exports = { createJsonPreferences, CREATURE_ENABLED_KEY, CREATURE_MODES_KEY, CREATURE_MUTED_KEY, createChatVarVault, createSharedPrefsStore, createUiLayoutVault, resolveAstariaStorage };

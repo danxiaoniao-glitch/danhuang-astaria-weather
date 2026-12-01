@@ -1,7 +1,30 @@
 const { domainFrozenDto } = require('./domainRegistry');
+const { projectPhysicalTempC } = require('./envKernel');
+const { SCRIPT_VERSION, DEFAULT_CDN_REPO, loadCdnConfig, saveCdnConfig, fetchAndRunCdnBundle } = require('./cdnUpdater');
+const { evaluatePhenology } = require('./phenology');
+const { scanActiveWorldbooks, parseBracketPair } = require('./loreScanner');
+const { evaluateCreature } = require('./creatures');
+const { CREATURE_POOL_MODES } = require('./creaturePool');
+const { CREATURE_JOURNAL_KEY, loadCreatureJournal, replayCreatureJournal, creatureLitKeys } = require('./creatureJournal');
+const { hashStr } = require('./poolKernel');
+const { computeWorldWeather, computeRegionSubRegions, evaluateEntryRadar, extractChasedPhenomena } = require('./engine');
+const {
+  saveWeatherToChat, readWeatherHistory, loadCodex, recordCodexFromSnapshot,
+  loadMemoBook, ackMemoTurn, buildTurnKey, saveMemoNote, toggleMemoPin, renameMemoGroup, upsertMemoSticker, removeMemoSticker,
+  tearMemoPage, claimInboxPaper, dismissInboxPaper, clearInboxPapers, applyMemoCodexSync, listMemoVaultSnapshots,
+  saveMemoVaultSnapshot, setMemoShare, loadFavoriteMemes, addFavoriteMeme, removeFavoriteMeme, importMemoDiaryText, exportMemoDiaryText,
+  loadChasePins, toggleChasePin, loadBlacklist, saveBlacklist, toggleBlacklist, clearBlacklist,
+  loadMutedPool, saveMutedPool, toggleMutedPool, clearMutedPool, loadPoolPolicy, savePoolPolicy,
+  loadMemoShare, clearMemoShare, loadRealismMode, saveRealismMode,
+  loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief,
+  loadSubRegionBrief, saveSubRegionBrief, loadPureChassisMode, savePureChassisMode,
+  getRealismTokenStats, estimateTextTokens
+} = require('./bridge');
+const { createWeatherAuthoringFacade } = require('./devEditor');
 
 function createTurnCoordinator({ domains, pools, injection, estimateTokens }) {
   function evaluateDomains(turnCtx, envView, history, vars, snapshot) {
+    const frozenSnapshot = domainFrozenDto(snapshot);
     const outputs = {};
     const journals = {};
     for (const spec of domains.ordered()) {
@@ -12,7 +35,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens }) {
       const silent = turnCtx.pureChassisMode && spec.skipSamplingInPureChassis;
       const args = { turnCtx, envView, catalog, poolPolicy: policy, journalState, history,
         upstream: domainFrozenDto(Object.fromEntries(spec.consumes.map(id => [id, outputs[id]]))) };
-      if (['weather', 'creature', 'phenology'].includes(spec.id)) args.internal = { snapshot, vars };
+      Object.assign(args, { snapshot: frozenSnapshot, journalEvents: domainFrozenDto(events) });
       const result = !policy.enabled || silent ? spec.evaluateSilent?.(args) : spec.evaluate(args);
       outputs[spec.id] = domainFrozenDto(result ?? {});
       journals[spec.id] = { state: journalState, policy, silent };
@@ -78,4 +101,635 @@ function createAstariaApi({ version, buildToken, namespaces }) {
   return { api: Object.freeze(api), publish };
 }
 
-module.exports = { createTurnCoordinator, createAstariaApi };
+function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coordinator,
+  environmentExtensions, phenologyExtensions, prefsStore, readers, reportWorldbooks, isActive }) {
+  const { getLatestMessageId, readStatData, getOrCreateSeed, getEternalOverride, setEternalOverride, getMageBias, setMageBias,
+    readChatSlice, readRecentUserMessages, readRecentAssistantMessages, hasPlayerStartedStory } = readers;
+  let firstInvalidFloor = null;
+  let clearShareOnSync = false;
+  let chatRevision = 0;
+  const operations = createTurnOperations();
+  const resync = () => syncLatest(false, { skipCodex: true });
+  const varsNow = () => h.getVariables?.({ type: 'chat' }) || {};
+  const policyFor = pools.getPoolPolicy;
+  const memoOperations = { loadMemoBook, saveMemoNote, toggleMemoPin, renameMemoGroup, upsertMemoSticker, removeMemoSticker,
+    tearMemoPage, claimInboxPaper, dismissInboxPaper, clearInboxPapers, applyMemoCodexSync, listMemoVaultSnapshots,
+    saveMemoVaultSnapshot, loadMemoShare, setMemoShare, clearMemoShare, loadFavoriteMemes, addFavoriteMeme, removeFavoriteMeme, importMemoDiaryText };
+  const memoApi = Object.freeze({ exportMemoDiaryText, ...Object.fromEntries(Object.entries(memoOperations).map(([name, fn]) => [name, (...args) => {
+    const result = fn(h, ...args);
+    if (!/^(load|list)/.test(name)) publishApi(['memo', 'codex']);
+    return domainFrozenDto(result);
+  }])) });
+  const { api: astariaApi, publish: publishApi } = createAstariaApi({
+    version: SCRIPT_VERSION, buildToken: typeof ASTARIA_BUILD_TOKEN === 'undefined' ? null : ASTARIA_BUILD_TOKEN,
+    namespaces: {
+      store: {
+        getSnapshot: () => STATE.lastSnapshot,
+        getFloorSnapshot: id => readWeatherHistory(varsNow()).find(row => Number(row.msgId) === Number(id))?.snapshot || null,
+        getPrefs: prefsStore.snapshot,
+        async patchPrefs(partial) {
+          prefsStore.patch(partial);
+          STATE.creature.enabled = prefsStore.get('modCreature');
+          STATE.textFloatCtrl?.refresh();
+          await resync();
+          return prefsStore.snapshot();
+        }
+      },
+      domains: {
+        register(spec) {
+          if (['weather', 'creature', 'phenology'].includes(spec?.id)) throw new Error('Built-in domain ID');
+          domains.registerDomain(spec);
+        },
+        unregister: id => !['weather', 'creature', 'phenology'].includes(id) && domains.unregister(id),
+        list: () => domains.list().map(row => ({ ...row, enabled: policyFor(row.id).enabled })),
+        getCatalog: domains.getCatalog,
+        getEvaluatedState: id => id === 'creature' ? STATE.creature : domains.getEvaluatedState(id),
+        refreshCatalogs: force => syncLatest(Boolean(force))
+      },
+      pool: {
+        isDomainEnabled: id => policyFor(id).enabled,
+        async setDomainEnabled(id, enabled) {
+          if (id === 'creature') return operations.setCreatureEnabled(enabled);
+          if (id === 'weather' || id === 'phenology') throw new Error('Core domain is always enabled');
+          pools.patchPolicy(id, { enabled: Boolean(enabled) });
+          await resync();
+        },
+        getItemPolicy(id, itemId) {
+          const policy = policyFor(id);
+          return { mode: policy.modes[itemId] || 'normal', muted: policy.mutedIds.includes(itemId) };
+        },
+        async setItemMode(id, itemId, mode) {
+          if (!CREATURE_POOL_MODES.has(mode)) throw new TypeError('Invalid pool mode');
+          if (id === 'creature') return operations.setCreaturePoolMode(itemId, mode);
+          if (id === 'weather') {
+            const pins = loadChasePins(h).items.filter(row => row.name === itemId);
+            if (mode !== 'up') for (const pin of pins) toggleChasePin(h, pin.name, pin.regionId, getLatestMessageId());
+            if (mode === 'up' && !pins.length) toggleChasePin(h, itemId, '__all__', getLatestMessageId());
+            saveBlacklist(h, [...loadBlacklist(h).filter(name => name !== itemId), ...(mode === 'down' ? [itemId] : [])]);
+          } else pools.patchPolicy(id, { modes: { ...policyFor(id).modes, [itemId]: mode } });
+          await resync();
+        },
+        async toggleItemMuted(id, itemId) {
+          if (id === 'weather') return (await operations.toggleMutedPool(itemId))?.muted;
+          if (id === 'creature') {
+            await operations.toggleCreatureMuted(itemId);
+            return STATE.creature.mutedIds.includes(itemId);
+          }
+          const muted = new Set(policyFor(id).mutedIds);
+          if (!muted.delete(itemId)) muted.add(itemId);
+          pools.patchPolicy(id, { mutedIds: [...muted] });
+          await resync();
+          return muted.has(itemId);
+        },
+        getGlobalPolicy: id => policyFor(id).global,
+        async setGlobalPolicy(id, patch) {
+          if (id === 'weather' || id === 'creature') return operations.setPoolPolicy(patch);
+          pools.patchPolicy(id, { global: { ...policyFor(id).global, ...patch } });
+          await resync();
+        },
+        async resetDomainPolicy(id) {
+          if (id === 'weather') {
+            clearBlacklist(h);
+            clearMutedPool(h);
+            for (const pin of loadChasePins(h).items) toggleChasePin(h, pin.name, pin.regionId, getLatestMessageId());
+          } else if (id === 'creature') {
+            pools.patchPolicy('creature', { modes: {}, mutedIds: [] });
+          } else pools.patchPolicy(id, { modes: {}, mutedIds: [], global: {} });
+          await resync();
+        },
+        getDomainSummary: id => ({ enabled: policyFor(id).enabled,
+          ...(id === 'creature' ? STATE.creature.poolSummary : domains.getEvaluatedState(id)?.summary) })
+      },
+      codex: {
+        getDomainCodex: id => id === 'weather' ? loadCodex(h) : id === 'creature' ? {
+          unlocked: STATE.creature.unlocked, fragmentLights: STATE.creature.fragmentLights, fragmentMode: STATE.creature.fragmentMode
+        } : pools.replay(id, pools.readJournal(id, varsNow(), journalFloor())),
+        async dispatchJournalAction(id, action) {
+          if (id === 'creature') {
+            const handlers = {
+              toggleFragment: () => operations.toggleCreatureFragment(action.id, action.key),
+              setFragmentMode: () => operations.setCreatureFragmentMode(action.value),
+              batchFeed: () => operations.batchFeedCreatures(action.ids),
+              resetEntry: () => operations.resetCreatureFragments(action.id),
+              resetAll: () => operations.resetCreatureFragments(),
+              setPlayerTier: () => operations.setCreaturePlayerTier(action.value)
+            };
+            if (Object.hasOwn(handlers, action.op)) return handlers[action.op]();
+          } else if (domains.getDescriptor(id)?.persistence?.storageMode === 'namespaced' && journalFloor() >= 0) {
+            chatVars.run(() => h.insertOrAssignVariables(pools.stageEvents(id, varsNow(), [action], journalFloor()).patch, { type: 'chat' }));
+            return resync();
+          }
+          throw new TypeError('Unsupported journal action');
+        },
+        memo: memoApi
+      },
+      environment: {
+        getCurrentView: () => STATE.lastSnapshot?.environment || null,
+        getRegionDetailView(regionId, subRegionId) {
+          const row = STATE.lastSnapshot?.regions?.[regionId];
+          return row ? { ...row, subRegion: row.subRegions?.find(sub => sub.id === subRegionId) || null } : null;
+        },
+        evaluateItemNDim(id, itemId, opts = {}) {
+          const snapshot = STATE.lastSnapshot;
+          if (!snapshot) return null;
+          const currentRegion = snapshot.regions[opts.regionId] || snapshot.currentRegion;
+          const currentSubRegion = currentRegion.subRegions?.find(row => row.id === opts.subRegionId);
+          if (id === 'weather') return evaluateEntryRadar(STATE.catalog.byName[itemId], { ...snapshot, currentRegion });
+          if (id === 'creature') {
+            const entry = STATE.creature.entries.find(row => row.codexId === itemId);
+            const useOverride = opts.regionId || opts.subRegionId;
+            return entry ? evaluateCreature(entry, useOverride ? { ...snapshot, environment: null,
+              currentRegion: { ...currentRegion, environment: null }, currentSubRegion,
+              location: { regionId: currentRegion.id }, subRegionId: currentSubRegion?.id } : snapshot) : null;
+          }
+          const entry = domains.getCatalog(id)?.byId?.[itemId];
+          return entry ? domains.getDescriptor(id).evaluateItemNDim?.(entry, snapshot.environment, domains.getEvaluatedState(id)) || null : null;
+        },
+        projectPhysicalTempC: snapshot => projectPhysicalTempC(snapshot || STATE.lastSnapshot || {}),
+        getMageBias, adjustMageBias: operations.setMageBias, getEternalOverride, setEternalOverride: operations.setEternalOverride,
+        registerCirculationProvider: environmentExtensions.registerCirculationProvider, registerDimension: environmentExtensions.registerDimension,
+        registerPhenologyPrototype: phenologyExtensions.registerPhenologyPrototype, registerPhenologyPulseRule: phenologyExtensions.registerPhenologyPulseRule
+      },
+      injection: { registerSlot: injection.registerSlot, getTokenBreakdown: () => ({ ...operations.getTokenStats(), ...injection.getTokenBreakdown() }) },
+      authoring: createWeatherAuthoringFacade(h, () => syncLatest(true)),
+      cdn: { getConfig: operations.getCdnConfig, applyUpdate: operations.applyCdnUpdate, disable: operations.disableCdnUpdate }
+    }
+  });
+  async function refreshCatalog(force) {
+    const now = Date.now();
+    if (!force && STATE.lastScanAt && now - STATE.lastScanAt < 8000) return STATE.catalog;
+    try {
+      let creatureEntries = [];
+      STATE.catalog = await scanActiveWorldbooks(h, reportWorldbooks, rawEntries => {
+        domains.ingest(rawEntries);
+        creatureEntries = domains.getCatalog('creature').all;
+        return domains.getCatalog('weather');
+      });
+      STATE.creature.entries = creatureEntries;
+      STATE.lastScanAt = now;
+    } catch (e) { /* keep previous */ }
+    return STATE.catalog;
+  }
+
+  function computeForMessage(msgId) {
+    const statData = readStatData(msgId);
+    const world = (statData && statData.世界) || {};
+    const worldTime = world.时间 || '';
+    const worldLocation = world.地点 || '';
+    const seed = getOrCreateSeed();
+    const userTexts = readRecentUserMessages(msgId, 2);
+    const aiTexts = readRecentAssistantMessages(msgId, 2);
+    const chasedNames = extractChasedPhenomena(userTexts, STATE.catalog);
+    const pins = loadChasePins(h);
+    const blacklistNames = loadBlacklist(h);
+    const mutedNames = loadMutedPool(h);
+    const poolPolicy = loadPoolPolicy(h);
+    const codexData = loadCodex(h);
+    const unlockedNames = Object.keys((codexData && codexData.unlocked) || {});
+    return computeWorldWeather({
+      seed,
+      worldTime,
+      worldLocation,
+      extension: environmentExtensions,
+      statData,
+      loreCatalog: STATE.catalog,
+      eternalOverride: getEternalOverride(),
+      chasedNames,
+      blacklistedNames: blacklistNames,
+      mutedNames,
+      unlockedNames,
+      poolPolicy,
+      chasePins: pins.items,
+      msgId,
+      mageBias: getMageBias(),
+      aiTexts
+    });
+  }
+
+  function journalFloor() {
+    const id = getLatestMessageId();
+    return Number.isSafeInteger(id) ? id : -1;
+  }
+
+  function changeCreatureJournal(makeEvents) {
+    const revision = chatRevision;
+    const floor = journalFloor();
+    if (floor < 0) return;
+    return enqueueTurn(async () => {
+      if (revision !== chatRevision || floor !== journalFloor()) return;
+      if (firstInvalidFloor != null) await runSyncLatest(false);
+      if (revision !== chatRevision || floor !== journalFloor() || firstInvalidFloor != null) return;
+      const updated = chatVars.run(() => {
+        const events = loadCreatureJournal(h.getVariables({ type: 'chat' }), floor);
+        const additions = makeEvents(replayCreatureJournal(events, STATE.creature.entries));
+        if (!additions.length) return false;
+        events.push(...additions.map(event => ({ ...event, floor })));
+        h.insertOrAssignVariables({ [CREATURE_JOURNAL_KEY]: events }, { type: 'chat' });
+        return true;
+      });
+      if (updated) return runSyncLatest(false, { skipCodex: true });
+    });
+  }
+
+  function invalidateCreatureFloor(firstInvalid) {
+    if (!Number.isSafeInteger(firstInvalid)) return;
+    firstInvalidFloor = firstInvalidFloor == null ? firstInvalid : Math.min(firstInvalid, firstInvalidFloor);
+  }
+
+  let turnTail = Promise.resolve();
+  function enqueueTurn(task) {
+    STATE.queuedSync = null;
+    const done = turnTail.then(task);
+    turnTail = done.catch(() => {});
+    return done;
+  }
+
+  function syncLatest(forceCatalog, syncOpts) {
+    const queued = STATE.queuedSync;
+    if (queued) {
+      queued.forceCatalog ||= Boolean(forceCatalog);
+      queued.skipCodex &&= Boolean(syncOpts?.skipCodex);
+      return queued.done;
+    }
+    const request = { forceCatalog: Boolean(forceCatalog), skipCodex: Boolean(syncOpts?.skipCodex) };
+    request.done = enqueueTurn(() => {
+      if (STATE.queuedSync === request) STATE.queuedSync = null;
+      return runSyncLatest(request.forceCatalog, request);
+    });
+    STATE.queuedSync = request;
+    return request.done;
+  }
+
+  async function runSyncLatest(forceCatalog, syncOpts) {
+    STATE.busy = true;
+    const skipCodex = Boolean(syncOpts?.skipCodex);
+    const revision = chatRevision;
+    try {
+      await refreshCatalog(Boolean(forceCatalog));
+      if (!isActive() || revision !== chatRevision) return STATE.lastSnapshot;
+      let nextPhenology;
+      let glow;
+      const oldCreature = { ...STATE.creature };
+      let turn;
+      try {
+        turn = chatVars.run(() => {
+          const msgId = getLatestMessageId();
+          const message = readChatSlice(msgId)?.at(-1);
+          // Some hosts regenerate via MESSAGE_RECEIVED/UPDATED without emitting MESSAGE_SWIPED.
+          // Ordinary refreshes on the same floor are not a regeneration.
+          const stamp = message && { id: msgId, hash: hashStr(JSON.stringify([message.swipe_id, message.is_user, message.role, message.message ?? message.mes])) };
+          if (stamp && STATE.creatureFloorStamp?.id === msgId && STATE.creatureFloorStamp.hash !== stamp.hash) invalidateCreatureFloor(msgId);
+          if (firstInvalidFloor != null) {
+            const vars = h.getVariables({ type: 'chat' });
+            if (!Array.isArray(vars[CREATURE_JOURNAL_KEY])) {
+              h.insertOrAssignVariables({ [CREATURE_JOURNAL_KEY]: loadCreatureJournal(vars, firstInvalidFloor - 1) }, { type: 'chat' });
+            }
+            chatVars.rollbackAfterFloor(firstInvalidFloor - 1, pools.journalKeys());
+          }
+          if (clearShareOnSync && loadMemoShare(h)) clearMemoShare(h);
+          const snap = computeForMessage(msgId);
+          const aiTexts = readRecentAssistantMessages(msgId, 1);
+          const collect = !skipCodex && hasPlayerStartedStory(msgId);
+          const turnCtx = domainFrozenDto({ msgId, messageHash: stamp?.hash, allowCollect: collect, seed: snap.seed,
+            pureChassisMode: loadPureChassisMode(h), statData: readStatData(msgId), prefs: prefsStore.snapshot(),
+            chat: readChatSlice(msgId) || [], recentUserTexts: readRecentUserMessages(msgId, 2), recentAiTexts: aiTexts, latestRawAiMessage: aiTexts[0] || '',
+            syncMode: firstInvalidFloor != null ? 'swipe_or_edit' : skipCodex ? 'pre_send' : 'normal' });
+          let reduced;
+          let breakdown;
+          const saved = saveWeatherToChat(h, msgId, snap, null, phenology => { nextPhenology = phenology; }, null, {
+            evaluate: (history, vars) => coordinator.evaluateDomains(turnCtx, snap.environment, domainFrozenDto(history), vars, snap),
+            reduce: (evaluated, vars) => { reduced = coordinator.reduceJournals(turnCtx, evaluated, vars); return reduced; },
+            project: (evaluated, patch) => {
+              const weather = patch.astaria_weather_inject;
+              const computed = coordinator.projectPrompts(turnCtx, snap.environment, domainFrozenDto({ ...evaluated.outputs,
+                weather: { ...evaluated.outputs.weather, prompt: { text: weather.text, meta: { v: weather.v, at: weather.at } } },
+                creature: { ...evaluated.outputs.creature, prompt: patch.astaria_creature_inject?.text || '' }
+              }));
+              breakdown = computed.breakdown;
+              return computed.patch;
+            }
+          });
+          if (!saved) throw new Error('Could not stage the weather snapshot');
+          if (turnCtx.pureChassisMode) glow = false;
+          if (collect && !turnCtx.pureChassisMode) {
+            const autoMintMemo = prefsStore.get('modMemoAutoCollect');
+            const codexRes = recordCodexFromSnapshot(h, snap, {
+              aiTexts,
+              loreCatalog: STATE.catalog,
+              msgId,
+              blacklistNames: loadBlacklist(h),
+              mutedNames: loadMutedPool(h),
+              autoMintMemo
+            });
+            const curTurnKey = buildTurnKey(snap, msgId);
+            const memoNow = loadMemoBook(h);
+            const isTurnAcked = Boolean(
+              curTurnKey && (
+                STATE.ackedPurpleTurnKey === curTurnKey ||
+                (memoNow && memoNow.ackedTurnKey === curTurnKey)
+              )
+            );
+            const hasNewGrant = Boolean(
+              codexRes && (
+                (Array.isArray(codexRes.newlyUnlocked) && codexRes.newlyUnlocked.length) ||
+                (Array.isArray(codexRes.inboxAdded) && codexRes.inboxAdded.length)
+              )
+            );
+            const hasActivePhenom = Boolean(
+              (codexRes && codexRes.narrativeMatchedCount > 0) ||
+              (snap && snap.currentRegion && snap.currentRegion.special) ||
+              (snap && snap.localSurprise)
+            );
+            if (hasNewGrant || (!isTurnAcked && hasActivePhenom)) glow = true;
+            else if (isTurnAcked) glow = false;
+          }
+          return { snap, stamp, reduced, breakdown };
+        });
+      } catch (e) {
+        for (const key of Object.keys(STATE.creature)) {
+          if (!Object.hasOwn(oldCreature, key)) delete STATE.creature[key];
+        }
+        Object.assign(STATE.creature, oldCreature);
+        throw e;
+      }
+      firstInvalidFloor = null;
+      clearShareOnSync = false;
+      STATE.creatureFloorStamp = turn.stamp;
+      STATE.lastSnapshot = turn.snap;
+      STATE.phenology = nextPhenology;
+      const creatureView = turn.reduced.views.creature?.view;
+      if (creatureView) Object.assign(STATE.creature, creatureView);
+      coordinator.commitAndPublish(turn.reduced, turn.breakdown);
+      publishApi(['snapshot', 'catalog', 'pool', 'codex', 'memo', 'tokenBudget']);
+      await injection.ensureBridgeWorldbookSlots(h);
+      if (!isActive() || revision !== chatRevision) return STATE.lastSnapshot;
+      if (glow !== undefined) {
+        if (STATE.memoBookCtrl) STATE.memoBookCtrl.setPurpleGlow(glow);
+        else STATE.pendingPurpleGlow = glow;
+      }
+      if (STATE.uiCtrl) STATE.uiCtrl.notifyUpdated();
+      if (STATE.textFloatCtrl) STATE.textFloatCtrl.scheduleScan(120);
+      if (STATE.memoBookCtrl) STATE.memoBookCtrl.refresh();
+      return turn.snap;
+    } finally {
+      STATE.busy = false;
+    }
+  }
+
+  function createTurnOperations() {
+    return {
+      computeFallback: (msgId) => computeForMessage(msgId),
+      getEternalOverride,
+      setEternalOverride: async (mode) => {
+        setEternalOverride(mode);
+        await syncLatest(false);
+      },
+      getMageBias,
+      setMageBias: async (bias) => {
+        setMageBias(bias);
+        await syncLatest(false);
+      },
+      getCatalog: () => STATE.catalog,
+      getCodex: () => loadCodex(h),
+      getCreatureState: () => STATE.creature,
+      getCreatureEnabled: () => STATE.creature.enabled,
+      setCreatureFragmentMode: mode => changeCreatureJournal(state => {
+        if (!['story', 'peek'].includes(mode) || mode === state.fragmentMode) return [];
+        return [...(mode === 'peek' ? [{ op: 'manualReset' }] : []), { op: 'mode', value: mode }];
+      }),
+      toggleCreatureFragment: (id, key) => changeCreatureJournal(state => {
+        const entry = STATE.creature.entries.find(e => e.codexId === id && !e.disabled);
+        if (state.fragmentMode !== 'story' || !entry || (key !== '__title__' && !entry.fragments.some(f => f.key === key))) return [];
+        const lights = state.fragmentLights[id];
+        if (key === '__title__') {
+          if (state.encountered?.has(id)) return [];
+          const manualKeys = Object.keys(lights?.manual || {});
+          if (manualKeys.length) return manualKeys.map(k => ({ op: 'off', id, key: k }));
+          return [{ op: 'on', id, key: '__title__' }];
+        }
+        if (Object.hasOwn(lights?.encounter || {}, key)) return [];
+        return [{ op: Object.hasOwn(lights?.manual || {}, key) ? 'off' : 'on', id, key }];
+      }),
+      batchFeedCreatures: ids => changeCreatureJournal(state => {
+        const targetIds = Array.isArray(ids) ? ids : [];
+        const additions = [];
+        if (state.fragmentMode !== 'story') {
+          additions.push({ op: 'mode', value: 'story' });
+        }
+        for (const id of targetIds) {
+          const entry = STATE.creature.entries.find(e => e.codexId === id && !e.disabled);
+          if (!entry) continue;
+          const lights = state.fragmentLights[id];
+          const encounter = lights?.encounter || {};
+          const manual = lights?.manual || {};
+          const fragments = entry.fragments || [];
+          if (!fragments.length) {
+            if (!state.unlocked?.[id]) additions.push({ op: 'on', id, key: '__title__' });
+            continue;
+          }
+          for (const frag of fragments) {
+            if (!Object.hasOwn(encounter, frag.key) && !Object.hasOwn(manual, frag.key)) {
+              additions.push({ op: 'on', id, key: frag.key });
+            }
+          }
+        }
+        return additions;
+      }),
+      resetCreatureFragments: id => changeCreatureJournal(state => {
+        if (id) {
+          const entryLights = state.fragmentLights?.[id];
+          const hasLights = Boolean(Object.keys(entryLights?.manual || {}).length || Object.keys(entryLights?.encounter || {}).length);
+          const hasManualCard = Boolean(state.unlocked?.[id] && !state.encountered?.has(id));
+          return (hasLights || hasManualCard) ? [{ op: 'reset', id }] : [];
+        }
+        const hasAny = Object.entries(state.fragmentLights || {}).some(([card, l]) =>
+          Object.keys(l?.manual || {}).length || Object.keys(l?.encounter || {}).length || (state.unlocked?.[card] && !state.encountered?.has(card))
+        );
+        return hasAny ? [{ op: 'reset', id }] : [];
+      }),
+      setCreaturePlayerTier: value => changeCreatureJournal(() => value == null || (Number.isInteger(Number(value)) && value >= 1 && value <= 6)
+        ? [{ op: 'tier', value: value == null ? null : Number(value) }] : []),
+      setCreatureEnabled: async (enabled) => {
+        pools.patchPolicy('creature', { enabled: enabled === true });
+        STATE.textFloatCtrl?.refresh();
+        await syncLatest(false, { skipCodex: true });
+        return STATE.creature.enabled;
+      },
+      setCreaturePoolMode: async (id, mode) => {
+        if (!STATE.creature.entries.some(entry => entry.codexId === id) || !CREATURE_POOL_MODES.has(mode)) return;
+        pools.patchPolicy('creature', { modes: { ...STATE.creature.poolModes, [id]: mode } });
+        await syncLatest(false, { skipCodex: true });
+      },
+      toggleCreatureMuted: async (id) => {
+        if (!STATE.creature.entries.some(entry => entry.codexId === id)) return;
+        const muted = new Set(STATE.creature.mutedIds);
+        if (!muted.delete(id)) muted.add(id);
+        pools.patchPolicy('creature', { mutedIds: [...muted] });
+        await syncLatest(false, { skipCodex: true });
+      },
+      getChasePins: () => loadChasePins(h),
+      toggleChasePin: async (name, regionId) => {
+        const curMsgId = getLatestMessageId();
+        const res = toggleChasePin(h, name, regionId || '__all__', curMsgId);
+        if (res && res.pinned && name) {
+          saveBlacklist(h, loadBlacklist(h).filter(x => x !== name));
+          saveMutedPool(h, loadMutedPool(h).filter(x => x !== name));
+        }
+        await syncLatest(false);
+        return res;
+      },
+      getBlacklist: () => loadBlacklist(h),
+      toggleBlacklist: async (name) => {
+        const res = toggleBlacklist(h, name);
+        if (res && res.blacklisted && name) {
+          saveMutedPool(h, loadMutedPool(h).filter(x => x !== name));
+          if (loadChasePins(h).items.some(it => it && it.name === name)) {
+            toggleChasePin(h, name, '__all__', getLatestMessageId());
+          }
+        }
+        await syncLatest(false);
+        return res;
+      },
+      clearBlacklist: async () => {
+        const res = clearBlacklist(h);
+        await syncLatest(false);
+        return res;
+      },
+      getMutedPool: () => loadMutedPool(h),
+      toggleMutedPool: async (name) => {
+        const res = toggleMutedPool(h, name);
+        if (res && res.muted && name) {
+          saveBlacklist(h, loadBlacklist(h).filter(x => x !== name));
+          if (loadChasePins(h).items.some(it => it && it.name === name)) {
+            toggleChasePin(h, name, '__all__', getLatestMessageId());
+          }
+        }
+        await syncLatest(false);
+        return res;
+      },
+      clearMutedPool: async () => {
+        const res = clearMutedPool(h);
+        await syncLatest(false);
+        return res;
+      },
+      getPoolPolicy: () => loadPoolPolicy(h),
+      setPoolPolicy: async (patch) => {
+        const res = savePoolPolicy(h, patch);
+        await syncLatest(false);
+        return res;
+      },
+      getRealismMode: () => prefsStore.get('realismMode'),
+      setRealismMode: async (mode) => {
+        prefsStore.patch({ realismMode: mode });
+        await syncLatest(false);
+      },
+      getWeatherBracket: () => prefsStore.get('weatherBracket'),
+      setWeatherBracket: async (spec) => {
+        prefsStore.patch({ weatherBracket: spec });
+        const next = prefsStore.get('weatherBracket');
+        await syncLatest(false);
+        if (STATE.textFloatCtrl) STATE.textFloatCtrl.refresh();
+        return next;
+      },
+      getContinentBrief: () => prefsStore.get('continentBrief'),
+      setContinentBrief: async (on) => {
+        prefsStore.patch({ continentBrief: on });
+        const next = prefsStore.get('continentBrief');
+        await syncLatest(false);
+        return next;
+      },
+      getSubRegionBrief: () => prefsStore.get('subRegionBrief'),
+      getPureChassisMode: () => prefsStore.get('pureChassisMode'),
+      getPhenology: () => {
+        if (STATE.phenology) return STATE.phenology;
+        let history = [];
+        try { history = readWeatherHistory(h.getVariables?.({ type: 'chat' })); } catch (e) { /* Host not ready. */ }
+        return evaluatePhenology(STATE.lastSnapshot || history.at(-1)?.snapshot || {}, history);
+      },
+      setPureChassisMode: async (on) => {
+        prefsStore.patch({ pureChassisMode: on });
+        const next = prefsStore.get('pureChassisMode');
+        await syncLatest(false);
+        return next;
+      },
+      setSubRegionBrief: async (on) => {
+        prefsStore.patch({ subRegionBrief: on });
+        const next = prefsStore.get('subRegionBrief');
+        await syncLatest(false);
+        return next;
+      },
+      getRegionSubRegions: (rid, snapRef) => {
+        const s = snapRef || STATE.lastSnapshot;
+        if (!s) return [];
+        const pins = loadChasePins(h);
+        const chasedSet = new Set(s.chasedNames || []);
+        (pins.items || []).forEach(p => {
+          if (p && p.name && (p.regionId === '__all__' || p.regionId === rid)) chasedSet.add(p.name);
+        });
+        return computeRegionSubRegions(rid, {
+          extension: environmentExtensions,
+          seed: s.seed || getOrCreateSeed(),
+          time: s.time,
+          eternalNight: s.eternalNight,
+          disasters: s.disasters,
+          loreCatalog: STATE.catalog,
+          chasedSet,
+          blacklistSet: new Set(loadBlacklist(h)),
+          mutedSet: new Set(loadMutedPool(h)),
+          locInfo: s.location,
+          regBias: s.location && s.location.regionId === rid ? s.effectiveMageBias : null,
+          globalNames: (s.globalPhenomena || []).map(g => g.name)
+        });
+      },
+      getTokenStats: (modeOverride, bracketOverride, briefOverride, subBriefOverride) => getRealismTokenStats(STATE.lastSnapshot, {
+        realismMode: modeOverride || loadRealismMode(h),
+        bracketPair: bracketOverride || loadWeatherBracket(h),
+        continentBrief: typeof briefOverride === 'boolean' ? briefOverride : loadContinentBrief(h),
+        subRegionBrief: typeof subBriefOverride === 'boolean' ? subBriefOverride : loadSubRegionBrief(h),
+        pureChassisMode: loadPureChassisMode(h),
+        phenology: STATE.phenology,
+        creatureText: STATE.creature.enabled && !loadPureChassisMode(h) ? STATE.creature.promptText : ''
+      }),
+      onModulePrefsChanged: partial => {
+        prefsStore.patch(partial || {});
+        if (STATE.textFloatCtrl) STATE.textFloatCtrl.refresh();
+        if (STATE.memoBookCtrl) STATE.memoBookCtrl.refresh();
+      },
+      onMemoSizeChanged: () => {
+        prefsStore.refresh();
+        if (STATE.memoBookCtrl) STATE.memoBookCtrl.refresh();
+      },
+      onTextFloatFontSizeChanged: (fs) => {
+        prefsStore.patch({ textFloatFontSize: fs });
+        if (STATE.textFloatCtrl && typeof STATE.textFloatCtrl.setFontSize === 'function') {
+          STATE.textFloatCtrl.setFontSize(fs);
+        } else if (STATE.textFloatCtrl) {
+          STATE.textFloatCtrl.refresh();
+        }
+      },
+      onOpenMemoBook: (termName) => {
+        if (STATE.memoBookCtrl) STATE.memoBookCtrl.openBook(termName);
+      },
+      onCloseMemoBook: () => {
+        if (STATE.memoBookCtrl) STATE.memoBookCtrl.closeBook();
+      },
+      scriptVersion: SCRIPT_VERSION,
+      defaultCdnRepo: DEFAULT_CDN_REPO,
+      getCdnConfig: () => loadCdnConfig(h),
+      applyCdnUpdate: async (patch) => {
+        const nextCfg = saveCdnConfig(h, patch);
+        return fetchAndRunCdnBundle(h, nextCfg);
+      },
+      disableCdnUpdate: () => saveCdnConfig(h, { enabled: false }),
+      refreshCatalog: () => syncLatest(true),
+      onWarn: error => console.warn('[AstariaWeather]', error?.message)
+    };
+  }
+
+  return { astariaApi, publishApi, computeForMessage, journalFloor, syncLatest, invalidateCreatureFloor, changeCreatureJournal,
+    operations,
+    changeChat() { chatRevision++; firstInvalidFloor = null; clearShareOnSync = false; },
+    clearShareNextSync() { clearShareOnSync = true; } };
+}
+
+module.exports = { createTurnCoordinator, createAstariaApi, createTurnRuntime };

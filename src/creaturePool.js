@@ -1,3 +1,7 @@
+const { extractNarrativeBodyForCodex } = require('./bridge');
+const { parseCreatureEntries } = require('./creatures');
+const { replayCreatureJournal, creatureLitKeys } = require('./creatureJournal');
+const { findBracketedLoreTerms, parseBracketPair } = require('./loreScanner');
 const { CREATURE_BASE_FRAGMENT_KEYS, evaluateCreature, getCreaturePoolGateMode } = require('./creatures');
 const { rand01, BLACKLIST_WEIGHT, getCandidateWeight, resolvePoolPolicy, pickPoolRow, recentPoolIds } = require('./poolKernel');
 
@@ -276,6 +280,63 @@ function buildCreaturePrompt(entry, bracketPair, opts = {}) {
   return sections.length ? `<creature_ecology>\n${[CREATURE_PROMPT_RULE, ...sections].join('\n')}\n</creature_ecology>` : '';
 }
 
-module.exports = {
+function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy, journalEvents }) {
+    const { msgId, allowCollect: collect, chat, prefs } = turnCtx;
+    const state = { entries: catalog.all, enabled: poolPolicy.enabled, poolModes: poolPolicy.modes, mutedIds: poolPolicy.mutedIds };
+    const events = [...journalEvents];
+    let journal = replayCreatureJournal(events, state.entries);
+    const meet = entry => {
+      if (!Number.isSafeInteger(msgId) || msgId < 0 || journal.encountered.has(entry.codexId)) return;
+      events.push({ op: 'meet', id: entry.codexId, floor: msgId });
+      journal = replayCreatureJournal(events, state.entries);
+    };
+    const bracketSpec = prefs.weatherBracket;
+    const isUser = message => message?.is_user === true || message?.role === 'user';
+    const turnIndex = chat.length ? chat.filter(isUser).length : undefined;
+    const latest = chat.at(-1);
+    const userText = isUser(latest) ? latest.message ?? latest.mes ?? '' : '';
+    const assistant = [...chat].reverse().find(m => m && !isUser(m) && m.role !== 'system');
+    const raw = String(assistant?.message ?? assistant?.mes ?? '').replace(/<(char_info|creature_ecology|thinking|reasoning|recorder_thinking|details)\b[^>]*>[\s\S]*?(?:<\/\1>|$)/gi, ' ');
+    const prose = extractNarrativeBodyForCodex(raw);
+    if (state.enabled && collect && latest === assistant && /<gametxt\b[^>]*>[\s\S]*?<\/gametxt>/i.test(raw)) {
+      const index = new Map(state.entries.filter(entry => !entry.disabled).map(entry => [entry.name, entry]));
+      for (const { term } of findBracketedLoreTerms(prose, [...index.keys()], '『』')) meet(index.get(term));
+    }
+    const { rows, selected, resident, scene, cooldownActive, ...poolSummary } = computeCreaturePool(state.entries, snapshot, {
+      enabled: state.enabled, msgId, turnIndex, history, unlocked: journal.unlocked,
+      poolModes: state.poolModes, mutedIds: state.mutedIds, unlockedMode: poolPolicy.global.unlockedMode
+    });
+    const revealing = resident && !scene.revealed && hasCreatureApproachIntent(userText, resident);
+    const replayReveal = resident && scene.revealedAt === Number(msgId);
+    const reveal = Boolean(revealing || replayReveal);
+    const distant = selected || (resident && scene.msgId === Number(msgId) && !scene.revealed ? resident : null);
+    if (reveal) meet(resident);
+    const lit = entry => creatureLitKeys(journal.fragmentLights[entry?.codexId]);
+    const mentions = state.enabled ? state.entries.filter(entry => !entry.disabled && journal.unlocked[entry.codexId]
+      && (userText.includes(entry.name) || prose.includes(entry.name))).map(entry => ({ entry, litKeys: lit(entry) })) : [];
+    const asc = snapshot.ascension;
+    const inferredTier = asc?.active || /第\s*[一二三四五六七八九十\d]+\s*(?:层级|阶)|^[1-9]\d?$/.test(asc?.lifeTier || '') ? asc.tierNum : 2;
+    const tier = journal.playerTierOverride ?? inferredTier;
+    const lookup = text => buildCreatureDirectory(state.entries, rows, text, tier, `${snapshot.seed}|${msgId}|${text}`);
+    const query = state.enabled ? lookup(userText) || lookup(prose.slice(-500)) : '';
+    const promptText = buildCreaturePrompt(reveal ? resident : distant, parseBracketPair(bracketSpec), {
+      revealed: reveal, litKeys: lit(resident), mentions, query
+    });
+    const nextScene = revealing ? { ...scene, revealed: true, revealedAt: Number(msgId) } : scene;
+    const view = { ...journal, rows, promptText, poolSummary, cooldownActive, playerTier: tier };
+    return { view, enabled: state.enabled, promptText, unlocked: journal.unlocked, events, scene: nextScene, pickedId: selected?.codexId, revealedId: reveal ? resident.codexId : null };
+  }
+
+function createCreatureDomain() {
+  return { id: 'creature', label: '生物', version: 1, consumes: ['weather'], skipSamplingInPureChassis: true,
+    worldbook: { parseEntries: parseCreatureEntries, includeDisabled: true },
+    evaluate: evaluateCreatureTurn,
+    evaluateSilent: ({ journalEvents, journalState, poolPolicy, turnCtx }) => turnCtx.pureChassisMode
+      ? { enabled: true, events: journalEvents, unlocked: journalState.unlocked, view: { ...journalState, promptText: '' } }
+      : { enabled: poolPolicy.enabled, events: journalEvents, unlocked: journalState.unlocked,
+        view: { ...journalState, promptText: '', rows: [] } } };
+}
+
+module.exports = { createCreatureDomain,
   CREATURE_POOL_MODES, COOLDOWN_TURNS, computeCreaturePool, buildCreaturePrompt, buildCreatureBluePrompt, buildCreatureDirectory, hasCreatureApproachIntent
 };

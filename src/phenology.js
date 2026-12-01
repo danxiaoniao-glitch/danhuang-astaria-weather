@@ -395,7 +395,13 @@ function createPhenologyExtensions() {
   });
 }
 
-module.exports = {
+function createPhenologyDomain(extensions) {
+  return { id: 'phenology', label: '物候', version: 1, consumes: ['weather', 'creature'],
+    evaluate: ({ upstream, history, snapshot }) => evaluatePhenology(upstream.creature?.pickedId
+      ? { ...snapshot, creaturePicked: [upstream.creature.pickedId] } : snapshot, history, extensions) };
+}
+
+module.exports = { createPhenologyDomain,
   createPhenologyExtensions, PHENOLOGY_PROTOTYPES, WEATHER_PRESSURE_TABLE, EVENT_PULSE_TABLE, CLIMATE_FAMILY_BY_TYPE,
   CLIMATE_PROJECTION_MATRIX, COMPOUND_PROJECTION_RULES, CALM_PROJECTION_CUE,
   computePressureSlots, evaluatePhenology, projectPhysicalTempC, environmentOf,

@@ -1,3 +1,4 @@
+const { parseLoreEntries } = require('./loreScanner');
 // Lightweight 0-100 Three-Axis Weather Engine + Causal Companions + Anti-Spoiler 3-Day Forecast
 // Pure module: works identically in Node tests and TavernHelper browser bundle.
 
@@ -1545,7 +1546,13 @@ function getEntryAxisTarget(entry, reg, cel, dt) {
   return { tMin: env.tempRange[0], tMax: env.tempRange[1], wMin: env.moistRange[0], wMax: env.moistRange[1], mMin: env.magicRange[0], mMax: env.magicRange[1], cel };
 }
 
-module.exports = {
+function createWeatherDomain() {
+  return { id: 'weather', label: '气象', version: 1,
+    worldbook: { parseEntries: parseLoreEntries, includeDisabled: true },
+    evaluate: ({ envView }) => ({ environment: envView }) };
+}
+
+module.exports = { createWeatherDomain,
   hashStr,
   rand01,
   axisTier,

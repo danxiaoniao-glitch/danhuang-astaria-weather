@@ -1,3 +1,6 @@
+const { CREATURE_MODES_KEY, CREATURE_MUTED_KEY } = require('./storageAdapter');
+const { loadChasePins, loadBlacklist, loadMutedPool, loadPoolPolicy, savePoolPolicy } = require('./bridge');
+const { loadCreatureJournal, replayCreatureJournal } = require('./creatureJournal');
 const { domainFrozenDto } = require('./domainRegistry');
 
 function createPoolCodexService(domains, storage, legacy = {}) {
@@ -16,9 +19,11 @@ function createPoolCodexService(domains, storage, legacy = {}) {
     storage.setItem(poolKey(id), JSON.stringify({ ...prior, ...update }));
   }
   function readJournal(id, vars, cutoff = Infinity) {
+    if (legacy[id]?.readJournal) return legacy[id].readJournal(vars, cutoff);
     return (Array.isArray(vars[journalKey(id)]) ? vars[journalKey(id)] : []).filter(event => Number.isSafeInteger(event?.floor) && event.floor <= cutoff);
   }
   function replay(id, events) {
+    if (legacy[id]?.replay) return legacy[id].replay(events);
     const spec = domains.getDescriptor(id)?.persistence;
     const init = typeof spec?.initialState === 'function' ? spec.initialState() : spec?.initialState;
     let state = domainFrozenDto(init || {});
@@ -39,4 +44,27 @@ function createPoolCodexService(domains, storage, legacy = {}) {
     journalKeys: () => ['astaria_creature_journal', ...domains.ordered().filter(spec => spec.persistence?.storageMode === 'namespaced').map(spec => journalKey(spec.id))] });
 }
 
-module.exports = { createPoolCodexService };
+function createLegacyPoolAdapters(host, creature, prefs, writePreference) {
+  return {
+    weather: {
+      read: () => ({ enabled: true, modes: Object.fromEntries([
+        ...loadChasePins(host).items.map(({ name }) => [name, 'up']),
+        ...loadBlacklist(host).map(name => [name, 'down'])
+      ]), mutedIds: loadMutedPool(host), global: loadPoolPolicy(host) }),
+      write: patch => { if (patch.global) savePoolPolicy(host, patch.global); }
+    },
+    creature: {
+      read: () => ({ enabled: creature.enabled, modes: creature.poolModes, mutedIds: creature.mutedIds, global: loadPoolPolicy(host) }),
+      write(patch) {
+        if (patch.enabled !== undefined) { creature.enabled = patch.enabled; prefs.patch({ modCreature: patch.enabled }); }
+        if (patch.modes) { creature.poolModes = patch.modes; writePreference(CREATURE_MODES_KEY, patch.modes); }
+        if (patch.mutedIds) { creature.mutedIds = patch.mutedIds; writePreference(CREATURE_MUTED_KEY, patch.mutedIds); }
+        if (patch.global) savePoolPolicy(host, patch.global);
+      },
+      readJournal: loadCreatureJournal,
+      replay: events => replayCreatureJournal(events, creature.entries)
+    }
+  };
+}
+
+module.exports = { createPoolCodexService, createLegacyPoolAdapters };
