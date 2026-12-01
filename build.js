@@ -7,6 +7,29 @@ const ROOT = __dirname;
 const SRC = path.join(ROOT, 'src');
 const DIST = path.join(ROOT, 'dist');
 
+const UI_MODULES = [
+  'ui/host/domUtils.js',
+  'ui/host/docBridge.js',
+  'ui/host/gestureKit.js',
+  'ui/host/overlayManager.js',
+  'ui/styles/uiStyles.js',
+  'ui/units/splitShellUnit.js',
+  'ui/units/directoryTreeUnit.js',
+  'ui/units/ndimViewUnit.js',
+  'ui/units/filterToolbarUnit.js',
+  'ui/units/loreArticleUnit.js',
+  'ui/units/tokenStatsUnit.js',
+  'ui/registry/codexPageRegistry.js',
+  'ui/registry/hudAppletRegistry.js',
+  'ui/pages/devStudioSubview.js',
+  'ui/pages/weatherCodexPage.js',
+  'ui/pages/creatureCodexPage.js',
+  'ui/pages/phenologyCodexPage.js',
+  'ui/map/mapVeilAndFx.js',
+  'ui/map/mapHudLayoutEditor.js',
+  'ui/map/mapHudPanels.js'
+];
+
 const ORDER_PLAYER = [
   'creatureJournal.js',
   'calendar.js',
@@ -20,6 +43,7 @@ const ORDER_PLAYER = [
   'icons.js',
   'bridge.js',
   'devEditor.js',
+  ...UI_MODULES,
   'memoBook.js',
   'textFloat.js',
   'ui.js',
@@ -39,6 +63,7 @@ const ORDER_DEV = [
   'icons.js',
   'bridge.js',
   'devEditor.js',
+  ...UI_MODULES,
   'memoBook.js',
   'textFloat.js',
   'ui.js',
@@ -48,11 +73,222 @@ const ORDER_DEV = [
 function stripCommonJs(code, filename) {
   // Keep generated bundles stable regardless of the checkout's working-tree EOL.
   code = String(code).replace(/\r\n/g, '\n');
-  // Remove require(...) lines that reference local sibling modules
-  let out = code.replace(/^\s*const\s+\{[^}]+\}\s*=\s*require\(['"]\.\/[^'"]+['"]\);\s*\r?\n?/gm, '');
+  // Remove single- or multi-line destructured require(...) lines referencing relative local modules (./ or ../)
+  let out = code.replace(/^\s*const\s+\{[\s\S]*?\}\s*=\s*require\(['"](?:\.\.?\/)+[^'"]+['"]\);\s*\r?\n?/gm, '');
   // Remove trailing module.exports = { ... };
   out = out.replace(/\r?\nmodule\.exports\s*=\s*\{[\s\S]*?\};\s*$/m, '\n');
   return `// ---- ${filename} ----\n${out.trim()}\n`;
+}
+
+function scanTopLevelDeclarations(code) {
+  const names = [];
+  const src = String(code || '');
+  const len = src.length;
+  let i = 0;
+  let depth = 0;
+  let parenDepth = 0;
+  const tplBraceStack = [];
+  let prevToken = '';
+  let prevChar = '';
+
+  const isIdentStart = ch => (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch === '_' || ch === '$';
+  const isIdentPart = ch => isIdentStart(ch) || (ch >= '0' && ch <= '9');
+  const regexAllowedAfterKw = new Set([
+    'return', 'case', 'throw', 'in', 'of', 'typeof', 'void', 'delete', 'new', 'yield', 'await', 'else', 'do'
+  ]);
+  const canStartRegex = () => {
+    if (!prevChar) return true;
+    if (regexAllowedAfterKw.has(prevToken)) return true;
+    return '([{:;,=!?&|+-*%^~<>'.includes(prevChar);
+  };
+
+  while (i < len) {
+    const ch = src[i];
+    const next = i + 1 < len ? src[i + 1] : '';
+
+    // Whitespace
+    if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r') {
+      i++;
+      continue;
+    }
+
+    // Single-line comment
+    if (ch === '/' && next === '/') {
+      i += 2;
+      while (i < len && src[i] !== '\n') i++;
+      continue;
+    }
+
+    // Multi-line comment
+    if (ch === '/' && next === '*') {
+      i += 2;
+      while (i < len && !(src[i] === '*' && src[i + 1] === '/')) i++;
+      i += 2;
+      continue;
+    }
+
+    // Single or double quoted string
+    if (ch === '\'' || ch === '"') {
+      const q = ch;
+      i++;
+      while (i < len && src[i] !== q) {
+        if (src[i] === '\\') i += 2;
+        else i++;
+      }
+      i++;
+      prevToken = '';
+      prevChar = q;
+      continue;
+    }
+
+    // Template literal
+    if (ch === '`') {
+      i++;
+      while (i < len) {
+        if (src[i] === '\\') {
+          i += 2;
+        } else if (src[i] === '`') {
+          i++;
+          break;
+        } else if (src[i] === '$' && src[i + 1] === '{') {
+          tplBraceStack.push(depth);
+          depth++;
+          i += 2;
+          break;
+        } else {
+          i++;
+        }
+      }
+      prevToken = '';
+      prevChar = '`';
+      continue;
+    }
+
+    // Regex literal
+    if (ch === '/' && canStartRegex()) {
+      i++;
+      let inClass = false;
+      while (i < len) {
+        if (src[i] === '\\') {
+          i += 2;
+          continue;
+        }
+        if (src[i] === '[') inClass = true;
+        else if (src[i] === ']') inClass = false;
+        else if (src[i] === '/' && !inClass) {
+          i++;
+          while (i < len && /[a-z]/i.test(src[i])) i++;
+          break;
+        } else if (src[i] === '\n') {
+          break;
+        }
+        i++;
+      }
+      prevToken = '';
+      prevChar = '/';
+      continue;
+    }
+
+    // Braces & template expression closing
+    if (ch === '{') {
+      depth++;
+      i++;
+      prevToken = '';
+      prevChar = '{';
+      continue;
+    }
+    if (ch === '}') {
+      depth = Math.max(0, depth - 1);
+      i++;
+      if (tplBraceStack.length && tplBraceStack[tplBraceStack.length - 1] === depth) {
+        tplBraceStack.pop();
+        while (i < len) {
+          if (src[i] === '\\') {
+            i += 2;
+          } else if (src[i] === '`') {
+            i++;
+            break;
+          } else if (src[i] === '$' && src[i + 1] === '{') {
+            tplBraceStack.push(depth);
+            depth++;
+            i += 2;
+            break;
+          } else {
+            i++;
+          }
+        }
+        prevToken = '';
+        prevChar = '`';
+      } else {
+        prevToken = '';
+        prevChar = '}';
+      }
+      continue;
+    }
+
+    if (ch === '(') {
+      parenDepth++;
+      i++;
+      prevToken = '';
+      prevChar = '(';
+      continue;
+    }
+    if (ch === ')') {
+      parenDepth = Math.max(0, parenDepth - 1);
+      i++;
+      prevToken = '';
+      prevChar = ')';
+      continue;
+    }
+
+    // Identifier / keyword
+    if (isIdentStart(ch)) {
+      const start = i;
+      i++;
+      while (i < len && isIdentPart(src[i])) i++;
+      const word = src.slice(start, i);
+
+      if (depth === 0 && parenDepth === 0 && prevChar !== '.' && (word === 'function' || word === 'const' || word === 'let' || word === 'var')) {
+        let j = i;
+        while (j < len && (src[j] === ' ' || src[j] === '\t' || src[j] === '\n' || src[j] === '\r')) j++;
+        if (word === 'function' && src[j] === '*') {
+          j++;
+          while (j < len && (src[j] === ' ' || src[j] === '\t' || src[j] === '\n' || src[j] === '\r')) j++;
+        }
+        if (j < len && isIdentStart(src[j])) {
+          const idStart = j;
+          j++;
+          while (j < len && isIdentPart(src[j])) j++;
+          names.push(src.slice(idStart, j));
+        }
+      }
+
+      prevToken = word;
+      prevChar = word[word.length - 1];
+      continue;
+    }
+
+    prevToken = '';
+    prevChar = ch;
+    i++;
+  }
+
+  return names;
+}
+
+function assertNoTopLevelCollisions(fileEntries) {
+  const declared = new Map();
+  for (const entry of fileEntries || []) {
+    if (!entry || !entry.relPath) continue;
+    const names = scanTopLevelDeclarations(entry.strippedCode);
+    for (const name of names) {
+      if (declared.has(name) && declared.get(name) !== entry.relPath) {
+        const prevFile = declared.get(name);
+        throw new Error(`[build.js] Top-level symbol collision: "${name}" declared in both ${prevFile} and ${entry.relPath}`);
+      }
+      declared.set(name, entry.relPath);
+    }
+  }
 }
 
 function buildEdition(opts) {
@@ -61,10 +297,12 @@ function buildEdition(opts) {
   const order = isDev ? ORDER_DEV : ORDER_PLAYER;
   const editionTag = isDev ? ' [开发版]' : '';
 
-  const parts = order.map(f => {
+  const fileEntries = order.map(f => {
     const raw = fs.readFileSync(path.join(SRC, f), 'utf8');
-    return stripCommonJs(raw, f);
+    return { relPath: f, strippedCode: stripCommonJs(raw, f) };
   });
+  assertNoTopLevelCollisions(fileEntries);
+  const parts = fileEntries.map(e => e.strippedCode);
   const editionName = isDev ? 'dev' : 'player';
   const buildHash = crypto.createHash('sha256').update(parts.join('\n')).digest('hex').slice(0, 8);
   const buildToken = `1.5.5-${editionName}-${buildHash}`;
@@ -217,6 +455,6 @@ function build(opts) {
   return { player, dev, loader, outputDir };
 }
 
-module.exports = { build, buildEdition, buildCdnLoader, stripCommonJs };
+module.exports = { build, buildEdition, buildCdnLoader, stripCommonJs, assertNoTopLevelCollisions, UI_MODULES };
 
 if (require.main === module) build();

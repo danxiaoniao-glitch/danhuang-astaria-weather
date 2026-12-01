@@ -1,0 +1,423 @@
+// Host document discovery, OpenSeadragon coordinate math, message ID detection & theme CSS var sync.
+
+const { norm, stripParen, num } = require('./domUtils');
+
+const AW_THEME_CACHE_KEY = '__astaria_weather_theme_cache__';
+
+function classifyMapPage(winOrCanvas, doc) {
+  // Support both classifyMapPage(canvasEl) and classifyMapPage(win, doc)
+  if (winOrCanvas && typeof winOrCanvas === 'object' && typeof winOrCanvas.getAttribute === 'function' && !doc) {
+    let el = winOrCanvas, depth = 0, isStatus = false, isOther = false;
+    while (el && depth++ < 16) {
+      try {
+        const page = el.getAttribute && el.getAttribute('data-page');
+        if (page) {
+          if (page === 'map') isStatus = true;
+          else isOther = true;
+        }
+        const cls = el.classList;
+        if (cls && (cls.contains('creator-app') || cls.contains('location-map'))) isOther = true;
+      } catch (e) { /* ignore */ }
+      el = el.parentElement;
+    }
+    return { isStatus, isOther };
+  }
+
+  const targetDoc = doc || (winOrCanvas && winOrCanvas.document) || null;
+  let isStatus = false, isOther = false;
+  if (!targetDoc) return { isStatus, isOther };
+  try {
+    if (targetDoc.querySelector) {
+      if (targetDoc.querySelector('[data-page="map"]')) isStatus = true;
+      const otherPage = targetDoc.querySelector('[data-page]:not([data-page="map"]), .creator-app, .location-map');
+      if (otherPage) isOther = true;
+    }
+  } catch (e) { /* ignore */ }
+  return { isStatus, isOther };
+}
+
+function findMapInHost(host, currentDoc) {
+  if (!host) return null;
+
+  const rectInTop = (win, rect) => {
+    let x = rect.left, y = rect.top, w = win, guard = 0;
+    const topW = host.top || host;
+    while (w && w !== topW && guard++ < 12) {
+      let fe = null;
+      try { fe = w.frameElement; } catch (e) { break; }
+      if (!fe) break;
+      let r = null;
+      try { r = fe.getBoundingClientRect(); } catch (e) { break; }
+      x += r.left;
+      y += r.top;
+      let pd = null;
+      try { pd = fe.ownerDocument; } catch (e) { break; }
+      w = pd && pd.defaultView;
+    }
+    return { x, y, w: rect.width, h: rect.height };
+  };
+
+  const visibleAreaInTop = (win, rect) => {
+    let r = null;
+    try { r = rectInTop(win, rect); } catch (e) { return 0; }
+    let vw = 0, vh = 0;
+    try {
+      const t = host.top || host;
+      vw = t.innerWidth || 0;
+      vh = t.innerHeight || 0;
+    } catch (e) {
+      vw = host.innerWidth || 0;
+      vh = host.innerHeight || 0;
+    }
+    if (!vw || !vh) return r.w * r.h;
+    const ix = Math.max(0, Math.min(r.x + r.w, vw) - Math.max(r.x, 0));
+    const iy = Math.max(0, Math.min(r.y + r.h, vh) - Math.max(r.y, 0));
+    return ix * iy;
+  };
+
+  const wins = [], docs = [];
+  const seenW = new Set(), seenD = new Set();
+  const pushW = (w) => { try { if (w && !seenW.has(w)) { seenW.add(w); wins.push(w); } } catch (e) { /* ignore */ } };
+  let topW = host;
+  try { if (host.top) topW = host.top; } catch (e) { /* ignore */ }
+  pushW(topW);
+  pushW(host);
+  for (let i = 0; i < wins.length && i < 40; i++) {
+    let fr = null;
+    try { fr = wins[i].frames; } catch (e) { continue; }
+    if (!fr) continue;
+    for (let k = 0; k < fr.length && k < 40; k++) pushW(fr[k]);
+  }
+  wins.forEach(w => {
+    let d = null;
+    try { d = w.document; } catch (e) { /* ignore */ }
+    if (d && !seenD.has(d)) { seenD.add(d); docs.push(d); }
+  });
+
+  const cands = [];
+  const seenCanvas = new Set();
+  docs.forEach((d, di) => {
+    let list = [];
+    try { list = Array.from(d.querySelectorAll('.openseadragon-canvas')); } catch (e) { return; }
+    for (const canvas of list) {
+      if (seenCanvas.has(canvas) || !canvas.isConnected) continue;
+      seenCanvas.add(canvas);
+      let anc = canvas.parentElement, isNav = false, g = 0;
+      while (anc && g++ < 6) {
+        if (anc.classList && anc.classList.contains('openseadragon-navigator')) { isNav = true; break; }
+        anc = anc.parentElement;
+      }
+      if (isNav) continue;
+      const page = classifyMapPage(canvas);
+      if (!page.isStatus && page.isOther) continue;
+      if (!canvas.parentElement) continue;
+      let r = null;
+      try { r = canvas.getBoundingClientRect(); } catch (e) { /* ignore */ }
+      if (!r || r.width * r.height <= 0) continue;
+      let overlayHost = null;
+      try {
+        const wrap = canvas.querySelector('.openseadragon-overlay-wrapper');
+        if (wrap && wrap.parentElement) overlayHost = wrap.parentElement;
+      } catch (e) { /* ignore */ }
+      let Win = null;
+      try { Win = d.defaultView; } catch (e) { /* ignore */ }
+      cands.push({
+        doc: d,
+        canvas,
+        overlayHost,
+        area: r.width * r.height,
+        vis: visibleAreaInTop(Win, r),
+        docIndex: di
+      });
+    }
+  });
+  if (!cands.length) return null;
+  cands.sort((a, b) => (b.vis - a.vis) || (b.docIndex - a.docIndex) || (b.area - a.area));
+  let best = cands[0];
+
+  const curCanvas = currentDoc && currentDoc.canvas ? currentDoc.canvas : null;
+  const cur = curCanvas
+    ? cands.find(c => c.canvas === curCanvas)
+    : (currentDoc ? cands.find(c => c.doc === currentDoc) : null);
+  if (cur && cur.canvas && cur.canvas.isConnected && best.canvas !== cur.canvas) {
+    if (cur.vis === 0 && best.vis === 0) best = cur;
+    else if (cur.vis > 0 && best.vis < cur.vis * 1.4) best = cur;
+  }
+  return best;
+}
+
+function solveOsdLinear(A, B) {
+  if (!Array.isArray(A) || A.length < 2) return null;
+  let pts = null;
+
+  if (Array.isArray(B)) {
+    if (B.length < 2 || A.length !== B.length) return null;
+    pts = [];
+    for (let i = 0; i < A.length; i++) {
+      const a = A[i], b = B[i];
+      const u = Array.isArray(a) ? Number(a[0]) : Number(a && (a.u != null ? a.u : a.x));
+      const v = Array.isArray(a) ? Number(a[1]) : Number(a && (a.v != null ? a.v : a.y));
+      const X = Array.isArray(b) ? Number(b[0]) : Number(b && (b.X != null ? b.X : b.x));
+      const Y = Array.isArray(b) ? Number(b[1]) : Number(b && (b.Y != null ? b.Y : b.y));
+      if (!isFinite(u) || !isFinite(v) || !isFinite(X) || !isFinite(Y)) return null;
+      pts.push({ u, v, X, Y });
+    }
+  } else {
+    const imgW = (B && Number(B.imgW)) || 4864;
+    const imgH = (B && Number(B.imgH)) || 2774;
+    pts = A.map(r => {
+      if (r && r.u != null && r.v != null && r.X != null && r.Y != null) {
+        return { u: Number(r.u), v: Number(r.v), X: Number(r.X), Y: Number(r.Y) };
+      }
+      return {
+        u: Number(r.nx) * imgW,
+        v: Number(r.ny) * imgH,
+        X: Number(r.left) + Number(r.hw || 0),
+        Y: Number(r.top) + Number(r.hh || 0)
+      };
+    });
+  }
+
+  const n = pts.length;
+  if (n < 2) return null;
+  const mu = pts.reduce((s, p) => s + p.u, 0) / n;
+  const mv = pts.reduce((s, p) => s + p.v, 0) / n;
+  const mX = pts.reduce((s, p) => s + p.X, 0) / n;
+  const mY = pts.reduce((s, p) => s + p.Y, 0) / n;
+  let nu = 0, de = 0;
+  for (const p of pts) {
+    nu += (p.u - mu) * (p.X - mX) + (p.v - mv) * (p.Y - mY);
+    de += (p.u - mu) * (p.u - mu) + (p.v - mv) * (p.v - mv);
+  }
+  if (!de) return null;
+  const k = nu / de;
+  if (!isFinite(k) || Math.abs(k) < 1e-9) return null;
+  return { k, ox: mX - k * mu, oy: mY - k * mv };
+}
+
+function detectMapMessageId(host, doc) {
+  const targetDoc = doc || (host && typeof host.querySelector === 'function' ? host : null);
+  if (!targetDoc) return null;
+  const win = targetDoc.defaultView || (doc ? host : null);
+  try {
+    if (win && typeof win.getCurrentMessageId === 'function') {
+      const id = win.getCurrentMessageId();
+      if (typeof id === 'number' && id >= 0) return id;
+    }
+  } catch (e) { /* ignore */ }
+  try {
+    let el = win && win.frameElement;
+    for (let i = 0; el && i < 14; i++) {
+      const v = el.getAttribute && el.getAttribute('mesid');
+      if (v != null && v !== '' && isFinite(Number(v))) return Number(v);
+      el = el.parentElement;
+    }
+  } catch (e) { /* ignore */ }
+  return null;
+}
+
+function syncThemeVariablesTo(targetEl, sourceDoc, host) {
+  if (!targetEl || !targetEl.style || typeof targetEl.style.setProperty !== 'function') return;
+  const vars = [
+    '--theme-card-bg', '--theme-card-border', '--theme-text-primary',
+    '--theme-text-secondary', '--theme-text-muted', '--theme-primary-bg',
+    '--theme-primary-text', '--theme-surface-muted', '--theme-window-bg'
+  ];
+
+  const getStorageSafe = () => {
+    try { if (host && host.localStorage) return host.localStorage; } catch (e) { /* ignore */ }
+    try { if (host && host.top && host.top.localStorage) return host.top.localStorage; } catch (e) { /* ignore */ }
+    try { if (typeof localStorage !== 'undefined') return localStorage; } catch (e) { /* ignore */ }
+    return null;
+  };
+
+  const tryDoc = d => {
+    try {
+      if (!d || !d.defaultView || typeof d.defaultView.getComputedStyle !== 'function') return null;
+      const m = d.querySelector && d.querySelector('[data-page="map"]');
+      if (m) return { win: d.defaultView, el: m };
+      const cand = d.body || d.documentElement;
+      if (cand && d.defaultView.getComputedStyle(cand).getPropertyValue('--theme-primary-bg').trim()) {
+        return { win: d.defaultView, el: cand };
+      }
+    } catch (e) { /* ignore */ }
+    return null;
+  };
+
+  try {
+    const ownerDoc = targetEl.ownerDocument || sourceDoc || (host && host.document) || null;
+    const ownerWin = ownerDoc && ownerDoc.defaultView;
+    if (ownerWin && typeof ownerWin.getComputedStyle === 'function') {
+      const fontSrc = ownerDoc.body || ownerDoc.documentElement;
+      if (fontSrc) {
+        const cf = ownerWin.getComputedStyle(fontSrc).fontFamily;
+        if (cf && String(cf).trim()) {
+          targetEl.style.setProperty('--aw-chat-font', String(cf).trim());
+        }
+      }
+    }
+
+    // 1. Apply cached theme immediately to avoid first-paint flash
+    const st = getStorageSafe();
+    if (st) {
+      try {
+        const rawC = st.getItem(AW_THEME_CACHE_KEY);
+        if (rawC) {
+          const cached = JSON.parse(rawC);
+          if (cached && typeof cached === 'object') {
+            for (const v of vars) {
+              if (cached[v]) targetEl.style.setProperty(v, String(cached[v]));
+            }
+          }
+        }
+      } catch (e) { /* ignore */ }
+    }
+
+    // 2. Read live theme variables from sourceDoc or host frames and refresh cache
+    let src = tryDoc(sourceDoc);
+    if (!src && host) {
+      try {
+        const topW = host.top || host;
+        src = tryDoc(topW && topW.document);
+        if (!src && topW && topW.frames) {
+          for (let i = 0; i < topW.frames.length && i < 30; i++) {
+            src = tryDoc(topW.frames[i] && topW.frames[i].document);
+            if (src) break;
+          }
+        }
+      } catch (e) { /* ignore */ }
+    }
+
+    if (src) {
+      const cs = src.win.getComputedStyle(src.el);
+      const captured = {};
+      for (const v of vars) {
+        const val = cs.getPropertyValue(v).trim();
+        if (val) {
+          targetEl.style.setProperty(v, val);
+          captured[v] = val;
+        }
+      }
+      if (st && Object.keys(captured).length) {
+        try { st.setItem(AW_THEME_CACHE_KEY, JSON.stringify(captured)); } catch (e) { /* ignore */ }
+      }
+      return;
+    }
+
+    // 3. Fallback to SillyTavern's native --SmartTheme* CSS variables
+    if (ownerWin && typeof ownerWin.getComputedStyle === 'function' && (ownerDoc.body || ownerDoc.documentElement)) {
+      const rootCs = ownerWin.getComputedStyle(ownerDoc.documentElement || ownerDoc.body);
+      const pairs = [
+        ['--theme-card-bg', '--SmartThemeBlurTintColor'],
+        ['--theme-text-primary', '--SmartThemeBodyColor'],
+        ['--theme-text-secondary', '--SmartThemeBodyColor'],
+        ['--theme-card-border', '--SmartThemeBorderColor'],
+        ['--theme-primary-bg', '--SmartThemeEmColor'],
+        ['--theme-window-bg', '--SmartThemeBlurTintColor']
+      ];
+      for (const [dstV, srcV] of pairs) {
+        if (rootCs.getPropertyValue(dstV).trim()) continue;
+        const sv = rootCs.getPropertyValue(srcV).trim();
+        if (sv) targetEl.style.setProperty(dstV, sv);
+      }
+    }
+  } catch (e) { /* ignore */ }
+}
+
+function setupMapRefs(host, UI) {
+  const hostEl = UI && UI.overlayHost;
+  const doc = UI && UI.doc;
+  if (!hostEl || !doc) return [];
+  let markers = [];
+  try {
+    const chr = host && typeof host.getVariables === 'function' ? host.getVariables({ type: 'character' }) : null;
+    if (chr && Array.isArray(chr.map_markers)) markers = chr.map_markers;
+  } catch (e) { markers = []; }
+  const byName = {}, byId = {};
+  for (const m of markers) {
+    if (!m || !m.name || !m.position) continue;
+    const nx = num(m.position.nx), ny = num(m.position.ny);
+    if (nx == null || ny == null) continue;
+    const rec = { nx, ny, id: m.id ? String(m.id) : '', name: String(m.name), group: String(m.group || '') };
+    const k = norm(m.name);
+    if (k && !byName[k]) byName[k] = rec;
+    const stem = norm(stripParen(m.name));
+    if (stem && !byName[stem]) byName[stem] = rec;
+    if (rec.id) byId[rec.id] = rec;
+  }
+  UI.markerIdx = byName;
+  UI.markerById = byId;
+
+  const wraps = Array.from(hostEl.querySelectorAll('.openseadragon-overlay-wrapper'));
+  const all = [];
+  for (const el of wraps) {
+    const name = (el.textContent || '').trim();
+    let mid = '';
+    try {
+      if (el.dataset && el.dataset.markerId) mid = String(el.dataset.markerId);
+      else {
+        const inner = el.querySelector ? el.querySelector('[data-marker-id]') : null;
+        if (inner && inner.dataset && inner.dataset.markerId) mid = String(inner.dataset.markerId);
+      }
+    } catch (e) { /* ignore */ }
+    const m = (mid && byId[mid]) || byName[norm(name)] || byName[norm(stripParen(name))];
+    if (!m) continue;
+    all.push({ el, name: m.name, nx: m.nx, ny: m.ny, hw: (el.offsetWidth || 18) / 2, hh: (el.offsetHeight || 18) / 2 });
+  }
+  if (all.length < 2) {
+    UI.refEls = all;
+    return all;
+  }
+  const pick = new Set();
+  const byNx = all.slice().sort((a, b) => a.nx - b.nx);
+  const byNy = all.slice().sort((a, b) => a.ny - b.ny);
+  pick.add(byNx[0]);
+  pick.add(byNx[byNx.length - 1]);
+  pick.add(byNy[0]);
+  pick.add(byNy[byNy.length - 1]);
+  UI.refEls = Array.from(pick);
+  return UI.refEls;
+}
+
+function collectMapRefs(UI) {
+  if (!UI || !Array.isArray(UI.refEls) || UI.refEls.some(r => !r.el.isConnected)) {
+    if (UI) UI.refEls = [];
+    return [];
+  }
+  return UI.refEls.map(r => {
+    r.left = num(r.el.style.left);
+    r.top = num(r.el.style.top);
+    return r;
+  }).filter(r => r.left != null && r.top != null);
+}
+
+function estimateMapTransform(UI, imgW = 4864, imgH = 2774) {
+  const canvas = UI && UI.canvas;
+  if (!canvas) return false;
+  const W = canvas.clientWidth || canvas.offsetWidth || 0;
+  const H = canvas.clientHeight || canvas.offsetHeight || 0;
+  if (!W || !H) return false;
+  if (UI.estimated && UI.estSize && UI.estSize.w === W && UI.estSize.h === H) return true;
+  const aspect = imgW / imgH;
+  const fitW = Math.min(W, H * aspect);
+  const fitH = fitW / aspect;
+  const k = fitW / imgW;
+  if (!isFinite(k) || k <= 0) return false;
+  UI.k = k;
+  UI.ox = (W - fitW) / 2;
+  UI.oy = (H - fitH) / 2;
+  UI.estSize = { w: W, h: H };
+  return true;
+}
+
+module.exports = {
+  classifyMapPage,
+  findMapInHost,
+  solveOsdLinear,
+  setupMapRefs,
+  collectMapRefs,
+  estimateMapTransform,
+  detectMapMessageId,
+  AW_THEME_CACHE_KEY,
+  syncThemeVariablesTo
+};

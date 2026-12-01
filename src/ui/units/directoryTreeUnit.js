@@ -1,0 +1,205 @@
+const { esc } = require('../host/domUtils');
+
+function dirTreeDefaultItemHtml(item, idx, config) {
+  const pickAttr = (item && item.pickAttrName) || (config && config.pickAttrName) || 'data-aw-dir-pick';
+  const pickVal = item && item.pickAttrValue != null ? item.pickAttrValue : (item && item.id != null ? item.id : String(idx));
+  const active = Boolean(item && item.active);
+  const locked = Boolean(item && item.locked);
+  const muted = Boolean(item && item.muted);
+  const extraClass = item && item.extraClass ? ` ${item.extraClass}` : '';
+  const cls = `aw-codex-item${active ? ' aw-codex-item--sel' : ''}${locked ? ' aw-codex-item--locked' : ''}${extraClass}`;
+  const iconHtml = item && item.iconHtml ? item.iconHtml : '';
+  const titleText = item && item.title != null ? item.title : '';
+  const subtitleHtml = item && item.subtitle ? ` <span class="aw-note-muted">${esc(item.subtitle)}</span>` : '';
+  const badgeHtml = item && item.badgeHtml ? item.badgeHtml : '';
+  const mutedAttr = muted ? ' data-aw-dir-muted="1"' : '';
+  return `<button type="button" class="${cls}" ${pickAttr}="${esc(pickVal)}" aria-pressed="${active ? 'true' : 'false'}"${mutedAttr}>${iconHtml}<span style="flex:1;min-width:0"><b>${esc(titleText)}</b>${subtitleHtml}</span>${badgeHtml}</button>`;
+}
+
+function dirTreeFindClosest(node, stopRoot, predicate) {
+  let cur = node;
+  while (cur && cur !== stopRoot) {
+    if (predicate(cur)) return cur;
+    cur = cur.parentNode || cur.parentElement || null;
+  }
+  return null;
+}
+
+function renderDirectoryTreeHtml(config) {
+  const cfg = config || {};
+  const mode = cfg.mode === 'grouped-tree' ? 'grouped-tree' : 'flat';
+  const items = Array.isArray(cfg.items) ? cfg.items : [];
+  const headerSlotHtml = cfg.headerSlotHtml || '';
+  const listClass = cfg.listClass ? `aw-codex-list ${cfg.listClass}` : 'aw-codex-list';
+  const listAttrs = cfg.listAttrs ? ` ${cfg.listAttrs}` : '';
+  const emptyText = cfg.emptyText != null ? cfg.emptyText : '当前筛选条件下暂无条目。';
+  const resetActionHtml = cfg.resetActionHtml || '';
+  const renderItem = typeof cfg.renderItemHtml === 'function'
+    ? (item, idx) => cfg.renderItemHtml(item, idx)
+    : (item, idx) => dirTreeDefaultItemHtml(item, idx, cfg);
+
+  let bodyHtml = '';
+  if (mode === 'grouped-tree' && Array.isArray(cfg.groups) && cfg.groups.length > 0) {
+    let totalRendered = 0;
+    const parts = [];
+    cfg.groups.forEach(group => {
+      const groupItems = Array.isArray(group.items)
+        ? group.items
+        : items.filter(it => it && it.groupId === group.id);
+      const count = group.count != null ? group.count : groupItems.length;
+      const collapsed = Boolean(group.collapsed);
+      parts.push(
+        `<button type="button" class="aw-dir-group-hdr" data-aw-dir-group="${esc(group.id)}" aria-expanded="${collapsed ? 'false' : 'true'}"><span>${collapsed ? '▸' : '▾'} ${esc(group.label)}</span><span class="aw-pill">${esc(count)}</span></button>`
+      );
+      if (!collapsed && groupItems.length > 0) {
+        groupItems.forEach((it, idx) => {
+          parts.push(renderItem(it, idx));
+          totalRendered += 1;
+        });
+      }
+    });
+    if (totalRendered === 0 && items.length === 0 && cfg.groups.every(g => (g.count != null ? g.count : (Array.isArray(g.items) ? g.items.length : 0)) === 0)) {
+      bodyHtml = `<div class="aw-empty" style="padding:22px 10px">${esc(emptyText)}${resetActionHtml}</div>`;
+    } else {
+      bodyHtml = parts.join('');
+    }
+  } else if (items.length === 0) {
+    bodyHtml = `<div class="aw-empty" style="padding:22px 10px">${esc(emptyText)}${resetActionHtml}</div>`;
+  } else {
+    bodyHtml = items.map((item, idx) => renderItem(item, idx)).join('');
+  }
+
+  return `<div class="${listClass}"${listAttrs}>${headerSlotHtml}${bodyHtml}</div>`;
+}
+
+function bindDirectoryTreeEvents(listEl, config) {
+  if (!listEl) return null;
+  const cfg = config || {};
+  const pickAttr = cfg.pickAttrName || 'data-aw-dir-pick';
+
+  if (cfg.savedScrollTop != null && Number(cfg.savedScrollTop) > 0) {
+    listEl.scrollTop = Number(cfg.savedScrollTop);
+  }
+
+  listEl.onclick = ev => {
+    const target = ev && ev.target;
+    if (!target) return;
+    if (typeof cfg.isLocked === 'function' && cfg.isLocked()) return;
+
+    const groupBtn = dirTreeFindClosest(target, listEl, el => el.getAttribute && el.getAttribute('data-aw-dir-group') != null);
+    if (groupBtn) {
+      if (ev.stopPropagation) ev.stopPropagation();
+      const gid = groupBtn.getAttribute('data-aw-dir-group');
+      if (typeof cfg.onToggleGroup === 'function') cfg.onToggleGroup(gid, groupBtn, ev);
+      return;
+    }
+
+    const resetBtn = dirTreeFindClosest(target, listEl, el => el.getAttribute && el.getAttribute('data-aw-dir-reset') != null);
+    if (resetBtn) {
+      if (ev.stopPropagation) ev.stopPropagation();
+      if (typeof cfg.onReset === 'function') cfg.onReset(ev);
+      return;
+    }
+
+    const itemBtn = dirTreeFindClosest(target, listEl, el => el.getAttribute && el.getAttribute(pickAttr) != null);
+    if (itemBtn) {
+      if (ev.stopPropagation) ev.stopPropagation();
+      const id = itemBtn.getAttribute(pickAttr);
+      if (typeof cfg.onSelect === 'function') cfg.onSelect(id, itemBtn, ev);
+    }
+  };
+
+  listEl.onkeydown = ev => {
+    if (!ev || (ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp')) return;
+    if (typeof cfg.isLocked === 'function' && cfg.isLocked()) return;
+    const buttons = listEl.querySelectorAll ? Array.from(listEl.querySelectorAll(`[${pickAttr}]`)) : [];
+    if (!buttons.length) return;
+    let curIdx = buttons.findIndex(b => (b.classList && b.classList.contains('aw-codex-item--sel')) || (b.getAttribute && b.getAttribute('aria-pressed') === 'true'));
+    if (curIdx < 0 && ev.target) {
+      const hit = dirTreeFindClosest(ev.target, listEl, el => el.getAttribute && el.getAttribute(pickAttr) != null);
+      curIdx = buttons.indexOf(hit);
+    }
+    const delta = ev.key === 'ArrowDown' ? 1 : -1;
+    const nextIdx = curIdx < 0 ? 0 : Math.max(0, Math.min(buttons.length - 1, curIdx + delta));
+    const nextBtn = buttons[nextIdx];
+    if (!nextBtn) return;
+    if (ev.preventDefault) ev.preventDefault();
+    if (ev.stopPropagation) ev.stopPropagation();
+    if (typeof nextBtn.focus === 'function') nextBtn.focus();
+    const id = nextBtn.getAttribute(pickAttr);
+    if (typeof cfg.onSelect === 'function') cfg.onSelect(id, nextBtn, ev);
+  };
+
+  // Fallback for lightweight mock DOMs that dispatch directly on button.onclick without bubbling
+  if (typeof listEl.querySelectorAll === 'function') {
+    listEl.querySelectorAll(`[${pickAttr}]`).forEach(btn => {
+      if (!btn.onclick) {
+        btn.onclick = ev => {
+          if (ev && ev.stopPropagation) ev.stopPropagation();
+          if (typeof cfg.isLocked === 'function' && cfg.isLocked()) return;
+          const id = btn.getAttribute(pickAttr);
+          if (typeof cfg.onSelect === 'function') cfg.onSelect(id, btn, ev);
+        };
+      }
+    });
+  }
+
+  return listEl;
+}
+
+function mountOrUpdateDirectoryTree(containerEl, config) {
+  if (!containerEl) return null;
+  const cfg = config || {};
+  const prevListEl = containerEl.querySelector ? containerEl.querySelector('.aw-codex-list') : null;
+  const prevScrollTop = cfg.savedScrollTop != null
+    ? Number(cfg.savedScrollTop) || 0
+    : (cfg.preserveScroll !== false && prevListEl ? (prevListEl.scrollTop || 0) : 0);
+
+  containerEl.innerHTML = renderDirectoryTreeHtml(cfg);
+
+  const newListEl = (containerEl.querySelector ? containerEl.querySelector('.aw-codex-list') : null) || containerEl;
+  return bindDirectoryTreeEvents(newListEl, Object.assign({}, cfg, { savedScrollTop: prevScrollTop }));
+}
+
+function createDirectoryTreeUnit(defaultConfig) {
+  const collapsedSet = new Set();
+  const baseCfg = defaultConfig || {};
+
+  function mergeGroups(cfg) {
+    if (!Array.isArray(cfg.groups)) return cfg;
+    return Object.assign({}, cfg, {
+      groups: cfg.groups.map(g => (
+        g.collapsed != null ? g : Object.assign({}, g, { collapsed: collapsedSet.has(g.id) })
+      ))
+    });
+  }
+
+  return {
+    collapsedGroups: collapsedSet,
+    toggleGroup(groupId) {
+      if (collapsedSet.has(groupId)) collapsedSet.delete(groupId);
+      else collapsedSet.add(groupId);
+      return collapsedSet.has(groupId);
+    },
+    renderHtml(cfg) {
+      return renderDirectoryTreeHtml(mergeGroups(Object.assign({}, baseCfg, cfg || {})));
+    },
+    mount(containerEl, cfg) {
+      const merged = mergeGroups(Object.assign({}, baseCfg, cfg || {}));
+      const userToggle = merged.onToggleGroup;
+      merged.onToggleGroup = (gid, btn, ev) => {
+        if (collapsedSet.has(gid)) collapsedSet.delete(gid);
+        else collapsedSet.add(gid);
+        if (typeof userToggle === 'function') userToggle(gid, btn, ev);
+      };
+      return mountOrUpdateDirectoryTree(containerEl, merged);
+    }
+  };
+}
+
+module.exports = {
+  renderDirectoryTreeHtml,
+  bindDirectoryTreeEvents,
+  mountOrUpdateDirectoryTree,
+  createDirectoryTreeUnit
+};

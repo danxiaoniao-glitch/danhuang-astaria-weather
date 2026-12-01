@@ -1,0 +1,172 @@
+const { esc } = require('../host/domUtils');
+
+function renderSegmentedPolicyHtml(cfg) {
+  const c = cfg || {};
+  const mode = c.mode === 'down' || c.mode === 'up' ? c.mode : 'normal';
+  const muted = Boolean(c.muted);
+  const modeAttr = c.modeAttr || 'data-aw-policy-mode';
+  const muteAttr = c.muteAttr || 'data-aw-policy-mute';
+  const allowDown = c.allowDown !== false;
+  const allowNormal = c.allowNormal !== false;
+  const allowUp = c.allowUp !== false;
+  const allowMute = c.allowMute !== false;
+  const ariaAttr = c.ariaLabel ? ` aria-label="${esc(c.ariaLabel)}"` : '';
+
+  const entryVal = c.entryValue != null ? esc(c.entryValue) : null;
+  const downAttrStr = c.downAttr ? `${c.downAttr}="${entryVal != null ? entryVal : 'down'}"` : `${modeAttr}="down"`;
+  const normAttrStr = c.normalAttr ? `${c.normalAttr}="${entryVal != null ? entryVal : 'normal'}"` : `${modeAttr}="normal"`;
+  const upAttrStr = c.upAttr ? `${c.upAttr}="${entryVal != null ? entryVal : 'up'}"` : `${modeAttr}="up"`;
+  const muteAttrStr = c.muteAttr ? `${muteAttr}="${entryVal != null ? entryVal : 'mute'}"` : `${modeAttr}="mute"`;
+
+  const isDownOn = mode === 'down' && (!c.exclusiveWithMute || !muted);
+  const isNormOn = mode === 'normal' && (!c.exclusiveWithMute || !muted);
+  const isUpOn = mode === 'up' && (!c.exclusiveWithMute || !muted);
+
+  const downTitle = c.downTitle ? ` title="${esc(c.downTitle)}"` : '';
+  const normTitle = c.normalTitle ? ` title="${esc(c.normalTitle)}"` : '';
+  const upTitle = c.upTitle ? ` title="${esc(c.upTitle)}"` : '';
+  const muteTitle = c.muteTitle ? ` title="${esc(c.muteTitle)}"` : '';
+
+  let segs = '';
+  if (allowDown) {
+    segs += `<button type="button" class="aw-seg-btn${isDownOn ? ' aw-seg-btn--on' : ''}" ${downAttrStr} aria-pressed="${isDownOn ? 'true' : 'false'}"${downTitle}>降权</button>`;
+  }
+  if (allowNormal) {
+    segs += `<button type="button" class="aw-seg-btn${isNormOn ? ' aw-seg-btn--on' : ''}" ${normAttrStr} aria-pressed="${isNormOn ? 'true' : 'false'}"${normTitle}>常态</button>`;
+  }
+  if (allowUp) {
+    segs += `<button type="button" class="aw-seg-btn${isUpOn ? ' aw-seg-btn--on' : ''}" ${upAttrStr} aria-pressed="${isUpOn ? 'true' : 'false'}"${upTitle}>增权</button>`;
+  }
+
+  let muteHtml = '';
+  if (allowMute) {
+    muteHtml = `<button type="button" class="aw-seg-btn aw-weight-mute-btn${muted ? ' aw-seg-btn--mute-on' : ''}" ${muteAttrStr} aria-pressed="${muted ? 'true' : 'false'}"${muteTitle}>${muted ? '已退' : '暂退'}</button>`;
+  }
+
+  const extraHtml = c.extraHtml || '';
+  const div1 = segs && muteHtml ? '<span class="aw-seg-div"></span>' : '';
+  const div2 = (segs || muteHtml) && extraHtml ? '<span class="aw-seg-div"></span>' : '';
+
+  return `<span class="aw-weight-seg aw-weight-ctrl-bar" data-aw-weight-ctrl="1"${ariaAttr}>${segs}${div1}${muteHtml}${div2}${extraHtml}</span>`;
+}
+
+function bindSegmentedPolicyEvents(rootEl, cfg) {
+  if (!rootEl || !rootEl.querySelectorAll) return;
+  const c = cfg || {};
+  const modeAttr = c.modeAttr || 'data-aw-policy-mode';
+  const muteAttr = c.muteAttr || 'data-aw-policy-mute';
+  const isLocked = typeof c.isLocked === 'function' ? c.isLocked : () => false;
+
+  if (c.downAttr || c.normalAttr || c.upAttr) {
+    const wireSingle = (attrName, modeId) => {
+      if (!attrName) return;
+      const btn = rootEl.querySelector(`[${attrName}]`);
+      if (!btn) return;
+      btn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        if (isLocked()) return;
+        if (typeof c.onModeChange === 'function') c.onModeChange(modeId, btn.getAttribute(attrName), btn, ev);
+      };
+    };
+    wireSingle(c.downAttr, 'down');
+    wireSingle(c.normalAttr, 'normal');
+    wireSingle(c.upAttr, 'up');
+  } else {
+    rootEl.querySelectorAll(`[${modeAttr}]`).forEach(btn => {
+      btn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        if (isLocked()) return;
+        const val = btn.getAttribute(modeAttr);
+        if (val === 'mute') {
+          if (typeof c.onMuteToggle === 'function') c.onMuteToggle(btn, ev);
+        } else if (typeof c.onModeChange === 'function') {
+          c.onModeChange(val, val, btn, ev);
+        }
+      };
+    });
+  }
+
+  if (muteAttr && muteAttr !== modeAttr) {
+    const muteBtn = rootEl.querySelector(`[${muteAttr}]`);
+    if (muteBtn) {
+      muteBtn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        if (isLocked()) return;
+        if (typeof c.onMuteToggle === 'function') c.onMuteToggle(muteBtn, ev);
+      };
+    }
+  }
+}
+
+function renderDeclarativeFiltersHtml(controls) {
+  if (!Array.isArray(controls) || !controls.length) return '';
+  return controls.map(ctrl => {
+    if (!ctrl) return '';
+    if (ctrl.type === 'raw') return ctrl.html || '';
+    if (ctrl.type === 'select') {
+      const attrName = ctrl.attrName || 'data-aw-filter-select';
+      const optsHtml = (Array.isArray(ctrl.options) ? ctrl.options : []).map(([val, text]) =>
+        `<option value="${esc(val)}"${String(ctrl.value) === String(val) ? ' selected' : ''}>${esc(text)}</option>`
+      ).join('');
+      const selectHtml = `<select class="aw-chip" ${attrName}="${esc(ctrl.key || ctrl.id || '')}" aria-label="${esc(ctrl.label || '')}">${optsHtml}</select>`;
+      return ctrl.label ? `<label>${esc(ctrl.label)} ${selectHtml}</label>` : selectHtml;
+    }
+    if (ctrl.type === 'drawer') {
+      if (!ctrl.open) return '';
+      const attrName = ctrl.attrName || 'data-aw-cx-drawer';
+      return `<div class="aw-codex-subdrawer" ${attrName}="${esc(ctrl.id || '')}">${renderDeclarativeFiltersHtml(ctrl.controls || [])}</div>`;
+    }
+    const attrName = ctrl.attrName || (ctrl.type === 'drawer-toggle' ? 'data-aw-cx-menu' : 'data-aw-filter-chip');
+    const attrVal = ctrl.attrValue != null ? ctrl.attrValue : (ctrl.id != null ? ctrl.id : '1');
+    const activeCls = ctrl.active ? ' aw-chip--on' : '';
+    const disabledAttr = ctrl.disabled ? ' disabled' : '';
+    const titleAttr = ctrl.title ? ` title="${esc(ctrl.title)}"` : '';
+    const pressedAttr = ctrl.ariaPressed != null ? ` aria-pressed="${ctrl.ariaPressed ? 'true' : 'false'}"` : '';
+    const cntHtml = Number(ctrl.count) > 0 ? `<sup class="aw-cx-cnt">${Number(ctrl.count)}</sup>` : '';
+    return `<button type="button" class="aw-chip${activeCls}" ${attrName}="${esc(attrVal)}"${pressedAttr}${disabledAttr}${titleAttr}>${esc(ctrl.label || '')}${cntHtml}</button>`;
+  }).join('');
+}
+
+function bindDeclarativeFiltersEvents(rootEl, handlers) {
+  if (!rootEl || !rootEl.querySelectorAll || !handlers) return;
+  const isLocked = typeof handlers.isLocked === 'function' ? handlers.isLocked : () => false;
+
+  const chipAttr = handlers.chipAttr || 'data-aw-filter-chip';
+  if (typeof handlers.onChipClick === 'function') {
+    rootEl.querySelectorAll(`[${chipAttr}]`).forEach(btn => {
+      btn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        if (isLocked()) return;
+        handlers.onChipClick(btn.getAttribute(chipAttr), btn, ev);
+      };
+    });
+  }
+
+  const selectAttr = handlers.selectAttr || 'data-aw-filter-select';
+  if (typeof handlers.onSelectChange === 'function') {
+    rootEl.querySelectorAll(`[${selectAttr}]`).forEach(sel => {
+      sel.onchange = ev => {
+        if (isLocked()) return;
+        handlers.onSelectChange(sel.getAttribute(selectAttr), sel.value, sel, ev);
+      };
+    });
+  }
+
+  const menuAttr = handlers.menuAttr || 'data-aw-cx-menu';
+  if (typeof handlers.onDrawerToggle === 'function') {
+    rootEl.querySelectorAll(`[${menuAttr}]`).forEach(btn => {
+      btn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        if (isLocked()) return;
+        handlers.onDrawerToggle(btn.getAttribute(menuAttr), btn, ev);
+      };
+    });
+  }
+}
+
+module.exports = {
+  renderSegmentedPolicyHtml,
+  bindSegmentedPolicyEvents,
+  renderDeclarativeFiltersHtml,
+  bindDeclarativeFiltersEvents
+};
