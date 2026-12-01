@@ -1,3 +1,4 @@
+const { readAstariaRuleBlock, mergeAstariaRules } = require('./weatherRuleEngine');
 const { stripWorkshopMeta } = require('./loreScanner');
 const { REGIONS, REGION_BY_ID, SUBREGION_BY_ID } = require('./regions');
 const { normalizeEnvironmentView } = require('./envKernel');
@@ -124,11 +125,9 @@ function inferGeography(habitat) {
 const SIZE_ORDER = ['tiny', 'medium', 'large', 'colossal'];
 const SIZE_LABELS = { tiny: '微小型', medium: '中小型', large: '大型', colossal: '超巨型' };
 // The demo defines these by typical occupied space even when the record crosses a threshold.
-const SIZE_EXAMPLES = { 霜鳍企鹅: 'medium', 晨辉光灵: 'medium', 熔岩地龙: 'large' };
 const LENGTH = /(\d+(?:\.\d+)?)\s*(厘米|公分|米|cm|m)?\s*(?:[-~～—–至到]\s*(\d+(?:\.\d+)?)\s*)?(厘米|公分|米|cm|m)?/gi;
 
 function parseSizeClass(name, text = '') {
-  if (Object.hasOwn(SIZE_EXAMPLES, name)) return SIZE_EXAMPLES[name];
   const ordinary = text.normalize('NFKC').split(/[;；。]/, 1)[0];
   const lengths = ordinary.split(/[，,、]/).flatMap(part => {
     if (/影响范围|领域|覆盖|悬浮高度|离地|体重|重量|群体首领|老年个体|稀有个体|外围风场/.test(part)) return [];
@@ -142,6 +141,7 @@ function parseSizeClass(name, text = '') {
   });
   const typical = Math.max(0, ...lengths);
   if (typical >= 12 || /压垮山谷|活着的山脉|大如移动岛/.test(ordinary)) return 'colossal';
+  if (/光阵展开|站立高/.test(ordinary) && typical < 4) return 'medium';
   if (typical >= 3.5) return 'large';
   if (typical >= 1.2) return 'medium';
   return typical > 0 ? 'tiny' : 'medium';
@@ -401,7 +401,8 @@ function parseCreatureEntries(entries) {
     const summary = sentence.length > 64 ? `${sentence.slice(0, 63)}…` : sentence;
     const rarity = fields['稀有度'];
     const rarityLabel = Object.hasOwn(RARITY_BASE, rarity) ? rarity : inferRarity(sourceGroup, classification, habitat, lifeLevel);
-    const sizeClass = parseSizeClass(name, fields['体型']);
+    const rule = readAstariaRuleBlock(raw.content, 'creature-rules');
+    const sizeClass = ['tiny','medium','large','colossal'].includes(rule.sizeClass) ? rule.sizeClass : parseSizeClass(name, fields['体型']);
     creatures.set(name, {
       name,
       codexId: `creature:${name}`,
@@ -428,7 +429,7 @@ function parseCreatureEntries(entries) {
       sizeClass,
       rarityLabel,
       rarityBase: RARITY_BASE[rarityLabel],
-      ecologicalProfile: inferEcology(fields, category, lifeLevel, sizeClass)
+      rule, ecologicalProfile: mergeAstariaRules(inferEcology(fields, category, lifeLevel, sizeClass), rule.ecologicalProfile || {})
     });
   }
   return [...creatures.values()];

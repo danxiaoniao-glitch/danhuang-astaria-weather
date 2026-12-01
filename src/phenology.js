@@ -1,3 +1,4 @@
+const { parsePhenomenaEntries, evaluatePhenomenaRule } = require('./phenologyRuleEngine');
 const { rand01 } = require('./poolKernel');
 const { environmentOf, environmentSeasonIndex, phenologyShelterBase, readPhenologySiteTags, readEnvironmentSafety, readEnvironmentIntensity, CLIMATE_FAMILY_BY_TYPE, projectPhysicalTempC } = require('./envKernel');
 
@@ -338,10 +339,10 @@ function computePressureSlots(snapshot = {}, history) {
   return replayPressure(snapshot, readSite(snapshot), history).slots;
 }
 
-function evaluatePhenology(snapshot = {}, history, extensions) {
+function evaluatePhenology(snapshot = {}, history, extensions, catalog) {
   const site = readSite(snapshot);
   const { slots, current } = replayPressure(snapshot, site, history, extensions);
-  const entries = PHENOLOGY_PROTOTYPES.concat(extensions?.prototypes() || []).map(({ matchesSite, requirements: bounds, ...entry }) => {
+  const entries = (catalog?.all?.length ? [] : PHENOLOGY_PROTOTYPES).concat(extensions?.prototypes() || []).map(({ matchesSite, requirements: bounds, ...entry }) => {
     const requirements = bounds.map(bound => {
       const { value } = slots[bound.slot];
       const met = bound.min != null ? value >= bound.min : value <= bound.max;
@@ -351,6 +352,7 @@ function evaluatePhenology(snapshot = {}, history, extensions) {
     const siteMatches = Boolean(matchesSite({ ...site, safety: current.safety }));
     return { ...entry, requirements, siteMatches, active: siteMatches && requirements.every(requirement => requirement.met) };
   });
+  if (catalog?.all) entries.push(...catalog.all.map(e => evaluatePhenomenaRule(e,site,slots)));
   const active = entries.filter(entry => entry.active);
   const worldTags = [...new Set(active.flatMap(entry => entry.worldTags))];
   return { slots, entries, active, worldTags, projection: projectPhenology(site, slots) };
@@ -396,9 +398,9 @@ function createPhenologyExtensions() {
 }
 
 function createPhenologyDomain(extensions) {
-  return { id: 'phenology', label: '物候', version: 1, consumes: ['weather', 'creature'],
-    evaluate: ({ upstream, history, snapshot }) => evaluatePhenology(upstream.creature?.pickedId
-      ? { ...snapshot, creaturePicked: [upstream.creature.pickedId] } : snapshot, history, extensions) };
+  return { id: 'phenology', label: '现象', version: 1, worldbook: {parseEntries:parsePhenomenaEntries,includeDisabled:true}, consumes: ['weather', 'creature'],
+    evaluate: ({ upstream, history, snapshot,catalog }) => evaluatePhenology(upstream.creature?.pickedId
+      ? { ...snapshot, creaturePicked: [upstream.creature.pickedId] } : snapshot, history, extensions,catalog) };
 }
 
 module.exports = { createPhenologyDomain,

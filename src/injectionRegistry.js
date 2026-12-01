@@ -21,6 +21,14 @@ function createInjectionRegistry() {
     renderPrompt: ({ output }) => output?.prompt || '' });
   registerSlot({ domainId: 'creature', entryName: '[DLC][生物][前端生物生态注入]', depth: 0, order: 505,
     renderPrompt: ({ output }) => output?.prompt || '' });
+  function registerSummarySlot() {
+    return registerSlot({ domainId:'extensions',entryName:'[DLC][扩展][前端自定义域汇总注入]',depth:0,order:506,
+      renderPrompt:({domainOutputs,estimateTokens})=>{
+        const truncate=(text,limit)=>{let lo=0,hi=text.length;while(lo<hi){const n=Math.ceil((lo+hi)/2);if(estimateTokens(text.slice(0,n))<=limit)lo=n;else hi=n-1;}return text.slice(0,lo);};
+        const parts=Object.keys(domainOutputs).sort().flatMap(id=>domainOutputs[id]?.customSummary?[truncate(domainOutputs[id].customSummary,200)]:[]);
+        return truncate(parts.join('\n'),450);
+      }});
+  }
   const ordered = () => [...slots.values()].sort((a, b) => a.uid - b.uid);
   function worldbookEntries() {
     return ordered().map(slot => ({
@@ -54,7 +62,7 @@ function createInjectionRegistry() {
     const patch = {};
     const readings = ordered().map(slot => {
       const enabled = !turnCtx.pureChassisMode || slot.allowInPureChassis === true;
-      const value = enabled ? slot.renderPrompt({ turnCtx, envView, domainOutputs, output: domainOutputs[slot.domainId] }) : '';
+      const value = enabled ? slot.renderPrompt({ estimateTokens, turnCtx, envView, domainOutputs, output: domainOutputs[slot.domainId] }) : '';
       const { text = '', meta = {} } = typeof value === 'string' ? { text: value } : value || {};
       patch[slot.varKey] = { ...meta, msgId: turnCtx.msgId, text };
       return { id: slot.domainId, domainId: slot.domainId, label: slot.entryName, enabled, chars: text.length, tokens: estimateTokens(text) };
@@ -62,7 +70,7 @@ function createInjectionRegistry() {
     return { patch, breakdown: { pureChassisMode: turnCtx.pureChassisMode, slots: readings,
       totalTokens: readings.reduce((sum, item) => sum + item.tokens, 0) } };
   }
-  return Object.freeze({ registerSlot, ensureBridgeWorldbookSlots, renderAll, getTokenBreakdown: () => breakdown,
+  return Object.freeze({ registerSummarySlot, registerSlot, ensureBridgeWorldbookSlots, renderAll, getTokenBreakdown: () => breakdown,
     publishBreakdown: value => { breakdown = domainFrozenDto(value); } });
 }
 

@@ -68,7 +68,7 @@ function createDomainRegistry() {
   }
   return Object.freeze({ registerDomain, unregister, ingest, ordered: () => ordered(),
     list: () => domainFrozenDto(ordered().map(({ id, label, version }) => ({ id, label, version, enabled: true }))),
-    getDescriptor: id => descriptors.get(id), getCatalog: id => catalogs.get(id) || null,
+    getDescriptor: id => descriptors.get(id === 'phenomena' ? 'phenology' : id), getCatalog: id => catalogs.get(id === 'phenomena' ? 'phenology' : id) || null,
     getEvaluatedState: id => descriptors.has(id) ? views[id] || null : null,
     publishViews: next => { views = domainFrozenDto(next); }
   });

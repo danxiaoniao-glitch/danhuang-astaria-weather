@@ -21,7 +21,7 @@ const {
   getRealismTokenStats, estimateTextTokens, STORY_YIELD_RULE,
   formatSnapshotTimestamp, capturePresentCharacters, extractStorySnippetForMemo
 } = require('./bridge');
-const { createWeatherAuthoringFacade } = require('./devEditor');
+const { createAuthoringRegistry, readDomainManifests, createManifestDomain } = require('./authoringRegistry');
 
 function createTurnCoordinator({ domains, pools, injection, estimateTokens }) {
   function evaluateDomains(turnCtx, envView, history, vars, snapshot) {
@@ -91,7 +91,7 @@ function createAstariaApi({ version, buildToken, namespaces }) {
       }
     }
   }
-  const api = { version, buildToken };
+  const api = { version, buildToken,apiVersion:'1.1.0' };
   for (const [id, methods] of Object.entries({ ...namespaces, store: { ...namespaces.store, subscribe } })) {
     api[id] = Object.freeze(Object.fromEntries(Object.entries(methods).map(([name, method]) => [name,
       typeof method !== 'function' ? method : (...args) => {
@@ -118,6 +118,30 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
   const resync = () => syncLatest(false, { skipCodex: true });
   const varsNow = () => h.getVariables?.({ type: 'chat' }) || {};
   const policyFor = pools.getPoolPolicy;
+  const authoring = createAuthoringRegistry(h,()=>syncLatest(true),()=>STATE.lastSnapshot,domains.getCatalog);
+  const registrations = new Map(), manifestIds = new Map();
+  let removeSummarySlot;
+  function registerExtension(spec) {
+    const id=spec?.id;
+    if (domains.getDescriptor(id) || ['extensions','phenomena'].includes(id)) throw Error('Reserved or duplicate domain ID');
+    const cleanup=[];
+    domains.registerDomain(spec);
+    try {
+      if(spec.environmentModifier)cleanup.push(environmentExtensions.registerEnvironmentModifier({ ...spec.environmentModifier,id }));
+      if(spec.authoring)cleanup.push(authoring.registerAdapter(id,spec.authoring));
+      if(spec.injectionSlot)cleanup.push(injection.registerSlot({...spec.injectionSlot,domainId:id}));
+      const ui=h.AstariaWeather?.ui;
+      for(const [key,reg,unreg] of [['codexPage','registerCodexPage','unregisterCodexPage'],['hudApplet','registerHudApplet','unregisterHudApplet']]) if(spec[key]&&ui?.[reg]) {ui[reg](spec[key]);cleanup.push(()=>ui[unreg]?.(spec[key].id));}
+      registrations.set(id,cleanup);
+    }catch(e){cleanup.reverse().forEach(f=>f());domains.unregister(id);throw e;}
+  }
+  function unregisterExtension(id){if(!registrations.has(id))return false;domains.unregister(id);registrations.get(id).reverse().forEach(f=>f());registrations.delete(id);return true;}
+  function syncManifests(raw){const defs=readDomainManifests(raw);
+    for(const [id,key] of manifestIds)if(JSON.stringify(defs.get(id))!==key){unregisterExtension(id);manifestIds.delete(id);}
+    for(const [id,m] of defs)if(!manifestIds.has(id)&&!domains.getDescriptor(id)){registerExtension({...createManifestDomain(m),authoring:m});manifestIds.set(id,JSON.stringify(m));}
+    if(manifestIds.size&&!removeSummarySlot)removeSummarySlot=injection.registerSummarySlot();
+    else if(!manifestIds.size&&removeSummarySlot){removeSummarySlot();removeSummarySlot=null;}
+  }
   const memoOperations = { loadMemoBook, saveMemoNote, toggleMemoPin, renameMemoGroup, upsertMemoSticker, removeMemoSticker,
     tearMemoPage, claimInboxPaper, dismissInboxPaper, clearInboxPapers, applyMemoCodexSync, listMemoVaultSnapshots,
     saveMemoVaultSnapshot, loadMemoShare, setMemoShare, clearMemoShare, loadFavoriteMemes, addFavoriteMeme, removeFavoriteMeme, importMemoDiaryText };
@@ -159,20 +183,18 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         }
       },
       domains: {
-        register(spec) {
-          if (['weather', 'creature', 'phenology'].includes(spec?.id)) throw new Error('Built-in domain ID');
-          domains.registerDomain(spec);
-        },
-        unregister: id => !['weather', 'creature', 'phenology'].includes(id) && domains.unregister(id),
+        register: registerExtension, unregister: unregisterExtension,
         list: () => domains.list().map(row => ({ ...row, enabled: policyFor(row.id).enabled })),
         getCatalog(id) {
           const catalog = domains.getCatalog(id);
           return id === 'creature' && catalog ? { ...catalog, entries: catalog.all } : catalog;
         },
-        getEvaluatedState: id => id === 'creature' ? STATE.creature : id === 'phenology' ? operations.getPhenology() : domains.getEvaluatedState(id),
+        getEvaluatedState: id => id === 'creature' ? STATE.creature : ['phenology','phenomena'].includes(id) ? operations.getPhenology() : domains.getEvaluatedState(id),
         refreshCatalogs: force => syncLatest(Boolean(force))
       },
       pool: {
+        MODES:Object.freeze(['down','normal','up']), WEIGHTS:Object.freeze({down:0.04,normal:1,up:4}),
+        scoreDomainCandidates(id,items,opts={}) {const p=policyFor(id);return items.map(e=>{const key=e.id||e.name;const mode=opts.modes?.[key]||p.modes[key];return {...e,weight:p.mutedIds.includes(key)?0:(e.baseWeight??1)*({down:0.04,up:4}[mode]||1)};});},
         isDomainEnabled: id => policyFor(id).enabled,
         async setDomainEnabled(id, enabled) {
           if (id === 'creature') return operations.setCreatureEnabled(enabled);
@@ -314,7 +336,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         registerPhenologyPrototype: phenologyExtensions.registerPhenologyPrototype, registerPhenologyPulseRule: phenologyExtensions.registerPhenologyPulseRule
       },
       injection: { registerSlot: injection.registerSlot, previewTokenStats: previewTurnTokenStats, getTokenBreakdown: () => ({ ...operations.getTokenStats(), ...injection.getTokenBreakdown() }) },
-      authoring: createWeatherAuthoringFacade(h, () => syncLatest(true)),
+      authoring: Object.fromEntries(Object.entries(authoring).filter(([k])=>k!=='registerAdapter')),
       cdn: { getConfig: operations.getCdnConfig, applyUpdate: operations.applyCdnUpdate, disable: operations.disableCdnUpdate,
         getVersionState, checkUpdates: checkVersionUpdates }
     }
@@ -340,6 +362,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     try {
       let creatureEntries = [];
       STATE.catalog = await scanActiveWorldbooks(h, { onScanReport: reportWorldbooks, bridgeResult: STATE.bridgeResult }, (rawEntries, scanOpts) => {
+        syncManifests(rawEntries);
         domains.ingest(rawEntries, { bridgeResult: scanOpts.bridgeResult });
         creatureEntries = domains.getCatalog('creature').all;
         return domains.getCatalog('weather');
@@ -731,7 +754,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         if (STATE.phenology) return STATE.phenology;
         let history = [];
         try { history = readWeatherHistory(h.getVariables?.({ type: 'chat' })); } catch (e) { /* Host not ready. */ }
-        return evaluatePhenology(STATE.lastSnapshot || history.at(-1)?.snapshot || {}, history, phenologyExtensions);
+        return evaluatePhenology(STATE.lastSnapshot || history.at(-1)?.snapshot || {}, history, phenologyExtensions,domains.getCatalog('phenology'));
       },
       setPureChassisMode: async (on) => {
         prefsStore.patch({ pureChassisMode: on });

@@ -685,6 +685,6 @@ function sealStandardEnvironmentView(raw, patches = []) {
   return view;
 }
 
-module.exports = { computeRawContinentalEnvironment, sealStandardEnvironmentView, clamp, axisTier, dateFromTotalSlots, simulateRegionAxes, pickBaseWeather, detectEternalNight, buildSubRegionLocInfo, buildRegionSchedule, computeRawSubRegion, createEnvironmentExtensionRegistry, buildStandardEnvironment, normalizeEnvironmentView, environmentOf, environmentSeasonIndex,
+module.exports = { environmentCelsius, computeRawContinentalEnvironment, sealStandardEnvironmentView, clamp, axisTier, dateFromTotalSlots, simulateRegionAxes, pickBaseWeather, detectEternalNight, buildSubRegionLocInfo, buildRegionSchedule, computeRawSubRegion, createEnvironmentExtensionRegistry, buildStandardEnvironment, normalizeEnvironmentView, environmentOf, environmentSeasonIndex,
   readEnvironmentTime, readEnvironmentWeather, readEnvironmentAxes, phenologyShelterBase, readPhenologySiteTags,
   readEnvironmentSafety, readEnvironmentIntensity, CLIMATE_FAMILY_BY_TYPE, projectPhysicalTempC };

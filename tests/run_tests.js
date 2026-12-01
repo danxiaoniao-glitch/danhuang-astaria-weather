@@ -6598,4 +6598,136 @@ test('E1 lore whitelist and exact slice accounting', () => {
   assert.ok(stats.memoShareTokens && stats.briefTokens && stats.customDomainsTokens);
 });
 
+test('E2 weather rules layer explicit gates over the official preset and strip metadata', () => {
+  const [entry] = parseLoreEntries([{ comment:'[DLC][天气][极光爆发]', content:'样例:\n  景象: 暴雨倾泻于正午\n<%# astaria-rules:v1\ntier: micro\nmonths: [5, 6]\nsky:\n  allowedBaseKinds: [cloudy]\n%>' }]).all;
+  assert.equal(entry.tier, 'micro');
+  assert.deepEqual(entry.months, [5, 6]);
+  assert.deepEqual(entry.rule.sky.allowedBaseKinds, ['cloudy']);
+  assert.equal(entry.rule.celestial.requireDarkSky, true);
+  assert.ok(!entry.content.includes('astaria-rules'));
+  const [unknown] = parseLoreEntries([{comment:'[DLC][天气][新名称]',content:'样例:\n  景象: 正午暴雨倾泻'}]).all;
+  assert.equal(unknown.periods, null);
+  assert.equal(unknown.weatherCondition,'any');
+});
+
+test('E2 phenomenon text gates meet exact slot boundaries and replace empty-book prototypes', () => {
+  const { parsePhenomenaEntries, evaluatePhenomenaRule } = require('../src/phenologyRuleEngine');
+  const { evaluatePhenology } = require('../src/phenology');
+  const [entry] = parsePhenomenaEntries([{comment:'[DLC][现象][样例]',content:'现象性质: 好\n显现时机: 严寒-低\n现象烈度: 轻度\n时令: 寒冬至初春\n景象: 冻土微温\n<%# astaria-phenology-rules:v1\n{"regions":["nosgard"]}\n%>'}]);
+  const site={location:{regionId:'nosgard'},season:0,tags:new Set(),view:{axes:{safety:70,intensity:25},time:{month:2}}};
+  assert.deepEqual(entry.rule.seasons,[0,3]);
+  for (const [value,active] of [[44.99,false],[45,true],[64.99,true],[65,false]]) assert.equal(evaluatePhenomenaRule(entry,site,{cold:{value}}).active,active);
+  assert.ok(!entry.body.includes('astaria-phenology-rules'));
+  assert.deepEqual(evaluatePhenology(ecologyFixture('诺斯加德-白港'),[],null,{all:[entry]}).entries.map(e=>e.id),[entry.id]);
+});
+
+test('E2 authoring draft, manifest round-trip and actual custom slot budgets', () => {
+  const {createAuthoringRegistry,readDomainManifests}=require('../src/authoringRegistry');
+  const {createInjectionRegistry}=require('../src/injectionRegistry');
+  const {estimateTextTokens}=require('../src/bridge');
+  const registry=createAuthoringRegistry({},()=>{},()=>ecologyFixture('奥古斯提姆帝国'),()=>null);
+  const live=registry.evaluateDraftLive('weather',{name:'试算',rule:{tier:'region'}});
+  assert.ok(live.probPct>0);
+  assert.equal(live.heatmap.length,15);
+  assert.ok(live.heatmap.every(row=>row.seasons.length===4));
+  const creature=registry.evaluateDraftLive('creature',{name:'样例',fields:{真名:'样例',体型:'5米'},rule:{sizeClass:'tiny'}});
+  assert.equal(creature.entry.sizeClass,'tiny');
+  assert.ok(!creature.entry.body.includes('astaria-creature-rules'));
+  const m={id:'custom_flora',label:'植物',entryPrefix:'[DLC][植物]',fields:[{key:'外观',type:'textarea',injectOnHere:true}]};
+  registry.registerAdapter(m.id,m);
+  const exported=registry.exportWorldbook(m.id,[{name:'样例',fields:{外观:'绿叶'}}],m);
+  assert.equal(readDomainManifests(Object.values(exported.entries)).size,1);
+  assert.equal(registry.importWorldbook(m.id,JSON.stringify(exported)).entries[0].name,'样例');
+  const slots=createInjectionRegistry(),remove=slots.registerSummarySlot();
+  const render=(n,pure=false)=>slots.renderAll({pureChassisMode:pure},null,Object.fromEntries(Array.from({length:n},(_,i)=>['d'+i,{customSummary:'绿'.repeat(1000)}])),estimateTextTokens);
+  const single = render(1);
+  const singleText = single.patch.astaria_inject_extensions.text;
+  assert.ok(estimateTextTokens(singleText) <= 200);
+  assert.ok(estimateTextTokens(singleText + '绿') > 200);
+  assert.equal(render(3).breakdown.slots.at(-1).tokens,450);
+  assert.equal(render(3,true).breakdown.slots.at(-1).tokens,0);
+  remove();
+  assert.equal(render(3).breakdown.slots.length,2);
+});
+
+test('E2 ready SDK, one-stop domain registration, dimensions, pool weights and mounted manifest lifecycle', () => withChatTransactionFixture(async ({ a, state, host }) => {
+  const sdk = host.AstariaWeather;
+  assert.equal(sdk.apiVersion, '1.1.0');
+  assert.equal(sdk.isReady, true);
+  assert.equal((await sdk.ready).api, state.api);
+  let callback = false;
+  const unsubReady = sdk.onReady(({ api }) => { callback = api === state.api; });
+  assert.equal(typeof unsubReady, 'function');
+  await Promise.resolve();
+  assert.ok(callback);
+  unsubReady();
+  const api = state.api;
+  assert.deepEqual(api.pool.MODES, ['down', 'normal', 'up']);
+  assert.deepEqual(api.pool.WEIGHTS, { down: 0.04, normal: 1, up: 4 });
+  assert.equal(api.pool.scoreDomainCandidates('weather', [{ id:'x' }], {modes:{x:'up'}})[0].weight, 4);
+  assert.deepEqual(api.domains.getCatalog('phenomena'), api.domains.getCatalog('phenology'));
+  const unsubDim = api.environment.registerDimension({
+    id: 'test_uv', label: '紫外强度', shortLabel: 'UV', min: 0, max: 100, unit: '%',
+    compute: () => 42
+  });
+  assert.ok(api.environment.listDimensions().some(d => d.id === 'test_uv' && d.shortLabel === 'UV'));
+  unsubDim();
+  assert.ok(!api.environment.listDimensions().some(d => d.id === 'test_uv'));
+
+  let codexUnregistered = false;
+  let hudUnregistered = false;
+  sdk.ui = {
+    registerCodexPage: () => {},
+    unregisterCodexPage: id => { if (id === 'one_stop_page') codexUnregistered = true; },
+    registerHudApplet: () => {},
+    unregisterHudApplet: id => { if (id === 'one_stop_hud') hudUnregistered = true; }
+  };
+  api.domains.register({
+    id: 'custom_onestop',
+    label: '一站式测试域',
+    version: 1,
+    worldbook: { parseEntries: () => [{ id: 'os1', name: '测试项' }] },
+    evaluate: () => ({ pickedIds: ['os1'] }),
+    environmentModifier: { modify: () => ({ safetyDelta: -3 }) },
+    authoring: { entryPrefix: '[DLC][一站式]' },
+    injectionSlot: { entryName: '[DLC][一站式][前端注入]', depth: 0, order: 507, renderPrompt: () => '一站式注入' },
+    codexPage: { id: 'one_stop_page', label: '一站式页' },
+    hudApplet: { id: 'one_stop_hud', label: '一站式挂件' }
+  });
+  assert.ok(api.domains.list().some(d => d.id === 'custom_onestop'));
+  assert.equal(api.authoring.getDomainMeta('custom_onestop').entryPrefix, '[DLC][一站式]');
+  assert.equal(api.domains.unregister('custom_onestop'), true);
+  assert.ok(!api.domains.list().some(d => d.id === 'custom_onestop'));
+  assert.ok(codexUnregistered && hudUnregistered);
+
+  const earlyHost = makeFloatBootFixture({ creatures: false }).host;
+  let earlyCalled = false;
+  earlyHost.AstariaWeather = { _earlyQueue: [({ api: earlyApi }) => { earlyCalled = Boolean(earlyApi); }] };
+  bootAstariaWeather(earlyHost);
+  await earlyHost.AstariaWeather.ready;
+  await Promise.resolve();
+  assert.ok(earlyCalled);
+  earlyHost.__astariaWeatherTeardown?.();
+
+  const helper = host.TavernHelper;
+  const getNames = helper.getGlobalWorldbookNames.bind(helper);
+  const getBook = helper.getWorldbook.bind(helper);
+  let mounted = true;
+  const manifest = { id:'custom_flora', label:'植物', entryPrefix:'[DLC][植物]', fields:[{key:'外观',type:'text',injectOnHere:true}] };
+  helper.getGlobalWorldbookNames = async () => [...await getNames(), ...(mounted ? ['fixture flora'] : [])];
+  helper.getWorldbook = async name => name === 'fixture flora' ? [
+    { uid:0, disable:true, comment:'[DLC][系统定义][植物]', content:`<%# astaria-domain-manifest:v1\n${JSON.stringify(manifest)}\n%>` },
+    { uid:1, comment:'[DLC][植物][青叶]', content:'外观: 青色' }
+  ] : getBook(name);
+  await api.domains.refreshCatalogs(true);
+  assert.equal(api.domains.getCatalog(manifest.id).all[0].name, '青叶');
+  assert.match(a.astaria_inject_extensions.text, /青色/);
+  await api.store.patchPrefs({ pureChassisMode:true });
+  assert.equal(a.astaria_inject_extensions.text, '');
+  mounted = false;
+  await api.domains.refreshCatalogs(true);
+  assert.equal(api.domains.getCatalog(manifest.id), null);
+  assert.ok(!api.injection.getTokenBreakdown().slots.some(s=>s.id==='extensions'));
+}));
+
 runAll();

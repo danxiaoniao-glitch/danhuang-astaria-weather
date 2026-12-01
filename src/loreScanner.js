@@ -1,3 +1,5 @@
+const { weatherLegacyPresets } = require('./weatherLegacyPresets');
+const { readAstariaRuleBlock, normalizeWeatherRule, mergeAstariaRules } = require('./weatherRuleEngine');
 // Dynamic Worldbook Scanner for Astaria Weather & Celestial DLC
 // Scans enabled [DLC][天气][...] & [DLC][灾厄][...] entries from active SillyTavern worldbooks.
 // Supports both existing 106-entry lorebook formats AND optional future metadata tags:
@@ -40,7 +42,8 @@ const MANA_NAMES = new Set([
 
 function extractField(content, labels) {
   for (const label of labels) {
-    const re = new RegExp(`(?:^|\\n)\\s*${label}\\s*[:：]\\s*([^\\n]+)`, 'm');
+    const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`(?:^|\\n)\\s*${escaped}\\s*[:：]\\s*([^\\n]+)`, 'm');
     const m = re.exec(content);
     if (m && m[1]) return m[1].trim();
   }
@@ -342,7 +345,7 @@ function inferWeatherCondition(name, content) {
   if (/太阳雨/.test(name)) return 'rain_light';
   if (name === '云海光环' || name === '纱虹' || name === '流星雨' || name === '星钟归中' || name === '天帷大彗' || name === '夜之眼') return 'clear';
 
-  const rawCue = collectFields(content, ['出现条件', '时令倾向', '触发倾向', '源头与门槛', '源头', '交融源头']);
+  const rawCue = collectFields(content, ['出现条件', '时令倾向', '触发倾向']);
   const text = (name + ' ' + rawCue)
     .replace(/无风无雨|没有半滴水|并未聚集雨云|干燥的雪/g, '');
 
@@ -394,7 +397,9 @@ function parseLoreEntries(rawEntries, opts) {
     if (META_SKIP_NAMES.has(name.replace(/\s+v?\d+\.\d+\.\d+$/i, '').trim())) continue;
 
     const explicitTier = extractField(content, ['天象层级', '气象层级']);
-    const tier = inferTier(name, categoryTag, content, explicitTier);
+    const explicit = normalizeWeatherRule(readAstariaRuleBlock(raw.content, 'rules'));
+    const preset = weatherLegacyPresets[name];
+    const tier = explicit.tier || preset?.tier || inferTier(name, categoryTag, '', explicitTier);
     if (tier === 'skip') continue;
 
     const explicitSummary = extractField(content, ['预报简介', '地图简介']);
@@ -408,11 +413,11 @@ function parseLoreEntries(rawEntries, opts) {
     const subRegionIds = parseSubRegionIds(explicitSubRegions, areaText, regionIds);
 
     const explicitMonths = extractField(content, ['适用月份']);
-    const seasonText = explicitMonths || collectFields(content, ['时令倾向', '出现条件', '触发倾向', '源头与门槛', '源头']);
+    const seasonText = explicitMonths || collectFields(content, ['时令倾向', '出现条件', '触发倾向']);
     const months = parseMonths(seasonText);
 
     const explicitPeriods = extractField(content, ['触发时段']);
-    const periodText = explicitPeriods || collectFields(content, ['时令倾向', '出现条件', '触发倾向', '源头与门槛', '源头']);
+    const periodText = explicitPeriods || collectFields(content, ['时令倾向', '出现条件', '触发倾向']);
     const periods = parsePeriods(periodText);
 
     const explicitIcon = extractField(content, ['气象图标', '图标']);
@@ -421,6 +426,7 @@ function parseLoreEntries(rawEntries, opts) {
     const rawImg = extractField(content, ['图鉴配图', '配图', '插图', '图片']).replace(/^["'“‘<\s]+|["'”’>\s]+$/g, '');
     const imageUrl = /^https?:\/\/[^\s"'<>]+$/i.test(rawImg) ? rawImg : '';
 
+    const rule = mergeAstariaRules({ schemaVersion:1,tier,icon:iconKey,geo:{regionIds,subRegionIds},time:{months,periods},sky:{weatherCondition} },preset,explicit);
     const rec = {
       name,
       title,
@@ -435,7 +441,8 @@ function parseLoreEntries(rawEntries, opts) {
       iconKey,
       explicitIcon,
       imageUrl,
-      weatherCondition,
+      rule, iconKey:rule.icon, regionIds:rule.geo.regionIds, subRegionIds:rule.geo.subRegionIds,
+      months:rule.time.months, periods:rule.time.periods, weatherCondition:rule.sky.weatherCondition,
       content,
       sourceWorld: raw.world || raw._world || ''
     };
@@ -618,7 +625,7 @@ module.exports = {
   CELESTIAL_NAMES,
   MANA_NAMES,
   DEFAULT_WEATHER_BRACKET,
-  parseBracketPair,
+  extractField, parseMonths, parseRegionIds, parseSubRegionIds, parseBracketPair,
   stripWorkshopMeta,
   parseLoreEntries,
   scanActiveWorldbooks,

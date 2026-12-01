@@ -174,7 +174,7 @@ function listAvailableWorldbooks(host) {
   return Array.from(set);
 }
 
-async function savePhenomenonToWorldbook(host, form) {
+async function savePhenomenonToWorldbook(host, form, buildEntry = buildTavernWorldbookEntry) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
   if (typeof h.getWorldbook !== 'function' || typeof h.createOrReplaceWorldbook !== 'function') {
     return { ok: false, error: '当前环境缺少酒馆助手世界书写入接口 (createOrReplaceWorldbook)' };
@@ -192,22 +192,22 @@ async function savePhenomenonToWorldbook(host, form) {
     if (Array.isArray(got)) existing = got.slice();
   } catch (e) { existing = []; }
 
-  const probeEntry = buildTavernWorldbookEntry(form, 0);
+  const probeEntry = buildEntry(form, 0);
   const idx = existing.findIndex(e => e && (e.name === probeEntry.name || e.comment === probeEntry.name));
   let replaced = false;
   if (idx >= 0) {
     const keepUid = existing[idx].uid != null ? existing[idx].uid : idx;
-    existing[idx] = buildTavernWorldbookEntry(form, keepUid);
+    existing[idx] = buildEntry(form, keepUid);
     replaced = true;
   } else {
     const maxUid = existing.reduce((mx, e) => Math.max(mx, Number(e && e.uid) || 0), -1);
-    existing.push(buildTavernWorldbookEntry(form, maxUid + 1));
+    existing.push(buildEntry(form, maxUid + 1));
   }
 
   await h.createOrReplaceWorldbook(targetBook, existing);
 
   if (form.bindGlobal && typeof h.getGlobalWorldbookNames === 'function' && typeof h.rebindGlobalWorldbooks === 'function') {
-    const globals = h.getGlobalWorldbookNames() || [];
+    const globals = await h.getGlobalWorldbookNames() || [];
     if (!globals.includes(targetBook)) {
       await h.rebindGlobalWorldbooks(globals.concat(targetBook));
     }

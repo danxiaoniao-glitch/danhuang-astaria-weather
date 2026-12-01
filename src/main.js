@@ -23,6 +23,16 @@ const { CREATURE_ENABLED_KEY, CREATURE_MODES_KEY, CREATURE_MUTED_KEY } = require
 function bootAstariaWeather(host) {
   const rawHost = host || (typeof globalThis !== 'undefined' ? globalThis : {});
   const TOP = getHostTop(rawHost);
+  const sdk = TOP.AstariaWeather ||= {};
+  if (!sdk.ready || sdk.isReady) {
+    let resolve;
+    sdk.ready = new Promise(done => {resolve=done;});
+    sdk.isReady=false; sdk.apiVersion='1.1.0';
+    sdk.onReady=cb=>{let live=true;sdk.ready.then(value=>{if(live)cb(value);}).catch(console.error);return ()=>{live=false;};};
+    sdk._finishReady=()=>{if(!sdk.isReady){sdk.isReady=true;resolve({api:sdk.api,ui:sdk.ui});}};
+    for (const cb of sdk._earlyQueue ||= []) if(typeof cb==='function')sdk.onReady(cb);
+    sdk._earlyQueue.length=0;
+  }
   const { apiHost, getApiSources } = createResolvedHost(rawHost, TOP);
   const layout = createUiLayoutVault(resolveAstariaStorage(apiHost, true));
   const backendStorage = createUiLayoutVault(resolveAstariaStorage(apiHost));
@@ -107,7 +117,7 @@ function bootAstariaWeather(host) {
       : typeof TOP.fetch === 'function' ? TOP.fetch.bind(TOP) : undefined });
   const { astariaApi, publishApi, computeForMessage, journalFloor, syncLatest, invalidateCreatureFloor, changeChat, clearShareNextSync, operations } = backend;
   STATE.api = astariaApi;
-  TOP.AstariaWeather = { ...TOP.AstariaWeather, api: astariaApi };
+  sdk.api = astariaApi;
   rawHost.AstariaWeather = TOP.AstariaWeather;
   const unsubscribePrefs = prefsStore.subscribe(() => publishApi(['prefs']));
   let worldbookReport = null;
@@ -228,6 +238,7 @@ function bootAstariaWeather(host) {
       log('初始化 textFloatCtrl.start 失败：', e);
     }
     STATE.booted = true;
+    sdk._finishReady();
 
     const editionLabel = (typeof ASTARIA_EDITION !== 'undefined' && ASTARIA_EDITION === 'dev') ? ' [开发版]' : '';
     log(`阿斯塔利亚 · 世界天象预报${editionLabel} v${SCRIPT_VERSION}（作者：蛋黄鸟派）已启动，已扫描启用天象条目：` + STATE.catalog.enabled.length);
