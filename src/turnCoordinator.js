@@ -1,6 +1,6 @@
 const { domainFrozenDto } = require('./domainRegistry');
 const { projectPhysicalTempC } = require('./envKernel');
-const { SCRIPT_VERSION, DEFAULT_CDN_REPO, readLocalCdnUrl, normalizeCdnRef, loadCdnConfig, saveCdnConfig, fetchAndRunCdnBundle } = require('./cdnUpdater');
+const { SCRIPT_VERSION, DEFAULT_CDN_REPO, createCdnVersionChecker, loadCdnConfig, saveCdnConfig, fetchAndRunCdnBundle } = require('./cdnUpdater');
 const { evaluatePhenology } = require('./phenology');
 const { scanActiveWorldbooks, parseBracketPair } = require('./loreScanner');
 const { evaluateCreature } = require('./creatures');
@@ -103,12 +103,17 @@ function createAstariaApi({ version, buildToken, namespaces }) {
 }
 
 function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coordinator,
-  environmentExtensions, phenologyExtensions, prefsStore, readers, reportWorldbooks, isActive }) {
+  environmentExtensions, phenologyExtensions, prefsStore, readers, reportWorldbooks, isActive, versionFetcher }) {
   const { getLatestMessageId, readStatData, getOrCreateSeed, getEternalOverride, setEternalOverride, getMageBias, setMageBias,
     readChatSlice, readRecentUserMessages, readRecentAssistantMessages, hasPlayerStartedStory } = readers;
   let firstInvalidFloor = null;
   let clearShareOnSync = false;
   let chatRevision = 0;
+  const { getVersionState, checkVersionUpdates } = createCdnVersionChecker(h, () => STATE.catalog?.worldbookMeta, () => {
+    if (!isActive()) return;
+    publishApi(['version']);
+    STATE.uiCtrl?.notifyUpdated?.();
+  }, versionFetcher);
   const operations = createTurnOperations();
   const resync = () => syncLatest(false, { skipCodex: true });
   const varsNow = () => h.getVariables?.({ type: 'chat' }) || {};
@@ -308,12 +313,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
       injection: { registerSlot: injection.registerSlot, previewTokenStats: previewTurnTokenStats, getTokenBreakdown: () => ({ ...operations.getTokenStats(), ...injection.getTokenBreakdown() }) },
       authoring: createWeatherAuthoringFacade(h, () => syncLatest(true)),
       cdn: { getConfig: operations.getCdnConfig, applyUpdate: operations.applyCdnUpdate, disable: operations.disableCdnUpdate,
-        getVersionState() {
-          const cfg = loadCdnConfig(h);
-          return { localVersion: SCRIPT_VERSION, targetVersion: cfg.targetVersion, updateAvailable: null,
-            isLoopback: Boolean(readLocalCdnUrl(cfg.repo)),
-            sameVersion: normalizeCdnRef(cfg.targetVersion) === normalizeCdnRef(SCRIPT_VERSION) };
-        } }
+        getVersionState, checkUpdates: checkVersionUpdates }
     }
   });
   function previewTurnTokenStats(overrides = {}) {
@@ -336,8 +336,8 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     if (!force && STATE.lastScanAt && now - STATE.lastScanAt < 8000) return STATE.catalog;
     try {
       let creatureEntries = [];
-      STATE.catalog = await scanActiveWorldbooks(h, reportWorldbooks, rawEntries => {
-        domains.ingest(rawEntries);
+      STATE.catalog = await scanActiveWorldbooks(h, { onScanReport: reportWorldbooks, bridgeResult: STATE.bridgeResult }, (rawEntries, scanOpts) => {
+        domains.ingest(rawEntries, { bridgeResult: scanOpts.bridgeResult });
         creatureEntries = domains.getCatalog('creature').all;
         return domains.getCatalog('weather');
       });
@@ -535,8 +535,14 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
       const creatureView = turn.reduced.views.creature?.view;
       if (creatureView) Object.assign(STATE.creature, creatureView, { encountered: new Set(creatureView.encountered) });
       coordinator.commitAndPublish(turn.reduced, turn.breakdown);
-      await injection.ensureBridgeWorldbookSlots(h);
+      const bridgeResult = await injection.ensureBridgeWorldbookSlots(h);
       if (!isActive() || revision !== chatRevision) return STATE.lastSnapshot;
+      const previousBridge = STATE.bridgeResult;
+      STATE.bridgeResult = bridgeResult;
+      if (previousBridge?.ok !== bridgeResult.ok || previousBridge?.reason !== bridgeResult.reason) {
+        await refreshCatalog(true);
+        if (!isActive() || revision !== chatRevision) return STATE.lastSnapshot;
+      }
       publishApi(['snapshot', 'catalog', 'pool', 'codex', 'memo', 'tokenBudget']);
       if (glow !== undefined) {
         if (STATE.memoBookCtrl) STATE.memoBookCtrl.setPurpleGlow(glow);
@@ -782,6 +788,8 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         if (STATE.memoBookCtrl) STATE.memoBookCtrl.closeBook();
       },
       scriptVersion: SCRIPT_VERSION,
+      getVersionState: () => astariaApi.cdn.getVersionState(),
+      checkVersionUpdates: force => astariaApi.cdn.checkUpdates(force),
       defaultCdnRepo: DEFAULT_CDN_REPO,
       getCdnConfig: () => loadCdnConfig(h),
       applyCdnUpdate: async (patch) => {

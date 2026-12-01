@@ -15,11 +15,12 @@ async function startDevServer({ host = process.env.HOST || '127.0.0.1', port = N
   let closing;
   function rebuild() {
     try {
-      const { player, dev } = buildProject({ outputDir });
+      const { player, dev, manifest } = buildProject({ outputDir });
       files = new Map([
         ['/astaria-weather.bundle.js', fs.readFileSync(player.js)],
         ['/astaria-weather.dev.bundle.js', fs.readFileSync(dev.js)],
-        [`/${jsonName}`, fs.readFileSync(player.json)]
+        [`/${jsonName}`, fs.readFileSync(player.json)],
+        ['/version.json', fs.readFileSync(manifest)]
       ]);
       buildError = null;
     } catch (error) {

@@ -16,6 +16,7 @@ const { bootAstariaWeather, scheduleInitialAutoReload, loadCdnConfig, saveCdnCon
 const { build } = require('../build');
 const { parseCreatureEntries, evaluateCreature } = require('../src/creatures');
 const { computeCreaturePool, buildCreaturePrompt, COOLDOWN_TURNS } = require('../src/creaturePool');
+const { SCRIPT_VERSION, WORLDBOOK_VERSION, MIN_WORLDBOOK_VERSION, deriveWorldbookVersion, REMOTE_TAGS_CACHE_TTL_MS, compareSemVer, inspectWorldbookCompatibility, resolveRemoteVersionsFromTags, fetchRemoteVersionTags, evaluateUpdateState } = require('../src/versioning');
 const { getCandidateWeight, pickWeighted, resolvePoolPolicy, recentPoolIds } = require('../src/poolKernel');
 const { computePressureSlots, evaluatePhenology, projectPhysicalTempC, environmentOf, readPhenologySiteTags,
   PHENOLOGY_PROTOTYPES, CLIMATE_FAMILY_BY_TYPE, CLIMATE_PROJECTION_MATRIX, COMPOUND_PROJECTION_RULES } = require('../src/phenology');
@@ -1779,7 +1780,7 @@ test('Auto-reload triggers once 5s after first enabling script (naming 蛋黄鸟
     setTimeout(() => {
       try {
         assert.strictEqual(reloadCount, 1, 'Triggers reload once after countdown completes');
-        assert.strictEqual(ls.getItem('__astaria_weather_auto_reloaded_ver__'), '1.5.5', 'Persists version flag before reload');
+        assert.strictEqual(ls.getItem('__astaria_weather_auto_reloaded_ver__'), '1.6.2', 'Persists current version flag before reload');
         const res2 = scheduleInitialAutoReload(mockHost, { seconds: 5, stepMs: 12 });
         assert.strictEqual(res2.scheduled, false);
         assert.strictEqual(res2.reason, 'already_reloaded', 'Subsequent boot after reload never loops');
@@ -4461,7 +4462,7 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   }
-  assert.ok(loaderJson.content.includes("const DEFAULT_VER = '1.5.5';"), 'Cloud loader targets v1.5.5');
+  assert.ok(loaderJson.content.includes("const DEFAULT_VER = '1.6.2';"), 'Cloud loader targets current script version');
 
   const testCat = parseLoreEntries([
     { comment: '[DLC][天气][生之雨]', enabled: true, content: '元素天象-生之雨:\n  适用大区: 奥古斯提姆帝国\n  预报简介: 翡翠微光雨丝洒落。\n  景象: 细密温软的雨丝斜斜洒下。' },
@@ -4475,7 +4476,7 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
     loreCatalog: testCat,
     statData: { 主角: { 生命层级: '第三层级/高阶', 登神长阶: { 是否开启: false } } }
   });
-  assert.strictEqual(snapTier3.version, '1.5.5', 'Engine snapshot emits version 1.5.5');
+  assert.strictEqual(snapTier3.version, SCRIPT_VERSION, 'Engine snapshot emits current version');
   assert.strictEqual(snapTier3.ascension.active, false, 'Tier 3 protagonist has ascension.active = false');
 
   const snapTier6 = computeWorldWeather({
@@ -6230,5 +6231,192 @@ test('Stage 4 public API scopes pins, clears policies independently, and publish
   memo.acknowledgeTurn();
   assert.equal(loadMemoBook(host.TavernHelper).ackedTurnKey, key);
 }));
+
+test('v1.6.2: Three-part SemVer compatibility, decoupled script/worldbook versions, anomaly detection, GitHub->jsDelivr 5m cache & red-dot alerts', async () => {
+  assert.strictEqual(SCRIPT_VERSION, '1.6.2');
+  assert.strictEqual(WORLDBOOK_VERSION, '1.6.0');
+  assert.strictEqual(MIN_WORLDBOOK_VERSION, '1.6.0');
+  assert.strictEqual(deriveWorldbookVersion('1.6.4'), '1.6.0');
+  assert.strictEqual(compareSemVer('v1.10.0', 'v1.6.0'), 1);
+
+  // 1. Tag list resolution filters out beta/short tags and computes latest & branch-compatible frontend
+  const resolved12 = resolveRemoteVersionsFromTags(
+    ['v1.1', 'v1.5.5beta', 'v1.2.0', 'v1.2.3', 'v1.3.0', 'v1.3.1', 'v1.2.1'],
+    '1.2.0'
+  );
+  assert.strictEqual(resolved12.latestFrontend.tag, 'v1.3.1');
+  assert.strictEqual(resolved12.latestWorldbook.wbTag, 'v1.3.0');
+  assert.strictEqual(resolved12.compatibleFrontend.tag, 'v1.2.3');
+
+  // 1b. Decoupled future script v1.7.0 while worldbook remains v1.6.0 (via remote version.json manifest)
+  const resolvedDecoupled = resolveRemoteVersionsFromTags(
+    ['v1.6.0', 'v1.6.1', 'v1.7.0'],
+    '1.6.0',
+    { scriptVersion: '1.7.0', worldbookVersion: '1.6.0', minWorldbookVersion: '1.6.0' }
+  );
+  assert.strictEqual(resolvedDecoupled.latestFrontend.tag, 'v1.7.0');
+  assert.strictEqual(resolvedDecoupled.latestWorldbook.tag, 'v1.6.0', 'Remote worldbook stays v1.6.0 when script bumps to v1.7.0 alone');
+  assert.strictEqual(resolvedDecoupled.compatibleFrontend.tag, 'v1.7.0', 'v1.7.0 script is recognized as compatible with v1.6.0 worldbook');
+
+  // 2. Actual repository worldbook parses cleanly as matched v1.6.0
+  const wbJson = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'worldbooks', '[DLC][拓展][世界天象拓展].json'), 'utf8'));
+  const wbCat = parseLoreEntries(wbJson.entries, { scriptVersion: '1.6.1', worldbookVersion: '1.6.0', minWorldbookVersion: '1.6.0' });
+  assert.strictEqual(wbCat.worldbookMeta.status, 'matched');
+  assert.strictEqual(wbCat.worldbookMeta.installedWorldbookTag, 'v1.6.0');
+  assert.ok(wbCat.enabled.length >= 100, 'Repository worldbook lore entries remain intact after v1.6.0 annotation');
+
+  // 2b. Local check: future script 1.7.0 + untouched 1.6.0 worldbook must pass with zero mismatch
+  const wb170 = parseLoreEntries(wbJson.entries, { scriptVersion: '1.7.0', worldbookVersion: '1.6.0', minWorldbookVersion: '1.6.0' });
+  assert.strictEqual(wb170.worldbookMeta.status, 'matched', 'Script v1.7.0 with unchanged v1.6.0 worldbook stays matched');
+
+  // 2c. evaluateUpdateState with remote 1.7.0 script + 1.6.0 worldbook manifest -> no false worldbook update
+  const decoupledState = evaluateUpdateState({
+    scriptVersion: '1.6.1',
+    worldbookVersion: '1.6.0',
+    minWorldbookVersion: '1.6.0',
+    wbReport: wbCat.worldbookMeta,
+    remoteReport: {
+      ok: true,
+      source: 'github',
+      tags: ['v1.6.0', 'v1.6.1', 'v1.7.0'],
+      manifest: { scriptVersion: '1.7.0', worldbookVersion: '1.6.0', minWorldbookVersion: '1.6.0' },
+      checkedAt: 123456
+    }
+  });
+  assert.strictEqual(decoupledState.hasWorldbookUpdate, false, 'Must NOT flag worldbook update when 1.7.0 manifest keeps worldbookVersion=1.6.0');
+  assert.strictEqual(decoupledState.hasCompatibleUpdate, true);
+  assert.strictEqual(decoupledState.compatibleFrontend.tag, 'v1.7.0');
+
+  // 3. Version mismatch directions & anomalies
+  const mkOv = (comment, content, disable = false) => ({ comment, content, disable });
+  const mkLore = (name = '流星雨', disable = false) => ({ comment: `[DLC][天气][${name}]`, content: '自然天象-流星雨:\n  景象: 星落。', disable });
+  const mkBridge = (disable = false) => ({ comment: '前端天象同步注入', _world: '阿斯塔利亚天象同步', content: '<%- "" _%>', disable });
+
+  // 3a. Worldbook < Script (v1.5.0 vs v1.6.0)
+  const wbOld = inspectWorldbookCompatibility([
+    mkOv('[DLC][天气][世界天象总览] v1.5.0', '// @version v1.5.0\n总览'),
+    mkLore(),
+    mkBridge()
+  ], { scriptVersion: '1.6.1', worldbookVersion: '1.6.0', minWorldbookVersion: '1.6.0' });
+  assert.strictEqual(wbOld.status, 'wb_outdated');
+  assert.ok(wbOld.detailMessage.includes('v1.6.0'));
+
+  // 3b. Worldbook > Script (v1.7.0 vs v1.6.0) -> must advise updating script, NEVER downgrading worldbook
+  const wbNew = inspectWorldbookCompatibility([
+    mkOv('[DLC][天气][世界天象总览] v1.7.0', '// @version v1.7.0\n总览'),
+    mkLore(),
+    mkBridge()
+  ], { scriptVersion: '1.6.1', worldbookVersion: '1.6.0', minWorldbookVersion: '1.6.0' });
+  assert.strictEqual(wbNew.status, 'script_outdated');
+  assert.ok(wbNew.detailMessage.includes('脚本版本偏低') && !wbNew.detailMessage.includes('降级'));
+
+  // 3c. Missing / Disabled / Partial / Conflict
+  assert.strictEqual(inspectWorldbookCompatibility([]).status, 'wb_missing');
+  assert.strictEqual(inspectWorldbookCompatibility([mkOv('[DLC][天气][世界天象总览]', '// @version v1.6.0', true), mkLore('流星雨', true)]).status, 'wb_disabled');
+  assert.strictEqual(inspectWorldbookCompatibility([mkOv('[DLC][天气][世界天象总览]', '// @version v1.6.0'), mkLore('流星雨', true)]).status, 'wb_partial_disabled');
+  assert.strictEqual(inspectWorldbookCompatibility([mkOv('[DLC][天气][世界天象总览]', '// @version v1.6.0'), mkLore(), mkBridge(true)]).status, 'wb_partial_disabled');
+  assert.strictEqual(inspectWorldbookCompatibility([
+    mkOv('[DLC][天气][世界天象总览] v1.5.0', '// @version v1.5.0'),
+    mkOv('[DLC][天气][世界天象总览] v1.6.0', '// @version v1.6.0'),
+    mkLore()
+  ]).status, 'wb_conflict');
+
+  // 4. GitHub Tags API -> jsDelivr fallback & 5-minute local cache cooldown + version.json manifest read
+  const tagStore = {};
+  const tagLs = { getItem: k => tagStore[k] ?? null, setItem: (k, v) => { tagStore[k] = String(v); } };
+  let curNow = 1000000;
+  let calls = [];
+  const ghPrimary = await fetchRemoteVersionTags({
+    repo: 'danxiaoniao-glitch/danhuang-astaria-weather',
+    storage: tagLs,
+    now: () => curNow,
+    fetcher: async (url) => {
+      calls.push(url);
+      if (url.includes('version.json')) {
+        return { ok: true, async json() { return { scriptVersion: '1.6.1', worldbookVersion: '1.6.0', minWorldbookVersion: '1.6.0' }; } };
+      }
+      return { ok: true, async json() { return [{ name: 'v1.6.0' }, { name: 'v1.6.1' }]; } };
+    }
+  });
+  assert.strictEqual(ghPrimary.ok, true);
+  assert.strictEqual(ghPrimary.source, 'github');
+  assert.strictEqual(ghPrimary.manifest.worldbookVersion, '1.6.0');
+  assert.strictEqual(calls.length, 2);
+
+  curNow += 60 * 1000; // 1 min later -> cache hit
+  const cachedHit = await fetchRemoteVersionTags({
+    repo: 'danxiaoniao-glitch/danhuang-astaria-weather',
+    storage: tagLs,
+    now: () => curNow,
+    fetcher: async () => { throw new Error('should use cache'); }
+  });
+  assert.strictEqual(cachedHit.ok, true);
+  assert.strictEqual(cachedHit.fromCache, true);
+  assert.strictEqual(cachedHit.manifest.worldbookVersion, '1.6.0');
+
+  curNow += REMOTE_TAGS_CACHE_TTL_MS + 1000; // Past 5-min TTL -> GitHub fails -> jsDelivr fallback succeeds
+  const fallbackUrls = [];
+  const jsdRes = await fetchRemoteVersionTags({
+    repo: 'danxiaoniao-glitch/danhuang-astaria-weather',
+    storage: tagLs,
+    now: () => curNow,
+    fetcher: async (url) => {
+      fallbackUrls.push(url);
+      if (url.includes('api.github.com')) return { ok: false, status: 403 };
+      if (url.includes('version.json')) {
+        return { ok: true, async json() { return { scriptVersion: '1.6.2', worldbookVersion: '1.6.0', minWorldbookVersion: '1.6.0' }; } };
+      }
+      return { ok: true, async json() { return { versions: ['1.6.0', '1.6.2'] }; } };
+    }
+  });
+  assert.strictEqual(jsdRes.ok, true);
+  assert.strictEqual(jsdRes.source, 'jsdelivr');
+  assert.ok(fallbackUrls.some(u => u.includes('data.jsdelivr.com')));
+
+  // 5. Evaluate update alert + UI red-dot rendering (collapsed fold dot & expanded master dot)
+  const cleanState = evaluateUpdateState({
+    scriptVersion: '1.6.1',
+    worldbookVersion: '1.6.0',
+    minWorldbookVersion: '1.6.0',
+    wbReport: wbCat.worldbookMeta,
+    remoteReport: { ok: true, source: 'github', tags: ['v1.6.0', 'v1.6.1'], manifest: { scriptVersion: '1.6.1', worldbookVersion: '1.6.0', minWorldbookVersion: '1.6.0' }, checkedAt: curNow }
+  });
+  assert.strictEqual(cleanState.showRedDot, false);
+
+  const updateState = evaluateUpdateState({
+    scriptVersion: '1.6.1',
+    worldbookVersion: '1.6.0',
+    minWorldbookVersion: '1.6.0',
+    wbReport: wbCat.worldbookMeta,
+    remoteReport: jsdRes
+  });
+  assert.strictEqual(updateState.showRedDot, true);
+  assert.strictEqual(updateState.hasCompatibleUpdate, true);
+  assert.strictEqual(updateState.compatibleFrontend.tag, 'v1.6.2');
+});
+
+test('Version checker skips loopback and reads tags and manifest for a remote repo', async () => {
+  const { createCdnVersionChecker } = require('../src/cdnUpdater');
+  const data = new Map();
+  const host = { localStorage: { getItem: key => data.get(key), setItem: (key, value) => data.set(key, value) } };
+  const urls = [];
+  const checker = createCdnVersionChecker(host, () => null, () => {}, async url => {
+    urls.push(url);
+    return { ok: true, json: async () => url.endsWith('/version.json')
+      ? { scriptVersion: '1.7.0', worldbookVersion: '1.6.0', minWorldbookVersion: '1.6.0' }
+      : [{ name: 'v1.7.0' }] };
+  });
+  for (const repo of ['http://localhost:8788', 'http://127.0.0.1:8788']) {
+    saveCdnConfig(host, { repo });
+    assert.equal((await checker.checkVersionUpdates(true)).isLoopback, true);
+  }
+  assert.deepEqual(urls, []);
+  saveCdnConfig(host, { repo: 'example/astaria' });
+  const state = await checker.checkVersionUpdates(true);
+  assert.equal(state.hasCompatibleUpdate, true);
+  assert.equal(state.updateAvailable, true);
+  assert.equal(urls.length, 2);
+  assert.ok(urls[1].endsWith('/version.json'));
+});
 
 runAll();

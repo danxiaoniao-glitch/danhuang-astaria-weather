@@ -103,7 +103,9 @@ function bootAstariaWeather(host) {
   const pools = createPoolCodexService(domains, backendStorage, createLegacyPoolAdapters(h, STATE.creature, prefsStore, writeCreaturePreference));
   const coordinator = createTurnCoordinator({ domains, pools, injection, estimateTokens: estimateTextTokens });
   const backend = createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coordinator, environmentExtensions, phenologyExtensions,
-    prefsStore, readers, reportWorldbooks, isActive: () => TOP.__astariaActiveToken === instanceToken });
+    prefsStore, readers, reportWorldbooks, isActive: () => TOP.__astariaActiveToken === instanceToken,
+    versionFetcher: typeof rawHost.fetch === 'function' ? rawHost.fetch.bind(rawHost)
+      : typeof TOP.fetch === 'function' ? TOP.fetch.bind(TOP) : undefined });
   const { astariaApi, publishApi, computeForMessage, journalFloor, syncLatest, invalidateCreatureFloor, changeChat, clearShareNextSync, operations } = backend;
   STATE.api = astariaApi;
   TOP.AstariaWeather = { ...TOP.AstariaWeather, api: astariaApi };
@@ -207,7 +209,7 @@ function bootAstariaWeather(host) {
   }
 
   async function init() {
-    try { await injection.ensureBridgeWorldbookSlots(h); } catch (e) { log('初始化 ensureWeatherBridgeWorldbook 失败：', e); }
+    try { STATE.bridgeResult = await injection.ensureBridgeWorldbookSlots(h); } catch (e) { log('初始化 ensureWeatherBridgeWorldbook 失败：', e); }
     if (TOP.__astariaActiveToken !== instanceToken) return;
     try { await syncLatest(true); } catch (e) { log('初始化 syncLatest 失败：', e); }
     if (TOP.__astariaActiveToken !== instanceToken) return;
@@ -321,6 +323,7 @@ function bootAstariaWeather(host) {
     try {
       TOP.__astariaWeatherDiag = () => ({
         version: SCRIPT_VERSION,
+        versionState: astariaApi.cdn.getVersionState(),
         buildToken: typeof ASTARIA_BUILD_TOKEN === 'string' ? ASTARIA_BUILD_TOKEN : null,
         apiSources: getApiSources(),
         worldbookScan: worldbookReport,

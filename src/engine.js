@@ -1,4 +1,5 @@
 const { parseLoreEntries } = require('./loreScanner');
+const { SCRIPT_VERSION } = require('./versioning');
 // Lightweight 0-100 Three-Axis Weather Engine + Causal Companions + Anti-Spoiler 3-Day Forecast
 // Pure module: works identically in Node tests and TavernHelper browser bundle.
 
@@ -1245,7 +1246,7 @@ function computeWorldWeather(params) {
   curRegState.environment = environment;
 
   return {
-    version: '1.5.5',
+    version: SCRIPT_VERSION,
     seed,
     environment,
     forecastNext: curRegState.forecastNext,

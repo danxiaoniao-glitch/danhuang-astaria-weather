@@ -30,12 +30,12 @@ function createDomainRegistry() {
     for (const id of table.keys()) visit(id);
     return result;
   }
-  function parse(spec, raw) {
+  function parse(spec, raw, options) {
     const source = spec.worldbook;
     if (!source?.parseEntries) return null;
     const matching = raw.filter(entry => (source.includeDisabled || (entry.enabled !== false && !entry.disable))
       && (!source.matchEntry || source.matchEntry(entry)));
-    const output = source.parseEntries(domainFrozenDto(matching));
+    const output = source.parseEntries(domainFrozenDto(matching), options);
     if (!Array.isArray(output)) return domainFrozenDto(output);
     return domainFrozenDto({ all: output, enabled: output.filter(entry => !entry.disabled),
       byId: Object.fromEntries(output.map(entry => [entry.id ?? entry.codexId ?? entry.name, entry])) });
@@ -61,8 +61,8 @@ function createDomainRegistry() {
     catalogs.delete(id);
     return true;
   }
-  function ingest(entries) {
-    const next = ordered().map(spec => [spec.id, parse(spec, entries)]);
+  function ingest(entries, options) {
+    const next = ordered().map(spec => [spec.id, parse(spec, entries, options)]);
     rawEntries = entries;
     for (const [id, catalog] of next) if (catalog) catalogs.set(id, catalog);
   }

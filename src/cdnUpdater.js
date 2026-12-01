@@ -3,7 +3,7 @@ const { logTextFloatDebug } = require('./hostResolver');
 
 const AUTO_RELOAD_VER_KEY = '__astaria_weather_auto_reloaded_ver__';
 const CDN_CFG_KEY = '__astaria_weather_cdn_cfg__';
-const SCRIPT_VERSION = '1.5.5';
+const { SCRIPT_VERSION, fetchRemoteVersionTags, evaluateUpdateState } = require('./versioning');
 const DEFAULT_CDN_REPO = 'danxiaoniao-glitch/danhuang-astaria-weather';
 const JSDELIVR_HOSTS = ['cdn.jsdelivr.net', 'testingcf.jsdelivr.net'];
 const EXTENDED_JSDELIVR_HOSTS = ['testingcf.jsdelivr.net', 'fastly.jsdelivr.net', 'gcore.jsdelivr.net', 'cdn.jsdelivr.net'];
@@ -348,4 +348,40 @@ function scheduleInitialAutoReload(host, opts) {
   return { scheduled: true, seconds: totalSec, cancel, doReload };
 }
 
-module.exports = { SCRIPT_VERSION, DEFAULT_CDN_REPO, getStorageSafe, readLocalCdnUrl, normalizeCdnRef, scheduleInitialAutoReload, loadCdnConfig, saveCdnConfig, buildJsdelivrUrls, fetchAndRunCdnBundle };
+function createCdnVersionChecker(host, getWorldbookReport, onUpdate, fetcher) {
+  let pending;
+  let cachedRepo;
+  let remoteReport;
+
+  function getVersionState() {
+    const cfg = loadCdnConfig(host);
+    const repo = cfg.repo || DEFAULT_CDN_REPO;
+    const isLoopback = Boolean(readLocalCdnUrl(repo));
+    const remote = !isLoopback && cachedRepo === repo ? remoteReport : null;
+    const state = evaluateUpdateState({ wbReport: getWorldbookReport(), remoteReport: remote });
+    return { ...state, localVersion: SCRIPT_VERSION, targetVersion: cfg.targetVersion, isLoopback,
+      sameVersion: normalizeCdnRef(cfg.targetVersion) === normalizeCdnRef(SCRIPT_VERSION),
+      updateAvailable: state.remoteOk ? state.hasFrontendUpdate : null };
+  }
+
+  function checkVersionUpdates(force) {
+    const repo = loadCdnConfig(host).repo || DEFAULT_CDN_REPO;
+    if (readLocalCdnUrl(repo) || typeof fetcher !== 'function') return Promise.resolve(getVersionState());
+    if (!force && pending?.repo === repo) return pending.promise;
+    const request = { repo };
+    pending = request;
+    request.promise = fetchRemoteVersionTags({ repo, force: Boolean(force), storage: getStorageSafe(host), fetcher })
+      .then(report => {
+        if (pending === request) {
+          cachedRepo = repo;
+          remoteReport = report;
+          onUpdate();
+        }
+        return getVersionState();
+      }).finally(() => { if (pending === request) pending = null; });
+    return request.promise;
+  }
+  return { getVersionState, checkVersionUpdates };
+}
+
+module.exports = { SCRIPT_VERSION, createCdnVersionChecker, DEFAULT_CDN_REPO, getStorageSafe, readLocalCdnUrl, normalizeCdnRef, scheduleInitialAutoReload, loadCdnConfig, saveCdnConfig, buildJsdelivrUrls, fetchAndRunCdnBundle };

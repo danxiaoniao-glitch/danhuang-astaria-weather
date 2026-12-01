@@ -34,7 +34,7 @@ function createInjectionRegistry() {
     }));
   }
   async function ensureBridgeWorldbookSlots(host) {
-    if (!host?.getWorldbook || !host?.createOrReplaceWorldbook) return { ok: false, reason: 'no_api' };
+    if (!host?.getWorldbook || !host?.createOrReplaceWorldbook) return { ok: false, bookName: BRIDGE_BOOK_NAME, reason: 'no_api' };
     const entries = worldbookEntries();
     try {
       const existing = await Promise.resolve().then(() => host.getWorldbook(BRIDGE_BOOK_NAME)).catch(() => []);
@@ -47,8 +47,8 @@ function createInjectionRegistry() {
         const globals = await host.getGlobalWorldbookNames() || [];
         if (!globals.includes(BRIDGE_BOOK_NAME)) await host.rebindGlobalWorldbooks([...globals, BRIDGE_BOOK_NAME]);
       }
-      return { ok: true };
-    } catch (error) { return { ok: false, reason: error.message }; }
+      return { ok: true, bookName: BRIDGE_BOOK_NAME };
+    } catch (error) { return { ok: false, bookName: BRIDGE_BOOK_NAME, reason: error.message }; }
   }
   function renderAll(turnCtx, envView, domainOutputs, estimateTokens) {
     const patch = {};
