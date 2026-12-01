@@ -330,6 +330,11 @@ function matchEntryCondition(entry, region, dt, base, axes, cel, locInfo, allowA
     if (!(cel.eternalNight && entry.periods.includes('night'))) return false;
   }
 
+  const envelope = resolveEntryConditionEnvelope(entry, { region, dt, cel, base, allowAllTags });
+  const inRange = (value, [min, max]) => (min === 0 && max === 100) || (value >= min && value <= max);
+  if (!inRange(axes.effectiveTemp, envelope.tempRange) || !inRange(axes.effectiveMoist, envelope.moistRange)
+      || !inRange(axes.effectiveMagic, envelope.magicRange)) return false;
+
   // Special explicit lore rules & astrophysical/seasonal/thermal gates
   if (entry.name === '蚀日' && region.id !== 'kemosh') return false;
   if (entry.name === '地动' && region.id !== 'storm_desert' && region.id !== 'beast_steppe') return false;
@@ -341,12 +346,11 @@ function matchEntryCondition(entry, region, dt, base, axes, cel, locInfo, allowA
   if (entry.name === '祝圣恩典日' && (dt.weekdayChar !== '日' || base.kind !== 'clear' || cel.eternalNight)) return false;
   if ((entry.name === '霞光' || entry.name === '绚丽霞光') && (cel.eternalNight || !(dt.periodId === 'dusk' || dt.periodId === 'morning') || base.kind === 'snow' || base.kind === 'storm')) return false;
   if (entry.name === '云海与云瀑' && !(base.justCleared || (base.kind === 'clear' && region.tags.includes('mountain')))) return false;
-  if (entry.name === '太阳雨' && (cel.eternalNight || !(base.kind === 'rain_light' || (base.kind === 'clear' && axes.effectiveMoist >= 45)))) return false;
-  if (entry.name === '幻日与日晕' && (cel.eternalNight || !(axes.effectiveTemp <= 24 && base.kind === 'clear' && dt.periodId === 'morning'))) return false;
-  if (entry.name === '钻石尘' && !(axes.effectiveTemp <= 18 && base.kind === 'clear' && dt.periodId === 'morning')) return false;
-  if (entry.name === '瞬霜' && !(axes.effectiveTemp <= 26 && dt.periodId === 'morning')) return false;
+  if (entry.name === '太阳雨' && (cel.eternalNight || !(base.kind === 'rain_light' || (base.kind === 'clear')))) return false;
+  if (entry.name === '幻日与日晕' && (cel.eternalNight || !(base.kind === 'clear' && dt.periodId === 'morning'))) return false;
+  if (entry.name === '钻石尘' && !(base.kind === 'clear' && dt.periodId === 'morning')) return false;
+  if (entry.name === '瞬霜' && !(dt.periodId === 'morning')) return false;
   if (entry.name === '大地骤醒' && !(base.kind === 'rain' || base.kind === 'rain_light')) return false;
-  if (entry.name === '圣艾尔摩之火' && !(base.kind === 'storm' || axes.effectiveMoist >= 80)) return false;
   if (entry.name === '铁火云幕群' && !(locInfo && locInfo.microTags.forge)) return false;
   if (entry.name === '血色残阳' && (cel.eternalNight || !(locInfo && locInfo.microTags.battlefield && dt.periodId === 'dusk'))) return false;
   if (entry.name === '冷火雾' && !(base.kind === 'mist' && (region.id === 'wailing_swamp' || (locInfo && (locInfo.microTags.swamp || locInfo.microTags.battlefield))))) return false;
@@ -363,22 +367,22 @@ function matchEntryCondition(entry, region, dt, base, axes, cel, locInfo, allowA
   if (entry.name === '金丝垂星' && (cel.eternalNight || !(dt.periodId === 'dusk' && base.kind === 'clear'))) return false;
   if (entry.name === '星钟归中' && !(base.kind === 'clear' && cel.skyClockWindow)) return false;
   if (entry.name === '天帷大彗' && !(base.kind === 'clear' && (cel.cometDaylight || isDarkSky))) return false;
-  if (entry.name === '夜之眼' && !(isDarkSky && base.kind === 'clear' && axes.effectiveTemp <= 44)) return false;
+  if (entry.name === '夜之眼' && !(isDarkSky && base.kind === 'clear')) return false;
   if (entry.name === '掩映双星之摆' && !(base.kind === 'clear' && (dt.weekdayChar === '日' || dt.weekdayChar === '三' || dt.weekdayChar === '四'))) return false;
   if (entry.name === '流星雨' && !(isDarkSky && base.kind === 'clear')) return false;
 
   // Thermal, seasonal, and diurnal plausibility guards for macro & fantasy phenomena
-  if (entry.name === '干热风' && !(axes.effectiveTemp >= 52 && axes.effectiveMoist <= 48 && !cel.eternalNight && dt.periodId !== 'night' && base.kind !== 'snow' && base.kind !== 'rain')) return false;
-  if (entry.name === '沙尘暴' && !(axes.effectiveTemp >= 38 && axes.effectiveMoist <= 42 && (base.kind === 'wind' || base.kind === 'storm' || region.climateType === 'arid_desert' || region.climateType === 'storm_desert'))) return false;
-  if (entry.name === '花瓣雨与落叶暴' && !(axes.effectiveTemp >= 38 && base.kind !== 'snow' && !cel.eternalNight && (dt.month === 3 || dt.month === 8 || dt.month === 9))) return false;
-  if ((entry.name === '彩鳞风' || entry.name === '蒲公英天') && !(axes.effectiveTemp >= 40 && !cel.eternalNight && base.kind !== 'snow' && base.kind !== 'rain' && base.kind !== 'storm')) return false;
+  if (entry.name === '干热风' && !(!cel.eternalNight && dt.periodId !== 'night' && base.kind !== 'snow' && base.kind !== 'rain')) return false;
+  if (entry.name === '沙尘暴' && !((base.kind === 'wind' || base.kind === 'storm' || region.climateType === 'arid_desert' || region.climateType === 'storm_desert'))) return false;
+  if (entry.name === '花瓣雨与落叶暴' && !(base.kind !== 'snow' && !cel.eternalNight && (dt.month === 3 || dt.month === 8 || dt.month === 9))) return false;
+  if ((entry.name === '彩鳞风' || entry.name === '蒲公英天') && !(!cel.eternalNight && base.kind !== 'snow' && base.kind !== 'rain' && base.kind !== 'storm')) return false;
   if (entry.name === '兽祖的风息') {
     if (region.id === 'augustium' && !(locInfo && /驰原/.test(locInfo.raw || ''))) return false;
-    if (!(axes.effectiveTemp >= 36 && base.kind !== 'snow' && base.kind !== 'storm')) return false;
+    if (!(base.kind !== 'snow' && base.kind !== 'storm')) return false;
   }
-  if (entry.name === '紫梦晚风' && !(axes.effectiveTemp >= 40 && (base.kind === 'clear' || base.kind === 'cloudy') && (dt.periodId === 'dusk' || dt.periodId === 'night'))) return false;
-  if (entry.name === '妖精迷岚' && !(axes.effectiveTemp >= 34 && base.kind !== 'snow' && base.kind !== 'storm' && base.kind !== 'rain')) return false;
-  if (entry.name === '银叶潮' && !(isDarkSky && base.kind !== 'snow' && base.kind !== 'storm' && (dt.month <= 3 || axes.effectiveMagic >= 52))) return false;
+  if (entry.name === '紫梦晚风' && !((base.kind === 'clear' || base.kind === 'cloudy') && (dt.periodId === 'dusk' || dt.periodId === 'night'))) return false;
+  if (entry.name === '妖精迷岚' && !(base.kind !== 'snow' && base.kind !== 'storm' && base.kind !== 'rain')) return false;
+  if (entry.name === '银叶潮' && !(isDarkSky && base.kind !== 'snow' && base.kind !== 'storm')) return false;
   if (entry.name === '不落黄昏' && (cel.eternalNight || dt.periodId === 'night' || base.kind === 'snow' || base.kind === 'storm')) return false;
   if (entry.name === '垂天' && !(isDarkSky || base.kind === 'cloudy' || base.kind === 'rain' || base.kind === 'storm' || base.kind === 'snow')) return false;
 
@@ -386,18 +390,16 @@ function matchEntryCondition(entry, region, dt, base, axes, cel, locInfo, allowA
   if (!allowAllTags) {
     const cond = entry.weatherCondition;
     if (cond === 'clear' && base.kind !== 'clear') return false;
-    if (cond === 'clear_cold' && (base.kind !== 'clear' || axes.effectiveTemp > 30)) return false;
+    if (cond === 'clear_cold' && (base.kind !== 'clear')) return false;
     if (cond === 'rain' && base.kind !== 'rain' && base.kind !== 'rain_light' && base.kind !== 'storm') return false;
     if (cond === 'storm' && base.kind !== 'storm') return false;
-    if (cond === 'snow_or_cold' && base.kind !== 'snow' && axes.effectiveTemp > 32) return false;
-    if (cond === 'mist' && base.kind !== 'mist' && axes.effectiveMoist < 55) return false;
-    if (cond === 'wind' && base.kind !== 'wind' && (base.kind !== 'clear' || axes.effectiveMoist >= 60)) return false;
+    if (cond === 'wind' && base.kind !== 'wind' && (base.kind !== 'clear' || axes.effectiveMoist === envelope.moistRange[1])) return false;
   }
 
   return true;
 }
 
-const { BLACKLIST_WEIGHT, getCandidateWeight, pickWeighted, resolvePoolPolicy } = require('./poolKernel');
+const { BLACKLIST_WEIGHT, getCandidateWeight, resolvePoolPolicy } = require('./poolKernel');
 
 /**
  * Extract enabled non-disaster, non-mana phenomena that the player actively seeks/mentions in recent input.
@@ -451,130 +453,11 @@ function extractChasedPhenomena(userTexts, loreCatalog) {
  * Evaluate special phenomena for a macro-region at `dt` (for the 15-region map!).
  * Strictly EXCLUDES micro, grace, sovereign (unless player is currently there and only for current turn!).
  */
-function evaluateRegionSpecial(seed, region, dt, base, axes, cel, loreCatalog, activeDisasters, chasedSet, blacklistSet, mutedSet, locInfoOpt) {
-  // 1. Check active disasters first
-  const activeDisaster = (activeDisasters || []).find(d => d.regions.includes(region.id));
-  if (activeDisaster) {
-    const entry = loreCatalog.byName[activeDisaster.name];
-    return {
-      kind: 'disaster',
-      name: activeDisaster.name,
-      summary: entry ? entry.summary : `${activeDisaster.name}正在波及${region.shortName}`,
-      icon: 'disaster',
-      entry: entry || null,
-      stage: activeDisaster.stage || '持续中'
-    };
-  }
-
-  const salt = (locInfoOpt && locInfoOpt.subRegionId) ? `${region.id}|${locInfoOpt.subRegionId}` : region.id;
-  const rRoll = rand01(`${seed}|${salt}|${dt.totalSlots}|spec`);
-  const rPick = rand01(`${seed}|${salt}|${dt.totalSlots}|pick`);
-  const isMuted = name => Boolean(mutedSet && mutedSet.has(name));
-  const isBlocked = name => Boolean(blacklistSet && blacklistSet.has(name));
-  const isChased = name => Boolean(chasedSet && chasedSet.has(name)) && !isBlocked(name) && !isMuted(name);
-
-  // 2. Lunar mana tide local expressions (史莱姆雨 / 彩影之夜); continent-wide 魔力涨潮/落潮 lift to bottom-left global banners
-  if (cel.blueMoon.manaTide && loreCatalog.byName['魔力涨潮'] && !loreCatalog.byName['魔力涨潮'].disabled) {
-    const slime = loreCatalog.byName['史莱姆雨'];
-    const slimeOdds = slime && isBlocked(slime.name) ? 0.03 : 0.45;
-    if (slime && !slime.disabled && !isMuted(slime.name) && (base.kind === 'rain' || base.kind === 'storm') && matchEntryCondition(slime, region, dt, base, axes, cel, locInfoOpt || null, false) && rRoll < slimeOdds) {
-      return { kind: slime.tier, name: slime.name, summary: slime.summary, icon: slime.iconKey, entry: slime };
-    }
-    if ((dt.periodId === 'night' || cel.eternalNight) && base.kind === 'clear' && loreCatalog.byName['彩影之夜'] && !loreCatalog.byName['彩影之夜'].disabled && !isMuted('彩影之夜') && (!isBlocked('彩影之夜') || rRoll < 0.04)) {
-      const e = loreCatalog.byName['彩影之夜'];
-      return { kind: 'celestial', name: e.name, summary: e.summary, icon: e.iconKey, entry: e };
-    }
-  }
-
-  // 3. Causal companions (high chance when prerequisites align; player-chased raises odds, blacklisted drops near zero, muted skips)
-  // Wujing Port December Aurora boost
-  if (region.id === 'bernes_fog' && dt.month === 12 && (dt.periodId === 'night' || cel.eternalNight) && base.kind === 'clear') {
-    const au = loreCatalog.byName['极光爆发'];
-    if (au && !au.disabled && !isMuted(au.name) && rRoll < (isBlocked(au.name) ? 0.03 : (isChased('极光爆发') ? 0.85 : 0.72))) {
-      return { kind: 'region', name: au.name, summary: au.summary, icon: au.iconKey, entry: au };
-    }
-  }
-
-  // Dusk after heavy rain -> 绚丽霞光
-  if (!cel.eternalNight && dt.periodId === 'dusk' && base.justCleared) {
-    const xg = loreCatalog.byName['霞光'] || loreCatalog.byName['绚丽霞光'];
-    if (xg && !xg.disabled && !isMuted(xg.name) && rRoll < (isBlocked(xg.name) ? 0.03 : (isChased(xg.name) ? 0.80 : 0.65))) {
-      return { kind: 'region', name: xg.name, summary: xg.summary, icon: xg.iconKey, entry: xg };
-    }
-  }
-
-  // Mountain cleared after rain -> 云海与云瀑
-  if (region.tags.includes('mountain') && base.justCleared) {
-    const yh = loreCatalog.byName['云海与云瀑'];
-    if (yh && !yh.disabled && !isMuted(yh.name) && rRoll < (isBlocked(yh.name) ? 0.03 : (isChased('云海与云瀑') ? 0.78 : 0.60))) {
-      return { kind: 'region', name: yh.name, summary: yh.summary, icon: yh.iconKey, entry: yh };
-    }
-  }
-
-  // Regular roll (2nd d20 equivalent: 1..12 base only, 13..20 special if candidates match)
-  // Include 魔力失衡 from mana tier when ambient magic axis is restless (>= 56), unless global resonance (魔力涨潮/落潮) is active
-  const manaImbalancePool = (loreCatalog.enabledByTier.mana || [])
-    .filter(e => e.name === '魔力失衡' && axes.effectiveMagic >= 56 && !isManaResonanceConflict(e, cel));
-  const pool = (loreCatalog.enabledByTier.region || [])
-    .concat(loreCatalog.enabledByTier.celestial || [])
-    .concat(manaImbalancePool)
-    .filter(e => !isMuted(e.name) && !isManaResonanceConflict(e, cel) && matchEntryCondition(e, region, dt, base, axes, cel, locInfoOpt || null, false));
-
-  if (!pool.length) return null;
-  const hasChased = Boolean(chasedSet && pool.some(e => chasedSet.has(e.name) && !isBlocked(e.name)));
-  const allBlocked = pool.length > 0 && pool.every(e => isBlocked(e.name));
-  const rollThreshold = allBlocked ? 0.04 : Math.min(0.68, (cel.meteorPeak ? 0.55 : 0.34) + (hasChased ? 0.24 : 0));
-  if (rRoll > rollThreshold) return null;
-
-  const picked = pickWeighted(pool, rPick, chasedSet, blacklistSet);
-  if (!picked) return null;
-  return {
-    kind: picked.tier,
-    name: picked.name,
-    summary: picked.summary,
-    icon: picked.iconKey,
-    entry: picked
-  };
-}
-
 /**
  * Evaluate local-only micro / grace / sovereign phenomena for player's active scene.
  * Never rendered on the continent-wide map; only fed to AI & shown in current-location detail card.
  * Player-chased entries boost trigger odds & selection weights; blacklisted entries drop to ~4% weight without removal.
  */
-function evaluateLocalSurprise(seed, locInfo, dt, base, axes, cel, loreCatalog, chasedSet, excludeNames, blacklistSet, mutedSet) {
-  if (!locInfo || !locInfo.isOutdoor || locInfo.sanctuary) return null;
-  const excl = excludeNames instanceof Set
-    ? excludeNames
-    : new Set(Array.isArray(excludeNames) ? excludeNames : (excludeNames ? [excludeNames] : []));
-  const isMuted = name => Boolean(mutedSet && mutedSet.has(name));
-  const isBlocked = name => Boolean(blacklistSet && blacklistSet.has(name));
-
-  const microPool = (loreCatalog.enabledByTier.micro || [])
-    .filter(e => !excl.has(e.name) && !isMuted(e.name) && matchEntryCondition(e, locInfo.region, dt, base, axes, cel, locInfo, false));
-  const rarePool = (loreCatalog.enabledByTier.grace || []).concat(loreCatalog.enabledByTier.sovereign || [])
-    .filter(e => !excl.has(e.name) && !isMuted(e.name) && matchEntryCondition(e, locInfo.region, dt, base, axes, cel, locInfo, false));
-
-  const hasChasedRare = Boolean(chasedSet && rarePool.some(e => chasedSet.has(e.name) && !isBlocked(e.name)));
-  const hasChasedMicro = Boolean(chasedSet && microPool.some(e => chasedSet.has(e.name) && !isBlocked(e.name)));
-  const rareThreshold = (rarePool.length && rarePool.every(e => isBlocked(e.name))) ? 0.01 : (hasChasedRare ? 0.22 : 0.07);
-  const surpriseThreshold = (microPool.length && microPool.every(e => isBlocked(e.name))) ? 0.03 : (hasChasedMicro ? 0.62 : 0.38);
-
-  const r = rand01(`${seed}|local|${locInfo.regionId}|${dt.totalSlots}|surprise`);
-  const rPick = rand01(`${seed}|local|${locInfo.regionId}|${dt.totalSlots}|surprisePick`);
-
-  if (r < rareThreshold && rarePool.length) {
-    const picked = pickWeighted(rarePool, rPick, chasedSet, blacklistSet);
-    return { kind: picked.tier, name: picked.name, summary: picked.summary, entry: picked };
-  }
-
-  if (r <= surpriseThreshold && microPool.length) {
-    const picked = pickWeighted(microPool, rPick, chasedSet, blacklistSet);
-    return { kind: picked.tier, name: picked.name, summary: picked.summary, entry: picked };
-  }
-  return null;
-}
-
 /**
  * Detect whether Eternal Night (阿斯塔利亚的永夜) is active via manual override,
  * MVU signals/events, or Astaria Express news (尊位行迹/灾害预警) without misfiring on 永夜盟约/永夜长垣.
@@ -879,132 +762,6 @@ function parseNarrativeWeatherSync(aiTexts, loreCatalog, defaultRegionId) {
  * Compute exact mathematical candidate probabilities (%) for a region & moment,
  * matching evaluateRegionSpecial & evaluateLocalSurprise weighting truthfully.
  */
-function evaluateRegionCandidates(region, dt, base, axes, cel, loreCatalog, activeDisasters, locInfo, chasedSet, blacklistSet, mutedSet) {
-  const out = [];
-  if (!loreCatalog || !loreCatalog.enabled) return out;
-  const isMuted = name => Boolean(mutedSet && mutedSet.has(name));
-  const isBlocked = name => Boolean(blacklistSet && blacklistSet.has(name));
-  const isChased = name => Boolean(chasedSet && chasedSet.has(name)) && !isBlocked(name) && !isMuted(name);
-  const pushCand = (entry, prob, isLocalOnly) => {
-    if (!entry || prob <= 0) return;
-    const pct = Math.max(1, Math.round(prob * 100));
-    out.push({
-      name: entry.name,
-      tier: entry.tier,
-      icon: entry.iconKey,
-      probPct: pct,
-      isHighProb: pct >= 60,
-      isChased: isChased(entry.name),
-      isBlacklisted: isBlocked(entry.name),
-      isLocalOnly: Boolean(isLocalOnly),
-      summary: entry.summary
-    });
-  };
-
-  // 1. Active Disaster lock
-  const activeDisaster = (activeDisasters || []).find(d => d.regions.includes(region.id));
-  if (activeDisaster) {
-    const entry = loreCatalog.byName[activeDisaster.name];
-    out.push({
-      name: activeDisaster.name,
-      tier: 'disaster',
-      icon: 'disaster',
-      probPct: 100,
-      isHighProb: true,
-      isChased: false,
-      isLocalOnly: false,
-      summary: entry ? entry.summary : `${activeDisaster.name}正在波及${region.shortName}`
-    });
-    return out;
-  }
-
-  // 2. Lunar tides (local expressions only if clear/rain; global tide itself shows in global banner)
-  if (cel.blueMoon.manaTide && loreCatalog.byName['魔力涨潮'] && !loreCatalog.byName['魔力涨潮'].disabled) {
-    const slime = loreCatalog.byName['史莱姆雨'];
-    if (slime && !slime.disabled && !isMuted(slime.name) && (base.kind === 'rain' || base.kind === 'storm') && matchEntryCondition(slime, region, dt, base, axes, cel, null, false)) {
-      pushCand(slime, 0.45, false);
-    }
-    if ((dt.periodId === 'night' || cel.eternalNight) && base.kind === 'clear' && loreCatalog.byName['彩影之夜'] && !loreCatalog.byName['彩影之夜'].disabled && !isMuted('彩影之夜')) {
-      pushCand(loreCatalog.byName['彩影之夜'], 0.85, false);
-    }
-  }
-
-  // 3. Causal companions (Bernes aurora / dusk glow / mountain cloud sea)
-  let causalTaken = 0;
-  if (region.id === 'bernes_fog' && dt.month === 12 && (dt.periodId === 'night' || cel.eternalNight) && base.kind === 'clear') {
-    const au = loreCatalog.byName['极光爆发'];
-    if (au && !au.disabled && !isMuted(au.name)) {
-      causalTaken = isChased('极光爆发') ? 0.85 : 0.72;
-      pushCand(au, causalTaken, false);
-    }
-  }
-  if (!causalTaken && !cel.eternalNight && dt.periodId === 'dusk' && base.justCleared) {
-    const xg = loreCatalog.byName['霞光'] || loreCatalog.byName['绚丽霞光'];
-    if (xg && !xg.disabled && !isMuted(xg.name)) {
-      causalTaken = isChased(xg.name) ? 0.80 : 0.65;
-      pushCand(xg, causalTaken, false);
-    }
-  }
-  if (!causalTaken && region.tags.includes('mountain') && base.justCleared) {
-    const yh = loreCatalog.byName['云海与云瀑'];
-    if (yh && !yh.disabled && !isMuted(yh.name)) {
-      causalTaken = isChased('云海与云瀑') ? 0.78 : 0.60;
-      pushCand(yh, causalTaken, false);
-    }
-  }
-
-  const manaImbalancePool = (loreCatalog.enabledByTier.mana || [])
-    .filter(e => e.name === '魔力失衡' && axes.effectiveMagic >= 56 && !isManaResonanceConflict(e, cel));
-  const pool = (loreCatalog.enabledByTier.region || [])
-    .concat(loreCatalog.enabledByTier.celestial || [])
-    .concat(manaImbalancePool)
-    .filter(e => !isMuted(e.name) && !isManaResonanceConflict(e, cel) && matchEntryCondition(e, region, dt, base, axes, cel, locInfo || null, false));
-
-  if (pool.length) {
-    const hasChased = Boolean(chasedSet && pool.some(e => chasedSet.has(e.name) && !isBlocked(e.name)));
-    const allBlocked = pool.every(e => isBlocked(e.name));
-    const rollThreshold = allBlocked ? 0.04 : Math.min(0.68, (cel.meteorPeak ? 0.55 : 0.34) + (hasChased ? 0.24 : 0));
-    const effectivePoolP = Math.max(0, rollThreshold - causalTaken);
-    if (effectivePoolP > 0) {
-      const weights = pool.map(e => getCandidateWeight(e.name, chasedSet, blacklistSet));
-      const totalW = weights.reduce((a, b) => a + b, 0) || 1;
-      pool.forEach((e, idx) => {
-        if (!out.some(x => x.name === e.name)) {
-          pushCand(e, effectivePoolP * (weights[idx] / totalW), false);
-        }
-      });
-    }
-  }
-
-  // 4. Local-only micro / grace / sovereign candidates for player's active outdoor scene
-  if (locInfo && locInfo.regionId === region.id && locInfo.isOutdoor && !locInfo.sanctuary) {
-    const microPool = (loreCatalog.enabledByTier.micro || [])
-      .filter(e => !isMuted(e.name) && matchEntryCondition(e, region, dt, base, axes, cel, locInfo, false));
-    const rarePool = (loreCatalog.enabledByTier.grace || []).concat(loreCatalog.enabledByTier.sovereign || [])
-      .filter(e => !isMuted(e.name) && matchEntryCondition(e, region, dt, base, axes, cel, locInfo, false));
-
-    const hasChasedRare = Boolean(chasedSet && rarePool.some(e => chasedSet.has(e.name) && !isBlocked(e.name)));
-    const hasChasedMicro = Boolean(chasedSet && microPool.some(e => chasedSet.has(e.name) && !isBlocked(e.name)));
-    const rareThreshold = (rarePool.length && rarePool.every(e => isBlocked(e.name))) ? 0.01 : (hasChasedRare ? 0.22 : 0.07);
-    const surpriseThreshold = (microPool.length && microPool.every(e => isBlocked(e.name))) ? 0.03 : (hasChasedMicro ? 0.62 : 0.38);
-
-    if (rarePool.length) {
-      const rw = rarePool.map(e => getCandidateWeight(e.name, chasedSet, blacklistSet));
-      const rSum = rw.reduce((a, b) => a + b, 0) || 1;
-      rarePool.forEach((e, idx) => pushCand(e, rareThreshold * (rw[idx] / rSum), true));
-    }
-    if (microPool.length) {
-      const microP = Math.max(0, surpriseThreshold - (rarePool.length ? rareThreshold : 0));
-      const mw = microPool.map(e => getCandidateWeight(e.name, chasedSet, blacklistSet));
-      const mSum = mw.reduce((a, b) => a + b, 0) || 1;
-      microPool.forEach((e, idx) => pushCand(e, microP * (mw[idx] / mSum), true));
-    }
-  }
-
-  out.sort((a, b) => (b.probPct - a.probPct) || a.name.localeCompare(b.name, 'zh'));
-  return out;
-}
-
 /**
  * Compute continuous micro-climate subRegions inside a macro-region.
  */
@@ -1165,10 +922,9 @@ function computeRegionSubRegions(regionId, ctx) {
     const srLoc = buildSubRegionLocInfo(reg, sr, locInfo);
     const srCel = getCelestialState(parsed, { isArctic: Boolean(srLoc.isArcticSpot), eternalNight });
     const rawBase = pickBaseWeather(subSeed, reg, parsed, axes, { eternalNight, whiteNight: Boolean(srLoc.whiteNightPossible) });
-    let special = evaluateRegionSpecial(seed, reg, parsed, rawBase, axes, srCel, loreCatalog, disasters, chasedSet, blacklistSet, mutedSet, srLoc);
-    if (special && isManaResonanceConflict(special.entry || special, srCel, globalSet)) {
-      special = null;
-    }
+    const planBase = o.baseOverride ? { ...rawBase, ...o.baseOverride } : rawBase;
+    const macroPlan = buildRegionSpecialPlan(seed, reg, parsed, planBase, axes, srCel, loreCatalog, disasters, chasedSet, blacklistSet, mutedSet, srLoc, globalSet);
+    let special = executeWeatherPlan(macroPlan, rand01(`${seed}|${reg.id}|${sr.id}|${parsed.totalSlots}|spec`));
     const base = resolvePhenomenonBaseOverride(special, rawBase, parsed, srCel);
     if (special && globalSet.has(special.name)) {
       special = Object.assign({}, special, { isGlobalBanner: true });
@@ -1185,6 +941,7 @@ function computeRegionSubRegions(regionId, ctx) {
       magicLabel: MAGIC_LABELS[String(axes.magicTier)],
       base,
       special,
+      macroCandidates: projectWeatherCandidates(macroPlan),
       isHere: Boolean(locInfo && locInfo.regionId === reg.id && locInfo.subRegionId === sr.id)
     };
   });
@@ -1258,6 +1015,8 @@ function computeWorldWeather(params) {
 
   // 1. Compute all 15 macro-regions using sub-region ground truth (active player sub-region for current region, primary capital sub-region otherwise)
   const regions = {};
+  let currentLocalPlan = null;
+  let localChased = chasedSet;
   for (const region of REGIONS) {
     const isCurrentMacro = region.id === locInfo.regionId;
     const regBias = isCurrentMacro ? effectiveMageBias : null;
@@ -1281,6 +1040,7 @@ function computeWorldWeather(params) {
       mutedSet,
       locInfo: isCurrentMacro ? locInfo : null,
       regBias,
+      baseOverride: regSync?.baseOverride,
       globalNames: []
     });
     const repSub = (isCurrentMacro && subRows.find(s => s.isHere)) || subRows[0] || null;
@@ -1303,7 +1063,8 @@ function computeWorldWeather(params) {
     const repLoc = subMeta ? buildSubRegionLocInfo(region, subMeta, isCurrentMacro ? locInfo : null) : (isCurrentMacro ? locInfo : null);
     const regCel = getCelestialState(parsed, { isArctic: Boolean((repLoc && repLoc.isArcticSpot) || region.id === 'exile_frozen'), eternalNight });
 
-    let special = repSub ? repSub.special : evaluateRegionSpecial(seed, region, parsed, pickBaseWeather(seedScope, region, parsed, axes, { eternalNight }), axes, regCel, loreCatalog, disasters, effectiveRegChased, blacklistSet, mutedSet, repLoc);
+    const macroPlan = repSub ? null : buildRegionSpecialPlan(seed, region, parsed, { ...pickBaseWeather(seedScope, region, parsed, axes, { eternalNight }), ...regSync?.baseOverride }, axes, regCel, loreCatalog, disasters, effectiveRegChased, blacklistSet, mutedSet, repLoc);
+    let special = repSub ? repSub.special : executeWeatherPlan(macroPlan, rand01(`${seed}|${region.id}|${parsed.totalSlots}|spec`));
     if (regSync && regSync.specialOverride && (!special || special.kind !== 'disaster')) {
       special = Object.assign({}, regSync.specialOverride, { fromNarrative: true, source: regSync.source });
     }
@@ -1322,13 +1083,15 @@ function computeWorldWeather(params) {
       repSub.moistLabel = resolveDisplayMoistLabel(base, axes);
     }
 
-    const candidates = evaluateRegionCandidates(
-      region, parsed, base, axes, regCel, loreCatalog, disasters,
-      repLoc,
-      effectiveRegChased,
-      blacklistSet,
-      mutedSet
-    );
+    const macroCandidates = repSub?.macroCandidates || projectWeatherCandidates(macroPlan);
+    const localPlan = special?.kind === 'disaster' ? null : buildLocalSurprisePlan(seed,
+      isCurrentMacro ? locInfo : repLoc, parsed, base, axes, isCurrentMacro ? cel : regCel,
+      loreCatalog, effectiveRegChased, special?.name, blacklistSet, mutedSet);
+    if (isCurrentMacro) {
+      currentLocalPlan = localPlan;
+      localChased = regChased;
+    }
+    const candidates = sortWeatherCandidates(macroCandidates.concat(projectWeatherCandidates(localPlan)));
 
     const schedule = buildRegionSchedule({
       seedScope,
@@ -1373,14 +1136,7 @@ function computeWorldWeather(params) {
 
   // 2. Player's current local scene evaluation (including sanctuary & micro-phenomena)
   const curRegState = regions[locInfo.regionId];
-  const localChased = new Set(chasedSet);
-  if (activePinMap['__all__']) activePinMap['__all__'].forEach(n => localChased.add(n));
-  if (activePinMap[locInfo.regionId]) activePinMap[locInfo.regionId].forEach(n => localChased.add(n));
-  const localExcl = curRegState.special ? [curRegState.special.name] : null;
-  let localSurprise = evaluateLocalSurprise(seed, locInfo, parsed, curRegState.base, curRegState.axes, cel, loreCatalog, localChased, localExcl, blacklistSet, mutedSet);
-  if (localSurprise && curRegState.special && localSurprise.name === curRegState.special.name) {
-    localSurprise = null;
-  }
+  const localSurprise = executeWeatherPlan(currentLocalPlan, rand01(`${seed}|local|${locInfo.regionId}|${parsed.totalSlots}|surprise`));
   if (localSurprise && !locInfo.sanctuary && !curRegState.hasDisaster) {
     const localOverridden = resolvePhenomenonBaseOverride(localSurprise, curRegState.base, parsed, cel);
     if (localOverridden !== curRegState.base) {
@@ -1523,51 +1279,6 @@ function axisRangeFit(val, min, max) {
   return { ok: true, score: 100, delta: 0 };
 }
 
-function getEntryAxisTarget(entry, reg, cel) {
-  const nm = entry ? entry.name : '';
-  const cond = entry ? (entry.weatherCondition || '') : '';
-  const arid = Boolean(reg && reg.id && /sahra|storm_desert|kemosh/.test(reg.id));
-
-  let tMin = 0; let tMax = 100;
-  let wMin = 0; let wMax = 100;
-  let mMin = 0; let mMax = 100;
-
-  // Temperature rules derived from matchEntryCondition
-  if (nm === '钻石尘') tMax = 18;
-  else if (nm === '幻日与日晕') tMax = 24;
-  else if (nm === '瞬霜') tMax = 26;
-  else if (cond === 'clear_cold') tMax = 30;
-  else if (cond === 'snow_or_cold') tMax = 32;
-  else if (nm === '夜之眼') tMax = 44;
-  else if (nm === '干热风') tMin = 52;
-  else if (nm === '沙尘暴') tMin = 38;
-  else if (nm === '花瓣雨与落叶暴' || nm === '彩鳞风' || nm === '蒲公英天' || nm === '紫梦晚风') tMin = 40;
-  else if (nm === '兽祖的风息') tMin = 36;
-  else if (nm === '妖精迷岚') tMin = 34;
-
-  // Moisture rules derived from pickBaseWeather + matchEntryCondition
-  if (nm === '圣艾尔摩之火' || cond === 'storm') { wMin = 80; wMax = 100; }
-  else if (cond === 'rain' || nm === '大地骤醒' || nm === '史莱姆雨') { wMin = 64; wMax = 100; }
-  else if (nm === '冷火雾' || cond === 'mist') { wMin = 55; wMax = 68; }
-  else if (nm === '太阳雨') { wMin = 45; wMax = 83; }
-  else if (nm === '干热风') { wMin = 0; wMax = 48; }
-  else if (nm === '沙尘暴') { wMin = 0; wMax = 42; }
-  else if (cond === 'wind') { wMin = 56; wMax = 83; }
-  else if (cond === 'clear' || cond === 'clear_cold' || nm === '极光爆发' || nm === '天帷大彗' || nm === '夜之眼' || nm === '流星雨' || nm === '星钟归中' || nm === '映天' || nm === '彩影之夜' || nm === '弓与翼的霜辉' || nm === '星环连闪' || nm === '绿闪' || nm === '云海光环' || nm === '游光' || nm === '纱虹' || nm === '归火石息' || nm === '金丝垂星' || nm === '祝圣恩典日') {
-    wMax = arid ? 39 : 53;
-    if (tMin < 25 && tMax > 24 && cond !== 'clear_cold' && nm !== '幻日与日晕' && nm !== '夜之眼') tMin = 25;
-  }
-
-  // Magic rules derived from mana tide / celestial / lunar gates
-  if (nm === '魔力失衡') mMin = 56;
-  else if (nm === '银叶潮') mMin = 52;
-  else if (nm === '史莱姆雨' || nm === '彩影之夜' || nm === '魔力涨潮') mMin = 68;
-  else if (nm === '魔力落潮') mMax = 30;
-  else if (entry && (entry.tier === 'celestial' || entry.tier === 'grace' || entry.tier === 'sovereign')) mMin = 35;
-
-  return { tMin, tMax, wMin, wMax, mMin, mMax, cel };
-}
-
 /**
  * Compute dynamic 3D radar & probability engineering breakdown for any Codex entry in current snapshot.
  */
@@ -1583,7 +1294,7 @@ function evaluateEntryRadar(entry, snapshot, opts) {
   const curW = isFinite(Number(ax.effectiveMoist)) ? Math.round(Number(ax.effectiveMoist)) : 50;
   const curM = isFinite(Number(ax.effectiveMagic)) ? Math.round(Number(ax.effectiveMagic)) : 50;
 
-  const spec = getEntryAxisTarget(entry, reg, cel);
+  const spec = getEntryAxisTarget(entry, reg, cel, dt);
   const tFit = axisRangeFit(curT, spec.tMin, spec.tMax);
   const wFit = axisRangeFit(curW, spec.wMin, spec.wMax);
   const mFit = axisRangeFit(curM, spec.mMin, spec.mMax);
@@ -1594,7 +1305,9 @@ function evaluateEntryRadar(entry, snapshot, opts) {
   const isBlocked = Boolean(o.isBlacklisted || (cand && cand.isBlacklisted));
   const isChased = Boolean((cand && cand.isChased) || (Array.isArray(snap.chasedNames) && snap.chasedNames.includes(entry.name))) && !isBlocked;
   const weight = isBlocked ? BLACKLIST_WEIGHT : (isChased ? 4 : 1);
-  const totalWeight = cands.reduce((s, c) => s + (c.isBlacklisted ? BLACKLIST_WEIGHT : (c.isChased ? 4 : 1)), 0);
+  const localTier = ['micro', 'grace', 'sovereign'].includes(entry.tier);
+  const totalWeight = cands.filter(c => Boolean(c.isLocalOnly) === localTier && (!localTier || (c.tier === 'micro') === (entry.tier === 'micro')))
+    .reduce((s, c) => s + (c.isBlacklisted ? BLACKLIST_WEIGHT : (c.isChased ? 4 : 1)), 0);
   const probPct = cand ? cand.probPct : 0;
 
   const regId = reg && reg.id;
@@ -1660,6 +1373,169 @@ function dtSafeMonth(m) {
   return m >= 4 && m <= 9;
 }
 
+// B1: one authoritative condition envelope feeds both matching and radar display.
+function resolveEntryConditionEnvelope(entry, ctx) {
+  const e = entry || {};
+  const nm = String(e.name || '');
+  const cond = ctx?.allowAllTags ? '' : e.weatherCondition;
+  const dt = ctx?.dt || {};
+  const kind = ctx?.base?.kind;
+  const temperatureLimits = {
+    '钻石尘': [0, 18], '幻日与日晕': [0, 24], '瞬霜': [0, 26], '夜之眼': [0, 44],
+    '干热风': [52, 100], '沙尘暴': [38, 100], '花瓣雨与落叶暴': [38, 100],
+    '彩鳞风': [40, 100], '蒲公英天': [40, 100], '紫梦晚风': [40, 100],
+    '兽祖的风息': [36, 100], '妖精迷岚': [34, 100]
+  };
+  const tempRange = temperatureLimits[nm] || (cond === 'clear_cold' ? [0, 30]
+    : cond === 'snow_or_cold' && kind !== 'snow' ? [0, 32] : [0, 100]);
+  const moistRange = nm === '干热风' ? [0, 48] : nm === '沙尘暴' ? [0, 42]
+    : nm === '圣艾尔摩之火' && kind !== 'storm' ? [80, 100]
+      : nm === '太阳雨' && kind !== 'rain_light' ? [45, 100]
+        : cond === 'mist' && kind !== 'mist' ? [55, 100]
+          : cond === 'wind' && kind !== 'wind' ? [0, 60] : [0, 100];
+  const magicRange = nm === '魔力失衡' ? [56, 100]
+    : nm === '银叶潮' && dt.month > 3 ? [52, 100] : [0, 100];
+  // Lunar and named celestial gates are calendar/sky gates, not invented mana bands.
+  return {
+    tempRange, moistRange, magicRange,
+    allowedWeatherKinds: cond ? [cond] : null,
+    requiresManaTide: nm === '史莱姆雨' || nm === '彩影之夜',
+    requiresJustCleared: nm === '霞光' || nm === '绚丽霞光' || nm === '云海与云瀑',
+    customCheck: null
+  };
+}
+
+function buildPlanCandidate(entry, probability, channel, blocked, chased) {
+  return { entry, probability: Math.max(0, probability), channel, isBlacklisted: blocked, isChased: chased };
+}
+
+function planResult(candidate) {
+  const e = candidate.entry;
+  return { kind: e.tier, name: e.name, summary: e.summary, icon: e.iconKey, entry: e };
+}
+
+function appendPlanCandidate(out, entry, probability, channel, chasedSet, blacklistSet, mutedSet) {
+  if (!entry || entry.disabled || probability <= 0 || (mutedSet && mutedSet.has(entry.name))) return;
+  const blocked = Boolean(blacklistSet && blacklistSet.has(entry.name));
+  const chased = Boolean(chasedSet && chasedSet.has(entry.name) && !blocked);
+  out.push(buildPlanCandidate(entry, probability, channel, blocked, chased));
+}
+
+function buildRegionSpecialPlan(seed, region, dt, base, axes, cel, loreCatalog, activeDisasters, chasedSet, blacklistSet, mutedSet, locInfoOpt, globalNames) {
+  const empty = { channel: 'macro', candidates: [], disaster: null };
+  if (!loreCatalog || !loreCatalog.enabled) return empty;
+  const active = (activeDisasters || []).find(d => d.regions.includes(region.id));
+  if (active) {
+    const entry = loreCatalog.byName && loreCatalog.byName[active.name];
+    return { channel: 'macro', candidates: [], disaster: { kind: 'disaster', name: active.name, summary: entry ? entry.summary : `${active.name}正在波及${region.shortName}`, icon: 'disaster', entry: entry || null, stage: active.stage || '持续中' } };
+  }
+  const candidates = [];
+  const isBlocked = n => Boolean(blacklistSet && blacklistSet.has(n));
+  const isChased = n => Boolean(chasedSet && chasedSet.has(n) && !isBlocked(n) && !(mutedSet && mutedSet.has(n)));
+  let remaining = 1;
+  const addStep = (entry, odds) => {
+    if (!entry || entry.disabled || mutedSet?.has(entry.name) || isManaResonanceConflict(entry, cel, globalNames) || odds <= 0) return;
+    const p = remaining * odds;
+    appendPlanCandidate(candidates, entry, p, 'macro', chasedSet, blacklistSet, mutedSet);
+    remaining *= (1 - odds);
+  };
+  const byName = loreCatalog.byName || {};
+  if (cel && cel.blueMoon && cel.blueMoon.manaTide && byName['魔力涨潮'] && !byName['魔力涨潮'].disabled) {
+    const slime = byName['史莱姆雨'];
+    if (slime && matchEntryCondition(slime, region, dt, base, axes, cel, locInfoOpt || null, false)) addStep(slime, isBlocked(slime.name) ? 0.03 : 0.45);
+    const color = byName['彩影之夜'];
+    if (color && matchEntryCondition(color, region, dt, base, axes, cel, locInfoOpt || null, false)) addStep(color, isBlocked(color.name) ? 0.04 : 1);
+  }
+  const causal = [];
+  if (region.id === 'bernes_fog' && dt.month === 12 && (dt.periodId === 'night' || (cel && cel.eternalNight)) && base.kind === 'clear') causal.push(['极光爆发', isChased('极光爆发') ? 0.85 : 0.72]);
+  if (!(cel && cel.eternalNight) && dt.periodId === 'dusk' && base.justCleared) causal.push(['霞光', isChased('霞光') ? 0.80 : 0.65]);
+  if (region.tags.includes('mountain') && base.justCleared) causal.push(['云海与云瀑', isChased('云海与云瀑') ? 0.78 : 0.60]);
+  causal.forEach(([name, odds]) => {
+    const entry = byName[name] || (name === '霞光' ? byName['绚丽霞光'] : null);
+    if (entry && matchEntryCondition(entry, region, dt, base, axes, cel, locInfoOpt || null, false)) addStep(entry, isBlocked(entry.name) ? 0.03 : odds);
+  });
+  const independent = new Set(candidates.map(c => c.entry.name));
+  const mana = (loreCatalog.enabledByTier.mana || []).filter(e => e.name === '魔力失衡' && axes.effectiveMagic >= 56 && !isManaResonanceConflict(e, cel));
+  const pool = (loreCatalog.enabledByTier.region || []).concat(loreCatalog.enabledByTier.celestial || [], mana)
+    .filter(e => !independent.has(e.name) && !isManaResonanceConflict(e, cel, globalNames) && matchEntryCondition(e, region, dt, base, axes, cel, locInfoOpt || null, false) && !mutedSet?.has(e.name));
+  if (pool.length) {
+    const hasChased = pool.some(e => chasedSet && chasedSet.has(e.name) && !isBlocked(e.name));
+    const allBlocked = pool.every(e => isBlocked(e.name));
+    const gate = allBlocked ? 0.04 : Math.min(0.68, (cel && cel.meteorPeak ? 0.55 : 0.34) + (hasChased ? 0.24 : 0));
+    const weights = pool.map(e => getCandidateWeight(e.name, chasedSet, blacklistSet));
+    const total = weights.reduce((a, b) => a + b, 0) || 1;
+    const poolMass = remaining * gate;
+    pool.forEach((e, i) => appendPlanCandidate(candidates, e, poolMass * weights[i] / total, 'macro', chasedSet, blacklistSet, mutedSet));
+  }
+  let cursor = 0;
+  candidates.forEach(c => { c.start = cursor; c.end = cursor + c.probability; cursor = c.end; });
+  return { channel: 'macro', candidates, disaster: null, totalProbability: cursor };
+}
+
+function buildLocalSurprisePlan(seed, locInfo, dt, base, axes, cel, loreCatalog, chasedSet, excludeNames, blacklistSet, mutedSet) {
+  const result = { channel: 'local', candidates: [] };
+  if (!locInfo || !locInfo.isOutdoor || locInfo.sanctuary || !loreCatalog || !loreCatalog.enabled) return result;
+  const excl = excludeNames instanceof Set ? excludeNames : new Set(Array.isArray(excludeNames) ? excludeNames : (excludeNames ? [excludeNames] : []));
+  const filt = tier => (loreCatalog.enabledByTier[tier] || []).filter(e => !excl.has(e.name) && !(mutedSet && mutedSet.has(e.name)) && matchEntryCondition(e, locInfo.region, dt, base, axes, cel, locInfo, false));
+  const rare = filt('grace').concat(filt('sovereign'));
+  const micro = filt('micro');
+  const blocked = e => Boolean(blacklistSet && blacklistSet.has(e.name));
+  const chased = pool => Boolean(chasedSet && pool.some(e => chasedSet.has(e.name) && !blocked(e)));
+  const rareGate = rare.length && rare.every(blocked) ? 0.01 : (chased(rare) ? 0.22 : 0.07);
+  const microGate = micro.length && micro.every(blocked) ? 0.03 : (chased(micro) ? 0.62 : 0.38);
+  let cursor = 0;
+  const addPool = (pool, mass) => { if (!pool.length) return; const weights = pool.map(e => getCandidateWeight(e.name, chasedSet, blacklistSet)); const total = weights.reduce((a, b) => a + b, 0) || 1; pool.forEach((e, i) => { const p = mass * weights[i] / total; appendPlanCandidate(result.candidates, e, p, 'local', chasedSet, blacklistSet, mutedSet); }); };
+  addPool(rare, rareGate);
+  addPool(micro, Math.max(0, microGate - (rare.length ? rareGate : 0)));
+  result.candidates.forEach(c => { c.start = cursor; c.end = cursor + c.probability; cursor = c.end; });
+  result.totalProbability = cursor;
+  return result;
+}
+
+function executeWeatherPlan(plan, roll) {
+  if (!plan) return null;
+  if (plan.disaster) return plan.disaster;
+  const r = Number(roll) || 0;
+  const hit = (plan.candidates || []).find(c => r >= c.start && r < c.end);
+  return hit ? planResult(hit) : null;
+}
+
+function evaluateRegionSpecial(seed, region, dt, base, axes, cel, loreCatalog, activeDisasters, chasedSet, blacklistSet, mutedSet, locInfoOpt) {
+  const salt = (locInfoOpt && locInfoOpt.subRegionId) ? `${region.id}|${locInfoOpt.subRegionId}` : region.id;
+  return executeWeatherPlan(buildRegionSpecialPlan(seed, region, dt, base, axes, cel, loreCatalog, activeDisasters, chasedSet, blacklistSet, mutedSet, locInfoOpt), rand01(`${seed}|${salt}|${dt.totalSlots}|spec`));
+}
+
+function evaluateLocalSurprise(seed, locInfo, dt, base, axes, cel, loreCatalog, chasedSet, excludeNames, blacklistSet, mutedSet) {
+  return executeWeatherPlan(buildLocalSurprisePlan(seed, locInfo, dt, base, axes, cel, loreCatalog, chasedSet, excludeNames, blacklistSet, mutedSet), rand01(`${seed}|local|${locInfo && locInfo.regionId}|${dt.totalSlots}|surprise`));
+}
+
+function projectWeatherCandidates(plan) {
+  if (!plan) return [];
+  if (plan.disaster) {
+    return [{ name: plan.disaster.name, tier: 'disaster', icon: 'disaster', probPct: 100, probability: 1, isHighProb: true, isChased: false, isBlacklisted: false, isLocalOnly: false, summary: plan.disaster.summary }];
+  }
+  return plan.candidates.map(({ entry, probability, channel, isChased, isBlacklisted }) => {
+    const probPct = Math.round(probability * 10000) / 100;
+    return { name: entry.name, tier: entry.tier, icon: entry.iconKey, probPct, probability, channel,
+      isHighProb: probPct >= 60, isChased, isBlacklisted, isLocalOnly: channel === 'local', summary: entry.summary };
+  });
+}
+
+function sortWeatherCandidates(rows) {
+  return rows.sort((a, b) => b.probability - a.probability || a.name.localeCompare(b.name, 'zh'));
+}
+
+function evaluateRegionCandidates(region, dt, base, axes, cel, loreCatalog, activeDisasters, locInfo, chasedSet, blacklistSet, mutedSet, excludeNames) {
+  const macro = buildRegionSpecialPlan('', region, dt, base, axes, cel, loreCatalog, activeDisasters, chasedSet, blacklistSet, mutedSet, locInfo);
+  const local = macro.disaster ? null : buildLocalSurprisePlan('', locInfo, dt, base, axes, cel, loreCatalog, chasedSet, excludeNames, blacklistSet, mutedSet);
+  return sortWeatherCandidates(projectWeatherCandidates(macro).concat(projectWeatherCandidates(local)));
+}
+
+function getEntryAxisTarget(entry, reg, cel, dt) {
+  const env = resolveEntryConditionEnvelope(entry, { region: reg, dt: dt || {}, cel });
+  return { tMin: env.tempRange[0], tMax: env.tempRange[1], wMin: env.moistRange[0], wMax: env.moistRange[1], mMin: env.magicRange[0], mMax: env.magicRange[1], cel };
+}
+
 module.exports = {
   hashStr,
   rand01,
@@ -1680,5 +1556,11 @@ module.exports = {
   isManaResonanceConflict,
   buildRegionSchedule,
   computeRegionSubRegions,
-  computeWorldWeather
+  computeWorldWeather,
+  resolveEntryConditionEnvelope,
+  buildRegionSpecialPlan,
+  buildLocalSurprisePlan,
+  executeWeatherPlan,
+  evaluateRegionSpecial,
+  evaluateLocalSurprise
 };

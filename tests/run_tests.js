@@ -6,7 +6,7 @@ const vm = require('vm');
 const { parseWorldTime, addDays, getCelestialState } = require('../src/calendar');
 const { REGIONS, mapDisasterToRegions, resolveLocation, getSubRegionsForRegion } = require('../src/regions');
 const { parseLoreEntries, findBracketedLoreTerms, parseBracketPair } = require('../src/loreScanner');
-const { computeWorldWeather, computeRegionSubRegions, matchEntryCondition, detectEternalNight, extractChasedPhenomena, extractAscensionState, detectWeatherMageAffinity, parseNarrativeWeatherSync, evaluateEntryRadar, resolvePhenomenonBaseOverride, resolveDisplayMoistLabel, evaluateRegionCandidates } = require('../src/engine');
+const { computeWorldWeather, computeRegionSubRegions, matchEntryCondition, detectEternalNight, extractChasedPhenomena, extractAscensionState, detectWeatherMageAffinity, parseNarrativeWeatherSync, evaluateEntryRadar, resolvePhenomenonBaseOverride, resolveDisplayMoistLabel, evaluateRegionCandidates, evaluateRegionSpecial, buildRegionSpecialPlan, buildLocalSurprisePlan, resolveEntryConditionEnvelope } = require('../src/engine');
 const { buildTavernWorldbookEntry } = require('../src/devEditor');
 const { buildPromptText, buildPromptResult, formatWeatherLoreForPrompt, loadCodex, recordCodexFromSnapshot, loadMemoBook, exportMemoDiaryText, importMemoDiaryText, toggleMemoPin, renameMemoGroup, upsertMemoSticker, removeMemoSticker, tearMemoPage, claimInboxPaper, dismissInboxPaper, clearInboxPapers, applyMemoCodexSync, loadFavoriteMemes, addFavoriteMeme, removeFavoriteMeme, listMemoVaultSnapshots, saveMemoVaultSnapshot, loadMemoShare, setMemoShare, clearMemoShare, toggleChasePin, loadBlacklist, toggleBlacklist, clearBlacklist, loadMutedPool, toggleMutedPool, clearMutedPool, loadPoolPolicy, savePoolPolicy, loadRealismMode, saveRealismMode, loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief, loadSubRegionBrief, saveSubRegionBrief, loadPureChassisMode, savePureChassisMode, getRealismTokenStats, extractNarrativeBodyForCodex, saveWeatherToChat } = require('../src/bridge');
 const { createTextFloatController, isNodeSkipped } = require('../src/textFloat');
@@ -5843,6 +5843,72 @@ test('Granular per-engine Token stats breakdown and creature title/batch journal
   assert.ok(stats.creatureChars === creatureText.length && stats.creatureTokens > 0, 'creature stats match creatureText');
   assert.strictEqual(stats.weatherLoreChars >= 0 && stats.weatherLoreTokens >= 0, true, 'weatherLore stats non-negative');
   assert.ok(stats.totalTokens >= stats.atmosBaseTokens + stats.creatureTokens, 'totalTokens accounts for sub-engines');
+});
+
+// B1 single-track probability scenarios. These deliberately compare the public picker
+// with the same plan that powers candidate display; no duplicated probability formula is allowed.
+test('B1: ten single-track weather-plan scenarios', () => {
+  const region = { id: 'bernes_fog', shortName: '雾晶港', tags: ['mountain'], subRegions: [] };
+  const dt = { month: 12, periodId: 'night', totalSlots: 48, weekdayChar: '一' };
+  const axes = { effectiveTemp: 55, effectiveMoist: 80, effectiveMagic: 70 };
+  const baseClear = { kind: 'clear', label: '晴朗', icon: 'sun', justCleared: false };
+  const baseRain = { kind: 'rain', label: '细雨', icon: 'rain', justCleared: false };
+  const mk = (name, tier, extra) => Object.assign({ name, tier, summary: name, iconKey: 'x', disabled: false }, extra || {});
+  const entries = [
+    mk('魔力涨潮', 'mana'), mk('史莱姆雨', 'region'), mk('彩影之夜', 'celestial'),
+    mk('极光爆发', 'region'), mk('霞光', 'region'), mk('云海与云瀑', 'region'),
+    mk('魔力失衡', 'mana'), mk('微观奇遇', 'micro'), mk('尊位奇遇', 'grace'), mk('灾厄', 'disaster')
+  ];
+  const catalog = { enabled: entries, byName: Object.fromEntries(entries.map(e => [e.name, e])), enabledByTier: {
+    region: entries.filter(e => e.tier === 'region'), celestial: entries.filter(e => e.tier === 'celestial'), mana: entries.filter(e => e.tier === 'mana'),
+    micro: entries.filter(e => e.tier === 'micro'), grace: entries.filter(e => e.tier === 'grace'), sovereign: [], disaster: entries.filter(e => e.tier === 'disaster')
+  } };
+  const cel = { eternalNight: false, blueMoon: { manaTide: true }, silverMoon: {}, ringVisible: false, meteorPeak: false };
+  const loc = { regionId: region.id, region, raw: '雾晶港外郊', isOutdoor: true, sanctuary: false, subRegionId: 'bernes_port' };
+  const publicProb = (args) => {
+    const plan = buildRegionSpecialPlan.apply(null, args);
+    const candidates = evaluateRegionCandidates(
+      args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[11], args[8], args[9], args[10]
+    );
+    for (const row of plan.candidates) {
+      assert.equal(candidates.find(c => c.channel === 'macro' && c.name === row.entry.name)?.probability, row.probability);
+      assert.ok(Math.abs(row.end - row.start - row.probability) < 1e-12);
+    }
+    return { plan, candidates };
+  };
+  const sampleRate = (args, expectedName, n = 50000) => {
+    let hits = 0;
+    const planArgs = args.slice(1);
+    for (let i = 0; i < n; i++) {
+      const picked = evaluateRegionSpecial('b1-' + i, ...planArgs);
+      if (picked && picked.name === expectedName) hits++;
+    }
+    const expected = publicProb(args).plan.candidates.find(c => c.entry.name === expectedName);
+    assert.ok(expected, expectedName + ' must be present in the public plan');
+    assert.ok(Math.abs(hits / n - expected.probability) < 0.02, expectedName + ' sampled probability follows public interval');
+  };
+  // 1 normal full-moon slime; 2 blacklist downgrade; 3 city location gate.
+  sampleRate(['seed', region, { ...dt, month: 4 }, baseRain, axes, cel, catalog, [], new Set(), new Set(), new Set(), loc], '史莱姆雨');
+  const blockedArgs = ['seed', region, { ...dt, month: 4 }, baseRain, axes, cel, catalog, [], new Set(), new Set(['史莱姆雨']), new Set(), loc];
+  assert.ok(publicProb(blockedArgs).plan.candidates.find(c => c.entry.name === '史莱姆雨').probability < 0.04);
+  assert.ok(!evaluateRegionCandidates(region, { ...dt, month: 4 }, baseRain, axes, cel, catalog, [], Object.assign({}, loc, { raw: '艾瑟嘉德城内' }), new Set(), new Set(), new Set()).some(c => c.name === '史莱姆雨'));
+  // 4 lunar color night, 5 December aurora, 6 dusk glow, 7 mountain cloud sea.
+  sampleRate(['seed', region, dt, baseClear, axes, cel, catalog, [], new Set(), new Set(), new Set(), loc], '彩影之夜');
+  sampleRate(['seed', region, dt, baseClear, axes, { ...cel, blueMoon: { manaTide: false } }, catalog, [], new Set(), new Set(), new Set(), loc], '极光爆发');
+  const dusk = { ...dt, periodId: 'dusk' };
+  const cleared = { ...baseClear, justCleared: true };
+  const clearedArgs = ['seed', region, dusk, cleared, axes, { ...cel, blueMoon: { manaTide: false } }, catalog, [], new Set(), new Set(), new Set(), loc];
+  sampleRate(clearedArgs, '霞光');
+  sampleRate(clearedArgs, '云海与云瀑');
+  // 8 chased causal odds use the same interval table; 9 local exclusion; 10 disaster short-circuit.
+  const chasedArgs = ['seed', region, dt, baseClear, axes, { ...cel, blueMoon: { manaTide: false } }, catalog, [], new Set(['极光爆发']), new Set(), new Set(), loc];
+  assert.ok(publicProb(chasedArgs).plan.candidates.find(c => c.entry.name === '极光爆发').probability > 0.8);
+  const local = buildLocalSurprisePlan('seed', loc, dt, baseClear, axes, cel, catalog, new Set(), new Set(['尊位奇遇']), new Set(), new Set());
+  assert.ok(!local.candidates.some(c => c.entry.name === '尊位奇遇'));
+  const disaster = { name: '灾厄', regions: [region.id], stage: '持续中' };
+  const locked = buildRegionSpecialPlan('seed', region, dt, baseClear, axes, cel, catalog, [disaster], new Set(), new Set(), new Set(), loc);
+  assert.strictEqual(locked.disaster.name, '灾厄');
+  assert.strictEqual(resolveEntryConditionEnvelope({ name: '花瓣雨与落叶暴' }, { region, dt }).tempRange[0], 38);
 });
 
 runAll();
