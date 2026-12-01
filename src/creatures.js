@@ -1,5 +1,6 @@
 const { stripWorkshopMeta } = require('./loreScanner');
 const { REGIONS, REGION_BY_ID, SUBREGION_BY_ID } = require('./regions');
+const { normalizeEnvironmentView } = require('./envKernel');
 
 const CREATURE_TITLE = /^(?:\[[^\]]+\]\s*)*?(?:\[(魔物)\]|\[DLC\]\[扩展\]\[(魔兽拓展(?:II|III)?|神兽拓展IV|亚龙拓展V|元素拓展VI|死灵拓展VII|异种拓展VIII)\])/;
 const EVENT_TITLE = /^(?:\[[^\]]+\])*\[DLC\]\[事件\]\[(潮陆裂天)\]\[<(神兽拓展IV)\](本体)$/;
@@ -212,8 +213,6 @@ function inferRarity(group, classification, habitat, level) {
 
 const SEASON_NAMES = ['春', '夏', '秋', '冬'];
 const PERIOD_LABELS = { morning: '清晨', noon: '白天', dusk: '黄昏', night: '夜间' };
-const WATER_TAGS = ['coast', 'ocean', 'coast_east', 'river', 'lake', 'wetland', 'swamp', 'oasis', 'hotspring', 'water', 'maritime'];
-const WATER_LOCATION = /黑滩|海岸|海边|海港|港口|海峡|远洋|大洋|海面|甲板|海船|船上|海底|海湾|外海|礁|湖|湿地|沼泽|深潭|河道|河床|暗河|温泉|热泉/;
 // Some habitat landmarks are below the resolution of the weather map.
 const SITE_LANDMARKS = { sahra: ['古代星宫'] };
 // Section 3 also treats the butterfly's low-angle light as a clear-weather cue.
@@ -284,10 +283,6 @@ const PERIOD_AFFINITY_PATTERNS = {
   dusk: /黄昏|傍晚|日落|暮色/,
   night: /夜晚|夜间|夜行|月夜|夜空|深夜/
 };
-const LOCALITY_INDOOR = /室内|屋内|房间|酒馆|旅馆|大殿|书房|地窖|密室|石屋|木屋|工坊内|地下城|矿坑深处/;
-const LOCALITY_ALLEY = /小巷|窄巷|巷道|街巷/;
-const LOCALITY_CHURCH = /教堂|圣殿|神殿|修道院/;
-const LOCALITY_CITY = /城区|城内|市区|城镇|广场|集市|学院/;
 
 const AFFINITY_ACTION = /偏好|喜[欢爱食在随乘]|喜借|活跃|最频繁|出没|活动|觅食|捕食|追逐|栖息|迁徙|迁移|迁游|移动|飞舞|漂浮|滑翔|集群|成群|浮现|游猎|巡游|进食|吞饮|才能|后(?:残留|凝聚)|随[^。；]{0,16}(?:移|游)|雷云团内部|巢穴周围常年/;
 const AFFINITY_CONTRARY = /不喜欢|不受|无视|并非|不分|休眠|冬眠|蛰伏|低活性|避暑|畏惧|畏光|讨厌|伪装|躲避|驱散|警惕|拖入|卷起|收集到|投射|现身时必然|自身就是/;
@@ -439,117 +434,25 @@ function parseCreatureEntries(entries) {
   return [...creatures.values()];
 }
 
-const REGION_SAFETY = {
-  exile_frozen: 22, nosgard: 67, frost_ridge: 55, augustium: 80, bernes_fog: 68,
-  vania_peaks: 58, beast_steppe: 57, storm_desert: 34, dragon_spine: 47, kemosh: 25,
-  elven_court: 78, endless_trees: 43, wailing_swamp: 27, sahra: 51, solentis: 74
-};
-const LOCAL_SAFETY = { city: 10, church: 8, road: 5, battlefield: -14, exile: -14, swamp: -10 };
-const WEATHER_SEVERITY = { clear: 5, partly: 10, cloudy: 18, mist: 27, rain_light: 32, wind: 42, rain: 52, snow: 60, storm: 88 };
-const NARROW_TAGS = ['city', 'church', 'indoor', 'alley', 'academy'];
-const OPEN_TAGS = ['mountain', 'coast', 'ocean', 'plain', 'exile', 'battlefield', 'swamp', 'desert', 'volcano', 'grassland', 'steppe', 'snowfield', 'high_altitude', 'cliff', 'cloudsea', 'river', 'wetland', 'island'];
 const clampCreatureAxis = value => Math.max(0, Math.min(100, value));
 
-function readCreatureSite(context) {
-  const { location, currentRegion, currentSubRegion } = context;
-  const regionId = context.regionId || context.region?.id || location?.regionId || currentRegion?.id;
-  const region = REGION_BY_ID[regionId];
-  const subId = context.subRegionId || location?.subRegionId || currentSubRegion?.id || currentRegion?.activeSubRegionId;
-  const sub = SUBREGION_BY_ID[subId];
-  const localSub = sub?.regionId === regionId ? sub : null;
-  const raw = location?.raw || '';
-  // The engine uses the first subregion as a weather representative for macro-only locations.
-  const subPlace = localSub && PLACES.find(place => place.id === regionId)?.subRegions.find(place => place.id === localSub.id);
-  const explicitSub = context.subRegionId || !location || localSub && (
-    localSub !== region.subRegions[0] || subPlace?.names.some(name => raw.includes(name))
-  );
-  const selectedSub = explicitSub ? localSub : null;
-  const tags = new Set([
-    ...(selectedSub?.tags || []), ...(context.tags || []), ...(location?.tags || []),
-    ...Object.entries(location?.microTags || {}).filter(([, enabled]) => enabled).map(([tag]) => tag)
-      .filter(tag => !raw || ['indoor', 'alley', 'river', 'lake', 'water'].includes(tag))
-  ]);
-  if (tags.has('citySquare') || LOCALITY_CITY.test(raw)) tags.add('city');
-  if (location?.isOutdoor === false || LOCALITY_INDOOR.test(raw)) tags.add('indoor');
-  if (LOCALITY_ALLEY.test(raw)) tags.add('alley');
-  if (LOCALITY_CHURCH.test(raw)) tags.add('church');
-  if (/官道|驿道|商道/.test(raw)) tags.add('road');
-  if (/古战场|战痕|埋骨/.test(raw)) tags.add('battlefield');
-  if (/沼泽|湿地/.test(raw)) tags.add('swamp');
-  return { regionId, region, localSub, selectedSub, tags, raw };
-}
-
-function readStandardEnvironment(context) {
-  return [context, context.environment, context.currentRegion?.environment].find(view => view?.schemaVersion === 1);
-}
-
 function getCreaturePoolGateMode(snapshot = {}) {
-  const context = readStandardEnvironment(snapshot) || snapshot;
-  const location = context.location;
-  if (location?.sanctuary) return 'sanctuary';
-  const { tags, selectedSub, raw } = readCreatureSite(context);
-  const humanSettlement = ['city', 'citySquare', 'academy', 'church', 'indoor'].some(tag => tags.has(tag))
-    || (location?.microTags?.citySquare && (selectedSub || !raw || /城|镇|广场|集市|学院/.test(raw)));
-  const exposed = ['battlefield', 'swamp', 'exile'].some(tag => tags.has(tag) || location?.microTags?.[tag]);
-  return humanSettlement && !exposed ? 'city' : 'wild';
-}
-
-function normalizeLegacyAxes(readings) {
-  return {
-    temperature: readings.effectiveTemp ?? readings.temp,
-    moisture: readings.effectiveMoist ?? readings.moist,
-    mana: readings.effectiveMagic ?? readings.magic ?? 50
-  };
-}
-
-function readLegacyWeather(context, regionId, localSub) {
-  const { currentRegion, currentSubRegion } = context;
-  const regionRow = currentRegion?.id === regionId ? currentRegion : null;
-  const subRow = currentSubRegion?.id === localSub?.id ? currentSubRegion : regionRow?.subRegions?.find(row => row.id === localSub?.id);
-  const readings = context.axes || subRow?.axes || regionRow?.axes || {};
-  const base = context.base || subRow?.base || regionRow?.base;
-  return {
-    axes: normalizeLegacyAxes(readings),
-    weather: base,
-    hasDisaster: context.hasDisaster || context.special?.kind === 'disaster'
-      || base?.kind === 'disaster' || (subRow ? subRow.special?.kind === 'disaster' : regionRow?.hasDisaster || regionRow?.special?.kind === 'disaster'),
-    activityWeather: subRegionId => context.base || regionRow?.subRegions?.find(row => row.id === subRegionId)?.base || base
-  };
+  return normalizeEnvironmentView(snapshot).ecology.gateMode;
 }
 
 function readEnvironment(context) {
-  const standard = readStandardEnvironment(context);
-  const scene = standard || context;
-  const { location, celestial, time } = scene;
-  const { regionId, region, localSub, selectedSub, tags, raw } = readCreatureSite(scene);
-  const weatherState = standard || readLegacyWeather(context, regionId, localSub);
-  // Legacy callers may pass explicit per-evaluation overrides alongside a full snapshot.
-  const overrides = context === standard ? {} : context;
-  const { temperature, moisture, mana } = overrides.axes ? normalizeLegacyAxes(overrides.axes) : weatherState.axes;
-  const base = overrides.base || weatherState.weather;
-  const hasDisaster = weatherState.hasDisaster || base?.kind === 'disaster' || overrides.hasDisaster || overrides.special?.kind === 'disaster';
-  const thermalExtremity = Number.isFinite(temperature) ? 2 * Math.abs(clampCreatureAxis(temperature) - 50) : 0;
-  const moistureExtremity = Number.isFinite(moisture) ? 2 * Math.abs(clampCreatureAxis(moisture) - 50) : 0;
-  const severity = WEATHER_SEVERITY[base?.kind] ?? 5;
-  const safety = clampCreatureAxis((REGION_SAFETY[regionId] ?? 50) + Object.entries(LOCAL_SAFETY)
-    .reduce((sum, [tag, delta]) => sum + (tags.has(tag) ? delta : 0), 0) - severity * 0.23 - (hasDisaster ? 32 : 0));
-  const intensity = clampCreatureAxis(0.35 * thermalExtremity + 0.20 * moistureExtremity + 0.45 * severity + (hasDisaster ? 40 : 0));
-  const eternalNight = scene.eternalNight || celestial?.eternalNight;
-  const whiteNight = !eternalNight && (base?.whiteNight || celestial?.arcticWhiteNight);
-  const period = eternalNight ? 'night' : whiteNight ? 'noon' : scene.periodId || time?.periodId;
-  const month = scene.month ?? time?.month;
-  const seasonIndex = scene.seasonIndex ?? time?.seasonIndex ?? (month >= 1 && month <= 12 ? Math.floor((month - 1) / 3) : null);
-  const season = SEASON_NAMES[seasonIndex] || SEASON_NAMES.find(name => (scene.season || time?.season || '').includes(name));
-  // Macro coast tags coexist with inland subregions. Use them only when the site is macro-level.
-  const hasWater = location?.isMaritime || WATER_LOCATION.test(raw)
-    || WATER_TAGS.some(tag => tags.has(tag) || (!selectedSub && region?.tags.includes(tag)));
-  const maxSize = NARROW_TAGS.some(tag => tags.has(tag)) ? 'medium'
-    : !selectedSub || OPEN_TAGS.some(tag => tags.has(tag)) ? 'colossal' : 'large';
-  const site = readEcologySite(scene, region, raw);
-  const activityBase = overrides.base || (standard ? standard.subRegionWeather?.[site.subRegionId] || base : weatherState.activityWeather(site.subRegionId));
+  const view = normalizeEnvironmentView(context, context.environment && context.axes ? { axes: context.axes } : undefined);
+  const { location, celestial, time, ecology, axes, weather } = view;
+  const regionId = location.regionId;
+  const region = REGION_BY_ID[regionId];
+  const season = SEASON_NAMES[time.seasonIndex] || SEASON_NAMES.find(name => String(time.season || '').includes(name));
+  const site = readEcologySite({ location, subRegionId: location.explicitSubRegionId }, region, location.raw);
   return {
-    regionId, region, temperature, moisture, safety, mana: clampCreatureAxis(mana), intensity,
-    hasWater, maxSize, period, season, weather: base?.label, activityBase, site, celestial
+    regionId, region, temperature: axes.temperature, moisture: axes.moisture, mana: axes.mana,
+    safety: ecology.habitatSafety, intensity: ecology.habitatIntensity,
+    hasWater: ecology.hasWater, maxSize: ecology.maxSize, period: ecology.effectivePeriod, season,
+    weather: weather.label, activityBase: context.base || view.subRegionWeather?.[site.subRegionId] || weather,
+    site, celestial
   };
 }
 

@@ -3,7 +3,7 @@
 
 const { PERIODS, parseWorldTime, addDays, getCelestialState } = require('./calendar');
 const { REGIONS, REGION_BY_ID, mapDisasterToRegions, resolveLocation } = require('./regions');
-const { readPhenologySiteTags, readEnvironmentSafety, readEnvironmentIntensity } = require('./phenology');
+const { buildStandardEnvironment, readEnvironmentTime, readEnvironmentAxes, readEnvironmentWeather } = require('./envKernel');
 
 const { hashStr, rand01 } = require('./poolKernel');
 
@@ -1190,50 +1190,6 @@ function computeRegionSubRegions(regionId, ctx) {
   });
 }
 
-function readEnvironmentTime(time) {
-  const { year, month, day, totalDays, totalSlots, periodId, seasonIndex, season } = time;
-  return Object.freeze({ year, month, day, totalDays, totalSlots, periodId, seasonIndex, season });
-}
-
-function readEnvironmentAxes({ effectiveTemp, effectiveMoist, effectiveMagic }) {
-  return Object.freeze({ temperature: effectiveTemp, moisture: effectiveMoist, mana: effectiveMagic });
-}
-
-function readEnvironmentWeather({ kind, label, icon, whiteNight }) {
-  return Object.freeze({ kind, label, icon, whiteNight: Boolean(whiteNight) });
-}
-
-// Publish the resolved local conditions after all current-weather overrides have been applied.
-function buildEnvironmentView(seed, location, time, celestial, region, subRegion) {
-  const { raw, regionId, subRegionId, isOutdoor, isMaritime, sanctuary, microTags } = location;
-  const weather = readEnvironmentWeather(subRegion?.base || region.base);
-  const axes = subRegion?.axes || region.axes;
-  const { tags } = readPhenologySiteTags(location);
-  const specialKind = (subRegion ? subRegion.special : region.special)?.kind;
-  const hasDisaster = weather.kind === 'disaster' || specialKind === 'disaster';
-  const subRegionWeather = Object.fromEntries(region.subRegions.map(row => [row.id, readEnvironmentWeather(row.base)]));
-  return Object.freeze({
-    schemaVersion: 1,
-    seed,
-    location: Object.freeze({ raw, regionId, subRegionId, isOutdoor, isMaritime, sanctuary: Boolean(sanctuary), microTags: Object.freeze({ ...microTags }) }),
-    time: readEnvironmentTime(time),
-    axes: Object.freeze({ ...readEnvironmentAxes(axes), safety: readEnvironmentSafety(location, tags, weather, hasDisaster), intensity: readEnvironmentIntensity(weather, axes) }),
-    weather,
-    subRegionWeather: Object.freeze(subRegionWeather),
-    hasDisaster,
-    specialKind,
-    droughtWarn: region.droughtWarn,
-    celestial: Object.freeze({
-      eternalNight: celestial.eternalNight,
-      arcticWhiteNight: celestial.arcticWhiteNight,
-      cometPeak: celestial.cometPeak,
-      meteorPeak: celestial.meteorPeak,
-      blueMoon: Object.freeze({ manaTide: celestial.blueMoon.manaTide, manaEbb: celestial.blueMoon.manaEbb })
-    }),
-    forecastNext: region.forecastNext
-  });
-}
-
 /**
  * Compute full continent weather snapshot + 3-day non-spoiler forecasts for a given message state.
  */
@@ -1521,14 +1477,15 @@ function computeWorldWeather(params) {
     }
   }
 
-  const environment = buildEnvironmentView(seed, locInfo, parsed, cel, curRegState, currentSubRegion);
+  const environment = buildStandardEnvironment({ seed, location: locInfo, time: parsed, celestial: cel,
+    currentRegion: curRegState, currentSubRegion, localSurprise });
   curRegState.environment = environment;
 
   return {
     version: '1.5.5',
     seed,
     environment,
-    forecastNext: environment.forecastNext,
+    forecastNext: curRegState.forecastNext,
     time: parsed,
     celestial: cel,
     upcomingCelestial,

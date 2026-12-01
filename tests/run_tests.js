@@ -5304,16 +5304,41 @@ test('Leyline resentment requires both mana and imbalance at a matching site', (
   assert.equal(active(100, 15, 70), false);
 });
 
-test('Phenology dependency graph has no cycles or imports into the engine or creatures', () => {
+test('Environment consumers have no cycles, sibling-domain or presentation dependencies', () => {
   const walk = (file, stack = []) => {
     assert.ok(!stack.includes(file), [...stack, file].join(' -> '));
-    assert.doesNotMatch(path.basename(file), /^(engine|creatures|creaturePool|bridge|main|ui)\.js$/);
+    if (stack.length) assert.doesNotMatch(path.basename(file), /^(engine|phenology|creatures|creaturePool|bridge|main|ui)\.js$/);
     const code = fs.readFileSync(file, 'utf8');
     for (const [, dependency] of code.matchAll(/\brequire\(['"](\.[^'"]+)['"]\)/g)) {
       walk(require.resolve(path.resolve(path.dirname(file), dependency)), [...stack, file]);
     }
   };
-  walk(require.resolve('../src/phenology'));
+  for (const domain of ['engine', 'phenology', 'creatures', 'envKernel']) walk(require.resolve('../src/' + domain));
+});
+
+test('Standard environment survives compact history with both safety axes and subregion weather', () => {
+  const { buildCompactSnapshot } = require('../src/bridge');
+  const { normalizeEnvironmentView } = require('../src/envKernel');
+  const live = ecologyFixture('奥古斯提姆帝国-艾瑟嘉德广场');
+  const compact = JSON.parse(JSON.stringify(buildCompactSnapshot(live)));
+  const view = normalizeEnvironmentView(compact);
+  assert.equal(view.schemaVersion, 1);
+  assert.deepEqual(view.ecology, live.environment.ecology);
+  assert.deepEqual(view.subRegionWeather, live.environment.subRegionWeather);
+  assert.deepEqual(view.anomalies, live.environment.anomalies);
+  assert.ok(Number.isFinite(view.ecology.habitatSafety));
+  assert.notEqual(view.axes.safety, view.ecology.habitatSafety);
+  assert.ok(Object.isFrozen(live.environment.ecology));
+  assert.strictEqual(normalizeEnvironmentView(live), live.environment);
+  const disaster = normalizeEnvironmentView({
+    location: { regionId: 'augustium' },
+    axes: { temperature: 50, moisture: 50, mana: 50 },
+    weather: { kind: 'disaster' }
+  });
+  assert.equal(disaster.axes.safety, 21);
+  assert.equal(disaster.axes.intensity, 45);
+  assert.equal(disaster.ecology.habitatSafety, 25);
+  assert.equal(disaster.ecology.habitatIntensity, 85);
 });
 
 test('Chat bridge keeps objective monitoring but excludes fixed phenology entries in pure chassis mode', () => {

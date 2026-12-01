@@ -1,5 +1,5 @@
 const { rand01 } = require('./poolKernel');
-const { REGION_BY_ID, SUBREGION_BY_ID } = require('./regions');
+const { environmentOf, environmentSeasonIndex, phenologyShelterBase, readPhenologySiteTags, readEnvironmentSafety, readEnvironmentIntensity, CLIMATE_FAMILY_BY_TYPE, projectPhysicalTempC } = require('./envKernel');
 
 const SLOTS_PER_DAY = 4;
 const DAYS_PER_SEASON = 90;
@@ -26,29 +26,7 @@ const CLIMATE_AXES = ['temperature', 'moisture', 'mana'];
 const CLIMATE_DELTAS = ['temp', 'moist', 'magic'];
 const HIGH_COLD_TAGS = ['arctic', 'arctic_edge', 'snowfield', 'cold', 'high_altitude'];
 const MIGRATION_CLIMATES = ['temperate_plain', 'steppe', 'magical_forest_coast', 'mist_coast', 'rainforest', 'subarctic_maritime'];
-const INHERITABLE_REGION_TAGS = new Set([
-  'arctic', 'arctic_edge', 'cold', 'high_altitude',
-  'plain', 'steppe', 'grassland', 'forest', 'rainforest', 'desert',
-  'volcano', 'dragon', 'ash', 'arcane', 'fairy', 'mist', 'wind', 'mineral', 'undead', 'exile'
-]);
-const SETTLED_SITE_TAGS = ['city', 'church', 'academy', 'port', 'citySquare'];
-const HAZARDOUS_SITE_TAGS = ['swamp', 'battlefield', 'ash', 'undead', 'exile'];
-const ENVIRONMENT_WEATHER_SEVERITY = Object.freeze({ clear: 5, partly: 10, cloudy: 18, mist: 27, rain_light: 32, wind: 42, rain: 52, snow: 60, storm: 88, disaster: 100 });
 const CALM_PROJECTION_CUE = '时序与水土气机平顺，暂无显著蓄压异动倾向';
-const CLIMATE_FAMILY_BY_TYPE = Object.freeze({
-  arctic: 'cryo_alpine', subarctic_maritime: 'cryo_alpine', alpine_cold: 'cryo_alpine', high_alpine: 'cryo_alpine',
-  storm_desert: 'arid_sand', arid_desert: 'arid_sand',
-  volcanic_geothermal: 'geothermal_ash', dragon_wild: 'geothermal_ash',
-  mist_coast: 'arcane_mist', magical_forest_coast: 'arcane_mist',
-  rainforest: 'humid_mire', necrotic_swamp: 'humid_mire',
-  tropical_marine: 'marine_archipelago',
-  temperate_plain: 'temperate_open', steppe: 'temperate_open'
-});
-const THERMAL_INERTIA_BY_FAMILY = Object.freeze({
-  marine_archipelago: 0.35, humid_mire: 0.40, arcane_mist: 0.48, temperate_open: 0.58,
-  geothermal_ash: 0.60, cryo_alpine: 0.65, arid_sand: 0.75
-});
-const CELSIUS_SPLINE_KNOTS = [[0, -36], [12, -16], [20, -5], [24, 0], [40, 10], [60, 22], [80, 35], [100, 46]];
 const COMPOUND_PROJECTION_RULES = Object.freeze({
   'drought+heat': '燥热彼此叠压，水汽消散尤快',
   'cold+imbalance': '寒潮伴随乱流，风雪侵袭更显凛冽',
@@ -189,85 +167,12 @@ const fraction = value => clampPhenology(value, 0, 1);
 const mod = (value, size) => ((value % size) + size) % size;
 const slotSeason = slot => Math.floor(mod(Math.floor(slot / SLOTS_PER_DAY), DAYS_PER_SEASON * 4) / DAYS_PER_SEASON);
 
-function phenologyShelterBase(location, tags) {
-  return location.sanctuary ? 100 : location.isOutdoor === false ? 82
-    : SETTLED_SITE_TAGS.some(tag => tags.has(tag)) ? 72
-      : HAZARDOUS_SITE_TAGS.some(tag => tags.has(tag)) ? 40 : 48;
-}
-
-function readEnvironmentSafety(location, tags, weather, hasDisaster) {
-  const severity = ENVIRONMENT_WEATHER_SEVERITY[weather.kind] || 5;
-  return clampPhenology(phenologyShelterBase(location, tags) - 0.23 * severity - (hasDisaster ? 28 : 0));
-}
-
-function readEnvironmentIntensity(weather, axes) {
-  const thermal = 2 * Math.abs((axes.effectiveTemp ?? 50) - 50);
-  const moisture = 2 * Math.abs((axes.effectiveMoist ?? 50) - 50);
-  const severity = ENVIRONMENT_WEATHER_SEVERITY[weather.kind] || 5;
-  return clampPhenology(0.35 * thermal + 0.2 * moisture + 0.45 * severity);
-}
-
-function environmentOf(input = {}) {
-  const view = input.environment || input.currentRegion?.environment;
-  const location = view?.location || input.location || {};
-  const region = input.currentRegion || input.regions?.[location.regionId];
-  const subRegion = input.currentSubRegion || region?.subRegions?.find(row => row.id === location.subRegionId);
-  const local = subRegion || region;
-  if (!view && !local) return input;
-  const axes = local?.axes || {};
-  const weather = view?.weather || local?.base || {};
-  const specialKind = view?.specialKind ?? local?.special?.kind ?? input.specialKind;
-  const hasDisaster = view?.hasDisaster ?? Boolean(input.hasDisaster || weather.kind === 'disaster' || specialKind === 'disaster'
-    || (!subRegion && region?.hasDisaster));
-  const resolvedAxes = view?.axes || {};
-  const temperature = resolvedAxes.temperature ?? axes.effectiveTemp;
-  const moisture = resolvedAxes.moisture ?? axes.effectiveMoist;
-  return {
-    ...view,
-    seed: view?.seed ?? input.seed,
-    location,
-    time: view?.time || input.time,
-    axes: {
-      temperature, moisture, mana: resolvedAxes.mana ?? axes.effectiveMagic,
-      safety: resolvedAxes.safety ?? readEnvironmentSafety(location, readPhenologySiteTags(location).tags, weather, hasDisaster),
-      intensity: resolvedAxes.intensity ?? readEnvironmentIntensity(weather, { effectiveTemp: temperature, effectiveMoist: moisture })
-    },
-    weather,
-    hasDisaster,
-    specialKind,
-    droughtWarn: view?.droughtWarn ?? region?.droughtWarn ?? input.droughtWarn,
-    localSurprise: input.localSurprise || view?.localSurprise,
-    celestial: { ...input.celestial, ...view?.celestial },
-    forecastNext: view?.forecastNext || input.forecastNext || region?.forecastNext
-  };
-}
-
-function readPhenologySiteTags(location) {
-  const region = REGION_BY_ID[location.regionId];
-  const candidate = SUBREGION_BY_ID[location.subRegionId];
-  const subRegion = candidate?.regionId === region?.id ? candidate : undefined;
-  const regionTags = region?.tags || [];
-  const tags = new Set(subRegion ? [...regionTags.filter(tag => INHERITABLE_REGION_TAGS.has(tag)), ...subRegion.tags] : regionTags);
-  for (const [tag, present] of Object.entries(location.microTags || {})) {
-    if (!present) continue;
-    // These flags also inherit macro-region tags. A resolved inland site uses local tags.
-    if (subRegion && (tag === 'forest' || tag === 'coast' || tag === 'swamp')) continue;
-    tags.add(tag);
-  }
-  const leafRaw = String(location.raw || '').split(/[-·]/).pop() || '';
-  if (/港|海岸|沿海|海湾|群岛|环礁/.test(leafRaw)) tags.add('coast');
-  if (/沼泽|湿地/.test(leafRaw)) tags.add('swamp');
-  return { region, subRegion, tags };
-}
-
 function readSite(snapshot) {
   const view = environmentOf(snapshot);
   const location = view.location || {};
   const { region, subRegion, tags } = readPhenologySiteTags(location);
   const time = view.time || {};
-  const season = Number.isInteger(time.seasonIndex) ? clampPhenology(time.seasonIndex, 0, 3)
-    : time.month >= 1 && time.month <= 12 ? Math.floor((time.month - 1) / 3)
-      : Number.isSafeInteger(time.totalSlots) ? slotSeason(time.totalSlots) : 0;
+  const season = environmentSeasonIndex(time);
   const dayInSeason = time.month >= 1 && time.month <= 12
     ? mod(time.month - 1, 3) * 30 + clampPhenology(time.day || 1, 1, 30) - 1 : HISTORY_SLOTS;
   const totalSlots = Number.isSafeInteger(time.totalSlots) ? time.totalSlots
@@ -315,7 +220,7 @@ function overlayReadings(estimate, view, creaturePicked) {
   readings.celestialPeak = view.celestial?.cometPeak || view.celestial?.meteorPeak;
   readings.specialKind = view.specialKind ?? view.special?.kind;
   readings.disaster = Boolean(view.hasDisaster || readings.weatherKind === 'disaster' || readings.specialKind === 'disaster');
-  readings.localKind = view.localSurprise?.kind;
+  readings.localKind = view.localSurpriseKind ?? view.localSurprise?.kind;
   readings.encounter = Boolean((creaturePicked ?? view.creaturePicked)?.length);
   readings.droughtWarn = view.droughtWarn;
   return readings;
@@ -458,22 +363,6 @@ function projectPhenology({ climateFamily, location }, slots) {
   const baseCue = (tier === 'elevated' ? cell.elevated : cell.critical) + (suffix ? `；${suffix}` : '');
   const cue = location.sanctuary ? `结界外${baseCue}，帷幕内仍维持恒温静谧` : baseCue;
   return { climateFamily, tier, dominantSlots, cue };
-}
-
-function projectPhysicalTempC(snapshot = {}) {
-  const site = readSite(snapshot);
-  const base = normalAxes(site, site.season).temperature;
-  const effective = (site.view.axes || site.view).temperature;
-  // The sanctuary reference is 21°C, inside the 40–60 spline segment.
-  const calibratedAxis = site.location.sanctuary ? 40 + (21 - 10) * (60 - 40) / (22 - 10)
-    : clampPhenology(base + THERMAL_INERTIA_BY_FAMILY[site.climateFamily] * ((Number.isFinite(effective) ? effective : base) - base));
-  const upper = CELSIUS_SPLINE_KNOTS.findIndex(([x], index) => index > 0 && calibratedAxis <= x);
-  const [x0, y0] = CELSIUS_SPLINE_KNOTS[upper - 1];
-  const [x1, y1] = CELSIUS_SPLINE_KNOTS[upper];
-  const c = site.location.sanctuary ? 21 : y0 + (y1 - y0) * (calibratedAxis - x0) / (x1 - x0);
-  // A positive sub-tenth reading must not round back onto the freezing boundary.
-  const celsius = calibratedAxis > 24 ? Math.max(0.1, Math.round(c * 10) / 10) : Math.round(c * 10) / 10 + 0;
-  return { celsius, display: `${Math.round(c)}°C`, calibratedAxis };
 }
 
 module.exports = {

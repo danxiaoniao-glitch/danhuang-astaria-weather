@@ -31,15 +31,16 @@ const UI_MODULES = [
 ];
 
 const ORDER_PLAYER = [
-  'creatureJournal.js',
+  'poolKernel.js',
   'calendar.js',
   'regions.js',
+  'envKernel.js',
   'loreScanner.js',
-  'poolKernel.js',
-  'engine.js',
+  'creatureJournal.js',
   'creatures.js',
   'creaturePool.js',
   'phenology.js',
+  'engine.js',
   'icons.js',
   'bridge.js',
   'devEditor.js',
@@ -50,25 +51,7 @@ const ORDER_PLAYER = [
   'main.js'
 ];
 
-const ORDER_DEV = [
-  'creatureJournal.js',
-  'calendar.js',
-  'regions.js',
-  'loreScanner.js',
-  'poolKernel.js',
-  'engine.js',
-  'creatures.js',
-  'creaturePool.js',
-  'phenology.js',
-  'icons.js',
-  'bridge.js',
-  'devEditor.js',
-  ...UI_MODULES,
-  'memoBook.js',
-  'textFloat.js',
-  'ui.js',
-  'main.js'
-];
+const ORDER_DEV = ORDER_PLAYER;
 
 function stripCommonJs(code, filename) {
   // Keep generated bundles stable regardless of the checkout's working-tree EOL.

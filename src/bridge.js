@@ -595,6 +595,11 @@ function buildCompactSnapshot(snapshot) {
       microTags: snapshot.location.microTags
     },
     ...(snapshot.environment ? { environment: {
+      schemaVersion: snapshot.environment.schemaVersion,
+      ecology: snapshot.environment.ecology,
+      anomalies: snapshot.environment.anomalies,
+      subRegionWeather: snapshot.environment.subRegionWeather,
+      localSurpriseKind: snapshot.environment.localSurpriseKind,
       seed: snapshot.environment.seed,
       location: snapshot.environment.location,
       time: snapshot.environment.time,
