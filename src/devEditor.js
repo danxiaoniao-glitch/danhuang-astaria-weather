@@ -213,7 +213,8 @@ async function savePhenomenonToWorldbook(host, form) {
     }
   }
 
-  return { ok: true, book: targetBook, entryName: probeEntry.name, replaced, count: existing.length };
+  const uid = existing.find(entry => entry.name === probeEntry.name)?.uid;
+  return { ok: true, book: targetBook, uid, entryName: probeEntry.name, replaced, count: existing.length };
 }
 
 function buildAuthoringGuideText() {
@@ -234,7 +235,28 @@ function buildAuthoringGuideText() {
   ].join('\n');
 }
 
+function createWeatherAuthoringFacade(host, refresh) {
+  function requireWeather(domainId) {
+    if (domainId !== 'weather') throw new TypeError(`No authoring adapter for ${domainId}`);
+  }
+  return {
+    async listWritableBooks() { return listAvailableWorldbooks(host); },
+    previewEntry(domainId, form) {
+      requireWeather(domainId);
+      const entry = buildTavernWorldbookEntry(form, 0);
+      return { title: entry.name, content: entry.content, entry };
+    },
+    async saveEntry(domainId, form) {
+      requireWeather(domainId);
+      const result = await savePhenomenonToWorldbook(host, form);
+      if (result.ok) await refresh();
+      return { ...result, bookName: result.book };
+    }
+  };
+}
+
 module.exports = {
+  createWeatherAuthoringFacade,
   DEV_TIER_META,
   COVENANT_CLAUSES,
   AUTHOR_DEDICATION,

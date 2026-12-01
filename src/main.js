@@ -1,21 +1,23 @@
-const { createEnvironmentExtensionRegistry } = require('./envKernel');
+const { createEnvironmentExtensionRegistry, projectPhysicalTempC } = require('./envKernel');
 const { createDomainRegistry, domainFrozenDto } = require('./domainRegistry');
 const { createPoolCodexService } = require('./poolCodexService');
 const { createInjectionRegistry } = require('./injectionRegistry');
-const { createTurnCoordinator } = require('./turnCoordinator');
+const { createTurnCoordinator, createAstariaApi } = require('./turnCoordinator');
 // Main TavernHelper Orchestrator for Astaria World Weather & Celestial Forecast
 
 const { scanActiveWorldbooks, parseLoreEntries, findBracketedLoreTerms, parseBracketPair } = require('./loreScanner');
-const { parseCreatureEntries } = require('./creatures');
+const { parseCreatureEntries, evaluateCreature } = require('./creatures');
 const { CREATURE_POOL_MODES, computeCreaturePool, buildCreaturePrompt, buildCreatureDirectory, hasCreatureApproachIntent } = require('./creaturePool');
 const { CREATURE_JOURNAL_KEY, loadCreatureJournal, replayCreatureJournal, creatureLitKeys } = require('./creatureJournal');
 const { hashStr } = require('./poolKernel');
 const { createChatVarVault, createUiLayoutVault, createSharedPrefsStore, resolveAstariaStorage } = require('./storageAdapter');
 const { findMapInHost } = require('./ui/host/docBridge');
-const { computeWorldWeather, computeRegionSubRegions, extractChasedPhenomena } = require('./engine');
+const { computeWorldWeather, computeRegionSubRegions, evaluateEntryRadar, extractChasedPhenomena } = require('./engine');
 const {
   saveWeatherToChat, readWeatherHistory, loadCodex, recordCodexFromSnapshot,
-  loadMemoBook, ackMemoTurn, buildTurnKey,
+  loadMemoBook, ackMemoTurn, buildTurnKey, saveMemoNote, toggleMemoPin, renameMemoGroup, upsertMemoSticker, removeMemoSticker,
+  tearMemoPage, claimInboxPaper, dismissInboxPaper, clearInboxPapers, applyMemoCodexSync, listMemoVaultSnapshots,
+  saveMemoVaultSnapshot, setMemoShare, loadFavoriteMemes, addFavoriteMeme, removeFavoriteMeme, importMemoDiaryText, exportMemoDiaryText,
   loadChasePins, toggleChasePin, loadBlacklist, saveBlacklist, toggleBlacklist, clearBlacklist,
   loadMutedPool, saveMutedPool, toggleMutedPool, clearMutedPool, loadPoolPolicy, savePoolPolicy,
   loadMemoShare, clearMemoShare, loadRealismMode, saveRealismMode,
@@ -23,6 +25,7 @@ const {
   loadSubRegionBrief, saveSubRegionBrief, loadPureChassisMode, savePureChassisMode,
   getRealismTokenStats, estimateTextTokens, extractNarrativeBodyForCodex, VAR_MAGE_BIAS
 } = require('./bridge');
+const { createWeatherAuthoringFacade } = require('./devEditor');
 const { createTextFloatController } = require('./textFloat');
 const { createMemoBookController } = require('./memoBook');
 const { createMapUiController } = require('./ui');
@@ -533,6 +536,166 @@ function bootAstariaWeather(host) {
     busy: false,
     queuedSync: null
   };
+  const legacyMap = makeLegacyMapOptions();
+  const resync = () => syncLatest(false, { skipCodex: true });
+  const varsNow = () => h.getVariables?.({ type: 'chat' }) || {};
+  const policyFor = id => id === 'creature' ? {
+    enabled: STATE.creature.enabled, modes: STATE.creature.poolModes, mutedIds: STATE.creature.mutedIds, global: loadPoolPolicy(h)
+  } : id === 'weather' ? {
+    enabled: true, modes: Object.fromEntries([
+      ...loadChasePins(h).items.map(row => [row.name, 'up']), ...loadBlacklist(h).map(name => [name, 'down'])
+    ]), mutedIds: loadMutedPool(h), global: loadPoolPolicy(h)
+  } : pools.getPoolPolicy(id);
+  const memoOperations = { loadMemoBook, saveMemoNote, toggleMemoPin, renameMemoGroup, upsertMemoSticker, removeMemoSticker,
+    tearMemoPage, claimInboxPaper, dismissInboxPaper, clearInboxPapers, applyMemoCodexSync, listMemoVaultSnapshots,
+    saveMemoVaultSnapshot, loadMemoShare, setMemoShare, clearMemoShare, loadFavoriteMemes, addFavoriteMeme, removeFavoriteMeme, importMemoDiaryText };
+  const memoApi = Object.freeze({ exportMemoDiaryText, ...Object.fromEntries(Object.entries(memoOperations).map(([name, fn]) => [name, (...args) => {
+    const result = fn(h, ...args);
+    if (!/^(load|list)/.test(name)) publishApi(['memo', 'codex']);
+    return domainFrozenDto(result);
+  }])) });
+  const { api: astariaApi, publish: publishApi } = createAstariaApi({
+    version: SCRIPT_VERSION, buildToken: typeof ASTARIA_BUILD_TOKEN === 'undefined' ? null : ASTARIA_BUILD_TOKEN,
+    namespaces: {
+      store: {
+        getSnapshot: () => STATE.lastSnapshot,
+        getFloorSnapshot: id => readWeatherHistory(varsNow()).find(row => Number(row.msgId) === Number(id))?.snapshot || null,
+        getPrefs: prefsStore.snapshot,
+        async patchPrefs(partial) {
+          prefsStore.patch(partial);
+          STATE.creature.enabled = prefsStore.get('modCreature');
+          STATE.textFloatCtrl?.refresh();
+          await resync();
+          return prefsStore.snapshot();
+        }
+      },
+      domains: {
+        register(spec) {
+          if (['weather', 'creature', 'phenology'].includes(spec?.id)) throw new Error('Built-in domain ID');
+          domains.registerDomain(spec);
+        },
+        unregister: id => !['weather', 'creature', 'phenology'].includes(id) && domains.unregister(id),
+        list: () => domains.list().map(row => ({ ...row, enabled: policyFor(row.id).enabled })),
+        getCatalog: domains.getCatalog,
+        getEvaluatedState: id => id === 'creature' ? STATE.creature : domains.getEvaluatedState(id),
+        refreshCatalogs: force => syncLatest(Boolean(force))
+      },
+      pool: {
+        isDomainEnabled: id => policyFor(id).enabled,
+        async setDomainEnabled(id, enabled) {
+          if (id === 'creature') return legacyMap.setCreatureEnabled(enabled);
+          if (id === 'weather' || id === 'phenology') throw new Error('Core domain is always enabled');
+          pools.patchPolicy(id, { enabled: Boolean(enabled) });
+          await resync();
+        },
+        getItemPolicy(id, itemId) {
+          const policy = policyFor(id);
+          return { mode: policy.modes[itemId] || 'normal', muted: policy.mutedIds.includes(itemId) };
+        },
+        async setItemMode(id, itemId, mode) {
+          if (!CREATURE_POOL_MODES.has(mode)) throw new TypeError('Invalid pool mode');
+          if (id === 'creature') return legacyMap.setCreaturePoolMode(itemId, mode);
+          if (id === 'weather') {
+            const pins = loadChasePins(h).items.filter(row => row.name === itemId);
+            if (mode !== 'up') for (const pin of pins) toggleChasePin(h, pin.name, pin.regionId, getLatestMessageId());
+            if (mode === 'up' && !pins.length) toggleChasePin(h, itemId, '__all__', getLatestMessageId());
+            saveBlacklist(h, [...loadBlacklist(h).filter(name => name !== itemId), ...(mode === 'down' ? [itemId] : [])]);
+          } else pools.patchPolicy(id, { modes: { ...policyFor(id).modes, [itemId]: mode } });
+          await resync();
+        },
+        async toggleItemMuted(id, itemId) {
+          if (id === 'weather') return (await legacyMap.toggleMutedPool(itemId))?.muted;
+          if (id === 'creature') {
+            await legacyMap.toggleCreatureMuted(itemId);
+            return STATE.creature.mutedIds.includes(itemId);
+          }
+          const muted = new Set(policyFor(id).mutedIds);
+          if (!muted.delete(itemId)) muted.add(itemId);
+          pools.patchPolicy(id, { mutedIds: [...muted] });
+          await resync();
+          return muted.has(itemId);
+        },
+        getGlobalPolicy: id => policyFor(id).global,
+        async setGlobalPolicy(id, patch) {
+          if (id === 'weather' || id === 'creature') return legacyMap.setPoolPolicy(patch);
+          pools.patchPolicy(id, { global: { ...policyFor(id).global, ...patch } });
+          await resync();
+        },
+        async resetDomainPolicy(id) {
+          if (id === 'weather') {
+            clearBlacklist(h);
+            clearMutedPool(h);
+            for (const pin of loadChasePins(h).items) toggleChasePin(h, pin.name, pin.regionId, getLatestMessageId());
+          } else if (id === 'creature') {
+            STATE.creature.poolModes = {};
+            STATE.creature.mutedIds = [];
+            writeCreaturePreference(CREATURE_MODES_KEY, {});
+            writeCreaturePreference(CREATURE_MUTED_KEY, []);
+          } else pools.patchPolicy(id, { modes: {}, mutedIds: [], global: {} });
+          await resync();
+        },
+        getDomainSummary: id => ({ enabled: policyFor(id).enabled,
+          ...(id === 'creature' ? STATE.creature.poolSummary : domains.getEvaluatedState(id)?.summary) })
+      },
+      codex: {
+        getDomainCodex: id => id === 'weather' ? loadCodex(h) : id === 'creature' ? {
+          unlocked: STATE.creature.unlocked, fragmentLights: STATE.creature.fragmentLights, fragmentMode: STATE.creature.fragmentMode
+        } : pools.replay(id, pools.readJournal(id, varsNow(), journalFloor())),
+        async dispatchJournalAction(id, action) {
+          if (id === 'creature') {
+            const handlers = {
+              toggleFragment: () => legacyMap.toggleCreatureFragment(action.id, action.key),
+              setFragmentMode: () => legacyMap.setCreatureFragmentMode(action.value),
+              batchFeed: () => legacyMap.batchFeedCreatures(action.ids),
+              resetEntry: () => legacyMap.resetCreatureFragments(action.id),
+              resetAll: () => legacyMap.resetCreatureFragments(),
+              setPlayerTier: () => legacyMap.setCreaturePlayerTier(action.value)
+            };
+            if (Object.hasOwn(handlers, action.op)) return handlers[action.op]();
+          } else if (domains.getDescriptor(id)?.persistence?.storageMode === 'namespaced' && journalFloor() >= 0) {
+            chatVars.run(() => h.insertOrAssignVariables(pools.stageEvents(id, varsNow(), [action], journalFloor()).patch, { type: 'chat' }));
+            return resync();
+          }
+          throw new TypeError('Unsupported journal action');
+        },
+        memo: memoApi
+      },
+      environment: {
+        getCurrentView: () => STATE.lastSnapshot?.environment || null,
+        getRegionDetailView(regionId, subRegionId) {
+          const row = STATE.lastSnapshot?.regions?.[regionId];
+          return row ? { ...row, subRegion: row.subRegions?.find(sub => sub.id === subRegionId) || null } : null;
+        },
+        evaluateItemNDim(id, itemId, opts = {}) {
+          const snapshot = STATE.lastSnapshot;
+          if (!snapshot) return null;
+          const currentRegion = snapshot.regions[opts.regionId] || snapshot.currentRegion;
+          const currentSubRegion = currentRegion.subRegions?.find(row => row.id === opts.subRegionId);
+          if (id === 'weather') return evaluateEntryRadar(STATE.catalog.byName[itemId], { ...snapshot, currentRegion });
+          if (id === 'creature') {
+            const entry = STATE.creature.entries.find(row => row.codexId === itemId);
+            const useOverride = opts.regionId || opts.subRegionId;
+            return entry ? evaluateCreature(entry, useOverride ? { ...snapshot, environment: null,
+              currentRegion: { ...currentRegion, environment: null }, currentSubRegion,
+              location: { regionId: currentRegion.id }, subRegionId: currentSubRegion?.id } : snapshot) : null;
+          }
+          const entry = domains.getCatalog(id)?.byId?.[itemId];
+          return entry ? domains.getDescriptor(id).evaluateItemNDim?.(entry, snapshot.environment, domains.getEvaluatedState(id)) || null : null;
+        },
+        projectPhysicalTempC: snapshot => projectPhysicalTempC(snapshot || STATE.lastSnapshot || {}),
+        getMageBias, adjustMageBias: legacyMap.setMageBias, getEternalOverride, setEternalOverride: legacyMap.setEternalOverride,
+        registerCirculationProvider: environmentExtensions.registerCirculationProvider, registerDimension: environmentExtensions.registerDimension,
+        registerPhenologyPrototype: phenologyExtensions.registerPhenologyPrototype, registerPhenologyPulseRule: phenologyExtensions.registerPhenologyPulseRule
+      },
+      injection: { registerSlot: injection.registerSlot, getTokenBreakdown: () => ({ ...legacyMap.getTokenStats(), ...injection.getTokenBreakdown() }) },
+      authoring: createWeatherAuthoringFacade(h, () => syncLatest(true)),
+      cdn: { getConfig: legacyMap.getCdnConfig, applyUpdate: legacyMap.applyCdnUpdate, disable: legacyMap.disableCdnUpdate }
+    }
+  });
+  STATE.api = astariaApi;
+  TOP.AstariaWeather = { ...TOP.AstariaWeather, api: astariaApi };
+  rawHost.AstariaWeather = TOP.AstariaWeather;
+  const unsubscribePrefs = prefsStore.subscribe(() => publishApi(['prefs']));
   let worldbookReport = null;
   let lastWorldbookLog = '';
   let cdnReport = null;
@@ -556,6 +719,8 @@ function bootAstariaWeather(host) {
   }
 
   TOP.__astariaWeatherTeardown = () => {
+    unsubscribePrefs();
+    if (TOP.AstariaWeather?.api === astariaApi) delete TOP.AstariaWeather.api;
     if (TOP.__astariaActiveToken === instanceToken) TOP.__astariaActiveToken = null;
     try {
       if (STATE.uiCtrl && typeof STATE.uiCtrl.destroy === 'function') STATE.uiCtrl.destroy();
@@ -960,6 +1125,7 @@ function bootAstariaWeather(host) {
       STATE.lastSnapshot = turn.snap;
       STATE.phenology = nextPhenology;
       coordinator.commitAndPublish(turn.reduced, turn.breakdown);
+      publishApi(['snapshot', 'catalog', 'pool', 'codex', 'memo', 'tokenBudget']);
       await injection.ensureBridgeWorldbookSlots(h);
       if (glow !== undefined) {
         if (STATE.memoBookCtrl) STATE.memoBookCtrl.setPurpleGlow(glow);
@@ -1069,8 +1235,8 @@ function bootAstariaWeather(host) {
     scheduleInitialAutoReload(h);
   }
 
-  function startMap() {
-    STATE.uiCtrl = createMapUiController(h, {
+  function makeLegacyMapOptions() {
+    return {
       computeFallback: (msgId) => computeForMessage(msgId),
       getEternalOverride,
       setEternalOverride: async (mode) => {
@@ -1318,12 +1484,22 @@ function bootAstariaWeather(host) {
       disableCdnUpdate: () => saveCdnConfig(h, { enabled: false }),
       refreshCatalog: () => syncLatest(true),
       onWarn: (e) => log('UI warning:', e && e.message)
-    });
+    };
+  }
+
+  function startMap() {
+    STATE.uiCtrl = createMapUiController(h, { ...legacyMap, api: astariaApi,
+      getMageBias: astariaApi.environment.getMageBias,
+      getEternalOverride: astariaApi.environment.getEternalOverride,
+      setEternalOverride: astariaApi.environment.setEternalOverride,
+      setMageBias: astariaApi.environment.adjustMageBias,
+      refreshCatalog: astariaApi.domains.refreshCatalogs });
     STATE.uiCtrl.start();
   }
 
   function startMemo() {
     STATE.memoBookCtrl = createMemoBookController(h, {
+      api: astariaApi,
       getCatalog: () => STATE.catalog,
       getCodex: () => loadCodex(h),
       getSnapshot: () => STATE.lastSnapshot,
@@ -1368,6 +1544,7 @@ function bootAstariaWeather(host) {
 
   function startTextFloat() {
     STATE.textFloatCtrl = createTextFloatController(h, {
+      api: astariaApi,
       getCatalog: () => STATE.catalog,
       getCodex: () => loadCodex(h),
       getCreatureState: () => STATE.creature,

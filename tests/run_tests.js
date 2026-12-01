@@ -5952,6 +5952,7 @@ async function withChatTransactionFixture(verify, mergeOnly = false) {
     assert.ok(a.astaria_weather_seed && a.astaria_creature_codex[meet.id]);
     writes.length = 0;
     const emit = async (event, id) => {
+      writes.length = 0;
       fixture.listeners.get(event)(id);
       await until(() => writes.length > 0 && !state.busy);
       assert.strictEqual(writes.length, 1, 'Exactly one host write for the turn');
@@ -6047,6 +6048,55 @@ test('B3 same-seed turn preserves byte-identical snapshot, prompts and pressure'
   const expected = capture();
   await emit('MESSAGE_UPDATED', 1);
   assert.equal(capture(), expected);
+}));
+
+test('B4 public extension traverses catalog, environment, journal and injection without core changes', () => withChatTransactionFixture(async ({ a, state, host, emit, messages, newProse }) => {
+  const api = state.api;
+  assert.equal(host.AstariaWeather.api, api);
+  const tag = '山核巨灵';
+  api.domains.register({ id: 'glacier_watch', label: '冰川观测', version: 1, consumes: ['phenology'],
+    evaluate: ({ envView }) => ({ floorRecord: { temperature: envView.axes.temperature } }) });
+  api.domains.register({ id: 'test_herbs', label: '测试灵草', version: 1, consumes: ['glacier_watch'], skipSamplingInPureChassis: true,
+    worldbook: { matchEntry: entry => String(entry.name || entry.comment).includes(tag),
+      parseEntries: rows => rows.map(() => ({ id: 'herb', name: tag })) },
+    persistence: { storageMode: 'namespaced', journalReducer: (prior, event) => ({ ...prior, unlocked: { ...prior.unlocked, [event.id]: event.floor } }) },
+    evaluate: ({ catalog, upstream, turnCtx }) => ({ pickedId: catalog.enabled.length && turnCtx.latestRawAiMessage.includes(tag) ? 'herb' : null,
+      floorRecord: { observed: upstream.glacier_watch.floorRecord.temperature } }),
+    collectTurnEvents: ({ evalResult }) => evalResult.pickedId ? [{ op: 'discover', id: evalResult.pickedId }] : [],
+    evaluateItemNDim: (_entry, env) => ({ axes: [env.axes.temperature, env.axes.moisture, env.axes.mana, env.axes.safety] }) });
+  let renders = 0;
+  const dispose = api.injection.registerSlot({ domainId: 'test_herbs', entryName: '测试灵草槽', depth: 0, order: 520,
+    renderPrompt: ({ output }) => { renders++; return output?.pickedId || ''; } });
+  const baseline = api.environment.getCurrentView();
+  const removeClimate = api.environment.registerCirculationProvider({ id: 'warm_test', version: 1,
+    sampleAnomalies: (_seed, _time, location) => location.regionId === baseline.location.regionId ? { tempDelta: 2 } : {} });
+  await api.domains.refreshCatalogs(true);
+  assert.equal(api.domains.getCatalog('test_herbs').enabled.length, 1);
+  assert.equal(api.environment.getCurrentView().axes.temperature, baseline.axes.temperature + 2);
+  const radar = api.environment.evaluateItemNDim('test_herbs', 'herb');
+  assert.equal(radar.axes.length, 4);
+  assert.ok(Object.isFrozen(radar.axes));
+  assert.equal(a.astaria_inject_test_herbs.text, 'herb');
+  assert.equal(a.astaria_domain_test_herbs_journal.length, 1);
+  const snapshot = JSON.stringify(api.store.getFloorSnapshot(1));
+  await api.domains.refreshCatalogs(true);
+  assert.equal(JSON.stringify(api.store.getFloorSnapshot(1)), snapshot);
+  const before = renders;
+  await api.store.patchPrefs({ pureChassisMode: true });
+  assert.equal(renders, before);
+  assert.equal(a.astaria_inject_test_herbs.text, '');
+  assert.equal(api.injection.getTokenBreakdown().slots.find(row => row.id === 'test_herbs').tokens, 0);
+  assert.equal(a.astaria_creature_inject.text, '');
+  await api.store.patchPrefs({ pureChassisMode: false });
+  removeClimate();
+  messages[1] = newProse;
+  await emit('MESSAGE_SWIPED', 1);
+  assert.deepEqual(a.astaria_domain_test_herbs_journal, []);
+  assert.equal(api.environment.getCurrentView().axes.temperature, baseline.axes.temperature);
+  messages.pop();
+  await emit('MESSAGE_DELETED');
+  assert.equal(api.store.getFloorSnapshot(1), null);
+  dispose();
 }));
 
 runAll();

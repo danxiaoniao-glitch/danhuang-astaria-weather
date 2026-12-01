@@ -51,4 +51,31 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens }) {
     } });
 }
 
-module.exports = { createTurnCoordinator };
+function createAstariaApi({ version, buildToken, namespaces }) {
+  const subscriptions = new Set();
+  function subscribe(topics, listener) {
+    if (!Array.isArray(topics) || typeof listener !== 'function') throw new TypeError('Invalid store subscription');
+    const subscription = { topics: new Set(topics), listener };
+    subscriptions.add(subscription);
+    return () => subscriptions.delete(subscription);
+  }
+  function publish(topics) {
+    for (const { topics: selected, listener } of [...subscriptions]) {
+      const changed = topics.filter(topic => selected.has(topic));
+      if (changed.length) {
+        try { listener(Object.freeze(changed)); } catch (error) { console.warn('[AstariaWeather] store subscriber failed', error); }
+      }
+    }
+  }
+  const api = { version, buildToken };
+  for (const [id, methods] of Object.entries({ ...namespaces, store: { ...namespaces.store, subscribe } })) {
+    api[id] = Object.freeze(Object.fromEntries(Object.entries(methods).map(([name, method]) => [name,
+      typeof method !== 'function' ? method : (...args) => {
+        const value = method(...args);
+        return value?.then ? value.then(domainFrozenDto) : domainFrozenDto(value);
+      }])));
+  }
+  return { api: Object.freeze(api), publish };
+}
+
+module.exports = { createTurnCoordinator, createAstariaApi };
