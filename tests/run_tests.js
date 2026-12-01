@@ -6179,4 +6179,56 @@ test('Literary weather cues and unrelated player actions do not gate encounters'
   assert.equal(catalog.byName['花雨试验'].periods, null);
 });
 
+test('Stage 4 public API supports floor fallback, region details, token previews, and authoring', () => withChatTransactionFixture(async ({ a, state }) => {
+  const api = state.api;
+  const saved = api.store.getFloorSnapshot(1);
+  const before = JSON.stringify(a);
+  assert.equal(api.store.getFloorSnapshot(42), null);
+  assert.ok(Object.isFrozen(api.store.getFloorSnapshot(42, { computeFallback: true }).environment.axes));
+  state.phenology = null;
+  assert.equal(Object.keys(api.domains.getEvaluatedState('phenology').slots).length, 5);
+  const region = api.environment.getRegionDetailView(saved.location.regionId, saved.location.subRegionId, saved);
+  assert.equal(region.subRegion.id, saved.location.subRegionId);
+  assert.equal(region.schedule.forecast.length, 3);
+  assert.equal(region.schedule.todayPeriods.length, 4);
+  assert.equal(api.injection.previewTokenStats({ pureChassisMode: true }).creatureTokens, 0);
+  assert.ok(api.injection.previewTokenStats({ pureChassisMode: true }).phenologyTokens > 0);
+  assert.equal(JSON.stringify(a), before);
+  const entry = state.creature.entries.find(row => !row.disabled && row.fragments?.length);
+  assert.ok(api.codex.estimateCreatureFeedTokens([entry.codexId]) > 0);
+  assert.equal(api.codex.estimateCreatureFeedTokens(['missing']), 0);
+  const meta = api.authoring.getDomainMeta('weather');
+  assert.ok(Object.isFrozen(meta.DEV_TIER_META));
+  assert.ok(meta.createDefaultDevForm());
+  assert.ok(meta.buildAuthoringGuideText().length > 0);
+  assert.equal(api.cdn.getVersionState().sameVersion, true);
+}));
+
+test('Stage 4 public API scopes pins, clears policies independently, and publishes preference and memo updates', () => withChatTransactionFixture(async ({ state, host }) => {
+  const api = state.api;
+  await api.pool.setItemMode('weather', '霞光', 'up', { regionId: 'augustium' });
+  await api.pool.setItemMode('weather', '霞光', 'up', { regionId: 'nosgard' });
+  await api.pool.setItemMode('weather', '霞光', 'normal', { regionId: 'nosgard' });
+  assert.deepEqual(api.pool.getChasePins().items.map(pin => pin.regionId), ['augustium']);
+  await api.pool.setItemMode('weather', '台风', 'down');
+  await api.pool.toggleItemMuted('weather', '翠雷');
+  assert.deepEqual(api.pool.listDomainPolicies('weather'), { upIds: ['霞光'], downIds: ['台风'], mutedIds: ['翠雷'] });
+  await api.pool.clearDomainPolicies('weather', { down: true });
+  assert.deepEqual(api.pool.listDomainPolicies('weather'), { upIds: ['霞光'], downIds: [], mutedIds: ['翠雷'] });
+  await api.pool.clearDomainPolicies('weather', { muted: true });
+  assert.deepEqual(api.pool.listDomainPolicies('weather').mutedIds, []);
+  const events = [];
+  const off = api.store.subscribe(['prefs'], topics => events.push(topics));
+  await api.store.patchPrefs({ pureChassisMode: true });
+  off();
+  assert.deepEqual(events, [['prefs']]);
+  const memo = api.codex.memo;
+  assert.ok(memo.formatSnapshotTimestamp(state.lastSnapshot.time));
+  assert.ok(Array.isArray(memo.capturePresentCharacters({}, []).characters));
+  assert.ok(memo.extractStorySnippetForMemo(['<gametxt>天边泛起『霞光』。</gametxt>'], '霞光'));
+  const key = memo.getTurnKey();
+  memo.acknowledgeTurn();
+  assert.equal(loadMemoBook(host.TavernHelper).ackedTurnKey, key);
+}));
+
 runAll();

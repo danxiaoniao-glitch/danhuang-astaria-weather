@@ -240,6 +240,10 @@ function createWeatherAuthoringFacade(host, refresh) {
     if (domainId !== 'weather') throw new TypeError(`No authoring adapter for ${domainId}`);
   }
   return {
+    getDomainMeta(domainId) {
+      requireWeather(domainId);
+      return { DEV_TIER_META, COVENANT_CLAUSES, createDefaultDevForm, buildAuthoringGuideText };
+    },
     async listWritableBooks() { return listAvailableWorldbooks(host); },
     previewEntry(domainId, form) {
       requireWeather(domainId);

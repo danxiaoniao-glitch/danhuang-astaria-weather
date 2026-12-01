@@ -12,7 +12,7 @@ const { createCreatureDomain } = require('./creaturePool');
 const { createChatVarVault, createUiLayoutVault, createSharedPrefsStore, createJsonPreferences, resolveAstariaStorage } = require('./storageAdapter');
 const { findMapInHost } = require('./ui/host/docBridge');
 const { createWeatherDomain } = require('./engine');
-const { loadCodex, ackMemoTurn, buildTurnKey, clearMemoShare, loadRealismMode, saveRealismMode,
+const { loadCodex, clearMemoShare, loadRealismMode, saveRealismMode,
   loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief, loadSubRegionBrief, saveSubRegionBrief,
   loadPureChassisMode, savePureChassisMode, estimateTextTokens, loadMemoShare } = require('./bridge');
 const { createTextFloatController } = require('./textFloat');
@@ -284,14 +284,8 @@ function bootAstariaWeather(host) {
       onMemoShareChanged: () => {
         syncLatest(false);
       },
-      getCurrentTurnKey: () => buildTurnKey(STATE.lastSnapshot, getLatestMessageId()),
-      onAcknowledgeTurn: () => {
-        const tk = buildTurnKey(STATE.lastSnapshot, getLatestMessageId());
-        if (tk) {
-          STATE.ackedPurpleTurnKey = tk;
-          ackMemoTurn(h, tk);
-        }
-      }
+      getCurrentTurnKey: astariaApi.codex.memo.getTurnKey,
+      onAcknowledgeTurn: astariaApi.codex.memo.acknowledgeTurn
     });
     STATE.memoBookCtrl.start();
     if (STATE.pendingPurpleGlow) {

@@ -684,20 +684,23 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
   };
 
   try {
+    const creatureText = creature?.promptText ? `${creature.promptText}\n${STORY_YIELD_RULE}` : '';
+    const injectionPatch = reduced ? turn.project(evaluated, {
+      weather: { text: promptText, meta: { v: injectObj.v, at: injectObj.at } }, creature: creatureText
+    }) : {
+      [VAR_INJECT]: injectObj,
+      ...(creature ? { [VAR_CREATURE_INJECT]: { msgId, text: creatureText } } : {})
+    };
     const patch = {
       [VAR_STATE]: compact,
       [VAR_HISTORY]: history,
-      [VAR_INJECT]: injectObj,
       ...(creature ? {
-        [VAR_CREATURE_INJECT]: {
-          msgId,
-          text: creature.promptText ? `${creature.promptText}\n${STORY_YIELD_RULE}` : ''
-        },
         [VAR_CREATURE_CODEX]: creature.unlocked,
         ...(creature.events ? { [CREATURE_JOURNAL_KEY]: creature.events } : {})
-      } : {})
+      } : {}),
+      ...reduced?.patch,
+      ...injectionPatch
     };
-    if (reduced) Object.assign(patch, reduced.patch, turn.project(evaluated, patch, reduced));
     createChatVarVault(h).host.insertOrAssignVariables(patch, { type: 'chat' });
     return true;
   } catch (e) {
@@ -2122,6 +2125,7 @@ function clearMemoShare(host) {
 }
 
 module.exports = {
+  STORY_YIELD_RULE,
   VAR_STATE,
   VAR_HISTORY,
   VAR_INJECT,

@@ -1,13 +1,13 @@
 const { domainFrozenDto } = require('./domainRegistry');
 const { projectPhysicalTempC } = require('./envKernel');
-const { SCRIPT_VERSION, DEFAULT_CDN_REPO, loadCdnConfig, saveCdnConfig, fetchAndRunCdnBundle } = require('./cdnUpdater');
+const { SCRIPT_VERSION, DEFAULT_CDN_REPO, readLocalCdnUrl, normalizeCdnRef, loadCdnConfig, saveCdnConfig, fetchAndRunCdnBundle } = require('./cdnUpdater');
 const { evaluatePhenology } = require('./phenology');
 const { scanActiveWorldbooks, parseBracketPair } = require('./loreScanner');
 const { evaluateCreature } = require('./creatures');
-const { CREATURE_POOL_MODES } = require('./creaturePool');
+const { CREATURE_POOL_MODES, buildCreatureBluePrompt } = require('./creaturePool');
 const { CREATURE_JOURNAL_KEY, loadCreatureJournal, replayCreatureJournal, creatureLitKeys } = require('./creatureJournal');
 const { hashStr } = require('./poolKernel');
-const { computeWorldWeather, computeRegionSubRegions, evaluateEntryRadar, extractChasedPhenomena } = require('./engine');
+const { computeWorldWeather, computeRegionSubRegions, evaluateEntryRadar, extractChasedPhenomena, resolveDisplayMoistLabel } = require('./engine');
 const {
   saveWeatherToChat, readWeatherHistory, loadCodex, recordCodexFromSnapshot,
   loadMemoBook, ackMemoTurn, buildTurnKey, saveMemoNote, toggleMemoPin, renameMemoGroup, upsertMemoSticker, removeMemoSticker,
@@ -18,7 +18,8 @@ const {
   loadMemoShare, clearMemoShare, loadRealismMode, saveRealismMode,
   loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief,
   loadSubRegionBrief, saveSubRegionBrief, loadPureChassisMode, savePureChassisMode,
-  getRealismTokenStats, estimateTextTokens
+  getRealismTokenStats, estimateTextTokens, STORY_YIELD_RULE,
+  formatSnapshotTimestamp, capturePresentCharacters, extractStorySnippetForMemo
 } = require('./bridge');
 const { createWeatherAuthoringFacade } = require('./devEditor');
 
@@ -115,7 +116,19 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
   const memoOperations = { loadMemoBook, saveMemoNote, toggleMemoPin, renameMemoGroup, upsertMemoSticker, removeMemoSticker,
     tearMemoPage, claimInboxPaper, dismissInboxPaper, clearInboxPapers, applyMemoCodexSync, listMemoVaultSnapshots,
     saveMemoVaultSnapshot, loadMemoShare, setMemoShare, clearMemoShare, loadFavoriteMemes, addFavoriteMeme, removeFavoriteMeme, importMemoDiaryText };
-  const memoApi = Object.freeze({ exportMemoDiaryText, ...Object.fromEntries(Object.entries(memoOperations).map(([name, fn]) => [name, (...args) => {
+  const getTurnKey = (msgId = getLatestMessageId(), snapshot = STATE.lastSnapshot) => buildTurnKey(snapshot, msgId);
+  const memoApi = Object.freeze({ exportMemoDiaryText, formatSnapshotTimestamp, extractStorySnippetForMemo,
+    capturePresentCharacters: (...args) => domainFrozenDto(capturePresentCharacters(...args)),
+    getTurnKey,
+    acknowledgeTurn(turnKey = getTurnKey()) {
+      if (!turnKey) return;
+      STATE.ackedPurpleTurnKey = turnKey;
+      STATE.pendingPurpleGlow = false;
+      const result = ackMemoTurn(h, turnKey);
+      STATE.memoBookCtrl?.setPurpleGlow(false);
+      publishApi(['memo']);
+      return domainFrozenDto(result);
+    }, ...Object.fromEntries(Object.entries(memoOperations).map(([name, fn]) => [name, (...args) => {
     const result = fn(h, ...args);
     if (!/^(load|list)/.test(name)) publishApi(['memo', 'codex']);
     return domainFrozenDto(result);
@@ -125,12 +138,17 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     namespaces: {
       store: {
         getSnapshot: () => STATE.lastSnapshot,
-        getFloorSnapshot: id => readWeatherHistory(varsNow()).find(row => Number(row.msgId) === Number(id))?.snapshot || null,
+        getFloorSnapshot(id, { computeFallback = false } = {}) {
+          if (id == null || id === '' || !Number.isSafeInteger(Number(id)) || Number(id) < 0) return null;
+          return readWeatherHistory(varsNow()).find(row => Number(row.msgId) === Number(id))?.snapshot
+            || (computeFallback ? computeForMessage(Number(id), { persistSeed: false }) : null);
+        },
         getPrefs: prefsStore.snapshot,
         async patchPrefs(partial) {
           prefsStore.patch(partial);
           STATE.creature.enabled = prefsStore.get('modCreature');
           STATE.textFloatCtrl?.refresh();
+          STATE.memoBookCtrl?.refresh();
           await resync();
           return prefsStore.snapshot();
         }
@@ -143,7 +161,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         unregister: id => !['weather', 'creature', 'phenology'].includes(id) && domains.unregister(id),
         list: () => domains.list().map(row => ({ ...row, enabled: policyFor(row.id).enabled })),
         getCatalog: domains.getCatalog,
-        getEvaluatedState: id => id === 'creature' ? STATE.creature : domains.getEvaluatedState(id),
+        getEvaluatedState: id => id === 'creature' ? STATE.creature : id === 'phenology' ? operations.getPhenology() : domains.getEvaluatedState(id),
         refreshCatalogs: force => syncLatest(Boolean(force))
       },
       pool: {
@@ -158,13 +176,18 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           const policy = policyFor(id);
           return { mode: policy.modes[itemId] || 'normal', muted: policy.mutedIds.includes(itemId) };
         },
-        async setItemMode(id, itemId, mode) {
+        async setItemMode(id, itemId, mode, { regionId } = {}) {
           if (!CREATURE_POOL_MODES.has(mode)) throw new TypeError('Invalid pool mode');
           if (id === 'creature') return operations.setCreaturePoolMode(itemId, mode);
           if (id === 'weather') {
             const pins = loadChasePins(h).items.filter(row => row.name === itemId);
-            if (mode !== 'up') for (const pin of pins) toggleChasePin(h, pin.name, pin.regionId, getLatestMessageId());
-            if (mode === 'up' && !pins.length) toggleChasePin(h, itemId, '__all__', getLatestMessageId());
+            const target = regionId || '__all__';
+            if (mode !== 'up') {
+              for (const pin of pins) if (!regionId || pin.regionId === target) toggleChasePin(h, pin.name, pin.regionId, getLatestMessageId());
+            } else {
+              if (!pins.some(pin => pin.regionId === target)) toggleChasePin(h, itemId, target, getLatestMessageId());
+              saveMutedPool(h, loadMutedPool(h).filter(name => name !== itemId));
+            }
             saveBlacklist(h, [...loadBlacklist(h).filter(name => name !== itemId), ...(mode === 'down' ? [itemId] : [])]);
           } else pools.patchPolicy(id, { modes: { ...policyFor(id).modes, [itemId]: mode } });
           await resync();
@@ -185,6 +208,26 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         async setGlobalPolicy(id, patch) {
           if (id === 'weather' || id === 'creature') return operations.setPoolPolicy(patch);
           pools.patchPolicy(id, { global: { ...policyFor(id).global, ...patch } });
+          await resync();
+        },
+        getChasePins: () => loadChasePins(h),
+        listDomainPolicies(id) {
+          const { modes, mutedIds } = policyFor(id);
+          const items = Object.entries(modes);
+          return { upIds: items.filter(([, mode]) => mode === 'up').map(([item]) => item),
+            downIds: items.filter(([, mode]) => mode === 'down').map(([item]) => item), mutedIds };
+        },
+        async clearDomainPolicies(id, { up = false, down = false, muted = false } = {}) {
+          if (id === 'weather') {
+            if (down) clearBlacklist(h);
+            if (muted) clearMutedPool(h);
+            if (up) for (const pin of loadChasePins(h).items) toggleChasePin(h, pin.name, pin.regionId, getLatestMessageId());
+          } else {
+            const policy = policyFor(id);
+            const modes = Object.fromEntries(Object.entries(policy.modes)
+              .filter(([, mode]) => !(up && mode === 'up') && !(down && mode === 'down')));
+            pools.patchPolicy(id, { modes, ...(muted ? { mutedIds: [] } : {}) });
+          }
           await resync();
         },
         async resetDomainPolicy(id) {
@@ -221,13 +264,25 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           }
           throw new TypeError('Unsupported journal action');
         },
+        estimateCreatureFeedTokens(ids) {
+          const requested = new Set(Array.isArray(ids) ? ids : []);
+          return STATE.creature.entries.reduce((total, entry) => {
+            if (entry.disabled || !requested.has(entry.codexId)) return total;
+            return total + estimateTextTokens(buildCreatureBluePrompt(entry, (entry.fragments || []).map(fragment => fragment.key)));
+          }, 0);
+        },
         memo: memoApi
       },
       environment: {
         getCurrentView: () => STATE.lastSnapshot?.environment || null,
-        getRegionDetailView(regionId, subRegionId) {
-          const row = STATE.lastSnapshot?.regions?.[regionId];
-          return row ? { ...row, subRegion: row.subRegions?.find(sub => sub.id === subRegionId) || null } : null;
+        getRegionDetailView(regionId, subRegionId, snapOverride = STATE.lastSnapshot) {
+          const row = snapOverride?.regions?.[regionId];
+          if (!row) return null;
+          const subRegions = operations.getRegionSubRegions(regionId, snapOverride);
+          const subRegion = subRegions.find(sub => sub.id === subRegionId) || null;
+          const site = subRegion || row;
+          return { ...row, subRegions, subRegion, moistLabel: resolveDisplayMoistLabel(site.base, site.axes),
+            schedule: { todayPeriods: row.todayPeriods || [], forecast: row.forecast || [] } };
         },
         evaluateItemNDim(id, itemId, opts = {}) {
           const snapshot = STATE.lastSnapshot;
@@ -250,11 +305,32 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         registerCirculationProvider: environmentExtensions.registerCirculationProvider, registerDimension: environmentExtensions.registerDimension,
         registerPhenologyPrototype: phenologyExtensions.registerPhenologyPrototype, registerPhenologyPulseRule: phenologyExtensions.registerPhenologyPulseRule
       },
-      injection: { registerSlot: injection.registerSlot, getTokenBreakdown: () => ({ ...operations.getTokenStats(), ...injection.getTokenBreakdown() }) },
+      injection: { registerSlot: injection.registerSlot, previewTokenStats: previewTurnTokenStats, getTokenBreakdown: () => ({ ...operations.getTokenStats(), ...injection.getTokenBreakdown() }) },
       authoring: createWeatherAuthoringFacade(h, () => syncLatest(true)),
-      cdn: { getConfig: operations.getCdnConfig, applyUpdate: operations.applyCdnUpdate, disable: operations.disableCdnUpdate }
+      cdn: { getConfig: operations.getCdnConfig, applyUpdate: operations.applyCdnUpdate, disable: operations.disableCdnUpdate,
+        getVersionState() {
+          const cfg = loadCdnConfig(h);
+          return { localVersion: SCRIPT_VERSION, targetVersion: cfg.targetVersion, updateAvailable: null,
+            isLoopback: Boolean(readLocalCdnUrl(cfg.repo)),
+            sameVersion: normalizeCdnRef(cfg.targetVersion) === normalizeCdnRef(SCRIPT_VERSION) };
+        } }
     }
   });
+  function previewTurnTokenStats(overrides = {}) {
+    const pureChassisMode = overrides.pureChassisMode ?? prefsStore.get('pureChassisMode');
+    const creatureEnabled = overrides.modCreature ?? STATE.creature.enabled;
+    const prompt = STATE.creature.promptText;
+    return getRealismTokenStats(STATE.lastSnapshot, {
+      realismMode: overrides.realismMode ?? prefsStore.get('realismMode'),
+      bracketPair: overrides.weatherBracket ?? overrides.bracketPair ?? prefsStore.get('weatherBracket'),
+      continentBrief: overrides.continentBrief ?? prefsStore.get('continentBrief'),
+      subRegionBrief: overrides.subRegionBrief ?? prefsStore.get('subRegionBrief'),
+      pureChassisMode,
+      phenology: operations.getPhenology(),
+      creatureText: creatureEnabled && !pureChassisMode && prompt ? `${prompt}\n${STORY_YIELD_RULE}` : ''
+    });
+  }
+
   async function refreshCatalog(force) {
     const now = Date.now();
     if (!force && STATE.lastScanAt && now - STATE.lastScanAt < 8000) return STATE.catalog;
@@ -271,12 +347,12 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     return STATE.catalog;
   }
 
-  function computeForMessage(msgId) {
+  function computeForMessage(msgId, { persistSeed = true } = {}) {
     const statData = readStatData(msgId);
     const world = (statData && statData.世界) || {};
     const worldTime = world.时间 || '';
     const worldLocation = world.地点 || '';
-    const seed = getOrCreateSeed();
+    const seed = persistSeed ? getOrCreateSeed() : String(varsNow().astaria_weather_seed || 'astaria-default');
     const userTexts = readRecentUserMessages(msgId, 2);
     const aiTexts = readRecentAssistantMessages(msgId, 2);
     const chasedNames = extractChasedPhenomena(userTexts, STATE.catalog);
@@ -399,11 +475,10 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           const saved = saveWeatherToChat(h, msgId, snap, null, phenology => { nextPhenology = phenology; }, null, {
             evaluate: (history, vars) => coordinator.evaluateDomains(turnCtx, snap.environment, domainFrozenDto(history), vars, snap),
             reduce: (evaluated, vars) => { reduced = coordinator.reduceJournals(turnCtx, evaluated, vars); return reduced; },
-            project: (evaluated, patch) => {
-              const weather = patch.astaria_weather_inject;
+            project: (evaluated, prompts) => {
               const computed = coordinator.projectPrompts(turnCtx, snap.environment, domainFrozenDto({ ...evaluated.outputs,
-                weather: { ...evaluated.outputs.weather, prompt: { text: weather.text, meta: { v: weather.v, at: weather.at } } },
-                creature: { ...evaluated.outputs.creature, prompt: patch.astaria_creature_inject?.text || '' }
+                weather: { ...evaluated.outputs.weather, prompt: prompts.weather },
+                creature: { ...evaluated.outputs.creature, prompt: prompts.creature }
               }));
               breakdown = computed.breakdown;
               return computed.patch;
@@ -458,11 +533,11 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
       STATE.lastSnapshot = turn.snap;
       STATE.phenology = nextPhenology;
       const creatureView = turn.reduced.views.creature?.view;
-      if (creatureView) Object.assign(STATE.creature, creatureView);
+      if (creatureView) Object.assign(STATE.creature, creatureView, { encountered: new Set(creatureView.encountered) });
       coordinator.commitAndPublish(turn.reduced, turn.breakdown);
-      publishApi(['snapshot', 'catalog', 'pool', 'codex', 'memo', 'tokenBudget']);
       await injection.ensureBridgeWorldbookSlots(h);
       if (!isActive() || revision !== chatRevision) return STATE.lastSnapshot;
+      publishApi(['snapshot', 'catalog', 'pool', 'codex', 'memo', 'tokenBudget']);
       if (glow !== undefined) {
         if (STATE.memoBookCtrl) STATE.memoBookCtrl.setPurpleGlow(glow);
         else STATE.pendingPurpleGlow = glow;
@@ -644,7 +719,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         if (STATE.phenology) return STATE.phenology;
         let history = [];
         try { history = readWeatherHistory(h.getVariables?.({ type: 'chat' })); } catch (e) { /* Host not ready. */ }
-        return evaluatePhenology(STATE.lastSnapshot || history.at(-1)?.snapshot || {}, history);
+        return evaluatePhenology(STATE.lastSnapshot || history.at(-1)?.snapshot || {}, history, phenologyExtensions);
       },
       setPureChassisMode: async (on) => {
         prefsStore.patch({ pureChassisMode: on });
@@ -681,15 +756,8 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           globalNames: (s.globalPhenomena || []).map(g => g.name)
         });
       },
-      getTokenStats: (modeOverride, bracketOverride, briefOverride, subBriefOverride) => getRealismTokenStats(STATE.lastSnapshot, {
-        realismMode: modeOverride || loadRealismMode(h),
-        bracketPair: bracketOverride || loadWeatherBracket(h),
-        continentBrief: typeof briefOverride === 'boolean' ? briefOverride : loadContinentBrief(h),
-        subRegionBrief: typeof subBriefOverride === 'boolean' ? subBriefOverride : loadSubRegionBrief(h),
-        pureChassisMode: loadPureChassisMode(h),
-        phenology: STATE.phenology,
-        creatureText: STATE.creature.enabled && !loadPureChassisMode(h) ? STATE.creature.promptText : ''
-      }),
+      getTokenStats: (realismMode, bracketPair, continentBrief, subRegionBrief) =>
+        previewTurnTokenStats({ realismMode, bracketPair, continentBrief, subRegionBrief }),
       onModulePrefsChanged: partial => {
         prefsStore.patch(partial || {});
         if (STATE.textFloatCtrl) STATE.textFloatCtrl.refresh();

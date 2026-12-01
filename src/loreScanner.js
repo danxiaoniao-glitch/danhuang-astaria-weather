@@ -532,8 +532,8 @@ async function scanActiveWorldbooks(host, onScanReport, onRawEntries) {
       books.push({ name: wbName, status: 'read_failed', error: e?.message });
     }
   }
-  const catalog = parseLoreEntries(allEntries);
-  if (typeof onRawEntries === 'function') onRawEntries(allEntries);
+  const suppliedCatalog = typeof onRawEntries === 'function' ? onRawEntries(allEntries) : null;
+  const catalog = suppliedCatalog || parseLoreEntries(allEntries);
   report({
     status: 'completed', books, rawEntryCount: allEntries.length, totalCount: catalog.all.length,
     enabledCount: catalog.enabled.length, firstEnabledNames: catalog.enabled.slice(0, 5).map(entry => entry.name)
