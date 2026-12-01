@@ -524,8 +524,14 @@ function ensureUiStyles(doc, host) {
       html:not([data-theme-mode="light"]) .aw-cand-pill--high { color: #fcd34d; border-color: rgba(251, 191, 36, 0.42); background: rgba(245, 158, 11, 0.16); }
       html:not([data-theme-mode="light"]) .aw-cand-pill--chased { border-color: #c084fc !important; box-shadow: 0 0 0 1px rgba(192, 132, 252, 0.32); }
       #__aw_codex_modal__ {
-        position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 8945;
-        width: min(760px, calc(100% - 20px)); height: min(540px, calc(100% - 24px));
+        position: fixed;
+        left: calc(50% + var(--aw-codex-dx, 0px));
+        top: calc(50% + var(--aw-codex-dy, 0px));
+        transform: translate(-50%, -50%);
+        z-index: 8945;
+        width: min(var(--aw-codex-w, 760px), calc(100vw - 16px));
+        height: min(var(--aw-codex-h, 540px), calc(100vh - 16px));
+        min-width: 360px; min-height: 260px;
         display: flex; flex-direction: column; overflow: hidden;
         border: 1px solid var(--theme-card-border, rgba(130, 100, 62, 0.6));
         border-radius: 12px;
@@ -536,6 +542,17 @@ function ensureUiStyles(doc, host) {
         backdrop-filter: blur(8px);
         pointer-events: auto;
       }
+      .aw-codex-head, .aw-codex-domain-tabs { cursor: move; user-select: none; }
+      .aw-codex-resize-grip {
+        position: absolute; right: 3px; bottom: 3px; z-index: 25;
+        width: 18px; height: 18px; display: flex; align-items: center; justify-content: center;
+        cursor: nwse-resize; font-size: 11px; line-height: 1; opacity: 0.68;
+        color: var(--theme-text-muted, #7d6b56);
+        border-right: 2px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 75%, transparent);
+        border-bottom: 2px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 75%, transparent);
+        border-bottom-right-radius: 5px; user-select: none; touch-action: none;
+      }
+      .aw-codex-resize-grip:hover { opacity: 1; color: var(--theme-primary-bg, #8b3a2b); border-color: var(--theme-primary-bg, #8b3a2b); }
       .aw-codex-head {
         display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
         padding: 9px 12px; border-bottom: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 45%, transparent);

@@ -183,7 +183,7 @@ function createWeatherCodexPage(ctx) {
           ${UI.codexStyleMenuOpen ? `<div class="aw-codex-pop-menu" data-aw-cx-style-menu="1">${themeChips}</div>` : ''}
         </div>`;
       const devBtn = isDev
-        ? `<button type="button" class="aw-chip ${inStudio ? 'aw-chip--on' : ''}" data-aw-cx="toggle-dev" title="天象创作台：人工书写自定义天象并写入世界书">${inStudio ? '返回图鉴' : '天象创作台'}</button>`
+        ? `<button type="button" class="aw-chip ${inStudio ? 'aw-chip--on' : ''}" data-aw-cx="toggle-dev" title="通用制作台：可视化创作天象/魔物/现象/自定义域词条并写入世界书">${inStudio ? '返回图鉴' : '通用制作台'}</button>`
         : '';
 
       shell.headDiv.innerHTML = `<div class="aw-card-title">阿斯塔利亚 · 世界 Demo <span class="aw-note-muted">天象图鉴</span> <span class="aw-note-muted" style="font-size:10px;font-weight:500">原案·蛋黄鸟派</span> <span class="aw-tag-pill">已收录 ${unlockedCount}/${totalCount}</span>${senseCount ? `<span class="aw-tag-pill">本区 ${senseCount}</span>` : ''}</div>
@@ -276,7 +276,7 @@ function createWeatherCodexPage(ctx) {
     }
 
     if (UI.codexDevOpen && isDev && devStudio && typeof devStudio.renderDevStudioPane === 'function') {
-      devStudio.renderDevStudioPane(cm, shell);
+      devStudio.renderDevStudioPane(cm, shell, { fromPageRender: true, forceRebuild });
       return;
     }
 

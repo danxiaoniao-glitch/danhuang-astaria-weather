@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '1.6.2-player-6229f9b1';
+  const ASTARIA_BUILD_TOKEN = '1.6.2-player-b3c0d942';
 
 // ---- poolKernel.js ----
 // Domain-independent pool policy, weighted selection and floor history.
@@ -11325,8 +11325,14 @@ function ensureUiStyles(doc, host) {
       html:not([data-theme-mode="light"]) .aw-cand-pill--high { color: #fcd34d; border-color: rgba(251, 191, 36, 0.42); background: rgba(245, 158, 11, 0.16); }
       html:not([data-theme-mode="light"]) .aw-cand-pill--chased { border-color: #c084fc !important; box-shadow: 0 0 0 1px rgba(192, 132, 252, 0.32); }
       #__aw_codex_modal__ {
-        position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 8945;
-        width: min(760px, calc(100% - 20px)); height: min(540px, calc(100% - 24px));
+        position: fixed;
+        left: calc(50% + var(--aw-codex-dx, 0px));
+        top: calc(50% + var(--aw-codex-dy, 0px));
+        transform: translate(-50%, -50%);
+        z-index: 8945;
+        width: min(var(--aw-codex-w, 760px), calc(100vw - 16px));
+        height: min(var(--aw-codex-h, 540px), calc(100vh - 16px));
+        min-width: 360px; min-height: 260px;
         display: flex; flex-direction: column; overflow: hidden;
         border: 1px solid var(--theme-card-border, rgba(130, 100, 62, 0.6));
         border-radius: 12px;
@@ -11337,6 +11343,17 @@ function ensureUiStyles(doc, host) {
         backdrop-filter: blur(8px);
         pointer-events: auto;
       }
+      .aw-codex-head, .aw-codex-domain-tabs { cursor: move; user-select: none; }
+      .aw-codex-resize-grip {
+        position: absolute; right: 3px; bottom: 3px; z-index: 25;
+        width: 18px; height: 18px; display: flex; align-items: center; justify-content: center;
+        cursor: nwse-resize; font-size: 11px; line-height: 1; opacity: 0.68;
+        color: var(--theme-text-muted, #7d6b56);
+        border-right: 2px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 75%, transparent);
+        border-bottom: 2px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 75%, transparent);
+        border-bottom-right-radius: 5px; user-select: none; touch-action: none;
+      }
+      .aw-codex-resize-grip:hover { opacity: 1; color: var(--theme-primary-bg, #8b3a2b); border-color: var(--theme-primary-bg, #8b3a2b); }
       .aw-codex-head {
         display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
         padding: 9px 12px; border-bottom: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 45%, transparent);
@@ -12228,12 +12245,154 @@ function splitShellSync(codexModal, shell, ctx) {
   }
 }
 
+function applyCodexModalTransform(codexModal, UI) {
+  if (!codexModal || !codexModal.style || typeof codexModal.style.setProperty !== 'function' || !UI) return;
+  if (Number.isFinite(UI.codexDx)) codexModal.style.setProperty('--aw-codex-dx', `${Math.round(UI.codexDx)}px`);
+  else if (typeof codexModal.style.removeProperty === 'function') codexModal.style.removeProperty('--aw-codex-dx');
+  if (Number.isFinite(UI.codexDy)) codexModal.style.setProperty('--aw-codex-dy', `${Math.round(UI.codexDy)}px`);
+  else if (typeof codexModal.style.removeProperty === 'function') codexModal.style.removeProperty('--aw-codex-dy');
+  if (Number.isFinite(UI.codexW) && UI.codexW > 0) codexModal.style.setProperty('--aw-codex-w', `${Math.round(UI.codexW)}px`);
+  else if (typeof codexModal.style.removeProperty === 'function') codexModal.style.removeProperty('--aw-codex-w');
+  if (Number.isFinite(UI.codexH) && UI.codexH > 0) codexModal.style.setProperty('--aw-codex-h', `${Math.round(UI.codexH)}px`);
+  else if (typeof codexModal.style.removeProperty === 'function') codexModal.style.removeProperty('--aw-codex-h');
+}
+
+function wireCodexModalDragAndResize(codexModal, shell, doc) {
+  if (!codexModal || !shell || !doc || typeof doc.addEventListener !== 'function') return;
+
+  const isInteractiveTarget = target => {
+    let cur = target;
+    while (cur && cur !== codexModal && cur !== shell.headDiv && cur !== shell.domainTabs) {
+      const tag = String(cur.tagName || '').toUpperCase();
+      if (tag === 'BUTTON' || tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || tag === 'A' || tag === 'LABEL') return true;
+      if (cur.getAttribute && (cur.getAttribute('data-aw-cx') || cur.getAttribute('data-aw-cx-domain'))) return true;
+      cur = cur.parentElement || cur.parentNode;
+    }
+    return false;
+  };
+
+  const startDrag = ev => {
+    if (ev && ev.button != null && ev.button !== 0) return;
+    if (ev && isInteractiveTarget(ev.target)) return;
+    if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+    if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+    const UI = (shell._ctx && shell._ctx.UI) || {};
+    const startX = Number(ev && ev.clientX) || 0;
+    const startY = Number(ev && ev.clientY) || 0;
+    const startDx = Number.isFinite(UI.codexDx) ? UI.codexDx : 0;
+    const startDy = Number.isFinite(UI.codexDy) ? UI.codexDy : 0;
+    const win = doc.defaultView || (typeof window !== 'undefined' ? window : null);
+    const parentEl = codexModal.parentElement || doc.documentElement;
+    const pRect = (parentEl && typeof parentEl.getBoundingClientRect === 'function') ? parentEl.getBoundingClientRect() : { width: 1200, height: 800 };
+    const mRect = (typeof codexModal.getBoundingClientRect === 'function') ? codexModal.getBoundingClientRect() : { width: 760, height: 540 };
+    const pW = (win && Number(win.innerWidth) > 0) ? Number(win.innerWidth) : (pRect.width || 1200);
+    const pH = (win && Number(win.innerHeight) > 0) ? Number(win.innerHeight) : (pRect.height || 800);
+    const mW = mRect.width || Number(UI.codexW) || 760;
+    const mH = mRect.height || Number(UI.codexH) || 540;
+    const maxDx = Math.max(80, (pW - mW) / 2 + mW * 0.35);
+    const minDy = -Math.max(40, (pH - mH) / 2);
+    const maxDy = Math.max(80, (pH - mH) / 2 + mH * 0.35);
+
+    const onMove = mv => {
+      const cx = Number(mv && mv.clientX) || 0;
+      const cy = Number(mv && mv.clientY) || 0;
+      UI.codexDx = Math.round(Math.max(-maxDx, Math.min(maxDx, startDx + (cx - startX))));
+      UI.codexDy = Math.round(Math.max(minDy, Math.min(maxDy, startDy + (cy - startY))));
+      applyCodexModalTransform(codexModal, UI);
+    };
+    const onUp = () => {
+      doc.removeEventListener('mousemove', onMove, true);
+      doc.removeEventListener('mouseup', onUp, true);
+      doc.removeEventListener('pointermove', onMove, true);
+      doc.removeEventListener('pointerup', onUp, true);
+    };
+    doc.addEventListener('mousemove', onMove, true);
+    doc.addEventListener('mouseup', onUp, true);
+    doc.addEventListener('pointermove', onMove, true);
+    doc.addEventListener('pointerup', onUp, true);
+  };
+
+  [shell.headDiv, shell.domainTabs].forEach(bar => {
+    if (!bar) return;
+    bar.onmousedown = startDrag;
+    bar.ondblclick = ev => {
+      if (ev && isInteractiveTarget(ev.target)) return;
+      const UI = (shell._ctx && shell._ctx.UI) || {};
+      UI.codexDx = 0;
+      UI.codexDy = 0;
+      applyCodexModalTransform(codexModal, UI);
+    };
+  });
+
+  if (shell.resizeGrip) {
+    shell.resizeGrip.onmousedown = ev => {
+      if (ev && ev.button != null && ev.button !== 0) return;
+      if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+      if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+      const UI = (shell._ctx && shell._ctx.UI) || {};
+      const startX = Number(ev && ev.clientX) || 0;
+      const startY = Number(ev && ev.clientY) || 0;
+      const mRect = (typeof codexModal.getBoundingClientRect === 'function') ? codexModal.getBoundingClientRect() : null;
+      const startW = (mRect && mRect.width > 0) ? mRect.width : (Number(UI.codexW) || 760);
+      const startH = (mRect && mRect.height > 0) ? mRect.height : (Number(UI.codexH) || 540);
+      const startDx = Number.isFinite(UI.codexDx) ? UI.codexDx : 0;
+      const startDy = Number.isFinite(UI.codexDy) ? UI.codexDy : 0;
+      const win = doc.defaultView || (typeof window !== 'undefined' ? window : null);
+      const parentEl = codexModal.parentElement || doc.documentElement;
+      const pRect = (parentEl && typeof parentEl.getBoundingClientRect === 'function') ? parentEl.getBoundingClientRect() : { width: 1200, height: 800 };
+      const vW = (win && Number(win.innerWidth) > 0) ? Number(win.innerWidth) : (pRect.width || 1200);
+      const vH = (win && Number(win.innerHeight) > 0) ? Number(win.innerHeight) : (pRect.height || 800);
+      const maxW = Math.max(480, vW - 16);
+      const maxH = Math.max(340, vH - 16);
+
+      const onMove = mv => {
+        const cx = Number(mv && mv.clientX) || 0;
+        const cy = Number(mv && mv.clientY) || 0;
+        const nextW = Math.round(Math.max(420, Math.min(maxW, startW + (cx - startX))));
+        const nextH = Math.round(Math.max(300, Math.min(maxH, startH + (cy - startY))));
+        UI.codexW = nextW;
+        UI.codexH = nextH;
+        UI.codexDx = Math.round(startDx + (nextW - startW) / 2);
+        UI.codexDy = Math.round(startDy + (nextH - startH) / 2);
+        applyCodexModalTransform(codexModal, UI);
+      };
+      const onUp = () => {
+        doc.removeEventListener('mousemove', onMove, true);
+        doc.removeEventListener('mouseup', onUp, true);
+        doc.removeEventListener('pointermove', onMove, true);
+        doc.removeEventListener('pointerup', onUp, true);
+      };
+      doc.addEventListener('mousemove', onMove, true);
+      doc.addEventListener('mouseup', onUp, true);
+      doc.addEventListener('pointermove', onMove, true);
+      doc.addEventListener('pointerup', onUp, true);
+    };
+    shell.resizeGrip.ondblclick = ev => {
+      if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+      const UI = (shell._ctx && shell._ctx.UI) || {};
+      UI.codexW = null;
+      UI.codexH = null;
+      UI.codexDx = 0;
+      UI.codexDy = 0;
+      applyCodexModalTransform(codexModal, UI);
+    };
+  }
+}
+
 function ensureWorkbenchShell(codexModal, ctx) {
   if (!codexModal) return null;
   const liveCtx = ctx || {};
   const existing = codexModal._awShell;
-  const hasBodyInDom = !codexModal.querySelector || Boolean(codexModal.querySelector('.aw-codex-body'));
+  const hasBodyInDom = Boolean(
+    existing && existing.bodyDiv && (
+      existing.bodyDiv.parentElement === codexModal ||
+      existing.bodyDiv.parentNode === codexModal ||
+      !codexModal.querySelector ||
+      codexModal.querySelector('[data-aw-codex-body="1"], .aw-codex-body, .aw-dev-shell, .aw-covenant-wrap')
+    )
+  );
   if (existing && existing.searchInp && existing.bodyDiv && existing.headDiv && existing.filterBtnsSpan && hasBodyInDom) {
+    applyCodexModalTransform(codexModal, liveCtx.UI);
     splitShellSync(codexModal, existing, liveCtx);
     return existing;
   }
@@ -12268,6 +12427,13 @@ function ensureWorkbenchShell(codexModal, ctx) {
 
   const bodyDiv = doc.createElement('div');
   bodyDiv.setAttribute('class', 'aw-codex-body');
+  bodyDiv.setAttribute('data-aw-codex-body', '1');
+
+  const resizeGrip = doc.createElement('div');
+  resizeGrip.setAttribute('class', 'aw-codex-resize-grip');
+  resizeGrip.setAttribute('data-aw-codex-resize', '1');
+  resizeGrip.setAttribute('title', '按住拖拽调整图鉴/通用制作台窗口大小 · 双击还原默认尺寸');
+  resizeGrip.textContent = '↘';
 
   let composing = false;
   const shell = {
@@ -12278,6 +12444,7 @@ function ensureWorkbenchShell(codexModal, ctx) {
     filterBtnsSpan,
     searchInp,
     bodyDiv,
+    resizeGrip,
     composing: false,
     isComposing: () => composing,
     syncTabs: nextCtx => splitShellSync(codexModal, shell, nextCtx || shell._ctx),
@@ -12329,8 +12496,11 @@ function ensureWorkbenchShell(codexModal, ctx) {
   codexModal.appendChild(tokenBarDiv);
   codexModal.appendChild(filtersDiv);
   codexModal.appendChild(bodyDiv);
+  codexModal.appendChild(resizeGrip);
 
   codexModal._awShell = shell;
+  applyCodexModalTransform(codexModal, liveCtx.UI);
+  wireCodexModalDragAndResize(codexModal, shell, doc);
   splitShellSync(codexModal, shell, liveCtx);
   return shell;
 }
@@ -15871,7 +16041,7 @@ function createDevStudioController(ctx) {
     };
   }
 
-  function renderDevStudioPane(modalOrShell, maybeShell) {
+  function renderDevStudioPane(modalOrShell, maybeShell, renderOpts) {
     const shell = maybeShell || modalOrShell;
     if (!shell || !isDevEditionAvailable()) return;
     const UI = getUI();
@@ -15893,7 +16063,28 @@ function createDevStudioController(ctx) {
       UI.devActiveDomain = 'weather';
     }
 
+    const studioShellSig = `${activeDomain}|${Boolean(UI.devImportOpen)}|${customDomains.map(d => `${d.id}:${d.label || ''}`).join(',')}|${UI.codexTheme || 'journal'}`;
+    const existingFormEl = shell.bodyDiv && shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('.aw-dev-form') : null;
+    const existingPreviewEl = shell.bodyDiv && shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('.aw-dev-preview') : null;
+    if (renderOpts && renderOpts.fromPageRender && existingFormEl && existingPreviewEl && shell.bodyDiv._awStudioShellSig === studioShellSig) {
+      const envSig = `${UI.snapshot?.seed || ''}|${UI.snapshot?.location?.raw || ''}|${UI.snapshot?.time?.totalSlots || ''}`;
+      if (shell.bodyDiv._awStudioEnvSig !== envSig) {
+        shell.bodyDiv._awStudioEnvSig = envSig;
+        if (activeDomain === 'weather') renderDevPreviewOnly(existingPreviewEl, ensureDevDraft());
+        else if (activeDomain === 'creature') renderCreaturePreview(existingPreviewEl, ensureCreatureDraft());
+        else if (activeDomain === 'phenology') renderPhenologyPreview(existingPreviewEl, ensurePhenologyDraft());
+      }
+      return;
+    }
+
+    const savedFormScroll = existingFormEl ? (Number(existingFormEl.scrollTop) || 0) : (Number(UI._devFormScrollTop) || 0);
+    const savedPreviewScroll = existingPreviewEl ? (Number(existingPreviewEl.scrollTop) || 0) : (Number(UI._devPreviewScrollTop) || 0);
+    const savedBodyScroll = shell.bodyDiv ? (Number(shell.bodyDiv.scrollTop) || 0) : 0;
+
+    shell.bodyDiv._awStudioShellSig = studioShellSig;
+    shell.bodyDiv._awStudioEnvSig = `${UI.snapshot?.seed || ''}|${UI.snapshot?.location?.raw || ''}|${UI.snapshot?.time?.totalSlots || ''}`;
     shell.bodyDiv.setAttribute('class', 'aw-dev-shell');
+    shell.bodyDiv.setAttribute('data-aw-codex-body', '1');
     shell.bodyDiv.innerHTML = '';
 
     const doc = UI.doc || (shell.bodyDiv && shell.bodyDiv.ownerDocument);
@@ -15947,6 +16138,14 @@ function createDevStudioController(ctx) {
     wrapDiv.appendChild(previewDiv);
     shell.bodyDiv.appendChild(topbarDiv);
     shell.bodyDiv.appendChild(wrapDiv);
+
+    const restoreStudioScroll = () => {
+      if (savedFormScroll > 0) formDiv.scrollTop = savedFormScroll;
+      if (savedPreviewScroll > 0) previewDiv.scrollTop = savedPreviewScroll;
+      if (savedBodyScroll > 0) shell.bodyDiv.scrollTop = savedBodyScroll;
+    };
+    formDiv.addEventListener('scroll', () => { UI._devFormScrollTop = formDiv.scrollTop; }, { passive: true });
+    previewDiv.addEventListener('scroll', () => { UI._devPreviewScrollTop = previewDiv.scrollTop; }, { passive: true });
 
     const setActiveStatus = msg => {
       if (activeDomain === 'weather') ensureDevDraft().statusMsg = msg;
@@ -16137,6 +16336,7 @@ function createDevStudioController(ctx) {
 
     // Async refresh writable worldbooks list
     const syncBooksAsync = targetForm => {
+      restoreStudioScroll();
       if (!opts.api?.authoring?.listWritableBooks) return;
       Promise.resolve(opts.api.authoring.listWritableBooks()).then(nextBooks => {
         if (!Array.isArray(nextBooks)) return;
@@ -16146,10 +16346,11 @@ function createDevStudioController(ctx) {
         if (prevSig === nextSig) return;
         if (targetForm && !targetForm.targetBook && nextBooks.length) targetForm.targetBook = nextBooks[0];
         const sel = formDiv.querySelector('[data-aw-dev-sel="targetBook"]');
-        if (sel) {
+        if (sel && (!doc || doc.activeElement !== sel)) {
+          const curVal = sel.value || (targetForm && targetForm.targetBook) || '';
           let optHtml = '';
           if (!nextBooks.length) optHtml = '<option value="">(暂未发现已有世界书，可切到新建)</option>';
-          else nextBooks.forEach(b => { optHtml += `<option value="${esc(b)}" ${targetForm && targetForm.targetBook === b ? 'selected' : ''}>${esc(b)}</option>`; });
+          else nextBooks.forEach(b => { optHtml += `<option value="${esc(b)}" ${curVal === b ? 'selected' : ''}>${esc(b)}</option>`; });
           sel.innerHTML = optHtml;
         }
       }).catch(() => {});
@@ -16304,7 +16505,13 @@ function createDevStudioController(ctx) {
           if (ix >= 0) f.regionIds.splice(ix, 1);
           else f.regionIds.push(rid);
           if (f.regionIds.length === 0) f.allRegions = true;
-          renderDevStudioPane(modalOrShell, maybeShell);
+          const allBtn = formDiv.querySelector('[data-aw-dev="all-regions"]');
+          if (allBtn) allBtn.className = `aw-chip ${f.allRegions ? 'aw-chip--on' : ''}`;
+          formDiv.querySelectorAll('[data-aw-dev-reg]').forEach(rb => {
+            const id = rb.getAttribute('data-aw-dev-reg');
+            rb.className = `aw-chip ${!f.allRegions && f.regionIds.includes(id) ? 'aw-chip--on' : ''}`;
+          });
+          renderDevPreviewOnly(previewDiv, f);
         };
       });
       formDiv.querySelectorAll('[data-aw-dev-rule-min],[data-aw-dev-rule-max]').forEach(inp => {
@@ -16339,8 +16546,9 @@ function createDevStudioController(ctx) {
           const ix = ru.microTags.indexOf(tag);
           if (ix >= 0) ru.microTags.splice(ix, 1);
           else ru.microTags.push(tag);
+          btn.className = `aw-chip ${ru.microTags.includes(tag) ? 'aw-chip--on' : ''}`;
           syncWeatherFormRule(f);
-          renderDevStudioPane(modalOrShell, maybeShell);
+          renderDevPreviewOnly(previewDiv, f);
         };
       });
       formDiv.querySelectorAll('[data-aw-dev-cel-gate]').forEach(btn => {
@@ -16350,8 +16558,9 @@ function createDevStudioController(ctx) {
           const ix = ru.celGates.indexOf(gate);
           if (ix >= 0) ru.celGates.splice(ix, 1);
           else ru.celGates.push(gate);
+          btn.className = `aw-chip ${ru.celGates.includes(gate) ? 'aw-chip--on' : ''}`;
           syncWeatherFormRule(f);
-          renderDevStudioPane(modalOrShell, maybeShell);
+          renderDevPreviewOnly(previewDiv, f);
         };
       });
       formDiv.querySelectorAll('[data-aw-dev-rule-flag]').forEach(chk => {
@@ -16373,7 +16582,13 @@ function createDevStudioController(ctx) {
           ev.stopPropagation();
           if (act === 'mode-existing') { f.bookMode = 'existing'; renderDevStudioPane(modalOrShell, maybeShell); }
           else if (act === 'mode-new') { f.bookMode = 'new'; renderDevStudioPane(modalOrShell, maybeShell); }
-          else if (act === 'all-regions') { f.allRegions = true; f.regionIds = []; renderDevStudioPane(modalOrShell, maybeShell); }
+          else if (act === 'all-regions') {
+            f.allRegions = true;
+            f.regionIds = [];
+            el.className = 'aw-chip aw-chip--on';
+            formDiv.querySelectorAll('[data-aw-dev-reg]').forEach(rb => { rb.className = 'aw-chip'; });
+            renderDevPreviewOnly(previewDiv, f);
+          }
           else if (act === 'rewatch-covenant') {
             if (c.pageRegistry && typeof c.pageRegistry.clearSubviews === 'function') {
               c.pageRegistry.clearSubviews();
@@ -16550,7 +16765,8 @@ function createDevStudioController(ctx) {
           const ix = cf.regionIds.indexOf(rid);
           if (ix >= 0) cf.regionIds.splice(ix, 1);
           else cf.regionIds.push(rid);
-          renderDevStudioPane(modalOrShell, maybeShell);
+          btn.className = `aw-chip ${cf.regionIds.includes(rid) ? 'aw-chip--on' : ''}`;
+          renderCreaturePreview(previewDiv, cf);
         };
       });
       formDiv.querySelectorAll('[data-aw-dev-c-terrain]').forEach(btn => {
@@ -16560,7 +16776,8 @@ function createDevStudioController(ctx) {
           const ix = cf.terrains.indexOf(t);
           if (ix >= 0) cf.terrains.splice(ix, 1);
           else cf.terrains.push(t);
-          renderDevStudioPane(modalOrShell, maybeShell);
+          btn.className = `aw-chip ${cf.terrains.includes(t) ? 'aw-chip--on' : ''}`;
+          renderCreaturePreview(previewDiv, cf);
         };
       });
       formDiv.querySelectorAll('[data-aw-dev-c-rule-min],[data-aw-dev-c-rule-max]').forEach(inp => {
@@ -16693,7 +16910,16 @@ function createDevStudioController(ctx) {
         };
       });
       const allRegBtn = formDiv.querySelector('[data-aw-dev-p-all-regions="1"]');
-      if (allRegBtn) allRegBtn.onclick = ev => { ev.stopPropagation(); pf.allRegions = true; pf.regionIds = []; renderDevStudioPane(modalOrShell, maybeShell); };
+      if (allRegBtn) {
+        allRegBtn.onclick = ev => {
+          ev.stopPropagation();
+          pf.allRegions = true;
+          pf.regionIds = [];
+          allRegBtn.className = 'aw-chip aw-chip--on';
+          formDiv.querySelectorAll('[data-aw-dev-p-region]').forEach(rb => { rb.className = 'aw-chip'; });
+          renderPhenologyPreview(previewDiv, pf);
+        };
+      }
       formDiv.querySelectorAll('[data-aw-dev-p-region]').forEach(btn => {
         btn.onclick = ev => {
           ev.stopPropagation();
@@ -16703,23 +16929,53 @@ function createDevStudioController(ctx) {
           if (ix >= 0) pf.regionIds.splice(ix, 1);
           else pf.regionIds.push(rid);
           if (!pf.regionIds.length) pf.allRegions = true;
-          renderDevStudioPane(modalOrShell, maybeShell);
+          if (allRegBtn) allRegBtn.className = `aw-chip ${pf.allRegions ? 'aw-chip--on' : ''}`;
+          formDiv.querySelectorAll('[data-aw-dev-p-region]').forEach(rb => {
+            const id = rb.getAttribute('data-aw-dev-p-region');
+            rb.className = `aw-chip ${!pf.allRegions && pf.regionIds.includes(id) ? 'aw-chip--on' : ''}`;
+          });
+          renderPhenologyPreview(previewDiv, pf);
         };
       });
       formDiv.querySelectorAll('[data-aw-dev-p-season]').forEach(btn => {
-        btn.onclick = ev => { ev.stopPropagation(); pf.season = btn.getAttribute('data-aw-dev-p-season'); renderDevStudioPane(modalOrShell, maybeShell); };
+        btn.onclick = ev => {
+          ev.stopPropagation();
+          pf.season = btn.getAttribute('data-aw-dev-p-season');
+          formDiv.querySelectorAll('[data-aw-dev-p-season]').forEach(b => { b.className = `aw-chip ${b === btn ? 'aw-chip--on' : ''}`; });
+          renderPhenologyPreview(previewDiv, pf);
+        };
       });
       formDiv.querySelectorAll('[data-aw-dev-p-valence]').forEach(btn => {
-        btn.onclick = ev => { ev.stopPropagation(); pf.valence = btn.getAttribute('data-aw-dev-p-valence'); renderDevStudioPane(modalOrShell, maybeShell); };
+        btn.onclick = ev => {
+          ev.stopPropagation();
+          pf.valence = btn.getAttribute('data-aw-dev-p-valence');
+          formDiv.querySelectorAll('[data-aw-dev-p-valence]').forEach(b => { b.className = `aw-chip ${b === btn ? 'aw-chip--on' : ''}`; });
+          renderPhenologyPreview(previewDiv, pf);
+        };
       });
       formDiv.querySelectorAll('[data-aw-dev-p-slot]').forEach(btn => {
-        btn.onclick = ev => { ev.stopPropagation(); pf.slotLabel = btn.getAttribute('data-aw-dev-p-slot'); renderDevStudioPane(modalOrShell, maybeShell); };
+        btn.onclick = ev => {
+          ev.stopPropagation();
+          pf.slotLabel = btn.getAttribute('data-aw-dev-p-slot');
+          formDiv.querySelectorAll('[data-aw-dev-p-slot]').forEach(b => { b.className = `aw-chip ${b === btn ? 'aw-chip--on' : ''}`; });
+          renderPhenologyPreview(previewDiv, pf);
+        };
       });
       formDiv.querySelectorAll('[data-aw-dev-p-stage]').forEach(btn => {
-        btn.onclick = ev => { ev.stopPropagation(); pf.stage = btn.getAttribute('data-aw-dev-p-stage'); renderDevStudioPane(modalOrShell, maybeShell); };
+        btn.onclick = ev => {
+          ev.stopPropagation();
+          pf.stage = btn.getAttribute('data-aw-dev-p-stage');
+          formDiv.querySelectorAll('[data-aw-dev-p-stage]').forEach(b => { b.className = `aw-chip ${b === btn ? 'aw-chip--on' : ''}`; });
+          renderPhenologyPreview(previewDiv, pf);
+        };
       });
       formDiv.querySelectorAll('[data-aw-dev-p-severity]').forEach(btn => {
-        btn.onclick = ev => { ev.stopPropagation(); pf.severity = btn.getAttribute('data-aw-dev-p-severity'); renderDevStudioPane(modalOrShell, maybeShell); };
+        btn.onclick = ev => {
+          ev.stopPropagation();
+          pf.severity = btn.getAttribute('data-aw-dev-p-severity');
+          formDiv.querySelectorAll('[data-aw-dev-p-severity]').forEach(b => { b.className = `aw-chip ${b === btn ? 'aw-chip--on' : ''}`; });
+          renderPhenologyPreview(previewDiv, pf);
+        };
       });
       const resetP = formDiv.querySelector('[data-aw-dev-p-reset="1"]');
       if (resetP) resetP.onclick = ev => { ev.stopPropagation(); UI.devPhenologyForm = createDefaultPhenologyForm(pf); renderDevStudioPane(modalOrShell, maybeShell); };
@@ -17037,7 +17293,7 @@ function createDevStudioController(ctx) {
 
     let html = `<div class="aw-covenant-scroll">
       <div class="aw-covenant-title">📜 《阿斯塔利亚 · 天象共创公约》</div>
-      <div class="aw-covenant-sub">原作者 / 共创发起：<b>蛋黄鸟派</b> ｜ 在推开天象创作台的幕布前，请逐项确认并共护这份约定</div>
+      <div class="aw-covenant-sub">原作者 / 共创发起：<b>蛋黄鸟派</b> ｜ 在推开通用制作台的幕布前，请逐项确认并共护这份约定</div>
       <div class="aw-covenant-heart">喜欢这份内容的话，记得给我的帖子和创意工坊版本点个心！这很重要！</div>`;
 
     clauses.forEach((clause, idx) => {
@@ -17285,7 +17541,7 @@ function createWeatherCodexPage(ctx) {
           ${UI.codexStyleMenuOpen ? `<div class="aw-codex-pop-menu" data-aw-cx-style-menu="1">${themeChips}</div>` : ''}
         </div>`;
       const devBtn = isDev
-        ? `<button type="button" class="aw-chip ${inStudio ? 'aw-chip--on' : ''}" data-aw-cx="toggle-dev" title="天象创作台：人工书写自定义天象并写入世界书">${inStudio ? '返回图鉴' : '天象创作台'}</button>`
+        ? `<button type="button" class="aw-chip ${inStudio ? 'aw-chip--on' : ''}" data-aw-cx="toggle-dev" title="通用制作台：可视化创作天象/魔物/现象/自定义域词条并写入世界书">${inStudio ? '返回图鉴' : '通用制作台'}</button>`
         : '';
 
       shell.headDiv.innerHTML = `<div class="aw-card-title">阿斯塔利亚 · 世界 Demo <span class="aw-note-muted">天象图鉴</span> <span class="aw-note-muted" style="font-size:10px;font-weight:500">原案·蛋黄鸟派</span> <span class="aw-tag-pill">已收录 ${unlockedCount}/${totalCount}</span>${senseCount ? `<span class="aw-tag-pill">本区 ${senseCount}</span>` : ''}</div>
@@ -17378,7 +17634,7 @@ function createWeatherCodexPage(ctx) {
     }
 
     if (UI.codexDevOpen && isDev && devStudio && typeof devStudio.renderDevStudioPane === 'function') {
-      devStudio.renderDevStudioPane(cm, shell);
+      devStudio.renderDevStudioPane(cm, shell, { fromPageRender: true, forceRebuild });
       return;
     }
 
@@ -20462,7 +20718,7 @@ const BUILT_IN_CHANGELOG_V155 = [
   '---',
   '## v1.3.1 既往版本回顾（2026-11-27 · v1.2.0 ~ v1.3.1）',
   '- **正文天象浮窗 & 迷你图鉴**：正文出现天象词条高亮标注，悬停/点击弹出极简浮窗与插图高清大图预览，并可跳转迷你图鉴。',
-  '- **四大模块自由总控 & 天象创作台**：可随时独立开关各视觉模块；签订《天象共创公约》后可自制新天象写入世界书。',
+  '- **四大模块自由总控 & 通用制作台**：可随时独立开关各视觉模块；签订《天象共创公约》后可自制新天象写入世界书。',
   '- **尊位高光提醒 & 跨存档实体手账本**：触发第六层级「尊位」顶部金色氛围横幅；零 Token 随身手账支持一键拾取本轮记忆、手写便签与贴纸表情、`.txt` 跨档导入导出与「防炸档保险箱」。'
 ].join('\n');
 
@@ -20926,7 +21182,7 @@ function createMapModulesAndSettings(ctx) {
       rows.push(['creature', '生物生态 Demo', '启用生物随机池、尾部注入与正文生物词条浮窗', creatureEnabled]);
     }
 
-    let html = `<div class="aw-card-head"><span style="font-weight:800;font-size:12px">阿斯塔利亚 · 世界 Demo <span class="aw-tag-pill">前端模块总控 · 运行 v${esc(curVer)}</span></span><button type="button" class="aw-close-btn" data-aw-mod-close="1">×</button></div>`;
+    let html = `<div class="aw-card-head"><span style="font-weight:800;font-size:12px">阿斯塔利亚 <span class="aw-tag-pill">运行 v${esc(curVer)}</span></span><button type="button" class="aw-close-btn" data-aw-mod-close="1">×</button></div>`;
     html += tokenHtml;
     rows.forEach(([id, title, desc, on]) => {
       const fsCtrlHtml = id === 'text'

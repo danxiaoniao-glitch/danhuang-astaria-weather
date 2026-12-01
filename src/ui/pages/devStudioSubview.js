@@ -1141,7 +1141,7 @@ function createDevStudioController(ctx) {
     };
   }
 
-  function renderDevStudioPane(modalOrShell, maybeShell) {
+  function renderDevStudioPane(modalOrShell, maybeShell, renderOpts) {
     const shell = maybeShell || modalOrShell;
     if (!shell || !isDevEditionAvailable()) return;
     const UI = getUI();
@@ -1163,7 +1163,28 @@ function createDevStudioController(ctx) {
       UI.devActiveDomain = 'weather';
     }
 
+    const studioShellSig = `${activeDomain}|${Boolean(UI.devImportOpen)}|${customDomains.map(d => `${d.id}:${d.label || ''}`).join(',')}|${UI.codexTheme || 'journal'}`;
+    const existingFormEl = shell.bodyDiv && shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('.aw-dev-form') : null;
+    const existingPreviewEl = shell.bodyDiv && shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('.aw-dev-preview') : null;
+    if (renderOpts && renderOpts.fromPageRender && existingFormEl && existingPreviewEl && shell.bodyDiv._awStudioShellSig === studioShellSig) {
+      const envSig = `${UI.snapshot?.seed || ''}|${UI.snapshot?.location?.raw || ''}|${UI.snapshot?.time?.totalSlots || ''}`;
+      if (shell.bodyDiv._awStudioEnvSig !== envSig) {
+        shell.bodyDiv._awStudioEnvSig = envSig;
+        if (activeDomain === 'weather') renderDevPreviewOnly(existingPreviewEl, ensureDevDraft());
+        else if (activeDomain === 'creature') renderCreaturePreview(existingPreviewEl, ensureCreatureDraft());
+        else if (activeDomain === 'phenology') renderPhenologyPreview(existingPreviewEl, ensurePhenologyDraft());
+      }
+      return;
+    }
+
+    const savedFormScroll = existingFormEl ? (Number(existingFormEl.scrollTop) || 0) : (Number(UI._devFormScrollTop) || 0);
+    const savedPreviewScroll = existingPreviewEl ? (Number(existingPreviewEl.scrollTop) || 0) : (Number(UI._devPreviewScrollTop) || 0);
+    const savedBodyScroll = shell.bodyDiv ? (Number(shell.bodyDiv.scrollTop) || 0) : 0;
+
+    shell.bodyDiv._awStudioShellSig = studioShellSig;
+    shell.bodyDiv._awStudioEnvSig = `${UI.snapshot?.seed || ''}|${UI.snapshot?.location?.raw || ''}|${UI.snapshot?.time?.totalSlots || ''}`;
     shell.bodyDiv.setAttribute('class', 'aw-dev-shell');
+    shell.bodyDiv.setAttribute('data-aw-codex-body', '1');
     shell.bodyDiv.innerHTML = '';
 
     const doc = UI.doc || (shell.bodyDiv && shell.bodyDiv.ownerDocument);
@@ -1217,6 +1238,14 @@ function createDevStudioController(ctx) {
     wrapDiv.appendChild(previewDiv);
     shell.bodyDiv.appendChild(topbarDiv);
     shell.bodyDiv.appendChild(wrapDiv);
+
+    const restoreStudioScroll = () => {
+      if (savedFormScroll > 0) formDiv.scrollTop = savedFormScroll;
+      if (savedPreviewScroll > 0) previewDiv.scrollTop = savedPreviewScroll;
+      if (savedBodyScroll > 0) shell.bodyDiv.scrollTop = savedBodyScroll;
+    };
+    formDiv.addEventListener('scroll', () => { UI._devFormScrollTop = formDiv.scrollTop; }, { passive: true });
+    previewDiv.addEventListener('scroll', () => { UI._devPreviewScrollTop = previewDiv.scrollTop; }, { passive: true });
 
     const setActiveStatus = msg => {
       if (activeDomain === 'weather') ensureDevDraft().statusMsg = msg;
@@ -1407,6 +1436,7 @@ function createDevStudioController(ctx) {
 
     // Async refresh writable worldbooks list
     const syncBooksAsync = targetForm => {
+      restoreStudioScroll();
       if (!opts.api?.authoring?.listWritableBooks) return;
       Promise.resolve(opts.api.authoring.listWritableBooks()).then(nextBooks => {
         if (!Array.isArray(nextBooks)) return;
@@ -1416,10 +1446,11 @@ function createDevStudioController(ctx) {
         if (prevSig === nextSig) return;
         if (targetForm && !targetForm.targetBook && nextBooks.length) targetForm.targetBook = nextBooks[0];
         const sel = formDiv.querySelector('[data-aw-dev-sel="targetBook"]');
-        if (sel) {
+        if (sel && (!doc || doc.activeElement !== sel)) {
+          const curVal = sel.value || (targetForm && targetForm.targetBook) || '';
           let optHtml = '';
           if (!nextBooks.length) optHtml = '<option value="">(暂未发现已有世界书，可切到新建)</option>';
-          else nextBooks.forEach(b => { optHtml += `<option value="${esc(b)}" ${targetForm && targetForm.targetBook === b ? 'selected' : ''}>${esc(b)}</option>`; });
+          else nextBooks.forEach(b => { optHtml += `<option value="${esc(b)}" ${curVal === b ? 'selected' : ''}>${esc(b)}</option>`; });
           sel.innerHTML = optHtml;
         }
       }).catch(() => {});
@@ -1574,7 +1605,13 @@ function createDevStudioController(ctx) {
           if (ix >= 0) f.regionIds.splice(ix, 1);
           else f.regionIds.push(rid);
           if (f.regionIds.length === 0) f.allRegions = true;
-          renderDevStudioPane(modalOrShell, maybeShell);
+          const allBtn = formDiv.querySelector('[data-aw-dev="all-regions"]');
+          if (allBtn) allBtn.className = `aw-chip ${f.allRegions ? 'aw-chip--on' : ''}`;
+          formDiv.querySelectorAll('[data-aw-dev-reg]').forEach(rb => {
+            const id = rb.getAttribute('data-aw-dev-reg');
+            rb.className = `aw-chip ${!f.allRegions && f.regionIds.includes(id) ? 'aw-chip--on' : ''}`;
+          });
+          renderDevPreviewOnly(previewDiv, f);
         };
       });
       formDiv.querySelectorAll('[data-aw-dev-rule-min],[data-aw-dev-rule-max]').forEach(inp => {
@@ -1609,8 +1646,9 @@ function createDevStudioController(ctx) {
           const ix = ru.microTags.indexOf(tag);
           if (ix >= 0) ru.microTags.splice(ix, 1);
           else ru.microTags.push(tag);
+          btn.className = `aw-chip ${ru.microTags.includes(tag) ? 'aw-chip--on' : ''}`;
           syncWeatherFormRule(f);
-          renderDevStudioPane(modalOrShell, maybeShell);
+          renderDevPreviewOnly(previewDiv, f);
         };
       });
       formDiv.querySelectorAll('[data-aw-dev-cel-gate]').forEach(btn => {
@@ -1620,8 +1658,9 @@ function createDevStudioController(ctx) {
           const ix = ru.celGates.indexOf(gate);
           if (ix >= 0) ru.celGates.splice(ix, 1);
           else ru.celGates.push(gate);
+          btn.className = `aw-chip ${ru.celGates.includes(gate) ? 'aw-chip--on' : ''}`;
           syncWeatherFormRule(f);
-          renderDevStudioPane(modalOrShell, maybeShell);
+          renderDevPreviewOnly(previewDiv, f);
         };
       });
       formDiv.querySelectorAll('[data-aw-dev-rule-flag]').forEach(chk => {
@@ -1643,7 +1682,13 @@ function createDevStudioController(ctx) {
           ev.stopPropagation();
           if (act === 'mode-existing') { f.bookMode = 'existing'; renderDevStudioPane(modalOrShell, maybeShell); }
           else if (act === 'mode-new') { f.bookMode = 'new'; renderDevStudioPane(modalOrShell, maybeShell); }
-          else if (act === 'all-regions') { f.allRegions = true; f.regionIds = []; renderDevStudioPane(modalOrShell, maybeShell); }
+          else if (act === 'all-regions') {
+            f.allRegions = true;
+            f.regionIds = [];
+            el.className = 'aw-chip aw-chip--on';
+            formDiv.querySelectorAll('[data-aw-dev-reg]').forEach(rb => { rb.className = 'aw-chip'; });
+            renderDevPreviewOnly(previewDiv, f);
+          }
           else if (act === 'rewatch-covenant') {
             if (c.pageRegistry && typeof c.pageRegistry.clearSubviews === 'function') {
               c.pageRegistry.clearSubviews();
@@ -1820,7 +1865,8 @@ function createDevStudioController(ctx) {
           const ix = cf.regionIds.indexOf(rid);
           if (ix >= 0) cf.regionIds.splice(ix, 1);
           else cf.regionIds.push(rid);
-          renderDevStudioPane(modalOrShell, maybeShell);
+          btn.className = `aw-chip ${cf.regionIds.includes(rid) ? 'aw-chip--on' : ''}`;
+          renderCreaturePreview(previewDiv, cf);
         };
       });
       formDiv.querySelectorAll('[data-aw-dev-c-terrain]').forEach(btn => {
@@ -1830,7 +1876,8 @@ function createDevStudioController(ctx) {
           const ix = cf.terrains.indexOf(t);
           if (ix >= 0) cf.terrains.splice(ix, 1);
           else cf.terrains.push(t);
-          renderDevStudioPane(modalOrShell, maybeShell);
+          btn.className = `aw-chip ${cf.terrains.includes(t) ? 'aw-chip--on' : ''}`;
+          renderCreaturePreview(previewDiv, cf);
         };
       });
       formDiv.querySelectorAll('[data-aw-dev-c-rule-min],[data-aw-dev-c-rule-max]').forEach(inp => {
@@ -1963,7 +2010,16 @@ function createDevStudioController(ctx) {
         };
       });
       const allRegBtn = formDiv.querySelector('[data-aw-dev-p-all-regions="1"]');
-      if (allRegBtn) allRegBtn.onclick = ev => { ev.stopPropagation(); pf.allRegions = true; pf.regionIds = []; renderDevStudioPane(modalOrShell, maybeShell); };
+      if (allRegBtn) {
+        allRegBtn.onclick = ev => {
+          ev.stopPropagation();
+          pf.allRegions = true;
+          pf.regionIds = [];
+          allRegBtn.className = 'aw-chip aw-chip--on';
+          formDiv.querySelectorAll('[data-aw-dev-p-region]').forEach(rb => { rb.className = 'aw-chip'; });
+          renderPhenologyPreview(previewDiv, pf);
+        };
+      }
       formDiv.querySelectorAll('[data-aw-dev-p-region]').forEach(btn => {
         btn.onclick = ev => {
           ev.stopPropagation();
@@ -1973,23 +2029,53 @@ function createDevStudioController(ctx) {
           if (ix >= 0) pf.regionIds.splice(ix, 1);
           else pf.regionIds.push(rid);
           if (!pf.regionIds.length) pf.allRegions = true;
-          renderDevStudioPane(modalOrShell, maybeShell);
+          if (allRegBtn) allRegBtn.className = `aw-chip ${pf.allRegions ? 'aw-chip--on' : ''}`;
+          formDiv.querySelectorAll('[data-aw-dev-p-region]').forEach(rb => {
+            const id = rb.getAttribute('data-aw-dev-p-region');
+            rb.className = `aw-chip ${!pf.allRegions && pf.regionIds.includes(id) ? 'aw-chip--on' : ''}`;
+          });
+          renderPhenologyPreview(previewDiv, pf);
         };
       });
       formDiv.querySelectorAll('[data-aw-dev-p-season]').forEach(btn => {
-        btn.onclick = ev => { ev.stopPropagation(); pf.season = btn.getAttribute('data-aw-dev-p-season'); renderDevStudioPane(modalOrShell, maybeShell); };
+        btn.onclick = ev => {
+          ev.stopPropagation();
+          pf.season = btn.getAttribute('data-aw-dev-p-season');
+          formDiv.querySelectorAll('[data-aw-dev-p-season]').forEach(b => { b.className = `aw-chip ${b === btn ? 'aw-chip--on' : ''}`; });
+          renderPhenologyPreview(previewDiv, pf);
+        };
       });
       formDiv.querySelectorAll('[data-aw-dev-p-valence]').forEach(btn => {
-        btn.onclick = ev => { ev.stopPropagation(); pf.valence = btn.getAttribute('data-aw-dev-p-valence'); renderDevStudioPane(modalOrShell, maybeShell); };
+        btn.onclick = ev => {
+          ev.stopPropagation();
+          pf.valence = btn.getAttribute('data-aw-dev-p-valence');
+          formDiv.querySelectorAll('[data-aw-dev-p-valence]').forEach(b => { b.className = `aw-chip ${b === btn ? 'aw-chip--on' : ''}`; });
+          renderPhenologyPreview(previewDiv, pf);
+        };
       });
       formDiv.querySelectorAll('[data-aw-dev-p-slot]').forEach(btn => {
-        btn.onclick = ev => { ev.stopPropagation(); pf.slotLabel = btn.getAttribute('data-aw-dev-p-slot'); renderDevStudioPane(modalOrShell, maybeShell); };
+        btn.onclick = ev => {
+          ev.stopPropagation();
+          pf.slotLabel = btn.getAttribute('data-aw-dev-p-slot');
+          formDiv.querySelectorAll('[data-aw-dev-p-slot]').forEach(b => { b.className = `aw-chip ${b === btn ? 'aw-chip--on' : ''}`; });
+          renderPhenologyPreview(previewDiv, pf);
+        };
       });
       formDiv.querySelectorAll('[data-aw-dev-p-stage]').forEach(btn => {
-        btn.onclick = ev => { ev.stopPropagation(); pf.stage = btn.getAttribute('data-aw-dev-p-stage'); renderDevStudioPane(modalOrShell, maybeShell); };
+        btn.onclick = ev => {
+          ev.stopPropagation();
+          pf.stage = btn.getAttribute('data-aw-dev-p-stage');
+          formDiv.querySelectorAll('[data-aw-dev-p-stage]').forEach(b => { b.className = `aw-chip ${b === btn ? 'aw-chip--on' : ''}`; });
+          renderPhenologyPreview(previewDiv, pf);
+        };
       });
       formDiv.querySelectorAll('[data-aw-dev-p-severity]').forEach(btn => {
-        btn.onclick = ev => { ev.stopPropagation(); pf.severity = btn.getAttribute('data-aw-dev-p-severity'); renderDevStudioPane(modalOrShell, maybeShell); };
+        btn.onclick = ev => {
+          ev.stopPropagation();
+          pf.severity = btn.getAttribute('data-aw-dev-p-severity');
+          formDiv.querySelectorAll('[data-aw-dev-p-severity]').forEach(b => { b.className = `aw-chip ${b === btn ? 'aw-chip--on' : ''}`; });
+          renderPhenologyPreview(previewDiv, pf);
+        };
       });
       const resetP = formDiv.querySelector('[data-aw-dev-p-reset="1"]');
       if (resetP) resetP.onclick = ev => { ev.stopPropagation(); UI.devPhenologyForm = createDefaultPhenologyForm(pf); renderDevStudioPane(modalOrShell, maybeShell); };
@@ -2307,7 +2393,7 @@ function createDevStudioController(ctx) {
 
     let html = `<div class="aw-covenant-scroll">
       <div class="aw-covenant-title">📜 《阿斯塔利亚 · 天象共创公约》</div>
-      <div class="aw-covenant-sub">原作者 / 共创发起：<b>蛋黄鸟派</b> ｜ 在推开天象创作台的幕布前，请逐项确认并共护这份约定</div>
+      <div class="aw-covenant-sub">原作者 / 共创发起：<b>蛋黄鸟派</b> ｜ 在推开通用制作台的幕布前，请逐项确认并共护这份约定</div>
       <div class="aw-covenant-heart">喜欢这份内容的话，记得给我的帖子和创意工坊版本点个心！这很重要！</div>`;
 
     clauses.forEach((clause, idx) => {

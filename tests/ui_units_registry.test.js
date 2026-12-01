@@ -323,6 +323,9 @@ function createMockDocument() {
 
   const doc = {
     activeElement: null,
+    _listeners: {},
+    addEventListener(type, fn) { (this._listeners[type] = this._listeners[type] || []).push(fn); },
+    removeEventListener(type, fn) { if (this._listeners[type]) this._listeners[type] = this._listeners[type].filter(f => f !== fn); },
     createElement(tag) { return makeEl(tag, doc); },
     getElementById(id) { return this.body.querySelector(`#${id}`); },
     querySelector(sel) { return this.body.querySelector(sel); },
@@ -2067,6 +2070,102 @@ runTest('Batch E3 :: ExtraAxes & Unregister Cleanup', 'mapHudPanels auto-renders
     const removedPortal = host.AstariaWeather.ui.unregisterChatPortal('tmp_portal');
     assert.strictEqual(removedPortal, true, 'unregisterChatPortal returns true');
     assert.strictEqual(extMenu.querySelector('[data-aw-chat-portal="tmp_portal"]'), null, 'portal DOM node removed');
+  } finally {
+    ctrl.destroy();
+  }
+});
+
+runTest('Batch E3', 'Studio UX Fixes :: concise modules header, 通用制作台 rename, codex modal drag/resize, and zero forced scroll/select reset across background ticks', () => {
+  const doc = createMockDocument();
+  const store = {};
+  const ls = { getItem: k => (Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } };
+  const host = { document: doc, localStorage: ls };
+  const snap = {
+    time: { year: 1024, month: 4, day: 12, period: '午', totalSlots: 100 },
+    location: { raw: '王都', regionId: 'imperial_heartland', subRegionId: 'imperial_heartland__core' },
+    environment: {},
+    currentRegion: { id: 'imperial_heartland', name: '帝国腹地', shortName: '腹地', base: { label: '晴朗' }, candidates: [] },
+    regions: {}
+  };
+  const mockApi = {
+    store: { getSnapshot: () => snap, getPrefs: () => ({}), subscribe: () => () => {} },
+    domains: {
+      list: () => [{ id: 'weather', label: '天象', enabled: true }],
+      getCatalog: () => ({ all: [], enabled: [], byName: {} }),
+      getEvaluatedState: () => null
+    },
+    codex: { getDomainCodex: () => ({ unlocked: {} }) },
+    pool: { listDomainPolicies: () => ({ downIds: [], mutedIds: [] }), getChasePins: () => ({ items: [] }), getGlobalPolicy: () => ({}) },
+    environment: { listDimensions: () => [] },
+    authoring: {
+      getDomainMeta: () => ({ DEV_TIER_META: { region: { label: '大区天象', cat: '天气', prefix: '自然天象', quote: '旅人手记', area: '常见地带', season: '时令倾向' } }, COVENANT_CLAUSES: [] }),
+      listWritableBooks: () => ['《世界天象拓展》', '《魔物世界书》'],
+      previewEntry: (_id, f) => ({ title: `[DLC][天气][${f.name || '未命名'}]`, content: `${f.name || '未命名'}:\n  景象: 测试`, entry: {} }),
+      evaluateDraftLive: () => ({ regionName: '艾瑟', baseLabel: '晴', probPct: 25, syncPct: 88, poolCount: 2, inCandidatePool: true, axes: { temp: { label: '寒暑', current: 50, min: 0, max: 100, ok: true } }, gates: [], tips: [], heatmap: [] })
+    },
+    cdn: { getVersionState: () => ({ showRedDot: false }), getConfig: () => ({}) }
+  };
+
+  const ctrl = createMapUiController(host, { api: mockApi });
+  try {
+    ctrl.UI.doc = doc;
+    ctrl.UI.snapshot = snap;
+    ctrl.UI.modulesPop = doc.createElement('div');
+    ctrl.UI.modulesOpen = true;
+    ctrl.UI.codexModal = doc.createElement('div');
+    ctrl.UI.codexModal.id = '__aw_codex_modal__';
+    ctrl.UI.codexOpen = true;
+    doc.body.appendChild(ctrl.UI.modulesPop);
+    doc.body.appendChild(ctrl.UI.codexModal);
+
+    // 1. Concise modules header without '世界 Demo 前端模块总控'
+    ctrl.renderModulesPop(true);
+    assert.ok(!ctrl.UI.modulesPop.innerHTML.includes('世界 Demo 前端模块总控'), 'modulesPop removes verbose 世界 Demo 前端模块总控');
+    assert.ok(ctrl.UI.modulesPop.innerHTML.includes('阿斯塔利亚') && ctrl.UI.modulesPop.innerHTML.includes('运行 v'), 'modulesPop retains concise 阿斯塔利亚 · 运行 vX.Y.Z');
+
+    // 2. Rename to 通用制作台
+    ctrl.renderAll(true);
+    const toggleDevBtn = ctrl.UI.codexModal.querySelector('[data-aw-cx="toggle-dev"]');
+    assert.ok(toggleDevBtn, 'toggle-dev button exists');
+    assert.strictEqual(toggleDevBtn.textContent.trim(), '通用制作台', 'toggle-dev button renamed to 通用制作台');
+    assert.ok(!ctrl.UI.codexModal.innerHTML.includes('天象创作台') && !ctrl.UI.codexModal.innerHTML.includes('天象制作台'), 'no legacy 天象创作台/天象制作台 label');
+
+    // 3. Codex modal drag & resize grip
+    const shell = ctrl.UI.codexModal._awShell;
+    assert.ok(shell && shell.resizeGrip, 'codex modal mounts bottom-right resizeGrip');
+    shell.headDiv.onmousedown({ button: 0, clientX: 400, clientY: 300, target: shell.headDiv, preventDefault() {}, stopPropagation() {} });
+    (doc._listeners.mousemove || []).forEach(fn => fn({ clientX: 460, clientY: 340 }));
+    (doc._listeners.mouseup || []).forEach(fn => fn({}));
+    assert.strictEqual(ctrl.UI.codexDx, 60, 'dragging header updates codexDx');
+    assert.strictEqual(ctrl.UI.codexDy, 40, 'dragging header updates codexDy');
+
+    shell.resizeGrip.onmousedown({ button: 0, clientX: 700, clientY: 500, target: shell.resizeGrip, preventDefault() {}, stopPropagation() {} });
+    (doc._listeners.mousemove || []).forEach(fn => fn({ clientX: 820, clientY: 580 }));
+    (doc._listeners.mouseup || []).forEach(fn => fn({}));
+    assert.strictEqual(ctrl.UI.codexW, 880, 'dragging resize grip updates codexW');
+    assert.strictEqual(ctrl.UI.codexH, 620, 'dragging resize grip updates codexH');
+
+    // 4. Open 通用制作台 -> scroll formDiv & select targetBook -> repeated renderAll(false) ticks must NOT rebuild formDiv or reset scrollTop
+    ctrl.UI.covenantSigned = true;
+    toggleDevBtn.onclick({ stopPropagation() {} });
+    const formDivBefore = ctrl.UI.codexModal.querySelector('.aw-dev-form');
+    const targetBookSelBefore = formDivBefore.querySelector('[data-aw-dev-sel="targetBook"]');
+    assert.ok(formDivBefore && targetBookSelBefore, 'Dev studio form and targetBook select rendered');
+    formDivBefore.scrollTop = 240;
+    targetBookSelBefore.value = '《魔物世界书》';
+    targetBookSelBefore.onchange({ stopPropagation() {} });
+
+    // Simulate multiple background renderAll(false) ticks
+    ctrl.renderAll(false);
+    ctrl.renderAll(false);
+    ctrl.renderAll(false);
+
+    const formDivAfter = ctrl.UI.codexModal.querySelector('.aw-dev-form');
+    const targetBookSelAfter = formDivAfter.querySelector('[data-aw-dev-sel="targetBook"]');
+    assert.strictEqual(formDivAfter, formDivBefore, 'background ticks must NOT destroy/replace .aw-dev-form DOM node');
+    assert.strictEqual(targetBookSelAfter, targetBookSelBefore, 'background ticks must NOT destroy/replace targetBook <select> DOM node');
+    assert.strictEqual(formDivAfter.scrollTop, 240, 'formDiv.scrollTop remains at 240 without jumping back to 0');
+    assert.strictEqual(targetBookSelAfter.value, '《魔物世界书》', 'targetBook selection stays preserved');
   } finally {
     ctrl.destroy();
   }
