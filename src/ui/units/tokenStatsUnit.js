@@ -35,28 +35,58 @@ function createTokenStatsHelper(ctx) {
     };
   }
 
-  function computeCurrentTokenStats() {
+  function computeCurrentTokenStats(overrideOpts) {
     const UI = getUi();
     const opts = getOpts();
-    const rMode = typeof opts.getRealismMode === 'function' ? (opts.getRealismMode() || UI.realismMode) : UI.realismMode;
-    const pureChassis = typeof opts.getPureChassisMode === 'function' ? Boolean(opts.getPureChassisMode()) : false;
-    const bRaw = typeof opts.getWeatherBracket === 'function' ? (opts.getWeatherBracket() || UI.weatherBracket) : UI.weatherBracket;
+    const api = opts.api;
+    const prefs = api?.store?.getPrefs ? (api.store.getPrefs() || {}) : null;
+    const ov = overrideOpts || {};
+    const rMode = ov.realismMode
+      || (prefs && prefs.realismMode)
+      || (typeof opts.getRealismMode === 'function' ? (opts.getRealismMode() || UI.realismMode) : UI.realismMode);
+    const pureChassis = ov.pureChassisMode !== undefined
+      ? Boolean(ov.pureChassisMode)
+      : (prefs && prefs.pureChassisMode !== undefined
+        ? Boolean(prefs.pureChassisMode)
+        : (typeof opts.getPureChassisMode === 'function' ? Boolean(opts.getPureChassisMode()) : false));
+    const bRaw = ov.weatherBracket || ov.bracketPair
+      || (prefs && prefs.weatherBracket)
+      || (typeof opts.getWeatherBracket === 'function' ? (opts.getWeatherBracket() || UI.weatherBracket) : UI.weatherBracket);
     const bPair = resolveBracketPair(bRaw);
-    const cBrief = typeof opts.getContinentBrief === 'function' ? opts.getContinentBrief() !== false : true;
-    const srBrief = typeof opts.getSubRegionBrief === 'function' ? opts.getSubRegionBrief() !== false : true;
-    const tStats = typeof opts.getTokenStats === 'function'
-      ? opts.getTokenStats(rMode, bPair.raw, cBrief, srBrief)
-      : resolveFallbackTokenStats(UI.snapshot, {
+    const cBrief = ov.continentBrief !== undefined
+      ? Boolean(ov.continentBrief)
+      : (prefs && prefs.continentBrief !== undefined
+        ? prefs.continentBrief !== false
+        : (typeof opts.getContinentBrief === 'function' ? opts.getContinentBrief() !== false : true));
+    const srBrief = ov.subRegionBrief !== undefined
+      ? Boolean(ov.subRegionBrief)
+      : (prefs && prefs.subRegionBrief !== undefined
+        ? prefs.subRegionBrief !== false
+        : (typeof opts.getSubRegionBrief === 'function' ? opts.getSubRegionBrief() !== false : true));
+    const tStats = api?.injection?.previewTokenStats
+      ? api.injection.previewTokenStats(Object.assign({
         realismMode: rMode,
+        weatherBracket: bPair.raw,
         bracketPair: bPair.raw,
         continentBrief: cBrief,
         subRegionBrief: srBrief,
         pureChassisMode: pureChassis
-      });
-    const hasCreature = typeof opts.getCreatureState === 'function';
-    const creatureEnabled = hasCreature && (typeof opts.getCreatureEnabled === 'function'
-      ? Boolean(opts.getCreatureEnabled())
-      : Boolean(opts.getCreatureState()?.enabled));
+      }, ov))
+      : (typeof opts.getTokenStats === 'function'
+        ? opts.getTokenStats(rMode, bPair.raw, cBrief, srBrief)
+        : resolveFallbackTokenStats(UI.snapshot, {
+          realismMode: rMode,
+          bracketPair: bPair.raw,
+          continentBrief: cBrief,
+          subRegionBrief: srBrief,
+          pureChassisMode: pureChassis
+        }));
+    const hasCreature = Boolean(api?.pool?.isDomainEnabled || typeof opts.getCreatureState === 'function');
+    const creatureEnabled = hasCreature && (api?.pool?.isDomainEnabled
+      ? Boolean(api.pool.isDomainEnabled('creature'))
+      : (typeof opts.getCreatureEnabled === 'function'
+        ? Boolean(opts.getCreatureEnabled())
+        : Boolean(opts.getCreatureState?.()?.enabled)));
 
     let extraItems = [];
     if (c.pageRegistry && typeof c.pageRegistry.getExtraTokenItems === 'function') {

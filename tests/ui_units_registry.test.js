@@ -37,6 +37,8 @@ const {
   createHudAppletRegistry
 } = require('../src/ui/registry/hudAppletRegistry');
 const { createMapUiController } = require('../src/ui');
+const { createTextFloatController } = require('../src/textFloat');
+const { createMemoBookController } = require('../src/memoBook');
 
 // ---------------------------------------------------------------------------
 // Lightweight self-contained mock DOM with nested HTML parser (zero browser deps)
@@ -1271,6 +1273,270 @@ runTest('HudAppletRegistry', 'AstariaWeather.ui.registerChatPortal and registerH
   } finally {
     ctrl.destroy();
   }
+});
+
+// ---------------------------------------------------------------------------
+// [Group 6] Stage 4 astariaApi Cutover
+// ---------------------------------------------------------------------------
+runTest('Stage 4 astariaApi Cutover', 'createMapUiController operates purely via opts.api without legacy callbacks', () => {
+  const doc = createMockDocument();
+  const store = {};
+  const ls = {
+    getItem: k => (Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null),
+    setItem: (k, v) => { store[k] = String(v); }
+  };
+  const host = { document: doc, localStorage: ls };
+
+  const calls = {
+    getSnapshot: 0,
+    getCatalogWeather: 0,
+    getCreatureState: 0,
+    getPhenologyState: 0,
+    getVersionState: 0,
+    unsubscribed: false
+  };
+  const listeners = [];
+  const prefs = {
+    modMapView: true,
+    modTextFloat: true,
+    modMemoBook: true,
+    modMemoAutoCollect: true,
+    textFloatFontSize: 15,
+    iconMode: 'svg',
+    codexTheme: 'journal',
+    memoWidthPct: 82,
+    memoHeightPct: 78,
+    realismMode: 'standard',
+    weatherBracket: '「」'
+  };
+  const snapshot = {
+    time: { year: 1024, month: 4, day: 12, period: '午' },
+    location: { regionId: 'r1' },
+    currentRegion: {
+      id: 'r1',
+      name: '圣城阿斯塔利亚',
+      shortName: '圣城',
+      base: { label: '晴朗', iconKey: 'sunny' },
+      axes: { temp: 50, moist: 40, mana: 50, safety: 80 },
+      todayPeriods: [],
+      forecast: []
+    },
+    regions: {
+      r1: {
+        id: 'r1',
+        name: '圣城阿斯塔利亚',
+        shortName: '圣城',
+        base: { label: '晴朗', iconKey: 'sunny' },
+        axes: { temp: 50, moist: 40, mana: 50, safety: 80 },
+        todayPeriods: [],
+        forecast: []
+      }
+    }
+  };
+  const weatherCatalog = {
+    all: [{ name: '星穹极光', tier: 'celestial', iconKey: 'celestial', summary: '极光摘要', content: '极光正文' }],
+    enabled: [{ name: '星穹极光', tier: 'celestial', iconKey: 'celestial', summary: '极光摘要', content: '极光正文' }],
+    byName: { '星穹极光': { name: '星穹极光', tier: 'celestial', iconKey: 'celestial', summary: '极光摘要', content: '极光正文' } }
+  };
+  const creatureState = {
+    enabled: true,
+    entries: [],
+    rows: [],
+    unlocked: {},
+    fragmentLights: {},
+    fragmentMode: 'peek',
+    poolModes: {},
+    mutedIds: []
+  };
+  const phenologyState = {
+    pressure: { bloom: 20, storm: 15, frost: 10, ember: 5, void: 0 },
+    events: []
+  };
+  const versionState = {
+    currentVersion: '1.6.2',
+    latestVersion: '1.6.2',
+    hasUpdate: false,
+    status: 'latest'
+  };
+
+  const mockAstariaApi = {
+    version: '1.6.2',
+    store: {
+      getSnapshot() { calls.getSnapshot += 1; return snapshot; },
+      getFloorSnapshot() { calls.getSnapshot += 1; return snapshot; },
+      getPrefs() { return { ...prefs }; },
+      patchPrefs(partial) { Object.assign(prefs, partial); return Promise.resolve({ ...prefs }); },
+      subscribe(topics, fn) {
+        listeners.push({ topics, fn });
+        return () => { calls.unsubscribed = true; };
+      }
+    },
+    domains: {
+      getCatalog(id) {
+        if (id === 'weather') { calls.getCatalogWeather += 1; return weatherCatalog; }
+        return { all: [], enabled: [], byName: {} };
+      },
+      getEvaluatedState(id) {
+        if (id === 'creature') { calls.getCreatureState += 1; return creatureState; }
+        if (id === 'phenology') { calls.getPhenologyState += 1; return phenologyState; }
+        return null;
+      },
+      refreshCatalogs: () => Promise.resolve(weatherCatalog)
+    },
+    pool: {
+      isDomainEnabled: () => true,
+      getChasePins: () => ({ items: [] }),
+      listDomainPolicies: () => ({ upIds: [], downIds: [], mutedIds: [] }),
+      getGlobalPolicy: () => ({})
+    },
+    codex: {
+      getDomainCodex: id => (id === 'weather' ? { unlocked: { '星穹极光': true } } : { unlocked: {} }),
+      estimateCreatureFeedTokens: () => 0
+    },
+    environment: {
+      getMageBias: () => ({}),
+      getEternalOverride: () => null,
+      projectPhysicalTempC: () => 22
+    },
+    injection: {
+      previewTokenStats: () => ({ total: 0, items: [] }),
+      getTokenBreakdown: () => ({ total: 0 })
+    },
+    cdn: {
+      getConfig: () => ({ enabled: false, repo: '', targetVersion: '1.6.2' }),
+      getVersionState() { calls.getVersionState += 1; return versionState; },
+      checkUpdates: () => Promise.resolve(versionState)
+    }
+  };
+
+  // Pass ONLY { api: mockAstariaApi } — zero legacy getSnapshot/getCatalog/getCodex/getCreatureState callbacks
+  const ctrl = createMapUiController(host, { api: mockAstariaApi });
+  try {
+    // 1. Unmounted diag snapshot
+    const diagBefore = ctrl.getDiagSnapshot();
+    assert.deepStrictEqual(diagBefore, { mounted: false, doc: null }, 'getDiagSnapshot returns { mounted: false, doc: null } before mount');
+
+    // 2. Mount mock DOM elements and trigger snapshot + codex + modules rendering
+    const canvas = doc.createElement('div');
+    doc.body.appendChild(canvas);
+    ctrl.UI.doc = doc;
+    ctrl.UI.canvas = canvas;
+    ctrl.UI.toolbar = doc.createElement('div');
+    ctrl.UI.modulesPop = doc.createElement('div');
+    ctrl.UI.modulesOpen = true;
+    ctrl.UI.codexModal = doc.createElement('div');
+    ctrl.UI.codexOpen = true;
+    ctrl.UI.codexDomain = 'weather';
+
+    const diagAfter = ctrl.getDiagSnapshot();
+    assert.strictEqual(diagAfter.mounted, true, 'getDiagSnapshot.mounted is true when canvas is connected');
+    assert.strictEqual(diagAfter.doc, doc, 'getDiagSnapshot.doc returns active UI.doc');
+
+    ctrl.notifyUpdated();
+    assert.strictEqual(ctrl.UI.snapshot, snapshot, 'UI.snapshot populated from api.store.getSnapshot()');
+    assert.ok(calls.getSnapshot > 0, 'api.store.getSnapshot called');
+    assert.ok(calls.getCatalogWeather > 0, 'api.domains.getCatalog("weather") called');
+    assert.ok(calls.getCreatureState > 0, 'api.domains.getEvaluatedState("creature") called');
+    assert.ok(calls.getPhenologyState > 0, 'api.domains.getEvaluatedState("phenology") called');
+    assert.ok(calls.getVersionState > 0, 'api.cdn.getVersionState() called');
+
+    // 3. Trigger api.store 'prefs' broadcast -> controller prefs auto-sync
+    assert.ok(listeners.length > 0, 'controller subscribed to api.store');
+    prefs.codexTheme = 'parchment';
+    prefs.textFloatFontSize = 19;
+    prefs.iconMode = 'emoji';
+    prefs.modTextFloat = false;
+    listeners.forEach(l => l.fn(['prefs']));
+
+    assert.strictEqual(ctrl.UI.codexTheme, 'parchment', 'UI.codexTheme synced on prefs broadcast');
+    assert.strictEqual(ctrl.UI.textFloatFontSize, 19, 'UI.textFloatFontSize synced on prefs broadcast');
+    assert.strictEqual(ctrl.UI.iconMode, 'emoji', 'UI.iconMode synced on prefs broadcast');
+    assert.strictEqual(ctrl.UI.modTextFloat, false, 'UI.modTextFloat synced on prefs broadcast');
+  } finally {
+    ctrl.destroy();
+  }
+  assert.strictEqual(calls.unsubscribed, true, 'destroy() unsubscribes from api.store');
+});
+
+runTest('Stage 4 astariaApi Cutover', 'createTextFloatController and createMemoBookController operate purely via opts.api', () => {
+  const doc = createMockDocument();
+  doc.head = doc.createElement('head');
+  doc.documentElement = doc.body;
+  doc.addEventListener = () => {};
+  doc.removeEventListener = () => {};
+  const chatRoot = doc.createElement('div');
+  chatRoot.id = 'chat';
+  doc.body.appendChild(chatRoot);
+  const store = {};
+  const ls = {
+    getItem: k => (Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null),
+    setItem: (k, v) => { store[k] = String(v); }
+  };
+  const host = { document: doc, localStorage: ls };
+
+  const prefs = {
+    modTextFloat: true,
+    modCodexEntry: true,
+    modMemoBook: true,
+    textFloatFontSize: 16,
+    iconMode: 'svg',
+    codexTheme: 'archive',
+    weatherBracket: '「」',
+    memoWidthPct: 84,
+    memoHeightPct: 80
+  };
+  const tfListeners = [];
+  const memoCalls = { loadMemoShare: 0, acknowledgeTurn: 0, unsub: 0 };
+
+  const mockApi = {
+    store: {
+      getSnapshot: () => null,
+      getPrefs: () => ({ ...prefs }),
+      subscribe(topics, fn) {
+        tfListeners.push({ topics, fn });
+        return () => { memoCalls.unsub += 1; };
+      }
+    },
+    domains: {
+      getCatalog: () => ({ all: [], enabled: [], byName: {} }),
+      getEvaluatedState: () => ({ enabled: false, entries: [], rows: [], unlocked: {} })
+    },
+    codex: {
+      getDomainCodex: () => ({ unlocked: {} }),
+      memo: {
+        loadMemoBook: () => ({ order: [], entries: {}, groups: {}, stickers: [], inbox: [], torn: {} }),
+        loadMemoShare: () => { memoCalls.loadMemoShare += 1; return null; },
+        loadFavoriteMemes: () => [],
+        listMemoVaultSnapshots: () => [],
+        getTurnKey: () => 'turn-1',
+        acknowledgeTurn: () => { memoCalls.acknowledgeTurn += 1; }
+      }
+    }
+  };
+
+  const tfCtrl = createTextFloatController(host, { api: mockApi });
+  const memoCtrl = createMemoBookController(host, { api: mockApi });
+  try {
+    tfCtrl.start();
+    const tfDiag = tfCtrl.getDiagSnapshot();
+    assert.strictEqual(typeof tfDiag.docFound, 'boolean', 'textFloat.getDiagSnapshot() exposes boolean docFound');
+    assert.ok(tfDiag.debug && typeof tfDiag.debug === 'object', 'textFloat.getDiagSnapshot() exposes debug object');
+    assert.strictEqual(tfCtrl.TF.prefs.fontSize, 16, 'textFloat loads fontSize from api.store.getPrefs()');
+
+    prefs.textFloatFontSize = 20;
+    tfListeners.forEach(l => l.fn(['prefs']));
+    assert.strictEqual(tfCtrl.TF.prefs.fontSize, 20, 'textFloat syncs fontSize on api.store prefs broadcast');
+
+    memoCtrl.start();
+    memoCtrl.MB.doc = doc;
+    memoCtrl.openBook();
+    assert.ok(memoCalls.loadMemoShare > 0, 'memoBook delegates loadMemoShare to api.codex.memo');
+    assert.ok(memoCalls.acknowledgeTurn > 0, 'memoBook delegates acknowledgeTurn to api.codex.memo');
+  } finally {
+    tfCtrl.destroy();
+    memoCtrl.destroy();
+  }
+  assert.strictEqual(memoCalls.unsub, 2, 'both textFloat and memoBook unsubscribe on destroy()');
 });
 
 // ---------------------------------------------------------------------------

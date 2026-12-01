@@ -11,6 +11,7 @@ function createPhenologyCodexPage(ctx) {
     const UI = c.UI || {};
     const opts = c.opts || {};
     const result = (extraOpts && extraOpts.phenologyState)
+      || (opts.api?.domains?.getEvaluatedState ? opts.api.domains.getEvaluatedState('phenology') : null)
       || (typeof opts.getPhenology === 'function' ? opts.getPhenology() : null)
       || {};
 
@@ -154,7 +155,7 @@ function createPhenologyCodexPage(ctx) {
     splitRatio: [0.95, 1.35],
     isVisible: liveCtx => {
       const opts = (liveCtx && liveCtx.opts) || baseCtx.opts || {};
-      return typeof opts.getCreatureState === 'function' || typeof opts.getPhenology === 'function';
+      return Boolean(opts.api?.domains?.getEvaluatedState || typeof opts.getCreatureState === 'function' || typeof opts.getPhenology === 'function');
     },
     initialState: () => ({ search: '', selectedId: '' }),
     onOpenTerm(termName, pageState, liveCtx) {

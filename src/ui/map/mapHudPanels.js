@@ -87,8 +87,9 @@ function createMapHudPanels(ctx) {
     const isHere = snap.location && snap.location.regionId === rid;
     const meta = REGION_BY_ID[rid];
     const ax = reg.axes || {};
-    const curBias = (typeof opts.getMageBias === 'function' ? opts.getMageBias() : null) || { temp: 0, moist: 0, magic: 0 };
-    const pinsAll = (typeof opts.getChasePins === 'function' ? opts.getChasePins() : null) || { items: [] };
+    const api = opts.api;
+    const curBias = (api?.environment?.getMageBias ? api.environment.getMageBias() : (typeof opts.getMageBias === 'function' ? opts.getMageBias() : null)) || { temp: 0, moist: 0, magic: 0 };
+    const pinsAll = (api?.pool?.getChasePins ? api.pool.getChasePins() : (typeof opts.getChasePins === 'function' ? opts.getChasePins() : null)) || { items: [] };
     const pinsHere = (pinsAll.items || []).filter(it => it.regionId === rid || it.regionId === '__all__');
     const pinSig = pinsHere.map(p => `${p.name}@${p.activeFromMsgId}`).join(',');
     const globalListCard = Array.isArray(snap.globalPhenomena) ? snap.globalPhenomena : [];
@@ -98,10 +99,15 @@ function createMapHudPanels(ctx) {
     const curSubId = UI.detailSubRegionMap[rid] || (isHere
       ? ((snap.currentSubRegion && snap.currentSubRegion.id) || (snap.location && snap.location.subRegionId) || reg.activeSubRegionId || '')
       : (reg.activeSubRegionId || ''));
-    const cardSubs = (Array.isArray(reg.subRegions) && reg.subRegions.length)
-      ? reg.subRegions
-      : (typeof opts.getRegionSubRegions === 'function' ? (opts.getRegionSubRegions(rid, snap) || []) : []);
-    const activeSubRow = cardSubs.find(s => s && s.id === curSubId) || cardSubs[0] || null;
+    const detailView = api?.environment?.getRegionDetailView
+      ? api.environment.getRegionDetailView(rid, curSubId, snap)
+      : null;
+    const cardSubs = (detailView && Array.isArray(detailView.subRegions) && detailView.subRegions.length)
+      ? detailView.subRegions
+      : ((Array.isArray(reg.subRegions) && reg.subRegions.length)
+        ? reg.subRegions
+        : (typeof opts.getRegionSubRegions === 'function' ? (opts.getRegionSubRegions(rid, snap) || []) : []));
+    const activeSubRow = (detailView && detailView.subRegion) || cardSubs.find(s => s && s.id === curSubId) || cardSubs[0] || null;
     const isSanctuaryHere = Boolean(isHere && snap.location && snap.location.sanctuary);
     const displaySubId = activeSubRow ? activeSubRow.id : curSubId;
 
@@ -110,12 +116,14 @@ function createMapHudPanels(ctx) {
     const effM = (activeSubRow && activeSubRow.axes && activeSubRow.axes.effectiveMagic != null) ? activeSubRow.axes.effectiveMagic : (ax.effectiveMagic != null ? ax.effectiveMagic : 50);
     const dispBase = (activeSubRow && activeSubRow.base) || reg.base;
     const dispTempLabel = (activeSubRow && activeSubRow.tempLabel) || reg.tempLabel;
-    const dispMoistLabel = (activeSubRow && activeSubRow.moistLabel) || resolveDisplayMoistLabel(dispBase, activeSubRow ? activeSubRow.axes : ax);
+    const dispMoistLabel = (activeSubRow && activeSubRow.moistLabel)
+      || (detailView && detailView.moistLabel)
+      || resolveDisplayMoistLabel(dispBase, activeSubRow ? activeSubRow.axes : ax);
     const dispMagicLabel = (activeSubRow && activeSubRow.magicLabel) || reg.magicLabel || '平稳';
     const dispSpecial = isSanctuaryHere ? null : ((activeSubRow && activeSubRow.special !== undefined) ? activeSubRow.special : reg.special);
 
-    let viewTodayPeriods = reg.todayPeriods || [];
-    let viewForecast = reg.forecast || [];
+    let viewTodayPeriods = (detailView && detailView.schedule && detailView.schedule.todayPeriods) || reg.todayPeriods || [];
+    let viewForecast = (detailView && detailView.schedule && detailView.schedule.forecast) || reg.forecast || [];
     const parsedTime = (snap && snap.time && snap.time.totalDays != null) ? snap.time : null;
     if (activeSubRow && activeSubRow.id && activeSubRow.id !== reg.activeSubRegionId && meta && Array.isArray(meta.subRegions) && parsedTime) {
       const subMetaObj = meta.subRegions.find(s => s.id === activeSubRow.id);
@@ -327,11 +335,12 @@ function createMapHudPanels(ctx) {
       btn.onclick = ev => {
         ev.stopPropagation();
         const [k, deltaStr] = btn.getAttribute('data-aw-mage').split(':');
-        if (typeof opts.setMageBias !== 'function') return;
+        const setBiasFn = api?.environment?.adjustMageBias || opts.setMageBias;
+        if (typeof setBiasFn !== 'function') return;
         const next = k === 'reset'
           ? { temp: 0, moist: 0, magic: 0 }
           : Object.assign({}, curBias, { [k]: (curBias[k] || 0) + Number(deltaStr || 0) });
-        Promise.resolve(opts.setMageBias(next)).then(() => {
+        Promise.resolve(setBiasFn(next)).then(() => {
           renderAll(true);
         });
       };
@@ -341,7 +350,13 @@ function createMapHudPanels(ctx) {
         ev.stopPropagation();
         const cname = btn.getAttribute('data-aw-unpin') || '';
         const pinReg = btn.getAttribute('data-aw-unpin-reg') || rid;
-        if (cname && typeof opts.toggleChasePin === 'function') {
+        if (!cname) return;
+        if (api?.pool?.setItemMode) {
+          const isPinned = pinsHere.some(p => p.name === cname && (p.regionId === pinReg || p.regionId === '__all__'));
+          Promise.resolve(api.pool.setItemMode('weather', cname, isPinned ? 'normal' : 'up', { regionId: pinReg })).then(() => {
+            renderDetailCard(true);
+          });
+        } else if (typeof opts.toggleChasePin === 'function') {
           Promise.resolve(opts.toggleChasePin(cname, pinReg)).then(() => {
             renderDetailCard(true);
           });
@@ -384,17 +399,25 @@ function createMapHudPanels(ctx) {
       : ((snap.location && snap.location.regionId) || 'augustium');
     UI.subRegRegionId = targetRid;
     const regObj = snap.regions[targetRid] || snap.currentRegion;
-    const computedFallback = typeof opts.getRegionSubRegions === 'function'
-      ? (opts.getRegionSubRegions(targetRid, snap) || [])
-      : computeRegionSubRegions(targetRid, {
-        seed: snap.seed || 'astaria-default',
-        time: snap.time,
-        eternalNight: snap.eternalNight,
-        disasters: snap.disasters,
-        loreCatalog: typeof opts.getCatalog === 'function' ? opts.getCatalog() : { enabled: [], byName: {}, enabledByTier: {} },
-        locInfo: snap.location,
-        globalNames: (snap.globalPhenomena || []).map(g => g.name)
-      });
+    const api = opts.api;
+    const subDetailView = api?.environment?.getRegionDetailView
+      ? api.environment.getRegionDetailView(targetRid, '', snap)
+      : null;
+    const computedFallback = (subDetailView && Array.isArray(subDetailView.subRegions) && subDetailView.subRegions.length)
+      ? subDetailView.subRegions
+      : (typeof opts.getRegionSubRegions === 'function'
+        ? (opts.getRegionSubRegions(targetRid, snap) || [])
+        : computeRegionSubRegions(targetRid, {
+          seed: snap.seed || 'astaria-default',
+          time: snap.time,
+          eternalNight: snap.eternalNight,
+          disasters: snap.disasters,
+          loreCatalog: api?.domains?.getCatalog
+            ? api.domains.getCatalog('weather')
+            : (typeof opts.getCatalog === 'function' ? opts.getCatalog() : { enabled: [], byName: {}, enabledByTier: {} }),
+          locInfo: snap.location,
+          globalNames: (snap.globalPhenomena || []).map(g => g.name)
+        }));
     const fallbackById = {};
     computedFallback.forEach(s => { if (s && s.id) fallbackById[s.id] = s; });
 

@@ -913,7 +913,96 @@ function createMemoBookController(host, options) {
     };
   }
 
+  const memoSvc = opts.api?.codex?.memo;
+  let selfMemoWriteDepth = 0;
+  const callMemoHost = (name, fallback, ...args) => {
+    const isWrite = !/^(load|list)/.test(name);
+    if (isWrite) selfMemoWriteDepth += 1;
+    try {
+      return memoSvc && typeof memoSvc[name] === 'function' ? memoSvc[name](...args) : fallback(host, ...args);
+    } finally {
+      if (isWrite) selfMemoWriteDepth -= 1;
+    }
+  };
+  const callMemoPure = (name, fallback, ...args) => (
+    memoSvc && typeof memoSvc[name] === 'function' ? memoSvc[name](...args) : fallback(...args)
+  );
+  const mb = {
+    loadMemoBook: (...args) => callMemoHost('loadMemoBook', loadMemoBook, ...args),
+    saveMemoNote: (...args) => callMemoHost('saveMemoNote', saveMemoNote, ...args),
+    toggleMemoPin: (...args) => callMemoHost('toggleMemoPin', toggleMemoPin, ...args),
+    renameMemoGroup: (...args) => callMemoHost('renameMemoGroup', renameMemoGroup, ...args),
+    upsertMemoSticker: (...args) => callMemoHost('upsertMemoSticker', upsertMemoSticker, ...args),
+    removeMemoSticker: (...args) => callMemoHost('removeMemoSticker', removeMemoSticker, ...args),
+    tearMemoPage: (...args) => callMemoHost('tearMemoPage', tearMemoPage, ...args),
+    claimInboxPaper: (...args) => callMemoHost('claimInboxPaper', claimInboxPaper, ...args),
+    dismissInboxPaper: (...args) => callMemoHost('dismissInboxPaper', dismissInboxPaper, ...args),
+    clearInboxPapers: (...args) => callMemoHost('clearInboxPapers', clearInboxPapers, ...args),
+    applyMemoCodexSync: (...args) => callMemoHost('applyMemoCodexSync', applyMemoCodexSync, ...args),
+    listMemoVaultSnapshots: (...args) => callMemoHost('listMemoVaultSnapshots', listMemoVaultSnapshots, ...args),
+    saveMemoVaultSnapshot: (...args) => callMemoHost('saveMemoVaultSnapshot', saveMemoVaultSnapshot, ...args),
+    loadMemoShare: (...args) => callMemoHost('loadMemoShare', loadMemoShare, ...args),
+    setMemoShare: (...args) => callMemoHost('setMemoShare', setMemoShare, ...args),
+    clearMemoShare: (...args) => callMemoHost('clearMemoShare', clearMemoShare, ...args),
+    loadFavoriteMemes: (...args) => callMemoHost('loadFavoriteMemes', loadFavoriteMemes, ...args),
+    addFavoriteMeme: (...args) => callMemoHost('addFavoriteMeme', addFavoriteMeme, ...args),
+    removeFavoriteMeme: (...args) => callMemoHost('removeFavoriteMeme', removeFavoriteMeme, ...args),
+    importMemoDiaryText: (...args) => callMemoHost('importMemoDiaryText', importMemoDiaryText, ...args),
+    exportMemoDiaryText: (...args) => callMemoPure('exportMemoDiaryText', exportMemoDiaryText, ...args),
+    formatSnapshotTimestamp: (...args) => callMemoPure('formatSnapshotTimestamp', formatSnapshotTimestamp, ...args),
+    capturePresentCharacters: (...args) => callMemoPure('capturePresentCharacters', capturePresentCharacters, ...args),
+    extractStorySnippetForMemo: (...args) => callMemoPure('extractStorySnippetForMemo', extractStorySnippetForMemo, ...args),
+    getTurnKey: (...args) => (
+      memoSvc && typeof memoSvc.getTurnKey === 'function'
+        ? memoSvc.getTurnKey(...args)
+        : (typeof opts.getCurrentTurnKey === 'function' ? opts.getCurrentTurnKey(...args) : '')
+    ),
+    acknowledgeTurn: (...args) => {
+      selfMemoWriteDepth += 1;
+      try {
+        return memoSvc && typeof memoSvc.acknowledgeTurn === 'function'
+          ? memoSvc.acknowledgeTurn(...args)
+          : (typeof opts.onAcknowledgeTurn === 'function' ? opts.onAcknowledgeTurn(...args) : undefined);
+      } finally {
+        selfMemoWriteDepth -= 1;
+      }
+    }
+  };
+
+  function readSharedPrefs() {
+    const p = opts.api?.store?.getPrefs?.();
+    return (p && typeof p === 'object') ? p : {};
+  }
+
+  function getWeatherCatalog() {
+    return opts.api?.domains?.getCatalog?.('weather') || (typeof opts.getCatalog === 'function' ? opts.getCatalog() : null);
+  }
+
+  function getWeatherCodex() {
+    return opts.api?.codex?.getDomainCodex?.('weather') || (typeof opts.getCodex === 'function' ? opts.getCodex() : null) || { unlocked: {} };
+  }
+
+  function getSnapshot() {
+    return opts.api?.store?.getSnapshot?.() || (typeof opts.getSnapshot === 'function' ? opts.getSnapshot() : null);
+  }
+
+  function getIconMode() {
+    const p = readSharedPrefs();
+    if (typeof p.iconMode === 'string' && p.iconMode) return p.iconMode;
+    return typeof opts.getIconMode === 'function' ? opts.getIconMode() : 'svg';
+  }
+
+  function getBookSize() {
+    const p = readSharedPrefs();
+    if (p.memoWidthPct != null || p.memoHeightPct != null) {
+      return { widthPct: p.memoWidthPct, heightPct: p.memoHeightPct };
+    }
+    return typeof opts.getBookSize === 'function' ? (opts.getBookSize() || {}) : {};
+  }
+
   function isEnabled() {
+    const p = readSharedPrefs();
+    if (typeof p.modMemoBook === 'boolean') return p.modMemoBook;
     return typeof opts.getEnabled === 'function' ? Boolean(opts.getEnabled()) : true;
   }
 
@@ -1189,7 +1278,7 @@ function createMemoBookController(host, options) {
 
   function syncChatBarShareBadge(btn) {
     if (!btn) return;
-    const active = loadMemoShare(host);
+    const active = mb.loadMemoShare();
     const armed = Boolean(active && active.active && active.name);
     const purple = !armed && Boolean(MB.hasPurpleGlow);
     const st = armed ? 'armed' : (purple ? 'purple' : 'idle');
@@ -1250,7 +1339,7 @@ function createMemoBookController(host, options) {
           closeBook();
           return;
         }
-        const active = loadMemoShare(host);
+        const active = mb.loadMemoShare();
         openBook(active && active.active && active.name ? active.name : '');
       };
       extMenu.appendChild(btn);
@@ -1261,9 +1350,9 @@ function createMemoBookController(host, options) {
   }
 
   function getBookPages() {
-    const codex = (typeof opts.getCodex === 'function' ? opts.getCodex() : null) || { unlocked: {} };
-    const memo = loadMemoBook(host, codex);
-    const cat = typeof opts.getCatalog === 'function' ? opts.getCatalog() : null;
+    const codex = getWeatherCodex();
+    const memo = mb.loadMemoBook(codex);
+    const cat = getWeatherCatalog();
     const byName = (cat && cat.byName) || {};
 
     const names = memo.order.slice();
@@ -1312,16 +1401,16 @@ function createMemoBookController(host, options) {
     }
     if (!MB.bookModal) return;
     const areas = MB.bookModal.querySelectorAll ? MB.bookModal.querySelectorAll('textarea[data-aw-mb-name]') : [];
-    const cat = typeof opts.getCatalog === 'function' ? opts.getCatalog() : null;
-    const snap = typeof opts.getSnapshot === 'function' ? opts.getSnapshot() : null;
-    const fallbackWhen = snap && snap.time ? formatSnapshotTimestamp(snap.time) : '';
+    const cat = getWeatherCatalog();
+    const snap = getSnapshot();
+    const fallbackWhen = snap && snap.time ? mb.formatSnapshotTimestamp(snap.time) : '';
     const fallbackReg = (snap && snap.currentRegion && snap.currentRegion.shortName) || '';
     areas.forEach(ta => {
       const nm = ta.getAttribute('data-aw-mb-name');
       if (!nm || ta._awDirty !== true) return;
       ta._awDirty = false;
       const catEntry = cat && cat.byName && cat.byName[nm];
-      saveMemoNote(host, nm, ta.value || '', {
+      mb.saveMemoNote(nm, ta.value || '', {
         tier: (catEntry && catEntry.tier) || '',
         iconKey: (catEntry && catEntry.iconKey) || 'celestial',
         firstAt: fallbackWhen,
@@ -1329,18 +1418,18 @@ function createMemoBookController(host, options) {
       });
     });
     const saveLbl = typeof opts.getSaveLabel === 'function' ? opts.getSaveLabel() : '';
-    if (saveLbl) saveMemoVaultSnapshot(host, saveLbl, loadMemoBook(host));
+    if (saveLbl) mb.saveMemoVaultSnapshot(saveLbl, mb.loadMemoBook());
   }
 
   function buildSceneDraft(phenomName, kind) {
-    const snap = typeof opts.getSnapshot === 'function' ? opts.getSnapshot() : null;
+    const snap = getSnapshot();
     const statData = typeof opts.getStatData === 'function' ? opts.getStatData() : {};
     const aiTexts = typeof opts.getAiTexts === 'function' ? opts.getAiTexts() : [];
 
-    const when = snap && snap.time ? formatSnapshotTimestamp(snap.time) : '';
+    const when = snap && snap.time ? mb.formatSnapshotTimestamp(snap.time) : '';
     const where = (snap && snap.currentRegion && snap.currentRegion.shortName) || '阿斯塔利亚';
-    const chars = capturePresentCharacters(statData, aiTexts);
-    const snippet = extractStorySnippetForMemo(aiTexts, phenomName);
+    const chars = mb.capturePresentCharacters(statData, aiTexts);
+    const snippet = mb.extractStorySnippetForMemo(aiTexts, phenomName);
 
     if (kind === 'chars') {
       return chars.summaryText
@@ -1530,9 +1619,9 @@ function createMemoBookController(host, options) {
   function renderArchiveSpreadHtml(memo) {
     const saveLbl = typeof opts.getSaveLabel === 'function' ? opts.getSaveLabel() : '阿斯塔利亚存档';
     const defaultFname = `${sanitizeFilename(saveLbl)}的天象日记.txt`;
-    const exportedText = exportMemoDiaryText(memo, saveLbl, { host, includeImages: MB.exportIncludeImages });
+    const exportedText = mb.exportMemoDiaryText(memo, saveLbl, { host, includeImages: MB.exportIncludeImages });
     const syncVal = MB.importSyncChoice === null ? Boolean(memo.syncCodex) : Boolean(MB.importSyncChoice);
-    const vaults = listMemoVaultSnapshots(host).slice(0, 4);
+    const vaults = mb.listMemoVaultSnapshots().slice(0, 4);
     const vaultRows = vaults.map((v, idx) => {
       const dt = v.updatedAt ? new Date(v.updatedAt).toISOString().slice(5, 16).replace('T', ' ') : '';
       return `<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:3px;font-size:10px">
@@ -1610,7 +1699,7 @@ function createMemoBookController(host, options) {
   }
 
   function renderPageHtml(page, side, pageNum, optsPage) {
-    const iconMode = typeof opts.getIconMode === 'function' ? opts.getIconMode() : 'svg';
+    const iconMode = getIconMode();
     const isLeft = side === 'left';
     const canPrev = optsPage.spreadIdx > 0;
     const canNext = optsPage.spreadIdx < optsPage.maxSpread;
@@ -2229,7 +2318,7 @@ function createMemoBookController(host, options) {
         const rect = typeof stEl.getBoundingClientRect === 'function' ? stEl.getBoundingClientRect() : null;
         const cx = rect ? rect.left + rect.width / 2 : 0;
         const cy = rect ? rect.top + rect.height / 2 : 0;
-        const curMemo = loadMemoBook(host);
+        const curMemo = mb.loadMemoBook();
         const found = (curMemo.stickers || []).find(x => x.id === stId);
         let latestRot = found ? (found.rot || 0) : 0;
 
@@ -2250,7 +2339,7 @@ function createMemoBookController(host, options) {
             doc.removeEventListener('touchmove', onMove);
             doc.removeEventListener('touchend', onUp);
           }
-          if (found) upsertMemoSticker(host, Object.assign({}, found, { rot: latestRot }));
+          if (found) mb.upsertMemoSticker(Object.assign({}, found, { rot: latestRot }));
           renderBook();
         };
         if (typeof doc.addEventListener === 'function') {
@@ -2273,7 +2362,7 @@ function createMemoBookController(host, options) {
         const ctrlEl = findCtrlEl(stId) || grip.parentElement;
         const stEl = findStEl(stId) || ctrlEl;
         if (!stId || !stEl) return;
-        const curMemo = loadMemoBook(host);
+        const curMemo = mb.loadMemoBook();
         const found = (curMemo.stickers || []).find(x => x.id === stId);
         if (!found) return;
         const pt0 = getPoint(ev);
@@ -2327,7 +2416,7 @@ function createMemoBookController(host, options) {
           const patch = isImg
             ? { size: latestW, boxH: latestH }
             : (isTxt ? { boxW: latestW, boxH: latestH } : { size: latestSz });
-          upsertMemoSticker(host, Object.assign({}, found, patch));
+          mb.upsertMemoSticker(Object.assign({}, found, patch));
           renderBook();
         };
         if (typeof doc.addEventListener === 'function') {
@@ -2350,9 +2439,9 @@ function createMemoBookController(host, options) {
         if (sep < 0) return;
         const stId = spec.slice(0, sep);
         const col = spec.slice(sep + 1);
-        const found = (loadMemoBook(host).stickers || []).find(x => x.id === stId);
+        const found = (mb.loadMemoBook().stickers || []).find(x => x.id === stId);
         if (found) {
-          upsertMemoSticker(host, Object.assign({}, found, { color: col }));
+          mb.upsertMemoSticker(Object.assign({}, found, { color: col }));
           MB.customTextColor = col;
           renderBook();
         }
@@ -2364,9 +2453,9 @@ function createMemoBookController(host, options) {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         const stId = inp.getAttribute('data-aw-mb-stkcolpick');
         const col = inp.value || '';
-        const found = (loadMemoBook(host).stickers || []).find(x => x.id === stId);
+        const found = (mb.loadMemoBook().stickers || []).find(x => x.id === stId);
         if (found && col) {
-          upsertMemoSticker(host, Object.assign({}, found, { color: col }));
+          mb.upsertMemoSticker(Object.assign({}, found, { color: col }));
           renderBook();
         }
       };
@@ -2379,12 +2468,12 @@ function createMemoBookController(host, options) {
         if (sep < 0) return;
         const stId = spec.slice(0, sep);
         const delta = Number(spec.slice(sep + 1)) || 0;
-        const found = (loadMemoBook(host).stickers || []).find(x => x.id === stId);
+        const found = (mb.loadMemoBook().stickers || []).find(x => x.id === stId);
         if (found && delta) {
           const minSz = found.kind === 'image' ? 24 : 8;
           const maxSz = found.kind === 'image' ? 520 : 160;
           const nextSz = Math.max(minSz, Math.min(maxSz, Math.round((found.size || 20) + delta)));
-          upsertMemoSticker(host, Object.assign({}, found, { size: nextSz }));
+          mb.upsertMemoSticker(Object.assign({}, found, { size: nextSz }));
           renderBook();
         }
       };
@@ -2396,12 +2485,12 @@ function createMemoBookController(host, options) {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         const stId = inp.getAttribute('data-aw-mb-stkfsinp');
         const raw = Number(inp.value);
-        const found = (loadMemoBook(host).stickers || []).find(x => x.id === stId);
+        const found = (mb.loadMemoBook().stickers || []).find(x => x.id === stId);
         if (found && isFinite(raw) && raw > 0) {
           const minSz = found.kind === 'image' ? 24 : 8;
           const maxSz = found.kind === 'image' ? 520 : 160;
           const nextSz = Math.max(minSz, Math.min(maxSz, Math.round(raw)));
-          upsertMemoSticker(host, Object.assign({}, found, { size: nextSz }));
+          mb.upsertMemoSticker(Object.assign({}, found, { size: nextSz }));
           renderBook();
         }
       };
@@ -2417,9 +2506,9 @@ function createMemoBookController(host, options) {
       btn.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         const stId = btn.getAttribute('data-aw-mb-stkreset');
-        const found = (loadMemoBook(host).stickers || []).find(x => x.id === stId);
+        const found = (mb.loadMemoBook().stickers || []).find(x => x.id === stId);
         if (found) {
-          upsertMemoSticker(host, Object.assign({}, found, { boxW: 0, boxH: 0 }));
+          mb.upsertMemoSticker(Object.assign({}, found, { boxW: 0, boxH: 0 }));
           renderBook();
         }
       };
@@ -2434,7 +2523,7 @@ function createMemoBookController(host, options) {
         if (sep < 0) return;
         const stId = spec.slice(0, sep);
         const dir = spec.slice(sep + 1);
-        const allStks = loadMemoBook(host).stickers || [];
+        const allStks = mb.loadMemoBook().stickers || [];
         const found = allStks.find(x => x.id === stId);
         if (!found) return;
         const others = allStks.filter(x => x && x.target === found.target && x.id !== found.id);
@@ -2449,7 +2538,7 @@ function createMemoBookController(host, options) {
           nextZ = Math.max(1, Math.min(curZ - 1, minZ - 1));
           if (nextZ === 1 && minZ <= 1) {
             others.filter(o => (Number(o.zIndex) || 10) <= 1).forEach(o => {
-              upsertMemoSticker(host, Object.assign({}, o, { zIndex: 2 }));
+              mb.upsertMemoSticker(Object.assign({}, o, { zIndex: 2 }));
             });
           }
         } else if (dir === 'up') {
@@ -2462,7 +2551,7 @@ function createMemoBookController(host, options) {
           if (equal) {
             if (curZ <= 1) {
               others.filter(o => (Number(o.zIndex) || 10) <= 1).forEach(o => {
-                upsertMemoSticker(host, Object.assign({}, o, { zIndex: 2 }));
+                mb.upsertMemoSticker(Object.assign({}, o, { zIndex: 2 }));
               });
               nextZ = 1;
             } else {
@@ -2474,7 +2563,7 @@ function createMemoBookController(host, options) {
             nextZ = Math.max(1, curZ - 1);
           }
         }
-        upsertMemoSticker(host, Object.assign({}, found, { zIndex: nextZ }));
+        mb.upsertMemoSticker(Object.assign({}, found, { zIndex: nextZ }));
         renderBook();
       };
     });
@@ -2485,7 +2574,7 @@ function createMemoBookController(host, options) {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         const stId = btn.getAttribute('data-aw-mb-stkdel');
         if (stId) {
-          removeMemoSticker(host, stId);
+          mb.removeMemoSticker(stId);
           if (MB.selectedStickerId === stId) MB.selectedStickerId = '';
           renderBook();
         }
@@ -2508,7 +2597,7 @@ function createMemoBookController(host, options) {
           renderBook();
           return;
         }
-        const foundNow = (loadMemoBook(host).stickers || []).find(x => x.id === stId);
+        const foundNow = (mb.loadMemoBook().stickers || []).find(x => x.id === stId);
         const origX = foundNow && isFinite(Number(foundNow.xPct)) ? Number(foundNow.xPct) : (parseFloat(stEl.style.left) || 50);
         const origY = foundNow && isFinite(Number(foundNow.yPct)) ? Number(foundNow.yPct) : (parseFloat(stEl.style.top) || 50);
         const pt0 = getPoint(ev);
@@ -2549,10 +2638,10 @@ function createMemoBookController(host, options) {
           }
           if (moved) {
             MB._dragGuardUntil = Date.now() + 180;
-            const curMemo = loadMemoBook(host);
+            const curMemo = mb.loadMemoBook();
             const found = (curMemo.stickers || []).find(x => x.id === stId);
             if (found) {
-              upsertMemoSticker(host, Object.assign({}, found, { xPct: Number(latestX.toFixed(1)), yPct: Number(latestY.toFixed(1)) }));
+              mb.upsertMemoSticker(Object.assign({}, found, { xPct: Number(latestX.toFixed(1)), yPct: Number(latestY.toFixed(1)) }));
             }
             MB.selectedStickerId = stId;
           } else {
@@ -2622,7 +2711,7 @@ function createMemoBookController(host, options) {
             proxy.id = '__aw_mb_drag_proxy__';
             if (kind === 'fav') {
               const favId = btn.getAttribute('data-aw-mb-usefav') || '';
-              const fv = loadFavoriteMemes(host).find(x => x.id === favId);
+              const fv = mb.loadFavoriteMemes().find(x => x.id === favId);
               if (fv && fv.src) {
                 const im = doc.createElement('img');
                 im.src = fv.src;
@@ -2667,7 +2756,7 @@ function createMemoBookController(host, options) {
           let st = null;
           if (kind === 'fav') {
             const favId = btn.getAttribute('data-aw-mb-usefav') || '';
-            const fv = loadFavoriteMemes(host).find(x => x.id === favId);
+            const fv = mb.loadFavoriteMemes().find(x => x.id === favId);
             if (fv) st = buildStickerObject('', { favId: fv.id, label: fv.label, target: hit.key, xPct, yPct });
           } else {
             const spec = String(btn.getAttribute('data-aw-mb-addstk') || '');
@@ -2677,7 +2766,7 @@ function createMemoBookController(host, options) {
             st = buildStickerObject(emoji, { label, target: hit.key, xPct, yPct });
           }
           if (st) {
-            upsertMemoSticker(host, st);
+            mb.upsertMemoSticker(st);
             MB.selectedStickerId = st.id;
             renderBook();
           }
@@ -2737,7 +2826,7 @@ function createMemoBookController(host, options) {
         let st = null;
         if (payload.startsWith('fav:')) {
           const favId = payload.slice(4);
-          const fv = loadFavoriteMemes(host).find(x => x.id === favId);
+          const fv = mb.loadFavoriteMemes().find(x => x.id === favId);
           if (fv) st = buildStickerObject('', { favId: fv.id, label: fv.label, target: targetKey, xPct, yPct });
         } else {
           const raw = payload.startsWith('stk:') ? payload.slice(4) : payload;
@@ -2747,7 +2836,7 @@ function createMemoBookController(host, options) {
           st = buildStickerObject(emoji, { label, target: targetKey, xPct, yPct });
         }
         if (st) {
-          upsertMemoSticker(host, st);
+          mb.upsertMemoSticker(st);
           MB.selectedStickerId = st.id;
           renderBook();
         }
@@ -2781,8 +2870,8 @@ function createMemoBookController(host, options) {
     }
     MB.bookModal = modal;
     syncThemeTo(modal, doc);
-    if (typeof opts.getBookSize === 'function' && modal.style && typeof modal.style.setProperty === 'function') {
-      const sz = opts.getBookSize() || {};
+    if (modal.style && typeof modal.style.setProperty === 'function') {
+      const sz = getBookSize();
       if (sz.widthPct > 0) modal.style.setProperty('--aw-mb-desk-w', `${Math.max(55, Math.min(98, Number(sz.widthPct)))}vw`);
       else if (typeof modal.style.removeProperty === 'function') modal.style.removeProperty('--aw-mb-desk-w');
       if (sz.heightPct > 0) modal.style.setProperty('--aw-mb-desk-h', `${Math.max(40, Math.min(94, Number(sz.heightPct)))}vh`);
@@ -2809,7 +2898,7 @@ function createMemoBookController(host, options) {
       resolvePageStyle(scopeCtx.rightKey)
     ]);
 
-    const snap = typeof opts.getSnapshot === 'function' ? opts.getSnapshot() : null;
+    const snap = getSnapshot();
     const curReg = snap && snap.currentRegion;
     const curPhenom = (curReg && curReg.special && curReg.special.name)
       || (snap && snap.localSurprise && snap.localSurprise.name)
@@ -2818,10 +2907,10 @@ function createMemoBookController(host, options) {
 
     const texClass = `aw-mb-tex--${MB.textureId}`;
     const stickers = (data.memo && data.memo.stickers) || [];
-    const favList = loadFavoriteMemes(host);
+    const favList = mb.loadFavoriteMemes();
     const favMap = {};
     favList.forEach(f => { favMap[f.id] = f.src; });
-    const activeShare = loadMemoShare(host);
+    const activeShare = mb.loadMemoShare();
 
     const previousPanel = modal.querySelector('[data-aw-mb-panel]');
     const keepStyleUi = previousPanel && previousPanel.style.display !== 'none' && modal.style.display !== 'none';
@@ -2903,9 +2992,9 @@ function createMemoBookController(host, options) {
     // Helper to insert sticker directly onto active target
     const placeStickerObj = st => {
       if (!st) return;
-      const savedMb = upsertMemoSticker(host, st);
+      const savedMb = mb.upsertMemoSticker(st);
       const saveLbl = typeof opts.getSaveLabel === 'function' ? opts.getSaveLabel() : '';
-      if (saveLbl) saveMemoVaultSnapshot(host, saveLbl, savedMb);
+      if (saveLbl) mb.saveMemoVaultSnapshot(saveLbl, savedMb);
       MB.selectedStickerId = st.id;
       renderBook();
     };
@@ -3257,7 +3346,7 @@ function createMemoBookController(host, options) {
             const targetKey = resolveTargetKey(leftPage, rightPage);
             const pos = pickPanelSafeSpawnCoords(modal, targetKey, stickers);
             if (saveToFav) {
-              const savedFav = addFavoriteMeme(host, dataUrl, lbl);
+              const savedFav = mb.addFavoriteMeme(dataUrl, lbl);
               MB.stickerCat = 'fav';
               if (savedFav) {
                 placeStickerObj(buildStickerObject('', { favId: savedFav.id, label: savedFav.label, target: targetKey, xPct: pos.xPct, yPct: pos.yPct }));
@@ -3277,7 +3366,7 @@ function createMemoBookController(host, options) {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         const fid = b.getAttribute('data-aw-mb-delfav');
         if (fid) {
-          removeFavoriteMeme(host, fid);
+          mb.removeFavoriteMeme(fid);
           renderBook();
         }
       };
@@ -3289,7 +3378,7 @@ function createMemoBookController(host, options) {
         if (MB._dragGuardUntil && Date.now() < MB._dragGuardUntil) return;
         if (ev.target && ev.target.getAttribute && ev.target.getAttribute('data-aw-mb-delfav')) return;
         const fid = b.getAttribute('data-aw-mb-usefav');
-        const fv = loadFavoriteMemes(host).find(x => x.id === fid);
+        const fv = mb.loadFavoriteMemes().find(x => x.id === fid);
         if (!fv) return;
         const targetKey = resolveTargetKey(leftPage, rightPage);
         const pos = pickPanelSafeSpawnCoords(modal, targetKey, stickers);
@@ -3364,13 +3453,13 @@ function createMemoBookController(host, options) {
         vb.onclick = ev => {
           if (ev && ev.stopPropagation) ev.stopPropagation();
           const idx = Number(vb.getAttribute('data-aw-mb-vault'));
-          const vaults = listMemoVaultSnapshots(host);
+          const vaults = mb.listMemoVaultSnapshots();
           const picked = vaults[idx];
           if (!picked || !picked.data) return;
-          const codex = (typeof opts.getCodex === 'function' ? opts.getCodex() : null) || { unlocked: {} };
+          const codex = getWeatherCodex();
           const syncChoice = MB.importSyncChoice === null ? Boolean(data.memo && data.memo.syncCodex) : Boolean(MB.importSyncChoice);
           const grpVal = impGrpInp && impGrpInp.value ? impGrpInp.value.trim() : MB.importGroupDraft.trim();
-          const res = importMemoDiaryText(host, picked.data, codex, {
+          const res = mb.importMemoDiaryText(picked.data, codex, {
             groupName: grpVal || undefined,
             syncCodex: syncChoice
           });
@@ -3412,10 +3501,10 @@ function createMemoBookController(host, options) {
         };
       }
       const runImp = rawText => {
-        const codex = (typeof opts.getCodex === 'function' ? opts.getCodex() : null) || { unlocked: {} };
+        const codex = getWeatherCodex();
         const syncChoice = MB.importSyncChoice === null ? Boolean(data.memo && data.memo.syncCodex) : Boolean(MB.importSyncChoice);
         const grpVal = impGrpInp && impGrpInp.value ? impGrpInp.value.trim() : MB.importGroupDraft.trim();
-        const res = importMemoDiaryText(host, rawText, codex, {
+        const res = mb.importMemoDiaryText(rawText, codex, {
           groupName: grpVal || undefined,
           syncCodex: syncChoice
         });
@@ -3464,7 +3553,7 @@ function createMemoBookController(host, options) {
       codexSyncBtn.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         const curSync = Boolean(data.memo && data.memo.syncCodex);
-        applyMemoCodexSync(host, !curSync);
+        mb.applyMemoCodexSync(!curSync);
         if (typeof opts.onCodexChanged === 'function') opts.onCodexChanged();
         renderBook();
       };
@@ -3491,14 +3580,14 @@ function createMemoBookController(host, options) {
     const ackTurn = () => {
       MB.hasPurpleGlow = false;
       syncChatBarShareBadge(MB.chatBtn);
-      if (typeof opts.onAcknowledgeTurn === 'function') opts.onAcknowledgeTurn();
+      mb.acknowledgeTurn();
     };
 
     const clearInboxBtn = modal.querySelector('[data-aw-mb-act="clear-inbox"]');
     if (clearInboxBtn) {
       clearInboxBtn.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
-        clearInboxPapers(host);
+        mb.clearInboxPapers();
         ackTurn();
         renderBook();
       };
@@ -3508,7 +3597,7 @@ function createMemoBookController(host, options) {
       b.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         const id = b.getAttribute('data-aw-mb-claiminbox') || '';
-        const res = claimInboxPaper(host, id);
+        const res = mb.claimInboxPaper(id);
         ackTurn();
         if (res && res.pageName) {
           jumpToTerm(res.pageName);
@@ -3522,7 +3611,7 @@ function createMemoBookController(host, options) {
       b.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         const id = b.getAttribute('data-aw-mb-dropinbox') || '';
-        dismissInboxPaper(host, id);
+        mb.dismissInboxPaper(id);
         ackTurn();
         renderBook();
       };
@@ -3557,15 +3646,15 @@ function createMemoBookController(host, options) {
           modal.querySelectorAll('textarea[data-aw-mb-name]').forEach(ta => {
             if (ta.getAttribute('data-aw-mb-name') === nm) ta._awDirty = false;
           });
-          const shareNow = loadMemoShare(host);
+          const shareNow = mb.loadMemoShare();
           if (shareNow && shareNow.active && shareNow.name === nm) {
-            clearMemoShare(host);
+            mb.clearMemoShare();
             if (typeof opts.onMemoShareChanged === 'function') opts.onMemoShareChanged();
             syncShareToast();
             syncChatBarShareBadge(MB.chatBtn);
           }
-          const tk = typeof opts.getCurrentTurnKey === 'function' ? opts.getCurrentTurnKey() : '';
-          tearMemoPage(host, nm, tk);
+          const tk = mb.getTurnKey();
+          mb.tearMemoPage(nm, tk);
           if (MB.focusTermName === nm) MB.focusTermName = '';
           ackTurn();
         }
@@ -3587,7 +3676,7 @@ function createMemoBookController(host, options) {
         const gid = b.getAttribute('data-aw-mb-grpsave') || '';
         const inp = modal.querySelector(`[data-aw-mb-grpnameinp="${gid}"]`);
         if (gid && inp && inp.value.trim()) {
-          renameMemoGroup(host, gid, inp.value.trim());
+          mb.renameMemoGroup(gid, inp.value.trim());
         }
         MB.editingGroupId = '';
         renderBook();
@@ -3600,7 +3689,7 @@ function createMemoBookController(host, options) {
         flushPendingSaves();
         const nm = b.getAttribute('data-aw-mb-pin') || '';
         if (nm) {
-          toggleMemoPin(host, nm);
+          mb.toggleMemoPin(nm);
           renderBook();
         }
       };
@@ -3647,25 +3736,25 @@ function createMemoBookController(host, options) {
       };
     });
 
-    const cat = typeof opts.getCatalog === 'function' ? opts.getCatalog() : null;
+    const cat = getWeatherCatalog();
     modal.querySelectorAll('textarea[data-aw-mb-name]').forEach(ta => {
       const nm = ta.getAttribute('data-aw-mb-name');
       const savedLbl = modal.querySelector(`[data-aw-mb-saved="${nm}"]`);
       const commitNow = () => {
         ta._awDirty = false;
-        const memoNow = loadMemoBook(host);
+        const memoNow = mb.loadMemoBook();
         if (memoNow && memoNow.torn && memoNow.torn[nm]) return;
         const catEntry = cat && cat.byName && cat.byName[nm];
-        const fallbackWhen = snap && snap.time ? formatSnapshotTimestamp(snap.time) : '';
+        const fallbackWhen = snap && snap.time ? mb.formatSnapshotTimestamp(snap.time) : '';
         const fallbackReg = (snap && snap.currentRegion && snap.currentRegion.shortName) || '';
-        const savedMb = saveMemoNote(host, nm, ta.value || '', {
+        const savedMb = mb.saveMemoNote(nm, ta.value || '', {
           tier: (catEntry && catEntry.tier) || '',
           iconKey: (catEntry && catEntry.iconKey) || 'celestial',
           firstAt: fallbackWhen,
           region: fallbackReg
         });
         const saveLbl = typeof opts.getSaveLabel === 'function' ? opts.getSaveLabel() : '';
-        if (saveLbl) saveMemoVaultSnapshot(host, saveLbl, savedMb);
+        if (saveLbl) mb.saveMemoVaultSnapshot(saveLbl, savedMb);
         if (savedLbl) savedLbl.textContent = String(ta.value || '').trim() ? '✓ 已留存' : '✎ 轻点虚线记下此刻';
       };
 
@@ -3737,7 +3826,7 @@ function createMemoBookController(host, options) {
       btn.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         flushPendingSaves();
-        clearMemoShare(host);
+        mb.clearMemoShare();
         MB.shareMenuTerm = '';
         MB.toastDismissed = false;
         MB.lastSharePreviewUrl = '';
@@ -3755,10 +3844,10 @@ function createMemoBookController(host, options) {
         const nm = btn.getAttribute('data-aw-mb-sharetext') || '';
         if (!nm) return;
         flushPendingSaves();
-        const curMemo = loadMemoBook(host);
+        const curMemo = mb.loadMemoBook();
         const entry = (curMemo.entries && curMemo.entries[nm]) || {};
         const groupName = (curMemo.groups && entry.groupId && curMemo.groups[entry.groupId] && curMemo.groups[entry.groupId].name) || '';
-        setMemoShare(host, {
+        mb.setMemoShare({
           mode: 'text',
           name: nm,
           firstAt: entry.firstAt || '',
@@ -3794,7 +3883,7 @@ function createMemoBookController(host, options) {
         const entry = (curMemo.entries && curMemo.entries[nm]) || {};
         const groupName = (curMemo.groups && entry.groupId && curMemo.groups[entry.groupId] && curMemo.groups[entry.groupId].name) || '';
         const freshFavMap = {};
-        loadFavoriteMemes(host).forEach(f => { freshFavMap[f.id] = f.src; });
+        mb.loadFavoriteMemes().forEach(f => { freshFavMap[f.id] = f.src; });
         const snapName = `${sanitizeFilename(nm)}_手账快照.png`;
 
         const pageSt = resolvePageStyle(nm);
@@ -3808,7 +3897,7 @@ function createMemoBookController(host, options) {
           customBgMode: pageSt.customBgMode,
           pageNum
         }).then(blob => {
-          setMemoShare(host, {
+          mb.setMemoShare({
             mode: 'image',
             name: nm,
             firstAt: pageObj.firstAt || '',
@@ -3859,17 +3948,17 @@ function createMemoBookController(host, options) {
     const cleanName = String(termName || '').trim();
     MB.hasPurpleGlow = false;
     syncChatBarShareBadge(MB.chatBtn);
-    if (typeof opts.onAcknowledgeTurn === 'function') opts.onAcknowledgeTurn();
+    mb.acknowledgeTurn();
     if (cleanName) {
-      const cat = typeof opts.getCatalog === 'function' ? opts.getCatalog() : null;
+      const cat = getWeatherCatalog();
       const catEntry = cat && cat.byName && cat.byName[cleanName];
-      const snap = typeof opts.getSnapshot === 'function' ? opts.getSnapshot() : null;
-      const memo = loadMemoBook(host);
+      const snap = getSnapshot();
+      const memo = mb.loadMemoBook();
       if (!memo.entries[cleanName]) {
-        saveMemoNote(host, cleanName, '', {
+        mb.saveMemoNote(cleanName, '', {
           tier: (catEntry && catEntry.tier) || '',
           iconKey: (catEntry && catEntry.iconKey) || 'celestial',
-          firstAt: snap && snap.time ? formatSnapshotTimestamp(snap.time) : '',
+          firstAt: snap && snap.time ? mb.formatSnapshotTimestamp(snap.time) : '',
           region: (snap && snap.currentRegion && snap.currentRegion.shortName) || ''
         });
       }
@@ -4154,7 +4243,7 @@ function createMemoBookController(host, options) {
     ensureMemoBookStyles(doc);
     syncChatBarShareBadge(MB.chatBtn);
 
-    const active = loadMemoShare(host);
+    const active = mb.loadMemoShare();
     const existingToast = (MB.toastEl && MB.toastEl.isConnected) ? MB.toastEl : doc.getElementById('__aw_memo_toast__');
 
     if (!active || !active.active || !active.name) {
@@ -4239,7 +4328,7 @@ function createMemoBookController(host, options) {
     if (cancelBtn) {
       cancelBtn.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
-        clearMemoShare(host);
+        mb.clearMemoShare();
         MB.toastDismissed = false;
         if (typeof opts.onMemoShareChanged === 'function') opts.onMemoShareChanged();
         syncShareToast();
@@ -4284,7 +4373,18 @@ function createMemoBookController(host, options) {
     }
   }
 
+  let unsubStore = null;
+
   function start() {
+    if (!unsubStore && typeof opts.api?.store?.subscribe === 'function') {
+      unsubStore = opts.api.store.subscribe(['prefs', 'memo', 'codex', 'snapshot'], changed => {
+        if (MB.destroyed) return;
+        const keys = Array.isArray(changed) ? changed : [];
+        if (keys.includes('prefs') || selfMemoWriteDepth === 0) {
+          refresh();
+        }
+      });
+    }
     refresh();
     const tick = () => {
       if (MB.destroyed) return;
@@ -4299,6 +4399,10 @@ function createMemoBookController(host, options) {
 
   function destroy() {
     MB.destroyed = true;
+    if (typeof unsubStore === 'function') {
+      try { unsubStore(); } catch (e) { /* ignore */ }
+      unsubStore = null;
+    }
     if (MB.pollTimer) clearTimeout(MB.pollTimer);
     if (MB.toastTimer) clearTimeout(MB.toastTimer);
     closeBook();

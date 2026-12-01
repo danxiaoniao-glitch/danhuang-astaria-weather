@@ -33,8 +33,18 @@ function createDevStudioController(ctx) {
     else if (typeof c.requestRender === 'function') c.requestRender(force);
   }
 
+  function getAuthoringMeta() {
+    const apiMeta = getOpts().api?.authoring?.getDomainMeta?.('weather');
+    return {
+      DEV_TIER_META: (apiMeta && apiMeta.DEV_TIER_META) || DEV_TIER_META,
+      COVENANT_CLAUSES: (apiMeta && apiMeta.COVENANT_CLAUSES) || COVENANT_CLAUSES,
+      createDefaultDevForm: (apiMeta && apiMeta.createDefaultDevForm) || createDefaultDevForm,
+      buildAuthoringGuideText: (apiMeta && apiMeta.buildAuthoringGuideText) || buildAuthoringGuideText
+    };
+  }
+
   function isDevEditionAvailable() {
-    return typeof buildTavernWorldbookEntry === 'function';
+    return Boolean(getOpts().api?.authoring?.previewEntry) || typeof buildTavernWorldbookEntry === 'function';
   }
 
   function isPlayerEdition() {
@@ -43,15 +53,16 @@ function createDevStudioController(ctx) {
 
   function ensureDevDraft() {
     const UI = getUI();
-    if (!UI.devForm) UI.devForm = createDefaultDevForm();
+    if (!UI.devForm) UI.devForm = getAuthoringMeta().createDefaultDevForm();
     return UI.devForm;
   }
 
   function applyEntryToDevDraft(entry) {
     const f = ensureDevDraft();
+    const { DEV_TIER_META: tierMeta } = getAuthoringMeta();
     if (!entry) return f;
     f.name = entry.name || '';
-    if (entry.tier && DEV_TIER_META && DEV_TIER_META[entry.tier]) {
+    if (entry.tier && tierMeta && tierMeta[entry.tier]) {
       f.tier = entry.tier;
     }
     if (entry.iconKey) f.icon = entry.iconKey;
@@ -74,8 +85,12 @@ function createDevStudioController(ctx) {
   function renderDevPreviewOnly(previewEl, f) {
     if (!previewEl || !isDevEditionAvailable()) return;
     const UI = getUI();
-    const rawContent = buildLoreEntryContent(f);
-    const meta = DEV_TIER_META[f.tier] || DEV_TIER_META.region;
+    const opts = getOpts();
+    const { DEV_TIER_META: tierMeta, buildAuthoringGuideText: getGuideText } = getAuthoringMeta();
+    const preview = opts.api?.authoring?.previewEntry ? opts.api.authoring.previewEntry('weather', f) : null;
+    const rawContent = preview ? preview.content : buildLoreEntryContent(f);
+    const meta = tierMeta[f.tier] || tierMeta.region;
+    const entryTitle = (preview && preview.title) || `[DLC][${meta.cat}][${f.name || '未命名天象'}]`;
     const themeCls = `aw-codex-reader--${UI.codexTheme || 'journal'}`;
     let html = `<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
       <b style="font-size:12px">实时图鉴预览（${esc(CODEX_THEMES.find(x => x[0] === UI.codexTheme)?.[1] || '手札')}）</b>
@@ -93,7 +108,7 @@ function createDevStudioController(ctx) {
       ${previewImgHtml}
       ${formatLoreSections(rawContent, f.name, f.summary, UI.codexTheme)}
     </div>`;
-    html += `<div><div class="aw-sec-label">即将写入世界书的标准原文（标题: [DLC][${esc(meta.cat)}][${esc(f.name || '未命名天象')}]）</div><div class="aw-dev-raw">${esc(rawContent)}</div></div>`;
+    html += `<div><div class="aw-sec-label">即将写入世界书的标准原文（标题: ${esc(entryTitle)}）</div><div class="aw-dev-raw">${esc(rawContent)}</div></div>`;
     previewEl.innerHTML = html;
 
     const prevImg = previewEl.querySelector('.aw-codex-img');
@@ -122,7 +137,7 @@ function createDevStudioController(ctx) {
         ev.stopPropagation();
         try {
           const nav = (UI.doc && UI.doc.defaultView && UI.doc.defaultView.navigator) || (typeof navigator !== 'undefined' ? navigator : null);
-          if (nav && nav.clipboard && typeof nav.clipboard.writeText === 'function') nav.clipboard.writeText(buildAuthoringGuideText());
+          if (nav && nav.clipboard && typeof nav.clipboard.writeText === 'function') nav.clipboard.writeText(getGuideText());
           f.statusMsg = '已复制《二创天象兼容格式规范》到剪贴板';
         } catch (e) { f.statusMsg = '已生成二创规范'; }
         const stEl = previewEl.parentElement && previewEl.parentElement.querySelector ? previewEl.parentElement.querySelector('[data-aw-dev-status]') : null;
@@ -185,8 +200,11 @@ function createDevStudioController(ctx) {
     const UI = getUI();
     const host = getHost();
     const opts = getOpts();
+    const { DEV_TIER_META: tierMeta, COVENANT_CLAUSES: covClauses, createDefaultDevForm: createForm } = getAuthoringMeta();
     const f = ensureDevDraft();
-    const books = listAvailableWorldbooks(host);
+    const books = Array.isArray(UI._devBooksCache) && UI._devBooksCache.length
+      ? UI._devBooksCache
+      : listAvailableWorldbooks(host);
     if (!f.targetBook && books.length) f.targetBook = books[0];
 
     shell.bodyDiv.setAttribute('class', 'aw-dev-wrap');
@@ -216,7 +234,7 @@ function createDevStudioController(ctx) {
     fh += `<div style="display:grid;grid-template-columns:1.2fr 0.9fr 0.9fr;gap:6px">
       <div class="aw-dev-row"><label>天象名称</label><input type="text" class="aw-dev-inp" placeholder="如：霜星坠野" value="${esc(f.name)}" data-aw-dev-inp="name"></div>
       <div class="aw-dev-row"><label>天象层级</label><select class="aw-dev-sel" data-aw-dev-sel="tier">
-        ${Object.entries(DEV_TIER_META).map(([k, v]) => `<option value="${k}" ${f.tier === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}
+        ${Object.entries(tierMeta).map(([k, v]) => `<option value="${k}" ${f.tier === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}
       </select></div>
       <div class="aw-dev-row"><label>气象图标</label><select class="aw-dev-sel" data-aw-dev-sel="icon">
         <option value="auto" ${f.icon === 'auto' ? 'selected' : ''}>自动推演</option>
@@ -282,6 +300,24 @@ function createDevStudioController(ctx) {
     shell.bodyDiv.appendChild(previewDiv);
     renderDevPreviewOnly(previewDiv, f);
 
+    if (opts.api?.authoring?.listWritableBooks) {
+      Promise.resolve(opts.api.authoring.listWritableBooks()).then(nextBooks => {
+        if (!Array.isArray(nextBooks)) return;
+        const prevSig = books.join('\n');
+        const nextSig = nextBooks.join('\n');
+        UI._devBooksCache = nextBooks.slice();
+        if (prevSig === nextSig) return;
+        if (!f.targetBook && nextBooks.length) f.targetBook = nextBooks[0];
+        const sel = formDiv.querySelector('[data-aw-dev-sel="targetBook"]');
+        if (sel) {
+          let optHtml = '';
+          if (!nextBooks.length) optHtml = '<option value="">(暂未发现已有世界书，可切到新建)</option>';
+          else nextBooks.forEach(b => { optHtml += `<option value="${esc(b)}" ${f.targetBook === b ? 'selected' : ''}>${esc(b)}</option>`; });
+          sel.innerHTML = optHtml;
+        }
+      }).catch(() => {});
+    }
+
     ['pointerdown', 'mousedown', 'touchstart', 'keydown', 'keyup'].forEach(evt => {
       formDiv.addEventListener(evt, ev => { if (ev && ev.stopPropagation) ev.stopPropagation(); });
     });
@@ -333,10 +369,10 @@ function createDevStudioController(ctx) {
             UI.codexDevOpen = false;
             UI.codexCovenantOpen = true;
           }
-          UI._covChecks = (COVENANT_CLAUSES || []).map(() => true);
+          UI._covChecks = (covClauses || []).map(() => true);
           triggerRender(true);
         } else if (act === 'reset') {
-          UI.devForm = createDefaultDevForm();
+          UI.devForm = createForm();
           UI.devForm.bookMode = f.bookMode;
           UI.devForm.targetBook = f.targetBook;
           UI.devForm.newBookName = f.newBookName;
@@ -349,18 +385,27 @@ function createDevStudioController(ctx) {
             }
           } catch (e) { /* ignore */ }
         } else if (act === 'save') {
-          Promise.resolve(savePhenomenonToWorldbook(host, f)).then(res => {
+          const useApiSave = Boolean(opts.api?.authoring?.saveEntry);
+          const saveP = useApiSave
+            ? opts.api.authoring.saveEntry('weather', f)
+            : savePhenomenonToWorldbook(host, f);
+          Promise.resolve(saveP).then(res => {
             if (!res || !res.ok) {
               f.statusMsg = (res && res.error) || '写入失败';
               const stEl = formDiv.querySelector('[data-aw-dev-status]');
               if (stEl) stEl.textContent = f.statusMsg;
               return;
             }
-            f.statusMsg = `✓ 已${res.replaced ? '更新' : '新增'} ${res.entryName} -> ${res.book}（共${res.count}条）` +
+            const bookName = res.bookName || res.book || '';
+            f.statusMsg = `✓ 已${res.replaced ? '更新' : '新增'} ${res.entryName} -> ${bookName}（共${res.count}条）` +
               (f.bindGlobal
                 ? ' · 已挂载全局世界书！请记得刷新网页（或点击上方「🔄 刷新网页生效」），只有刷新网页后脚本才会重新读取世界书，从而搜索到新增条目。'
                 : ' · 请记得在启用目标世界书后刷新网页，只有刷新网页后脚本才会重新读取，从而搜索到新增条目。');
-            const refreshP = typeof opts.refreshCatalog === 'function' ? opts.refreshCatalog() : Promise.resolve();
+            const refreshP = useApiSave
+              ? Promise.resolve()
+              : (opts.api?.domains?.refreshCatalogs
+                ? opts.api.domains.refreshCatalogs(true)
+                : (typeof opts.refreshCatalog === 'function' ? opts.refreshCatalog() : Promise.resolve()));
             Promise.resolve(refreshP).then(() => {
               const stEl = formDiv.querySelector('[data-aw-dev-status]');
               if (stEl) stEl.textContent = f.statusMsg;
@@ -377,7 +422,7 @@ function createDevStudioController(ctx) {
     if (!shell) return;
     const UI = getUI();
     shell.bodyDiv.setAttribute('class', 'aw-covenant-wrap');
-    const clauses = Array.isArray(COVENANT_CLAUSES) ? COVENANT_CLAUSES : [];
+    const clauses = Array.isArray(getAuthoringMeta().COVENANT_CLAUSES) ? getAuthoringMeta().COVENANT_CLAUSES : [];
     if (!Array.isArray(UI._covChecks) || UI._covChecks.length !== clauses.length) {
       UI._covChecks = clauses.map(() => Boolean(UI.covenantSigned));
     }

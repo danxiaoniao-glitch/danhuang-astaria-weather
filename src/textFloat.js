@@ -606,6 +606,47 @@ function createTextFloatController(host, options) {
     return JSON.parse(JSON.stringify(debug));
   }
 
+  function getDiagSnapshot() {
+    const dbg = getDebugReport();
+    return {
+      docFound: Boolean(dbg && dbg.style),
+      debug: dbg
+    };
+  }
+
+  function readSharedPrefs() {
+    const p = opts.api?.store?.getPrefs?.();
+    return (p && typeof p === 'object') ? p : {};
+  }
+
+  function getWeatherCatalog() {
+    return opts.api?.domains?.getCatalog?.('weather') || (typeof opts.getCatalog === 'function' ? opts.getCatalog() : null);
+  }
+
+  function getWeatherCodex() {
+    return opts.api?.codex?.getDomainCodex?.('weather') || (typeof opts.getCodex === 'function' ? opts.getCodex() : null) || { unlocked: {} };
+  }
+
+  function getIconMode() {
+    const p = readSharedPrefs();
+    if (typeof p.iconMode === 'string' && p.iconMode) return p.iconMode;
+    return typeof opts.getIconMode === 'function' ? opts.getIconMode() : 'svg';
+  }
+
+  function getCodexEnabled() {
+    const p = readSharedPrefs();
+    if (typeof p.modCodexEntry === 'boolean') return p.modCodexEntry;
+    return typeof opts.getCodexEnabled === 'function' ? Boolean(opts.getCodexEnabled()) : true;
+  }
+
+  function getWeatherBracket() {
+    const p = readSharedPrefs();
+    if (typeof p.weatherBracket === 'string' && p.weatherBracket) return p.weatherBracket;
+    return typeof opts.getWeatherBracket === 'function'
+      ? (opts.getWeatherBracket() || DEFAULT_WEATHER_BRACKET)
+      : DEFAULT_WEATHER_BRACKET;
+  }
+
   function ensureStyle(targetChanged = false) {
     const doc = TF.doc;
     const action = ensureTextFloatStyles(doc);
@@ -643,6 +684,10 @@ function createTextFloatController(host, options) {
   }
 
   function resolveFontSize() {
+    const p = readSharedPrefs();
+    if (p.textFloatFontSize != null && isFinite(Number(p.textFloatFontSize))) {
+      return clampFontSize(p.textFloatFontSize);
+    }
     if (typeof opts.getFontSize === 'function') {
       const ext = opts.getFontSize();
       if (ext != null && isFinite(Number(ext))) return clampFontSize(ext);
@@ -652,17 +697,12 @@ function createTextFloatController(host, options) {
 
   function loadTfPrefs() {
     try {
+      const shared = readSharedPrefs();
+      if (shared.textFloatFontSize != null && isFinite(Number(shared.textFloatFontSize))) {
+        TF.prefs.fontSize = clampFontSize(shared.textFloatFontSize);
+      }
       const st = getTfStorage();
       if (!st) return;
-      const uiRaw = st.getItem('__astaria_weather_prefs__');
-      if (uiRaw) {
-        try {
-          const uo = JSON.parse(uiRaw);
-          if (uo && typeof uo.textFloatFontSize === 'number' && isFinite(uo.textFloatFontSize)) {
-            TF.prefs.fontSize = clampFontSize(uo.textFloatFontSize);
-          }
-        } catch (e) { /* ignore */ }
-      }
       const raw = st.getItem(TF_PREFS_KEY);
       if (!raw) return;
       const o = JSON.parse(raw);
@@ -746,6 +786,8 @@ function createTextFloatController(host, options) {
   }
 
   function isEnabled() {
+    const p = readSharedPrefs();
+    if (typeof p.modTextFloat === 'boolean') return p.modTextFloat;
     return typeof opts.getEnabled === 'function' ? Boolean(opts.getEnabled()) : true;
   }
 
@@ -824,18 +866,17 @@ function createTextFloatController(host, options) {
   }
 
   function getEnabledCreatureState() {
-    const state = typeof opts.getCreatureState === 'function' ? opts.getCreatureState() : null;
+    const state = opts.api?.domains?.getEvaluatedState?.('creature')
+      || (typeof opts.getCreatureState === 'function' ? opts.getCreatureState() : null);
     return state && state.enabled ? state : null;
   }
 
   function buildCatalogMatcher() {
-    const cat = typeof opts.getCatalog === 'function' ? opts.getCatalog() : null;
+    const cat = getWeatherCatalog();
     const enabled = (cat && Array.isArray(cat.enabled)) ? cat.enabled : [];
     const creatures = getEnabledCreatureState();
     const creatureEntries = Array.isArray(creatures?.entries) ? creatures.entries : [];
-    const bracketRaw = typeof opts.getWeatherBracket === 'function'
-      ? (opts.getWeatherBracket() || DEFAULT_WEATHER_BRACKET)
-      : DEFAULT_WEATHER_BRACKET;
+    const bracketRaw = getWeatherBracket();
     const bracket = parseBracketPair(bracketRaw);
     const validName = name => typeof name === 'string' && name.length >= 2;
     const weatherNames = new Set(enabled.map(e => e && e.name).filter(validName));
@@ -1000,19 +1041,12 @@ function createTextFloatController(host, options) {
 
   function getActiveCodexTheme() {
     try {
+      const shared = readSharedPrefs();
+      const stTheme = shared.codexTheme;
+      if (stTheme === 'journal' || stTheme === 'parchment' || stTheme === 'archive' || stTheme === 'minimal') return stTheme;
       if (typeof opts.getCodexTheme === 'function') {
         const t = opts.getCodexTheme();
         if (t === 'journal' || t === 'parchment' || t === 'archive' || t === 'minimal') return t;
-      }
-      const st = getTfStorage();
-      if (st) {
-        const raw = st.getItem('__astaria_weather_prefs__');
-        if (raw) {
-          const p = JSON.parse(raw);
-          if (p && (p.codexTheme === 'journal' || p.codexTheme === 'parchment' || p.codexTheme === 'archive' || p.codexTheme === 'minimal')) {
-            return p.codexTheme;
-          }
-        }
       }
     } catch (e) { /* ignore */ }
     return 'journal';
@@ -1211,11 +1245,11 @@ function createTextFloatController(host, options) {
     }
     mc.style.display = 'flex';
 
-    const cat = typeof opts.getCatalog === 'function' ? opts.getCatalog() : null;
+    const cat = getWeatherCatalog();
     const entries = (cat && Array.isArray(cat.enabled)) ? cat.enabled : [];
-    const codex = (typeof opts.getCodex === 'function' ? opts.getCodex() : null) || { unlocked: {} };
+    const codex = getWeatherCodex();
     const unlocked = codex.unlocked || {};
-    const iconMode = typeof opts.getIconMode === 'function' ? opts.getIconMode() : 'svg';
+    const iconMode = getIconMode();
     const unlockedCount = entries.filter(e => Boolean(unlocked[e.name])).length;
 
     if (!shell.isComposing() && shell.searchInp.value !== (TF.miniSearch || '')) {
@@ -1347,7 +1381,7 @@ function createTextFloatController(host, options) {
   }
 
   function findCatalogEntry(name) {
-    const cat = typeof opts.getCatalog === 'function' ? opts.getCatalog() : null;
+    const cat = getWeatherCatalog();
     return cat && cat.byName && cat.byName[name];
   }
 
@@ -1417,11 +1451,11 @@ function createTextFloatController(host, options) {
     syncThemeVarsTo(pop);
     applySizeVars(pop, 'pop');
 
-    const codex = (typeof opts.getCodex === 'function' ? opts.getCodex() : null) || { unlocked: {} };
+    const codex = getWeatherCodex();
     const progress = isCreature ? creaturePopoverProgress(entry, state) : null;
     const unlocked = progress ? progress.unlocked : Boolean(codex.unlocked?.[name]);
-    const iconMode = typeof opts.getIconMode === 'function' ? opts.getIconMode() : 'svg';
-    const codexEnabled = typeof opts.getCodexEnabled === 'function' ? Boolean(opts.getCodexEnabled()) : true;
+    const iconMode = getIconMode();
+    const codexEnabled = getCodexEnabled();
     const concealed = isCreature && !unlocked;
     const canJump = codexEnabled && (!isCreature || (!concealed && typeof opts.onOpenCodex === 'function'));
     const title = concealed ? `??? · 未知${entry.category || '魔物'}生物` : entry.name;
@@ -1805,8 +1839,27 @@ function createTextFloatController(host, options) {
     }, typeof delayMs === 'number' ? delayMs : 120);
   }
 
+  let unsubStore = null;
+
   function start() {
     loadTfPrefs();
+    if (!unsubStore && typeof opts.api?.store?.subscribe === 'function') {
+      unsubStore = opts.api.store.subscribe(['prefs', 'catalog', 'codex', 'snapshot'], changed => {
+        if (TF.destroyed) return;
+        const keys = Array.isArray(changed) ? changed : [];
+        if (keys.includes('prefs')) {
+          const p = readSharedPrefs();
+          if (p.textFloatFontSize != null && Number.isFinite(Number(p.textFloatFontSize))) {
+            setFontSize(p.textFloatFontSize);
+          }
+          refresh();
+          return;
+        }
+        if (keys.includes('catalog') || keys.includes('codex') || keys.includes('snapshot')) {
+          scheduleScan(120, 'store');
+        }
+      });
+    }
     scanNow('start');
     const tickChat = () => {
       if (TF.destroyed) return;
@@ -1827,6 +1880,10 @@ function createTextFloatController(host, options) {
 
   function destroy() {
     TF.destroyed = true;
+    if (typeof unsubStore === 'function') {
+      try { unsubStore(); } catch (e) { /* ignore */ }
+      unsubStore = null;
+    }
     if (TF.scanTimer) clearTimeout(TF.scanTimer);
     if (TF.pollTimer) clearTimeout(TF.pollTimer);
     cancelCloseTimer();
@@ -1842,6 +1899,7 @@ function createTextFloatController(host, options) {
   return {
     TF,
     getDebugReport,
+    getDiagSnapshot,
     start,
     scanNow,
     scheduleScan,

@@ -63,14 +63,23 @@ function createWeatherCodexPage(ctx) {
       else if (typeof c.requestRender === 'function') c.requestRender(force);
     };
 
+    const api = opts.api;
     const readPoolPolicy = () => {
       if (typeof c.readUiPoolPolicy === 'function') return c.readUiPoolPolicy();
-      const raw = typeof opts.getPoolPolicy === 'function' ? opts.getPoolPolicy() : null;
+      const raw = api?.pool?.getGlobalPolicy
+        ? api.pool.getGlobalPolicy('weather')
+        : (typeof opts.getPoolPolicy === 'function' ? opts.getPoolPolicy() : null);
       return {
         unlockedMode: (raw && raw.unlockedMode) || 'normal',
         hideSeenOnMap: Boolean(raw && raw.hideSeenOnMap)
       };
     };
+    const canSetGlobalPolicy = Boolean(api?.pool?.setGlobalPolicy || typeof opts.setPoolPolicy === 'function');
+    const writeGlobalPolicy = patch => (
+      api?.pool?.setGlobalPolicy
+        ? Promise.resolve(api.pool.setGlobalPolicy('weather', patch))
+        : (typeof opts.setPoolPolicy === 'function' ? Promise.resolve(opts.setPoolPolicy(patch)) : Promise.resolve())
+    );
 
     if (shell.searchInp) {
       shell.searchInp.setAttribute('placeholder', '搜天象/关键词…');
@@ -88,15 +97,22 @@ function createWeatherCodexPage(ctx) {
       UI.codexCovenantOpen = false;
     }
 
-    const cat = typeof opts.getCatalog === 'function' ? opts.getCatalog() : null;
+    const cat = api?.domains?.getCatalog
+      ? api.domains.getCatalog('weather')
+      : (typeof opts.getCatalog === 'function' ? opts.getCatalog() : null);
     const entries = (cat && Array.isArray(cat.enabled)) ? cat.enabled : [];
-    const codex = (typeof opts.getCodex === 'function' ? opts.getCodex() : null) || { unlocked: {} };
+    const codex = (api?.codex?.getDomainCodex
+      ? api.codex.getDomainCodex('weather')
+      : (typeof opts.getCodex === 'function' ? opts.getCodex() : null)) || { unlocked: {} };
     const unlocked = codex.unlocked || {};
-    const blacklistArr = typeof opts.getBlacklist === 'function' ? (opts.getBlacklist() || []) : [];
+    const domainPol = api?.pool?.listDomainPolicies ? api.pool.listDomainPolicies('weather') : null;
+    const blacklistArr = domainPol ? (domainPol.downIds || []) : (typeof opts.getBlacklist === 'function' ? (opts.getBlacklist() || []) : []);
     const blacklistSet = new Set(blacklistArr);
-    const mutedArr = typeof opts.getMutedPool === 'function' ? (opts.getMutedPool() || []) : [];
+    const mutedArr = domainPol ? (domainPol.mutedIds || []) : (typeof opts.getMutedPool === 'function' ? (opts.getMutedPool() || []) : []);
     const mutedSet = new Set(mutedArr);
-    const pinsAll = (typeof opts.getChasePins === 'function' ? opts.getChasePins() : null) || { items: [] };
+    const pinsAll = (api?.pool?.getChasePins
+      ? api.pool.getChasePins()
+      : (typeof opts.getChasePins === 'function' ? opts.getChasePins() : null)) || { items: [] };
     const chasedArr = Array.from(new Set((pinsAll.items || []).map(it => it && it.name).filter(Boolean)));
     const chasedSet = new Set(chasedArr);
     const poolPolicy = readPoolPolicy();
@@ -247,6 +263,7 @@ function createWeatherCodexPage(ctx) {
             UI.codexTheme = tid;
             UI.codexStyleMenuOpen = false;
             if (typeof c.savePrefs === 'function') c.savePrefs();
+            if (api?.store?.patchPrefs) api.store.patchPrefs({ codexTheme: tid });
             triggerRender(true);
           }
         };
@@ -275,7 +292,7 @@ function createWeatherCodexPage(ctx) {
       const hasPrefActive = um !== 'normal' || Boolean(poolPolicy.hideSeenOnMap);
 
       const prefDrawerControls = [];
-      if (typeof opts.setPoolPolicy === 'function') {
+      if (canSetGlobalPolicy) {
         const nextUm = um === 'normal' ? 'downweight' : (um === 'downweight' ? 'mute' : 'normal');
         const umLabel = um === 'mute' ? '已录池:暂退' : (um === 'downweight' ? '已录池:降权4%' : '已录池:常态');
         prefDrawerControls.push({
@@ -295,7 +312,7 @@ function createWeatherCodexPage(ctx) {
           title: '开启后地图大区气泡不再显示已收录的非灾厄天象'
         });
       }
-      if ((blacklistArr.length > 0 || mutedArr.length > 0) && (typeof opts.clearBlacklist === 'function' || typeof opts.clearMutedPool === 'function')) {
+      if ((blacklistArr.length > 0 || mutedArr.length > 0) && (Boolean(api?.pool?.clearDomainPolicies) || typeof opts.clearBlacklist === 'function' || typeof opts.clearMutedPool === 'function')) {
         prefDrawerControls.push({
           id: 'unblockall',
           label: '恢复权重',
@@ -382,25 +399,29 @@ function createWeatherCodexPage(ctx) {
       if (unblockAllBtn) {
         unblockAllBtn.onclick = ev => {
           ev.stopPropagation();
-          Promise.all([
-            typeof opts.clearBlacklist === 'function' ? Promise.resolve(opts.clearBlacklist()) : Promise.resolve(),
-            typeof opts.clearMutedPool === 'function' ? Promise.resolve(opts.clearMutedPool()) : Promise.resolve()
-          ]).then(() => { triggerRender(true); });
+          if (api?.pool?.clearDomainPolicies) {
+            Promise.resolve(api.pool.clearDomainPolicies('weather', { down: true, muted: true })).then(() => { triggerRender(true); });
+          } else {
+            Promise.all([
+              typeof opts.clearBlacklist === 'function' ? Promise.resolve(opts.clearBlacklist()) : Promise.resolve(),
+              typeof opts.clearMutedPool === 'function' ? Promise.resolve(opts.clearMutedPool()) : Promise.resolve()
+            ]).then(() => { triggerRender(true); });
+          }
         };
       }
       const cxUnlBtn = shell.filterBtnsSpan.querySelector('[data-aw-cx-unlmode]');
-      if (cxUnlBtn && typeof opts.setPoolPolicy === 'function') {
+      if (cxUnlBtn && canSetGlobalPolicy) {
         cxUnlBtn.onclick = ev => {
           ev.stopPropagation();
           const nextMode = cxUnlBtn.getAttribute('data-aw-cx-unlmode') || 'normal';
-          Promise.resolve(opts.setPoolPolicy({ unlockedMode: nextMode })).then(() => { triggerRender(true); });
+          writeGlobalPolicy({ unlockedMode: nextMode }).then(() => { triggerRender(true); });
         };
       }
       const cxHideBtn = shell.filterBtnsSpan.querySelector('[data-aw-cx-hideseen]');
-      if (cxHideBtn && typeof opts.setPoolPolicy === 'function') {
+      if (cxHideBtn && canSetGlobalPolicy) {
         cxHideBtn.onclick = ev => {
           ev.stopPropagation();
-          Promise.resolve(opts.setPoolPolicy({ hideSeenOnMap: !poolPolicy.hideSeenOnMap })).then(() => { triggerRender(true); });
+          writeGlobalPolicy({ hideSeenOnMap: !poolPolicy.hideSeenOnMap }).then(() => { triggerRender(true); });
         };
       }
       shell.filterBtnsSpan.querySelectorAll('[data-aw-cx-tr]').forEach(b => {
@@ -472,7 +493,10 @@ function createWeatherCodexPage(ctx) {
       const monthHint = selected.months && selected.months.length ? `${selected.months.join('/')}月` : '全年皆可';
 
       const isDisasterEntry = selected.tier === 'disaster';
+      const canApiMode = Boolean(api?.pool?.setItemMode);
+      const canApiMute = Boolean(api?.pool?.toggleItemMuted);
       const canWeightCtrl = !isDisasterEntry && (
+        canApiMode || canApiMute ||
         typeof opts.toggleChasePin === 'function' ||
         typeof opts.toggleBlacklist === 'function' ||
         typeof opts.toggleMutedPool === 'function'
@@ -483,10 +507,10 @@ function createWeatherCodexPage(ctx) {
           muted: isMutedSel,
           exclusiveWithMute: true,
           entryValue: selected.name,
-          allowDown: typeof opts.toggleBlacklist === 'function',
+          allowDown: canApiMode || typeof opts.toggleBlacklist === 'function',
           allowNormal: true,
-          allowUp: typeof opts.toggleChasePin === 'function',
-          allowMute: typeof opts.toggleMutedPool === 'function',
+          allowUp: canApiMode || typeof opts.toggleChasePin === 'function',
+          allowMute: canApiMute || typeof opts.toggleMutedPool === 'function',
           downAttr: 'data-aw-cx-blk',
           normalAttr: 'data-aw-cx-norm',
           upAttr: 'data-aw-cx-chase',
@@ -498,7 +522,18 @@ function createWeatherCodexPage(ctx) {
         })
         : '';
 
-      const radar = evaluateEntryRadar(selected, snap, { isBlacklisted: isBlkSel });
+      let radar = null;
+      if (api?.environment?.evaluateItemNDim) {
+        const evalRadar = api.environment.evaluateItemNDim('weather', selected.name, {
+          regionId: UI.selectedRegionId || (snap && snap.location && snap.location.regionId) || undefined
+        });
+        if (evalRadar) {
+          radar = Object.assign({}, evalRadar, { isBlacklisted: isBlkSel, isBlocked: isBlkSel });
+        }
+      }
+      if (!radar) {
+        radar = evaluateEntryRadar(selected, snap, { isBlacklisted: isBlkSel });
+      }
       let radarHtml = '';
       if (radar) {
         const compactProb = radar.probPct > 0 ? `概率 ${radar.probPct}%` : '暂未就绪 (0%)';
@@ -622,6 +657,20 @@ function createWeatherCodexPage(ctx) {
         muteAttr: 'data-aw-cx-mute',
         onModeChange: (mode, nm) => {
           if (!nm) return;
+          if (api?.pool?.setItemMode) {
+            if (mode === 'up') {
+              const targetMode = chasedSet.has(nm) ? 'normal' : 'up';
+              Promise.resolve(api.pool.setItemMode('weather', nm, targetMode)).then(() => { triggerRender(true); });
+            } else if (mode === 'down') {
+              const targetMode = blacklistSet.has(nm) ? 'normal' : 'down';
+              Promise.resolve(api.pool.setItemMode('weather', nm, targetMode)).then(() => { triggerRender(true); });
+            } else if (mode === 'normal') {
+              const tasks = [Promise.resolve(api.pool.setItemMode('weather', nm, 'normal'))];
+              if (mutedSet.has(nm) && api?.pool?.toggleItemMuted) tasks.push(Promise.resolve(api.pool.toggleItemMuted('weather', nm)));
+              Promise.all(tasks).then(() => { triggerRender(true); });
+            }
+            return;
+          }
           if (mode === 'up' && typeof opts.toggleChasePin === 'function') {
             Promise.resolve(opts.toggleChasePin(nm, '__all__')).then(() => { triggerRender(true); });
           } else if (mode === 'down' && typeof opts.toggleBlacklist === 'function') {
@@ -640,7 +689,16 @@ function createWeatherCodexPage(ctx) {
         },
         onMuteToggle: btn => {
           const nm = btn && btn.getAttribute ? btn.getAttribute('data-aw-cx-mute') : selected.name;
-          if (!nm || typeof opts.toggleMutedPool !== 'function') return;
+          if (!nm) return;
+          if (api?.pool?.toggleItemMuted) {
+            const tasks = [Promise.resolve(api.pool.toggleItemMuted('weather', nm))];
+            if (chasedSet.has(nm) && !mutedSet.has(nm) && api?.pool?.setItemMode) {
+              tasks.push(Promise.resolve(api.pool.setItemMode('weather', nm, 'normal')));
+            }
+            Promise.all(tasks).then(() => { triggerRender(true); });
+            return;
+          }
+          if (typeof opts.toggleMutedPool !== 'function') return;
           const tasks = [Promise.resolve(opts.toggleMutedPool(nm))];
           if (chasedSet.has(nm) && !mutedSet.has(nm) && typeof opts.toggleChasePin === 'function') {
             tasks.push(Promise.resolve(opts.toggleChasePin(nm, '__all__')));

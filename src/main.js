@@ -10,11 +10,10 @@ const { createTurnCoordinator, createTurnRuntime } = require('./turnCoordinator'
 const { parseLoreEntries } = require('./loreScanner');
 const { createCreatureDomain } = require('./creaturePool');
 const { createChatVarVault, createUiLayoutVault, createSharedPrefsStore, createJsonPreferences, resolveAstariaStorage } = require('./storageAdapter');
-const { findMapInHost } = require('./ui/host/docBridge');
 const { createWeatherDomain } = require('./engine');
-const { loadCodex, clearMemoShare, loadRealismMode, saveRealismMode,
+const { loadRealismMode, saveRealismMode,
   loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief, loadSubRegionBrief, saveSubRegionBrief,
-  loadPureChassisMode, savePureChassisMode, estimateTextTokens, loadMemoShare } = require('./bridge');
+  loadPureChassisMode, savePureChassisMode, estimateTextTokens } = require('./bridge');
 const { createTextFloatController } = require('./textFloat');
 const { createMemoBookController } = require('./memoBook');
 const { createMapUiController } = require('./ui');
@@ -72,8 +71,8 @@ function bootAstariaWeather(host) {
     continentBrief: { read: () => loadContinentBrief(h), write: value => saveContinentBrief(h, value) },
     subRegionBrief: { read: () => loadSubRegionBrief(h), write: value => saveSubRegionBrief(h, value) }
   });
-  const getThemeDoc = () => findMapInHost(h)?.doc || null;
-  const textFloatDocFound = () => Boolean(STATE.textFloatCtrl?.getDebugReport?.()?.style);
+  const getThemeDoc = () => STATE.uiCtrl?.getDiagSnapshot?.()?.doc || null;
+  const textFloatDocFound = () => Boolean(STATE.textFloatCtrl?.getDiagSnapshot?.()?.docFound);
 
   const STATE = {
     catalog: parseLoreEntries([]),
@@ -235,34 +234,18 @@ function bootAstariaWeather(host) {
     scheduleInitialAutoReload(h);
   }
 
-  function makeLegacyMapOptions() {
-    return { ...operations, api: astariaApi,
-      setCreatureEnabled: enabled => astariaApi.pool.setDomainEnabled('creature', enabled),
-      setCreaturePoolMode: (id, mode) => astariaApi.pool.setItemMode('creature', id, mode),
-      setCreatureFragmentMode: value => astariaApi.codex.dispatchJournalAction('creature', { op: 'setFragmentMode', value }),
-      toggleCreatureFragment: (id, key) => astariaApi.codex.dispatchJournalAction('creature', { op: 'toggleFragment', id, key }),
-      batchFeedCreatures: ids => astariaApi.codex.dispatchJournalAction('creature', { op: 'batchFeed', ids }),
-      resetCreatureFragments: id => astariaApi.codex.dispatchJournalAction('creature', { op: id ? 'resetEntry' : 'resetAll', id }),
-      setCreaturePlayerTier: value => astariaApi.codex.dispatchJournalAction('creature', { op: 'setPlayerTier', value })
-    };
-  }
-
   function startMap() {
-    STATE.uiCtrl = createMapUiController(h, { ...makeLegacyMapOptions(), api: astariaApi,
-      getMageBias: astariaApi.environment.getMageBias,
-      getEternalOverride: astariaApi.environment.getEternalOverride,
-      setEternalOverride: astariaApi.environment.setEternalOverride,
-      setMageBias: astariaApi.environment.adjustMageBias,
-      refreshCatalog: astariaApi.domains.refreshCatalogs });
+    STATE.uiCtrl = createMapUiController(h, {
+      ...operations,
+      api: astariaApi,
+      onOpenMemo: () => { if (STATE.memoBookCtrl) STATE.memoBookCtrl.openBook(); }
+    });
     STATE.uiCtrl.start();
   }
 
   function startMemo() {
     STATE.memoBookCtrl = createMemoBookController(h, {
       api: astariaApi,
-      getCatalog: () => STATE.catalog,
-      getCodex: () => loadCodex(h),
-      getSnapshot: () => STATE.lastSnapshot,
       getStatData: () => readStatData(getLatestMessageId()),
       getAiTexts: () => readRecentAssistantMessages(getLatestMessageId(), 1),
       getSaveLabel: () => {
@@ -274,10 +257,7 @@ function bootAstariaWeather(host) {
         } catch (e) { /* ignore */ }
         return '阿斯塔利亚存档';
       },
-      getEnabled: () => prefsStore.get('modMemoBook'),
       onOpen: () => { if (STATE.uiCtrl) STATE.uiCtrl.closePanelsForMemo(); },
-      getBookSize: () => ({ widthPct: prefsStore.get('memoWidthPct'), heightPct: prefsStore.get('memoHeightPct') }),
-      getIconMode: () => prefsStore.get('iconMode'),
       getThemeDoc,
       onCodexChanged: () => {
         if (STATE.uiCtrl && typeof STATE.uiCtrl.notifyUpdated === 'function') STATE.uiCtrl.notifyUpdated();
@@ -285,9 +265,7 @@ function bootAstariaWeather(host) {
       },
       onMemoShareChanged: () => {
         syncLatest(false);
-      },
-      getCurrentTurnKey: astariaApi.codex.memo.getTurnKey,
-      onAcknowledgeTurn: astariaApi.codex.memo.acknowledgeTurn
+      }
     });
     STATE.memoBookCtrl.start();
     if (STATE.pendingPurpleGlow) {
@@ -299,17 +277,7 @@ function bootAstariaWeather(host) {
   function startTextFloat() {
     STATE.textFloatCtrl = createTextFloatController(h, {
       api: astariaApi,
-      getCatalog: () => STATE.catalog,
-      getCodex: () => loadCodex(h),
-      getCreatureState: () => STATE.creature,
       onOpenCodex: (termName, domain) => STATE.uiCtrl?.openCodexForTerm(termName, domain),
-      getEnabled: () => prefsStore.get('modTextFloat'),
-      getCodexEnabled: () => prefsStore.get('modCodexEntry'),
-      getMemoEnabled: () => prefsStore.get('modMemoBook'),
-      getFontSize: () => prefsStore.get('textFloatFontSize'),
-      getIconMode: () => prefsStore.get('iconMode'),
-      getCodexTheme: () => prefsStore.get('codexTheme'),
-      getWeatherBracket: () => prefsStore.get('weatherBracket'),
       getThemeDoc,
       onOpenMemo: (termName) => {
         if (STATE.memoBookCtrl) STATE.memoBookCtrl.openBook(termName);
@@ -329,7 +297,7 @@ function bootAstariaWeather(host) {
         worldbookScan: worldbookReport,
         cdn: cdnReport,
         textFloatStartStatus,
-        textFloatDebug: STATE.textFloatCtrl?.getDebugReport?.() ?? null,
+        textFloatDebug: STATE.textFloatCtrl?.getDiagSnapshot?.()?.debug ?? STATE.textFloatCtrl?.getDebugReport?.() ?? null,
         loreEntriesTotal: STATE.catalog.all.length,
         loreEntriesEnabled: STATE.catalog.enabled.length,
         creatureCooldownActive: Boolean(STATE.creature.cooldownActive),
@@ -345,7 +313,7 @@ function bootAstariaWeather(host) {
         time: STATE.lastSnapshot && STATE.lastSnapshot.time,
         disasters: STATE.lastSnapshot && STATE.lastSnapshot.disasters,
         ascension: STATE.lastSnapshot && STATE.lastSnapshot.ascension,
-        uiMounted: Boolean(STATE.uiCtrl && findMapInHost(h)?.canvas?.isConnected)
+        uiMounted: Boolean(STATE.uiCtrl?.getDiagSnapshot?.()?.mounted)
       });
     } catch (e) { /* ignore */ }
   }

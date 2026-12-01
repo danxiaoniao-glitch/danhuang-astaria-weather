@@ -10,8 +10,6 @@ const {
 } = require('../units/filterToolbarUnit');
 const { formatCreatureSections } = require('../units/loreArticleUnit');
 const { REGION_BY_ID } = require('../../regions');
-const { buildCreatureBluePrompt } = require('../../creaturePool');
-const { estimateTextTokens } = require('../../bridge');
 
 function createCreatureCodexPage(ctx) {
   const baseCtx = ctx || {};
@@ -185,7 +183,16 @@ function createCreatureCodexPage(ctx) {
     const c = liveCtx || baseCtx;
     const UI = c.UI || {};
     const opts = c.opts || {};
-    const state = (extraOpts && extraOpts.creatureState) || (typeof opts.getCreatureState === 'function' ? opts.getCreatureState() : null) || {};
+    const api = opts.api;
+    const readCreatureState = () => {
+      const evalState = api?.domains?.getEvaluatedState ? api.domains.getEvaluatedState('creature') : null;
+      const codexState = api?.codex?.getDomainCodex ? api.codex.getDomainCodex('creature') : null;
+      if (evalState || codexState) return Object.assign({}, evalState || {}, codexState || {});
+      return (typeof opts.getCreatureState === 'function' ? opts.getCreatureState() : null) || {};
+    };
+    const state = (extraOpts && extraOpts.creatureState && Object.keys(extraOpts.creatureState).length)
+      ? extraOpts.creatureState
+      : readCreatureState();
     const domainChanged = Boolean(extraOpts && extraOpts.domainChanged);
 
     const triggerRender = (force = true) => {
@@ -208,11 +215,13 @@ function createCreatureCodexPage(ctx) {
       dismissCreatureFragmentConfirm(UI);
     }
 
-    const canSetMode = typeof opts.setCreatureFragmentMode === 'function';
-    const canReset = typeof opts.resetCreatureFragments === 'function';
-    const canBatchFeed = typeof opts.batchFeedCreatures === 'function';
+    const dispatchJournal = api?.codex?.dispatchJournalAction;
+    const canSetMode = Boolean(dispatchJournal || typeof opts.setCreatureFragmentMode === 'function');
+    const canReset = Boolean(dispatchJournal || typeof opts.resetCreatureFragments === 'function');
+    const canBatchFeed = Boolean(dispatchJournal || typeof opts.batchFeedCreatures === 'function');
+    const canToggleFrag = Boolean(dispatchJournal || typeof opts.toggleCreatureFragment === 'function');
     const updateFragments = async (action, focusSelector) => {
-      if (view.pending || UI.creatureCodex.confirmDialog || (opts.getCreatureState?.()?.chatRevision || 0) !== chatRevision) return;
+      if (view.pending || UI.creatureCodex.confirmDialog || (readCreatureState().chatRevision || 0) !== chatRevision) return;
       view.pending = true;
       try {
         const res = action();
@@ -272,11 +281,13 @@ function createCreatureCodexPage(ctx) {
           ev.stopPropagation();
           if (UI.creatureCodex.confirmDialog) return;
           const next = button.getAttribute('data-aw-creature-fragment-mode');
-          const current = opts.getCreatureState?.() || {};
+          const current = readCreatureState();
           if (view.pending || next === (current.fragmentMode === 'story' ? 'story' : 'peek')) return;
           const change = () => updateFragments(() => {
             clearCreaturePeek(UI);
-            return opts.setCreatureFragmentMode(next);
+            return dispatchJournal
+              ? dispatchJournal('creature', { op: 'setFragmentMode', value: next })
+              : opts.setCreatureFragmentMode(next);
           }, `[data-aw-creature-fragment-mode="${next}"]`);
           if (next === 'peek' && Object.values(current.fragmentLights || {}).some(light => Object.keys(light?.manual || {}).length)) {
             openCreatureConfirmDialog(UI, {
@@ -298,7 +309,9 @@ function createCreatureCodexPage(ctx) {
           if (UI.creatureCodex.confirmDialog) return;
           updateFragments(() => {
             clearCreaturePeek(UI);
-            return opts.resetCreatureFragments();
+            return dispatchJournal
+              ? dispatchJournal('creature', { op: 'resetAll' })
+              : opts.resetCreatureFragments();
           }, '[data-aw-creature-fragment-reset="all"]');
         };
       }
@@ -366,11 +379,10 @@ function createCreatureCodexPage(ctx) {
       batchFeedBtn.onclick = ev => {
         ev.stopPropagation();
         if (UI.creatureCodex.confirmDialog || view.pending || !filtered.length) return;
-        const current = opts.getCreatureState?.() || {};
+        const current = readCreatureState();
         const curLights = current.fragmentLights || {};
         const curUnlocked = current.unlocked || {};
         let unlitCount = 0;
-        let totalBatchTokens = 0;
         for (const entry of filtered) {
           const frags = entry.fragments || [];
           const lit = new Set([
@@ -379,19 +391,22 @@ function createCreatureCodexPage(ctx) {
           ]);
           const isFullyLit = Boolean(curUnlocked[entry.codexId]) && frags.every(f => lit.has(f.key));
           if (!isFullyLit) unlitCount += 1;
-          const fullPrompt = buildCreatureBluePrompt(entry, frags.map(f => f.key));
-          totalBatchTokens += estimateTextTokens(fullPrompt);
         }
+        const targetIds = filtered.map(e => e.codexId);
+        const totalBatchTokens = api?.codex?.estimateCreatureFeedTokens
+          ? Number(api.codex.estimateCreatureFeedTokens(targetIds)) || 0
+          : 0;
         const totalCount = filtered.length;
         const avgTokens = totalCount > 0 ? Math.round(totalBatchTokens / totalCount) : 0;
-        const targetIds = filtered.map(e => e.codexId);
         openCreatureConfirmDialog(UI, {
           message: `将把当前筛选出的 ${totalCount} 条生物（${unlitCount} 条未全亮）全部点亮并设为可喂给正文，预计单轮触发全档案时每条约 ${avgTokens} Tokens，整批合计约 ${totalBatchTokens} Tokens，是否继续？`,
           acceptLabel: '确认喂给正文',
           focusSelector: '[data-aw-creature-batch-feed]',
           onAccept: () => updateFragments(() => {
             clearCreaturePeek(UI);
-            return opts.batchFeedCreatures(targetIds);
+            return dispatchJournal
+              ? dispatchJournal('creature', { op: 'batchFeed', ids: targetIds })
+              : opts.batchFeedCreatures(targetIds);
           }, '[data-aw-creature-batch-feed]')
         });
       };
@@ -444,15 +459,17 @@ function createCreatureCodexPage(ctx) {
         ? '清除本条目字段点亮与临时偷看；若仅手动建卡则退回未收录'
         : '当前条目尚无收录或点亮记录可重置';
       const resetHtml = `<button type="button" class="aw-seg-btn" data-aw-creature-fragment-reset="entry"${canResetEntry ? '' : ' disabled'} title="${esc(resetTitle)}">重置</button>`;
+      const allowPoolMode = Boolean(api?.pool?.setItemMode || typeof opts.setCreaturePoolMode === 'function');
+      const allowPoolMute = Boolean(api?.pool?.toggleItemMuted || typeof opts.toggleCreatureMuted === 'function');
       const controls = renderSegmentedPolicyHtml({
         mode,
         muted,
         modeAttr: 'data-aw-creature-pool',
         muteAttr: 'data-aw-creature-pool',
-        allowDown: typeof opts.setCreaturePoolMode === 'function',
-        allowNormal: typeof opts.setCreaturePoolMode === 'function',
-        allowUp: typeof opts.setCreaturePoolMode === 'function',
-        allowMute: typeof opts.toggleCreatureMuted === 'function',
+        allowDown: allowPoolMode,
+        allowNormal: allowPoolMode,
+        allowUp: allowPoolMode,
+        allowMute: allowPoolMute,
         ariaLabel: '生物随机池与档案',
         extraHtml: resetHtml
       });
@@ -462,7 +479,7 @@ function createCreatureCodexPage(ctx) {
       const showTrueTitle = !concealed || view.browseAll || titlePeeked;
       const showTrueVisual = !concealed || view.browseAll;
       const { manual = {}, encounter = {} } = concealed ? {} : entryLights;
-      const canReveal = !view.browseAll && (fragmentMode === 'peek' || typeof opts.toggleCreatureFragment === 'function');
+      const canReveal = !view.browseAll && (fragmentMode === 'peek' || canToggleFrag);
       const regionHints = (selected.geography?.regionIds || []).slice(0, 3).map(id => REGION_BY_ID[id]?.name).filter(Boolean);
       const exploration = `<div class="aw-lore-sec" data-aw-creature-clue="1">
         <div class="aw-lore-lbl">出没线索</div>
@@ -472,7 +489,7 @@ function createCreatureCodexPage(ctx) {
 
       let titleHtml;
       if (!concealed || view.browseAll) {
-        const canRetractTitle = !concealed && !view.browseAll && !state.encountered?.has(selected.codexId) && Object.keys(manual).length > 0 && fragmentMode === 'story' && typeof opts.toggleCreatureFragment === 'function';
+        const canRetractTitle = !concealed && !view.browseAll && !state.encountered?.has(selected.codexId) && Object.keys(manual).length > 0 && fragmentMode === 'story' && canToggleFrag;
         titleHtml = canRetractTitle
           ? `<div class="aw-card-title" data-aw-creature-title="unlocked"><button type="button" class="aw-creature-fragment aw-creature-fragment--manual aw-creature-title-btn" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="manual" aria-pressed="true" aria-label="生物真名：收回手动建卡" title="已手动点亮建卡 · 点击盖回遮罩">${esc(selected.name)}</button></div>`
           : `<div class="aw-card-title" data-aw-creature-title="${view.browseAll && concealed ? 'browse' : 'unlocked'}">${esc(selected.name)}</div>`;
@@ -560,7 +577,7 @@ function createCreatureCodexPage(ctx) {
       bindCreatureImageEl(readerDiv, selected, UI.doc, selected.category, element => {
         if (!element) return;
         view.lightbox = { id: selected.codexId, chatRevision, element };
-        revalidateCreatureCodexLightbox(UI, opts.getCreatureState?.());
+        revalidateCreatureCodexLightbox(UI, readCreatureState());
       });
     }
 
@@ -571,7 +588,10 @@ function createCreatureCodexPage(ctx) {
         if (UI.creatureCodex.confirmDialog || resetEntry.disabled || resetEntry.hasAttribute?.('disabled')) return;
         updateFragments(() => {
           clearCreaturePeek(UI);
-          return canReset ? opts.resetCreatureFragments(selected.codexId) : undefined;
+          if (!canReset) return undefined;
+          return dispatchJournal
+            ? dispatchJournal('creature', { op: 'resetEntry', id: selected.codexId })
+            : opts.resetCreatureFragments(selected.codexId);
         }, '[data-aw-creature-fragment-reset="entry"]');
       };
     }
@@ -580,10 +600,14 @@ function createCreatureCodexPage(ctx) {
     if (titleMaskBtn && selected) {
       titleMaskBtn.onclick = ev => {
         ev.stopPropagation();
-        if (UI.creatureCodex.confirmDialog || (opts.getCreatureState?.()?.chatRevision || 0) !== chatRevision) return;
+        if (UI.creatureCodex.confirmDialog || (readCreatureState().chatRevision || 0) !== chatRevision) return;
         const focusTitle = () => bodyDiv.querySelector('[data-aw-creature-title-mask]')?.focus?.({ preventScroll: true });
         if (fragmentMode === 'story') {
-          updateFragments(() => opts.toggleCreatureFragment(selected.codexId, '__title__')).then(() => {
+          updateFragments(() => (
+            dispatchJournal
+              ? dispatchJournal('creature', { op: 'toggleFragment', id: selected.codexId, key: '__title__' })
+              : opts.toggleCreatureFragment(selected.codexId, '__title__')
+          )).then(() => {
             if (UI.codexOpen && UI.codexDomain === 'creature' && view.chatRevision === chatRevision) focusTitle();
           });
         } else {
@@ -600,12 +624,16 @@ function createCreatureCodexPage(ctx) {
       if (String(button.tagName || '').toLowerCase() !== 'button') return;
       button.onclick = ev => {
         ev.stopPropagation();
-        if (UI.creatureCodex.confirmDialog || (opts.getCreatureState?.()?.chatRevision || 0) !== chatRevision) return;
+        if (UI.creatureCodex.confirmDialog || (readCreatureState().chatRevision || 0) !== chatRevision) return;
         const key = button.getAttribute('data-aw-creature-fragment');
         const focus = () => Array.from(bodyDiv.querySelectorAll('[data-aw-creature-fragment]'))
           .find(control => String(control.tagName || '').toLowerCase() === 'button' && control.getAttribute('data-aw-creature-fragment') === key)?.focus?.({ preventScroll: true });
         if (fragmentMode === 'story') {
-          updateFragments(() => opts.toggleCreatureFragment(selected.codexId, key)).then(() => {
+          updateFragments(() => (
+            dispatchJournal
+              ? dispatchJournal('creature', { op: 'toggleFragment', id: selected.codexId, key })
+              : opts.toggleCreatureFragment(selected.codexId, key)
+          )).then(() => {
             if (UI.codexOpen && UI.codexDomain === 'creature' && view.chatRevision === chatRevision) focus();
           });
         } else {
@@ -644,12 +672,16 @@ function createCreatureCodexPage(ctx) {
         muteAttr: 'data-aw-creature-pool',
         isLocked: () => Boolean(UI.creatureCodex.confirmDialog),
         onModeChange: choice => {
-          if (typeof opts.setCreaturePoolMode === 'function') {
+          if (api?.pool?.setItemMode) {
+            runPoolAction(() => api.pool.setItemMode('creature', selected.codexId, choice));
+          } else if (typeof opts.setCreaturePoolMode === 'function') {
             runPoolAction(() => opts.setCreaturePoolMode(selected.codexId, choice));
           }
         },
         onMuteToggle: () => {
-          if (typeof opts.toggleCreatureMuted === 'function') {
+          if (api?.pool?.toggleItemMuted) {
+            runPoolAction(() => api.pool.toggleItemMuted('creature', selected.codexId));
+          } else if (typeof opts.toggleCreatureMuted === 'function') {
             runPoolAction(() => opts.toggleCreatureMuted(selected.codexId));
           }
         }
@@ -664,7 +696,7 @@ function createCreatureCodexPage(ctx) {
     order: 20,
     isVisible: liveCtx => {
       const opts = (liveCtx && liveCtx.opts) || baseCtx.opts || {};
-      return typeof opts.getCreatureState === 'function';
+      return Boolean(opts.api?.domains?.getEvaluatedState || typeof opts.getCreatureState === 'function');
     },
     initialState: () => ({ search: '', selectedId: '' }),
     onOpenTerm(termName, pageState, liveCtx) {

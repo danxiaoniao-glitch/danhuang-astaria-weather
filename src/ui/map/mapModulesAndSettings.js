@@ -7,7 +7,6 @@ const { bindCornerResizeGrip } = require('../host/gestureKit');
 const { createTokenStatsHelper } = require('../units/tokenStatsUnit');
 const { renderWeatherIcon } = require('../../icons');
 const { parseBracketPair } = require('../../loreScanner');
-const { getRealismTokenStats } = require('../../bridge');
 const { SCRIPT_VERSION, WORLDBOOK_VERSION, evaluateUpdateState } = require('../../versioning');
 
 function createMapModulesAndSettings(ctx) {
@@ -25,9 +24,32 @@ function createMapModulesAndSettings(ctx) {
     getUI,
     getOpts,
     parseBracketPair,
-    getRealismTokenStats,
     pageRegistry: c.pageRegistry
   });
+
+  function patchSharedPrefs(partial) {
+    const fn = getOpts().api?.store?.patchPrefs;
+    return typeof fn === 'function' ? Promise.resolve(fn(partial)) : null;
+  }
+
+  function readEternalOverride() {
+    const o = getOpts();
+    if (o.api?.environment?.getEternalOverride) return o.api.environment.getEternalOverride();
+    return typeof o.getEternalOverride === 'function' ? o.getEternalOverride() : 'auto';
+  }
+
+  function writeEternalOverride(mode) {
+    const o = getOpts();
+    const fn = o.api?.environment?.setEternalOverride || o.setEternalOverride;
+    return typeof fn === 'function' ? Promise.resolve(fn(mode)) : null;
+  }
+
+  function writeUiPoolPolicy(patch) {
+    const o = getOpts();
+    if (o.api?.pool?.setGlobalPolicy) return Promise.resolve(o.api.pool.setGlobalPolicy('weather', patch));
+    if (typeof o.setPoolPolicy === 'function') return Promise.resolve(o.setPoolPolicy(patch));
+    return null;
+  }
 
   function savePrefs() { if (typeof c.savePrefs === 'function') c.savePrefs(); }
   function applyCardSizing() { if (typeof c.applyCardSizing === 'function') c.applyCardSizing(); }
@@ -117,7 +139,9 @@ function createMapModulesAndSettings(ctx) {
 
   function readUiPoolPolicy() {
     const opts = getOpts();
-    const policy = typeof opts.getPoolPolicy === 'function' ? opts.getPoolPolicy() : null;
+    const policy = opts.api?.pool?.getGlobalPolicy
+      ? opts.api.pool.getGlobalPolicy('weather')
+      : (typeof opts.getPoolPolicy === 'function' ? opts.getPoolPolicy() : null);
     const mode = policy && policy.unlockedMode;
     return {
       unlockedMode: mode === 'normal' || mode === 'mute' ? mode : 'downweight',
@@ -139,9 +163,11 @@ function createMapModulesAndSettings(ctx) {
     applyCardSizing();
 
     const defaultRepo = String(opts.defaultCdnRepo || DEFAULT_GH_REPO);
-    const cdnCfg = typeof opts.getCdnConfig === 'function'
-      ? opts.getCdnConfig()
-      : { enabled: false, repo: defaultRepo, targetVersion: opts.scriptVersion || SCRIPT_VERSION, activeVersion: opts.scriptVersion || SCRIPT_VERSION };
+    const cdnCfg = opts.api?.cdn?.getConfig
+      ? opts.api.cdn.getConfig()
+      : (typeof opts.getCdnConfig === 'function'
+        ? opts.getCdnConfig()
+        : { enabled: false, repo: defaultRepo, targetVersion: opts.scriptVersion || SCRIPT_VERSION, activeVersion: opts.scriptVersion || SCRIPT_VERSION });
     const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || SCRIPT_VERSION);
     const verState = readVersionState();
     const tokenInfo = tokenStatsHelper.computeCurrentTokenStats();
@@ -180,7 +206,7 @@ function createMapModulesAndSettings(ctx) {
       ['text', '正文天象浮窗', '正文专有天象词条高亮与随文解释浮窗', UI.modTextFloat],
       ['memo', '手账本', '默认关闭；开启后从酒馆魔棒菜单打开（已写内容永久保留）', UI.modMemoBook]
     ];
-    if (hasCreature && typeof opts.setCreatureEnabled === 'function') {
+    if (hasCreature && (opts.api?.pool?.setDomainEnabled || typeof opts.setCreatureEnabled === 'function')) {
       rows.push(['creature', '生物生态 Demo', '启用生物随机池、尾部注入与正文生物词条浮窗', creatureEnabled]);
     }
 
@@ -441,7 +467,7 @@ function createMapModulesAndSettings(ctx) {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         UI.memoWidthPct = Math.max(55, Math.min(98, Math.round(Number(mbWInp.value) || 86)));
         savePrefs();
-        if (typeof opts.onMemoSizeChanged === 'function') opts.onMemoSizeChanged();
+        if (!patchSharedPrefs({ memoWidthPct: UI.memoWidthPct }) && typeof opts.onMemoSizeChanged === 'function') opts.onMemoSizeChanged();
         renderModulesPop(true);
       };
     }
@@ -451,7 +477,7 @@ function createMapModulesAndSettings(ctx) {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         UI.memoHeightPct = Math.max(40, Math.min(94, Math.round(Number(mbHInp.value) || 62)));
         savePrefs();
-        if (typeof opts.onMemoSizeChanged === 'function') opts.onMemoSizeChanged();
+        if (!patchSharedPrefs({ memoHeightPct: UI.memoHeightPct }) && typeof opts.onMemoSizeChanged === 'function') opts.onMemoSizeChanged();
         renderModulesPop(true);
       };
     }
@@ -461,7 +487,7 @@ function createMapModulesAndSettings(ctx) {
         UI.memoWidthPct = 0;
         UI.memoHeightPct = 0;
         savePrefs();
-        if (typeof opts.onMemoSizeChanged === 'function') opts.onMemoSizeChanged();
+        if (!patchSharedPrefs({ memoWidthPct: 0, memoHeightPct: 0 }) && typeof opts.onMemoSizeChanged === 'function') opts.onMemoSizeChanged();
         renderModulesPop(true);
       };
     }
@@ -472,9 +498,11 @@ function createMapModulesAndSettings(ctx) {
     const applyUpdateFn = (opts.api && opts.api.cdn && typeof opts.api.cdn.applyUpdate === 'function')
       ? opts.api.cdn.applyUpdate
       : (typeof opts.applyCdnUpdate === 'function' ? opts.applyCdnUpdate : null);
-    const disableUpdateFn = (opts.api && opts.api.cdn && typeof opts.api.cdn.disableUpdate === 'function')
-      ? opts.api.cdn.disableUpdate
-      : (typeof opts.disableCdnUpdate === 'function' ? opts.disableCdnUpdate : null);
+    const disableUpdateFn = (opts.api && opts.api.cdn && typeof opts.api.cdn.disable === 'function')
+      ? opts.api.cdn.disable
+      : ((opts.api && opts.api.cdn && typeof opts.api.cdn.disableUpdate === 'function')
+        ? opts.api.cdn.disableUpdate
+        : (typeof opts.disableCdnUpdate === 'function' ? opts.disableCdnUpdate : null));
     const checkUpdatesFn = (opts.api && opts.api.cdn && typeof opts.api.cdn.checkUpdates === 'function')
       ? opts.api.cdn.checkUpdates
       : (typeof opts.checkVersionUpdates === 'function' ? opts.checkVersionUpdates : null);
@@ -662,6 +690,8 @@ function createMapModulesAndSettings(ctx) {
     }
     const pureBtn = mp.querySelector('[data-aw-pure-chassis]');
     if (pureBtn) pureBtn.onclick = () => {
+      const p = patchSharedPrefs({ pureChassisMode: !pureChassis });
+      if (p) { p.then(() => renderModulesPop(true)); return; }
       if (typeof opts.setPureChassisMode !== 'function') return;
       Promise.resolve(opts.setPureChassisMode(!pureChassis)).then(() => renderModulesPop(true));
     };
@@ -671,7 +701,10 @@ function createMapModulesAndSettings(ctx) {
         const nextMode = btn.getAttribute('data-aw-realism') === 'realism' ? 'realism' : 'atmosphere';
         UI.realismMode = nextMode;
         savePrefs();
-        if (typeof opts.setRealismMode === 'function') {
+        const p = patchSharedPrefs({ realismMode: nextMode });
+        if (p) {
+          p.then(() => { renderModulesPop(true); });
+        } else if (typeof opts.setRealismMode === 'function') {
           Promise.resolve(opts.setRealismMode(nextMode)).then(() => { renderModulesPop(true); });
         } else {
           renderModulesPop(true);
@@ -683,7 +716,10 @@ function createMapModulesAndSettings(ctx) {
       cbBtn.onclick = ev => {
         ev.stopPropagation();
         const nextBrief = !cBrief;
-        if (typeof opts.setContinentBrief === 'function') {
+        const p = patchSharedPrefs({ continentBrief: nextBrief });
+        if (p) {
+          p.then(() => { renderModulesPop(true); });
+        } else if (typeof opts.setContinentBrief === 'function') {
           Promise.resolve(opts.setContinentBrief(nextBrief)).then(() => { renderModulesPop(true); });
         } else {
           renderModulesPop(true);
@@ -695,7 +731,10 @@ function createMapModulesAndSettings(ctx) {
       UI.weatherBracket = nextPair.raw;
       UI.bracketDraft = nextPair.raw;
       savePrefs();
-      if (typeof opts.setWeatherBracket === 'function') {
+      const p = patchSharedPrefs({ weatherBracket: nextPair.raw });
+      if (p) {
+        p.then(() => { renderModulesPop(true); });
+      } else if (typeof opts.setWeatherBracket === 'function') {
         Promise.resolve(opts.setWeatherBracket(nextPair.raw)).then(() => { renderModulesPop(true); });
       } else {
         renderModulesPop(true);
@@ -706,7 +745,10 @@ function createMapModulesAndSettings(ctx) {
       srBriefBtn.onclick = ev => {
         ev.stopPropagation();
         const nextSr = !srBrief;
-        if (typeof opts.setSubRegionBrief === 'function') {
+        const p = patchSharedPrefs({ subRegionBrief: nextSr });
+        if (p) {
+          p.then(() => { renderModulesPop(true); });
+        } else if (typeof opts.setSubRegionBrief === 'function') {
           Promise.resolve(opts.setSubRegionBrief(nextSr)).then(() => { renderModulesPop(true); });
         } else {
           renderModulesPop(true);
@@ -719,7 +761,9 @@ function createMapModulesAndSettings(ctx) {
         const d = Number(btn.getAttribute('data-aw-float-fs')) || 0;
         UI.textFloatFontSize = Math.max(12, Math.min(22, Math.round((UI.textFloatFontSize || 15) + d)));
         savePrefs();
-        if (typeof opts.onTextFloatFontSizeChanged === 'function') opts.onTextFloatFontSizeChanged(UI.textFloatFontSize);
+        if (!patchSharedPrefs({ textFloatFontSize: UI.textFloatFontSize }) && typeof opts.onTextFloatFontSizeChanged === 'function') {
+          opts.onTextFloatFontSizeChanged(UI.textFloatFontSize);
+        }
         renderModulesPop(true);
       };
     });
@@ -729,7 +773,9 @@ function createMapModulesAndSettings(ctx) {
         ev.stopPropagation();
         UI.textFloatFontSize = 15;
         savePrefs();
-        if (typeof opts.onTextFloatFontSizeChanged === 'function') opts.onTextFloatFontSizeChanged(UI.textFloatFontSize);
+        if (!patchSharedPrefs({ textFloatFontSize: 15 }) && typeof opts.onTextFloatFontSizeChanged === 'function') {
+          opts.onTextFloatFontSizeChanged(UI.textFloatFontSize);
+        }
         renderModulesPop(true);
       };
     }
@@ -738,22 +784,18 @@ function createMapModulesAndSettings(ctx) {
       hideSeenBtn.onclick = ev => {
         ev.stopPropagation();
         const nextHide = !poolPolicy.hideSeenOnMap;
-        if (typeof opts.setPoolPolicy === 'function') {
-          Promise.resolve(opts.setPoolPolicy({ hideSeenOnMap: nextHide })).then(() => { renderAll(true); });
-        } else {
-          renderAll(true);
-        }
+        const p = writeUiPoolPolicy({ hideSeenOnMap: nextHide });
+        if (p) p.then(() => { renderAll(true); });
+        else renderAll(true);
       };
     }
     mp.querySelectorAll('[data-aw-unlmode]').forEach(btn => {
       btn.onclick = ev => {
         ev.stopPropagation();
         const mode = btn.getAttribute('data-aw-unlmode') || 'downweight';
-        if (typeof opts.setPoolPolicy === 'function') {
-          Promise.resolve(opts.setPoolPolicy({ unlockedMode: mode })).then(() => { renderAll(true); });
-        } else {
-          renderAll(true);
-        }
+        const p = writeUiPoolPolicy({ unlockedMode: mode });
+        if (p) p.then(() => { renderAll(true); });
+        else renderAll(true);
       };
     });
     mp.querySelectorAll('[data-aw-bracket]').forEach(btn => {
@@ -786,7 +828,10 @@ function createMapModulesAndSettings(ctx) {
         const k = btn.getAttribute('data-aw-mod');
         if (k === 'creature') {
           btn.disabled = true;
-          Promise.resolve(opts.setCreatureEnabled(!creatureEnabled)).then(() => renderAll(true)).finally(() => {
+          const setCreatureP = opts.api?.pool?.setDomainEnabled
+            ? opts.api.pool.setDomainEnabled('creature', !creatureEnabled)
+            : opts.setCreatureEnabled(!creatureEnabled);
+          Promise.resolve(setCreatureP).then(() => renderAll(true)).finally(() => {
             btn.disabled = false;
           });
           return;
@@ -807,13 +852,14 @@ function createMapModulesAndSettings(ctx) {
           UI.modMemoAutoCollect = !UI.modMemoAutoCollect;
         }
         savePrefs();
-        if (typeof opts.onModulePrefsChanged === 'function') {
-          opts.onModulePrefsChanged({
-            modMapView: UI.modMapView,
-            modTextFloat: UI.modTextFloat,
-            modMemoBook: UI.modMemoBook,
-            modMemoAutoCollect: UI.modMemoAutoCollect
-          });
+        const modPatch = {
+          modMapView: UI.modMapView,
+          modTextFloat: UI.modTextFloat,
+          modMemoBook: UI.modMemoBook,
+          modMemoAutoCollect: UI.modMemoAutoCollect
+        };
+        if (!patchSharedPrefs(modPatch) && typeof opts.onModulePrefsChanged === 'function') {
+          opts.onModulePrefsChanged(modPatch);
         }
         renderAll(true);
       };
@@ -852,7 +898,7 @@ function createMapModulesAndSettings(ctx) {
 
     if (!isCollapsed) {
       if (UI.modMapView && UI.forecastMode) {
-        const em = typeof opts.getEternalOverride === 'function' ? opts.getEternalOverride() : 'auto';
+        const em = readEternalOverride();
         const showEternalPill = Boolean(snap && snap.eternalNight) || em === 'on';
         if (showEternalPill) {
           const emText = em === 'on' ? '永夜:开' : '永夜中';
@@ -970,13 +1016,10 @@ function createMapModulesAndSettings(ctx) {
             renderToolbar(true);
           }
         } else if (act === 'cycle-eternal') {
-          const cur = typeof opts.getEternalOverride === 'function' ? opts.getEternalOverride() : 'auto';
+          const cur = readEternalOverride();
           const next = cur === 'auto' ? 'on' : (cur === 'on' ? 'off' : 'auto');
-          if (typeof opts.setEternalOverride === 'function') {
-            Promise.resolve(opts.setEternalOverride(next)).then(() => {
-              renderAll(true);
-            });
-          }
+          const p = writeEternalOverride(next);
+          if (p) p.then(() => { renderAll(true); });
         } else if (act === 'open-cur' && snap && snap.location && UI.modMapView) {
           closeOtherPanels('detail');
           UI.forecastMode = true;
@@ -998,7 +1041,7 @@ function createMapModulesAndSettings(ctx) {
     }
     applyCardSizing();
     sp.style.display = 'flex';
-    const em = typeof opts.getEternalOverride === 'function' ? opts.getEternalOverride() : 'auto';
+    const em = readEternalOverride();
     const badgePct = Math.round(UI.badgeScale * 100);
     const BADGE_THEMES = { serif: '典雅衬线', scroll: '古籍手卷', glass: '琉璃夜影', clean: '极简清晰' };
     const stateKey = `${UI.markerOpacity}|${UI.fontScale}|${UI.badgeScale}|${UI.badgeTheme}|${UI.fxLevel}|${UI.iconMode}|${em}`;
@@ -1157,21 +1200,16 @@ function createMapModulesAndSettings(ctx) {
         } else if (act === 'toggle-icon') {
           UI.iconMode = UI.iconMode === 'svg' ? 'emoji' : 'svg';
           savePrefs();
+          patchSharedPrefs({ iconMode: UI.iconMode });
           renderAll(true);
         } else if (act === 'eternal-auto' || act === 'eternal-on' || act === 'eternal-off') {
           const mode = act.slice(8);
-          if (typeof opts.setEternalOverride === 'function') {
-            Promise.resolve(opts.setEternalOverride(mode)).then(() => {
-              renderAll(true);
-            });
-          }
+          const p = writeEternalOverride(mode);
+          if (p) p.then(() => { renderAll(true); });
         } else if (act === 'cycle-eternal') {
           const next = em === 'auto' ? 'on' : (em === 'on' ? 'off' : 'auto');
-          if (typeof opts.setEternalOverride === 'function') {
-            Promise.resolve(opts.setEternalOverride(next)).then(() => {
-              renderAll(true);
-            });
-          }
+          const p = writeEternalOverride(next);
+          if (p) p.then(() => { renderAll(true); });
         }
       };
     });
