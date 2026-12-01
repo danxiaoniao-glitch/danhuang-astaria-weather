@@ -5,6 +5,8 @@ const { parseCreatureEntries } = require('./creatures');
 const { CREATURE_POOL_MODES, computeCreaturePool, buildCreaturePrompt, buildCreatureDirectory, hasCreatureApproachIntent } = require('./creaturePool');
 const { CREATURE_JOURNAL_KEY, loadCreatureJournal, replayCreatureJournal, creatureLitKeys } = require('./creatureJournal');
 const { hashStr } = require('./poolKernel');
+const { createChatVarVault, createUiLayoutVault, createSharedPrefsStore, resolveAstariaStorage } = require('./storageAdapter');
+const { findMapInHost } = require('./ui/host/docBridge');
 const { computeWorldWeather, computeRegionSubRegions, extractChasedPhenomena } = require('./engine');
 const {
   saveWeatherToChat, readWeatherHistory, ensureWeatherBridgeWorldbook, loadCodex, recordCodexFromSnapshot,
@@ -34,17 +36,7 @@ const JSDELIVR_HOSTS = ['cdn.jsdelivr.net', 'testingcf.jsdelivr.net'];
 const EXTENDED_JSDELIVR_HOSTS = ['testingcf.jsdelivr.net', 'fastly.jsdelivr.net', 'gcore.jsdelivr.net', 'cdn.jsdelivr.net'];
 
 function getStorageSafe(host) {
-  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
-  try {
-    if (h.top && h.top.localStorage && typeof h.top.localStorage.getItem === 'function') return h.top.localStorage;
-  } catch (e) { /* ignore */ }
-  try {
-    if (h.localStorage && typeof h.localStorage.getItem === 'function') return h.localStorage;
-  } catch (e) { /* ignore */ }
-  try {
-    if (typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function') return localStorage;
-  } catch (e) { /* ignore */ }
-  return null;
+  return resolveAstariaStorage(host);
 }
 
 function getDefaultBundleFile() {
@@ -441,7 +433,18 @@ function createResolvedHost(rawHost, topWin = getHostTop(rawHost)) {
 function bootAstariaWeather(host) {
   const rawHost = host || (typeof globalThis !== 'undefined' ? globalThis : {});
   const TOP = getHostTop(rawHost);
-  const { apiHost: h, getApiSources } = createResolvedHost(rawHost, TOP);
+  const { apiHost, getApiSources } = createResolvedHost(rawHost, TOP);
+  const layout = createUiLayoutVault(resolveAstariaStorage(apiHost, true));
+  const backendStorage = createUiLayoutVault(resolveAstariaStorage(apiHost));
+  const storageHost = new Proxy(apiHost, {
+    get(target, key) {
+      if (key === 'localStorage') return layout;
+      if (key === 'getAstariaBackendStorage') return () => backendStorage;
+      return target[key];
+    }
+  });
+  const chatVars = createChatVarVault(storageHost);
+  const h = chatVars.host;
   const executionWindow = typeof window === 'undefined' ? rawHost : window;
   const executionTop = readHostProp(executionWindow, 'top');
   logTextFloatDebug('bootAstariaWeather', {
@@ -468,10 +471,24 @@ function bootAstariaWeather(host) {
     try { getStorageSafe(h)?.setItem(key, JSON.stringify(value)); } catch (e) { /* Session state stays active. */ }
   }
 
+  const prefsStore = createSharedPrefsStore(layout, {
+    modCreature: {
+      read: () => readCreaturePreference(CREATURE_ENABLED_KEY, false) === true,
+      write: value => writeCreaturePreference(CREATURE_ENABLED_KEY, value === true)
+    },
+    pureChassisMode: { read: () => loadPureChassisMode(h), write: value => savePureChassisMode(h, value) },
+    realismMode: { read: () => loadRealismMode(h), write: value => saveRealismMode(h, value) },
+    weatherBracket: { read: () => loadWeatherBracket(h), write: value => saveWeatherBracket(h, value) },
+    continentBrief: { read: () => loadContinentBrief(h), write: value => saveContinentBrief(h, value) },
+    subRegionBrief: { read: () => loadSubRegionBrief(h), write: value => saveSubRegionBrief(h, value) }
+  });
+  const getThemeDoc = () => findMapInHost(h)?.doc || null;
+  const textFloatDocFound = () => Boolean(STATE.textFloatCtrl?.getDebugReport?.()?.style);
+
   const STATE = {
     catalog: parseLoreEntries([]),
     creature: {
-      enabled: readCreaturePreference(CREATURE_ENABLED_KEY, false) === true,
+      enabled: prefsStore.get('modCreature'),
       poolModes: readCreaturePreference(CREATURE_MODES_KEY, {}),
       mutedIds: readCreaturePreference(CREATURE_MUTED_KEY, []),
       entries: [], rows: [], unlocked: {}, fragmentLights: {}, fragmentMode: 'peek', playerTierOverride: null, promptText: ''
@@ -494,6 +511,9 @@ function bootAstariaWeather(host) {
   let lastWorldbookLog = '';
   let cdnReport = null;
   let textFloatStartStatus = 'pending';
+  let firstInvalidFloor = null;
+  let clearShareOnSync = false;
+  let chatRevision = 0;
   publishDiagnostics();
 
   function reportWorldbooks(report) {
@@ -510,6 +530,7 @@ function bootAstariaWeather(host) {
   }
 
   TOP.__astariaWeatherTeardown = () => {
+    if (TOP.__astariaActiveToken === instanceToken) TOP.__astariaActiveToken = null;
     try {
       if (STATE.uiCtrl && typeof STATE.uiCtrl.destroy === 'function') STATE.uiCtrl.destroy();
       if (STATE.textFloatCtrl && typeof STATE.textFloatCtrl.destroy === 'function') STATE.textFloatCtrl.destroy();
@@ -754,11 +775,8 @@ function bootAstariaWeather(host) {
   }
 
   function invalidateCreatureFloor(firstInvalid) {
-    STATE.creatureFloorStamp = null;
-    const vars = h.getVariables({ type: 'chat' }) || {};
-    const events = loadCreatureJournal(vars, firstInvalid - 1);
-    const history = readWeatherHistory(vars).filter(row => Number(row.msgId) < firstInvalid);
-    h.insertOrAssignVariables({ [CREATURE_JOURNAL_KEY]: events, astaria_weather_history: history }, { type: 'chat' });
+    if (!Number.isSafeInteger(firstInvalid)) return;
+    firstInvalidFloor = firstInvalidFloor == null ? firstInvalid : Math.min(firstInvalid, firstInvalidFloor);
   }
 
   function prepareCreatureForFloor(snapshot, msgId, history, vars, collect) {
@@ -810,7 +828,7 @@ function bootAstariaWeather(host) {
 
   async function syncLatest(forceCatalog, syncOpts) {
     if (STATE.busy) {
-      const next = STATE.queuedSync || { forceCatalog: false, skipCodex: false };
+      const next = STATE.queuedSync || { forceCatalog: false, skipCodex: true };
       next.forceCatalog = Boolean(next.forceCatalog || forceCatalog);
       // Any ordinary sync must win over a coalesced fire-and-forget sync;
       // only an all-skip queue may remain skipCodex=true.
@@ -820,72 +838,97 @@ function bootAstariaWeather(host) {
     }
     STATE.busy = true;
     const skipCodex = Boolean(syncOpts && syncOpts.skipCodex);
+    const revision = chatRevision;
     try {
       await refreshCatalog(Boolean(forceCatalog));
-      const msgId = getLatestMessageId();
-      const message = readChatSlice(msgId)?.at(-1);
-      // Some hosts regenerate via MESSAGE_RECEIVED/UPDATED without emitting MESSAGE_SWIPED.
-      // Ordinary refreshes on the same floor are not a regeneration.
-      const stamp = message && { id: msgId, hash: hashStr(JSON.stringify([message.swipe_id, message.is_user, message.role, message.message ?? message.mes])) };
-      if (stamp && STATE.creatureFloorStamp?.id === msgId && STATE.creatureFloorStamp.hash !== stamp.hash) invalidateCreatureFloor(msgId);
-      STATE.creatureFloorStamp = stamp;
-      const snap = computeForMessage(msgId);
-      const aiTexts = readRecentAssistantMessages(msgId, 1);
-      STATE.lastSnapshot = snap;
-      const collect = !skipCodex && hasPlayerStartedStory(msgId);
-      saveWeatherToChat(h, msgId, snap,
-        (history, _codex, vars) => prepareCreatureForFloor(snap, msgId, history, vars, collect),
-        phenology => { STATE.phenology = phenology; },
-        vars => {
-          const events = loadCreatureJournal(vars, msgId ?? -1);
-          const journal = replayCreatureJournal(events, STATE.creature.entries);
-          Object.assign(STATE.creature, journal, { promptText: '' });
-          return { events, unlocked: journal.unlocked };
-        });
-      if (collect) {
-        const autoMintMemo = STATE.uiCtrl ? Boolean(STATE.uiCtrl.UI.modMemoAutoCollect) : false;
-        const codexRes = recordCodexFromSnapshot(h, snap, {
-          aiTexts,
-          loreCatalog: STATE.catalog,
-          msgId,
-          blacklistNames: loadBlacklist(h),
-          mutedNames: loadMutedPool(h),
-          autoMintMemo
-        });
-        const curTurnKey = buildTurnKey(snap, msgId);
-        const memoNow = loadMemoBook(h);
-        const isTurnAcked = Boolean(
-          curTurnKey && (
-            STATE.ackedPurpleTurnKey === curTurnKey ||
-            (memoNow && memoNow.ackedTurnKey === curTurnKey)
-          )
-        );
-        const hasNewGrant = Boolean(
-          codexRes && (
-            (Array.isArray(codexRes.newlyUnlocked) && codexRes.newlyUnlocked.length) ||
-            (Array.isArray(codexRes.inboxAdded) && codexRes.inboxAdded.length)
-          )
-        );
-        const hasActivePhenom = Boolean(
-          (codexRes && codexRes.narrativeMatchedCount > 0) ||
-          (snap && snap.currentRegion && snap.currentRegion.special) ||
-          (snap && snap.localSurprise)
-        );
-        const shouldLight = hasNewGrant || (!isTurnAcked && hasActivePhenom);
-        if (STATE.memoBookCtrl) {
-          if (shouldLight) {
-            STATE.memoBookCtrl.setPurpleGlow(true);
-          } else if (isTurnAcked) {
-            STATE.memoBookCtrl.setPurpleGlow(false);
+      if (TOP.__astariaActiveToken !== instanceToken || revision !== chatRevision) return STATE.lastSnapshot;
+      let nextPhenology;
+      let glow;
+      const oldCreature = { ...STATE.creature };
+      let turn;
+      try {
+        turn = chatVars.run(() => {
+          const msgId = getLatestMessageId();
+          const message = readChatSlice(msgId)?.at(-1);
+          // Some hosts regenerate via MESSAGE_RECEIVED/UPDATED without emitting MESSAGE_SWIPED.
+          // Ordinary refreshes on the same floor are not a regeneration.
+          const stamp = message && { id: msgId, hash: hashStr(JSON.stringify([message.swipe_id, message.is_user, message.role, message.message ?? message.mes])) };
+          if (stamp && STATE.creatureFloorStamp?.id === msgId && STATE.creatureFloorStamp.hash !== stamp.hash) invalidateCreatureFloor(msgId);
+          if (firstInvalidFloor != null) {
+            const vars = h.getVariables({ type: 'chat' });
+            if (!Array.isArray(vars[CREATURE_JOURNAL_KEY])) {
+              h.insertOrAssignVariables({ [CREATURE_JOURNAL_KEY]: loadCreatureJournal(vars, firstInvalidFloor - 1) }, { type: 'chat' });
+            }
+            chatVars.rollbackAfterFloor(firstInvalidFloor - 1);
           }
-        } else {
-          STATE.pendingPurpleGlow = shouldLight;
+          if (clearShareOnSync && loadMemoShare(h)) clearMemoShare(h);
+          const snap = computeForMessage(msgId);
+          const aiTexts = readRecentAssistantMessages(msgId, 1);
+          const collect = !skipCodex && hasPlayerStartedStory(msgId);
+          const saved = saveWeatherToChat(h, msgId, snap,
+            (history, _codex, vars) => prepareCreatureForFloor(snap, msgId, history, vars, collect),
+            phenology => { nextPhenology = phenology; },
+            vars => {
+              const events = loadCreatureJournal(vars, msgId ?? -1);
+              const journal = replayCreatureJournal(events, STATE.creature.entries);
+              Object.assign(STATE.creature, journal, { promptText: '' });
+              return { events, unlocked: journal.unlocked };
+            });
+          if (!saved) throw new Error('Could not stage the weather snapshot');
+          if (collect) {
+            const autoMintMemo = prefsStore.get('modMemoAutoCollect');
+            const codexRes = recordCodexFromSnapshot(h, snap, {
+              aiTexts,
+              loreCatalog: STATE.catalog,
+              msgId,
+              blacklistNames: loadBlacklist(h),
+              mutedNames: loadMutedPool(h),
+              autoMintMemo
+            });
+            const curTurnKey = buildTurnKey(snap, msgId);
+            const memoNow = loadMemoBook(h);
+            const isTurnAcked = Boolean(
+              curTurnKey && (
+                STATE.ackedPurpleTurnKey === curTurnKey ||
+                (memoNow && memoNow.ackedTurnKey === curTurnKey)
+              )
+            );
+            const hasNewGrant = Boolean(
+              codexRes && (
+                (Array.isArray(codexRes.newlyUnlocked) && codexRes.newlyUnlocked.length) ||
+                (Array.isArray(codexRes.inboxAdded) && codexRes.inboxAdded.length)
+              )
+            );
+            const hasActivePhenom = Boolean(
+              (codexRes && codexRes.narrativeMatchedCount > 0) ||
+              (snap && snap.currentRegion && snap.currentRegion.special) ||
+              (snap && snap.localSurprise)
+            );
+            if (hasNewGrant || (!isTurnAcked && hasActivePhenom)) glow = true;
+            else if (isTurnAcked) glow = false;
+          }
+          return { snap, stamp };
+        });
+      } catch (e) {
+        for (const key of Object.keys(STATE.creature)) {
+          if (!Object.hasOwn(oldCreature, key)) delete STATE.creature[key];
         }
+        Object.assign(STATE.creature, oldCreature);
+        throw e;
+      }
+      firstInvalidFloor = null;
+      clearShareOnSync = false;
+      STATE.creatureFloorStamp = turn.stamp;
+      STATE.lastSnapshot = turn.snap;
+      STATE.phenology = nextPhenology;
+      if (glow !== undefined) {
+        if (STATE.memoBookCtrl) STATE.memoBookCtrl.setPurpleGlow(glow);
+        else STATE.pendingPurpleGlow = glow;
       }
       if (STATE.uiCtrl) STATE.uiCtrl.notifyUpdated();
       if (STATE.textFloatCtrl) STATE.textFloatCtrl.scheduleScan(120);
       if (STATE.memoBookCtrl) STATE.memoBookCtrl.refresh();
-      return snap;
+      return turn.snap;
     } finally {
       const queued = STATE.queuedSync;
       STATE.queuedSync = null;
@@ -901,6 +944,9 @@ function bootAstariaWeather(host) {
         try {
           h.eventOn(EV.CHAT_CHANGED, () => {
             if (TOP.__astariaActiveToken !== instanceToken) return;
+            chatRevision++;
+            firstInvalidFloor = null;
+            clearShareOnSync = false;
             STATE.ackedPurpleTurnKey = '';
             STATE.creatureFloorStamp = null;
             STATE.creature.chatRevision = (STATE.creature.chatRevision || 0) + 1;
@@ -917,7 +963,7 @@ function bootAstariaWeather(host) {
               if (k === 'MESSAGE_DELETED') invalidateCreatureFloor(journalFloor() + 1);
               if (k === 'MESSAGE_RECEIVED') {
                 STATE.ackedPurpleTurnKey = '';
-                if (loadMemoShare(h)) clearMemoShare(h);
+                clearShareOnSync = true;
               }
               syncLatest(false);
               if (STATE.textFloatCtrl) STATE.textFloatCtrl.scheduleScan(260);
@@ -969,7 +1015,7 @@ function bootAstariaWeather(host) {
     logTextFloatDebug('textFloatCtrl.start', { status: textFloatStartStatus });
     try {
       startTextFloat();
-      textFloatStartStatus = STATE.textFloatCtrl?.TF.doc ? 'started_with_document' : 'started_waiting_for_document';
+      textFloatStartStatus = textFloatDocFound() ? 'started_with_document' : 'started_waiting_for_document';
       logTextFloatDebug('textFloatCtrl.start', { status: textFloatStartStatus });
     } catch (e) {
       textFloatStartStatus = 'failed';
@@ -1058,7 +1104,7 @@ function bootAstariaWeather(host) {
         ? [{ op: 'tier', value: value == null ? null : Number(value) }] : []),
       setCreatureEnabled: async (enabled) => {
         STATE.creature.enabled = enabled === true;
-        writeCreaturePreference(CREATURE_ENABLED_KEY, STATE.creature.enabled);
+        prefsStore.patch({ modCreature: STATE.creature.enabled });
         STATE.textFloatCtrl?.refresh();
         await syncLatest(false, { skipCodex: true });
         return STATE.creature.enabled;
@@ -1128,26 +1174,28 @@ function bootAstariaWeather(host) {
         await syncLatest(false);
         return res;
       },
-      getRealismMode: () => loadRealismMode(h),
+      getRealismMode: () => prefsStore.get('realismMode'),
       setRealismMode: async (mode) => {
-        saveRealismMode(h, mode);
+        prefsStore.patch({ realismMode: mode });
         await syncLatest(false);
       },
-      getWeatherBracket: () => loadWeatherBracket(h),
+      getWeatherBracket: () => prefsStore.get('weatherBracket'),
       setWeatherBracket: async (spec) => {
-        const next = saveWeatherBracket(h, spec);
+        prefsStore.patch({ weatherBracket: spec });
+        const next = prefsStore.get('weatherBracket');
         await syncLatest(false);
         if (STATE.textFloatCtrl) STATE.textFloatCtrl.refresh();
         return next;
       },
-      getContinentBrief: () => loadContinentBrief(h),
+      getContinentBrief: () => prefsStore.get('continentBrief'),
       setContinentBrief: async (on) => {
-        const next = saveContinentBrief(h, on);
+        prefsStore.patch({ continentBrief: on });
+        const next = prefsStore.get('continentBrief');
         await syncLatest(false);
         return next;
       },
-      getSubRegionBrief: () => loadSubRegionBrief(h),
-      getPureChassisMode: () => loadPureChassisMode(h),
+      getSubRegionBrief: () => prefsStore.get('subRegionBrief'),
+      getPureChassisMode: () => prefsStore.get('pureChassisMode'),
       getPhenology: () => {
         if (STATE.phenology) return STATE.phenology;
         let history = [];
@@ -1155,12 +1203,14 @@ function bootAstariaWeather(host) {
         return evaluatePhenology(STATE.lastSnapshot || history.at(-1)?.snapshot || {}, history);
       },
       setPureChassisMode: async (on) => {
-        const next = savePureChassisMode(h, on);
+        prefsStore.patch({ pureChassisMode: on });
+        const next = prefsStore.get('pureChassisMode');
         await syncLatest(false);
         return next;
       },
       setSubRegionBrief: async (on) => {
-        const next = saveSubRegionBrief(h, on);
+        prefsStore.patch({ subRegionBrief: on });
+        const next = prefsStore.get('subRegionBrief');
         await syncLatest(false);
         return next;
       },
@@ -1195,14 +1245,17 @@ function bootAstariaWeather(host) {
         phenology: STATE.phenology,
         creatureText: STATE.creature.enabled && !loadPureChassisMode(h) ? STATE.creature.promptText : ''
       }),
-      onModulePrefsChanged: () => {
+      onModulePrefsChanged: partial => {
+        prefsStore.patch(partial || {});
         if (STATE.textFloatCtrl) STATE.textFloatCtrl.refresh();
         if (STATE.memoBookCtrl) STATE.memoBookCtrl.refresh();
       },
       onMemoSizeChanged: () => {
+        prefsStore.refresh();
         if (STATE.memoBookCtrl) STATE.memoBookCtrl.refresh();
       },
       onTextFloatFontSizeChanged: (fs) => {
+        prefsStore.patch({ textFloatFontSize: fs });
         if (STATE.textFloatCtrl && typeof STATE.textFloatCtrl.setFontSize === 'function') {
           STATE.textFloatCtrl.setFontSize(fs);
         } else if (STATE.textFloatCtrl) {
@@ -1245,11 +1298,11 @@ function bootAstariaWeather(host) {
         } catch (e) { /* ignore */ }
         return '阿斯塔利亚存档';
       },
-      getEnabled: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.modMemoBook : false),
+      getEnabled: () => prefsStore.get('modMemoBook'),
       onOpen: () => { if (STATE.uiCtrl) STATE.uiCtrl.closePanelsForMemo(); },
-      getBookSize: () => (STATE.uiCtrl ? { widthPct: STATE.uiCtrl.UI.memoWidthPct, heightPct: STATE.uiCtrl.UI.memoHeightPct } : { widthPct: 0, heightPct: 0 }),
-      getIconMode: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.iconMode : 'svg'),
-      getThemeDoc: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.doc : null),
+      getBookSize: () => ({ widthPct: prefsStore.get('memoWidthPct'), heightPct: prefsStore.get('memoHeightPct') }),
+      getIconMode: () => prefsStore.get('iconMode'),
+      getThemeDoc,
       onCodexChanged: () => {
         if (STATE.uiCtrl && typeof STATE.uiCtrl.notifyUpdated === 'function') STATE.uiCtrl.notifyUpdated();
         if (STATE.textFloatCtrl && typeof STATE.textFloatCtrl.scheduleScan === 'function') STATE.textFloatCtrl.scheduleScan(60);
@@ -1279,14 +1332,14 @@ function bootAstariaWeather(host) {
       getCodex: () => loadCodex(h),
       getCreatureState: () => STATE.creature,
       onOpenCodex: (termName, domain) => STATE.uiCtrl?.openCodexForTerm(termName, domain),
-      getEnabled: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.modTextFloat : true),
-      getCodexEnabled: () => STATE.uiCtrl?.UI.modCodexEntry ?? true,
-      getMemoEnabled: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.modMemoBook : false),
-      getFontSize: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.textFloatFontSize : 15),
-      getIconMode: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.iconMode : 'svg'),
-      getCodexTheme: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.codexTheme : 'journal'),
-      getWeatherBracket: () => loadWeatherBracket(h),
-      getThemeDoc: () => (STATE.uiCtrl ? STATE.uiCtrl.UI.doc : null),
+      getEnabled: () => prefsStore.get('modTextFloat'),
+      getCodexEnabled: () => prefsStore.get('modCodexEntry'),
+      getMemoEnabled: () => prefsStore.get('modMemoBook'),
+      getFontSize: () => prefsStore.get('textFloatFontSize'),
+      getIconMode: () => prefsStore.get('iconMode'),
+      getCodexTheme: () => prefsStore.get('codexTheme'),
+      getWeatherBracket: () => prefsStore.get('weatherBracket'),
+      getThemeDoc,
       onOpenMemo: (termName) => {
         if (STATE.memoBookCtrl) STATE.memoBookCtrl.openBook(termName);
       },
@@ -1311,16 +1364,16 @@ function bootAstariaWeather(host) {
         creatureEntriesTotal: STATE.creature.entries.length,
         creatureEntriesEnabled: STATE.creature.entries.filter(entry => !entry.disabled).length,
         modCreature: STATE.creature.enabled,
-        modTextFloat: STATE.uiCtrl?.UI.modTextFloat ?? true,
+        modTextFloat: prefsStore.get('modTextFloat'),
         weatherBracket: loadWeatherBracket(h),
-        textFloatDocFound: Boolean(STATE.textFloatCtrl?.TF.doc),
+        textFloatDocFound: textFloatDocFound(),
         hasGetWorldbook: typeof h.getWorldbook === 'function',
         latestMsgId: getLatestMessageId(),
         currentRegion: STATE.lastSnapshot && STATE.lastSnapshot.location,
         time: STATE.lastSnapshot && STATE.lastSnapshot.time,
         disasters: STATE.lastSnapshot && STATE.lastSnapshot.disasters,
         ascension: STATE.lastSnapshot && STATE.lastSnapshot.ascension,
-        uiMounted: Boolean(STATE.uiCtrl && STATE.uiCtrl.UI.canvas && STATE.uiCtrl.UI.canvas.isConnected)
+        uiMounted: Boolean(STATE.uiCtrl && findMapInHost(h)?.canvas?.isConnected)
       });
     } catch (e) { /* ignore */ }
   }

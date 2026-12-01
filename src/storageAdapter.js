@@ -1,0 +1,195 @@
+// Chat variables are JSON data. Arrays replace whole logs on merge-only hosts.
+function vaultRecord(value) {
+  return value != null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function vaultDropsKeys(previous, next) {
+  return vaultRecord(previous) && vaultRecord(next) && Object.keys(previous).some(key =>
+    !Object.hasOwn(next, key) || vaultDropsKeys(previous[key], next[key]));
+}
+
+const vaultByHostFacade = new WeakMap();
+
+function createChatVarVault(host) {
+  if (vaultByHostFacade.has(host)) return vaultByHostFacade.get(host);
+  const scope = { type: 'chat' };
+  let active = null;
+
+  function commit(previous, patch) {
+    const keys = Object.keys(patch);
+    if (!keys.length) return;
+    const merge = host.insertOrAssignVariables;
+    const replace = host.replaceVariables;
+    if (typeof replace === 'function' && (typeof merge !== 'function' || keys.some(key => vaultDropsKeys(previous[key], patch[key])))) {
+      replace({ ...previous, ...patch }, scope);
+    } else if (typeof merge === 'function') {
+      merge(patch, scope);
+    } else {
+      throw new Error('Chat variables are not writable');
+    }
+  }
+
+  const chatHost = new Proxy({}, {
+    get(_target, key) {
+      if (key === 'afterAstariaChatCommit') return fn => active ? active.afterCommit.push(fn) : fn();
+      // Route legacy writers through one arbitration point, including replace-only hosts.
+      if (key === 'replaceVariables') return undefined;
+      if (key === 'getVariables' && typeof host.getVariables === 'function') {
+        return options => options?.type === 'chat' && active
+          ? vaultClone({ ...active.previous, ...active.patch })
+          : host.getVariables(options);
+      }
+      if (key === 'insertOrAssignVariables' && (typeof host.insertOrAssignVariables === 'function' || typeof host.replaceVariables === 'function')) {
+        return (patch, options) => {
+          if (options?.type !== 'chat') return host.insertOrAssignVariables?.(patch, options);
+          if (active) Object.assign(active.patch, vaultClone(patch));
+          else commit(host.getVariables?.(scope) || {}, patch);
+        };
+      }
+      return host[key];
+    },
+    set(_target, key, value) { return Reflect.set(host, key, value); }
+  });
+
+  function run(work) {
+    if (active) throw new Error('Chat transactions must not be nested');
+    const vars = host.getVariables?.(scope) || {};
+    const previous = vaultClone(Object.fromEntries(Object.getOwnPropertyNames(vars).map(key => [key, vars[key]])));
+    const tx = { previous, patch: {}, afterCommit: [] };
+    let result;
+    active = tx;
+    try {
+      result = work();
+      if (typeof result?.then === 'function') throw new Error('Chat transactions must be synchronous');
+      commit(tx.previous, tx.patch);
+    } finally {
+      active = null;
+    }
+    for (const fn of tx.afterCommit) fn();
+    return result;
+  }
+
+  function rollbackAfterFloor(cutoff, journalKeys = ['astaria_creature_journal']) {
+    if (!active) throw new Error('Floor rollback requires a chat transaction');
+    const vars = chatHost.getVariables(scope);
+    const raw = vars.astaria_weather_history;
+    const history = Array.isArray(raw) ? raw : Object.entries(raw || {}).map(([id, snapshot]) => ({ msgId: Number(id), snapshot }));
+    const patch = { astaria_weather_history: history.filter(row => row?.snapshot && row.msgId != null && Number(row.msgId) <= cutoff) };
+    for (const key of journalKeys) {
+      const rows = vars[key];
+      if (Array.isArray(rows)) patch[key] = rows.filter(row => Number.isSafeInteger(row?.floor) && row.floor <= cutoff);
+    }
+    chatHost.insertOrAssignVariables(patch, scope);
+  }
+
+  const vault = { host: chatHost, run, rollbackAfterFloor };
+  vaultByHostFacade.set(chatHost, vault);
+  return vault;
+}
+
+function vaultClone(value) {
+  // Works in hosts where structuredClone is unavailable, including the bundled VM test host.
+  return JSON.parse(JSON.stringify(value));
+}
+
+// Keep existing physical keys intact. UI reads local storage before top storage;
+// backend settings historically do the reverse.
+function resolveAstariaStorage(host, localFirst = false) {
+  if (!localFirst && typeof host?.getAstariaBackendStorage === 'function') return host.getAstariaBackendStorage();
+  const local = () => host?.localStorage;
+  const top = () => host?.top?.localStorage;
+  const candidates = localFirst ? [local, top] : [top, local];
+  candidates.push(() => typeof localStorage === 'undefined' ? null : localStorage);
+  for (const getStorage of candidates) {
+    try {
+      const storage = getStorage();
+      if (typeof storage?.getItem === 'function' && (!localFirst || typeof storage.setItem === 'function')) return storage;
+    } catch (e) { /* A parent window can be cross-origin. */ }
+  }
+  return null;
+}
+
+function createUiLayoutVault(storage) {
+  const fallback = new Map();
+  return {
+    getItem(key) {
+      if (fallback.has(key)) return fallback.get(key);
+      try { return storage?.getItem(key) ?? null; } catch (e) { return null; }
+    },
+    setItem(key, value) {
+      const text = String(value);
+      try {
+        if (typeof storage?.setItem === 'function') {
+          storage.setItem(key, text);
+          fallback.delete(key);
+          return;
+        }
+      } catch (e) { /* Keep the session preference when persistence is unavailable. */ }
+      fallback.set(key, text);
+    },
+    removeItem(key) {
+      try {
+        if (typeof storage?.removeItem === 'function') {
+          storage.removeItem(key);
+          fallback.delete(key);
+          return;
+        }
+      } catch (e) { /* Keep the session deletion. */ }
+      fallback.set(key, null);
+    }
+  };
+}
+
+function createSharedPrefsStore(layout, legacy) {
+  const key = '__astaria_weather_prefs__';
+  const bool = fallback => value => typeof value === 'boolean' ? value : fallback;
+  const pick = choices => value => choices.includes(value) ? value : choices[0];
+  const number = (fallback, min, max, zero = false) => value => Number.isFinite(value)
+    ? (zero && value <= 0 ? 0 : Math.max(min, Math.min(max, Math.round(value)))) : fallback;
+  const normalize = {
+    modMapView: bool(true), modTextFloat: bool(true), modMemoBook: bool(false), modMemoAutoCollect: bool(false),
+    modCodexEntry: bool(true), textFloatFontSize: number(15, 12, 22), iconMode: pick(['svg', 'emoji']),
+    codexTheme: pick(['journal', 'parchment', 'archive', 'minimal']), memoWidthPct: number(0, 55, 98, true),
+    memoHeightPct: number(0, 40, 94, true)
+  };
+  const listeners = new Set();
+  function readUi() {
+    try {
+      const saved = JSON.parse(layout.getItem(key) || '{}');
+      return vaultRecord(saved) ? saved : {};
+    } catch (e) { return {}; }
+  }
+  function get(name) {
+    if (Object.hasOwn(legacy, name)) return legacy[name].read();
+    const saved = readUi();
+    if (name === 'modMemoBook' && String(saved.prefsVer || '') < '1.5.3' && saved.memoExplicit !== true) return false;
+    return Object.hasOwn(normalize, name) ? normalize[name](saved[name]) : undefined;
+  }
+  function patch(partial) {
+    const ui = readUi();
+    let changed = false;
+    for (const [name, value] of Object.entries(partial)) {
+      if (Object.hasOwn(legacy, name)) legacy[name].write(value);
+      else if (Object.hasOwn(normalize, name)) {
+        ui[name] = normalize[name](value);
+        if (name === 'modMemoBook') ui.memoExplicit = true;
+        changed = true;
+      }
+    }
+    if (changed) layout.setItem(key, JSON.stringify(ui));
+    refresh();
+  }
+  function snapshot() {
+    return Object.freeze(Object.fromEntries([...Object.keys(normalize), ...Object.keys(legacy)].map(name => [name, get(name)])));
+  }
+  let last = snapshot();
+  function refresh() {
+    const next = snapshot();
+    const changed = Object.keys(next).filter(name => next[name] !== last[name]);
+    last = next;
+    if (changed.length) for (const listener of listeners) listener(next, changed);
+  }
+  return { get, patch, refresh, subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); } };
+}
+
+module.exports = { createChatVarVault, createSharedPrefsStore, createUiLayoutVault, resolveAstariaStorage };

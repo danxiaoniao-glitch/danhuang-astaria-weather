@@ -2,6 +2,7 @@
 // Strictly avoids touching MVU stat_data; uses independent chat variables + 1 lightweight EJS worldbook bridge.
 
 const { findBracketedLoreTerms, parseBracketPair, DEFAULT_WEATHER_BRACKET } = require('./loreScanner');
+const { createChatVarVault, resolveAstariaStorage } = require('./storageAdapter');
 const { recentPoolIds } = require('./poolKernel');
 const { evaluatePhenology, environmentOf, CALM_PROJECTION_CUE, readPhenologySiteTags } = require('./phenology');
 
@@ -27,17 +28,7 @@ const REALISM_RULE_ATMOSPHERE = '天象规则(氛围感): 仅作氛围与非战�
 const REALISM_RULE_BETA = '天象规则(最真实演算·测试版): 须真实演算天象与极端气象对剧情、状态、探索及战斗的实质影响（雷雨触电、冰雹/风暴伤与遮蔽视野、烈风致漂流物/探索机遇、极寒暑耗体等）；危局可致真实伤亡或逆转，须因果自洽公正，禁无端秒杀。';
 
 function getBridgeStorage(host) {
-  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
-  try {
-    if (h.top && h.top.localStorage && typeof h.top.localStorage.getItem === 'function') return h.top.localStorage;
-  } catch (e) { /* ignore */ }
-  try {
-    if (h.localStorage && typeof h.localStorage.getItem === 'function') return h.localStorage;
-  } catch (e) { /* ignore */ }
-  try {
-    if (typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function') return localStorage;
-  } catch (e) { /* ignore */ }
-  return null;
+  return resolveAstariaStorage(host);
 }
 
 function loadRealismMode(host) {
@@ -631,7 +622,7 @@ function buildCompactSnapshot(snapshot) {
 
 function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, readSilentCreature) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
-  if (typeof h.getVariables !== 'function' || typeof h.insertOrAssignVariables !== 'function') return false;
+  if (typeof h.getVariables !== 'function' || (typeof h.insertOrAssignVariables !== 'function' && typeof h.replaceVariables !== 'function')) return false;
 
   const compact = buildCompactSnapshot(snapshot);
   const memoShare = loadMemoShare(h);
@@ -702,12 +693,7 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
         ...(creature.events ? { [CREATURE_JOURNAL_KEY]: creature.events } : {})
       } : {})
     };
-    // Ordinary writes may deep-merge nested objects. Replace the codex projection on removals;
-    // the array journal remains authoritative even on hosts exposing only the merge API.
-    if (creature?.events && typeof h.replaceVariables === 'function' &&
-        Object.keys(chatVars[VAR_CREATURE_CODEX] || {}).some(id => !creature.unlocked[id])) {
-      h.replaceVariables({ ...chatVars, ...patch }, { type: 'chat' });
-    } else h.insertOrAssignVariables(patch, { type: 'chat' });
+    createChatVarVault(h).host.insertOrAssignVariables(patch, { type: 'chat' });
     return true;
   } catch (e) {
     return false;
@@ -990,17 +976,7 @@ const MUTED_POOL_KEY = '__astaria_weather_muted_pool__';
 const POOL_POLICY_KEY = '__astaria_weather_pool_policy__';
 
 function getBridgeLocalStorage(host) {
-  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
-  try {
-    if (h.top && h.top.localStorage && typeof h.top.localStorage.getItem === 'function') return h.top.localStorage;
-  } catch (e) { /* ignore */ }
-  try {
-    if (h.localStorage && typeof h.localStorage.getItem === 'function') return h.localStorage;
-  } catch (e) { /* ignore */ }
-  try {
-    if (typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function') return localStorage;
-  } catch (e) { /* ignore */ }
-  return null;
+  return resolveAstariaStorage(host);
 }
 
 function loadBlacklist(host) {
@@ -1651,7 +1627,9 @@ function persistMemoBook(host, memoBook, saveLabelOpt) {
         if (ctx && ctx.name2) lbl = String(ctx.name2);
       } catch (e) { /* ignore */ }
     }
-    saveMemoVaultSnapshot(h, lbl, memoBook);
+    const saveVault = () => saveMemoVaultSnapshot(h, lbl, memoBook);
+    if (typeof h.afterAstariaChatCommit === 'function') h.afterAstariaChatCommit(saveVault);
+    else saveVault();
   } catch (e) { /* ignore */ }
   return memoBook;
 }

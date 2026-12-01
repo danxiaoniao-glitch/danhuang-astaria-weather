@@ -32,6 +32,7 @@ const UI_MODULES = [
 
 const ORDER_PLAYER = [
   'poolKernel.js',
+  'storageAdapter.js',
   'calendar.js',
   'regions.js',
   'envKernel.js',

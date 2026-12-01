@@ -5911,4 +5911,114 @@ test('B1: ten single-track weather-plan scenarios', () => {
   assert.strictEqual(resolveEntryConditionEnvelope({ name: '花瓣雨与落叶暴' }, { region, dt }).tempRange[0], 38);
 });
 
+async function withChatTransactionFixture(verify, mergeOnly = false) {
+  const fixture = makeFloatBootFixture({ creatures: true });
+  const api = fixture.host.TavernHelper;
+  const read = api.getVariables;
+  const meet = { op: 'meet', id: parseCreatureEntries(Object.values(creatureBook.entries)).find(entry => entry.name === '山核巨灵').codexId, floor: 1 };
+  const oldProse = { is_user: false, message: '<gametxt>『山核巨灵』</gametxt>', swipe_id: 0 };
+  const newProse = { is_user: false, message: '<gametxt>路上寂静无声。</gametxt>', swipe_id: 1 };
+  const first = { is_user: true, message: '继续前行' };
+  const a = { astaria_creature_journal: [meet], unrelated: { untouched: true } };
+  const b = { astaria_weather_seed: 'second-chat', unrelated: { untouched: true } };
+  let vars = a;
+  const messages = [first, oldProse];
+  const writes = [];
+  function merge(dest, patch) {
+    for (const [key, value] of Object.entries(patch)) {
+      if (value && typeof value === 'object' && !Array.isArray(value) && dest[key] && typeof dest[key] === 'object' && !Array.isArray(dest[key])) merge(dest[key], value);
+      else dest[key] = value;
+    }
+  }
+  api.getVariables = options => options.type === 'chat' ? vars : read(options);
+  api.insertOrAssignVariables = patch => { writes.push({ vars, mode: 'merge', patch }); merge(vars, patch); };
+  if (!mergeOnly) api.replaceVariables = patch => {
+    writes.push({ vars, mode: 'replace', patch });
+    for (const key of Object.keys(vars)) delete vars[key];
+    Object.assign(vars, patch);
+  };
+  api.getLastMessageId = () => messages.length - 1;
+  api.getChatMessages = () => messages;
+  api.tavern_events = Object.fromEntries(['MESSAGE_DELETED', 'MESSAGE_SWIPED', 'MESSAGE_EDITED', 'MESSAGE_UPDATED', 'CHAT_CHANGED'].map(name => [name, name]));
+  const state = bootAstariaWeather(fixture.host);
+  async function until(check) {
+    const deadline = Date.now() + 2000;
+    while (!check() && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10));
+    assert.ok(check(), 'Expected a committed turn');
+  }
+  try {
+    await until(() => state.booted);
+    assert.strictEqual(writes.length, 1, 'First turn combines seed and floor writes');
+    assert.ok(a.astaria_weather_seed && a.astaria_creature_codex[meet.id]);
+    writes.length = 0;
+    const emit = async (event, id) => {
+      fixture.listeners.get(event)(id);
+      await until(() => writes.length > 0 && !state.busy);
+      assert.strictEqual(writes.length, 1, 'Exactly one host write for the turn');
+      return writes[0];
+    };
+    await verify({ a, b, first, meet, newProse, messages, state, emit, host: fixture.host, useSecondChat() { vars = b; } });
+  } finally {
+    fixture.host.__astariaWeatherTeardown();
+  }
+}
+
+test('B2 delete truncates floor history and journal in one replacement', () => withChatTransactionFixture(async ({ a, messages, emit }) => {
+  messages.pop();
+  const write = await emit('MESSAGE_DELETED');
+  assert.strictEqual(write.mode, 'replace');
+  assert.deepStrictEqual(a.astaria_weather_history.map(row => row.msgId), [0]);
+  assert.deepStrictEqual(a.astaria_creature_journal, []);
+  assert.deepStrictEqual(a.astaria_creature_codex, {});
+  assert.deepStrictEqual(a.unrelated, { untouched: true });
+}));
+
+test('B2 swipe reconciles same-floor state even without MESSAGE_SWIPED', () => withChatTransactionFixture(async ({ a, newProse, messages, emit }) => {
+  messages[1] = newProse;
+  await emit('MESSAGE_UPDATED', 1);
+  assert.deepStrictEqual(a.astaria_weather_history.map(row => row.msgId), [1]);
+  assert.deepStrictEqual(a.astaria_creature_journal, []);
+  assert.deepStrictEqual(a.astaria_creature_codex, {});
+}));
+
+test('B2 edit of an earlier floor drops all later replay inputs', () => withChatTransactionFixture(async ({ a, messages, emit }) => {
+  messages[0] = { is_user: true, message: '改写起点' };
+  messages[1] = { is_user: false, message: '<gametxt>长路无声。</gametxt>' };
+  await emit('MESSAGE_EDITED', 0);
+  assert.deepStrictEqual(a.astaria_weather_history.map(row => row.msgId), [1]);
+  assert.deepStrictEqual(a.astaria_creature_journal, []);
+}));
+
+test('B2 chat switch leaves the previous chat intact', () => withChatTransactionFixture(async ({ a, b, messages, meet, emit, useSecondChat }) => {
+  const before = JSON.stringify(a);
+  useSecondChat();
+  messages.splice(1);
+  const write = await emit('CHAT_CHANGED');
+  assert.strictEqual(write.vars, b);
+  assert.strictEqual(JSON.stringify(a), before);
+  assert.strictEqual(b.astaria_weather_seed, 'second-chat');
+  assert.ok(!b.astaria_creature_codex[meet.id]);
+}));
+
+test('B2 merge-only replay ignores obsolete codex keys after deletion', () => withChatTransactionFixture(async ({ a, meet, messages, state, emit }) => {
+  messages.pop();
+  const write = await emit('MESSAGE_DELETED');
+  assert.strictEqual(write.mode, 'merge');
+  assert.ok(a.astaria_creature_codex[meet.id], 'Deep merge retains obsolete physical projection keys');
+  assert.deepStrictEqual(a.astaria_creature_journal, []);
+  assert.deepStrictEqual(state.creature.unlocked, {});
+}, true));
+
+test('B2 pure chassis clears previous creature injection and commits phenology with the floor', () => withChatTransactionFixture(async ({ a, host, state, emit }) => {
+  const priorEvents = JSON.stringify(a.astaria_creature_journal);
+  a.astaria_creature_inject.text = 'obsolete creature text';
+  host.localStorage.setItem('__astaria_weather_pure_chassis__', '1');
+  const write = await emit('MESSAGE_UPDATED', 1);
+  assert.strictEqual(write.patch.astaria_creature_inject.text, '');
+  assert.strictEqual(a.astaria_creature_inject.text, '');
+  assert.match(a.astaria_weather_inject.text, /物候监测/);
+  assert.ok(state.phenology?.slots);
+  assert.strictEqual(JSON.stringify(a.astaria_creature_journal), priorEvents);
+}));
+
 runAll();
