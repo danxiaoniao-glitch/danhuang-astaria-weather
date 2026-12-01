@@ -53,7 +53,19 @@ function getDefaultBundleFile() {
     : 'dist/astaria-weather.bundle.js';
 }
 
+function readLocalCdnUrl(raw) {
+  const text = String(raw || '').trim();
+  if (!/^(?:http:\/\/)?(?:localhost|127\.0\.0\.1)(?=[:/?#]|$)/i.test(text)) return null;
+  try {
+    const url = new URL(/^http:\/\//i.test(text) ? text : `http://${text}`);
+    if (!['localhost', '127.0.0.1'].includes(url.hostname) || url.username || url.password) return null;
+    return url;
+  } catch { return null; }
+}
+
 function normalizeCdnRepo(raw) {
+  const local = readLocalCdnUrl(raw);
+  if (local) return local.href;
   let s = String(raw || '').trim()
     .replace(/^https?:\/\/(?:github\.com|raw\.githubusercontent\.com|cdn\.jsdelivr\.net\/gh|testingcf\.jsdelivr\.net\/gh|fastly\.jsdelivr\.net\/gh|gcore\.jsdelivr\.net\/gh)\//i, '')
     .replace(/^\/+|\/+$/g, '')
@@ -121,6 +133,11 @@ function saveCdnConfig(host, patch) {
 
 function buildJsdelivrUrls(cfg) {
   const repo = normalizeCdnRepo((cfg && cfg.repo) || DEFAULT_CDN_REPO);
+  const local = readLocalCdnUrl(repo);
+  if (local) {
+    if (local.pathname === '/') local.pathname = '/' + String(cfg?.filePath || 'astaria-weather.dev.bundle.js').replace(/^\/*(?:dist\/)?/, '');
+    return [local.href];
+  }
   if (!repo || !repo.includes('/')) return [];
   const ref = normalizeCdnRef(cfg && cfg.targetVersion);
   const filePath = String((cfg && cfg.filePath) || getDefaultBundleFile()).replace(/^\/+/, '');
@@ -147,7 +164,7 @@ async function fetchAndRunCdnBundle(host, cfg, opts) {
   const isDevEd = typeof ASTARIA_EDITION !== 'undefined' && ASTARIA_EDITION === 'dev';
   const edTag = isDevEd ? ' [开发版]' : '';
   const tryUrls = urls.slice();
-  if (!o.fetcher && repo) {
+  if (!o.fetcher && repo && !readLocalCdnUrl(repo)) {
     const altRefs = Array.from(new Set(
       [normalizeCdnRef(rawVer)]
         .concat(verVariants.flatMap(v => ['v' + v, v]))

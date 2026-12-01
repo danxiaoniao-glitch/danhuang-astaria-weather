@@ -5919,7 +5919,7 @@ async function withChatTransactionFixture(verify, mergeOnly = false) {
   const oldProse = { is_user: false, message: '<gametxt>『山核巨灵』</gametxt>', swipe_id: 0 };
   const newProse = { is_user: false, message: '<gametxt>路上寂静无声。</gametxt>', swipe_id: 1 };
   const first = { is_user: true, message: '继续前行' };
-  const a = { astaria_creature_journal: [meet], unrelated: { untouched: true } };
+  const a = { astaria_weather_seed: 'backend-transaction-fixture', astaria_creature_journal: [meet], unrelated: { untouched: true } };
   const b = { astaria_weather_seed: 'second-chat', unrelated: { untouched: true } };
   let vars = a;
   const messages = [first, oldProse];
@@ -6045,6 +6045,8 @@ test('Registered circulation and dimensions change only the intended environment
 test('B3 same-seed turn preserves byte-identical snapshot, prompts and pressure', () => withChatTransactionFixture(async ({ a, emit, state }) => {
   const capture = () => JSON.stringify([a.astaria_weather_state, a.astaria_weather_inject.text,
     a.astaria_creature_inject.text, state.phenology.slots]);
+  // Initial collection can change the next evaluation's unlocked-item weights.
+  await state.api.domains.refreshCatalogs(false);
   const expected = capture();
   await emit('MESSAGE_UPDATED', 1);
   assert.equal(capture(), expected);
@@ -6098,5 +6100,58 @@ test('B4 public extension traverses catalog, environment, journal and injection 
   assert.equal(api.store.getFloorSnapshot(1), null);
   dispose();
 }));
+
+test('B5 loopback CDN URLs preserve explicit endpoints and encode Chinese JSON paths', () => {
+  assert.deepEqual(buildJsdelivrUrls({ repo: 'http://localhost:8788', filePath: 'dist/astaria-weather.dev.bundle.js' }),
+    ['http://localhost:8788/astaria-weather.dev.bundle.js']);
+  const name = '阿斯塔利亚 · 世界天象预报.json';
+  assert.deepEqual(buildJsdelivrUrls({ repo: `http://127.0.0.1:8788/${name}` }),
+    [`http://127.0.0.1:8788/${encodeURIComponent(name)}`]);
+});
+
+test('B5 dev server serves real builds and keeps the last success after a watch build fails', async () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const { build } = require('../build');
+  const { startDevServer } = require('../dev-server');
+  const watched = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'astaria-watch-test-'));
+  let fail = false;
+  let attempts = 0;
+  let server;
+  try {
+    server = await startDevServer({ port: 0, source: watched, buildProject(options) {
+      attempts++;
+      if (fail) throw new Error('watch test build error');
+      return build(options);
+    } });
+    const origin = `http://127.0.0.1:${server.address.port}`;
+    const dev = await fetch(`${origin}/astaria-weather.dev.bundle.js`);
+    assert.equal(dev.status, 200);
+    assert.equal(dev.headers.get('cache-control'), 'no-store');
+    assert.equal(dev.headers.get('access-control-allow-origin'), '*');
+    const original = await dev.text();
+    assert.match(original, /ASTARIA_BUILD_TOKEN/);
+    const player = await fetch(`${origin}/astaria-weather.bundle.js`);
+    assert.match(await player.text(), /ASTARIA_BUILD_TOKEN/);
+    const json = await fetch(`${origin}/${encodeURIComponent('阿斯塔利亚 · 世界天象预报.json')}`);
+    assert.match((await json.json()).content, /ASTARIA_BUILD_TOKEN/);
+    fail = true;
+    const trigger = path.join(watched, 'trigger.js');
+    fs.writeFileSync(trigger, '');
+    const deadline = Date.now() + 3000;
+    while (attempts < 2 && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
+    assert.ok(attempts >= 2, 'The file watcher must rebuild');
+    assert.deepEqual(await (await fetch(`${origin}/health`)).json(), { ready: true, buildError: 'watch test build error' });
+    assert.equal(await (await fetch(`${origin}/astaria-weather.dev.bundle.js`)).text(), original);
+    fail = false;
+    const prior = attempts;
+    fs.writeFileSync(trigger, '// fixed');
+    while (attempts === prior && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
+    assert.deepEqual(await (await fetch(`${origin}/health`)).json(), { ready: true, buildError: null });
+  } finally {
+    await server?.close();
+    fs.rmSync(watched, { recursive: true, force: true });
+  }
+});
 
 runAll();
