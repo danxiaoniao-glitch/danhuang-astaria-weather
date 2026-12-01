@@ -1,0 +1,652 @@
+const { esc } = require('../host/domUtils');
+const { openAwImageLightbox, renderScopedConfirmHtml, bindScopedConfirmEvents } = require('../host/overlayManager');
+const { renderDirectoryTreeHtml, bindDirectoryTreeEvents } = require('../units/directoryTreeUnit');
+const { renderNDimViewHtml } = require('../units/ndimViewUnit');
+const { renderSegmentedPolicyHtml, bindSegmentedPolicyEvents } = require('../units/filterToolbarUnit');
+const { formatCreatureSections } = require('../units/loreArticleUnit');
+const { REGION_BY_ID } = require('../../regions');
+const { buildCreatureBluePrompt } = require('../../creaturePool');
+const { estimateTextTokens } = require('../../bridge');
+
+function createCreatureCodexPage(ctx) {
+  const baseCtx = ctx || {};
+
+  function formatEncounterPercent(fraction) {
+    const pct = fraction * 100;
+    return `${pct > 0 && pct < 0.01 ? '<0.01' : Number(pct.toFixed(2))}%`;
+  }
+
+  function creatureProbabilityLabel(row) {
+    if (!Number.isFinite(row?.probability)) return '本区概率待演算';
+    return `本区概率 ${formatEncounterPercent(row.probability)}`;
+  }
+
+  function creaturePoolExplanation(enabled, pool) {
+    if (!enabled) return '生物 Demo 暂未开启 · 随机池数量: 0';
+    if (!pool) return '遭遇总概率待演算';
+    const { poolGateMode, poolGatePct, passCount } = pool;
+    if (poolGateMode === 'sanctuary') return '遭遇总概率 0% · 结界庇护（魔物不刷新）';
+    return `遭遇总概率 ${poolGatePct}% · 随机池数量: ${passCount}${passCount ? '（以下按概率抽取）' : ''}`;
+  }
+
+  function renderCreatureImageHtml(entry, concealed) {
+    if (!entry || !entry.imageUrl) return '';
+    return `<div class="aw-codex-img-wrap aw-codex-img-wrap--creature${concealed ? ' aw-codex-img-wrap--silhouette' : ''}" data-aw-creature-image="1"${concealed ? '' : ' data-aw-creature-image-zoom="1" title="点击查看大图"'}>
+      <img class="aw-codex-img aw-codex-img--contain${concealed ? ' aw-codex-img--silhouette' : ''}" src="${esc(entry.imageUrl)}" alt="${concealed ? '' : esc(entry.name)}"${concealed ? ' aria-hidden="true"' : ''} loading="lazy">
+    </div>`;
+  }
+
+  function bindCreatureImageEl(container, entry, doc, subtitle, onLightbox) {
+    const wrap = container.querySelector('[data-aw-creature-image]');
+    const img = container.querySelector('.aw-codex-img--contain');
+    if (!wrap || !img) return;
+    img.onerror = () => {
+      if (typeof wrap.remove === 'function') wrap.remove();
+      else if (wrap.style) wrap.style.display = 'none';
+    };
+    if (img.complete && img.naturalWidth === 0) {
+      img.onerror();
+      return;
+    }
+    if (wrap.getAttribute('data-aw-creature-image-zoom') === '1') {
+      wrap.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        const lightbox = openAwImageLightbox(doc, entry.imageUrl, entry.name, subtitle);
+        lightbox?.setAttribute?.('data-aw-creature-lightbox', entry.codexId);
+        if (typeof onLightbox === 'function') onLightbox(lightbox);
+      };
+    }
+  }
+
+  function formatCreatureRadar(row, open, theme) {
+    if (!row) return '';
+    const { tips, gates, poolGatePct, passCount } = row;
+    const { regionName } = row.environment;
+    const probPct = formatEncounterPercent(row.probability);
+    const blockedGates = gates.filter(gate => !gate.ok).map(gate => gate.label);
+    const reason = row.poolBlock || (blockedGates.length ? `${blockedGates.join('、')}未放行` : '当前环境安宁 · 本区静默');
+    const formula = row.weight > 0 && row.totalWeight > 0
+      ? `P = ${probPct}（遭遇总概率 ${poolGatePct}% · 随机池数量: ${passCount}）`
+      : `P = 0%（${reason}）`;
+
+    const buildDim = (key, label) => {
+      const { current, min, max, ok } = row.axes[key];
+      return {
+        label,
+        current,
+        min,
+        max,
+        reference: (min + max) / 2,
+        ok,
+        status: `${min}–${max} ${ok ? '✓' : '△'}`
+      };
+    };
+
+    // Dimensions in row order: safety, mana, intensity.
+    // Vertex order [0, 2, 1]: top=safety(环境安全), bottom-right=intensity(气候烈度), bottom-left=mana(魔力浓度).
+    return renderNDimViewHtml({
+      renderer: 'polygon-radar',
+      theme: theme || 'journal',
+      panelAttrs: 'data-aw-creature-radar-panel="1"',
+      toggle: {
+        attr: 'data-aw-creature-radar-toggle="1"',
+        expanded: Boolean(open),
+        labelHtml: `<b>◎ 生物雷达</b> · ${esc(regionName)} · 本项 ${esc(probPct)}`,
+        hintText: open ? '收起雷达 ▾' : '展开三维演算 ▸'
+      },
+      dimensions: [
+        buildDim('safety', '环境安全'),
+        buildDim('mana', '魔力浓度'),
+        buildDim('intensity', '气候烈度')
+      ],
+      vertexOrder: [0, 2, 1],
+      rowOrder: [0, 1, 2],
+      labelCoords: [
+        { x: 62, y: 13, anchor: 'middle' },
+        { x: 123, y: 96, anchor: 'end' },
+        { x: 1, y: 96, anchor: 'start' }
+      ],
+      gates,
+      colorGates: true,
+      formula,
+      tipsTitle: '如何提高遇见概率',
+      tips
+    });
+  }
+
+  function clearCreaturePeek(UI) {
+    if (!UI || !UI.creatureCodex) return;
+    UI.creatureCodex.peekEntry = '';
+    if (UI.creatureCodex.peekFields && typeof UI.creatureCodex.peekFields.clear === 'function') {
+      UI.creatureCodex.peekFields.clear();
+    }
+  }
+
+  function dismissCreatureFragmentConfirm(UI) {
+    if (!UI || !UI.creatureCodex) return;
+    UI.creatureCodex.confirmDialog?.remove?.();
+    UI.creatureCodex.confirmDialog = null;
+  }
+
+  function revalidateCreatureCodexLightbox(UI, state, close = false) {
+    const image = UI && UI.creatureCodex && UI.creatureCodex.lightbox;
+    if (!image) return;
+    if (close || !state?.unlocked?.[image.id] || (state.chatRevision || 0) !== image.chatRevision) {
+      if (image.element.getAttribute('data-aw-creature-lightbox') === image.id) {
+        image.element.style.display = 'none';
+        image.element.innerHTML = '';
+        image.element.removeAttribute?.('data-aw-creature-lightbox');
+      }
+      UI.creatureCodex.lightbox = null;
+    }
+  }
+
+  function openCreatureConfirmDialog(UI, { message, acceptLabel, onAccept, focusSelector }) {
+    if (!UI || !UI.creatureCodex || UI.creatureCodex.confirmDialog || !UI.codexModal) return;
+    const hostDiv = UI.doc.createElement('div');
+    hostDiv.style.display = 'contents';
+    hostDiv.innerHTML = renderScopedConfirmHtml(
+      { message, acceptLabel, cancelLabel: '取消' },
+      {
+        id: '__aw_creature_confirm__',
+        messageId: '__aw_creature_confirm_message__',
+        overlayAttr: 'data-aw-creature-confirm-overlay',
+        actionAttr: 'data-aw-creature-fragment-confirm',
+        cancelValue: 'cancel',
+        okValue: 'accept'
+      }
+    );
+    const overlay = hostDiv.firstElementChild || hostDiv;
+    const cancel = () => {
+      dismissCreatureFragmentConfirm(UI);
+      if (focusSelector) UI.codexModal?.querySelector(focusSelector)?.focus?.({ preventScroll: true });
+    };
+    bindScopedConfirmEvents(overlay, { onAccept }, {
+      actionAttr: 'data-aw-creature-fragment-confirm',
+      cancelValue: 'cancel',
+      okValue: 'accept',
+      onCancel: cancel,
+      onAccept: () => {
+        dismissCreatureFragmentConfirm(UI);
+        if (typeof onAccept === 'function') onAccept();
+      }
+    });
+    UI.creatureCodex.confirmDialog = overlay;
+    UI.codexModal.appendChild(overlay);
+    overlay.querySelector('[data-aw-creature-fragment-confirm="cancel"]')?.focus?.({ preventScroll: true });
+  }
+
+  function renderCreatureCodexPage(liveCtx, shell, pageState, extraOpts) {
+    const c = liveCtx || baseCtx;
+    const UI = c.UI || {};
+    const opts = c.opts || {};
+    const state = (extraOpts && extraOpts.creatureState) || (typeof opts.getCreatureState === 'function' ? opts.getCreatureState() : null) || {};
+    const domainChanged = Boolean(extraOpts && extraOpts.domainChanged);
+
+    const triggerRender = (force = true) => {
+      if (typeof c.renderCodexModal === 'function') c.renderCodexModal(force);
+      else if (typeof c.requestRender === 'function') c.requestRender(force);
+    };
+
+    const { headDiv, filtersDiv, filterBtnsSpan, searchInp, bodyDiv } = shell;
+    const view = UI.creatureCodex;
+    const entries = (state.entries || []).filter(entry => entry.subdomain === 'monster');
+    const unlocked = state.unlocked || {};
+    const modes = state.poolModes || {};
+    const mutedIds = new Set(state.mutedIds || []);
+    const lights = state.fragmentLights || {};
+    const fragmentMode = state.fragmentMode === 'story' ? 'story' : 'peek';
+    const chatRevision = state.chatRevision || 0;
+    if (view.chatRevision !== chatRevision) {
+      view.chatRevision = chatRevision;
+      clearCreaturePeek(UI);
+      dismissCreatureFragmentConfirm(UI);
+    }
+
+    const canSetMode = typeof opts.setCreatureFragmentMode === 'function';
+    const canReset = typeof opts.resetCreatureFragments === 'function';
+    const canBatchFeed = typeof opts.batchFeedCreatures === 'function';
+    const updateFragments = async (action, focusSelector) => {
+      if (view.pending || UI.creatureCodex.confirmDialog || (opts.getCreatureState?.()?.chatRevision || 0) !== chatRevision) return;
+      view.pending = true;
+      try {
+        const res = action();
+        if (res && typeof res.then === 'function') await res;
+        triggerRender(true);
+        if (UI.codexOpen && UI.codexDomain === 'creature' && focusSelector && view.chatRevision === chatRevision) {
+          UI.codexModal?.querySelector(focusSelector)?.focus?.({ preventScroll: true });
+        }
+      } finally {
+        view.pending = false;
+      }
+    };
+
+    const rows = new Map((state.rows || []).map(row => [row.entry.codexId, row]));
+    const categories = ['自然', '元素', '亚龙', '不死', '异种', '传说级', '事件总纲'];
+    const badge = entry => ({ 传说级: '传说', 事件总纲: '总纲' })[entry.category] || entry.category;
+    const hidden = entry => !view.browseAll && !unlocked[entry.codexId];
+    const pickKeys = new Map(entries.map((entry, index) => [entry, unlocked[entry.codexId] ? entry.codexId : `unknown-${index}`]));
+    const collected = entries.filter(entry => Boolean(unlocked[entry.codexId])).length;
+    const needle = String(view.search || '').trim().toLowerCase();
+    const filtered = entries.filter(entry => {
+      if (view.category !== 'all' && entry.category !== view.category) return false;
+      if (view.level !== 'all' && !entry.lifeLevels.includes(Number(view.level))) return false;
+      if (view.status !== 'all' && Boolean(unlocked[entry.codexId]) !== (view.status === 'unlocked')) return false;
+      if (!needle) return true;
+      const light = lights[entry.codexId];
+      const visibleFragments = view.browseAll
+        ? (entry.fragments || [])
+        : unlocked[entry.codexId]
+          ? (entry.fragments || []).filter(fragment =>
+            Object.hasOwn(light?.manual || {}, fragment.key) || Object.hasOwn(light?.encounter || {}, fragment.key))
+          : [];
+      const haystack = hidden(entry)
+        ? entry.category
+        : [entry.name, entry.category, ...visibleFragments.map(item => `${item.name || ''} ${item.text || ''}`)].join(' ');
+      return haystack.toLowerCase().includes(needle);
+    });
+    filtered.sort((a, b) => (rows.get(b.codexId)?.probability || 0) - (rows.get(a.codexId)?.probability || 0)
+      || (hidden(a) || hidden(b) ? 0 : a.name.localeCompare(b.name, 'zh')));
+
+    const setupKey = JSON.stringify([view.category, view.level, view.status, state.enabled, collected, entries.length, view.browseAll, fragmentMode, chatRevision, filtered.length]);
+    if (domainChanged || shell.creatureSetupKey !== setupKey) {
+      shell.creatureSetupKey = setupKey;
+      headDiv.innerHTML = `<div class="aw-card-title">阿斯塔利亚 · 世界 Demo <span class="aw-note-muted">生物图鉴</span> <span class="aw-tag-pill">已收录 ${collected}/${entries.length}</span>${state.enabled ? '' : ' <span class="aw-tag-pill">Demo 已关闭</span>'}</div>
+        <div class="aw-creature-fragment-controls">
+          ${canSetMode ? `<span class="aw-creature-fragment-controls" role="group" aria-label="图鉴遮罩模式">
+            <button type="button" class="aw-chip${fragmentMode === 'story' ? ' aw-chip--on' : ''}" data-aw-creature-fragment-mode="story" aria-pressed="${fragmentMode === 'story'}" title="将手动翻开的条目与字段写入记录并喂给故事正文">告诉正文</button>
+            <button type="button" class="aw-chip${fragmentMode === 'peek' ? ' aw-chip--on' : ''}" data-aw-creature-fragment-mode="peek" aria-pressed="${fragmentMode === 'peek'}" title="仅在本地临时翻开遮罩查看，不写入聊天变量或故事正文">偷偷看</button>
+          </span>` : ''}
+          ${canReset ? '<button type="button" class="aw-chip" data-aw-creature-fragment-reset="all" title="清除全部字段点亮与临时偷看；保留遭遇建卡，移除仅手动建卡的条目">全部重置</button>' : ''}
+          <button type="button" class="aw-chip${view.browseAll ? ' aw-chip--on' : ''}" data-aw-creature-explore="1" aria-pressed="${view.browseAll}" title="默认以手账遮罩探索；开启全览后拉开全部遮罩完整查阅资料，不写入聊天变量或故事正文">全览</button>
+          <button type="button" class="aw-close-btn" data-aw-cx="close" aria-label="关闭生物图鉴">×</button>
+        </div>`;
+
+      headDiv.querySelectorAll('[data-aw-creature-fragment-mode]').forEach(button => {
+        button.onclick = ev => {
+          ev.stopPropagation();
+          if (UI.creatureCodex.confirmDialog) return;
+          const next = button.getAttribute('data-aw-creature-fragment-mode');
+          const current = opts.getCreatureState?.() || {};
+          if (view.pending || next === (current.fragmentMode === 'story' ? 'story' : 'peek')) return;
+          const change = () => updateFragments(() => {
+            clearCreaturePeek(UI);
+            return opts.setCreatureFragmentMode(next);
+          }, `[data-aw-creature-fragment-mode="${next}"]`);
+          if (next === 'peek' && Object.values(current.fragmentLights || {}).some(light => Object.keys(light?.manual || {}).length)) {
+            openCreatureConfirmDialog(UI, {
+              message: '切回偷看模式将重置本次手动喂给故事正文的遮罩进度，是否继续？',
+              acceptLabel: '清除手动点亮并切换',
+              onAccept: change,
+              focusSelector: '[data-aw-creature-fragment-mode="peek"]'
+            });
+          } else {
+            change();
+          }
+        };
+      });
+
+      const resetAll = headDiv.querySelector('[data-aw-creature-fragment-reset="all"]');
+      if (resetAll) {
+        resetAll.onclick = ev => {
+          ev.stopPropagation();
+          if (UI.creatureCodex.confirmDialog) return;
+          updateFragments(() => {
+            clearCreaturePeek(UI);
+            return opts.resetCreatureFragments();
+          }, '[data-aw-creature-fragment-reset="all"]');
+        };
+      }
+
+      const exploreBtn = headDiv.querySelector('[data-aw-creature-explore]');
+      if (exploreBtn) {
+        exploreBtn.onclick = ev => {
+          ev.stopPropagation();
+          if (UI.creatureCodex.confirmDialog) return;
+          clearCreaturePeek(UI);
+          view.browseAll = !view.browseAll;
+          view.search = '';
+          triggerRender(true);
+          headDiv.querySelector('[data-aw-creature-explore]')?.focus?.({ preventScroll: true });
+        };
+      }
+
+      const closeBtn = headDiv.querySelector('[data-aw-cx="close"]');
+      if (closeBtn) {
+        closeBtn.onclick = ev => {
+          ev.stopPropagation();
+          if (UI.creatureCodex.confirmDialog) return;
+          UI.codexOpen = false;
+          if (typeof c.renderToolbar === 'function') c.renderToolbar();
+          triggerRender(false);
+        };
+      }
+
+      const filter = (key, label, choices) => `<label>${label} <select class="aw-chip" data-aw-creature-filter="${key}" aria-label="${label}">${choices.map(([value, text]) =>
+        `<option value="${esc(value)}"${view[key] === value ? ' selected' : ''}>${esc(text)}</option>`).join('')}</select></label>`;
+      const batchDisabled = !canBatchFeed || !filtered.length;
+      const batchTitle = !filtered.length
+        ? '当前筛选条件下暂无可喂给正文的生物条目'
+        : fragmentMode === 'story'
+          ? '将当前筛选出的生物条目全部点亮并授权喂给故事正文（弹窗预报 Token 后确认）'
+          : '点击后将切至「告诉正文」并把当前筛选出的生物全部点亮（弹窗预报 Token 后确认）';
+      filterBtnsSpan.innerHTML = `<button type="button" class="aw-chip aw-chip--on" aria-pressed="true">魔物</button>
+        <button type="button" class="aw-chip" disabled title="普通生态子区尚无条目">普通生态</button>
+        ${filter('category', '大类', [['all', '全部'], ...categories.map(category => [category, category])])}
+        ${filter('level', '生命层级', [['all', '全部'], ...[1, 2, 3, 4, 5, 6].map(level => [String(level), `${level} 级`])])}
+        ${filter('status', '收录状态', [['all', '全部'], ['unlocked', '已收录'], ['locked', '未收录']])}
+        ${canBatchFeed ? `<button type="button" class="aw-chip" data-aw-creature-batch-feed="1"${batchDisabled ? ' disabled' : ''} title="${esc(batchTitle)}">按当前筛选喂给正文</button>` : ''}`;
+      filterBtnsSpan.querySelectorAll('[data-aw-creature-filter]').forEach(select => {
+        select.onchange = () => {
+          if (UI.creatureCodex.confirmDialog) return;
+          view[select.getAttribute('data-aw-creature-filter')] = select.value;
+          triggerRender(true);
+        };
+      });
+    }
+
+    const batchFeedBtn = filterBtnsSpan.querySelector('[data-aw-creature-batch-feed]');
+    if (batchFeedBtn) {
+      batchFeedBtn.onclick = ev => {
+        ev.stopPropagation();
+        if (UI.creatureCodex.confirmDialog || view.pending || !filtered.length) return;
+        const current = opts.getCreatureState?.() || {};
+        const curLights = current.fragmentLights || {};
+        const curUnlocked = current.unlocked || {};
+        let unlitCount = 0;
+        let totalBatchTokens = 0;
+        for (const entry of filtered) {
+          const frags = entry.fragments || [];
+          const lit = new Set([
+            ...Object.keys(curLights[entry.codexId]?.encounter || {}),
+            ...Object.keys(curLights[entry.codexId]?.manual || {})
+          ]);
+          const isFullyLit = Boolean(curUnlocked[entry.codexId]) && frags.every(f => lit.has(f.key));
+          if (!isFullyLit) unlitCount += 1;
+          const fullPrompt = buildCreatureBluePrompt(entry, frags.map(f => f.key));
+          totalBatchTokens += estimateTextTokens(fullPrompt);
+        }
+        const totalCount = filtered.length;
+        const avgTokens = totalCount > 0 ? Math.round(totalBatchTokens / totalCount) : 0;
+        const targetIds = filtered.map(e => e.codexId);
+        openCreatureConfirmDialog(UI, {
+          message: `将把当前筛选出的 ${totalCount} 条生物（${unlitCount} 条未全亮）全部点亮并设为可喂给正文，预计单轮触发全档案时每条约 ${avgTokens} Tokens，整批合计约 ${totalBatchTokens} Tokens，是否继续？`,
+          acceptLabel: '确认喂给正文',
+          focusSelector: '[data-aw-creature-batch-feed]',
+          onAccept: () => updateFragments(() => {
+            clearCreaturePeek(UI);
+            return opts.batchFeedCreatures(targetIds);
+          }, '[data-aw-creature-batch-feed]')
+        });
+      };
+    }
+
+    filtersDiv.style.display = 'flex';
+    searchInp.setAttribute('placeholder', '搜生物/关键词…');
+    if ((!shell.isComposing || !shell.isComposing()) && searchInp.value !== view.search) searchInp.value = view.search;
+    bodyDiv.setAttribute('class', 'aw-codex-body');
+
+    const selected = filtered.find(entry => entry.codexId === view.selected || entry.name === view.selected) || filtered[0];
+    view.selected = selected?.codexId || '';
+    if (pageState) {
+      pageState.selectedId = view.selected;
+      pageState.search = view.search || '';
+    }
+    if (view.peekEntry !== view.selected || fragmentMode !== 'peek') clearCreaturePeek(UI);
+
+    const tierLabel = entry => {
+      const { min, max } = entry.lifeLevel;
+      return min == null ? '层级未标注' : min === max ? `第${min}层级` : `第${min}–${max}层级`;
+    };
+    const statusLabel = entry => unlocked[entry.codexId] ? '已收录' : '未收录';
+
+    const dirItems = filtered.map(entry => ({
+      id: pickKeys.get(entry),
+      pickAttrName: 'data-aw-creature-pick',
+      pickAttrValue: pickKeys.get(entry),
+      active: entry === selected,
+      title: hidden(entry) ? `??? · 未知${entry.category}` : entry.name,
+      subtitle: `[${badge(entry)}] · ${tierLabel(entry)}`,
+      badgeHtml: `<span class="aw-tag-pill">${esc(creatureProbabilityLabel(rows.get(entry.codexId)))}</span>`
+    }));
+
+    let detailHtml = '<div class="aw-note-muted">当前筛选条件下暂无魔物条目。</div>';
+    if (selected) {
+      const row = rows.get(selected.codexId);
+      const mode = modes[selected.codexId] || row?.basePoolMode || 'normal';
+      const muted = mutedIds.has(selected.codexId);
+      const entryLights = lights[selected.codexId] || {};
+      const hasEntryPeek = fragmentMode === 'peek' && view.peekEntry === selected.codexId && view.peekFields.size > 0;
+      const hasEntryRecord = Boolean(
+        hasEntryPeek ||
+        unlocked[selected.codexId] ||
+        Object.keys(entryLights.manual || {}).length ||
+        Object.keys(entryLights.encounter || {}).length
+      );
+      const canResetEntry = Boolean((canReset || hasEntryPeek) && hasEntryRecord);
+      const resetTitle = canResetEntry
+        ? '清除本条目字段点亮与临时偷看；若仅手动建卡则退回未收录'
+        : '当前条目尚无收录或点亮记录可重置';
+      const resetHtml = `<button type="button" class="aw-seg-btn" data-aw-creature-fragment-reset="entry"${canResetEntry ? '' : ' disabled'} title="${esc(resetTitle)}">重置</button>`;
+      const controls = renderSegmentedPolicyHtml({
+        mode,
+        muted,
+        modeAttr: 'data-aw-creature-pool',
+        muteAttr: 'data-aw-creature-pool',
+        allowDown: typeof opts.setCreaturePoolMode === 'function',
+        allowNormal: typeof opts.setCreaturePoolMode === 'function',
+        allowUp: typeof opts.setCreaturePoolMode === 'function',
+        allowMute: typeof opts.toggleCreatureMuted === 'function',
+        ariaLabel: '生物随机池与档案',
+        extraHtml: resetHtml
+      });
+
+      const concealed = !unlocked[selected.codexId];
+      const titlePeeked = concealed && !view.browseAll && fragmentMode === 'peek' && view.peekEntry === selected.codexId && view.peekFields.has('__title__');
+      const showTrueTitle = !concealed || view.browseAll || titlePeeked;
+      const showTrueVisual = !concealed || view.browseAll;
+      const { manual = {}, encounter = {} } = concealed ? {} : entryLights;
+      const canReveal = !view.browseAll && (fragmentMode === 'peek' || typeof opts.toggleCreatureFragment === 'function');
+      const regionHints = (selected.geography?.regionIds || []).slice(0, 3).map(id => REGION_BY_ID[id]?.name).filter(Boolean);
+      const exploration = `<div class="aw-lore-sec" data-aw-creature-clue="1">
+        <div class="aw-lore-lbl">出没线索</div>
+        <div>${regionHints.length ? `可在 ${esc(regionHints.join('、'))} 一带寻找。` : '暂无可确认的出没地貌。'}</div>
+        <div class="aw-note-muted">近距遭遇后建卡，首次只点亮可观察到的档案字段。</div>
+      </div>`;
+
+      let titleHtml;
+      if (!concealed || view.browseAll) {
+        const canRetractTitle = !concealed && !view.browseAll && !state.encountered?.has(selected.codexId) && Object.keys(manual).length > 0 && fragmentMode === 'story' && typeof opts.toggleCreatureFragment === 'function';
+        titleHtml = canRetractTitle
+          ? `<div class="aw-card-title" data-aw-creature-title="unlocked"><button type="button" class="aw-creature-fragment aw-creature-fragment--manual aw-creature-title-btn" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="manual" aria-pressed="true" aria-label="生物真名：收回手动建卡" title="已手动点亮建卡 · 点击盖回遮罩">${esc(selected.name)}</button></div>`
+          : `<div class="aw-card-title" data-aw-creature-title="${view.browseAll && concealed ? 'browse' : 'unlocked'}">${esc(selected.name)}</div>`;
+      } else if (titlePeeked) {
+        titleHtml = `<div class="aw-card-title" data-aw-creature-title="peek"><button type="button" class="aw-creature-fragment aw-creature-fragment--peek aw-creature-title-btn" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="peek" aria-pressed="true" aria-label="生物真名：盖回遮罩" title="仅临时偷看 · 点击盖回遮罩">${esc(selected.name)}</button></div>`;
+      } else {
+        titleHtml = `<div class="aw-card-title"><button type="button" class="aw-creature-fragment aw-creature-title-mask" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="hidden" aria-pressed="false" aria-label="未知${esc(selected.category)}生物真名：${fragmentMode === 'story' ? '建卡并点亮真名' : '临时偷看真名'}" title="${fragmentMode === 'story' ? '点击建卡并点亮真名（告诉故事正文）' : '点击临时翻开真名偷看一眼'}"><span class="aw-creature-mask" aria-hidden="true"></span></button></div>`;
+      }
+
+      detailHtml = `${titleHtml}
+        <div class="aw-chip-row"><span class="aw-tag-pill">${esc(showTrueTitle ? (selected.classification || selected.category) : selected.category)}</span><span class="aw-tag-pill">${esc(tierLabel(selected))}</span><span class="aw-tag-pill">${statusLabel(selected)}</span>${selected.rarityLabel ? `<span class="aw-tag-pill" data-aw-creature-rarity="1">${esc(selected.rarityLabel)}</span>` : ''}${controls}</div>
+        ${renderCreatureImageHtml(selected, !showTrueVisual)}
+        ${formatCreatureRadar(row, view.radarOpen, UI.codexTheme)}
+        ${concealed && !view.browseAll ? exploration : ''}
+        ${formatCreatureSections(selected, UI.codexTheme, { mode: fragmentMode, canReveal, manual, encounter, peek: view.peekFields, browseAll: view.browseAll })}`;
+    }
+
+    const theme = esc(UI.codexTheme || 'journal');
+    const explanation = creaturePoolExplanation(state.enabled, state.poolSummary);
+    const poolBanner = `<div class="aw-creature-pool-summary aw-creature-pool-summary--${theme}" data-aw-creature-pool-summary="1">${esc(explanation)}</div>`;
+    const bodySig = `${poolBanner}|${dirItems.map(i => `${i.id}:${i.active}:${i.title}:${i.badgeHtml}`).join(',')}|${detailHtml}`;
+    const filterKey = JSON.stringify([view.category, view.level, view.status, view.search, view.browseAll, chatRevision]);
+    if (!domainChanged && shell.creatureBodyHtml === bodySig && shell.creatureFilterKey === filterKey) return;
+
+    const keepList = !domainChanged && shell.creatureFilterKey === filterKey;
+    const keepReader = !domainChanged && shell.creatureSelected === view.selected;
+    const listScroll = keepList ? (bodyDiv.querySelector('.aw-codex-list')?.scrollTop || 0) : 0;
+    const readerScroll = keepReader ? (bodyDiv.querySelector('.aw-codex-reader')?.scrollTop || 0) : 0;
+    shell.creatureBodyHtml = bodySig;
+    shell.creatureFilterKey = filterKey;
+    shell.creatureSelected = view.selected;
+
+    const dirCfg = {
+      items: dirItems,
+      headerSlotHtml: poolBanner,
+      pickAttrName: 'data-aw-creature-pick',
+      savedScrollTop: listScroll,
+      emptyText: '当前筛选条件下暂无魔物条目。',
+      isLocked: () => Boolean(UI.creatureCodex.confirmDialog),
+      onSelect: key => {
+        view.selected = filtered.find(entry => pickKeys.get(entry) === key)?.codexId || '';
+        triggerRender(true);
+      }
+    };
+    bodyDiv.innerHTML = `${renderDirectoryTreeHtml(dirCfg)}<div class="aw-codex-reader aw-codex-reader--${theme}">${detailHtml}</div>`;
+    bindDirectoryTreeEvents(bodyDiv.querySelector('.aw-codex-list') || bodyDiv, dirCfg);
+    const readerEl = bodyDiv.querySelector('.aw-codex-reader');
+    if (readerScroll && readerEl) readerEl.scrollTop = readerScroll;
+    const readerDiv = bodyDiv;
+
+    if (selected) {
+      bindCreatureImageEl(readerDiv, selected, UI.doc, selected.category, element => {
+        if (!element) return;
+        view.lightbox = { id: selected.codexId, chatRevision, element };
+        revalidateCreatureCodexLightbox(UI, opts.getCreatureState?.());
+      });
+    }
+
+    const resetEntry = readerDiv.querySelector('[data-aw-creature-fragment-reset="entry"]');
+    if (resetEntry && selected) {
+      resetEntry.onclick = ev => {
+        ev.stopPropagation();
+        if (UI.creatureCodex.confirmDialog || resetEntry.disabled || resetEntry.hasAttribute?.('disabled')) return;
+        updateFragments(() => {
+          clearCreaturePeek(UI);
+          return canReset ? opts.resetCreatureFragments(selected.codexId) : undefined;
+        }, '[data-aw-creature-fragment-reset="entry"]');
+      };
+    }
+
+    const titleMaskBtn = readerDiv.querySelector('[data-aw-creature-title-mask]');
+    if (titleMaskBtn && selected) {
+      titleMaskBtn.onclick = ev => {
+        ev.stopPropagation();
+        if (UI.creatureCodex.confirmDialog || (opts.getCreatureState?.()?.chatRevision || 0) !== chatRevision) return;
+        const focusTitle = () => bodyDiv.querySelector('[data-aw-creature-title-mask]')?.focus?.({ preventScroll: true });
+        if (fragmentMode === 'story') {
+          updateFragments(() => opts.toggleCreatureFragment(selected.codexId, '__title__')).then(() => {
+            if (UI.codexOpen && UI.codexDomain === 'creature' && view.chatRevision === chatRevision) focusTitle();
+          });
+        } else {
+          view.peekEntry = selected.codexId;
+          if (view.peekFields.has('__title__')) view.peekFields.delete('__title__');
+          else view.peekFields.add('__title__');
+          triggerRender(true);
+          focusTitle();
+        }
+      };
+    }
+
+    readerDiv.querySelectorAll('[data-aw-creature-fragment]').forEach(button => {
+      if (String(button.tagName || '').toLowerCase() !== 'button') return;
+      button.onclick = ev => {
+        ev.stopPropagation();
+        if (UI.creatureCodex.confirmDialog || (opts.getCreatureState?.()?.chatRevision || 0) !== chatRevision) return;
+        const key = button.getAttribute('data-aw-creature-fragment');
+        const focus = () => Array.from(bodyDiv.querySelectorAll('[data-aw-creature-fragment]'))
+          .find(control => String(control.tagName || '').toLowerCase() === 'button' && control.getAttribute('data-aw-creature-fragment') === key)?.focus?.({ preventScroll: true });
+        if (fragmentMode === 'story') {
+          updateFragments(() => opts.toggleCreatureFragment(selected.codexId, key)).then(() => {
+            if (UI.codexOpen && UI.codexDomain === 'creature' && view.chatRevision === chatRevision) focus();
+          });
+        } else {
+          view.peekEntry = selected.codexId;
+          if (view.peekFields.has(key)) view.peekFields.delete(key);
+          else view.peekFields.add(key);
+          triggerRender(true);
+          focus();
+        }
+      };
+    });
+
+    const radarToggle = readerDiv.querySelector('[data-aw-creature-radar-toggle]');
+    if (radarToggle) {
+      radarToggle.onclick = () => {
+        if (UI.creatureCodex.confirmDialog) return;
+        view.radarOpen = !view.radarOpen;
+        triggerRender(true);
+        bodyDiv.querySelector('[data-aw-creature-radar-toggle]')?.focus?.({ preventScroll: true });
+      };
+    }
+
+    if (selected) {
+      const poolButtons = readerDiv.querySelectorAll('[data-aw-creature-pool]');
+      const runPoolAction = async fn => {
+        poolButtons.forEach(control => { control.disabled = true; });
+        try {
+          await fn();
+          triggerRender(true);
+        } finally {
+          poolButtons.forEach(control => { control.disabled = false; });
+        }
+      };
+      bindSegmentedPolicyEvents(readerDiv, {
+        modeAttr: 'data-aw-creature-pool',
+        muteAttr: 'data-aw-creature-pool',
+        isLocked: () => Boolean(UI.creatureCodex.confirmDialog),
+        onModeChange: choice => {
+          if (typeof opts.setCreaturePoolMode === 'function') {
+            runPoolAction(() => opts.setCreaturePoolMode(selected.codexId, choice));
+          }
+        },
+        onMuteToggle: () => {
+          if (typeof opts.toggleCreatureMuted === 'function') {
+            runPoolAction(() => opts.toggleCreatureMuted(selected.codexId));
+          }
+        }
+      });
+    }
+  }
+
+  return {
+    id: 'creature',
+    label: '生物',
+    title: '生物图鉴',
+    order: 20,
+    isVisible: liveCtx => {
+      const opts = (liveCtx && liveCtx.opts) || baseCtx.opts || {};
+      return typeof opts.getCreatureState === 'function';
+    },
+    initialState: () => ({ search: '', selectedId: '' }),
+    onOpenTerm(termName, pageState, liveCtx) {
+      const targetUI = (liveCtx && liveCtx.UI) || baseCtx.UI;
+      const name = String(termName || '');
+      if (targetUI && targetUI.creatureCodex) {
+        Object.assign(targetUI.creatureCodex, {
+          category: 'all',
+          level: 'all',
+          status: 'all',
+          search: '',
+          selected: name
+        });
+      }
+      if (pageState) {
+        pageState.selectedId = name;
+        pageState.search = '';
+      }
+    },
+    clearCreaturePeek: targetUI => clearCreaturePeek(targetUI || baseCtx.UI),
+    dismissCreatureFragmentConfirm: targetUI => dismissCreatureFragmentConfirm(targetUI || baseCtx.UI),
+    revalidateCreatureCodexLightbox: (stateOrUI, stateOrClose, close) => {
+      if (stateOrUI && stateOrUI.creatureCodex) {
+        return revalidateCreatureCodexLightbox(stateOrUI, stateOrClose, Boolean(close));
+      }
+      return revalidateCreatureCodexLightbox(baseCtx.UI, stateOrUI, Boolean(stateOrClose));
+    },
+    render: renderCreatureCodexPage
+  };
+}
+
+module.exports = {
+  createCreatureCodexPage
+};

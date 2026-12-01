@@ -4,6 +4,11 @@
 const { renderWeatherIcon } = require('./icons');
 const { findBracketedLoreTerms, parseBracketPair, stripWorkshopMeta, DEFAULT_WEATHER_BRACKET } = require('./loreScanner');
 const { REGION_BY_ID } = require('./regions');
+const { openAwImageLightbox } = require('./ui/host/overlayManager');
+const { formatLoreJournalHtml } = require('./ui/units/loreArticleUnit');
+const { syncThemeVariablesTo } = require('./ui/host/docBridge');
+const { wireBoxCornerResize } = require('./ui/host/gestureKit');
+const { mountOrUpdateDirectoryTree } = require('./ui/units/directoryTreeUnit');
 
 const TF_STYLE_VER = '1.5.6-creature-polish-v2' + (typeof ASTARIA_BUILD_TOKEN === 'string' && ASTARIA_BUILD_TOKEN ? ':' + ASTARIA_BUILD_TOKEN : '');
 const TF_STYLE_ID = '__astaria_text_float_css__';
@@ -60,83 +65,6 @@ function distillBrief(entry) {
   if (quoteText) return quoteText;
   if (entry.summary && !String(entry.summary).endsWith('…')) return String(entry.summary).trim();
   return content.trim() || String(entry.summary || `${entry.name}已显现。`);
-}
-
-function formatLoreJournalHtml(entry, themeId) {
-  if (!entry) return '';
-  const theme = themeId || 'journal';
-  const raw = String(entry.content || '').replace(/<%#[\s\S]*?%>/g, '').trim();
-  if (theme === 'minimal') {
-    return `<div class="aw-mj-para">${escTf(raw || distillBrief(entry) || '暂无详细记述。')}</div>`;
-  }
-  const sections = [];
-  let cur = null;
-  raw.split(/\r?\n/).forEach((orig, idx) => {
-    const line = orig.trim();
-    if (!line) return;
-    if (idx === 0 && /^[^：:]{2,18}[-—][^：:]{1,24}[：:]\s*$/.test(line)) return;
-    if (idx === 0 && entry.name && line.replace(/[：:]\s*$/, '').endsWith(entry.name)) return;
-    const kv = /^([^\s：:]{2,12})[：:]\s*(.*)$/.exec(line);
-    if (kv) {
-      cur = { key: kv[1].trim(), lines: kv[2] ? [kv[2]] : [] };
-      sections.push(cur);
-    } else if (cur) {
-      cur.lines.push(line);
-    } else {
-      cur = { key: '', lines: [line] };
-      sections.push(cur);
-    }
-  });
-
-  if (!sections.length) {
-    return `<div class="aw-mj-sec"><div class="aw-mj-lbl">☀ 景象</div><div style="white-space:pre-wrap">${escTf(distillBrief(entry) || '暂无详细记述。')}</div></div>`;
-  }
-
-  const QUOTE_KEYS = /^(?:旅人手记|星象纪要|灾厄纪要|纪要|手记)$/;
-  const META_KEYS = /^(?:天象层级|气象层级|气象图标|图标|预报简介|地图简介|常见地带|显现地带|时令倾向|出现条件|触发倾向|源头|交融源头|触发与门槛|灾厄门槛|门槛)$/;
-  const HOOK_KEYS = /^(?:旅途钩子|观测影响|余韵|交互提示)$/;
-  let h = theme === 'parchment' ? '<div class="aw-mj-scroll-div">══ ✦ ══</div>' : '';
-  const metaRows = [];
-  const flushMeta = () => {
-    if (!metaRows.length) return;
-    if (theme === 'archive') {
-      h += '<table class="aw-mj-table">';
-      metaRows.forEach(m => {
-        h += `<tr><th>${escTf(m.key)}</th><td style="white-space:pre-wrap">${escTf(m.text)}</td></tr>`;
-      });
-      h += '</table>';
-    } else {
-      h += '<div class="aw-mj-meta">';
-      metaRows.forEach(m => {
-        h += `<div><span class="aw-mj-chip">${escTf(m.key)}</span><span style="white-space:pre-wrap">${escTf(m.text)}</span></div>`;
-      });
-      h += '</div>';
-    }
-    metaRows.length = 0;
-  };
-
-  sections.forEach(sec => {
-    if (/^(?:图鉴配图|配图|插图|图片|气象图标|图标)$/.test(sec.key)) return;
-    const text = sec.lines.join('\n').trim();
-    if (!text && !sec.key) return;
-    if (META_KEYS.test(sec.key)) {
-      metaRows.push({ key: sec.key, text });
-      return;
-    }
-    flushMeta();
-    if (QUOTE_KEYS.test(sec.key)) {
-      h += `<div class="aw-mj-quote"><div class="aw-mj-lbl">✦ ${escTf(sec.key)}</div><div style="white-space:pre-wrap">${escTf(text)}</div></div>`;
-    } else if (HOOK_KEYS.test(sec.key)) {
-      h += `<div class="aw-mj-hook"><div class="aw-mj-lbl">⚑ ${escTf(sec.key)}</div><div style="white-space:pre-wrap">${escTf(text)}</div></div>`;
-    } else if (sec.key) {
-      const icon = sec.key === '景象' ? '☀ ' : '◈ ';
-      h += `<div class="aw-mj-sec"><div class="aw-mj-lbl">${icon}${escTf(sec.key)}</div><div style="white-space:pre-wrap">${escTf(text)}</div></div>`;
-    } else {
-      h += `<div class="aw-mj-sec" style="white-space:pre-wrap">${escTf(text)}</div>`;
-    }
-  });
-  flushMeta();
-  return h;
 }
 
 function isNodeSkipped(node, stopRoot) {
@@ -618,53 +546,7 @@ function bindCreatureImage(container, entry, doc, subtitle, onLightbox) {
 function openImageLightbox(doc, imageUrl, title, subtitle) {
   if (!doc || !imageUrl) return null;
   ensureTextFloatStyles(doc);
-  let lb = doc.getElementById('__aw_lightbox__');
-  if (!lb) {
-    lb = doc.createElement('div');
-    lb.id = '__aw_lightbox__';
-    (doc.body || doc.documentElement).appendChild(lb);
-  }
-  lb.removeAttribute?.('data-aw-creature-lightbox');
-  lb.innerHTML = `<div class="aw-lb-card" data-aw-lb-card="1">
-    <img class="aw-lb-img" src="${escTf(imageUrl)}" alt="${escTf(title || '天象配图')}">
-    <div class="aw-lb-cap">
-      <span>${escTf(title || '')}${subtitle ? ` · <span style="opacity:0.75;font-weight:500">${escTf(subtitle)}</span>` : ''}</span>
-      <button type="button" class="aw-lb-close" data-aw-lb-close="1">关闭 ✕</button>
-    </div>
-  </div>`;
-  lb.style.display = 'flex';
-
-  const close = () => {
-    lb.style.display = 'none';
-    lb.innerHTML = '';
-  };
-  lb.onclick = ev => {
-    if (ev && ev.stopPropagation) ev.stopPropagation();
-    const tgt = ev && ev.target;
-    if (tgt === lb || (tgt && tgt.getAttribute && tgt.getAttribute('data-aw-lb-close'))) {
-      close();
-    }
-  };
-  const img = lb.querySelector('.aw-lb-img');
-  if (img) {
-    img.onerror = () => {
-      close();
-    };
-  }
-  const btn = lb.querySelector('[data-aw-lb-close]');
-  if (btn) {
-    btn.onclick = ev => {
-      if (ev && ev.stopPropagation) ev.stopPropagation();
-      close();
-    };
-  }
-  const card = lb.querySelector('[data-aw-lb-card]');
-  if (card) {
-    card.onclick = ev => {
-      if (ev && ev.stopPropagation) ev.stopPropagation();
-    };
-  }
-  return lb;
+  return openAwImageLightbox(doc, imageUrl, title, subtitle);
 }
 
 function createTextFloatController(host, options) {
@@ -834,39 +716,23 @@ function createTextFloatController(host, options) {
 
   function wireCornerResize(gripEl, boxEl, kind) {
     if (!gripEl || !boxEl || !TF.doc) return;
-    const doc = TF.doc;
-    const startDrag = ev => {
-      if (ev && ev.stopPropagation) ev.stopPropagation();
-      if (ev && ev.preventDefault) ev.preventDefault();
-      cancelCloseTimer();
-      TF.resizing = true;
-      const pt = (ev && ev.touches && ev.touches[0]) || ev || {};
-      const startX = Number(pt.clientX) || 0;
-      const startY = Number(pt.clientY) || 0;
-      const Win = doc.defaultView || host;
-      const vw = (Win && Win.innerWidth) || 960;
-      const vh = (Win && Win.innerHeight) || 720;
-      const startW = (boxEl.offsetWidth && boxEl.offsetWidth > 60)
-        ? boxEl.offsetWidth
-        : (kind === 'mini' ? TF.prefs.miniWidth : TF.prefs.popWidth);
-      const startH = (boxEl.offsetHeight && boxEl.offsetHeight > 60)
-        ? boxEl.offsetHeight
-        : (kind === 'mini' ? TF.prefs.miniHeight : (TF.prefs.popMaxHeight || 180));
-
-      if (boxEl.classList && typeof boxEl.classList.add === 'function') {
-        boxEl.classList.add('aw-tf--resizing');
-      }
-
-      const onMove = mv => {
-        const mp = (mv && mv.touches && mv.touches[0]) || mv || {};
-        const dx = (Number(mp.clientX) || startX) - startX;
-        const dy = (Number(mp.clientY) || startY) - startY;
+    wireBoxCornerResize(TF.doc, boxEl, gripEl, {
+      host,
+      minW: kind === 'mini' ? 280 : 210,
+      maxW: kind === 'mini' ? 760 : 560,
+      minH: kind === 'mini' ? 220 : 120,
+      maxH: kind === 'mini' ? 620 : 560,
+      getSize: () => (kind === 'mini'
+        ? { width: TF.prefs.miniWidth, height: TF.prefs.miniHeight }
+        : { width: TF.prefs.popWidth, height: TF.prefs.popMaxHeight || 180 }),
+      onStart: () => { cancelCloseTimer(); TF.resizing = true; },
+      onResize: (w, h) => {
         if (kind === 'pop') {
-          TF.prefs.popWidth = Math.max(210, Math.min(Math.min(560, vw - 20), Math.round(startW + dx)));
-          TF.prefs.popMaxHeight = Math.max(120, Math.min(Math.min(560, vh - 24), Math.round(startH + dy)));
+          TF.prefs.popWidth = w;
+          TF.prefs.popMaxHeight = h;
         } else {
-          TF.prefs.miniWidth = Math.max(280, Math.min(Math.min(760, vw - 20), Math.round(startW + dx)));
-          TF.prefs.miniHeight = Math.max(220, Math.min(Math.min(620, vh - 24), Math.round(startH + dy)));
+          TF.prefs.miniWidth = w;
+          TF.prefs.miniHeight = h;
           const bodyEl = boxEl.querySelector ? boxEl.querySelector('.aw-mini-body') : null;
           if (bodyEl && bodyEl.classList) {
             if (TF.prefs.miniWidth < 370) bodyEl.classList.add('aw-mini-body--stack');
@@ -874,32 +740,9 @@ function createTextFloatController(host, options) {
           }
         }
         applySizeVars(boxEl, kind);
-      };
-
-      const onUp = () => {
-        TF.resizing = false;
-        if (boxEl.classList && typeof boxEl.classList.remove === 'function') {
-          boxEl.classList.remove('aw-tf--resizing');
-        }
-        if (typeof doc.removeEventListener === 'function') {
-          doc.removeEventListener('mousemove', onMove);
-          doc.removeEventListener('mouseup', onUp);
-          doc.removeEventListener('touchmove', onMove);
-          doc.removeEventListener('touchend', onUp);
-        }
-        saveTfPrefs();
-      };
-
-      if (typeof doc.addEventListener === 'function') {
-        doc.addEventListener('mousemove', onMove);
-        doc.addEventListener('mouseup', onUp);
-        doc.addEventListener('touchmove', onMove);
-        doc.addEventListener('touchend', onUp);
-      }
-    };
-
-    gripEl.onmousedown = startDrag;
-    gripEl.ontouchstart = startDrag;
+      },
+      onEnd: () => { TF.resizing = false; saveTfPrefs(); }
+    });
   }
 
   function isEnabled() {
@@ -1207,76 +1050,8 @@ function createTextFloatController(host, options) {
   }
 
   function syncThemeVarsTo(el) {
-    if (!el || !el.style || typeof el.style.setProperty !== 'function') return;
-    const vars = [
-      '--theme-card-bg', '--theme-card-border', '--theme-text-primary',
-      '--theme-text-secondary', '--theme-text-muted', '--theme-primary-bg',
-      '--theme-primary-text', '--theme-surface-muted', '--theme-window-bg'
-    ];
-    try {
-      const tfWin = TF.doc && TF.doc.defaultView;
-      if (tfWin && typeof tfWin.getComputedStyle === 'function') {
-        const fontSrc = TF.chatRoot || TF.doc.body || TF.doc.documentElement;
-        if (fontSrc) {
-          const cf = tfWin.getComputedStyle(fontSrc).fontFamily;
-          if (cf && String(cf).trim()) {
-            el.style.setProperty('--aw-chat-font', String(cf).trim());
-          }
-        }
-      }
-
-      // 1. Apply cached card theme immediately so there is zero red/default flash on first paint
-      const st = getTfStorage();
-      if (st) {
-        try {
-          const rawC = st.getItem(TF_THEME_CACHE_KEY);
-          if (rawC) {
-            const cached = JSON.parse(rawC);
-            if (cached && typeof cached === 'object') {
-              for (const v of vars) {
-                if (cached[v]) el.style.setProperty(v, String(cached[v]));
-              }
-            }
-          }
-        } catch (e) { /* ignore */ }
-      }
-
-      // 2. Read live card theme variables from [data-page="map"] or status iframe and refresh cache
-      const src = findThemeSourceEl();
-      if (src) {
-        const cs = src.win.getComputedStyle(src.el);
-        const captured = {};
-        for (const v of vars) {
-          const val = cs.getPropertyValue(v).trim();
-          if (val) {
-            el.style.setProperty(v, val);
-            captured[v] = val;
-          }
-        }
-        if (st && Object.keys(captured).length) {
-          try { st.setItem(TF_THEME_CACHE_KEY, JSON.stringify(captured)); } catch (e) { /* ignore */ }
-        }
-        return;
-      }
-
-      // 3. Fallback to SillyTavern's native frontend theme CSS vars (--SmartTheme*) if no status card exists
-      if (tfWin && typeof tfWin.getComputedStyle === 'function' && (TF.doc.body || TF.doc.documentElement)) {
-        const rootCs = tfWin.getComputedStyle(TF.doc.documentElement || TF.doc.body);
-        const pairs = [
-          ['--theme-card-bg', '--SmartThemeBlurTintColor'],
-          ['--theme-text-primary', '--SmartThemeBodyColor'],
-          ['--theme-text-secondary', '--SmartThemeBodyColor'],
-          ['--theme-card-border', '--SmartThemeBorderColor'],
-          ['--theme-primary-bg', '--SmartThemeEmColor'],
-          ['--theme-window-bg', '--SmartThemeBlurTintColor']
-        ];
-        for (const [dstV, srcV] of pairs) {
-          if (rootCs.getPropertyValue(dstV).trim()) continue;
-          const sv = rootCs.getPropertyValue(srcV).trim();
-          if (sv) el.style.setProperty(dstV, sv);
-        }
-      }
-    } catch (e) { /* ignore */ }
+    if (!el) return;
+    syncThemeVariablesTo(el, typeof opts.getThemeDoc === 'function' ? opts.getThemeDoc() : TF.doc, host);
   }
 
   function ensurePopover() {
@@ -1513,33 +1288,36 @@ function createTextFloatController(host, options) {
       };
     });
 
-    const prevMiniScroll = shell.listDiv.scrollTop || 0;
     const miniFilterSig = `${TF.miniBrowseAll}|${TF.miniFilterStatus}|${TF.miniFilterTier}|${TF.miniSearch}`;
     const keepMiniScroll = TF._lastMiniFilterSig === miniFilterSig;
     TF._lastMiniFilterSig = miniFilterSig;
 
-    shell.listDiv.innerHTML = filtered.map((e, idx) => {
-      const isSel = selected && selected.name === e.name;
-      const isUnl = Boolean(unlocked[e.name]);
-      const revealed = isUnl || TF.miniBrowseAll;
-      const tierLbl = TF_TIER_LABELS[e.tier] || '天象';
-      const displayName = revealed ? e.name : `??? · 未知${tierLbl}`;
-      return `<div class="aw-mini-item ${isSel ? 'aw-mini-item--sel' : ''} ${revealed ? '' : 'aw-mini-item--locked'}" data-aw-mc-pick="${idx}">
-        <span style="display:inline-flex;align-items:center;gap:4px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${renderWeatherIcon(revealed ? e.iconKey : 'cloudy', iconMode, 12)}<span>${escTf(displayName)}</span></span>
-        <span style="font-size:10px;opacity:0.75;flex-shrink:0">${isUnl ? '★' : '？'}</span>
-      </div>`;
-    }).join('') || '<div style="padding:8px;opacity:0.65;font-size:11px">无匹配条目</div>';
-    if (keepMiniScroll && prevMiniScroll > 0) shell.listDiv.scrollTop = prevMiniScroll;
-
-    shell.listDiv.querySelectorAll('[data-aw-mc-pick]').forEach(it => {
-      it.onclick = ev => {
-        if (ev && ev.stopPropagation) ev.stopPropagation();
-        const picked = filtered[Number(it.getAttribute('data-aw-mc-pick'))];
+    mountOrUpdateDirectoryTree(shell.listDiv, {
+      mode: 'flat',
+      listClass: 'aw-tf-mini-list',
+      pickAttrName: 'data-aw-mc-pick',
+      preserveScroll: keepMiniScroll,
+      emptyText: '无匹配条目',
+      items: filtered.map((e, idx) => ({ id: String(idx), entry: e })),
+      renderItemHtml: (it, idx) => {
+        const e = it.entry;
+        const isSel = selected && selected.name === e.name;
+        const isUnl = Boolean(unlocked[e.name]);
+        const revealed = isUnl || TF.miniBrowseAll;
+        const tierLbl = TF_TIER_LABELS[e.tier] || '天象';
+        const displayName = revealed ? e.name : `??? · 未知${tierLbl}`;
+        return `<div class="aw-mini-item ${isSel ? 'aw-mini-item--sel' : ''} ${revealed ? '' : 'aw-mini-item--locked'}" data-aw-mc-pick="${idx}">
+          <span style="display:inline-flex;align-items:center;gap:4px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${renderWeatherIcon(revealed ? e.iconKey : 'cloudy', iconMode, 12)}<span>${escTf(displayName)}</span></span>
+          <span style="font-size:10px;opacity:0.75;flex-shrink:0">${isUnl ? '★' : '？'}</span>
+        </div>`;
+      },
+      onSelect: idxStr => {
+        const picked = filtered[Number(idxStr)];
         if (picked && picked.name) {
           TF.miniSelectedName = picked.name;
           renderMiniCodex();
         }
-      };
+      }
     });
 
     const isRevealed = Boolean(selected && (unlocked[selected.name] || TF.miniBrowseAll));
@@ -2080,6 +1858,7 @@ function createTextFloatController(host, options) {
 module.exports = {
   createTextFloatController,
   openImageLightbox,
+  openAwImageLightbox,
   formatCreatureImage,
   bindCreatureImage,
   distillBrief,

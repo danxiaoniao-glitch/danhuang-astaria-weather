@@ -1,0 +1,1243 @@
+'use strict';
+
+const assert = require('assert');
+
+const {
+  renderDirectoryTreeHtml,
+  mountOrUpdateDirectoryTree,
+  createDirectoryTreeUnit
+} = require('../src/ui/units/directoryTreeUnit');
+const {
+  computePolygonRadarGeometry,
+  renderNDimViewHtml,
+  createNDimViewUnit
+} = require('../src/ui/units/ndimViewUnit');
+const {
+  renderSegmentedPolicyHtml,
+  bindSegmentedPolicyEvents,
+  renderDeclarativeFiltersHtml,
+  bindDeclarativeFiltersEvents
+} = require('../src/ui/units/filterToolbarUnit');
+const {
+  formatCreatureSections,
+  formatLoreSections,
+  formatLoreJournalHtml
+} = require('../src/ui/units/loreArticleUnit');
+const {
+  ensureWorkbenchShell,
+  updateWorkbenchShellHeader
+} = require('../src/ui/units/splitShellUnit');
+const {
+  createCodexPageRegistry,
+  registerGlobalCodexPage,
+  unregisterGlobalCodexPage,
+  getGlobalCustomCodexPages
+} = require('../src/ui/registry/codexPageRegistry');
+const {
+  createHudAppletRegistry
+} = require('../src/ui/registry/hudAppletRegistry');
+
+// ---------------------------------------------------------------------------
+// Lightweight self-contained mock DOM with nested HTML parser (zero browser deps)
+// ---------------------------------------------------------------------------
+const VOID_TAGS = new Set([
+  'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta',
+  'param', 'source', 'track', 'wbr', 'line', 'circle', 'polygon', 'path', 'rect'
+]);
+
+function decodeHtmlAttr(str) {
+  return String(str)
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&');
+}
+
+function parseAttributes(attrText) {
+  const attrs = {};
+  const re = /([a-zA-Z0-9_:-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+  let m;
+  while ((m = re.exec(attrText)) !== null) {
+    const key = m[1];
+    const val = m[2] !== undefined ? m[2] : m[3] !== undefined ? m[3] : m[4] !== undefined ? m[4] : '';
+    attrs[key] = decodeHtmlAttr(val);
+  }
+  return attrs;
+}
+
+function createMockDocument() {
+  function makeEl(tag, doc) {
+    const classSet = new Set();
+    const styleObj = {
+      _props: {},
+      setProperty(k, v) {
+        this._props[k] = String(v);
+        this[k] = String(v);
+      },
+      removeProperty(k) {
+        delete this._props[k];
+        delete this[k];
+      },
+      getPropertyValue(k) {
+        return this._props[k] || '';
+      }
+    };
+
+    const el = {
+      tagName: String(tag).toUpperCase(),
+      nodeType: 1,
+      style: styleObj,
+      attributes: {},
+      children: [],
+      parentElement: null,
+      parentNode: null,
+      ownerDocument: doc,
+      isConnected: true,
+      id: '',
+      className: '',
+      value: '',
+      disabled: false,
+      scrollTop: 0,
+      focused: false,
+      _html: '',
+      _text: '',
+      _listeners: {},
+      classList: {
+        _set: classSet,
+        add(c) {
+          classSet.add(c);
+          el.className = Array.from(classSet).join(' ');
+          el.attributes.class = el.className;
+        },
+        remove(c) {
+          classSet.delete(c);
+          el.className = Array.from(classSet).join(' ');
+          el.attributes.class = el.className;
+        },
+        toggle(c, force) {
+          const shouldAdd = force !== undefined ? Boolean(force) : !classSet.has(c);
+          if (shouldAdd) classSet.add(c);
+          else classSet.delete(c);
+          el.className = Array.from(classSet).join(' ');
+          el.attributes.class = el.className;
+          return shouldAdd;
+        },
+        contains(c) {
+          return classSet.has(c);
+        }
+      },
+      setAttribute(k, v) {
+        const str = String(v);
+        this.attributes[k] = str;
+        if (k === 'id') this.id = str;
+        if (k === 'class') {
+          this.className = str;
+          classSet.clear();
+          str.split(/\s+/).filter(Boolean).forEach(c => classSet.add(c));
+        }
+        if (k === 'disabled') this.disabled = true;
+        if (k === 'value') this.value = str;
+      },
+      getAttribute(k) {
+        return Object.prototype.hasOwnProperty.call(this.attributes, k) ? this.attributes[k] : null;
+      },
+      removeAttribute(k) {
+        delete this.attributes[k];
+        if (k === 'disabled') this.disabled = false;
+      },
+      appendChild(child) {
+        if (child.parentElement) {
+          child.parentElement.children = child.parentElement.children.filter(c => c !== child);
+        }
+        child.parentElement = this;
+        child.parentNode = this;
+        this.children.push(child);
+        return child;
+      },
+      remove() {
+        if (this.parentElement) {
+          this.parentElement.children = this.parentElement.children.filter(c => c !== this);
+        }
+        this.parentElement = null;
+        this.parentNode = null;
+        this.isConnected = false;
+      },
+      focus() {
+        this.focused = true;
+        doc.activeElement = this;
+      },
+      addEventListener(type, fn) {
+        (this._listeners[type] = this._listeners[type] || []).push(fn);
+      },
+      dispatchEvent(type, ev) {
+        const list = this._listeners[type] || [];
+        list.slice().forEach(fn => fn(ev));
+      },
+      matchesSelector(part) {
+        const p = part.trim();
+        if (!p) return false;
+        if (p.startsWith('#')) return this.id === p.slice(1);
+        if (p.startsWith('.')) return this.classList.contains(p.slice(1));
+        if (p.startsWith('[') && p.endsWith(']')) {
+          const inner = p.slice(1, -1);
+          const pIdx = inner.indexOf('^=');
+          const eqIdx = inner.indexOf('=');
+          if (pIdx > 0) {
+            const attr = inner.slice(0, pIdx).trim();
+            const val = inner.slice(pIdx + 2).trim().replace(/^["']|["']$/g, '');
+            return String(this.attributes[attr] || '').startsWith(val);
+          }
+          if (eqIdx > 0) {
+            const attr = inner.slice(0, eqIdx).trim();
+            const val = inner.slice(eqIdx + 1).trim().replace(/^["']|["']$/g, '');
+            return this.attributes[attr] === val;
+          }
+          return Object.prototype.hasOwnProperty.call(this.attributes, inner);
+        }
+        return this.tagName === p.toUpperCase();
+      },
+      querySelector(sel) {
+        return this.querySelectorAll(sel)[0] || null;
+      },
+      querySelectorAll(sel) {
+        const res = [];
+        const parts = String(sel).split(',').map(s => s.trim()).filter(Boolean);
+        const walk = node => {
+          for (const ch of node.children || []) {
+            if (parts.some(p => ch.matchesSelector(p))) {
+              res.push(ch);
+            }
+            walk(ch);
+          }
+        };
+        walk(this);
+        return res;
+      }
+    };
+
+    function serializeNode(node) {
+      const tag = node.tagName.toLowerCase();
+      const attrStr = Object.entries(node.attributes)
+        .map(([k, val]) => ` ${k}="${String(val).replace(/"/g, '&quot;')}"`)
+        .join('');
+      if (VOID_TAGS.has(tag)) return `<${tag}${attrStr}/>`;
+      const inner = node._html || (node._text + node.children.map(serializeNode).join(''));
+      return `<${tag}${attrStr}>${inner}</${tag}>`;
+    }
+
+    Object.defineProperty(el, 'innerHTML', {
+      get() {
+        if (this._html) return this._html;
+        return this._text + this.children.map(serializeNode).join('');
+      },
+      set(v) {
+        const html = String(v == null ? '' : v);
+        this._html = html;
+        this.children = [];
+        const stack = [this];
+        const tokenRe = /<(\/?)([a-zA-Z][a-zA-Z0-9-]*)([^>]*?)(\/?)>/g;
+        let lastIndex = 0;
+        let m;
+        while ((m = tokenRe.exec(html)) !== null) {
+          const textChunk = html.slice(lastIndex, m.index);
+          if (textChunk && stack.length > 0) {
+            stack[stack.length - 1]._text += decodeHtmlAttr(textChunk);
+          }
+          lastIndex = tokenRe.lastIndex;
+
+          const isClose = m[1] === '/';
+          const tagName = m[2].toLowerCase();
+          const attrStr = m[3] || '';
+          const selfClose = m[4] === '/' || VOID_TAGS.has(tagName);
+
+          if (isClose) {
+            for (let i = stack.length - 1; i >= 1; i--) {
+              if (stack[i].tagName.toLowerCase() === tagName) {
+                stack.length = i;
+                break;
+              }
+            }
+            continue;
+          }
+
+          const node = makeEl(tagName, doc);
+          const attrs = parseAttributes(attrStr);
+          for (const [ak, av] of Object.entries(attrs)) {
+            node.setAttribute(ak, av);
+          }
+          stack[stack.length - 1].appendChild(node);
+          if (!selfClose) {
+            stack.push(node);
+          }
+        }
+        const tail = html.slice(lastIndex);
+        if (tail && stack.length > 0) {
+          stack[stack.length - 1]._text += decodeHtmlAttr(tail);
+        }
+      }
+    });
+
+    Object.defineProperty(el, 'textContent', {
+      get() {
+        return this._text + this.children.map(c => c.textContent).join('');
+      },
+      set(v) {
+        this._text = String(v == null ? '' : v);
+        this.children = [];
+      }
+    });
+
+    return el;
+  }
+
+  const doc = {
+    activeElement: null,
+    createElement(tag) { return makeEl(tag, doc); },
+    getElementById(id) { return this.body.querySelector(`#${id}`); },
+    querySelector(sel) { return this.body.querySelector(sel); },
+    querySelectorAll(sel) { return this.body.querySelectorAll(sel); }
+  };
+  doc.body = makeEl('body', doc);
+  return doc;
+}
+
+// ---------------------------------------------------------------------------
+// Minimal test runner
+// ---------------------------------------------------------------------------
+let passed = 0;
+let failed = 0;
+const failures = [];
+
+function runTest(group, name, fn) {
+  try {
+    fn();
+    passed += 1;
+    console.log(`  [PASS] ${group} :: ${name}`);
+  } catch (err) {
+    failed += 1;
+    failures.push({ group, name, err });
+    console.error(`  [FAIL] ${group} :: ${name}\n    ${err && err.stack ? err.stack : err}`);
+  }
+}
+
+// ===========================================================================
+// Group 1: DirectoryTreeUnit
+// ===========================================================================
+console.log('\n[Group 1] DirectoryTreeUnit');
+
+runTest('DirectoryTreeUnit', 'flat mode renders headerSlotHtml, default items, and custom renderItemHtml', () => {
+  const flatHtml = renderDirectoryTreeHtml({
+    mode: 'flat',
+    headerSlotHtml: '<div class="aw-dir-hdr-slot">已收录 2 / 3</div>',
+    pickAttrName: 'data-aw-custom-pick',
+    items: [
+      { id: 'a', title: '生之雨', subtitle: '常见', active: true, iconHtml: '<i>*</i>', badgeHtml: '<span class="aw-pill">增</span>' },
+      { id: 'b', title: '赤潮', locked: true, muted: true }
+    ]
+  });
+  assert.ok(flatHtml.includes('<div class="aw-dir-hdr-slot">已收录 2 / 3</div>'), 'headerSlotHtml present');
+  assert.ok(flatHtml.includes('data-aw-custom-pick="a"'), 'custom pickAttrName applied');
+  assert.ok(flatHtml.includes('aw-codex-item--sel'), 'active item gets selected class');
+  assert.ok(flatHtml.includes('aria-pressed="true"'), 'active item gets aria-pressed=true');
+  assert.ok(flatHtml.includes('aw-codex-item--locked'), 'locked item gets locked class');
+  assert.ok(flatHtml.includes('data-aw-dir-muted="1"'), 'muted item gets muted attr');
+
+  const customHtml = renderDirectoryTreeHtml({
+    mode: 'flat',
+    items: [{ id: 'x', name: '自定义项' }],
+    renderItemHtml: (it, idx) => `<button type="button" data-aw-dir-pick="${it.id}">#${idx}:${it.name}</button>`
+  });
+  assert.ok(customHtml.includes('#0:自定义项'), 'custom renderItemHtml used');
+});
+
+runTest('DirectoryTreeUnit', 'grouped-tree renders headers, aria-expanded, toggles collapse and hides items', () => {
+  const doc = createMockDocument();
+  const host = doc.createElement('div');
+  const unit = createDirectoryTreeUnit({ mode: 'grouped-tree' });
+  const toggled = [];
+
+  const groupsData = [
+    {
+      id: 'natural',
+      label: '自然系',
+      items: [
+        { id: 'c1', title: '霞翼蝶', active: true },
+        { id: 'c2', title: '苔背龟' }
+      ]
+    },
+    {
+      id: 'elemental',
+      label: '元素系',
+      items: [{ id: 'c3', title: '风沙灵' }]
+    }
+  ];
+
+  const renderTree = () => unit.mount(host, {
+    groups: groupsData,
+    onToggleGroup: gid => toggled.push(gid)
+  });
+
+  let listEl = renderTree();
+  let hdrs = listEl.querySelectorAll('.aw-dir-group-hdr');
+  assert.strictEqual(hdrs.length, 2, 'renders 2 group headers');
+  assert.strictEqual(hdrs[0].getAttribute('aria-expanded'), 'true');
+  assert.strictEqual(listEl.querySelectorAll('[data-aw-dir-pick]').length, 3, 'all 3 items visible initially');
+
+  // Click first group header to collapse
+  listEl.onclick({ target: hdrs[0], stopPropagation() {} });
+  assert.deepStrictEqual(toggled, ['natural'], 'onToggleGroup called with group id');
+  assert.strictEqual(unit.collapsedGroups.has('natural'), true, 'unit tracks collapsed state');
+
+  listEl = renderTree();
+  hdrs = listEl.querySelectorAll('.aw-dir-group-hdr');
+  assert.strictEqual(hdrs[0].getAttribute('aria-expanded'), 'false', 'collapsed header has aria-expanded=false');
+  assert.strictEqual(hdrs[1].getAttribute('aria-expanded'), 'true', 'expanded header stays aria-expanded=true');
+  assert.strictEqual(listEl.querySelectorAll('[data-aw-dir-pick]').length, 1, 'collapsed group items are hidden');
+  assert.strictEqual(listEl.querySelector('[data-aw-dir-pick="c1"]'), null, 'c1 hidden when natural collapsed');
+  assert.ok(listEl.querySelector('[data-aw-dir-pick="c3"]'), 'c3 still visible');
+});
+
+runTest('DirectoryTreeUnit', 'mountOrUpdateDirectoryTree preserves scrollTop = 185 across re-renders', () => {
+  const doc = createMockDocument();
+  const host = doc.createElement('div');
+  const items = Array.from({ length: 12 }, (_, i) => ({ id: `it-${i}`, title: `条目 ${i}`, active: i === 0 }));
+
+  const firstList = mountOrUpdateDirectoryTree(host, { mode: 'flat', items });
+  firstList.scrollTop = 185;
+
+  const updatedList = mountOrUpdateDirectoryTree(host, {
+    mode: 'flat',
+    items: items.map((it, i) => Object.assign({}, it, { active: i === 5 }))
+  });
+  assert.notStrictEqual(updatedList, firstList, 're-render creates new list node');
+  assert.strictEqual(updatedList.scrollTop, 185, 'new list preserves exact scrollTop = 185');
+});
+
+runTest('DirectoryTreeUnit', 'empty state renders empty message and fires onReset when reset button clicked', () => {
+  const doc = createMockDocument();
+  const host = doc.createElement('div');
+  let resetCalls = 0;
+
+  const listEl = mountOrUpdateDirectoryTree(host, {
+    mode: 'flat',
+    items: [],
+    emptyText: '没有匹配的天象条目。',
+    resetActionHtml: '<button type="button" class="aw-chip" data-aw-dir-reset="1">重置筛选</button>',
+    onReset: () => { resetCalls += 1; }
+  });
+
+  assert.ok(listEl.innerHTML.includes('没有匹配的天象条目。'), 'renders custom emptyText');
+  const resetBtn = listEl.querySelector('[data-aw-dir-reset="1"]');
+  assert.ok(resetBtn, 'reset button exists');
+  listEl.onclick({ target: resetBtn, stopPropagation() {} });
+  assert.strictEqual(resetCalls, 1, 'onReset callback fired');
+});
+
+runTest('DirectoryTreeUnit', 'ArrowDown / ArrowUp keyboard navigation advances selection and focuses target', () => {
+  const doc = createMockDocument();
+  const host = doc.createElement('div');
+  const baseItems = [
+    { id: 'alpha', title: '甲' },
+    { id: 'beta', title: '乙' },
+    { id: 'gamma', title: '丙' }
+  ];
+  let selected = 'alpha';
+  const history = [];
+
+  const mountWithSel = () => mountOrUpdateDirectoryTree(host, {
+    mode: 'flat',
+    items: baseItems.map(it => Object.assign({}, it, { active: it.id === selected })),
+    onSelect: id => {
+      selected = id;
+      history.push(id);
+    }
+  });
+
+  let listEl = mountWithSel();
+  let prevented = false;
+  listEl.onkeydown({ key: 'ArrowDown', preventDefault() { prevented = true; }, stopPropagation() {} });
+  assert.strictEqual(prevented, true, 'ArrowDown calls preventDefault');
+  assert.strictEqual(selected, 'beta', 'ArrowDown moves from alpha to beta');
+  assert.strictEqual(listEl.querySelector('[data-aw-dir-pick="beta"]').focused, true, 'beta button focused');
+
+  listEl = mountWithSel();
+  listEl.onkeydown({ key: 'ArrowDown', preventDefault() {}, stopPropagation() {} });
+  assert.strictEqual(selected, 'gamma', 'ArrowDown moves from beta to gamma');
+
+  listEl = mountWithSel();
+  listEl.onkeydown({ key: 'ArrowDown', preventDefault() {}, stopPropagation() {} });
+  assert.strictEqual(selected, 'gamma', 'ArrowDown clamps at last item');
+
+  listEl = mountWithSel();
+  listEl.onkeydown({ key: 'ArrowUp', preventDefault() {}, stopPropagation() {} });
+  assert.strictEqual(selected, 'beta', 'ArrowUp moves back from gamma to beta');
+
+  assert.deepStrictEqual(history, ['beta', 'gamma', 'gamma', 'beta']);
+
+  // Locked state suppresses selection
+  const lockedList = mountOrUpdateDirectoryTree(host, {
+    mode: 'flat',
+    items: baseItems.map(it => Object.assign({}, it, { active: it.id === selected })),
+    isLocked: () => true,
+    onSelect: id => { history.push(`locked:${id}`); }
+  });
+  lockedList.onkeydown({ key: 'ArrowUp', preventDefault() {}, stopPropagation() {} });
+  assert.strictEqual(history.length, 4, 'locked tree ignores ArrowUp');
+});
+
+// ===========================================================================
+// Group 2: NDimViewUnit
+// ===========================================================================
+console.log('\n[Group 2] NDimViewUnit');
+
+runTest('NDimViewUnit', 'computePolygonRadarGeometry handles n = 3, 4, 5, 6, 8 with exact coordinates and symmetry', () => {
+  for (const n of [3, 4, 5, 6, 8]) {
+    const dims = Array.from({ length: n }, (_, i) => ({
+      id: `d${i}`,
+      label: `维${i}`,
+      current: 20 + ((i * 15) % 80),
+      min: 30,
+      max: 70
+    }));
+    const geom = computePolygonRadarGeometry(dims);
+    assert.strictEqual(geom.n, n, `n=${n} count`);
+    assert.strictEqual(geom.vertices.length, n, `n=${n} vertices length`);
+    assert.strictEqual(geom.ringPolygons.length, 4, `n=${n} has 4 default rings`);
+    for (const ring of geom.ringPolygons) {
+      assert.strictEqual(ring.points.split(' ').length, n, `n=${n} ring ${ring.pct}% has ${n} points`);
+    }
+    assert.strictEqual(geom.targetMidPolygon.split(' ').length, n, `n=${n} targetMidPolygon has ${n} points`);
+    assert.strictEqual(geom.valuePolygon.split(' ').length, n, `n=${n} valuePolygon has ${n} points`);
+  }
+
+  // n = 3 exact classic triangle label coordinates
+  const tri = computePolygonRadarGeometry([
+    { id: 'safe', label: '环境安全', current: 80, min: 50, max: 90 },
+    { id: 'mana', label: '魔力浓度', current: 60, min: 40, max: 80 },
+    { id: 'intensity', label: '气候烈度', current: 35, min: 10, max: 50 }
+  ]);
+  assert.deepStrictEqual(tri.labelPositions, [
+    { x: 62, y: 13, anchor: 'middle' },
+    { x: 108, y: 96, anchor: 'middle' },
+    { x: 16, y: 96, anchor: 'middle' }
+  ], 'n=3 label coordinates match (62,13), (108,96), (16,96)');
+
+  // n = 3 with creature vertexOrder [0, 2, 1]: top=安全, bottom-right=烈度, bottom-left=魔力
+  const creatureTri = computePolygonRadarGeometry([
+    { id: 'safe', label: '环境安全', current: 80, min: 50, max: 90 },
+    { id: 'mana', label: '魔力浓度', current: 60, min: 40, max: 80 },
+    { id: 'intensity', label: '气候烈度', current: 35, min: 10, max: 50 }
+  ], { vertexOrder: [0, 2, 1] });
+  assert.strictEqual(creatureTri.vertices[0].dim.label, '环境安全', 'vertex 0 is 环境安全 (top)');
+  assert.strictEqual(creatureTri.vertices[1].dim.label, '气候烈度', 'vertex 1 is 气候烈度 (bottom-right)');
+  assert.strictEqual(creatureTri.vertices[2].dim.label, '魔力浓度', 'vertex 2 is 魔力浓度 (bottom-left)');
+  assert.ok(creatureTri.vertices[0].outerY < creatureTri.cy, 'vertex 0 is above center');
+  assert.ok(creatureTri.vertices[1].outerX > creatureTri.cx && creatureTri.vertices[1].outerY > creatureTri.cy, 'vertex 1 is bottom-right');
+  assert.ok(creatureTri.vertices[2].outerX < creatureTri.cx && creatureTri.vertices[2].outerY > creatureTri.cy, 'vertex 2 is bottom-left');
+
+  // n = 4 regular diamond (top / right / bottom / left)
+  const quad = computePolygonRadarGeometry([
+    { label: '光照', current: 70, min: 40, max: 80 },
+    { label: '湿度', current: 50, min: 30, max: 70 },
+    { label: '地脉', current: 90, min: 60, max: 100 },
+    { label: '酸碱', current: 40, min: 20, max: 60 }
+  ]);
+  assert.strictEqual(quad.vertices[0].outerX, 62);
+  assert.strictEqual(quad.vertices[0].outerY, 20);
+  assert.strictEqual(quad.vertices[1].outerX, 104);
+  assert.strictEqual(quad.vertices[1].outerY, 62);
+  assert.strictEqual(quad.vertices[2].outerX, 62);
+  assert.strictEqual(quad.vertices[2].outerY, 104);
+  assert.strictEqual(quad.vertices[3].outerX, 20);
+  assert.strictEqual(quad.vertices[3].outerY, 62);
+  assert.deepStrictEqual(
+    quad.labelPositions.map(p => p.anchor),
+    ['middle', 'start', 'middle', 'end'],
+    'n=4 text-anchor symmetry (top/right/bottom/left)'
+  );
+
+  // n = 6 regular hexagon symmetry and anchors
+  const hex = computePolygonRadarGeometry(
+    Array.from({ length: 6 }, (_, i) => ({ label: `轴${i}`, current: 50, min: 20, max: 80 }))
+  );
+  for (let i = 0; i < 3; i++) {
+    const a = hex.vertices[i];
+    const b = hex.vertices[i + 3];
+    assert.ok(Math.abs((a.outerX + b.outerX) / 2 - hex.cx) < 0.2, `hex opposite vertices ${i}/${i + 3} X symmetric`);
+    assert.ok(Math.abs((a.outerY + b.outerY) / 2 - hex.cy) < 0.2, `hex opposite vertices ${i}/${i + 3} Y symmetric`);
+  }
+  assert.deepStrictEqual(
+    hex.labelPositions.map(p => p.anchor),
+    ['middle', 'start', 'start', 'middle', 'end', 'end'],
+    'n=6 text-anchor automatically sets start on right and end on left'
+  );
+
+  // n < 3 safe empty return
+  const tiny = computePolygonRadarGeometry([{ label: '单维', current: 50 }]);
+  assert.strictEqual(tiny.vertices.length, 0);
+  assert.strictEqual(tiny.valuePolygon, '');
+});
+
+runTest('NDimViewUnit', 'renderNDimViewHtml renders polygon-radar, vertical-gauges, horizontal-tracks, and matrix-grid', () => {
+  // 1. polygon-radar
+  const radarHtml = renderNDimViewHtml({
+    renderer: 'polygon-radar',
+    theme: 'journal',
+    formula: 'P = 24.5%',
+    dimensions: [
+      { id: 'safe', label: '环境安全', current: 72, min: 40, max: 90, ok: true },
+      { id: 'mana', label: '魔力浓度', current: 64, min: 50, max: 85, ok: true },
+      { id: 'intensity', label: '气候烈度', current: 82, min: 10, max: 60, ok: false }
+    ],
+    vertexOrder: [0, 2, 1],
+    gates: [
+      { label: '地貌大区', ok: true },
+      { label: '时段休眠', ok: false }
+    ],
+    tips: ['夜间前往高魔区域可提高概率'],
+    tipsTitle: '如何提高遇见概率'
+  });
+  assert.ok(radarHtml.includes('class="aw-radar-panel aw-radar-panel--journal"'), 'polygon-radar renders .aw-radar-panel');
+  assert.ok(radarHtml.includes('<svg viewBox="0 0 124 124"'), 'polygon-radar renders SVG');
+  assert.ok(radarHtml.includes('class="aw-axis-track"'), 'polygon-radar renders .aw-axis-track');
+  assert.ok(radarHtml.includes('✓ 地貌大区') && radarHtml.includes('✕ 时段休眠'), 'polygon-radar renders gates');
+  assert.ok(radarHtml.includes('class="aw-radar-tips"') && radarHtml.includes('夜间前往高魔区域可提高概率'), 'polygon-radar renders tips');
+
+  // collapsed toggle returns toggle button only
+  const collapsedHtml = renderNDimViewHtml({
+    renderer: 'polygon-radar',
+    toggle: { expanded: false, labelHtml: '◎ 雷达' },
+    dimensions: [
+      { label: 'A', current: 50 },
+      { label: 'B', current: 50 },
+      { label: 'C', current: 50 }
+    ]
+  });
+  assert.ok(collapsedHtml.includes('aw-radar-toggle') && !collapsedHtml.includes('<svg'), 'collapsed toggle hides SVG');
+
+  // 2. vertical-gauges (n = 4 and n = 5)
+  const makeGauges = count => renderNDimViewHtml({
+    renderer: 'vertical-gauges',
+    theme: 'archive',
+    title: '物候蓄压',
+    cue: '风切半岛即将迎来季风转折',
+    dimensions: Array.from({ length: count }, (_, i) => ({
+      id: `slot_${i}`,
+      label: `槽${i}`,
+      value: 25 + i * 15,
+      threshold: 82,
+      trend: i % 2 === 0 ? 'rising' : 'falling',
+      focused: i === 1
+    }))
+  });
+  const g4 = makeGauges(4);
+  const g5 = makeGauges(5);
+  assert.ok(g4.includes('--aw-gauge-count:4'), 'n=4 sets --aw-gauge-count:4');
+  assert.ok(g5.includes('--aw-gauge-count:5'), 'n=5 sets --aw-gauge-count:5');
+  assert.ok(g4.includes('data-aw-pressure-slot="slot_0"'), 'vertical-gauges sets data-aw-pressure-slot');
+  assert.ok(g4.includes('<i style="height:25%;'), 'vertical-gauges renders bar fill <i style="height:...">');
+  assert.ok(g4.includes('<b style="bottom:82%"'), 'vertical-gauges renders threshold marker <b style="bottom:...">');
+  assert.ok(g4.includes('class="aw-note-muted aw-phenology-cue"'), 'vertical-gauges renders .aw-phenology-cue');
+  assert.strictEqual((g5.match(/data-aw-pressure-slot="/g) || []).length, 5, 'n=5 renders 5 pressure slots');
+
+  // 3. horizontal-tracks (detail + subregion)
+  const detailTracks = renderNDimViewHtml({
+    renderer: 'horizontal-tracks',
+    variant: 'detail',
+    dimensions: [
+      { id: 'temp', label: '寒暖', value: 42, fillMod: 'temp', trend: '↑' },
+      { id: 'humid', label: '干湿', value: 68, fillMod: 'humid', trend: '→' },
+      { id: 'mana', label: '魔潮', value: 85, fillMod: 'mana', trend: '↑' }
+    ],
+    stepper: {
+      visible: true,
+      attrName: 'data-aw-bias-axis',
+      step: 10,
+      axes: [
+        { id: 'temp', label: '寒暖', bias: 10 },
+        { id: 'mana', label: '魔潮', bias: -10 }
+      ]
+    }
+  });
+  assert.ok(detailTracks.includes('class="aw-mage-row aw-mage-stepper"'), 'detail horizontal-tracks renders .aw-mage-stepper');
+  assert.ok(detailTracks.includes('data-aw-bias-axis="temp:+10"'), 'stepper renders [data-aw-bias-axis] controls');
+  assert.ok(detailTracks.includes('data-aw-bias-axis="reset:0"'), 'stepper renders reset button');
+
+  const subregTracks = renderNDimViewHtml({
+    renderer: 'horizontal-tracks',
+    variant: 'subregion',
+    dimensions: [
+      { id: 'temp', label: '寒', value: 30, fillMod: 'temp' },
+      { id: 'humid', label: '湿', value: 77, fillMod: 'humid' }
+    ]
+  });
+  assert.ok(subregTracks.includes('class="aw-subreg-bars aw-subreg-axes"'), 'subregion variant renders .aw-subreg-axes');
+  assert.ok(subregTracks.includes('aw-subreg-bar-fill--humid'), 'subregion variant applies fillMod');
+
+  // 4. matrix-grid (n = 8)
+  const unit = createNDimViewUnit({ theme: 'journal' });
+  const matrixHtml = unit.renderHtml({
+    renderer: 'matrix-grid',
+    dimensions: Array.from({ length: 8 }, (_, i) => ({
+      id: `m_${i}`,
+      label: `指标${i + 1}`,
+      value: 10 + i * 11,
+      ok: i !== 6,
+      status: i === 6 ? '偏高' : '适宜'
+    }))
+  });
+  assert.ok(matrixHtml.includes('class="aw-ndim-matrix-grid aw-radar-panel--journal"'), 'matrix-grid renders .aw-ndim-matrix-grid');
+  assert.strictEqual((matrixHtml.match(/class="aw-ndim-matrix-card/g) || []).length, 8, 'matrix-grid renders 8 cells');
+  assert.ok(matrixHtml.includes('data-aw-ndim-id="m_7"'), 'matrix-grid attaches data-aw-ndim-id');
+});
+
+// ===========================================================================
+// Group 3: SegmentedPolicyUnit & StructuredLoreArticleUnit
+// ===========================================================================
+console.log('\n[Group 3] SegmentedPolicyUnit & StructuredLoreArticleUnit');
+
+runTest('SegmentedPolicyUnit', 'renders 降权/常态/增权 + 暂退, honors mute & lock, and fires click callbacks', () => {
+  const doc = createMockDocument();
+  const host = doc.createElement('div');
+  const events = [];
+  let locked = false;
+
+  host.innerHTML = renderSegmentedPolicyHtml({
+    mode: 'up',
+    muted: false,
+    ariaLabel: '抽样权重'
+  });
+  assert.ok(host.innerHTML.includes('>降权</button>'));
+  assert.ok(host.innerHTML.includes('>常态</button>'));
+  assert.ok(host.innerHTML.includes('>增权</button>'));
+  assert.ok(host.innerHTML.includes('>暂退</button>'));
+  const upBtn = host.querySelector('[data-aw-policy-mode="up"]');
+  assert.ok(upBtn.classList.contains('aw-seg-btn--on'), 'active mode button highlighted');
+  assert.strictEqual(upBtn.getAttribute('aria-pressed'), 'true');
+
+  bindSegmentedPolicyEvents(host, {
+    isLocked: () => locked,
+    onModeChange: mode => events.push(`mode:${mode}`),
+    onMuteToggle: () => events.push('mute')
+  });
+
+  host.querySelector('[data-aw-policy-mode="down"]').onclick({ stopPropagation() {} });
+  host.querySelector('[data-aw-policy-mode="normal"]').onclick({ stopPropagation() {} });
+  host.querySelector('[data-aw-policy-mode="mute"]').onclick({ stopPropagation() {} });
+  assert.deepStrictEqual(events, ['mode:down', 'mode:normal', 'mute'], 'generic mode/mute callbacks fire');
+
+  // Locked state suppresses clicks
+  locked = true;
+  host.querySelector('[data-aw-policy-mode="up"]').onclick({ stopPropagation() {} });
+  host.querySelector('[data-aw-policy-mode="mute"]').onclick({ stopPropagation() {} });
+  assert.strictEqual(events.length, 3, 'locked segmented policy ignores clicks');
+
+  // Exclusive with mute + custom attribute names
+  host.innerHTML = renderSegmentedPolicyHtml({
+    mode: 'up',
+    muted: true,
+    exclusiveWithMute: true,
+    entryValue: '生之雨',
+    downAttr: 'data-aw-cx-ban',
+    normalAttr: 'data-aw-cx-norm',
+    upAttr: 'data-aw-cx-chase',
+    muteAttr: 'data-aw-cx-mute'
+  });
+  assert.strictEqual(host.querySelector('[data-aw-cx-chase="生之雨"]').classList.contains('aw-seg-btn--on'), false, 'exclusiveWithMute clears active weight when muted');
+  assert.ok(host.querySelector('[data-aw-cx-mute="生之雨"]').classList.contains('aw-seg-btn--mute-on'), 'mute button active');
+  assert.ok(host.innerHTML.includes('>已退</button>'), 'muted label switches to 已退');
+
+  const customEvents = [];
+  bindSegmentedPolicyEvents(host, {
+    downAttr: 'data-aw-cx-ban',
+    normalAttr: 'data-aw-cx-norm',
+    upAttr: 'data-aw-cx-chase',
+    muteAttr: 'data-aw-cx-mute',
+    onModeChange: (mode, val) => customEvents.push(`${mode}:${val}`),
+    onMuteToggle: btn => customEvents.push(`mute:${btn.getAttribute('data-aw-cx-mute')}`)
+  });
+  host.querySelector('[data-aw-cx-ban="生之雨"]').onclick({ stopPropagation() {} });
+  host.querySelector('[data-aw-cx-mute="生之雨"]').onclick({ stopPropagation() {} });
+  assert.deepStrictEqual(customEvents, ['down:生之雨', 'mute:生之雨']);
+
+  // Also sanity-check declarative filters helper
+  const fltHost = doc.createElement('div');
+  const fltEvents = [];
+  fltHost.innerHTML = renderDeclarativeFiltersHtml([
+    { id: 'all', label: '全部', active: true },
+    { type: 'select', key: 'rarity', label: '稀有度', value: 'rare', options: [['all', '全部'], ['rare', '稀有']] }
+  ]);
+  bindDeclarativeFiltersEvents(fltHost, {
+    onChipClick: id => fltEvents.push(`chip:${id}`),
+    onSelectChange: (k, v) => fltEvents.push(`sel:${k}=${v}`)
+  });
+  fltHost.querySelector('[data-aw-filter-chip="all"]').onclick({ stopPropagation() {} });
+  const sel = fltHost.querySelector('[data-aw-filter-select="rarity"]');
+  sel.value = 'all';
+  sel.onchange({});
+  assert.deepStrictEqual(fltEvents, ['chip:all', 'sel:rarity=all']);
+});
+
+runTest('StructuredLoreArticleUnit', 'formatCreatureSections groups nested 能力/材料价值 without empty parent headings and renders fragment masks', () => {
+  const entry = {
+    name: '霞翼蝶',
+    fragments: [
+      { key: 'core', label: '核心定义', group: 'field', text: '栖息于晨雾林间的微光鳞翅目魔物。' },
+      { key: 'ability_0', label: '能力', group: 'ability', name: '霞光迷幕', text: '振翅散播折射微尘，扰乱视觉追踪。' },
+      { key: 'ability_1', label: '能力', group: 'ability', name: '花粉安抚', text: '温和花粉可缓解旅人焦躁。' },
+      { key: 'drop_0', label: '材料价值', group: 'drop', name: '霞鳞粉', text: '炼金光学药剂辅料。' },
+      { key: 'drop_1', label: '材料价值', group: 'drop', name: '虹膜翼膜', text: '轻质魔导灯罩素材。' }
+    ]
+  };
+
+  // Hidden / partial peek mode
+  const hiddenHtml = formatCreatureSections(entry, 'journal', {
+    mode: 'peek',
+    canReveal: true,
+    encounter: { core: true },
+    peek: new Set(['ability_0'])
+  });
+  assert.strictEqual((hiddenHtml.match(/data-aw-creature-section="能力"/g) || []).length, 1, '能力 rendered as single grouped section');
+  assert.strictEqual((hiddenHtml.match(/data-aw-creature-section="材料价值"/g) || []).length, 1, '材料价值 rendered as single grouped section');
+  assert.strictEqual((hiddenHtml.match(/<section /g) || []).length, 3, 'exact 3 sections (核心定义, 能力, 材料价值), no split sub-headings');
+  assert.ok(hiddenHtml.includes('data-aw-creature-fragment="ability_0" data-aw-creature-fragment-state="peek"'), 'peeked ability revealed');
+  assert.ok(hiddenHtml.includes('霞光迷幕'), 'peeked ability name visible');
+  assert.ok(hiddenHtml.includes('data-aw-creature-fragment="ability_1" data-aw-creature-fragment-state="hidden"'), 'unrevealed ability masked');
+  assert.ok(!hiddenHtml.includes('花粉安抚'), 'hidden ability text is not leaked');
+  assert.ok(!hiddenHtml.includes('霞鳞粉'), 'hidden drop text is not leaked');
+  assert.ok(hiddenHtml.includes('class="aw-creature-mask"'), 'mask span rendered for hidden fragments');
+
+  // browseAll mode reveals all nested children
+  const browseHtml = formatCreatureSections(entry, 'parchment', { browseAll: true });
+  assert.ok(browseHtml.includes('aw-lore-scroll-div'), 'parchment theme adds scroll divider');
+  assert.ok(browseHtml.includes('霞光迷幕') && browseHtml.includes('花粉安抚') && browseHtml.includes('霞鳞粉') && browseHtml.includes('虹膜翼膜'), 'browseAll reveals all nested children');
+});
+
+runTest('StructuredLoreArticleUnit', 'formatLoreSections and formatLoreJournalHtml parse sections, strip <%# ... %>, and support themes', () => {
+  const raw = [
+    '<%# workshop:meta=secret_should_strip %>',
+    '气象-生之雨:',
+    '天象层级: 地方气候',
+    '图鉴配图: https://example.com/rain.png',
+    '景象: 温润翠绿的雨丝洒满原野。',
+    '旅人手记: 淋过这场雨的伤口会更快结痂。',
+    '旅途钩子: 雨停后苔藓间会冒出荧光芽。'
+  ].join('\n');
+
+  const journalSec = formatLoreSections(raw, '生之雨', '', 'journal');
+  assert.ok(!journalSec.includes('secret_should_strip'), 'strips <%# ... %> workshop metadata');
+  assert.ok(!journalSec.includes('图鉴配图'), 'omits illustration key from body');
+  assert.ok(journalSec.includes('aw-lore-meta') && journalSec.includes('地方气候'), 'renders meta block');
+  assert.ok(journalSec.includes('☀ 景象') && journalSec.includes('温润翠绿的雨丝'), 'renders scene section');
+  assert.ok(journalSec.includes('aw-lore-quote') && journalSec.includes('✦ 旅人手记'), 'renders quote section');
+  assert.ok(journalSec.includes('aw-lore-hook') && journalSec.includes('⚑ 旅途钩子'), 'renders hook section');
+
+  const archiveSec = formatLoreSections(raw, '生之雨', '', 'archive');
+  assert.ok(archiveSec.includes('<table class="aw-lore-table">'), 'archive theme renders meta table');
+
+  const journalEntryHtml = formatLoreJournalHtml({ name: '生之雨', content: raw }, 'parchment');
+  assert.ok(!journalEntryHtml.includes('secret_should_strip'), 'journal html strips workshop metadata');
+  assert.ok(journalEntryHtml.includes('aw-mj-scroll-div'), 'parchment journal html renders divider');
+  assert.ok(journalEntryHtml.includes('aw-mj-quote') && journalEntryHtml.includes('aw-mj-hook'), 'journal html renders quote and hook');
+});
+
+// ===========================================================================
+// Group 4: CodexPageRegistry
+// ===========================================================================
+console.log('\n[Group 4] CodexPageRegistry');
+
+runTest('CodexPageRegistry', 'dynamic 4th declarative page, openCodexForTerm, search isolation, idempotency, subviewStack, and Error Boundary', () => {
+  const doc = createMockDocument();
+  const codexModal = doc.createElement('div');
+  doc.body.appendChild(codexModal);
+
+  const UI = {
+    doc,
+    codexOpen: true,
+    codexDomain: 'weather',
+    codexTheme: 'journal',
+    codexSearch: '',
+    codexSelectedName: '',
+    codexDevOpen: false,
+    codexCovenantOpen: false,
+    creatureCodex: {
+      search: '',
+      selected: '',
+      category: 'all',
+      level: 'all',
+      status: 'all'
+    }
+  };
+
+  let registry = null;
+  let shell = null;
+
+  const renderCodex = () => {
+    shell = ensureWorkbenchShell(codexModal, {
+      doc,
+      UI,
+      pageRegistry: registry,
+      activeDomain: UI.codexDomain,
+      onDomainSwitch: domain => {
+        registry.clearSubviews();
+        UI.codexDomain = domain;
+        renderCodex();
+      },
+      onSearchInput: val => {
+        registry.handleSearchInput(val);
+      }
+    });
+    registry.renderActivePage(shell);
+    shell.syncTabs();
+  };
+
+  registry = createCodexPageRegistry({
+    UI,
+    requestRender: () => renderCodex(),
+    renderAll: () => renderCodex()
+  });
+
+  // Register 3 built-in mock pages
+  registry.registerPage({
+    id: 'weather',
+    label: '天象',
+    order: 10,
+    render(ctx, sh, pageState) {
+      sh.filtersDiv.style.display = 'flex';
+      sh.searchInp.value = ctx.UI.codexSearch || pageState.search || '';
+      sh.headDiv.innerHTML = '<div class="aw-card-title">天象图鉴</div>';
+      sh.bodyDiv.innerHTML = `<div class="aw-weather-mock" data-aw-weather-sel="${ctx.UI.codexSelectedName || ''}">weather:${ctx.UI.codexSearch || ''}</div>`;
+    }
+  });
+  registry.registerPage({
+    id: 'creature',
+    label: '生物',
+    order: 20,
+    render(ctx, sh) {
+      sh.filtersDiv.style.display = 'flex';
+      sh.searchInp.value = ctx.UI.creatureCodex.search || '';
+      sh.headDiv.innerHTML = '<div class="aw-card-title">生物图鉴</div>';
+      sh.bodyDiv.innerHTML = `<div class="aw-creature-mock">creature:${ctx.UI.creatureCodex.search || ''}</div>`;
+    }
+  });
+  registry.registerPage({
+    id: 'phenology',
+    label: '物候',
+    order: 30,
+    render(ctx, sh) {
+      sh.filtersDiv.style.display = 'none';
+      sh.headDiv.innerHTML = '<div class="aw-card-title">物候</div>';
+      sh.bodyDiv.innerHTML = '<div class="aw-phenology-mock">phenology</div>';
+    }
+  });
+
+  renderCodex();
+  assert.strictEqual(shell.domainTabs.querySelectorAll('[data-aw-cx-domain]').length, 3, 'starts with 3 tabs');
+
+  // Dynamically register declarative 4th page: alchemy_herbs (灵草)
+  const herbsCatalog = [
+    {
+      id: '月光草',
+      title: '月光草',
+      groupId: 'alpine',
+      tags: '高寒 夜光 炼金',
+      dims: [
+        { id: 'light', label: '光照', current: 25, min: 10, max: 40, ok: true },
+        { id: 'water', label: '湿度', current: 65, min: 50, max: 80, ok: true },
+        { id: 'ley', label: '地脉', current: 82, min: 60, max: 95, ok: true },
+        { id: 'ph', label: '酸碱', current: 48, min: 35, max: 65, ok: true }
+      ],
+      content: '景象: 银白色叶片在弦月下泛起微芒。\n旅人手记: 采摘时需用骨刀切根。'
+    },
+    {
+      id: '霜露花',
+      title: '霜露花',
+      groupId: 'alpine',
+      tags: '高寒 冰霜',
+      dims: [
+        { id: 'light', label: '光照', current: 40, min: 20, max: 60, ok: true },
+        { id: 'water', label: '湿度', current: 55, min: 40, max: 70, ok: true },
+        { id: 'ley', label: '地脉', current: 60, min: 40, max: 80, ok: true },
+        { id: 'ph', label: '酸碱', current: 50, min: 30, max: 70, ok: true }
+      ],
+      content: '景象: 寒露凝结成晶状花萼。'
+    },
+    {
+      id: '幽影苔',
+      title: '幽影苔',
+      groupId: 'valley',
+      tags: '幽谷 阴湿',
+      dims: [
+        { id: 'light', label: '光照', current: 10, min: 0, max: 20, ok: true },
+        { id: 'water', label: '湿度', current: 90, min: 75, max: 100, ok: true },
+        { id: 'ley', label: '地脉', current: 70, min: 50, max: 90, ok: true },
+        { id: 'ph', label: '酸碱', current: 35, min: 20, max: 50, ok: true }
+      ],
+      content: '景象: 覆于湿滑岩壁的墨绿绒苔。'
+    }
+  ];
+
+  const herbPolicyState = { mode: 'normal', muted: false };
+
+  function makeHerbPageDef(label) {
+    return {
+      id: 'alchemy_herbs',
+      label,
+      order: 40,
+      resolveContext(ctx, pageState) {
+        const q = String(pageState.search || '').trim();
+        const filtered = q
+          ? herbsCatalog.filter(h => h.title.includes(q) || h.tags.includes(q))
+          : herbsCatalog;
+        const selected = filtered.find(h => h.id === pageState.selectedId) || filtered[0] || null;
+        return { filtered, selected };
+      },
+      units: {
+        header: { title: '灵草图鉴', subtitle: '四维水土演算' },
+        filters: { searchPlaceholder: '搜灵草/生境…', controls: [] },
+        directory: derived => ({
+          mode: 'grouped-tree',
+          groups: [
+            { id: 'alpine', label: '高寒灵草', items: derived.filtered.filter(h => h.groupId === 'alpine') },
+            { id: 'valley', label: '幽谷灵草', items: derived.filtered.filter(h => h.groupId === 'valley') }
+          ]
+        }),
+        ndimView: derived => (derived.selected ? {
+          renderer: 'polygon-radar',
+          formula: `生境契合度 · ${derived.selected.title}`,
+          dimensions: derived.selected.dims
+        } : null),
+        poolPolicy: () => ({
+          mode: herbPolicyState.mode,
+          muted: herbPolicyState.muted,
+          onModeChange: mode => { herbPolicyState.mode = mode; },
+          onMuteToggle: () => { herbPolicyState.muted = !herbPolicyState.muted; }
+        }),
+        article: derived => (derived.selected ? {
+          title: derived.selected.title,
+          name: derived.selected.title,
+          content: derived.selected.content
+        } : { html: '<div class="aw-empty">无匹配灵草</div>' })
+      }
+    };
+  }
+
+  try {
+    assert.strictEqual(registerGlobalCodexPage(makeHerbPageDef('灵草')), true);
+    const tabsAfterAdd = shell.domainTabs.querySelectorAll('[data-aw-cx-domain]');
+    assert.strictEqual(tabsAfterAdd.length, 4, 'top bar auto-generates 4th tab');
+    const herbTab = shell.domainTabs.querySelector('[data-aw-cx-domain="alchemy_herbs"]');
+    assert.ok(herbTab && herbTab.textContent.includes('灵草'), '4th tab is alchemy_herbs (灵草)');
+
+    // Cross-page direct jump: openCodexForTerm('月光草', 'alchemy_herbs')
+    registry.openCodexForTerm('月光草', 'alchemy_herbs');
+    assert.strictEqual(UI.codexDomain, 'alchemy_herbs', 'switches active domain to alchemy_herbs');
+    assert.strictEqual(registry.getPageState('alchemy_herbs').selectedId, '月光草', 'selects 月光草');
+    assert.ok(shell.bodyDiv.innerHTML.includes('银白色叶片在弦月下泛起微芒'), 'renders 月光草 article content');
+    const polyMatches = [...shell.bodyDiv.innerHTML.matchAll(/<polygon points="([^"]+)"/g)];
+    assert.ok(polyMatches.length >= 5, 'renders 4-ring + target + current SVG polygons');
+    for (const pm of polyMatches) {
+      assert.strictEqual(pm[1].split(' ').length, 4, 'each SVG polygon has 4 vertices for 4D water/soil radar');
+    }
+
+    // Pool policy inside declarative page works
+    shell.bodyDiv.querySelector('[data-aw-policy-mode="up"]').onclick({ stopPropagation() {} });
+    assert.strictEqual(herbPolicyState.mode, 'up', 'declarative poolPolicy updates state');
+
+    // Search isolation: search '高寒' on alchemy_herbs only filters herb list
+    registry.handleSearchInput('高寒');
+    assert.strictEqual(registry.getPageState('alchemy_herbs').search, '高寒');
+    assert.ok(shell.bodyDiv.querySelector('[data-aw-dir-pick="月光草"]'), '高寒 matches 月光草');
+    assert.ok(shell.bodyDiv.querySelector('[data-aw-dir-pick="霜露花"]'), '高寒 matches 霜露花');
+    assert.strictEqual(shell.bodyDiv.querySelector('[data-aw-dir-pick="幽影苔"]'), null, '高寒 excludes 幽影苔');
+
+    // Switch to weather and creature: search terms do not pollute each other
+    assert.strictEqual(UI.codexSearch, '', 'weather search unaffected by alchemy_herbs');
+    assert.strictEqual(UI.creatureCodex.search, '', 'creature search unaffected by alchemy_herbs');
+    UI.codexDomain = 'weather';
+    renderCodex();
+    registry.handleSearchInput('赤潮');
+    assert.strictEqual(UI.codexSearch, '赤潮');
+    assert.strictEqual(registry.getPageState('alchemy_herbs').search, '高寒', 'alchemy_herbs search stays 高寒');
+    assert.strictEqual(UI.creatureCodex.search, '', 'creature search stays empty');
+
+    // Switch back to alchemy_herbs: search input restores 高寒
+    UI.codexDomain = 'alchemy_herbs';
+    renderCodex();
+    assert.strictEqual(shell.searchInp.value, '高寒', 'switching back restores alchemy_herbs search input');
+
+    // Idempotent re-registration: updates label without duplicate tabs
+    registerGlobalCodexPage(makeHerbPageDef('灵草志'));
+    const tabsAfterUpdate = shell.domainTabs.querySelectorAll('[data-aw-cx-domain]');
+    assert.strictEqual(tabsAfterUpdate.length, 4, 'idempotent re-registration does not duplicate tab');
+    assert.strictEqual(shell.domainTabs.querySelectorAll('[data-aw-cx-domain="alchemy_herbs"]').length, 1);
+    assert.ok(shell.domainTabs.querySelector('[data-aw-cx-domain="alchemy_herbs"]').textContent.includes('灵草志'), 'tab label updated');
+    assert.strictEqual(getGlobalCustomCodexPages().filter(p => p.id === 'alchemy_herbs').length, 1);
+
+    // subviewStack: pushSubview / popSubview / main tab switch auto-clears
+    registry.pushSubview('devStudio');
+    assert.strictEqual(UI.codexDevOpen, true, 'pushSubview(devStudio) sets UI.codexDevOpen = true');
+    assert.strictEqual(registry.getActiveSubview(), 'devStudio');
+    assert.strictEqual(registry.popSubview(), 'devStudio');
+    assert.strictEqual(UI.codexDevOpen, false, 'popSubview() resets UI.codexDevOpen = false');
+    assert.strictEqual(registry.getActiveSubview(), null);
+
+    registry.pushSubview('devStudio');
+    assert.strictEqual(UI.codexDevOpen, true);
+    shell.domainTabs.querySelector('[data-aw-cx-domain="creature"]').onclick({ stopPropagation() {} });
+    assert.strictEqual(UI.codexDomain, 'creature', 'domain tab click switches to creature');
+    assert.strictEqual(UI.codexDevOpen, false, 'switching main tab auto-clears subviewStack');
+    assert.strictEqual(registry.getActiveSubview(), null);
+
+    // Error Boundary: broken_plugin throws inside resolveContext
+    registerGlobalCodexPage({
+      id: 'broken_plugin',
+      label: '故障扩展',
+      order: 90,
+      resolveContext() {
+        throw new Error('模拟第三方扩展崩溃');
+      },
+      units: {
+        header: { title: '故障扩展' },
+        directory: { items: [] }
+      }
+    });
+
+    UI.codexDomain = 'broken_plugin';
+    assert.doesNotThrow(() => renderCodex(), 'broken page must not throw uncaught exception');
+    const boundaryEl = shell.bodyDiv.querySelector('.aw-codex-error-boundary');
+    assert.ok(boundaryEl, 'Error Boundary fallback card rendered inside bodyDiv');
+    assert.ok(boundaryEl.innerHTML.includes('模拟第三方扩展崩溃'), 'Error Boundary displays error message');
+    const recoverBtn = shell.bodyDiv.querySelector('[data-aw-error-recover="weather"]');
+    assert.ok(recoverBtn, 'Error Boundary renders [data-aw-error-recover="weather"] button');
+
+    // Clicking recovery button safely returns to weather page
+    recoverBtn.onclick({ stopPropagation() {} });
+    assert.strictEqual(UI.codexDomain, 'weather', 'recovery button switches back to weather');
+    assert.strictEqual(shell.bodyDiv.querySelector('.aw-codex-error-boundary'), null, 'error boundary cleared after recovery');
+    assert.ok(shell.bodyDiv.querySelector('.aw-weather-mock'), 'weather page rendered cleanly after recovery');
+
+    // Quick verification of updateWorkbenchShellHeader helper
+    let closed = false;
+    const updated = updateWorkbenchShellHeader(shell, {
+      headKey: 'custom-h1',
+      titleHtml: '<div class="aw-card-title">测试标题</div>',
+      actionsHtml: '<button type="button" data-aw-cx="close">×</button>',
+      onClose: () => { closed = true; }
+    });
+    assert.strictEqual(updated, true);
+    shell.headDiv.querySelector('[data-aw-cx="close"]').onclick({ stopPropagation() {} });
+    assert.strictEqual(closed, true);
+  } finally {
+    unregisterGlobalCodexPage('alchemy_herbs');
+    unregisterGlobalCodexPage('broken_plugin');
+    registry.destroy();
+  }
+});
+
+// ===========================================================================
+// Group 5: HudAppletRegistry
+// ===========================================================================
+console.log('\n[Group 5] HudAppletRegistry');
+
+runTest('HudAppletRegistry', 'custom hudDraggable applet dynamically extends getHudLayoutTargets and participates in closeOtherPanels mutual exclusion', () => {
+  const doc = createMockDocument();
+  const anchor = doc.createElement('div');
+  doc.body.appendChild(anchor);
+
+  const UI = {
+    doc,
+    toolbar: doc.createElement('div'),
+    astroBar: doc.createElement('div'),
+    detailCard: doc.createElement('div'),
+    subRegPop: doc.createElement('div'),
+    settingsPop: doc.createElement('div'),
+    modulesPop: doc.createElement('div'),
+    fontScale: 1.1,
+    cardWidth: 360,
+    cardMaxHeightPct: 70,
+    windowScales: { subreg: 1, settings: 1, modules: 1 },
+    selectedRegionId: 'r1',
+    subRegOpen: true,
+    settingsOpen: true,
+    modulesOpen: true,
+    codexOpen: true,
+    codexDevOpen: true,
+    customApplets: { alchemy_bag: true }
+  };
+
+  let closeHookCount = 0;
+  const registry = createHudAppletRegistry();
+  assert.strictEqual(registry.registerApplet({
+    id: 'alchemy_bag',
+    label: '随身药囊',
+    elementId: '__aw_alchemy_bag__',
+    propName: 'alchemyBagPop',
+    hudDraggable: true,
+    isCornerPop: true,
+    order: 20,
+    close(ctx) {
+      closeHookCount += 1;
+      ctx.UI.customApplets.alchemy_bag = false;
+      if (ctx.UI.alchemyBagPop) ctx.UI.alchemyBagPop.style.display = 'none';
+    }
+  }), true);
+
+  // Non-draggable non-corner applet should NOT enter HUD layout targets
+  registry.registerApplet({
+    id: 'hidden_daemon',
+    label: '后台守护',
+    hudDraggable: false,
+    isCornerPop: false
+  });
+
+  const ctx = { UI, opts: {} };
+  registry.ensureCustomLayers(ctx, anchor, doc);
+  assert.ok(UI.alchemyBagPop, 'ensureCustomLayers mounts and assigns propName element');
+  assert.strictEqual(UI.alchemyBagPop.parentElement, anchor, 'custom applet mounted on anchor');
+
+  // Dynamic HUD layout targets include custom draggable applet
+  const targets = registry.getHudLayoutTargets(ctx);
+  assert.ok(targets.toolbar && targets.settings && targets.modules, 'built-in targets preserved');
+  assert.ok(targets.alchemy_bag, 'custom hudDraggable applet dynamically added to getHudLayoutTargets');
+  assert.strictEqual(targets.alchemy_bag.label, '随身药囊');
+  assert.strictEqual(targets.alchemy_bag.isCorner, true);
+  assert.strictEqual(targets.alchemy_bag.getEl(), UI.alchemyBagPop);
+  assert.strictEqual(targets.hidden_daemon, undefined, 'non-draggable non-corner applet excluded from HUD layout targets');
+
+  // Mutual exclusion: keeping alchemy_bag closes all built-in panels
+  UI.alchemyBagPop.style.display = 'block';
+  registry.closeOtherPanels('alchemy_bag', ctx);
+  assert.strictEqual(UI.selectedRegionId, null, 'detail closed');
+  assert.strictEqual(UI.subRegOpen, false, 'subreg closed');
+  assert.strictEqual(UI.settingsOpen, false, 'settings closed');
+  assert.strictEqual(UI.modulesOpen, false, 'modules closed');
+  assert.strictEqual(UI.codexOpen, false, 'codex closed');
+  assert.strictEqual(UI.codexDevOpen, false, 'codexDev closed');
+  assert.strictEqual(UI.customApplets.alchemy_bag, true, 'excepted custom applet stays open');
+  assert.strictEqual(UI.alchemyBagPop.style.display, 'block', 'excepted custom applet element stays visible');
+  assert.strictEqual(closeHookCount, 0, 'excepted custom applet close hook not called');
+
+  // Mutual exclusion: opening settings closes alchemy_bag
+  UI.settingsOpen = true;
+  registry.closeOtherPanels('settings', ctx);
+  assert.strictEqual(UI.settingsOpen, true, 'excepted settings stays open');
+  assert.strictEqual(closeHookCount, 1, 'custom applet close hook invoked');
+  assert.strictEqual(UI.customApplets.alchemy_bag, false, 'custom applet state closed');
+  assert.strictEqual(UI.alchemyBagPop.style.display, 'none', 'custom applet element hidden');
+
+  // Card sizing propagates font/window scale to custom corner applet
+  UI.windowScales.alchemy_bag = 1.25;
+  registry.applyCardSizing(ctx);
+  assert.strictEqual(UI.alchemyBagPop.style.getPropertyValue('--aw-font-scale'), '1.1');
+  assert.strictEqual(UI.alchemyBagPop.style.getPropertyValue('--aw-window-scale'), '1.25');
+});
+
+// ---------------------------------------------------------------------------
+// Summary
+// ---------------------------------------------------------------------------
+console.log(`\n=== ui_units_registry.test.js: ${passed} passed, ${failed} failed ===`);
+if (failed > 0) {
+  process.exit(1);
+}

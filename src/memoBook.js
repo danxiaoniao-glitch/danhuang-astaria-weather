@@ -4,6 +4,7 @@
 // selectable fonts/font-size/rulings/custom imports, panel-safe sticker placement & auto-ghost drag mode.
 
 const { renderWeatherIcon } = require('./icons');
+const { syncThemeVariablesTo } = require('./ui/host/docBridge');
 const {
   loadMemoBook,
   saveMemoNote,
@@ -31,7 +32,7 @@ const {
   clearMemoShare
 } = require('./bridge');
 
-const MB_STYLE_VER = '1.3.13';
+const MB_STYLE_VER = '1.3.13' + (typeof ASTARIA_BUILD_TOKEN === 'string' && ASTARIA_BUILD_TOKEN ? ':' + ASTARIA_BUILD_TOKEN : '');
 const MB_THEME_CACHE_KEY = '__astaria_weather_theme_cache__';
 const MB_PREFS_KEY = '__astaria_weather_mb_prefs__';
 const MB_TOAST_POS_KEY = '__astaria_weather_mb_toast_pos__';
@@ -1134,39 +1135,8 @@ function createMemoBookController(host, options) {
   }
 
   function syncThemeTo(el, doc) {
-    if (!el || !el.style || typeof el.style.setProperty !== 'function' || !doc) return;
-    const vars = [
-      '--theme-card-bg', '--theme-card-border', '--theme-text-primary',
-      '--theme-text-secondary', '--theme-text-muted', '--theme-primary-bg',
-      '--theme-primary-text', '--theme-surface-muted', '--theme-window-bg'
-    ];
-    try {
-      const win = doc.defaultView;
-      if (win && typeof win.getComputedStyle === 'function' && doc.body) {
-        const cf = win.getComputedStyle(doc.body).fontFamily;
-        if (cf && String(cf).trim()) el.style.setProperty('--aw-chat-font', String(cf).trim());
-      }
-      const st = getStorage(doc);
-      if (st) {
-        const rawC = st.getItem(MB_THEME_CACHE_KEY);
-        if (rawC) {
-          const cached = JSON.parse(rawC);
-          if (cached && typeof cached === 'object') {
-            vars.forEach(v => { if (cached[v]) el.style.setProperty(v, String(cached[v])); });
-          }
-        }
-      }
-      const srcDoc = typeof opts.getThemeDoc === 'function' ? opts.getThemeDoc() : null;
-      const srcWin = srcDoc && srcDoc.defaultView;
-      const srcEl = srcDoc && ((srcDoc.querySelector && srcDoc.querySelector('[data-page="map"]')) || srcDoc.body);
-      if (srcEl && srcWin && typeof srcWin.getComputedStyle === 'function') {
-        const cs = srcWin.getComputedStyle(srcEl);
-        vars.forEach(v => {
-          const val = cs.getPropertyValue(v).trim();
-          if (val) el.style.setProperty(v, val);
-        });
-      }
-    } catch (e) { /* ignore */ }
+    if (!el || !doc) return;
+    syncThemeVariablesTo(el, typeof opts.getThemeDoc === 'function' ? opts.getThemeDoc() : doc, host);
   }
 
   function applyBookTypographyAndPaper(el, doc, styleOpt, allStylesOpt) {
