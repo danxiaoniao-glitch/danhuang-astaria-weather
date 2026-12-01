@@ -1,3 +1,8 @@
+const { createEnvironmentExtensionRegistry } = require('./envKernel');
+const { createDomainRegistry, domainFrozenDto } = require('./domainRegistry');
+const { createPoolCodexService } = require('./poolCodexService');
+const { createInjectionRegistry } = require('./injectionRegistry');
+const { createTurnCoordinator } = require('./turnCoordinator');
 // Main TavernHelper Orchestrator for Astaria World Weather & Celestial Forecast
 
 const { scanActiveWorldbooks, parseLoreEntries, findBracketedLoreTerms, parseBracketPair } = require('./loreScanner');
@@ -9,19 +14,19 @@ const { createChatVarVault, createUiLayoutVault, createSharedPrefsStore, resolve
 const { findMapInHost } = require('./ui/host/docBridge');
 const { computeWorldWeather, computeRegionSubRegions, extractChasedPhenomena } = require('./engine');
 const {
-  saveWeatherToChat, readWeatherHistory, ensureWeatherBridgeWorldbook, loadCodex, recordCodexFromSnapshot,
+  saveWeatherToChat, readWeatherHistory, loadCodex, recordCodexFromSnapshot,
   loadMemoBook, ackMemoTurn, buildTurnKey,
   loadChasePins, toggleChasePin, loadBlacklist, saveBlacklist, toggleBlacklist, clearBlacklist,
   loadMutedPool, saveMutedPool, toggleMutedPool, clearMutedPool, loadPoolPolicy, savePoolPolicy,
   loadMemoShare, clearMemoShare, loadRealismMode, saveRealismMode,
   loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief,
   loadSubRegionBrief, saveSubRegionBrief, loadPureChassisMode, savePureChassisMode,
-  getRealismTokenStats, extractNarrativeBodyForCodex, VAR_MAGE_BIAS
+  getRealismTokenStats, estimateTextTokens, extractNarrativeBodyForCodex, VAR_MAGE_BIAS
 } = require('./bridge');
 const { createTextFloatController } = require('./textFloat');
 const { createMemoBookController } = require('./memoBook');
 const { createMapUiController } = require('./ui');
-const { evaluatePhenology } = require('./phenology');
+const { evaluatePhenology, createPhenologyExtensions } = require('./phenology');
 
 const SEED_KEY = 'astaria_weather_seed';
 const CREATURE_ENABLED_KEY = '__astaria_creature_enabled__';
@@ -445,6 +450,27 @@ function bootAstariaWeather(host) {
   });
   const chatVars = createChatVarVault(storageHost);
   const h = chatVars.host;
+  const environmentExtensions = createEnvironmentExtensionRegistry();
+  const phenologyExtensions = createPhenologyExtensions();
+  const domains = createDomainRegistry();
+  domains.registerDomain({ id: 'weather', label: '气象', version: 1,
+    worldbook: { parseEntries: parseLoreEntries, includeDisabled: true },
+    evaluate: ({ envView }) => ({ environment: envView }) });
+  domains.registerDomain({ id: 'creature', label: '生物', version: 1, consumes: ['weather'], skipSamplingInPureChassis: true,
+    worldbook: { parseEntries: parseCreatureEntries, includeDisabled: true },
+    evaluate: ({ turnCtx, history, internal }) => prepareCreatureForFloor(internal.snapshot, turnCtx.msgId, history, internal.vars, turnCtx.allowCollect),
+    evaluateSilent: ({ turnCtx, internal }) => {
+      const events = loadCreatureJournal(internal.vars, turnCtx.msgId ?? -1);
+      const journal = replayCreatureJournal(events, STATE.creature.entries);
+      Object.assign(STATE.creature, journal, { promptText: '' });
+      return { enabled: true, events, unlocked: journal.unlocked };
+    } });
+  domains.registerDomain({ id: 'phenology', label: '物候', version: 1, consumes: ['weather', 'creature'],
+    evaluate: ({ upstream, history, internal }) => evaluatePhenology(upstream.creature?.pickedId
+      ? { ...internal.snapshot, creaturePicked: [upstream.creature.pickedId] } : internal.snapshot, history, phenologyExtensions) });
+  const pools = createPoolCodexService(domains, backendStorage);
+  const injection = createInjectionRegistry();
+  const coordinator = createTurnCoordinator({ domains, pools, injection, estimateTokens: estimateTextTokens });
   const executionWindow = typeof window === 'undefined' ? rawHost : window;
   const executionTop = readHostProp(executionWindow, 'top');
   logTextFloatDebug('bootAstariaWeather', {
@@ -650,7 +676,8 @@ function bootAstariaWeather(host) {
     try {
       let creatureEntries = [];
       STATE.catalog = await scanActiveWorldbooks(h, reportWorldbooks, rawEntries => {
-        creatureEntries = parseCreatureEntries(rawEntries);
+        domains.ingest(rawEntries);
+        creatureEntries = domains.getCatalog('creature').all;
       });
       STATE.creature.entries = creatureEntries;
       STATE.lastScanAt = now;
@@ -740,6 +767,7 @@ function bootAstariaWeather(host) {
       seed,
       worldTime,
       worldLocation,
+      extension: environmentExtensions,
       statData,
       loreCatalog: STATE.catalog,
       eternalOverride: getEternalOverride(),
@@ -859,21 +887,31 @@ function bootAstariaWeather(host) {
             if (!Array.isArray(vars[CREATURE_JOURNAL_KEY])) {
               h.insertOrAssignVariables({ [CREATURE_JOURNAL_KEY]: loadCreatureJournal(vars, firstInvalidFloor - 1) }, { type: 'chat' });
             }
-            chatVars.rollbackAfterFloor(firstInvalidFloor - 1);
+            chatVars.rollbackAfterFloor(firstInvalidFloor - 1, pools.journalKeys());
           }
           if (clearShareOnSync && loadMemoShare(h)) clearMemoShare(h);
           const snap = computeForMessage(msgId);
           const aiTexts = readRecentAssistantMessages(msgId, 1);
           const collect = !skipCodex && hasPlayerStartedStory(msgId);
-          const saved = saveWeatherToChat(h, msgId, snap,
-            (history, _codex, vars) => prepareCreatureForFloor(snap, msgId, history, vars, collect),
-            phenology => { nextPhenology = phenology; },
-            vars => {
-              const events = loadCreatureJournal(vars, msgId ?? -1);
-              const journal = replayCreatureJournal(events, STATE.creature.entries);
-              Object.assign(STATE.creature, journal, { promptText: '' });
-              return { events, unlocked: journal.unlocked };
-            });
+          const turnCtx = domainFrozenDto({ msgId, messageHash: stamp?.hash, allowCollect: collect, seed: snap.seed,
+            pureChassisMode: loadPureChassisMode(h), statData: readStatData(msgId), prefs: prefsStore.snapshot(),
+            recentUserTexts: readRecentUserMessages(msgId, 2), recentAiTexts: aiTexts, latestRawAiMessage: aiTexts[0] || '',
+            syncMode: firstInvalidFloor != null ? 'swipe_or_edit' : skipCodex ? 'pre_send' : 'normal' });
+          let reduced;
+          let breakdown;
+          const saved = saveWeatherToChat(h, msgId, snap, null, phenology => { nextPhenology = phenology; }, null, {
+            evaluate: (history, vars) => coordinator.evaluateDomains(turnCtx, snap.environment, domainFrozenDto(history), vars, snap),
+            reduce: (evaluated, vars) => { reduced = coordinator.reduceJournals(turnCtx, evaluated, vars); return reduced; },
+            project: (evaluated, patch) => {
+              const weather = patch.astaria_weather_inject;
+              const computed = coordinator.projectPrompts(turnCtx, snap.environment, domainFrozenDto({ ...evaluated.outputs,
+                weather: { ...evaluated.outputs.weather, prompt: { text: weather.text, meta: { v: weather.v, at: weather.at } } },
+                creature: { ...evaluated.outputs.creature, prompt: patch.astaria_creature_inject?.text || '' }
+              }));
+              breakdown = computed.breakdown;
+              return computed.patch;
+            }
+          });
           if (!saved) throw new Error('Could not stage the weather snapshot');
           if (collect) {
             const autoMintMemo = prefsStore.get('modMemoAutoCollect');
@@ -907,7 +945,7 @@ function bootAstariaWeather(host) {
             if (hasNewGrant || (!isTurnAcked && hasActivePhenom)) glow = true;
             else if (isTurnAcked) glow = false;
           }
-          return { snap, stamp };
+          return { snap, stamp, reduced, breakdown };
         });
       } catch (e) {
         for (const key of Object.keys(STATE.creature)) {
@@ -921,6 +959,8 @@ function bootAstariaWeather(host) {
       STATE.creatureFloorStamp = turn.stamp;
       STATE.lastSnapshot = turn.snap;
       STATE.phenology = nextPhenology;
+      coordinator.commitAndPublish(turn.reduced, turn.breakdown);
+      await injection.ensureBridgeWorldbookSlots(h);
       if (glow !== undefined) {
         if (STATE.memoBookCtrl) STATE.memoBookCtrl.setPurpleGlow(glow);
         else STATE.pendingPurpleGlow = glow;
@@ -1003,7 +1043,7 @@ function bootAstariaWeather(host) {
   }
 
   async function init() {
-    try { await ensureWeatherBridgeWorldbook(h); } catch (e) { log('初始化 ensureWeatherBridgeWorldbook 失败：', e); }
+    try { await injection.ensureBridgeWorldbookSlots(h); } catch (e) { log('初始化 ensureWeatherBridgeWorldbook 失败：', e); }
     if (TOP.__astariaActiveToken !== instanceToken) return;
     try { await syncLatest(true); } catch (e) { log('初始化 syncLatest 失败：', e); }
     if (TOP.__astariaActiveToken !== instanceToken) return;

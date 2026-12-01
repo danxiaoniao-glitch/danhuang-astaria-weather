@@ -6021,4 +6021,32 @@ test('B2 pure chassis clears previous creature injection and commits phenology w
   assert.strictEqual(JSON.stringify(a.astaria_creature_journal), priorEvents);
 }));
 
+test('Registered circulation and dimensions change only the intended environment and replay deterministically', () => {
+  const { createEnvironmentExtensionRegistry } = require('../src/envKernel');
+  const extensions = createEnvironmentExtensionRegistry();
+  const location = '奥古斯提姆帝国-艾瑟嘉德';
+  const baseline = ecologyFixture(location);
+  const dispose = extensions.registerCirculationProvider({ id: 'test_warm_current', version: 1,
+    sampleAnomalies: (_seed, _time, site) => site.regionId === baseline.location.regionId
+      ? { tempDelta: 3, moistDelta: -2, oceanCurrentTag: 'warm' } : {} });
+  const removeDimension = extensions.registerDimension({ id: 'salt', min: 0, max: 100, compute: view => view.axes.moisture / 2 });
+  const simulated = ecologyFixture(location, { extension: extensions });
+  assert.equal(simulated.environment.axes.temperature, baseline.environment.axes.temperature + 3);
+  assert.equal(simulated.environment.axes.moisture, baseline.environment.axes.moisture - 2);
+  assert.deepEqual(simulated.environment.anomalies.tags, ['warm']);
+  assert.equal(simulated.environment.extraAxes.salt, simulated.environment.axes.moisture / 2);
+  assert.deepEqual(simulated, ecologyFixture(location, { extension: extensions }));
+  dispose();
+  removeDimension();
+  assert.deepEqual(ecologyFixture(location, { extension: extensions }), baseline);
+});
+
+test('B3 same-seed turn preserves byte-identical snapshot, prompts and pressure', () => withChatTransactionFixture(async ({ a, emit, state }) => {
+  const capture = () => JSON.stringify([a.astaria_weather_state, a.astaria_weather_inject.text,
+    a.astaria_creature_inject.text, state.phenology.slots]);
+  const expected = capture();
+  await emit('MESSAGE_UPDATED', 1);
+  assert.equal(capture(), expected);
+}));
+
 runAll();

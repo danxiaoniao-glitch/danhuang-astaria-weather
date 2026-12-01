@@ -189,7 +189,7 @@ function createSharedPrefsStore(layout, legacy) {
     last = next;
     if (changed.length) for (const listener of listeners) listener(next, changed);
   }
-  return { get, patch, refresh, subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); } };
+  return { get, patch, refresh, snapshot, subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); } };
 }
 
 module.exports = { createChatVarVault, createSharedPrefsStore, createUiLayoutVault, resolveAstariaStorage };

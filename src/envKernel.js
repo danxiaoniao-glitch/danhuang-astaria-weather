@@ -203,6 +203,48 @@ function projectPhysicalTempC(snapshot = {}) {
   return { celsius, display: `${Math.round(c)}°C`, calibratedAxis };
 }
 
-module.exports = { buildStandardEnvironment, normalizeEnvironmentView, environmentOf, environmentSeasonIndex,
+function createEnvironmentExtensionRegistry() {
+  const providers = new Map();
+  const dimensions = new Map();
+  function register(table, spec, method) {
+    if (!/^[a-z][a-z0-9_]*$/.test(spec?.id || '') || typeof spec[method] !== 'function') throw new TypeError('Invalid environment extension');
+    const descriptor = Object.freeze({ ...spec });
+    table.set(spec.id, descriptor);
+    return () => table.get(spec.id) === descriptor && table.delete(spec.id);
+  }
+  function sampleAnomalies(seed, time, location) {
+    if (!providers.size) return null;
+    const totals = { ...NO_ENV_ANOMALIES, tags: [] };
+    const number = value => Number.isFinite(value) ? value : 0;
+    for (const id of [...providers.keys()].sort()) {
+      const sample = providers.get(id).sampleAnomalies(seed, frozenEnvironmentCopy(time), frozenEnvironmentCopy(location)) || {};
+      totals.temp += number(sample.tempDelta);
+      totals.moist += number(sample.moistDelta);
+      totals.mana += number(sample.manaDelta);
+      totals.wind += number(sample.windVector?.x ?? sample.windVector);
+      totals.current += number(sample.currentDelta);
+      if (typeof sample.oceanCurrentTag === 'string' && !totals.tags.includes(sample.oceanCurrentTag)) totals.tags.push(sample.oceanCurrentTag);
+    }
+    return frozenEnvironmentCopy(totals);
+  }
+  return Object.freeze({ sampleAnomalies,
+    registerCirculationProvider: spec => register(providers, spec, 'sampleAnomalies'),
+    registerDimension(spec) {
+      if (!Number.isFinite(spec?.min) || !Number.isFinite(spec?.max) || spec.min > spec.max) throw new TypeError('Invalid dimension bounds');
+      return register(dimensions, spec, 'compute');
+    },
+    projectDimensions(view) {
+      if (!dimensions.size) return view;
+      const extraAxes = Object.fromEntries([...dimensions.keys()].sort().map(id => {
+        const spec = dimensions.get(id);
+        const value = spec.compute(view);
+        return [id, Number.isFinite(value) ? Math.max(spec.min, Math.min(spec.max, value)) : null];
+      }));
+      return Object.freeze({ ...view, extraAxes: Object.freeze(extraAxes) });
+    }
+  });
+}
+
+module.exports = { createEnvironmentExtensionRegistry, buildStandardEnvironment, normalizeEnvironmentView, environmentOf, environmentSeasonIndex,
   readEnvironmentTime, readEnvironmentWeather, readEnvironmentAxes, phenologyShelterBase, readPhenologySiteTags,
   readEnvironmentSafety, readEnvironmentIntensity, CLIMATE_FAMILY_BY_TYPE, projectPhysicalTempC };

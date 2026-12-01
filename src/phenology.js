@@ -301,7 +301,7 @@ function historyBySlot(history, site) {
   return bySlot;
 }
 
-function replayPressure(snapshot, site, history) {
+function replayPressure(snapshot, site, history, extensions) {
   const bySlot = historyBySlot(history, site);
   const slots = Object.fromEntries(SLOT_IDS.map(id => [id, {
     id, ...SLOT_CONFIG[id], releaseThreshold: RELEASE_THRESHOLD, value: 0, trend: 'steady', cooldown: 0, released: false
@@ -320,6 +320,10 @@ function replayPressure(snapshot, site, history) {
     const drivers = pressureDrivers(readings, normal, site.coldSite);
     const weatherPulse = resolveWeatherPulse(readings.weatherKind, readings.weatherIcon);
     const eventPulses = collectEventKeys(readings).map(key => EVENT_PULSE_TABLE[key]);
+    for (const rule of extensions?.pulseRules() || []) {
+      const pulse = rule(Object.freeze({ ...readings }), slot) || {};
+      eventPulses.push(Object.fromEntries(SLOT_IDS.filter(id => Number.isFinite(pulse[id])).map(id => [id, pulse[id]])));
+    }
     if (isCurrent) current = readings;
     for (const id of SLOT_IDS) {
       const pulse = eventPulses.reduce((sum, event) => sum + (event[id] ?? 0), weatherPulse[id] ?? 0);
@@ -334,10 +338,10 @@ function computePressureSlots(snapshot = {}, history) {
   return replayPressure(snapshot, readSite(snapshot), history).slots;
 }
 
-function evaluatePhenology(snapshot = {}, history) {
+function evaluatePhenology(snapshot = {}, history, extensions) {
   const site = readSite(snapshot);
-  const { slots, current } = replayPressure(snapshot, site, history);
-  const entries = PHENOLOGY_PROTOTYPES.map(({ matchesSite, requirements: bounds, ...entry }) => {
+  const { slots, current } = replayPressure(snapshot, site, history, extensions);
+  const entries = PHENOLOGY_PROTOTYPES.concat(extensions?.prototypes() || []).map(({ matchesSite, requirements: bounds, ...entry }) => {
     const requirements = bounds.map(bound => {
       const { value } = slots[bound.slot];
       const met = bound.min != null ? value >= bound.min : value <= bound.max;
@@ -365,8 +369,34 @@ function projectPhenology({ climateFamily, location }, slots) {
   return { climateFamily, tier, dominantSlots, cue };
 }
 
+function createPhenologyExtensions() {
+  const prototypeMap = new Map();
+  const pulseMap = new Map();
+  function set(table, id, value) {
+    if (!/^[a-z][a-z0-9_]*$/.test(id)) throw new TypeError('Invalid phenology extension ID');
+    table.set(id, value);
+    return () => table.get(id) === value && table.delete(id);
+  }
+  return Object.freeze({
+    registerPhenologyPrototype(spec) {
+      if (!Array.isArray(spec?.requirements) || !spec.requirements.length || spec.requirements.some(rule =>
+        !SLOT_IDS.includes(rule.slot) || !Number.isFinite(rule.min ?? rule.max)) || PHENOLOGY_PROTOTYPES.some(entry => entry.id === spec.id)) {
+        throw new TypeError('Invalid phenology prototype');
+      }
+      return set(prototypeMap, spec.id, prototype(spec.id, spec.name, spec.category, spec.summary,
+        spec.requirements.map(rule => ({ ...rule })), [...(spec.worldTags || [])], spec.matchesSite));
+    },
+    registerPhenologyPulseRule(id, rule) {
+      if (typeof rule !== 'function') throw new TypeError('Invalid phenology pulse rule');
+      return set(pulseMap, id, rule);
+    },
+    prototypes: () => [...prototypeMap.keys()].sort().map(id => prototypeMap.get(id)),
+    pulseRules: () => [...pulseMap.keys()].sort().map(id => pulseMap.get(id))
+  });
+}
+
 module.exports = {
-  PHENOLOGY_PROTOTYPES, WEATHER_PRESSURE_TABLE, EVENT_PULSE_TABLE, CLIMATE_FAMILY_BY_TYPE,
+  createPhenologyExtensions, PHENOLOGY_PROTOTYPES, WEATHER_PRESSURE_TABLE, EVENT_PULSE_TABLE, CLIMATE_FAMILY_BY_TYPE,
   CLIMATE_PROJECTION_MATRIX, COMPOUND_PROJECTION_RULES, CALM_PROJECTION_CUE,
   computePressureSlots, evaluatePhenology, projectPhysicalTempC, environmentOf,
   readPhenologySiteTags, readEnvironmentSafety, readEnvironmentIntensity

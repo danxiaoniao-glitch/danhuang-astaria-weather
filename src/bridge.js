@@ -1,3 +1,4 @@
+const { createInjectionRegistry, BRIDGE_BOOK_NAME, BRIDGE_ENTRY_NAME } = require('./injectionRegistry');
 // AI Prompt Bridge & Per-Floor Chat Variable Persistence
 // Strictly avoids touching MVU stat_data; uses independent chat variables + 1 lightweight EJS worldbook bridge.
 
@@ -252,8 +253,6 @@ function getRealismTokenStats(snapshot, extraOpts) {
   };
 }
 
-const BRIDGE_BOOK_NAME = '阿斯塔利亚天象同步';
-const BRIDGE_ENTRY_NAME = '[DLC][天气][前端天象同步注入]';
 
 const LORE_KEEP_FIELDS = new Set(['旅人手记', '星象纪要', '观察手记', '景象', '旅途钩子']);
 const LORE_SHORT_GATE_FIELDS = new Set(['源头', '交融源头', '核心门槛']);
@@ -620,7 +619,7 @@ function buildCompactSnapshot(snapshot) {
   };
 }
 
-function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, readSilentCreature) {
+function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, readSilentCreature, turn) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
   if (typeof h.getVariables !== 'function' || (typeof h.insertOrAssignVariables !== 'function' && typeof h.replaceVariables !== 'function')) return false;
 
@@ -639,10 +638,13 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
   // growing forever. Arrays are scalar-replaced by the host and remain bounded.
   let history = readWeatherHistory(chatVars).filter(row => msgId == null || Number(row.msgId) <= Number(msgId));
   const recentLoreNames = collectRecentFullLoreNames(history, msgId);
-  const creature = pureChassisMode
+  const evaluated = turn?.evaluate(history, chatVars);
+  const creature = evaluated ? evaluated.outputs.creature : pureChassisMode
     ? { enabled: true, unlocked: chatVars[VAR_CREATURE_CODEX] || {}, ...readSilentCreature?.(chatVars), promptText: '' }
     : prepareCreature?.(history, chatVars[VAR_CREATURE_CODEX] || {}, chatVars);
-  const phenology = evaluatePhenology(creature?.pickedId ? { ...snapshot, creaturePicked: [creature.pickedId] } : snapshot, history);
+  const phenology = evaluated ? evaluated.outputs.phenology
+    : evaluatePhenology(creature?.pickedId ? { ...snapshot, creaturePicked: [creature.pickedId] } : snapshot, history);
+  const reduced = evaluated && turn.reduce(evaluated, chatVars);
   onPhenology?.(phenology);
   const promptRes = buildPromptResult(snapshot, {
     pureChassisMode,
@@ -667,6 +669,7 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
     if (creaturePicked.length) floor.creaturePicked = creaturePicked;
     if (creature?.scene) floor.creatureScene = creature.scene;
     if (creature?.revealedId) floor.creatureRevealed = creature.revealedId;
+    if (reduced && Object.keys(reduced.floors).length) floor.domains = reduced.floors;
     history.push(floor);
     history.sort((a, b) => Number(a.msgId) - Number(b.msgId));
     history = history.slice(-120);
@@ -693,6 +696,7 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
         ...(creature.events ? { [CREATURE_JOURNAL_KEY]: creature.events } : {})
       } : {})
     };
+    if (reduced) Object.assign(patch, reduced.patch, turn.project(evaluated, patch, reduced));
     createChatVarVault(h).host.insertOrAssignVariables(patch, { type: 'chat' });
     return true;
   } catch (e) {
@@ -731,67 +735,7 @@ function readWeatherForFloor(host, msgId) {
  * modeled cleanly after 冒险团面板 (party_panel.js) so players only need 1-click import!
  */
 async function ensureWeatherBridgeWorldbook(host) {
-  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
-  if (typeof h.getWorldbook !== 'function' || typeof h.createOrReplaceWorldbook !== 'function') {
-    return { ok: false, reason: 'no_api' };
-  }
-
-  const ENTRY = {
-    uid: 0,
-    name: BRIDGE_ENTRY_NAME,
-    enabled: true,
-    strategy: {
-      type: 'constant',
-      keys: [],
-      keys_secondary: { logic: 'and_any', keys: [] },
-      scan_depth: 'same_as_global'
-    },
-    position: {
-      type: 'at_depth',
-      role: 'system',
-      depth: 2,
-      order: 504
-    },
-    content: [
-      '<%- (function () {',
-      "  const w = getLocalVar('astaria_weather_inject', { defaults: {} }) || {};",
-      "  if (!w || !w.text) return '';",
-      '  return w.text;',
-      '})() _%>'
-    ].join('\n'),
-    probability: 100,
-    recursion: { prevent_incoming: true, prevent_outgoing: true, delay_until: null },
-    effect: { sticky: null, cooldown: null, delay: null },
-    extra: { source: 'astaria-weather', version: '1.3.2' }
-  };
-
-  const creatureEntry = {
-    ...ENTRY,
-    uid: 1,
-    name: '[DLC][生物][前端生物生态注入]',
-    position: { type: 'at_depth', role: 'system', depth: 0, order: 505 },
-    content: ENTRY.content.replace(VAR_INJECT, VAR_CREATURE_INJECT)
-  };
-  const slots = [ENTRY, creatureEntry];
-  try {
-    let existing = [];
-    try { existing = await h.getWorldbook(BRIDGE_BOOK_NAME); } catch (e) { existing = []; }
-    if (slots.some(slot => {
-      const current = Array.isArray(existing) && existing.find(e => e && e.name === slot.name);
-      return !current || current.content !== slot.content || current.enabled !== true;
-    })) {
-      await h.createOrReplaceWorldbook(BRIDGE_BOOK_NAME, slots);
-    }
-    if (typeof h.getGlobalWorldbookNames === 'function' && typeof h.rebindGlobalWorldbooks === 'function') {
-      const globals = await h.getGlobalWorldbookNames() || [];
-      if (!globals.includes(BRIDGE_BOOK_NAME)) {
-        await h.rebindGlobalWorldbooks(globals.concat(BRIDGE_BOOK_NAME));
-      }
-    }
-    return { ok: true };
-  } catch (e) {
-    return { ok: false, reason: e && e.message };
-  }
+  return createInjectionRegistry().ensureBridgeWorldbookSlots(host || globalThis);
 }
 
 function loadCodex(host) {

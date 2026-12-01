@@ -1,0 +1,77 @@
+function domainFrozenDto(value) {
+  if (!value || typeof value !== 'object') return value;
+  if (value instanceof Set) return domainFrozenDto([...value]);
+  if (value instanceof Map) return domainFrozenDto(Object.fromEntries(value));
+  const copy = Array.isArray(value) ? value.map(domainFrozenDto)
+    : Object.fromEntries(Object.entries(value).map(([key, item]) => [key, domainFrozenDto(item)]));
+  return Object.freeze(copy);
+}
+
+function createDomainRegistry() {
+  let descriptors = new Map();
+  const catalogs = new Map();
+  let views = {};
+  let rawEntries = [];
+  function ordered(table = descriptors) {
+    const visiting = new Set();
+    const finished = new Set();
+    const result = [];
+    function visit(id) {
+      if (visiting.has(id)) throw new Error(`Domain cycle at ${id}`);
+      if (finished.has(id)) return;
+      const spec = table.get(id);
+      if (!spec) throw new Error(`Unknown dependency ${id}`);
+      visiting.add(id);
+      for (const dependency of spec.consumes) visit(dependency);
+      visiting.delete(id);
+      finished.add(id);
+      result.push(spec);
+    }
+    for (const id of table.keys()) visit(id);
+    return result;
+  }
+  function parse(spec, raw) {
+    const source = spec.worldbook;
+    if (!source?.parseEntries) return null;
+    const matching = raw.filter(entry => (source.includeDisabled || (entry.enabled !== false && !entry.disable))
+      && (!source.matchEntry || source.matchEntry(entry)));
+    const output = source.parseEntries(domainFrozenDto(matching));
+    if (!Array.isArray(output)) return domainFrozenDto(output);
+    return domainFrozenDto({ all: output, enabled: output.filter(entry => !entry.disabled),
+      byId: Object.fromEntries(output.map(entry => [entry.id ?? entry.codexId ?? entry.name, entry])) });
+  }
+  function registerDomain(spec) {
+    if (!/^[a-z][a-z0-9_]*$/.test(spec?.id || '') || typeof spec.evaluate !== 'function') {
+      throw new TypeError('Invalid domain descriptor');
+    }
+    const descriptor = domainFrozenDto({ ...spec, consumes: [...(spec.consumes || [])] });
+    const next = new Map(descriptors).set(spec.id, descriptor);
+    ordered(next);
+    const catalog = parse(descriptor, rawEntries);
+    descriptors = next;
+    if (catalog) catalogs.set(spec.id, catalog);
+    else catalogs.delete(spec.id);
+  }
+  function unregister(id) {
+    if (!descriptors.has(id)) return false;
+    const next = new Map(descriptors);
+    next.delete(id);
+    ordered(next);
+    descriptors = next;
+    catalogs.delete(id);
+    return true;
+  }
+  function ingest(entries) {
+    const next = ordered().map(spec => [spec.id, parse(spec, entries)]);
+    rawEntries = entries;
+    for (const [id, catalog] of next) if (catalog) catalogs.set(id, catalog);
+  }
+  return Object.freeze({ registerDomain, unregister, ingest, ordered: () => ordered(),
+    list: () => domainFrozenDto(ordered().map(({ id, label, version }) => ({ id, label, version, enabled: true }))),
+    getDescriptor: id => descriptors.get(id), getCatalog: id => catalogs.get(id) || null,
+    getEvaluatedState: id => descriptors.has(id) ? views[id] || null : null,
+    publishViews: next => { views = domainFrozenDto(next); }
+  });
+}
+
+module.exports = { createDomainRegistry, domainFrozenDto };

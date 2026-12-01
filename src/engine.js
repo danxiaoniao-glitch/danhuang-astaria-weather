@@ -96,13 +96,14 @@ function simulateRegionAxes(seed, region, baseParsed, targetSlot, opts) {
   }
 
   const targetDt = dateFromTotalSlots(baseParsed, targetSlot);
+  const anomalies = opts?.extension?.sampleAnomalies(opts.worldSeed ?? seed, targetDt, { regionId: region.id, subRegionId: opts.subRegionId });
   const seasonVec = region.seasonal[targetDt.seasonIndex] || [50, 50, 50];
   const biasT = bias ? (Number(bias.temp) || 0) : 0;
   const biasW = bias ? (Number(bias.moist) || 0) : 0;
   const biasM = bias ? (Number(bias.magic) || 0) : 0;
-  const effectiveTemp = clamp(seasonVec[0] + (tempOff - 50) * 0.78 + (eternalNight ? -14 : 0) + biasT, 0, 100);
-  const effectiveMoist = clamp(seasonVec[1] + (moistOff - 50) * 1.10 + biasW, 0, 100);
-  const effectiveMagic = clamp(seasonVec[2] + (magicOff - 50) * 0.85 + biasM, 0, 100);
+  const effectiveTemp = clamp(seasonVec[0] + (tempOff - 50) * 0.78 + (eternalNight ? -14 : 0) + biasT + (anomalies?.temp ?? 0), 0, 100);
+  const effectiveMoist = clamp(seasonVec[1] + (moistOff - 50) * 1.10 + biasW + (anomalies?.moist ?? 0), 0, 100);
+  const effectiveMagic = clamp(seasonVec[2] + (magicOff - 50) * 0.85 + biasM + (anomalies?.mana ?? 0), 0, 100);
 
   return {
     tempOff,
@@ -115,7 +116,8 @@ function simulateRegionAxes(seed, region, baseParsed, targetSlot, opts) {
     effectiveMoist,
     effectiveMagic,
     prevMoistOff: prevState ? prevState.moistOff : moistOff,
-    prevTempOff: prevState ? prevState.tempOff : tempOff
+    prevTempOff: prevState ? prevState.tempOff : tempOff,
+    ...(anomalies ? { anomalies } : {})
   };
 }
 
@@ -799,11 +801,11 @@ function buildSubRegionLocInfo(reg, sr, baseLocInfo) {
 }
 
 function buildRegionSchedule(opts) {
-  const { seedScope, region, parsed, eternalNight, axisBias, regSync, curBase, curCel, subWhiteNight } = opts;
+  const { seedScope, region, parsed, eternalNight, axisBias, extension, worldSeed, subRegionId, regSync, curBase, curCel, subWhiteNight } = opts;
   const dayStartSlot = parsed.totalDays * 4;
   const readSlot = totalSlots => {
     const time = dateFromTotalSlots(parsed, totalSlots);
-    const axes = simulateRegionAxes(seedScope, region, parsed, totalSlots, { eternalNight, axisBias });
+    const axes = simulateRegionAxes(seedScope, region, parsed, totalSlots, { eternalNight, axisBias, extension, worldSeed, subRegionId });
     const weather = pickBaseWeather(seedScope, region, time, axes, { eternalNight, whiteNight: subWhiteNight });
     return { time, axes, weather };
   };
@@ -825,15 +827,15 @@ function buildRegionSchedule(opts) {
   const day1Date = addDays(parsed, 1);
   const day1NoonSlot = day1Date.totalDays * 4 + 1;
   const day1NightSlot = day1Date.totalDays * 4 + 3;
-  const ax1Day = simulateRegionAxes(seedScope, region, parsed, day1NoonSlot, { eternalNight, axisBias });
-  const ax1Night = simulateRegionAxes(seedScope, region, parsed, day1NightSlot, { eternalNight, axisBias });
+  const ax1Day = simulateRegionAxes(seedScope, region, parsed, day1NoonSlot, { eternalNight, axisBias, extension, worldSeed, subRegionId });
+  const ax1Night = simulateRegionAxes(seedScope, region, parsed, day1NightSlot, { eternalNight, axisBias, extension, worldSeed, subRegionId });
   const bw1Day = pickBaseWeather(seedScope, region, dateFromTotalSlots(parsed, day1NoonSlot), ax1Day, { eternalNight, whiteNight: subWhiteNight });
   const bw1Night = pickBaseWeather(seedScope, region, dateFromTotalSlots(parsed, day1NightSlot), ax1Night, { eternalNight, whiteNight: subWhiteNight });
   const cel1 = getCelestialState(day1Date, { isArctic: Boolean(subWhiteNight || region.id === 'exile_frozen'), eternalNight });
 
   const day2Date = addDays(parsed, 2);
   const day2NoonSlot = day2Date.totalDays * 4 + 1;
-  const ax2 = simulateRegionAxes(seedScope, region, parsed, day2NoonSlot, { eternalNight, axisBias });
+  const ax2 = simulateRegionAxes(seedScope, region, parsed, day2NoonSlot, { eternalNight, axisBias, extension, worldSeed, subRegionId });
   const bw2 = pickBaseWeather(seedScope, region, dateFromTotalSlots(parsed, day2NoonSlot), ax2, { eternalNight, whiteNight: subWhiteNight });
   const cel2 = getCelestialState(day2Date, { isArctic: Boolean(subWhiteNight || region.id === 'exile_frozen'), eternalNight });
 
@@ -913,8 +915,8 @@ function computeRegionSubRegions(regionId, ctx) {
       magic: (regBias ? (Number(regBias.magic) || 0) : 0) + (Number(delta.magic) || 0)
     };
     const subSeed = `${seed}|${sr.id}`;
-    const axes = simulateRegionAxes(subSeed, reg, parsed, parsed.totalSlots, { eternalNight, axisBias: combinedBias });
-    const prevDayAxes = simulateRegionAxes(subSeed, reg, parsed, Math.max(0, parsed.totalSlots - 4), { eternalNight, axisBias: combinedBias });
+    const axes = simulateRegionAxes(subSeed, reg, parsed, parsed.totalSlots, { eternalNight, axisBias: combinedBias, extension: o.extension, worldSeed: seed, subRegionId: sr.id });
+    const prevDayAxes = simulateRegionAxes(subSeed, reg, parsed, Math.max(0, parsed.totalSlots - 4), { eternalNight, axisBias: combinedBias, extension: o.extension, worldSeed: seed, subRegionId: sr.id });
     axes.dTemp = axes.effectiveTemp - prevDayAxes.effectiveTemp;
     axes.dMoist = axes.effectiveMoist - prevDayAxes.effectiveMoist;
     axes.dMagic = axes.effectiveMagic - prevDayAxes.effectiveMagic;
@@ -966,6 +968,7 @@ function computeWorldWeather(params) {
     chasePins = [],
     msgId = null,
     mageBias = null,
+    extension,
     aiTexts = []
   } = params || {};
 
@@ -1040,6 +1043,7 @@ function computeWorldWeather(params) {
       mutedSet,
       locInfo: isCurrentMacro ? locInfo : null,
       regBias,
+      extension,
       baseOverride: regSync?.baseOverride,
       globalNames: []
     });
@@ -1052,9 +1056,9 @@ function computeWorldWeather(params) {
       magic: (regBias ? (Number(regBias.magic) || 0) : 0) + (Number(subDelta.magic) || 0)
     };
     const seedScope = repSub ? `${seed}|${repSub.id}` : seed;
-    const axes = repSub ? repSub.axes : simulateRegionAxes(seedScope, region, parsed, parsed.totalSlots, { eternalNight, axisBias: combinedBias });
+    const axes = repSub ? repSub.axes : simulateRegionAxes(seedScope, region, parsed, parsed.totalSlots, { eternalNight, axisBias: combinedBias, extension, worldSeed: seed });
     if (axes.dTemp == null) {
-      const prevDayAxes = simulateRegionAxes(seedScope, region, parsed, Math.max(0, parsed.totalSlots - 4), { eternalNight, axisBias: combinedBias });
+      const prevDayAxes = simulateRegionAxes(seedScope, region, parsed, Math.max(0, parsed.totalSlots - 4), { eternalNight, axisBias: combinedBias, extension, worldSeed: seed });
       axes.dTemp = axes.effectiveTemp - prevDayAxes.effectiveTemp;
       axes.dMoist = axes.effectiveMoist - prevDayAxes.effectiveMoist;
       axes.dMagic = axes.effectiveMagic - prevDayAxes.effectiveMagic;
@@ -1099,6 +1103,7 @@ function computeWorldWeather(params) {
       parsed,
       eternalNight,
       axisBias: combinedBias,
+      extension, worldSeed: seed, subRegionId: repSub?.id,
       regSync,
       curBase: base,
       curCel: regCel,
@@ -1233,8 +1238,9 @@ function computeWorldWeather(params) {
     }
   }
 
-  const environment = buildStandardEnvironment({ seed, location: locInfo, time: parsed, celestial: cel,
-    currentRegion: curRegState, currentSubRegion, localSurprise });
+  const baseEnvironment = buildStandardEnvironment({ seed, location: locInfo, time: parsed, celestial: cel,
+    currentRegion: curRegState, currentSubRegion, localSurprise, anomalies: curRegState.axes?.anomalies });
+  const environment = extension?.projectDimensions(baseEnvironment) || baseEnvironment;
   curRegState.environment = environment;
 
   return {
