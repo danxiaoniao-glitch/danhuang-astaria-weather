@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '1.6.2-player-563cde7e';
+  const ASTARIA_BUILD_TOKEN = '1.6.2-player-866357a6';
 
 // ---- poolKernel.js ----
 // Domain-independent pool policy, weighted selection and floor history.
@@ -14043,6 +14043,54 @@ function createTokenStatsHelper(ctx) {
 }
 
 // ---- ui/units/schemaFormUnit.js ----
+function sfUnit_getByPath(obj, path) {
+  if (!obj || !path) return undefined;
+  const parts = String(path).split('.');
+  let cur = obj;
+  for (const p of parts) {
+    if (cur == null || typeof cur !== 'object') return undefined;
+    cur = cur[p];
+  }
+  return cur;
+}
+
+function sfUnit_setByPath(obj, path, value) {
+  if (!obj || !path) return;
+  const parts = String(path).split('.');
+  let cur = obj;
+  for (let i = 0; i < parts.length - 1; i++) {
+    const p = parts[i];
+    if (!cur[p] || typeof cur[p] !== 'object') cur[p] = {};
+    cur = cur[p];
+  }
+  cur[parts[parts.length - 1]] = value;
+}
+
+function sfUnit_hasByPath(obj, path) {
+  if (!obj || !path) return false;
+  const parts = String(path).split('.');
+  let cur = obj;
+  for (const p of parts) {
+    if (cur == null || typeof cur !== 'object' || !Object.prototype.hasOwnProperty.call(cur, p)) return false;
+    cur = cur[p];
+  }
+  return true;
+}
+
+function sfUnit_flattenLeafFields(schemaFields, out = []) {
+  if (!Array.isArray(schemaFields)) return out;
+  for (const f of schemaFields) {
+    if (!f) continue;
+    const t = String(f.type || 'text').toLowerCase();
+    if (t === 'grid' || t === 'details-group' || t === 'rule-box') {
+      sfUnit_flattenLeafFields(f.fields || [], out);
+    } else {
+      out.push(f);
+    }
+  }
+  return out;
+}
+
 function sfUnit_normOptions(options) {
   if (!Array.isArray(options)) return [];
   return options.map(opt => {
@@ -14080,12 +14128,82 @@ function sfUnit_normRangePair(val, field) {
   return [defMin, defMax];
 }
 
+function sfUnit_setChipState(btn, isOn) {
+  if (!btn) return;
+  const cls = isOn ? 'aw-chip aw-chip--on' : 'aw-chip';
+  btn.className = cls;
+  if (typeof btn.setAttribute === 'function') {
+    btn.setAttribute('class', cls);
+    btn.setAttribute('aria-pressed', isOn ? 'true' : 'false');
+  }
+}
+
 function sfUnit_renderField(field, values) {
-  if (!field || !field.key) return '';
-  const key = String(field.key);
+  if (!field) return '';
   const type = String(field.type || 'text').toLowerCase();
+
+  if (type === 'grid') {
+    const cols = field.columns || `repeat(${(field.fields || []).length || 2}, 1fr)`;
+    const inner = (field.fields || []).map(sub => sfUnit_renderField(sub, values)).join('');
+    return `<div style="display:grid;grid-template-columns:${esc(cols)};gap:6px">${inner}</div>`;
+  }
+
+  if (type === 'details-group' || type === 'rule-box') {
+    const inner = (field.fields || []).map(sub => sfUnit_renderField(sub, values)).join('');
+    const bodyCls = field.bodyClass ? ` ${esc(field.bodyClass)}` : '';
+    if (type === 'rule-box' || field.collapsible === false) {
+      return `<div class="aw-dev-rule-box">
+        ${field.summary ? `<div class="aw-sec-label">${esc(field.summary)}</div>` : ''}
+        <div class="${bodyCls ? bodyCls.trim() : 'aw-dev-rule-body'}">${inner}</div>
+      </div>`;
+    }
+    return `<details class="aw-dev-rule-box"${field.open ? ' open' : ''}>
+      <summary>${esc(field.summary || field.label || '')}</summary>
+      <div class="aw-dev-rule-body${bodyCls}">${inner}</div>
+    </details>`;
+  }
+
+  if (type === 'checkbox-group') {
+    const items = Array.isArray(field.items) ? field.items : [];
+    const boxesHtml = items.map(it => {
+      const checked = Boolean(sfUnit_getByPath(values, it.key));
+      const extra = it.extraAttrs ? ` ${it.extraAttrs}` : '';
+      return `<label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer"><input type="checkbox" data-aw-sf-chkitem="${esc(it.key)}"${checked ? ' checked' : ''}${extra}> ${esc(it.label || it.key)}</label>`;
+    }).join('');
+    return `<div class="aw-chip-row" style="margin-top:4px;gap:10px">${boxesHtml}</div>`;
+  }
+
+  if (type === 'slider-range') {
+    const lo = Number(sfUnit_getByPath(values, field.minKey));
+    const hi = Number(sfUnit_getByPath(values, field.maxKey));
+    const defMin = field.min != null ? Number(field.min) : 0;
+    const defMax = field.max != null ? Number(field.max) : 100;
+    const vMin = Number.isFinite(lo) ? lo : defMin;
+    const vMax = Number.isFinite(hi) ? hi : defMax;
+    const unit = field.unit || '';
+    const minExtra = field.minAttrs ? ` ${field.minAttrs}` : '';
+    const maxExtra = field.maxAttrs ? ` ${field.maxAttrs}` : '';
+    const rangeKey = String(field.key || `${field.minKey}_${field.maxKey}`);
+    let labelCell = `<span data-aw-sf-srlbl="${esc(rangeKey)}">${esc(field.label)} [${vMin}${esc(unit)}–${vMax}${esc(unit)}]</span>`;
+    if (field.flagKey) {
+      const flagOn = Boolean(sfUnit_getByPath(values, field.flagKey));
+      const flagExtra = field.flagAttrs ? ` ${field.flagAttrs}` : '';
+      labelCell = `<label style="display:inline-flex;align-items:center;gap:4px;font-weight:600;cursor:pointer">
+        <input type="checkbox" data-aw-sf-srflag="${esc(rangeKey)}"${flagOn ? ' checked' : ''}${flagExtra}>
+        <span data-aw-sf-srlbl="${esc(rangeKey)}">${esc(field.label)} [${vMin}${esc(unit)}–${vMax}${esc(unit)}]</span>
+      </label>`;
+    }
+    return `<div class="aw-dev-range-row" data-aw-sf-sr="${esc(rangeKey)}">
+      ${labelCell}
+      <input type="range" class="aw-slider" min="${defMin}" max="${defMax}" value="${vMin}" data-aw-sf-srmin="${esc(rangeKey)}"${minExtra}>
+      <input type="range" class="aw-slider" min="${defMin}" max="${defMax}" value="${vMax}" data-aw-sf-srmax="${esc(rangeKey)}"${maxExtra}>
+    </div>`;
+  }
+
+  if (!field.key) return '';
+  const key = String(field.key);
   const label = String(field.label || key);
-  const rawVal = values && Object.prototype.hasOwnProperty.call(values, key) ? values[key] : field.default;
+  const rawVal = sfUnit_hasByPath(values, key) ? sfUnit_getByPath(values, key) : field.default;
   const reqMark = field.required ? '<span class="aw-sf-req" aria-hidden="true">*</span>' : '';
   const hintHtml = field.hint || field.description
     ? `<div class="aw-note-muted aw-sf-hint">${esc(field.hint || field.description)}</div>`
@@ -14095,11 +14213,73 @@ function sfUnit_renderField(field, values) {
   const minAttr = field.min != null ? ` min="${esc(field.min)}"` : '';
   const maxAttr = field.max != null ? ` max="${esc(field.max)}"` : '';
   const stepAttr = field.step != null ? ` step="${esc(field.step)}"` : '';
+  const extraAttrs = field.extraAttrs ? ` ${field.extraAttrs}` : '';
+  const rowCls = field.rowClass || 'aw-sf-row';
 
   if (type === 'toggle' || type === 'boolean') {
     const checked = Boolean(rawVal);
-    return `<div class="aw-sf-row aw-sf-row--toggle" data-aw-sf-row="${esc(key)}">
-      <label class="aw-dev-check"><input type="checkbox" data-aw-sf-field="${esc(key)}"${checked ? ' checked' : ''}/> ${esc(label)}${reqMark}</label>
+    return `<div class="${esc(rowCls)} aw-sf-row--toggle" data-aw-sf-row="${esc(key)}">
+      <label class="aw-dev-check"><input type="checkbox" data-aw-sf-field="${esc(key)}"${checked ? ' checked' : ''}${extraAttrs}/> ${esc(label)}${reqMark}</label>
+      ${hintHtml}
+    </div>`;
+  }
+
+  if (type === 'kv-list') {
+    const rows = Array.isArray(rawVal) ? rawVal : [];
+    const addAttrs = field.addAttrs ? ` ${field.addAttrs}` : '';
+    const rowsHtml = rows.map((item, idx) => {
+      const nm = (item && item.name) || '';
+      const ds = (item && item.desc) || '';
+      const nmExtra = field.nameAttrPrefix ? ` ${field.nameAttrPrefix}="${idx}"` : '';
+      const dsExtra = field.descAttrPrefix ? ` ${field.descAttrPrefix}="${idx}"` : '';
+      const delExtra = field.delAttrPrefix ? ` ${field.delAttrPrefix}="${idx}"` : '';
+      return `<div class="aw-dev-kv-row">
+        <input type="text" class="aw-dev-inp" placeholder="${esc(field.namePlaceholder || '名称')}" value="${esc(nm)}" data-aw-sf-kv-name="${esc(key)}" data-aw-sf-kv-idx="${idx}"${nmExtra}>
+        <input type="text" class="aw-dev-inp" placeholder="${esc(field.descPlaceholder || '描述')}" value="${esc(ds)}" data-aw-sf-kv-desc="${esc(key)}" data-aw-sf-kv-idx="${idx}"${dsExtra}>
+        <button type="button" class="aw-chip" data-aw-sf-kv-del="${esc(key)}" data-aw-sf-kv-idx="${idx}"${delExtra}>✕</button>
+      </div>`;
+    }).join('');
+    return `<div class="aw-dev-row" data-aw-sf-row="${esc(key)}">
+      <label style="display:flex;justify-content:space-between;align-items:center"><span>${esc(label)}${reqMark}</span><button type="button" class="aw-chip" data-aw-sf-kv-add="${esc(key)}"${addAttrs}>${esc(field.addLabel || '+ 新增')}</button></label>
+      ${rowsHtml}
+      ${hintHtml}
+    </div>`;
+  }
+
+  if (type === 'region-select') {
+    const opts = sfUnit_normOptions(field.options);
+    const allOn = field.allKey ? Boolean(sfUnit_getByPath(values, field.allKey)) : false;
+    const selectedSet = new Set(sfUnit_normArray(rawVal));
+    const allBtnHtml = field.allKey
+      ? `<button type="button" class="aw-chip${allOn ? ' aw-chip--on' : ''}" data-aw-sf-regall="${esc(key)}" aria-pressed="${allOn ? 'true' : 'false'}"${field.allAttrs ? ` ${field.allAttrs}` : ''}>${esc(field.allLabel || '全大陆')}</button>`
+      : '';
+    const chipsHtml = opts.map(o => {
+      const active = !allOn && selectedSet.has(o.value);
+      const cAttr1 = field.chipAttr ? ` ${field.chipAttr}="${esc(o.value)}"` : '';
+      const cAttr2 = field.extraChipAttr ? ` ${field.extraChipAttr}="${esc(o.value)}"` : '';
+      return `<button type="button" class="aw-chip${active ? ' aw-chip--on' : ''}" data-aw-sf-regchip="${esc(key)}" data-aw-sf-val="${esc(o.value)}" aria-pressed="${active ? 'true' : 'false'}"${cAttr1}${cAttr2}>${esc(o.label)}</button>`;
+    }).join('');
+    return `<div class="aw-dev-row" data-aw-sf-row="${esc(key)}">
+      <label>${esc(label)}${reqMark}</label>
+      <div class="aw-chip-row">${allBtnHtml}${chipsHtml}</div>
+      ${hintHtml}
+    </div>`;
+  }
+
+  if (type === 'chip-select') {
+    const opts = sfUnit_normOptions(field.options);
+    const cur = rawVal != null ? String(rawVal) : '';
+    const chipsHtml = opts.map(o => {
+      const active = o.value === cur;
+      const cAttr = field.chipAttr ? ` ${field.chipAttr}="${esc(o.value)}"` : '';
+      return `<button type="button" class="aw-chip${active ? ' aw-chip--on' : ''}" data-aw-sf-onechip="${esc(key)}" data-aw-sf-val="${esc(o.value)}" aria-pressed="${active ? 'true' : 'false'}"${cAttr}>${esc(o.label)}</button>`;
+    }).join('');
+    if (field.bareChips) {
+      return `<div class="aw-chip-row"${field.rowStyle ? ` style="${esc(field.rowStyle)}"` : ''}>${chipsHtml}</div>`;
+    }
+    return `<div class="aw-dev-row" data-aw-sf-row="${esc(key)}">
+      <label>${esc(label)}${reqMark}</label>
+      <div class="aw-chip-row">${chipsHtml}</div>
       ${hintHtml}
     </div>`;
   }
@@ -14107,28 +14287,30 @@ function sfUnit_renderField(field, values) {
   let controlHtml = '';
   if (type === 'textarea') {
     const rows = Number.isFinite(Number(field.rows)) ? Math.max(1, Number(field.rows)) : 2;
-    controlHtml = `<textarea class="aw-dev-textarea" data-aw-sf-field="${esc(key)}" rows="${rows}"${phAttr}${reqAttr}>${esc(rawVal != null ? String(rawVal) : '')}</textarea>`;
+    const styleAttr = field.controlStyle ? ` style="${esc(field.controlStyle)}"` : '';
+    controlHtml = `<textarea class="${esc(field.controlClass || 'aw-dev-textarea')}" data-aw-sf-field="${esc(key)}" rows="${rows}"${styleAttr}${phAttr}${reqAttr}${extraAttrs}>${esc(rawVal != null ? String(rawVal) : '')}</textarea>`;
   } else if (type === 'number') {
     const numStr = rawVal != null && rawVal !== '' && Number.isFinite(Number(rawVal)) ? String(rawVal) : '';
-    controlHtml = `<input type="number" class="aw-dev-input" data-aw-sf-field="${esc(key)}" value="${esc(numStr)}"${minAttr}${maxAttr}${stepAttr}${phAttr}${reqAttr}/>`;
+    controlHtml = `<input type="number" class="${esc(field.controlClass || 'aw-dev-input')}" data-aw-sf-field="${esc(key)}" value="${esc(numStr)}"${minAttr}${maxAttr}${stepAttr}${phAttr}${reqAttr}${extraAttrs}/>`;
   } else if (type === 'select') {
     const opts = sfUnit_normOptions(field.options);
     const cur = rawVal != null ? String(rawVal) : '';
     const optsHtml = opts.map(o =>
       `<option value="${esc(o.value)}"${o.value === cur ? ' selected' : ''}>${esc(o.label)}</option>`
     ).join('');
-    controlHtml = `<select class="aw-dev-select" data-aw-sf-field="${esc(key)}"${reqAttr}>${optsHtml}</select>`;
+    controlHtml = `<select class="${esc(field.controlClass || 'aw-dev-select')}" data-aw-sf-field="${esc(key)}"${reqAttr}${extraAttrs}>${optsHtml}</select>`;
   } else if (type === 'multiselect' || type === 'multi-chips' || type === 'tags') {
     const opts = sfUnit_normOptions(field.options);
     const selectedSet = new Set(sfUnit_normArray(rawVal));
     if (opts.length) {
       const chipsHtml = opts.map(o => {
         const active = selectedSet.has(o.value);
-        return `<button type="button" class="aw-chip${active ? ' aw-chip--on' : ''}" data-aw-sf-chip="${esc(key)}" data-aw-sf-val="${esc(o.value)}" aria-pressed="${active ? 'true' : 'false'}">${esc(o.label)}</button>`;
+        const cAttr = field.chipAttr ? ` ${field.chipAttr}="${esc(o.value)}"` : '';
+        return `<button type="button" class="aw-chip${active ? ' aw-chip--on' : ''}" data-aw-sf-chip="${esc(key)}" data-aw-sf-val="${esc(o.value)}" aria-pressed="${active ? 'true' : 'false'}"${cAttr}>${esc(o.label)}</button>`;
       }).join('');
-      controlHtml = `<div class="aw-sf-chips" data-aw-sf-chips="${esc(key)}">${chipsHtml}</div>`;
+      controlHtml = `<div class="aw-sf-chips aw-chip-row" data-aw-sf-chips="${esc(key)}">${chipsHtml}</div>`;
     } else {
-      controlHtml = `<input type="text" class="aw-dev-input" data-aw-sf-field="${esc(key)}" data-aw-sf-tags="1" value="${esc(Array.from(selectedSet).join(', '))}"${phAttr || ' placeholder="以逗号分隔多个标签"'}${reqAttr}/>`;
+      controlHtml = `<input type="text" class="aw-dev-input" data-aw-sf-field="${esc(key)}" data-aw-sf-tags="1" value="${esc(Array.from(selectedSet).join(', '))}"${phAttr || ' placeholder="以逗号分隔多个标签"'}${reqAttr}${extraAttrs}/>`;
     }
   } else if (type === 'range-pair') {
     const [lo, hi] = sfUnit_normRangePair(rawVal, field);
@@ -14139,11 +14321,11 @@ function sfUnit_renderField(field, values) {
     </div>`;
   } else {
     const urlAttr = type === 'image-url' ? ' data-aw-sf-kind="image-url"' : '';
-    controlHtml = `<input type="text" class="aw-dev-input" data-aw-sf-field="${esc(key)}"${urlAttr} value="${esc(rawVal != null ? String(rawVal) : '')}"${phAttr}${reqAttr}/>`;
+    controlHtml = `<input type="text" class="${esc(field.controlClass || 'aw-dev-input')}" data-aw-sf-field="${esc(key)}"${urlAttr} value="${esc(rawVal != null ? String(rawVal) : '')}"${phAttr}${reqAttr}${extraAttrs}/>`;
   }
 
-  return `<div class="aw-sf-row" data-aw-sf-row="${esc(key)}">
-    <label class="aw-sf-label">${esc(label)}${reqMark}</label>
+  return `<div class="${esc(rowCls)}" data-aw-sf-row="${esc(key)}">
+    ${field.hideLabel ? '' : `<label class="aw-sf-label">${esc(label)}${reqMark}</label>`}
     ${controlHtml}
     ${hintHtml}
   </div>`;
@@ -14160,52 +14342,111 @@ function renderSchemaFormHtml(schemaFields, values = {}, opts = {}) {
   return `<div class="aw-schema-form${extraClass}" data-aw-schema-form="1"${extraAttrs}>${inner}</div>`;
 }
 
+function sfUnit_findFieldEl(containerEl, field, primaryAttr = 'data-aw-sf-field') {
+  if (!containerEl || typeof containerEl.querySelector !== 'function' || !field) return null;
+  if (field.key) {
+    const primary = containerEl.querySelector(`[${primaryAttr}="${field.key}"]`);
+    if (primary) return primary;
+  }
+  if (field.extraAttrs) {
+    const re = /\b(data-aw-[a-z0-9-]+)="([^"]+)"/gi;
+    let m;
+    while ((m = re.exec(field.extraAttrs)) !== null) {
+      const found = containerEl.querySelector(`[${m[1]}="${m[2]}"]`);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
 function extractSchemaFormValues(containerEl, schemaFields, baseValues = {}) {
   const out = Object.assign({}, baseValues && typeof baseValues === 'object' ? baseValues : {});
-  const fields = Array.isArray(schemaFields) ? schemaFields.filter(Boolean) : [];
+  const fields = sfUnit_flattenLeafFields(schemaFields);
   if (!containerEl || typeof containerEl.querySelector !== 'function') return out;
 
   for (const field of fields) {
-    if (!field || !field.key) continue;
-    const key = String(field.key);
     const type = String(field.type || 'text').toLowerCase();
+    if (type === 'checkbox-group') {
+      (field.items || []).forEach(it => {
+        const cb = sfUnit_findFieldEl(containerEl, it, 'data-aw-sf-chkitem');
+        if (cb) sfUnit_setByPath(out, it.key, Boolean(cb.checked));
+      });
+      continue;
+    }
+    if (type === 'slider-range' || type === 'kv-list') continue;
+    if (!field.key) continue;
+    const key = String(field.key);
 
     if (type === 'toggle' || type === 'boolean') {
-      const cb = containerEl.querySelector(`[data-aw-sf-field="${key}"]`);
-      if (cb) out[key] = Boolean(cb.checked);
+      const cb = sfUnit_findFieldEl(containerEl, field);
+      if (cb) sfUnit_setByPath(out, key, Boolean(cb.checked));
     } else if (type === 'number') {
-      const inp = containerEl.querySelector(`[data-aw-sf-field="${key}"]`);
+      const inp = sfUnit_findFieldEl(containerEl, field);
       if (inp) {
         const raw = String(inp.value != null ? inp.value : '').trim();
-        out[key] = raw === '' ? '' : Number(raw);
+        sfUnit_setByPath(out, key, raw === '' ? '' : Number(raw));
       }
+    } else if (type === 'chip-select') {
+      const chips = containerEl.querySelectorAll ? containerEl.querySelectorAll(`[data-aw-sf-onechip="${key}"]`) : [];
+      chips.forEach(btn => {
+        const isOn = (btn.classList && btn.classList.contains('aw-chip--on'))
+          || (typeof btn.getAttribute === 'function' && btn.getAttribute('aria-pressed') === 'true');
+        if (isOn) sfUnit_setByPath(out, key, btn.getAttribute('data-aw-sf-val') || '');
+      });
+    } else if (type === 'region-select') {
+      const allBtn = field.allKey
+        ? (containerEl.querySelector(`[data-aw-sf-regall="${key}"]`) || (field.allAttrs ? sfUnit_findFieldEl(containerEl, { extraAttrs: field.allAttrs }) : null))
+        : null;
+      const allOn = allBtn
+        ? ((allBtn.classList && allBtn.classList.contains('aw-chip--on')) || allBtn.getAttribute('aria-pressed') === 'true')
+        : false;
+      let chips = containerEl.querySelectorAll ? containerEl.querySelectorAll(`[data-aw-sf-regchip="${key}"]`) : [];
+      if ((!chips || !chips.length) && field.chipAttr && containerEl.querySelectorAll) {
+        chips = containerEl.querySelectorAll(`[${field.chipAttr}]`);
+      }
+      const picked = [];
+      if (!allOn) {
+        chips.forEach(btn => {
+          const isOn = (btn.classList && btn.classList.contains('aw-chip--on'))
+            || (typeof btn.getAttribute === 'function' && btn.getAttribute('aria-pressed') === 'true');
+          if (isOn) {
+            const v = btn.getAttribute('data-aw-sf-val') || (field.chipAttr ? btn.getAttribute(field.chipAttr) : '');
+            if (v) picked.push(v);
+          }
+        });
+      }
+      if (field.allKey) sfUnit_setByPath(out, field.allKey, allOn || picked.length === 0);
+      sfUnit_setByPath(out, key, allOn ? [] : picked);
     } else if (type === 'multiselect' || type === 'multi-chips' || type === 'tags') {
-      const chips = containerEl.querySelectorAll ? containerEl.querySelectorAll(`[data-aw-sf-chip="${key}"]`) : [];
+      let chips = containerEl.querySelectorAll ? containerEl.querySelectorAll(`[data-aw-sf-chip="${key}"]`) : [];
+      if ((!chips || !chips.length) && field.chipAttr && containerEl.querySelectorAll) {
+        chips = containerEl.querySelectorAll(`[${field.chipAttr}]`);
+      }
       if (chips && chips.length) {
         const picked = [];
         chips.forEach(btn => {
           const isOn = (btn.classList && btn.classList.contains('aw-chip--on'))
             || (typeof btn.getAttribute === 'function' && btn.getAttribute('aria-pressed') === 'true');
           if (isOn) {
-            const v = btn.getAttribute('data-aw-sf-val');
+            const v = btn.getAttribute('data-aw-sf-val') || (field.chipAttr ? btn.getAttribute(field.chipAttr) : '');
             if (v != null && v !== '') picked.push(v);
           }
         });
-        out[key] = picked;
+        sfUnit_setByPath(out, key, picked);
       } else {
-        const inp = containerEl.querySelector(`[data-aw-sf-field="${key}"]`);
-        if (inp) out[key] = sfUnit_normArray(inp.value);
+        const inp = sfUnit_findFieldEl(containerEl, field);
+        if (inp) sfUnit_setByPath(out, key, sfUnit_normArray(inp.value));
       }
     } else if (type === 'range-pair') {
       const minEl = containerEl.querySelector(`[data-aw-sf-range-min="${key}"]`);
       const maxEl = containerEl.querySelector(`[data-aw-sf-range-max="${key}"]`);
-      const prev = sfUnit_normRangePair(out[key], field);
+      const prev = sfUnit_normRangePair(sfUnit_getByPath(out, key), field);
       const lo = minEl ? (String(minEl.value).trim() === '' ? '' : Number(minEl.value)) : prev[0];
       const hi = maxEl ? (String(maxEl.value).trim() === '' ? '' : Number(maxEl.value)) : prev[1];
-      out[key] = [lo, hi];
+      sfUnit_setByPath(out, key, [lo, hi]);
     } else {
-      const el = containerEl.querySelector(`[data-aw-sf-field="${key}"]`);
-      if (el) out[key] = el.value != null ? String(el.value) : '';
+      const el = sfUnit_findFieldEl(containerEl, field);
+      if (el) sfUnit_setByPath(out, key, el.value != null ? String(el.value) : '');
     }
   }
   return out;
@@ -14213,24 +14454,53 @@ function extractSchemaFormValues(containerEl, schemaFields, baseValues = {}) {
 
 function bindSchemaFormEvents(containerEl, schemaFields, values, onChange) {
   if (!containerEl || typeof containerEl.querySelectorAll !== 'function') return;
-  const fields = Array.isArray(schemaFields) ? schemaFields.filter(Boolean) : [];
+  const leafFields = sfUnit_flattenLeafFields(schemaFields);
+  const fieldByKey = new Map();
+  const srByKey = new Map();
+  for (const f of leafFields) {
+    if (String(f.type || '').toLowerCase() === 'slider-range') {
+      srByKey.set(String(f.key || `${f.minKey}_${f.maxKey}`), f);
+    } else if (f.key) {
+      fieldByKey.set(String(f.key), f);
+    }
+  }
   const target = values && typeof values === 'object' ? values : {};
+  const notify = (changedKey, meta) => {
+    if (typeof onChange === 'function') onChange(target, changedKey, meta || { structural: false });
+  };
   const emit = changedKey => {
-    const next = extractSchemaFormValues(containerEl, fields, target);
+    const next = extractSchemaFormValues(containerEl, schemaFields, target);
     Object.assign(target, next);
-    if (typeof onChange === 'function') onChange(target, changedKey);
+    notify(changedKey, { structural: false });
+  };
+
+  const bindStandardControl = (el, key) => {
+    if (!el || !key) return;
+    const isCheckOrSelect = String(el.tagName || '').toUpperCase() === 'SELECT' || el.type === 'checkbox';
+    if (isCheckOrSelect) {
+      el.onchange = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        emit(key);
+      };
+    } else {
+      const handleInput = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        emit(key);
+      };
+      el.oninput = handleInput;
+      el.onchange = handleInput;
+    }
   };
 
   containerEl.querySelectorAll('[data-aw-sf-field]').forEach(el => {
-    const key = el.getAttribute('data-aw-sf-field') || '';
-    const isCheckOrSelect = el.tagName === 'SELECT' || el.type === 'checkbox';
-    if (isCheckOrSelect) {
-      el.onchange = () => emit(key);
-    } else {
-      el.oninput = () => emit(key);
-      el.onchange = () => emit(key);
-    }
+    bindStandardControl(el, el.getAttribute('data-aw-sf-field') || '');
   });
+  for (const f of leafFields) {
+    if (f && f.key && f.extraAttrs) {
+      const el = sfUnit_findFieldEl(containerEl, f);
+      if (el && !el.oninput && !el.onchange) bindStandardControl(el, String(f.key));
+    }
+  }
 
   containerEl.querySelectorAll('[data-aw-sf-range-min], [data-aw-sf-range-max]').forEach(el => {
     const key = el.getAttribute('data-aw-sf-range-min') || el.getAttribute('data-aw-sf-range-max') || '';
@@ -14242,20 +14512,163 @@ function bindSchemaFormEvents(containerEl, schemaFields, values, onChange) {
     btn.onclick = ev => {
       if (ev && ev.stopPropagation) ev.stopPropagation();
       const key = btn.getAttribute('data-aw-sf-chip') || '';
-      const isOn = btn.classList
-        ? btn.classList.toggle('aw-chip--on')
-        : btn.getAttribute('aria-pressed') !== 'true';
-      if (typeof btn.setAttribute === 'function') {
-        btn.setAttribute('aria-pressed', isOn ? 'true' : 'false');
-        if (!btn.classList) btn.setAttribute('class', isOn ? 'aw-chip aw-chip--on' : 'aw-chip');
-      }
+      const wasOn = (btn.classList && btn.classList.contains('aw-chip--on'))
+        || (typeof btn.getAttribute === 'function' && btn.getAttribute('aria-pressed') === 'true');
+      sfUnit_setChipState(btn, !wasOn);
       emit(key);
+    };
+  });
+
+  containerEl.querySelectorAll('[data-aw-sf-onechip]').forEach(btn => {
+    btn.onclick = ev => {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      const key = btn.getAttribute('data-aw-sf-onechip') || '';
+      const val = btn.getAttribute('data-aw-sf-val') || '';
+      containerEl.querySelectorAll(`[data-aw-sf-onechip="${key}"]`).forEach(b => {
+        sfUnit_setChipState(b, b === btn);
+      });
+      sfUnit_setByPath(target, key, val);
+      notify(key, { structural: false });
+    };
+  });
+
+  containerEl.querySelectorAll('[data-aw-sf-regall]').forEach(allBtn => {
+    allBtn.onclick = ev => {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      const key = allBtn.getAttribute('data-aw-sf-regall') || '';
+      const f = fieldByKey.get(key);
+      sfUnit_setChipState(allBtn, true);
+      containerEl.querySelectorAll(`[data-aw-sf-regchip="${key}"]`).forEach(rb => sfUnit_setChipState(rb, false));
+      if (f && f.allKey) sfUnit_setByPath(target, f.allKey, true);
+      sfUnit_setByPath(target, key, []);
+      notify(key, { structural: false });
+    };
+  });
+
+  containerEl.querySelectorAll('[data-aw-sf-regchip]').forEach(btn => {
+    btn.onclick = ev => {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      const key = btn.getAttribute('data-aw-sf-regchip') || '';
+      const val = btn.getAttribute('data-aw-sf-val') || '';
+      const f = fieldByKey.get(key);
+      const curArr = sfUnit_normArray(sfUnit_getByPath(target, key));
+      const ix = curArr.indexOf(val);
+      if (ix >= 0) curArr.splice(ix, 1);
+      else curArr.push(val);
+      const allOn = Boolean(f && f.allKey && curArr.length === 0);
+      if (f && f.allKey) sfUnit_setByPath(target, f.allKey, allOn);
+      sfUnit_setByPath(target, key, curArr);
+      const allBtn = f && f.allKey ? containerEl.querySelector(`[data-aw-sf-regall="${key}"]`) : null;
+      if (allBtn) sfUnit_setChipState(allBtn, allOn);
+      containerEl.querySelectorAll(`[data-aw-sf-regchip="${key}"]`).forEach(rb => {
+        const id = rb.getAttribute('data-aw-sf-val') || '';
+        sfUnit_setChipState(rb, !allOn && curArr.includes(id));
+      });
+      notify(key, { structural: false });
+    };
+  });
+
+  containerEl.querySelectorAll('[data-aw-sf-srmin], [data-aw-sf-srmax]').forEach(inp => {
+    const isMin = Boolean(inp.getAttribute('data-aw-sf-srmin'));
+    const srKey = inp.getAttribute(isMin ? 'data-aw-sf-srmin' : 'data-aw-sf-srmax') || '';
+    const f = srByKey.get(srKey);
+    if (!f) return;
+    const handleSlider = ev => {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      const defMin = f.min != null ? Number(f.min) : 0;
+      const defMax = f.max != null ? Number(f.max) : 100;
+      const raw = Number(inp.value);
+      const v = Number.isFinite(raw) ? Math.max(defMin, Math.min(defMax, raw)) : defMin;
+      const curLo = Number(sfUnit_getByPath(target, f.minKey));
+      const curHi = Number(sfUnit_getByPath(target, f.maxKey));
+      let nextLo = Number.isFinite(curLo) ? curLo : defMin;
+      let nextHi = Number.isFinite(curHi) ? curHi : defMax;
+      if (f.flagKey && f.autoEnableFlagOnSlide) {
+        sfUnit_setByPath(target, f.flagKey, true);
+        const flagChk = containerEl.querySelector(`[data-aw-sf-srflag="${srKey}"]`);
+        if (flagChk) flagChk.checked = true;
+      }
+      if (isMin) {
+        nextLo = Math.min(v, nextHi);
+        sfUnit_setByPath(target, f.minKey, nextLo);
+      } else {
+        nextHi = Math.max(v, nextLo);
+        sfUnit_setByPath(target, f.maxKey, nextHi);
+      }
+      const lbl = containerEl.querySelector(`[data-aw-sf-srlbl="${srKey}"]`);
+      if (lbl) lbl.textContent = `${f.label} [${nextLo}${f.unit || ''}–${nextHi}${f.unit || ''}]`;
+      notify(srKey, { structural: false });
+    };
+    inp.oninput = handleSlider;
+    inp.onchange = handleSlider;
+  });
+
+  containerEl.querySelectorAll('[data-aw-sf-srflag]').forEach(chk => {
+    const srKey = chk.getAttribute('data-aw-sf-srflag') || '';
+    const f = srByKey.get(srKey);
+    if (!f || !f.flagKey) return;
+    chk.onchange = ev => {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      sfUnit_setByPath(target, f.flagKey, Boolean(chk.checked));
+      notify(f.flagKey, { structural: false });
+    };
+  });
+
+  containerEl.querySelectorAll('[data-aw-sf-chkitem]').forEach(chk => {
+    const itemKey = chk.getAttribute('data-aw-sf-chkitem') || '';
+    chk.onchange = ev => {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      sfUnit_setByPath(target, itemKey, Boolean(chk.checked));
+      notify(itemKey, { structural: false });
+    };
+  });
+
+  containerEl.querySelectorAll('[data-aw-sf-kv-name], [data-aw-sf-kv-desc]').forEach(inp => {
+    const isName = Boolean(inp.getAttribute('data-aw-sf-kv-name'));
+    const key = inp.getAttribute(isName ? 'data-aw-sf-kv-name' : 'data-aw-sf-kv-desc') || '';
+    const idx = Number(inp.getAttribute('data-aw-sf-kv-idx'));
+    const handleKv = ev => {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      const arr = sfUnit_getByPath(target, key);
+      if (Array.isArray(arr) && arr[idx]) {
+        arr[idx][isName ? 'name' : 'desc'] = inp.value || '';
+        notify(key, { structural: false });
+      }
+    };
+    inp.oninput = handleKv;
+    inp.onchange = handleKv;
+  });
+
+  containerEl.querySelectorAll('[data-aw-sf-kv-add]').forEach(btn => {
+    const key = btn.getAttribute('data-aw-sf-kv-add') || '';
+    btn.onclick = ev => {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      let arr = sfUnit_getByPath(target, key);
+      if (!Array.isArray(arr)) {
+        arr = [];
+        sfUnit_setByPath(target, key, arr);
+      }
+      arr.push({ name: '', desc: '' });
+      notify(key, { structural: true });
+    };
+  });
+
+  containerEl.querySelectorAll('[data-aw-sf-kv-del]').forEach(btn => {
+    const key = btn.getAttribute('data-aw-sf-kv-del') || '';
+    const idx = Number(btn.getAttribute('data-aw-sf-kv-idx'));
+    btn.onclick = ev => {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      const arr = sfUnit_getByPath(target, key);
+      if (Array.isArray(arr) && idx >= 0 && idx < arr.length) {
+        arr.splice(idx, 1);
+        notify(key, { structural: true });
+      }
     };
   });
 }
 
 function validateSchemaForm(schemaFields, values) {
-  const fields = Array.isArray(schemaFields) ? schemaFields.filter(Boolean) : [];
+  const fields = sfUnit_flattenLeafFields(schemaFields);
   const vals = values && typeof values === 'object' ? values : {};
   const issues = [];
 
@@ -14264,13 +14677,13 @@ function validateSchemaForm(schemaFields, values) {
     const key = String(field.key);
     const label = String(field.label || key);
     const type = String(field.type || 'text').toLowerCase();
-    const val = vals[key];
+    const val = sfUnit_getByPath(vals, key);
 
     if (field.required) {
-      const empty = type === 'toggle' || type === 'boolean'
+      const empty = type === 'toggle' || type === 'boolean' || type === 'slider-range'
         ? false
-        : (type === 'multiselect' || type === 'multi-chips' || type === 'tags'
-          ? sfUnit_normArray(val).length === 0
+        : (type === 'multiselect' || type === 'multi-chips' || type === 'tags' || type === 'region-select'
+          ? (field.allKey && sfUnit_getByPath(vals, field.allKey) ? false : sfUnit_normArray(val).length === 0)
           : (type === 'range-pair'
             ? (!Array.isArray(val) || val[0] === '' || val[0] == null || val[1] === '' || val[1] == null)
             : (val == null || String(val).trim() === '')));
@@ -15385,126 +15798,317 @@ function createHudAppletRegistry(initialOpts) {
   };
 }
 
-// ---- ui/pages/devStudioSubview.js ----
-function createDevStudioController(ctx) {
-  const c = ctx || {};
-  const CODEX_THEMES = [
-    ['journal', '手札'],
-    ['parchment', '卷轴'],
-    ['archive', '星穹'],
-    ['minimal', '纯文']
-  ];
+// ---- ui/studio/studioShared.js ----
+const STUDIO_CODEX_THEMES = [
+  ['journal', '手札'],
+  ['parchment', '卷轴'],
+  ['archive', '星穹'],
+  ['minimal', '纯文']
+];
 
-  const WEATHER_MICROTAGS = [
-    ['forge', '锻造'],
-    ['battlefield', '战场'],
-    ['coast', '海岸'],
-    ['mountain', '高山'],
-    ['forest', '森林'],
-    ['swamp', '沼泽'],
-    ['citySquare', '城邦广场']
-  ];
+function studioClampNum(v, lo, hi, fallback) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(lo, Math.min(hi, n));
+}
 
-  const WEATHER_CELESTIAL_GATES = [
-    ['blueMoon.manaTide', '满月涨潮'],
-    ['blueMoon.manaEbb', '新月落潮'],
-    ['silverMoon.bowAndWingsWindow', '银月弓翼'],
-    ['ringVisible', '星环可见'],
-    ['skyClockWindow', '星钟归中'],
-    ['cometVisible', '天帷大彗'],
-    ['meteorPeak', '流星雨极盛'],
-    ['doubleStarAlign', '双星之摆']
-  ];
-
-  const CREATURE_CATEGORIES = [
-    '自然魔物',
-    '自然魔物-亚龙类',
-    '元素生物',
-    '不死生物',
-    '异种魔物',
-    '自然魔物-传说级'
-  ];
-
-  const CREATURE_LIFE_LEVELS = [
-    '第一层级',
-    '第二层级',
-    '第三层级',
-    '第四层级',
-    '第五层级',
-    '第六层级'
-  ];
-
-  const CREATURE_RARITIES = ['常见', '少见', '稀有', '传说'];
-
-  const CREATURE_SIZE_CLASSES = [
-    ['tiny', '微小型 (<1.2m)'],
-    ['medium', '中小型 (1.2-3.5m)'],
-    ['large', '大型 (3.5-12m · 禁入城镇)'],
-    ['colossal', '超巨型 (>=12m · 仅限开阔荒野)']
-  ];
-
-  const CREATURE_TERRAINS = [
-    '森林', '山地', '海岸', '沙漠', '沼泽', '火山', '遗迹', '雪原', '草原', '河湖'
-  ];
-
-  const PHENO_SEASONS = ['初春', '盛夏', '金秋', '寒冬', '全年'];
-  const PHENO_VALENCES = [
-    ['好', '好（祥瑞/宜人）'],
-    ['中', '中（时序风物）'],
-    ['坏', '坏（灾兆/严酷）']
-  ];
-  const PHENO_SLOTS = [
-    ['heat', '炽暖'],
-    ['cold', '严寒'],
-    ['drought', '旱燥'],
-    ['mana', '魔力'],
-    ['imbalance', '生态失衡']
-  ];
-  const PHENO_STAGES = [
-    ['低', '低 [45..64 初显]'],
-    ['中', '中 [65..87 盈盛]'],
-    ['高', '高 [>=88 宣泄]']
-  ];
-  const PHENO_SEVERITIES = ['极轻度', '轻度', '中度', '剧烈', '极度剧烈'];
-
-  const getUI = () => c.UI || {};
-  const getHost = () => c.host;
-  const getOpts = () => c.opts || {};
-
-  function triggerRender(force = true) {
-    if (typeof c.renderCodexModal === 'function') c.renderCodexModal(force);
-    else if (typeof c.requestRender === 'function') c.requestRender(force);
+function parseStudioYamlFields(text) {
+  const out = {};
+  const lines = String(text || '').split(/\r?\n/);
+  let curSection = '';
+  const nested = {};
+  for (const raw of lines) {
+    const m2 = /^  ([^:\s][^:]*):\s*(.*)$/.exec(raw);
+    if (m2) {
+      const k = m2[1].trim();
+      const v = m2[2].trim();
+      if (v) {
+        out[k] = v.replace(/^["“]|["”]$/g, '');
+        curSection = '';
+      } else {
+        curSection = k;
+        nested[curSection] = [];
+      }
+      continue;
+    }
+    const m4 = /^    ([^:\s][^:]*):\s*(.*)$/.exec(raw);
+    if (m4 && curSection) {
+      nested[curSection].push({ name: m4[1].trim(), desc: m4[2].trim() });
+    }
   }
+  return { fields: out, nested };
+}
 
-  function clampNum(v, lo, hi, fallback) {
-    const n = Number(v);
-    if (!Number.isFinite(n)) return fallback;
-    return Math.max(lo, Math.min(hi, n));
+function triggerStudioJsonDownload(UI, host, filename, jsonStr) {
+  const doc = (UI && UI.doc) || (typeof document !== 'undefined' ? document : null);
+  const win = (doc && doc.defaultView) || host || (typeof globalThis !== 'undefined' ? globalThis : null);
+  try {
+    if (!doc || !win || typeof Blob === 'undefined' || !win.URL || typeof win.URL.createObjectURL !== 'function') return false;
+    const blob = new Blob([jsonStr], { type: 'application/json;charset=utf-8' });
+    const url = win.URL.createObjectURL(blob);
+    const a = doc.createElement('a');
+    a.href = url;
+    a.download = filename.endsWith('.json') ? filename : `${filename}.json`;
+    if (doc.body && typeof doc.body.appendChild === 'function') {
+      doc.body.appendChild(a);
+      if (typeof a.click === 'function') a.click();
+      if (typeof a.remove === 'function') a.remove();
+    }
+    setTimeout(() => {
+      try { win.URL.revokeObjectURL(url); } catch (e) { /* ignore */ }
+    }, 1000);
+    return true;
+  } catch (e) {
+    return false;
   }
+}
 
-  function getAuthoringMeta() {
-    const apiMeta = getOpts().api?.authoring?.getDomainMeta?.('weather');
-    return {
-      DEV_TIER_META: (apiMeta && apiMeta.DEV_TIER_META) || DEV_TIER_META,
-      COVENANT_CLAUSES: (apiMeta && apiMeta.COVENANT_CLAUSES) || COVENANT_CLAUSES,
-      createDefaultDevForm: (apiMeta && apiMeta.createDefaultDevForm) || createDefaultDevForm,
-      buildAuthoringGuideText: (apiMeta && apiMeta.buildAuthoringGuideText) || buildAuthoringGuideText
+function renderStudioExportedJsonBlock(UI) {
+  if (!UI || !UI.devLastExportedJson) return '';
+  return `<div class="aw-dev-export-box">
+    <div class="aw-sec-label">最近导出的标准世界书 JSON</div>
+    <textarea class="aw-dev-ta aw-dev-json-ta" readonly data-aw-dev-exported-json="1">${esc(UI.devLastExportedJson)}</textarea>
+  </div>`;
+}
+
+function renderStudioWorldbookSection(form, rawBooks) {
+  const books = (Array.isArray(rawBooks) ? rawBooks : []).filter(b => typeof b === 'string' && b && !b.includes('[object Promise]'));
+  let fh = `<div class="aw-dev-row"><label>目标世界书（自由选择已有或新建，不绑定角色/对话）</label>
+    <div class="aw-chip-row">
+      <button type="button" class="aw-chip ${form.bookMode === 'existing' ? 'aw-chip--on' : ''}" data-aw-dev="mode-existing" data-aw-dev-book-mode="existing">选择已有世界书</button>
+      <button type="button" class="aw-chip ${form.bookMode === 'new' ? 'aw-chip--on' : ''}" data-aw-dev="mode-new" data-aw-dev-book-mode="new">+ 新建世界书</button>
+    </div>`;
+  if (form.bookMode === 'new') {
+    fh += `<input type="text" class="aw-dev-inp" placeholder="输入新世界书名称…" value="${esc(form.newBookName || '')}" data-aw-dev-inp="newBookName">`;
+  } else {
+    fh += '<select class="aw-dev-sel" data-aw-dev-sel="targetBook">';
+    if (!books.length) fh += '<option value="">(暂未发现已有世界书，可切到新建)</option>';
+    books.forEach(b => { fh += `<option value="${esc(b)}" ${form.targetBook === b ? 'selected' : ''}>${esc(b)}</option>`; });
+    fh += '</select>';
+  }
+  fh += `<label style="display:flex;align-items:center;gap:5px;font-weight:500;cursor:pointer"><input type="checkbox" ${form.bindGlobal ? 'checked' : ''} data-aw-dev="bind-global"> 保存后顺便挂载为全局启用（不勾则仅静默写入书库）</label></div>`;
+  return fh;
+}
+
+function bindStudioWorldbookEvents(formDiv, form, onModeChange) {
+  if (!formDiv || !form) return;
+  formDiv.querySelectorAll('[data-aw-dev="mode-existing"],[data-aw-dev="mode-new"]').forEach(btn => {
+    btn.onclick = ev => {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      form.bookMode = btn.getAttribute('data-aw-dev') === 'mode-new' ? 'new' : 'existing';
+      if (typeof onModeChange === 'function') onModeChange();
+    };
+  });
+  const bgChk = formDiv.querySelector('[data-aw-dev="bind-global"]');
+  if (bgChk) {
+    bgChk.onchange = ev => {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      form.bindGlobal = Boolean(bgChk.checked);
+    };
+  }
+  const nbInp = formDiv.querySelector('[data-aw-dev-inp="newBookName"]');
+  if (nbInp) {
+    nbInp.oninput = ev => {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      form.newBookName = nbInp.value || '';
+    };
+  }
+  const tbSel = formDiv.querySelector('[data-aw-dev-sel="targetBook"]');
+  if (tbSel) {
+    tbSel.onchange = ev => {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      form.targetBook = tbSel.value || '';
+    };
+  }
+}
+
+// ---- ui/studio/covenantSubview.js ----
+function createStudioCovenantHelper(deps) {
+  const { getUI, getCtx, getAuthoringMeta, triggerRender } = deps;
+
+  function playCurtainReveal(cm, onDone) {
+    const UI = getUI();
+    const doc = UI.doc || (cm && cm.ownerDocument);
+    if (!cm || !doc) {
+      if (typeof onDone === 'function') onDone();
+      return;
+    }
+    const prev = cm.querySelector('.aw-curtain-stage');
+    if (prev && typeof prev.remove === 'function') prev.remove();
+
+    const stage = doc.createElement('div');
+    stage.setAttribute('class', 'aw-curtain-stage');
+    stage.innerHTML = `
+      <div class="aw-curtain-panel aw-curtain-left"></div>
+      <div class="aw-curtain-panel aw-curtain-right"></div>
+      <div class="aw-curtain-msg">
+        <div>“${esc(AUTHOR_DEDICATION.line1)}”<br>“${esc(AUTHOR_DEDICATION.line2)}”</div>
+        <div style="margin-top:8px;font-size:12px;letter-spacing:1.2px;color:#fde68a;opacity:0.92">—— ${esc(AUTHOR_DEDICATION.author || '蛋黄鸟派')}</div>
+        <div class="aw-curtain-skip" data-aw-curtain-skip="1">轻点此处即可步入舞台 ✦</div>
+      </div>
+    `;
+    cm.appendChild(stage);
+
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      stage.style.opacity = '0';
+      setTimeout(() => {
+        if (typeof stage.remove === 'function') stage.remove();
+        if (typeof onDone === 'function') onDone();
+      }, 280);
+    };
+
+    setTimeout(() => {
+      if (stage.classList && typeof stage.classList.add === 'function') {
+        stage.classList.add('aw-curtain-stage--open');
+      } else {
+        stage.className = 'aw-curtain-stage aw-curtain-stage--open';
+      }
+    }, 30);
+
+    stage.onclick = ev => {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      finish();
     };
   }
 
-  function isDevEditionAvailable() {
-    return Boolean(getOpts().api?.authoring?.previewEntry) || typeof buildTavernWorldbookEntry === 'function';
-  }
-
-  function isPlayerEdition() {
-    return typeof ASTARIA_EDITION !== 'undefined' && ASTARIA_EDITION === 'player';
-  }
-
-  function getActiveDomain() {
+  function renderCovenantSubview(modalOrShell, maybeShell) {
+    const modal = maybeShell ? modalOrShell : (getUI().codexModal || null);
+    const shell = maybeShell || modalOrShell;
+    if (!shell) return;
     const UI = getUI();
-    if (!UI.devActiveDomain) UI.devActiveDomain = 'weather';
-    return UI.devActiveDomain;
+    const c = getCtx();
+    shell.bodyDiv.setAttribute('class', 'aw-covenant-wrap');
+    const clauses = Array.isArray(getAuthoringMeta().COVENANT_CLAUSES) ? getAuthoringMeta().COVENANT_CLAUSES : [];
+    if (!Array.isArray(UI._covChecks) || UI._covChecks.length !== clauses.length) {
+      UI._covChecks = clauses.map(() => Boolean(UI.covenantSigned));
+    }
+    const allChecked = clauses.length > 0 && UI._covChecks.every(Boolean);
+
+    let html = `<div class="aw-covenant-scroll">
+      <div class="aw-covenant-title">📜 《阿斯塔利亚 · 天象共创公约》</div>
+      <div class="aw-covenant-sub">原作者 / 共创发起：<b>蛋黄鸟派</b> ｜ 在推开通用制作台的幕布前，请逐项确认并共护这份约定</div>
+      <div class="aw-covenant-heart">喜欢这份内容的话，记得给我的帖子和创意工坊版本点个心！这很重要！</div>`;
+
+    clauses.forEach((clause, idx) => {
+      const ck = Boolean(UI._covChecks[idx]);
+      html += `<label class="aw-cov-clause">
+        <input type="checkbox" ${ck ? 'checked' : ''} data-aw-cov-chk="${idx}">
+        <div><div style="font-weight:700;font-size:12px">${idx + 1}. ${esc(clause.title)}</div><div class="aw-note-muted" style="margin-top:2px;line-height:1.55">${esc(clause.desc)}</div></div>
+      </label>`;
+    });
+
+    html += `<div class="aw-cov-actions">
+      <button type="button" class="aw-btn aw-btn--mini" data-aw-cov-act="cancel">暂不签署，返回图鉴</button>
+      <button type="button" class="aw-btn aw-btn--active ${allChecked ? '' : 'aw-btn--disabled'}" ${allChecked ? '' : 'disabled'} data-aw-cov-act="sign">${UI.covenantSigned ? '✦ 重温帷幕寄语并步入舞台' : '✦ 签署公约，步入舞台'}</button>
+    </div>
+    <div class="aw-cov-tip">${esc(COVENANT_AUTHOR_TIP)}</div>
+    </div>`;
+
+    shell.bodyDiv.innerHTML = html;
+    shell.bodyDiv.querySelectorAll('[data-aw-cov-chk]').forEach(inp => {
+      inp.onchange = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        const i = Number(inp.getAttribute('data-aw-cov-chk'));
+        if (isFinite(i)) {
+          UI._covChecks[i] = Boolean(inp.checked);
+          renderCovenantSubview(modalOrShell, maybeShell);
+        }
+      };
+    });
+
+    const cancelBtn = shell.bodyDiv.querySelector('[data-aw-cov-act="cancel"]');
+    if (cancelBtn) {
+      cancelBtn.onclick = ev => {
+        ev.stopPropagation();
+        if (c.pageRegistry && typeof c.pageRegistry.clearSubviews === 'function') {
+          c.pageRegistry.clearSubviews();
+        } else {
+          UI.codexCovenantOpen = false;
+        }
+        triggerRender(true);
+      };
+    }
+
+    const signBtn = shell.bodyDiv.querySelector('[data-aw-cov-act="sign"]');
+    if (signBtn) {
+      signBtn.onclick = ev => {
+        ev.stopPropagation();
+        if (!UI._covChecks.every(Boolean)) return;
+        UI.covenantSigned = true;
+        if (typeof c.savePrefs === 'function') c.savePrefs();
+        if (c.pageRegistry && typeof c.pageRegistry.clearSubviews === 'function') {
+          c.pageRegistry.clearSubviews();
+        } else {
+          UI.codexCovenantOpen = false;
+        }
+        playCurtainReveal(modal || UI.codexModal, () => {
+          if (c.pageRegistry && typeof c.pageRegistry.pushSubview === 'function') {
+            c.pageRegistry.pushSubview('devStudio');
+          } else {
+            UI.codexDevOpen = true;
+          }
+          triggerRender(true);
+        });
+      };
+    }
   }
+
+  return {
+    playCurtainReveal,
+    renderCovenantSubview
+  };
+}
+
+// ---- ui/studio/weatherStudioPlugin.js ----
+const WEATHER_STUDIO_MICROTAGS = [
+  ['forge', '锻造'],
+  ['battlefield', '战场'],
+  ['coast', '海岸'],
+  ['mountain', '高山'],
+  ['forest', '森林'],
+  ['swamp', '沼泽'],
+  ['citySquare', '城邦广场']
+];
+
+const WEATHER_STUDIO_CEL_GATES = [
+  ['blueMoon.manaTide', '满月涨潮'],
+  ['blueMoon.manaEbb', '新月落潮'],
+  ['silverMoon.bowAndWingsWindow', '银月弓翼'],
+  ['ringVisible', '星环可见'],
+  ['skyClockWindow', '星钟归中'],
+  ['cometVisible', '天帷大彗'],
+  ['meteorPeak', '流星雨极盛'],
+  ['doubleStarAlign', '双星之摆']
+];
+
+const WEATHER_STUDIO_ICON_OPTS = [
+  ['auto', '自动推演'],
+  ['sun', '☀ 晴朗'],
+  ['celestial', '✨ 星穹'],
+  ['rain', '🌧 降雨'],
+  ['thunder', '⚡ 雷暴'],
+  ['snow', '❄ 冰雪'],
+  ['wind', '🌪 风系'],
+  ['fog', '🌫 雾岚'],
+  ['magic', '💠 魔力'],
+  ['grace', '🕊 神恩'],
+  ['disaster', '⚠ 灾厄']
+];
+
+function createWeatherStudioPlugin(deps) {
+  const {
+    getUI,
+    getHost,
+    getOpts,
+    getCtx,
+    getAuthoringMeta,
+    isDevEditionAvailable,
+    syncSavedEntryToCodex,
+    triggerRender
+  } = deps;
 
   function ensureWeatherRuleUi(f) {
     if (!f._ruleUi) {
@@ -15560,16 +16164,16 @@ function createDevStudioController(ctx) {
     const r = ensureWeatherRuleUi(f);
     const src = rule && typeof rule === 'object' ? rule : {};
     const ax = src.axes || {};
-    r.tempMin = Array.isArray(ax.temp) ? clampNum(ax.temp[0], 0, 100, 0) : 0;
-    r.tempMax = Array.isArray(ax.temp) ? clampNum(ax.temp[1], 0, 100, 100) : 100;
-    r.moistMin = Array.isArray(ax.moist) ? clampNum(ax.moist[0], 0, 100, 0) : 0;
-    r.moistMax = Array.isArray(ax.moist) ? clampNum(ax.moist[1], 0, 100, 100) : 100;
-    r.magicMin = Array.isArray(ax.magic) ? clampNum(ax.magic[0], 0, 100, 0) : 0;
-    r.magicMax = Array.isArray(ax.magic) ? clampNum(ax.magic[1], 0, 100, 100) : 100;
+    r.tempMin = Array.isArray(ax.temp) ? studioClampNum(ax.temp[0], 0, 100, 0) : 0;
+    r.tempMax = Array.isArray(ax.temp) ? studioClampNum(ax.temp[1], 0, 100, 100) : 100;
+    r.moistMin = Array.isArray(ax.moist) ? studioClampNum(ax.moist[0], 0, 100, 0) : 0;
+    r.moistMax = Array.isArray(ax.moist) ? studioClampNum(ax.moist[1], 0, 100, 100) : 100;
+    r.magicMin = Array.isArray(ax.magic) ? studioClampNum(ax.magic[0], 0, 100, 0) : 0;
+    r.magicMax = Array.isArray(ax.magic) ? studioClampNum(ax.magic[1], 0, 100, 100) : 100;
     if (Array.isArray(ax.celsius)) {
       r.celsiusEnabled = true;
-      r.celsiusMin = clampNum(ax.celsius[0], -38, 46, -10);
-      r.celsiusMax = clampNum(ax.celsius[1], -38, 46, 35);
+      r.celsiusMin = studioClampNum(ax.celsius[0], -38, 46, -10);
+      r.celsiusMax = studioClampNum(ax.celsius[1], -38, 46, 35);
     } else {
       r.celsiusEnabled = false;
       r.celsiusMin = -10;
@@ -15587,345 +16191,21 @@ function createDevStudioController(ctx) {
     syncWeatherFormRule(f);
   }
 
-  function ensureDevDraft() {
+  function ensureDraft() {
     const UI = getUI();
     if (!UI.devForm) UI.devForm = getAuthoringMeta().createDefaultDevForm();
     ensureWeatherRuleUi(UI.devForm);
     return UI.devForm;
   }
 
-  function createDefaultCreatureForm(baseBook) {
-    return {
-      bookMode: (baseBook && baseBook.bookMode) || 'existing',
-      targetBook: (baseBook && baseBook.targetBook) || '',
-      newBookName: (baseBook && baseBook.newBookName) || '《阿斯塔利亚魔物二创拓展》',
-      bindGlobal: Boolean(baseBook && baseBook.bindGlobal),
-      name: '',
-      category: '自然魔物',
-      lifeLevel: '第二层级',
-      rarity: '少见',
-      sizeClass: 'medium',
-      imageUrl: '',
-      regionIds: [],
-      terrains: ['森林'],
-      schedule: '全天',
-      safetyMin: 25,
-      safetyMax: 85,
-      manaMin: 20,
-      manaMax: 85,
-      intensityMin: 15,
-      intensityMax: 80,
-      fields: {
-        '核心定义': '',
-        '生命本质': '',
-        '外形': '',
-        '体型': '约 2.2 米，矫健修长',
-        '栖息地': '',
-        '生态与习性': '',
-        '驯养与用途': ''
-      },
-      abilities: [{ name: '幽影突袭', desc: '在林冠或雾气掩护下发动无声扑击。' }],
-      drops: [{ name: '月纹绒羽', desc: '可用于织造抗寒披风或炼金引媒。' }],
-      statusMsg: ''
-    };
-  }
-
-  function ensureCreatureDraft() {
-    const UI = getUI();
-    if (!UI.devCreatureForm) UI.devCreatureForm = createDefaultCreatureForm(UI.devForm);
-    return UI.devCreatureForm;
-  }
-
-  function createDefaultPhenologyForm(baseBook) {
-    return {
-      bookMode: (baseBook && baseBook.bookMode) || 'existing',
-      targetBook: (baseBook && baseBook.targetBook) || '',
-      newBookName: (baseBook && baseBook.newBookName) || '《阿斯塔利亚世界现象拓展》',
-      bindGlobal: Boolean(baseBook && baseBook.bindGlobal),
-      name: '',
-      allRegions: true,
-      regionIds: [],
-      season: '初春',
-      valence: '中',
-      slotLabel: '魔力',
-      stage: '低',
-      severity: '中度',
-      scene: '',
-      hook: '',
-      statusMsg: ''
-    };
-  }
-
-  function ensurePhenologyDraft() {
-    const UI = getUI();
-    if (!UI.devPhenologyForm) UI.devPhenologyForm = createDefaultPhenologyForm(UI.devForm);
-    if (!UI.devPhenoSimSlots) {
-      UI.devPhenoSimSlots = { heat: 52, cold: 30, drought: 25, mana: 55, imbalance: 20 };
-    }
-    return UI.devPhenologyForm;
-  }
-
-  function createDefaultManifestForm(baseBook) {
-    return {
-      bookMode: (baseBook && baseBook.bookMode) || 'new',
-      targetBook: (baseBook && baseBook.targetBook) || '',
-      newBookName: (baseBook && baseBook.newBookName) || '《阿斯塔利亚植物风物拓展》',
-      bindGlobal: true,
-      id: 'custom_flora',
-      label: '植物',
-      tabIcon: '🌿',
-      entryPrefix: '[DLC][植物]',
-      maxItemsPerTurn: 1,
-      promptHeader: '当地可见植物风物',
-      fields: [
-        { key: '分类', label: '分类', type: 'select', options: ['草本', '木本', '菌菇', '水生'], injectOnHere: false },
-        { key: '分布地带', label: '分布地带', type: 'text', options: [], injectOnHere: false },
-        { key: '外观特征', label: '外观特征', type: 'textarea', options: [], injectOnHere: true },
-        { key: '采摘与用途', label: '采摘与用途', type: 'textarea', options: [], injectOnHere: true }
-      ],
-      statusMsg: ''
-    };
-  }
-
-  function ensureManifestDraft() {
-    const UI = getUI();
-    if (!UI.devManifestForm) UI.devManifestForm = createDefaultManifestForm(UI.devForm);
-    return UI.devManifestForm;
-  }
-
-  function ensureCustomDomainDraft(domainId, meta) {
-    const UI = getUI();
-    if (!UI.devCustomForms) UI.devCustomForms = {};
-    if (!UI.devCustomForms[domainId]) {
-      const baseBook = UI.devForm || {};
-      const fieldMap = {};
-      ((meta && meta.fields) || []).forEach(fd => {
-        fieldMap[fd.key] = fd.type === 'select' && Array.isArray(fd.options) && fd.options.length ? fd.options[0] : '';
-      });
-      UI.devCustomForms[domainId] = {
-        bookMode: baseBook.bookMode || 'existing',
-        targetBook: baseBook.targetBook || (meta && meta.book) || '',
-        newBookName: `《阿斯塔利亚${(meta && meta.label) || domainId}拓展》`,
-        bindGlobal: Boolean(baseBook.bindGlobal),
-        name: '',
-        fields: fieldMap,
-        tempMin: 0,
-        tempMax: 100,
-        moistMin: 0,
-        moistMax: 100,
-        magicMin: 0,
-        magicMax: 100,
-        statusMsg: ''
-      };
-    }
-    return UI.devCustomForms[domainId];
-  }
-
-  function buildCreaturePayload(cf, forEval) {
-    const cleanName = String(cf.name || '').trim() || (forEval ? '示例魔物' : '');
-    const regionNames = (cf.regionIds || [])
-      .map(id => REGIONS.find(r => r.id === id))
-      .filter(Boolean)
-      .map(r => r.shortName);
-    const autoHabitatParts = [
-      regionNames.length ? regionNames.join('、') : '',
-      (cf.terrains || []).length ? cf.terrains.join('、') : ''
-    ].filter(Boolean);
-    const habitatText = String(cf.fields['栖息地'] || '').trim() || autoHabitatParts.join('的') || '全大陆荒野';
-    const schedNote = cf.schedule === '昼行' ? '昼行活跃' : (cf.schedule === '夜行' ? '夜行活跃' : '');
-    const habitsText = [String(cf.fields['生态与习性'] || '').trim(), schedNote].filter(Boolean).join('；');
-
-    const lines = [`${cleanName || '未命名魔物'}:`];
-    lines.push(`  生物分类: ${cf.category || '自然魔物'}`);
-    lines.push(`  生命层级: ${cf.lifeLevel || '第二层级'}`);
-    lines.push(`  稀有度: ${cf.rarity || '少见'}`);
-    const cleanImg = String(cf.imageUrl || '').trim().replace(/^["'“‘<\s]+|["'”’>\s]+$/g, '');
-    if (/^https?:\/\/[^\s"'<>]+$/i.test(cleanImg)) lines.push(`  图鉴配图: ${cleanImg}`);
-    if (String(cf.fields['核心定义'] || '').trim()) lines.push(`  核心定义: ${String(cf.fields['核心定义']).trim()}`);
-    if (String(cf.fields['生命本质'] || '').trim()) lines.push(`  生命本质: ${String(cf.fields['生命本质']).trim()}`);
-    if (String(cf.fields['外形'] || '').trim()) lines.push(`  外形: ${String(cf.fields['外形']).trim()}`);
-    if (String(cf.fields['体型'] || '').trim()) lines.push(`  体型: ${String(cf.fields['体型']).trim()}`);
-    lines.push(`  栖息地: ${habitatText}`);
-    if (habitsText) lines.push(`  生态与习性: ${habitsText}`);
-    const validAbilities = (cf.abilities || []).filter(a => a && (String(a.name || '').trim() || String(a.desc || '').trim()));
-    if (validAbilities.length) {
-      lines.push('  能力:');
-      validAbilities.forEach((a, i) => {
-        const k = String(a.name || `能力${i + 1}`).trim();
-        const v = String(a.desc || '').trim();
-        lines.push(`    ${k}: ${v}`);
-      });
-    }
-    if (String(cf.fields['驯养与用途'] || '').trim()) lines.push(`  驯养与用途: ${String(cf.fields['驯养与用途']).trim()}`);
-    const validDrops = (cf.drops || []).filter(d => d && (String(d.name || '').trim() || String(d.desc || '').trim()));
-    if (validDrops.length) {
-      lines.push('  材料价值:');
-      validDrops.forEach((d, i) => {
-        const k = String(d.name || `材料${i + 1}`).trim();
-        const v = String(d.desc || '').trim();
-        lines.push(`    ${k}: ${v}`);
-      });
-    }
-
-    const prefs = {
-      safety: [clampNum(cf.safetyMin, 0, 100, 0), clampNum(cf.safetyMax, 0, 100, 100)],
-      mana: [clampNum(cf.manaMin, 0, 100, 0), clampNum(cf.manaMax, 0, 100, 100)],
-      intensity: [clampNum(cf.intensityMin, 0, 100, 0), clampNum(cf.intensityMax, 0, 100, 100)]
-    };
-
-    return {
-      bookMode: cf.bookMode,
-      targetBook: cf.targetBook,
-      newBookName: cf.newBookName,
-      bindGlobal: cf.bindGlobal,
-      name: cleanName,
-      comment: `[DLC][魔物][${cleanName || '未命名魔物'}]`,
-      content: lines.join('\n'),
-      rule: {
-        sizeClass: cf.sizeClass || 'medium',
-        preferences: prefs,
-        ecologicalProfile: { preferences: prefs }
-      }
-    };
-  }
-
-  function buildPhenologyPayload(pf, forEval) {
-    const cleanName = String(pf.name || '').trim() || (forEval ? '示例现象' : '');
-    const regionText = (pf.allRegions || !pf.regionIds || !pf.regionIds.length)
-      ? '全大陆广域'
-      : pf.regionIds.map(id => (REGIONS.find(r => r.id === id) || {}).shortName).filter(Boolean).join('、') || '全大陆广域';
-    const fields = {
-      '现象性质': pf.valence || '中',
-      '显现时机': `${pf.slotLabel || '魔力'}-${pf.stage || '低'}`,
-      '现象烈度': pf.severity || '中度',
-      '常见地带': regionText,
-      '时令': pf.season || '全年',
-      '景象': String(pf.scene || '').trim() || (forEval ? '微光浮尘在风口缓缓盘旋，草叶凝出细碎露珠。' : ''),
-      '旅途钩子': String(pf.hook || '').trim()
-    };
-    return {
-      bookMode: pf.bookMode,
-      targetBook: pf.targetBook,
-      newBookName: pf.newBookName,
-      bindGlobal: pf.bindGlobal,
-      name: cleanName,
-      comment: `[DLC][现象][${cleanName || '未命名现象'}]`,
-      fields
-    };
-  }
-
-  function buildCleanManifest(mf) {
-    const id = String(mf.id || '').trim();
-    const label = String(mf.label || '').trim() || '自定义域';
-    const tabIcon = String(mf.tabIcon || '🧩').trim() || '🧩';
-    const entryPrefix = String(mf.entryPrefix || `[DLC][${label}]`).trim();
-    const maxItemsPerTurn = Math.min(2, Math.max(1, Number(mf.maxItemsPerTurn) || 1));
-    const promptHeader = String(mf.promptHeader || `当地可见${label}`).trim();
-    const fields = (Array.isArray(mf.fields) ? mf.fields : [])
-      .filter(fd => fd && String(fd.key || '').trim())
-      .map(fd => {
-        const type = ['text', 'textarea', 'select', 'number'].includes(fd.type) ? fd.type : 'text';
-        const out = {
-          key: String(fd.key).trim(),
-          label: String(fd.label || fd.key).trim(),
-          type,
-          injectOnHere: Boolean(fd.injectOnHere)
-        };
-        if (type === 'select') {
-          out.options = Array.isArray(fd.options)
-            ? fd.options.map(s => String(s).trim()).filter(Boolean)
-            : String(fd.options || '').split(/[,，/\n]/).map(s => s.trim()).filter(Boolean);
-        }
-        return out;
-      });
-    return { id, label, tabIcon, entryPrefix, maxItemsPerTurn, promptHeader, fields };
-  }
-
-  function buildCustomDomainPayload(domainId, xf, meta, forEval) {
-    const cleanName = String(xf.name || '').trim() || (forEval ? `示例${(meta && meta.label) || '词条'}` : '');
-    const axes = {};
-    if (xf.tempMin > 0 || xf.tempMax < 100) axes.temp = [xf.tempMin, xf.tempMax];
-    if (xf.moistMin > 0 || xf.moistMax < 100) axes.moist = [xf.moistMin, xf.moistMax];
-    if (xf.magicMin > 0 || xf.magicMax < 100) axes.magic = [xf.magicMin, xf.magicMax];
-    const prefix = (meta && meta.entryPrefix) || `[DLC][${(meta && meta.label) || domainId}]`;
-    return {
-      bookMode: xf.bookMode,
-      targetBook: xf.targetBook,
-      newBookName: xf.newBookName,
-      bindGlobal: xf.bindGlobal,
-      name: cleanName,
-      comment: `${prefix}[${cleanName || '未命名词条'}]`,
-      fields: Object.assign({}, xf.fields || {}),
-      rule: Object.keys(axes).length ? { axes } : null
-    };
-  }
-
-  function renderSchemaForm(fields, values) {
-    return renderSchemaFormHtml(fields, values);
-  }
-
-  function triggerJsonDownload(filename, jsonStr) {
-    const UI = getUI();
-    const doc = UI.doc || (typeof document !== 'undefined' ? document : null);
-    const win = (doc && doc.defaultView) || getHost() || (typeof globalThis !== 'undefined' ? globalThis : null);
-    try {
-      if (!doc || !win || typeof Blob === 'undefined' || !win.URL || typeof win.URL.createObjectURL !== 'function') return false;
-      const blob = new Blob([jsonStr], { type: 'application/json;charset=utf-8' });
-      const url = win.URL.createObjectURL(blob);
-      const a = doc.createElement('a');
-      a.href = url;
-      a.download = filename.endsWith('.json') ? filename : `${filename}.json`;
-      if (doc.body && typeof doc.body.appendChild === 'function') {
-        doc.body.appendChild(a);
-        if (typeof a.click === 'function') a.click();
-        if (typeof a.remove === 'function') a.remove();
-      }
-      setTimeout(() => {
-        try { win.URL.revokeObjectURL(url); } catch (e) { /* ignore */ }
-      }, 1000);
-      return true;
-    } catch (e) {
-      return false;
-    }
-  }
-
-  function parseSimpleYamlFields(text) {
-    const out = {};
-    const lines = String(text || '').split(/\r?\n/);
-    let curSection = '';
-    const nested = {};
-    for (const raw of lines) {
-      const m2 = /^  ([^:\s][^:]*):\s*(.*)$/.exec(raw);
-      if (m2) {
-        const k = m2[1].trim();
-        const v = m2[2].trim();
-        if (v) {
-          out[k] = v.replace(/^["“]|["”]$/g, '');
-          curSection = '';
-        } else {
-          curSection = k;
-          nested[curSection] = [];
-        }
-        continue;
-      }
-      const m4 = /^    ([^:\s][^:]*):\s*(.*)$/.exec(raw);
-      if (m4 && curSection) {
-        nested[curSection].push({ name: m4[1].trim(), desc: m4[2].trim() });
-      }
-    }
-    return { fields: out, nested };
-  }
-
-  function applyEntryToDevDraft(entry) {
-    const f = ensureDevDraft();
+  function applyEntryToDraft(entry) {
+    const f = ensureDraft();
     const { DEV_TIER_META: tierMeta } = getAuthoringMeta();
     if (!entry) return f;
     const srcBook = entry._world || entry.world || entry.book || '';
     if (srcBook) f.targetBook = srcBook;
     f.name = entry.name || '';
-    if (entry.tier && tierMeta && tierMeta[entry.tier]) {
-      f.tier = entry.tier;
-    }
+    if (entry.tier && tierMeta && tierMeta[entry.tier]) f.tier = entry.tier;
     if (entry.iconKey) f.icon = entry.iconKey;
     const regIds = Array.isArray(entry.regionIds) ? entry.regionIds.slice() : [];
     if (!regIds.length || regIds.length >= REGIONS.length) {
@@ -15941,7 +16221,7 @@ function createDevStudioController(ctx) {
     if (entry.summary) f.summary = entry.summary;
     if (entry.imageUrl) f.imageUrl = entry.imageUrl;
     if (entry.body || entry.content) {
-      const parsed = parseSimpleYamlFields(entry.body || entry.content);
+      const parsed = parseStudioYamlFields(entry.body || entry.content);
       const fd = parsed.fields;
       if (fd['预报简介'] && !f.summary) f.summary = fd['预报简介'];
       if (fd['源头']) f.source = fd['源头'];
@@ -15958,183 +16238,92 @@ function createDevStudioController(ctx) {
     return f;
   }
 
-  function applyEntryToCreatureDraft(entry) {
-    const cf = ensureCreatureDraft();
-    if (!entry) return cf;
-    const srcBook = entry._world || entry.world || entry.book || '';
-    if (srcBook) cf.targetBook = srcBook;
-    cf.name = entry.name || '';
-    const parsed = parseSimpleYamlFields(entry.body || entry.content || '');
-    const fd = Object.assign({}, parsed.fields, entry.fields || {});
-    if (entry.classification || entry.category || fd['生物分类']) {
-      const rawCat = fd['生物分类'] || entry.classification || entry.category || cf.category;
-      const matchedCat = CREATURE_CATEGORIES.find(c => c === rawCat || c.includes(rawCat) || rawCat.includes(c));
-      cf.category = matchedCat || rawCat;
-    }
-    if (fd['生命层级']) {
-      cf.lifeLevel = fd['生命层级'];
-    } else if (entry.lifeLevel && Number.isFinite(entry.lifeLevel.min)) {
-      const lvIdx = Math.max(1, Math.min(6, Number(entry.lifeLevel.min))) - 1;
-      if (CREATURE_LIFE_LEVELS[lvIdx]) cf.lifeLevel = CREATURE_LIFE_LEVELS[lvIdx];
-    }
-    if (entry.rarityLabel || fd['稀有度']) cf.rarity = fd['稀有度'] || entry.rarityLabel || cf.rarity;
-    if (entry.sizeClass) cf.sizeClass = entry.sizeClass;
-    if (entry.imageUrl || fd['图鉴配图']) cf.imageUrl = entry.imageUrl || fd['图鉴配图'] || '';
-    if (entry.geography && Array.isArray(entry.geography.regionIds) && entry.geography.regionIds.length) {
-      cf.regionIds = entry.geography.regionIds.slice();
-    }
-    if (Array.isArray(entry.fragments) && entry.fragments.length) {
-      const abFromFrags = [];
-      const drFromFrags = [];
-      entry.fragments.forEach(fr => {
-        if (!fr || !fr.key) return;
-        if (['核心定义', '生命本质', '外形', '体型', '栖息地', '生态与习性'].includes(fr.key) && fr.text) {
-          cf.fields[fr.key] = String(fr.text);
-        } else if ((fr.key === '驯养与用途' || fr.key === '互动与用途') && fr.text) {
-          cf.fields['驯养与用途'] = String(fr.text);
-        } else if (fr.key.startsWith('ability_') && (fr.name || fr.text)) {
-          abFromFrags.push({ name: String(fr.name || ''), desc: String(fr.text || '') });
-        } else if (fr.key.startsWith('drop_') && (fr.name || fr.text)) {
-          drFromFrags.push({ name: String(fr.name || ''), desc: String(fr.text || '') });
-        }
-      });
-      if (abFromFrags.length) cf.abilities = abFromFrags;
-      if (drFromFrags.length) cf.drops = drFromFrags;
-    }
-    ['核心定义', '生命本质', '外形', '体型', '栖息地', '生态与习性'].forEach(k => {
-      if (fd[k] != null) cf.fields[k] = String(fd[k]);
-    });
-    if (fd['驯养与用途'] != null || fd['互动与用途'] != null) {
-      cf.fields['驯养与用途'] = String(fd['驯养与用途'] != null ? fd['驯养与用途'] : fd['互动与用途']);
-    }
-    if (parsed.nested['能力'] && parsed.nested['能力'].length) {
-      cf.abilities = parsed.nested['能力'].slice();
-    }
-    if (parsed.nested['材料价值'] && parsed.nested['材料价值'].length) {
-      cf.drops = parsed.nested['材料价值'].slice();
-    }
-    const prefs = (entry.rule && (entry.rule.preferences || (entry.rule.ecologicalProfile && entry.rule.ecologicalProfile.preferences)))
-      || (entry.ecologicalProfile && entry.ecologicalProfile.preferences) || null;
-    if (prefs) {
-      if (Array.isArray(prefs.safety)) { cf.safetyMin = clampNum(prefs.safety[0], 0, 100, 0); cf.safetyMax = clampNum(prefs.safety[1], 0, 100, 100); }
-      if (Array.isArray(prefs.mana)) { cf.manaMin = clampNum(prefs.mana[0], 0, 100, 0); cf.manaMax = clampNum(prefs.mana[1], 0, 100, 100); }
-      if (Array.isArray(prefs.intensity)) { cf.intensityMin = clampNum(prefs.intensity[0], 0, 100, 0); cf.intensityMax = clampNum(prefs.intensity[1], 0, 100, 100); }
-    }
-    if (entry.rule && entry.rule.sizeClass) cf.sizeClass = entry.rule.sizeClass;
-    return cf;
+  function buildWeatherSchema(tierMeta) {
+    const tierOpts = Object.entries(tierMeta || {}).map(([k, v]) => [k, v.label]);
+    return [
+      {
+        type: 'grid',
+        columns: '1.2fr 0.9fr 0.9fr',
+        fields: [
+          { key: 'name', type: 'text', label: '天象名称', placeholder: '如：霜星坠野', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-inp="name" data-aw-dev-field="name"' },
+          { key: 'tier', type: 'select', label: '天象层级', options: tierOpts, rowClass: 'aw-dev-row', controlClass: 'aw-dev-sel', extraAttrs: 'data-aw-dev-sel="tier" data-aw-dev-field="tier"' },
+          { key: 'icon', type: 'select', label: '气象图标', options: WEATHER_STUDIO_ICON_OPTS, rowClass: 'aw-dev-row', controlClass: 'aw-dev-sel', extraAttrs: 'data-aw-dev-sel="icon"' }
+        ]
+      },
+      {
+        type: 'region-select',
+        key: 'regionIds',
+        allKey: 'allRegions',
+        allLabel: '全大陆',
+        allAttrs: 'data-aw-dev="all-regions"',
+        chipAttr: 'data-aw-dev-reg',
+        extraChipAttr: 'data-aw-dev-region',
+        label: '显现大区（点选即同步，不影响自由手写）',
+        options: REGIONS.map(r => [r.id, r.shortName])
+      },
+      {
+        type: 'grid',
+        columns: '1fr 0.9fr 0.9fr',
+        fields: [
+          { key: 'monthsText', type: 'text', label: '时令/月份', placeholder: '全年皆可 / 4至6月', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-inp="monthsText"' },
+          {
+            key: 'periodId',
+            type: 'select',
+            label: '触发时段',
+            options: [['all', '昼夜皆可'], ['morning', '清晨'], ['noon', '正午'], ['dusk', '黄昏'], ['night', '夜晚']],
+            rowClass: 'aw-dev-row',
+            controlClass: 'aw-dev-sel',
+            extraAttrs: 'data-aw-dev-sel="periodId"'
+          },
+          {
+            key: 'weatherPremise',
+            type: 'select',
+            label: '天色前提',
+            options: [['晴朗', '晴朗天空'], ['降雨', '降雨期间'], ['暴雪', '寒潮/雪天'], ['起雾', '薄雾/阴湿'], ['大风', '大风/扬沙'], ['任意', '不限天色']],
+            rowClass: 'aw-dev-row',
+            controlClass: 'aw-dev-sel',
+            extraAttrs: 'data-aw-dev-sel="weatherPremise"'
+          }
+        ]
+      },
+      {
+        type: 'details-group',
+        open: true,
+        summary: '⚙ 显式规则配置（实时同步写入 <%# astaria-rules:v1 %>）',
+        fields: [
+          { type: 'slider-range', key: 'w_temp', label: '寒暑轴', minKey: '_ruleUi.tempMin', maxKey: '_ruleUi.tempMax', min: 0, max: 100, minAttrs: 'data-aw-dev-rule-min="temp"', maxAttrs: 'data-aw-dev-rule-max="temp"' },
+          { type: 'slider-range', key: 'w_moist', label: '水汽轴', minKey: '_ruleUi.moistMin', maxKey: '_ruleUi.moistMax', min: 0, max: 100, minAttrs: 'data-aw-dev-rule-min="moist"', maxAttrs: 'data-aw-dev-rule-max="moist"' },
+          { type: 'slider-range', key: 'w_magic', label: '魔力轴', minKey: '_ruleUi.magicMin', maxKey: '_ruleUi.magicMax', min: 0, max: 100, minAttrs: 'data-aw-dev-rule-min="magic"', maxAttrs: 'data-aw-dev-rule-max="magic"' },
+          { type: 'slider-range', key: 'w_celsius', label: '摄氏度', unit: '°C', flagKey: '_ruleUi.celsiusEnabled', autoEnableFlagOnSlide: true, flagAttrs: 'data-aw-dev-rule-flag="celsiusEnabled"', minKey: '_ruleUi.celsiusMin', maxKey: '_ruleUi.celsiusMax', min: -38, max: 46, minAttrs: 'data-aw-dev-rule-min="celsius"', maxAttrs: 'data-aw-dev-rule-max="celsius"' },
+          { key: '_ruleUi.microTags', type: 'multiselect', label: '微地标要求', options: WEATHER_STUDIO_MICROTAGS, rowClass: 'aw-dev-row', chipAttr: 'data-aw-dev-microtag' },
+          { key: '_ruleUi.celGates', type: 'multiselect', label: '天文窗口与法则开关', options: WEATHER_STUDIO_CEL_GATES, rowClass: 'aw-dev-row', chipAttr: 'data-aw-dev-cel-gate' },
+          {
+            type: 'checkbox-group',
+            items: [
+              { key: '_ruleUi.forbidEternalNight', label: '永夜封杀', extraAttrs: 'data-aw-dev-rule-flag="forbidEternalNight"' },
+              { key: '_ruleUi.forbidWhiteNight', label: '白夜封杀', extraAttrs: 'data-aw-dev-rule-flag="forbidWhiteNight"' },
+              { key: '_ruleUi.requireJustCleared', label: '雨后初晴', extraAttrs: 'data-aw-dev-rule-flag="requireJustCleared"' }
+            ]
+          }
+        ]
+      },
+      {
+        type: 'grid',
+        columns: '1fr 1fr',
+        fields: [
+          { key: 'summary', type: 'text', label: '预报简介（地图与概率条悬停展示，可选）', placeholder: '一句话简述', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-inp="summary"' },
+          { key: 'source', type: 'text', label: '形成源头（可选）', placeholder: '如：魔力涌流与霜气交融', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-inp="source"' }
+        ]
+      },
+      { key: 'imageUrl', type: 'text', label: '图鉴配图外链（选填，支持 imgBB 等直链，留空则零占位）', placeholder: 'https://i.ibb.co/...', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-inp="imageUrl"' },
+      { key: 'quote', type: 'textarea', label: '旅人手记 / 星象纪要（显示为图鉴引言框）', placeholder: '第一人称旅途见闻…', rowClass: 'aw-dev-row', controlClass: 'aw-dev-ta', extraAttrs: 'data-aw-dev-ta="quote"' },
+      { key: 'scene', type: 'textarea', label: '景象（核心视觉描写，推荐必填）', placeholder: '天空与大地呈现出什么异象…', rowClass: 'aw-dev-row', controlClass: 'aw-dev-ta', extraAttrs: 'data-aw-dev-ta="scene"' },
+      { key: 'hook', type: 'textarea', label: '旅途钩子（角色与玩法互动提示）', placeholder: '旅人、学者或冒险者会有何反应…', rowClass: 'aw-dev-row', controlClass: 'aw-dev-ta', extraAttrs: 'data-aw-dev-ta="hook"' }
+    ];
   }
 
-  function applyEntryToPhenologyDraft(entry) {
-    const pf = ensurePhenologyDraft();
-    if (!entry) return pf;
-    const srcBook = entry._world || entry.world || entry.book || '';
-    if (srcBook) pf.targetBook = srcBook;
-    pf.name = entry.name || '';
-    const parsed = parseSimpleYamlFields(entry.body || entry.content || '');
-    const fd = Object.assign({}, parsed.fields, entry.fields || {});
-    const valenceMap = { good: '好', neutral: '中', bad: '坏' };
-    const severityMap = { trace: '极轻度', light: '轻度', moderate: '中度', severe: '剧烈', extreme: '极度剧烈' };
-    const stageMap = { low: '低', mid: '中', high: '高' };
-    if (fd['现象性质']) {
-      pf.valence = fd['现象性质'];
-    } else if (entry.rule && valenceMap[entry.rule.valence]) {
-      pf.valence = valenceMap[entry.rule.valence];
-    } else if (entry.category && ['好', '中', '坏'].includes(entry.category)) {
-      pf.valence = entry.category;
-    }
-    if (fd['现象烈度']) {
-      pf.severity = fd['现象烈度'];
-    } else if (entry.rule && severityMap[entry.rule.severity]) {
-      pf.severity = severityMap[entry.rule.severity];
-    }
-    if (fd['时令']) {
-      pf.season = PHENO_SEASONS.find(s => fd['时令'].includes(s)) || pf.season;
-    } else if (entry.rule && Array.isArray(entry.rule.seasons) && entry.rule.seasons.length === 1) {
-      const sMap = ['初春', '盛夏', '金秋', '寒冬'];
-      if (sMap[entry.rule.seasons[0]]) pf.season = sMap[entry.rule.seasons[0]];
-    }
-    if (fd['显现时机']) {
-      const slotFound = PHENO_SLOTS.find(([, lbl]) => fd['显现时机'].includes(lbl) || (lbl === '生态失衡' && fd['显现时机'].includes('失衡')));
-      if (slotFound) pf.slotLabel = slotFound[1];
-      if (fd['显现时机'].includes('高')) pf.stage = '高';
-      else if (fd['显现时机'].includes('中')) pf.stage = '中';
-      else pf.stage = '低';
-    } else if (entry.rule && Array.isArray(entry.rule.slotGates) && entry.rule.slotGates[0]) {
-      const gate = entry.rule.slotGates[0];
-      const slotFound = PHENO_SLOTS.find(([sid]) => sid === gate.slot);
-      if (slotFound) pf.slotLabel = slotFound[1];
-      if (stageMap[gate.stage]) pf.stage = stageMap[gate.stage];
-    } else if (Array.isArray(entry.requirements) && entry.requirements[0]) {
-      const req = entry.requirements[0];
-      const slotFound = PHENO_SLOTS.find(([sid]) => sid === req.slot);
-      if (slotFound) pf.slotLabel = slotFound[1];
-      const minVal = Number(req.min || 0);
-      pf.stage = minVal >= 88 ? '高' : (minVal >= 65 ? '中' : '低');
-    }
-    if (fd['景象']) pf.scene = fd['景象'];
-    else if (entry.summary) pf.scene = entry.summary;
-    if (fd['旅途钩子']) pf.hook = fd['旅途钩子'];
-    const regIds = (entry.rule && Array.isArray(entry.rule.regions)) ? entry.rule.regions : [];
-    if (!regIds.length) {
-      pf.allRegions = true;
-      pf.regionIds = [];
-    } else {
-      pf.allRegions = false;
-      pf.regionIds = regIds.slice();
-    }
-    return pf;
-  }
-
-  function applyEntryToCustomDraft(domainId, entry, meta) {
-    const xf = ensureCustomDomainDraft(domainId, meta);
-    if (!entry) return xf;
-    const srcBook = entry._world || entry.world || entry.book || '';
-    if (srcBook) xf.targetBook = srcBook;
-    xf.name = entry.name || '';
-    const parsed = parseSimpleYamlFields(entry.body || entry.content || '');
-    const srcFields = Object.assign({}, parsed.fields, entry.fields || {});
-    ((meta && meta.fields) || []).forEach(fd => {
-      if (srcFields[fd.key] != null) xf.fields[fd.key] = String(srcFields[fd.key]);
-    });
-    const ax = (entry.rule && entry.rule.axes) || (entry.rules && entry.rules.axes) || {};
-    xf.tempMin = Array.isArray(ax.temp) ? clampNum(ax.temp[0], 0, 100, 0) : 0;
-    xf.tempMax = Array.isArray(ax.temp) ? clampNum(ax.temp[1], 0, 100, 100) : 100;
-    xf.moistMin = Array.isArray(ax.moist) ? clampNum(ax.moist[0], 0, 100, 0) : 0;
-    xf.moistMax = Array.isArray(ax.moist) ? clampNum(ax.moist[1], 0, 100, 100) : 100;
-    xf.magicMin = Array.isArray(ax.magic) ? clampNum(ax.magic[0], 0, 100, 0) : 0;
-    xf.magicMax = Array.isArray(ax.magic) ? clampNum(ax.magic[1], 0, 100, 100) : 100;
-    return xf;
-  }
-
-  function renderExportedJsonBlock() {
-    const UI = getUI();
-    if (!UI.devLastExportedJson) return '';
-    return `<div class="aw-dev-export-box">
-      <div class="aw-sec-label">最近导出的标准世界书 JSON</div>
-      <textarea class="aw-dev-ta aw-dev-json-ta" readonly data-aw-dev-exported-json="1">${esc(UI.devLastExportedJson)}</textarea>
-    </div>`;
-  }
-
-  function renderWorldbookTargetSection(form, rawBooks) {
-    const books = (Array.isArray(rawBooks) ? rawBooks : []).filter(b => typeof b === 'string' && b && !b.includes('[object Promise]'));
-    let fh = `<div class="aw-dev-row"><label>目标世界书（自由选择已有或新建，不绑定角色/对话）</label>
-      <div class="aw-chip-row">
-        <button type="button" class="aw-chip ${form.bookMode === 'existing' ? 'aw-chip--on' : ''}" data-aw-dev="mode-existing" data-aw-dev-book-mode="existing">选择已有世界书</button>
-        <button type="button" class="aw-chip ${form.bookMode === 'new' ? 'aw-chip--on' : ''}" data-aw-dev="mode-new" data-aw-dev-book-mode="new">+ 新建世界书</button>
-      </div>`;
-    if (form.bookMode === 'new') {
-      fh += `<input type="text" class="aw-dev-inp" placeholder="输入新世界书名称…" value="${esc(form.newBookName || '')}" data-aw-dev-inp="newBookName">`;
-    } else {
-      fh += '<select class="aw-dev-sel" data-aw-dev-sel="targetBook">';
-      if (!books.length) fh += '<option value="">(暂未发现已有世界书，可切到新建)</option>';
-      books.forEach(b => { fh += `<option value="${esc(b)}" ${form.targetBook === b ? 'selected' : ''}>${esc(b)}</option>`; });
-      fh += '</select>';
-    }
-    fh += `<label style="display:flex;align-items:center;gap:5px;font-weight:500;cursor:pointer"><input type="checkbox" ${form.bindGlobal ? 'checked' : ''} data-aw-dev="bind-global"> 保存后顺便挂载为全局启用（不勾则仅静默写入书库）</label></div>`;
-    return fh;
-  }
-
-  function renderDevPreviewOnly(previewEl, f) {
+  function renderPreview(previewEl, form) {
+    const f = form || ensureDraft();
     if (!previewEl || !isDevEditionAvailable()) return;
     const UI = getUI();
     const opts = getOpts();
@@ -16208,7 +16397,7 @@ function createDevStudioController(ctx) {
     }
 
     let html = `<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
-      <b style="font-size:12px">实时图鉴预览（${esc(CODEX_THEMES.find(x => x[0] === UI.codexTheme)?.[1] || '手札')}）</b>
+      <b style="font-size:12px">实时图鉴预览（${esc(STUDIO_CODEX_THEMES.find(x => x[0] === UI.codexTheme)?.[1] || '手札')}）</b>
       <div class="aw-chip-row">
         <button type="button" class="aw-chip" data-aw-dev="copy-raw">复制条目文本</button>
         <button type="button" class="aw-chip" data-aw-dev="copy-guide">复制二创格式规范</button>
@@ -16225,15 +16414,17 @@ function createDevStudioController(ctx) {
       ${formatLoreSections(rawContent, f.name, f.summary, UI.codexTheme)}
     </div>`;
     html += `<div><div class="aw-sec-label">即将写入世界书的标准原文（标题: ${esc(entryTitle)}）</div><div class="aw-dev-raw">${esc(rawContent)}</div></div>`;
-    html += renderExportedJsonBlock();
+    html += renderStudioExportedJsonBlock(UI);
     previewEl.innerHTML = html;
 
     const prevImg = previewEl.querySelector('.aw-codex-img');
-    if (prevImg) {
-      prevImg.onerror = () => {
-        if (prevImg.parentElement) prevImg.parentElement.style.display = 'none';
-      };
-    }
+    if (prevImg) prevImg.onerror = () => { if (prevImg.parentElement) prevImg.parentElement.style.display = 'none'; };
+
+    const updateStatusEl = msg => {
+      f.statusMsg = msg;
+      const stEl = previewEl.parentElement && previewEl.parentElement.querySelector ? previewEl.parentElement.querySelector('[data-aw-dev-status]') : null;
+      if (stEl) stEl.textContent = msg;
+    };
 
     const copyRaw = previewEl.querySelector('[data-aw-dev="copy-raw"]');
     if (copyRaw) {
@@ -16242,10 +16433,8 @@ function createDevStudioController(ctx) {
         try {
           const nav = (UI.doc && UI.doc.defaultView && UI.doc.defaultView.navigator) || (typeof navigator !== 'undefined' ? navigator : null);
           if (nav && nav.clipboard && typeof nav.clipboard.writeText === 'function') nav.clipboard.writeText(rawContent);
-          f.statusMsg = '已复制标准条目原文到剪贴板';
-        } catch (e) { f.statusMsg = '请手动选中下方原文复制'; }
-        const stEl = previewEl.parentElement && previewEl.parentElement.querySelector ? previewEl.parentElement.querySelector('[data-aw-dev-status]') : null;
-        if (stEl) stEl.textContent = f.statusMsg;
+          updateStatusEl('已复制标准条目原文到剪贴板');
+        } catch (e) { updateStatusEl('请手动选中下方原文复制'); }
       };
     }
     const copyGuide = previewEl.querySelector('[data-aw-dev="copy-guide"]');
@@ -16255,19 +16444,411 @@ function createDevStudioController(ctx) {
         try {
           const nav = (UI.doc && UI.doc.defaultView && UI.doc.defaultView.navigator) || (typeof navigator !== 'undefined' ? navigator : null);
           if (nav && nav.clipboard && typeof nav.clipboard.writeText === 'function') nav.clipboard.writeText(getGuideText());
-          f.statusMsg = '已复制《二创天象兼容格式规范》到剪贴板';
-        } catch (e) { f.statusMsg = '已生成二创规范'; }
-        const stEl = previewEl.parentElement && previewEl.parentElement.querySelector ? previewEl.parentElement.querySelector('[data-aw-dev-status]') : null;
-        if (stEl) stEl.textContent = f.statusMsg;
+          updateStatusEl('已复制《二创天象兼容格式规范》到剪贴板');
+        } catch (e) { updateStatusEl('已生成二创规范'); }
       };
     }
   }
 
-  function renderCreaturePreview(previewEl, cf) {
+  function mountPane({ formDiv, previewDiv, books, syncBooksAsync, rebuildStudio }) {
+    const UI = getUI();
+    const host = getHost();
+    const opts = getOpts();
+    const c = getCtx();
+    const { DEV_TIER_META: tierMeta, COVENANT_CLAUSES: covClauses, createDefaultDevForm: createForm } = getAuthoringMeta();
+    const f = ensureDraft();
+    if (!f.targetBook && books.length) f.targetBook = books[0];
+    const schema = buildWeatherSchema(tierMeta);
+
+    formDiv.innerHTML = `${renderStudioWorldbookSection(f, books)}${renderSchemaFormHtml(schema, f)}<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:4px">
+      <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-dev="save" data-aw-dev-save="1">💾 保存并写入所选世界书</button>
+      <button type="button" class="aw-btn aw-btn--mini" data-aw-dev="reset" data-aw-dev-clear="1">清空表单</button>
+      <button type="button" class="aw-btn aw-btn--mini" data-aw-dev="reload-page" title="保存并挂载世界书后，刷新网页即可立即重新读取并搜到新增条目">🔄 刷新网页生效</button>
+      <button type="button" class="aw-chip" style="margin-left:auto" data-aw-dev="rewatch-covenant" data-aw-dev-covenant="1" title="重温共创公约与蛋黄鸟派序言寄语">📜 重温公约与寄语</button>
+      <span class="aw-note-muted" data-aw-dev-status="1" style="width:100%;line-height:1.5">${esc(f.statusMsg || '')}</span>
+    </div>`;
+
+    renderPreview(previewDiv, f);
+    syncBooksAsync(f);
+
+    bindStudioWorldbookEvents(formDiv, f, rebuildStudio);
+    bindSchemaFormEvents(formDiv, schema, f, (_vals, _key, meta) => {
+      syncWeatherFormRule(f);
+      if (meta && meta.structural) rebuildStudio();
+      else renderPreview(previewDiv, f);
+    });
+
+    const rewatchBtn = formDiv.querySelector('[data-aw-dev="rewatch-covenant"]');
+    if (rewatchBtn) {
+      rewatchBtn.onclick = ev => {
+        ev.stopPropagation();
+        if (c.pageRegistry && typeof c.pageRegistry.clearSubviews === 'function') {
+          c.pageRegistry.clearSubviews();
+          c.pageRegistry.pushSubview('covenant');
+        } else {
+          UI.codexDevOpen = false;
+          UI.codexCovenantOpen = true;
+        }
+        UI._covChecks = (covClauses || []).map(() => true);
+        triggerRender(true);
+      };
+    }
+
+    const resetBtn = formDiv.querySelector('[data-aw-dev="reset"]');
+    if (resetBtn) {
+      resetBtn.onclick = ev => {
+        ev.stopPropagation();
+        UI.devForm = createForm();
+        UI.devForm.bookMode = f.bookMode;
+        UI.devForm.targetBook = f.targetBook;
+        UI.devForm.newBookName = f.newBookName;
+        ensureWeatherRuleUi(UI.devForm);
+        rebuildStudio();
+      };
+    }
+
+    const reloadBtn = formDiv.querySelector('[data-aw-dev="reload-page"]');
+    if (reloadBtn) {
+      reloadBtn.onclick = ev => {
+        ev.stopPropagation();
+        try {
+          const topW = (host && host.top) || host;
+          if (topW && topW.location && typeof topW.location.reload === 'function') topW.location.reload();
+        } catch (e) { /* ignore */ }
+      };
+    }
+
+    const saveBtn = formDiv.querySelector('[data-aw-dev="save"]');
+    if (saveBtn) {
+      saveBtn.onclick = ev => {
+        ev.stopPropagation();
+        syncWeatherFormRule(f);
+        const useApiSave = Boolean(opts.api?.authoring?.saveEntry);
+        const saveP = useApiSave
+          ? opts.api.authoring.saveEntry('weather', f)
+          : savePhenomenonToWorldbook(host, f);
+        Promise.resolve(saveP).then(res => {
+          if (!res || !res.ok) {
+            f.statusMsg = (res && res.error) || '写入失败';
+            const stEl = formDiv.querySelector('[data-aw-dev-status]');
+            if (stEl) stEl.textContent = f.statusMsg;
+            return;
+          }
+          const bookName = res.bookName || res.book || '';
+          syncSavedEntryToCodex('weather', f.name);
+          f.statusMsg = `✓ 已${res.replaced ? '更新' : '新增'} ${res.entryName} -> ${bookName}（共${res.count}条）` +
+            (f.bindGlobal
+              ? ' · 已挂载全局世界书！请记得刷新网页（或点击上方「🔄 刷新网页生效」），只有刷新网页后脚本才会重新读取世界书，从而搜索到新增条目。'
+              : ' · 请记得在启用目标世界书后刷新网页，只有刷新网页后脚本才会重新读取，从而搜索到新增条目。');
+          const refreshP = useApiSave
+            ? Promise.resolve()
+            : (opts.api?.domains?.refreshCatalogs
+              ? opts.api.domains.refreshCatalogs(true)
+              : (typeof opts.refreshCatalog === 'function' ? opts.refreshCatalog(true) : Promise.resolve()));
+          Promise.resolve(refreshP).then(() => {
+            const stEl = formDiv.querySelector('[data-aw-dev-status]');
+            if (stEl) stEl.textContent = f.statusMsg;
+          });
+        });
+      };
+    }
+  }
+
+  function buildExportSpec() {
+    const f = ensureDraft();
+    syncWeatherFormRule(f);
+    return { domain: 'weather', entries: [f], manifest: null, fileName: f.name || f.newBookName || 'astaria-weather' };
+  }
+
+  return {
+    id: 'weather',
+    ensureDraft,
+    syncWeatherFormRule,
+    applyEntryToDraft,
+    renderPreview,
+    mountPane,
+    buildExportSpec
+  };
+}
+
+// ---- ui/studio/creatureStudioPlugin.js ----
+const CREATURE_STUDIO_CATEGORIES = [
+  '自然魔物',
+  '自然魔物-亚龙类',
+  '元素生物',
+  '不死生物',
+  '异种魔物',
+  '自然魔物-传说级'
+];
+
+const CREATURE_STUDIO_LIFE_LEVELS = [
+  '第一层级',
+  '第二层级',
+  '第三层级',
+  '第四层级',
+  '第五层级',
+  '第六层级'
+];
+
+const CREATURE_STUDIO_RARITIES = ['常见', '少见', '稀有', '传说'];
+
+const CREATURE_STUDIO_SIZE_CLASSES = [
+  ['tiny', '微小型 (<1.2m)'],
+  ['medium', '中小型 (1.2-3.5m)'],
+  ['large', '大型 (3.5-12m · 禁入城镇)'],
+  ['colossal', '超巨型 (>=12m · 仅限开阔荒野)']
+];
+
+const CREATURE_STUDIO_TERRAINS = [
+  '森林', '山地', '海岸', '沙漠', '沼泽', '火山', '遗迹', '雪原', '草原', '河湖'
+];
+
+const CREATURE_STUDIO_TEXT_KEYS = ['核心定义', '生命本质', '外形', '体型', '栖息地', '生态与习性', '驯养与用途'];
+
+function createCreatureStudioPlugin(deps) {
+  const { getUI, getOpts, syncSavedEntryToCodex, setActiveStatus } = deps;
+
+  function createDefaultCreatureForm(baseBook) {
+    return {
+      bookMode: (baseBook && baseBook.bookMode) || 'existing',
+      targetBook: (baseBook && baseBook.targetBook) || '',
+      newBookName: (baseBook && baseBook.newBookName) || '《阿斯塔利亚魔物二创拓展》',
+      bindGlobal: Boolean(baseBook && baseBook.bindGlobal),
+      name: '',
+      category: '自然魔物',
+      lifeLevel: '第二层级',
+      rarity: '少见',
+      sizeClass: 'medium',
+      imageUrl: '',
+      regionIds: [],
+      terrains: ['森林'],
+      schedule: '全天',
+      safetyMin: 25,
+      safetyMax: 85,
+      manaMin: 20,
+      manaMax: 85,
+      intensityMin: 15,
+      intensityMax: 80,
+      fields: {
+        '核心定义': '',
+        '生命本质': '',
+        '外形': '',
+        '体型': '约 2.2 米，矫健修长',
+        '栖息地': '',
+        '生态与习性': '',
+        '驯养与用途': ''
+      },
+      abilities: [{ name: '幽影突袭', desc: '在林冠或雾气掩护下发动无声扑击。' }],
+      drops: [{ name: '月纹绒羽', desc: '可用于织造抗寒披风或炼金引媒。' }],
+      statusMsg: ''
+    };
+  }
+
+  function ensureDraft() {
+    const UI = getUI();
+    if (!UI.devCreatureForm) UI.devCreatureForm = createDefaultCreatureForm(UI.devForm);
+    return UI.devCreatureForm;
+  }
+
+  function buildPayload(cf, forEval) {
+    const cleanName = String(cf.name || '').trim() || (forEval ? '示例魔物' : '');
+    const regionNames = (cf.regionIds || [])
+      .map(id => REGIONS.find(r => r.id === id))
+      .filter(Boolean)
+      .map(r => r.shortName);
+    const autoHabitatParts = [
+      regionNames.length ? regionNames.join('、') : '',
+      (cf.terrains || []).length ? cf.terrains.join('、') : ''
+    ].filter(Boolean);
+    const habitatText = String(cf.fields['栖息地'] || '').trim() || autoHabitatParts.join('的') || '全大陆荒野';
+    const schedNote = cf.schedule === '昼行' ? '昼行活跃' : (cf.schedule === '夜行' ? '夜行活跃' : '');
+    const habitsText = [String(cf.fields['生态与习性'] || '').trim(), schedNote].filter(Boolean).join('；');
+
+    const lines = [`${cleanName || '未命名魔物'}:`];
+    lines.push(`  生物分类: ${cf.category || '自然魔物'}`);
+    lines.push(`  生命层级: ${cf.lifeLevel || '第二层级'}`);
+    lines.push(`  稀有度: ${cf.rarity || '少见'}`);
+    const cleanImg = String(cf.imageUrl || '').trim().replace(/^["'“‘<\s]+|["'”’>\s]+$/g, '');
+    if (/^https?:\/\/[^\s"'<>]+$/i.test(cleanImg)) lines.push(`  图鉴配图: ${cleanImg}`);
+    if (String(cf.fields['核心定义'] || '').trim()) lines.push(`  核心定义: ${String(cf.fields['核心定义']).trim()}`);
+    if (String(cf.fields['生命本质'] || '').trim()) lines.push(`  生命本质: ${String(cf.fields['生命本质']).trim()}`);
+    if (String(cf.fields['外形'] || '').trim()) lines.push(`  外形: ${String(cf.fields['外形']).trim()}`);
+    if (String(cf.fields['体型'] || '').trim()) lines.push(`  体型: ${String(cf.fields['体型']).trim()}`);
+    lines.push(`  栖息地: ${habitatText}`);
+    if (habitsText) lines.push(`  生态与习性: ${habitsText}`);
+    const validAbilities = (cf.abilities || []).filter(a => a && (String(a.name || '').trim() || String(a.desc || '').trim()));
+    if (validAbilities.length) {
+      lines.push('  能力:');
+      validAbilities.forEach((a, i) => {
+        lines.push(`    ${String(a.name || `能力${i + 1}`).trim()}: ${String(a.desc || '').trim()}`);
+      });
+    }
+    if (String(cf.fields['驯养与用途'] || '').trim()) lines.push(`  驯养与用途: ${String(cf.fields['驯养与用途']).trim()}`);
+    const validDrops = (cf.drops || []).filter(d => d && (String(d.name || '').trim() || String(d.desc || '').trim()));
+    if (validDrops.length) {
+      lines.push('  材料价值:');
+      validDrops.forEach((d, i) => {
+        lines.push(`    ${String(d.name || `材料${i + 1}`).trim()}: ${String(d.desc || '').trim()}`);
+      });
+    }
+
+    const prefs = {
+      safety: [studioClampNum(cf.safetyMin, 0, 100, 0), studioClampNum(cf.safetyMax, 0, 100, 100)],
+      mana: [studioClampNum(cf.manaMin, 0, 100, 0), studioClampNum(cf.manaMax, 0, 100, 100)],
+      intensity: [studioClampNum(cf.intensityMin, 0, 100, 0), studioClampNum(cf.intensityMax, 0, 100, 100)]
+    };
+
+    return {
+      bookMode: cf.bookMode,
+      targetBook: cf.targetBook,
+      newBookName: cf.newBookName,
+      bindGlobal: cf.bindGlobal,
+      name: cleanName,
+      comment: `[DLC][魔物][${cleanName || '未命名魔物'}]`,
+      content: lines.join('\n'),
+      rule: {
+        sizeClass: cf.sizeClass || 'medium',
+        preferences: prefs,
+        ecologicalProfile: { preferences: prefs }
+      }
+    };
+  }
+
+  function applyEntryToDraft(entry) {
+    const cf = ensureDraft();
+    if (!entry) return cf;
+    const srcBook = entry._world || entry.world || entry.book || '';
+    if (srcBook) cf.targetBook = srcBook;
+    cf.name = entry.name || '';
+    const parsed = parseStudioYamlFields(entry.body || entry.content || '');
+    const fd = Object.assign({}, parsed.fields, entry.fields || {});
+    if (entry.classification || entry.category || fd['生物分类']) {
+      const rawCat = fd['生物分类'] || entry.classification || entry.category || cf.category;
+      const matchedCat = CREATURE_STUDIO_CATEGORIES.find(c => c === rawCat || c.includes(rawCat) || rawCat.includes(c));
+      cf.category = matchedCat || rawCat;
+    }
+    if (fd['生命层级']) {
+      cf.lifeLevel = fd['生命层级'];
+    } else if (entry.lifeLevel && Number.isFinite(entry.lifeLevel.min)) {
+      const lvIdx = Math.max(1, Math.min(6, Number(entry.lifeLevel.min))) - 1;
+      if (CREATURE_STUDIO_LIFE_LEVELS[lvIdx]) cf.lifeLevel = CREATURE_STUDIO_LIFE_LEVELS[lvIdx];
+    }
+    if (entry.rarityLabel || fd['稀有度']) cf.rarity = fd['稀有度'] || entry.rarityLabel || cf.rarity;
+    if (entry.sizeClass) cf.sizeClass = entry.sizeClass;
+    if (entry.imageUrl || fd['图鉴配图']) cf.imageUrl = entry.imageUrl || fd['图鉴配图'] || '';
+    if (entry.geography && Array.isArray(entry.geography.regionIds) && entry.geography.regionIds.length) {
+      cf.regionIds = entry.geography.regionIds.slice();
+    }
+    if (Array.isArray(entry.fragments) && entry.fragments.length) {
+      const abFromFrags = [];
+      const drFromFrags = [];
+      entry.fragments.forEach(fr => {
+        if (!fr || !fr.key) return;
+        if (['核心定义', '生命本质', '外形', '体型', '栖息地', '生态与习性'].includes(fr.key) && fr.text) {
+          cf.fields[fr.key] = String(fr.text);
+        } else if ((fr.key === '驯养与用途' || fr.key === '互动与用途') && fr.text) {
+          cf.fields['驯养与用途'] = String(fr.text);
+        } else if (fr.key.startsWith('ability_') && (fr.name || fr.text)) {
+          abFromFrags.push({ name: String(fr.name || ''), desc: String(fr.text || '') });
+        } else if (fr.key.startsWith('drop_') && (fr.name || fr.text)) {
+          drFromFrags.push({ name: String(fr.name || ''), desc: String(fr.text || '') });
+        }
+      });
+      if (abFromFrags.length) cf.abilities = abFromFrags;
+      if (drFromFrags.length) cf.drops = drFromFrags;
+    }
+    ['核心定义', '生命本质', '外形', '体型', '栖息地', '生态与习性'].forEach(k => {
+      if (fd[k] != null) cf.fields[k] = String(fd[k]);
+    });
+    if (fd['驯养与用途'] != null || fd['互动与用途'] != null) {
+      cf.fields['驯养与用途'] = String(fd['驯养与用途'] != null ? fd['驯养与用途'] : fd['互动与用途']);
+    }
+    if (parsed.nested['能力'] && parsed.nested['能力'].length) cf.abilities = parsed.nested['能力'].slice();
+    if (parsed.nested['材料价值'] && parsed.nested['材料价值'].length) cf.drops = parsed.nested['材料价值'].slice();
+    const prefs = (entry.rule && (entry.rule.preferences || (entry.rule.ecologicalProfile && entry.rule.ecologicalProfile.preferences)))
+      || (entry.ecologicalProfile && entry.ecologicalProfile.preferences) || null;
+    if (prefs) {
+      if (Array.isArray(prefs.safety)) { cf.safetyMin = studioClampNum(prefs.safety[0], 0, 100, 0); cf.safetyMax = studioClampNum(prefs.safety[1], 0, 100, 100); }
+      if (Array.isArray(prefs.mana)) { cf.manaMin = studioClampNum(prefs.mana[0], 0, 100, 0); cf.manaMax = studioClampNum(prefs.mana[1], 0, 100, 100); }
+      if (Array.isArray(prefs.intensity)) { cf.intensityMin = studioClampNum(prefs.intensity[0], 0, 100, 0); cf.intensityMax = studioClampNum(prefs.intensity[1], 0, 100, 100); }
+    }
+    if (entry.rule && entry.rule.sizeClass) cf.sizeClass = entry.rule.sizeClass;
+    return cf;
+  }
+
+  const CREATURE_SCHEMA = [
+    {
+      type: 'grid',
+      columns: '1.1fr 1fr 0.9fr',
+      fields: [
+        { key: 'name', type: 'text', label: '魔物真名', placeholder: '如：霜冠林枭', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-c-inp="name"' },
+        { key: 'category', type: 'select', label: '生物分类', options: CREATURE_STUDIO_CATEGORIES, rowClass: 'aw-dev-row', controlClass: 'aw-dev-sel', extraAttrs: 'data-aw-dev-c-sel="category"' },
+        { key: 'lifeLevel', type: 'select', label: '生命层级', options: CREATURE_STUDIO_LIFE_LEVELS, rowClass: 'aw-dev-row', controlClass: 'aw-dev-sel', extraAttrs: 'data-aw-dev-c-sel="lifeLevel"' }
+      ]
+    },
+    {
+      type: 'grid',
+      columns: '0.8fr 1.2fr 0.8fr',
+      fields: [
+        { key: 'rarity', type: 'select', label: '稀有度', options: CREATURE_STUDIO_RARITIES, rowClass: 'aw-dev-row', controlClass: 'aw-dev-sel', extraAttrs: 'data-aw-dev-c-sel="rarity"' },
+        { key: 'sizeClass', type: 'select', label: '体型分档', options: CREATURE_STUDIO_SIZE_CLASSES, rowClass: 'aw-dev-row', controlClass: 'aw-dev-sel', extraAttrs: 'data-aw-dev-c-sel="sizeClass"' },
+        { key: 'schedule', type: 'select', label: '作息偏好', options: ['全天', '昼行', '夜行'], rowClass: 'aw-dev-row', controlClass: 'aw-dev-sel', extraAttrs: 'data-aw-dev-c-sel="schedule"' }
+      ]
+    },
+    { key: 'imageUrl', type: 'text', label: '图鉴配图外链（http/https 直链）', placeholder: 'https://i.ibb.co/...', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-c-inp="imageUrl"' },
+    { key: 'regionIds', type: 'multiselect', label: '栖息大区（多选）', options: REGIONS.map(r => [r.id, r.shortName]), rowClass: 'aw-dev-row', chipAttr: 'data-aw-dev-c-region' },
+    { key: 'terrains', type: 'multiselect', label: '栖息地貌（多选）', options: CREATURE_STUDIO_TERRAINS, rowClass: 'aw-dev-row', chipAttr: 'data-aw-dev-c-terrain' },
+    {
+      type: 'rule-box',
+      summary: '⚙ 生态三轴偏好（写入 <%# astaria-creature-rules:v1 %>）',
+      bodyClass: 'aw-dev-range-grid',
+      fields: [
+        { type: 'slider-range', key: 'c_safety', label: '生境安全', minKey: 'safetyMin', maxKey: 'safetyMax', min: 0, max: 100, minAttrs: 'data-aw-dev-c-rule-min="safety"', maxAttrs: 'data-aw-dev-c-rule-max="safety"' },
+        { type: 'slider-range', key: 'c_mana', label: '魔力浓度', minKey: 'manaMin', maxKey: 'manaMax', min: 0, max: 100, minAttrs: 'data-aw-dev-c-rule-min="mana"', maxAttrs: 'data-aw-dev-c-rule-max="mana"' },
+        { type: 'slider-range', key: 'c_intensity', label: '气候剧烈', minKey: 'intensityMin', maxKey: 'intensityMax', min: 0, max: 100, minAttrs: 'data-aw-dev-c-rule-min="intensity"', maxAttrs: 'data-aw-dev-c-rule-max="intensity"' }
+      ]
+    },
+    ...CREATURE_STUDIO_TEXT_KEYS.map(k => ({
+      key: `fields.${k}`,
+      type: 'textarea',
+      label: k,
+      rowClass: 'aw-dev-row',
+      controlClass: 'aw-dev-ta',
+      controlStyle: 'min-height:38px',
+      extraAttrs: `data-aw-dev-c-ta="${esc(k)}"`
+    })),
+    {
+      type: 'kv-list',
+      key: 'abilities',
+      label: '能力列表（自动对应 ability_0..N）',
+      addLabel: '+ 新增能力',
+      addAttrs: 'data-aw-dev-c-add-ability="1"',
+      namePlaceholder: '能力名',
+      descPlaceholder: '能力效果描写',
+      nameAttrPrefix: 'data-aw-dev-c-ab-name',
+      descAttrPrefix: 'data-aw-dev-c-ab-desc',
+      delAttrPrefix: 'data-aw-dev-c-del-ability'
+    },
+    {
+      type: 'kv-list',
+      key: 'drops',
+      label: '材料价值（自动对应 drop_0..N）',
+      addLabel: '+ 新增材料',
+      addAttrs: 'data-aw-dev-c-add-drop="1"',
+      namePlaceholder: '材料名',
+      descPlaceholder: '用途/价值描写',
+      nameAttrPrefix: 'data-aw-dev-c-dr-name',
+      descAttrPrefix: 'data-aw-dev-c-dr-desc',
+      delAttrPrefix: 'data-aw-dev-c-del-drop'
+    }
+  ];
+
+  function renderPreview(previewEl, form) {
+    const cf = form || ensureDraft();
     if (!previewEl) return;
     const UI = getUI();
     const opts = getOpts();
-    const payload = buildCreaturePayload(cf, true);
+    const payload = buildPayload(cf, true);
     const preview = opts.api?.authoring?.previewEntry ? opts.api.authoring.previewEntry('creature', payload) : { title: payload.comment, content: payload.content };
     const masked = Boolean(UI.devCreatureMaskPreview);
 
@@ -16340,24 +16921,242 @@ function createDevStudioController(ctx) {
         </div>
       </div>
       <div><div class="aw-sec-label">即将写入世界书的标准原文（标题: ${esc(preview.title || payload.comment)}）</div><div class="aw-dev-raw">${esc(preview.content || payload.content)}</div></div>
-      ${renderExportedJsonBlock()}
+      ${renderStudioExportedJsonBlock(UI)}
     `;
 
     const img = previewEl.querySelector('.aw-codex-img');
-    if (img) {
-      img.onerror = () => { if (img.parentElement) img.parentElement.style.display = 'none'; };
-    }
+    if (img) img.onerror = () => { if (img.parentElement) img.parentElement.style.display = 'none'; };
     const maskBtn = previewEl.querySelector('[data-aw-dev-c-mask-toggle="1"]');
     if (maskBtn) {
       maskBtn.onclick = ev => {
         ev.stopPropagation();
         UI.devCreatureMaskPreview = !UI.devCreatureMaskPreview;
-        renderCreaturePreview(previewEl, cf);
+        renderPreview(previewEl, cf);
       };
     }
   }
 
-  function renderPhenologyPreview(previewEl, pf, onlyDynamic) {
+  function mountPane({ formDiv, previewDiv, books, syncBooksAsync, rebuildStudio }) {
+    const UI = getUI();
+    const opts = getOpts();
+    const cf = ensureDraft();
+    if (!cf.targetBook && books.length) cf.targetBook = books[0];
+
+    formDiv.innerHTML = `${renderStudioWorldbookSection(cf, books)}${renderSchemaFormHtml(CREATURE_SCHEMA, cf)}<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:4px">
+      <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-dev-c-save="1">💾 保存魔物到所选世界书</button>
+      <button type="button" class="aw-btn aw-btn--mini" data-aw-dev-c-reset="1">清空表单</button>
+      <span class="aw-note-muted" data-aw-dev-status="1" style="width:100%;line-height:1.5">${esc(cf.statusMsg || '')}</span>
+    </div>`;
+
+    renderPreview(previewDiv, cf);
+    syncBooksAsync(cf);
+
+    bindStudioWorldbookEvents(formDiv, cf, rebuildStudio);
+    bindSchemaFormEvents(formDiv, CREATURE_SCHEMA, cf, (_vals, _key, meta) => {
+      if (meta && meta.structural) rebuildStudio();
+      else renderPreview(previewDiv, cf);
+    });
+
+    const resetC = formDiv.querySelector('[data-aw-dev-c-reset="1"]');
+    if (resetC) {
+      resetC.onclick = ev => {
+        ev.stopPropagation();
+        UI.devCreatureForm = createDefaultCreatureForm(cf);
+        rebuildStudio();
+      };
+    }
+
+    const saveC = formDiv.querySelector('[data-aw-dev-c-save="1"]');
+    if (saveC) {
+      saveC.onclick = ev => {
+        ev.stopPropagation();
+        const payload = buildPayload(cf, false);
+        if (!payload.name) { setActiveStatus(formDiv, 'creature', '请填写魔物真名'); return; }
+        if (!opts.api?.authoring?.saveEntry) { setActiveStatus(formDiv, 'creature', '当前环境缺少 authoring.saveEntry 接口'); return; }
+        Promise.resolve(opts.api.authoring.saveEntry('creature', payload)).then(res => {
+          if (!res || !res.ok) { setActiveStatus(formDiv, 'creature', (res && res.error) || '写入失败'); return; }
+          syncSavedEntryToCodex('creature', payload.name);
+          setActiveStatus(formDiv, 'creature', `✓ 已${res.replaced ? '更新' : '新增'}魔物 ${res.entryName} -> ${res.bookName || res.book || ''}`);
+        });
+      };
+    }
+  }
+
+  function buildExportSpec() {
+    const cf = ensureDraft();
+    return { domain: 'creature', entries: [buildPayload(cf, true)], manifest: null, fileName: cf.name || cf.newBookName || 'astaria-creature' };
+  }
+
+  return {
+    id: 'creature',
+    ensureDraft,
+    buildPayload,
+    applyEntryToDraft,
+    renderPreview,
+    mountPane,
+    buildExportSpec
+  };
+}
+
+// ---- ui/studio/phenologyStudioPlugin.js ----
+const PHENO_STUDIO_SEASONS = ['初春', '盛夏', '金秋', '寒冬', '全年'];
+const PHENO_STUDIO_VALENCES = [
+  ['好', '好（祥瑞/宜人）'],
+  ['中', '中（时序风物）'],
+  ['坏', '坏（灾兆/严酷）']
+];
+const PHENO_STUDIO_SLOTS = [
+  ['heat', '炽暖'],
+  ['cold', '严寒'],
+  ['drought', '旱燥'],
+  ['mana', '魔力'],
+  ['imbalance', '生态失衡']
+];
+const PHENO_STUDIO_STAGES = [
+  ['低', '低 [45..64 初显]'],
+  ['中', '中 [65..87 盈盛]'],
+  ['高', '高 [>=88 宣泄]']
+];
+const PHENO_STUDIO_SEVERITIES = ['极轻度', '轻度', '中度', '剧烈', '极度剧烈'];
+
+function createPhenologyStudioPlugin(deps) {
+  const { getUI, getOpts, syncSavedEntryToCodex, setActiveStatus } = deps;
+
+  function createDefaultPhenologyForm(baseBook) {
+    return {
+      bookMode: (baseBook && baseBook.bookMode) || 'existing',
+      targetBook: (baseBook && baseBook.targetBook) || '',
+      newBookName: (baseBook && baseBook.newBookName) || '《阿斯塔利亚世界现象拓展》',
+      bindGlobal: Boolean(baseBook && baseBook.bindGlobal),
+      name: '',
+      allRegions: true,
+      regionIds: [],
+      season: '初春',
+      valence: '中',
+      slotLabel: '魔力',
+      stage: '低',
+      severity: '中度',
+      scene: '',
+      hook: '',
+      statusMsg: ''
+    };
+  }
+
+  function ensureDraft() {
+    const UI = getUI();
+    if (!UI.devPhenologyForm) UI.devPhenologyForm = createDefaultPhenologyForm(UI.devForm);
+    if (!UI.devPhenoSimSlots) {
+      UI.devPhenoSimSlots = { heat: 52, cold: 30, drought: 25, mana: 55, imbalance: 20 };
+    }
+    return UI.devPhenologyForm;
+  }
+
+  function buildPayload(pf, forEval) {
+    const cleanName = String(pf.name || '').trim() || (forEval ? '示例现象' : '');
+    const regionText = (pf.allRegions || !pf.regionIds || !pf.regionIds.length)
+      ? '全大陆广域'
+      : pf.regionIds.map(id => (REGIONS.find(r => r.id === id) || {}).shortName).filter(Boolean).join('、') || '全大陆广域';
+    const fields = {
+      '现象性质': pf.valence || '中',
+      '显现时机': `${pf.slotLabel || '魔力'}-${pf.stage || '低'}`,
+      '现象烈度': pf.severity || '中度',
+      '常见地带': regionText,
+      '时令': pf.season || '全年',
+      '景象': String(pf.scene || '').trim() || (forEval ? '微光浮尘在风口缓缓盘旋，草叶凝出细碎露珠。' : ''),
+      '旅途钩子': String(pf.hook || '').trim()
+    };
+    return {
+      bookMode: pf.bookMode,
+      targetBook: pf.targetBook,
+      newBookName: pf.newBookName,
+      bindGlobal: pf.bindGlobal,
+      name: cleanName,
+      comment: `[DLC][现象][${cleanName || '未命名现象'}]`,
+      fields
+    };
+  }
+
+  function applyEntryToDraft(entry) {
+    const pf = ensureDraft();
+    if (!entry) return pf;
+    const srcBook = entry._world || entry.world || entry.book || '';
+    if (srcBook) pf.targetBook = srcBook;
+    pf.name = entry.name || '';
+    const parsed = parseStudioYamlFields(entry.body || entry.content || '');
+    const fd = Object.assign({}, parsed.fields, entry.fields || {});
+    const valenceMap = { good: '好', neutral: '中', bad: '坏' };
+    const severityMap = { trace: '极轻度', light: '轻度', moderate: '中度', severe: '剧烈', extreme: '极度剧烈' };
+    const stageMap = { low: '低', mid: '中', high: '高' };
+    if (fd['现象性质']) pf.valence = fd['现象性质'];
+    else if (entry.rule && valenceMap[entry.rule.valence]) pf.valence = valenceMap[entry.rule.valence];
+    else if (entry.category && ['好', '中', '坏'].includes(entry.category)) pf.valence = entry.category;
+
+    if (fd['现象烈度']) pf.severity = fd['现象烈度'];
+    else if (entry.rule && severityMap[entry.rule.severity]) pf.severity = severityMap[entry.rule.severity];
+
+    if (fd['时令']) {
+      pf.season = PHENO_STUDIO_SEASONS.find(s => fd['时令'].includes(s)) || pf.season;
+    } else if (entry.rule && Array.isArray(entry.rule.seasons) && entry.rule.seasons.length === 1) {
+      const sMap = ['初春', '盛夏', '金秋', '寒冬'];
+      if (sMap[entry.rule.seasons[0]]) pf.season = sMap[entry.rule.seasons[0]];
+    }
+
+    if (fd['显现时机']) {
+      const slotFound = PHENO_STUDIO_SLOTS.find(([, lbl]) => fd['显现时机'].includes(lbl) || (lbl === '生态失衡' && fd['显现时机'].includes('失衡')));
+      if (slotFound) pf.slotLabel = slotFound[1];
+      if (fd['显现时机'].includes('高')) pf.stage = '高';
+      else if (fd['显现时机'].includes('中')) pf.stage = '中';
+      else pf.stage = '低';
+    } else if (entry.rule && Array.isArray(entry.rule.slotGates) && entry.rule.slotGates[0]) {
+      const gate = entry.rule.slotGates[0];
+      const slotFound = PHENO_STUDIO_SLOTS.find(([sid]) => sid === gate.slot);
+      if (slotFound) pf.slotLabel = slotFound[1];
+      if (stageMap[gate.stage]) pf.stage = stageMap[gate.stage];
+    } else if (Array.isArray(entry.requirements) && entry.requirements[0]) {
+      const req = entry.requirements[0];
+      const slotFound = PHENO_STUDIO_SLOTS.find(([sid]) => sid === req.slot);
+      if (slotFound) pf.slotLabel = slotFound[1];
+      const minVal = Number(req.min || 0);
+      pf.stage = minVal >= 88 ? '高' : (minVal >= 65 ? '中' : '低');
+    }
+
+    if (fd['景象']) pf.scene = fd['景象'];
+    else if (entry.summary) pf.scene = entry.summary;
+    if (fd['旅途钩子']) pf.hook = fd['旅途钩子'];
+    const regIds = (entry.rule && Array.isArray(entry.rule.regions)) ? entry.rule.regions : [];
+    if (!regIds.length) {
+      pf.allRegions = true;
+      pf.regionIds = [];
+    } else {
+      pf.allRegions = false;
+      pf.regionIds = regIds.slice();
+    }
+    return pf;
+  }
+
+  const PHENOLOGY_SCHEMA = [
+    { key: 'name', type: 'text', label: '现象名称', placeholder: '如：霜叶初凝', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-p-inp="name"' },
+    {
+      type: 'region-select',
+      key: 'regionIds',
+      allKey: 'allRegions',
+      allLabel: '全大陆',
+      allAttrs: 'data-aw-dev-p-all-regions="1"',
+      chipAttr: 'data-aw-dev-p-region',
+      label: '维度 1 · 地域范围（多选）',
+      options: REGIONS.map(r => [r.id, r.shortName])
+    },
+    { key: 'season', type: 'chip-select', label: '维度 2 · 季节时令', options: PHENO_STUDIO_SEASONS, chipAttr: 'data-aw-dev-p-season' },
+    { key: 'valence', type: 'chip-select', label: '维度 3 · 现象性质分类', options: PHENO_STUDIO_VALENCES, chipAttr: 'data-aw-dev-p-valence' },
+    { key: 'slotLabel', type: 'chip-select', label: '维度 4 · 显现时机（五槽 × 低/中/高）', options: PHENO_STUDIO_SLOTS.map(([, lbl]) => [lbl, lbl]), chipAttr: 'data-aw-dev-p-slot' },
+    { key: 'stage', type: 'chip-select', bareChips: true, options: PHENO_STUDIO_STAGES, chipAttr: 'data-aw-dev-p-stage' },
+    { key: 'severity', type: 'chip-select', label: '维度 5 · 现象烈度（五档）', options: PHENO_STUDIO_SEVERITIES, chipAttr: 'data-aw-dev-p-severity' },
+    { key: 'scene', type: 'textarea', label: '景象描写', placeholder: '田野、市集或草木呈现的现象风貌…', rowClass: 'aw-dev-row', controlClass: 'aw-dev-ta', extraAttrs: 'data-aw-dev-p-ta="scene"' },
+    { key: 'hook', type: 'textarea', label: '旅途钩子', placeholder: '旅人或当地居民的反应与行动…', rowClass: 'aw-dev-row', controlClass: 'aw-dev-ta', extraAttrs: 'data-aw-dev-p-ta="hook"' }
+  ];
+
+  function renderPreview(previewEl, form, onlyDynamic) {
+    const pf = form || ensureDraft();
     if (!previewEl) return;
     const UI = getUI();
     const opts = getOpts();
@@ -16365,19 +17164,17 @@ function createDevStudioController(ctx) {
       UI.devPhenoSimSlots = { heat: 52, cold: 30, drought: 25, mana: 55, imbalance: 20 };
     }
     const slots = UI.devPhenoSimSlots;
-    const payload = buildPhenologyPayload(pf, true);
+    const payload = buildPayload(pf, true);
     const preview = opts.api?.authoring?.previewEntry ? opts.api.authoring.previewEntry('phenology', payload) : { title: payload.comment, content: '' };
 
     let live = null;
     if (opts.api?.authoring?.evaluateDraftLive) {
-      try {
-        live = opts.api.authoring.evaluateDraftLive('phenology', payload, { slots });
-      } catch (e) { live = null; }
+      try { live = opts.api.authoring.evaluateDraftLive('phenology', payload, { slots }); } catch (e) { live = null; }
     }
 
     const reqSlots = new Set(((live && live.requirements) || []).map(r => r.slot));
-    const gaugeDims = PHENO_SLOTS.map(([id, label]) => {
-      const rawV = clampNum(slots[id], 0, 120, 0);
+    const gaugeDims = PHENO_STUDIO_SLOTS.map(([id, label]) => {
+      const rawV = studioClampNum(slots[id], 0, 120, 0);
       return {
         id,
         label,
@@ -16400,7 +17197,7 @@ function createDevStudioController(ctx) {
 
     const isActive = Boolean(live && live.active);
     const reqsHtml = ((live && live.requirements) || []).map(req => {
-      const slotName = (PHENO_SLOTS.find(x => x[0] === req.slot) || [req.slot, req.slot])[1];
+      const slotName = (PHENO_STUDIO_SLOTS.find(x => x[0] === req.slot) || [req.slot, req.slot])[1];
       const maxStr = req.max === Infinity ? '120+' : String(req.max);
       return `<span class="aw-lore-chip" style="color:${req.met ? '#2f6f4e' : '#b45309'}">${req.met ? '✓' : '✕'} ${esc(slotName)} ${req.value} ∈ [${req.min}..${maxStr})</span>`;
     }).join('');
@@ -16420,7 +17217,7 @@ function createDevStudioController(ctx) {
         <div style="margin-top:4px"><b>提示词预览：</b>${esc(live.cue || '')}</div>
       </div>` : ''}
       <div><div class="aw-sec-label">即将写入世界书的标准原文（标题: ${esc(preview.title || payload.comment)}）</div><div class="aw-dev-raw">${esc(preview.content || '')}</div></div>
-      ${renderExportedJsonBlock()}
+      ${renderStudioExportedJsonBlock(UI)}
     `;
 
     const topZone = onlyDynamic && previewEl.querySelector ? previewEl.querySelector('[data-aw-dev-pheno-top="1"]') : null;
@@ -16431,8 +17228,8 @@ function createDevStudioController(ctx) {
       return;
     }
 
-    const simSlidersHtml = PHENO_SLOTS.map(([id, label]) => {
-      const v = clampNum(slots[id], 0, 120, 0);
+    const simSlidersHtml = PHENO_STUDIO_SLOTS.map(([id, label]) => {
+      const v = studioClampNum(slots[id], 0, 120, 0);
       return `<div class="aw-dev-sim-row">
         <span>${esc(label)}</span>
         <input type="range" class="aw-slider" min="0" max="120" value="${v}" data-aw-dev-sim-slot="${id}">
@@ -16454,18 +17251,222 @@ function createDevStudioController(ctx) {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         const k = inp.getAttribute('data-aw-dev-sim-slot');
         if (k) {
-          const nextV = clampNum(inp.value, 0, 120, 0);
+          const nextV = studioClampNum(inp.value, 0, 120, 0);
           UI.devPhenoSimSlots[k] = nextV;
           const valEl = previewEl.querySelector(`[data-aw-dev-sim-val="${k}"]`);
           if (valEl) valEl.textContent = String(nextV);
-          renderPhenologyPreview(previewEl, pf, true);
+          renderPreview(previewEl, pf, true);
         }
       };
     });
   }
 
+  function mountPane({ formDiv, previewDiv, books, syncBooksAsync, rebuildStudio }) {
+    const UI = getUI();
+    const opts = getOpts();
+    const pf = ensureDraft();
+    if (!pf.targetBook && books.length) pf.targetBook = books[0];
+
+    formDiv.innerHTML = `${renderStudioWorldbookSection(pf, books)}${renderSchemaFormHtml(PHENOLOGY_SCHEMA, pf)}<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:4px">
+      <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-dev-p-save="1">💾 保存现象到所选世界书</button>
+      <button type="button" class="aw-btn aw-btn--mini" data-aw-dev-p-reset="1">清空表单</button>
+      <span class="aw-note-muted" data-aw-dev-status="1" style="width:100%;line-height:1.5">${esc(pf.statusMsg || '')}</span>
+    </div>`;
+
+    renderPreview(previewDiv, pf);
+    syncBooksAsync(pf);
+
+    bindStudioWorldbookEvents(formDiv, pf, rebuildStudio);
+    bindSchemaFormEvents(formDiv, PHENOLOGY_SCHEMA, pf, (_vals, _key, meta) => {
+      if (meta && meta.structural) rebuildStudio();
+      else renderPreview(previewDiv, pf);
+    });
+
+    const resetP = formDiv.querySelector('[data-aw-dev-p-reset="1"]');
+    if (resetP) {
+      resetP.onclick = ev => {
+        ev.stopPropagation();
+        UI.devPhenologyForm = createDefaultPhenologyForm(pf);
+        rebuildStudio();
+      };
+    }
+
+    const saveP = formDiv.querySelector('[data-aw-dev-p-save="1"]');
+    if (saveP) {
+      saveP.onclick = ev => {
+        ev.stopPropagation();
+        const payload = buildPayload(pf, false);
+        if (!payload.name) { setActiveStatus(formDiv, 'phenology', '请填写现象名称'); return; }
+        if (!opts.api?.authoring?.saveEntry) { setActiveStatus(formDiv, 'phenology', '当前环境缺少 authoring.saveEntry 接口'); return; }
+        Promise.resolve(opts.api.authoring.saveEntry('phenology', payload)).then(res => {
+          if (!res || !res.ok) { setActiveStatus(formDiv, 'phenology', (res && res.error) || '写入失败'); return; }
+          syncSavedEntryToCodex('phenology', payload.name);
+          setActiveStatus(formDiv, 'phenology', `✓ 已${res.replaced ? '更新' : '新增'}现象 ${res.entryName} -> ${res.bookName || res.book || ''}`);
+        });
+      };
+    }
+  }
+
+  function buildExportSpec() {
+    const pf = ensureDraft();
+    return { domain: 'phenology', entries: [buildPayload(pf, true)], manifest: null, fileName: pf.name || pf.newBookName || 'astaria-phenology' };
+  }
+
+  return {
+    id: 'phenology',
+    ensureDraft,
+    buildPayload,
+    applyEntryToDraft,
+    renderPreview,
+    mountPane,
+    buildExportSpec
+  };
+}
+
+// ---- ui/studio/manifestAndCustomPlugin.js ----
+const CUSTOM_DOMAIN_RULE_SCHEMA = [
+  {
+    type: 'details-group',
+    open: false,
+    summary: '⚙ 可选环境三轴门控（写入 <%# astaria-rules:v1 %>）',
+    bodyClass: 'aw-dev-range-grid',
+    fields: [
+      { type: 'slider-range', key: 'x_temp', label: '寒暑', minKey: 'tempMin', maxKey: 'tempMax', min: 0, max: 100, minAttrs: 'data-aw-dev-x-rule-min="temp"', maxAttrs: 'data-aw-dev-x-rule-max="temp"' },
+      { type: 'slider-range', key: 'x_moist', label: '水汽', minKey: 'moistMin', maxKey: 'moistMax', min: 0, max: 100, minAttrs: 'data-aw-dev-x-rule-min="moist"', maxAttrs: 'data-aw-dev-x-rule-max="moist"' },
+      { type: 'slider-range', key: 'x_magic', label: '魔力', minKey: 'magicMin', maxKey: 'magicMax', min: 0, max: 100, minAttrs: 'data-aw-dev-x-rule-min="magic"', maxAttrs: 'data-aw-dev-x-rule-max="magic"' }
+    ]
+  }
+];
+
+function createManifestAndCustomPlugin(deps) {
+  const { getUI, getHost, getOpts, syncSavedEntryToCodex, setActiveStatus, triggerRender } = deps;
+
+  function createDefaultManifestForm(baseBook) {
+    return {
+      bookMode: (baseBook && baseBook.bookMode) || 'new',
+      targetBook: (baseBook && baseBook.targetBook) || '',
+      newBookName: (baseBook && baseBook.newBookName) || '《阿斯塔利亚植物风物拓展》',
+      bindGlobal: true,
+      id: 'custom_flora',
+      label: '植物',
+      tabIcon: '🌿',
+      entryPrefix: '[DLC][植物]',
+      maxItemsPerTurn: 1,
+      promptHeader: '当地可见植物风物',
+      fields: [
+        { key: '分类', label: '分类', type: 'select', options: ['草本', '木本', '菌菇', '水生'], injectOnHere: false },
+        { key: '分布地带', label: '分布地带', type: 'text', options: [], injectOnHere: false },
+        { key: '外观特征', label: '外观特征', type: 'textarea', options: [], injectOnHere: true },
+        { key: '采摘与用途', label: '采摘与用途', type: 'textarea', options: [], injectOnHere: true }
+      ],
+      statusMsg: ''
+    };
+  }
+
+  function ensureManifestDraft() {
+    const UI = getUI();
+    if (!UI.devManifestForm) UI.devManifestForm = createDefaultManifestForm(UI.devForm);
+    return UI.devManifestForm;
+  }
+
+  function buildCleanManifest(mf) {
+    const id = String(mf.id || '').trim();
+    const label = String(mf.label || '').trim() || '自定义域';
+    const tabIcon = String(mf.tabIcon || '🧩').trim() || '🧩';
+    const entryPrefix = String(mf.entryPrefix || `[DLC][${label}]`).trim();
+    const maxItemsPerTurn = Math.min(2, Math.max(1, Number(mf.maxItemsPerTurn) || 1));
+    const promptHeader = String(mf.promptHeader || `当地可见${label}`).trim();
+    const fields = (Array.isArray(mf.fields) ? mf.fields : [])
+      .filter(fd => fd && String(fd.key || '').trim())
+      .map(fd => {
+        const type = ['text', 'textarea', 'select', 'number'].includes(fd.type) ? fd.type : 'text';
+        const out = {
+          key: String(fd.key).trim(),
+          label: String(fd.label || fd.key).trim(),
+          type,
+          injectOnHere: Boolean(fd.injectOnHere)
+        };
+        if (type === 'select') {
+          out.options = Array.isArray(fd.options)
+            ? fd.options.map(s => String(s).trim()).filter(Boolean)
+            : String(fd.options || '').split(/[,，/\n]/).map(s => s.trim()).filter(Boolean);
+        }
+        return out;
+      });
+    return { id, label, tabIcon, entryPrefix, maxItemsPerTurn, promptHeader, fields };
+  }
+
+  function ensureCustomDomainDraft(domainId, meta) {
+    const UI = getUI();
+    if (!UI.devCustomForms) UI.devCustomForms = {};
+    if (!UI.devCustomForms[domainId]) {
+      const baseBook = UI.devForm || {};
+      const fieldMap = {};
+      ((meta && meta.fields) || []).forEach(fd => {
+        fieldMap[fd.key] = fd.type === 'select' && Array.isArray(fd.options) && fd.options.length ? fd.options[0] : '';
+      });
+      UI.devCustomForms[domainId] = {
+        bookMode: baseBook.bookMode || 'existing',
+        targetBook: baseBook.targetBook || (meta && meta.book) || '',
+        newBookName: `《阿斯塔利亚${(meta && meta.label) || domainId}拓展》`,
+        bindGlobal: Boolean(baseBook.bindGlobal),
+        name: '',
+        fields: fieldMap,
+        tempMin: 0,
+        tempMax: 100,
+        moistMin: 0,
+        moistMax: 100,
+        magicMin: 0,
+        magicMax: 100,
+        statusMsg: ''
+      };
+    }
+    return UI.devCustomForms[domainId];
+  }
+
+  function applyEntryToCustomDraft(domainId, entry, meta) {
+    const xf = ensureCustomDomainDraft(domainId, meta);
+    if (!entry) return xf;
+    const srcBook = entry._world || entry.world || entry.book || '';
+    if (srcBook) xf.targetBook = srcBook;
+    xf.name = entry.name || '';
+    const parsed = parseStudioYamlFields(entry.body || entry.content || '');
+    const srcFields = Object.assign({}, parsed.fields, entry.fields || {});
+    ((meta && meta.fields) || []).forEach(fd => {
+      if (srcFields[fd.key] != null) xf.fields[fd.key] = String(srcFields[fd.key]);
+    });
+    const ax = (entry.rule && entry.rule.axes) || (entry.rules && entry.rules.axes) || {};
+    xf.tempMin = Array.isArray(ax.temp) ? studioClampNum(ax.temp[0], 0, 100, 0) : 0;
+    xf.tempMax = Array.isArray(ax.temp) ? studioClampNum(ax.temp[1], 0, 100, 100) : 100;
+    xf.moistMin = Array.isArray(ax.moist) ? studioClampNum(ax.moist[0], 0, 100, 0) : 0;
+    xf.moistMax = Array.isArray(ax.moist) ? studioClampNum(ax.moist[1], 0, 100, 100) : 100;
+    xf.magicMin = Array.isArray(ax.magic) ? studioClampNum(ax.magic[0], 0, 100, 0) : 0;
+    xf.magicMax = Array.isArray(ax.magic) ? studioClampNum(ax.magic[1], 0, 100, 100) : 100;
+    return xf;
+  }
+
+  function buildCustomDomainPayload(domainId, xf, meta, forEval) {
+    const cleanName = String(xf.name || '').trim() || (forEval ? `示例${(meta && meta.label) || '词条'}` : '');
+    const axes = {};
+    if (xf.tempMin > 0 || xf.tempMax < 100) axes.temp = [xf.tempMin, xf.tempMax];
+    if (xf.moistMin > 0 || xf.moistMax < 100) axes.moist = [xf.moistMin, xf.moistMax];
+    if (xf.magicMin > 0 || xf.magicMax < 100) axes.magic = [xf.magicMin, xf.magicMax];
+    const prefix = (meta && meta.entryPrefix) || `[DLC][${(meta && meta.label) || domainId}]`;
+    return {
+      bookMode: xf.bookMode,
+      targetBook: xf.targetBook,
+      newBookName: xf.newBookName,
+      bindGlobal: xf.bindGlobal,
+      name: cleanName,
+      comment: `${prefix}[${cleanName || '未命名词条'}]`,
+      fields: Object.assign({}, xf.fields || {}),
+      rule: Object.keys(axes).length ? { axes } : null
+    };
+  }
+
   function renderManifestPreview(previewEl, mf) {
     if (!previewEl) return;
+    const UI = getUI();
     const clean = buildCleanManifest(mf);
     const idOk = /^custom_[a-z][a-z0-9_]{0,48}$/.test(clean.id);
     const entryTitle = `[DLC][系统定义][${clean.label}]`;
@@ -16488,10 +17489,10 @@ function createDevStudioController(ctx) {
       </div>
       <div class="aw-lore-sec" style="border-style:solid;padding:8px 10px">
         <div class="aw-sec-label">生成的词条表单预览（${esc(clean.tabIcon)} ${esc(clean.label)}二创）</div>
-        <div style="pointer-events:none;opacity:0.88">${renderSchemaForm(clean.fields, sampleVals)}</div>
+        <div style="pointer-events:none;opacity:0.88">${renderSchemaFormHtml(clean.fields, sampleVals)}</div>
       </div>
       <div><div class="aw-sec-label">即将写入世界书的 uid: 0 元词条（标题: ${esc(entryTitle)}）</div><div class="aw-dev-raw">${esc(rawContent)}</div></div>
-      ${renderExportedJsonBlock()}
+      ${renderStudioExportedJsonBlock(UI)}
     `;
   }
 
@@ -16518,9 +17519,340 @@ function createDevStudioController(ctx) {
         <div class="aw-dev-preview-kv">${fieldsHtml}</div>
       </div>
       <div><div class="aw-sec-label">即将写入世界书的标准原文（标题: ${esc(preview.title || payload.comment)}）</div><div class="aw-dev-raw">${esc(preview.content || '')}</div></div>
-      ${renderExportedJsonBlock()}
+      ${renderStudioExportedJsonBlock(UI)}
     `;
   }
+
+  const MANIFEST_HEADER_SCHEMA = [
+    {
+      type: 'grid',
+      columns: '1.1fr 0.9fr 0.6fr',
+      fields: [
+        { key: 'id', type: 'text', label: '域 ID（须 custom_ 开头）', placeholder: 'custom_flora', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-m-inp="id"' },
+        { key: 'label', type: 'text', label: '展示名称', placeholder: '植物', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-m-inp="label"' },
+        { key: 'tabIcon', type: 'text', label: 'Tab 图标', placeholder: '🌿', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-m-inp="tabIcon"' }
+      ]
+    },
+    {
+      type: 'grid',
+      columns: '1fr 0.6fr 1.2fr',
+      fields: [
+        { key: 'entryPrefix', type: 'text', label: '词条标题前缀', placeholder: '[DLC][植物]', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-m-inp="entryPrefix"' },
+        { key: 'maxItemsPerTurn', type: 'select', label: '每楼最多抽几条', options: [['1', '1 条'], ['2', '2 条']], rowClass: 'aw-dev-row', controlClass: 'aw-dev-sel', extraAttrs: 'data-aw-dev-m-sel="maxItemsPerTurn"' },
+        { key: 'promptHeader', type: 'text', label: 'Prompt 汇总小标题', placeholder: '当地可见植物风物', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-m-inp="promptHeader"' }
+      ]
+    }
+  ];
+
+  function mountManifestPane({ formDiv, previewDiv, books, syncBooksAsync, rebuildStudio }) {
+    const UI = getUI();
+    const host = getHost();
+    const opts = getOpts();
+    const mf = ensureManifestDraft();
+    if (!mf.targetBook && books.length) mf.targetBook = books[0];
+
+    const fieldsRowsHtml = (mf.fields || []).map((fd, idx) => `<div class="aw-dev-mfield-row">
+      <input type="text" class="aw-dev-inp" placeholder="字段键名" value="${esc(fd.key)}" data-aw-dev-m-fkey="${idx}">
+      <select class="aw-dev-sel" data-aw-dev-m-ftype="${idx}">
+        <option value="text" ${fd.type === 'text' ? 'selected' : ''}>单行文本</option>
+        <option value="textarea" ${fd.type === 'textarea' ? 'selected' : ''}>多行描写</option>
+        <option value="select" ${fd.type === 'select' ? 'selected' : ''}>下拉单选</option>
+        <option value="number" ${fd.type === 'number' ? 'selected' : ''}>数值</option>
+      </select>
+      <input type="text" class="aw-dev-inp" placeholder="${fd.type === 'select' ? '选项(逗号分隔)' : '展示标签(可选)'}" value="${esc(fd.type === 'select' ? (Array.isArray(fd.options) ? fd.options.join(',') : (fd.options || '')) : (fd.label || fd.key || ''))}" data-aw-dev-m-fopt="${idx}">
+      <label style="display:inline-flex;align-items:center;gap:3px;font-size:10px;white-space:nowrap;cursor:pointer"><input type="checkbox" ${fd.injectOnHere ? 'checked' : ''} data-aw-dev-m-finj="${idx}">注入</label>
+      <button type="button" class="aw-chip" data-aw-dev-m-del-field="${idx}">✕</button>
+    </div>`).join('');
+
+    formDiv.innerHTML = `${renderStudioWorldbookSection(mf, books)}${renderSchemaFormHtml(MANIFEST_HEADER_SCHEMA, mf)}<div class="aw-dev-row">
+      <label style="display:flex;justify-content:space-between;align-items:center"><span>自定义词条字段表</span><button type="button" class="aw-chip" data-aw-dev-m-add-field="1">+ 新增字段</button></label>
+      ${fieldsRowsHtml}
+    </div><div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:4px">
+      <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-dev-manifest-save="1">🚀 创建/更新该图鉴域到酒馆世界书</button>
+      <button type="button" class="aw-btn aw-btn--mini" data-aw-dev-manifest-export="1">📤 导出该新域标准世界书 JSON</button>
+      <span class="aw-note-muted" data-aw-dev-status="1" style="width:100%;line-height:1.5">${esc(mf.statusMsg || '')}</span>
+    </div>`;
+
+    renderManifestPreview(previewDiv, mf);
+    syncBooksAsync(mf);
+
+    bindStudioWorldbookEvents(formDiv, mf, rebuildStudio);
+    bindSchemaFormEvents(formDiv, MANIFEST_HEADER_SCHEMA, mf, () => {
+      mf.maxItemsPerTurn = Number(mf.maxItemsPerTurn) || 1;
+      renderManifestPreview(previewDiv, mf);
+    });
+
+    formDiv.querySelectorAll('[data-aw-dev-m-fkey]').forEach(inp => {
+      inp.oninput = ev => {
+        ev.stopPropagation();
+        const idx = Number(inp.getAttribute('data-aw-dev-m-fkey'));
+        if (mf.fields[idx]) { mf.fields[idx].key = inp.value || ''; mf.fields[idx].label = inp.value || ''; }
+        renderManifestPreview(previewDiv, mf);
+      };
+    });
+    formDiv.querySelectorAll('[data-aw-dev-m-ftype]').forEach(sel => {
+      sel.onchange = ev => {
+        ev.stopPropagation();
+        const idx = Number(sel.getAttribute('data-aw-dev-m-ftype'));
+        if (mf.fields[idx]) mf.fields[idx].type = sel.value || 'text';
+        rebuildStudio();
+      };
+    });
+    formDiv.querySelectorAll('[data-aw-dev-m-fopt]').forEach(inp => {
+      inp.oninput = ev => {
+        ev.stopPropagation();
+        const idx = Number(inp.getAttribute('data-aw-dev-m-fopt'));
+        if (mf.fields[idx]) {
+          if (mf.fields[idx].type === 'select') {
+            mf.fields[idx].options = String(inp.value || '').split(/[,，]/).map(s => s.trim()).filter(Boolean);
+          } else {
+            mf.fields[idx].label = inp.value || mf.fields[idx].key;
+          }
+        }
+        renderManifestPreview(previewDiv, mf);
+      };
+    });
+    formDiv.querySelectorAll('[data-aw-dev-m-finj]').forEach(chk => {
+      chk.onchange = ev => {
+        ev.stopPropagation();
+        const idx = Number(chk.getAttribute('data-aw-dev-m-finj'));
+        if (mf.fields[idx]) mf.fields[idx].injectOnHere = Boolean(chk.checked);
+        renderManifestPreview(previewDiv, mf);
+      };
+    });
+    const addFld = formDiv.querySelector('[data-aw-dev-m-add-field="1"]');
+    if (addFld) {
+      addFld.onclick = ev => {
+        ev.stopPropagation();
+        mf.fields.push({ key: `字段${mf.fields.length + 1}`, label: `字段${mf.fields.length + 1}`, type: 'text', options: [], injectOnHere: false });
+        rebuildStudio();
+      };
+    }
+    formDiv.querySelectorAll('[data-aw-dev-m-del-field]').forEach(btn => {
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        mf.fields.splice(Number(btn.getAttribute('data-aw-dev-m-del-field')), 1);
+        rebuildStudio();
+      };
+    });
+
+    const mExportBtn = formDiv.querySelector('[data-aw-dev-manifest-export="1"]');
+    if (mExportBtn) {
+      mExportBtn.onclick = ev => {
+        ev.stopPropagation();
+        const clean = buildCleanManifest(mf);
+        if (!/^custom_[a-z][a-z0-9_]{0,48}$/.test(clean.id)) {
+          setActiveStatus(formDiv, '__manifest__', '域 ID 须满足 /^custom_[a-z][a-z0-9_]{0,48}$/');
+          return;
+        }
+        if (!opts.api?.authoring?.exportWorldbook) {
+          setActiveStatus(formDiv, '__manifest__', '当前环境缺少 exportWorldbook 接口');
+          return;
+        }
+        const wbObj = opts.api.authoring.exportWorldbook('weather', [], clean);
+        const jsonStr = JSON.stringify(wbObj, null, 2);
+        UI.devLastExportedJson = jsonStr;
+        triggerStudioJsonDownload(UI, host, clean.id, jsonStr);
+        setActiveStatus(formDiv, '__manifest__', '✓ 已导出标准世界书 JSON（含 uid: 0 域定义元词条）');
+        renderManifestPreview(previewDiv, mf);
+      };
+    }
+
+    const mSaveBtn = formDiv.querySelector('[data-aw-dev-manifest-save="1"]');
+    if (mSaveBtn) {
+      mSaveBtn.onclick = ev => {
+        ev.stopPropagation();
+        const clean = buildCleanManifest(mf);
+        if (!/^custom_[a-z][a-z0-9_]{0,48}$/.test(clean.id)) {
+          setActiveStatus(formDiv, '__manifest__', '域 ID 须满足 /^custom_[a-z][a-z0-9_]{0,48}$/');
+          return;
+        }
+        if (!clean.entryPrefix.startsWith('[DLC][')) {
+          setActiveStatus(formDiv, '__manifest__', '词条标题前缀必须以 [DLC][ 开头');
+          return;
+        }
+        if (!opts.api?.authoring?.saveEntry) {
+          setActiveStatus(formDiv, '__manifest__', '当前环境缺少 authoring.saveEntry 接口');
+          return;
+        }
+        const manifestSaveForm = {
+          uid: 0,
+          name: `[DLC][系统定义][${clean.label}]`,
+          comment: `[DLC][系统定义][${clean.label}]`,
+          content: `<%# astaria-domain-manifest:v1\n${JSON.stringify(clean, null, 2)}\n%>`,
+          bookMode: mf.bookMode,
+          targetBook: mf.targetBook,
+          newBookName: mf.newBookName,
+          bindGlobal: mf.bindGlobal
+        };
+        Promise.resolve(opts.api.authoring.saveEntry('weather', manifestSaveForm)).then(res => {
+          if (!res || !res.ok) {
+            setActiveStatus(formDiv, '__manifest__', (res && res.error) || '创建图鉴域失败');
+            return;
+          }
+          mf.statusMsg = `✓ 已${res.replaced ? '更新' : '创建'}图鉴域「${clean.label}」(${clean.id}) -> ${res.bookName || res.book || ''}`;
+          triggerRender(true);
+        });
+      };
+    }
+  }
+
+  function mountCustomDomainPane(domainId, { formDiv, previewDiv, books, syncBooksAsync, rebuildStudio }) {
+    const opts = getOpts();
+    let customMeta = { id: domainId, label: domainId, tabIcon: '🧩', entryPrefix: `[DLC][${domainId}]`, fields: [] };
+    try {
+      const m = opts.api?.authoring?.getDomainMeta?.(domainId);
+      if (m) customMeta = m;
+    } catch (e) { /* ignore */ }
+    const xf = ensureCustomDomainDraft(domainId, customMeta);
+    if (!xf.targetBook && books.length) xf.targetBook = books[0];
+
+    const fullCustomSchema = [
+      { key: 'name', type: 'text', label: `${customMeta.label || domainId} 词条名称`, placeholder: '输入词条名称…', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-x-inp="name"' },
+      ...((customMeta.fields || []).map(fd => Object.assign({}, fd, { key: `fields.${fd.key}` }))),
+      ...CUSTOM_DOMAIN_RULE_SCHEMA
+    ];
+
+    formDiv.innerHTML = `${renderStudioWorldbookSection(xf, books)}${renderSchemaFormHtml(fullCustomSchema, xf)}<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:4px">
+      <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-dev-x-save="1">💾 保存词条到所选世界书</button>
+      <span class="aw-note-muted" data-aw-dev-status="1" style="width:100%;line-height:1.5">${esc(xf.statusMsg || '')}</span>
+    </div>`;
+
+    renderCustomDomainPreview(previewDiv, domainId, xf, customMeta);
+    syncBooksAsync(xf);
+
+    bindStudioWorldbookEvents(formDiv, xf, rebuildStudio);
+    bindSchemaFormEvents(formDiv, fullCustomSchema, xf, () => {
+      renderCustomDomainPreview(previewDiv, domainId, xf, customMeta);
+    });
+
+    const saveX = formDiv.querySelector('[data-aw-dev-x-save="1"]');
+    if (saveX) {
+      saveX.onclick = ev => {
+        ev.stopPropagation();
+        const payload = buildCustomDomainPayload(domainId, xf, customMeta, false);
+        if (!payload.name) { setActiveStatus(formDiv, domainId, '请填写词条名称'); return; }
+        if (!opts.api?.authoring?.saveEntry) { setActiveStatus(formDiv, domainId, '当前环境缺少 authoring.saveEntry 接口'); return; }
+        Promise.resolve(opts.api.authoring.saveEntry(domainId, payload)).then(res => {
+          if (!res || !res.ok) { setActiveStatus(formDiv, domainId, (res && res.error) || '写入失败'); return; }
+          syncSavedEntryToCodex(domainId, payload.name);
+          setActiveStatus(formDiv, domainId, `✓ 已${res.replaced ? '更新' : '新增'} ${res.entryName} -> ${res.bookName || res.book || ''}`);
+        });
+      };
+    }
+  }
+
+  return {
+    ensureManifestDraft,
+    buildCleanManifest,
+    ensureCustomDomainDraft,
+    applyEntryToCustomDraft,
+    buildCustomDomainPayload,
+    mountManifestPane,
+    mountCustomDomainPane
+  };
+}
+
+// ---- ui/pages/devStudioSubview.js ----
+function createDevStudioController(ctx) {
+  const c = ctx || {};
+  const getUI = () => c.UI || {};
+  const getHost = () => c.host;
+  const getOpts = () => c.opts || {};
+  const getCtx = () => c;
+
+  function triggerRender(force = true) {
+    if (typeof c.renderCodexModal === 'function') c.renderCodexModal(force);
+    else if (typeof c.requestRender === 'function') c.requestRender(force);
+  }
+
+  function getAuthoringMeta() {
+    const apiMeta = getOpts().api?.authoring?.getDomainMeta?.('weather');
+    return {
+      DEV_TIER_META: (apiMeta && apiMeta.DEV_TIER_META) || DEV_TIER_META,
+      COVENANT_CLAUSES: (apiMeta && apiMeta.COVENANT_CLAUSES) || COVENANT_CLAUSES,
+      createDefaultDevForm: (apiMeta && apiMeta.createDefaultDevForm) || createDefaultDevForm,
+      buildAuthoringGuideText: (apiMeta && apiMeta.buildAuthoringGuideText) || buildAuthoringGuideText
+    };
+  }
+
+  function isDevEditionAvailable() {
+    return Boolean(getOpts().api?.authoring?.previewEntry) || typeof buildTavernWorldbookEntry === 'function';
+  }
+
+  function isPlayerEdition() {
+    return typeof ASTARIA_EDITION !== 'undefined' && ASTARIA_EDITION === 'player';
+  }
+
+  function getActiveDomain() {
+    const UI = getUI();
+    if (!UI.devActiveDomain) UI.devActiveDomain = 'weather';
+    return UI.devActiveDomain;
+  }
+
+  function syncSavedEntryToCodex(domainId, entryName) {
+    const UI = getUI();
+    const clean = String(entryName || '').trim();
+    if (!clean) return;
+    if (domainId === 'weather') UI.codexSelectedName = clean;
+    else if (domainId === 'creature' && UI.creatureCodex) UI.creatureCodex.selected = clean;
+    else if (domainId === 'phenology') UI.phenologySelectedId = clean;
+    if (c.pageRegistry && typeof c.pageRegistry.getPageState === 'function') {
+      const st = c.pageRegistry.getPageState(domainId);
+      if (st) st.selectedId = clean;
+    }
+    if (UI.codexModal) {
+      UI.codexModal._awKey = null;
+      if (UI.codexModal._awShell) {
+        UI.codexModal._awShell.creatureBodyHtml = null;
+        UI.codexModal._awShell.creatureSetupKey = null;
+      }
+    }
+  }
+
+  let weatherPlugin;
+  let creaturePlugin;
+  let phenologyPlugin;
+  let customPlugin;
+
+  function setActiveStatus(formDiv, domainId, msg) {
+    const opts = getOpts();
+    if (domainId === 'weather') weatherPlugin.ensureDraft().statusMsg = msg;
+    else if (domainId === 'creature') creaturePlugin.ensureDraft().statusMsg = msg;
+    else if (domainId === 'phenology') phenologyPlugin.ensureDraft().statusMsg = msg;
+    else if (domainId === '__manifest__') customPlugin.ensureManifestDraft().statusMsg = msg;
+    else if (String(domainId).startsWith('custom_')) {
+      let m = {};
+      try { m = opts.api?.authoring?.getDomainMeta?.(domainId) || {}; } catch (e) { m = {}; }
+      customPlugin.ensureCustomDomainDraft(domainId, m).statusMsg = msg;
+    }
+    const stEl = formDiv && formDiv.querySelector ? formDiv.querySelector('[data-aw-dev-status]') : null;
+    if (stEl) stEl.textContent = msg;
+  }
+
+  const sharedDeps = {
+    getUI,
+    getHost,
+    getOpts,
+    getCtx,
+    getAuthoringMeta,
+    isDevEditionAvailable,
+    syncSavedEntryToCodex,
+    setActiveStatus,
+    triggerRender
+  };
+
+  const covenantHelper = createStudioCovenantHelper(sharedDeps);
+  weatherPlugin = createWeatherStudioPlugin(sharedDeps);
+  creaturePlugin = createCreatureStudioPlugin(sharedDeps);
+  phenologyPlugin = createPhenologyStudioPlugin(sharedDeps);
+  customPlugin = createManifestAndCustomPlugin(sharedDeps);
+
+  const builtinPlugins = {
+    weather: weatherPlugin,
+    creature: creaturePlugin,
+    phenology: phenologyPlugin
+  };
 
   function listCatalogEntriesForDomain(domainId) {
     const opts = getOpts();
@@ -16559,34 +17891,26 @@ function createDevStudioController(ctx) {
     return [];
   }
 
-  function syncSavedEntryToCodex(domainId, entryName) {
-    const UI = getUI();
-    const clean = String(entryName || '').trim();
-    if (!clean) return;
-    if (domainId === 'weather') {
-      UI.codexSelectedName = clean;
-    } else if (domainId === 'creature') {
-      if (UI.creatureCodex) UI.creatureCodex.selected = clean;
-    } else if (domainId === 'phenology') {
-      UI.phenologySelectedId = clean;
-    }
-    if (c.pageRegistry && typeof c.pageRegistry.getPageState === 'function') {
-      const st = c.pageRegistry.getPageState(domainId);
-      if (st) st.selectedId = clean;
-    }
-    if (UI.codexModal) {
-      UI.codexModal._awKey = null;
-      if (UI.codexModal._awShell) {
-        UI.codexModal._awShell.creatureBodyHtml = null;
-        UI.codexModal._awShell.creatureSetupKey = null;
-      }
+  function hydrateEntryIntoDomain(domainId, entry) {
+    const opts = getOpts();
+    if (builtinPlugins[domainId]) {
+      const labels = { weather: '天象', creature: '魔物', phenology: '现象' };
+      builtinPlugins[domainId].applyEntryToDraft(entry);
+      builtinPlugins[domainId].ensureDraft().statusMsg = `✓ 已载入${labels[domainId]}「${entry.name}」`;
+    } else if (domainId === '__manifest__' && entry._manifest) {
+      const mf = customPlugin.ensureManifestDraft();
+      Object.assign(mf, entry._manifest, { statusMsg: `✓ 已载入域定义「${entry._manifest.label || entry._manifest.id}」` });
+    } else if (String(domainId).startsWith('custom_')) {
+      let meta = {};
+      try { meta = opts.api?.authoring?.getDomainMeta?.(domainId) || {}; } catch (e) { meta = {}; }
+      customPlugin.applyEntryToCustomDraft(domainId, entry, meta);
+      customPlugin.ensureCustomDomainDraft(domainId, meta).statusMsg = `✓ 已载入词条「${entry.name}」`;
     }
   }
 
   function openAndLoadEntry(domainId, entryOrId) {
     if (!isDevEditionAvailable()) return false;
     const UI = getUI();
-    const opts = getOpts();
     const targetDomain = domainId === 'phenomena' ? 'phenology' : String(domainId || UI.codexDomain || 'weather');
     UI.devActiveDomain = targetDomain;
     UI.codexStyleMenuOpen = false;
@@ -16608,32 +17932,15 @@ function createDevStudioController(ctx) {
 
     if (targetEntry) {
       UI._devLoadedEntryKey = String(targetEntry.id || targetEntry.codexId || targetEntry.name || '');
-      if (targetDomain === 'weather') {
-        applyEntryToDevDraft(targetEntry);
-        ensureDevDraft().statusMsg = `✓ 已载入天象「${targetEntry.name}」`;
-      } else if (targetDomain === 'creature') {
-        applyEntryToCreatureDraft(targetEntry);
-        ensureCreatureDraft().statusMsg = `✓ 已载入魔物「${targetEntry.name}」`;
-      } else if (targetDomain === 'phenology') {
-        applyEntryToPhenologyDraft(targetEntry);
-        ensurePhenologyDraft().statusMsg = `✓ 已载入现象「${targetEntry.name}」`;
-      } else if (targetDomain.startsWith('custom_')) {
-        let meta = {};
-        try { meta = opts.api?.authoring?.getDomainMeta?.(targetDomain) || {}; } catch (e) { meta = {}; }
-        applyEntryToCustomDraft(targetDomain, targetEntry, meta);
-        ensureCustomDomainDraft(targetDomain, meta).statusMsg = `✓ 已载入词条「${targetEntry.name}」`;
-      }
+      hydrateEntryIntoDomain(targetDomain, targetEntry);
     }
 
     UI._devForceRebuildNext = true;
     const { COVENANT_CLAUSES: covClauses } = getAuthoringMeta();
     if (isPlayerEdition() && !UI.covenantSigned) {
       UI._covChecks = (covClauses || []).map(() => false);
-      if (c.pageRegistry && typeof c.pageRegistry.pushSubview === 'function') {
-        c.pageRegistry.pushSubview('covenant');
-      } else {
-        UI.codexCovenantOpen = true;
-      }
+      if (c.pageRegistry && typeof c.pageRegistry.pushSubview === 'function') c.pageRegistry.pushSubview('covenant');
+      else UI.codexCovenantOpen = true;
     } else if (c.pageRegistry && typeof c.pageRegistry.pushSubview === 'function') {
       c.pageRegistry.pushSubview('devStudio');
     } else {
@@ -16643,66 +17950,17 @@ function createDevStudioController(ctx) {
     return true;
   }
 
-  function playCurtainReveal(cm, onDone) {
-    const UI = getUI();
-    const doc = UI.doc || (cm && cm.ownerDocument);
-    if (!cm || !doc) {
-      if (typeof onDone === 'function') onDone();
-      return;
-    }
-    const prev = cm.querySelector('.aw-curtain-stage');
-    if (prev && typeof prev.remove === 'function') prev.remove();
-
-    const stage = doc.createElement('div');
-    stage.setAttribute('class', 'aw-curtain-stage');
-    stage.innerHTML = `
-      <div class="aw-curtain-panel aw-curtain-left"></div>
-      <div class="aw-curtain-panel aw-curtain-right"></div>
-      <div class="aw-curtain-msg">
-        <div>“${esc(AUTHOR_DEDICATION.line1)}”<br>“${esc(AUTHOR_DEDICATION.line2)}”</div>
-        <div style="margin-top:8px;font-size:12px;letter-spacing:1.2px;color:#fde68a;opacity:0.92">—— ${esc(AUTHOR_DEDICATION.author || '蛋黄鸟派')}</div>
-        <div class="aw-curtain-skip" data-aw-curtain-skip="1">轻点此处即可步入舞台 ✦</div>
-      </div>
-    `;
-    cm.appendChild(stage);
-
-    let finished = false;
-    const finish = () => {
-      if (finished) return;
-      finished = true;
-      stage.style.opacity = '0';
-      setTimeout(() => {
-        if (typeof stage.remove === 'function') stage.remove();
-        if (typeof onDone === 'function') onDone();
-      }, 280);
-    };
-
-    setTimeout(() => {
-      if (stage.classList && typeof stage.classList.add === 'function') {
-        stage.classList.add('aw-curtain-stage--open');
-      } else {
-        stage.className = 'aw-curtain-stage aw-curtain-stage--open';
-      }
-    }, 30);
-
-    stage.onclick = ev => {
-      if (ev && ev.stopPropagation) ev.stopPropagation();
-      finish();
-    };
-  }
-
   function renderDevStudioPane(modalOrShell, maybeShell, renderOpts) {
     const shell = maybeShell || modalOrShell;
     if (!shell || !isDevEditionAvailable()) return;
     const UI = getUI();
     const host = getHost();
     const opts = getOpts();
-    const { DEV_TIER_META: tierMeta, COVENANT_CLAUSES: covClauses, createDefaultDevForm: createForm } = getAuthoringMeta();
 
     const rawBooks = Array.isArray(UI._devBooksCache) && UI._devBooksCache.length
       ? UI._devBooksCache
       : listAvailableWorldbooks(host);
-    const books = (Array.isArray(rawBooks) ? rawBooks : []).filter(b => typeof b === 'string' && b && b !== '[object Promise]');
+    const books = (Array.isArray(rawBooks) ? rawBooks : []).filter(b => typeof b === 'string' && b && !b.includes('[object Promise]'));
 
     const customDomains = ((opts.api && opts.api.domains && opts.api.domains.list && opts.api.domains.list()) || [])
       .filter(d => d && typeof d.id === 'string' && d.id.startsWith('custom_'));
@@ -16723,9 +17981,7 @@ function createDevStudioController(ctx) {
       const envSig = `${UI.snapshot?.seed || ''}|${UI.snapshot?.location?.raw || ''}|${UI.snapshot?.time?.totalSlots || ''}`;
       if (shell.bodyDiv._awStudioEnvSig !== envSig) {
         shell.bodyDiv._awStudioEnvSig = envSig;
-        if (activeDomain === 'weather') renderDevPreviewOnly(existingPreviewEl, ensureDevDraft());
-        else if (activeDomain === 'creature') renderCreaturePreview(existingPreviewEl, ensureCreatureDraft());
-        else if (activeDomain === 'phenology') renderPhenologyPreview(existingPreviewEl, ensurePhenologyDraft());
+        if (builtinPlugins[activeDomain]) builtinPlugins[activeDomain].renderPreview(existingPreviewEl);
       }
       return;
     }
@@ -16741,20 +17997,14 @@ function createDevStudioController(ctx) {
     shell.bodyDiv.innerHTML = '';
 
     const doc = UI.doc || (shell.bodyDiv && shell.bodyDiv.ownerDocument);
-
-    // 1. Topbar: domain tabs + 3-way JSON toolbar
     const topbarDiv = doc.createElement('div');
     topbarDiv.setAttribute('class', 'aw-dev-topbar');
 
     const loadEntries = listCatalogEntriesForDomain(activeDomain);
-    const activeDraftName = activeDomain === 'weather'
-      ? (UI.devForm && UI.devForm.name)
-      : (activeDomain === 'creature'
-        ? (UI.devCreatureForm && UI.devCreatureForm.name)
-        : (activeDomain === 'phenology'
-          ? (UI.devPhenologyForm && UI.devPhenologyForm.name)
-          : (UI.devCustomForms && UI.devCustomForms[activeDomain] && UI.devCustomForms[activeDomain].name))) || '';
-    const loadOptsHtml = `<option value="">从现有图鉴词条载入回填 ▾</option>` +
+    const activeDraftName = builtinPlugins[activeDomain]
+      ? (builtinPlugins[activeDomain].ensureDraft().name || '')
+      : (UI.devCustomForms && UI.devCustomForms[activeDomain] && UI.devCustomForms[activeDomain].name) || '';
+    const loadOptsHtml = '<option value="">从现有图鉴词条载入回填 ▾</option>' +
       loadEntries.map((en, idx) => {
         const isSel = Boolean(
           (activeDraftName && en.name === activeDraftName) ||
@@ -16766,9 +18016,7 @@ function createDevStudioController(ctx) {
     const customTabsHtml = customDomains.map(d => {
       let meta = {};
       try { meta = opts.api?.authoring?.getDomainMeta?.(d.id) || {}; } catch (e) { meta = {}; }
-      const icon = meta.tabIcon || '🧩';
-      const lbl = meta.label || d.label || d.id;
-      return `<button type="button" class="aw-chip ${activeDomain === d.id ? 'aw-chip--on' : ''}" data-aw-dev-domain="${esc(d.id)}">${esc(icon)} ${esc(lbl)}二创</button>`;
+      return `<button type="button" class="aw-chip ${activeDomain === d.id ? 'aw-chip--on' : ''}" data-aw-dev-domain="${esc(d.id)}">${esc(meta.tabIcon || '🧩')} ${esc(meta.label || d.label || d.id)}二创</button>`;
     }).join('');
 
     topbarDiv.innerHTML = `
@@ -16813,25 +18061,12 @@ function createDevStudioController(ctx) {
     formDiv.addEventListener('scroll', () => { UI._devFormScrollTop = formDiv.scrollTop; }, { passive: true });
     previewDiv.addEventListener('scroll', () => { UI._devPreviewScrollTop = previewDiv.scrollTop; }, { passive: true });
 
-    const setActiveStatus = msg => {
-      if (activeDomain === 'weather') ensureDevDraft().statusMsg = msg;
-      else if (activeDomain === 'creature') ensureCreatureDraft().statusMsg = msg;
-      else if (activeDomain === 'phenology') ensurePhenologyDraft().statusMsg = msg;
-      else if (activeDomain === '__manifest__') ensureManifestDraft().statusMsg = msg;
-      else if (activeDomain.startsWith('custom_')) {
-        let m = {};
-        try { m = opts.api?.authoring?.getDomainMeta?.(activeDomain) || {}; } catch (e) { m = {}; }
-        ensureCustomDomainDraft(activeDomain, m).statusMsg = msg;
-      }
-      const stEl = formDiv.querySelector('[data-aw-dev-status]');
-      if (stEl) stEl.textContent = msg;
-    };
-
-    // Bind topbar events
     ['pointerdown', 'mousedown', 'touchstart', 'keydown', 'keyup'].forEach(evt => {
       topbarDiv.addEventListener(evt, ev => { if (ev && ev.stopPropagation) ev.stopPropagation(); });
       formDiv.addEventListener(evt, ev => { if (ev && ev.stopPropagation) ev.stopPropagation(); });
     });
+
+    const rebuildStudio = () => renderDevStudioPane(modalOrShell, maybeShell);
 
     topbarDiv.querySelectorAll('[data-aw-dev-domain]').forEach(btn => {
       btn.onclick = ev => {
@@ -16839,7 +18074,7 @@ function createDevStudioController(ctx) {
         const nextDomain = btn.getAttribute('data-aw-dev-domain');
         if (nextDomain) {
           UI.devActiveDomain = nextDomain;
-          renderDevStudioPane(modalOrShell, maybeShell);
+          rebuildStudio();
         }
       };
     });
@@ -16850,26 +18085,8 @@ function createDevStudioController(ctx) {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         const idx = Number(loadSel.value);
         if (!Number.isFinite(idx) || idx < 0 || idx >= loadEntries.length) return;
-        const entry = loadEntries[idx];
-        if (activeDomain === 'weather') {
-          applyEntryToDevDraft(entry);
-          ensureDevDraft().statusMsg = `✓ 已载入天象「${entry.name}」`;
-        } else if (activeDomain === 'creature') {
-          applyEntryToCreatureDraft(entry);
-          ensureCreatureDraft().statusMsg = `✓ 已载入魔物「${entry.name}」`;
-        } else if (activeDomain === 'phenology') {
-          applyEntryToPhenologyDraft(entry);
-          ensurePhenologyDraft().statusMsg = `✓ 已载入现象「${entry.name}」`;
-        } else if (activeDomain === '__manifest__' && entry._manifest) {
-          const mf = ensureManifestDraft();
-          Object.assign(mf, entry._manifest, { statusMsg: `✓ 已载入域定义「${entry._manifest.label || entry._manifest.id}」` });
-        } else if (activeDomain.startsWith('custom_')) {
-          let meta = {};
-          try { meta = opts.api?.authoring?.getDomainMeta?.(activeDomain) || {}; } catch (e) { meta = {}; }
-          applyEntryToCustomDraft(activeDomain, entry, meta);
-          ensureCustomDomainDraft(activeDomain, meta).statusMsg = `✓ 已载入词条「${entry.name}」`;
-        }
-        renderDevStudioPane(modalOrShell, maybeShell);
+        hydrateEntryIntoDomain(activeDomain, loadEntries[idx]);
+        rebuildStudio();
       };
     }
 
@@ -16878,44 +18095,30 @@ function createDevStudioController(ctx) {
       exportBtn.onclick = ev => {
         ev.stopPropagation();
         if (!opts.api?.authoring?.exportWorldbook) {
-          setActiveStatus('当前环境缺少 exportWorldbook 接口');
+          setActiveStatus(formDiv, activeDomain, '当前环境缺少 exportWorldbook 接口');
           return;
         }
         try {
-          let wbObj;
-          let fileName = 'astaria-worldbook';
-          if (activeDomain === 'weather') {
-            const f = ensureDevDraft();
-            syncWeatherFormRule(f);
-            wbObj = opts.api.authoring.exportWorldbook('weather', [f], null);
-            fileName = f.name || f.newBookName || 'astaria-weather';
-          } else if (activeDomain === 'creature') {
-            const cf = ensureCreatureDraft();
-            wbObj = opts.api.authoring.exportWorldbook('creature', [buildCreaturePayload(cf, true)], null);
-            fileName = cf.name || cf.newBookName || 'astaria-creature';
-          } else if (activeDomain === 'phenology') {
-            const pf = ensurePhenologyDraft();
-            wbObj = opts.api.authoring.exportWorldbook('phenology', [buildPhenologyPayload(pf, true)], null);
-            fileName = pf.name || pf.newBookName || 'astaria-phenology';
+          let spec;
+          if (builtinPlugins[activeDomain]) {
+            spec = builtinPlugins[activeDomain].buildExportSpec();
           } else if (activeDomain === '__manifest__') {
-            const mf = ensureManifestDraft();
-            const clean = buildCleanManifest(mf);
-            wbObj = opts.api.authoring.exportWorldbook('weather', [], clean);
-            fileName = clean.id || 'astaria-domain-manifest';
+            const clean = customPlugin.buildCleanManifest(customPlugin.ensureManifestDraft());
+            spec = { domain: 'weather', entries: [], manifest: clean, fileName: clean.id || 'astaria-domain-manifest' };
           } else {
             let meta = null;
             try { meta = opts.api.authoring.getDomainMeta(activeDomain); } catch (e) { meta = null; }
-            const xf = ensureCustomDomainDraft(activeDomain, meta);
-            wbObj = opts.api.authoring.exportWorldbook(activeDomain, [buildCustomDomainPayload(activeDomain, xf, meta, true)], meta);
-            fileName = xf.name || activeDomain;
+            const xf = customPlugin.ensureCustomDomainDraft(activeDomain, meta);
+            spec = { domain: activeDomain, entries: [customPlugin.buildCustomDomainPayload(activeDomain, xf, meta, true)], manifest: meta, fileName: xf.name || activeDomain };
           }
+          const wbObj = opts.api.authoring.exportWorldbook(spec.domain, spec.entries, spec.manifest);
           const jsonStr = JSON.stringify(wbObj, null, 2);
           UI.devLastExportedJson = jsonStr;
-          triggerJsonDownload(String(fileName).replace(/[\\/:*?"<>|]/g, '_'), jsonStr);
-          setActiveStatus('✓ 已导出标准世界书 JSON');
-          renderDevStudioPane(modalOrShell, maybeShell);
+          triggerStudioJsonDownload(UI, host, String(spec.fileName).replace(/[\\/:*?"<>|]/g, '_'), jsonStr);
+          setActiveStatus(formDiv, activeDomain, '✓ 已导出标准世界书 JSON');
+          rebuildStudio();
         } catch (e) {
-          setActiveStatus(`导出失败：${(e && e.message) || e}`);
+          setActiveStatus(formDiv, activeDomain, `导出失败：${(e && e.message) || e}`);
         }
       };
     }
@@ -16925,7 +18128,7 @@ function createDevStudioController(ctx) {
       importToggle.onclick = ev => {
         ev.stopPropagation();
         UI.devImportOpen = !UI.devImportOpen;
-        renderDevStudioPane(modalOrShell, maybeShell);
+        rebuildStudio();
       };
     }
 
@@ -16958,1091 +18161,80 @@ function createDevStudioController(ctx) {
         ev.stopPropagation();
         const rawJson = String((importTa && importTa.value) || UI.devImportText || '').trim();
         if (!rawJson) {
-          setActiveStatus('请先粘贴或选择标准世界书 JSON');
+          setActiveStatus(formDiv, activeDomain, '请先粘贴或选择标准世界书 JSON');
           return;
         }
         if (!opts.api?.authoring?.importWorldbook) {
-          setActiveStatus('当前环境缺少 importWorldbook 接口');
+          setActiveStatus(formDiv, activeDomain, '当前环境缺少 importWorldbook 接口');
           return;
         }
         try {
           const importDomain = activeDomain === '__manifest__' ? 'weather' : activeDomain;
           const imported = opts.api.authoring.importWorldbook(importDomain, rawJson);
-          let statusParts = [];
+          const statusParts = [];
           if (imported && imported.manifest) {
-            const mf = ensureManifestDraft();
-            Object.assign(mf, imported.manifest);
+            Object.assign(customPlugin.ensureManifestDraft(), imported.manifest);
             statusParts.push(`域定义「${imported.manifest.label || imported.manifest.id}」`);
           }
           if (imported && Array.isArray(imported.entries) && imported.entries.length > 0) {
             const first = imported.entries[0];
-            if (activeDomain === 'weather') {
-              applyEntryToDevDraft(first);
-            } else if (activeDomain === 'creature') {
-              applyEntryToCreatureDraft(first);
-            } else if (activeDomain === 'phenology') {
-              applyEntryToPhenologyDraft(first);
-            } else if (activeDomain.startsWith('custom_')) {
-              let meta = {};
-              try { meta = opts.api?.authoring?.getDomainMeta?.(activeDomain) || {}; } catch (e) { meta = {}; }
-              applyEntryToCustomDraft(activeDomain, first, meta);
-            }
+            hydrateEntryIntoDomain(activeDomain, first);
             statusParts.push(`词条「${first.name || first.comment || '未命名'}」`);
           }
-          const msg = statusParts.length
-            ? `✓ 已反向导入并回填${statusParts.join('与')}`
-            : '未在 JSON 中找到可导入的条目或域定义';
-          setActiveStatus(msg);
-          renderDevStudioPane(modalOrShell, maybeShell);
+          setActiveStatus(
+            formDiv,
+            activeDomain,
+            statusParts.length ? `✓ 已反向导入并回填${statusParts.join('与')}` : '未在 JSON 中找到可导入的条目或域定义'
+          );
+          rebuildStudio();
         } catch (e) {
-          setActiveStatus(`JSON 解析失败：${(e && e.message) || e}`);
+          setActiveStatus(formDiv, activeDomain, `JSON 解析失败：${(e && e.message) || e}`);
         }
       };
     }
 
-    // Async refresh writable worldbooks list
     const syncBooksAsync = targetForm => {
       restoreStudioScroll();
       if (!opts.api?.authoring?.listWritableBooks) return;
       Promise.resolve(opts.api.authoring.listWritableBooks()).then(rawNextBooks => {
         if (!Array.isArray(rawNextBooks)) return;
         const nextBooks = rawNextBooks.filter(b => typeof b === 'string' && b && !b.includes('[object Promise]'));
-        const prevSig = books.join('\n');
-        const nextSig = nextBooks.join('\n');
+        if (books.join('\n') === nextBooks.join('\n')) return;
         UI._devBooksCache = nextBooks.slice();
-        if (prevSig === nextSig) return;
         if (targetForm && !targetForm.targetBook && nextBooks.length) targetForm.targetBook = nextBooks[0];
         const sel = formDiv.querySelector('[data-aw-dev-sel="targetBook"]');
         if (sel && (!doc || doc.activeElement !== sel)) {
           const curVal = sel.value || (targetForm && targetForm.targetBook) || '';
-          let optHtml = '';
-          if (!nextBooks.length) optHtml = '<option value="">(暂未发现已有世界书，可切到新建)</option>';
-          else nextBooks.forEach(b => { optHtml += `<option value="${esc(b)}" ${curVal === b ? 'selected' : ''}>${esc(b)}</option>`; });
-          sel.innerHTML = optHtml;
+          sel.innerHTML = nextBooks.length
+            ? nextBooks.map(b => `<option value="${esc(b)}" ${curVal === b ? 'selected' : ''}>${esc(b)}</option>`).join('')
+            : '<option value="">(暂未发现已有世界书，可切到新建)</option>';
         }
       }).catch(() => {});
     };
 
-    // =========================================================================
-    // MODE 1: WEATHER
-    // =========================================================================
-    if (activeDomain === 'weather') {
-      const f = ensureDevDraft();
-      const ru = ensureWeatherRuleUi(f);
-      if (!f.targetBook && books.length) f.targetBook = books[0];
-
-      let fh = renderWorldbookTargetSection(f, books);
-
-      fh += `<div style="display:grid;grid-template-columns:1.2fr 0.9fr 0.9fr;gap:6px">
-        <div class="aw-dev-row"><label>天象名称</label><input type="text" class="aw-dev-inp" placeholder="如：霜星坠野" value="${esc(f.name)}" data-aw-dev-inp="name" data-aw-dev-field="name"></div>
-        <div class="aw-dev-row"><label>天象层级</label><select class="aw-dev-sel" data-aw-dev-sel="tier" data-aw-dev-field="tier">
-          ${Object.entries(tierMeta).map(([k, v]) => `<option value="${k}" ${f.tier === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}
-        </select></div>
-        <div class="aw-dev-row"><label>气象图标</label><select class="aw-dev-sel" data-aw-dev-sel="icon">
-          <option value="auto" ${f.icon === 'auto' ? 'selected' : ''}>自动推演</option>
-          <option value="sun" ${f.icon === 'sun' ? 'selected' : ''}>☀ 晴朗</option>
-          <option value="celestial" ${f.icon === 'celestial' ? 'selected' : ''}>✨ 星穹</option>
-          <option value="rain" ${f.icon === 'rain' ? 'selected' : ''}>🌧 降雨</option>
-          <option value="thunder" ${f.icon === 'thunder' ? 'selected' : ''}>⚡ 雷暴</option>
-          <option value="snow" ${f.icon === 'snow' ? 'selected' : ''}>❄ 冰雪</option>
-          <option value="wind" ${f.icon === 'wind' ? 'selected' : ''}>🌪 风系</option>
-          <option value="fog" ${f.icon === 'fog' ? 'selected' : ''}>🌫 雾岚</option>
-          <option value="magic" ${f.icon === 'magic' ? 'selected' : ''}>💠 魔力</option>
-          <option value="grace" ${f.icon === 'grace' ? 'selected' : ''}>🕊 神恩</option>
-          <option value="disaster" ${f.icon === 'disaster' ? 'selected' : ''}>⚠ 灾厄</option>
-        </select></div>
-      </div>`;
-
-      fh += `<div class="aw-dev-row"><label>显现大区（点选即同步，不影响自由手写）</label>
-        <div class="aw-chip-row">
-          <button type="button" class="aw-chip ${f.allRegions ? 'aw-chip--on' : ''}" data-aw-dev="all-regions">全大陆</button>
-          ${REGIONS.map(r => `<button type="button" class="aw-chip ${!f.allRegions && f.regionIds.includes(r.id) ? 'aw-chip--on' : ''}" data-aw-dev-reg="${r.id}" data-aw-dev-region="${r.id}">${esc(r.shortName)}</button>`).join('')}
-        </div>
-      </div>`;
-
-      fh += `<div style="display:grid;grid-template-columns:1fr 0.9fr 0.9fr;gap:6px">
-        <div class="aw-dev-row"><label>时令/月份</label><input type="text" class="aw-dev-inp" value="${esc(f.monthsText)}" placeholder="全年皆可 / 4至6月" data-aw-dev-inp="monthsText"></div>
-        <div class="aw-dev-row"><label>触发时段</label><select class="aw-dev-sel" data-aw-dev-sel="periodId">
-          <option value="all" ${f.periodId === 'all' ? 'selected' : ''}>昼夜皆可</option>
-          <option value="morning" ${f.periodId === 'morning' ? 'selected' : ''}>清晨</option>
-          <option value="noon" ${f.periodId === 'noon' ? 'selected' : ''}>正午</option>
-          <option value="dusk" ${f.periodId === 'dusk' ? 'selected' : ''}>黄昏</option>
-          <option value="night" ${f.periodId === 'night' ? 'selected' : ''}>夜晚</option>
-        </select></div>
-        <div class="aw-dev-row"><label>天色前提</label><select class="aw-dev-sel" data-aw-dev-sel="weatherPremise">
-          <option value="晴朗" ${f.weatherPremise === '晴朗' ? 'selected' : ''}>晴朗天空</option>
-          <option value="降雨" ${f.weatherPremise === '降雨' ? 'selected' : ''}>降雨期间</option>
-          <option value="暴雪" ${f.weatherPremise === '暴雪' ? 'selected' : ''}>寒潮/雪天</option>
-          <option value="起雾" ${f.weatherPremise === '起雾' ? 'selected' : ''}>薄雾/阴湿</option>
-          <option value="大风" ${f.weatherPremise === '大风' ? 'selected' : ''}>大风/扬沙</option>
-          <option value="任意" ${f.weatherPremise === '任意' ? 'selected' : ''}>不限天色</option>
-        </select></div>
-      </div>`;
-
-      // Explicit Rule Visual Panel
-      fh += `<details class="aw-dev-rule-box" open>
-        <summary>⚙ 显式规则配置（实时同步写入 &lt;%# astaria-rules:v1 %&gt;）</summary>
-        <div class="aw-dev-rule-body">
-          <div class="aw-dev-range-grid">
-            <div class="aw-dev-range-row">
-              <span>寒暑轴 [${ru.tempMin}–${ru.tempMax}]</span>
-              <input type="range" class="aw-slider" min="0" max="100" value="${ru.tempMin}" data-aw-dev-rule-min="temp">
-              <input type="range" class="aw-slider" min="0" max="100" value="${ru.tempMax}" data-aw-dev-rule-max="temp">
-            </div>
-            <div class="aw-dev-range-row">
-              <span>水汽轴 [${ru.moistMin}–${ru.moistMax}]</span>
-              <input type="range" class="aw-slider" min="0" max="100" value="${ru.moistMin}" data-aw-dev-rule-min="moist">
-              <input type="range" class="aw-slider" min="0" max="100" value="${ru.moistMax}" data-aw-dev-rule-max="moist">
-            </div>
-            <div class="aw-dev-range-row">
-              <span>魔力轴 [${ru.magicMin}–${ru.magicMax}]</span>
-              <input type="range" class="aw-slider" min="0" max="100" value="${ru.magicMin}" data-aw-dev-rule-min="magic">
-              <input type="range" class="aw-slider" min="0" max="100" value="${ru.magicMax}" data-aw-dev-rule-max="magic">
-            </div>
-            <div class="aw-dev-range-row">
-              <label style="display:inline-flex;align-items:center;gap:4px;font-weight:600;cursor:pointer">
-                <input type="checkbox" ${ru.celsiusEnabled ? 'checked' : ''} data-aw-dev-rule-flag="celsiusEnabled">
-                摄氏度 [${ru.celsiusMin}°C–${ru.celsiusMax}°C]
-              </label>
-              <input type="range" class="aw-slider" min="-38" max="46" value="${ru.celsiusMin}" data-aw-dev-rule-min="celsius">
-              <input type="range" class="aw-slider" min="-38" max="46" value="${ru.celsiusMax}" data-aw-dev-rule-max="celsius">
-            </div>
-          </div>
-          <div class="aw-dev-row"><label>微地标要求</label>
-            <div class="aw-chip-row">
-              ${WEATHER_MICROTAGS.map(([k, lbl]) => `<button type="button" class="aw-chip ${ru.microTags.includes(k) ? 'aw-chip--on' : ''}" data-aw-dev-microtag="${k}">${esc(lbl)}</button>`).join('')}
-            </div>
-          </div>
-          <div class="aw-dev-row"><label>天文窗口与法则开关</label>
-            <div class="aw-chip-row">
-              ${WEATHER_CELESTIAL_GATES.map(([k, lbl]) => `<button type="button" class="aw-chip ${ru.celGates.includes(k) ? 'aw-chip--on' : ''}" data-aw-dev-cel-gate="${k}">${esc(lbl)}</button>`).join('')}
-            </div>
-            <div class="aw-chip-row" style="margin-top:4px;gap:10px">
-              <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer"><input type="checkbox" ${ru.forbidEternalNight ? 'checked' : ''} data-aw-dev-rule-flag="forbidEternalNight"> 永夜封杀</label>
-              <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer"><input type="checkbox" ${ru.forbidWhiteNight ? 'checked' : ''} data-aw-dev-rule-flag="forbidWhiteNight"> 白夜封杀</label>
-              <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer"><input type="checkbox" ${ru.requireJustCleared ? 'checked' : ''} data-aw-dev-rule-flag="requireJustCleared"> 雨后初晴</label>
-            </div>
-          </div>
-        </div>
-      </details>`;
-
-      fh += `<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
-        <div class="aw-dev-row"><label>预报简介（地图与概率条悬停展示，可选）</label><input type="text" class="aw-dev-inp" value="${esc(f.summary)}" placeholder="一句话简述" data-aw-dev-inp="summary"></div>
-        <div class="aw-dev-row"><label>形成源头（可选）</label><input type="text" class="aw-dev-inp" value="${esc(f.source)}" placeholder="如：魔力涌流与霜气交融" data-aw-dev-inp="source"></div>
-      </div>`;
-      fh += `<div class="aw-dev-row"><label>图鉴配图外链（选填，支持 imgBB 等直链，留空则零占位）</label><input type="text" class="aw-dev-inp" value="${esc(f.imageUrl || '')}" placeholder="https://i.ibb.co/..." data-aw-dev-inp="imageUrl"></div>`;
-      fh += `<div class="aw-dev-row"><label>旅人手记 / 星象纪要（显示为图鉴引言框）</label><textarea class="aw-dev-ta" placeholder="第一人称旅途见闻…" data-aw-dev-ta="quote">${esc(f.quote)}</textarea></div>`;
-      fh += `<div class="aw-dev-row"><label>景象（核心视觉描写，推荐必填）</label><textarea class="aw-dev-ta" placeholder="天空与大地呈现出什么异象…" data-aw-dev-ta="scene">${esc(f.scene)}</textarea></div>`;
-      fh += `<div class="aw-dev-row"><label>旅途钩子（角色与玩法互动提示）</label><textarea class="aw-dev-ta" placeholder="旅人、学者或冒险者会有何反应…" data-aw-dev-ta="hook">${esc(f.hook)}</textarea></div>`;
-
-      fh += `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:4px">
-        <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-dev="save" data-aw-dev-save="1">💾 保存并写入所选世界书</button>
-        <button type="button" class="aw-btn aw-btn--mini" data-aw-dev="reset" data-aw-dev-clear="1">清空表单</button>
-        <button type="button" class="aw-btn aw-btn--mini" data-aw-dev="reload-page" title="保存并挂载世界书后，刷新网页即可立即重新读取并搜到新增条目">🔄 刷新网页生效</button>
-        <button type="button" class="aw-chip" style="margin-left:auto" data-aw-dev="rewatch-covenant" data-aw-dev-covenant="1" title="重温共创公约与蛋黄鸟派序言寄语">📜 重温公约与寄语</button>
-        <span class="aw-note-muted" data-aw-dev-status="1" style="width:100%;line-height:1.5">${esc(f.statusMsg || '')}</span>
-      </div>`;
-
-      formDiv.innerHTML = fh;
-      renderDevPreviewOnly(previewDiv, f);
-      syncBooksAsync(f);
-
-      formDiv.querySelectorAll('[data-aw-dev-inp],[data-aw-dev-ta]').forEach(el => {
-        el.oninput = ev => {
-          if (ev && ev.stopPropagation) ev.stopPropagation();
-          const k = el.getAttribute('data-aw-dev-inp') || el.getAttribute('data-aw-dev-ta');
-          if (k) f[k] = el.value || '';
-          renderDevPreviewOnly(previewDiv, f);
-        };
-      });
-      formDiv.querySelectorAll('[data-aw-dev-sel]').forEach(el => {
-        el.onchange = ev => {
-          if (ev && ev.stopPropagation) ev.stopPropagation();
-          const k = el.getAttribute('data-aw-dev-sel');
-          if (k) f[k] = el.value || '';
-          renderDevPreviewOnly(previewDiv, f);
-        };
-      });
-      formDiv.querySelectorAll('[data-aw-dev-reg]').forEach(btn => {
-        btn.onclick = ev => {
-          ev.stopPropagation();
-          const rid = btn.getAttribute('data-aw-dev-reg');
-          f.allRegions = false;
-          const ix = f.regionIds.indexOf(rid);
-          if (ix >= 0) f.regionIds.splice(ix, 1);
-          else f.regionIds.push(rid);
-          if (f.regionIds.length === 0) f.allRegions = true;
-          const allBtn = formDiv.querySelector('[data-aw-dev="all-regions"]');
-          if (allBtn) allBtn.className = `aw-chip ${f.allRegions ? 'aw-chip--on' : ''}`;
-          formDiv.querySelectorAll('[data-aw-dev-reg]').forEach(rb => {
-            const id = rb.getAttribute('data-aw-dev-reg');
-            rb.className = `aw-chip ${!f.allRegions && f.regionIds.includes(id) ? 'aw-chip--on' : ''}`;
-          });
-          renderDevPreviewOnly(previewDiv, f);
-        };
-      });
-      formDiv.querySelectorAll('[data-aw-dev-rule-min],[data-aw-dev-rule-max]').forEach(inp => {
-        inp.oninput = ev => {
-          if (ev && ev.stopPropagation) ev.stopPropagation();
-          const isMin = inp.hasAttribute('data-aw-dev-rule-min');
-          const axis = inp.getAttribute(isMin ? 'data-aw-dev-rule-min' : 'data-aw-dev-rule-max');
-          const val = Number(inp.value);
-          if (axis === 'celsius') {
-            ru.celsiusEnabled = true;
-            if (isMin) { ru.celsiusMin = Math.min(val, ru.celsiusMax); }
-            else { ru.celsiusMax = Math.max(val, ru.celsiusMin); }
-          } else if (axis === 'temp' || axis === 'moist' || axis === 'magic') {
-            const minK = `${axis}Min`;
-            const maxK = `${axis}Max`;
-            if (isMin) ru[minK] = Math.min(val, ru[maxK]);
-            else ru[maxK] = Math.max(val, ru[minK]);
-          }
-          const lblSpan = inp.parentElement && inp.parentElement.querySelector('span');
-          if (lblSpan && axis !== 'celsius') {
-            const nameMap = { temp: '寒暑轴', moist: '水汽轴', magic: '魔力轴' };
-            lblSpan.textContent = `${nameMap[axis]} [${ru[`${axis}Min`]}–${ru[`${axis}Max`]}]`;
-          }
-          syncWeatherFormRule(f);
-          renderDevPreviewOnly(previewDiv, f);
-        };
-      });
-      formDiv.querySelectorAll('[data-aw-dev-microtag]').forEach(btn => {
-        btn.onclick = ev => {
-          ev.stopPropagation();
-          const tag = btn.getAttribute('data-aw-dev-microtag');
-          const ix = ru.microTags.indexOf(tag);
-          if (ix >= 0) ru.microTags.splice(ix, 1);
-          else ru.microTags.push(tag);
-          btn.className = `aw-chip ${ru.microTags.includes(tag) ? 'aw-chip--on' : ''}`;
-          syncWeatherFormRule(f);
-          renderDevPreviewOnly(previewDiv, f);
-        };
-      });
-      formDiv.querySelectorAll('[data-aw-dev-cel-gate]').forEach(btn => {
-        btn.onclick = ev => {
-          ev.stopPropagation();
-          const gate = btn.getAttribute('data-aw-dev-cel-gate');
-          const ix = ru.celGates.indexOf(gate);
-          if (ix >= 0) ru.celGates.splice(ix, 1);
-          else ru.celGates.push(gate);
-          btn.className = `aw-chip ${ru.celGates.includes(gate) ? 'aw-chip--on' : ''}`;
-          syncWeatherFormRule(f);
-          renderDevPreviewOnly(previewDiv, f);
-        };
-      });
-      formDiv.querySelectorAll('[data-aw-dev-rule-flag]').forEach(chk => {
-        chk.onchange = ev => {
-          ev.stopPropagation();
-          const flag = chk.getAttribute('data-aw-dev-rule-flag');
-          if (flag) ru[flag] = Boolean(chk.checked);
-          syncWeatherFormRule(f);
-          renderDevPreviewOnly(previewDiv, f);
-        };
-      });
-      formDiv.querySelectorAll('[data-aw-dev]').forEach(el => {
-        const act = el.getAttribute('data-aw-dev');
-        if (act === 'bind-global') {
-          el.onchange = ev => { ev.stopPropagation(); f.bindGlobal = Boolean(el.checked); };
-          return;
-        }
-        el.onclick = ev => {
-          ev.stopPropagation();
-          if (act === 'mode-existing') { f.bookMode = 'existing'; renderDevStudioPane(modalOrShell, maybeShell); }
-          else if (act === 'mode-new') { f.bookMode = 'new'; renderDevStudioPane(modalOrShell, maybeShell); }
-          else if (act === 'all-regions') {
-            f.allRegions = true;
-            f.regionIds = [];
-            el.className = 'aw-chip aw-chip--on';
-            formDiv.querySelectorAll('[data-aw-dev-reg]').forEach(rb => { rb.className = 'aw-chip'; });
-            renderDevPreviewOnly(previewDiv, f);
-          }
-          else if (act === 'rewatch-covenant') {
-            if (c.pageRegistry && typeof c.pageRegistry.clearSubviews === 'function') {
-              c.pageRegistry.clearSubviews();
-              c.pageRegistry.pushSubview('covenant');
-            } else {
-              UI.codexDevOpen = false;
-              UI.codexCovenantOpen = true;
-            }
-            UI._covChecks = (covClauses || []).map(() => true);
-            triggerRender(true);
-          } else if (act === 'reset') {
-            UI.devForm = createForm();
-            UI.devForm.bookMode = f.bookMode;
-            UI.devForm.targetBook = f.targetBook;
-            UI.devForm.newBookName = f.newBookName;
-            ensureWeatherRuleUi(UI.devForm);
-            renderDevStudioPane(modalOrShell, maybeShell);
-          } else if (act === 'reload-page') {
-            try {
-              const topW = (host && host.top) || host;
-              if (topW && topW.location && typeof topW.location.reload === 'function') topW.location.reload();
-            } catch (e) { /* ignore */ }
-          } else if (act === 'save') {
-            syncWeatherFormRule(f);
-            const useApiSave = Boolean(opts.api?.authoring?.saveEntry);
-            const saveP = useApiSave
-              ? opts.api.authoring.saveEntry('weather', f)
-              : savePhenomenonToWorldbook(host, f);
-            Promise.resolve(saveP).then(res => {
-              if (!res || !res.ok) {
-                f.statusMsg = (res && res.error) || '写入失败';
-                const stEl = formDiv.querySelector('[data-aw-dev-status]');
-                if (stEl) stEl.textContent = f.statusMsg;
-                return;
-              }
-              const bookName = res.bookName || res.book || '';
-              syncSavedEntryToCodex('weather', f.name);
-              f.statusMsg = `✓ 已${res.replaced ? '更新' : '新增'} ${res.entryName} -> ${bookName}（共${res.count}条）` +
-                (f.bindGlobal
-                  ? ' · 已挂载全局世界书！请记得刷新网页（或点击上方「🔄 刷新网页生效」），只有刷新网页后脚本才会重新读取世界书，从而搜索到新增条目。'
-                  : ' · 请记得在启用目标世界书后刷新网页，只有刷新网页后脚本才会重新读取，从而搜索到新增条目。');
-              const refreshP = useApiSave
-                ? Promise.resolve()
-                : (opts.api?.domains?.refreshCatalogs
-                  ? opts.api.domains.refreshCatalogs(true)
-                  : (typeof opts.refreshCatalog === 'function' ? opts.refreshCatalog(true) : Promise.resolve()));
-              Promise.resolve(refreshP).then(() => {
-                const stEl = formDiv.querySelector('[data-aw-dev-status]');
-                if (stEl) stEl.textContent = f.statusMsg;
-              });
-            });
-          }
-        };
-      });
-      return;
-    }
-
-    // =========================================================================
-    // MODE 2: CREATURE
-    // =========================================================================
-    if (activeDomain === 'creature') {
-      const cf = ensureCreatureDraft();
-      if (!cf.targetBook && books.length) cf.targetBook = books[0];
-
-      let fh = renderWorldbookTargetSection(cf, books);
-      fh += `<div style="display:grid;grid-template-columns:1.1fr 1fr 0.9fr;gap:6px">
-        <div class="aw-dev-row"><label>魔物真名</label><input type="text" class="aw-dev-inp" placeholder="如：霜冠林枭" value="${esc(cf.name)}" data-aw-dev-c-inp="name"></div>
-        <div class="aw-dev-row"><label>生物分类</label><select class="aw-dev-sel" data-aw-dev-c-sel="category">${CREATURE_CATEGORIES.map(cat => `<option value="${esc(cat)}" ${cf.category === cat ? 'selected' : ''}>${esc(cat)}</option>`).join('')}</select></div>
-        <div class="aw-dev-row"><label>生命层级</label><select class="aw-dev-sel" data-aw-dev-c-sel="lifeLevel">${CREATURE_LIFE_LEVELS.map(lv => `<option value="${esc(lv)}" ${cf.lifeLevel === lv ? 'selected' : ''}>${esc(lv)}</option>`).join('')}</select></div>
-      </div>`;
-
-      fh += `<div style="display:grid;grid-template-columns:0.8fr 1.2fr 0.8fr;gap:6px">
-        <div class="aw-dev-row"><label>稀有度</label><select class="aw-dev-sel" data-aw-dev-c-sel="rarity">${CREATURE_RARITIES.map(rr => `<option value="${esc(rr)}" ${cf.rarity === rr ? 'selected' : ''}>${esc(rr)}</option>`).join('')}</select></div>
-        <div class="aw-dev-row"><label>体型分档</label><select class="aw-dev-sel" data-aw-dev-c-sel="sizeClass">${CREATURE_SIZE_CLASSES.map(([k, lbl]) => `<option value="${k}" ${cf.sizeClass === k ? 'selected' : ''}>${esc(lbl)}</option>`).join('')}</select></div>
-        <div class="aw-dev-row"><label>作息偏好</label><select class="aw-dev-sel" data-aw-dev-c-sel="schedule">${['全天', '昼行', '夜行'].map(sc => `<option value="${sc}" ${cf.schedule === sc ? 'selected' : ''}>${sc}</option>`).join('')}</select></div>
-      </div>`;
-
-      fh += `<div class="aw-dev-row"><label>图鉴配图外链（http/https 直链）</label><input type="text" class="aw-dev-inp" placeholder="https://i.ibb.co/..." value="${esc(cf.imageUrl)}" data-aw-dev-c-inp="imageUrl"></div>`;
-
-      fh += `<div class="aw-dev-row"><label>栖息大区（多选）</label>
-        <div class="aw-chip-row">${REGIONS.map(r => `<button type="button" class="aw-chip ${(cf.regionIds || []).includes(r.id) ? 'aw-chip--on' : ''}" data-aw-dev-c-region="${r.id}">${esc(r.shortName)}</button>`).join('')}</div>
-      </div>`;
-
-      fh += `<div class="aw-dev-row"><label>栖息地貌（多选）</label>
-        <div class="aw-chip-row">${CREATURE_TERRAINS.map(t => `<button type="button" class="aw-chip ${(cf.terrains || []).includes(t) ? 'aw-chip--on' : ''}" data-aw-dev-c-terrain="${esc(t)}">${esc(t)}</button>`).join('')}</div>
-      </div>`;
-
-      fh += `<div class="aw-dev-rule-box">
-        <div class="aw-sec-label">⚙ 生态三轴偏好（写入 &lt;%# astaria-creature-rules:v1 %&gt;）</div>
-        <div class="aw-dev-range-grid">
-          <div class="aw-dev-range-row"><span>生境安全 [${cf.safetyMin}–${cf.safetyMax}]</span>
-            <input type="range" class="aw-slider" min="0" max="100" value="${cf.safetyMin}" data-aw-dev-c-rule-min="safety">
-            <input type="range" class="aw-slider" min="0" max="100" value="${cf.safetyMax}" data-aw-dev-c-rule-max="safety">
-          </div>
-          <div class="aw-dev-range-row"><span>魔力浓度 [${cf.manaMin}–${cf.manaMax}]</span>
-            <input type="range" class="aw-slider" min="0" max="100" value="${cf.manaMin}" data-aw-dev-c-rule-min="mana">
-            <input type="range" class="aw-slider" min="0" max="100" value="${cf.manaMax}" data-aw-dev-c-rule-max="mana">
-          </div>
-          <div class="aw-dev-range-row"><span>气候剧烈 [${cf.intensityMin}–${cf.intensityMax}]</span>
-            <input type="range" class="aw-slider" min="0" max="100" value="${cf.intensityMin}" data-aw-dev-c-rule-min="intensity">
-            <input type="range" class="aw-slider" min="0" max="100" value="${cf.intensityMax}" data-aw-dev-c-rule-max="intensity">
-          </div>
-        </div>
-      </div>`;
-
-      ['核心定义', '生命本质', '外形', '体型', '栖息地', '生态与习性', '驯养与用途'].forEach(k => {
-        fh += `<div class="aw-dev-row"><label>${esc(k)}</label><textarea class="aw-dev-ta" style="min-height:38px" data-aw-dev-c-ta="${esc(k)}">${esc(cf.fields[k] || '')}</textarea></div>`;
-      });
-
-      fh += `<div class="aw-dev-row"><label style="display:flex;justify-content:space-between;align-items:center"><span>能力列表（自动对应 ability_0..N）</span><button type="button" class="aw-chip" data-aw-dev-c-add-ability="1">+ 新增能力</button></label>
-        ${(cf.abilities || []).map((ab, idx) => `<div class="aw-dev-kv-row">
-          <input type="text" class="aw-dev-inp" placeholder="能力名" value="${esc(ab.name)}" data-aw-dev-c-ab-name="${idx}">
-          <input type="text" class="aw-dev-inp" placeholder="能力效果描写" value="${esc(ab.desc)}" data-aw-dev-c-ab-desc="${idx}">
-          <button type="button" class="aw-chip" data-aw-dev-c-del-ability="${idx}">✕</button>
-        </div>`).join('')}
-      </div>`;
-
-      fh += `<div class="aw-dev-row"><label style="display:flex;justify-content:space-between;align-items:center"><span>材料价值（自动对应 drop_0..N）</span><button type="button" class="aw-chip" data-aw-dev-c-add-drop="1">+ 新增材料</button></label>
-        ${(cf.drops || []).map((dr, idx) => `<div class="aw-dev-kv-row">
-          <input type="text" class="aw-dev-inp" placeholder="材料名" value="${esc(dr.name)}" data-aw-dev-c-dr-name="${idx}">
-          <input type="text" class="aw-dev-inp" placeholder="用途/价值描写" value="${esc(dr.desc)}" data-aw-dev-c-dr-desc="${idx}">
-          <button type="button" class="aw-chip" data-aw-dev-c-del-drop="${idx}">✕</button>
-        </div>`).join('')}
-      </div>`;
-
-      fh += `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:4px">
-        <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-dev-c-save="1">💾 保存魔物到所选世界书</button>
-        <button type="button" class="aw-btn aw-btn--mini" data-aw-dev-c-reset="1">清空表单</button>
-        <span class="aw-note-muted" data-aw-dev-status="1" style="width:100%;line-height:1.5">${esc(cf.statusMsg || '')}</span>
-      </div>`;
-
-      formDiv.innerHTML = fh;
-      renderCreaturePreview(previewDiv, cf);
-      syncBooksAsync(cf);
-
-      formDiv.querySelectorAll('[data-aw-dev="mode-existing"],[data-aw-dev="mode-new"]').forEach(btn => {
-        btn.onclick = ev => {
-          ev.stopPropagation();
-          cf.bookMode = btn.getAttribute('data-aw-dev') === 'mode-new' ? 'new' : 'existing';
-          renderDevStudioPane(modalOrShell, maybeShell);
-        };
-      });
-      const bgChk = formDiv.querySelector('[data-aw-dev="bind-global"]');
-      if (bgChk) bgChk.onchange = ev => { ev.stopPropagation(); cf.bindGlobal = Boolean(bgChk.checked); };
-      const nbInp = formDiv.querySelector('[data-aw-dev-inp="newBookName"]');
-      if (nbInp) nbInp.oninput = ev => { ev.stopPropagation(); cf.newBookName = nbInp.value || ''; };
-      const tbSel = formDiv.querySelector('[data-aw-dev-sel="targetBook"]');
-      if (tbSel) tbSel.onchange = ev => { ev.stopPropagation(); cf.targetBook = tbSel.value || ''; };
-
-      formDiv.querySelectorAll('[data-aw-dev-c-inp]').forEach(inp => {
-        inp.oninput = ev => {
-          ev.stopPropagation();
-          cf[inp.getAttribute('data-aw-dev-c-inp')] = inp.value || '';
-          renderCreaturePreview(previewDiv, cf);
-        };
-      });
-      formDiv.querySelectorAll('[data-aw-dev-c-sel]').forEach(sel => {
-        sel.onchange = ev => {
-          ev.stopPropagation();
-          cf[sel.getAttribute('data-aw-dev-c-sel')] = sel.value || '';
-          renderCreaturePreview(previewDiv, cf);
-        };
-      });
-      formDiv.querySelectorAll('[data-aw-dev-c-ta]').forEach(ta => {
-        ta.oninput = ev => {
-          ev.stopPropagation();
-          cf.fields[ta.getAttribute('data-aw-dev-c-ta')] = ta.value || '';
-          renderCreaturePreview(previewDiv, cf);
-        };
-      });
-      formDiv.querySelectorAll('[data-aw-dev-c-region]').forEach(btn => {
-        btn.onclick = ev => {
-          ev.stopPropagation();
-          const rid = btn.getAttribute('data-aw-dev-c-region');
-          const ix = cf.regionIds.indexOf(rid);
-          if (ix >= 0) cf.regionIds.splice(ix, 1);
-          else cf.regionIds.push(rid);
-          btn.className = `aw-chip ${cf.regionIds.includes(rid) ? 'aw-chip--on' : ''}`;
-          renderCreaturePreview(previewDiv, cf);
-        };
-      });
-      formDiv.querySelectorAll('[data-aw-dev-c-terrain]').forEach(btn => {
-        btn.onclick = ev => {
-          ev.stopPropagation();
-          const t = btn.getAttribute('data-aw-dev-c-terrain');
-          const ix = cf.terrains.indexOf(t);
-          if (ix >= 0) cf.terrains.splice(ix, 1);
-          else cf.terrains.push(t);
-          btn.className = `aw-chip ${cf.terrains.includes(t) ? 'aw-chip--on' : ''}`;
-          renderCreaturePreview(previewDiv, cf);
-        };
-      });
-      formDiv.querySelectorAll('[data-aw-dev-c-rule-min],[data-aw-dev-c-rule-max]').forEach(inp => {
-        inp.oninput = ev => {
-          ev.stopPropagation();
-          const isMin = inp.hasAttribute('data-aw-dev-c-rule-min');
-          const axis = inp.getAttribute(isMin ? 'data-aw-dev-c-rule-min' : 'data-aw-dev-c-rule-max');
-          const val = clampNum(inp.value, 0, 100, 50);
-          if (isMin) cf[`${axis}Min`] = Math.min(val, cf[`${axis}Max`]);
-          else cf[`${axis}Max`] = Math.max(val, cf[`${axis}Min`]);
-          const lblSpan = inp.parentElement && inp.parentElement.querySelector('span');
-          const mapName = { safety: '生境安全', mana: '魔力浓度', intensity: '气候剧烈' };
-          if (lblSpan) lblSpan.textContent = `${mapName[axis]} [${cf[`${axis}Min`]}–${cf[`${axis}Max`]}]`;
-          renderCreaturePreview(previewDiv, cf);
-        };
-      });
-      formDiv.querySelectorAll('[data-aw-dev-c-ab-name],[data-aw-dev-c-ab-desc]').forEach(inp => {
-        inp.oninput = ev => {
-          ev.stopPropagation();
-          const isName = inp.hasAttribute('data-aw-dev-c-ab-name');
-          const idx = Number(inp.getAttribute(isName ? 'data-aw-dev-c-ab-name' : 'data-aw-dev-c-ab-desc'));
-          if (cf.abilities[idx]) cf.abilities[idx][isName ? 'name' : 'desc'] = inp.value || '';
-          renderCreaturePreview(previewDiv, cf);
-        };
-      });
-      formDiv.querySelectorAll('[data-aw-dev-c-dr-name],[data-aw-dev-c-dr-desc]').forEach(inp => {
-        inp.oninput = ev => {
-          ev.stopPropagation();
-          const isName = inp.hasAttribute('data-aw-dev-c-dr-name');
-          const idx = Number(inp.getAttribute(isName ? 'data-aw-dev-c-dr-name' : 'data-aw-dev-c-dr-desc'));
-          if (cf.drops[idx]) cf.drops[idx][isName ? 'name' : 'desc'] = inp.value || '';
-          renderCreaturePreview(previewDiv, cf);
-        };
-      });
-      const addAb = formDiv.querySelector('[data-aw-dev-c-add-ability="1"]');
-      if (addAb) addAb.onclick = ev => { ev.stopPropagation(); cf.abilities.push({ name: '', desc: '' }); renderDevStudioPane(modalOrShell, maybeShell); };
-      formDiv.querySelectorAll('[data-aw-dev-c-del-ability]').forEach(btn => {
-        btn.onclick = ev => { ev.stopPropagation(); cf.abilities.splice(Number(btn.getAttribute('data-aw-dev-c-del-ability')), 1); renderDevStudioPane(modalOrShell, maybeShell); };
-      });
-      const addDr = formDiv.querySelector('[data-aw-dev-c-add-drop="1"]');
-      if (addDr) addDr.onclick = ev => { ev.stopPropagation(); cf.drops.push({ name: '', desc: '' }); renderDevStudioPane(modalOrShell, maybeShell); };
-      formDiv.querySelectorAll('[data-aw-dev-c-del-drop]').forEach(btn => {
-        btn.onclick = ev => { ev.stopPropagation(); cf.drops.splice(Number(btn.getAttribute('data-aw-dev-c-del-drop')), 1); renderDevStudioPane(modalOrShell, maybeShell); };
-      });
-      const resetC = formDiv.querySelector('[data-aw-dev-c-reset="1"]');
-      if (resetC) resetC.onclick = ev => { ev.stopPropagation(); UI.devCreatureForm = createDefaultCreatureForm(cf); renderDevStudioPane(modalOrShell, maybeShell); };
-      const saveC = formDiv.querySelector('[data-aw-dev-c-save="1"]');
-      if (saveC) {
-        saveC.onclick = ev => {
-          ev.stopPropagation();
-          const payload = buildCreaturePayload(cf, false);
-          if (!payload.name) { setActiveStatus('请填写魔物真名'); return; }
-          if (!opts.api?.authoring?.saveEntry) { setActiveStatus('当前环境缺少 authoring.saveEntry 接口'); return; }
-          Promise.resolve(opts.api.authoring.saveEntry('creature', payload)).then(res => {
-            if (!res || !res.ok) { setActiveStatus((res && res.error) || '写入失败'); return; }
-            syncSavedEntryToCodex('creature', payload.name);
-            setActiveStatus(`✓ 已${res.replaced ? '更新' : '新增'}魔物 ${res.entryName} -> ${res.bookName || res.book || ''}`);
-          });
-        };
-      }
-      return;
-    }
-
-    // =========================================================================
-    // MODE 3: PHENOLOGY
-    // =========================================================================
-    if (activeDomain === 'phenology') {
-      const pf = ensurePhenologyDraft();
-      if (!pf.targetBook && books.length) pf.targetBook = books[0];
-
-      let fh = renderWorldbookTargetSection(pf, books);
-      fh += `<div class="aw-dev-row"><label>现象名称</label><input type="text" class="aw-dev-inp" placeholder="如：霜叶初凝" value="${esc(pf.name)}" data-aw-dev-p-inp="name"></div>`;
-
-      fh += `<div class="aw-dev-row"><label>维度 1 · 地域范围（多选）</label>
-        <div class="aw-chip-row">
-          <button type="button" class="aw-chip ${pf.allRegions ? 'aw-chip--on' : ''}" data-aw-dev-p-all-regions="1">全大陆</button>
-          ${REGIONS.map(r => `<button type="button" class="aw-chip ${!pf.allRegions && (pf.regionIds || []).includes(r.id) ? 'aw-chip--on' : ''}" data-aw-dev-p-region="${r.id}">${esc(r.shortName)}</button>`).join('')}
-        </div>
-      </div>`;
-
-      fh += `<div class="aw-dev-row"><label>维度 2 · 季节时令</label>
-        <div class="aw-chip-row">${PHENO_SEASONS.map(s => `<button type="button" class="aw-chip ${pf.season === s ? 'aw-chip--on' : ''}" data-aw-dev-p-season="${esc(s)}">${esc(s)}</button>`).join('')}</div>
-      </div>`;
-
-      fh += `<div class="aw-dev-row"><label>维度 3 · 现象性质分类</label>
-        <div class="aw-chip-row">${PHENO_VALENCES.map(([v, lbl]) => `<button type="button" class="aw-chip ${pf.valence === v ? 'aw-chip--on' : ''}" data-aw-dev-p-valence="${esc(v)}">${esc(lbl)}</button>`).join('')}</div>
-      </div>`;
-
-      fh += `<div class="aw-dev-row"><label>维度 4 · 显现时机（五槽 × 低/中/高）</label>
-        <div class="aw-chip-row">${PHENO_SLOTS.map(([, lbl]) => `<button type="button" class="aw-chip ${pf.slotLabel === lbl ? 'aw-chip--on' : ''}" data-aw-dev-p-slot="${esc(lbl)}">${esc(lbl)}</button>`).join('')}</div>
-        <div class="aw-chip-row" style="margin-top:4px">${PHENO_STAGES.map(([st, lbl]) => `<button type="button" class="aw-chip ${pf.stage === st ? 'aw-chip--on' : ''}" data-aw-dev-p-stage="${esc(st)}">${esc(lbl)}</button>`).join('')}</div>
-      </div>`;
-
-      fh += `<div class="aw-dev-row"><label>维度 5 · 现象烈度（五档）</label>
-        <div class="aw-chip-row">${PHENO_SEVERITIES.map(sv => `<button type="button" class="aw-chip ${pf.severity === sv ? 'aw-chip--on' : ''}" data-aw-dev-p-severity="${esc(sv)}">${esc(sv)}</button>`).join('')}</div>
-      </div>`;
-
-      fh += `<div class="aw-dev-row"><label>景象描写</label><textarea class="aw-dev-ta" placeholder="田野、市集或草木呈现的现象风貌…" data-aw-dev-p-ta="scene">${esc(pf.scene)}</textarea></div>`;
-      fh += `<div class="aw-dev-row"><label>旅途钩子</label><textarea class="aw-dev-ta" placeholder="旅人或当地居民的反应与行动…" data-aw-dev-p-ta="hook">${esc(pf.hook)}</textarea></div>`;
-
-      fh += `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:4px">
-        <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-dev-p-save="1">💾 保存现象到所选世界书</button>
-        <button type="button" class="aw-btn aw-btn--mini" data-aw-dev-p-reset="1">清空表单</button>
-        <span class="aw-note-muted" data-aw-dev-status="1" style="width:100%;line-height:1.5">${esc(pf.statusMsg || '')}</span>
-      </div>`;
-
-      formDiv.innerHTML = fh;
-      renderPhenologyPreview(previewDiv, pf);
-      syncBooksAsync(pf);
-
-      formDiv.querySelectorAll('[data-aw-dev="mode-existing"],[data-aw-dev="mode-new"]').forEach(btn => {
-        btn.onclick = ev => {
-          ev.stopPropagation();
-          pf.bookMode = btn.getAttribute('data-aw-dev') === 'mode-new' ? 'new' : 'existing';
-          renderDevStudioPane(modalOrShell, maybeShell);
-        };
-      });
-      const bgChk = formDiv.querySelector('[data-aw-dev="bind-global"]');
-      if (bgChk) bgChk.onchange = ev => { ev.stopPropagation(); pf.bindGlobal = Boolean(bgChk.checked); };
-      const nbInp = formDiv.querySelector('[data-aw-dev-inp="newBookName"]');
-      if (nbInp) nbInp.oninput = ev => { ev.stopPropagation(); pf.newBookName = nbInp.value || ''; };
-      const tbSel = formDiv.querySelector('[data-aw-dev-sel="targetBook"]');
-      if (tbSel) tbSel.onchange = ev => { ev.stopPropagation(); pf.targetBook = tbSel.value || ''; };
-
-      formDiv.querySelectorAll('[data-aw-dev-p-inp],[data-aw-dev-p-ta]').forEach(el => {
-        el.oninput = ev => {
-          ev.stopPropagation();
-          const k = el.getAttribute('data-aw-dev-p-inp') || el.getAttribute('data-aw-dev-p-ta');
-          if (k) pf[k] = el.value || '';
-          renderPhenologyPreview(previewDiv, pf);
-        };
-      });
-      const allRegBtn = formDiv.querySelector('[data-aw-dev-p-all-regions="1"]');
-      if (allRegBtn) {
-        allRegBtn.onclick = ev => {
-          ev.stopPropagation();
-          pf.allRegions = true;
-          pf.regionIds = [];
-          allRegBtn.className = 'aw-chip aw-chip--on';
-          formDiv.querySelectorAll('[data-aw-dev-p-region]').forEach(rb => { rb.className = 'aw-chip'; });
-          renderPhenologyPreview(previewDiv, pf);
-        };
-      }
-      formDiv.querySelectorAll('[data-aw-dev-p-region]').forEach(btn => {
-        btn.onclick = ev => {
-          ev.stopPropagation();
-          const rid = btn.getAttribute('data-aw-dev-p-region');
-          pf.allRegions = false;
-          const ix = pf.regionIds.indexOf(rid);
-          if (ix >= 0) pf.regionIds.splice(ix, 1);
-          else pf.regionIds.push(rid);
-          if (!pf.regionIds.length) pf.allRegions = true;
-          if (allRegBtn) allRegBtn.className = `aw-chip ${pf.allRegions ? 'aw-chip--on' : ''}`;
-          formDiv.querySelectorAll('[data-aw-dev-p-region]').forEach(rb => {
-            const id = rb.getAttribute('data-aw-dev-p-region');
-            rb.className = `aw-chip ${!pf.allRegions && pf.regionIds.includes(id) ? 'aw-chip--on' : ''}`;
-          });
-          renderPhenologyPreview(previewDiv, pf);
-        };
-      });
-      formDiv.querySelectorAll('[data-aw-dev-p-season]').forEach(btn => {
-        btn.onclick = ev => {
-          ev.stopPropagation();
-          pf.season = btn.getAttribute('data-aw-dev-p-season');
-          formDiv.querySelectorAll('[data-aw-dev-p-season]').forEach(b => { b.className = `aw-chip ${b === btn ? 'aw-chip--on' : ''}`; });
-          renderPhenologyPreview(previewDiv, pf);
-        };
-      });
-      formDiv.querySelectorAll('[data-aw-dev-p-valence]').forEach(btn => {
-        btn.onclick = ev => {
-          ev.stopPropagation();
-          pf.valence = btn.getAttribute('data-aw-dev-p-valence');
-          formDiv.querySelectorAll('[data-aw-dev-p-valence]').forEach(b => { b.className = `aw-chip ${b === btn ? 'aw-chip--on' : ''}`; });
-          renderPhenologyPreview(previewDiv, pf);
-        };
-      });
-      formDiv.querySelectorAll('[data-aw-dev-p-slot]').forEach(btn => {
-        btn.onclick = ev => {
-          ev.stopPropagation();
-          pf.slotLabel = btn.getAttribute('data-aw-dev-p-slot');
-          formDiv.querySelectorAll('[data-aw-dev-p-slot]').forEach(b => { b.className = `aw-chip ${b === btn ? 'aw-chip--on' : ''}`; });
-          renderPhenologyPreview(previewDiv, pf);
-        };
-      });
-      formDiv.querySelectorAll('[data-aw-dev-p-stage]').forEach(btn => {
-        btn.onclick = ev => {
-          ev.stopPropagation();
-          pf.stage = btn.getAttribute('data-aw-dev-p-stage');
-          formDiv.querySelectorAll('[data-aw-dev-p-stage]').forEach(b => { b.className = `aw-chip ${b === btn ? 'aw-chip--on' : ''}`; });
-          renderPhenologyPreview(previewDiv, pf);
-        };
-      });
-      formDiv.querySelectorAll('[data-aw-dev-p-severity]').forEach(btn => {
-        btn.onclick = ev => {
-          ev.stopPropagation();
-          pf.severity = btn.getAttribute('data-aw-dev-p-severity');
-          formDiv.querySelectorAll('[data-aw-dev-p-severity]').forEach(b => { b.className = `aw-chip ${b === btn ? 'aw-chip--on' : ''}`; });
-          renderPhenologyPreview(previewDiv, pf);
-        };
-      });
-      const resetP = formDiv.querySelector('[data-aw-dev-p-reset="1"]');
-      if (resetP) resetP.onclick = ev => { ev.stopPropagation(); UI.devPhenologyForm = createDefaultPhenologyForm(pf); renderDevStudioPane(modalOrShell, maybeShell); };
-      const saveP = formDiv.querySelector('[data-aw-dev-p-save="1"]');
-      if (saveP) {
-        saveP.onclick = ev => {
-          ev.stopPropagation();
-          const payload = buildPhenologyPayload(pf, false);
-          if (!payload.name) { setActiveStatus('请填写现象名称'); return; }
-          if (!opts.api?.authoring?.saveEntry) { setActiveStatus('当前环境缺少 authoring.saveEntry 接口'); return; }
-          Promise.resolve(opts.api.authoring.saveEntry('phenology', payload)).then(res => {
-            if (!res || !res.ok) { setActiveStatus((res && res.error) || '写入失败'); return; }
-            syncSavedEntryToCodex('phenology', payload.name);
-            setActiveStatus(`✓ 已${res.replaced ? '更新' : '新增'}现象 ${res.entryName} -> ${res.bookName || res.book || ''}`);
-          });
-        };
-      }
-      return;
-    }
-
-    // =========================================================================
-    // MODE 4A: MANIFEST WIZARD (__manifest__)
-    // =========================================================================
-    if (activeDomain === '__manifest__') {
-      const mf = ensureManifestDraft();
-      if (!mf.targetBook && books.length) mf.targetBook = books[0];
-
-      let fh = renderWorldbookTargetSection(mf, books);
-      fh += `<div style="display:grid;grid-template-columns:1.1fr 0.9fr 0.6fr;gap:6px">
-        <div class="aw-dev-row"><label>域 ID（须 custom_ 开头）</label><input type="text" class="aw-dev-inp" value="${esc(mf.id)}" placeholder="custom_flora" data-aw-dev-m-inp="id"></div>
-        <div class="aw-dev-row"><label>展示名称</label><input type="text" class="aw-dev-inp" value="${esc(mf.label)}" placeholder="植物" data-aw-dev-m-inp="label"></div>
-        <div class="aw-dev-row"><label>Tab 图标</label><input type="text" class="aw-dev-inp" value="${esc(mf.tabIcon)}" placeholder="🌿" data-aw-dev-m-inp="tabIcon"></div>
-      </div>`;
-
-      fh += `<div style="display:grid;grid-template-columns:1fr 0.6fr 1.2fr;gap:6px">
-        <div class="aw-dev-row"><label>词条标题前缀</label><input type="text" class="aw-dev-inp" value="${esc(mf.entryPrefix)}" placeholder="[DLC][植物]" data-aw-dev-m-inp="entryPrefix"></div>
-        <div class="aw-dev-row"><label>每楼最多抽几条</label><select class="aw-dev-sel" data-aw-dev-m-sel="maxItemsPerTurn">
-          <option value="1" ${Number(mf.maxItemsPerTurn) === 1 ? 'selected' : ''}>1 条</option>
-          <option value="2" ${Number(mf.maxItemsPerTurn) === 2 ? 'selected' : ''}>2 条</option>
-        </select></div>
-        <div class="aw-dev-row"><label>Prompt 汇总小标题</label><input type="text" class="aw-dev-inp" value="${esc(mf.promptHeader)}" placeholder="当地可见植物风物" data-aw-dev-m-inp="promptHeader"></div>
-      </div>`;
-
-      fh += `<div class="aw-dev-row"><label style="display:flex;justify-content:space-between;align-items:center"><span>自定义词条字段表</span><button type="button" class="aw-chip" data-aw-dev-m-add-field="1">+ 新增字段</button></label>
-        ${(mf.fields || []).map((fd, idx) => `<div class="aw-dev-mfield-row">
-          <input type="text" class="aw-dev-inp" placeholder="字段键名" value="${esc(fd.key)}" data-aw-dev-m-fkey="${idx}">
-          <select class="aw-dev-sel" data-aw-dev-m-ftype="${idx}">
-            <option value="text" ${fd.type === 'text' ? 'selected' : ''}>单行文本</option>
-            <option value="textarea" ${fd.type === 'textarea' ? 'selected' : ''}>多行描写</option>
-            <option value="select" ${fd.type === 'select' ? 'selected' : ''}>下拉单选</option>
-            <option value="number" ${fd.type === 'number' ? 'selected' : ''}>数值</option>
-          </select>
-          <input type="text" class="aw-dev-inp" placeholder="${fd.type === 'select' ? '选项(逗号分隔)' : '展示标签(可选)'}" value="${esc(fd.type === 'select' ? (Array.isArray(fd.options) ? fd.options.join(',') : (fd.options || '')) : (fd.label || fd.key || ''))}" data-aw-dev-m-fopt="${idx}">
-          <label style="display:inline-flex;align-items:center;gap:3px;font-size:10px;white-space:nowrap;cursor:pointer"><input type="checkbox" ${fd.injectOnHere ? 'checked' : ''} data-aw-dev-m-finj="${idx}">注入</label>
-          <button type="button" class="aw-chip" data-aw-dev-m-del-field="${idx}">✕</button>
-        </div>`).join('')}
-      </div>`;
-
-      fh += `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:4px">
-        <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-dev-manifest-save="1">🚀 创建/更新该图鉴域到酒馆世界书</button>
-        <button type="button" class="aw-btn aw-btn--mini" data-aw-dev-manifest-export="1">📤 导出该新域标准世界书 JSON</button>
-        <span class="aw-note-muted" data-aw-dev-status="1" style="width:100%;line-height:1.5">${esc(mf.statusMsg || '')}</span>
-      </div>`;
-
-      formDiv.innerHTML = fh;
-      renderManifestPreview(previewDiv, mf);
-      syncBooksAsync(mf);
-
-      formDiv.querySelectorAll('[data-aw-dev="mode-existing"],[data-aw-dev="mode-new"]').forEach(btn => {
-        btn.onclick = ev => {
-          ev.stopPropagation();
-          mf.bookMode = btn.getAttribute('data-aw-dev') === 'mode-new' ? 'new' : 'existing';
-          renderDevStudioPane(modalOrShell, maybeShell);
-        };
-      });
-      const bgChk = formDiv.querySelector('[data-aw-dev="bind-global"]');
-      if (bgChk) bgChk.onchange = ev => { ev.stopPropagation(); mf.bindGlobal = Boolean(bgChk.checked); };
-      const nbInp = formDiv.querySelector('[data-aw-dev-inp="newBookName"]');
-      if (nbInp) nbInp.oninput = ev => { ev.stopPropagation(); mf.newBookName = nbInp.value || ''; };
-      const tbSel = formDiv.querySelector('[data-aw-dev-sel="targetBook"]');
-      if (tbSel) tbSel.onchange = ev => { ev.stopPropagation(); mf.targetBook = tbSel.value || ''; };
-
-      formDiv.querySelectorAll('[data-aw-dev-m-inp]').forEach(inp => {
-        inp.oninput = ev => {
-          ev.stopPropagation();
-          mf[inp.getAttribute('data-aw-dev-m-inp')] = inp.value || '';
-          renderManifestPreview(previewDiv, mf);
-        };
-      });
-      formDiv.querySelectorAll('[data-aw-dev-m-sel]').forEach(sel => {
-        sel.onchange = ev => {
-          ev.stopPropagation();
-          mf[sel.getAttribute('data-aw-dev-m-sel')] = Number(sel.value) || 1;
-          renderManifestPreview(previewDiv, mf);
-        };
-      });
-      formDiv.querySelectorAll('[data-aw-dev-m-fkey]').forEach(inp => {
-        inp.oninput = ev => {
-          ev.stopPropagation();
-          const idx = Number(inp.getAttribute('data-aw-dev-m-fkey'));
-          if (mf.fields[idx]) { mf.fields[idx].key = inp.value || ''; mf.fields[idx].label = inp.value || ''; }
-          renderManifestPreview(previewDiv, mf);
-        };
-      });
-      formDiv.querySelectorAll('[data-aw-dev-m-ftype]').forEach(sel => {
-        sel.onchange = ev => {
-          ev.stopPropagation();
-          const idx = Number(sel.getAttribute('data-aw-dev-m-ftype'));
-          if (mf.fields[idx]) mf.fields[idx].type = sel.value || 'text';
-          renderDevStudioPane(modalOrShell, maybeShell);
-        };
-      });
-      formDiv.querySelectorAll('[data-aw-dev-m-fopt]').forEach(inp => {
-        inp.oninput = ev => {
-          ev.stopPropagation();
-          const idx = Number(inp.getAttribute('data-aw-dev-m-fopt'));
-          if (mf.fields[idx]) {
-            if (mf.fields[idx].type === 'select') {
-              mf.fields[idx].options = String(inp.value || '').split(/[,，]/).map(s => s.trim()).filter(Boolean);
-            } else {
-              mf.fields[idx].label = inp.value || mf.fields[idx].key;
-            }
-          }
-          renderManifestPreview(previewDiv, mf);
-        };
-      });
-      formDiv.querySelectorAll('[data-aw-dev-m-finj]').forEach(chk => {
-        chk.onchange = ev => {
-          ev.stopPropagation();
-          const idx = Number(chk.getAttribute('data-aw-dev-m-finj'));
-          if (mf.fields[idx]) mf.fields[idx].injectOnHere = Boolean(chk.checked);
-          renderManifestPreview(previewDiv, mf);
-        };
-      });
-      const addFld = formDiv.querySelector('[data-aw-dev-m-add-field="1"]');
-      if (addFld) {
-        addFld.onclick = ev => {
-          ev.stopPropagation();
-          mf.fields.push({ key: `字段${mf.fields.length + 1}`, label: `字段${mf.fields.length + 1}`, type: 'text', options: [], injectOnHere: false });
-          renderDevStudioPane(modalOrShell, maybeShell);
-        };
-      }
-      formDiv.querySelectorAll('[data-aw-dev-m-del-field]').forEach(btn => {
-        btn.onclick = ev => {
-          ev.stopPropagation();
-          mf.fields.splice(Number(btn.getAttribute('data-aw-dev-m-del-field')), 1);
-          renderDevStudioPane(modalOrShell, maybeShell);
-        };
-      });
-
-      const mExportBtn = formDiv.querySelector('[data-aw-dev-manifest-export="1"]');
-      if (mExportBtn) {
-        mExportBtn.onclick = ev => {
-          ev.stopPropagation();
-          const clean = buildCleanManifest(mf);
-          if (!/^custom_[a-z][a-z0-9_]{0,48}$/.test(clean.id)) {
-            setActiveStatus('域 ID 须满足 /^custom_[a-z][a-z0-9_]{0,48}$/');
-            return;
-          }
-          if (!opts.api?.authoring?.exportWorldbook) {
-            setActiveStatus('当前环境缺少 exportWorldbook 接口');
-            return;
-          }
-          const wbObj = opts.api.authoring.exportWorldbook('weather', [], clean);
-          const jsonStr = JSON.stringify(wbObj, null, 2);
-          UI.devLastExportedJson = jsonStr;
-          triggerJsonDownload(clean.id, jsonStr);
-          setActiveStatus('✓ 已导出标准世界书 JSON（含 uid: 0 域定义元词条）');
-          renderManifestPreview(previewDiv, mf);
-        };
-      }
-
-      const mSaveBtn = formDiv.querySelector('[data-aw-dev-manifest-save="1"]');
-      if (mSaveBtn) {
-        mSaveBtn.onclick = ev => {
-          ev.stopPropagation();
-          const clean = buildCleanManifest(mf);
-          if (!/^custom_[a-z][a-z0-9_]{0,48}$/.test(clean.id)) {
-            setActiveStatus('域 ID 须满足 /^custom_[a-z][a-z0-9_]{0,48}$/');
-            return;
-          }
-          if (!clean.entryPrefix.startsWith('[DLC][')) {
-            setActiveStatus('词条标题前缀必须以 [DLC][ 开头');
-            return;
-          }
-          if (!opts.api?.authoring?.saveEntry) {
-            setActiveStatus('当前环境缺少 authoring.saveEntry 接口');
-            return;
-          }
-          const manifestSaveForm = {
-            uid: 0,
-            name: `[DLC][系统定义][${clean.label}]`,
-            comment: `[DLC][系统定义][${clean.label}]`,
-            content: `<%# astaria-domain-manifest:v1\n${JSON.stringify(clean, null, 2)}\n%>`,
-            bookMode: mf.bookMode,
-            targetBook: mf.targetBook,
-            newBookName: mf.newBookName,
-            bindGlobal: mf.bindGlobal
-          };
-          Promise.resolve(opts.api.authoring.saveEntry('weather', manifestSaveForm)).then(res => {
-            if (!res || !res.ok) {
-              setActiveStatus((res && res.error) || '创建图鉴域失败');
-              return;
-            }
-            mf.statusMsg = `✓ 已${res.replaced ? '更新' : '创建'}图鉴域「${clean.label}」(${clean.id}) -> ${res.bookName || res.book || ''}`;
-            triggerRender(true);
-          });
-        };
-      }
-      return;
-    }
-
-    // =========================================================================
-    // MODE 4B: DYNAMIC CUSTOM DOMAIN (custom_*)
-    // =========================================================================
-    let customMeta = { id: activeDomain, label: activeDomain, tabIcon: '🧩', entryPrefix: `[DLC][${activeDomain}]`, fields: [] };
-    try {
-      const m = opts.api?.authoring?.getDomainMeta?.(activeDomain);
-      if (m) customMeta = m;
-    } catch (e) { /* ignore */ }
-    const xf = ensureCustomDomainDraft(activeDomain, customMeta);
-    if (!xf.targetBook && books.length) xf.targetBook = books[0];
-
-    let fh = renderWorldbookTargetSection(xf, books);
-    fh += `<div class="aw-dev-row"><label>${esc(customMeta.label || activeDomain)} 词条名称</label><input type="text" class="aw-dev-inp" placeholder="输入词条名称…" value="${esc(xf.name)}" data-aw-dev-x-inp="name"></div>`;
-    fh += renderSchemaForm(customMeta.fields || [], xf.fields || {});
-    fh += `<details class="aw-dev-rule-box">
-      <summary>⚙ 可选环境三轴门控（写入 &lt;%# astaria-rules:v1 %&gt;）</summary>
-      <div class="aw-dev-rule-body aw-dev-range-grid">
-        <div class="aw-dev-range-row"><span>寒暑 [${xf.tempMin}–${xf.tempMax}]</span>
-          <input type="range" class="aw-slider" min="0" max="100" value="${xf.tempMin}" data-aw-dev-x-rule-min="temp">
-          <input type="range" class="aw-slider" min="0" max="100" value="${xf.tempMax}" data-aw-dev-x-rule-max="temp">
-        </div>
-        <div class="aw-dev-range-row"><span>水汽 [${xf.moistMin}–${xf.moistMax}]</span>
-          <input type="range" class="aw-slider" min="0" max="100" value="${xf.moistMin}" data-aw-dev-x-rule-min="moist">
-          <input type="range" class="aw-slider" min="0" max="100" value="${xf.moistMax}" data-aw-dev-x-rule-max="moist">
-        </div>
-        <div class="aw-dev-range-row"><span>魔力 [${xf.magicMin}–${xf.magicMax}]</span>
-          <input type="range" class="aw-slider" min="0" max="100" value="${xf.magicMin}" data-aw-dev-x-rule-min="magic">
-          <input type="range" class="aw-slider" min="0" max="100" value="${xf.magicMax}" data-aw-dev-x-rule-max="magic">
-        </div>
-      </div>
-    </details>`;
-
-    fh += `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:4px">
-      <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-dev-x-save="1">💾 保存词条到所选世界书</button>
-      <span class="aw-note-muted" data-aw-dev-status="1" style="width:100%;line-height:1.5">${esc(xf.statusMsg || '')}</span>
-    </div>`;
-
-    formDiv.innerHTML = fh;
-    renderCustomDomainPreview(previewDiv, activeDomain, xf, customMeta);
-    syncBooksAsync(xf);
-
-    formDiv.querySelectorAll('[data-aw-dev="mode-existing"],[data-aw-dev="mode-new"]').forEach(btn => {
-      btn.onclick = ev => {
-        ev.stopPropagation();
-        xf.bookMode = btn.getAttribute('data-aw-dev') === 'mode-new' ? 'new' : 'existing';
-        renderDevStudioPane(modalOrShell, maybeShell);
-      };
-    });
-    const bgChk = formDiv.querySelector('[data-aw-dev="bind-global"]');
-    if (bgChk) bgChk.onchange = ev => { ev.stopPropagation(); xf.bindGlobal = Boolean(bgChk.checked); };
-    const nbInp = formDiv.querySelector('[data-aw-dev-inp="newBookName"]');
-    if (nbInp) nbInp.oninput = ev => { ev.stopPropagation(); xf.newBookName = nbInp.value || ''; };
-    const tbSel = formDiv.querySelector('[data-aw-dev-sel="targetBook"]');
-    if (tbSel) tbSel.onchange = ev => { ev.stopPropagation(); xf.targetBook = tbSel.value || ''; };
-
-    const xName = formDiv.querySelector('[data-aw-dev-x-inp="name"]');
-    if (xName) xName.oninput = ev => { ev.stopPropagation(); xf.name = xName.value || ''; renderCustomDomainPreview(previewDiv, activeDomain, xf, customMeta); };
-
-    bindSchemaFormEvents(formDiv, customMeta.fields || [], xf.fields, () => {
-      renderCustomDomainPreview(previewDiv, activeDomain, xf, customMeta);
-    });
-
-    formDiv.querySelectorAll('[data-aw-dev-x-rule-min],[data-aw-dev-x-rule-max]').forEach(inp => {
-      inp.oninput = ev => {
-        ev.stopPropagation();
-        const isMin = inp.hasAttribute('data-aw-dev-x-rule-min');
-        const axis = inp.getAttribute(isMin ? 'data-aw-dev-x-rule-min' : 'data-aw-dev-x-rule-max');
-        const val = clampNum(inp.value, 0, 100, 50);
-        if (isMin) xf[`${axis}Min`] = Math.min(val, xf[`${axis}Max`]);
-        else xf[`${axis}Max`] = Math.max(val, xf[`${axis}Min`]);
-        const lblSpan = inp.parentElement && inp.parentElement.querySelector('span');
-        const mapName = { temp: '寒暑', moist: '水汽', magic: '魔力' };
-        if (lblSpan) lblSpan.textContent = `${mapName[axis]} [${xf[`${axis}Min`]}–${xf[`${axis}Max`]}]`;
-        renderCustomDomainPreview(previewDiv, activeDomain, xf, customMeta);
-      };
-    });
-
-    const saveX = formDiv.querySelector('[data-aw-dev-x-save="1"]');
-    if (saveX) {
-      saveX.onclick = ev => {
-        ev.stopPropagation();
-        const payload = buildCustomDomainPayload(activeDomain, xf, customMeta, false);
-        if (!payload.name) { setActiveStatus('请填写词条名称'); return; }
-        if (!opts.api?.authoring?.saveEntry) { setActiveStatus('当前环境缺少 authoring.saveEntry 接口'); return; }
-        Promise.resolve(opts.api.authoring.saveEntry(activeDomain, payload)).then(res => {
-          if (!res || !res.ok) { setActiveStatus((res && res.error) || '写入失败'); return; }
-          syncSavedEntryToCodex(activeDomain, payload.name);
-          setActiveStatus(`✓ 已${res.replaced ? '更新' : '新增'} ${res.entryName} -> ${res.bookName || res.book || ''}`);
-        });
-      };
-    }
-  }
-
-  function renderCovenantSubview(modalOrShell, maybeShell) {
-    const modal = maybeShell ? modalOrShell : (getUI().codexModal || null);
-    const shell = maybeShell || modalOrShell;
-    if (!shell) return;
-    const UI = getUI();
-    shell.bodyDiv.setAttribute('class', 'aw-covenant-wrap');
-    const clauses = Array.isArray(getAuthoringMeta().COVENANT_CLAUSES) ? getAuthoringMeta().COVENANT_CLAUSES : [];
-    if (!Array.isArray(UI._covChecks) || UI._covChecks.length !== clauses.length) {
-      UI._covChecks = clauses.map(() => Boolean(UI.covenantSigned));
-    }
-    const allChecked = clauses.length > 0 && UI._covChecks.every(Boolean);
-
-    let html = `<div class="aw-covenant-scroll">
-      <div class="aw-covenant-title">📜 《阿斯塔利亚 · 天象共创公约》</div>
-      <div class="aw-covenant-sub">原作者 / 共创发起：<b>蛋黄鸟派</b> ｜ 在推开通用制作台的幕布前，请逐项确认并共护这份约定</div>
-      <div class="aw-covenant-heart">喜欢这份内容的话，记得给我的帖子和创意工坊版本点个心！这很重要！</div>`;
-
-    clauses.forEach((clause, idx) => {
-      const ck = Boolean(UI._covChecks[idx]);
-      html += `<label class="aw-cov-clause">
-        <input type="checkbox" ${ck ? 'checked' : ''} data-aw-cov-chk="${idx}">
-        <div><div style="font-weight:700;font-size:12px">${idx + 1}. ${esc(clause.title)}</div><div class="aw-note-muted" style="margin-top:2px;line-height:1.55">${esc(clause.desc)}</div></div>
-      </label>`;
-    });
-
-    html += `<div class="aw-cov-actions">
-      <button type="button" class="aw-btn aw-btn--mini" data-aw-cov-act="cancel">暂不签署，返回图鉴</button>
-      <button type="button" class="aw-btn aw-btn--active ${allChecked ? '' : 'aw-btn--disabled'}" ${allChecked ? '' : 'disabled'} data-aw-cov-act="sign">${UI.covenantSigned ? '✦ 重温帷幕寄语并步入舞台' : '✦ 签署公约，步入舞台'}</button>
-    </div>
-    <div class="aw-cov-tip">${esc(COVENANT_AUTHOR_TIP)}</div>
-    </div>`;
-
-    shell.bodyDiv.innerHTML = html;
-    shell.bodyDiv.querySelectorAll('[data-aw-cov-chk]').forEach(inp => {
-      inp.onchange = ev => {
-        if (ev && ev.stopPropagation) ev.stopPropagation();
-        const i = Number(inp.getAttribute('data-aw-cov-chk'));
-        if (isFinite(i)) {
-          UI._covChecks[i] = Boolean(inp.checked);
-          renderCovenantSubview(modalOrShell, maybeShell);
-        }
-      };
-    });
-
-    const cancelBtn = shell.bodyDiv.querySelector('[data-aw-cov-act="cancel"]');
-    if (cancelBtn) {
-      cancelBtn.onclick = ev => {
-        ev.stopPropagation();
-        if (c.pageRegistry && typeof c.pageRegistry.clearSubviews === 'function') {
-          c.pageRegistry.clearSubviews();
-        } else {
-          UI.codexCovenantOpen = false;
-        }
-        triggerRender(true);
-      };
-    }
-    const signBtn = shell.bodyDiv.querySelector('[data-aw-cov-act="sign"]');
-    if (signBtn) {
-      signBtn.onclick = ev => {
-        ev.stopPropagation();
-        if (!UI._covChecks.every(Boolean)) return;
-        UI.covenantSigned = true;
-        if (typeof c.savePrefs === 'function') c.savePrefs();
-        if (c.pageRegistry && typeof c.pageRegistry.clearSubviews === 'function') {
-          c.pageRegistry.clearSubviews();
-        } else {
-          UI.codexCovenantOpen = false;
-        }
-        playCurtainReveal(modal || UI.codexModal, () => {
-          if (c.pageRegistry && typeof c.pageRegistry.pushSubview === 'function') {
-            c.pageRegistry.pushSubview('devStudio');
-          } else {
-            UI.codexDevOpen = true;
-          }
-          triggerRender(true);
-        });
-      };
+    const paneCtx = { formDiv, previewDiv, books, syncBooksAsync, rebuildStudio };
+    if (builtinPlugins[activeDomain]) {
+      builtinPlugins[activeDomain].mountPane(paneCtx);
+    } else if (activeDomain === '__manifest__') {
+      customPlugin.mountManifestPane(paneCtx);
+    } else {
+      customPlugin.mountCustomDomainPane(activeDomain, paneCtx);
     }
   }
 
   return {
     isDevEditionAvailable,
     isPlayerEdition,
-    ensureDevDraft,
-    applyEntryToDevDraft,
-    applyEntryToCreatureDraft,
-    applyEntryToPhenologyDraft,
-    applyEntryToCustomDraft,
+    ensureDevDraft: weatherPlugin.ensureDraft,
+    applyEntryToDevDraft: weatherPlugin.applyEntryToDraft,
+    applyEntryToCreatureDraft: creaturePlugin.applyEntryToDraft,
+    applyEntryToPhenologyDraft: phenologyPlugin.applyEntryToDraft,
+    applyEntryToCustomDraft: customPlugin.applyEntryToCustomDraft,
     openAndLoadEntry,
-    renderDevPreviewOnly,
-    playCurtainReveal,
+    renderDevPreviewOnly: weatherPlugin.renderPreview,
+    playCurtainReveal: covenantHelper.playCurtainReveal,
     renderDevStudioPane,
-    renderCovenantSubview
+    renderCovenantSubview: covenantHelper.renderCovenantSubview
   };
 }
 
