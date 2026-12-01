@@ -322,6 +322,8 @@ function createMapChangelogModal(ctx) {
     let cm = UI.changelogModal && UI.changelogModal.isConnected ? UI.changelogModal : doc.getElementById('__aw_changelog_modal__');
     if (!UI.changelogOpen) {
       if (cm && cm.style) cm.style.display = 'none';
+      if (cm && typeof cm.remove === 'function') cm.remove();
+      UI.changelogModal = null;
       return;
     }
     if (!cm) {

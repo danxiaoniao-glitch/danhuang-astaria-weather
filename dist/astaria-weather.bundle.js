@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '1.6.2-player-87fa930f';
+  const ASTARIA_BUILD_TOKEN = '1.6.2-player-73000d21';
 
 // ---- poolKernel.js ----
 // Domain-independent pool policy, weighted selection and floor history.
@@ -9555,7 +9555,6 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
 
 // ---- ui/host/domUtils.js ----
 // Shared stateless DOM/string/storage utilities and constants for UI modules.
-
 const PREFS_KEY = '__astaria_weather_prefs__';
 const AW_CHANGELOG_CUR_KEY = '__astaria_weather_changelog_cur__';
 const AW_CHANGELOG_PREV_KEY = '__astaria_weather_changelog_prev__';
@@ -9605,6 +9604,27 @@ function clampUi(v, lo, hi) {
   return Math.max(lo, Math.min(hi, n));
 }
 
+function setClassFlag(el, cls, on) {
+  if (!el || !el.classList) return;
+  const names = typeof el.className === 'string' ? el.className.split(/\s+/).filter(Boolean) : [];
+  const has = names.includes(cls) || (typeof el.classList.contains === 'function' && el.classList.contains(cls));
+  if (Boolean(on) === has) return;
+  if (on) {
+    if (typeof el.classList.add === 'function') el.classList.add(cls);
+    if (typeof el.className === 'string' && !el.className.split(/\s+/).includes(cls)) {
+      el.className = [...names, cls].join(' ');
+    }
+  } else {
+    if (typeof el.classList.remove === 'function') el.classList.remove(cls);
+    if (typeof el.className === 'string') {
+      const nextNames = names.filter(n => n !== cls);
+      if (nextNames.length && !el.className.split(/\s+/).includes(nextNames[0])) {
+        el.className = nextNames.join(' ');
+      }
+    }
+  }
+}
+
 function createInitialUiState(defaultBracket) {
   return {
     doc: null, canvas: null, overlayHost: null, svg: null, eternalVeil: null, fxCanvas: null,
@@ -9613,6 +9633,10 @@ function createInitialUiState(defaultBracket) {
     placeNamesById: {}, k: 0, ox: 0, oy: 0, estimated: false, estSize: null, msgId: null,
     snapshot: null, selectedRegionId: null, forecastMode: false, settingsOpen: false, modulesOpen: false,
     subRegOpen: false, subRegRegionId: '', detailSubRegionMap: {}, toolbarCollapsed: true,
+    toolbarOrientation: 'row', tokenStatsOpen: false,
+    subRegWidth: 340, subRegHeight: 420,
+    settingsWidth: 256, settingsMaxHeightPct: 62,
+    modulesWidth: 304, modulesMaxHeightPct: 58,
     windowScales: { subreg: 1, settings: 1, modules: 1 }, hudPos: {}, hudEditMode: false,
     hudEditTarget: 'toolbar', hudEditor: null, codexOpen: false, codexDomain: 'weather',
     creatureCodex: {
@@ -9650,13 +9674,20 @@ function loadUiPrefs(host, UI, helpers) {
     for (const k of ['astroCollapsed', 'candsCollapsed', 'showCornerBadge', 'modMapView', 'modTextFloat', 'modMemoAutoCollect', 'toolbarCollapsed', 'covenantSigned']) {
       if (typeof o[k] === 'boolean') UI[k] = o[k];
     }
-    if ((o.prefsVer && String(o.prefsVer) >= '1.5.3') || o.memoExplicit === true) {
+    if ((o.prefsVer && compareSemVer(String(o.prefsVer || '0.0.0'), '1.5.3') >= 0) || o.memoExplicit === true) {
       if (typeof o.modMemoBook === 'boolean') UI.modMemoBook = o.modMemoBook;
       UI.memoExplicit = Boolean(o.memoExplicit);
     } else { UI.modMemoBook = false; UI.memoExplicit = false; }
+    if (o.toolbarOrientation === 'row' || o.toolbarOrientation === 'col') UI.toolbarOrientation = o.toolbarOrientation;
     if (Number.isFinite(o.markerOpacity)) UI.markerOpacity = Math.max(0, Math.min(100, Math.round(o.markerOpacity)));
     if (Number.isFinite(o.cardWidth)) UI.cardWidth = Math.max(240, Math.min(540, Math.round(o.cardWidth)));
     if (Number.isFinite(o.cardMaxHeightPct)) UI.cardMaxHeightPct = Math.max(40, Math.min(92, Math.round(o.cardMaxHeightPct)));
+    if (Number.isFinite(o.subRegWidth)) UI.subRegWidth = Math.max(240, Math.min(560, Math.round(o.subRegWidth)));
+    if (Number.isFinite(o.subRegHeight)) UI.subRegHeight = Math.max(220, Math.min(680, Math.round(o.subRegHeight)));
+    if (Number.isFinite(o.settingsWidth)) UI.settingsWidth = Math.max(210, Math.min(520, Math.round(o.settingsWidth)));
+    if (Number.isFinite(o.settingsMaxHeightPct)) UI.settingsMaxHeightPct = Math.max(28, Math.min(94, Math.round(o.settingsMaxHeightPct)));
+    if (Number.isFinite(o.modulesWidth)) UI.modulesWidth = Math.max(240, Math.min(560, Math.round(o.modulesWidth)));
+    if (Number.isFinite(o.modulesMaxHeightPct)) UI.modulesMaxHeightPct = Math.max(28, Math.min(94, Math.round(o.modulesMaxHeightPct)));
     if (Number.isFinite(o.fontScale)) UI.fontScale = Math.max(0.85, Math.min(1.25, o.fontScale));
     if (Number.isFinite(o.badgeScale)) UI.badgeScale = Math.max(0.65, Math.min(1.30, Number(o.badgeScale.toFixed(2))));
     if (['serif', 'scroll', 'glass', 'clean'].includes(o.badgeTheme)) UI.badgeTheme = o.badgeTheme;
@@ -9689,12 +9720,16 @@ function saveUiPrefs(host, UI) {
     const st = getUiStorage(host);
     if (!st) return;
     st.setItem(PREFS_KEY, JSON.stringify({
-      prefsVer: '1.5.5', iconMode: UI.iconMode, fxLevel: UI.fxLevel, showVeil: UI.fxLevel !== 'off',
+      prefsVer: '1.6.2', iconMode: UI.iconMode, fxLevel: UI.fxLevel, showVeil: UI.fxLevel !== 'off',
       astroCollapsed: UI.astroCollapsed, candsCollapsed: UI.candsCollapsed, showCornerBadge: UI.showCornerBadge,
       markerOpacity: UI.markerOpacity, cardWidth: UI.cardWidth, cardMaxHeightPct: UI.cardMaxHeightPct,
+      subRegWidth: UI.subRegWidth, subRegHeight: UI.subRegHeight,
+      settingsWidth: UI.settingsWidth, settingsMaxHeightPct: UI.settingsMaxHeightPct,
+      modulesWidth: UI.modulesWidth, modulesMaxHeightPct: UI.modulesMaxHeightPct,
       fontScale: UI.fontScale, badgeScale: UI.badgeScale, badgeTheme: UI.badgeTheme, codexTheme: UI.codexTheme,
       modMapView: UI.modMapView, modTextFloat: UI.modTextFloat, modMemoBook: UI.modMemoBook,
       memoExplicit: UI.memoExplicit, modMemoAutoCollect: UI.modMemoAutoCollect, toolbarCollapsed: UI.toolbarCollapsed,
+      toolbarOrientation: UI.toolbarOrientation,
       textFloatFontSize: UI.textFloatFontSize, realismMode: UI.realismMode, weatherBracket: UI.weatherBracket,
       memoWidthPct: UI.memoWidthPct, memoHeightPct: UI.memoHeightPct, covenantSigned: UI.covenantSigned,
       windowScales: UI.windowScales, hudLayout: UI.hudPos
@@ -10179,6 +10214,7 @@ function bindCornerResizeGrip(ctx, grip, cardEl, cfg) {
   const UI = ctx && ctx.UI;
   const savePrefs = ctx && ctx.savePrefs;
   const applyCardSizing = ctx && ctx.applyCardSizing;
+  const updateHudOutline = ctx && ctx.updateHudOutline;
   const host = (ctx && ctx.host) || (typeof window !== 'undefined' ? window : null);
 
   const boxEl = cardEl;
@@ -10186,13 +10222,21 @@ function bindCornerResizeGrip(ctx, grip, cardEl, cfg) {
   const doc = (UI && UI.doc) || (boxEl && boxEl.ownerDocument);
   if (!targetGrip || !boxEl || !doc || !UI) return;
 
-  const conf = cfg || {
-    getW: () => UI.cardWidth,
-    setW: v => { UI.cardWidth = v; },
-    getH: () => UI.cardMaxHeightPct,
-    setH: v => { UI.cardMaxHeightPct = v; },
-    minW: 240, maxW: 540, minH: 40, maxH: 92, unit: 'pct'
-  };
+  const rawCfg = cfg || {};
+  const wKey = rawCfg.wKey || 'cardWidth';
+  const hKey = rawCfg.hKey || 'cardMaxHeightPct';
+  const getW = typeof rawCfg.getW === 'function' ? rawCfg.getW : () => UI[wKey];
+  const setW = typeof rawCfg.setW === 'function' ? rawCfg.setW : v => { UI[wKey] = v; };
+  const getH = typeof rawCfg.getH === 'function' ? rawCfg.getH : () => UI[hKey];
+  const setH = typeof rawCfg.setH === 'function' ? rawCfg.setH : v => { UI[hKey] = v; };
+  const unit = rawCfg.unit || rawCfg.heightMode || 'pct';
+  const minW = Number.isFinite(rawCfg.minW) ? rawCfg.minW : 240;
+  const maxW = Number.isFinite(rawCfg.maxW) ? rawCfg.maxW : 540;
+  const minH = Number.isFinite(rawCfg.minH) ? rawCfg.minH : 40;
+  const maxH = Number.isFinite(rawCfg.maxH) ? rawCfg.maxH : 92;
+  const resetW = typeof rawCfg.resetW === 'number' ? rawCfg.resetW : (cfg ? undefined : 350);
+  const resetH = typeof rawCfg.resetH === 'number' ? rawCfg.resetH : (cfg ? undefined : 76);
+  const hudKey = rawCfg.hudKey || '';
   const Win = doc.defaultView || host;
 
   const getPt = ev => {
@@ -10207,9 +10251,18 @@ function bindCornerResizeGrip(ctx, grip, cardEl, cfg) {
     if (UI.dragCleanup) UI.dragCleanup();
 
     const p0 = getPt(ev);
-    const startW = conf.getW();
-    const startPct = conf.getH();
+    const startW = getW();
+    const startPct = getH();
     const hostH = (UI.canvas && (UI.canvas.clientHeight || UI.canvas.offsetHeight)) || 600;
+    const hudPos = hudKey && UI.hudPos ? UI.hudPos[hudKey] : null;
+    const isLeftAnchored = Boolean(
+      (boxEl.style && boxEl.style.left && boxEl.style.left !== 'auto') ||
+      (hudPos && Number.isFinite(hudPos.x) && hudPos.x < 0.5 && !(boxEl.style && boxEl.style.right && boxEl.style.right !== 'auto'))
+    );
+    const isBottomAnchored = Boolean(
+      (boxEl.style && boxEl.style.bottom && boxEl.style.bottom !== 'auto') ||
+      (hudPos && Number.isFinite(hudPos.y) && hudPos.y > 0.65 && !(boxEl.style && boxEl.style.top && boxEl.style.top !== 'auto'))
+    );
     if (boxEl.classList && typeof boxEl.classList.add === 'function') boxEl.classList.add('aw-card--resizing');
     try {
       if (ev.pointerId != null && typeof targetGrip.setPointerCapture === 'function') {
@@ -10221,14 +10274,17 @@ function bindCornerResizeGrip(ctx, grip, cardEl, cfg) {
       if (mv.stopPropagation) mv.stopPropagation();
       if (mv.preventDefault) mv.preventDefault();
       const p1 = getPt(mv);
-      conf.setW(Math.max(conf.minW, Math.min(conf.maxW, Math.round(startW + (p0.x - p1.x)))));
-      if (conf.unit === 'px') {
-        conf.setH(Math.max(conf.minH, Math.min(conf.maxH, Math.round(startPct + (p1.y - p0.y)))));
+      const dx = isLeftAnchored ? (p1.x - p0.x) : (p0.x - p1.x);
+      const dy = isBottomAnchored ? (p0.y - p1.y) : (p1.y - p0.y);
+      setW(Math.max(minW, Math.min(maxW, Math.round(startW + dx))));
+      if (unit === 'px') {
+        setH(Math.max(minH, Math.min(maxH, Math.round(startPct + dy))));
       } else {
-        const deltaPct = ((p1.y - p0.y) / Math.max(240, hostH)) * 100;
-        conf.setH(Math.max(conf.minH, Math.min(conf.maxH, Math.round(startPct + deltaPct))));
+        const deltaPct = (dy / Math.max(240, hostH)) * 100;
+        setH(Math.max(minH, Math.min(maxH, Math.round(startPct + deltaPct))));
       }
       if (typeof applyCardSizing === 'function') applyCardSizing();
+      if (UI.hudEditMode && typeof updateHudOutline === 'function') updateHudOutline();
     };
 
     const targets = [doc];
@@ -10263,6 +10319,15 @@ function bindCornerResizeGrip(ctx, grip, cardEl, cfg) {
     });
   };
 
+  targetGrip.ondblclick = ev => {
+    if (ev && ev.stopPropagation) ev.stopPropagation();
+    if (UI.dragCleanup) UI.dragCleanup();
+    if (typeof resetW === 'number') setW(resetW);
+    if (typeof resetH === 'number') setH(resetH);
+    if (typeof applyCardSizing === 'function') applyCardSizing();
+    if (UI.hudEditMode && typeof updateHudOutline === 'function') updateHudOutline();
+    if (typeof savePrefs === 'function') savePrefs();
+  };
   targetGrip.onpointerdown = startDrag;
   targetGrip.onmousedown = startDrag;
   targetGrip.ontouchstart = startDrag;
@@ -10504,7 +10569,7 @@ function bindScopedConfirmEvents(containerEl, dialog, handlers) {
 // ---- ui/styles/uiStyles.js ----
 // Stylesheet registry for Map Overlay, Weather Forecast, Codex & Unitized Workbench UI.
 
-const STYLE_VER = '1.5.6-creature-polish-v2' + (typeof ASTARIA_BUILD_TOKEN === 'string' && ASTARIA_BUILD_TOKEN ? ':' + ASTARIA_BUILD_TOKEN : '');
+const STYLE_VER = '1.6.2-creature-polish-v2' + (typeof ASTARIA_BUILD_TOKEN === 'string' && ASTARIA_BUILD_TOKEN ? ':' + ASTARIA_BUILD_TOKEN : '');
 
 function ensureUiStyles(doc, host) {
   void host;
@@ -10536,18 +10601,24 @@ function ensureUiStyles(doc, host) {
         pointer-events: auto; user-select: none;
         transform-origin: top right;
       }
+      #__aw_toolbar__.aw-tb--col {
+        flex-direction: column; align-items: flex-end; flex-wrap: nowrap;
+        max-width: max-content;
+      }
+      #__aw_toolbar__.aw-tb--col.aw-tb--left {
+        align-items: flex-start;
+      }
       .aw-corner-pop {
         --aw-window-right: 10px;
-        --aw-window-max-height: min(var(--aw-window-height), calc((var(--aw-window-room-y, 100% - 62px)) / var(--aw-window-scale, 1)));
+        --aw-window-max-height: min(var(--aw-window-height), var(--aw-window-room-y, calc(100% - 62px)));
         position: absolute; top: 44px; right: var(--aw-window-right); box-sizing: border-box;
-        width: min(var(--aw-window-width), calc((var(--aw-window-room-x, 100% - 20px)) / var(--aw-window-scale, 1)));
+        width: min(var(--aw-window-width), var(--aw-window-room-x, calc(100% - 20px)));
         max-height: var(--aw-window-max-height);
         display: none; flex-direction: column; overflow: hidden;
-        transform-origin: top right; transform: scale(var(--aw-window-scale, 1));
       }
       .aw-corner-scroll {
-        min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
-        -webkit-overflow-scrolling: touch; padding: 8px 10px 38px;
+        flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
+        -webkit-overflow-scrolling: touch; padding: 8px 10px 10px;
       }
       #__aw_subreg_pop__ {
         z-index: 8932; --aw-window-width: 340px;
@@ -10581,11 +10652,24 @@ function ensureUiStyles(doc, host) {
       .aw-subreg-tabs .aw-chip { flex-shrink: 0; line-height: 1.35; white-space: nowrap; }
       .aw-subreg-list {
         flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
-        -webkit-overflow-scrolling: touch; padding: 7px 10px 30px;
+        -webkit-overflow-scrolling: touch; padding: 7px 10px 10px;
         display: flex; flex-direction: column; gap: 6px;
       }
-      .aw-corner-pop > .aw-resize-grip {
-        position: absolute; left: 5px; bottom: 5px; margin: 0; float: none; z-index: 4;
+      .aw-pop-foot, .aw-detail-foot {
+        flex-shrink: 0;
+        display: flex; align-items: center; justify-content: flex-start; gap: 8px;
+        padding: 3px 7px 5px;
+        border-top: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 30%, transparent);
+        background: color-mix(in srgb, var(--theme-card-bg, rgba(248, 241, 226, 0.96)) 94%, transparent);
+      }
+      .aw-detail-foot {
+        margin: 8px -12px -14px; padding: 4px 8px 6px;
+      }
+      .aw-pop-foot .aw-resize-grip, .aw-detail-foot .aw-resize-grip {
+        position: static; float: none; margin: 0; width: 22px; height: 22px; flex-shrink: 0; z-index: 4;
+      }
+      .aw-pop-foot-hint {
+        font-size: 9.5px; color: var(--theme-text-muted, #7d6b56); opacity: 0.78; user-select: none;
       }
       .aw-subreg-row {
         display: flex; flex-direction: column; gap: 4px; padding: 7px 9px; border-radius: 8px; min-width: 0;
@@ -10610,6 +10694,7 @@ function ensureUiStyles(doc, host) {
       }
       .aw-subreg-bar-fill { display: block; height: 100%; border-radius: 999px; }
       .aw-btn {
+        position: relative;
         display: inline-flex; align-items: center; gap: 5px;
         padding: 5px 11px; border-radius: 999px; cursor: pointer;
         font-size: 11.5px; font-weight: 600; letter-spacing: 0.3px;
@@ -10619,6 +10704,45 @@ function ensureUiStyles(doc, host) {
         box-shadow: 0 2px 10px rgba(0,0,0,0.22);
         backdrop-filter: blur(4px);
         transition: all 0.16s ease;
+      }
+      .aw-red-dot {
+        position: absolute; top: -3px; right: -3px;
+        width: 8px; height: 8px; border-radius: 50%;
+        background: #e11d48;
+        border: 1.5px solid var(--theme-card-bg, #fffaf0);
+        box-shadow: 0 0 0 1px rgba(225, 29, 72, 0.32);
+        pointer-events: none;
+      }
+      .aw-ver-card {
+        display: flex; flex-direction: column; gap: 4px;
+        padding: 7px 8px; border-radius: 8px;
+        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 42%, transparent);
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.10)) 72%, transparent);
+      }
+      .aw-ver-row {
+        display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;
+        font-size: 10.5px; line-height: 1.45;
+      }
+      .aw-ver-badge {
+        display: inline-flex; align-items: center; gap: 3px;
+        padding: 1px 6px; border-radius: 999px; font-size: 9.5px; font-weight: 700; white-space: nowrap;
+      }
+      .aw-ver-badge--ok {
+        background: rgba(22, 163, 74, 0.14); color: #15803d;
+        border: 1px solid rgba(22, 163, 74, 0.35);
+      }
+      .aw-ver-badge--warn {
+        background: rgba(217, 119, 6, 0.14); color: #b45309;
+        border: 1px solid rgba(217, 119, 6, 0.4);
+      }
+      .aw-ver-badge--err {
+        background: rgba(220, 38, 38, 0.14); color: #b91c1c;
+        border: 1px solid rgba(220, 38, 38, 0.42);
+      }
+      .aw-ver-hint {
+        font-size: 10px; line-height: 1.48; padding: 4px 6px; border-radius: 6px;
+        background: rgba(217, 119, 6, 0.10); color: #92400e;
+        border-left: 2.5px solid #d97706;
       }
       .aw-btn:hover { filter: brightness(1.05); transform: translateY(-1px); }
       .aw-btn--active {
@@ -11341,17 +11465,31 @@ function ensureUiStyles(doc, host) {
         position: absolute; box-sizing: border-box; border: 1.5px dashed var(--theme-card-border, #9d7855);
         border-radius: 8px; cursor: grab;
       }
-      .aw-layout-handle { position: absolute; bottom: 3px; width: 28px; height: 28px; border-radius: 7px; touch-action: none; }
-      [data-aw-layout-move] { cursor: grab; left: 3px; }
-      [data-aw-layout-scale] { cursor: nwse-resize; right: 3px; }
-      .aw-layout-outline--corner [data-aw-layout-move] { left: auto; right: 3px; }
-      [data-aw-layout-scale][data-direction="sw"] { right: auto; left: 3px; cursor: nesw-resize; }
-      [data-aw-layout-scale][data-direction="ne"] { bottom: auto; top: 3px; cursor: nesw-resize; }
+      .aw-layout-handle {
+        position: absolute; width: 26px; height: 26px; border-radius: 7px; touch-action: none;
+        display: inline-flex; align-items: center; justify-content: center; z-index: 2; padding: 0;
+      }
+      [data-aw-layout-move] { cursor: grab; top: -12px; right: 2px; left: auto; bottom: auto; }
+      .aw-layout-outline--left [data-aw-layout-move] { right: auto; left: 2px; }
+      .aw-layout-outline--flip-y [data-aw-layout-move] { top: auto; bottom: -14px; }
+      [data-aw-layout-scale] { cursor: nwse-resize; right: -10px; bottom: -10px; left: auto; top: auto; }
+      [data-aw-layout-scale][data-direction="sw"] { right: auto; left: -10px; bottom: -10px; top: auto; cursor: nesw-resize; }
+      [data-aw-layout-scale][data-direction="ne"] { bottom: auto; top: -10px; right: -10px; left: auto; cursor: nesw-resize; }
+      .aw-layout-outline--edge-x [data-aw-layout-scale][data-direction="sw"] { left: 2px; }
+      .aw-layout-outline--edge-x [data-aw-layout-scale][data-direction="se"],
+      .aw-layout-outline--edge-x [data-aw-layout-scale][data-direction="ne"] { right: 2px; }
+      .aw-layout-outline--edge-y [data-aw-layout-scale][data-direction="sw"],
+      .aw-layout-outline--edge-y [data-aw-layout-scale][data-direction="se"] { bottom: 2px; }
+      .aw-layout-outline--edge-y [data-aw-layout-scale][data-direction="ne"] { top: 2px; }
+      .aw-pop--left .aw-pop-foot { justify-content: flex-end; flex-direction: row-reverse; }
+      .aw-mod-token-details {
+        margin: 0 0 4px;
+      }
       .aw-mod-token-stats {
-        margin: 0 0 4px; padding: 4px 7px; border-radius: 6px;
+        margin: 3px 0 0; padding: 5px 7px; border-radius: 6px;
         border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 32%, transparent);
         background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.12)) 70%, transparent);
-        color: var(--theme-text-secondary, #5a4632); font-size: 10px; line-height: 1.45;
+        color: var(--theme-text-secondary, #5a4632); font-size: 10px; line-height: 1.48;
       }
       .aw-token-details > summary {
         cursor: pointer; user-select: none; list-style: none;
@@ -11888,13 +12026,11 @@ function dirTreeFindClosest(node, stopRoot, predicate) {
   return null;
 }
 
-function renderDirectoryTreeHtml(config) {
+function renderDirectoryTreeInnerHtml(config) {
   const cfg = config || {};
   const mode = cfg.mode === 'grouped-tree' ? 'grouped-tree' : 'flat';
   const items = Array.isArray(cfg.items) ? cfg.items : [];
   const headerSlotHtml = cfg.headerSlotHtml || '';
-  const listClass = cfg.listClass ? `aw-codex-list ${cfg.listClass}` : 'aw-codex-list';
-  const listAttrs = cfg.listAttrs ? ` ${cfg.listAttrs}` : '';
   const emptyText = cfg.emptyText != null ? cfg.emptyText : '当前筛选条件下暂无条目。';
   const resetActionHtml = cfg.resetActionHtml || '';
   const renderItem = typeof cfg.renderItemHtml === 'function'
@@ -11932,7 +12068,14 @@ function renderDirectoryTreeHtml(config) {
     bodyHtml = items.map((item, idx) => renderItem(item, idx)).join('');
   }
 
-  return `<div class="${listClass}"${listAttrs}>${headerSlotHtml}${bodyHtml}</div>`;
+  return `${headerSlotHtml}${bodyHtml}`;
+}
+
+function renderDirectoryTreeHtml(config) {
+  const cfg = config || {};
+  const listClass = cfg.listClass ? `aw-codex-list ${cfg.listClass}` : 'aw-codex-list';
+  const listAttrs = cfg.listAttrs ? ` ${cfg.listAttrs}` : '';
+  return `<div class="${listClass}"${listAttrs}>${renderDirectoryTreeInnerHtml(cfg)}</div>`;
 }
 
 function bindDirectoryTreeEvents(listEl, config) {
@@ -11940,8 +12083,8 @@ function bindDirectoryTreeEvents(listEl, config) {
   const cfg = config || {};
   const pickAttr = cfg.pickAttrName || 'data-aw-dir-pick';
 
-  if (cfg.savedScrollTop != null && Number(cfg.savedScrollTop) > 0) {
-    listEl.scrollTop = Number(cfg.savedScrollTop);
+  if (cfg.savedScrollTop != null && Number.isFinite(Number(cfg.savedScrollTop))) {
+    listEl.scrollTop = Math.max(0, Number(cfg.savedScrollTop));
   }
 
   listEl.onclick = ev => {
@@ -12013,15 +12156,39 @@ function bindDirectoryTreeEvents(listEl, config) {
 function mountOrUpdateDirectoryTree(containerEl, config) {
   if (!containerEl) return null;
   const cfg = config || {};
-  const prevListEl = containerEl.querySelector ? containerEl.querySelector('.aw-codex-list') : null;
-  const prevScrollTop = cfg.savedScrollTop != null
-    ? Number(cfg.savedScrollTop) || 0
-    : (cfg.preserveScroll !== false && prevListEl ? (prevListEl.scrollTop || 0) : 0);
+  const isSelfList = Boolean(containerEl.classList && containerEl.classList.contains('aw-codex-list'));
+  const oldListEl = isSelfList
+    ? containerEl
+    : (containerEl.querySelector ? containerEl.querySelector('.aw-codex-list') : null);
 
-  containerEl.innerHTML = renderDirectoryTreeHtml(cfg);
+  const hasExplicitScroll = cfg.savedScrollTop != null && Number.isFinite(Number(cfg.savedScrollTop));
+  const liveScroll = oldListEl && Number(oldListEl.scrollTop) > 0 ? Number(oldListEl.scrollTop) : 0;
+  const cachedScroll = Number(containerEl._awLastListScrollTop) > 0 ? Number(containerEl._awLastListScrollTop) : 0;
+  const targetScroll = hasExplicitScroll
+    ? Math.max(0, Number(cfg.savedScrollTop))
+    : (cfg.preserveScroll !== false ? (liveScroll || cachedScroll) : 0);
 
-  const newListEl = (containerEl.querySelector ? containerEl.querySelector('.aw-codex-list') : null) || containerEl;
-  return bindDirectoryTreeEvents(newListEl, Object.assign({}, cfg, { savedScrollTop: prevScrollTop }));
+  let newListEl;
+  if (isSelfList) {
+    containerEl.innerHTML = renderDirectoryTreeInnerHtml(cfg);
+    newListEl = containerEl;
+  } else {
+    containerEl.innerHTML = renderDirectoryTreeHtml(cfg);
+    newListEl = (containerEl.querySelector ? containerEl.querySelector('.aw-codex-list') : null) || containerEl;
+  }
+
+  containerEl._awLastListScrollTop = targetScroll;
+  const bound = bindDirectoryTreeEvents(newListEl, Object.assign({}, cfg, { savedScrollTop: targetScroll }));
+  newListEl.scrollTop = targetScroll;
+
+  if (typeof newListEl.addEventListener === 'function' && !newListEl._awScrollTracked) {
+    newListEl._awScrollTracked = true;
+    newListEl.addEventListener('scroll', () => {
+      containerEl._awLastListScrollTop = newListEl.scrollTop;
+    }, { passive: true });
+  }
+
+  return bound;
 }
 
 function createDirectoryTreeUnit(defaultConfig) {
@@ -12785,28 +12952,58 @@ function createTokenStatsHelper(ctx) {
     };
   }
 
-  function computeCurrentTokenStats() {
+  function computeCurrentTokenStats(overrideOpts) {
     const UI = getUi();
     const opts = getOpts();
-    const rMode = typeof opts.getRealismMode === 'function' ? (opts.getRealismMode() || UI.realismMode) : UI.realismMode;
-    const pureChassis = typeof opts.getPureChassisMode === 'function' ? Boolean(opts.getPureChassisMode()) : false;
-    const bRaw = typeof opts.getWeatherBracket === 'function' ? (opts.getWeatherBracket() || UI.weatherBracket) : UI.weatherBracket;
+    const api = opts.api;
+    const prefs = api?.store?.getPrefs ? (api.store.getPrefs() || {}) : null;
+    const ov = overrideOpts || {};
+    const rMode = ov.realismMode
+      || (prefs && prefs.realismMode)
+      || (typeof opts.getRealismMode === 'function' ? (opts.getRealismMode() || UI.realismMode) : UI.realismMode);
+    const pureChassis = ov.pureChassisMode !== undefined
+      ? Boolean(ov.pureChassisMode)
+      : (prefs && prefs.pureChassisMode !== undefined
+        ? Boolean(prefs.pureChassisMode)
+        : (typeof opts.getPureChassisMode === 'function' ? Boolean(opts.getPureChassisMode()) : false));
+    const bRaw = ov.weatherBracket || ov.bracketPair
+      || (prefs && prefs.weatherBracket)
+      || (typeof opts.getWeatherBracket === 'function' ? (opts.getWeatherBracket() || UI.weatherBracket) : UI.weatherBracket);
     const bPair = resolveBracketPair(bRaw);
-    const cBrief = typeof opts.getContinentBrief === 'function' ? opts.getContinentBrief() !== false : true;
-    const srBrief = typeof opts.getSubRegionBrief === 'function' ? opts.getSubRegionBrief() !== false : true;
-    const tStats = typeof opts.getTokenStats === 'function'
-      ? opts.getTokenStats(rMode, bPair.raw, cBrief, srBrief)
-      : resolveFallbackTokenStats(UI.snapshot, {
+    const cBrief = ov.continentBrief !== undefined
+      ? Boolean(ov.continentBrief)
+      : (prefs && prefs.continentBrief !== undefined
+        ? prefs.continentBrief !== false
+        : (typeof opts.getContinentBrief === 'function' ? opts.getContinentBrief() !== false : true));
+    const srBrief = ov.subRegionBrief !== undefined
+      ? Boolean(ov.subRegionBrief)
+      : (prefs && prefs.subRegionBrief !== undefined
+        ? prefs.subRegionBrief !== false
+        : (typeof opts.getSubRegionBrief === 'function' ? opts.getSubRegionBrief() !== false : true));
+    const tStats = api?.injection?.previewTokenStats
+      ? api.injection.previewTokenStats(Object.assign({
         realismMode: rMode,
+        weatherBracket: bPair.raw,
         bracketPair: bPair.raw,
         continentBrief: cBrief,
         subRegionBrief: srBrief,
         pureChassisMode: pureChassis
-      });
-    const hasCreature = typeof opts.getCreatureState === 'function';
-    const creatureEnabled = hasCreature && (typeof opts.getCreatureEnabled === 'function'
-      ? Boolean(opts.getCreatureEnabled())
-      : Boolean(opts.getCreatureState()?.enabled));
+      }, ov))
+      : (typeof opts.getTokenStats === 'function'
+        ? opts.getTokenStats(rMode, bPair.raw, cBrief, srBrief)
+        : resolveFallbackTokenStats(UI.snapshot, {
+          realismMode: rMode,
+          bracketPair: bPair.raw,
+          continentBrief: cBrief,
+          subRegionBrief: srBrief,
+          pureChassisMode: pureChassis
+        }));
+    const hasCreature = Boolean(api?.pool?.isDomainEnabled || typeof opts.getCreatureState === 'function');
+    const creatureEnabled = hasCreature && (api?.pool?.isDomainEnabled
+      ? Boolean(api.pool.isDomainEnabled('creature'))
+      : (typeof opts.getCreatureEnabled === 'function'
+        ? Boolean(opts.getCreatureEnabled())
+        : Boolean(opts.getCreatureState?.()?.enabled)));
 
     let extraItems = [];
     if (c.pageRegistry && typeof c.pageRegistry.getExtraTokenItems === 'function') {
@@ -12848,12 +13045,9 @@ function createTokenStatsHelper(ctx) {
           <span>${Number(item.chars) || 0} 字 · 约 ${Number(item.tokens) || 0} Tokens</span>
         </div>`).join('');
 
-    return `<details class="aw-mod-token-stats aw-token-details" data-aw-token-stats="1"${extraAttr ? ` ${extraAttr}` : ''}${isOpen ? ' open' : ''}>
-      <summary class="aw-token-summary" data-aw-token-summary="1">
-        <span>Token 公示：本轮实算约 <b>${totalTokens}</b> Tokens（${totalChars} 字）</span>
-        <span class="aw-token-summary-hint">含天象/物候/生物动态明细 ▾</span>
-      </summary>
-      <div class="aw-token-breakdown" data-aw-token-breakdown="1">
+    return `<details class="aw-mod-details aw-mod-token-details aw-token-details" data-aw-token-stats="1" data-aw-token-details="1"${extraAttr ? ` ${extraAttr}` : ''}${isOpen ? ' open' : ''}>
+      <summary>下一轮Token上传公示 <span class="aw-token-summary-hint" style="opacity:0.72;font-weight:500">（Token 公示：本轮实算约 <b>${totalTokens}</b> Tokens · ${totalChars} 字 · 含天象/物候/生物动态明细 ▾）</span></summary>
+      <div class="aw-mod-token-stats aw-token-breakdown" data-aw-token-breakdown="1">
         <div class="aw-token-row">
           <span><b>天象底盘</b>（时间/地点/气候基线/星穹/${pureChassis ? '纯底盘留白' : (rMode === 'realism' ? '最真实演算' : '氛围感规则')}）</span>
           <span>${atmosBaseChars} 字 · 约 ${atmosBaseTokens} Tokens</span>
@@ -12895,7 +13089,7 @@ function createTokenStatsHelper(ctx) {
 
   function bindTokenStatsToggle(containerEl, onToggle) {
     if (!containerEl || !containerEl.querySelector) return null;
-    const statsEl = containerEl.querySelector('[data-aw-token-stats]');
+    const statsEl = containerEl.querySelector('[data-aw-token-details], [data-aw-token-stats]');
     if (!statsEl) return null;
     statsEl.ontoggle = () => {
       if (typeof onToggle === 'function') onToggle(Boolean(statsEl.open), statsEl);
@@ -13550,6 +13744,53 @@ function createHudAppletRegistry(initialOpts) {
     return localApplets.delete(String(id || ''));
   }
 
+  function registerChatPortal(spec) {
+    if (!spec || !spec.id) return false;
+    const id = String(spec.id).trim();
+    if (!id) return false;
+    localPortals.set(id, Object.assign({ id, order: 100 }, spec));
+    return true;
+  }
+
+  function unregisterChatPortal(id) {
+    return localPortals.delete(String(id || ''));
+  }
+
+  function mountChatPortals(doc) {
+    if (!doc || typeof doc.getElementById !== 'function') return 0;
+    const menu = doc.getElementById('extensionsMenu');
+    if (!menu) return 0;
+    let mounted = 0;
+    for (const portal of getChatPortals()) {
+      if (typeof portal.mount === 'function') {
+        try {
+          portal.mount(menu, doc);
+          mounted++;
+        } catch (e) { /* isolate custom portal errors */ }
+        continue;
+      }
+      const itemId = String(portal.elementId || `__aw_portal_${portal.id}__`);
+      let el = doc.getElementById(itemId);
+      if (!el) {
+        el = doc.createElement('div');
+        el.id = itemId;
+        el.className = portal.className || 'list-group-item flex-container flexGap5 interactable';
+        if (typeof el.setAttribute === 'function') el.setAttribute('data-aw-chat-portal', portal.id);
+        el.innerHTML = portal.html || `<span>${String(portal.label || portal.id)}</span>`;
+        if (typeof portal.onClick === 'function' && typeof el.addEventListener === 'function') {
+          el.addEventListener('click', ev => {
+            try { portal.onClick(ev, doc); } catch (e) { /* ignore */ }
+          });
+        }
+        menu.appendChild(el);
+      } else if (el.parentElement !== menu) {
+        menu.appendChild(el);
+      }
+      mounted++;
+    }
+    return mounted;
+  }
+
   function getCustomApplets() {
     const merged = new Map();
     for (const [k, v] of GLOBAL_HUD_APPLETS.entries()) merged.set(k, v);
@@ -13676,26 +13917,38 @@ function createHudAppletRegistry(initialOpts) {
       }
     }
 
-    if (!UI.windowScales) UI.windowScales = { subreg: 1, settings: 1, modules: 1 };
-    const cornerPairs = [
-      ['subreg', UI.subRegPop],
-      ['settings', UI.settingsPop],
-      ['modules', UI.modulesPop]
-    ];
-
-    for (const applet of getCustomApplets()) {
-      if (applet.isCornerPop === false) continue;
-      const el = resolveAppletElement(applet, c);
-      if (el) {
-        if (!Number.isFinite(UI.windowScales[applet.id])) UI.windowScales[applet.id] = 1;
-        cornerPairs.push([applet.id, el]);
+    const cornerDims = {
+      subreg: {
+        w: `${Number.isFinite(UI.subRegWidth) ? UI.subRegWidth : 340}px`,
+        h: `${Number.isFinite(UI.subRegHeight) ? UI.subRegHeight : 420}px`
+      },
+      settings: {
+        w: `${Number.isFinite(UI.settingsWidth) ? UI.settingsWidth : 256}px`,
+        h: `${Number.isFinite(UI.settingsMaxHeightPct) ? UI.settingsMaxHeightPct : 62}%`
+      },
+      modules: {
+        w: `${Number.isFinite(UI.modulesWidth) ? UI.modulesWidth : 304}px`,
+        h: `${Number.isFinite(UI.modulesMaxHeightPct) ? UI.modulesMaxHeightPct : 58}%`
+      }
+    };
+    for (const [key, el] of [['subreg', UI.subRegPop], ['settings', UI.settingsPop], ['modules', UI.modulesPop]]) {
+      if (el && el.style && typeof el.style.setProperty === 'function') {
+        el.style.setProperty('--aw-font-scale', String(UI.fontScale));
+        el.style.setProperty('--aw-window-width', cornerDims[key].w);
+        el.style.setProperty('--aw-window-height', cornerDims[key].h);
+        if (typeof el.style.removeProperty === 'function') el.style.removeProperty('--aw-window-scale');
+        el.style.transform = '';
       }
     }
 
-    for (const [key, el] of cornerPairs) {
+    if (!UI.windowScales) UI.windowScales = { subreg: 1, settings: 1, modules: 1 };
+    for (const applet of getCustomApplets()) {
+      if (applet.isCornerPop === false) continue;
+      const el = resolveAppletElement(applet, c);
       if (el && el.style && typeof el.style.setProperty === 'function') {
+        if (!Number.isFinite(UI.windowScales[applet.id])) UI.windowScales[applet.id] = 1;
         el.style.setProperty('--aw-font-scale', String(UI.fontScale));
-        el.style.setProperty('--aw-window-scale', String(Number.isFinite(UI.windowScales[key]) ? UI.windowScales[key] : 1));
+        el.style.setProperty('--aw-window-scale', String(UI.windowScales[applet.id]));
       }
     }
   }
@@ -13730,6 +13983,9 @@ function createHudAppletRegistry(initialOpts) {
   return {
     registerApplet,
     unregisterApplet,
+    registerChatPortal,
+    unregisterChatPortal,
+    mountChatPortals,
     getCustomApplets,
     getApplet,
     getChatPortals,
@@ -13760,8 +14016,18 @@ function createDevStudioController(ctx) {
     else if (typeof c.requestRender === 'function') c.requestRender(force);
   }
 
+  function getAuthoringMeta() {
+    const apiMeta = getOpts().api?.authoring?.getDomainMeta?.('weather');
+    return {
+      DEV_TIER_META: (apiMeta && apiMeta.DEV_TIER_META) || DEV_TIER_META,
+      COVENANT_CLAUSES: (apiMeta && apiMeta.COVENANT_CLAUSES) || COVENANT_CLAUSES,
+      createDefaultDevForm: (apiMeta && apiMeta.createDefaultDevForm) || createDefaultDevForm,
+      buildAuthoringGuideText: (apiMeta && apiMeta.buildAuthoringGuideText) || buildAuthoringGuideText
+    };
+  }
+
   function isDevEditionAvailable() {
-    return typeof buildTavernWorldbookEntry === 'function';
+    return Boolean(getOpts().api?.authoring?.previewEntry) || typeof buildTavernWorldbookEntry === 'function';
   }
 
   function isPlayerEdition() {
@@ -13770,15 +14036,16 @@ function createDevStudioController(ctx) {
 
   function ensureDevDraft() {
     const UI = getUI();
-    if (!UI.devForm) UI.devForm = createDefaultDevForm();
+    if (!UI.devForm) UI.devForm = getAuthoringMeta().createDefaultDevForm();
     return UI.devForm;
   }
 
   function applyEntryToDevDraft(entry) {
     const f = ensureDevDraft();
+    const { DEV_TIER_META: tierMeta } = getAuthoringMeta();
     if (!entry) return f;
     f.name = entry.name || '';
-    if (entry.tier && DEV_TIER_META && DEV_TIER_META[entry.tier]) {
+    if (entry.tier && tierMeta && tierMeta[entry.tier]) {
       f.tier = entry.tier;
     }
     if (entry.iconKey) f.icon = entry.iconKey;
@@ -13801,8 +14068,12 @@ function createDevStudioController(ctx) {
   function renderDevPreviewOnly(previewEl, f) {
     if (!previewEl || !isDevEditionAvailable()) return;
     const UI = getUI();
-    const rawContent = buildLoreEntryContent(f);
-    const meta = DEV_TIER_META[f.tier] || DEV_TIER_META.region;
+    const opts = getOpts();
+    const { DEV_TIER_META: tierMeta, buildAuthoringGuideText: getGuideText } = getAuthoringMeta();
+    const preview = opts.api?.authoring?.previewEntry ? opts.api.authoring.previewEntry('weather', f) : null;
+    const rawContent = preview ? preview.content : buildLoreEntryContent(f);
+    const meta = tierMeta[f.tier] || tierMeta.region;
+    const entryTitle = (preview && preview.title) || `[DLC][${meta.cat}][${f.name || '未命名天象'}]`;
     const themeCls = `aw-codex-reader--${UI.codexTheme || 'journal'}`;
     let html = `<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
       <b style="font-size:12px">实时图鉴预览（${esc(CODEX_THEMES.find(x => x[0] === UI.codexTheme)?.[1] || '手札')}）</b>
@@ -13820,7 +14091,7 @@ function createDevStudioController(ctx) {
       ${previewImgHtml}
       ${formatLoreSections(rawContent, f.name, f.summary, UI.codexTheme)}
     </div>`;
-    html += `<div><div class="aw-sec-label">即将写入世界书的标准原文（标题: [DLC][${esc(meta.cat)}][${esc(f.name || '未命名天象')}]）</div><div class="aw-dev-raw">${esc(rawContent)}</div></div>`;
+    html += `<div><div class="aw-sec-label">即将写入世界书的标准原文（标题: ${esc(entryTitle)}）</div><div class="aw-dev-raw">${esc(rawContent)}</div></div>`;
     previewEl.innerHTML = html;
 
     const prevImg = previewEl.querySelector('.aw-codex-img');
@@ -13849,7 +14120,7 @@ function createDevStudioController(ctx) {
         ev.stopPropagation();
         try {
           const nav = (UI.doc && UI.doc.defaultView && UI.doc.defaultView.navigator) || (typeof navigator !== 'undefined' ? navigator : null);
-          if (nav && nav.clipboard && typeof nav.clipboard.writeText === 'function') nav.clipboard.writeText(buildAuthoringGuideText());
+          if (nav && nav.clipboard && typeof nav.clipboard.writeText === 'function') nav.clipboard.writeText(getGuideText());
           f.statusMsg = '已复制《二创天象兼容格式规范》到剪贴板';
         } catch (e) { f.statusMsg = '已生成二创规范'; }
         const stEl = previewEl.parentElement && previewEl.parentElement.querySelector ? previewEl.parentElement.querySelector('[data-aw-dev-status]') : null;
@@ -13912,8 +14183,11 @@ function createDevStudioController(ctx) {
     const UI = getUI();
     const host = getHost();
     const opts = getOpts();
+    const { DEV_TIER_META: tierMeta, COVENANT_CLAUSES: covClauses, createDefaultDevForm: createForm } = getAuthoringMeta();
     const f = ensureDevDraft();
-    const books = listAvailableWorldbooks(host);
+    const books = Array.isArray(UI._devBooksCache) && UI._devBooksCache.length
+      ? UI._devBooksCache
+      : listAvailableWorldbooks(host);
     if (!f.targetBook && books.length) f.targetBook = books[0];
 
     shell.bodyDiv.setAttribute('class', 'aw-dev-wrap');
@@ -13943,7 +14217,7 @@ function createDevStudioController(ctx) {
     fh += `<div style="display:grid;grid-template-columns:1.2fr 0.9fr 0.9fr;gap:6px">
       <div class="aw-dev-row"><label>天象名称</label><input type="text" class="aw-dev-inp" placeholder="如：霜星坠野" value="${esc(f.name)}" data-aw-dev-inp="name"></div>
       <div class="aw-dev-row"><label>天象层级</label><select class="aw-dev-sel" data-aw-dev-sel="tier">
-        ${Object.entries(DEV_TIER_META).map(([k, v]) => `<option value="${k}" ${f.tier === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}
+        ${Object.entries(tierMeta).map(([k, v]) => `<option value="${k}" ${f.tier === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}
       </select></div>
       <div class="aw-dev-row"><label>气象图标</label><select class="aw-dev-sel" data-aw-dev-sel="icon">
         <option value="auto" ${f.icon === 'auto' ? 'selected' : ''}>自动推演</option>
@@ -14009,6 +14283,24 @@ function createDevStudioController(ctx) {
     shell.bodyDiv.appendChild(previewDiv);
     renderDevPreviewOnly(previewDiv, f);
 
+    if (opts.api?.authoring?.listWritableBooks) {
+      Promise.resolve(opts.api.authoring.listWritableBooks()).then(nextBooks => {
+        if (!Array.isArray(nextBooks)) return;
+        const prevSig = books.join('\n');
+        const nextSig = nextBooks.join('\n');
+        UI._devBooksCache = nextBooks.slice();
+        if (prevSig === nextSig) return;
+        if (!f.targetBook && nextBooks.length) f.targetBook = nextBooks[0];
+        const sel = formDiv.querySelector('[data-aw-dev-sel="targetBook"]');
+        if (sel) {
+          let optHtml = '';
+          if (!nextBooks.length) optHtml = '<option value="">(暂未发现已有世界书，可切到新建)</option>';
+          else nextBooks.forEach(b => { optHtml += `<option value="${esc(b)}" ${f.targetBook === b ? 'selected' : ''}>${esc(b)}</option>`; });
+          sel.innerHTML = optHtml;
+        }
+      }).catch(() => {});
+    }
+
     ['pointerdown', 'mousedown', 'touchstart', 'keydown', 'keyup'].forEach(evt => {
       formDiv.addEventListener(evt, ev => { if (ev && ev.stopPropagation) ev.stopPropagation(); });
     });
@@ -14060,10 +14352,10 @@ function createDevStudioController(ctx) {
             UI.codexDevOpen = false;
             UI.codexCovenantOpen = true;
           }
-          UI._covChecks = (COVENANT_CLAUSES || []).map(() => true);
+          UI._covChecks = (covClauses || []).map(() => true);
           triggerRender(true);
         } else if (act === 'reset') {
-          UI.devForm = createDefaultDevForm();
+          UI.devForm = createForm();
           UI.devForm.bookMode = f.bookMode;
           UI.devForm.targetBook = f.targetBook;
           UI.devForm.newBookName = f.newBookName;
@@ -14076,18 +14368,27 @@ function createDevStudioController(ctx) {
             }
           } catch (e) { /* ignore */ }
         } else if (act === 'save') {
-          Promise.resolve(savePhenomenonToWorldbook(host, f)).then(res => {
+          const useApiSave = Boolean(opts.api?.authoring?.saveEntry);
+          const saveP = useApiSave
+            ? opts.api.authoring.saveEntry('weather', f)
+            : savePhenomenonToWorldbook(host, f);
+          Promise.resolve(saveP).then(res => {
             if (!res || !res.ok) {
               f.statusMsg = (res && res.error) || '写入失败';
               const stEl = formDiv.querySelector('[data-aw-dev-status]');
               if (stEl) stEl.textContent = f.statusMsg;
               return;
             }
-            f.statusMsg = `✓ 已${res.replaced ? '更新' : '新增'} ${res.entryName} -> ${res.book}（共${res.count}条）` +
+            const bookName = res.bookName || res.book || '';
+            f.statusMsg = `✓ 已${res.replaced ? '更新' : '新增'} ${res.entryName} -> ${bookName}（共${res.count}条）` +
               (f.bindGlobal
                 ? ' · 已挂载全局世界书！请记得刷新网页（或点击上方「🔄 刷新网页生效」），只有刷新网页后脚本才会重新读取世界书，从而搜索到新增条目。'
                 : ' · 请记得在启用目标世界书后刷新网页，只有刷新网页后脚本才会重新读取，从而搜索到新增条目。');
-            const refreshP = typeof opts.refreshCatalog === 'function' ? opts.refreshCatalog() : Promise.resolve();
+            const refreshP = useApiSave
+              ? Promise.resolve()
+              : (opts.api?.domains?.refreshCatalogs
+                ? opts.api.domains.refreshCatalogs(true)
+                : (typeof opts.refreshCatalog === 'function' ? opts.refreshCatalog() : Promise.resolve()));
             Promise.resolve(refreshP).then(() => {
               const stEl = formDiv.querySelector('[data-aw-dev-status]');
               if (stEl) stEl.textContent = f.statusMsg;
@@ -14104,7 +14405,7 @@ function createDevStudioController(ctx) {
     if (!shell) return;
     const UI = getUI();
     shell.bodyDiv.setAttribute('class', 'aw-covenant-wrap');
-    const clauses = Array.isArray(COVENANT_CLAUSES) ? COVENANT_CLAUSES : [];
+    const clauses = Array.isArray(getAuthoringMeta().COVENANT_CLAUSES) ? getAuthoringMeta().COVENANT_CLAUSES : [];
     if (!Array.isArray(UI._covChecks) || UI._covChecks.length !== clauses.length) {
       UI._covChecks = clauses.map(() => Boolean(UI.covenantSigned));
     }
@@ -14240,14 +14541,23 @@ function createWeatherCodexPage(ctx) {
       else if (typeof c.requestRender === 'function') c.requestRender(force);
     };
 
+    const api = opts.api;
     const readPoolPolicy = () => {
       if (typeof c.readUiPoolPolicy === 'function') return c.readUiPoolPolicy();
-      const raw = typeof opts.getPoolPolicy === 'function' ? opts.getPoolPolicy() : null;
+      const raw = api?.pool?.getGlobalPolicy
+        ? api.pool.getGlobalPolicy('weather')
+        : (typeof opts.getPoolPolicy === 'function' ? opts.getPoolPolicy() : null);
       return {
         unlockedMode: (raw && raw.unlockedMode) || 'normal',
         hideSeenOnMap: Boolean(raw && raw.hideSeenOnMap)
       };
     };
+    const canSetGlobalPolicy = Boolean(api?.pool?.setGlobalPolicy || typeof opts.setPoolPolicy === 'function');
+    const writeGlobalPolicy = patch => (
+      api?.pool?.setGlobalPolicy
+        ? Promise.resolve(api.pool.setGlobalPolicy('weather', patch))
+        : (typeof opts.setPoolPolicy === 'function' ? Promise.resolve(opts.setPoolPolicy(patch)) : Promise.resolve())
+    );
 
     if (shell.searchInp) {
       shell.searchInp.setAttribute('placeholder', '搜天象/关键词…');
@@ -14265,15 +14575,22 @@ function createWeatherCodexPage(ctx) {
       UI.codexCovenantOpen = false;
     }
 
-    const cat = typeof opts.getCatalog === 'function' ? opts.getCatalog() : null;
+    const cat = api?.domains?.getCatalog
+      ? api.domains.getCatalog('weather')
+      : (typeof opts.getCatalog === 'function' ? opts.getCatalog() : null);
     const entries = (cat && Array.isArray(cat.enabled)) ? cat.enabled : [];
-    const codex = (typeof opts.getCodex === 'function' ? opts.getCodex() : null) || { unlocked: {} };
+    const codex = (api?.codex?.getDomainCodex
+      ? api.codex.getDomainCodex('weather')
+      : (typeof opts.getCodex === 'function' ? opts.getCodex() : null)) || { unlocked: {} };
     const unlocked = codex.unlocked || {};
-    const blacklistArr = typeof opts.getBlacklist === 'function' ? (opts.getBlacklist() || []) : [];
+    const domainPol = api?.pool?.listDomainPolicies ? api.pool.listDomainPolicies('weather') : null;
+    const blacklistArr = domainPol ? (domainPol.downIds || []) : (typeof opts.getBlacklist === 'function' ? (opts.getBlacklist() || []) : []);
     const blacklistSet = new Set(blacklistArr);
-    const mutedArr = typeof opts.getMutedPool === 'function' ? (opts.getMutedPool() || []) : [];
+    const mutedArr = domainPol ? (domainPol.mutedIds || []) : (typeof opts.getMutedPool === 'function' ? (opts.getMutedPool() || []) : []);
     const mutedSet = new Set(mutedArr);
-    const pinsAll = (typeof opts.getChasePins === 'function' ? opts.getChasePins() : null) || { items: [] };
+    const pinsAll = (api?.pool?.getChasePins
+      ? api.pool.getChasePins()
+      : (typeof opts.getChasePins === 'function' ? opts.getChasePins() : null)) || { items: [] };
     const chasedArr = Array.from(new Set((pinsAll.items || []).map(it => it && it.name).filter(Boolean)));
     const chasedSet = new Set(chasedArr);
     const poolPolicy = readPoolPolicy();
@@ -14424,6 +14741,7 @@ function createWeatherCodexPage(ctx) {
             UI.codexTheme = tid;
             UI.codexStyleMenuOpen = false;
             if (typeof c.savePrefs === 'function') c.savePrefs();
+            if (api?.store?.patchPrefs) api.store.patchPrefs({ codexTheme: tid });
             triggerRender(true);
           }
         };
@@ -14442,66 +14760,108 @@ function createWeatherCodexPage(ctx) {
 
     shell.bodyDiv.setAttribute('class', 'aw-codex-body');
 
-    // 2. Filter Chips + Tier & Pref Sub-drawers
+    // 2. Filter Chips + Tier & Pref Sub-drawers (via FilterToolbarUnit)
     const filterKey = `${UI.codexFilterStatus}|${UI.codexFilterTier}|${UI.codexTierMenuOpen}|${UI.codexPrefMenuOpen}|${blacklistArr.length}|${mutedArr.length}|${chasedArr.length}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}`;
     if (shell.filterBtnsSpan._awKey !== filterKey) {
       shell.filterBtnsSpan._awKey = filterKey;
-      let fHtml = '';
-      const cntTag = n => (n > 0 ? `<sup class="aw-cx-cnt">${n}</sup>` : '');
-      [
-        ['all', '全部', 0],
-        ['here', '本区', 0],
-        ['unlocked', '已录', 0],
-        ['chased', '增权', chasedArr.length],
-        ['blacklisted', '降权', blacklistArr.length],
-        ['muted', '暂退', mutedArr.length]
-      ].forEach(([id, lbl, cnt]) => {
-        fHtml += `<button type="button" class="aw-chip ${UI.codexFilterStatus === id ? 'aw-chip--on' : ''}" data-aw-cx-st="${id}">${lbl}${cntTag(cnt)}</button>`;
-      });
-
       const activeTierShort = UI.codexFilterTier !== 'all' ? (TIER_SHORT[UI.codexFilterTier] || '') : '';
       const tierBtnLbl = activeTierShort ? `层级:${activeTierShort} ▾` : '层级 ▾';
-      fHtml += `<button type="button" class="aw-chip ${(UI.codexFilterTier !== 'all' || UI.codexTierMenuOpen) ? 'aw-chip--on' : ''}" data-aw-cx-menu="tier" title="按天象层级筛选">${esc(tierBtnLbl)}</button>`;
-
       const um = poolPolicy.unlockedMode;
       const hasPrefActive = um !== 'normal' || Boolean(poolPolicy.hideSeenOnMap);
-      fHtml += `<button type="button" class="aw-chip ${(hasPrefActive || UI.codexPrefMenuOpen) ? 'aw-chip--on' : ''}" data-aw-cx-menu="pref" title="展开随机池避让与预报显隐偏好">偏好 ▾</button>`;
 
-      if (UI.codexTierMenuOpen) {
-        fHtml += '<div class="aw-codex-subdrawer" data-aw-cx-drawer="tier">';
-        [['all', '全部'], ['region', '大区'], ['celestial', '星穹'], ['micro', '微观'], ['mana', '魔力'], ['grace', '神恩'], ['sovereign', '尊位'], ['disaster', '灾厄']].forEach(([id, lbl]) => {
-          fHtml += `<button type="button" class="aw-chip ${UI.codexFilterTier === id ? 'aw-chip--on' : ''}" data-aw-cx-tr="${id}">${lbl}</button>`;
+      const prefDrawerControls = [];
+      if (canSetGlobalPolicy) {
+        const nextUm = um === 'normal' ? 'downweight' : (um === 'downweight' ? 'mute' : 'normal');
+        const umLabel = um === 'mute' ? '已录池:暂退' : (um === 'downweight' ? '已录池:降权4%' : '已录池:常态');
+        prefDrawerControls.push({
+          id: 'unlmode',
+          label: umLabel,
+          attrName: 'data-aw-cx-unlmode',
+          attrValue: nextUm,
+          active: um !== 'normal',
+          title: '点击切换已收录天象的随机池策略（常态 → 降权4% → 暂退）'
         });
-        fHtml += '</div>';
+        prefDrawerControls.push({
+          id: 'hideseen',
+          label: poolPolicy.hideSeenOnMap ? '预报隐已录:开' : '预报隐已录:关',
+          attrName: 'data-aw-cx-hideseen',
+          attrValue: '1',
+          active: Boolean(poolPolicy.hideSeenOnMap),
+          title: '开启后地图大区气泡不再显示已收录的非灾厄天象'
+        });
+      }
+      if ((blacklistArr.length > 0 || mutedArr.length > 0) && (Boolean(api?.pool?.clearDomainPolicies) || typeof opts.clearBlacklist === 'function' || typeof opts.clearMutedPool === 'function')) {
+        prefDrawerControls.push({
+          id: 'unblockall',
+          label: '恢复权重',
+          attrName: 'data-aw-cx-unblockall',
+          attrValue: '1',
+          title: '恢复所有降权/暂退天象的正常随机权重'
+        });
       }
 
-      if (UI.codexPrefMenuOpen) {
-        fHtml += '<div class="aw-codex-subdrawer" data-aw-cx-drawer="pref">';
-        if (typeof opts.setPoolPolicy === 'function') {
-          const nextUm = um === 'normal' ? 'downweight' : (um === 'downweight' ? 'mute' : 'normal');
-          const umLabel = um === 'mute' ? '已录池:暂退' : (um === 'downweight' ? '已录池:降权4%' : '已录池:常态');
-          fHtml += `<button type="button" class="aw-chip ${um !== 'normal' ? 'aw-chip--on' : ''}" data-aw-cx-unlmode="${nextUm}" title="点击切换已收录天象的随机池策略（常态 → 降权4% → 暂退）">${umLabel}</button>`;
-          fHtml += `<button type="button" class="aw-chip ${poolPolicy.hideSeenOnMap ? 'aw-chip--on' : ''}" data-aw-cx-hideseen="1" title="开启后地图大区气泡不再显示已收录的非灾厄天象">${poolPolicy.hideSeenOnMap ? '预报隐已录:开' : '预报隐已录:关'}</button>`;
+      const filterControls = [
+        ...[
+          ['all', '全部', 0],
+          ['here', '本区', 0],
+          ['unlocked', '已录', 0],
+          ['chased', '增权', chasedArr.length],
+          ['blacklisted', '降权', blacklistArr.length],
+          ['muted', '暂退', mutedArr.length]
+        ].map(([id, label, count]) => ({
+          id,
+          label,
+          count,
+          attrName: 'data-aw-cx-st',
+          attrValue: id,
+          active: UI.codexFilterStatus === id
+        })),
+        {
+          type: 'drawer-toggle',
+          id: 'tier',
+          label: tierBtnLbl,
+          active: UI.codexFilterTier !== 'all' || UI.codexTierMenuOpen,
+          title: '按天象层级筛选'
+        },
+        {
+          type: 'drawer-toggle',
+          id: 'pref',
+          label: '偏好 ▾',
+          active: hasPrefActive || UI.codexPrefMenuOpen,
+          title: '展开随机池避让与预报显隐偏好'
+        },
+        {
+          type: 'drawer',
+          id: 'tier',
+          open: Boolean(UI.codexTierMenuOpen),
+          controls: [
+            ['all', '全部'], ['region', '大区'], ['celestial', '星穹'], ['micro', '微观'],
+            ['mana', '魔力'], ['grace', '神恩'], ['sovereign', '尊位'], ['disaster', '灾厄']
+          ].map(([id, label]) => ({
+            id,
+            label,
+            attrName: 'data-aw-cx-tr',
+            attrValue: id,
+            active: UI.codexFilterTier === id
+          }))
+        },
+        {
+          type: 'drawer',
+          id: 'pref',
+          open: Boolean(UI.codexPrefMenuOpen),
+          controls: prefDrawerControls
         }
-        if ((blacklistArr.length > 0 || mutedArr.length > 0) && (typeof opts.clearBlacklist === 'function' || typeof opts.clearMutedPool === 'function')) {
-          fHtml += '<button type="button" class="aw-chip" data-aw-cx-unblockall="1" title="恢复所有降权/暂退天象的正常随机权重">恢复权重</button>';
-        }
-        fHtml += '</div>';
-      }
+      ];
 
-      shell.filterBtnsSpan.innerHTML = fHtml;
-
-      shell.filterBtnsSpan.querySelectorAll('[data-aw-cx-st]').forEach(b => {
-        b.onclick = ev => {
-          ev.stopPropagation();
-          UI.codexFilterStatus = b.getAttribute('data-aw-cx-st') || 'all';
+      shell.filterBtnsSpan.innerHTML = renderDeclarativeFiltersHtml(filterControls);
+      bindDeclarativeFiltersEvents(shell.filterBtnsSpan, {
+        chipAttr: 'data-aw-cx-st',
+        menuAttr: 'data-aw-cx-menu',
+        onChipClick: st => {
+          UI.codexFilterStatus = st || 'all';
           triggerRender(true);
-        };
-      });
-      shell.filterBtnsSpan.querySelectorAll('[data-aw-cx-menu]').forEach(b => {
-        b.onclick = ev => {
-          ev.stopPropagation();
-          const m = b.getAttribute('data-aw-cx-menu');
+        },
+        onDrawerToggle: m => {
           if (m === 'tier') {
             UI.codexTierMenuOpen = !UI.codexTierMenuOpen;
             if (UI.codexTierMenuOpen) UI.codexPrefMenuOpen = false;
@@ -14510,31 +14870,36 @@ function createWeatherCodexPage(ctx) {
             if (UI.codexPrefMenuOpen) UI.codexTierMenuOpen = false;
           }
           triggerRender(true);
-        };
+        }
       });
+
       const unblockAllBtn = shell.filterBtnsSpan.querySelector('[data-aw-cx-unblockall]');
       if (unblockAllBtn) {
         unblockAllBtn.onclick = ev => {
           ev.stopPropagation();
-          Promise.all([
-            typeof opts.clearBlacklist === 'function' ? Promise.resolve(opts.clearBlacklist()) : Promise.resolve(),
-            typeof opts.clearMutedPool === 'function' ? Promise.resolve(opts.clearMutedPool()) : Promise.resolve()
-          ]).then(() => { triggerRender(true); });
+          if (api?.pool?.clearDomainPolicies) {
+            Promise.resolve(api.pool.clearDomainPolicies('weather', { down: true, muted: true })).then(() => { triggerRender(true); });
+          } else {
+            Promise.all([
+              typeof opts.clearBlacklist === 'function' ? Promise.resolve(opts.clearBlacklist()) : Promise.resolve(),
+              typeof opts.clearMutedPool === 'function' ? Promise.resolve(opts.clearMutedPool()) : Promise.resolve()
+            ]).then(() => { triggerRender(true); });
+          }
         };
       }
       const cxUnlBtn = shell.filterBtnsSpan.querySelector('[data-aw-cx-unlmode]');
-      if (cxUnlBtn && typeof opts.setPoolPolicy === 'function') {
+      if (cxUnlBtn && canSetGlobalPolicy) {
         cxUnlBtn.onclick = ev => {
           ev.stopPropagation();
           const nextMode = cxUnlBtn.getAttribute('data-aw-cx-unlmode') || 'normal';
-          Promise.resolve(opts.setPoolPolicy({ unlockedMode: nextMode })).then(() => { triggerRender(true); });
+          writeGlobalPolicy({ unlockedMode: nextMode }).then(() => { triggerRender(true); });
         };
       }
       const cxHideBtn = shell.filterBtnsSpan.querySelector('[data-aw-cx-hideseen]');
-      if (cxHideBtn && typeof opts.setPoolPolicy === 'function') {
+      if (cxHideBtn && canSetGlobalPolicy) {
         cxHideBtn.onclick = ev => {
           ev.stopPropagation();
-          Promise.resolve(opts.setPoolPolicy({ hideSeenOnMap: !poolPolicy.hideSeenOnMap })).then(() => { triggerRender(true); });
+          writeGlobalPolicy({ hideSeenOnMap: !poolPolicy.hideSeenOnMap }).then(() => { triggerRender(true); });
         };
       }
       shell.filterBtnsSpan.querySelectorAll('[data-aw-cx-tr]').forEach(b => {
@@ -14548,8 +14913,12 @@ function createWeatherCodexPage(ctx) {
     }
 
     // 3. Body: DirectoryTreeUnit + Reader (NDimViewUnit + SegmentedPolicyUnit + LoreArticleUnit)
-    const prevListEl = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('.aw-codex-list') : null;
-    const prevListScroll = prevListEl ? (prevListEl.scrollTop || 0) : 0;
+    const canReuseSplitPanes = typeof shell.bodyDiv.cloneNode === 'function';
+    const existingListEl = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('.aw-codex-list') : null;
+    const existingReaderEl = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('.aw-codex-reader') : null;
+    const prevListScroll = existingListEl
+      ? (Number(existingListEl.scrollTop) || Number(existingListEl._awLastListScrollTop) || 0)
+      : 0;
     const curFilterSig = `${UI.codexBrowseAll}|${UI.codexFilterStatus}|${UI.codexFilterTier}|${UI.codexSearch}`;
     const shouldKeepListScroll = UI._lastCxFilterSig === curFilterSig;
     UI._lastCxFilterSig = curFilterSig;
@@ -14602,7 +14971,10 @@ function createWeatherCodexPage(ctx) {
       const monthHint = selected.months && selected.months.length ? `${selected.months.join('/')}月` : '全年皆可';
 
       const isDisasterEntry = selected.tier === 'disaster';
+      const canApiMode = Boolean(api?.pool?.setItemMode);
+      const canApiMute = Boolean(api?.pool?.toggleItemMuted);
       const canWeightCtrl = !isDisasterEntry && (
+        canApiMode || canApiMute ||
         typeof opts.toggleChasePin === 'function' ||
         typeof opts.toggleBlacklist === 'function' ||
         typeof opts.toggleMutedPool === 'function'
@@ -14613,10 +14985,10 @@ function createWeatherCodexPage(ctx) {
           muted: isMutedSel,
           exclusiveWithMute: true,
           entryValue: selected.name,
-          allowDown: typeof opts.toggleBlacklist === 'function',
+          allowDown: canApiMode || typeof opts.toggleBlacklist === 'function',
           allowNormal: true,
-          allowUp: typeof opts.toggleChasePin === 'function',
-          allowMute: typeof opts.toggleMutedPool === 'function',
+          allowUp: canApiMode || typeof opts.toggleChasePin === 'function',
+          allowMute: canApiMute || typeof opts.toggleMutedPool === 'function',
           downAttr: 'data-aw-cx-blk',
           normalAttr: 'data-aw-cx-norm',
           upAttr: 'data-aw-cx-chase',
@@ -14628,7 +15000,18 @@ function createWeatherCodexPage(ctx) {
         })
         : '';
 
-      const radar = evaluateEntryRadar(selected, snap, { isBlacklisted: isBlkSel });
+      let radar = null;
+      if (api?.environment?.evaluateItemNDim) {
+        const evalRadar = api.environment.evaluateItemNDim('weather', selected.name, {
+          regionId: UI.selectedRegionId || (snap && snap.location && snap.location.regionId) || undefined
+        });
+        if (evalRadar) {
+          radar = Object.assign({}, evalRadar, { isBlacklisted: isBlkSel, isBlocked: isBlkSel });
+        }
+      }
+      if (!radar) {
+        radar = evaluateEntryRadar(selected, snap, { isBlacklisted: isBlkSel });
+      }
       let radarHtml = '';
       if (radar) {
         const compactProb = radar.probPct > 0 ? `概率 ${radar.probPct}%` : '暂未就绪 (0%)';
@@ -14714,9 +15097,35 @@ function createWeatherCodexPage(ctx) {
         triggerRender(true);
       }
     };
-    shell.bodyDiv.innerHTML = `${renderDirectoryTreeHtml(dirCfg)}<div class="aw-codex-reader aw-codex-reader--${esc(UI.codexTheme || 'journal')}">${readerHtml}</div>`;
-    bindDirectoryTreeEvents(shell.bodyDiv.querySelector('.aw-codex-list') || shell.bodyDiv, dirCfg);
-    const readerDiv = shell.bodyDiv;
+    const readerClass = `aw-codex-reader aw-codex-reader--${UI.codexTheme || 'journal'}`;
+    let readerDiv;
+    if (
+      canReuseSplitPanes &&
+      existingListEl &&
+      existingReaderEl &&
+      existingListEl.parentElement === shell.bodyDiv &&
+      existingReaderEl.parentElement === shell.bodyDiv
+    ) {
+      mountOrUpdateDirectoryTree(existingListEl, dirCfg);
+      existingReaderEl.className = readerClass;
+      existingReaderEl.innerHTML = readerHtml;
+      readerDiv = existingReaderEl;
+    } else if (canReuseSplitPanes && UI.doc && typeof UI.doc.createElement === 'function') {
+      shell.bodyDiv.innerHTML = '';
+      const listNode = UI.doc.createElement('div');
+      listNode.className = 'aw-codex-list';
+      const readerNode = UI.doc.createElement('div');
+      readerNode.className = readerClass;
+      readerNode.innerHTML = readerHtml;
+      shell.bodyDiv.appendChild(listNode);
+      shell.bodyDiv.appendChild(readerNode);
+      mountOrUpdateDirectoryTree(listNode, dirCfg);
+      readerDiv = readerNode;
+    } else {
+      shell.bodyDiv.innerHTML = `${renderDirectoryTreeHtml(dirCfg)}<div class="${esc(readerClass)}">${readerHtml}</div>`;
+      bindDirectoryTreeEvents(shell.bodyDiv.querySelector('.aw-codex-list') || shell.bodyDiv, dirCfg);
+      readerDiv = shell.bodyDiv;
+    }
 
     if (selected) {
       bindSegmentedPolicyEvents(readerDiv, {
@@ -14726,6 +15135,20 @@ function createWeatherCodexPage(ctx) {
         muteAttr: 'data-aw-cx-mute',
         onModeChange: (mode, nm) => {
           if (!nm) return;
+          if (api?.pool?.setItemMode) {
+            if (mode === 'up') {
+              const targetMode = chasedSet.has(nm) ? 'normal' : 'up';
+              Promise.resolve(api.pool.setItemMode('weather', nm, targetMode)).then(() => { triggerRender(true); });
+            } else if (mode === 'down') {
+              const targetMode = blacklistSet.has(nm) ? 'normal' : 'down';
+              Promise.resolve(api.pool.setItemMode('weather', nm, targetMode)).then(() => { triggerRender(true); });
+            } else if (mode === 'normal') {
+              const tasks = [Promise.resolve(api.pool.setItemMode('weather', nm, 'normal'))];
+              if (mutedSet.has(nm) && api?.pool?.toggleItemMuted) tasks.push(Promise.resolve(api.pool.toggleItemMuted('weather', nm)));
+              Promise.all(tasks).then(() => { triggerRender(true); });
+            }
+            return;
+          }
           if (mode === 'up' && typeof opts.toggleChasePin === 'function') {
             Promise.resolve(opts.toggleChasePin(nm, '__all__')).then(() => { triggerRender(true); });
           } else if (mode === 'down' && typeof opts.toggleBlacklist === 'function') {
@@ -14744,7 +15167,16 @@ function createWeatherCodexPage(ctx) {
         },
         onMuteToggle: btn => {
           const nm = btn && btn.getAttribute ? btn.getAttribute('data-aw-cx-mute') : selected.name;
-          if (!nm || typeof opts.toggleMutedPool !== 'function') return;
+          if (!nm) return;
+          if (api?.pool?.toggleItemMuted) {
+            const tasks = [Promise.resolve(api.pool.toggleItemMuted('weather', nm))];
+            if (chasedSet.has(nm) && !mutedSet.has(nm) && api?.pool?.setItemMode) {
+              tasks.push(Promise.resolve(api.pool.setItemMode('weather', nm, 'normal')));
+            }
+            Promise.all(tasks).then(() => { triggerRender(true); });
+            return;
+          }
+          if (typeof opts.toggleMutedPool !== 'function') return;
           const tasks = [Promise.resolve(opts.toggleMutedPool(nm))];
           if (chasedSet.has(nm) && !mutedSet.has(nm) && typeof opts.toggleChasePin === 'function') {
             tasks.push(Promise.resolve(opts.toggleChasePin(nm, '__all__')));
@@ -14970,7 +15402,16 @@ function createCreatureCodexPage(ctx) {
     const c = liveCtx || baseCtx;
     const UI = c.UI || {};
     const opts = c.opts || {};
-    const state = (extraOpts && extraOpts.creatureState) || (typeof opts.getCreatureState === 'function' ? opts.getCreatureState() : null) || {};
+    const api = opts.api;
+    const readCreatureState = () => {
+      const evalState = api?.domains?.getEvaluatedState ? api.domains.getEvaluatedState('creature') : null;
+      const codexState = api?.codex?.getDomainCodex ? api.codex.getDomainCodex('creature') : null;
+      if (evalState || codexState) return Object.assign({}, evalState || {}, codexState || {});
+      return (typeof opts.getCreatureState === 'function' ? opts.getCreatureState() : null) || {};
+    };
+    const state = (extraOpts && extraOpts.creatureState && Object.keys(extraOpts.creatureState).length)
+      ? extraOpts.creatureState
+      : readCreatureState();
     const domainChanged = Boolean(extraOpts && extraOpts.domainChanged);
 
     const triggerRender = (force = true) => {
@@ -14984,6 +15425,9 @@ function createCreatureCodexPage(ctx) {
     const unlocked = state.unlocked || {};
     const modes = state.poolModes || {};
     const mutedIds = new Set(state.mutedIds || []);
+    const encounteredIds = state.encountered instanceof Set
+      ? state.encountered
+      : new Set(Array.isArray(state.encountered) ? state.encountered : []);
     const lights = state.fragmentLights || {};
     const fragmentMode = state.fragmentMode === 'story' ? 'story' : 'peek';
     const chatRevision = state.chatRevision || 0;
@@ -14993,11 +15437,13 @@ function createCreatureCodexPage(ctx) {
       dismissCreatureFragmentConfirm(UI);
     }
 
-    const canSetMode = typeof opts.setCreatureFragmentMode === 'function';
-    const canReset = typeof opts.resetCreatureFragments === 'function';
-    const canBatchFeed = typeof opts.batchFeedCreatures === 'function';
+    const dispatchJournal = api?.codex?.dispatchJournalAction;
+    const canSetMode = Boolean(dispatchJournal || typeof opts.setCreatureFragmentMode === 'function');
+    const canReset = Boolean(dispatchJournal || typeof opts.resetCreatureFragments === 'function');
+    const canBatchFeed = Boolean(dispatchJournal || typeof opts.batchFeedCreatures === 'function');
+    const canToggleFrag = Boolean(dispatchJournal || typeof opts.toggleCreatureFragment === 'function');
     const updateFragments = async (action, focusSelector) => {
-      if (view.pending || UI.creatureCodex.confirmDialog || (opts.getCreatureState?.()?.chatRevision || 0) !== chatRevision) return;
+      if (view.pending || UI.creatureCodex.confirmDialog || (readCreatureState().chatRevision || 0) !== chatRevision) return;
       view.pending = true;
       try {
         const res = action();
@@ -15057,11 +15503,13 @@ function createCreatureCodexPage(ctx) {
           ev.stopPropagation();
           if (UI.creatureCodex.confirmDialog) return;
           const next = button.getAttribute('data-aw-creature-fragment-mode');
-          const current = opts.getCreatureState?.() || {};
+          const current = readCreatureState();
           if (view.pending || next === (current.fragmentMode === 'story' ? 'story' : 'peek')) return;
           const change = () => updateFragments(() => {
             clearCreaturePeek(UI);
-            return opts.setCreatureFragmentMode(next);
+            return dispatchJournal
+              ? dispatchJournal('creature', { op: 'setFragmentMode', value: next })
+              : opts.setCreatureFragmentMode(next);
           }, `[data-aw-creature-fragment-mode="${next}"]`);
           if (next === 'peek' && Object.values(current.fragmentLights || {}).some(light => Object.keys(light?.manual || {}).length)) {
             openCreatureConfirmDialog(UI, {
@@ -15083,7 +15531,9 @@ function createCreatureCodexPage(ctx) {
           if (UI.creatureCodex.confirmDialog) return;
           updateFragments(() => {
             clearCreaturePeek(UI);
-            return opts.resetCreatureFragments();
+            return dispatchJournal
+              ? dispatchJournal('creature', { op: 'resetAll' })
+              : opts.resetCreatureFragments();
           }, '[data-aw-creature-fragment-reset="all"]');
         };
       }
@@ -15112,26 +15562,37 @@ function createCreatureCodexPage(ctx) {
         };
       }
 
-      const filter = (key, label, choices) => `<label>${label} <select class="aw-chip" data-aw-creature-filter="${key}" aria-label="${label}">${choices.map(([value, text]) =>
-        `<option value="${esc(value)}"${view[key] === value ? ' selected' : ''}>${esc(text)}</option>`).join('')}</select></label>`;
       const batchDisabled = !canBatchFeed || !filtered.length;
       const batchTitle = !filtered.length
         ? '当前筛选条件下暂无可喂给正文的生物条目'
         : fragmentMode === 'story'
           ? '将当前筛选出的生物条目全部点亮并授权喂给故事正文（弹窗预报 Token 后确认）'
           : '点击后将切至「告诉正文」并把当前筛选出的生物全部点亮（弹窗预报 Token 后确认）';
-      filterBtnsSpan.innerHTML = `<button type="button" class="aw-chip aw-chip--on" aria-pressed="true">魔物</button>
-        <button type="button" class="aw-chip" disabled title="普通生态子区尚无条目">普通生态</button>
-        ${filter('category', '大类', [['all', '全部'], ...categories.map(category => [category, category])])}
-        ${filter('level', '生命层级', [['all', '全部'], ...[1, 2, 3, 4, 5, 6].map(level => [String(level), `${level} 级`])])}
-        ${filter('status', '收录状态', [['all', '全部'], ['unlocked', '已收录'], ['locked', '未收录']])}
-        ${canBatchFeed ? `<button type="button" class="aw-chip" data-aw-creature-batch-feed="1"${batchDisabled ? ' disabled' : ''} title="${esc(batchTitle)}">按当前筛选喂给正文</button>` : ''}`;
-      filterBtnsSpan.querySelectorAll('[data-aw-creature-filter]').forEach(select => {
-        select.onchange = () => {
-          if (UI.creatureCodex.confirmDialog) return;
-          view[select.getAttribute('data-aw-creature-filter')] = select.value;
+      const filterControls = [
+        { id: 'monster', label: '魔物', active: true, ariaPressed: true, attrName: 'data-aw-creature-subtab', attrValue: 'monster' },
+        { id: 'normal', label: '普通生态', disabled: true, title: '普通生态子区尚无条目', attrName: 'data-aw-creature-subtab', attrValue: 'normal' },
+        { type: 'select', key: 'category', label: '大类', attrName: 'data-aw-creature-filter', value: view.category, options: [['all', '全部'], ...categories.map(category => [category, category])] },
+        { type: 'select', key: 'level', label: '生命层级', attrName: 'data-aw-creature-filter', value: view.level, options: [['all', '全部'], ...[1, 2, 3, 4, 5, 6].map(level => [String(level), `${level} 级`])] },
+        { type: 'select', key: 'status', label: '收录状态', attrName: 'data-aw-creature-filter', value: view.status, options: [['all', '全部'], ['unlocked', '已收录'], ['locked', '未收录']] }
+      ];
+      if (canBatchFeed) {
+        filterControls.push({
+          id: 'batch-feed',
+          label: '按当前筛选喂给正文',
+          attrName: 'data-aw-creature-batch-feed',
+          attrValue: '1',
+          disabled: batchDisabled,
+          title: batchTitle
+        });
+      }
+      filterBtnsSpan.innerHTML = renderDeclarativeFiltersHtml(filterControls);
+      bindDeclarativeFiltersEvents(filterBtnsSpan, {
+        selectAttr: 'data-aw-creature-filter',
+        isLocked: () => Boolean(UI.creatureCodex.confirmDialog),
+        onSelectChange: (key, val) => {
+          view[key] = val;
           triggerRender(true);
-        };
+        }
       });
     }
 
@@ -15140,11 +15601,10 @@ function createCreatureCodexPage(ctx) {
       batchFeedBtn.onclick = ev => {
         ev.stopPropagation();
         if (UI.creatureCodex.confirmDialog || view.pending || !filtered.length) return;
-        const current = opts.getCreatureState?.() || {};
+        const current = readCreatureState();
         const curLights = current.fragmentLights || {};
         const curUnlocked = current.unlocked || {};
         let unlitCount = 0;
-        let totalBatchTokens = 0;
         for (const entry of filtered) {
           const frags = entry.fragments || [];
           const lit = new Set([
@@ -15153,19 +15613,22 @@ function createCreatureCodexPage(ctx) {
           ]);
           const isFullyLit = Boolean(curUnlocked[entry.codexId]) && frags.every(f => lit.has(f.key));
           if (!isFullyLit) unlitCount += 1;
-          const fullPrompt = buildCreatureBluePrompt(entry, frags.map(f => f.key));
-          totalBatchTokens += estimateTextTokens(fullPrompt);
         }
+        const targetIds = filtered.map(e => e.codexId);
+        const totalBatchTokens = api?.codex?.estimateCreatureFeedTokens
+          ? Number(api.codex.estimateCreatureFeedTokens(targetIds)) || 0
+          : 0;
         const totalCount = filtered.length;
         const avgTokens = totalCount > 0 ? Math.round(totalBatchTokens / totalCount) : 0;
-        const targetIds = filtered.map(e => e.codexId);
         openCreatureConfirmDialog(UI, {
           message: `将把当前筛选出的 ${totalCount} 条生物（${unlitCount} 条未全亮）全部点亮并设为可喂给正文，预计单轮触发全档案时每条约 ${avgTokens} Tokens，整批合计约 ${totalBatchTokens} Tokens，是否继续？`,
           acceptLabel: '确认喂给正文',
           focusSelector: '[data-aw-creature-batch-feed]',
           onAccept: () => updateFragments(() => {
             clearCreaturePeek(UI);
-            return opts.batchFeedCreatures(targetIds);
+            return dispatchJournal
+              ? dispatchJournal('creature', { op: 'batchFeed', ids: targetIds })
+              : opts.batchFeedCreatures(targetIds);
           }, '[data-aw-creature-batch-feed]')
         });
       };
@@ -15218,15 +15681,17 @@ function createCreatureCodexPage(ctx) {
         ? '清除本条目字段点亮与临时偷看；若仅手动建卡则退回未收录'
         : '当前条目尚无收录或点亮记录可重置';
       const resetHtml = `<button type="button" class="aw-seg-btn" data-aw-creature-fragment-reset="entry"${canResetEntry ? '' : ' disabled'} title="${esc(resetTitle)}">重置</button>`;
+      const allowPoolMode = Boolean(api?.pool?.setItemMode || typeof opts.setCreaturePoolMode === 'function');
+      const allowPoolMute = Boolean(api?.pool?.toggleItemMuted || typeof opts.toggleCreatureMuted === 'function');
       const controls = renderSegmentedPolicyHtml({
         mode,
         muted,
         modeAttr: 'data-aw-creature-pool',
         muteAttr: 'data-aw-creature-pool',
-        allowDown: typeof opts.setCreaturePoolMode === 'function',
-        allowNormal: typeof opts.setCreaturePoolMode === 'function',
-        allowUp: typeof opts.setCreaturePoolMode === 'function',
-        allowMute: typeof opts.toggleCreatureMuted === 'function',
+        allowDown: allowPoolMode,
+        allowNormal: allowPoolMode,
+        allowUp: allowPoolMode,
+        allowMute: allowPoolMute,
         ariaLabel: '生物随机池与档案',
         extraHtml: resetHtml
       });
@@ -15236,7 +15701,7 @@ function createCreatureCodexPage(ctx) {
       const showTrueTitle = !concealed || view.browseAll || titlePeeked;
       const showTrueVisual = !concealed || view.browseAll;
       const { manual = {}, encounter = {} } = concealed ? {} : entryLights;
-      const canReveal = !view.browseAll && (fragmentMode === 'peek' || typeof opts.toggleCreatureFragment === 'function');
+      const canReveal = !view.browseAll && (fragmentMode === 'peek' || canToggleFrag);
       const regionHints = (selected.geography?.regionIds || []).slice(0, 3).map(id => REGION_BY_ID[id]?.name).filter(Boolean);
       const exploration = `<div class="aw-lore-sec" data-aw-creature-clue="1">
         <div class="aw-lore-lbl">出没线索</div>
@@ -15246,7 +15711,7 @@ function createCreatureCodexPage(ctx) {
 
       let titleHtml;
       if (!concealed || view.browseAll) {
-        const canRetractTitle = !concealed && !view.browseAll && !state.encountered?.has(selected.codexId) && Object.keys(manual).length > 0 && fragmentMode === 'story' && typeof opts.toggleCreatureFragment === 'function';
+        const canRetractTitle = !concealed && !view.browseAll && !encounteredIds.has(selected.codexId) && Object.keys(manual).length > 0 && fragmentMode === 'story' && canToggleFrag;
         titleHtml = canRetractTitle
           ? `<div class="aw-card-title" data-aw-creature-title="unlocked"><button type="button" class="aw-creature-fragment aw-creature-fragment--manual aw-creature-title-btn" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="manual" aria-pressed="true" aria-label="生物真名：收回手动建卡" title="已手动点亮建卡 · 点击盖回遮罩">${esc(selected.name)}</button></div>`
           : `<div class="aw-card-title" data-aw-creature-title="${view.browseAll && concealed ? 'browse' : 'unlocked'}">${esc(selected.name)}</div>`;
@@ -15271,10 +15736,15 @@ function createCreatureCodexPage(ctx) {
     const filterKey = JSON.stringify([view.category, view.level, view.status, view.search, view.browseAll, chatRevision]);
     if (!domainChanged && shell.creatureBodyHtml === bodySig && shell.creatureFilterKey === filterKey) return;
 
+    const canReuseSplitPanes = typeof bodyDiv.cloneNode === 'function';
+    const existingListEl = bodyDiv.querySelector ? bodyDiv.querySelector('.aw-codex-list') : null;
+    const existingReaderEl = bodyDiv.querySelector ? bodyDiv.querySelector('.aw-codex-reader') : null;
     const keepList = !domainChanged && shell.creatureFilterKey === filterKey;
     const keepReader = !domainChanged && shell.creatureSelected === view.selected;
-    const listScroll = keepList ? (bodyDiv.querySelector('.aw-codex-list')?.scrollTop || 0) : 0;
-    const readerScroll = keepReader ? (bodyDiv.querySelector('.aw-codex-reader')?.scrollTop || 0) : 0;
+    const listScroll = keepList && existingListEl
+      ? (Number(existingListEl.scrollTop) || Number(existingListEl._awLastListScrollTop) || 0)
+      : 0;
+    const readerScroll = keepReader && existingReaderEl ? (existingReaderEl.scrollTop || 0) : 0;
     shell.creatureBodyHtml = bodySig;
     shell.creatureFilterKey = filterKey;
     shell.creatureSelected = view.selected;
@@ -15291,17 +15761,45 @@ function createCreatureCodexPage(ctx) {
         triggerRender(true);
       }
     };
-    bodyDiv.innerHTML = `${renderDirectoryTreeHtml(dirCfg)}<div class="aw-codex-reader aw-codex-reader--${theme}">${detailHtml}</div>`;
-    bindDirectoryTreeEvents(bodyDiv.querySelector('.aw-codex-list') || bodyDiv, dirCfg);
-    const readerEl = bodyDiv.querySelector('.aw-codex-reader');
-    if (readerScroll && readerEl) readerEl.scrollTop = readerScroll;
-    const readerDiv = bodyDiv;
+    const readerClass = `aw-codex-reader aw-codex-reader--${UI.codexTheme || 'journal'}`;
+    let readerDiv;
+    if (
+      canReuseSplitPanes &&
+      existingListEl &&
+      existingReaderEl &&
+      existingListEl.parentElement === bodyDiv &&
+      existingReaderEl.parentElement === bodyDiv
+    ) {
+      mountOrUpdateDirectoryTree(existingListEl, dirCfg);
+      existingReaderEl.className = readerClass;
+      existingReaderEl.innerHTML = detailHtml;
+      if (readerScroll) existingReaderEl.scrollTop = readerScroll;
+      readerDiv = existingReaderEl;
+    } else if (canReuseSplitPanes && UI.doc && typeof UI.doc.createElement === 'function') {
+      bodyDiv.innerHTML = '';
+      const listNode = UI.doc.createElement('div');
+      listNode.className = 'aw-codex-list';
+      const readerNode = UI.doc.createElement('div');
+      readerNode.className = readerClass;
+      readerNode.innerHTML = detailHtml;
+      bodyDiv.appendChild(listNode);
+      bodyDiv.appendChild(readerNode);
+      mountOrUpdateDirectoryTree(listNode, dirCfg);
+      if (readerScroll) readerNode.scrollTop = readerScroll;
+      readerDiv = readerNode;
+    } else {
+      bodyDiv.innerHTML = `${renderDirectoryTreeHtml(dirCfg)}<div class="aw-codex-reader aw-codex-reader--${theme}">${detailHtml}</div>`;
+      bindDirectoryTreeEvents(bodyDiv.querySelector('.aw-codex-list') || bodyDiv, dirCfg);
+      const readerEl = bodyDiv.querySelector('.aw-codex-reader');
+      if (readerScroll && readerEl) readerEl.scrollTop = readerScroll;
+      readerDiv = bodyDiv;
+    }
 
     if (selected) {
       bindCreatureImageEl(readerDiv, selected, UI.doc, selected.category, element => {
         if (!element) return;
         view.lightbox = { id: selected.codexId, chatRevision, element };
-        revalidateCreatureCodexLightbox(UI, opts.getCreatureState?.());
+        revalidateCreatureCodexLightbox(UI, readCreatureState());
       });
     }
 
@@ -15312,7 +15810,10 @@ function createCreatureCodexPage(ctx) {
         if (UI.creatureCodex.confirmDialog || resetEntry.disabled || resetEntry.hasAttribute?.('disabled')) return;
         updateFragments(() => {
           clearCreaturePeek(UI);
-          return canReset ? opts.resetCreatureFragments(selected.codexId) : undefined;
+          if (!canReset) return undefined;
+          return dispatchJournal
+            ? dispatchJournal('creature', { op: 'resetEntry', id: selected.codexId })
+            : opts.resetCreatureFragments(selected.codexId);
         }, '[data-aw-creature-fragment-reset="entry"]');
       };
     }
@@ -15321,10 +15822,14 @@ function createCreatureCodexPage(ctx) {
     if (titleMaskBtn && selected) {
       titleMaskBtn.onclick = ev => {
         ev.stopPropagation();
-        if (UI.creatureCodex.confirmDialog || (opts.getCreatureState?.()?.chatRevision || 0) !== chatRevision) return;
+        if (UI.creatureCodex.confirmDialog || (readCreatureState().chatRevision || 0) !== chatRevision) return;
         const focusTitle = () => bodyDiv.querySelector('[data-aw-creature-title-mask]')?.focus?.({ preventScroll: true });
         if (fragmentMode === 'story') {
-          updateFragments(() => opts.toggleCreatureFragment(selected.codexId, '__title__')).then(() => {
+          updateFragments(() => (
+            dispatchJournal
+              ? dispatchJournal('creature', { op: 'toggleFragment', id: selected.codexId, key: '__title__' })
+              : opts.toggleCreatureFragment(selected.codexId, '__title__')
+          )).then(() => {
             if (UI.codexOpen && UI.codexDomain === 'creature' && view.chatRevision === chatRevision) focusTitle();
           });
         } else {
@@ -15341,12 +15846,16 @@ function createCreatureCodexPage(ctx) {
       if (String(button.tagName || '').toLowerCase() !== 'button') return;
       button.onclick = ev => {
         ev.stopPropagation();
-        if (UI.creatureCodex.confirmDialog || (opts.getCreatureState?.()?.chatRevision || 0) !== chatRevision) return;
+        if (UI.creatureCodex.confirmDialog || (readCreatureState().chatRevision || 0) !== chatRevision) return;
         const key = button.getAttribute('data-aw-creature-fragment');
         const focus = () => Array.from(bodyDiv.querySelectorAll('[data-aw-creature-fragment]'))
           .find(control => String(control.tagName || '').toLowerCase() === 'button' && control.getAttribute('data-aw-creature-fragment') === key)?.focus?.({ preventScroll: true });
         if (fragmentMode === 'story') {
-          updateFragments(() => opts.toggleCreatureFragment(selected.codexId, key)).then(() => {
+          updateFragments(() => (
+            dispatchJournal
+              ? dispatchJournal('creature', { op: 'toggleFragment', id: selected.codexId, key })
+              : opts.toggleCreatureFragment(selected.codexId, key)
+          )).then(() => {
             if (UI.codexOpen && UI.codexDomain === 'creature' && view.chatRevision === chatRevision) focus();
           });
         } else {
@@ -15385,12 +15894,16 @@ function createCreatureCodexPage(ctx) {
         muteAttr: 'data-aw-creature-pool',
         isLocked: () => Boolean(UI.creatureCodex.confirmDialog),
         onModeChange: choice => {
-          if (typeof opts.setCreaturePoolMode === 'function') {
+          if (api?.pool?.setItemMode) {
+            runPoolAction(() => api.pool.setItemMode('creature', selected.codexId, choice));
+          } else if (typeof opts.setCreaturePoolMode === 'function') {
             runPoolAction(() => opts.setCreaturePoolMode(selected.codexId, choice));
           }
         },
         onMuteToggle: () => {
-          if (typeof opts.toggleCreatureMuted === 'function') {
+          if (api?.pool?.toggleItemMuted) {
+            runPoolAction(() => api.pool.toggleItemMuted('creature', selected.codexId));
+          } else if (typeof opts.toggleCreatureMuted === 'function') {
             runPoolAction(() => opts.toggleCreatureMuted(selected.codexId));
           }
         }
@@ -15405,7 +15918,7 @@ function createCreatureCodexPage(ctx) {
     order: 20,
     isVisible: liveCtx => {
       const opts = (liveCtx && liveCtx.opts) || baseCtx.opts || {};
-      return typeof opts.getCreatureState === 'function';
+      return Boolean(opts.api?.domains?.getEvaluatedState || typeof opts.getCreatureState === 'function');
     },
     initialState: () => ({ search: '', selectedId: '' }),
     onOpenTerm(termName, pageState, liveCtx) {
@@ -15446,6 +15959,7 @@ function createPhenologyCodexPage(ctx) {
     const UI = c.UI || {};
     const opts = c.opts || {};
     const result = (extraOpts && extraOpts.phenologyState)
+      || (opts.api?.domains?.getEvaluatedState ? opts.api.domains.getEvaluatedState('phenology') : null)
       || (typeof opts.getPhenology === 'function' ? opts.getPhenology() : null)
       || {};
 
@@ -15534,11 +16048,18 @@ function createPhenologyCodexPage(ctx) {
       </section>`;
     }
 
+    const canReuseSplitPanes = typeof shell.bodyDiv.cloneNode === 'function';
+    const existingListEl = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('.aw-codex-list.aw-phenology-list') : null;
+    const existingReaderEl = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('.aw-codex-reader.aw-phenology-reader') : null;
+    const prevListScroll = existingListEl
+      ? (Number(existingListEl.scrollTop) || Number(existingListEl._awLastListScrollTop) || 0)
+      : 0;
     const dirCfg = {
       items: dirItems,
       listClass: 'aw-phenology-list',
       listAttrs: 'data-aw-phenology-list="1"',
       pickAttrName: 'data-aw-phenology-pick',
+      savedScrollTop: prevListScroll,
       emptyText: '暂无物候监测条目。',
       onSelect: id => {
         UI.phenologySelectedId = id || '';
@@ -15546,8 +16067,32 @@ function createPhenologyCodexPage(ctx) {
       }
     };
     shell.bodyDiv.setAttribute('class', 'aw-codex-body');
-    shell.bodyDiv.innerHTML = `<div class="aw-phenology-layout aw-phenology-layout--${theme}">${renderDirectoryTreeHtml(dirCfg)}<div class="aw-codex-reader aw-phenology-reader aw-codex-reader--${theme}">${gaugesPanelHtml}${detailHtml}</div></div>`;
-    bindDirectoryTreeEvents(shell.bodyDiv.querySelector('.aw-phenology-list') || shell.bodyDiv, dirCfg);
+    const readerClass = `aw-codex-reader aw-phenology-reader aw-codex-reader--${UI.codexTheme || 'journal'}`;
+    if (
+      canReuseSplitPanes &&
+      existingListEl &&
+      existingReaderEl &&
+      existingListEl.parentElement === shell.bodyDiv &&
+      existingReaderEl.parentElement === shell.bodyDiv
+    ) {
+      mountOrUpdateDirectoryTree(existingListEl, dirCfg);
+      existingReaderEl.className = readerClass;
+      existingReaderEl.innerHTML = `${gaugesPanelHtml}${detailHtml}`;
+    } else if (canReuseSplitPanes && UI.doc && typeof UI.doc.createElement === 'function') {
+      shell.bodyDiv.innerHTML = '';
+      const listNode = UI.doc.createElement('div');
+      listNode.className = 'aw-codex-list aw-phenology-list';
+      listNode.setAttribute('data-aw-phenology-list', '1');
+      const readerNode = UI.doc.createElement('div');
+      readerNode.className = readerClass;
+      readerNode.innerHTML = `${gaugesPanelHtml}${detailHtml}`;
+      shell.bodyDiv.appendChild(listNode);
+      shell.bodyDiv.appendChild(readerNode);
+      mountOrUpdateDirectoryTree(listNode, dirCfg);
+    } else {
+      shell.bodyDiv.innerHTML = `${renderDirectoryTreeHtml(dirCfg)}<div class="aw-codex-reader aw-phenology-reader aw-codex-reader--${theme}">${gaugesPanelHtml}${detailHtml}</div>`;
+      bindDirectoryTreeEvents(shell.bodyDiv.querySelector('.aw-phenology-list') || shell.bodyDiv, dirCfg);
+    }
   }
 
   return {
@@ -15555,9 +16100,10 @@ function createPhenologyCodexPage(ctx) {
     label: '物候 (Demo)',
     title: '物候原型',
     order: 30,
+    splitRatio: [0.95, 1.35],
     isVisible: liveCtx => {
       const opts = (liveCtx && liveCtx.opts) || baseCtx.opts || {};
-      return typeof opts.getCreatureState === 'function' || typeof opts.getPhenology === 'function';
+      return Boolean(opts.api?.domains?.getEvaluatedState || typeof opts.getCreatureState === 'function' || typeof opts.getPhenology === 'function');
     },
     initialState: () => ({ search: '', selectedId: '' }),
     onOpenTerm(termName, pageState, liveCtx) {
@@ -16389,6 +16935,23 @@ function createMapVeilAndFx(ctx) {
     try {
       canvas.querySelectorAll('#__aw_veil_svg__, #__aw_fx_canvas__').forEach(el => el.remove());
       canvas.parentElement?.querySelectorAll('#__aw_badges__, #__aw_toolbar__, #__aw_settings_pop__, #__aw_modules_pop__, #__aw_astro_bar__, #__aw_detail_card__, #__aw_codex_modal__, #__aw_subreg_pop__').forEach(el => el.remove());
+      const registry = c.hudAppletRegistry || c.hudRegistry;
+      if (registry && typeof registry.getCustomApplets === 'function') {
+        for (const applet of registry.getCustomApplets()) {
+          let el = null;
+          if (typeof applet.getElement === 'function') {
+            try { el = applet.getElement({ UI, opts: getOpts() }); } catch (e) { /* ignore */ }
+          }
+          if (!el && applet.propName && UI[applet.propName]) el = UI[applet.propName];
+          if (!el && applet.elementId && UI.doc && typeof UI.doc.getElementById === 'function') {
+            el = UI.doc.getElementById(applet.elementId);
+          }
+          if (el && typeof el.remove === 'function') el.remove();
+          if (applet.propName && Object.prototype.hasOwnProperty.call(UI, applet.propName)) {
+            UI[applet.propName] = null;
+          }
+        }
+      }
       canvas.classList?.remove('aw-markers-locked', 'aw-markers-hidden');
       if (UI.overlayHost?.style) UI.overlayHost.style.pointerEvents = '';
       canvas.querySelectorAll('.openseadragon-overlay-wrapper').forEach(el => {
@@ -16423,7 +16986,6 @@ function createMapVeilAndFx(ctx) {
 
 // ---- ui/map/mapHudLayoutEditor.js ----
 // Map HUD drag/scale layout editor supporting built-in blocks and custom registered applets.
-
 const DEFAULT_HUD_POS = Object.freeze({
   toolbar: Object.freeze({}),
   astro: Object.freeze({}),
@@ -16518,6 +17080,15 @@ function createMapHudLayoutEditor(ctx) {
     if (key === 'detail') {
       UI.cardWidth = 350;
       UI.cardMaxHeightPct = 76;
+    } else if (key === 'subreg') {
+      UI.subRegWidth = 340;
+      UI.subRegHeight = 420;
+    } else if (key === 'settings') {
+      UI.settingsWidth = 256;
+      UI.settingsMaxHeightPct = 62;
+    } else if (key === 'modules') {
+      UI.modulesWidth = 304;
+      UI.modulesMaxHeightPct = 58;
     }
     savePrefs();
     applyCardSizing();
@@ -16533,12 +17104,19 @@ function createMapHudLayoutEditor(ctx) {
     if (UI.windowScales) {
       for (const key of Object.keys(UI.windowScales)) UI.windowScales[key] = 1;
     }
+    UI.subRegWidth = 340;
+    UI.subRegHeight = 420;
+    UI.settingsWidth = 256;
+    UI.settingsMaxHeightPct = 62;
+    UI.modulesWidth = 304;
+    UI.modulesMaxHeightPct = 58;
     UI.cardWidth = 350;
     UI.cardMaxHeightPct = 76;
     savePrefs();
     applyCardSizing();
     applyHudLayout();
     updateHudOutline();
+    renderAll(true);
   }
 
   function localRect(el, anchor) {
@@ -16557,8 +17135,8 @@ function createMapHudLayoutEditor(ctx) {
   }
 
   function layoutTravelY(anchor, key, height) {
-    const reserve = key === 'toolbar' ? Math.min(165, anchor.clientHeight * 0.48) : 0;
-    return Math.max(0, anchor.clientHeight - height - reserve);
+    void key;
+    return Math.max(0, anchor.clientHeight - height);
   }
 
   function applyHudLayout() {
@@ -16573,17 +17151,21 @@ function createMapHudLayoutEditor(ctx) {
       if (!el) continue;
       const pos = UI.hudPos && UI.hudPos[key];
       const moved = pos && Number.isFinite(pos.x);
-      const preferredScale = (pos && pos.scale) || 1;
+      const preferredScale = key === 'detail' ? 1 : ((pos && pos.scale) || 1);
       let scale = preferredScale;
       if (preferredScale > 1 && el.offsetWidth && el.offsetHeight && anchor.clientWidth && anchor.clientHeight) {
         scale = Math.min(preferredScale, Math.max(1, Math.min(
-          (anchor.clientWidth - 20) / el.offsetWidth,
-          (anchor.clientHeight - 20) / el.offsetHeight
+          anchor.clientWidth / el.offsetWidth,
+          anchor.clientHeight / el.offsetHeight
         )));
       }
       el.style.transform = scale === 1 ? '' : `scale(${scale})`;
       el.style.transformOrigin = moved ? 'top left' : key === 'astro' ? 'bottom left' : 'top right';
       el.style.left = el.style.top = el.style.right = el.style.bottom = '';
+      if (key === 'toolbar') {
+        setClassFlag(el, 'aw-tb--col', UI.toolbarOrientation === 'col' && !UI.toolbarCollapsed);
+        setClassFlag(el, 'aw-tb--left', Boolean(moved && pos.x < 0.35));
+      }
       if (key !== 'detail') el.style.width = moved ? 'max-content' : '';
       if (moved && el.getBoundingClientRect) {
         el.style.right = el.style.bottom = 'auto';
@@ -16595,8 +17177,9 @@ function createMapHudLayoutEditor(ctx) {
     }
 
     const toolbar = UI.hudPos && UI.hudPos.toolbar;
-    const customToolbar = toolbar && (Number.isFinite(toolbar.x) || (toolbar.scale !== undefined && toolbar.scale !== 1));
-    const rect = customToolbar ? localRect(UI.toolbar, anchor) : null;
+    const isColTb = UI.toolbarOrientation === 'col' && !UI.toolbarCollapsed;
+    const customToolbar = Boolean((toolbar && (Number.isFinite(toolbar.x) || (toolbar.scale !== undefined && toolbar.scale !== 1))) || isColTb);
+    const rect = customToolbar && UI.toolbar && UI.toolbar.getBoundingClientRect ? localRect(UI.toolbar, anchor) : null;
 
     for (const [key, spec] of Object.entries(targets)) {
       if (!spec.isCorner) continue;
@@ -16604,15 +17187,86 @@ function createMapHudLayoutEditor(ctx) {
       if (!el) continue;
       const width = anchor.clientWidth;
       const height = anchor.clientHeight;
-      const below = rect && rect.y + rect.h + 5;
-      const rightEdge = rect && Math.max(Math.min(160, width - 8), Math.min(width - 8, rect.x + rect.w));
-      el.style.right = rect ? `${width - rightEdge}px` : '';
-      el.style.top = rect ? `${below}px` : '';
-      if (el.style.setProperty) {
-        el.style.setProperty('--aw-window-room-x', rect ? `${Math.max(0, rightEdge - 5)}px` : '');
-        el.style.setProperty('--aw-window-room-y', rect ? `${Math.max(0, height - below - 5)}px` : '');
+      if (!rect) {
+        el.style.left = '';
+        el.style.right = '';
+        el.style.top = '';
+        el.style.bottom = '';
+        setClassFlag(el, 'aw-pop--left', false);
+        setClassFlag(el, 'aw-pop--bottom', false);
+        if (el.style.setProperty) {
+          el.style.setProperty('--aw-window-room-x', '');
+          el.style.setProperty('--aw-window-room-y', '');
+        }
+        continue;
+      }
+      const tbOnLeft = rect.x + rect.w / 2 < width * 0.45;
+      const tbNearBottom = rect.y + rect.h > height * 0.65 && rect.y > 140;
+      setClassFlag(el, 'aw-pop--left', tbOnLeft);
+      setClassFlag(el, 'aw-pop--bottom', tbNearBottom);
+      if (isColTb) {
+        const gap = 6;
+        if (tbOnLeft) {
+          const leftPx = Math.max(0, Math.min(width - 210, Math.round(rect.x + rect.w + gap)));
+          el.style.left = `${leftPx}px`;
+          el.style.right = 'auto';
+          if (el.style.setProperty) el.style.setProperty('--aw-window-room-x', `${Math.max(0, width - leftPx)}px`);
+        } else {
+          const rightAnchor = Math.max(0, Math.round(rect.x - gap));
+          el.style.left = 'auto';
+          el.style.right = `${Math.max(0, width - rightAnchor)}px`;
+          if (el.style.setProperty) el.style.setProperty('--aw-window-room-x', `${Math.max(0, rightAnchor)}px`);
+        }
+        if (tbNearBottom) {
+          el.style.top = 'auto';
+          el.style.bottom = `${Math.max(0, height - Math.round(rect.y + rect.h))}px`;
+          if (el.style.setProperty) el.style.setProperty('--aw-window-room-y', `${Math.max(120, Math.round(rect.y + rect.h))}px`);
+        } else {
+          const topPx = Math.max(0, Math.min(Math.max(0, height - 120), Math.round(rect.y)));
+          el.style.top = `${topPx}px`;
+          el.style.bottom = 'auto';
+          if (el.style.setProperty) el.style.setProperty('--aw-window-room-y', `${Math.max(120, height - topPx)}px`);
+        }
+      } else {
+        if (tbOnLeft) {
+          const leftEdge = Math.max(0, Math.min(Math.max(0, width - 210), Math.round(rect.x)));
+          el.style.left = `${leftEdge}px`;
+          el.style.right = 'auto';
+          if (el.style.setProperty) el.style.setProperty('--aw-window-room-x', `${Math.max(0, width - leftEdge)}px`);
+        } else {
+          const rightEdge = Math.max(Math.min(180, width), Math.min(width, Math.round(rect.x + rect.w)));
+          el.style.left = 'auto';
+          el.style.right = `${Math.max(0, width - rightEdge)}px`;
+          if (el.style.setProperty) el.style.setProperty('--aw-window-room-x', `${Math.max(0, rightEdge)}px`);
+        }
+        if (tbNearBottom) {
+          const botPx = Math.max(0, height - Math.round(rect.y) + 4);
+          el.style.top = 'auto';
+          el.style.bottom = `${botPx}px`;
+          if (el.style.setProperty) el.style.setProperty('--aw-window-room-y', `${Math.max(120, Math.round(rect.y - 4))}px`);
+        } else {
+          const below = Math.max(0, Math.round(rect.y + rect.h + 4));
+          el.style.top = `${below}px`;
+          el.style.bottom = 'auto';
+          if (el.style.setProperty) el.style.setProperty('--aw-window-room-y', `${Math.max(120, height - below)}px`);
+        }
       }
     }
+  }
+
+  function getHudScaleDirection(targets, target, el, rect, anchor) {
+    const UI = getUI();
+    const moved = Number.isFinite(UI.hudPos && UI.hudPos[target] && UI.hudPos[target].x);
+    if (isCornerTarget(targets, target)) {
+      if (el && el.style && el.style.left && el.style.left !== 'auto') return 'se';
+      return 'sw';
+    }
+    if (target === 'astro') {
+      if (!moved) return 'ne';
+      return rect.x + rect.w / 2 >= anchor.clientWidth / 2 ? 'sw' : 'se';
+    }
+    if (moved) return rect.x + rect.w / 2 < anchor.clientWidth / 2 ? 'se' : 'sw';
+    return 'sw';
   }
 
   function updateHudOutline() {
@@ -16626,17 +17280,21 @@ function createMapHudLayoutEditor(ctx) {
     const anchor = editor.parentElement;
     if (!outline || !el || !anchor || !el.getBoundingClientRect) return;
     const rect = localRect(el, anchor);
-    const corner = isCornerTarget(targets, target);
-    const moved = Number.isFinite(UI.hudPos && UI.hudPos[target] && UI.hudPos[target].x);
-    const direction = corner || (!moved && target !== 'astro') ? 'sw' : moved ? 'se' : 'ne';
+    const direction = getHudScaleDirection(targets, target, el, rect, anchor);
     const handle = editor.querySelector('[data-aw-layout-scale]');
     if (handle) {
       handle.setAttribute('data-direction', direction);
       handle.textContent = { sw: '↙', se: '↘', ne: '↗' }[direction];
     }
+    setClassFlag(outline, 'aw-layout-outline--left', direction === 'se' || direction === 'ne');
+    setClassFlag(outline, 'aw-layout-outline--flip-y', direction !== 'ne' && rect.y < 14);
+    const nearEdgeX = direction === 'sw' ? rect.x < 12 : (rect.x + rect.w > anchor.clientWidth - 12);
+    const nearEdgeY = direction === 'ne' ? rect.y < 12 : (rect.y + rect.h > anchor.clientHeight - 12);
+    setClassFlag(outline, 'aw-layout-outline--edge-x', nearEdgeX);
+    setClassFlag(outline, 'aw-layout-outline--edge-y', nearEdgeY);
     const bar = editor.querySelector('#__aw_hud_edit_bar__');
     if (bar) {
-      const dockBottom = rect.y < (bar.offsetHeight || 60) + 10;
+      const dockBottom = rect.y < (bar.offsetHeight || 60) + 12;
       bar.style.top = dockBottom ? 'auto' : '';
       bar.style.bottom = dockBottom ? '6px' : '';
     }
@@ -16682,30 +17340,60 @@ function createMapHudLayoutEditor(ctx) {
     }
     if (!UI.windowScales) UI.windowScales = {};
     if (!UI.hudPos) UI.hudPos = {};
-    const scale = corner && resize
+    const direction = getHudScaleDirection(targets, target, el, rect, anchor);
+    const hudBoxCfgs = {
+      subreg: { getW: () => UI.subRegWidth, setW: v => { UI.subRegWidth = v; }, getH: () => UI.subRegHeight, setH: v => { UI.subRegHeight = v; }, unit: 'px', minW: 240, maxW: 560, minH: 220, maxH: 680 },
+      settings: { getW: () => UI.settingsWidth, setW: v => { UI.settingsWidth = v; }, getH: () => UI.settingsMaxHeightPct, setH: v => { UI.settingsMaxHeightPct = v; }, minW: 210, maxW: 520, minH: 28, maxH: 94 },
+      modules: { getW: () => UI.modulesWidth, setW: v => { UI.modulesWidth = v; }, getH: () => UI.modulesMaxHeightPct, setH: v => { UI.modulesMaxHeightPct = v; }, minW: 240, maxW: 560, minH: 28, maxH: 94 },
+      detail: { getW: () => UI.cardWidth, setW: v => { UI.cardWidth = v; }, getH: () => UI.cardMaxHeightPct, setH: v => { UI.cardMaxHeightPct = v; }, minW: 240, maxW: 540, minH: 40, maxH: 92 }
+    };
+    const boxCfg = hudBoxCfgs[target];
+    const startW = boxCfg ? boxCfg.getW() : 0;
+    const startH = boxCfg ? boxCfg.getH() : 0;
+    const scale = corner && resize && !boxCfg
       ? (Number.isFinite(UI.windowScales[target]) ? UI.windowScales[target] : 1)
       : ((UI.hudPos[key] && Number.isFinite(UI.hudPos[key].scale)) ? UI.hudPos[key].scale : 1);
     const { clientX, clientY, pointerId } = ev;
     let changed = false;
 
     const onMove = move => {
-      if (move.pointerId !== pointerId) return;
+      if (move.pointerId !== undefined && pointerId !== undefined && move.pointerId !== pointerId) return;
       if (typeof move.stopPropagation === 'function') move.stopPropagation();
       const dx = (move.clientX - clientX) / rect.xScale;
       const dy = (move.clientY - clientY) / rect.yScale;
       if (Math.abs(dx) + Math.abs(dy) < 2 && !changed) return;
       changed = true;
       if (resize) {
-        const positioned = Number.isFinite(UI.hudPos[key] && UI.hudPos[key].x);
-        const growX = corner || (!positioned && key !== 'astro') ? -dx : dx;
-        const growY = !positioned && key === 'astro' ? -dy : dy;
-        const next = clampWindowScale(scale + (growX + growY) / 440);
-        if (corner) UI.windowScales[target] = next;
-        else UI.hudPos[key] = Object.assign({}, UI.hudPos[key], { scale: next });
+        const growX = direction === 'sw' ? -dx : dx;
+        const growY = direction === 'ne' ? -dy : dy;
+        if (boxCfg) {
+          boxCfg.setW(Math.max(boxCfg.minW, Math.min(boxCfg.maxW, Math.round(startW + growX))));
+          if (boxCfg.unit === 'px') {
+            boxCfg.setH(Math.max(boxCfg.minH, Math.min(boxCfg.maxH, Math.round(startH + growY))));
+          } else {
+            const deltaPct = (growY / Math.max(240, anchor.clientHeight || 600)) * 100;
+            boxCfg.setH(Math.max(boxCfg.minH, Math.min(boxCfg.maxH, Math.round(startH + deltaPct))));
+          }
+          if (target === 'detail' && UI.hudPos.detail && UI.hudPos.detail.scale) {
+            UI.hudPos.detail = Object.assign({}, UI.hudPos.detail, { scale: 1 });
+          }
+        } else {
+          const next = clampWindowScale(scale + (growX + growY) / 440);
+          if (corner) UI.windowScales[target] = next;
+          else UI.hudPos[key] = Object.assign({}, UI.hudPos[key], { scale: next });
+        }
       } else {
+        const maxX = Math.max(1, anchor.clientWidth - rect.w);
+        const maxY = Math.max(1, layoutTravelY(anchor, key, rect.h));
+        let nx = rect.x + dx;
+        let ny = rect.y + dy;
+        if (nx <= 6) nx = 0;
+        else if (maxX - nx <= 6) nx = maxX;
+        if (ny <= 6) ny = 0;
+        else if (maxY - ny <= 6) ny = maxY;
         UI.hudPos[key] = Object.assign({}, UI.hudPos[key], {
-          x: clampUnit((rect.x + dx) / Math.max(1, anchor.clientWidth - rect.w)),
-          y: clampUnit((rect.y + dy) / Math.max(1, layoutTravelY(anchor, key, rect.h)))
+          x: clampUnit(nx / maxX),
+          y: clampUnit(ny / maxY)
         });
       }
       applyCardSizing();
@@ -16714,7 +17402,7 @@ function createMapHudLayoutEditor(ctx) {
     };
 
     const onEnd = end => {
-      if (end.pointerId === pointerId) cleanup();
+      if (end.pointerId === undefined || pointerId === undefined || end.pointerId === pointerId) cleanup();
     };
 
     const cleanup = () => {
@@ -16756,23 +17444,33 @@ function createMapHudLayoutEditor(ctx) {
     const editor = UI.hudEditor;
     const target = UI.hudEditTarget;
     const corner = isCornerTarget(targets, target);
-    const sig = `${target}|${targetKeys.join(',')}`;
+    const sig = `${target}|${UI.toolbarOrientation || 'row'}|${targetKeys.join(',')}`;
 
     if (editor._awTarget !== sig) {
       editor._awTarget = sig;
+      const resizeLabel = (corner || target === 'detail') ? '拖角自由调宽高' : '拖角缩放';
       editor.innerHTML = `<div id="__aw_hud_edit_bar__">
         ${Object.entries(targets).map(([key, spec]) => `<button type="button" class="aw-chip${key === target ? ' aw-chip--on' : ''}" data-aw-layout-target="${key}" aria-pressed="${key === target}">${spec.label}</button>`).join('')}
-        <span>${corner ? '拖移三窗共用锚点' : '拖框移位'} · 拖角缩放</span>
+        <button type="button" class="aw-chip" data-aw-layout-orient="1" title="切换工具栏展开方向">${UI.toolbarOrientation === 'col' ? '工具栏:竖排' : '工具栏:横排'}</button>
+        <span>${corner ? '拖框移锚点' : '拖框移位(贴边吸附)'} · ${resizeLabel}</span>
         <button type="button" class="aw-chip" data-aw-layout-reset="1">重置布局</button>
         <button type="button" class="aw-chip aw-chip--on" data-aw-layout-done="1">完成编辑</button>
       </div><div class="aw-layout-outline${corner ? ' aw-layout-outline--corner' : ''}">
         <button type="button" class="aw-layout-handle" data-aw-layout-move="1" aria-label="拖移">✥</button>
-        <button type="button" class="aw-layout-handle" data-aw-layout-scale="1" aria-label="拖角缩放">${corner ? '↙' : '↘'}</button>
+        <button type="button" class="aw-layout-handle" data-aw-layout-scale="1" aria-label="${resizeLabel}">${corner ? '↙' : '↘'}</button>
       </div>`;
       for (const btn of editor.querySelectorAll('[data-aw-layout-target]')) {
         btn.onclick = () => {
           if (UI.dragCleanup) UI.dragCleanup();
           UI.hudEditTarget = btn.getAttribute('data-aw-layout-target');
+          renderAll(true);
+        };
+      }
+      const orientBtn = editor.querySelector('[data-aw-layout-orient]');
+      if (orientBtn) {
+        orientBtn.onclick = () => {
+          UI.toolbarOrientation = UI.toolbarOrientation === 'col' ? 'row' : 'col';
+          savePrefs();
           renderAll(true);
         };
       }
@@ -16812,6 +17510,10 @@ function createMapHudLayoutEditor(ctx) {
     UI.hudEditor = null;
   }
 
+  if (c && typeof c === 'object' && !c.updateHudOutline) {
+    c.updateHudOutline = updateHudOutline;
+  }
+
   return {
     clampUnit,
     clampWindowScale,
@@ -16831,9 +17533,8 @@ function createMapHudLayoutEditor(ctx) {
   };
 }
 
-// ---- ui/map/mapHudPanels.js ----
-// Map HUD panels: toolbar, settings popover, modules master popover,
-// changelog modal, region detail card, and vertical sub-region forecast drawer.
+// ---- ui/map/mapChangelogModal.js ----
+// Built-in changelog content, version-synced changelog modal, and player feedback markdown formatter.
 const BUILT_IN_CHANGELOG_V155 = [
   '# 【版本安装须知】',
   '> 本拓展的所有前端视觉与交互模块均采用**独立解绑设计**：你可以随时在右上角「前端模块总控」关闭任意或全部前端界面（地图天象预报、正文天象浮窗、图鉴百科、手账本）。',
@@ -16852,13 +17553,36 @@ const BUILT_IN_CHANGELOG_V155 = [
   '### Q：哇，好多呀，但是我手机/其他设备不适配其中几个或者全部内容怎么办呢？这个天象拓展还能用吗？',
   'A：当然可以，抬头看一眼【版本安装须知】，所有的前端内容都是给玩家增加的本脚本真正效果的**视觉适配**，即便全关了，**后台也会运转一切必要内容**。',
   '### Q：哇，那...',
-  'A：其他问题就留给以下**更新内容**解答吧，以下内容更新日报为脚本 **v1.2 ~ v1.5.x** 系列的所有更新内容，更早的就不贴了，看完这些再想想还有什么问题吧。',
+  'A：其他问题就留给以下**更新内容**解答吧，以下内容更新日报为脚本 **v1.2 ~ v1.6.x** 系列的所有更新内容，更早的就不贴了，看完这些再想想还有什么问题吧。',
   '> 不管是好奇，还是在游玩的过程中有了一些新问题，或许更新内容中藏着答案。',
   '',
   '---',
-  '## v1.5.5 正文浮窗与宿主兼容修复',
-  '- **宿主兼容**：支持通过 `await import` 加载时解析 `TavernHelper` 命名空间，并隔离初始化各环节的异常。',
-  '- **正文天象浮窗**：重新开启即恢复高亮，支持跨加粗等内联标签识别，并自动补扫流式文本。',
+  '## v1.6.2 自由拖拉抓手修复 · 全向贴死边框 · 工具栏横竖排与 Token 公示折叠（2026-11-30）',
+  '- **恢复四窗口自由拖拉宽高 + 防挡字固定底栏**：排查并修复 `v1.5.3`～`v1.6.1` 重构遗留的等比缩放限制，彻底恢复 **「子区」「调节」「总控」「地区详情」** 四大窗口 `↙` 抓手的 **独立自由拖拉宽高**（横向仅调宽、纵向仅调高，双击 `↙` 一键恢复默认尺寸并持久记忆）；抓手现固定在底部独立脚栏（`.aw-pop-foot` / `.aw-detail-foot`），再也不会浮压或遮挡「气象渲染档位」等底部内容。',
+  '- **自定义布局抓手分离 + 四边 `0px` 贴死磁吸**：修复 HUD 编辑模式下工具栏 `✥`（拖动）与 `↙`（调整大小）手柄重叠挡按钮的问题（永远分居对角外侧并在贴边时自动内收）；取消底部 `165px` 禁区限制与边框强制留缝，加入 **`<= 6px` 贴边磁吸**，工具栏、星穹共鸣条、详情卡均可直接贴死上/下/左/右四条边框（`0px`）。',
+  '- **弹窗智能避让 + 编辑态自由调整**：当工具栏拖到底部边缘时，子区/调节/总控弹窗自动改为**向上展开**；拖到左侧时自动左对齐并在右侧展开；自定义布局中选中四窗口时同步支持独立宽高拖拉。',
+  '- **工具栏新增「横排 / 竖排」双模式**：在「前端模块总控 → 界面布局编辑」与「自定义布局」顶部栏均支持一键切换 **`工具栏:横排 / 工具栏:竖排`**；竖排展开时，右上角弹窗自动停靠在工具栏侧边不互挡。',
+  '- **Token 公示默认折叠为单行**：将「前端模块总控」的 Token 估算改回默认折叠，平常只显示清爽一行 **`下一轮Token上传公示（实算 … Tokens）`**，需要核对氛围感与真实演算字数/Token 明细时点开即可。',
+  '- **兼容提醒**：本版仅更新前端脚本（配套世界书基准仍为 `v1.6.0`），玩家无需重导世界书；可直接通过「总控 → 检查更新」一键云端热更。',
+  '',
+  '---',
+  '## v1.6.1 脚本与世界书版本解耦兼容（2026-11-30）',
+  '- **脚本与世界书独立演进不误报**：新增最低兼容世界书基准 `MIN_WORLDBOOK_VERSION`（当前 `1.6.0`）与仓库顶层 `version.json` 版本清单探测，彻底解除脚本小版本号与世界书版本号的硬绑定。',
+  '- **跨版本兼容零折腾**：今后即使脚本升级至 `v1.6.2`、`v1.7.0` 乃至 `v2.0.0`，只要配套世界书仍处于兼容基准内（如 `v1.6.0`），均可直接判为 **`✓ 与脚本匹配`**，不再误报「世界书过旧」也不弹多余红点。',
+  '- **升级提示更严谨**：仅当已安装世界书版本高于当前脚本要求时，才会提示玩家在「总控」一键升级/热更脚本，绝不错误引导降级世界书。',
+  '',
+  '---',
+  '## v1.6.0 三段式版本规范 · 世界书健康体检与更新红点提醒（2026-11-30）',
+  '- **启用三段式 SemVer 版本体系**：明确区分主更新与仅前端补丁维护（前端维护号递增无需重导世界书）；配套世界书《世界天象拓展》标注基准 `@version v1.6.0`，仓库新增 `version.json` 统一声明配套关系。',
+  '- **无打扰小红点 + 云端热更新**：首次展开地图工具栏或打开「总控」时，后台静默查询 GitHub Tags API 与 jsDelivr（内置 **5 分钟本地缓存冷却**）；发现新前端、新版世界书或版本异常时，在 `天象 ▾` 与 `总控` 上亮起小红点，支持面板内一键热切换最新版或回退兼容版。',
+  '- **世界书 7 态健康体检**：「总控」直接显示本地世界书状态与最新对比，自动排查 **`✓ 与脚本匹配` / 世界书过旧 / 脚本版本偏低 / 未导入或未绑定 / 全书已禁用 / 部分条目或同步桥禁用 / 新旧多版本冲突** 等安装问题。',
+  '- **仓库精简与归档整理**：移除早期 `v1.1.0`～`v1.3.8` 等历史冗余版本与多余开发/加载文件，统一保留最新稳定版入口。',
+  '',
+  '---',
+  '## v1.5.5 正文天象浮窗修复 · 跨文档查找与流式跨节点兼容（2026-11-30）',
+  '- **解决新版酒馆下正文浮窗彻底失效 Bug**：兼容 `await import` 方式加载时的 `TavernHelper` 命名空间，补全多文档窗口与 Shadow/聊天根节点定位，确保浮窗能稳定抓到 `.mes_text` 正文段落。',
+  '- **修复跳过判定范围与跨标签词条高亮**：将 `isNodeSkipped` 严格限制在 `.mes_text` 内部（仅跳过思考块 `.mes_reasoning` / `.thinking` / `<details>` 等非正文区域，不再误跳整条回复）；支持词条内部夹杂加粗/斜体等内联标签时的跨节点匹配，并在词典或开关变更后自动清空缓存全量补扫。',
+  '- **初始化隔离与诊断增强**：隔离各子模块启动异常避免相互连坐，并保留 `TF-DBG` 诊断日志便于排查正文浮窗命中情况。',
   '',
   '## v1.5.4 自定义布局回归',
   '- **界面布局**：在总控进入自定义布局，拖移工具栏、星穹条和详情卡，缩放各区块；右上三窗跟随工具栏并独立记忆大小，一键重置。',
@@ -17007,76 +17731,11 @@ const BUILT_IN_CHANGELOG_V155 = [
   '- **尊位高光提醒 & 跨存档实体手账本**：触发第六层级「尊位」顶部金色氛围横幅；零 Token 随身手账支持一键拾取本轮记忆、手写便签与贴纸表情、`.txt` 跨档导入导出与「防炸档保险箱」。'
 ].join('\n');
 
-function createMapHudPanels(ctx) {
+function createMapChangelogModal(ctx) {
   const c = ctx || {};
-  const DEFAULT_GH_REPO = 'danxiaoniao-glitch/danhuang-astaria-weather';
-  const AUTHOR_DISCORD_URL = 'https://discord.com/channels/@danhuangniaopai';
-  const FEEDBACK_ENDPOINT = typeof c.feedbackEndpoint === 'string' ? c.feedbackEndpoint : '';
-
-  const SUBREG_CLIMATE_TINT = {
-    clear: 'linear-gradient(135deg, rgba(245, 158, 11, 0.14), transparent 72%)',
-    partly: 'linear-gradient(135deg, rgba(217, 119, 6, 0.10), transparent 72%)',
-    cloudy: 'linear-gradient(135deg, rgba(100, 116, 139, 0.14), transparent 72%)',
-    rain: 'linear-gradient(135deg, rgba(59, 130, 246, 0.15), transparent 72%)',
-    thunder: 'linear-gradient(135deg, rgba(99, 102, 241, 0.17), transparent 72%)',
-    snow: 'linear-gradient(135deg, rgba(147, 197, 253, 0.18), transparent 72%)',
-    mist: 'linear-gradient(135deg, rgba(45, 212, 191, 0.13), transparent 72%)',
-    wind: 'linear-gradient(135deg, rgba(16, 185, 129, 0.13), transparent 72%)',
-    sand_heat: 'linear-gradient(135deg, rgba(234, 88, 12, 0.16), transparent 72%)'
-  };
-
   const getUI = () => (typeof c.getUI === 'function' ? c.getUI() : c.UI) || {};
   const getOpts = () => (typeof c.getOpts === 'function' ? c.getOpts() : c.opts) || {};
   const getHost = () => (typeof c.getHost === 'function' ? c.getHost() : c.host) || (typeof window !== 'undefined' ? window : null);
-
-  const tokenStatsHelper = createTokenStatsHelper({
-    getUI,
-    getOpts,
-    parseBracketPair,
-    getRealismTokenStats,
-    pageRegistry: c.pageRegistry
-  });
-
-  function savePrefs() { if (typeof c.savePrefs === 'function') c.savePrefs(); }
-  function applyCardSizing() { if (typeof c.applyCardSizing === 'function') c.applyCardSizing(); }
-  function applyBadgeScale() { if (typeof c.applyBadgeScale === 'function') c.applyBadgeScale(); }
-  function applyForecastMarkerFade() { if (typeof c.applyForecastMarkerFade === 'function') c.applyForecastMarkerFade(); }
-  function renderVeilAndBadges() { if (typeof c.renderVeilAndBadges === 'function') c.renderVeilAndBadges(); }
-  function renderBadgesContent() { if (typeof c.renderBadgesContent === 'function') c.renderBadgesContent(); }
-  function closeOtherPanels(keepKey) { if (typeof c.closeOtherPanels === 'function') c.closeOtherPanels(keepKey); }
-  function renderAll(force) { if (typeof c.renderAll === 'function') c.renderAll(force); }
-  function startHudEdit(ev) { if (typeof c.startHudEdit === 'function') c.startHudEdit(ev); }
-  function resetHudLayout(ev) { if (typeof c.resetHudLayout === 'function') c.resetHudLayout(ev); }
-  function editingTarget(key) {
-    if (typeof c.editingTarget === 'function') return Boolean(c.editingTarget(key));
-    const UI = getUI();
-    return Boolean(UI.hudEditMode && UI.hudEditTarget === key);
-  }
-  function clampWindowScale(s) {
-    if (typeof c.clampWindowScale === 'function') return c.clampWindowScale(s);
-    const n = Number(s);
-    return Number.isFinite(n) ? Math.max(0.7, Math.min(1.45, n)) : 1;
-  }
-
-  function makeGripCtx() {
-    return {
-      UI: getUI(),
-      host: getHost(),
-      savePrefs,
-      applyCardSizing,
-      clampWindowScale
-    };
-  }
-
-  function cornerGripHtml(key) {
-    return `<div class="aw-resize-grip" data-aw-resize="${key}" title="向左下拖动放大 · 双击恢复原始大小">↙</div>`;
-  }
-
-  function formatArrow(delta) {
-    if (delta >= 4) return ' ↗';
-    if (delta <= -4) return ' ↘';
-    return '';
-  }
 
   function renderMiniMarkdown(md) {
     const inlineFmt = raw => {
@@ -17117,7 +17776,7 @@ function createMapHudPanels(ctx) {
     } catch (e) { return null; }
   }
 
-  function syncChangelogVersion(curVer) {
+  function syncBuiltInChangelog(curVer) {
     try {
       const st = getChangelogStorage();
       if (!st || typeof st.getItem !== 'function' || typeof st.setItem !== 'function') return false;
@@ -17153,7 +17812,7 @@ function createMapHudPanels(ctx) {
 
   function checkAutoPopupChangelog() {
     const opts = getOpts();
-    return syncChangelogVersion(opts.scriptVersion || '1.5.5');
+    return syncBuiltInChangelog(opts.scriptVersion || SCRIPT_VERSION || '1.6.2');
   }
 
   function formatFeedbackMarkdown(curVer) {
@@ -17189,6 +17848,8 @@ function createMapHudPanels(ctx) {
     let cm = UI.changelogModal && UI.changelogModal.isConnected ? UI.changelogModal : doc.getElementById('__aw_changelog_modal__');
     if (!UI.changelogOpen) {
       if (cm && cm.style) cm.style.display = 'none';
+      if (cm && typeof cm.remove === 'function') cm.remove();
+      UI.changelogModal = null;
       return;
     }
     if (!cm) {
@@ -17205,7 +17866,7 @@ function createMapHudPanels(ctx) {
       }
     };
     UI.changelogModal = cm;
-    syncChangelogVersion(opts.scriptVersion || '1.5.5');
+    syncBuiltInChangelog(opts.scriptVersion || SCRIPT_VERSION || '1.6.2');
     const curMd = readChangelogStore(AW_CHANGELOG_CUR_KEY, BUILT_IN_CHANGELOG_V155);
     const prevMd = readChangelogStore(AW_CHANGELOG_PREV_KEY, '');
     const trimmedCur = curMd.trim();
@@ -17316,9 +17977,152 @@ function createMapHudPanels(ctx) {
     }
   }
 
+  return {
+    syncBuiltInChangelog,
+    syncChangelogVersion: syncBuiltInChangelog,
+    renderChangelogModal,
+    checkAutoPopupChangelog,
+    formatFeedbackMarkdown
+  };
+}
+
+// ---- ui/map/mapModulesAndSettings.js ----
+// Map HUD toolbar, modules master popover (with v1.6.2 version health card, red-dot alerts,
+// collapsible token disclosure, horizontal/vertical toolbar switch, custom HUD applets),
+// and view settings popover.
+function createMapModulesAndSettings(ctx) {
+  const c = ctx || {};
+  const DEFAULT_GH_REPO = 'danxiaoniao-glitch/danhuang-astaria-weather';
+  const AUTHOR_DISCORD_URL = 'https://discord.com/channels/@danhuangniaopai';
+  const FEEDBACK_ENDPOINT = typeof c.feedbackEndpoint === 'string' ? c.feedbackEndpoint : '';
+
+  const getUI = () => (typeof c.getUI === 'function' ? c.getUI() : c.UI) || {};
+  const getOpts = () => (typeof c.getOpts === 'function' ? c.getOpts() : c.opts) || {};
+  const getHost = () => (typeof c.getHost === 'function' ? c.getHost() : c.host) || (typeof window !== 'undefined' ? window : null);
+  const getHudRegistry = () => c.hudRegistry || c.hudAppletRegistry || null;
+
+  const tokenStatsHelper = createTokenStatsHelper({
+    getUI,
+    getOpts,
+    parseBracketPair,
+    pageRegistry: c.pageRegistry
+  });
+
+  function patchSharedPrefs(partial) {
+    const fn = getOpts().api?.store?.patchPrefs;
+    return typeof fn === 'function' ? Promise.resolve(fn(partial)) : null;
+  }
+
+  function readEternalOverride() {
+    const o = getOpts();
+    if (o.api?.environment?.getEternalOverride) return o.api.environment.getEternalOverride();
+    return typeof o.getEternalOverride === 'function' ? o.getEternalOverride() : 'auto';
+  }
+
+  function writeEternalOverride(mode) {
+    const o = getOpts();
+    const fn = o.api?.environment?.setEternalOverride || o.setEternalOverride;
+    return typeof fn === 'function' ? Promise.resolve(fn(mode)) : null;
+  }
+
+  function writeUiPoolPolicy(patch) {
+    const o = getOpts();
+    if (o.api?.pool?.setGlobalPolicy) return Promise.resolve(o.api.pool.setGlobalPolicy('weather', patch));
+    if (typeof o.setPoolPolicy === 'function') return Promise.resolve(o.setPoolPolicy(patch));
+    return null;
+  }
+
+  function savePrefs() { if (typeof c.savePrefs === 'function') c.savePrefs(); }
+  function applyCardSizing() { if (typeof c.applyCardSizing === 'function') c.applyCardSizing(); }
+  function applyBadgeScale() { if (typeof c.applyBadgeScale === 'function') c.applyBadgeScale(); }
+  function applyForecastMarkerFade() { if (typeof c.applyForecastMarkerFade === 'function') c.applyForecastMarkerFade(); }
+  function renderVeilAndBadges() { if (typeof c.renderVeilAndBadges === 'function') c.renderVeilAndBadges(); }
+  function closeOtherPanels(keepKey) { if (typeof c.closeOtherPanels === 'function') c.closeOtherPanels(keepKey); }
+  function renderAll(force) { if (typeof c.renderAll === 'function') c.renderAll(force); }
+  function startHudEdit(ev) { if (typeof c.startHudEdit === 'function') c.startHudEdit(ev); }
+  function resetHudLayout(ev) { if (typeof c.resetHudLayout === 'function') c.resetHudLayout(ev); }
+  function renderChangelogModal() { if (typeof c.renderChangelogModal === 'function') c.renderChangelogModal(); }
+  function formatFeedbackMarkdown(curVer) {
+    if (typeof c.formatFeedbackMarkdown === 'function') return c.formatFeedbackMarkdown(curVer);
+    return String(getUI().feedbackBody || '');
+  }
+  function editingTarget(key) {
+    if (typeof c.editingTarget === 'function') return Boolean(c.editingTarget(key));
+    const UI = getUI();
+    return Boolean(UI.hudEditMode && UI.hudEditTarget === key);
+  }
+  function makeGripCtx() {
+    return {
+      UI: getUI(),
+      host: getHost(),
+      savePrefs,
+      applyCardSizing
+    };
+  }
+  function cornerGripHtml(target, title) {
+    if (typeof c.cornerGripHtml === 'function') return c.cornerGripHtml(target, title, 'aw-pop-foot');
+    return `<div class="aw-pop-foot"><span class="aw-resize-grip" data-aw-resize="${esc(target)}" title="${esc(title || '自由拖角调整宽高 · 双击还原默认')}">↙</span><span class="aw-pop-foot-hint">拖角缩放 · 双击还原</span></div>`;
+  }
+  function toggleClassFlag(el, cls, on) {
+    if (typeof setClassFlag === 'function') return setClassFlag(el, cls, on);
+    if (!el || !el.classList) return;
+    const names = typeof el.className === 'string' ? el.className.split(/\s+/).filter(Boolean) : [];
+    const has = names.includes(cls) || (typeof el.classList.contains === 'function' && el.classList.contains(cls));
+    if (Boolean(on) === has) return;
+    if (on) {
+      if (typeof el.classList.add === 'function') el.classList.add(cls);
+      if (typeof el.className === 'string' && !el.className.split(/\s+/).includes(cls)) {
+        el.className = [...names, cls].join(' ');
+      }
+    } else {
+      if (typeof el.classList.remove === 'function') el.classList.remove(cls);
+      if (typeof el.className === 'string') {
+        const nextNames = names.filter(n => n !== cls);
+        if (nextNames.length && !el.className.split(/\s+/).includes(nextNames[0])) {
+          el.className = nextNames.join(' ');
+        }
+      }
+    }
+  }
+
+  function readVersionState() {
+    const opts = getOpts();
+    if (opts.api && opts.api.cdn && typeof opts.api.cdn.getVersionState === 'function') {
+      const st = opts.api.cdn.getVersionState();
+      if (st && typeof st === 'object') return st;
+    }
+    if (typeof opts.getVersionState === 'function') {
+      const st = opts.getVersionState();
+      if (st && typeof st === 'object') return st;
+    }
+    return evaluateUpdateState({
+      scriptVersion: opts.scriptVersion || SCRIPT_VERSION,
+      worldbookVersion: opts.worldbookVersion || WORLDBOOK_VERSION
+    });
+  }
+
+  let _silentCheckAt = 0;
+  function triggerSilentVersionCheck(force) {
+    const opts = getOpts();
+    const checkFn = (opts.api && opts.api.cdn && typeof opts.api.cdn.checkUpdates === 'function')
+      ? opts.api.cdn.checkUpdates
+      : (typeof opts.checkVersionUpdates === 'function' ? opts.checkVersionUpdates : null);
+    if (!checkFn) return;
+    const now = Date.now();
+    if (!force && now - _silentCheckAt < 15000) return;
+    _silentCheckAt = now;
+    Promise.resolve(checkFn(Boolean(force))).then(() => {
+      const UI = getUI();
+      renderToolbar(true);
+      if (UI.modulesOpen) renderModulesPop(true);
+    }).catch(() => {});
+  }
+
   function readUiPoolPolicy() {
     const opts = getOpts();
-    const policy = typeof opts.getPoolPolicy === 'function' ? opts.getPoolPolicy() : null;
+    const policy = opts.api?.pool?.getGlobalPolicy
+      ? opts.api.pool.getGlobalPolicy('weather')
+      : (typeof opts.getPoolPolicy === 'function' ? opts.getPoolPolicy() : null);
     const mode = policy && policy.unlockedMode;
     return {
       unlockedMode: mode === 'normal' || mode === 'mute' ? mode : 'downweight',
@@ -17340,26 +18144,37 @@ function createMapHudPanels(ctx) {
     applyCardSizing();
 
     const defaultRepo = String(opts.defaultCdnRepo || DEFAULT_GH_REPO);
-    const cdnCfg = typeof opts.getCdnConfig === 'function'
-      ? opts.getCdnConfig()
-      : { enabled: false, repo: defaultRepo, targetVersion: opts.scriptVersion || '1.5.5', activeVersion: opts.scriptVersion || '1.5.5' };
-    const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || '1.5.5');
+    const cdnCfg = opts.api?.cdn?.getConfig
+      ? opts.api.cdn.getConfig()
+      : (typeof opts.getCdnConfig === 'function'
+        ? opts.getCdnConfig()
+        : { enabled: false, repo: defaultRepo, targetVersion: opts.scriptVersion || SCRIPT_VERSION, activeVersion: opts.scriptVersion || SCRIPT_VERSION });
+    const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || SCRIPT_VERSION);
+    const verState = readVersionState();
     const tokenInfo = tokenStatsHelper.computeCurrentTokenStats();
     const { tStats, rMode, pureChassis, bPair, cBrief, srBrief, hasCreature, creatureEnabled } = tokenInfo;
     const poolPolicy = readUiPoolPolicy();
-    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}|${creatureEnabled}|${pureChassis}`;
+    const tokenOpen = Boolean(UI.tokenStatsOpen || UI.modTokenDetailsOpen);
+    const wbRep = verState.wbReport || {};
+    const verSig = `${verState.showRedDot}|${wbRep.status}|${wbRep.installedWorldbookLabel}|${verState.latestFrontend ? verState.latestFrontend.raw : ''}|${verState.compatibleFrontend ? verState.compatibleFrontend.raw : ''}|${verState.checkedAt}|${verState.remoteError}`;
+    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${tokenOpen}|${UI.toolbarOrientation}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${verSig}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}|${creatureEnabled}|${pureChassis}`;
     const tokenSig = JSON.stringify([tStats, rMode, pureChassis, cBrief, srBrief, hasCreature, creatureEnabled, tokenInfo.extraItems]);
-    const tokenHtml = tokenStatsHelper.buildCollapsibleTokenStatsHtml(tokenInfo, Boolean(UI.modTokenDetailsOpen), 'data-aw-mod-token-stats="1"');
+    const tokenHtml = tokenStatsHelper.buildCollapsibleTokenStatsHtml(tokenInfo, tokenOpen, 'data-aw-mod-token-stats="1"');
 
     if (!forceRebuild && mp._awKey === key) {
       if (mp._awTokenSig !== tokenSig) {
         mp._awTokenSig = tokenSig;
-        const statsEl = mp.querySelector('[data-aw-token-stats]');
+        const statsEl = mp.querySelector('[data-aw-token-details], [data-aw-token-stats]');
         if (statsEl) {
           const wasOpen = Boolean(statsEl.open);
+          UI.tokenStatsOpen = wasOpen;
           UI.modTokenDetailsOpen = wasOpen;
           statsEl.outerHTML = tokenStatsHelper.buildCollapsibleTokenStatsHtml(tokenInfo, wasOpen, 'data-aw-mod-token-stats="1"');
-          tokenStatsHelper.bindTokenStatsToggle(mp, open => { UI.modTokenDetailsOpen = open; });
+          tokenStatsHelper.bindTokenStatsToggle(mp, open => {
+            UI.tokenStatsOpen = open;
+            UI.modTokenDetailsOpen = open;
+            savePrefs();
+          });
         }
       }
       return;
@@ -17372,7 +18187,7 @@ function createMapHudPanels(ctx) {
       ['text', '正文天象浮窗', '正文专有天象词条高亮与随文解释浮窗', UI.modTextFloat],
       ['memo', '手账本', '默认关闭；开启后从酒馆魔棒菜单打开（已写内容永久保留）', UI.modMemoBook]
     ];
-    if (hasCreature && typeof opts.setCreatureEnabled === 'function') {
+    if (hasCreature && (opts.api?.pool?.setDomainEnabled || typeof opts.setCreatureEnabled === 'function')) {
       rows.push(['creature', '生物生态 Demo', '启用生物随机池、尾部注入与正文生物词条浮窗', creatureEnabled]);
     }
 
@@ -17407,6 +18222,7 @@ function createMapHudPanels(ctx) {
     html += `<div class="aw-mod-row">
       <span class="aw-mod-name">界面布局编辑</span>
       <span class="aw-chip-row">
+        <button type="button" class="aw-chip" data-aw-tb-orient="1" title="切换工具栏展开方向：横排 / 竖排">${UI.toolbarOrientation === 'col' ? '工具栏:竖排' : '工具栏:横排'}</button>
         <button type="button" class="aw-chip" data-aw-hud-edit="1">自定义布局</button>
         <button type="button" class="aw-chip" data-aw-window-reset="1">重置</button>
       </span>
@@ -17482,10 +18298,44 @@ function createMapHudPanels(ctx) {
       </details>
     </div>`;
 
+    const wbBadgeCls = wbRep.status === 'matched'
+      ? 'aw-ver-badge--ok'
+      : (wbRep.status === 'wb_outdated' || wbRep.status === 'script_outdated' ? 'aw-ver-badge--warn' : 'aw-ver-badge--err');
+    const wbBadgeTxt = wbRep.status === 'matched' ? `✓ ${wbRep.statusLabel}` : (wbRep.statusLabel || '未知');
+    const compatSwitchTarget = (wbRep.status === 'wb_outdated' && verState.compatibleFrontend && verState.compatibleFrontend.raw !== curVer)
+      ? { ver: verState.compatibleFrontend.raw, label: `切回兼容版 ${verState.compatibleFrontend.tag}` }
+      : (verState.hasCompatibleUpdate && verState.compatibleFrontend
+        ? { ver: verState.compatibleFrontend.raw, label: `切换至 ${verState.compatibleFrontend.tag}` }
+        : null);
+    const latestSwitchTarget = (verState.hasFrontendUpdate && verState.latestFrontend && (!compatSwitchTarget || compatSwitchTarget.ver !== verState.latestFrontend.raw))
+      ? { ver: verState.latestFrontend.raw, label: `更新至 ${verState.latestFrontend.tag}` }
+      : null;
+    const checkSourceLbl = verState.remoteOk
+      ? (verState.remoteSource === 'jsdelivr' ? 'jsDelivr' : 'GitHub') + (verState.fromCache ? '·缓存' : '')
+      : (verState.remoteError ? '离线/本地' : '未检查');
+
     html += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:5px;margin-top:2px">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
-        <span class="aw-mod-name">云端热更新与公告</span>
-        <button type="button" class="aw-chip" data-aw-open-changelog="1">查看更新公告</button>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
+        <span class="aw-mod-name">版本匹配与更新${verState.showRedDot ? ' · <span style="color:#e11d48;font-weight:700">待处理</span>' : ''}</span>
+        <span style="display:inline-flex;gap:4px;flex-wrap:wrap">
+          <button type="button" class="aw-chip" data-aw-ver-check="1" title="检查 GitHub / jsDelivr 最新版本">${esc('检查更新 · ' + checkSourceLbl)}</button>
+          <button type="button" class="aw-chip" data-aw-open-changelog="1">查看更新公告</button>
+        </span>
+      </div>
+      <div class="aw-ver-card" data-aw-ver-card="1">
+        <div class="aw-ver-row">
+          <span>${esc(verState.wbLine)}</span>
+          <span class="aw-ver-badge ${wbBadgeCls}">${esc(wbBadgeTxt)}</span>
+        </div>
+        <div class="aw-ver-row">
+          <span>${esc(verState.compatLine)}</span>
+          ${compatSwitchTarget ? `<button type="button" class="aw-mod-toggle aw-mod-toggle--on" data-aw-cdn-quick="${esc(compatSwitchTarget.ver)}">${esc(compatSwitchTarget.label)}</button>` : ''}
+        </div>
+        <div class="aw-ver-row" style="opacity:0.86;font-size:10px">
+          <span>${esc(verState.scriptLine)} ｜ 配套世界书：${esc(verState.worldbookTag)}</span>
+          ${latestSwitchTarget ? `<button type="button" class="aw-mod-toggle aw-mod-toggle--on" data-aw-cdn-quick="${esc(latestSwitchTarget.ver)}">${esc(latestSwitchTarget.label)}</button>` : ''}
+        </div>
+        ${wbRep.detailMessage ? `<div class="aw-ver-hint">${esc(wbRep.detailMessage)}</div>` : ''}
       </div>
       <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
         <label style="font-size:10px;opacity:0.8">目标版本</label>
@@ -17500,7 +18350,7 @@ function createMapHudPanels(ctx) {
           <button type="button" class="aw-chip" data-aw-cdn-resetrepo="1">恢复官方源</button>
         </div>
       </details>
-      <div class="aw-mod-desc" data-aw-cdn-status="1">${esc(UI.cdnStatusMsg || '输入创意工坊目前最新脚本版本号，或以鸽子乐园置顶最新版本号为主（最快同步显示为鸽子乐园）；当前 v' + curVer)}</div>
+      <div class="aw-mod-desc" data-aw-cdn-status="1">${esc(UI.cdnStatusMsg || '输入创意工坊目前最新脚本版本号，或以鸽子乐园置顶最新版本号为主（支持 GitHub/jsDelivr 自动查新与 5 分钟缓存冷却）；当前 v' + curVer)}</div>
     </div>`;
 
     const fbCats = [
@@ -17533,11 +18383,38 @@ function createMapHudPanels(ctx) {
     </div>`;
 
     html += '<div class="aw-note-muted" style="margin-top:6px;padding-top:5px;border-top:1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent);font-size:10px">✦ 底层天气演算、&lt;weather_current&gt; 注入与 &lt;tp&gt; 同步永久静默运行，不受界面开关影响。</div>';
-    mp.innerHTML = `<div class="aw-corner-scroll">${html}</div>${cornerGripHtml('modules')}`;
+    mp.innerHTML = `<div class="aw-corner-scroll">${html}</div>${cornerGripHtml('modules', '自由拖角调整宽高 · 双击还原默认')}`;
 
-    tokenStatsHelper.bindTokenStatsToggle(mp, open => { UI.modTokenDetailsOpen = open; });
-    bindWindowScaleGrip(makeGripCtx(), null, mp, 'modules');
+    tokenStatsHelper.bindTokenStatsToggle(mp, open => {
+      UI.tokenStatsOpen = open;
+      UI.modTokenDetailsOpen = open;
+      savePrefs();
+    });
 
+    const modResizeGrip = mp.querySelector('[data-aw-resize="modules"]');
+    bindCornerResizeGrip(makeGripCtx(), modResizeGrip, mp, {
+      hudKey: 'modules',
+      wKey: 'modulesWidth',
+      hKey: 'modulesMaxHeightPct',
+      heightMode: 'pct',
+      unit: 'pct',
+      getW: () => num(UI.modulesWidth, 304),
+      setW: v => { UI.modulesWidth = v; },
+      getH: () => num(UI.modulesMaxHeightPct, 58),
+      setH: v => { UI.modulesMaxHeightPct = v; },
+      minW: 240, maxW: 560, minH: 28, maxH: 94,
+      resetW: 304, resetH: 58
+    });
+
+    const tbOrientBtn = mp.querySelector('[data-aw-tb-orient]');
+    if (tbOrientBtn) {
+      tbOrientBtn.onclick = ev => {
+        ev.stopPropagation();
+        UI.toolbarOrientation = UI.toolbarOrientation === 'col' ? 'row' : 'col';
+        savePrefs();
+        renderAll(true);
+      };
+    }
     const editLayout = mp.querySelector('[data-aw-hud-edit]');
     if (editLayout) editLayout.onclick = startHudEdit;
     const resetWindows = mp.querySelector('[data-aw-window-reset]');
@@ -17548,7 +18425,7 @@ function createMapHudPanels(ctx) {
       closeBtn.onclick = ev => {
         ev.stopPropagation();
         UI.modulesOpen = false;
-        renderToolbar();
+        renderToolbar(true);
         renderModulesPop(true);
       };
     }
@@ -17571,7 +18448,7 @@ function createMapHudPanels(ctx) {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         UI.memoWidthPct = Math.max(55, Math.min(98, Math.round(Number(mbWInp.value) || 86)));
         savePrefs();
-        if (typeof opts.onMemoSizeChanged === 'function') opts.onMemoSizeChanged();
+        if (!patchSharedPrefs({ memoWidthPct: UI.memoWidthPct }) && typeof opts.onMemoSizeChanged === 'function') opts.onMemoSizeChanged();
         renderModulesPop(true);
       };
     }
@@ -17581,7 +18458,7 @@ function createMapHudPanels(ctx) {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         UI.memoHeightPct = Math.max(40, Math.min(94, Math.round(Number(mbHInp.value) || 62)));
         savePrefs();
-        if (typeof opts.onMemoSizeChanged === 'function') opts.onMemoSizeChanged();
+        if (!patchSharedPrefs({ memoHeightPct: UI.memoHeightPct }) && typeof opts.onMemoSizeChanged === 'function') opts.onMemoSizeChanged();
         renderModulesPop(true);
       };
     }
@@ -17591,7 +18468,7 @@ function createMapHudPanels(ctx) {
         UI.memoWidthPct = 0;
         UI.memoHeightPct = 0;
         savePrefs();
-        if (typeof opts.onMemoSizeChanged === 'function') opts.onMemoSizeChanged();
+        if (!patchSharedPrefs({ memoWidthPct: 0, memoHeightPct: 0 }) && typeof opts.onMemoSizeChanged === 'function') opts.onMemoSizeChanged();
         renderModulesPop(true);
       };
     }
@@ -17599,18 +18476,69 @@ function createMapHudPanels(ctx) {
     const verInp = mp.querySelector('[data-aw-cdn-ver]');
     const repoInp = mp.querySelector('[data-aw-cdn-repo]');
     const resetRepoBtn = mp.querySelector('[data-aw-cdn-resetrepo]');
+    const applyUpdateFn = (opts.api && opts.api.cdn && typeof opts.api.cdn.applyUpdate === 'function')
+      ? opts.api.cdn.applyUpdate
+      : (typeof opts.applyCdnUpdate === 'function' ? opts.applyCdnUpdate : null);
+    const disableUpdateFn = (opts.api && opts.api.cdn && typeof opts.api.cdn.disable === 'function')
+      ? opts.api.cdn.disable
+      : ((opts.api && opts.api.cdn && typeof opts.api.cdn.disableUpdate === 'function')
+        ? opts.api.cdn.disableUpdate
+        : (typeof opts.disableCdnUpdate === 'function' ? opts.disableCdnUpdate : null));
+    const checkUpdatesFn = (opts.api && opts.api.cdn && typeof opts.api.cdn.checkUpdates === 'function')
+      ? opts.api.cdn.checkUpdates
+      : (typeof opts.checkVersionUpdates === 'function' ? opts.checkVersionUpdates : null);
+
     if (verInp) verInp.onclick = ev => ev.stopPropagation();
     if (repoInp) repoInp.onclick = ev => ev.stopPropagation();
     if (resetRepoBtn) {
       resetRepoBtn.onclick = ev => {
         ev.stopPropagation();
         if (repoInp) repoInp.value = defaultRepo;
-        if (typeof opts.applyCdnUpdate === 'function') {
+        if (applyUpdateFn) {
           UI.cdnStatusMsg = '已重置为官方源：' + defaultRepo;
         }
         renderModulesPop(true);
       };
     }
+    const verCheckBtn = mp.querySelector('[data-aw-ver-check]');
+    if (verCheckBtn) {
+      verCheckBtn.onclick = async ev => {
+        ev.stopPropagation();
+        UI.cdnStatusMsg = '正在检查 GitHub / jsDelivr 最新版本...';
+        renderModulesPop(true);
+        if (checkUpdatesFn) {
+          try {
+            const st = await checkUpdatesFn(true);
+            UI.cdnStatusMsg = st && st.remoteOk
+              ? `检查完成（${st.remoteSource === 'jsdelivr' ? 'jsDelivr' : 'GitHub'}）：最新前端 ${st.latestFrontend ? st.latestFrontend.tag : 'v' + curVer}，最新世界书 ${st.latestWorldbook ? st.latestWorldbook.tag : verState.worldbookTag}`
+              : `版本检查未连接（${(st && st.remoteError) || '请检查网络'}），已保留本地世界书检测`;
+          } catch (e) {
+            UI.cdnStatusMsg = '版本检查失败：' + (e && e.message ? e.message : '网络异常');
+          }
+          renderToolbar(true);
+          renderModulesPop(true);
+        }
+      };
+    }
+    mp.querySelectorAll('[data-aw-cdn-quick]').forEach(qBtn => {
+      qBtn.onclick = async ev => {
+        ev.stopPropagation();
+        const ver = String(qBtn.getAttribute('data-aw-cdn-quick') || '').trim();
+        const repo = (repoInp ? String(repoInp.value || '').trim() : '') || String(cdnCfg.repo || defaultRepo);
+        if (!ver) return;
+        UI.cdnStatusMsg = `正在从 jsDelivr 热切换至 v${ver}...`;
+        renderModulesPop(true);
+        if (applyUpdateFn) {
+          try {
+            const res = await applyUpdateFn({ enabled: true, repo, targetVersion: ver });
+            UI.cdnStatusMsg = (res && res.message) ? res.message : `已切换至 v${ver}`;
+          } catch (e) {
+            UI.cdnStatusMsg = '切换失败：' + (e && e.message ? e.message : '网络或版本号有误');
+          }
+          renderModulesPop(true);
+        }
+      };
+    });
     const applyCdnBtn = mp.querySelector('[data-aw-cdn-apply]');
     if (applyCdnBtn) {
       applyCdnBtn.onclick = async ev => {
@@ -17619,9 +18547,9 @@ function createMapHudPanels(ctx) {
         const repo = (repoInp ? String(repoInp.value || '').trim() : '') || String(cdnCfg.repo || defaultRepo);
         UI.cdnStatusMsg = `正在从 jsDelivr 拉取 ${ver || curVer}...`;
         renderModulesPop(true);
-        if (typeof opts.applyCdnUpdate === 'function') {
+        if (applyUpdateFn) {
           try {
-            const res = await opts.applyCdnUpdate({ enabled: true, repo, targetVersion: ver || curVer });
+            const res = await applyUpdateFn({ enabled: true, repo, targetVersion: ver || curVer });
             UI.cdnStatusMsg = (res && res.message) ? res.message : '已完成热更新检查';
           } catch (e) {
             UI.cdnStatusMsg = '拉取失败：' + (e && e.message ? e.message : '网络或版本号有误');
@@ -17634,9 +18562,7 @@ function createMapHudPanels(ctx) {
     if (localCdnBtn) {
       localCdnBtn.onclick = ev => {
         ev.stopPropagation();
-        if (typeof opts.disableCdnUpdate === 'function') {
-          opts.disableCdnUpdate();
-        }
+        if (disableUpdateFn) disableUpdateFn();
         UI.cdnStatusMsg = '已切回本地内置脚本（刷新后不再联网检测）';
         renderModulesPop(true);
       };
@@ -17745,6 +18671,8 @@ function createMapHudPanels(ctx) {
     }
     const pureBtn = mp.querySelector('[data-aw-pure-chassis]');
     if (pureBtn) pureBtn.onclick = () => {
+      const p = patchSharedPrefs({ pureChassisMode: !pureChassis });
+      if (p) { p.then(() => renderModulesPop(true)); return; }
       if (typeof opts.setPureChassisMode !== 'function') return;
       Promise.resolve(opts.setPureChassisMode(!pureChassis)).then(() => renderModulesPop(true));
     };
@@ -17754,7 +18682,10 @@ function createMapHudPanels(ctx) {
         const nextMode = btn.getAttribute('data-aw-realism') === 'realism' ? 'realism' : 'atmosphere';
         UI.realismMode = nextMode;
         savePrefs();
-        if (typeof opts.setRealismMode === 'function') {
+        const p = patchSharedPrefs({ realismMode: nextMode });
+        if (p) {
+          p.then(() => { renderModulesPop(true); });
+        } else if (typeof opts.setRealismMode === 'function') {
           Promise.resolve(opts.setRealismMode(nextMode)).then(() => { renderModulesPop(true); });
         } else {
           renderModulesPop(true);
@@ -17766,7 +18697,10 @@ function createMapHudPanels(ctx) {
       cbBtn.onclick = ev => {
         ev.stopPropagation();
         const nextBrief = !cBrief;
-        if (typeof opts.setContinentBrief === 'function') {
+        const p = patchSharedPrefs({ continentBrief: nextBrief });
+        if (p) {
+          p.then(() => { renderModulesPop(true); });
+        } else if (typeof opts.setContinentBrief === 'function') {
           Promise.resolve(opts.setContinentBrief(nextBrief)).then(() => { renderModulesPop(true); });
         } else {
           renderModulesPop(true);
@@ -17778,7 +18712,10 @@ function createMapHudPanels(ctx) {
       UI.weatherBracket = nextPair.raw;
       UI.bracketDraft = nextPair.raw;
       savePrefs();
-      if (typeof opts.setWeatherBracket === 'function') {
+      const p = patchSharedPrefs({ weatherBracket: nextPair.raw });
+      if (p) {
+        p.then(() => { renderModulesPop(true); });
+      } else if (typeof opts.setWeatherBracket === 'function') {
         Promise.resolve(opts.setWeatherBracket(nextPair.raw)).then(() => { renderModulesPop(true); });
       } else {
         renderModulesPop(true);
@@ -17789,7 +18726,10 @@ function createMapHudPanels(ctx) {
       srBriefBtn.onclick = ev => {
         ev.stopPropagation();
         const nextSr = !srBrief;
-        if (typeof opts.setSubRegionBrief === 'function') {
+        const p = patchSharedPrefs({ subRegionBrief: nextSr });
+        if (p) {
+          p.then(() => { renderModulesPop(true); });
+        } else if (typeof opts.setSubRegionBrief === 'function') {
           Promise.resolve(opts.setSubRegionBrief(nextSr)).then(() => { renderModulesPop(true); });
         } else {
           renderModulesPop(true);
@@ -17802,7 +18742,9 @@ function createMapHudPanels(ctx) {
         const d = Number(btn.getAttribute('data-aw-float-fs')) || 0;
         UI.textFloatFontSize = Math.max(12, Math.min(22, Math.round((UI.textFloatFontSize || 15) + d)));
         savePrefs();
-        if (typeof opts.onTextFloatFontSizeChanged === 'function') opts.onTextFloatFontSizeChanged(UI.textFloatFontSize);
+        if (!patchSharedPrefs({ textFloatFontSize: UI.textFloatFontSize }) && typeof opts.onTextFloatFontSizeChanged === 'function') {
+          opts.onTextFloatFontSizeChanged(UI.textFloatFontSize);
+        }
         renderModulesPop(true);
       };
     });
@@ -17812,7 +18754,9 @@ function createMapHudPanels(ctx) {
         ev.stopPropagation();
         UI.textFloatFontSize = 15;
         savePrefs();
-        if (typeof opts.onTextFloatFontSizeChanged === 'function') opts.onTextFloatFontSizeChanged(UI.textFloatFontSize);
+        if (!patchSharedPrefs({ textFloatFontSize: 15 }) && typeof opts.onTextFloatFontSizeChanged === 'function') {
+          opts.onTextFloatFontSizeChanged(UI.textFloatFontSize);
+        }
         renderModulesPop(true);
       };
     }
@@ -17821,22 +18765,18 @@ function createMapHudPanels(ctx) {
       hideSeenBtn.onclick = ev => {
         ev.stopPropagation();
         const nextHide = !poolPolicy.hideSeenOnMap;
-        if (typeof opts.setPoolPolicy === 'function') {
-          Promise.resolve(opts.setPoolPolicy({ hideSeenOnMap: nextHide })).then(() => { renderAll(true); });
-        } else {
-          renderAll(true);
-        }
+        const p = writeUiPoolPolicy({ hideSeenOnMap: nextHide });
+        if (p) p.then(() => { renderAll(true); });
+        else renderAll(true);
       };
     }
     mp.querySelectorAll('[data-aw-unlmode]').forEach(btn => {
       btn.onclick = ev => {
         ev.stopPropagation();
         const mode = btn.getAttribute('data-aw-unlmode') || 'downweight';
-        if (typeof opts.setPoolPolicy === 'function') {
-          Promise.resolve(opts.setPoolPolicy({ unlockedMode: mode })).then(() => { renderAll(true); });
-        } else {
-          renderAll(true);
-        }
+        const p = writeUiPoolPolicy({ unlockedMode: mode });
+        if (p) p.then(() => { renderAll(true); });
+        else renderAll(true);
       };
     });
     mp.querySelectorAll('[data-aw-bracket]').forEach(btn => {
@@ -17869,7 +18809,10 @@ function createMapHudPanels(ctx) {
         const k = btn.getAttribute('data-aw-mod');
         if (k === 'creature') {
           btn.disabled = true;
-          Promise.resolve(opts.setCreatureEnabled(!creatureEnabled)).then(() => renderAll(true)).finally(() => {
+          const setCreatureP = opts.api?.pool?.setDomainEnabled
+            ? opts.api.pool.setDomainEnabled('creature', !creatureEnabled)
+            : opts.setCreatureEnabled(!creatureEnabled);
+          Promise.resolve(setCreatureP).then(() => renderAll(true)).finally(() => {
             btn.disabled = false;
           });
           return;
@@ -17890,13 +18833,14 @@ function createMapHudPanels(ctx) {
           UI.modMemoAutoCollect = !UI.modMemoAutoCollect;
         }
         savePrefs();
-        if (typeof opts.onModulePrefsChanged === 'function') {
-          opts.onModulePrefsChanged({
-            modMapView: UI.modMapView,
-            modTextFloat: UI.modTextFloat,
-            modMemoBook: UI.modMemoBook,
-            modMemoAutoCollect: UI.modMemoAutoCollect
-          });
+        const modPatch = {
+          modMapView: UI.modMapView,
+          modTextFloat: UI.modTextFloat,
+          modMemoBook: UI.modMemoBook,
+          modMemoAutoCollect: UI.modMemoAutoCollect
+        };
+        if (!patchSharedPrefs(modPatch) && typeof opts.onModulePrefsChanged === 'function') {
+          opts.onModulePrefsChanged(modPatch);
         }
         renderAll(true);
       };
@@ -17915,6 +18859,13 @@ function createMapHudPanels(ctx) {
       UI.settingsOpen = false;
     }
     const isCollapsed = Boolean(UI.toolbarCollapsed);
+    const verState = readVersionState();
+    const dotTitle = verState.showRedDot && verState.reasons && verState.reasons.length
+      ? verState.reasons.join(' · ')
+      : '有可用更新或世界书版本异常';
+    const redDotHtml = verState.showRedDot
+      ? `<span class="aw-red-dot" data-aw-red-dot="1" title="${esc(dotTitle)}"></span>`
+      : '';
     let html = '';
 
     if (UI.modMapView && !UI.forecastMode && UI.showCornerBadge && snap && snap.location) {
@@ -17928,7 +18879,7 @@ function createMapHudPanels(ctx) {
 
     if (!isCollapsed) {
       if (UI.modMapView && UI.forecastMode) {
-        const em = typeof opts.getEternalOverride === 'function' ? opts.getEternalOverride() : 'auto';
+        const em = readEternalOverride();
         const showEternalPill = Boolean(snap && snap.eternalNight) || em === 'on';
         if (showEternalPill) {
           const emText = em === 'on' ? '永夜:开' : '永夜中';
@@ -17943,15 +18894,34 @@ function createMapHudPanels(ctx) {
         html += `<button type="button" class="aw-btn aw-btn--mini ${UI.settingsOpen ? 'aw-btn--active' : ''}" data-aw-act="toggle-settings" title="调节城市地标显示、窗口宽窄、字号与渲染档位">调节</button>`;
       }
 
-      html += `<button type="button" class="aw-btn aw-btn--mini aw-btn--master ${UI.modulesOpen ? 'aw-btn--active' : ''}" data-aw-act="toggle-modules" title="前端模块总控">总控</button>`;
+      const hudReg = getHudRegistry();
+      const customApplets = hudReg && typeof hudReg.getCustomApplets === 'function'
+        ? hudReg.getCustomApplets()
+        : [];
+      for (const applet of customApplets) {
+        if (!applet || !applet.id || applet.showInToolbar === false) continue;
+        const isActive = Boolean(
+          (typeof applet.isOpen === 'function' && applet.isOpen(c))
+          || (UI.customApplets && UI.customApplets[applet.id])
+        );
+        const btnLabel = applet.toolbarLabel || applet.label || applet.title || applet.id;
+        const btnTitle = applet.title || btnLabel;
+        html += `<button type="button" class="aw-btn aw-btn--mini ${isActive ? 'aw-btn--active' : ''}" data-aw-act="toggle-applet:${esc(applet.id)}" title="${esc(btnTitle)}">${esc(btnLabel)}</button>`;
+      }
+
+      html += `<button type="button" class="aw-btn aw-btn--mini aw-btn--master ${UI.modulesOpen ? 'aw-btn--active' : ''}" data-aw-act="toggle-modules" title="前端模块总控">总控${redDotHtml}</button>`;
     }
 
     if (UI.modMapView) {
       html += `<button type="button" class="aw-btn ${UI.forecastMode ? 'aw-btn--active' : ''}" data-aw-act="toggle-mode"><span>${UI.forecastMode ? '返回地图' : '天象预报'}</span></button>`;
     }
 
-    html += `<button type="button" class="aw-btn aw-btn--mini aw-btn--fold ${!isCollapsed ? 'aw-btn--active' : ''}" data-aw-act="toggle-tb-fold" title="${isCollapsed ? '展开图鉴、子区、调节与总控' : '收起右上角工具栏'}">${isCollapsed ? '天象 ▾' : '收起 ▴'}</button>`;
+    html += `<button type="button" class="aw-btn aw-btn--mini aw-btn--fold ${!isCollapsed ? 'aw-btn--active' : ''}" data-aw-act="toggle-tb-fold" title="${isCollapsed ? '展开图鉴、子区、调节与总控' : '收起右上角工具栏'}">${isCollapsed ? `天象 ▾${redDotHtml}` : '收起 ▴'}</button>`;
 
+    const isCol = !isCollapsed && UI.toolbarOrientation === 'col';
+    const isLeftTb = Boolean(UI.hudPos && UI.hudPos.toolbar && Number.isFinite(UI.hudPos.toolbar.x) && UI.hudPos.toolbar.x < 0.35);
+    toggleClassFlag(tb, 'aw-tb--col', isCol);
+    toggleClassFlag(tb, 'aw-tb--left', isLeftTb);
     if (!force && tb._awLastHtml === html) return;
     tb._awLastHtml = html;
     tb.innerHTML = html;
@@ -17963,10 +18933,14 @@ function createMapHudPanels(ctx) {
         if (act === 'toggle-tb-fold') {
           UI.toolbarCollapsed = !UI.toolbarCollapsed;
           savePrefs();
+          if (!UI.toolbarCollapsed) triggerSilentVersionCheck(false);
           renderAll(true);
         } else if (act === 'toggle-modules') {
           const nextOpen = !UI.modulesOpen;
-          if (nextOpen) closeOtherPanels('modules');
+          if (nextOpen) {
+            closeOtherPanels('modules');
+            triggerSilentVersionCheck(false);
+          }
           UI.modulesOpen = nextOpen;
           renderAll(true);
         } else if (act === 'toggle-mode') {
@@ -17995,14 +18969,38 @@ function createMapHudPanels(ctx) {
           }
           UI.settingsOpen = nextOpen;
           renderAll(true);
-        } else if (act === 'cycle-eternal') {
-          const cur = typeof opts.getEternalOverride === 'function' ? opts.getEternalOverride() : 'auto';
-          const next = cur === 'auto' ? 'on' : (cur === 'on' ? 'off' : 'auto');
-          if (typeof opts.setEternalOverride === 'function') {
-            Promise.resolve(opts.setEternalOverride(next)).then(() => {
-              renderAll(true);
-            });
+        } else if (act && act.startsWith('toggle-applet:')) {
+          const appletId = act.slice('toggle-applet:'.length);
+          const reg = getHudRegistry();
+          const applet = reg && typeof reg.getApplet === 'function' ? reg.getApplet(appletId) : null;
+          if (applet) {
+            UI.customApplets = UI.customApplets || {};
+            const wasOpen = Boolean(
+              (typeof applet.isOpen === 'function' && applet.isOpen(c))
+              || UI.customApplets[appletId]
+            );
+            const nextOpen = !wasOpen;
+            if (nextOpen && reg && typeof reg.closeOtherPanels === 'function') {
+              reg.closeOtherPanels(appletId, c);
+            }
+            UI.customApplets[appletId] = nextOpen;
+            if (typeof applet.toggle === 'function') {
+              applet.toggle(c, nextOpen);
+            } else if (nextOpen && typeof applet.open === 'function') {
+              applet.open(c);
+            } else if (!nextOpen && typeof applet.close === 'function') {
+              applet.close(c);
+            }
+            if (reg && typeof reg.renderCustomApplets === 'function') {
+              reg.renderCustomApplets(c, true);
+            }
+            renderToolbar(true);
           }
+        } else if (act === 'cycle-eternal') {
+          const cur = readEternalOverride();
+          const next = cur === 'auto' ? 'on' : (cur === 'on' ? 'off' : 'auto');
+          const p = writeEternalOverride(next);
+          if (p) p.then(() => { renderAll(true); });
         } else if (act === 'open-cur' && snap && snap.location && UI.modMapView) {
           closeOtherPanels('detail');
           UI.forecastMode = true;
@@ -18024,7 +19022,7 @@ function createMapHudPanels(ctx) {
     }
     applyCardSizing();
     sp.style.display = 'flex';
-    const em = typeof opts.getEternalOverride === 'function' ? opts.getEternalOverride() : 'auto';
+    const em = readEternalOverride();
     const badgePct = Math.round(UI.badgeScale * 100);
     const BADGE_THEMES = { serif: '典雅衬线', scroll: '古籍手卷', glass: '琉璃夜影', clean: '极简清晰' };
     const stateKey = `${UI.markerOpacity}|${UI.fontScale}|${UI.badgeScale}|${UI.badgeTheme}|${UI.fxLevel}|${UI.iconMode}|${em}`;
@@ -18097,8 +19095,21 @@ function createMapHudPanels(ctx) {
       </div>
     </div>`;
 
-    sp.innerHTML = `<div class="aw-corner-scroll">${html}</div>${cornerGripHtml('settings')}`;
-    bindWindowScaleGrip(makeGripCtx(), null, sp, 'settings');
+    sp.innerHTML = `<div class="aw-corner-scroll">${html}</div>${cornerGripHtml('settings', '自由拖角调整宽高 · 双击还原默认')}`;
+    const setResizeGrip = sp.querySelector('[data-aw-resize="settings"]');
+    bindCornerResizeGrip(makeGripCtx(), setResizeGrip, sp, {
+      hudKey: 'settings',
+      wKey: 'settingsWidth',
+      hKey: 'settingsMaxHeightPct',
+      heightMode: 'pct',
+      unit: 'pct',
+      getW: () => num(UI.settingsWidth, 256),
+      setW: v => { UI.settingsWidth = v; },
+      getH: () => num(UI.settingsMaxHeightPct, 62),
+      setH: v => { UI.settingsMaxHeightPct = v; },
+      minW: 210, maxW: 520, minH: 28, maxH: 94,
+      resetW: 256, resetH: 62
+    });
 
     sp.querySelectorAll('[data-aw-range]').forEach(inp => {
       inp.oninput = ev => {
@@ -18130,7 +19141,7 @@ function createMapHudPanels(ctx) {
         const act = el.getAttribute('data-aw-act');
         if (act === 'close-settings') {
           UI.settingsOpen = false;
-          renderToolbar();
+          renderToolbar(true);
           renderSettingsPop(true);
         } else if (act.startsWith('marker-')) {
           UI.markerOpacity = Number(act.slice(7)) || 0;
@@ -18170,25 +19181,90 @@ function createMapHudPanels(ctx) {
         } else if (act === 'toggle-icon') {
           UI.iconMode = UI.iconMode === 'svg' ? 'emoji' : 'svg';
           savePrefs();
+          patchSharedPrefs({ iconMode: UI.iconMode });
           renderAll(true);
         } else if (act === 'eternal-auto' || act === 'eternal-on' || act === 'eternal-off') {
           const mode = act.slice(8);
-          if (typeof opts.setEternalOverride === 'function') {
-            Promise.resolve(opts.setEternalOverride(mode)).then(() => {
-              renderAll(true);
-            });
-          }
+          const p = writeEternalOverride(mode);
+          if (p) p.then(() => { renderAll(true); });
         } else if (act === 'cycle-eternal') {
           const next = em === 'auto' ? 'on' : (em === 'on' ? 'off' : 'auto');
-          if (typeof opts.setEternalOverride === 'function') {
-            Promise.resolve(opts.setEternalOverride(next)).then(() => {
-              renderAll(true);
-            });
-          }
+          const p = writeEternalOverride(next);
+          if (p) p.then(() => { renderAll(true); });
         }
       };
     });
   }
+
+  return {
+    readVersionState,
+    triggerSilentVersionCheck,
+    renderModulesPop,
+    renderSettingsPop,
+    renderToolbar,
+    tokenStatsHelper
+  };
+}
+
+// ---- ui/map/mapHudPanels.js ----
+// Map HUD panels composer: region detail card, vertical sub-region forecast drawer,
+// and delegation to mapChangelogModal & mapModulesAndSettings.
+function createMapHudPanels(ctx) {
+  const c = ctx || {};
+
+  const SUBREG_CLIMATE_TINT = {
+    clear: 'linear-gradient(135deg, rgba(245, 158, 11, 0.14), transparent 72%)',
+    partly: 'linear-gradient(135deg, rgba(217, 119, 6, 0.10), transparent 72%)',
+    cloudy: 'linear-gradient(135deg, rgba(100, 116, 139, 0.14), transparent 72%)',
+    rain: 'linear-gradient(135deg, rgba(59, 130, 246, 0.15), transparent 72%)',
+    thunder: 'linear-gradient(135deg, rgba(99, 102, 241, 0.17), transparent 72%)',
+    snow: 'linear-gradient(135deg, rgba(147, 197, 253, 0.18), transparent 72%)',
+    mist: 'linear-gradient(135deg, rgba(45, 212, 191, 0.13), transparent 72%)',
+    wind: 'linear-gradient(135deg, rgba(16, 185, 129, 0.13), transparent 72%)',
+    sand_heat: 'linear-gradient(135deg, rgba(234, 88, 12, 0.16), transparent 72%)'
+  };
+
+  const getUI = () => (typeof c.getUI === 'function' ? c.getUI() : c.UI) || {};
+  const getOpts = () => (typeof c.getOpts === 'function' ? c.getOpts() : c.opts) || {};
+  const getHost = () => (typeof c.getHost === 'function' ? c.getHost() : c.host) || (typeof window !== 'undefined' ? window : null);
+
+  function savePrefs() { if (typeof c.savePrefs === 'function') c.savePrefs(); }
+  function applyCardSizing() { if (typeof c.applyCardSizing === 'function') c.applyCardSizing(); }
+  function renderBadgesContent() { if (typeof c.renderBadgesContent === 'function') c.renderBadgesContent(); }
+  function closeOtherPanels(keepKey) { if (typeof c.closeOtherPanels === 'function') c.closeOtherPanels(keepKey); }
+  function renderAll(force) { if (typeof c.renderAll === 'function') c.renderAll(force); }
+  function editingTarget(key) {
+    if (typeof c.editingTarget === 'function') return Boolean(c.editingTarget(key));
+    const UI = getUI();
+    return Boolean(UI.hudEditMode && UI.hudEditTarget === key);
+  }
+
+  function makeGripCtx() {
+    return {
+      UI: getUI(),
+      host: getHost(),
+      savePrefs,
+      applyCardSizing
+    };
+  }
+
+  function cornerGripHtml(target, title, footCls) {
+    const cls = footCls || 'aw-pop-foot';
+    return `<div class="${cls}"><div class="aw-resize-grip" data-aw-resize="${esc(target)}" title="${esc(title || '自由拖角调整宽高 · 双击还原默认')}">↙</div><span class="aw-pop-foot-hint">拖角缩放 · 双击还原</span></div>`;
+  }
+
+  function formatArrow(delta) {
+    if (delta >= 4) return ' ↗';
+    if (delta <= -4) return ' ↘';
+    return '';
+  }
+
+  const changelogModal = createMapChangelogModal(c);
+  const modulesAndSettings = createMapModulesAndSettings(Object.assign({}, c, {
+    cornerGripHtml,
+    renderChangelogModal: changelogModal.renderChangelogModal,
+    formatFeedbackMarkdown: changelogModal.formatFeedbackMarkdown
+  }));
 
   function renderDetailCard(forceRebuild) {
     const UI = getUI();
@@ -18210,8 +19286,9 @@ function createMapHudPanels(ctx) {
     const isHere = snap.location && snap.location.regionId === rid;
     const meta = REGION_BY_ID[rid];
     const ax = reg.axes || {};
-    const curBias = (typeof opts.getMageBias === 'function' ? opts.getMageBias() : null) || { temp: 0, moist: 0, magic: 0 };
-    const pinsAll = (typeof opts.getChasePins === 'function' ? opts.getChasePins() : null) || { items: [] };
+    const api = opts.api;
+    const curBias = (api?.environment?.getMageBias ? api.environment.getMageBias() : (typeof opts.getMageBias === 'function' ? opts.getMageBias() : null)) || { temp: 0, moist: 0, magic: 0 };
+    const pinsAll = (api?.pool?.getChasePins ? api.pool.getChasePins() : (typeof opts.getChasePins === 'function' ? opts.getChasePins() : null)) || { items: [] };
     const pinsHere = (pinsAll.items || []).filter(it => it.regionId === rid || it.regionId === '__all__');
     const pinSig = pinsHere.map(p => `${p.name}@${p.activeFromMsgId}`).join(',');
     const globalListCard = Array.isArray(snap.globalPhenomena) ? snap.globalPhenomena : [];
@@ -18221,10 +19298,15 @@ function createMapHudPanels(ctx) {
     const curSubId = UI.detailSubRegionMap[rid] || (isHere
       ? ((snap.currentSubRegion && snap.currentSubRegion.id) || (snap.location && snap.location.subRegionId) || reg.activeSubRegionId || '')
       : (reg.activeSubRegionId || ''));
-    const cardSubs = (Array.isArray(reg.subRegions) && reg.subRegions.length)
-      ? reg.subRegions
-      : (typeof opts.getRegionSubRegions === 'function' ? (opts.getRegionSubRegions(rid, snap) || []) : []);
-    const activeSubRow = cardSubs.find(s => s && s.id === curSubId) || cardSubs[0] || null;
+    const detailView = api?.environment?.getRegionDetailView
+      ? api.environment.getRegionDetailView(rid, curSubId, snap)
+      : null;
+    const cardSubs = (detailView && Array.isArray(detailView.subRegions) && detailView.subRegions.length)
+      ? detailView.subRegions
+      : ((Array.isArray(reg.subRegions) && reg.subRegions.length)
+        ? reg.subRegions
+        : (typeof opts.getRegionSubRegions === 'function' ? (opts.getRegionSubRegions(rid, snap) || []) : []));
+    const activeSubRow = (detailView && detailView.subRegion) || cardSubs.find(s => s && s.id === curSubId) || cardSubs[0] || null;
     const isSanctuaryHere = Boolean(isHere && snap.location && snap.location.sanctuary);
     const displaySubId = activeSubRow ? activeSubRow.id : curSubId;
 
@@ -18233,12 +19315,14 @@ function createMapHudPanels(ctx) {
     const effM = (activeSubRow && activeSubRow.axes && activeSubRow.axes.effectiveMagic != null) ? activeSubRow.axes.effectiveMagic : (ax.effectiveMagic != null ? ax.effectiveMagic : 50);
     const dispBase = (activeSubRow && activeSubRow.base) || reg.base;
     const dispTempLabel = (activeSubRow && activeSubRow.tempLabel) || reg.tempLabel;
-    const dispMoistLabel = (activeSubRow && activeSubRow.moistLabel) || resolveDisplayMoistLabel(dispBase, activeSubRow ? activeSubRow.axes : ax);
+    const dispMoistLabel = (activeSubRow && activeSubRow.moistLabel)
+      || (detailView && detailView.moistLabel)
+      || resolveDisplayMoistLabel(dispBase, activeSubRow ? activeSubRow.axes : ax);
     const dispMagicLabel = (activeSubRow && activeSubRow.magicLabel) || reg.magicLabel || '平稳';
     const dispSpecial = isSanctuaryHere ? null : ((activeSubRow && activeSubRow.special !== undefined) ? activeSubRow.special : reg.special);
 
-    let viewTodayPeriods = reg.todayPeriods || [];
-    let viewForecast = reg.forecast || [];
+    let viewTodayPeriods = (detailView && detailView.schedule && detailView.schedule.todayPeriods) || reg.todayPeriods || [];
+    let viewForecast = (detailView && detailView.schedule && detailView.schedule.forecast) || reg.forecast || [];
     const parsedTime = (snap && snap.time && snap.time.totalDays != null) ? snap.time : null;
     if (activeSubRow && activeSubRow.id && activeSubRow.id !== reg.activeSubRegionId && meta && Array.isArray(meta.subRegions) && parsedTime) {
       const subMetaObj = meta.subRegions.find(s => s.id === activeSubRow.id);
@@ -18289,7 +19373,6 @@ function createMapHudPanels(ctx) {
       html += `<div class="aw-note-muted">实况：<b>${esc(dispBase.label)}</b>${overridePill} ｜ 体感：${esc(dispTempLabel)} ｜ 湿风：${esc(dispMoistLabel)}${reg.droughtWarn ? ' ｜ <span style="color:#b45309;font-weight:700">旱情积累警戒</span>' : ''}</div>`;
     }
 
-    // Three-axis meteorological state bars rendered via shared ndimViewUnit horizontal-tracks renderer
     html += '<div class="aw-card-sec"><div class="aw-sec-label" style="display:flex;align-items:center;justify-content:space-between"><span>天地三维实况</span>';
     if (isHere) {
       html += `<button type="button" class="aw-chip ${UI.showMageTuner || snap.isWeatherMage || snap.hasMageBias ? 'aw-chip--on' : ''}" data-aw-card-act="toggle-mage" title="天象术师/外力三维调律">${snap.hasMageBias ? '✦ 术法扰动中' : '✦ 术法调律'}</button>`;
@@ -18394,15 +19477,22 @@ function createMapHudPanels(ctx) {
     if (meta && meta.notes) {
       html += `<div class="aw-card-sec aw-note-muted">区域气候志：${esc(meta.notes)}</div>`;
     }
-    html += '<div class="aw-resize-grip" data-aw-resize="1" title="按住斜拉调整天象详情窗口宽高">↙</div>';
+    html += cornerGripHtml('1', '自由拖角调整宽高 · 双击还原默认', 'aw-detail-foot');
 
     dc.innerHTML = html;
-    bindCornerResizeGrip(makeGripCtx(), null, dc, {
-      getW: () => UI.cardWidth,
+    const detailResizeGrip = dc.querySelector('[data-aw-resize]');
+    bindCornerResizeGrip(makeGripCtx(), detailResizeGrip, dc, {
+      hudKey: 'detail',
+      wKey: 'cardWidth',
+      hKey: 'cardMaxHeightPct',
+      heightMode: 'pct',
+      unit: 'pct',
+      getW: () => num(UI.cardWidth, 350),
       setW: v => { UI.cardWidth = v; },
-      getH: () => UI.cardMaxHeightPct,
+      getH: () => num(UI.cardMaxHeightPct, 76),
       setH: v => { UI.cardMaxHeightPct = v; },
-      minW: 240, maxW: 540, minH: 40, maxH: 92
+      minW: 240, maxW: 540, minH: 40, maxH: 92,
+      resetW: 350, resetH: 76
     });
     const closeBtn = dc.querySelector('[data-aw-close]');
     if (closeBtn) {
@@ -18444,11 +19534,12 @@ function createMapHudPanels(ctx) {
       btn.onclick = ev => {
         ev.stopPropagation();
         const [k, deltaStr] = btn.getAttribute('data-aw-mage').split(':');
-        if (typeof opts.setMageBias !== 'function') return;
+        const setBiasFn = api?.environment?.adjustMageBias || opts.setMageBias;
+        if (typeof setBiasFn !== 'function') return;
         const next = k === 'reset'
           ? { temp: 0, moist: 0, magic: 0 }
           : Object.assign({}, curBias, { [k]: (curBias[k] || 0) + Number(deltaStr || 0) });
-        Promise.resolve(opts.setMageBias(next)).then(() => {
+        Promise.resolve(setBiasFn(next)).then(() => {
           renderAll(true);
         });
       };
@@ -18458,7 +19549,13 @@ function createMapHudPanels(ctx) {
         ev.stopPropagation();
         const cname = btn.getAttribute('data-aw-unpin') || '';
         const pinReg = btn.getAttribute('data-aw-unpin-reg') || rid;
-        if (cname && typeof opts.toggleChasePin === 'function') {
+        if (!cname) return;
+        if (api?.pool?.setItemMode) {
+          const isPinned = pinsHere.some(p => p.name === cname && (p.regionId === pinReg || p.regionId === '__all__'));
+          Promise.resolve(api.pool.setItemMode('weather', cname, isPinned ? 'normal' : 'up', { regionId: pinReg })).then(() => {
+            renderDetailCard(true);
+          });
+        } else if (typeof opts.toggleChasePin === 'function') {
           Promise.resolve(opts.toggleChasePin(cname, pinReg)).then(() => {
             renderDetailCard(true);
           });
@@ -18501,17 +19598,25 @@ function createMapHudPanels(ctx) {
       : ((snap.location && snap.location.regionId) || 'augustium');
     UI.subRegRegionId = targetRid;
     const regObj = snap.regions[targetRid] || snap.currentRegion;
-    const computedFallback = typeof opts.getRegionSubRegions === 'function'
-      ? (opts.getRegionSubRegions(targetRid, snap) || [])
-      : computeRegionSubRegions(targetRid, {
-        seed: snap.seed || 'astaria-default',
-        time: snap.time,
-        eternalNight: snap.eternalNight,
-        disasters: snap.disasters,
-        loreCatalog: typeof opts.getCatalog === 'function' ? opts.getCatalog() : { enabled: [], byName: {}, enabledByTier: {} },
-        locInfo: snap.location,
-        globalNames: (snap.globalPhenomena || []).map(g => g.name)
-      });
+    const api = opts.api;
+    const subDetailView = api?.environment?.getRegionDetailView
+      ? api.environment.getRegionDetailView(targetRid, '', snap)
+      : null;
+    const computedFallback = (subDetailView && Array.isArray(subDetailView.subRegions) && subDetailView.subRegions.length)
+      ? subDetailView.subRegions
+      : (typeof opts.getRegionSubRegions === 'function'
+        ? (opts.getRegionSubRegions(targetRid, snap) || [])
+        : computeRegionSubRegions(targetRid, {
+          seed: snap.seed || 'astaria-default',
+          time: snap.time,
+          eternalNight: snap.eternalNight,
+          disasters: snap.disasters,
+          loreCatalog: api?.domains?.getCatalog
+            ? api.domains.getCatalog('weather')
+            : (typeof opts.getCatalog === 'function' ? opts.getCatalog() : { enabled: [], byName: {}, enabledByTier: {} }),
+          locInfo: snap.location,
+          globalNames: (snap.globalPhenomena || []).map(g => g.name)
+        }));
     const fallbackById = {};
     computedFallback.forEach(s => { if (s && s.id) fallbackById[s.id] = s; });
 
@@ -18579,8 +19684,21 @@ function createMapHudPanels(ctx) {
       </div>
       <div class="aw-subreg-tabs">${tabsHtml}</div>
       <div class="aw-subreg-list">${rowsHtml}</div>
-      ${cornerGripHtml('subreg')}`;
-    bindWindowScaleGrip(makeGripCtx(), null, pop, 'subreg');
+      ${cornerGripHtml('subreg', '自由拖角调整宽高 · 双击还原默认', 'aw-pop-foot')}`;
+    const subRegResizeGrip = pop.querySelector('[data-aw-resize="subreg"]');
+    bindCornerResizeGrip(makeGripCtx(), subRegResizeGrip, pop, {
+      hudKey: 'subreg',
+      wKey: 'subRegWidth',
+      hKey: 'subRegHeight',
+      heightMode: 'px',
+      unit: 'px',
+      getW: () => num(UI.subRegWidth, 340),
+      setW: v => { UI.subRegWidth = v; },
+      getH: () => num(UI.subRegHeight, 420),
+      setH: v => { UI.subRegHeight = v; },
+      minW: 240, maxW: 560, minH: 220, maxH: 680,
+      resetW: 340, resetH: 420
+    });
     const closeBtn = pop.querySelector('[data-aw-sr-close]');
     if (closeBtn) {
       closeBtn.onclick = ev => {
@@ -18609,14 +19727,16 @@ function createMapHudPanels(ctx) {
   }
 
   return {
-    renderToolbar,
-    renderSettingsPop,
-    renderModulesPop,
-    renderChangelogModal,
-    checkAutoPopupChangelog,
+    renderToolbar: modulesAndSettings.renderToolbar,
+    renderSettingsPop: modulesAndSettings.renderSettingsPop,
+    renderModulesPop: modulesAndSettings.renderModulesPop,
+    renderChangelogModal: changelogModal.renderChangelogModal,
+    checkAutoPopupChangelog: changelogModal.checkAutoPopupChangelog,
     renderDetailCard,
     renderSubRegionPop,
-    tokenStatsHelper
+    tokenStatsHelper: modulesAndSettings.tokenStatsHelper,
+    readVersionState: modulesAndSettings.readVersionState,
+    triggerSilentVersionCheck: modulesAndSettings.triggerSilentVersionCheck
   };
 }
 
@@ -19506,7 +20626,96 @@ function createMemoBookController(host, options) {
     };
   }
 
+  const memoSvc = opts.api?.codex?.memo;
+  let selfMemoWriteDepth = 0;
+  const callMemoHost = (name, fallback, ...args) => {
+    const isWrite = !/^(load|list)/.test(name);
+    if (isWrite) selfMemoWriteDepth += 1;
+    try {
+      return memoSvc && typeof memoSvc[name] === 'function' ? memoSvc[name](...args) : fallback(host, ...args);
+    } finally {
+      if (isWrite) selfMemoWriteDepth -= 1;
+    }
+  };
+  const callMemoPure = (name, fallback, ...args) => (
+    memoSvc && typeof memoSvc[name] === 'function' ? memoSvc[name](...args) : fallback(...args)
+  );
+  const mb = {
+    loadMemoBook: (...args) => callMemoHost('loadMemoBook', loadMemoBook, ...args),
+    saveMemoNote: (...args) => callMemoHost('saveMemoNote', saveMemoNote, ...args),
+    toggleMemoPin: (...args) => callMemoHost('toggleMemoPin', toggleMemoPin, ...args),
+    renameMemoGroup: (...args) => callMemoHost('renameMemoGroup', renameMemoGroup, ...args),
+    upsertMemoSticker: (...args) => callMemoHost('upsertMemoSticker', upsertMemoSticker, ...args),
+    removeMemoSticker: (...args) => callMemoHost('removeMemoSticker', removeMemoSticker, ...args),
+    tearMemoPage: (...args) => callMemoHost('tearMemoPage', tearMemoPage, ...args),
+    claimInboxPaper: (...args) => callMemoHost('claimInboxPaper', claimInboxPaper, ...args),
+    dismissInboxPaper: (...args) => callMemoHost('dismissInboxPaper', dismissInboxPaper, ...args),
+    clearInboxPapers: (...args) => callMemoHost('clearInboxPapers', clearInboxPapers, ...args),
+    applyMemoCodexSync: (...args) => callMemoHost('applyMemoCodexSync', applyMemoCodexSync, ...args),
+    listMemoVaultSnapshots: (...args) => callMemoHost('listMemoVaultSnapshots', listMemoVaultSnapshots, ...args),
+    saveMemoVaultSnapshot: (...args) => callMemoHost('saveMemoVaultSnapshot', saveMemoVaultSnapshot, ...args),
+    loadMemoShare: (...args) => callMemoHost('loadMemoShare', loadMemoShare, ...args),
+    setMemoShare: (...args) => callMemoHost('setMemoShare', setMemoShare, ...args),
+    clearMemoShare: (...args) => callMemoHost('clearMemoShare', clearMemoShare, ...args),
+    loadFavoriteMemes: (...args) => callMemoHost('loadFavoriteMemes', loadFavoriteMemes, ...args),
+    addFavoriteMeme: (...args) => callMemoHost('addFavoriteMeme', addFavoriteMeme, ...args),
+    removeFavoriteMeme: (...args) => callMemoHost('removeFavoriteMeme', removeFavoriteMeme, ...args),
+    importMemoDiaryText: (...args) => callMemoHost('importMemoDiaryText', importMemoDiaryText, ...args),
+    exportMemoDiaryText: (...args) => callMemoPure('exportMemoDiaryText', exportMemoDiaryText, ...args),
+    formatSnapshotTimestamp: (...args) => callMemoPure('formatSnapshotTimestamp', formatSnapshotTimestamp, ...args),
+    capturePresentCharacters: (...args) => callMemoPure('capturePresentCharacters', capturePresentCharacters, ...args),
+    extractStorySnippetForMemo: (...args) => callMemoPure('extractStorySnippetForMemo', extractStorySnippetForMemo, ...args),
+    getTurnKey: (...args) => (
+      memoSvc && typeof memoSvc.getTurnKey === 'function'
+        ? memoSvc.getTurnKey(...args)
+        : (typeof opts.getCurrentTurnKey === 'function' ? opts.getCurrentTurnKey(...args) : '')
+    ),
+    acknowledgeTurn: (...args) => {
+      selfMemoWriteDepth += 1;
+      try {
+        return memoSvc && typeof memoSvc.acknowledgeTurn === 'function'
+          ? memoSvc.acknowledgeTurn(...args)
+          : (typeof opts.onAcknowledgeTurn === 'function' ? opts.onAcknowledgeTurn(...args) : undefined);
+      } finally {
+        selfMemoWriteDepth -= 1;
+      }
+    }
+  };
+
+  function readSharedPrefs() {
+    const p = opts.api?.store?.getPrefs?.();
+    return (p && typeof p === 'object') ? p : {};
+  }
+
+  function getWeatherCatalog() {
+    return opts.api?.domains?.getCatalog?.('weather') || (typeof opts.getCatalog === 'function' ? opts.getCatalog() : null);
+  }
+
+  function getWeatherCodex() {
+    return opts.api?.codex?.getDomainCodex?.('weather') || (typeof opts.getCodex === 'function' ? opts.getCodex() : null) || { unlocked: {} };
+  }
+
+  function getSnapshot() {
+    return opts.api?.store?.getSnapshot?.() || (typeof opts.getSnapshot === 'function' ? opts.getSnapshot() : null);
+  }
+
+  function getIconMode() {
+    const p = readSharedPrefs();
+    if (typeof p.iconMode === 'string' && p.iconMode) return p.iconMode;
+    return typeof opts.getIconMode === 'function' ? opts.getIconMode() : 'svg';
+  }
+
+  function getBookSize() {
+    const p = readSharedPrefs();
+    if (p.memoWidthPct != null || p.memoHeightPct != null) {
+      return { widthPct: p.memoWidthPct, heightPct: p.memoHeightPct };
+    }
+    return typeof opts.getBookSize === 'function' ? (opts.getBookSize() || {}) : {};
+  }
+
   function isEnabled() {
+    const p = readSharedPrefs();
+    if (typeof p.modMemoBook === 'boolean') return p.modMemoBook;
     return typeof opts.getEnabled === 'function' ? Boolean(opts.getEnabled()) : true;
   }
 
@@ -19782,7 +20991,7 @@ function createMemoBookController(host, options) {
 
   function syncChatBarShareBadge(btn) {
     if (!btn) return;
-    const active = loadMemoShare(host);
+    const active = mb.loadMemoShare();
     const armed = Boolean(active && active.active && active.name);
     const purple = !armed && Boolean(MB.hasPurpleGlow);
     const st = armed ? 'armed' : (purple ? 'purple' : 'idle');
@@ -19843,7 +21052,7 @@ function createMemoBookController(host, options) {
           closeBook();
           return;
         }
-        const active = loadMemoShare(host);
+        const active = mb.loadMemoShare();
         openBook(active && active.active && active.name ? active.name : '');
       };
       extMenu.appendChild(btn);
@@ -19854,9 +21063,9 @@ function createMemoBookController(host, options) {
   }
 
   function getBookPages() {
-    const codex = (typeof opts.getCodex === 'function' ? opts.getCodex() : null) || { unlocked: {} };
-    const memo = loadMemoBook(host, codex);
-    const cat = typeof opts.getCatalog === 'function' ? opts.getCatalog() : null;
+    const codex = getWeatherCodex();
+    const memo = mb.loadMemoBook(codex);
+    const cat = getWeatherCatalog();
     const byName = (cat && cat.byName) || {};
 
     const names = memo.order.slice();
@@ -19905,16 +21114,16 @@ function createMemoBookController(host, options) {
     }
     if (!MB.bookModal) return;
     const areas = MB.bookModal.querySelectorAll ? MB.bookModal.querySelectorAll('textarea[data-aw-mb-name]') : [];
-    const cat = typeof opts.getCatalog === 'function' ? opts.getCatalog() : null;
-    const snap = typeof opts.getSnapshot === 'function' ? opts.getSnapshot() : null;
-    const fallbackWhen = snap && snap.time ? formatSnapshotTimestamp(snap.time) : '';
+    const cat = getWeatherCatalog();
+    const snap = getSnapshot();
+    const fallbackWhen = snap && snap.time ? mb.formatSnapshotTimestamp(snap.time) : '';
     const fallbackReg = (snap && snap.currentRegion && snap.currentRegion.shortName) || '';
     areas.forEach(ta => {
       const nm = ta.getAttribute('data-aw-mb-name');
       if (!nm || ta._awDirty !== true) return;
       ta._awDirty = false;
       const catEntry = cat && cat.byName && cat.byName[nm];
-      saveMemoNote(host, nm, ta.value || '', {
+      mb.saveMemoNote(nm, ta.value || '', {
         tier: (catEntry && catEntry.tier) || '',
         iconKey: (catEntry && catEntry.iconKey) || 'celestial',
         firstAt: fallbackWhen,
@@ -19922,18 +21131,18 @@ function createMemoBookController(host, options) {
       });
     });
     const saveLbl = typeof opts.getSaveLabel === 'function' ? opts.getSaveLabel() : '';
-    if (saveLbl) saveMemoVaultSnapshot(host, saveLbl, loadMemoBook(host));
+    if (saveLbl) mb.saveMemoVaultSnapshot(saveLbl, mb.loadMemoBook());
   }
 
   function buildSceneDraft(phenomName, kind) {
-    const snap = typeof opts.getSnapshot === 'function' ? opts.getSnapshot() : null;
+    const snap = getSnapshot();
     const statData = typeof opts.getStatData === 'function' ? opts.getStatData() : {};
     const aiTexts = typeof opts.getAiTexts === 'function' ? opts.getAiTexts() : [];
 
-    const when = snap && snap.time ? formatSnapshotTimestamp(snap.time) : '';
+    const when = snap && snap.time ? mb.formatSnapshotTimestamp(snap.time) : '';
     const where = (snap && snap.currentRegion && snap.currentRegion.shortName) || '阿斯塔利亚';
-    const chars = capturePresentCharacters(statData, aiTexts);
-    const snippet = extractStorySnippetForMemo(aiTexts, phenomName);
+    const chars = mb.capturePresentCharacters(statData, aiTexts);
+    const snippet = mb.extractStorySnippetForMemo(aiTexts, phenomName);
 
     if (kind === 'chars') {
       return chars.summaryText
@@ -20123,9 +21332,9 @@ function createMemoBookController(host, options) {
   function renderArchiveSpreadHtml(memo) {
     const saveLbl = typeof opts.getSaveLabel === 'function' ? opts.getSaveLabel() : '阿斯塔利亚存档';
     const defaultFname = `${sanitizeFilename(saveLbl)}的天象日记.txt`;
-    const exportedText = exportMemoDiaryText(memo, saveLbl, { host, includeImages: MB.exportIncludeImages });
+    const exportedText = mb.exportMemoDiaryText(memo, saveLbl, { host, includeImages: MB.exportIncludeImages });
     const syncVal = MB.importSyncChoice === null ? Boolean(memo.syncCodex) : Boolean(MB.importSyncChoice);
-    const vaults = listMemoVaultSnapshots(host).slice(0, 4);
+    const vaults = mb.listMemoVaultSnapshots().slice(0, 4);
     const vaultRows = vaults.map((v, idx) => {
       const dt = v.updatedAt ? new Date(v.updatedAt).toISOString().slice(5, 16).replace('T', ' ') : '';
       return `<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:3px;font-size:10px">
@@ -20203,7 +21412,7 @@ function createMemoBookController(host, options) {
   }
 
   function renderPageHtml(page, side, pageNum, optsPage) {
-    const iconMode = typeof opts.getIconMode === 'function' ? opts.getIconMode() : 'svg';
+    const iconMode = getIconMode();
     const isLeft = side === 'left';
     const canPrev = optsPage.spreadIdx > 0;
     const canNext = optsPage.spreadIdx < optsPage.maxSpread;
@@ -20822,7 +22031,7 @@ function createMemoBookController(host, options) {
         const rect = typeof stEl.getBoundingClientRect === 'function' ? stEl.getBoundingClientRect() : null;
         const cx = rect ? rect.left + rect.width / 2 : 0;
         const cy = rect ? rect.top + rect.height / 2 : 0;
-        const curMemo = loadMemoBook(host);
+        const curMemo = mb.loadMemoBook();
         const found = (curMemo.stickers || []).find(x => x.id === stId);
         let latestRot = found ? (found.rot || 0) : 0;
 
@@ -20843,7 +22052,7 @@ function createMemoBookController(host, options) {
             doc.removeEventListener('touchmove', onMove);
             doc.removeEventListener('touchend', onUp);
           }
-          if (found) upsertMemoSticker(host, Object.assign({}, found, { rot: latestRot }));
+          if (found) mb.upsertMemoSticker(Object.assign({}, found, { rot: latestRot }));
           renderBook();
         };
         if (typeof doc.addEventListener === 'function') {
@@ -20866,7 +22075,7 @@ function createMemoBookController(host, options) {
         const ctrlEl = findCtrlEl(stId) || grip.parentElement;
         const stEl = findStEl(stId) || ctrlEl;
         if (!stId || !stEl) return;
-        const curMemo = loadMemoBook(host);
+        const curMemo = mb.loadMemoBook();
         const found = (curMemo.stickers || []).find(x => x.id === stId);
         if (!found) return;
         const pt0 = getPoint(ev);
@@ -20920,7 +22129,7 @@ function createMemoBookController(host, options) {
           const patch = isImg
             ? { size: latestW, boxH: latestH }
             : (isTxt ? { boxW: latestW, boxH: latestH } : { size: latestSz });
-          upsertMemoSticker(host, Object.assign({}, found, patch));
+          mb.upsertMemoSticker(Object.assign({}, found, patch));
           renderBook();
         };
         if (typeof doc.addEventListener === 'function') {
@@ -20943,9 +22152,9 @@ function createMemoBookController(host, options) {
         if (sep < 0) return;
         const stId = spec.slice(0, sep);
         const col = spec.slice(sep + 1);
-        const found = (loadMemoBook(host).stickers || []).find(x => x.id === stId);
+        const found = (mb.loadMemoBook().stickers || []).find(x => x.id === stId);
         if (found) {
-          upsertMemoSticker(host, Object.assign({}, found, { color: col }));
+          mb.upsertMemoSticker(Object.assign({}, found, { color: col }));
           MB.customTextColor = col;
           renderBook();
         }
@@ -20957,9 +22166,9 @@ function createMemoBookController(host, options) {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         const stId = inp.getAttribute('data-aw-mb-stkcolpick');
         const col = inp.value || '';
-        const found = (loadMemoBook(host).stickers || []).find(x => x.id === stId);
+        const found = (mb.loadMemoBook().stickers || []).find(x => x.id === stId);
         if (found && col) {
-          upsertMemoSticker(host, Object.assign({}, found, { color: col }));
+          mb.upsertMemoSticker(Object.assign({}, found, { color: col }));
           renderBook();
         }
       };
@@ -20972,12 +22181,12 @@ function createMemoBookController(host, options) {
         if (sep < 0) return;
         const stId = spec.slice(0, sep);
         const delta = Number(spec.slice(sep + 1)) || 0;
-        const found = (loadMemoBook(host).stickers || []).find(x => x.id === stId);
+        const found = (mb.loadMemoBook().stickers || []).find(x => x.id === stId);
         if (found && delta) {
           const minSz = found.kind === 'image' ? 24 : 8;
           const maxSz = found.kind === 'image' ? 520 : 160;
           const nextSz = Math.max(minSz, Math.min(maxSz, Math.round((found.size || 20) + delta)));
-          upsertMemoSticker(host, Object.assign({}, found, { size: nextSz }));
+          mb.upsertMemoSticker(Object.assign({}, found, { size: nextSz }));
           renderBook();
         }
       };
@@ -20989,12 +22198,12 @@ function createMemoBookController(host, options) {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         const stId = inp.getAttribute('data-aw-mb-stkfsinp');
         const raw = Number(inp.value);
-        const found = (loadMemoBook(host).stickers || []).find(x => x.id === stId);
+        const found = (mb.loadMemoBook().stickers || []).find(x => x.id === stId);
         if (found && isFinite(raw) && raw > 0) {
           const minSz = found.kind === 'image' ? 24 : 8;
           const maxSz = found.kind === 'image' ? 520 : 160;
           const nextSz = Math.max(minSz, Math.min(maxSz, Math.round(raw)));
-          upsertMemoSticker(host, Object.assign({}, found, { size: nextSz }));
+          mb.upsertMemoSticker(Object.assign({}, found, { size: nextSz }));
           renderBook();
         }
       };
@@ -21010,9 +22219,9 @@ function createMemoBookController(host, options) {
       btn.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         const stId = btn.getAttribute('data-aw-mb-stkreset');
-        const found = (loadMemoBook(host).stickers || []).find(x => x.id === stId);
+        const found = (mb.loadMemoBook().stickers || []).find(x => x.id === stId);
         if (found) {
-          upsertMemoSticker(host, Object.assign({}, found, { boxW: 0, boxH: 0 }));
+          mb.upsertMemoSticker(Object.assign({}, found, { boxW: 0, boxH: 0 }));
           renderBook();
         }
       };
@@ -21027,7 +22236,7 @@ function createMemoBookController(host, options) {
         if (sep < 0) return;
         const stId = spec.slice(0, sep);
         const dir = spec.slice(sep + 1);
-        const allStks = loadMemoBook(host).stickers || [];
+        const allStks = mb.loadMemoBook().stickers || [];
         const found = allStks.find(x => x.id === stId);
         if (!found) return;
         const others = allStks.filter(x => x && x.target === found.target && x.id !== found.id);
@@ -21042,7 +22251,7 @@ function createMemoBookController(host, options) {
           nextZ = Math.max(1, Math.min(curZ - 1, minZ - 1));
           if (nextZ === 1 && minZ <= 1) {
             others.filter(o => (Number(o.zIndex) || 10) <= 1).forEach(o => {
-              upsertMemoSticker(host, Object.assign({}, o, { zIndex: 2 }));
+              mb.upsertMemoSticker(Object.assign({}, o, { zIndex: 2 }));
             });
           }
         } else if (dir === 'up') {
@@ -21055,7 +22264,7 @@ function createMemoBookController(host, options) {
           if (equal) {
             if (curZ <= 1) {
               others.filter(o => (Number(o.zIndex) || 10) <= 1).forEach(o => {
-                upsertMemoSticker(host, Object.assign({}, o, { zIndex: 2 }));
+                mb.upsertMemoSticker(Object.assign({}, o, { zIndex: 2 }));
               });
               nextZ = 1;
             } else {
@@ -21067,7 +22276,7 @@ function createMemoBookController(host, options) {
             nextZ = Math.max(1, curZ - 1);
           }
         }
-        upsertMemoSticker(host, Object.assign({}, found, { zIndex: nextZ }));
+        mb.upsertMemoSticker(Object.assign({}, found, { zIndex: nextZ }));
         renderBook();
       };
     });
@@ -21078,7 +22287,7 @@ function createMemoBookController(host, options) {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         const stId = btn.getAttribute('data-aw-mb-stkdel');
         if (stId) {
-          removeMemoSticker(host, stId);
+          mb.removeMemoSticker(stId);
           if (MB.selectedStickerId === stId) MB.selectedStickerId = '';
           renderBook();
         }
@@ -21101,7 +22310,7 @@ function createMemoBookController(host, options) {
           renderBook();
           return;
         }
-        const foundNow = (loadMemoBook(host).stickers || []).find(x => x.id === stId);
+        const foundNow = (mb.loadMemoBook().stickers || []).find(x => x.id === stId);
         const origX = foundNow && isFinite(Number(foundNow.xPct)) ? Number(foundNow.xPct) : (parseFloat(stEl.style.left) || 50);
         const origY = foundNow && isFinite(Number(foundNow.yPct)) ? Number(foundNow.yPct) : (parseFloat(stEl.style.top) || 50);
         const pt0 = getPoint(ev);
@@ -21142,10 +22351,10 @@ function createMemoBookController(host, options) {
           }
           if (moved) {
             MB._dragGuardUntil = Date.now() + 180;
-            const curMemo = loadMemoBook(host);
+            const curMemo = mb.loadMemoBook();
             const found = (curMemo.stickers || []).find(x => x.id === stId);
             if (found) {
-              upsertMemoSticker(host, Object.assign({}, found, { xPct: Number(latestX.toFixed(1)), yPct: Number(latestY.toFixed(1)) }));
+              mb.upsertMemoSticker(Object.assign({}, found, { xPct: Number(latestX.toFixed(1)), yPct: Number(latestY.toFixed(1)) }));
             }
             MB.selectedStickerId = stId;
           } else {
@@ -21215,7 +22424,7 @@ function createMemoBookController(host, options) {
             proxy.id = '__aw_mb_drag_proxy__';
             if (kind === 'fav') {
               const favId = btn.getAttribute('data-aw-mb-usefav') || '';
-              const fv = loadFavoriteMemes(host).find(x => x.id === favId);
+              const fv = mb.loadFavoriteMemes().find(x => x.id === favId);
               if (fv && fv.src) {
                 const im = doc.createElement('img');
                 im.src = fv.src;
@@ -21260,7 +22469,7 @@ function createMemoBookController(host, options) {
           let st = null;
           if (kind === 'fav') {
             const favId = btn.getAttribute('data-aw-mb-usefav') || '';
-            const fv = loadFavoriteMemes(host).find(x => x.id === favId);
+            const fv = mb.loadFavoriteMemes().find(x => x.id === favId);
             if (fv) st = buildStickerObject('', { favId: fv.id, label: fv.label, target: hit.key, xPct, yPct });
           } else {
             const spec = String(btn.getAttribute('data-aw-mb-addstk') || '');
@@ -21270,7 +22479,7 @@ function createMemoBookController(host, options) {
             st = buildStickerObject(emoji, { label, target: hit.key, xPct, yPct });
           }
           if (st) {
-            upsertMemoSticker(host, st);
+            mb.upsertMemoSticker(st);
             MB.selectedStickerId = st.id;
             renderBook();
           }
@@ -21330,7 +22539,7 @@ function createMemoBookController(host, options) {
         let st = null;
         if (payload.startsWith('fav:')) {
           const favId = payload.slice(4);
-          const fv = loadFavoriteMemes(host).find(x => x.id === favId);
+          const fv = mb.loadFavoriteMemes().find(x => x.id === favId);
           if (fv) st = buildStickerObject('', { favId: fv.id, label: fv.label, target: targetKey, xPct, yPct });
         } else {
           const raw = payload.startsWith('stk:') ? payload.slice(4) : payload;
@@ -21340,7 +22549,7 @@ function createMemoBookController(host, options) {
           st = buildStickerObject(emoji, { label, target: targetKey, xPct, yPct });
         }
         if (st) {
-          upsertMemoSticker(host, st);
+          mb.upsertMemoSticker(st);
           MB.selectedStickerId = st.id;
           renderBook();
         }
@@ -21374,8 +22583,8 @@ function createMemoBookController(host, options) {
     }
     MB.bookModal = modal;
     syncThemeTo(modal, doc);
-    if (typeof opts.getBookSize === 'function' && modal.style && typeof modal.style.setProperty === 'function') {
-      const sz = opts.getBookSize() || {};
+    if (modal.style && typeof modal.style.setProperty === 'function') {
+      const sz = getBookSize();
       if (sz.widthPct > 0) modal.style.setProperty('--aw-mb-desk-w', `${Math.max(55, Math.min(98, Number(sz.widthPct)))}vw`);
       else if (typeof modal.style.removeProperty === 'function') modal.style.removeProperty('--aw-mb-desk-w');
       if (sz.heightPct > 0) modal.style.setProperty('--aw-mb-desk-h', `${Math.max(40, Math.min(94, Number(sz.heightPct)))}vh`);
@@ -21402,7 +22611,7 @@ function createMemoBookController(host, options) {
       resolvePageStyle(scopeCtx.rightKey)
     ]);
 
-    const snap = typeof opts.getSnapshot === 'function' ? opts.getSnapshot() : null;
+    const snap = getSnapshot();
     const curReg = snap && snap.currentRegion;
     const curPhenom = (curReg && curReg.special && curReg.special.name)
       || (snap && snap.localSurprise && snap.localSurprise.name)
@@ -21411,10 +22620,10 @@ function createMemoBookController(host, options) {
 
     const texClass = `aw-mb-tex--${MB.textureId}`;
     const stickers = (data.memo && data.memo.stickers) || [];
-    const favList = loadFavoriteMemes(host);
+    const favList = mb.loadFavoriteMemes();
     const favMap = {};
     favList.forEach(f => { favMap[f.id] = f.src; });
-    const activeShare = loadMemoShare(host);
+    const activeShare = mb.loadMemoShare();
 
     const previousPanel = modal.querySelector('[data-aw-mb-panel]');
     const keepStyleUi = previousPanel && previousPanel.style.display !== 'none' && modal.style.display !== 'none';
@@ -21496,9 +22705,9 @@ function createMemoBookController(host, options) {
     // Helper to insert sticker directly onto active target
     const placeStickerObj = st => {
       if (!st) return;
-      const savedMb = upsertMemoSticker(host, st);
+      const savedMb = mb.upsertMemoSticker(st);
       const saveLbl = typeof opts.getSaveLabel === 'function' ? opts.getSaveLabel() : '';
-      if (saveLbl) saveMemoVaultSnapshot(host, saveLbl, savedMb);
+      if (saveLbl) mb.saveMemoVaultSnapshot(saveLbl, savedMb);
       MB.selectedStickerId = st.id;
       renderBook();
     };
@@ -21850,7 +23059,7 @@ function createMemoBookController(host, options) {
             const targetKey = resolveTargetKey(leftPage, rightPage);
             const pos = pickPanelSafeSpawnCoords(modal, targetKey, stickers);
             if (saveToFav) {
-              const savedFav = addFavoriteMeme(host, dataUrl, lbl);
+              const savedFav = mb.addFavoriteMeme(dataUrl, lbl);
               MB.stickerCat = 'fav';
               if (savedFav) {
                 placeStickerObj(buildStickerObject('', { favId: savedFav.id, label: savedFav.label, target: targetKey, xPct: pos.xPct, yPct: pos.yPct }));
@@ -21870,7 +23079,7 @@ function createMemoBookController(host, options) {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         const fid = b.getAttribute('data-aw-mb-delfav');
         if (fid) {
-          removeFavoriteMeme(host, fid);
+          mb.removeFavoriteMeme(fid);
           renderBook();
         }
       };
@@ -21882,7 +23091,7 @@ function createMemoBookController(host, options) {
         if (MB._dragGuardUntil && Date.now() < MB._dragGuardUntil) return;
         if (ev.target && ev.target.getAttribute && ev.target.getAttribute('data-aw-mb-delfav')) return;
         const fid = b.getAttribute('data-aw-mb-usefav');
-        const fv = loadFavoriteMemes(host).find(x => x.id === fid);
+        const fv = mb.loadFavoriteMemes().find(x => x.id === fid);
         if (!fv) return;
         const targetKey = resolveTargetKey(leftPage, rightPage);
         const pos = pickPanelSafeSpawnCoords(modal, targetKey, stickers);
@@ -21957,13 +23166,13 @@ function createMemoBookController(host, options) {
         vb.onclick = ev => {
           if (ev && ev.stopPropagation) ev.stopPropagation();
           const idx = Number(vb.getAttribute('data-aw-mb-vault'));
-          const vaults = listMemoVaultSnapshots(host);
+          const vaults = mb.listMemoVaultSnapshots();
           const picked = vaults[idx];
           if (!picked || !picked.data) return;
-          const codex = (typeof opts.getCodex === 'function' ? opts.getCodex() : null) || { unlocked: {} };
+          const codex = getWeatherCodex();
           const syncChoice = MB.importSyncChoice === null ? Boolean(data.memo && data.memo.syncCodex) : Boolean(MB.importSyncChoice);
           const grpVal = impGrpInp && impGrpInp.value ? impGrpInp.value.trim() : MB.importGroupDraft.trim();
-          const res = importMemoDiaryText(host, picked.data, codex, {
+          const res = mb.importMemoDiaryText(picked.data, codex, {
             groupName: grpVal || undefined,
             syncCodex: syncChoice
           });
@@ -22005,10 +23214,10 @@ function createMemoBookController(host, options) {
         };
       }
       const runImp = rawText => {
-        const codex = (typeof opts.getCodex === 'function' ? opts.getCodex() : null) || { unlocked: {} };
+        const codex = getWeatherCodex();
         const syncChoice = MB.importSyncChoice === null ? Boolean(data.memo && data.memo.syncCodex) : Boolean(MB.importSyncChoice);
         const grpVal = impGrpInp && impGrpInp.value ? impGrpInp.value.trim() : MB.importGroupDraft.trim();
-        const res = importMemoDiaryText(host, rawText, codex, {
+        const res = mb.importMemoDiaryText(rawText, codex, {
           groupName: grpVal || undefined,
           syncCodex: syncChoice
         });
@@ -22057,7 +23266,7 @@ function createMemoBookController(host, options) {
       codexSyncBtn.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         const curSync = Boolean(data.memo && data.memo.syncCodex);
-        applyMemoCodexSync(host, !curSync);
+        mb.applyMemoCodexSync(!curSync);
         if (typeof opts.onCodexChanged === 'function') opts.onCodexChanged();
         renderBook();
       };
@@ -22084,14 +23293,14 @@ function createMemoBookController(host, options) {
     const ackTurn = () => {
       MB.hasPurpleGlow = false;
       syncChatBarShareBadge(MB.chatBtn);
-      if (typeof opts.onAcknowledgeTurn === 'function') opts.onAcknowledgeTurn();
+      mb.acknowledgeTurn();
     };
 
     const clearInboxBtn = modal.querySelector('[data-aw-mb-act="clear-inbox"]');
     if (clearInboxBtn) {
       clearInboxBtn.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
-        clearInboxPapers(host);
+        mb.clearInboxPapers();
         ackTurn();
         renderBook();
       };
@@ -22101,7 +23310,7 @@ function createMemoBookController(host, options) {
       b.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         const id = b.getAttribute('data-aw-mb-claiminbox') || '';
-        const res = claimInboxPaper(host, id);
+        const res = mb.claimInboxPaper(id);
         ackTurn();
         if (res && res.pageName) {
           jumpToTerm(res.pageName);
@@ -22115,7 +23324,7 @@ function createMemoBookController(host, options) {
       b.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         const id = b.getAttribute('data-aw-mb-dropinbox') || '';
-        dismissInboxPaper(host, id);
+        mb.dismissInboxPaper(id);
         ackTurn();
         renderBook();
       };
@@ -22150,15 +23359,15 @@ function createMemoBookController(host, options) {
           modal.querySelectorAll('textarea[data-aw-mb-name]').forEach(ta => {
             if (ta.getAttribute('data-aw-mb-name') === nm) ta._awDirty = false;
           });
-          const shareNow = loadMemoShare(host);
+          const shareNow = mb.loadMemoShare();
           if (shareNow && shareNow.active && shareNow.name === nm) {
-            clearMemoShare(host);
+            mb.clearMemoShare();
             if (typeof opts.onMemoShareChanged === 'function') opts.onMemoShareChanged();
             syncShareToast();
             syncChatBarShareBadge(MB.chatBtn);
           }
-          const tk = typeof opts.getCurrentTurnKey === 'function' ? opts.getCurrentTurnKey() : '';
-          tearMemoPage(host, nm, tk);
+          const tk = mb.getTurnKey();
+          mb.tearMemoPage(nm, tk);
           if (MB.focusTermName === nm) MB.focusTermName = '';
           ackTurn();
         }
@@ -22180,7 +23389,7 @@ function createMemoBookController(host, options) {
         const gid = b.getAttribute('data-aw-mb-grpsave') || '';
         const inp = modal.querySelector(`[data-aw-mb-grpnameinp="${gid}"]`);
         if (gid && inp && inp.value.trim()) {
-          renameMemoGroup(host, gid, inp.value.trim());
+          mb.renameMemoGroup(gid, inp.value.trim());
         }
         MB.editingGroupId = '';
         renderBook();
@@ -22193,7 +23402,7 @@ function createMemoBookController(host, options) {
         flushPendingSaves();
         const nm = b.getAttribute('data-aw-mb-pin') || '';
         if (nm) {
-          toggleMemoPin(host, nm);
+          mb.toggleMemoPin(nm);
           renderBook();
         }
       };
@@ -22240,25 +23449,25 @@ function createMemoBookController(host, options) {
       };
     });
 
-    const cat = typeof opts.getCatalog === 'function' ? opts.getCatalog() : null;
+    const cat = getWeatherCatalog();
     modal.querySelectorAll('textarea[data-aw-mb-name]').forEach(ta => {
       const nm = ta.getAttribute('data-aw-mb-name');
       const savedLbl = modal.querySelector(`[data-aw-mb-saved="${nm}"]`);
       const commitNow = () => {
         ta._awDirty = false;
-        const memoNow = loadMemoBook(host);
+        const memoNow = mb.loadMemoBook();
         if (memoNow && memoNow.torn && memoNow.torn[nm]) return;
         const catEntry = cat && cat.byName && cat.byName[nm];
-        const fallbackWhen = snap && snap.time ? formatSnapshotTimestamp(snap.time) : '';
+        const fallbackWhen = snap && snap.time ? mb.formatSnapshotTimestamp(snap.time) : '';
         const fallbackReg = (snap && snap.currentRegion && snap.currentRegion.shortName) || '';
-        const savedMb = saveMemoNote(host, nm, ta.value || '', {
+        const savedMb = mb.saveMemoNote(nm, ta.value || '', {
           tier: (catEntry && catEntry.tier) || '',
           iconKey: (catEntry && catEntry.iconKey) || 'celestial',
           firstAt: fallbackWhen,
           region: fallbackReg
         });
         const saveLbl = typeof opts.getSaveLabel === 'function' ? opts.getSaveLabel() : '';
-        if (saveLbl) saveMemoVaultSnapshot(host, saveLbl, savedMb);
+        if (saveLbl) mb.saveMemoVaultSnapshot(saveLbl, savedMb);
         if (savedLbl) savedLbl.textContent = String(ta.value || '').trim() ? '✓ 已留存' : '✎ 轻点虚线记下此刻';
       };
 
@@ -22330,7 +23539,7 @@ function createMemoBookController(host, options) {
       btn.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         flushPendingSaves();
-        clearMemoShare(host);
+        mb.clearMemoShare();
         MB.shareMenuTerm = '';
         MB.toastDismissed = false;
         MB.lastSharePreviewUrl = '';
@@ -22348,10 +23557,10 @@ function createMemoBookController(host, options) {
         const nm = btn.getAttribute('data-aw-mb-sharetext') || '';
         if (!nm) return;
         flushPendingSaves();
-        const curMemo = loadMemoBook(host);
+        const curMemo = mb.loadMemoBook();
         const entry = (curMemo.entries && curMemo.entries[nm]) || {};
         const groupName = (curMemo.groups && entry.groupId && curMemo.groups[entry.groupId] && curMemo.groups[entry.groupId].name) || '';
-        setMemoShare(host, {
+        mb.setMemoShare({
           mode: 'text',
           name: nm,
           firstAt: entry.firstAt || '',
@@ -22387,7 +23596,7 @@ function createMemoBookController(host, options) {
         const entry = (curMemo.entries && curMemo.entries[nm]) || {};
         const groupName = (curMemo.groups && entry.groupId && curMemo.groups[entry.groupId] && curMemo.groups[entry.groupId].name) || '';
         const freshFavMap = {};
-        loadFavoriteMemes(host).forEach(f => { freshFavMap[f.id] = f.src; });
+        mb.loadFavoriteMemes().forEach(f => { freshFavMap[f.id] = f.src; });
         const snapName = `${sanitizeFilename(nm)}_手账快照.png`;
 
         const pageSt = resolvePageStyle(nm);
@@ -22401,7 +23610,7 @@ function createMemoBookController(host, options) {
           customBgMode: pageSt.customBgMode,
           pageNum
         }).then(blob => {
-          setMemoShare(host, {
+          mb.setMemoShare({
             mode: 'image',
             name: nm,
             firstAt: pageObj.firstAt || '',
@@ -22452,17 +23661,17 @@ function createMemoBookController(host, options) {
     const cleanName = String(termName || '').trim();
     MB.hasPurpleGlow = false;
     syncChatBarShareBadge(MB.chatBtn);
-    if (typeof opts.onAcknowledgeTurn === 'function') opts.onAcknowledgeTurn();
+    mb.acknowledgeTurn();
     if (cleanName) {
-      const cat = typeof opts.getCatalog === 'function' ? opts.getCatalog() : null;
+      const cat = getWeatherCatalog();
       const catEntry = cat && cat.byName && cat.byName[cleanName];
-      const snap = typeof opts.getSnapshot === 'function' ? opts.getSnapshot() : null;
-      const memo = loadMemoBook(host);
+      const snap = getSnapshot();
+      const memo = mb.loadMemoBook();
       if (!memo.entries[cleanName]) {
-        saveMemoNote(host, cleanName, '', {
+        mb.saveMemoNote(cleanName, '', {
           tier: (catEntry && catEntry.tier) || '',
           iconKey: (catEntry && catEntry.iconKey) || 'celestial',
-          firstAt: snap && snap.time ? formatSnapshotTimestamp(snap.time) : '',
+          firstAt: snap && snap.time ? mb.formatSnapshotTimestamp(snap.time) : '',
           region: (snap && snap.currentRegion && snap.currentRegion.shortName) || ''
         });
       }
@@ -22747,7 +23956,7 @@ function createMemoBookController(host, options) {
     ensureMemoBookStyles(doc);
     syncChatBarShareBadge(MB.chatBtn);
 
-    const active = loadMemoShare(host);
+    const active = mb.loadMemoShare();
     const existingToast = (MB.toastEl && MB.toastEl.isConnected) ? MB.toastEl : doc.getElementById('__aw_memo_toast__');
 
     if (!active || !active.active || !active.name) {
@@ -22832,7 +24041,7 @@ function createMemoBookController(host, options) {
     if (cancelBtn) {
       cancelBtn.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
-        clearMemoShare(host);
+        mb.clearMemoShare();
         MB.toastDismissed = false;
         if (typeof opts.onMemoShareChanged === 'function') opts.onMemoShareChanged();
         syncShareToast();
@@ -22877,7 +24086,18 @@ function createMemoBookController(host, options) {
     }
   }
 
+  let unsubStore = null;
+
   function start() {
+    if (!unsubStore && typeof opts.api?.store?.subscribe === 'function') {
+      unsubStore = opts.api.store.subscribe(['prefs', 'memo', 'codex', 'snapshot'], changed => {
+        if (MB.destroyed) return;
+        const keys = Array.isArray(changed) ? changed : [];
+        if (keys.includes('prefs') || selfMemoWriteDepth === 0) {
+          refresh();
+        }
+      });
+    }
     refresh();
     const tick = () => {
       if (MB.destroyed) return;
@@ -22892,6 +24112,10 @@ function createMemoBookController(host, options) {
 
   function destroy() {
     MB.destroyed = true;
+    if (typeof unsubStore === 'function') {
+      try { unsubStore(); } catch (e) { /* ignore */ }
+      unsubStore = null;
+    }
     if (MB.pollTimer) clearTimeout(MB.pollTimer);
     if (MB.toastTimer) clearTimeout(MB.toastTimer);
     closeBook();
@@ -22913,7 +24137,7 @@ function createMemoBookController(host, options) {
 // ---- textFloat.js ----
 // Chat Message Lore Highlighter, Daoyuan-Style Instant Popover & Centered HD Lightbox
 // DOM-safe TreeWalker highlighting inside visible AI .mes_text nodes without regex collisions.
-const TF_STYLE_VER = '1.5.6-creature-polish-v2' + (typeof ASTARIA_BUILD_TOKEN === 'string' && ASTARIA_BUILD_TOKEN ? ':' + ASTARIA_BUILD_TOKEN : '');
+const TF_STYLE_VER = '1.6.2-creature-polish-v2' + (typeof ASTARIA_BUILD_TOKEN === 'string' && ASTARIA_BUILD_TOKEN ? ':' + ASTARIA_BUILD_TOKEN : '');
 const TF_STYLE_ID = '__astaria_text_float_css__';
 const TF_DEBUG_PREFIX = '[AstariaWeather][TF-DBG]';
 const TF_DEBUG_INTERVAL = 4000;
@@ -23509,6 +24733,47 @@ function createTextFloatController(host, options) {
     return JSON.parse(JSON.stringify(debug));
   }
 
+  function getDiagSnapshot() {
+    const dbg = getDebugReport();
+    return {
+      docFound: Boolean(dbg && dbg.style),
+      debug: dbg
+    };
+  }
+
+  function readSharedPrefs() {
+    const p = opts.api?.store?.getPrefs?.();
+    return (p && typeof p === 'object') ? p : {};
+  }
+
+  function getWeatherCatalog() {
+    return opts.api?.domains?.getCatalog?.('weather') || (typeof opts.getCatalog === 'function' ? opts.getCatalog() : null);
+  }
+
+  function getWeatherCodex() {
+    return opts.api?.codex?.getDomainCodex?.('weather') || (typeof opts.getCodex === 'function' ? opts.getCodex() : null) || { unlocked: {} };
+  }
+
+  function getIconMode() {
+    const p = readSharedPrefs();
+    if (typeof p.iconMode === 'string' && p.iconMode) return p.iconMode;
+    return typeof opts.getIconMode === 'function' ? opts.getIconMode() : 'svg';
+  }
+
+  function getCodexEnabled() {
+    const p = readSharedPrefs();
+    if (typeof p.modCodexEntry === 'boolean') return p.modCodexEntry;
+    return typeof opts.getCodexEnabled === 'function' ? Boolean(opts.getCodexEnabled()) : true;
+  }
+
+  function getWeatherBracket() {
+    const p = readSharedPrefs();
+    if (typeof p.weatherBracket === 'string' && p.weatherBracket) return p.weatherBracket;
+    return typeof opts.getWeatherBracket === 'function'
+      ? (opts.getWeatherBracket() || DEFAULT_WEATHER_BRACKET)
+      : DEFAULT_WEATHER_BRACKET;
+  }
+
   function ensureStyle(targetChanged = false) {
     const doc = TF.doc;
     const action = ensureTextFloatStyles(doc);
@@ -23546,6 +24811,10 @@ function createTextFloatController(host, options) {
   }
 
   function resolveFontSize() {
+    const p = readSharedPrefs();
+    if (p.textFloatFontSize != null && isFinite(Number(p.textFloatFontSize))) {
+      return clampFontSize(p.textFloatFontSize);
+    }
     if (typeof opts.getFontSize === 'function') {
       const ext = opts.getFontSize();
       if (ext != null && isFinite(Number(ext))) return clampFontSize(ext);
@@ -23555,17 +24824,12 @@ function createTextFloatController(host, options) {
 
   function loadTfPrefs() {
     try {
+      const shared = readSharedPrefs();
+      if (shared.textFloatFontSize != null && isFinite(Number(shared.textFloatFontSize))) {
+        TF.prefs.fontSize = clampFontSize(shared.textFloatFontSize);
+      }
       const st = getTfStorage();
       if (!st) return;
-      const uiRaw = st.getItem('__astaria_weather_prefs__');
-      if (uiRaw) {
-        try {
-          const uo = JSON.parse(uiRaw);
-          if (uo && typeof uo.textFloatFontSize === 'number' && isFinite(uo.textFloatFontSize)) {
-            TF.prefs.fontSize = clampFontSize(uo.textFloatFontSize);
-          }
-        } catch (e) { /* ignore */ }
-      }
       const raw = st.getItem(TF_PREFS_KEY);
       if (!raw) return;
       const o = JSON.parse(raw);
@@ -23649,6 +24913,8 @@ function createTextFloatController(host, options) {
   }
 
   function isEnabled() {
+    const p = readSharedPrefs();
+    if (typeof p.modTextFloat === 'boolean') return p.modTextFloat;
     return typeof opts.getEnabled === 'function' ? Boolean(opts.getEnabled()) : true;
   }
 
@@ -23727,18 +24993,17 @@ function createTextFloatController(host, options) {
   }
 
   function getEnabledCreatureState() {
-    const state = typeof opts.getCreatureState === 'function' ? opts.getCreatureState() : null;
+    const state = opts.api?.domains?.getEvaluatedState?.('creature')
+      || (typeof opts.getCreatureState === 'function' ? opts.getCreatureState() : null);
     return state && state.enabled ? state : null;
   }
 
   function buildCatalogMatcher() {
-    const cat = typeof opts.getCatalog === 'function' ? opts.getCatalog() : null;
+    const cat = getWeatherCatalog();
     const enabled = (cat && Array.isArray(cat.enabled)) ? cat.enabled : [];
     const creatures = getEnabledCreatureState();
     const creatureEntries = Array.isArray(creatures?.entries) ? creatures.entries : [];
-    const bracketRaw = typeof opts.getWeatherBracket === 'function'
-      ? (opts.getWeatherBracket() || DEFAULT_WEATHER_BRACKET)
-      : DEFAULT_WEATHER_BRACKET;
+    const bracketRaw = getWeatherBracket();
     const bracket = parseBracketPair(bracketRaw);
     const validName = name => typeof name === 'string' && name.length >= 2;
     const weatherNames = new Set(enabled.map(e => e && e.name).filter(validName));
@@ -23903,19 +25168,12 @@ function createTextFloatController(host, options) {
 
   function getActiveCodexTheme() {
     try {
+      const shared = readSharedPrefs();
+      const stTheme = shared.codexTheme;
+      if (stTheme === 'journal' || stTheme === 'parchment' || stTheme === 'archive' || stTheme === 'minimal') return stTheme;
       if (typeof opts.getCodexTheme === 'function') {
         const t = opts.getCodexTheme();
         if (t === 'journal' || t === 'parchment' || t === 'archive' || t === 'minimal') return t;
-      }
-      const st = getTfStorage();
-      if (st) {
-        const raw = st.getItem('__astaria_weather_prefs__');
-        if (raw) {
-          const p = JSON.parse(raw);
-          if (p && (p.codexTheme === 'journal' || p.codexTheme === 'parchment' || p.codexTheme === 'archive' || p.codexTheme === 'minimal')) {
-            return p.codexTheme;
-          }
-        }
       }
     } catch (e) { /* ignore */ }
     return 'journal';
@@ -24114,11 +25372,11 @@ function createTextFloatController(host, options) {
     }
     mc.style.display = 'flex';
 
-    const cat = typeof opts.getCatalog === 'function' ? opts.getCatalog() : null;
+    const cat = getWeatherCatalog();
     const entries = (cat && Array.isArray(cat.enabled)) ? cat.enabled : [];
-    const codex = (typeof opts.getCodex === 'function' ? opts.getCodex() : null) || { unlocked: {} };
+    const codex = getWeatherCodex();
     const unlocked = codex.unlocked || {};
-    const iconMode = typeof opts.getIconMode === 'function' ? opts.getIconMode() : 'svg';
+    const iconMode = getIconMode();
     const unlockedCount = entries.filter(e => Boolean(unlocked[e.name])).length;
 
     if (!shell.isComposing() && shell.searchInp.value !== (TF.miniSearch || '')) {
@@ -24250,7 +25508,7 @@ function createTextFloatController(host, options) {
   }
 
   function findCatalogEntry(name) {
-    const cat = typeof opts.getCatalog === 'function' ? opts.getCatalog() : null;
+    const cat = getWeatherCatalog();
     return cat && cat.byName && cat.byName[name];
   }
 
@@ -24320,11 +25578,11 @@ function createTextFloatController(host, options) {
     syncThemeVarsTo(pop);
     applySizeVars(pop, 'pop');
 
-    const codex = (typeof opts.getCodex === 'function' ? opts.getCodex() : null) || { unlocked: {} };
+    const codex = getWeatherCodex();
     const progress = isCreature ? creaturePopoverProgress(entry, state) : null;
     const unlocked = progress ? progress.unlocked : Boolean(codex.unlocked?.[name]);
-    const iconMode = typeof opts.getIconMode === 'function' ? opts.getIconMode() : 'svg';
-    const codexEnabled = typeof opts.getCodexEnabled === 'function' ? Boolean(opts.getCodexEnabled()) : true;
+    const iconMode = getIconMode();
+    const codexEnabled = getCodexEnabled();
     const concealed = isCreature && !unlocked;
     const canJump = codexEnabled && (!isCreature || (!concealed && typeof opts.onOpenCodex === 'function'));
     const title = concealed ? `??? · 未知${entry.category || '魔物'}生物` : entry.name;
@@ -24708,8 +25966,27 @@ function createTextFloatController(host, options) {
     }, typeof delayMs === 'number' ? delayMs : 120);
   }
 
+  let unsubStore = null;
+
   function start() {
     loadTfPrefs();
+    if (!unsubStore && typeof opts.api?.store?.subscribe === 'function') {
+      unsubStore = opts.api.store.subscribe(['prefs', 'catalog', 'codex', 'snapshot'], changed => {
+        if (TF.destroyed) return;
+        const keys = Array.isArray(changed) ? changed : [];
+        if (keys.includes('prefs')) {
+          const p = readSharedPrefs();
+          if (p.textFloatFontSize != null && Number.isFinite(Number(p.textFloatFontSize))) {
+            setFontSize(p.textFloatFontSize);
+          }
+          refresh();
+          return;
+        }
+        if (keys.includes('catalog') || keys.includes('codex') || keys.includes('snapshot')) {
+          scheduleScan(120, 'store');
+        }
+      });
+    }
     scanNow('start');
     const tickChat = () => {
       if (TF.destroyed) return;
@@ -24730,6 +26007,10 @@ function createTextFloatController(host, options) {
 
   function destroy() {
     TF.destroyed = true;
+    if (typeof unsubStore === 'function') {
+      try { unsubStore(); } catch (e) { /* ignore */ }
+      unsubStore = null;
+    }
     if (TF.scanTimer) clearTimeout(TF.scanTimer);
     if (TF.pollTimer) clearTimeout(TF.pollTimer);
     cancelCloseTimer();
@@ -24745,6 +26026,7 @@ function createTextFloatController(host, options) {
   return {
     TF,
     getDebugReport,
+    getDiagSnapshot,
     start,
     scanNow,
     scheduleScan,
@@ -24770,32 +26052,20 @@ function createMapUiController(host, options) {
   const savePrefs = () => saveUiPrefs(host, UI);
 
   const ctx = {
-    UI, host, opts, imgW: IMG_W, imgH: IMG_H, savePrefs,
-    ensureStyles: doc => ensureUiStyles(doc, host),
+    UI, host, opts, imgW: IMG_W, imgH: IMG_H, savePrefs, ensureStyles: doc => ensureUiStyles(doc, host),
     toCanvasPx: (nx, ny) => [UI.k * (nx * IMG_W) + UI.ox, UI.k * (ny * IMG_H) + UI.oy],
-    renderCodexModal: force => renderCodexModal(force),
-    requestRender: force => renderCodexModal(force),
-    renderAll: force => renderAll(force),
-    closeOtherPanels: keep => hudRegistry.closeOtherPanels(keep, ctx),
-    applyCardSizing: () => hudRegistry.applyCardSizing(ctx),
+    renderCodexModal: force => renderCodexModal(force), requestRender: force => renderCodexModal(force), renderAll: force => renderAll(force),
+    closeOtherPanels: keep => hudRegistry.closeOtherPanels(keep, ctx), applyCardSizing: () => hudRegistry.applyCardSizing(ctx),
     onDomainSwitch: domain => { UI.codexDomain = domain; pageRegistry.clearSubviews(); renderCodexModal(true); },
     onSearchInput: val => pageRegistry.handleSearchInput(val)
   };
-
   const hudRegistry = createHudAppletRegistry();
   const pageRegistry = createCodexPageRegistry(ctx);
-  ctx.hudAppletRegistry = hudRegistry;
-  ctx.pageRegistry = pageRegistry;
-  ctx.devStudio = createDevStudioController(ctx);
-  const weatherPage = createWeatherCodexPage(ctx);
-  const creaturePage = createCreatureCodexPage(ctx);
-  const phenologyPage = createPhenologyCodexPage(ctx);
-  pageRegistry.registerPage(weatherPage);
-  pageRegistry.registerPage(creaturePage);
-  pageRegistry.registerPage(phenologyPage);
-  const tokenHelper = createTokenStatsHelper({ UI, opts, parseBracketPair, getRealismTokenStats, pageRegistry });
-  const veilAndFx = createMapVeilAndFx(ctx);
-  const hudLayout = createMapHudLayoutEditor(ctx);
+  Object.assign(ctx, { hudAppletRegistry: hudRegistry, pageRegistry, devStudio: createDevStudioController(ctx) });
+  const weatherPage = createWeatherCodexPage(ctx), creaturePage = createCreatureCodexPage(ctx), phenologyPage = createPhenologyCodexPage(ctx);
+  [weatherPage, creaturePage, phenologyPage].forEach(p => pageRegistry.registerPage(p));
+  const tokenHelper = createTokenStatsHelper({ UI, opts, parseBracketPair, pageRegistry });
+  const veilAndFx = createMapVeilAndFx(ctx), hudLayout = createMapHudLayoutEditor(ctx);
   Object.assign(ctx, {
     applyBadgeScale: veilAndFx.applyBadgeScale, applyForecastMarkerFade: veilAndFx.applyForecastMarkerFade,
     renderVeilAndBadges: veilAndFx.renderVeilAndBadges, renderBadgesContent: veilAndFx.renderBadgesContent,
@@ -24803,12 +26073,13 @@ function createMapUiController(host, options) {
     startHudEdit: hudLayout.startHudEdit, stopHudEdit: hudLayout.stopHudEdit, resetHudLayout: hudLayout.resetHudLayout
   });
   const hudPanels = createMapHudPanels(ctx);
-  ctx.renderToolbar = hudPanels.renderToolbar;
-  ctx.renderChangelogModal = hudPanels.renderChangelogModal;
+  Object.assign(ctx, { renderToolbar: hudPanels.renderToolbar, renderChangelogModal: hudPanels.renderChangelogModal });
 
   function renderCodexModal(forceRebuild) {
-    const cm = UI.codexModal;
-    const creatureState = opts.getCreatureState?.();
+    const cm = UI.codexModal, api = opts.api;
+    const creatureState = api?.domains?.getEvaluatedState
+      ? Object.assign({}, api.domains.getEvaluatedState('creature') || {}, api.codex?.getDomainCodex?.('creature') || {})
+      : opts.getCreatureState?.();
     creaturePage.revalidateCreatureCodexLightbox(creatureState);
     if (!cm) return;
     if (!UI.codexOpen || UI.codexDomain !== 'creature') { creaturePage.clearCreaturePeek(); creaturePage.dismissCreatureFragmentConfirm(); }
@@ -24834,14 +26105,11 @@ function createMapUiController(host, options) {
     const domainChanged = shell.domain !== UI.codexDomain;
     if (domainChanged) {
       if (shell.domain === 'creature') { shell.bodyDiv.innerHTML = ''; shell.creatureBodyHtml = null; }
-      shell.domain = UI.codexDomain;
-      cm._awKey = null; shell.headDiv._awKey = null; shell.filterBtnsSpan._awKey = null; UI._lastCxFilterSig = null;
+      shell.domain = UI.codexDomain; cm._awKey = null; shell.headDiv._awKey = null; shell.filterBtnsSpan._awKey = null; UI._lastCxFilterSig = null;
       shell.syncTabs(ctx);
     }
-    pageRegistry.renderActivePage(shell, {
-      forceRebuild: Boolean(forceRebuild), domainChanged,
-      creatureState: creatureState || {}, phenologyState: typeof opts.getPhenology === 'function' ? opts.getPhenology() : null
-    });
+    const phenologyState = api?.domains?.getEvaluatedState ? api.domains.getEvaluatedState('phenology') : (typeof opts.getPhenology === 'function' ? opts.getPhenology() : null);
+    pageRegistry.renderActivePage(shell, { forceRebuild: Boolean(forceRebuild), domainChanged, creatureState: creatureState || {}, phenologyState });
   }
 
   function renderAll(forceRebuild) {
@@ -24856,17 +26124,14 @@ function createMapUiController(host, options) {
   function solveTransform(refs) {
     const res = solveOsdLinear(refs, { imgW: IMG_W, imgH: IMG_H });
     if (!res) return false;
-    UI.k = res.k; UI.ox = res.ox; UI.oy = res.oy;
-    return true;
+    UI.k = res.k; UI.ox = res.ox; UI.oy = res.oy; return true;
   }
-
   function syncNow() {
     if (!UI.doc || !UI.canvas || !UI.forecastMode) return;
     const rs = collectMapRefs(UI);
     if (rs.length >= 2 && solveTransform(rs)) { UI.estimated = false; veilAndFx.positionOverlayElements(); }
     else if (estimateMapTransform(UI, IMG_W, IMG_H)) { UI.estimated = true; veilAndFx.positionOverlayElements(); }
   }
-
   function attachObserver() {
     if (UI.observer) { try { UI.observer.disconnect(); } catch (e) { /* ignore */ } UI.observer = null; }
     const ov = UI.overlayHost, Win = UI.doc && UI.doc.defaultView;
@@ -24875,17 +26140,32 @@ function createMapUiController(host, options) {
     for (const r of UI.refEls) { try { UI.observer.observe(r.el, { attributes: true, attributeFilter: ['style'] }); } catch (e) { /* ignore */ } }
     try { UI.observer.observe(ov, { childList: true }); } catch (e) { /* ignore */ }
   }
-
   function resetMap() {
     veilAndFx.stopFxLoop();
     if (UI.observer) { try { UI.observer.disconnect(); } catch (e) { /* ignore */ } UI.observer = null; }
     veilAndFx.unmountFrom(UI.canvas);
     Object.assign(UI, { doc: null, canvas: null, overlayHost: null, svg: null, eternalVeil: null, fxCanvas: null, badgesHost: null, toolbar: null, settingsPop: null, modulesPop: null, astroBar: null, detailCard: null, codexModal: null, subRegPop: null, refEls: [], badgeMap: {}, veilMap: {}, ringMap: {}, gradMap: {} });
   }
-
-  const findMap = () => findMapInHost(host, UI.canvas);
-  const detectMessageId = doc => detectMapMessageId(host, doc);
-  const refreshSnapshot = () => { UI.msgId = detectMessageId(UI.doc); UI.snapshot = readWeatherForFloor(host, UI.msgId) || (typeof opts.computeFallback === 'function' ? opts.computeFallback(UI.msgId) : null); };
+  const findMap = () => findMapInHost(host, UI.canvas), detectMessageId = doc => detectMapMessageId(host, doc);
+  const refreshSnapshot = () => {
+    UI.msgId = detectMessageId(UI.doc);
+    const api = opts.api;
+    if (UI.msgId != null && api?.store?.getFloorSnapshot) { UI.snapshot = api.store.getFloorSnapshot(UI.msgId, { computeFallback: true }) || api.store.getSnapshot?.() || null; return; }
+    if (api?.store?.getSnapshot) { UI.snapshot = api.store.getSnapshot(); return; }
+    UI.snapshot = (UI.msgId != null && typeof opts.computeFallback === 'function' ? opts.computeFallback(UI.msgId) : null) || (typeof opts.getSnapshot === 'function' ? opts.getSnapshot() : null) || (typeof opts.computeFallback === 'function' ? opts.computeFallback(UI.msgId) : null);
+  };
+  function syncSharedPrefsFromApi() {
+    const prefs = opts.api?.store?.getPrefs?.();
+    if (!prefs || typeof prefs !== 'object') return;
+    for (const k of ['modMapView', 'modTextFloat', 'modMemoBook', 'modMemoAutoCollect', 'textFloatFontSize', 'iconMode', 'codexTheme', 'memoWidthPct', 'memoHeightPct', 'realismMode', 'weatherBracket']) if (prefs[k] !== undefined) UI[k] = prefs[k];
+  }
+  let unsubscribeStore = opts.api?.store?.subscribe ? opts.api.store.subscribe(['prefs', 'snapshot', 'catalog', 'pool', 'codex', 'version'], changed => {
+    if (UI.destroyed) return;
+    const list = Array.isArray(changed) ? changed : [];
+    if (list.includes('prefs')) syncSharedPrefsFromApi();
+    if (list.includes('snapshot')) refreshSnapshot();
+    if (UI.doc && UI.canvas) renderAll(true);
+  }) : null;
 
   function tick() {
     if (UI.destroyed) return;
@@ -24921,12 +26201,13 @@ function createMapUiController(host, options) {
   };
 
   return {
-    UI, start() { loadUiPrefs(host, UI, { parseBracketPair, clampHudBlock: hudLayout.clampHudBlock, clampWindowScale: hudLayout.clampWindowScale }); tick(); },
+    UI, start() { loadUiPrefs(host, UI, { parseBracketPair, clampHudBlock: hudLayout.clampHudBlock, clampWindowScale: hudLayout.clampWindowScale }); syncSharedPrefsFromApi(); tick(); },
     notifyUpdated() { if (UI.doc && UI.canvas) { refreshSnapshot(); renderAll(true); } },
     renderModulesPop: hudPanels.renderModulesPop, renderAstroBar: veilAndFx.renderAstroBar, renderAll,
     openCodexForTerm: (termName, domain) => pageRegistry.openCodexForTerm(termName, domain),
     closePanelsForMemo() { hudRegistry.closeOtherPanels('memo', ctx); renderAll(); },
-    destroy() { UI.destroyed = true; creaturePage.clearCreaturePeek(); creaturePage.dismissCreatureFragmentConfirm(); creaturePage.revalidateCreatureCodexLightbox(null, true); veilAndFx.stopFxLoop(); if (UI.mountedTimer) clearTimeout(UI.mountedTimer); UI.changelogModal?.remove?.(); UI.changelogModal = null; pageRegistry.destroy(); resetMap(); },
+    getDiagSnapshot: () => ({ mounted: Boolean(UI.doc && UI.canvas && UI.canvas.isConnected), doc: UI.doc || null }),
+    destroy() { UI.destroyed = true; if (typeof unsubscribeStore === 'function') { try { unsubscribeStore(); } catch (e) { /* ignore */ } unsubscribeStore = null; } creaturePage.clearCreaturePeek(); creaturePage.dismissCreatureFragmentConfirm(); creaturePage.revalidateCreatureCodexLightbox(null, true); veilAndFx.stopFxLoop(); if (UI.mountedTimer) clearTimeout(UI.mountedTimer); UI.changelogModal?.remove?.(); UI.changelogModal = null; pageRegistry.destroy(); resetMap(); },
     findMap, detectMessageId
   };
 }
@@ -24984,8 +26265,8 @@ function bootAstariaWeather(host) {
     continentBrief: { read: () => loadContinentBrief(h), write: value => saveContinentBrief(h, value) },
     subRegionBrief: { read: () => loadSubRegionBrief(h), write: value => saveSubRegionBrief(h, value) }
   });
-  const getThemeDoc = () => findMapInHost(h)?.doc || null;
-  const textFloatDocFound = () => Boolean(STATE.textFloatCtrl?.getDebugReport?.()?.style);
+  const getThemeDoc = () => STATE.uiCtrl?.getDiagSnapshot?.()?.doc || null;
+  const textFloatDocFound = () => Boolean(STATE.textFloatCtrl?.getDiagSnapshot?.()?.docFound);
 
   const STATE = {
     catalog: parseLoreEntries([]),
@@ -25147,34 +26428,18 @@ function bootAstariaWeather(host) {
     scheduleInitialAutoReload(h);
   }
 
-  function makeLegacyMapOptions() {
-    return { ...operations, api: astariaApi,
-      setCreatureEnabled: enabled => astariaApi.pool.setDomainEnabled('creature', enabled),
-      setCreaturePoolMode: (id, mode) => astariaApi.pool.setItemMode('creature', id, mode),
-      setCreatureFragmentMode: value => astariaApi.codex.dispatchJournalAction('creature', { op: 'setFragmentMode', value }),
-      toggleCreatureFragment: (id, key) => astariaApi.codex.dispatchJournalAction('creature', { op: 'toggleFragment', id, key }),
-      batchFeedCreatures: ids => astariaApi.codex.dispatchJournalAction('creature', { op: 'batchFeed', ids }),
-      resetCreatureFragments: id => astariaApi.codex.dispatchJournalAction('creature', { op: id ? 'resetEntry' : 'resetAll', id }),
-      setCreaturePlayerTier: value => astariaApi.codex.dispatchJournalAction('creature', { op: 'setPlayerTier', value })
-    };
-  }
-
   function startMap() {
-    STATE.uiCtrl = createMapUiController(h, { ...makeLegacyMapOptions(), api: astariaApi,
-      getMageBias: astariaApi.environment.getMageBias,
-      getEternalOverride: astariaApi.environment.getEternalOverride,
-      setEternalOverride: astariaApi.environment.setEternalOverride,
-      setMageBias: astariaApi.environment.adjustMageBias,
-      refreshCatalog: astariaApi.domains.refreshCatalogs });
+    STATE.uiCtrl = createMapUiController(h, {
+      ...operations,
+      api: astariaApi,
+      onOpenMemo: () => { if (STATE.memoBookCtrl) STATE.memoBookCtrl.openBook(); }
+    });
     STATE.uiCtrl.start();
   }
 
   function startMemo() {
     STATE.memoBookCtrl = createMemoBookController(h, {
       api: astariaApi,
-      getCatalog: () => STATE.catalog,
-      getCodex: () => loadCodex(h),
-      getSnapshot: () => STATE.lastSnapshot,
       getStatData: () => readStatData(getLatestMessageId()),
       getAiTexts: () => readRecentAssistantMessages(getLatestMessageId(), 1),
       getSaveLabel: () => {
@@ -25186,10 +26451,7 @@ function bootAstariaWeather(host) {
         } catch (e) { /* ignore */ }
         return '阿斯塔利亚存档';
       },
-      getEnabled: () => prefsStore.get('modMemoBook'),
       onOpen: () => { if (STATE.uiCtrl) STATE.uiCtrl.closePanelsForMemo(); },
-      getBookSize: () => ({ widthPct: prefsStore.get('memoWidthPct'), heightPct: prefsStore.get('memoHeightPct') }),
-      getIconMode: () => prefsStore.get('iconMode'),
       getThemeDoc,
       onCodexChanged: () => {
         if (STATE.uiCtrl && typeof STATE.uiCtrl.notifyUpdated === 'function') STATE.uiCtrl.notifyUpdated();
@@ -25197,9 +26459,7 @@ function bootAstariaWeather(host) {
       },
       onMemoShareChanged: () => {
         syncLatest(false);
-      },
-      getCurrentTurnKey: astariaApi.codex.memo.getTurnKey,
-      onAcknowledgeTurn: astariaApi.codex.memo.acknowledgeTurn
+      }
     });
     STATE.memoBookCtrl.start();
     if (STATE.pendingPurpleGlow) {
@@ -25211,17 +26471,7 @@ function bootAstariaWeather(host) {
   function startTextFloat() {
     STATE.textFloatCtrl = createTextFloatController(h, {
       api: astariaApi,
-      getCatalog: () => STATE.catalog,
-      getCodex: () => loadCodex(h),
-      getCreatureState: () => STATE.creature,
       onOpenCodex: (termName, domain) => STATE.uiCtrl?.openCodexForTerm(termName, domain),
-      getEnabled: () => prefsStore.get('modTextFloat'),
-      getCodexEnabled: () => prefsStore.get('modCodexEntry'),
-      getMemoEnabled: () => prefsStore.get('modMemoBook'),
-      getFontSize: () => prefsStore.get('textFloatFontSize'),
-      getIconMode: () => prefsStore.get('iconMode'),
-      getCodexTheme: () => prefsStore.get('codexTheme'),
-      getWeatherBracket: () => prefsStore.get('weatherBracket'),
       getThemeDoc,
       onOpenMemo: (termName) => {
         if (STATE.memoBookCtrl) STATE.memoBookCtrl.openBook(termName);
@@ -25241,7 +26491,7 @@ function bootAstariaWeather(host) {
         worldbookScan: worldbookReport,
         cdn: cdnReport,
         textFloatStartStatus,
-        textFloatDebug: STATE.textFloatCtrl?.getDebugReport?.() ?? null,
+        textFloatDebug: STATE.textFloatCtrl?.getDiagSnapshot?.()?.debug ?? STATE.textFloatCtrl?.getDebugReport?.() ?? null,
         loreEntriesTotal: STATE.catalog.all.length,
         loreEntriesEnabled: STATE.catalog.enabled.length,
         creatureCooldownActive: Boolean(STATE.creature.cooldownActive),
@@ -25257,7 +26507,7 @@ function bootAstariaWeather(host) {
         time: STATE.lastSnapshot && STATE.lastSnapshot.time,
         disasters: STATE.lastSnapshot && STATE.lastSnapshot.disasters,
         ascension: STATE.lastSnapshot && STATE.lastSnapshot.ascension,
-        uiMounted: Boolean(STATE.uiCtrl && findMapInHost(h)?.canvas?.isConnected)
+        uiMounted: Boolean(STATE.uiCtrl?.getDiagSnapshot?.()?.mounted)
       });
     } catch (e) { /* ignore */ }
   }

@@ -206,6 +206,9 @@ function createCreatureCodexPage(ctx) {
     const unlocked = state.unlocked || {};
     const modes = state.poolModes || {};
     const mutedIds = new Set(state.mutedIds || []);
+    const encounteredIds = state.encountered instanceof Set
+      ? state.encountered
+      : new Set(Array.isArray(state.encountered) ? state.encountered : []);
     const lights = state.fragmentLights || {};
     const fragmentMode = state.fragmentMode === 'story' ? 'story' : 'peek';
     const chatRevision = state.chatRevision || 0;
@@ -489,7 +492,7 @@ function createCreatureCodexPage(ctx) {
 
       let titleHtml;
       if (!concealed || view.browseAll) {
-        const canRetractTitle = !concealed && !view.browseAll && !state.encountered?.has(selected.codexId) && Object.keys(manual).length > 0 && fragmentMode === 'story' && canToggleFrag;
+        const canRetractTitle = !concealed && !view.browseAll && !encounteredIds.has(selected.codexId) && Object.keys(manual).length > 0 && fragmentMode === 'story' && canToggleFrag;
         titleHtml = canRetractTitle
           ? `<div class="aw-card-title" data-aw-creature-title="unlocked"><button type="button" class="aw-creature-fragment aw-creature-fragment--manual aw-creature-title-btn" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="manual" aria-pressed="true" aria-label="生物真名：收回手动建卡" title="已手动点亮建卡 · 点击盖回遮罩">${esc(selected.name)}</button></div>`
           : `<div class="aw-card-title" data-aw-creature-title="${view.browseAll && concealed ? 'browse' : 'unlocked'}">${esc(selected.name)}</div>`;
