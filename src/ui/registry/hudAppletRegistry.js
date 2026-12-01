@@ -56,6 +56,53 @@ function createHudAppletRegistry(initialOpts) {
     return localApplets.delete(String(id || ''));
   }
 
+  function registerChatPortal(spec) {
+    if (!spec || !spec.id) return false;
+    const id = String(spec.id).trim();
+    if (!id) return false;
+    localPortals.set(id, Object.assign({ id, order: 100 }, spec));
+    return true;
+  }
+
+  function unregisterChatPortal(id) {
+    return localPortals.delete(String(id || ''));
+  }
+
+  function mountChatPortals(doc) {
+    if (!doc || typeof doc.getElementById !== 'function') return 0;
+    const menu = doc.getElementById('extensionsMenu');
+    if (!menu) return 0;
+    let mounted = 0;
+    for (const portal of getChatPortals()) {
+      if (typeof portal.mount === 'function') {
+        try {
+          portal.mount(menu, doc);
+          mounted++;
+        } catch (e) { /* isolate custom portal errors */ }
+        continue;
+      }
+      const itemId = String(portal.elementId || `__aw_portal_${portal.id}__`);
+      let el = doc.getElementById(itemId);
+      if (!el) {
+        el = doc.createElement('div');
+        el.id = itemId;
+        el.className = portal.className || 'list-group-item flex-container flexGap5 interactable';
+        if (typeof el.setAttribute === 'function') el.setAttribute('data-aw-chat-portal', portal.id);
+        el.innerHTML = portal.html || `<span>${String(portal.label || portal.id)}</span>`;
+        if (typeof portal.onClick === 'function' && typeof el.addEventListener === 'function') {
+          el.addEventListener('click', ev => {
+            try { portal.onClick(ev, doc); } catch (e) { /* ignore */ }
+          });
+        }
+        menu.appendChild(el);
+      } else if (el.parentElement !== menu) {
+        menu.appendChild(el);
+      }
+      mounted++;
+    }
+    return mounted;
+  }
+
   function getCustomApplets() {
     const merged = new Map();
     for (const [k, v] of GLOBAL_HUD_APPLETS.entries()) merged.set(k, v);
@@ -182,26 +229,38 @@ function createHudAppletRegistry(initialOpts) {
       }
     }
 
-    if (!UI.windowScales) UI.windowScales = { subreg: 1, settings: 1, modules: 1 };
-    const cornerPairs = [
-      ['subreg', UI.subRegPop],
-      ['settings', UI.settingsPop],
-      ['modules', UI.modulesPop]
-    ];
-
-    for (const applet of getCustomApplets()) {
-      if (applet.isCornerPop === false) continue;
-      const el = resolveAppletElement(applet, c);
-      if (el) {
-        if (!Number.isFinite(UI.windowScales[applet.id])) UI.windowScales[applet.id] = 1;
-        cornerPairs.push([applet.id, el]);
+    const cornerDims = {
+      subreg: {
+        w: `${Number.isFinite(UI.subRegWidth) ? UI.subRegWidth : 340}px`,
+        h: `${Number.isFinite(UI.subRegHeight) ? UI.subRegHeight : 420}px`
+      },
+      settings: {
+        w: `${Number.isFinite(UI.settingsWidth) ? UI.settingsWidth : 256}px`,
+        h: `${Number.isFinite(UI.settingsMaxHeightPct) ? UI.settingsMaxHeightPct : 62}%`
+      },
+      modules: {
+        w: `${Number.isFinite(UI.modulesWidth) ? UI.modulesWidth : 304}px`,
+        h: `${Number.isFinite(UI.modulesMaxHeightPct) ? UI.modulesMaxHeightPct : 58}%`
+      }
+    };
+    for (const [key, el] of [['subreg', UI.subRegPop], ['settings', UI.settingsPop], ['modules', UI.modulesPop]]) {
+      if (el && el.style && typeof el.style.setProperty === 'function') {
+        el.style.setProperty('--aw-font-scale', String(UI.fontScale));
+        el.style.setProperty('--aw-window-width', cornerDims[key].w);
+        el.style.setProperty('--aw-window-height', cornerDims[key].h);
+        if (typeof el.style.removeProperty === 'function') el.style.removeProperty('--aw-window-scale');
+        el.style.transform = '';
       }
     }
 
-    for (const [key, el] of cornerPairs) {
+    if (!UI.windowScales) UI.windowScales = { subreg: 1, settings: 1, modules: 1 };
+    for (const applet of getCustomApplets()) {
+      if (applet.isCornerPop === false) continue;
+      const el = resolveAppletElement(applet, c);
       if (el && el.style && typeof el.style.setProperty === 'function') {
+        if (!Number.isFinite(UI.windowScales[applet.id])) UI.windowScales[applet.id] = 1;
         el.style.setProperty('--aw-font-scale', String(UI.fontScale));
-        el.style.setProperty('--aw-window-scale', String(Number.isFinite(UI.windowScales[key]) ? UI.windowScales[key] : 1));
+        el.style.setProperty('--aw-window-scale', String(UI.windowScales[applet.id]));
       }
     }
   }
@@ -236,6 +295,9 @@ function createHudAppletRegistry(initialOpts) {
   return {
     registerApplet,
     unregisterApplet,
+    registerChatPortal,
+    unregisterChatPortal,
+    mountChatPortals,
     getCustomApplets,
     getApplet,
     getChatPortals,

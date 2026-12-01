@@ -1,5 +1,7 @@
 // Shared stateless DOM/string/storage utilities and constants for UI modules.
 
+const { compareSemVer } = require('../../versioning');
+
 const PREFS_KEY = '__astaria_weather_prefs__';
 const AW_CHANGELOG_CUR_KEY = '__astaria_weather_changelog_cur__';
 const AW_CHANGELOG_PREV_KEY = '__astaria_weather_changelog_prev__';
@@ -49,6 +51,27 @@ function clampUi(v, lo, hi) {
   return Math.max(lo, Math.min(hi, n));
 }
 
+function setClassFlag(el, cls, on) {
+  if (!el || !el.classList) return;
+  const names = typeof el.className === 'string' ? el.className.split(/\s+/).filter(Boolean) : [];
+  const has = names.includes(cls) || (typeof el.classList.contains === 'function' && el.classList.contains(cls));
+  if (Boolean(on) === has) return;
+  if (on) {
+    if (typeof el.classList.add === 'function') el.classList.add(cls);
+    if (typeof el.className === 'string' && !el.className.split(/\s+/).includes(cls)) {
+      el.className = [...names, cls].join(' ');
+    }
+  } else {
+    if (typeof el.classList.remove === 'function') el.classList.remove(cls);
+    if (typeof el.className === 'string') {
+      const nextNames = names.filter(n => n !== cls);
+      if (nextNames.length && !el.className.split(/\s+/).includes(nextNames[0])) {
+        el.className = nextNames.join(' ');
+      }
+    }
+  }
+}
+
 function createInitialUiState(defaultBracket) {
   return {
     doc: null, canvas: null, overlayHost: null, svg: null, eternalVeil: null, fxCanvas: null,
@@ -57,6 +80,10 @@ function createInitialUiState(defaultBracket) {
     placeNamesById: {}, k: 0, ox: 0, oy: 0, estimated: false, estSize: null, msgId: null,
     snapshot: null, selectedRegionId: null, forecastMode: false, settingsOpen: false, modulesOpen: false,
     subRegOpen: false, subRegRegionId: '', detailSubRegionMap: {}, toolbarCollapsed: true,
+    toolbarOrientation: 'row', tokenStatsOpen: false,
+    subRegWidth: 340, subRegHeight: 420,
+    settingsWidth: 256, settingsMaxHeightPct: 62,
+    modulesWidth: 304, modulesMaxHeightPct: 58,
     windowScales: { subreg: 1, settings: 1, modules: 1 }, hudPos: {}, hudEditMode: false,
     hudEditTarget: 'toolbar', hudEditor: null, codexOpen: false, codexDomain: 'weather',
     creatureCodex: {
@@ -94,13 +121,20 @@ function loadUiPrefs(host, UI, helpers) {
     for (const k of ['astroCollapsed', 'candsCollapsed', 'showCornerBadge', 'modMapView', 'modTextFloat', 'modMemoAutoCollect', 'toolbarCollapsed', 'covenantSigned']) {
       if (typeof o[k] === 'boolean') UI[k] = o[k];
     }
-    if ((o.prefsVer && String(o.prefsVer) >= '1.5.3') || o.memoExplicit === true) {
+    if ((o.prefsVer && compareSemVer(String(o.prefsVer || '0.0.0'), '1.5.3') >= 0) || o.memoExplicit === true) {
       if (typeof o.modMemoBook === 'boolean') UI.modMemoBook = o.modMemoBook;
       UI.memoExplicit = Boolean(o.memoExplicit);
     } else { UI.modMemoBook = false; UI.memoExplicit = false; }
+    if (o.toolbarOrientation === 'row' || o.toolbarOrientation === 'col') UI.toolbarOrientation = o.toolbarOrientation;
     if (Number.isFinite(o.markerOpacity)) UI.markerOpacity = Math.max(0, Math.min(100, Math.round(o.markerOpacity)));
     if (Number.isFinite(o.cardWidth)) UI.cardWidth = Math.max(240, Math.min(540, Math.round(o.cardWidth)));
     if (Number.isFinite(o.cardMaxHeightPct)) UI.cardMaxHeightPct = Math.max(40, Math.min(92, Math.round(o.cardMaxHeightPct)));
+    if (Number.isFinite(o.subRegWidth)) UI.subRegWidth = Math.max(240, Math.min(560, Math.round(o.subRegWidth)));
+    if (Number.isFinite(o.subRegHeight)) UI.subRegHeight = Math.max(220, Math.min(680, Math.round(o.subRegHeight)));
+    if (Number.isFinite(o.settingsWidth)) UI.settingsWidth = Math.max(210, Math.min(520, Math.round(o.settingsWidth)));
+    if (Number.isFinite(o.settingsMaxHeightPct)) UI.settingsMaxHeightPct = Math.max(28, Math.min(94, Math.round(o.settingsMaxHeightPct)));
+    if (Number.isFinite(o.modulesWidth)) UI.modulesWidth = Math.max(240, Math.min(560, Math.round(o.modulesWidth)));
+    if (Number.isFinite(o.modulesMaxHeightPct)) UI.modulesMaxHeightPct = Math.max(28, Math.min(94, Math.round(o.modulesMaxHeightPct)));
     if (Number.isFinite(o.fontScale)) UI.fontScale = Math.max(0.85, Math.min(1.25, o.fontScale));
     if (Number.isFinite(o.badgeScale)) UI.badgeScale = Math.max(0.65, Math.min(1.30, Number(o.badgeScale.toFixed(2))));
     if (['serif', 'scroll', 'glass', 'clean'].includes(o.badgeTheme)) UI.badgeTheme = o.badgeTheme;
@@ -133,12 +167,16 @@ function saveUiPrefs(host, UI) {
     const st = getUiStorage(host);
     if (!st) return;
     st.setItem(PREFS_KEY, JSON.stringify({
-      prefsVer: '1.5.5', iconMode: UI.iconMode, fxLevel: UI.fxLevel, showVeil: UI.fxLevel !== 'off',
+      prefsVer: '1.6.2', iconMode: UI.iconMode, fxLevel: UI.fxLevel, showVeil: UI.fxLevel !== 'off',
       astroCollapsed: UI.astroCollapsed, candsCollapsed: UI.candsCollapsed, showCornerBadge: UI.showCornerBadge,
       markerOpacity: UI.markerOpacity, cardWidth: UI.cardWidth, cardMaxHeightPct: UI.cardMaxHeightPct,
+      subRegWidth: UI.subRegWidth, subRegHeight: UI.subRegHeight,
+      settingsWidth: UI.settingsWidth, settingsMaxHeightPct: UI.settingsMaxHeightPct,
+      modulesWidth: UI.modulesWidth, modulesMaxHeightPct: UI.modulesMaxHeightPct,
       fontScale: UI.fontScale, badgeScale: UI.badgeScale, badgeTheme: UI.badgeTheme, codexTheme: UI.codexTheme,
       modMapView: UI.modMapView, modTextFloat: UI.modTextFloat, modMemoBook: UI.modMemoBook,
       memoExplicit: UI.memoExplicit, modMemoAutoCollect: UI.modMemoAutoCollect, toolbarCollapsed: UI.toolbarCollapsed,
+      toolbarOrientation: UI.toolbarOrientation,
       textFloatFontSize: UI.textFloatFontSize, realismMode: UI.realismMode, weatherBracket: UI.weatherBracket,
       memoWidthPct: UI.memoWidthPct, memoHeightPct: UI.memoHeightPct, covenantSigned: UI.covenantSigned,
       windowScales: UI.windowScales, hudLayout: UI.hudPos
@@ -158,6 +196,7 @@ module.exports = {
   stripParen,
   num,
   clampUi,
+  setClassFlag,
   createInitialUiState,
   loadUiPrefs,
   saveUiPrefs

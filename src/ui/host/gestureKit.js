@@ -64,6 +64,7 @@ function bindCornerResizeGrip(ctx, grip, cardEl, cfg) {
   const UI = ctx && ctx.UI;
   const savePrefs = ctx && ctx.savePrefs;
   const applyCardSizing = ctx && ctx.applyCardSizing;
+  const updateHudOutline = ctx && ctx.updateHudOutline;
   const host = (ctx && ctx.host) || (typeof window !== 'undefined' ? window : null);
 
   const boxEl = cardEl;
@@ -71,13 +72,21 @@ function bindCornerResizeGrip(ctx, grip, cardEl, cfg) {
   const doc = (UI && UI.doc) || (boxEl && boxEl.ownerDocument);
   if (!targetGrip || !boxEl || !doc || !UI) return;
 
-  const conf = cfg || {
-    getW: () => UI.cardWidth,
-    setW: v => { UI.cardWidth = v; },
-    getH: () => UI.cardMaxHeightPct,
-    setH: v => { UI.cardMaxHeightPct = v; },
-    minW: 240, maxW: 540, minH: 40, maxH: 92, unit: 'pct'
-  };
+  const rawCfg = cfg || {};
+  const wKey = rawCfg.wKey || 'cardWidth';
+  const hKey = rawCfg.hKey || 'cardMaxHeightPct';
+  const getW = typeof rawCfg.getW === 'function' ? rawCfg.getW : () => UI[wKey];
+  const setW = typeof rawCfg.setW === 'function' ? rawCfg.setW : v => { UI[wKey] = v; };
+  const getH = typeof rawCfg.getH === 'function' ? rawCfg.getH : () => UI[hKey];
+  const setH = typeof rawCfg.setH === 'function' ? rawCfg.setH : v => { UI[hKey] = v; };
+  const unit = rawCfg.unit || rawCfg.heightMode || 'pct';
+  const minW = Number.isFinite(rawCfg.minW) ? rawCfg.minW : 240;
+  const maxW = Number.isFinite(rawCfg.maxW) ? rawCfg.maxW : 540;
+  const minH = Number.isFinite(rawCfg.minH) ? rawCfg.minH : 40;
+  const maxH = Number.isFinite(rawCfg.maxH) ? rawCfg.maxH : 92;
+  const resetW = typeof rawCfg.resetW === 'number' ? rawCfg.resetW : (cfg ? undefined : 350);
+  const resetH = typeof rawCfg.resetH === 'number' ? rawCfg.resetH : (cfg ? undefined : 76);
+  const hudKey = rawCfg.hudKey || '';
   const Win = doc.defaultView || host;
 
   const getPt = ev => {
@@ -92,9 +101,18 @@ function bindCornerResizeGrip(ctx, grip, cardEl, cfg) {
     if (UI.dragCleanup) UI.dragCleanup();
 
     const p0 = getPt(ev);
-    const startW = conf.getW();
-    const startPct = conf.getH();
+    const startW = getW();
+    const startPct = getH();
     const hostH = (UI.canvas && (UI.canvas.clientHeight || UI.canvas.offsetHeight)) || 600;
+    const hudPos = hudKey && UI.hudPos ? UI.hudPos[hudKey] : null;
+    const isLeftAnchored = Boolean(
+      (boxEl.style && boxEl.style.left && boxEl.style.left !== 'auto') ||
+      (hudPos && Number.isFinite(hudPos.x) && hudPos.x < 0.5 && !(boxEl.style && boxEl.style.right && boxEl.style.right !== 'auto'))
+    );
+    const isBottomAnchored = Boolean(
+      (boxEl.style && boxEl.style.bottom && boxEl.style.bottom !== 'auto') ||
+      (hudPos && Number.isFinite(hudPos.y) && hudPos.y > 0.65 && !(boxEl.style && boxEl.style.top && boxEl.style.top !== 'auto'))
+    );
     if (boxEl.classList && typeof boxEl.classList.add === 'function') boxEl.classList.add('aw-card--resizing');
     try {
       if (ev.pointerId != null && typeof targetGrip.setPointerCapture === 'function') {
@@ -106,14 +124,17 @@ function bindCornerResizeGrip(ctx, grip, cardEl, cfg) {
       if (mv.stopPropagation) mv.stopPropagation();
       if (mv.preventDefault) mv.preventDefault();
       const p1 = getPt(mv);
-      conf.setW(Math.max(conf.minW, Math.min(conf.maxW, Math.round(startW + (p0.x - p1.x)))));
-      if (conf.unit === 'px') {
-        conf.setH(Math.max(conf.minH, Math.min(conf.maxH, Math.round(startPct + (p1.y - p0.y)))));
+      const dx = isLeftAnchored ? (p1.x - p0.x) : (p0.x - p1.x);
+      const dy = isBottomAnchored ? (p0.y - p1.y) : (p1.y - p0.y);
+      setW(Math.max(minW, Math.min(maxW, Math.round(startW + dx))));
+      if (unit === 'px') {
+        setH(Math.max(minH, Math.min(maxH, Math.round(startPct + dy))));
       } else {
-        const deltaPct = ((p1.y - p0.y) / Math.max(240, hostH)) * 100;
-        conf.setH(Math.max(conf.minH, Math.min(conf.maxH, Math.round(startPct + deltaPct))));
+        const deltaPct = (dy / Math.max(240, hostH)) * 100;
+        setH(Math.max(minH, Math.min(maxH, Math.round(startPct + deltaPct))));
       }
       if (typeof applyCardSizing === 'function') applyCardSizing();
+      if (UI.hudEditMode && typeof updateHudOutline === 'function') updateHudOutline();
     };
 
     const targets = [doc];
@@ -148,6 +169,15 @@ function bindCornerResizeGrip(ctx, grip, cardEl, cfg) {
     });
   };
 
+  targetGrip.ondblclick = ev => {
+    if (ev && ev.stopPropagation) ev.stopPropagation();
+    if (UI.dragCleanup) UI.dragCleanup();
+    if (typeof resetW === 'number') setW(resetW);
+    if (typeof resetH === 'number') setH(resetH);
+    if (typeof applyCardSizing === 'function') applyCardSizing();
+    if (UI.hudEditMode && typeof updateHudOutline === 'function') updateHudOutline();
+    if (typeof savePrefs === 'function') savePrefs();
+  };
   targetGrip.onpointerdown = startDrag;
   targetGrip.onmousedown = startDrag;
   targetGrip.ontouchstart = startDrag;

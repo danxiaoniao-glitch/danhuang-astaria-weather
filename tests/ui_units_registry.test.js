@@ -36,6 +36,7 @@ const {
 const {
   createHudAppletRegistry
 } = require('../src/ui/registry/hudAppletRegistry');
+const { createMapUiController } = require('../src/ui');
 
 // ---------------------------------------------------------------------------
 // Lightweight self-contained mock DOM with nested HTML parser (zero browser deps)
@@ -1232,6 +1233,44 @@ runTest('HudAppletRegistry', 'custom hudDraggable applet dynamically extends get
   registry.applyCardSizing(ctx);
   assert.strictEqual(UI.alchemyBagPop.style.getPropertyValue('--aw-font-scale'), '1.1');
   assert.strictEqual(UI.alchemyBagPop.style.getPropertyValue('--aw-window-scale'), '1.25');
+});
+
+runTest('HudAppletRegistry', 'AstariaWeather.ui.registerChatPortal and registerHudApplet wire cleanly into hudRegistry and toolbar', () => {
+  const doc = createMockDocument();
+  const store = {};
+  const ls = { getItem: k => (Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } };
+  const host = { document: doc, localStorage: ls };
+  const ctrl = createMapUiController(host, { scriptVersion: '1.6.2' });
+
+  try {
+    assert.ok(host.AstariaWeather && host.AstariaWeather.ui, 'AstariaWeather.ui namespace exposed on host');
+    assert.doesNotThrow(() => {
+      host.AstariaWeather.ui.registerChatPortal({ id: 'test_portal', label: '测试入口' });
+    }, 'registerChatPortal succeeds without throwing');
+
+    const freshHudRegistry = createHudAppletRegistry();
+    const portals = freshHudRegistry.getChatPortals();
+    assert.ok(
+      portals.some(p => p && p.id === 'test_portal' && p.label === '测试入口'),
+      'registerChatPortal writes test_portal into hudRegistry.getChatPortals()'
+    );
+
+    assert.doesNotThrow(() => {
+      host.AstariaWeather.ui.registerHudApplet({ id: 'test_applet', label: '测试角窗', toolbarLabel: '✦ 测' });
+    }, 'registerHudApplet succeeds without throwing');
+
+    ctrl.UI.doc = doc;
+    ctrl.UI.toolbar = doc.createElement('div');
+    ctrl.UI.toolbarCollapsed = false;
+    if (typeof ctrl.renderToolbar === 'function') ctrl.renderToolbar(true);
+    else ctrl.renderAll(true);
+
+    const appletBtn = ctrl.UI.toolbar.querySelector('[data-aw-act="toggle-applet:test_applet"]');
+    assert.ok(appletBtn, 'renderToolbar(true) auto-renders [data-aw-act="toggle-applet:test_applet"] button');
+    assert.ok(appletBtn.textContent.includes('✦ 测'), 'toolbar button displays custom toolbarLabel');
+  } finally {
+    ctrl.destroy();
+  }
 });
 
 // ---------------------------------------------------------------------------

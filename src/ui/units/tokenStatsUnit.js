@@ -98,12 +98,9 @@ function createTokenStatsHelper(ctx) {
           <span>${Number(item.chars) || 0} 字 · 约 ${Number(item.tokens) || 0} Tokens</span>
         </div>`).join('');
 
-    return `<details class="aw-mod-token-stats aw-token-details" data-aw-token-stats="1"${extraAttr ? ` ${extraAttr}` : ''}${isOpen ? ' open' : ''}>
-      <summary class="aw-token-summary" data-aw-token-summary="1">
-        <span>Token 公示：本轮实算约 <b>${totalTokens}</b> Tokens（${totalChars} 字）</span>
-        <span class="aw-token-summary-hint">含天象/物候/生物动态明细 ▾</span>
-      </summary>
-      <div class="aw-token-breakdown" data-aw-token-breakdown="1">
+    return `<details class="aw-mod-details aw-mod-token-details aw-token-details" data-aw-token-stats="1" data-aw-token-details="1"${extraAttr ? ` ${extraAttr}` : ''}${isOpen ? ' open' : ''}>
+      <summary>下一轮Token上传公示 <span class="aw-token-summary-hint" style="opacity:0.72;font-weight:500">（Token 公示：本轮实算约 <b>${totalTokens}</b> Tokens · ${totalChars} 字 · 含天象/物候/生物动态明细 ▾）</span></summary>
+      <div class="aw-mod-token-stats aw-token-breakdown" data-aw-token-breakdown="1">
         <div class="aw-token-row">
           <span><b>天象底盘</b>（时间/地点/气候基线/星穹/${pureChassis ? '纯底盘留白' : (rMode === 'realism' ? '最真实演算' : '氛围感规则')}）</span>
           <span>${atmosBaseChars} 字 · 约 ${atmosBaseTokens} Tokens</span>
@@ -145,7 +142,7 @@ function createTokenStatsHelper(ctx) {
 
   function bindTokenStatsToggle(containerEl, onToggle) {
     if (!containerEl || !containerEl.querySelector) return null;
-    const statsEl = containerEl.querySelector('[data-aw-token-stats]');
+    const statsEl = containerEl.querySelector('[data-aw-token-details], [data-aw-token-stats]');
     if (!statsEl) return null;
     statsEl.ontoggle = () => {
       if (typeof onToggle === 'function') onToggle(Boolean(statsEl.open), statsEl);

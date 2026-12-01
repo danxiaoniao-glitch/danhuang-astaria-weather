@@ -28,6 +28,8 @@ const UI_MODULES = [
   'ui/pages/phenologyCodexPage.js',
   'ui/map/mapVeilAndFx.js',
   'ui/map/mapHudLayoutEditor.js',
+  'ui/map/mapChangelogModal.js',
+  'ui/map/mapModulesAndSettings.js',
   'ui/map/mapHudPanels.js'
 ];
 

@@ -25,13 +25,11 @@ function dirTreeFindClosest(node, stopRoot, predicate) {
   return null;
 }
 
-function renderDirectoryTreeHtml(config) {
+function renderDirectoryTreeInnerHtml(config) {
   const cfg = config || {};
   const mode = cfg.mode === 'grouped-tree' ? 'grouped-tree' : 'flat';
   const items = Array.isArray(cfg.items) ? cfg.items : [];
   const headerSlotHtml = cfg.headerSlotHtml || '';
-  const listClass = cfg.listClass ? `aw-codex-list ${cfg.listClass}` : 'aw-codex-list';
-  const listAttrs = cfg.listAttrs ? ` ${cfg.listAttrs}` : '';
   const emptyText = cfg.emptyText != null ? cfg.emptyText : '当前筛选条件下暂无条目。';
   const resetActionHtml = cfg.resetActionHtml || '';
   const renderItem = typeof cfg.renderItemHtml === 'function'
@@ -69,7 +67,14 @@ function renderDirectoryTreeHtml(config) {
     bodyHtml = items.map((item, idx) => renderItem(item, idx)).join('');
   }
 
-  return `<div class="${listClass}"${listAttrs}>${headerSlotHtml}${bodyHtml}</div>`;
+  return `${headerSlotHtml}${bodyHtml}`;
+}
+
+function renderDirectoryTreeHtml(config) {
+  const cfg = config || {};
+  const listClass = cfg.listClass ? `aw-codex-list ${cfg.listClass}` : 'aw-codex-list';
+  const listAttrs = cfg.listAttrs ? ` ${cfg.listAttrs}` : '';
+  return `<div class="${listClass}"${listAttrs}>${renderDirectoryTreeInnerHtml(cfg)}</div>`;
 }
 
 function bindDirectoryTreeEvents(listEl, config) {
@@ -77,8 +82,8 @@ function bindDirectoryTreeEvents(listEl, config) {
   const cfg = config || {};
   const pickAttr = cfg.pickAttrName || 'data-aw-dir-pick';
 
-  if (cfg.savedScrollTop != null && Number(cfg.savedScrollTop) > 0) {
-    listEl.scrollTop = Number(cfg.savedScrollTop);
+  if (cfg.savedScrollTop != null && Number.isFinite(Number(cfg.savedScrollTop))) {
+    listEl.scrollTop = Math.max(0, Number(cfg.savedScrollTop));
   }
 
   listEl.onclick = ev => {
@@ -150,15 +155,39 @@ function bindDirectoryTreeEvents(listEl, config) {
 function mountOrUpdateDirectoryTree(containerEl, config) {
   if (!containerEl) return null;
   const cfg = config || {};
-  const prevListEl = containerEl.querySelector ? containerEl.querySelector('.aw-codex-list') : null;
-  const prevScrollTop = cfg.savedScrollTop != null
-    ? Number(cfg.savedScrollTop) || 0
-    : (cfg.preserveScroll !== false && prevListEl ? (prevListEl.scrollTop || 0) : 0);
+  const isSelfList = Boolean(containerEl.classList && containerEl.classList.contains('aw-codex-list'));
+  const oldListEl = isSelfList
+    ? containerEl
+    : (containerEl.querySelector ? containerEl.querySelector('.aw-codex-list') : null);
 
-  containerEl.innerHTML = renderDirectoryTreeHtml(cfg);
+  const hasExplicitScroll = cfg.savedScrollTop != null && Number.isFinite(Number(cfg.savedScrollTop));
+  const liveScroll = oldListEl && Number(oldListEl.scrollTop) > 0 ? Number(oldListEl.scrollTop) : 0;
+  const cachedScroll = Number(containerEl._awLastListScrollTop) > 0 ? Number(containerEl._awLastListScrollTop) : 0;
+  const targetScroll = hasExplicitScroll
+    ? Math.max(0, Number(cfg.savedScrollTop))
+    : (cfg.preserveScroll !== false ? (liveScroll || cachedScroll) : 0);
 
-  const newListEl = (containerEl.querySelector ? containerEl.querySelector('.aw-codex-list') : null) || containerEl;
-  return bindDirectoryTreeEvents(newListEl, Object.assign({}, cfg, { savedScrollTop: prevScrollTop }));
+  let newListEl;
+  if (isSelfList) {
+    containerEl.innerHTML = renderDirectoryTreeInnerHtml(cfg);
+    newListEl = containerEl;
+  } else {
+    containerEl.innerHTML = renderDirectoryTreeHtml(cfg);
+    newListEl = (containerEl.querySelector ? containerEl.querySelector('.aw-codex-list') : null) || containerEl;
+  }
+
+  containerEl._awLastListScrollTop = targetScroll;
+  const bound = bindDirectoryTreeEvents(newListEl, Object.assign({}, cfg, { savedScrollTop: targetScroll }));
+  newListEl.scrollTop = targetScroll;
+
+  if (typeof newListEl.addEventListener === 'function' && !newListEl._awScrollTracked) {
+    newListEl._awScrollTracked = true;
+    newListEl.addEventListener('scroll', () => {
+      containerEl._awLastListScrollTop = newListEl.scrollTop;
+    }, { passive: true });
+  }
+
+  return bound;
 }
 
 function createDirectoryTreeUnit(defaultConfig) {

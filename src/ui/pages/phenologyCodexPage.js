@@ -1,5 +1,5 @@
 const { esc } = require('../host/domUtils');
-const { renderDirectoryTreeHtml, bindDirectoryTreeEvents } = require('../units/directoryTreeUnit');
+const { renderDirectoryTreeHtml, bindDirectoryTreeEvents, mountOrUpdateDirectoryTree } = require('../units/directoryTreeUnit');
 const { renderNDimViewHtml } = require('../units/ndimViewUnit');
 const { formatLoreSections } = require('../units/loreArticleUnit');
 
@@ -99,11 +99,18 @@ function createPhenologyCodexPage(ctx) {
       </section>`;
     }
 
+    const canReuseSplitPanes = typeof shell.bodyDiv.cloneNode === 'function';
+    const existingListEl = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('.aw-codex-list.aw-phenology-list') : null;
+    const existingReaderEl = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('.aw-codex-reader.aw-phenology-reader') : null;
+    const prevListScroll = existingListEl
+      ? (Number(existingListEl.scrollTop) || Number(existingListEl._awLastListScrollTop) || 0)
+      : 0;
     const dirCfg = {
       items: dirItems,
       listClass: 'aw-phenology-list',
       listAttrs: 'data-aw-phenology-list="1"',
       pickAttrName: 'data-aw-phenology-pick',
+      savedScrollTop: prevListScroll,
       emptyText: '暂无物候监测条目。',
       onSelect: id => {
         UI.phenologySelectedId = id || '';
@@ -111,8 +118,32 @@ function createPhenologyCodexPage(ctx) {
       }
     };
     shell.bodyDiv.setAttribute('class', 'aw-codex-body');
-    shell.bodyDiv.innerHTML = `<div class="aw-phenology-layout aw-phenology-layout--${theme}">${renderDirectoryTreeHtml(dirCfg)}<div class="aw-codex-reader aw-phenology-reader aw-codex-reader--${theme}">${gaugesPanelHtml}${detailHtml}</div></div>`;
-    bindDirectoryTreeEvents(shell.bodyDiv.querySelector('.aw-phenology-list') || shell.bodyDiv, dirCfg);
+    const readerClass = `aw-codex-reader aw-phenology-reader aw-codex-reader--${UI.codexTheme || 'journal'}`;
+    if (
+      canReuseSplitPanes &&
+      existingListEl &&
+      existingReaderEl &&
+      existingListEl.parentElement === shell.bodyDiv &&
+      existingReaderEl.parentElement === shell.bodyDiv
+    ) {
+      mountOrUpdateDirectoryTree(existingListEl, dirCfg);
+      existingReaderEl.className = readerClass;
+      existingReaderEl.innerHTML = `${gaugesPanelHtml}${detailHtml}`;
+    } else if (canReuseSplitPanes && UI.doc && typeof UI.doc.createElement === 'function') {
+      shell.bodyDiv.innerHTML = '';
+      const listNode = UI.doc.createElement('div');
+      listNode.className = 'aw-codex-list aw-phenology-list';
+      listNode.setAttribute('data-aw-phenology-list', '1');
+      const readerNode = UI.doc.createElement('div');
+      readerNode.className = readerClass;
+      readerNode.innerHTML = `${gaugesPanelHtml}${detailHtml}`;
+      shell.bodyDiv.appendChild(listNode);
+      shell.bodyDiv.appendChild(readerNode);
+      mountOrUpdateDirectoryTree(listNode, dirCfg);
+    } else {
+      shell.bodyDiv.innerHTML = `${renderDirectoryTreeHtml(dirCfg)}<div class="aw-codex-reader aw-phenology-reader aw-codex-reader--${theme}">${gaugesPanelHtml}${detailHtml}</div>`;
+      bindDirectoryTreeEvents(shell.bodyDiv.querySelector('.aw-phenology-list') || shell.bodyDiv, dirCfg);
+    }
   }
 
   return {
@@ -120,6 +151,7 @@ function createPhenologyCodexPage(ctx) {
     label: '物候 (Demo)',
     title: '物候原型',
     order: 30,
+    splitRatio: [0.95, 1.35],
     isVisible: liveCtx => {
       const opts = (liveCtx && liveCtx.opts) || baseCtx.opts || {};
       return typeof opts.getCreatureState === 'function' || typeof opts.getPhenology === 'function';

@@ -821,6 +821,23 @@ function createMapVeilAndFx(ctx) {
     try {
       canvas.querySelectorAll('#__aw_veil_svg__, #__aw_fx_canvas__').forEach(el => el.remove());
       canvas.parentElement?.querySelectorAll('#__aw_badges__, #__aw_toolbar__, #__aw_settings_pop__, #__aw_modules_pop__, #__aw_astro_bar__, #__aw_detail_card__, #__aw_codex_modal__, #__aw_subreg_pop__').forEach(el => el.remove());
+      const registry = c.hudAppletRegistry || c.hudRegistry;
+      if (registry && typeof registry.getCustomApplets === 'function') {
+        for (const applet of registry.getCustomApplets()) {
+          let el = null;
+          if (typeof applet.getElement === 'function') {
+            try { el = applet.getElement({ UI, opts: getOpts() }); } catch (e) { /* ignore */ }
+          }
+          if (!el && applet.propName && UI[applet.propName]) el = UI[applet.propName];
+          if (!el && applet.elementId && UI.doc && typeof UI.doc.getElementById === 'function') {
+            el = UI.doc.getElementById(applet.elementId);
+          }
+          if (el && typeof el.remove === 'function') el.remove();
+          if (applet.propName && Object.prototype.hasOwnProperty.call(UI, applet.propName)) {
+            UI[applet.propName] = null;
+          }
+        }
+      }
       canvas.classList?.remove('aw-markers-locked', 'aw-markers-hidden');
       if (UI.overlayHost?.style) UI.overlayHost.style.pointerEvents = '';
       canvas.querySelectorAll('.openseadragon-overlay-wrapper').forEach(el => {

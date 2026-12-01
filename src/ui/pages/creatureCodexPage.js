@@ -1,8 +1,13 @@
 const { esc } = require('../host/domUtils');
 const { openAwImageLightbox, renderScopedConfirmHtml, bindScopedConfirmEvents } = require('../host/overlayManager');
-const { renderDirectoryTreeHtml, bindDirectoryTreeEvents } = require('../units/directoryTreeUnit');
+const { renderDirectoryTreeHtml, bindDirectoryTreeEvents, mountOrUpdateDirectoryTree } = require('../units/directoryTreeUnit');
 const { renderNDimViewHtml } = require('../units/ndimViewUnit');
-const { renderSegmentedPolicyHtml, bindSegmentedPolicyEvents } = require('../units/filterToolbarUnit');
+const {
+  renderSegmentedPolicyHtml,
+  bindSegmentedPolicyEvents,
+  renderDeclarativeFiltersHtml,
+  bindDeclarativeFiltersEvents
+} = require('../units/filterToolbarUnit');
 const { formatCreatureSections } = require('../units/loreArticleUnit');
 const { REGION_BY_ID } = require('../../regions');
 const { buildCreatureBluePrompt } = require('../../creaturePool');
@@ -322,26 +327,37 @@ function createCreatureCodexPage(ctx) {
         };
       }
 
-      const filter = (key, label, choices) => `<label>${label} <select class="aw-chip" data-aw-creature-filter="${key}" aria-label="${label}">${choices.map(([value, text]) =>
-        `<option value="${esc(value)}"${view[key] === value ? ' selected' : ''}>${esc(text)}</option>`).join('')}</select></label>`;
       const batchDisabled = !canBatchFeed || !filtered.length;
       const batchTitle = !filtered.length
         ? '当前筛选条件下暂无可喂给正文的生物条目'
         : fragmentMode === 'story'
           ? '将当前筛选出的生物条目全部点亮并授权喂给故事正文（弹窗预报 Token 后确认）'
           : '点击后将切至「告诉正文」并把当前筛选出的生物全部点亮（弹窗预报 Token 后确认）';
-      filterBtnsSpan.innerHTML = `<button type="button" class="aw-chip aw-chip--on" aria-pressed="true">魔物</button>
-        <button type="button" class="aw-chip" disabled title="普通生态子区尚无条目">普通生态</button>
-        ${filter('category', '大类', [['all', '全部'], ...categories.map(category => [category, category])])}
-        ${filter('level', '生命层级', [['all', '全部'], ...[1, 2, 3, 4, 5, 6].map(level => [String(level), `${level} 级`])])}
-        ${filter('status', '收录状态', [['all', '全部'], ['unlocked', '已收录'], ['locked', '未收录']])}
-        ${canBatchFeed ? `<button type="button" class="aw-chip" data-aw-creature-batch-feed="1"${batchDisabled ? ' disabled' : ''} title="${esc(batchTitle)}">按当前筛选喂给正文</button>` : ''}`;
-      filterBtnsSpan.querySelectorAll('[data-aw-creature-filter]').forEach(select => {
-        select.onchange = () => {
-          if (UI.creatureCodex.confirmDialog) return;
-          view[select.getAttribute('data-aw-creature-filter')] = select.value;
+      const filterControls = [
+        { id: 'monster', label: '魔物', active: true, ariaPressed: true, attrName: 'data-aw-creature-subtab', attrValue: 'monster' },
+        { id: 'normal', label: '普通生态', disabled: true, title: '普通生态子区尚无条目', attrName: 'data-aw-creature-subtab', attrValue: 'normal' },
+        { type: 'select', key: 'category', label: '大类', attrName: 'data-aw-creature-filter', value: view.category, options: [['all', '全部'], ...categories.map(category => [category, category])] },
+        { type: 'select', key: 'level', label: '生命层级', attrName: 'data-aw-creature-filter', value: view.level, options: [['all', '全部'], ...[1, 2, 3, 4, 5, 6].map(level => [String(level), `${level} 级`])] },
+        { type: 'select', key: 'status', label: '收录状态', attrName: 'data-aw-creature-filter', value: view.status, options: [['all', '全部'], ['unlocked', '已收录'], ['locked', '未收录']] }
+      ];
+      if (canBatchFeed) {
+        filterControls.push({
+          id: 'batch-feed',
+          label: '按当前筛选喂给正文',
+          attrName: 'data-aw-creature-batch-feed',
+          attrValue: '1',
+          disabled: batchDisabled,
+          title: batchTitle
+        });
+      }
+      filterBtnsSpan.innerHTML = renderDeclarativeFiltersHtml(filterControls);
+      bindDeclarativeFiltersEvents(filterBtnsSpan, {
+        selectAttr: 'data-aw-creature-filter',
+        isLocked: () => Boolean(UI.creatureCodex.confirmDialog),
+        onSelectChange: (key, val) => {
+          view[key] = val;
           triggerRender(true);
-        };
+        }
       });
     }
 
@@ -481,10 +497,15 @@ function createCreatureCodexPage(ctx) {
     const filterKey = JSON.stringify([view.category, view.level, view.status, view.search, view.browseAll, chatRevision]);
     if (!domainChanged && shell.creatureBodyHtml === bodySig && shell.creatureFilterKey === filterKey) return;
 
+    const canReuseSplitPanes = typeof bodyDiv.cloneNode === 'function';
+    const existingListEl = bodyDiv.querySelector ? bodyDiv.querySelector('.aw-codex-list') : null;
+    const existingReaderEl = bodyDiv.querySelector ? bodyDiv.querySelector('.aw-codex-reader') : null;
     const keepList = !domainChanged && shell.creatureFilterKey === filterKey;
     const keepReader = !domainChanged && shell.creatureSelected === view.selected;
-    const listScroll = keepList ? (bodyDiv.querySelector('.aw-codex-list')?.scrollTop || 0) : 0;
-    const readerScroll = keepReader ? (bodyDiv.querySelector('.aw-codex-reader')?.scrollTop || 0) : 0;
+    const listScroll = keepList && existingListEl
+      ? (Number(existingListEl.scrollTop) || Number(existingListEl._awLastListScrollTop) || 0)
+      : 0;
+    const readerScroll = keepReader && existingReaderEl ? (existingReaderEl.scrollTop || 0) : 0;
     shell.creatureBodyHtml = bodySig;
     shell.creatureFilterKey = filterKey;
     shell.creatureSelected = view.selected;
@@ -501,11 +522,39 @@ function createCreatureCodexPage(ctx) {
         triggerRender(true);
       }
     };
-    bodyDiv.innerHTML = `${renderDirectoryTreeHtml(dirCfg)}<div class="aw-codex-reader aw-codex-reader--${theme}">${detailHtml}</div>`;
-    bindDirectoryTreeEvents(bodyDiv.querySelector('.aw-codex-list') || bodyDiv, dirCfg);
-    const readerEl = bodyDiv.querySelector('.aw-codex-reader');
-    if (readerScroll && readerEl) readerEl.scrollTop = readerScroll;
-    const readerDiv = bodyDiv;
+    const readerClass = `aw-codex-reader aw-codex-reader--${UI.codexTheme || 'journal'}`;
+    let readerDiv;
+    if (
+      canReuseSplitPanes &&
+      existingListEl &&
+      existingReaderEl &&
+      existingListEl.parentElement === bodyDiv &&
+      existingReaderEl.parentElement === bodyDiv
+    ) {
+      mountOrUpdateDirectoryTree(existingListEl, dirCfg);
+      existingReaderEl.className = readerClass;
+      existingReaderEl.innerHTML = detailHtml;
+      if (readerScroll) existingReaderEl.scrollTop = readerScroll;
+      readerDiv = existingReaderEl;
+    } else if (canReuseSplitPanes && UI.doc && typeof UI.doc.createElement === 'function') {
+      bodyDiv.innerHTML = '';
+      const listNode = UI.doc.createElement('div');
+      listNode.className = 'aw-codex-list';
+      const readerNode = UI.doc.createElement('div');
+      readerNode.className = readerClass;
+      readerNode.innerHTML = detailHtml;
+      bodyDiv.appendChild(listNode);
+      bodyDiv.appendChild(readerNode);
+      mountOrUpdateDirectoryTree(listNode, dirCfg);
+      if (readerScroll) readerNode.scrollTop = readerScroll;
+      readerDiv = readerNode;
+    } else {
+      bodyDiv.innerHTML = `${renderDirectoryTreeHtml(dirCfg)}<div class="aw-codex-reader aw-codex-reader--${theme}">${detailHtml}</div>`;
+      bindDirectoryTreeEvents(bodyDiv.querySelector('.aw-codex-list') || bodyDiv, dirCfg);
+      const readerEl = bodyDiv.querySelector('.aw-codex-reader');
+      if (readerScroll && readerEl) readerEl.scrollTop = readerScroll;
+      readerDiv = bodyDiv;
+    }
 
     if (selected) {
       bindCreatureImageEl(readerDiv, selected, UI.doc, selected.category, element => {

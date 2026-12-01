@@ -1,8 +1,13 @@
 const { esc } = require('../host/domUtils');
 const { openAwImageLightbox } = require('../host/overlayManager');
-const { renderDirectoryTreeHtml, bindDirectoryTreeEvents } = require('../units/directoryTreeUnit');
+const { renderDirectoryTreeHtml, bindDirectoryTreeEvents, mountOrUpdateDirectoryTree } = require('../units/directoryTreeUnit');
 const { renderNDimViewHtml } = require('../units/ndimViewUnit');
-const { renderSegmentedPolicyHtml, bindSegmentedPolicyEvents } = require('../units/filterToolbarUnit');
+const {
+  renderSegmentedPolicyHtml,
+  bindSegmentedPolicyEvents,
+  renderDeclarativeFiltersHtml,
+  bindDeclarativeFiltersEvents
+} = require('../units/filterToolbarUnit');
 const { formatLoreSections } = require('../units/loreArticleUnit');
 const { renderWeatherIcon } = require('../../icons');
 const { evaluateEntryRadar } = require('../../engine');
@@ -260,66 +265,108 @@ function createWeatherCodexPage(ctx) {
 
     shell.bodyDiv.setAttribute('class', 'aw-codex-body');
 
-    // 2. Filter Chips + Tier & Pref Sub-drawers
+    // 2. Filter Chips + Tier & Pref Sub-drawers (via FilterToolbarUnit)
     const filterKey = `${UI.codexFilterStatus}|${UI.codexFilterTier}|${UI.codexTierMenuOpen}|${UI.codexPrefMenuOpen}|${blacklistArr.length}|${mutedArr.length}|${chasedArr.length}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}`;
     if (shell.filterBtnsSpan._awKey !== filterKey) {
       shell.filterBtnsSpan._awKey = filterKey;
-      let fHtml = '';
-      const cntTag = n => (n > 0 ? `<sup class="aw-cx-cnt">${n}</sup>` : '');
-      [
-        ['all', '全部', 0],
-        ['here', '本区', 0],
-        ['unlocked', '已录', 0],
-        ['chased', '增权', chasedArr.length],
-        ['blacklisted', '降权', blacklistArr.length],
-        ['muted', '暂退', mutedArr.length]
-      ].forEach(([id, lbl, cnt]) => {
-        fHtml += `<button type="button" class="aw-chip ${UI.codexFilterStatus === id ? 'aw-chip--on' : ''}" data-aw-cx-st="${id}">${lbl}${cntTag(cnt)}</button>`;
-      });
-
       const activeTierShort = UI.codexFilterTier !== 'all' ? (TIER_SHORT[UI.codexFilterTier] || '') : '';
       const tierBtnLbl = activeTierShort ? `层级:${activeTierShort} ▾` : '层级 ▾';
-      fHtml += `<button type="button" class="aw-chip ${(UI.codexFilterTier !== 'all' || UI.codexTierMenuOpen) ? 'aw-chip--on' : ''}" data-aw-cx-menu="tier" title="按天象层级筛选">${esc(tierBtnLbl)}</button>`;
-
       const um = poolPolicy.unlockedMode;
       const hasPrefActive = um !== 'normal' || Boolean(poolPolicy.hideSeenOnMap);
-      fHtml += `<button type="button" class="aw-chip ${(hasPrefActive || UI.codexPrefMenuOpen) ? 'aw-chip--on' : ''}" data-aw-cx-menu="pref" title="展开随机池避让与预报显隐偏好">偏好 ▾</button>`;
 
-      if (UI.codexTierMenuOpen) {
-        fHtml += '<div class="aw-codex-subdrawer" data-aw-cx-drawer="tier">';
-        [['all', '全部'], ['region', '大区'], ['celestial', '星穹'], ['micro', '微观'], ['mana', '魔力'], ['grace', '神恩'], ['sovereign', '尊位'], ['disaster', '灾厄']].forEach(([id, lbl]) => {
-          fHtml += `<button type="button" class="aw-chip ${UI.codexFilterTier === id ? 'aw-chip--on' : ''}" data-aw-cx-tr="${id}">${lbl}</button>`;
+      const prefDrawerControls = [];
+      if (typeof opts.setPoolPolicy === 'function') {
+        const nextUm = um === 'normal' ? 'downweight' : (um === 'downweight' ? 'mute' : 'normal');
+        const umLabel = um === 'mute' ? '已录池:暂退' : (um === 'downweight' ? '已录池:降权4%' : '已录池:常态');
+        prefDrawerControls.push({
+          id: 'unlmode',
+          label: umLabel,
+          attrName: 'data-aw-cx-unlmode',
+          attrValue: nextUm,
+          active: um !== 'normal',
+          title: '点击切换已收录天象的随机池策略（常态 → 降权4% → 暂退）'
         });
-        fHtml += '</div>';
+        prefDrawerControls.push({
+          id: 'hideseen',
+          label: poolPolicy.hideSeenOnMap ? '预报隐已录:开' : '预报隐已录:关',
+          attrName: 'data-aw-cx-hideseen',
+          attrValue: '1',
+          active: Boolean(poolPolicy.hideSeenOnMap),
+          title: '开启后地图大区气泡不再显示已收录的非灾厄天象'
+        });
+      }
+      if ((blacklistArr.length > 0 || mutedArr.length > 0) && (typeof opts.clearBlacklist === 'function' || typeof opts.clearMutedPool === 'function')) {
+        prefDrawerControls.push({
+          id: 'unblockall',
+          label: '恢复权重',
+          attrName: 'data-aw-cx-unblockall',
+          attrValue: '1',
+          title: '恢复所有降权/暂退天象的正常随机权重'
+        });
       }
 
-      if (UI.codexPrefMenuOpen) {
-        fHtml += '<div class="aw-codex-subdrawer" data-aw-cx-drawer="pref">';
-        if (typeof opts.setPoolPolicy === 'function') {
-          const nextUm = um === 'normal' ? 'downweight' : (um === 'downweight' ? 'mute' : 'normal');
-          const umLabel = um === 'mute' ? '已录池:暂退' : (um === 'downweight' ? '已录池:降权4%' : '已录池:常态');
-          fHtml += `<button type="button" class="aw-chip ${um !== 'normal' ? 'aw-chip--on' : ''}" data-aw-cx-unlmode="${nextUm}" title="点击切换已收录天象的随机池策略（常态 → 降权4% → 暂退）">${umLabel}</button>`;
-          fHtml += `<button type="button" class="aw-chip ${poolPolicy.hideSeenOnMap ? 'aw-chip--on' : ''}" data-aw-cx-hideseen="1" title="开启后地图大区气泡不再显示已收录的非灾厄天象">${poolPolicy.hideSeenOnMap ? '预报隐已录:开' : '预报隐已录:关'}</button>`;
+      const filterControls = [
+        ...[
+          ['all', '全部', 0],
+          ['here', '本区', 0],
+          ['unlocked', '已录', 0],
+          ['chased', '增权', chasedArr.length],
+          ['blacklisted', '降权', blacklistArr.length],
+          ['muted', '暂退', mutedArr.length]
+        ].map(([id, label, count]) => ({
+          id,
+          label,
+          count,
+          attrName: 'data-aw-cx-st',
+          attrValue: id,
+          active: UI.codexFilterStatus === id
+        })),
+        {
+          type: 'drawer-toggle',
+          id: 'tier',
+          label: tierBtnLbl,
+          active: UI.codexFilterTier !== 'all' || UI.codexTierMenuOpen,
+          title: '按天象层级筛选'
+        },
+        {
+          type: 'drawer-toggle',
+          id: 'pref',
+          label: '偏好 ▾',
+          active: hasPrefActive || UI.codexPrefMenuOpen,
+          title: '展开随机池避让与预报显隐偏好'
+        },
+        {
+          type: 'drawer',
+          id: 'tier',
+          open: Boolean(UI.codexTierMenuOpen),
+          controls: [
+            ['all', '全部'], ['region', '大区'], ['celestial', '星穹'], ['micro', '微观'],
+            ['mana', '魔力'], ['grace', '神恩'], ['sovereign', '尊位'], ['disaster', '灾厄']
+          ].map(([id, label]) => ({
+            id,
+            label,
+            attrName: 'data-aw-cx-tr',
+            attrValue: id,
+            active: UI.codexFilterTier === id
+          }))
+        },
+        {
+          type: 'drawer',
+          id: 'pref',
+          open: Boolean(UI.codexPrefMenuOpen),
+          controls: prefDrawerControls
         }
-        if ((blacklistArr.length > 0 || mutedArr.length > 0) && (typeof opts.clearBlacklist === 'function' || typeof opts.clearMutedPool === 'function')) {
-          fHtml += '<button type="button" class="aw-chip" data-aw-cx-unblockall="1" title="恢复所有降权/暂退天象的正常随机权重">恢复权重</button>';
-        }
-        fHtml += '</div>';
-      }
+      ];
 
-      shell.filterBtnsSpan.innerHTML = fHtml;
-
-      shell.filterBtnsSpan.querySelectorAll('[data-aw-cx-st]').forEach(b => {
-        b.onclick = ev => {
-          ev.stopPropagation();
-          UI.codexFilterStatus = b.getAttribute('data-aw-cx-st') || 'all';
+      shell.filterBtnsSpan.innerHTML = renderDeclarativeFiltersHtml(filterControls);
+      bindDeclarativeFiltersEvents(shell.filterBtnsSpan, {
+        chipAttr: 'data-aw-cx-st',
+        menuAttr: 'data-aw-cx-menu',
+        onChipClick: st => {
+          UI.codexFilterStatus = st || 'all';
           triggerRender(true);
-        };
-      });
-      shell.filterBtnsSpan.querySelectorAll('[data-aw-cx-menu]').forEach(b => {
-        b.onclick = ev => {
-          ev.stopPropagation();
-          const m = b.getAttribute('data-aw-cx-menu');
+        },
+        onDrawerToggle: m => {
           if (m === 'tier') {
             UI.codexTierMenuOpen = !UI.codexTierMenuOpen;
             if (UI.codexTierMenuOpen) UI.codexPrefMenuOpen = false;
@@ -328,8 +375,9 @@ function createWeatherCodexPage(ctx) {
             if (UI.codexPrefMenuOpen) UI.codexTierMenuOpen = false;
           }
           triggerRender(true);
-        };
+        }
       });
+
       const unblockAllBtn = shell.filterBtnsSpan.querySelector('[data-aw-cx-unblockall]');
       if (unblockAllBtn) {
         unblockAllBtn.onclick = ev => {
@@ -366,8 +414,12 @@ function createWeatherCodexPage(ctx) {
     }
 
     // 3. Body: DirectoryTreeUnit + Reader (NDimViewUnit + SegmentedPolicyUnit + LoreArticleUnit)
-    const prevListEl = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('.aw-codex-list') : null;
-    const prevListScroll = prevListEl ? (prevListEl.scrollTop || 0) : 0;
+    const canReuseSplitPanes = typeof shell.bodyDiv.cloneNode === 'function';
+    const existingListEl = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('.aw-codex-list') : null;
+    const existingReaderEl = shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('.aw-codex-reader') : null;
+    const prevListScroll = existingListEl
+      ? (Number(existingListEl.scrollTop) || Number(existingListEl._awLastListScrollTop) || 0)
+      : 0;
     const curFilterSig = `${UI.codexBrowseAll}|${UI.codexFilterStatus}|${UI.codexFilterTier}|${UI.codexSearch}`;
     const shouldKeepListScroll = UI._lastCxFilterSig === curFilterSig;
     UI._lastCxFilterSig = curFilterSig;
@@ -532,9 +584,35 @@ function createWeatherCodexPage(ctx) {
         triggerRender(true);
       }
     };
-    shell.bodyDiv.innerHTML = `${renderDirectoryTreeHtml(dirCfg)}<div class="aw-codex-reader aw-codex-reader--${esc(UI.codexTheme || 'journal')}">${readerHtml}</div>`;
-    bindDirectoryTreeEvents(shell.bodyDiv.querySelector('.aw-codex-list') || shell.bodyDiv, dirCfg);
-    const readerDiv = shell.bodyDiv;
+    const readerClass = `aw-codex-reader aw-codex-reader--${UI.codexTheme || 'journal'}`;
+    let readerDiv;
+    if (
+      canReuseSplitPanes &&
+      existingListEl &&
+      existingReaderEl &&
+      existingListEl.parentElement === shell.bodyDiv &&
+      existingReaderEl.parentElement === shell.bodyDiv
+    ) {
+      mountOrUpdateDirectoryTree(existingListEl, dirCfg);
+      existingReaderEl.className = readerClass;
+      existingReaderEl.innerHTML = readerHtml;
+      readerDiv = existingReaderEl;
+    } else if (canReuseSplitPanes && UI.doc && typeof UI.doc.createElement === 'function') {
+      shell.bodyDiv.innerHTML = '';
+      const listNode = UI.doc.createElement('div');
+      listNode.className = 'aw-codex-list';
+      const readerNode = UI.doc.createElement('div');
+      readerNode.className = readerClass;
+      readerNode.innerHTML = readerHtml;
+      shell.bodyDiv.appendChild(listNode);
+      shell.bodyDiv.appendChild(readerNode);
+      mountOrUpdateDirectoryTree(listNode, dirCfg);
+      readerDiv = readerNode;
+    } else {
+      shell.bodyDiv.innerHTML = `${renderDirectoryTreeHtml(dirCfg)}<div class="${esc(readerClass)}">${readerHtml}</div>`;
+      bindDirectoryTreeEvents(shell.bodyDiv.querySelector('.aw-codex-list') || shell.bodyDiv, dirCfg);
+      readerDiv = shell.bodyDiv;
+    }
 
     if (selected) {
       bindSegmentedPolicyEvents(readerDiv, {
