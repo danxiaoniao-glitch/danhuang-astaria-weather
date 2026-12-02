@@ -6,7 +6,8 @@ const { bindCornerResizeGrip } = require('../host/gestureKit');
 const { renderNDimViewHtml } = require('../units/ndimViewUnit');
 const { renderWeatherIcon } = require('../../icons');
 const { computeRegionSubRegions, buildRegionSchedule, resolveDisplayMoistLabel } = require('../../engine');
-const { REGIONS, REGION_BY_ID } = require('../../regions');
+const { REGIONS, REGION_BY_ID, SUBREGION_BY_ID } = require('../../regions');
+const { awGeoMatchSubRegionMarkers } = require('./mapSubRegionHighlight');
 const { BUILT_IN_CHANGELOG_V155, createMapChangelogModal } = require('./mapChangelogModal');
 const { createMapModulesAndSettings } = require('./mapModulesAndSettings');
 
@@ -400,8 +401,17 @@ function createMapHudPanels(ctx) {
     dc.querySelectorAll('[data-aw-card-sub]').forEach(btn => {
       btn.onclick = ev => {
         ev.stopPropagation();
-        UI.detailSubRegionMap[rid] = btn.getAttribute('data-aw-card-sub') || '';
+        const pickedSubId = btn.getAttribute('data-aw-card-sub') || '';
+        UI.detailSubRegionMap[rid] = pickedSubId;
+        if (UI.subRegHighlightOn && pickedSubId) {
+          UI.activeHighlightSubId = pickedSubId;
+          UI.activeHighlightRegionAll = false;
+        }
         renderDetailCard(true);
+        if (typeof c.applyForecastMarkerFade === 'function') c.applyForecastMarkerFade();
+        if (c.subRegionHighlight && typeof c.subRegionHighlight.renderGeoOverlay === 'function') {
+          c.subRegionHighlight.renderGeoOverlay();
+        }
       };
     });
     dc.querySelectorAll('[data-aw-codex-jump]').forEach(btn => {
@@ -475,7 +485,8 @@ function createMapHudPanels(ctx) {
 
     const extraAxisDims = buildExtraAxisDimensions(snap);
     const extraAxisSig = extraAxisDims.map(d => `${d.id}:${d.displayValue}`).join(',');
-    const key = `${targetRid}|${UI.msgId}|${UI.iconMode}|${extraAxisSig}|${subRows.map(s => `${s.id}:${s.base && s.base.label}:${s.special && s.special.name}:${s.isHere}:${Boolean(s.notes)}`).join(',')}`;
+    const hlSig = `${Boolean(UI.subRegHighlightOn)}:${UI.activeHighlightSubId || ''}:${Boolean(UI.activeHighlightRegionAll)}`;
+    const key = `${targetRid}|${UI.msgId}|${UI.iconMode}|${extraAxisSig}|${hlSig}|${subRows.map(s => `${s.id}:${s.base && s.base.label}:${s.special && s.special.name}:${s.isHere}:${Boolean(s.notes)}`).join(',')}`;
     if (!forceRebuild && pop._awKey === key) return;
     pop._awKey = key;
 
@@ -483,12 +494,19 @@ function createMapHudPanels(ctx) {
       `<button type="button" class="aw-chip ${r.id === targetRid ? 'aw-chip--on' : ''}" data-aw-sr-tab="${esc(r.id)}">${esc(r.shortName)}</button>`
     ).join('');
 
+    const markersList = Array.isArray(UI.mapMarkers) ? UI.mapMarkers : [];
     const rowsHtml = subRows.length
       ? subRows.map(sr => {
         const hasSp = sr.special && !sr.special.isGlobalBanner;
         const iconKey = hasSp ? (sr.special.icon || (sr.base ? sr.base.icon : 'partly')) : (sr.base ? sr.base.icon : 'partly');
         const spPill = hasSp
           ? `<button type="button" class="aw-chip aw-chip--on" data-aw-sr-codex="${esc(sr.special.name)}" style="font-size:10px;padding:1px 6px">${esc(sr.special.name)}</button>`
+          : '';
+        const isRowHl = Boolean(UI.subRegHighlightOn && (UI.activeHighlightSubId === sr.id || (!UI.activeHighlightSubId && UI.activeHighlightRegionAll)));
+        const baseSrSpec = SUBREGION_BY_ID[sr.id] || sr;
+        const matchedCount = markersList.length ? awGeoMatchSubRegionMarkers(baseSrSpec, markersList).length : -1;
+        const emptyGeoPill = (isRowHl && matchedCount === 0 && !(Array.isArray(baseSrSpec.polygon) && baseSrSpec.polygon.length >= 3))
+          ? '<span class="aw-tag-pill aw-tag-pill--warn">无匹配地图点位</span>'
           : '';
         const tVal = sr.axes && isFinite(Number(sr.axes.effectiveTemp)) ? Math.max(0, Math.min(100, Math.round(sr.axes.effectiveTemp))) : null;
         const mVal = sr.axes && isFinite(Number(sr.axes.effectiveMoist)) ? Math.max(0, Math.min(100, Math.round(sr.axes.effectiveMoist))) : null;
@@ -505,9 +523,9 @@ function createMapHudPanels(ctx) {
             ]
           })
           : `<div class="aw-subreg-bars aw-subreg-axes"><span>${esc([sr.tempLabel, sr.moistLabel].filter(Boolean).join(' · ') || '常态气象')}</span></div>`;
-        return `<div class="aw-subreg-row ${hasSp ? 'aw-subreg-row--special' : ''} ${sr.isHere ? 'aw-subreg-row--here' : ''}">
+        return `<div class="aw-subreg-row ${hasSp ? 'aw-subreg-row--special' : ''} ${sr.isHere ? 'aw-subreg-row--here' : ''} ${UI.subRegHighlightOn && UI.activeHighlightSubId === sr.id ? 'aw-subreg-row--hl' : ''}" data-aw-sr-row="${esc(sr.id)}" style="cursor:pointer">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
-            <span style="display:inline-flex;align-items:center;gap:5px;font-weight:700;min-width:0">${renderWeatherIcon(iconKey, UI.iconMode, 14)}<span>${esc(sr.name)}</span>${sr.isHere ? '<span class="aw-tag-pill">当前</span>' : ''}</span>
+            <span style="display:inline-flex;align-items:center;gap:5px;font-weight:700;min-width:0">${renderWeatherIcon(iconKey, UI.iconMode, 14)}<span>${esc(sr.name)}</span>${sr.isHere ? '<span class="aw-tag-pill">当前</span>' : ''}${emptyGeoPill}</span>
             <span style="display:inline-flex;align-items:center;gap:4px;flex-shrink:0">${spPill}<span style="font-weight:700">${esc(sr.base ? sr.base.label : '')}</span></span>
           </div>
           ${sr.notes ? `<div class="aw-note-muted" style="font-size:10px;line-height:1.42">${esc(sr.notes)}</div>` : ''}
@@ -516,9 +534,13 @@ function createMapHudPanels(ctx) {
       }).join('')
       : '<div class="aw-note-muted" style="padding:10px">暂无子区数据</div>';
 
+    const devHeadBtnsHtml = (c.geoDevTool && typeof c.geoDevTool.renderSubRegHeadBtnsHtml === 'function')
+      ? c.geoDevTool.renderSubRegHeadBtnsHtml()
+      : '';
+    const hlOn = Boolean(UI.subRegHighlightOn && (UI.activeHighlightSubId || UI.activeHighlightRegionAll));
     pop.innerHTML = `<div class="aw-subreg-head">
         <span style="display:inline-flex;align-items:center;gap:5px;font-weight:800;font-size:12px">${renderWeatherIcon(headIconKey, UI.iconMode, 15)}<span>子区天气预报 · ${esc((regObj && regObj.shortName) || '')}</span></span>
-        <button type="button" class="aw-close-btn" data-aw-sr-close="1">×</button>
+        <span style="display:inline-flex;align-items:center;gap:4px"><button type="button" class="aw-chip ${hlOn ? 'aw-chip--on' : ''}" data-aw-sr-hl-toggle="1" title="在地图上高亮子区范围包络与归属地标">🗺 地图范围</button>${devHeadBtnsHtml}<button type="button" class="aw-close-btn" data-aw-sr-close="1">×</button></span>
       </div>
       <div class="aw-subreg-tabs">${tabsHtml}</div>
       <div class="aw-subreg-list">${rowsHtml}</div>
@@ -542,14 +564,57 @@ function createMapHudPanels(ctx) {
       closeBtn.onclick = ev => {
         ev.stopPropagation();
         UI.subRegOpen = false;
+        UI.subRegHighlightOn = false;
+        UI.activeHighlightSubId = '';
+        UI.activeHighlightRegionAll = false;
         renderAll(true);
       };
+    }
+    const hlToggleBtn = pop.querySelector('[data-aw-sr-hl-toggle="1"]');
+    if (hlToggleBtn) {
+      hlToggleBtn.onclick = ev => {
+        ev.stopPropagation();
+        if (UI.subRegHighlightOn && (UI.activeHighlightSubId || UI.activeHighlightRegionAll)) {
+          UI.subRegHighlightOn = false;
+          UI.activeHighlightSubId = '';
+          UI.activeHighlightRegionAll = false;
+        } else {
+          UI.subRegHighlightOn = true;
+          if (!UI.activeHighlightSubId) UI.activeHighlightRegionAll = true;
+        }
+        renderAll(true);
+      };
+    }
+    pop.querySelectorAll('[data-aw-sr-row]').forEach(row => {
+      row.onclick = ev => {
+        if (ev.target && ev.target.closest && ev.target.closest('[data-aw-sr-codex]')) return;
+        ev.stopPropagation();
+        const sid = row.getAttribute('data-aw-sr-row') || '';
+        if (!sid) return;
+        if (UI.subRegHighlightOn && UI.activeHighlightSubId === sid) {
+          UI.activeHighlightSubId = '';
+          UI.activeHighlightRegionAll = false;
+          UI.subRegHighlightOn = false;
+        } else {
+          UI.subRegHighlightOn = true;
+          UI.activeHighlightSubId = sid;
+          UI.activeHighlightRegionAll = false;
+        }
+        renderAll(true);
+      };
+    });
+    if (c.geoDevTool && typeof c.geoDevTool.bindSubRegHeadEvents === 'function') {
+      c.geoDevTool.bindSubRegHeadEvents(pop, targetRid);
     }
     pop.querySelectorAll('[data-aw-sr-tab]').forEach(btn => {
       btn.onclick = ev => {
         ev.stopPropagation();
         UI.subRegRegionId = btn.getAttribute('data-aw-sr-tab') || targetRid;
-        renderSubRegionPop(true);
+        if (UI.subRegHighlightOn) {
+          UI.activeHighlightSubId = '';
+          UI.activeHighlightRegionAll = true;
+        }
+        renderAll(true);
       };
     });
     pop.querySelectorAll('[data-aw-sr-codex]').forEach(btn => {
@@ -565,6 +630,7 @@ function createMapHudPanels(ctx) {
   }
 
   return {
+    makeGripCtx,
     renderToolbar: modulesAndSettings.renderToolbar,
     renderSettingsPop: modulesAndSettings.renderSettingsPop,
     renderModulesPop: modulesAndSettings.renderModulesPop,

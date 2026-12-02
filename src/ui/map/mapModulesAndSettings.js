@@ -910,6 +910,9 @@ function createMapModulesAndSettings(ctx) {
 
       if (UI.modMapView) {
         html += `<button type="button" class="aw-btn aw-btn--mini ${UI.subRegOpen ? 'aw-btn--active' : ''}" data-aw-act="toggle-subreg" title="展开当前或任意大区的极简竖版子区天气预报">子区</button>`;
+        if (c.geoDevTool && typeof c.geoDevTool.renderToolbarBtnHtml === 'function') {
+          html += c.geoDevTool.renderToolbarBtnHtml();
+        }
         html += `<button type="button" class="aw-btn aw-btn--mini ${UI.settingsOpen ? 'aw-btn--active' : ''}" data-aw-act="toggle-settings" title="调节城市地标显示、窗口宽窄、字号与渲染档位">调节</button>`;
       }
 
@@ -988,6 +991,8 @@ function createMapModulesAndSettings(ctx) {
           }
           UI.settingsOpen = nextOpen;
           renderAll(true);
+        } else if (c.geoDevTool && typeof c.geoDevTool.handleToolbarAct === 'function' && c.geoDevTool.handleToolbarAct(act)) {
+          return;
         } else if (act && act.startsWith('toggle-applet:')) {
           const appletId = act.slice('toggle-applet:'.length);
           const reg = getHudRegistry();

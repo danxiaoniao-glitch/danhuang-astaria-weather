@@ -20,6 +20,7 @@ const { createPhenologyCodexPage } = require('./ui/pages/phenologyCodexPage');
 const { VEIL_PALETTE, createMapVeilAndFx } = require('./ui/map/mapVeilAndFx');
 const { createMapHudLayoutEditor } = require('./ui/map/mapHudLayoutEditor');
 const { createMapHudPanels } = require('./ui/map/mapHudPanels');
+const { getAwGeoDevExtensionFactory, awGeoHasActiveOverlay, createMapSubRegionHighlight } = require('./ui/map/mapSubRegionHighlight');
 
 const IMG_W = 4864, IMG_H = 2774;
 
@@ -34,7 +35,8 @@ function createMapUiController(host, options) {
     UI, host, opts, imgW: IMG_W, imgH: IMG_H, savePrefs, ensureStyles: doc => ensureUiStyles(doc, host),
     toCanvasPx: (nx, ny) => [UI.k * (nx * IMG_W) + UI.ox, UI.k * (ny * IMG_H) + UI.oy],
     renderCodexModal: force => renderCodexModal(force), requestRender: force => renderCodexModal(force), renderAll: force => renderAll(force),
-    closeOtherPanels: keep => hudRegistry.closeOtherPanels(keep, ctx), applyCardSizing: () => hudRegistry.applyCardSizing(ctx),
+    closeOtherPanels: keep => { if (keep !== 'lasso' && UI.lassoOpen) { UI.lassoOpen = false; UI.lassoMode = false; UI.geoAuditMode = false; } hudRegistry.closeOtherPanels(keep, ctx); },
+    applyCardSizing: () => hudRegistry.applyCardSizing(ctx),
     onDomainSwitch: domain => { UI.codexDomain = normalizeTab(domain); pageRegistry.clearSubviews(); renderCodexModal(true); },
     onSearchInput: val => pageRegistry.handleSearchInput(val)
   };
@@ -43,6 +45,10 @@ function createMapUiController(host, options) {
   const weatherPage = createWeatherCodexPage(ctx), creaturePage = createCreatureCodexPage(ctx), phenologyPage = createPhenologyCodexPage(ctx);
   [weatherPage, creaturePage, phenologyPage].forEach(p => pageRegistry.registerPage(p));
   const tokenHelper = createTokenStatsHelper({ UI, opts, parseBracketPair, pageRegistry });
+  const subRegionHighlight = createMapSubRegionHighlight(ctx);
+  const devExtFactory = getAwGeoDevExtensionFactory();
+  const geoDevTool = typeof devExtFactory === 'function' ? devExtFactory(ctx) : null;
+  Object.assign(ctx, { subRegionHighlight, geoDevTool, syncNow: () => syncNow() });
   const veilAndFx = createMapVeilAndFx(ctx), hudLayout = createMapHudLayoutEditor(ctx);
   Object.assign(ctx, {
     applyBadgeScale: veilAndFx.applyBadgeScale, applyForecastMarkerFade: veilAndFx.applyForecastMarkerFade,
@@ -51,7 +57,7 @@ function createMapUiController(host, options) {
     startHudEdit: hudLayout.startHudEdit, stopHudEdit: hudLayout.stopHudEdit, resetHudLayout: hudLayout.resetHudLayout
   });
   const hudPanels = createMapHudPanels(ctx);
-  Object.assign(ctx, { renderToolbar: hudPanels.renderToolbar, renderChangelogModal: hudPanels.renderChangelogModal });
+  Object.assign(ctx, { makeGripCtx: hudPanels.makeGripCtx, renderToolbar: hudPanels.renderToolbar, renderChangelogModal: hudPanels.renderChangelogModal });
   const syncManifestCodexPages = () => pageRegistry.syncManifestPages();
 
   function renderCodexModal(forceRebuild) {
@@ -87,12 +93,12 @@ function createMapUiController(host, options) {
   function renderAll(forceRebuild) {
     const f = Boolean(forceRebuild);
     veilAndFx.applyForecastMarkerFade(); hudPanels.renderToolbar(); hudPanels.renderModulesPop(f); hudPanels.renderSettingsPop(f); hudPanels.renderSubRegionPop(f);
-    veilAndFx.renderVeilAndBadges(); veilAndFx.renderAstroBar(); hudPanels.renderDetailCard(f); renderCodexModal(f);
+    veilAndFx.renderVeilAndBadges(); subRegionHighlight.renderGeoOverlay(); geoDevTool?.renderDock?.(f); veilAndFx.renderAstroBar(); hudPanels.renderDetailCard(f); renderCodexModal(f);
     hudRegistry.renderCustomApplets(ctx, f); hudRegistry.applyCardSizing(ctx); hudLayout.applyHudLayout(); hudLayout.renderHudEditor();
   }
   function solveTransform(refs) { const res = solveOsdLinear(refs, { imgW: IMG_W, imgH: IMG_H }); if (!res) return false; UI.k = res.k; UI.ox = res.ox; UI.oy = res.oy; return true; }
   function syncNow() {
-    if (!UI.doc || !UI.canvas || !UI.forecastMode) return;
+    if (!UI.doc || !UI.canvas || (!UI.forecastMode && !awGeoHasActiveOverlay(UI))) return;
     const rs = collectMapRefs(UI);
     if (rs.length >= 2 && solveTransform(rs)) { UI.estimated = false; veilAndFx.positionOverlayElements(); }
     else if (estimateMapTransform(UI, IMG_W, IMG_H)) { UI.estimated = true; veilAndFx.positionOverlayElements(); }

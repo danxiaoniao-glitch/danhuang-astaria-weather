@@ -185,7 +185,7 @@ function getRealismTokenStats(snapshot, extraOpts) {
   const text = extraOpts?.weatherText ?? (snapshot?.currentRegion ? buildPromptText(snapshot, extraOpts) : '');
   const chunks = { atmosBase: '', weatherLore: '', brief: '', phenology: '', memoShare: '', creature: extraOpts?.creatureText || '', customDomains: '' };
   let section = 'atmosBase';
-  const prototypeSummary = extraOpts?.phenology?.active?.[0]?.summary;
+  const prototypeSummary = extraOpts?.phenology?.picked?.summary ?? (!extraOpts?.phenology?.sampled ? extraOpts?.phenology?.active?.[0]?.summary : undefined);
   let inPhenomenon = false;
   for (const line of text.match(/[^\n]*\n|[^\n]+$/g) || []) {
     const value = line.trimEnd();
@@ -371,10 +371,11 @@ function buildPromptResult(snapshot, extraOpts) {
   const realismMode = (opt.realismMode === 'realism') ? 'realism' : 'atmosphere';
   lines.push(realismMode === 'realism' ? REALISM_RULE_BETA : REALISM_RULE_ATMOSPHERE);
   lines.push(`天象格式: 天象名必须用${bPair.open}精确全名${bPair.close}括起，普通词禁加。`);
-  const phenology = opt.phenology?.active?.[0];
+  const phenology = opt.phenology?.picked ?? (!opt.phenology?.sampled ? opt.phenology?.active?.[0] : null);
   const continued = opt.recentPhenomena?.has(phenology?.id) || false;
   const phenomenonText = formatPhenomenonForPrompt(phenology, continued, bPair);
   if (phenomenonText) lines.push(phenomenonText, PHENOMENON_DIRECTOR_BOUNDARY);
+  if(opt.phenology?.aftermathCue)lines.push(opt.phenology.aftermathCue);
   lines.push(STORY_YIELD_RULE, '</weather_current>');
 
   const recentLoreSet = opt.recentLoreNames instanceof Set
@@ -562,6 +563,24 @@ function buildCompactSnapshot(snapshot) {
   };
 }
 
+function buildThinFloorRecord(snapshot, { msgId, phenomenaPicked, creaturePicked, creatureScene, domains } = {}) {
+  const compact=buildCompactSnapshot(snapshot);
+  const sourceEnvironment=compact?.environment||{};
+  const environment=Object.fromEntries(['schemaVersion','seed','location','time','axes','ecology','weather','celestial','hasDisaster','specialKind','extraAxes','anomalies','localSurpriseKind','droughtWarn','forecastNextKind']
+    .filter(key=>sourceEnvironment[key]!==undefined).map(key=>[key,sourceEnvironment[key]]));
+  if(environment.extraAxes)environment.extraAxes=Object.fromEntries(Object.entries(environment.extraAxes).filter(([key])=>!['tempOff','moistOff','magicOff'].includes(key)));
+  const thin={ thinVersion:2, msgId, snapshot:compact?{
+    version:compact.version,time:compact.time,location:compact.location,environment,
+    celestial:compact.celestial,hasDisaster:compact.environment?.hasDisaster,specialKind:compact.environment?.specialKind,
+    localSurprise:compact.localSurprise,seed:snapshot?.seed ?? compact.environment?.seed
+  }:null };
+  if(phenomenaPicked?.length)thin.phenomenaPicked=[...phenomenaPicked];
+  if(creaturePicked?.length)thin.creaturePicked=[...creaturePicked];
+  if(creatureScene)thin.creatureScene=creatureScene;
+  if(domains)thin.domains=domains;
+  return thin;
+}
+
 function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, readSilentCreature, turn) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
   if (typeof h.getVariables !== 'function' || (typeof h.insertOrAssignVariables !== 'function' && typeof h.replaceVariables !== 'function')) return false;
@@ -579,7 +598,9 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
   // Store new history as a capped array. TavernHelper deep-merges objects, so
   // deleting old object keys (or writing null tombstones) still leaves dead keys
   // growing forever. Arrays are scalar-replaced by the host and remain bounded.
-  let history = readWeatherHistory(chatVars).filter(row => msgId == null || Number(row.msgId) <= Number(msgId));
+  const allHistory = readWeatherHistory(chatVars);
+  const priorSameFloor = msgId == null ? null : allHistory.find(row => Number(row.msgId) === Number(msgId));
+  let history = allHistory.filter(row => msgId == null || Number(row.msgId) < Number(msgId));
   const recentLoreNames = collectRecentFullLoreNames(history, msgId);
   const evaluated = turn?.evaluate(history, chatVars);
   const creature = evaluated ? evaluated.outputs.creature : pureChassisMode
@@ -604,15 +625,16 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
 
   if (msgId != null && isFinite(Number(msgId))) {
     const id = Number(msgId);
-    const prior = history.find(item => Number(item.msgId) === id);
+    const prior = history.find(item => Number(item.msgId) === id) || priorSameFloor;
     const sameScene = creature?.scene && creature.scene.key === prior?.creatureScene?.key;
     const creaturePicked = creature?.pickedId ? [creature.pickedId]
       : sameScene || !creature?.enabled ? prior?.creaturePicked || [] : [];
     history = history.filter(item => Number(item.msgId) !== id);
-    const floor = { msgId: id, snapshot: compact, loreFull: promptRes.fullDeliveredNames };
+    const floor = { ...buildThinFloorRecord(snapshot, { msgId:id, phenomenaPicked:phenology?.picked?.id?[phenology.picked.id]:[], creaturePicked,
+      creatureScene:creature?.scene, domains:evaluated?.outputs ? Object.fromEntries(Object.entries(evaluated.outputs).map(([key,value])=>[key,{picked:value?.picked?.id || value?.pickedId || null}])) : undefined }),
+      ...(phenology?.crossTickEffects?.length?{crossTickEffects:phenology.crossTickEffects}:{}),
+      loreFull:promptRes.fullDeliveredNames };
     if (promptRes.phenomenonFull) floor.phenomenonFull = promptRes.phenomenonFull;
-    if (creaturePicked.length) floor.creaturePicked = creaturePicked;
-    if (creature?.scene) floor.creatureScene = creature.scene;
     if (creature?.revealedId) floor.creatureRevealed = creature.revealedId;
     if (reduced && Object.keys(reduced.floors).length) floor.domains = reduced.floors;
     history.push(floor);
@@ -2104,6 +2126,7 @@ module.exports = {
   buildPromptResult,
   formatWeatherLoreForPrompt,
   buildCompactSnapshot,
+  buildThinFloorRecord,
   readWeatherHistory,
   saveWeatherToChat,
   readWeatherForFloor,

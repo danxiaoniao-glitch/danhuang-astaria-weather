@@ -325,30 +325,95 @@ function syncThemeVariablesTo(targetEl, sourceDoc, host) {
 }
 
 function setupMapRefs(host, UI) {
-  const hostEl = UI && UI.overlayHost;
-  const doc = UI && UI.doc;
-  if (!hostEl || !doc) return [];
+  if (!UI) return [];
+  const hostEl = UI.overlayHost;
+  const doc = UI.doc;
   let markers = [];
   try {
     const chr = host && typeof host.getVariables === 'function' ? host.getVariables({ type: 'character' }) : null;
     if (chr && Array.isArray(chr.map_markers)) markers = chr.map_markers;
   } catch (e) { markers = []; }
+
+  const wraps = (hostEl && typeof hostEl.querySelectorAll === 'function')
+    ? Array.from(hostEl.querySelectorAll('.openseadragon-overlay-wrapper'))
+    : [];
+  const wrapById = new Map();
+  const wrapsByNormName = new Map();
+  for (const el of wraps) {
+    const wName = (el.textContent || '').trim();
+    let mid = '';
+    try {
+      if (el.dataset && el.dataset.markerId) mid = String(el.dataset.markerId);
+      else {
+        const inner = el.querySelector ? el.querySelector('[data-marker-id]') : null;
+        if (inner && inner.dataset && inner.dataset.markerId) mid = String(inner.dataset.markerId);
+      }
+    } catch (e) { /* ignore */ }
+    if (mid && !wrapById.has(mid)) wrapById.set(mid, el);
+    const nk = norm(wName);
+    if (nk) {
+      if (!wrapsByNormName.has(nk)) wrapsByNormName.set(nk, []);
+      wrapsByNormName.get(nk).push(el);
+    }
+    const sk = norm(stripParen(wName));
+    if (sk && sk !== nk) {
+      if (!wrapsByNormName.has(sk)) wrapsByNormName.set(sk, []);
+      wrapsByNormName.get(sk).push(el);
+    }
+  }
+
   const byName = {}, byId = {};
-  for (const m of markers) {
+  const fullMarkers = [];
+  const usedDomEls = new Set();
+  for (let idx = 0; idx < markers.length; idx++) {
+    const m = markers[idx];
     if (!m || !m.name || !m.position) continue;
     const nx = num(m.position.nx), ny = num(m.position.ny);
     if (nx == null || ny == null) continue;
-    const rec = { nx, ny, id: m.id ? String(m.id) : '', name: String(m.name), group: String(m.group || '') };
-    const k = norm(m.name);
-    if (k && !byName[k]) byName[k] = rec;
-    const stem = norm(stripParen(m.name));
-    if (stem && !byName[stem]) byName[stem] = rec;
-    if (rec.id) byId[rec.id] = rec;
+    const rawName = String(m.name);
+    const rawStem = stripParen(rawName);
+    const normName = norm(rawName);
+    const normStem = norm(rawStem);
+    const idStr = m.id ? String(m.id) : '';
+    let domEl = (idStr && wrapById.get(idStr)) || null;
+    if (!domEl && normName && wrapsByNormName.has(normName)) {
+      const cands = wrapsByNormName.get(normName);
+      domEl = cands.find(el => !usedDomEls.has(el)) || cands[0] || null;
+    }
+    if (!domEl && normStem && wrapsByNormName.has(normStem)) {
+      const cands = wrapsByNormName.get(normStem);
+      domEl = cands.find(el => !usedDomEls.has(el)) || cands[0] || null;
+    }
+    if (domEl) usedDomEls.add(domEl);
+
+    const item = {
+      idx,
+      id: idStr,
+      name: rawName,
+      stem: rawStem,
+      normName,
+      normStem,
+      group: String(m.group || ''),
+      nx,
+      ny,
+      domEl
+    };
+    fullMarkers.push(item);
+
+    const rec = { nx, ny, id: idStr, name: rawName, group: item.group };
+    if (normName && !byName[normName]) byName[normName] = rec;
+    if (normStem && !byName[normStem]) byName[normStem] = rec;
+    if (idStr) byId[idStr] = rec;
   }
+  UI.mapMarkers = fullMarkers;
   UI.markerIdx = byName;
   UI.markerById = byId;
 
-  const wraps = Array.from(hostEl.querySelectorAll('.openseadragon-overlay-wrapper'));
+  if (!hostEl || !doc) {
+    UI.refEls = [];
+    return [];
+  }
+
   const all = [];
   for (const el of wraps) {
     const name = (el.textContent || '').trim();
@@ -410,6 +475,36 @@ function estimateMapTransform(UI, imgW = 4864, imgH = 2774) {
   return true;
 }
 
+function normToCanvasPx(UI, nx, ny, imgW = 4864, imgH = 2774) {
+  const k = Number(UI && UI.k) || 0;
+  const ox = Number(UI && UI.ox) || 0;
+  const oy = Number(UI && UI.oy) || 0;
+  return [k * (Number(nx) * imgW) + ox, k * (Number(ny) * imgH) + oy];
+}
+
+function clientToCanvasPx(UI, clientX, clientY) {
+  const canvas = UI && UI.canvas;
+  if (!canvas || typeof canvas.getBoundingClientRect !== 'function') return null;
+  const rect = canvas.getBoundingClientRect();
+  if (!rect || rect.width <= 0 || rect.height <= 0) return null;
+  const cw = canvas.clientWidth || canvas.offsetWidth || rect.width;
+  const ch = canvas.clientHeight || canvas.offsetHeight || rect.height;
+  const px = (clientX - rect.left) * (cw / rect.width);
+  const py = (clientY - rect.top) * (ch / rect.height);
+  return [px, py];
+}
+
+function canvasPxToNorm(UI, px, py, imgW = 4864, imgH = 2774) {
+  const k = Number(UI && UI.k);
+  if (!Number.isFinite(k) || Math.abs(k) < 1e-9) return null;
+  const nx = (px - (Number(UI.ox) || 0)) / (k * imgW);
+  const ny = (py - (Number(UI.oy) || 0)) / (k * imgH);
+  return [
+    Math.max(0, Math.min(1, Number(nx.toFixed(6)))),
+    Math.max(0, Math.min(1, Number(ny.toFixed(6))))
+  ];
+}
+
 module.exports = {
   classifyMapPage,
   findMapInHost,
@@ -419,5 +514,8 @@ module.exports = {
   estimateMapTransform,
   detectMapMessageId,
   AW_THEME_CACHE_KEY,
-  syncThemeVariablesTo
+  syncThemeVariablesTo,
+  normToCanvasPx,
+  clientToCanvasPx,
+  canvasPxToNorm
 };

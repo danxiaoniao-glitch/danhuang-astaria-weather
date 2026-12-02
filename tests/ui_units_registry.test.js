@@ -3315,6 +3315,406 @@ runTest('Batch E3 :: Creature 5-Tier Ecological Frequency (生态频度) Alignme
   assert.ok(shell.bodyDiv.querySelector('.aw-codex-reader').innerHTML.includes('data-aw-rarity-tier="奇珍" data-aw-creature-rarity="1">奇珍</span>'), 'filtered detail card renders 奇珍 Morandi capsule');
 });
 
+runTest('Batch E3 :: Stage U1 + U2 Supercritical Gauges, Phenology Codex Cooldown/Volume/Badges & R2 Signals', 'renders >100 .is-supercritical gauges with clamped bar height, phenology cooldown/volume pills & filter chips, 4-state directory badges (本轮命中/达标待抽/冷却中/蓄压), and runtime R2 signals in studio', () => {
+  const { createPhenologyCodexPage } = require('../src/ui/pages/phenologyCodexPage');
+  const { ensureWorkbenchShell } = require('../src/ui/units/splitShellUnit');
+
+  // 1. Stage U1-1: NDimViewUnit vertical-gauges >100 supercritical display
+  const scHtml = renderNDimViewHtml({
+    renderer: 'vertical-gauges',
+    theme: 'journal',
+    title: '超临界测试',
+    dimensions: [
+      { id: 'heat', label: '炽暖', value: 118, threshold: 98, focused: true, trend: 'rising' },
+      { id: 'cold', label: '严寒', value: 42, threshold: 88, focused: false, trend: 'steady' },
+      { id: 'mana', label: '魔力', value: 145, threshold: 112, focused: true, trend: 'rising' }
+    ]
+  });
+  assert.ok(scHtml.includes('is-supercritical" data-aw-pressure-slot="heat"><strong>118%</strong>'), 'heat=118 adds .is-supercritical and displays 118%');
+  assert.ok(scHtml.includes('data-aw-pressure-track="heat" title="临界阈值 98%"><i style="height:100%;'), 'heat=118 clamps bar fill height at 100%');
+  assert.ok(!scHtml.includes('is-supercritical" data-aw-pressure-slot="cold"'), 'cold=42 does not have .is-supercritical');
+  assert.ok(scHtml.includes('is-supercritical" data-aw-pressure-slot="mana"><strong>145%</strong>'), 'mana=145 adds .is-supercritical and displays 145%');
+  assert.ok(scHtml.includes('title="临界阈值 112"'), 'threshold > 100 displays exact threshold title');
+
+  // 2. Stage U1-2: PhenologyCodexPage cooldown capsule, volume filter chips, v2 STAGE_LABELS, 极端剧烈 & 4-state badges
+  const doc = createMockDocument();
+  const mockEntries = [
+    {
+      id: 'phenology:天火焚原',
+      name: '天火焚原',
+      category: '恶性',
+      volume: '天地异变',
+      active: true,
+      baseWeight: 0.08,
+      summary: '赤红流火自地脉裂口漫溢。',
+      requirements: [{ slot: 'heat', value: 122, min: 98, max: 155, ratio: 1, met: true }],
+      rule: {
+        valence: 'bad',
+        severity: 'extreme',
+        volume: '天地异变',
+        slotGates: [
+          { slot: 'heat', stage: 'extreme_high', min: 98 },
+          { slot: 'cold', stage: 'trough', min: 0, max: 35 }
+        ]
+      }
+    },
+    {
+      id: 'phenology:霞彩大迁徙',
+      name: '霞彩大迁徙',
+      category: '良性',
+      volume: '万物生灵',
+      active: true,
+      baseWeight: 1,
+      summary: '彩翼蝶群顺暖流越过山脊。',
+      requirements: [{ slot: 'heat', value: 68, min: 45, max: 88, ratio: 1, met: true }],
+      rule: {
+        valence: 'good',
+        severity: 'light',
+        volume: '万物生灵',
+        slotGates: [
+          { slot: 'heat', stage: 'gradual', min: 45, max: 88 },
+          { slot: 'imbalance', stage: 'low_calm', min: 0, max: 45 }
+        ]
+      }
+    },
+    {
+      id: 'phenology:死冰锁港',
+      name: '死冰锁港',
+      category: '恶性',
+      volume: '天地异变',
+      active: true,
+      cooldownRemainingSlots: 14,
+      baseWeight: 0.45,
+      summary: '海湾被厚重玄冰封锁。',
+      requirements: [{ slot: 'cold', value: 92, min: 82, max: 155, ratio: 1, met: true }],
+      rule: {
+        valence: 'bad',
+        severity: 'severe',
+        volume: '天地异变',
+        slotGates: [
+          { slot: 'cold', stage: 'severe_high', min: 82 },
+          { slot: 'heat', stage: 'receding_low', min: 0, max: 55 }
+        ]
+      }
+    },
+    {
+      id: 'phenology:夜集灯潮',
+      name: '夜集灯潮',
+      category: '良性',
+      volume: '人间烟火',
+      active: false,
+      baseWeight: 1.25,
+      summary: '街巷灯火通明。',
+      requirements: [{ slot: 'mana', value: 36, min: 60, max: 90, ratio: 0.6, met: false }],
+      rule: {
+        valence: 'good',
+        severity: 'trace',
+        volume: '人间烟火',
+        slotGates: [
+          { slot: 'mana', stage: 'custom', min: 60, max: 90 },
+          { slot: 'imbalance', stage: 'unguarded', min: 0, max: 65 }
+        ]
+      }
+    }
+  ];
+
+  const UI = {
+    doc,
+    codexOpen: true,
+    codexDomain: 'phenology',
+    codexTheme: 'journal',
+    phenologySelectedId: 'phenology:死冰锁港'
+  };
+  const pageState = { search: '', selectedId: 'phenology:死冰锁港', volume: 'all' };
+  const phenoState = {
+    slots: {
+      heat: { id: 'heat', value: 122, trend: 'rising' },
+      cold: { id: 'cold', value: 92, trend: 'rising' },
+      drought: { id: 'drought', value: 30, trend: 'steady' },
+      mana: { id: 'mana', value: 36, trend: 'steady' },
+      imbalance: { id: 'imbalance', value: 18, trend: 'falling' }
+    },
+    entries: mockEntries,
+    active: mockEntries.slice(0, 3),
+    picked: mockEntries[0],
+    cooldownRemainingSlots: { 'phenology:死冰锁港': 14 },
+    projection: { cue: '炽暖超临界蓄积' }
+  };
+  const phenoCtx = {
+    UI,
+    opts: {
+      getPhenology: () => phenoState
+    }
+  };
+  const pModal = doc.createElement('div');
+  UI.codexModal = pModal;
+  const pShell = ensureWorkbenchShell(pModal, phenoCtx);
+  const pPage = createPhenologyCodexPage(phenoCtx);
+  phenoCtx.renderCodexModal = () => pPage.render(phenoCtx, pShell, pageState);
+  pPage.render(phenoCtx, pShell, pageState);
+
+  const listHtml = pShell.bodyDiv.querySelector('.aw-phenology-list').innerHTML;
+  const readerHtml = pShell.bodyDiv.querySelector('.aw-phenology-reader').innerHTML;
+
+  // Verify 4 distinct directory badge states: 本轮命中 / 达标待抽 / 冷却中 / 蓄压 60%
+  assert.ok(listHtml.includes('data-aw-pheno-badge="picked">本轮命中</span>'), 'renders 本轮命中 badge for picked entry');
+  assert.ok(listHtml.includes('data-aw-pheno-badge="active">达标待抽</span>'), 'renders 达标待抽 badge for active unpicked entry');
+  assert.ok(listHtml.includes('data-aw-pheno-badge="cooldown">冷却中</span>'), 'renders 冷却中 badge for entry with cooldownRemainingSlots > 0');
+  assert.ok(listHtml.includes('data-aw-pheno-badge="charging">蓄压 60%</span>'), 'renders 蓄压 60% badge for charging entry');
+
+  // Verify cooldown capsule, volume capsule, v2 stage labels & supercritical gauge in reader
+  assert.ok(readerHtml.includes('data-aw-pheno-cooldown="1">⏳ 冷却余韵 · 剩 14 时段</span>'), 'renders cooldown remaining slots capsule on detail card');
+  assert.ok(readerHtml.includes('data-aw-pheno-volume="1">📜 天地异变</span>'), 'renders volume capsule on detail card');
+  assert.ok(readerHtml.includes('严寒·爆发[>=82] / 炽暖·消退[0..55)'), 'renders v2 STAGE_LABELS (severe_high & receding_low)');
+  assert.ok(readerHtml.includes('is-supercritical" data-aw-pressure-slot="heat"><strong>122%</strong>'), 'phenology codex gauge renders heat=122% as supercritical');
+
+  // Select 天火焚原 to verify extreme -> 极端剧烈 & extreme_high / trough labels
+  UI.phenologySelectedId = 'phenology:天火焚原';
+  pPage.render(phenoCtx, pShell, pageState);
+  const extremeReaderHtml = pShell.bodyDiv.querySelector('.aw-phenology-reader').innerHTML;
+  assert.ok(extremeReaderHtml.includes('烈度：极端剧烈') && !extremeReaderHtml.includes('极度剧烈'), 'extreme severity renders 极端剧烈');
+  assert.ok(extremeReaderHtml.includes('炽暖·爆发[>=98] / 严寒·低谷[0..35)'), 'renders extreme_high & trough stage labels');
+
+  // Verify volume filter chips in filter bar
+  assert.ok(
+    pShell.filtersDiv.innerHTML.includes('data-aw-pheno-volume-filter="天地异变"') &&
+    pShell.filtersDiv.innerHTML.includes('data-aw-pheno-volume-filter="万物生灵"') &&
+    pShell.filtersDiv.innerHTML.includes('data-aw-pheno-volume-filter="人间烟火"'),
+    'filter bar renders [全部 | 天地异变 | 万物生灵 | 人间烟火] quick filter chips'
+  );
+  pShell.filtersDiv.querySelector('[data-aw-pheno-volume-filter="人间烟火"]').onclick({ stopPropagation() {} });
+  const filteredListHtml = pShell.bodyDiv.querySelector('.aw-phenology-list').innerHTML;
+  assert.ok(filteredListHtml.includes('夜集灯潮') && !filteredListHtml.includes('天火焚原'), 'clicking 人间烟火 volume chip filters list to 夜集灯潮');
+  const filteredReaderHtml = pShell.bodyDiv.querySelector('.aw-phenology-reader').innerHTML;
+  assert.ok(filteredReaderHtml.includes('魔力·精确区间 / 失衡·未盛[0..65)'), 'renders custom & unguarded stage labels');
+
+  // 3. Stage U2: ecology.vitality, ecology.humanActivity, atmosphere.windSpeed promoted to runtime in studio
+  const { createAuthoringRegistry } = require('../src/authoringRegistry');
+  const { computeWorldWeather } = require('../src/engine');
+  const snap = computeWorldWeather({ seed: 'regression', worldLocation: '诺斯加德-白港' });
+  const authoring = createAuthoringRegistry({}, () => {}, () => snap, () => null);
+  const r2Meta = {
+    id: 'custom_fauna',
+    label: '生灵',
+    tabIcon: '🦌',
+    entryPrefix: '[DLC][生灵]',
+    enabledSignals: ['ecology.vitality', 'ecology.humanActivity', 'atmosphere.windSpeed'],
+    fields: [{ key: '习性', label: '习性', type: 'textarea', slot: 'section' }]
+  };
+  authoring.registerAdapter('custom_fauna', r2Meta);
+
+  const studioUI = { doc, codexTheme: 'journal', devActiveDomain: '__manifest__' };
+  let savedFaunaPayload = null;
+  const devCtrl = createDevStudioController({
+    UI: studioUI,
+    host: { document: doc },
+    opts: {
+      api: {
+        domains: { list: () => [{ id: 'custom_fauna', label: '生灵' }] },
+        authoring: Object.assign({}, authoring, {
+          saveEntry: (_dom, p) => {
+            savedFaunaPayload = p;
+            return { ok: true, replaced: false, entryName: p.name, bookName: '生灵书' };
+          }
+        })
+      }
+    }
+  });
+  const studioBody = doc.createElement('div');
+  devCtrl.renderDevStudioPane({ bodyDiv: studioBody });
+
+  // Verify the 3 promoted signals appear in __manifest__ selector
+  assert.ok(studioBody.querySelector('[data-aw-dev-m-signal="ecology.vitality"]'), '__manifest__ exposes ecology.vitality checkbox');
+  assert.ok(studioBody.querySelector('[data-aw-dev-m-signal="ecology.humanActivity"]'), '__manifest__ exposes ecology.humanActivity checkbox');
+  assert.ok(studioBody.querySelector('[data-aw-dev-m-signal="atmosphere.windSpeed"]'), '__manifest__ exposes atmosphere.windSpeed checkbox');
+
+  // Switch to custom_fauna and verify range controls + round-trip hydration for all 3 signals
+  studioBody.querySelector('[data-aw-dev-domain="custom_fauna"]').onclick({ stopPropagation() {} });
+  const vitMin = studioBody.querySelector('[data-aw-dev-x-sig-num-min="ecology.vitality"]');
+  const humMax = studioBody.querySelector('[data-aw-dev-x-sig-num-max="ecology.humanActivity"]');
+  const windMax = studioBody.querySelector('[data-aw-dev-x-sig-num-max="atmosphere.windSpeed"]');
+  assert.ok(vitMin && humMax && windMax, 'custom_fauna renders range controls for vitality (0..100), humanActivity (0..100), and windSpeed (0..10)');
+  assert.strictEqual(windMax.getAttribute('max'), '10', 'atmosphere.windSpeed max attribute is 10');
+
+  const faunaName = studioBody.querySelector('[data-aw-dev-x-inp="name"]');
+  faunaName.value = '风原雪鹿';
+  faunaName.oninput({ stopPropagation() {} });
+  vitMin.value = '40';
+  vitMin.oninput({ stopPropagation() {} });
+  humMax.value = '35';
+  humMax.oninput({ stopPropagation() {} });
+  windMax.value = '6';
+  windMax.oninput({ stopPropagation() {} });
+
+  studioBody.querySelector('[data-aw-dev-x-save="1"]').onclick({ stopPropagation() {} });
+  assert.deepStrictEqual(savedFaunaPayload.rule.ranges, {
+    'ecology.vitality': [40, 100],
+    'ecology.humanActivity': [0, 35],
+    'atmosphere.windSpeed': [0, 6]
+  }, 'saves exact ranges for vitality, humanActivity, and windSpeed');
+
+  const hydratedFauna = devCtrl.applyEntryToCustomDraft('custom_fauna', {
+    name: '回填雪鹿',
+    fields: { '习性': '喜静怕风' },
+    rule: savedFaunaPayload.rule
+  }, r2Meta);
+  assert.deepStrictEqual(hydratedFauna._signalUi.ranges['ecology.vitality'], { enabled: true, min: 40, max: 100 });
+  assert.deepStrictEqual(hydratedFauna._signalUi.ranges['ecology.humanActivity'], { enabled: true, min: 0, max: 35 });
+  assert.deepStrictEqual(hydratedFauna._signalUi.ranges['atmosphere.windSpeed'], { enabled: true, min: 0, max: 6 });
+});
+
+runTest('Batch E3 :: SubRegion Map Range Highlight & Dev Lasso Tool (5 Quantitative Redlines)', 'validates <1e-4 round-trip coordinate math across 5 transforms x 20 pts, 0/1/2/collinear3/5-pt envelope geometry, concave pointInPolygon with 1.5e-4 edge tolerance, lossless duplicate-stem UI.mapMarkers, orphan+conflict audit & 白港/挽歌堡/内苍白海 4-col diff, 0 floating balls, and Player/Dev bundle physical isolation', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const {
+    setupMapRefs,
+    normToCanvasPx,
+    clientToCanvasPx,
+    canvasPxToNorm
+  } = require('../src/ui/host/docBridge');
+  const {
+    pointInPolygon,
+    computeSubRegionEnvelopePath
+  } = require('../src/ui/map/mapSubRegionHighlight');
+  const {
+    auditContinentalMarkers,
+    computeSubRegionLassoDiff
+  } = require('../src/ui/map/mapDevLassoTool');
+
+  // 1. Coordinate forward/inverse transform precision: 5 transforms x 20 points = 100 round-trips (< 1e-4)
+  const transforms = [
+    { k: 0.22, ox: 40, oy: 18, cssScale: 1.0 },
+    { k: 0.65, ox: -120, oy: -45, cssScale: 1.0 },
+    { k: 1.45, ox: -860, oy: -310, cssScale: 1.25 },
+    { k: 2.30, ox: -1950, oy: -1120, cssScale: 0.85 },
+    { k: 3.50, ox: -3400, oy: -2100, cssScale: 1.50 }
+  ];
+  let maxRoundTripErr = 0;
+  transforms.forEach((tr, ti) => {
+    const mockUI = {
+      k: tr.k,
+      ox: tr.ox,
+      oy: tr.oy,
+      canvas: {
+        clientWidth: 1200,
+        clientHeight: 800,
+        getBoundingClientRect: () => ({
+          left: 30,
+          top: 20,
+          width: 1200 * tr.cssScale,
+          height: 800 * tr.cssScale
+        })
+      }
+    };
+    for (let i = 0; i < 20; i++) {
+      const nx = Number(((0.03 + ((i * 37 + ti * 13) % 94) / 100)).toFixed(4));
+      const ny = Number(((0.04 + ((i * 53 + ti * 29) % 92) / 100)).toFixed(4));
+      const [px, py] = normToCanvasPx(mockUI, nx, ny, 4864, 2774);
+      const clientX = 30 + px * tr.cssScale;
+      const clientY = 20 + py * tr.cssScale;
+      const [cPx, cPy] = clientToCanvasPx(mockUI, clientX, clientY);
+      const [backNx, backNy] = canvasPxToNorm(mockUI, cPx, cPy, 4864, 2774);
+      const err = Math.max(Math.abs(backNx - nx), Math.abs(backNy - ny));
+      if (err > maxRoundTripErr) maxRoundTripErr = err;
+      assert.ok(err < 1e-4, `transform #${ti} point #${i} round-trip error ${err} must be < 1e-4`);
+    }
+  });
+  assert.ok(maxRoundTripErr < 1e-4, `max round-trip error ${maxRoundTripErr} < 1e-4`);
+
+  // 2. Envelope geometry across 0 / 1 / 2 / 3 (collinear) / 5 (convex hull) points + explicit polygon
+  const env0 = computeSubRegionEnvelopePath([], 30, { anchorPx: [200, 150] });
+  const env1 = computeSubRegionEnvelopePath([[300, 220]], 32);
+  const env2 = computeSubRegionEnvelopePath([[200, 200], [340, 260]], 28);
+  const env3Collinear = computeSubRegionEnvelopePath([[100, 100], [200, 150], [300, 200]], 28);
+  const env5Hull = computeSubRegionEnvelopePath([[150, 120], [280, 110], [320, 240], [180, 260], [220, 180]], 30);
+  const envExplicit = computeSubRegionEnvelopePath([[150, 120]], 30, { polygonPx: [[100, 100], [200, 100], [180, 220]] });
+
+  assert.strictEqual(env0.kind, 'empty-warning');
+  assert.strictEqual(env1.kind, 'single-circle');
+  assert.strictEqual(env2.kind, 'capsule');
+  assert.strictEqual(env3Collinear.kind, 'capsule', 'collinear 3 points smoothly degrade to capsule without NaN');
+  assert.strictEqual(env5Hull.kind, 'rounded-hull');
+  assert.strictEqual(envExplicit.kind, 'polygon');
+  [env0, env1, env2, env3Collinear, env5Hull, envExplicit].forEach((env, idx) => {
+    assert.ok(typeof env.path === 'string' && env.path.length > 10, `env #${idx} path is non-empty`);
+    assert.ok(!env.path.includes('NaN') && !env.path.includes('undefined'), `env #${idx} path has no NaN: ${env.path}`);
+  });
+
+  // 3. Concave polygon pointInPolygon with 1.5e-4 boundary/vertex tolerance
+  const concavePoly = [
+    [0.20, 0.20],
+    [0.60, 0.20],
+    [0.60, 0.60],
+    [0.40, 0.38], // concave notch vertex pushing inward
+    [0.20, 0.60]
+  ];
+  assert.strictEqual(pointInPolygon([0.28, 0.35], concavePoly), true, 'interior left wing is inside concave polygon');
+  assert.strictEqual(pointInPolygon([0.40, 0.52], concavePoly), false, 'point inside concave V-notch is outside polygon');
+  assert.strictEqual(pointInPolygon([0.60, 0.20], concavePoly), true, 'exact vertex is inside polygon');
+  assert.strictEqual(pointInPolygon([0.40, 0.20], concavePoly), true, 'exact top edge midpoint is inside polygon');
+  assert.strictEqual(pointInPolygon([0.40, 0.20 - 1.1e-4], concavePoly), true, 'point within 1.5e-4 edge tolerance is inside polygon');
+  assert.strictEqual(pointInPolygon([0.40, 0.20 - 5e-4], concavePoly), false, 'point outside 1.5e-4 tolerance is outside polygon');
+
+  // 4. Lossless UI.mapMarkers collection (duplicate stems & id-less markers)
+  const markerUI = {};
+  setupMapRefs({
+    getVariables: () => ({
+      map_markers: [
+        { id: 'm1', name: '北境哨站（东）', group: '诺斯加德', position: { nx: 0.51, ny: 0.21 } },
+        { id: 'm2', name: '北境哨站（西）', group: '诺斯加德', position: { nx: 0.49, ny: 0.21 } },
+        { id: '', name: '北境哨站', group: '诺斯加德', position: { nx: 0.50, ny: 0.20 } },
+        { id: 'm4', name: '白港', group: '诺斯加德', position: { nx: 0.55, ny: 0.24 } }
+      ]
+    })
+  }, markerUI);
+  assert.strictEqual(markerUI.mapMarkers.length, 4, 'UI.mapMarkers preserves all 4 markers including same-stem and id-less items');
+
+  // 5. Continental Audit (orphan + conflict) & 4-Column Smart Diff (re-lassoing 白港 evicts 挽歌堡 and preserves 内苍白海)
+  const testMarkers = [
+    { idx: 0, id: 'mk_whiteport', name: '白港', stem: '白港', normName: '白港', normStem: '白港', group: '诺斯加德', nx: 0.552, ny: 0.242 },
+    { idx: 1, id: 'mk_elegy', name: '挽歌堡', stem: '挽歌堡', normName: '挽歌堡', normStem: '挽歌堡', group: '诺斯加德', nx: 0.412, ny: 0.268 },
+    { idx: 2, id: 'mk_windcut', name: '风切港', stem: '风切港', normName: '风切港', normStem: '风切港', group: '诺斯加德', nx: 0.585, ny: 0.192 },
+    { idx: 3, id: 'mk_orphan', name: '霜语孤村', stem: '霜语孤村', normName: '霜语孤村', normStem: '霜语孤村', group: '诺斯加德', nx: 0.558, ny: 0.248 }
+  ];
+  const testSubRegions = [
+    { id: 'nosgard_whiteport', name: '白港', regionId: 'nosgard', keywords: ['白港', '挽歌堡', '风切港', '内苍白海'] },
+    { id: 'nosgard_windcut', name: '风切半岛', regionId: 'nosgard', keywords: ['风切港', '长夜边塞'] }
+  ];
+  const auditRes = auditContinentalMarkers(testMarkers, testSubRegions);
+  assert.strictEqual(auditRes.total, 4);
+  assert.strictEqual(auditRes.orphanCount, 1, 'detects 1 orphan marker without subList[0] fallback');
+  assert.strictEqual(auditRes.orphans[0].name, '霜语孤村');
+  assert.strictEqual(auditRes.conflictCount, 1, 'detects 1 conflict marker');
+  assert.strictEqual(auditRes.conflicts[0].name, '风切港');
+  assert.deepStrictEqual(auditRes.conflicts[0].matchedSubIds, ['nosgard_whiteport', 'nosgard_windcut']);
+
+  // Re-lasso 白港 with a polygon that encloses 白港 (0.552, 0.242) and 霜语孤村 (0.558, 0.248), excluding 挽歌堡 (0.412, 0.268) and 风切港 (0.585, 0.192)
+  const whiteportLassoPoly = [
+    [0.540, 0.230],
+    [0.570, 0.230],
+    [0.570, 0.260],
+    [0.540, 0.260]
+  ];
+  const diffRes = computeSubRegionLassoDiff(testSubRegions[0], whiteportLassoPoly, testMarkers, testSubRegions);
+  assert.deepStrictEqual(diffRes.insideMarkers.map(m => m.name), ['白港', '霜语孤村'], 'Column 1 captures 白港 (existing) and 霜语孤村 (new)');
+  assert.deepStrictEqual(diffRes.outsideEvictedMarkers.map(m => m.name), ['挽歌堡', '风切港'], 'Column 2 identifies outside markers 挽歌堡 and 风切港 for eviction');
+  assert.deepStrictEqual(diffRes.nonMarkerKeywords.map(k => k.keyword), ['内苍白海'], 'Column 3 preserves non-marker maritime keyword 内苍白海');
+  assert.deepStrictEqual(diffRes.nextKeywords, ['白港', '霜语孤村', '内苍白海'], 'final nextKeywords evicts 挽歌堡/风切港 while keeping 内苍白海');
+
+  // 6. Player vs Dev bundle physical isolation & 0 floating balls check
+  const rootDir = path.resolve(__dirname, '..');
+  const playerBundlePath = path.join(rootDir, 'astaria-weather.bundle.js');
+  const devJsonPath = path.join(rootDir, 'dist', '阿斯塔利亚 · 世界天象预报 [开发版].json');
+  if (fs.existsSync(playerBundlePath) && fs.existsSync(devJsonPath)) {
+    const playerCode = fs.readFileSync(playerBundlePath, 'utf8');
+    const devCode = fs.readFileSync(devJsonPath, 'utf8');
+    assert.ok(!playerCode.includes('createMapDevLassoTool'), 'Player bundle must contain 0 occurrences of createMapDevLassoTool');
+    assert.ok(!playerCode.includes('__aw_lasso_dock__'), 'Player bundle must contain 0 occurrences of __aw_lasso_dock__');
+    assert.ok(!playerCode.includes('toggle-dev-lasso'), 'Player bundle must contain 0 occurrences of toggle-dev-lasso');
+    assert.ok(devCode.includes('createMapDevLassoTool') && devCode.includes('__aw_lasso_dock__') && devCode.includes('toggle-dev-lasso'), 'Dev bundle contains full dev lasso tool');
+  }
+});
+
 // ---------------------------------------------------------------------------
 // Summary
 // ---------------------------------------------------------------------------

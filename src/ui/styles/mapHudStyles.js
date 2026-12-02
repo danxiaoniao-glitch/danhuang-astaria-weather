@@ -29,7 +29,7 @@ function getAwMapHudCss() {
         flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
         -webkit-overflow-scrolling: touch; padding: 8px 10px 10px;
       }
-      #__aw_subreg_pop__ {
+      #__aw_subreg_pop__, .aw-geo-dev-dock {
         z-index: 8932; --aw-window-width: 340px;
         --aw-window-height: 420px;
         height: var(--aw-window-max-height);
@@ -42,13 +42,13 @@ function getAwMapHudCss() {
         backdrop-filter: blur(6px);
         pointer-events: auto; overflow: hidden;
       }
-      #__aw_subreg_pop__.aw-card--resizing {
+      #__aw_subreg_pop__.aw-card--resizing, .aw-geo-dev-dock.aw-card--resizing {
         border-color: var(--theme-primary-bg, #8b3a2b);
         box-shadow: 0 0 0 2px color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 30%, transparent), 0 10px 28px rgba(0,0,0,0.4);
       }
       .aw-subreg-head {
         flex-shrink: 0;
-        display: flex; align-items: center; justify-content: space-between; gap: 6px;
+        display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;
         padding: 9px 11px 7px;
         border-bottom: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 40%, transparent);
         background: var(--aw-sub-head-bg, transparent);
@@ -580,6 +580,20 @@ function getAwMapHudCss() {
         color: var(--theme-primary-text, #fffaf0);
         border-color: var(--theme-primary-bg, #8b3a2b);
       }
+      .aw-subreg-row--hl {
+        border-color: #d97706 !important;
+        box-shadow: 0 0 0 1px rgba(217, 119, 6, 0.35), 0 4px 12px rgba(217, 119, 6, 0.14);
+      }
+      .aw-geo-dev-dock {
+        --aw-window-width: 376px;
+        --aw-window-height: 520px;
+        z-index: 8934;
+        padding: 0;
+        overflow: hidden;
+        flex-direction: column;
+      }
+      .aw-geo-envelope { transition: fill-opacity 0.18s ease; }
+      .aw-geo-pin-halo { filter: drop-shadow(0 0 4px rgba(245, 158, 11, 0.45)); }
       @media (max-width: 720px) {
         #__aw_toolbar__ { top: 8px; right: 8px; gap: 4px; max-width: calc(100% - 20px); }
         #__aw_toolbar__ .aw-btn { padding: 3px 8px; font-size: 10.5px; }

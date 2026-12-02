@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '1.6.2-player-9f3b2471';
+  const ASTARIA_BUILD_TOKEN = '1.6.2-player-163daac9';
 
 // ---- poolKernel.js ----
 // Domain-independent pool policy, weighted selection and floor history.
@@ -165,7 +165,9 @@ function createChatVarVault(host) {
     return result;
   }
 
-  function rollbackAfterFloor(cutoff, journalKeys = ['astaria_creature_journal']) {
+  function rollbackAfterFloor(cutoff, journalKeys = ['astaria_creature_journal'], options = {}) {
+    if(!Array.isArray(journalKeys)){options=journalKeys||{};journalKeys=['astaria_creature_journal'];}
+    const {creatureEntries=[],replayCreature}=options;
     if (!active) throw new Error('Floor rollback requires a chat transaction');
     const vars = chatHost.getVariables(scope);
     const raw = vars.astaria_weather_history;
@@ -174,6 +176,13 @@ function createChatVarVault(host) {
     for (const key of journalKeys) {
       const rows = vars[key];
       if (Array.isArray(rows)) patch[key] = rows.filter(row => Number.isSafeInteger(row?.floor) && row.floor <= cutoff);
+    }
+    const pins=vars.astaria_weather_chase_pins;
+    if(pins&&Array.isArray(pins.items))patch.astaria_weather_chase_pins={...pins,items:pins.items.filter(item=>Number(item?.activeFromMsgId??0)<=cutoff)};
+    if(typeof replayCreature==='function'&&Array.isArray(creatureEntries)&&creatureEntries.length){
+      const events=patch.astaria_creature_journal??vars.astaria_creature_journal??[];
+      const replayed=replayCreature(events,creatureEntries);
+      patch.astaria_creature_codex=Object.fromEntries(Object.entries(replayed?.unlocked||{}).map(([id,value])=>[id,{msgId:value.msgId}]));
     }
     chatHost.insertOrAssignVariables(patch, scope);
   }
@@ -1862,6 +1871,46 @@ function normalizeEnvironmentView(input = {}, overrides) {
 
 function environmentOf(input) { return normalizeEnvironmentView(input); }
 
+const FALLBACK_ATMOSPHERE_VIEW = Object.freeze({ windSpeed: 0 });
+function buildBlackboardBase({ snapshot = {}, history = [], extensions = null } = {}) {
+  const environment = normalizeEnvironmentView(snapshot);
+  const totalSlots = Number(environment.time?.totalSlots ?? snapshot.time?.totalSlots ?? 0);
+  const effects = [];
+  const allowedAxes=new Set(['axis.temperature','axis.moisture','axis.mana','axis.safety','axis.intensity','ecology.vitality','ecology.humanActivity','atmosphere.windSpeed','slot.heat','slot.cold','slot.drought','slot.mana','slot.imbalance']);
+  for (const floor of Array.isArray(history) ? history : []) {
+    for (const effect of Array.isArray(floor?.crossTickEffects) ? floor.crossTickEffects : []) {
+      const expiresAt = Number(effect?.expiresAt);
+      if (Number.isFinite(expiresAt) && expiresAt >= totalSlots && allowedAxes.has(effect.axis) && Number.isFinite(effect.offset)) effects.push(effect);
+    }
+  }
+  const activeCrossTickEffects = effects.sort((a,b)=>Number(a.createdAt||0)-Number(b.createdAt||0)||String(a.id||'').localeCompare(String(b.id||'')));
+  const offsets = Object.create(null);
+  for (const effect of activeCrossTickEffects) offsets[effect.axis] = (offsets[effect.axis] || 0) + Number(effect.offset);
+  const axes = { ...environment.axes };
+  for (const axis of ['temperature','moisture','mana','safety','intensity']) if (Number.isFinite(offsets[`axis.${axis}`])) axes[axis] = clampEnvAxis(axes[axis] + offsets[`axis.${axis}`]);
+  const ecology = { ...environment.ecology,
+    vitality:Number.isFinite(Number(environment.ecology?.vitality))?clampEnvAxis(Number(environment.ecology.vitality)):50,
+    humanActivity:Number.isFinite(Number(environment.ecology?.humanActivity))?clampEnvAxis(Number(environment.ecology.humanActivity)):50 };
+  for (const axis of ['vitality','humanActivity']) if (Number.isFinite(offsets[`ecology.${axis}`])) ecology[axis] = clampEnvAxis(ecology[axis] + offsets[`ecology.${axis}`]);
+  const atmosphere={windSpeed:Number.isFinite(Number(environment.atmosphere?.windSpeed))?Math.max(0,Math.min(10,Number(environment.atmosphere.windSpeed))):FALLBACK_ATMOSPHERE_VIEW.windSpeed};
+  if(Number.isFinite(offsets['atmosphere.windSpeed']))atmosphere.windSpeed=Math.max(0,Math.min(10,atmosphere.windSpeed+offsets['atmosphere.windSpeed']));
+  const projected = frozenEnvironmentCopy({ ...environment, axes, ecology, atmosphere });
+  const sourcePressure = snapshot.phenologyState?.slots || snapshot.pressure || {};
+  const slotValues=Object.fromEntries(['heat','cold','drought','mana','imbalance'].map(key=>[key,Number(sourcePressure[key]?.value??sourcePressure[key]??0)]));
+  for(const [axis,value] of Object.entries(offsets))if(axis.startsWith('slot.')&&Object.hasOwn(slotValues,axis.slice(5)))slotValues[axis.slice(5)]=Math.max(0,Math.min(155,slotValues[axis.slice(5)]+value));
+  const pressure = Object.freeze(slotValues);
+  const vitality = Number.isFinite(Number(environment.ecology?.vitality)) ? clampEnvAxis(Number(environment.ecology.vitality)) : 50;
+  const humanActivity = Number.isFinite(Number(environment.ecology?.humanActivity)) ? clampEnvAxis(Number(environment.ecology.humanActivity)) : 50;
+  const windSpeed = Number.isFinite(Number(environment.atmosphere?.windSpeed)) ? Math.max(0,Math.min(10,Number(environment.atmosphere.windSpeed))) : FALLBACK_ATMOSPHERE_VIEW.windSpeed;
+  const prevPhenomena = [...new Set((Array.isArray(history)?history:[]).filter(row=>Number(row?.msgId)<Number(snapshot.msgId??Infinity)).slice(-3).flatMap(row=>row.phenomenaPicked||[]))];
+  return Object.freeze({ base:Object.freeze({environment:projected,pressure}), ecology:Object.freeze({vitality,humanActivity}), atmosphere:Object.freeze({windSpeed}),
+    activeCrossTickEffects:Object.freeze(activeCrossTickEffects.map(effect=>Object.freeze({ ...effect }))), prevPhenomena:Object.freeze(prevPhenomena) });
+}
+function projectLegacyEnvView(blackboard) {
+  const source=blackboard?.base?.environment || {};
+  return frozenEnvironmentCopy(Object.fromEntries(['axes','ecology','weather','location','time','celestial','hasDisaster','extraAxes'].filter(key=>source[key]!==undefined).map(key=>[key,source[key]])));
+}
+
 function environmentSeasonIndex(time) {
   return Number.isInteger(time.seasonIndex) ? Math.max(0, Math.min(3, time.seasonIndex))
     : time.month >= 1 && time.month <= 12 ? Math.floor((time.month - 1) / 3)
@@ -2502,9 +2551,9 @@ domainSignalDiscrete('upstream.creatureTags','在场魔物','tag-match',undefine
 domainSignalDiscrete('upstream.phenomenaValence','现象分类','enum-multi',Object.entries(domainSignalValenceLabels),ctx => domainSignalPhenomena(ctx,'valence'));
 domainSignalDiscrete('upstream.phenomenaNames','激活现象','tag-match',undefined,ctx => domainSignalPhenomena(ctx,'name'));
 domainSignalDiscrete('context.chatKeywords','正文关键词','keyword-any',undefined,domainSignalChatKeywords);
-domainSignalRange('ecology.vitality','生机丰饶度',0,100,ctx => domainSignalEnv(ctx).ecology?.vitality,'v2.1');
-domainSignalRange('ecology.humanActivity','人烟喧嚣度',0,100,ctx => domainSignalEnv(ctx).ecology?.humanActivity,'v2.1');
-domainSignalRange('atmosphere.windSpeed','环流风速',0,10,ctx => domainSignalEnv(ctx).atmosphere?.windSpeed,'v2.1');
+domainSignalRange('ecology.vitality','生机丰饶度',0,100,ctx => ctx.blackboard?.ecology?.vitality ?? domainSignalEnv(ctx).ecology?.vitality ?? 50,'runtime');
+domainSignalRange('ecology.humanActivity','人烟喧嚣度',0,100,ctx => ctx.blackboard?.ecology?.humanActivity ?? domainSignalEnv(ctx).ecology?.humanActivity ?? 50,'runtime');
+domainSignalRange('atmosphere.windSpeed','环流风速',0,10,ctx => ctx.blackboard?.atmosphere?.windSpeed ?? domainSignalEnv(ctx).atmosphere?.windSpeed ?? 0,'runtime');
 
 const DOMAIN_SIGNAL_PRESETS = Object.freeze({
   '极简地域时令': Object.freeze(['geo.regions','time.seasons']),
@@ -3889,6 +3938,8 @@ function parseCreatureEntries(entries) {
     const rarity = fields['生态频度'] ?? fields['罕见度'] ?? fields['稀有度'];
     const rarityLabel = normalizeCreatureRarity(rarity) ?? inferRarity(sourceGroup, classification, habitat, lifeLevel);
     const rule = readAstariaRuleBlock(raw.content, 'creature-rules');
+    const trophicRole=typeof rule.trophicRole==='string'?rule.trophicRole:null;
+    const sociality=typeof rule.sociality==='string'?rule.sociality:null;
     const sizeClass = ['tiny','medium','large','colossal'].includes(rule.sizeClass) ? rule.sizeClass : parseSizeClass(name, fields['体型']);
     creatures.set(name, {
       name,
@@ -3905,6 +3956,8 @@ function parseCreatureEntries(entries) {
       subdomain: 'monster',
       disabled,
       classification,
+      trophicRole,
+      sociality,
       sourceWorld: raw.world || raw._world || '',
       lifeLevel,
       lifeLevels,
@@ -4173,12 +4226,13 @@ function phenoPositiveWeight(raw) {
 function phenoGeography(macro, subs, legacy) {
   const exclusions = [];
   const positive = s => s.replace(/除([^，,；;）)]+?)(?:以外|之外|外)/g, (_,clause) => {exclusions.push(clause); return '';});
-  const area = positive(macro || legacy), local = positive(subs);
+  const normalize=text=>String(text||'').replace(/[峽灣風島濱嶺鎮島嶼臺]/g,ch=>({'峽':'峡','灣':'湾','風':'风','島':'岛','濱':'滨','嶺':'岭','鎮':'镇','嶼':'屿','臺':'台'}[ch]||ch));
+  const area = normalize(positive(macro || legacy)), local = normalize(positive(subs));
   const regionIds = text => [...new Set(text.split(/[、，,；;]/).flatMap(part => {
     const exact = REGIONS.find(r => [r.name,r.shortName,r.id].includes(part.trim()));
     return exact ? [exact.id] : parseRegionIds(part,false,false);
   }))];
-  const subIds = text => Object.values(SUBREGION_BY_ID).filter(s=>text.includes(s.name)||text.includes(s.id)).map(s=>s.id);
+  const subIds = text => Object.values(SUBREGION_BY_ID).filter(s=>[s.name,...(s.keywords||[])].some(name=>normalize(text).includes(normalize(name)))||text.includes(s.id)).map(s=>s.id);
   const excludedRegions = [], excludedSubRegions = [];
   for (const clause of exclusions) {
     // Remove exact subregion names before matching macros: excluding one port does not exclude its country.
@@ -4194,8 +4248,11 @@ function phenoGeography(macro, subs, legacy) {
       .filter(([k])=>area.includes(k)).map(([,t])=>t);
     return {regions,subRegions:parseSubRegionIds('',area,regions)||[],siteTags,excludedRegions,excludedSubRegions};
   }
-  return { geoMode:'union', wholeRegion:!subs || local.includes('适用大区全境'), regions:/^无/.test(area)?[]:regionIds(area),
-    subRegions:subIds(local), excludedRegions, excludedSubRegions };
+  const regions=/^无/.test(area)?[]:regionIds(area);
+  const subRegions=subIds(local);
+  const broadRegions=regions.filter(regionId=>!Object.values(SUBREGION_BY_ID).some(sub=>sub.regionId===regionId&&subRegions.includes(sub.id)));
+  return { geoMode:'union', wholeRegion:!subs || local.includes('适用大区全境'), wholeRegionIds:[...new Set([...broadRegions,...(local.includes('适用大区全境')?regions:[])])],
+    regions, subRegions, excludedRegions, excludedSubRegions };
 }
 
 function phenoTime(text) {
@@ -4209,7 +4266,18 @@ function phenoTime(text) {
     excludeWeatherKinds:/无雨雪/.test(text)?['rain_light','rain','storm','snow']:/无雪/.test(text)?['snow']:[]};
 }
 
-function phenoSlotGates(timing, trend, fallback) {
+const PHENO_V2_STAGE_RANGES = Object.freeze({ 低谷:[0,35], 低平:[0,45], 消退:[0,55], 未盛:[0,65], 初显:[45,65], 渐盛:[65,88], 渐浓:[45,88] });
+function phenoExplicitRange(note, severity) {
+  const text = String(note || '');
+  if (/不限/.test(text)) return { stage:'custom', min:null, max:null };
+  const exact = /(?:区间|范围)?\s*[（(]?\s*(\d+(?:\.\d+)?)\s*(?:至|到|[-~～])\s*(\d+(?:\.\d+)?)\s*[）)]?/.exec(text);
+  if (exact) return { stage:'custom', min:Number(exact[1]), max:Number(exact[2]) };
+  for (const [label, range] of Object.entries(PHENO_V2_STAGE_RANGES)) if (text.includes(label))
+    return { stage:label === '渐浓' ? 'mid' : label === '渐盛' ? 'high' : 'custom', min:range[0], max:range[1] };
+  if (/爆发/.test(text)) return { stage:'high', min:severity === 'extreme' ? 98 : 82, max:156 };
+  return null;
+}
+function phenoSlotGates(timing = '', trend, fallback, severity = 'moderate') {
   const stage = /高|积压爆发/.test(timing)?'high':/中|趋势渐浓/.test(timing)?'mid':'low';
   if (!trend) {
     const drivers = Object.entries(PHENO_DRIVERS).filter(([label])=>timing.includes(label)).map(([,slot])=>slot);
@@ -4223,7 +4291,8 @@ function phenoSlotGates(timing, trend, fallback) {
   return parts.flatMap(({slot,note},i)=>{
     if (slot==='stable') return PHENO_SLOT_IDS.filter(k=>!parts.some(p=>p.slot===k)).map(k=>({slot:k,stage:'stable',min:0,max:k==='imbalance'?38:55}));
     if (!slot) return [{slot:'unknown',stage:'unknown'}];
-    if (/^低谷/.test(note)) return [{slot,stage:'trough',min:0,max:35}];
+    const explicitRange = phenoExplicitRange(note, severity);
+    if (explicitRange) return [{slot, ...explicitRange}];
     if (i && /温和/.test(note)) return [{slot,stage:'gentle',min:25,max:65}];
     if (i) return [{slot,stage:'secondary',min:stage==='high'?55:45}];
     return [{slot,stage,...(timing.includes('低平稳定')?{min:0,max:45}:{})}];
@@ -4237,6 +4306,27 @@ function phenoCopyExplicitRule(value) {
   return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, phenoCopyExplicitRule(item)]));
 }
 
+function phenoConditions(text, time) {
+  const source = String(text || '').trim();
+  const clauses = source.split(/[，,；;]/).map(value=>value.trim()).filter(Boolean);
+  const excluded = clauses.filter(clause=>/排除|不含|除外/.test(clause));
+  const excludeWeatherNames=excluded.flatMap(clause=>clause.replace(/排除|不含|除外/g,'').split(/[、/]/).map(value=>value.trim())).filter(value=>/雨|雪|雾|风/.test(value));
+  const excludeWeatherKinds=[...(time.excludeWeatherKinds||[])];
+  if(excludeWeatherNames.includes('太阳雨')) for(const kind of ['rain_light']) if(!excludeWeatherKinds.includes(kind)) excludeWeatherKinds.push(kind);
+  const nightOnly=/仅限夜|夜间|夜晚/.test(source);
+  const minCalmRegions=Number((source.match(/(?:至少|不少于)\s*(\d+)\s*个?大区/)||[])[1])||undefined;
+  return { conditions:{requireRainOrSunshower:/雨|太阳雨|降水/.test(source),excludeWeatherNames,excludeWeatherKinds,nightOnly,minCalmRegions},
+    requireRainOrSunshower:/雨|太阳雨|降水/.test(source),excludeWeatherKinds,excludeWeatherNames,nightOnly,minCalmRegions };
+}
+function phenoParseCrossTickEffects(text) {
+  const source=String(text||'');const rules=[
+    [/大幅(?:回落|消减|下降|消退|平息|缓解)/,-35], [/(?:小幅|温和|略微)?(?:回落|消减|下降|消退|缓和)/,-18],
+    [/大幅(?:抬升|回升|攀升|激增|加剧|高涨)/,28], [/(?:小幅|温和|略微)?(?:抬升|回升|攀升|上浮)/,14]
+  ];const match=rules.find(([regex])=>regex.test(source));if(!match)return [];
+  const axisMatch=/(炽暖|严寒|旱燥|魔力|失衡|生态失衡|热|寒|干旱|水汽|温度|魔力)/.exec(source);
+  const axis=({炽暖:'heat',热:'heat',严寒:'cold',寒:'cold',旱燥:'drought',干旱:'drought',水汽:'moisture',温度:'temperature',魔力:'mana',失衡:'imbalance',生态失衡:'imbalance'})[axisMatch?.[1]]||'imbalance';
+  return [{axis:`slot.${axis}`,offset:match[1],duration:8}];
+}
 function parsePhenomenaEntries(source) {
   const rows = source?.entries && typeof source.entries !== 'function' ? source.entries : source;
   return Object.values(rows || {}).flatMap(raw=>{
@@ -4247,17 +4337,23 @@ function parsePhenomenaEntries(source) {
     const field = (...keys) => keys.map(k => dossier.fields[k]).find(Boolean) || '';
     const nature = field('现象分类','现象性质'), severity = field('现象烈度').replace('极度剧烈','极端剧烈');
     const time = phenoTime(field('时令倾向','时令','季节'));
+    const conditions = phenoConditions(field('出现条件'), time);
+    const volume = field('现象归卷') || undefined;
+    const aftermath = field('跨槽改写') || undefined;
+    const crossTickEffects=phenoParseCrossTickEffects(aftermath);
     const valence = ({良性:'good',好:'good',恶性:'bad',坏:'bad'})[nature] || 'neutral';
     const explicitRule = readAstariaRuleBlock(raw.content,'phenology-rules') || {};
     const rule = mergeAstariaRules({ ...phenoGeography(field('适用大区'),field('适用子区'),field('常见地带','显现地带')), ...time, valence,
-      slotGates:phenoSlotGates(field('显现时机'),field('关联趋势'),valence==='bad'?'imbalance':['heat','heat','drought','cold'][time.seasons[0]]||'mana'),
+      slotGates:phenoSlotGates(field('显现时机'),field('关联趋势'),valence==='bad'?'imbalance':['heat','heat','drought','cold'][time.seasons[0]]||'mana', PHENO_SEVERITIES.find(s=>s[0]===severity)?.[1]||'moderate'),
+      ...conditions, volume, aftermath, crossTickEffects,
+      allowSanctuary:explicitRule.allowSanctuary===true || explicitRule.effects?.globalScope==='always',
       severity:PHENO_SEVERITIES.find(s=>s[0]===severity)?.[1] || 'moderate' }, phenoCopyExplicitRule(explicitRule));
     const weight = phenoPositiveWeight(rule.weight) ?? phenoPositiveWeight(raw.weight) ?? phenoPositiveWeight(field('稀有权重'));
     if (weight !== undefined) rule.weight = weight;
     else delete rule.weight;
     return [{ id:'phenology:'+name,name,category:nature,categoryLabel:PHENO_VALENCE_LABELS[rule.valence] || '中性',
       severityLabel:(PHENO_SEVERITIES.find(s=>s[1]===rule.severity)||PHENO_SEVERITIES[2])[0],summary:field('景象'),
-      hook:field('叙事钩子','旅途钩子'),travelerNote:dossier.travelerNote || field('旅人手记'),travelerNoteLabel:dossier.travelerNoteLabel || (field('旅人手记') ? '旅人手记' : ''),body,rule,explicitRule,disabled:raw.disable===true||raw.enabled===false }];
+      hook:field('叙事钩子','旅途钩子'),conditions,volume,aftermath,crossTickEffects,travelerNote:dossier.travelerNote || field('旅人手记'),travelerNoteLabel:dossier.travelerNoteLabel || (field('旅人手记') ? '旅人手记' : ''),body,rule,explicitRule,disabled:raw.disable===true||raw.enabled===false }];
   });
 }
 
@@ -4281,20 +4377,30 @@ function evaluatePhenomenaRule(entry,site,slots) {
   const value=k=>Number(slots[k]?.value??slots[k]??0), safety=site.view.axes.safety;
   const compatible=(items,v)=>!items?.length||items.includes(v);
   const {regionId,subRegionId} = site.location;
-  const place = r.geoMode==='union' ? (r.wholeRegion && r.regions.includes(regionId) || r.subRegions.includes(subRegionId))
+  const place = r.geoMode==='union' ? (r.wholeRegion && r.regions.includes(regionId) || r.wholeRegionIds?.includes(regionId) || r.subRegions.includes(subRegionId))
     : compatible(r.regions,regionId)&&compatible(r.subRegions,subRegionId);
   const geography = place && !r.excludedRegions?.includes(regionId) && !r.excludedSubRegions?.includes(subRegionId)
     && (!r.siteTags?.length||r.siteTags.some(t=>site.tags.has(t)));
   const month = site.view.time.month;
+  const weatherKind = typeof site.view.weather === 'string' ? site.view.weather : site.view.weather?.kind;
+  const signals = site.signals || {};
+  const weatherNames = Array.isArray(signals.weatherNames) ? signals.weatherNames : [];
+  const calmRegions = Number(signals.calmRegions ?? 0);
+  const conditions=r.conditions||r;
   const temporal=compatible(r.seasons,site.season)&&compatible(r.months,month)&&!r.excludedMonths?.includes(month)
-    && (!r.nightOnly || site.view.time.periodId==='night') && !r.excludeWeatherKinds?.includes(site.view.weather?.kind);
+    && (!(conditions.nightOnly||r.nightOnly) || site.view.time.periodId==='night') && !conditions.excludeWeatherKinds?.includes(weatherKind)
+    && (!(conditions.requireRainOrSunshower||r.requireRainOrSunshower) || ['rain','rain_light'].includes(weatherKind))
+    && (!conditions.excludeWeatherNames?.length || Array.isArray(signals.weatherNames) && !conditions.excludeWeatherNames.some(name=>weatherNames.includes(name)))
+    && (!conditions.minCalmRegions || (signals.calmRegions != null && calmRegions >= conditions.minCalmRegions));
   const nature=r.valence==='good'?phenoGoodSite(site,value('imbalance')):r.valence==='bad'?safety<=62||value('imbalance')>=55:true;
   const requirements=r.slotGates.map(g=>{
     // Legacy studio 初显/低 stays [45,65); the world's explicit 低平稳定 supplies its own low band.
     const stage=g.stage;
     const range={low:[45,65],mid:[65,88],high:[88,Infinity]}[stage];
-    const min=g.min??range?.[0]??Infinity,max=g.max??range?.[1]??Infinity,v=value(g.slot);
-    const met=v>=min&&v<max||stage==='high'&&!!slots[g.slot]?.released;
+    const unbounded=stage==='custom'&&g.min==null&&g.max==null;
+    const min=g.min??range?.[0]??(unbounded?0:Infinity),max=g.max??range?.[1]??Infinity,v=value(g.slot);
+    const legacyHigh=stage==='high'&&g.min==null&&g.max==null&&!!slots[g.slot]?.released;
+    const met=unbounded||v>=min&&v<max||legacyHigh;
     return {slot:g.slot,min,max,value:v,met,ratio:met?1:v>=max?(v?max/v:0):min?Math.min(1,v/min):0}; });
   const siteMatches=geography&&temporal&&nature;
   return {...entry, requirements,siteMatches,active:!entry.disabled&&siteMatches&&requirements.every(x=>x.met),baseWeight:(phenoPositiveWeight(r.weight) ?? phenoPositiveWeight(entry.weight) ?? sev[2])*(r.preferredMonths?.includes(month)?1.5:1),cue:formatPhenomenonCue(entry),worldTags:['phenomena:'+r.valence]};
@@ -4305,15 +4411,23 @@ const SLOTS_PER_DAY = 4;
 const DAYS_PER_SEASON = 90;
 const HISTORY_SLOTS = 12;
 const MAX_REPLAY_SLOTS = 36;
-const COOLDOWN_SLOTS = 2;
-const PRESSURE_CAP = 138;
+const PRESSURE_CAP = 155;
+const SLOT_VALUE_MAX = 155;
+const SEVERE_THRESHOLD = 82;
+const LEGACY_HIGH_THRESHOLD = 88;
+const EXTREME_THRESHOLD = 98;
+const SUPERCRITICAL_VALVE = 112;
+const SUPERCRITICAL_STREAK_LIMIT = 3;
+const RELEASE_DAMPING = Object.freeze({ severe: 0.76, extreme: 0.55 });
+const RECEDING_SLOTS_BY_SEVERITY = Object.freeze({ severe: 2, extreme: 3 });
+const PHENO_COOLDOWN_SLOTS = Object.freeze({ trace: 2, light: 4, moderate: 8, severe: 20, extreme: 72 });
+const EXTREME_REGION_GUARD_SLOTS = 32;
+const PHENOLOGY_EMPTY_WEIGHT = 2.2;
 const BASE_DECAY = 0.095;
 const DRIVE_GAIN = 23;
 const RELIEF_GAIN = 0.22;
 const MIN_RETENTION = 0.55;
-const MAX_DRIVE = 1.65;
-const RELEASE_THRESHOLD = 88;
-const COOLDOWN_DECAY = 0.84;
+const MAX_DRIVE = 1.80;
 const SLOT_CONFIG = {
   heat: { label: '炽暖蓄压', threshold: 80 },
   cold: { label: '严寒蓄压', threshold: 78 },
@@ -4462,7 +4576,9 @@ const PHENOLOGY_PROTOTYPES = Object.freeze([
     ({ region, tags, location }) => !location.sanctuary && location.isOutdoor !== false && !tags.has('holy') && !region?.coldBias && !tags.has('arctic'))
 ]);
 
-const clampPhenology = (value, min = 0, max = 100) => Math.max(min, Math.min(max, value));
+const clampAxis100 = value => Number.isFinite(Number(value)) ? Math.max(0, Math.min(100, Number(value))) : 0;
+const clampSlotValue = value => Number.isFinite(Number(value)) ? Math.max(0, Math.min(SLOT_VALUE_MAX, Number(value))) : 0;
+const clampPhenology = (value, min = 0, max = 100) => Number.isFinite(Number(value)) ? Math.max(min, Math.min(max, Number(value))) : min;
 const fraction = value => clampPhenology(value, 0, 1);
 const mod = (value, size) => ((value % size) + size) % size;
 const slotSeason = slot => Math.floor(mod(Math.floor(slot / SLOTS_PER_DAY), DAYS_PER_SEASON * 4) / DAYS_PER_SEASON);
@@ -4479,7 +4595,13 @@ function readSite(snapshot) {
     : (season * DAYS_PER_SEASON + dayInSeason) * SLOTS_PER_DAY;
   return { view, location, region, subRegion, tags, season, totalSlots,
     coldSite: isColdSite(region, tags), climateFamily: CLIMATE_FAMILY_BY_TYPE[region?.climateType] || 'temperate_open',
-    seed: view.seed ?? snapshot.seed ?? 'astaria-default' };
+    seed: view.seed ?? snapshot.seed ?? 'astaria-default',
+    signals: Object.freeze({
+      weatherNames: Object.freeze([snapshot.currentSubRegion?.special?.name, snapshot.currentRegion?.special?.name,
+        snapshot.localSurprise?.name, ...(snapshot.globalPhenomena || []).map(item => item?.name)].filter(Boolean)),
+      calmRegions: Number(snapshot.calmRegions ?? Object.values(snapshot.regions || {}).filter(region =>
+        !region?.hasDisaster && region?.special?.kind !== 'disaster' && Number(region?.axes?.intensity ?? 0) < 65).length)
+    }) };
 }
 
 function normalAxes(site, season) {
@@ -4490,6 +4612,18 @@ function normalAxes(site, season) {
 }
 
 function estimateSlot(site, slot, normal) {
+  const baseTime = site.view.time || {};
+  if (site.region?.id && Number.isSafeInteger(baseTime.totalDays)) {
+    const dt = dateFromTotalSlots(baseTime, slot);
+    const axes = simulateRegionAxes(site.seed, site.region, baseTime, slot, { subRegionId: site.subRegion?.id });
+    const weather = pickBaseWeather(site.seed, site.region, dt, axes, { whiteNight: Boolean(site.subRegion?.whiteNightPossible) });
+    const temperature = clampAxis100(axes.effectiveTemp), moisture = clampAxis100(axes.effectiveMoist), mana = clampAxis100(axes.effectiveMagic);
+    const intensity = clampAxis100(0.7 * Math.abs(temperature - 50) + 0.4 * Math.abs(moisture - 50));
+    const shelter = phenologyShelterBase(site.location, site.tags);
+    const dayOfMonth = dt.canonicalDay || (mod(Math.floor(slot / SLOTS_PER_DAY), 30) + 1);
+    return { temperature, moisture, mana, intensity, safety: clampAxis100(shelter - 0.15 * intensity),
+      weatherKind: weather.kind, weatherIcon: weather.icon, manaTide: dayOfMonth === 15 || dayOfMonth === 16, manaEbb: dayOfMonth === 30 || dayOfMonth === 1 };
+  }
   const day = Math.floor(slot / SLOTS_PER_DAY);
   const key = `phenology|${site.seed}|${site.region?.id || ''}|${site.subRegion?.id || ''}|${day}`;
   const jitter = (axis, spread) => (2 * rand01(`${key}|${axis}`) - 1) * spread;
@@ -4497,12 +4631,12 @@ function estimateSlot(site, slot, normal) {
   const dayOfMonth = mod(day, 30) + 1;
   const manaTide = dayOfMonth === 15 || dayOfMonth === 16;
   const manaEbb = dayOfMonth === 30 || dayOfMonth === 1;
-  const temperature = clampPhenology(normal.temperature + jitter('temperature', 9) + [0, 5, 1, -5][mod(slot, SLOTS_PER_DAY)]);
-  const moisture = clampPhenology(normal.moisture + jitter('moisture', 9));
-  const mana = clampPhenology(normal.mana + jitter('mana', 7) + (manaTide ? 12 : 0) - (manaEbb ? 12 : 0));
-  const intensity = clampPhenology(0.7 * Math.abs(temperature - 50) + 0.4 * Math.abs(moisture - 50) + jitter('intensity', 5));
+  const temperature = clampAxis100(normal.temperature + jitter('temperature', 9) + [0, 5, 1, -5][mod(slot, SLOTS_PER_DAY)]);
+  const moisture = clampAxis100(normal.moisture + jitter('moisture', 9));
+  const mana = clampAxis100(normal.mana + jitter('mana', 7) + (manaTide ? 12 : 0) - (manaEbb ? 12 : 0));
+  const intensity = clampAxis100(0.7 * Math.abs(temperature - 50) + 0.4 * Math.abs(moisture - 50) + jitter('intensity', 5));
   const shelter = phenologyShelterBase(site.location, site.tags);
-  return { temperature, moisture, mana, intensity, safety: clampPhenology(shelter - 0.15 * intensity),
+  return { temperature, moisture, mana, intensity, safety: clampAxis100(shelter - 0.15 * intensity),
     manaTide, manaEbb };
 }
 
@@ -4510,7 +4644,7 @@ function overlayReadings(estimate, view, creaturePicked) {
   const axes = view.axes || view;
   const readings = { ...estimate };
   for (const axis of [...CLIMATE_AXES, 'safety', 'intensity']) {
-    if (Number.isFinite(axes[axis])) readings[axis] = clampPhenology(axes[axis]);
+    if (Number.isFinite(axes[axis])) readings[axis] = clampAxis100(axes[axis]);
   }
   readings.weatherKind = typeof view.weather === 'string' ? view.weather : view.weather?.kind;
   readings.weatherIcon = view.weather?.icon;
@@ -4566,30 +4700,47 @@ function pressureDrivers({ temperature, moisture, mana, intensity, safety }, nor
   };
 }
 
-function advancePressure(state, base, pulse) {
-  const previous = state.value;
-  if (state.cooldown > 0) {
-    state.value *= COOLDOWN_DECAY;
-    state.cooldown--;
-    state.released = false;
+function advancePressure(state, base, pulse, options = {}) {
+  const next = { ...state };
+  const previous = next.value;
+  const releaseSeverity = ['severe','extreme'].includes(options.pickedSeverity) ? options.pickedSeverity : null;
+  const releaseDriver = options.pickedDriver && Number(options.pickedMin) >= SEVERE_THRESHOLD ? options.pickedDriver : null;
+  const drive = Math.max(0, Math.min(MAX_DRIVE, Number(base) + Math.max(0, pulse)));
+  const retention = Math.max(MIN_RETENTION, 1 - BASE_DECAY - RELIEF_GAIN * Math.max(0, -pulse));
+  next.value = clampSlotValue(previous * retention + DRIVE_GAIN * drive * Math.max(0, 1 - previous / PRESSURE_CAP));
+  let releaseEvent = null;
+  if (releaseSeverity && releaseDriver === state.id) {
+    next.value = clampSlotValue(next.value * RELEASE_DAMPING[releaseSeverity]);
+    next.justReleased = true;
+    next.receding = RECEDING_SLOTS_BY_SEVERITY[releaseSeverity];
+    next.releaseSeverity = releaseSeverity;
+    releaseEvent = { slot: next.id, severity: releaseSeverity, value: next.value };
   } else {
-    const drive = clampPhenology(base + Math.max(0, pulse), 0, MAX_DRIVE);
-    const retention = Math.max(MIN_RETENTION, 1 - BASE_DECAY - RELIEF_GAIN * Math.max(0, -pulse));
-    state.value = clampPhenology(previous * retention + DRIVE_GAIN * drive * Math.max(0, 1 - previous / PRESSURE_CAP));
-    state.released = state.value >= RELEASE_THRESHOLD;
-    if (state.released) state.cooldown = COOLDOWN_SLOTS;
+    next.justReleased = false;
+    if (!options.currentSlot && next.receding > 0) next.receding--;
+    if (!next.receding) next.releaseSeverity = null;
   }
-  const change = state.value - previous;
-  state.trend = change >= 0.5 ? 'rising' : change <= -0.5 ? 'falling' : 'steady';
+  next.released = Boolean(next.value >= LEGACY_HIGH_THRESHOLD || next.justReleased);
+  next.highStreak = next.value >= SUPERCRITICAL_VALVE && !releaseEvent ? (next.highStreak || 0) + 1 : 0;
+  if (next.highStreak >= SUPERCRITICAL_STREAK_LIMIT) {
+    next.value = clampSlotValue(next.value * 0.82);
+    next.highStreak = 0;
+    next.supercriticalRelease = true;
+  } else next.supercriticalRelease = false;
+  next.cooldown = next.receding;
+  const change = next.value - previous;
+  next.trend = change >= 0.5 ? 'rising' : change <= -0.5 ? 'falling' : 'steady';
+  return { state:next, releaseEvent, highStreak:next.highStreak };
 }
 
 // Historical samples can be flat readings, environment views, or floor records with a snapshot.
 // Timestamped samples use their actual slot. Undated sequences are ordered oldest to newest.
-function historyBySlot(history, site) {
+function historyBySlot(history, site, options = {}) {
   const bySlot = new Map();
   if (!Array.isArray(history)) return bySlot;
+  const cutoff = options.msgId == null ? null : Number(options.msgId);
   history.forEach((row, index) => {
-    if (!row) return;
+    if (!row || (cutoff != null && row.msgId != null && Number(row.msgId) >= cutoff)) return;
     const view = environmentOf(row.snapshot || row);
     const location = view.location;
     if (location?.regionId && location.regionId !== site.location.regionId) return;
@@ -4597,15 +4748,17 @@ function historyBySlot(history, site) {
     const slot = view.time?.totalSlots ?? view.totalSlots ?? row.totalSlots ?? (site.totalSlots - history.length + index);
     if (!Number.isSafeInteger(slot) || slot < site.totalSlots - MAX_REPLAY_SLOTS || slot > site.totalSlots) return;
     const creaturePicked = row.creaturePicked?.length ? row.creaturePicked : bySlot.get(slot)?.creaturePicked;
-    bySlot.set(slot, { view, creaturePicked });
+    bySlot.set(slot, { view, creaturePicked, phenomenaPicked: row.phenomenaPicked || [] });
   });
   return bySlot;
 }
 
-function replayPressure(snapshot, site, history, extensions) {
-  const bySlot = historyBySlot(history, site);
+function replayPressure(snapshot, site, history, extensions, options = {}) {
+  const bySlot = historyBySlot(history, site, options);
+  const releases = [];
+  let supercritical = 0;
   const slots = Object.fromEntries(SLOT_IDS.map(id => [id, {
-    id, ...SLOT_CONFIG[id], releaseThreshold: RELEASE_THRESHOLD, value: 0, trend: 'steady', cooldown: 0, released: false
+    id, ...SLOT_CONFIG[id], releaseThreshold: LEGACY_HIGH_THRESHOLD, value: 0, trend: 'steady', cooldown: 0, receding: 0, justReleased: false, released: false, highStreak: 0, releaseSeverity: null
   }]));
   const oldest = [...bySlot.keys()].reduce((start, slot) => Math.min(start, slot), site.totalSlots - HISTORY_SLOTS);
   let current;
@@ -4614,8 +4767,11 @@ function replayPressure(snapshot, site, history, extensions) {
     const isCurrent = offset === 0;
     const normal = normalAxes(site, isCurrent ? site.season : slotSeason(slot));
     const sample = bySlot.get(slot);
-    const estimate = estimateSlot(site, slot, normal);
     const view = isCurrent ? site.view : sample?.view || {};
+    const hasHistoricalAxes = !isCurrent && view.axes && CLIMATE_AXES.every(axis => Number.isFinite(view.axes[axis]));
+    const estimate = hasHistoricalAxes ? { temperature:view.axes.temperature, moisture:view.axes.moisture, mana:view.axes.mana,
+      intensity:Number.isFinite(view.axes.intensity)?view.axes.intensity:0, safety:Number.isFinite(view.axes.safety)?view.axes.safety:0,
+      manaTide:view.celestial?.blueMoon?.manaTide ?? view.manaTide, manaEbb:view.celestial?.blueMoon?.manaEbb ?? view.manaEbb } : estimateSlot(site, slot, normal);
     const creaturePicked = isCurrent ? snapshot.creaturePicked ?? sample?.creaturePicked : sample?.creaturePicked;
     const readings = overlayReadings(estimate, view, creaturePicked);
     const drivers = pressureDrivers(readings, normal, site.coldSite);
@@ -4628,20 +4784,31 @@ function replayPressure(snapshot, site, history, extensions) {
     if (isCurrent) current = readings;
     for (const id of SLOT_IDS) {
       const pulse = eventPulses.reduce((sum, event) => sum + (event[id] ?? 0), weatherPulse[id] ?? 0);
-      advancePressure(slots[id], drivers[id], pulse);
+      const picked = !isCurrent && (sample?.phenomenaPicked || []).map(id => options.pickedEntries?.find(entry => entry.id === id)).find(Boolean);
+      const driver = picked?.rule?.slotGates?.[0];
+      const driverMin = driver?.min ?? (driver?.stage === 'high' ? LEGACY_HIGH_THRESHOLD : null);
+      const advanced = advancePressure(slots[id], drivers[id], pulse, { currentSlot:isCurrent, pickedSeverity:picked?.rule?.severity, pickedDriver:driver?.slot, pickedMin:driverMin });
+      slots[id] = advanced.state;
+      if (advanced.releaseEvent) releases.push(advanced.releaseEvent);
+      if (slots[id].supercriticalRelease) supercritical++;
     }
   }
-  return { slots, current };
+  return { slots, current, releases, supercritical };
 }
 
 // Both public evaluators accept a world snapshot or its environment view and optional prior samples.
-function computePressureSlots(snapshot = {}, history) {
-  return replayPressure(snapshot, readSite(snapshot), history).slots;
+function computePressureSlots(snapshot = {}, history, extensions, options) {
+  return replayPressure(snapshot, readSite(snapshot), history, extensions, options).slots;
 }
 
-function evaluatePhenology(snapshot = {}, history, extensions, catalog) {
+function evaluatePhenology(snapshot = {}, history, extensions, catalog, options = {}) {
   const site = readSite(snapshot);
-  const { slots, current } = replayPressure(snapshot, site, history, extensions);
+  const activeEffects=options.blackboard?.activeCrossTickEffects||[];
+  const offsets=Object.create(null);
+  for(const effect of activeEffects)if(typeof effect.axis==='string'&&Number.isFinite(effect.offset))offsets[effect.axis]=(offsets[effect.axis]||0)+effect.offset;
+  const pickedEntries = catalog?.all?.length ? catalog.all : [];
+  const { slots, current, releases, supercritical } = replayPressure(snapshot, site, history, extensions, { ...options, msgId: options.turnCtx?.msgId ?? options.msgId, pickedEntries });
+  for(const [axis,value] of Object.entries(offsets))if(axis.startsWith('slot.')&&slots[axis.slice(5)])slots[axis.slice(5)].value=Math.max(0,Math.min(SLOT_VALUE_MAX,slots[axis.slice(5)].value+value));
   const entries = (catalog?.all?.length ? [] : PHENOLOGY_PROTOTYPES).concat(extensions?.prototypes() || []).map(({ matchesSite, requirements: bounds, ...entry }) => {
     const requirements = bounds.map(bound => {
       const { value } = slots[bound.slot];
@@ -4653,9 +4820,71 @@ function evaluatePhenology(snapshot = {}, history, extensions, catalog) {
     return { ...entry, requirements, siteMatches, active: siteMatches && requirements.every(requirement => requirement.met) };
   });
   if (catalog?.all) entries.push(...catalog.all.map(e => evaluatePhenomenaRule(e,site,slots)));
-  const active = entries.filter(entry => entry.active);
-  const worldTags = [...new Set(active.flatMap(entry => entry.worldTags))];
-  return { slots, entries, active, worldTags, projection: projectPhenology(site, slots) };
+  let active = entries.filter(entry => entry.active);
+  const msgId = options.turnCtx?.msgId ?? options.msgId;
+  const priorFloors = Array.isArray(history) ? history.filter(row => row?.msgId != null && (msgId == null || Number(row.msgId) < Number(msgId))).sort((a,b) => Number(b.msgId) - Number(a.msgId)) : [];
+  const pickedHistory = priorFloors.flatMap(row => (row.phenomenaPicked || []).map(id => ({ id, row })));
+  const slotDistance = row => {
+    const pastTime = row.snapshot?.time || row.snapshot?.environment?.time || row.time || environmentOf(row.snapshot || row).time;
+    return Number.isSafeInteger(site.totalSlots) && Number.isSafeInteger(pastTime?.totalSlots)
+      ? Math.max(0, site.totalSlots - pastTime.totalSlots) : Math.max(0, (Number(msgId) - Number(row.msgId)) * SLOTS_PER_DAY);
+  };
+  const cooldownRemainingSlots = Object.fromEntries(active.map(entry => {
+    const cooldown = PHENO_COOLDOWN_SLOTS[entry.rule?.severity] || 0;
+    const last = pickedHistory.find(item => item.id === entry.id);
+    return [entry.id, last ? Math.max(0, cooldown - slotDistance(last.row)) : 0];
+  }));
+  const lastExtreme = pickedHistory.find(item => catalog?.all?.find(entry => entry.id === item.id)?.rule?.severity === 'extreme'
+    && item.row.snapshot?.location?.regionId === site.location.regionId);
+  const regionGuardRemainingSlots = lastExtreme ? Math.max(0, EXTREME_REGION_GUARD_SLOTS - slotDistance(lastExtreme.row)) : 0;
+  const eligible = active.filter(entry => !options.poolPolicy?.mutedIds?.includes(entry.id)
+    && !(entry.rule?.slotGates || []).some(g => g.stage === 'mid' && slots[g.slot]?.receding > 0)
+    && cooldownRemainingSlots[entry.id] <= 0
+    && !(regionGuardRemainingSlots > 0 && entry.rule?.severity === 'extreme')
+    && !(site.location.sanctuary && entry.rule?.valence !== 'good' && entry.rule?.allowSanctuary !== true && entry.rule?.globalScope !== 'always'));
+  const unlocked = options.journalState?.unlocked || {};
+  const globalMode = options.poolPolicy?.global?.unlockedMode;
+  const rows = eligible.map(entry => {
+    const mode = options.poolPolicy?.modes?.[entry.id];
+    let multiplier = mode === 'down' || mode === 'downweight' ? BLACKLIST_WEIGHT : mode === 'up' || mode === 'upweight' ? POOL_BOOST_WEIGHT : 1;
+    if (unlocked[entry.id] && globalMode === 'mute') multiplier = 0;
+    else if (unlocked[entry.id] && globalMode === 'downweight') multiplier *= BLACKLIST_WEIGHT;
+    return { entry, weight: Math.max(0, Number(entry.baseWeight ?? entry.rule?.weight ?? 1) * multiplier) };
+  }).filter(row => row.weight > 0);
+  const sampled = Boolean(options.turnCtx?.pureChassisMode) || options.sampled === true || options.pickRoll != null || msgId != null;
+  const pickedRow = sampled && !options.turnCtx?.pureChassisMode && options.poolPolicy?.enabled !== false
+    ? pickPoolRow([...rows, { entry:null, id:'__empty__', weight:PHENOLOGY_EMPTY_WEIGHT }],
+      Number.isFinite(Number(options.pickRoll)) ? Number(options.pickRoll) : rand01(`pheno_pick|${site.seed}|${site.location.regionId || ''}|${site.location.subRegionId || ''}|${site.totalSlots}`),
+      rows.reduce((sum,row) => sum + row.weight, 0) + PHENOLOGY_EMPTY_WEIGHT) : null;
+  const picked = pickedRow?.entry || null;
+  const driver = picked?.rule?.slotGates?.[0];
+  const driverMin = driver?.min;
+  if (picked && ['severe','extreme'].includes(picked.rule?.severity) && driver && Number(driverMin) >= SEVERE_THRESHOLD && slots[driver.slot]) {
+    const state = slots[driver.slot];
+    state.value = clampSlotValue(state.value * RELEASE_DAMPING[picked.rule.severity]);
+    state.justReleased = true; state.released = true;
+    state.receding = RECEDING_SLOTS_BY_SEVERITY[picked.rule.severity]; state.cooldown = state.receding;
+    state.releaseSeverity = picked.rule.severity;
+    state.highStreak = 0;
+    releases.push({ slot:driver.slot, severity:picked.rule.severity, value:state.value, pickedId:picked.id });
+    for (const entry of entries) {
+      const gate = entry.rule?.slotGates?.find(item => item.slot === driver.slot);
+      if (gate) {
+        const min = gate.min ?? ({low:45,mid:65,high:88}[gate.stage] ?? 0);
+        const max = gate.max ?? ({low:65,mid:88,high:Infinity}[gate.stage] ?? Infinity);
+        const value = slots[driver.slot].value;
+        const met = gate.stage === 'custom' && gate.min == null && gate.max == null || value >= min && value < max || gate.stage === 'high' && state.released;
+        const requirement = entry.requirements?.find(item=>item.slot===driver.slot);
+        if (requirement) Object.assign(requirement,{value,min,max,met,ratio:met?1:min?Math.min(1,value/min):0});
+        entry.active = entry.siteMatches && entry.requirements.every(item=>item.met);
+      }
+    }
+    active = entries.filter(entry=>entry.active);
+  }
+  const crossTickEffects=picked?.rule?.severity==='extreme'&&picked.rule.aftermath?phenoParseCrossTickEffects(picked.rule.aftermath).map((effect,index)=>({id:`${picked.id}:${index}`,...effect,createdAt:site.totalSlots,expiresAt:site.totalSlots+effect.duration,source:picked.id})):[];
+  const aftermathCue=crossTickEffects.length?`余势牵动：${picked.name}留下${picked.rule.aftermath}，持续至后续时序消散。`:'';
+  const worldTags = [...new Set(active.flatMap(entry => entry.worldTags || []))];
+  return { slots, entries, active, eligible, picked, sampled, releases, supercritical, cooldownRemainingSlots, regionGuardRemainingSlots, worldTags, crossTickEffects, aftermathCue, ecologyMultiplier:Number(options.blackboard?.ecologyMultiplier??1), projection: projectPhenology(site, slots) };
 }
 
 function projectPhenology({ climateFamily, location }, slots) {
@@ -4699,8 +4928,12 @@ function createPhenologyExtensions() {
 
 function createPhenologyDomain(extensions) {
   return { id: 'phenology', label: '现象', version: 1, worldbook: {parseEntries:parsePhenomenaEntries,includeDisabled:true}, consumes: ['weather', 'creature'],
-    evaluate: ({ upstream, history, snapshot,catalog }) => evaluatePhenology(upstream.creature?.pickedId
-      ? { ...snapshot, creaturePicked: [upstream.creature.pickedId] } : snapshot, history, extensions,catalog) };
+    evaluate: args => evaluateDomainPhenology(args, extensions, false),
+    evaluateSilent: args => evaluateDomainPhenology(args, extensions, true) };
+}
+function evaluateDomainPhenology({ upstream, history, snapshot, catalog, poolPolicy, journalState, turnCtx, blackboard }, extensions, silent) {
+  return evaluatePhenology(upstream.creature?.pickedId ? { ...snapshot, creaturePicked: [upstream.creature.pickedId] } : snapshot,
+    history, extensions, catalog, { poolPolicy, journalState, turnCtx: silent ? { ...turnCtx, pureChassisMode:true } : turnCtx, sampled:true, blackboard });
 }
 
 // ---- engine.js ----
@@ -6114,7 +6347,7 @@ function getRealismTokenStats(snapshot, extraOpts) {
   const text = extraOpts?.weatherText ?? (snapshot?.currentRegion ? buildPromptText(snapshot, extraOpts) : '');
   const chunks = { atmosBase: '', weatherLore: '', brief: '', phenology: '', memoShare: '', creature: extraOpts?.creatureText || '', customDomains: '' };
   let section = 'atmosBase';
-  const prototypeSummary = extraOpts?.phenology?.active?.[0]?.summary;
+  const prototypeSummary = extraOpts?.phenology?.picked?.summary ?? (!extraOpts?.phenology?.sampled ? extraOpts?.phenology?.active?.[0]?.summary : undefined);
   let inPhenomenon = false;
   for (const line of text.match(/[^\n]*\n|[^\n]+$/g) || []) {
     const value = line.trimEnd();
@@ -6300,10 +6533,11 @@ function buildPromptResult(snapshot, extraOpts) {
   const realismMode = (opt.realismMode === 'realism') ? 'realism' : 'atmosphere';
   lines.push(realismMode === 'realism' ? REALISM_RULE_BETA : REALISM_RULE_ATMOSPHERE);
   lines.push(`天象格式: 天象名必须用${bPair.open}精确全名${bPair.close}括起，普通词禁加。`);
-  const phenology = opt.phenology?.active?.[0];
+  const phenology = opt.phenology?.picked ?? (!opt.phenology?.sampled ? opt.phenology?.active?.[0] : null);
   const continued = opt.recentPhenomena?.has(phenology?.id) || false;
   const phenomenonText = formatPhenomenonForPrompt(phenology, continued, bPair);
   if (phenomenonText) lines.push(phenomenonText, PHENOMENON_DIRECTOR_BOUNDARY);
+  if(opt.phenology?.aftermathCue)lines.push(opt.phenology.aftermathCue);
   lines.push(STORY_YIELD_RULE, '</weather_current>');
 
   const recentLoreSet = opt.recentLoreNames instanceof Set
@@ -6491,6 +6725,24 @@ function buildCompactSnapshot(snapshot) {
   };
 }
 
+function buildThinFloorRecord(snapshot, { msgId, phenomenaPicked, creaturePicked, creatureScene, domains } = {}) {
+  const compact=buildCompactSnapshot(snapshot);
+  const sourceEnvironment=compact?.environment||{};
+  const environment=Object.fromEntries(['schemaVersion','seed','location','time','axes','ecology','weather','celestial','hasDisaster','specialKind','extraAxes','anomalies','localSurpriseKind','droughtWarn','forecastNextKind']
+    .filter(key=>sourceEnvironment[key]!==undefined).map(key=>[key,sourceEnvironment[key]]));
+  if(environment.extraAxes)environment.extraAxes=Object.fromEntries(Object.entries(environment.extraAxes).filter(([key])=>!['tempOff','moistOff','magicOff'].includes(key)));
+  const thin={ thinVersion:2, msgId, snapshot:compact?{
+    version:compact.version,time:compact.time,location:compact.location,environment,
+    celestial:compact.celestial,hasDisaster:compact.environment?.hasDisaster,specialKind:compact.environment?.specialKind,
+    localSurprise:compact.localSurprise,seed:snapshot?.seed ?? compact.environment?.seed
+  }:null };
+  if(phenomenaPicked?.length)thin.phenomenaPicked=[...phenomenaPicked];
+  if(creaturePicked?.length)thin.creaturePicked=[...creaturePicked];
+  if(creatureScene)thin.creatureScene=creatureScene;
+  if(domains)thin.domains=domains;
+  return thin;
+}
+
 function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, readSilentCreature, turn) {
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
   if (typeof h.getVariables !== 'function' || (typeof h.insertOrAssignVariables !== 'function' && typeof h.replaceVariables !== 'function')) return false;
@@ -6508,7 +6760,9 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
   // Store new history as a capped array. TavernHelper deep-merges objects, so
   // deleting old object keys (or writing null tombstones) still leaves dead keys
   // growing forever. Arrays are scalar-replaced by the host and remain bounded.
-  let history = readWeatherHistory(chatVars).filter(row => msgId == null || Number(row.msgId) <= Number(msgId));
+  const allHistory = readWeatherHistory(chatVars);
+  const priorSameFloor = msgId == null ? null : allHistory.find(row => Number(row.msgId) === Number(msgId));
+  let history = allHistory.filter(row => msgId == null || Number(row.msgId) < Number(msgId));
   const recentLoreNames = collectRecentFullLoreNames(history, msgId);
   const evaluated = turn?.evaluate(history, chatVars);
   const creature = evaluated ? evaluated.outputs.creature : pureChassisMode
@@ -6533,15 +6787,16 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
 
   if (msgId != null && isFinite(Number(msgId))) {
     const id = Number(msgId);
-    const prior = history.find(item => Number(item.msgId) === id);
+    const prior = history.find(item => Number(item.msgId) === id) || priorSameFloor;
     const sameScene = creature?.scene && creature.scene.key === prior?.creatureScene?.key;
     const creaturePicked = creature?.pickedId ? [creature.pickedId]
       : sameScene || !creature?.enabled ? prior?.creaturePicked || [] : [];
     history = history.filter(item => Number(item.msgId) !== id);
-    const floor = { msgId: id, snapshot: compact, loreFull: promptRes.fullDeliveredNames };
+    const floor = { ...buildThinFloorRecord(snapshot, { msgId:id, phenomenaPicked:phenology?.picked?.id?[phenology.picked.id]:[], creaturePicked,
+      creatureScene:creature?.scene, domains:evaluated?.outputs ? Object.fromEntries(Object.entries(evaluated.outputs).map(([key,value])=>[key,{picked:value?.picked?.id || value?.pickedId || null}])) : undefined }),
+      ...(phenology?.crossTickEffects?.length?{crossTickEffects:phenology.crossTickEffects}:{}),
+      loreFull:promptRes.fullDeliveredNames };
     if (promptRes.phenomenonFull) floor.phenomenonFull = promptRes.phenomenonFull;
-    if (creaturePicked.length) floor.creaturePicked = creaturePicked;
-    if (creature?.scene) floor.creatureScene = creature.scene;
     if (creature?.revealedId) floor.creatureRevealed = creature.revealedId;
     if (reduced && Object.keys(reduced.floors).length) floor.domains = reduced.floors;
     history.push(floor);
@@ -8087,6 +8342,34 @@ const CREATURE_RECENT_WEIGHT = 0.15;
 const CREATURE_POOL_MODES = new Set(['up', 'normal', 'down']);
 
 const COOLDOWN_TURNS = 5;
+function computeEcologyMultiplier(entry, blackboard) {
+  const pull=entry?.rule?.companion_pull;
+  if(!pull||typeof pull!=='object'||!entry.trophicRole&&!entry.sociality)return 1;
+  const targets=Array.isArray(pull.targets)?pull.targets:[];
+  const known=new Set(['predator','prey','scavenger','herbivore','carnivore','omnivore','pack','solitary','flock','herd']);
+  const target=entry.trophicRole||entry.sociality;
+  if(!known.has(target)||!targets.includes(target))return 1;
+  const value=Number(pull.multiplier);
+  if(!Number.isFinite(value))return 1;
+  const multiplier=Math.max(0.5,Math.min(1.5,value));
+  const context=blackboard?.ecology||{};
+  const axis=pull.signal||'vitality';
+  const score=Number(context[axis]);
+  if(!Number.isFinite(score))return 1;
+  const bounds=Array.isArray(pull.range)?pull.range:[0,100];
+  return score>=Number(bounds[0])&&score<=Number(bounds[1])?multiplier:1;
+}
+function computeCompanionEnvironmentModifier(entry, blackboard) {
+  const pull=entry?.rule?.companion_pull;
+  if(entry?.rule?.authorityTier!=='apex_sovereign'||!pull||typeof pull!=='object')return null;
+  const axis=pull.axis;
+  if(!['temperature','moisture','mana','safety','intensity'].includes(axis))return null;
+  const offset=Number(pull.offset);
+  if(!Number.isFinite(offset))return null;
+  const current=Number(blackboard?.base?.environment?.axes?.[axis]??0);
+  const value=Math.max(0,Math.min(100,current+Math.max(-20,Math.min(20,offset))));
+  return {axes:{[axis]:value}};
+}
 
 function creatureSceneKey(snapshot) {
   const view = snapshot?.environment || snapshot;
@@ -8110,7 +8393,8 @@ function creatureResidence(history, msgId, turn, sceneKey) {
   return { key: sceneKey, turn: turn - (Number(msgId) - Number(legacy.msgId)), msgId: Number(legacy.msgId), id: legacy.creaturePicked[0] };
 }
 
-function computeCreaturePool(entries, snapshot, { enabled, msgId, turnIndex, history, unlocked, poolModes, mutedIds, unlockedMode } = {}) {
+function computeCreaturePool(entries, snapshot, { enabled, msgId, turnIndex, history, unlocked, poolModes, mutedIds, unlockedMode, blackboard } = {}) {
+  const normalizedBlackboard=blackboard||{};
   const modes = Object.entries(poolModes || {});
   const boosted = new Set(modes.filter(([, mode]) => mode === 'up').map(([id]) => id));
   const explicit = new Set(modes.filter(([, mode]) => CREATURE_POOL_MODES.has(mode)).map(([id]) => id));
@@ -8127,6 +8411,7 @@ function computeCreaturePool(entries, snapshot, { enabled, msgId, turnIndex, his
   let total = 0;
   const rows = entries.map(entry => {
     const assessment = evaluateCreature(entry, snapshot || {});
+    const ecologyMultiplier=computeEcologyMultiplier(entry,normalizedBlackboard);
     const { codexId } = entry;
     const isMuted = mutedSet.has(codexId);
     const isRecent = recent.has(codexId);
@@ -8142,7 +8427,7 @@ function computeCreaturePool(entries, snapshot, { enabled, msgId, turnIndex, his
     const poolMultiplier = poolBlock ? 0 : policyMultiplier * historyMultiplier;
     const weight = assessment.weight * poolMultiplier;
     total += weight;
-    return { ...assessment, entry, weight, poolBlock, poolMode, basePoolMode, poolMultiplier, policyMultiplier, historyMultiplier };
+    return { ...assessment, entry, weight, ecologyMultiplier, poolBlock, poolMode, basePoolMode, poolMultiplier, policyMultiplier, historyMultiplier };
   });
   const candidates = rows.filter(row => row.weight > 0);
   const passCount = candidates.length;
@@ -8168,7 +8453,11 @@ function computeCreaturePool(entries, snapshot, { enabled, msgId, turnIndex, his
   const selected = canRoll && rand01(`${rollKey}:gate`) < chance
     ? pickPoolRow(rows, rand01(`${rollKey}:pick`), total)?.entry || null : null;
   const scene = key && (locked ? residence : canRoll ? { key, turn, msgId: Number(msgId), id: selected?.codexId || null } : { key });
-  return { rows, selected, resident, scene, cooldownActive, ...poolSummary };
+  const selectedEntry=selected;
+  const ecologyMultiplier=selectedEntry ? computeEcologyMultiplier(selectedEntry,normalizedBlackboard) : 1;
+  const sceneEntry=selectedEntry || resident;
+  const environmentModifier=sceneEntry?.rule?.authorityTier==='apex_sovereign' ? computeCompanionEnvironmentModifier(sceneEntry,normalizedBlackboard) : null;
+  return { rows, selected, resident, scene, cooldownActive, ecologyMultiplier, environmentModifier, ...poolSummary };
 }
 
 function hasCreatureApproachIntent(text, entry) {
@@ -8353,7 +8642,7 @@ function buildCreaturePrompt(entry, bracketPair, opts = {}) {
   return sections.length ? `<creature_ecology>\n${[CREATURE_PROMPT_RULE, ...sections].join('\n')}\n</creature_ecology>` : '';
 }
 
-function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy, journalEvents }) {
+function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy, journalEvents, blackboard }) {
     const { msgId, allowCollect: collect, chat, prefs } = turnCtx;
     const state = { entries: catalog.all, enabled: poolPolicy.enabled, poolModes: poolPolicy.modes, mutedIds: poolPolicy.mutedIds };
     const events = [...journalEvents];
@@ -8375,9 +8664,9 @@ function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy,
       const index = new Map(state.entries.filter(entry => !entry.disabled).map(entry => [entry.name, entry]));
       for (const { term } of findBracketedLoreTerms(prose, [...index.keys()], '『』')) meet(index.get(term));
     }
-    const { rows, selected, resident, scene, cooldownActive, ...poolSummary } = computeCreaturePool(state.entries, snapshot, {
+    const { rows, selected, resident, scene, cooldownActive, ecologyMultiplier, environmentModifier, ...poolSummary } = computeCreaturePool(state.entries, snapshot, {
       enabled: state.enabled, msgId, turnIndex, history, unlocked: journal.unlocked,
-      poolModes: state.poolModes, mutedIds: state.mutedIds, unlockedMode: poolPolicy.global.unlockedMode
+      poolModes: state.poolModes, mutedIds: state.mutedIds, unlockedMode: poolPolicy.global.unlockedMode, blackboard
     });
     const revealing = resident && !scene.revealed && hasCreatureApproachIntent(userText, resident);
     const replayReveal = resident && scene.revealedAt === Number(msgId);
@@ -8397,7 +8686,7 @@ function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy,
     });
     const nextScene = revealing ? { ...scene, revealed: true, revealedAt: Number(msgId) } : scene;
     const view = { ...journal, rows, promptText, poolSummary, cooldownActive, playerTier: tier };
-    return { view, enabled: state.enabled, promptText, unlocked: journal.unlocked, events, scene: nextScene, pickedId: selected?.codexId, revealedId: reveal ? resident.codexId : null };
+    return { view, enabled: state.enabled, promptText, unlocked: journal.unlocked, events, scene: nextScene, pickedId: selected?.codexId, revealedId: reveal ? resident.codexId : null, ecologyMultiplier, environmentModifier };
   }
 
 function createCreatureDomain() {
@@ -9497,6 +9786,10 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens }) {
     const frozenSnapshot = domainFrozenDto(snapshot);
     const outputs = {};
     const journals = {};
+    const baseSnapshot={...snapshot,phenologyState:{slots:computePressureSlots(snapshot,history,null,{msgId:turnCtx.msgId})}};
+    let blackboard = buildBlackboardBase({ snapshot:baseSnapshot, history, extensions:null });
+    blackboard=domainFrozenDto({...blackboard,base:{...blackboard.base,pressure:Object.fromEntries(Object.entries(baseSnapshot.phenologyState.slots).map(([key,value])=>[key,value.value]))}});
+    let currentEnvView = projectLegacyEnvView(blackboard);
     const chat = turnCtx.recentChatText ?? turnCtx.chatHistory ?? turnCtx.chat;
     const recentChatText = readRecentSignalChat(chat ?? [turnCtx.recentAiTexts?.[0], turnCtx.recentUserTexts?.[0]], turnCtx.msgId);
     for (const spec of domains.ordered()) {
@@ -9505,13 +9798,20 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens }) {
       const events = pools.readJournal(spec.id, vars, turnCtx.msgId ?? -1);
       const journalState = pools.replay(spec.id, events);
       const silent = turnCtx.pureChassisMode && spec.skipSamplingInPureChassis;
-      const args = { turnCtx, envView, catalog, poolPolicy: policy, journalState, history,
+      const phaseSnapshot=domainFrozenDto({...frozenSnapshot,environment:currentEnvView});
+      const args = { turnCtx, envView:currentEnvView, blackboard, catalog, poolPolicy: policy, journalState, history,
         upstream: domainFrozenDto(Object.fromEntries(spec.consumes.map(id => [id, outputs[id]]))) };
-      const signalCtx = Object.freeze({ envView, snapshot: frozenSnapshot, upstream: args.upstream, phenologyState: args.upstream.phenology,
-        creatureCatalog: domains.getCatalog('creature'), recentChatText: Object.freeze(recentChatText) });
-      Object.assign(args, { snapshot: frozenSnapshot, signalCtx, journalEvents: domainFrozenDto(events) });
+      const signalCtx = Object.freeze({ envView:currentEnvView, blackboard, snapshot:frozenSnapshot, upstream:args.upstream, phenologyState:args.upstream.phenology,
+        creatureCatalog:domains.getCatalog('creature'), prevPhenomena:blackboard.prevPhenomena, activeCrossTickEffects:blackboard.activeCrossTickEffects,
+        recentChatText:Object.freeze(recentChatText) });
+      Object.assign(args, { snapshot: phaseSnapshot, signalCtx, journalEvents: domainFrozenDto(events) });
       const result = !policy.enabled || silent ? spec.evaluateSilent?.(args) : spec.evaluate(args);
       outputs[spec.id] = domainFrozenDto(result ?? {});
+      if(spec.id==='creature'){
+        blackboard=domainFrozenDto({...blackboard,ecology:{...blackboard.ecology,multiplier:Number(result?.ecologyMultiplier??1)}});
+        if(result?.environmentModifier)currentEnvView=domainFrozenDto({...currentEnvView,...result.environmentModifier,axes:{...currentEnvView.axes,...result.environmentModifier.axes},ecology:{...currentEnvView.ecology,...result.environmentModifier.ecology}});
+      }
+      if(spec.id==='phenology'&&Array.isArray(result?.crossTickEffects)) outputs.phenology=domainFrozenDto({...result,crossTickEffects:result.crossTickEffects,aftermathCue:result.aftermathCue||''});
       journals[spec.id] = { state: journalState, policy, silent };
     }
     return { outputs: Object.freeze(outputs), journals };
@@ -9657,8 +9957,16 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         getSnapshot: () => STATE.lastSnapshot,
         getFloorSnapshot(id, { computeFallback = false } = {}) {
           if (id == null || id === '' || !Number.isSafeInteger(Number(id)) || Number(id) < 0) return null;
-          return readWeatherHistory(varsNow()).find(row => Number(row.msgId) === Number(id))?.snapshot
-            || (computeFallback ? computeForMessage(Number(id), { persistSeed: false }) : null);
+          const row=readWeatherHistory(varsNow()).find(item=>Number(item.msgId)===Number(id));
+          if(row?.thinVersion===2){
+            const live=computeForMessage(Number(id),{persistSeed:false});
+            const thin=row.snapshot||{};
+            const restoredEnvironment=thin.environment?domainFrozenDto({...live.environment,...thin.environment,time:thin.environment.time||live.environment?.time,location:thin.environment.location||live.environment?.location,axes:thin.environment.axes||live.environment?.axes,ecology:thin.environment.ecology||live.environment?.ecology,weather:thin.environment.weather||live.environment?.weather,celestial:thin.environment.celestial||live.environment?.celestial}):live.environment;
+            return domainFrozenDto({...live,time:thin.time||live.time,location:thin.location||live.location,environment:restoredEnvironment,
+              celestial:thin.celestial||live.celestial,hasDisaster:thin.hasDisaster??live.hasDisaster,localSurprise:thin.localSurprise||live.localSurprise,seed:thin.seed||live.seed});
+          }
+          if(row?.snapshot)return domainFrozenDto(row.snapshot);
+          return computeFallback?domainFrozenDto(computeForMessage(Number(id),{persistSeed:false})):null;
         },
         getPrefs: prefsStore.snapshot,
         async patchPrefs(partial) {
@@ -9959,6 +10267,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
       let nextPhenology;
       let glow;
       const oldCreature = { ...STATE.creature };
+      const oldPhenology = STATE.phenology;
       let turn;
       try {
         turn = chatVars.run(() => {
@@ -9973,7 +10282,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
             if (!Array.isArray(vars[CREATURE_JOURNAL_KEY])) {
               h.insertOrAssignVariables({ [CREATURE_JOURNAL_KEY]: loadCreatureJournal(vars, firstInvalidFloor - 1) }, { type: 'chat' });
             }
-            chatVars.rollbackAfterFloor(firstInvalidFloor - 1, pools.journalKeys());
+            chatVars.rollbackAfterFloor(firstInvalidFloor - 1, pools.journalKeys(),{creatureEntries:STATE.creature.entries||[],replayCreature:replayCreatureJournal});
           }
           if (clearShareOnSync && loadMemoShare(h)) clearMemoShare(h);
           const snap = computeForMessage(msgId);
@@ -10041,6 +10350,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           if (!Object.hasOwn(oldCreature, key)) delete STATE.creature[key];
         }
         Object.assign(STATE.creature, oldCreature);
+        STATE.phenology = oldPhenology;
         throw e;
       }
       firstInvalidFloor = null;
@@ -10400,7 +10710,10 @@ function createInitialUiState(defaultBracket) {
   return {
     doc: null, canvas: null, overlayHost: null, svg: null, eternalVeil: null, fxCanvas: null,
     badgesHost: null, toolbar: null, settingsPop: null, modulesPop: null, astroBar: null,
-    detailCard: null, codexModal: null, subRegPop: null, refEls: [], markerById: {}, markerIdx: {},
+    detailCard: null, codexModal: null, subRegPop: null, geoSvg: null, refEls: [], mapMarkers: [], markerById: {}, markerIdx: {},
+    subRegHighlightOn: false, activeHighlightSubId: '', activeHighlightRegionAll: false,
+    lassoOpen: false, lassoMode: false, lassoPanMode: false, lassoSpaceHeld: false, geoAuditMode: false,
+    lassoHitLayer: null, lassoDock: null, lassoWidth: 376, lassoHeight: 520,
     placeNamesById: {}, k: 0, ox: 0, oy: 0, estimated: false, estSize: null, msgId: null,
     snapshot: null, selectedRegionId: null, forecastMode: false, settingsOpen: false, modulesOpen: false,
     subRegOpen: false, subRegRegionId: '', detailSubRegionMap: {}, toolbarCollapsed: true,
@@ -10833,30 +11146,95 @@ function syncThemeVariablesTo(targetEl, sourceDoc, host) {
 }
 
 function setupMapRefs(host, UI) {
-  const hostEl = UI && UI.overlayHost;
-  const doc = UI && UI.doc;
-  if (!hostEl || !doc) return [];
+  if (!UI) return [];
+  const hostEl = UI.overlayHost;
+  const doc = UI.doc;
   let markers = [];
   try {
     const chr = host && typeof host.getVariables === 'function' ? host.getVariables({ type: 'character' }) : null;
     if (chr && Array.isArray(chr.map_markers)) markers = chr.map_markers;
   } catch (e) { markers = []; }
+
+  const wraps = (hostEl && typeof hostEl.querySelectorAll === 'function')
+    ? Array.from(hostEl.querySelectorAll('.openseadragon-overlay-wrapper'))
+    : [];
+  const wrapById = new Map();
+  const wrapsByNormName = new Map();
+  for (const el of wraps) {
+    const wName = (el.textContent || '').trim();
+    let mid = '';
+    try {
+      if (el.dataset && el.dataset.markerId) mid = String(el.dataset.markerId);
+      else {
+        const inner = el.querySelector ? el.querySelector('[data-marker-id]') : null;
+        if (inner && inner.dataset && inner.dataset.markerId) mid = String(inner.dataset.markerId);
+      }
+    } catch (e) { /* ignore */ }
+    if (mid && !wrapById.has(mid)) wrapById.set(mid, el);
+    const nk = norm(wName);
+    if (nk) {
+      if (!wrapsByNormName.has(nk)) wrapsByNormName.set(nk, []);
+      wrapsByNormName.get(nk).push(el);
+    }
+    const sk = norm(stripParen(wName));
+    if (sk && sk !== nk) {
+      if (!wrapsByNormName.has(sk)) wrapsByNormName.set(sk, []);
+      wrapsByNormName.get(sk).push(el);
+    }
+  }
+
   const byName = {}, byId = {};
-  for (const m of markers) {
+  const fullMarkers = [];
+  const usedDomEls = new Set();
+  for (let idx = 0; idx < markers.length; idx++) {
+    const m = markers[idx];
     if (!m || !m.name || !m.position) continue;
     const nx = num(m.position.nx), ny = num(m.position.ny);
     if (nx == null || ny == null) continue;
-    const rec = { nx, ny, id: m.id ? String(m.id) : '', name: String(m.name), group: String(m.group || '') };
-    const k = norm(m.name);
-    if (k && !byName[k]) byName[k] = rec;
-    const stem = norm(stripParen(m.name));
-    if (stem && !byName[stem]) byName[stem] = rec;
-    if (rec.id) byId[rec.id] = rec;
+    const rawName = String(m.name);
+    const rawStem = stripParen(rawName);
+    const normName = norm(rawName);
+    const normStem = norm(rawStem);
+    const idStr = m.id ? String(m.id) : '';
+    let domEl = (idStr && wrapById.get(idStr)) || null;
+    if (!domEl && normName && wrapsByNormName.has(normName)) {
+      const cands = wrapsByNormName.get(normName);
+      domEl = cands.find(el => !usedDomEls.has(el)) || cands[0] || null;
+    }
+    if (!domEl && normStem && wrapsByNormName.has(normStem)) {
+      const cands = wrapsByNormName.get(normStem);
+      domEl = cands.find(el => !usedDomEls.has(el)) || cands[0] || null;
+    }
+    if (domEl) usedDomEls.add(domEl);
+
+    const item = {
+      idx,
+      id: idStr,
+      name: rawName,
+      stem: rawStem,
+      normName,
+      normStem,
+      group: String(m.group || ''),
+      nx,
+      ny,
+      domEl
+    };
+    fullMarkers.push(item);
+
+    const rec = { nx, ny, id: idStr, name: rawName, group: item.group };
+    if (normName && !byName[normName]) byName[normName] = rec;
+    if (normStem && !byName[normStem]) byName[normStem] = rec;
+    if (idStr) byId[idStr] = rec;
   }
+  UI.mapMarkers = fullMarkers;
   UI.markerIdx = byName;
   UI.markerById = byId;
 
-  const wraps = Array.from(hostEl.querySelectorAll('.openseadragon-overlay-wrapper'));
+  if (!hostEl || !doc) {
+    UI.refEls = [];
+    return [];
+  }
+
   const all = [];
   for (const el of wraps) {
     const name = (el.textContent || '').trim();
@@ -10916,6 +11294,36 @@ function estimateMapTransform(UI, imgW = 4864, imgH = 2774) {
   UI.oy = (H - fitH) / 2;
   UI.estSize = { w: W, h: H };
   return true;
+}
+
+function normToCanvasPx(UI, nx, ny, imgW = 4864, imgH = 2774) {
+  const k = Number(UI && UI.k) || 0;
+  const ox = Number(UI && UI.ox) || 0;
+  const oy = Number(UI && UI.oy) || 0;
+  return [k * (Number(nx) * imgW) + ox, k * (Number(ny) * imgH) + oy];
+}
+
+function clientToCanvasPx(UI, clientX, clientY) {
+  const canvas = UI && UI.canvas;
+  if (!canvas || typeof canvas.getBoundingClientRect !== 'function') return null;
+  const rect = canvas.getBoundingClientRect();
+  if (!rect || rect.width <= 0 || rect.height <= 0) return null;
+  const cw = canvas.clientWidth || canvas.offsetWidth || rect.width;
+  const ch = canvas.clientHeight || canvas.offsetHeight || rect.height;
+  const px = (clientX - rect.left) * (cw / rect.width);
+  const py = (clientY - rect.top) * (ch / rect.height);
+  return [px, py];
+}
+
+function canvasPxToNorm(UI, px, py, imgW = 4864, imgH = 2774) {
+  const k = Number(UI && UI.k);
+  if (!Number.isFinite(k) || Math.abs(k) < 1e-9) return null;
+  const nx = (px - (Number(UI.ox) || 0)) / (k * imgW);
+  const ny = (py - (Number(UI.oy) || 0)) / (k * imgH);
+  return [
+    Math.max(0, Math.min(1, Number(nx.toFixed(6)))),
+    Math.max(0, Math.min(1, Number(ny.toFixed(6))))
+  ];
 }
 
 // ---- ui/host/gestureKit.js ----
@@ -11513,7 +11921,7 @@ function getAwMapHudCss() {
         flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
         -webkit-overflow-scrolling: touch; padding: 8px 10px 10px;
       }
-      #__aw_subreg_pop__ {
+      #__aw_subreg_pop__, .aw-geo-dev-dock {
         z-index: 8932; --aw-window-width: 340px;
         --aw-window-height: 420px;
         height: var(--aw-window-max-height);
@@ -11526,13 +11934,13 @@ function getAwMapHudCss() {
         backdrop-filter: blur(6px);
         pointer-events: auto; overflow: hidden;
       }
-      #__aw_subreg_pop__.aw-card--resizing {
+      #__aw_subreg_pop__.aw-card--resizing, .aw-geo-dev-dock.aw-card--resizing {
         border-color: var(--theme-primary-bg, #8b3a2b);
         box-shadow: 0 0 0 2px color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 30%, transparent), 0 10px 28px rgba(0,0,0,0.4);
       }
       .aw-subreg-head {
         flex-shrink: 0;
-        display: flex; align-items: center; justify-content: space-between; gap: 6px;
+        display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;
         padding: 9px 11px 7px;
         border-bottom: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 40%, transparent);
         background: var(--aw-sub-head-bg, transparent);
@@ -12064,6 +12472,20 @@ function getAwMapHudCss() {
         color: var(--theme-primary-text, #fffaf0);
         border-color: var(--theme-primary-bg, #8b3a2b);
       }
+      .aw-subreg-row--hl {
+        border-color: #d97706 !important;
+        box-shadow: 0 0 0 1px rgba(217, 119, 6, 0.35), 0 4px 12px rgba(217, 119, 6, 0.14);
+      }
+      .aw-geo-dev-dock {
+        --aw-window-width: 376px;
+        --aw-window-height: 520px;
+        z-index: 8934;
+        padding: 0;
+        overflow: hidden;
+        flex-direction: column;
+      }
+      .aw-geo-envelope { transition: fill-opacity 0.18s ease; }
+      .aw-geo-pin-halo { filter: drop-shadow(0 0 4px rgba(245, 158, 11, 0.45)); }
       @media (max-width: 720px) {
         #__aw_toolbar__ { top: 8px; right: 8px; gap: 4px; max-width: calc(100% - 20px); }
         #__aw_toolbar__ .aw-btn { padding: 3px 8px; font-size: 10.5px; }
@@ -12431,6 +12853,19 @@ function getAwCodexCss() {
         grid-template-columns: repeat(var(--aw-gauge-count, 5), minmax(0, 1fr));
         gap: 10px;
       }
+      .aw-phenology-column.is-supercritical {
+        border-color: rgba(217, 119, 6, 0.72);
+        box-shadow: 0 0 0 1px rgba(217, 119, 6, 0.28), 0 0 10px rgba(185, 28, 28, 0.20);
+      }
+      .aw-phenology-column.is-supercritical > strong {
+        color: #b91c1c;
+        text-shadow: 0 0 6px rgba(217, 119, 6, 0.35);
+      }
+      .aw-tag-pill[data-aw-pheno-cooldown="1"] {
+        color: #7c4a15;
+        background: rgba(180, 115, 45, 0.16);
+        border: 1px solid rgba(140, 88, 40, 0.38);
+      }
       .aw-dir-group-hdr {
         flex-shrink: 0;
         display: flex; align-items: center; justify-content: space-between; gap: 6px;
@@ -12700,7 +13135,7 @@ function getAwStudioCss() {
 
 // ---- ui/styles/uiStyles.js ----
 // Stylesheet registry aggregator for Map Overlay, Weather Forecast, Codex & Unitized Workbench UI.
-const STYLE_VER = '1.6.2-creature-polish-v3' + (typeof ASTARIA_BUILD_TOKEN === 'string' && ASTARIA_BUILD_TOKEN ? ':' + ASTARIA_BUILD_TOKEN : '');
+const STYLE_VER = '1.6.2-creature-polish-v4' + (typeof ASTARIA_BUILD_TOKEN === 'string' && ASTARIA_BUILD_TOKEN ? ':' + ASTARIA_BUILD_TOKEN : '');
 
 function buildCombinedUiStylesheet() {
   return [
@@ -13847,13 +14282,21 @@ function ndimRenderVerticalGauges(model) {
   const defaultColor = val => (val >= 75 ? '#8d2f2f' : val >= 45 ? '#ad7134' : '#2f6f4e');
 
   const colsHtml = dims.map(dim => {
-    const val = ndimClamp(dim.value != null ? dim.value : dim.current, 0, 100);
-    const threshold = ndimClamp(dim.threshold != null ? dim.threshold : 88, 0, 100);
+    const rawVal = Number(dim.rawValue != null ? dim.rawValue : (dim.value != null ? dim.value : dim.current)) || 0;
+    const fillPct = ndimClamp(rawVal, 0, 100);
+    const dispVal = Math.round(ndimClamp(rawVal, 0, 155));
+    const isSupercritical = dispVal > 100;
+    const rawThreshold = dim.threshold != null && Number.isFinite(Number(dim.threshold))
+      ? Math.round(ndimClamp(dim.threshold, 0, 155))
+      : 88;
+    const thresholdPos = ndimClamp(rawThreshold, 0, 100);
+    const thresholdTitle = rawThreshold > 100 ? `临界阈值 ${rawThreshold}` : `临界阈值 ${thresholdPos}%`;
     const focused = Boolean(dim.focused);
-    const color = dim.color || defaultColor(val);
+    const color = dim.color || defaultColor(dispVal);
     const trend = dim.trend === 'rising' ? '↑' : (dim.trend === 'falling' ? '↓' : (dim.trend === 'steady' ? '→' : (dim.trend || '→')));
     const id = esc(dim.id || dim.label || '');
-    return `<div class="aw-phenology-column aw-phenology-slot${focused ? ' aw-phenology-column--focus is-focused' : ''}" data-aw-pressure-slot="${id}"><strong>${Math.round(val)}%</strong><div class="aw-phenology-track aw-phenology-bar-track" data-aw-pressure-track="${id}" title="临界阈值 ${threshold}%"><i style="height:${val}%;background:${color}"></i><b style="bottom:${threshold}%" title="临界阈值 ${threshold}%"></b></div><span>${esc(dim.label)}</span><small aria-label="趋势">${esc(trend)}</small></div>`;
+    const cls = `aw-phenology-column aw-phenology-slot${focused ? ' aw-phenology-column--focus is-focused' : ''}${isSupercritical ? ' is-supercritical' : ''}`;
+    return `<div class="${cls}" data-aw-pressure-slot="${id}"><strong>${dispVal}%</strong><div class="aw-phenology-track aw-phenology-bar-track" data-aw-pressure-track="${id}" title="${thresholdTitle}"><i style="height:${fillPct}%;background:${color}"></i><b style="bottom:${thresholdPos}%" title="${thresholdTitle}"></b></div><span>${esc(dim.label)}</span><small aria-label="趋势">${esc(trend)}</small></div>`;
   }).join('');
 
   const titleHtml = model.title ? `<h3>${esc(model.title)}</h3>` : '';
@@ -18925,7 +19368,7 @@ function createPhenologyStudioPlugin(deps) {
       return {
         id,
         label,
-        value: Math.min(100, rawV),
+        value: rawV,
         threshold: 88,
         focused: reqSlots.has(id),
         color: rawV >= 88 ? '#b91c1c' : (rawV >= 45 ? '#d97706' : '#2f6f4e'),
@@ -22261,17 +22704,52 @@ function createCreatureCodexPage(ctx) {
 }
 
 // ---- ui/pages/phenologyCodexPage.js ----
+const CANONICAL_PHENO_VOLUMES = ['天地异变', '万物生灵', '人间烟火'];
+
 function createPhenologyCodexPage(ctx) {
   const baseCtx = ctx || {};
-  const VALENCE_LABELS = { good: '好', neutral: '中', bad: '坏' };
-  const STAGE_LABELS = { low: '低[45..64]', mid: '中[65..87]', high: '高[>=88]' };
+  const VALENCE_LABELS = { good: '良性', neutral: '中性', bad: '恶性', '好': '良性', '中': '中性', '坏': '恶性' };
+  const STAGE_LABELS = {
+    low: '低[45..64]',
+    mid: '中[65..87]',
+    high: '高[>=88]',
+    stable: '平稳[低位]',
+    trough: '低谷[0..35)',
+    low_calm: '低平[0..45)',
+    receding_low: '消退[0..55)',
+    unguarded: '未盛[0..65)',
+    gentle: '温和[25..65)',
+    secondary: '副势[>=45]',
+    gradual: '渐浓[45..88)',
+    severe_high: '爆发[>=82]',
+    extreme_high: '爆发[>=98]',
+    custom: '精确区间'
+  };
   const SEVERITY_LABELS = {
     trace: '极轻度',
     light: '轻度',
     moderate: '中度',
     severe: '剧烈',
-    extreme: '极度剧烈'
+    extreme: '极端剧烈'
   };
+
+  function resolveEntryVolume(entry) {
+    if (!entry) return '';
+    return String(entry.volume || (entry.rule && entry.rule.volume) || '').trim();
+  }
+
+  function resolveEntryCooldown(entry, result) {
+    if (!entry) return 0;
+    if (Number.isFinite(Number(entry.cooldownRemainingSlots)) && Number(entry.cooldownRemainingSlots) > 0) {
+      return Number(entry.cooldownRemainingSlots);
+    }
+    const map = result && result.cooldownRemainingSlots;
+    if (map && typeof map === 'object') {
+      const v = map[entry.id] ?? map[entry.name];
+      if (Number.isFinite(Number(v)) && Number(v) > 0) return Number(v);
+    }
+    return 0;
+  }
 
   function renderPhenologyCodexPage(liveCtx, shell, pageState, extraOpts) {
     const c = liveCtx || baseCtx;
@@ -22290,27 +22768,41 @@ function createPhenologyCodexPage(ctx) {
     const gauges = result.slots || {};
     const allEntries = Array.isArray(result.entries) ? result.entries : [];
     const active = Array.isArray(result.active) ? result.active : [];
+    const pickedEntry = result.picked || null;
     const slotIds = ['heat', 'cold', 'drought', 'mana', 'imbalance'];
     const labels = { heat: '炽暖', cold: '严寒', drought: '旱燥', mana: '魔力', imbalance: '失衡' };
 
+    const hasAnyVolume = allEntries.some(e => Boolean(resolveEntryVolume(e)));
+    const volumeSet = new Set(hasAnyVolume ? CANONICAL_PHENO_VOLUMES : []);
+    allEntries.forEach(e => {
+      const v = resolveEntryVolume(e);
+      if (v) volumeSet.add(v);
+    });
+    const volumeOptions = Array.from(volumeSet);
+    const activeVolume = (pageState && pageState.volume) || UI.phenologyVolumeFilter || 'all';
+
     const searchQuery = String((pageState && pageState.search) || '').trim().toLowerCase();
-    const entries = searchQuery
-      ? allEntries.filter(entry => {
-        const slotNames = (entry.rule?.slotGates || entry.requirements || [])
-          .map(g => labels[g.slot] || g.slot || '')
-          .join(' ');
-        const haystack = [
-          entry.name,
-          entry.category,
-          entry.summary,
-          entry.body || entry.content || '',
-          slotNames,
-          (entry.rule?.regions || []).join(' '),
-          (entry.worldTags || []).join(' ')
-        ].join(' ').toLowerCase();
-        return haystack.includes(searchQuery);
-      })
-      : allEntries;
+    const entries = allEntries.filter(entry => {
+      if (hasAnyVolume && activeVolume && activeVolume !== 'all') {
+        if (resolveEntryVolume(entry) !== activeVolume) return false;
+      }
+      if (!searchQuery) return true;
+      const slotNames = (entry.rule?.slotGates || entry.requirements || [])
+        .map(g => labels[g.slot] || g.slot || '')
+        .join(' ');
+      const haystack = [
+        entry.name,
+        entry.category,
+        entry.categoryLabel,
+        resolveEntryVolume(entry),
+        entry.summary,
+        entry.body || entry.content || '',
+        slotNames,
+        (entry.rule?.regions || []).join(' '),
+        (entry.worldTags || []).join(' ')
+      ].join(' ').toLowerCase();
+      return haystack.includes(searchQuery);
+    });
 
     const selected = entries.find(entry => entry.id === UI.phenologySelectedId || entry.name === UI.phenologySelectedId) || entries[0];
     if (selected && pageState) pageState.selectedId = selected.id;
@@ -22330,11 +22822,33 @@ function createPhenologyCodexPage(ctx) {
       return;
     }
 
+    const filterControls = [];
+    if (hasAnyVolume && volumeOptions.length > 0) {
+      ['all', ...volumeOptions].forEach(vol => {
+        filterControls.push({
+          id: `vol-${vol}`,
+          label: vol === 'all' ? '全部' : vol,
+          active: activeVolume === vol,
+          ariaPressed: activeVolume === vol,
+          attrName: 'data-aw-pheno-volume-filter',
+          attrValue: vol,
+          onClick: () => {
+            const nextV = (vol === 'all' || activeVolume === vol) ? 'all' : vol;
+            if (pageState) pageState.volume = nextV;
+            UI.phenologyVolumeFilter = nextV;
+            triggerRender(true);
+          }
+        });
+      });
+    }
+    filterControls.push({ type: 'raw', html: `<span class="aw-note-muted">全部现象条目：${entries.length}/${allEntries.length}</span>` });
+
     updateWorkbenchFilterBar(shell, {
       visible: true,
+      filterKey: `${activeVolume}|${entries.length}|${allEntries.length}|${hasAnyVolume}`,
       searchPlaceholder: '搜索现象、地域、五槽或标签...',
       searchValue: (pageState && pageState.search) || '',
-      controls: [{ type: 'raw', html: `<span class="aw-note-muted">全部现象条目：${entries.length}/${allEntries.length}</span>` }]
+      controls: filterControls
     });
 
     const dirItems = entries.map(entry => {
@@ -22342,7 +22856,24 @@ function createPhenologyCodexPage(ctx) {
       const progress = reqs.length
         ? Math.round(Math.min(1, ...reqs.map(requirement => Number(requirement.ratio) || 0)) * 100)
         : 0;
-      const catLabel = entry.category || VALENCE_LABELS[entry.rule?.valence] || '现象';
+      const catLabel = entry.category || entry.categoryLabel || VALENCE_LABELS[entry.rule?.valence] || '现象';
+      const isPicked = Boolean(pickedEntry && (pickedEntry.id === entry.id || pickedEntry.name === entry.name));
+      const cdSlots = resolveEntryCooldown(entry, result);
+      let badgeText;
+      let badgeState;
+      if (isPicked) {
+        badgeText = '本轮命中';
+        badgeState = 'picked';
+      } else if (cdSlots > 0) {
+        badgeText = '冷却中';
+        badgeState = 'cooldown';
+      } else if (entry.active) {
+        badgeText = '达标待抽';
+        badgeState = 'active';
+      } else {
+        badgeText = `蓄压 ${progress}%`;
+        badgeState = 'charging';
+      }
       return {
         id: entry.id,
         pickAttrName: 'data-aw-phenology-pick',
@@ -22350,7 +22881,7 @@ function createPhenologyCodexPage(ctx) {
         active: entry === selected,
         title: entry.name,
         subtitle: `[${catLabel}]`,
-        badgeHtml: `<span class="aw-tag-pill">${entry.active ? '已激活' : `蓄压 ${progress}%`}</span>`
+        badgeHtml: `<span class="aw-tag-pill" data-aw-pheno-badge="${badgeState}">${esc(badgeText)}</span>`
       };
     });
 
@@ -22369,7 +22900,6 @@ function createPhenologyCodexPage(ctx) {
       };
     });
 
-    const theme = esc(UI.codexTheme || 'journal');
     const gaugesPanelHtml = renderNDimViewHtml({
       renderer: 'vertical-gauges',
       theme: UI.codexTheme || 'journal',
@@ -22394,7 +22924,11 @@ function createPhenologyCodexPage(ctx) {
     if (selected) {
       const isWorldbookEntry = Boolean(selected.rule || selected.body || selected.baseWeight != null);
       const pills = [];
-      const valenceText = VALENCE_LABELS[selected.rule?.valence] || selected.category || '';
+      const selectedVol = resolveEntryVolume(selected);
+      if (selectedVol) {
+        pills.push(`<span class="aw-tag-pill" data-aw-pheno-volume="1">📜 ${esc(selectedVol)}</span>`);
+      }
+      const valenceText = selected.category || selected.categoryLabel || VALENCE_LABELS[selected.rule?.valence] || '';
       if (valenceText) pills.push(`<span class="aw-tag-pill">性质：${esc(valenceText)}</span>`);
       if (Array.isArray(selected.rule?.slotGates) && selected.rule.slotGates.length) {
         const timingText = selected.rule.slotGates
@@ -22407,6 +22941,10 @@ function createPhenologyCodexPage(ctx) {
       }
       if (selected.baseWeight != null && Number.isFinite(Number(selected.baseWeight))) {
         pills.push(`<span class="aw-tag-pill">基础权重：${esc(String(selected.baseWeight))}</span>`);
+      }
+      const selectedCooldown = resolveEntryCooldown(selected, result);
+      if (selectedCooldown > 0) {
+        pills.push(`<span class="aw-tag-pill" data-aw-pheno-cooldown="1">⏳ 冷却余韵 · 剩 ${esc(String(selectedCooldown))} 时段</span>`);
       }
 
       let policyHtml = '';
@@ -22506,7 +23044,7 @@ function createPhenologyCodexPage(ctx) {
       const opts = (liveCtx && liveCtx.opts) || baseCtx.opts || {};
       return Boolean(opts.api?.domains?.getEvaluatedState || typeof opts.getCreatureState === 'function' || typeof opts.getPhenology === 'function');
     },
-    initialState: () => ({ search: '', selectedId: '' }),
+    initialState: () => ({ search: '', selectedId: '', volume: 'all' }),
     onOpenTerm(termName, pageState, liveCtx) {
       const targetUI = (liveCtx && liveCtx.UI) || baseCtx.UI;
       const name = String(termName || '');
@@ -22514,6 +23052,538 @@ function createPhenologyCodexPage(ctx) {
       if (pageState) pageState.selectedId = name;
     },
     render: renderPhenologyCodexPage
+  };
+}
+
+// ---- ui/map/mapSubRegionHighlight.js ----
+// Shared SubRegion Map Range Highlight, Rounded Convex Hull Envelope Geometry,
+// Explicit Marker Attribution & #__aw_geo_svg__ Layer Controller (Player + Dev).
+const AW_GEO_DRAFT_STORAGE_KEY = '__astaria_dev_subregion_lasso_drafts__';
+
+const AW_GEO_PALETTE = [
+  { stroke: '#d97706', fill: 'rgba(245, 158, 11, 0.18)', badge: '#b45309' },
+  { stroke: '#0284c7', fill: 'rgba(14, 165, 233, 0.17)', badge: '#0369a1' },
+  { stroke: '#16a34a', fill: 'rgba(34, 197, 94, 0.16)', badge: '#15803d' },
+  { stroke: '#9333ea', fill: 'rgba(168, 85, 247, 0.16)', badge: '#7e22ce' },
+  { stroke: '#e11d48', fill: 'rgba(244, 63, 94, 0.16)', badge: '#be123c' },
+  { stroke: '#0d9488', fill: 'rgba(20, 184, 166, 0.17)', badge: '#0f766e' }
+];
+
+let awGeoOptionalDevExtensionFactory = null;
+
+function registerAwGeoDevExtension(factoryFn) {
+  if (typeof factoryFn === 'function') {
+    awGeoOptionalDevExtensionFactory = factoryFn;
+  }
+}
+
+function getAwGeoDevExtensionFactory() {
+  return awGeoOptionalDevExtensionFactory;
+}
+
+function awGeoExtractXY(pt) {
+  if (!pt) return null;
+  if (Array.isArray(pt) && pt.length >= 2) {
+    const x = Number(pt[0]), y = Number(pt[1]);
+    return (Number.isFinite(x) && Number.isFinite(y)) ? [x, y] : null;
+  }
+  if (typeof pt === 'object') {
+    const x = Number(pt.nx != null ? pt.nx : pt.x);
+    const y = Number(pt.ny != null ? pt.ny : pt.y);
+    return (Number.isFinite(x) && Number.isFinite(y)) ? [x, y] : null;
+  }
+  return null;
+}
+
+function awGeoDistToSegment(px, py, x1, y1, x2, y2) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq <= 1e-18) return Math.hypot(px - x1, py - y1);
+  const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
+  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+}
+
+function awGeoPointInPolygon(point, polygon, eps = 1.5e-4) {
+  const pt = awGeoExtractXY(point);
+  if (!pt || !Array.isArray(polygon) || polygon.length < 3) return false;
+  const [px, py] = pt;
+  const verts = [];
+  for (let i = 0; i < polygon.length; i++) {
+    const v = awGeoExtractXY(polygon[i]);
+    if (v) verts.push(v);
+  }
+  if (verts.length < 3) return false;
+
+  const tol = Number.isFinite(eps) && eps >= 0 ? eps : 1.5e-4;
+  for (let i = 0, j = verts.length - 1; i < verts.length; j = i++) {
+    const [x1, y1] = verts[j];
+    const [x2, y2] = verts[i];
+    if (awGeoDistToSegment(px, py, x1, y1, x2, y2) <= tol) {
+      return true;
+    }
+  }
+
+  let inside = false;
+  for (let i = 0, j = verts.length - 1; i < verts.length; j = i++) {
+    const [xi, yi] = verts[i];
+    const [xj, yj] = verts[j];
+    const intersect = ((yi > py) !== (yj > py)) &&
+      (px < ((xj - xi) * (py - yi)) / (yj - yi) + xi);
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+function awGeoComputeConvexHull(rawPoints) {
+  const pts = [];
+  const seen = new Set();
+  for (const item of (Array.isArray(rawPoints) ? rawPoints : [])) {
+    const xy = awGeoExtractXY(item);
+    if (!xy) continue;
+    const key = `${xy[0].toFixed(3)},${xy[1].toFixed(3)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    pts.push(xy);
+  }
+  if (pts.length <= 2) return pts;
+
+  pts.sort((a, b) => (a[0] - b[0]) || (a[1] - b[1]));
+  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+
+  const lower = [];
+  for (const p of pts) {
+    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 1e-7) {
+      lower.pop();
+    }
+    lower.push(p);
+  }
+  const upper = [];
+  for (let i = pts.length - 1; i >= 0; i--) {
+    const p = pts[i];
+    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 1e-7) {
+      upper.pop();
+    }
+    upper.push(p);
+  }
+  lower.pop();
+  upper.pop();
+  const hull = lower.concat(upper);
+  return hull.length >= 3 ? hull : [pts[0], pts[pts.length - 1]];
+}
+
+function awGeoCirclePath(cx, cy, r) {
+  const x = Number.isFinite(cx) ? cx : 0;
+  const y = Number.isFinite(cy) ? cy : 0;
+  const rad = Math.max(2, Number.isFinite(r) ? r : 24);
+  const xL = (x - rad).toFixed(2);
+  const xR = (x + rad).toFixed(2);
+  const yS = y.toFixed(2);
+  const rS = rad.toFixed(2);
+  return `M ${xL} ${yS} A ${rS} ${rS} 0 1 0 ${xR} ${yS} A ${rS} ${rS} 0 1 0 ${xL} ${yS} Z`;
+}
+
+function awGeoCapsulePath(pA, pB, r) {
+  const [x1, y1] = pA;
+  const [x2, y2] = pB;
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const dist = Math.hypot(dx, dy);
+  const rad = Math.max(4, Number.isFinite(r) ? r : 28);
+  if (dist < 1e-3) {
+    return awGeoCirclePath(x1, y1, rad);
+  }
+  const ux = dx / dist;
+  const uy = dy / dist;
+  const nx = -uy;
+  const ny = ux;
+  const a1x = (x1 + rad * nx).toFixed(2);
+  const a1y = (y1 + rad * ny).toFixed(2);
+  const b1x = (x2 + rad * nx).toFixed(2);
+  const b1y = (y2 + rad * ny).toFixed(2);
+  const b2x = (x2 - rad * nx).toFixed(2);
+  const b2y = (y2 - rad * ny).toFixed(2);
+  const a2x = (x1 - rad * nx).toFixed(2);
+  const a2y = (y1 - rad * ny).toFixed(2);
+  const rS = rad.toFixed(2);
+  return `M ${a1x} ${a1y} L ${b1x} ${b1y} A ${rS} ${rS} 0 0 1 ${b2x} ${b2y} L ${a2x} ${a2y} A ${rS} ${rS} 0 0 1 ${a1x} ${a1y} Z`;
+}
+
+function awGeoRoundedHullPath(hullPts, r) {
+  const m = hullPts.length;
+  const rad = Math.max(4, Number.isFinite(r) ? r : 28);
+  if (m === 0) return awGeoCirclePath(0, 0, 24);
+  if (m === 1) return awGeoCirclePath(hullPts[0][0], hullPts[0][1], rad);
+  if (m === 2) return awGeoCapsulePath(hullPts[0], hullPts[1], rad);
+
+  // Ensure clockwise orientation in screen space (+x right, +y down)
+  let signedArea2 = 0;
+  for (let i = 0; i < m; i++) {
+    const [x1, y1] = hullPts[i];
+    const [x2, y2] = hullPts[(i + 1) % m];
+    signedArea2 += (x1 * y2 - x2 * y1);
+  }
+  if (Math.abs(signedArea2) < 1e-3) {
+    return awGeoCapsulePath(hullPts[0], hullPts[m - 1], rad);
+  }
+  const ordered = signedArea2 > 0 ? hullPts : hullPts.slice().reverse();
+
+  const normals = [];
+  for (let i = 0; i < m; i++) {
+    const [x1, y1] = ordered[i];
+    const [x2, y2] = ordered[(i + 1) % m];
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const len = Math.hypot(dx, dy) || 1;
+    normals.push([dy / len, -dx / len]);
+  }
+
+  const rS = rad.toFixed(2);
+  const cmds = [];
+  for (let i = 0; i < m; i++) {
+    const [vx, vy] = ordered[i];
+    const prevN = normals[(i + m - 1) % m];
+    const currN = normals[i];
+    const sx = (vx + rad * prevN[0]).toFixed(2);
+    const sy = (vy + rad * prevN[1]).toFixed(2);
+    const ex = (vx + rad * currN[0]).toFixed(2);
+    const ey = (vy + rad * currN[1]).toFixed(2);
+    if (i === 0) cmds.push(`M ${sx} ${sy}`);
+    else cmds.push(`L ${sx} ${sy}`);
+    cmds.push(`A ${rS} ${rS} 0 0 1 ${ex} ${ey}`);
+  }
+  cmds.push('Z');
+  return cmds.join(' ');
+}
+
+function awGeoComputeSubRegionEnvelopePath(pointsOrOpts, radiusPx, extraOpts) {
+  let rawPoints = [];
+  let radius = 32;
+  let explicitPolygonPx = null;
+  let anchorPx = [120, 120];
+
+  if (Array.isArray(pointsOrOpts)) {
+    rawPoints = pointsOrOpts;
+    if (Number.isFinite(Number(radiusPx))) radius = Number(radiusPx);
+    if (extraOpts && typeof extraOpts === 'object') {
+      if (Array.isArray(extraOpts.polygonPx)) explicitPolygonPx = extraOpts.polygonPx;
+      if (Array.isArray(extraOpts.anchorPx)) anchorPx = extraOpts.anchorPx;
+    }
+  } else if (pointsOrOpts && typeof pointsOrOpts === 'object') {
+    rawPoints = Array.isArray(pointsOrOpts.points) ? pointsOrOpts.points : [];
+    if (Number.isFinite(Number(pointsOrOpts.radius))) radius = Number(pointsOrOpts.radius);
+    else if (Number.isFinite(Number(radiusPx))) radius = Number(radiusPx);
+    if (Array.isArray(pointsOrOpts.polygonPx)) explicitPolygonPx = pointsOrOpts.polygonPx;
+    if (Array.isArray(pointsOrOpts.anchorPx)) anchorPx = pointsOrOpts.anchorPx;
+  }
+
+  const r = clampUi(radius, 8, 96);
+
+  if (Array.isArray(explicitPolygonPx) && explicitPolygonPx.length >= 3) {
+    const validPoly = explicitPolygonPx.map(awGeoExtractXY).filter(Boolean);
+    if (validPoly.length >= 3) {
+      const d = validPoly
+        .map(([x, y], i) => `${i === 0 ? 'M' : 'L'} ${x.toFixed(2)} ${y.toFixed(2)}`)
+        .join(' ') + ' Z';
+      return {
+        kind: 'polygon',
+        path: d,
+        d,
+        hull: validPoly,
+        pointsCount: validPoly.length,
+        toString() { return this.path; }
+      };
+    }
+  }
+
+  const cleanPts = (Array.isArray(rawPoints) ? rawPoints : []).map(awGeoExtractXY).filter(Boolean);
+  if (cleanPts.length === 0) {
+    const anc = awGeoExtractXY(anchorPx) || [120, 120];
+    const d = awGeoCirclePath(anc[0], anc[1], 24);
+    return {
+      kind: 'empty-warning',
+      path: d,
+      d,
+      center: anc,
+      radius: 24,
+      hull: [],
+      pointsCount: 0,
+      toString() { return this.path; }
+    };
+  }
+  if (cleanPts.length === 1) {
+    const d = awGeoCirclePath(cleanPts[0][0], cleanPts[0][1], r);
+    return {
+      kind: 'single-circle',
+      path: d,
+      d,
+      center: cleanPts[0],
+      radius: r,
+      hull: cleanPts,
+      pointsCount: 1,
+      toString() { return this.path; }
+    };
+  }
+
+  const hull = awGeoComputeConvexHull(cleanPts);
+  if (hull.length <= 2) {
+    const p0 = hull[0] || cleanPts[0];
+    const p1 = hull[hull.length - 1] || cleanPts[cleanPts.length - 1];
+    const dist = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
+    const d = dist < 1e-3 ? awGeoCirclePath(p0[0], p0[1], r) : awGeoCapsulePath(p0, p1, r);
+    return {
+      kind: dist < 1e-3 ? 'single-circle' : 'capsule',
+      path: d,
+      d,
+      hull,
+      pointsCount: cleanPts.length,
+      toString() { return this.path; }
+    };
+  }
+
+  const d = awGeoRoundedHullPath(hull, r);
+  return {
+    kind: 'rounded-hull',
+    path: d,
+    d,
+    hull,
+    pointsCount: cleanPts.length,
+    toString() { return this.path; }
+  };
+}
+
+function awGeoDoesMarkerMatchKeyword(marker, kw) {
+  if (!marker || !kw) return false;
+  const rawName = String(marker.name || '').trim();
+  const rawStem = String(marker.stem || stripParen(rawName)).trim();
+  const kStr = String(kw || '').trim();
+  const kStem = stripParen(kStr);
+  if (!rawName || !kStr) return false;
+
+  const nName = marker.normName || norm(rawName);
+  const nStem = marker.normStem || norm(rawStem);
+  const nKw = norm(kStr);
+  const nKwStem = norm(kStem);
+  if (!nName || !nKw) return false;
+
+  if (nName === nKw || nStem === nKw || nName === nKwStem || nStem === nKwStem) return true;
+  if (rawName.includes(kStr) || (rawStem && rawStem.includes(kStr))) return true;
+  if (nStem.length >= 2 && (kStr.includes(rawStem) || nKw.includes(nStem))) return true;
+  return false;
+}
+
+function awGeoMatchSubRegionMarkers(subRegion, markers, opts) {
+  if (!subRegion || !Array.isArray(markers) || !markers.length) return [];
+  const options = opts || {};
+  const poly = Array.isArray(options.polygon)
+    ? options.polygon
+    : (Array.isArray(subRegion.polygon) ? subRegion.polygon : null);
+  const usePoly = options.ignorePolygon !== true && Array.isArray(poly) && poly.length >= 3;
+
+  if (usePoly && options.keywordsOnly !== true) {
+    return markers.filter(m => m && awGeoPointInPolygon([m.nx, m.ny], poly));
+  }
+
+  const kwList = Array.isArray(subRegion.keywords) && subRegion.keywords.length
+    ? subRegion.keywords
+    : (subRegion.name ? [subRegion.name] : []);
+  if (!kwList.length) return [];
+
+  return markers.filter(m => m && kwList.some(kw => awGeoDoesMarkerMatchKeyword(m, kw)));
+}
+
+function awGeoLoadDraftsMap(storage) {
+  if (!storage || typeof storage.getItem !== 'function') return {};
+  try {
+    const raw = storage.getItem(AW_GEO_DRAFT_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
+  } catch (e) {
+    return {};
+  }
+}
+
+function awGeoHasActiveOverlay(UI) {
+  if (!UI) return false;
+  if (UI.lassoOpen || UI.lassoMode || UI.geoAuditMode) return true;
+  if (UI.subRegHighlightOn && (UI.activeHighlightSubId || (UI.activeHighlightRegionAll && (UI.subRegOpen || UI.selectedRegionId)))) {
+    return true;
+  }
+  return false;
+}
+
+function createMapSubRegionHighlight(ctx) {
+  const c = ctx || {};
+  const MAP_IMG_W = Number.isFinite(c.imgW) ? c.imgW : 4864;
+  const MAP_IMG_H = Number.isFinite(c.imgH) ? c.imgH : 2774;
+  const getUI = () => c.UI || {};
+
+  function toCanvasPx(nx, ny) {
+    if (typeof c.toCanvasPx === 'function') return c.toCanvasPx(nx, ny);
+    const UI = getUI();
+    return [
+      (UI.k || 0) * (nx * MAP_IMG_W) + (UI.ox || 0),
+      (UI.k || 0) * (ny * MAP_IMG_H) + (UI.oy || 0)
+    ];
+  }
+
+  function ensureGeoSvgLayer() {
+    const UI = getUI();
+    const doc = UI.doc, canvas = UI.canvas;
+    if (!doc || !canvas) return null;
+    const w = canvas.clientWidth || canvas.offsetWidth || 1;
+    const h = canvas.clientHeight || canvas.offsetHeight || 1;
+
+    if (!UI.geoSvg || UI.geoSvg.parentElement !== canvas) {
+      const svg = typeof doc.createElementNS === 'function'
+        ? doc.createElementNS('http://www.w3.org/2000/svg', 'svg')
+        : (typeof doc.createElement === 'function' ? doc.createElement('svg') : null);
+      if (!svg) return null;
+      svg.id = '__aw_geo_svg__';
+      svg.setAttribute('width', w);
+      svg.setAttribute('height', h);
+      svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+      svg.style.cssText = 'position:absolute;left:0;top:0;overflow:visible;pointer-events:none;z-index:8895';
+      const ov = UI.overlayHost;
+      if (ov && ov.parentElement === canvas) canvas.insertBefore(svg, ov);
+      else canvas.appendChild(svg);
+      UI.geoSvg = svg;
+    } else if (+UI.geoSvg.getAttribute('width') !== w || +UI.geoSvg.getAttribute('height') !== h) {
+      UI.geoSvg.setAttribute('width', w);
+      UI.geoSvg.setAttribute('height', h);
+      UI.geoSvg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+    }
+    return UI.geoSvg;
+  }
+
+  function resolveEffectiveSubRegionSpec(sr, draftsMap) {
+    if (!sr) return null;
+    const draft = draftsMap && draftsMap[sr.id];
+    if (!draft || typeof draft !== 'object') return sr;
+    return Object.assign({}, sr, {
+      name: draft.name || sr.name,
+      keywords: Array.isArray(draft.keywords) ? draft.keywords : sr.keywords,
+      polygon: Array.isArray(draft.polygon) && draft.polygon.length >= 3 ? draft.polygon : sr.polygon
+    });
+  }
+
+  function getActiveMarkerHighlightSet() {
+    const UI = getUI();
+    if (!awGeoHasActiveOverlay(UI)) return null;
+    if (c.geoDevTool && typeof c.geoDevTool.getHighlightedMarkerNormSet === 'function') {
+      const devSet = c.geoDevTool.getHighlightedMarkerNormSet();
+      if (devSet) return devSet;
+    }
+    const markers = Array.isArray(UI.mapMarkers) ? UI.mapMarkers : [];
+    const draftsMap = c.geoDevTool && typeof c.geoDevTool.getDraftsMap === 'function'
+      ? c.geoDevTool.getDraftsMap()
+      : {};
+    const targetSubIds = [];
+    if (UI.activeHighlightSubId) {
+      targetSubIds.push(UI.activeHighlightSubId);
+    } else if (UI.activeHighlightRegionAll) {
+      const rid = UI.subRegRegionId || UI.selectedRegionId || (UI.snapshot && UI.snapshot.currentRegion && UI.snapshot.currentRegion.id) || '';
+      const regMeta = REGION_BY_ID[rid];
+      if (regMeta && Array.isArray(regMeta.subRegions)) {
+        regMeta.subRegions.forEach(s => targetSubIds.push(s.id));
+      }
+    }
+    const hitNames = new Set();
+    targetSubIds.forEach(sid => {
+      const baseSr = SUBREGION_BY_ID[sid] || (draftsMap[sid] ? draftsMap[sid] : null);
+      if (!baseSr) return;
+      const sr = resolveEffectiveSubRegionSpec(baseSr, draftsMap);
+      const matched = awGeoMatchSubRegionMarkers(sr, markers);
+      matched.forEach(m => {
+        if (m.normName) hitNames.add(m.normName);
+        if (m.normStem) hitNames.add(m.normStem);
+      });
+    });
+    return hitNames;
+  }
+
+  function renderGeoOverlay() {
+    const UI = getUI();
+    const svg = ensureGeoSvgLayer();
+    if (!svg) return;
+
+    if (!awGeoHasActiveOverlay(UI)) {
+      if (svg.innerHTML) svg.innerHTML = '';
+      svg.style.display = 'none';
+      return;
+    }
+    svg.style.display = 'block';
+
+    // Delegate to dev lasso / audit renderer when dev tool mode is active
+    if (c.geoDevTool && (UI.lassoMode || UI.geoAuditMode || UI.lassoOpen) && typeof c.geoDevTool.renderSvgOverlay === 'function') {
+      c.geoDevTool.renderSvgOverlay(svg);
+      return;
+    }
+
+    const markers = Array.isArray(UI.mapMarkers) ? UI.mapMarkers : [];
+    const draftsMap = c.geoDevTool && typeof c.geoDevTool.getDraftsMap === 'function'
+      ? c.geoDevTool.getDraftsMap()
+      : {};
+    const padR = clampUi(105 * (UI.k || 0.25), 26, 58);
+
+    const specsToDraw = [];
+    if (UI.activeHighlightSubId) {
+      const baseSr = SUBREGION_BY_ID[UI.activeHighlightSubId] || draftsMap[UI.activeHighlightSubId];
+      if (baseSr) {
+        specsToDraw.push({ sr: resolveEffectiveSubRegionSpec(baseSr, draftsMap), colorIdx: 0, isPrimary: true });
+      }
+    } else if (UI.activeHighlightRegionAll) {
+      const rid = UI.subRegRegionId || UI.selectedRegionId || (UI.snapshot && UI.snapshot.currentRegion && UI.snapshot.currentRegion.id) || '';
+      const regMeta = REGION_BY_ID[rid];
+      if (regMeta && Array.isArray(regMeta.subRegions)) {
+        regMeta.subRegions.forEach((baseSr, idx) => {
+          specsToDraw.push({ sr: resolveEffectiveSubRegionSpec(baseSr, draftsMap), colorIdx: idx % AW_GEO_PALETTE.length, isPrimary: false });
+        });
+      }
+    }
+
+    if (!specsToDraw.length) {
+      svg.innerHTML = '';
+      return;
+    }
+
+    const parts = [];
+    specsToDraw.forEach(({ sr, colorIdx, isPrimary }) => {
+      const pal = AW_GEO_PALETTE[colorIdx % AW_GEO_PALETTE.length];
+      const matched = awGeoMatchSubRegionMarkers(sr, markers);
+      const ptsPx = matched.map(m => toCanvasPx(m.nx, m.ny));
+      const polyPx = (Array.isArray(sr.polygon) && sr.polygon.length >= 3)
+        ? sr.polygon.map(pt => toCanvasPx(pt[0], pt[1]))
+        : null;
+      const parentReg = REGION_BY_ID[sr.regionId] || REGIONS[0];
+      const anchorPx = parentReg ? toCanvasPx(parentReg.nx, parentReg.ny) : [120, 120];
+      const env = awGeoComputeSubRegionEnvelopePath(ptsPx, padR, { polygonPx: polyPx, anchorPx });
+
+      const dashAttr = env.kind === 'empty-warning' ? ' stroke-dasharray="5,4"' : '';
+      const fillCol = env.kind === 'empty-warning' ? 'rgba(245, 158, 11, 0.06)' : pal.fill;
+      const strokeW = isPrimary ? '2' : '1.5';
+
+      parts.push(
+        `<path class="aw-geo-envelope aw-geo-envelope--${esc(env.kind)}" data-aw-geo-sub="${esc(sr.id)}" data-aw-geo-kind="${esc(env.kind)}" d="${env.path}" fill="${fillCol}" stroke="${pal.stroke}" stroke-width="${strokeW}" stroke-linejoin="round"${dashAttr}/>`
+      );
+
+      matched.forEach(m => {
+        const [mx, my] = toCanvasPx(m.nx, m.ny);
+        parts.push(
+          `<circle class="aw-geo-pin-halo" data-aw-geo-pin="${esc(m.name)}" cx="${mx.toFixed(1)}" cy="${my.toFixed(1)}" r="7" fill="rgba(251, 191, 36, 0.22)" stroke="${pal.stroke}" stroke-width="1.6"/>`
+        );
+      });
+    });
+
+    svg.innerHTML = parts.join('');
+  }
+
+  return {
+    ensureGeoSvgLayer,
+    renderGeoOverlay,
+    getActiveMarkerHighlightSet,
+    hasActiveGeoOverlay: () => awGeoHasActiveOverlay(getUI())
   };
 }
 
@@ -22575,6 +23645,42 @@ function createMapVeilAndFx(ctx) {
     const UI = getUI();
     const scope = UI.canvas || UI.overlayHost;
     if (!scope) return;
+    const geoActive = Boolean(c.subRegionHighlight && typeof c.subRegionHighlight.hasActiveGeoOverlay === 'function' && c.subRegionHighlight.hasActiveGeoOverlay());
+
+    if (geoActive) {
+      const hitSet = (c.subRegionHighlight && typeof c.subRegionHighlight.getActiveMarkerHighlightSet === 'function'
+        ? c.subRegionHighlight.getActiveMarkerHighlightSet()
+        : null) || new Set();
+      if (UI.canvas && UI.canvas.classList) {
+        UI.canvas.classList.add('aw-markers-locked');
+        UI.canvas.classList.remove('aw-markers-hidden');
+      }
+      if (UI.overlayHost && UI.overlayHost.style) {
+        UI.overlayHost.style.pointerEvents = 'none';
+      }
+      let els = [];
+      try { els = Array.from(scope.querySelectorAll('.openseadragon-overlay-wrapper')); } catch (e) { return; }
+      const hitSig = Array.from(hitSet).sort().join(',');
+      const fadeKey = `geo|${hitSig}|${els.length}`;
+      if (scope._awLastFadeKey === fadeKey) return;
+      scope._awLastFadeKey = fadeKey;
+      for (const el of els) {
+        if (el.dataset.awPrevOp === undefined) {
+          el.dataset.awPrevOp = el.style.opacity || '';
+          el.dataset.awPrevPe = el.style.pointerEvents || '';
+          el.dataset.awPrevVis = el.style.visibility || '';
+        }
+        const rawTxt = (el.textContent || '').trim();
+        const nk = norm(rawTxt);
+        const sk = norm(stripParen(rawTxt));
+        const isTarget = Boolean((nk && hitSet.has(nk)) || (sk && hitSet.has(sk)));
+        el.style.opacity = isTarget ? '1' : '0.32';
+        el.style.visibility = 'visible';
+        el.style.pointerEvents = 'none';
+      }
+      return;
+    }
+
     const hide = UI.modMapView && UI.forecastMode;
     const targetOp = Math.max(0, Math.min(1, UI.markerOpacity / 100));
     const lockClicks = hide && targetOp <= 0.45;
@@ -22792,9 +23898,15 @@ function createMapVeilAndFx(ctx) {
       UI.subRegPop = srp;
     }
 
-    // 8. Custom HUD applets registered via HudAppletRegistry
+    // 8. Custom HUD applets registered via HudAppletRegistry + Geo SubRegion / Dev layers
     if (c.hudAppletRegistry && typeof c.hudAppletRegistry.ensureCustomLayers === 'function') {
       c.hudAppletRegistry.ensureCustomLayers({ UI, opts: getOpts() }, anchor, doc);
+    }
+    if (c.subRegionHighlight && typeof c.subRegionHighlight.ensureGeoSvgLayer === 'function') {
+      c.subRegionHighlight.ensureGeoSvgLayer();
+    }
+    if (c.geoDevTool && typeof c.geoDevTool.ensureLayers === 'function') {
+      c.geoDevTool.ensureLayers(canvas, anchor, doc);
     }
 
     return true;
@@ -23048,6 +24160,9 @@ function createMapVeilAndFx(ctx) {
 
   function positionOverlayElements() {
     const UI = getUI();
+    if (c.subRegionHighlight && typeof c.subRegionHighlight.renderGeoOverlay === 'function') {
+      c.subRegionHighlight.renderGeoOverlay();
+    }
     const snap = UI.snapshot;
     if (!UI.forecastMode || !snap || !snap.regions) return;
     const radiusPx = Math.max(46, Math.min(150, 350 * (UI.k || 0.25)));
@@ -23334,7 +24449,11 @@ function createMapVeilAndFx(ctx) {
     stopFxLoop();
     if (UI.dragCleanup) UI.dragCleanup();
     try {
-      canvas.querySelectorAll('#__aw_veil_svg__, #__aw_fx_canvas__').forEach(el => el.remove());
+      canvas.querySelectorAll('#__aw_veil_svg__, #__aw_fx_canvas__, #__aw_geo_svg__').forEach(el => el.remove());
+      UI.geoSvg = null;
+      if (c.geoDevTool && typeof c.geoDevTool.unmount === 'function') {
+        c.geoDevTool.unmount(canvas);
+      }
       canvas.parentElement?.querySelectorAll('#__aw_badges__, #__aw_toolbar__, #__aw_settings_pop__, #__aw_modules_pop__, #__aw_astro_bar__, #__aw_detail_card__, #__aw_codex_modal__, #__aw_subreg_pop__').forEach(el => el.remove());
       const registry = c.hudAppletRegistry || c.hudRegistry;
       if (registry && typeof registry.getCustomApplets === 'function') {
@@ -25292,6 +26411,9 @@ function createMapModulesAndSettings(ctx) {
 
       if (UI.modMapView) {
         html += `<button type="button" class="aw-btn aw-btn--mini ${UI.subRegOpen ? 'aw-btn--active' : ''}" data-aw-act="toggle-subreg" title="展开当前或任意大区的极简竖版子区天气预报">子区</button>`;
+        if (c.geoDevTool && typeof c.geoDevTool.renderToolbarBtnHtml === 'function') {
+          html += c.geoDevTool.renderToolbarBtnHtml();
+        }
         html += `<button type="button" class="aw-btn aw-btn--mini ${UI.settingsOpen ? 'aw-btn--active' : ''}" data-aw-act="toggle-settings" title="调节城市地标显示、窗口宽窄、字号与渲染档位">调节</button>`;
       }
 
@@ -25370,6 +26492,8 @@ function createMapModulesAndSettings(ctx) {
           }
           UI.settingsOpen = nextOpen;
           renderAll(true);
+        } else if (c.geoDevTool && typeof c.geoDevTool.handleToolbarAct === 'function' && c.geoDevTool.handleToolbarAct(act)) {
+          return;
         } else if (act && act.startsWith('toggle-applet:')) {
           const appletId = act.slice('toggle-applet:'.length);
           const reg = getHudRegistry();
@@ -26000,8 +27124,17 @@ function createMapHudPanels(ctx) {
     dc.querySelectorAll('[data-aw-card-sub]').forEach(btn => {
       btn.onclick = ev => {
         ev.stopPropagation();
-        UI.detailSubRegionMap[rid] = btn.getAttribute('data-aw-card-sub') || '';
+        const pickedSubId = btn.getAttribute('data-aw-card-sub') || '';
+        UI.detailSubRegionMap[rid] = pickedSubId;
+        if (UI.subRegHighlightOn && pickedSubId) {
+          UI.activeHighlightSubId = pickedSubId;
+          UI.activeHighlightRegionAll = false;
+        }
         renderDetailCard(true);
+        if (typeof c.applyForecastMarkerFade === 'function') c.applyForecastMarkerFade();
+        if (c.subRegionHighlight && typeof c.subRegionHighlight.renderGeoOverlay === 'function') {
+          c.subRegionHighlight.renderGeoOverlay();
+        }
       };
     });
     dc.querySelectorAll('[data-aw-codex-jump]').forEach(btn => {
@@ -26075,7 +27208,8 @@ function createMapHudPanels(ctx) {
 
     const extraAxisDims = buildExtraAxisDimensions(snap);
     const extraAxisSig = extraAxisDims.map(d => `${d.id}:${d.displayValue}`).join(',');
-    const key = `${targetRid}|${UI.msgId}|${UI.iconMode}|${extraAxisSig}|${subRows.map(s => `${s.id}:${s.base && s.base.label}:${s.special && s.special.name}:${s.isHere}:${Boolean(s.notes)}`).join(',')}`;
+    const hlSig = `${Boolean(UI.subRegHighlightOn)}:${UI.activeHighlightSubId || ''}:${Boolean(UI.activeHighlightRegionAll)}`;
+    const key = `${targetRid}|${UI.msgId}|${UI.iconMode}|${extraAxisSig}|${hlSig}|${subRows.map(s => `${s.id}:${s.base && s.base.label}:${s.special && s.special.name}:${s.isHere}:${Boolean(s.notes)}`).join(',')}`;
     if (!forceRebuild && pop._awKey === key) return;
     pop._awKey = key;
 
@@ -26083,12 +27217,19 @@ function createMapHudPanels(ctx) {
       `<button type="button" class="aw-chip ${r.id === targetRid ? 'aw-chip--on' : ''}" data-aw-sr-tab="${esc(r.id)}">${esc(r.shortName)}</button>`
     ).join('');
 
+    const markersList = Array.isArray(UI.mapMarkers) ? UI.mapMarkers : [];
     const rowsHtml = subRows.length
       ? subRows.map(sr => {
         const hasSp = sr.special && !sr.special.isGlobalBanner;
         const iconKey = hasSp ? (sr.special.icon || (sr.base ? sr.base.icon : 'partly')) : (sr.base ? sr.base.icon : 'partly');
         const spPill = hasSp
           ? `<button type="button" class="aw-chip aw-chip--on" data-aw-sr-codex="${esc(sr.special.name)}" style="font-size:10px;padding:1px 6px">${esc(sr.special.name)}</button>`
+          : '';
+        const isRowHl = Boolean(UI.subRegHighlightOn && (UI.activeHighlightSubId === sr.id || (!UI.activeHighlightSubId && UI.activeHighlightRegionAll)));
+        const baseSrSpec = SUBREGION_BY_ID[sr.id] || sr;
+        const matchedCount = markersList.length ? awGeoMatchSubRegionMarkers(baseSrSpec, markersList).length : -1;
+        const emptyGeoPill = (isRowHl && matchedCount === 0 && !(Array.isArray(baseSrSpec.polygon) && baseSrSpec.polygon.length >= 3))
+          ? '<span class="aw-tag-pill aw-tag-pill--warn">无匹配地图点位</span>'
           : '';
         const tVal = sr.axes && isFinite(Number(sr.axes.effectiveTemp)) ? Math.max(0, Math.min(100, Math.round(sr.axes.effectiveTemp))) : null;
         const mVal = sr.axes && isFinite(Number(sr.axes.effectiveMoist)) ? Math.max(0, Math.min(100, Math.round(sr.axes.effectiveMoist))) : null;
@@ -26105,9 +27246,9 @@ function createMapHudPanels(ctx) {
             ]
           })
           : `<div class="aw-subreg-bars aw-subreg-axes"><span>${esc([sr.tempLabel, sr.moistLabel].filter(Boolean).join(' · ') || '常态气象')}</span></div>`;
-        return `<div class="aw-subreg-row ${hasSp ? 'aw-subreg-row--special' : ''} ${sr.isHere ? 'aw-subreg-row--here' : ''}">
+        return `<div class="aw-subreg-row ${hasSp ? 'aw-subreg-row--special' : ''} ${sr.isHere ? 'aw-subreg-row--here' : ''} ${UI.subRegHighlightOn && UI.activeHighlightSubId === sr.id ? 'aw-subreg-row--hl' : ''}" data-aw-sr-row="${esc(sr.id)}" style="cursor:pointer">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
-            <span style="display:inline-flex;align-items:center;gap:5px;font-weight:700;min-width:0">${renderWeatherIcon(iconKey, UI.iconMode, 14)}<span>${esc(sr.name)}</span>${sr.isHere ? '<span class="aw-tag-pill">当前</span>' : ''}</span>
+            <span style="display:inline-flex;align-items:center;gap:5px;font-weight:700;min-width:0">${renderWeatherIcon(iconKey, UI.iconMode, 14)}<span>${esc(sr.name)}</span>${sr.isHere ? '<span class="aw-tag-pill">当前</span>' : ''}${emptyGeoPill}</span>
             <span style="display:inline-flex;align-items:center;gap:4px;flex-shrink:0">${spPill}<span style="font-weight:700">${esc(sr.base ? sr.base.label : '')}</span></span>
           </div>
           ${sr.notes ? `<div class="aw-note-muted" style="font-size:10px;line-height:1.42">${esc(sr.notes)}</div>` : ''}
@@ -26116,9 +27257,13 @@ function createMapHudPanels(ctx) {
       }).join('')
       : '<div class="aw-note-muted" style="padding:10px">暂无子区数据</div>';
 
+    const devHeadBtnsHtml = (c.geoDevTool && typeof c.geoDevTool.renderSubRegHeadBtnsHtml === 'function')
+      ? c.geoDevTool.renderSubRegHeadBtnsHtml()
+      : '';
+    const hlOn = Boolean(UI.subRegHighlightOn && (UI.activeHighlightSubId || UI.activeHighlightRegionAll));
     pop.innerHTML = `<div class="aw-subreg-head">
         <span style="display:inline-flex;align-items:center;gap:5px;font-weight:800;font-size:12px">${renderWeatherIcon(headIconKey, UI.iconMode, 15)}<span>子区天气预报 · ${esc((regObj && regObj.shortName) || '')}</span></span>
-        <button type="button" class="aw-close-btn" data-aw-sr-close="1">×</button>
+        <span style="display:inline-flex;align-items:center;gap:4px"><button type="button" class="aw-chip ${hlOn ? 'aw-chip--on' : ''}" data-aw-sr-hl-toggle="1" title="在地图上高亮子区范围包络与归属地标">🗺 地图范围</button>${devHeadBtnsHtml}<button type="button" class="aw-close-btn" data-aw-sr-close="1">×</button></span>
       </div>
       <div class="aw-subreg-tabs">${tabsHtml}</div>
       <div class="aw-subreg-list">${rowsHtml}</div>
@@ -26142,14 +27287,57 @@ function createMapHudPanels(ctx) {
       closeBtn.onclick = ev => {
         ev.stopPropagation();
         UI.subRegOpen = false;
+        UI.subRegHighlightOn = false;
+        UI.activeHighlightSubId = '';
+        UI.activeHighlightRegionAll = false;
         renderAll(true);
       };
+    }
+    const hlToggleBtn = pop.querySelector('[data-aw-sr-hl-toggle="1"]');
+    if (hlToggleBtn) {
+      hlToggleBtn.onclick = ev => {
+        ev.stopPropagation();
+        if (UI.subRegHighlightOn && (UI.activeHighlightSubId || UI.activeHighlightRegionAll)) {
+          UI.subRegHighlightOn = false;
+          UI.activeHighlightSubId = '';
+          UI.activeHighlightRegionAll = false;
+        } else {
+          UI.subRegHighlightOn = true;
+          if (!UI.activeHighlightSubId) UI.activeHighlightRegionAll = true;
+        }
+        renderAll(true);
+      };
+    }
+    pop.querySelectorAll('[data-aw-sr-row]').forEach(row => {
+      row.onclick = ev => {
+        if (ev.target && ev.target.closest && ev.target.closest('[data-aw-sr-codex]')) return;
+        ev.stopPropagation();
+        const sid = row.getAttribute('data-aw-sr-row') || '';
+        if (!sid) return;
+        if (UI.subRegHighlightOn && UI.activeHighlightSubId === sid) {
+          UI.activeHighlightSubId = '';
+          UI.activeHighlightRegionAll = false;
+          UI.subRegHighlightOn = false;
+        } else {
+          UI.subRegHighlightOn = true;
+          UI.activeHighlightSubId = sid;
+          UI.activeHighlightRegionAll = false;
+        }
+        renderAll(true);
+      };
+    });
+    if (c.geoDevTool && typeof c.geoDevTool.bindSubRegHeadEvents === 'function') {
+      c.geoDevTool.bindSubRegHeadEvents(pop, targetRid);
     }
     pop.querySelectorAll('[data-aw-sr-tab]').forEach(btn => {
       btn.onclick = ev => {
         ev.stopPropagation();
         UI.subRegRegionId = btn.getAttribute('data-aw-sr-tab') || targetRid;
-        renderSubRegionPop(true);
+        if (UI.subRegHighlightOn) {
+          UI.activeHighlightSubId = '';
+          UI.activeHighlightRegionAll = true;
+        }
+        renderAll(true);
       };
     });
     pop.querySelectorAll('[data-aw-sr-codex]').forEach(btn => {
@@ -26165,6 +27353,7 @@ function createMapHudPanels(ctx) {
   }
 
   return {
+    makeGripCtx,
     renderToolbar: modulesAndSettings.renderToolbar,
     renderSettingsPop: modulesAndSettings.renderSettingsPop,
     renderModulesPop: modulesAndSettings.renderModulesPop,
@@ -32486,7 +33675,8 @@ function createMapUiController(host, options) {
     UI, host, opts, imgW: IMG_W, imgH: IMG_H, savePrefs, ensureStyles: doc => ensureUiStyles(doc, host),
     toCanvasPx: (nx, ny) => [UI.k * (nx * IMG_W) + UI.ox, UI.k * (ny * IMG_H) + UI.oy],
     renderCodexModal: force => renderCodexModal(force), requestRender: force => renderCodexModal(force), renderAll: force => renderAll(force),
-    closeOtherPanels: keep => hudRegistry.closeOtherPanels(keep, ctx), applyCardSizing: () => hudRegistry.applyCardSizing(ctx),
+    closeOtherPanels: keep => { if (keep !== 'lasso' && UI.lassoOpen) { UI.lassoOpen = false; UI.lassoMode = false; UI.geoAuditMode = false; } hudRegistry.closeOtherPanels(keep, ctx); },
+    applyCardSizing: () => hudRegistry.applyCardSizing(ctx),
     onDomainSwitch: domain => { UI.codexDomain = normalizeTab(domain); pageRegistry.clearSubviews(); renderCodexModal(true); },
     onSearchInput: val => pageRegistry.handleSearchInput(val)
   };
@@ -32495,6 +33685,10 @@ function createMapUiController(host, options) {
   const weatherPage = createWeatherCodexPage(ctx), creaturePage = createCreatureCodexPage(ctx), phenologyPage = createPhenologyCodexPage(ctx);
   [weatherPage, creaturePage, phenologyPage].forEach(p => pageRegistry.registerPage(p));
   const tokenHelper = createTokenStatsHelper({ UI, opts, parseBracketPair, pageRegistry });
+  const subRegionHighlight = createMapSubRegionHighlight(ctx);
+  const devExtFactory = getAwGeoDevExtensionFactory();
+  const geoDevTool = typeof devExtFactory === 'function' ? devExtFactory(ctx) : null;
+  Object.assign(ctx, { subRegionHighlight, geoDevTool, syncNow: () => syncNow() });
   const veilAndFx = createMapVeilAndFx(ctx), hudLayout = createMapHudLayoutEditor(ctx);
   Object.assign(ctx, {
     applyBadgeScale: veilAndFx.applyBadgeScale, applyForecastMarkerFade: veilAndFx.applyForecastMarkerFade,
@@ -32503,7 +33697,7 @@ function createMapUiController(host, options) {
     startHudEdit: hudLayout.startHudEdit, stopHudEdit: hudLayout.stopHudEdit, resetHudLayout: hudLayout.resetHudLayout
   });
   const hudPanels = createMapHudPanels(ctx);
-  Object.assign(ctx, { renderToolbar: hudPanels.renderToolbar, renderChangelogModal: hudPanels.renderChangelogModal });
+  Object.assign(ctx, { makeGripCtx: hudPanels.makeGripCtx, renderToolbar: hudPanels.renderToolbar, renderChangelogModal: hudPanels.renderChangelogModal });
   const syncManifestCodexPages = () => pageRegistry.syncManifestPages();
 
   function renderCodexModal(forceRebuild) {
@@ -32539,12 +33733,12 @@ function createMapUiController(host, options) {
   function renderAll(forceRebuild) {
     const f = Boolean(forceRebuild);
     veilAndFx.applyForecastMarkerFade(); hudPanels.renderToolbar(); hudPanels.renderModulesPop(f); hudPanels.renderSettingsPop(f); hudPanels.renderSubRegionPop(f);
-    veilAndFx.renderVeilAndBadges(); veilAndFx.renderAstroBar(); hudPanels.renderDetailCard(f); renderCodexModal(f);
+    veilAndFx.renderVeilAndBadges(); subRegionHighlight.renderGeoOverlay(); geoDevTool?.renderDock?.(f); veilAndFx.renderAstroBar(); hudPanels.renderDetailCard(f); renderCodexModal(f);
     hudRegistry.renderCustomApplets(ctx, f); hudRegistry.applyCardSizing(ctx); hudLayout.applyHudLayout(); hudLayout.renderHudEditor();
   }
   function solveTransform(refs) { const res = solveOsdLinear(refs, { imgW: IMG_W, imgH: IMG_H }); if (!res) return false; UI.k = res.k; UI.ox = res.ox; UI.oy = res.oy; return true; }
   function syncNow() {
-    if (!UI.doc || !UI.canvas || !UI.forecastMode) return;
+    if (!UI.doc || !UI.canvas || (!UI.forecastMode && !awGeoHasActiveOverlay(UI))) return;
     const rs = collectMapRefs(UI);
     if (rs.length >= 2 && solveTransform(rs)) { UI.estimated = false; veilAndFx.positionOverlayElements(); }
     else if (estimateMapTransform(UI, IMG_W, IMG_H)) { UI.estimated = true; veilAndFx.positionOverlayElements(); }

@@ -220,7 +220,7 @@ test('trend heads ignore aftermath prose; annual exclusions are hard, preference
 });
 
 test('actual floor prompt and token slices: first full, next three continued, reroll full; no private fields',()=>{
-  const ph=byUid(0), phenology={active:[ph]}, text=`【现象】${ph.name}（中性·中度）\n景象: ${ph.summary}\n叙事钩子: ${ph.hook}`;
+  const ph=byUid(0), phenology={active:[ph],picked:ph,sampled:true}, text=`【现象】${ph.name}（中性·中度）\n景象: ${ph.summary}\n叙事钩子: ${ph.hook}`;
   const host={getVariables:()=>vars,insertOrAssignVariables:p=>Object.assign(vars,p)},vars={};
   const turn={evaluate:()=>({outputs:{phenology}}),reduce:()=>({floors:{}}),project:(_,p)=>({astaria_weather_inject:p.weather})};
   for(const [n,full] of [[1,true],[2,false],[3,false],[4,false],[5,true],[1,true]]) {
@@ -231,5 +231,6 @@ test('actual floor prompt and token slices: first full, next three continued, re
     const stats=getRealismTokenStats(snapshot,{weatherText:prompt});assert.deepEqual(stats.slices.phenology,{chars:block.length+1,tokens:estimateTextTokens(block+'\n')});assert.equal(stats.totalChars,prompt.length);
   }
   const [blank]=parsePhenomenaEntries([{comment:'[现象][空景象]',content:'景象：\n旅人手记：机密\n叙事钩子：线索<%# 秘密 %>'}]);
-  const prompt=buildPromptResult(snapshot,{phenology:{active:[blank]}}).text;assert.doesNotMatch(prompt,/机密|秘密|旅人手记/);assert.match(prompt,/叙事钩子: 线索/);
+  const prompt=buildPromptResult(snapshot,{phenology:{active:[blank],sampled:false}}).text;assert.doesNotMatch(prompt,/机密|秘密|旅人手记/);assert.match(prompt,/叙事钩子: 线索/);
+  const emptyPrompt=buildPromptResult(snapshot,{phenology:{active:[ph],picked:null,sampled:true}}).text;assert.doesNotMatch(emptyPrompt,new RegExp(ph.name));
 });

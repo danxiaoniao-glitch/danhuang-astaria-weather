@@ -412,6 +412,8 @@ function parseCreatureEntries(entries) {
     const rarity = fields['生态频度'] ?? fields['罕见度'] ?? fields['稀有度'];
     const rarityLabel = normalizeCreatureRarity(rarity) ?? inferRarity(sourceGroup, classification, habitat, lifeLevel);
     const rule = readAstariaRuleBlock(raw.content, 'creature-rules');
+    const trophicRole=typeof rule.trophicRole==='string'?rule.trophicRole:null;
+    const sociality=typeof rule.sociality==='string'?rule.sociality:null;
     const sizeClass = ['tiny','medium','large','colossal'].includes(rule.sizeClass) ? rule.sizeClass : parseSizeClass(name, fields['体型']);
     creatures.set(name, {
       name,
@@ -428,6 +430,8 @@ function parseCreatureEntries(entries) {
       subdomain: 'monster',
       disabled,
       classification,
+      trophicRole,
+      sociality,
       sourceWorld: raw.world || raw._world || '',
       lifeLevel,
       lifeLevels,

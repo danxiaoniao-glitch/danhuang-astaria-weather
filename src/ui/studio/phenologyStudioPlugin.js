@@ -746,7 +746,7 @@ function createPhenologyStudioPlugin(deps) {
       return {
         id,
         label,
-        value: Math.min(100, rawV),
+        value: rawV,
         threshold: 88,
         focused: reqSlots.has(id),
         color: rawV >= 88 ? '#b91c1c' : (rawV >= 45 ? '#d97706' : '#2f6f4e'),

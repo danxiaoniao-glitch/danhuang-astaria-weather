@@ -1,20 +1,28 @@
-const { parsePhenomenaEntries, evaluatePhenomenaRule } = require('./phenologyRuleEngine');
-const { rand01 } = require('./poolKernel');
-const { environmentOf, environmentSeasonIndex, phenologyShelterBase, readPhenologySiteTags, readEnvironmentSafety, readEnvironmentIntensity, CLIMATE_FAMILY_BY_TYPE, projectPhysicalTempC } = require('./envKernel');
+const { parsePhenomenaEntries, evaluatePhenomenaRule, phenoParseCrossTickEffects } = require('./phenologyRuleEngine');
+const { rand01, pickPoolRow, BLACKLIST_WEIGHT, POOL_BOOST_WEIGHT } = require('./poolKernel');
+const { environmentOf, environmentSeasonIndex, phenologyShelterBase, readPhenologySiteTags, readEnvironmentSafety, readEnvironmentIntensity, CLIMATE_FAMILY_BY_TYPE, projectPhysicalTempC, dateFromTotalSlots, simulateRegionAxes, pickBaseWeather } = require('./envKernel');
 
 const SLOTS_PER_DAY = 4;
 const DAYS_PER_SEASON = 90;
 const HISTORY_SLOTS = 12;
 const MAX_REPLAY_SLOTS = 36;
-const COOLDOWN_SLOTS = 2;
-const PRESSURE_CAP = 138;
+const PRESSURE_CAP = 155;
+const SLOT_VALUE_MAX = 155;
+const SEVERE_THRESHOLD = 82;
+const LEGACY_HIGH_THRESHOLD = 88;
+const EXTREME_THRESHOLD = 98;
+const SUPERCRITICAL_VALVE = 112;
+const SUPERCRITICAL_STREAK_LIMIT = 3;
+const RELEASE_DAMPING = Object.freeze({ severe: 0.76, extreme: 0.55 });
+const RECEDING_SLOTS_BY_SEVERITY = Object.freeze({ severe: 2, extreme: 3 });
+const PHENO_COOLDOWN_SLOTS = Object.freeze({ trace: 2, light: 4, moderate: 8, severe: 20, extreme: 72 });
+const EXTREME_REGION_GUARD_SLOTS = 32;
+const PHENOLOGY_EMPTY_WEIGHT = 2.2;
 const BASE_DECAY = 0.095;
 const DRIVE_GAIN = 23;
 const RELIEF_GAIN = 0.22;
 const MIN_RETENTION = 0.55;
-const MAX_DRIVE = 1.65;
-const RELEASE_THRESHOLD = 88;
-const COOLDOWN_DECAY = 0.84;
+const MAX_DRIVE = 1.80;
 const SLOT_CONFIG = {
   heat: { label: '炽暖蓄压', threshold: 80 },
   cold: { label: '严寒蓄压', threshold: 78 },
@@ -163,7 +171,9 @@ const PHENOLOGY_PROTOTYPES = Object.freeze([
     ({ region, tags, location }) => !location.sanctuary && location.isOutdoor !== false && !tags.has('holy') && !region?.coldBias && !tags.has('arctic'))
 ]);
 
-const clampPhenology = (value, min = 0, max = 100) => Math.max(min, Math.min(max, value));
+const clampAxis100 = value => Number.isFinite(Number(value)) ? Math.max(0, Math.min(100, Number(value))) : 0;
+const clampSlotValue = value => Number.isFinite(Number(value)) ? Math.max(0, Math.min(SLOT_VALUE_MAX, Number(value))) : 0;
+const clampPhenology = (value, min = 0, max = 100) => Number.isFinite(Number(value)) ? Math.max(min, Math.min(max, Number(value))) : min;
 const fraction = value => clampPhenology(value, 0, 1);
 const mod = (value, size) => ((value % size) + size) % size;
 const slotSeason = slot => Math.floor(mod(Math.floor(slot / SLOTS_PER_DAY), DAYS_PER_SEASON * 4) / DAYS_PER_SEASON);
@@ -180,7 +190,13 @@ function readSite(snapshot) {
     : (season * DAYS_PER_SEASON + dayInSeason) * SLOTS_PER_DAY;
   return { view, location, region, subRegion, tags, season, totalSlots,
     coldSite: isColdSite(region, tags), climateFamily: CLIMATE_FAMILY_BY_TYPE[region?.climateType] || 'temperate_open',
-    seed: view.seed ?? snapshot.seed ?? 'astaria-default' };
+    seed: view.seed ?? snapshot.seed ?? 'astaria-default',
+    signals: Object.freeze({
+      weatherNames: Object.freeze([snapshot.currentSubRegion?.special?.name, snapshot.currentRegion?.special?.name,
+        snapshot.localSurprise?.name, ...(snapshot.globalPhenomena || []).map(item => item?.name)].filter(Boolean)),
+      calmRegions: Number(snapshot.calmRegions ?? Object.values(snapshot.regions || {}).filter(region =>
+        !region?.hasDisaster && region?.special?.kind !== 'disaster' && Number(region?.axes?.intensity ?? 0) < 65).length)
+    }) };
 }
 
 function normalAxes(site, season) {
@@ -191,6 +207,18 @@ function normalAxes(site, season) {
 }
 
 function estimateSlot(site, slot, normal) {
+  const baseTime = site.view.time || {};
+  if (site.region?.id && Number.isSafeInteger(baseTime.totalDays)) {
+    const dt = dateFromTotalSlots(baseTime, slot);
+    const axes = simulateRegionAxes(site.seed, site.region, baseTime, slot, { subRegionId: site.subRegion?.id });
+    const weather = pickBaseWeather(site.seed, site.region, dt, axes, { whiteNight: Boolean(site.subRegion?.whiteNightPossible) });
+    const temperature = clampAxis100(axes.effectiveTemp), moisture = clampAxis100(axes.effectiveMoist), mana = clampAxis100(axes.effectiveMagic);
+    const intensity = clampAxis100(0.7 * Math.abs(temperature - 50) + 0.4 * Math.abs(moisture - 50));
+    const shelter = phenologyShelterBase(site.location, site.tags);
+    const dayOfMonth = dt.canonicalDay || (mod(Math.floor(slot / SLOTS_PER_DAY), 30) + 1);
+    return { temperature, moisture, mana, intensity, safety: clampAxis100(shelter - 0.15 * intensity),
+      weatherKind: weather.kind, weatherIcon: weather.icon, manaTide: dayOfMonth === 15 || dayOfMonth === 16, manaEbb: dayOfMonth === 30 || dayOfMonth === 1 };
+  }
   const day = Math.floor(slot / SLOTS_PER_DAY);
   const key = `phenology|${site.seed}|${site.region?.id || ''}|${site.subRegion?.id || ''}|${day}`;
   const jitter = (axis, spread) => (2 * rand01(`${key}|${axis}`) - 1) * spread;
@@ -198,12 +226,12 @@ function estimateSlot(site, slot, normal) {
   const dayOfMonth = mod(day, 30) + 1;
   const manaTide = dayOfMonth === 15 || dayOfMonth === 16;
   const manaEbb = dayOfMonth === 30 || dayOfMonth === 1;
-  const temperature = clampPhenology(normal.temperature + jitter('temperature', 9) + [0, 5, 1, -5][mod(slot, SLOTS_PER_DAY)]);
-  const moisture = clampPhenology(normal.moisture + jitter('moisture', 9));
-  const mana = clampPhenology(normal.mana + jitter('mana', 7) + (manaTide ? 12 : 0) - (manaEbb ? 12 : 0));
-  const intensity = clampPhenology(0.7 * Math.abs(temperature - 50) + 0.4 * Math.abs(moisture - 50) + jitter('intensity', 5));
+  const temperature = clampAxis100(normal.temperature + jitter('temperature', 9) + [0, 5, 1, -5][mod(slot, SLOTS_PER_DAY)]);
+  const moisture = clampAxis100(normal.moisture + jitter('moisture', 9));
+  const mana = clampAxis100(normal.mana + jitter('mana', 7) + (manaTide ? 12 : 0) - (manaEbb ? 12 : 0));
+  const intensity = clampAxis100(0.7 * Math.abs(temperature - 50) + 0.4 * Math.abs(moisture - 50) + jitter('intensity', 5));
   const shelter = phenologyShelterBase(site.location, site.tags);
-  return { temperature, moisture, mana, intensity, safety: clampPhenology(shelter - 0.15 * intensity),
+  return { temperature, moisture, mana, intensity, safety: clampAxis100(shelter - 0.15 * intensity),
     manaTide, manaEbb };
 }
 
@@ -211,7 +239,7 @@ function overlayReadings(estimate, view, creaturePicked) {
   const axes = view.axes || view;
   const readings = { ...estimate };
   for (const axis of [...CLIMATE_AXES, 'safety', 'intensity']) {
-    if (Number.isFinite(axes[axis])) readings[axis] = clampPhenology(axes[axis]);
+    if (Number.isFinite(axes[axis])) readings[axis] = clampAxis100(axes[axis]);
   }
   readings.weatherKind = typeof view.weather === 'string' ? view.weather : view.weather?.kind;
   readings.weatherIcon = view.weather?.icon;
@@ -267,30 +295,47 @@ function pressureDrivers({ temperature, moisture, mana, intensity, safety }, nor
   };
 }
 
-function advancePressure(state, base, pulse) {
-  const previous = state.value;
-  if (state.cooldown > 0) {
-    state.value *= COOLDOWN_DECAY;
-    state.cooldown--;
-    state.released = false;
+function advancePressure(state, base, pulse, options = {}) {
+  const next = { ...state };
+  const previous = next.value;
+  const releaseSeverity = ['severe','extreme'].includes(options.pickedSeverity) ? options.pickedSeverity : null;
+  const releaseDriver = options.pickedDriver && Number(options.pickedMin) >= SEVERE_THRESHOLD ? options.pickedDriver : null;
+  const drive = Math.max(0, Math.min(MAX_DRIVE, Number(base) + Math.max(0, pulse)));
+  const retention = Math.max(MIN_RETENTION, 1 - BASE_DECAY - RELIEF_GAIN * Math.max(0, -pulse));
+  next.value = clampSlotValue(previous * retention + DRIVE_GAIN * drive * Math.max(0, 1 - previous / PRESSURE_CAP));
+  let releaseEvent = null;
+  if (releaseSeverity && releaseDriver === state.id) {
+    next.value = clampSlotValue(next.value * RELEASE_DAMPING[releaseSeverity]);
+    next.justReleased = true;
+    next.receding = RECEDING_SLOTS_BY_SEVERITY[releaseSeverity];
+    next.releaseSeverity = releaseSeverity;
+    releaseEvent = { slot: next.id, severity: releaseSeverity, value: next.value };
   } else {
-    const drive = clampPhenology(base + Math.max(0, pulse), 0, MAX_DRIVE);
-    const retention = Math.max(MIN_RETENTION, 1 - BASE_DECAY - RELIEF_GAIN * Math.max(0, -pulse));
-    state.value = clampPhenology(previous * retention + DRIVE_GAIN * drive * Math.max(0, 1 - previous / PRESSURE_CAP));
-    state.released = state.value >= RELEASE_THRESHOLD;
-    if (state.released) state.cooldown = COOLDOWN_SLOTS;
+    next.justReleased = false;
+    if (!options.currentSlot && next.receding > 0) next.receding--;
+    if (!next.receding) next.releaseSeverity = null;
   }
-  const change = state.value - previous;
-  state.trend = change >= 0.5 ? 'rising' : change <= -0.5 ? 'falling' : 'steady';
+  next.released = Boolean(next.value >= LEGACY_HIGH_THRESHOLD || next.justReleased);
+  next.highStreak = next.value >= SUPERCRITICAL_VALVE && !releaseEvent ? (next.highStreak || 0) + 1 : 0;
+  if (next.highStreak >= SUPERCRITICAL_STREAK_LIMIT) {
+    next.value = clampSlotValue(next.value * 0.82);
+    next.highStreak = 0;
+    next.supercriticalRelease = true;
+  } else next.supercriticalRelease = false;
+  next.cooldown = next.receding;
+  const change = next.value - previous;
+  next.trend = change >= 0.5 ? 'rising' : change <= -0.5 ? 'falling' : 'steady';
+  return { state:next, releaseEvent, highStreak:next.highStreak };
 }
 
 // Historical samples can be flat readings, environment views, or floor records with a snapshot.
 // Timestamped samples use their actual slot. Undated sequences are ordered oldest to newest.
-function historyBySlot(history, site) {
+function historyBySlot(history, site, options = {}) {
   const bySlot = new Map();
   if (!Array.isArray(history)) return bySlot;
+  const cutoff = options.msgId == null ? null : Number(options.msgId);
   history.forEach((row, index) => {
-    if (!row) return;
+    if (!row || (cutoff != null && row.msgId != null && Number(row.msgId) >= cutoff)) return;
     const view = environmentOf(row.snapshot || row);
     const location = view.location;
     if (location?.regionId && location.regionId !== site.location.regionId) return;
@@ -298,15 +343,17 @@ function historyBySlot(history, site) {
     const slot = view.time?.totalSlots ?? view.totalSlots ?? row.totalSlots ?? (site.totalSlots - history.length + index);
     if (!Number.isSafeInteger(slot) || slot < site.totalSlots - MAX_REPLAY_SLOTS || slot > site.totalSlots) return;
     const creaturePicked = row.creaturePicked?.length ? row.creaturePicked : bySlot.get(slot)?.creaturePicked;
-    bySlot.set(slot, { view, creaturePicked });
+    bySlot.set(slot, { view, creaturePicked, phenomenaPicked: row.phenomenaPicked || [] });
   });
   return bySlot;
 }
 
-function replayPressure(snapshot, site, history, extensions) {
-  const bySlot = historyBySlot(history, site);
+function replayPressure(snapshot, site, history, extensions, options = {}) {
+  const bySlot = historyBySlot(history, site, options);
+  const releases = [];
+  let supercritical = 0;
   const slots = Object.fromEntries(SLOT_IDS.map(id => [id, {
-    id, ...SLOT_CONFIG[id], releaseThreshold: RELEASE_THRESHOLD, value: 0, trend: 'steady', cooldown: 0, released: false
+    id, ...SLOT_CONFIG[id], releaseThreshold: LEGACY_HIGH_THRESHOLD, value: 0, trend: 'steady', cooldown: 0, receding: 0, justReleased: false, released: false, highStreak: 0, releaseSeverity: null
   }]));
   const oldest = [...bySlot.keys()].reduce((start, slot) => Math.min(start, slot), site.totalSlots - HISTORY_SLOTS);
   let current;
@@ -315,8 +362,11 @@ function replayPressure(snapshot, site, history, extensions) {
     const isCurrent = offset === 0;
     const normal = normalAxes(site, isCurrent ? site.season : slotSeason(slot));
     const sample = bySlot.get(slot);
-    const estimate = estimateSlot(site, slot, normal);
     const view = isCurrent ? site.view : sample?.view || {};
+    const hasHistoricalAxes = !isCurrent && view.axes && CLIMATE_AXES.every(axis => Number.isFinite(view.axes[axis]));
+    const estimate = hasHistoricalAxes ? { temperature:view.axes.temperature, moisture:view.axes.moisture, mana:view.axes.mana,
+      intensity:Number.isFinite(view.axes.intensity)?view.axes.intensity:0, safety:Number.isFinite(view.axes.safety)?view.axes.safety:0,
+      manaTide:view.celestial?.blueMoon?.manaTide ?? view.manaTide, manaEbb:view.celestial?.blueMoon?.manaEbb ?? view.manaEbb } : estimateSlot(site, slot, normal);
     const creaturePicked = isCurrent ? snapshot.creaturePicked ?? sample?.creaturePicked : sample?.creaturePicked;
     const readings = overlayReadings(estimate, view, creaturePicked);
     const drivers = pressureDrivers(readings, normal, site.coldSite);
@@ -329,20 +379,31 @@ function replayPressure(snapshot, site, history, extensions) {
     if (isCurrent) current = readings;
     for (const id of SLOT_IDS) {
       const pulse = eventPulses.reduce((sum, event) => sum + (event[id] ?? 0), weatherPulse[id] ?? 0);
-      advancePressure(slots[id], drivers[id], pulse);
+      const picked = !isCurrent && (sample?.phenomenaPicked || []).map(id => options.pickedEntries?.find(entry => entry.id === id)).find(Boolean);
+      const driver = picked?.rule?.slotGates?.[0];
+      const driverMin = driver?.min ?? (driver?.stage === 'high' ? LEGACY_HIGH_THRESHOLD : null);
+      const advanced = advancePressure(slots[id], drivers[id], pulse, { currentSlot:isCurrent, pickedSeverity:picked?.rule?.severity, pickedDriver:driver?.slot, pickedMin:driverMin });
+      slots[id] = advanced.state;
+      if (advanced.releaseEvent) releases.push(advanced.releaseEvent);
+      if (slots[id].supercriticalRelease) supercritical++;
     }
   }
-  return { slots, current };
+  return { slots, current, releases, supercritical };
 }
 
 // Both public evaluators accept a world snapshot or its environment view and optional prior samples.
-function computePressureSlots(snapshot = {}, history) {
-  return replayPressure(snapshot, readSite(snapshot), history).slots;
+function computePressureSlots(snapshot = {}, history, extensions, options) {
+  return replayPressure(snapshot, readSite(snapshot), history, extensions, options).slots;
 }
 
-function evaluatePhenology(snapshot = {}, history, extensions, catalog) {
+function evaluatePhenology(snapshot = {}, history, extensions, catalog, options = {}) {
   const site = readSite(snapshot);
-  const { slots, current } = replayPressure(snapshot, site, history, extensions);
+  const activeEffects=options.blackboard?.activeCrossTickEffects||[];
+  const offsets=Object.create(null);
+  for(const effect of activeEffects)if(typeof effect.axis==='string'&&Number.isFinite(effect.offset))offsets[effect.axis]=(offsets[effect.axis]||0)+effect.offset;
+  const pickedEntries = catalog?.all?.length ? catalog.all : [];
+  const { slots, current, releases, supercritical } = replayPressure(snapshot, site, history, extensions, { ...options, msgId: options.turnCtx?.msgId ?? options.msgId, pickedEntries });
+  for(const [axis,value] of Object.entries(offsets))if(axis.startsWith('slot.')&&slots[axis.slice(5)])slots[axis.slice(5)].value=Math.max(0,Math.min(SLOT_VALUE_MAX,slots[axis.slice(5)].value+value));
   const entries = (catalog?.all?.length ? [] : PHENOLOGY_PROTOTYPES).concat(extensions?.prototypes() || []).map(({ matchesSite, requirements: bounds, ...entry }) => {
     const requirements = bounds.map(bound => {
       const { value } = slots[bound.slot];
@@ -354,9 +415,71 @@ function evaluatePhenology(snapshot = {}, history, extensions, catalog) {
     return { ...entry, requirements, siteMatches, active: siteMatches && requirements.every(requirement => requirement.met) };
   });
   if (catalog?.all) entries.push(...catalog.all.map(e => evaluatePhenomenaRule(e,site,slots)));
-  const active = entries.filter(entry => entry.active);
-  const worldTags = [...new Set(active.flatMap(entry => entry.worldTags))];
-  return { slots, entries, active, worldTags, projection: projectPhenology(site, slots) };
+  let active = entries.filter(entry => entry.active);
+  const msgId = options.turnCtx?.msgId ?? options.msgId;
+  const priorFloors = Array.isArray(history) ? history.filter(row => row?.msgId != null && (msgId == null || Number(row.msgId) < Number(msgId))).sort((a,b) => Number(b.msgId) - Number(a.msgId)) : [];
+  const pickedHistory = priorFloors.flatMap(row => (row.phenomenaPicked || []).map(id => ({ id, row })));
+  const slotDistance = row => {
+    const pastTime = row.snapshot?.time || row.snapshot?.environment?.time || row.time || environmentOf(row.snapshot || row).time;
+    return Number.isSafeInteger(site.totalSlots) && Number.isSafeInteger(pastTime?.totalSlots)
+      ? Math.max(0, site.totalSlots - pastTime.totalSlots) : Math.max(0, (Number(msgId) - Number(row.msgId)) * SLOTS_PER_DAY);
+  };
+  const cooldownRemainingSlots = Object.fromEntries(active.map(entry => {
+    const cooldown = PHENO_COOLDOWN_SLOTS[entry.rule?.severity] || 0;
+    const last = pickedHistory.find(item => item.id === entry.id);
+    return [entry.id, last ? Math.max(0, cooldown - slotDistance(last.row)) : 0];
+  }));
+  const lastExtreme = pickedHistory.find(item => catalog?.all?.find(entry => entry.id === item.id)?.rule?.severity === 'extreme'
+    && item.row.snapshot?.location?.regionId === site.location.regionId);
+  const regionGuardRemainingSlots = lastExtreme ? Math.max(0, EXTREME_REGION_GUARD_SLOTS - slotDistance(lastExtreme.row)) : 0;
+  const eligible = active.filter(entry => !options.poolPolicy?.mutedIds?.includes(entry.id)
+    && !(entry.rule?.slotGates || []).some(g => g.stage === 'mid' && slots[g.slot]?.receding > 0)
+    && cooldownRemainingSlots[entry.id] <= 0
+    && !(regionGuardRemainingSlots > 0 && entry.rule?.severity === 'extreme')
+    && !(site.location.sanctuary && entry.rule?.valence !== 'good' && entry.rule?.allowSanctuary !== true && entry.rule?.globalScope !== 'always'));
+  const unlocked = options.journalState?.unlocked || {};
+  const globalMode = options.poolPolicy?.global?.unlockedMode;
+  const rows = eligible.map(entry => {
+    const mode = options.poolPolicy?.modes?.[entry.id];
+    let multiplier = mode === 'down' || mode === 'downweight' ? BLACKLIST_WEIGHT : mode === 'up' || mode === 'upweight' ? POOL_BOOST_WEIGHT : 1;
+    if (unlocked[entry.id] && globalMode === 'mute') multiplier = 0;
+    else if (unlocked[entry.id] && globalMode === 'downweight') multiplier *= BLACKLIST_WEIGHT;
+    return { entry, weight: Math.max(0, Number(entry.baseWeight ?? entry.rule?.weight ?? 1) * multiplier) };
+  }).filter(row => row.weight > 0);
+  const sampled = Boolean(options.turnCtx?.pureChassisMode) || options.sampled === true || options.pickRoll != null || msgId != null;
+  const pickedRow = sampled && !options.turnCtx?.pureChassisMode && options.poolPolicy?.enabled !== false
+    ? pickPoolRow([...rows, { entry:null, id:'__empty__', weight:PHENOLOGY_EMPTY_WEIGHT }],
+      Number.isFinite(Number(options.pickRoll)) ? Number(options.pickRoll) : rand01(`pheno_pick|${site.seed}|${site.location.regionId || ''}|${site.location.subRegionId || ''}|${site.totalSlots}`),
+      rows.reduce((sum,row) => sum + row.weight, 0) + PHENOLOGY_EMPTY_WEIGHT) : null;
+  const picked = pickedRow?.entry || null;
+  const driver = picked?.rule?.slotGates?.[0];
+  const driverMin = driver?.min;
+  if (picked && ['severe','extreme'].includes(picked.rule?.severity) && driver && Number(driverMin) >= SEVERE_THRESHOLD && slots[driver.slot]) {
+    const state = slots[driver.slot];
+    state.value = clampSlotValue(state.value * RELEASE_DAMPING[picked.rule.severity]);
+    state.justReleased = true; state.released = true;
+    state.receding = RECEDING_SLOTS_BY_SEVERITY[picked.rule.severity]; state.cooldown = state.receding;
+    state.releaseSeverity = picked.rule.severity;
+    state.highStreak = 0;
+    releases.push({ slot:driver.slot, severity:picked.rule.severity, value:state.value, pickedId:picked.id });
+    for (const entry of entries) {
+      const gate = entry.rule?.slotGates?.find(item => item.slot === driver.slot);
+      if (gate) {
+        const min = gate.min ?? ({low:45,mid:65,high:88}[gate.stage] ?? 0);
+        const max = gate.max ?? ({low:65,mid:88,high:Infinity}[gate.stage] ?? Infinity);
+        const value = slots[driver.slot].value;
+        const met = gate.stage === 'custom' && gate.min == null && gate.max == null || value >= min && value < max || gate.stage === 'high' && state.released;
+        const requirement = entry.requirements?.find(item=>item.slot===driver.slot);
+        if (requirement) Object.assign(requirement,{value,min,max,met,ratio:met?1:min?Math.min(1,value/min):0});
+        entry.active = entry.siteMatches && entry.requirements.every(item=>item.met);
+      }
+    }
+    active = entries.filter(entry=>entry.active);
+  }
+  const crossTickEffects=picked?.rule?.severity==='extreme'&&picked.rule.aftermath?phenoParseCrossTickEffects(picked.rule.aftermath).map((effect,index)=>({id:`${picked.id}:${index}`,...effect,createdAt:site.totalSlots,expiresAt:site.totalSlots+effect.duration,source:picked.id})):[];
+  const aftermathCue=crossTickEffects.length?`余势牵动：${picked.name}留下${picked.rule.aftermath}，持续至后续时序消散。`:'';
+  const worldTags = [...new Set(active.flatMap(entry => entry.worldTags || []))];
+  return { slots, entries, active, eligible, picked, sampled, releases, supercritical, cooldownRemainingSlots, regionGuardRemainingSlots, worldTags, crossTickEffects, aftermathCue, ecologyMultiplier:Number(options.blackboard?.ecologyMultiplier??1), projection: projectPhenology(site, slots) };
 }
 
 function projectPhenology({ climateFamily, location }, slots) {
@@ -400,13 +523,20 @@ function createPhenologyExtensions() {
 
 function createPhenologyDomain(extensions) {
   return { id: 'phenology', label: '现象', version: 1, worldbook: {parseEntries:parsePhenomenaEntries,includeDisabled:true}, consumes: ['weather', 'creature'],
-    evaluate: ({ upstream, history, snapshot,catalog }) => evaluatePhenology(upstream.creature?.pickedId
-      ? { ...snapshot, creaturePicked: [upstream.creature.pickedId] } : snapshot, history, extensions,catalog) };
+    evaluate: args => evaluateDomainPhenology(args, extensions, false),
+    evaluateSilent: args => evaluateDomainPhenology(args, extensions, true) };
+}
+function evaluateDomainPhenology({ upstream, history, snapshot, catalog, poolPolicy, journalState, turnCtx, blackboard }, extensions, silent) {
+  return evaluatePhenology(upstream.creature?.pickedId ? { ...snapshot, creaturePicked: [upstream.creature.pickedId] } : snapshot,
+    history, extensions, catalog, { poolPolicy, journalState, turnCtx: silent ? { ...turnCtx, pureChassisMode:true } : turnCtx, sampled:true, blackboard });
 }
 
 module.exports = { createPhenologyDomain,
   createPhenologyExtensions, PHENOLOGY_PROTOTYPES, WEATHER_PRESSURE_TABLE, EVENT_PULSE_TABLE, CLIMATE_FAMILY_BY_TYPE,
   CLIMATE_PROJECTION_MATRIX, COMPOUND_PROJECTION_RULES, CALM_PROJECTION_CUE,
-  computePressureSlots, evaluatePhenology, projectPhysicalTempC, environmentOf,
-  readPhenologySiteTags, readEnvironmentSafety, readEnvironmentIntensity
+  computePressureSlots, replayPressure, advancePressure, evaluatePhenology, readSite, projectPhysicalTempC, environmentOf,
+  readPhenologySiteTags, readEnvironmentSafety, readEnvironmentIntensity, clampAxis100, clampSlotValue,
+  PRESSURE_CAP, SLOT_VALUE_MAX, SEVERE_THRESHOLD, LEGACY_HIGH_THRESHOLD, EXTREME_THRESHOLD, SUPERCRITICAL_VALVE,
+  SUPERCRITICAL_STREAK_LIMIT, RELEASE_DAMPING, RECEDING_SLOTS_BY_SEVERITY, PHENO_COOLDOWN_SLOTS,
+  EXTREME_REGION_GUARD_SLOTS, PHENOLOGY_EMPTY_WEIGHT, DRIVE_GAIN, MAX_DRIVE
 };

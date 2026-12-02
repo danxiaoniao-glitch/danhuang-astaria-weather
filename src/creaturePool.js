@@ -14,6 +14,34 @@ const CREATURE_RECENT_WEIGHT = 0.15;
 const CREATURE_POOL_MODES = new Set(['up', 'normal', 'down']);
 
 const COOLDOWN_TURNS = 5;
+function computeEcologyMultiplier(entry, blackboard) {
+  const pull=entry?.rule?.companion_pull;
+  if(!pull||typeof pull!=='object'||!entry.trophicRole&&!entry.sociality)return 1;
+  const targets=Array.isArray(pull.targets)?pull.targets:[];
+  const known=new Set(['predator','prey','scavenger','herbivore','carnivore','omnivore','pack','solitary','flock','herd']);
+  const target=entry.trophicRole||entry.sociality;
+  if(!known.has(target)||!targets.includes(target))return 1;
+  const value=Number(pull.multiplier);
+  if(!Number.isFinite(value))return 1;
+  const multiplier=Math.max(0.5,Math.min(1.5,value));
+  const context=blackboard?.ecology||{};
+  const axis=pull.signal||'vitality';
+  const score=Number(context[axis]);
+  if(!Number.isFinite(score))return 1;
+  const bounds=Array.isArray(pull.range)?pull.range:[0,100];
+  return score>=Number(bounds[0])&&score<=Number(bounds[1])?multiplier:1;
+}
+function computeCompanionEnvironmentModifier(entry, blackboard) {
+  const pull=entry?.rule?.companion_pull;
+  if(entry?.rule?.authorityTier!=='apex_sovereign'||!pull||typeof pull!=='object')return null;
+  const axis=pull.axis;
+  if(!['temperature','moisture','mana','safety','intensity'].includes(axis))return null;
+  const offset=Number(pull.offset);
+  if(!Number.isFinite(offset))return null;
+  const current=Number(blackboard?.base?.environment?.axes?.[axis]??0);
+  const value=Math.max(0,Math.min(100,current+Math.max(-20,Math.min(20,offset))));
+  return {axes:{[axis]:value}};
+}
 
 function creatureSceneKey(snapshot) {
   const view = snapshot?.environment || snapshot;
@@ -37,7 +65,8 @@ function creatureResidence(history, msgId, turn, sceneKey) {
   return { key: sceneKey, turn: turn - (Number(msgId) - Number(legacy.msgId)), msgId: Number(legacy.msgId), id: legacy.creaturePicked[0] };
 }
 
-function computeCreaturePool(entries, snapshot, { enabled, msgId, turnIndex, history, unlocked, poolModes, mutedIds, unlockedMode } = {}) {
+function computeCreaturePool(entries, snapshot, { enabled, msgId, turnIndex, history, unlocked, poolModes, mutedIds, unlockedMode, blackboard } = {}) {
+  const normalizedBlackboard=blackboard||{};
   const modes = Object.entries(poolModes || {});
   const boosted = new Set(modes.filter(([, mode]) => mode === 'up').map(([id]) => id));
   const explicit = new Set(modes.filter(([, mode]) => CREATURE_POOL_MODES.has(mode)).map(([id]) => id));
@@ -54,6 +83,7 @@ function computeCreaturePool(entries, snapshot, { enabled, msgId, turnIndex, his
   let total = 0;
   const rows = entries.map(entry => {
     const assessment = evaluateCreature(entry, snapshot || {});
+    const ecologyMultiplier=computeEcologyMultiplier(entry,normalizedBlackboard);
     const { codexId } = entry;
     const isMuted = mutedSet.has(codexId);
     const isRecent = recent.has(codexId);
@@ -69,7 +99,7 @@ function computeCreaturePool(entries, snapshot, { enabled, msgId, turnIndex, his
     const poolMultiplier = poolBlock ? 0 : policyMultiplier * historyMultiplier;
     const weight = assessment.weight * poolMultiplier;
     total += weight;
-    return { ...assessment, entry, weight, poolBlock, poolMode, basePoolMode, poolMultiplier, policyMultiplier, historyMultiplier };
+    return { ...assessment, entry, weight, ecologyMultiplier, poolBlock, poolMode, basePoolMode, poolMultiplier, policyMultiplier, historyMultiplier };
   });
   const candidates = rows.filter(row => row.weight > 0);
   const passCount = candidates.length;
@@ -95,7 +125,11 @@ function computeCreaturePool(entries, snapshot, { enabled, msgId, turnIndex, his
   const selected = canRoll && rand01(`${rollKey}:gate`) < chance
     ? pickPoolRow(rows, rand01(`${rollKey}:pick`), total)?.entry || null : null;
   const scene = key && (locked ? residence : canRoll ? { key, turn, msgId: Number(msgId), id: selected?.codexId || null } : { key });
-  return { rows, selected, resident, scene, cooldownActive, ...poolSummary };
+  const selectedEntry=selected;
+  const ecologyMultiplier=selectedEntry ? computeEcologyMultiplier(selectedEntry,normalizedBlackboard) : 1;
+  const sceneEntry=selectedEntry || resident;
+  const environmentModifier=sceneEntry?.rule?.authorityTier==='apex_sovereign' ? computeCompanionEnvironmentModifier(sceneEntry,normalizedBlackboard) : null;
+  return { rows, selected, resident, scene, cooldownActive, ecologyMultiplier, environmentModifier, ...poolSummary };
 }
 
 function hasCreatureApproachIntent(text, entry) {
@@ -280,7 +314,7 @@ function buildCreaturePrompt(entry, bracketPair, opts = {}) {
   return sections.length ? `<creature_ecology>\n${[CREATURE_PROMPT_RULE, ...sections].join('\n')}\n</creature_ecology>` : '';
 }
 
-function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy, journalEvents }) {
+function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy, journalEvents, blackboard }) {
     const { msgId, allowCollect: collect, chat, prefs } = turnCtx;
     const state = { entries: catalog.all, enabled: poolPolicy.enabled, poolModes: poolPolicy.modes, mutedIds: poolPolicy.mutedIds };
     const events = [...journalEvents];
@@ -302,9 +336,9 @@ function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy,
       const index = new Map(state.entries.filter(entry => !entry.disabled).map(entry => [entry.name, entry]));
       for (const { term } of findBracketedLoreTerms(prose, [...index.keys()], '『』')) meet(index.get(term));
     }
-    const { rows, selected, resident, scene, cooldownActive, ...poolSummary } = computeCreaturePool(state.entries, snapshot, {
+    const { rows, selected, resident, scene, cooldownActive, ecologyMultiplier, environmentModifier, ...poolSummary } = computeCreaturePool(state.entries, snapshot, {
       enabled: state.enabled, msgId, turnIndex, history, unlocked: journal.unlocked,
-      poolModes: state.poolModes, mutedIds: state.mutedIds, unlockedMode: poolPolicy.global.unlockedMode
+      poolModes: state.poolModes, mutedIds: state.mutedIds, unlockedMode: poolPolicy.global.unlockedMode, blackboard
     });
     const revealing = resident && !scene.revealed && hasCreatureApproachIntent(userText, resident);
     const replayReveal = resident && scene.revealedAt === Number(msgId);
@@ -324,7 +358,7 @@ function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy,
     });
     const nextScene = revealing ? { ...scene, revealed: true, revealedAt: Number(msgId) } : scene;
     const view = { ...journal, rows, promptText, poolSummary, cooldownActive, playerTier: tier };
-    return { view, enabled: state.enabled, promptText, unlocked: journal.unlocked, events, scene: nextScene, pickedId: selected?.codexId, revealedId: reveal ? resident.codexId : null };
+    return { view, enabled: state.enabled, promptText, unlocked: journal.unlocked, events, scene: nextScene, pickedId: selected?.codexId, revealedId: reveal ? resident.codexId : null, ecologyMultiplier, environmentModifier };
   }
 
 function createCreatureDomain() {
@@ -338,5 +372,5 @@ function createCreatureDomain() {
 }
 
 module.exports = { createCreatureDomain,
-  CREATURE_POOL_MODES, COOLDOWN_TURNS, computeCreaturePool, buildCreaturePrompt, buildCreatureBluePrompt, buildCreatureDirectory, hasCreatureApproachIntent
+  CREATURE_POOL_MODES, COOLDOWN_TURNS, computeCreaturePool, computeEcologyMultiplier, computeCompanionEnvironmentModifier, buildCreaturePrompt, buildCreatureBluePrompt, buildCreatureDirectory, hasCreatureApproachIntent
 };

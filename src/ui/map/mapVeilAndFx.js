@@ -1,7 +1,7 @@
 // Map SVG climate veil, dynamic weather FX particle canvas, 15-region badges,
 // map overlay layer lifecycle, and bottom-left Astaria celestial resonance bar.
 
-const { esc } = require('../host/domUtils');
+const { esc, norm, stripParen } = require('../host/domUtils');
 const { ensureUiStyles } = require('../styles/uiStyles');
 const { renderWeatherIcon, renderMoonDot } = require('../../icons');
 
@@ -60,6 +60,42 @@ function createMapVeilAndFx(ctx) {
     const UI = getUI();
     const scope = UI.canvas || UI.overlayHost;
     if (!scope) return;
+    const geoActive = Boolean(c.subRegionHighlight && typeof c.subRegionHighlight.hasActiveGeoOverlay === 'function' && c.subRegionHighlight.hasActiveGeoOverlay());
+
+    if (geoActive) {
+      const hitSet = (c.subRegionHighlight && typeof c.subRegionHighlight.getActiveMarkerHighlightSet === 'function'
+        ? c.subRegionHighlight.getActiveMarkerHighlightSet()
+        : null) || new Set();
+      if (UI.canvas && UI.canvas.classList) {
+        UI.canvas.classList.add('aw-markers-locked');
+        UI.canvas.classList.remove('aw-markers-hidden');
+      }
+      if (UI.overlayHost && UI.overlayHost.style) {
+        UI.overlayHost.style.pointerEvents = 'none';
+      }
+      let els = [];
+      try { els = Array.from(scope.querySelectorAll('.openseadragon-overlay-wrapper')); } catch (e) { return; }
+      const hitSig = Array.from(hitSet).sort().join(',');
+      const fadeKey = `geo|${hitSig}|${els.length}`;
+      if (scope._awLastFadeKey === fadeKey) return;
+      scope._awLastFadeKey = fadeKey;
+      for (const el of els) {
+        if (el.dataset.awPrevOp === undefined) {
+          el.dataset.awPrevOp = el.style.opacity || '';
+          el.dataset.awPrevPe = el.style.pointerEvents || '';
+          el.dataset.awPrevVis = el.style.visibility || '';
+        }
+        const rawTxt = (el.textContent || '').trim();
+        const nk = norm(rawTxt);
+        const sk = norm(stripParen(rawTxt));
+        const isTarget = Boolean((nk && hitSet.has(nk)) || (sk && hitSet.has(sk)));
+        el.style.opacity = isTarget ? '1' : '0.32';
+        el.style.visibility = 'visible';
+        el.style.pointerEvents = 'none';
+      }
+      return;
+    }
+
     const hide = UI.modMapView && UI.forecastMode;
     const targetOp = Math.max(0, Math.min(1, UI.markerOpacity / 100));
     const lockClicks = hide && targetOp <= 0.45;
@@ -277,9 +313,15 @@ function createMapVeilAndFx(ctx) {
       UI.subRegPop = srp;
     }
 
-    // 8. Custom HUD applets registered via HudAppletRegistry
+    // 8. Custom HUD applets registered via HudAppletRegistry + Geo SubRegion / Dev layers
     if (c.hudAppletRegistry && typeof c.hudAppletRegistry.ensureCustomLayers === 'function') {
       c.hudAppletRegistry.ensureCustomLayers({ UI, opts: getOpts() }, anchor, doc);
+    }
+    if (c.subRegionHighlight && typeof c.subRegionHighlight.ensureGeoSvgLayer === 'function') {
+      c.subRegionHighlight.ensureGeoSvgLayer();
+    }
+    if (c.geoDevTool && typeof c.geoDevTool.ensureLayers === 'function') {
+      c.geoDevTool.ensureLayers(canvas, anchor, doc);
     }
 
     return true;
@@ -533,6 +575,9 @@ function createMapVeilAndFx(ctx) {
 
   function positionOverlayElements() {
     const UI = getUI();
+    if (c.subRegionHighlight && typeof c.subRegionHighlight.renderGeoOverlay === 'function') {
+      c.subRegionHighlight.renderGeoOverlay();
+    }
     const snap = UI.snapshot;
     if (!UI.forecastMode || !snap || !snap.regions) return;
     const radiusPx = Math.max(46, Math.min(150, 350 * (UI.k || 0.25)));
@@ -819,7 +864,11 @@ function createMapVeilAndFx(ctx) {
     stopFxLoop();
     if (UI.dragCleanup) UI.dragCleanup();
     try {
-      canvas.querySelectorAll('#__aw_veil_svg__, #__aw_fx_canvas__').forEach(el => el.remove());
+      canvas.querySelectorAll('#__aw_veil_svg__, #__aw_fx_canvas__, #__aw_geo_svg__').forEach(el => el.remove());
+      UI.geoSvg = null;
+      if (c.geoDevTool && typeof c.geoDevTool.unmount === 'function') {
+        c.geoDevTool.unmount(canvas);
+      }
       canvas.parentElement?.querySelectorAll('#__aw_badges__, #__aw_toolbar__, #__aw_settings_pop__, #__aw_modules_pop__, #__aw_astro_bar__, #__aw_detail_card__, #__aw_codex_modal__, #__aw_subreg_pop__').forEach(el => el.remove());
       const registry = c.hudAppletRegistry || c.hudRegistry;
       if (registry && typeof registry.getCustomApplets === 'function') {

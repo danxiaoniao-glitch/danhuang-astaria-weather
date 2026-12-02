@@ -217,13 +217,21 @@ function ndimRenderVerticalGauges(model) {
   const defaultColor = val => (val >= 75 ? '#8d2f2f' : val >= 45 ? '#ad7134' : '#2f6f4e');
 
   const colsHtml = dims.map(dim => {
-    const val = ndimClamp(dim.value != null ? dim.value : dim.current, 0, 100);
-    const threshold = ndimClamp(dim.threshold != null ? dim.threshold : 88, 0, 100);
+    const rawVal = Number(dim.rawValue != null ? dim.rawValue : (dim.value != null ? dim.value : dim.current)) || 0;
+    const fillPct = ndimClamp(rawVal, 0, 100);
+    const dispVal = Math.round(ndimClamp(rawVal, 0, 155));
+    const isSupercritical = dispVal > 100;
+    const rawThreshold = dim.threshold != null && Number.isFinite(Number(dim.threshold))
+      ? Math.round(ndimClamp(dim.threshold, 0, 155))
+      : 88;
+    const thresholdPos = ndimClamp(rawThreshold, 0, 100);
+    const thresholdTitle = rawThreshold > 100 ? `临界阈值 ${rawThreshold}` : `临界阈值 ${thresholdPos}%`;
     const focused = Boolean(dim.focused);
-    const color = dim.color || defaultColor(val);
+    const color = dim.color || defaultColor(dispVal);
     const trend = dim.trend === 'rising' ? '↑' : (dim.trend === 'falling' ? '↓' : (dim.trend === 'steady' ? '→' : (dim.trend || '→')));
     const id = esc(dim.id || dim.label || '');
-    return `<div class="aw-phenology-column aw-phenology-slot${focused ? ' aw-phenology-column--focus is-focused' : ''}" data-aw-pressure-slot="${id}"><strong>${Math.round(val)}%</strong><div class="aw-phenology-track aw-phenology-bar-track" data-aw-pressure-track="${id}" title="临界阈值 ${threshold}%"><i style="height:${val}%;background:${color}"></i><b style="bottom:${threshold}%" title="临界阈值 ${threshold}%"></b></div><span>${esc(dim.label)}</span><small aria-label="趋势">${esc(trend)}</small></div>`;
+    const cls = `aw-phenology-column aw-phenology-slot${focused ? ' aw-phenology-column--focus is-focused' : ''}${isSupercritical ? ' is-supercritical' : ''}`;
+    return `<div class="${cls}" data-aw-pressure-slot="${id}"><strong>${dispVal}%</strong><div class="aw-phenology-track aw-phenology-bar-track" data-aw-pressure-track="${id}" title="${thresholdTitle}"><i style="height:${fillPct}%;background:${color}"></i><b style="bottom:${thresholdPos}%" title="${thresholdTitle}"></b></div><span>${esc(dim.label)}</span><small aria-label="趋势">${esc(trend)}</small></div>`;
   }).join('');
 
   const titleHtml = model.title ? `<h3>${esc(model.title)}</h3>` : '';

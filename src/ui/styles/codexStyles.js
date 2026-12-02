@@ -354,6 +354,19 @@ function getAwCodexCss() {
         grid-template-columns: repeat(var(--aw-gauge-count, 5), minmax(0, 1fr));
         gap: 10px;
       }
+      .aw-phenology-column.is-supercritical {
+        border-color: rgba(217, 119, 6, 0.72);
+        box-shadow: 0 0 0 1px rgba(217, 119, 6, 0.28), 0 0 10px rgba(185, 28, 28, 0.20);
+      }
+      .aw-phenology-column.is-supercritical > strong {
+        color: #b91c1c;
+        text-shadow: 0 0 6px rgba(217, 119, 6, 0.35);
+      }
+      .aw-tag-pill[data-aw-pheno-cooldown="1"] {
+        color: #7c4a15;
+        background: rgba(180, 115, 45, 0.16);
+        border: 1px solid rgba(140, 88, 40, 0.38);
+      }
       .aw-dir-group-hdr {
         flex-shrink: 0;
         display: flex; align-items: center; justify-content: space-between; gap: 6px;

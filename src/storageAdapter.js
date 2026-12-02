@@ -73,7 +73,9 @@ function createChatVarVault(host) {
     return result;
   }
 
-  function rollbackAfterFloor(cutoff, journalKeys = ['astaria_creature_journal']) {
+  function rollbackAfterFloor(cutoff, journalKeys = ['astaria_creature_journal'], options = {}) {
+    if(!Array.isArray(journalKeys)){options=journalKeys||{};journalKeys=['astaria_creature_journal'];}
+    const {creatureEntries=[],replayCreature}=options;
     if (!active) throw new Error('Floor rollback requires a chat transaction');
     const vars = chatHost.getVariables(scope);
     const raw = vars.astaria_weather_history;
@@ -82,6 +84,13 @@ function createChatVarVault(host) {
     for (const key of journalKeys) {
       const rows = vars[key];
       if (Array.isArray(rows)) patch[key] = rows.filter(row => Number.isSafeInteger(row?.floor) && row.floor <= cutoff);
+    }
+    const pins=vars.astaria_weather_chase_pins;
+    if(pins&&Array.isArray(pins.items))patch.astaria_weather_chase_pins={...pins,items:pins.items.filter(item=>Number(item?.activeFromMsgId??0)<=cutoff)};
+    if(typeof replayCreature==='function'&&Array.isArray(creatureEntries)&&creatureEntries.length){
+      const events=patch.astaria_creature_journal??vars.astaria_creature_journal??[];
+      const replayed=replayCreature(events,creatureEntries);
+      patch.astaria_creature_codex=Object.fromEntries(Object.entries(replayed?.unlocked||{}).map(([id,value])=>[id,{msgId:value.msgId}]));
     }
     chatHost.insertOrAssignVariables(patch, scope);
   }

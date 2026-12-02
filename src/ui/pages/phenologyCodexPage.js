@@ -10,17 +10,52 @@ const {
   bindDetailEditEntryAction
 } = require('../units/splitShellUnit');
 
+const CANONICAL_PHENO_VOLUMES = ['天地异变', '万物生灵', '人间烟火'];
+
 function createPhenologyCodexPage(ctx) {
   const baseCtx = ctx || {};
-  const VALENCE_LABELS = { good: '好', neutral: '中', bad: '坏' };
-  const STAGE_LABELS = { low: '低[45..64]', mid: '中[65..87]', high: '高[>=88]' };
+  const VALENCE_LABELS = { good: '良性', neutral: '中性', bad: '恶性', '好': '良性', '中': '中性', '坏': '恶性' };
+  const STAGE_LABELS = {
+    low: '低[45..64]',
+    mid: '中[65..87]',
+    high: '高[>=88]',
+    stable: '平稳[低位]',
+    trough: '低谷[0..35)',
+    low_calm: '低平[0..45)',
+    receding_low: '消退[0..55)',
+    unguarded: '未盛[0..65)',
+    gentle: '温和[25..65)',
+    secondary: '副势[>=45]',
+    gradual: '渐浓[45..88)',
+    severe_high: '爆发[>=82]',
+    extreme_high: '爆发[>=98]',
+    custom: '精确区间'
+  };
   const SEVERITY_LABELS = {
     trace: '极轻度',
     light: '轻度',
     moderate: '中度',
     severe: '剧烈',
-    extreme: '极度剧烈'
+    extreme: '极端剧烈'
   };
+
+  function resolveEntryVolume(entry) {
+    if (!entry) return '';
+    return String(entry.volume || (entry.rule && entry.rule.volume) || '').trim();
+  }
+
+  function resolveEntryCooldown(entry, result) {
+    if (!entry) return 0;
+    if (Number.isFinite(Number(entry.cooldownRemainingSlots)) && Number(entry.cooldownRemainingSlots) > 0) {
+      return Number(entry.cooldownRemainingSlots);
+    }
+    const map = result && result.cooldownRemainingSlots;
+    if (map && typeof map === 'object') {
+      const v = map[entry.id] ?? map[entry.name];
+      if (Number.isFinite(Number(v)) && Number(v) > 0) return Number(v);
+    }
+    return 0;
+  }
 
   function renderPhenologyCodexPage(liveCtx, shell, pageState, extraOpts) {
     const c = liveCtx || baseCtx;
@@ -39,27 +74,41 @@ function createPhenologyCodexPage(ctx) {
     const gauges = result.slots || {};
     const allEntries = Array.isArray(result.entries) ? result.entries : [];
     const active = Array.isArray(result.active) ? result.active : [];
+    const pickedEntry = result.picked || null;
     const slotIds = ['heat', 'cold', 'drought', 'mana', 'imbalance'];
     const labels = { heat: '炽暖', cold: '严寒', drought: '旱燥', mana: '魔力', imbalance: '失衡' };
 
+    const hasAnyVolume = allEntries.some(e => Boolean(resolveEntryVolume(e)));
+    const volumeSet = new Set(hasAnyVolume ? CANONICAL_PHENO_VOLUMES : []);
+    allEntries.forEach(e => {
+      const v = resolveEntryVolume(e);
+      if (v) volumeSet.add(v);
+    });
+    const volumeOptions = Array.from(volumeSet);
+    const activeVolume = (pageState && pageState.volume) || UI.phenologyVolumeFilter || 'all';
+
     const searchQuery = String((pageState && pageState.search) || '').trim().toLowerCase();
-    const entries = searchQuery
-      ? allEntries.filter(entry => {
-        const slotNames = (entry.rule?.slotGates || entry.requirements || [])
-          .map(g => labels[g.slot] || g.slot || '')
-          .join(' ');
-        const haystack = [
-          entry.name,
-          entry.category,
-          entry.summary,
-          entry.body || entry.content || '',
-          slotNames,
-          (entry.rule?.regions || []).join(' '),
-          (entry.worldTags || []).join(' ')
-        ].join(' ').toLowerCase();
-        return haystack.includes(searchQuery);
-      })
-      : allEntries;
+    const entries = allEntries.filter(entry => {
+      if (hasAnyVolume && activeVolume && activeVolume !== 'all') {
+        if (resolveEntryVolume(entry) !== activeVolume) return false;
+      }
+      if (!searchQuery) return true;
+      const slotNames = (entry.rule?.slotGates || entry.requirements || [])
+        .map(g => labels[g.slot] || g.slot || '')
+        .join(' ');
+      const haystack = [
+        entry.name,
+        entry.category,
+        entry.categoryLabel,
+        resolveEntryVolume(entry),
+        entry.summary,
+        entry.body || entry.content || '',
+        slotNames,
+        (entry.rule?.regions || []).join(' '),
+        (entry.worldTags || []).join(' ')
+      ].join(' ').toLowerCase();
+      return haystack.includes(searchQuery);
+    });
 
     const selected = entries.find(entry => entry.id === UI.phenologySelectedId || entry.name === UI.phenologySelectedId) || entries[0];
     if (selected && pageState) pageState.selectedId = selected.id;
@@ -79,11 +128,33 @@ function createPhenologyCodexPage(ctx) {
       return;
     }
 
+    const filterControls = [];
+    if (hasAnyVolume && volumeOptions.length > 0) {
+      ['all', ...volumeOptions].forEach(vol => {
+        filterControls.push({
+          id: `vol-${vol}`,
+          label: vol === 'all' ? '全部' : vol,
+          active: activeVolume === vol,
+          ariaPressed: activeVolume === vol,
+          attrName: 'data-aw-pheno-volume-filter',
+          attrValue: vol,
+          onClick: () => {
+            const nextV = (vol === 'all' || activeVolume === vol) ? 'all' : vol;
+            if (pageState) pageState.volume = nextV;
+            UI.phenologyVolumeFilter = nextV;
+            triggerRender(true);
+          }
+        });
+      });
+    }
+    filterControls.push({ type: 'raw', html: `<span class="aw-note-muted">全部现象条目：${entries.length}/${allEntries.length}</span>` });
+
     updateWorkbenchFilterBar(shell, {
       visible: true,
+      filterKey: `${activeVolume}|${entries.length}|${allEntries.length}|${hasAnyVolume}`,
       searchPlaceholder: '搜索现象、地域、五槽或标签...',
       searchValue: (pageState && pageState.search) || '',
-      controls: [{ type: 'raw', html: `<span class="aw-note-muted">全部现象条目：${entries.length}/${allEntries.length}</span>` }]
+      controls: filterControls
     });
 
     const dirItems = entries.map(entry => {
@@ -91,7 +162,24 @@ function createPhenologyCodexPage(ctx) {
       const progress = reqs.length
         ? Math.round(Math.min(1, ...reqs.map(requirement => Number(requirement.ratio) || 0)) * 100)
         : 0;
-      const catLabel = entry.category || VALENCE_LABELS[entry.rule?.valence] || '现象';
+      const catLabel = entry.category || entry.categoryLabel || VALENCE_LABELS[entry.rule?.valence] || '现象';
+      const isPicked = Boolean(pickedEntry && (pickedEntry.id === entry.id || pickedEntry.name === entry.name));
+      const cdSlots = resolveEntryCooldown(entry, result);
+      let badgeText;
+      let badgeState;
+      if (isPicked) {
+        badgeText = '本轮命中';
+        badgeState = 'picked';
+      } else if (cdSlots > 0) {
+        badgeText = '冷却中';
+        badgeState = 'cooldown';
+      } else if (entry.active) {
+        badgeText = '达标待抽';
+        badgeState = 'active';
+      } else {
+        badgeText = `蓄压 ${progress}%`;
+        badgeState = 'charging';
+      }
       return {
         id: entry.id,
         pickAttrName: 'data-aw-phenology-pick',
@@ -99,7 +187,7 @@ function createPhenologyCodexPage(ctx) {
         active: entry === selected,
         title: entry.name,
         subtitle: `[${catLabel}]`,
-        badgeHtml: `<span class="aw-tag-pill">${entry.active ? '已激活' : `蓄压 ${progress}%`}</span>`
+        badgeHtml: `<span class="aw-tag-pill" data-aw-pheno-badge="${badgeState}">${esc(badgeText)}</span>`
       };
     });
 
@@ -118,7 +206,6 @@ function createPhenologyCodexPage(ctx) {
       };
     });
 
-    const theme = esc(UI.codexTheme || 'journal');
     const gaugesPanelHtml = renderNDimViewHtml({
       renderer: 'vertical-gauges',
       theme: UI.codexTheme || 'journal',
@@ -143,7 +230,11 @@ function createPhenologyCodexPage(ctx) {
     if (selected) {
       const isWorldbookEntry = Boolean(selected.rule || selected.body || selected.baseWeight != null);
       const pills = [];
-      const valenceText = VALENCE_LABELS[selected.rule?.valence] || selected.category || '';
+      const selectedVol = resolveEntryVolume(selected);
+      if (selectedVol) {
+        pills.push(`<span class="aw-tag-pill" data-aw-pheno-volume="1">📜 ${esc(selectedVol)}</span>`);
+      }
+      const valenceText = selected.category || selected.categoryLabel || VALENCE_LABELS[selected.rule?.valence] || '';
       if (valenceText) pills.push(`<span class="aw-tag-pill">性质：${esc(valenceText)}</span>`);
       if (Array.isArray(selected.rule?.slotGates) && selected.rule.slotGates.length) {
         const timingText = selected.rule.slotGates
@@ -156,6 +247,10 @@ function createPhenologyCodexPage(ctx) {
       }
       if (selected.baseWeight != null && Number.isFinite(Number(selected.baseWeight))) {
         pills.push(`<span class="aw-tag-pill">基础权重：${esc(String(selected.baseWeight))}</span>`);
+      }
+      const selectedCooldown = resolveEntryCooldown(selected, result);
+      if (selectedCooldown > 0) {
+        pills.push(`<span class="aw-tag-pill" data-aw-pheno-cooldown="1">⏳ 冷却余韵 · 剩 ${esc(String(selectedCooldown))} 时段</span>`);
       }
 
       let policyHtml = '';
@@ -255,7 +350,7 @@ function createPhenologyCodexPage(ctx) {
       const opts = (liveCtx && liveCtx.opts) || baseCtx.opts || {};
       return Boolean(opts.api?.domains?.getEvaluatedState || typeof opts.getCreatureState === 'function' || typeof opts.getPhenology === 'function');
     },
-    initialState: () => ({ search: '', selectedId: '' }),
+    initialState: () => ({ search: '', selectedId: '', volume: 'all' }),
     onOpenTerm(termName, pageState, liveCtx) {
       const targetUI = (liveCtx && liveCtx.UI) || baseCtx.UI;
       const name = String(termName || '');

@@ -37,6 +37,7 @@ const UI_MODULES = [
   'ui/pages/weatherCodexPage.js',
   'ui/pages/creatureCodexPage.js',
   'ui/pages/phenologyCodexPage.js',
+  'ui/map/mapSubRegionHighlight.js',
   'ui/map/mapVeilAndFx.js',
   'ui/map/mapHudLayoutEditor.js',
   'ui/map/mapChangelogModal.js',
@@ -78,7 +79,13 @@ const ORDER_PLAYER = [
   'main.js'
 ];
 
-const ORDER_DEV = ORDER_PLAYER;
+const ORDER_DEV = (() => {
+  const idx = ORDER_PLAYER.indexOf('ui/map/mapSubRegionHighlight.js');
+  if (idx < 0) return [...ORDER_PLAYER, 'ui/map/mapDevLassoTool.js'];
+  const copy = ORDER_PLAYER.slice();
+  copy.splice(idx + 1, 0, 'ui/map/mapDevLassoTool.js');
+  return copy;
+})();
 
 function stripCommonJs(code, filename) {
   // Keep generated bundles stable regardless of the checkout's working-tree EOL.
