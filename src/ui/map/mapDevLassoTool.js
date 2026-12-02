@@ -69,29 +69,49 @@ function awLassoCollectAllEffectiveSubRegions(regionsList, draftsMap, voronoiByI
     (reg.subRegions || []).forEach((sr, subIdx) => {
       const d = drafts[sr.id];
       seenIds.add(sr.id);
+      if (d && d.deleted === true) return;
+      const effRegionId = (d && d.regionId && REGION_BY_ID[d.regionId]) ? d.regionId : (sr.regionId || rId);
+      const effRegObj = REGION_BY_ID[effRegionId] || reg;
+      const effRegionName = effRegObj.shortName || effRegObj.name || effRegionId;
       const poly = (d && Array.isArray(d.polygon) && d.polygon.length >= 3)
         ? d.polygon
         : ((Array.isArray(sr.polygon) && sr.polygon.length >= 3)
           ? sr.polygon
           : (voronoiById && Array.isArray(voronoiById[sr.id]) ? voronoiById[sr.id] : undefined));
       list.push(Object.assign({}, sr, {
-        regionId: sr.regionId || rId,
-        regionName: rName,
+        id: (d && d.id) || sr.id,
+        origId: sr.id,
+        isCustom: false,
+        deleted: false,
+        regionId: effRegionId,
+        origRegionId: rId,
+        regionName: effRegionName,
         subIdx,
         name: (d && d.name) || sr.name,
+        origName: sr.name,
         keywords: (d && Array.isArray(d.keywords)) ? d.keywords : (sr.keywords || []),
         polygon: poly
       }));
     });
   });
 
-  Object.values(drafts).forEach(d => {
-    if (!d || !d.id || seenIds.has(d.id)) return;
+  Object.entries(drafts).forEach(([key, d]) => {
+    if (!d || typeof d !== 'object') return;
+    if (d.deleted === true) return;
+    const origKey = d.origId || key;
+    const entryId = d.id || key;
+    if (seenIds.has(origKey) || seenIds.has(entryId)) return;
+    seenIds.add(entryId);
     const parentReg = REGION_BY_ID[d.regionId] || regs[0] || {};
     list.push({
-      id: d.id,
-      name: d.name || d.id,
+      id: entryId,
+      origId: d.origId || undefined,
+      isCustom: d.isCustom !== undefined ? Boolean(d.isCustom) : !SUBREGION_BY_ID[origKey],
+      deleted: false,
+      name: d.name || entryId,
+      origName: d.origName || undefined,
       regionId: d.regionId || parentReg.id || '',
+      origRegionId: d.origRegionId || undefined,
       regionName: parentReg.shortName || parentReg.name || d.regionId || '',
       subIdx: 0,
       axisDelta: d.axisDelta || { temp: 0, moist: 0, magic: 0 },
@@ -374,6 +394,7 @@ function createMapDevLassoTool(ctx) {
     dragVtxIdx: -1,
     dragSharedPeers: [],
     passiveDown: null,
+    pendingDeleteConfirm: false,
     excludedMarkers: [],
     excludedTextKeywords: [],
     extraTextKeywords: [],
@@ -405,74 +426,195 @@ function createMapDevLassoTool(ctx) {
     return cells.byId || {};
   }
 
+  function findDraftEntry(subId) {
+    if (!subId) return null;
+    if (draftsMap[subId] && typeof draftsMap[subId] === 'object') {
+      return { key: subId, draft: draftsMap[subId] };
+    }
+    for (const [k, d] of Object.entries(draftsMap)) {
+      if (d && typeof d === 'object' && (d.id === subId || d.origId === subId)) {
+        return { key: k, draft: d };
+      }
+    }
+    return null;
+  }
+
+  function getEffectiveSubRegionsList(voronoiById) {
+    return awLassoCollectAllEffectiveSubRegions(REGIONS, draftsMap, voronoiById);
+  }
+
+  function getEffectiveSubRegionsByRegion(regionId, voronoiById) {
+    const all = getEffectiveSubRegionsList(voronoiById);
+    return all.filter(s => s && s.regionId === regionId);
+  }
+
+  function getDeletedSubRegionsList() {
+    const deleted = [];
+    REGIONS.forEach(reg => {
+      (reg.subRegions || []).forEach(sr => {
+        const d = draftsMap[sr.id];
+        if (d && d.deleted === true) {
+          deleted.push({
+            id: sr.id,
+            name: d.name || sr.name,
+            origName: sr.name,
+            regionId: d.regionId || reg.id,
+            origRegionId: reg.id,
+            regionName: reg.shortName || reg.name || reg.id
+          });
+        }
+      });
+    });
+    return deleted;
+  }
+
   function getEffectivePolygonForSub(subId, voronoiById) {
     const activeId = state.editId || state.subRegionId;
-    if (subId === activeId && state.closed && state.vertices.length >= 3) {
+    if ((subId === activeId || subId === state.subRegionId) && state.closed && state.vertices.length >= 3) {
       return state.vertices;
     }
-    const saved = draftsMap[subId];
+    const found = findDraftEntry(subId);
+    const saved = found ? found.draft : null;
+    if (saved && saved.deleted === true) return [];
     if (saved && Array.isArray(saved.polygon) && saved.polygon.length >= 3) {
       return saved.polygon;
     }
-    const base = SUBREGION_BY_ID[subId];
+    const baseKey = (saved && saved.origId) || subId;
+    const base = SUBREGION_BY_ID[baseKey];
     if (base && Array.isArray(base.polygon) && base.polygon.length >= 3) {
       return base.polygon;
     }
     const vMap = voronoiById || getVoronoiById();
-    return Array.isArray(vMap[subId]) ? awLassoClonePoly(vMap[subId]) : [];
+    return Array.isArray(vMap[baseKey]) ? awLassoClonePoly(vMap[baseKey]) : [];
   }
 
   function getActiveBaseSubRegion() {
     const reg = REGION_BY_ID[state.regionId] || REGIONS[0];
     if (state.isNewSubDraft) {
-      const draftId = state.editId || `${reg.id}_new_sub`;
-      const existingDraft = draftsMap[draftId];
+      const draftId = state.editId || `${reg.id}_custom_1`;
+      const found = findDraftEntry(draftId);
+      const existingDraft = found ? found.draft : null;
       return Object.assign({
         id: draftId,
         name: state.editName || '新建子区',
         regionId: reg.id,
+        isCustom: true,
         axisDelta: { temp: 0, moist: 0, magic: 0 },
         tags: [],
         keywords: [],
         notes: ''
       }, existingDraft || {});
     }
-    const base = SUBREGION_BY_ID[state.subRegionId] || (reg.subRegions && reg.subRegions[0]);
-    if (!base) return null;
-    const saved = draftsMap[base.id];
-    return Object.assign({}, base, { regionId: reg.id }, saved || {});
+    const found = findDraftEntry(state.subRegionId) || findDraftEntry(state.editId);
+    const saved = found ? found.draft : null;
+    const baseKey = (saved && saved.origId) || (found ? found.key : state.subRegionId);
+    const base = SUBREGION_BY_ID[baseKey];
+    if (base) {
+      return Object.assign({}, base, {
+        origId: base.id,
+        origName: base.name,
+        origRegionId: base.regionId || reg.id,
+        regionId: (saved && saved.regionId) || base.regionId || reg.id,
+        isCustom: false
+      }, saved || {});
+    }
+    if (saved) {
+      return Object.assign({
+        id: saved.id || found.key,
+        name: saved.name || saved.id || found.key,
+        regionId: saved.regionId || reg.id,
+        isCustom: saved.isCustom !== undefined ? Boolean(saved.isCustom) : true,
+        axisDelta: { temp: 0, moist: 0, magic: 0 },
+        tags: [],
+        keywords: [],
+        notes: ''
+      }, saved);
+    }
+    if (state.subRegionId && !SUBREGION_BY_ID[state.subRegionId]) {
+      return {
+        id: state.editId || state.subRegionId,
+        name: state.editName || state.subRegionId,
+        regionId: reg.id,
+        isCustom: true,
+        axisDelta: { temp: 0, moist: 0, magic: 0 },
+        tags: [],
+        keywords: [],
+        notes: ''
+      };
+    }
+    const fallbackSubs = getEffectiveSubRegionsByRegion(reg.id, null);
+    return fallbackSubs[0] || (reg.subRegions && reg.subRegions[0]) || null;
+  }
+
+  function buildDefaultCustomQuad(regionId, customOrd = 1) {
+    const reg = REGION_BY_ID[regionId] || REGIONS[0] || { nx: 0.5, ny: 0.5 };
+    const cx = clampUi((Number(reg.nx) || 0.5) + ((customOrd - 1) % 3 - 1) * 0.025, 0.06, 0.94);
+    const cy = clampUi((Number(reg.ny) || 0.5) + (Math.floor((customOrd - 1) / 3) % 3 - 1) * 0.025, 0.06, 0.94);
+    const hw = 0.032;
+    const hh = 0.026;
+    return awLassoFormatPoly4([
+      [cx - hw, cy - hh],
+      [cx + hw, cy - hh],
+      [cx + hw, cy + hh],
+      [cx - hw, cy + hh]
+    ]);
+  }
+
+  function flushPendingEditsIfDirty() {
+    if (state.isNewSubDraft && !state.editId) return;
+    const curBase = getActiveBaseSubRegion();
+    if (!curBase) return;
+    const nextName = String(state.editName || '').trim();
+    const nextId = String(state.editId || '').trim();
+    if (!nextName && !nextId) return;
+    const found = findDraftEntry(state.subRegionId);
+    const saved = found ? found.draft : null;
+    const origName = (saved && saved.name) || curBase.name || '';
+    const origId = (saved && saved.id) || curBase.id || state.subRegionId;
+    if ((nextName && nextName !== origName) || (nextId && nextId !== origId)) {
+      persistCurrentDraft();
+    }
   }
 
   function loadSubRegionIntoState(regionId, subRegionId, isNew) {
-    const reg = REGION_BY_ID[regionId] || REGIONS[0];
-    state.regionId = reg.id;
-    state.isNewSubDraft = Boolean(isNew);
+    state.pendingDeleteConfirm = false;
     state.dragVtxIdx = -1;
     state.dragSharedPeers = [];
+
+    const reg = REGION_BY_ID[regionId] || REGIONS[0];
+    state.regionId = reg.id;
+
     if (isNew) {
-      const nextIdx = (reg.subRegions ? reg.subRegions.length : 0) + 1;
-      state.subRegionId = '__new__';
-      state.editId = `${reg.id}_sub_${nextIdx}`;
-      state.editName = `${reg.shortName}新子区${nextIdx}`;
-      state.vertices = [];
-      state.closed = false;
-      state.excludedMarkers = [];
-      state.excludedTextKeywords = [];
-      state.extraTextKeywords = [];
+      createCustomSubRegion(reg.id, { startDrawing: true });
       return;
     }
-    const targetSr = (reg.subRegions || []).find(s => s.id === subRegionId) || (reg.subRegions && reg.subRegions[0]);
-    if (!targetSr) return;
-    state.subRegionId = targetSr.id;
-    const saved = draftsMap[targetSr.id];
-    state.editId = targetSr.id;
-    state.editName = (saved && saved.name) || targetSr.name;
+
     const vMap = getVoronoiById();
+    const allSubs = getEffectiveSubRegionsList(vMap);
+    let targetSr = allSubs.find(s => s.id === subRegionId || s.origId === subRegionId);
+    if (!targetSr) {
+      const regSubs = allSubs.filter(s => s.regionId === reg.id);
+      targetSr = regSubs[0] || allSubs[0];
+    }
+    if (!targetSr) return;
+
+    state.isNewSubDraft = false;
+    state.regionId = targetSr.regionId || reg.id;
+    state.subRegionId = targetSr.id;
+    const found = findDraftEntry(targetSr.id) || findDraftEntry(targetSr.origId);
+    const saved = found ? found.draft : null;
+    state.editId = (saved && saved.id) || targetSr.id;
+    state.editName = (saved && saved.name) || targetSr.name;
+
+    const baseKey = targetSr.origId || targetSr.id;
+    const baseBuiltIn = SUBREGION_BY_ID[baseKey];
     const poly = (saved && Array.isArray(saved.polygon) && saved.polygon.length >= 3)
       ? saved.polygon
       : ((Array.isArray(targetSr.polygon) && targetSr.polygon.length >= 3)
         ? targetSr.polygon
-        : (Array.isArray(vMap[targetSr.id]) ? vMap[targetSr.id] : []));
+        : ((baseBuiltIn && Array.isArray(baseBuiltIn.polygon) && baseBuiltIn.polygon.length >= 3)
+          ? baseBuiltIn.polygon
+          : (Array.isArray(vMap[baseKey]) ? vMap[baseKey] : [])));
     state.vertices = awLassoClonePoly(poly);
     state.closed = state.vertices.length >= 3;
     state.excludedMarkers = (saved && Array.isArray(saved.excludedMarkers)) ? saved.excludedMarkers.slice() : [];
@@ -480,14 +622,13 @@ function createMapDevLassoTool(ctx) {
     state.extraTextKeywords = (saved && Array.isArray(saved.extraTextKeywords)) ? saved.extraTextKeywords.slice() : [];
   }
 
-  loadSubRegionIntoState(state.regionId, state.subRegionId, false);
-
   function computeCurrentDiff() {
     const UI = getUI();
     const baseSr = getActiveBaseSubRegion();
     if (!baseSr) return null;
-    const origSr = SUBREGION_BY_ID[baseSr.id] || baseSr;
-    const allSubs = awLassoCollectAllEffectiveSubRegions(REGIONS, draftsMap, null);
+    const origKey = baseSr.origId || baseSr.id;
+    const origSr = SUBREGION_BY_ID[origKey] || baseSr;
+    const allSubs = getEffectiveSubRegionsList(null);
     const poly = state.closed && state.vertices.length >= 3 ? state.vertices : [];
     return awLassoComputeSubRegionDiff(origSr, poly, UI.mapMarkers || [], allSubs, {
       excludedMarkers: state.excludedMarkers,
@@ -497,21 +638,30 @@ function createMapDevLassoTool(ctx) {
   }
 
   function persistSubRegionPolygon(subId, polyVertices) {
-    const baseSr = SUBREGION_BY_ID[subId] || draftsMap[subId];
+    const found = findDraftEntry(subId);
+    const prevDraft = (found && found.draft) ? found.draft : {};
+    const draftKey = (found && found.key) || subId;
+    const origKey = prevDraft.origId || draftKey;
+    const baseBuiltIn = SUBREGION_BY_ID[origKey];
+    const baseSr = baseBuiltIn || prevDraft;
     if (!baseSr) return;
     const UI = getUI();
-    const origSr = SUBREGION_BY_ID[subId] || baseSr;
-    const allSubs = awLassoCollectAllEffectiveSubRegions(REGIONS, draftsMap, null);
-    const prevDraft = draftsMap[subId] || {};
+    const origSr = baseBuiltIn || baseSr;
+    const allSubs = getEffectiveSubRegionsList(null);
     const diff = awLassoComputeSubRegionDiff(origSr, polyVertices, UI.mapMarkers || [], allSubs, {
       excludedMarkers: prevDraft.excludedMarkers || [],
       excludedTextKeywords: prevDraft.excludedTextKeywords || [],
       extraTextKeywords: prevDraft.extraTextKeywords || []
     });
-    draftsMap[subId] = {
-      id: subId,
-      name: prevDraft.name || baseSr.name || subId,
-      regionId: baseSr.regionId || state.regionId,
+    const effId = prevDraft.id || subId;
+    const effName = prevDraft.name || baseSr.name || effId;
+    const effRegionId = prevDraft.regionId || baseSr.regionId || state.regionId;
+    const isCustom = prevDraft.isCustom !== undefined ? Boolean(prevDraft.isCustom) : !baseBuiltIn;
+    const entry = {
+      id: effId,
+      name: effName,
+      regionId: effRegionId,
+      isCustom,
       axisDelta: baseSr.axisDelta || { temp: 0, moist: 0, magic: 0 },
       tags: Array.isArray(baseSr.tags) ? baseSr.tags : [],
       keywords: diff ? diff.nextKeywords : (baseSr.keywords || []),
@@ -521,45 +671,187 @@ function createMapDevLassoTool(ctx) {
       extraTextKeywords: prevDraft.extraTextKeywords || [],
       notes: baseSr.notes || ''
     };
+    if (baseBuiltIn) {
+      if (effId !== baseBuiltIn.id) entry.origId = baseBuiltIn.id;
+      if (effName !== baseBuiltIn.name) entry.origName = baseBuiltIn.name;
+      if (effRegionId !== baseBuiltIn.regionId) entry.origRegionId = baseBuiltIn.regionId;
+    }
+    draftsMap[draftKey] = entry;
   }
 
   function persistCurrentDraft() {
     const baseSr = getActiveBaseSubRegion();
     if (!baseSr) return;
-    const id = String(state.editId || baseSr.id).trim();
-    if (!id) return;
+    const found = findDraftEntry(state.subRegionId) || findDraftEntry(baseSr.origId || baseSr.id);
+    const prevKey = found ? found.key : (baseSr.origId || baseSr.id);
+    const prevDraft = found ? found.draft : null;
+    const origKey = (prevDraft && prevDraft.origId) || (SUBREGION_BY_ID[prevKey] ? prevKey : (baseSr.origId || null));
+    const baseBuiltIn = origKey ? SUBREGION_BY_ID[origKey] : null;
+    const isCustom = baseBuiltIn ? false : true;
+
+    const nextId = String(state.editId || baseSr.id || prevKey).trim() || prevKey;
+    const nextName = String(state.editName || baseSr.name || nextId).trim() || nextId;
+    const nextRegionId = state.regionId || baseSr.regionId || (REGIONS[0] && REGIONS[0].id) || 'nosgard';
     const diff = computeCurrentDiff();
-    draftsMap[id] = {
-      id,
-      name: String(state.editName || baseSr.name || id).trim(),
-      regionId: state.regionId,
+
+    const draftKey = baseBuiltIn ? baseBuiltIn.id : nextId;
+    if (!baseBuiltIn && prevKey && prevKey !== draftKey && draftsMap[prevKey]) {
+      delete draftsMap[prevKey];
+    }
+
+    const entry = {
+      id: nextId,
+      name: nextName,
+      regionId: nextRegionId,
+      isCustom,
       axisDelta: baseSr.axisDelta || { temp: 0, moist: 0, magic: 0 },
       tags: Array.isArray(baseSr.tags) ? baseSr.tags : [],
       keywords: diff ? diff.nextKeywords : (baseSr.keywords || []),
-      polygon: (state.closed && state.vertices.length >= 3) ? awLassoClonePoly(state.vertices) : undefined,
+      polygon: (state.closed && state.vertices.length >= 3) ? awLassoClonePoly(state.vertices) : (prevDraft && Array.isArray(prevDraft.polygon) ? prevDraft.polygon : undefined),
       excludedMarkers: state.excludedMarkers.slice(),
       excludedTextKeywords: state.excludedTextKeywords.slice(),
       extraTextKeywords: state.extraTextKeywords.slice(),
       notes: baseSr.notes || ''
     };
+    if (baseBuiltIn) {
+      if (nextId !== baseBuiltIn.id) entry.origId = baseBuiltIn.id;
+      if (nextName !== baseBuiltIn.name) entry.origName = baseBuiltIn.name;
+      if (nextRegionId !== baseBuiltIn.regionId) entry.origRegionId = baseBuiltIn.regionId;
+    }
+
+    draftsMap[draftKey] = entry;
+    state.subRegionId = nextId;
+    state.editId = nextId;
+    state.editName = nextName;
+    state.isNewSubDraft = false;
     saveDraftsToStorage();
   }
+
+  function createCustomSubRegion(regionId, opts) {
+    flushPendingEditsIfDirty();
+    const options = opts || {};
+    const reg = REGION_BY_ID[regionId || state.regionId] || REGIONS[0];
+    state.regionId = reg.id;
+    state.pendingDeleteConfirm = false;
+
+    let ord = 1;
+    while (
+      SUBREGION_BY_ID[`${reg.id}_custom_${ord}`] ||
+      draftsMap[`${reg.id}_custom_${ord}`] ||
+      Object.values(draftsMap).some(d => d && d.id === `${reg.id}_custom_${ord}`)
+    ) {
+      ord++;
+    }
+    const newId = String(options.id || `${reg.id}_custom_${ord}`).trim();
+    const newName = String(options.name || `${reg.shortName}新子区${ord}`).trim();
+    const initPoly = Array.isArray(options.polygon) && options.polygon.length >= 3
+      ? awLassoClonePoly(options.polygon)
+      : (options.withDefaultQuad === false || options.startDrawing === true ? [] : buildDefaultCustomQuad(reg.id, ord));
+
+    state.isNewSubDraft = false;
+    state.subRegionId = newId;
+    state.editId = newId;
+    state.editName = newName;
+    state.vertices = initPoly;
+    state.closed = initPoly.length >= 3;
+    state.hoverNorm = null;
+    state.excludedMarkers = [];
+    state.excludedTextKeywords = [];
+    state.extraTextKeywords = [];
+
+    persistCurrentDraft();
+    state.statusMsg = state.closed
+      ? `✓ 已在「${reg.shortName}」下新增自定义子区「${newName}」（可拖白芯顶点微调，或点 [✒ 清空重绘] 自由落点）`
+      : `✓ 已在「${reg.shortName}」下新增自定义子区「${newName}」（请在地图依次左键落点围出边界，或点 [▭ 生成初始框]）`;
+    return draftsMap[newId];
+  }
+
+  function moveActiveSubRegionToRegion(targetRegionId) {
+    if (!targetRegionId || !REGION_BY_ID[targetRegionId]) return false;
+    const targetReg = REGION_BY_ID[targetRegionId];
+    const oldRegId = state.regionId;
+    state.regionId = targetReg.id;
+    state.pendingDeleteConfirm = false;
+    persistCurrentDraft();
+    state.statusMsg = oldRegId !== targetReg.id
+      ? `✓ 已将子区「${state.editName}」调整归属至大区「${targetReg.shortName}」`
+      : `✓ 已确认子区「${state.editName}」归属大区「${targetReg.shortName}」`;
+    return true;
+  }
+
+  function deleteActiveSubRegion() {
+    const activeId = state.editId || state.subRegionId;
+    const found = findDraftEntry(activeId) || findDraftEntry(state.subRegionId);
+    const prevKey = found ? found.key : activeId;
+    const prevDraft = found ? found.draft : null;
+    const origKey = (prevDraft && prevDraft.origId) || (SUBREGION_BY_ID[prevKey] ? prevKey : (SUBREGION_BY_ID[activeId] ? activeId : null));
+    const baseBuiltIn = origKey ? SUBREGION_BY_ID[origKey] : null;
+    const delName = state.editName || (prevDraft && prevDraft.name) || (baseBuiltIn && baseBuiltIn.name) || activeId;
+
+    if (baseBuiltIn) {
+      draftsMap[baseBuiltIn.id] = {
+        id: baseBuiltIn.id,
+        name: (prevDraft && prevDraft.name) || baseBuiltIn.name,
+        origName: baseBuiltIn.name,
+        regionId: (prevDraft && prevDraft.regionId) || baseBuiltIn.regionId,
+        origRegionId: baseBuiltIn.regionId,
+        isCustom: false,
+        deleted: true
+      };
+    } else {
+      if (prevKey && draftsMap[prevKey]) delete draftsMap[prevKey];
+      if (activeId && draftsMap[activeId]) delete draftsMap[activeId];
+    }
+
+    state.pendingDeleteConfirm = false;
+    saveDraftsToStorage();
+
+    const sameRegSubs = getEffectiveSubRegionsByRegion(state.regionId, null);
+    if (sameRegSubs.length > 0) {
+      loadSubRegionIntoState(state.regionId, sameRegSubs[0].id, false);
+    } else {
+      const allSubs = getEffectiveSubRegionsList(null);
+      if (allSubs.length > 0) {
+        loadSubRegionIntoState(allSubs[0].regionId, allSubs[0].id, false);
+      } else {
+        state.vertices = [];
+        state.closed = false;
+      }
+    }
+    state.statusMsg = baseBuiltIn
+      ? `🗑 已删除内置子区「${delName}」（可在下方「已删除子区」列表中一键恢复）`
+      : `🗑 已彻底移除自定义子区「${delName}」`;
+    return true;
+  }
+
+  function restoreDeletedSubRegion(subId) {
+    const baseBuiltIn = SUBREGION_BY_ID[subId];
+    const d = draftsMap[subId];
+    if (!baseBuiltIn && (!d || !d.deleted)) return false;
+    delete draftsMap[subId];
+    saveDraftsToStorage();
+    const targetRegId = (baseBuiltIn && baseBuiltIn.regionId) || (d && (d.origRegionId || d.regionId)) || state.regionId;
+    loadSubRegionIntoState(targetRegId, subId, false);
+    state.statusMsg = `↩ 已恢复内置子区「${(baseBuiltIn && baseBuiltIn.name) || subId}」`;
+    return true;
+  }
+
+  loadSubRegionIntoState(state.regionId, state.subRegionId, false);
 
   function collectSharedVertexPeers(origPt, activeSubId) {
     if (!origPt || !state.sharedEdgeLink) return [];
     const peers = [];
     const vMap = getVoronoiById();
     const TOL = 6e-4;
-    REGIONS.forEach(reg => {
-      (reg.subRegions || []).forEach(sr => {
-        if (sr.id === activeSubId) return;
-        const poly = awLassoClonePoly(getEffectivePolygonForSub(sr.id, vMap));
-        for (let vi = 0; vi < poly.length; vi++) {
-          if (Math.hypot(poly[vi][0] - origPt[0], poly[vi][1] - origPt[1]) <= TOL) {
-            peers.push({ subId: sr.id, vtxIdx: vi, polygon: poly });
-          }
+    const allSubs = getEffectiveSubRegionsList(vMap);
+    allSubs.forEach(sr => {
+      if (sr.id === activeSubId || sr.origId === activeSubId || sr.id === state.subRegionId) return;
+      const poly = awLassoClonePoly(getEffectivePolygonForSub(sr.id, vMap));
+      for (let vi = 0; vi < poly.length; vi++) {
+        if (Math.hypot(poly[vi][0] - origPt[0], poly[vi][1] - origPt[1]) <= TOL) {
+          peers.push({ subId: sr.id, vtxIdx: vi, polygon: poly });
         }
-      });
+      }
     });
     return peers;
   }
@@ -575,23 +867,22 @@ function createMapDevLassoTool(ctx) {
     if (state.sharedEdgeLink && vA && vB) {
       const vMap = getVoronoiById();
       const TOL = 6e-4;
-      REGIONS.forEach(reg => {
-        (reg.subRegions || []).forEach(sr => {
-          if (sr.id === activeId) return;
-          const poly = awLassoClonePoly(getEffectivePolygonForSub(sr.id, vMap));
-          for (let i = 0; i < poly.length; i++) {
-            const p1 = poly[i];
-            const p2 = poly[(i + 1) % poly.length];
-            const matchFwd = Math.hypot(p1[0] - vA[0], p1[1] - vA[1]) <= TOL && Math.hypot(p2[0] - vB[0], p2[1] - vB[1]) <= TOL;
-            const matchRev = Math.hypot(p1[0] - vB[0], p1[1] - vB[1]) <= TOL && Math.hypot(p2[0] - vA[0], p2[1] - vA[1]) <= TOL;
-            if (matchFwd || matchRev) {
-              const peerInsertIdx = i + 1;
-              poly.splice(peerInsertIdx, 0, [midPt[0], midPt[1]]);
-              peers.push({ subId: sr.id, vtxIdx: peerInsertIdx, polygon: poly });
-              break;
-            }
+      const allSubs = getEffectiveSubRegionsList(vMap);
+      allSubs.forEach(sr => {
+        if (sr.id === activeId || sr.origId === activeId || sr.id === state.subRegionId) return;
+        const poly = awLassoClonePoly(getEffectivePolygonForSub(sr.id, vMap));
+        for (let i = 0; i < poly.length; i++) {
+          const p1 = poly[i];
+          const p2 = poly[(i + 1) % poly.length];
+          const matchFwd = Math.hypot(p1[0] - vA[0], p1[1] - vA[1]) <= TOL && Math.hypot(p2[0] - vB[0], p2[1] - vB[1]) <= TOL;
+          const matchRev = Math.hypot(p1[0] - vB[0], p1[1] - vB[1]) <= TOL && Math.hypot(p2[0] - vA[0], p2[1] - vA[1]) <= TOL;
+          if (matchFwd || matchRev) {
+            const peerInsertIdx = i + 1;
+            poly.splice(peerInsertIdx, 0, [midPt[0], midPt[1]]);
+            peers.push({ subId: sr.id, vtxIdx: peerInsertIdx, polygon: poly });
+            break;
           }
-        });
+        }
       });
     }
     return { insertIdx, peers };
@@ -618,21 +909,20 @@ function createMapDevLassoTool(ctx) {
     if (state.sharedEdgeLink) return normPt;
     const activeId = state.editId || state.subRegionId;
     const vMap = getVoronoiById();
+    const allSubs = getEffectiveSubRegionsList(vMap);
     let bestPt = normPt;
     let bestDistPx = 8.5;
-    REGIONS.forEach(reg => {
-      (reg.subRegions || []).forEach(sr => {
-        if (sr.id === activeId) return;
-        const poly = getEffectivePolygonForSub(sr.id, vMap);
-        for (let i = 0; i < poly.length; i++) {
-          const [vx, vy] = toCanvasPx(poly[i][0], poly[i][1]);
-          const d = Math.hypot(px - vx, py - vy);
-          if (d < bestDistPx) {
-            bestDistPx = d;
-            bestPt = [poly[i][0], poly[i][1]];
-          }
+    allSubs.forEach(sr => {
+      if (sr.id === activeId || sr.origId === activeId || sr.id === state.subRegionId) return;
+      const poly = getEffectivePolygonForSub(sr.id, vMap);
+      for (let i = 0; i < poly.length; i++) {
+        const [vx, vy] = toCanvasPx(poly[i][0], poly[i][1]);
+        const d = Math.hypot(px - vx, py - vy);
+        if (d < bestDistPx) {
+          bestDistPx = d;
+          bestPt = [poly[i][0], poly[i][1]];
         }
-      });
+      }
     });
     return bestPt;
   }
@@ -641,13 +931,12 @@ function createMapDevLassoTool(ctx) {
     if (!normPt) return null;
     const vMap = getVoronoiById();
     const activeId = state.editId || state.subRegionId;
-    for (const reg of REGIONS) {
-      for (const sr of (reg.subRegions || [])) {
-        if (sr.id === activeId) continue;
-        const poly = getEffectivePolygonForSub(sr.id, vMap);
-        if (Array.isArray(poly) && poly.length >= 3 && awGeoPointInPolygon(normPt, poly, 1e-4)) {
-          return { regionId: reg.id, subRegionId: sr.id, sr };
-        }
+    const allSubs = getEffectiveSubRegionsList(vMap);
+    for (const sr of allSubs) {
+      if (sr.id === activeId || sr.origId === activeId || sr.id === state.subRegionId) continue;
+      const poly = getEffectivePolygonForSub(sr.id, vMap);
+      if (Array.isArray(poly) && poly.length >= 3 && awGeoPointInPolygon(normPt, poly, 1e-4)) {
+        return { regionId: sr.regionId, subRegionId: sr.id, sr };
       }
     }
     return null;
@@ -657,6 +946,8 @@ function createMapDevLassoTool(ctx) {
     const vMap = getVoronoiById();
     REGIONS.forEach(reg => {
       (reg.subRegions || []).forEach(sr => {
+        const d = draftsMap[sr.id];
+        if (d && d.deleted === true) return;
         const poly = vMap[sr.id] || [];
         if (poly.length >= 3) {
           persistSubRegionPolygon(sr.id, poly);
@@ -706,9 +997,10 @@ function createMapDevLassoTool(ctx) {
     state.tab = modeTab === 'audit' ? 'audit' : 'lasso';
     const targetRid = (regionId && REGION_BY_ID[regionId]) ? regionId : state.regionId;
     const regObj = REGION_BY_ID[targetRid] || REGIONS[0];
-    const targetSub = (subRegionId && (regObj.subRegions || []).some(s => s.id === subRegionId))
+    const regSubs = getEffectiveSubRegionsByRegion(regObj.id, null);
+    const targetSub = (subRegionId && regSubs.some(s => s.id === subRegionId || s.origId === subRegionId))
       ? subRegionId
-      : (regObj.subRegions && regObj.subRegions[0] ? regObj.subRegions[0].id : state.subRegionId);
+      : (regSubs[0] ? regSubs[0].id : state.subRegionId);
     loadSubRegionIntoState(regObj.id, targetSub, false);
     syncModeFlags();
     syncHitLayerInteractivity();
@@ -716,12 +1008,14 @@ function createMapDevLassoTool(ctx) {
   }
 
   function closeTool() {
+    flushPendingEditsIfDirty();
     const UI = getUI();
     UI.lassoOpen = false;
     UI.lassoMode = false;
     UI.geoAuditMode = false;
     UI.lassoPanMode = false;
     UI.lassoSpaceHeld = false;
+    state.pendingDeleteConfirm = false;
     syncHitLayerInteractivity();
     if (UI.lassoDock) UI.lassoDock.style.display = 'none';
     if (typeof c.renderAll === 'function') c.renderAll(true);
@@ -810,18 +1104,17 @@ function createMapDevLassoTool(ctx) {
       const parts = [];
       const handleParts = [];
       if (state.auditUseMesh) {
-        REGIONS.forEach(reg => {
-          (reg.subRegions || []).forEach((sr, idx) => {
-            const poly = getEffectivePolygonForSub(sr.id, vMap);
-            if (poly.length >= 3) {
-              const col = awGeoGetSubRegionColorStyle(reg.id, idx, false);
-              const d = poly.map(([nx, ny], i) => {
-                const [px, py] = toCanvasPx(nx, ny);
-                return `${i === 0 ? 'M' : 'L'} ${px.toFixed(1)} ${py.toFixed(1)}`;
-              }).join(' ') + ' Z';
-              parts.push(`<path d="${d}" fill="${col.dimFill}" stroke="${col.stroke}" stroke-width="1" stroke-dasharray="3,2"/>`);
-            }
-          });
+        const allEffectiveSubs = getEffectiveSubRegionsList(vMap);
+        allEffectiveSubs.forEach((sr, idx) => {
+          const poly = getEffectivePolygonForSub(sr.id, vMap);
+          if (poly.length >= 3) {
+            const col = awGeoGetSubRegionColorStyle(sr.regionId, sr.subIdx != null ? sr.subIdx : idx, false);
+            const d = poly.map(([nx, ny], i) => {
+              const [px, py] = toCanvasPx(nx, ny);
+              return `${i === 0 ? 'M' : 'L'} ${px.toFixed(1)} ${py.toFixed(1)}`;
+            }).join(' ') + ' Z';
+            parts.push(`<path d="${d}" fill="${col.dimFill}" stroke="${col.stroke}" stroke-width="1" stroke-dasharray="3,2"/>`);
+          }
         });
       }
       audit.items.forEach(item => {
@@ -847,33 +1140,32 @@ function createMapDevLassoTool(ctx) {
       return;
     }
 
-    // Lasso polygon mode: render 49 background Voronoi/draft cells + active foreground cell
+    // Lasso polygon mode: render background Voronoi/draft cells (including custom & reassigned, excluding deleted) + active foreground cell
     const parts = [];
     const handleParts = [];
     const activeId = state.editId || state.subRegionId;
 
     if (state.showBackgroundMesh) {
-      REGIONS.forEach(reg => {
-        (reg.subRegions || []).forEach((sr, idx) => {
-          if (sr.id === activeId) return;
-          const peerDrag = state.dragSharedPeers.find(p => p.subId === sr.id);
-          const poly = peerDrag ? peerDrag.polygon : getEffectivePolygonForSub(sr.id, vMap);
-          if (!Array.isArray(poly) || poly.length < 3) return;
-          const col = awGeoGetSubRegionColorStyle(reg.id, idx, false);
-          const d = poly.map(([nx, ny], i) => {
-            const [px, py] = toCanvasPx(nx, ny);
-            return `${i === 0 ? 'M' : 'L'} ${px.toFixed(1)} ${py.toFixed(1)}`;
-          }).join(' ') + ' Z';
-          parts.push(
-            `<path class="aw-lasso-bg-cell" data-aw-lasso-bg-sub="${esc(sr.id)}" d="${d}" fill="${col.dimFill}" stroke="${col.stroke}" stroke-width="1.15" stroke-dasharray="3,2" stroke-linejoin="round"/>`
-          );
-          const [cxNorm, cyNorm] = awGeoPolygonCentroid(poly);
-          const [cxPx, cyPx] = toCanvasPx(cxNorm, cyNorm);
-          const shortName = String((draftsMap[sr.id] && draftsMap[sr.id].name) || sr.name || sr.id).split(/[与及·(（]/)[0].slice(0, 6);
-          parts.push(
-            `<text class="aw-geo-cell-label" data-aw-lasso-bg-label="${esc(sr.id)}" x="${cxPx.toFixed(1)}" y="${cyPx.toFixed(1)}" text-anchor="middle" dominant-baseline="central" fill="${col.stroke}" font-size="9.2" font-weight="600" opacity="0.82" style="paint-order:stroke;stroke:rgba(255,250,240,0.82);stroke-width:2.2px">${esc(shortName)}</text>`
-          );
-        });
+      const allEffectiveSubs = getEffectiveSubRegionsList(vMap);
+      allEffectiveSubs.forEach((sr, idx) => {
+        if (sr.id === activeId || sr.origId === activeId || sr.id === state.subRegionId) return;
+        const peerDrag = state.dragSharedPeers.find(p => p.subId === sr.id || p.subId === sr.origId);
+        const poly = peerDrag ? peerDrag.polygon : getEffectivePolygonForSub(sr.id, vMap);
+        if (!Array.isArray(poly) || poly.length < 3) return;
+        const col = awGeoGetSubRegionColorStyle(sr.regionId, sr.subIdx != null ? sr.subIdx : idx, false);
+        const d = poly.map(([nx, ny], i) => {
+          const [px, py] = toCanvasPx(nx, ny);
+          return `${i === 0 ? 'M' : 'L'} ${px.toFixed(1)} ${py.toFixed(1)}`;
+        }).join(' ') + ' Z';
+        parts.push(
+          `<path class="aw-lasso-bg-cell" data-aw-lasso-bg-sub="${esc(sr.id)}" d="${d}" fill="${col.dimFill}" stroke="${col.stroke}" stroke-width="1.15" stroke-dasharray="3,2" stroke-linejoin="round"/>`
+        );
+        const [cxNorm, cyNorm] = awGeoPolygonCentroid(poly);
+        const [cxPx, cyPx] = toCanvasPx(cxNorm, cyNorm);
+        const shortName = String(sr.name || sr.id).split(/[与及·(（]/)[0].slice(0, 6);
+        parts.push(
+          `<text class="aw-geo-cell-label" data-aw-lasso-bg-label="${esc(sr.id)}" x="${cxPx.toFixed(1)}" y="${cyPx.toFixed(1)}" text-anchor="middle" dominant-baseline="central" fill="${col.stroke}" font-size="9.2" font-weight="600" opacity="0.82" style="paint-order:stroke;stroke:rgba(255,250,240,0.82);stroke-width:2.2px">${esc(shortName)}</text>`
+        );
       });
     }
 
@@ -1238,6 +1530,7 @@ function createMapDevLassoTool(ctx) {
         if (state.closed) {
           const neighbor = findSubRegionContainingPoint(rawNorm);
           if (neighbor) {
+            flushPendingEditsIfDirty();
             loadSubRegionIntoState(neighbor.regionId, neighbor.subRegionId, false);
             state.statusMsg = `✓ 已切换选中子区「${neighbor.sr.name}」`;
             refreshOverlayAndFade();
@@ -1694,9 +1987,37 @@ function createMapDevLassoTool(ctx) {
         ${state.exportText ? `<textarea class="aw-dev-ta" data-aw-lasso-export-out="1" data-aw-lasso-scroll="export" readonly style="min-height:84px;font-family:Consolas,monospace;font-size:10px">${esc(state.exportText)}</textarea>` : ''}
       </div>`;
     } else {
-      const regOpts = REGIONS.map(r => `<option value="${esc(r.id)}" ${r.id === state.regionId ? 'selected' : ''}>${esc(r.shortName)} (${r.subRegions.length}子区)</option>`).join('');
-      const subOpts = (reg.subRegions || []).map(s => `<option value="${esc(s.id)}" ${!state.isNewSubDraft && s.id === state.subRegionId ? 'selected' : ''}>${esc(s.name)} (${esc(s.id)})</option>`).join('') +
-        `<option value="__new__" ${state.isNewSubDraft ? 'selected' : ''}>＋ 新建/拆分子区草稿</option>`;
+      const allEffectiveSubs = getEffectiveSubRegionsList(null);
+      const regSubs = allEffectiveSubs.filter(s => s.regionId === state.regionId);
+      const deletedSubs = getDeletedSubRegionsList();
+
+      const regOpts = REGIONS.map(r => {
+        const cnt = allEffectiveSubs.filter(s => s.regionId === r.id).length;
+        return `<option value="${esc(r.id)}" ${r.id === state.regionId ? 'selected' : ''}>${esc(r.shortName)} (${cnt}子区)</option>`;
+      }).join('');
+      const subOpts = regSubs.map(s => {
+        const isSel = !state.isNewSubDraft && (s.id === state.subRegionId || s.origId === state.subRegionId || s.id === state.editId);
+        const tag = s.isCustom ? ' [自定义]' : (s.origRegionId && s.origRegionId !== s.regionId ? ' [已迁入]' : '');
+        return `<option value="${esc(s.id)}" ${isSel ? 'selected' : ''}>${esc(s.name)} (${esc(s.id)})${esc(tag)}</option>`;
+      }).join('') + `<option value="__new__" ${state.isNewSubDraft ? 'selected' : ''}>＋ 新建自定义子区</option>`;
+
+      const moveRegOpts = REGIONS.map(r =>
+        `<option value="${esc(r.id)}" ${r.id === state.regionId ? 'selected' : ''}>所属大区：${esc(r.shortName)} (${esc(r.id)})</option>`
+      ).join('');
+
+      const deletedSectionHtml = deletedSubs.length
+        ? `<div class="aw-lore-sec" data-aw-lasso-deleted-box="1" style="padding:5px 8px;display:flex;flex-direction:column;gap:4px;background:rgba(220,38,38,0.06);border:1px dashed rgba(220,38,38,0.35)">
+            <div class="aw-lore-lbl" style="color:#b91c1c">🗑 已删除内置子区 (${deletedSubs.length} 处 · 点击可恢复)</div>
+            <div style="display:flex;flex-wrap:wrap;gap:4px">
+              ${deletedSubs.map(ds =>
+                `<span class="aw-chip" style="display:inline-flex;align-items:center;gap:4px">
+                  <span>${esc(ds.origName)} <span class="aw-note-muted">(${esc(ds.regionName)})</span></span>
+                  <button type="button" class="aw-chip aw-chip--on" data-aw-lasso-restore="${esc(ds.id)}" style="padding:1px 5px">↩ 恢复</button>
+                </span>`
+              ).join('')}
+            </div>
+          </div>`
+        : '';
 
       const insideListHtml = (diff && diff.insideMarkers.length)
         ? diff.insideMarkers.map(item => {
@@ -1729,6 +2050,12 @@ function createMapDevLassoTool(ctx) {
 
       const polyJsonStr = JSON.stringify(diff ? diff.formattedPolygon : []);
       const draftCount = Object.keys(draftsMap).length;
+      const isCustomCur = Boolean(baseSr && baseSr.isCustom);
+
+      const deleteActionHtml = state.pendingDeleteConfirm
+        ? `<button type="button" class="aw-chip aw-chip--on" data-aw-lasso-act="confirm-delete-sub" style="background:#dc2626;color:#fff;border-color:#b91c1c">⚠️ 再次点击确认删除「${esc(state.editName || state.subRegionId)}」</button>
+           <button type="button" class="aw-chip" data-aw-lasso-act="cancel-delete-sub">取消</button>`
+        : `<button type="button" class="aw-chip" data-aw-lasso-act="request-delete-sub" style="color:#b91c1c;border-color:rgba(185,28,28,0.35)" title="${isCustomCur ? '彻底移除该自定义新建子区' : '软删除该内置子区（可随时在下方恢复）'}">🗑 删除本子区</button>`;
 
       bodyHtml = `<div class="aw-subreg-list aw-lasso-body" data-aw-lasso-scroll="body" style="padding:8px 10px;display:flex;flex-direction:column;gap:6px">
         <div style="display:grid;grid-template-columns:1fr 1.25fr;gap:5px">
@@ -1739,6 +2066,12 @@ function createMapDevLassoTool(ctx) {
           <input type="text" class="aw-dev-inp" placeholder="子区 ID" value="${esc(state.editId)}" data-aw-lasso-edit-id="1">
           <input type="text" class="aw-dev-inp" placeholder="子区名称" value="${esc(state.editName)}" data-aw-lasso-edit-name="1">
         </div>
+        <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
+          <select class="aw-dev-sel" data-aw-lasso-move-reg="1" style="flex:1;min-width:140px" title="将该子区调整划归到其他大区">${moveRegOpts}</select>
+          <button type="button" class="aw-chip aw-chip--on" data-aw-lasso-act="create-custom-sub" title="在当前大区下立即新增一个自定义子区">➕ 新建子区</button>
+          ${deleteActionHtml}
+        </div>
+        ${deletedSectionHtml}
         <div class="aw-chip-row">
           <button type="button" class="aw-chip ${!UI.lassoPanMode ? 'aw-chip--on' : ''}" data-aw-lasso-act="mode-draw" title="已闭合时点其他子区直接切换，拖顶点改边界；未闭合时左键依次落点">✒ ${state.closed ? `微调(${state.vertices.length}点)` : `落点(${state.vertices.length})`}</button>
           <button type="button" class="aw-chip ${state.sharedEdgeLink ? 'aw-chip--on' : ''}" data-aw-lasso-act="toggle-shared-edge" title="拖动交界顶点或插点时，同步改动相邻子区共享边，严丝合缝不留白隙">🧲 共边联动</button>
@@ -1746,6 +2079,7 @@ function createMapDevLassoTool(ctx) {
           <button type="button" class="aw-chip" data-aw-lasso-act="close-poly" ${state.vertices.length >= 3 && !state.closed ? '' : 'disabled'}>✓ 闭合</button>
           <button type="button" class="aw-chip" data-aw-lasso-act="undo-vtx" ${state.vertices.length > 0 ? '' : 'disabled'}>↩ 退一点</button>
           <button type="button" class="aw-chip" data-aw-lasso-act="clear-poly" ${state.vertices.length > 0 ? '' : 'disabled'} title="清空当前多边形，进入手绘逐点拉线模式">✒ 清空重绘</button>
+          ${!state.closed ? '<button type="button" class="aw-chip" data-aw-lasso-act="spawn-default-quad" title="在大区中心一键生成可微调的初始矩形块">▭ 生成初始框</button>' : ''}
         </div>
         <div class="aw-chip-row">
           <button type="button" class="aw-chip" data-aw-lasso-act="reset-voronoi-one" title="将当前子区恢复为无缝泰森多边形初版">🔄 重置本区为初版拼图</button>
@@ -1892,9 +2226,11 @@ function createMapDevLassoTool(ctx) {
     if (regSel) {
       regSel.onchange = ev => {
         ev.stopPropagation();
+        flushPendingEditsIfDirty();
         const nextRid = regSel.value;
         const nextReg = REGION_BY_ID[nextRid] || REGIONS[0];
-        const firstSub = nextReg.subRegions && nextReg.subRegions[0] ? nextReg.subRegions[0].id : '';
+        const nextSubs = getEffectiveSubRegionsByRegion(nextReg.id, null);
+        const firstSub = nextSubs[0] ? nextSubs[0].id : '';
         loadSubRegionIntoState(nextReg.id, firstSub, false);
         refreshOverlayAndFade();
         renderDock(true);
@@ -1905,13 +2241,32 @@ function createMapDevLassoTool(ctx) {
     if (subSel) {
       subSel.onchange = ev => {
         ev.stopPropagation();
+        flushPendingEditsIfDirty();
         const v = subSel.value;
-        if (v === '__new__') loadSubRegionIntoState(state.regionId, '__new__', true);
+        if (v === '__new__') createCustomSubRegion(state.regionId);
         else loadSubRegionIntoState(state.regionId, v, false);
         refreshOverlayAndFade();
         renderDock(true);
       };
     }
+
+    const moveRegSel = dock.querySelector('[data-aw-lasso-move-reg]');
+    if (moveRegSel) {
+      moveRegSel.onchange = ev => {
+        ev.stopPropagation();
+        const targetRid = moveRegSel.value;
+        if (moveActiveSubRegionToRegion(targetRid)) {
+          refreshOverlayAndFade();
+          renderDock(true);
+        }
+      };
+    }
+
+    const commitIdentityChange = () => {
+      persistCurrentDraft();
+      refreshOverlayAndFade();
+      renderDock(true);
+    };
 
     const editIdInp = dock.querySelector('[data-aw-lasso-edit-id]');
     if (editIdInp) {
@@ -1919,14 +2274,48 @@ function createMapDevLassoTool(ctx) {
         ev.stopPropagation();
         state.editId = editIdInp.value || '';
       };
+      editIdInp.onchange = ev => {
+        ev.stopPropagation();
+        state.editId = editIdInp.value || state.editId;
+        commitIdentityChange();
+      };
+      editIdInp.onblur = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        state.editId = editIdInp.value || state.editId;
+        persistCurrentDraft();
+        refreshOverlayAndFade();
+      };
     }
     const editNameInp = dock.querySelector('[data-aw-lasso-edit-name]');
     if (editNameInp) {
       editNameInp.oninput = ev => {
         ev.stopPropagation();
         state.editName = editNameInp.value || '';
+        refreshOverlayAndFade();
+      };
+      editNameInp.onchange = ev => {
+        ev.stopPropagation();
+        state.editName = editNameInp.value || state.editName;
+        commitIdentityChange();
+      };
+      editNameInp.onblur = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        state.editName = editNameInp.value || state.editName;
+        persistCurrentDraft();
+        refreshOverlayAndFade();
       };
     }
+
+    dock.querySelectorAll('[data-aw-lasso-restore]').forEach(btn => {
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        const sid = btn.getAttribute('data-aw-lasso-restore') || '';
+        if (sid && restoreDeletedSubRegion(sid)) {
+          refreshOverlayAndFade();
+          renderDock(true);
+        }
+      };
+    });
 
     const kwInp = dock.querySelector('[data-aw-lasso-add-kw-inp]');
     if (kwInp) {
@@ -2032,6 +2421,27 @@ function createMapDevLassoTool(ctx) {
           if (state.closed) persistCurrentDraft();
           refreshOverlayAndFade();
           renderDock(true);
+        } else if (act === 'create-custom-sub') {
+          createCustomSubRegion(state.regionId);
+          refreshOverlayAndFade();
+          renderDock(true);
+        } else if (act === 'request-delete-sub') {
+          state.pendingDeleteConfirm = true;
+          renderDock(true);
+        } else if (act === 'cancel-delete-sub') {
+          state.pendingDeleteConfirm = false;
+          renderDock(true);
+        } else if (act === 'confirm-delete-sub') {
+          deleteActiveSubRegion();
+          refreshOverlayAndFade();
+          renderDock(true);
+        } else if (act === 'spawn-default-quad') {
+          state.vertices = buildDefaultCustomQuad(state.regionId, 1);
+          state.closed = true;
+          state.hoverNorm = null;
+          persistCurrentDraft();
+          refreshOverlayAndFade();
+          renderDock(true);
         } else if (act === 'clear-poly') {
           state.vertices = [];
           state.closed = false;
@@ -2128,8 +2538,16 @@ function createMapDevLassoTool(ctx) {
   return {
     state,
     getDraftsMap: () => draftsMap,
+    getEffectiveSubRegionsList,
+    getEffectiveSubRegionsByRegion,
+    getDeletedSubRegionsList,
     getEffectivePolygonForSub,
     loadSubRegionIntoState,
+    createCustomSubRegion,
+    moveActiveSubRegionToRegion,
+    deleteActiveSubRegion,
+    restoreDeletedSubRegion,
+    persistCurrentDraft,
     dragVertexWithSharedLink,
     initAll50VoronoiDrafts,
     openTool,

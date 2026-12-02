@@ -4010,6 +4010,94 @@ runTest('Batch E3 :: Seamless 50-SubRegion Voronoi Tiling, OverlayHost-Null Reco
   assert.strictEqual(UI.lassoDock.style.left, '', 'dblclick clears dock.style.left');
   assert.strictEqual(UI.lassoDock.style.top, '', 'dblclick clears dock.style.top');
   assert.strictEqual(UI.lassoDock.style.right, '', 'dblclick clears dock.style.right back to default top-right');
+
+  // 7. Custom Subregion Full Lifecycle: Create -> Auto-save Rename -> Reassign Parent Region -> Two-step Delete & Restore Built-in -> Hard Delete Custom -> Legacy localStorage Compat
+  // (a) Legacy localStorage draft without isCustom/deleted fields loads cleanly without error
+  const draftsMapRef = lassoCtrl.getDraftsMap();
+  draftsMapRef.nosgard_whiteport = {
+    id: 'nosgard_whiteport',
+    name: '白港旧草稿',
+    regionId: 'nosgard',
+    keywords: ['白港', '内苍白海'],
+    polygon: [[0.52, 0.21], [0.58, 0.21], [0.58, 0.27], [0.52, 0.27]]
+  };
+  lassoCtrl.loadSubRegionIntoState('nosgard', 'nosgard_whiteport', false);
+  lassoCtrl.renderDock(true);
+  assert.strictEqual(lassoCtrl.state.editName, '白港旧草稿', 'legacy draft without isCustom/deleted loads cleanly');
+
+  // (b) Create custom subregion via [➕ 新建子区]
+  const createBtn = UI.lassoDock.querySelector('[data-aw-lasso-act="create-custom-sub"]');
+  assert.ok(createBtn, 'renders [➕ 新建子区] button');
+  createBtn.onclick({ stopPropagation() {} });
+  const createdId = lassoCtrl.state.subRegionId;
+  assert.ok(createdId.startsWith('nosgard_custom_'), `auto-generates non-colliding custom id: ${createdId}`);
+  assert.strictEqual(draftsMapRef[createdId].isCustom, true, 'custom subregion draft is marked isCustom: true');
+  assert.ok(Array.isArray(draftsMapRef[createdId].polygon) && draftsMapRef[createdId].polygon.length === 4, 'custom subregion initializes with a 4-point default quad');
+
+  // (c) Rename custom subregion and switch away without pressing Enter — auto-persists!
+  const nameInp = UI.lassoDock.querySelector('[data-aw-lasso-edit-name="1"]');
+  nameInp.value = '凛冬前哨区';
+  nameInp.oninput({ stopPropagation() {} });
+  // Switch to another subregion via dropdown onchange (triggers flushPendingEditsIfDirty)
+  const subSelEl = UI.lassoDock.querySelector('[data-aw-lasso-sub="1"]');
+  subSelEl.value = 'nosgard_whiteport';
+  subSelEl.onchange({ stopPropagation() {} });
+  assert.strictEqual(draftsMapRef[createdId].name, '凛冬前哨区', 'switching subregion auto-saves pending editName into draftsMap');
+  // Switch back to custom subregion and verify name is preserved
+  subSelEl.value = createdId;
+  subSelEl.onchange({ stopPropagation() {} });
+  assert.strictEqual(lassoCtrl.state.editName, '凛冬前哨区', 'switching back restores renamed custom subregion');
+
+  // (d) Reassign built-in subregion (nosgard_windcut) to another parent region (exile_frozen)
+  lassoCtrl.loadSubRegionIntoState('nosgard', 'nosgard_windcut', false);
+  lassoCtrl.renderDock(true);
+  const moveRegSel = UI.lassoDock.querySelector('[data-aw-lasso-move-reg="1"]');
+  assert.ok(moveRegSel, 'renders parent region reassignment selector [data-aw-lasso-move-reg="1"]');
+  moveRegSel.value = 'exile_frozen';
+  moveRegSel.onchange({ stopPropagation() {} });
+  assert.strictEqual(lassoCtrl.state.regionId, 'exile_frozen', 'top region filter switches to new parent region exile_frozen');
+  assert.strictEqual(draftsMapRef.nosgard_windcut.regionId, 'exile_frozen', 'draft records new regionId exile_frozen');
+  assert.strictEqual(draftsMapRef.nosgard_windcut.origRegionId, 'nosgard', 'draft records origRegionId nosgard for backend merge trace');
+  assert.ok(!lassoCtrl.getEffectiveSubRegionsByRegion('nosgard').some(s => s.id === 'nosgard_windcut'), 'nosgard_windcut is removed from old region nosgard list');
+  assert.ok(lassoCtrl.getEffectiveSubRegionsByRegion('exile_frozen').some(s => s.id === 'nosgard_windcut'), 'nosgard_windcut appears in new region exile_frozen list');
+
+  // (e) Delete built-in subregion (frost_ridge_whitestone) with two-step inline confirmation & restore it
+  lassoCtrl.loadSubRegionIntoState('frost_ridge', 'frost_ridge_whitestone', false);
+  lassoCtrl.renderDock(true);
+  const reqDelBtn = UI.lassoDock.querySelector('[data-aw-lasso-act="request-delete-sub"]');
+  assert.ok(reqDelBtn, 'renders [🗑 删除本子区] button');
+  reqDelBtn.onclick({ stopPropagation() {} });
+  assert.strictEqual(lassoCtrl.state.pendingDeleteConfirm, true, 'first click enters inline confirmation state without window.confirm');
+  const confirmDelBtn = UI.lassoDock.querySelector('[data-aw-lasso-act="confirm-delete-sub"]');
+  assert.ok(confirmDelBtn, 'renders [⚠️ 再次点击确认删除] button');
+  confirmDelBtn.onclick({ stopPropagation() {} });
+  assert.strictEqual(draftsMapRef.frost_ridge_whitestone.deleted, true, 'built-in subregion is soft-deleted with deleted: true');
+  assert.strictEqual(draftsMapRef.frost_ridge_whitestone.origRegionId, 'frost_ridge', 'deleted built-in subregion preserves origRegionId');
+  assert.ok(!lassoCtrl.getEffectiveSubRegionsList().some(s => s.id === 'frost_ridge_whitestone'), 'deleted built-in subregion is hidden from effective subregions list');
+  const restoreBtn = UI.lassoDock.querySelector('[data-aw-lasso-restore="frost_ridge_whitestone"]');
+  assert.ok(restoreBtn, 'renders [↩ 恢复] button in deleted subregions box');
+
+  // Verify export-all-json includes custom, reassigned, and deleted entries before restoring
+  const exportAllBtn = UI.lassoDock.querySelector('[data-aw-lasso-act="export-all-json"]');
+  exportAllBtn.onclick({ stopPropagation() {} });
+  const exportedPatch = JSON.parse(lassoCtrl.state.exportText);
+  assert.strictEqual(exportedPatch[createdId].isCustom, true, 'exported patch includes custom subregion with isCustom: true');
+  assert.strictEqual(exportedPatch[createdId].name, '凛冬前哨区', 'exported patch includes renamed custom subregion');
+  assert.strictEqual(exportedPatch.nosgard_windcut.regionId, 'exile_frozen', 'exported patch includes reassigned regionId');
+  assert.strictEqual(exportedPatch.nosgard_windcut.origRegionId, 'nosgard', 'exported patch includes origRegionId');
+  assert.strictEqual(exportedPatch.frost_ridge_whitestone.deleted, true, 'exported patch includes soft-deleted built-in subregion with deleted: true');
+
+  // Click [↩ 恢复] to restore frost_ridge_whitestone
+  restoreBtn.onclick({ stopPropagation() {} });
+  assert.strictEqual(draftsMapRef.frost_ridge_whitestone, undefined, 'restoring built-in subregion removes soft-delete tombstone');
+  assert.ok(lassoCtrl.getEffectiveSubRegionsList().some(s => s.id === 'frost_ridge_whitestone'), 'restored built-in subregion returns to effective subregions list');
+
+  // (f) Delete custom subregion -> completely removed from draftsMap
+  lassoCtrl.loadSubRegionIntoState('nosgard', createdId, false);
+  lassoCtrl.renderDock(true);
+  UI.lassoDock.querySelector('[data-aw-lasso-act="request-delete-sub"]').onclick({ stopPropagation() {} });
+  UI.lassoDock.querySelector('[data-aw-lasso-act="confirm-delete-sub"]').onclick({ stopPropagation() {} });
+  assert.strictEqual(draftsMapRef[createdId], undefined, 'deleting custom subregion permanently removes it from draftsMap');
 });
 
 // ---------------------------------------------------------------------------
