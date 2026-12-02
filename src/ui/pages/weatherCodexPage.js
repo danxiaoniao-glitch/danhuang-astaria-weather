@@ -517,7 +517,7 @@ function createWeatherCodexPage(ctx) {
         if (selected.imageUrl) {
           readerHtml += `<div class="aw-codex-img-wrap" data-aw-cx-img-wrap="1" title="点击查看大图"><img class="aw-codex-img" src="${esc(selected.imageUrl)}" alt="${esc(selected.name)}" loading="lazy" data-aw-cx-img="1"></div>`;
         }
-        readerHtml += formatLoreSections(selected.content, selected.name, selected.summary, UI.codexTheme);
+        readerHtml += formatLoreSections(selected.content, selected.name, selected.summary, UI.codexTheme, selected);
       }
     }
 

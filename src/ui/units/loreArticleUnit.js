@@ -1,4 +1,50 @@
 const { esc } = require('../host/domUtils');
+const { readLoreDossier } = require('../../loreScanner');
+
+const LORE_ILLUSTRATION_KEYS = /^(?:图鉴配图|配图|插图|图片)$/;
+const LORE_JOURNAL_SKIP_KEYS = /^(?:图鉴配图|配图|插图|图片|气象图标|图标)$/;
+const LORE_META_KEYS = /^(?:天象分类|天象层级|气象层级|气象图标|图标|预报简介|地图简介|现象分类|现象性质|显现时机|现象烈度|关联趋势|适用大区|适用子区|影响大区|专属子区|精细子区|常见地带|显现地带|时令倾向|时令|季节|适用月份|触发时段|出现条件|触发倾向|源头|交融源头|源头与门槛|触发与门槛|灾厄门槛|门槛|稀有权重)$/;
+const LORE_HOOK_KEYS = /^(?:叙事钩子|旅途钩子|观测影响|余韵|交互提示)$/;
+const LORE_BODY_KEYS = /^(?:景象|跨槽改写|现象归卷|材料引路)$/;
+
+function loreIsKnownSystemKey(key) {
+  if (!key) return true;
+  return LORE_ILLUSTRATION_KEYS.test(key)
+    || LORE_META_KEYS.test(key)
+    || LORE_HOOK_KEYS.test(key)
+    || LORE_BODY_KEYS.test(key);
+}
+
+function loreDetectDossier(rawContent, entryName, entryOrOpts) {
+  const raw = String(rawContent || '').replace(/<%#[\s\S]*?%>/g, '').trim();
+  const entry = entryOrOpts && typeof entryOrOpts === 'object' ? entryOrOpts : null;
+  const domainHint = entry
+    ? (entry.domain || (String(entry.id || '').startsWith('phenology:') ? 'phenology' : (entry.tier ? 'weather' : '')))
+    : (typeof entryOrOpts === 'string' ? entryOrOpts : '');
+
+  let dossier = null;
+  if (domainHint === 'weather' || domainHint === 'phenology') {
+    const d = readLoreDossier(raw, domainHint, entryName);
+    if (d.travelerNote) dossier = d;
+  }
+  if (!dossier) {
+    const w = readLoreDossier(raw, 'weather', entryName);
+    if (w.travelerNote) dossier = w;
+  }
+  if (!dossier) {
+    const p = readLoreDossier(raw, 'phenology', entryName);
+    if (p.travelerNote) dossier = p;
+  }
+  if (!dossier) {
+    dossier = readLoreDossier(raw, domainHint || 'weather', entryName);
+  }
+  return {
+    fields: dossier.fields || {},
+    travelerNoteLabel: String((entry && entry.travelerNoteLabel) || dossier.travelerNoteLabel || '').trim(),
+    travelerNote: String((entry && entry.travelerNote) || dossier.travelerNote || '').trim(),
+    publicBody: dossier.publicBody || raw
+  };
+}
 
 function loreParseSections(raw, entryName) {
   const lines = raw.split(/\r?\n/);
@@ -11,7 +57,7 @@ function loreParseSections(raw, entryName) {
     if (idx === 0 && /^[^：:]{2,18}[-—][^：:]{1,24}[：:]\s*$/.test(line)) return;
     if (idx === 0 && entryName && line.replace(/[：:]\s*$/, '').endsWith(entryName)) return;
 
-    const kv = line.match(/^([^\s：:]{2,12})[：:]\s*(.*)$/);
+    const kv = line.match(/^([^\s：:][^：:]{0,24})[：:]\s*(.*)$/);
     if (kv) {
       cur = { key: kv[1].trim(), lines: kv[2] ? [kv[2]] : [] };
       sections.push(cur);
@@ -26,17 +72,27 @@ function loreParseSections(raw, entryName) {
   return sections;
 }
 
+function loreResolveNoteLabel(sections, detectedLabel) {
+  if (detectedLabel) return detectedLabel;
+  const firstCustom = (sections || []).find(sec => sec && sec.key && !loreIsKnownSystemKey(sec.key));
+  return firstCustom ? firstCustom.key : '';
+}
+
 function loreDistillFallbackBrief(entry) {
   if (!entry) return '';
-  const content = String(entry.content || '');
-  const mScene = /(?:^|\n)\s*景象\s*[:：]\s*([\s\S]*?)(?=\n\s*[^\s：:]{2,12}\s*[:：]|$)/m.exec(content);
-  const sceneText = mScene && mScene[1] ? mScene[1].trim().replace(/^["“]|["”]$/g, '') : '';
+  const content = String(entry.content || entry.body || '');
+  const dossier = loreDetectDossier(content, entry.name, entry);
+  const sceneText = String(dossier.fields['景象'] || '').trim().replace(/^["“]|["”]$/g, '');
   if (sceneText) return sceneText;
-  const mQuote = /(?:^|\n)\s*(?:旅人手记|星象纪要|灾厄纪要|预报简介|地图简介)\s*[:：]\s*([\s\S]*?)(?=\n\s*[^\s：:]{2,12}\s*[:：]|$)/m.exec(content);
-  const quoteText = mQuote && mQuote[1] ? mQuote[1].trim().replace(/^["“]|["”]$/g, '') : '';
-  if (quoteText) return quoteText;
+  const briefText = String(
+    dossier.fields['预报简介']
+    || dossier.fields['地图简介']
+    || dossier.travelerNote
+    || ''
+  ).trim().replace(/^["“]|["”]$/g, '');
+  if (briefText) return briefText;
   if (entry.summary && !String(entry.summary).endsWith('…')) return String(entry.summary).trim();
-  return content.trim() || String(entry.summary || `${entry.name}已显现。`);
+  return (dossier.publicBody || content).trim() || String(entry.summary || `${entry.name}已显现。`);
 }
 
 function formatCreatureSections(entry, themeId, { mode = 'peek', canReveal = false, manual = {}, encounter = {}, peek = new Set(), browseAll = false } = {}) {
@@ -93,24 +149,26 @@ function formatCreatureSections(entry, themeId, { mode = 'peek', canReveal = fal
   return `<div class="aw-creature-dossier" data-aw-creature-theme="${theme}">${sections.join('')}</div>`;
 }
 
-function formatLoreSections(rawContent, entryName, fallbackSummary, themeId) {
+function formatLoreSections(rawContent, entryName, fallbackSummary, themeId, entryOrOpts) {
   const theme = themeId || 'journal';
   const raw = String(rawContent || '').replace(/<%#[\s\S]*?%>/g, '').trim();
-  if (!raw) return `<div class="aw-lore-para">${esc(fallbackSummary || '暂无详细记述。')}</div>`;
+  const dossier = loreDetectDossier(raw, entryName, entryOrOpts);
+  if (!raw && !dossier.travelerNote) {
+    return `<div class="aw-lore-para">${esc(fallbackSummary || '暂无详细记述。')}</div>`;
+  }
   if (theme === 'minimal') {
-    return `<div class="aw-lore-para">${esc(raw)}</div>`;
+    return `<div class="aw-lore-para">${esc(raw || dossier.travelerNote)}</div>`;
   }
 
   const sections = loreParseSections(raw, entryName);
-  if (!sections.length) {
+  if (!sections.length && !dossier.travelerNote) {
     return `<div class="aw-lore-para">${esc(fallbackSummary || raw)}</div>`;
   }
 
-  const quoteKeys = /^(?:旅人手记|星象纪要|灾厄纪要|纪要|手记)$/;
-  const metaKeys = /^(?:天象层级|气象层级|气象图标|图标|预报简介|地图简介|现象分类|现象性质|显现时机|现象烈度|关联趋势|适用大区|适用子区|常见地带|显现地带|时令倾向|时令|适用月份|触发时段|出现条件|触发倾向|源头|交融源头|触发与门槛|灾厄门槛|门槛)$/;
-  const hookKeys = /^(?:叙事钩子|旅途钩子|观测影响|余韵|交互提示)$/;
+  const noteLabel = loreResolveNoteLabel(sections, dossier.travelerNoteLabel);
 
   let out = theme === 'parchment' ? '<div class="aw-lore-scroll-div">══ ✦ ══</div>' : '';
+  let renderedQuote = false;
   const metaRows = [];
   const flushMeta = () => {
     if (!metaRows.length) return;
@@ -130,18 +188,27 @@ function formatLoreSections(rawContent, entryName, fallbackSummary, themeId) {
     metaRows.length = 0;
   };
 
+  const hasInlineNoteSection = Boolean(noteLabel && sections.some(s => s.key === noteLabel));
+  if (!hasInlineNoteSection && dossier.travelerNote) {
+    out += `<div class="aw-lore-quote"><div class="aw-lore-lbl">✦ ${esc(noteLabel || '手记')}</div><div class="aw-lore-txt">${esc(dossier.travelerNote)}</div></div>`;
+    renderedQuote = true;
+  }
+
   sections.forEach(sec => {
-    if (/^(?:图鉴配图|配图|插图|图片)$/.test(sec.key)) return;
+    if (LORE_ILLUSTRATION_KEYS.test(sec.key)) return;
     const text = sec.lines.join('\n').trim();
     if (!text && !sec.key) return;
-    if (metaKeys.test(sec.key)) {
+    if (LORE_META_KEYS.test(sec.key)) {
       metaRows.push({ key: sec.key, text });
       return;
     }
-    flushMeta();
-    if (quoteKeys.test(sec.key)) {
+    if (!renderedQuote && noteLabel && sec.key === noteLabel) {
       out += `<div class="aw-lore-quote"><div class="aw-lore-lbl">✦ ${esc(sec.key)}</div><div class="aw-lore-txt">${esc(text)}</div></div>`;
-    } else if (hookKeys.test(sec.key)) {
+      renderedQuote = true;
+      return;
+    }
+    flushMeta();
+    if (LORE_HOOK_KEYS.test(sec.key)) {
       out += `<div class="aw-lore-hook"><div class="aw-lore-lbl">⚑ ${esc(sec.key)}</div><div class="aw-lore-txt">${esc(text)}</div></div>`;
     } else if (sec.key) {
       const icon = sec.key === '景象' ? '☀ ' : '◈ ';
@@ -158,21 +225,21 @@ function formatLoreJournalHtml(entry, themeId, fallbackBriefFn) {
   if (!entry) return '';
   const theme = themeId || 'journal';
   const briefOf = typeof fallbackBriefFn === 'function' ? fallbackBriefFn : loreDistillFallbackBrief;
-  const raw = String(entry.content || '').replace(/<%#[\s\S]*?%>/g, '').trim();
+  const raw = String(entry.content || entry.body || '').replace(/<%#[\s\S]*?%>/g, '').trim();
+  const dossier = loreDetectDossier(raw, entry.name, entry);
   if (theme === 'minimal') {
     return `<div class="aw-mj-para">${esc(raw || briefOf(entry) || '暂无详细记述。')}</div>`;
   }
 
   const sections = loreParseSections(raw, entry.name);
-  if (!sections.length) {
+  if (!sections.length && !dossier.travelerNote) {
     return `<div class="aw-mj-sec"><div class="aw-mj-lbl">☀ 景象</div><div style="white-space:pre-wrap">${esc(briefOf(entry) || '暂无详细记述。')}</div></div>`;
   }
 
-  const quoteKeys = /^(?:旅人手记|星象纪要|灾厄纪要|纪要|手记)$/;
-  const metaKeys = /^(?:天象层级|气象层级|气象图标|图标|预报简介|地图简介|现象分类|现象性质|显现时机|现象烈度|关联趋势|适用大区|适用子区|常见地带|显现地带|时令倾向|时令|适用月份|触发时段|出现条件|触发倾向|源头|交融源头|触发与门槛|灾厄门槛|门槛)$/;
-  const hookKeys = /^(?:叙事钩子|旅途钩子|观测影响|余韵|交互提示)$/;
+  const noteLabel = loreResolveNoteLabel(sections, dossier.travelerNoteLabel);
 
   let h = theme === 'parchment' ? '<div class="aw-mj-scroll-div">══ ✦ ══</div>' : '';
+  let renderedQuote = false;
   const metaRows = [];
   const flushMeta = () => {
     if (!metaRows.length) return;
@@ -192,18 +259,27 @@ function formatLoreJournalHtml(entry, themeId, fallbackBriefFn) {
     metaRows.length = 0;
   };
 
+  const hasInlineNoteSection = Boolean(noteLabel && sections.some(s => s.key === noteLabel));
+  if (!hasInlineNoteSection && dossier.travelerNote) {
+    h += `<div class="aw-mj-quote"><div class="aw-mj-lbl">✦ ${esc(noteLabel || '手记')}</div><div style="white-space:pre-wrap">${esc(dossier.travelerNote)}</div></div>`;
+    renderedQuote = true;
+  }
+
   sections.forEach(sec => {
-    if (/^(?:图鉴配图|配图|插图|图片|气象图标|图标)$/.test(sec.key)) return;
+    if (LORE_JOURNAL_SKIP_KEYS.test(sec.key)) return;
     const text = sec.lines.join('\n').trim();
     if (!text && !sec.key) return;
-    if (metaKeys.test(sec.key)) {
+    if (LORE_META_KEYS.test(sec.key)) {
       metaRows.push({ key: sec.key, text });
       return;
     }
-    flushMeta();
-    if (quoteKeys.test(sec.key)) {
+    if (!renderedQuote && noteLabel && sec.key === noteLabel) {
       h += `<div class="aw-mj-quote"><div class="aw-mj-lbl">✦ ${esc(sec.key)}</div><div style="white-space:pre-wrap">${esc(text)}</div></div>`;
-    } else if (hookKeys.test(sec.key)) {
+      renderedQuote = true;
+      return;
+    }
+    flushMeta();
+    if (LORE_HOOK_KEYS.test(sec.key)) {
       h += `<div class="aw-mj-hook"><div class="aw-mj-lbl">⚑ ${esc(sec.key)}</div><div style="white-space:pre-wrap">${esc(text)}</div></div>`;
     } else if (sec.key) {
       const icon = sec.key === '景象' ? '☀ ' : '◈ ';

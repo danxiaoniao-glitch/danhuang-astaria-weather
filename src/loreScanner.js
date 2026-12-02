@@ -43,7 +43,7 @@ const MANA_NAMES = new Set([
 function extractField(content, labels) {
   for (const label of labels) {
     const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const re = new RegExp(`(?:^|\\n)\\s*${escaped}\\s*[:：]\\s*([^\\n]+)`, 'm');
+    const re = new RegExp(`(?:^|\\n)\\s*${escaped}[ \\t]*[:：][ \\t]*([^\\r\\n]+)`, 'm');
     const m = re.exec(content);
     if (m && m[1]) return m[1].trim();
   }
@@ -53,7 +53,7 @@ function extractField(content, labels) {
 function collectFields(content, labels) {
   const parts = [];
   for (const label of labels) {
-    const re = new RegExp(`(?:^|\\n)\\s*${label}\\s*[:：]\\s*([^\\n]+)`, 'm');
+    const re = new RegExp(`(?:^|\\n)\\s*${label}[ \\t]*[:：][ \\t]*([^\\r\\n]+)`, 'm');
     const m = re.exec(content);
     if (m && m[1]) parts.push(m[1].trim());
   }
@@ -62,6 +62,35 @@ function collectFields(content, labels) {
 
 function stripWorkshopMeta(raw) {
   return String(raw || '').replace(/<%#[\s\S]*?%>/g, '').trim();
+}
+
+// Dossier notes are editorial fields, not scene/trigger text. Keep the source on the record for
+// codex rendering; this projection is shared by scanners and consumers that need public prose.
+const DOSSIER_SYSTEM_FIELDS = new Set(('现象分类 现象性质 显现时机 现象烈度 关联趋势 适用大区 适用子区 常见地带 显现地带 时令倾向 时令 季节 景象 叙事钩子 旅途钩子 出现条件 跨槽改写 稀有权重 现象归卷 材料引路 天象分类 天象层级 气象层级 预报简介 地图简介 影响大区 专属子区 精细子区 适用月份 触发倾向 触发时段 气象图标 图标 图鉴配图 配图 插图 图片 源头 交融源头 源头与门槛').split(' '));
+function readLoreDossier(body, domain, name) {
+  const lines = stripWorkshopMeta(body).split(/\r?\n/);
+  const fields = Object.create(null);
+  let first = true, afterCategory = false, key, indent, noteLabel = '', note = false;
+  const noteLines = [], publicLines = [];
+  for (const line of lines) {
+    const m = /^(\s*)([^\s:：][^:：]*?)\s*[:：][ \t]*(.*)$/.exec(line);
+    if (m && (key == null || afterCategory || m[1].length <= indent)) {
+      key = m[2]; indent = m[1].length;
+      // Actual weather books start with 自然天象-流星雨: etc.; generated phenomenon drafts with 名称:.
+      if (first && !m[3].trim() && (key === name || (domain === 'weather' && /^.+天象[-－]/.test(key)))) {
+        key = undefined; afterCategory = domain === 'weather'; publicLines.push(line); continue;
+      }
+      note = !DOSSIER_SYSTEM_FIELDS.has(key) && (domain === 'phenology' ? first : afterCategory);
+      first = false; afterCategory = domain === 'weather' && key === '天象分类';
+      if (note) { noteLabel = key; noteLines.push(m[3]); }
+      else fields[key] = m[3].trim();
+    } else if (key != null && line.trim()) {
+      if (note) noteLines.push(line.trim());
+      else fields[key] = (fields[key] + '\n' + line.trim()).trim();
+    }
+    if (!note) publicLines.push(line);
+  }
+  return { fields, travelerNoteLabel: noteLabel, travelerNote: noteLines.join('\n').trim(), publicBody: publicLines.join('\n') };
 }
 
 function firstSentence(text, maxLen) {
@@ -390,7 +419,7 @@ function parseLoreEntries(rawEntries, opts) {
     if (!raw) continue;
     const title = String(raw.comment || raw.name || '').trim();
     const disabled = raw.disable === true || raw.enabled === false;
-    const content = stripWorkshopMeta(raw.content || '');
+    const body = stripWorkshopMeta(raw.content || '');
     const m = /\[DLC\]\[(天气|灾厄|气象)\]\[([^\]]+)\]/.exec(title);
     if (!m) continue;
 
@@ -398,6 +427,7 @@ function parseLoreEntries(rawEntries, opts) {
     const name = m[2].trim();
     if (META_SKIP_NAMES.has(name.replace(/\s+v?\d+\.\d+\.\d+$/i, '').trim())) continue;
 
+    const { publicBody: content, travelerNote, travelerNoteLabel } = readLoreDossier(body, 'weather', name);
     const explicitTier = extractField(content, ['天象层级', '气象层级']);
     const explicit = normalizeWeatherRule(readAstariaRuleBlock(raw.content, 'rules'));
     const preset = weatherLegacyPresets[name];
@@ -405,7 +435,7 @@ function parseLoreEntries(rawEntries, opts) {
     if (tier === 'skip') continue;
 
     const explicitSummary = extractField(content, ['预报简介', '地图简介']);
-    const sceneText = extractField(content, ['景象', '星象纪要', '旅人手记', '观察手记']);
+    const sceneText = extractField(content, ['景象']);
     const summary = explicitSummary || firstSentence(sceneText, 56) || `${name}已降临`;
 
     const explicitRegions = extractField(content, ['适用大区', '影响大区']);
@@ -445,7 +475,7 @@ function parseLoreEntries(rawEntries, opts) {
       imageUrl,
       rule, iconKey:rule.icon, regionIds:rule.geo.regionIds, subRegionIds:rule.geo.subRegionIds,
       months:rule.time.months, periods:rule.time.periods, weatherCondition:rule.sky.weatherCondition,
-      content,
+      content: body, travelerNote, travelerNoteLabel,
       sourceWorld: raw.world || raw._world || ''
     };
 
@@ -628,7 +658,7 @@ module.exports = {
   MANA_NAMES,
   DEFAULT_WEATHER_BRACKET,
   extractField, parseMonths, parseRegionIds, parseSubRegionIds, parseBracketPair,
-  stripWorkshopMeta,
+  stripWorkshopMeta, readLoreDossier,
   parseLoreEntries,
   scanActiveWorldbooks,
   findBracketedLoreTerms,

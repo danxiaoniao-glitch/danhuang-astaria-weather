@@ -1,22 +1,15 @@
 const { readAstariaRuleBlock, mergeAstariaRules } = require('./weatherRuleEngine');
-const { stripWorkshopMeta, parseRegionIds, parseSubRegionIds, parseMonths } = require('./loreScanner');
+const { stripWorkshopMeta, readLoreDossier, parseRegionIds, parseSubRegionIds, parseMonths } = require('./loreScanner');
 const { REGIONS, SUBREGION_BY_ID } = require('./regions');
-const PHENO_SEVERITIES = [ ['极轻度','trace',0,32,1.25],['轻度','light',12,50,1],['中度','moderate',28,72,0.75],['剧烈','severe',52,92,0.45],['极端剧烈','extreme',75,100,0.22] ];
+const { phenologyShelterBase } = require('./envKernel');
+const PHENO_SEVERITIES = [ ['极轻度','trace',1.25],['轻度','light',1],['中度','moderate',0.75],['剧烈','severe',0.45],['极端剧烈','extreme',0.08] ];
 const PHENO_DRIVERS = { 炽暖:'heat',严寒:'cold',旱燥:'drought',魔力:'mana',失衡:'imbalance',生态失衡:'imbalance' };
 const PHENO_SLOT_IDS = ['heat','cold','drought','mana','imbalance'];
 const PHENO_VALENCE_LABELS = { good:'良性', neutral:'中性', bad:'恶性' };
 
-// Bound every field at the next header, including unknown headers. In particular an empty
-// 景象 must not consume the following 旅人手记. Preserve multiline prose for the codex.
-function phenoFields(body) {
-  const fields = Object.create(null);
-  let key;
-  for (const line of body.split(/\r?\n/)) {
-    const match = /^\s*([^:：\s][^:：]*?)\s*[:：][ \t]*(.*)$/.exec(line);
-    if (match) { key = match[1]; fields[key] = match[2]; }
-    else if (key && line.trim()) fields[key] += '\n' + line.trim();
-  }
-  return (...names) => names.map(name => fields[name]?.trim()).find(Boolean) || '';
+function phenoPositiveWeight(raw) {
+  const value = typeof raw === 'string' ? Number(raw) : raw;
+  return Number.isFinite(value) && value > 0 ? value : undefined;
 }
 
 function phenoGeography(macro, subs, legacy) {
@@ -84,16 +77,21 @@ function parsePhenomenaEntries(source) {
   return Object.values(rows || {}).flatMap(raw=>{
     const name = /(?:\[DLC\])?\[现象\]\[([^\]]+)\]/.exec(raw?.comment || raw?.name)?.[1];
     if (!name || raw.constant === true || raw.strategy?.type === 'constant' || /总览|参数说明/.test(name)) return [];
-    const body = stripWorkshopMeta(raw.content), field = phenoFields(body);
+    const body = stripWorkshopMeta(raw.content);
+    const dossier = readLoreDossier(body, 'phenology', name);
+    const field = (...keys) => keys.map(k => dossier.fields[k]).find(Boolean) || '';
     const nature = field('现象分类','现象性质'), severity = field('现象烈度').replace('极度剧烈','极端剧烈');
     const time = phenoTime(field('时令倾向','时令','季节'));
     const valence = ({良性:'good',好:'good',恶性:'bad',坏:'bad'})[nature] || 'neutral';
     const rule = mergeAstariaRules({ ...phenoGeography(field('适用大区'),field('适用子区'),field('常见地带','显现地带')), ...time, valence,
       slotGates:phenoSlotGates(field('显现时机'),field('关联趋势'),valence==='bad'?'imbalance':['heat','heat','drought','cold'][time.seasons[0]]||'mana'),
       severity:PHENO_SEVERITIES.find(s=>s[0]===severity)?.[1] || 'moderate' }, readAstariaRuleBlock(raw.content,'phenology-rules'));
+    const weight = phenoPositiveWeight(rule.weight) ?? phenoPositiveWeight(raw.weight) ?? phenoPositiveWeight(field('稀有权重'));
+    if (weight !== undefined) rule.weight = weight;
+    else delete rule.weight;
     return [{ id:'phenology:'+name,name,category:nature,categoryLabel:PHENO_VALENCE_LABELS[rule.valence] || '中性',
       severityLabel:(PHENO_SEVERITIES.find(s=>s[1]===rule.severity)||PHENO_SEVERITIES[2])[0],summary:field('景象'),
-      hook:field('叙事钩子','旅途钩子'),travelerNote:field('旅人手记'),body,rule,disabled:raw.disable===true||raw.enabled===false }];
+      hook:field('叙事钩子','旅途钩子'),travelerNote:dossier.travelerNote || field('旅人手记'),travelerNoteLabel:dossier.travelerNoteLabel || (field('旅人手记') ? '旅人手记' : ''),body,rule,disabled:raw.disable===true||raw.enabled===false }];
   });
 }
 
@@ -102,9 +100,19 @@ function formatPhenomenonCue(entry) {
     entry.summary && `景象: ${entry.summary}`, entry.hook && `叙事钩子: ${entry.hook}`].filter(Boolean).join('\n');
 }
 
+function phenoGoodSite(site, imbalance) {
+  const { view, location, tags } = site;
+  const weather = typeof view.weather === 'string' ? view.weather : view.weather?.kind;
+  if (view.hasDisaster || weather === 'disaster' || weather === 'storm' || view.axes.intensity >= 65 || !(imbalance <= 72)) return false;
+  // Low shelter is normal outdoors. Allow modest weather loss, not a generally unsafe site.
+  const shelter = location.isOutdoor === true ? phenologyShelterBase(location, tags) : null;
+  const minSafety = shelter === 40 || shelter === 48 ? shelter - 10 : 58;
+  return view.axes.safety >= minSafety;
+}
+
 function evaluatePhenomenaRule(entry,site,slots) {
   const r=entry.rule, sev=PHENO_SEVERITIES.find(x=>x[1]===r.severity)||PHENO_SEVERITIES[2];
-  const value=k=>Number(slots[k]?.value??slots[k]??0), safety=site.view.axes.safety, intensity=site.view.axes.intensity;
+  const value=k=>Number(slots[k]?.value??slots[k]??0), safety=site.view.axes.safety;
   const compatible=(items,v)=>!items?.length||items.includes(v);
   const {regionId,subRegionId} = site.location;
   const place = r.geoMode==='union' ? (r.wholeRegion && r.regions.includes(regionId) || r.subRegions.includes(subRegionId))
@@ -114,15 +122,15 @@ function evaluatePhenomenaRule(entry,site,slots) {
   const month = site.view.time.month;
   const temporal=compatible(r.seasons,site.season)&&compatible(r.months,month)&&!r.excludedMonths?.includes(month)
     && (!r.nightOnly || site.view.time.periodId==='night') && !r.excludeWeatherKinds?.includes(site.view.weather?.kind);
-  const nature=r.valence==='good'?safety>=58&&value('imbalance')<=72&&!site.view.hasDisaster:r.valence==='bad'?safety<=62||value('imbalance')>=55:true;
+  const nature=r.valence==='good'?phenoGoodSite(site,value('imbalance')):r.valence==='bad'?safety<=62||value('imbalance')>=55:true;
   const requirements=r.slotGates.map(g=>{
     // Legacy studio 初显/低 stays [45,65); the world's explicit 低平稳定 supplies its own low band.
-    const stage=sev[1]==='extreme'&&g.stage==='low'&&g.min==null?'mid':g.stage;
+    const stage=g.stage;
     const range={low:[45,65],mid:[65,88],high:[88,Infinity]}[stage];
     const min=g.min??range?.[0]??Infinity,max=g.max??range?.[1]??Infinity,v=value(g.slot);
     const met=v>=min&&v<max||stage==='high'&&!!slots[g.slot]?.released;
     return {slot:g.slot,min,max,value:v,met,ratio:met?1:v>=max?(v?max/v:0):min?Math.min(1,v/min):0}; });
-  const siteMatches=geography&&temporal&&nature&&intensity>=sev[2]&&intensity<=sev[3];
-  return {...entry, requirements,siteMatches,active:!entry.disabled&&siteMatches&&requirements.every(x=>x.met),baseWeight:sev[4]*(r.preferredMonths?.includes(month)?1.5:1),cue:formatPhenomenonCue(entry),worldTags:['phenomena:'+r.valence]};
+  const siteMatches=geography&&temporal&&nature;
+  return {...entry, requirements,siteMatches,active:!entry.disabled&&siteMatches&&requirements.every(x=>x.met),baseWeight:(phenoPositiveWeight(r.weight) ?? phenoPositiveWeight(entry.weight) ?? sev[2])*(r.preferredMonths?.includes(month)?1.5:1),cue:formatPhenomenonCue(entry),worldTags:['phenomena:'+r.valence]};
 }
 module.exports={parsePhenomenaEntries,evaluatePhenomenaRule,formatPhenomenonCue};

@@ -174,7 +174,7 @@ function createPhenologyCodexPage(ctx) {
 
       const rawText = selected.body || selected.content || '';
       const loreHtml = rawText
-        ? formatLoreSections(rawText, selected.name, selected.summary, UI.codexTheme)
+        ? formatLoreSections(rawText, selected.name, selected.summary, UI.codexTheme, selected)
         : `<div class="aw-lore-quote"><div class="aw-lore-lbl">景象</div><div>${esc(selected.summary || '暂无景象描述。')}</div></div>`;
 
       const sourceNote = isWorldbookEntry

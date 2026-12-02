@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '1.6.2-player-12a22dd4';
+  const ASTARIA_BUILD_TOKEN = '1.6.2-player-ca4faa58';
 
 // ---- poolKernel.js ----
 // Domain-independent pool policy, weighted selection and floor history.
@@ -2597,7 +2597,7 @@ const MANA_NAMES = new Set([
 function extractField(content, labels) {
   for (const label of labels) {
     const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const re = new RegExp(`(?:^|\\n)\\s*${escaped}\\s*[:：]\\s*([^\\n]+)`, 'm');
+    const re = new RegExp(`(?:^|\\n)\\s*${escaped}[ \\t]*[:：][ \\t]*([^\\r\\n]+)`, 'm');
     const m = re.exec(content);
     if (m && m[1]) return m[1].trim();
   }
@@ -2607,7 +2607,7 @@ function extractField(content, labels) {
 function collectFields(content, labels) {
   const parts = [];
   for (const label of labels) {
-    const re = new RegExp(`(?:^|\\n)\\s*${label}\\s*[:：]\\s*([^\\n]+)`, 'm');
+    const re = new RegExp(`(?:^|\\n)\\s*${label}[ \\t]*[:：][ \\t]*([^\\r\\n]+)`, 'm');
     const m = re.exec(content);
     if (m && m[1]) parts.push(m[1].trim());
   }
@@ -2616,6 +2616,35 @@ function collectFields(content, labels) {
 
 function stripWorkshopMeta(raw) {
   return String(raw || '').replace(/<%#[\s\S]*?%>/g, '').trim();
+}
+
+// Dossier notes are editorial fields, not scene/trigger text. Keep the source on the record for
+// codex rendering; this projection is shared by scanners and consumers that need public prose.
+const DOSSIER_SYSTEM_FIELDS = new Set(('现象分类 现象性质 显现时机 现象烈度 关联趋势 适用大区 适用子区 常见地带 显现地带 时令倾向 时令 季节 景象 叙事钩子 旅途钩子 出现条件 跨槽改写 稀有权重 现象归卷 材料引路 天象分类 天象层级 气象层级 预报简介 地图简介 影响大区 专属子区 精细子区 适用月份 触发倾向 触发时段 气象图标 图标 图鉴配图 配图 插图 图片 源头 交融源头 源头与门槛').split(' '));
+function readLoreDossier(body, domain, name) {
+  const lines = stripWorkshopMeta(body).split(/\r?\n/);
+  const fields = Object.create(null);
+  let first = true, afterCategory = false, key, indent, noteLabel = '', note = false;
+  const noteLines = [], publicLines = [];
+  for (const line of lines) {
+    const m = /^(\s*)([^\s:：][^:：]*?)\s*[:：][ \t]*(.*)$/.exec(line);
+    if (m && (key == null || afterCategory || m[1].length <= indent)) {
+      key = m[2]; indent = m[1].length;
+      // Actual weather books start with 自然天象-流星雨: etc.; generated phenomenon drafts with 名称:.
+      if (first && !m[3].trim() && (key === name || (domain === 'weather' && /^.+天象[-－]/.test(key)))) {
+        key = undefined; afterCategory = domain === 'weather'; publicLines.push(line); continue;
+      }
+      note = !DOSSIER_SYSTEM_FIELDS.has(key) && (domain === 'phenology' ? first : afterCategory);
+      first = false; afterCategory = domain === 'weather' && key === '天象分类';
+      if (note) { noteLabel = key; noteLines.push(m[3]); }
+      else fields[key] = m[3].trim();
+    } else if (key != null && line.trim()) {
+      if (note) noteLines.push(line.trim());
+      else fields[key] = (fields[key] + '\n' + line.trim()).trim();
+    }
+    if (!note) publicLines.push(line);
+  }
+  return { fields, travelerNoteLabel: noteLabel, travelerNote: noteLines.join('\n').trim(), publicBody: publicLines.join('\n') };
 }
 
 function firstSentence(text, maxLen) {
@@ -2944,7 +2973,7 @@ function parseLoreEntries(rawEntries, opts) {
     if (!raw) continue;
     const title = String(raw.comment || raw.name || '').trim();
     const disabled = raw.disable === true || raw.enabled === false;
-    const content = stripWorkshopMeta(raw.content || '');
+    const body = stripWorkshopMeta(raw.content || '');
     const m = /\[DLC\]\[(天气|灾厄|气象)\]\[([^\]]+)\]/.exec(title);
     if (!m) continue;
 
@@ -2952,6 +2981,7 @@ function parseLoreEntries(rawEntries, opts) {
     const name = m[2].trim();
     if (META_SKIP_NAMES.has(name.replace(/\s+v?\d+\.\d+\.\d+$/i, '').trim())) continue;
 
+    const { publicBody: content, travelerNote, travelerNoteLabel } = readLoreDossier(body, 'weather', name);
     const explicitTier = extractField(content, ['天象层级', '气象层级']);
     const explicit = normalizeWeatherRule(readAstariaRuleBlock(raw.content, 'rules'));
     const preset = weatherLegacyPresets[name];
@@ -2959,7 +2989,7 @@ function parseLoreEntries(rawEntries, opts) {
     if (tier === 'skip') continue;
 
     const explicitSummary = extractField(content, ['预报简介', '地图简介']);
-    const sceneText = extractField(content, ['景象', '星象纪要', '旅人手记', '观察手记']);
+    const sceneText = extractField(content, ['景象']);
     const summary = explicitSummary || firstSentence(sceneText, 56) || `${name}已降临`;
 
     const explicitRegions = extractField(content, ['适用大区', '影响大区']);
@@ -2999,7 +3029,7 @@ function parseLoreEntries(rawEntries, opts) {
       imageUrl,
       rule, iconKey:rule.icon, regionIds:rule.geo.regionIds, subRegionIds:rule.geo.subRegionIds,
       months:rule.time.months, periods:rule.time.periods, weatherCondition:rule.sky.weatherCondition,
-      content,
+      content: body, travelerNote, travelerNoteLabel,
       sourceWorld: raw.world || raw._world || ''
     };
 
@@ -3921,22 +3951,14 @@ function creatureLitKeys(lights) {
 }
 
 // ---- phenologyRuleEngine.js ----
-const PHENO_SEVERITIES = [ ['极轻度','trace',0,32,1.25],['轻度','light',12,50,1],['中度','moderate',28,72,0.75],['剧烈','severe',52,92,0.45],['极端剧烈','extreme',75,100,0.22] ];
+const PHENO_SEVERITIES = [ ['极轻度','trace',1.25],['轻度','light',1],['中度','moderate',0.75],['剧烈','severe',0.45],['极端剧烈','extreme',0.08] ];
 const PHENO_DRIVERS = { 炽暖:'heat',严寒:'cold',旱燥:'drought',魔力:'mana',失衡:'imbalance',生态失衡:'imbalance' };
 const PHENO_SLOT_IDS = ['heat','cold','drought','mana','imbalance'];
 const PHENO_VALENCE_LABELS = { good:'良性', neutral:'中性', bad:'恶性' };
 
-// Bound every field at the next header, including unknown headers. In particular an empty
-// 景象 must not consume the following 旅人手记. Preserve multiline prose for the codex.
-function phenoFields(body) {
-  const fields = Object.create(null);
-  let key;
-  for (const line of body.split(/\r?\n/)) {
-    const match = /^\s*([^:：\s][^:：]*?)\s*[:：][ \t]*(.*)$/.exec(line);
-    if (match) { key = match[1]; fields[key] = match[2]; }
-    else if (key && line.trim()) fields[key] += '\n' + line.trim();
-  }
-  return (...names) => names.map(name => fields[name]?.trim()).find(Boolean) || '';
+function phenoPositiveWeight(raw) {
+  const value = typeof raw === 'string' ? Number(raw) : raw;
+  return Number.isFinite(value) && value > 0 ? value : undefined;
 }
 
 function phenoGeography(macro, subs, legacy) {
@@ -4004,16 +4026,21 @@ function parsePhenomenaEntries(source) {
   return Object.values(rows || {}).flatMap(raw=>{
     const name = /(?:\[DLC\])?\[现象\]\[([^\]]+)\]/.exec(raw?.comment || raw?.name)?.[1];
     if (!name || raw.constant === true || raw.strategy?.type === 'constant' || /总览|参数说明/.test(name)) return [];
-    const body = stripWorkshopMeta(raw.content), field = phenoFields(body);
+    const body = stripWorkshopMeta(raw.content);
+    const dossier = readLoreDossier(body, 'phenology', name);
+    const field = (...keys) => keys.map(k => dossier.fields[k]).find(Boolean) || '';
     const nature = field('现象分类','现象性质'), severity = field('现象烈度').replace('极度剧烈','极端剧烈');
     const time = phenoTime(field('时令倾向','时令','季节'));
     const valence = ({良性:'good',好:'good',恶性:'bad',坏:'bad'})[nature] || 'neutral';
     const rule = mergeAstariaRules({ ...phenoGeography(field('适用大区'),field('适用子区'),field('常见地带','显现地带')), ...time, valence,
       slotGates:phenoSlotGates(field('显现时机'),field('关联趋势'),valence==='bad'?'imbalance':['heat','heat','drought','cold'][time.seasons[0]]||'mana'),
       severity:PHENO_SEVERITIES.find(s=>s[0]===severity)?.[1] || 'moderate' }, readAstariaRuleBlock(raw.content,'phenology-rules'));
+    const weight = phenoPositiveWeight(rule.weight) ?? phenoPositiveWeight(raw.weight) ?? phenoPositiveWeight(field('稀有权重'));
+    if (weight !== undefined) rule.weight = weight;
+    else delete rule.weight;
     return [{ id:'phenology:'+name,name,category:nature,categoryLabel:PHENO_VALENCE_LABELS[rule.valence] || '中性',
       severityLabel:(PHENO_SEVERITIES.find(s=>s[1]===rule.severity)||PHENO_SEVERITIES[2])[0],summary:field('景象'),
-      hook:field('叙事钩子','旅途钩子'),travelerNote:field('旅人手记'),body,rule,disabled:raw.disable===true||raw.enabled===false }];
+      hook:field('叙事钩子','旅途钩子'),travelerNote:dossier.travelerNote || field('旅人手记'),travelerNoteLabel:dossier.travelerNoteLabel || (field('旅人手记') ? '旅人手记' : ''),body,rule,disabled:raw.disable===true||raw.enabled===false }];
   });
 }
 
@@ -4022,9 +4049,19 @@ function formatPhenomenonCue(entry) {
     entry.summary && `景象: ${entry.summary}`, entry.hook && `叙事钩子: ${entry.hook}`].filter(Boolean).join('\n');
 }
 
+function phenoGoodSite(site, imbalance) {
+  const { view, location, tags } = site;
+  const weather = typeof view.weather === 'string' ? view.weather : view.weather?.kind;
+  if (view.hasDisaster || weather === 'disaster' || weather === 'storm' || view.axes.intensity >= 65 || !(imbalance <= 72)) return false;
+  // Low shelter is normal outdoors. Allow modest weather loss, not a generally unsafe site.
+  const shelter = location.isOutdoor === true ? phenologyShelterBase(location, tags) : null;
+  const minSafety = shelter === 40 || shelter === 48 ? shelter - 10 : 58;
+  return view.axes.safety >= minSafety;
+}
+
 function evaluatePhenomenaRule(entry,site,slots) {
   const r=entry.rule, sev=PHENO_SEVERITIES.find(x=>x[1]===r.severity)||PHENO_SEVERITIES[2];
-  const value=k=>Number(slots[k]?.value??slots[k]??0), safety=site.view.axes.safety, intensity=site.view.axes.intensity;
+  const value=k=>Number(slots[k]?.value??slots[k]??0), safety=site.view.axes.safety;
   const compatible=(items,v)=>!items?.length||items.includes(v);
   const {regionId,subRegionId} = site.location;
   const place = r.geoMode==='union' ? (r.wholeRegion && r.regions.includes(regionId) || r.subRegions.includes(subRegionId))
@@ -4034,16 +4071,16 @@ function evaluatePhenomenaRule(entry,site,slots) {
   const month = site.view.time.month;
   const temporal=compatible(r.seasons,site.season)&&compatible(r.months,month)&&!r.excludedMonths?.includes(month)
     && (!r.nightOnly || site.view.time.periodId==='night') && !r.excludeWeatherKinds?.includes(site.view.weather?.kind);
-  const nature=r.valence==='good'?safety>=58&&value('imbalance')<=72&&!site.view.hasDisaster:r.valence==='bad'?safety<=62||value('imbalance')>=55:true;
+  const nature=r.valence==='good'?phenoGoodSite(site,value('imbalance')):r.valence==='bad'?safety<=62||value('imbalance')>=55:true;
   const requirements=r.slotGates.map(g=>{
     // Legacy studio 初显/低 stays [45,65); the world's explicit 低平稳定 supplies its own low band.
-    const stage=sev[1]==='extreme'&&g.stage==='low'&&g.min==null?'mid':g.stage;
+    const stage=g.stage;
     const range={low:[45,65],mid:[65,88],high:[88,Infinity]}[stage];
     const min=g.min??range?.[0]??Infinity,max=g.max??range?.[1]??Infinity,v=value(g.slot);
     const met=v>=min&&v<max||stage==='high'&&!!slots[g.slot]?.released;
     return {slot:g.slot,min,max,value:v,met,ratio:met?1:v>=max?(v?max/v:0):min?Math.min(1,v/min):0}; });
-  const siteMatches=geography&&temporal&&nature&&intensity>=sev[2]&&intensity<=sev[3];
-  return {...entry, requirements,siteMatches,active:!entry.disabled&&siteMatches&&requirements.every(x=>x.met),baseWeight:sev[4]*(r.preferredMonths?.includes(month)?1.5:1),cue:formatPhenomenonCue(entry),worldTags:['phenomena:'+r.valence]};
+  const siteMatches=geography&&temporal&&nature;
+  return {...entry, requirements,siteMatches,active:!entry.disabled&&siteMatches&&requirements.every(x=>x.met),baseWeight:(phenoPositiveWeight(r.weight) ?? phenoPositiveWeight(entry.weight) ?? sev[2])*(r.preferredMonths?.includes(month)?1.5:1),cue:formatPhenomenonCue(entry),worldTags:['phenomena:'+r.valence]};
 }
 
 // ---- phenology.js ----
@@ -4242,13 +4279,14 @@ function estimateSlot(site, slot, normal) {
   // The canonical calendar has 30-day months. The blue moon is full on days 15 and 16.
   const dayOfMonth = mod(day, 30) + 1;
   const manaTide = dayOfMonth === 15 || dayOfMonth === 16;
+  const manaEbb = dayOfMonth === 30 || dayOfMonth === 1;
   const temperature = clampPhenology(normal.temperature + jitter('temperature', 9) + [0, 5, 1, -5][mod(slot, SLOTS_PER_DAY)]);
   const moisture = clampPhenology(normal.moisture + jitter('moisture', 9));
-  const mana = clampPhenology(normal.mana + jitter('mana', 7) + (manaTide ? 12 : 0));
+  const mana = clampPhenology(normal.mana + jitter('mana', 7) + (manaTide ? 12 : 0) - (manaEbb ? 12 : 0));
   const intensity = clampPhenology(0.7 * Math.abs(temperature - 50) + 0.4 * Math.abs(moisture - 50) + jitter('intensity', 5));
   const shelter = phenologyShelterBase(site.location, site.tags);
   return { temperature, moisture, mana, intensity, safety: clampPhenology(shelter - 0.15 * intensity),
-    manaTide, manaEbb: dayOfMonth === 30 || dayOfMonth === 1 };
+    manaTide, manaEbb };
 }
 
 function overlayReadings(estimate, view, creaturePicked) {
@@ -5687,6 +5725,7 @@ const VAR_STATE = 'astaria_weather_state';
 const VAR_HISTORY = 'astaria_weather_history';
 const VAR_INJECT = 'astaria_weather_inject';
 const VAR_CREATURE_INJECT = 'astaria_creature_inject';
+const PHENOMENON_DIRECTOR_BOUNDARY = '现象仅提供客观环境氛围与背景动向，勿强行扭转主角与核心在场角色当前的主观情绪或打断主线行动。';
 const STORY_YIELD_RULE = '[自由让步] 天气与遭遇以玩家正文为先，不强行套用词条。';
 const VAR_CREATURE_CODEX = 'astaria_creature_codex';
 const VAR_CODEX = 'astaria_weather_codex';
@@ -5869,7 +5908,7 @@ function getRealismTokenStats(snapshot, extraOpts) {
     else if (section === 'atmosBase' && /^(?:【现象】|续效：【现象】)/.test(value)) inPhenomenon = true;
     let key = section;
     if (section === 'atmosBase') {
-      if (inPhenomenon || value.startsWith('物候监测：') || value === prototypeSummary) key = 'phenology';
+      if (inPhenomenon || value === PHENOMENON_DIRECTOR_BOUNDARY || value.startsWith('物候监测：') || value === prototypeSummary) key = 'phenology';
       else if (/^(本区各子区实况:|全大陆此刻简况\()/.test(value)) key = 'brief';
     }
     chunks[key] += line;
@@ -5894,7 +5933,7 @@ function getRealismTokenStats(snapshot, extraOpts) {
 function formatWeatherLoreForPrompt(entry, detailLevel = 'here') {
   const raw = String(entry?.content || '').trim();
   if (!raw || raw.includes('<%') || !['here', 'adjacent'].includes(detailLevel)) return '';
-  const lines = raw.split(/\r?\n/);
+  const lines = readLoreDossier(raw, 'weather', entry.name).publicBody.split(/\r?\n/);
   const title = /^\S[^:：]*[:：]\s*$/.test(lines[0]) ? lines.shift() : entry.name;
   const kept = [];
   let collecting = false;
@@ -6047,7 +6086,7 @@ function buildPromptResult(snapshot, extraOpts) {
   const phenology = opt.phenology?.active?.[0];
   const continued = opt.recentPhenomena?.has(phenology?.id) || false;
   const phenomenonText = formatPhenomenonForPrompt(phenology, continued, bPair);
-  if (phenomenonText) lines.push(phenomenonText);
+  if (phenomenonText) lines.push(phenomenonText, PHENOMENON_DIRECTOR_BOUNDARY);
   lines.push(STORY_YIELD_RULE, '</weather_current>');
 
   const recentLoreSet = opt.recentLoreNames instanceof Set
@@ -13808,6 +13847,51 @@ function updateWorkbenchFilterBar(shell, spec) {
 }
 
 // ---- ui/units/loreArticleUnit.js ----
+const LORE_ILLUSTRATION_KEYS = /^(?:图鉴配图|配图|插图|图片)$/;
+const LORE_JOURNAL_SKIP_KEYS = /^(?:图鉴配图|配图|插图|图片|气象图标|图标)$/;
+const LORE_META_KEYS = /^(?:天象分类|天象层级|气象层级|气象图标|图标|预报简介|地图简介|现象分类|现象性质|显现时机|现象烈度|关联趋势|适用大区|适用子区|影响大区|专属子区|精细子区|常见地带|显现地带|时令倾向|时令|季节|适用月份|触发时段|出现条件|触发倾向|源头|交融源头|源头与门槛|触发与门槛|灾厄门槛|门槛|稀有权重)$/;
+const LORE_HOOK_KEYS = /^(?:叙事钩子|旅途钩子|观测影响|余韵|交互提示)$/;
+const LORE_BODY_KEYS = /^(?:景象|跨槽改写|现象归卷|材料引路)$/;
+
+function loreIsKnownSystemKey(key) {
+  if (!key) return true;
+  return LORE_ILLUSTRATION_KEYS.test(key)
+    || LORE_META_KEYS.test(key)
+    || LORE_HOOK_KEYS.test(key)
+    || LORE_BODY_KEYS.test(key);
+}
+
+function loreDetectDossier(rawContent, entryName, entryOrOpts) {
+  const raw = String(rawContent || '').replace(/<%#[\s\S]*?%>/g, '').trim();
+  const entry = entryOrOpts && typeof entryOrOpts === 'object' ? entryOrOpts : null;
+  const domainHint = entry
+    ? (entry.domain || (String(entry.id || '').startsWith('phenology:') ? 'phenology' : (entry.tier ? 'weather' : '')))
+    : (typeof entryOrOpts === 'string' ? entryOrOpts : '');
+
+  let dossier = null;
+  if (domainHint === 'weather' || domainHint === 'phenology') {
+    const d = readLoreDossier(raw, domainHint, entryName);
+    if (d.travelerNote) dossier = d;
+  }
+  if (!dossier) {
+    const w = readLoreDossier(raw, 'weather', entryName);
+    if (w.travelerNote) dossier = w;
+  }
+  if (!dossier) {
+    const p = readLoreDossier(raw, 'phenology', entryName);
+    if (p.travelerNote) dossier = p;
+  }
+  if (!dossier) {
+    dossier = readLoreDossier(raw, domainHint || 'weather', entryName);
+  }
+  return {
+    fields: dossier.fields || {},
+    travelerNoteLabel: String((entry && entry.travelerNoteLabel) || dossier.travelerNoteLabel || '').trim(),
+    travelerNote: String((entry && entry.travelerNote) || dossier.travelerNote || '').trim(),
+    publicBody: dossier.publicBody || raw
+  };
+}
+
 function loreParseSections(raw, entryName) {
   const lines = raw.split(/\r?\n/);
   const sections = [];
@@ -13819,7 +13903,7 @@ function loreParseSections(raw, entryName) {
     if (idx === 0 && /^[^：:]{2,18}[-—][^：:]{1,24}[：:]\s*$/.test(line)) return;
     if (idx === 0 && entryName && line.replace(/[：:]\s*$/, '').endsWith(entryName)) return;
 
-    const kv = line.match(/^([^\s：:]{2,12})[：:]\s*(.*)$/);
+    const kv = line.match(/^([^\s：:][^：:]{0,24})[：:]\s*(.*)$/);
     if (kv) {
       cur = { key: kv[1].trim(), lines: kv[2] ? [kv[2]] : [] };
       sections.push(cur);
@@ -13834,17 +13918,27 @@ function loreParseSections(raw, entryName) {
   return sections;
 }
 
+function loreResolveNoteLabel(sections, detectedLabel) {
+  if (detectedLabel) return detectedLabel;
+  const firstCustom = (sections || []).find(sec => sec && sec.key && !loreIsKnownSystemKey(sec.key));
+  return firstCustom ? firstCustom.key : '';
+}
+
 function loreDistillFallbackBrief(entry) {
   if (!entry) return '';
-  const content = String(entry.content || '');
-  const mScene = /(?:^|\n)\s*景象\s*[:：]\s*([\s\S]*?)(?=\n\s*[^\s：:]{2,12}\s*[:：]|$)/m.exec(content);
-  const sceneText = mScene && mScene[1] ? mScene[1].trim().replace(/^["“]|["”]$/g, '') : '';
+  const content = String(entry.content || entry.body || '');
+  const dossier = loreDetectDossier(content, entry.name, entry);
+  const sceneText = String(dossier.fields['景象'] || '').trim().replace(/^["“]|["”]$/g, '');
   if (sceneText) return sceneText;
-  const mQuote = /(?:^|\n)\s*(?:旅人手记|星象纪要|灾厄纪要|预报简介|地图简介)\s*[:：]\s*([\s\S]*?)(?=\n\s*[^\s：:]{2,12}\s*[:：]|$)/m.exec(content);
-  const quoteText = mQuote && mQuote[1] ? mQuote[1].trim().replace(/^["“]|["”]$/g, '') : '';
-  if (quoteText) return quoteText;
+  const briefText = String(
+    dossier.fields['预报简介']
+    || dossier.fields['地图简介']
+    || dossier.travelerNote
+    || ''
+  ).trim().replace(/^["“]|["”]$/g, '');
+  if (briefText) return briefText;
   if (entry.summary && !String(entry.summary).endsWith('…')) return String(entry.summary).trim();
-  return content.trim() || String(entry.summary || `${entry.name}已显现。`);
+  return (dossier.publicBody || content).trim() || String(entry.summary || `${entry.name}已显现。`);
 }
 
 function formatCreatureSections(entry, themeId, { mode = 'peek', canReveal = false, manual = {}, encounter = {}, peek = new Set(), browseAll = false } = {}) {
@@ -13901,24 +13995,26 @@ function formatCreatureSections(entry, themeId, { mode = 'peek', canReveal = fal
   return `<div class="aw-creature-dossier" data-aw-creature-theme="${theme}">${sections.join('')}</div>`;
 }
 
-function formatLoreSections(rawContent, entryName, fallbackSummary, themeId) {
+function formatLoreSections(rawContent, entryName, fallbackSummary, themeId, entryOrOpts) {
   const theme = themeId || 'journal';
   const raw = String(rawContent || '').replace(/<%#[\s\S]*?%>/g, '').trim();
-  if (!raw) return `<div class="aw-lore-para">${esc(fallbackSummary || '暂无详细记述。')}</div>`;
+  const dossier = loreDetectDossier(raw, entryName, entryOrOpts);
+  if (!raw && !dossier.travelerNote) {
+    return `<div class="aw-lore-para">${esc(fallbackSummary || '暂无详细记述。')}</div>`;
+  }
   if (theme === 'minimal') {
-    return `<div class="aw-lore-para">${esc(raw)}</div>`;
+    return `<div class="aw-lore-para">${esc(raw || dossier.travelerNote)}</div>`;
   }
 
   const sections = loreParseSections(raw, entryName);
-  if (!sections.length) {
+  if (!sections.length && !dossier.travelerNote) {
     return `<div class="aw-lore-para">${esc(fallbackSummary || raw)}</div>`;
   }
 
-  const quoteKeys = /^(?:旅人手记|星象纪要|灾厄纪要|纪要|手记)$/;
-  const metaKeys = /^(?:天象层级|气象层级|气象图标|图标|预报简介|地图简介|现象分类|现象性质|显现时机|现象烈度|关联趋势|适用大区|适用子区|常见地带|显现地带|时令倾向|时令|适用月份|触发时段|出现条件|触发倾向|源头|交融源头|触发与门槛|灾厄门槛|门槛)$/;
-  const hookKeys = /^(?:叙事钩子|旅途钩子|观测影响|余韵|交互提示)$/;
+  const noteLabel = loreResolveNoteLabel(sections, dossier.travelerNoteLabel);
 
   let out = theme === 'parchment' ? '<div class="aw-lore-scroll-div">══ ✦ ══</div>' : '';
+  let renderedQuote = false;
   const metaRows = [];
   const flushMeta = () => {
     if (!metaRows.length) return;
@@ -13938,18 +14034,27 @@ function formatLoreSections(rawContent, entryName, fallbackSummary, themeId) {
     metaRows.length = 0;
   };
 
+  const hasInlineNoteSection = Boolean(noteLabel && sections.some(s => s.key === noteLabel));
+  if (!hasInlineNoteSection && dossier.travelerNote) {
+    out += `<div class="aw-lore-quote"><div class="aw-lore-lbl">✦ ${esc(noteLabel || '手记')}</div><div class="aw-lore-txt">${esc(dossier.travelerNote)}</div></div>`;
+    renderedQuote = true;
+  }
+
   sections.forEach(sec => {
-    if (/^(?:图鉴配图|配图|插图|图片)$/.test(sec.key)) return;
+    if (LORE_ILLUSTRATION_KEYS.test(sec.key)) return;
     const text = sec.lines.join('\n').trim();
     if (!text && !sec.key) return;
-    if (metaKeys.test(sec.key)) {
+    if (LORE_META_KEYS.test(sec.key)) {
       metaRows.push({ key: sec.key, text });
       return;
     }
-    flushMeta();
-    if (quoteKeys.test(sec.key)) {
+    if (!renderedQuote && noteLabel && sec.key === noteLabel) {
       out += `<div class="aw-lore-quote"><div class="aw-lore-lbl">✦ ${esc(sec.key)}</div><div class="aw-lore-txt">${esc(text)}</div></div>`;
-    } else if (hookKeys.test(sec.key)) {
+      renderedQuote = true;
+      return;
+    }
+    flushMeta();
+    if (LORE_HOOK_KEYS.test(sec.key)) {
       out += `<div class="aw-lore-hook"><div class="aw-lore-lbl">⚑ ${esc(sec.key)}</div><div class="aw-lore-txt">${esc(text)}</div></div>`;
     } else if (sec.key) {
       const icon = sec.key === '景象' ? '☀ ' : '◈ ';
@@ -13966,21 +14071,21 @@ function formatLoreJournalHtml(entry, themeId, fallbackBriefFn) {
   if (!entry) return '';
   const theme = themeId || 'journal';
   const briefOf = typeof fallbackBriefFn === 'function' ? fallbackBriefFn : loreDistillFallbackBrief;
-  const raw = String(entry.content || '').replace(/<%#[\s\S]*?%>/g, '').trim();
+  const raw = String(entry.content || entry.body || '').replace(/<%#[\s\S]*?%>/g, '').trim();
+  const dossier = loreDetectDossier(raw, entry.name, entry);
   if (theme === 'minimal') {
     return `<div class="aw-mj-para">${esc(raw || briefOf(entry) || '暂无详细记述。')}</div>`;
   }
 
   const sections = loreParseSections(raw, entry.name);
-  if (!sections.length) {
+  if (!sections.length && !dossier.travelerNote) {
     return `<div class="aw-mj-sec"><div class="aw-mj-lbl">☀ 景象</div><div style="white-space:pre-wrap">${esc(briefOf(entry) || '暂无详细记述。')}</div></div>`;
   }
 
-  const quoteKeys = /^(?:旅人手记|星象纪要|灾厄纪要|纪要|手记)$/;
-  const metaKeys = /^(?:天象层级|气象层级|气象图标|图标|预报简介|地图简介|现象分类|现象性质|显现时机|现象烈度|关联趋势|适用大区|适用子区|常见地带|显现地带|时令倾向|时令|适用月份|触发时段|出现条件|触发倾向|源头|交融源头|触发与门槛|灾厄门槛|门槛)$/;
-  const hookKeys = /^(?:叙事钩子|旅途钩子|观测影响|余韵|交互提示)$/;
+  const noteLabel = loreResolveNoteLabel(sections, dossier.travelerNoteLabel);
 
   let h = theme === 'parchment' ? '<div class="aw-mj-scroll-div">══ ✦ ══</div>' : '';
+  let renderedQuote = false;
   const metaRows = [];
   const flushMeta = () => {
     if (!metaRows.length) return;
@@ -14000,18 +14105,27 @@ function formatLoreJournalHtml(entry, themeId, fallbackBriefFn) {
     metaRows.length = 0;
   };
 
+  const hasInlineNoteSection = Boolean(noteLabel && sections.some(s => s.key === noteLabel));
+  if (!hasInlineNoteSection && dossier.travelerNote) {
+    h += `<div class="aw-mj-quote"><div class="aw-mj-lbl">✦ ${esc(noteLabel || '手记')}</div><div style="white-space:pre-wrap">${esc(dossier.travelerNote)}</div></div>`;
+    renderedQuote = true;
+  }
+
   sections.forEach(sec => {
-    if (/^(?:图鉴配图|配图|插图|图片|气象图标|图标)$/.test(sec.key)) return;
+    if (LORE_JOURNAL_SKIP_KEYS.test(sec.key)) return;
     const text = sec.lines.join('\n').trim();
     if (!text && !sec.key) return;
-    if (metaKeys.test(sec.key)) {
+    if (LORE_META_KEYS.test(sec.key)) {
       metaRows.push({ key: sec.key, text });
       return;
     }
-    flushMeta();
-    if (quoteKeys.test(sec.key)) {
+    if (!renderedQuote && noteLabel && sec.key === noteLabel) {
       h += `<div class="aw-mj-quote"><div class="aw-mj-lbl">✦ ${esc(sec.key)}</div><div style="white-space:pre-wrap">${esc(text)}</div></div>`;
-    } else if (hookKeys.test(sec.key)) {
+      renderedQuote = true;
+      return;
+    }
+    flushMeta();
+    if (LORE_HOOK_KEYS.test(sec.key)) {
       h += `<div class="aw-mj-hook"><div class="aw-mj-lbl">⚑ ${esc(sec.key)}</div><div style="white-space:pre-wrap">${esc(text)}</div></div>`;
     } else if (sec.key) {
       const icon = sec.key === '景象' ? '☀ ' : '◈ ';
@@ -16407,7 +16521,55 @@ function createWeatherStudioPlugin(deps) {
     }
 
     f.rule = Object.keys(rule).length ? rule : null;
+    f.content = buildWeatherStudioContent(f);
     return f.rule;
+  }
+
+  function buildWeatherStudioContent(form) {
+    const f = form || {};
+    const { DEV_TIER_META: tierMeta } = getAuthoringMeta();
+    const cleanName = String(f.name || '').trim() || '未命名天象';
+    const meta = (tierMeta && (tierMeta[f.tier] || tierMeta.region)) || {
+      prefix: '自然天象', label: '大区奇观', cat: '天气', tierName: '大区', quote: '旅人手记', area: '常见地带', season: '时令倾向'
+    };
+    const periodLabel = f.periodId === 'morning'
+      ? '清晨'
+      : (f.periodId === 'noon'
+        ? '正午白昼'
+        : (f.periodId === 'dusk' ? '黄昏日落' : (f.periodId === 'night' ? '夜晚深夜' : '昼夜皆可')));
+    const condParts = [
+      String(f.monthsText || '全年皆可').trim(),
+      periodLabel !== '昼夜皆可' ? periodLabel : '',
+      f.weatherPremise && f.weatherPremise !== '任意' ? `${f.weatherPremise}条件下显现` : ''
+    ].filter(Boolean);
+    const regionPhrase = (f.allRegions || !Array.isArray(f.regionIds) || f.regionIds.length === 0)
+      ? '全大陆广域皆可见'
+      : (f.regionIds.map(id => REGIONS.find(r => r.id === id)).filter(Boolean).map(r => r.shortName).join('、') || '全大陆广域皆可见');
+
+    const lines = [];
+    lines.push(`${meta.prefix}-${cleanName}:`);
+    if (String(f.weatherCategoryField || '').trim()) {
+      lines.push(`  天象分类: ${String(f.weatherCategoryField).trim()}`);
+    }
+    if (String(f.quote || '').trim()) {
+      const q = String(f.quote).trim().replace(/^["“]|["”]$/g, '');
+      const noteKey = String(f.travelerNoteLabel || meta.quote || '旅人手记').trim() || '旅人手记';
+      lines.push(`  ${noteKey}: "${q}"`);
+    }
+    lines.push(`  天象层级: ${meta.tierName}`);
+    if (f.icon && f.icon !== 'auto') lines.push(`  气象图标: ${f.icon}`);
+    const cleanImg = String(f.imageUrl || '').trim().replace(/^["'“‘<\s]+|["'”’>\s]+$/g, '');
+    if (/^https?:\/\/[^\s"'<>]+$/i.test(cleanImg)) lines.push(`  图鉴配图: ${cleanImg}`);
+    if (String(f.summary || '').trim()) lines.push(`  预报简介: ${String(f.summary).trim()}`);
+    if (String(f.source || '').trim()) lines.push(`  源头: ${String(f.source).trim()}`);
+    lines.push(`  ${meta.area}: ${regionPhrase}`);
+    lines.push(`  ${meta.season}: ${condParts.join('，') || '全年皆可'}`);
+    if (String(f.scene || '').trim()) lines.push(`  景象: ${String(f.scene).trim()}`);
+    if (String(f.hook || '').trim()) {
+      const hookKey = String(f.hookLabel || '旅途钩子').trim() || '旅途钩子';
+      lines.push(`  ${hookKey}: ${String(f.hook).trim()}`);
+    }
+    return lines.join('\n');
   }
 
   function hydrateWeatherRuleUi(f, rule, entry) {
@@ -16510,21 +16672,35 @@ function createWeatherStudioPlugin(deps) {
 
     f.summary = entry.summary || '';
     f.imageUrl = entry.imageUrl || '';
+    f.travelerNoteLabel = '';
+    f.weatherCategoryField = '';
+    f.hookLabel = '';
     f.source = '';
     f.quote = '';
     f.scene = '';
     f.hook = '';
 
-    if (entry.body || entry.content) {
-      const parsed = parseStudioYamlFields(entry.body || entry.content);
-      const fd = parsed.fields;
+    const rawBody = entry.body || entry.content || '';
+    if (rawBody || entry.travelerNote != null || entry.travelerNoteLabel != null) {
+      const dossier = rawBody
+        ? readLoreDossier(rawBody, 'weather', entry.name)
+        : { fields: {}, travelerNoteLabel: '', travelerNote: '' };
+      const parsed = parseStudioYamlFields(rawBody);
+      const fd = Object.assign({}, parsed.fields, dossier.fields || {});
+      if (fd['天象分类']) f.weatherCategoryField = String(fd['天象分类']).trim();
       if (fd['预报简介'] && !f.summary) f.summary = fd['预报简介'];
       if (fd['源头']) f.source = fd['源头'];
-      if (fd['旅人手记'] || fd['星象纪要'] || fd['灾厄纪要']) {
-        f.quote = fd['旅人手记'] || fd['星象纪要'] || fd['灾厄纪要'];
-      }
+      const noteLabel = String(entry.travelerNoteLabel || dossier.travelerNoteLabel || '').trim();
+      const rawQuote = (entry.travelerNote != null && entry.travelerNote !== '')
+        ? entry.travelerNote
+        : (dossier.travelerNote || fd['旅人手记'] || fd['星象纪要'] || fd['灾厄纪要'] || '');
+      f.travelerNoteLabel = noteLabel;
+      f.quote = String(rawQuote).replace(/^["“]|["”]$/g, '');
       if (fd['景象']) f.scene = fd['景象'];
-      if (fd['旅途钩子']) f.hook = fd['旅途钩子'];
+      if (fd['旅途钩子'] != null || fd['叙事钩子'] != null) {
+        f.hook = String(fd['旅途钩子'] != null ? fd['旅途钩子'] : fd['叙事钩子']);
+        f.hookLabel = (fd['旅途钩子'] == null && fd['叙事钩子'] != null) ? '叙事钩子' : '旅途钩子';
+      }
       if (fd['图鉴配图'] && !f.imageUrl) f.imageUrl = fd['图鉴配图'];
     }
     hydrateWeatherRuleUi(f, entry.rule || null, entry);
@@ -16644,6 +16820,7 @@ function createWeatherStudioPlugin(deps) {
         const cat = opts.api?.domains?.getCatalog?.('weather');
         const effectiveEvalName = (cleanName && cat?.byName?.[cleanName]) ? cleanName : '__aw_draft_eval__';
         const evalForm = Object.assign({}, f, { name: effectiveEvalName });
+        evalForm.content = buildWeatherStudioContent(evalForm);
         const evalSig = JSON.stringify([
           effectiveEvalName, f.tier, f.allRegions, f.regionIds, f.monthsText, f.periodId, f.weatherPremise, f.rule,
           UI.snapshot?.seed, UI.snapshot?.location?.raw, UI.snapshot?.time?.totalSlots, cat?.all?.length
@@ -16828,7 +17005,10 @@ function createWeatherStudioPlugin(deps) {
         const useApiSave = Boolean(opts.api?.authoring?.saveEntry);
         const saveP = useApiSave
           ? opts.api.authoring.saveEntry('weather', f)
-          : savePhenomenonToWorldbook(host, f);
+          : savePhenomenonToWorldbook(host, f, (val, uid) => ({
+            ...buildTavernWorldbookEntry(val, uid),
+            content: val.content || buildWeatherStudioContent(val)
+          }));
         Promise.resolve(saveP).then(res => {
           if (!res || !res.ok) {
             f.statusMsg = (res && res.error) || '写入失败';
@@ -17350,6 +17530,7 @@ function createPhenologyStudioPlugin(deps) {
       stage: '低平稳定',
       secondaryTrend: '',
       severity: '中度',
+      travelerNoteLabel: '',
       note: '',
       quote: '',
       scene: '',
@@ -17376,6 +17557,7 @@ function createPhenologyStudioPlugin(deps) {
         ? '全大陆'
         : pf.regionIds.map(id => (REGIONS.find(r => r.id === id) || {}).shortName).filter(Boolean).join('、') || '全大陆');
     const noteText = String(pf.note || pf.quote || '').trim().replace(/^["“]|["”]$/g, '');
+    const noteKey = String(pf.travelerNoteLabel || pf.noteLabel || '旅人手记').trim() || '旅人手记';
     const valenceNormMap = { '好': '良性', '中': '中性', '坏': '恶性', good: '良性', neutral: '中性', bad: '恶性' };
     const stageNormMap = { '低': '低平稳定', '中': '趋势渐浓', '高': '积压爆发', low: '低平稳定', mid: '趋势渐浓', high: '积压爆发' };
     const sevNormMap = { '极度剧烈': '极端剧烈', trace: '极轻度', light: '轻度', moderate: '中度', severe: '剧烈', extreme: '极端剧烈' };
@@ -17389,7 +17571,7 @@ function createPhenologyStudioPlugin(deps) {
 
     const fields = {};
     if (noteText) {
-      fields['旅人手记'] = noteText;
+      fields[noteKey] = noteText;
     }
     fields['现象分类'] = valenceNormMap[pf.valence] || pf.valence || '中性';
     fields['显现时机'] = stageLabel;
@@ -17429,20 +17611,31 @@ function createPhenologyStudioPlugin(deps) {
     pf.stage = '低平稳定';
     pf.secondaryTrend = '';
     pf.severity = '中度';
+    pf.travelerNoteLabel = '';
+    pf.noteLabel = '';
     pf.note = '';
     pf.quote = '';
     pf.scene = '';
     pf.hook = '';
 
-    const parsed = parseStudioYamlFields(entry.body || entry.content || '');
-    const fd = Object.assign({}, parsed.fields, entry.fields || {});
+    const rawBody = entry.body || entry.content || '';
+    const dossier = rawBody
+      ? readLoreDossier(rawBody, 'phenology', entry.name)
+      : { fields: {}, travelerNoteLabel: '', travelerNote: '' };
+    const parsed = parseStudioYamlFields(rawBody);
+    const fd = Object.assign({}, parsed.fields, dossier.fields || {}, entry.fields || {});
     const valenceMap = { good: '良性', neutral: '中性', bad: '恶性', '好': '良性', '中': '中性', '坏': '恶性' };
     const severityMap = { trace: '极轻度', light: '轻度', moderate: '中度', severe: '剧烈', extreme: '极端剧烈', '极度剧烈': '极端剧烈' };
     const stageMap = { low: '低平稳定', mid: '趋势渐浓', high: '积压爆发', stable: '低平稳定', '低': '低平稳定', '中': '趋势渐浓', '高': '积压爆发' };
 
-    const rawNote = fd['旅人手记'] != null
-      ? fd['旅人手记']
-      : (fd['纪要'] != null ? fd['纪要'] : (fd['手记'] != null ? fd['手记'] : (entry.travelerNote || '')));
+    const noteLabel = String(entry.travelerNoteLabel || dossier.travelerNoteLabel || '').trim();
+    const rawNote = (entry.travelerNote != null && entry.travelerNote !== '')
+      ? entry.travelerNote
+      : (dossier.travelerNote
+        ? dossier.travelerNote
+        : (fd['旅人手记'] != null ? fd['旅人手记'] : (fd['纪要'] != null ? fd['纪要'] : (fd['手记'] != null ? fd['手记'] : ''))));
+    pf.travelerNoteLabel = noteLabel;
+    pf.noteLabel = noteLabel;
     pf.note = String(rawNote).replace(/^["“]|["”]$/g, '');
     pf.quote = pf.note;
 
@@ -19182,7 +19375,7 @@ function createWeatherCodexPage(ctx) {
         if (selected.imageUrl) {
           readerHtml += `<div class="aw-codex-img-wrap" data-aw-cx-img-wrap="1" title="点击查看大图"><img class="aw-codex-img" src="${esc(selected.imageUrl)}" alt="${esc(selected.name)}" loading="lazy" data-aw-cx-img="1"></div>`;
         }
-        readerHtml += formatLoreSections(selected.content, selected.name, selected.summary, UI.codexTheme);
+        readerHtml += formatLoreSections(selected.content, selected.name, selected.summary, UI.codexTheme, selected);
       }
     }
 
@@ -20174,7 +20367,7 @@ function createPhenologyCodexPage(ctx) {
 
       const rawText = selected.body || selected.content || '';
       const loreHtml = rawText
-        ? formatLoreSections(rawText, selected.name, selected.summary, UI.codexTheme)
+        ? formatLoreSections(rawText, selected.name, selected.summary, UI.codexTheme, selected)
         : `<div class="aw-lore-quote"><div class="aw-lore-lbl">景象</div><div>${esc(selected.summary || '暂无景象描述。')}</div></div>`;
 
       const sourceNote = isWorldbookEntry
@@ -28370,15 +28563,10 @@ function escapeRegex(s) {
 
 function distillBrief(entry) {
   if (!entry) return '';
-  const content = String(entry.content || '');
-  const mScene = /(?:^|\n)\s*景象\s*[:：]\s*([\s\S]*?)(?=\n\s*[^\s：:]{2,12}\s*[:：]|$)/m.exec(content);
-  const sceneText = mScene && mScene[1] ? mScene[1].trim().replace(/^["“]|["”]$/g, '') : '';
-  if (sceneText) return sceneText;
-  const mQuote = /(?:^|\n)\s*(?:旅人手记|星象纪要|灾厄纪要|预报简介|地图简介)\s*[:：]\s*([\s\S]*?)(?=\n\s*[^\s：:]{2,12}\s*[:：]|$)/m.exec(content);
-  const quoteText = mQuote && mQuote[1] ? mQuote[1].trim().replace(/^["“]|["”]$/g, '') : '';
-  if (quoteText) return quoteText;
-  if (entry.summary && !String(entry.summary).endsWith('…')) return String(entry.summary).trim();
-  return content.trim() || String(entry.summary || `${entry.name}已显现。`);
+  const { fields, travelerNoteLabel } = readLoreDossier(entry.content, 'weather', entry.name);
+  // A cached summary from an older scanner may itself be a quotation from the note.
+  const fallback = travelerNoteLabel ? `${entry.name}已降临` : entry.summary || `${entry.name}已显现。`;
+  return (fields.景象 || fields.预报简介 || fields.地图简介 || fallback).trim().replace(/^["“]|["”]$/g, '');
 }
 
 function isNodeSkipped(node, stopRoot) {

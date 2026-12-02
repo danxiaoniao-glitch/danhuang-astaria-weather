@@ -12,7 +12,8 @@ const {
 } = require('./studioShared');
 const { renderWeatherIcon } = require('../../icons');
 const { REGIONS } = require('../../regions');
-const { buildLoreEntryContent, savePhenomenonToWorldbook } = require('../../devEditor');
+const { readLoreDossier } = require('../../loreScanner');
+const { buildLoreEntryContent, buildTavernWorldbookEntry, savePhenomenonToWorldbook } = require('../../devEditor');
 
 const WEATHER_STUDIO_MICROTAGS = [
   ['forge', '锻造'],
@@ -123,7 +124,55 @@ function createWeatherStudioPlugin(deps) {
     }
 
     f.rule = Object.keys(rule).length ? rule : null;
+    f.content = buildWeatherStudioContent(f);
     return f.rule;
+  }
+
+  function buildWeatherStudioContent(form) {
+    const f = form || {};
+    const { DEV_TIER_META: tierMeta } = getAuthoringMeta();
+    const cleanName = String(f.name || '').trim() || '未命名天象';
+    const meta = (tierMeta && (tierMeta[f.tier] || tierMeta.region)) || {
+      prefix: '自然天象', label: '大区奇观', cat: '天气', tierName: '大区', quote: '旅人手记', area: '常见地带', season: '时令倾向'
+    };
+    const periodLabel = f.periodId === 'morning'
+      ? '清晨'
+      : (f.periodId === 'noon'
+        ? '正午白昼'
+        : (f.periodId === 'dusk' ? '黄昏日落' : (f.periodId === 'night' ? '夜晚深夜' : '昼夜皆可')));
+    const condParts = [
+      String(f.monthsText || '全年皆可').trim(),
+      periodLabel !== '昼夜皆可' ? periodLabel : '',
+      f.weatherPremise && f.weatherPremise !== '任意' ? `${f.weatherPremise}条件下显现` : ''
+    ].filter(Boolean);
+    const regionPhrase = (f.allRegions || !Array.isArray(f.regionIds) || f.regionIds.length === 0)
+      ? '全大陆广域皆可见'
+      : (f.regionIds.map(id => REGIONS.find(r => r.id === id)).filter(Boolean).map(r => r.shortName).join('、') || '全大陆广域皆可见');
+
+    const lines = [];
+    lines.push(`${meta.prefix}-${cleanName}:`);
+    if (String(f.weatherCategoryField || '').trim()) {
+      lines.push(`  天象分类: ${String(f.weatherCategoryField).trim()}`);
+    }
+    if (String(f.quote || '').trim()) {
+      const q = String(f.quote).trim().replace(/^["“]|["”]$/g, '');
+      const noteKey = String(f.travelerNoteLabel || meta.quote || '旅人手记').trim() || '旅人手记';
+      lines.push(`  ${noteKey}: "${q}"`);
+    }
+    lines.push(`  天象层级: ${meta.tierName}`);
+    if (f.icon && f.icon !== 'auto') lines.push(`  气象图标: ${f.icon}`);
+    const cleanImg = String(f.imageUrl || '').trim().replace(/^["'“‘<\s]+|["'”’>\s]+$/g, '');
+    if (/^https?:\/\/[^\s"'<>]+$/i.test(cleanImg)) lines.push(`  图鉴配图: ${cleanImg}`);
+    if (String(f.summary || '').trim()) lines.push(`  预报简介: ${String(f.summary).trim()}`);
+    if (String(f.source || '').trim()) lines.push(`  源头: ${String(f.source).trim()}`);
+    lines.push(`  ${meta.area}: ${regionPhrase}`);
+    lines.push(`  ${meta.season}: ${condParts.join('，') || '全年皆可'}`);
+    if (String(f.scene || '').trim()) lines.push(`  景象: ${String(f.scene).trim()}`);
+    if (String(f.hook || '').trim()) {
+      const hookKey = String(f.hookLabel || '旅途钩子').trim() || '旅途钩子';
+      lines.push(`  ${hookKey}: ${String(f.hook).trim()}`);
+    }
+    return lines.join('\n');
   }
 
   function hydrateWeatherRuleUi(f, rule, entry) {
@@ -226,21 +275,35 @@ function createWeatherStudioPlugin(deps) {
 
     f.summary = entry.summary || '';
     f.imageUrl = entry.imageUrl || '';
+    f.travelerNoteLabel = '';
+    f.weatherCategoryField = '';
+    f.hookLabel = '';
     f.source = '';
     f.quote = '';
     f.scene = '';
     f.hook = '';
 
-    if (entry.body || entry.content) {
-      const parsed = parseStudioYamlFields(entry.body || entry.content);
-      const fd = parsed.fields;
+    const rawBody = entry.body || entry.content || '';
+    if (rawBody || entry.travelerNote != null || entry.travelerNoteLabel != null) {
+      const dossier = rawBody
+        ? readLoreDossier(rawBody, 'weather', entry.name)
+        : { fields: {}, travelerNoteLabel: '', travelerNote: '' };
+      const parsed = parseStudioYamlFields(rawBody);
+      const fd = Object.assign({}, parsed.fields, dossier.fields || {});
+      if (fd['天象分类']) f.weatherCategoryField = String(fd['天象分类']).trim();
       if (fd['预报简介'] && !f.summary) f.summary = fd['预报简介'];
       if (fd['源头']) f.source = fd['源头'];
-      if (fd['旅人手记'] || fd['星象纪要'] || fd['灾厄纪要']) {
-        f.quote = fd['旅人手记'] || fd['星象纪要'] || fd['灾厄纪要'];
-      }
+      const noteLabel = String(entry.travelerNoteLabel || dossier.travelerNoteLabel || '').trim();
+      const rawQuote = (entry.travelerNote != null && entry.travelerNote !== '')
+        ? entry.travelerNote
+        : (dossier.travelerNote || fd['旅人手记'] || fd['星象纪要'] || fd['灾厄纪要'] || '');
+      f.travelerNoteLabel = noteLabel;
+      f.quote = String(rawQuote).replace(/^["“]|["”]$/g, '');
       if (fd['景象']) f.scene = fd['景象'];
-      if (fd['旅途钩子']) f.hook = fd['旅途钩子'];
+      if (fd['旅途钩子'] != null || fd['叙事钩子'] != null) {
+        f.hook = String(fd['旅途钩子'] != null ? fd['旅途钩子'] : fd['叙事钩子']);
+        f.hookLabel = (fd['旅途钩子'] == null && fd['叙事钩子'] != null) ? '叙事钩子' : '旅途钩子';
+      }
       if (fd['图鉴配图'] && !f.imageUrl) f.imageUrl = fd['图鉴配图'];
     }
     hydrateWeatherRuleUi(f, entry.rule || null, entry);
@@ -360,6 +423,7 @@ function createWeatherStudioPlugin(deps) {
         const cat = opts.api?.domains?.getCatalog?.('weather');
         const effectiveEvalName = (cleanName && cat?.byName?.[cleanName]) ? cleanName : '__aw_draft_eval__';
         const evalForm = Object.assign({}, f, { name: effectiveEvalName });
+        evalForm.content = buildWeatherStudioContent(evalForm);
         const evalSig = JSON.stringify([
           effectiveEvalName, f.tier, f.allRegions, f.regionIds, f.monthsText, f.periodId, f.weatherPremise, f.rule,
           UI.snapshot?.seed, UI.snapshot?.location?.raw, UI.snapshot?.time?.totalSlots, cat?.all?.length
@@ -544,7 +608,10 @@ function createWeatherStudioPlugin(deps) {
         const useApiSave = Boolean(opts.api?.authoring?.saveEntry);
         const saveP = useApiSave
           ? opts.api.authoring.saveEntry('weather', f)
-          : savePhenomenonToWorldbook(host, f);
+          : savePhenomenonToWorldbook(host, f, (val, uid) => ({
+            ...buildTavernWorldbookEntry(val, uid),
+            content: val.content || buildWeatherStudioContent(val)
+          }));
         Promise.resolve(saveP).then(res => {
           if (!res || !res.ok) {
             f.statusMsg = (res && res.error) || '写入失败';

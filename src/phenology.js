@@ -197,13 +197,14 @@ function estimateSlot(site, slot, normal) {
   // The canonical calendar has 30-day months. The blue moon is full on days 15 and 16.
   const dayOfMonth = mod(day, 30) + 1;
   const manaTide = dayOfMonth === 15 || dayOfMonth === 16;
+  const manaEbb = dayOfMonth === 30 || dayOfMonth === 1;
   const temperature = clampPhenology(normal.temperature + jitter('temperature', 9) + [0, 5, 1, -5][mod(slot, SLOTS_PER_DAY)]);
   const moisture = clampPhenology(normal.moisture + jitter('moisture', 9));
-  const mana = clampPhenology(normal.mana + jitter('mana', 7) + (manaTide ? 12 : 0));
+  const mana = clampPhenology(normal.mana + jitter('mana', 7) + (manaTide ? 12 : 0) - (manaEbb ? 12 : 0));
   const intensity = clampPhenology(0.7 * Math.abs(temperature - 50) + 0.4 * Math.abs(moisture - 50) + jitter('intensity', 5));
   const shelter = phenologyShelterBase(site.location, site.tags);
   return { temperature, moisture, mana, intensity, safety: clampPhenology(shelter - 0.15 * intensity),
-    manaTide, manaEbb: dayOfMonth === 30 || dayOfMonth === 1 };
+    manaTide, manaEbb };
 }
 
 function overlayReadings(estimate, view, creaturePicked) {

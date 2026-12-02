@@ -2582,6 +2582,92 @@ runTest('Batch E3 :: Weather Studio Entry Switch Reset & SubRegion Preservation'
   assert.ok(nonZeroRegions.includes('augustium') && nonZeroRegions.includes('bernes_fog') && nonZeroRegions.includes('solentis'), `hydrated 虚海倒影 heatmap has non-zero regions (${nonZeroRegions.join(',')})`);
 });
 
+runTest('Batch E3 :: Structural Arbitrary TravelerNote & Studio Label Preservation', 'recognizes arbitrary 1st non-system note labels (未知留名 / 街角传单) in loreArticleUnit and preserves them on studio round-trip save', () => {
+  const { readLoreDossier } = require('../src/loreScanner');
+  const customPhenoRaw = [
+    '未知留名：“在街角捡到的字条，上面写着今晚的露水是甜的。”',
+    '现象分类：良性',
+    '显现时机：低平稳定',
+    '现象烈度：轻度',
+    '关联趋势：主趋势：魔力',
+    '适用大区：全大陆',
+    '适用子区：适用大区全境',
+    '时令倾向：全年',
+    '景象：夜露泛着淡银微光，草叶格外清甜。',
+    '叙事钩子：炼金术士纷纷提灯出门采露。'
+  ].join('\n');
+
+  const customWeatherRaw = [
+    '自然天象-迷雾夜航:',
+    '  天象分类: 自然天象',
+    '  街角传单: "雾里有钟声，切勿应答。"',
+    '  常见地带: 索伦蒂斯',
+    '  时令倾向: 全年皆可',
+    '  景象: 浓白海雾吞没航标。',
+    '  叙事钩子: 船长下令封舱静默。'
+  ].join('\n');
+
+  // 1. Codex & TextFloat article unit renders arbitrary note labels into quote box without leaking into scene
+  const phenoLoreHtml = formatLoreSections(customPhenoRaw, '甜露之夜', '', 'journal', { id: 'phenology:甜露之夜' });
+  assert.ok(phenoLoreHtml.includes('aw-lore-quote') && phenoLoreHtml.includes('✦ 未知留名'), 'phenology formatLoreSections renders 未知留名 in quote box');
+  assert.ok(phenoLoreHtml.includes('☀ 景象') && !phenoLoreHtml.includes('草叶格外清甜。未知留名'), 'phenology 景象 does not merge with 未知留名');
+
+  const weatherLoreHtml = formatLoreSections(customWeatherRaw, '迷雾夜航', '', 'journal', { tier: 'region' });
+  assert.ok(weatherLoreHtml.includes('aw-lore-quote') && weatherLoreHtml.includes('✦ 街角传单'), 'weather formatLoreSections renders 街角传单 in quote box');
+
+  const floatJournalHtml = formatLoreJournalHtml({ name: '迷雾夜航', content: customWeatherRaw }, 'journal');
+  assert.ok(floatJournalHtml.includes('aw-mj-quote') && floatJournalHtml.includes('✦ 街角传单'), 'formatLoreJournalHtml renders 街角传单 in quote box');
+
+  // 2. Phenology & Weather studios hydrate and preserve custom note labels at exact structural positions
+  const doc = createMockDocument();
+  const UI = { doc, codexTheme: 'journal', devActiveDomain: 'phenology' };
+  let lastSavedDomain = '';
+  let lastSavedPayload = null;
+  const devCtrl = createDevStudioController({
+    UI,
+    host: { document: doc },
+    opts: {
+      api: {
+        domains: { list: () => [] },
+        authoring: {
+          previewEntry: (dom, p) => ({
+            title: p.comment || `[DLC][天气][${p.name}]`,
+            content: p.content || (`${p.name}:\n` + Object.entries(p.fields || {}).map(([k, v]) => `  ${k}: ${v}`).join('\n'))
+          }),
+          saveEntry: (dom, p) => {
+            lastSavedDomain = dom;
+            lastSavedPayload = p;
+            return { ok: true, replaced: true, entryName: p.name, bookName: '测试书', count: 1 };
+          }
+        }
+      }
+    }
+  });
+
+  const pf = devCtrl.applyEntryToPhenologyDraft({ name: '甜露之夜', body: customPhenoRaw });
+  assert.strictEqual(pf.travelerNoteLabel, '未知留名', 'phenology studio remembers travelerNoteLabel 未知留名');
+  assert.strictEqual(pf.note, '在街角捡到的字条，上面写着今晚的露水是甜的。', 'phenology studio hydrates note text');
+  const bodyDiv = doc.createElement('div');
+  devCtrl.renderDevStudioPane({ bodyDiv });
+  bodyDiv.querySelector('[data-aw-dev-p-save="1"]').onclick({ stopPropagation() {} });
+  assert.strictEqual(lastSavedDomain, 'phenology');
+  assert.strictEqual(Object.keys(lastSavedPayload.fields)[0], '未知留名', 'phenology payload preserves 未知留名 as the 1st field');
+  assert.strictEqual(lastSavedPayload.fields['未知留名'], '在街角捡到的字条，上面写着今晚的露水是甜的。');
+
+  UI.devActiveDomain = 'weather';
+  const wf = devCtrl.applyEntryToDevDraft({ name: '迷雾夜航', tier: 'region', content: customWeatherRaw });
+  assert.strictEqual(wf.travelerNoteLabel, '街角传单', 'weather studio remembers travelerNoteLabel 街角传单');
+  assert.strictEqual(wf.quote, '雾里有钟声，切勿应答。', 'weather studio hydrates quote text');
+  assert.strictEqual(wf.hook, '船长下令封舱静默。', 'weather studio compatibly hydrates 叙事钩子');
+  assert.strictEqual(wf.hookLabel, '叙事钩子', 'weather studio remembers original hookLabel 叙事钩子');
+  devCtrl.renderDevStudioPane({ bodyDiv });
+  bodyDiv.querySelector('[data-aw-dev="save"]').onclick({ stopPropagation() {} });
+  assert.strictEqual(lastSavedDomain, 'weather');
+  const reParsedWeather = readLoreDossier(lastSavedPayload.content, 'weather', '迷雾夜航');
+  assert.strictEqual(reParsedWeather.travelerNoteLabel, '街角传单', 'saved weather content places 街角传单 immediately after 天象分类 so readLoreDossier re-parses it identically');
+  assert.ok(reParsedWeather.travelerNote.includes('雾里有钟声，切勿应答。'));
+});
+
 // ---------------------------------------------------------------------------
 // Summary
 // ---------------------------------------------------------------------------

@@ -2,7 +2,7 @@ const { createInjectionRegistry, BRIDGE_BOOK_NAME, BRIDGE_ENTRY_NAME } = require
 // AI Prompt Bridge & Per-Floor Chat Variable Persistence
 // Strictly avoids touching MVU stat_data; uses independent chat variables + 1 lightweight EJS worldbook bridge.
 
-const { findBracketedLoreTerms, parseBracketPair, DEFAULT_WEATHER_BRACKET } = require('./loreScanner');
+const { findBracketedLoreTerms, parseBracketPair, readLoreDossier, DEFAULT_WEATHER_BRACKET } = require('./loreScanner');
 const { createChatVarVault, resolveAstariaStorage } = require('./storageAdapter');
 const { recentPoolIds } = require('./poolKernel');
 const { evaluatePhenology, environmentOf, CALM_PROJECTION_CUE, readPhenologySiteTags } = require('./phenology');
@@ -12,6 +12,7 @@ const VAR_STATE = 'astaria_weather_state';
 const VAR_HISTORY = 'astaria_weather_history';
 const VAR_INJECT = 'astaria_weather_inject';
 const VAR_CREATURE_INJECT = 'astaria_creature_inject';
+const PHENOMENON_DIRECTOR_BOUNDARY = '现象仅提供客观环境氛围与背景动向，勿强行扭转主角与核心在场角色当前的主观情绪或打断主线行动。';
 const STORY_YIELD_RULE = '[自由让步] 天气与遭遇以玩家正文为先，不强行套用词条。';
 const VAR_CREATURE_CODEX = 'astaria_creature_codex';
 const { CREATURE_JOURNAL_KEY } = require('./creatureJournal');
@@ -195,7 +196,7 @@ function getRealismTokenStats(snapshot, extraOpts) {
     else if (section === 'atmosBase' && /^(?:【现象】|续效：【现象】)/.test(value)) inPhenomenon = true;
     let key = section;
     if (section === 'atmosBase') {
-      if (inPhenomenon || value.startsWith('物候监测：') || value === prototypeSummary) key = 'phenology';
+      if (inPhenomenon || value === PHENOMENON_DIRECTOR_BOUNDARY || value.startsWith('物候监测：') || value === prototypeSummary) key = 'phenology';
       else if (/^(本区各子区实况:|全大陆此刻简况\()/.test(value)) key = 'brief';
     }
     chunks[key] += line;
@@ -220,7 +221,7 @@ function getRealismTokenStats(snapshot, extraOpts) {
 function formatWeatherLoreForPrompt(entry, detailLevel = 'here') {
   const raw = String(entry?.content || '').trim();
   if (!raw || raw.includes('<%') || !['here', 'adjacent'].includes(detailLevel)) return '';
-  const lines = raw.split(/\r?\n/);
+  const lines = readLoreDossier(raw, 'weather', entry.name).publicBody.split(/\r?\n/);
   const title = /^\S[^:：]*[:：]\s*$/.test(lines[0]) ? lines.shift() : entry.name;
   const kept = [];
   let collecting = false;
@@ -373,7 +374,7 @@ function buildPromptResult(snapshot, extraOpts) {
   const phenology = opt.phenology?.active?.[0];
   const continued = opt.recentPhenomena?.has(phenology?.id) || false;
   const phenomenonText = formatPhenomenonForPrompt(phenology, continued, bPair);
-  if (phenomenonText) lines.push(phenomenonText);
+  if (phenomenonText) lines.push(phenomenonText, PHENOMENON_DIRECTOR_BOUNDARY);
   lines.push(STORY_YIELD_RULE, '</weather_current>');
 
   const recentLoreSet = opt.recentLoreNames instanceof Set

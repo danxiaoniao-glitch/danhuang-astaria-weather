@@ -2,7 +2,7 @@
 // DOM-safe TreeWalker highlighting inside visible AI .mes_text nodes without regex collisions.
 
 const { renderWeatherIcon } = require('./icons');
-const { findBracketedLoreTerms, parseBracketPair, stripWorkshopMeta, DEFAULT_WEATHER_BRACKET } = require('./loreScanner');
+const { findBracketedLoreTerms, parseBracketPair, readLoreDossier, DEFAULT_WEATHER_BRACKET } = require('./loreScanner');
 const { REGION_BY_ID } = require('./regions');
 const { openAwImageLightbox } = require('./ui/host/overlayManager');
 const { formatLoreJournalHtml } = require('./ui/units/loreArticleUnit');
@@ -56,15 +56,10 @@ function escapeRegex(s) {
 
 function distillBrief(entry) {
   if (!entry) return '';
-  const content = String(entry.content || '');
-  const mScene = /(?:^|\n)\s*景象\s*[:：]\s*([\s\S]*?)(?=\n\s*[^\s：:]{2,12}\s*[:：]|$)/m.exec(content);
-  const sceneText = mScene && mScene[1] ? mScene[1].trim().replace(/^["“]|["”]$/g, '') : '';
-  if (sceneText) return sceneText;
-  const mQuote = /(?:^|\n)\s*(?:旅人手记|星象纪要|灾厄纪要|预报简介|地图简介)\s*[:：]\s*([\s\S]*?)(?=\n\s*[^\s：:]{2,12}\s*[:：]|$)/m.exec(content);
-  const quoteText = mQuote && mQuote[1] ? mQuote[1].trim().replace(/^["“]|["”]$/g, '') : '';
-  if (quoteText) return quoteText;
-  if (entry.summary && !String(entry.summary).endsWith('…')) return String(entry.summary).trim();
-  return content.trim() || String(entry.summary || `${entry.name}已显现。`);
+  const { fields, travelerNoteLabel } = readLoreDossier(entry.content, 'weather', entry.name);
+  // A cached summary from an older scanner may itself be a quotation from the note.
+  const fallback = travelerNoteLabel ? `${entry.name}已降临` : entry.summary || `${entry.name}已显现。`;
+  return (fields.景象 || fields.预报简介 || fields.地图简介 || fallback).trim().replace(/^["“]|["”]$/g, '');
 }
 
 function isNodeSkipped(node, stopRoot) {

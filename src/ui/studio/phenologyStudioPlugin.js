@@ -9,6 +9,7 @@ const {
   bindStudioWorldbookEvents
 } = require('./studioShared');
 const { REGIONS } = require('../../regions');
+const { readLoreDossier } = require('../../loreScanner');
 
 const PHENO_STUDIO_SEASONS = ['初春', '盛夏', '金秋', '寒冬', '全年'];
 const PHENO_STUDIO_VALENCES = [
@@ -59,6 +60,7 @@ function createPhenologyStudioPlugin(deps) {
       stage: '低平稳定',
       secondaryTrend: '',
       severity: '中度',
+      travelerNoteLabel: '',
       note: '',
       quote: '',
       scene: '',
@@ -85,6 +87,7 @@ function createPhenologyStudioPlugin(deps) {
         ? '全大陆'
         : pf.regionIds.map(id => (REGIONS.find(r => r.id === id) || {}).shortName).filter(Boolean).join('、') || '全大陆');
     const noteText = String(pf.note || pf.quote || '').trim().replace(/^["“]|["”]$/g, '');
+    const noteKey = String(pf.travelerNoteLabel || pf.noteLabel || '旅人手记').trim() || '旅人手记';
     const valenceNormMap = { '好': '良性', '中': '中性', '坏': '恶性', good: '良性', neutral: '中性', bad: '恶性' };
     const stageNormMap = { '低': '低平稳定', '中': '趋势渐浓', '高': '积压爆发', low: '低平稳定', mid: '趋势渐浓', high: '积压爆发' };
     const sevNormMap = { '极度剧烈': '极端剧烈', trace: '极轻度', light: '轻度', moderate: '中度', severe: '剧烈', extreme: '极端剧烈' };
@@ -98,7 +101,7 @@ function createPhenologyStudioPlugin(deps) {
 
     const fields = {};
     if (noteText) {
-      fields['旅人手记'] = noteText;
+      fields[noteKey] = noteText;
     }
     fields['现象分类'] = valenceNormMap[pf.valence] || pf.valence || '中性';
     fields['显现时机'] = stageLabel;
@@ -138,20 +141,31 @@ function createPhenologyStudioPlugin(deps) {
     pf.stage = '低平稳定';
     pf.secondaryTrend = '';
     pf.severity = '中度';
+    pf.travelerNoteLabel = '';
+    pf.noteLabel = '';
     pf.note = '';
     pf.quote = '';
     pf.scene = '';
     pf.hook = '';
 
-    const parsed = parseStudioYamlFields(entry.body || entry.content || '');
-    const fd = Object.assign({}, parsed.fields, entry.fields || {});
+    const rawBody = entry.body || entry.content || '';
+    const dossier = rawBody
+      ? readLoreDossier(rawBody, 'phenology', entry.name)
+      : { fields: {}, travelerNoteLabel: '', travelerNote: '' };
+    const parsed = parseStudioYamlFields(rawBody);
+    const fd = Object.assign({}, parsed.fields, dossier.fields || {}, entry.fields || {});
     const valenceMap = { good: '良性', neutral: '中性', bad: '恶性', '好': '良性', '中': '中性', '坏': '恶性' };
     const severityMap = { trace: '极轻度', light: '轻度', moderate: '中度', severe: '剧烈', extreme: '极端剧烈', '极度剧烈': '极端剧烈' };
     const stageMap = { low: '低平稳定', mid: '趋势渐浓', high: '积压爆发', stable: '低平稳定', '低': '低平稳定', '中': '趋势渐浓', '高': '积压爆发' };
 
-    const rawNote = fd['旅人手记'] != null
-      ? fd['旅人手记']
-      : (fd['纪要'] != null ? fd['纪要'] : (fd['手记'] != null ? fd['手记'] : (entry.travelerNote || '')));
+    const noteLabel = String(entry.travelerNoteLabel || dossier.travelerNoteLabel || '').trim();
+    const rawNote = (entry.travelerNote != null && entry.travelerNote !== '')
+      ? entry.travelerNote
+      : (dossier.travelerNote
+        ? dossier.travelerNote
+        : (fd['旅人手记'] != null ? fd['旅人手记'] : (fd['纪要'] != null ? fd['纪要'] : (fd['手记'] != null ? fd['手记'] : ''))));
+    pf.travelerNoteLabel = noteLabel;
+    pf.noteLabel = noteLabel;
     pf.note = String(rawNote).replace(/^["“]|["”]$/g, '');
     pf.quote = pf.note;
 

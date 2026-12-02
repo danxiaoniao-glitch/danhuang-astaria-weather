@@ -5,6 +5,7 @@ const { parsePhenomenaEntries, evaluatePhenomenaRule } = require('../src/phenolo
 const { computeWorldWeather } = require('../src/engine');
 const { buildPromptResult, getRealismTokenStats, estimateTextTokens, saveWeatherToChat } = require('../src/bridge');
 const { REGIONS, SUBREGION_BY_ID } = require('../src/regions');
+const directorBoundary = '现象仅提供客观环境氛围与背景动向，勿强行扭转主角与核心在场角色当前的主观情绪或打断主线行动。';
 const book = require('../worldbooks/[DLC][现象][世界现象].json');
 const entries = parsePhenomenaEntries(book);
 const byUid = uid => entries.find(e=>book.entries[uid].comment.endsWith(`[${e.name}]`));
@@ -64,7 +65,7 @@ test('studio cue matches the delivered worldbook fragment, even when optional fi
     const expected=['【现象】微雨（良性·轻度）',summary && `景象: ${summary}`,hook && `叙事钩子: ${hook}`].filter(Boolean).join('\n');
     assert.equal(live.cue,expected);
     const {text}=buildPromptResult(snapshot,{phenology:{active:[live]}});
-    assert.ok(text.includes('\n'+live.cue+'\n[自由让步]'));
+    assert.ok(text.includes('\n'+live.cue+'\n'+directorBoundary+'\n[自由让步]'));
     assert.doesNotMatch(text,/旅人手记|不公开的手记/);
   }
 });
@@ -83,6 +84,73 @@ test('season matrix probes real night, coastal subregion, weather prerequisites 
     if(name==='魔力落潮')assert.ok(heatmap.some(r=>r.seasons[3]===100));
     if(name==='雾天')assert.ok(heatmap.some(r=>r.seasons.some(p=>p>0)));
   }
+});
+
+test('severity controls rarity, not the weather or the author’s pressure stage',()=>{
+  const site={view:{axes:{intensity:0,safety:80},time:{month:8}},location:{regionId:'augustium',subRegionId:'augustium_redhill'},tags:new Set()};
+  const wheat=entries.find(e=>e.name==='麦浪成金');
+  const run=(e,slots)=>evaluatePhenomenaRule(e,site,slots);
+  assert.equal(run(wheat,{heat:40}).active,true);assert.equal(run(wheat,{heat:90}).active,false);
+  site.view.axes.safety=20;assert.equal(run(wheat,{heat:40}).active,false);site.view.axes.safety=80;
+  const draft=(extra='')=>parsePhenomenaEntries([{comment:'[现象][权重]',content:'现象烈度：极端剧烈\n显现时机：魔力-低\n'+extra}])[0];
+  assert.equal(run(draft(),{mana:45}).active,true);assert.equal(run(draft(),{mana:65}).active,false);
+  for(const [extra,expected] of [['',0.08],['稀有权重：0.2',0.2],['稀有权重：-1',0.08],['稀有权重：Infinity',0.08],
+    ['稀有权重：0.2\n<%# astaria-phenology-rules:v1\n{"weight":0.4}\n%>',0.4]])assert.equal(run(draft(extra),{mana:50}).baseWeight,expected);
+});
+
+test('real outdoor good phenomena tolerate low shelter only while conditions stay calm',()=>{
+  const {buildStandardEnvironment,buildSubRegionLocInfo,phenologyShelterBase}=require('../src/envKernel');
+  const region=REGIONS.find(r=>r.id==='augustium');
+  for(const [id,shelter] of [['augustium_redhill',48],['augustium_chiyuan',40]]){
+    const loc=buildSubRegionLocInfo(region,SUBREGION_BY_ID[id]);
+    const build=(kind='clear', overrides={})=>buildStandardEnvironment({location:loc,time:{month:8},base:{kind},...overrides});
+    const good=build();const tags=new Set(good.location.siteTags);
+    assert.equal(phenologyShelterBase(good.location,tags),shelter);
+    for(const [name,slots] of [['麦浪成金',{heat:40}],['林间露蜜',{mana:40}],['晒药的好时节',{drought:70}]]){
+      const e=entries.find(e=>e.name===name);
+      const run=(view,levels=slots)=>evaluatePhenomenaRule(e,{view,location:view.location,tags,season:2},levels);
+      assert.equal(run(good).active,true,`${name}/${id} on a calm day`);
+      for(const view of [build('storm'),build('storm',{axes:{safety:90,intensity:25}}),build('disaster'),build('clear',{hasDisaster:true}),
+        build('clear',{axes:{intensity:80}}),build('clear',{axes:{safety:shelter-10.01}}),
+        build('clear',{location:{...loc,isOutdoor:false},axes:{safety:57.99}})])assert.equal(run(view).siteMatches,false,`${name}/${id} under ${JSON.stringify(view.axes)}`);
+      assert.equal(run(build('clear',{axes:{safety:shelter-10,intensity:64.99}}),{...slots,imbalance:72}).siteMatches,true);
+      assert.equal(run(good,{...slots,imbalance:73}).siteMatches,false);
+    }
+  }
+});
+
+test('missing historical mana readings follow the symmetric 30-day lunar cycle; observed mana wins',()=>{
+  const {rand01}=require('../src/poolKernel');const {evaluatePhenology}=require('../src/phenology');
+  const ext={prototypes:()=>[],pulseRules:()=>[(r,slot)=>{seen.set(slot,r);return {};} ]},seen=new Map();
+  // Day 1/15/16/30 as estimated history, not a hand-built reading or a pulse delta.
+  for(const day of [0,7,14,15,29]){
+    const slot=4*(day+60);evaluatePhenology({seed:'moon',time:{totalSlots:slot+1},axes:{mana:78}},[],ext);
+    const phase=day===0||day===29?-12:day===14||day===15?12:0;
+    assert.equal(seen.get(slot).mana,50+(2*rand01(`phenology|moon|||${day+60}|mana`)-1)*7+phase);
+    assert.equal(seen.get(slot+1).mana,78);
+  }
+});
+
+test('positional notes are available to codex without entering rules, scene, prompt or brief',()=>{
+  const {readLoreDossier,parseLoreEntries}=require('../src/loreScanner'); const {distillBrief}=require('../src/textFloat');
+  const {formatWeatherLoreForPrompt}=require('../src/bridge');
+  const note='我听见私语\n暴雨将至', fields='景象：\n旅途钩子：公开线索';
+  for(const label of ['未知留名','街角传单','星象纪要']) {
+    const [ph]=parsePhenomenaEntries([{comment:'[现象][试验]',content:`试验:\n  ${label}：${note}\n  现象分类：良性\n  ${fields.replace('\n','\n  ')}`}]);
+    assert.equal(ph.travelerNoteLabel,label);assert.equal(ph.travelerNote,note);assert.equal(ph.summary,'');assert.equal(ph.hook,'公开线索');
+    assert.doesNotMatch(buildPromptResult(snapshot,{phenology:{active:[ph]}}).text,/我听见私语|暴雨将至/);
+    for(const title of ['天象分类：自然','自然天象-试验:']){
+      const body=`${title}\n  ${label}：${note}\n  ${fields.replace('\n','\n  ')}`;
+      const e=parseLoreEntries([{comment:'[DLC][天气][试验]',content:body}]).all[0];
+      assert.equal(e.content,body);assert.equal(e.travelerNote,note);assert.equal(e.travelerNoteLabel,label);assert.equal(e.weatherCondition,'any');
+      assert.equal(e.summary,'试验已降临');assert.equal(distillBrief(e),e.summary);assert.equal(distillBrief({...e,summary:'我听见私语'}),e.summary);assert.doesNotMatch(formatWeatherLoreForPrompt(e),/私语|暴雨将至/);
+    }
+  }
+  for(const key of ['材料引路','跨槽改写','稀有权重','出现条件','景象','预报简介','源头与门槛']){
+    for(const domain of ['phenology','weather']){const body=(domain==='weather'?'天象分类：自然\n':'')+`${key}：保留\n后面的陌生字段：不是首栏`;
+      const d=readLoreDossier(body,domain,'试验');assert.equal(d.travelerNote,'');assert.equal(d.fields[key],'保留');}
+  }
+  assert.ok(!buildPromptResult(snapshot,{phenology:{active:[]}}).text.includes(directorBoundary));
 });
 
 test('shared month suffix retains every listed month without changing ranges or annual fallback',()=>{
@@ -123,7 +191,8 @@ test('actual floor prompt and token slices: first full, next three continued, re
   const turn={evaluate:()=>({outputs:{phenology}}),reduce:()=>({floors:{}}),project:(_,p)=>({astaria_weather_inject:p.weather})};
   for(const [n,full] of [[1,true],[2,false],[3,false],[4,false],[5,true],[1,true]]) {
     assert.ok(saveWeatherToChat(host,n,snapshot,null,null,null,turn));const prompt=vars.astaria_weather_inject.text;
-    const block=full?text:`续效：【现象】『${ph.name}』仍在持续，沿用前文景象与设定。`;
+    const block=(full?text:`续效：【现象】『${ph.name}』仍在持续，沿用前文景象与设定。`)+'\n'+directorBoundary;
+    assert.equal(prompt.split(directorBoundary).length,2);
     assert.ok(prompt.includes(block));assert.equal(prompt.includes(ph.hook),full);assert.ok(!prompt.includes(ph.travelerNote));assert.doesNotMatch(prompt,/旅人手记|适用子区|关联趋势|<%#/);
     const stats=getRealismTokenStats(snapshot,{weatherText:prompt});assert.deepEqual(stats.slices.phenology,{chars:block.length+1,tokens:estimateTextTokens(block+'\n')});assert.equal(stats.totalChars,prompt.length);
   }
