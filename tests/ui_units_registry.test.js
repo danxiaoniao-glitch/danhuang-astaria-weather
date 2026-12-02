@@ -3939,6 +3939,77 @@ runTest('Batch E3 :: Seamless 50-SubRegion Voronoi Tiling, OverlayHost-Null Reco
     const polyAfter = lassoCtrl.getEffectivePolygonForSub(id);
     assert.ok(polyAfter.some(nv => Math.hypot(nv[0] - movedV[0], nv[1] - movedV[1]) < 1e-6), `cell ${id} updated its shared vertex to movedV without gap`);
   });
+
+  // 5. Dock scroll preservation & zero DOM rebuild across cursor moves + background renderDock(false) + forced renderDock(true)
+  lassoCtrl.renderDock(true);
+  const bodyRef = UI.lassoDock.querySelector('.aw-lasso-body');
+  const listRef = UI.lassoDock.querySelector('.aw-lasso-list');
+  assert.ok(bodyRef && listRef, 'renders .aw-lasso-body and .aw-lasso-list scroll containers');
+  bodyRef.scrollTop = 240;
+  listRef.scrollTop = 120;
+
+  // Simulate multiple pointermove events on the map changing cursorNorm and zoom k, followed by renderDock(false)
+  fireAnchorPointer('pointermove', 250, 180, canvas);
+  lassoCtrl.renderDock(false);
+  fireAnchorPointer('pointermove', 420, 290, canvas);
+  UI.k = 0.525;
+  lassoCtrl.renderDock(false);
+
+  assert.strictEqual(UI.lassoDock.querySelector('.aw-lasso-body'), bodyRef, 'renderDock(false) after cursor/zoom change does NOT rebuild .aw-lasso-body DOM node');
+  assert.strictEqual(UI.lassoDock.querySelector('.aw-lasso-body').scrollTop, 240, '.aw-lasso-body scrollTop=240 is untouched across renderDock(false)');
+  assert.strictEqual(UI.lassoDock.querySelector('.aw-lasso-list').scrollTop, 120, '.aw-lasso-list scrollTop=120 is untouched across renderDock(false)');
+  const curTextAfter = UI.lassoDock.querySelector('[data-aw-lasso-cursor="1"]').textContent;
+  assert.ok(/\(\d+\.\d{4},\s*\d+\.\d{4}\)/.test(curTextAfter), `cursor diagnostic updated in-place to ${curTextAfter}`);
+  const mainDiagAfter = UI.lassoDock.querySelector('[data-aw-lasso-diag-main="1"]').textContent;
+  assert.ok(mainDiagAfter.includes('k=0.525'), `zoom diagnostic updated in-place to ${mainDiagAfter}`);
+
+  // Simulate pointermove inside #__aw_lasso_dock__ itself: must be ignored and NOT alter cursorNorm
+  const prevCursorText = curTextAfter;
+  fireAnchorPointer('pointermove', 950, 400, bodyRef);
+  assert.strictEqual(UI.lassoDock.querySelector('[data-aw-lasso-cursor="1"]').textContent, prevCursorText, 'moving mouse inside dock does not alter cursorNorm');
+
+  // Force full rebuild renderDock(true) and verify scrollTop snapshot & restore
+  lassoCtrl.renderDock(true);
+  assert.strictEqual(UI.lassoDock.querySelector('.aw-lasso-body').scrollTop, 240, 'renderDock(true) restores .aw-lasso-body scrollTop=240');
+  assert.strictEqual(UI.lassoDock.querySelector('.aw-lasso-list').scrollTop, 120, 'renderDock(true) restores .aw-lasso-list scrollTop=120');
+
+  // 6. Free dragging of #__aw_lasso_dock__ via .aw-subreg-head + button exclusion + persistence across renderDock(true) + dblclick reset
+  anchor.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1200, height: 800 });
+  UI.lassoDock.getBoundingClientRect = () => ({ left: 812, top: 44, width: 376, height: 520 });
+  const headEl = UI.lassoDock.querySelector('.aw-subreg-head');
+  const tabBtnEl = UI.lassoDock.querySelector('[data-aw-lasso-tab="audit"]');
+  assert.ok(headEl && tabBtnEl, 'renders .aw-subreg-head and tab buttons');
+
+  // (a) Pressing on a button inside .aw-subreg-head must NOT trigger window drag
+  headEl.onpointerdown({ button: 0, clientX: 900, clientY: 55, target: tabBtnEl, stopPropagation() {}, preventDefault() {} });
+  assert.strictEqual(UI.lassoPos, undefined, 'clicking a button inside .aw-subreg-head does not start window drag');
+
+  // (b) Pressing on .aw-subreg-head blank area and dragging (-320, +60) updates left/top, sets right=auto, saves UI.lassoPos, and keeps scrollTop=240
+  headEl.onpointerdown({ button: 0, pointerId: 2, clientX: 950, clientY: 55, target: headEl, stopPropagation() {}, preventDefault() {} });
+  const moveFns = (headEl._listeners && headEl._listeners.pointermove) || [];
+  moveFns.forEach(fn => fn({ clientX: 950 - 320, clientY: 55 + 60, stopPropagation() {}, preventDefault() {} }));
+  const upFns = (headEl._listeners && headEl._listeners.pointerup) || [];
+  upFns.forEach(fn => fn({ pointerId: 2 }));
+
+  assert.deepStrictEqual(UI.lassoPos, { left: 492, top: 104 }, 'dragging .aw-subreg-head by (-320, +60) updates UI.lassoPos to {left: 492, top: 104}');
+  assert.strictEqual(UI.lassoDock.style.left, '492px', 'dock.style.left updated to 492px');
+  assert.strictEqual(UI.lassoDock.style.top, '104px', 'dock.style.top updated to 104px');
+  assert.strictEqual(UI.lassoDock.style.right, 'auto', 'dock.style.right set to auto');
+  assert.strictEqual(UI.lassoDock.querySelector('.aw-lasso-body').scrollTop, 240, 'dragging window preserves .aw-lasso-body scrollTop=240');
+
+  // (c) Forced rebuild renderDock(true) keeps dragged position without snapping back to top-right
+  lassoCtrl.renderDock(true);
+  assert.strictEqual(UI.lassoDock.style.left, '492px', 'renderDock(true) preserves dragged dock.style.left');
+  assert.strictEqual(UI.lassoDock.style.top, '104px', 'renderDock(true) preserves dragged dock.style.top');
+  assert.strictEqual(UI.lassoDock.style.right, 'auto', 'renderDock(true) preserves dock.style.right=auto');
+
+  // (d) Double-clicking .aw-subreg-head blank area resets UI.lassoPos and restores default top-right anchoring
+  const newHeadEl = UI.lassoDock.querySelector('.aw-subreg-head');
+  newHeadEl.ondblclick({ target: newHeadEl, stopPropagation() {} });
+  assert.strictEqual(UI.lassoPos, null, 'dblclick on .aw-subreg-head resets UI.lassoPos to null');
+  assert.strictEqual(UI.lassoDock.style.left, '', 'dblclick clears dock.style.left');
+  assert.strictEqual(UI.lassoDock.style.top, '', 'dblclick clears dock.style.top');
+  assert.strictEqual(UI.lassoDock.style.right, '', 'dblclick clears dock.style.right back to default top-right');
 });
 
 // ---------------------------------------------------------------------------

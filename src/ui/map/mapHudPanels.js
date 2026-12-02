@@ -539,6 +539,11 @@ function createMapHudPanels(ctx) {
       : '';
     const hlOn = Boolean(UI.subRegHighlightOn && (UI.activeHighlightSubId || UI.activeHighlightRegionAll));
     const meshOn = Boolean(UI.continentalMeshOn);
+    const prevListEl = pop.querySelector ? pop.querySelector('.aw-subreg-list') : null;
+    const prevTabsEl = pop.querySelector ? pop.querySelector('.aw-subreg-tabs') : null;
+    const prevListScrollTop = prevListEl ? (prevListEl.scrollTop || 0) : 0;
+    const prevTabsScrollLeft = prevTabsEl ? (prevTabsEl.scrollLeft || 0) : 0;
+
     pop.innerHTML = `<div class="aw-subreg-head">
         <span style="display:inline-flex;align-items:center;gap:5px;font-weight:800;font-size:12px">${renderWeatherIcon(headIconKey, UI.iconMode, 15)}<span>子区天气预报 · ${esc((regObj && regObj.shortName) || '')}</span></span>
         <span style="display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap"><button type="button" class="aw-chip ${hlOn ? 'aw-chip--on' : ''}" data-aw-sr-hl-toggle="1" title="在地图上高亮子区范围包络与归属地标">🗺 地图范围</button><button type="button" class="aw-chip ${meshOn ? 'aw-chip--on' : ''}" data-aw-sr-mesh-toggle="1" title="同屏铺开全大陆 15 大区 50 子区无缝泰森多边形行政区划拼图">🌐 全陆区划</button>${devHeadBtnsHtml}<button type="button" class="aw-close-btn" data-aw-sr-close="1">×</button></span>
@@ -546,6 +551,10 @@ function createMapHudPanels(ctx) {
       <div class="aw-subreg-tabs">${tabsHtml}</div>
       <div class="aw-subreg-list">${rowsHtml}</div>
       ${cornerGripHtml('subreg', '自由拖角调整宽高 · 双击还原默认', 'aw-pop-foot')}`;
+    const nextListEl = pop.querySelector ? pop.querySelector('.aw-subreg-list') : null;
+    const nextTabsEl = pop.querySelector ? pop.querySelector('.aw-subreg-tabs') : null;
+    if (nextListEl && prevListScrollTop > 0) nextListEl.scrollTop = prevListScrollTop;
+    if (nextTabsEl && prevTabsScrollLeft > 0) nextTabsEl.scrollLeft = prevTabsScrollLeft;
     const subRegResizeGrip = pop.querySelector('[data-aw-resize="subreg"]');
     bindCornerResizeGrip(makeGripCtx(), subRegResizeGrip, pop, {
       hudKey: 'subreg',

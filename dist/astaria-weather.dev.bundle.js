@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '1.6.2-dev-ca10fc3b';
+  const ASTARIA_BUILD_TOKEN = '1.6.2-dev-1e1cd02b';
 
 // ---- poolKernel.js ----
 // Domain-independent pool policy, weighted selection and floor history.
@@ -10713,7 +10713,7 @@ function createInitialUiState(defaultBracket) {
     detailCard: null, codexModal: null, subRegPop: null, geoSvg: null, refEls: [], mapMarkers: [], mapMarkersLoaded: false, transformMode: 'none', markerById: {}, markerIdx: {},
     subRegHighlightOn: false, activeHighlightSubId: '', activeHighlightRegionAll: false, continentalMeshOn: false,
     lassoOpen: false, lassoMode: false, lassoPanMode: false, lassoSpaceHeld: false, geoAuditMode: false,
-    lassoHitLayer: null, lassoDock: null, lassoWidth: 376, lassoHeight: 520,
+    lassoHitLayer: null, lassoDock: null, lassoWidth: 376, lassoHeight: 520, lassoPos: null,
     placeNamesById: {}, k: 0, ox: 0, oy: 0, estimated: false, estSize: null, msgId: null,
     snapshot: null, selectedRegionId: null, forecastMode: false, settingsOpen: false, modulesOpen: false,
     subRegOpen: false, subRegRegionId: '', detailSubRegionMap: {}, toolbarCollapsed: true,
@@ -10772,6 +10772,11 @@ function loadUiPrefs(host, UI, helpers) {
     if (Number.isFinite(o.settingsMaxHeightPct)) UI.settingsMaxHeightPct = Math.max(28, Math.min(94, Math.round(o.settingsMaxHeightPct)));
     if (Number.isFinite(o.modulesWidth)) UI.modulesWidth = Math.max(240, Math.min(560, Math.round(o.modulesWidth)));
     if (Number.isFinite(o.modulesMaxHeightPct)) UI.modulesMaxHeightPct = Math.max(28, Math.min(94, Math.round(o.modulesMaxHeightPct)));
+    if (Number.isFinite(o.lassoWidth)) UI.lassoWidth = Math.max(300, Math.min(620, Math.round(o.lassoWidth)));
+    if (Number.isFinite(o.lassoHeight)) UI.lassoHeight = Math.max(320, Math.min(760, Math.round(o.lassoHeight)));
+    if (o.lassoPos && typeof o.lassoPos === 'object' && Number.isFinite(Number(o.lassoPos.left)) && Number.isFinite(Number(o.lassoPos.top))) {
+      UI.lassoPos = { left: Math.round(Number(o.lassoPos.left)), top: Math.round(Number(o.lassoPos.top)) };
+    }
     if (Number.isFinite(o.fontScale)) UI.fontScale = Math.max(0.85, Math.min(1.25, o.fontScale));
     if (Number.isFinite(o.badgeScale)) UI.badgeScale = Math.max(0.65, Math.min(1.30, Number(o.badgeScale.toFixed(2))));
     if (['serif', 'scroll', 'glass', 'clean'].includes(o.badgeTheme)) UI.badgeTheme = o.badgeTheme;
@@ -10816,6 +10821,7 @@ function saveUiPrefs(host, UI) {
       toolbarOrientation: UI.toolbarOrientation,
       textFloatFontSize: UI.textFloatFontSize, realismMode: UI.realismMode, weatherBracket: UI.weatherBracket,
       memoWidthPct: UI.memoWidthPct, memoHeightPct: UI.memoHeightPct, covenantSigned: UI.covenantSigned,
+      lassoWidth: UI.lassoWidth, lassoHeight: UI.lassoHeight, lassoPos: UI.lassoPos || null,
       windowScales: UI.windowScales, hudLayout: UI.hudPos
     }));
   } catch (e) { /* ignore */ }
@@ -12587,6 +12593,15 @@ function getAwMapHudCss() {
         padding: 0;
         overflow: hidden;
         flex-direction: column;
+      }
+      .aw-geo-dev-dock .aw-subreg-head {
+        cursor: move;
+        user-select: none;
+      }
+      .aw-geo-dev-dock .aw-subreg-head button,
+      .aw-geo-dev-dock .aw-subreg-head .aw-chip,
+      .aw-geo-dev-dock .aw-subreg-head .aw-close-btn {
+        cursor: pointer;
       }
       .aw-lasso-hit {
         position: absolute; inset: 0; left: 0; top: 0; width: 100%; height: 100%;
@@ -24940,15 +24955,34 @@ function createMapDevLassoTool(ctx) {
     return null;
   }
 
-  function updateCursorDiagnosticInPlace(normPt) {
-    state.cursorNorm = normPt;
+  function syncDiagBarInPlace() {
     const UI = getUI();
     const dock = UI.lassoDock;
     if (!dock || typeof dock.querySelector !== 'function') return;
-    const curEl = dock.querySelector('[data-aw-lasso-cursor="1"]');
-    if (curEl && normPt) {
-      curEl.textContent = `(${normPt[0].toFixed(4)}, ${normPt[1].toFixed(4)})`;
+    const markers = Array.isArray(UI.mapMarkers) ? UI.mapMarkers : [];
+    const kVal = Number(UI.k) || 0;
+    const tMode = UI.transformMode || (UI.estimated ? 'estimated-fit' : 'dom-refs');
+    const mainEl = dock.querySelector('[data-aw-lasso-diag-main="1"]');
+    if (mainEl) {
+      const nextMain = `${kVal > 0 ? '🟢 地图交互就绪' : '🔴 坐标未就绪'} · 地标 ${markers.length} 处 · k=${kVal.toFixed(3)} (${tMode})`;
+      if (mainEl.textContent !== nextMain) mainEl.textContent = nextMain;
     }
+    const curEl = dock.querySelector('[data-aw-lasso-cursor="1"]');
+    if (curEl) {
+      const nextCur = state.cursorNorm
+        ? `(${state.cursorNorm[0].toFixed(4)}, ${state.cursorNorm[1].toFixed(4)})`
+        : '(滑过地图读取)';
+      if (curEl.textContent !== nextCur) curEl.textContent = nextCur;
+    }
+    const warnEl = dock.querySelector('[data-aw-lasso-fitwarn="1"]');
+    if (warnEl && warnEl.style) {
+      warnEl.style.display = tMode === 'estimated-fit' ? 'block' : 'none';
+    }
+  }
+
+  function updateCursorDiagnosticInPlace(normPt) {
+    state.cursorNorm = normPt;
+    syncDiagBarInPlace();
   }
 
   function resolveHandleFromEventOrCoords(ev, px, py) {
@@ -25125,6 +25159,7 @@ function createMapDevLassoTool(ctx) {
         if (!ev || ev._awLassoHandledMove) return;
         ev._awLassoHandledMove = true;
         if (!UI.lassoOpen || (!UI.lassoMode && !UI.geoAuditMode)) return;
+        if (state.dragVtxIdx < 0 && isTargetInsideHudPanel(ev.target)) return;
         const pxPy = clientToCanvasPx(UI, ev.clientX, ev.clientY);
         if (!pxPy) return;
         const rawNorm = canvasPxToNorm(UI, pxPy[0], pxPy[1], MAP_IMG_W, MAP_IMG_H);
@@ -25363,6 +25398,219 @@ function createMapDevLassoTool(ctx) {
     renderDock(true);
   }
 
+  function applyDockPosition(dock) {
+    const UI = getUI();
+    if (!dock || !dock.style) return;
+    if (UI.lassoPos && Number.isFinite(Number(UI.lassoPos.left)) && Number.isFinite(Number(UI.lassoPos.top))) {
+      dock.style.left = `${Math.round(Number(UI.lassoPos.left))}px`;
+      dock.style.top = `${Math.round(Number(UI.lassoPos.top))}px`;
+      dock.style.right = 'auto';
+      dock.style.bottom = 'auto';
+    } else {
+      dock.style.left = '';
+      dock.style.top = '';
+      dock.style.right = '';
+      dock.style.bottom = '';
+    }
+  }
+
+  function persistUiPrefs() {
+    const UI = getUI();
+    if (typeof c.savePrefs === 'function') c.savePrefs();
+    else saveUiPrefs(getHost(), UI);
+  }
+
+  function isInteractiveHeadControl(target, stopAt) {
+    let el = target;
+    let guard = 0;
+    while (el && el !== stopAt && guard++ < 10) {
+      const tag = String(el.tagName || '').toUpperCase();
+      if (tag === 'BUTTON' || tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || tag === 'A') return true;
+      if (typeof el.getAttribute === 'function') {
+        if (el.getAttribute('data-aw-resize') || el.getAttribute('data-aw-lasso-tab') || el.getAttribute('data-aw-lasso-close')) {
+          return true;
+        }
+      }
+      el = el.parentElement;
+    }
+    return false;
+  }
+
+  function isInsideDockHeader(target, dock) {
+    let el = target;
+    let guard = 0;
+    while (el && el !== dock && guard++ < 10) {
+      if (el.classList && typeof el.classList.contains === 'function' && el.classList.contains('aw-subreg-head')) {
+        return el;
+      }
+      if (typeof el.className === 'string' && el.className.split(/\s+/).includes('aw-subreg-head')) {
+        return el;
+      }
+      el = el.parentElement;
+    }
+    return null;
+  }
+
+  function bindDockHeaderDrag(dock) {
+    const UI = getUI();
+    const doc = UI.doc;
+    if (!dock || !doc) return;
+    const Win = doc.defaultView || getHost();
+    const headEl = dock.querySelector ? dock.querySelector('.aw-subreg-head') : null;
+
+    const getPt = ev => {
+      if (ev && ev.touches && ev.touches[0]) return { x: ev.touches[0].clientX, y: ev.touches[0].clientY };
+      if (ev && ev.changedTouches && ev.changedTouches[0]) return { x: ev.changedTouches[0].clientX, y: ev.changedTouches[0].clientY };
+      return { x: Number(ev && ev.clientX) || 0, y: Number(ev && ev.clientY) || 0 };
+    };
+
+    const resolveContainerMetrics = () => {
+      const anchor = dock.parentElement || (UI.canvas && UI.canvas.parentElement) || UI.canvas;
+      let aLeft = 0, aTop = 0, aW = 0, aH = 0;
+      if (anchor && typeof anchor.getBoundingClientRect === 'function') {
+        try {
+          const r = anchor.getBoundingClientRect();
+          if (r && r.width > 0 && r.height > 0) {
+            aLeft = r.left || 0;
+            aTop = r.top || 0;
+            aW = r.width;
+            aH = r.height;
+          }
+        } catch (e) { /* ignore */ }
+      }
+      if (!aW || !aH) {
+        aW = (UI.canvas && (UI.canvas.clientWidth || UI.canvas.offsetWidth)) || (Win && Win.innerWidth) || 960;
+        aH = (UI.canvas && (UI.canvas.clientHeight || UI.canvas.offsetHeight)) || (Win && Win.innerHeight) || 720;
+      }
+      return { aLeft, aTop, aW, aH };
+    };
+
+    const startDrag = ev => {
+      if (!ev || ev._awDockDragHandled) return;
+      if (ev.button != null && ev.button !== 0) return;
+      const matchedHead = (headEl && (ev.target === headEl || (typeof headEl.contains === 'function' && headEl.contains(ev.target))))
+        ? headEl
+        : isInsideDockHeader(ev.target, dock);
+      if (!matchedHead) return;
+      if (isInteractiveHeadControl(ev.target, matchedHead)) return;
+
+      ev._awDockDragHandled = true;
+      if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
+      if (typeof ev.preventDefault === 'function') ev.preventDefault();
+      if (UI.dragCleanup) UI.dragCleanup();
+
+      const p0 = getPt(ev);
+      const { aLeft, aTop, aW, aH } = resolveContainerMetrics();
+      const dockW = num(UI.lassoWidth, 376);
+      let startLeft = Math.max(8, aW - dockW - 10);
+      let startTop = 44;
+
+      if (UI.lassoPos && Number.isFinite(Number(UI.lassoPos.left)) && Number.isFinite(Number(UI.lassoPos.top))) {
+        startLeft = Number(UI.lassoPos.left);
+        startTop = Number(UI.lassoPos.top);
+      } else if (typeof dock.getBoundingClientRect === 'function') {
+        try {
+          const dRect = dock.getBoundingClientRect();
+          if (dRect && (dRect.width > 0 || dRect.left !== 0 || dRect.top !== 0)) {
+            startLeft = dRect.left - aLeft;
+            startTop = dRect.top - aTop;
+          }
+        } catch (e) { /* ignore */ }
+      }
+
+      if (ev.pointerId != null && typeof matchedHead.setPointerCapture === 'function') {
+        try { matchedHead.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
+      }
+
+      const onMove = mv => {
+        if (!mv) return;
+        if (typeof mv.stopPropagation === 'function') mv.stopPropagation();
+        if (typeof mv.preventDefault === 'function') mv.preventDefault();
+        const p1 = getPt(mv);
+        const dx = p1.x - p0.x;
+        const dy = p1.y - p0.y;
+        const minL = Math.min(0, -(dockW - 60));
+        const maxL = Math.max(40, aW - 60);
+        const minT = 0;
+        const maxT = Math.max(40, aH - 40);
+        const nextLeft = Math.round(clampUi(startLeft + dx, minL, maxL));
+        const nextTop = Math.round(clampUi(startTop + dy, minT, maxT));
+        UI.lassoPos = { left: nextLeft, top: nextTop };
+        applyDockPosition(dock);
+      };
+
+      const targets = [doc, dock, matchedHead];
+      if (Win && Win !== doc && typeof Win.addEventListener === 'function') targets.push(Win);
+
+      const cleanup = upEv => {
+        if (upEv && upEv.pointerId != null && typeof matchedHead.releasePointerCapture === 'function') {
+          try { matchedHead.releasePointerCapture(upEv.pointerId); } catch (e) { /* ignore */ }
+        }
+        targets.forEach(tgt => {
+          if (!tgt || typeof tgt.removeEventListener !== 'function') return;
+          tgt.removeEventListener('pointermove', onMove, true);
+          tgt.removeEventListener('mousemove', onMove, true);
+          tgt.removeEventListener('touchmove', onMove, true);
+          tgt.removeEventListener('pointerup', cleanup, true);
+          tgt.removeEventListener('mouseup', cleanup, true);
+          tgt.removeEventListener('touchend', cleanup, true);
+          tgt.removeEventListener('touchcancel', cleanup, true);
+        });
+        UI.dragCleanup = null;
+        persistUiPrefs();
+      };
+
+      UI.dragCleanup = cleanup;
+      targets.forEach(tgt => {
+        if (!tgt || typeof tgt.addEventListener !== 'function') return;
+        tgt.addEventListener('pointermove', onMove, true);
+        tgt.addEventListener('mousemove', onMove, true);
+        tgt.addEventListener('touchmove', onMove, { capture: true, passive: false });
+        tgt.addEventListener('pointerup', cleanup, true);
+        tgt.addEventListener('mouseup', cleanup, true);
+        tgt.addEventListener('touchend', cleanup, true);
+        tgt.addEventListener('touchcancel', cleanup, true);
+      });
+    };
+
+    const handleDblClick = ev => {
+      if (!ev || ev._awDockResetHandled) return;
+      const matchedHead = (headEl && (ev.target === headEl || (typeof headEl.contains === 'function' && headEl.contains(ev.target))))
+        ? headEl
+        : isInsideDockHeader(ev.target, dock);
+      if (!matchedHead) return;
+      if (isInteractiveHeadControl(ev.target, matchedHead)) return;
+      ev._awDockResetHandled = true;
+      if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
+      if (UI.dragCleanup) UI.dragCleanup();
+      UI.lassoPos = null;
+      applyDockPosition(dock);
+      persistUiPrefs();
+    };
+
+    if (!dock._awDockDragDelegated && typeof dock.addEventListener === 'function') {
+      dock._awDockDragDelegated = true;
+      dock.addEventListener('pointerdown', startDrag, false);
+      dock.addEventListener('mousedown', startDrag, false);
+      dock.addEventListener('touchstart', startDrag, false);
+      dock.addEventListener('dblclick', handleDblClick, false);
+    }
+
+    if (headEl && !headEl._awHeadDragBound) {
+      headEl._awHeadDragBound = true;
+      headEl.onpointerdown = startDrag;
+      headEl.onmousedown = startDrag;
+      headEl.ontouchstart = startDrag;
+      headEl.ondblclick = handleDblClick;
+      if (typeof headEl.addEventListener === 'function') {
+        headEl.addEventListener('pointerdown', startDrag, false);
+        headEl.addEventListener('mousedown', startDrag, false);
+        headEl.addEventListener('touchstart', startDrag, false);
+        headEl.addEventListener('dblclick', handleDblClick, false);
+      }
+    }
+  }
+
   function renderDock(force) {
     const UI = getUI();
     const dock = UI.lassoDock;
@@ -25373,6 +25621,7 @@ function createMapDevLassoTool(ctx) {
       return;
     }
     dock.style.display = 'flex';
+    applyDockPosition(dock);
     if (dock.style && typeof dock.style.setProperty === 'function') {
       dock.style.setProperty('--aw-font-scale', String(UI.fontScale || 1));
       dock.style.setProperty('--aw-window-width', `${num(UI.lassoWidth, 376)}px`);
@@ -25385,16 +25634,12 @@ function createMapDevLassoTool(ctx) {
     const baseSr = getActiveBaseSubRegion();
     const diff = computeCurrentDiff();
 
-    const kVal = Number(UI.k) || 0;
-    const tMode = UI.transformMode || (UI.estimated ? 'estimated-fit' : 'dom-refs');
-    const curText = state.cursorNorm
-      ? `(${state.cursorNorm[0].toFixed(4)}, ${state.cursorNorm[1].toFixed(4)})`
-      : '(滑过地图读取)';
+    // Static placeholder skeleton for diagnostic bar: live cursor (nx, ny) & zoom k update in-place via syncDiagBarInPlace()
     const diagHtml = `<div class="aw-lasso-diag-bar" data-aw-lasso-diag="1" style="padding:4px 10px;font-size:10px;border-bottom:1px dashed rgba(139,115,85,0.32);display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;background:rgba(245,158,11,0.06)">
-      <span>${kVal > 0 ? '🟢 地图交互就绪' : '🔴 坐标未就绪'} · 地标 <b>${markers.length}</b> 处 · k=<b>${kVal.toFixed(3)}</b> (${esc(tMode)})</span>
-      <span>光标 <b data-aw-lasso-cursor="1">${esc(curText)}</b></span>
-      <span style="width:100%;color:var(--theme-text-muted,#6e5b45)">💡 直接左键拖拽地图平移 / 滚轮缩放；拖白芯顶点调边界（+插点 / 右键删点）；短点其他地块切区</span>
-      ${tMode === 'estimated-fit' ? '<span style="width:100%;color:#b45309">🟡 静态拟合坐标（未检测到动态锚点，建议在默认全景缩放下划区）</span>' : ''}
+      <span data-aw-lasso-diag-main="1"></span>
+      <span>光标 <b data-aw-lasso-cursor="1">(滑过地图读取)</b></span>
+      <span style="width:100%;color:var(--theme-text-muted,#6e5b45)">💡 直接左键拖拽地图平移 / 滚轮缩放；拖白芯顶点调边界（+插点 / 右键删点）；短点其他地块切区；可拖顶栏移动，双击顶栏复位</span>
+      <span data-aw-lasso-fitwarn="1" style="width:100%;color:#b45309;display:none">🟡 静态拟合坐标（未检测到动态锚点，建议在默认全景缩放下划区）</span>
     </div>`;
 
     let bodyHtml = '';
@@ -25424,7 +25669,7 @@ function createMapDevLassoTool(ctx) {
         }).join('')
         : '<div class="aw-note-muted" style="padding:10px">🎉 当前筛选下无漏网或撞车异常地标！</div>';
 
-      bodyHtml = `<div class="aw-subreg-list" style="padding:8px 10px;display:flex;flex-direction:column;gap:6px">
+      bodyHtml = `<div class="aw-subreg-list aw-lasso-body" data-aw-lasso-scroll="body" style="padding:8px 10px;display:flex;flex-direction:column;gap:6px">
         <div class="aw-lore-meta" style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
           <span>总地标 <b>${audit.total}</b> ｜ 🟢 正常 <b>${audit.okCount}</b> ｜ 🔴 漏网 <b>${audit.orphanCount}</b> ｜ 🟠 撞车 <b>${audit.conflictCount}</b></span>
           <div class="aw-chip-row">
@@ -25433,11 +25678,11 @@ function createMapDevLassoTool(ctx) {
             <button type="button" class="aw-chip ${state.auditOnlyIssues ? 'aw-chip--on' : ''}" data-aw-lasso-act="toggle-audit-filter">${state.auditOnlyIssues ? '仅看异常' : '显示全部'}</button>
           </div>
         </div>
-        <div style="display:flex;flex-direction:column;gap:5px;max-height:290px;overflow-y:auto">${rowsHtml}</div>
+        <div class="aw-lasso-list" data-aw-lasso-scroll="list" style="display:flex;flex-direction:column;gap:5px;max-height:290px;overflow-y:auto">${rowsHtml}</div>
         <div style="display:flex;gap:6px;flex-wrap:wrap">
           <button type="button" class="aw-btn aw-btn--mini" data-aw-lasso-act="export-audit">🩺 导出全陆巡检报告</button>
         </div>
-        ${state.exportText ? `<textarea class="aw-dev-ta" data-aw-lasso-export-out="1" readonly style="min-height:84px;font-family:Consolas,monospace;font-size:10px">${esc(state.exportText)}</textarea>` : ''}
+        ${state.exportText ? `<textarea class="aw-dev-ta" data-aw-lasso-export-out="1" data-aw-lasso-scroll="export" readonly style="min-height:84px;font-family:Consolas,monospace;font-size:10px">${esc(state.exportText)}</textarea>` : ''}
       </div>`;
     } else {
       const regOpts = REGIONS.map(r => `<option value="${esc(r.id)}" ${r.id === state.regionId ? 'selected' : ''}>${esc(r.shortName)} (${r.subRegions.length}子区)</option>`).join('');
@@ -25476,7 +25721,7 @@ function createMapDevLassoTool(ctx) {
       const polyJsonStr = JSON.stringify(diff ? diff.formattedPolygon : []);
       const draftCount = Object.keys(draftsMap).length;
 
-      bodyHtml = `<div class="aw-subreg-list" style="padding:8px 10px;display:flex;flex-direction:column;gap:6px">
+      bodyHtml = `<div class="aw-subreg-list aw-lasso-body" data-aw-lasso-scroll="body" style="padding:8px 10px;display:flex;flex-direction:column;gap:6px">
         <div style="display:grid;grid-template-columns:1fr 1.25fr;gap:5px">
           <select class="aw-dev-sel" data-aw-lasso-reg="1">${regOpts}</select>
           <select class="aw-dev-sel" data-aw-lasso-sub="1">${subOpts}</select>
@@ -25499,7 +25744,7 @@ function createMapDevLassoTool(ctx) {
         </div>
         <div class="aw-lore-sec" style="padding:6px 8px;display:flex;flex-direction:column;gap:4px">
           <div class="aw-lore-lbl">① 圈内命中地标 (${diff ? diff.insideMarkers.length : 0} 处 · 默认勾选收入)</div>
-          <div style="max-height:110px;overflow-y:auto;display:flex;flex-direction:column;gap:3px">${insideListHtml}</div>
+          <div class="aw-lasso-list" data-aw-lasso-scroll="list" style="max-height:110px;overflow-y:auto;display:flex;flex-direction:column;gap:3px">${insideListHtml}</div>
         </div>
         <div class="aw-lore-sec" style="padding:6px 8px;display:flex;flex-direction:column;gap:3px">
           <div class="aw-lore-lbl">② 圈外异地残留地标 (${diff ? diff.outsideEvictedMarkers.length : 0} 处 · 自动剔除)</div>
@@ -25518,7 +25763,7 @@ function createMapDevLassoTool(ctx) {
             <span class="aw-lore-lbl">④ 多边形顶点 polygon (${diff ? diff.formattedPolygon.length : 0} 点 · 4位小数)</span>
             <button type="button" class="aw-chip" data-aw-lasso-act="simplify-poly" ${state.vertices.length > 3 ? '' : 'disabled'}>平滑精简顶点</button>
           </div>
-          <div class="aw-dev-raw" style="max-height:54px;overflow-y:auto;font-size:9.5px">${esc(polyJsonStr)}</div>
+          <div class="aw-dev-raw" data-aw-lasso-scroll="poly" style="max-height:54px;overflow-y:auto;font-size:9.5px">${esc(polyJsonStr)}</div>
         </div>
         <div style="display:flex;gap:5px;flex-wrap:wrap">
           <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-lasso-act="export-single-js">📋 复制当前子区 JS</button>
@@ -25526,11 +25771,11 @@ function createMapDevLassoTool(ctx) {
           <button type="button" class="aw-btn aw-btn--mini" data-aw-lasso-act="export-audit">🩺 导出全陆巡检报告</button>
         </div>
         ${state.statusMsg ? `<div class="aw-note-muted" style="font-size:10px">${esc(state.statusMsg)}</div>` : ''}
-        ${state.exportText ? `<textarea class="aw-dev-ta" data-aw-lasso-export-out="1" readonly style="min-height:84px;font-family:Consolas,monospace;font-size:10px">${esc(state.exportText)}</textarea>` : ''}
+        ${state.exportText ? `<textarea class="aw-dev-ta" data-aw-lasso-export-out="1" data-aw-lasso-scroll="export" readonly style="min-height:84px;font-family:Consolas,monospace;font-size:10px">${esc(state.exportText)}</textarea>` : ''}
       </div>`;
     }
 
-    const html = `<div class="aw-subreg-head">
+    const html = `<div class="aw-subreg-head" title="按住顶栏空白处可自由拖动位置 · 双击顶栏还原默认右上角">
       <div class="aw-chip-row">
         <button type="button" class="aw-chip ${state.tab === 'lasso' ? 'aw-chip--on' : ''}" data-aw-lasso-tab="lasso">📐 拉线圈地 (50区无缝底图)</button>
         <button type="button" class="aw-chip ${state.tab === 'audit' ? 'aw-chip--on' : ''}" data-aw-lasso-tab="audit">🩺 全陆巡检 (🔴${audit.orphanCount}/🟠${audit.conflictCount})</button>
@@ -25541,9 +25786,62 @@ function createMapDevLassoTool(ctx) {
     ${bodyHtml}
     ${awLassoCornerGripHtml('lasso', '自由拖角调整宽高 · 双击还原默认', 'aw-pop-foot')}`;
 
-    if (!force && dock._awLastHtml === html) return;
+    const activeEl = UI.doc && UI.doc.activeElement;
+    const isEditingDockInput = Boolean(
+      !force &&
+      activeEl &&
+      typeof dock.contains === 'function' &&
+      dock.contains(activeEl) &&
+      String(activeEl.tagName || '').toUpperCase() === 'INPUT'
+    );
+    if (isEditingDockInput || (!force && dock._awLastHtml === html)) {
+      syncDiagBarInPlace();
+      return;
+    }
+
+    // Snapshot scroll positions before innerHTML rebuild
+    const prevDockScrollTop = dock.scrollTop || 0;
+    const prevBodyEl = dock.querySelector ? dock.querySelector('.aw-lasso-body') : null;
+    const prevListEl = dock.querySelector ? dock.querySelector('.aw-lasso-list') : null;
+    const prevBodyScrollTop = prevBodyEl ? (prevBodyEl.scrollTop || 0) : 0;
+    const prevBodyScrollLeft = prevBodyEl ? (prevBodyEl.scrollLeft || 0) : 0;
+    const prevListScrollTop = prevListEl ? (prevListEl.scrollTop || 0) : 0;
+    const prevListScrollLeft = prevListEl ? (prevListEl.scrollLeft || 0) : 0;
+    const scrollSnapByKey = {};
+    if (typeof dock.querySelectorAll === 'function') {
+      dock.querySelectorAll('[data-aw-lasso-scroll]').forEach(el => {
+        const k = el.getAttribute('data-aw-lasso-scroll');
+        if (k) scrollSnapByKey[k] = { top: el.scrollTop || 0, left: el.scrollLeft || 0 };
+      });
+    }
+
     dock._awLastHtml = html;
     dock.innerHTML = html;
+    syncDiagBarInPlace();
+    bindDockHeaderDrag(dock);
+
+    // Restore scroll positions immediately after innerHTML rebuild
+    if (prevDockScrollTop > 0) dock.scrollTop = prevDockScrollTop;
+    const nextBodyEl = dock.querySelector ? dock.querySelector('.aw-lasso-body') : null;
+    if (nextBodyEl) {
+      nextBodyEl.scrollTop = prevBodyScrollTop;
+      nextBodyEl.scrollLeft = prevBodyScrollLeft;
+    }
+    const nextListEl = dock.querySelector ? dock.querySelector('.aw-lasso-list') : null;
+    if (nextListEl) {
+      nextListEl.scrollTop = prevListScrollTop;
+      nextListEl.scrollLeft = prevListScrollLeft;
+    }
+    if (typeof dock.querySelectorAll === 'function') {
+      dock.querySelectorAll('[data-aw-lasso-scroll]').forEach(el => {
+        const k = el.getAttribute('data-aw-lasso-scroll');
+        const snap = k && scrollSnapByKey[k];
+        if (snap) {
+          el.scrollTop = snap.top;
+          el.scrollLeft = snap.left;
+        }
+      });
+    }
 
     const grip = dock.querySelector('[data-aw-resize="lasso"]');
     if (grip && typeof c.makeGripCtx === 'function') {
@@ -25554,9 +25852,15 @@ function createMapDevLassoTool(ctx) {
         heightMode: 'px',
         unit: 'px',
         getW: () => num(UI.lassoWidth, 376),
-        setW: v => { UI.lassoWidth = v; },
+        setW: v => {
+          UI.lassoWidth = v;
+          if (dock.style && typeof dock.style.setProperty === 'function') dock.style.setProperty('--aw-window-width', `${v}px`);
+        },
         getH: () => num(UI.lassoHeight, 520),
-        setH: v => { UI.lassoHeight = v; },
+        setH: v => {
+          UI.lassoHeight = v;
+          if (dock.style && typeof dock.style.setProperty === 'function') dock.style.setProperty('--aw-window-height', `${v}px`);
+        },
         minW: 300, maxW: 620, minH: 320, maxH: 760,
         resetW: 376, resetH: 520
       });
@@ -29520,6 +29824,11 @@ function createMapHudPanels(ctx) {
       : '';
     const hlOn = Boolean(UI.subRegHighlightOn && (UI.activeHighlightSubId || UI.activeHighlightRegionAll));
     const meshOn = Boolean(UI.continentalMeshOn);
+    const prevListEl = pop.querySelector ? pop.querySelector('.aw-subreg-list') : null;
+    const prevTabsEl = pop.querySelector ? pop.querySelector('.aw-subreg-tabs') : null;
+    const prevListScrollTop = prevListEl ? (prevListEl.scrollTop || 0) : 0;
+    const prevTabsScrollLeft = prevTabsEl ? (prevTabsEl.scrollLeft || 0) : 0;
+
     pop.innerHTML = `<div class="aw-subreg-head">
         <span style="display:inline-flex;align-items:center;gap:5px;font-weight:800;font-size:12px">${renderWeatherIcon(headIconKey, UI.iconMode, 15)}<span>子区天气预报 · ${esc((regObj && regObj.shortName) || '')}</span></span>
         <span style="display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap"><button type="button" class="aw-chip ${hlOn ? 'aw-chip--on' : ''}" data-aw-sr-hl-toggle="1" title="在地图上高亮子区范围包络与归属地标">🗺 地图范围</button><button type="button" class="aw-chip ${meshOn ? 'aw-chip--on' : ''}" data-aw-sr-mesh-toggle="1" title="同屏铺开全大陆 15 大区 50 子区无缝泰森多边形行政区划拼图">🌐 全陆区划</button>${devHeadBtnsHtml}<button type="button" class="aw-close-btn" data-aw-sr-close="1">×</button></span>
@@ -29527,6 +29836,10 @@ function createMapHudPanels(ctx) {
       <div class="aw-subreg-tabs">${tabsHtml}</div>
       <div class="aw-subreg-list">${rowsHtml}</div>
       ${cornerGripHtml('subreg', '自由拖角调整宽高 · 双击还原默认', 'aw-pop-foot')}`;
+    const nextListEl = pop.querySelector ? pop.querySelector('.aw-subreg-list') : null;
+    const nextTabsEl = pop.querySelector ? pop.querySelector('.aw-subreg-tabs') : null;
+    if (nextListEl && prevListScrollTop > 0) nextListEl.scrollTop = prevListScrollTop;
+    if (nextTabsEl && prevTabsScrollLeft > 0) nextTabsEl.scrollLeft = prevTabsScrollLeft;
     const subRegResizeGrip = pop.querySelector('[data-aw-resize="subreg"]');
     bindCornerResizeGrip(makeGripCtx(), subRegResizeGrip, pop, {
       hudKey: 'subreg',

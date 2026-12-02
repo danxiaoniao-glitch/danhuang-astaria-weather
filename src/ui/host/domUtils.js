@@ -79,7 +79,7 @@ function createInitialUiState(defaultBracket) {
     detailCard: null, codexModal: null, subRegPop: null, geoSvg: null, refEls: [], mapMarkers: [], mapMarkersLoaded: false, transformMode: 'none', markerById: {}, markerIdx: {},
     subRegHighlightOn: false, activeHighlightSubId: '', activeHighlightRegionAll: false, continentalMeshOn: false,
     lassoOpen: false, lassoMode: false, lassoPanMode: false, lassoSpaceHeld: false, geoAuditMode: false,
-    lassoHitLayer: null, lassoDock: null, lassoWidth: 376, lassoHeight: 520,
+    lassoHitLayer: null, lassoDock: null, lassoWidth: 376, lassoHeight: 520, lassoPos: null,
     placeNamesById: {}, k: 0, ox: 0, oy: 0, estimated: false, estSize: null, msgId: null,
     snapshot: null, selectedRegionId: null, forecastMode: false, settingsOpen: false, modulesOpen: false,
     subRegOpen: false, subRegRegionId: '', detailSubRegionMap: {}, toolbarCollapsed: true,
@@ -138,6 +138,11 @@ function loadUiPrefs(host, UI, helpers) {
     if (Number.isFinite(o.settingsMaxHeightPct)) UI.settingsMaxHeightPct = Math.max(28, Math.min(94, Math.round(o.settingsMaxHeightPct)));
     if (Number.isFinite(o.modulesWidth)) UI.modulesWidth = Math.max(240, Math.min(560, Math.round(o.modulesWidth)));
     if (Number.isFinite(o.modulesMaxHeightPct)) UI.modulesMaxHeightPct = Math.max(28, Math.min(94, Math.round(o.modulesMaxHeightPct)));
+    if (Number.isFinite(o.lassoWidth)) UI.lassoWidth = Math.max(300, Math.min(620, Math.round(o.lassoWidth)));
+    if (Number.isFinite(o.lassoHeight)) UI.lassoHeight = Math.max(320, Math.min(760, Math.round(o.lassoHeight)));
+    if (o.lassoPos && typeof o.lassoPos === 'object' && Number.isFinite(Number(o.lassoPos.left)) && Number.isFinite(Number(o.lassoPos.top))) {
+      UI.lassoPos = { left: Math.round(Number(o.lassoPos.left)), top: Math.round(Number(o.lassoPos.top)) };
+    }
     if (Number.isFinite(o.fontScale)) UI.fontScale = Math.max(0.85, Math.min(1.25, o.fontScale));
     if (Number.isFinite(o.badgeScale)) UI.badgeScale = Math.max(0.65, Math.min(1.30, Number(o.badgeScale.toFixed(2))));
     if (['serif', 'scroll', 'glass', 'clean'].includes(o.badgeTheme)) UI.badgeTheme = o.badgeTheme;
@@ -182,6 +187,7 @@ function saveUiPrefs(host, UI) {
       toolbarOrientation: UI.toolbarOrientation,
       textFloatFontSize: UI.textFloatFontSize, realismMode: UI.realismMode, weatherBracket: UI.weatherBracket,
       memoWidthPct: UI.memoWidthPct, memoHeightPct: UI.memoHeightPct, covenantSigned: UI.covenantSigned,
+      lassoWidth: UI.lassoWidth, lassoHeight: UI.lassoHeight, lassoPos: UI.lassoPos || null,
       windowScales: UI.windowScales, hudLayout: UI.hudPos
     }));
   } catch (e) { /* ignore */ }

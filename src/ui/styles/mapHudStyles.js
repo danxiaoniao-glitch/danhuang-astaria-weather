@@ -592,6 +592,15 @@ function getAwMapHudCss() {
         overflow: hidden;
         flex-direction: column;
       }
+      .aw-geo-dev-dock .aw-subreg-head {
+        cursor: move;
+        user-select: none;
+      }
+      .aw-geo-dev-dock .aw-subreg-head button,
+      .aw-geo-dev-dock .aw-subreg-head .aw-chip,
+      .aw-geo-dev-dock .aw-subreg-head .aw-close-btn {
+        cursor: pointer;
+      }
       .aw-lasso-hit {
         position: absolute; inset: 0; left: 0; top: 0; width: 100%; height: 100%;
         z-index: 8915; pointer-events: none; user-select: none;

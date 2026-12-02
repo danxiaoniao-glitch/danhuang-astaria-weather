@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '1.6.2-player-d7653049';
+  const ASTARIA_BUILD_TOKEN = '1.6.2-player-22aa1e75';
 
 // ---- poolKernel.js ----
 // Domain-independent pool policy, weighted selection and floor history.
@@ -10713,7 +10713,7 @@ function createInitialUiState(defaultBracket) {
     detailCard: null, codexModal: null, subRegPop: null, geoSvg: null, refEls: [], mapMarkers: [], mapMarkersLoaded: false, transformMode: 'none', markerById: {}, markerIdx: {},
     subRegHighlightOn: false, activeHighlightSubId: '', activeHighlightRegionAll: false, continentalMeshOn: false,
     lassoOpen: false, lassoMode: false, lassoPanMode: false, lassoSpaceHeld: false, geoAuditMode: false,
-    lassoHitLayer: null, lassoDock: null, lassoWidth: 376, lassoHeight: 520,
+    lassoHitLayer: null, lassoDock: null, lassoWidth: 376, lassoHeight: 520, lassoPos: null,
     placeNamesById: {}, k: 0, ox: 0, oy: 0, estimated: false, estSize: null, msgId: null,
     snapshot: null, selectedRegionId: null, forecastMode: false, settingsOpen: false, modulesOpen: false,
     subRegOpen: false, subRegRegionId: '', detailSubRegionMap: {}, toolbarCollapsed: true,
@@ -10772,6 +10772,11 @@ function loadUiPrefs(host, UI, helpers) {
     if (Number.isFinite(o.settingsMaxHeightPct)) UI.settingsMaxHeightPct = Math.max(28, Math.min(94, Math.round(o.settingsMaxHeightPct)));
     if (Number.isFinite(o.modulesWidth)) UI.modulesWidth = Math.max(240, Math.min(560, Math.round(o.modulesWidth)));
     if (Number.isFinite(o.modulesMaxHeightPct)) UI.modulesMaxHeightPct = Math.max(28, Math.min(94, Math.round(o.modulesMaxHeightPct)));
+    if (Number.isFinite(o.lassoWidth)) UI.lassoWidth = Math.max(300, Math.min(620, Math.round(o.lassoWidth)));
+    if (Number.isFinite(o.lassoHeight)) UI.lassoHeight = Math.max(320, Math.min(760, Math.round(o.lassoHeight)));
+    if (o.lassoPos && typeof o.lassoPos === 'object' && Number.isFinite(Number(o.lassoPos.left)) && Number.isFinite(Number(o.lassoPos.top))) {
+      UI.lassoPos = { left: Math.round(Number(o.lassoPos.left)), top: Math.round(Number(o.lassoPos.top)) };
+    }
     if (Number.isFinite(o.fontScale)) UI.fontScale = Math.max(0.85, Math.min(1.25, o.fontScale));
     if (Number.isFinite(o.badgeScale)) UI.badgeScale = Math.max(0.65, Math.min(1.30, Number(o.badgeScale.toFixed(2))));
     if (['serif', 'scroll', 'glass', 'clean'].includes(o.badgeTheme)) UI.badgeTheme = o.badgeTheme;
@@ -10816,6 +10821,7 @@ function saveUiPrefs(host, UI) {
       toolbarOrientation: UI.toolbarOrientation,
       textFloatFontSize: UI.textFloatFontSize, realismMode: UI.realismMode, weatherBracket: UI.weatherBracket,
       memoWidthPct: UI.memoWidthPct, memoHeightPct: UI.memoHeightPct, covenantSigned: UI.covenantSigned,
+      lassoWidth: UI.lassoWidth, lassoHeight: UI.lassoHeight, lassoPos: UI.lassoPos || null,
       windowScales: UI.windowScales, hudLayout: UI.hudPos
     }));
   } catch (e) { /* ignore */ }
@@ -12587,6 +12593,15 @@ function getAwMapHudCss() {
         padding: 0;
         overflow: hidden;
         flex-direction: column;
+      }
+      .aw-geo-dev-dock .aw-subreg-head {
+        cursor: move;
+        user-select: none;
+      }
+      .aw-geo-dev-dock .aw-subreg-head button,
+      .aw-geo-dev-dock .aw-subreg-head .aw-chip,
+      .aw-geo-dev-dock .aw-subreg-head .aw-close-btn {
+        cursor: pointer;
       }
       .aw-lasso-hit {
         position: absolute; inset: 0; left: 0; top: 0; width: 100%; height: 100%;
@@ -27676,6 +27691,11 @@ function createMapHudPanels(ctx) {
       : '';
     const hlOn = Boolean(UI.subRegHighlightOn && (UI.activeHighlightSubId || UI.activeHighlightRegionAll));
     const meshOn = Boolean(UI.continentalMeshOn);
+    const prevListEl = pop.querySelector ? pop.querySelector('.aw-subreg-list') : null;
+    const prevTabsEl = pop.querySelector ? pop.querySelector('.aw-subreg-tabs') : null;
+    const prevListScrollTop = prevListEl ? (prevListEl.scrollTop || 0) : 0;
+    const prevTabsScrollLeft = prevTabsEl ? (prevTabsEl.scrollLeft || 0) : 0;
+
     pop.innerHTML = `<div class="aw-subreg-head">
         <span style="display:inline-flex;align-items:center;gap:5px;font-weight:800;font-size:12px">${renderWeatherIcon(headIconKey, UI.iconMode, 15)}<span>子区天气预报 · ${esc((regObj && regObj.shortName) || '')}</span></span>
         <span style="display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap"><button type="button" class="aw-chip ${hlOn ? 'aw-chip--on' : ''}" data-aw-sr-hl-toggle="1" title="在地图上高亮子区范围包络与归属地标">🗺 地图范围</button><button type="button" class="aw-chip ${meshOn ? 'aw-chip--on' : ''}" data-aw-sr-mesh-toggle="1" title="同屏铺开全大陆 15 大区 50 子区无缝泰森多边形行政区划拼图">🌐 全陆区划</button>${devHeadBtnsHtml}<button type="button" class="aw-close-btn" data-aw-sr-close="1">×</button></span>
@@ -27683,6 +27703,10 @@ function createMapHudPanels(ctx) {
       <div class="aw-subreg-tabs">${tabsHtml}</div>
       <div class="aw-subreg-list">${rowsHtml}</div>
       ${cornerGripHtml('subreg', '自由拖角调整宽高 · 双击还原默认', 'aw-pop-foot')}`;
+    const nextListEl = pop.querySelector ? pop.querySelector('.aw-subreg-list') : null;
+    const nextTabsEl = pop.querySelector ? pop.querySelector('.aw-subreg-tabs') : null;
+    if (nextListEl && prevListScrollTop > 0) nextListEl.scrollTop = prevListScrollTop;
+    if (nextTabsEl && prevTabsScrollLeft > 0) nextTabsEl.scrollLeft = prevTabsScrollLeft;
     const subRegResizeGrip = pop.querySelector('[data-aw-resize="subreg"]');
     bindCornerResizeGrip(makeGripCtx(), subRegResizeGrip, pop, {
       hudKey: 'subreg',
