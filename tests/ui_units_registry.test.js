@@ -3715,6 +3715,181 @@ runTest('Batch E3 :: SubRegion Map Range Highlight & Dev Lasso Tool (5 Quantitat
   }
 });
 
+runTest('Batch E3 :: Seamless 50-SubRegion Voronoi Tiling, OverlayHost-Null Recovery, Capture Interception & Shared-Edge Linked Drag', 'validates 50-cell Voronoi area sum=1.0 (<1e-6), 20x20=400 grid unique ownership, overlayHost:null marker+transform recovery, capture-phase pointerdown interception on anchor, shared-edge linked vertex drag area conservation, and closed-state click-to-switch subregion', () => {
+  const { REGIONS } = require('../src/regions');
+  const {
+    setupMapRefs,
+    resolveLiveMapTransform,
+    normToCanvasPx
+  } = require('../src/ui/host/docBridge');
+  const {
+    pointInPolygon,
+    awGeoPolygonArea,
+    awGeoComputeVoronoiCells,
+    createMapSubRegionHighlight
+  } = require('../src/ui/map/mapSubRegionHighlight');
+  const { createMapDevLassoTool } = require('../src/ui/map/mapDevLassoTool');
+
+  // 1. Voronoi 50-cell mathematical invariants: exact 50 convex polygons, total area = 1.0 (< 1e-6), 400 grid points unique ownership
+  const sampleMarkers = [
+    { name: '白港', nx: 0.552, ny: 0.242 },
+    { name: '挽歌堡', nx: 0.120, ny: 0.880 }, // distant outlier (>0.18 from nosgard) must be filtered out
+    { name: '阿斯塔利亚帝都', nx: 0.500, ny: 0.500 }
+  ];
+  const cells = awGeoComputeVoronoiCells(REGIONS, sampleMarkers);
+  assert.strictEqual(cells.length, 50, 'generates exact 50 Voronoi cells for all 50 subregions');
+  let areaSum = 0;
+  cells.forEach((cell, idx) => {
+    assert.ok(Array.isArray(cell.polygon) && cell.polygon.length >= 3, `cell #${idx} (${cell.id}) has >= 3 vertices`);
+    const a = awGeoPolygonArea(cell.polygon);
+    assert.ok(Number.isFinite(a) && a > 0, `cell #${idx} (${cell.id}) has positive finite area ${a}`);
+    areaSum += a;
+  });
+  assert.ok(Math.abs(areaSum - 1.0) < 1e-6, `50 Voronoi cells total area ${areaSum} must equal 1.0 within 1e-6`);
+
+  for (let ix = 0; ix < 20; ix++) {
+    for (let iy = 0; iy < 20; iy++) {
+      const px = (ix + 0.5) / 20 + 0.000137;
+      const py = (iy + 0.5) / 20 + 0.000219;
+      const hits = cells.filter(c => pointInPolygon([px, py], c.polygon, 0));
+      assert.strictEqual(hits.length, 1, `grid sample (${px.toFixed(4)}, ${py.toFixed(4)}) must belong to exactly 1 Voronoi cell, got ${hits.length}`);
+    }
+  }
+
+  // 2. overlayHost: null recovery (simulating native geography script altering DOM) + 4-tier transform solver
+  const doc = createMockDocument();
+  const anchor = doc.createElement('div');
+  const canvas = doc.createElement('div');
+  canvas.clientWidth = 1200;
+  canvas.clientHeight = 800;
+  canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1200, height: 800 });
+  anchor.appendChild(canvas);
+
+  const mockHost = {
+    document: doc,
+    getVariables: () => ({
+      map_markers: [
+        { id: 'mk_1', name: '白港', group: '诺斯加德', position: { nx: 0.552, ny: 0.242 } },
+        { id: 'mk_2', name: '寒渊港', group: '诺斯加德', position: { nx: 0.520, ny: 0.180 } }
+      ]
+    })
+  };
+  const UI = {
+    doc,
+    canvas,
+    overlayHost: null, // explicitly null!
+    mapMarkers: [],
+    mapMarkersLoaded: false,
+    transformMode: 'none',
+    k: 0,
+    ox: 0,
+    oy: 0,
+    lassoOpen: false,
+    lassoMode: false,
+    geoAuditMode: false
+  };
+
+  setupMapRefs(mockHost, UI);
+  assert.strictEqual(UI.mapMarkersLoaded, true, 'setupMapRefs sets mapMarkersLoaded=true even when overlayHost is null');
+  assert.strictEqual(UI.mapMarkers.length, 2, 'UI.mapMarkers loads all markers even when overlayHost is null');
+
+  const solved = resolveLiveMapTransform(mockHost, UI, 4864, 2774);
+  assert.strictEqual(solved, true, 'resolveLiveMapTransform succeeds in Tier 4 when overlayHost is null');
+  assert.ok(UI.k > 0, `UI.k must be > 0, got ${UI.k}`);
+  assert.strictEqual(UI.transformMode, 'estimated-fit');
+
+  // Also test Tier 1 (OSD Viewer viewport direct read)
+  mockHost.viewer = {
+    viewport: {
+      imageToViewerElementCoordinates: pt => ({ x: pt.x * 0.4 + 25, y: pt.y * 0.4 + 12 })
+    }
+  };
+  resolveLiveMapTransform(mockHost, UI, 4864, 2774);
+  assert.strictEqual(UI.transformMode, 'osd-viewport', 'Tier 1 OSD viewport direct read takes priority when viewer is present');
+  assert.ok(Math.abs(UI.k - 0.4) < 1e-6 && UI.ox === 25 && UI.oy === 12);
+
+  // 3. #__aw_lasso_hit__ mounted on anchor + capture-phase pointerdown interception + closed-state click-to-switch subregion
+  const toolCtx = {
+    UI,
+    host: mockHost,
+    imgW: 4864,
+    imgH: 2774,
+    toCanvasPx: (nx, ny) => normToCanvasPx(UI, nx, ny, 4864, 2774),
+    syncNow: () => resolveLiveMapTransform(mockHost, UI, 4864, 2774)
+  };
+  const hlCtrl = createMapSubRegionHighlight(toolCtx);
+  toolCtx.subRegionHighlight = hlCtrl;
+  const lassoCtrl = createMapDevLassoTool(toolCtx);
+  toolCtx.geoDevTool = lassoCtrl;
+
+  hlCtrl.ensureGeoSvgLayer();
+  lassoCtrl.ensureLayers(canvas, anchor, doc);
+  assert.strictEqual(UI.lassoHitLayer.parentElement, anchor, '#__aw_lasso_hit__ is mounted on anchor (canvas.parentElement), not inside canvas');
+
+  lassoCtrl.openTool('lasso', 'nosgard', 'nosgard_whiteport');
+  lassoCtrl.renderDock(true);
+  assert.strictEqual(lassoCtrl.state.subRegionId, 'nosgard_whiteport');
+  assert.strictEqual(lassoCtrl.state.closed, true, 'starts with closed Voronoi polygon');
+
+  // Find a neighboring cell (e.g. nosgard_windcut) and click its centroid on #__aw_lasso_hit__
+  const windcutCell = cells.find(c => c.id === 'nosgard_windcut');
+  const [wcX, wcY] = normToCanvasPx(UI, windcutCell.centroid[0], windcutCell.centroid[1], 4864, 2774);
+  let propagationStopped = false;
+  const fireHitPointerDown = (clientX, clientY) => {
+    const fns = (UI.lassoHitLayer._listeners && UI.lassoHitLayer._listeners.pointerdown) || [];
+    fns.forEach(fn => fn({
+      button: 0,
+      pointerId: 1,
+      clientX,
+      clientY,
+      stopPropagation() { propagationStopped = true; },
+      stopImmediatePropagation() { propagationStopped = true; },
+      preventDefault() {}
+    }));
+  };
+  fireHitPointerDown(wcX, wcY);
+  assert.strictEqual(propagationStopped, true, '#__aw_lasso_hit__ capture listener immediately stops event propagation before OSD tracker');
+  assert.strictEqual(lassoCtrl.state.subRegionId, 'nosgard_windcut', 'clicking inside neighboring polygon in closed state seamlessly switches active subregion to nosgard_windcut');
+
+  // 4. Shared-Edge Linked Vertex Drag (🧲 共边联动): dragging a shared vertex between two adjacent Voronoi cells preserves combined area
+  const activePoly = lassoCtrl.getEffectivePolygonForSub('nosgard_windcut');
+  let sharedVtxIdx = -1;
+  let neighborCell = null;
+  for (let vi = 0; vi < activePoly.length && sharedVtxIdx < 0; vi++) {
+    const v = activePoly[vi];
+    // Pick an interior shared vertex (not on the [0,1] outer border)
+    if (v[0] <= 0.01 || v[0] >= 0.99 || v[1] <= 0.01 || v[1] >= 0.99) continue;
+    for (const c of cells) {
+      if (c.id === 'nosgard_windcut') continue;
+      const nPoly = lassoCtrl.getEffectivePolygonForSub(c.id);
+      if (nPoly.some(nv => Math.hypot(nv[0] - v[0], nv[1] - v[1]) <= 6e-4)) {
+        sharedVtxIdx = vi;
+        neighborCell = c;
+        break;
+      }
+    }
+  }
+  assert.ok(sharedVtxIdx >= 0 && neighborCell, 'found an interior shared vertex between nosgard_windcut and a neighboring Voronoi cell');
+
+  // Find all cells sharing that vertex before drag
+  const origV = [activePoly[sharedVtxIdx][0], activePoly[sharedVtxIdx][1]];
+  const sharingIds = cells
+    .filter(c => lassoCtrl.getEffectivePolygonForSub(c.id).some(nv => Math.hypot(nv[0] - origV[0], nv[1] - origV[1]) <= 6e-4))
+    .map(c => c.id);
+  const areaBefore = sharingIds.reduce((s, id) => s + awGeoPolygonArea(lassoCtrl.getEffectivePolygonForSub(id)), 0);
+
+  const movedV = [Number((origV[0] + 0.004).toFixed(4)), Number((origV[1] - 0.003).toFixed(4))];
+  const affectedIds = lassoCtrl.dragVertexWithSharedLink(sharedVtxIdx, movedV);
+  assert.ok(affectedIds.includes('nosgard_windcut') && affectedIds.includes(neighborCell.id), 'dragVertexWithSharedLink updates both active cell and shared neighbor cell');
+
+  const areaAfter = sharingIds.reduce((s, id) => s + awGeoPolygonArea(lassoCtrl.getEffectivePolygonForSub(id)), 0);
+  assert.ok(Math.abs(areaAfter - areaBefore) < 1e-6, `combined area of cells sharing the dragged vertex stays conserved (${areaBefore} vs ${areaAfter})`);
+  sharingIds.forEach(id => {
+    const polyAfter = lassoCtrl.getEffectivePolygonForSub(id);
+    assert.ok(polyAfter.some(nv => Math.hypot(nv[0] - movedV[0], nv[1] - movedV[1]) < 1e-6), `cell ${id} updated its shared vertex to movedV without gap`);
+  });
+});
+
 // ---------------------------------------------------------------------------
 // Summary
 // ---------------------------------------------------------------------------

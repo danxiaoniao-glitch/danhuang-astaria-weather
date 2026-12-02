@@ -485,7 +485,7 @@ function createMapHudPanels(ctx) {
 
     const extraAxisDims = buildExtraAxisDimensions(snap);
     const extraAxisSig = extraAxisDims.map(d => `${d.id}:${d.displayValue}`).join(',');
-    const hlSig = `${Boolean(UI.subRegHighlightOn)}:${UI.activeHighlightSubId || ''}:${Boolean(UI.activeHighlightRegionAll)}`;
+    const hlSig = `${Boolean(UI.subRegHighlightOn)}:${UI.activeHighlightSubId || ''}:${Boolean(UI.activeHighlightRegionAll)}:${Boolean(UI.continentalMeshOn)}`;
     const key = `${targetRid}|${UI.msgId}|${UI.iconMode}|${extraAxisSig}|${hlSig}|${subRows.map(s => `${s.id}:${s.base && s.base.label}:${s.special && s.special.name}:${s.isHere}:${Boolean(s.notes)}`).join(',')}`;
     if (!forceRebuild && pop._awKey === key) return;
     pop._awKey = key;
@@ -538,9 +538,10 @@ function createMapHudPanels(ctx) {
       ? c.geoDevTool.renderSubRegHeadBtnsHtml()
       : '';
     const hlOn = Boolean(UI.subRegHighlightOn && (UI.activeHighlightSubId || UI.activeHighlightRegionAll));
+    const meshOn = Boolean(UI.continentalMeshOn);
     pop.innerHTML = `<div class="aw-subreg-head">
         <span style="display:inline-flex;align-items:center;gap:5px;font-weight:800;font-size:12px">${renderWeatherIcon(headIconKey, UI.iconMode, 15)}<span>子区天气预报 · ${esc((regObj && regObj.shortName) || '')}</span></span>
-        <span style="display:inline-flex;align-items:center;gap:4px"><button type="button" class="aw-chip ${hlOn ? 'aw-chip--on' : ''}" data-aw-sr-hl-toggle="1" title="在地图上高亮子区范围包络与归属地标">🗺 地图范围</button>${devHeadBtnsHtml}<button type="button" class="aw-close-btn" data-aw-sr-close="1">×</button></span>
+        <span style="display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap"><button type="button" class="aw-chip ${hlOn ? 'aw-chip--on' : ''}" data-aw-sr-hl-toggle="1" title="在地图上高亮子区范围包络与归属地标">🗺 地图范围</button><button type="button" class="aw-chip ${meshOn ? 'aw-chip--on' : ''}" data-aw-sr-mesh-toggle="1" title="同屏铺开全大陆 15 大区 50 子区无缝泰森多边形行政区划拼图">🌐 全陆区划</button>${devHeadBtnsHtml}<button type="button" class="aw-close-btn" data-aw-sr-close="1">×</button></span>
       </div>
       <div class="aw-subreg-tabs">${tabsHtml}</div>
       <div class="aw-subreg-list">${rowsHtml}</div>
@@ -567,6 +568,7 @@ function createMapHudPanels(ctx) {
         UI.subRegHighlightOn = false;
         UI.activeHighlightSubId = '';
         UI.activeHighlightRegionAll = false;
+        UI.continentalMeshOn = false;
         renderAll(true);
       };
     }
@@ -574,13 +576,25 @@ function createMapHudPanels(ctx) {
     if (hlToggleBtn) {
       hlToggleBtn.onclick = ev => {
         ev.stopPropagation();
-        if (UI.subRegHighlightOn && (UI.activeHighlightSubId || UI.activeHighlightRegionAll)) {
+        if (UI.subRegHighlightOn && (UI.activeHighlightSubId || UI.activeHighlightRegionAll) && !UI.continentalMeshOn) {
           UI.subRegHighlightOn = false;
           UI.activeHighlightSubId = '';
           UI.activeHighlightRegionAll = false;
         } else {
+          UI.continentalMeshOn = false;
           UI.subRegHighlightOn = true;
           if (!UI.activeHighlightSubId) UI.activeHighlightRegionAll = true;
+        }
+        renderAll(true);
+      };
+    }
+    const meshToggleBtn = pop.querySelector('[data-aw-sr-mesh-toggle="1"]');
+    if (meshToggleBtn) {
+      meshToggleBtn.onclick = ev => {
+        ev.stopPropagation();
+        UI.continentalMeshOn = !UI.continentalMeshOn;
+        if (UI.continentalMeshOn) {
+          UI.subRegHighlightOn = true;
         }
         renderAll(true);
       };

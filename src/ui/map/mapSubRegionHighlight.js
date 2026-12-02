@@ -1,5 +1,5 @@
-// Shared SubRegion Map Range Highlight, Rounded Convex Hull Envelope Geometry,
-// Explicit Marker Attribution & #__aw_geo_svg__ Layer Controller (Player + Dev).
+// Shared SubRegion Map Range Highlight, Seamless 50-SubRegion Voronoi Tiling,
+// Rounded Convex Hull Envelope Geometry, Explicit Marker Attribution & #__aw_geo_svg__ Controller.
 
 const { esc, norm, stripParen, clampUi } = require('../host/domUtils');
 const { REGIONS, REGION_BY_ID, SUBREGION_BY_ID } = require('../../regions');
@@ -14,6 +14,36 @@ const AW_GEO_PALETTE = [
   { stroke: '#e11d48', fill: 'rgba(244, 63, 94, 0.16)', badge: '#be123c' },
   { stroke: '#0d9488', fill: 'rgba(20, 184, 166, 0.17)', badge: '#0f766e' }
 ];
+
+const AW_REGION_COLOR_FAMILIES = {
+  augustium: { stroke: '#d97706', h: 42, s: 92, l: 52 },
+  nosgard: { stroke: '#dc2626', h: 0, s: 78, l: 56 },
+  bernes_fog: { stroke: '#2563eb', h: 217, s: 85, l: 56 },
+  exile_frozen: { stroke: '#0891b2', h: 190, s: 82, l: 46 },
+  frost_ridge: { stroke: '#4f46e5', h: 238, s: 68, l: 58 },
+  vania_peaks: { stroke: '#9333ea', h: 272, s: 76, l: 58 },
+  beast_steppe: { stroke: '#65a30d', h: 84, s: 72, l: 44 },
+  storm_desert: { stroke: '#ea580c', h: 22, s: 88, l: 52 },
+  dragon_spine: { stroke: '#be123c', h: 345, s: 76, l: 48 },
+  kemosh: { stroke: '#9a3412', h: 16, s: 75, l: 38 },
+  elven_court: { stroke: '#059669', h: 158, s: 82, l: 40 },
+  endless_trees: { stroke: '#0d9488', h: 173, s: 76, l: 38 },
+  wailing_swamp: { stroke: '#6d28d9', h: 262, s: 62, l: 48 },
+  sahra: { stroke: '#ca8a04', h: 48, s: 90, l: 46 },
+  solentis: { stroke: '#0284c7', h: 200, s: 88, l: 48 }
+};
+
+function awGeoGetSubRegionColorStyle(regionId, subIdx = 0, isPrimary = false) {
+  const fam = AW_REGION_COLOR_FAMILIES[regionId] || AW_REGION_COLOR_FAMILIES.augustium;
+  const alphaBase = isPrimary ? 0.28 : (0.18 + (subIdx % 4) * 0.025);
+  const lightShift = ((subIdx % 3) - 1) * 4;
+  const l = Math.max(24, Math.min(72, fam.l + lightShift));
+  return {
+    stroke: fam.stroke,
+    fill: `hsla(${fam.h}, ${fam.s}%, ${l}%, ${alphaBase.toFixed(3)})`,
+    dimFill: `hsla(${fam.h}, ${fam.s}%, ${l}%, 0.15)`
+  };
+}
 
 let awGeoOptionalDevExtensionFactory = null;
 
@@ -79,6 +109,245 @@ function awGeoPointInPolygon(point, polygon, eps = 1.5e-4) {
     if (intersect) inside = !inside;
   }
   return inside;
+}
+
+function awGeoPolygonArea(polygon) {
+  if (!Array.isArray(polygon) || polygon.length < 3) return 0;
+  let sum = 0;
+  for (let i = 0, n = polygon.length; i < n; i++) {
+    const p1 = awGeoExtractXY(polygon[i]);
+    const p2 = awGeoExtractXY(polygon[(i + 1) % n]);
+    if (!p1 || !p2) continue;
+    sum += (p1[0] * p2[1] - p2[0] * p1[1]);
+  }
+  return Math.abs(sum) * 0.5;
+}
+
+function awGeoPolygonCentroid(polygon) {
+  if (!Array.isArray(polygon) || !polygon.length) return [0.5, 0.5];
+  const pts = polygon.map(awGeoExtractXY).filter(Boolean);
+  if (!pts.length) return [0.5, 0.5];
+  if (pts.length < 3) {
+    const sx = pts.reduce((s, p) => s + p[0], 0) / pts.length;
+    const sy = pts.reduce((s, p) => s + p[1], 0) / pts.length;
+    return [sx, sy];
+  }
+  let area2 = 0, cx = 0, cy = 0;
+  for (let i = 0, n = pts.length; i < n; i++) {
+    const [x1, y1] = pts[i];
+    const [x2, y2] = pts[(i + 1) % n];
+    const cross = x1 * y2 - x2 * y1;
+    area2 += cross;
+    cx += (x1 + x2) * cross;
+    cy += (y1 + y2) * cross;
+  }
+  if (Math.abs(area2) < 1e-9) {
+    const sx = pts.reduce((s, p) => s + p[0], 0) / pts.length;
+    const sy = pts.reduce((s, p) => s + p[1], 0) / pts.length;
+    return [sx, sy];
+  }
+  return [cx / (3 * area2), cy / (3 * area2)];
+}
+
+// Sutherland-Hodgman half-plane clip: keep { (x, y) | a*x + b*y <= c }
+function awGeoClipPolygonHalfPlane(polygon, a, b, c) {
+  if (!Array.isArray(polygon) || polygon.length < 3) return [];
+  const out = [];
+  const n = polygon.length;
+  const EPS = 1e-11;
+
+  for (let i = 0; i < n; i++) {
+    const P = polygon[i];
+    const Q = polygon[(i + 1) % n];
+    const dP = a * P[0] + b * P[1] - c;
+    const dQ = a * Q[0] + b * Q[1] - c;
+    const inP = dP <= EPS;
+    const inQ = dQ <= EPS;
+
+    if (inP && inQ) {
+      out.push(Q);
+    } else if (inP && !inQ) {
+      const denom = dP - dQ;
+      const t = Math.abs(denom) > 1e-15 ? (dP / denom) : 0.5;
+      out.push([P[0] + t * (Q[0] - P[0]), P[1] + t * (Q[1] - P[1])]);
+    } else if (!inP && inQ) {
+      const denom = dP - dQ;
+      const t = Math.abs(denom) > 1e-15 ? (dP / denom) : 0.5;
+      out.push([P[0] + t * (Q[0] - P[0]), P[1] + t * (Q[1] - P[1])]);
+      out.push(Q);
+    }
+  }
+
+  if (out.length < 3) return [];
+  const dedup = [];
+  for (let i = 0; i < out.length; i++) {
+    const cur = out[i];
+    const prev = dedup.length ? dedup[dedup.length - 1] : out[out.length - 1];
+    if (Math.hypot(cur[0] - prev[0], cur[1] - prev[1]) > 1e-9) {
+      dedup.push(cur);
+    }
+  }
+  return dedup.length >= 3 ? dedup : [];
+}
+
+function awGeoDoesMarkerMatchKeyword(marker, kw) {
+  if (!marker || !kw) return false;
+  const rawName = String(marker.name || '').trim();
+  const rawStem = String(marker.stem || stripParen(rawName)).trim();
+  const kStr = String(kw || '').trim();
+  const kStem = stripParen(kStr);
+  if (!rawName || !kStr) return false;
+
+  const nName = marker.normName || norm(rawName);
+  const nStem = marker.normStem || norm(rawStem);
+  const nKw = norm(kStr);
+  const nKwStem = norm(kStem);
+  if (!nName || !nKw) return false;
+
+  if (nName === nKw || nStem === nKw || nName === nKwStem || nStem === nKwStem) return true;
+  if (rawName.includes(kStr) || (rawStem && rawStem.includes(kStr))) return true;
+  if (nStem.length >= 2 && (kStr.includes(rawStem) || nKw.includes(nStem))) return true;
+  return false;
+}
+
+function awGeoComputeSubRegionSeeds(regionsList, markersList) {
+  const regs = Array.isArray(regionsList) && regionsList.length ? regionsList : REGIONS;
+  const markers = Array.isArray(markersList) ? markersList : [];
+  const seeds = [];
+
+  regs.forEach(reg => {
+    const rx = Number.isFinite(Number(reg.nx)) ? Number(reg.nx) : 0.5;
+    const ry = Number.isFinite(Number(reg.ny)) ? Number(reg.ny) : 0.5;
+    const subs = Array.isArray(reg.subRegions) ? reg.subRegions : [];
+    const K = Math.max(1, subs.length);
+
+    subs.forEach((sr, m) => {
+      const kws = Array.isArray(sr.keywords) && sr.keywords.length ? sr.keywords : [sr.name];
+      const trusted = markers.filter(mk => {
+        if (!mk || mk.nx == null || mk.ny == null) return false;
+        if (!kws.some(kw => awGeoDoesMarkerMatchKeyword(mk, kw))) return false;
+        return Math.hypot(Number(mk.nx) - rx, Number(mk.ny) - ry) <= 0.18;
+      });
+
+      let sx, sy;
+      if (trusted.length >= 1) {
+        const xs = trusted.map(t => Number(t.nx)).sort((a, b) => a - b);
+        const ys = trusted.map(t => Number(t.ny)).sort((a, b) => a - b);
+        const mid = Math.floor(trusted.length / 2);
+        const medX = trusted.length % 2 === 1 ? xs[mid] : 0.5 * (xs[mid - 1] + xs[mid]);
+        const medY = trusted.length % 2 === 1 ? ys[mid] : 0.5 * (ys[mid - 1] + ys[mid]);
+        sx = 0.88 * medX + 0.12 * rx;
+        sy = 0.88 * medY + 0.12 * ry;
+      } else {
+        const theta = -Math.PI / 2 + (2 * Math.PI * m) / K;
+        sx = rx + 0.032 * Math.cos(theta);
+        sy = ry + 0.032 * Math.sin(theta);
+      }
+
+      seeds.push({
+        id: sr.id,
+        name: sr.name,
+        regionId: reg.id,
+        subIdx: m,
+        sx: clampUi(sx, 0.02, 0.98),
+        sy: clampUi(sy, 0.02, 0.98)
+      });
+    });
+  });
+
+  // Step 3: Minimum distance repulsion (< 0.012 -> push apart to 0.014)
+  for (let pass = 0; pass < 8; pass++) {
+    let moved = false;
+    for (let i = 0; i < seeds.length; i++) {
+      for (let j = i + 1; j < seeds.length; j++) {
+        const a = seeds[i], b = seeds[j];
+        let dx = b.sx - a.sx;
+        let dy = b.sy - a.sy;
+        let dist = Math.hypot(dx, dy);
+        if (dist < 0.012) {
+          moved = true;
+          if (dist < 1e-7) {
+            const ang = (i * 1.6180339 + j * 0.754877) * Math.PI * 2;
+            dx = Math.cos(ang);
+            dy = Math.sin(ang);
+            dist = 1;
+          }
+          const ux = dx / dist;
+          const uy = dy / dist;
+          const halfPush = 0.5 * (0.014 - (dist === 1 && b.sx === a.sx ? 0 : dist));
+          a.sx = clampUi(a.sx - ux * halfPush, 0.015, 0.985);
+          a.sy = clampUi(a.sy - uy * halfPush, 0.015, 0.985);
+          b.sx = clampUi(b.sx + ux * halfPush, 0.015, 0.985);
+          b.sy = clampUi(b.sy + uy * halfPush, 0.015, 0.985);
+        }
+      }
+    }
+    if (!moved) break;
+  }
+
+  return seeds;
+}
+
+let awGeoCachedVoronoiSig = '';
+let awGeoCachedVoronoiResult = null;
+
+function awGeoComputeVoronoiCells(regionsList, markersList) {
+  const regs = Array.isArray(regionsList) && regionsList.length ? regionsList : REGIONS;
+  const markers = Array.isArray(markersList) ? markersList : [];
+  const isDefaultRegs = regs === REGIONS;
+  const sig = isDefaultRegs
+    ? `${markers.length}:${markers.slice(0, 12).map(m => `${m.name}@${m.nx},${m.ny}`).join('|')}`
+    : '';
+  if (isDefaultRegs && sig && awGeoCachedVoronoiSig === sig && awGeoCachedVoronoiResult) {
+    return awGeoCachedVoronoiResult;
+  }
+
+  const seeds = awGeoComputeSubRegionSeeds(regs, markers);
+  const cells = [];
+  const byId = {};
+  let totalArea = 0;
+
+  for (let i = 0; i < seeds.length; i++) {
+    const si = seeds[i];
+    const xi = si.sx, yi = si.sy;
+    const ri2 = xi * xi + yi * yi;
+    let poly = [[0, 0], [1, 0], [1, 1], [0, 1]];
+
+    for (let j = 0; j < seeds.length; j++) {
+      if (i === j) continue;
+      const sj = seeds[j];
+      const xj = sj.sx, yj = sj.sy;
+      const a = 2 * (xj - xi);
+      const b = 2 * (yj - yi);
+      const c = (xj * xj + yj * yj) - ri2;
+      poly = awGeoClipPolygonHalfPlane(poly, a, b, c);
+      if (poly.length < 3) break;
+    }
+
+    const area = awGeoPolygonArea(poly);
+    const centroid = awGeoPolygonCentroid(poly);
+    totalArea += area;
+    byId[si.id] = poly;
+    cells.push({
+      id: si.id,
+      name: si.name,
+      regionId: si.regionId,
+      subIdx: si.subIdx,
+      seed: [xi, yi],
+      polygon: poly,
+      vertices: poly,
+      area,
+      centroid
+    });
+  }
+
+  cells.byId = byId;
+  cells.totalArea = totalArea;
+  if (isDefaultRegs && sig) {
+    awGeoCachedVoronoiSig = sig;
+    awGeoCachedVoronoiResult = cells;
+  }
+  return cells;
 }
 
 function awGeoComputeConvexHull(rawPoints) {
@@ -162,7 +431,6 @@ function awGeoRoundedHullPath(hullPts, r) {
   if (m === 1) return awGeoCirclePath(hullPts[0][0], hullPts[0][1], rad);
   if (m === 2) return awGeoCapsulePath(hullPts[0], hullPts[1], rad);
 
-  // Ensure clockwise orientation in screen space (+x right, +y down)
   let signedArea2 = 0;
   for (let i = 0; i < m; i++) {
     const [x1, y1] = hullPts[i];
@@ -298,26 +566,6 @@ function awGeoComputeSubRegionEnvelopePath(pointsOrOpts, radiusPx, extraOpts) {
   };
 }
 
-function awGeoDoesMarkerMatchKeyword(marker, kw) {
-  if (!marker || !kw) return false;
-  const rawName = String(marker.name || '').trim();
-  const rawStem = String(marker.stem || stripParen(rawName)).trim();
-  const kStr = String(kw || '').trim();
-  const kStem = stripParen(kStr);
-  if (!rawName || !kStr) return false;
-
-  const nName = marker.normName || norm(rawName);
-  const nStem = marker.normStem || norm(rawStem);
-  const nKw = norm(kStr);
-  const nKwStem = norm(kStem);
-  if (!nName || !nKw) return false;
-
-  if (nName === nKw || nStem === nKw || nName === nKwStem || nStem === nKwStem) return true;
-  if (rawName.includes(kStr) || (rawStem && rawStem.includes(kStr))) return true;
-  if (nStem.length >= 2 && (kStr.includes(rawStem) || nKw.includes(nStem))) return true;
-  return false;
-}
-
 function awGeoMatchSubRegionMarkers(subRegion, markers, opts) {
   if (!subRegion || !Array.isArray(markers) || !markers.length) return [];
   const options = opts || {};
@@ -352,7 +600,7 @@ function awGeoLoadDraftsMap(storage) {
 
 function awGeoHasActiveOverlay(UI) {
   if (!UI) return false;
-  if (UI.lassoOpen || UI.lassoMode || UI.geoAuditMode) return true;
+  if (UI.lassoOpen || UI.lassoMode || UI.geoAuditMode || UI.continentalMeshOn) return true;
   if (UI.subRegHighlightOn && (UI.activeHighlightSubId || (UI.activeHighlightRegionAll && (UI.subRegOpen || UI.selectedRegionId)))) {
     return true;
   }
@@ -403,21 +651,26 @@ function createMapSubRegionHighlight(ctx) {
     return UI.geoSvg;
   }
 
-  function resolveEffectiveSubRegionSpec(sr, draftsMap) {
+  function resolveEffectiveSubRegionSpec(sr, draftsMap, voronoiById) {
     if (!sr) return null;
     const draft = draftsMap && draftsMap[sr.id];
-    if (!draft || typeof draft !== 'object') return sr;
+    const vPoly = voronoiById && voronoiById[sr.id];
+    const effectivePolygon = (draft && Array.isArray(draft.polygon) && draft.polygon.length >= 3)
+      ? draft.polygon
+      : ((Array.isArray(sr.polygon) && sr.polygon.length >= 3)
+        ? sr.polygon
+        : (Array.isArray(vPoly) && vPoly.length >= 3 ? vPoly : undefined));
     return Object.assign({}, sr, {
-      name: draft.name || sr.name,
-      keywords: Array.isArray(draft.keywords) ? draft.keywords : sr.keywords,
-      polygon: Array.isArray(draft.polygon) && draft.polygon.length >= 3 ? draft.polygon : sr.polygon
+      name: (draft && draft.name) || sr.name,
+      keywords: (draft && Array.isArray(draft.keywords)) ? draft.keywords : sr.keywords,
+      polygon: effectivePolygon
     });
   }
 
   function getActiveMarkerHighlightSet() {
     const UI = getUI();
     if (!awGeoHasActiveOverlay(UI)) return null;
-    if (c.geoDevTool && typeof c.geoDevTool.getHighlightedMarkerNormSet === 'function') {
+    if (c.geoDevTool && (UI.lassoOpen || UI.lassoMode || UI.geoAuditMode) && typeof c.geoDevTool.getHighlightedMarkerNormSet === 'function') {
       const devSet = c.geoDevTool.getHighlightedMarkerNormSet();
       if (devSet) return devSet;
     }
@@ -425,9 +678,12 @@ function createMapSubRegionHighlight(ctx) {
     const draftsMap = c.geoDevTool && typeof c.geoDevTool.getDraftsMap === 'function'
       ? c.geoDevTool.getDraftsMap()
       : {};
+    const voronoi = awGeoComputeVoronoiCells(REGIONS, markers);
     const targetSubIds = [];
     if (UI.activeHighlightSubId) {
       targetSubIds.push(UI.activeHighlightSubId);
+    } else if (UI.continentalMeshOn) {
+      REGIONS.forEach(r => (r.subRegions || []).forEach(s => targetSubIds.push(s.id)));
     } else if (UI.activeHighlightRegionAll) {
       const rid = UI.subRegRegionId || UI.selectedRegionId || (UI.snapshot && UI.snapshot.currentRegion && UI.snapshot.currentRegion.id) || '';
       const regMeta = REGION_BY_ID[rid];
@@ -439,7 +695,7 @@ function createMapSubRegionHighlight(ctx) {
     targetSubIds.forEach(sid => {
       const baseSr = SUBREGION_BY_ID[sid] || (draftsMap[sid] ? draftsMap[sid] : null);
       if (!baseSr) return;
-      const sr = resolveEffectiveSubRegionSpec(baseSr, draftsMap);
+      const sr = resolveEffectiveSubRegionSpec(baseSr, draftsMap, voronoi.byId);
       const matched = awGeoMatchSubRegionMarkers(sr, markers);
       matched.forEach(m => {
         if (m.normName) hitNames.add(m.normName);
@@ -461,7 +717,6 @@ function createMapSubRegionHighlight(ctx) {
     }
     svg.style.display = 'block';
 
-    // Delegate to dev lasso / audit renderer when dev tool mode is active
     if (c.geoDevTool && (UI.lassoMode || UI.geoAuditMode || UI.lassoOpen) && typeof c.geoDevTool.renderSvgOverlay === 'function') {
       c.geoDevTool.renderSvgOverlay(svg);
       return;
@@ -471,20 +726,46 @@ function createMapSubRegionHighlight(ctx) {
     const draftsMap = c.geoDevTool && typeof c.geoDevTool.getDraftsMap === 'function'
       ? c.geoDevTool.getDraftsMap()
       : {};
+    const voronoi = awGeoComputeVoronoiCells(REGIONS, markers);
     const padR = clampUi(105 * (UI.k || 0.25), 26, 58);
 
     const specsToDraw = [];
-    if (UI.activeHighlightSubId) {
+    if (UI.continentalMeshOn) {
+      REGIONS.forEach(reg => {
+        (reg.subRegions || []).forEach((baseSr, idx) => {
+          const isPrimary = UI.activeHighlightSubId === baseSr.id;
+          specsToDraw.push({
+            sr: resolveEffectiveSubRegionSpec(baseSr, draftsMap, voronoi.byId),
+            subIdx: idx,
+            isPrimary,
+            showLabel: true,
+            showPins: isPrimary
+          });
+        });
+      });
+    } else if (UI.activeHighlightSubId) {
       const baseSr = SUBREGION_BY_ID[UI.activeHighlightSubId] || draftsMap[UI.activeHighlightSubId];
       if (baseSr) {
-        specsToDraw.push({ sr: resolveEffectiveSubRegionSpec(baseSr, draftsMap), colorIdx: 0, isPrimary: true });
+        specsToDraw.push({
+          sr: resolveEffectiveSubRegionSpec(baseSr, draftsMap, voronoi.byId),
+          subIdx: 0,
+          isPrimary: true,
+          showLabel: true,
+          showPins: true
+        });
       }
     } else if (UI.activeHighlightRegionAll) {
       const rid = UI.subRegRegionId || UI.selectedRegionId || (UI.snapshot && UI.snapshot.currentRegion && UI.snapshot.currentRegion.id) || '';
       const regMeta = REGION_BY_ID[rid];
       if (regMeta && Array.isArray(regMeta.subRegions)) {
         regMeta.subRegions.forEach((baseSr, idx) => {
-          specsToDraw.push({ sr: resolveEffectiveSubRegionSpec(baseSr, draftsMap), colorIdx: idx % AW_GEO_PALETTE.length, isPrimary: false });
+          specsToDraw.push({
+            sr: resolveEffectiveSubRegionSpec(baseSr, draftsMap, voronoi.byId),
+            subIdx: idx,
+            isPrimary: false,
+            showLabel: true,
+            showPins: true
+          });
         });
       }
     }
@@ -495,8 +776,8 @@ function createMapSubRegionHighlight(ctx) {
     }
 
     const parts = [];
-    specsToDraw.forEach(({ sr, colorIdx, isPrimary }) => {
-      const pal = AW_GEO_PALETTE[colorIdx % AW_GEO_PALETTE.length];
+    specsToDraw.forEach(({ sr, subIdx, isPrimary, showLabel, showPins }) => {
+      const col = awGeoGetSubRegionColorStyle(sr.regionId, subIdx, isPrimary);
       const matched = awGeoMatchSubRegionMarkers(sr, markers);
       const ptsPx = matched.map(m => toCanvasPx(m.nx, m.ny));
       const polyPx = (Array.isArray(sr.polygon) && sr.polygon.length >= 3)
@@ -506,20 +787,31 @@ function createMapSubRegionHighlight(ctx) {
       const anchorPx = parentReg ? toCanvasPx(parentReg.nx, parentReg.ny) : [120, 120];
       const env = awGeoComputeSubRegionEnvelopePath(ptsPx, padR, { polygonPx: polyPx, anchorPx });
 
-      const dashAttr = env.kind === 'empty-warning' ? ' stroke-dasharray="5,4"' : '';
-      const fillCol = env.kind === 'empty-warning' ? 'rgba(245, 158, 11, 0.06)' : pal.fill;
-      const strokeW = isPrimary ? '2' : '1.5';
+      const dashAttr = env.kind === 'empty-warning' ? ' stroke-dasharray="5,4"' : (isPrimary ? '' : ' stroke-dasharray="4,2"');
+      const fillCol = env.kind === 'empty-warning' ? 'rgba(245, 158, 11, 0.06)' : col.fill;
+      const strokeW = isPrimary ? '2.4' : '1.3';
 
       parts.push(
-        `<path class="aw-geo-envelope aw-geo-envelope--${esc(env.kind)}" data-aw-geo-sub="${esc(sr.id)}" data-aw-geo-kind="${esc(env.kind)}" d="${env.path}" fill="${fillCol}" stroke="${pal.stroke}" stroke-width="${strokeW}" stroke-linejoin="round"${dashAttr}/>`
+        `<path class="aw-geo-envelope aw-geo-envelope--${esc(env.kind)}" data-aw-geo-sub="${esc(sr.id)}" data-aw-geo-kind="${esc(env.kind)}" d="${env.path}" fill="${fillCol}" stroke="${col.stroke}" stroke-width="${strokeW}" stroke-linejoin="round"${dashAttr}/>`
       );
 
-      matched.forEach(m => {
-        const [mx, my] = toCanvasPx(m.nx, m.ny);
+      if (showLabel && Array.isArray(sr.polygon) && sr.polygon.length >= 3) {
+        const [cxNorm, cyNorm] = awGeoPolygonCentroid(sr.polygon);
+        const [cxPx, cyPx] = toCanvasPx(cxNorm, cyNorm);
+        const shortName = String(sr.name || sr.id).split(/[与及·(（]/)[0].slice(0, 7);
         parts.push(
-          `<circle class="aw-geo-pin-halo" data-aw-geo-pin="${esc(m.name)}" cx="${mx.toFixed(1)}" cy="${my.toFixed(1)}" r="7" fill="rgba(251, 191, 36, 0.22)" stroke="${pal.stroke}" stroke-width="1.6"/>`
+          `<text class="aw-geo-cell-label" data-aw-geo-label="${esc(sr.id)}" x="${cxPx.toFixed(1)}" y="${cyPx.toFixed(1)}" text-anchor="middle" dominant-baseline="central" fill="${col.stroke}" font-size="${isPrimary ? '11.5' : '9.5'}" font-weight="${isPrimary ? '800' : '600'}" style="paint-order:stroke;stroke:rgba(255,250,240,0.88);stroke-width:2.6px">${esc(shortName)}</text>`
         );
-      });
+      }
+
+      if (showPins) {
+        matched.forEach(m => {
+          const [mx, my] = toCanvasPx(m.nx, m.ny);
+          parts.push(
+            `<circle class="aw-geo-pin-halo" data-aw-geo-pin="${esc(m.name)}" cx="${mx.toFixed(1)}" cy="${my.toFixed(1)}" r="7" fill="rgba(251, 191, 36, 0.22)" stroke="${col.stroke}" stroke-width="1.6"/>`
+          );
+        });
+      }
     });
 
     svg.innerHTML = parts.join('');
@@ -536,10 +828,17 @@ function createMapSubRegionHighlight(ctx) {
 module.exports = {
   AW_GEO_DRAFT_STORAGE_KEY,
   AW_GEO_PALETTE,
+  AW_REGION_COLOR_FAMILIES,
+  awGeoGetSubRegionColorStyle,
   registerAwGeoDevExtension,
   getAwGeoDevExtensionFactory,
   pointInPolygon: awGeoPointInPolygon,
   awGeoPointInPolygon,
+  awGeoPolygonArea,
+  awGeoPolygonCentroid,
+  awGeoClipPolygonHalfPlane,
+  awGeoComputeSubRegionSeeds,
+  awGeoComputeVoronoiCells,
   computeConvexHull: awGeoComputeConvexHull,
   awGeoComputeConvexHull,
   computeSubRegionEnvelopePath: awGeoComputeSubRegionEnvelopePath,

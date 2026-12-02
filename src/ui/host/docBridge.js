@@ -116,7 +116,7 @@ function findMapInHost(host, currentDoc) {
       if (!r || r.width * r.height <= 0) continue;
       let overlayHost = null;
       try {
-        const wrap = canvas.querySelector('.openseadragon-overlay-wrapper');
+        const wrap = canvas.querySelector('.openseadragon-overlay-wrapper, [data-marker-id], .map-marker, .geo-marker');
         if (wrap && wrap.parentElement) overlayHost = wrap.parentElement;
       } catch (e) { /* ignore */ }
       let Win = null;
@@ -406,6 +406,7 @@ function setupMapRefs(host, UI) {
     if (idStr) byId[idStr] = rec;
   }
   UI.mapMarkers = fullMarkers;
+  UI.mapMarkersLoaded = true;
   UI.markerIdx = byName;
   UI.markerById = byId;
 
@@ -458,11 +459,21 @@ function collectMapRefs(UI) {
 
 function estimateMapTransform(UI, imgW = 4864, imgH = 2774) {
   const canvas = UI && UI.canvas;
-  if (!canvas) return false;
-  const W = canvas.clientWidth || canvas.offsetWidth || 0;
-  const H = canvas.clientHeight || canvas.offsetHeight || 0;
-  if (!W || !H) return false;
-  if (UI.estimated && UI.estSize && UI.estSize.w === W && UI.estSize.h === H) return true;
+  let W = (canvas && (canvas.clientWidth || canvas.offsetWidth)) || 0;
+  let H = (canvas && (canvas.clientHeight || canvas.offsetHeight)) || 0;
+  if ((!W || !H) && canvas && typeof canvas.getBoundingClientRect === 'function') {
+    try {
+      const r = canvas.getBoundingClientRect();
+      if (r && r.width > 0 && r.height > 0) {
+        W = r.width;
+        H = r.height;
+      }
+    } catch (e) { /* ignore */ }
+  }
+  if (!W || !H) {
+    W = 1200;
+    H = 800;
+  }
   const aspect = imgW / imgH;
   const fitW = Math.min(W, H * aspect);
   const fitH = fitW / aspect;
@@ -473,6 +484,99 @@ function estimateMapTransform(UI, imgW = 4864, imgH = 2774) {
   UI.oy = (H - fitH) / 2;
   UI.estSize = { w: W, h: H };
   return true;
+}
+
+function resolveLiveMapTransform(host, UI, imgW = 4864, imgH = 2774, onViewportSync) {
+  if (!UI) return false;
+  const canvas = UI.canvas;
+  const anchor = canvas && canvas.parentElement;
+  const win = (UI.doc && UI.doc.defaultView) || host || null;
+
+  // Tier 1: OpenSeadragon Viewer instance direct read
+  const viewerCandidates = [
+    UI.osdViewer,
+    canvas && canvas._osdViewer,
+    canvas && canvas.viewer,
+    anchor && anchor._osdViewer,
+    anchor && anchor.viewer,
+    win && win.viewer,
+    win && win.osdViewer,
+    win && win.mapViewer,
+    host && host.viewer,
+    host && host.osdViewer,
+    host && host.mapViewer
+  ];
+  for (const v of viewerCandidates) {
+    if (!v || !v.viewport) continue;
+    try {
+      if (typeof onViewportSync === 'function' && !v._awViewportHooked && typeof v.addHandler === 'function') {
+        v._awViewportHooked = true;
+        v.addHandler('animation', onViewportSync);
+        v.addHandler('update-viewport', onViewportSync);
+      }
+      let p0 = null, p1 = null;
+      if (typeof v.viewport.imageToViewerElementCoordinates === 'function') {
+        p0 = v.viewport.imageToViewerElementCoordinates({ x: 0, y: 0 });
+        p1 = v.viewport.imageToViewerElementCoordinates({ x: imgW, y: imgH });
+      } else if (typeof v.viewport.viewportToViewerElementCoordinates === 'function') {
+        p0 = v.viewport.viewportToViewerElementCoordinates({ x: 0, y: 0 });
+        p1 = v.viewport.viewportToViewerElementCoordinates({ x: 1, y: imgH / imgW });
+      }
+      if (p0 && p1 && Number.isFinite(p0.x) && Number.isFinite(p1.x) && Math.abs(p1.x - p0.x) > 1e-3) {
+        UI.k = (p1.x - p0.x) / imgW;
+        UI.ox = p0.x;
+        UI.oy = p0.y;
+        UI.estimated = false;
+        UI.transformMode = 'osd-viewport';
+        return true;
+      }
+    } catch (e) { /* try next tier */ }
+  }
+
+  // Tier 2: DOM landmark references least-squares fit
+  const rs = collectMapRefs(UI);
+  if (rs.length >= 2) {
+    const solved = solveOsdLinear(rs, { imgW, imgH });
+    if (solved && Number.isFinite(solved.k) && solved.k > 0) {
+      UI.k = solved.k;
+      UI.ox = solved.ox;
+      UI.oy = solved.oy;
+      UI.estimated = false;
+      UI.transformMode = 'dom-refs';
+      return true;
+    }
+  }
+
+  // Tier 3: Map stage image bounding rect direct measurement
+  if (canvas && typeof canvas.querySelector === 'function' && typeof canvas.getBoundingClientRect === 'function') {
+    try {
+      const stageImg = canvas.querySelector('img[data-aw-map-img], .osd-world-image, .map-stage-img');
+      if (stageImg && typeof stageImg.getBoundingClientRect === 'function') {
+        const cRect = canvas.getBoundingClientRect();
+        const iRect = stageImg.getBoundingClientRect();
+        if (cRect && iRect && cRect.width > 0 && iRect.width > 20) {
+          const cw = canvas.clientWidth || canvas.offsetWidth || cRect.width;
+          const ch = canvas.clientHeight || canvas.offsetHeight || cRect.height;
+          const sx = cw / cRect.width;
+          const sy = ch / cRect.height;
+          UI.k = (iRect.width * sx) / imgW;
+          UI.ox = (iRect.left - cRect.left) * sx;
+          UI.oy = (iRect.top - cRect.top) * sy;
+          UI.estimated = false;
+          UI.transformMode = 'img-rect';
+          return true;
+        }
+      }
+    } catch (e) { /* try next tier */ }
+  }
+
+  // Tier 4: Real-time container contain-fit fallback (never locks on stale cache)
+  if (estimateMapTransform(UI, imgW, imgH)) {
+    UI.estimated = true;
+    UI.transformMode = 'estimated-fit';
+    return true;
+  }
+  return false;
 }
 
 function normToCanvasPx(UI, nx, ny, imgW = 4864, imgH = 2774) {
@@ -512,6 +616,7 @@ module.exports = {
   setupMapRefs,
   collectMapRefs,
   estimateMapTransform,
+  resolveLiveMapTransform,
   detectMapMessageId,
   AW_THEME_CACHE_KEY,
   syncThemeVariablesTo,

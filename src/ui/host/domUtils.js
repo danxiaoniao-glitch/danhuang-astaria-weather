@@ -76,8 +76,8 @@ function createInitialUiState(defaultBracket) {
   return {
     doc: null, canvas: null, overlayHost: null, svg: null, eternalVeil: null, fxCanvas: null,
     badgesHost: null, toolbar: null, settingsPop: null, modulesPop: null, astroBar: null,
-    detailCard: null, codexModal: null, subRegPop: null, geoSvg: null, refEls: [], mapMarkers: [], markerById: {}, markerIdx: {},
-    subRegHighlightOn: false, activeHighlightSubId: '', activeHighlightRegionAll: false,
+    detailCard: null, codexModal: null, subRegPop: null, geoSvg: null, refEls: [], mapMarkers: [], mapMarkersLoaded: false, transformMode: 'none', markerById: {}, markerIdx: {},
+    subRegHighlightOn: false, activeHighlightSubId: '', activeHighlightRegionAll: false, continentalMeshOn: false,
     lassoOpen: false, lassoMode: false, lassoPanMode: false, lassoSpaceHeld: false, geoAuditMode: false,
     lassoHitLayer: null, lassoDock: null, lassoWidth: 376, lassoHeight: 520,
     placeNamesById: {}, k: 0, ox: 0, oy: 0, estimated: false, estSize: null, msgId: null,

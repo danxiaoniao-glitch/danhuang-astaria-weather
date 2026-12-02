@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '1.6.2-dev-371e494a';
+  const ASTARIA_BUILD_TOKEN = '1.6.2-dev-282adae5';
 
 // ---- poolKernel.js ----
 // Domain-independent pool policy, weighted selection and floor history.
@@ -10710,8 +10710,8 @@ function createInitialUiState(defaultBracket) {
   return {
     doc: null, canvas: null, overlayHost: null, svg: null, eternalVeil: null, fxCanvas: null,
     badgesHost: null, toolbar: null, settingsPop: null, modulesPop: null, astroBar: null,
-    detailCard: null, codexModal: null, subRegPop: null, geoSvg: null, refEls: [], mapMarkers: [], markerById: {}, markerIdx: {},
-    subRegHighlightOn: false, activeHighlightSubId: '', activeHighlightRegionAll: false,
+    detailCard: null, codexModal: null, subRegPop: null, geoSvg: null, refEls: [], mapMarkers: [], mapMarkersLoaded: false, transformMode: 'none', markerById: {}, markerIdx: {},
+    subRegHighlightOn: false, activeHighlightSubId: '', activeHighlightRegionAll: false, continentalMeshOn: false,
     lassoOpen: false, lassoMode: false, lassoPanMode: false, lassoSpaceHeld: false, geoAuditMode: false,
     lassoHitLayer: null, lassoDock: null, lassoWidth: 376, lassoHeight: 520,
     placeNamesById: {}, k: 0, ox: 0, oy: 0, estimated: false, estSize: null, msgId: null,
@@ -10937,7 +10937,7 @@ function findMapInHost(host, currentDoc) {
       if (!r || r.width * r.height <= 0) continue;
       let overlayHost = null;
       try {
-        const wrap = canvas.querySelector('.openseadragon-overlay-wrapper');
+        const wrap = canvas.querySelector('.openseadragon-overlay-wrapper, [data-marker-id], .map-marker, .geo-marker');
         if (wrap && wrap.parentElement) overlayHost = wrap.parentElement;
       } catch (e) { /* ignore */ }
       let Win = null;
@@ -11227,6 +11227,7 @@ function setupMapRefs(host, UI) {
     if (idStr) byId[idStr] = rec;
   }
   UI.mapMarkers = fullMarkers;
+  UI.mapMarkersLoaded = true;
   UI.markerIdx = byName;
   UI.markerById = byId;
 
@@ -11279,11 +11280,21 @@ function collectMapRefs(UI) {
 
 function estimateMapTransform(UI, imgW = 4864, imgH = 2774) {
   const canvas = UI && UI.canvas;
-  if (!canvas) return false;
-  const W = canvas.clientWidth || canvas.offsetWidth || 0;
-  const H = canvas.clientHeight || canvas.offsetHeight || 0;
-  if (!W || !H) return false;
-  if (UI.estimated && UI.estSize && UI.estSize.w === W && UI.estSize.h === H) return true;
+  let W = (canvas && (canvas.clientWidth || canvas.offsetWidth)) || 0;
+  let H = (canvas && (canvas.clientHeight || canvas.offsetHeight)) || 0;
+  if ((!W || !H) && canvas && typeof canvas.getBoundingClientRect === 'function') {
+    try {
+      const r = canvas.getBoundingClientRect();
+      if (r && r.width > 0 && r.height > 0) {
+        W = r.width;
+        H = r.height;
+      }
+    } catch (e) { /* ignore */ }
+  }
+  if (!W || !H) {
+    W = 1200;
+    H = 800;
+  }
   const aspect = imgW / imgH;
   const fitW = Math.min(W, H * aspect);
   const fitH = fitW / aspect;
@@ -11294,6 +11305,99 @@ function estimateMapTransform(UI, imgW = 4864, imgH = 2774) {
   UI.oy = (H - fitH) / 2;
   UI.estSize = { w: W, h: H };
   return true;
+}
+
+function resolveLiveMapTransform(host, UI, imgW = 4864, imgH = 2774, onViewportSync) {
+  if (!UI) return false;
+  const canvas = UI.canvas;
+  const anchor = canvas && canvas.parentElement;
+  const win = (UI.doc && UI.doc.defaultView) || host || null;
+
+  // Tier 1: OpenSeadragon Viewer instance direct read
+  const viewerCandidates = [
+    UI.osdViewer,
+    canvas && canvas._osdViewer,
+    canvas && canvas.viewer,
+    anchor && anchor._osdViewer,
+    anchor && anchor.viewer,
+    win && win.viewer,
+    win && win.osdViewer,
+    win && win.mapViewer,
+    host && host.viewer,
+    host && host.osdViewer,
+    host && host.mapViewer
+  ];
+  for (const v of viewerCandidates) {
+    if (!v || !v.viewport) continue;
+    try {
+      if (typeof onViewportSync === 'function' && !v._awViewportHooked && typeof v.addHandler === 'function') {
+        v._awViewportHooked = true;
+        v.addHandler('animation', onViewportSync);
+        v.addHandler('update-viewport', onViewportSync);
+      }
+      let p0 = null, p1 = null;
+      if (typeof v.viewport.imageToViewerElementCoordinates === 'function') {
+        p0 = v.viewport.imageToViewerElementCoordinates({ x: 0, y: 0 });
+        p1 = v.viewport.imageToViewerElementCoordinates({ x: imgW, y: imgH });
+      } else if (typeof v.viewport.viewportToViewerElementCoordinates === 'function') {
+        p0 = v.viewport.viewportToViewerElementCoordinates({ x: 0, y: 0 });
+        p1 = v.viewport.viewportToViewerElementCoordinates({ x: 1, y: imgH / imgW });
+      }
+      if (p0 && p1 && Number.isFinite(p0.x) && Number.isFinite(p1.x) && Math.abs(p1.x - p0.x) > 1e-3) {
+        UI.k = (p1.x - p0.x) / imgW;
+        UI.ox = p0.x;
+        UI.oy = p0.y;
+        UI.estimated = false;
+        UI.transformMode = 'osd-viewport';
+        return true;
+      }
+    } catch (e) { /* try next tier */ }
+  }
+
+  // Tier 2: DOM landmark references least-squares fit
+  const rs = collectMapRefs(UI);
+  if (rs.length >= 2) {
+    const solved = solveOsdLinear(rs, { imgW, imgH });
+    if (solved && Number.isFinite(solved.k) && solved.k > 0) {
+      UI.k = solved.k;
+      UI.ox = solved.ox;
+      UI.oy = solved.oy;
+      UI.estimated = false;
+      UI.transformMode = 'dom-refs';
+      return true;
+    }
+  }
+
+  // Tier 3: Map stage image bounding rect direct measurement
+  if (canvas && typeof canvas.querySelector === 'function' && typeof canvas.getBoundingClientRect === 'function') {
+    try {
+      const stageImg = canvas.querySelector('img[data-aw-map-img], .osd-world-image, .map-stage-img');
+      if (stageImg && typeof stageImg.getBoundingClientRect === 'function') {
+        const cRect = canvas.getBoundingClientRect();
+        const iRect = stageImg.getBoundingClientRect();
+        if (cRect && iRect && cRect.width > 0 && iRect.width > 20) {
+          const cw = canvas.clientWidth || canvas.offsetWidth || cRect.width;
+          const ch = canvas.clientHeight || canvas.offsetHeight || cRect.height;
+          const sx = cw / cRect.width;
+          const sy = ch / cRect.height;
+          UI.k = (iRect.width * sx) / imgW;
+          UI.ox = (iRect.left - cRect.left) * sx;
+          UI.oy = (iRect.top - cRect.top) * sy;
+          UI.estimated = false;
+          UI.transformMode = 'img-rect';
+          return true;
+        }
+      }
+    } catch (e) { /* try next tier */ }
+  }
+
+  // Tier 4: Real-time container contain-fit fallback (never locks on stale cache)
+  if (estimateMapTransform(UI, imgW, imgH)) {
+    UI.estimated = true;
+    UI.transformMode = 'estimated-fit';
+    return true;
+  }
+  return false;
 }
 
 function normToCanvasPx(UI, nx, ny, imgW = 4864, imgH = 2774) {
@@ -12484,6 +12588,14 @@ function getAwMapHudCss() {
         overflow: hidden;
         flex-direction: column;
       }
+      .aw-lasso-hit {
+        position: absolute; inset: 0; left: 0; top: 0; width: 100%; height: 100%;
+        z-index: 8915; touch-action: none; user-select: none;
+      }
+      .aw-geo-cell-label {
+        pointer-events: none; user-select: none;
+        font-family: "Noto Serif SC", "Microsoft YaHei", serif;
+      }
       .aw-geo-envelope { transition: fill-opacity 0.18s ease; }
       .aw-geo-pin-halo { filter: drop-shadow(0 0 4px rgba(245, 158, 11, 0.45)); }
       @media (max-width: 720px) {
@@ -13135,7 +13247,7 @@ function getAwStudioCss() {
 
 // ---- ui/styles/uiStyles.js ----
 // Stylesheet registry aggregator for Map Overlay, Weather Forecast, Codex & Unitized Workbench UI.
-const STYLE_VER = '1.6.2-creature-polish-v4' + (typeof ASTARIA_BUILD_TOKEN === 'string' && ASTARIA_BUILD_TOKEN ? ':' + ASTARIA_BUILD_TOKEN : '');
+const STYLE_VER = '1.6.2-creature-polish-v5' + (typeof ASTARIA_BUILD_TOKEN === 'string' && ASTARIA_BUILD_TOKEN ? ':' + ASTARIA_BUILD_TOKEN : '');
 
 function buildCombinedUiStylesheet() {
   return [
@@ -23056,8 +23168,8 @@ function createPhenologyCodexPage(ctx) {
 }
 
 // ---- ui/map/mapSubRegionHighlight.js ----
-// Shared SubRegion Map Range Highlight, Rounded Convex Hull Envelope Geometry,
-// Explicit Marker Attribution & #__aw_geo_svg__ Layer Controller (Player + Dev).
+// Shared SubRegion Map Range Highlight, Seamless 50-SubRegion Voronoi Tiling,
+// Rounded Convex Hull Envelope Geometry, Explicit Marker Attribution & #__aw_geo_svg__ Controller.
 const AW_GEO_DRAFT_STORAGE_KEY = '__astaria_dev_subregion_lasso_drafts__';
 
 const AW_GEO_PALETTE = [
@@ -23068,6 +23180,36 @@ const AW_GEO_PALETTE = [
   { stroke: '#e11d48', fill: 'rgba(244, 63, 94, 0.16)', badge: '#be123c' },
   { stroke: '#0d9488', fill: 'rgba(20, 184, 166, 0.17)', badge: '#0f766e' }
 ];
+
+const AW_REGION_COLOR_FAMILIES = {
+  augustium: { stroke: '#d97706', h: 42, s: 92, l: 52 },
+  nosgard: { stroke: '#dc2626', h: 0, s: 78, l: 56 },
+  bernes_fog: { stroke: '#2563eb', h: 217, s: 85, l: 56 },
+  exile_frozen: { stroke: '#0891b2', h: 190, s: 82, l: 46 },
+  frost_ridge: { stroke: '#4f46e5', h: 238, s: 68, l: 58 },
+  vania_peaks: { stroke: '#9333ea', h: 272, s: 76, l: 58 },
+  beast_steppe: { stroke: '#65a30d', h: 84, s: 72, l: 44 },
+  storm_desert: { stroke: '#ea580c', h: 22, s: 88, l: 52 },
+  dragon_spine: { stroke: '#be123c', h: 345, s: 76, l: 48 },
+  kemosh: { stroke: '#9a3412', h: 16, s: 75, l: 38 },
+  elven_court: { stroke: '#059669', h: 158, s: 82, l: 40 },
+  endless_trees: { stroke: '#0d9488', h: 173, s: 76, l: 38 },
+  wailing_swamp: { stroke: '#6d28d9', h: 262, s: 62, l: 48 },
+  sahra: { stroke: '#ca8a04', h: 48, s: 90, l: 46 },
+  solentis: { stroke: '#0284c7', h: 200, s: 88, l: 48 }
+};
+
+function awGeoGetSubRegionColorStyle(regionId, subIdx = 0, isPrimary = false) {
+  const fam = AW_REGION_COLOR_FAMILIES[regionId] || AW_REGION_COLOR_FAMILIES.augustium;
+  const alphaBase = isPrimary ? 0.28 : (0.18 + (subIdx % 4) * 0.025);
+  const lightShift = ((subIdx % 3) - 1) * 4;
+  const l = Math.max(24, Math.min(72, fam.l + lightShift));
+  return {
+    stroke: fam.stroke,
+    fill: `hsla(${fam.h}, ${fam.s}%, ${l}%, ${alphaBase.toFixed(3)})`,
+    dimFill: `hsla(${fam.h}, ${fam.s}%, ${l}%, 0.15)`
+  };
+}
 
 let awGeoOptionalDevExtensionFactory = null;
 
@@ -23133,6 +23275,245 @@ function awGeoPointInPolygon(point, polygon, eps = 1.5e-4) {
     if (intersect) inside = !inside;
   }
   return inside;
+}
+
+function awGeoPolygonArea(polygon) {
+  if (!Array.isArray(polygon) || polygon.length < 3) return 0;
+  let sum = 0;
+  for (let i = 0, n = polygon.length; i < n; i++) {
+    const p1 = awGeoExtractXY(polygon[i]);
+    const p2 = awGeoExtractXY(polygon[(i + 1) % n]);
+    if (!p1 || !p2) continue;
+    sum += (p1[0] * p2[1] - p2[0] * p1[1]);
+  }
+  return Math.abs(sum) * 0.5;
+}
+
+function awGeoPolygonCentroid(polygon) {
+  if (!Array.isArray(polygon) || !polygon.length) return [0.5, 0.5];
+  const pts = polygon.map(awGeoExtractXY).filter(Boolean);
+  if (!pts.length) return [0.5, 0.5];
+  if (pts.length < 3) {
+    const sx = pts.reduce((s, p) => s + p[0], 0) / pts.length;
+    const sy = pts.reduce((s, p) => s + p[1], 0) / pts.length;
+    return [sx, sy];
+  }
+  let area2 = 0, cx = 0, cy = 0;
+  for (let i = 0, n = pts.length; i < n; i++) {
+    const [x1, y1] = pts[i];
+    const [x2, y2] = pts[(i + 1) % n];
+    const cross = x1 * y2 - x2 * y1;
+    area2 += cross;
+    cx += (x1 + x2) * cross;
+    cy += (y1 + y2) * cross;
+  }
+  if (Math.abs(area2) < 1e-9) {
+    const sx = pts.reduce((s, p) => s + p[0], 0) / pts.length;
+    const sy = pts.reduce((s, p) => s + p[1], 0) / pts.length;
+    return [sx, sy];
+  }
+  return [cx / (3 * area2), cy / (3 * area2)];
+}
+
+// Sutherland-Hodgman half-plane clip: keep { (x, y) | a*x + b*y <= c }
+function awGeoClipPolygonHalfPlane(polygon, a, b, c) {
+  if (!Array.isArray(polygon) || polygon.length < 3) return [];
+  const out = [];
+  const n = polygon.length;
+  const EPS = 1e-11;
+
+  for (let i = 0; i < n; i++) {
+    const P = polygon[i];
+    const Q = polygon[(i + 1) % n];
+    const dP = a * P[0] + b * P[1] - c;
+    const dQ = a * Q[0] + b * Q[1] - c;
+    const inP = dP <= EPS;
+    const inQ = dQ <= EPS;
+
+    if (inP && inQ) {
+      out.push(Q);
+    } else if (inP && !inQ) {
+      const denom = dP - dQ;
+      const t = Math.abs(denom) > 1e-15 ? (dP / denom) : 0.5;
+      out.push([P[0] + t * (Q[0] - P[0]), P[1] + t * (Q[1] - P[1])]);
+    } else if (!inP && inQ) {
+      const denom = dP - dQ;
+      const t = Math.abs(denom) > 1e-15 ? (dP / denom) : 0.5;
+      out.push([P[0] + t * (Q[0] - P[0]), P[1] + t * (Q[1] - P[1])]);
+      out.push(Q);
+    }
+  }
+
+  if (out.length < 3) return [];
+  const dedup = [];
+  for (let i = 0; i < out.length; i++) {
+    const cur = out[i];
+    const prev = dedup.length ? dedup[dedup.length - 1] : out[out.length - 1];
+    if (Math.hypot(cur[0] - prev[0], cur[1] - prev[1]) > 1e-9) {
+      dedup.push(cur);
+    }
+  }
+  return dedup.length >= 3 ? dedup : [];
+}
+
+function awGeoDoesMarkerMatchKeyword(marker, kw) {
+  if (!marker || !kw) return false;
+  const rawName = String(marker.name || '').trim();
+  const rawStem = String(marker.stem || stripParen(rawName)).trim();
+  const kStr = String(kw || '').trim();
+  const kStem = stripParen(kStr);
+  if (!rawName || !kStr) return false;
+
+  const nName = marker.normName || norm(rawName);
+  const nStem = marker.normStem || norm(rawStem);
+  const nKw = norm(kStr);
+  const nKwStem = norm(kStem);
+  if (!nName || !nKw) return false;
+
+  if (nName === nKw || nStem === nKw || nName === nKwStem || nStem === nKwStem) return true;
+  if (rawName.includes(kStr) || (rawStem && rawStem.includes(kStr))) return true;
+  if (nStem.length >= 2 && (kStr.includes(rawStem) || nKw.includes(nStem))) return true;
+  return false;
+}
+
+function awGeoComputeSubRegionSeeds(regionsList, markersList) {
+  const regs = Array.isArray(regionsList) && regionsList.length ? regionsList : REGIONS;
+  const markers = Array.isArray(markersList) ? markersList : [];
+  const seeds = [];
+
+  regs.forEach(reg => {
+    const rx = Number.isFinite(Number(reg.nx)) ? Number(reg.nx) : 0.5;
+    const ry = Number.isFinite(Number(reg.ny)) ? Number(reg.ny) : 0.5;
+    const subs = Array.isArray(reg.subRegions) ? reg.subRegions : [];
+    const K = Math.max(1, subs.length);
+
+    subs.forEach((sr, m) => {
+      const kws = Array.isArray(sr.keywords) && sr.keywords.length ? sr.keywords : [sr.name];
+      const trusted = markers.filter(mk => {
+        if (!mk || mk.nx == null || mk.ny == null) return false;
+        if (!kws.some(kw => awGeoDoesMarkerMatchKeyword(mk, kw))) return false;
+        return Math.hypot(Number(mk.nx) - rx, Number(mk.ny) - ry) <= 0.18;
+      });
+
+      let sx, sy;
+      if (trusted.length >= 1) {
+        const xs = trusted.map(t => Number(t.nx)).sort((a, b) => a - b);
+        const ys = trusted.map(t => Number(t.ny)).sort((a, b) => a - b);
+        const mid = Math.floor(trusted.length / 2);
+        const medX = trusted.length % 2 === 1 ? xs[mid] : 0.5 * (xs[mid - 1] + xs[mid]);
+        const medY = trusted.length % 2 === 1 ? ys[mid] : 0.5 * (ys[mid - 1] + ys[mid]);
+        sx = 0.88 * medX + 0.12 * rx;
+        sy = 0.88 * medY + 0.12 * ry;
+      } else {
+        const theta = -Math.PI / 2 + (2 * Math.PI * m) / K;
+        sx = rx + 0.032 * Math.cos(theta);
+        sy = ry + 0.032 * Math.sin(theta);
+      }
+
+      seeds.push({
+        id: sr.id,
+        name: sr.name,
+        regionId: reg.id,
+        subIdx: m,
+        sx: clampUi(sx, 0.02, 0.98),
+        sy: clampUi(sy, 0.02, 0.98)
+      });
+    });
+  });
+
+  // Step 3: Minimum distance repulsion (< 0.012 -> push apart to 0.014)
+  for (let pass = 0; pass < 8; pass++) {
+    let moved = false;
+    for (let i = 0; i < seeds.length; i++) {
+      for (let j = i + 1; j < seeds.length; j++) {
+        const a = seeds[i], b = seeds[j];
+        let dx = b.sx - a.sx;
+        let dy = b.sy - a.sy;
+        let dist = Math.hypot(dx, dy);
+        if (dist < 0.012) {
+          moved = true;
+          if (dist < 1e-7) {
+            const ang = (i * 1.6180339 + j * 0.754877) * Math.PI * 2;
+            dx = Math.cos(ang);
+            dy = Math.sin(ang);
+            dist = 1;
+          }
+          const ux = dx / dist;
+          const uy = dy / dist;
+          const halfPush = 0.5 * (0.014 - (dist === 1 && b.sx === a.sx ? 0 : dist));
+          a.sx = clampUi(a.sx - ux * halfPush, 0.015, 0.985);
+          a.sy = clampUi(a.sy - uy * halfPush, 0.015, 0.985);
+          b.sx = clampUi(b.sx + ux * halfPush, 0.015, 0.985);
+          b.sy = clampUi(b.sy + uy * halfPush, 0.015, 0.985);
+        }
+      }
+    }
+    if (!moved) break;
+  }
+
+  return seeds;
+}
+
+let awGeoCachedVoronoiSig = '';
+let awGeoCachedVoronoiResult = null;
+
+function awGeoComputeVoronoiCells(regionsList, markersList) {
+  const regs = Array.isArray(regionsList) && regionsList.length ? regionsList : REGIONS;
+  const markers = Array.isArray(markersList) ? markersList : [];
+  const isDefaultRegs = regs === REGIONS;
+  const sig = isDefaultRegs
+    ? `${markers.length}:${markers.slice(0, 12).map(m => `${m.name}@${m.nx},${m.ny}`).join('|')}`
+    : '';
+  if (isDefaultRegs && sig && awGeoCachedVoronoiSig === sig && awGeoCachedVoronoiResult) {
+    return awGeoCachedVoronoiResult;
+  }
+
+  const seeds = awGeoComputeSubRegionSeeds(regs, markers);
+  const cells = [];
+  const byId = {};
+  let totalArea = 0;
+
+  for (let i = 0; i < seeds.length; i++) {
+    const si = seeds[i];
+    const xi = si.sx, yi = si.sy;
+    const ri2 = xi * xi + yi * yi;
+    let poly = [[0, 0], [1, 0], [1, 1], [0, 1]];
+
+    for (let j = 0; j < seeds.length; j++) {
+      if (i === j) continue;
+      const sj = seeds[j];
+      const xj = sj.sx, yj = sj.sy;
+      const a = 2 * (xj - xi);
+      const b = 2 * (yj - yi);
+      const c = (xj * xj + yj * yj) - ri2;
+      poly = awGeoClipPolygonHalfPlane(poly, a, b, c);
+      if (poly.length < 3) break;
+    }
+
+    const area = awGeoPolygonArea(poly);
+    const centroid = awGeoPolygonCentroid(poly);
+    totalArea += area;
+    byId[si.id] = poly;
+    cells.push({
+      id: si.id,
+      name: si.name,
+      regionId: si.regionId,
+      subIdx: si.subIdx,
+      seed: [xi, yi],
+      polygon: poly,
+      vertices: poly,
+      area,
+      centroid
+    });
+  }
+
+  cells.byId = byId;
+  cells.totalArea = totalArea;
+  if (isDefaultRegs && sig) {
+    awGeoCachedVoronoiSig = sig;
+    awGeoCachedVoronoiResult = cells;
+  }
+  return cells;
 }
 
 function awGeoComputeConvexHull(rawPoints) {
@@ -23216,7 +23597,6 @@ function awGeoRoundedHullPath(hullPts, r) {
   if (m === 1) return awGeoCirclePath(hullPts[0][0], hullPts[0][1], rad);
   if (m === 2) return awGeoCapsulePath(hullPts[0], hullPts[1], rad);
 
-  // Ensure clockwise orientation in screen space (+x right, +y down)
   let signedArea2 = 0;
   for (let i = 0; i < m; i++) {
     const [x1, y1] = hullPts[i];
@@ -23352,26 +23732,6 @@ function awGeoComputeSubRegionEnvelopePath(pointsOrOpts, radiusPx, extraOpts) {
   };
 }
 
-function awGeoDoesMarkerMatchKeyword(marker, kw) {
-  if (!marker || !kw) return false;
-  const rawName = String(marker.name || '').trim();
-  const rawStem = String(marker.stem || stripParen(rawName)).trim();
-  const kStr = String(kw || '').trim();
-  const kStem = stripParen(kStr);
-  if (!rawName || !kStr) return false;
-
-  const nName = marker.normName || norm(rawName);
-  const nStem = marker.normStem || norm(rawStem);
-  const nKw = norm(kStr);
-  const nKwStem = norm(kStem);
-  if (!nName || !nKw) return false;
-
-  if (nName === nKw || nStem === nKw || nName === nKwStem || nStem === nKwStem) return true;
-  if (rawName.includes(kStr) || (rawStem && rawStem.includes(kStr))) return true;
-  if (nStem.length >= 2 && (kStr.includes(rawStem) || nKw.includes(nStem))) return true;
-  return false;
-}
-
 function awGeoMatchSubRegionMarkers(subRegion, markers, opts) {
   if (!subRegion || !Array.isArray(markers) || !markers.length) return [];
   const options = opts || {};
@@ -23406,7 +23766,7 @@ function awGeoLoadDraftsMap(storage) {
 
 function awGeoHasActiveOverlay(UI) {
   if (!UI) return false;
-  if (UI.lassoOpen || UI.lassoMode || UI.geoAuditMode) return true;
+  if (UI.lassoOpen || UI.lassoMode || UI.geoAuditMode || UI.continentalMeshOn) return true;
   if (UI.subRegHighlightOn && (UI.activeHighlightSubId || (UI.activeHighlightRegionAll && (UI.subRegOpen || UI.selectedRegionId)))) {
     return true;
   }
@@ -23457,21 +23817,26 @@ function createMapSubRegionHighlight(ctx) {
     return UI.geoSvg;
   }
 
-  function resolveEffectiveSubRegionSpec(sr, draftsMap) {
+  function resolveEffectiveSubRegionSpec(sr, draftsMap, voronoiById) {
     if (!sr) return null;
     const draft = draftsMap && draftsMap[sr.id];
-    if (!draft || typeof draft !== 'object') return sr;
+    const vPoly = voronoiById && voronoiById[sr.id];
+    const effectivePolygon = (draft && Array.isArray(draft.polygon) && draft.polygon.length >= 3)
+      ? draft.polygon
+      : ((Array.isArray(sr.polygon) && sr.polygon.length >= 3)
+        ? sr.polygon
+        : (Array.isArray(vPoly) && vPoly.length >= 3 ? vPoly : undefined));
     return Object.assign({}, sr, {
-      name: draft.name || sr.name,
-      keywords: Array.isArray(draft.keywords) ? draft.keywords : sr.keywords,
-      polygon: Array.isArray(draft.polygon) && draft.polygon.length >= 3 ? draft.polygon : sr.polygon
+      name: (draft && draft.name) || sr.name,
+      keywords: (draft && Array.isArray(draft.keywords)) ? draft.keywords : sr.keywords,
+      polygon: effectivePolygon
     });
   }
 
   function getActiveMarkerHighlightSet() {
     const UI = getUI();
     if (!awGeoHasActiveOverlay(UI)) return null;
-    if (c.geoDevTool && typeof c.geoDevTool.getHighlightedMarkerNormSet === 'function') {
+    if (c.geoDevTool && (UI.lassoOpen || UI.lassoMode || UI.geoAuditMode) && typeof c.geoDevTool.getHighlightedMarkerNormSet === 'function') {
       const devSet = c.geoDevTool.getHighlightedMarkerNormSet();
       if (devSet) return devSet;
     }
@@ -23479,9 +23844,12 @@ function createMapSubRegionHighlight(ctx) {
     const draftsMap = c.geoDevTool && typeof c.geoDevTool.getDraftsMap === 'function'
       ? c.geoDevTool.getDraftsMap()
       : {};
+    const voronoi = awGeoComputeVoronoiCells(REGIONS, markers);
     const targetSubIds = [];
     if (UI.activeHighlightSubId) {
       targetSubIds.push(UI.activeHighlightSubId);
+    } else if (UI.continentalMeshOn) {
+      REGIONS.forEach(r => (r.subRegions || []).forEach(s => targetSubIds.push(s.id)));
     } else if (UI.activeHighlightRegionAll) {
       const rid = UI.subRegRegionId || UI.selectedRegionId || (UI.snapshot && UI.snapshot.currentRegion && UI.snapshot.currentRegion.id) || '';
       const regMeta = REGION_BY_ID[rid];
@@ -23493,7 +23861,7 @@ function createMapSubRegionHighlight(ctx) {
     targetSubIds.forEach(sid => {
       const baseSr = SUBREGION_BY_ID[sid] || (draftsMap[sid] ? draftsMap[sid] : null);
       if (!baseSr) return;
-      const sr = resolveEffectiveSubRegionSpec(baseSr, draftsMap);
+      const sr = resolveEffectiveSubRegionSpec(baseSr, draftsMap, voronoi.byId);
       const matched = awGeoMatchSubRegionMarkers(sr, markers);
       matched.forEach(m => {
         if (m.normName) hitNames.add(m.normName);
@@ -23515,7 +23883,6 @@ function createMapSubRegionHighlight(ctx) {
     }
     svg.style.display = 'block';
 
-    // Delegate to dev lasso / audit renderer when dev tool mode is active
     if (c.geoDevTool && (UI.lassoMode || UI.geoAuditMode || UI.lassoOpen) && typeof c.geoDevTool.renderSvgOverlay === 'function') {
       c.geoDevTool.renderSvgOverlay(svg);
       return;
@@ -23525,20 +23892,46 @@ function createMapSubRegionHighlight(ctx) {
     const draftsMap = c.geoDevTool && typeof c.geoDevTool.getDraftsMap === 'function'
       ? c.geoDevTool.getDraftsMap()
       : {};
+    const voronoi = awGeoComputeVoronoiCells(REGIONS, markers);
     const padR = clampUi(105 * (UI.k || 0.25), 26, 58);
 
     const specsToDraw = [];
-    if (UI.activeHighlightSubId) {
+    if (UI.continentalMeshOn) {
+      REGIONS.forEach(reg => {
+        (reg.subRegions || []).forEach((baseSr, idx) => {
+          const isPrimary = UI.activeHighlightSubId === baseSr.id;
+          specsToDraw.push({
+            sr: resolveEffectiveSubRegionSpec(baseSr, draftsMap, voronoi.byId),
+            subIdx: idx,
+            isPrimary,
+            showLabel: true,
+            showPins: isPrimary
+          });
+        });
+      });
+    } else if (UI.activeHighlightSubId) {
       const baseSr = SUBREGION_BY_ID[UI.activeHighlightSubId] || draftsMap[UI.activeHighlightSubId];
       if (baseSr) {
-        specsToDraw.push({ sr: resolveEffectiveSubRegionSpec(baseSr, draftsMap), colorIdx: 0, isPrimary: true });
+        specsToDraw.push({
+          sr: resolveEffectiveSubRegionSpec(baseSr, draftsMap, voronoi.byId),
+          subIdx: 0,
+          isPrimary: true,
+          showLabel: true,
+          showPins: true
+        });
       }
     } else if (UI.activeHighlightRegionAll) {
       const rid = UI.subRegRegionId || UI.selectedRegionId || (UI.snapshot && UI.snapshot.currentRegion && UI.snapshot.currentRegion.id) || '';
       const regMeta = REGION_BY_ID[rid];
       if (regMeta && Array.isArray(regMeta.subRegions)) {
         regMeta.subRegions.forEach((baseSr, idx) => {
-          specsToDraw.push({ sr: resolveEffectiveSubRegionSpec(baseSr, draftsMap), colorIdx: idx % AW_GEO_PALETTE.length, isPrimary: false });
+          specsToDraw.push({
+            sr: resolveEffectiveSubRegionSpec(baseSr, draftsMap, voronoi.byId),
+            subIdx: idx,
+            isPrimary: false,
+            showLabel: true,
+            showPins: true
+          });
         });
       }
     }
@@ -23549,8 +23942,8 @@ function createMapSubRegionHighlight(ctx) {
     }
 
     const parts = [];
-    specsToDraw.forEach(({ sr, colorIdx, isPrimary }) => {
-      const pal = AW_GEO_PALETTE[colorIdx % AW_GEO_PALETTE.length];
+    specsToDraw.forEach(({ sr, subIdx, isPrimary, showLabel, showPins }) => {
+      const col = awGeoGetSubRegionColorStyle(sr.regionId, subIdx, isPrimary);
       const matched = awGeoMatchSubRegionMarkers(sr, markers);
       const ptsPx = matched.map(m => toCanvasPx(m.nx, m.ny));
       const polyPx = (Array.isArray(sr.polygon) && sr.polygon.length >= 3)
@@ -23560,20 +23953,31 @@ function createMapSubRegionHighlight(ctx) {
       const anchorPx = parentReg ? toCanvasPx(parentReg.nx, parentReg.ny) : [120, 120];
       const env = awGeoComputeSubRegionEnvelopePath(ptsPx, padR, { polygonPx: polyPx, anchorPx });
 
-      const dashAttr = env.kind === 'empty-warning' ? ' stroke-dasharray="5,4"' : '';
-      const fillCol = env.kind === 'empty-warning' ? 'rgba(245, 158, 11, 0.06)' : pal.fill;
-      const strokeW = isPrimary ? '2' : '1.5';
+      const dashAttr = env.kind === 'empty-warning' ? ' stroke-dasharray="5,4"' : (isPrimary ? '' : ' stroke-dasharray="4,2"');
+      const fillCol = env.kind === 'empty-warning' ? 'rgba(245, 158, 11, 0.06)' : col.fill;
+      const strokeW = isPrimary ? '2.4' : '1.3';
 
       parts.push(
-        `<path class="aw-geo-envelope aw-geo-envelope--${esc(env.kind)}" data-aw-geo-sub="${esc(sr.id)}" data-aw-geo-kind="${esc(env.kind)}" d="${env.path}" fill="${fillCol}" stroke="${pal.stroke}" stroke-width="${strokeW}" stroke-linejoin="round"${dashAttr}/>`
+        `<path class="aw-geo-envelope aw-geo-envelope--${esc(env.kind)}" data-aw-geo-sub="${esc(sr.id)}" data-aw-geo-kind="${esc(env.kind)}" d="${env.path}" fill="${fillCol}" stroke="${col.stroke}" stroke-width="${strokeW}" stroke-linejoin="round"${dashAttr}/>`
       );
 
-      matched.forEach(m => {
-        const [mx, my] = toCanvasPx(m.nx, m.ny);
+      if (showLabel && Array.isArray(sr.polygon) && sr.polygon.length >= 3) {
+        const [cxNorm, cyNorm] = awGeoPolygonCentroid(sr.polygon);
+        const [cxPx, cyPx] = toCanvasPx(cxNorm, cyNorm);
+        const shortName = String(sr.name || sr.id).split(/[与及·(（]/)[0].slice(0, 7);
         parts.push(
-          `<circle class="aw-geo-pin-halo" data-aw-geo-pin="${esc(m.name)}" cx="${mx.toFixed(1)}" cy="${my.toFixed(1)}" r="7" fill="rgba(251, 191, 36, 0.22)" stroke="${pal.stroke}" stroke-width="1.6"/>`
+          `<text class="aw-geo-cell-label" data-aw-geo-label="${esc(sr.id)}" x="${cxPx.toFixed(1)}" y="${cyPx.toFixed(1)}" text-anchor="middle" dominant-baseline="central" fill="${col.stroke}" font-size="${isPrimary ? '11.5' : '9.5'}" font-weight="${isPrimary ? '800' : '600'}" style="paint-order:stroke;stroke:rgba(255,250,240,0.88);stroke-width:2.6px">${esc(shortName)}</text>`
         );
-      });
+      }
+
+      if (showPins) {
+        matched.forEach(m => {
+          const [mx, my] = toCanvasPx(m.nx, m.ny);
+          parts.push(
+            `<circle class="aw-geo-pin-halo" data-aw-geo-pin="${esc(m.name)}" cx="${mx.toFixed(1)}" cy="${my.toFixed(1)}" r="7" fill="rgba(251, 191, 36, 0.22)" stroke="${col.stroke}" stroke-width="1.6"/>`
+          );
+        });
+      }
     });
 
     svg.innerHTML = parts.join('');
@@ -23588,12 +23992,14 @@ function createMapSubRegionHighlight(ctx) {
 }
 
 // ---- ui/map/mapDevLassoTool.js ----
-// Dev-Edition-Only Continental Marker Attribution Audit & Interactive Polygon Lasso SubRegion Tool.
+// Dev-Edition-Only Continental Marker Attribution Audit, Seamless 50-Cell Voronoi Mesh Editor,
+// Shared-Edge Linked Vertex Dragging & Interactive Polygon Lasso SubRegion Tool.
 // Compiled ONLY into ORDER_DEV; zero bytes in Player Edition bundle.
 function awLassoCornerGripHtml(target, title, footCls) {
   const cls = footCls || 'aw-pop-foot';
   return `<div class="${cls}"><div class="aw-resize-grip" data-aw-resize="${esc(target)}" title="${esc(title || '自由拖角调整宽高 · 双击还原默认')}">↙</div><span class="aw-pop-foot-hint">拖角缩放 · 双击还原</span></div>`;
 }
+
 function awLassoFormatPoly4(polygon) {
   if (!Array.isArray(polygon)) return [];
   return polygon
@@ -23604,6 +24010,13 @@ function awLassoFormatPoly4(polygon) {
       return [Number(nx.toFixed(4)), Number(ny.toFixed(4))];
     })
     .filter(Boolean);
+}
+
+function awLassoClonePoly(polygon) {
+  if (!Array.isArray(polygon)) return [];
+  return polygon
+    .map(pt => (Array.isArray(pt) && pt.length >= 2 ? [Number(pt[0]), Number(pt[1])] : null))
+    .filter(pt => pt && Number.isFinite(pt[0]) && Number.isFinite(pt[1]));
 }
 
 function awLassoSimplifyPolygon(polygon, minDist = 0.0035) {
@@ -23620,7 +24033,7 @@ function awLassoSimplifyPolygon(polygon, minDist = 0.0035) {
   return out.length >= 3 ? out : clean;
 }
 
-function awLassoCollectAllEffectiveSubRegions(regionsList, draftsMap) {
+function awLassoCollectAllEffectiveSubRegions(regionsList, draftsMap, voronoiById) {
   const regs = Array.isArray(regionsList) && regionsList.length ? regionsList : REGIONS;
   const drafts = (draftsMap && typeof draftsMap === 'object') ? draftsMap : {};
   const list = [];
@@ -23629,15 +24042,21 @@ function awLassoCollectAllEffectiveSubRegions(regionsList, draftsMap) {
   regs.forEach(reg => {
     const rId = reg.id || '';
     const rName = reg.shortName || reg.name || rId;
-    (reg.subRegions || []).forEach(sr => {
+    (reg.subRegions || []).forEach((sr, subIdx) => {
       const d = drafts[sr.id];
       seenIds.add(sr.id);
+      const poly = (d && Array.isArray(d.polygon) && d.polygon.length >= 3)
+        ? d.polygon
+        : ((Array.isArray(sr.polygon) && sr.polygon.length >= 3)
+          ? sr.polygon
+          : (voronoiById && Array.isArray(voronoiById[sr.id]) ? voronoiById[sr.id] : undefined));
       list.push(Object.assign({}, sr, {
         regionId: sr.regionId || rId,
         regionName: rName,
+        subIdx,
         name: (d && d.name) || sr.name,
         keywords: (d && Array.isArray(d.keywords)) ? d.keywords : (sr.keywords || []),
-        polygon: (d && Array.isArray(d.polygon) && d.polygon.length >= 3) ? d.polygon : sr.polygon
+        polygon: poly
       }));
     });
   });
@@ -23650,6 +24069,7 @@ function awLassoCollectAllEffectiveSubRegions(regionsList, draftsMap) {
       name: d.name || d.id,
       regionId: d.regionId || parentReg.id || '',
       regionName: parentReg.shortName || parentReg.name || d.regionId || '',
+      subIdx: 0,
       axisDelta: d.axisDelta || { temp: 0, moist: 0, magic: 0 },
       tags: Array.isArray(d.tags) ? d.tags : [],
       keywords: Array.isArray(d.keywords) ? d.keywords : [],
@@ -23661,20 +24081,29 @@ function awLassoCollectAllEffectiveSubRegions(regionsList, draftsMap) {
   return list;
 }
 
-function awLassoAuditContinentalMarkers(markers, regionsOrSubRegions, draftsMap) {
+function awLassoAuditContinentalMarkers(markers, regionsOrSubRegions, draftsMap, auditOpts) {
   const markerList = Array.isArray(markers) ? markers : [];
+  const opts = auditOpts || {};
+  const voronoiById = opts.useVoronoiMesh
+    ? awGeoComputeVoronoiCells(
+      (Array.isArray(regionsOrSubRegions) && regionsOrSubRegions[0] && Array.isArray(regionsOrSubRegions[0].subRegions)) ? regionsOrSubRegions : REGIONS,
+      markerList
+    ).byId
+    : null;
+
   let subRegions = [];
   if (Array.isArray(regionsOrSubRegions) && regionsOrSubRegions.length > 0) {
     if (regionsOrSubRegions[0] && Array.isArray(regionsOrSubRegions[0].subRegions)) {
-      subRegions = awLassoCollectAllEffectiveSubRegions(regionsOrSubRegions, draftsMap);
+      subRegions = awLassoCollectAllEffectiveSubRegions(regionsOrSubRegions, draftsMap, voronoiById);
     } else {
       subRegions = regionsOrSubRegions.map(sr => {
         const d = draftsMap && draftsMap[sr.id];
-        return Object.assign({}, sr, d || {});
+        const vPoly = voronoiById && voronoiById[sr.id];
+        return Object.assign({}, sr, d || {}, vPoly && !(d && d.polygon) && !sr.polygon ? { polygon: vPoly } : {});
       });
     }
   } else {
-    subRegions = awLassoCollectAllEffectiveSubRegions(REGIONS, draftsMap);
+    subRegions = awLassoCollectAllEffectiveSubRegions(REGIONS, draftsMap, voronoiById);
   }
 
   const items = [];
@@ -23686,7 +24115,7 @@ function awLassoAuditContinentalMarkers(markers, regionsOrSubRegions, draftsMap)
     if (!m || m.nx == null || m.ny == null) return;
     const hitSubs = [];
     for (const sr of subRegions) {
-      const hasPoly = Array.isArray(sr.polygon) && sr.polygon.length >= 3;
+      const hasPoly = opts.keywordsOnly !== true && Array.isArray(sr.polygon) && sr.polygon.length >= 3;
       const matched = hasPoly
         ? awGeoPointInPolygon([m.nx, m.ny], sr.polygon, 1.5e-4)
         : (Array.isArray(sr.keywords) && sr.keywords.some(kw => awGeoDoesMarkerMatchKeyword(m, kw)));
@@ -23727,11 +24156,12 @@ function awLassoAuditContinentalMarkers(markers, regionsOrSubRegions, draftsMap)
 function awLassoComputeSubRegionDiff(subRegion, polygon, allMarkers, allSubRegions, opts) {
   const sr = subRegion || { id: '', name: '', keywords: [] };
   const poly4 = awLassoFormatPoly4(polygon);
-  const hasPoly = poly4.length >= 3;
+  const rawPoly = Array.isArray(polygon) && polygon.length >= 3 ? polygon : poly4;
+  const hasPoly = rawPoly.length >= 3;
   const markers = Array.isArray(allMarkers) ? allMarkers : [];
   const otherSubs = (Array.isArray(allSubRegions) && allSubRegions.length
     ? allSubRegions
-    : awLassoCollectAllEffectiveSubRegions(REGIONS, null)
+    : awLassoCollectAllEffectiveSubRegions(REGIONS, null, null)
   ).filter(s => s && s.id !== sr.id);
   const options = opts || {};
   const excludedMarkerSet = new Set(Array.isArray(options.excludedMarkers) ? options.excludedMarkers : []);
@@ -23746,7 +24176,7 @@ function awLassoComputeSubRegionDiff(subRegion, polygon, allMarkers, allSubRegio
   if (hasPoly) {
     markers.forEach(m => {
       if (!m || m.nx == null || m.ny == null) return;
-      if (awGeoPointInPolygon([m.nx, m.ny], poly4, 1.5e-4)) {
+      if (awGeoPointInPolygon([m.nx, m.ny], rawPoly, 1.5e-4)) {
         insideMarkerSet.add(m);
         const wasInCurrent = origKeywords.some(kw => awGeoDoesMarkerMatchKeyword(m, kw));
         const prevOwners = otherSubs
@@ -23786,7 +24216,6 @@ function awLassoComputeSubRegionDiff(subRegion, polygon, allMarkers, allSubRegio
       }
     });
   } else {
-    // Before polygon is closed, show current keyword-matched markers
     awGeoMatchSubRegionMarkers(sr, markers, { ignorePolygon: true }).forEach(m => {
       const key = m.id || `${m.name}@${m.idx ?? 0}`;
       insideMarkers.push({
@@ -23905,6 +24334,7 @@ function createMapDevLassoTool(ctx) {
   const state = {
     tab: 'lasso', // 'lasso' | 'audit'
     auditOnlyIssues: true,
+    auditUseMesh: false,
     selectedAuditMarkerName: '',
     regionId: REGIONS[0] ? REGIONS[0].id : 'nosgard',
     subRegionId: (REGIONS[0] && REGIONS[0].subRegions && REGIONS[0].subRegions[0]) ? REGIONS[0].subRegions[0].id : 'nosgard_whiteport',
@@ -23912,9 +24342,13 @@ function createMapDevLassoTool(ctx) {
     editId: '',
     editName: '',
     vertices: [],
-    closed: false,
+    closed: true,
+    sharedEdgeLink: true,
+    showBackgroundMesh: true,
     hoverNorm: null,
+    cursorNorm: null,
     dragVtxIdx: -1,
+    dragSharedPeers: [],
     excludedMarkers: [],
     excludedTextKeywords: [],
     extraTextKeywords: [],
@@ -23938,6 +24372,29 @@ function createMapDevLassoTool(ctx) {
       (UI.k || 0) * (nx * MAP_IMG_W) + (UI.ox || 0),
       (UI.k || 0) * (ny * MAP_IMG_H) + (UI.oy || 0)
     ];
+  }
+
+  function getVoronoiById() {
+    const UI = getUI();
+    const cells = awGeoComputeVoronoiCells(REGIONS, UI.mapMarkers || []);
+    return cells.byId || {};
+  }
+
+  function getEffectivePolygonForSub(subId, voronoiById) {
+    const activeId = state.editId || state.subRegionId;
+    if (subId === activeId && state.closed && state.vertices.length >= 3) {
+      return state.vertices;
+    }
+    const saved = draftsMap[subId];
+    if (saved && Array.isArray(saved.polygon) && saved.polygon.length >= 3) {
+      return saved.polygon;
+    }
+    const base = SUBREGION_BY_ID[subId];
+    if (base && Array.isArray(base.polygon) && base.polygon.length >= 3) {
+      return base.polygon;
+    }
+    const vMap = voronoiById || getVoronoiById();
+    return Array.isArray(vMap[subId]) ? awLassoClonePoly(vMap[subId]) : [];
   }
 
   function getActiveBaseSubRegion() {
@@ -23965,6 +24422,8 @@ function createMapDevLassoTool(ctx) {
     const reg = REGION_BY_ID[regionId] || REGIONS[0];
     state.regionId = reg.id;
     state.isNewSubDraft = Boolean(isNew);
+    state.dragVtxIdx = -1;
+    state.dragSharedPeers = [];
     if (isNew) {
       const nextIdx = (reg.subRegions ? reg.subRegions.length : 0) + 1;
       state.subRegionId = '__new__';
@@ -23983,17 +24442,19 @@ function createMapDevLassoTool(ctx) {
     const saved = draftsMap[targetSr.id];
     state.editId = targetSr.id;
     state.editName = (saved && saved.name) || targetSr.name;
+    const vMap = getVoronoiById();
     const poly = (saved && Array.isArray(saved.polygon) && saved.polygon.length >= 3)
       ? saved.polygon
-      : (Array.isArray(targetSr.polygon) && targetSr.polygon.length >= 3 ? targetSr.polygon : []);
-    state.vertices = poly.map(pt => [Number(pt[0]), Number(pt[1])]);
+      : ((Array.isArray(targetSr.polygon) && targetSr.polygon.length >= 3)
+        ? targetSr.polygon
+        : (Array.isArray(vMap[targetSr.id]) ? vMap[targetSr.id] : []));
+    state.vertices = awLassoClonePoly(poly);
     state.closed = state.vertices.length >= 3;
     state.excludedMarkers = (saved && Array.isArray(saved.excludedMarkers)) ? saved.excludedMarkers.slice() : [];
     state.excludedTextKeywords = (saved && Array.isArray(saved.excludedTextKeywords)) ? saved.excludedTextKeywords.slice() : [];
     state.extraTextKeywords = (saved && Array.isArray(saved.extraTextKeywords)) ? saved.extraTextKeywords.slice() : [];
   }
 
-  // Initialize default selection
   loadSubRegionIntoState(state.regionId, state.subRegionId, false);
 
   function computeCurrentDiff() {
@@ -24001,13 +24462,40 @@ function createMapDevLassoTool(ctx) {
     const baseSr = getActiveBaseSubRegion();
     if (!baseSr) return null;
     const origSr = SUBREGION_BY_ID[baseSr.id] || baseSr;
-    const allSubs = awLassoCollectAllEffectiveSubRegions(REGIONS, draftsMap);
+    const allSubs = awLassoCollectAllEffectiveSubRegions(REGIONS, draftsMap, null);
     const poly = state.closed && state.vertices.length >= 3 ? state.vertices : [];
     return awLassoComputeSubRegionDiff(origSr, poly, UI.mapMarkers || [], allSubs, {
       excludedMarkers: state.excludedMarkers,
       excludedTextKeywords: state.excludedTextKeywords,
       extraTextKeywords: state.extraTextKeywords
     });
+  }
+
+  function persistSubRegionPolygon(subId, polyVertices) {
+    const baseSr = SUBREGION_BY_ID[subId] || draftsMap[subId];
+    if (!baseSr) return;
+    const UI = getUI();
+    const origSr = SUBREGION_BY_ID[subId] || baseSr;
+    const allSubs = awLassoCollectAllEffectiveSubRegions(REGIONS, draftsMap, null);
+    const prevDraft = draftsMap[subId] || {};
+    const diff = awLassoComputeSubRegionDiff(origSr, polyVertices, UI.mapMarkers || [], allSubs, {
+      excludedMarkers: prevDraft.excludedMarkers || [],
+      excludedTextKeywords: prevDraft.excludedTextKeywords || [],
+      extraTextKeywords: prevDraft.extraTextKeywords || []
+    });
+    draftsMap[subId] = {
+      id: subId,
+      name: prevDraft.name || baseSr.name || subId,
+      regionId: baseSr.regionId || state.regionId,
+      axisDelta: baseSr.axisDelta || { temp: 0, moist: 0, magic: 0 },
+      tags: Array.isArray(baseSr.tags) ? baseSr.tags : [],
+      keywords: diff ? diff.nextKeywords : (baseSr.keywords || []),
+      polygon: awLassoClonePoly(polyVertices),
+      excludedMarkers: prevDraft.excludedMarkers || [],
+      excludedTextKeywords: prevDraft.excludedTextKeywords || [],
+      extraTextKeywords: prevDraft.extraTextKeywords || [],
+      notes: baseSr.notes || ''
+    };
   }
 
   function persistCurrentDraft() {
@@ -24023,13 +24511,135 @@ function createMapDevLassoTool(ctx) {
       axisDelta: baseSr.axisDelta || { temp: 0, moist: 0, magic: 0 },
       tags: Array.isArray(baseSr.tags) ? baseSr.tags : [],
       keywords: diff ? diff.nextKeywords : (baseSr.keywords || []),
-      polygon: (state.closed && state.vertices.length >= 3) ? awLassoFormatPoly4(state.vertices) : undefined,
+      polygon: (state.closed && state.vertices.length >= 3) ? awLassoClonePoly(state.vertices) : undefined,
       excludedMarkers: state.excludedMarkers.slice(),
       excludedTextKeywords: state.excludedTextKeywords.slice(),
       extraTextKeywords: state.extraTextKeywords.slice(),
       notes: baseSr.notes || ''
     };
     saveDraftsToStorage();
+  }
+
+  function collectSharedVertexPeers(origPt, activeSubId) {
+    if (!origPt || !state.sharedEdgeLink) return [];
+    const peers = [];
+    const vMap = getVoronoiById();
+    const TOL = 6e-4;
+    REGIONS.forEach(reg => {
+      (reg.subRegions || []).forEach(sr => {
+        if (sr.id === activeSubId) return;
+        const poly = awLassoClonePoly(getEffectivePolygonForSub(sr.id, vMap));
+        for (let vi = 0; vi < poly.length; vi++) {
+          if (Math.hypot(poly[vi][0] - origPt[0], poly[vi][1] - origPt[1]) <= TOL) {
+            peers.push({ subId: sr.id, vtxIdx: vi, polygon: poly });
+          }
+        }
+      });
+    });
+    return peers;
+  }
+
+  function insertMidpointWithSharedEdge(edgeIdx, midPt) {
+    const activeId = state.editId || state.subRegionId;
+    const vA = state.vertices[edgeIdx];
+    const vB = state.vertices[(edgeIdx + 1) % state.vertices.length];
+    const insertIdx = edgeIdx + 1;
+    state.vertices.splice(insertIdx, 0, [midPt[0], midPt[1]]);
+
+    const peers = [];
+    if (state.sharedEdgeLink && vA && vB) {
+      const vMap = getVoronoiById();
+      const TOL = 6e-4;
+      REGIONS.forEach(reg => {
+        (reg.subRegions || []).forEach(sr => {
+          if (sr.id === activeId) return;
+          const poly = awLassoClonePoly(getEffectivePolygonForSub(sr.id, vMap));
+          for (let i = 0; i < poly.length; i++) {
+            const p1 = poly[i];
+            const p2 = poly[(i + 1) % poly.length];
+            const matchFwd = Math.hypot(p1[0] - vA[0], p1[1] - vA[1]) <= TOL && Math.hypot(p2[0] - vB[0], p2[1] - vB[1]) <= TOL;
+            const matchRev = Math.hypot(p1[0] - vB[0], p1[1] - vB[1]) <= TOL && Math.hypot(p2[0] - vA[0], p2[1] - vA[1]) <= TOL;
+            if (matchFwd || matchRev) {
+              const peerInsertIdx = i + 1;
+              poly.splice(peerInsertIdx, 0, [midPt[0], midPt[1]]);
+              peers.push({ subId: sr.id, vtxIdx: peerInsertIdx, polygon: poly });
+              break;
+            }
+          }
+        });
+      });
+    }
+    return { insertIdx, peers };
+  }
+
+  function dragVertexWithSharedLink(vtxIdx, targetNorm) {
+    if (vtxIdx < 0 || vtxIdx >= state.vertices.length || !Array.isArray(targetNorm)) return [];
+    const activeId = state.editId || state.subRegionId;
+    const origPt = [state.vertices[vtxIdx][0], state.vertices[vtxIdx][1]];
+    const peers = collectSharedVertexPeers(origPt, activeId);
+    const nextPt = [Number(targetNorm[0]), Number(targetNorm[1])];
+    state.vertices[vtxIdx] = nextPt;
+    const affectedSubIds = [activeId];
+    peers.forEach(peer => {
+      peer.polygon[peer.vtxIdx] = [nextPt[0], nextPt[1]];
+      persistSubRegionPolygon(peer.subId, peer.polygon);
+      if (!affectedSubIds.includes(peer.subId)) affectedSubIds.push(peer.subId);
+    });
+    persistCurrentDraft();
+    return affectedSubIds;
+  }
+
+  function snapToNeighborVertex(px, py, normPt) {
+    if (state.sharedEdgeLink) return normPt;
+    const activeId = state.editId || state.subRegionId;
+    const vMap = getVoronoiById();
+    let bestPt = normPt;
+    let bestDistPx = 8.5;
+    REGIONS.forEach(reg => {
+      (reg.subRegions || []).forEach(sr => {
+        if (sr.id === activeId) return;
+        const poly = getEffectivePolygonForSub(sr.id, vMap);
+        for (let i = 0; i < poly.length; i++) {
+          const [vx, vy] = toCanvasPx(poly[i][0], poly[i][1]);
+          const d = Math.hypot(px - vx, py - vy);
+          if (d < bestDistPx) {
+            bestDistPx = d;
+            bestPt = [poly[i][0], poly[i][1]];
+          }
+        }
+      });
+    });
+    return bestPt;
+  }
+
+  function findSubRegionContainingPoint(normPt) {
+    if (!normPt) return null;
+    const vMap = getVoronoiById();
+    const activeId = state.editId || state.subRegionId;
+    for (const reg of REGIONS) {
+      for (const sr of (reg.subRegions || [])) {
+        if (sr.id === activeId) continue;
+        const poly = getEffectivePolygonForSub(sr.id, vMap);
+        if (Array.isArray(poly) && poly.length >= 3 && awGeoPointInPolygon(normPt, poly, 1e-4)) {
+          return { regionId: reg.id, subRegionId: sr.id, sr };
+        }
+      }
+    }
+    return null;
+  }
+
+  function initAll50VoronoiDrafts() {
+    const vMap = getVoronoiById();
+    REGIONS.forEach(reg => {
+      (reg.subRegions || []).forEach(sr => {
+        const poly = vMap[sr.id] || [];
+        if (poly.length >= 3) {
+          persistSubRegionPolygon(sr.id, poly);
+        }
+      });
+    });
+    saveDraftsToStorage();
+    loadSubRegionIntoState(state.regionId, state.subRegionId, false);
   }
 
   function syncModeFlags() {
@@ -24064,10 +24674,12 @@ function createMapDevLassoTool(ctx) {
     if (typeof c.closeOtherPanels === 'function') c.closeOtherPanels('lasso');
     UI.lassoOpen = true;
     state.tab = modeTab === 'audit' ? 'audit' : 'lasso';
-    if (regionId && REGION_BY_ID[regionId]) {
-      const targetSub = subRegionId || (REGION_BY_ID[regionId].subRegions[0] && REGION_BY_ID[regionId].subRegions[0].id);
-      loadSubRegionIntoState(regionId, targetSub, false);
-    }
+    const targetRid = (regionId && REGION_BY_ID[regionId]) ? regionId : state.regionId;
+    const regObj = REGION_BY_ID[targetRid] || REGIONS[0];
+    const targetSub = (subRegionId && (regObj.subRegions || []).some(s => s.id === subRegionId))
+      ? subRegionId
+      : (regObj.subRegions && regObj.subRegions[0] ? regObj.subRegions[0].id : state.subRegionId);
+    loadSubRegionIntoState(regObj.id, targetSub, false);
     syncModeFlags();
     syncHitLayerInteractivity();
     if (typeof c.renderAll === 'function') c.renderAll(true);
@@ -24098,7 +24710,7 @@ function createMapDevLassoTool(ctx) {
     const markers = Array.isArray(UI.mapMarkers) ? UI.mapMarkers : [];
     const set = new Set();
     if (UI.geoAuditMode) {
-      const audit = awLassoAuditContinentalMarkers(markers, REGIONS, draftsMap);
+      const audit = awLassoAuditContinentalMarkers(markers, REGIONS, draftsMap, { useVoronoiMesh: state.auditUseMesh });
       const list = state.auditOnlyIssues ? audit.orphans.concat(audit.conflicts) : audit.items;
       list.forEach(r => {
         if (r.marker.normName) set.add(r.marker.normName);
@@ -24135,10 +24747,26 @@ function createMapDevLassoTool(ctx) {
     const UI = getUI();
     if (!svg) return;
     const markers = Array.isArray(UI.mapMarkers) ? UI.mapMarkers : [];
+    const vMap = getVoronoiById();
 
     if (UI.geoAuditMode) {
-      const audit = awLassoAuditContinentalMarkers(markers, REGIONS, draftsMap);
+      const audit = awLassoAuditContinentalMarkers(markers, REGIONS, draftsMap, { useVoronoiMesh: state.auditUseMesh });
       const parts = [];
+      if (state.auditUseMesh) {
+        REGIONS.forEach(reg => {
+          (reg.subRegions || []).forEach((sr, idx) => {
+            const poly = getEffectivePolygonForSub(sr.id, vMap);
+            if (poly.length >= 3) {
+              const col = awGeoGetSubRegionColorStyle(reg.id, idx, false);
+              const d = poly.map(([nx, ny], i) => {
+                const [px, py] = toCanvasPx(nx, ny);
+                return `${i === 0 ? 'M' : 'L'} ${px.toFixed(1)} ${py.toFixed(1)}`;
+              }).join(' ') + ' Z';
+              parts.push(`<path d="${d}" fill="${col.dimFill}" stroke="${col.stroke}" stroke-width="1" stroke-dasharray="3,2"/>`);
+            }
+          });
+        });
+      }
       audit.items.forEach(item => {
         if (state.auditOnlyIssues && item.status === 'ok') return;
         const [px, py] = toCanvasPx(item.nx, item.ny);
@@ -24161,8 +24789,36 @@ function createMapDevLassoTool(ctx) {
       return;
     }
 
-    // Lasso polygon mode
+    // Lasso polygon mode: render 49 background Voronoi/draft cells + active foreground cell
     const parts = [];
+    const activeId = state.editId || state.subRegionId;
+
+    if (state.showBackgroundMesh) {
+      REGIONS.forEach(reg => {
+        (reg.subRegions || []).forEach((sr, idx) => {
+          if (sr.id === activeId) return;
+          const peerDrag = state.dragSharedPeers.find(p => p.subId === sr.id);
+          const poly = peerDrag ? peerDrag.polygon : getEffectivePolygonForSub(sr.id, vMap);
+          if (!Array.isArray(poly) || poly.length < 3) return;
+          const col = awGeoGetSubRegionColorStyle(reg.id, idx, false);
+          const d = poly.map(([nx, ny], i) => {
+            const [px, py] = toCanvasPx(nx, ny);
+            return `${i === 0 ? 'M' : 'L'} ${px.toFixed(1)} ${py.toFixed(1)}`;
+          }).join(' ') + ' Z';
+          parts.push(
+            `<path class="aw-lasso-bg-cell" data-aw-lasso-bg-sub="${esc(sr.id)}" d="${d}" fill="${col.dimFill}" stroke="${col.stroke}" stroke-width="1.15" stroke-dasharray="3,2" stroke-linejoin="round"/>`
+          );
+          const [cxNorm, cyNorm] = awGeoPolygonCentroid(poly);
+          const [cxPx, cyPx] = toCanvasPx(cxNorm, cyNorm);
+          const shortName = String((draftsMap[sr.id] && draftsMap[sr.id].name) || sr.name || sr.id).split(/[与及·(（]/)[0].slice(0, 6);
+          parts.push(
+            `<text class="aw-geo-cell-label" data-aw-lasso-bg-label="${esc(sr.id)}" x="${cxPx.toFixed(1)}" y="${cyPx.toFixed(1)}" text-anchor="middle" dominant-baseline="central" fill="${col.stroke}" font-size="9.2" font-weight="600" opacity="0.82" style="paint-order:stroke;stroke:rgba(255,250,240,0.82);stroke-width:2.2px">${esc(shortName)}</text>`
+          );
+        });
+      });
+    }
+
+    const activeCol = awGeoGetSubRegionColorStyle(state.regionId, 0, true);
     const vertsPx = state.vertices.map(([nx, ny]) => toCanvasPx(nx, ny));
     const previewPolyNorm = (!state.closed && state.vertices.length >= 2 && state.hoverNorm)
       ? state.vertices.concat([state.hoverNorm])
@@ -24172,13 +24828,18 @@ function createMapDevLassoTool(ctx) {
       const polyPtsPx = previewPolyNorm.map(([nx, ny]) => toCanvasPx(nx, ny));
       const d = polyPtsPx.map(([x, y], i) => `${i === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`).join(' ') + ' Z';
       parts.push(
-        `<path class="aw-lasso-poly" data-aw-lasso-poly="${state.closed ? 'closed' : 'preview'}" d="${d}" fill="rgba(245, 158, 11, 0.18)" stroke="#d97706" stroke-width="2" stroke-linejoin="round"${state.closed ? '' : ' stroke-dasharray="6,4"'}/>`
+        `<path class="aw-lasso-poly" data-aw-lasso-poly="${state.closed ? 'closed' : 'preview'}" d="${d}" fill="${activeCol.fill}" stroke="${activeCol.stroke}" stroke-width="2.6" stroke-linejoin="round"${state.closed ? '' : ' stroke-dasharray="6,4"'}/>`
+      );
+      const [acx, acy] = awGeoPolygonCentroid(previewPolyNorm);
+      const [acxPx, acyPx] = toCanvasPx(acx, acy);
+      parts.push(
+        `<text class="aw-geo-cell-label aw-geo-cell-label--active" x="${acxPx.toFixed(1)}" y="${acyPx.toFixed(1)}" text-anchor="middle" dominant-baseline="central" fill="${activeCol.stroke}" font-size="11.5" font-weight="800" style="paint-order:stroke;stroke:#fffaf0;stroke-width:3px">${esc(state.editName || activeId)}</text>`
       );
       markers.forEach(m => {
         if (awGeoPointInPolygon([m.nx, m.ny], previewPolyNorm, 1.5e-4)) {
           const [mx, my] = toCanvasPx(m.nx, m.ny);
           parts.push(
-            `<circle class="aw-geo-pin-halo" data-aw-lasso-captured="${esc(m.name)}" cx="${mx.toFixed(1)}" cy="${my.toFixed(1)}" r="7.5" fill="rgba(34, 197, 94, 0.25)" stroke="#16a34a" stroke-width="1.8"/>`
+            `<circle class="aw-geo-pin-halo" data-aw-lasso-captured="${esc(m.name)}" cx="${mx.toFixed(1)}" cy="${my.toFixed(1)}" r="7.5" fill="rgba(34, 197, 94, 0.28)" stroke="#16a34a" stroke-width="1.9"/>`
           );
         }
       });
@@ -24186,11 +24847,11 @@ function createMapDevLassoTool(ctx) {
       const linePts = state.hoverNorm ? vertsPx.concat([toCanvasPx(state.hoverNorm[0], state.hoverNorm[1])]) : vertsPx;
       if (linePts.length >= 2) {
         const d = linePts.map(([x, y], i) => `${i === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`).join(' ');
-        parts.push(`<path class="aw-lasso-rubber" d="${d}" fill="none" stroke="#d97706" stroke-width="1.8" stroke-dasharray="5,4"/>`);
+        parts.push(`<path class="aw-lasso-rubber" d="${d}" fill="none" stroke="${activeCol.stroke}" stroke-width="2" stroke-dasharray="5,4"/>`);
       }
     }
 
-    // Midpoint insertion handles when closed or >= 2 vertices
+    // Midpoint insertion handles
     if (vertsPx.length >= 2) {
       const edgeCount = state.closed ? vertsPx.length : vertsPx.length - 1;
       for (let i = 0; i < edgeCount; i++) {
@@ -24199,7 +24860,7 @@ function createMapDevLassoTool(ctx) {
         const mx = (x1 + x2) / 2;
         const my = (y1 + y2) / 2;
         parts.push(
-          `<circle class="aw-lasso-mid-handle" data-lasso-mid="${i}" cx="${mx.toFixed(1)}" cy="${my.toFixed(1)}" r="4" fill="rgba(255, 250, 240, 0.85)" stroke="#b45309" stroke-width="1.2"/>`
+          `<circle class="aw-lasso-mid-handle" data-lasso-mid="${i}" cx="${mx.toFixed(1)}" cy="${my.toFixed(1)}" r="4.2" fill="rgba(255, 250, 240, 0.92)" stroke="${activeCol.stroke}" stroke-width="1.4"/>`
         );
       }
     }
@@ -24208,7 +24869,7 @@ function createMapDevLassoTool(ctx) {
     vertsPx.forEach(([vx, vy], idx) => {
       const isFirst = idx === 0 && !state.closed && vertsPx.length >= 3;
       parts.push(
-        `<circle class="aw-lasso-vtx-handle${isFirst ? ' aw-lasso-vtx-handle--start' : ''}" data-lasso-vtx="${idx}" cx="${vx.toFixed(1)}" cy="${vy.toFixed(1)}" r="${isFirst ? 7 : 5.2}" fill="#fffaf0" stroke="${isFirst ? '#16a34a' : '#b45309'}" stroke-width="2"/>`
+        `<circle class="aw-lasso-vtx-handle${isFirst ? ' aw-lasso-vtx-handle--start' : ''}" data-lasso-vtx="${idx}" cx="${vx.toFixed(1)}" cy="${vy.toFixed(1)}" r="${isFirst ? 7 : 5.4}" fill="#fffaf0" stroke="${isFirst ? '#16a34a' : activeCol.stroke}" stroke-width="2.1"/>`
       );
     });
 
@@ -24218,7 +24879,7 @@ function createMapDevLassoTool(ctx) {
   function findNearestVertexOrMidpoint(px, py) {
     const vertsPx = state.vertices.map(([nx, ny]) => toCanvasPx(nx, ny));
     for (let i = 0; i < vertsPx.length; i++) {
-      if (Math.hypot(px - vertsPx[i][0], py - vertsPx[i][1]) <= 11) {
+      if (Math.hypot(px - vertsPx[i][0], py - vertsPx[i][1]) <= 12) {
         return { type: 'vtx', index: i };
       }
     }
@@ -24229,7 +24890,7 @@ function createMapDevLassoTool(ctx) {
         const [x2, y2] = vertsPx[(i + 1) % vertsPx.length];
         const mx = (x1 + x2) / 2;
         const my = (y1 + y2) / 2;
-        if (Math.hypot(px - mx, py - my) <= 9) {
+        if (Math.hypot(px - mx, py - my) <= 9.5) {
           return { type: 'mid', index: i };
         }
       }
@@ -24237,24 +24898,68 @@ function createMapDevLassoTool(ctx) {
     return null;
   }
 
+  function updateCursorDiagnosticInPlace(normPt) {
+    state.cursorNorm = normPt;
+    const UI = getUI();
+    const dock = UI.lassoDock;
+    if (!dock || typeof dock.querySelector !== 'function') return;
+    const curEl = dock.querySelector('[data-aw-lasso-cursor="1"]');
+    if (curEl && normPt) {
+      curEl.textContent = `(${normPt[0].toFixed(4)}, ${normPt[1].toFixed(4)})`;
+    }
+  }
+
   function ensureLayers(canvas, anchor, doc) {
     const UI = getUI();
     if (!canvas || !anchor || !doc) return;
 
-    if (!UI.lassoHitLayer || UI.lassoHitLayer.parentElement !== canvas) {
+    // Mount #__aw_lasso_hit__ inside anchor (sibling of #__aw_badges__ & #__aw_toolbar__) at z-index: 8915
+    if (!UI.lassoHitLayer || UI.lassoHitLayer.parentElement !== anchor) {
+      if (UI.lassoHitLayer && typeof UI.lassoHitLayer.remove === 'function') {
+        try { UI.lassoHitLayer.remove(); } catch (e) { /* ignore */ }
+      }
       const hit = doc.createElement('div');
       hit.id = '__aw_lasso_hit__';
-      hit.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;z-index:8912;display:none;pointer-events:none;user-select:none';
+      hit.className = 'aw-lasso-hit';
+      hit.style.cssText = 'position:absolute;inset:0;left:0;top:0;width:100%;height:100%;z-index:8915;display:none;pointer-events:none;touch-action:none;user-select:none';
+
+      let lastPointerDownTs = 0;
+      let lastPointerMoveTs = 0;
+      let lastPointerUpTs = 0;
 
       const syncTransformFirst = () => {
         if (typeof c.syncNow === 'function') c.syncNow();
       };
 
-      const onPointerDown = ev => {
+      const stopEvent = ev => {
+        if (!ev) return;
+        if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
+        if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
+      };
+
+      const handleDown = ev => {
         if (!UI.lassoOpen || !UI.lassoMode || UI.lassoPanMode || UI.lassoSpaceHeld) return;
-        if (ev.stopPropagation) ev.stopPropagation();
+        stopEvent(ev);
+        if (ev.button !== 0 && typeof ev.preventDefault === 'function') ev.preventDefault();
+
+        syncTransformFirst();
+        const pxPy = clientToCanvasPx(UI, ev.clientX, ev.clientY);
+        if (!pxPy) return;
+        const rawNorm = canvasPxToNorm(UI, pxPy[0], pxPy[1], MAP_IMG_W, MAP_IMG_H);
+        if (!rawNorm) return;
+        updateCursorDiagnosticInPlace(rawNorm);
+
+        const hitTarget = findNearestVertexOrMidpoint(pxPy[0], pxPy[1]);
+
         if (ev.button === 2) {
-          if (ev.preventDefault) ev.preventDefault();
+          // Right-click on vertex deletes it (if > 3 vertices); right-click while drawing closes polygon
+          if (hitTarget && hitTarget.type === 'vtx' && state.vertices.length > 3) {
+            state.vertices.splice(hitTarget.index, 1);
+            if (state.closed) persistCurrentDraft();
+            refreshOverlayAndFade();
+            renderDock(true);
+            return;
+          }
           if (!state.closed && state.vertices.length >= 3) {
             state.closed = true;
             state.hoverNorm = null;
@@ -24264,13 +24969,7 @@ function createMapDevLassoTool(ctx) {
           }
           return;
         }
-        syncTransformFirst();
-        const pxPy = clientToCanvasPx(UI, ev.clientX, ev.clientY);
-        if (!pxPy) return;
-        const normPt = canvasPxToNorm(UI, pxPy[0], pxPy[1], MAP_IMG_W, MAP_IMG_H);
-        if (!normPt) return;
 
-        const hitTarget = findNearestVertexOrMidpoint(pxPy[0], pxPy[1]);
         if (hitTarget && hitTarget.type === 'vtx') {
           if (hitTarget.index === 0 && !state.closed && state.vertices.length >= 3) {
             state.closed = true;
@@ -24281,60 +24980,120 @@ function createMapDevLassoTool(ctx) {
             return;
           }
           state.dragVtxIdx = hitTarget.index;
+          const activeId = state.editId || state.subRegionId;
+          state.dragSharedPeers = collectSharedVertexPeers(state.vertices[hitTarget.index], activeId);
+          if (ev.pointerId != null && typeof hit.setPointerCapture === 'function') {
+            try { hit.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
+          }
           return;
         }
+
         if (hitTarget && hitTarget.type === 'mid') {
-          const insertIdx = hitTarget.index + 1;
-          state.vertices.splice(insertIdx, 0, normPt);
+          const { insertIdx, peers } = insertMidpointWithSharedEdge(hitTarget.index, rawNorm);
           state.dragVtxIdx = insertIdx;
+          state.dragSharedPeers = peers;
+          if (ev.pointerId != null && typeof hit.setPointerCapture === 'function') {
+            try { hit.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
+          }
           if (state.closed) persistCurrentDraft();
           refreshOverlayAndFade();
           renderDock(true);
           return;
         }
 
-        if (state.closed) return;
-        state.vertices.push(normPt);
+        if (state.closed) {
+          // Clicking inside another subregion's polygon seamlessly switches active selection to it!
+          const neighbor = findSubRegionContainingPoint(rawNorm);
+          if (neighbor) {
+            loadSubRegionIntoState(neighbor.regionId, neighbor.subRegionId, false);
+            state.statusMsg = `✓ 已切换选中子区「${neighbor.sr.name}」`;
+            refreshOverlayAndFade();
+            renderDock(true);
+          }
+          return;
+        }
+
+        const snappedNorm = snapToNeighborVertex(pxPy[0], pxPy[1], rawNorm);
+        state.vertices.push(snappedNorm);
         refreshOverlayAndFade();
         renderDock(true);
       };
 
-      const onPointerMove = ev => {
+      const handleMove = ev => {
         if (!UI.lassoOpen || !UI.lassoMode) return;
         const pxPy = clientToCanvasPx(UI, ev.clientX, ev.clientY);
         if (!pxPy) return;
-        const normPt = canvasPxToNorm(UI, pxPy[0], pxPy[1], MAP_IMG_W, MAP_IMG_H);
-        if (!normPt) return;
+        const rawNorm = canvasPxToNorm(UI, pxPy[0], pxPy[1], MAP_IMG_W, MAP_IMG_H);
+        if (!rawNorm) return;
+        updateCursorDiagnosticInPlace(rawNorm);
 
         if (state.dragVtxIdx >= 0 && state.dragVtxIdx < state.vertices.length) {
-          if (ev.stopPropagation) ev.stopPropagation();
-          state.vertices[state.dragVtxIdx] = normPt;
+          stopEvent(ev);
+          const nextPt = snapToNeighborVertex(pxPy[0], pxPy[1], rawNorm);
+          state.vertices[state.dragVtxIdx] = [nextPt[0], nextPt[1]];
+          state.dragSharedPeers.forEach(peer => {
+            peer.polygon[peer.vtxIdx] = [nextPt[0], nextPt[1]];
+          });
           refreshOverlayAndFade();
           return;
         }
         if (!state.closed && state.vertices.length >= 1) {
-          state.hoverNorm = normPt;
+          state.hoverNorm = snapToNeighborVertex(pxPy[0], pxPy[1], rawNorm);
           refreshOverlayAndFade();
         }
       };
 
-      const onPointerUp = ev => {
+      const handleUp = ev => {
         if (state.dragVtxIdx >= 0) {
-          if (ev && ev.stopPropagation) ev.stopPropagation();
+          stopEvent(ev);
+          if (ev && ev.pointerId != null && typeof hit.releasePointerCapture === 'function') {
+            try { hit.releasePointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
+          }
           state.dragVtxIdx = -1;
+          state.dragSharedPeers.forEach(peer => {
+            persistSubRegionPolygon(peer.subId, peer.polygon);
+          });
+          state.dragSharedPeers = [];
           if (state.closed) persistCurrentDraft();
           refreshOverlayAndFade();
           renderDock(true);
         }
       };
 
-      hit.addEventListener('mousedown', onPointerDown, false);
-      hit.addEventListener('mousemove', onPointerMove, false);
-      hit.addEventListener('mouseup', onPointerUp, false);
-      hit.addEventListener('click', ev => { if (UI.lassoMode && !UI.lassoPanMode && !UI.lassoSpaceHeld) ev.stopPropagation(); }, false);
+      // Capture-phase listeners ({ capture: true }) beat OpenSeadragon MouseTracker
+      hit.addEventListener('pointerdown', ev => {
+        lastPointerDownTs = Date.now();
+        handleDown(ev);
+      }, { capture: true });
+      hit.addEventListener('mousedown', ev => {
+        if (!UI.lassoOpen || !UI.lassoMode || UI.lassoPanMode || UI.lassoSpaceHeld) return;
+        stopEvent(ev);
+        if (Date.now() - lastPointerDownTs > 50) handleDown(ev);
+      }, { capture: true });
+
+      hit.addEventListener('pointermove', ev => {
+        lastPointerMoveTs = Date.now();
+        handleMove(ev);
+      }, { capture: true });
+      hit.addEventListener('mousemove', ev => {
+        if (Date.now() - lastPointerMoveTs > 50) handleMove(ev);
+      }, { capture: true });
+
+      hit.addEventListener('pointerup', ev => {
+        lastPointerUpTs = Date.now();
+        handleUp(ev);
+      }, { capture: true });
+      hit.addEventListener('pointercancel', handleUp, { capture: true });
+      hit.addEventListener('mouseup', ev => {
+        if (Date.now() - lastPointerUpTs > 50) handleUp(ev);
+      }, { capture: true });
+
+      hit.addEventListener('click', ev => {
+        if (UI.lassoMode && !UI.lassoPanMode && !UI.lassoSpaceHeld) stopEvent(ev);
+      }, { capture: true });
       hit.addEventListener('dblclick', ev => {
         if (!UI.lassoMode || UI.lassoPanMode || UI.lassoSpaceHeld) return;
-        ev.stopPropagation();
+        stopEvent(ev);
         if (ev.preventDefault) ev.preventDefault();
         if (!state.closed && state.vertices.length >= 3) {
           state.closed = true;
@@ -24343,15 +25102,24 @@ function createMapDevLassoTool(ctx) {
           refreshOverlayAndFade();
           renderDock(true);
         }
-      }, false);
+      }, { capture: true });
       hit.addEventListener('contextmenu', ev => {
         if (!UI.lassoMode || UI.lassoPanMode || UI.lassoSpaceHeld) return;
-        ev.stopPropagation();
+        stopEvent(ev);
         if (ev.preventDefault) ev.preventDefault();
-      }, false);
+      }, { capture: true });
 
-      canvas.appendChild(hit);
+      anchor.appendChild(hit);
       UI.lassoHitLayer = hit;
+    }
+
+    if (!anchor._awLassoWheelHooked && typeof anchor.addEventListener === 'function') {
+      anchor._awLassoWheelHooked = true;
+      anchor.addEventListener('wheel', () => {
+        const Win = (doc && doc.defaultView) || getHost();
+        const raf = (Win && typeof Win.requestAnimationFrame === 'function') ? Win.requestAnimationFrame : (fn => setTimeout(fn, 16));
+        raf(() => { if (typeof c.syncNow === 'function') c.syncNow(); });
+      }, { passive: true });
     }
 
     if (!UI.lassoDock || UI.lassoDock.parentElement !== anchor) {
@@ -24430,10 +25198,21 @@ function createMapDevLassoTool(ctx) {
     }
 
     const markers = Array.isArray(UI.mapMarkers) ? UI.mapMarkers : [];
-    const audit = awLassoAuditContinentalMarkers(markers, REGIONS, draftsMap);
+    const audit = awLassoAuditContinentalMarkers(markers, REGIONS, draftsMap, { useVoronoiMesh: state.auditUseMesh });
     const reg = REGION_BY_ID[state.regionId] || REGIONS[0];
     const baseSr = getActiveBaseSubRegion();
     const diff = computeCurrentDiff();
+
+    const kVal = Number(UI.k) || 0;
+    const tMode = UI.transformMode || (UI.estimated ? 'estimated-fit' : 'dom-refs');
+    const curText = state.cursorNorm
+      ? `(${state.cursorNorm[0].toFixed(4)}, ${state.cursorNorm[1].toFixed(4)})`
+      : '(滑过地图读取)';
+    const diagHtml = `<div class="aw-lasso-diag-bar" data-aw-lasso-diag="1" style="padding:4px 10px;font-size:10px;border-bottom:1px dashed rgba(139,115,85,0.32);display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;background:rgba(245,158,11,0.06)">
+      <span>${kVal > 0 ? '🟢 地图交互就绪' : '🔴 坐标未就绪'} · 地标 <b>${markers.length}</b> 处 · k=<b>${kVal.toFixed(3)}</b> (${esc(tMode)})</span>
+      <span>光标 <b data-aw-lasso-cursor="1">${esc(curText)}</b></span>
+      ${tMode === 'estimated-fit' ? '<span style="width:100%;color:#b45309">🟡 静态拟合坐标（未检测到动态锚点，建议在默认全景缩放下划区）</span>' : ''}
+    </div>`;
 
     let bodyHtml = '';
     if (state.tab === 'audit') {
@@ -24465,7 +25244,11 @@ function createMapDevLassoTool(ctx) {
       bodyHtml = `<div class="aw-subreg-list" style="padding:8px 10px;display:flex;flex-direction:column;gap:6px">
         <div class="aw-lore-meta" style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
           <span>总地标 <b>${audit.total}</b> ｜ 🟢 正常 <b>${audit.okCount}</b> ｜ 🔴 漏网 <b>${audit.orphanCount}</b> ｜ 🟠 撞车 <b>${audit.conflictCount}</b></span>
-          <button type="button" class="aw-chip ${state.auditOnlyIssues ? 'aw-chip--on' : ''}" data-aw-lasso-act="toggle-audit-filter">${state.auditOnlyIssues ? '仅看异常 (漏网+撞车)' : '显示全部地标'}</button>
+          <div class="aw-chip-row">
+            <button type="button" class="aw-chip ${!state.auditUseMesh ? 'aw-chip--on' : ''}" data-aw-lasso-act="audit-mode-kw">按现行 keywords 查漏网</button>
+            <button type="button" class="aw-chip ${state.auditUseMesh ? 'aw-chip--on' : ''}" data-aw-lasso-act="audit-mode-mesh">按多边形拼图验归属</button>
+            <button type="button" class="aw-chip ${state.auditOnlyIssues ? 'aw-chip--on' : ''}" data-aw-lasso-act="toggle-audit-filter">${state.auditOnlyIssues ? '仅看异常' : '显示全部'}</button>
+          </div>
         </div>
         <div style="display:flex;flex-direction:column;gap:5px;max-height:290px;overflow-y:auto">${rowsHtml}</div>
         <div style="display:flex;gap:6px;flex-wrap:wrap">
@@ -24490,7 +25273,7 @@ function createMapDevLassoTool(ctx) {
             ${badge}
           </label>`;
         }).join('')
-        : '<div class="aw-note-muted" style="font-size:10px">在地图左键依次点击落点围出多边形，圈内地标将自动捞入此处</div>';
+        : '<div class="aw-note-muted" style="font-size:10px">在地图拖动顶点微调边界或点 [✒ 清空重绘] 逐点围出多边形</div>';
 
       const evictedListHtml = (diff && diff.outsideEvictedMarkers.length)
         ? diff.outsideEvictedMarkers.map(item =>
@@ -24519,14 +25302,17 @@ function createMapDevLassoTool(ctx) {
           <input type="text" class="aw-dev-inp" placeholder="子区 ID" value="${esc(state.editId)}" data-aw-lasso-edit-id="1">
           <input type="text" class="aw-dev-inp" placeholder="子区名称" value="${esc(state.editName)}" data-aw-lasso-edit-name="1">
         </div>
-        <div class="aw-chip-row" style="justify-content:space-between">
-          <div class="aw-chip-row">
-            <button type="button" class="aw-chip ${!UI.lassoPanMode ? 'aw-chip--on' : ''}" data-aw-lasso-act="mode-draw" title="在地图上左键点击落点，双击或点起点闭合">✒ 落点(${state.vertices.length})</button>
-            <button type="button" class="aw-chip ${UI.lassoPanMode ? 'aw-chip--on' : ''}" data-aw-lasso-act="mode-pan" title="也可在落点模式下长按键盘 Space 空格键随时拖拽平移地图">✋ 漫游移图</button>
-            <button type="button" class="aw-chip" data-aw-lasso-act="close-poly" ${state.vertices.length >= 3 && !state.closed ? '' : 'disabled'}>✓ 闭合</button>
-            <button type="button" class="aw-chip" data-aw-lasso-act="undo-vtx" ${state.vertices.length > 0 ? '' : 'disabled'}>↩ 退一点</button>
-            <button type="button" class="aw-chip" data-aw-lasso-act="clear-poly" ${state.vertices.length > 0 ? '' : 'disabled'}>🗑 清空</button>
-          </div>
+        <div class="aw-chip-row">
+          <button type="button" class="aw-chip ${!UI.lassoPanMode ? 'aw-chip--on' : ''}" data-aw-lasso-act="mode-draw" title="已闭合时点其他子区直接切换，拖顶点改边界；未闭合时左键依次落点">✒ ${state.closed ? `微调(${state.vertices.length}点)` : `落点(${state.vertices.length})`}</button>
+          <button type="button" class="aw-chip ${state.sharedEdgeLink ? 'aw-chip--on' : ''}" data-aw-lasso-act="toggle-shared-edge" title="拖动交界顶点或插点时，同步改动相邻子区共享边，严丝合缝不留白隙">🧲 共边联动</button>
+          <button type="button" class="aw-chip ${UI.lassoPanMode ? 'aw-chip--on' : ''}" data-aw-lasso-act="mode-pan" title="也可长按 Space 空格键随时拖拽平移地图">✋ 漫游移图</button>
+          <button type="button" class="aw-chip" data-aw-lasso-act="close-poly" ${state.vertices.length >= 3 && !state.closed ? '' : 'disabled'}>✓ 闭合</button>
+          <button type="button" class="aw-chip" data-aw-lasso-act="undo-vtx" ${state.vertices.length > 0 ? '' : 'disabled'}>↩ 退一点</button>
+          <button type="button" class="aw-chip" data-aw-lasso-act="clear-poly" ${state.vertices.length > 0 ? '' : 'disabled'} title="清空当前多边形，进入手绘逐点拉线模式">✒ 清空重绘</button>
+        </div>
+        <div class="aw-chip-row">
+          <button type="button" class="aw-chip" data-aw-lasso-act="reset-voronoi-one" title="将当前子区恢复为无缝泰森多边形初版">🔄 重置本区为初版拼图</button>
+          <button type="button" class="aw-chip" data-aw-lasso-act="init-all-voronoi" title="一键把全大陆 50 个子区的无缝拼图与清洗后地标写入草稿">🌐 一键初始化全陆 50 区拼图草稿</button>
         </div>
         <div class="aw-lore-sec" style="padding:6px 8px;display:flex;flex-direction:column;gap:4px">
           <div class="aw-lore-lbl">① 圈内命中地标 (${diff ? diff.insideMarkers.length : 0} 处 · 默认勾选收入)</div>
@@ -24563,11 +25349,12 @@ function createMapDevLassoTool(ctx) {
 
     const html = `<div class="aw-subreg-head">
       <div class="aw-chip-row">
-        <button type="button" class="aw-chip ${state.tab === 'lasso' ? 'aw-chip--on' : ''}" data-aw-lasso-tab="lasso">📐 拉线圈地</button>
+        <button type="button" class="aw-chip ${state.tab === 'lasso' ? 'aw-chip--on' : ''}" data-aw-lasso-tab="lasso">📐 拉线圈地 (50区无缝底图)</button>
         <button type="button" class="aw-chip ${state.tab === 'audit' ? 'aw-chip--on' : ''}" data-aw-lasso-tab="audit">🩺 全陆巡检 (🔴${audit.orphanCount}/🟠${audit.conflictCount})</button>
       </div>
       <button type="button" class="aw-close-btn" data-aw-lasso-close="1">×</button>
     </div>
+    ${diagHtml}
     ${bodyHtml}
     ${awLassoCornerGripHtml('lasso', '自由拖角调整宽高 · 双击还原默认', 'aw-pop-foot')}`;
 
@@ -24716,6 +25503,17 @@ function createMapDevLassoTool(ctx) {
           state.auditOnlyIssues = !state.auditOnlyIssues;
           refreshOverlayAndFade();
           renderDock(true);
+        } else if (act === 'audit-mode-kw') {
+          state.auditUseMesh = false;
+          refreshOverlayAndFade();
+          renderDock(true);
+        } else if (act === 'audit-mode-mesh') {
+          state.auditUseMesh = true;
+          refreshOverlayAndFade();
+          renderDock(true);
+        } else if (act === 'toggle-shared-edge') {
+          state.sharedEdgeLink = !state.sharedEdgeLink;
+          renderDock(true);
         } else if (act === 'mode-draw') {
           UI.lassoPanMode = false;
           syncHitLayerInteractivity();
@@ -24742,11 +25540,24 @@ function createMapDevLassoTool(ctx) {
           state.vertices = [];
           state.closed = false;
           state.hoverNorm = null;
+          state.statusMsg = '已进入自由落点模式：在地图依次左键点击落点，双击或点起点闭合';
+          refreshOverlayAndFade();
+          renderDock(true);
+        } else if (act === 'reset-voronoi-one') {
           const curId = state.editId || state.subRegionId;
           if (curId && draftsMap[curId]) {
             delete draftsMap[curId];
             saveDraftsToStorage();
           }
+          const vMap = getVoronoiById();
+          state.vertices = awLassoClonePoly(vMap[curId] || []);
+          state.closed = state.vertices.length >= 3;
+          state.statusMsg = `✓ 已将「${state.editName || curId}」恢复为无缝泰森多边形初版`;
+          refreshOverlayAndFade();
+          renderDock(true);
+        } else if (act === 'init-all-voronoi') {
+          initAll50VoronoiDrafts();
+          state.statusMsg = '✓ 已一键初始化全大陆 50 个子区的无缝拼图草稿与归属词表';
           refreshOverlayAndFade();
           renderDock(true);
         } else if (act === 'simplify-poly') {
@@ -24812,7 +25623,7 @@ function createMapDevLassoTool(ctx) {
     const UI = getUI();
     try {
       canvas?.querySelectorAll('#__aw_lasso_hit__').forEach(el => el.remove());
-      canvas?.parentElement?.querySelectorAll('#__aw_lasso_dock__').forEach(el => el.remove());
+      canvas?.parentElement?.querySelectorAll('#__aw_lasso_hit__, #__aw_lasso_dock__').forEach(el => el.remove());
     } catch (e) { /* ignore */ }
     UI.lassoHitLayer = null;
     UI.lassoDock = null;
@@ -24821,6 +25632,10 @@ function createMapDevLassoTool(ctx) {
   return {
     state,
     getDraftsMap: () => draftsMap,
+    getEffectivePolygonForSub,
+    loadSubRegionIntoState,
+    dragVertexWithSharedLink,
+    initAll50VoronoiDrafts,
     openTool,
     closeTool,
     ensureLayers,
@@ -28458,7 +29273,7 @@ function createMapHudPanels(ctx) {
 
     const extraAxisDims = buildExtraAxisDimensions(snap);
     const extraAxisSig = extraAxisDims.map(d => `${d.id}:${d.displayValue}`).join(',');
-    const hlSig = `${Boolean(UI.subRegHighlightOn)}:${UI.activeHighlightSubId || ''}:${Boolean(UI.activeHighlightRegionAll)}`;
+    const hlSig = `${Boolean(UI.subRegHighlightOn)}:${UI.activeHighlightSubId || ''}:${Boolean(UI.activeHighlightRegionAll)}:${Boolean(UI.continentalMeshOn)}`;
     const key = `${targetRid}|${UI.msgId}|${UI.iconMode}|${extraAxisSig}|${hlSig}|${subRows.map(s => `${s.id}:${s.base && s.base.label}:${s.special && s.special.name}:${s.isHere}:${Boolean(s.notes)}`).join(',')}`;
     if (!forceRebuild && pop._awKey === key) return;
     pop._awKey = key;
@@ -28511,9 +29326,10 @@ function createMapHudPanels(ctx) {
       ? c.geoDevTool.renderSubRegHeadBtnsHtml()
       : '';
     const hlOn = Boolean(UI.subRegHighlightOn && (UI.activeHighlightSubId || UI.activeHighlightRegionAll));
+    const meshOn = Boolean(UI.continentalMeshOn);
     pop.innerHTML = `<div class="aw-subreg-head">
         <span style="display:inline-flex;align-items:center;gap:5px;font-weight:800;font-size:12px">${renderWeatherIcon(headIconKey, UI.iconMode, 15)}<span>子区天气预报 · ${esc((regObj && regObj.shortName) || '')}</span></span>
-        <span style="display:inline-flex;align-items:center;gap:4px"><button type="button" class="aw-chip ${hlOn ? 'aw-chip--on' : ''}" data-aw-sr-hl-toggle="1" title="在地图上高亮子区范围包络与归属地标">🗺 地图范围</button>${devHeadBtnsHtml}<button type="button" class="aw-close-btn" data-aw-sr-close="1">×</button></span>
+        <span style="display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap"><button type="button" class="aw-chip ${hlOn ? 'aw-chip--on' : ''}" data-aw-sr-hl-toggle="1" title="在地图上高亮子区范围包络与归属地标">🗺 地图范围</button><button type="button" class="aw-chip ${meshOn ? 'aw-chip--on' : ''}" data-aw-sr-mesh-toggle="1" title="同屏铺开全大陆 15 大区 50 子区无缝泰森多边形行政区划拼图">🌐 全陆区划</button>${devHeadBtnsHtml}<button type="button" class="aw-close-btn" data-aw-sr-close="1">×</button></span>
       </div>
       <div class="aw-subreg-tabs">${tabsHtml}</div>
       <div class="aw-subreg-list">${rowsHtml}</div>
@@ -28540,6 +29356,7 @@ function createMapHudPanels(ctx) {
         UI.subRegHighlightOn = false;
         UI.activeHighlightSubId = '';
         UI.activeHighlightRegionAll = false;
+        UI.continentalMeshOn = false;
         renderAll(true);
       };
     }
@@ -28547,13 +29364,25 @@ function createMapHudPanels(ctx) {
     if (hlToggleBtn) {
       hlToggleBtn.onclick = ev => {
         ev.stopPropagation();
-        if (UI.subRegHighlightOn && (UI.activeHighlightSubId || UI.activeHighlightRegionAll)) {
+        if (UI.subRegHighlightOn && (UI.activeHighlightSubId || UI.activeHighlightRegionAll) && !UI.continentalMeshOn) {
           UI.subRegHighlightOn = false;
           UI.activeHighlightSubId = '';
           UI.activeHighlightRegionAll = false;
         } else {
+          UI.continentalMeshOn = false;
           UI.subRegHighlightOn = true;
           if (!UI.activeHighlightSubId) UI.activeHighlightRegionAll = true;
+        }
+        renderAll(true);
+      };
+    }
+    const meshToggleBtn = pop.querySelector('[data-aw-sr-mesh-toggle="1"]');
+    if (meshToggleBtn) {
+      meshToggleBtn.onclick = ev => {
+        ev.stopPropagation();
+        UI.continentalMeshOn = !UI.continentalMeshOn;
+        if (UI.continentalMeshOn) {
+          UI.subRegHighlightOn = true;
         }
         renderAll(true);
       };
@@ -34989,9 +35818,7 @@ function createMapUiController(host, options) {
   function solveTransform(refs) { const res = solveOsdLinear(refs, { imgW: IMG_W, imgH: IMG_H }); if (!res) return false; UI.k = res.k; UI.ox = res.ox; UI.oy = res.oy; return true; }
   function syncNow() {
     if (!UI.doc || !UI.canvas || (!UI.forecastMode && !awGeoHasActiveOverlay(UI))) return;
-    const rs = collectMapRefs(UI);
-    if (rs.length >= 2 && solveTransform(rs)) { UI.estimated = false; veilAndFx.positionOverlayElements(); }
-    else if (estimateMapTransform(UI, IMG_W, IMG_H)) { UI.estimated = true; veilAndFx.positionOverlayElements(); }
+    if (resolveLiveMapTransform(host, UI, IMG_W, IMG_H, syncNow)) veilAndFx.positionOverlayElements();
   }
   function attachObserver() {
     if (UI.observer) { try { UI.observer.disconnect(); } catch (e) { /* ignore */ } UI.observer = null; }
@@ -35004,7 +35831,7 @@ function createMapUiController(host, options) {
   function resetMap() {
     veilAndFx.stopFxLoop(); if (UI.observer) { try { UI.observer.disconnect(); } catch (e) { /* ignore */ } UI.observer = null; }
     veilAndFx.unmountFrom(UI.canvas);
-    Object.assign(UI, { doc: null, canvas: null, overlayHost: null, svg: null, eternalVeil: null, fxCanvas: null, badgesHost: null, toolbar: null, settingsPop: null, modulesPop: null, astroBar: null, detailCard: null, codexModal: null, subRegPop: null, refEls: [], badgeMap: {}, veilMap: {}, ringMap: {}, gradMap: {} });
+    Object.assign(UI, { doc: null, canvas: null, overlayHost: null, svg: null, eternalVeil: null, fxCanvas: null, badgesHost: null, toolbar: null, settingsPop: null, modulesPop: null, astroBar: null, detailCard: null, codexModal: null, subRegPop: null, refEls: [], mapMarkersLoaded: false, transformMode: 'none', badgeMap: {}, veilMap: {}, ringMap: {}, gradMap: {} });
   }
   const findMap = () => findMapInHost(host, UI.canvas), detectMessageId = doc => detectMapMessageId(host, doc);
   const refreshSnapshot = () => {
@@ -35037,9 +35864,8 @@ function createMapUiController(host, options) {
       if (UI.doc && UI.canvas) {
         if (!UI.snapshot) refreshSnapshot();
         if (veilAndFx.ensureLayers()) {
-          if (!UI.refEls.length && UI.overlayHost) { setupMapRefs(host, UI); if (UI.refEls.length >= 2) attachObserver(); }
-          const rs = collectMapRefs(UI); UI.estimated = !(rs.length >= 2 && solveTransform(rs));
-          if (UI.estimated) estimateMapTransform(UI, IMG_W, IMG_H);
+          if (!UI.mapMarkersLoaded || (!UI.refEls.length && UI.overlayHost)) { setupMapRefs(host, UI); if (UI.refEls.length >= 2) attachObserver(); }
+          resolveLiveMapTransform(host, UI, IMG_W, IMG_H, syncNow);
           renderAll(false);
         }
       }

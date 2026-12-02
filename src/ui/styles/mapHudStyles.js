@@ -592,6 +592,14 @@ function getAwMapHudCss() {
         overflow: hidden;
         flex-direction: column;
       }
+      .aw-lasso-hit {
+        position: absolute; inset: 0; left: 0; top: 0; width: 100%; height: 100%;
+        z-index: 8915; touch-action: none; user-select: none;
+      }
+      .aw-geo-cell-label {
+        pointer-events: none; user-select: none;
+        font-family: "Noto Serif SC", "Microsoft YaHei", serif;
+      }
       .aw-geo-envelope { transition: fill-opacity 0.18s ease; }
       .aw-geo-pin-halo { filter: drop-shadow(0 0 4px rgba(245, 158, 11, 0.45)); }
       @media (max-width: 720px) {

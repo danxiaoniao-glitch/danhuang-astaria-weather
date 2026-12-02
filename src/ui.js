@@ -2,7 +2,7 @@
 // Delegates rendering, registries, and interactions to modular src/ui/** units.
 const { parseBracketPair, DEFAULT_WEATHER_BRACKET } = require('./loreScanner');
 const { createInitialUiState, loadUiPrefs, saveUiPrefs } = require('./ui/host/domUtils');
-const { findMapInHost, solveOsdLinear, setupMapRefs, collectMapRefs, estimateMapTransform, detectMapMessageId } = require('./ui/host/docBridge');
+const { findMapInHost, solveOsdLinear, setupMapRefs, collectMapRefs, estimateMapTransform, resolveLiveMapTransform, detectMapMessageId } = require('./ui/host/docBridge');
 const { ensureUiStyles } = require('./ui/styles/uiStyles');
 const { ensureWorkbenchShell } = require('./ui/units/splitShellUnit');
 const { renderDirectoryTreeHtml, mountOrUpdateDirectoryTree } = require('./ui/units/directoryTreeUnit');
@@ -99,9 +99,7 @@ function createMapUiController(host, options) {
   function solveTransform(refs) { const res = solveOsdLinear(refs, { imgW: IMG_W, imgH: IMG_H }); if (!res) return false; UI.k = res.k; UI.ox = res.ox; UI.oy = res.oy; return true; }
   function syncNow() {
     if (!UI.doc || !UI.canvas || (!UI.forecastMode && !awGeoHasActiveOverlay(UI))) return;
-    const rs = collectMapRefs(UI);
-    if (rs.length >= 2 && solveTransform(rs)) { UI.estimated = false; veilAndFx.positionOverlayElements(); }
-    else if (estimateMapTransform(UI, IMG_W, IMG_H)) { UI.estimated = true; veilAndFx.positionOverlayElements(); }
+    if (resolveLiveMapTransform(host, UI, IMG_W, IMG_H, syncNow)) veilAndFx.positionOverlayElements();
   }
   function attachObserver() {
     if (UI.observer) { try { UI.observer.disconnect(); } catch (e) { /* ignore */ } UI.observer = null; }
@@ -114,7 +112,7 @@ function createMapUiController(host, options) {
   function resetMap() {
     veilAndFx.stopFxLoop(); if (UI.observer) { try { UI.observer.disconnect(); } catch (e) { /* ignore */ } UI.observer = null; }
     veilAndFx.unmountFrom(UI.canvas);
-    Object.assign(UI, { doc: null, canvas: null, overlayHost: null, svg: null, eternalVeil: null, fxCanvas: null, badgesHost: null, toolbar: null, settingsPop: null, modulesPop: null, astroBar: null, detailCard: null, codexModal: null, subRegPop: null, refEls: [], badgeMap: {}, veilMap: {}, ringMap: {}, gradMap: {} });
+    Object.assign(UI, { doc: null, canvas: null, overlayHost: null, svg: null, eternalVeil: null, fxCanvas: null, badgesHost: null, toolbar: null, settingsPop: null, modulesPop: null, astroBar: null, detailCard: null, codexModal: null, subRegPop: null, refEls: [], mapMarkersLoaded: false, transformMode: 'none', badgeMap: {}, veilMap: {}, ringMap: {}, gradMap: {} });
   }
   const findMap = () => findMapInHost(host, UI.canvas), detectMessageId = doc => detectMapMessageId(host, doc);
   const refreshSnapshot = () => {
@@ -147,9 +145,8 @@ function createMapUiController(host, options) {
       if (UI.doc && UI.canvas) {
         if (!UI.snapshot) refreshSnapshot();
         if (veilAndFx.ensureLayers()) {
-          if (!UI.refEls.length && UI.overlayHost) { setupMapRefs(host, UI); if (UI.refEls.length >= 2) attachObserver(); }
-          const rs = collectMapRefs(UI); UI.estimated = !(rs.length >= 2 && solveTransform(rs));
-          if (UI.estimated) estimateMapTransform(UI, IMG_W, IMG_H);
+          if (!UI.mapMarkersLoaded || (!UI.refEls.length && UI.overlayHost)) { setupMapRefs(host, UI); if (UI.refEls.length >= 2) attachObserver(); }
+          resolveLiveMapTransform(host, UI, IMG_W, IMG_H, syncNow);
           renderAll(false);
         }
       }
