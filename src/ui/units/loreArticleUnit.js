@@ -107,8 +107,8 @@ function formatLoreSections(rawContent, entryName, fallbackSummary, themeId) {
   }
 
   const quoteKeys = /^(?:旅人手记|星象纪要|灾厄纪要|纪要|手记)$/;
-  const metaKeys = /^(?:天象层级|气象层级|气象图标|图标|预报简介|地图简介|常见地带|显现地带|时令倾向|出现条件|触发倾向|源头|交融源头|触发与门槛|灾厄门槛|门槛)$/;
-  const hookKeys = /^(?:旅途钩子|观测影响|余韵|交互提示)$/;
+  const metaKeys = /^(?:天象层级|气象层级|气象图标|图标|预报简介|地图简介|现象分类|现象性质|显现时机|现象烈度|关联趋势|适用大区|适用子区|常见地带|显现地带|时令倾向|时令|适用月份|触发时段|出现条件|触发倾向|源头|交融源头|触发与门槛|灾厄门槛|门槛)$/;
+  const hookKeys = /^(?:叙事钩子|旅途钩子|观测影响|余韵|交互提示)$/;
 
   let out = theme === 'parchment' ? '<div class="aw-lore-scroll-div">══ ✦ ══</div>' : '';
   const metaRows = [];
@@ -169,8 +169,8 @@ function formatLoreJournalHtml(entry, themeId, fallbackBriefFn) {
   }
 
   const quoteKeys = /^(?:旅人手记|星象纪要|灾厄纪要|纪要|手记)$/;
-  const metaKeys = /^(?:天象层级|气象层级|气象图标|图标|预报简介|地图简介|常见地带|显现地带|时令倾向|出现条件|触发倾向|源头|交融源头|触发与门槛|灾厄门槛|门槛)$/;
-  const hookKeys = /^(?:旅途钩子|观测影响|余韵|交互提示)$/;
+  const metaKeys = /^(?:天象层级|气象层级|气象图标|图标|预报简介|地图简介|现象分类|现象性质|显现时机|现象烈度|关联趋势|适用大区|适用子区|常见地带|显现地带|时令倾向|时令|适用月份|触发时段|出现条件|触发倾向|源头|交融源头|触发与门槛|灾厄门槛|门槛)$/;
+  const hookKeys = /^(?:叙事钩子|旅途钩子|观测影响|余韵|交互提示)$/;
 
   let h = theme === 'parchment' ? '<div class="aw-mj-scroll-div">══ ✦ ══</div>' : '';
   const metaRows = [];

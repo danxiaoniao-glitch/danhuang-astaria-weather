@@ -114,15 +114,22 @@ function buildTavernWorldbookEntry(form, uid) {
   const meta = DEV_TIER_META[f.tier] || DEV_TIER_META.region;
   const entryTitle = `[DLC][${meta.cat}][${cleanName}]`;
   const content = buildLoreEntryContent(f);
+  return { ...devWorldbookDefaults(f), uid: typeof uid === 'number' && isFinite(uid) ? uid : 0,
+    name: entryTitle, comment: entryTitle, content };
+}
+
+function devWorldbookDefaults(form) {
+  const supplied = Array.isArray(form.key) ? form.key : [form.key];
+  const keys = supplied.filter(k => typeof k === 'string').map(k => k.trim()).filter(Boolean);
+  if (!keys.length) keys.push(String(form.name || '').trim() || '未命名天象', '蛋黄鸟派脚本托管中');
   return {
-    uid: typeof uid === 'number' && isFinite(uid) ? uid : 0,
-    name: entryTitle,
-    comment: entryTitle,
+    key: keys,
+    constant: false,
     enabled: true,
     disable: false,
     strategy: {
       type: 'selective',
-      keys: [cleanName, '蛋黄鸟派脚本托管中'],
+      keys: [...keys],
       keys_secondary: { logic: 'and_any', keys: [] },
       scan_depth: 'same_as_global'
     },
@@ -132,12 +139,40 @@ function buildTavernWorldbookEntry(form, uid) {
       depth: 4,
       order: 506
     },
-    content,
     probability: 100,
     recursion: { prevent_incoming: true, prevent_outgoing: true, delay_until: null },
     effect: { sticky: null, cooldown: null, delay: null },
     extra: { source: 'astaria-weather-dev', createdAt: new Date().toISOString() }
   };
+}
+
+// The studio normally owns only the name and body. A content edit must not reset host policy.
+function devMergeWorldbookEntry(old, draft, form) {
+  const next = { ...draft, ...old, uid: old.uid ?? draft.uid, name: draft.name, comment: draft.comment, content: draft.content };
+  for (const field of ['position','depth','order','role','probability','recursion','effect','extra','displayIndex',
+    'keysecondary','selectiveLogic','scanDepth','vectorized','enabled','disable','constant']) {
+    if (!Object.hasOwn(form, field)) continue;
+    const value = form[field];
+    next[field] = value && typeof value === 'object' && !Array.isArray(value)
+      ? { ...next[field], ...value } : value;
+  }
+  if (Object.hasOwn(form, 'enabled')) next.disable = !form.enabled;
+  else if (Object.hasOwn(form, 'disable') || old.enabled == null && old.disable != null) next.enabled = !next.disable;
+  else if (old.enabled != null && old.disable == null) next.disable = !old.enabled;
+  const strategy = form.strategy || (Object.hasOwn(form, 'constant') ? { ...(old.strategy || draft.strategy),
+    type: form.constant ? 'constant' : 'selective' } : old.strategy);
+  const explicitKeys = Object.hasOwn(form, 'key');
+  const legacyKeys = Array.isArray(old.key) ? old.key.filter(k => typeof k === 'string' && k.trim()) : [];
+  const keys = explicitKeys ? draft.key : legacyKeys.length ? legacyKeys : draft.key;
+  if (!strategy?.type) {
+    next.strategy = { ...draft.strategy, type: next.constant ? 'constant' : draft.strategy?.type || 'selective', keys };
+  } else if (strategy.type === 'selective' && (explicitKeys || !Array.isArray(strategy.keys) || !strategy.keys.some(k => typeof k !== 'string' || k.trim()))) {
+    next.strategy = { ...strategy, keys };
+  } else next.strategy = strategy;
+  next.key = explicitKeys ? draft.key : (next.strategy.type === 'selective' && !legacyKeys.length)
+    ? next.strategy.keys : old.key ?? next.strategy.keys ?? draft.key;
+  next.constant = next.strategy.type === 'constant';
+  return next;
 }
 
 function listAvailableWorldbooks(host) {
@@ -190,18 +225,21 @@ async function savePhenomenonToWorldbook(host, form, buildEntry = buildTavernWor
   try {
     const got = await h.getWorldbook(targetBook);
     if (Array.isArray(got)) existing = got.slice();
-  } catch (e) { existing = []; }
+  } catch (e) {
+    // Only a genuinely new book may start empty; never replace an unreadable existing book.
+    if (form.bookMode !== 'new') return { ok: false, error: '无法读取目标世界书，已取消覆盖' };
+  }
 
   const probeEntry = buildEntry(form, 0);
   const idx = existing.findIndex(e => e && (e.name === probeEntry.name || e.comment === probeEntry.name));
   let replaced = false;
   if (idx >= 0) {
     const keepUid = existing[idx].uid != null ? existing[idx].uid : idx;
-    existing[idx] = buildEntry(form, keepUid);
+    existing[idx] = devMergeWorldbookEntry(existing[idx], { ...probeEntry, uid: keepUid }, form);
     replaced = true;
   } else {
     const maxUid = existing.reduce((mx, e) => Math.max(mx, Number(e && e.uid) || 0), -1);
-    existing.push(buildEntry(form, maxUid + 1));
+    existing.push(devMergeWorldbookEntry({}, { ...probeEntry, uid: maxUid + 1 }, form));
   }
 
   await h.createOrReplaceWorldbook(targetBook, existing);
@@ -268,6 +306,7 @@ module.exports = {
   createDefaultDevForm,
   buildLoreEntryContent,
   buildTavernWorldbookEntry,
+  devWorldbookDefaults,
   listAvailableWorldbooks,
   savePhenomenonToWorldbook,
   buildAuthoringGuideText

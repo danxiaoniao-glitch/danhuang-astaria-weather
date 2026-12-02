@@ -77,7 +77,8 @@ function createWeatherStudioPlugin(deps) {
         celGates: [],
         forbidEternalNight: false,
         forbidWhiteNight: false,
-        requireJustCleared: false
+        requireJustCleared: false,
+        baseGeo: null
       };
     }
     return f._ruleUi;
@@ -93,8 +94,22 @@ function createWeatherStudioPlugin(deps) {
     if (r.celsiusEnabled) axes.celsius = [r.celsiusMin, r.celsiusMax];
     if (Object.keys(axes).length) rule.axes = axes;
 
+    const geo = {};
+    if (r.baseGeo && typeof r.baseGeo === 'object') {
+      if (!f.allRegions && Array.isArray(f.regionIds) && f.regionIds.length) {
+        geo.regionIds = f.regionIds.slice();
+      } else if (!f.allRegions && Array.isArray(r.baseGeo.regionIds) && r.baseGeo.regionIds.length) {
+        geo.regionIds = r.baseGeo.regionIds.slice();
+      }
+      if (Array.isArray(r.baseGeo.subRegionIds) && r.baseGeo.subRegionIds.length) {
+        geo.subRegionIds = r.baseGeo.subRegionIds.slice();
+      }
+    }
     if (Array.isArray(r.microTags) && r.microTags.length) {
-      rule.geo = { requiredMicroTags: r.microTags.slice() };
+      geo.requiredMicroTags = r.microTags.slice();
+    }
+    if (Object.keys(geo).length) {
+      rule.geo = geo;
     }
 
     const celestial = {};
@@ -111,7 +126,7 @@ function createWeatherStudioPlugin(deps) {
     return f.rule;
   }
 
-  function hydrateWeatherRuleUi(f, rule) {
+  function hydrateWeatherRuleUi(f, rule, entry) {
     const r = ensureWeatherRuleUi(f);
     const src = rule && typeof rule === 'object' ? rule : {};
     const ax = src.axes || {};
@@ -131,6 +146,18 @@ function createWeatherStudioPlugin(deps) {
       r.celsiusMax = 35;
     }
     const geo = src.geo || {};
+    const baseRegIds = Array.isArray(geo.regionIds) && geo.regionIds.length
+      ? geo.regionIds.slice()
+      : (entry && Array.isArray(entry.regionIds) && entry.regionIds.length ? entry.regionIds.slice() : null);
+    const baseSubIds = Array.isArray(geo.subRegionIds) && geo.subRegionIds.length
+      ? geo.subRegionIds.slice()
+      : (entry && Array.isArray(entry.subRegionIds) && entry.subRegionIds.length ? entry.subRegionIds.slice() : null);
+    r.baseGeo = (baseRegIds || baseSubIds)
+      ? {
+        ...(baseRegIds ? { regionIds: baseRegIds } : {}),
+        ...(baseSubIds ? { subRegionIds: baseSubIds } : {})
+      }
+      : null;
     const mt = geo.requiredMicroTags || src.microTags || [];
     r.microTags = Array.isArray(mt) ? mt.slice() : [];
     const cel = src.celestial || {};
@@ -155,10 +182,14 @@ function createWeatherStudioPlugin(deps) {
     if (!entry) return f;
     const srcBook = entry._world || entry.world || entry.book || '';
     if (srcBook) f.targetBook = srcBook;
+
+    // Reset all entry-specific fields first so switching entries never retains stale values
     f.name = entry.name || '';
-    if (entry.tier && tierMeta && tierMeta[entry.tier]) f.tier = entry.tier;
-    if (entry.iconKey) f.icon = entry.iconKey;
-    const regIds = Array.isArray(entry.regionIds) ? entry.regionIds.slice() : [];
+    f.tier = (entry.tier && tierMeta && tierMeta[entry.tier]) ? entry.tier : 'region';
+    f.icon = entry.iconKey || 'auto';
+    const regIds = Array.isArray(entry.regionIds)
+      ? entry.regionIds.slice()
+      : (Array.isArray(entry.rule?.geo?.regionIds) ? entry.rule.geo.regionIds.slice() : []);
     if (!regIds.length || regIds.length >= REGIONS.length) {
       f.allRegions = true;
       f.regionIds = [];
@@ -166,11 +197,40 @@ function createWeatherStudioPlugin(deps) {
       f.allRegions = false;
       f.regionIds = regIds;
     }
-    if (Array.isArray(entry.months) && entry.months.length) {
-      f.monthsText = `${entry.months.join('/')}月`;
-    }
-    if (entry.summary) f.summary = entry.summary;
-    if (entry.imageUrl) f.imageUrl = entry.imageUrl;
+
+    const months = Array.isArray(entry.months) && entry.months.length
+      ? entry.months
+      : (Array.isArray(entry.rule?.time?.months) && entry.rule.time.months.length ? entry.rule.time.months : null);
+    f.monthsText = months ? `${months.join('/')}月` : '全年皆可';
+
+    const periods = Array.isArray(entry.periods) && entry.periods.length
+      ? entry.periods
+      : (Array.isArray(entry.rule?.time?.periods) && entry.rule.time.periods.length ? entry.rule.time.periods : null);
+    f.periodId = (periods && periods.length === 1 && ['morning', 'noon', 'dusk', 'night'].includes(periods[0]))
+      ? periods[0]
+      : 'all';
+
+    const condMap = {
+      any: '任意',
+      clear: '晴朗',
+      rain: '下雨',
+      rain_light: '下雨',
+      storm: '暴雨',
+      mist: '起雾',
+      wind: '大风',
+      snow_or_cold: '降雪',
+      clear_cold: '极寒晴夜'
+    };
+    const rawCond = entry.weatherCondition || entry.rule?.sky?.weatherCondition || 'any';
+    f.weatherPremise = condMap[rawCond] || '任意';
+
+    f.summary = entry.summary || '';
+    f.imageUrl = entry.imageUrl || '';
+    f.source = '';
+    f.quote = '';
+    f.scene = '';
+    f.hook = '';
+
     if (entry.body || entry.content) {
       const parsed = parseStudioYamlFields(entry.body || entry.content);
       const fd = parsed.fields;
@@ -183,9 +243,7 @@ function createWeatherStudioPlugin(deps) {
       if (fd['旅途钩子']) f.hook = fd['旅途钩子'];
       if (fd['图鉴配图'] && !f.imageUrl) f.imageUrl = fd['图鉴配图'];
     }
-    if (entry.rule && typeof entry.rule === 'object') {
-      hydrateWeatherRuleUi(f, entry.rule);
-    }
+    hydrateWeatherRuleUi(f, entry.rule || null, entry);
     return f;
   }
 
@@ -230,7 +288,16 @@ function createWeatherStudioPlugin(deps) {
             key: 'weatherPremise',
             type: 'select',
             label: '天色前提',
-            options: [['晴朗', '晴朗天空'], ['降雨', '降雨期间'], ['暴雪', '寒潮/雪天'], ['起雾', '薄雾/阴湿'], ['大风', '大风/扬沙'], ['任意', '不限天色']],
+            options: [
+              ['任意', '不限天色'],
+              ['晴朗', '晴朗天空'],
+              ['下雨', '降雨期间'],
+              ['暴雨', '雷暴/暴雨'],
+              ['降雪', '寒潮/降雪'],
+              ['极寒晴夜', '极寒晴夜'],
+              ['起雾', '薄雾/阴湿'],
+              ['大风', '大风/扬沙']
+            ],
             rowClass: 'aw-dev-row',
             controlClass: 'aw-dev-sel',
             extraAttrs: 'data-aw-dev-sel="weatherPremise"'

@@ -2,10 +2,12 @@ const { readAstariaRuleBlock } = require('./weatherRuleEngine');
 const { parseLoreEntries, stripWorkshopMeta, extractField } = require('./loreScanner');
 const { parseCreatureEntries, evaluateCreature } = require('./creatures');
 const { parsePhenomenaEntries, evaluatePhenomenaRule } = require('./phenologyRuleEngine');
-const { readPhenologySiteTags } = require('./envKernel');
+const { readPhenologySiteTags, computeRawSubRegion } = require('./envKernel');
+const { parseWorldTime, FESTIVALS } = require('./calendar');
 const { REGIONS } = require('./regions');
-const { computeWorldWeather, evaluateEntryRadar } = require('./engine');
-const { createWeatherAuthoringFacade, savePhenomenonToWorldbook } = require('./devEditor');
+const { computeWorldWeather, evaluateEntryRadar, matchEntryCondition, buildRegionSpecialPlan, buildLocalSurprisePlan,
+  executeWeatherPlan, resolvePhenomenonBaseOverride, weatherFixedGlobalVisible } = require('./engine');
+const { createWeatherAuthoringFacade, devWorldbookDefaults, savePhenomenonToWorldbook } = require('./devEditor');
 const { rand01 } = require('./poolKernel');
 function readDomainManifests(rows) {
   const defs=new Map();
@@ -29,32 +31,100 @@ function createManifestDomain(m) {
     return {pickedIds:picked.map(e=>e.id),customSummary:text?`${m.promptHeader||m.label}：${text}`:''};
   }};
 }
+// Project one draft through the production pools. Forecasts, other regions' live draws and UI DTOs
+// are not needed for each probe. Only catalog-independent raw readings survive between drafts.
+function createAuthoringWeatherSampler() {
+  const hours = { morning:'08:00', noon:'12:00', dusk:'18:00', night:'22:00' };
+  const rawSites = new Map();
+  let scope;
+  return function sample(entry, catalog, snap) {
+    const year = snap.environment.time.year || 488, seed = snap.seed || 'astaria-default';
+    const key = JSON.stringify([seed,year]);
+    if (scope !== key) { rawSites.clear(); scope = key; }
+    const periods = entry.periods?.length ? entry.periods : Object.keys(hours);
+    const dates = new Map();
+    const fixed = entry.rule.effects?.globalScope === 'always';
+    const sitesOf = r => {
+      const named = r.subRegions.filter(sr => entry.subRegionIds?.includes(sr.id));
+      if (!named.length) return r.subRegions;
+      const defaultSub = r.subRegions[0];
+      return defaultSub && !named.includes(defaultSub) ? [defaultSub, named[0]] : [named[0]];
+    };
+    return REGIONS.map(r => ({regionId:r.id, seasons:[2,5,8,11].map(mid => {
+      if (entry.regionIds?.length && !entry.regionIds.includes(r.id)) return 0;
+      // Disasters are host events, not an unconditional random sky.
+      if (entry.tier === 'disaster' && !snap.disasters?.some(d=>d.name===entry.name && d.regions.includes(r.id))) return 0;
+      const allowed = entry.rule.time?.regionMonthOverrides?.[r.id] ?? entry.months;
+      const months = !allowed?.length || allowed.includes(mid) ? [mid] : allowed.filter(m=>Math.abs(m-mid)<=1);
+      const daysByMonth = new Map(months.map(m=>[m,new Set([1,15,24])]));
+      for (const [date,festival] of Object.entries(FESTIVALS)) {
+        const [m,d] = date.split('-').map(Number);
+        if (Math.abs(m-mid)<=1 && (!allowed?.length || allowed.includes(m)) && entry.rule.time?.festivals?.includes(festival)) {
+          if (!daysByMonth.has(m)) daysByMonth.set(m,new Set());
+          daysByMonth.get(m).add(d);
+        }
+      }
+      let peak = 0;
+      for (const [m,days] of daysByMonth) for (const day of days) for (const period of periods) {
+        if (!hours[period]) continue;
+        const dateKey = `${m}-${day}-${period}`;
+        if (!dates.has(dateKey)) {
+          const weekday = '一二三四五六日'[((m-1)*30+day-1)%7];
+          dates.set(dateKey,parseWorldTime(`复兴纪元${year}年-${m}月-${day}日-星期${weekday}-${hours[period]}`));
+        }
+        const dt = dates.get(dateKey);
+        for (const sr of sitesOf(r)) {
+          const cacheKey = `${sr.id}:${dt.totalSlots}`;
+          if (!rawSites.has(cacheKey)) rawSites.set(cacheKey,computeRawSubRegion(seed,r,sr,dt,false));
+          const {srLoc, srCel, axes, rawBase} = rawSites.get(cacheKey);
+          if (fixed && weatherFixedGlobalVisible(entry,srCel)) return 100;
+          const local = ['local_micro','local_rare'].includes(entry.rule.pool?.channel) ||
+            ((!entry.rule.pool?.channel || entry.rule.pool.channel==='auto') && ['micro','grace','sovereign'].includes(entry.tier));
+          if (!local && entry.tier !== 'disaster' && !matchEntryCondition(entry,r,dt,rawBase,axes,srCel,srLoc,false)) continue;
+          const macro = buildRegionSpecialPlan(seed,r,dt,rawBase,axes,srCel,catalog,snap.disasters,null,null,null,srLoc);
+          if (macro.disaster) { if (macro.disaster.name===entry.name) return 100; continue; }
+          let plan = macro;
+          if (local) {
+            const special = executeWeatherPlan(macro,rand01(`${seed}|${r.id}|${sr.id}|${dt.totalSlots}|spec`));
+            const base = resolvePhenomenonBaseOverride(special,rawBase,dt,srCel);
+            if (!matchEntryCondition(entry,r,dt,base,axes,srCel,srLoc,false)) continue;
+            plan = buildLocalSurprisePlan(seed,srLoc,dt,base,axes,srCel,catalog,null,special?.name);
+          }
+          const hit = plan.candidates.find(c=>c.entry.name===entry.name);
+          if (hit) peak = Math.max(peak,hit.probability);
+        }
+      }
+      return Math.round(peak*10000)/100;
+    })}));
+  };
+}
+
 function createAuthoringRegistry(host,refresh,getSnap,getCatalog) {
+  const weatherMatrix = createAuthoringWeatherSampler();
   const weather=createWeatherAuthoringFacade(host,refresh), adapters=new Map(), canonical=id=>id==='phenomena'?'phenology':id;
   const protocols={weather:'rules',creature:'creature-rules',phenology:'phenology-rules'};
   const specs={weather:{entryPrefix:'[DLC][天气]'},creature:{entryPrefix:'[DLC][魔物]'},phenology:{entryPrefix:'[DLC][现象]'}};
   function meta(id){id=canonical(id);const value=adapters.get(id)||specs[id];if(!value)throw Error('Unknown authoring domain: '+id);return id==='weather'?{...weather.getDomainMeta(id),...value}:value;}
   function preview(id,form){id=canonical(id);const a=meta(id);if(a.previewEntry)return a.previewEntry(form);
-    const native=id==='weather'?weather.previewEntry(id,form).entry:{};
+    const native=id==='weather'?weather.previewEntry(id,form).entry:devWorldbookDefaults(form);
     const title=form.comment||native.comment||`${a.entryPrefix}[${form.name}]`;
     const body=form.content??native.content??[`${form.name}:`,...Object.entries(form.fields||{}).map(([k,v])=>`  ${k}: ${v}`)].join('\n');
     const content=form.rule?`${stripWorkshopMeta(body)}\n<%# astaria-${protocols[id]||'rules'}:v1\n${JSON.stringify(form.rule,null,2)}\n%>`:body;
-    return {title,content,entry:{...native,uid:form.uid??0,comment:title,name:title,key:form.key||[form.name],constant:false,disable:false,content}};
+    return {title,content,entry:{...native,uid:form.uid??0,comment:title,name:title,content}};
   }
   function exportBook(id,forms,manifest){const rows=forms.map(f=>f.rawEntry?{...f.rawEntry}:preview(id,f).entry);if(manifest)rows.unshift({uid:0,comment:`[DLC][系统定义][${manifest.label}]`,constant:false,disable:true,key:[],content:`<%# astaria-domain-manifest:v1\n${JSON.stringify(manifest,null,2)}\n%>`});return {entries:Object.fromEntries(rows.map((r,i)=>[i,{...r,uid:i}]))};}
   function importBook(id,input){const rows=Object.values((typeof input==='string'?JSON.parse(input):input).entries);return {manifest:[...readDomainManifests(rows).values()][0]||null,entries:rows.filter(r=>!r.comment?.startsWith('[DLC][系统定义]')).map(r=>({name:(r.comment||r.name||'').match(/\[([^\]]+)\]$/)?.[1],comment:r.comment,content:stripWorkshopMeta(r.content),rule:readAstariaRuleBlock(r.content,protocols[canonical(id)]||'rules'),rawEntry:r}))};}
   function evaluateDraftLive(id,form,opt={}) {id=canonical(id);const a=meta(id);if(a.evaluateDraftLive)return a.evaluateDraftLive(form,opt);
     const draft=preview(id,form).entry,snap=opt.snapshot||getSnap()||computeWorldWeather(),view=snap.environment;
     if(id==='creature'){const entry=parseCreatureEntries([draft])[0];return {entry,radar:entry?evaluateCreature(entry,snap):null};}
-    if(id==='phenology'){const entry=parsePhenomenaEntries([draft])[0],slots=Object.fromEntries(['heat','cold','drought','mana','imbalance'].map(k=>[k,{value:Math.max(0,Math.min(120,Number(opt.slots?.[k])||0))}]));return {...evaluatePhenomenaRule(entry,{view,location:view.location,season:view.time.seasonIndex,tags:readPhenologySiteTags(view.location).tags},slots),slots};}
+    if(id==='phenology'){const entry=parsePhenomenaEntries([draft])[0],slots=Object.fromEntries(['heat','cold','drought','mana','imbalance'].map(k=>[k,{value:Math.max(0,Math.min(120,Number(opt.slots?.[k])||0))}]));return entry ? {...evaluatePhenomenaRule(entry,{view,location:view.location,season:view.time.seasonIndex,tags:readPhenologySiteTags(view.location).tags},slots),slots} : {active:false,siteMatches:false,requirements:[],slots};}
     if(id!=='weather')return {entry:draft};
     const entry=parseLoreEntries([draft]).all[0],all=[...(getCatalog('weather')?.all||[]).filter(e=>e.name!==entry.name),entry], enabled=all.filter(e=>!e.disabled);
     const catalog={all,enabled,byName:Object.fromEntries(all.map(e=>[e.name,e])),enabledByTier:Object.fromEntries(['micro','region','mana','celestial','grace','sovereign','disaster'].map(t=>[t,enabled.filter(e=>e.tier===t)]))};
     const run=(loc,time)=>computeWorldWeather({seed:snap.seed,worldLocation:loc,worldTime:time,loreCatalog:catalog});
     const time=(month,day=15)=>`复兴纪元${view.time.year||488}年-${month}月-${day}日-星期三-12:00`;
     const live=run(snap.location?.raw,snap.worldTime||time(view.time.month,view.time.day)); const radar=evaluateEntryRadar(entry,live);
-    const matrix=[2,5,8,11].map(month=>run(snap.location?.raw,time(month)));
-    return {...radar,heatmap:REGIONS.map(r=>({regionId:r.id,seasons:matrix.map(s=>s.regions[r.id].candidates.find(c=>c.name===entry.name)?.probPct||0)}))};
+    return {...radar,heatmap:weatherMatrix(entry,catalog,snap)};
   }
   return {getDomainMeta:meta,previewEntry:preview,listWritableBooks:weather.listWritableBooks,evaluateDraftLive,exportWorldbook:exportBook,importWorldbook:importBook,
     registerAdapter(id,adapter){adapters.set(id,adapter);return ()=>adapters.delete(id);},

@@ -6,6 +6,7 @@ const { findBracketedLoreTerms, parseBracketPair, DEFAULT_WEATHER_BRACKET } = re
 const { createChatVarVault, resolveAstariaStorage } = require('./storageAdapter');
 const { recentPoolIds } = require('./poolKernel');
 const { evaluatePhenology, environmentOf, CALM_PROJECTION_CUE, readPhenologySiteTags } = require('./phenology');
+const { formatPhenomenonCue } = require('./phenologyRuleEngine');
 
 const VAR_STATE = 'astaria_weather_state';
 const VAR_HISTORY = 'astaria_weather_history';
@@ -183,15 +184,19 @@ function getRealismTokenStats(snapshot, extraOpts) {
   const text = extraOpts?.weatherText ?? (snapshot?.currentRegion ? buildPromptText(snapshot, extraOpts) : '');
   const chunks = { atmosBase: '', weatherLore: '', brief: '', phenology: '', memoShare: '', creature: extraOpts?.creatureText || '', customDomains: '' };
   let section = 'atmosBase';
-  const active = extraOpts?.phenology?.active?.[0]?.summary;
+  const prototypeSummary = extraOpts?.phenology?.active?.[0]?.summary;
+  let inPhenomenon = false;
   for (const line of text.match(/[^\n]*\n|[^\n]+$/g) || []) {
     const value = line.trimEnd();
     if (value === '<weather_lore>') section = 'weatherLore';
     if (value === '<memo_page_shown>') section = 'memoShare';
+    // The worldbook fragment is the final block before the story-yield rule in weather_current.
+    if (value === STORY_YIELD_RULE) inPhenomenon = false;
+    else if (section === 'atmosBase' && /^(?:【现象】|续效：【现象】)/.test(value)) inPhenomenon = true;
     let key = section;
     if (section === 'atmosBase') {
-      if (/^(本区各子区实况:|全大陆此刻简况\()/.test(value)) key = 'brief';
-      else if (value.startsWith('物候监测：') || value === active) key = 'phenology';
+      if (inPhenomenon || value.startsWith('物候监测：') || value === prototypeSummary) key = 'phenology';
+      else if (/^(本区各子区实况:|全大陆此刻简况\()/.test(value)) key = 'brief';
     }
     chunks[key] += line;
     if (value === '</weather_lore>' || value === '</memo_page_shown>') section = 'atmosBase';
@@ -227,6 +232,14 @@ function formatWeatherLoreForPrompt(entry, detailLevel = 'here') {
     } else if (collecting && line.trim()) kept.push(line);
   }
   return kept.length ? [title, ...kept].filter(Boolean).join('\n') : '';
+}
+
+function formatPhenomenonForPrompt(entry, continued, pair) {
+  if (!entry) return '';
+  // The six built-in fallback prototypes have no book entry; retain their sensory-only contract.
+  if (!entry.rule) return entry.summary || '';
+  if (continued) return `续效：【现象】${pair.open}${entry.name}${pair.close}仍在持续，沿用前文景象与设定。`;
+  return formatPhenomenonCue(entry);
 }
 
 function collectRecentFullLoreNames(history, currentMsgId) {
@@ -358,7 +371,9 @@ function buildPromptResult(snapshot, extraOpts) {
   lines.push(realismMode === 'realism' ? REALISM_RULE_BETA : REALISM_RULE_ATMOSPHERE);
   lines.push(`天象格式: 天象名必须用${bPair.open}精确全名${bPair.close}括起，普通词禁加。`);
   const phenology = opt.phenology?.active?.[0];
-  if (phenology) lines.push(phenology.summary);
+  const continued = opt.recentPhenomena?.has(phenology?.id) || false;
+  const phenomenonText = formatPhenomenonForPrompt(phenology, continued, bPair);
+  if (phenomenonText) lines.push(phenomenonText);
   lines.push(STORY_YIELD_RULE, '</weather_current>');
 
   const recentLoreSet = opt.recentLoreNames instanceof Set
@@ -414,7 +429,8 @@ function buildPromptResult(snapshot, extraOpts) {
     lines.push('</memo_page_shown>');
   }
 
-  return { text: lines.join('\n'), fullDeliveredNames };
+  return { text: lines.join('\n'), fullDeliveredNames,
+    ...(!continued && phenology?.rule && phenomenonText ? {phenomenonFull: [phenology.id]} : {}) };
 }
 
 function buildPromptText(snapshot, extraOpts) {
@@ -580,6 +596,7 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
     continentBrief,
     subRegionBrief,
     recentLoreNames,
+    recentPhenomena: recentPoolIds(history, msgId, 'phenomenonFull'),
     phenology
   });
   const promptText = promptRes.text;
@@ -592,6 +609,7 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
       : sameScene || !creature?.enabled ? prior?.creaturePicked || [] : [];
     history = history.filter(item => Number(item.msgId) !== id);
     const floor = { msgId: id, snapshot: compact, loreFull: promptRes.fullDeliveredNames };
+    if (promptRes.phenomenonFull) floor.phenomenonFull = promptRes.phenomenonFull;
     if (creaturePicked.length) floor.creaturePicked = creaturePicked;
     if (creature?.scene) floor.creatureScene = creature.scene;
     if (creature?.revealedId) floor.creatureRevealed = creature.revealedId;

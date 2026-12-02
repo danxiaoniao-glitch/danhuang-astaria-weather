@@ -1,35 +1,128 @@
 const { readAstariaRuleBlock, mergeAstariaRules } = require('./weatherRuleEngine');
-const { stripWorkshopMeta, extractField, parseRegionIds, parseSubRegionIds, parseMonths } = require('./loreScanner');
-const PHENO_SEVERITIES = [ ['极轻度','trace',0,32,1.25,'极轻·背景细节'],['轻度','light',12,50,1,'轻度·感官可察'],['中度','moderate',28,72,0.75,'中度·环境显象'],['剧烈','severe',52,92,0.45,'剧烈·干预计程'],['极度剧烈','extreme',75,100,0.22,'极度剧烈·水土异变'] ];
-const PHENO_DRIVERS = { 炽暖:'heat',严寒:'cold',旱燥:'drought',魔力:'mana',失衡:'imbalance' };
-function parsePhenomenaEntries(source) {
-  return Object.values(source || {}).flatMap(raw=>{
-    const name = /(?:\[DLC\])?\[现象\]\[([^\]]+)\]/.exec(raw.comment || raw.name)?.[1];
-    if (!name) return [];
-    const body=stripWorkshopMeta(raw.content), field=(...names)=>extractField(body,names);
-    const area=field('常见地带','显现地带'),season=field('时令','季节'),timing=field('显现时机'),nature=field('现象性质');
-    const seasons=['春','夏','秋','冬'].flatMap((s,i)=>season.includes(s)?[i]:[]);
-    const drivers=Object.entries(PHENO_DRIVERS).filter(([k])=>timing.includes(k)).map(([,id])=>id);
-    const stage=timing.includes('高')?'high':timing.includes('中')?'mid':'low';
-    const regions=area?parseRegionIds(area,false,false):[];
-    const rule=mergeAstariaRules({ regions, subRegions:parseSubRegionIds('',area,regions)||[],seasons, months:/\d/.test(season)?parseMonths(season):[],
-      siteTags:Object.entries({海岸:'coast',森林:'forest',高寒:'cold',荒漠:'desert',沼泽:'swamp',火山:'volcanic',城镇:'citySquare'}).filter(([k])=>area.includes(k)).map(([,t])=>t),
-      valence: nature==='好'?'good':nature==='坏'?'bad':'neutral',slotGates:(drivers.length?drivers:[nature==='坏'?'imbalance':['heat','heat','drought','cold'][seasons[0]]||'mana']).map(slot=>({slot,stage})),
-      severity: PHENO_SEVERITIES.find(x=>x[0]===field('现象烈度'))?.[1] || 'moderate' },readAstariaRuleBlock(raw.content,'phenology-rules'));
-    return [{ id:'phenology:'+name,name,category:nature,summary:field('景象'),body,rule,disabled:raw.disable===true||raw.enabled===false }];
+const { stripWorkshopMeta, parseRegionIds, parseSubRegionIds, parseMonths } = require('./loreScanner');
+const { REGIONS, SUBREGION_BY_ID } = require('./regions');
+const PHENO_SEVERITIES = [ ['极轻度','trace',0,32,1.25],['轻度','light',12,50,1],['中度','moderate',28,72,0.75],['剧烈','severe',52,92,0.45],['极端剧烈','extreme',75,100,0.22] ];
+const PHENO_DRIVERS = { 炽暖:'heat',严寒:'cold',旱燥:'drought',魔力:'mana',失衡:'imbalance',生态失衡:'imbalance' };
+const PHENO_SLOT_IDS = ['heat','cold','drought','mana','imbalance'];
+const PHENO_VALENCE_LABELS = { good:'良性', neutral:'中性', bad:'恶性' };
+
+// Bound every field at the next header, including unknown headers. In particular an empty
+// 景象 must not consume the following 旅人手记. Preserve multiline prose for the codex.
+function phenoFields(body) {
+  const fields = Object.create(null);
+  let key;
+  for (const line of body.split(/\r?\n/)) {
+    const match = /^\s*([^:：\s][^:：]*?)\s*[:：][ \t]*(.*)$/.exec(line);
+    if (match) { key = match[1]; fields[key] = match[2]; }
+    else if (key && line.trim()) fields[key] += '\n' + line.trim();
+  }
+  return (...names) => names.map(name => fields[name]?.trim()).find(Boolean) || '';
+}
+
+function phenoGeography(macro, subs, legacy) {
+  const exclusions = [];
+  const positive = s => s.replace(/除([^，,；;）)]+?)(?:以外|之外|外)/g, (_,clause) => {exclusions.push(clause); return '';});
+  const area = positive(macro || legacy), local = positive(subs);
+  const regionIds = text => [...new Set(text.split(/[、，,；;]/).flatMap(part => {
+    const exact = REGIONS.find(r => [r.name,r.shortName,r.id].includes(part.trim()));
+    return exact ? [exact.id] : parseRegionIds(part,false,false);
+  }))];
+  const subIds = text => Object.values(SUBREGION_BY_ID).filter(s=>text.includes(s.name)||text.includes(s.id)).map(s=>s.id);
+  const excludedRegions = [], excludedSubRegions = [];
+  for (const clause of exclusions) {
+    // Remove exact subregion names before matching macros: excluding one port does not exclude its country.
+    let rest = clause;
+    for (const id of subIds(clause)) { excludedSubRegions.push(id); rest = rest.replaceAll(SUBREGION_BY_ID[id].name,'').replaceAll(id,''); }
+    if (rest.includes('高空浮岛')) { excludedRegions.push('vania_peaks'); rest = rest.replaceAll('高空浮岛',''); }
+    if (rest.includes('远洋')) { excludedSubRegions.push('solentis_roaring','solentis_shattered'); rest = rest.replaceAll('远洋',''); }
+    excludedRegions.push(...regionIds(rest));
+  }
+  if (!macro && !subs) {
+    const regions = parseRegionIds(area,false,false);
+    const siteTags = Object.entries({海岸:'coast',森林:'forest',高寒:'cold',荒漠:'desert',沼泽:'swamp',火山:'volcanic',城镇:'citySquare'})
+      .filter(([k])=>area.includes(k)).map(([,t])=>t);
+    return {regions,subRegions:parseSubRegionIds('',area,regions)||[],siteTags,excludedRegions,excludedSubRegions};
+  }
+  return { geoMode:'union', wholeRegion:!subs || local.includes('适用大区全境'), regions:/^无/.test(area)?[]:regionIds(area),
+    subRegions:subIds(local), excludedRegions, excludedSubRegions };
+}
+
+function phenoTime(text) {
+  const annual = /^全年/.test(text);
+  const clauses = text.split(/[，,；;（）()]/);
+  const excludedMonths = clauses.filter(c=>/除外|不发|禁发/.test(c)).flatMap(c=>parseMonths(c.replace(/全年/g,''))||[]);
+  const preferredMonths = annual ? clauses.filter(c=>/尤以/.test(c)).flatMap(c=>parseMonths(c)||[]) : [];
+  const months = !annual && /\d/.test(text) ? parseMonths(text)||[] : [];
+  const seasons = annual || months.length ? [] : ['春','夏','秋','冬'].flatMap((s,i)=>text.includes(s)?[i]:[]);
+  return {months,seasons,excludedMonths,preferredMonths,nightOnly:/之夜(?!后)|夜晚/.test(text),
+    excludeWeatherKinds:/无雨雪/.test(text)?['rain_light','rain','storm','snow']:/无雪/.test(text)?['snow']:[]};
+}
+
+function phenoSlotGates(timing, trend, fallback) {
+  const stage = /高|积压爆发/.test(timing)?'high':/中|趋势渐浓/.test(timing)?'mid':'low';
+  if (!trend) {
+    const drivers = Object.entries(PHENO_DRIVERS).filter(([label])=>timing.includes(label)).map(([,slot])=>slot);
+    return [...new Set(drivers.length?drivers:[fallback])].map(slot=>({slot,stage}));
+  }
+  const parts = trend.split(/\s*[/／]\s*(?=副趋势)/).map(part=>{
+    const match = /^(?:(?:主|副)趋势\s*[:：]\s*)?([^（(]+?)(?:\s*[（(]([^）)]*)[）)])?$/.exec(part.trim());
+    const head = match?.[1].trim();
+    return {slot:head==='平稳'?'stable':PHENO_DRIVERS[head], note:match?.[2]||''};
+  });
+  return parts.flatMap(({slot,note},i)=>{
+    if (slot==='stable') return PHENO_SLOT_IDS.filter(k=>!parts.some(p=>p.slot===k)).map(k=>({slot:k,stage:'stable',min:0,max:k==='imbalance'?38:55}));
+    if (!slot) return [{slot:'unknown',stage:'unknown'}];
+    if (/^低谷/.test(note)) return [{slot,stage:'trough',min:0,max:35}];
+    if (i && /温和/.test(note)) return [{slot,stage:'gentle',min:25,max:65}];
+    if (i) return [{slot,stage:'secondary',min:stage==='high'?55:45}];
+    return [{slot,stage,...(timing.includes('低平稳定')?{min:0,max:45}:{})}];
   });
 }
+
+function parsePhenomenaEntries(source) {
+  const rows = source?.entries && typeof source.entries !== 'function' ? source.entries : source;
+  return Object.values(rows || {}).flatMap(raw=>{
+    const name = /(?:\[DLC\])?\[现象\]\[([^\]]+)\]/.exec(raw?.comment || raw?.name)?.[1];
+    if (!name || raw.constant === true || raw.strategy?.type === 'constant' || /总览|参数说明/.test(name)) return [];
+    const body = stripWorkshopMeta(raw.content), field = phenoFields(body);
+    const nature = field('现象分类','现象性质'), severity = field('现象烈度').replace('极度剧烈','极端剧烈');
+    const time = phenoTime(field('时令倾向','时令','季节'));
+    const valence = ({良性:'good',好:'good',恶性:'bad',坏:'bad'})[nature] || 'neutral';
+    const rule = mergeAstariaRules({ ...phenoGeography(field('适用大区'),field('适用子区'),field('常见地带','显现地带')), ...time, valence,
+      slotGates:phenoSlotGates(field('显现时机'),field('关联趋势'),valence==='bad'?'imbalance':['heat','heat','drought','cold'][time.seasons[0]]||'mana'),
+      severity:PHENO_SEVERITIES.find(s=>s[0]===severity)?.[1] || 'moderate' }, readAstariaRuleBlock(raw.content,'phenology-rules'));
+    return [{ id:'phenology:'+name,name,category:nature,categoryLabel:PHENO_VALENCE_LABELS[rule.valence] || '中性',
+      severityLabel:(PHENO_SEVERITIES.find(s=>s[1]===rule.severity)||PHENO_SEVERITIES[2])[0],summary:field('景象'),
+      hook:field('叙事钩子','旅途钩子'),travelerNote:field('旅人手记'),body,rule,disabled:raw.disable===true||raw.enabled===false }];
+  });
+}
+
+function formatPhenomenonCue(entry) {
+  return [`【现象】${entry.name}（${entry.categoryLabel}·${entry.severityLabel}）`,
+    entry.summary && `景象: ${entry.summary}`, entry.hook && `叙事钩子: ${entry.hook}`].filter(Boolean).join('\n');
+}
+
 function evaluatePhenomenaRule(entry,site,slots) {
   const r=entry.rule, sev=PHENO_SEVERITIES.find(x=>x[1]===r.severity)||PHENO_SEVERITIES[2];
   const value=k=>Number(slots[k]?.value??slots[k]??0), safety=site.view.axes.safety, intensity=site.view.axes.intensity;
   const compatible=(items,v)=>!items?.length||items.includes(v);
-  const geography=compatible(r.regions,site.location.regionId)&&compatible(r.subRegions,site.location.subRegionId)&&(!r.siteTags?.length||r.siteTags.some(t=>site.tags.has(t)));
-  const temporal=compatible(r.seasons,site.season)&&compatible(r.months,site.view.time.month);
+  const {regionId,subRegionId} = site.location;
+  const place = r.geoMode==='union' ? (r.wholeRegion && r.regions.includes(regionId) || r.subRegions.includes(subRegionId))
+    : compatible(r.regions,regionId)&&compatible(r.subRegions,subRegionId);
+  const geography = place && !r.excludedRegions?.includes(regionId) && !r.excludedSubRegions?.includes(subRegionId)
+    && (!r.siteTags?.length||r.siteTags.some(t=>site.tags.has(t)));
+  const month = site.view.time.month;
+  const temporal=compatible(r.seasons,site.season)&&compatible(r.months,month)&&!r.excludedMonths?.includes(month)
+    && (!r.nightOnly || site.view.time.periodId==='night') && !r.excludeWeatherKinds?.includes(site.view.weather?.kind);
   const nature=r.valence==='good'?safety>=58&&value('imbalance')<=72&&!site.view.hasDisaster:r.valence==='bad'?safety<=62||value('imbalance')>=55:true;
-  const requirements=r.slotGates.map(({slot,stage})=>{
-    if(sev[1]==='extreme'&&stage==='low')stage='mid';const v=value(slot),[min,max]={low:[45,65],mid:[65,88],high:[88,Infinity]}[stage]||[Infinity,Infinity];
-    return {slot,min,max,value:v,met:v>=min&&v<max||stage==='high'&&!!slots[slot]?.released,ratio:min?Math.min(1,v/min):0}; });
+  const requirements=r.slotGates.map(g=>{
+    // Legacy studio 初显/低 stays [45,65); the world's explicit 低平稳定 supplies its own low band.
+    const stage=sev[1]==='extreme'&&g.stage==='low'&&g.min==null?'mid':g.stage;
+    const range={low:[45,65],mid:[65,88],high:[88,Infinity]}[stage];
+    const min=g.min??range?.[0]??Infinity,max=g.max??range?.[1]??Infinity,v=value(g.slot);
+    const met=v>=min&&v<max||stage==='high'&&!!slots[g.slot]?.released;
+    return {slot:g.slot,min,max,value:v,met,ratio:met?1:v>=max?(v?max/v:0):min?Math.min(1,v/min):0}; });
   const siteMatches=geography&&temporal&&nature&&intensity>=sev[2]&&intensity<=sev[3];
-  return {...entry, requirements,siteMatches,active:!entry.disabled&&siteMatches&&requirements.every(x=>x.met),baseWeight:sev[4],cue:`[${sev[5]}]${entry.summary}`,worldTags:['phenomena:'+r.valence]};
+  return {...entry, requirements,siteMatches,active:!entry.disabled&&siteMatches&&requirements.every(x=>x.met),baseWeight:sev[4]*(r.preferredMonths?.includes(month)?1.5:1),cue:formatPhenomenonCue(entry),worldTags:['phenomena:'+r.valence]};
 }
-module.exports={parsePhenomenaEntries,evaluatePhenomenaRule};
+module.exports={parsePhenomenaEntries,evaluatePhenomenaRule,formatPhenomenonCue};

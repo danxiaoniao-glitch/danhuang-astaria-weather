@@ -12,9 +12,9 @@ const { REGIONS } = require('../../regions');
 
 const PHENO_STUDIO_SEASONS = ['初春', '盛夏', '金秋', '寒冬', '全年'];
 const PHENO_STUDIO_VALENCES = [
-  ['好', '好（祥瑞/宜人）'],
-  ['中', '中（时序风物）'],
-  ['坏', '坏（灾兆/严酷）']
+  ['良性', '良性（祥瑞/宜人）'],
+  ['中性', '中性（时序风物）'],
+  ['恶性', '恶性（灾兆/严酷）']
 ];
 const PHENO_STUDIO_SLOTS = [
   ['heat', '炽暖'],
@@ -24,11 +24,20 @@ const PHENO_STUDIO_SLOTS = [
   ['imbalance', '生态失衡']
 ];
 const PHENO_STUDIO_STAGES = [
-  ['低', '低 [45..64 初显]'],
-  ['中', '中 [65..87 盈盛]'],
-  ['高', '高 [>=88 宣泄]']
+  ['低平稳定', '低平稳定 [0..44]'],
+  ['趋势渐浓', '趋势渐浓 [45..87]'],
+  ['积压爆发', '积压爆发 [>=88]']
 ];
-const PHENO_STUDIO_SEVERITIES = ['极轻度', '轻度', '中度', '剧烈', '极度剧烈'];
+const PHENO_STUDIO_SECONDARY_TRENDS = [
+  ['', '无副趋势'],
+  ['平稳（其余四槽在低位）', '平稳（其余四槽在低位）'],
+  ['炽暖', '炽暖'],
+  ['严寒', '严寒'],
+  ['旱燥', '旱燥'],
+  ['魔力', '魔力'],
+  ['失衡', '生态失衡']
+];
+const PHENO_STUDIO_SEVERITIES = ['极轻度', '轻度', '中度', '剧烈', '极端剧烈'];
 
 function createPhenologyStudioPlugin(deps) {
   const { getUI, getOpts, syncSavedEntryToCodex, setActiveStatus } = deps;
@@ -42,11 +51,16 @@ function createPhenologyStudioPlugin(deps) {
       name: '',
       allRegions: true,
       regionIds: [],
+      subRegionsText: '',
       season: '初春',
-      valence: '中',
+      seasonCustomText: '',
+      valence: '中性',
       slotLabel: '魔力',
-      stage: '低',
+      stage: '低平稳定',
+      secondaryTrend: '',
       severity: '中度',
+      note: '',
+      quote: '',
       scene: '',
       hook: '',
       statusMsg: ''
@@ -64,18 +78,37 @@ function createPhenologyStudioPlugin(deps) {
 
   function buildPayload(pf, forEval) {
     const cleanName = String(pf.name || '').trim() || (forEval ? '示例现象' : '');
-    const regionText = (pf.allRegions || !pf.regionIds || !pf.regionIds.length)
-      ? '全大陆广域'
-      : pf.regionIds.map(id => (REGIONS.find(r => r.id === id) || {}).shortName).filter(Boolean).join('、') || '全大陆广域';
-    const fields = {
-      '现象性质': pf.valence || '中',
-      '显现时机': `${pf.slotLabel || '魔力'}-${pf.stage || '低'}`,
-      '现象烈度': pf.severity || '中度',
-      '常见地带': regionText,
-      '时令': pf.season || '全年',
-      '景象': String(pf.scene || '').trim() || (forEval ? '微光浮尘在风口缓缓盘旋，草叶凝出细碎露珠。' : ''),
-      '旅途钩子': String(pf.hook || '').trim()
-    };
+    const subRegsText = String(pf.subRegionsText || '').trim();
+    const regionText = (!pf.allRegions && (!pf.regionIds || !pf.regionIds.length) && subRegsText)
+      ? '无（仅限特定子区）'
+      : ((pf.allRegions || !pf.regionIds || !pf.regionIds.length)
+        ? '全大陆'
+        : pf.regionIds.map(id => (REGIONS.find(r => r.id === id) || {}).shortName).filter(Boolean).join('、') || '全大陆');
+    const noteText = String(pf.note || pf.quote || '').trim().replace(/^["“]|["”]$/g, '');
+    const valenceNormMap = { '好': '良性', '中': '中性', '坏': '恶性', good: '良性', neutral: '中性', bad: '恶性' };
+    const stageNormMap = { '低': '低平稳定', '中': '趋势渐浓', '高': '积压爆发', low: '低平稳定', mid: '趋势渐浓', high: '积压爆发' };
+    const sevNormMap = { '极度剧烈': '极端剧烈', trace: '极轻度', light: '轻度', moderate: '中度', severe: '剧烈', extreme: '极端剧烈' };
+
+    const stageLabel = stageNormMap[pf.stage] || pf.stage || '低平稳定';
+    const mainSlot = pf.slotLabel || '魔力';
+    const secTrend = String(pf.secondaryTrend || '').trim();
+    const trendText = secTrend
+      ? `主趋势：${mainSlot} / 副趋势：${secTrend}`
+      : `主趋势：${mainSlot}`;
+
+    const fields = {};
+    if (noteText) {
+      fields['旅人手记'] = noteText;
+    }
+    fields['现象分类'] = valenceNormMap[pf.valence] || pf.valence || '中性';
+    fields['显现时机'] = stageLabel;
+    fields['现象烈度'] = sevNormMap[pf.severity] || pf.severity || '中度';
+    fields['关联趋势'] = trendText;
+    fields['适用大区'] = regionText;
+    fields['适用子区'] = subRegsText || '适用大区全境';
+    fields['时令倾向'] = String(pf.seasonCustomText || pf.season || '全年').trim();
+    fields['景象'] = String(pf.scene || '').trim() || (forEval ? '微光浮尘在风口缓缓盘旋，草叶凝出细碎露珠。' : '');
+    fields['叙事钩子'] = String(pf.hook || '').trim();
     return {
       bookMode: pf.bookMode,
       targetBook: pf.targetBook,
@@ -92,55 +125,153 @@ function createPhenologyStudioPlugin(deps) {
     if (!entry) return pf;
     const srcBook = entry._world || entry.world || entry.book || '';
     if (srcBook) pf.targetBook = srcBook;
+
+    // Reset all entry-specific and optional fields first so no stale values leak across entries
     pf.name = entry.name || '';
+    pf.allRegions = true;
+    pf.regionIds = [];
+    pf.subRegionsText = '';
+    pf.season = '全年';
+    pf.seasonCustomText = '';
+    pf.valence = '中性';
+    pf.slotLabel = '魔力';
+    pf.stage = '低平稳定';
+    pf.secondaryTrend = '';
+    pf.severity = '中度';
+    pf.note = '';
+    pf.quote = '';
+    pf.scene = '';
+    pf.hook = '';
+
     const parsed = parseStudioYamlFields(entry.body || entry.content || '');
     const fd = Object.assign({}, parsed.fields, entry.fields || {});
-    const valenceMap = { good: '好', neutral: '中', bad: '坏' };
-    const severityMap = { trace: '极轻度', light: '轻度', moderate: '中度', severe: '剧烈', extreme: '极度剧烈' };
-    const stageMap = { low: '低', mid: '中', high: '高' };
-    if (fd['现象性质']) pf.valence = fd['现象性质'];
-    else if (entry.rule && valenceMap[entry.rule.valence]) pf.valence = valenceMap[entry.rule.valence];
-    else if (entry.category && ['好', '中', '坏'].includes(entry.category)) pf.valence = entry.category;
+    const valenceMap = { good: '良性', neutral: '中性', bad: '恶性', '好': '良性', '中': '中性', '坏': '恶性' };
+    const severityMap = { trace: '极轻度', light: '轻度', moderate: '中度', severe: '剧烈', extreme: '极端剧烈', '极度剧烈': '极端剧烈' };
+    const stageMap = { low: '低平稳定', mid: '趋势渐浓', high: '积压爆发', stable: '低平稳定', '低': '低平稳定', '中': '趋势渐浓', '高': '积压爆发' };
 
-    if (fd['现象烈度']) pf.severity = fd['现象烈度'];
-    else if (entry.rule && severityMap[entry.rule.severity]) pf.severity = severityMap[entry.rule.severity];
+    const rawNote = fd['旅人手记'] != null
+      ? fd['旅人手记']
+      : (fd['纪要'] != null ? fd['纪要'] : (fd['手记'] != null ? fd['手记'] : (entry.travelerNote || '')));
+    pf.note = String(rawNote).replace(/^["“]|["”]$/g, '');
+    pf.quote = pf.note;
 
-    if (fd['时令']) {
-      pf.season = PHENO_STUDIO_SEASONS.find(s => fd['时令'].includes(s)) || pf.season;
+    const rawValence = String(fd['现象分类'] || fd['现象性质'] || entry.categoryLabel || entry.category || '').trim();
+    if (rawValence) {
+      if (rawValence.includes('好') || rawValence.includes('良')) pf.valence = '良性';
+      else if (rawValence.includes('坏') || rawValence.includes('恶')) pf.valence = '恶性';
+      else if (rawValence.includes('中')) pf.valence = '中性';
+      else pf.valence = valenceMap[rawValence] || rawValence;
+    } else if (entry.rule && valenceMap[entry.rule.valence]) {
+      pf.valence = valenceMap[entry.rule.valence];
+    }
+
+    const rawSeverity = String(fd['现象烈度'] || entry.severityLabel || '').trim();
+    if (rawSeverity) {
+      pf.severity = (rawSeverity === '极端剧烈' || rawSeverity === '极度剧烈')
+        ? '极端剧烈'
+        : (PHENO_STUDIO_SEVERITIES.find(s => s === rawSeverity) || severityMap[rawSeverity] || rawSeverity);
+    } else if (entry.rule && severityMap[entry.rule.severity]) {
+      pf.severity = severityMap[entry.rule.severity];
+    }
+
+    const rawSeason = String(fd['时令倾向'] || fd['时令'] || '').trim();
+    if (rawSeason) {
+      pf.seasonCustomText = rawSeason;
+      if (rawSeason.startsWith('全年')) {
+        pf.season = '全年';
+      } else {
+        const matchedSeason = PHENO_STUDIO_SEASONS.find(s => rawSeason.includes(s))
+          || (rawSeason.includes('春') ? '初春'
+            : (rawSeason.includes('夏') ? '盛夏'
+              : (rawSeason.includes('秋') ? '金秋'
+                : (rawSeason.includes('冬') ? '寒冬' : '全年'))));
+        pf.season = matchedSeason;
+      }
     } else if (entry.rule && Array.isArray(entry.rule.seasons) && entry.rule.seasons.length === 1) {
       const sMap = ['初春', '盛夏', '金秋', '寒冬'];
       if (sMap[entry.rule.seasons[0]]) pf.season = sMap[entry.rule.seasons[0]];
     }
 
-    if (fd['显现时机']) {
-      const slotFound = PHENO_STUDIO_SLOTS.find(([, lbl]) => fd['显现时机'].includes(lbl) || (lbl === '生态失衡' && fd['显现时机'].includes('失衡')));
-      if (slotFound) pf.slotLabel = slotFound[1];
-      if (fd['显现时机'].includes('高')) pf.stage = '高';
-      else if (fd['显现时机'].includes('中')) pf.stage = '中';
-      else pf.stage = '低';
+    const rawTiming = String(fd['显现时机'] || '').trim();
+    const rawTrend = String(fd['关联趋势'] || '').trim();
+    const findSlotInText = txt => {
+      if (!txt) return null;
+      return PHENO_STUDIO_SLOTS.find(([, lbl]) => txt.includes(lbl) || (lbl === '生态失衡' && txt.includes('失衡')));
+    };
+    const mainTrendMatch = /主趋势\s*[:：]\s*([^\s/（(]+)/.exec(rawTrend);
+    const slotFromText = findSlotInText(rawTiming)
+      || (mainTrendMatch && findSlotInText(mainTrendMatch[1]))
+      || findSlotInText(rawTrend);
+    if (slotFromText) {
+      pf.slotLabel = slotFromText[1];
     } else if (entry.rule && Array.isArray(entry.rule.slotGates) && entry.rule.slotGates[0]) {
       const gate = entry.rule.slotGates[0];
       const slotFound = PHENO_STUDIO_SLOTS.find(([sid]) => sid === gate.slot);
       if (slotFound) pf.slotLabel = slotFound[1];
-      if (stageMap[gate.stage]) pf.stage = stageMap[gate.stage];
     } else if (Array.isArray(entry.requirements) && entry.requirements[0]) {
       const req = entry.requirements[0];
       const slotFound = PHENO_STUDIO_SLOTS.find(([sid]) => sid === req.slot);
       if (slotFound) pf.slotLabel = slotFound[1];
+    }
+
+    const secMatch = /副趋势\s*[:：]\s*(.+)$/.exec(rawTrend);
+    if (secMatch && secMatch[1]) {
+      const rawSec = secMatch[1].trim();
+      if (rawSec.startsWith('平稳')) {
+        pf.secondaryTrend = rawSec;
+      } else {
+        const secSlotMatch = /^(炽暖|严寒|旱燥|魔力|生态失衡|失衡)/.exec(rawSec);
+        if (secSlotMatch && !/低谷|温和/.test(rawSec)) {
+          pf.secondaryTrend = secSlotMatch[1] === '生态失衡' ? '失衡' : secSlotMatch[1];
+        } else {
+          pf.secondaryTrend = rawSec;
+        }
+      }
+    }
+
+    const stageText = `${rawTiming} ${mainTrendMatch ? rawTrend.split('/')[0] : ''}`;
+    if (rawTiming) {
+      if (/高|积压|爆发|满溢|宣泄/.test(stageText)) pf.stage = '积压爆发';
+      else if (/中|渐浓|盈盛/.test(stageText)) pf.stage = '趋势渐浓';
+      else if (/低|初显|稳定|平稳/.test(stageText)) pf.stage = '低平稳定';
+    } else if (entry.rule && Array.isArray(entry.rule.slotGates) && entry.rule.slotGates[0]) {
+      const gate = entry.rule.slotGates[0];
+      if (stageMap[gate.stage]) pf.stage = stageMap[gate.stage];
+    } else if (Array.isArray(entry.requirements) && entry.requirements[0]) {
+      const req = entry.requirements[0];
       const minVal = Number(req.min || 0);
-      pf.stage = minVal >= 88 ? '高' : (minVal >= 65 ? '中' : '低');
+      pf.stage = minVal >= 88 ? '积压爆发' : (minVal >= 45 ? '趋势渐浓' : '低平稳定');
+    }
+
+    if (fd['适用子区'] != null) {
+      pf.subRegionsText = String(fd['适用子区']).trim();
     }
 
     if (fd['景象']) pf.scene = fd['景象'];
     else if (entry.summary) pf.scene = entry.summary;
-    if (fd['旅途钩子']) pf.hook = fd['旅途钩子'];
-    const regIds = (entry.rule && Array.isArray(entry.rule.regions)) ? entry.rule.regions : [];
-    if (!regIds.length) {
+    if (fd['叙事钩子'] != null || fd['旅途钩子'] != null) {
+      pf.hook = String(fd['叙事钩子'] != null ? fd['叙事钩子'] : fd['旅途钩子']);
+    } else if (entry.hook) {
+      pf.hook = String(entry.hook);
+    }
+
+    const rawArea = String(fd['适用大区'] || fd['常见地带'] || fd['显现地带'] || '').trim();
+    const ruleRegs = (entry.rule && Array.isArray(entry.rule.regions)) ? entry.rule.regions : [];
+    let regIds = ruleRegs.slice();
+    if (!regIds.length && rawArea && !rawArea.startsWith('全大陆') && !rawArea.startsWith('无')) {
+      regIds = REGIONS
+        .filter(r => rawArea.includes(r.shortName) || rawArea.includes(r.name))
+        .map(r => r.id);
+    }
+    if (rawArea.startsWith('无') && pf.subRegionsText) {
+      pf.allRegions = false;
+      pf.regionIds = [];
+    } else if (!regIds.length || regIds.length >= REGIONS.length) {
       pf.allRegions = true;
       pf.regionIds = [];
     } else {
       pf.allRegions = false;
-      pf.regionIds = regIds.slice();
+      pf.regionIds = regIds;
     }
     return pf;
   }
@@ -154,16 +285,20 @@ function createPhenologyStudioPlugin(deps) {
       allLabel: '全大陆',
       allAttrs: 'data-aw-dev-p-all-regions="1"',
       chipAttr: 'data-aw-dev-p-region',
-      label: '维度 1 · 地域范围（多选）',
+      label: '维度 1 · 适用大区（多选）',
       options: REGIONS.map(r => [r.id, r.shortName])
     },
-    { key: 'season', type: 'chip-select', label: '维度 2 · 季节时令', options: PHENO_STUDIO_SEASONS, chipAttr: 'data-aw-dev-p-season' },
-    { key: 'valence', type: 'chip-select', label: '维度 3 · 现象性质分类', options: PHENO_STUDIO_VALENCES, chipAttr: 'data-aw-dev-p-valence' },
-    { key: 'slotLabel', type: 'chip-select', label: '维度 4 · 显现时机（五槽 × 低/中/高）', options: PHENO_STUDIO_SLOTS.map(([, lbl]) => [lbl, lbl]), chipAttr: 'data-aw-dev-p-slot' },
+    { key: 'subRegionsText', type: 'text', label: '适用子区（可选，留空默认为适用大区全境）', placeholder: '适用大区全境 / 指定子区（如：烬骨谷与炽岭火山带）', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-p-inp="subRegionsText"' },
+    { key: 'season', type: 'chip-select', label: '维度 2 · 时令倾向（快捷点选或下方补充完整表述）', options: PHENO_STUDIO_SEASONS, chipAttr: 'data-aw-dev-p-season' },
+    { key: 'seasonCustomText', type: 'text', hideLabel: true, placeholder: '可选完整时令倾向（如：全年（尤以4月、10月最盛），留空则使用上方所选时令）', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-p-inp="seasonCustomText"' },
+    { key: 'valence', type: 'chip-select', label: '维度 3 · 现象分类（良性 / 中性 / 恶性）', options: PHENO_STUDIO_VALENCES, chipAttr: 'data-aw-dev-p-valence' },
+    { key: 'slotLabel', type: 'chip-select', label: '维度 4 · 显现时机与关联趋势（主趋势五槽 × 三阶时机）', options: PHENO_STUDIO_SLOTS.map(([, lbl]) => [lbl, lbl]), chipAttr: 'data-aw-dev-p-slot' },
     { key: 'stage', type: 'chip-select', bareChips: true, options: PHENO_STUDIO_STAGES, chipAttr: 'data-aw-dev-p-stage' },
+    { key: 'secondaryTrend', type: 'chip-select', label: '副趋势（可选，组合多槽或其余四槽平稳条件）', options: PHENO_STUDIO_SECONDARY_TRENDS, chipAttr: 'data-aw-dev-p-sectrend' },
     { key: 'severity', type: 'chip-select', label: '维度 5 · 现象烈度（五档）', options: PHENO_STUDIO_SEVERITIES, chipAttr: 'data-aw-dev-p-severity' },
+    { key: 'note', type: 'textarea', label: '旅人手记（第一视角见闻，不进正文提示词、仅作图鉴展示）', placeholder: '第一视角旅途见闻（仅在图鉴展示，不进正文提示词）…', rowClass: 'aw-dev-row', controlClass: 'aw-dev-ta', extraAttrs: 'data-aw-dev-p-ta="note"' },
     { key: 'scene', type: 'textarea', label: '景象描写', placeholder: '田野、市集或草木呈现的现象风貌…', rowClass: 'aw-dev-row', controlClass: 'aw-dev-ta', extraAttrs: 'data-aw-dev-p-ta="scene"' },
-    { key: 'hook', type: 'textarea', label: '旅途钩子', placeholder: '旅人或当地居民的反应与行动…', rowClass: 'aw-dev-row', controlClass: 'aw-dev-ta', extraAttrs: 'data-aw-dev-p-ta="hook"' }
+    { key: 'hook', type: 'textarea', label: '叙事钩子', placeholder: '旅人或当地居民的反应与行动…', rowClass: 'aw-dev-row', controlClass: 'aw-dev-ta', extraAttrs: 'data-aw-dev-p-ta="hook"' }
   ];
 
   function renderPreview(previewEl, form, onlyDynamic) {
@@ -192,8 +327,8 @@ function createPhenologyStudioPlugin(deps) {
         value: Math.min(100, rawV),
         threshold: 88,
         focused: reqSlots.has(id),
-        color: rawV >= 88 ? '#b91c1c' : (rawV >= 65 ? '#d97706' : (rawV >= 45 ? '#2f6f4e' : '#64748b')),
-        trend: rawV >= 88 ? '宣泄' : (rawV >= 65 ? '盈盛' : (rawV >= 45 ? '初显' : '静默'))
+        color: rawV >= 88 ? '#b91c1c' : (rawV >= 45 ? '#d97706' : '#2f6f4e'),
+        trend: rawV >= 88 ? '积压爆发' : (rawV >= 45 ? '趋势渐浓' : '低平稳定')
       };
     });
 
@@ -201,7 +336,7 @@ function createPhenologyStudioPlugin(deps) {
       renderer: 'vertical-gauges',
       theme: UI.codexTheme || 'journal',
       panelAttrs: 'data-aw-dev-live-radar="phenology"',
-      title: '◎ 现象五槽蓄压推演（45 初显 · 65 盈盛 · 88 宣泄红线）',
+      title: '◎ 现象五槽蓄压推演（0~44 低平稳定 · 45~87 趋势渐浓 · 88+ 积压爆发）',
       dimensions: gaugeDims,
       cue: (live && live.cue) || ''
     });
@@ -225,7 +360,7 @@ function createPhenologyStudioPlugin(deps) {
       ${live ? `<div class="aw-lore-sec" style="border-style:solid;padding:7px 9px;font-size:11px;margin-bottom:8px">
         <div class="aw-chip-row" style="margin-bottom:5px">${reqsHtml}</div>
         <div class="aw-note-muted">基础权重：<b>${esc(String(live.baseWeight ?? ''))}</b> ｜ 产出标签：<b>${esc((live.worldTags || []).join(', '))}</b> ｜ 环境契合：<b>${live.siteMatches ? '✓ 满足' : '✕ 未满'}</b></div>
-        <div style="margin-top:4px"><b>提示词预览：</b>${esc(live.cue || '')}</div>
+        <div style="margin-top:4px;white-space:pre-wrap"><b>提示词预览：</b>${esc(live.cue || '')}</div>
       </div>` : ''}
       <div><div class="aw-sec-label">即将写入世界书的标准原文（标题: ${esc(preview.title || payload.comment)}）</div><div class="aw-dev-raw">${esc(preview.content || '')}</div></div>
       ${renderStudioExportedJsonBlock(UI)}
@@ -276,6 +411,7 @@ function createPhenologyStudioPlugin(deps) {
     const UI = getUI();
     const opts = getOpts();
     const pf = ensureDraft();
+    if (!pf.note && pf.quote) pf.note = pf.quote;
     if (!pf.targetBook && books.length) pf.targetBook = books[0];
 
     formDiv.innerHTML = `${renderStudioWorldbookSection(pf, books)}${renderSchemaFormHtml(PHENOLOGY_SCHEMA, pf)}<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:4px">
@@ -288,7 +424,13 @@ function createPhenologyStudioPlugin(deps) {
     syncBooksAsync(pf);
 
     bindStudioWorldbookEvents(formDiv, pf, rebuildStudio);
-    bindSchemaFormEvents(formDiv, PHENOLOGY_SCHEMA, pf, (_vals, _key, meta) => {
+    bindSchemaFormEvents(formDiv, PHENOLOGY_SCHEMA, pf, (_vals, changedKey, meta) => {
+      pf.quote = pf.note || '';
+      if (changedKey === 'season') {
+        pf.seasonCustomText = '';
+        const scInp = formDiv.querySelector('[data-aw-dev-p-inp="seasonCustomText"]');
+        if (scInp) scInp.value = '';
+      }
       if (meta && meta.structural) rebuildStudio();
       else renderPreview(previewDiv, pf);
     });

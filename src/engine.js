@@ -28,6 +28,11 @@ function resolveDisplayMoistLabel(base, axes) {
 
 function weatherSpecOf(e) { return e?.rule || weatherLegacyPresets[e?.name] || {}; }
 function weatherSignal(cel,path) {return path.split('.').reduce((v,k)=>v?.[k],cel);}
+function weatherFixedGlobalVisible(entry, celestial) {
+  const rule = weatherSpecOf(entry);
+  return !entry.disabled && rule.effects?.globalScope === 'always'
+    && (rule.celestial?.allOfGates || []).every(key => weatherSignal(celestial,key));
+}
 function isManaResonanceConflict(entry, cel, globalNames) {
   if (!entry) return false;
   const gSet = globalNames instanceof Set ? globalNames : new Set(Array.isArray(globalNames) ? globalNames : []);
@@ -708,7 +713,7 @@ function computeWorldWeather(params) {
   };
   for (const e of Object.values(loreCatalog?.byName || {})) {
     const r=weatherSpecOf(e);
-    if (!e.disabled && !mutedSet.has(e.name) && r.effects?.globalScope==='always' && (r.celestial?.allOfGates||[]).every(k=>weatherSignal(cel,k))) addGlobalItem(e,e.name,e.iconKey||'mana',r.effects.astroBannerNote||e.name);
+    if (!mutedSet.has(e.name) && weatherFixedGlobalVisible(e,cel)) addGlobalItem(e,e.name,e.iconKey||'mana',r.effects.astroBannerNote||e.name);
   }
   const specSpreadCounts = {};
   Object.values(regions).forEach(r => {
@@ -1090,7 +1095,7 @@ function createWeatherDomain() {
     evaluate: ({ envView }) => ({ environment: envView }) };
 }
 
-module.exports = { createWeatherDomain,
+module.exports = { createWeatherDomain, weatherFixedGlobalVisible,
   hashStr,
   rand01,
   axisTier,

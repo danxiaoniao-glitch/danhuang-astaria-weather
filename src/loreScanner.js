@@ -98,11 +98,13 @@ function parseMonths(text) {
     return null;
   }
 
-  // Explicit single months like "12月" or "4月与10月"
-  const singleRe = /(?:^|[^\d-])(\d{1,2})\s*月/g;
-  while ((m = singleRe.exec(s)) !== null) {
-    const num = Number(m[1]);
-    if (num >= 1 && num <= 12) set.add(num);
+  // A single 月 can qualify a list (10/11/12月) as well as a single month (4月与10月).
+  const listRe = /(?:^|[^\d-])(\d{1,2}(?:(?:[ \t]*[/／、,，][ \t]*|[ \t]+)\d{1,2})*)\s*月/g;
+  while ((m = listRe.exec(s)) !== null) {
+    for (const digits of m[1].match(/\d+/g)) {
+      const num = Number(digits);
+      if (num >= 1 && num <= 12) set.add(num);
+    }
   }
 
   // Seasonal words if no explicit numeric month found

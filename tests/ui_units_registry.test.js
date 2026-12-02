@@ -2361,13 +2361,14 @@ runTest('Batch E3', 'Phenology SplitShell Fix & Universal Topbar/Direct-Edit :: 
     assert.strictEqual(ctrl.UI.codexDevOpen, true, 'clicking phenology edit-entry opens studio');
     assert.strictEqual(ctrl.UI.devActiveDomain, 'phenology', 'studio switches to phenology tab');
     assert.strictEqual(ctrl.UI.devPhenologyForm.name, '霜降寒潮', 'studio hydrates phenology name 霜降寒潮');
-    assert.strictEqual(ctrl.UI.devPhenologyForm.valence, '坏', 'studio hydrates phenology valence 坏');
+    assert.strictEqual(ctrl.UI.devPhenologyForm.valence, '恶性', 'studio hydrates phenology valence 恶性 (from legacy 坏)');
     assert.strictEqual(ctrl.UI.devPhenologyForm.slotLabel, '严寒', 'studio hydrates phenology slotLabel 严寒');
-    assert.strictEqual(ctrl.UI.devPhenologyForm.stage, '高', 'studio hydrates phenology stage 高');
+    assert.strictEqual(ctrl.UI.devPhenologyForm.stage, '积压爆发', 'studio hydrates phenology stage 积压爆发 (from legacy 高)');
     assert.strictEqual(ctrl.UI.devPhenologyForm.severity, '剧烈', 'studio hydrates phenology severity 剧烈');
     assert.ok(ctrl.UI.devPhenologyForm.scene.includes('屋檐悬满冰棱'), 'studio hydrates phenology scene');
     const phenoPreviewHtml = ctrl.UI.codexModal.querySelector('.aw-dev-preview').innerHTML;
     assert.ok(phenoPreviewHtml.includes('现象五槽实时激活沙盘'), 'phenology studio uses unified 现象五槽实时激活沙盘 title');
+    assert.ok(phenoPreviewHtml.includes('0~44 低平稳定 · 45~87 趋势渐浓 · 88+ 积压爆发'), 'phenology studio gauge header uses updated 0~44/45~87/88+ bands');
     assert.ok(!ctrl.UI.codexModal.innerHTML.includes('物候'), 'codex & studio UI removes all deprecated 物候 naming');
     ctrl.UI.codexModal.querySelector('[data-aw-cx="toggle-dev"]').onclick({ stopPropagation() {} });
 
@@ -2394,6 +2395,191 @@ runTest('Batch E3', 'Phenology SplitShell Fix & Universal Topbar/Direct-Edit :: 
   } finally {
     ctrl.destroy();
   }
+});
+
+runTest('Batch E3 :: Phenology Studio Note & Hook Aliases', 'supports 旅人手记 & 叙事钩子 top-level Chinese-colon parsing, round-trip hydration, payload output, and loreArticle formatting', () => {
+  const { parseStudioYamlFields } = require('../src/ui/studio/studioShared');
+  const rawWorldbookEntry = [
+    '旅人手记：“在北境，最叫人害怕的从来不是刮得人脸疼的暴风雪，而是明明身处冰原，吹过来的风却突然变得温吞潮湿。”',
+    '现象分类：恶性',
+    '显现时机：积压爆发',
+    '现象烈度：极端剧烈',
+    '关联趋势：主趋势：炽暖 / 副趋势：失衡（泄压后将大幅压制并消减旱燥，同时加剧区域失衡）',
+    '适用大区：永冻冰原与放逐之地、诺斯加德联盟、碎冕冰脊与碧霜寒地',
+    '适用子区：适用大区全境',
+    '时令倾向：春末至盛夏反常回暖期（4至7月）或地脉热流异常期',
+    '景象：反常积压的暖湿气流与地底热脉在极寒北境轰然爆发，古老冰川成片崩裂坍塌。',
+    '叙事钩子：依赖冻土与冰面通行的北境陆路商道大面积瘫痪，低洼营地与矿坑面临融冰洪水倒灌。'
+  ].join('\n');
+
+  const parsed = parseStudioYamlFields(rawWorldbookEntry);
+  assert.strictEqual(parsed.fields['旅人手记'], '在北境，最叫人害怕的从来不是刮得人脸疼的暴风雪，而是明明身处冰原，吹过来的风却突然变得温吞潮湿。', 'parses top-level 旅人手记 with Chinese colon');
+  assert.strictEqual(parsed.fields['现象分类'], '恶性', 'parses 现象分类');
+  assert.strictEqual(parsed.fields['景象'], '反常积压的暖湿气流与地底热脉在极寒北境轰然爆发，古老冰川成片崩裂坍塌。', '景象 does not absorb 叙事钩子 or 旅人手记');
+  assert.strictEqual(parsed.fields['叙事钩子'], '依赖冻土与冰面通行的北境陆路商道大面积瘫痪，低洼营地与矿坑面临融冰洪水倒灌。', 'parses top-level 叙事钩子');
+
+  const loreHtml = formatLoreSections(rawWorldbookEntry, '冰川消融', '', 'journal');
+  assert.ok(loreHtml.includes('aw-lore-quote') && loreHtml.includes('✦ 旅人手记'), 'formatLoreSections renders 旅人手记 as quote block');
+  assert.ok(loreHtml.includes('aw-lore-meta') && loreHtml.includes('现象分类') && loreHtml.includes('关联趋势'), 'formatLoreSections groups phenomena meta fields into meta block');
+  assert.ok(loreHtml.includes('☀ 景象') && !loreHtml.includes('坍塌。叙事钩子'), 'formatLoreSections renders clean 景象 section');
+  assert.ok(loreHtml.includes('aw-lore-hook') && loreHtml.includes('⚑ 叙事钩子'), 'formatLoreSections renders 叙事钩子 as hook block');
+
+  const journalHtml = formatLoreJournalHtml({ name: '冰川消融', content: rawWorldbookEntry }, 'journal');
+  assert.ok(journalHtml.includes('aw-mj-quote') && journalHtml.includes('aw-mj-meta') && journalHtml.includes('aw-mj-hook') && journalHtml.includes('⚑ 叙事钩子'), 'formatLoreJournalHtml renders quote, meta, and 叙事钩子 hook');
+
+  const doc = createMockDocument();
+  const UI = { doc, codexTheme: 'journal', devActiveDomain: 'phenology' };
+  let savedPayload = null;
+  const devCtrl = createDevStudioController({
+    UI,
+    host: { document: doc },
+    opts: {
+      api: {
+        domains: { list: () => [] },
+        authoring: {
+          previewEntry: (_dom, p) => ({
+            title: p.comment,
+            content: `${p.name}:\n` + Object.entries(p.fields || {}).map(([k, v]) => `  ${k}: ${v}`).join('\n')
+          }),
+          saveEntry: (_dom, p) => {
+            savedPayload = p;
+            return { ok: true, replaced: false, entryName: p.name, bookName: '测试现象书' };
+          }
+        }
+      }
+    }
+  });
+
+  const hydrated = devCtrl.applyEntryToPhenologyDraft({
+    name: '冰川消融',
+    body: rawWorldbookEntry
+  });
+  assert.strictEqual(hydrated.note, '在北境，最叫人害怕的从来不是刮得人脸疼的暴风雪，而是明明身处冰原，吹过来的风却突然变得温吞潮湿。', 'hydrates note from 旅人手记');
+  assert.strictEqual(hydrated.valence, '恶性', 'hydrates 恶性');
+  assert.strictEqual(hydrated.severity, '极端剧烈', 'hydrates 极端剧烈');
+  assert.strictEqual(hydrated.slotLabel, '炽暖', 'hydrates 主趋势：炽暖 -> 炽暖');
+  assert.strictEqual(hydrated.stage, '积压爆发', 'hydrates 积压爆发');
+  assert.ok(hydrated.secondaryTrend.includes('失衡'), 'hydrates 副趋势：失衡');
+  assert.strictEqual(hydrated.subRegionsText, '适用大区全境', 'hydrates 适用子区');
+  assert.strictEqual(hydrated.seasonCustomText, '春末至盛夏反常回暖期（4至7月）或地脉热流异常期', 'preserves full 时令倾向 phrasing without truncation');
+  assert.strictEqual(hydrated.allRegions, false, 'hydrates specific regions from 适用大区');
+  assert.ok(hydrated.regionIds.length >= 2, 'hydrates regionIds from 适用大区');
+  assert.strictEqual(hydrated.scene, '反常积压的暖湿气流与地底热脉在极寒北境轰然爆发，古老冰川成片崩裂坍塌。', 'hydrates scene cleanly');
+  assert.strictEqual(hydrated.hook, '依赖冻土与冰面通行的北境陆路商道大面积瘫痪，低洼营地与矿坑面临融冰洪水倒灌。', 'hydrates hook from 叙事钩子');
+
+  // Legacy format compatibility & clean reset of optional fields on switch
+  const legacyHydrated = devCtrl.applyEntryToPhenologyDraft({
+    name: '旧式微光',
+    body: [
+      '旧式微光:',
+      '  现象性质: 好',
+      '  显现时机: 魔力-低',
+      '  现象烈度: 极度剧烈',
+      '  常见地带: 全大陆',
+      '  时令: 全年',
+      '  景象: 微光浮动。',
+      '  旅途钩子: 旅人驻足。'
+    ].join('\n')
+  });
+  assert.strictEqual(legacyHydrated.valence, '良性', 'legacy 好 maps to 良性');
+  assert.strictEqual(legacyHydrated.stage, '低平稳定', 'legacy 低 maps to 低平稳定');
+  assert.strictEqual(legacyHydrated.severity, '极端剧烈', 'legacy 极度剧烈 maps to 极端剧烈');
+  assert.strictEqual(legacyHydrated.secondaryTrend, '', 'switching entry resets previous secondaryTrend');
+  assert.strictEqual(legacyHydrated.subRegionsText, '', 'switching entry resets previous subRegionsText');
+  assert.strictEqual(legacyHydrated.note, '', 'switching entry resets previous note');
+  assert.strictEqual(legacyHydrated.hook, '旅人驻足。', 'legacy 旅途钩子 maps to hook');
+
+  const bodyDiv = doc.createElement('div');
+  devCtrl.renderDevStudioPane({ bodyDiv });
+  const noteTa = bodyDiv.querySelector('[data-aw-dev-p-ta="note"]');
+  const hookTa = bodyDiv.querySelector('[data-aw-dev-p-ta="hook"]');
+  const subRegInp = bodyDiv.querySelector('[data-aw-dev-p-inp="subRegionsText"]');
+  const stableTrendBtn = bodyDiv.querySelector('[data-aw-dev-p-sectrend="平稳（其余四槽在低位）"]');
+  assert.ok(noteTa, 'phenology studio form renders [data-aw-dev-p-ta="note"] textarea');
+  assert.ok(hookTa, 'phenology studio form renders [data-aw-dev-p-ta="hook"] textarea');
+  assert.ok(subRegInp, 'phenology studio form renders [data-aw-dev-p-inp="subRegionsText"] input');
+  assert.ok(stableTrendBtn, 'phenology studio form renders secondaryTrend chip');
+  assert.ok(bodyDiv.innerHTML.includes('旅人手记（第一视角见闻，不进正文提示词、仅作图鉴展示）'), 'renders explicit 旅人手记 label');
+  assert.ok(bodyDiv.innerHTML.includes('叙事钩子'), 'renders 叙事钩子 label');
+
+  subRegInp.value = '铁炉堡与熔铁矿区';
+  subRegInp.oninput({ stopPropagation() {} });
+  stableTrendBtn.onclick({ stopPropagation() {} });
+  noteTa.value = '“手心接住的雨滴带着微温的银光。”';
+  noteTa.oninput({ stopPropagation() {} });
+  hookTa.value = '旅人与施法者在微雨中卸下焦躁。';
+  hookTa.oninput({ stopPropagation() {} });
+  bodyDiv.querySelector('[data-aw-dev-p-save="1"]').onclick({ stopPropagation() {} });
+  assert.ok(savedPayload && savedPayload.fields, 'saveEntry receives phenology payload');
+  assert.strictEqual(savedPayload.fields['旅人手记'], '手心接住的雨滴带着微温的银光。', 'payload writes 旅人手记 into fields');
+  assert.strictEqual(savedPayload.fields['现象分类'], '良性', 'payload writes 现象分类');
+  assert.strictEqual(savedPayload.fields['显现时机'], '低平稳定', 'payload writes 显现时机: 低平稳定');
+  assert.strictEqual(savedPayload.fields['现象烈度'], '极端剧烈', 'payload writes 现象烈度: 极端剧烈');
+  assert.strictEqual(savedPayload.fields['关联趋势'], '主趋势：魔力 / 副趋势：平稳（其余四槽在低位）', 'payload writes 关联趋势 with 主趋势 and 副趋势');
+  assert.strictEqual(savedPayload.fields['适用大区'], '全大陆', 'payload writes 适用大区');
+  assert.strictEqual(savedPayload.fields['适用子区'], '铁炉堡与熔铁矿区', 'payload writes 适用子区');
+  assert.strictEqual(savedPayload.fields['时令倾向'], '全年', 'payload writes 时令倾向');
+  assert.strictEqual(savedPayload.fields['叙事钩子'], '旅人与施法者在微雨中卸下焦躁。', 'payload writes standard 叙事钩子 key into fields');
+  assert.strictEqual(savedPayload.fields['旅途钩子'], undefined, 'payload does not emit legacy 旅途钩子 key for phenology');
+});
+
+runTest('Batch E3 :: Weather Studio Entry Switch Reset & SubRegion Preservation', 'switching from 10/11/12月 + 晴朗 entry to 虚海倒影 resets stale months/weatherPremise, preserves subRegionIds, and produces non-zero 15x4 heatmap', () => {
+  const { parseLoreEntries } = require('../src/loreScanner');
+  const { computeWorldWeather } = require('../src/engine');
+  const { createAuthoringRegistry } = require('../src/authoringRegistry');
+  const wbRows = Object.values(require('../worldbooks/[DLC][拓展][世界天象拓展].json').entries);
+  const catalog = parseLoreEntries(wbRows);
+  const snap = computeWorldWeather({ seed: 'astaria-default', worldLocation: '奥古斯提姆帝国', loreCatalog: catalog });
+  const authoring = createAuthoringRegistry({}, () => {}, () => snap, () => catalog);
+
+  const doc = createMockDocument();
+  const UI = { doc, codexTheme: 'journal', devActiveDomain: 'weather', snapshot: snap };
+  const devCtrl = createDevStudioController({
+    UI,
+    host: { document: doc },
+    opts: {
+      api: {
+        domains: {
+          list: () => [],
+          getCatalog: id => (id === 'weather' ? catalog : null)
+        },
+        authoring
+      }
+    }
+  });
+
+  // First load a 10/11/12月 + clear entry
+  devCtrl.applyEntryToDevDraft({
+    name: '冬夜晴霜',
+    tier: 'region',
+    months: [10, 11, 12],
+    periods: ['night'],
+    weatherCondition: 'clear',
+    summary: '冬夜简介',
+    imageUrl: 'https://i.ibb.co/test.png',
+    content: '自然天象-冬夜晴霜:\n  源头: 寒潮\n  旅人手记: "冬夜记录"\n  景象: 冬夜晴空\n  旅途钩子: 冬夜钩子'
+  });
+  assert.strictEqual(UI.devForm.monthsText, '10/11/12月');
+  assert.strictEqual(UI.devForm.periodId, 'night');
+  assert.strictEqual(UI.devForm.weatherPremise, '晴朗');
+
+  // Now switch to 虚海倒影 (months: null, periods: null, weatherCondition: 'any', subRegionIds: [...])
+  const xuhai = catalog.byName['虚海倒影'];
+  assert.ok(xuhai, '虚海倒影 exists in weather catalog');
+  devCtrl.applyEntryToDevDraft(xuhai);
+  assert.strictEqual(UI.devForm.name, '虚海倒影');
+  assert.strictEqual(UI.devForm.monthsText, '全年皆可', 'resets monthsText to 全年皆可 when entry.months is null');
+  assert.strictEqual(UI.devForm.periodId, 'all', 'resets periodId to all when entry.periods is null');
+  assert.strictEqual(UI.devForm.weatherPremise, '任意', 'maps weatherCondition any -> 任意');
+  assert.strictEqual(UI.devForm.imageUrl, '', 'resets imageUrl when new entry has none');
+  assert.ok(UI.devForm.rule && UI.devForm.rule.geo && Array.isArray(UI.devForm.rule.geo.subRegionIds) && UI.devForm.rule.geo.subRegionIds.includes('augustium_chiyuan'), 'preserves rule.geo.subRegionIds across syncWeatherFormRule');
+
+  const bodyDiv = doc.createElement('div');
+  devCtrl.renderDevStudioPane({ bodyDiv });
+  const live = authoring.evaluateDraftLive('weather', UI.devForm);
+  assert.ok(live && Array.isArray(live.heatmap), 'evaluateDraftLive returns heatmap for hydrated 虚海倒影');
+  const nonZeroRegions = live.heatmap.filter(r => r.seasons.some(p => p > 0)).map(r => r.regionId);
+  assert.ok(nonZeroRegions.includes('augustium') && nonZeroRegions.includes('bernes_fog') && nonZeroRegions.includes('solentis'), `hydrated 虚海倒影 heatmap has non-zero regions (${nonZeroRegions.join(',')})`);
 });
 
 // ---------------------------------------------------------------------------

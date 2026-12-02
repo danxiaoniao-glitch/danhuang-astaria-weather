@@ -15,26 +15,39 @@ function studioClampNum(v, lo, hi, fallback) {
 
 function parseStudioYamlFields(text) {
   const out = {};
-  const lines = String(text || '').split(/\r?\n/);
+  const lines = String(text || '').replace(/<%#[\s\S]*?%>/g, '').split(/\r?\n/);
   let curSection = '';
+  let curFieldKey = '';
   const nested = {};
   for (const raw of lines) {
-    const m2 = /^  ([^:\s][^:]*):\s*(.*)$/.exec(raw);
+    if (!raw.trim()) continue;
+    const m4 = /^    ([^:\s：][^:：]*)\s*[:：]\s*(.*)$/.exec(raw);
+    if (m4 && curSection) {
+      nested[curSection].push({ name: m4[1].trim(), desc: m4[2].trim() });
+      continue;
+    }
+    const m2 = /^(?:  )?([^:\s：][^:：]{0,24})\s*[:：]\s*(.*)$/.exec(raw);
     if (m2) {
+      const isIndented = raw.startsWith('  ');
       const k = m2[1].trim();
       const v = m2[2].trim();
       if (v) {
         out[k] = v.replace(/^["“]|["”]$/g, '');
+        curFieldKey = k;
         curSection = '';
-      } else {
+      } else if (isIndented || k === '能力' || k === '材料价值') {
         curSection = k;
+        curFieldKey = '';
         nested[curSection] = [];
+      } else {
+        curSection = '';
+        curFieldKey = '';
       }
       continue;
     }
-    const m4 = /^    ([^:\s][^:]*):\s*(.*)$/.exec(raw);
-    if (m4 && curSection) {
-      nested[curSection].push({ name: m4[1].trim(), desc: m4[2].trim() });
+    if (curFieldKey && !curSection) {
+      const cont = raw.trim().replace(/^["“]|["”]$/g, '');
+      out[curFieldKey] = out[curFieldKey] ? `${out[curFieldKey]}\n${cont}` : cont;
     }
   }
   return { fields: out, nested };
