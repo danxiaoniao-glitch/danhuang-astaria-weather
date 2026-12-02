@@ -373,6 +373,7 @@ function createMapDevLassoTool(ctx) {
     cursorNorm: null,
     dragVtxIdx: -1,
     dragSharedPeers: [],
+    passiveDown: null,
     excludedMarkers: [],
     excludedTextKeywords: [],
     extraTextKeywords: [],
@@ -682,15 +683,20 @@ function createMapDevLassoTool(ctx) {
     const hit = UI.lassoHitLayer;
     if (!hit) return;
     syncModeFlags();
-    if (!UI.lassoOpen || !UI.lassoMode) {
+    if (!UI.lassoOpen || (!UI.lassoMode && !UI.geoAuditMode)) {
       hit.style.display = 'none';
       hit.style.pointerEvents = 'none';
       return;
     }
     hit.style.display = 'block';
-    const isPanning = Boolean(UI.lassoPanMode || UI.lassoSpaceHeld);
-    hit.style.pointerEvents = isPanning ? 'none' : 'auto';
-    hit.style.cursor = isPanning ? 'grab' : 'crosshair';
+    // CRITICAL: Container stays pointer-events: none so non-node map drag & wheel zoom pass 100% natively to .openseadragon-canvas!
+    hit.style.pointerEvents = 'none';
+    const handlesSvg = hit.querySelector ? hit.querySelector('#__aw_lasso_handles_svg__') : null;
+    if (handlesSvg && handlesSvg.style) {
+      const isPanning = Boolean(UI.lassoPanMode || UI.lassoSpaceHeld);
+      handlesSvg.style.display = isPanning ? 'none' : 'block';
+      handlesSvg.style.pointerEvents = 'none';
+    }
   }
 
   function openTool(modeTab, regionId, subRegionId) {
@@ -767,15 +773,42 @@ function createMapDevLassoTool(ctx) {
     return null;
   }
 
+  function renderHandlesSvg(handlesParts, w, h) {
+    const UI = getUI();
+    const hit = UI.lassoHitLayer;
+    const doc = UI.doc;
+    if (!hit || !doc) return;
+    let hSvg = hit.querySelector ? hit.querySelector('#__aw_lasso_handles_svg__') : null;
+    if (!hSvg) {
+      hSvg = typeof doc.createElementNS === 'function'
+        ? doc.createElementNS('http://www.w3.org/2000/svg', 'svg')
+        : doc.createElement('svg');
+      hSvg.id = '__aw_lasso_handles_svg__';
+      hSvg.setAttribute('id', '__aw_lasso_handles_svg__');
+      hSvg.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;overflow:visible;pointer-events:none';
+      hit.appendChild(hSvg);
+    }
+    if (w && h) {
+      hSvg.setAttribute('width', w);
+      hSvg.setAttribute('height', h);
+      hSvg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+    }
+    hSvg.innerHTML = Array.isArray(handlesParts) ? handlesParts.join('') : '';
+    syncHitLayerInteractivity();
+  }
+
   function renderSvgOverlay(svg) {
     const UI = getUI();
     if (!svg) return;
     const markers = Array.isArray(UI.mapMarkers) ? UI.mapMarkers : [];
     const vMap = getVoronoiById();
+    const w = +svg.getAttribute('width') || (UI.canvas && (UI.canvas.clientWidth || UI.canvas.offsetWidth)) || 1200;
+    const h = +svg.getAttribute('height') || (UI.canvas && (UI.canvas.clientHeight || UI.canvas.offsetHeight)) || 800;
 
     if (UI.geoAuditMode) {
       const audit = awLassoAuditContinentalMarkers(markers, REGIONS, draftsMap, { useVoronoiMesh: state.auditUseMesh });
       const parts = [];
+      const handleParts = [];
       if (state.auditUseMesh) {
         REGIONS.forEach(reg => {
           (reg.subRegions || []).forEach((sr, idx) => {
@@ -796,13 +829,13 @@ function createMapDevLassoTool(ctx) {
         const [px, py] = toCanvasPx(item.nx, item.ny);
         const isSel = state.selectedAuditMarkerName && state.selectedAuditMarkerName === item.name;
         if (item.status === 'orphan') {
-          parts.push(
-            `<circle class="aw-geo-audit-pin aw-geo-audit-pin--orphan" data-aw-audit-pin="${esc(item.name)}" cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="${isSel ? 12 : 8}" fill="rgba(239, 68, 68, 0.25)" stroke="#dc2626" stroke-width="2"/>`
-          );
+          const pinHtml = `<circle class="aw-geo-audit-pin aw-geo-audit-pin--orphan" data-aw-audit-pin="${esc(item.name)}" cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="${isSel ? 12 : 8}" fill="rgba(239, 68, 68, 0.25)" stroke="#dc2626" stroke-width="2" style="pointer-events:all;cursor:pointer"/>`;
+          parts.push(pinHtml);
+          handleParts.push(pinHtml);
         } else if (item.status === 'conflict') {
-          parts.push(
-            `<circle class="aw-geo-audit-pin aw-geo-audit-pin--conflict" data-aw-audit-pin="${esc(item.name)}" cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="${isSel ? 12 : 9}" fill="rgba(249, 115, 22, 0.24)" stroke="#ea580c" stroke-width="2" stroke-dasharray="3,2"/>`
-          );
+          const pinHtml = `<circle class="aw-geo-audit-pin aw-geo-audit-pin--conflict" data-aw-audit-pin="${esc(item.name)}" cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="${isSel ? 12 : 9}" fill="rgba(249, 115, 22, 0.24)" stroke="#ea580c" stroke-width="2" stroke-dasharray="3,2" style="pointer-events:all;cursor:pointer"/>`;
+          parts.push(pinHtml);
+          handleParts.push(pinHtml);
         } else {
           parts.push(
             `<circle class="aw-geo-audit-pin aw-geo-audit-pin--ok" data-aw-audit-pin="${esc(item.name)}" cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="4.5" fill="rgba(22, 163, 74, 0.30)" stroke="#16a34a" stroke-width="1.3"/>`
@@ -810,11 +843,13 @@ function createMapDevLassoTool(ctx) {
         }
       });
       svg.innerHTML = parts.join('');
+      renderHandlesSvg(handleParts, w, h);
       return;
     }
 
     // Lasso polygon mode: render 49 background Voronoi/draft cells + active foreground cell
     const parts = [];
+    const handleParts = [];
     const activeId = state.editId || state.subRegionId;
 
     if (state.showBackgroundMesh) {
@@ -875,7 +910,7 @@ function createMapDevLassoTool(ctx) {
       }
     }
 
-    // Midpoint insertion handles
+    // Midpoint insertion handles (only interactive in #__aw_lasso_handles_svg__)
     if (vertsPx.length >= 2) {
       const edgeCount = state.closed ? vertsPx.length : vertsPx.length - 1;
       for (let i = 0; i < edgeCount; i++) {
@@ -884,20 +919,27 @@ function createMapDevLassoTool(ctx) {
         const mx = (x1 + x2) / 2;
         const my = (y1 + y2) / 2;
         parts.push(
-          `<circle class="aw-lasso-mid-handle" data-lasso-mid="${i}" cx="${mx.toFixed(1)}" cy="${my.toFixed(1)}" r="4.2" fill="rgba(255, 250, 240, 0.92)" stroke="${activeCol.stroke}" stroke-width="1.4"/>`
+          `<circle class="aw-lasso-mid-handle" cx="${mx.toFixed(1)}" cy="${my.toFixed(1)}" r="4.2" fill="rgba(255, 250, 240, 0.92)" stroke="${activeCol.stroke}" stroke-width="1.4"/>`
+        );
+        handleParts.push(
+          `<circle class="aw-lasso-mid-handle" data-lasso-mid="${i}" cx="${mx.toFixed(1)}" cy="${my.toFixed(1)}" r="6" fill="rgba(255, 250, 240, 0.94)" stroke="${activeCol.stroke}" stroke-width="1.5" style="pointer-events:all;cursor:copy;touch-action:none"/>`
         );
       }
     }
 
-    // Vertex handles
+    // Vertex handles (only interactive in #__aw_lasso_handles_svg__)
     vertsPx.forEach(([vx, vy], idx) => {
       const isFirst = idx === 0 && !state.closed && vertsPx.length >= 3;
       parts.push(
-        `<circle class="aw-lasso-vtx-handle${isFirst ? ' aw-lasso-vtx-handle--start' : ''}" data-lasso-vtx="${idx}" cx="${vx.toFixed(1)}" cy="${vy.toFixed(1)}" r="${isFirst ? 7 : 5.4}" fill="#fffaf0" stroke="${isFirst ? '#16a34a' : activeCol.stroke}" stroke-width="2.1"/>`
+        `<circle class="aw-lasso-vtx-handle${isFirst ? ' aw-lasso-vtx-handle--start' : ''}" cx="${vx.toFixed(1)}" cy="${vy.toFixed(1)}" r="${isFirst ? 7 : 5.4}" fill="#fffaf0" stroke="${isFirst ? '#16a34a' : activeCol.stroke}" stroke-width="2.1"/>`
+      );
+      handleParts.push(
+        `<circle class="aw-lasso-vtx-handle${isFirst ? ' aw-lasso-vtx-handle--start' : ''}" data-lasso-vtx="${idx}" cx="${vx.toFixed(1)}" cy="${vy.toFixed(1)}" r="${isFirst ? 8.5 : 7}" fill="#fffaf0" stroke="${isFirst ? '#16a34a' : activeCol.stroke}" stroke-width="2.2" style="pointer-events:all;cursor:grab;touch-action:none"/>`
       );
     });
 
     svg.innerHTML = parts.join('');
+    renderHandlesSvg(handleParts, w, h);
   }
 
   function findNearestVertexOrMidpoint(px, py) {
@@ -933,11 +975,40 @@ function createMapDevLassoTool(ctx) {
     }
   }
 
+  function resolveHandleFromEventOrCoords(ev, px, py) {
+    const tgt = ev && ev.target;
+    if (tgt && typeof tgt.getAttribute === 'function') {
+      const vAttr = tgt.getAttribute('data-lasso-vtx');
+      if (vAttr != null && vAttr !== '') return { type: 'vtx', index: Number(vAttr) };
+      const mAttr = tgt.getAttribute('data-lasso-mid');
+      if (mAttr != null && mAttr !== '') return { type: 'mid', index: Number(mAttr) };
+      const aAttr = tgt.getAttribute('data-aw-audit-pin');
+      if (aAttr != null && aAttr !== '') return { type: 'audit', name: aAttr };
+    }
+    return findNearestVertexOrMidpoint(px, py);
+  }
+
+  function isTargetInsideHudPanel(target) {
+    let el = target;
+    let guard = 0;
+    while (el && guard++ < 14) {
+      const id = el.id || (typeof el.getAttribute === 'function' ? el.getAttribute('id') : '');
+      if (id === '__aw_lasso_dock__' || id === '__aw_toolbar__' || id === '__aw_subreg_pop__' || id === '__aw_settings_pop__' || id === '__aw_modules_pop__' || id === '__aw_detail_card__' || id === '__aw_codex_modal__') {
+        return true;
+      }
+      if (el.classList && typeof el.classList.contains === 'function' && el.classList.contains('aw-corner-pop')) {
+        return true;
+      }
+      el = el.parentElement;
+    }
+    return false;
+  }
+
   function ensureLayers(canvas, anchor, doc) {
     const UI = getUI();
     if (!canvas || !anchor || !doc) return;
 
-    // Mount #__aw_lasso_hit__ inside anchor (sibling of #__aw_badges__ & #__aw_toolbar__) at z-index: 8915
+    // Mount #__aw_lasso_hit__ inside anchor with pointer-events: none (only child SVG handle circles have pointer-events: all)
     if (!UI.lassoHitLayer || UI.lassoHitLayer.parentElement !== anchor) {
       if (UI.lassoHitLayer && typeof UI.lassoHitLayer.remove === 'function') {
         try { UI.lassoHitLayer.remove(); } catch (e) { /* ignore */ }
@@ -945,14 +1016,25 @@ function createMapDevLassoTool(ctx) {
       const hit = doc.createElement('div');
       hit.id = '__aw_lasso_hit__';
       hit.className = 'aw-lasso-hit';
-      hit.style.cssText = 'position:absolute;inset:0;left:0;top:0;width:100%;height:100%;z-index:8915;display:none;pointer-events:none;touch-action:none;user-select:none';
+      hit.style.cssText = 'position:absolute;inset:0;left:0;top:0;width:100%;height:100%;z-index:8915;display:none;pointer-events:none;user-select:none';
+      anchor.appendChild(hit);
+      UI.lassoHitLayer = hit;
+    }
 
+    if (!anchor._awLassoEventsBound && typeof anchor.addEventListener === 'function') {
+      anchor._awLassoEventsBound = true;
       let lastPointerDownTs = 0;
       let lastPointerMoveTs = 0;
       let lastPointerUpTs = 0;
 
       const syncTransformFirst = () => {
         if (typeof c.syncNow === 'function') c.syncNow();
+      };
+
+      const scheduleSync = () => {
+        const Win = (doc && doc.defaultView) || getHost();
+        const raf = (Win && typeof Win.requestAnimationFrame === 'function') ? Win.requestAnimationFrame : (fn => setTimeout(fn, 16));
+        raf(() => { if (typeof c.syncNow === 'function') c.syncNow(); });
       };
 
       const stopEvent = ev => {
@@ -962,9 +1044,10 @@ function createMapDevLassoTool(ctx) {
       };
 
       const handleDown = ev => {
-        if (!UI.lassoOpen || !UI.lassoMode || UI.lassoPanMode || UI.lassoSpaceHeld) return;
-        stopEvent(ev);
-        if (ev.button !== 0 && typeof ev.preventDefault === 'function') ev.preventDefault();
+        if (!ev || ev._awLassoHandledDown) return;
+        ev._awLassoHandledDown = true;
+        if (!UI.lassoOpen || (!UI.lassoMode && !UI.geoAuditMode) || UI.lassoPanMode || UI.lassoSpaceHeld) return;
+        if (isTargetInsideHudPanel(ev.target)) return;
 
         syncTransformFirst();
         const pxPy = clientToCanvasPx(UI, ev.clientX, ev.clientY);
@@ -973,18 +1056,76 @@ function createMapDevLassoTool(ctx) {
         if (!rawNorm) return;
         updateCursorDiagnosticInPlace(rawNorm);
 
-        const hitTarget = findNearestVertexOrMidpoint(pxPy[0], pxPy[1]);
+        const hitTarget = resolveHandleFromEventOrCoords(ev, pxPy[0], pxPy[1]);
 
-        if (ev.button === 2) {
-          // Right-click on vertex deletes it (if > 3 vertices); right-click while drawing closes polygon
-          if (hitTarget && hitTarget.type === 'vtx' && state.vertices.length > 3) {
-            state.vertices.splice(hitTarget.index, 1);
+        if (UI.geoAuditMode) {
+          if (hitTarget && hitTarget.type === 'audit') {
+            stopEvent(ev);
+            state.selectedAuditMarkerName = hitTarget.name || '';
+            refreshOverlayAndFade();
+            renderDock(true);
+            return;
+          }
+          // Non-handle press in audit mode: do NOT block map dragging
+          state.passiveDown = { clientX: Number(ev.clientX) || 0, clientY: Number(ev.clientY) || 0, timeStamp: Date.now() };
+          return;
+        }
+
+        // 1. Direct node handle hit (vertex or midpoint): intercept so dragging the node does NOT pan the map!
+        if (hitTarget && (hitTarget.type === 'vtx' || hitTarget.type === 'mid')) {
+          stopEvent(ev);
+          if (typeof ev.preventDefault === 'function') ev.preventDefault();
+          state.passiveDown = null;
+
+          if (ev.button === 2) {
+            if (hitTarget.type === 'vtx' && state.vertices.length > 3) {
+              state.vertices.splice(hitTarget.index, 1);
+              if (state.closed) persistCurrentDraft();
+              refreshOverlayAndFade();
+              renderDock(true);
+            }
+            return;
+          }
+
+          if (hitTarget.type === 'vtx') {
+            if (hitTarget.index === 0 && !state.closed && state.vertices.length >= 3) {
+              state.closed = true;
+              state.hoverNorm = null;
+              persistCurrentDraft();
+              refreshOverlayAndFade();
+              renderDock(true);
+              return;
+            }
+            state.dragVtxIdx = hitTarget.index;
+            const activeId = state.editId || state.subRegionId;
+            state.dragSharedPeers = collectSharedVertexPeers(state.vertices[hitTarget.index], activeId);
+            const capTarget = (ev.target && typeof ev.target.setPointerCapture === 'function') ? ev.target : UI.lassoHitLayer;
+            if (ev.pointerId != null && capTarget && typeof capTarget.setPointerCapture === 'function') {
+              try { capTarget.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
+            }
+            return;
+          }
+
+          if (hitTarget.type === 'mid') {
+            const { insertIdx, peers } = insertMidpointWithSharedEdge(hitTarget.index, rawNorm);
+            state.dragVtxIdx = insertIdx;
+            state.dragSharedPeers = peers;
+            const capTarget = (ev.target && typeof ev.target.setPointerCapture === 'function') ? ev.target : UI.lassoHitLayer;
+            if (ev.pointerId != null && capTarget && typeof capTarget.setPointerCapture === 'function') {
+              try { capTarget.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
+            }
             if (state.closed) persistCurrentDraft();
             refreshOverlayAndFade();
             renderDock(true);
             return;
           }
+        }
+
+        // 2. Right-click while drawing freehand polygon closes it
+        if (ev.button === 2) {
           if (!state.closed && state.vertices.length >= 3) {
+            stopEvent(ev);
+            if (typeof ev.preventDefault === 'function') ev.preventDefault();
             state.closed = true;
             state.hoverNorm = null;
             persistCurrentDraft();
@@ -994,57 +1135,20 @@ function createMapDevLassoTool(ctx) {
           return;
         }
 
-        if (hitTarget && hitTarget.type === 'vtx') {
-          if (hitTarget.index === 0 && !state.closed && state.vertices.length >= 3) {
-            state.closed = true;
-            state.hoverNorm = null;
-            persistCurrentDraft();
-            refreshOverlayAndFade();
-            renderDock(true);
-            return;
-          }
-          state.dragVtxIdx = hitTarget.index;
-          const activeId = state.editId || state.subRegionId;
-          state.dragSharedPeers = collectSharedVertexPeers(state.vertices[hitTarget.index], activeId);
-          if (ev.pointerId != null && typeof hit.setPointerCapture === 'function') {
-            try { hit.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
-          }
-          return;
-        }
-
-        if (hitTarget && hitTarget.type === 'mid') {
-          const { insertIdx, peers } = insertMidpointWithSharedEdge(hitTarget.index, rawNorm);
-          state.dragVtxIdx = insertIdx;
-          state.dragSharedPeers = peers;
-          if (ev.pointerId != null && typeof hit.setPointerCapture === 'function') {
-            try { hit.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
-          }
-          if (state.closed) persistCurrentDraft();
-          refreshOverlayAndFade();
-          renderDock(true);
-          return;
-        }
-
-        if (state.closed) {
-          // Clicking inside another subregion's polygon seamlessly switches active selection to it!
-          const neighbor = findSubRegionContainingPoint(rawNorm);
-          if (neighbor) {
-            loadSubRegionIntoState(neighbor.regionId, neighbor.subRegionId, false);
-            state.statusMsg = `✓ 已切换选中子区「${neighbor.sr.name}」`;
-            refreshOverlayAndFade();
-            renderDock(true);
-          }
-          return;
-        }
-
-        const snappedNorm = snapToNeighborVertex(pxPy[0], pxPy[1], rawNorm);
-        state.vertices.push(snappedNorm);
-        refreshOverlayAndFade();
-        renderDock(true);
+        // 3. Non-handle left-button press on map surface:
+        // NEVER call stopPropagation / preventDefault! Let OpenSeadragon receive pointerdown for smooth map panning.
+        if (ev.button != null && ev.button !== 0) return;
+        state.passiveDown = {
+          clientX: Number(ev.clientX) || 0,
+          clientY: Number(ev.clientY) || 0,
+          timeStamp: Date.now()
+        };
       };
 
       const handleMove = ev => {
-        if (!UI.lassoOpen || !UI.lassoMode) return;
+        if (!ev || ev._awLassoHandledMove) return;
+        ev._awLassoHandledMove = true;
+        if (!UI.lassoOpen || (!UI.lassoMode && !UI.geoAuditMode)) return;
         const pxPy = clientToCanvasPx(UI, ev.clientX, ev.clientY);
         if (!pxPy) return;
         const rawNorm = canvasPxToNorm(UI, pxPy[0], pxPy[1], MAP_IMG_W, MAP_IMG_H);
@@ -1061,89 +1165,167 @@ function createMapDevLassoTool(ctx) {
           refreshOverlayAndFade();
           return;
         }
-        if (!state.closed && state.vertices.length >= 1) {
+        // Not dragging a vertex handle: do NOT stopPropagation so OpenSeadragon pans smoothly!
+        if (UI.lassoMode && !state.closed && state.vertices.length >= 1) {
           state.hoverNorm = snapToNeighborVertex(pxPy[0], pxPy[1], rawNorm);
           refreshOverlayAndFade();
         }
       };
 
       const handleUp = ev => {
+        if (!ev || ev._awLassoHandledUp) return;
+        ev._awLassoHandledUp = true;
         if (state.dragVtxIdx >= 0) {
           stopEvent(ev);
-          if (ev && ev.pointerId != null && typeof hit.releasePointerCapture === 'function') {
-            try { hit.releasePointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
+          const capTarget = (ev.target && typeof ev.target.releasePointerCapture === 'function') ? ev.target : UI.lassoHitLayer;
+          if (ev.pointerId != null && capTarget && typeof capTarget.releasePointerCapture === 'function') {
+            try { capTarget.releasePointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
           }
           state.dragVtxIdx = -1;
           state.dragSharedPeers.forEach(peer => {
             persistSubRegionPolygon(peer.subId, peer.polygon);
           });
           state.dragSharedPeers = [];
+          state.passiveDown = null;
           if (state.closed) persistCurrentDraft();
           refreshOverlayAndFade();
           renderDock(true);
+          return;
         }
+
+        if (!state.passiveDown) return;
+        const down = state.passiveDown;
+        state.passiveDown = null;
+        if (!UI.lassoOpen || (!UI.lassoMode && !UI.geoAuditMode) || UI.lassoPanMode || UI.lassoSpaceHeld) return;
+        if (isTargetInsideHudPanel(ev.target)) return;
+
+        const moveDist = Math.hypot((Number(ev.clientX) || 0) - down.clientX, (Number(ev.clientY) || 0) - down.clientY);
+        if (moveDist > 5) {
+          // User dragged > 5px to pan the map! Do not switch subregion or drop a vertex; just sync transform.
+          scheduleSync();
+          return;
+        }
+
+        // Stationary short click (<= 5px): switch subregion (if closed) or drop new vertex (if drawing)
+        syncTransformFirst();
+        const pxPy = clientToCanvasPx(UI, ev.clientX, ev.clientY);
+        if (!pxPy) return;
+        const rawNorm = canvasPxToNorm(UI, pxPy[0], pxPy[1], MAP_IMG_W, MAP_IMG_H);
+        if (!rawNorm) return;
+
+        if (UI.geoAuditMode) return;
+
+        if (state.closed) {
+          const neighbor = findSubRegionContainingPoint(rawNorm);
+          if (neighbor) {
+            loadSubRegionIntoState(neighbor.regionId, neighbor.subRegionId, false);
+            state.statusMsg = `✓ 已切换选中子区「${neighbor.sr.name}」`;
+            refreshOverlayAndFade();
+            renderDock(true);
+          }
+          return;
+        }
+
+        const snappedNorm = snapToNeighborVertex(pxPy[0], pxPy[1], rawNorm);
+        state.vertices.push(snappedNorm);
+        refreshOverlayAndFade();
+        renderDock(true);
       };
 
-      // Capture-phase listeners ({ capture: true }) beat OpenSeadragon MouseTracker
-      hit.addEventListener('pointerdown', ev => {
-        lastPointerDownTs = Date.now();
-        handleDown(ev);
-      }, { capture: true });
-      hit.addEventListener('mousedown', ev => {
-        if (!UI.lassoOpen || !UI.lassoMode || UI.lassoPanMode || UI.lassoSpaceHeld) return;
-        stopEvent(ev);
-        if (Date.now() - lastPointerDownTs > 50) handleDown(ev);
-      }, { capture: true });
-
-      hit.addEventListener('pointermove', ev => {
-        lastPointerMoveTs = Date.now();
-        handleMove(ev);
-      }, { capture: true });
-      hit.addEventListener('mousemove', ev => {
-        if (Date.now() - lastPointerMoveTs > 50) handleMove(ev);
-      }, { capture: true });
-
-      hit.addEventListener('pointerup', ev => {
-        lastPointerUpTs = Date.now();
-        handleUp(ev);
-      }, { capture: true });
-      hit.addEventListener('pointercancel', handleUp, { capture: true });
-      hit.addEventListener('mouseup', ev => {
-        if (Date.now() - lastPointerUpTs > 50) handleUp(ev);
-      }, { capture: true });
-
-      hit.addEventListener('click', ev => {
-        if (UI.lassoMode && !UI.lassoPanMode && !UI.lassoSpaceHeld) stopEvent(ev);
-      }, { capture: true });
-      hit.addEventListener('dblclick', ev => {
-        if (!UI.lassoMode || UI.lassoPanMode || UI.lassoSpaceHeld) return;
-        stopEvent(ev);
-        if (ev.preventDefault) ev.preventDefault();
-        if (!state.closed && state.vertices.length >= 3) {
-          state.closed = true;
-          state.hoverNorm = null;
-          persistCurrentDraft();
-          refreshOverlayAndFade();
-          renderDock(true);
+      const handleWheel = ev => {
+        if (!ev || ev._awForwarded || ev._awLassoHandledWheel) return;
+        ev._awLassoHandledWheel = true;
+        const cvs = UI.canvas;
+        if (cvs && !isTargetInsideHudPanel(ev.target)) {
+          const onCanvas = ev.target === cvs || (typeof cvs.contains === 'function' && cvs.contains(ev.target));
+          if (!onCanvas && typeof cvs.dispatchEvent === 'function') {
+            const Win = (doc && doc.defaultView) || getHost();
+            const WheelCtor = (Win && Win.WheelEvent) || (typeof WheelEvent !== 'undefined' ? WheelEvent : null);
+            let cloned = null;
+            if (WheelCtor) {
+              try {
+                cloned = new WheelCtor('wheel', {
+                  bubbles: true,
+                  cancelable: true,
+                  clientX: ev.clientX,
+                  clientY: ev.clientY,
+                  deltaX: ev.deltaX,
+                  deltaY: ev.deltaY,
+                  deltaZ: ev.deltaZ,
+                  deltaMode: ev.deltaMode,
+                  ctrlKey: ev.ctrlKey,
+                  shiftKey: ev.shiftKey,
+                  altKey: ev.altKey,
+                  metaKey: ev.metaKey
+                });
+              } catch (e) { cloned = null; }
+            }
+            if (!cloned) {
+              cloned = Object.assign({}, ev, { type: 'wheel', bubbles: true, cancelable: true, defaultPrevented: false });
+            }
+            cloned._awForwarded = true;
+            try {
+              if (cvs.dispatchEvent.length >= 2) cvs.dispatchEvent('wheel', cloned);
+              else cvs.dispatchEvent(cloned);
+            } catch (e) {
+              try { cvs.dispatchEvent('wheel', cloned); } catch (e2) { /* ignore */ }
+            }
+          }
         }
-      }, { capture: true });
-      hit.addEventListener('contextmenu', ev => {
-        if (!UI.lassoMode || UI.lassoPanMode || UI.lassoSpaceHeld) return;
-        stopEvent(ev);
-        if (ev.preventDefault) ev.preventDefault();
-      }, { capture: true });
+        scheduleSync();
+      };
 
-      anchor.appendChild(hit);
-      UI.lassoHitLayer = hit;
-    }
+      const bindTargetEvents = targetEl => {
+        if (!targetEl || typeof targetEl.addEventListener !== 'function' || targetEl._awLassoTargetBound) return;
+        targetEl._awLassoTargetBound = true;
+        targetEl.addEventListener('pointerdown', ev => {
+          lastPointerDownTs = Date.now();
+          handleDown(ev);
+        }, { capture: true });
+        targetEl.addEventListener('mousedown', ev => {
+          if (Date.now() - lastPointerDownTs > 50) handleDown(ev);
+        }, { capture: true });
+        targetEl.addEventListener('pointermove', ev => {
+          lastPointerMoveTs = Date.now();
+          handleMove(ev);
+        }, { capture: true });
+        targetEl.addEventListener('mousemove', ev => {
+          if (Date.now() - lastPointerMoveTs > 50) handleMove(ev);
+        }, { capture: true });
+        targetEl.addEventListener('pointerup', ev => {
+          lastPointerUpTs = Date.now();
+          handleUp(ev);
+        }, { capture: true });
+        targetEl.addEventListener('pointercancel', handleUp, { capture: true });
+        targetEl.addEventListener('mouseup', ev => {
+          if (Date.now() - lastPointerUpTs > 50) handleUp(ev);
+        }, { capture: true });
+        targetEl.addEventListener('wheel', handleWheel, { passive: true, capture: true });
+        targetEl.addEventListener('dblclick', ev => {
+          if (!UI.lassoOpen || !UI.lassoMode || UI.lassoPanMode || UI.lassoSpaceHeld) return;
+          if (isTargetInsideHudPanel(ev.target)) return;
+          if (!state.closed && state.vertices.length >= 3) {
+            stopEvent(ev);
+            if (ev.preventDefault) ev.preventDefault();
+            state.closed = true;
+            state.hoverNorm = null;
+            persistCurrentDraft();
+            refreshOverlayAndFade();
+            renderDock(true);
+          }
+        }, { capture: true });
+        targetEl.addEventListener('contextmenu', ev => {
+          if (!UI.lassoOpen || !UI.lassoMode || UI.lassoPanMode || UI.lassoSpaceHeld) return;
+          if (isTargetInsideHudPanel(ev.target)) return;
+          if (ev.preventDefault) ev.preventDefault();
+        }, { capture: true });
+      };
 
-    if (!anchor._awLassoWheelHooked && typeof anchor.addEventListener === 'function') {
-      anchor._awLassoWheelHooked = true;
-      anchor.addEventListener('wheel', () => {
-        const Win = (doc && doc.defaultView) || getHost();
-        const raf = (Win && typeof Win.requestAnimationFrame === 'function') ? Win.requestAnimationFrame : (fn => setTimeout(fn, 16));
-        raf(() => { if (typeof c.syncNow === 'function') c.syncNow(); });
-      }, { passive: true });
+      bindTargetEvents(anchor);
+      bindTargetEvents(UI.lassoHitLayer);
+      anchor._awLassoBindTarget = bindTargetEvents;
+    } else if (anchor._awLassoBindTarget && UI.lassoHitLayer) {
+      anchor._awLassoBindTarget(UI.lassoHitLayer);
     }
 
     if (!UI.lassoDock || UI.lassoDock.parentElement !== anchor) {
@@ -1235,6 +1417,7 @@ function createMapDevLassoTool(ctx) {
     const diagHtml = `<div class="aw-lasso-diag-bar" data-aw-lasso-diag="1" style="padding:4px 10px;font-size:10px;border-bottom:1px dashed rgba(139,115,85,0.32);display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;background:rgba(245,158,11,0.06)">
       <span>${kVal > 0 ? '🟢 地图交互就绪' : '🔴 坐标未就绪'} · 地标 <b>${markers.length}</b> 处 · k=<b>${kVal.toFixed(3)}</b> (${esc(tMode)})</span>
       <span>光标 <b data-aw-lasso-cursor="1">${esc(curText)}</b></span>
+      <span style="width:100%;color:var(--theme-text-muted,#6e5b45)">💡 直接左键拖拽地图平移 / 滚轮缩放；拖白芯顶点调边界（+插点 / 右键删点）；短点其他地块切区</span>
       ${tMode === 'estimated-fit' ? '<span style="width:100%;color:#b45309">🟡 静态拟合坐标（未检测到动态锚点，建议在默认全景缩放下划区）</span>' : ''}
     </div>`;
 

@@ -594,7 +594,7 @@ function getAwMapHudCss() {
       }
       .aw-lasso-hit {
         position: absolute; inset: 0; left: 0; top: 0; width: 100%; height: 100%;
-        z-index: 8915; touch-action: none; user-select: none;
+        z-index: 8915; pointer-events: none; user-select: none;
       }
       .aw-geo-cell-label {
         pointer-events: none; user-select: none;

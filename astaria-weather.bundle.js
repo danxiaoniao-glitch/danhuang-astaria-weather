@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '1.6.2-player-6a142509';
+  const ASTARIA_BUILD_TOKEN = '1.6.2-player-d7653049';
 
 // ---- poolKernel.js ----
 // Domain-independent pool policy, weighted selection and floor history.
@@ -12590,7 +12590,7 @@ function getAwMapHudCss() {
       }
       .aw-lasso-hit {
         position: absolute; inset: 0; left: 0; top: 0; width: 100%; height: 100%;
-        z-index: 8915; touch-action: none; user-select: none;
+        z-index: 8915; pointer-events: none; user-select: none;
       }
       .aw-geo-cell-label {
         pointer-events: none; user-select: none;
@@ -24062,6 +24062,11 @@ function createMapVeilAndFx(ctx) {
       if (UI.overlayHost && UI.overlayHost.style) {
         UI.overlayHost.style.pointerEvents = 'none';
       }
+      if (UI.badgeMap && typeof UI.badgeMap === 'object') {
+        Object.values(UI.badgeMap).forEach(b => {
+          if (b && b.style) b.style.pointerEvents = UI.lassoOpen ? 'none' : '';
+        });
+      }
       let els = [];
       try { els = Array.from(scope.querySelectorAll('.openseadragon-overlay-wrapper')); } catch (e) { return; }
       const hitSig = Array.from(hitSet).sort().join(',');
@@ -24085,6 +24090,11 @@ function createMapVeilAndFx(ctx) {
       return;
     }
 
+    if (UI.badgeMap && typeof UI.badgeMap === 'object') {
+      Object.values(UI.badgeMap).forEach(b => {
+        if (b && b.style) b.style.pointerEvents = '';
+      });
+    }
     const hide = UI.modMapView && UI.forecastMode;
     const targetOp = Math.max(0, Math.min(1, UI.markerOpacity / 100));
     const lockClicks = hide && targetOp <= 0.45;

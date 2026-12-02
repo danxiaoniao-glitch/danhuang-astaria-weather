@@ -73,6 +73,11 @@ function createMapVeilAndFx(ctx) {
       if (UI.overlayHost && UI.overlayHost.style) {
         UI.overlayHost.style.pointerEvents = 'none';
       }
+      if (UI.badgeMap && typeof UI.badgeMap === 'object') {
+        Object.values(UI.badgeMap).forEach(b => {
+          if (b && b.style) b.style.pointerEvents = UI.lassoOpen ? 'none' : '';
+        });
+      }
       let els = [];
       try { els = Array.from(scope.querySelectorAll('.openseadragon-overlay-wrapper')); } catch (e) { return; }
       const hitSig = Array.from(hitSet).sort().join(',');
@@ -96,6 +101,11 @@ function createMapVeilAndFx(ctx) {
       return;
     }
 
+    if (UI.badgeMap && typeof UI.badgeMap === 'object') {
+      Object.values(UI.badgeMap).forEach(b => {
+        if (b && b.style) b.style.pointerEvents = '';
+      });
+    }
     const hide = UI.modMapView && UI.forecastMode;
     const targetOp = Math.max(0, Math.min(1, UI.markerOpacity / 100));
     const lockClicks = hide && targetOp <= 0.45;

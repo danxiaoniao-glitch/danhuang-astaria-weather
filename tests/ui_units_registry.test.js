@@ -3831,25 +3831,76 @@ runTest('Batch E3 :: Seamless 50-SubRegion Voronoi Tiling, OverlayHost-Null Reco
   assert.strictEqual(lassoCtrl.state.subRegionId, 'nosgard_whiteport');
   assert.strictEqual(lassoCtrl.state.closed, true, 'starts with closed Voronoi polygon');
 
-  // Find a neighboring cell (e.g. nosgard_windcut) and click its centroid on #__aw_lasso_hit__
+  // Find a neighboring cell (e.g. nosgard_windcut) and test:
+  // (A) Non-handle drag pan (+40px > 5px): 100% pass-through to UI.canvas (stopPropagation is NOT called) and does NOT switch subregion
   const windcutCell = cells.find(c => c.id === 'nosgard_windcut');
   const [wcX, wcY] = normToCanvasPx(UI, windcutCell.centroid[0], windcutCell.centroid[1], 4864, 2774);
-  let propagationStopped = false;
-  const fireHitPointerDown = (clientX, clientY) => {
-    const fns = (UI.lassoHitLayer._listeners && UI.lassoHitLayer._listeners.pointerdown) || [];
-    fns.forEach(fn => fn({
+  assert.strictEqual(UI.lassoHitLayer.style.pointerEvents, 'none', '#__aw_lasso_hit__ container is pointer-events: none so map drags & wheel pass through');
+
+  const fireAnchorPointer = (type, clientX, clientY, targetEl) => {
+    let stopped = false;
+    const ev = {
+      type,
       button: 0,
       pointerId: 1,
       clientX,
       clientY,
-      stopPropagation() { propagationStopped = true; },
-      stopImmediatePropagation() { propagationStopped = true; },
+      target: targetEl || canvas,
+      stopPropagation() { stopped = true; },
+      stopImmediatePropagation() { stopped = true; },
       preventDefault() {}
-    }));
+    };
+    const fns = (anchor._listeners && anchor._listeners[type]) || [];
+    fns.forEach(fn => fn(ev));
+    return stopped;
   };
-  fireHitPointerDown(wcX, wcY);
-  assert.strictEqual(propagationStopped, true, '#__aw_lasso_hit__ capture listener immediately stops event propagation before OSD tracker');
-  assert.strictEqual(lassoCtrl.state.subRegionId, 'nosgard_windcut', 'clicking inside neighboring polygon in closed state seamlessly switches active subregion to nosgard_windcut');
+
+  // Drag pan on blank polygon surface (from wcX, wcY to wcX+40, wcY+25 -> dist = 47.17px > 5px)
+  const stopDownPan = fireAnchorPointer('pointerdown', wcX, wcY, canvas);
+  const stopMovePan = fireAnchorPointer('pointermove', wcX + 40, wcY + 25, canvas);
+  const stopUpPan = fireAnchorPointer('pointerup', wcX + 40, wcY + 25, canvas);
+  assert.strictEqual(stopDownPan, false, 'non-handle pointerdown does NOT call stopPropagation (passes to OSD canvas)');
+  assert.strictEqual(stopMovePan, false, 'non-handle pointermove does NOT call stopPropagation (passes to OSD canvas)');
+  assert.strictEqual(stopUpPan, false, 'non-handle pointerup does NOT call stopPropagation (passes to OSD canvas)');
+  assert.strictEqual(lassoCtrl.state.subRegionId, 'nosgard_whiteport', 'dragging >5px to pan the map does NOT accidentally switch subregion');
+
+  // (B) Stationary short click (<= 2px move) on neighboring polygon: switches subregion to nosgard_windcut
+  fireAnchorPointer('pointerdown', wcX, wcY, canvas);
+  fireAnchorPointer('pointerup', wcX + 1, wcY + 1, canvas);
+  assert.strictEqual(lassoCtrl.state.subRegionId, 'nosgard_windcut', 'stationary short click (<=5px) inside neighboring polygon switches active subregion to nosgard_windcut');
+
+  // (C) Node handle drag interception: pointerdown directly on [data-lasso-vtx="0"] DOES call stopPropagation (blocks OSD pan) and moves vertex
+  hlCtrl.renderGeoOverlay();
+  const vtx0El = UI.lassoHitLayer.querySelector('[data-lasso-vtx="0"]');
+  assert.ok(vtx0El, 'renders interactive [data-lasso-vtx="0"] handle inside #__aw_lasso_handles_svg__');
+  const [v0Px, v0Py] = normToCanvasPx(UI, lassoCtrl.state.vertices[0][0], lassoCtrl.state.vertices[0][1], 4864, 2774);
+  const stopDownVtx = fireAnchorPointer('pointerdown', v0Px, v0Py, vtx0El);
+  const stopMoveVtx = fireAnchorPointer('pointermove', v0Px + 8, v0Py + 6, vtx0El);
+  const stopUpVtx = fireAnchorPointer('pointerup', v0Px + 8, v0Py + 6, vtx0El);
+  assert.strictEqual(stopDownVtx, true, 'pointerdown on vertex handle calls stopPropagation to block OSD map pan');
+  assert.strictEqual(stopMoveVtx, true, 'pointermove while dragging vertex calls stopPropagation');
+  assert.strictEqual(stopUpVtx, true, 'pointerup after dragging vertex calls stopPropagation');
+
+  // (D) Wheel zoom pass-through on both map surface AND directly on top of a vertex handle
+  let canvasWheelEvents = [];
+  canvas.addEventListener('wheel', ev => { canvasWheelEvents.push(ev); });
+  // Wheel on vertex handle (not inside canvas) -> forwarded to canvas
+  const handleWheelFns = (UI.lassoHitLayer._listeners && UI.lassoHitLayer._listeners.wheel) || [];
+  handleWheelFns.forEach(fn => fn({ type: 'wheel', deltaY: -120, clientX: v0Px, clientY: v0Py, target: vtx0El, defaultPrevented: false }));
+  assert.strictEqual(canvasWheelEvents.length, 1, 'wheel event over a vertex handle is forwarded to UI.canvas');
+  assert.strictEqual(Boolean(canvasWheelEvents[0].defaultPrevented), false, 'forwarded wheel event is not defaultPrevented');
+
+  // (E) Freehand drawing mode (state.closed === false): drag >5px does NOT drop vertex; short click <=2px drops vertex
+  lassoCtrl.state.vertices = [];
+  lassoCtrl.state.closed = false;
+  fireAnchorPointer('pointerdown', 300, 300, canvas);
+  fireAnchorPointer('pointermove', 350, 330, canvas);
+  fireAnchorPointer('pointerup', 350, 330, canvas);
+  assert.strictEqual(lassoCtrl.state.vertices.length, 0, 'dragging >5px in freehand mode pans map without dropping a stray vertex');
+  fireAnchorPointer('pointerdown', 300, 300, canvas);
+  fireAnchorPointer('pointerup', 301, 300, canvas);
+  assert.strictEqual(lassoCtrl.state.vertices.length, 1, 'stationary short click <=5px in freehand mode drops a new vertex');
+  lassoCtrl.loadSubRegionIntoState('nosgard', 'nosgard_windcut', false);
 
   // 4. Shared-Edge Linked Vertex Drag (🧲 共边联动): dragging a shared vertex between two adjacent Voronoi cells preserves combined area
   const activePoly = lassoCtrl.getEffectivePolygonForSub('nosgard_windcut');
