@@ -335,6 +335,20 @@ function getAwCodexCss() {
       .aw-codex-img-wrap--creature .aw-codex-img--contain { object-fit: contain; max-height: 240px; transform: none; }
       .aw-codex-img-wrap--silhouette { cursor: default; }
       .aw-codex-img--silhouette { filter: brightness(0) drop-shadow(0 1px 2px rgba(255,255,255,0.22)); }
+      .aw-tag-pill[data-aw-rarity-tier="常见"] { color: #4b6043; background: rgba(75, 96, 67, 0.10); border: 1px solid rgba(75, 96, 67, 0.28); }
+      .aw-tag-pill[data-aw-rarity-tier="偶见"] { color: #3d646b; background: rgba(61, 100, 107, 0.12); border: 1px solid rgba(61, 100, 107, 0.30); }
+      .aw-tag-pill[data-aw-rarity-tier="罕见"] { color: #8c5828; background: rgba(180, 115, 45, 0.14); border: 1px solid rgba(180, 115, 45, 0.34); }
+      .aw-tag-pill[data-aw-rarity-tier="奇珍"] { color: #6b3fa0; background: rgba(107, 63, 160, 0.14); border: 1px solid rgba(107, 63, 160, 0.34); }
+      .aw-tag-pill[data-aw-rarity-tier="传说"] { color: #9a3412; background: rgba(194, 132, 45, 0.22); border: 1px solid rgba(154, 52, 18, 0.42); font-weight: 700; }
+      .aw-cd-article { display: flex; flex-direction: column; gap: 7px; margin-top: 6px; }
+      .aw-cd-meta-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 5px 10px; }
+      .aw-cd-meta-cell { display: flex; align-items: baseline; gap: 5px; min-width: 0; }
+      .aw-cd-article--field-archive .aw-lore-sec,
+      .aw-cd-article--field-archive .aw-lore-quote,
+      .aw-cd-article--field-archive .aw-lore-hook { padding: 6px 8px; }
+      .aw-cd-article--compact-cards { gap: 4px; }
+      .aw-cd-article--compact-cards .aw-lore-sec,
+      .aw-cd-article--compact-cards .aw-lore-meta { padding: 5px 7px; border-style: dashed; }
       .aw-ndim-gauges {
         display: grid;
         grid-template-columns: repeat(var(--aw-gauge-count, 5), minmax(0, 1fr));

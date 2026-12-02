@@ -156,7 +156,14 @@ function getAwStudioCss() {
       .aw-hm-cell--mid { color: var(--theme-text-primary, #2b2015); font-weight: 600; }
       .aw-hm-cell--hi { color: #fffaf0; font-weight: 700; }
       .aw-dev-kv-row { display: grid; grid-template-columns: 0.75fr 1.4fr auto; gap: 4px; align-items: center; }
-      .aw-dev-mfield-row { display: grid; grid-template-columns: 0.9fr 0.75fr 1.1fr auto auto; gap: 4px; align-items: center; }
+      .aw-dev-mfield-row { display: grid; grid-template-columns: 0.85fr 0.7fr 1fr 0.95fr auto auto; gap: 4px; align-items: center; }
+      .aw-dev-sig-group { display: flex; flex-direction: column; gap: 4px; padding: 5px 7px; border-radius: 6px; border: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 32%, transparent); }
+      .aw-dev-sig-group-title { font-size: 10.5px; font-weight: 700; color: var(--theme-primary-bg, #8b3a2b); }
+      .aw-dev-journal-sim { display: grid; grid-template-columns: minmax(120px, 0.85fr) minmax(0, 1.35fr); gap: 8px; align-items: start; }
+      @media (max-width: 720px) {
+        .aw-dev-mfield-row { grid-template-columns: 1fr 1fr; }
+        .aw-dev-journal-sim { grid-template-columns: 1fr; }
+      }
       .aw-dev-preview-kv { display: flex; flex-direction: column; gap: 4px; font-size: 11px; line-height: 1.5; margin-top: 5px; }
       .aw-dev-mini-ul { margin: 2px 0 0; padding-left: 16px; }
       .aw-dev-mini-ul li { margin-bottom: 2px; }

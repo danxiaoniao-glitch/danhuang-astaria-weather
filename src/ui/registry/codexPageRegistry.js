@@ -6,13 +6,22 @@ const {
   bindSegmentedPolicyEvents,
   updateWorkbenchFilterBar
 } = require('../units/filterToolbarUnit');
-const { formatLoreSections } = require('../units/loreArticleUnit');
+const {
+  formatLoreSections,
+  resolveCustomManifestLayout,
+  renderCustomDomainArticleHtml
+} = require('../units/loreArticleUnit');
 const {
   updateWorkbenchShellHeader,
   renderStudioSubviewIfActive,
   renderEditEntryBtnHtml,
   bindDetailEditEntryAction
 } = require('../units/splitShellUnit');
+const {
+  getDomainSignal,
+  readSignalValue,
+  normalizeCustomRule
+} = require('../../domainSignals');
 
 const AW_GLOBAL_CUSTOM_CODEX_PAGES = new Map();
 let awActiveCodexRegistryInstance = null;
@@ -378,6 +387,9 @@ function createCodexPageRegistry(ctx) {
         searchValue: String(pageState.search || ''),
         controls,
         handlers: {
+          chipAttr: fltSpec.chipAttr,
+          selectAttr: fltSpec.selectAttr,
+          menuAttr: fltSpec.menuAttr,
           onChipClick: (id, btn, ev) => {
             if (!pageState.filterValues) pageState.filterValues = {};
             if (fltSpec && typeof fltSpec.onChipClick === 'function') {
@@ -569,62 +581,261 @@ function createCodexPageRegistry(ctx) {
 
   const autoManifestPages = new Set();
 
+  function buildCustomDomainNDimSpec(meta, layout, entry, ctxObj) {
+    if (!entry || !layout || layout.showNDimRadar === 'none') return null;
+    const normRule = normalizeCustomRule((entry && (entry.rules || entry.rule)) || {});
+    let rangeEntries = Object.entries(normRule.ranges || {}).filter(
+      ([, pair]) => Array.isArray(pair) && pair.length >= 2
+    );
+    if (!rangeEntries.length) {
+      if (layout.showNDimRadar !== 'always') return null;
+      const fallbackIds = Array.isArray(meta && meta.enabledSignals) && meta.enabledSignals.length
+        ? meta.enabledSignals
+        : ['axis.temperature', 'axis.moisture', 'axis.mana'];
+      rangeEntries = fallbackIds
+        .map(id => getDomainSignal(id))
+        .filter(spec => spec && spec.kind === 'range')
+        .map(spec => [spec.id, [spec.min ?? 0, spec.max ?? 100]]);
+    }
+    if (!rangeEntries.length) return null;
+
+    const snap = ctxObj && ctxObj.UI && ctxObj.UI.snapshot;
+    const phenoState = ctxObj && ctxObj.opts && ctxObj.opts.api && ctxObj.opts.api.domains && ctxObj.opts.api.domains.getEvaluatedState
+      ? ctxObj.opts.api.domains.getEvaluatedState('phenology')
+      : null;
+    const signalCtx = {
+      snapshot: snap,
+      envView: snap && snap.environment,
+      phenologyState: phenoState
+    };
+
+    const dims = rangeEntries.map(([sigId, pair]) => {
+      const spec = getDomainSignal(sigId);
+      const sMin = spec && Number.isFinite(spec.min) ? spec.min : 0;
+      const sMax = spec && Number.isFinite(spec.max) ? spec.max : 100;
+      const span = Math.max(1, sMax - sMin);
+      const rMin = Number.isFinite(Number(pair[0])) ? Number(pair[0]) : sMin;
+      const rMax = Number.isFinite(Number(pair[1])) ? Number(pair[1]) : sMax;
+      const rawCur = readSignalValue(sigId, signalCtx);
+      const cur = Number.isFinite(Number(rawCur)) ? Math.round(Number(rawCur)) : Math.round((rMin + rMax) / 2);
+      const ok = cur >= rMin && cur <= rMax;
+      const toPct = v => Math.max(0, Math.min(100, Math.round(((v - sMin) / span) * 100)));
+      return {
+        id: sigId,
+        label: (spec && spec.label) || sigId,
+        current: toPct(cur),
+        rawCurrent: cur,
+        value: toPct(cur),
+        min: toPct(rMin),
+        max: toPct(rMax),
+        ok,
+        status: `${rMin}–${rMax} ${ok ? '✓' : '△'}`
+      };
+    });
+
+    const allSlots = dims.every(d => d.id.startsWith('slot.'));
+    if (allSlots) {
+      return {
+        renderer: 'vertical-gauges',
+        panelAttrs: 'data-aw-cd-ndim="vertical-gauges"',
+        title: `◎ ${(meta && meta.label) || '自定义域'} · 物候槽位门限`,
+        dimensions: dims.map(d => ({
+          id: d.id,
+          label: d.label.replace(/^物候槽·/, ''),
+          value: d.value,
+          threshold: 88,
+          focused: true,
+          color: d.ok ? '#2f6f4e' : '#b45309',
+          trend: d.status
+        }))
+      };
+    }
+    if (dims.length >= 3) {
+      return {
+        renderer: 'polygon-radar',
+        panelAttrs: 'data-aw-cd-ndim="polygon-radar"',
+        formula: `环境门控契合 · 权重 ×${Number(normRule.weight || 1).toFixed(2)}`,
+        dimensions: dims.slice(0, 6)
+      };
+    }
+    return {
+      renderer: 'horizontal-tracks',
+      panelAttrs: 'data-aw-cd-ndim="horizontal-tracks"',
+      title: `◎ ${(meta && meta.label) || '自定义域'} · 环境门限`,
+      dimensions: dims.map(d => ({
+        label: d.label,
+        value: d.value,
+        text: `${d.rawCurrent} (${d.status})`
+      }))
+    };
+  }
+
   function createManifestCustomDomainPage(domainDesc) {
     const domainId = domainDesc.id;
     const opts = liveCtx.opts || {};
-    let meta = { id: domainId, label: domainDesc.label };
-    try {
-      meta = Object.assign(meta, opts.api?.authoring?.getDomainMeta?.(domainId) || {});
-    } catch (e) { /* ignore */ }
-    const title = meta.label || domainDesc.label || domainId;
+    const readMeta = () => {
+      let m = Object.assign({ id: domainId, label: domainDesc.label }, domainDesc.manifest || {});
+      try {
+        m = Object.assign(m, opts.api?.authoring?.getDomainMeta?.(domainId) || {});
+      } catch (e) { /* ignore */ }
+      return m;
+    };
+    const initMeta = readMeta();
+    const initTitle = initMeta.label || domainDesc.label || domainId;
     return {
       id: domainId,
-      label: `${meta.tabIcon || '📘'} ${title}`,
-      title,
+      label: `${initMeta.tabIcon || '📘'} ${initTitle}`,
+      title: initTitle,
       order: 70,
-      initialState: () => ({ search: '', selectedId: '' }),
+      initialState: () => ({ search: '', selectedId: '', filterValues: { chip: 'all' }, collapsedGroups: [] }),
       resolveContext(_ctx, st) {
+        const meta = readMeta();
+        const title = meta.label || domainDesc.label || domainId;
+        const layout = resolveCustomManifestLayout(meta);
         const all = Array.isArray(opts.api?.domains?.getCatalog?.(domainId)?.all)
           ? opts.api.domains.getCatalog(domainId).all
           : [];
-        const q = String(st?.search || '').trim().toLowerCase();
-        const list = q
-          ? all.filter(it => `${it.name || ''} ${Object.values(it.fields || {}).join(' ')}`.toLowerCase().includes(q))
-          : all;
         const picked = new Set(
           Array.isArray(opts.api?.domains?.getEvaluatedState?.(domainId)?.pickedIds)
             ? opts.api.domains.getEvaluatedState(domainId).pickedIds
             : []
         );
+
+        const chipFieldSpec = (layout.groupByField && layout.fields.find(f => f.key === layout.groupByField))
+          || layout.fields.find(f => f.type === 'select')
+          || null;
+        const chipOptionSet = new Set();
+        if (chipFieldSpec) {
+          if (Array.isArray(chipFieldSpec.options)) {
+            chipFieldSpec.options.forEach(opt => {
+              const v = Array.isArray(opt) ? String(opt[0] || '').trim() : String(opt || '').trim();
+              if (v) chipOptionSet.add(v);
+            });
+          }
+          all.forEach(it => {
+            const v = String((it && it.fields && it.fields[chipFieldSpec.key]) || '').trim();
+            if (v) chipOptionSet.add(v);
+          });
+        }
+        const chipOptions = Array.from(chipOptionSet);
+        const activeChip = (st && st.filterValues && st.filterValues.chip) || 'all';
+        const q = String(st?.search || '').trim().toLowerCase();
+
+        const list = all.filter(it => {
+          if (chipFieldSpec && activeChip && activeChip !== 'all') {
+            const fv = String((it && it.fields && it.fields[chipFieldSpec.key]) || '未分类').trim() || '未分类';
+            if (fv !== activeChip) return false;
+          }
+          if (!q) return true;
+          const isLocked = Boolean(layout.hideWhenLocked && !picked.has(it.id));
+          if (isLocked) {
+            const grpVal = chipFieldSpec ? String((it.fields && it.fields[chipFieldSpec.key]) || '') : '';
+            return grpVal.toLowerCase().includes(q);
+          }
+          const visibleValues = layout.fields
+            .filter(fd => fd.slot !== 'prompt-only')
+            .map(fd => (it.fields && it.fields[fd.key]) || '');
+          return `${it.name || ''} ${visibleValues.join(' ')}`.toLowerCase().includes(q);
+        });
+
         const sel = list.find(it => it.id === st.selectedId || it.name === st.selectedId) || list[0] || null;
         if (sel && st) st.selectedId = sel.id;
         const pol = sel && opts.api?.pool?.getItemPolicy
           ? opts.api.pool.getItemPolicy(domainId, sel.id)
           : { mode: 'normal', muted: false };
-        return { all, list, picked, sel, pol };
+        return { meta, title, layout, all, list, picked, sel, pol, chipFieldSpec, chipOptions, activeChip };
       },
       units: {
         header: d => ({
-          title,
+          title: d.title,
           badges: [`本轮选中 ${d.picked.size}`]
         }),
-        filters: d => ({
-          searchPlaceholder: `搜索 ${title}...`,
-          controls: [{ type: 'raw', html: `<span class="aw-note-muted">${d.list.length}/${d.all.length} 条</span>` }]
-        }),
-        directory: d => ({
-          listDataAttr: 'data-aw-cd-list',
-          pickAttrName: 'data-aw-cd-pick',
-          emptyText: '暂无词条',
-          items: d.list.map(it => ({
-            id: it.id,
+        filters: d => {
+          const controls = [];
+          if (d.chipFieldSpec && d.chipOptions.length > 0) {
+            controls.push({
+              id: 'all',
+              label: '全部',
+              active: d.activeChip === 'all',
+              ariaPressed: d.activeChip === 'all',
+              attrName: 'data-aw-cd-filter-chip',
+              attrValue: 'all'
+            });
+            d.chipOptions.forEach(optVal => {
+              controls.push({
+                id: optVal,
+                label: optVal,
+                active: d.activeChip === optVal,
+                ariaPressed: d.activeChip === optVal,
+                attrName: 'data-aw-cd-filter-chip',
+                attrValue: optVal
+              });
+            });
+          }
+          controls.push({ type: 'raw', html: `<span class="aw-note-muted">${d.list.length}/${d.all.length} 条</span>` });
+          return {
+            searchPlaceholder: `搜索 ${d.title}...`,
+            chipAttr: 'data-aw-cd-filter-chip',
+            controls,
+            onChipClick: (chipId, pageSt) => {
+              if (!pageSt.filterValues) pageSt.filterValues = {};
+              pageSt.filterValues.chip = (chipId === 'all' || pageSt.filterValues.chip === chipId) ? 'all' : chipId;
+            }
+          };
+        },
+        directory: d => {
+          const mapItem = it => {
+            const isLocked = Boolean(d.layout.hideWhenLocked && !d.picked.has(it.id));
+            const subVal = (!isLocked && d.layout.subtitleField && it.fields)
+              ? String(it.fields[d.layout.subtitleField] || '').trim()
+              : '';
+            const grpVal = (d.layout.groupByField && it.fields)
+              ? (String(it.fields[d.layout.groupByField] || '').trim() || '未分类')
+              : '';
+            return {
+              id: it.id,
+              groupId: grpVal || undefined,
+              pickAttrName: 'data-aw-cd-pick',
+              pickAttrValue: it.id,
+              active: it === d.sel,
+              locked: isLocked,
+              title: isLocked ? `??? · 未知${d.title}` : it.name,
+              subtitle: subVal,
+              badgeHtml: d.picked.has(it.id) ? '<span class="aw-tag-pill">已选中</span>' : ''
+            };
+          };
+          const mappedItems = d.list.map(mapItem);
+          if (d.layout.groupByField) {
+            const groupMap = new Map();
+            mappedItems.forEach(item => {
+              const gKey = item.groupId || '未分类';
+              if (!groupMap.has(gKey)) groupMap.set(gKey, []);
+              groupMap.get(gKey).push(item);
+            });
+            const groups = Array.from(groupMap.entries()).map(([gKey, gItems]) => ({
+              id: gKey,
+              label: gKey,
+              count: gItems.length,
+              items: gItems
+            }));
+            return {
+              mode: 'grouped-tree',
+              listDataAttr: 'data-aw-cd-list',
+              pickAttrName: 'data-aw-cd-pick',
+              emptyText: '暂无词条',
+              groups,
+              items: []
+            };
+          }
+          return {
+            mode: 'flat',
+            listDataAttr: 'data-aw-cd-list',
             pickAttrName: 'data-aw-cd-pick',
-            pickAttrValue: it.id,
-            active: it === d.sel,
-            title: it.name,
-            badgeHtml: d.picked.has(it.id) ? '<span class="aw-tag-pill">已选中</span>' : ''
-          }))
-        }),
+            emptyText: '暂无词条',
+            items: mappedItems
+          };
+        },
+        ndimView: d => (d.sel ? buildCustomDomainNDimSpec(d.meta, d.layout, d.sel, liveCtx) : null),
         poolPolicy: d => (d.sel && opts.api?.pool?.setItemMode ? {
           inlineInHead: true,
           mode: d.pol.mode,
@@ -634,15 +845,20 @@ function createCodexPageRegistry(ctx) {
           onModeChange: m => opts.api.pool.setItemMode(domainId, d.sel.id, m),
           onMuteToggle: () => opts.api.pool.toggleItemMuted(domainId, d.sel.id)
         } : null),
-        article: d => (d.sel ? {
-          title: d.sel.name,
-          badge: d.picked.has(d.sel.id) ? '本轮已选中' : '待命中',
-          entry: d.sel,
-          entryId: d.sel.id || d.sel.name,
-          html: Object.entries(d.sel.fields || {})
-            .map(([k, v]) => `<div class="aw-lore-meta"><div class="aw-lore-lbl">${esc(k)}</div><div>${esc(v || '—')}</div></div>`)
-            .join('') || '<div class="aw-note-muted">暂无字段内容</div>'
-        } : '<div class="aw-note-muted">暂无条目</div>')
+        article: d => {
+          if (!d.sel) return '<div class="aw-note-muted">暂无条目</div>';
+          const isLocked = Boolean(d.layout.hideWhenLocked && !d.picked.has(d.sel.id));
+          return {
+            title: isLocked ? `??? · 未知${d.title}` : d.sel.name,
+            badge: d.picked.has(d.sel.id) ? '本轮已选中' : (isLocked ? '未解锁' : '待命中'),
+            entry: d.sel,
+            entryId: d.sel.id || d.sel.name,
+            html: renderCustomDomainArticleHtml(d.meta, d.sel, {
+              isLocked,
+              preset: d.layout.preset
+            })
+          };
+        }
       }
     };
   }

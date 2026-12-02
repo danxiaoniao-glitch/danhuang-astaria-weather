@@ -292,8 +292,178 @@ function formatLoreJournalHtml(entry, themeId, fallbackBriefFn) {
   return h;
 }
 
+const CUSTOM_DOMAIN_FIELD_SLOTS = [
+  ['pill', '抬头胶囊 (pill)'],
+  ['illustration', '插图/纹章 (illustration)'],
+  ['quote', '斜体手记引言 (quote)'],
+  ['meta-grid', '双列属性格 (meta-grid)'],
+  ['section', '正文叙事段落 (section)'],
+  ['hook', '底部钩子强调框 (hook)'],
+  ['prompt-only', '仅入提示词 (prompt-only)']
+];
+
+const CUSTOM_DOMAIN_LAYOUT_PRESETS = [
+  ['parchment-journal', '羊皮纸双栏手账 (parchment-journal)'],
+  ['field-archive', '紧凑田野图鉴 (field-archive)'],
+  ['compact-cards', '简洁条列 (compact-cards)']
+];
+
+const VALID_CUSTOM_SLOTS = new Set(CUSTOM_DOMAIN_FIELD_SLOTS.map(([id]) => id));
+
+function inferCustomFieldSlot(fd, idx, allFields) {
+  if (fd && typeof fd.slot === 'string') {
+    if (VALID_CUSTOM_SLOTS.has(fd.slot)) return fd.slot;
+    return 'section';
+  }
+  const key = String((fd && (fd.key || fd.label)) || '');
+  const type = String((fd && fd.type) || 'text');
+  if (/配图|插图|图片|图标|纹章|image|img|icon/i.test(key)) return 'illustration';
+  if (/手记|引言|纪要|留名|传单|批注|quote|note/i.test(key)) return 'quote';
+  if (/钩子|用途|采摘|配方|交互|余韵|hook/i.test(key)) return 'hook';
+  if (type === 'select') return 'pill';
+  if (type === 'text' || type === 'number') return 'meta-grid';
+  if (type === 'textarea') {
+    const taIndices = (allFields || [])
+      .map((item, i) => (item && item.type === 'textarea' ? i : -1))
+      .filter(i => i >= 0);
+    if (taIndices.length > 1 && idx === taIndices[taIndices.length - 1]) {
+      return 'hook';
+    }
+    return 'section';
+  }
+  return 'section';
+}
+
+function resolveCustomManifestLayout(manifest) {
+  const m = (manifest && typeof manifest === 'object') ? manifest : {};
+  const rawFields = Array.isArray(m.fields) ? m.fields.filter(f => f && String(f.key || '').trim()) : [];
+  const rawLayout = (m.layout && typeof m.layout === 'object' && !Array.isArray(m.layout)) ? m.layout : {};
+
+  const presetAlias = {
+    'parchment-journal': 'parchment-journal',
+    'dossier-split': 'parchment-journal',
+    'left-tree-right-article': 'parchment-journal',
+    'field-archive': 'field-archive',
+    'compact-cards': 'compact-cards',
+    'card-grid': 'compact-cards'
+  };
+  const preset = presetAlias[rawLayout.preset] || 'parchment-journal';
+
+  const firstSelectField = rawFields.find(f => f.type === 'select');
+  const groupByField = Object.hasOwn(rawLayout, 'groupByField')
+    ? String(rawLayout.groupByField || '').trim()
+    : (firstSelectField ? String(firstSelectField.key).trim() : '');
+
+  const firstSubCandidate = rawFields.find(f => f.key !== groupByField && (f.type === 'text' || f.type === 'select' || f.type === 'number'));
+  const subtitleField = Object.hasOwn(rawLayout, 'subtitleField')
+    ? String(rawLayout.subtitleField || '').trim()
+    : (firstSubCandidate ? String(firstSubCandidate.key).trim() : '');
+
+  const showNDimRadar = ['auto', 'always', 'none'].includes(rawLayout.showNDimRadar)
+    ? rawLayout.showNDimRadar
+    : 'auto';
+
+  const hideWhenLocked = Boolean(
+    rawLayout.hideWhenLocked ||
+    rawLayout.maskMode === 'encounter-silhouette' ||
+    rawLayout.maskMode === 'locked'
+  );
+
+  const fields = rawFields.map((fd, idx) => Object.assign({}, fd, {
+    slot: inferCustomFieldSlot(fd, idx, rawFields)
+  }));
+
+  return {
+    preset,
+    groupByField,
+    subtitleField,
+    showNDimRadar,
+    hideWhenLocked,
+    fields
+  };
+}
+
+function renderCustomDomainArticleHtml(manifest, entry, opts) {
+  const options = opts || {};
+  const layout = resolveCustomManifestLayout(manifest);
+  const preset = options.preset || layout.preset || 'parchment-journal';
+  const entryFields = (entry && entry.fields && typeof entry.fields === 'object') ? entry.fields : {};
+  const isLocked = Boolean(options.isLocked && layout.hideWhenLocked);
+
+  if (isLocked) {
+    let lockedImgHtml = '';
+    for (const fd of layout.fields) {
+      if (fd.slot !== 'illustration') continue;
+      const rawUrl = String(entryFields[fd.key] || '').trim().replace(/^["'“‘<\s]+|["'”’>\s]+$/g, '');
+      if (/^https?:\/\/[^\s"'<>]+$/i.test(rawUrl)) {
+        lockedImgHtml = `<div class="aw-codex-img-wrap aw-codex-img-wrap--silhouette" data-aw-cd-slot="illustration"><img class="aw-codex-img aw-codex-img--silhouette" src="${esc(rawUrl)}" alt="" aria-hidden="true" loading="lazy"></div>`;
+        break;
+      }
+    }
+    return `<div class="aw-cd-article aw-cd-article--${esc(preset)} aw-cd-article--locked" data-aw-cd-preset="${esc(preset)}" data-aw-cd-locked="1">${lockedImgHtml}<div class="aw-lore-sec"><div class="aw-lore-lbl">🔒 未解锁词条</div><div class="aw-note-muted">尚未在当前楼层命中或解锁该词条档案（???）。</div></div></div>`;
+  }
+
+  const pills = [];
+  const illustrations = [];
+  const quotes = [];
+  const metaCells = [];
+  const sections = [];
+  const hooks = [];
+
+  layout.fields.forEach(fd => {
+    const slot = fd.slot || 'section';
+    if (slot === 'prompt-only') return;
+    const rawVal = entryFields[fd.key];
+    const val = rawVal != null ? String(rawVal).trim() : '';
+    const label = String(fd.label || fd.key || '');
+    if (!val) return;
+
+    if (slot === 'pill') {
+      pills.push(`<span class="aw-tag-pill" data-aw-cd-slot="pill" data-aw-cd-field="${esc(fd.key)}">${esc(val)}</span>`);
+    } else if (slot === 'illustration') {
+      const cleanUrl = val.replace(/^["'“‘<\s]+|["'”’>\s]+$/g, '');
+      if (/^https?:\/\/[^\s"'<>]+$/i.test(cleanUrl)) {
+        illustrations.push(`<div class="aw-codex-img-wrap" data-aw-cd-slot="illustration" data-aw-cd-field="${esc(fd.key)}"><img class="aw-codex-img" src="${esc(cleanUrl)}" alt="${esc((entry && entry.name) || label)}" loading="lazy"></div>`);
+      } else {
+        illustrations.push(`<div class="aw-lore-meta aw-cd-emblem-frame" data-aw-cd-slot="illustration" data-aw-cd-field="${esc(fd.key)}"><span class="aw-lore-chip">${esc(label)}</span><span>${esc(val)}</span></div>`);
+      }
+    } else if (slot === 'quote') {
+      quotes.push(`<div class="aw-lore-quote" data-aw-cd-slot="quote" data-aw-cd-field="${esc(fd.key)}"><div class="aw-lore-lbl">✦ ${esc(label)}</div><div class="aw-lore-txt">${esc(val)}</div></div>`);
+    } else if (slot === 'meta-grid') {
+      metaCells.push(`<div class="aw-cd-meta-cell" data-aw-cd-field="${esc(fd.key)}"><span class="aw-lore-chip">${esc(label)}</span><span>${esc(val)}</span></div>`);
+    } else if (slot === 'hook') {
+      hooks.push(`<div class="aw-lore-hook" data-aw-cd-slot="hook" data-aw-cd-field="${esc(fd.key)}"><div class="aw-lore-lbl">⚑ ${esc(label)}</div><div class="aw-lore-txt">${esc(val)}</div></div>`);
+    } else {
+      sections.push(`<div class="aw-lore-sec" data-aw-cd-slot="section" data-aw-cd-field="${esc(fd.key)}"><div class="aw-lore-lbl">◈ ${esc(label)}</div><div class="aw-lore-txt">${esc(val)}</div></div>`);
+    }
+  });
+
+  const parts = [];
+  if (options.includePillsRow !== false && pills.length > 0) {
+    parts.push(`<div class="aw-chip-row aw-cd-pills-row" data-aw-cd-pills="1">${pills.join('')}</div>`);
+  }
+  if (illustrations.length > 0) parts.push(illustrations.join(''));
+  if (quotes.length > 0) parts.push(quotes.join(''));
+  if (metaCells.length > 0) {
+    parts.push(`<div class="aw-lore-meta aw-cd-meta-grid" data-aw-cd-slot="meta-grid">${metaCells.join('')}</div>`);
+  }
+  if (sections.length > 0) parts.push(sections.join(''));
+  if (hooks.length > 0) parts.push(hooks.join(''));
+
+  if (!parts.length) {
+    parts.push('<div class="aw-note-muted">暂无可展示的字段内容。</div>');
+  }
+
+  return `<div class="aw-cd-article aw-cd-article--${esc(preset)}" data-aw-cd-preset="${esc(preset)}">${parts.join('')}</div>`;
+}
+
 module.exports = {
   formatCreatureSections,
   formatLoreSections,
-  formatLoreJournalHtml
+  formatLoreJournalHtml,
+  CUSTOM_DOMAIN_FIELD_SLOTS,
+  CUSTOM_DOMAIN_LAYOUT_PRESETS,
+  inferCustomFieldSlot,
+  resolveCustomManifestLayout,
+  renderCustomDomainArticleHtml
 };

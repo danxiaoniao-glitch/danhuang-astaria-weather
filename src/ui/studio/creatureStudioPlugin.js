@@ -9,6 +9,7 @@ const {
   bindStudioWorldbookEvents
 } = require('./studioShared');
 const { REGIONS } = require('../../regions');
+const { CREATURE_RARITIES, normalizeCreatureRarity } = require('../../creatures');
 
 const CREATURE_STUDIO_CATEGORIES = [
   '自然魔物',
@@ -28,7 +29,9 @@ const CREATURE_STUDIO_LIFE_LEVELS = [
   '第六层级'
 ];
 
-const CREATURE_STUDIO_RARITIES = ['常见', '少见', '稀有', '传说'];
+const CREATURE_STUDIO_RARITIES = Array.isArray(CREATURE_RARITIES) && CREATURE_RARITIES.length
+  ? [...CREATURE_RARITIES]
+  : ['常见', '偶见', '罕见', '奇珍', '传说'];
 
 const CREATURE_STUDIO_SIZE_CLASSES = [
   ['tiny', '微小型 (<1.2m)'],
@@ -55,7 +58,7 @@ function createCreatureStudioPlugin(deps) {
       name: '',
       category: '自然魔物',
       lifeLevel: '第二层级',
-      rarity: '少见',
+      rarity: '偶见',
       sizeClass: 'medium',
       imageUrl: '',
       regionIds: [],
@@ -105,7 +108,8 @@ function createCreatureStudioPlugin(deps) {
     const lines = [`${cleanName || '未命名魔物'}:`];
     lines.push(`  生物分类: ${cf.category || '自然魔物'}`);
     lines.push(`  生命层级: ${cf.lifeLevel || '第二层级'}`);
-    lines.push(`  稀有度: ${cf.rarity || '少见'}`);
+    const normRarity = (typeof normalizeCreatureRarity === 'function' && normalizeCreatureRarity(cf.rarity)) || cf.rarity || '偶见';
+    lines.push(`  生态频度: ${normRarity}`);
     const cleanImg = String(cf.imageUrl || '').trim().replace(/^["'“‘<\s]+|["'”’>\s]+$/g, '');
     if (/^https?:\/\/[^\s"'<>]+$/i.test(cleanImg)) lines.push(`  图鉴配图: ${cleanImg}`);
     if (String(cf.fields['核心定义'] || '').trim()) lines.push(`  核心定义: ${String(cf.fields['核心定义']).trim()}`);
@@ -171,7 +175,12 @@ function createCreatureStudioPlugin(deps) {
       const lvIdx = Math.max(1, Math.min(6, Number(entry.lifeLevel.min))) - 1;
       if (CREATURE_STUDIO_LIFE_LEVELS[lvIdx]) cf.lifeLevel = CREATURE_STUDIO_LIFE_LEVELS[lvIdx];
     }
-    if (entry.rarityLabel || fd['稀有度']) cf.rarity = fd['稀有度'] || entry.rarityLabel || cf.rarity;
+    const rawRarity = fd['生态频度'] || fd['罕见度'] || fd['稀有度'] || entry.rarityLabel || '';
+    if (rawRarity) {
+      cf.rarity = (typeof normalizeCreatureRarity === 'function' && normalizeCreatureRarity(rawRarity)) || rawRarity;
+    } else {
+      cf.rarity = '偶见';
+    }
     if (entry.sizeClass) cf.sizeClass = entry.sizeClass;
     if (entry.imageUrl || fd['图鉴配图']) cf.imageUrl = entry.imageUrl || fd['图鉴配图'] || '';
     if (entry.geography && Array.isArray(entry.geography.regionIds) && entry.geography.regionIds.length) {
@@ -228,7 +237,7 @@ function createCreatureStudioPlugin(deps) {
       type: 'grid',
       columns: '0.8fr 1.2fr 0.8fr',
       fields: [
-        { key: 'rarity', type: 'select', label: '稀有度', options: CREATURE_STUDIO_RARITIES, rowClass: 'aw-dev-row', controlClass: 'aw-dev-sel', extraAttrs: 'data-aw-dev-c-sel="rarity"' },
+        { key: 'rarity', type: 'select', label: '生态频度', options: CREATURE_STUDIO_RARITIES, rowClass: 'aw-dev-row', controlClass: 'aw-dev-sel', extraAttrs: 'data-aw-dev-c-sel="rarity"' },
         { key: 'sizeClass', type: 'select', label: '体型分档', options: CREATURE_STUDIO_SIZE_CLASSES, rowClass: 'aw-dev-row', controlClass: 'aw-dev-sel', extraAttrs: 'data-aw-dev-c-sel="sizeClass"' },
         { key: 'schedule', type: 'select', label: '作息偏好', options: ['全天', '昼行', '夜行'], rowClass: 'aw-dev-row', controlClass: 'aw-dev-sel', extraAttrs: 'data-aw-dev-c-sel="schedule"' }
       ]
@@ -344,7 +353,7 @@ function createCreatureStudioPlugin(deps) {
       </div>
       ${radarHtml}
       <div class="aw-lore-sec aw-codex-reader--${esc(UI.codexTheme || 'journal')}" style="border-style:solid">
-        <div class="aw-card-title"><span>🐾 ${esc(cf.name || '未命名魔物')}</span><span class="aw-tag-pill">${esc(cf.category)}</span><span class="aw-tag-pill">${esc(cf.lifeLevel)}</span><span class="aw-tag-pill">${esc(cf.rarity)}</span></div>
+        <div class="aw-card-title"><span>🐾 ${esc(cf.name || '未命名魔物')}</span><span class="aw-tag-pill">${esc(cf.category)}</span><span class="aw-tag-pill">${esc(cf.lifeLevel)}</span><span class="aw-tag-pill" data-aw-rarity-tier="${esc((typeof normalizeCreatureRarity === 'function' && normalizeCreatureRarity(cf.rarity)) || cf.rarity || '偶见')}">${esc((typeof normalizeCreatureRarity === 'function' && normalizeCreatureRarity(cf.rarity)) || cf.rarity || '偶见')}</span></div>
         ${imgHtml}
         <div class="aw-dev-preview-kv">
           <div><b>外形：</b>${esc(cf.fields['外形'] || '（未填）')}</div>

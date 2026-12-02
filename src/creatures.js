@@ -3,7 +3,7 @@ const { stripWorkshopMeta } = require('./loreScanner');
 const { REGIONS, REGION_BY_ID, SUBREGION_BY_ID } = require('./regions');
 const { normalizeEnvironmentView } = require('./envKernel');
 
-const CREATURE_TITLE = /^(?:\[[^\]]+\]\s*)*?(?:\[(魔物)\]|\[DLC\]\[扩展\]\[(魔兽拓展(?:II|III)?|神兽拓展IV|亚龙拓展V|元素拓展VI|死灵拓展VII|异种拓展VIII)\])/;
+const CREATURE_TITLE = /^(?:\[[^\]]+\]\s*)*?(?:\[(魔物)\]|\[DLC\]\[扩展\]\[(魔兽拓展(?:II|III)?|神兽拓展IV|亚龙拓展(?:III|V)|元素拓展VI|死灵拓展VII|异种拓展VIII)\])/;
 const EVENT_TITLE = /^(?:\[[^\]]+\])*\[DLC\]\[事件\]\[(潮陆裂天)\]\[<(神兽拓展IV)\](本体)$/;
 const CREATURE_IDENTITY_FIELDS = ['真名', '名称', '生物分类', '生命层级'];
 const CREATURE_IMAGE_FIELDS = ['图鉴配图', '配图', '插图', '图片'];
@@ -18,7 +18,7 @@ const CREATURE_FRAGMENT_GROUPS = [
 const DOSSIER_FIELDS = new Set([
   ...CREATURE_IDENTITY_FIELDS, ...CREATURE_IMAGE_FIELDS,
   ...[...CREATURE_FRAGMENT_FIELDS, ...CREATURE_FRAGMENT_GROUPS].flatMap(([, ...labels]) => labels),
-  '稀有度', '别名', '别称', '俗称', '又名'
+  '生态频度', '罕见度', '稀有度', '别名', '别称', '俗称', '又名'
 ]);
 const LEVELS = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6 };
 const HABITAT_LANDMARKS = {
@@ -147,7 +147,15 @@ function parseSizeClass(name, text = '') {
   return typical > 0 ? 'tiny' : 'medium';
 }
 
-const RARITY_BASE = { 常见: 1, 少见: 0.45, 稀有: 0.16, 传说: 0.05 };
+const CREATURE_RARITIES = Object.freeze(['常见', '偶见', '罕见', '奇珍', '传说']);
+const RARITY_BASE = Object.freeze({ 常见: 1, 偶见: 0.5, 罕见: 0.22, 奇珍: 0.08, 传说: 0.03 });
+const CREATURE_RARITY_ALIASES = Object.freeze({ 少见: '偶见', 稀有: '罕见', 珍稀: '奇珍', 极罕见: '奇珍', 神话: '传说' });
+
+function normalizeCreatureRarity(raw) {
+  const label = typeof raw === 'string' ? raw.trim() : '';
+  return Object.hasOwn(RARITY_BASE, label) ? label
+    : Object.hasOwn(CREATURE_RARITY_ALIASES, label) ? CREATURE_RARITY_ALIASES[label] : undefined;
+}
 
 function classifyCreature(classification, sourceGroup, definition) {
   const [kind, subtype = ''] = classification.split(/\s*[-－—]\s*/);
@@ -204,11 +212,13 @@ function buildSilhouette(fields, raw, names) {
 }
 
 function inferRarity(group, classification, habitat, level) {
-  if (group === '神兽拓展IV' || level.min >= 5 || /传说级/.test(classification)) return '传说';
-  if (/稀有|罕见|稀少/.test(classification) || /^(?:极为罕见|极为稀少|罕见|仅见于|仅存于)/.test(habitat)) return '稀有';
+  if (group === '神兽拓展IV' || level.min >= 6 || /传说级|神话/.test(classification)) return '传说';
+  // The actual 亚龙拓展V dossiers can name a level-four alpha outside the typical band.
+  const apexDragon = /^亚龙拓展(?:III|V)$/.test(group) && Math.max(level.max, level.exceptionalMax ?? 0) >= 4;
+  if (level.min >= 5 || (level.max >= 4 && /^(?:极为罕见|极为稀少|仅见于|仅存于|独居于)/.test(habitat)) || apexDragon) return '奇珍';
+  if (/稀有|罕见|稀少/.test(classification) || /^(?:极为罕见|极为稀少|罕见|仅见于|仅存于)/.test(habitat) || level.max >= 4) return '罕见';
   if (/遍布|广布|广泛分布|各地常见/.test(habitat)) return '常见';
-  if (level.max >= 4) return '稀有';
-  return level.max >= 3 ? '少见' : '常见';
+  return level.max >= 3 || level.min >= 2 ? '偶见' : '常见';
 }
 
 const SEASON_NAMES = ['春', '夏', '秋', '冬'];
@@ -399,8 +409,8 @@ function parseCreatureEntries(entries) {
       : classification || (!CREATURE_IMAGE_FIELDS.some(key => Object.hasOwn(fields, key)) ? body : ''));
     const sentence = definition.split(/[。！？；\r\n]/, 1)[0];
     const summary = sentence.length > 64 ? `${sentence.slice(0, 63)}…` : sentence;
-    const rarity = fields['稀有度'];
-    const rarityLabel = Object.hasOwn(RARITY_BASE, rarity) ? rarity : inferRarity(sourceGroup, classification, habitat, lifeLevel);
+    const rarity = fields['生态频度'] ?? fields['罕见度'] ?? fields['稀有度'];
+    const rarityLabel = normalizeCreatureRarity(rarity) ?? inferRarity(sourceGroup, classification, habitat, lifeLevel);
     const rule = readAstariaRuleBlock(raw.content, 'creature-rules');
     const sizeClass = ['tiny','medium','large','colossal'].includes(rule.sizeClass) ? rule.sizeClass : parseSizeClass(name, fields['体型']);
     creatures.set(name, {
@@ -619,4 +629,4 @@ function evaluateCreature(creature, context = {}) {
   };
 }
 
-module.exports = { CREATURE_IMAGE_FIELDS, CREATURE_BASE_FRAGMENT_KEYS, parseCreatureEntries, evaluateCreature, getCreaturePoolGateMode };
+module.exports = { CREATURE_IMAGE_FIELDS, CREATURE_BASE_FRAGMENT_KEYS, parseCreatureEntries, evaluateCreature, getCreaturePoolGateMode, CREATURE_RARITIES, RARITY_BASE, normalizeCreatureRarity };

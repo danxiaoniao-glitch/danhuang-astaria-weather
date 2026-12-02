@@ -5035,7 +5035,7 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   assert.doesNotMatch(creatureShell.bodyDiv.innerHTML, />盖回<|>收回<|全览查阅 · 不提供给正文/);
   assert.ok(creatureShell.bodyDiv.innerHTML.includes('霞光迷幕'), 'Browse-all opens all masks for full reading without writing chat vars');
   assert.doesNotMatch(creatureShell.bodyDiv.innerHTML, /稀缺度/);
-  assert.match(creatureShell.bodyDiv.innerHTML, /data-aw-creature-rarity="1">(?:常见|少见|稀有|传说)<\/span>/);
+  assert.match(creatureShell.bodyDiv.innerHTML, /data-aw-creature-rarity="1">(?:常见|偶见|罕见|奇珍|传说)<\/span>/);
   const originalTheme = ctrlFresh.UI.codexTheme;
   for (const theme of ['journal', 'parchment', 'minimal']) {
     ctrlFresh.UI.codexTheme = theme;
@@ -5143,7 +5143,7 @@ test('Creature admission requires a supported title even when unmarked lore has 
     assert.equal(entry.name, '砂糖猫');
     assert.equal(entry.classification, '普通生态');
     assert.equal(entry.category, '自然');
-    assert.equal(entry.rarityLabel, '少见');
+    assert.equal(entry.rarityLabel, '偶见');
     assert.equal(entry.silhouette.includes(entry.name), false);
     assert.ok(evaluateCreature(entry, ecologyFixture('奥古斯提姆帝国-红丘省-旷野')).weight > 0);
   }
@@ -5663,7 +5663,7 @@ test('Ecology ranks eligible creatures in the capital, northern coast, black mar
   for (const [site, month, hour, leader, eligible] of [
     ['奥古斯提姆帝国-艾瑟嘉德', 4, '14:00', '风絮小灵', 30],
     ['诺斯加德-风切半岛', 1, '22:00', '滚砾地灵', 34],
-    ['悲鸣沼泽-黑沼镇', 4, '22:00', '骨弓守卫', 21],
+    ['悲鸣沼泽-黑沼镇', 4, '22:00', '墓穴骸犬', 21],
     ['克摩什大陆-绝望之巢-火山', 7, '14:00', '阴暗淫蔓触手怪', 35]
   ]) {
     const snapshot = ecologyFixture(site, { loreCatalog, worldTime: `复兴纪元488年-${month}月-15日-星期一-${hour}` });
@@ -6722,6 +6722,14 @@ test('E2 ready SDK, one-stop domain registration, dimensions, pool weights and m
   await api.domains.refreshCatalogs(true);
   assert.equal(api.domains.getCatalog(manifest.id).all[0].name, '青叶');
   assert.match(a.astaria_inject_extensions.text, /青色/);
+  manifest.label = '更新后的植物';
+  manifest.enabledSignals = ['slot.mana'];
+  manifest.layout = { preset: 'dossier-split' };
+  await api.domains.refreshCatalogs(true);
+  assert.equal(api.authoring.getDomainMeta(manifest.id).label, manifest.label);
+  assert.deepEqual(api.authoring.getDomainMeta(manifest.id).dependsOnDomains, ['phenology']);
+  assert.deepEqual(api.authoring.getDomainMeta(manifest.id).layout, manifest.layout);
+  assert.match(a.astaria_inject_extensions.text, /更新后的植物/);
   await api.store.patchPrefs({ pureChassisMode:true });
   assert.equal(a.astaria_inject_extensions.text, '');
   mounted = false;

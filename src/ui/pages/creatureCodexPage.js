@@ -15,6 +15,7 @@ const {
   bindDetailEditEntryAction
 } = require('../units/splitShellUnit');
 const { REGION_BY_ID } = require('../../regions');
+const { CREATURE_RARITIES, normalizeCreatureRarity } = require('../../creatures');
 
 function createCreatureCodexPage(ctx) {
   const baseCtx = ctx || {};
@@ -249,11 +250,16 @@ function createCreatureCodexPage(ctx) {
     const hidden = entry => !view.browseAll && !unlocked[entry.codexId];
     const pickKeys = new Map(entries.map((entry, index) => [entry, unlocked[entry.codexId] ? entry.codexId : `unknown-${index}`]));
     const collected = entries.filter(entry => Boolean(unlocked[entry.codexId])).length;
+    const curRarityFilter = view.rarity || 'all';
     const needle = String(view.search || '').trim().toLowerCase();
     const filtered = entries.filter(entry => {
       if (view.category !== 'all' && entry.category !== view.category) return false;
       if (view.level !== 'all' && !entry.lifeLevels.includes(Number(view.level))) return false;
       if (view.status !== 'all' && Boolean(unlocked[entry.codexId]) !== (view.status === 'unlocked')) return false;
+      if (curRarityFilter !== 'all') {
+        const entryRarity = (typeof normalizeCreatureRarity === 'function' && normalizeCreatureRarity(entry.rarityLabel)) || entry.rarityLabel || '';
+        if (entryRarity !== curRarityFilter) return false;
+      }
       if (!needle) return true;
       const light = lights[entry.codexId];
       const visibleFragments = view.browseAll
@@ -270,7 +276,7 @@ function createCreatureCodexPage(ctx) {
     filtered.sort((a, b) => (rows.get(b.codexId)?.probability || 0) - (rows.get(a.codexId)?.probability || 0)
       || (hidden(a) || hidden(b) ? 0 : a.name.localeCompare(b.name, 'zh')));
 
-    const setupKey = JSON.stringify([view.category, view.level, view.status, state.enabled, collected, entries.length, view.browseAll, fragmentMode, chatRevision, filtered.length]);
+    const setupKey = JSON.stringify([view.category, view.level, view.status, curRarityFilter, state.enabled, collected, entries.length, view.browseAll, fragmentMode, chatRevision, filtered.length]);
     const pageActionsHtml = `${canSetMode ? `<span class="aw-creature-fragment-controls" role="group" aria-label="图鉴遮罩模式">
         <button type="button" class="aw-chip${fragmentMode === 'story' ? ' aw-chip--on' : ''}" data-aw-creature-fragment-mode="story" aria-pressed="${fragmentMode === 'story'}" title="将手动翻开的条目与字段写入记录并喂给故事正文">告诉正文</button>
         <button type="button" class="aw-chip${fragmentMode === 'peek' ? ' aw-chip--on' : ''}" data-aw-creature-fragment-mode="peek" aria-pressed="${fragmentMode === 'peek'}" title="仅在本地临时翻开遮罩查看，不写入聊天变量或故事正文">偷偷看</button>
@@ -357,12 +363,29 @@ function createCreatureCodexPage(ctx) {
       : fragmentMode === 'story'
         ? '将当前筛选出的生物条目全部点亮并授权喂给故事正文（弹窗预报 Token 后确认）'
         : '点击后将切至「告诉正文」并把当前筛选出的生物全部点亮（弹窗预报 Token 后确认）';
+    const rarityTiers = Array.isArray(CREATURE_RARITIES) && CREATURE_RARITIES.length
+      ? CREATURE_RARITIES
+      : ['常见', '偶见', '罕见', '奇珍', '传说'];
     const filterControls = [
       { id: 'monster', label: '魔物', active: true, ariaPressed: true, attrName: 'data-aw-creature-subtab', attrValue: 'monster' },
       { id: 'normal', label: '普通生态', disabled: true, title: '普通生态子区尚无条目', attrName: 'data-aw-creature-subtab', attrValue: 'normal' },
       { type: 'select', key: 'category', label: '大类', attrName: 'data-aw-creature-filter', value: view.category, options: [['all', '全部'], ...categories.map(category => [category, category])] },
       { type: 'select', key: 'level', label: '生命层级', attrName: 'data-aw-creature-filter', value: view.level, options: [['all', '全部'], ...[1, 2, 3, 4, 5, 6].map(level => [String(level), `${level} 级`])] },
-      { type: 'select', key: 'status', label: '收录状态', attrName: 'data-aw-creature-filter', value: view.status, options: [['all', '全部'], ['unlocked', '已收录'], ['locked', '未收录']] }
+      { type: 'select', key: 'status', label: '收录状态', attrName: 'data-aw-creature-filter', value: view.status, options: [['all', '全部'], ['unlocked', '已收录'], ['locked', '未收录']] },
+      { type: 'raw', html: '<span class="aw-note-muted" style="font-size:10.5px;margin-left:2px">生态频度</span>' },
+      ...['all', ...rarityTiers].map(tier => ({
+        id: `rarity-${tier}`,
+        label: tier === 'all' ? '全部' : tier,
+        active: curRarityFilter === tier,
+        ariaPressed: curRarityFilter === tier,
+        attrName: 'data-aw-creature-rarity-filter',
+        attrValue: tier,
+        onClick: () => {
+          if (UI.creatureCodex.confirmDialog) return;
+          view.rarity = (tier === 'all' || curRarityFilter === tier) ? 'all' : tier;
+          triggerRender(true);
+        }
+      }))
     ];
     if (canBatchFeed) {
       filterControls.push({
@@ -516,8 +539,11 @@ function createCreatureCodexPage(ctx) {
         entryId: selected.codexId || selected.name
       });
 
+      const normSelectedRarity = selected.rarityLabel
+        ? ((typeof normalizeCreatureRarity === 'function' && normalizeCreatureRarity(selected.rarityLabel)) || selected.rarityLabel)
+        : '';
       detailHtml = `${titleHtml}
-        <div class="aw-chip-row"><span class="aw-tag-pill">${esc(showTrueTitle ? (selected.classification || selected.category) : selected.category)}</span><span class="aw-tag-pill">${esc(tierLabel(selected))}</span><span class="aw-tag-pill">${statusLabel(selected)}</span>${selected.rarityLabel ? `<span class="aw-tag-pill" data-aw-creature-rarity="1">${esc(selected.rarityLabel)}</span>` : ''}${editBtnHtml}${controls}</div>
+        <div class="aw-chip-row"><span class="aw-tag-pill">${esc(showTrueTitle ? (selected.classification || selected.category) : selected.category)}</span><span class="aw-tag-pill">${esc(tierLabel(selected))}</span><span class="aw-tag-pill">${statusLabel(selected)}</span>${normSelectedRarity ? `<span class="aw-tag-pill" title="生态频度：${esc(normSelectedRarity)}" data-aw-rarity-tier="${esc(normSelectedRarity)}" data-aw-creature-rarity="1">${esc(normSelectedRarity)}</span>` : ''}${editBtnHtml}${controls}</div>
         ${renderCreatureImageHtml(selected, !showTrueVisual)}
         ${formatCreatureRadar(row, view.radarOpen, UI.codexTheme)}
         ${concealed && !view.browseAll ? exploration : ''}
@@ -528,7 +554,7 @@ function createCreatureCodexPage(ctx) {
     const explanation = creaturePoolExplanation(state.enabled, state.poolSummary);
     const poolBanner = `<div class="aw-creature-pool-summary aw-creature-pool-summary--${theme}" data-aw-creature-pool-summary="1">${esc(explanation)}</div>`;
     const bodySig = `${poolBanner}|${dirItems.map(i => `${i.id}:${i.active}:${i.title}:${i.badgeHtml}`).join(',')}|${detailHtml}`;
-    const filterKey = JSON.stringify([view.category, view.level, view.status, view.search, view.browseAll, chatRevision]);
+    const filterKey = JSON.stringify([view.category, view.level, view.status, curRarityFilter, view.search, view.browseAll, chatRevision]);
     const existingListEl = bodyDiv.querySelector ? bodyDiv.querySelector('.aw-codex-list') : null;
     const existingReaderEl = bodyDiv.querySelector ? bodyDiv.querySelector('.aw-codex-reader') : null;
     if (!domainChanged && existingListEl && existingReaderEl && shell.creatureBodyHtml === bodySig && shell.creatureFilterKey === filterKey) return;

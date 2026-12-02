@@ -19,7 +19,7 @@ const {
   loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief,
   loadSubRegionBrief, saveSubRegionBrief, loadPureChassisMode, savePureChassisMode,
   getRealismTokenStats, estimateTextTokens, STORY_YIELD_RULE,
-  formatSnapshotTimestamp, capturePresentCharacters, extractStorySnippetForMemo
+  formatSnapshotTimestamp, capturePresentCharacters, extractStorySnippetForMemo, readRecentSignalChat
 } = require('./bridge');
 const { createAuthoringRegistry, readDomainManifests, createManifestDomain } = require('./authoringRegistry');
 
@@ -28,6 +28,8 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens }) {
     const frozenSnapshot = domainFrozenDto(snapshot);
     const outputs = {};
     const journals = {};
+    const chat = turnCtx.recentChatText ?? turnCtx.chatHistory ?? turnCtx.chat;
+    const recentChatText = readRecentSignalChat(chat ?? [turnCtx.recentAiTexts?.[0], turnCtx.recentUserTexts?.[0]], turnCtx.msgId);
     for (const spec of domains.ordered()) {
       const catalog = domains.getCatalog(spec.id);
       const policy = pools.getPoolPolicy(spec.id);
@@ -36,7 +38,9 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens }) {
       const silent = turnCtx.pureChassisMode && spec.skipSamplingInPureChassis;
       const args = { turnCtx, envView, catalog, poolPolicy: policy, journalState, history,
         upstream: domainFrozenDto(Object.fromEntries(spec.consumes.map(id => [id, outputs[id]]))) };
-      Object.assign(args, { snapshot: frozenSnapshot, journalEvents: domainFrozenDto(events) });
+      const signalCtx = Object.freeze({ envView, snapshot: frozenSnapshot, upstream: args.upstream, phenologyState: args.upstream.phenology,
+        creatureCatalog: domains.getCatalog('creature'), recentChatText: Object.freeze(recentChatText) });
+      Object.assign(args, { snapshot: frozenSnapshot, signalCtx, journalEvents: domainFrozenDto(events) });
       const result = !policy.enabled || silent ? spec.evaluateSilent?.(args) : spec.evaluate(args);
       outputs[spec.id] = domainFrozenDto(result ?? {});
       journals[spec.id] = { state: journalState, policy, silent };
@@ -118,7 +122,10 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
   const resync = () => syncLatest(false, { skipCodex: true });
   const varsNow = () => h.getVariables?.({ type: 'chat' }) || {};
   const policyFor = pools.getPoolPolicy;
-  const authoring = createAuthoringRegistry(h,()=>syncLatest(true),()=>STATE.lastSnapshot,domains.getCatalog);
+  const authoring = createAuthoringRegistry(h,()=>syncLatest(true),()=>STATE.lastSnapshot,domains.getCatalog,()=>({
+    upstream: Object.fromEntries(['weather','creature','phenology'].map(id=>[id,domains.getEvaluatedState(id)])),
+    creatureCatalog: domains.getCatalog('creature'), recentChatText: readRecentSignalChat(readChatSlice(getLatestMessageId()),getLatestMessageId())
+  }));
   const registrations = new Map(), manifestIds = new Map();
   let removeSummarySlot;
   function registerExtension(spec) {
@@ -135,10 +142,22 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
       registrations.set(id,cleanup);
     }catch(e){cleanup.reverse().forEach(f=>f());domains.unregister(id);throw e;}
   }
-  function unregisterExtension(id){if(!registrations.has(id))return false;domains.unregister(id);registrations.get(id).reverse().forEach(f=>f());registrations.delete(id);return true;}
-  function syncManifests(raw){const defs=readDomainManifests(raw);
-    for(const [id,key] of manifestIds)if(JSON.stringify(defs.get(id))!==key){unregisterExtension(id);manifestIds.delete(id);}
-    for(const [id,m] of defs)if(!manifestIds.has(id)&&!domains.getDescriptor(id)){registerExtension({...createManifestDomain(m),authoring:m});manifestIds.set(id,JSON.stringify(m));}
+  function unregisterExtension(id){if(!registrations.has(id))return false;domains.unregister(id);registrations.get(id).reverse().forEach(f=>f());registrations.delete(id);manifestIds.delete(id);return true;}
+  function syncManifests(raw,options){
+    const defs=readDomainManifests(raw);
+    const remove=[...manifestIds.keys()].filter(id=>!defs.has(id));
+    const upsert=[];
+    for(const [id,m] of defs) {
+      if (!manifestIds.has(id) && domains.getDescriptor(id)) continue;
+      if (manifestIds.get(id)!==JSON.stringify(m)) upsert.push(createManifestDomain(m));
+    }
+    domains.ingest(raw,options,{remove,upsert});
+    for(const id of remove){registrations.get(id)?.forEach(dispose=>dispose());registrations.delete(id);manifestIds.delete(id);}
+    for(const {id,manifest} of upsert){
+      registrations.get(id)?.forEach(dispose=>dispose());
+      registrations.set(id,[authoring.registerAdapter(id,manifest)]);
+      manifestIds.set(id,JSON.stringify(manifest));
+    }
     if(manifestIds.size&&!removeSummarySlot)removeSummarySlot=injection.registerSummarySlot();
     else if(!manifestIds.size&&removeSummarySlot){removeSummarySlot();removeSummarySlot=null;}
   }
@@ -362,8 +381,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     try {
       let creatureEntries = [];
       STATE.catalog = await scanActiveWorldbooks(h, { onScanReport: reportWorldbooks, bridgeResult: STATE.bridgeResult }, (rawEntries, scanOpts) => {
-        syncManifests(rawEntries);
-        domains.ingest(rawEntries, { bridgeResult: scanOpts.bridgeResult });
+        syncManifests(rawEntries, { bridgeResult: scanOpts.bridgeResult });
         creatureEntries = domains.getCatalog('creature').all;
         return domains.getCatalog('weather');
       });

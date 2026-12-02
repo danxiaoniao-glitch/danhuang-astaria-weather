@@ -687,4 +687,4 @@ function sealStandardEnvironmentView(raw, patches = []) {
 
 module.exports = { environmentCelsius, computeRawContinentalEnvironment, sealStandardEnvironmentView, clamp, axisTier, dateFromTotalSlots, simulateRegionAxes, pickBaseWeather, detectEternalNight, buildSubRegionLocInfo, buildRegionSchedule, computeRawSubRegion, createEnvironmentExtensionRegistry, buildStandardEnvironment, normalizeEnvironmentView, environmentOf, environmentSeasonIndex,
   readEnvironmentTime, readEnvironmentWeather, readEnvironmentAxes, phenologyShelterBase, readPhenologySiteTags,
-  readEnvironmentSafety, readEnvironmentIntensity, CLIMATE_FAMILY_BY_TYPE, projectPhysicalTempC };
+  readEnvironmentSafety, readEnvironmentIntensity, ENVIRONMENT_WEATHER_SEVERITY, CLIMATE_FAMILY_BY_TYPE, projectPhysicalTempC };

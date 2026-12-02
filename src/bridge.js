@@ -709,7 +709,7 @@ function stripNonNarrativeBlocks(text) {
     .replace(/<(?:recorder_thinking|thinking|thought|think|cot|reasoning|analysis|tp|weather_current|weather_lore|details|summary)\b[^>]*>[\s\S]*$/i, ' ');
 }
 
-function extractNarrativeBodyForCodex(rawText) {
+function readNarrativeStoryBody(rawText) {
   const raw = String(rawText || '');
   if (!raw) return '';
   const gametxtMatches = [];
@@ -719,8 +719,23 @@ function extractNarrativeBodyForCodex(rawText) {
     if (gm[1]) gametxtMatches.push(gm[1]);
   }
   const source = gametxtMatches.length ? gametxtMatches.join('\n') : raw;
-  const body = stripNonNarrativeBlocks(source);
-  return body.replace(/(?:没有|未出现|并未|不是|不可能|不会出现|绝不会|禁止出现)[^。！？\n]{0,22}/g, ' ').trim();
+  return stripNonNarrativeBlocks(source).trim();
+}
+
+function extractNarrativeBodyForCodex(rawText) {
+  return readNarrativeStoryBody(rawText).replace(/(?:没有|未出现|并未|不是|不可能|不会出现|绝不会|禁止出现)[^。！？\n]{0,22}/g, ' ').trim();
+}
+
+// Signal matching needs recent story text, not tool/system messages or injected reasoning.
+function readRecentSignalChat(source, msgId) {
+  const rows = Array.isArray(source) ? source : source == null ? [] : [source];
+  return rows.filter(row => {
+    if (typeof row === 'string') return true;
+    if (!row || row.is_system || (row.role && !['user','assistant'].includes(row.role))) return false;
+    const floor = row.message_id ?? row.msgId ?? row.id;
+    return floor == null || msgId == null || Number(floor) <= msgId;
+  }).slice(-2).map(row => readNarrativeStoryBody(typeof row === 'string' ? row
+    : row.message ?? row.mes ?? row.text ?? row.content)).filter(Boolean);
 }
 
 function formatSnapshotTimestamp(t) {
@@ -2069,7 +2084,7 @@ function clearMemoShare(host) {
 }
 
 module.exports = {
-  STORY_YIELD_RULE,
+  STORY_YIELD_RULE, readRecentSignalChat,
   VAR_STATE,
   VAR_HISTORY,
   VAR_INJECT,

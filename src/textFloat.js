@@ -1474,7 +1474,7 @@ function createTextFloatController(host, options) {
       const fields = [
         ['分类', entry.classification || entry.category],
         ['生命层级', min == null ? '' : min === max ? `第${min}层级` : `第${min}–${max}层级`],
-        ['稀有度', entry.rarityLabel],
+        ['生态频度', entry.rarityLabel],
         ['生态契合', Number.isFinite(row?.fit) ? `${row.fit}%` : ''],
         ['当前出没', row && (row.weight > 0 ? '可参与抽样' : '本区静默')]
       ];

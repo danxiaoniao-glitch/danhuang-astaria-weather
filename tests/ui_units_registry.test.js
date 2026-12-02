@@ -2943,6 +2943,378 @@ runTest('Batch E3 :: Phenology Studio 5-Slot Explicit Gates, Weight & 0..155 San
   assert.deepStrictEqual(savedPayload.rule.slotGates, [{ slot: 'mana', stage: 'custom', min: 70, max: 95 }], 'round-trip preserves exact [70..95) gate');
 });
 
+runTest('Batch E3 :: Stage 2B Declarative Journal Layout Engine & 7 Safe Slots', 'renders 7 slots (excluding prompt-only), groups directory by groupByField, filters via topbar chips, infers layout for legacy manifests, and supports hideWhenLocked & showNDimRadar', () => {
+  const { resolveCustomManifestLayout, renderCustomDomainArticleHtml } = require('../src/ui/units/loreArticleUnit');
+  const { createCodexPageRegistry } = require('../src/ui/registry/codexPageRegistry');
+  const { ensureWorkbenchShell } = require('../src/ui/units/splitShellUnit');
+
+  // 1. Legacy manifest without layout or slot automatically infers groupByField, subtitleField & slots
+  const legacyManifest = {
+    id: 'custom_flora',
+    label: '植物',
+    tabIcon: '🌿',
+    entryPrefix: '[DLC][植物]',
+    fields: [
+      { key: '分类', label: '分类', type: 'select', options: ['草本', '木本'] },
+      { key: '分布地带', label: '分布地带', type: 'text' },
+      { key: '外观特征', label: '外观特征', type: 'textarea' },
+      { key: '采摘与用途', label: '采摘与用途', type: 'textarea' }
+    ]
+  };
+  const inferred = resolveCustomManifestLayout(legacyManifest);
+  assert.strictEqual(inferred.preset, 'parchment-journal', 'defaults to parchment-journal preset');
+  assert.strictEqual(inferred.groupByField, '分类', 'infers first select field as groupByField');
+  assert.strictEqual(inferred.subtitleField, '分布地带', 'infers first non-group text field as subtitleField');
+  assert.deepStrictEqual(
+    inferred.fields.map(f => f.slot),
+    ['pill', 'meta-grid', 'section', 'hook'],
+    'infers pill, meta-grid, section, hook slots for legacy fields'
+  );
+
+  // 2. Explicit 7-slot manifest rendering (verify prompt-only is hidden, XSS is escaped, unknown slot falls back to section)
+  const sevenSlotManifest = {
+    id: 'custom_relic',
+    label: '遗物',
+    tabIcon: '🏺',
+    entryPrefix: '[DLC][遗物]',
+    enabledSignals: ['axis.temperature', 'axis.moisture', 'axis.mana'],
+    layout: {
+      preset: 'field-archive',
+      groupByField: '品阶',
+      subtitleField: '出土年代',
+      showNDimRadar: 'auto',
+      hideWhenLocked: false
+    },
+    fields: [
+      { key: '品阶', label: '品阶', type: 'select', options: ['凡品', '圣遗'], slot: 'pill' },
+      { key: '纹章配图', label: '纹章配图', type: 'text', slot: 'illustration' },
+      { key: '铭文手记', label: '铭文手记', type: 'textarea', slot: 'quote' },
+      { key: '出土年代', label: '出土年代', type: 'text', slot: 'meta-grid' },
+      { key: '材质', label: '材质', type: 'text', slot: 'meta-grid' },
+      { key: '形制考据', label: '形制考据', type: 'textarea', slot: 'section' },
+      { key: '异变反应', label: '异变反应', type: 'textarea', slot: 'unknown_future_slot' },
+      { key: '交互钩子', label: '交互钩子', type: 'textarea', slot: 'hook' },
+      { key: '后台暗线', label: '后台暗线', type: 'textarea', slot: 'prompt-only', injectOnHere: true }
+    ]
+  };
+  const sampleEntry = {
+    id: '星盘残片',
+    name: '星盘残片',
+    fields: {
+      '品阶': '圣遗',
+      '纹章配图': 'https://example.com/astrolabe.png',
+      '铭文手记': '“星轨交汇之时，青铜亦会低语。”',
+      '出土年代': '第一纪元末',
+      '材质': '陨铁青铜',
+      '形制考据': '表面刻有十二星宫刻度。<script>alert(1)</script>',
+      '异变反应': '满月夜微热。',
+      '交互钩子': '可持往占星塔破译。',
+      '后台暗线': 'SECRET_PROMPT_ONLY_DO_NOT_SHOW_IN_READER'
+    },
+    rules: {
+      weight: 1.5,
+      ranges: { 'axis.temperature': [10, 80], 'axis.moisture': [20, 75], 'axis.mana': [50, 100] }
+    }
+  };
+  const articleHtml = renderCustomDomainArticleHtml(sevenSlotManifest, sampleEntry);
+  assert.ok(articleHtml.includes('data-aw-cd-preset="field-archive"'), 'renders field-archive preset wrapper');
+  assert.ok(articleHtml.includes('data-aw-cd-slot="pill"') && articleHtml.includes('圣遗'), 'renders pill slot');
+  assert.ok(articleHtml.includes('data-aw-cd-slot="illustration"') && articleHtml.includes('https://example.com/astrolabe.png'), 'renders illustration slot');
+  assert.ok(articleHtml.includes('data-aw-cd-slot="quote"') && articleHtml.includes('✦ 铭文手记'), 'renders quote slot');
+  assert.ok(articleHtml.includes('data-aw-cd-slot="meta-grid"') && articleHtml.includes('第一纪元末') && articleHtml.includes('陨铁青铜'), 'renders meta-grid slot');
+  assert.ok(articleHtml.includes('data-aw-cd-slot="section"') && articleHtml.includes('◈ 形制考据') && articleHtml.includes('◈ 异变反应'), 'renders section slot and degrades unknown slot to section');
+  assert.ok(articleHtml.includes('data-aw-cd-slot="hook"') && articleHtml.includes('⚑ 交互钩子'), 'renders hook slot');
+  assert.ok(!articleHtml.includes('SECRET_PROMPT_ONLY_DO_NOT_SHOW_IN_READER') && !articleHtml.includes('后台暗线'), 'prompt-only slot is excluded from reader HTML');
+  assert.ok(!articleHtml.includes('<script>alert(1)</script>') && articleHtml.includes('&lt;script&gt;'), 'all field values are HTML-escaped');
+
+  // 3. CodexPageRegistry integration: grouped directory tree, topbar filter chips, NDim radar & edit button
+  const doc = createMockDocument();
+  const catalogEntries = [
+    sampleEntry,
+    {
+      id: '锈蚀铜铃',
+      name: '锈蚀铜铃',
+      fields: { '品阶': '凡品', '出土年代': '第三纪元', '形制考据': '寻常车马铜铃。', '后台暗线': 'HIDDEN_BELL_SECRET' },
+      rules: { weight: 1, ranges: {} }
+    }
+  ];
+  const UI = { doc, codexOpen: true, codexDomain: 'custom_relic', codexTheme: 'journal', snapshot: { environment: { axes: { temperature: 45, moisture: 50, mana: 70 } } } };
+  let reg;
+  const liveCtx = {
+    UI,
+    opts: {
+      api: {
+        domains: {
+          list: () => [{ id: 'custom_relic', label: '遗物' }],
+          getCatalog: id => (id === 'custom_relic' ? { all: catalogEntries } : { all: [] }),
+          getEvaluatedState: id => (id === 'custom_relic' ? { pickedIds: ['星盘残片'] } : null)
+        },
+        authoring: {
+          getDomainMeta: id => (id === 'custom_relic' ? sevenSlotManifest : null)
+        },
+        pool: {
+          getItemPolicy: () => ({ mode: 'normal', muted: false }),
+          setItemMode: () => {},
+          toggleItemMuted: () => {}
+        }
+      }
+    },
+    requestRender: () => { if (reg && UI.codexModal?._awShell) reg.renderActivePage(UI.codexModal._awShell); }
+  };
+  reg = createCodexPageRegistry(liveCtx);
+  liveCtx.pageRegistry = reg;
+  reg.syncManifestPages();
+  const modal = doc.createElement('div');
+  UI.codexModal = modal;
+  const shell = ensureWorkbenchShell(modal, liveCtx);
+  reg.renderActivePage(shell);
+
+  const readerEl = shell.bodyDiv.querySelector('.aw-codex-reader');
+  const listEl = shell.bodyDiv.querySelector('.aw-codex-list');
+  assert.ok(shell.filtersDiv.innerHTML.includes('data-aw-cd-filter-chip="圣遗"') && shell.filtersDiv.innerHTML.includes('data-aw-cd-filter-chip="凡品"'), 'filterToolbarUnit renders topbar category filter chips');
+  assert.ok(listEl.innerHTML.includes('data-aw-dir-group="圣遗"') && listEl.innerHTML.includes('data-aw-dir-group="凡品"'), 'directoryTreeUnit renders collapsible groups by groupByField');
+  assert.ok(listEl.innerHTML.includes('第一纪元末'), 'directoryTreeUnit renders subtitleField');
+  assert.ok(readerEl.innerHTML.includes('data-aw-cd-ndim="polygon-radar"'), 'ndimViewUnit mounts polygon radar when entry has 3 range gates');
+  assert.ok(!readerEl.innerHTML.includes('SECRET_PROMPT_ONLY_DO_NOT_SHOW_IN_READER'), 'prompt-only field stays hidden in codex reader');
+
+  // Filter chip click filters list to 凡品
+  const fanChip = shell.filtersDiv.querySelector('[data-aw-cd-filter-chip="凡品"]');
+  fanChip.onclick({ stopPropagation() {} });
+  const readerAfterFilter = shell.bodyDiv.querySelector('.aw-codex-reader');
+  assert.ok(readerAfterFilter.innerHTML.includes('锈蚀铜铃') && !readerAfterFilter.innerHTML.includes('data-aw-cd-ndim="polygon-radar"'), 'filtering to 凡品 selects 锈蚀铜铃 and auto-skips ndim radar when entry has no range gates');
+});
+
+runTest('Batch E3 :: Stage 2C Studio Signal Selector, Presets, Custom Rules & Live Journal Preview', 'supports __manifest__ signal presets/checkboxes + slot/layout round-trip, custom_* dynamic range/enum-multi/keyword-any controls with astaria-custom-rules:v1, and [表单结构 | 手账实景] preview switcher', () => {
+  const { createAuthoringRegistry } = require('../src/authoringRegistry');
+  const { computeWorldWeather } = require('../src/engine');
+  const snap = computeWorldWeather({ seed: 'regression', worldLocation: '诺斯加德-白港' });
+  const authoring = createAuthoringRegistry({}, () => {}, () => snap, () => null, () => ({
+    recentChatText: '旅人弯腰在雪林间采摘冰晶草。'
+  }));
+
+  let customMeta = {
+    id: 'custom_flora',
+    label: '植物',
+    tabIcon: '🌿',
+    entryPrefix: '[DLC][植物]',
+    maxItemsPerTurn: 1,
+    promptHeader: '当地可见植物风物',
+    enabledSignals: ['geo.regions', 'axis.temperature', 'context.chatKeywords'],
+    dependsOnDomains: [],
+    layout: {
+      preset: 'parchment-journal',
+      groupByField: '分类',
+      subtitleField: '分布地带',
+      showNDimRadar: 'auto',
+      hideWhenLocked: false
+    },
+    fields: [
+      { key: '分类', label: '分类', type: 'select', options: ['草本', '木本'], injectOnHere: false, slot: 'pill' },
+      { key: '分布地带', label: '分布地带', type: 'text', options: [], injectOnHere: false, slot: 'meta-grid' },
+      { key: '外观特征', label: '外观特征', type: 'textarea', options: [], injectOnHere: true, slot: 'section' },
+      { key: '暗线备注', label: '暗线备注', type: 'textarea', options: [], injectOnHere: true, slot: 'prompt-only' }
+    ]
+  };
+  authoring.registerAdapter('custom_flora', customMeta);
+
+  const doc = createMockDocument();
+  const UI = { doc, codexTheme: 'journal', devActiveDomain: '__manifest__' };
+  let savedManifestContent = '';
+  let savedCustomPayload = null;
+  const devCtrl = createDevStudioController({
+    UI,
+    host: { document: doc },
+    opts: {
+      api: {
+        domains: { list: () => [{ id: 'custom_flora', label: '植物' }] },
+        authoring: Object.assign({}, authoring, {
+          saveEntry: (dom, p) => {
+            if (p.uid === 0) savedManifestContent = p.content;
+            else savedCustomPayload = p;
+            return { ok: true, replaced: true, entryName: p.name, bookName: '植物测试书' };
+          }
+        })
+      }
+    }
+  });
+
+  const bodyDiv = doc.createElement('div');
+  devCtrl.renderDevStudioPane({ bodyDiv });
+
+  // 1. __manifest__ signal preset button + slot selector + layout config + preview mode switcher
+  const presetBtn = bodyDiv.querySelector('[data-aw-dev-m-preset="五槽物候与跨系统伴生"]');
+  assert.ok(presetBtn, 'renders DOMAIN_SIGNAL_PRESETS one-click buttons');
+  presetBtn.onclick({ stopPropagation() {} });
+  assert.ok(UI.devManifestForm.enabledSignals.includes('slot.mana') && UI.devManifestForm.enabledSignals.includes('context.chatKeywords'), 'clicking preset populates enabledSignals');
+  assert.ok(UI.devManifestForm.dependsOnDomains.includes('phenology') && UI.devManifestForm.dependsOnDomains.includes('weather'), 'automatically derives dependsOnDomains [phenology, weather]');
+
+  const slotSel0 = bodyDiv.querySelector('[data-aw-dev-m-fslot="0"]');
+  assert.ok(slotSel0, 'renders per-field slot selector dropdown');
+  slotSel0.value = 'quote';
+  slotSel0.onchange({ stopPropagation() {} });
+  assert.strictEqual(UI.devManifestForm.fields[0].slot, 'quote', 'changing slot dropdown updates field.slot');
+
+  // Toggle right-pane preview mode between journal and form
+  assert.ok(bodyDiv.querySelector('[data-aw-dev-preview-pane="journal"]'), 'defaults to Hand-Journal live preview');
+  bodyDiv.querySelector('[data-aw-dev-preview-mode="form"]').onclick({ stopPropagation() {} });
+  assert.ok(bodyDiv.querySelector('[data-aw-dev-preview-pane="form"]'), 'switches to Form Structure preview');
+  bodyDiv.querySelector('[data-aw-dev-preview-mode="journal"]').onclick({ stopPropagation() {} });
+  assert.ok(bodyDiv.querySelector('[data-aw-dev-preview-pane="journal"]'), 'switches back to Hand-Journal live preview');
+
+  bodyDiv.querySelector('[data-aw-dev-manifest-save="1"]').onclick({ stopPropagation() {} });
+  assert.ok(savedManifestContent.includes('"enabledSignals"') && savedManifestContent.includes('"dependsOnDomains"') && savedManifestContent.includes('"layout"') && savedManifestContent.includes('"slot": "quote"'), 'saved uid:0 manifest persists enabledSignals, dependsOnDomains, layout, and field slots');
+
+  // 2. custom_flora entry editing: dynamic range / enum-multi / keyword-any controls & astaria-custom-rules:v1
+  bodyDiv.querySelector('[data-aw-dev-domain="custom_flora"]').onclick({ stopPropagation() {} });
+  const tempNumMax = bodyDiv.querySelector('[data-aw-dev-x-sig-num-max="axis.temperature"]');
+  const regChip = bodyDiv.querySelector('[data-aw-dev-x-sig-val="nosgard"]');
+  const kwInp = bodyDiv.querySelector('[data-aw-dev-x-sig-tags="context.chatKeywords"]');
+  const weightInp = bodyDiv.querySelector('[data-aw-dev-x-weight="1"]');
+  assert.ok(tempNumMax && regChip && kwInp && weightInp, 'custom_flora dynamically renders only its enabled signals (axis.temperature, geo.regions, context.chatKeywords) + weight');
+  assert.strictEqual(bodyDiv.querySelector('[data-aw-dev-x-sig-min="slot.heat"]'), null, 'disabled signals (like slot.heat) are not rendered');
+
+  const nameInp = bodyDiv.querySelector('[data-aw-dev-x-inp="name"]');
+  nameInp.value = '霜脉冰晶草';
+  nameInp.oninput({ stopPropagation() {} });
+
+  tempNumMax.value = '65';
+  tempNumMax.oninput({ stopPropagation() {} });
+  assert.strictEqual(bodyDiv.querySelector('[data-aw-dev-x-sig-num-max="axis.temperature"]'), tempNumMax, 'range number input updates in-place without losing focus');
+
+  regChip.onclick({ stopPropagation() {} });
+  kwInp.value = '采摘, 挖掘';
+  kwInp.oninput({ stopPropagation() {} });
+  weightInp.value = '1.8';
+  weightInp.oninput({ stopPropagation() {} });
+
+  const rawText = bodyDiv.querySelector('.aw-dev-raw').textContent;
+  assert.ok(rawText.includes('astaria-custom-rules:v1'), 'preview serializes <%# astaria-custom-rules:v1 %>');
+  assert.strictEqual(bodyDiv.querySelector('[data-aw-dev-x-active]').getAttribute('data-aw-dev-x-active'), '1', 'live signal evaluation lights up active badge when nosgard + temp + chatKeyword match');
+
+  bodyDiv.querySelector('[data-aw-dev-x-save="1"]').onclick({ stopPropagation() {} });
+  assert.ok(savedCustomPayload && savedCustomPayload.rule, 'saving custom entry outputs payload.rule');
+  assert.strictEqual(savedCustomPayload.rule.weight, 1.8);
+  assert.deepStrictEqual(savedCustomPayload.rule.ranges['axis.temperature'], [0, 65]);
+  assert.deepStrictEqual(savedCustomPayload.rule.in['geo.regions'], ['nosgard']);
+  assert.deepStrictEqual(savedCustomPayload.rule.upstream['context.chatKeywords'], ['采摘', '挖掘']);
+
+  // Verify legacy axes.temp round-trip hydration into new ranges['axis.temperature']
+  const legacyHydrated = devCtrl.applyEntryToCustomDraft('custom_flora', {
+    name: '老版火绒草',
+    fields: { '分类': '草本' },
+    rule: { axes: { temp: [30, 90] } }
+  }, customMeta);
+  assert.strictEqual(legacyHydrated._signalUi.ranges['axis.temperature'].enabled, true);
+  assert.strictEqual(legacyHydrated._signalUi.ranges['axis.temperature'].min, 30);
+  assert.strictEqual(legacyHydrated._signalUi.ranges['axis.temperature'].max, 90);
+});
+
+runTest('Batch E3 :: Creature 5-Tier Ecological Frequency (生态频度) Alignment', 'aligns 5 tiers (常见/偶见/罕见/奇珍/传说) across studio dropdown, legacy 少见/稀有 hydration, codex Morandi capsules & filter chips, and textFloat meta', () => {
+  const { createCreatureCodexPage } = require('../src/ui/pages/creatureCodexPage');
+  const { ensureWorkbenchShell } = require('../src/ui/units/splitShellUnit');
+  const { buildCombinedUiStylesheet } = require('../src/ui/styles/uiStyles');
+
+  // 1. Stylesheet contains all 5 Morandi rarity capsule rules
+  const css = buildCombinedUiStylesheet();
+  ['常见', '偶见', '罕见', '奇珍', '传说'].forEach(tier => {
+    assert.ok(css.includes(`[data-aw-rarity-tier="${tier}"]`), `stylesheet defines Morandi color rule for ${tier}`);
+  });
+
+  // 2. Studio creature plugin: 5-tier options, 生态频度 label & output, and legacy 少见->偶见 / 稀有->罕见 lossless hydration
+  const doc = createMockDocument();
+  const UI = {
+    doc,
+    codexOpen: true,
+    codexDomain: 'creature',
+    codexTheme: 'journal',
+    devActiveDomain: 'creature',
+    creatureCodex: {
+      subtab: 'monster',
+      category: 'all',
+      level: 'all',
+      status: 'all',
+      rarity: 'all',
+      search: '',
+      selected: '',
+      browseAll: true,
+      radarOpen: false,
+      peekEntry: '',
+      peekFields: new Set()
+    }
+  };
+  let savedCreaturePayload = null;
+  const devCtrl = createDevStudioController({
+    UI,
+    host: { document: doc },
+    opts: {
+      api: {
+        domains: { list: () => [] },
+        authoring: {
+          previewEntry: (_dom, p) => ({ title: p.comment, content: p.content }),
+          saveEntry: (_dom, p) => {
+            savedCreaturePayload = p;
+            return { ok: true, replaced: false, entryName: p.name, bookName: '魔物书' };
+          }
+        }
+      }
+    }
+  });
+
+  const bodyDiv = doc.createElement('div');
+  devCtrl.renderDevStudioPane({ bodyDiv });
+  const raritySel = bodyDiv.querySelector('[data-aw-dev-c-sel="rarity"]');
+  assert.ok(raritySel, 'renders creature rarity select');
+  const rarityOpts = raritySel.querySelectorAll('option').map(o => o.getAttribute('value'));
+  assert.deepStrictEqual(rarityOpts, ['常见', '偶见', '罕见', '奇珍', '传说'], 'creature studio dropdown offers exact 5 ecological frequency tiers');
+  assert.ok(bodyDiv.querySelector('.aw-dev-form').innerHTML.includes('生态频度'), 'creature studio labels field as 生态频度');
+
+  // Legacy '少见' and '稀有' map cleanly to '偶见' and '罕见'
+  const c1 = devCtrl.applyEntryToCreatureDraft({ name: '旧少见兽', body: '旧少见兽:\n  生物分类: 自然魔物\n  稀有度: 少见' });
+  assert.strictEqual(c1.rarity, '偶见', 'legacy 少见 maps to 偶见');
+  const c2 = devCtrl.applyEntryToCreatureDraft({ name: '旧稀有龙', body: '旧稀有龙:\n  生物分类: 自然魔物-亚龙类\n  稀有度: 稀有' });
+  assert.strictEqual(c2.rarity, '罕见', 'legacy 稀有 maps to 罕见');
+
+  c2.rarity = '奇珍';
+  devCtrl.renderDevStudioPane({ bodyDiv });
+  bodyDiv.querySelector('[data-aw-dev-c-save="1"]').onclick({ stopPropagation() {} });
+  assert.ok(savedCreaturePayload.content.includes('  生态频度: 奇珍'), 'saved creature entry writes 生态频度: 奇珍');
+
+  // 3. Creature codex page: 5-tier filter chips & data-aw-rarity-tier capsule
+  const mockCreatures = [
+    { codexId: 'c_common', name: '林间灰兔', subdomain: 'monster', category: '自然', classification: '自然魔物', lifeLevel: { min: 1, max: 1 }, lifeLevels: [1], rarityLabel: '常见', geography: { regionIds: [] }, fragments: [] },
+    { codexId: 'c_curio', name: '晶冠亚龙', subdomain: 'monster', category: '亚龙', classification: '自然魔物-亚龙类', lifeLevel: { min: 4, max: 4 }, lifeLevels: [4], rarityLabel: '奇珍', geography: { regionIds: [] }, fragments: [] }
+  ];
+  const creatureCtx = {
+    UI,
+    opts: {
+      getCreatureState: () => ({
+        enabled: true,
+        entries: mockCreatures,
+        rows: mockCreatures.map((e, idx) => ({ entry: e, probability: idx === 0 ? 0.25 : 0.08, weight: 1, totalWeight: 2, poolGatePct: 34, passCount: 2, axes: { safety: { current: 50, min: 0, max: 100, ok: true }, mana: { current: 50, min: 0, max: 100, ok: true }, intensity: { current: 50, min: 0, max: 100, ok: true } }, gates: [], environment: { regionName: '诺斯加德' }, tips: [] })),
+        unlocked: { c_common: true, c_curio: true },
+        poolSummary: { poolGateMode: 'wild', poolGatePct: 34, passCount: 2 }
+      })
+    }
+  };
+  creatureCtx.renderCodexModal = () => {
+    const page = createCreatureCodexPage(creatureCtx);
+    page.render(creatureCtx, UI.codexModal._awShell, {});
+  };
+  const cModal = doc.createElement('div');
+  UI.codexModal = cModal;
+  const shell = ensureWorkbenchShell(cModal, creatureCtx);
+  const cPage = createCreatureCodexPage(creatureCtx);
+  cPage.render(creatureCtx, shell, {});
+
+  assert.ok(shell.filtersDiv.innerHTML.includes('data-aw-creature-rarity-filter="奇珍"'), 'creature codex filter bar renders 5-tier 生态频度 chips');
+  assert.ok(shell.bodyDiv.querySelector('.aw-codex-reader').innerHTML.includes('data-aw-rarity-tier="常见"'), 'detail card renders data-aw-rarity-tier attribute');
+
+  const curioChip = shell.filtersDiv.querySelector('[data-aw-creature-rarity-filter="奇珍"]');
+  curioChip.onclick({ stopPropagation() {} });
+  assert.strictEqual(UI.creatureCodex.selected, 'c_curio', 'clicking 奇珍 filter chip filters creature list to 晶冠亚龙');
+  assert.ok(shell.bodyDiv.querySelector('.aw-codex-reader').innerHTML.includes('data-aw-rarity-tier="奇珍" data-aw-creature-rarity="1">奇珍</span>'), 'filtered detail card renders 奇珍 Morandi capsule');
+});
+
 // ---------------------------------------------------------------------------
 // Summary
 // ---------------------------------------------------------------------------

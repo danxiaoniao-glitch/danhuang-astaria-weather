@@ -51,6 +51,7 @@ const ORDER_PLAYER = [
   'regions.js',
   'versioning.js',
   'envKernel.js',
+  'domainSignals.js',
   'weatherLegacyPresets.js',
   'weatherRuleEngine.js',
   'loreScanner.js',

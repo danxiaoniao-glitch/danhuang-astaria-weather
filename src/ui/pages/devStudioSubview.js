@@ -64,7 +64,7 @@ function buildStudioLoadHaystack(domainId, entry, origIdx) {
       });
     }
     const rawC = String(entry.body || entry.content || '');
-    const cMeta = rawC.match(/^\s*(?:生物分类|生命层级|稀有度|栖息地)\s*[:：]\s*(.+)$/gm);
+    const cMeta = rawC.match(/^\s*(?:生物分类|生命层级|生态频度|罕见度|稀有度|栖息地)\s*[:：]\s*(.+)$/gm);
     if (cMeta) parts.push(cMeta.join(' '));
   } else if (domainId === 'phenology') {
     parts.push(entry.severityLabel, entry.categoryLabel);

@@ -40,11 +40,14 @@ function createDomainRegistry() {
     return domainFrozenDto({ all: output, enabled: output.filter(entry => !entry.disabled),
       byId: Object.fromEntries(output.map(entry => [entry.id ?? entry.codexId ?? entry.name, entry])) });
   }
-  function registerDomain(spec) {
+  function makeDescriptor(spec) {
     if (!/^[a-z][a-z0-9_]*$/.test(spec?.id || '') || typeof spec.evaluate !== 'function') {
       throw new TypeError('Invalid domain descriptor');
     }
-    const descriptor = domainFrozenDto({ ...spec, consumes: [...(spec.consumes || [])] });
+    return domainFrozenDto({ ...spec, consumes: [...new Set(spec.consumes ?? spec.dependsOnDomains ?? [])] });
+  }
+  function registerDomain(spec) {
+    const descriptor = makeDescriptor(spec);
     const next = new Map(descriptors).set(spec.id, descriptor);
     ordered(next);
     const catalog = parse(descriptor, rawEntries);
@@ -61,9 +64,15 @@ function createDomainRegistry() {
     catalogs.delete(id);
     return true;
   }
-  function ingest(entries, options) {
-    const next = ordered().map(spec => [spec.id, parse(spec, entries, options)]);
+  function ingest(entries, options, { remove = [], upsert = [] } = {}) {
+    const table = new Map(descriptors);
+    for (const id of remove) table.delete(id);
+    for (const spec of upsert) table.set(spec.id, makeDescriptor(spec));
+    // Validate and parse the new graph before committing any descriptor or catalog.
+    const next = ordered(table).map(spec => [spec.id, parse(spec, entries, options)]);
+    descriptors = table;
     rawEntries = entries;
+    catalogs.clear();
     for (const [id, catalog] of next) if (catalog) catalogs.set(id, catalog);
   }
   return Object.freeze({ registerDomain, unregister, ingest, ordered: () => ordered(),
