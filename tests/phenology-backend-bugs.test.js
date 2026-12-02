@@ -59,6 +59,40 @@ test('all real dossiers exclude UID 32 and expose only parsed narrative fields; 
   }
 });
 
+test('phenomenon parser keeps authored rules separate from inferred and effective rules',()=>{
+  const comment='[现象][区间样例]', content='显现时机：魔力-低\n稀有权重：0.2';
+  const [plain]=parsePhenomenaEntries([{comment,content}]);
+  assert.deepEqual(plain.explicitRule,{});
+  assert.deepEqual(plain.rule.slotGates,[{slot:'mana',stage:'low'}]);
+  assert.equal(plain.rule.weight,0.2);
+  const authored={nightOnly:true,slotGates:[{slot:'mana',stage:'custom',min:70,max:95}],weight:0.12};
+  const [entry]=parsePhenomenaEntries([{comment,content:`${content}\n<%# astaria-phenology-rules:v1 ${JSON.stringify(authored)} %>`}]);
+  assert.deepEqual(entry.explicitRule,authored);
+  assert.equal(entry.rule.nightOnly,true);
+  assert.equal(entry.rule.weight,0.12);
+  assert.deepEqual(entry.rule.slotGates,authored.slotGates);
+  entry.rule.slotGates[0].min=75;
+  assert.deepEqual(entry.explicitRule,authored);
+});
+
+test('phenomenon sandbox honors supercritical slots, unbounded custom ranges and draft weight',()=>{
+  const a=studio({});
+  const draft=(stage,min,max)=>({name:'超临界',rule:{slotGates:[{slot:'heat',stage,min,...(max===undefined?{}:{max})}],weight:0.06}});
+  const run=(form,heat)=>a.evaluateDraftLive('phenology',form,{slots:{heat}});
+  const high=draft('high',125), live=run(high,132);
+  assert.equal(live.slots.heat.value,132);
+  assert.equal(live.active,true);
+  assert.equal(live.baseWeight,0.06);
+  assert.equal(run(high,124).active,false);
+  const custom=draft('custom',70), capped=run(custom,160);
+  assert.equal(capped.slots.heat.value,155);
+  assert.equal(capped.requirements[0].max,Infinity);
+  assert.equal(capped.active,true);
+  assert.equal(run(custom,70).active,true);
+  assert.equal(run(draft('custom',70,95),95).active,false);
+  assert.equal(run(custom,-2).slots.heat.value,0);
+});
+
 test('studio cue matches the delivered worldbook fragment, even when optional fields are empty',()=>{
   for (const [summary, hook] of [['微雨','循光'],['','循光'],['微雨',''],['','']]) {
     const live=studio({}).evaluateDraftLive('phenology',{name:'微雨',fields:{现象分类:'良性',现象烈度:'轻度',景象:summary,叙事钩子:hook,旅人手记:'不公开的手记'}});

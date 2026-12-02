@@ -117,7 +117,7 @@ function createAuthoringRegistry(host,refresh,getSnap,getCatalog) {
   function evaluateDraftLive(id,form,opt={}) {id=canonical(id);const a=meta(id);if(a.evaluateDraftLive)return a.evaluateDraftLive(form,opt);
     const draft=preview(id,form).entry,snap=opt.snapshot||getSnap()||computeWorldWeather(),view=snap.environment;
     if(id==='creature'){const entry=parseCreatureEntries([draft])[0];return {entry,radar:entry?evaluateCreature(entry,snap):null};}
-    if(id==='phenology'){const entry=parsePhenomenaEntries([draft])[0],slots=Object.fromEntries(['heat','cold','drought','mana','imbalance'].map(k=>[k,{value:Math.max(0,Math.min(120,Number(opt.slots?.[k])||0))}]));return entry ? {...evaluatePhenomenaRule(entry,{view,location:view.location,season:view.time.seasonIndex,tags:readPhenologySiteTags(view.location).tags},slots),slots} : {active:false,siteMatches:false,requirements:[],slots};}
+    if(id==='phenology'){const entry=parsePhenomenaEntries([draft])[0],slots=Object.fromEntries(['heat','cold','drought','mana','imbalance'].map(k=>[k,{value:Math.max(0,Math.min(155,Number(opt.slots?.[k])||0))}]));return entry ? {...evaluatePhenomenaRule(entry,{view,location:view.location,season:view.time.seasonIndex,tags:readPhenologySiteTags(view.location).tags},slots),slots} : {active:false,siteMatches:false,requirements:[],slots};}
     if(id!=='weather')return {entry:draft};
     const entry=parseLoreEntries([draft]).all[0],all=[...(getCatalog('weather')?.all||[]).filter(e=>e.name!==entry.name),entry], enabled=all.filter(e=>!e.disabled);
     const catalog={all,enabled,byName:Object.fromEntries(all.map(e=>[e.name,e])),enabledByTier:Object.fromEntries(['micro','region','mana','celestial','grace','sovereign','disaster'].map(t=>[t,enabled.filter(e=>e.tier===t)]))};

@@ -5,6 +5,7 @@ const { createWeatherStudioPlugin } = require('../studio/weatherStudioPlugin');
 const { createCreatureStudioPlugin } = require('../studio/creatureStudioPlugin');
 const { createPhenologyStudioPlugin } = require('../studio/phenologyStudioPlugin');
 const { createManifestAndCustomPlugin } = require('../studio/manifestAndCustomPlugin');
+const { REGIONS } = require('../../regions');
 const {
   DEV_TIER_META,
   COVENANT_CLAUSES,
@@ -13,6 +14,76 @@ const {
   listAvailableWorldbooks,
   buildAuthoringGuideText
 } = require('../../devEditor');
+
+const STUDIO_WEATHER_TIER_TEXT = {
+  region: '大区 自然 奇观 地域',
+  celestial: '星穹 星象',
+  micro: '微观 奇幻 瞬间',
+  mana: '魔力 元素',
+  grace: '神恩 恩典',
+  sovereign: '尊位 主权 余波',
+  disaster: '灾厄'
+};
+
+function ensureStudioLoadSearchMap(UI) {
+  if (!UI.devLoadSearchByDomain || typeof UI.devLoadSearchByDomain !== 'object') {
+    UI.devLoadSearchByDomain = {};
+  }
+  return UI.devLoadSearchByDomain;
+}
+
+function buildStudioLoadHaystack(domainId, entry, origIdx) {
+  if (!entry || typeof entry !== 'object') return '';
+  const parts = [
+    entry.name,
+    entry.id,
+    entry.codexId,
+    `#${origIdx}`,
+    entry.category,
+    entry.categoryLabel,
+    entry.summary
+  ];
+  if (domainId === 'weather') {
+    parts.push(entry.tier, STUDIO_WEATHER_TIER_TEXT[entry.tier] || '', entry.weatherCondition);
+    if (Array.isArray(entry.regionIds)) {
+      entry.regionIds.forEach(rid => {
+        parts.push(rid);
+        const r = REGIONS.find(x => x.id === rid);
+        if (r) parts.push(r.name, r.shortName);
+      });
+    }
+    if (Array.isArray(entry.subRegionIds)) parts.push(entry.subRegionIds.join(' '));
+  } else if (domainId === 'creature') {
+    parts.push(entry.classification, entry.lineage, entry.levelLabel, entry.tier, entry.rarityLabel, entry.habitat);
+    const cRegs = (entry.geography && entry.geography.regionIds) || entry.regionIds;
+    if (Array.isArray(cRegs)) {
+      cRegs.forEach(rid => {
+        parts.push(rid);
+        const r = REGIONS.find(x => x.id === rid);
+        if (r) parts.push(r.name, r.shortName);
+      });
+    }
+    const rawC = String(entry.body || entry.content || '');
+    const cMeta = rawC.match(/^\s*(?:生物分类|生命层级|稀有度|栖息地)\s*[:：]\s*(.+)$/gm);
+    if (cMeta) parts.push(cMeta.join(' '));
+  } else if (domainId === 'phenology') {
+    parts.push(entry.severityLabel, entry.categoryLabel);
+    const rawP = String(entry.body || entry.content || '');
+    const pMeta = rawP.match(/^\s*(?:现象分类|现象性质|显现时机|现象烈度|关联趋势|适用大区|适用子区|常见地带|显现地带|时令倾向|时令)\s*[:：]\s*(.+)$/gm);
+    if (pMeta) parts.push(pMeta.join(' '));
+  } else {
+    if (entry._manifest) parts.push(entry._manifest.id, entry._manifest.label);
+    if (Array.isArray(entry.tags)) parts.push(entry.tags.join(' '));
+    if (entry.fields && typeof entry.fields === 'object') parts.push(Object.values(entry.fields).join(' '));
+  }
+  return parts.filter(Boolean).join(' ').toLowerCase();
+}
+
+function matchesStudioLoadQuery(haystack, query) {
+  const tokens = String(query || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!tokens.length) return true;
+  return tokens.every(tk => haystack.includes(tk));
+}
 
 function createDevStudioController(ctx) {
   const c = ctx || {};
@@ -191,6 +262,11 @@ function createDevStudioController(ctx) {
     }
 
     if (targetEntry) {
+      const searchMap = ensureStudioLoadSearchMap(UI);
+      const curQ = String(searchMap[targetDomain] || '').trim();
+      if (curQ && !matchesStudioLoadQuery(buildStudioLoadHaystack(targetDomain, targetEntry, 0), curQ)) {
+        searchMap[targetDomain] = '';
+      }
       UI._devLoadedEntryKey = String(targetEntry.id || targetEntry.codexId || targetEntry.name || '');
       hydrateEntryIntoDomain(targetDomain, targetEntry);
     }
@@ -261,17 +337,46 @@ function createDevStudioController(ctx) {
     topbarDiv.setAttribute('class', 'aw-dev-topbar');
 
     const loadEntries = listCatalogEntriesForDomain(activeDomain);
-    const activeDraftName = builtinPlugins[activeDomain]
-      ? (builtinPlugins[activeDomain].ensureDraft().name || '')
-      : (UI.devCustomForms && UI.devCustomForms[activeDomain] && UI.devCustomForms[activeDomain].name) || '';
-    const loadOptsHtml = '<option value="">从现有图鉴词条载入回填 ▾</option>' +
-      loadEntries.map((en, idx) => {
+    const loadHaystacks = loadEntries.map((en, idx) => buildStudioLoadHaystack(activeDomain, en, idx));
+    const searchMap = ensureStudioLoadSearchMap(UI);
+    const curSearch = String(searchMap[activeDomain] || '');
+    const searchPlaceholder = activeDomain === 'weather'
+      ? '🔍 筛天象/大区/层级…'
+      : (activeDomain === 'creature'
+        ? '🔍 筛魔物/分类/栖息地…'
+        : (activeDomain === 'phenology'
+          ? '🔍 筛现象/趋势/地域…'
+          : '🔍 筛词条/关键词…'));
+
+    const buildLoadEntryOptionsHtml = queryStr => {
+      const cleanQ = String(queryStr || '').trim();
+      const activeDraftName = builtinPlugins[activeDomain]
+        ? (builtinPlugins[activeDomain].ensureDraft().name || '')
+        : (UI.devCustomForms && UI.devCustomForms[activeDomain] && UI.devCustomForms[activeDomain].name) || '';
+      const matched = [];
+      loadEntries.forEach((en, origIdx) => {
+        if (!cleanQ || matchesStudioLoadQuery(loadHaystacks[origIdx], cleanQ)) {
+          matched.push({ en, origIdx });
+        }
+      });
+      const total = loadEntries.length;
+      if (cleanQ && matched.length === 0) {
+        return `<option value="" disabled selected>⚠ 无匹配词条（0 / ${total}，点左侧 × 清空）</option>`;
+      }
+      const headText = cleanQ
+        ? `🔍 匹配 ${matched.length} / ${total} 条 · 点此选择回填 ▾`
+        : `从现有图鉴词条载入回填（共 ${total} 条）▾`;
+      const optsList = matched.map(({ en, origIdx }) => {
         const isSel = Boolean(
           (activeDraftName && en.name === activeDraftName) ||
           (UI._devLoadedEntryKey && (en.id === UI._devLoadedEntryKey || en.codexId === UI._devLoadedEntryKey || en.name === UI._devLoadedEntryKey))
         );
-        return `<option value="${idx}"${isSel ? ' selected' : ''}>${esc(en.name || en.id || `#${idx}`)}</option>`;
-      }).join('');
+        return `<option value="${origIdx}"${isSel ? ' selected' : ''}>${esc(en.name || en.id || `#${origIdx}`)}</option>`;
+      });
+      return `<option value="">${esc(headText)}</option>${optsList.join('')}`;
+    };
+
+    const loadOptsHtml = buildLoadEntryOptionsHtml(curSearch);
 
     const customTabsHtml = customDomains.map(d => {
       let meta = {};
@@ -288,7 +393,28 @@ function createDevStudioController(ctx) {
         <button type="button" class="aw-chip ${activeDomain === '__manifest__' ? 'aw-chip--on' : ''}" data-aw-dev-domain="__manifest__">＋ 新建/管理图鉴域</button>
       </div>
       <div class="aw-dev-json-bar">
-        <select class="aw-dev-sel aw-dev-load-sel" data-aw-dev-load-entry="1">${loadOptsHtml}</select>
+        <div class="aw-dev-load-group" data-aw-dev-load-group="1">
+          <div class="aw-dev-load-search-wrap">
+            <input
+              type="text"
+              class="aw-codex-search aw-dev-load-search"
+              data-aw-dev-load-search="1"
+              value="${esc(curSearch)}"
+              placeholder="${esc(searchPlaceholder)}"
+              aria-label="筛选当前域可载入词条"
+              autocomplete="off"
+            >
+            <button
+              type="button"
+              class="aw-dev-load-clear"
+              data-aw-dev-load-clear="1"
+              title="清空筛选"
+              aria-label="清空词条筛选"
+              style="${curSearch ? '' : 'display:none'}"
+            >×</button>
+          </div>
+          <select class="aw-dev-sel aw-dev-load-sel" data-aw-dev-load-entry="1">${loadOptsHtml}</select>
+        </div>
         <button type="button" class="aw-btn aw-btn--mini" data-aw-dev-export-json="1">📤 一键导出标准世界书 .json</button>
         <button type="button" class="aw-btn aw-btn--mini ${UI.devImportOpen ? 'aw-btn--active' : ''}" data-aw-dev-import-toggle="1">📥 导入世界书 JSON 回填</button>
       </div>
@@ -340,12 +466,65 @@ function createDevStudioController(ctx) {
     });
 
     const loadSel = topbarDiv.querySelector('[data-aw-dev-load-entry="1"]');
+    const loadSearchInp = topbarDiv.querySelector('[data-aw-dev-load-search="1"]');
+    const loadClearBtn = topbarDiv.querySelector('[data-aw-dev-load-clear="1"]');
+
+    const refreshLoadEntrySelect = nextQuery => {
+      const qStr = String(nextQuery != null ? nextQuery : '');
+      ensureStudioLoadSearchMap(UI)[activeDomain] = qStr;
+      if (loadSel) {
+        loadSel.innerHTML = buildLoadEntryOptionsHtml(qStr);
+      }
+      if (loadClearBtn && loadClearBtn.style) {
+        loadClearBtn.style.display = qStr ? '' : 'none';
+      }
+    };
+
+    if (loadSearchInp) {
+      let loadSearchComposing = false;
+      loadSearchInp.addEventListener('compositionstart', () => {
+        loadSearchComposing = true;
+      });
+      loadSearchInp.addEventListener('compositionend', () => {
+        loadSearchComposing = false;
+        refreshLoadEntrySelect(loadSearchInp.value || '');
+      });
+      const handleLoadSearch = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        if (loadSearchComposing || (ev && ev.isComposing)) return;
+        refreshLoadEntrySelect(loadSearchInp.value || '');
+      };
+      loadSearchInp.oninput = handleLoadSearch;
+      loadSearchInp.addEventListener('keydown', ev => {
+        if (ev && ev.key === 'Escape' && loadSearchInp.value) {
+          if (ev.preventDefault) ev.preventDefault();
+          if (ev.stopPropagation) ev.stopPropagation();
+          loadSearchInp.value = '';
+          refreshLoadEntrySelect('');
+        }
+      });
+    }
+
+    if (loadClearBtn) {
+      loadClearBtn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        if (loadSearchInp) loadSearchInp.value = '';
+        refreshLoadEntrySelect('');
+        if (loadSearchInp && typeof loadSearchInp.focus === 'function') loadSearchInp.focus();
+      };
+    }
+
     if (loadSel) {
       loadSel.onchange = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
-        const idx = Number(loadSel.value);
-        if (!Number.isFinite(idx) || idx < 0 || idx >= loadEntries.length) return;
-        hydrateEntryIntoDomain(activeDomain, loadEntries[idx]);
+        const rawVal = String(loadSel.value != null ? loadSel.value : '').trim();
+        if (!rawVal) return;
+        const idx = Number(rawVal);
+        if (!Number.isInteger(idx) || idx < 0 || idx >= loadEntries.length) return;
+        const picked = loadEntries[idx];
+        if (!picked) return;
+        UI._devLoadedEntryKey = String(picked.id || picked.codexId || picked.name || '');
+        hydrateEntryIntoDomain(activeDomain, picked);
         rebuildStudio();
       };
     }

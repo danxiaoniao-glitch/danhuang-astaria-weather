@@ -10,6 +10,9 @@ const {
 } = require('./studioShared');
 const { REGIONS } = require('../../regions');
 const { readLoreDossier } = require('../../loreScanner');
+const { readAstariaRuleBlock } = require('../../weatherRuleEngine');
+
+const PHENO_SLOT_MAX = 155;
 
 const PHENO_STUDIO_SEASONS = ['初春', '盛夏', '金秋', '寒冬', '全年'];
 const PHENO_STUDIO_VALENCES = [
@@ -39,12 +42,98 @@ const PHENO_STUDIO_SECONDARY_TRENDS = [
   ['失衡', '生态失衡']
 ];
 const PHENO_STUDIO_SEVERITIES = ['极轻度', '轻度', '中度', '剧烈', '极端剧烈'];
+const PHENO_DEFAULT_WEIGHT_BY_SEVERITY = {
+  '极轻度': 1.25,
+  '轻度': 1,
+  '中度': 0.75,
+  '剧烈': 0.45,
+  '极端剧烈': 0.08,
+  '极度剧烈': 0.08
+};
+
+function createDefaultPhenologyRuleUi() {
+  return {
+    slots: {
+      heat: { enabled: false, min: 0, max: 45 },
+      cold: { enabled: false, min: 0, max: 45 },
+      drought: { enabled: false, min: 0, max: 45 },
+      mana: { enabled: false, min: 0, max: 45 },
+      imbalance: { enabled: false, min: 0, max: 45 }
+    },
+    weight: ''
+  };
+}
 
 function createPhenologyStudioPlugin(deps) {
   const { getUI, getOpts, syncSavedEntryToCodex, setActiveStatus } = deps;
 
+  function ensurePhenologyRuleUi(pf) {
+    if (!pf._ruleUi || typeof pf._ruleUi !== 'object') {
+      pf._ruleUi = createDefaultPhenologyRuleUi();
+    }
+    if (!pf._ruleUi.slots || typeof pf._ruleUi.slots !== 'object') {
+      pf._ruleUi.slots = createDefaultPhenologyRuleUi().slots;
+    }
+    PHENO_STUDIO_SLOTS.forEach(([sid]) => {
+      const cur = pf._ruleUi.slots[sid];
+      if (!cur || typeof cur !== 'object') {
+        pf._ruleUi.slots[sid] = { enabled: false, min: 0, max: 45 };
+      } else {
+        const lo = studioClampNum(cur.min, 0, PHENO_SLOT_MAX - 1, 0);
+        const hi = studioClampNum(cur.max, lo + 1, PHENO_SLOT_MAX, 45);
+        cur.enabled = Boolean(cur.enabled);
+        cur.min = lo;
+        cur.max = hi;
+      }
+    });
+    if (pf._ruleUi.weight == null) pf._ruleUi.weight = '';
+    if (!pf._preservedRuleBase || typeof pf._preservedRuleBase !== 'object') {
+      pf._preservedRuleBase = {};
+    }
+    return pf._ruleUi;
+  }
+
+  function countEnabledRuleSlots(pf) {
+    const r = ensurePhenologyRuleUi(pf);
+    return PHENO_STUDIO_SLOTS.reduce((acc, [sid]) => acc + (r.slots[sid] && r.slots[sid].enabled ? 1 : 0), 0);
+  }
+
+  function seedPhenoRuleSlotsFromQuickChips(pf, enableMatched) {
+    const r = ensurePhenologyRuleUi(pf);
+    const mainPair = PHENO_STUDIO_SLOTS.find(([, lbl]) =>
+      lbl === pf.slotLabel || (lbl === '生态失衡' && pf.slotLabel === '失衡')
+    ) || ['mana', '魔力'];
+    const mainId = mainPair[0];
+    const stg = String(pf.stage || '低平稳定');
+    const mainRange = (/高|积压|爆发/.test(stg))
+      ? [88, PHENO_SLOT_MAX]
+      : ((/中|渐浓/.test(stg)) ? [45, 88] : [0, 45]);
+
+    const sec = String(pf.secondaryTrend || '').trim();
+    const isStableAll = sec.startsWith('平稳');
+    const secPair = !isStableAll && sec
+      ? PHENO_STUDIO_SLOTS.find(([, lbl]) => sec.startsWith(lbl) || (lbl === '生态失衡' && sec.startsWith('失衡')))
+      : null;
+    const secId = secPair ? secPair[0] : '';
+
+    PHENO_STUDIO_SLOTS.forEach(([sid]) => {
+      if (sid === mainId) {
+        r.slots[sid] = { enabled: Boolean(enableMatched), min: mainRange[0], max: mainRange[1] };
+      } else if (isStableAll) {
+        r.slots[sid] = { enabled: Boolean(enableMatched), min: 0, max: sid === 'imbalance' ? 38 : 55 };
+      } else if (sid === secId) {
+        const secRange = /低谷/.test(sec)
+          ? [0, 35]
+          : (/温和/.test(sec) ? [25, 65] : [mainRange[0] >= 88 ? 55 : 45, PHENO_SLOT_MAX]);
+        r.slots[sid] = { enabled: Boolean(enableMatched), min: secRange[0], max: secRange[1] };
+      } else {
+        r.slots[sid] = { enabled: false, min: 0, max: 45 };
+      }
+    });
+  }
+
   function createDefaultPhenologyForm(baseBook) {
-    return {
+    const pf = {
       bookMode: (baseBook && baseBook.bookMode) || 'existing',
       targetBook: (baseBook && baseBook.targetBook) || '',
       newBookName: (baseBook && baseBook.newBookName) || '《阿斯塔利亚世界现象拓展》',
@@ -65,17 +154,64 @@ function createPhenologyStudioPlugin(deps) {
       quote: '',
       scene: '',
       hook: '',
-      statusMsg: ''
+      statusMsg: '',
+      _ruleUi: createDefaultPhenologyRuleUi(),
+      _preservedRuleBase: {}
     };
+    seedPhenoRuleSlotsFromQuickChips(pf, false);
+    return pf;
   }
 
   function ensureDraft() {
     const UI = getUI();
     if (!UI.devPhenologyForm) UI.devPhenologyForm = createDefaultPhenologyForm(UI.devForm);
+    ensurePhenologyRuleUi(UI.devPhenologyForm);
     if (!UI.devPhenoSimSlots) {
       UI.devPhenoSimSlots = { heat: 52, cold: 30, drought: 25, mana: 55, imbalance: 20 };
     }
     return UI.devPhenologyForm;
+  }
+
+  function buildPhenologyRule(pf) {
+    const r = ensurePhenologyRuleUi(pf);
+    const base = (pf._preservedRuleBase && typeof pf._preservedRuleBase === 'object')
+      ? Object.assign({}, pf._preservedRuleBase)
+      : {};
+    delete base.slotGates;
+    delete base.weight;
+
+    const slotGates = [];
+    PHENO_STUDIO_SLOTS.forEach(([slotId]) => {
+      const g = r.slots[slotId];
+      if (!g || !g.enabled) return;
+      const lo = studioClampNum(g.min, 0, PHENO_SLOT_MAX - 1, 0);
+      const hi = studioClampNum(g.max, lo + 1, PHENO_SLOT_MAX, PHENO_SLOT_MAX);
+      if (hi >= PHENO_SLOT_MAX) {
+        slotGates.push({
+          slot: slotId,
+          stage: lo >= 88 ? 'high' : 'custom',
+          min: lo
+        });
+      } else {
+        slotGates.push({
+          slot: slotId,
+          stage: hi <= 45 ? 'low' : (lo >= 88 ? 'high' : 'custom'),
+          min: lo,
+          max: hi
+        });
+      }
+    });
+    if (slotGates.length > 0) {
+      base.slotGates = slotGates;
+    }
+
+    const rawW = String(r.weight != null ? r.weight : '').trim();
+    const numW = rawW === '' ? NaN : Number(rawW);
+    if (Number.isFinite(numW) && numW > 0) {
+      base.weight = numW;
+    }
+
+    return Object.keys(base).length > 0 ? base : undefined;
   }
 
   function buildPayload(pf, forEval) {
@@ -112,7 +248,7 @@ function createPhenologyStudioPlugin(deps) {
     fields['时令倾向'] = String(pf.seasonCustomText || pf.season || '全年').trim();
     fields['景象'] = String(pf.scene || '').trim() || (forEval ? '微光浮尘在风口缓缓盘旋，草叶凝出细碎露珠。' : '');
     fields['叙事钩子'] = String(pf.hook || '').trim();
-    return {
+    const out = {
       bookMode: pf.bookMode,
       targetBook: pf.targetBook,
       newBookName: pf.newBookName,
@@ -121,6 +257,11 @@ function createPhenologyStudioPlugin(deps) {
       comment: `[DLC][现象][${cleanName || '未命名现象'}]`,
       fields
     };
+    const ruleObj = buildPhenologyRule(pf);
+    if (ruleObj) {
+      out.rule = ruleObj;
+    }
+    return out;
   }
 
   function applyEntryToDraft(entry) {
@@ -147,6 +288,8 @@ function createPhenologyStudioPlugin(deps) {
     pf.quote = '';
     pf.scene = '';
     pf.hook = '';
+    pf._ruleUi = createDefaultPhenologyRuleUi();
+    pf._preservedRuleBase = {};
 
     const rawBody = entry.body || entry.content || '';
     const dossier = rawBody
@@ -287,10 +430,66 @@ function createPhenologyStudioPlugin(deps) {
       pf.allRegions = false;
       pf.regionIds = regIds;
     }
+
+    // Step 1 default: pre-position slider cursors from quick chips (all disabled)
+    seedPhenoRuleSlotsFromQuickChips(pf, false);
+
+    // Step 2 (Highest Priority): explicit <%# astaria-phenology-rules:v1 %> rule block
+    const rawFullContent = (entry.rawEntry && entry.rawEntry.content) || entry.content || entry.body || '';
+    const explicitRule = (entry.explicitRule && typeof entry.explicitRule === 'object')
+      ? entry.explicitRule
+      : (readAstariaRuleBlock(rawFullContent, 'phenology-rules') || {});
+    const preservedBase = {};
+    Object.keys(explicitRule).forEach(k => {
+      if (k !== 'slotGates' && k !== 'weight') {
+        preservedBase[k] = explicitRule[k];
+      }
+    });
+    pf._preservedRuleBase = preservedBase;
+
+    if (Array.isArray(explicitRule.slotGates) && explicitRule.slotGates.length > 0) {
+      PHENO_STUDIO_SLOTS.forEach(([sid]) => {
+        pf._ruleUi.slots[sid].enabled = false;
+      });
+      const stageDefRange = {
+        low: [45, 65],
+        mid: [65, 88],
+        high: [88, PHENO_SLOT_MAX],
+        stable: [0, 55],
+        trough: [0, 35],
+        gentle: [25, 65]
+      };
+      explicitRule.slotGates.forEach((g, idx) => {
+        if (!g || !g.slot || !pf._ruleUi.slots[g.slot]) return;
+        const defPair = stageDefRange[g.stage] || [0, PHENO_SLOT_MAX];
+        const lo = studioClampNum(g.min != null ? g.min : defPair[0], 0, PHENO_SLOT_MAX - 1, 0);
+        const rawMax = g.max != null ? g.max : defPair[1];
+        const hi = (!Number.isFinite(Number(rawMax)) || Number(rawMax) >= PHENO_SLOT_MAX)
+          ? PHENO_SLOT_MAX
+          : studioClampNum(rawMax, lo + 1, PHENO_SLOT_MAX, PHENO_SLOT_MAX);
+        pf._ruleUi.slots[g.slot] = { enabled: true, min: lo, max: hi };
+        if (idx === 0) {
+          const slotFound = PHENO_STUDIO_SLOTS.find(([sid]) => sid === g.slot);
+          if (slotFound) pf.slotLabel = slotFound[1];
+          if (!rawTiming) {
+            pf.stage = lo >= 88 ? '积压爆发' : (lo >= 45 || hi > 45 ? '趋势渐浓' : '低平稳定');
+          }
+        }
+      });
+      const UI = getUI();
+      UI.devPhenoRuleBoxOpen = true;
+    }
+
+    const rawExplicitWeight = explicitRule.weight != null
+      ? explicitRule.weight
+      : (entry.rawEntry && entry.rawEntry.weight != null ? entry.rawEntry.weight : fd['稀有权重']);
+    const numExplicitWeight = (rawExplicitWeight !== '' && rawExplicitWeight != null) ? Number(rawExplicitWeight) : NaN;
+    pf._ruleUi.weight = (Number.isFinite(numExplicitWeight) && numExplicitWeight > 0) ? String(numExplicitWeight) : '';
+
     return pf;
   }
 
-  const PHENOLOGY_SCHEMA = [
+  const PHENOLOGY_UPPER_SCHEMA = [
     { key: 'name', type: 'text', label: '现象名称', placeholder: '如：霜叶初凝', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-p-inp="name"' },
     {
       type: 'region-select',
@@ -309,11 +508,220 @@ function createPhenologyStudioPlugin(deps) {
     { key: 'slotLabel', type: 'chip-select', label: '维度 4 · 显现时机与关联趋势（主趋势五槽 × 三阶时机）', options: PHENO_STUDIO_SLOTS.map(([, lbl]) => [lbl, lbl]), chipAttr: 'data-aw-dev-p-slot' },
     { key: 'stage', type: 'chip-select', bareChips: true, options: PHENO_STUDIO_STAGES, chipAttr: 'data-aw-dev-p-stage' },
     { key: 'secondaryTrend', type: 'chip-select', label: '副趋势（可选，组合多槽或其余四槽平稳条件）', options: PHENO_STUDIO_SECONDARY_TRENDS, chipAttr: 'data-aw-dev-p-sectrend' },
-    { key: 'severity', type: 'chip-select', label: '维度 5 · 现象烈度（五档）', options: PHENO_STUDIO_SEVERITIES, chipAttr: 'data-aw-dev-p-severity' },
+    { key: 'severity', type: 'chip-select', label: '维度 5 · 现象烈度（五档）', options: PHENO_STUDIO_SEVERITIES, chipAttr: 'data-aw-dev-p-severity' }
+  ];
+
+  const PHENOLOGY_LOWER_SCHEMA = [
     { key: 'note', type: 'textarea', label: '旅人手记（第一视角见闻，不进正文提示词、仅作图鉴展示）', placeholder: '第一视角旅途见闻（仅在图鉴展示，不进正文提示词）…', rowClass: 'aw-dev-row', controlClass: 'aw-dev-ta', extraAttrs: 'data-aw-dev-p-ta="note"' },
     { key: 'scene', type: 'textarea', label: '景象描写', placeholder: '田野、市集或草木呈现的现象风貌…', rowClass: 'aw-dev-row', controlClass: 'aw-dev-ta', extraAttrs: 'data-aw-dev-p-ta="scene"' },
     { key: 'hook', type: 'textarea', label: '叙事钩子', placeholder: '旅人或当地居民的反应与行动…', rowClass: 'aw-dev-row', controlClass: 'aw-dev-ta', extraAttrs: 'data-aw-dev-p-ta="hook"' }
   ];
+
+  const PHENOLOGY_SCHEMA = [...PHENOLOGY_UPPER_SCHEMA, ...PHENOLOGY_LOWER_SCHEMA];
+
+  function formatGateRangeLabel(slotLabel, g, enabledCount) {
+    if (g && g.enabled) {
+      return g.max >= PHENO_SLOT_MAX
+        ? `${slotLabel} [${g.min}..${PHENO_SLOT_MAX}+)`
+        : `${slotLabel} [${g.min}..${g.max})`;
+    }
+    return `${slotLabel} ${enabledCount > 0 ? '[不限]' : '[随上方]'}`;
+  }
+
+  function renderPhenologyRuleBoxHtml(pf, UI) {
+    const r = ensurePhenologyRuleUi(pf);
+    const enabledCount = countEnabledRuleSlots(pf);
+    const isOpen = UI.devPhenoRuleBoxOpen !== false;
+    const modeText = enabledCount > 0
+      ? `⚡ 已启用 ${enabledCount} 槽精确门控（未勾选槽位视为「不限 0..∞」）`
+      : '当前未启用显式槽位覆盖（默认按上方维度 4 快捷档解析）';
+    const curSeverityDefaultWeight = PHENO_DEFAULT_WEIGHT_BY_SEVERITY[pf.severity] ?? 0.75;
+
+    const rowsHtml = PHENO_STUDIO_SLOTS.map(([slotId, slotLabel]) => {
+      const g = r.slots[slotId] || { enabled: false, min: 0, max: 45 };
+      const lblTxt = formatGateRangeLabel(slotLabel, g, enabledCount);
+      return `<div class="aw-dev-range-row aw-dev-range-row--pheno ${g.enabled ? '' : 'is-disabled'}" data-aw-dev-p-gate-row="${slotId}">
+        <label class="aw-dev-gate-chk">
+          <input type="checkbox" data-aw-dev-p-gate-flag="${slotId}" ${g.enabled ? 'checked' : ''}>
+          <span data-aw-dev-p-gate-lbl="${slotId}">${esc(lblTxt)}</span>
+        </label>
+        <input type="number" class="aw-dev-range-num" min="0" max="${PHENO_SLOT_MAX - 1}" step="1" value="${g.min}" data-aw-dev-p-gate-num-min="${slotId}" aria-label="${esc(slotLabel)}下限">
+        <input type="range" class="aw-slider" min="0" max="${PHENO_SLOT_MAX}" value="${g.min}" data-aw-dev-p-gate-min="${slotId}">
+        <input type="range" class="aw-slider" min="0" max="${PHENO_SLOT_MAX}" value="${g.max}" data-aw-dev-p-gate-max="${slotId}">
+        <input type="number" class="aw-dev-range-num" min="1" max="${PHENO_SLOT_MAX}" step="1" value="${g.max}" data-aw-dev-p-gate-num-max="${slotId}" aria-label="${esc(slotLabel)}上限(155为不封顶)">
+      </div>`;
+    }).join('');
+
+    return `<details class="aw-dev-rule-box" data-aw-dev-p-rulebox="1"${isOpen ? ' open' : ''}>
+      <summary>⚙ 显式五槽门控与单卡权重（实时同步写入 &lt;%# astaria-phenology-rules:v1 %&gt;）</summary>
+      <div class="aw-dev-rule-body">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
+          <span class="aw-note-muted" data-aw-dev-p-rule-mode="1">${esc(modeText)}</span>
+          <div class="aw-chip-row">
+            <button type="button" class="aw-chip" data-aw-dev-p-seed-gates="1">⇄ 按上方快捷档带入初值</button>
+            <button type="button" class="aw-chip" data-aw-dev-p-clear-gates="1">↺ 清空显式门控</button>
+          </div>
+        </div>
+        <div class="aw-dev-range-grid" data-aw-dev-p-gate-grid="1">${rowsHtml}</div>
+        <div class="aw-dev-row" style="margin-top:2px">
+          <label>单卡基础权重 weight（可选，写入 rule.weight；留空按现象烈度默认底权结算）</label>
+          <div style="display:grid;grid-template-columns:150px 1fr;gap:8px;align-items:center">
+            <input type="number" class="aw-dev-inp" min="0.01" max="20" step="0.01"
+              placeholder="留空默认 (${curSeverityDefaultWeight})"
+              value="${esc(String(r.weight || ''))}"
+              data-aw-dev-p-weight="1">
+            <span class="aw-note-muted" data-aw-dev-p-weight-hint="1">
+              默认底权对照：极轻 1.25 · 轻度 1 · 中度 0.75 · 剧烈 0.45 · <b>极端剧烈 0.08</b>（155 顶格代表不封上限 ∞）
+            </span>
+          </div>
+        </div>
+      </div>
+    </details>`;
+  }
+
+  function syncPhenoRuleBoxDom(formDiv, pf, activeControl) {
+    if (!formDiv || typeof formDiv.querySelector !== 'function') return;
+    const r = ensurePhenologyRuleUi(pf);
+    const enabledCount = countEnabledRuleSlots(pf);
+    const modeEl = formDiv.querySelector('[data-aw-dev-p-rule-mode="1"]');
+    if (modeEl) {
+      modeEl.textContent = enabledCount > 0
+        ? `⚡ 已启用 ${enabledCount} 槽精确门控（未勾选槽位视为「不限 0..∞」）`
+        : '当前未启用显式槽位覆盖（默认按上方维度 4 快捷档解析）';
+    }
+    PHENO_STUDIO_SLOTS.forEach(([slotId, slotLabel]) => {
+      const g = r.slots[slotId];
+      if (!g) return;
+      const rowEl = formDiv.querySelector(`[data-aw-dev-p-gate-row="${slotId}"]`);
+      if (rowEl && rowEl.classList) {
+        if (g.enabled) rowEl.classList.remove('is-disabled');
+        else rowEl.classList.add('is-disabled');
+      }
+      const flagEl = formDiv.querySelector(`[data-aw-dev-p-gate-flag="${slotId}"]`);
+      if (flagEl) flagEl.checked = Boolean(g.enabled);
+      const lblEl = formDiv.querySelector(`[data-aw-dev-p-gate-lbl="${slotId}"]`);
+      if (lblEl) lblEl.textContent = formatGateRangeLabel(slotLabel, g, enabledCount);
+
+      const nMin = formDiv.querySelector(`[data-aw-dev-p-gate-num-min="${slotId}"]`);
+      if (nMin && (nMin !== activeControl || Number(nMin.value) !== g.min)) nMin.value = String(g.min);
+      const sMin = formDiv.querySelector(`[data-aw-dev-p-gate-min="${slotId}"]`);
+      if (sMin && (sMin !== activeControl || Number(sMin.value) !== g.min)) sMin.value = String(g.min);
+      const sMax = formDiv.querySelector(`[data-aw-dev-p-gate-max="${slotId}"]`);
+      if (sMax && (sMax !== activeControl || Number(sMax.value) !== g.max)) sMax.value = String(g.max);
+      const nMax = formDiv.querySelector(`[data-aw-dev-p-gate-num-max="${slotId}"]`);
+      if (nMax && (nMax !== activeControl || Number(nMax.value) !== g.max)) nMax.value = String(g.max);
+    });
+    const wInp = formDiv.querySelector('[data-aw-dev-p-weight="1"]');
+    if (wInp) {
+      const defW = PHENO_DEFAULT_WEIGHT_BY_SEVERITY[pf.severity] ?? 0.75;
+      if (typeof wInp.setAttribute === 'function') wInp.setAttribute('placeholder', `留空默认 (${defW})`);
+      wInp.placeholder = `留空默认 (${defW})`;
+      if (wInp !== activeControl && wInp.value !== String(r.weight || '')) {
+        wInp.value = String(r.weight || '');
+      }
+    }
+  }
+
+  function bindPhenologyRuleBoxEvents(formDiv, previewDiv, pf) {
+    if (!formDiv || typeof formDiv.querySelector !== 'function') return;
+    const UI = getUI();
+    const r = ensurePhenologyRuleUi(pf);
+
+    const ruleBox = formDiv.querySelector('[data-aw-dev-p-rulebox="1"]');
+    if (ruleBox && typeof ruleBox.addEventListener === 'function') {
+      ruleBox.addEventListener('toggle', () => {
+        UI.devPhenoRuleBoxOpen = Boolean(ruleBox.open);
+      });
+    }
+
+    const seedBtn = formDiv.querySelector('[data-aw-dev-p-seed-gates="1"]');
+    if (seedBtn) {
+      seedBtn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        seedPhenoRuleSlotsFromQuickChips(pf, true);
+        syncPhenoRuleBoxDom(formDiv, pf, null);
+        renderPreview(previewDiv, pf, true);
+      };
+    }
+
+    const clearBtn = formDiv.querySelector('[data-aw-dev-p-clear-gates="1"]');
+    if (clearBtn) {
+      clearBtn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        seedPhenoRuleSlotsFromQuickChips(pf, false);
+        r.weight = '';
+        syncPhenoRuleBoxDom(formDiv, pf, null);
+        renderPreview(previewDiv, pf, true);
+      };
+    }
+
+    PHENO_STUDIO_SLOTS.forEach(([slotId]) => {
+      const g = r.slots[slotId];
+      const flagEl = formDiv.querySelector(`[data-aw-dev-p-gate-flag="${slotId}"]`);
+      if (flagEl) {
+        flagEl.onchange = ev => {
+          if (ev && ev.stopPropagation) ev.stopPropagation();
+          g.enabled = Boolean(flagEl.checked);
+          syncPhenoRuleBoxDom(formDiv, pf, flagEl);
+          renderPreview(previewDiv, pf, true);
+        };
+      }
+
+      const handleMinChange = (ctrl, rawVal) => {
+        const v = studioClampNum(rawVal, 0, PHENO_SLOT_MAX - 1, 0);
+        g.enabled = true;
+        g.min = v;
+        if (g.max <= g.min) g.max = Math.min(PHENO_SLOT_MAX, g.min + 1);
+        syncPhenoRuleBoxDom(formDiv, pf, ctrl);
+        renderPreview(previewDiv, pf, true);
+      };
+
+      const handleMaxChange = (ctrl, rawVal) => {
+        const v = studioClampNum(rawVal, 1, PHENO_SLOT_MAX, PHENO_SLOT_MAX);
+        g.enabled = true;
+        g.max = v;
+        if (g.min >= g.max) g.min = Math.max(0, g.max - 1);
+        syncPhenoRuleBoxDom(formDiv, pf, ctrl);
+        renderPreview(previewDiv, pf, true);
+      };
+
+      const sMin = formDiv.querySelector(`[data-aw-dev-p-gate-min="${slotId}"]`);
+      if (sMin) {
+        const onMin = ev => { if (ev && ev.stopPropagation) ev.stopPropagation(); handleMinChange(sMin, sMin.value); };
+        sMin.oninput = onMin;
+        sMin.onchange = onMin;
+      }
+      const nMin = formDiv.querySelector(`[data-aw-dev-p-gate-num-min="${slotId}"]`);
+      if (nMin) {
+        const onNumMin = ev => { if (ev && ev.stopPropagation) ev.stopPropagation(); handleMinChange(nMin, nMin.value); };
+        nMin.oninput = onNumMin;
+        nMin.onchange = onNumMin;
+      }
+      const sMax = formDiv.querySelector(`[data-aw-dev-p-gate-max="${slotId}"]`);
+      if (sMax) {
+        const onMax = ev => { if (ev && ev.stopPropagation) ev.stopPropagation(); handleMaxChange(sMax, sMax.value); };
+        sMax.oninput = onMax;
+        sMax.onchange = onMax;
+      }
+      const nMax = formDiv.querySelector(`[data-aw-dev-p-gate-num-max="${slotId}"]`);
+      if (nMax) {
+        const onNumMax = ev => { if (ev && ev.stopPropagation) ev.stopPropagation(); handleMaxChange(nMax, nMax.value); };
+        nMax.oninput = onNumMax;
+        nMax.onchange = onNumMax;
+      }
+    });
+
+    const wInp = formDiv.querySelector('[data-aw-dev-p-weight="1"]');
+    if (wInp) {
+      const onWeight = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        r.weight = String(wInp.value != null ? wInp.value : '').trim();
+        renderPreview(previewDiv, pf, true);
+      };
+      wInp.oninput = onWeight;
+      wInp.onchange = onWeight;
+    }
+  }
 
   function renderPreview(previewEl, form, onlyDynamic) {
     const pf = form || ensureDraft();
@@ -334,7 +742,7 @@ function createPhenologyStudioPlugin(deps) {
 
     const reqSlots = new Set(((live && live.requirements) || []).map(r => r.slot));
     const gaugeDims = PHENO_STUDIO_SLOTS.map(([id, label]) => {
-      const rawV = studioClampNum(slots[id], 0, 120, 0);
+      const rawV = studioClampNum(slots[id], 0, PHENO_SLOT_MAX, 0);
       return {
         id,
         label,
@@ -358,7 +766,7 @@ function createPhenologyStudioPlugin(deps) {
     const isActive = Boolean(live && live.active);
     const reqsHtml = ((live && live.requirements) || []).map(req => {
       const slotName = (PHENO_STUDIO_SLOTS.find(x => x[0] === req.slot) || [req.slot, req.slot])[1];
-      const maxStr = req.max === Infinity ? '120+' : String(req.max);
+      const maxStr = (req.max === Infinity || req.max >= PHENO_SLOT_MAX) ? `${PHENO_SLOT_MAX}+` : String(req.max);
       return `<span class="aw-lore-chip" style="color:${req.met ? '#2f6f4e' : '#b45309'}">${req.met ? '✓' : '✕'} ${esc(slotName)} ${req.value} ∈ [${req.min}..${maxStr})</span>`;
     }).join('');
 
@@ -389,10 +797,10 @@ function createPhenologyStudioPlugin(deps) {
     }
 
     const simSlidersHtml = PHENO_STUDIO_SLOTS.map(([id, label]) => {
-      const v = studioClampNum(slots[id], 0, 120, 0);
+      const v = studioClampNum(slots[id], 0, PHENO_SLOT_MAX, 0);
       return `<div class="aw-dev-sim-row">
         <span>${esc(label)}</span>
-        <input type="range" class="aw-slider" min="0" max="120" value="${v}" data-aw-dev-sim-slot="${id}">
+        <input type="range" class="aw-slider" min="0" max="${PHENO_SLOT_MAX}" value="${v}" data-aw-dev-sim-slot="${id}">
         <b class="aw-dev-sim-val" data-aw-dev-sim-val="${id}">${v}</b>
       </div>`;
     }).join('');
@@ -400,7 +808,7 @@ function createPhenologyStudioPlugin(deps) {
     previewEl.innerHTML = `
       <div data-aw-dev-pheno-top="1">${topHtml}</div>
       <div class="aw-dev-sim-box">
-        <div class="aw-sec-label" style="margin-bottom:2px">模拟调节五槽蓄压值（拖动滑块实时验算）</div>
+        <div class="aw-sec-label" style="margin-bottom:2px">模拟调节五槽蓄压值（0..155 拖动滑块实时验算）</div>
         ${simSlidersHtml}
       </div>
       <div data-aw-dev-pheno-bottom="1">${bottomHtml}</div>
@@ -411,7 +819,7 @@ function createPhenologyStudioPlugin(deps) {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         const k = inp.getAttribute('data-aw-dev-sim-slot');
         if (k) {
-          const nextV = studioClampNum(inp.value, 0, 120, 0);
+          const nextV = studioClampNum(inp.value, 0, PHENO_SLOT_MAX, 0);
           UI.devPhenoSimSlots[k] = nextV;
           const valEl = previewEl.querySelector(`[data-aw-dev-sim-val="${k}"]`);
           if (valEl) valEl.textContent = String(nextV);
@@ -428,7 +836,7 @@ function createPhenologyStudioPlugin(deps) {
     if (!pf.note && pf.quote) pf.note = pf.quote;
     if (!pf.targetBook && books.length) pf.targetBook = books[0];
 
-    formDiv.innerHTML = `${renderStudioWorldbookSection(pf, books)}${renderSchemaFormHtml(PHENOLOGY_SCHEMA, pf)}<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:4px">
+    formDiv.innerHTML = `${renderStudioWorldbookSection(pf, books)}${renderSchemaFormHtml(PHENOLOGY_UPPER_SCHEMA, pf)}${renderPhenologyRuleBoxHtml(pf, UI)}${renderSchemaFormHtml(PHENOLOGY_LOWER_SCHEMA, pf)}<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:4px">
       <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-dev-p-save="1">💾 保存现象到所选世界书</button>
       <button type="button" class="aw-btn aw-btn--mini" data-aw-dev-p-reset="1">清空表单</button>
       <span class="aw-note-muted" data-aw-dev-status="1" style="width:100%;line-height:1.5">${esc(pf.statusMsg || '')}</span>
@@ -438,6 +846,7 @@ function createPhenologyStudioPlugin(deps) {
     syncBooksAsync(pf);
 
     bindStudioWorldbookEvents(formDiv, pf, rebuildStudio);
+    bindPhenologyRuleBoxEvents(formDiv, previewDiv, pf);
     bindSchemaFormEvents(formDiv, PHENOLOGY_SCHEMA, pf, (_vals, changedKey, meta) => {
       pf.quote = pf.note || '';
       if (changedKey === 'season') {
@@ -445,8 +854,14 @@ function createPhenologyStudioPlugin(deps) {
         const scInp = formDiv.querySelector('[data-aw-dev-p-inp="seasonCustomText"]');
         if (scInp) scInp.value = '';
       }
+      if ((changedKey === 'slotLabel' || changedKey === 'stage' || changedKey === 'secondaryTrend') && countEnabledRuleSlots(pf) === 0) {
+        seedPhenoRuleSlotsFromQuickChips(pf, false);
+        syncPhenoRuleBoxDom(formDiv, pf, null);
+      } else if (changedKey === 'severity') {
+        syncPhenoRuleBoxDom(formDiv, pf, null);
+      }
       if (meta && meta.structural) rebuildStudio();
-      else renderPreview(previewDiv, pf);
+      else renderPreview(previewDiv, pf, true);
     });
 
     const resetP = formDiv.querySelector('[data-aw-dev-p-reset="1"]');

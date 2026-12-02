@@ -2668,6 +2668,281 @@ runTest('Batch E3 :: Structural Arbitrary TravelerNote & Studio Label Preservati
   assert.ok(reParsedWeather.travelerNote.includes('雾里有钟声，切勿应答。'));
 });
 
+runTest('Batch E3 :: Studio Load Entry Search Filter', 'filters by keyword/multi-token without rebuilding shell, preserves origIdx, guards IME composition & empty value="", isolates domains, and unlocks on openAndLoadEntry', () => {
+  const doc = createMockDocument();
+  const phenoCatalog = [
+    { id: 'phenology:冬夜晴霜', name: '冬夜晴霜', categoryLabel: '中性', severityLabel: '轻度', body: '现象分类：中性\n关联趋势：主趋势：严寒\n适用大区：诺斯加德\n景象：冬夜微霜。' },
+    { id: 'phenology:沙海融化', name: '沙海融化', categoryLabel: '恶性', severityLabel: '剧烈', body: '现象分类：恶性\n关联趋势：主趋势：炽暖\n适用大区：暴风沙漠\n景象：沙海玻璃化。' },
+    { id: 'phenology:冰川消融', name: '冰川消融', categoryLabel: '恶性', severityLabel: '极端剧烈', body: '现象分类：恶性\n关联趋势：主趋势：炽暖\n适用大区：永冻冰原\n景象：万年冰壁崩塌。' },
+    { id: 'phenology:天之泪雨·平息', name: '天之泪雨·平息', categoryLabel: '中性', severityLabel: '中度', body: '现象分类：中性\n关联趋势：主趋势：魔力\n适用大区：全大陆\n景象：温润泪雨平息争端。' },
+    { id: 'phenology:天之泪雨·哀伤', name: '天之泪雨·哀伤', categoryLabel: '恶性', severityLabel: '剧烈', body: '现象分类：恶性\n关联趋势：主趋势：失衡\n适用大区：全大陆\n景象：苦涩冷雨笼罩原野。' }
+  ];
+  const weatherCatalog = [
+    { name: '暴风雪', tier: 'region', regionIds: ['nosgard'], summary: '北境暴雪', content: '自然天象-暴风雪:\n  景象: 暴雪漫天。' },
+    { name: '虚海倒影', tier: 'region', regionIds: ['augustium'], summary: '异界倒影', content: '奇幻天象-虚海倒影:\n  景象: 高空涟漪。' }
+  ];
+  const creatureCatalog = [
+    { id: 'c_1', name: '霜冠林枭', classification: '自然魔物', body: '霜冠林枭:\n  生物分类: 自然魔物' },
+    { id: 'c_2', name: '熔岩火蜥', classification: '元素生物', body: '熔岩火蜥:\n  生物分类: 元素生物' }
+  ];
+
+  const UI = { doc, codexTheme: 'journal', devActiveDomain: 'phenology' };
+  const devCtrl = createDevStudioController({
+    UI,
+    host: { document: doc },
+    opts: {
+      api: {
+        domains: {
+          list: () => [],
+          getCatalog: dom => {
+            if (dom === 'weather') return { all: weatherCatalog, enabled: weatherCatalog };
+            if (dom === 'creature') return { all: creatureCatalog, entries: creatureCatalog };
+            if (dom === 'phenology') return { all: phenoCatalog };
+            return { all: [] };
+          },
+          getEvaluatedState: dom => (dom === 'phenology' ? { entries: phenoCatalog } : null)
+        },
+        authoring: {
+          previewEntry: (_dom, p) => ({ title: p.comment || p.name, content: p.content || '' })
+        }
+      }
+    }
+  });
+
+  const bodyDiv = doc.createElement('div');
+  devCtrl.renderDevStudioPane({ bodyDiv });
+
+  const formDivRef = bodyDiv.querySelector('.aw-dev-form');
+  const searchInp = bodyDiv.querySelector('[data-aw-dev-load-search="1"]');
+  const clearBtn = bodyDiv.querySelector('[data-aw-dev-load-clear="1"]');
+  const loadSel = bodyDiv.querySelector('[data-aw-dev-load-entry="1"]');
+  assert.ok(searchInp && clearBtn && loadSel, 'renders .aw-dev-load-group with search input, clear button, and select');
+
+  // 1 & 2. Typing filters in-place without rebuilding formDiv/searchInp, preserves draft & maps origIdx
+  UI.devPhenologyForm.name = '未保存新草稿';
+  searchInp.value = '泪雨';
+  searchInp.oninput({ stopPropagation() {} });
+  assert.strictEqual(bodyDiv.querySelector('.aw-dev-form'), formDivRef, 'formDiv DOM reference is not rebuilt during search input');
+  assert.strictEqual(bodyDiv.querySelector('[data-aw-dev-load-search="1"]'), searchInp, 'searchInp DOM reference is preserved');
+  assert.strictEqual(UI.devPhenologyForm.name, '未保存新草稿', 'unsaved draft name is untouched by filtering');
+
+  const optsAfterFilter = loadSel.querySelectorAll('option');
+  assert.strictEqual(optsAfterFilter.length, 3, 'select has 1 header + 2 matched options');
+  assert.ok(optsAfterFilter[0].textContent.includes('2 / 5'), 'header option shows 2 / 5 matched count');
+  assert.strictEqual(optsAfterFilter[1].getAttribute('value'), '3', '1st matched option preserves origIdx="3"');
+  assert.strictEqual(optsAfterFilter[2].getAttribute('value'), '4', '2nd matched option preserves origIdx="4"');
+
+  // Empty value="" selection must NOT load index 0
+  loadSel.value = '';
+  loadSel.onchange({ stopPropagation() {} });
+  assert.strictEqual(UI.devPhenologyForm.name, '未保存新草稿', 'selecting value="" does not accidentally load index 0');
+
+  // Selecting value="4" loads index 4 (天之泪雨·哀伤), not index 1
+  loadSel.value = '4';
+  loadSel.onchange({ stopPropagation() {} });
+  assert.strictEqual(UI.devPhenologyForm.name, '天之泪雨·哀伤', 'selecting origIdx 4 hydrates 天之泪雨·哀伤');
+  assert.strictEqual(UI.devPhenologyForm.scene, '苦涩冷雨笼罩原野。');
+
+  // 3. Chinese IME composition guard
+  const searchInp2 = bodyDiv.querySelector('[data-aw-dev-load-search="1"]');
+  const loadSel2 = bodyDiv.querySelector('[data-aw-dev-load-entry="1"]');
+  const fireEvt = (el, type, extra) => {
+    const list = (el._listeners && el._listeners[type]) || [];
+    list.forEach(fn => fn(Object.assign({ stopPropagation() {}, preventDefault() {} }, extra)));
+  };
+  fireEvt(searchInp2, 'compositionstart');
+  searchInp2.value = 'bing';
+  searchInp2.oninput({ stopPropagation() {}, isComposing: true });
+  assert.strictEqual(loadSel2.querySelectorAll('option').length, 3, 'options do not jump during IME composition');
+  searchInp2.value = '冰';
+  fireEvt(searchInp2, 'compositionend');
+  const iceOpts = loadSel2.querySelectorAll('option');
+  assert.strictEqual(iceOpts.length, 2, 'compositionend triggers filter for 冰 (1 match + header)');
+  assert.strictEqual(iceOpts[1].getAttribute('value'), '2', '冰 matches origIdx 2 (冰川消融)');
+
+  // 4. Per-domain isolation across domain tabs
+  bodyDiv.querySelector('[data-aw-dev-domain="creature"]').onclick({ stopPropagation() {} });
+  const creatureSearchInp = bodyDiv.querySelector('[data-aw-dev-load-search="1"]');
+  const creatureSel = bodyDiv.querySelector('[data-aw-dev-load-entry="1"]');
+  assert.strictEqual(creatureSearchInp.getAttribute('value'), '', 'creature domain search starts empty');
+  assert.strictEqual(creatureSel.querySelectorAll('option').length, 3, 'creature domain shows all 2 creatures + header');
+
+  bodyDiv.querySelector('[data-aw-dev-domain="phenology"]').onclick({ stopPropagation() {} });
+  assert.strictEqual(bodyDiv.querySelector('[data-aw-dev-load-search="1"]').getAttribute('value'), '冰', 'phenology domain restores its saved search query 冰');
+
+  // 5. Empty result state + clear button & Escape recovery
+  const searchInp3 = bodyDiv.querySelector('[data-aw-dev-load-search="1"]');
+  const loadSel3 = bodyDiv.querySelector('[data-aw-dev-load-entry="1"]');
+  const clearBtn3 = bodyDiv.querySelector('[data-aw-dev-load-clear="1"]');
+  searchInp3.value = '不存在的XYZ';
+  searchInp3.oninput({ stopPropagation() {} });
+  const emptyOpts = loadSel3.querySelectorAll('option');
+  assert.strictEqual(emptyOpts.length, 1, 'empty match renders only disabled warning option');
+  assert.ok(emptyOpts[0].textContent.includes('0 / 5'), 'warning option shows 0 / 5');
+  assert.strictEqual(clearBtn3.style.display, '', 'clear button is visible when query is non-empty');
+
+  fireEvt(searchInp3, 'keydown', { key: 'Escape' });
+  assert.strictEqual(searchInp3.value, '', 'Escape clears search input value');
+  assert.strictEqual(loadSel3.querySelectorAll('option').length, 6, 'Escape restores all 5 phenology options + header');
+
+  searchInp3.value = '沙漠 剧烈';
+  searchInp3.oninput({ stopPropagation() {} });
+  assert.strictEqual(loadSel3.querySelectorAll('option').length, 2, 'multi-token AND query matches 沙海融化');
+  clearBtn3.onclick({ stopPropagation() {} });
+  assert.strictEqual(loadSel3.querySelectorAll('option').length, 6, 'clicking clear button restores all options');
+
+  // 6. openAndLoadEntry auto-unlocks mismatched domain filter
+  UI.devLoadSearchByDomain.weather = '暴雪';
+  devCtrl.openAndLoadEntry('weather', '虚海倒影');
+  devCtrl.renderDevStudioPane({ bodyDiv });
+  assert.strictEqual(UI.devLoadSearchByDomain.weather, '', 'openAndLoadEntry clears incompatible weather search filter');
+  const weatherSelOpts = bodyDiv.querySelector('[data-aw-dev-load-entry="1"]').querySelectorAll('option');
+  assert.strictEqual(weatherSelOpts.length, 3, 'all weather options are visible after openAndLoadEntry unlock');
+});
+
+runTest('Batch E3 :: Phenology Studio 5-Slot Explicit Gates, Weight & 0..155 Sandbox', 'supports dual sliders/number inputs 0..155, single-card weight, lossless explicitRule hydration with travelerNoteLabel, pure-text zero pollution, and in-place DOM updates', () => {
+  const { createAuthoringRegistry } = require('../src/authoringRegistry');
+  const { parsePhenomenaEntries } = require('../src/phenologyRuleEngine');
+  const { computeWorldWeather } = require('../src/engine');
+  const snap = computeWorldWeather({ seed: 'regression', worldLocation: '诺斯加德-白港' });
+  const authoring = createAuthoringRegistry({}, () => {}, () => snap, () => null);
+
+  const doc = createMockDocument();
+  const UI = {
+    doc,
+    codexTheme: 'journal',
+    devActiveDomain: 'phenology',
+    devPhenoSimSlots: { heat: 132, cold: 40, drought: 25, mana: 80, imbalance: 20 }
+  };
+  let savedPayload = null;
+  const devCtrl = createDevStudioController({
+    UI,
+    host: { document: doc },
+    opts: {
+      api: {
+        domains: { list: () => [] },
+        authoring: {
+          previewEntry: (dom, p) => authoring.previewEntry(dom, p),
+          evaluateDraftLive: (dom, p, opt) => authoring.evaluateDraftLive(dom, p, opt),
+          saveEntry: (_dom, p) => {
+            savedPayload = p;
+            return { ok: true, replaced: false, entryName: p.name, bookName: '现象测试书' };
+          }
+        }
+      }
+    }
+  });
+
+  // 4. Pure-text legacy entry zero-pollution check first
+  const legacyEntry = parsePhenomenaEntries([{
+    comment: '[DLC][现象][借势的炉火]',
+    content: [
+      '旅人手记：“炉火借着暖流蹿得老高。”',
+      '现象分类：良性',
+      '显现时机：趋势渐浓',
+      '现象烈度：轻度',
+      '关联趋势：主趋势：炽暖',
+      '适用大区：全大陆',
+      '适用子区：适用大区全境',
+      '时令倾向：全年',
+      '景象：工坊炉火格外旺盛。',
+      '叙事钩子：铁匠铺效率倍增。'
+    ].join('\n')
+  }])[0];
+  devCtrl.applyEntryToPhenologyDraft(legacyEntry);
+  const bodyDiv = doc.createElement('div');
+  devCtrl.renderDevStudioPane({ bodyDiv });
+  bodyDiv.querySelector('[data-aw-dev-p-save="1"]').onclick({ stopPropagation() {} });
+  assert.strictEqual(savedPayload.rule, undefined, 'pure-text entry without explicit edits does not emit payload.rule');
+  assert.ok(!bodyDiv.querySelector('.aw-dev-raw').textContent.includes('astaria-phenology-rules:v1'), 'raw preview has no <%# astaria-phenology-rules:v1 %> tail for pure-text entry');
+
+  // 1, 2 & 5. Dual sliders / number inputs + weight + 0..155 sandbox + zero focus loss
+  const heatNumMin = bodyDiv.querySelector('[data-aw-dev-p-gate-num-min="heat"]');
+  const heatSliderMax = bodyDiv.querySelector('[data-aw-dev-p-gate-max="heat"]');
+  const coldNumMin = bodyDiv.querySelector('[data-aw-dev-p-gate-num-min="cold"]');
+  const coldNumMax = bodyDiv.querySelector('[data-aw-dev-p-gate-num-max="cold"]');
+  const weightInp = bodyDiv.querySelector('[data-aw-dev-p-weight="1"]');
+  assert.ok(heatNumMin && heatSliderMax && coldNumMin && coldNumMax && weightInp, 'phenology rule box renders 5-slot number/slider controls and weight input');
+
+  heatNumMin.value = '98';
+  heatNumMin.oninput({ stopPropagation() {} });
+  heatSliderMax.value = '155';
+  heatSliderMax.oninput({ stopPropagation() {} });
+
+  coldNumMin.value = '0';
+  coldNumMin.oninput({ stopPropagation() {} });
+  coldNumMax.value = '55';
+  coldNumMax.oninput({ stopPropagation() {} });
+
+  weightInp.value = '0.06';
+  weightInp.oninput({ stopPropagation() {} });
+
+  // Verify DOM references did not rebuild on input (zero focus loss)
+  assert.strictEqual(bodyDiv.querySelector('[data-aw-dev-p-gate-num-min="heat"]'), heatNumMin, 'heat number input reference preserved across oninput');
+  assert.strictEqual(bodyDiv.querySelector('[data-aw-dev-p-weight="1"]'), weightInp, 'weight input reference preserved across oninput');
+  assert.ok(bodyDiv.querySelector('[data-aw-dev-p-gate-lbl="heat"]').textContent.includes('[98..155+)'), 'heat label displays [98..155+)');
+  assert.ok(bodyDiv.querySelector('[data-aw-dev-p-gate-lbl="cold"]').textContent.includes('[0..55)'), 'cold label displays [0..55)');
+
+  bodyDiv.querySelector('[data-aw-dev-p-save="1"]').onclick({ stopPropagation() {} });
+  assert.ok(savedPayload.rule, 'explicit slot edits produce payload.rule');
+  assert.strictEqual(savedPayload.rule.weight, 0.06, 'payload.rule.weight equals 0.06');
+  assert.deepStrictEqual(savedPayload.rule.slotGates, [
+    { slot: 'heat', stage: 'high', min: 98 },
+    { slot: 'cold', stage: 'custom', min: 0, max: 55 }
+  ], 'slotGates omits max when 155 and uses stage custom for [0..55)');
+  assert.ok(bodyDiv.querySelector('.aw-dev-raw').textContent.includes('astaria-phenology-rules:v1'), 'raw preview includes <%# astaria-phenology-rules:v1 %>');
+
+  // Check 0..155 supercritical sandbox activation (heat=132 in [98..155+), cold=40 in [0..55))
+  const badgeActive = bodyDiv.querySelector('[data-aw-dev-pheno-active]');
+  assert.strictEqual(badgeActive.getAttribute('data-aw-dev-pheno-active'), '1', 'sandbox lights up active badge at supercritical heat=132 & cold=40');
+  assert.ok(bodyDiv.querySelector('.aw-dev-preview').textContent.includes('0.06'), 'sandbox preview reflects custom baseWeight 0.06');
+
+  const coldSimSlider = bodyDiv.querySelector('[data-aw-dev-sim-slot="cold"]');
+  coldSimSlider.value = '60';
+  coldSimSlider.oninput({ stopPropagation() {} });
+  assert.strictEqual(bodyDiv.querySelector('[data-aw-dev-pheno-active]').getAttribute('data-aw-dev-pheno-active'), '0', 'sliding cold to 60 (>=55) immediately deactivates sandbox badge');
+
+  // 3. Lossless hydration of entry with explicitRule + custom travelerNoteLabel + preserved extra rule keys
+  const parsedExplicitEntry = parsePhenomenaEntries([{
+    comment: '[DLC][现象][星渊夜涌]',
+    content: [
+      '未知留名：“测试引言手记”',
+      '现象分类：中性',
+      '显现时机：趋势渐浓',
+      '现象烈度：剧烈',
+      '关联趋势：主趋势：魔力',
+      '适用大区：全大陆',
+      '适用子区：适用大区全境',
+      '时令倾向：全年',
+      '景象：夜色中魔力如潮水暗涌。',
+      '叙事钩子：夜行者感知倍增。',
+      '<%# astaria-phenology-rules:v1',
+      JSON.stringify({
+        nightOnly: true,
+        slotGates: [{ slot: 'mana', stage: 'custom', min: 70, max: 95 }],
+        weight: 0.12
+      }, null, 2),
+      '%>'
+    ].join('\n')
+  }])[0];
+
+  const hydratedExplicit = devCtrl.applyEntryToPhenologyDraft(parsedExplicitEntry);
+  assert.strictEqual(hydratedExplicit.travelerNoteLabel, '未知留名', 'preserves arbitrary travelerNoteLabel 未知留名');
+  assert.strictEqual(hydratedExplicit.note, '测试引言手记', 'hydrates note text');
+  assert.strictEqual(hydratedExplicit._ruleUi.slots.mana.enabled, true, 'mana slot enabled from explicitRule');
+  assert.strictEqual(hydratedExplicit._ruleUi.slots.mana.min, 70, 'mana min=70 not overwritten by 趋势渐浓 text');
+  assert.strictEqual(hydratedExplicit._ruleUi.slots.mana.max, 95, 'mana max=95 not overwritten by 趋势渐浓 text');
+  assert.strictEqual(hydratedExplicit._ruleUi.slots.heat.enabled, false, 'other 4 slots remain disabled');
+  assert.strictEqual(hydratedExplicit._ruleUi.weight, '0.12', 'hydrates explicit weight 0.12');
+
+  devCtrl.renderDevStudioPane({ bodyDiv });
+  bodyDiv.querySelector('[data-aw-dev-p-save="1"]').onclick({ stopPropagation() {} });
+  assert.strictEqual(savedPayload.fields['未知留名'], '测试引言手记', 'round-trip preserves 未知留名');
+  assert.strictEqual(savedPayload.rule.nightOnly, true, 'round-trip preserves _preservedRuleBase.nightOnly');
+  assert.strictEqual(savedPayload.rule.weight, 0.12, 'round-trip preserves explicit weight 0.12');
+  assert.deepStrictEqual(savedPayload.rule.slotGates, [{ slot: 'mana', stage: 'custom', min: 70, max: 95 }], 'round-trip preserves exact [70..95) gate');
+});
+
 // ---------------------------------------------------------------------------
 // Summary
 // ---------------------------------------------------------------------------
