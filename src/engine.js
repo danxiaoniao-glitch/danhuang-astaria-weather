@@ -344,159 +344,7 @@ function detectWeatherMageAffinity(statData) {
   return /天象|气象|风暴|呼风唤雨|御风|唤雷|德鲁伊|元素|司辰|星象|冰霜法|火法|水法|自然法|术士|魔导|祭司|巫师|风雪|观星|占星|塑能/.test(txt);
 }
 
-/**
- * Resolve macro-region ID mentioned in narrative/<tp> text, falling back to `defaultRegionId`.
- */
-function resolveNarrativeRegionId(text, defaultRegionId) {
-  const s = String(text || '');
-  if (s) {
-    for (const r of REGIONS) {
-      if (s.includes(r.name) || s.includes(r.shortName)) return r.id;
-    }
-    for (const r of REGIONS) {
-      if (r.keywords && r.keywords.some(kw => kw.length >= 2 && s.includes(kw))) return r.id;
-    }
-  }
-  return defaultRegionId || 'augustium';
-}
-
-function classifyNarrativeBase(rawWeather, allowCreativeFallback) {
-  const txt = String(rawWeather || '').trim();
-  if (!txt || /\$\{[^}]*\}/.test(txt)) return null;
-  const label = txt.replace(/^["“「『【\[]+|["”」』】\]]+$/g, '').split(/[（(，,；;。!！]/)[0].trim().slice(0, 16);
-  if (!label) return null;
-
-  if (/雷暴|雷雨|闪电|紫电/.test(txt)) return { label, kind: 'storm', icon: 'thunder', justCleared: false, fromNarrative: true };
-  if (/暴风雪|暴雪|大雪|飘雪|降雪|飞雪|冻雨|冰雹|雪/.test(txt)) return { label, kind: /暴/.test(txt) ? 'storm' : 'snow', icon: 'snow', justCleared: false, fromNarrative: true };
-  if (/暴雨|狂风骤雨|倾盆|大雨|阵雨|降雨|小雨|细雨|毛毛雨|雨/.test(txt)) {
-    const isStorm = /暴雨|大雨|倾盆/.test(txt);
-    const isLight = /小雨|细雨|毛毛雨/.test(txt);
-    return { label, kind: isStorm ? 'storm' : (isLight ? 'rain_light' : 'rain'), icon: 'rain', justCleared: false, fromNarrative: true };
-  }
-  if (/沙尘暴|黑沙|扬沙/.test(txt)) return { label, kind: /沙尘暴|黑沙/.test(txt) ? 'storm' : 'wind', icon: 'sand_heat', justCleared: false, fromNarrative: true };
-  if (/台风|飓风|龙卷风|狂风|烈风|大风|凛风|微风|和风|风/.test(txt)) {
-    return { label, kind: /台风|飓风|龙卷风/.test(txt) ? 'storm' : 'wind', icon: 'wind', justCleared: false, fromNarrative: true };
-  }
-  if (/浓雾|大雾|迷雾|黑霾|死霾|毒瘴|薄雾|雾/.test(txt)) return { label, kind: 'mist', icon: 'fog', justCleared: false, fromNarrative: true };
-  if (/阴沉|阴天|乌云|密云|厚云|多云/.test(txt)) return { label, kind: 'cloudy', icon: 'cloudy', justCleared: false, fromNarrative: true };
-  if (/碧空|晴朗|晴空|烈日|艳阳|星夜|清朗|天晴|放晴|晴/.test(txt)) {
-    const isNightSky = /夜|星|月/.test(txt);
-    return { label, kind: 'clear', icon: isNightSky ? 'clear_night' : 'sun', justCleared: false, fromNarrative: true };
-  }
-  if (allowCreativeFallback) {
-    if (/星|月|光|耀|晖|煌|炽|虹/.test(txt)) return { label, kind: 'clear', icon: 'celestial', justCleared: false, fromNarrative: true };
-    if (/暗|夜|蚀|虚|灾|赤|血|渊/.test(txt)) return { label, kind: 'cloudy', icon: 'magic', justCleared: false, fromNarrative: true };
-    return { label, kind: 'cloudy', icon: 'cloudy', justCleared: false, fromNarrative: true };
-  }
-  return null;
-}
-
-/**
- * Capture authoritative weather / celestial overrides directly from latest AI <tp> status blocks
- * (Prime-2.1.1 official "<时间> @ <地点> | <天气及特殊气候/现象>") or explicit narrative tags.
- */
-function parseNarrativeWeatherSync(aiTexts, loreCatalog, defaultRegionId) {
-  const texts = Array.isArray(aiTexts) ? aiTexts : (aiTexts ? [String(aiTexts)] : []);
-  const latest = String(texts[0] || '');
-  if (!latest) return null;
-
-  let captured = '';
-  let source = '';
-  let tpFull = '';
-  let tpLocHint = '';
-
-  const tpMatch = latest.match(/<tp\b[^>]*>([\s\S]*?)<\/tp>/i);
-  if (tpMatch && tpMatch[1]) {
-    tpFull = tpMatch[1].trim();
-    // 1. Prime-2.1.1 official format: "${时间} @ ${地点层级} | ${天气及特殊气候/现象}"
-    const atPipe = tpFull.match(/@([^\n|<]+)\|([^\n<>]+)/);
-    if (atPipe && atPipe[2]) {
-      tpLocHint = atPipe[1].trim();
-      captured = atPipe[2].replace(/^(?:当前)?(?:天气|气象|天象|气候)\s*[:：]\s*/, '').trim();
-      source = '<tp>';
-    } else {
-      // 2. Labeled fallback inside <tp>
-      const labeled = tpFull.match(/(?:^|[\n|｜])\s*(?:当前)?(?:天气|气象|天象|气候)\s*[:：]\s*([^\n|｜\]】<>]+)/);
-      if (labeled && labeled[1]) {
-        captured = labeled[1].trim();
-        source = '<tp>';
-      } else {
-        const parts = tpFull.split(/[\n|｜]+/).map(s => s.trim()).filter(Boolean);
-        const enabledNames = (loreCatalog && Array.isArray(loreCatalog.enabled)) ? loreCatalog.enabled.map(e => e.name) : [];
-        for (const seg of parts) {
-          if (/\d{1,4}\s*年|\d{1,2}\s*月|\d{1,2}:\d{2}|@/.test(seg) && !/天气|气象|天象/.test(seg)) continue;
-          const cleanSeg = seg.replace(/^(?:当前)?(?:天气|气象|天象|气候)\s*[:：]\s*/, '').trim();
-          if (enabledNames.some(n => cleanSeg.includes(n)) || classifyNarrativeBase(cleanSeg, false)) {
-            captured = cleanSeg;
-            source = '<tp>';
-            break;
-          }
-        }
-      }
-    }
-  }
-
-  if (!captured) {
-    const tagMatch = latest.match(/(?:^|\n)\s*(?:【|\[)\s*(?:天象(?:变化|变更|同步)?|天气(?:变化|变更|同步)?|气候(?:变化|变更)?)\s*(?:[:：]\s*([^\n\]】]{1,48})\s*(?:】|\])|(?:】|\])\s*[:：]?\s*([^\n\]】]{1,48}))/)
-      || latest.match(/(?:^|\n)\s*(?:当前天气|当前天象|天象变更|气候变化)\s*[:：]\s*([^\n]{1,48})/);
-    if (tagMatch) {
-      const val = String(tagMatch[1] || tagMatch[2] || '').trim();
-      if (val) {
-        captured = val;
-        source = '正文标签';
-      }
-    }
-  }
-
-  if (!captured || /\$\{[^}]*\}/.test(captured)) return null;
-
-  const regionId = resolveNarrativeRegionId(captured + '\n' + tpLocHint + '\n' + tpFull, defaultRegionId);
-  let specialOverride = null;
-  if (loreCatalog && Array.isArray(loreCatalog.enabled)) {
-    const sorted = loreCatalog.enabled.slice().sort((a, b) => b.name.length - a.name.length);
-    for (const e of sorted) {
-      if (e && e.name && captured.includes(e.name)) {
-        specialOverride = {
-          kind: e.tier,
-          name: e.name,
-          summary: e.summary,
-          icon: e.iconKey,
-          entry: e,
-          fromNarrative: true
-        };
-        break;
-      }
-    }
-  }
-
-  const baseOverride = classifyNarrativeBase(captured, source === '<tp>' || source === '正文标签') || (specialOverride ? {
-    label: specialOverride.name,
-    kind: specialOverride.icon === 'snow' ? 'snow' : (specialOverride.icon === 'rain' ? 'rain' : (specialOverride.icon === 'thunder' ? 'storm' : (specialOverride.icon === 'wind' ? 'wind' : (specialOverride.icon === 'fog' ? 'mist' : 'clear')))),
-    icon: specialOverride.icon || 'cloudy',
-    justCleared: false,
-    fromNarrative: true
-  } : null);
-
-  if (!baseOverride && !specialOverride) return null;
-  return {
-    regionId,
-    rawText: captured,
-    source,
-    baseOverride,
-    specialOverride
-  };
-}
-
-/**
- * Compute exact mathematical candidate probabilities (%) for a region & moment,
- * matching evaluateRegionSpecial & evaluateLocalSurprise weighting truthfully.
- */
-/**
- * Compute continuous micro-climate subRegions inside a macro-region.
- */
-/**
- * Evaluate fine-grained sub-regions inside any macro-region deterministically.
- */
+/** Evaluate fine-grained sub-regions inside a macro-region deterministically. */
 function computeRegionSubRegions(regionId, ctx) {
   const reg = REGION_BY_ID[regionId];
   if (!reg || !Array.isArray(reg.subRegions) || !reg.subRegions.length) return [];
@@ -515,8 +363,7 @@ function computeRegionSubRegions(regionId, ctx) {
 
   return reg.subRegions.map((sr, index) => {
     const { axes, srLoc, srCel, rawBase } = o.rawRegion?.subRegions[index] || computeRawSubRegion(seed, reg, sr, parsed, eternalNight, regBias, locInfo, o.extension);
-    const planBase = o.baseOverride ? { ...rawBase, ...o.baseOverride } : rawBase;
-    const macroPlan = buildRegionSpecialPlan(seed, reg, parsed, planBase, axes, srCel, loreCatalog, disasters, chasedSet, blacklistSet, mutedSet, srLoc, globalSet);
+    const macroPlan = buildRegionSpecialPlan(seed, reg, parsed, rawBase, axes, srCel, loreCatalog, disasters, chasedSet, blacklistSet, mutedSet, srLoc, globalSet);
     let special = executeWeatherPlan(macroPlan, rand01(`${seed}|${reg.id}|${sr.id}|${parsed.totalSlots}|spec`));
     const base = resolvePhenomenonBaseOverride(special, rawBase, parsed, srCel);
     if (special && globalSet.has(special.name)) {
@@ -561,8 +408,7 @@ function computeWorldWeather(params) {
     chasePins = [],
     msgId = null,
     mageBias = null,
-    extension,
-    aiTexts = []
+    extension
   } = params || {};
 
   const timing=time?{time,timeSource,timeProvisional}:resolveOpeningTime({seed,worldTime:worldTime ?? statData?.世界?.时间,hint:openingHint,confirmed:confirmedTime});
@@ -610,7 +456,6 @@ function computeWorldWeather(params) {
   };
   const hasMageBias = effectiveMageBias.temp !== 0 || effectiveMageBias.moist !== 0 || effectiveMageBias.magic !== 0;
   const rawFrame = computeRawContinentalEnvironment({ seed, ...timing, location: locInfo, statData, eternalOverride, mageBias: effectiveMageBias, extension });
-  const narrativeSync = parseNarrativeWeatherSync(aiTexts, loreCatalog, locInfo.regionId);
 
   // 1. Compute all 15 macro-regions using sub-region ground truth (active player sub-region for current region, primary capital sub-region otherwise)
   const regions = {};
@@ -619,7 +464,6 @@ function computeWorldWeather(params) {
   for (const region of REGIONS) {
     const isCurrentMacro = region.id === locInfo.regionId;
     const regBias = isCurrentMacro ? effectiveMageBias : null;
-    const regSync = narrativeSync && narrativeSync.regionId === region.id ? narrativeSync : null;
     const regPinSet = activePinMap[region.id];
     const allPinSet = activePinMap['__all__'];
     const regChased = new Set();
@@ -642,7 +486,6 @@ function computeWorldWeather(params) {
       locInfo: isCurrentMacro ? locInfo : null,
       regBias,
       extension,
-      baseOverride: regSync?.baseOverride,
       globalNames: []
     });
     const repSub = (isCurrentMacro && subRows.find(s => s.isHere)) || subRows[0] || null;
@@ -665,25 +508,10 @@ function computeWorldWeather(params) {
     const repLoc = subMeta ? buildSubRegionLocInfo(region, subMeta, isCurrentMacro ? locInfo : null) : (isCurrentMacro ? locInfo : null);
     const regCel = getCelestialState(parsed, { isArctic: Boolean((repLoc && repLoc.isArcticSpot) || region.id === 'exile_frozen'), eternalNight, ...envSiteCelestialOpts(repLoc||{isArcticSpot:region.id==='exile_frozen'},eternalNight) });
 
-    const macroPlan = repSub ? null : buildRegionSpecialPlan(seed, region, parsed, { ...pickBaseWeather(seedScope, region, parsed, axes, { eternalNight }), ...regSync?.baseOverride }, axes, regCel, loreCatalog, disasters, effectiveRegChased, blacklistSet, mutedSet, repLoc);
-    let special = repSub ? repSub.special : executeWeatherPlan(macroPlan, rand01(`${seed}|${region.id}|${parsed.totalSlots}|spec`));
-    if (regSync && regSync.specialOverride && (!special || special.kind !== 'disaster')) {
-      special = Object.assign({}, regSync.specialOverride, { fromNarrative: true, source: regSync.source });
-    }
-
-    let base = repSub ? repSub.base : pickBaseWeather(seedScope, region, parsed, axes, { eternalNight, whiteNight: Boolean(repLoc && repLoc.whiteNightPossible) });
-    if (regSync && regSync.baseOverride && !weatherIsActiveDisaster(special)) {
-      base = Object.assign({}, base, regSync.baseOverride);
-    } else if (regSync && regSync.specialOverride && special) {
-      base = resolvePhenomenonBaseOverride(special, base, parsed, regCel);
-    }
-
-    // Keep synced representative sub-region 100% aligned with narrativeSync if any
-    if (repSub) {
-      repSub.base = base;
-      repSub.special = special;
-      repSub.moistLabel = resolveDisplayMoistLabel(base, axes);
-    }
+    const macroBase = repSub ? null : pickBaseWeather(seedScope, region, parsed, axes, { eternalNight, whiteNight: Boolean(repLoc?.whiteNightPossible) });
+    const macroPlan = repSub ? null : buildRegionSpecialPlan(seed, region, parsed, macroBase, axes, regCel, loreCatalog, disasters, effectiveRegChased, blacklistSet, mutedSet, repLoc);
+    const special = repSub ? repSub.special : executeWeatherPlan(macroPlan, rand01(`${seed}|${region.id}|${parsed.totalSlots}|spec`));
+    const base = repSub ? repSub.base : resolvePhenomenonBaseOverride(special, macroBase, parsed, regCel);
 
     const macroCandidates = repSub?.macroCandidates || projectWeatherCandidates(macroPlan);
     const localPlan = weatherIsActiveDisaster(special) ? null : buildLocalSurprisePlan(seed,
@@ -696,7 +524,7 @@ function computeWorldWeather(params) {
     const candidates = sortWeatherCandidates(macroCandidates.concat(projectWeatherCandidates(localPlan)));
 
     const { forecastNext } = rawRegion.schedule;
-    const currentOverride=weatherIsActiveDisaster(special)?(weatherEffectOf(special)?.baseOverride?base:null):regSync?.baseOverride;
+    const currentOverride = weatherIsActiveDisaster(special) && weatherEffectOf(special)?.baseOverride ? base : null;
     const todayPeriods=rawRegion.schedule.todayPeriods.map(p=>p.isCurrent&&currentOverride
       ?{...p,label:currentOverride.label,icon:currentOverride.icon}:p);
     const forecast = rawRegion.schedule.forecast.map((p, i) => i ? p : { ...p, dayLabel: base.label, icon: base.icon });
@@ -716,7 +544,6 @@ function computeWorldWeather(params) {
       moistLabel: resolveDisplayMoistLabel(base, axes),
       magicLabel: MAGIC_LABELS[String(axes.magicTier)],
       base,
-      narrativeSync: regSync ? { rawText: regSync.rawText, source: regSync.source } : null,
       special,
       candidates,
       hasDisaster: weatherIsActiveDisaster(special),
@@ -769,7 +596,7 @@ function computeWorldWeather(params) {
   const specSpreadCounts = {};
   Object.values(regions).forEach(r => {
     const sp = r && r.special;
-    if (!sp || sp.kind === 'disaster' || sp.fromNarrative) return;
+    if (!sp || sp.kind === 'disaster') return;
     specSpreadCounts[sp.name] = (specSpreadCounts[sp.name] || 0) + 1;
   });
   Object.keys(specSpreadCounts).forEach(spName => {
@@ -1166,7 +993,6 @@ module.exports = { createWeatherDomain, weatherFixedGlobalVisible,
   extractChasedPhenomena,
   extractAscensionState,
   detectWeatherMageAffinity,
-  parseNarrativeWeatherSync,
   evaluateRegionCandidates,
   evaluateEntryRadar,
   detectEternalNight,

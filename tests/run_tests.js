@@ -6,7 +6,7 @@ const vm = require('vm');
 const { parseWorldTime, addDays, getCelestialState } = require('../src/calendar');
 const { REGIONS, mapDisasterToRegions, resolveLocation, getSubRegionsForRegion } = require('../src/regions');
 const { parseLoreEntries, findBracketedLoreTerms, parseBracketPair } = require('../src/loreScanner');
-const { computeWorldWeather, computeRegionSubRegions, matchEntryCondition, detectEternalNight, extractChasedPhenomena, extractAscensionState, detectWeatherMageAffinity, parseNarrativeWeatherSync, evaluateEntryRadar, resolvePhenomenonBaseOverride, resolveDisplayMoistLabel, evaluateRegionCandidates, evaluateRegionSpecial, buildRegionSpecialPlan, buildLocalSurprisePlan, resolveEntryConditionEnvelope } = require('../src/engine');
+const { computeWorldWeather, computeRegionSubRegions, matchEntryCondition, detectEternalNight, extractChasedPhenomena, extractAscensionState, detectWeatherMageAffinity, evaluateEntryRadar, resolvePhenomenonBaseOverride, resolveDisplayMoistLabel, evaluateRegionCandidates, evaluateRegionSpecial, buildRegionSpecialPlan, buildLocalSurprisePlan, resolveEntryConditionEnvelope } = require('../src/engine');
 const { buildTavernWorldbookEntry } = require('../src/devEditor');
 const { buildPromptText, buildPromptResult, formatWeatherLoreForPrompt, loadCodex, recordCodexFromSnapshot, loadMemoBook, exportMemoDiaryText, importMemoDiaryText, toggleMemoPin, renameMemoGroup, upsertMemoSticker, removeMemoSticker, tearMemoPage, claimInboxPaper, dismissInboxPaper, clearInboxPapers, applyMemoCodexSync, loadFavoriteMemes, addFavoriteMeme, removeFavoriteMeme, listMemoVaultSnapshots, saveMemoVaultSnapshot, loadMemoShare, setMemoShare, clearMemoShare, toggleChasePin, loadBlacklist, toggleBlacklist, clearBlacklist, loadMutedPool, toggleMutedPool, clearMutedPool, loadPoolPolicy, savePoolPolicy, loadRealismMode, saveRealismMode, loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief, loadSubRegionBrief, saveSubRegionBrief, loadPureChassisMode, savePureChassisMode, getRealismTokenStats, extractNarrativeBodyForCodex, saveWeatherToChat } = require('../src/bridge');
 const { createTextFloatController, isNodeSkipped } = require('../src/textFloat');
@@ -385,7 +385,7 @@ test('Player chasing phenomena boosts odds & weights while preserving preconditi
   assert.ok(chasedRare > baseRare, `Chased grace hits (${chasedRare}) should exceed baseline (${baseRare})`);
   assert.ok(chasedRare < 60, `Rare grace must remain genuinely rare (<60%): ${chasedRare}/100`);
   assert.ok(chaseCatalog && true);
-  // Weather Mage detection + <tp>/narrative weather sync + strict celestial/snow candidate gates
+  // Weather Mage detection, engine authority and strict celestial/snow candidate gates
   assert.strictEqual(detectWeatherMageAffinity({ 主角: { 职业: ['天象术师'] } }), true);
   assert.strictEqual(detectWeatherMageAffinity({ 主角: { 职业: ['观星占星师'] } }), true);
   assert.strictEqual(detectWeatherMageAffinity({ 主角: { 技能: { 风雪魔导: {} } } }), true);
@@ -397,12 +397,6 @@ test('Player chasing phenomena boosts odds & weights while preserving preconditi
     { comment: '[DLC][天气][沙尘暴]', enabled: true, content: '自然天象-沙尘暴:\n  常见地带: 暴风沙漠、帝国索莱尔省\n  景象: 厚重沙墙滚滚压境。' },
     { comment: '[DLC][天气][天帷大彗]', enabled: true, content: '星穹天象-天帷大彗:\n  出现条件: 全大陆晴朗天幕皆可见\n  景象: 三层色泽分明的巨型彗尾。' }
   ]);
-  const tpParsed = parseNarrativeWeatherSync(['剧情描写中……\n<tp>\n时间：3月12日\n地点：奥古斯提姆帝国-帝国腹地\n天气：暴雨\n</tp>'], tpCat, 'augustium');
-  assert.ok(tpParsed && tpParsed.baseOverride && tpParsed.baseOverride.label === '暴雨' && tpParsed.baseOverride.kind === 'storm', 'Parses <tp> weather cleanly');
-
-  const primeTp = parseNarrativeWeatherSync(['<tp>\n复兴纪元488年-3月-12日-星期三-12:00 @ 东大陆-奥古斯提姆帝国-索莱尔省 | 绯红星辉\n</tp>'], tpCat, 'elven_court');
-  assert.ok(primeTp && primeTp.regionId === 'augustium' && primeTp.baseOverride.label === '绯红星辉', 'Parses official Prime-2.1.1 "@ loc | weather" and creative weather wording');
-
   const devEntry = buildTavernWorldbookEntry({
     name: '月砂微风',
     tier: 'micro',
@@ -419,27 +413,25 @@ test('Player chasing phenomena boosts odds & weights while preserving preconditi
   assert.ok(devEntry.strategy.keys.includes('蛋黄鸟派脚本托管中'));
   assert.ok(devEntry.content.includes('沙海') && devEntry.content.includes('旅途钩子'));
 
-  const tagParsed = parseNarrativeWeatherSync(['【天象变化：精灵王庭 星钟归中】'], tpCat, 'augustium');
-  assert.ok(tagParsed && tagParsed.regionId === 'elven_court' && tagParsed.specialOverride && tagParsed.specialOverride.name === '星钟归中', 'Parses narrative region + lore phenomenon dynamically');
-
-  const syncSnap = computeWorldWeather({
+  const weatherInput = {
     seed: 'sync-1',
     worldTime: '复兴纪元488年-12月-10日-星期三-12:00',
     worldLocation: '奥古斯提姆帝国-艾瑟嘉德',
     statData: { 主角: { 职业: ['天象术师'] }, 事件: { 信号: [] } },
     loreCatalog: tpCat,
-    mageBias: { temp: -10, moist: -15, magic: 15 },
-    aiTexts: ['正文……\n<tp>\n地点: 奥古斯提姆帝国-艾瑟嘉德\n天气: 倾盆暴雨\n</tp>']
-  });
-  assert.strictEqual(syncSnap.isWeatherMage, true);
-  assert.strictEqual(syncSnap.hasMageBias, true);
-  assert.strictEqual(syncSnap.currentRegion.base.label, '倾盆暴雨');
-  assert.strictEqual(syncSnap.currentRegion.base.kind, 'storm');
-  assert.ok(buildPromptText(syncSnap).includes('正文/<tp>同步') && buildPromptText(syncSnap).includes('术法三维扰动'));
-  // During 倾盆暴雨 (not clear sky), 星钟归中 / 干热风 / 天帷大彗 / 沙尘暴 must all be strictly 0% / excluded
-  assert.strictEqual(syncSnap.currentRegion.candidates.some(c => /星钟归中|干热风|天帷大彗|沙尘暴/.test(c.name)), false, 'Clear/hot phenomena excluded during storm');
+    mageBias: { temp: -10, moist: -15, magic: 15 }
+  };
+  const engineSnap = computeWorldWeather(weatherInput);
+  assert.strictEqual(engineSnap.isWeatherMage, true);
+  assert.strictEqual(engineSnap.hasMageBias, true);
+  assert.ok(buildPromptText(engineSnap).includes('术法三维扰动'));
+  for (const text of [
+    '正文……\n<tp>\n地点: 奥古斯提姆帝国-艾瑟嘉德\n天气: 倾盆暴雨\n</tp>',
+    '<tp>\n复兴纪元488年-3月-12日-星期三-12:00 @ 东大陆-奥古斯提姆帝国-索莱尔省 | 绯红星辉\n</tp>',
+    '【天象变化：精灵王庭 星钟归中】'
+  ]) assert.deepStrictEqual(computeWorldWeather({...weatherInput, aiTexts:[text]}), engineSnap);
 
-  // Verify <tp> special unlocks Codex immediately & right-click chase pins wait until next msgId
+  // A model status tag cannot force a codex unlock; player chase pins still wait until the next floor.
   const tpSpecCat = parseLoreEntries([
     { comment: '[DLC][天气][夜之眼]', enabled: true, content: '星穹天象-夜之眼:\n  出现条件: 全大陆晴朗寒夜\n  景象: 苍白眼眸悬于夜穹。' },
     { comment: '[DLC][天气][流星雨]', enabled: true, content: '自然天象-流星雨:\n  常见地带: 全大陆晴朗夜空\n  景象: 流光划破长夜。' }
@@ -449,17 +441,13 @@ test('Player chasing phenomena boosts odds & weights while preserving preconditi
     getVariables: () => mockHostVars,
     insertOrAssignVariables: (p) => Object.assign(mockHostVars, p)
   };
-  const tpEyeSnap = computeWorldWeather({
-    seed: 'eye-1',
-    worldTime: '复兴纪元488年-12月-10日-星期三-22:00',
-    worldLocation: '奥古斯提姆帝国-艾瑟嘉德',
-    statData: { 事件: { 信号: [] } },
-    loreCatalog: tpSpecCat,
-    aiTexts: ['<tp>\n488年-12月-10日 @ 奥古斯提姆帝国-艾瑟嘉德 | 夜之眼\n</tp>']
-  });
-  assert.strictEqual(tpEyeSnap.currentRegion.special && tpEyeSnap.currentRegion.special.name, '夜之眼');
-  const codexAfter = recordCodexFromSnapshot(mockH, tpEyeSnap);
-  assert.ok(codexAfter && codexAfter.unlocked && codexAfter.unlocked['夜之眼'], '<tp> triggered phenomenon unlocks Codex immediately');
+  const eyeInput = {seed:'eye-1',worldTime:'复兴纪元488年-12月-10日-星期三-22:00',
+    worldLocation:'奥古斯提姆帝国-艾瑟嘉德',statData:{事件:{信号:[]}},loreCatalog:tpSpecCat};
+  const tpEyeSnap=computeWorldWeather({...eyeInput,aiTexts:['<tp>\n488年-12月-10日 @ 奥古斯提姆帝国-艾瑟嘉德 | 夜之眼\n</tp>']});
+  assert.deepStrictEqual(tpEyeSnap,computeWorldWeather(eyeInput));
+  assert.notStrictEqual(tpEyeSnap.currentRegion.special?.name,'夜之眼');
+  const codexAfter=recordCodexFromSnapshot(mockH,tpEyeSnap);
+  assert.ok(!codexAfter?.unlocked?.['夜之眼'],'<tp> does not plant a catalog hit');
 
   const pinRes = toggleChasePin(mockH, '流星雨', 'augustium', 5);
   assert.strictEqual(pinRes.pinned, true);
@@ -1780,7 +1768,7 @@ test('Auto-reload triggers once 5s after first enabling script (naming 蛋黄鸟
     setTimeout(() => {
       try {
         assert.strictEqual(reloadCount, 1, 'Triggers reload once after countdown completes');
-        assert.strictEqual(ls.getItem('__astaria_weather_auto_reloaded_ver__'), '1.6.2', 'Persists current version flag before reload');
+        assert.strictEqual(ls.getItem('__astaria_weather_auto_reloaded_ver__'), SCRIPT_VERSION, 'Persists current version flag before reload');
         const res2 = scheduleInitialAutoReload(mockHost, { seconds: 5, stepMs: 12 });
         assert.strictEqual(res2.scheduled, false);
         assert.strictEqual(res2.reason, 'already_reloaded', 'Subsequent boot after reload never loops');
@@ -1975,16 +1963,16 @@ test('Prevents duplicate special + localSurprise (e.g. 不落黄昏) and isolate
   assert.ok(!beastEntry.regionIds.includes('exile_frozen') && !beastEntry.regionIds.includes('sahra'), 'Named sub-places 风泣雪原/暴风沙漠 must not bleed into 冰原/萨赫拉');
 
   // 2. Heartlands (艾瑟嘉德 -> augustium) must not list 兽祖的风息 in candidates, whereas 兽族大草原 does
-  const heartSnap = computeWorldWeather({
+  const heartInput = {
     seed: 'dedupe-seed',
     worldTime: '复兴纪元488年-4月-12日-星期二-10:00',
     worldLocation: '奥古斯提姆-艾瑟嘉德',
     loreCatalog: cat,
-    mageBias: { temp: 10, moist: 0, magic: 0 },
-    aiTexts: ['<tp>复兴纪元488年4月12日 10:00 @ 帝国-艾瑟嘉德 | 凛风 · 不落黄昏</tp>']
-  });
-  assert.strictEqual(heartSnap.currentRegion.special && heartSnap.currentRegion.special.name, '不落黄昏');
-  assert.ok(!heartSnap.localSurprise || heartSnap.localSurprise.name !== '不落黄昏', 'localSurprise never duplicates currentRegion.special 不落黄昏');
+    mageBias: { temp: 10, moist: 0, magic: 0 }
+  };
+  const heartSnap=computeWorldWeather({...heartInput,aiTexts:['<tp>复兴纪元488年4月12日 10:00 @ 帝国-艾瑟嘉德 | 凛风 · 不落黄昏</tp>']});
+  assert.deepStrictEqual(heartSnap,computeWorldWeather(heartInput));
+  assert.ok(!heartSnap.localSurprise || heartSnap.localSurprise.name !== heartSnap.currentRegion.special?.name, 'localSurprise never duplicates an engine hit');
   assert.ok(!heartSnap.currentRegion.candidates.some(c => c.name === '兽祖的风息'), '帝国腹地(艾瑟嘉德) excludes 兽祖的风息');
 
   // Beast Steppe / Chiyuan frontier CAN encounter 兽祖的风息 when warm
@@ -4463,7 +4451,7 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   }
-  assert.ok(loaderJson.content.includes("const DEFAULT_VER = '1.6.2';"), 'Cloud loader targets current script version');
+  assert.ok(loaderJson.content.includes(`const DEFAULT_VER = '${SCRIPT_VERSION}';`), 'Cloud loader targets current script version');
 
   const testCat = parseLoreEntries([
     { comment: '[DLC][天气][生之雨]', enabled: true, content: '元素天象-生之雨:\n  适用大区: 奥古斯提姆帝国\n  预报简介: 翡翠微光雨丝洒落。\n  景象: 细密温软的雨丝斜斜洒下。' },
@@ -6298,8 +6286,8 @@ test('Stage 4 public API scopes pins, clears policies independently, and publish
   assert.equal(loadMemoBook(host.TavernHelper).ackedTurnKey, key);
 }));
 
-test('v1.6.2: Three-part SemVer compatibility, decoupled script/worldbook versions, anomaly detection, GitHub->jsDelivr 5m cache & red-dot alerts', async () => {
-  assert.strictEqual(SCRIPT_VERSION, '1.6.2');
+test('v1.9.9: Three-part SemVer compatibility, decoupled script/worldbook versions, anomaly detection, GitHub->jsDelivr 5m cache & red-dot alerts', async () => {
+  assert.strictEqual(SCRIPT_VERSION, '1.9.9');
   assert.strictEqual(WORLDBOOK_VERSION, '1.6.0');
   assert.strictEqual(MIN_WORLDBOOK_VERSION, '1.6.0');
   assert.strictEqual(deriveWorldbookVersion('1.6.4'), '1.6.0');
@@ -6559,8 +6547,8 @@ test('Version checker skips loopback and reads tags and manifest for a remote re
   const checker = createCdnVersionChecker(host, () => null, () => {}, async url => {
     urls.push(url);
     return { ok: true, json: async () => url.endsWith('/version.json')
-      ? { scriptVersion: '1.7.0', worldbookVersion: '1.6.0', minWorldbookVersion: '1.6.0' }
-      : [{ name: 'v1.7.0' }] };
+      ? { scriptVersion: '1.10.0', worldbookVersion: '1.6.0', minWorldbookVersion: '1.6.0' }
+      : [{ name: 'v1.10.0' }] };
   });
   for (const repo of ['http://localhost:8788', 'http://127.0.0.1:8788']) {
     saveCdnConfig(host, { repo });

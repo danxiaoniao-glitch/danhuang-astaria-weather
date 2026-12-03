@@ -598,7 +598,6 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     const timing=saved?.time ? {time:saved.time,timeSource:saved.timeSource,timeProvisional:saved.timeProvisional} :
       resolveOpeningTime({seed,statTime,confirmed:confirmedTime,hint:statTime||confirmedTime?undefined:readOpeningHint?.(msgId)});
     const userTexts = readRecentUserMessages(msgId, 2);
-    const aiTexts = readRecentAssistantMessages(msgId, 2);
     const chasedNames = extractChasedPhenomena(userTexts, STATE.catalog);
     const pins = loadChasePins(h);
     const blacklistNames = loadBlacklist(h);
@@ -623,8 +622,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
       poolPolicy,
       chasePins: pins.items,
       msgId,
-      mageBias: getMageBias(),
-      aiTexts
+      mageBias: getMageBias()
     });
   }
 

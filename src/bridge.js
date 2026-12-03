@@ -304,9 +304,6 @@ function buildPromptResult(snapshot, extraOpts) {
   }
   const landmarkLine=formatCurrentLandmarkNote(loc);
   if(landmarkLine)lines.push(landmarkLine);
-  if (reg.narrativeSync && reg.narrativeSync.rawText) {
-    lines.push(`正文/${reg.narrativeSync.source}同步: 已捕获「${reg.narrativeSync.rawText}」，实况已覆写。`);
-  }
   if (cel.eternalNight) {
     lines.push('全域天象覆写: 【阿斯塔利亚的永夜】降临中，室外无光暗夜（禁日光/夕阳）。');
   }
@@ -497,7 +494,6 @@ function buildCompactSnapshot(snapshot) {
         dMagic: r.axes.dMagic || 0
       },
       base: r.base,
-      narrativeSync: r.narrativeSync || null,
       special: r.special ? {
         kind: r.special.kind,
         name: r.special.name,
