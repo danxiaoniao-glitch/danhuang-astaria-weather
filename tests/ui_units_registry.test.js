@@ -4988,6 +4988,371 @@ runTest('Batch E3 :: Phenology Codex Polish', 'validates canonical 3 volumes, de
   }
 });
 
+runTest('Batch E3', 'Codex Entry Mask (Peek vs Record), Silhouette Flip & Lightbox Fix :: validates temporary peek reset on switch/reopen, persistent record with pureChassis guard, silhouette flip, and lightbox Esc/backdrop/close/fullscreen across 3 codices', () => {
+  const doc = createMockDocument();
+  const mapPage = doc.createElement('div');
+  mapPage.setAttribute('data-page', 'map');
+  const osdContainer = doc.createElement('div');
+  osdContainer.className = 'openseadragon-container';
+  const osdCanvas = doc.createElement('div');
+  osdCanvas.className = 'openseadragon-canvas';
+  osdContainer.appendChild(osdCanvas);
+  mapPage.appendChild(osdContainer);
+  doc.body.appendChild(mapPage);
+
+  const host = {
+    document: doc,
+    localStorage: { _s: {}, getItem(k) { return this._s[k] || null; }, setItem(k, v) { this._s[k] = String(v); } }
+  };
+
+  const codexSet = new Set(['已知晴岚']);
+  let pureChassisMode = false;
+  const unlockCalls = [];
+  const memoShares = [];
+
+  const weatherCatalog = [
+    {
+      uid: 101,
+      name: '幻月流萤',
+      tier: 'celestial',
+      regions: ['augustium'],
+      imageUrl: 'https://images.example.test/weather-moon.webp',
+      content: '幻月流萤:\n  天象分类: 星穹\n  旅人手记: 月华如水，流萤漫天。\n  景象: 银蓝色的微光沿林冠缓缓垂落。\n  旅途钩子: 夜行旅人常借此辨认古道。'
+    },
+    {
+      uid: 102,
+      name: '已知晴岚',
+      tier: 'regional',
+      regions: ['augustium'],
+      imageUrl: 'https://images.example.test/weather-clear.webp',
+      content: '已知晴岚:\n  天象分类: 区域\n  景象: 晴空万里，山岚轻散。'
+    }
+  ];
+
+  const phenoEntries = [
+    {
+      id: 'pheno_frost_bell',
+      uid: 201,
+      name: '霜钟夜鸣',
+      volume: '自然',
+      nature: '中性',
+      severity: 'medium',
+      regions: ['nosgard'],
+      travelerNoteLabel: '守夜人手记',
+      travelerNote: '冰钟无风自鸣三声。',
+      scene: '城墙冰凌共振出清越回音。',
+      hook: '老兵说这是寒潮退却的信号。',
+      body: '守夜人手记：冰钟无风自鸣三声。\n现象分类：中性\n现象烈度：中度\n景象：城墙冰凌共振出清越回音。\n叙事钩子：老兵说这是寒潮退却的信号。',
+      imageUrl: 'https://images.example.test/pheno-bell.webp',
+      active: false,
+      eligible: true,
+      progress: 0.45,
+      rule: {
+        regions: ['nosgard'],
+        slotGates: [{ slot: 'cold', stage: 'gradual' }]
+      }
+    },
+    {
+      id: 'pheno_hearth_warm',
+      uid: 202,
+      name: '炉火丰穰',
+      volume: '人文社会',
+      nature: '良性',
+      severity: 'mild',
+      regions: ['augustium'],
+      scene: '街巷暖雾升腾。',
+      hook: '酒馆麦酒半价。',
+      active: true,
+      eligible: true,
+      progress: 0.8,
+      rule: {
+        regions: ['augustium'],
+        slotGates: [{ slot: 'heat', stage: 'stable' }]
+      }
+    }
+  ];
+
+  const { parseCreatureEntries } = require('../src/creatures');
+  const { computeCreaturePool } = require('../src/creaturePool');
+  const creatureEntries = parseCreatureEntries([
+    {
+      uid: 301,
+      comment: '[DLC][魔物] 雾尾灵狐',
+      content: '雾尾灵狐:\n  生物分类: 魔物 · 幻兽\n  生命层级: 第二层级\n  生态频度: 罕见\n  体型: 小型\n  栖息地: 奥古斯丁\n  图鉴配图: https://images.example.test/creature-fox.webp\n  核心定义: 栖于迷雾林地的敏捷幻兽。\n  能力:\n    雾影折跃: 借薄雾隐去气息。'
+    },
+    {
+      uid: 302,
+      comment: '[DLC][魔物] 苔背岩龟',
+      content: '苔背岩龟:\n  生物分类: 魔物 · 幻兽\n  生命层级: 第一层级\n  生态频度: 常见\n  体型: 中型\n  栖息地: 奥古斯丁\n  图鉴配图: https://images.example.test/creature-turtle.webp\n  核心定义: 行动迟缓却甲壳坚固。'
+    }
+  ]);
+
+  const { computeWorldWeather } = require('../src/engine');
+  const snap = computeWorldWeather({
+    timeStr: '复兴纪元488年-4月-12日-星期三-20:00',
+    locationStr: '奥古斯丁·白曜城',
+    catalogEntries: weatherCatalog
+  });
+
+  const creaturePool = computeCreaturePool(creatureEntries, snap, { enabled: true });
+  const creatureUnlocked = {};
+  const creatureState = {
+    enabled: true,
+    unlocked: creatureUnlocked,
+    entries: creatureEntries,
+    rows: creaturePool.rows,
+    poolSummary: creaturePool
+  };
+
+  const phenoObj = {
+    slots: {
+      heat: { id: 'heat', value: 50, trend: 'steady' },
+      cold: { id: 'cold', value: 52, trend: 'rising' },
+      drought: { id: 'drought', value: 20, trend: 'steady' },
+      mana: { id: 'mana', value: 45, trend: 'steady' },
+      imbalance: { id: 'imbalance', value: 15, trend: 'steady' }
+    },
+    entries: phenoEntries,
+    active: [phenoEntries[1]],
+    picked: phenoEntries[1]
+  };
+
+  const buildCodexDto = () => ({
+    unlocked: Object.fromEntries(Array.from(codexSet).map(k => [k, { count: 1 }]))
+  });
+
+  const ctrl = createMapUiController(host, {
+    scriptVersion: '1.6.2',
+    computeFallback: () => snap,
+    getCatalog: () => ({ enabled: weatherCatalog }),
+    getCodex: buildCodexDto,
+    getCreatureState: () => creatureState,
+    getPhenology: () => phenoObj,
+    getPureChassisMode: () => pureChassisMode,
+    getSettings: () => ({ pureChassis: pureChassisMode }),
+    onUnlockEntry: term => {
+      unlockCalls.push(term);
+      if (!pureChassisMode && term) codexSet.add(term);
+    },
+    api: {
+      store: {
+        getSnapshot: () => snap,
+        getPrefs: () => ({ pureChassis: pureChassisMode })
+      },
+      domains: {
+        getCatalog: d => (d === 'weather' ? { enabled: weatherCatalog } : { enabled: [] }),
+        getEvaluatedState: d => (d === 'creature' ? creatureState : phenoObj)
+      },
+      environment: {
+        getEffectiveGeo: () => require('../src/effectiveGeo').getEffectiveGeo(),
+        getCurrentSnapshot: () => snap
+      },
+      codex: {
+        getDomainCodex: d => (d === 'creature' ? { unlocked: creatureUnlocked } : buildCodexDto()),
+        listUnlocked: () => Array.from(codexSet),
+        unlock: term => {
+          unlockCalls.push(term);
+          if (!pureChassisMode && term) codexSet.add(term);
+        }
+      },
+      memo: {
+        loadMemoBook: () => ({ entries: {} }),
+        saveMemoNote: name => {
+          unlockCalls.push(name);
+          if (!pureChassisMode && name) codexSet.add(name);
+        },
+        applyMemoCodexSync: () => {},
+        setMemoShare: sh => { memoShares.push(sh); },
+        getMemoShare: () => memoShares[memoShares.length - 1] || null,
+        clearMemoShare: () => { memoShares.length = 0; }
+      }
+    }
+  });
+
+  try {
+    ctrl.UI.doc = doc;
+    ctrl.UI.canvas = osdCanvas;
+    ctrl.UI.snapshot = snap;
+    ctrl.UI.codexModal = doc.createElement('div');
+    ctrl.UI.codexModal.id = '__aw_codex_modal__';
+    doc.body.appendChild(ctrl.UI.codexModal);
+    // -------------------------------------------------------------------------
+    // 1. Weather Codex: Per-entry Peek (memory-only) + Switch/Reopen Reset + Record + Lightbox
+    // -------------------------------------------------------------------------
+    ctrl.openCodexForTerm('幻月流萤', 'weather');
+  const modal = ctrl.UI.codexModal;
+  assert.ok(modal && ctrl.UI.codexOpen, 'weather codex modal opens');
+
+  // Default concealed state
+  let wBody = modal.querySelector('.aw-codex-body');
+  let wReader = modal.querySelector('.aw-codex-reader');
+  assert.ok(wReader && /[?？]{3}/.test(wReader.innerHTML) && !wReader.innerHTML.includes('银蓝色的微光'), 'unencountered weather entry starts masked');
+  assert.ok(wBody.querySelector('[data-aw-codex-peek-entry="1"]'), 'weather masked entry renders 偷偷看 button');
+  assert.ok(wBody.querySelector('[data-aw-codex-story-unlock="1"]'), 'weather masked entry renders 记入图鉴 button');
+
+  // Click 偷偷看 -> reveals title, prose, and illustration without mutating codexSet
+  wBody.querySelector('[data-aw-codex-peek-entry="1"]').onclick({ stopPropagation() {} });
+  wReader = modal.querySelector('.aw-codex-reader');
+  assert.ok(wReader.innerHTML.includes('幻月流萤') && wReader.innerHTML.includes('银蓝色的微光'), 'weather peek reveals full prose');
+  assert.strictEqual(codexSet.has('幻月流萤'), false, 'weather peek never writes to persistent codex');
+  assert.strictEqual(unlockCalls.length, 0, 'weather peek never invokes memo/codex persistence');
+  assert.strictEqual(memoShares.length, 0, 'weather peek never triggers story share');
+
+  // Clicking illustration while peeked opens HD lightbox!
+  const wZoomBtn = wBody.querySelector('[data-aw-img-zoom-btn="1"]');
+  assert.ok(wZoomBtn, 'peeked weather illustration exposes zoom button');
+  wZoomBtn.onclick({ stopPropagation() {} });
+  let lb = doc.getElementById('__aw_lightbox__');
+  assert.ok(lb && lb.style.display === 'flex' && lb.innerHTML.includes('weather-moon.webp'), 'weather illustration opens HD lightbox');
+
+  // Pressing Escape closes lightbox ONLY while keeping codex modal open
+  (doc._listeners.keydown || []).slice().forEach(fn => fn({ type: 'keydown', key: 'Escape', preventDefault() {}, stopPropagation() {} }));
+  assert.strictEqual(lb.style.display, 'none', 'Escape closes open lightbox');
+  assert.strictEqual(ctrl.UI.codexOpen, true, 'Escape while lightbox open does not close underlying codex modal');
+
+  // Switching to another weather entry and back resets temporary peek!
+  const knownPick = wBody.querySelector('[data-aw-cx-pick="已知晴岚"]');
+  assert.ok(knownPick, 'can pick second weather entry');
+  knownPick.onclick({ stopPropagation() {} });
+  const backPick = wBody.querySelector('[data-aw-cx-pick="幻月流萤"]');
+  backPick.onclick({ stopPropagation() {} });
+  wReader = modal.querySelector('.aw-codex-reader');
+  assert.ok(/[?？]{3}/.test(wReader.innerHTML) && !wReader.innerHTML.includes('银蓝色的微光'), 'switching weather entry resets temporary peek back to mask');
+
+  // Peek again, then close codex modal and reopen -> resets temporary peek!
+  wBody.querySelector('[data-aw-codex-peek-entry="1"]').onclick({ stopPropagation() {} });
+  assert.ok(modal.querySelector('.aw-codex-reader').innerHTML.includes('银蓝色的微光'), 'peeked again before modal close');
+  modal.querySelector('[data-aw-cx="close"]').onclick({ stopPropagation() {} });
+  assert.strictEqual(ctrl.UI.codexOpen, false, 'codex modal closed');
+  ctrl.openCodexForTerm('幻月流萤', 'weather');
+  wBody = modal.querySelector('.aw-codex-body');
+  wReader = modal.querySelector('.aw-codex-reader');
+  assert.ok(/[?？]{3}/.test(wReader.innerHTML) && !wReader.innerHTML.includes('银蓝色的微光'), 'closing and reopening codex modal resets weather peek');
+
+  // Pure-chassis guard disables 记入图鉴 button
+  pureChassisMode = true;
+  ctrl.openCodexForTerm('幻月流萤', 'weather');
+  const disabledRecBtn = wBody.querySelector('[data-aw-codex-story-unlock="1"]');
+  assert.ok(disabledRecBtn && (disabledRecBtn.disabled || disabledRecBtn.getAttribute('disabled') !== null), 'pureChassis mode disables weather 记入图鉴 button');
+  pureChassisMode = false;
+  ctrl.openCodexForTerm('幻月流萤', 'weather');
+
+  // Click 📖 记入图鉴 / 告诉正文 -> permanently unlocks entry in codexSet!
+  wBody.querySelector('[data-aw-codex-story-unlock="1"]').onclick({ stopPropagation() {} });
+  assert.strictEqual(codexSet.has('幻月流萤'), true, 'clicking 记入图鉴 persists weather entry into codex');
+  assert.ok(memoShares.some(s => s && s.name === '幻月流萤'), 'clicking 记入图鉴 shares entry to story');
+  wReader = modal.querySelector('.aw-codex-reader');
+  assert.ok(wReader.innerHTML.includes('银蓝色的微光') && !wBody.querySelector('[data-aw-codex-peek-entry="1"]'), 'recorded weather entry renders permanently unlocked');
+
+  // -------------------------------------------------------------------------
+  // 2. Phenology Codex: Per-entry Peek (memory-only) + Switch/Reopen Reset + Record + Lightbox
+  // -------------------------------------------------------------------------
+  ctrl.openCodexForTerm('霜钟夜鸣', 'phenology');
+  // Turn on exploration mask (phenology defaults to unmasked for legacy compatibility, toggle mask ON)
+  let pToggleMask = modal.querySelector('[data-aw-pheno-cx="toggle-mask"]');
+  if (pToggleMask && pToggleMask.textContent.includes('全览')) {
+    pToggleMask.onclick({ stopPropagation() {} });
+  }
+  let pReader = modal.querySelector('.aw-phenology-reader');
+  assert.ok(pReader.innerHTML.includes('???') && !pReader.innerHTML.includes('城墙冰凌共振'), 'masked phenology entry conceals title and prose');
+
+  // Click 偷偷看 -> reveals note/scene/hook + illustration without mutating codexSet
+  pReader.querySelector('[data-aw-codex-peek-entry="1"]').onclick({ stopPropagation() {} });
+  pReader = modal.querySelector('.aw-phenology-reader');
+  assert.ok(pReader.innerHTML.includes('霜钟夜鸣') && pReader.innerHTML.includes('冰钟无风自鸣三声') && pReader.innerHTML.includes('城墙冰凌共振'), 'phenology peek reveals full note & scene');
+  assert.strictEqual(codexSet.has('霜钟夜鸣'), false, 'phenology peek never writes to persistent codex');
+
+  // Fullscreen host support + Lightbox backdrop & close button on phenology illustration
+  const fsHost = doc.createElement('div');
+  fsHost.id = 'mock-fullscreen-root';
+  doc.body.appendChild(fsHost);
+  doc.fullscreenElement = fsHost;
+  pReader.querySelector('[data-aw-img-zoom="1"]').onclick({ stopPropagation() {} });
+  lb = doc.getElementById('__aw_lightbox__');
+  assert.ok(lb && lb.parentElement === fsHost && lb.style.display === 'flex', 'lightbox mounts inside fullscreenElement when fullscreen is active');
+  assert.ok(lb.innerHTML.includes('pheno-bell.webp'), 'phenology lightbox displays target image');
+  // Click × close button
+  lb.querySelector('.aw-lb-close').onclick({ stopPropagation() {} });
+  assert.strictEqual(lb.style.display, 'none', 'clicking × button closes lightbox');
+  doc.fullscreenElement = null;
+
+  // Switch to another phenology entry and back -> resets temporary peek!
+  const pOtherItem = modal.querySelector('[data-aw-phenology-pick="pheno_hearth_warm"]');
+  assert.ok(pOtherItem, 'can click encountered phenology entry');
+  pOtherItem.onclick({ stopPropagation() {} });
+  // Click back on masked entry via directory token
+  const maskedItems = modal.querySelectorAll('[data-aw-phenology-pick]');
+  const frostItem = Array.from(maskedItems).find(el => el.getAttribute('data-aw-phenology-pick') !== 'pheno_hearth_warm');
+  assert.ok(frostItem, 'finds masked phenology item in directory');
+  frostItem.onclick({ stopPropagation() {} });
+  pReader = modal.querySelector('.aw-phenology-reader');
+  assert.ok(pReader.innerHTML.includes('???') && !pReader.innerHTML.includes('城墙冰凌共振'), 'switching phenology entry resets temporary peek');
+
+  // Peek again -> close modal -> reopen -> resets temporary peek!
+  pReader.querySelector('[data-aw-codex-peek-entry="1"]').onclick({ stopPropagation() {} });
+  assert.ok(modal.querySelector('.aw-phenology-reader').innerHTML.includes('城墙冰凌共振'), 'phenology peeked before modal close');
+  modal.querySelector('[data-aw-cx="close"]').onclick({ stopPropagation() {} });
+  ctrl.openCodexForTerm(undefined, 'phenology');
+  pReader = modal.querySelector('.aw-phenology-reader');
+  assert.ok(pReader.innerHTML.includes('???') && !pReader.innerHTML.includes('城墙冰凌共振'), 'closing and reopening modal resets phenology peek');
+
+  // Click 📖 记入图鉴 / 告诉正文 -> permanently records phenology entry!
+  pReader.querySelector('[data-aw-codex-story-unlock="1"]').onclick({ stopPropagation() {} });
+  assert.strictEqual(codexSet.has('霜钟夜鸣'), true, 'clicking 记入图鉴 persists phenology entry into codex');
+  pReader = modal.querySelector('.aw-phenology-reader');
+  assert.ok(pReader.innerHTML.includes('霜钟夜鸣') && pReader.innerHTML.includes('城墙冰凌共振') && !pReader.querySelector('[data-aw-codex-peek-entry="1"]'), 'recorded phenology entry stays unlocked');
+
+  // -------------------------------------------------------------------------
+  // 3. Creature Codex: Unencountered Silhouette Click-to-Peek Flip + Lightbox + Auto-Rehide
+  // -------------------------------------------------------------------------
+  ctrl.openCodexForTerm(undefined, 'creature');
+  let cBody = modal.querySelector('.aw-codex-body');
+  let silBox = cBody.querySelector('[data-aw-img-box="silhouette"]');
+  let silImg = cBody.querySelector('.aw-codex-img');
+  assert.ok(silBox && silImg && silImg.classList.contains('aw-codex-img--silhouette'), 'unencountered creature renders black silhouette');
+  assert.strictEqual(cBody.querySelector('[data-aw-img-zoom="1"]'), null, 'black silhouette cannot directly pop lightbox before flipping');
+
+  // Click silhouette box -> flips to temporary color illustration!
+  silBox.onclick({ stopPropagation() {} });
+  cBody = modal.querySelector('.aw-codex-body');
+  const peekedBox = cBody.querySelector('[data-aw-img-box="peeked"]');
+  const peekedImg = cBody.querySelector('.aw-codex-img');
+  assert.ok(peekedBox && peekedImg && !peekedImg.classList.contains('aw-codex-img--silhouette'), 'clicking silhouette flips to color image');
+  const cReader = modal.querySelector('.aw-codex-reader');
+  assert.ok(cReader.innerHTML.includes('临时偷看中 · 切走自动恢复黑影') && cBody.querySelector('[data-aw-silhouette-rehide="1"]'), 'shows lightweight peek banner and rehide button');
+  assert.strictEqual(Object.keys(creatureUnlocked).length, 0, 'flipping silhouette never mutates creatureUnlocked state');
+
+  // Clicking flipped color image opens HD lightbox; clicking backdrop closes it!
+  cBody.querySelector('[data-aw-img-zoom="1"]').onclick({ stopPropagation() {} });
+  lb = doc.getElementById('__aw_lightbox__');
+  assert.ok(lb && lb.style.display === 'flex' && lb.innerHTML.includes('creature-fox.webp'), 'clicking flipped creature image opens HD lightbox');
+  // Backdrop click (target === lb) closes lightbox
+  lb.onclick({ target: lb, stopPropagation() {} });
+  assert.strictEqual(lb.style.display, 'none', 'clicking lightbox backdrop closes lightbox');
+
+  // Switch to another creature and back -> silhouette automatically covers back!
+  const creaturePicks = Array.from(cBody.querySelectorAll('[data-aw-creature-pick]'));
+  const firstToken = creaturePicks.find(el => el.classList.contains('aw-codex-item--sel'))?.getAttribute('data-aw-creature-pick');
+  const otherCreatureItem = creaturePicks.find(el => !el.classList.contains('aw-codex-item--sel'));
+  assert.ok(firstToken && otherCreatureItem, 'finds second creature in directory via desensitized pick token');
+  otherCreatureItem.onclick({ stopPropagation() {} });
+  const foxItem = Array.from(cBody.querySelectorAll('[data-aw-creature-pick]')).find(
+    el => el.getAttribute('data-aw-creature-pick') === firstToken
+  );
+  foxItem.onclick({ stopPropagation() {} });
+  assert.ok(cBody.querySelector('[data-aw-img-box="silhouette"]') && cBody.querySelector('.aw-codex-img').classList.contains('aw-codex-img--silhouette'), 'switching creature entry automatically covers silhouette back');
+
+  // Flip silhouette again -> close codex modal -> reopen -> silhouette automatically covers back!
+  cBody.querySelector('[data-aw-img-box="silhouette"]').onclick({ stopPropagation() {} });
+  assert.ok(cBody.querySelector('[data-aw-img-box="peeked"]'), 'silhouette flipped again before close');
+  modal.querySelector('[data-aw-cx="close"]').onclick({ stopPropagation() {} });
+  ctrl.openCodexForTerm(undefined, 'creature');
+  assert.ok(modal.querySelector('[data-aw-img-box="silhouette"]') && modal.querySelector('.aw-codex-img').classList.contains('aw-codex-img--silhouette'), 'closing and reopening codex modal automatically covers silhouette back');
+  } finally {
+    if (ctrl && typeof ctrl.destroy === 'function') ctrl.destroy();
+  }
+});
+
 // ---------------------------------------------------------------------------
 // Summary
 // ---------------------------------------------------------------------------

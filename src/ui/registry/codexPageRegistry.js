@@ -1,4 +1,9 @@
 const { esc } = require('../host/domUtils');
+const {
+  openAwImageLightbox,
+  bindCodexIllustrationEvents,
+  resetAllCodexEphemeralPeeks
+} = require('../host/overlayManager');
 const { mountWorkbenchSplitPanes } = require('../units/directoryTreeUnit');
 const { renderNDimViewHtml } = require('../units/ndimViewUnit');
 const {
@@ -447,7 +452,12 @@ function createCodexPageRegistry(ctx) {
         }))
         : undefined,
       onSelect: (id, btn, ev) => {
-        pageState.selectedId = String(id || '');
+        const nextSelId = String(id || '');
+        if (nextSelId !== String(pageState.selectedId || '')) {
+          pageState.peekEntryId = '';
+          pageState.peekImageEntryId = '';
+        }
+        pageState.selectedId = nextSelId;
         if (typeof dirSpec.onSelect === 'function') {
           dirSpec.onSelect(pageState.selectedId, pageState, liveCtx, btn, ev);
         }
@@ -525,6 +535,52 @@ function createCodexPageRegistry(ctx) {
         entryId: editEntryId,
         onRender: requestRender
       });
+    }
+
+    if (readerDiv && liveCtx.UI && liveCtx.UI.doc) {
+      const imgBoxes = readerDiv.querySelectorAll ? readerDiv.querySelectorAll('[data-aw-img-box]') : [];
+      if (imgBoxes && imgBoxes.length > 0) {
+        imgBoxes.forEach(box => {
+          const imgEl = box.querySelector('.aw-codex-img');
+          const imgSrc = imgEl && imgEl.getAttribute ? imgEl.getAttribute('src') : '';
+          if (!imgSrc) return;
+          const isSil = box.getAttribute('data-aw-img-box') === 'silhouette' || box.getAttribute('data-aw-img-box') === 'peeked';
+          const artTitle = (articleSpec && typeof articleSpec === 'object' && (articleSpec.realTitle || articleSpec.title)) || page.title || page.label || '';
+          bindCodexIllustrationEvents(box, {
+            doc: liveCtx.UI.doc,
+            imageUrl: imgSrc,
+            title: artTitle,
+            maskedTitle: `未知${page.title || '词条'} · 临时偷看原图`,
+            subtitle: page.title || page.label || '',
+            concealed: isSil,
+            nameRevealed: !isSil,
+            themeSourceEl: liveCtx.UI.codexModal,
+            onToggleImagePeek: nextPeek => {
+              pageState.peekImageEntryId = nextPeek ? String(pageState.selectedId || '') : '';
+              requestRender(true);
+            }
+          });
+        });
+      } else {
+        const plainWraps = readerDiv.querySelectorAll ? readerDiv.querySelectorAll('.aw-codex-img-wrap:not(.aw-codex-img-wrap--silhouette)') : [];
+        if (plainWraps && plainWraps.length > 0) {
+          plainWraps.forEach(w => {
+            const imgEl = w.querySelector('.aw-codex-img');
+            const imgSrc = imgEl && imgEl.getAttribute ? imgEl.getAttribute('src') : '';
+            if (!imgSrc) return;
+            w.onclick = ev => {
+              if (ev && ev.stopPropagation) ev.stopPropagation();
+              openAwImageLightbox(
+                liveCtx.UI.doc,
+                imgSrc,
+                (imgEl.getAttribute && imgEl.getAttribute('alt')) || page.title || '',
+                page.title || page.label || '',
+                { themeSourceEl: liveCtx.UI.codexModal }
+              );
+            };
+          });
+        }
+      }
     }
 
     if (policySpec) {
@@ -739,7 +795,10 @@ function createCodexPageRegistry(ctx) {
         });
 
         const sel = list.find(it => it.id === st.selectedId || it.name === st.selectedId) || list[0] || null;
-        if (sel && st) st.selectedId = sel.id;
+        if (sel && st) {
+          if (st.peekImageEntryId && st.peekImageEntryId !== sel.id) st.peekImageEntryId = '';
+          st.selectedId = sel.id;
+        }
         const pol = sel && opts.api?.pool?.getItemPolicy
           ? opts.api.pool.getItemPolicy(domainId, sel.id)
           : { mode: 'normal', muted: false };
@@ -845,16 +904,19 @@ function createCodexPageRegistry(ctx) {
           onModeChange: m => opts.api.pool.setItemMode(domainId, d.sel.id, m),
           onMuteToggle: () => opts.api.pool.toggleItemMuted(domainId, d.sel.id)
         } : null),
-        article: d => {
+        article: (d, st) => {
           if (!d.sel) return '<div class="aw-note-muted">暂无条目</div>';
           const isLocked = Boolean(d.layout.hideWhenLocked && !d.picked.has(d.sel.id));
+          const isPeekedImage = Boolean(isLocked && st && st.peekImageEntryId === d.sel.id);
           return {
             title: isLocked ? `??? · 未知${d.title}` : d.sel.name,
+            realTitle: d.sel.name,
             badge: d.picked.has(d.sel.id) ? '本轮已选中' : (isLocked ? '未解锁' : '待命中'),
             entry: d.sel,
             entryId: d.sel.id || d.sel.name,
             html: renderCustomDomainArticleHtml(d.meta, d.sel, {
               isLocked,
+              isPeekedImage,
               preset: d.layout.preset
             })
           };
@@ -892,6 +954,10 @@ function createCodexPageRegistry(ctx) {
     registerPage(customPage);
   }
 
+  function resetEphemeralPeeks() {
+    resetAllCodexEphemeralPeeks(liveCtx.UI, pageStates);
+  }
+
   const registry = {
     registerPage,
     unregisterPage,
@@ -900,6 +966,7 @@ function createCodexPageRegistry(ctx) {
     getVisiblePages,
     getPageState,
     resetPageState,
+    resetEphemeralPeeks,
     pushSubview,
     popSubview,
     clearSubviews,

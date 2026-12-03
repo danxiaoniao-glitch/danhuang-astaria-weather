@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '1.6.2-player-2fa2b6c3';
+  const ASTARIA_BUILD_TOKEN = '1.6.2-player-a50a109a';
 
 // ---- poolKernel.js ----
 // Domain-independent pool policy, weighted selection and floor history.
@@ -12829,97 +12829,369 @@ function wireBoxCornerResize(doc, boxEl, gripEl, opts) {
 }
 
 // ---- ui/host/overlayManager.js ----
-// Standalone HD image lightbox & scoped modal confirm overlay primitives.
-function ensureLightboxFallbackStyles(doc) {
-  if (!doc) return;
-  if (doc.getElementById('__astaria_text_float_css__') || doc.getElementById('__aw_lightbox_css__')) return;
+// Standalone HD image lightbox, codex illustration peek/zoom primitive & scoped modal confirm overlay primitives.
+const THEME_VAR_NAMES = [
+  '--theme-window-bg',
+  '--theme-card-bg',
+  '--theme-card-border',
+  '--theme-primary-bg',
+  '--theme-primary-text',
+  '--theme-surface-muted',
+  '--theme-text-primary',
+  '--theme-text-secondary',
+  '--theme-text-muted',
+  '--aw-chat-font'
+];
+
+const ZOOM_ICON_SVG = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="10 2 14 2 14 6"></polyline><polyline points="6 14 2 14 2 10"></polyline><line x1="14" y1="2" x2="9.5" y2="6.5"></line><line x1="2" y1="14" x2="6.5" y2="9.5"></line></svg>';
+
+function ensureLightboxStyles(doc) {
+  if (!doc || typeof doc.createElement !== 'function') return;
+  const existing = doc.getElementById ? doc.getElementById('__aw_lightbox_css__') : null;
+  if (existing) return;
   const st = doc.createElement('style');
   st.id = '__aw_lightbox_css__';
   st.textContent = `
     #__aw_lightbox__ {
-      position: fixed; inset: 0; z-index: 99998;
+      position: fixed; inset: 0; z-index: 2147483600;
       display: none; align-items: center; justify-content: center; flex-direction: column; gap: 10px;
-      padding: 18px;
-      background: rgba(8, 10, 18, 0.80);
-      backdrop-filter: blur(5px);
+      padding: max(14px, env(safe-area-inset-top, 14px)) max(14px, env(safe-area-inset-right, 14px)) max(14px, env(safe-area-inset-bottom, 14px)) max(14px, env(safe-area-inset-left, 14px));
+      box-sizing: border-box;
+      background: rgba(8, 10, 18, 0.84);
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
       font-family: var(--aw-chat-font, var(--mainFontFamily, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif));
       pointer-events: auto;
+      overscroll-behavior: contain;
     }
-    .aw-lb-card {
-      position: relative; max-width: min(92vw, 880px); max-height: 88vh;
+    #__aw_lightbox__ .aw-lb-card {
+      position: relative;
+      width: auto;
+      max-width: min(94vw, 920px);
+      max-height: min(90vh, 90dvh);
+      box-sizing: border-box;
       display: flex; flex-direction: column; align-items: center; gap: 8px;
-      padding: 10px; border-radius: 12px;
-      border: 1px solid var(--theme-card-border, rgba(214, 178, 114, 0.45));
-      background: var(--theme-window-bg, var(--theme-card-bg, rgba(24, 22, 20, 0.94)));
+      padding: 10px 12px; border-radius: 12px;
+      border: 1px solid var(--theme-card-border, rgba(214, 178, 114, 0.48));
+      background: var(--theme-window-bg, var(--theme-card-bg, rgba(24, 22, 20, 0.96)));
       color: var(--theme-text-primary, #f5efe4);
-      box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
+      box-shadow: 0 20px 56px rgba(0, 0, 0, 0.62);
     }
-    .aw-lb-img {
-      max-width: 100%; max-height: 76vh; object-fit: contain; border-radius: 8px; display: block;
+    #__aw_lightbox__ .aw-lb-stage {
+      display: flex; align-items: center; justify-content: center;
+      max-width: 100%; max-height: min(78vh, 78dvh);
+      min-width: 120px; min-height: 80px;
+      overflow: hidden;
     }
-    .aw-lb-cap {
+    #__aw_lightbox__ .aw-lb-img {
+      max-width: min(90vw, 896px);
+      max-height: min(76vh, 76dvh);
+      width: auto; height: auto;
+      object-fit: contain;
+      border-radius: 8px;
+      display: block;
+      user-select: none;
+    }
+    #__aw_lightbox__ .aw-lb-err {
+      padding: 20px 24px; border-radius: 8px; font-size: 12px; text-align: center;
+      color: var(--theme-text-muted, rgba(245, 239, 228, 0.72));
+      border: 1px dashed var(--theme-card-border, rgba(214, 178, 114, 0.35));
+    }
+    #__aw_lightbox__ .aw-lb-cap {
       display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%;
+      box-sizing: border-box;
       font-size: 12px; font-weight: 700; padding: 2px 4px;
     }
-    .aw-lb-close {
-      padding: 3px 9px; border-radius: 6px; cursor: pointer; font-size: 11.5px;
-      border: 1px solid var(--theme-card-border, rgba(214, 178, 114, 0.45));
-      background: transparent; color: var(--theme-text-primary, #f5efe4);
+    #__aw_lightbox__ .aw-lb-title {
+      min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    #__aw_lightbox__ .aw-lb-close {
+      flex-shrink: 0;
+      padding: 4px 10px; border-radius: 6px; cursor: pointer; font-size: 11.5px; font-weight: 600;
+      border: 1px solid var(--theme-card-border, rgba(214, 178, 114, 0.48));
+      background: color-mix(in srgb, var(--theme-surface-muted, rgba(255,255,255,0.08)) 80%, transparent);
+      color: var(--theme-text-primary, #f5efe4);
+    }
+    #__aw_lightbox__ .aw-lb-close:hover {
+      filter: brightness(1.1);
+    }
+    @media (max-width: 640px) {
+      #__aw_lightbox__ { padding: 10px; }
+      #__aw_lightbox__ .aw-lb-card { max-width: 96vw; max-height: 92dvh; padding: 8px; }
+      #__aw_lightbox__ .aw-lb-img { max-width: calc(96vw - 16px); max-height: 74dvh; }
+      #__aw_lightbox__ .aw-lb-cap { font-size: 11.5px; gap: 8px; }
     }
   `;
-  (doc.head || doc.documentElement).appendChild(st);
+  const styleHost = doc.head || doc.documentElement || doc.body;
+  if (styleHost && typeof styleHost.appendChild === 'function') {
+    styleHost.appendChild(st);
+  }
 }
 
-function openAwImageLightbox(doc, src, title, subtitle) {
-  if (!doc || !src) return null;
-  ensureLightboxFallbackStyles(doc);
-  let lb = doc.getElementById('__aw_lightbox__');
+function resolveLightboxMountHost(doc) {
+  if (!doc) return null;
+  const fsEl = doc.fullscreenElement || doc.webkitFullscreenElement || null;
+  if (fsEl && fsEl !== doc.documentElement && typeof fsEl.appendChild === 'function') {
+    return fsEl;
+  }
+  return doc.body || doc.documentElement || null;
+}
+
+function syncLightboxThemeVars(doc, lb, sourceEl) {
+  if (!doc || !lb || !lb.style || typeof lb.style.setProperty !== 'function') return;
+  const donor = sourceEl
+    || (doc.getElementById && (doc.getElementById('__aw_codex_modal__') || doc.getElementById('__aw_mini_codex__')))
+    || null;
+  if (!donor || !donor.style || typeof donor.style.getPropertyValue !== 'function') return;
+  THEME_VAR_NAMES.forEach(name => {
+    const val = donor.style.getPropertyValue(name);
+    if (val) lb.style.setProperty(name, val);
+  });
+}
+
+function closeAwImageLightbox(doc) {
+  const lb = doc && doc.getElementById ? doc.getElementById('__aw_lightbox__') : null;
+  if (!lb) return;
+  if (typeof lb._awCleanupKeydown === 'function') {
+    lb._awCleanupKeydown();
+    lb._awCleanupKeydown = null;
+  }
+  lb.style.display = 'none';
+  lb.innerHTML = '';
+  if (typeof lb.removeAttribute === 'function') {
+    lb.removeAttribute('data-aw-creature-lightbox');
+    lb.removeAttribute('data-aw-codex-lightbox');
+  }
+}
+
+function openAwImageLightbox(doc, src, title, subtitle, opts) {
+  const cleanSrc = String(src || '').trim();
+  if (!doc || !cleanSrc) return null;
+  ensureLightboxStyles(doc);
+  const mountHost = resolveLightboxMountHost(doc);
+  if (!mountHost) return null;
+
+  let lb = doc.getElementById ? doc.getElementById('__aw_lightbox__') : null;
   if (!lb) {
     lb = doc.createElement('div');
     lb.id = '__aw_lightbox__';
-    (doc.body || doc.documentElement).appendChild(lb);
+    lb.setAttribute?.('role', 'dialog');
+    lb.setAttribute?.('aria-modal', 'true');
+    ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick'].forEach(evt => {
+      if (typeof lb.addEventListener === 'function') {
+        lb.addEventListener(evt, ev => {
+          if (ev && ev.stopPropagation) ev.stopPropagation();
+        });
+      }
+    });
+    mountHost.appendChild(lb);
+  } else if (lb.parentElement !== mountHost && typeof mountHost.appendChild === 'function') {
+    mountHost.appendChild(lb);
   }
+
+  if (typeof lb._awCleanupKeydown === 'function') {
+    lb._awCleanupKeydown();
+    lb._awCleanupKeydown = null;
+  }
+
+  syncLightboxThemeVars(doc, lb, opts && opts.themeSourceEl);
   lb.removeAttribute?.('data-aw-creature-lightbox');
+  lb.setAttribute?.('data-aw-codex-lightbox', '1');
+
+  const safeAlt = title != null ? String(title) : '图鉴配图';
   lb.innerHTML = `<div class="aw-lb-card" data-aw-lb-card="1">
-    <img class="aw-lb-img" src="${esc(src)}" alt="${esc(title || '天象配图')}">
+    <div class="aw-lb-stage">
+      <img class="aw-lb-img" src="${esc(cleanSrc)}" alt="${esc(safeAlt)}">
+      <div class="aw-lb-err" data-aw-lb-err="1" style="display:none">配图暂时无法加载，请检查图片地址或网络连接</div>
+    </div>
     <div class="aw-lb-cap">
-      <span>${esc(title || '')}${subtitle ? ` · <span style="opacity:0.75;font-weight:500">${esc(subtitle)}</span>` : ''}</span>
+      <span class="aw-lb-title">${esc(title || '')}${subtitle ? ` · <span style="opacity:0.75;font-weight:500">${esc(subtitle)}</span>` : ''}</span>
       <button type="button" class="aw-lb-close" data-aw-lb-close="1">关闭 ✕</button>
     </div>
   </div>`;
   lb.style.display = 'flex';
 
   const close = () => {
-    lb.style.display = 'none';
-    lb.innerHTML = '';
+    closeAwImageLightbox(doc);
+    if (opts && typeof opts.onClose === 'function') opts.onClose();
   };
+
+  const onKeyDown = ev => {
+    if (!ev || ev.key !== 'Escape') return;
+    if (lb.style.display === 'none') return;
+    if (ev.preventDefault) ev.preventDefault();
+    if (ev.stopPropagation) ev.stopPropagation();
+    close();
+  };
+  const win = doc.defaultView || null;
+  if (typeof doc.addEventListener === 'function') {
+    doc.addEventListener('keydown', onKeyDown, true);
+  }
+  if (win && win !== doc && typeof win.addEventListener === 'function') {
+    win.addEventListener('keydown', onKeyDown, true);
+  }
+  lb._awCleanupKeydown = () => {
+    if (typeof doc.removeEventListener === 'function') {
+      doc.removeEventListener('keydown', onKeyDown, true);
+    }
+    if (win && win !== doc && typeof win.removeEventListener === 'function') {
+      win.removeEventListener('keydown', onKeyDown, true);
+    }
+  };
+
   lb.onclick = ev => {
     if (ev && ev.stopPropagation) ev.stopPropagation();
     const tgt = ev && ev.target;
-    if (tgt === lb || (tgt && tgt.getAttribute && tgt.getAttribute('data-aw-lb-close'))) {
+    if (!tgt || tgt === lb || (tgt.getAttribute && tgt.getAttribute('data-aw-lb-close'))) {
       close();
     }
   };
-  const img = lb.querySelector('.aw-lb-img');
+
+  const img = lb.querySelector ? lb.querySelector('.aw-lb-img') : null;
+  const errBox = lb.querySelector ? lb.querySelector('[data-aw-lb-err]') : null;
   if (img) {
     img.onerror = () => {
-      close();
+      img.style.display = 'none';
+      if (errBox) errBox.style.display = 'block';
     };
   }
-  const btn = lb.querySelector('[data-aw-lb-close]');
+
+  const btn = lb.querySelector ? lb.querySelector('[data-aw-lb-close]') : null;
   if (btn) {
     btn.onclick = ev => {
       if (ev && ev.stopPropagation) ev.stopPropagation();
       close();
     };
   }
-  const card = lb.querySelector('[data-aw-lb-card]');
+  const card = lb.querySelector ? lb.querySelector('[data-aw-lb-card]') : null;
   if (card) {
     card.onclick = ev => {
       if (ev && ev.stopPropagation) ev.stopPropagation();
     };
   }
   return lb;
+}
+
+function cleanIllustrationUrl(rawUrl) {
+  const s = String(rawUrl || '').trim().replace(/^["'“‘<\s]+|["'”’>\s]+$/g, '');
+  if (!s) return '';
+  if (/^(?:https?:\/\/|data:image\/|blob:|\/)/i.test(s)) return s;
+  return '';
+}
+
+function renderCodexIllustrationHtml(spec) {
+  const s = spec || {};
+  const url = cleanIllustrationUrl(s.imageUrl);
+  if (!url) return '';
+
+  const concealed = Boolean(s.concealed);
+  const isPeekedImage = Boolean(concealed && s.isPeekedImage);
+  const showColor = !concealed || isPeekedImage;
+  const contain = Boolean(s.containMode);
+  const wrapExtraCls = `${contain ? ' aw-codex-img-wrap--creature' : ''}${s.wrapClass ? ` ${s.wrapClass}` : ''}`;
+  const imgExtraCls = `${contain ? ' aw-codex-img--contain' : ''}${s.imgClass ? ` ${s.imgClass}` : ''}`;
+  const wrapAttrs = s.wrapAttrs ? ` ${s.wrapAttrs}` : '';
+  const imgAttrs = s.imgAttrs ? ` ${s.imgAttrs}` : '';
+  const boxAttrs = s.boxAttrs ? ` ${s.boxAttrs}` : '';
+
+  if (!showColor) {
+    return `<div class="aw-codex-img-box aw-codex-img-box--silhouette" data-aw-img-box="silhouette"${boxAttrs}>
+      <div class="aw-codex-img-wrap${wrapExtraCls} aw-codex-img-wrap--silhouette aw-codex-img-wrap--peekable" data-aw-silhouette-peek="1"${wrapAttrs}>
+        <img class="aw-codex-img${imgExtraCls} aw-codex-img--silhouette" src="${esc(url)}" alt="" aria-hidden="true" loading="lazy"${imgAttrs}>
+      </div>
+      <button type="button" class="aw-codex-peek-bar" data-aw-silhouette-peek-btn="1">
+        <span>👁 点击黑影偷偷看一眼 · 切走自动盖回</span>
+      </button>
+    </div>`;
+  }
+
+  const altText = (!concealed || s.nameRevealed) ? String(s.title || '') : String(s.maskedTitle || '未知图鉴原图');
+  const titleAttr = (!concealed || s.nameRevealed) ? ' title="点击放大查看高清原图"' : '';
+  const zoomAttr = `${s.legacyZoomAttr ? ` ${s.legacyZoomAttr}="1"` : ''} data-aw-img-zoom="1"`;
+  const peekedCls = isPeekedImage ? ' aw-codex-img--peek-revealed' : '';
+
+  const peekStatusBar = isPeekedImage
+    ? `<div class="aw-codex-peek-bar aw-codex-peek-bar--active" data-aw-silhouette-peek-status="1">
+        <span>✨ 临时偷看中 · 切走自动恢复黑影（再点原图可放大）</span>
+        <button type="button" class="aw-codex-peek-rehide" data-aw-silhouette-rehide="1">盖回黑影</button>
+      </div>`
+    : '';
+
+  return `<div class="aw-codex-img-box${isPeekedImage ? ' aw-codex-img-box--peeked' : ''}" data-aw-img-box="${isPeekedImage ? 'peeked' : 'revealed'}"${boxAttrs}>
+    <div class="aw-codex-img-wrap${wrapExtraCls}"${zoomAttr}${titleAttr}${wrapAttrs}>
+      <img class="aw-codex-img${imgExtraCls}${peekedCls}" src="${esc(url)}" alt="${esc(altText)}" loading="lazy"${imgAttrs}>
+      <button type="button" class="aw-codex-zoom-btn" data-aw-img-zoom-btn="1" aria-label="放大查看原图">${ZOOM_ICON_SVG}</button>
+    </div>
+    ${peekStatusBar}
+  </div>`;
+}
+
+function bindCodexIllustrationEvents(containerEl, spec) {
+  if (!containerEl || typeof containerEl.querySelector !== 'function') return;
+  const s = spec || {};
+  const doc = s.doc || containerEl.ownerDocument;
+  const url = cleanIllustrationUrl(s.imageUrl);
+  if (!url || !doc) return;
+
+  const box = s.boxSelector ? containerEl.querySelector(s.boxSelector) : containerEl.querySelector('[data-aw-img-box]');
+  const findEl = sel => (box && typeof box.querySelector === 'function' && box.querySelector(sel)) || containerEl.querySelector(sel);
+
+  const wrap = findEl('.aw-codex-img-wrap');
+  const img = (wrap && typeof wrap.querySelector === 'function' && wrap.querySelector('.aw-codex-img'))
+    || findEl('.aw-codex-img');
+  if (img) {
+    img.onerror = () => {
+      if (wrap && typeof wrap.remove === 'function') wrap.remove();
+      if (box && typeof box.remove === 'function') box.remove();
+      if (box && box.style) box.style.display = 'none';
+      if (wrap && wrap.style) wrap.style.display = 'none';
+    };
+    if (img.complete && img.naturalWidth === 0) {
+      img.onerror();
+      return;
+    }
+  }
+
+  const isSilBox = Boolean(box && box.getAttribute && box.getAttribute('data-aw-img-box') === 'silhouette');
+  const peekBtn = findEl('[data-aw-silhouette-peek-btn="1"]');
+  const handlePeekFlip = ev => {
+    if (ev && ev.stopPropagation) ev.stopPropagation();
+    if (typeof s.onToggleImagePeek === 'function') {
+      s.onToggleImagePeek(true);
+    }
+  };
+  if (isSilBox && box) {
+    box.onclick = handlePeekFlip;
+  }
+  if (peekBtn) peekBtn.onclick = handlePeekFlip;
+
+  const rehideBtn = findEl('[data-aw-silhouette-rehide="1"]');
+  if (rehideBtn) {
+    rehideBtn.onclick = ev => {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      if (typeof s.onToggleImagePeek === 'function') {
+        s.onToggleImagePeek(false);
+      }
+    };
+  }
+
+  const zoomWrap = findEl('[data-aw-img-zoom="1"]');
+  const zoomBtn = findEl('[data-aw-img-zoom-btn="1"]');
+  const handleOpenLightbox = ev => {
+    if (ev && ev.stopPropagation) ev.stopPropagation();
+    const displayTitle = (!s.concealed || s.nameRevealed)
+      ? String(s.title || '')
+      : String(s.maskedTitle || '未知图鉴原图');
+    const lb = openAwImageLightbox(doc, url, displayTitle, s.subtitle || '', {
+      themeSourceEl: s.themeSourceEl || null,
+      onClose: s.onCloseLightbox
+    });
+    if (lb && typeof s.onOpenLightbox === 'function') {
+      s.onOpenLightbox(lb);
+    }
+  };
+  if (zoomWrap) zoomWrap.onclick = handleOpenLightbox;
+  if (zoomBtn) zoomBtn.onclick = handleOpenLightbox;
 }
 
 function renderScopedConfirmHtml(dialog, opts) {
@@ -12990,6 +13262,172 @@ function bindScopedConfirmEvents(containerEl, dialog, handlers) {
     };
   }
   cancelBtn?.focus?.({ preventScroll: true });
+}
+
+function readPureChassisGuard(opts) {
+  if (!opts) return false;
+  try {
+    if (typeof opts.getPureChassisMode === 'function') return Boolean(opts.getPureChassisMode());
+    const prefs = opts.api?.store?.getPrefs ? opts.api.store.getPrefs() : null;
+    if (prefs && prefs.pureChassis !== undefined) return Boolean(prefs.pureChassis);
+  } catch (e) { /* ignore */ }
+  return false;
+}
+
+function readActiveMemoShareName(opts) {
+  if (!opts) return '';
+  try {
+    const share = opts.api?.memo?.loadMemoShare ? opts.api.memo.loadMemoShare() : null;
+    if (share && share.active && share.name) return String(share.name);
+  } catch (e) { /* ignore */ }
+  return '';
+}
+
+function unlockAndShareCodexEntry(UI, opts, payload) {
+  const p = payload || {};
+  const name = String(p.name || '').trim();
+  if (!name) return false;
+  if (readPureChassisGuard(opts)) return false;
+
+  const domain = String(p.domain || 'weather');
+  const entryId = String(p.id || name);
+  const region = String(p.region || '阿斯塔利亚');
+  const tier = String(p.tier || '');
+  const groupName = String(p.groupName || (domain === 'phenology' ? '世界现象' : '世界天象'));
+  const noteText = String(p.noteText || p.summary || '').trim().slice(0, 2400);
+
+  if (UI) {
+    if (domain === 'phenology') {
+      if (!UI.phenologyUnlocked) UI.phenologyUnlocked = {};
+      UI.phenologyUnlocked[entryId] = true;
+      UI.phenologyUnlocked[name] = true;
+      UI.phenologyPeekEntryId = '';
+      UI.phenologyPeekImageId = '';
+    } else {
+      if (!UI.weatherManualUnlocked) UI.weatherManualUnlocked = {};
+      UI.weatherManualUnlocked[name] = { firstAt: '手动录入', region, count: 1 };
+      UI.weatherPeekEntryName = '';
+      UI.weatherPeekImageName = '';
+    }
+  }
+
+  try {
+    const memoApi = opts && opts.api && opts.api.memo;
+    if (memoApi) {
+      if (typeof memoApi.saveMemoNote === 'function') {
+        const existingMemo = typeof memoApi.loadMemoBook === 'function' ? memoApi.loadMemoBook() : null;
+        const prevNote = existingMemo && existingMemo.entries && existingMemo.entries[name]
+          ? existingMemo.entries[name].note
+          : '';
+        memoApi.saveMemoNote(name, prevNote || '', {
+          firstAt: '手动录入',
+          region,
+          tier
+        });
+      }
+      if (typeof memoApi.applyMemoCodexSync === 'function') {
+        memoApi.applyMemoCodexSync(true);
+      }
+      if (typeof memoApi.setMemoShare === 'function') {
+        memoApi.setMemoShare({
+          mode: 'text',
+          name,
+          firstAt: '手动录入',
+          region,
+          groupName,
+          noteText
+        });
+      }
+    }
+  } catch (e) { /* ignore */ }
+
+  return true;
+}
+
+function toggleStoryShareForUnlockedEntry(opts, payload) {
+  const p = payload || {};
+  const name = String(p.name || '').trim();
+  if (!name || readPureChassisGuard(opts)) return false;
+  try {
+    const memoApi = opts && opts.api && opts.api.memo;
+    if (!memoApi) return false;
+    const curName = readActiveMemoShareName(opts);
+    if (curName === name && typeof memoApi.clearMemoShare === 'function') {
+      memoApi.clearMemoShare();
+      return false;
+    }
+    if (typeof memoApi.setMemoShare === 'function') {
+      memoApi.setMemoShare({
+        mode: 'text',
+        name,
+        firstAt: String(p.firstAt || '图鉴收录'),
+        region: String(p.region || '阿斯塔利亚'),
+        groupName: String(p.groupName || '世界图鉴'),
+        noteText: String(p.noteText || p.summary || '').trim().slice(0, 2400)
+      });
+      return true;
+    }
+  } catch (e) { /* ignore */ }
+  return false;
+}
+
+function renderEntryMaskDualActionsHtml(spec) {
+  const s = spec || {};
+  const pureChassis = Boolean(s.pureChassis);
+  const extraBtnsHtml = s.extraBtnsHtml || '';
+  const storyTitle = pureChassis
+    ? '纯底盘模式开启中：仅可「偷偷看」，不可写入图鉴或告诉故事正文'
+    : '永久记入已探索图鉴，并将本条目同步给当前回合故事正文';
+
+  return `<div class="aw-codex-mask-actions" data-aw-codex-mask-actions="1">
+    <button type="button" class="aw-chip" data-aw-codex-peek-entry="1" title="仅在当前窗口临时揭开本条目查看，不写入存档、不告诉故事正文；切走或关窗自动盖回">👁 偷偷看（仅本次查看）</button>
+    <button type="button" class="aw-chip aw-chip--story-unlock" data-aw-codex-story-unlock="1"${pureChassis ? ' disabled aria-disabled="true"' : ''} title="${esc(storyTitle)}">📖 记入图鉴 / 告诉正文</button>
+    ${extraBtnsHtml}
+  </div>`;
+}
+
+function renderEntryPeekBannerHtml(spec) {
+  const s = spec || {};
+  const pureChassis = Boolean(s.pureChassis);
+  const storyTitle = pureChassis
+    ? '纯底盘模式开启中：仅可「偷偷看」，不可写入图鉴或告诉故事正文'
+    : '转为永久解锁并把本条目告诉当前回合故事正文';
+
+  return `<div class="aw-codex-peek-banner" data-aw-codex-peek-banner="1">
+    <span>👁 <b>偷偷看模式</b> · 仅本次查看（不写记录/不发正文，切走或关窗自动恢复遮罩）</span>
+    <span style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">
+      <button type="button" class="aw-chip" data-aw-codex-rehide-entry="1" title="立即盖回本条目的探索遮罩">🙈 盖回遮罩</button>
+      <button type="button" class="aw-chip aw-chip--story-unlock" data-aw-codex-story-unlock="1"${pureChassis ? ' disabled aria-disabled="true"' : ''} title="${esc(storyTitle)}">📖 记入图鉴 / 告诉正文</button>
+    </span>
+  </div>`;
+}
+
+function resetAllCodexEphemeralPeeks(UI, pageStatesMap) {
+  if (UI) {
+    UI.weatherPeekEntryName = '';
+    UI.weatherPeekImageName = '';
+    UI.phenologyPeekEntryId = '';
+    UI.phenologyPeekImageId = '';
+    if (UI.creatureCodex) {
+      UI.creatureCodex.peekEntry = '';
+      UI.creatureCodex.peekImageId = '';
+      if (UI.creatureCodex.peekFields && typeof UI.creatureCodex.peekFields.clear === 'function') {
+        UI.creatureCodex.peekFields.clear();
+      }
+      UI.creatureCodex.lightbox = null;
+    }
+    if (UI.doc) {
+      closeAwImageLightbox(UI.doc);
+    }
+  }
+  if (pageStatesMap && typeof pageStatesMap.forEach === 'function') {
+    pageStatesMap.forEach(st => {
+      if (st && typeof st === 'object') {
+        st.peekEntryId = '';
+        st.peekImageEntryId = '';
+      }
+    });
+  }
 }
 
 // ---- ui/styles/baseAndCommonStyles.js ----
@@ -14164,18 +14602,113 @@ function getAwCodexCss() {
         padding: 8px 10px; border-radius: 6px;
         background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.08)) 65%, transparent);
       }
+      .aw-codex-img-box {
+        margin-top: 8px;
+        display: flex;
+        flex-direction: column;
+        gap: 0;
+      }
+      .aw-codex-img-box > .aw-codex-img-wrap { margin-top: 0; }
+      .aw-codex-img-box--silhouette > .aw-codex-img-wrap,
+      .aw-codex-img-box--peeked > .aw-codex-img-wrap {
+        border-bottom-left-radius: 0;
+        border-bottom-right-radius: 0;
+      }
       .aw-codex-img-wrap {
         margin-top: 8px; border-radius: 9px; overflow: hidden; position: relative;
         border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 45%, transparent);
         background: color-mix(in srgb, var(--theme-surface-muted, rgba(0,0,0,0.08)) 65%, transparent);
         cursor: pointer;
       }
-      .aw-codex-img { display: block; width: 100%; max-height: 170px; object-fit: cover; transition: transform 0.24s ease; }
+      .aw-codex-img { display: block; width: 100%; max-height: 170px; object-fit: cover; transition: transform 0.24s ease, filter 0.28s ease; }
       .aw-codex-img-wrap:not(.aw-codex-img-wrap--creature):hover .aw-codex-img { transform: scale(1.02); }
       .aw-codex-img-wrap--creature { background: #f3ead9; }
       .aw-codex-img-wrap--creature .aw-codex-img--contain { object-fit: contain; max-height: 240px; transform: none; }
       .aw-codex-img-wrap--silhouette { cursor: default; }
+      .aw-codex-img-wrap--peekable { cursor: pointer; }
+      .aw-codex-img-wrap--peekable:hover {
+        border-color: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 62%, transparent);
+      }
       .aw-codex-img--silhouette { filter: brightness(0) drop-shadow(0 1px 2px rgba(255,255,255,0.22)); }
+      @keyframes awPeekRevealImg {
+        from { filter: brightness(0.18) saturate(0.4); }
+        to { filter: none; }
+      }
+      .aw-codex-img--peek-revealed { animation: awPeekRevealImg 0.26s ease-out; }
+      .aw-codex-zoom-btn {
+        position: absolute; top: 7px; right: 7px; z-index: 3;
+        width: 26px; height: 26px; padding: 0; border-radius: 7px;
+        display: inline-flex; align-items: center; justify-content: center;
+        border: 1px solid rgba(255, 245, 228, 0.34);
+        background: rgba(20, 16, 12, 0.62);
+        color: #fff8ec; cursor: pointer;
+        backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);
+        opacity: 0.86;
+        transition: opacity 0.16s ease, transform 0.16s ease, background-color 0.16s ease;
+      }
+      .aw-codex-img-wrap:hover .aw-codex-zoom-btn,
+      .aw-codex-zoom-btn:hover,
+      .aw-codex-zoom-btn:focus-visible {
+        opacity: 1; transform: scale(1.06);
+        background: rgba(20, 16, 12, 0.84);
+      }
+      .aw-codex-peek-bar {
+        display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;
+        width: 100%; box-sizing: border-box;
+        padding: 4px 9px;
+        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 45%, transparent);
+        border-top: 0;
+        border-radius: 0 0 9px 9px;
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.12)) 82%, transparent);
+        color: var(--theme-text-secondary, #5c4935);
+        font: inherit; font-size: 10.5px; line-height: 1.4;
+      }
+      button.aw-codex-peek-bar {
+        cursor: pointer; text-align: center; justify-content: center;
+        transition: background-color 0.15s ease, color 0.15s ease;
+      }
+      button.aw-codex-peek-bar:hover {
+        background: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 10%, transparent);
+        color: var(--theme-primary-bg, #8b3a2b);
+      }
+      .aw-codex-peek-bar--active {
+        background: color-mix(in srgb, rgba(217, 119, 6, 0.14) 75%, var(--theme-surface-muted, rgba(160,130,90,0.10)));
+        color: var(--theme-text-primary, #2b2015);
+      }
+      .aw-codex-peek-rehide {
+        padding: 1px 7px; border-radius: 999px; cursor: pointer; font: inherit; font-size: 10px; font-weight: 600;
+        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 52%, transparent);
+        background: color-mix(in srgb, var(--theme-card-bg, #fffaf0) 80%, transparent);
+        color: var(--theme-text-secondary, #5c4935);
+      }
+      .aw-codex-peek-rehide:hover {
+        border-color: var(--theme-primary-bg, #8b3a2b);
+        color: var(--theme-primary-bg, #8b3a2b);
+      }
+      .aw-codex-peek-banner {
+        margin-top: 7px; padding: 6px 9px; border-radius: 8px;
+        display: flex; align-items: center; justify-content: space-between; gap: 6px 8px; flex-wrap: wrap;
+        border: 1px dashed rgba(180, 83, 9, 0.48);
+        background: rgba(217, 119, 6, 0.10);
+        color: var(--theme-text-primary, #2b2015);
+        font-size: 10.8px; line-height: 1.45;
+      }
+      .aw-codex-mask-actions {
+        margin-top: 8px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+      }
+      .aw-chip--story-unlock {
+        font-weight: 700;
+        border-color: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 55%, transparent);
+        background: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 12%, transparent);
+        color: var(--theme-primary-bg, #8b3a2b);
+      }
+      .aw-chip--story-unlock:hover:not(:disabled) {
+        background: var(--theme-primary-bg, #8b3a2b);
+        color: var(--theme-primary-text, #fffaf0);
+      }
+      .aw-chip:disabled {
+        opacity: 0.45; cursor: not-allowed;
+      }
       .aw-tag-pill[data-aw-rarity-tier="常见"] { color: #4b6043; background: rgba(75, 96, 67, 0.10); border: 1px solid rgba(75, 96, 67, 0.28); }
       .aw-tag-pill[data-aw-rarity-tier="偶见"] { color: #3d646b; background: rgba(61, 100, 107, 0.12); border: 1px solid rgba(61, 100, 107, 0.30); }
       .aw-tag-pill[data-aw-rarity-tier="罕见"] { color: #8c5828; background: rgba(180, 115, 45, 0.14); border: 1px solid rgba(180, 115, 45, 0.34); }
@@ -16417,9 +16950,17 @@ function renderCustomDomainArticleHtml(manifest, entry, opts) {
     let lockedImgHtml = '';
     for (const fd of layout.fields) {
       if (fd.slot !== 'illustration') continue;
-      const rawUrl = String(entryFields[fd.key] || '').trim().replace(/^["'“‘<\s]+|["'”’>\s]+$/g, '');
-      if (/^https?:\/\/[^\s"'<>]+$/i.test(rawUrl)) {
-        lockedImgHtml = `<div class="aw-codex-img-wrap aw-codex-img-wrap--silhouette" data-aw-cd-slot="illustration"><img class="aw-codex-img aw-codex-img--silhouette" src="${esc(rawUrl)}" alt="" aria-hidden="true" loading="lazy"></div>`;
+      const rawUrl = cleanIllustrationUrl(entryFields[fd.key]);
+      if (rawUrl) {
+        lockedImgHtml = renderCodexIllustrationHtml({
+          imageUrl: rawUrl,
+          title: (entry && entry.name) || '自定义词条',
+          maskedTitle: '未知词条 · 临时偷看原图',
+          concealed: true,
+          isPeekedImage: Boolean(options.isPeekedImage),
+          nameRevealed: false,
+          wrapAttrs: 'data-aw-cd-slot="illustration"'
+        });
         break;
       }
     }
@@ -16444,9 +16985,16 @@ function renderCustomDomainArticleHtml(manifest, entry, opts) {
     if (slot === 'pill') {
       pills.push(`<span class="aw-tag-pill" data-aw-cd-slot="pill" data-aw-cd-field="${esc(fd.key)}">${esc(val)}</span>`);
     } else if (slot === 'illustration') {
-      const cleanUrl = val.replace(/^["'“‘<\s]+|["'”’>\s]+$/g, '');
-      if (/^https?:\/\/[^\s"'<>]+$/i.test(cleanUrl)) {
-        illustrations.push(`<div class="aw-codex-img-wrap" data-aw-cd-slot="illustration" data-aw-cd-field="${esc(fd.key)}"><img class="aw-codex-img" src="${esc(cleanUrl)}" alt="${esc((entry && entry.name) || label)}" loading="lazy"></div>`);
+      const cleanUrl = cleanIllustrationUrl(val);
+      if (cleanUrl) {
+        illustrations.push(renderCodexIllustrationHtml({
+          imageUrl: cleanUrl,
+          title: (entry && entry.name) || label,
+          concealed: false,
+          isPeekedImage: false,
+          nameRevealed: true,
+          wrapAttrs: `data-aw-cd-slot="illustration" data-aw-cd-field="${esc(fd.key)}"`
+        }));
       } else {
         illustrations.push(`<div class="aw-lore-meta aw-cd-emblem-frame" data-aw-cd-slot="illustration" data-aw-cd-field="${esc(fd.key)}"><span class="aw-lore-chip">${esc(label)}</span><span>${esc(val)}</span></div>`);
       }
@@ -18328,7 +18876,12 @@ function createCodexPageRegistry(ctx) {
         }))
         : undefined,
       onSelect: (id, btn, ev) => {
-        pageState.selectedId = String(id || '');
+        const nextSelId = String(id || '');
+        if (nextSelId !== String(pageState.selectedId || '')) {
+          pageState.peekEntryId = '';
+          pageState.peekImageEntryId = '';
+        }
+        pageState.selectedId = nextSelId;
         if (typeof dirSpec.onSelect === 'function') {
           dirSpec.onSelect(pageState.selectedId, pageState, liveCtx, btn, ev);
         }
@@ -18406,6 +18959,52 @@ function createCodexPageRegistry(ctx) {
         entryId: editEntryId,
         onRender: requestRender
       });
+    }
+
+    if (readerDiv && liveCtx.UI && liveCtx.UI.doc) {
+      const imgBoxes = readerDiv.querySelectorAll ? readerDiv.querySelectorAll('[data-aw-img-box]') : [];
+      if (imgBoxes && imgBoxes.length > 0) {
+        imgBoxes.forEach(box => {
+          const imgEl = box.querySelector('.aw-codex-img');
+          const imgSrc = imgEl && imgEl.getAttribute ? imgEl.getAttribute('src') : '';
+          if (!imgSrc) return;
+          const isSil = box.getAttribute('data-aw-img-box') === 'silhouette' || box.getAttribute('data-aw-img-box') === 'peeked';
+          const artTitle = (articleSpec && typeof articleSpec === 'object' && (articleSpec.realTitle || articleSpec.title)) || page.title || page.label || '';
+          bindCodexIllustrationEvents(box, {
+            doc: liveCtx.UI.doc,
+            imageUrl: imgSrc,
+            title: artTitle,
+            maskedTitle: `未知${page.title || '词条'} · 临时偷看原图`,
+            subtitle: page.title || page.label || '',
+            concealed: isSil,
+            nameRevealed: !isSil,
+            themeSourceEl: liveCtx.UI.codexModal,
+            onToggleImagePeek: nextPeek => {
+              pageState.peekImageEntryId = nextPeek ? String(pageState.selectedId || '') : '';
+              requestRender(true);
+            }
+          });
+        });
+      } else {
+        const plainWraps = readerDiv.querySelectorAll ? readerDiv.querySelectorAll('.aw-codex-img-wrap:not(.aw-codex-img-wrap--silhouette)') : [];
+        if (plainWraps && plainWraps.length > 0) {
+          plainWraps.forEach(w => {
+            const imgEl = w.querySelector('.aw-codex-img');
+            const imgSrc = imgEl && imgEl.getAttribute ? imgEl.getAttribute('src') : '';
+            if (!imgSrc) return;
+            w.onclick = ev => {
+              if (ev && ev.stopPropagation) ev.stopPropagation();
+              openAwImageLightbox(
+                liveCtx.UI.doc,
+                imgSrc,
+                (imgEl.getAttribute && imgEl.getAttribute('alt')) || page.title || '',
+                page.title || page.label || '',
+                { themeSourceEl: liveCtx.UI.codexModal }
+              );
+            };
+          });
+        }
+      }
     }
 
     if (policySpec) {
@@ -18620,7 +19219,10 @@ function createCodexPageRegistry(ctx) {
         });
 
         const sel = list.find(it => it.id === st.selectedId || it.name === st.selectedId) || list[0] || null;
-        if (sel && st) st.selectedId = sel.id;
+        if (sel && st) {
+          if (st.peekImageEntryId && st.peekImageEntryId !== sel.id) st.peekImageEntryId = '';
+          st.selectedId = sel.id;
+        }
         const pol = sel && opts.api?.pool?.getItemPolicy
           ? opts.api.pool.getItemPolicy(domainId, sel.id)
           : { mode: 'normal', muted: false };
@@ -18726,16 +19328,19 @@ function createCodexPageRegistry(ctx) {
           onModeChange: m => opts.api.pool.setItemMode(domainId, d.sel.id, m),
           onMuteToggle: () => opts.api.pool.toggleItemMuted(domainId, d.sel.id)
         } : null),
-        article: d => {
+        article: (d, st) => {
           if (!d.sel) return '<div class="aw-note-muted">暂无条目</div>';
           const isLocked = Boolean(d.layout.hideWhenLocked && !d.picked.has(d.sel.id));
+          const isPeekedImage = Boolean(isLocked && st && st.peekImageEntryId === d.sel.id);
           return {
             title: isLocked ? `??? · 未知${d.title}` : d.sel.name,
+            realTitle: d.sel.name,
             badge: d.picked.has(d.sel.id) ? '本轮已选中' : (isLocked ? '未解锁' : '待命中'),
             entry: d.sel,
             entryId: d.sel.id || d.sel.name,
             html: renderCustomDomainArticleHtml(d.meta, d.sel, {
               isLocked,
+              isPeekedImage,
               preset: d.layout.preset
             })
           };
@@ -18773,6 +19378,10 @@ function createCodexPageRegistry(ctx) {
     registerPage(customPage);
   }
 
+  function resetEphemeralPeeks() {
+    resetAllCodexEphemeralPeeks(liveCtx.UI, pageStates);
+  }
+
   const registry = {
     registerPage,
     unregisterPage,
@@ -18781,6 +19390,7 @@ function createCodexPageRegistry(ctx) {
     getVisiblePages,
     getPageState,
     resetPageState,
+    resetEphemeralPeeks,
     pushSubview,
     popSubview,
     clearSubviews,
@@ -23716,6 +24326,20 @@ function createDevStudioController(ctx) {
     };
     formDiv.addEventListener('scroll', () => { UI._devFormScrollTop = formDiv.scrollTop; }, { passive: true });
     previewDiv.addEventListener('scroll', () => { UI._devPreviewScrollTop = previewDiv.scrollTop; }, { passive: true });
+    if (typeof previewDiv.addEventListener === 'function') {
+      previewDiv.addEventListener('click', ev => {
+        const tgt = ev && ev.target;
+        const wrap = tgt && typeof tgt.closest === 'function' ? tgt.closest('.aw-codex-img-wrap:not(.aw-codex-img-wrap--silhouette)') : null;
+        if (!wrap || !doc) return;
+        const imgEl = wrap.querySelector ? wrap.querySelector('.aw-codex-img') : null;
+        const src = imgEl && imgEl.getAttribute ? imgEl.getAttribute('src') : '';
+        if (!src) return;
+        if (ev.stopPropagation) ev.stopPropagation();
+        openAwImageLightbox(doc, src, (imgEl.getAttribute && imgEl.getAttribute('alt')) || '预览配图', '二创工作台预览', {
+          themeSourceEl: UI.codexModal
+        });
+      });
+    }
 
     ['pointerdown', 'mousedown', 'touchstart', 'keydown', 'keyup'].forEach(evt => {
       topbarDiv.addEventListener(evt, ev => { if (ev && ev.stopPropagation) ev.stopPropagation(); });
@@ -24054,7 +24678,17 @@ function createWeatherCodexPage(ctx) {
     const codex = (api?.codex?.getDomainCodex
       ? api.codex.getDomainCodex('weather')
       : (typeof opts.getCodex === 'function' ? opts.getCodex() : null)) || { unlocked: {} };
-    const unlocked = codex.unlocked || {};
+    const chatRev = String((snap && (snap.chatId || snap.sessionKey || snap.msgId)) || '');
+    if (UI._weatherManualChatRev !== undefined && UI._weatherManualChatRev !== chatRev && Object.keys(codex.unlocked || {}).length > 0) {
+      UI.weatherManualUnlocked = {};
+    }
+    UI._weatherManualChatRev = chatRev;
+    const unlocked = Object.assign({}, UI.weatherManualUnlocked || {});
+    Object.entries((codex && codex.unlocked) || {}).forEach(([k, v]) => {
+      if (v) unlocked[k] = v;
+    });
+    const pureChassis = readPureChassisGuard(opts);
+    const activeShareName = readActiveMemoShareName(opts);
     const domainPol = api?.pool?.listDomainPolicies ? api.pool.listDomainPolicies('weather') : null;
     const blacklistArr = domainPol ? (domainPol.downIds || []) : (typeof opts.getBlacklist === 'function' ? (opts.getBlacklist() || []) : []);
     const blacklistSet = new Set(blacklistArr);
@@ -24070,7 +24704,7 @@ function createWeatherCodexPage(ctx) {
     const candMap = {};
     ((curReg && curReg.candidates) || []).forEach(cand => { candMap[cand.name] = cand; });
 
-    const stateKey = `${entries.length}|${Object.keys(unlocked).length}|${blacklistArr.join(',')}|${mutedArr.join(',')}|${chasedArr.join(',')}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${curReg ? curReg.id : ''}|${((curReg && curReg.candidates) || []).length}|${UI.codexBrowseAll}|${UI.codexFilterStatus}|${UI.codexFilterTier}|${UI.codexSearch}|${UI.codexSelectedName}|${UI.codexRadarExpanded}|${UI.codexTheme}|${UI.codexStyleMenuOpen}|${UI.codexTierMenuOpen}|${UI.codexPrefMenuOpen}|${UI.codexDevOpen}|${UI.codexCovenantOpen}|${UI.iconMode}`;
+    const stateKey = `${entries.length}|${Object.keys(unlocked).sort().join(',')}|${blacklistArr.join(',')}|${mutedArr.join(',')}|${chasedArr.join(',')}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${curReg ? curReg.id : ''}|${((curReg && curReg.candidates) || []).length}|${UI.codexBrowseAll}|${UI.codexFilterStatus}|${UI.codexFilterTier}|${UI.codexSearch}|${UI.codexSelectedName}|${UI.weatherPeekEntryName || ''}|${UI.weatherPeekImageName || ''}|${pureChassis}|${activeShareName}|${UI.codexRadarExpanded}|${UI.codexTheme}|${UI.codexStyleMenuOpen}|${UI.codexTierMenuOpen}|${UI.codexPrefMenuOpen}|${UI.codexDevOpen}|${UI.codexCovenantOpen}|${UI.iconMode}`;
     if (!forceRebuild && cm && cm._awKey === stateKey) return;
     if (cm) cm._awKey = stateKey;
 
@@ -24115,9 +24749,17 @@ function createWeatherCodexPage(ctx) {
 
     const selected = filtered.find(e => e.name === UI.codexSelectedName) || entries.find(e => e.name === UI.codexSelectedName) || filtered[0] || null;
     if (selected && !UI.codexSelectedName) UI.codexSelectedName = selected.name;
+    if (UI.weatherPeekEntryName && (!selected || UI.weatherPeekEntryName !== selected.name)) {
+      UI.weatherPeekEntryName = '';
+    }
+    if (UI.weatherPeekImageName && (!selected || UI.weatherPeekImageName !== selected.name)) {
+      UI.weatherPeekImageName = '';
+    }
     if (pageState) {
       pageState.selectedId = UI.codexSelectedName || '';
       pageState.search = UI.codexSearch || '';
+      pageState.peekEntryId = UI.weatherPeekEntryName || '';
+      pageState.peekImageEntryId = UI.weatherPeekImageName || '';
     }
 
     // 1. Header (via SplitShellUnit)
@@ -24304,8 +24946,9 @@ function createWeatherCodexPage(ctx) {
       const isBlk = blacklistSet.has(e.name);
       const isMuted = mutedSet.has(e.name);
       const isChased = chasedSet.has(e.name);
-      const revealed = Boolean(unl || cand || UI.codexBrowseAll);
       const isSel = selected && selected.name === e.name;
+      const isPeekedRow = Boolean(isSel && !unl && !cand && !UI.codexBrowseAll && UI.weatherPeekEntryName === e.name);
+      const revealed = Boolean(unl || cand || UI.codexBrowseAll || isPeekedRow);
       const extraClass = cand ? (cand.isHighProb ? 'aw-codex-item--high' : 'aw-codex-item--ok') : '';
       const statusBadge = isMuted
         ? '<span class="aw-tag-pill" style="opacity:0.78">暂退池</span>'
@@ -24315,7 +24958,9 @@ function createWeatherCodexPage(ctx) {
             ? '<span class="aw-tag-pill" style="border-color:rgba(217,119,6,0.55)">增权</span>'
             : (unl
               ? '<span class="aw-tag-pill">已收录</span>'
-              : (cand ? `<span class="${cand.isHighProb ? 'aw-cand-pill aw-cand-pill--high' : 'aw-cand-pill'}">${cand.isHighProb ? '高概率' : '可遇'} ${cand.probPct}%</span>` : '<span class="aw-note-muted">未遇见</span>'))));
+              : (isPeekedRow
+                ? '<span class="aw-tag-pill" style="border-color:rgba(217,119,6,0.48)">👁 偷看中</span>'
+                : (cand ? `<span class="${cand.isHighProb ? 'aw-cand-pill aw-cand-pill--high' : 'aw-cand-pill'}">${cand.isHighProb ? '高概率' : '可遇'} ${cand.probPct}%</span>` : '<span class="aw-note-muted">未遇见</span>')))));
       return {
         id: e.name,
         pickAttrName: 'data-aw-cx-pick',
@@ -24340,7 +24985,9 @@ function createWeatherCodexPage(ctx) {
       const isBlkSel = blacklistSet.has(selected.name);
       const isMutedSel = mutedSet.has(selected.name);
       const isChasedSel = chasedSet.has(selected.name);
-      const revealed = Boolean(unl || cand || UI.codexBrowseAll);
+      const isPeekedSel = Boolean(!unl && !cand && !UI.codexBrowseAll && UI.weatherPeekEntryName === selected.name);
+      const isImagePeekedSel = Boolean(!unl && !cand && !UI.codexBrowseAll && !isPeekedSel && UI.weatherPeekImageName === selected.name);
+      const revealed = Boolean(unl || cand || UI.codexBrowseAll || isPeekedSel);
       const regNames = (selected.regionIds || []).map(id => (REGION_BY_ID[id] && REGION_BY_ID[id].shortName) || id);
       const regionHint = regNames.length >= 13 ? '全大陆广域' : (regNames.slice(0, 5).join('、') + (regNames.length > 5 ? ' 等地' : '') || '待探索');
       const monthHint = selected.months && selected.months.length ? `${selected.months.join('/')}月` : '全年皆可';
@@ -24445,23 +25092,53 @@ function createWeatherCodexPage(ctx) {
 
       if (!revealed) {
         readerHtml += `<div class="aw-card-title">${renderWeatherIcon('cloudy', UI.iconMode, 18)}<span>??? · 未知${esc(TIER_NAMES[selected.tier] || '天象')}</span><span style="margin-left:auto;display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">${editBtnHtml}${weightGroupHtml}</span></div>`;
+        if (selected.imageUrl) {
+          readerHtml += renderCodexIllustrationHtml({
+            imageUrl: selected.imageUrl,
+            title: selected.name,
+            maskedTitle: `未知${TIER_NAMES[selected.tier] || '天象'} · 临时偷看原图`,
+            concealed: true,
+            isPeekedImage: isImagePeekedSel,
+            nameRevealed: false,
+            wrapAttrs: 'data-aw-cx-img-wrap="1"',
+            imgAttrs: 'data-aw-cx-img="1"'
+          });
+        }
         readerHtml += radarHtml;
         readerHtml += `<div class="aw-lore-meta">
           <div><span class="aw-lore-chip">出没大区</span><span>${esc(regionHint)}</span></div>
           <div><span class="aw-lore-chip">时令窗口</span><span>${esc(monthHint)}</span></div>
         </div>`;
-        readerHtml += '<div class="aw-lore-hook"><div class="aw-lore-lbl">探索提示</div><div class="aw-lore-txt">在对应地带满足气象与时令条件、或身处高概率感应区即可自然点亮并收录本条目；也可点右上「隐藏」切至「全览」直接查阅。</div></div>';
+        readerHtml += `<div class="aw-lore-hook"><div class="aw-lore-lbl">探索提示</div><div class="aw-lore-txt">在对应地带满足气象与时令条件、或身处高概率感应区即可自然点亮并收录本条目；可在下方选择「偷偷看」临时查阅、「记入图鉴 / 告诉正文」永久录入，也可点右上「隐藏」切至「全览」直接查阅。</div>${renderEntryMaskDualActionsHtml({ pureChassis })}</div>`;
       } else {
-        readerHtml += `<div class="aw-card-title">${renderWeatherIcon(selected.iconKey, UI.iconMode, 18)}<span>${esc(selected.name)}</span><span class="aw-tag-pill">${esc(TIER_NAMES[selected.tier] || selected.tier)}</span><span style="margin-left:auto;display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">${editBtnHtml}${weightGroupHtml}</span></div>`;
-        if (unl) {
+        const isSharedNow = activeShareName === selected.name;
+        const shareBtnHtml = unl
+          ? `<button type="button" class="aw-chip ${isSharedNow ? 'aw-chip--on' : ''}" data-aw-codex-share-story="1"${pureChassis ? ' disabled aria-disabled="true"' : ''} title="${pureChassis ? '纯底盘模式开启中：不可写入故事正文' : (isSharedNow ? '点击撤回本回合对故事正文的同步' : '把本条天象已知信息同步给当前回合故事正文')}">${isSharedNow ? '✓ 本轮已同步正文' : '📣 告诉正文'}</button>`
+          : '';
+        readerHtml += `<div class="aw-card-title">${renderWeatherIcon(selected.iconKey, UI.iconMode, 18)}<span>${esc(selected.name)}</span><span class="aw-tag-pill">${esc(TIER_NAMES[selected.tier] || selected.tier)}</span><span style="margin-left:auto;display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">${shareBtnHtml}${editBtnHtml}${weightGroupHtml}</span></div>`;
+        if (isPeekedSel) {
+          readerHtml += renderEntryPeekBannerHtml({ pureChassis });
+        } else if (unl) {
           readerHtml += `<div class="aw-note-muted" style="margin-top:4px">★ 首次收录：${esc(unl.firstAt || '本存档')} · ${esc(unl.region || '阿斯塔利亚')}</div>`;
         } else if (cand) {
-          readerHtml += `<div class="aw-special-box" style="margin-top:6px"><b>${cand.isHighProb ? '◎ 高概率感应就绪' : '◌ 当前地区可触发'}</b>：此刻在「${esc(curReg.shortName)}」的数学触发概率约为 <b>${cand.probPct}%</b>${cand.isChased ? '（✦ 含你的主动寻象共鸣加成）' : ''}。</div>`;
+          const candRecordBtn = !UI.codexBrowseAll
+            ? `<div style="margin-top:6px"><button type="button" class="aw-chip aw-chip--on" data-aw-codex-story-unlock="1"${pureChassis ? ' disabled aria-disabled="true"' : ''} title="${pureChassis ? '纯底盘模式开启中：不可写入图鉴或故事正文' : '将该条目正式录入图鉴，并同步给当前回合故事正文'}">📖 记入图鉴 / 告诉正文</button></div>`
+            : '';
+          readerHtml += `<div class="aw-special-box" style="margin-top:6px"><b>${cand.isHighProb ? '◎ 高概率感应就绪' : '◌ 当前地区可触发'}</b>：此刻在「${esc(curReg.shortName)}」的数学触发概率约为 <b>${cand.probPct}%</b>${cand.isChased ? '（✦ 含你的主动寻象共鸣加成）' : ''}。${candRecordBtn}</div>`;
         }
         readerHtml += radarHtml;
         readerHtml += `<div class="aw-note-muted" style="margin-top:6px">收录范围：${esc(regionHint)} ｜ 时令窗口：${esc(monthHint)}</div>`;
         if (selected.imageUrl) {
-          readerHtml += `<div class="aw-codex-img-wrap" data-aw-cx-img-wrap="1" title="点击查看大图"><img class="aw-codex-img" src="${esc(selected.imageUrl)}" alt="${esc(selected.name)}" loading="lazy" data-aw-cx-img="1"></div>`;
+          readerHtml += renderCodexIllustrationHtml({
+            imageUrl: selected.imageUrl,
+            title: selected.name,
+            maskedTitle: `未知${TIER_NAMES[selected.tier] || '天象'} · 临时偷看原图`,
+            concealed: false,
+            isPeekedImage: false,
+            nameRevealed: true,
+            wrapAttrs: 'data-aw-cx-img-wrap="1"',
+            imgAttrs: 'data-aw-cx-img="1"'
+          });
         }
         readerHtml += formatLoreSections(selected.content, selected.name, selected.summary, UI.codexTheme, selected);
       }
@@ -24475,7 +25152,12 @@ function createWeatherCodexPage(ctx) {
         pickAttrName: 'data-aw-cx-pick',
         emptyText: '当前筛选条件下暂无天象条目（未启用/灰灯条目会自动隐去）。',
         onSelect: name => {
-          UI.codexSelectedName = name || '';
+          const nextName = name || '';
+          if (nextName !== UI.codexSelectedName) {
+            UI.weatherPeekEntryName = '';
+            UI.weatherPeekImageName = '';
+          }
+          UI.codexSelectedName = nextName;
           triggerRender(true);
         }
       }
@@ -24555,19 +25237,81 @@ function createWeatherCodexPage(ctx) {
       };
     }
 
-    const cxImg = readerDiv.querySelector('[data-aw-cx-img]');
-    const cxImgWrap = readerDiv.querySelector('[data-aw-cx-img-wrap]');
-    if (cxImg) {
-      cxImg.onerror = () => {
-        if (cxImgWrap && typeof cxImgWrap.remove === 'function') cxImgWrap.remove();
-        else if (cxImgWrap && cxImgWrap.style) cxImgWrap.style.display = 'none';
+    const peekBtn = readerDiv.querySelector('[data-aw-codex-peek-entry="1"]');
+    if (peekBtn && selected) {
+      peekBtn.onclick = ev => {
+        ev.stopPropagation();
+        UI.weatherPeekEntryName = selected.name;
+        triggerRender(true);
       };
     }
-    if (cxImgWrap && selected && selected.imageUrl) {
-      cxImgWrap.onclick = ev => {
+    const rehideBtn = readerDiv.querySelector('[data-aw-codex-rehide-entry="1"]');
+    if (rehideBtn && selected) {
+      rehideBtn.onclick = ev => {
         ev.stopPropagation();
-        openCodexVeilPreview(UI.doc, selected);
+        UI.weatherPeekEntryName = '';
+        UI.weatherPeekImageName = '';
+        triggerRender(true);
       };
+    }
+    const storyUnlockBtns = readerDiv.querySelectorAll('[data-aw-codex-story-unlock="1"]');
+    if (storyUnlockBtns && storyUnlockBtns.length && selected) {
+      storyUnlockBtns.forEach(btn => {
+        btn.onclick = ev => {
+          ev.stopPropagation();
+          if (readPureChassisGuard(opts)) return;
+          const regNames = (selected.regionIds || []).map(id => (REGION_BY_ID[id] && REGION_BY_ID[id].shortName) || id);
+          const regText = regNames.length >= 13 ? '全大陆广域' : (regNames.slice(0, 5).join('、') || '阿斯塔利亚');
+          unlockAndShareCodexEntry(UI, opts, {
+            domain: 'weather',
+            id: selected.name,
+            name: selected.name,
+            region: regText,
+            tier: selected.tier || '',
+            groupName: `世界天象 · ${TIER_NAMES[selected.tier] || '天象'}`,
+            noteText: selected.summary || selected.content || ''
+          });
+          triggerRender(true);
+        };
+      });
+    }
+    const shareStoryBtn = readerDiv.querySelector('[data-aw-codex-share-story="1"]');
+    if (shareStoryBtn && selected) {
+      shareStoryBtn.onclick = ev => {
+        ev.stopPropagation();
+        if (readPureChassisGuard(opts)) return;
+        const regNames = (selected.regionIds || []).map(id => (REGION_BY_ID[id] && REGION_BY_ID[id].shortName) || id);
+        const regText = regNames.length >= 13 ? '全大陆广域' : (regNames.slice(0, 5).join('、') || '阿斯塔利亚');
+        toggleStoryShareForUnlockedEntry(opts, {
+          name: selected.name,
+          firstAt: (unlocked[selected.name] && unlocked[selected.name].firstAt) || '图鉴收录',
+          region: regText,
+          groupName: `世界天象 · ${TIER_NAMES[selected.tier] || '天象'}`,
+          noteText: selected.summary || selected.content || ''
+        });
+        triggerRender(true);
+      };
+    }
+
+    if (selected && selected.imageUrl) {
+      const unlSel = unlocked[selected.name];
+      const candSel = candMap[selected.name];
+      const isPeekedSelNow = Boolean(!unlSel && !candSel && !UI.codexBrowseAll && UI.weatherPeekEntryName === selected.name);
+      const revealedNow = Boolean(unlSel || candSel || UI.codexBrowseAll || isPeekedSelNow);
+      bindCodexIllustrationEvents(readerDiv, {
+        doc: UI.doc,
+        imageUrl: selected.imageUrl,
+        title: selected.name,
+        maskedTitle: `未知${TIER_NAMES[selected.tier] || '天象'} · 临时偷看原图`,
+        subtitle: TIER_NAMES[selected.tier] || selected.tier,
+        concealed: !revealedNow,
+        nameRevealed: revealedNow,
+        themeSourceEl: UI.codexModal,
+        onToggleImagePeek: nextPeek => {
+          UI.weatherPeekImageName = nextPeek ? selected.name : '';
+          triggerRender(true);
+        }
+      });
     }
   }
 
@@ -24611,33 +25355,40 @@ function createCreatureCodexPage(ctx) {
     return `遭遇总概率 ${poolGatePct}% · 随机池数量: ${passCount}${passCount ? '（以下按概率抽取）' : ''}`;
   }
 
-  function renderCreatureImageHtml(entry, concealed) {
+  function renderCreatureImageHtml(entry, concealed, isPeekedImage, nameRevealed) {
     if (!entry || !entry.imageUrl) return '';
-    return `<div class="aw-codex-img-wrap aw-codex-img-wrap--creature${concealed ? ' aw-codex-img-wrap--silhouette' : ''}" data-aw-creature-image="1"${concealed ? '' : ' data-aw-creature-image-zoom="1" title="点击查看大图"'}>
-      <img class="aw-codex-img aw-codex-img--contain${concealed ? ' aw-codex-img--silhouette' : ''}" src="${esc(entry.imageUrl)}" alt="${concealed ? '' : esc(entry.name)}"${concealed ? ' aria-hidden="true"' : ''} loading="lazy">
-    </div>`;
+    return renderCodexIllustrationHtml({
+      imageUrl: entry.imageUrl,
+      title: entry.name,
+      maskedTitle: `未知${entry.category || ''}生灵 · 临时偷看原图`,
+      concealed,
+      isPeekedImage,
+      nameRevealed: Boolean(!concealed || nameRevealed),
+      containMode: true,
+      legacyZoomAttr: 'data-aw-creature-image-zoom',
+      wrapAttrs: 'data-aw-creature-image="1"'
+    });
   }
 
-  function bindCreatureImageEl(container, entry, doc, subtitle, onLightbox) {
-    const wrap = container.querySelector('[data-aw-creature-image]');
-    const img = container.querySelector('.aw-codex-img--contain');
-    if (!wrap || !img) return;
-    img.onerror = () => {
-      if (typeof wrap.remove === 'function') wrap.remove();
-      else if (wrap.style) wrap.style.display = 'none';
-    };
-    if (img.complete && img.naturalWidth === 0) {
-      img.onerror();
-      return;
-    }
-    if (wrap.getAttribute('data-aw-creature-image-zoom') === '1') {
-      wrap.onclick = ev => {
-        if (ev && ev.stopPropagation) ev.stopPropagation();
-        const lightbox = openAwImageLightbox(doc, entry.imageUrl, entry.name, subtitle);
-        lightbox?.setAttribute?.('data-aw-creature-lightbox', entry.codexId);
-        if (typeof onLightbox === 'function') onLightbox(lightbox);
-      };
-    }
+  function bindCreatureImageEl(container, entry, doc, subtitle, optsSpec) {
+    if (!container || !entry || !entry.imageUrl) return;
+    const o = (typeof optsSpec === 'function') ? { onLightbox: optsSpec } : (optsSpec || {});
+    bindCodexIllustrationEvents(container, {
+      doc,
+      imageUrl: entry.imageUrl,
+      title: entry.name,
+      maskedTitle: `未知${entry.category || ''}生灵 · 临时偷看原图`,
+      subtitle,
+      concealed: Boolean(o.concealed),
+      nameRevealed: Boolean(o.nameRevealed),
+      themeSourceEl: o.themeSourceEl || null,
+      onToggleImagePeek: o.onToggleImagePeek,
+      onOpenLightbox: lb => {
+        lb?.setAttribute?.('data-aw-creature-lightbox', entry.codexId);
+        if (typeof o.onLightbox === 'function') o.onLightbox(lb);
+      },
+      onCloseLightbox: o.onCloseLightbox
+    });
   }
 
   function formatCreatureRadar(row, open, theme) {
@@ -24699,6 +25450,7 @@ function createCreatureCodexPage(ctx) {
   function clearCreaturePeek(UI) {
     if (!UI || !UI.creatureCodex) return;
     UI.creatureCodex.peekEntry = '';
+    UI.creatureCodex.peekImageId = '';
     if (UI.creatureCodex.peekFields && typeof UI.creatureCodex.peekFields.clear === 'function') {
       UI.creatureCodex.peekFields.clear();
     }
@@ -24711,15 +25463,25 @@ function createCreatureCodexPage(ctx) {
   }
 
   function revalidateCreatureCodexLightbox(UI, state, close = false) {
-    const image = UI && UI.creatureCodex && UI.creatureCodex.lightbox;
+    const view = UI && UI.creatureCodex;
+    const image = view && view.lightbox;
     if (!image) return;
-    if (close || !state?.unlocked?.[image.id] || (state.chatRevision || 0) !== image.chatRevision) {
-      if (image.element.getAttribute('data-aw-creature-lightbox') === image.id) {
+    const canKeep = !close
+      && (state?.chatRevision || 0) === image.chatRevision
+      && Boolean(
+        state?.unlocked?.[image.id]
+        || view.browseAll
+        || view.peekImageId === image.id
+      );
+    if (!canKeep) {
+      if (UI && UI.doc) {
+        closeAwImageLightbox(UI.doc);
+      } else if (image.element && image.element.getAttribute && image.element.getAttribute('data-aw-creature-lightbox') === image.id) {
         image.element.style.display = 'none';
         image.element.innerHTML = '';
         image.element.removeAttribute?.('data-aw-creature-lightbox');
       }
-      UI.creatureCodex.lightbox = null;
+      view.lightbox = null;
     }
   }
 
@@ -25031,7 +25793,13 @@ function createCreatureCodexPage(ctx) {
       pageState.selectedId = view.selected;
       pageState.search = view.search || '';
     }
-    if (view.peekEntry !== view.selected || fragmentMode !== 'peek') clearCreaturePeek(UI);
+    if (view.peekEntry !== view.selected || fragmentMode !== 'peek') {
+      view.peekEntry = '';
+      if (view.peekFields && typeof view.peekFields.clear === 'function') view.peekFields.clear();
+    }
+    if (view.peekImageId && view.peekImageId !== view.selected) {
+      view.peekImageId = '';
+    }
 
     const tierLabel = entry => {
       const { min, max } = entry.lifeLevel;
@@ -25055,7 +25823,8 @@ function createCreatureCodexPage(ctx) {
       const mode = modes[selected.codexId] || row?.basePoolMode || 'normal';
       const muted = mutedIds.has(selected.codexId);
       const entryLights = lights[selected.codexId] || {};
-      const hasEntryPeek = fragmentMode === 'peek' && view.peekEntry === selected.codexId && view.peekFields.size > 0;
+      const hasImagePeek = Boolean(!unlocked[selected.codexId] && !view.browseAll && view.peekImageId === selected.codexId);
+      const hasEntryPeek = (fragmentMode === 'peek' && view.peekEntry === selected.codexId && view.peekFields.size > 0) || hasImagePeek;
       const hasEntryRecord = Boolean(
         hasEntryPeek ||
         unlocked[selected.codexId] ||
@@ -25086,6 +25855,7 @@ function createCreatureCodexPage(ctx) {
       const titlePeeked = concealed && !view.browseAll && fragmentMode === 'peek' && view.peekEntry === selected.codexId && view.peekFields.has('__title__');
       const showTrueTitle = !concealed || view.browseAll || titlePeeked;
       const showTrueVisual = !concealed || view.browseAll;
+      const isImagePeeked = Boolean(!showTrueVisual && view.peekImageId === selected.codexId);
       const { manual = {}, encounter = {} } = concealed ? {} : entryLights;
       const canReveal = !view.browseAll && (fragmentMode === 'peek' || canToggleFrag);
       const regionHints = (selected.geography?.regionIds || []).slice(0, 3).map(id => REGION_BY_ID[id]?.name).filter(Boolean);
@@ -25117,7 +25887,7 @@ function createCreatureCodexPage(ctx) {
         : '';
       detailHtml = `${titleHtml}
         <div class="aw-chip-row"><span class="aw-tag-pill">${esc(showTrueTitle ? (selected.classification || selected.category) : selected.category)}</span><span class="aw-tag-pill">${esc(tierLabel(selected))}</span><span class="aw-tag-pill">${statusLabel(selected)}</span>${normSelectedRarity ? `<span class="aw-tag-pill" title="生态频度：${esc(normSelectedRarity)}" data-aw-rarity-tier="${esc(normSelectedRarity)}" data-aw-creature-rarity="1">${esc(normSelectedRarity)}</span>` : ''}${editBtnHtml}${controls}</div>
-        ${renderCreatureImageHtml(selected, !showTrueVisual)}
+        ${renderCreatureImageHtml(selected, !showTrueVisual, isImagePeeked, showTrueTitle)}
         ${formatCreatureRadar(row, view.radarOpen, UI.codexTheme)}
         ${concealed && !view.browseAll ? exploration : ''}
         ${formatCreatureSections(selected, UI.codexTheme, { mode: fragmentMode, canReveal, manual, encounter, peek: view.peekFields, browseAll: view.browseAll })}`;
@@ -25148,23 +25918,44 @@ function createCreatureCodexPage(ctx) {
         emptyText: '当前筛选条件下暂无魔物条目。',
         isLocked: () => Boolean(UI.creatureCodex.confirmDialog),
         onSelect: key => {
-          view.selected = filtered.find(entry => pickKeys.get(entry) === key)?.codexId || '';
+          const nextId = filtered.find(entry => pickKeys.get(entry) === key)?.codexId || '';
+          if (nextId !== view.selected) {
+            view.peekImageId = '';
+          }
+          view.selected = nextId;
           triggerRender(true);
         }
       }
     });
 
     if (selected) {
+      const concealedImg = !(Boolean(unlocked[selected.codexId]) || view.browseAll);
+      const titlePeekedNow = concealedImg && fragmentMode === 'peek' && view.peekEntry === selected.codexId && view.peekFields.has('__title__');
       bindDetailEditEntryAction(readerDiv, c, {
         domain: 'creature',
         entry: selected,
         entryId: selected.codexId || selected.name,
         onRender: triggerRender
       });
-      bindCreatureImageEl(readerDiv, selected, UI.doc, selected.category, element => {
-        if (!element) return;
-        view.lightbox = { id: selected.codexId, chatRevision, element };
-        revalidateCreatureCodexLightbox(UI, readCreatureState());
+      bindCreatureImageEl(readerDiv, selected, UI.doc, selected.category, {
+        concealed: concealedImg,
+        nameRevealed: !concealedImg || titlePeekedNow,
+        themeSourceEl: UI.codexModal,
+        onToggleImagePeek: nextPeek => {
+          view.peekImageId = nextPeek ? selected.codexId : '';
+          revalidateCreatureCodexLightbox(UI, readCreatureState());
+          triggerRender(true);
+        },
+        onLightbox: element => {
+          if (!element) return;
+          view.lightbox = { id: selected.codexId, chatRevision, element };
+          revalidateCreatureCodexLightbox(UI, readCreatureState());
+        },
+        onCloseLightbox: () => {
+          if (view.lightbox && view.lightbox.id === selected.codexId) {
+            view.lightbox = null;
+          }
+        }
       });
     }
 
@@ -25871,12 +26662,27 @@ function createPhenologyCodexPage(ctx) {
       const prog = opts.api?.codex?.getDomainProgress ? opts.api.codex.getDomainProgress('phenology') : null;
       if (prog) mergeObj(prog.unlocked || prog.seen || prog.items);
     } catch (e) { /* ignore */ }
+    try {
+      const wxCodex = opts.api?.codex?.getDomainCodex
+        ? opts.api.codex.getDomainCodex('weather')
+        : (typeof opts.getCodex === 'function' ? opts.getCodex() : null);
+      if (wxCodex && wxCodex.unlocked) mergeObj(wxCodex.unlocked);
+    } catch (e) { /* ignore */ }
     if (result) {
       mergeObj(result.unlocked);
       if (result.journalState) mergeObj(result.journalState.unlocked);
     }
     mergeObj(UI.phenologyUnlocked);
     return map;
+  }
+
+  function resolvePhenologyImageUrl(entry) {
+    if (!entry) return '';
+    const direct = cleanIllustrationUrl(entry.imageUrl);
+    if (direct) return direct;
+    const raw = String(entry.body || entry.content || '');
+    const m = raw.match(/^\s*(?:图鉴配图|配图|插图|图片)\s*[:：]\s*([^\r\n]+)/m);
+    return m ? cleanIllustrationUrl(m[1]) : '';
   }
 
   function isEntryEncountered(entry, unlockedMap, pickedEntry, result) {
@@ -25915,7 +26721,21 @@ function createPhenologyCodexPage(ctx) {
     const customLandmarks = (opts.api?.environment?.landmarks?.list)
       ? opts.api.environment.landmarks.list(UI.msgId != null ? { maxMsgId: UI.msgId } : {})
       : [];
+    const chatRev = String((snap && (snap.chatId || snap.sessionKey || snap.msgId)) || '');
+    if (UI._phenologyManualChatRev !== undefined && UI._phenologyManualChatRev !== chatRev) {
+      try {
+        const wxCodex = opts.api?.codex?.getDomainCodex
+          ? opts.api.codex.getDomainCodex('weather')
+          : (typeof opts.getCodex === 'function' ? opts.getCodex() : null);
+        if (wxCodex && wxCodex.unlocked && Object.keys(wxCodex.unlocked).length > 0) {
+          UI.phenologyUnlocked = {};
+        }
+      } catch (e) { /* ignore */ }
+    }
+    UI._phenologyManualChatRev = chatRev;
     const unlockedMap = collectUnlockedPhenologyMap(UI, opts, result);
+    const pureChassis = readPureChassisGuard(opts);
+    const activeShareName = readActiveMemoShareName(opts);
 
     const browseAll = (pageState && pageState.browseAll !== undefined)
       ? Boolean(pageState.browseAll)
@@ -25986,6 +26806,17 @@ function createPhenologyCodexPage(ctx) {
     });
 
     const selected = entries.find(entry => entry.id === UI.phenologySelectedId || entry.name === UI.phenologySelectedId) || entries[0];
+    const selectedIdentity = selected ? String(selected.id || selected.name || '') : '';
+    const curPeekId = String((pageState && pageState.peekEntryId) || UI.phenologyPeekEntryId || '');
+    const curPeekImgId = String((pageState && pageState.peekImageEntryId) || UI.phenologyPeekImageId || '');
+    if (curPeekId && (!selected || curPeekId !== selectedIdentity)) {
+      UI.phenologyPeekEntryId = '';
+      if (pageState) pageState.peekEntryId = '';
+    }
+    if (curPeekImgId && (!selected || curPeekImgId !== selectedIdentity)) {
+      UI.phenologyPeekImageId = '';
+      if (pageState) pageState.peekImageEntryId = '';
+    }
     if (selected && pageState) pageState.selectedId = selected.id;
     const activeIds = new Set(
       [
@@ -26150,7 +26981,9 @@ function createPhenologyCodexPage(ctx) {
       const isPicked = Boolean(pickedEntry && (pickedEntry.id === entry.id || pickedEntry.name === entry.name));
       const cdSlots = resolveEntryCooldown(entry, result);
       const encountered = isEntryEncountered(entry, unlockedMap, pickedEntry, result);
-      const revealed = Boolean(browseAll || encountered);
+      const entryIdentity = String(entry.id || entry.name || '');
+      const isPeekedRow = Boolean(entry === selected && !browseAll && !encountered && UI.phenologyPeekEntryId && UI.phenologyPeekEntryId === entryIdentity);
+      const revealed = Boolean(browseAll || encountered || isPeekedRow);
       const pickToken = revealed ? entry.id : `masked:${idx}`;
       pickTokenMap[pickToken] = entry.id;
 
@@ -26162,6 +26995,9 @@ function createPhenologyCodexPage(ctx) {
       } else if (cdSlots > 0) {
         badgeText = '冷却中';
         badgeState = 'cooldown';
+      } else if (isPeekedRow) {
+        badgeText = '👁 偷看中';
+        badgeState = 'peeked';
       } else if (entry.active) {
         badgeText = '达标待抽';
         badgeState = 'active';
@@ -26249,7 +27085,10 @@ function createPhenologyCodexPage(ctx) {
       detailHtml = '<div class="aw-note-muted" style="margin-top:8px">当前筛选条件下暂无匹配的现象词条。</div>';
     } else {
       const selectedEncountered = isEntryEncountered(selected, unlockedMap, pickedEntry, result);
-      const selectedRevealed = Boolean(browseAll || selectedEncountered);
+      const isPeekedSel = Boolean(!browseAll && !selectedEncountered && UI.phenologyPeekEntryId && UI.phenologyPeekEntryId === selectedIdentity);
+      const isImagePeekedSel = Boolean(!browseAll && !selectedEncountered && !isPeekedSel && UI.phenologyPeekImageId && UI.phenologyPeekImageId === selectedIdentity);
+      const selectedRevealed = Boolean(browseAll || selectedEncountered || isPeekedSel);
+      const selectedImgUrl = resolvePhenologyImageUrl(selected);
       const isWorldbookEntry = Boolean(selected.rule || selected.body || selected.baseWeight != null);
       const selectedVol = resolveEntryVolume(selected);
       const valenceText = resolveValenceLabel(selected);
@@ -26323,12 +27162,27 @@ function createPhenologyCodexPage(ctx) {
             </div>`
           : '';
 
+        const clueBtnHtml = `<button type="button" class="aw-chip ${clueExpanded ? 'aw-chip--on' : ''}" data-aw-pheno-clue-toggle="1">${clueExpanded ? '收起触发细则 ▴' : '🔍 查看如何触发 ▾'}</button>`;
+        const imgMaskedHtml = selectedImgUrl
+          ? renderCodexIllustrationHtml({
+            imageUrl: selectedImgUrl,
+            title: selected.name,
+            maskedTitle: `${maskedTitle} · 临时偷看原图`,
+            concealed: true,
+            isPeekedImage: isImagePeekedSel,
+            nameRevealed: false,
+            wrapAttrs: 'data-aw-pheno-img-wrap="1"',
+            imgAttrs: 'data-aw-pheno-img="1"'
+          })
+          : '';
+
         detailHtml = `<section class="aw-lore-sec aw-phenology-detail aw-phenology-detail--masked" data-aw-phenology-detail="1" data-aw-pheno-masked="1">
           <div class="aw-card-head" style="margin-bottom:6px;display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
             <div class="aw-card-title">${esc(maskedTitle)}</div>
             <div style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">${policyHtml}</div>
           </div>
           <div class="aw-chip-row">${pills.join('')}</div>
+          ${imgMaskedHtml}
           <div class="aw-lore-meta" data-aw-pheno-mask-hint="1">
             <div><span class="aw-lore-chip">所属归卷</span><span>${esc(selectedVol || '未分卷')} · ${esc(valenceText || '未知性质')}</span></div>
             <div><span class="aw-lore-chip">出没地域</span><span>${esc(regionHint)}</span></div>
@@ -26336,11 +27190,8 @@ function createPhenologyCodexPage(ctx) {
           </div>
           <div class="aw-lore-hook">
             <div class="aw-lore-lbl">探索提示</div>
-            <div class="aw-lore-txt">前往对应地域并在相应气候与生态趋势下历练，本条目将在故事命中后自动揭晓完整手记与景象。</div>
-            <div style="margin-top:6px;display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-              <button type="button" class="aw-chip ${clueExpanded ? 'aw-chip--on' : ''}" data-aw-pheno-clue-toggle="1">${clueExpanded ? '收起触发细则 ▴' : '🔍 查看如何触发 ▾'}</button>
-              <button type="button" class="aw-chip" data-aw-pheno-unmask-btn="1" title="切换至全览模式查阅所有现象">👁 切换全览揭晓</button>
-            </div>
+            <div class="aw-lore-txt">前往对应地域并在相应气候与生态趋势下历练，本条目将在故事命中后自动揭晓；也可在下方选择「偷偷看」临时查阅，或「记入图鉴 / 告诉正文」永久录入。</div>
+            ${renderEntryMaskDualActionsHtml({ pureChassis, extraBtnsHtml: clueBtnHtml })}
           </div>
           ${expandedClueHtml}
         </section>`;
@@ -26357,14 +27208,33 @@ function createPhenologyCodexPage(ctx) {
           domain: 'phenology',
           entryId: selected.id || selected.name
         });
+        const isSharedNow = activeShareName === selected.name;
+        const shareBtnHtml = selectedEncountered
+          ? `<button type="button" class="aw-chip ${isSharedNow ? 'aw-chip--on' : ''}" data-aw-codex-share-story="1"${pureChassis ? ' disabled aria-disabled="true"' : ''} title="${pureChassis ? '纯底盘模式开启中：不可写入故事正文' : (isSharedNow ? '点击撤回本回合对故事正文的同步' : '把本条现象已知信息同步给当前回合故事正文')}">${isSharedNow ? '✓ 本轮已同步正文' : '📣 告诉正文'}</button>`
+          : '';
+        const peekBannerHtml = isPeekedSel ? renderEntryPeekBannerHtml({ pureChassis }) : '';
+        const imgRevealedHtml = selectedImgUrl
+          ? renderCodexIllustrationHtml({
+            imageUrl: selectedImgUrl,
+            title: selected.name,
+            maskedTitle: `未知${selectedVol || valenceText || ''}现象 · 临时偷看原图`,
+            concealed: false,
+            isPeekedImage: false,
+            nameRevealed: true,
+            wrapAttrs: 'data-aw-pheno-img-wrap="1"',
+            imgAttrs: 'data-aw-pheno-img="1"'
+          })
+          : '';
 
         detailHtml = `<section class="aw-lore-sec aw-phenology-detail" data-aw-phenology-detail="1">
           <div class="aw-card-head" style="margin-bottom:6px;display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
             <div class="aw-card-title">${esc(selected.name)}</div>
-            <div style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">${editBtnHtml}${policyHtml}</div>
+            <div style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">${shareBtnHtml}${editBtnHtml}${policyHtml}</div>
           </div>
+          ${peekBannerHtml}
           <div class="aw-chip-row">${pills.join('')}</div>
           ${sourceNote}
+          ${imgRevealedHtml}
           ${loreHtml}
           <div class="aw-lore-meta"><div class="aw-lore-lbl">现象规则与触发门槛</div>${requirements || '<div class="aw-note-muted">无固定五槽门槛</div>'}</div>
         </section>`;
@@ -26401,17 +27271,100 @@ function createPhenologyCodexPage(ctx) {
         };
       }
 
-      const unmaskBtn = readerEl.querySelector('[data-aw-pheno-unmask-btn="1"]');
-      if (unmaskBtn) {
-        unmaskBtn.onclick = ev => {
+      const peekBtn = readerEl.querySelector('[data-aw-codex-peek-entry="1"]');
+      if (peekBtn && selected) {
+        peekBtn.onclick = ev => {
           if (ev && ev.stopPropagation) ev.stopPropagation();
-          UI.phenologyBrowseAll = true;
-          if (pageState) pageState.browseAll = true;
+          UI.phenologyPeekEntryId = selectedIdentity;
+          if (pageState) pageState.peekEntryId = selectedIdentity;
           triggerRender(true);
         };
       }
 
-      if (selected && (browseAll || isEntryEncountered(selected, unlockedMap, pickedEntry, result))) {
+      const rehideBtn = readerEl.querySelector('[data-aw-codex-rehide-entry="1"]');
+      if (rehideBtn && selected) {
+        rehideBtn.onclick = ev => {
+          if (ev && ev.stopPropagation) ev.stopPropagation();
+          UI.phenologyPeekEntryId = '';
+          UI.phenologyPeekImageId = '';
+          if (pageState) {
+            pageState.peekEntryId = '';
+            pageState.peekImageEntryId = '';
+          }
+          triggerRender(true);
+        };
+      }
+
+      const storyUnlockBtns = readerEl.querySelectorAll('[data-aw-codex-story-unlock="1"]');
+      if (storyUnlockBtns && storyUnlockBtns.length && selected) {
+        storyUnlockBtns.forEach(btn => {
+          btn.onclick = ev => {
+            if (ev && ev.stopPropagation) ev.stopPropagation();
+            if (readPureChassisGuard(opts)) return;
+            const regionHint = formatEntryRegionHint(selected, geo);
+            const selectedVol = resolveEntryVolume(selected);
+            unlockAndShareCodexEntry(UI, opts, {
+              domain: 'phenology',
+              id: selectedIdentity,
+              name: selected.name,
+              region: regionHint,
+              tier: selectedVol || resolveValenceLabel(selected) || '',
+              groupName: selectedVol ? `世界现象 · ${selectedVol}` : '世界现象',
+              noteText: selected.summary || selected.body || selected.content || ''
+            });
+            if (pageState) {
+              pageState.peekEntryId = '';
+              pageState.peekImageEntryId = '';
+            }
+            triggerRender(true);
+          };
+        });
+      }
+
+      const shareStoryBtn = readerEl.querySelector('[data-aw-codex-share-story="1"]');
+      if (shareStoryBtn && selected) {
+        shareStoryBtn.onclick = ev => {
+          if (ev && ev.stopPropagation) ev.stopPropagation();
+          if (readPureChassisGuard(opts)) return;
+          const regionHint = formatEntryRegionHint(selected, geo);
+          const selectedVol = resolveEntryVolume(selected);
+          toggleStoryShareForUnlockedEntry(opts, {
+            name: selected.name,
+            firstAt: '图鉴探索',
+            region: regionHint,
+            groupName: selectedVol ? `世界现象 · ${selectedVol}` : '世界现象',
+            noteText: selected.summary || selected.body || selected.content || ''
+          });
+          triggerRender(true);
+        };
+      }
+
+      const selectedImgUrlNow = selected ? resolvePhenologyImageUrl(selected) : '';
+      if (selected && selectedImgUrlNow) {
+        const selectedEncNow = isEntryEncountered(selected, unlockedMap, pickedEntry, result);
+        const isPeekedSelNow = Boolean(!browseAll && !selectedEncNow && UI.phenologyPeekEntryId === selectedIdentity);
+        const revealedNow = Boolean(browseAll || selectedEncNow || isPeekedSelNow);
+        const selectedVol = resolveEntryVolume(selected);
+        const valenceText = resolveValenceLabel(selected);
+        bindCodexIllustrationEvents(readerEl, {
+          doc: UI.doc,
+          imageUrl: selectedImgUrlNow,
+          title: selected.name,
+          maskedTitle: `未知${selectedVol || valenceText || ''}现象 · 临时偷看原图`,
+          subtitle: selectedVol ? `${selectedVol} · ${valenceText || '现象'}` : (valenceText || '世界现象'),
+          concealed: !revealedNow,
+          nameRevealed: revealedNow,
+          themeSourceEl: UI.codexModal,
+          onToggleImagePeek: nextPeek => {
+            const val = nextPeek ? selectedIdentity : '';
+            UI.phenologyPeekImageId = val;
+            if (pageState) pageState.peekImageEntryId = val;
+            triggerRender(true);
+          }
+        });
+      }
+
+      if (selected && (browseAll || isEntryEncountered(selected, unlockedMap, pickedEntry, result) || UI.phenologyPeekEntryId === selectedIdentity)) {
         bindDetailEditEntryAction(readerEl, c, {
           domain: 'phenology',
           entry: selected,
@@ -26450,6 +27403,14 @@ function createPhenologyCodexPage(ctx) {
         emptyText: '当前筛选条件下暂无现象条目。',
         onSelect: token => {
           const resolvedId = (token && pickTokenMap[token]) || token || '';
+          if (resolvedId !== UI.phenologySelectedId) {
+            UI.phenologyPeekEntryId = '';
+            UI.phenologyPeekImageId = '';
+            if (pageState) {
+              pageState.peekEntryId = '';
+              pageState.peekImageEntryId = '';
+            }
+          }
           UI.phenologySelectedId = resolvedId;
           triggerRender(true);
         }
@@ -26477,7 +27438,9 @@ function createPhenologyCodexPage(ctx) {
       onlyHere: false,
       severity: 'all',
       trend: 'all',
-      gaugesExpanded: false
+      gaugesExpanded: false,
+      peekEntryId: '',
+      peekImageEntryId: ''
     }),
     onOpenTerm(termName, pageState, liveCtx) {
       const targetUI = (liveCtx && liveCtx.UI) || baseCtx.UI;
@@ -39303,7 +40266,7 @@ function createMapUiController(host, options) {
     creaturePage.revalidateCreatureCodexLightbox(creatureState);
     if (!cm) return;
     if (!UI.codexOpen || UI.codexDomain !== 'creature') { creaturePage.clearCreaturePeek(); creaturePage.dismissCreatureFragmentConfirm(); }
-    if (!UI.codexOpen) { if (cm._awShell?.domain === 'creature') { cm._awShell.bodyDiv.innerHTML = ''; cm._awShell.creatureBodyHtml = null; } cm.style.display = 'none'; return; }
+    if (!UI.codexOpen) { pageRegistry.resetEphemeralPeeks(); if (cm._awShell?.domain === 'creature') { cm._awShell.bodyDiv.innerHTML = ''; cm._awShell.creatureBodyHtml = null; } cm.style.display = 'none'; return; }
     cm.style.display = 'flex';
     const shell = ensureWorkbenchShell(cm, ctx);
     if (shell.tokenBarDiv) {
@@ -39320,6 +40283,7 @@ function createMapUiController(host, options) {
     }
     const domainChanged = shell.domain !== UI.codexDomain;
     if (domainChanged) {
+      pageRegistry.resetEphemeralPeeks();
       if (shell.domain === 'creature') { shell.bodyDiv.innerHTML = ''; shell.creatureBodyHtml = null; }
       shell.domain = UI.codexDomain; cm._awKey = null; shell.headDiv._awKey = null; shell.filterBtnsSpan._awKey = null; UI._lastCxFilterSig = null; shell.syncTabs(ctx);
     }

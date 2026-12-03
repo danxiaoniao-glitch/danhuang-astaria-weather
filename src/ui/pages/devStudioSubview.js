@@ -1,4 +1,5 @@
 const { esc } = require('../host/domUtils');
+const { openAwImageLightbox } = require('../host/overlayManager');
 const { triggerStudioJsonDownload, resolveStudioGeoRevision } = require('../studio/studioShared');
 const { createStudioCovenantHelper } = require('../studio/covenantSubview');
 const { createWeatherStudioPlugin } = require('../studio/weatherStudioPlugin');
@@ -481,6 +482,20 @@ function createDevStudioController(ctx) {
     };
     formDiv.addEventListener('scroll', () => { UI._devFormScrollTop = formDiv.scrollTop; }, { passive: true });
     previewDiv.addEventListener('scroll', () => { UI._devPreviewScrollTop = previewDiv.scrollTop; }, { passive: true });
+    if (typeof previewDiv.addEventListener === 'function') {
+      previewDiv.addEventListener('click', ev => {
+        const tgt = ev && ev.target;
+        const wrap = tgt && typeof tgt.closest === 'function' ? tgt.closest('.aw-codex-img-wrap:not(.aw-codex-img-wrap--silhouette)') : null;
+        if (!wrap || !doc) return;
+        const imgEl = wrap.querySelector ? wrap.querySelector('.aw-codex-img') : null;
+        const src = imgEl && imgEl.getAttribute ? imgEl.getAttribute('src') : '';
+        if (!src) return;
+        if (ev.stopPropagation) ev.stopPropagation();
+        openAwImageLightbox(doc, src, (imgEl.getAttribute && imgEl.getAttribute('alt')) || '预览配图', '二创工作台预览', {
+          themeSourceEl: UI.codexModal
+        });
+      });
+    }
 
     ['pointerdown', 'mousedown', 'touchstart', 'keydown', 'keyup'].forEach(evt => {
       topbarDiv.addEventListener(evt, ev => { if (ev && ev.stopPropagation) ev.stopPropagation(); });

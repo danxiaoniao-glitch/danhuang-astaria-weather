@@ -1,5 +1,15 @@
 const { esc } = require('../host/domUtils');
-const { openAwImageLightbox } = require('../host/overlayManager');
+const {
+  openAwImageLightbox,
+  renderCodexIllustrationHtml,
+  bindCodexIllustrationEvents,
+  readPureChassisGuard,
+  readActiveMemoShareName,
+  unlockAndShareCodexEntry,
+  toggleStoryShareForUnlockedEntry,
+  renderEntryMaskDualActionsHtml,
+  renderEntryPeekBannerHtml
+} = require('../host/overlayManager');
 const { mountWorkbenchSplitPanes } = require('../units/directoryTreeUnit');
 const { renderNDimViewHtml } = require('../units/ndimViewUnit');
 const {
@@ -108,7 +118,17 @@ function createWeatherCodexPage(ctx) {
     const codex = (api?.codex?.getDomainCodex
       ? api.codex.getDomainCodex('weather')
       : (typeof opts.getCodex === 'function' ? opts.getCodex() : null)) || { unlocked: {} };
-    const unlocked = codex.unlocked || {};
+    const chatRev = String((snap && (snap.chatId || snap.sessionKey || snap.msgId)) || '');
+    if (UI._weatherManualChatRev !== undefined && UI._weatherManualChatRev !== chatRev && Object.keys(codex.unlocked || {}).length > 0) {
+      UI.weatherManualUnlocked = {};
+    }
+    UI._weatherManualChatRev = chatRev;
+    const unlocked = Object.assign({}, UI.weatherManualUnlocked || {});
+    Object.entries((codex && codex.unlocked) || {}).forEach(([k, v]) => {
+      if (v) unlocked[k] = v;
+    });
+    const pureChassis = readPureChassisGuard(opts);
+    const activeShareName = readActiveMemoShareName(opts);
     const domainPol = api?.pool?.listDomainPolicies ? api.pool.listDomainPolicies('weather') : null;
     const blacklistArr = domainPol ? (domainPol.downIds || []) : (typeof opts.getBlacklist === 'function' ? (opts.getBlacklist() || []) : []);
     const blacklistSet = new Set(blacklistArr);
@@ -124,7 +144,7 @@ function createWeatherCodexPage(ctx) {
     const candMap = {};
     ((curReg && curReg.candidates) || []).forEach(cand => { candMap[cand.name] = cand; });
 
-    const stateKey = `${entries.length}|${Object.keys(unlocked).length}|${blacklistArr.join(',')}|${mutedArr.join(',')}|${chasedArr.join(',')}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${curReg ? curReg.id : ''}|${((curReg && curReg.candidates) || []).length}|${UI.codexBrowseAll}|${UI.codexFilterStatus}|${UI.codexFilterTier}|${UI.codexSearch}|${UI.codexSelectedName}|${UI.codexRadarExpanded}|${UI.codexTheme}|${UI.codexStyleMenuOpen}|${UI.codexTierMenuOpen}|${UI.codexPrefMenuOpen}|${UI.codexDevOpen}|${UI.codexCovenantOpen}|${UI.iconMode}`;
+    const stateKey = `${entries.length}|${Object.keys(unlocked).sort().join(',')}|${blacklistArr.join(',')}|${mutedArr.join(',')}|${chasedArr.join(',')}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${curReg ? curReg.id : ''}|${((curReg && curReg.candidates) || []).length}|${UI.codexBrowseAll}|${UI.codexFilterStatus}|${UI.codexFilterTier}|${UI.codexSearch}|${UI.codexSelectedName}|${UI.weatherPeekEntryName || ''}|${UI.weatherPeekImageName || ''}|${pureChassis}|${activeShareName}|${UI.codexRadarExpanded}|${UI.codexTheme}|${UI.codexStyleMenuOpen}|${UI.codexTierMenuOpen}|${UI.codexPrefMenuOpen}|${UI.codexDevOpen}|${UI.codexCovenantOpen}|${UI.iconMode}`;
     if (!forceRebuild && cm && cm._awKey === stateKey) return;
     if (cm) cm._awKey = stateKey;
 
@@ -169,9 +189,17 @@ function createWeatherCodexPage(ctx) {
 
     const selected = filtered.find(e => e.name === UI.codexSelectedName) || entries.find(e => e.name === UI.codexSelectedName) || filtered[0] || null;
     if (selected && !UI.codexSelectedName) UI.codexSelectedName = selected.name;
+    if (UI.weatherPeekEntryName && (!selected || UI.weatherPeekEntryName !== selected.name)) {
+      UI.weatherPeekEntryName = '';
+    }
+    if (UI.weatherPeekImageName && (!selected || UI.weatherPeekImageName !== selected.name)) {
+      UI.weatherPeekImageName = '';
+    }
     if (pageState) {
       pageState.selectedId = UI.codexSelectedName || '';
       pageState.search = UI.codexSearch || '';
+      pageState.peekEntryId = UI.weatherPeekEntryName || '';
+      pageState.peekImageEntryId = UI.weatherPeekImageName || '';
     }
 
     // 1. Header (via SplitShellUnit)
@@ -358,8 +386,9 @@ function createWeatherCodexPage(ctx) {
       const isBlk = blacklistSet.has(e.name);
       const isMuted = mutedSet.has(e.name);
       const isChased = chasedSet.has(e.name);
-      const revealed = Boolean(unl || cand || UI.codexBrowseAll);
       const isSel = selected && selected.name === e.name;
+      const isPeekedRow = Boolean(isSel && !unl && !cand && !UI.codexBrowseAll && UI.weatherPeekEntryName === e.name);
+      const revealed = Boolean(unl || cand || UI.codexBrowseAll || isPeekedRow);
       const extraClass = cand ? (cand.isHighProb ? 'aw-codex-item--high' : 'aw-codex-item--ok') : '';
       const statusBadge = isMuted
         ? '<span class="aw-tag-pill" style="opacity:0.78">暂退池</span>'
@@ -369,7 +398,9 @@ function createWeatherCodexPage(ctx) {
             ? '<span class="aw-tag-pill" style="border-color:rgba(217,119,6,0.55)">增权</span>'
             : (unl
               ? '<span class="aw-tag-pill">已收录</span>'
-              : (cand ? `<span class="${cand.isHighProb ? 'aw-cand-pill aw-cand-pill--high' : 'aw-cand-pill'}">${cand.isHighProb ? '高概率' : '可遇'} ${cand.probPct}%</span>` : '<span class="aw-note-muted">未遇见</span>'))));
+              : (isPeekedRow
+                ? '<span class="aw-tag-pill" style="border-color:rgba(217,119,6,0.48)">👁 偷看中</span>'
+                : (cand ? `<span class="${cand.isHighProb ? 'aw-cand-pill aw-cand-pill--high' : 'aw-cand-pill'}">${cand.isHighProb ? '高概率' : '可遇'} ${cand.probPct}%</span>` : '<span class="aw-note-muted">未遇见</span>')))));
       return {
         id: e.name,
         pickAttrName: 'data-aw-cx-pick',
@@ -394,7 +425,9 @@ function createWeatherCodexPage(ctx) {
       const isBlkSel = blacklistSet.has(selected.name);
       const isMutedSel = mutedSet.has(selected.name);
       const isChasedSel = chasedSet.has(selected.name);
-      const revealed = Boolean(unl || cand || UI.codexBrowseAll);
+      const isPeekedSel = Boolean(!unl && !cand && !UI.codexBrowseAll && UI.weatherPeekEntryName === selected.name);
+      const isImagePeekedSel = Boolean(!unl && !cand && !UI.codexBrowseAll && !isPeekedSel && UI.weatherPeekImageName === selected.name);
+      const revealed = Boolean(unl || cand || UI.codexBrowseAll || isPeekedSel);
       const regNames = (selected.regionIds || []).map(id => (REGION_BY_ID[id] && REGION_BY_ID[id].shortName) || id);
       const regionHint = regNames.length >= 13 ? '全大陆广域' : (regNames.slice(0, 5).join('、') + (regNames.length > 5 ? ' 等地' : '') || '待探索');
       const monthHint = selected.months && selected.months.length ? `${selected.months.join('/')}月` : '全年皆可';
@@ -499,23 +532,53 @@ function createWeatherCodexPage(ctx) {
 
       if (!revealed) {
         readerHtml += `<div class="aw-card-title">${renderWeatherIcon('cloudy', UI.iconMode, 18)}<span>??? · 未知${esc(TIER_NAMES[selected.tier] || '天象')}</span><span style="margin-left:auto;display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">${editBtnHtml}${weightGroupHtml}</span></div>`;
+        if (selected.imageUrl) {
+          readerHtml += renderCodexIllustrationHtml({
+            imageUrl: selected.imageUrl,
+            title: selected.name,
+            maskedTitle: `未知${TIER_NAMES[selected.tier] || '天象'} · 临时偷看原图`,
+            concealed: true,
+            isPeekedImage: isImagePeekedSel,
+            nameRevealed: false,
+            wrapAttrs: 'data-aw-cx-img-wrap="1"',
+            imgAttrs: 'data-aw-cx-img="1"'
+          });
+        }
         readerHtml += radarHtml;
         readerHtml += `<div class="aw-lore-meta">
           <div><span class="aw-lore-chip">出没大区</span><span>${esc(regionHint)}</span></div>
           <div><span class="aw-lore-chip">时令窗口</span><span>${esc(monthHint)}</span></div>
         </div>`;
-        readerHtml += '<div class="aw-lore-hook"><div class="aw-lore-lbl">探索提示</div><div class="aw-lore-txt">在对应地带满足气象与时令条件、或身处高概率感应区即可自然点亮并收录本条目；也可点右上「隐藏」切至「全览」直接查阅。</div></div>';
+        readerHtml += `<div class="aw-lore-hook"><div class="aw-lore-lbl">探索提示</div><div class="aw-lore-txt">在对应地带满足气象与时令条件、或身处高概率感应区即可自然点亮并收录本条目；可在下方选择「偷偷看」临时查阅、「记入图鉴 / 告诉正文」永久录入，也可点右上「隐藏」切至「全览」直接查阅。</div>${renderEntryMaskDualActionsHtml({ pureChassis })}</div>`;
       } else {
-        readerHtml += `<div class="aw-card-title">${renderWeatherIcon(selected.iconKey, UI.iconMode, 18)}<span>${esc(selected.name)}</span><span class="aw-tag-pill">${esc(TIER_NAMES[selected.tier] || selected.tier)}</span><span style="margin-left:auto;display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">${editBtnHtml}${weightGroupHtml}</span></div>`;
-        if (unl) {
+        const isSharedNow = activeShareName === selected.name;
+        const shareBtnHtml = unl
+          ? `<button type="button" class="aw-chip ${isSharedNow ? 'aw-chip--on' : ''}" data-aw-codex-share-story="1"${pureChassis ? ' disabled aria-disabled="true"' : ''} title="${pureChassis ? '纯底盘模式开启中：不可写入故事正文' : (isSharedNow ? '点击撤回本回合对故事正文的同步' : '把本条天象已知信息同步给当前回合故事正文')}">${isSharedNow ? '✓ 本轮已同步正文' : '📣 告诉正文'}</button>`
+          : '';
+        readerHtml += `<div class="aw-card-title">${renderWeatherIcon(selected.iconKey, UI.iconMode, 18)}<span>${esc(selected.name)}</span><span class="aw-tag-pill">${esc(TIER_NAMES[selected.tier] || selected.tier)}</span><span style="margin-left:auto;display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">${shareBtnHtml}${editBtnHtml}${weightGroupHtml}</span></div>`;
+        if (isPeekedSel) {
+          readerHtml += renderEntryPeekBannerHtml({ pureChassis });
+        } else if (unl) {
           readerHtml += `<div class="aw-note-muted" style="margin-top:4px">★ 首次收录：${esc(unl.firstAt || '本存档')} · ${esc(unl.region || '阿斯塔利亚')}</div>`;
         } else if (cand) {
-          readerHtml += `<div class="aw-special-box" style="margin-top:6px"><b>${cand.isHighProb ? '◎ 高概率感应就绪' : '◌ 当前地区可触发'}</b>：此刻在「${esc(curReg.shortName)}」的数学触发概率约为 <b>${cand.probPct}%</b>${cand.isChased ? '（✦ 含你的主动寻象共鸣加成）' : ''}。</div>`;
+          const candRecordBtn = !UI.codexBrowseAll
+            ? `<div style="margin-top:6px"><button type="button" class="aw-chip aw-chip--on" data-aw-codex-story-unlock="1"${pureChassis ? ' disabled aria-disabled="true"' : ''} title="${pureChassis ? '纯底盘模式开启中：不可写入图鉴或故事正文' : '将该条目正式录入图鉴，并同步给当前回合故事正文'}">📖 记入图鉴 / 告诉正文</button></div>`
+            : '';
+          readerHtml += `<div class="aw-special-box" style="margin-top:6px"><b>${cand.isHighProb ? '◎ 高概率感应就绪' : '◌ 当前地区可触发'}</b>：此刻在「${esc(curReg.shortName)}」的数学触发概率约为 <b>${cand.probPct}%</b>${cand.isChased ? '（✦ 含你的主动寻象共鸣加成）' : ''}。${candRecordBtn}</div>`;
         }
         readerHtml += radarHtml;
         readerHtml += `<div class="aw-note-muted" style="margin-top:6px">收录范围：${esc(regionHint)} ｜ 时令窗口：${esc(monthHint)}</div>`;
         if (selected.imageUrl) {
-          readerHtml += `<div class="aw-codex-img-wrap" data-aw-cx-img-wrap="1" title="点击查看大图"><img class="aw-codex-img" src="${esc(selected.imageUrl)}" alt="${esc(selected.name)}" loading="lazy" data-aw-cx-img="1"></div>`;
+          readerHtml += renderCodexIllustrationHtml({
+            imageUrl: selected.imageUrl,
+            title: selected.name,
+            maskedTitle: `未知${TIER_NAMES[selected.tier] || '天象'} · 临时偷看原图`,
+            concealed: false,
+            isPeekedImage: false,
+            nameRevealed: true,
+            wrapAttrs: 'data-aw-cx-img-wrap="1"',
+            imgAttrs: 'data-aw-cx-img="1"'
+          });
         }
         readerHtml += formatLoreSections(selected.content, selected.name, selected.summary, UI.codexTheme, selected);
       }
@@ -529,7 +592,12 @@ function createWeatherCodexPage(ctx) {
         pickAttrName: 'data-aw-cx-pick',
         emptyText: '当前筛选条件下暂无天象条目（未启用/灰灯条目会自动隐去）。',
         onSelect: name => {
-          UI.codexSelectedName = name || '';
+          const nextName = name || '';
+          if (nextName !== UI.codexSelectedName) {
+            UI.weatherPeekEntryName = '';
+            UI.weatherPeekImageName = '';
+          }
+          UI.codexSelectedName = nextName;
           triggerRender(true);
         }
       }
@@ -609,19 +677,81 @@ function createWeatherCodexPage(ctx) {
       };
     }
 
-    const cxImg = readerDiv.querySelector('[data-aw-cx-img]');
-    const cxImgWrap = readerDiv.querySelector('[data-aw-cx-img-wrap]');
-    if (cxImg) {
-      cxImg.onerror = () => {
-        if (cxImgWrap && typeof cxImgWrap.remove === 'function') cxImgWrap.remove();
-        else if (cxImgWrap && cxImgWrap.style) cxImgWrap.style.display = 'none';
+    const peekBtn = readerDiv.querySelector('[data-aw-codex-peek-entry="1"]');
+    if (peekBtn && selected) {
+      peekBtn.onclick = ev => {
+        ev.stopPropagation();
+        UI.weatherPeekEntryName = selected.name;
+        triggerRender(true);
       };
     }
-    if (cxImgWrap && selected && selected.imageUrl) {
-      cxImgWrap.onclick = ev => {
+    const rehideBtn = readerDiv.querySelector('[data-aw-codex-rehide-entry="1"]');
+    if (rehideBtn && selected) {
+      rehideBtn.onclick = ev => {
         ev.stopPropagation();
-        openCodexVeilPreview(UI.doc, selected);
+        UI.weatherPeekEntryName = '';
+        UI.weatherPeekImageName = '';
+        triggerRender(true);
       };
+    }
+    const storyUnlockBtns = readerDiv.querySelectorAll('[data-aw-codex-story-unlock="1"]');
+    if (storyUnlockBtns && storyUnlockBtns.length && selected) {
+      storyUnlockBtns.forEach(btn => {
+        btn.onclick = ev => {
+          ev.stopPropagation();
+          if (readPureChassisGuard(opts)) return;
+          const regNames = (selected.regionIds || []).map(id => (REGION_BY_ID[id] && REGION_BY_ID[id].shortName) || id);
+          const regText = regNames.length >= 13 ? '全大陆广域' : (regNames.slice(0, 5).join('、') || '阿斯塔利亚');
+          unlockAndShareCodexEntry(UI, opts, {
+            domain: 'weather',
+            id: selected.name,
+            name: selected.name,
+            region: regText,
+            tier: selected.tier || '',
+            groupName: `世界天象 · ${TIER_NAMES[selected.tier] || '天象'}`,
+            noteText: selected.summary || selected.content || ''
+          });
+          triggerRender(true);
+        };
+      });
+    }
+    const shareStoryBtn = readerDiv.querySelector('[data-aw-codex-share-story="1"]');
+    if (shareStoryBtn && selected) {
+      shareStoryBtn.onclick = ev => {
+        ev.stopPropagation();
+        if (readPureChassisGuard(opts)) return;
+        const regNames = (selected.regionIds || []).map(id => (REGION_BY_ID[id] && REGION_BY_ID[id].shortName) || id);
+        const regText = regNames.length >= 13 ? '全大陆广域' : (regNames.slice(0, 5).join('、') || '阿斯塔利亚');
+        toggleStoryShareForUnlockedEntry(opts, {
+          name: selected.name,
+          firstAt: (unlocked[selected.name] && unlocked[selected.name].firstAt) || '图鉴收录',
+          region: regText,
+          groupName: `世界天象 · ${TIER_NAMES[selected.tier] || '天象'}`,
+          noteText: selected.summary || selected.content || ''
+        });
+        triggerRender(true);
+      };
+    }
+
+    if (selected && selected.imageUrl) {
+      const unlSel = unlocked[selected.name];
+      const candSel = candMap[selected.name];
+      const isPeekedSelNow = Boolean(!unlSel && !candSel && !UI.codexBrowseAll && UI.weatherPeekEntryName === selected.name);
+      const revealedNow = Boolean(unlSel || candSel || UI.codexBrowseAll || isPeekedSelNow);
+      bindCodexIllustrationEvents(readerDiv, {
+        doc: UI.doc,
+        imageUrl: selected.imageUrl,
+        title: selected.name,
+        maskedTitle: `未知${TIER_NAMES[selected.tier] || '天象'} · 临时偷看原图`,
+        subtitle: TIER_NAMES[selected.tier] || selected.tier,
+        concealed: !revealedNow,
+        nameRevealed: revealedNow,
+        themeSourceEl: UI.codexModal,
+        onToggleImagePeek: nextPeek => {
+          UI.weatherPeekImageName = nextPeek ? selected.name : '';
+          triggerRender(true);
+        }
+      });
     }
   }
 

@@ -1,4 +1,15 @@
 const { esc } = require('../host/domUtils');
+const {
+  cleanIllustrationUrl,
+  renderCodexIllustrationHtml,
+  bindCodexIllustrationEvents,
+  readPureChassisGuard,
+  readActiveMemoShareName,
+  unlockAndShareCodexEntry,
+  toggleStoryShareForUnlockedEntry,
+  renderEntryMaskDualActionsHtml,
+  renderEntryPeekBannerHtml
+} = require('../host/overlayManager');
 const { mountWorkbenchSplitPanes } = require('../units/directoryTreeUnit');
 const { renderNDimViewHtml } = require('../units/ndimViewUnit');
 const { renderSegmentedPolicyHtml, bindSegmentedPolicyEvents, updateWorkbenchFilterBar } = require('../units/filterToolbarUnit');
@@ -567,12 +578,27 @@ function createPhenologyCodexPage(ctx) {
       const prog = opts.api?.codex?.getDomainProgress ? opts.api.codex.getDomainProgress('phenology') : null;
       if (prog) mergeObj(prog.unlocked || prog.seen || prog.items);
     } catch (e) { /* ignore */ }
+    try {
+      const wxCodex = opts.api?.codex?.getDomainCodex
+        ? opts.api.codex.getDomainCodex('weather')
+        : (typeof opts.getCodex === 'function' ? opts.getCodex() : null);
+      if (wxCodex && wxCodex.unlocked) mergeObj(wxCodex.unlocked);
+    } catch (e) { /* ignore */ }
     if (result) {
       mergeObj(result.unlocked);
       if (result.journalState) mergeObj(result.journalState.unlocked);
     }
     mergeObj(UI.phenologyUnlocked);
     return map;
+  }
+
+  function resolvePhenologyImageUrl(entry) {
+    if (!entry) return '';
+    const direct = cleanIllustrationUrl(entry.imageUrl);
+    if (direct) return direct;
+    const raw = String(entry.body || entry.content || '');
+    const m = raw.match(/^\s*(?:图鉴配图|配图|插图|图片)\s*[:：]\s*([^\r\n]+)/m);
+    return m ? cleanIllustrationUrl(m[1]) : '';
   }
 
   function isEntryEncountered(entry, unlockedMap, pickedEntry, result) {
@@ -611,7 +637,21 @@ function createPhenologyCodexPage(ctx) {
     const customLandmarks = (opts.api?.environment?.landmarks?.list)
       ? opts.api.environment.landmarks.list(UI.msgId != null ? { maxMsgId: UI.msgId } : {})
       : [];
+    const chatRev = String((snap && (snap.chatId || snap.sessionKey || snap.msgId)) || '');
+    if (UI._phenologyManualChatRev !== undefined && UI._phenologyManualChatRev !== chatRev) {
+      try {
+        const wxCodex = opts.api?.codex?.getDomainCodex
+          ? opts.api.codex.getDomainCodex('weather')
+          : (typeof opts.getCodex === 'function' ? opts.getCodex() : null);
+        if (wxCodex && wxCodex.unlocked && Object.keys(wxCodex.unlocked).length > 0) {
+          UI.phenologyUnlocked = {};
+        }
+      } catch (e) { /* ignore */ }
+    }
+    UI._phenologyManualChatRev = chatRev;
     const unlockedMap = collectUnlockedPhenologyMap(UI, opts, result);
+    const pureChassis = readPureChassisGuard(opts);
+    const activeShareName = readActiveMemoShareName(opts);
 
     const browseAll = (pageState && pageState.browseAll !== undefined)
       ? Boolean(pageState.browseAll)
@@ -682,6 +722,17 @@ function createPhenologyCodexPage(ctx) {
     });
 
     const selected = entries.find(entry => entry.id === UI.phenologySelectedId || entry.name === UI.phenologySelectedId) || entries[0];
+    const selectedIdentity = selected ? String(selected.id || selected.name || '') : '';
+    const curPeekId = String((pageState && pageState.peekEntryId) || UI.phenologyPeekEntryId || '');
+    const curPeekImgId = String((pageState && pageState.peekImageEntryId) || UI.phenologyPeekImageId || '');
+    if (curPeekId && (!selected || curPeekId !== selectedIdentity)) {
+      UI.phenologyPeekEntryId = '';
+      if (pageState) pageState.peekEntryId = '';
+    }
+    if (curPeekImgId && (!selected || curPeekImgId !== selectedIdentity)) {
+      UI.phenologyPeekImageId = '';
+      if (pageState) pageState.peekImageEntryId = '';
+    }
     if (selected && pageState) pageState.selectedId = selected.id;
     const activeIds = new Set(
       [
@@ -846,7 +897,9 @@ function createPhenologyCodexPage(ctx) {
       const isPicked = Boolean(pickedEntry && (pickedEntry.id === entry.id || pickedEntry.name === entry.name));
       const cdSlots = resolveEntryCooldown(entry, result);
       const encountered = isEntryEncountered(entry, unlockedMap, pickedEntry, result);
-      const revealed = Boolean(browseAll || encountered);
+      const entryIdentity = String(entry.id || entry.name || '');
+      const isPeekedRow = Boolean(entry === selected && !browseAll && !encountered && UI.phenologyPeekEntryId && UI.phenologyPeekEntryId === entryIdentity);
+      const revealed = Boolean(browseAll || encountered || isPeekedRow);
       const pickToken = revealed ? entry.id : `masked:${idx}`;
       pickTokenMap[pickToken] = entry.id;
 
@@ -858,6 +911,9 @@ function createPhenologyCodexPage(ctx) {
       } else if (cdSlots > 0) {
         badgeText = '冷却中';
         badgeState = 'cooldown';
+      } else if (isPeekedRow) {
+        badgeText = '👁 偷看中';
+        badgeState = 'peeked';
       } else if (entry.active) {
         badgeText = '达标待抽';
         badgeState = 'active';
@@ -945,7 +1001,10 @@ function createPhenologyCodexPage(ctx) {
       detailHtml = '<div class="aw-note-muted" style="margin-top:8px">当前筛选条件下暂无匹配的现象词条。</div>';
     } else {
       const selectedEncountered = isEntryEncountered(selected, unlockedMap, pickedEntry, result);
-      const selectedRevealed = Boolean(browseAll || selectedEncountered);
+      const isPeekedSel = Boolean(!browseAll && !selectedEncountered && UI.phenologyPeekEntryId && UI.phenologyPeekEntryId === selectedIdentity);
+      const isImagePeekedSel = Boolean(!browseAll && !selectedEncountered && !isPeekedSel && UI.phenologyPeekImageId && UI.phenologyPeekImageId === selectedIdentity);
+      const selectedRevealed = Boolean(browseAll || selectedEncountered || isPeekedSel);
+      const selectedImgUrl = resolvePhenologyImageUrl(selected);
       const isWorldbookEntry = Boolean(selected.rule || selected.body || selected.baseWeight != null);
       const selectedVol = resolveEntryVolume(selected);
       const valenceText = resolveValenceLabel(selected);
@@ -1019,12 +1078,27 @@ function createPhenologyCodexPage(ctx) {
             </div>`
           : '';
 
+        const clueBtnHtml = `<button type="button" class="aw-chip ${clueExpanded ? 'aw-chip--on' : ''}" data-aw-pheno-clue-toggle="1">${clueExpanded ? '收起触发细则 ▴' : '🔍 查看如何触发 ▾'}</button>`;
+        const imgMaskedHtml = selectedImgUrl
+          ? renderCodexIllustrationHtml({
+            imageUrl: selectedImgUrl,
+            title: selected.name,
+            maskedTitle: `${maskedTitle} · 临时偷看原图`,
+            concealed: true,
+            isPeekedImage: isImagePeekedSel,
+            nameRevealed: false,
+            wrapAttrs: 'data-aw-pheno-img-wrap="1"',
+            imgAttrs: 'data-aw-pheno-img="1"'
+          })
+          : '';
+
         detailHtml = `<section class="aw-lore-sec aw-phenology-detail aw-phenology-detail--masked" data-aw-phenology-detail="1" data-aw-pheno-masked="1">
           <div class="aw-card-head" style="margin-bottom:6px;display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
             <div class="aw-card-title">${esc(maskedTitle)}</div>
             <div style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">${policyHtml}</div>
           </div>
           <div class="aw-chip-row">${pills.join('')}</div>
+          ${imgMaskedHtml}
           <div class="aw-lore-meta" data-aw-pheno-mask-hint="1">
             <div><span class="aw-lore-chip">所属归卷</span><span>${esc(selectedVol || '未分卷')} · ${esc(valenceText || '未知性质')}</span></div>
             <div><span class="aw-lore-chip">出没地域</span><span>${esc(regionHint)}</span></div>
@@ -1032,11 +1106,8 @@ function createPhenologyCodexPage(ctx) {
           </div>
           <div class="aw-lore-hook">
             <div class="aw-lore-lbl">探索提示</div>
-            <div class="aw-lore-txt">前往对应地域并在相应气候与生态趋势下历练，本条目将在故事命中后自动揭晓完整手记与景象。</div>
-            <div style="margin-top:6px;display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-              <button type="button" class="aw-chip ${clueExpanded ? 'aw-chip--on' : ''}" data-aw-pheno-clue-toggle="1">${clueExpanded ? '收起触发细则 ▴' : '🔍 查看如何触发 ▾'}</button>
-              <button type="button" class="aw-chip" data-aw-pheno-unmask-btn="1" title="切换至全览模式查阅所有现象">👁 切换全览揭晓</button>
-            </div>
+            <div class="aw-lore-txt">前往对应地域并在相应气候与生态趋势下历练，本条目将在故事命中后自动揭晓；也可在下方选择「偷偷看」临时查阅，或「记入图鉴 / 告诉正文」永久录入。</div>
+            ${renderEntryMaskDualActionsHtml({ pureChassis, extraBtnsHtml: clueBtnHtml })}
           </div>
           ${expandedClueHtml}
         </section>`;
@@ -1053,14 +1124,33 @@ function createPhenologyCodexPage(ctx) {
           domain: 'phenology',
           entryId: selected.id || selected.name
         });
+        const isSharedNow = activeShareName === selected.name;
+        const shareBtnHtml = selectedEncountered
+          ? `<button type="button" class="aw-chip ${isSharedNow ? 'aw-chip--on' : ''}" data-aw-codex-share-story="1"${pureChassis ? ' disabled aria-disabled="true"' : ''} title="${pureChassis ? '纯底盘模式开启中：不可写入故事正文' : (isSharedNow ? '点击撤回本回合对故事正文的同步' : '把本条现象已知信息同步给当前回合故事正文')}">${isSharedNow ? '✓ 本轮已同步正文' : '📣 告诉正文'}</button>`
+          : '';
+        const peekBannerHtml = isPeekedSel ? renderEntryPeekBannerHtml({ pureChassis }) : '';
+        const imgRevealedHtml = selectedImgUrl
+          ? renderCodexIllustrationHtml({
+            imageUrl: selectedImgUrl,
+            title: selected.name,
+            maskedTitle: `未知${selectedVol || valenceText || ''}现象 · 临时偷看原图`,
+            concealed: false,
+            isPeekedImage: false,
+            nameRevealed: true,
+            wrapAttrs: 'data-aw-pheno-img-wrap="1"',
+            imgAttrs: 'data-aw-pheno-img="1"'
+          })
+          : '';
 
         detailHtml = `<section class="aw-lore-sec aw-phenology-detail" data-aw-phenology-detail="1">
           <div class="aw-card-head" style="margin-bottom:6px;display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
             <div class="aw-card-title">${esc(selected.name)}</div>
-            <div style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">${editBtnHtml}${policyHtml}</div>
+            <div style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">${shareBtnHtml}${editBtnHtml}${policyHtml}</div>
           </div>
+          ${peekBannerHtml}
           <div class="aw-chip-row">${pills.join('')}</div>
           ${sourceNote}
+          ${imgRevealedHtml}
           ${loreHtml}
           <div class="aw-lore-meta"><div class="aw-lore-lbl">现象规则与触发门槛</div>${requirements || '<div class="aw-note-muted">无固定五槽门槛</div>'}</div>
         </section>`;
@@ -1097,17 +1187,100 @@ function createPhenologyCodexPage(ctx) {
         };
       }
 
-      const unmaskBtn = readerEl.querySelector('[data-aw-pheno-unmask-btn="1"]');
-      if (unmaskBtn) {
-        unmaskBtn.onclick = ev => {
+      const peekBtn = readerEl.querySelector('[data-aw-codex-peek-entry="1"]');
+      if (peekBtn && selected) {
+        peekBtn.onclick = ev => {
           if (ev && ev.stopPropagation) ev.stopPropagation();
-          UI.phenologyBrowseAll = true;
-          if (pageState) pageState.browseAll = true;
+          UI.phenologyPeekEntryId = selectedIdentity;
+          if (pageState) pageState.peekEntryId = selectedIdentity;
           triggerRender(true);
         };
       }
 
-      if (selected && (browseAll || isEntryEncountered(selected, unlockedMap, pickedEntry, result))) {
+      const rehideBtn = readerEl.querySelector('[data-aw-codex-rehide-entry="1"]');
+      if (rehideBtn && selected) {
+        rehideBtn.onclick = ev => {
+          if (ev && ev.stopPropagation) ev.stopPropagation();
+          UI.phenologyPeekEntryId = '';
+          UI.phenologyPeekImageId = '';
+          if (pageState) {
+            pageState.peekEntryId = '';
+            pageState.peekImageEntryId = '';
+          }
+          triggerRender(true);
+        };
+      }
+
+      const storyUnlockBtns = readerEl.querySelectorAll('[data-aw-codex-story-unlock="1"]');
+      if (storyUnlockBtns && storyUnlockBtns.length && selected) {
+        storyUnlockBtns.forEach(btn => {
+          btn.onclick = ev => {
+            if (ev && ev.stopPropagation) ev.stopPropagation();
+            if (readPureChassisGuard(opts)) return;
+            const regionHint = formatEntryRegionHint(selected, geo);
+            const selectedVol = resolveEntryVolume(selected);
+            unlockAndShareCodexEntry(UI, opts, {
+              domain: 'phenology',
+              id: selectedIdentity,
+              name: selected.name,
+              region: regionHint,
+              tier: selectedVol || resolveValenceLabel(selected) || '',
+              groupName: selectedVol ? `世界现象 · ${selectedVol}` : '世界现象',
+              noteText: selected.summary || selected.body || selected.content || ''
+            });
+            if (pageState) {
+              pageState.peekEntryId = '';
+              pageState.peekImageEntryId = '';
+            }
+            triggerRender(true);
+          };
+        });
+      }
+
+      const shareStoryBtn = readerEl.querySelector('[data-aw-codex-share-story="1"]');
+      if (shareStoryBtn && selected) {
+        shareStoryBtn.onclick = ev => {
+          if (ev && ev.stopPropagation) ev.stopPropagation();
+          if (readPureChassisGuard(opts)) return;
+          const regionHint = formatEntryRegionHint(selected, geo);
+          const selectedVol = resolveEntryVolume(selected);
+          toggleStoryShareForUnlockedEntry(opts, {
+            name: selected.name,
+            firstAt: '图鉴探索',
+            region: regionHint,
+            groupName: selectedVol ? `世界现象 · ${selectedVol}` : '世界现象',
+            noteText: selected.summary || selected.body || selected.content || ''
+          });
+          triggerRender(true);
+        };
+      }
+
+      const selectedImgUrlNow = selected ? resolvePhenologyImageUrl(selected) : '';
+      if (selected && selectedImgUrlNow) {
+        const selectedEncNow = isEntryEncountered(selected, unlockedMap, pickedEntry, result);
+        const isPeekedSelNow = Boolean(!browseAll && !selectedEncNow && UI.phenologyPeekEntryId === selectedIdentity);
+        const revealedNow = Boolean(browseAll || selectedEncNow || isPeekedSelNow);
+        const selectedVol = resolveEntryVolume(selected);
+        const valenceText = resolveValenceLabel(selected);
+        bindCodexIllustrationEvents(readerEl, {
+          doc: UI.doc,
+          imageUrl: selectedImgUrlNow,
+          title: selected.name,
+          maskedTitle: `未知${selectedVol || valenceText || ''}现象 · 临时偷看原图`,
+          subtitle: selectedVol ? `${selectedVol} · ${valenceText || '现象'}` : (valenceText || '世界现象'),
+          concealed: !revealedNow,
+          nameRevealed: revealedNow,
+          themeSourceEl: UI.codexModal,
+          onToggleImagePeek: nextPeek => {
+            const val = nextPeek ? selectedIdentity : '';
+            UI.phenologyPeekImageId = val;
+            if (pageState) pageState.peekImageEntryId = val;
+            triggerRender(true);
+          }
+        });
+      }
+
+      if (selected && (browseAll || isEntryEncountered(selected, unlockedMap, pickedEntry, result) || UI.phenologyPeekEntryId === selectedIdentity)) {
         bindDetailEditEntryAction(readerEl, c, {
           domain: 'phenology',
           entry: selected,
@@ -1146,6 +1319,14 @@ function createPhenologyCodexPage(ctx) {
         emptyText: '当前筛选条件下暂无现象条目。',
         onSelect: token => {
           const resolvedId = (token && pickTokenMap[token]) || token || '';
+          if (resolvedId !== UI.phenologySelectedId) {
+            UI.phenologyPeekEntryId = '';
+            UI.phenologyPeekImageId = '';
+            if (pageState) {
+              pageState.peekEntryId = '';
+              pageState.peekImageEntryId = '';
+            }
+          }
           UI.phenologySelectedId = resolvedId;
           triggerRender(true);
         }
@@ -1173,7 +1354,9 @@ function createPhenologyCodexPage(ctx) {
       onlyHere: false,
       severity: 'all',
       trend: 'all',
-      gaugesExpanded: false
+      gaugesExpanded: false,
+      peekEntryId: '',
+      peekImageEntryId: ''
     }),
     onOpenTerm(termName, pageState, liveCtx) {
       const targetUI = (liveCtx && liveCtx.UI) || baseCtx.UI;

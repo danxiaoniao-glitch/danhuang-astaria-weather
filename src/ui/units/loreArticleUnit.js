@@ -1,4 +1,5 @@
 const { esc } = require('../host/domUtils');
+const { cleanIllustrationUrl, renderCodexIllustrationHtml } = require('../host/overlayManager');
 const { readLoreDossier } = require('../../loreScanner');
 
 const LORE_ILLUSTRATION_KEYS = /^(?:图鉴配图|配图|插图|图片)$/;
@@ -394,9 +395,17 @@ function renderCustomDomainArticleHtml(manifest, entry, opts) {
     let lockedImgHtml = '';
     for (const fd of layout.fields) {
       if (fd.slot !== 'illustration') continue;
-      const rawUrl = String(entryFields[fd.key] || '').trim().replace(/^["'“‘<\s]+|["'”’>\s]+$/g, '');
-      if (/^https?:\/\/[^\s"'<>]+$/i.test(rawUrl)) {
-        lockedImgHtml = `<div class="aw-codex-img-wrap aw-codex-img-wrap--silhouette" data-aw-cd-slot="illustration"><img class="aw-codex-img aw-codex-img--silhouette" src="${esc(rawUrl)}" alt="" aria-hidden="true" loading="lazy"></div>`;
+      const rawUrl = cleanIllustrationUrl(entryFields[fd.key]);
+      if (rawUrl) {
+        lockedImgHtml = renderCodexIllustrationHtml({
+          imageUrl: rawUrl,
+          title: (entry && entry.name) || '自定义词条',
+          maskedTitle: '未知词条 · 临时偷看原图',
+          concealed: true,
+          isPeekedImage: Boolean(options.isPeekedImage),
+          nameRevealed: false,
+          wrapAttrs: 'data-aw-cd-slot="illustration"'
+        });
         break;
       }
     }
@@ -421,9 +430,16 @@ function renderCustomDomainArticleHtml(manifest, entry, opts) {
     if (slot === 'pill') {
       pills.push(`<span class="aw-tag-pill" data-aw-cd-slot="pill" data-aw-cd-field="${esc(fd.key)}">${esc(val)}</span>`);
     } else if (slot === 'illustration') {
-      const cleanUrl = val.replace(/^["'“‘<\s]+|["'”’>\s]+$/g, '');
-      if (/^https?:\/\/[^\s"'<>]+$/i.test(cleanUrl)) {
-        illustrations.push(`<div class="aw-codex-img-wrap" data-aw-cd-slot="illustration" data-aw-cd-field="${esc(fd.key)}"><img class="aw-codex-img" src="${esc(cleanUrl)}" alt="${esc((entry && entry.name) || label)}" loading="lazy"></div>`);
+      const cleanUrl = cleanIllustrationUrl(val);
+      if (cleanUrl) {
+        illustrations.push(renderCodexIllustrationHtml({
+          imageUrl: cleanUrl,
+          title: (entry && entry.name) || label,
+          concealed: false,
+          isPeekedImage: false,
+          nameRevealed: true,
+          wrapAttrs: `data-aw-cd-slot="illustration" data-aw-cd-field="${esc(fd.key)}"`
+        }));
       } else {
         illustrations.push(`<div class="aw-lore-meta aw-cd-emblem-frame" data-aw-cd-slot="illustration" data-aw-cd-field="${esc(fd.key)}"><span class="aw-lore-chip">${esc(label)}</span><span>${esc(val)}</span></div>`);
       }

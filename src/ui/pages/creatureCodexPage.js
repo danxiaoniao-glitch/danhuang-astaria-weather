@@ -1,5 +1,12 @@
 const { esc } = require('../host/domUtils');
-const { openAwImageLightbox, renderScopedConfirmHtml, bindScopedConfirmEvents } = require('../host/overlayManager');
+const {
+  openAwImageLightbox,
+  closeAwImageLightbox,
+  renderCodexIllustrationHtml,
+  bindCodexIllustrationEvents,
+  renderScopedConfirmHtml,
+  bindScopedConfirmEvents
+} = require('../host/overlayManager');
 const { mountWorkbenchSplitPanes } = require('../units/directoryTreeUnit');
 const { renderNDimViewHtml } = require('../units/ndimViewUnit');
 const {
@@ -38,33 +45,40 @@ function createCreatureCodexPage(ctx) {
     return `遭遇总概率 ${poolGatePct}% · 随机池数量: ${passCount}${passCount ? '（以下按概率抽取）' : ''}`;
   }
 
-  function renderCreatureImageHtml(entry, concealed) {
+  function renderCreatureImageHtml(entry, concealed, isPeekedImage, nameRevealed) {
     if (!entry || !entry.imageUrl) return '';
-    return `<div class="aw-codex-img-wrap aw-codex-img-wrap--creature${concealed ? ' aw-codex-img-wrap--silhouette' : ''}" data-aw-creature-image="1"${concealed ? '' : ' data-aw-creature-image-zoom="1" title="点击查看大图"'}>
-      <img class="aw-codex-img aw-codex-img--contain${concealed ? ' aw-codex-img--silhouette' : ''}" src="${esc(entry.imageUrl)}" alt="${concealed ? '' : esc(entry.name)}"${concealed ? ' aria-hidden="true"' : ''} loading="lazy">
-    </div>`;
+    return renderCodexIllustrationHtml({
+      imageUrl: entry.imageUrl,
+      title: entry.name,
+      maskedTitle: `未知${entry.category || ''}生灵 · 临时偷看原图`,
+      concealed,
+      isPeekedImage,
+      nameRevealed: Boolean(!concealed || nameRevealed),
+      containMode: true,
+      legacyZoomAttr: 'data-aw-creature-image-zoom',
+      wrapAttrs: 'data-aw-creature-image="1"'
+    });
   }
 
-  function bindCreatureImageEl(container, entry, doc, subtitle, onLightbox) {
-    const wrap = container.querySelector('[data-aw-creature-image]');
-    const img = container.querySelector('.aw-codex-img--contain');
-    if (!wrap || !img) return;
-    img.onerror = () => {
-      if (typeof wrap.remove === 'function') wrap.remove();
-      else if (wrap.style) wrap.style.display = 'none';
-    };
-    if (img.complete && img.naturalWidth === 0) {
-      img.onerror();
-      return;
-    }
-    if (wrap.getAttribute('data-aw-creature-image-zoom') === '1') {
-      wrap.onclick = ev => {
-        if (ev && ev.stopPropagation) ev.stopPropagation();
-        const lightbox = openAwImageLightbox(doc, entry.imageUrl, entry.name, subtitle);
-        lightbox?.setAttribute?.('data-aw-creature-lightbox', entry.codexId);
-        if (typeof onLightbox === 'function') onLightbox(lightbox);
-      };
-    }
+  function bindCreatureImageEl(container, entry, doc, subtitle, optsSpec) {
+    if (!container || !entry || !entry.imageUrl) return;
+    const o = (typeof optsSpec === 'function') ? { onLightbox: optsSpec } : (optsSpec || {});
+    bindCodexIllustrationEvents(container, {
+      doc,
+      imageUrl: entry.imageUrl,
+      title: entry.name,
+      maskedTitle: `未知${entry.category || ''}生灵 · 临时偷看原图`,
+      subtitle,
+      concealed: Boolean(o.concealed),
+      nameRevealed: Boolean(o.nameRevealed),
+      themeSourceEl: o.themeSourceEl || null,
+      onToggleImagePeek: o.onToggleImagePeek,
+      onOpenLightbox: lb => {
+        lb?.setAttribute?.('data-aw-creature-lightbox', entry.codexId);
+        if (typeof o.onLightbox === 'function') o.onLightbox(lb);
+      },
+      onCloseLightbox: o.onCloseLightbox
+    });
   }
 
   function formatCreatureRadar(row, open, theme) {
@@ -126,6 +140,7 @@ function createCreatureCodexPage(ctx) {
   function clearCreaturePeek(UI) {
     if (!UI || !UI.creatureCodex) return;
     UI.creatureCodex.peekEntry = '';
+    UI.creatureCodex.peekImageId = '';
     if (UI.creatureCodex.peekFields && typeof UI.creatureCodex.peekFields.clear === 'function') {
       UI.creatureCodex.peekFields.clear();
     }
@@ -138,15 +153,25 @@ function createCreatureCodexPage(ctx) {
   }
 
   function revalidateCreatureCodexLightbox(UI, state, close = false) {
-    const image = UI && UI.creatureCodex && UI.creatureCodex.lightbox;
+    const view = UI && UI.creatureCodex;
+    const image = view && view.lightbox;
     if (!image) return;
-    if (close || !state?.unlocked?.[image.id] || (state.chatRevision || 0) !== image.chatRevision) {
-      if (image.element.getAttribute('data-aw-creature-lightbox') === image.id) {
+    const canKeep = !close
+      && (state?.chatRevision || 0) === image.chatRevision
+      && Boolean(
+        state?.unlocked?.[image.id]
+        || view.browseAll
+        || view.peekImageId === image.id
+      );
+    if (!canKeep) {
+      if (UI && UI.doc) {
+        closeAwImageLightbox(UI.doc);
+      } else if (image.element && image.element.getAttribute && image.element.getAttribute('data-aw-creature-lightbox') === image.id) {
         image.element.style.display = 'none';
         image.element.innerHTML = '';
         image.element.removeAttribute?.('data-aw-creature-lightbox');
       }
-      UI.creatureCodex.lightbox = null;
+      view.lightbox = null;
     }
   }
 
@@ -458,7 +483,13 @@ function createCreatureCodexPage(ctx) {
       pageState.selectedId = view.selected;
       pageState.search = view.search || '';
     }
-    if (view.peekEntry !== view.selected || fragmentMode !== 'peek') clearCreaturePeek(UI);
+    if (view.peekEntry !== view.selected || fragmentMode !== 'peek') {
+      view.peekEntry = '';
+      if (view.peekFields && typeof view.peekFields.clear === 'function') view.peekFields.clear();
+    }
+    if (view.peekImageId && view.peekImageId !== view.selected) {
+      view.peekImageId = '';
+    }
 
     const tierLabel = entry => {
       const { min, max } = entry.lifeLevel;
@@ -482,7 +513,8 @@ function createCreatureCodexPage(ctx) {
       const mode = modes[selected.codexId] || row?.basePoolMode || 'normal';
       const muted = mutedIds.has(selected.codexId);
       const entryLights = lights[selected.codexId] || {};
-      const hasEntryPeek = fragmentMode === 'peek' && view.peekEntry === selected.codexId && view.peekFields.size > 0;
+      const hasImagePeek = Boolean(!unlocked[selected.codexId] && !view.browseAll && view.peekImageId === selected.codexId);
+      const hasEntryPeek = (fragmentMode === 'peek' && view.peekEntry === selected.codexId && view.peekFields.size > 0) || hasImagePeek;
       const hasEntryRecord = Boolean(
         hasEntryPeek ||
         unlocked[selected.codexId] ||
@@ -513,6 +545,7 @@ function createCreatureCodexPage(ctx) {
       const titlePeeked = concealed && !view.browseAll && fragmentMode === 'peek' && view.peekEntry === selected.codexId && view.peekFields.has('__title__');
       const showTrueTitle = !concealed || view.browseAll || titlePeeked;
       const showTrueVisual = !concealed || view.browseAll;
+      const isImagePeeked = Boolean(!showTrueVisual && view.peekImageId === selected.codexId);
       const { manual = {}, encounter = {} } = concealed ? {} : entryLights;
       const canReveal = !view.browseAll && (fragmentMode === 'peek' || canToggleFrag);
       const regionHints = (selected.geography?.regionIds || []).slice(0, 3).map(id => REGION_BY_ID[id]?.name).filter(Boolean);
@@ -544,7 +577,7 @@ function createCreatureCodexPage(ctx) {
         : '';
       detailHtml = `${titleHtml}
         <div class="aw-chip-row"><span class="aw-tag-pill">${esc(showTrueTitle ? (selected.classification || selected.category) : selected.category)}</span><span class="aw-tag-pill">${esc(tierLabel(selected))}</span><span class="aw-tag-pill">${statusLabel(selected)}</span>${normSelectedRarity ? `<span class="aw-tag-pill" title="生态频度：${esc(normSelectedRarity)}" data-aw-rarity-tier="${esc(normSelectedRarity)}" data-aw-creature-rarity="1">${esc(normSelectedRarity)}</span>` : ''}${editBtnHtml}${controls}</div>
-        ${renderCreatureImageHtml(selected, !showTrueVisual)}
+        ${renderCreatureImageHtml(selected, !showTrueVisual, isImagePeeked, showTrueTitle)}
         ${formatCreatureRadar(row, view.radarOpen, UI.codexTheme)}
         ${concealed && !view.browseAll ? exploration : ''}
         ${formatCreatureSections(selected, UI.codexTheme, { mode: fragmentMode, canReveal, manual, encounter, peek: view.peekFields, browseAll: view.browseAll })}`;
@@ -575,23 +608,44 @@ function createCreatureCodexPage(ctx) {
         emptyText: '当前筛选条件下暂无魔物条目。',
         isLocked: () => Boolean(UI.creatureCodex.confirmDialog),
         onSelect: key => {
-          view.selected = filtered.find(entry => pickKeys.get(entry) === key)?.codexId || '';
+          const nextId = filtered.find(entry => pickKeys.get(entry) === key)?.codexId || '';
+          if (nextId !== view.selected) {
+            view.peekImageId = '';
+          }
+          view.selected = nextId;
           triggerRender(true);
         }
       }
     });
 
     if (selected) {
+      const concealedImg = !(Boolean(unlocked[selected.codexId]) || view.browseAll);
+      const titlePeekedNow = concealedImg && fragmentMode === 'peek' && view.peekEntry === selected.codexId && view.peekFields.has('__title__');
       bindDetailEditEntryAction(readerDiv, c, {
         domain: 'creature',
         entry: selected,
         entryId: selected.codexId || selected.name,
         onRender: triggerRender
       });
-      bindCreatureImageEl(readerDiv, selected, UI.doc, selected.category, element => {
-        if (!element) return;
-        view.lightbox = { id: selected.codexId, chatRevision, element };
-        revalidateCreatureCodexLightbox(UI, readCreatureState());
+      bindCreatureImageEl(readerDiv, selected, UI.doc, selected.category, {
+        concealed: concealedImg,
+        nameRevealed: !concealedImg || titlePeekedNow,
+        themeSourceEl: UI.codexModal,
+        onToggleImagePeek: nextPeek => {
+          view.peekImageId = nextPeek ? selected.codexId : '';
+          revalidateCreatureCodexLightbox(UI, readCreatureState());
+          triggerRender(true);
+        },
+        onLightbox: element => {
+          if (!element) return;
+          view.lightbox = { id: selected.codexId, chatRevision, element };
+          revalidateCreatureCodexLightbox(UI, readCreatureState());
+        },
+        onCloseLightbox: () => {
+          if (view.lightbox && view.lightbox.id === selected.codexId) {
+            view.lightbox = null;
+          }
+        }
       });
     }
 
