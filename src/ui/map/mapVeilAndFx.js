@@ -835,7 +835,7 @@ function createMapVeilAndFx(ctx) {
     html += `<span class="aw-astro-title">${esc(t.era)}纪元${t.year}年 ${t.month}月${t.day}日 (${esc(t.season)}·${esc(t.monthName)}) · ${esc(t.weekday)} [${esc(t.periodLabel)}]</span>`;
     if (t.festival) html += `<span class="aw-tag-pill">${esc(t.festival)}</span>`;
     (snap.disasters || []).forEach(d => {
-      html += `<span class="aw-tag-pill aw-tag-pill--warn">⚠ ${esc(d.name)}·${esc(d.stage)}</span>`;
+      html += `<span class="aw-tag-pill aw-tag-pill--warn">${esc(d.name)}·${esc(d.stage)}</span>`;
     });
     html += `<span style="margin-left:auto;font-size:10px;opacity:0.75">${UI.astroCollapsed ? '展开 ▴' : '收起 ▾'}</span></div>`;
 

@@ -933,7 +933,7 @@ function createMapModulesAndSettings(ctx) {
 
       if (UI.modMapView) {
         html += `<button type="button" class="aw-btn aw-btn--mini ${UI.subRegOpen ? 'aw-btn--active' : ''}" data-aw-act="toggle-subreg" title="展开当前或任意大区的极简竖版子区天气预报">子区</button>`;
-        html += `<button type="button" class="aw-btn aw-btn--mini ${UI.landmarkPlacementActive || UI.landmarkPopOpen ? 'aw-btn--active' : ''}" data-aw-act="toggle-landmark-place" title="点击地图任意位置安放自建驻点或管理地标簿">📍 标点</button>`;
+        html += `<button type="button" class="aw-btn aw-btn--mini ${UI.landmarkPlacementActive || UI.landmarkPopOpen ? 'aw-btn--active' : ''}" data-aw-act="toggle-landmark-place" title="点击地图任意位置安放自建驻点或管理地标簿">标点</button>`;
         if (c.geoDevTool && typeof c.geoDevTool.renderToolbarBtnHtml === 'function') {
           html += c.geoDevTool.renderToolbarBtnHtml();
         }

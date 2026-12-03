@@ -13,25 +13,25 @@ const {
 } = require('../../effectiveGeo');
 
 const AW_LM_KINDS = Object.freeze([
-  { id: 'camp', label: '临时营地', icon: 'campfire', badge: '⛺', mode: 'delta', val: 15, sanctuary: false },
-  { id: 'outpost', label: '据点/哨所', icon: 'outpost', badge: '🚩', mode: 'delta', val: 25, sanctuary: false },
-  { id: 'town', label: '村镇/聚落', icon: 'town', badge: '🏘', mode: 'override', val: 68, sanctuary: false },
-  { id: 'sanctuary', label: '庇护结界点', icon: 'sanctuary', badge: '🛡', mode: 'override', val: 88, sanctuary: true },
-  { id: 'ruins', label: '遗迹/险地', icon: 'ruins', badge: '🏛', mode: 'delta', val: -12, sanctuary: false },
-  { id: 'dungeon', label: '秘境/巢穴', icon: 'dungeon', badge: '🕳', mode: 'delta', val: -22, sanctuary: false },
-  { id: 'marker', label: '纯地理标记', icon: 'marker', badge: '📍', mode: 'inherit', val: 0, sanctuary: false }
+  { id: 'camp', label: '临时营地', icon: 'campfire', badge: '营', mode: 'delta', val: 15, sanctuary: false },
+  { id: 'outpost', label: '据点/哨所', icon: 'outpost', badge: '哨', mode: 'delta', val: 25, sanctuary: false },
+  { id: 'town', label: '村镇/聚落', icon: 'town', badge: '镇', mode: 'override', val: 68, sanctuary: false },
+  { id: 'sanctuary', label: '庇护结界点', icon: 'sanctuary', badge: '结', mode: 'override', val: 88, sanctuary: true },
+  { id: 'ruins', label: '遗迹/险地', icon: 'ruins', badge: '迹', mode: 'delta', val: -12, sanctuary: false },
+  { id: 'dungeon', label: '秘境/巢穴', icon: 'dungeon', badge: '巢', mode: 'delta', val: -22, sanctuary: false },
+  { id: 'marker', label: '纯地理标记', icon: 'marker', badge: '标', mode: 'inherit', val: 0, sanctuary: false }
 ]);
 
 const AW_LM_KIND_BY_ID = Object.freeze(Object.fromEntries(AW_LM_KINDS.map(k => [k.id, k])));
 
 const AW_LM_ICON_GLYPHS = Object.freeze({
-  campfire: '⛺',
-  outpost: '🚩',
-  town: '🏘',
-  sanctuary: '🛡',
-  ruins: '🏛',
-  dungeon: '🕳',
-  marker: '📍'
+  campfire: '营',
+  outpost: '哨',
+  town: '镇',
+  sanctuary: '结',
+  ruins: '迹',
+  dungeon: '巢',
+  marker: '标'
 });
 
 function awLmEstimateNoteTokens(name, kindLabel, notes) {
@@ -423,9 +423,9 @@ function createMapCustomLandmarks(ctx) {
       const sr = geo.subRegionById && geo.subRegionById[lm.subRegionId];
       const reg = geo.regionById && geo.regionById[lm.regionId];
       const subLabel = lm.bindingStatus === 'unresolved'
-        ? '⚠️ 归属失效'
+        ? '归属失效'
         : `${(reg && reg.shortName) || lm.regionId || ''} · ${(sr && sr.name) || lm.subRegionId || ''}`;
-      const glyph = AW_LM_ICON_GLYPHS[lm.icon] || (AW_LM_KIND_BY_ID[lm.kind] && AW_LM_KIND_BY_ID[lm.kind].badge) || '📍';
+      const glyph = AW_LM_ICON_GLYPHS[lm.icon] || (AW_LM_KIND_BY_ID[lm.kind] && AW_LM_KIND_BY_ID[lm.kind].badge) || '标';
       const isActive = UI.landmarkPopOpen && !state.mode.startsWith('book') && state.draft.id === lm.id;
       const isDragging = UI.landmarkDraggingId === lm.id;
       const isFlash = state.flashPinId === lm.id;
@@ -594,7 +594,7 @@ function createMapCustomLandmarks(ctx) {
       return;
     }
     banner.style.display = 'flex';
-    const html = `<span>📍 点击地图任意位置安放地标 · 按 Esc 取消</span><button type="button" class="aw-chip" data-aw-lm-cancel-place="1">取消</button>`;
+    const html = `<span>点击地图任意位置安放地标 · 按 Esc 取消</span><button type="button" class="aw-chip" data-aw-lm-cancel-place="1">取消</button>`;
     if (banner._awLastHtml !== html) {
       banner._awLastHtml = html;
       banner.innerHTML = html;
@@ -887,25 +887,25 @@ function createMapCustomLandmarks(ctx) {
         const rows = unresolvedList.map(lm =>
           `<div class="aw-subreg-row" data-aw-lm-book-row="${esc(lm.id)}" style="cursor:pointer;border-color:rgba(217,119,6,0.55)">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
-              <b>⚠️ ${esc(lm.name)} <span class="aw-tag-pill aw-tag-pill--warn">归属失效，需重选</span></b>
-              <button type="button" class="aw-chip" data-aw-lm-book-edit="${esc(lm.id)}">✎ 修复归属</button>
+              <b>${esc(lm.name)} <span class="aw-tag-pill aw-tag-pill--warn">归属失效，需重选</span></b>
+              <button type="button" class="aw-chip" data-aw-lm-book-edit="${esc(lm.id)}">修复归属</button>
             </div>
             <div class="aw-note-muted" style="font-size:10px">原绑定子区 ${esc(lm.subRegionId)} · (${Number(lm.nx).toFixed(3)}, ${Number(lm.ny).toFixed(3)})</div>
           </div>`
         ).join('');
-        sections.push(`<div class="aw-lore-sec" style="padding:6px 8px"><div class="aw-lore-lbl" style="color:#b45309">⚠️ 归属失效（需重选子区 · ${unresolvedList.length}）</div><div style="display:flex;flex-direction:column;gap:4px">${rows}</div></div>`);
+        sections.push(`<div class="aw-lore-sec" style="padding:6px 8px"><div class="aw-lore-lbl" style="color:#b45309">归属失效（需重选子区 · ${unresolvedList.length}）</div><div style="display:flex;flex-direction:column;gap:4px">${rows}</div></div>`);
       }
 
       byRegion.forEach(({ reg, list }) => {
         if (!list.length) return;
         const rows = list.map(lm => {
           const sr = geo.subRegionById && geo.subRegionById[lm.subRegionId];
-          const glyph = AW_LM_ICON_GLYPHS[lm.icon] || '📍';
+          const glyph = AW_LM_ICON_GLYPHS[lm.icon] || '标';
           const permTag = lm.pinnedPermanent ? '<span class="aw-tag-pill">常驻</span>' : `<span class="aw-tag-pill">#${lm.createdAtMsgId}楼</span>`;
           return `<div class="aw-subreg-row" data-aw-lm-book-row="${esc(lm.id)}" style="cursor:pointer">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
-              <span><b>${esc(glyph)} ${esc(lm.name)}</b> ${permTag}</span>
-              <button type="button" class="aw-chip" data-aw-lm-book-edit="${esc(lm.id)}">✎ 编辑</button>
+              <span><b>[${esc(glyph)}] ${esc(lm.name)}</b> ${permTag}</span>
+              <button type="button" class="aw-chip" data-aw-lm-book-edit="${esc(lm.id)}">编辑</button>
             </div>
             <div class="aw-note-muted" style="font-size:10px">${esc((sr && sr.name) || lm.subRegionId)} · (${Number(lm.nx).toFixed(3)}, ${Number(lm.ny).toFixed(3)})${lm.notes ? ` · ${esc(lm.notes)}` : ''}</div>
           </div>`;
@@ -923,10 +923,10 @@ function createMapCustomLandmarks(ctx) {
         const pvHtml = pv
           ? (pv.ok
             ? `<div class="aw-lore-sec" data-aw-lm-import-preview="1" style="padding:5px 8px;font-size:10.5px;border-color:rgba(22,163,74,0.45)">
-                <div>📊 <b>本存档导入预览</b>：共 <b>${pv.total}</b> 条 ｜ 将新增 <b>${pv.added}</b> 条 ｜ 同名跳过/更新 <b>${pv.sameOrUpdate}</b> 条 ｜ 冲突 <b>${pv.conflicts}</b> 条${pv.replacingCount ? ` ｜ 替换现有 <b>${pv.replacingCount}</b> 条` : ''}</div>
+                <div><b>本存档导入预览</b>：共 <b>${pv.total}</b> 条 ｜ 将新增 <b>${pv.added}</b> 条 ｜ 同名跳过/更新 <b>${pv.sameOrUpdate}</b> 条 ｜ 冲突 <b>${pv.conflicts}</b> 条${pv.replacingCount ? ` ｜ 替换现有 <b>${pv.replacingCount}</b> 条` : ''}</div>
                 <button type="button" class="aw-btn aw-btn--active aw-btn--mini" style="margin-top:4px" data-aw-lm-act="confirm-import">✓ 确认导入到本聊天存档</button>
               </div>`
-            : `<div class="aw-tag-pill aw-tag-pill--warn" data-aw-lm-import-preview="error">⚠ ${esc(pv.error)}</div>`)
+            : `<div class="aw-tag-pill aw-tag-pill--warn" data-aw-lm-import-preview="error">${esc(pv.error)}</div>`)
           : '';
         importBoxHtml = `<div class="aw-lore-sec" style="padding:6px 8px;display:flex;flex-direction:column;gap:5px">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:5px">
@@ -938,7 +938,7 @@ function createMapCustomLandmarks(ctx) {
           </div>
           <textarea class="aw-dev-ta" data-aw-lm-import-ta="1" placeholder="粘贴导出的 astaria.landmarks.v1 JSON…" style="min-height:68px;font-family:Consolas,monospace;font-size:10px">${esc(state.importText)}</textarea>
           <div style="display:flex;gap:5px">
-            <button type="button" class="aw-chip aw-chip--on" data-aw-lm-act="preview-import">🔍 预览导入影响</button>
+            <button type="button" class="aw-chip aw-chip--on" data-aw-lm-act="preview-import">预览导入影响</button>
             <button type="button" class="aw-chip" data-aw-lm-act="toggle-import">收起</button>
           </div>
           ${pvHtml}
@@ -947,12 +947,12 @@ function createMapCustomLandmarks(ctx) {
 
       bodyHtml = `<div class="aw-subreg-list" style="padding:8px 10px;display:flex;flex-direction:column;gap:6px">
         <div style="display:flex;gap:5px;flex-wrap:wrap">
-          <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-lm-act="start-placement">📍 + 地图选点新建</button>
-          <button type="button" class="aw-btn aw-btn--mini" data-aw-lm-act="create-here">⛺ + 当前子区设驻点</button>
-          <button type="button" class="aw-btn aw-btn--mini" data-aw-lm-act="export-json">📤 导出 JSON</button>
-          <button type="button" class="aw-btn aw-btn--mini" data-aw-lm-act="toggle-import">📥 导入 JSON</button>
+          <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-lm-act="start-placement">+ 地图选点新建</button>
+          <button type="button" class="aw-btn aw-btn--mini" data-aw-lm-act="create-here">+ 当前子区设驻点</button>
+          <button type="button" class="aw-btn aw-btn--mini" data-aw-lm-act="export-json">导出 JSON</button>
+          <button type="button" class="aw-btn aw-btn--mini" data-aw-lm-act="toggle-import">导入 JSON</button>
         </div>
-        ${state.errorMsg ? `<div class="aw-tag-pill aw-tag-pill--warn" data-aw-lm-error="1">⚠ ${esc(state.errorMsg)}</div>` : ''}
+        ${state.errorMsg ? `<div class="aw-tag-pill aw-tag-pill--warn" data-aw-lm-error="1">${esc(state.errorMsg)}</div>` : ''}
         ${state.statusMsg ? `<div class="aw-note-muted" data-aw-lm-status="1" style="font-size:10px">${esc(state.statusMsg)}</div>` : ''}
         ${importBoxHtml}
         <div style="display:flex;flex-direction:column;gap:5px;max-height:310px;overflow-y:auto" data-aw-lm-book-list="1">${listContent}</div>
@@ -995,8 +995,8 @@ function createMapCustomLandmarks(ctx) {
 
       const deleteBtnHtml = d.id
         ? (state.pendingDeleteId === d.id
-          ? `<button type="button" class="aw-chip aw-chip--on" data-aw-lm-act="confirm-delete" style="color:#b91c1c;border-color:#dc2626">⚠️ 确认删除</button><button type="button" class="aw-chip" data-aw-lm-act="cancel-delete">取消</button>`
-          : `<button type="button" class="aw-btn aw-btn--mini" data-aw-lm-act="request-delete" style="color:#b91c1c">🗑 删除</button>`)
+          ? `<button type="button" class="aw-chip aw-chip--on" data-aw-lm-act="confirm-delete" style="color:#b91c1c;border-color:#dc2626">确认删除</button><button type="button" class="aw-chip" data-aw-lm-act="cancel-delete">取消</button>`
+          : `<button type="button" class="aw-btn aw-btn--mini" data-aw-lm-act="request-delete" style="color:#b91c1c">删除</button>`)
         : '';
 
       bodyHtml = `<div class="aw-subreg-list" style="padding:8px 10px;display:flex;flex-direction:column;gap:6px">
@@ -1017,9 +1017,9 @@ function createMapCustomLandmarks(ctx) {
         <div class="aw-lore-sec" style="padding:6px 8px;display:flex;flex-direction:column;gap:4px">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:5px;flex-wrap:wrap">
             <span style="font-size:10.5px;font-weight:700" data-aw-lm-coord-text="1">坐标 (${Number(d.nx).toFixed(4)}, ${Number(d.ny).toFixed(4)}) · 归属：${esc((reg && reg.shortName) || d.regionId || '未知')} · ${esc((sr && sr.name) || d.subRegionId || '未定')}</span>
-            ${d.id ? `<button type="button" class="aw-chip ${isDraggingPin ? 'aw-chip--on' : ''}" data-aw-lm-act="toggle-drag-pin">${isDraggingPin ? '✓ 拖动图钉中 (点此结束)' : '🎯 微调位置'}</button>` : ''}
+            ${d.id ? `<button type="button" class="aw-chip ${isDraggingPin ? 'aw-chip--on' : ''}" data-aw-lm-act="toggle-drag-pin">${isDraggingPin ? '✓ 拖动图钉中 (点此结束)' : '微调位置'}</button>` : ''}
           </div>
-          ${isUnresolved ? `<div class="aw-tag-pill aw-tag-pill--warn" data-aw-lm-unresolved="1">⚠️ 归属失效，需重选（原绑定子区 ${esc(d.subRegionId)} 已移除）</div>` : ''}
+          ${isUnresolved ? `<div class="aw-tag-pill aw-tag-pill--warn" data-aw-lm-unresolved="1">归属失效，需重选（原绑定子区 ${esc(d.subRegionId)} 已移除）</div>` : ''}
           ${isRedirected ? `<div class="aw-tag-pill">↪ 原绑定子区已迁移，已自动跟随至 ${esc((sr && sr.name) || d.subRegionId)}</div>` : ''}
           <div class="aw-chip-row">
             <button type="button" class="aw-chip ${d.geoMode !== 'manual' ? 'aw-chip--on' : ''}" data-aw-lm-geomode="auto">自动坐标归属 (auto)</button>
@@ -1029,7 +1029,7 @@ function createMapCustomLandmarks(ctx) {
         </div>
         <div class="aw-lore-sec" style="padding:6px 8px;display:flex;flex-direction:column;gap:4px">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:5px;flex-wrap:wrap">
-            <span class="aw-lore-lbl">🛡 动态安全度均衡修正</span>
+            <span class="aw-lore-lbl">动态安全度均衡修正</span>
             <span class="aw-tag-pill" data-aw-lm-seq-preview="1">${esc(seqText)}</span>
           </div>
           <div class="aw-chip-row">
@@ -1048,7 +1048,7 @@ function createMapCustomLandmarks(ctx) {
         </div>
         <div class="aw-lore-sec" style="padding:6px 8px;display:flex;flex-direction:column;gap:4px">
           <div style="display:flex;align-items:center;justify-content:space-between">
-            <span class="aw-lore-lbl">📝 一句话驻点环境注记（上限 45 字）</span>
+            <span class="aw-lore-lbl">一句话驻点环境注记（上限 45 字）</span>
             <span class="aw-note-muted" data-aw-lm-note-count="1" style="font-size:10px">${noteChars}/45 字 · 约 ${estTokens} Tokens</span>
           </div>
           <input type="text" class="aw-dev-inp" maxlength="45" placeholder="如：高坡木栅与驱虫篝火，夜间可避沼瘴" value="${esc(d.notes)}" data-aw-lm-inp="notes">
@@ -1061,21 +1061,21 @@ function createMapCustomLandmarks(ctx) {
             <span>设为跨楼层常驻地标（删楼/回退不消失）</span>
           </label>
         </div>
-        ${state.errorMsg ? `<div class="aw-tag-pill aw-tag-pill--warn" data-aw-lm-error="1" style="color:#b91c1c">⚠ ${esc(state.errorMsg)}</div>` : ''}
+        ${state.errorMsg ? `<div class="aw-tag-pill aw-tag-pill--warn" data-aw-lm-error="1" style="color:#b91c1c">${esc(state.errorMsg)}</div>` : ''}
         ${state.statusMsg ? `<div class="aw-note-muted" data-aw-lm-status="1" style="font-size:10px">${esc(state.statusMsg)}</div>` : ''}
         <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center">
-          <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-lm-act="save">💾 保存地标</button>
-          <button type="button" class="aw-btn aw-btn--mini" data-aw-lm-act="set-here">📍 设为当前所在地</button>
+          <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-lm-act="save">保存地标</button>
+          <button type="button" class="aw-btn aw-btn--mini" data-aw-lm-act="set-here">设为当前所在地</button>
           ${deleteBtnHtml}
-          <button type="button" class="aw-chip" style="margin-left:auto" data-aw-lm-act="open-book">📖 地标簿 (${cachedItems.length})</button>
+          <button type="button" class="aw-chip" style="margin-left:auto" data-aw-lm-act="open-book">地标簿 (${cachedItems.length})</button>
         </div>
       </div>`;
     }
 
     const html = `<div class="aw-subreg-head">
       <div class="aw-chip-row">
-        <button type="button" class="aw-chip ${state.mode === 'edit' ? 'aw-chip--on' : ''}" data-aw-lm-tab="edit">${state.draft.id ? `✎ 编辑驻点 (${esc(state.draft.name || state.draft.id)})` : '📍 新建地图驻点'}</button>
-        <button type="button" class="aw-chip ${state.mode === 'book' ? 'aw-chip--on' : ''}" data-aw-lm-tab="book">📖 地标簿 (${cachedItems.length})</button>
+        <button type="button" class="aw-chip ${state.mode === 'edit' ? 'aw-chip--on' : ''}" data-aw-lm-tab="edit">${state.draft.id ? `编辑驻点 (${esc(state.draft.name || state.draft.id)})` : '新建地图驻点'}</button>
+        <button type="button" class="aw-chip ${state.mode === 'book' ? 'aw-chip--on' : ''}" data-aw-lm-tab="book">地标簿 (${cachedItems.length})</button>
       </div>
       <button type="button" class="aw-close-btn" data-aw-lm-close="1">×</button>
     </div>
@@ -1371,7 +1371,7 @@ function createMapCustomLandmarks(ctx) {
               nav.clipboard.writeText(locText).catch(() => {});
             }
           } catch (e) { /* ignore */ }
-          state.statusMsg = `📋 已复制标准地点串「${locText}」（尚未改变当前所在地，可在行动或状态栏中引用）`;
+          state.statusMsg = `已复制标准地点串「${locText}」（尚未改变当前所在地，可在行动或状态栏中引用）`;
           renderPop(true);
         } else if (act === 'request-delete') {
           state.pendingDeleteId = state.draft.id;
@@ -1389,7 +1389,7 @@ function createMapCustomLandmarks(ctx) {
             UI.landmarkDraggingId = '';
             state.mode = 'book';
             state.draft = awLmCreateDefaultDraft();
-            state.statusMsg = '🗑 已从本聊天存档移除该地标';
+            state.statusMsg = '已从本聊天存档移除该地标';
             refresh();
             renderPop(true);
           }).catch(err => {

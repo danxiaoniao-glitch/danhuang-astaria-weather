@@ -232,7 +232,7 @@ function createMapHudPanels(ctx) {
     html += '</div>';
 
     if (!isSanctuaryHere && dispSpecial) {
-      html += `<div class="aw-card-sec"><div class="aw-special-box ${reg.hasDisaster || dispSpecial.kind === 'disaster' ? 'aw-special-box--disaster' : ''}"><b>${reg.hasDisaster || dispSpecial.kind === 'disaster' ? '⚠ 灾厄警报' : '✦ 正在显现'}：${esc(dispSpecial.name)}</b><br>${esc(dispSpecial.summary)}</div></div>`;
+      html += `<div class="aw-card-sec"><div class="aw-special-box ${reg.hasDisaster || dispSpecial.kind === 'disaster' ? 'aw-special-box--disaster' : ''}"><b>${reg.hasDisaster || dispSpecial.kind === 'disaster' ? '灾厄警报' : '✦ 正在显现'}：${esc(dispSpecial.name)}</b><br>${esc(dispSpecial.summary)}</div></div>`;
     }
 
     if (globalListCard.length) {
@@ -289,7 +289,7 @@ function createMapHudPanels(ctx) {
           const isChasedNow = Boolean(cand.isChased || isPinned);
           const cls = (cand.tier === 'disaster' ? 'aw-cand-pill aw-cand-pill--disaster' : (cand.isHighProb ? 'aw-cand-pill aw-cand-pill--high' : 'aw-cand-pill')) +
             (isChasedNow ? ' aw-cand-pill--chased' : '');
-          const mark = cand.tier === 'disaster' ? '⚠' : (cand.isHighProb ? '◎' : '◌');
+          const mark = cand.tier === 'disaster' ? '◈' : (cand.isHighProb ? '◎' : '◌');
           const tip = `${cand.summary || cand.name}（点击在图鉴查看详情与权重开关）`;
           html += `<button type="button" class="${cls}" data-aw-codex-jump="${esc(cand.name)}" title="${esc(tip)}">${mark} ${esc(cand.name)} ${cand.probPct}%${isChasedNow ? ' ✦' : ''}</button>`;
         });
@@ -549,7 +549,7 @@ function createMapHudPanels(ctx) {
 
     pop.innerHTML = `<div class="aw-subreg-head">
         <span style="display:inline-flex;align-items:center;gap:5px;font-weight:800;font-size:12px">${renderWeatherIcon(headIconKey, UI.iconMode, 15)}<span>子区天气预报 · ${esc((regObj && regObj.shortName) || '')}</span></span>
-        <span style="display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap"><button type="button" class="aw-chip ${hlOn ? 'aw-chip--on' : ''}" data-aw-sr-hl-toggle="1" title="在地图上高亮子区范围包络与归属地标">🗺 地图范围</button><button type="button" class="aw-chip ${meshOn ? 'aw-chip--on' : ''}" data-aw-sr-mesh-toggle="1" title="同屏铺开全大陆 15 大区 50 子区无缝泰森多边形行政区划拼图">🌐 全陆区划</button><button type="button" class="aw-chip" data-aw-sr-lm-add="1" title="在当前子区安放营地/据点/标记">+ 在此设驻点</button><button type="button" class="aw-chip" data-aw-sr-lm-book="1" title="打开本存档自建地标簿">地标簿 (${UI.activeLandmarksCount || 0})</button>${devHeadBtnsHtml}<button type="button" class="aw-close-btn" data-aw-sr-close="1">×</button></span>
+        <span style="display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap"><button type="button" class="aw-chip ${hlOn ? 'aw-chip--on' : ''}" data-aw-sr-hl-toggle="1" title="在地图上高亮子区范围包络与归属地标">地图范围</button><button type="button" class="aw-chip ${meshOn ? 'aw-chip--on' : ''}" data-aw-sr-mesh-toggle="1" title="同屏铺开全大陆 15 大区 50 子区无缝泰森多边形行政区划拼图">全陆区划</button><button type="button" class="aw-chip" data-aw-sr-lm-add="1" title="在当前子区安放营地/据点/标记">+ 在此设驻点</button><button type="button" class="aw-chip" data-aw-sr-lm-book="1" title="打开本存档自建地标簿">地标簿 (${UI.activeLandmarksCount || 0})</button>${devHeadBtnsHtml}<button type="button" class="aw-close-btn" data-aw-sr-close="1">×</button></span>
       </div>
       <div class="aw-subreg-tabs">${tabsHtml}</div>
       <div class="aw-subreg-list">${rowsHtml}</div>

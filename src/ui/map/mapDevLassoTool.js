@@ -384,18 +384,18 @@ function awLassoBuildGeoPatchWorldbookEntry(draftsMap, title = '阿斯塔利亚�
 function awLassoBuildAuditReportMarkdown(audit) {
   const lines = [
     `# 全大陆地图地标归属巡检报告`,
-    `- 总地标数：**${audit.total}** ｜ 🟢 唯一正常：**${audit.okCount}** ｜ 🔴 漏网地标：**${audit.orphanCount}** ｜ 🟠 重叠撞车：**${audit.conflictCount}**`,
+    `- 总地标数：**${audit.total}** ｜ 唯一正常：**${audit.okCount}** ｜ 漏网地标：**${audit.orphanCount}** ｜ 重叠撞车：**${audit.conflictCount}**`,
     ''
   ];
   if (audit.orphans.length) {
-    lines.push(`## 🔴 漏网地标（0 子区显式命中 · 共 ${audit.orphans.length} 处）`);
+    lines.push(`## 漏网地标（0 子区显式命中 · 共 ${audit.orphans.length} 处）`);
     audit.orphans.forEach(r => {
       lines.push(`- **${r.name}** (${r.group || '无分组'}) · \`(${r.nx.toFixed(4)}, ${r.ny.toFixed(4)})\``);
     });
     lines.push('');
   }
   if (audit.conflicts.length) {
-    lines.push(`## 🟠 重叠撞车地标（≥2 子区同时命中 · 共 ${audit.conflicts.length} 处）`);
+    lines.push(`## 重叠撞车地标（≥2 子区同时命中 · 共 ${audit.conflicts.length} 处）`);
     audit.conflicts.forEach(r => {
       lines.push(`- **${r.name}** (${r.group || '无分组'}) · 命中：\`${r.matchedSubIds.join(', ')}\` (${r.matchedSubNames.join(' / ')})`);
     });
@@ -798,7 +798,7 @@ function createMapDevLassoTool(ctx) {
 
     persistCurrentDraft();
     state.statusMsg = state.closed
-      ? `✓ 已在「${reg.shortName}」下新增自定义子区「${newName}」（可拖白芯顶点微调，或点 [✒ 清空重绘] 自由落点）`
+      ? `✓ 已在「${reg.shortName}」下新增自定义子区「${newName}」（可拖白芯顶点微调，或点 [清空重绘] 自由落点）`
       : `✓ 已在「${reg.shortName}」下新增自定义子区「${newName}」（请在地图依次左键落点围出边界，或点 [▭ 生成初始框]）`;
     return draftsMap[newId];
   }
@@ -856,8 +856,8 @@ function createMapDevLassoTool(ctx) {
       }
     }
     state.statusMsg = baseBuiltIn
-      ? `🗑 已删除内置子区「${delName}」（可在下方「已删除子区」列表中一键恢复）`
-      : `🗑 已彻底移除自定义子区「${delName}」`;
+      ? `已删除内置子区「${delName}」（可在下方「已删除子区」列表中一键恢复）`
+      : `已彻底移除自定义子区「${delName}」`;
     return true;
   }
 
@@ -1302,7 +1302,7 @@ function createMapDevLassoTool(ctx) {
     const tMode = UI.transformMode || (UI.estimated ? 'estimated-fit' : 'dom-refs');
     const mainEl = dock.querySelector('[data-aw-lasso-diag-main="1"]');
     if (mainEl) {
-      const nextMain = `${kVal > 0 ? '🟢 地图交互就绪' : '🔴 坐标未就绪'} · 地标 ${markers.length} 处 · k=${kVal.toFixed(3)} (${tMode})`;
+      const nextMain = `${kVal > 0 ? '地图交互就绪' : '坐标未就绪'} · 地标 ${markers.length} 处 · k=${kVal.toFixed(3)} (${tMode})`;
       if (mainEl.textContent !== nextMain) mainEl.textContent = nextMain;
     }
     const curEl = dock.querySelector('[data-aw-lasso-cursor="1"]');
@@ -1977,8 +1977,8 @@ function createMapDevLassoTool(ctx) {
     const diagHtml = `<div class="aw-lasso-diag-bar" data-aw-lasso-diag="1" style="padding:4px 10px;font-size:10px;border-bottom:1px dashed rgba(139,115,85,0.32);display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;background:rgba(245,158,11,0.06)">
       <span data-aw-lasso-diag-main="1"></span>
       <span>光标 <b data-aw-lasso-cursor="1">(滑过地图读取)</b></span>
-      <span style="width:100%;color:var(--theme-text-muted,#6e5b45)">💡 直接左键拖拽地图平移 / 滚轮缩放；拖白芯顶点调边界（+插点 / 右键删点）；短点其他地块切区；可拖顶栏移动，双击顶栏复位</span>
-      <span data-aw-lasso-fitwarn="1" style="width:100%;color:#b45309;display:none">🟡 静态拟合坐标（未检测到动态锚点，建议在默认全景缩放下划区）</span>
+      <span style="width:100%;color:var(--theme-text-muted,#6e5b45)">直接左键拖拽地图平移 / 滚轮缩放；拖白芯顶点调边界（+插点 / 右键删点）；短点其他地块切区；可拖顶栏移动，双击顶栏复位</span>
+      <span data-aw-lasso-fitwarn="1" style="width:100%;color:#b45309;display:none">静态拟合坐标（未检测到动态锚点，建议在默认全景缩放下划区）</span>
     </div>`;
 
     let bodyHtml = '';
@@ -1987,10 +1987,10 @@ function createMapDevLassoTool(ctx) {
       const rowsHtml = list.length
         ? list.map(r => {
           const badge = r.status === 'orphan'
-            ? '<span class="aw-tag-pill aw-tag-pill--warn">🔴 漏网 (0命中)</span>'
+            ? '<span class="aw-tag-pill aw-tag-pill--warn">漏网 (0命中)</span>'
             : (r.status === 'conflict'
-              ? `<span class="aw-tag-pill aw-tag-pill--warn">🟠 撞车 (${r.matchedSubIds.length})</span>`
-              : `<span class="aw-tag-pill">🟢 ${esc(r.matchedSubNames[0] || '')}</span>`);
+              ? `<span class="aw-tag-pill aw-tag-pill--warn">撞车 (${r.matchedSubIds.length})</span>`
+              : `<span class="aw-tag-pill">${esc(r.matchedSubNames[0] || '')}</span>`);
           const conflictNote = r.status === 'conflict'
             ? `<div class="aw-note-muted" style="font-size:10px">同时命中：${esc(r.matchedSubIds.join(', '))}（${esc(r.matchedSubNames.join(' / '))}）</div>`
             : '';
@@ -2006,11 +2006,11 @@ function createMapDevLassoTool(ctx) {
             ${conflictNote}
           </div>`;
         }).join('')
-        : '<div class="aw-note-muted" style="padding:10px">🎉 当前筛选下无漏网或撞车异常地标！</div>';
+        : '<div class="aw-note-muted" style="padding:10px">当前筛选下无漏网或撞车异常地标！</div>';
 
       bodyHtml = `<div class="aw-subreg-list aw-lasso-body" data-aw-lasso-scroll="body" style="padding:8px 10px;display:flex;flex-direction:column;gap:6px">
         <div class="aw-lore-meta" style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
-          <span>总地标 <b>${audit.total}</b> ｜ 🟢 正常 <b>${audit.okCount}</b> ｜ 🔴 漏网 <b>${audit.orphanCount}</b> ｜ 🟠 撞车 <b>${audit.conflictCount}</b></span>
+          <span>总地标 <b>${audit.total}</b> ｜ 正常 <b>${audit.okCount}</b> ｜ 漏网 <b>${audit.orphanCount}</b> ｜ 撞车 <b>${audit.conflictCount}</b></span>
           <div class="aw-chip-row">
             <button type="button" class="aw-chip ${!state.auditUseMesh ? 'aw-chip--on' : ''}" data-aw-lasso-act="audit-mode-kw">按现行 keywords 查漏网</button>
             <button type="button" class="aw-chip ${state.auditUseMesh ? 'aw-chip--on' : ''}" data-aw-lasso-act="audit-mode-mesh">按多边形拼图验归属</button>
@@ -2019,7 +2019,7 @@ function createMapDevLassoTool(ctx) {
         </div>
         <div class="aw-lasso-list" data-aw-lasso-scroll="list" style="display:flex;flex-direction:column;gap:5px;max-height:290px;overflow-y:auto">${rowsHtml}</div>
         <div style="display:flex;gap:6px;flex-wrap:wrap">
-          <button type="button" class="aw-btn aw-btn--mini" data-aw-lasso-act="export-audit">🩺 导出全陆巡检报告</button>
+          <button type="button" class="aw-btn aw-btn--mini" data-aw-lasso-act="export-audit">导出全陆巡检报告</button>
         </div>
         ${state.exportText ? `<textarea class="aw-dev-ta" data-aw-lasso-export-out="1" data-aw-lasso-scroll="export" readonly style="min-height:84px;font-family:Consolas,monospace;font-size:10px">${esc(state.exportText)}</textarea>` : ''}
       </div>`;
@@ -2044,7 +2044,7 @@ function createMapDevLassoTool(ctx) {
 
       const deletedSectionHtml = deletedSubs.length
         ? `<div class="aw-lore-sec" data-aw-lasso-deleted-box="1" style="padding:5px 8px;display:flex;flex-direction:column;gap:4px;background:rgba(220,38,38,0.06);border:1px dashed rgba(220,38,38,0.35)">
-            <div class="aw-lore-lbl" style="color:#b91c1c">🗑 已删除内置子区 (${deletedSubs.length} 处 · 点击可恢复)</div>
+            <div class="aw-lore-lbl" style="color:#b91c1c">已删除内置子区 (${deletedSubs.length} 处 · 点击可恢复)</div>
             <div style="display:flex;flex-wrap:wrap;gap:4px">
               ${deletedSubs.map(ds =>
                 `<span class="aw-chip" style="display:inline-flex;align-items:center;gap:4px">
@@ -2062,17 +2062,17 @@ function createMapDevLassoTool(ctx) {
             ? '<span class="aw-tag-pill">✓ 原有</span>'
             : (item.previousOwners.length
               ? `<span class="aw-tag-pill aw-tag-pill--warn">⇄ 原属：${esc(item.previousOwners.map(o => o.name).join('/'))}</span>`
-              : '<span class="aw-tag-pill">🆕 新增</span>');
+              : '<span class="aw-tag-pill">新增</span>');
           return `<label style="display:flex;align-items:center;justify-content:space-between;gap:5px;font-size:10.5px;cursor:pointer">
             <span><input type="checkbox" data-aw-lasso-in-chk="${esc(item.key)}" ${item.checked ? 'checked' : ''}> <b>${esc(item.name)}</b> <span class="aw-note-muted">(${item.nx.toFixed(3)},${item.ny.toFixed(3)})</span></span>
             ${badge}
           </label>`;
         }).join('')
-        : '<div class="aw-note-muted" style="font-size:10px">在地图拖动顶点微调边界或点 [✒ 清空重绘] 逐点围出多边形</div>';
+        : '<div class="aw-note-muted" style="font-size:10px">在地图拖动顶点微调边界或点 [清空重绘] 逐点围出多边形</div>';
 
       const evictedListHtml = (diff && diff.outsideEvictedMarkers.length)
         ? diff.outsideEvictedMarkers.map(item =>
-          `<div style="font-size:10.5px;color:#b91c1c">🎯 圈外异地地标：<b>${esc(item.name)}</b> (${item.nx.toFixed(3)},${item.ny.toFixed(3)}) · 导出时自动移出</div>`
+          `<div style="font-size:10.5px;color:#b91c1c">圈外异地地标：<b>${esc(item.name)}</b> (${item.nx.toFixed(3)},${item.ny.toFixed(3)}) · 导出时自动移出</div>`
         ).join('')
         : '<div class="aw-note-muted" style="font-size:10px">无圈外残留异地地标</div>';
 
@@ -2090,9 +2090,9 @@ function createMapDevLassoTool(ctx) {
       const isCustomCur = Boolean(baseSr && baseSr.isCustom);
 
       const deleteActionHtml = state.pendingDeleteConfirm
-        ? `<button type="button" class="aw-chip aw-chip--on" data-aw-lasso-act="confirm-delete-sub" style="background:#dc2626;color:#fff;border-color:#b91c1c">⚠️ 再次点击确认删除「${esc(state.editName || state.subRegionId)}」</button>
+        ? `<button type="button" class="aw-chip aw-chip--on" data-aw-lasso-act="confirm-delete-sub" style="background:#dc2626;color:#fff;border-color:#b91c1c">再次点击确认删除「${esc(state.editName || state.subRegionId)}」</button>
            <button type="button" class="aw-chip" data-aw-lasso-act="cancel-delete-sub">取消</button>`
-        : `<button type="button" class="aw-chip" data-aw-lasso-act="request-delete-sub" style="color:#b91c1c;border-color:rgba(185,28,28,0.35)" title="${isCustomCur ? '彻底移除该自定义新建子区' : '软删除该内置子区（可随时在下方恢复）'}">🗑 删除本子区</button>`;
+        : `<button type="button" class="aw-chip" data-aw-lasso-act="request-delete-sub" style="color:#b91c1c;border-color:rgba(185,28,28,0.35)" title="${isCustomCur ? '彻底移除该自定义新建子区' : '软删除该内置子区（可随时在下方恢复）'}">删除本子区</button>`;
 
       bodyHtml = `<div class="aw-subreg-list aw-lasso-body" data-aw-lasso-scroll="body" style="padding:8px 10px;display:flex;flex-direction:column;gap:6px">
         <div style="display:grid;grid-template-columns:1fr 1.25fr;gap:5px">
@@ -2105,22 +2105,22 @@ function createMapDevLassoTool(ctx) {
         </div>
         <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
           <select class="aw-dev-sel" data-aw-lasso-move-reg="1" style="flex:1;min-width:140px" title="将该子区调整划归到其他大区">${moveRegOpts}</select>
-          <button type="button" class="aw-chip aw-chip--on" data-aw-lasso-act="create-custom-sub" title="在当前大区下立即新增一个自定义子区">➕ 新建子区</button>
+          <button type="button" class="aw-chip aw-chip--on" data-aw-lasso-act="create-custom-sub" title="在当前大区下立即新增一个自定义子区">+ 新建子区</button>
           ${deleteActionHtml}
         </div>
         ${deletedSectionHtml}
         <div class="aw-chip-row">
-          <button type="button" class="aw-chip ${!UI.lassoPanMode ? 'aw-chip--on' : ''}" data-aw-lasso-act="mode-draw" title="已闭合时点其他子区直接切换，拖顶点改边界；未闭合时左键依次落点">✒ ${state.closed ? `微调(${state.vertices.length}点)` : `落点(${state.vertices.length})`}</button>
-          <button type="button" class="aw-chip ${state.sharedEdgeLink ? 'aw-chip--on' : ''}" data-aw-lasso-act="toggle-shared-edge" title="拖动交界顶点或插点时，同步改动相邻子区共享边，严丝合缝不留白隙">🧲 共边联动</button>
-          <button type="button" class="aw-chip ${UI.lassoPanMode ? 'aw-chip--on' : ''}" data-aw-lasso-act="mode-pan" title="也可长按 Space 空格键随时拖拽平移地图">✋ 漫游移图</button>
+          <button type="button" class="aw-chip ${!UI.lassoPanMode ? 'aw-chip--on' : ''}" data-aw-lasso-act="mode-draw" title="已闭合时点其他子区直接切换，拖顶点改边界；未闭合时左键依次落点">${state.closed ? `微调(${state.vertices.length}点)` : `落点(${state.vertices.length})`}</button>
+          <button type="button" class="aw-chip ${state.sharedEdgeLink ? 'aw-chip--on' : ''}" data-aw-lasso-act="toggle-shared-edge" title="拖动交界顶点或插点时，同步改动相邻子区共享边，严丝合缝不留白隙">共边联动</button>
+          <button type="button" class="aw-chip ${UI.lassoPanMode ? 'aw-chip--on' : ''}" data-aw-lasso-act="mode-pan" title="也可长按 Space 空格键随时拖拽平移地图">漫游移图</button>
           <button type="button" class="aw-chip" data-aw-lasso-act="close-poly" ${state.vertices.length >= 3 && !state.closed ? '' : 'disabled'}>✓ 闭合</button>
           <button type="button" class="aw-chip" data-aw-lasso-act="undo-vtx" ${state.vertices.length > 0 ? '' : 'disabled'}>↩ 退一点</button>
-          <button type="button" class="aw-chip" data-aw-lasso-act="clear-poly" ${state.vertices.length > 0 ? '' : 'disabled'} title="清空当前多边形，进入手绘逐点拉线模式">✒ 清空重绘</button>
+          <button type="button" class="aw-chip" data-aw-lasso-act="clear-poly" ${state.vertices.length > 0 ? '' : 'disabled'} title="清空当前多边形，进入手绘逐点拉线模式">清空重绘</button>
           ${!state.closed ? '<button type="button" class="aw-chip" data-aw-lasso-act="spawn-default-quad" title="在大区中心一键生成可微调的初始矩形块">▭ 生成初始框</button>' : ''}
         </div>
         <div class="aw-chip-row">
-          <button type="button" class="aw-chip" data-aw-lasso-act="reset-voronoi-one" title="将当前子区恢复为无缝泰森多边形初版">🔄 重置本区为初版拼图</button>
-          <button type="button" class="aw-chip" data-aw-lasso-act="init-all-voronoi" title="一键把全大陆 50 个子区的无缝拼图与清洗后地标写入草稿">🌐 一键初始化全陆 50 区拼图草稿</button>
+          <button type="button" class="aw-chip" data-aw-lasso-act="reset-voronoi-one" title="将当前子区恢复为无缝泰森多边形初版">重置本区为初版拼图</button>
+          <button type="button" class="aw-chip" data-aw-lasso-act="init-all-voronoi" title="一键把全大陆 50 个子区的无缝拼图与清洗后地标写入草稿">一键初始化全陆 50 区拼图草稿</button>
         </div>
         <div class="aw-lore-sec" style="padding:6px 8px;display:flex;flex-direction:column;gap:4px">
           <div class="aw-lore-lbl">① 圈内命中地标 (${diff ? diff.insideMarkers.length : 0} 处 · 默认勾选收入)</div>
@@ -2146,15 +2146,15 @@ function createMapDevLassoTool(ctx) {
           <div class="aw-dev-raw" data-aw-lasso-scroll="poly" style="max-height:54px;overflow-y:auto;font-size:9.5px">${esc(polyJsonStr)}</div>
         </div>
         <div style="display:flex;gap:5px;flex-wrap:wrap">
-          <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-lasso-act="export-single-js">📋 复制当前子区 JS</button>
-          <button type="button" class="aw-btn aw-btn--mini" data-aw-lasso-act="export-all-json">📦 复制全部已改补丁 JSON (${draftCount})</button>
-          <button type="button" class="aw-btn aw-btn--mini" data-aw-lasso-act="export-wb-geopatch" title="导出含 <%# astaria-geo-patch:v1 %> 的禁用世界书条目 JSON">📜 导出 &lt;%# astaria-geo-patch:v1 %&gt; 世界书条目</button>
-          <button type="button" class="aw-btn aw-btn--mini" data-aw-lasso-act="export-audit">🩺 导出全陆巡检报告</button>
+          <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-lasso-act="export-single-js">复制当前子区 JS</button>
+          <button type="button" class="aw-btn aw-btn--mini" data-aw-lasso-act="export-all-json">复制全部已改补丁 JSON (${draftCount})</button>
+          <button type="button" class="aw-btn aw-btn--mini" data-aw-lasso-act="export-wb-geopatch" title="导出含 <%# astaria-geo-patch:v1 %> 的禁用世界书条目 JSON">导出 &lt;%# astaria-geo-patch:v1 %&gt; 世界书条目</button>
+          <button type="button" class="aw-btn aw-btn--mini" data-aw-lasso-act="export-audit">导出全陆巡检报告</button>
         </div>
         <div style="display:flex;gap:5px;flex-wrap:wrap;padding-top:2px;border-top:1px dashed rgba(139,115,85,0.28)">
-          <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-lasso-act="apply-local-geo" title="把当前草稿写入本地有效地理叠加层，立即在地图、天象、魔物、工作台中实时预览">⚡ 应用至本地有效地理预览</button>
-          <button type="button" class="aw-btn aw-btn--mini" data-aw-lasso-act="toggle-local-geo" title="暂停或恢复本地有效地理叠加层（保留手绘草稿）">⏯ 暂停/恢复本地预览</button>
-          <button type="button" class="aw-btn aw-btn--mini" data-aw-lasso-act="clear-local-geo" title="仅清空已应用的本地有效地理叠加层，不删除当前手绘草稿">🧹 清空本地预览层</button>
+          <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-lasso-act="apply-local-geo" title="把当前草稿写入本地有效地理叠加层，立即在地图、天象、魔物、工作台中实时预览">应用至本地有效地理预览</button>
+          <button type="button" class="aw-btn aw-btn--mini" data-aw-lasso-act="toggle-local-geo" title="暂停或恢复本地有效地理叠加层（保留手绘草稿）">暂停/恢复本地预览</button>
+          <button type="button" class="aw-btn aw-btn--mini" data-aw-lasso-act="clear-local-geo" title="仅清空已应用的本地有效地理叠加层，不删除当前手绘草稿">清空本地预览层</button>
         </div>
         ${state.statusMsg ? `<div class="aw-note-muted" style="font-size:10px">${esc(state.statusMsg)}</div>` : ''}
         ${state.exportText ? `<textarea class="aw-dev-ta" data-aw-lasso-export-out="1" data-aw-lasso-scroll="export" readonly style="min-height:84px;font-family:Consolas,monospace;font-size:10px">${esc(state.exportText)}</textarea>` : ''}
@@ -2163,8 +2163,8 @@ function createMapDevLassoTool(ctx) {
 
     const html = `<div class="aw-subreg-head" title="按住顶栏空白处可自由拖动位置 · 双击顶栏还原默认右上角">
       <div class="aw-chip-row">
-        <button type="button" class="aw-chip ${state.tab === 'lasso' ? 'aw-chip--on' : ''}" data-aw-lasso-tab="lasso">📐 拉线圈地 (50区无缝底图)</button>
-        <button type="button" class="aw-chip ${state.tab === 'audit' ? 'aw-chip--on' : ''}" data-aw-lasso-tab="audit">🩺 全陆巡检 (🔴${audit.orphanCount}/🟠${audit.conflictCount})</button>
+        <button type="button" class="aw-chip ${state.tab === 'lasso' ? 'aw-chip--on' : ''}" data-aw-lasso-tab="lasso">拉线圈地 (50区无缝底图)</button>
+        <button type="button" class="aw-chip ${state.tab === 'audit' ? 'aw-chip--on' : ''}" data-aw-lasso-tab="audit">全陆巡检 (漏网${audit.orphanCount}/撞车${audit.conflictCount})</button>
       </div>
       <button type="button" class="aw-close-btn" data-aw-lasso-close="1">×</button>
     </div>
@@ -2546,7 +2546,7 @@ function createMapDevLassoTool(ctx) {
               if (typeof c.renderAll === 'function') c.renderAll(true);
               else renderDock(true);
             }).catch(err => {
-              state.statusMsg = `⚠ 本地有效地理预览应用失败：${(err && err.message) || err}`;
+              state.statusMsg = `本地有效地理预览应用失败：${(err && err.message) || err}`;
               renderDock(true);
             });
           } else if (typeof applyEffectiveGeoPatches === 'function') {
@@ -2562,11 +2562,11 @@ function createMapDevLassoTool(ctx) {
           const patchPayload = (curLocal && curLocal.patch) || awLassoBuildGeoPatchPayload(draftsMap);
           if (envApi && typeof envApi.setLocalGeoPatch === 'function') {
             Promise.resolve(envApi.setLocalGeoPatch({ enabled: nextEnabled, patch: patchPayload })).then(() => {
-              state.statusMsg = nextEnabled ? '✓ 已恢复本地有效地理叠加预览' : '⏸ 已暂停本地有效地理叠加预览（草稿仍完整保留）';
+              state.statusMsg = nextEnabled ? '✓ 已恢复本地有效地理叠加预览' : '已暂停本地有效地理叠加预览（草稿仍完整保留）';
               if (typeof c.renderAll === 'function') c.renderAll(true);
               else renderDock(true);
             }).catch(err => {
-              state.statusMsg = `⚠ 切换本地预览状态失败：${(err && err.message) || err}`;
+              state.statusMsg = `切换本地预览状态失败：${(err && err.message) || err}`;
               renderDock(true);
             });
           }
@@ -2574,16 +2574,16 @@ function createMapDevLassoTool(ctx) {
           const envApi = c.opts && c.opts.api && c.opts.api.environment;
           if (envApi && typeof envApi.setLocalGeoPatch === 'function') {
             Promise.resolve(envApi.setLocalGeoPatch(null)).then(() => {
-              state.statusMsg = '🧹 已清空本地有效地理预览层（手绘草稿未删除）';
+              state.statusMsg = '已清空本地有效地理预览层（手绘草稿未删除）';
               if (typeof c.renderAll === 'function') c.renderAll(true);
               else renderDock(true);
             }).catch(err => {
-              state.statusMsg = `⚠ 清空本地预览失败：${(err && err.message) || err}`;
+              state.statusMsg = `清空本地预览失败：${(err && err.message) || err}`;
               renderDock(true);
             });
           } else if (typeof applyEffectiveGeoPatches === 'function') {
             applyEffectiveGeoPatches([], null);
-            state.statusMsg = '🧹 已清空本地有效地理预览层（手绘草稿未删除）';
+            state.statusMsg = '已清空本地有效地理预览层（手绘草稿未删除）';
             if (typeof c.renderAll === 'function') c.renderAll(true);
             else renderDock(true);
           }
@@ -2609,7 +2609,7 @@ function createMapDevLassoTool(ctx) {
   }
 
   function renderSubRegHeadBtnsHtml() {
-    return `<button type="button" class="aw-chip" data-aw-sr-dev="audit" title="全大陆漏网/撞车地标巡检">🔍 巡检</button><button type="button" class="aw-chip" data-aw-sr-dev="lasso" title="拉线套索划定当前子区边界">📐 圈地</button>`;
+    return `<button type="button" class="aw-chip" data-aw-sr-dev="audit" title="全大陆漏网/撞车地标巡检">巡检</button><button type="button" class="aw-chip" data-aw-sr-dev="lasso" title="拉线套索划定当前子区边界">圈地</button>`;
   }
 
   function bindSubRegHeadEvents(pop, targetRid) {
