@@ -5,8 +5,9 @@ const { createInjectionRegistry, BRIDGE_BOOK_NAME, BRIDGE_ENTRY_NAME } = require
 const { findBracketedLoreTerms, parseBracketPair, readLoreDossier, DEFAULT_WEATHER_BRACKET } = require('./loreScanner');
 const { createChatVarVault, resolveAstariaStorage } = require('./storageAdapter');
 const { recentPoolIds } = require('./poolKernel');
-const { evaluatePhenology, environmentOf, CALM_PROJECTION_CUE, readPhenologySiteTags } = require('./phenology');
+const { evaluatePhenology, environmentOf, CALM_PROJECTION_CUE } = require('./phenology');
 const { formatPhenomenonCue } = require('./phenologyRuleEngine');
+const { resolveTurnSafety } = require('./envKernel');
 
 const VAR_STATE = 'astaria_weather_state';
 const VAR_HISTORY = 'astaria_weather_history';
@@ -123,6 +124,16 @@ function formatPureChassisPhenologyLine(phenology, location) {
   return `物候监测：[${top.join(' | ')}] ${cue}。`;
 }
 
+function bridgeTimeMode(snapshot) {
+  if(snapshot.timeProvisional===true||snapshot.timeSource==='seed-fallback')return 'provisional';
+  return snapshot.timeSource==='chat-hint'?'opening':'confirmed';
+}
+function bridgeTimeLine(snapshot, formatted, normalLabel) {
+  const mode=bridgeTimeMode(snapshot);
+  return mode==='provisional'?`初始参考时间：${formatted}（若开局设定或玩家已指定日期，以开局设定为准；世界时间确认后，气象下拍自动同步。）`:
+    mode==='opening'?`依开场指定时间：${formatted}`:`${normalLabel}${formatted}`;
+}
+
 function buildPureChassisPrompt(snapshot, phenologyInput) {
   const env = environmentOf(snapshot);
   const t = snapshot.time || env.time || {};
@@ -131,16 +142,18 @@ function buildPureChassisPrompt(snapshot, phenologyInput) {
   const sub = snapshot.currentSubRegion || reg.subRegions?.find(row => row.id === loc.subRegionId) || {};
   const weather = env.weather || sub.base || reg.base || {};
   const { safety, mana, intensity } = env.axes || {};
-  const { tags } = readPhenologySiteTags(loc);
-  const settled = ['city', 'church', 'academy', 'port', 'citySquare'].some(tag => tags.has(tag));
-  const security = loc.sanctuary ? '结界内安宁隔绝' : safety >= 75 || (settled && safety >= 62) ? '城垣安宁平稳' : safety >= 45 ? '乡野平缓' : '荒野暗藏杀机';
+  const level=safety>=75?0:safety>=45?1:2;
+  const security=loc.sanctuary?'结界内平静':(env.ecology?.gateMode==='city'?
+    ['聚落防御稳固','街区秩序平稳','聚落警戒趋紧']:['沿途安稳','野外尚可通行','野外风险较高'])[level];
   const pulse = mana < 30 ? '魔力微弱沉寂' : mana < 65 ? '魔力清润流转' : '魔力如潮躁动';
   const futureKind = env.forecastNext?.[0]?.weather?.kind || env.forecastNextKind || '';
   const trend = !futureKind || futureKind === weather.kind ? '天色暂稳' : /snow|cold/.test(futureKind) ? '寒意将深' : /clear/.test(futureKind) ? '晴朗渐开' : '阴云渐合，似有风雨欲来';
   const sky = env.celestial?.eternalNight ? '极夜幽暗无日' : env.celestial?.arcticWhiteNight ? '白夜浅暮，光照不落' : env.celestial?.blueMoon?.manaTide ? '青月潮汐牵动空气与月光' : '三轮明月依时显影';
   const phenology = phenologyInput || evaluatePhenology(snapshot);
   const phenologyMonitorLine = formatPureChassisPhenologyLine(phenology, loc);
-  return `<weather_current>\n[纯底盘留白模式] 时空：${t.era || '当前'}纪元${t.year || ''}年${t.month || ''}月${t.day || ''}日，${t.periodLabel || ''}；地点：${reg.name || '所在大区'}${sub.name ? ` · ${sub.name}` : ''}。\n底色：${weather.label || '基础天色'}，${reg.tempLabel || '冷暖适中'}，${reg.moistLabel || '湿风平缓'}，${sky}。\n环境感官：${security}，${pulse}，${intensity >= 70 ? '风暴烈势' : intensity >= 40 ? '气候起伏' : '气候平缓'}；${trend}。\n${phenologyMonitorLine}\n[纯底盘留白模式] 仅提供客观时令、天色与物候蓄压监测底色；蓄压读数仅表水土气候演化倾向而非既定剧情事件，未知异变、特殊遭遇与生态反应均由当前剧情自由推演，严禁强行套用外部世界书或图鉴固定词条。\n</weather_current>`;
+  const provisional=bridgeTimeMode(snapshot)==='provisional';
+  const date=bridgeTimeLine(snapshot,`${t.era || '当前'}纪元${t.year || ''}年${t.month || ''}月${t.day || ''}日，${t.periodLabel || ''}`,'时空：');
+  return `<weather_current>\n[纯底盘留白模式] ${date}；地点：${reg.name || '所在大区'}${sub.name ? ` · ${sub.name}` : ''}。\n${provisional?'参考':''}底色：${weather.label || '基础天色'}，${reg.tempLabel || '冷暖适中'}，${reg.moistLabel || '湿风平缓'}，${sky}。\n环境感官：${security}，${pulse}，${intensity >= 70 ? '风暴烈势' : intensity >= 40 ? '气候起伏' : '气候平缓'}；${trend}。\n${phenologyMonitorLine}\n[纯底盘留白模式] 仅提供${provisional?'参考':'客观'}时令、天色与物候蓄压监测底色；蓄压读数仅表水土气候演化倾向而非既定剧情事件，未知异变、特殊遭遇与生态反应均由当前剧情自由推演，严禁强行套用外部世界书或图鉴固定词条。\n</weather_current>`;
 }
 
 function loadSubRegionBrief(host) {
@@ -265,10 +278,14 @@ function buildPromptResult(snapshot, extraOpts) {
 
   const lines = [];
   lines.push('<weather_current>');
-  lines.push('[系统接管声明] 依本栏与 <weather_lore> 描写，严禁推翻重抽。');
+  const timeMode=bridgeTimeMode(snapshot);
+  const provisional=timeMode==='provisional';
+  if(timeMode==='confirmed')lines.push('[系统接管声明] 依本栏与 <weather_lore> 描写，严禁推翻重抽。');
+  else if(provisional)lines.push('以下由参考日期推算的天色、节日、月相与其他环境变化均为背景参考。');
   const subName = (snapshot.currentSubRegion && snapshot.currentSubRegion.name) || (loc.subRegion && loc.subRegion.name) || '';
   const shortDay = String(t.weekday || '').replace(/^星期/, '周');
-  lines.push(`时间:${t.era}纪元${t.year}年${t.month}月${t.day}日[${t.periodLabel}·${shortDay}]${t.festival ? `·${t.festival}` : ''} | 地:${reg.name}${subName ? ` · ${subName}` : ''}${loc.isOutdoor ? '' : '(室内)'}`);
+  const date=bridgeTimeLine(snapshot,`${t.era}纪元${t.year}年${t.month}月${t.day}日[${t.periodLabel}·${shortDay}]${t.festival ? `·${t.festival}` : ''}`,'时间:');
+  lines.push(`${date} | 地:${reg.name}${subName ? ` · ${subName}` : ''}${loc.isOutdoor ? '' : '(室内)'}`);
 
   if (loc.sanctuary) {
     lines.push(`结界内: 恒温常润(${loc.sanctuary.name}庇护生效中; 城外:${reg.base.label}${reg.special ? `·${reg.special.name}` : ''})`);
@@ -330,7 +347,7 @@ function buildPromptResult(snapshot, extraOpts) {
     if (loc.ringHidden) astroNotes.push('极北圈内老银星环不可见');
   }
   if (astroNotes.length) {
-    lines.push(`星穹节点: ${astroNotes.join('；')}`);
+    lines.push(`${provisional?'参考':''}星穹节点: ${astroNotes.join('；')}`);
   }
 
   const includeSubBrief = opt.subRegionBrief !== false;
@@ -510,6 +527,8 @@ function buildCompactSnapshot(snapshot) {
   return {
     version: snapshot.version,
     time: snapshot.time,
+    timeSource:snapshot.timeSource,
+    timeProvisional:snapshot.timeProvisional,
     celestial: snapshot.celestial,
     upcomingCelestial: snapshot.upcomingCelestial,
     hiddenLoreNames: Array.isArray(snapshot.hiddenLoreNames) ? snapshot.hiddenLoreNames : [],
@@ -537,6 +556,8 @@ function buildCompactSnapshot(snapshot) {
       seed: snapshot.environment.seed,
       location: snapshot.environment.location,
       time: snapshot.environment.time,
+      timeSource:snapshot.environment.timeSource,
+      timeProvisional:snapshot.environment.timeProvisional,
       axes: snapshot.environment.axes,
       weather: snapshot.environment.weather,
       hasDisaster: snapshot.environment.hasDisaster,
@@ -563,14 +584,14 @@ function buildCompactSnapshot(snapshot) {
   };
 }
 
-function buildThinFloorRecord(snapshot, { msgId, phenomenaPicked, creaturePicked, creatureScene, domains } = {}) {
+function buildThinFloorRecord(snapshot, { msgId, phenomenaPicked, creaturePicked, creatureScene, domains, safetyState, encounterBand } = {}) {
   const compact=buildCompactSnapshot(snapshot);
   const sourceEnvironment=compact?.environment||{};
-  const environment=Object.fromEntries(['schemaVersion','seed','location','time','axes','ecology','weather','celestial','hasDisaster','specialKind','extraAxes','anomalies','localSurpriseKind','droughtWarn','forecastNextKind']
+  const environment=Object.fromEntries(['schemaVersion','seed','location','time','timeSource','timeProvisional','axes','ecology','weather','celestial','hasDisaster','specialKind','extraAxes','anomalies','localSurpriseKind','droughtWarn','forecastNextKind']
     .filter(key=>sourceEnvironment[key]!==undefined).map(key=>[key,sourceEnvironment[key]]));
   if(environment.extraAxes)environment.extraAxes=Object.fromEntries(Object.entries(environment.extraAxes).filter(([key])=>!['tempOff','moistOff','magicOff'].includes(key)));
   const thin={ thinVersion:2, msgId, snapshot:compact?{
-    version:compact.version,time:compact.time,location:compact.location,environment,
+    version:compact.version,time:compact.time,timeSource:compact.timeSource,timeProvisional:compact.timeProvisional,location:compact.location,environment,
     celestial:compact.celestial,hasDisaster:compact.environment?.hasDisaster,specialKind:compact.environment?.specialKind,
     localSurprise:compact.localSurprise,seed:snapshot?.seed ?? compact.environment?.seed
   }:null };
@@ -578,6 +599,8 @@ function buildThinFloorRecord(snapshot, { msgId, phenomenaPicked, creaturePicked
   if(creaturePicked?.length)thin.creaturePicked=[...creaturePicked];
   if(creatureScene)thin.creatureScene=creatureScene;
   if(domains)thin.domains=domains;
+  if(safetyState)thin.safetyState=safetyState;
+  if(Number.isInteger(encounterBand) && encounterBand >= 0 && encounterBand <= 3)thin.encounterBand=encounterBand;
   return thin;
 }
 
@@ -585,7 +608,6 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
   if (typeof h.getVariables !== 'function' || (typeof h.insertOrAssignVariables !== 'function' && typeof h.replaceVariables !== 'function')) return false;
 
-  const compact = buildCompactSnapshot(snapshot);
   const memoShare = loadMemoShare(h);
   const realismMode = loadRealismMode(h);
   const pureChassisMode = loadPureChassisMode(h);
@@ -603,13 +625,16 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
   let history = allHistory.filter(row => msgId == null || Number(row.msgId) < Number(msgId));
   const recentLoreNames = collectRecentFullLoreNames(history, msgId);
   const evaluated = turn?.evaluate(history, chatVars);
+  const fallbackSafety = evaluated?.resolvedSnapshot ? null : resolveTurnSafety(environmentOf(snapshot),history,msgId == null ? null : Number(msgId));
+  snapshot = evaluated?.resolvedSnapshot ?? (fallbackSafety ? {...snapshot,environment:fallbackSafety.view} : snapshot);
+  const compact = buildCompactSnapshot(snapshot);
+  const safetyState = evaluated?.safetyState ?? fallbackSafety?.state;
   const creature = evaluated ? evaluated.outputs.creature : pureChassisMode
     ? { enabled: true, unlocked: chatVars[VAR_CREATURE_CODEX] || {}, ...readSilentCreature?.(chatVars), promptText: '' }
     : prepareCreature?.(history, chatVars[VAR_CREATURE_CODEX] || {}, chatVars);
   const phenology = evaluated ? evaluated.outputs.phenology
-    : evaluatePhenology(creature?.pickedId ? { ...snapshot, creaturePicked: [creature.pickedId] } : snapshot, history);
+    : evaluatePhenology({...snapshot,encounterBand:creature?.pickedId?creature.encounterBand ?? 0:0},history);
   const reduced = evaluated && turn.reduce(evaluated, chatVars);
-  onPhenology?.(phenology);
   const promptRes = buildPromptResult(snapshot, {
     pureChassisMode,
     memoShare,
@@ -631,7 +656,7 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
       : sameScene || !creature?.enabled ? prior?.creaturePicked || [] : [];
     history = history.filter(item => Number(item.msgId) !== id);
     const floor = { ...buildThinFloorRecord(snapshot, { msgId:id, phenomenaPicked:phenology?.picked?.id?[phenology.picked.id]:[], creaturePicked,
-      creatureScene:creature?.scene, domains:evaluated?.outputs ? Object.fromEntries(Object.entries(evaluated.outputs).map(([key,value])=>[key,{picked:value?.picked?.id || value?.pickedId || null}])) : undefined }),
+      creatureScene:creature?.scene, safetyState, encounterBand:creature?.encounterBand ?? 0, domains:evaluated?.outputs ? Object.fromEntries(Object.entries(evaluated.outputs).map(([key,value])=>[key,{picked:value?.picked?.id || value?.pickedId || null}])) : undefined }),
       ...(phenology?.crossTickEffects?.length?{crossTickEffects:phenology.crossTickEffects}:{}),
       loreFull:promptRes.fullDeliveredNames };
     if (promptRes.phenomenonFull) floor.phenomenonFull = promptRes.phenomenonFull;
@@ -668,10 +693,15 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
       ...injectionPatch
     };
     createChatVarVault(h).host.insertOrAssignVariables(patch, { type: 'chat' });
-    return true;
   } catch (e) {
     return false;
   }
+  if(onPhenology) {
+    const notify=()=>onPhenology(phenology);
+    if(typeof h.afterAstariaChatCommit==='function')h.afterAstariaChatCommit(notify);
+    else notify();
+  }
+  return true;
 }
 
 function readWeatherHistory(chatVars) {
@@ -2177,6 +2207,6 @@ module.exports = {
   savePureChassisMode,
   estimateTextTokens,
   getRealismTokenStats,
-  extractNarrativeBodyForCodex,
+  extractNarrativeBodyForCodex, readNarrativeStoryBody,
   ensureWeatherBridgeWorldbook
 };

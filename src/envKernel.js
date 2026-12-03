@@ -1,6 +1,6 @@
 // Read-only shared environment. A weather representative is not necessarily a creature habitat.
 const { rand01 } = require('./poolKernel');
-const { PERIODS, parseWorldTime, addDays, getCelestialState } = require('./calendar');
+const { PERIODS, resolveOpeningTime, addDays, getCelestialState } = require('./calendar');
 const { REGIONS, resolveLocation, REGION_BY_ID, SUBREGION_BY_ID } = require('./regions');
 
 const REGION_SAFETY = {
@@ -14,8 +14,21 @@ const INHERITABLE_REGION_TAGS = new Set([
   'arctic', 'arctic_edge', 'cold', 'high_altitude', 'plain', 'steppe', 'grassland', 'forest', 'rainforest', 'desert',
   'volcano', 'dragon', 'ash', 'arcane', 'fairy', 'mist', 'wind', 'mineral', 'undead', 'exile'
 ]);
-const SETTLED_SITE_TAGS = ['city', 'church', 'academy', 'port', 'citySquare'];
-const HAZARDOUS_SITE_TAGS = ['swamp', 'battlefield', 'ash', 'undead', 'exile'];
+const EQUILIBRIUM_RETENTION = 0.82;
+const SAFETY_ENCOUNTER_SHOCK = [0, -3, -7, -12];
+const SAFETY_SETTLEMENTS = {
+  exile_ice_port: /永冻冰港/, exile_blood_tundra: /绝东关关内/, exile_hidden_wind: /隐风关关内/,
+  nosgard_frostcoast: /霜镜港/, nosgard_valleys: /灰岩镇|林歌城|白曜城|凛冬大学/, nosgard_windcut: /风切堡|龙吼堡垒/,
+  frost_ridge_spine: /冰峨镇/, frost_ridge_whitestone: /白石镇|院内/,
+  augustium_redhill: /暮林城|风车镇/, augustium_chiyuan: /翠庭城|红叶镇|索莱尔镇/, augustium_forge: /铁炉堡|熔铁城/,
+  vania_peaks_high: /栖羽城/, vania_cloudsea: /山脚聚集地/,
+  beast_kalash: /风信子城|石蒜城/, beast_frost: /巨熊城/,
+  elven_ports: /白焰港|星冕港/, elven_dark_isles: /沉月城/,
+  trees_outposts: /第一前哨站|黑色据点|白色据点|文明哨站|迷雾村/,
+  swamp_blackmire: /黑沼镇/, solentis_bay: /银帆城|香氛港|琉璃镇/, solentis_roaring: /风暴堡/, solentis_shattered: /龙角港/
+};
+const SAFETY_CITY_CORES = new Set(['elven_capital','vania_sanctum','storm_desert_behemoth','solentis_throne']);
+const SAFETY_NATURAL_LEAF = /古战场|深沼|旷野|林间|森林|半岛$|海峡|外海|海面|航行|甲板|商船|冻海|破冰船|矿区|山道|天镜湖|云海|遗迹|大平原|河谷|内苍白海/;
 const NARROW_TAGS = ['city', 'church', 'indoor', 'alley', 'academy'];
 const OPEN_TAGS = ['mountain', 'coast', 'ocean', 'plain', 'exile', 'battlefield', 'swamp', 'desert', 'volcano', 'grassland', 'steppe', 'snowfield', 'high_altitude', 'cliff', 'cloudsea', 'river', 'wetland', 'island'];
 const WATER_TAGS = ['coast', 'ocean', 'coast_east', 'river', 'lake', 'wetland', 'swamp', 'oasis', 'hotspring', 'water', 'maritime'];
@@ -55,14 +68,98 @@ function readPhenologySiteTags(location = {}) {
   return { region, subRegion, tags };
 }
 
-function phenologyShelterBase(location, tags) {
-  return location.sanctuary ? 100 : location.isOutdoor === false ? 82
-    : SETTLED_SITE_TAGS.some(tag => tags.has(tag)) ? 72
-      : HAZARDOUS_SITE_TAGS.some(tag => tags.has(tag)) ? 40 : 48;
+function resolveSafetySite(location = {}) {
+  const region = REGION_BY_ID[location.regionId];
+  const sub = SUBREGION_BY_ID[location.explicitSubRegionId || location.subRegionId];
+  const raw = String(location.safetyRaw ?? location.raw ?? '');
+  // Display/forecast proxies receive a canonical location distinct from the player's raw leaf.
+  const parts = raw.split(/[-－·—>＞/／,，、;；\s]+/).filter(Boolean);
+  const macroNames = [region?.name, region?.shortName, ...(region?.adminRegions || [])];
+  const royalAlias = region?.id === 'elven_court' && /^(卢森提亚|卢泰西亚)$/.test(raw);
+  const isMacro = !royalAlias && parts.length>0 && parts.every(part=>macroNames.includes(part));
+  const selectedSub = sub && sub.regionId === region?.id && (location.explicitSubRegionId || (!isMacro &&
+    (royalAlias || [sub.name, sub.shortName, sub.id, ...sub.keywords].some(name=>name && !macroNames.includes(name) && raw.includes(name)) || sub !== region.subRegions[0]))) ? sub : null;
+  const localParts = parts.filter(part=>!macroNames.includes(part) || royalAlias);
+  const leaf = localParts.at(-1) || '';
+  const finalTerrain = LOCALITY_INDOOR.test(leaf) && !SAFETY_NATURAL_LEAF.test(leaf) ? localParts.at(-2) || leaf : leaf;
+  const natural = SAFETY_NATURAL_LEAF.test(finalTerrain) || (/湖(?:畔|面)?$/.test(finalTerrain) && !/城|京|镇/.test(finalTerrain));
+  const tags = new Set([...(selectedSub?.tags || []), ...(location.tags || [])]);
+  const microTags = location.microTags || {};
+  for (const tag of ['indoor','alley','river','lake','water']) if (microTags[tag]) tags.add(tag);
+  if (location.isOutdoor === false || LOCALITY_INDOOR.test(raw)) tags.add('indoor');
+  if (LOCALITY_ALLEY.test(leaf)) tags.add('alley');
+  if (LOCALITY_CHURCH.test(leaf)) tags.add('church');
+  if (/官道|驿道|商道/.test(leaf)) tags.add('road');
+  if (/古战场|战痕|埋骨/.test(finalTerrain)) tags.add('battlefield');
+  if (/深沼|沼泽|湿地/.test(finalTerrain)) tags.add('swamp');
+  const core = SAFETY_CITY_CORES.has(selectedSub?.id) && !(/漂流环礁|烁露林/.test(leaf));
+  const named = SAFETY_SETTLEMENTS[selectedSub?.id]?.test(localParts.join('-'));
+  const settlement = !natural && (royalAlias || core || named || LOCALITY_CITY.test(leaf) || LOCALITY_ALLEY.test(leaf) ||
+    LOCALITY_CHURCH.test(leaf) || ['city','port','academy','church'].some(tag=>tags.has(tag)) && Boolean(selectedSub || location.tags));
+  if (settlement) tags.add('city');
+  else if (natural) { tags.delete('city'); tags.delete('church'); tags.delete('academy'); }
+  const exposed = natural || ['battlefield','swamp','exile','undead','ash'].some(tag=>tags.has(tag));
+  const gateMode = location.sanctuary ? 'sanctuary' : settlement || (tags.has('indoor') && !exposed) ? 'city' : 'wild';
+  const maxSize = gateMode === 'city' || NARROW_TAGS.some(tag=>tags.has(tag)) ? 'medium' : !selectedSub || OPEN_TAGS.some(tag=>tags.has(tag)) ? 'colossal' : 'large';
+  const locals = Object.keys(LOCAL_SAFETY).filter(tag=>tags.has(tag));
+  const equilibrium = gateMode === 'sanctuary' ? 100 : Math.max(10, clampEnvAxis((REGION_SAFETY[location.regionId] ?? 50) + locals.reduce((sum,tag)=>sum+LOCAL_SAFETY[tag],0) + (tags.has('indoor')?8:0)));
+  const siteKey = [location.regionId || 'unknown',selectedSub?.id || 'macro',gateMode,tags.has('indoor')?'in':'out',locals.join(',')].join('/');
+  return { siteKey, equilibrium, gateMode, maxSize, selectedSub, tags };
+}
+
+function stepSiteSafety({ site, slot, prior, weather, hasDisaster, localKind, eligibleImpulses = [] }) {
+  const eq = site.equilibrium;
+  const key = site.siteKey;
+  const ambient = site.gateMode === 'sanctuary' ? 0 : (weather?.kind === 'storm' ? -12 : weather?.kind === 'rain' ? -4 : weather?.kind === 'snow' ||
+    (weather?.kind === 'wind' && weather.icon === 'sand_heat') ? -5 : 0) + (hasDisaster || weather?.kind === 'disaster' ? -28 : 0) + (localKind === 'grace' ? 8 : 0);
+  const valid = prior?.v === 1 && key === prior.key && Number.isSafeInteger(slot) && Number.isSafeInteger(prior.slot) && slot >= prior.slot &&
+    [prior.core,prior.eq,prior.ambient,prior.slotBase].every(Number.isFinite) && prior.core >= 0 && prior.core <= 100 && prior.eq >= 10 && prior.eq <= 100 &&
+    clampEnvAxis(prior.slotBase + prior.ambient) === prior.core;
+  const gap = valid ? slot - prior.slot : 0;
+  const slotBase = site.gateMode === 'sanctuary' ? 100 : (valid ? (gap ? eq + (prior.core-prior.eq)*EQUILIBRIUM_RETENTION**gap : prior.slotBase) : eq) +
+    (valid ? eligibleImpulses.reduce((sum,value)=>Number.isFinite(value)?sum+value:sum,0) : 0);
+  return Object.freeze({v:1,key,slot,eq,core:clampEnvAxis(slotBase+ambient),ambient,slotBase});
+}
+
+function projectSiteSafety(view, value) {
+  const eq = view.ecology.safetyEquilibrium;
+  const gate = view.ecology.gateMode;
+  const equilibrium=Number.isFinite(eq)?eq:resolveSafetySite(view.location).equilibrium;
+  const safety = gate === 'sanctuary' ? 100 : clampEnvAxis(Number.isFinite(value) ? value : equilibrium);
+  const habitatSafety = gate === 'city' ? Math.max(equilibrium-18,safety) : safety;
+  return Object.freeze({...view,axes:Object.freeze({...view.axes,safety}),ecology:Object.freeze({...view.ecology,safetyEquilibrium:equilibrium,habitatSafety})});
+}
+
+function resolveTurnSafety(view, history, msgId) {
+  const slot = view.time?.totalSlots;
+  const site = resolveSafetySite(view.location);
+  const previous = Number.isSafeInteger(msgId) && Array.isArray(history) ? history.reduce((latest,row)=>{
+    const floor=row?.msgId==null?NaN:Number(row.msgId);
+    return Number.isSafeInteger(floor)&&floor>=0&&floor<msgId&&(latest==null||floor>Number(latest.msgId))?row:latest;
+  },null) : null;
+  const prior = previous?.safetyState;
+  const eligibleImpulses = [];
+  const seen = new Set();
+  const previousSlot = previous?.snapshot?.time?.totalSlots;
+  if (prior?.key === site.siteKey && (previousSlot == null || previousSlot === prior.slot) && slot >= prior.slot) {
+    if (slot <= prior.slot+8) eligibleImpulses.push((SAFETY_ENCOUNTER_SHOCK[previous.encounterBand] || 0)*EQUILIBRIUM_RETENTION**Math.max(0,slot-prior.slot-1));
+    for (const effect of Array.isArray(previous.crossTickEffects)?previous.crossTickEffects:[]) {
+      if (effect?.axis !== 'axis.safety' || effect.siteKey !== site.siteKey || effect.sourceFloor !== Number(previous.msgId) || !effect.id || seen.has(effect.id) ||
+        !Number.isFinite(effect.offset) || !Number.isSafeInteger(effect.createdAt) || effect.createdAt !== prior.slot || !Number.isSafeInteger(effect.expiresAt) ||
+        slot < effect.createdAt || slot > effect.expiresAt) continue;
+      seen.add(effect.id);
+      eligibleImpulses.push(effect.offset*EQUILIBRIUM_RETENTION**Math.max(0,slot-effect.createdAt-1));
+    }
+  }
+  const state = stepSiteSafety({site,slot,prior:previousSlot != null && previousSlot !== prior?.slot ? null : prior,
+    weather:view.weather,hasDisaster:view.hasDisaster,localKind:view.localSurpriseKind,eligibleImpulses});
+  const delta = Number.isFinite(view.safetyViewDelta) ? view.safetyViewDelta : 0;
+  return {state:Number.isSafeInteger(slot)?state:undefined,view:projectSiteSafety({...view,ecology:{...view.ecology,safetyEquilibrium:site.equilibrium,
+    gateMode:site.gateMode,maxSize:site.maxSize}}, state.core+delta)};
 }
 
 function readEnvironmentSafety(location, tags, weather, hasDisaster) {
-  return clampEnvAxis(phenologyShelterBase(location, tags) - 0.23 * (ENVIRONMENT_WEATHER_SEVERITY[weather?.kind] ?? 5) - (hasDisaster ? 28 : 0));
+  return stepSiteSafety({site:resolveSafetySite(location),weather,hasDisaster}).core;
 }
 
 function readEnvironmentIntensity(weather, axes) {
@@ -86,33 +183,15 @@ function readEnvironmentWeather(base = {}) {
   return Object.freeze({ kind, label, icon, whiteNight: Boolean(whiteNight), ...(justCleared ? { justCleared } : {}), ...(overrideBy ? { overrideBy, overriddenFrom } : {}) });
 }
 
-function habitatReadings(location, region, sub, weather, intensity, hasDisaster, effectivePeriod) {
-  const { raw, microTags } = location;
-  // A macro-only location gets the first subregion's weather, but not its streets, water or size constraints.
-  const macroNames = [region?.name, region?.shortName, ...(region?.adminRegions || [])];
-  const selectedSub = sub && (location.explicitSubRegionId || sub !== region.subRegions[0]
-    || [sub.name, sub.shortName, ...sub.keywords].some(name => name && !macroNames.includes(name) && raw.includes(name))) ? sub : null;
-  const tags = new Set([...(selectedSub?.tags || []), ...(location.tags || [])]);
-  for (const [tag, on] of Object.entries(microTags)) {
-    if (on && (!raw || ['indoor', 'alley', 'river', 'lake', 'water'].includes(tag))) tags.add(tag);
-  }
-  if (tags.has('citySquare') || LOCALITY_CITY.test(raw)) tags.add('city');
-  if (location.isOutdoor === false || LOCALITY_INDOOR.test(raw)) tags.add('indoor');
-  if (LOCALITY_ALLEY.test(raw)) tags.add('alley');
-  if (LOCALITY_CHURCH.test(raw)) tags.add('church');
-  if (/官道|驿道|商道/.test(raw)) tags.add('road');
-  if (/古战场|战痕|埋骨/.test(raw)) tags.add('battlefield');
-  if (/沼泽|湿地/.test(raw)) tags.add('swamp');
-  const settled = ['city', 'citySquare', 'academy', 'church', 'indoor'].some(tag => tags.has(tag))
-    || (microTags.citySquare && (selectedSub || !raw || /城|镇|广场|集市|学院/.test(raw)));
-  const exposed = ['battlefield', 'swamp', 'exile'].some(tag => tags.has(tag) || microTags[tag]);
-  const localDelta = Object.entries(LOCAL_SAFETY).reduce((sum, [tag, delta]) => sum + (tags.has(tag) ? delta : 0), 0);
+function habitatReadings(location, region, intensity, hasDisaster, effectivePeriod, site) {
+  const {selectedSub,tags}=site;
+  const raw=location.safetyRaw ?? location.raw;
   return Object.freeze({
-    habitatSafety: clampEnvAxis((REGION_SAFETY[location.regionId] ?? 50) + localDelta - 0.23 * (ENVIRONMENT_WEATHER_SEVERITY[weather.kind] ?? 5) - (hasDisaster ? 32 : 0)),
+    safetyEquilibrium: site.equilibrium,
     habitatIntensity: clampEnvAxis(intensity + (hasDisaster ? 40 : 0)),
-    gateMode: location.sanctuary ? 'sanctuary' : settled && !exposed ? 'city' : 'wild',
+    gateMode: site.gateMode,
     hasWater: Boolean(location.isMaritime || WATER_LOCATION.test(raw) || WATER_TAGS.some(tag => tags.has(tag) || (!selectedSub && region?.tags.includes(tag)))),
-    maxSize: NARROW_TAGS.some(tag => tags.has(tag)) ? 'medium' : !selectedSub || OPEN_TAGS.some(tag => tags.has(tag)) ? 'colossal' : 'large',
+    maxSize: site.maxSize,
     effectivePeriod
   });
 }
@@ -128,7 +207,7 @@ function buildStandardEnvironment(input = {}, overrides = {}) {
   const snap = input.snapshot || input;
   const old = snap.environment || snap.currentRegion?.environment || snap;
   const loc = { ...(old.location || snap.location), ...overrides.location };
-  const regionId = overrides.regionId || overrides.location?.regionId || old.regionId || old.region?.id || loc.regionId || snap.currentRegion?.id;
+  const regionId = overrides.regionId || overrides.location?.regionId || loc.regionId || old.regionId || old.region?.id || snap.currentRegion?.id;
   const row = snap.currentRegion?.id === regionId ? snap.currentRegion : snap.regions?.[regionId];
   const explicitSub = overrides.subRegionId || old.subRegionId || loc.explicitSubRegionId || (!old.location && !snap.location && (snap.currentSubRegion?.id || row?.activeSubRegionId));
   const subRegionId = explicitSub || loc.subRegionId || snap.currentSubRegion?.id || row?.activeSubRegionId;
@@ -137,9 +216,11 @@ function buildStandardEnvironment(input = {}, overrides = {}) {
   const location = { raw: loc.raw || '', regionId, subRegionId, isOutdoor: loc.isOutdoor !== false,
     isMaritime: Boolean(loc.isMaritime), sanctuary: Boolean(loc.sanctuary), microTags: frozenEnvironmentCopy(loc.microTags || {}) };
   if (explicitSub) location.explicitSubRegionId = explicitSub;
+  if (overrides.subRegionId && overrides.subRegionId!==loc.subRegionId && overrides.location?.raw==null) {
+    location.safetyRaw=SUBREGION_BY_ID[overrides.subRegionId]?.name;
+  } else if (loc.safetyRaw && overrides.location?.raw==null) location.safetyRaw = loc.safetyRaw;
   if (loc.tags || old.tags || overrides.tags) location.tags = Object.freeze([...new Set([...(loc.tags || []), ...(old.tags || []), ...(overrides.tags || [])])]);
-  const { region, subRegion, tags } = readPhenologySiteTags(location);
-  location.siteTags = Object.freeze([...tags]);
+  const { region, tags } = readPhenologySiteTags(location);
   const dt = { ...snap.time, ...old.time, ...overrides.time };
   for (const key of ['periodId', 'month', 'seasonIndex', 'season', 'totalSlots']) dt[key] = overrides[key] ?? overrides.time?.[key] ?? old[key] ?? dt[key];
   if (dt.seasonIndex == null && dt.month >= 1 && dt.month <= 12) dt.seasonIndex = Math.floor((dt.month - 1) / 3);
@@ -155,23 +236,32 @@ function buildStandardEnvironment(input = {}, overrides = {}) {
   const hasDisaster = Boolean(weather.kind === 'disaster' || specialKind === 'disaster' || (overrides.hasDisaster ?? old.hasDisaster ?? (!subRow && row?.hasDisaster)));
   const intensity = readEnvironmentIntensity(weather, axes);
   const recalculating = Object.keys(overrides).length > 0;
-  axes.safety = overrides.axes?.safety ?? (!recalculating ? old.axes?.safety ?? old.safety : null) ?? readEnvironmentSafety(location, tags, weather, hasDisaster);
+  const site = resolveSafetySite(location);
+  location.isOutdoor=!site.tags.has('indoor');
+  if(site.tags.has('city')) tags.add('city');
+  else {tags.delete('city');tags.delete('citySquare');}
+  location.siteTags = Object.freeze([...tags]);
+  const localSurpriseKind = overrides.localSurprise?.kind ?? overrides.localSurpriseKind ?? old.localSurprise?.kind ?? old.localSurpriseKind ?? snap.localSurprise?.kind ?? null;
+  const naturalSafety = stepSiteSafety({site,weather,hasDisaster,localKind:localSurpriseKind}).core;
+  const explicitSafety = overrides.axes?.safety ?? (!recalculating ? old.axes?.safety ?? old.safety : undefined);
+  const safetyViewDelta = Number.isFinite(explicitSafety) ? clampEnvAxis(explicitSafety)-naturalSafety : (old.safetyViewDelta ?? 0);
   axes.intensity = overrides.axes?.intensity ?? (!recalculating ? old.axes?.intensity ?? old.intensity : null) ?? intensity;
   const sky = { ...snap.celestial, ...old.celestial, ...overrides.celestial };
   const celestial = frozenEnvironmentCopy({ ...sky, eternalNight: Boolean(overrides.eternalNight ?? sky.eternalNight ?? old.eternalNight ?? snap.eternalNight),
     arcticWhiteNight: Boolean(sky.arcticWhiteNight ?? old.whiteNight), cometPeak: Boolean(sky.cometPeak), meteorPeak: Boolean(sky.meteorPeak),
     blueMoon: Object.freeze({ ...sky.blueMoon, manaTide: sky.blueMoon?.manaTide ?? old.manaTide, manaEbb: sky.blueMoon?.manaEbb ?? old.manaEbb }) });
   const period = celestial.eternalNight ? 'night' : weather.whiteNight || celestial.arcticWhiteNight ? 'noon' : time.periodId;
-  const ecology = habitatReadings(location, region, subRegion, weather, intensity, hasDisaster, period);
+  const ecology = habitatReadings(location, region, intensity, hasDisaster, period, site);
   const subWeathers = overrides.subRegionWeather || old.subRegionWeather || Object.fromEntries((row?.subRegions || []).filter(s => s.base).map(s => [s.id, s.base]));
   const subRegionWeather = Object.freeze(Object.fromEntries(Object.entries(subWeathers).map(([id, base]) => [id, readEnvironmentWeather(base)])));
   const anomalies = overrides.anomalies || old.anomalies;
-  return Object.freeze({ schemaVersion: 1, seed: old.seed ?? snap.seed ?? 'astaria-default', location: Object.freeze(location), time, axes: Object.freeze(axes),
+  return projectSiteSafety({ schemaVersion: 1, seed: old.seed ?? snap.seed ?? 'astaria-default', location: Object.freeze(location), time, axes: Object.freeze(axes), safetyViewDelta, timeSource:overrides.timeSource ?? old.timeSource ?? snap.timeSource,
+    timeProvisional:overrides.timeProvisional ?? old.timeProvisional ?? snap.timeProvisional,
     weather, ecology, subRegionWeather, celestial, hasDisaster, specialKind,
     anomalies: anomalies ? frozenEnvironmentCopy({ ...NO_ENV_ANOMALIES, ...anomalies }) : NO_ENV_ANOMALIES,
-    localSurpriseKind: overrides.localSurprise?.kind ?? overrides.localSurpriseKind ?? old.localSurprise?.kind ?? old.localSurpriseKind ?? snap.localSurprise?.kind ?? null,
+    localSurpriseKind,
     droughtWarn: Boolean(old.droughtWarn ?? row?.droughtWarn),
-    forecastNextKind: (old.forecastNext || snap.forecastNext || row?.forecastNext)?.[0]?.weather?.kind || old.forecastNextKind || '' });
+    forecastNextKind: (old.forecastNext || snap.forecastNext || row?.forecastNext)?.[0]?.weather?.kind || old.forecastNextKind || '' }, Number.isFinite(explicitSafety) ? explicitSafety : naturalSafety+safetyViewDelta);
 }
 
 // Earlier live snapshots used the v1 marker before ecology existed. Complete live/compact views
@@ -187,11 +277,14 @@ function environmentOf(input) { return normalizeEnvironmentView(input); }
 
 const FALLBACK_ATMOSPHERE_VIEW = Object.freeze({ windSpeed: 0 });
 function buildBlackboardBase({ snapshot = {}, history = [], extensions = null } = {}) {
-  const environment = normalizeEnvironmentView(snapshot);
+  const raw = normalizeEnvironmentView(snapshot);
+  const safety = Number.isSafeInteger(snapshot.msgId) ? resolveTurnSafety(raw,history,snapshot.msgId) : {view:raw};
+  const environment = safety.view;
   const totalSlots = Number(environment.time?.totalSlots ?? snapshot.time?.totalSlots ?? 0);
   const effects = [];
-  const allowedAxes=new Set(['axis.temperature','axis.moisture','axis.mana','axis.safety','axis.intensity','ecology.vitality','ecology.humanActivity','atmosphere.windSpeed','slot.heat','slot.cold','slot.drought','slot.mana','slot.imbalance']);
+  const allowedAxes=new Set(['axis.temperature','axis.moisture','axis.mana','axis.intensity','ecology.vitality','ecology.humanActivity','atmosphere.windSpeed','slot.heat','slot.cold','slot.drought','slot.mana','slot.imbalance']);
   for (const floor of Array.isArray(history) ? history : []) {
+    if (Number.isSafeInteger(snapshot.msgId) && !(floor?.msgId != null && Number(floor.msgId) < snapshot.msgId)) continue;
     for (const effect of Array.isArray(floor?.crossTickEffects) ? floor.crossTickEffects : []) {
       const expiresAt = Number(effect?.expiresAt);
       if (Number.isFinite(expiresAt) && expiresAt >= totalSlots && allowedAxes.has(effect.axis) && Number.isFinite(effect.offset)) effects.push(effect);
@@ -201,7 +294,7 @@ function buildBlackboardBase({ snapshot = {}, history = [], extensions = null } 
   const offsets = Object.create(null);
   for (const effect of activeCrossTickEffects) offsets[effect.axis] = (offsets[effect.axis] || 0) + Number(effect.offset);
   const axes = { ...environment.axes };
-  for (const axis of ['temperature','moisture','mana','safety','intensity']) if (Number.isFinite(offsets[`axis.${axis}`])) axes[axis] = clampEnvAxis(axes[axis] + offsets[`axis.${axis}`]);
+  for (const axis of ['temperature','moisture','mana','intensity']) if (Number.isFinite(offsets[`axis.${axis}`])) axes[axis] = clampEnvAxis(axes[axis] + offsets[`axis.${axis}`]);
   const ecology = { ...environment.ecology,
     vitality:Number.isFinite(Number(environment.ecology?.vitality))?clampEnvAxis(Number(environment.ecology.vitality)):50,
     humanActivity:Number.isFinite(Number(environment.ecology?.humanActivity))?clampEnvAxis(Number(environment.ecology.humanActivity)):50 };
@@ -217,12 +310,12 @@ function buildBlackboardBase({ snapshot = {}, history = [], extensions = null } 
   const humanActivity = Number.isFinite(Number(environment.ecology?.humanActivity)) ? clampEnvAxis(Number(environment.ecology.humanActivity)) : 50;
   const windSpeed = Number.isFinite(Number(environment.atmosphere?.windSpeed)) ? Math.max(0,Math.min(10,Number(environment.atmosphere.windSpeed))) : FALLBACK_ATMOSPHERE_VIEW.windSpeed;
   const prevPhenomena = [...new Set((Array.isArray(history)?history:[]).filter(row=>Number(row?.msgId)<Number(snapshot.msgId??Infinity)).slice(-3).flatMap(row=>row.phenomenaPicked||[]))];
-  return Object.freeze({ base:Object.freeze({environment:projected,pressure}), ecology:Object.freeze({vitality,humanActivity}), atmosphere:Object.freeze({windSpeed}),
+  return Object.freeze({ safetyState:safety.state, base:Object.freeze({environment:projected,pressure}), ecology:Object.freeze({vitality,humanActivity}), atmosphere:Object.freeze({windSpeed}),
     activeCrossTickEffects:Object.freeze(activeCrossTickEffects.map(effect=>Object.freeze({ ...effect }))), prevPhenomena:Object.freeze(prevPhenomena) });
 }
 function projectLegacyEnvView(blackboard) {
   const source=blackboard?.base?.environment || {};
-  return frozenEnvironmentCopy(Object.fromEntries(['axes','ecology','weather','location','time','celestial','hasDisaster','extraAxes'].filter(key=>source[key]!==undefined).map(key=>[key,source[key]])));
+  return frozenEnvironmentCopy(Object.fromEntries(['axes','ecology','weather','location','time','timeSource','timeProvisional','celestial','hasDisaster','extraAxes'].filter(key=>source[key]!==undefined).map(key=>[key,source[key]])));
 }
 
 function environmentSeasonIndex(time) {
@@ -555,6 +648,7 @@ function buildSubRegionLocInfo(reg, sr, baseLocInfo) {
   const isArcticSpot = reg.id === 'exile_frozen' || Boolean(reg.whiteNightAreas && sr.keywords.some(k => reg.whiteNightAreas.includes(k)));
   return {
     raw: baseRaw,
+    safetyRaw: isHere ? baseRaw : `${reg.name}-${sr.name}`,
     regionId: reg.id,
     region: reg,
     subRegionId: sr.id,
@@ -690,8 +784,9 @@ function computeRawSubRegion(seed, reg, sr, parsed, eternalNight, regBias, locIn
   return { id: sr.id, axes, srLoc, srCel, rawBase, physicalTemp: environmentCelsius({ temperature: axes.effectiveTemp }, srLoc, parsed), combinedBias };
 }
 
-function computeRawContinentalEnvironment({ seed = 'astaria-default', worldTime, worldLocation, time, location, statData, eternalOverride, mageBias, extension } = {}) {
-  const parsed = time || parseWorldTime(worldTime) || parseWorldTime('复兴纪元488年-3月-15日-星期一-14:00');
+function computeRawContinentalEnvironment({ seed = 'astaria-default', worldTime, worldLocation, time, timeSource, timeProvisional, location, statData, eternalOverride, mageBias, extension } = {}) {
+  const timing=time?{time,timeSource,timeProvisional}:resolveOpeningTime({seed,worldTime:worldTime ?? statData?.世界?.时间});
+  const parsed=timing.time;
   const loc = location || resolveLocation(worldLocation);
   const eternalNight = detectEternalNight(statData, eternalOverride);
   const regions = {};
@@ -704,7 +799,7 @@ function computeRawContinentalEnvironment({ seed = 'astaria-default', worldTime,
     const droughtWarn = !eternalNight && ['beast_steppe','augustium','sahra'].includes(region.id) && parsed.month >= 4 && parsed.month <= 9 && row.axes.effectiveTemp >= 72 && row.axes.effectiveMoist <= 22;
     regions[region.id] = { id: region.id, axes: row.axes, physicalTemp: row.physicalTemp, base: row.rawBase, subRegions: subs, schedule, droughtWarn };
   }
-  return frozenEnvironmentCopy({ seed, time: parsed, location: loc, celestial: getCelestialState(parsed, { isArctic: loc.isArcticSpot, eternalNight }), regions });
+  return frozenEnvironmentCopy({ seed, ...timing, location: loc, celestial: getCelestialState(parsed, { isArctic: loc.isArcticSpot, eternalNight }), regions });
 }
 
 function sealStandardEnvironmentView(raw, patches = []) {
@@ -716,15 +811,15 @@ function sealStandardEnvironmentView(raw, patches = []) {
     if (patch.subRegionWeatherOverrides) overrides.subRegionWeather = { ...view.subRegionWeather, ...patch.subRegionWeatherOverrides };
     for (const key of ['hasDisaster', 'specialKind', 'localSurpriseKind']) if (Object.hasOwn(patch, key)) overrides[key] = patch[key];
     if (Object.keys(overrides).length) view = buildStandardEnvironment(view, overrides);
-    const axes = { ...view.axes }, ecology = { ...view.ecology };
-    if (Number.isFinite(patch.safetyDelta)) axes.safety = clampEnvAxis(axes.safety + patch.safetyDelta);
-    if (Number.isFinite(patch.habitatSafetyDelta)) ecology.habitatSafety = clampEnvAxis(ecology.habitatSafety + patch.habitatSafetyDelta);
-    if (['city','wild','sanctuary'].includes(patch.gateModeOverride)) ecology.gateMode = patch.gateModeOverride;
-    view = frozenEnvironmentCopy({ ...view, axes, ecology });
+    if (Number.isFinite(patch.safetyDelta)) {
+      const safetyViewDelta = Math.max(-100,Math.min(100,(view.safetyViewDelta ?? 0) + patch.safetyDelta));
+      const core=stepSiteSafety({site:resolveSafetySite(view.location),weather:view.weather,hasDisaster:view.hasDisaster,localKind:view.localSurpriseKind}).core;
+      view = projectSiteSafety({...view,safetyViewDelta},core+safetyViewDelta);
+    }
   }
   return view;
 }
 
 module.exports = { environmentCelsius, computeRawContinentalEnvironment, sealStandardEnvironmentView, clamp, axisTier, dateFromTotalSlots, simulateRegionAxes, pickBaseWeather, detectEternalNight, buildSubRegionLocInfo, buildRegionSchedule, computeRawSubRegion, createEnvironmentExtensionRegistry, buildStandardEnvironment, normalizeEnvironmentView, environmentOf, environmentSeasonIndex, buildBlackboardBase, projectLegacyEnvView, FALLBACK_ATMOSPHERE_VIEW,
-  readEnvironmentTime, readEnvironmentWeather, readEnvironmentAxes, phenologyShelterBase, readPhenologySiteTags,
-  readEnvironmentSafety, readEnvironmentIntensity, ENVIRONMENT_WEATHER_SEVERITY, CLIMATE_FAMILY_BY_TYPE, projectPhysicalTempC };
+  readEnvironmentTime, readEnvironmentWeather, readEnvironmentAxes, readPhenologySiteTags,
+  readEnvironmentSafety, resolveSafetySite, stepSiteSafety, projectSiteSafety, resolveTurnSafety, readEnvironmentIntensity, ENVIRONMENT_WEATHER_SEVERITY, CLIMATE_FAMILY_BY_TYPE, projectPhysicalTempC };

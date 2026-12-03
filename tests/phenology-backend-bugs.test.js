@@ -9,7 +9,7 @@ const directorBoundary = '现象仅提供客观环境氛围与背景动向，勿
 const book = require('../worldbooks/[DLC][现象][世界现象].json');
 const entries = parsePhenomenaEntries(book);
 const byUid = uid => entries.find(e=>book.entries[uid].comment.endsWith(`[${e.name}]`));
-const snapshot = computeWorldWeather({seed:'regression',worldLocation:'诺斯加德-白港'});
+const snapshot = computeWorldWeather({seed:'regression',worldTime:'复兴纪元488年-3月-15日-星期一-14:00',worldLocation:'诺斯加德-白港'});
 const studio = host => createAuthoringRegistry(host,()=>{},()=>snapshot,()=>null);
 
 test('new non-weather entries use the same selective policy as weather; key and strategy agree',()=>{
@@ -133,21 +133,22 @@ test('severity controls rarity, not the weather or the author’s pressure stage
 });
 
 test('real outdoor good phenomena tolerate low shelter only while conditions stay calm',()=>{
-  const {buildStandardEnvironment,buildSubRegionLocInfo,phenologyShelterBase}=require('../src/envKernel');
+  const {buildStandardEnvironment,buildSubRegionLocInfo}=require('../src/envKernel');
   const region=REGIONS.find(r=>r.id==='augustium');
-  for(const [id,shelter] of [['augustium_redhill',48],['augustium_chiyuan',40]]){
+  for(const [id,equilibrium] of [['augustium_redhill',80],['augustium_chiyuan',71]]){
     const loc=buildSubRegionLocInfo(region,SUBREGION_BY_ID[id]);
     const build=(kind='clear', overrides={})=>buildStandardEnvironment({location:loc,time:{month:8},base:{kind},...overrides});
     const good=build();const tags=new Set(good.location.siteTags);
-    assert.equal(phenologyShelterBase(good.location,tags),shelter);
+    assert.equal(good.ecology.safetyEquilibrium,equilibrium);
     for(const [name,slots] of [['麦浪成金',{heat:40}],['林间露蜜',{mana:40}],['晒药的好时节',{drought:70}]]){
       const e=entries.find(e=>e.name===name);
       const run=(view,levels=slots)=>evaluatePhenomenaRule(e,{view,location:view.location,tags,season:2},levels);
       assert.equal(run(good).active,true,`${name}/${id} on a calm day`);
       for(const view of [build('storm'),build('storm',{axes:{safety:90,intensity:25}}),build('disaster'),build('clear',{hasDisaster:true}),
-        build('clear',{axes:{intensity:80}}),build('clear',{axes:{safety:shelter-10.01}}),
+        build('clear',{axes:{intensity:80}}),build('clear',{axes:{safety:57.99}}),
         build('clear',{location:{...loc,isOutdoor:false},axes:{safety:57.99}})])assert.equal(run(view).siteMatches,false,`${name}/${id} under ${JSON.stringify(view.axes)}`);
-      assert.equal(run(build('clear',{axes:{safety:shelter-10,intensity:64.99}}),{...slots,imbalance:72}).siteMatches,true);
+      assert.equal(run(build('clear',{axes:{safety:58,intensity:64.99}}),{...slots,imbalance:72}).siteMatches,true);
+      assert.equal(run(build('clear',{axes:{safety:58,intensity:65}}),slots).siteMatches,false);
       assert.equal(run(good,{...slots,imbalance:73}).siteMatches,false);
     }
   }

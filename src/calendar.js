@@ -1,6 +1,10 @@
 // Astaria 360-day calendar & celestial rhythm calculator
 // Pure module: works identically in Node tests and TavernHelper browser bundle.
 
+const { rand01 } = require('./poolKernel');
+
+const CALENDAR_OPENING_HOURS = {清晨:7,上午:9,正午:12,午间:13,下午:15,傍晚:18,黄昏:18,夜晚:21,深夜:23,子夜:0};
+const CALENDAR_OPENING_SEASONS = [ ['春','春季','初春'],['夏','夏季','盛夏'],['秋','秋季','金秋','深秋'],['冬','冬季','寒冬','隆冬'] ];
 const SEASONS = ['初春', '初春', '初春', '盛夏', '盛夏', '盛夏', '金秋', '金秋', '金秋', '寒冬', '寒冬', '寒冬'];
 const MONTH_NAMES = [
   '苏醒之月', '新芽之月', '风信之月',
@@ -51,18 +55,36 @@ function periodIndex(periodId) {
 function parseWorldTime(raw) {
   const str = String(raw || '').trim();
   if (!str) return null;
-  const m = /^(.*?)纪元\s*(\d+)年-(\d{1,2})月-(\d{1,2})日-星期([一二三四五六日天])-(\d{1,2})[:：](\d{2})$/.exec(str);
-  if (!m) return null;
-
-  const era = m[1].trim() || '复兴';
-  const year = Number(m[2]);
-  const month = Number(m[3]);
-  const rawDay = Number(m[4]);
-  const weekdayChar = m[5] === '天' ? '日' : m[5];
-  const hour = Number(m[6]);
-  const minute = Number(m[7]);
-
-  if (![year, month, rawDay, hour, minute].every(Number.isFinite)) return null;
+  let body=str;
+  while(/[)）]$/.test(body)) {
+    const closers=[];
+    let start=-1;
+    for(let i=body.length-1;i>=0;i--) {
+      const c=body[i];
+      if(c===')'||c==='）')closers.push(c);
+      else if(c==='('||c==='（') {
+        if(closers.pop()!==(c==='('?')':'）'))return null;
+        if(!closers.length){start=i;break;}
+      }
+    }
+    if(start<0)return null;
+    body=body.slice(0,start).trimEnd();
+  }
+  const eraMatch=/^([\p{Script=Han}A-Za-z]{1,8})纪元\s*/u.exec(body);
+  const era=eraMatch?.[1] || '复兴';
+  if(eraMatch)body=body.slice(eraMatch[0].length);
+  const chinese=/^(?:(\d+)\s*年\s*(?:[-/.·]\s*)?)?(\d{1,2})\s*月\s*(?:[-/.·]\s*)?(\d{1,2})\s*日/.exec(body);
+  const digits=!chinese&&/^(\d+)(?:\s*([-/.·])\s*(\d{1,2})\s*\2\s*(\d{1,2})|\s+(\d{1,2})\s+(\d{1,2}))(?!\d)/.exec(body);
+  if(!chinese&&!digits)return null;
+  const year=Number(chinese?chinese[1]||488:digits[1]);
+  const month=Number(chinese?chinese[2]:digits[3]||digits[5]);
+  const rawDay=Number(chinese?chinese[3]:digits[4]||digits[6]);
+  const tail=body.slice((chinese||digits)[0].length);
+  const clock=/^\s*(?:[-/.·]\s*)?(?:(?:星期|周)([一二三四五六日天])\s*(?:[-/.·]\s*)?)?(?:(\d{1,2})[:：](\d{2})|(清晨|上午|正午|午间|下午|傍晚|黄昏|夜晚|深夜|子夜))?$/.exec(tail);
+  if(!clock||/[\-/.·]\s*$/.test(tail))return null;
+  const hour=clock[2]!=null?Number(clock[2]):CALENDAR_OPENING_HOURS[clock[4]]??13;
+  const minute=Number(clock[3]||0);
+  if(!Number.isSafeInteger(year)||year<1)return null;
   if (month < 1 || month > 12 || rawDay < 1 || rawDay > 31 || hour < 0 || hour > 23 || minute < 0 || minute > 59) {
     return null;
   }
@@ -74,6 +96,8 @@ function parseWorldTime(raw) {
   const periodId = periodFromHour(hour);
   const pIdx = periodIndex(periodId);
   const totalSlots = totalDays * 4 + pIdx;
+  if(!Number.isSafeInteger(totalSlots))return null;
+  const weekdayChar=clock[1]==='天'?'日':clock[1]||WEEKDAYS[totalDays % 7];
 
   return {
     raw: str,
@@ -97,6 +121,26 @@ function parseWorldTime(raw) {
     totalDays,
     totalSlots
   };
+}
+
+function deriveSeededOpeningTime(seed, seasonHint) {
+  const u=key=>rand01(`opening:v1|${String(seed || 'astaria-default')}|${key}`);
+  const season=CALENDAR_OPENING_SEASONS.findIndex(names=>names.includes(seasonHint));
+  const month=Number.isInteger(seasonHint)&&seasonHint>=1&&seasonHint<=12?seasonHint:season>=0?1+season*3+Math.floor(u('month')*3):1+Math.floor(u('month')*12);
+  const p=u('period');
+  const time=p<.35?'08:00':p<.65?'13:00':p<.85?'17:30':'20:30';
+  return parseWorldTime(`复兴纪元488年-${month}月-${1+Math.floor(u('day')*30)}日-${time}`);
+}
+
+function resolveOpeningTime({seed,worldTime,statTime,hint,confirmed} = {}) {
+  const fromStat=statTime ?? parseWorldTime(worldTime);
+  if(fromStat)return {time:fromStat,timeSource:'stat-data',timeProvisional:false};
+  if(confirmed?.time&&confirmed.timeProvisional!==true&&confirmed.timeSource!=='seed-fallback')return {
+    time:confirmed.time,timeSource:confirmed.timeSource,timeProvisional:confirmed.timeProvisional
+  };
+  if(hint?.time)return {time:hint.time,timeSource:'chat-hint',timeProvisional:false};
+  const seasonHint=hint?.month ?? hint?.season;
+  return {time:deriveSeededOpeningTime(seed,seasonHint),timeSource:seasonHint==null?'seed-fallback':'chat-hint',timeProvisional:true};
 }
 
 /**
@@ -260,7 +304,7 @@ function getCelestialState(parsed, opts) {
   };
 }
 
-module.exports = {
+module.exports = { deriveSeededOpeningTime, resolveOpeningTime,
   SEASONS,
   MONTH_NAMES,
   WEEKDAYS,

@@ -50,6 +50,47 @@ const PHENO_DEFAULT_WEIGHT_BY_SEVERITY = {
   '极端剧烈': 0.08,
   '极度剧烈': 0.08
 };
+const PHENO_SAFETY_PRESETS = [
+  ['unbounded', '不限', '', ''],
+  ['calm', '安稳 ≥65', '65', ''],
+  ['ok', '尚可 ≥50', '50', ''],
+  ['unrest', '动荡 ≤55', '', '55'],
+  ['danger', '高危 ≤40', '', '40']
+];
+
+function phenoExtractTextSafetyBounds(text) {
+  const raw = String(text || '').trim();
+  const bounds = { min: '', max: '' };
+  if (!raw || raw === '不限') return bounds;
+  const bands = { '安稳': ['min', '65'], '尚可': ['min', '50'], '动荡': ['max', '55'], '高危': ['max', '40'] };
+  const bandMatch = /^(安稳|尚可|动荡|高危)(?:\s*[（(]([^）)]+)[）)])?$/.exec(raw);
+  if (bandMatch && bands[bandMatch[1]]) {
+    const [k, v] = bands[bandMatch[1]];
+    bounds[k] = v;
+    return bounds;
+  }
+  const cmpMatch = /^(>=|<=|≥|≤)\s*([+-]?\d+(?:\.\d+)?)$/.exec(raw);
+  if (cmpMatch) {
+    const isMin = cmpMatch[1] === '>=' || cmpMatch[1] === '≥';
+    bounds[isMin ? 'min' : 'max'] = String(Number(cmpMatch[2]));
+    return bounds;
+  }
+  const intervalMatch = /^[\[［]\s*([+-]?\d+(?:\.\d+)?)\s*[,，]\s*([+-]?\d+(?:\.\d+)?)\s*[\]］]$/.exec(raw);
+  if (intervalMatch) {
+    bounds.min = String(Number(intervalMatch[1]));
+    bounds.max = String(Number(intervalMatch[2]));
+  }
+  return bounds;
+}
+
+function phenoFormatSafetyFieldText(minVal, maxVal) {
+  const hasMin = minVal !== '' && minVal != null && Number.isFinite(Number(minVal));
+  const hasMax = maxVal !== '' && maxVal != null && Number.isFinite(Number(maxVal));
+  if (!hasMin && !hasMax) return '';
+  if (hasMin && hasMax) return `[${Number(minVal)}, ${Number(maxVal)}]`;
+  if (hasMin) return `≥ ${Number(minVal)}`;
+  return `≤ ${Number(maxVal)}`;
+}
 
 function createDefaultPhenologyRuleUi() {
   return {
@@ -60,7 +101,13 @@ function createDefaultPhenologyRuleUi() {
       mana: { enabled: false, min: 0, max: 45 },
       imbalance: { enabled: false, min: 0, max: 45 }
     },
-    weight: ''
+    weight: '',
+    safetyMin: '',
+    safetyMax: '',
+    hadSafetyField: false,
+    hadConditionSafety: false,
+    hadExplicitSafetyMin: false,
+    hadExplicitSafetyMax: false
   };
 }
 
@@ -87,8 +134,13 @@ function createPhenologyStudioPlugin(deps) {
       }
     });
     if (pf._ruleUi.weight == null) pf._ruleUi.weight = '';
+    if (pf._ruleUi.safetyMin == null) pf._ruleUi.safetyMin = '';
+    if (pf._ruleUi.safetyMax == null) pf._ruleUi.safetyMax = '';
     if (!pf._preservedRuleBase || typeof pf._preservedRuleBase !== 'object') {
       pf._preservedRuleBase = {};
+    }
+    if (!pf._preservedExtraFields || typeof pf._preservedExtraFields !== 'object') {
+      pf._preservedExtraFields = {};
     }
     return pf._ruleUi;
   }
@@ -156,10 +208,21 @@ function createPhenologyStudioPlugin(deps) {
       hook: '',
       statusMsg: '',
       _ruleUi: createDefaultPhenologyRuleUi(),
-      _preservedRuleBase: {}
+      _preservedRuleBase: {},
+      _preservedExtraFields: {}
     };
     seedPhenoRuleSlotsFromQuickChips(pf, false);
     return pf;
+  }
+
+  function resolveSnapshotDefaultSafety() {
+    const UI = getUI();
+    const opts = getOpts();
+    const snap = UI.snapshot || (opts.api?.environment?.getCurrentSnapshot ? opts.api.environment.getCurrentSnapshot() : null);
+    const s = snap && snap.environment && snap.environment.axes ? snap.environment.axes.safety : undefined;
+    return (s !== undefined && s !== null && s !== '' && Number.isFinite(Number(s)))
+      ? Math.max(0, Math.min(100, Math.round(Number(s))))
+      : undefined;
   }
 
   function ensureDraft() {
@@ -168,6 +231,10 @@ function createPhenologyStudioPlugin(deps) {
     ensurePhenologyRuleUi(UI.devPhenologyForm);
     if (!UI.devPhenoSimSlots) {
       UI.devPhenoSimSlots = { heat: 52, cold: 30, drought: 25, mana: 55, imbalance: 20 };
+    }
+    if (UI.devPhenoSimSafety === undefined) {
+      const snapS = resolveSnapshotDefaultSafety();
+      if (snapS !== undefined) UI.devPhenoSimSafety = snapS;
     }
     return UI.devPhenologyForm;
   }
@@ -179,6 +246,8 @@ function createPhenologyStudioPlugin(deps) {
       : {};
     delete base.slotGates;
     delete base.weight;
+    delete base.safetyMin;
+    delete base.safetyMax;
 
     const slotGates = [];
     PHENO_STUDIO_SLOTS.forEach(([slotId]) => {
@@ -211,6 +280,22 @@ function createPhenologyStudioPlugin(deps) {
       base.weight = numW;
     }
 
+    const rawSMin = String(r.safetyMin != null ? r.safetyMin : '').trim();
+    const rawSMax = String(r.safetyMax != null ? r.safetyMax : '').trim();
+    const hasSMin = rawSMin !== '' && Number.isFinite(Number(rawSMin));
+    const hasSMax = rawSMax !== '' && Number.isFinite(Number(rawSMax));
+
+    // Only write safetyMin/safetyMax into <%# astaria-phenology-rules:v1 %> when structured rules are active
+    // or the entry originally carried explicit structured safety bounds (keeps pure-text cards free of workshop meta)
+    const hasOtherRuleKeys = Object.keys(base).length > 0;
+    const shouldWriteStructuredSafety = Boolean(hasOtherRuleKeys || r.hadExplicitSafetyMin || r.hadExplicitSafetyMax);
+    if (shouldWriteStructuredSafety) {
+      if (hasSMin) base.safetyMin = Number(rawSMin);
+      else if (r.hadExplicitSafetyMin && (r.hadSafetyField || r.hadConditionSafety)) base.safetyMin = null;
+      if (hasSMax) base.safetyMax = Number(rawSMax);
+      else if (r.hadExplicitSafetyMax && (r.hadSafetyField || r.hadConditionSafety)) base.safetyMax = null;
+    }
+
     return Object.keys(base).length > 0 ? base : undefined;
   }
 
@@ -235,9 +320,16 @@ function createPhenologyStudioPlugin(deps) {
       ? `主趋势：${mainSlot} / 副趋势：${secTrend}`
       : `主趋势：${mainSlot}`;
 
+    const r = ensurePhenologyRuleUi(pf);
+    const extra = (pf._preservedExtraFields && typeof pf._preservedExtraFields === 'object')
+      ? pf._preservedExtraFields
+      : {};
     const fields = {};
     if (noteText) {
       fields[noteKey] = noteText;
+    }
+    if (extra['现象归卷']) {
+      fields['现象归卷'] = extra['现象归卷'];
     }
     fields['现象分类'] = valenceNormMap[pf.valence] || pf.valence || '中性';
     fields['显现时机'] = stageLabel;
@@ -246,8 +338,23 @@ function createPhenologyStudioPlugin(deps) {
     fields['适用大区'] = regionText;
     fields['适用子区'] = subRegsText || '适用大区全境';
     fields['时令倾向'] = String(pf.seasonCustomText || pf.season || '全年').trim();
+    if (extra['出现条件']) {
+      const rawCond = String(extra['出现条件']).trim();
+      const hasSafetyEdited = r.safetyMin !== '' || r.safetyMax !== '' || r.hadSafetyField || r.hadConditionSafety;
+      const cleanedCond = hasSafetyEdited
+        ? rawCond.split(/[，,；;]/).map(s => s.trim()).filter(s => s && !/^安全度\s*[:：]/.test(s)).join('，')
+        : rawCond;
+      if (cleanedCond) fields['出现条件'] = cleanedCond;
+    }
+    const safetyFieldTxt = phenoFormatSafetyFieldText(r.safetyMin, r.safetyMax);
+    if (safetyFieldTxt) {
+      fields['安全度'] = safetyFieldTxt;
+    }
     fields['景象'] = String(pf.scene || '').trim() || (forEval ? '微光浮尘在风口缓缓盘旋，草叶凝出细碎露珠。' : '');
     fields['叙事钩子'] = String(pf.hook || '').trim();
+    if (extra['跨槽改写']) {
+      fields['跨槽改写'] = extra['跨槽改写'];
+    }
     const out = {
       bookMode: pf.bookMode,
       targetBook: pf.targetBook,
@@ -290,6 +397,7 @@ function createPhenologyStudioPlugin(deps) {
     pf.hook = '';
     pf._ruleUi = createDefaultPhenologyRuleUi();
     pf._preservedRuleBase = {};
+    pf._preservedExtraFields = {};
 
     const rawBody = entry.body || entry.content || '';
     const dossier = rawBody
@@ -441,11 +549,43 @@ function createPhenologyStudioPlugin(deps) {
       : (readAstariaRuleBlock(rawFullContent, 'phenology-rules') || {});
     const preservedBase = {};
     Object.keys(explicitRule).forEach(k => {
-      if (k !== 'slotGates' && k !== 'weight') {
+      if (k !== 'slotGates' && k !== 'weight' && k !== 'safetyMin' && k !== 'safetyMax') {
         preservedBase[k] = explicitRule[k];
       }
     });
     pf._preservedRuleBase = preservedBase;
+
+    const preservedExtra = {};
+    ['现象归卷', '出现条件', '跨槽改写'].forEach(key => {
+      if (fd[key] != null && String(fd[key]).trim() !== '') {
+        preservedExtra[key] = String(fd[key]).trim();
+      }
+    });
+    if (!preservedExtra['现象归卷'] && entry.volume) preservedExtra['现象归卷'] = String(entry.volume).trim();
+    if (!preservedExtra['跨槽改写'] && entry.aftermath) preservedExtra['跨槽改写'] = String(entry.aftermath).trim();
+    pf._preservedExtraFields = preservedExtra;
+
+    // Hydrate explicit safety bounds (from text field 安全度 / 出现条件 安全度:... and explicitRule.safetyMin/safetyMax)
+    const rawSafetyField = String(fd['安全度'] || '').trim();
+    const rawCondField = String(fd['出现条件'] || '').trim();
+    const condSafetyClause = rawCondField
+      ? rawCondField.split(/[，,；;]/).map(s => s.trim()).find(c => /^安全度\s*[:：]/.test(c))
+      : '';
+    const condSafetyText = condSafetyClause ? condSafetyClause.replace(/^安全度\s*[:：]\s*/, '').trim() : '';
+    const textSafetyBounds = phenoExtractTextSafetyBounds(rawSafetyField || condSafetyText);
+    pf._ruleUi.hadSafetyField = Boolean(rawSafetyField);
+    pf._ruleUi.hadConditionSafety = Boolean(condSafetyText);
+    pf._ruleUi.hadExplicitSafetyMin = Object.prototype.hasOwnProperty.call(explicitRule, 'safetyMin');
+    pf._ruleUi.hadExplicitSafetyMax = Object.prototype.hasOwnProperty.call(explicitRule, 'safetyMax');
+    pf._ruleUi.safetyMin = textSafetyBounds.min;
+    pf._ruleUi.safetyMax = textSafetyBounds.max;
+
+    if (Object.prototype.hasOwnProperty.call(explicitRule, 'safetyMin')) {
+      pf._ruleUi.safetyMin = explicitRule.safetyMin == null ? '' : String(explicitRule.safetyMin);
+    }
+    if (Object.prototype.hasOwnProperty.call(explicitRule, 'safetyMax')) {
+      pf._ruleUi.safetyMax = explicitRule.safetyMax == null ? '' : String(explicitRule.safetyMax);
+    }
 
     if (Array.isArray(explicitRule.slotGates) && explicitRule.slotGates.length > 0) {
       PHENO_STUDIO_SLOTS.forEach(([sid]) => {
@@ -552,8 +692,14 @@ function createPhenologyStudioPlugin(deps) {
       </div>`;
     }).join('');
 
+    const safetyTextPreview = phenoFormatSafetyFieldText(r.safetyMin, r.safetyMax) || '不限（未声明硬门）';
+    const safetyPresetChipsHtml = PHENO_SAFETY_PRESETS.map(([pid, plbl, pMin, pMax]) => {
+      const isMatch = String(r.safetyMin || '') === pMin && String(r.safetyMax || '') === pMax;
+      return `<button type="button" class="aw-chip ${isMatch ? 'aw-chip--on' : ''}" data-aw-dev-p-safety-preset="${esc(pid)}">${esc(plbl)}</button>`;
+    }).join('');
+
     return `<details class="aw-dev-rule-box" data-aw-dev-p-rulebox="1"${isOpen ? ' open' : ''}>
-      <summary>⚙ 显式五槽门控与单卡权重（实时同步写入 &lt;%# astaria-phenology-rules:v1 %&gt;）</summary>
+      <summary>⚙ 显式五槽门控、安全度门槛与单卡权重（实时同步写入 &lt;%# astaria-phenology-rules:v1 %&gt;）</summary>
       <div class="aw-dev-rule-body">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
           <span class="aw-note-muted" data-aw-dev-p-rule-mode="1">${esc(modeText)}</span>
@@ -563,6 +709,23 @@ function createPhenologyStudioPlugin(deps) {
           </div>
         </div>
         <div class="aw-dev-range-grid" data-aw-dev-p-gate-grid="1">${rowsHtml}</div>
+        <div class="aw-dev-row" style="margin-top:4px;padding:7px 9px;border:1px dashed rgba(139,115,85,0.34);border-radius:7px;background:rgba(139,115,85,0.05)" data-aw-dev-p-safety-box="1">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:4px">
+            <label style="margin:0;font-weight:700">🛡 环境治安门槛 · 安全度门控（闭区间 0..100，独立于五槽蓄压）</label>
+            <span class="aw-tag-pill" data-aw-dev-p-safety-badge="1">当前门槛：${esc(safetyTextPreview)}</span>
+          </div>
+          <div class="aw-chip-row" style="margin-bottom:5px">${safetyPresetChipsHtml}</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:center">
+            <div style="display:flex;align-items:center;gap:6px;font-size:11px">
+              <span style="flex-shrink:0">下限 safetyMin (≥)</span>
+              <input type="number" class="aw-dev-inp" min="0" max="100" step="1" placeholder="不限 (0..100)" value="${esc(String(r.safetyMin != null ? r.safetyMin : ''))}" data-aw-dev-p-safety-min="1">
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;font-size:11px">
+              <span style="flex-shrink:0">上限 safetyMax (≤)</span>
+              <input type="number" class="aw-dev-inp" min="0" max="100" step="1" placeholder="不限 (0..100)" value="${esc(String(r.safetyMax != null ? r.safetyMax : ''))}" data-aw-dev-p-safety-max="1">
+            </div>
+          </div>
+        </div>
         <div class="aw-dev-row" style="margin-top:2px">
           <label>单卡基础权重 weight（可选，写入 rule.weight；留空按现象烈度默认底权结算）</label>
           <div style="display:grid;grid-template-columns:150px 1fr;gap:8px;align-items:center">
@@ -620,12 +783,37 @@ function createPhenologyStudioPlugin(deps) {
         wInp.value = String(r.weight || '');
       }
     }
+    const sMinInp = formDiv.querySelector('[data-aw-dev-p-safety-min="1"]');
+    if (sMinInp && sMinInp !== activeControl && sMinInp.value !== String(r.safetyMin != null ? r.safetyMin : '')) {
+      sMinInp.value = String(r.safetyMin != null ? r.safetyMin : '');
+    }
+    const sMaxInp = formDiv.querySelector('[data-aw-dev-p-safety-max="1"]');
+    if (sMaxInp && sMaxInp !== activeControl && sMaxInp.value !== String(r.safetyMax != null ? r.safetyMax : '')) {
+      sMaxInp.value = String(r.safetyMax != null ? r.safetyMax : '');
+    }
+    const sBadge = formDiv.querySelector('[data-aw-dev-p-safety-badge="1"]');
+    if (sBadge) {
+      const safetyTextPreview = phenoFormatSafetyFieldText(r.safetyMin, r.safetyMax) || '不限（未声明硬门）';
+      sBadge.textContent = `当前门槛：${safetyTextPreview}`;
+    }
+    if (typeof formDiv.querySelectorAll === 'function') {
+      formDiv.querySelectorAll('[data-aw-dev-p-safety-preset]').forEach(btn => {
+        const pid = btn.getAttribute('data-aw-dev-p-safety-preset');
+        const preset = PHENO_SAFETY_PRESETS.find(p => p[0] === pid);
+        if (!preset) return;
+        const isMatch = String(r.safetyMin || '') === preset[2] && String(r.safetyMax || '') === preset[3];
+        if (btn.classList) {
+          if (isMatch) btn.classList.add('aw-chip--on');
+          else btn.classList.remove('aw-chip--on');
+        }
+      });
+    }
   }
 
   function bindPhenologyRuleBoxEvents(formDiv, previewDiv, pf) {
     if (!formDiv || typeof formDiv.querySelector !== 'function') return;
     const UI = getUI();
-    const r = ensurePhenologyRuleUi(pf);
+    ensurePhenologyRuleUi(pf);
 
     const ruleBox = formDiv.querySelector('[data-aw-dev-p-rulebox="1"]');
     if (ruleBox && typeof ruleBox.addEventListener === 'function') {
@@ -648,19 +836,64 @@ function createPhenologyStudioPlugin(deps) {
     if (clearBtn) {
       clearBtn.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
+        const curR = ensurePhenologyRuleUi(pf);
         seedPhenoRuleSlotsFromQuickChips(pf, false);
-        r.weight = '';
+        curR.weight = '';
+        curR.safetyMin = '';
+        curR.safetyMax = '';
         syncPhenoRuleBoxDom(formDiv, pf, null);
         renderPreview(previewDiv, pf, true);
       };
     }
 
+    const sMinInp = formDiv.querySelector('[data-aw-dev-p-safety-min="1"]');
+    if (sMinInp) {
+      const onSMin = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        const curR = ensurePhenologyRuleUi(pf);
+        curR.safetyMin = String(sMinInp.value != null ? sMinInp.value : '').trim();
+        syncPhenoRuleBoxDom(formDiv, pf, sMinInp);
+        renderPreview(previewDiv, pf, true);
+      };
+      sMinInp.oninput = onSMin;
+      sMinInp.onchange = onSMin;
+    }
+
+    const sMaxInp = formDiv.querySelector('[data-aw-dev-p-safety-max="1"]');
+    if (sMaxInp) {
+      const onSMax = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        const curR = ensurePhenologyRuleUi(pf);
+        curR.safetyMax = String(sMaxInp.value != null ? sMaxInp.value : '').trim();
+        syncPhenoRuleBoxDom(formDiv, pf, sMaxInp);
+        renderPreview(previewDiv, pf, true);
+      };
+      sMaxInp.oninput = onSMax;
+      sMaxInp.onchange = onSMax;
+    }
+
+    if (typeof formDiv.querySelectorAll === 'function') {
+      formDiv.querySelectorAll('[data-aw-dev-p-safety-preset]').forEach(btn => {
+        btn.onclick = ev => {
+          if (ev && ev.stopPropagation) ev.stopPropagation();
+          const pid = btn.getAttribute('data-aw-dev-p-safety-preset');
+          const preset = PHENO_SAFETY_PRESETS.find(p => p[0] === pid);
+          if (!preset) return;
+          const curR = ensurePhenologyRuleUi(pf);
+          curR.safetyMin = preset[2];
+          curR.safetyMax = preset[3];
+          syncPhenoRuleBoxDom(formDiv, pf, null);
+          renderPreview(previewDiv, pf, true);
+        };
+      });
+    }
+
     PHENO_STUDIO_SLOTS.forEach(([slotId]) => {
-      const g = r.slots[slotId];
       const flagEl = formDiv.querySelector(`[data-aw-dev-p-gate-flag="${slotId}"]`);
       if (flagEl) {
         flagEl.onchange = ev => {
           if (ev && ev.stopPropagation) ev.stopPropagation();
+          const g = ensurePhenologyRuleUi(pf).slots[slotId];
           g.enabled = Boolean(flagEl.checked);
           syncPhenoRuleBoxDom(formDiv, pf, flagEl);
           renderPreview(previewDiv, pf, true);
@@ -668,6 +901,7 @@ function createPhenologyStudioPlugin(deps) {
       }
 
       const handleMinChange = (ctrl, rawVal) => {
+        const g = ensurePhenologyRuleUi(pf).slots[slotId];
         const v = studioClampNum(rawVal, 0, PHENO_SLOT_MAX - 1, 0);
         g.enabled = true;
         g.min = v;
@@ -677,6 +911,7 @@ function createPhenologyStudioPlugin(deps) {
       };
 
       const handleMaxChange = (ctrl, rawVal) => {
+        const g = ensurePhenologyRuleUi(pf).slots[slotId];
         const v = studioClampNum(rawVal, 1, PHENO_SLOT_MAX, PHENO_SLOT_MAX);
         g.enabled = true;
         g.max = v;
@@ -715,7 +950,7 @@ function createPhenologyStudioPlugin(deps) {
     if (wInp) {
       const onWeight = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
-        r.weight = String(wInp.value != null ? wInp.value : '').trim();
+        ensurePhenologyRuleUi(pf).weight = String(wInp.value != null ? wInp.value : '').trim();
         renderPreview(previewDiv, pf, true);
       };
       wInp.oninput = onWeight;
@@ -731,14 +966,27 @@ function createPhenologyStudioPlugin(deps) {
     if (!UI.devPhenoSimSlots) {
       UI.devPhenoSimSlots = { heat: 52, cold: 30, drought: 25, mana: 55, imbalance: 20 };
     }
+    if (UI.devPhenoSimSafety === undefined) {
+      const snapS = resolveSnapshotDefaultSafety();
+      if (snapS !== undefined) UI.devPhenoSimSafety = snapS;
+    }
     const slots = UI.devPhenoSimSlots;
+    const hasExplicitSimSafety = UI.devPhenoSimSafety !== undefined && UI.devPhenoSimSafety !== null && Number.isFinite(Number(UI.devPhenoSimSafety));
+    const evalOpt = hasExplicitSimSafety
+      ? { slots, safety: studioClampNum(UI.devPhenoSimSafety, 0, 100, 75) }
+      : { slots };
     const payload = buildPayload(pf, true);
     const preview = opts.api?.authoring?.previewEntry ? opts.api.authoring.previewEntry('phenology', payload) : { title: payload.comment, content: '' };
 
     let live = null;
     if (opts.api?.authoring?.evaluateDraftLive) {
-      try { live = opts.api.authoring.evaluateDraftLive('phenology', payload, { slots }); } catch (e) { live = null; }
+      try { live = opts.api.authoring.evaluateDraftLive('phenology', payload, evalOpt); } catch (e) { live = null; }
     }
+    const simSafety = hasExplicitSimSafety
+      ? studioClampNum(UI.devPhenoSimSafety, 0, 100, 75)
+      : (live && live.safetyGate && live.safetyGate.value != null && Number.isFinite(Number(live.safetyGate.value))
+        ? Math.max(0, Math.min(100, Math.round(Number(live.safetyGate.value))))
+        : 75);
 
     const reqSlots = new Set(((live && live.requirements) || []).map(r => r.slot));
     const gaugeDims = PHENO_STUDIO_SLOTS.map(([id, label]) => {
@@ -770,6 +1018,21 @@ function createPhenologyStudioPlugin(deps) {
       return `<span class="aw-lore-chip" style="color:${req.met ? '#2f6f4e' : '#b45309'}">${req.met ? '✓' : '✕'} ${esc(slotName)} ${req.value} ∈ [${req.min}..${maxStr})</span>`;
     }).join('');
 
+    const sg = live && live.safetyGate;
+    const ruleErr = (live && live.ruleError) || '';
+    let safetyGateHtml = '';
+    if (sg) {
+      const hasBound = sg.min != null || sg.max != null;
+      const boundText = (sg.min != null && sg.max != null)
+        ? `[${sg.min}..${sg.max}]`
+        : (sg.min != null ? `≥ ${sg.min}` : (sg.max != null ? `≤ ${sg.max}` : '不限'));
+      const curSVal = Number.isFinite(Number(sg.value)) ? Math.round(Number(sg.value)) : simSafety;
+      safetyGateHtml = `<span class="aw-lore-chip" data-aw-dev-pheno-safety-gate="${sg.met ? '1' : '0'}" style="color:${sg.met ? '#2f6f4e' : '#b91c1c'}">${sg.met ? '✓' : '✕'} 🛡 安全度 ${curSVal} ${hasBound ? `（要求 ${esc(boundText)}）` : '（不限）'}</span>`;
+    }
+    const ruleErrorHtml = ruleErr
+      ? `<div class="aw-tag-pill aw-tag-pill--warn" data-aw-dev-pheno-rule-error="1" style="margin-bottom:5px;color:#b91c1c">⚠ 规则校验错误：${esc(ruleErr)}</div>`
+      : '';
+
     const topHtml = `
       <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:6px">
         <b style="font-size:12px">现象五槽实时激活沙盘</b>
@@ -780,7 +1043,8 @@ function createPhenologyStudioPlugin(deps) {
 
     const bottomHtml = `
       ${live ? `<div class="aw-lore-sec" style="border-style:solid;padding:7px 9px;font-size:11px;margin-bottom:8px">
-        <div class="aw-chip-row" style="margin-bottom:5px">${reqsHtml}</div>
+        ${ruleErrorHtml}
+        <div class="aw-chip-row" style="margin-bottom:5px">${reqsHtml}${safetyGateHtml}</div>
         <div class="aw-note-muted">基础权重：<b>${esc(String(live.baseWeight ?? ''))}</b> ｜ 产出标签：<b>${esc((live.worldTags || []).join(', '))}</b> ｜ 环境契合：<b>${live.siteMatches ? '✓ 满足' : '✕ 未满'}</b></div>
         <div style="margin-top:4px;white-space:pre-wrap"><b>提示词预览：</b>${esc(live.cue || '')}</div>
       </div>` : ''}
@@ -808,8 +1072,13 @@ function createPhenologyStudioPlugin(deps) {
     previewEl.innerHTML = `
       <div data-aw-dev-pheno-top="1">${topHtml}</div>
       <div class="aw-dev-sim-box">
-        <div class="aw-sec-label" style="margin-bottom:2px">模拟调节五槽蓄压值（0..155 拖动滑块实时验算）</div>
+        <div class="aw-sec-label" style="margin-bottom:2px">模拟调节五槽蓄压值（0..155）与当地动态安全度（0..100）</div>
         ${simSlidersHtml}
+        <div class="aw-dev-sim-row" style="margin-top:4px;padding-top:4px;border-top:1px dashed rgba(139,115,85,0.28)" data-aw-dev-sim-safety-row="1">
+          <span>🛡 安全度</span>
+          <input type="range" class="aw-slider" min="0" max="100" value="${simSafety}" data-aw-dev-sim-safety="1">
+          <input type="number" class="aw-dev-range-num" min="0" max="100" step="1" value="${simSafety}" data-aw-dev-sim-safety-num="1" aria-label="模拟安全度">
+        </div>
       </div>
       <div data-aw-dev-pheno-bottom="1">${bottomHtml}</div>
     `;
@@ -827,6 +1096,26 @@ function createPhenologyStudioPlugin(deps) {
         }
       };
     });
+
+    const simSafetyRange = previewEl.querySelector('[data-aw-dev-sim-safety="1"]');
+    const simSafetyNum = previewEl.querySelector('[data-aw-dev-sim-safety-num="1"]');
+    const syncSimSafety = (rawVal, srcCtrl) => {
+      const nextS = studioClampNum(rawVal, 0, 100, 75);
+      UI.devPhenoSimSafety = nextS;
+      if (simSafetyRange && simSafetyRange !== srcCtrl) simSafetyRange.value = String(nextS);
+      if (simSafetyNum && simSafetyNum !== srcCtrl) simSafetyNum.value = String(nextS);
+      renderPreview(previewEl, pf, true);
+    };
+    if (simSafetyRange) {
+      const onSRange = ev => { if (ev && ev.stopPropagation) ev.stopPropagation(); syncSimSafety(simSafetyRange.value, simSafetyRange); };
+      simSafetyRange.oninput = onSRange;
+      simSafetyRange.onchange = onSRange;
+    }
+    if (simSafetyNum) {
+      const onSNum = ev => { if (ev && ev.stopPropagation) ev.stopPropagation(); syncSimSafety(simSafetyNum.value, simSafetyNum); };
+      simSafetyNum.oninput = onSNum;
+      simSafetyNum.onchange = onSNum;
+    }
   }
 
   function mountPane({ formDiv, previewDiv, books, syncBooksAsync, rebuildStudio }) {

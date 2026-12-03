@@ -29,7 +29,7 @@ function getDomainSignal(id) { return domainSignalSpecs.get(id); }
 function readSignalValue(id, ctx = {}) { return getDomainSignal(id)?.read(ctx); }
 
 const domainSignalSlotLabels = { heat: '炽暖', cold: '严寒', drought: '旱燥', mana: '魔力', imbalance: '生态失衡' };
-const domainSignalEnv = ctx => ctx.envView ?? ctx.snapshot?.environment ?? {};
+const domainSignalEnv = ctx => ctx.envView ?? ctx.blackboard?.base?.environment ?? ctx.snapshot?.environment ?? {};
 const domainSignalPhenology = ctx => ctx.phenologyState ?? ctx.phenology ?? ctx.upstream?.phenology;
 const domainSignalArray = value => value == null ? [] : Array.isArray(value) ? value : value instanceof Set ? [...value] : [value];
 const domainSignalWeatherAliases = { mist: 'fog', wind: 'gale' };
@@ -108,14 +108,14 @@ function domainSignalChatKeywords(ctx) {
 
 function domainSignalRange(id, label, min, max, read, stage) { registerSignal({ id, label, kind:'range', min, max, read, stage }); }
 function domainSignalDiscrete(id, label, kind, options, read) { registerSignal({ id, label, kind, options, read }); }
-for (const [id, label, alias] of [['temperature','寒暑轴','temp'],['moisture','水汽轴','moist'],['mana','魔力轴','magic'],['safety','居所安全度'],['intensity','气候剧烈度']]) {
+for (const [id, label, alias] of [['temperature','寒暑轴','temp'],['moisture','水汽轴','moist'],['mana','魔力轴','magic'],['safety','动态安全度'],['intensity','气候剧烈度']]) {
   domainSignalRange(`axis.${id}`,label,0,100,ctx => domainSignalEnv(ctx).axes?.[id] ?? domainSignalEnv(ctx).axes?.[alias]);
 }
 domainSignalRange('axis.celsius','体感摄氏度',-40,50,ctx => domainSignalEnv(ctx).axes?.celsius);
-domainSignalRange('ecology.habitatSafety','野外生境安全',0,100,ctx => domainSignalEnv(ctx).ecology?.habitatSafety);
+domainSignalRange('ecology.habitatSafety','魔物有效生境安全度',0,100,ctx => domainSignalEnv(ctx).ecology?.habitatSafety);
 for (const [key,label] of Object.entries(domainSignalSlotLabels)) domainSignalRange(`slot.${key}`,`物候槽·${label}`,0,155,ctx => {
   const slot = domainSignalPhenology(ctx)?.slots?.[key];
-  return typeof slot === 'number' ? slot : slot?.value;
+  return typeof slot === 'number' ? slot : slot?.value ?? ctx.blackboard?.base?.pressure?.[key];
 });
 domainSignalDiscrete('geo.regions','适用大区','enum-multi',REGIONS.map(r => [r.id,r.shortName]),ctx => domainSignalEnv(ctx).location?.regionId);
 domainSignalDiscrete('geo.subRegions','专属子区','enum-multi',REGIONS.flatMap(r => r.subRegions.map(s => [s.id,s.name,r.id])),ctx => domainSignalEnv(ctx).location?.subRegionId);

@@ -315,6 +315,7 @@ function createMockDocument() {
       },
       set(v) {
         this._text = String(v == null ? '' : v);
+        this._html = '';
         this.children = [];
       }
     });
@@ -4098,6 +4099,221 @@ runTest('Batch E3 :: Seamless 50-SubRegion Voronoi Tiling, OverlayHost-Null Reco
   UI.lassoDock.querySelector('[data-aw-lasso-act="request-delete-sub"]').onclick({ stopPropagation() {} });
   UI.lassoDock.querySelector('[data-aw-lasso-act="confirm-delete-sub"]').onclick({ stopPropagation() {} });
   assert.strictEqual(draftsMapRef[createdId], undefined, 'deleting custom subregion permanently removes it from draftsMap');
+});
+
+runTest('Batch E3 :: Stage R2.5 Phenology Studio Safety Gate, Sandbox 0..100 Slider & Codex Dynamic Safety Display', 'supports safetyMin/safetyMax (0..100, presets, clear), entry-switch reset, text/JSON round-trip, sandbox opt.safety live evaluation with safetyGate & ruleError, and codex axes.safety + safetyEquilibrium + gateMode display with missing-field fallback', () => {
+  const { computeWorldWeather } = require('../src/engine');
+  const { createAuthoringRegistry } = require('../src/authoringRegistry');
+  const { parsePhenomenaEntries } = require('../src/phenologyRuleEngine');
+
+  const snap = computeWorldWeather({ seed: 'astaria-r25-fe', worldLocation: '奥古斯提姆帝国' });
+  const evalCalls = [];
+  const baseAuthoring = createAuthoringRegistry({}, () => {}, () => snap, () => ({ all: [], enabled: [] }));
+  const authoring = Object.assign({}, baseAuthoring, {
+    evaluateDraftLive(domain, form, opt) {
+      evalCalls.push({ domain, form, opt });
+      return baseAuthoring.evaluateDraftLive(domain, form, opt);
+    }
+  });
+
+  const doc = createMockDocument();
+  const UI = { doc, codexTheme: 'journal', devActiveDomain: 'phenology', snapshot: snap };
+  const devCtrl = createDevStudioController({
+    UI,
+    host: { document: doc },
+    opts: {
+      api: {
+        domains: { list: () => [], getCatalog: () => ({ all: [], enabled: [] }) },
+        authoring
+      }
+    }
+  });
+
+  // 1. Hydrate an entry with explicit safety bounds & aftermath, then switch to an unbounded entry -> zero stale leakage
+  const firstEntry = parsePhenomenaEntries([{
+    comment: '[DLC][现象][夜巡灯火]',
+    content: [
+      '夜巡灯火：',
+      '旅人手记：城墙火把彻夜不熄。',
+      '现象归卷：人间烟火',
+      '现象分类：良性',
+      '显现时机：低平稳定',
+      '现象烈度：轻度',
+      '关联趋势：主趋势：魔力',
+      '适用大区：全大陆',
+      '适用子区：适用大区全境',
+      '时令倾向：全年',
+      '安全度：[40, 85]',
+      '景象：巡城卫队的灯火在雾中连成金线。',
+      '叙事钩子：旅人可以安心在驿站歇脚。',
+      '跨槽改写：安全度·小幅抬升',
+      '<%# astaria-phenology-rules:v1',
+      JSON.stringify({ safetyMin: 40, safetyMax: 85, weight: 1.1 }, null, 2),
+      '%>'
+    ].join('\n')
+  }])[0];
+
+  devCtrl.applyEntryToPhenologyDraft(firstEntry);
+  assert.strictEqual(UI.devPhenologyForm._ruleUi.safetyMin, '40', 'hydrates safetyMin=40');
+  assert.strictEqual(UI.devPhenologyForm._ruleUi.safetyMax, '85', 'hydrates safetyMax=85');
+
+  const secondEntry = parsePhenomenaEntries([{
+    comment: '[DLC][现象][微风晴草]',
+    content: [
+      '微风晴草：',
+      '现象分类：中性',
+      '显现时机：低平稳定',
+      '现象烈度：轻度',
+      '关联趋势：主趋势：炽暖',
+      '适用大区：全大陆',
+      '适用子区：适用大区全境',
+      '时令倾向：全年',
+      '景象：草叶随风轻摆。',
+      '叙事钩子：适宜赶路。'
+    ].join('\n')
+  }])[0];
+
+  devCtrl.applyEntryToPhenologyDraft(secondEntry);
+  assert.strictEqual(UI.devPhenologyForm._ruleUi.safetyMin, '', 'switching entry resets safetyMin to empty');
+  assert.strictEqual(UI.devPhenologyForm._ruleUi.safetyMax, '', 'switching entry resets safetyMax to empty');
+
+  // 2. Mount phenology studio pane and test safetyMin/safetyMax inputs (including 0, 100, presets, clear) & round-trip
+  devCtrl.applyEntryToPhenologyDraft(firstEntry);
+  const bodyDiv = doc.createElement('div');
+  devCtrl.renderDevStudioPane({ bodyDiv });
+
+  const sMinInp = bodyDiv.querySelector('[data-aw-dev-p-safety-min="1"]');
+  const sMaxInp = bodyDiv.querySelector('[data-aw-dev-p-safety-max="1"]');
+  const simSafetySlider = bodyDiv.querySelector('[data-aw-dev-sim-safety="1"]');
+  const simSafetyNum = bodyDiv.querySelector('[data-aw-dev-sim-safety-num="1"]');
+  assert.ok(sMinInp && sMaxInp && simSafetySlider && simSafetyNum, 'renders safetyMin/safetyMax inputs and sandbox 0..100 slider + number box');
+
+  // Test boundary values 0 and 100
+  sMinInp.value = '0';
+  sMinInp.oninput({ stopPropagation() {} });
+  sMaxInp.value = '100';
+  sMaxInp.oninput({ stopPropagation() {} });
+  assert.strictEqual(UI.devPhenologyForm._ruleUi.safetyMin, '0', '0 is accepted as valid safetyMin');
+  assert.strictEqual(UI.devPhenologyForm._ruleUi.safetyMax, '100', '100 is accepted as valid safetyMax');
+
+  // Test preset [安稳 ≥65]
+  const calmPresetBtn = bodyDiv.querySelector('[data-aw-dev-p-safety-preset="calm"]');
+  assert.ok(calmPresetBtn, 'renders [安稳 ≥65] preset button');
+  calmPresetBtn.onclick({ stopPropagation() {} });
+  assert.strictEqual(UI.devPhenologyForm._ruleUi.safetyMin, '65', 'calm preset sets safetyMin=65');
+  assert.strictEqual(UI.devPhenologyForm._ruleUi.safetyMax, '', 'calm preset clears safetyMax');
+
+  // Drag sandbox safety slider to 0 -> passes opt.safety = 0 to evaluateDraftLive and fails ≥65 gate
+  simSafetySlider.value = '0';
+  simSafetySlider.oninput({ stopPropagation() {} });
+  const lastCallAt0 = evalCalls[evalCalls.length - 1];
+  assert.strictEqual(lastCallAt0.opt.safety, 0, 'sandbox safety slider passes opt.safety = 0 to evaluateDraftLive');
+  const gateChipAt0 = bodyDiv.querySelector('[data-aw-dev-pheno-safety-gate]');
+  assert.ok(gateChipAt0 && gateChipAt0.getAttribute('data-aw-dev-pheno-safety-gate') === '0', 'safetyGate chip shows unmet (0) when safety=0 < 65');
+
+  // Drag sandbox safety slider to 80 -> passes opt.safety = 80 and meets ≥65 gate
+  simSafetySlider.value = '80';
+  simSafetySlider.oninput({ stopPropagation() {} });
+  const lastCallAt80 = evalCalls[evalCalls.length - 1];
+  assert.strictEqual(lastCallAt80.opt.safety, 80, 'sandbox safety slider passes opt.safety = 80 to evaluateDraftLive');
+  const gateChipAt80 = bodyDiv.querySelector('[data-aw-dev-pheno-safety-gate]');
+  assert.ok(gateChipAt80 && gateChipAt80.getAttribute('data-aw-dev-pheno-safety-gate') === '1', 'safetyGate chip shows met (1) when safety=80 >= 65');
+
+  // Test reversed interval ruleError display (safetyMin=80 > safetyMax=30)
+  sMinInp.value = '80';
+  sMinInp.oninput({ stopPropagation() {} });
+  sMaxInp.value = '30';
+  sMaxInp.oninput({ stopPropagation() {} });
+  const ruleErrEl = bodyDiv.querySelector('[data-aw-dev-pheno-rule-error="1"]');
+  assert.ok(ruleErrEl && ruleErrEl.textContent.includes('安全度区间反向'), 'renders evaluated.ruleError when safetyMin > safetyMax');
+
+  // Test valid interval [50, 90] export & import round-trip preserving 旅人手记 and 跨槽改写
+  sMinInp.value = '50';
+  sMinInp.oninput({ stopPropagation() {} });
+  sMaxInp.value = '90';
+  sMaxInp.oninput({ stopPropagation() {} });
+  const exportBtn = bodyDiv.querySelector('[data-aw-dev-export-json="1"]');
+  exportBtn.onclick({ stopPropagation() {} });
+  assert.ok(UI.devLastExportedJson.includes('"安全度: [50, 90]"') || UI.devLastExportedJson.includes('安全度: [50, 90]'), 'exported worldbook JSON contains 安全度: [50, 90]');
+  assert.ok(UI.devLastExportedJson.includes('跨槽改写: 安全度·小幅抬升'), 'exported worldbook JSON preserves 跨槽改写');
+  const importedObj = authoring.importWorldbook('phenology', UI.devLastExportedJson);
+  devCtrl.applyEntryToPhenologyDraft(importedObj.entries[0]);
+  assert.strictEqual(UI.devPhenologyForm._ruleUi.safetyMin, '50', 'round-trip import preserves safetyMin=50');
+  assert.strictEqual(UI.devPhenologyForm._ruleUi.safetyMax, '90', 'round-trip import preserves safetyMax=90');
+  assert.strictEqual(UI.devPhenologyForm.note, '城墙火把彻夜不熄。', 'round-trip import preserves 旅人手记');
+
+  // Test [不限] preset clears safety bounds (re-query after export rebuild)
+  const unboundBtn = bodyDiv.querySelector('[data-aw-dev-p-safety-preset="unbounded"]');
+  unboundBtn.onclick({ stopPropagation() {} });
+  assert.strictEqual(UI.devPhenologyForm._ruleUi.safetyMin, '', 'unbounded preset clears safetyMin');
+  assert.strictEqual(UI.devPhenologyForm._ruleUi.safetyMax, '', 'unbounded preset clears safetyMax');
+  const clearedRule = bodyDiv.querySelector('.aw-dev-raw')
+    ? bodyDiv.querySelector('.aw-dev-raw').textContent
+    : '';
+  assert.ok(!clearedRule.includes('安全度: [50, 90]'), 'unbounded preset removes text 安全度 line from raw preview');
+
+  // 3. Phenology Codex Page: dynamic safety monitor (axes.safety + safetyEquilibrium + gateMode), missing-field fallback, and entry safetyGate badge
+  const codexDoc = createMockDocument();
+  const codexUI = {
+    doc: codexDoc,
+    codexOpen: true,
+    codexDomain: 'phenology',
+    codexTheme: 'journal',
+    phenologySelectedId: 'phenology:夜巡灯火',
+    snapshot: {
+      timeProvisional: true,
+      environment: {
+        axes: { safety: 78.4 },
+        ecology: { safetyEquilibrium: 88.2, gateMode: 'city' }
+      }
+    }
+  };
+  const phenoEntries = [
+    Object.assign({}, firstEntry, {
+      safetyGate: { value: 78.4, min: 40, max: 85, met: true },
+      requirements: [{ slot: 'mana', min: 0, max: 45, value: 20, met: true, ratio: 1 }]
+    }),
+    Object.assign({}, secondEntry, {
+      safetyGate: { value: 78.4, min: null, max: null, met: true },
+      requirements: [{ slot: 'heat', min: 0, max: 45, value: 20, met: true, ratio: 1 }]
+    })
+  ];
+  const phenoState = {
+    slots: { heat: { value: 20 }, cold: { value: 15 }, drought: { value: 10 }, mana: { value: 20 }, imbalance: { value: 12 } },
+    entries: phenoEntries,
+    active: phenoEntries
+  };
+  const phenoCtx = {
+    UI: codexUI,
+    opts: { getPhenology: () => phenoState }
+  };
+  const codexModal = codexDoc.createElement('div');
+  codexUI.codexModal = codexModal;
+  const shell = ensureWorkbenchShell(codexModal, phenoCtx);
+  const phenoPage = createPhenologyCodexPage(phenoCtx);
+  phenoPage.render(phenoCtx, shell, { search: '', selectedId: 'phenology:夜巡灯火', volume: 'all' });
+
+  const monitorEl = shell.headDiv.querySelector('[data-aw-pheno-safety-monitor="1"]');
+  assert.ok(monitorEl, 'renders [data-aw-pheno-safety-monitor="1"] in phenology codex header');
+  assert.strictEqual(monitorEl.textContent, '🛡 动态安全度 78 · 基线 88 · 聚落', 'displays rounded axes.safety (78), safetyEquilibrium (88), and gateMode (聚落)');
+  assert.ok(shell.headDiv.querySelector('[data-aw-pheno-time-provisional="1"]'), 'renders provisional time badge when timeProvisional === true');
+
+  const detailSafetyPill = shell.bodyDiv.querySelector('[data-aw-pheno-safety-gate="1"]');
+  assert.ok(detailSafetyPill && detailSafetyPill.textContent.includes('安全度 40–85'), 'renders closed-interval safety badge for bounded entry');
+  const aftermathPill = shell.bodyDiv.querySelector('[data-aw-pheno-aftermath-effects="1"]');
+  assert.ok(aftermathPill && aftermathPill.textContent.includes('安全度 +8'), 'formats axis.safety crossTickEffects naturally as 安全度 +8');
+
+  // Switch to unbounded entry (微风晴草) -> must NOT render redundant safety gate badge
+  codexUI.phenologySelectedId = 'phenology:微风晴草';
+  phenoPage.render(phenoCtx, shell, { search: '', selectedId: 'phenology:微风晴草', volume: 'all' });
+  assert.strictEqual(shell.bodyDiv.querySelector('[data-aw-pheno-safety-gate="1"]'), null, 'unbounded entry does not render redundant safety gate badge');
+
+  // Fallback when old snapshot lacks axes.safety / safetyEquilibrium -> renders — instead of 0 or NaN
+  codexUI.snapshot = { environment: { axes: {}, ecology: {} } };
+  phenoPage.render(phenoCtx, shell, { search: '', selectedId: 'phenology:微风晴草', volume: 'all' });
+  const fallbackMonitorText = shell.headDiv.querySelector('[data-aw-pheno-safety-monitor="1"]').textContent;
+  assert.strictEqual(fallbackMonitorText, '🛡 动态安全度 —', 'gracefully falls back to — without 0 or NaN when safety is undefined');
+  assert.ok(!fallbackMonitorText.includes('NaN') && !fallbackMonitorText.includes('0'), 'never renders NaN or false 0 for missing safety');
 });
 
 // ---------------------------------------------------------------------------

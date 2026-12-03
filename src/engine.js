@@ -5,7 +5,7 @@ const { SCRIPT_VERSION } = require('./versioning');
 // Lightweight 0-100 Three-Axis Weather Engine + Causal Companions + Anti-Spoiler 3-Day Forecast
 // Pure module: works identically in Node tests and TavernHelper browser bundle.
 
-const { PERIODS, parseWorldTime, addDays, getCelestialState } = require('./calendar');
+const { PERIODS, resolveOpeningTime, addDays, getCelestialState } = require('./calendar');
 const { REGIONS, REGION_BY_ID, mapDisasterToRegions, resolveLocation } = require('./regions');
 const { environmentCelsius, computeRawContinentalEnvironment, sealStandardEnvironmentView, axisTier, simulateRegionAxes, pickBaseWeather, detectEternalNight, buildSubRegionLocInfo, buildRegionSchedule, computeRawSubRegion, buildStandardEnvironment, readEnvironmentTime, readEnvironmentAxes, readEnvironmentWeather } = require('./envKernel');
 
@@ -457,7 +457,7 @@ function computeRegionSubRegions(regionId, ctx) {
   if (!reg || !Array.isArray(reg.subRegions) || !reg.subRegions.length) return [];
   const o = ctx || {};
   const seed = o.seed || 'astaria-default';
-  const parsed = o.time || parseWorldTime('复兴纪元488年-3月-15日-星期一-14:00');
+  const parsed = o.time || resolveOpeningTime({seed,worldTime:o.worldTime ?? o.statData?.世界?.时间,hint:o.openingHint}).time;
   const eternalNight = Boolean(o.eternalNight);
   const disasters = Array.isArray(o.disasters) ? o.disasters : [];
   const loreCatalog = o.loreCatalog || { enabled: [], byName: {}, enabledByTier: {} };
@@ -502,6 +502,7 @@ function computeWorldWeather(params) {
   const {
     seed = 'astaria-default',
     worldTime,
+    time, timeSource, timeProvisional, openingHint, confirmedTime,
     worldLocation,
     statData,
     loreCatalog,
@@ -518,7 +519,8 @@ function computeWorldWeather(params) {
     aiTexts = []
   } = params || {};
 
-  const parsed = parseWorldTime(worldTime) || parseWorldTime('复兴纪元488年-3月-15日-星期一-14:00');
+  const timing=time?{time,timeSource,timeProvisional}:resolveOpeningTime({seed,worldTime:worldTime ?? statData?.世界?.时间,hint:openingHint,confirmed:confirmedTime});
+  const parsed=timing.time;
   const locInfo = resolveLocation(worldLocation);
   const { disasters, eternalNight } = readActiveDisasters(statData, locInfo.raw, eternalOverride);
   const cel = getCelestialState(parsed, { isArctic: locInfo.isArcticSpot, eternalNight });
@@ -560,7 +562,7 @@ function computeWorldWeather(params) {
     magic: Math.max(-35, Math.min(35, Number(manualBias.magic) || 0))
   };
   const hasMageBias = effectiveMageBias.temp !== 0 || effectiveMageBias.moist !== 0 || effectiveMageBias.magic !== 0;
-  const rawFrame = computeRawContinentalEnvironment({ seed, time: parsed, location: locInfo, statData, eternalOverride, mageBias: effectiveMageBias, extension });
+  const rawFrame = computeRawContinentalEnvironment({ seed, ...timing, location: locInfo, statData, eternalOverride, mageBias: effectiveMageBias, extension });
   const narrativeSync = parseNarrativeWeatherSync(aiTexts, loreCatalog, locInfo.regionId);
 
   // 1. Compute all 15 macro-regions using sub-region ground truth (active player sub-region for current region, primary capital sub-region otherwise)
@@ -776,7 +778,7 @@ function computeWorldWeather(params) {
   }
 
   const rawRegion = rawFrame.regions[locInfo.regionId];
-  const rawView = buildStandardEnvironment({ seed, location: locInfo, time: parsed, celestial: cel, axes: rawRegion.axes, base: rawRegion.base,
+  const rawView = buildStandardEnvironment({ seed, location: locInfo, ...timing, celestial: cel, axes: rawRegion.axes, base: rawRegion.base,
     droughtWarn: rawRegion.droughtWarn, forecastNext: rawRegion.schedule.forecastNext, anomalies: rawRegion.axes.anomalies,
     subRegionWeather: Object.fromEntries(rawRegion.subRegions.map(sr => [sr.id, sr.rawBase])) });
   const patch = { weatherOverride: currentSubRegion?.base || curRegState.base,
@@ -791,7 +793,7 @@ function computeWorldWeather(params) {
     seed,
     environment,
     forecastNext: curRegState.forecastNext,
-    time: parsed,
+    ...timing,
     celestial: cel,
     upcomingCelestial,
     hiddenLoreNames: Array.from(hiddenLoreSet),

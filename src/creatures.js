@@ -372,6 +372,22 @@ function inferEcology(fields, category, lifeLevel, sizeClass) {
   };
 }
 
+function classifyCreatureEncounter(fields, lifeLevel, rule) {
+  const tier = lifeLevel.max;
+  if (!Number.isInteger(tier) || tier < 2) return 0;
+  const role = String(rule.trophicRole || '').toLowerCase();
+  const temperament = String(rule.temperament || fields['性情'] || '');
+  const text = [fields['生物分类'],fields['核心定义'],fields['生态与习性']].filter(Boolean).join('。');
+  const clauses = text.split(/[。；，、\n]/);
+  if (/^(herbivore|gentle|non_aggressive)$/.test(role) || /温顺|食草|草食|非攻击|不主动攻击/.test(temperament) ||
+    clauses.some(clause=>/(?:^|性情|天性|通常|相当|十分|极为)温顺|(?<!非)(?:食草|草食)(?:性|魔物|魔兽|动物|者)|不主动(?:攻击|食肉)/.test(clause))) return 0;
+  const predator = /^(predator|carnivore)$/.test(role) || clauses.some(clause=>
+    !/(?:不|非|被|遭|免遭|躲避|逃避|防止|不会|并非)(?:主动)?(?:掠食|捕食|伏击|猎食)|被.*猎手|(?:击杀|驱逐|躲避|避免|警惕|提防).{0,12}(?:掠食者|猎食者|捕食者|猎手)/.test(clause) &&
+    /掠食|捕食|伏击|猎手|猎食|以[^。；]{0,12}(?:魔兽|兽类|旅人|动物)为食|凶兽/.test(clause));
+  if(tier>=6)return predator || rule.authorityTier==='apex_sovereign' ? 3 : 0;
+  return predator ? (tier>=4?2:1) : 0;
+}
+
 /** Parse a runtime array, ID map, or exported book. Disabled records remain available to the codex. */
 function parseCreatureEntries(entries) {
   const source = entries?.entries && typeof entries.entries !== 'function' ? entries.entries : entries;
@@ -435,6 +451,7 @@ function parseCreatureEntries(entries) {
       sourceWorld: raw.world || raw._world || '',
       lifeLevel,
       lifeLevels,
+      encounterBand: classifyCreatureEncounter(fields,lifeLevel,rule),
       habitat,
       ecology: fields['生态与习性'] || '',
       geography: inferGeography(habitat),

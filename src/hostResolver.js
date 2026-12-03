@@ -1,4 +1,5 @@
-const { VAR_MAGE_BIAS } = require('./bridge');
+const { VAR_MAGE_BIAS, readNarrativeStoryBody } = require('./bridge');
+const { parseWorldTime } = require('./calendar');
 
 const SEED_KEY = 'astaria_weather_seed';
 const ETERNAL_MODE_KEY = 'astaria_weather_eternal_mode';
@@ -91,36 +92,44 @@ function createHostReaders(h) {
     return null;
   }
 
-  function readStatData(msgId) {
-    const idsToTry = msgId != null ? [msgId] : ['latest', -1, -2];
-    for (const mid of idsToTry) {
-      try {
-        if (typeof h.getVariables === 'function') {
-          const mv = h.getVariables({ type: 'message', message_id: mid }) || {};
-          const root = mv.stat_data ? mv : (mv.variables || mv);
-          if (root && root.stat_data) return root.stat_data;
-        }
-      } catch (e) { /* ignore */ }
+  function readStatData(msgId,{historical=false}={}) {
+    const unpack=v=>v?.stat_data ?? v?.variables?.stat_data;
+    const record=v=>v&&typeof v==='object'&&!Array.isArray(v)?v:null;
+    const read=opts=>{try{return record(unpack(h.getVariables?.(opts)));}catch{return null;}};
+    const currentId=msgId ?? (historical?null:getLatestMessageId());
+    const ids=currentId!=null?[currentId]:historical?[]:['latest',-1,-2];
+    let message=null;
+    for(const mid of ids) {
+      const data=read({type:'message',message_id:mid});
+      if(data&&Object.keys(data).length){message=data;break;}
     }
-    try {
-      if (typeof h.getMessageVar === 'function') {
-        const sd = h.getMessageVar('stat_data');
-        if (sd && typeof sd === 'object') return sd;
-      }
-    } catch (e) { /* ignore */ }
-    return {};
+    if(!message&&!historical&&(msgId==null||Number(msgId)===getLatestMessageId())) {
+      try {message=record(h.getMessageVar?.('stat_data'));} catch { /* unsupported host */ }
+    }
+    if(historical)return message||{};
+    const chat=read({type:'chat'});
+    if(!chat)return message||{};
+    if(!message)return chat;
+    const fromMessage=record(message.世界), fromChat=record(chat.世界);
+    const world={...fromChat,...Object.fromEntries(Object.entries(fromMessage||{}).filter(([,value])=>value!=null))};
+    if(!parseWorldTime(fromMessage?.时间)&&parseWorldTime(fromChat?.时间))world.时间=fromChat.时间;
+    if(!(typeof fromMessage?.地点==='string'&&fromMessage.地点.trim())&&fromChat?.地点)world.地点=fromChat.地点;
+    return {...chat,...Object.fromEntries(Object.entries(message).filter(([,value])=>value!=null)),...(fromMessage||fromChat?{世界:world}:{})};
   }
 
-  function getOrCreateSeed() {
+  function getOrCreateSeed({persist=true}={}) {
     try {
       if (typeof h.getVariables === 'function') {
         const cv = h.getVariables({ type: 'chat' }) || {};
         if (cv[SEED_KEY]) return String(cv[SEED_KEY]);
+        if(!persist || (typeof h.insertOrAssignVariables!=='function'&&typeof h.replaceVariables!=='function'))return 'astaria-default';
         const fresh = 'ast-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
-        if (typeof h.insertOrAssignVariables === 'function') {
-          h.insertOrAssignVariables({ [SEED_KEY]: fresh }, { type: 'chat' });
-        }
-        return fresh;
+        const result=typeof h.insertOrAssignVariables==='function'?h.insertOrAssignVariables({[SEED_KEY]:fresh},{type:'chat'}):
+          h.replaceVariables({...cv,[SEED_KEY]:fresh},{type:'chat'});
+        if(result===false)return 'astaria-default';
+        // Synchronous host contract: do not announce an unpersisted seed.
+        if(result?.then){result.catch(()=>{});return 'astaria-default';}
+        return String(h.getVariables({type:'chat'})?.[SEED_KEY] || 'astaria-default');
       }
     } catch (e) { /* ignore */ }
     return 'astaria-default';
@@ -194,6 +203,38 @@ function createHostReaders(h) {
     return null;
   }
 
+  function readOpeningHint(msgId) {
+    const end=msgId ?? getLatestMessageId();
+    const hasBound=Number.isSafeInteger(end)&&end>=0;
+    const fromStart=hasBound?readChatSlice(end):h.SillyTavern?.chat;
+    if(!Array.isArray(fromStart))return null;
+    const bound=hasBound?end:fromStart.length-1;
+    const rows=fromStart.map((m,i)=>({m,id:Number(m?.message_id??m?.msgId??m?.id??i)}))
+      .filter(({m,id})=>m&&Number.isSafeInteger(id)&&id>=0&&id<=bound&&!m.is_system&&!m.deleted&&m.is_deleted!==true&&
+        m.is_selected!==false&&m.role!=='system'&&(!m.role||['user','assistant','character'].includes(m.role))).sort((a,b)=>a.id-b.id);
+    function visible(m) {
+      const selected=m.swipes?.[m.swipe_id] ?? m.message ?? m.mes ?? '';
+      return readNarrativeStoryBody(String(selected)
+        .replace(/```[\s\S]*?(?:```|$)/g,' ')
+        .replace(/<(UpdateVariable|weather_current|weather_lore|creature_ecology|injection|blockquote|thinking|reasoning|recorder_thinking|details|tp)\b[^>]*>[\s\S]*?(?:<\/\1>|$)/gi,' ')
+        .replace(/^\s*>.*$/gm,' ').replace(/「[^」\n]*」|『[^』\n]*』|“[^”\n]*”/g,' '))
+        .split('\n').filter(line=>!/^\s*(?:\/ooc|[（(]\s*ooc|ooc\s*[:：])/i.test(line)).join('\n').trim();
+    }
+    let opening,player;
+    for(const {m} of rows) {
+      if(m.role==='user'||m.is_user===true) {
+        if(player==null)player=visible(m)||undefined;
+      } else if(!player && opening==null)opening=visible(m);
+      if(opening!=null&&player)break;
+    }
+    const first=hostExtractOpeningHint(opening), second=hostExtractOpeningHint(player);
+    if(second?.time)return second;
+    if(second&&/(?:不是|并非|不采用|不在)[^。；\n]{0,25}(?:日|日期|月份|季节)/.test(player))return second;
+    if(first?.time)return first;
+    if(second?.month)return second;
+    return first?.month?first:second||first;
+  }
+
   function readRecentUserMessages(msgId, limit) {
     const maxUsers = limit || 2;
     const out = [];
@@ -241,7 +282,25 @@ function createHostReaders(h) {
     return true;
   }
 
-  return { getLatestMessageId, readStatData, getOrCreateSeed, getEternalOverride, setEternalOverride, getMageBias, setMageBias, readChatSlice, readRecentUserMessages, readRecentAssistantMessages, hasPlayerStartedStory };
+  return { getLatestMessageId, readStatData, readOpeningHint, getOrCreateSeed, getEternalOverride, setEternalOverride, getMageBias, setMageBias, readChatSlice, readRecentUserMessages, readRecentAssistantMessages, hasPlayerStartedStory };
+}
+
+function hostExtractOpeningHint(text) {
+  const seasonPattern=/^(?:季节\s*[:：]?\s*|时值\s*)?(初春|春季|盛夏|夏季|深秋|金秋|秋季|隆冬|寒冬|冬季|春|夏|秋|冬)(?:时节)?$/;
+  let partial=null;
+  for(const clause of String(text||'').replace(/(\d日)\s*[，,]\s*(醒来|苏醒)/g,'$1$2').split(/[。！？；;，、\n]/).map(s=>s.trim()).filter(Boolean)) {
+    if(/去年|前年|明年|梦见|回忆|并非|不是|假如|若是|如果|曾经|示例/.test(clause))continue;
+    const anchored=/^(?:开局(?:日期|时间)?|日期|时间|此刻(?:是)?|时值)\s*[:：]?\s*/.exec(clause);
+    const body=anchored?clause.slice(anchored[0].length):clause;
+    const wake=/^在\s*(.+?)[，,]?\s*(?:醒来|苏醒)$/.exec(body);
+    const parsed=parseWorldTime(wake?.[1]||body);
+    if(parsed)return {time:parsed};
+    const month=/^(?:月份\s*[:：]\s*)?(\d{1,2})月$/.exec(body);
+    if(month&&Number(month[1])>=1&&Number(month[1])<=12)partial={month:Number(month[1])};
+    const season=seasonPattern.exec(body);
+    if(season&&!partial)partial={season:season[1]};
+  }
+  return partial;
 }
 
 module.exports = { getHostTop, readHostProp, logTextFloatDebug, createResolvedHost, createHostReaders };

@@ -38,6 +38,85 @@ function createPhenologyCodexPage(ctx) {
     severe: '剧烈',
     extreme: '极端剧烈'
   };
+  const GATE_MODE_LABELS = {
+    sanctuary: '结界',
+    city: '聚落',
+    wild: '荒野'
+  };
+  const EFFECT_AXIS_LABELS = {
+    'axis.safety': '安全度',
+    'slot.heat': '炽暖',
+    'slot.cold': '严寒',
+    'slot.drought': '旱燥',
+    'slot.mana': '魔力',
+    'slot.imbalance': '生态失衡'
+  };
+
+  function resolveSnapshotAndView(UI, opts, result) {
+    const snap = UI.snapshot
+      || (opts.api?.environment?.getCurrentSnapshot ? opts.api.environment.getCurrentSnapshot() : null)
+      || (typeof opts.getSnapshot === 'function' ? opts.getSnapshot() : null)
+      || (result && result.snapshot)
+      || null;
+    const view = (snap && snap.environment)
+      || (result && result.environment)
+      || (result && result.site && result.site.view)
+      || null;
+    return { snap, view };
+  }
+
+  function formatSafetyMonitorPillHtml(view, snap) {
+    const rawS = view && view.axes ? view.axes.safety : undefined;
+    const rawE = view && view.ecology ? view.ecology.safetyEquilibrium : undefined;
+    const rawMode = (view && view.ecology && view.ecology.gateMode) || '';
+    const hasS = rawS != null && rawS !== '' && Number.isFinite(Number(rawS));
+    const hasE = rawE != null && rawE !== '' && Number.isFinite(Number(rawE));
+    const modeLabel = GATE_MODE_LABELS[rawMode] || '';
+
+    const parts = [];
+    parts.push(`🛡 动态安全度 ${hasS ? Math.round(Number(rawS)) : '—'}`);
+    if (hasE) parts.push(`基线 ${Math.round(Number(rawE))}`);
+    if (modeLabel) parts.push(modeLabel);
+    const provisional = Boolean((snap && snap.timeProvisional === true) || (view && view.timeProvisional === true));
+    const provisionalHtml = provisional
+      ? ' <span class="aw-tag-pill" data-aw-pheno-time-provisional="1" title="开局参考时间（待正文或变量锚定后转为确定时间）">⏳ 参考时间</span>'
+      : '';
+    return `<span class="aw-tag-pill" data-aw-pheno-safety-monitor="1">${esc(parts.join(' · '))}</span>${provisionalHtml}`;
+  }
+
+  function resolveEntrySafetyBounds(entry) {
+    if (!entry) return null;
+    const sg = entry.safetyGate;
+    const r = entry.rule || {};
+    const exp = entry.explicitRule || {};
+    const rawMin = (sg && sg.min != null) ? sg.min : (r.safetyMin != null ? r.safetyMin : (exp.safetyMin != null ? exp.safetyMin : null));
+    const rawMax = (sg && sg.max != null) ? sg.max : (r.safetyMax != null ? r.safetyMax : (exp.safetyMax != null ? exp.safetyMax : null));
+    const hasMin = rawMin != null && rawMin !== '' && Number.isFinite(Number(rawMin));
+    const hasMax = rawMax != null && rawMax !== '' && Number.isFinite(Number(rawMax));
+    if (!hasMin && !hasMax) return null;
+    const min = hasMin ? Number(rawMin) : null;
+    const max = hasMax ? Number(rawMax) : null;
+    const label = (hasMin && hasMax)
+      ? `安全度 ${min}–${max}`
+      : (hasMin ? `安全度 ≥ ${min}` : `安全度 ≤ ${max}`);
+    const met = sg && typeof sg.met === 'boolean' ? sg.met : null;
+    const curVal = (sg && sg.value != null && Number.isFinite(Number(sg.value))) ? Math.round(Number(sg.value)) : null;
+    return { min, max, label, met, curVal };
+  }
+
+  function formatCrossTickEffectList(effects) {
+    if (!Array.isArray(effects) || !effects.length) return [];
+    return effects
+      .map(ef => {
+        if (!ef || !ef.axis || !Number.isFinite(Number(ef.offset))) return '';
+        const axisName = EFFECT_AXIS_LABELS[ef.axis] || String(ef.axis).replace(/^(?:axis|slot)\./, '');
+        const off = Number(ef.offset);
+        const sign = off > 0 ? `+${off}` : String(off);
+        const dur = Number.isFinite(Number(ef.duration)) && Number(ef.duration) > 0 ? ` (${Number(ef.duration)}时段)` : '';
+        return `${axisName} ${sign}${dur}`;
+      })
+      .filter(Boolean);
+  }
 
   function resolveEntryVolume(entry) {
     if (!entry) return '';
@@ -114,12 +193,15 @@ function createPhenologyCodexPage(ctx) {
     if (selected && pageState) pageState.selectedId = selected.id;
     const activeIds = new Set(selected?.requirements?.map(requirement => requirement.slot) || []);
 
+    const { snap, view } = resolveSnapshotAndView(UI, opts, result);
+    const safetyMonitorHtml = formatSafetyMonitorPillHtml(view, snap);
+
     if (shell.headDiv) {
       updateWorkbenchShellHeader(shell, {
         ctx: c,
         domainId: 'phenology',
         sharedActions: true,
-        titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 Demo <span class="aw-note-muted">现象</span> <span class="aw-tag-pill">${active.length ? `当前激活现象 ${active.length}` : '现象蓄压五槽'}</span></div>`,
+        titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 Demo <span class="aw-note-muted">现象</span> <span class="aw-tag-pill">${active.length ? `当前激活现象 ${active.length}` : '现象蓄压五槽'}</span> ${safetyMonitorHtml}</div>`,
         onRender: triggerRender
       });
     }
@@ -215,14 +297,23 @@ function createPhenologyCodexPage(ctx) {
       cue: result.projection?.cue || ''
     });
 
-    const requirements = (selected?.requirements || []).map(requirement => {
+    const requirementsParts = (selected?.requirements || []).map(requirement => {
       const hasMin = requirement.min != null;
       const hasMax = requirement.max != null && Number.isFinite(requirement.max);
       const threshold = hasMin && hasMax
         ? `${requirement.min}%..${requirement.max}%`
         : (hasMin ? `≥${requirement.min}%` : `≤${requirement.max}%`);
       return `<div>${esc(labels[requirement.slot] || requirement.slot)} ${esc(threshold)} · ${requirement.met ? '已达成' : '未达成'}</div>`;
-    }).join('');
+    });
+    const selectedSafetyBounds = resolveEntrySafetyBounds(selected);
+    if (selectedSafetyBounds) {
+      const statusSuffix = selectedSafetyBounds.met === true
+        ? ' · 已达成'
+        : (selectedSafetyBounds.met === false ? ' · 未达成' : '');
+      const curSuffix = selectedSafetyBounds.curVal != null ? `（当前 ${selectedSafetyBounds.curVal}）` : '';
+      requirementsParts.push(`<div data-aw-pheno-req-safety="1">🛡 ${esc(selectedSafetyBounds.label)}${esc(curSuffix)}${esc(statusSuffix)}</div>`);
+    }
+    const requirements = requirementsParts.join('');
 
     let detailHtml = '';
     const hasPoolApi = Boolean(opts.api?.pool?.setItemMode);
@@ -244,6 +335,13 @@ function createPhenologyCodexPage(ctx) {
       }
       if (selected.rule?.severity) {
         pills.push(`<span class="aw-tag-pill">烈度：${esc(SEVERITY_LABELS[selected.rule.severity] || selected.rule.severity)}</span>`);
+      }
+      if (selectedSafetyBounds) {
+        pills.push(`<span class="aw-tag-pill" data-aw-pheno-safety-gate="1">🛡 ${esc(selectedSafetyBounds.label)}</span>`);
+      }
+      const effectLabels = formatCrossTickEffectList(selected.crossTickEffects || (selected.rule && selected.rule.crossTickEffects));
+      if (effectLabels.length > 0) {
+        pills.push(`<span class="aw-tag-pill" data-aw-pheno-aftermath-effects="1">余波：${esc(effectLabels.join(' / '))}</span>`);
       }
       if (selected.baseWeight != null && Number.isFinite(Number(selected.baseWeight))) {
         pills.push(`<span class="aw-tag-pill">基础权重：${esc(String(selected.baseWeight))}</span>`);

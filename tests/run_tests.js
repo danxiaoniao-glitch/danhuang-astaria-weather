@@ -4471,9 +4471,8 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   ]);
   const snapTier3 = computeWorldWeather({
     seed: 'v153-tier3',
-    timeStr: '复兴纪元488年-3月-12日-星期一-14:00',
-    locStr: '奥古斯提姆帝国-艾瑟嘉德',
-    signals: [],
+    worldTime: '复兴纪元488年-3月-12日-星期一-14:00',
+    worldLocation: '奥古斯提姆帝国-艾瑟嘉德',
     loreCatalog: testCat,
     statData: { 主角: { 生命层级: '第三层级/高阶', 登神长阶: { 是否开启: false } } }
   });
@@ -4482,9 +4481,8 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
 
   const snapTier6 = computeWorldWeather({
     seed: 'v153-tier6',
-    timeStr: '复兴纪元488年-3月-12日-星期一-14:00',
-    locStr: '奥古斯提姆帝国-艾瑟嘉德',
-    signals: [],
+    worldTime: '复兴纪元488年-3月-12日-星期一-14:00',
+    worldLocation: '奥古斯提姆帝国-艾瑟嘉德',
     loreCatalog: testCat,
     statData: { 主角: { 生命层级: '第六层级/神灵', 登神长阶: { 是否开启: true, 神位: '晨星守望者' } } }
   });
@@ -5343,16 +5341,20 @@ test('Phenology heat accumulates, vents after a peak and declines under normal w
 
 test('Leyline resentment follows replayed five-slot pressure, even when current mana falls', () => {
   const base = ecologyFixture('奥古斯提姆帝国-驰原省-古战场').environment;
-  const active = (mana, intensity, safety) => {
-    const timeline = Array.from({ length: 9 }, (_, offset) => ({ ...base,
-      time: { ...base.time, totalSlots: base.time.totalSlots + offset },
-      axes: { ...base.axes, mana, intensity, safety }, manaTide: false, hasDisaster: false
-    }));
-    return evaluatePhenology(timeline.at(-1), timeline.slice(0, -1)).active.some(entry => entry.id === 'leyline_resentment');
+  const evaluate = (earlyMana, lastMana, kind, safety) => {
+    const timeline=Array.from({length:9},(_,offset)=>({...base,time:{...base.time,totalSlots:base.time.totalSlots+offset},
+      weather:{kind,icon:kind==='storm'?'rain':'sun'},axes:{...base.axes,mana:offset===8?lastMana:earlyMana,safety},
+      celestial:{...base.celestial,blueMoon:{manaTide:false,manaEbb:false}},hasDisaster:false}));
+    const result=evaluatePhenology(timeline.at(-1),timeline.slice(0,-1));
+    return {mana:result.slots.mana.value,imbalance:result.slots.imbalance.value,
+      active:result.active.some(entry=>entry.id==='leyline_resentment')};
   };
-  assert.equal(active(100, 100, 10), true);
-  assert.equal(active(35, 100, 10), true, 'Earlier high mana readings remain in the replayed pressure window');
-  assert.equal(active(100, 15, 70), false);
+  const recovered=evaluate(100,35,'storm',10);
+  assert.ok(recovered.mana>=56 && recovered.imbalance>=50);
+  assert.equal(recovered.active,true,'Earlier high mana remains in the replayed pressure window');
+  const noEarlierMana=evaluate(35,35,'storm',10);
+  assert.ok(noEarlierMana.mana<56);assert.equal(noEarlierMana.active,false);
+  assert.equal(evaluate(100,100,'clear',71).active,false);
 });
 
 test('Environment consumers have no cycles, sibling-domain or presentation dependencies', () => {
@@ -5378,7 +5380,10 @@ test('Standard environment survives compact history with both safety axes and su
   assert.deepEqual(view.subRegionWeather, live.environment.subRegionWeather);
   assert.deepEqual(view.anomalies, live.environment.anomalies);
   assert.ok(Number.isFinite(view.ecology.habitatSafety));
-  assert.notEqual(view.axes.safety, view.ecology.habitatSafety);
+  const calm=normalizeEnvironmentView(live,{weather:{kind:'clear'},hasDisaster:false,specialKind:'none',localSurpriseKind:'none'});
+  assert.deepEqual([calm.axes.safety,calm.ecology.habitatSafety],[98,98]);
+  const unstable=normalizeEnvironmentView(live,{axes:{safety:30}});
+  assert.deepEqual([unstable.axes.safety,unstable.ecology.habitatSafety],[30,80]);
   assert.ok(Object.isFrozen(live.environment.ecology));
   assert.strictEqual(normalizeEnvironmentView(live), live.environment);
   const disaster = normalizeEnvironmentView({
@@ -5386,9 +5391,9 @@ test('Standard environment survives compact history with both safety axes and su
     axes: { temperature: 50, moisture: 50, mana: 50 },
     weather: { kind: 'disaster' }
   });
-  assert.equal(disaster.axes.safety, 21);
+  assert.equal(disaster.axes.safety, 52);
   assert.equal(disaster.axes.intensity, 45);
-  assert.equal(disaster.ecology.habitatSafety, 25);
+  assert.equal(disaster.ecology.habitatSafety, 52);
   assert.equal(disaster.ecology.habitatIntensity, 85);
 });
 
@@ -5435,8 +5440,11 @@ test('Chat bridge keeps objective monitoring but excludes fixed phenology entrie
   pure = false;
   assert.ok(saveWeatherToChat(host, 8, hot, () => ({ ...prepareCreature(), pickedId: 'creature:test' }),
     result => { phenology = result; }));
-  assert.ok(phenology.slots.imbalance.value > unencountered);
+  assert.equal(phenology.slots.imbalance.value,unencountered);
   assert.deepEqual(vars.astaria_weather_history.at(-1).creaturePicked, ['creature:test']);
+  assert.ok(saveWeatherToChat(host,8,hot,()=>({...prepareCreature(),pickedId:'creature:predator',encounterBand:2}),result=>{phenology=result;}));
+  assert.ok(phenology.slots.imbalance.value>unencountered);
+  assert.equal(vars.astaria_weather_history.at(-1).encounterBand,2);
 });
 
 function phenologyTrace(base, length, overrides) {
@@ -5571,7 +5579,7 @@ test('Pure chassis monitor renders exact calm, sanctuary, ranked and venting syn
   const readings = [['heat', 76.2, 'rising'], ['cold', 18, 'steady'], ['mana', 65, 'falling', { cooldown: 1 }], ['drought', 84, 'rising'], ['imbalance', 61, 'steady']];
   const calm = readings.map(([id], index) => [id, 28 - index, 'steady']);
   assert.equal(monitor(readings, false), '物候监测：[旱燥84%↑·盈极 | 炽暖76%↑·盈极 | 魔力65%↓·宣泄回落] 风沙涌动。');
-  assert.equal(monitor(calm, false), '物候监测：[诸槽平缓 · 峰值炽暖 28%→] 时序与水土气机平顺，暂无显著蓄压异动倾向。');
+  assert.equal(monitor(calm, false), '物候监测：[诸槽平缓 · 峰值炽暖 28%→] 当地自然节律平稳，暂未出现明显变化。');
   assert.equal(monitor(readings, true), '物候监测：[结界隔绝 · 外域旱燥 84%↑ | 炽暖 76%↑] 结界外风沙涌动，帷幕内仍维持恒温静谧。');
   assert.equal(monitor(calm, true), '物候监测：[结界隔绝 · 外域诸槽平缓] 帷幕内外时序安稳，结界内维持恒温常润。');
   const { buildCompactSnapshot } = require('../src/bridge');
@@ -5664,7 +5672,7 @@ test('Ecology ranks eligible creatures in the capital, northern coast, black mar
   for (const [site, month, hour, leader, eligible] of [
     ['奥古斯提姆帝国-艾瑟嘉德', 4, '14:00', '风絮小灵', 30],
     ['诺斯加德-风切半岛', 1, '22:00', '滚砾地灵', 34],
-    ['悲鸣沼泽-黑沼镇', 4, '22:00', '墓穴骸犬', 21],
+    ['悲鸣沼泽-黑沼镇', 4, '22:00', '墓穴骸犬', 10],
     ['克摩什大陆-绝望之巢-火山', 7, '14:00', '阴暗淫蔓触手怪', 35]
   ]) {
     const snapshot = ecologyFixture(site, { loreCatalog, worldTime: `复兴纪元488年-${month}月-15日-星期一-${hour}` });
@@ -5875,7 +5883,7 @@ test('Granular per-engine Token stats breakdown and creature title/batch journal
   // Granular token stats breakdown
   const snap = computeWorldWeather({
     seed: 'token-breakdown-test',
-    chatText: '<tp>850年3月12日 上午 · 奥古斯都 · 皇城新城区</tp>',
+    worldTime: '复兴纪元488年-3月-15日-星期一-14:00',
     loreCatalog: parseLoreEntries([
       { comment: '[DLC][天气][流星雨]', enabled: true, content: '流星雨:\n  旅人手记: 星夜流火划破长空。' }
     ])

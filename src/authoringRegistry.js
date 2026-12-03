@@ -3,7 +3,8 @@ const { listDomainSignals, getDomainSignal, registerSignal, DOMAIN_SIGNAL_PRESET
 const { parseLoreEntries, stripWorkshopMeta, extractField } = require('./loreScanner');
 const { parseCreatureEntries, evaluateCreature } = require('./creatures');
 const { parsePhenomenaEntries, evaluatePhenomenaRule } = require('./phenologyRuleEngine');
-const { readPhenologySiteTags, computeRawSubRegion } = require('./envKernel');
+const { computeRawSubRegion, projectSiteSafety, normalizeEnvironmentView } = require('./envKernel');
+const { readSite } = require('./phenology');
 const { parseWorldTime, FESTIVALS } = require('./calendar');
 const { REGIONS } = require('./regions');
 const { computeWorldWeather, evaluateEntryRadar, matchEntryCondition, buildRegionSpecialPlan, buildLocalSurprisePlan,
@@ -138,7 +139,13 @@ function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContex
   function evaluateDraftLive(id,form,opt={}) {id=canonical(id);const a=meta(id);if(a.evaluateDraftLive)return a.evaluateDraftLive(form,opt);
     const draft=preview(id,form).entry,snap=opt.snapshot||getSnap()||computeWorldWeather(),view=snap.environment;
     if(id==='creature'){const entry=parseCreatureEntries([draft])[0];return {entry,radar:entry?evaluateCreature(entry,snap):null};}
-    if(id==='phenology'){const entry=parsePhenomenaEntries([draft])[0],slots=Object.fromEntries(['heat','cold','drought','mana','imbalance'].map(k=>[k,{value:Math.max(0,Math.min(155,Number(opt.slots?.[k])||0))}]));return entry ? {...evaluatePhenomenaRule(entry,{view,location:view.location,season:view.time.seasonIndex,tags:readPhenologySiteTags(view.location).tags},slots),slots} : {active:false,siteMatches:false,requirements:[],slots};}
+    if(id==='phenology'){
+      const entry=parsePhenomenaEntries([draft])[0];
+      const slots=Object.fromEntries(['heat','cold','drought','mana','imbalance'].map(k=>[k,{value:Math.max(0,Math.min(155,Number(opt.slots?.[k])||0))}]));
+      const base=normalizeEnvironmentView(snap);
+      const environment=Number.isFinite(opt.safety)?projectSiteSafety(base,opt.safety):base;
+      return entry ? {...evaluatePhenomenaRule(entry,readSite({...snap,environment}),slots),slots} : {active:false,siteMatches:false,requirements:[],slots};
+    }
     if(id!=='weather'){
       const defaults = !opt.snapshot ? getSignalContext?.() : undefined;
       const signalCtx={...defaults,snapshot:snap,envView:view,...opt,...opt.signalCtx};

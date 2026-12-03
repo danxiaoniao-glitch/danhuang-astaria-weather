@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '1.6.2-player-22aa1e75';
+  const ASTARIA_BUILD_TOKEN = '1.6.2-player-5dfc2bb8';
 
 // ---- poolKernel.js ----
 // Domain-independent pool policy, weighted selection and floor history.
@@ -312,7 +312,8 @@ function createJsonPreferences(storage) {
 // ---- calendar.js ----
 // Astaria 360-day calendar & celestial rhythm calculator
 // Pure module: works identically in Node tests and TavernHelper browser bundle.
-
+const CALENDAR_OPENING_HOURS = {清晨:7,上午:9,正午:12,午间:13,下午:15,傍晚:18,黄昏:18,夜晚:21,深夜:23,子夜:0};
+const CALENDAR_OPENING_SEASONS = [ ['春','春季','初春'],['夏','夏季','盛夏'],['秋','秋季','金秋','深秋'],['冬','冬季','寒冬','隆冬'] ];
 const SEASONS = ['初春', '初春', '初春', '盛夏', '盛夏', '盛夏', '金秋', '金秋', '金秋', '寒冬', '寒冬', '寒冬'];
 const MONTH_NAMES = [
   '苏醒之月', '新芽之月', '风信之月',
@@ -363,18 +364,36 @@ function periodIndex(periodId) {
 function parseWorldTime(raw) {
   const str = String(raw || '').trim();
   if (!str) return null;
-  const m = /^(.*?)纪元\s*(\d+)年-(\d{1,2})月-(\d{1,2})日-星期([一二三四五六日天])-(\d{1,2})[:：](\d{2})$/.exec(str);
-  if (!m) return null;
-
-  const era = m[1].trim() || '复兴';
-  const year = Number(m[2]);
-  const month = Number(m[3]);
-  const rawDay = Number(m[4]);
-  const weekdayChar = m[5] === '天' ? '日' : m[5];
-  const hour = Number(m[6]);
-  const minute = Number(m[7]);
-
-  if (![year, month, rawDay, hour, minute].every(Number.isFinite)) return null;
+  let body=str;
+  while(/[)）]$/.test(body)) {
+    const closers=[];
+    let start=-1;
+    for(let i=body.length-1;i>=0;i--) {
+      const c=body[i];
+      if(c===')'||c==='）')closers.push(c);
+      else if(c==='('||c==='（') {
+        if(closers.pop()!==(c==='('?')':'）'))return null;
+        if(!closers.length){start=i;break;}
+      }
+    }
+    if(start<0)return null;
+    body=body.slice(0,start).trimEnd();
+  }
+  const eraMatch=/^([\p{Script=Han}A-Za-z]{1,8})纪元\s*/u.exec(body);
+  const era=eraMatch?.[1] || '复兴';
+  if(eraMatch)body=body.slice(eraMatch[0].length);
+  const chinese=/^(?:(\d+)\s*年\s*(?:[-/.·]\s*)?)?(\d{1,2})\s*月\s*(?:[-/.·]\s*)?(\d{1,2})\s*日/.exec(body);
+  const digits=!chinese&&/^(\d+)(?:\s*([-/.·])\s*(\d{1,2})\s*\2\s*(\d{1,2})|\s+(\d{1,2})\s+(\d{1,2}))(?!\d)/.exec(body);
+  if(!chinese&&!digits)return null;
+  const year=Number(chinese?chinese[1]||488:digits[1]);
+  const month=Number(chinese?chinese[2]:digits[3]||digits[5]);
+  const rawDay=Number(chinese?chinese[3]:digits[4]||digits[6]);
+  const tail=body.slice((chinese||digits)[0].length);
+  const clock=/^\s*(?:[-/.·]\s*)?(?:(?:星期|周)([一二三四五六日天])\s*(?:[-/.·]\s*)?)?(?:(\d{1,2})[:：](\d{2})|(清晨|上午|正午|午间|下午|傍晚|黄昏|夜晚|深夜|子夜))?$/.exec(tail);
+  if(!clock||/[\-/.·]\s*$/.test(tail))return null;
+  const hour=clock[2]!=null?Number(clock[2]):CALENDAR_OPENING_HOURS[clock[4]]??13;
+  const minute=Number(clock[3]||0);
+  if(!Number.isSafeInteger(year)||year<1)return null;
   if (month < 1 || month > 12 || rawDay < 1 || rawDay > 31 || hour < 0 || hour > 23 || minute < 0 || minute > 59) {
     return null;
   }
@@ -386,6 +405,8 @@ function parseWorldTime(raw) {
   const periodId = periodFromHour(hour);
   const pIdx = periodIndex(periodId);
   const totalSlots = totalDays * 4 + pIdx;
+  if(!Number.isSafeInteger(totalSlots))return null;
+  const weekdayChar=clock[1]==='天'?'日':clock[1]||WEEKDAYS[totalDays % 7];
 
   return {
     raw: str,
@@ -409,6 +430,26 @@ function parseWorldTime(raw) {
     totalDays,
     totalSlots
   };
+}
+
+function deriveSeededOpeningTime(seed, seasonHint) {
+  const u=key=>rand01(`opening:v1|${String(seed || 'astaria-default')}|${key}`);
+  const season=CALENDAR_OPENING_SEASONS.findIndex(names=>names.includes(seasonHint));
+  const month=Number.isInteger(seasonHint)&&seasonHint>=1&&seasonHint<=12?seasonHint:season>=0?1+season*3+Math.floor(u('month')*3):1+Math.floor(u('month')*12);
+  const p=u('period');
+  const time=p<.35?'08:00':p<.65?'13:00':p<.85?'17:30':'20:30';
+  return parseWorldTime(`复兴纪元488年-${month}月-${1+Math.floor(u('day')*30)}日-${time}`);
+}
+
+function resolveOpeningTime({seed,worldTime,statTime,hint,confirmed} = {}) {
+  const fromStat=statTime ?? parseWorldTime(worldTime);
+  if(fromStat)return {time:fromStat,timeSource:'stat-data',timeProvisional:false};
+  if(confirmed?.time&&confirmed.timeProvisional!==true&&confirmed.timeSource!=='seed-fallback')return {
+    time:confirmed.time,timeSource:confirmed.timeSource,timeProvisional:confirmed.timeProvisional
+  };
+  if(hint?.time)return {time:hint.time,timeSource:'chat-hint',timeProvisional:false};
+  const seasonHint=hint?.month ?? hint?.season;
+  return {time:deriveSeededOpeningTime(seed,seasonHint),timeSource:seasonHint==null?'seed-fallback':'chat-hint',timeProvisional:true};
 }
 
 /**
@@ -1700,8 +1741,21 @@ const INHERITABLE_REGION_TAGS = new Set([
   'arctic', 'arctic_edge', 'cold', 'high_altitude', 'plain', 'steppe', 'grassland', 'forest', 'rainforest', 'desert',
   'volcano', 'dragon', 'ash', 'arcane', 'fairy', 'mist', 'wind', 'mineral', 'undead', 'exile'
 ]);
-const SETTLED_SITE_TAGS = ['city', 'church', 'academy', 'port', 'citySquare'];
-const HAZARDOUS_SITE_TAGS = ['swamp', 'battlefield', 'ash', 'undead', 'exile'];
+const EQUILIBRIUM_RETENTION = 0.82;
+const SAFETY_ENCOUNTER_SHOCK = [0, -3, -7, -12];
+const SAFETY_SETTLEMENTS = {
+  exile_ice_port: /永冻冰港/, exile_blood_tundra: /绝东关关内/, exile_hidden_wind: /隐风关关内/,
+  nosgard_frostcoast: /霜镜港/, nosgard_valleys: /灰岩镇|林歌城|白曜城|凛冬大学/, nosgard_windcut: /风切堡|龙吼堡垒/,
+  frost_ridge_spine: /冰峨镇/, frost_ridge_whitestone: /白石镇|院内/,
+  augustium_redhill: /暮林城|风车镇/, augustium_chiyuan: /翠庭城|红叶镇|索莱尔镇/, augustium_forge: /铁炉堡|熔铁城/,
+  vania_peaks_high: /栖羽城/, vania_cloudsea: /山脚聚集地/,
+  beast_kalash: /风信子城|石蒜城/, beast_frost: /巨熊城/,
+  elven_ports: /白焰港|星冕港/, elven_dark_isles: /沉月城/,
+  trees_outposts: /第一前哨站|黑色据点|白色据点|文明哨站|迷雾村/,
+  swamp_blackmire: /黑沼镇/, solentis_bay: /银帆城|香氛港|琉璃镇/, solentis_roaring: /风暴堡/, solentis_shattered: /龙角港/
+};
+const SAFETY_CITY_CORES = new Set(['elven_capital','vania_sanctum','storm_desert_behemoth','solentis_throne']);
+const SAFETY_NATURAL_LEAF = /古战场|深沼|旷野|林间|森林|半岛$|海峡|外海|海面|航行|甲板|商船|冻海|破冰船|矿区|山道|天镜湖|云海|遗迹|大平原|河谷|内苍白海/;
 const NARROW_TAGS = ['city', 'church', 'indoor', 'alley', 'academy'];
 const OPEN_TAGS = ['mountain', 'coast', 'ocean', 'plain', 'exile', 'battlefield', 'swamp', 'desert', 'volcano', 'grassland', 'steppe', 'snowfield', 'high_altitude', 'cliff', 'cloudsea', 'river', 'wetland', 'island'];
 const WATER_TAGS = ['coast', 'ocean', 'coast_east', 'river', 'lake', 'wetland', 'swamp', 'oasis', 'hotspring', 'water', 'maritime'];
@@ -1741,14 +1795,98 @@ function readPhenologySiteTags(location = {}) {
   return { region, subRegion, tags };
 }
 
-function phenologyShelterBase(location, tags) {
-  return location.sanctuary ? 100 : location.isOutdoor === false ? 82
-    : SETTLED_SITE_TAGS.some(tag => tags.has(tag)) ? 72
-      : HAZARDOUS_SITE_TAGS.some(tag => tags.has(tag)) ? 40 : 48;
+function resolveSafetySite(location = {}) {
+  const region = REGION_BY_ID[location.regionId];
+  const sub = SUBREGION_BY_ID[location.explicitSubRegionId || location.subRegionId];
+  const raw = String(location.safetyRaw ?? location.raw ?? '');
+  // Display/forecast proxies receive a canonical location distinct from the player's raw leaf.
+  const parts = raw.split(/[-－·—>＞/／,，、;；\s]+/).filter(Boolean);
+  const macroNames = [region?.name, region?.shortName, ...(region?.adminRegions || [])];
+  const royalAlias = region?.id === 'elven_court' && /^(卢森提亚|卢泰西亚)$/.test(raw);
+  const isMacro = !royalAlias && parts.length>0 && parts.every(part=>macroNames.includes(part));
+  const selectedSub = sub && sub.regionId === region?.id && (location.explicitSubRegionId || (!isMacro &&
+    (royalAlias || [sub.name, sub.shortName, sub.id, ...sub.keywords].some(name=>name && !macroNames.includes(name) && raw.includes(name)) || sub !== region.subRegions[0]))) ? sub : null;
+  const localParts = parts.filter(part=>!macroNames.includes(part) || royalAlias);
+  const leaf = localParts.at(-1) || '';
+  const finalTerrain = LOCALITY_INDOOR.test(leaf) && !SAFETY_NATURAL_LEAF.test(leaf) ? localParts.at(-2) || leaf : leaf;
+  const natural = SAFETY_NATURAL_LEAF.test(finalTerrain) || (/湖(?:畔|面)?$/.test(finalTerrain) && !/城|京|镇/.test(finalTerrain));
+  const tags = new Set([...(selectedSub?.tags || []), ...(location.tags || [])]);
+  const microTags = location.microTags || {};
+  for (const tag of ['indoor','alley','river','lake','water']) if (microTags[tag]) tags.add(tag);
+  if (location.isOutdoor === false || LOCALITY_INDOOR.test(raw)) tags.add('indoor');
+  if (LOCALITY_ALLEY.test(leaf)) tags.add('alley');
+  if (LOCALITY_CHURCH.test(leaf)) tags.add('church');
+  if (/官道|驿道|商道/.test(leaf)) tags.add('road');
+  if (/古战场|战痕|埋骨/.test(finalTerrain)) tags.add('battlefield');
+  if (/深沼|沼泽|湿地/.test(finalTerrain)) tags.add('swamp');
+  const core = SAFETY_CITY_CORES.has(selectedSub?.id) && !(/漂流环礁|烁露林/.test(leaf));
+  const named = SAFETY_SETTLEMENTS[selectedSub?.id]?.test(localParts.join('-'));
+  const settlement = !natural && (royalAlias || core || named || LOCALITY_CITY.test(leaf) || LOCALITY_ALLEY.test(leaf) ||
+    LOCALITY_CHURCH.test(leaf) || ['city','port','academy','church'].some(tag=>tags.has(tag)) && Boolean(selectedSub || location.tags));
+  if (settlement) tags.add('city');
+  else if (natural) { tags.delete('city'); tags.delete('church'); tags.delete('academy'); }
+  const exposed = natural || ['battlefield','swamp','exile','undead','ash'].some(tag=>tags.has(tag));
+  const gateMode = location.sanctuary ? 'sanctuary' : settlement || (tags.has('indoor') && !exposed) ? 'city' : 'wild';
+  const maxSize = gateMode === 'city' || NARROW_TAGS.some(tag=>tags.has(tag)) ? 'medium' : !selectedSub || OPEN_TAGS.some(tag=>tags.has(tag)) ? 'colossal' : 'large';
+  const locals = Object.keys(LOCAL_SAFETY).filter(tag=>tags.has(tag));
+  const equilibrium = gateMode === 'sanctuary' ? 100 : Math.max(10, clampEnvAxis((REGION_SAFETY[location.regionId] ?? 50) + locals.reduce((sum,tag)=>sum+LOCAL_SAFETY[tag],0) + (tags.has('indoor')?8:0)));
+  const siteKey = [location.regionId || 'unknown',selectedSub?.id || 'macro',gateMode,tags.has('indoor')?'in':'out',locals.join(',')].join('/');
+  return { siteKey, equilibrium, gateMode, maxSize, selectedSub, tags };
+}
+
+function stepSiteSafety({ site, slot, prior, weather, hasDisaster, localKind, eligibleImpulses = [] }) {
+  const eq = site.equilibrium;
+  const key = site.siteKey;
+  const ambient = site.gateMode === 'sanctuary' ? 0 : (weather?.kind === 'storm' ? -12 : weather?.kind === 'rain' ? -4 : weather?.kind === 'snow' ||
+    (weather?.kind === 'wind' && weather.icon === 'sand_heat') ? -5 : 0) + (hasDisaster || weather?.kind === 'disaster' ? -28 : 0) + (localKind === 'grace' ? 8 : 0);
+  const valid = prior?.v === 1 && key === prior.key && Number.isSafeInteger(slot) && Number.isSafeInteger(prior.slot) && slot >= prior.slot &&
+    [prior.core,prior.eq,prior.ambient,prior.slotBase].every(Number.isFinite) && prior.core >= 0 && prior.core <= 100 && prior.eq >= 10 && prior.eq <= 100 &&
+    clampEnvAxis(prior.slotBase + prior.ambient) === prior.core;
+  const gap = valid ? slot - prior.slot : 0;
+  const slotBase = site.gateMode === 'sanctuary' ? 100 : (valid ? (gap ? eq + (prior.core-prior.eq)*EQUILIBRIUM_RETENTION**gap : prior.slotBase) : eq) +
+    (valid ? eligibleImpulses.reduce((sum,value)=>Number.isFinite(value)?sum+value:sum,0) : 0);
+  return Object.freeze({v:1,key,slot,eq,core:clampEnvAxis(slotBase+ambient),ambient,slotBase});
+}
+
+function projectSiteSafety(view, value) {
+  const eq = view.ecology.safetyEquilibrium;
+  const gate = view.ecology.gateMode;
+  const equilibrium=Number.isFinite(eq)?eq:resolveSafetySite(view.location).equilibrium;
+  const safety = gate === 'sanctuary' ? 100 : clampEnvAxis(Number.isFinite(value) ? value : equilibrium);
+  const habitatSafety = gate === 'city' ? Math.max(equilibrium-18,safety) : safety;
+  return Object.freeze({...view,axes:Object.freeze({...view.axes,safety}),ecology:Object.freeze({...view.ecology,safetyEquilibrium:equilibrium,habitatSafety})});
+}
+
+function resolveTurnSafety(view, history, msgId) {
+  const slot = view.time?.totalSlots;
+  const site = resolveSafetySite(view.location);
+  const previous = Number.isSafeInteger(msgId) && Array.isArray(history) ? history.reduce((latest,row)=>{
+    const floor=row?.msgId==null?NaN:Number(row.msgId);
+    return Number.isSafeInteger(floor)&&floor>=0&&floor<msgId&&(latest==null||floor>Number(latest.msgId))?row:latest;
+  },null) : null;
+  const prior = previous?.safetyState;
+  const eligibleImpulses = [];
+  const seen = new Set();
+  const previousSlot = previous?.snapshot?.time?.totalSlots;
+  if (prior?.key === site.siteKey && (previousSlot == null || previousSlot === prior.slot) && slot >= prior.slot) {
+    if (slot <= prior.slot+8) eligibleImpulses.push((SAFETY_ENCOUNTER_SHOCK[previous.encounterBand] || 0)*EQUILIBRIUM_RETENTION**Math.max(0,slot-prior.slot-1));
+    for (const effect of Array.isArray(previous.crossTickEffects)?previous.crossTickEffects:[]) {
+      if (effect?.axis !== 'axis.safety' || effect.siteKey !== site.siteKey || effect.sourceFloor !== Number(previous.msgId) || !effect.id || seen.has(effect.id) ||
+        !Number.isFinite(effect.offset) || !Number.isSafeInteger(effect.createdAt) || effect.createdAt !== prior.slot || !Number.isSafeInteger(effect.expiresAt) ||
+        slot < effect.createdAt || slot > effect.expiresAt) continue;
+      seen.add(effect.id);
+      eligibleImpulses.push(effect.offset*EQUILIBRIUM_RETENTION**Math.max(0,slot-effect.createdAt-1));
+    }
+  }
+  const state = stepSiteSafety({site,slot,prior:previousSlot != null && previousSlot !== prior?.slot ? null : prior,
+    weather:view.weather,hasDisaster:view.hasDisaster,localKind:view.localSurpriseKind,eligibleImpulses});
+  const delta = Number.isFinite(view.safetyViewDelta) ? view.safetyViewDelta : 0;
+  return {state:Number.isSafeInteger(slot)?state:undefined,view:projectSiteSafety({...view,ecology:{...view.ecology,safetyEquilibrium:site.equilibrium,
+    gateMode:site.gateMode,maxSize:site.maxSize}}, state.core+delta)};
 }
 
 function readEnvironmentSafety(location, tags, weather, hasDisaster) {
-  return clampEnvAxis(phenologyShelterBase(location, tags) - 0.23 * (ENVIRONMENT_WEATHER_SEVERITY[weather?.kind] ?? 5) - (hasDisaster ? 28 : 0));
+  return stepSiteSafety({site:resolveSafetySite(location),weather,hasDisaster}).core;
 }
 
 function readEnvironmentIntensity(weather, axes) {
@@ -1772,33 +1910,15 @@ function readEnvironmentWeather(base = {}) {
   return Object.freeze({ kind, label, icon, whiteNight: Boolean(whiteNight), ...(justCleared ? { justCleared } : {}), ...(overrideBy ? { overrideBy, overriddenFrom } : {}) });
 }
 
-function habitatReadings(location, region, sub, weather, intensity, hasDisaster, effectivePeriod) {
-  const { raw, microTags } = location;
-  // A macro-only location gets the first subregion's weather, but not its streets, water or size constraints.
-  const macroNames = [region?.name, region?.shortName, ...(region?.adminRegions || [])];
-  const selectedSub = sub && (location.explicitSubRegionId || sub !== region.subRegions[0]
-    || [sub.name, sub.shortName, ...sub.keywords].some(name => name && !macroNames.includes(name) && raw.includes(name))) ? sub : null;
-  const tags = new Set([...(selectedSub?.tags || []), ...(location.tags || [])]);
-  for (const [tag, on] of Object.entries(microTags)) {
-    if (on && (!raw || ['indoor', 'alley', 'river', 'lake', 'water'].includes(tag))) tags.add(tag);
-  }
-  if (tags.has('citySquare') || LOCALITY_CITY.test(raw)) tags.add('city');
-  if (location.isOutdoor === false || LOCALITY_INDOOR.test(raw)) tags.add('indoor');
-  if (LOCALITY_ALLEY.test(raw)) tags.add('alley');
-  if (LOCALITY_CHURCH.test(raw)) tags.add('church');
-  if (/官道|驿道|商道/.test(raw)) tags.add('road');
-  if (/古战场|战痕|埋骨/.test(raw)) tags.add('battlefield');
-  if (/沼泽|湿地/.test(raw)) tags.add('swamp');
-  const settled = ['city', 'citySquare', 'academy', 'church', 'indoor'].some(tag => tags.has(tag))
-    || (microTags.citySquare && (selectedSub || !raw || /城|镇|广场|集市|学院/.test(raw)));
-  const exposed = ['battlefield', 'swamp', 'exile'].some(tag => tags.has(tag) || microTags[tag]);
-  const localDelta = Object.entries(LOCAL_SAFETY).reduce((sum, [tag, delta]) => sum + (tags.has(tag) ? delta : 0), 0);
+function habitatReadings(location, region, intensity, hasDisaster, effectivePeriod, site) {
+  const {selectedSub,tags}=site;
+  const raw=location.safetyRaw ?? location.raw;
   return Object.freeze({
-    habitatSafety: clampEnvAxis((REGION_SAFETY[location.regionId] ?? 50) + localDelta - 0.23 * (ENVIRONMENT_WEATHER_SEVERITY[weather.kind] ?? 5) - (hasDisaster ? 32 : 0)),
+    safetyEquilibrium: site.equilibrium,
     habitatIntensity: clampEnvAxis(intensity + (hasDisaster ? 40 : 0)),
-    gateMode: location.sanctuary ? 'sanctuary' : settled && !exposed ? 'city' : 'wild',
+    gateMode: site.gateMode,
     hasWater: Boolean(location.isMaritime || WATER_LOCATION.test(raw) || WATER_TAGS.some(tag => tags.has(tag) || (!selectedSub && region?.tags.includes(tag)))),
-    maxSize: NARROW_TAGS.some(tag => tags.has(tag)) ? 'medium' : !selectedSub || OPEN_TAGS.some(tag => tags.has(tag)) ? 'colossal' : 'large',
+    maxSize: site.maxSize,
     effectivePeriod
   });
 }
@@ -1814,7 +1934,7 @@ function buildStandardEnvironment(input = {}, overrides = {}) {
   const snap = input.snapshot || input;
   const old = snap.environment || snap.currentRegion?.environment || snap;
   const loc = { ...(old.location || snap.location), ...overrides.location };
-  const regionId = overrides.regionId || overrides.location?.regionId || old.regionId || old.region?.id || loc.regionId || snap.currentRegion?.id;
+  const regionId = overrides.regionId || overrides.location?.regionId || loc.regionId || old.regionId || old.region?.id || snap.currentRegion?.id;
   const row = snap.currentRegion?.id === regionId ? snap.currentRegion : snap.regions?.[regionId];
   const explicitSub = overrides.subRegionId || old.subRegionId || loc.explicitSubRegionId || (!old.location && !snap.location && (snap.currentSubRegion?.id || row?.activeSubRegionId));
   const subRegionId = explicitSub || loc.subRegionId || snap.currentSubRegion?.id || row?.activeSubRegionId;
@@ -1823,9 +1943,11 @@ function buildStandardEnvironment(input = {}, overrides = {}) {
   const location = { raw: loc.raw || '', regionId, subRegionId, isOutdoor: loc.isOutdoor !== false,
     isMaritime: Boolean(loc.isMaritime), sanctuary: Boolean(loc.sanctuary), microTags: frozenEnvironmentCopy(loc.microTags || {}) };
   if (explicitSub) location.explicitSubRegionId = explicitSub;
+  if (overrides.subRegionId && overrides.subRegionId!==loc.subRegionId && overrides.location?.raw==null) {
+    location.safetyRaw=SUBREGION_BY_ID[overrides.subRegionId]?.name;
+  } else if (loc.safetyRaw && overrides.location?.raw==null) location.safetyRaw = loc.safetyRaw;
   if (loc.tags || old.tags || overrides.tags) location.tags = Object.freeze([...new Set([...(loc.tags || []), ...(old.tags || []), ...(overrides.tags || [])])]);
-  const { region, subRegion, tags } = readPhenologySiteTags(location);
-  location.siteTags = Object.freeze([...tags]);
+  const { region, tags } = readPhenologySiteTags(location);
   const dt = { ...snap.time, ...old.time, ...overrides.time };
   for (const key of ['periodId', 'month', 'seasonIndex', 'season', 'totalSlots']) dt[key] = overrides[key] ?? overrides.time?.[key] ?? old[key] ?? dt[key];
   if (dt.seasonIndex == null && dt.month >= 1 && dt.month <= 12) dt.seasonIndex = Math.floor((dt.month - 1) / 3);
@@ -1841,23 +1963,32 @@ function buildStandardEnvironment(input = {}, overrides = {}) {
   const hasDisaster = Boolean(weather.kind === 'disaster' || specialKind === 'disaster' || (overrides.hasDisaster ?? old.hasDisaster ?? (!subRow && row?.hasDisaster)));
   const intensity = readEnvironmentIntensity(weather, axes);
   const recalculating = Object.keys(overrides).length > 0;
-  axes.safety = overrides.axes?.safety ?? (!recalculating ? old.axes?.safety ?? old.safety : null) ?? readEnvironmentSafety(location, tags, weather, hasDisaster);
+  const site = resolveSafetySite(location);
+  location.isOutdoor=!site.tags.has('indoor');
+  if(site.tags.has('city')) tags.add('city');
+  else {tags.delete('city');tags.delete('citySquare');}
+  location.siteTags = Object.freeze([...tags]);
+  const localSurpriseKind = overrides.localSurprise?.kind ?? overrides.localSurpriseKind ?? old.localSurprise?.kind ?? old.localSurpriseKind ?? snap.localSurprise?.kind ?? null;
+  const naturalSafety = stepSiteSafety({site,weather,hasDisaster,localKind:localSurpriseKind}).core;
+  const explicitSafety = overrides.axes?.safety ?? (!recalculating ? old.axes?.safety ?? old.safety : undefined);
+  const safetyViewDelta = Number.isFinite(explicitSafety) ? clampEnvAxis(explicitSafety)-naturalSafety : (old.safetyViewDelta ?? 0);
   axes.intensity = overrides.axes?.intensity ?? (!recalculating ? old.axes?.intensity ?? old.intensity : null) ?? intensity;
   const sky = { ...snap.celestial, ...old.celestial, ...overrides.celestial };
   const celestial = frozenEnvironmentCopy({ ...sky, eternalNight: Boolean(overrides.eternalNight ?? sky.eternalNight ?? old.eternalNight ?? snap.eternalNight),
     arcticWhiteNight: Boolean(sky.arcticWhiteNight ?? old.whiteNight), cometPeak: Boolean(sky.cometPeak), meteorPeak: Boolean(sky.meteorPeak),
     blueMoon: Object.freeze({ ...sky.blueMoon, manaTide: sky.blueMoon?.manaTide ?? old.manaTide, manaEbb: sky.blueMoon?.manaEbb ?? old.manaEbb }) });
   const period = celestial.eternalNight ? 'night' : weather.whiteNight || celestial.arcticWhiteNight ? 'noon' : time.periodId;
-  const ecology = habitatReadings(location, region, subRegion, weather, intensity, hasDisaster, period);
+  const ecology = habitatReadings(location, region, intensity, hasDisaster, period, site);
   const subWeathers = overrides.subRegionWeather || old.subRegionWeather || Object.fromEntries((row?.subRegions || []).filter(s => s.base).map(s => [s.id, s.base]));
   const subRegionWeather = Object.freeze(Object.fromEntries(Object.entries(subWeathers).map(([id, base]) => [id, readEnvironmentWeather(base)])));
   const anomalies = overrides.anomalies || old.anomalies;
-  return Object.freeze({ schemaVersion: 1, seed: old.seed ?? snap.seed ?? 'astaria-default', location: Object.freeze(location), time, axes: Object.freeze(axes),
+  return projectSiteSafety({ schemaVersion: 1, seed: old.seed ?? snap.seed ?? 'astaria-default', location: Object.freeze(location), time, axes: Object.freeze(axes), safetyViewDelta, timeSource:overrides.timeSource ?? old.timeSource ?? snap.timeSource,
+    timeProvisional:overrides.timeProvisional ?? old.timeProvisional ?? snap.timeProvisional,
     weather, ecology, subRegionWeather, celestial, hasDisaster, specialKind,
     anomalies: anomalies ? frozenEnvironmentCopy({ ...NO_ENV_ANOMALIES, ...anomalies }) : NO_ENV_ANOMALIES,
-    localSurpriseKind: overrides.localSurprise?.kind ?? overrides.localSurpriseKind ?? old.localSurprise?.kind ?? old.localSurpriseKind ?? snap.localSurprise?.kind ?? null,
+    localSurpriseKind,
     droughtWarn: Boolean(old.droughtWarn ?? row?.droughtWarn),
-    forecastNextKind: (old.forecastNext || snap.forecastNext || row?.forecastNext)?.[0]?.weather?.kind || old.forecastNextKind || '' });
+    forecastNextKind: (old.forecastNext || snap.forecastNext || row?.forecastNext)?.[0]?.weather?.kind || old.forecastNextKind || '' }, Number.isFinite(explicitSafety) ? explicitSafety : naturalSafety+safetyViewDelta);
 }
 
 // Earlier live snapshots used the v1 marker before ecology existed. Complete live/compact views
@@ -1873,11 +2004,14 @@ function environmentOf(input) { return normalizeEnvironmentView(input); }
 
 const FALLBACK_ATMOSPHERE_VIEW = Object.freeze({ windSpeed: 0 });
 function buildBlackboardBase({ snapshot = {}, history = [], extensions = null } = {}) {
-  const environment = normalizeEnvironmentView(snapshot);
+  const raw = normalizeEnvironmentView(snapshot);
+  const safety = Number.isSafeInteger(snapshot.msgId) ? resolveTurnSafety(raw,history,snapshot.msgId) : {view:raw};
+  const environment = safety.view;
   const totalSlots = Number(environment.time?.totalSlots ?? snapshot.time?.totalSlots ?? 0);
   const effects = [];
-  const allowedAxes=new Set(['axis.temperature','axis.moisture','axis.mana','axis.safety','axis.intensity','ecology.vitality','ecology.humanActivity','atmosphere.windSpeed','slot.heat','slot.cold','slot.drought','slot.mana','slot.imbalance']);
+  const allowedAxes=new Set(['axis.temperature','axis.moisture','axis.mana','axis.intensity','ecology.vitality','ecology.humanActivity','atmosphere.windSpeed','slot.heat','slot.cold','slot.drought','slot.mana','slot.imbalance']);
   for (const floor of Array.isArray(history) ? history : []) {
+    if (Number.isSafeInteger(snapshot.msgId) && !(floor?.msgId != null && Number(floor.msgId) < snapshot.msgId)) continue;
     for (const effect of Array.isArray(floor?.crossTickEffects) ? floor.crossTickEffects : []) {
       const expiresAt = Number(effect?.expiresAt);
       if (Number.isFinite(expiresAt) && expiresAt >= totalSlots && allowedAxes.has(effect.axis) && Number.isFinite(effect.offset)) effects.push(effect);
@@ -1887,7 +2021,7 @@ function buildBlackboardBase({ snapshot = {}, history = [], extensions = null } 
   const offsets = Object.create(null);
   for (const effect of activeCrossTickEffects) offsets[effect.axis] = (offsets[effect.axis] || 0) + Number(effect.offset);
   const axes = { ...environment.axes };
-  for (const axis of ['temperature','moisture','mana','safety','intensity']) if (Number.isFinite(offsets[`axis.${axis}`])) axes[axis] = clampEnvAxis(axes[axis] + offsets[`axis.${axis}`]);
+  for (const axis of ['temperature','moisture','mana','intensity']) if (Number.isFinite(offsets[`axis.${axis}`])) axes[axis] = clampEnvAxis(axes[axis] + offsets[`axis.${axis}`]);
   const ecology = { ...environment.ecology,
     vitality:Number.isFinite(Number(environment.ecology?.vitality))?clampEnvAxis(Number(environment.ecology.vitality)):50,
     humanActivity:Number.isFinite(Number(environment.ecology?.humanActivity))?clampEnvAxis(Number(environment.ecology.humanActivity)):50 };
@@ -1903,12 +2037,12 @@ function buildBlackboardBase({ snapshot = {}, history = [], extensions = null } 
   const humanActivity = Number.isFinite(Number(environment.ecology?.humanActivity)) ? clampEnvAxis(Number(environment.ecology.humanActivity)) : 50;
   const windSpeed = Number.isFinite(Number(environment.atmosphere?.windSpeed)) ? Math.max(0,Math.min(10,Number(environment.atmosphere.windSpeed))) : FALLBACK_ATMOSPHERE_VIEW.windSpeed;
   const prevPhenomena = [...new Set((Array.isArray(history)?history:[]).filter(row=>Number(row?.msgId)<Number(snapshot.msgId??Infinity)).slice(-3).flatMap(row=>row.phenomenaPicked||[]))];
-  return Object.freeze({ base:Object.freeze({environment:projected,pressure}), ecology:Object.freeze({vitality,humanActivity}), atmosphere:Object.freeze({windSpeed}),
+  return Object.freeze({ safetyState:safety.state, base:Object.freeze({environment:projected,pressure}), ecology:Object.freeze({vitality,humanActivity}), atmosphere:Object.freeze({windSpeed}),
     activeCrossTickEffects:Object.freeze(activeCrossTickEffects.map(effect=>Object.freeze({ ...effect }))), prevPhenomena:Object.freeze(prevPhenomena) });
 }
 function projectLegacyEnvView(blackboard) {
   const source=blackboard?.base?.environment || {};
-  return frozenEnvironmentCopy(Object.fromEntries(['axes','ecology','weather','location','time','celestial','hasDisaster','extraAxes'].filter(key=>source[key]!==undefined).map(key=>[key,source[key]])));
+  return frozenEnvironmentCopy(Object.fromEntries(['axes','ecology','weather','location','time','timeSource','timeProvisional','celestial','hasDisaster','extraAxes'].filter(key=>source[key]!==undefined).map(key=>[key,source[key]])));
 }
 
 function environmentSeasonIndex(time) {
@@ -2241,6 +2375,7 @@ function buildSubRegionLocInfo(reg, sr, baseLocInfo) {
   const isArcticSpot = reg.id === 'exile_frozen' || Boolean(reg.whiteNightAreas && sr.keywords.some(k => reg.whiteNightAreas.includes(k)));
   return {
     raw: baseRaw,
+    safetyRaw: isHere ? baseRaw : `${reg.name}-${sr.name}`,
     regionId: reg.id,
     region: reg,
     subRegionId: sr.id,
@@ -2376,8 +2511,9 @@ function computeRawSubRegion(seed, reg, sr, parsed, eternalNight, regBias, locIn
   return { id: sr.id, axes, srLoc, srCel, rawBase, physicalTemp: environmentCelsius({ temperature: axes.effectiveTemp }, srLoc, parsed), combinedBias };
 }
 
-function computeRawContinentalEnvironment({ seed = 'astaria-default', worldTime, worldLocation, time, location, statData, eternalOverride, mageBias, extension } = {}) {
-  const parsed = time || parseWorldTime(worldTime) || parseWorldTime('复兴纪元488年-3月-15日-星期一-14:00');
+function computeRawContinentalEnvironment({ seed = 'astaria-default', worldTime, worldLocation, time, timeSource, timeProvisional, location, statData, eternalOverride, mageBias, extension } = {}) {
+  const timing=time?{time,timeSource,timeProvisional}:resolveOpeningTime({seed,worldTime:worldTime ?? statData?.世界?.时间});
+  const parsed=timing.time;
   const loc = location || resolveLocation(worldLocation);
   const eternalNight = detectEternalNight(statData, eternalOverride);
   const regions = {};
@@ -2390,7 +2526,7 @@ function computeRawContinentalEnvironment({ seed = 'astaria-default', worldTime,
     const droughtWarn = !eternalNight && ['beast_steppe','augustium','sahra'].includes(region.id) && parsed.month >= 4 && parsed.month <= 9 && row.axes.effectiveTemp >= 72 && row.axes.effectiveMoist <= 22;
     regions[region.id] = { id: region.id, axes: row.axes, physicalTemp: row.physicalTemp, base: row.rawBase, subRegions: subs, schedule, droughtWarn };
   }
-  return frozenEnvironmentCopy({ seed, time: parsed, location: loc, celestial: getCelestialState(parsed, { isArctic: loc.isArcticSpot, eternalNight }), regions });
+  return frozenEnvironmentCopy({ seed, ...timing, location: loc, celestial: getCelestialState(parsed, { isArctic: loc.isArcticSpot, eternalNight }), regions });
 }
 
 function sealStandardEnvironmentView(raw, patches = []) {
@@ -2402,11 +2538,11 @@ function sealStandardEnvironmentView(raw, patches = []) {
     if (patch.subRegionWeatherOverrides) overrides.subRegionWeather = { ...view.subRegionWeather, ...patch.subRegionWeatherOverrides };
     for (const key of ['hasDisaster', 'specialKind', 'localSurpriseKind']) if (Object.hasOwn(patch, key)) overrides[key] = patch[key];
     if (Object.keys(overrides).length) view = buildStandardEnvironment(view, overrides);
-    const axes = { ...view.axes }, ecology = { ...view.ecology };
-    if (Number.isFinite(patch.safetyDelta)) axes.safety = clampEnvAxis(axes.safety + patch.safetyDelta);
-    if (Number.isFinite(patch.habitatSafetyDelta)) ecology.habitatSafety = clampEnvAxis(ecology.habitatSafety + patch.habitatSafetyDelta);
-    if (['city','wild','sanctuary'].includes(patch.gateModeOverride)) ecology.gateMode = patch.gateModeOverride;
-    view = frozenEnvironmentCopy({ ...view, axes, ecology });
+    if (Number.isFinite(patch.safetyDelta)) {
+      const safetyViewDelta = Math.max(-100,Math.min(100,(view.safetyViewDelta ?? 0) + patch.safetyDelta));
+      const core=stepSiteSafety({site:resolveSafetySite(view.location),weather:view.weather,hasDisaster:view.hasDisaster,localKind:view.localSurpriseKind}).core;
+      view = projectSiteSafety({...view,safetyViewDelta},core+safetyViewDelta);
+    }
   }
   return view;
 }
@@ -2439,7 +2575,7 @@ function getDomainSignal(id) { return domainSignalSpecs.get(id); }
 function readSignalValue(id, ctx = {}) { return getDomainSignal(id)?.read(ctx); }
 
 const domainSignalSlotLabels = { heat: '炽暖', cold: '严寒', drought: '旱燥', mana: '魔力', imbalance: '生态失衡' };
-const domainSignalEnv = ctx => ctx.envView ?? ctx.snapshot?.environment ?? {};
+const domainSignalEnv = ctx => ctx.envView ?? ctx.blackboard?.base?.environment ?? ctx.snapshot?.environment ?? {};
 const domainSignalPhenology = ctx => ctx.phenologyState ?? ctx.phenology ?? ctx.upstream?.phenology;
 const domainSignalArray = value => value == null ? [] : Array.isArray(value) ? value : value instanceof Set ? [...value] : [value];
 const domainSignalWeatherAliases = { mist: 'fog', wind: 'gale' };
@@ -2518,14 +2654,14 @@ function domainSignalChatKeywords(ctx) {
 
 function domainSignalRange(id, label, min, max, read, stage) { registerSignal({ id, label, kind:'range', min, max, read, stage }); }
 function domainSignalDiscrete(id, label, kind, options, read) { registerSignal({ id, label, kind, options, read }); }
-for (const [id, label, alias] of [['temperature','寒暑轴','temp'],['moisture','水汽轴','moist'],['mana','魔力轴','magic'],['safety','居所安全度'],['intensity','气候剧烈度']]) {
+for (const [id, label, alias] of [['temperature','寒暑轴','temp'],['moisture','水汽轴','moist'],['mana','魔力轴','magic'],['safety','动态安全度'],['intensity','气候剧烈度']]) {
   domainSignalRange(`axis.${id}`,label,0,100,ctx => domainSignalEnv(ctx).axes?.[id] ?? domainSignalEnv(ctx).axes?.[alias]);
 }
 domainSignalRange('axis.celsius','体感摄氏度',-40,50,ctx => domainSignalEnv(ctx).axes?.celsius);
-domainSignalRange('ecology.habitatSafety','野外生境安全',0,100,ctx => domainSignalEnv(ctx).ecology?.habitatSafety);
+domainSignalRange('ecology.habitatSafety','魔物有效生境安全度',0,100,ctx => domainSignalEnv(ctx).ecology?.habitatSafety);
 for (const [key,label] of Object.entries(domainSignalSlotLabels)) domainSignalRange(`slot.${key}`,`物候槽·${label}`,0,155,ctx => {
   const slot = domainSignalPhenology(ctx)?.slots?.[key];
-  return typeof slot === 'number' ? slot : slot?.value;
+  return typeof slot === 'number' ? slot : slot?.value ?? ctx.blackboard?.base?.pressure?.[key];
 });
 domainSignalDiscrete('geo.regions','适用大区','enum-multi',REGIONS.map(r => [r.id,r.shortName]),ctx => domainSignalEnv(ctx).location?.regionId);
 domainSignalDiscrete('geo.subRegions','专属子区','enum-multi',REGIONS.flatMap(r => r.subRegions.map(s => [s.id,s.name,r.id])),ctx => domainSignalEnv(ctx).location?.subRegionId);
@@ -2859,7 +2995,7 @@ function stripWorkshopMeta(raw) {
 
 // Dossier notes are editorial fields, not scene/trigger text. Keep the source on the record for
 // codex rendering; this projection is shared by scanners and consumers that need public prose.
-const DOSSIER_SYSTEM_FIELDS = new Set(('现象分类 现象性质 显现时机 现象烈度 关联趋势 适用大区 适用子区 常见地带 显现地带 时令倾向 时令 季节 景象 叙事钩子 旅途钩子 出现条件 跨槽改写 稀有权重 现象归卷 材料引路 天象分类 天象层级 气象层级 预报简介 地图简介 影响大区 专属子区 精细子区 适用月份 触发倾向 触发时段 气象图标 图标 图鉴配图 配图 插图 图片 源头 交融源头 源头与门槛').split(' '));
+const DOSSIER_SYSTEM_FIELDS = new Set(('现象分类 现象性质 显现时机 现象烈度 关联趋势 适用大区 适用子区 常见地带 显现地带 时令倾向 时令 季节 景象 叙事钩子 旅途钩子 出现条件 安全度 跨槽改写 稀有权重 现象归卷 材料引路 天象分类 天象层级 气象层级 预报简介 地图简介 影响大区 专属子区 精细子区 适用月份 触发倾向 触发时段 气象图标 图标 图鉴配图 配图 插图 图片 源头 交融源头 源头与门槛').split(' '));
 function readLoreDossier(body, domain, name) {
   const lines = stripWorkshopMeta(body).split(/\r?\n/);
   const fields = Object.create(null);
@@ -3898,6 +4034,22 @@ function inferEcology(fields, category, lifeLevel, sizeClass) {
   };
 }
 
+function classifyCreatureEncounter(fields, lifeLevel, rule) {
+  const tier = lifeLevel.max;
+  if (!Number.isInteger(tier) || tier < 2) return 0;
+  const role = String(rule.trophicRole || '').toLowerCase();
+  const temperament = String(rule.temperament || fields['性情'] || '');
+  const text = [fields['生物分类'],fields['核心定义'],fields['生态与习性']].filter(Boolean).join('。');
+  const clauses = text.split(/[。；，、\n]/);
+  if (/^(herbivore|gentle|non_aggressive)$/.test(role) || /温顺|食草|草食|非攻击|不主动攻击/.test(temperament) ||
+    clauses.some(clause=>/(?:^|性情|天性|通常|相当|十分|极为)温顺|(?<!非)(?:食草|草食)(?:性|魔物|魔兽|动物|者)|不主动(?:攻击|食肉)/.test(clause))) return 0;
+  const predator = /^(predator|carnivore)$/.test(role) || clauses.some(clause=>
+    !/(?:不|非|被|遭|免遭|躲避|逃避|防止|不会|并非)(?:主动)?(?:掠食|捕食|伏击|猎食)|被.*猎手|(?:击杀|驱逐|躲避|避免|警惕|提防).{0,12}(?:掠食者|猎食者|捕食者|猎手)/.test(clause) &&
+    /掠食|捕食|伏击|猎手|猎食|以[^。；]{0,12}(?:魔兽|兽类|旅人|动物)为食|凶兽/.test(clause));
+  if(tier>=6)return predator || rule.authorityTier==='apex_sovereign' ? 3 : 0;
+  return predator ? (tier>=4?2:1) : 0;
+}
+
 /** Parse a runtime array, ID map, or exported book. Disabled records remain available to the codex. */
 function parseCreatureEntries(entries) {
   const source = entries?.entries && typeof entries.entries !== 'function' ? entries.entries : entries;
@@ -3961,6 +4113,7 @@ function parseCreatureEntries(entries) {
       sourceWorld: raw.world || raw._world || '',
       lifeLevel,
       lifeLevels,
+      encounterBand: classifyCreatureEncounter(fields,lifeLevel,rule),
       habitat,
       ecology: fields['生态与习性'] || '',
       geography: inferGeography(habitat),
@@ -4270,6 +4423,8 @@ const PHENO_V2_STAGE_RANGES = Object.freeze({ 低谷:[0,35], 低平:[0,45], 消�
 function phenoExplicitRange(note, severity) {
   const text = String(note || '');
   if (/不限/.test(text)) return { stage:'custom', min:null, max:null };
+  const bracket = /^[\[［(（]\s*(\d+(?:\.\d+)?)\s*[,，]\s*(\d+(?:\.\d+)?)\s*[)）\]］]$/.exec(text.trim());
+  if(bracket)return {stage:'custom',min:Number(bracket[1]),max:Number(bracket[2])};
   const exact = /(?:区间|范围)?\s*[（(]?\s*(\d+(?:\.\d+)?)\s*(?:至|到|[-~～])\s*(\d+(?:\.\d+)?)\s*[）)]?/.exec(text);
   if (exact) return { stage:'custom', min:Number(exact[1]), max:Number(exact[2]) };
   for (const [label, range] of Object.entries(PHENO_V2_STAGE_RANGES)) if (text.includes(label))
@@ -4283,11 +4438,7 @@ function phenoSlotGates(timing = '', trend, fallback, severity = 'moderate') {
     const drivers = Object.entries(PHENO_DRIVERS).filter(([label])=>timing.includes(label)).map(([,slot])=>slot);
     return [...new Set(drivers.length?drivers:[fallback])].map(slot=>({slot,stage}));
   }
-  const parts = trend.split(/\s*[/／]\s*(?=副趋势)/).map(part=>{
-    const match = /^(?:(?:主|副)趋势\s*[:：]\s*)?([^（(]+?)(?:\s*[（(]([^）)]*)[）)])?$/.exec(part.trim());
-    const head = match?.[1].trim();
-    return {slot:head==='平稳'?'stable':PHENO_DRIVERS[head], note:match?.[2]||''};
-  });
+  const parts = phenoTrendParts(trend);
   return parts.flatMap(({slot,note},i)=>{
     if (slot==='stable') return PHENO_SLOT_IDS.filter(k=>!parts.some(p=>p.slot===k)).map(k=>({slot:k,stage:'stable',min:0,max:k==='imbalance'?38:55}));
     if (!slot) return [{slot:'unknown',stage:'unknown'}];
@@ -4299,6 +4450,35 @@ function phenoSlotGates(timing = '', trend, fallback, severity = 'moderate') {
   });
 }
 
+function phenoSplitTop(text, separators) {
+  const parts=[];
+  let start=0, depth=0;
+  for(let i=0;i<text.length;i++) {
+    const c=text[i];
+    if('([（［'.includes(c))depth++;
+    else if(')]）］'.includes(c))depth=Math.max(0,depth-1);
+    else if(depth===0&&separators.includes(c)){parts.push(text.slice(start,i).trim());start=i+1;}
+  }
+  return [...parts,text.slice(start).trim()].filter(Boolean);
+}
+
+function phenoTrendParts(text) {
+  const parts=[];
+  let pending=[];
+  for(const raw of phenoSplitTop(text,'/／')) {
+    const part=raw.replace(/^(?:主|副)趋势\s*[:：]\s*/,'');
+    const [head,...suffix]=phenoSplitTop(part,'·');
+    const prefix=/^([^（(]+?)(?:\s*[（(]([\s\S]*)[）)])?$/.exec(head || '');
+    const name=prefix?.[1].trim();
+    const slot=name==='平稳'?'stable':PHENO_DRIVERS[name];
+    const note=suffix.length ? suffix.join('·') : prefix?.[2] || '';
+    if(slot&&slot!=='stable'&&!note&&!/^(?:主|副)趋势/.test(raw)){pending.push({slot,note});continue;}
+    parts.push(...pending.map(p=>suffix.length?{...p,note}:p),{slot,note});
+    pending=[];
+  }
+  return [...parts,...pending];
+}
+
 // mergeAstariaRules keeps array references; keep the authored rule independent of runtime edits.
 function phenoCopyExplicitRule(value) {
   if (Array.isArray(value)) return value.map(phenoCopyExplicitRule);
@@ -4306,27 +4486,101 @@ function phenoCopyExplicitRule(value) {
   return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, phenoCopyExplicitRule(item)]));
 }
 
+const PHENO_WEATHER_PREDICATES = {
+  风暴:'storm',暴风:'storm',暴雨:'storm:rain',暴雪:'storm:snow',雷暴:'storm:thunder',起风:'wind',强风:'wind',
+  风沙:'sand',扬沙:'sand',沙暴:'storm:sand_heat',沙尘暴:'storm:sand_heat',雨:'rain',降水:'rain',太阳雨:'name:太阳雨',雪:'snow'
+};
+function phenoWeatherMatches(predicate, weather, names) {
+  const kind=typeof weather==='string'?weather:weather?.kind;
+  const icon=weather?.icon;
+  if(predicate.startsWith('name:'))return names.includes(predicate.slice(5));
+  if(predicate==='wind')return kind==='wind'||kind==='storm'&&icon==='wind';
+  if(predicate==='sand')return ['wind','storm'].includes(kind)&&icon==='sand_heat';
+  if(predicate==='rain')return ['rain','rain_light'].includes(kind)||kind==='storm'&&['rain','thunder'].includes(icon);
+  if(predicate==='storm:rain')return kind==='storm'&&['rain','thunder'].includes(icon);
+  if(predicate==='snow')return kind==='snow'||kind==='storm'&&icon==='snow';
+  return predicate===kind||predicate===`${kind}:${icon}`;
+}
 function phenoConditions(text, time) {
   const source = String(text || '').trim();
-  const clauses = source.split(/[，,；;]/).map(value=>value.trim()).filter(Boolean);
-  const excluded = clauses.filter(clause=>/排除|不含|除外/.test(clause));
-  const excludeWeatherNames=excluded.flatMap(clause=>clause.replace(/排除|不含|除外/g,'').split(/[、/]/).map(value=>value.trim())).filter(value=>/雨|雪|雾|风/.test(value));
+  const clauses = phenoSplitTop(source,'，,；;');
+  const excludeWeatherNames=[], excludeWeather=[], weatherGroups=[];
+  for(const clause of clauses) {
+    if(/^安全度\s*[:：]/.test(clause))continue;
+    const group=[];
+    const allNegative=/^(?:排除|不含|禁止|无|不在)/.test(clause);
+    for(const item of phenoSplitTop(clause,'/／、')) {
+      const neg=allNegative||/排除|不含|除外|禁止|无(?:风|雨|雪|雾)|不在/.test(item);
+      const token=item.replace(/^(?:(?:排除|不含|禁止|无|不在|仅限|需|须|有|遇到|遇|夜间|夜晚)\s*)+/g,'')
+        .replace(/除外$/,'').replace(/[（(].*[）)]\s*$/,'').trim();
+      if(!token || /^(?:其他|任何|未知).*特殊天象$/.test(token))continue;
+      const key=Object.keys(PHENO_WEATHER_PREDICATES).sort((a,b)=>b.length-a.length).find(key=>token===key||token===`${key}时`||token===`${key}期间`);
+      let predicate=key&&PHENO_WEATHER_PREDICATES[key];
+      if(!predicate&&/^(?:生之雨|寒血雨|酸蚀雨|血雨|太阳雨)$/.test(token))predicate=`name:${token}`;
+      if(neg && predicate?.startsWith('name:'))excludeWeatherNames.push(predicate.slice(5));
+      else if(neg&&predicate)excludeWeather.push(predicate);
+      else if(predicate)group.push(predicate);
+      else if(neg&&token&&/[雨雪雾风]$/.test(token))excludeWeatherNames.push(token);
+      else if(!neg&&/^[\p{Script=Han}]{2,12}[雨雪雾风]$/u.test(token))group.push(`name:${token}`);
+    }
+    if(group.length)weatherGroups.push(group);
+  }
   const excludeWeatherKinds=[...(time.excludeWeatherKinds||[])];
-  if(excludeWeatherNames.includes('太阳雨')) for(const kind of ['rain_light']) if(!excludeWeatherKinds.includes(kind)) excludeWeatherKinds.push(kind);
-  const nightOnly=/仅限夜|夜间|夜晚/.test(source);
+  if(excludeWeatherNames.includes('太阳雨')&&!excludeWeatherKinds.includes('rain_light'))excludeWeatherKinds.push('rain_light');
+  const nightOnly=Boolean(time.nightOnly)||clauses.some(c=>!/排除|不含|除外/.test(c)&&/仅限夜|夜间|夜晚/.test(c));
   const minCalmRegions=Number((source.match(/(?:至少|不少于)\s*(\d+)\s*个?大区/)||[])[1])||undefined;
-  return { conditions:{requireRainOrSunshower:/雨|太阳雨|降水/.test(source),excludeWeatherNames,excludeWeatherKinds,nightOnly,minCalmRegions},
-    requireRainOrSunshower:/雨|太阳雨|降水/.test(source),excludeWeatherKinds,excludeWeatherNames,nightOnly,minCalmRegions };
+  const requireRainOrSunshower=weatherGroups.some(g=>g.every(p=>p==='rain'||p==='name:太阳雨'));
+  const values={requireRainOrSunshower,excludeWeatherNames,excludeWeatherKinds,nightOnly,minCalmRegions,weatherGroups,excludeWeather};
+  return {...values,conditions:{...values}};
 }
 function phenoParseCrossTickEffects(text) {
-  const source=String(text||'');const rules=[
-    [/大幅(?:回落|消减|下降|消退|平息|缓解)/,-35], [/(?:小幅|温和|略微)?(?:回落|消减|下降|消退|缓和)/,-18],
-    [/大幅(?:抬升|回升|攀升|激增|加剧|高涨)/,28], [/(?:小幅|温和|略微)?(?:抬升|回升|攀升|上浮)/,14]
-  ];const match=rules.find(([regex])=>regex.test(source));if(!match)return [];
-  const axisMatch=/(炽暖|严寒|旱燥|魔力|失衡|生态失衡|热|寒|干旱|水汽|温度|魔力)/.exec(source);
-  const axis=({炽暖:'heat',热:'heat',严寒:'cold',寒:'cold',旱燥:'drought',干旱:'drought',水汽:'moisture',温度:'temperature',魔力:'mana',失衡:'imbalance',生态失衡:'imbalance'})[axisMatch?.[1]]||'imbalance';
-  return [{axis:`slot.${axis}`,offset:match[1],duration:8}];
+  const rules=[
+    [/大幅(?:回落|消减|下降|消退|平息|缓解)/,-35,-22], [/(?:小幅|温和|略微)?(?:回落|消减|下降|消退|缓和)/,-18,-8],
+    [/大幅(?:抬升|回升|攀升|激增|加剧|高涨)/,28,16], [/(?:小幅|温和|略微)?(?:抬升|回升|攀升|上浮)/,14,8]
+  ];
+  const aliases={...PHENO_DRIVERS,热:'heat',寒:'cold',干旱:'drought',安全度:'safety'};
+  let pending=[];
+  return phenoSplitTop(String(text||''),'/／').flatMap(part=>{
+    const [head,action]=phenoSplitTop(part,'·');
+    const match=rules.find(([regex])=>regex.test(action ?? part));
+    if(!action&&aliases[head]&&!match){pending.push(aliases[head]);return [];}
+    const axis=action?aliases[head]:aliases[/安全度|生态失衡|炽暖|严寒|旱燥|干旱|魔力|失衡|热|寒/.exec(part)?.[0]];
+    const axes=axis&&action?[...pending,axis]:[axis];
+    pending=[];
+    return match&&axis?axes.map(ax=>({axis:ax==='safety'?'axis.safety':`slot.${ax}`,offset:match[ax==='safety'?2:1],duration:8})):[];
+  });
 }
+function phenoParseSafety(text, explicit) {
+  const raw=String(text || '').trim();
+  const number='([+-]?\\d+(?:\\.\\d+)?)';
+  const comparator=new RegExp(`^(>=|<=|≥|≤)\\s*${number}$`);
+  const bands={安稳:['safetyMin',65],尚可:['safetyMin',50],动荡:['safetyMax',55],高危:['safetyMax',40]};
+  const bounds={};
+  if(raw && raw!=='不限') {
+    const band=/^(安稳|尚可|动荡|高危)(?:\s*[（(]([^）)]+)[）)])?$/.exec(raw);
+    const cmp=comparator.exec(raw);
+    const interval=new RegExp(`^[\\[［]\\s*${number}\\s*[,，]\\s*${number}\\s*[\\]］]$`).exec(raw);
+    const key=m=>m[1]==='>='||m[1]==='≥'?'safetyMin':'safetyMax';
+    if(band) {
+      const [axis,value]=bands[band[1]];
+      const note=band[2]&&comparator.exec(band[2].trim());
+      if(band[2]&&(!note||key(note)!==axis||Number(note[2])!==value))bounds.ruleError='安全度档位与括注不一致';
+      bounds[axis]=value;
+    } else if(cmp)bounds[key(cmp)]=Number(cmp[2]);
+    else if(interval){bounds.safetyMin=Number(interval[1]);bounds.safetyMax=Number(interval[2]);}
+    else bounds.ruleError='无法识别安全度门控';
+  }
+  for(const key of ['safetyMin','safetyMax']) {
+    if(Object.hasOwn(explicit,key))bounds[key]=explicit[key];
+    const v=bounds[key];
+    if(v!=null&&(!Number.isFinite(v)||v<0||v>100)) {bounds.ruleError='安全度必须在 0–100 内';delete bounds[key];}
+  }
+  if(bounds.safetyMin!=null&&bounds.safetyMax!=null&&bounds.safetyMin>bounds.safetyMax) {
+    bounds.ruleError='安全度区间反向';delete bounds.safetyMin;delete bounds.safetyMax;
+  }
+  return bounds;
+}
+
 function parsePhenomenaEntries(source) {
   const rows = source?.entries && typeof source.entries !== 'function' ? source.entries : source;
   return Object.values(rows || {}).flatMap(raw=>{
@@ -4340,14 +4594,30 @@ function parsePhenomenaEntries(source) {
     const conditions = phenoConditions(field('出现条件'), time);
     const volume = field('现象归卷') || undefined;
     const aftermath = field('跨槽改写') || undefined;
-    const crossTickEffects=phenoParseCrossTickEffects(aftermath);
     const valence = ({良性:'good',好:'good',恶性:'bad',坏:'bad'})[nature] || 'neutral';
     const explicitRule = readAstariaRuleBlock(raw.content,'phenology-rules') || {};
+    const conditionSafety=phenoSplitTop(field('出现条件'),'，,；;').find(c=>/^安全度\s*[:：]/.test(c))?.replace(/^安全度\s*[:：]\s*/,'');
+    const safetyText=field('安全度')||conditionSafety;
+    const bounds=phenoParseSafety(safetyText,explicitRule);
+    const timing=field('显现时机'),trend=field('关联趋势');
+    const safetyOnly=Boolean(safetyText||Object.hasOwn(explicitRule,'safetyMin')||Object.hasOwn(explicitRule,'safetyMax'))&&!trend&&!timing&&!explicitRule.slotGates?.length;
+    const authoredEffects=Array.isArray(explicitRule.crossTickEffects)?explicitRule.crossTickEffects:phenoParseCrossTickEffects(explicitRule.aftermath ?? aftermath);
+    const crossTickEffects=authoredEffects.filter(e=>e&&(e.axis==='axis.safety'||PHENO_SLOT_IDS.some(slot=>`slot.${slot}`===e.axis))&&
+      Number.isFinite(e.offset)&&Number.isSafeInteger(e.duration)&&e.duration>0).map(e=>({axis:e.axis,offset:Math.max(e.axis==='axis.safety'?-100:-155,Math.min(e.axis==='axis.safety'?100:155,e.offset)),duration:e.duration}));
     const rule = mergeAstariaRules({ ...phenoGeography(field('适用大区'),field('适用子区'),field('常见地带','显现地带')), ...time, valence,
-      slotGates:phenoSlotGates(field('显现时机'),field('关联趋势'),valence==='bad'?'imbalance':['heat','heat','drought','cold'][time.seasons[0]]||'mana', PHENO_SEVERITIES.find(s=>s[0]===severity)?.[1]||'moderate'),
+      slotGates:safetyOnly?[]:phenoSlotGates(timing,trend,valence==='bad'?'imbalance':['heat','heat','drought','cold'][time.seasons[0]]||'mana', PHENO_SEVERITIES.find(s=>s[0]===severity)?.[1]||'moderate'),
       ...conditions, volume, aftermath, crossTickEffects,
       allowSanctuary:explicitRule.allowSanctuary===true || explicitRule.effects?.globalScope==='always',
       severity:PHENO_SEVERITIES.find(s=>s[0]===severity)?.[1] || 'moderate' }, phenoCopyExplicitRule(explicitRule));
+    delete rule.safetyMin;delete rule.safetyMax;delete rule.ruleError;
+    Object.assign(rule,bounds,{crossTickEffects});
+    const bounded=bounds.safetyMin!=null||bounds.safetyMax!=null;
+    const explicitImbalance=Array.isArray(explicitRule.slotGates)?explicitRule.slotGates.some(g=>g?.slot==='imbalance'&&(Number.isFinite(g.min)||Number.isFinite(g.max)||['low','mid','high'].includes(g.stage))) :
+      Boolean(trend&&phenoTrendParts(trend).some(p=>p.slot==='imbalance'&&!/不限/.test(p.note)));
+    const stormOrSand=(Array.isArray(rule.conditions?.weatherGroups)?rule.conditions.weatherGroups:[]).some(group=>Array.isArray(group)&&
+      group.some(p=>typeof p==='string'&&(p==='wind'||p==='sand'||p.startsWith('storm'))));
+    rule.explicitNatureGate=Boolean(!bounds.ruleError&&bounded||explicitImbalance||stormOrSand);
+    rule.safetyOnly=Boolean(safetyOnly && bounded);
     const weight = phenoPositiveWeight(rule.weight) ?? phenoPositiveWeight(raw.weight) ?? phenoPositiveWeight(field('稀有权重'));
     if (weight !== undefined) rule.weight = weight;
     else delete rule.weight;
@@ -4363,12 +4633,12 @@ function formatPhenomenonCue(entry) {
 }
 
 function phenoGoodSite(site, imbalance) {
-  const { view, location, tags } = site;
+  const { view, location } = site;
   const weather = typeof view.weather === 'string' ? view.weather : view.weather?.kind;
   if (view.hasDisaster || weather === 'disaster' || weather === 'storm' || view.axes.intensity >= 65 || !(imbalance <= 72)) return false;
-  // Low shelter is normal outdoors. Allow modest weather loss, not a generally unsafe site.
-  const shelter = location.isOutdoor === true ? phenologyShelterBase(location, tags) : null;
-  const minSafety = shelter === 40 || shelter === 48 ? shelter - 10 : 58;
+  const fallback=resolveSafetySite(location);
+  const minSafety=location.isOutdoor===true&&(view.ecology?.gateMode??fallback.gateMode)==='wild'
+    ? Math.min(58,Math.max(0,(view.ecology?.safetyEquilibrium??fallback.equilibrium)-10)):58;
   return view.axes.safety >= minSafety;
 }
 
@@ -4387,13 +4657,19 @@ function evaluatePhenomenaRule(entry,site,slots) {
   const weatherNames = Array.isArray(signals.weatherNames) ? signals.weatherNames : [];
   const calmRegions = Number(signals.calmRegions ?? 0);
   const conditions=r.conditions||r;
+  const groups=Array.isArray(conditions.weatherGroups)?conditions.weatherGroups:[];
+  const negativeWeather=Array.isArray(conditions.excludeWeather)?conditions.excludeWeather:[];
   const temporal=compatible(r.seasons,site.season)&&compatible(r.months,month)&&!r.excludedMonths?.includes(month)
     && (!(conditions.nightOnly||r.nightOnly) || site.view.time.periodId==='night') && !conditions.excludeWeatherKinds?.includes(weatherKind)
-    && (!(conditions.requireRainOrSunshower||r.requireRainOrSunshower) || ['rain','rain_light'].includes(weatherKind))
+    && (groups.length ? groups.every(group=>Array.isArray(group)&&group.some(p=>typeof p==='string'&&phenoWeatherMatches(p,site.view.weather,weatherNames))) :
+      (!(conditions.requireRainOrSunshower||r.requireRainOrSunshower) || phenoWeatherMatches('rain',site.view.weather,weatherNames)||weatherNames.includes('太阳雨')))
+    && !negativeWeather.some(p=>typeof p==='string'&&phenoWeatherMatches(p,site.view.weather,weatherNames))
     && (!conditions.excludeWeatherNames?.length || Array.isArray(signals.weatherNames) && !conditions.excludeWeatherNames.some(name=>weatherNames.includes(name)))
     && (!conditions.minCalmRegions || (signals.calmRegions != null && calmRegions >= conditions.minCalmRegions));
-  const nature=r.valence==='good'?phenoGoodSite(site,value('imbalance')):r.valence==='bad'?safety<=62||value('imbalance')>=55:true;
-  const requirements=r.slotGates.map(g=>{
+  const safetyGate={value:safety,min:r.safetyMin??null,max:r.safetyMax??null,
+    met:!r.ruleError&&(r.safetyMin==null||safety>=r.safetyMin)&&(r.safetyMax==null||safety<=r.safetyMax)};
+  const nature=r.valence==='good'?r.explicitNatureGate||phenoGoodSite(site,value('imbalance')):r.valence==='bad'?r.safetyOnly||safety<=62||value('imbalance')>=55:true;
+  const requirements=(r.slotGates||[]).map(g=>{
     // Legacy studio 初显/低 stays [45,65); the world's explicit 低平稳定 supplies its own low band.
     const stage=g.stage;
     const range={low:[45,65],mid:[65,88],high:[88,Infinity]}[stage];
@@ -4402,8 +4678,8 @@ function evaluatePhenomenaRule(entry,site,slots) {
     const legacyHigh=stage==='high'&&g.min==null&&g.max==null&&!!slots[g.slot]?.released;
     const met=unbounded||v>=min&&v<max||legacyHigh;
     return {slot:g.slot,min,max,value:v,met,ratio:met?1:v>=max?(v?max/v:0):min?Math.min(1,v/min):0}; });
-  const siteMatches=geography&&temporal&&nature;
-  return {...entry, requirements,siteMatches,active:!entry.disabled&&siteMatches&&requirements.every(x=>x.met),baseWeight:(phenoPositiveWeight(r.weight) ?? phenoPositiveWeight(entry.weight) ?? sev[2])*(r.preferredMonths?.includes(month)?1.5:1),cue:formatPhenomenonCue(entry),worldTags:['phenomena:'+r.valence]};
+  const siteMatches=Boolean(geography&&temporal&&safetyGate.met&&nature);
+  return {...entry,requirements,safetyGate,...(r.ruleError?{ruleError:r.ruleError}:{}),siteMatches,active:!entry.disabled&&siteMatches&&requirements.every(x=>x.met),baseWeight:(phenoPositiveWeight(r.weight) ?? phenoPositiveWeight(entry.weight) ?? sev[2])*(r.preferredMonths?.includes(month)?1.5:1),cue:formatPhenomenonCue(entry),worldTags:['phenomena:'+r.valence]};
 }
 
 // ---- phenology.js ----
@@ -4440,7 +4716,7 @@ const CLIMATE_AXES = ['temperature', 'moisture', 'mana'];
 const CLIMATE_DELTAS = ['temp', 'moist', 'magic'];
 const HIGH_COLD_TAGS = ['arctic', 'arctic_edge', 'snowfield', 'cold', 'high_altitude'];
 const MIGRATION_CLIMATES = ['temperate_plain', 'steppe', 'magical_forest_coast', 'mist_coast', 'rainforest', 'subarctic_maritime'];
-const CALM_PROJECTION_CUE = '时序与水土气机平顺，暂无显著蓄压异动倾向';
+const CALM_PROJECTION_CUE = '当地自然节律平稳，暂未出现明显变化';
 const COMPOUND_PROJECTION_RULES = Object.freeze({
   'drought+heat': '燥热彼此叠压，水汽消散尤快',
   'cold+imbalance': '寒潮伴随乱流，风雪侵袭更显凛冽',
@@ -4482,8 +4758,7 @@ const EVENT_PULSE_TABLE = Object.freeze({
   special_mana:       Object.freeze({ mana: +0.20, imbalance: +0.12 }),
   special_celestial:  Object.freeze({ mana: +0.12 }),
   local_sovereign:    Object.freeze({ mana: +0.14, imbalance: +0.10 }),
-  local_grace:        Object.freeze({ mana: +0.08, imbalance: -0.08 }),
-  creature_encounter: Object.freeze({ imbalance: +0.16 }),
+  local_grace:        Object.freeze({ mana: +0.08, imbalance: -0.22 }),
   drought_warn:       Object.freeze({ heat: +0.08, drought: +0.14, imbalance: +0.10 })
 });
 
@@ -4535,7 +4810,7 @@ const CLIMATE_PROJECTION_MATRIX = Object.freeze({
     cold:      { elevated: '原野北风转峭，晨昏草叶与屋瓦覆上白霜', critical: '凛冽寒潮横扫旷野，土脉冻硬，浅水河湾结起厚冰' },
     drought:   { elevated: '晴风连日带走表土湿气，官道起尘，草尖微黄', critical: '旷野久旱少雨，田畴与草场干裂扬尘，浅井溪流显著见底' },
     mana:      { elevated: '开阔天穹下地脉魔力平顺渐涨，风中气感清朗活跃', critical: '原野上空魔力潮汐奔涌充沛，旷野远眺可见微弱灵光流转' },
-    imbalance: { elevated: '旷野气压与风向频频骤变，天际云势翻涌不定', critical: '强风与剧烈冷暖锋面在原野拉锯，水土气机紊乱动荡' }
+    imbalance: { elevated: '旷野气压与风向频频骤变，天际云势翻涌不定', critical: '强风与剧烈冷暖锋面在原野拉锯，地表和空气的变化加剧' }
   })
 });
 
@@ -4593,7 +4868,7 @@ function readSite(snapshot) {
     ? mod(time.month - 1, 3) * 30 + clampPhenology(time.day || 1, 1, 30) - 1 : HISTORY_SLOTS;
   const totalSlots = Number.isSafeInteger(time.totalSlots) ? time.totalSlots
     : (season * DAYS_PER_SEASON + dayInSeason) * SLOTS_PER_DAY;
-  return { view, location, region, subRegion, tags, season, totalSlots,
+  return { view, location, region, subRegion, tags, season, totalSlots, safetySite:resolveSafetySite(location),
     coldSite: isColdSite(region, tags), climateFamily: CLIMATE_FAMILY_BY_TYPE[region?.climateType] || 'temperate_open',
     seed: view.seed ?? snapshot.seed ?? 'astaria-default',
     signals: Object.freeze({
@@ -4619,9 +4894,9 @@ function estimateSlot(site, slot, normal) {
     const weather = pickBaseWeather(site.seed, site.region, dt, axes, { whiteNight: Boolean(site.subRegion?.whiteNightPossible) });
     const temperature = clampAxis100(axes.effectiveTemp), moisture = clampAxis100(axes.effectiveMoist), mana = clampAxis100(axes.effectiveMagic);
     const intensity = clampAxis100(0.7 * Math.abs(temperature - 50) + 0.4 * Math.abs(moisture - 50));
-    const shelter = phenologyShelterBase(site.location, site.tags);
     const dayOfMonth = dt.canonicalDay || (mod(Math.floor(slot / SLOTS_PER_DAY), 30) + 1);
-    return { temperature, moisture, mana, intensity, safety: clampAxis100(shelter - 0.15 * intensity),
+    return { temperature, moisture, mana, intensity, equilibrium:site.safetySite.equilibrium,
+      safety:stepSiteSafety({site:site.safetySite,weather}).core,
       weatherKind: weather.kind, weatherIcon: weather.icon, manaTide: dayOfMonth === 15 || dayOfMonth === 16, manaEbb: dayOfMonth === 30 || dayOfMonth === 1 };
   }
   const day = Math.floor(slot / SLOTS_PER_DAY);
@@ -4635,19 +4910,20 @@ function estimateSlot(site, slot, normal) {
   const moisture = clampAxis100(normal.moisture + jitter('moisture', 9));
   const mana = clampAxis100(normal.mana + jitter('mana', 7) + (manaTide ? 12 : 0) - (manaEbb ? 12 : 0));
   const intensity = clampAxis100(0.7 * Math.abs(temperature - 50) + 0.4 * Math.abs(moisture - 50) + jitter('intensity', 5));
-  const shelter = phenologyShelterBase(site.location, site.tags);
-  return { temperature, moisture, mana, intensity, safety: clampAxis100(shelter - 0.15 * intensity),
-    manaTide, manaEbb };
+  return { temperature, moisture, mana, intensity, safety:site.safetySite.equilibrium, equilibrium:site.safetySite.equilibrium,
+    weatherKind:'clear',manaTide,manaEbb };
 }
 
-function overlayReadings(estimate, view, creaturePicked) {
+function overlayReadings(estimate, view, encounterBand) {
   const axes = view.axes || view;
   const readings = { ...estimate };
   for (const axis of [...CLIMATE_AXES, 'safety', 'intensity']) {
     if (Number.isFinite(axes[axis])) readings[axis] = clampAxis100(axes[axis]);
   }
-  readings.weatherKind = typeof view.weather === 'string' ? view.weather : view.weather?.kind;
-  readings.weatherIcon = view.weather?.icon;
+  const kind = typeof view.weather === 'string' ? view.weather : view.weather?.kind;
+  readings.weatherKind = kind ?? estimate.weatherKind;
+  readings.weatherIcon = kind ? view.weather?.icon : estimate.weatherIcon;
+  readings.equilibrium = view.ecology?.safetyEquilibrium ?? estimate.equilibrium;
   readings.manaTide = view.celestial?.blueMoon?.manaTide ?? view.manaTide ?? estimate.manaTide;
   readings.manaEbb = view.celestial?.blueMoon?.manaEbb ?? view.manaEbb ?? estimate.manaEbb;
   readings.eternalNight = view.celestial?.eternalNight ?? view.eternalNight;
@@ -4656,7 +4932,7 @@ function overlayReadings(estimate, view, creaturePicked) {
   readings.specialKind = view.specialKind ?? view.special?.kind;
   readings.disaster = Boolean(view.hasDisaster || readings.weatherKind === 'disaster' || readings.specialKind === 'disaster');
   readings.localKind = view.localSurpriseKind ?? view.localSurprise?.kind;
-  readings.encounter = Boolean((creaturePicked ?? view.creaturePicked)?.length);
+  readings.encounterBand = Number.isInteger(encounterBand) && encounterBand >= 0 && encounterBand <= 3 ? encounterBand : 0;
   readings.droughtWarn = view.droughtWarn;
   return readings;
 }
@@ -4677,26 +4953,24 @@ function collectEventKeys(readings) {
     (readings.specialKind === 'celestial' || readings.celestialPeak) && 'special_celestial',
     readings.localKind === 'sovereign' && 'local_sovereign',
     readings.localKind === 'grace' && 'local_grace',
-    readings.encounter && 'creature_encounter',
     readings.droughtWarn && 'drought_warn'
   ].filter(Boolean);
 }
 
-function pressureDrivers({ temperature, moisture, mana, intensity, safety }, normal, coldSite) {
+function pressureDrivers({ temperature, moisture, mana, weatherKind, equilibrium, safety }, normal, coldSite) {
   const thermalAnomaly = temperature - normal.temperature;
   const absHeat = fraction((temperature - 44) / 36);
   const anomHeat = fraction((thermalAnomaly - 7) / 20) * fraction((temperature - 24) / 20);
   const coldThaw = Number(coldSite) * 0.52 * fraction((temperature - Math.max(28, normal.temperature + 6)) / 20);
   const cold = fraction((36 - temperature) / 28);
   const drought = fraction((46 - moisture) / 32);
-  const extreme = Math.max(0.7 * drought + 0.3 * absHeat, 0.6 * cold);
+  const severity=ENVIRONMENT_WEATHER_SEVERITY[weatherKind] ?? 5;
   return {
     heat: clampPhenology(Math.max(absHeat, anomHeat, coldThaw) + 0.35 * fraction((thermalAnomaly - 16) / 28), 0, 1.25),
     cold,
     drought,
     mana: fraction((mana - 44) / 34),
-    imbalance: clampPhenology(0.50 * fraction((intensity - 22) / 50) + 0.42 * fraction((62 - safety) / 40)
-      + 0.22 * fraction((extreme - 0.52) / 0.42), 0, 1.15)
+    imbalance: 0.60 * fraction((severity-25)/63) + 0.10 * fraction((equilibrium-safety)/40)
   };
 }
 
@@ -4705,9 +4979,10 @@ function advancePressure(state, base, pulse, options = {}) {
   const previous = next.value;
   const releaseSeverity = ['severe','extreme'].includes(options.pickedSeverity) ? options.pickedSeverity : null;
   const releaseDriver = options.pickedDriver && Number(options.pickedMin) >= SEVERE_THRESHOLD ? options.pickedDriver : null;
-  const drive = Math.max(0, Math.min(MAX_DRIVE, Number(base) + Math.max(0, pulse)));
+  const imbalance = state.id==='imbalance';
+  const drive = Math.max(0, Math.min(MAX_DRIVE, Number(base) + (imbalance ? pulse : Math.max(0, pulse))));
   const retention = Math.max(MIN_RETENTION, 1 - BASE_DECAY - RELIEF_GAIN * Math.max(0, -pulse));
-  next.value = clampSlotValue(previous * retention + DRIVE_GAIN * drive * Math.max(0, 1 - previous / PRESSURE_CAP));
+  next.value = clampSlotValue(previous * retention + DRIVE_GAIN * drive * Math.max(0, 1 - previous / PRESSURE_CAP) - (imbalance&&options.localGrace?4:0));
   let releaseEvent = null;
   if (releaseSeverity && releaseDriver === state.id) {
     next.value = clampSlotValue(next.value * RELEASE_DAMPING[releaseSeverity]);
@@ -4747,8 +5022,10 @@ function historyBySlot(history, site, options = {}) {
     if (location?.subRegionId && location.subRegionId !== site.location.subRegionId) return;
     const slot = view.time?.totalSlots ?? view.totalSlots ?? row.totalSlots ?? (site.totalSlots - history.length + index);
     if (!Number.isSafeInteger(slot) || slot < site.totalSlots - MAX_REPLAY_SLOTS || slot > site.totalSlots) return;
-    const creaturePicked = row.creaturePicked?.length ? row.creaturePicked : bySlot.get(slot)?.creaturePicked;
-    bySlot.set(slot, { view, creaturePicked, phenomenaPicked: row.phenomenaPicked || [] });
+    const older = bySlot.get(slot);
+    const encounterBand = Math.max(older?.encounterBand ?? 0, Number.isInteger(row.encounterBand) && row.encounterBand >= 0 && row.encounterBand <= 3 ? row.encounterBand : 0);
+    const useRow = !older || row.msgId == null || older.msgId == null || Number(row.msgId) >= Number(older.msgId);
+    bySlot.set(slot, useRow ? {view,msgId:row.msgId,encounterBand,phenomenaPicked:row.phenomenaPicked || []} : {...older,encounterBand});
   });
   return bySlot;
 }
@@ -4769,11 +5046,11 @@ function replayPressure(snapshot, site, history, extensions, options = {}) {
     const sample = bySlot.get(slot);
     const view = isCurrent ? site.view : sample?.view || {};
     const hasHistoricalAxes = !isCurrent && view.axes && CLIMATE_AXES.every(axis => Number.isFinite(view.axes[axis]));
-    const estimate = hasHistoricalAxes ? { temperature:view.axes.temperature, moisture:view.axes.moisture, mana:view.axes.mana,
-      intensity:Number.isFinite(view.axes.intensity)?view.axes.intensity:0, safety:Number.isFinite(view.axes.safety)?view.axes.safety:0,
-      manaTide:view.celestial?.blueMoon?.manaTide ?? view.manaTide, manaEbb:view.celestial?.blueMoon?.manaEbb ?? view.manaEbb } : estimateSlot(site, slot, normal);
-    const creaturePicked = isCurrent ? snapshot.creaturePicked ?? sample?.creaturePicked : sample?.creaturePicked;
-    const readings = overlayReadings(estimate, view, creaturePicked);
+    const estimate = hasHistoricalAxes && view.weather?.kind ? {temperature:view.axes.temperature,moisture:view.axes.moisture,mana:view.axes.mana,
+      intensity:view.axes.intensity ?? 0,safety:view.axes.safety ?? site.safetySite.equilibrium,equilibrium:site.safetySite.equilibrium,
+      manaTide:view.celestial?.blueMoon?.manaTide ?? view.manaTide,manaEbb:view.celestial?.blueMoon?.manaEbb ?? view.manaEbb} : estimateSlot(site,slot,normal);
+    const encounterBand=isCurrent?Math.max(snapshot.encounterBand ?? 0,sample?.encounterBand ?? 0):sample?.encounterBand;
+    const readings = overlayReadings(estimate, view, encounterBand);
     const drivers = pressureDrivers(readings, normal, site.coldSite);
     const weatherPulse = resolveWeatherPulse(readings.weatherKind, readings.weatherIcon);
     const eventPulses = collectEventKeys(readings).map(key => EVENT_PULSE_TABLE[key]);
@@ -4783,11 +5060,12 @@ function replayPressure(snapshot, site, history, extensions, options = {}) {
     }
     if (isCurrent) current = readings;
     for (const id of SLOT_IDS) {
-      const pulse = eventPulses.reduce((sum, event) => sum + (event[id] ?? 0), weatherPulse[id] ?? 0);
+      const pulse = eventPulses.reduce((sum, event) => sum + (event[id] ?? 0), weatherPulse[id] ?? 0) +
+        (id==='imbalance'?[0,.12,.24,.38][readings.encounterBand]:0);
       const picked = !isCurrent && (sample?.phenomenaPicked || []).map(id => options.pickedEntries?.find(entry => entry.id === id)).find(Boolean);
       const driver = picked?.rule?.slotGates?.[0];
       const driverMin = driver?.min ?? (driver?.stage === 'high' ? LEGACY_HIGH_THRESHOLD : null);
-      const advanced = advancePressure(slots[id], drivers[id], pulse, { currentSlot:isCurrent, pickedSeverity:picked?.rule?.severity, pickedDriver:driver?.slot, pickedMin:driverMin });
+      const advanced = advancePressure(slots[id], drivers[id], pulse, { currentSlot:isCurrent, localGrace:readings.localKind==='grace', pickedSeverity:picked?.rule?.severity, pickedDriver:driver?.slot, pickedMin:driverMin });
       slots[id] = advanced.state;
       if (advanced.releaseEvent) releases.push(advanced.releaseEvent);
       if (slots[id].supercriticalRelease) supercritical++;
@@ -4881,10 +5159,11 @@ function evaluatePhenology(snapshot = {}, history, extensions, catalog, options 
     }
     active = entries.filter(entry=>entry.active);
   }
-  const crossTickEffects=picked?.rule?.severity==='extreme'&&picked.rule.aftermath?phenoParseCrossTickEffects(picked.rule.aftermath).map((effect,index)=>({id:`${picked.id}:${index}`,...effect,createdAt:site.totalSlots,expiresAt:site.totalSlots+effect.duration,source:picked.id})):[];
-  const aftermathCue=crossTickEffects.length?`余势牵动：${picked.name}留下${picked.rule.aftermath}，持续至后续时序消散。`:'';
+  const crossTickEffects=(picked?.rule?.crossTickEffects || []).map((effect,index)=>({...effect,id:`${msgId ?? site.totalSlots}:${picked.id}:${index}`,
+    sourceFloor:msgId,siteKey:site.safetySite.siteKey,createdAt:site.totalSlots,expiresAt:site.totalSlots+effect.duration,source:picked.id}));
+  const aftermathCue=crossTickEffects.length?`余势牵动：${picked.name}过后，附近环境仍有余波。`:'';
   const worldTags = [...new Set(active.flatMap(entry => entry.worldTags || []))];
-  return { slots, entries, active, eligible, picked, sampled, releases, supercritical, cooldownRemainingSlots, regionGuardRemainingSlots, worldTags, crossTickEffects, aftermathCue, ecologyMultiplier:Number(options.blackboard?.ecologyMultiplier??1), projection: projectPhenology(site, slots) };
+  return { slots, entries, active, eligible, picked, sampled, releases, supercritical, cooldownRemainingSlots, regionGuardRemainingSlots, worldTags, crossTickEffects, aftermathCue, ecologyMultiplier:Number(options.blackboard?.ecology?.multiplier??1), projection: projectPhenology(site, slots) };
 }
 
 function projectPhenology({ climateFamily, location }, slots) {
@@ -4932,7 +5211,7 @@ function createPhenologyDomain(extensions) {
     evaluateSilent: args => evaluateDomainPhenology(args, extensions, true) };
 }
 function evaluateDomainPhenology({ upstream, history, snapshot, catalog, poolPolicy, journalState, turnCtx, blackboard }, extensions, silent) {
-  return evaluatePhenology(upstream.creature?.pickedId ? { ...snapshot, creaturePicked: [upstream.creature.pickedId] } : snapshot,
+  return evaluatePhenology({...snapshot,encounterBand:upstream.creature?.encounterBand ?? 0},
     history, extensions, catalog, { poolPolicy, journalState, turnCtx: silent ? { ...turnCtx, pureChassisMode:true } : turnCtx, sampled:true, blackboard });
 }
 
@@ -5382,7 +5661,7 @@ function computeRegionSubRegions(regionId, ctx) {
   if (!reg || !Array.isArray(reg.subRegions) || !reg.subRegions.length) return [];
   const o = ctx || {};
   const seed = o.seed || 'astaria-default';
-  const parsed = o.time || parseWorldTime('复兴纪元488年-3月-15日-星期一-14:00');
+  const parsed = o.time || resolveOpeningTime({seed,worldTime:o.worldTime ?? o.statData?.世界?.时间,hint:o.openingHint}).time;
   const eternalNight = Boolean(o.eternalNight);
   const disasters = Array.isArray(o.disasters) ? o.disasters : [];
   const loreCatalog = o.loreCatalog || { enabled: [], byName: {}, enabledByTier: {} };
@@ -5427,6 +5706,7 @@ function computeWorldWeather(params) {
   const {
     seed = 'astaria-default',
     worldTime,
+    time, timeSource, timeProvisional, openingHint, confirmedTime,
     worldLocation,
     statData,
     loreCatalog,
@@ -5443,7 +5723,8 @@ function computeWorldWeather(params) {
     aiTexts = []
   } = params || {};
 
-  const parsed = parseWorldTime(worldTime) || parseWorldTime('复兴纪元488年-3月-15日-星期一-14:00');
+  const timing=time?{time,timeSource,timeProvisional}:resolveOpeningTime({seed,worldTime:worldTime ?? statData?.世界?.时间,hint:openingHint,confirmed:confirmedTime});
+  const parsed=timing.time;
   const locInfo = resolveLocation(worldLocation);
   const { disasters, eternalNight } = readActiveDisasters(statData, locInfo.raw, eternalOverride);
   const cel = getCelestialState(parsed, { isArctic: locInfo.isArcticSpot, eternalNight });
@@ -5485,7 +5766,7 @@ function computeWorldWeather(params) {
     magic: Math.max(-35, Math.min(35, Number(manualBias.magic) || 0))
   };
   const hasMageBias = effectiveMageBias.temp !== 0 || effectiveMageBias.moist !== 0 || effectiveMageBias.magic !== 0;
-  const rawFrame = computeRawContinentalEnvironment({ seed, time: parsed, location: locInfo, statData, eternalOverride, mageBias: effectiveMageBias, extension });
+  const rawFrame = computeRawContinentalEnvironment({ seed, ...timing, location: locInfo, statData, eternalOverride, mageBias: effectiveMageBias, extension });
   const narrativeSync = parseNarrativeWeatherSync(aiTexts, loreCatalog, locInfo.regionId);
 
   // 1. Compute all 15 macro-regions using sub-region ground truth (active player sub-region for current region, primary capital sub-region otherwise)
@@ -5701,7 +5982,7 @@ function computeWorldWeather(params) {
   }
 
   const rawRegion = rawFrame.regions[locInfo.regionId];
-  const rawView = buildStandardEnvironment({ seed, location: locInfo, time: parsed, celestial: cel, axes: rawRegion.axes, base: rawRegion.base,
+  const rawView = buildStandardEnvironment({ seed, location: locInfo, ...timing, celestial: cel, axes: rawRegion.axes, base: rawRegion.base,
     droughtWarn: rawRegion.droughtWarn, forecastNext: rawRegion.schedule.forecastNext, anomalies: rawRegion.axes.anomalies,
     subRegionWeather: Object.fromEntries(rawRegion.subRegions.map(sr => [sr.id, sr.rawBase])) });
   const patch = { weatherOverride: currentSubRegion?.base || curRegState.base,
@@ -5716,7 +5997,7 @@ function computeWorldWeather(params) {
     seed,
     environment,
     forecastNext: curRegState.forecastNext,
-    time: parsed,
+    ...timing,
     celestial: cel,
     upcomingCelestial,
     hiddenLoreNames: Array.from(hiddenLoreSet),
@@ -6285,6 +6566,16 @@ function formatPureChassisPhenologyLine(phenology, location) {
   return `物候监测：[${top.join(' | ')}] ${cue}。`;
 }
 
+function bridgeTimeMode(snapshot) {
+  if(snapshot.timeProvisional===true||snapshot.timeSource==='seed-fallback')return 'provisional';
+  return snapshot.timeSource==='chat-hint'?'opening':'confirmed';
+}
+function bridgeTimeLine(snapshot, formatted, normalLabel) {
+  const mode=bridgeTimeMode(snapshot);
+  return mode==='provisional'?`初始参考时间：${formatted}（若开局设定或玩家已指定日期，以开局设定为准；世界时间确认后，气象下拍自动同步。）`:
+    mode==='opening'?`依开场指定时间：${formatted}`:`${normalLabel}${formatted}`;
+}
+
 function buildPureChassisPrompt(snapshot, phenologyInput) {
   const env = environmentOf(snapshot);
   const t = snapshot.time || env.time || {};
@@ -6293,16 +6584,18 @@ function buildPureChassisPrompt(snapshot, phenologyInput) {
   const sub = snapshot.currentSubRegion || reg.subRegions?.find(row => row.id === loc.subRegionId) || {};
   const weather = env.weather || sub.base || reg.base || {};
   const { safety, mana, intensity } = env.axes || {};
-  const { tags } = readPhenologySiteTags(loc);
-  const settled = ['city', 'church', 'academy', 'port', 'citySquare'].some(tag => tags.has(tag));
-  const security = loc.sanctuary ? '结界内安宁隔绝' : safety >= 75 || (settled && safety >= 62) ? '城垣安宁平稳' : safety >= 45 ? '乡野平缓' : '荒野暗藏杀机';
+  const level=safety>=75?0:safety>=45?1:2;
+  const security=loc.sanctuary?'结界内平静':(env.ecology?.gateMode==='city'?
+    ['聚落防御稳固','街区秩序平稳','聚落警戒趋紧']:['沿途安稳','野外尚可通行','野外风险较高'])[level];
   const pulse = mana < 30 ? '魔力微弱沉寂' : mana < 65 ? '魔力清润流转' : '魔力如潮躁动';
   const futureKind = env.forecastNext?.[0]?.weather?.kind || env.forecastNextKind || '';
   const trend = !futureKind || futureKind === weather.kind ? '天色暂稳' : /snow|cold/.test(futureKind) ? '寒意将深' : /clear/.test(futureKind) ? '晴朗渐开' : '阴云渐合，似有风雨欲来';
   const sky = env.celestial?.eternalNight ? '极夜幽暗无日' : env.celestial?.arcticWhiteNight ? '白夜浅暮，光照不落' : env.celestial?.blueMoon?.manaTide ? '青月潮汐牵动空气与月光' : '三轮明月依时显影';
   const phenology = phenologyInput || evaluatePhenology(snapshot);
   const phenologyMonitorLine = formatPureChassisPhenologyLine(phenology, loc);
-  return `<weather_current>\n[纯底盘留白模式] 时空：${t.era || '当前'}纪元${t.year || ''}年${t.month || ''}月${t.day || ''}日，${t.periodLabel || ''}；地点：${reg.name || '所在大区'}${sub.name ? ` · ${sub.name}` : ''}。\n底色：${weather.label || '基础天色'}，${reg.tempLabel || '冷暖适中'}，${reg.moistLabel || '湿风平缓'}，${sky}。\n环境感官：${security}，${pulse}，${intensity >= 70 ? '风暴烈势' : intensity >= 40 ? '气候起伏' : '气候平缓'}；${trend}。\n${phenologyMonitorLine}\n[纯底盘留白模式] 仅提供客观时令、天色与物候蓄压监测底色；蓄压读数仅表水土气候演化倾向而非既定剧情事件，未知异变、特殊遭遇与生态反应均由当前剧情自由推演，严禁强行套用外部世界书或图鉴固定词条。\n</weather_current>`;
+  const provisional=bridgeTimeMode(snapshot)==='provisional';
+  const date=bridgeTimeLine(snapshot,`${t.era || '当前'}纪元${t.year || ''}年${t.month || ''}月${t.day || ''}日，${t.periodLabel || ''}`,'时空：');
+  return `<weather_current>\n[纯底盘留白模式] ${date}；地点：${reg.name || '所在大区'}${sub.name ? ` · ${sub.name}` : ''}。\n${provisional?'参考':''}底色：${weather.label || '基础天色'}，${reg.tempLabel || '冷暖适中'}，${reg.moistLabel || '湿风平缓'}，${sky}。\n环境感官：${security}，${pulse}，${intensity >= 70 ? '风暴烈势' : intensity >= 40 ? '气候起伏' : '气候平缓'}；${trend}。\n${phenologyMonitorLine}\n[纯底盘留白模式] 仅提供${provisional?'参考':'客观'}时令、天色与物候蓄压监测底色；蓄压读数仅表水土气候演化倾向而非既定剧情事件，未知异变、特殊遭遇与生态反应均由当前剧情自由推演，严禁强行套用外部世界书或图鉴固定词条。\n</weather_current>`;
 }
 
 function loadSubRegionBrief(host) {
@@ -6427,10 +6720,14 @@ function buildPromptResult(snapshot, extraOpts) {
 
   const lines = [];
   lines.push('<weather_current>');
-  lines.push('[系统接管声明] 依本栏与 <weather_lore> 描写，严禁推翻重抽。');
+  const timeMode=bridgeTimeMode(snapshot);
+  const provisional=timeMode==='provisional';
+  if(timeMode==='confirmed')lines.push('[系统接管声明] 依本栏与 <weather_lore> 描写，严禁推翻重抽。');
+  else if(provisional)lines.push('以下由参考日期推算的天色、节日、月相与其他环境变化均为背景参考。');
   const subName = (snapshot.currentSubRegion && snapshot.currentSubRegion.name) || (loc.subRegion && loc.subRegion.name) || '';
   const shortDay = String(t.weekday || '').replace(/^星期/, '周');
-  lines.push(`时间:${t.era}纪元${t.year}年${t.month}月${t.day}日[${t.periodLabel}·${shortDay}]${t.festival ? `·${t.festival}` : ''} | 地:${reg.name}${subName ? ` · ${subName}` : ''}${loc.isOutdoor ? '' : '(室内)'}`);
+  const date=bridgeTimeLine(snapshot,`${t.era}纪元${t.year}年${t.month}月${t.day}日[${t.periodLabel}·${shortDay}]${t.festival ? `·${t.festival}` : ''}`,'时间:');
+  lines.push(`${date} | 地:${reg.name}${subName ? ` · ${subName}` : ''}${loc.isOutdoor ? '' : '(室内)'}`);
 
   if (loc.sanctuary) {
     lines.push(`结界内: 恒温常润(${loc.sanctuary.name}庇护生效中; 城外:${reg.base.label}${reg.special ? `·${reg.special.name}` : ''})`);
@@ -6492,7 +6789,7 @@ function buildPromptResult(snapshot, extraOpts) {
     if (loc.ringHidden) astroNotes.push('极北圈内老银星环不可见');
   }
   if (astroNotes.length) {
-    lines.push(`星穹节点: ${astroNotes.join('；')}`);
+    lines.push(`${provisional?'参考':''}星穹节点: ${astroNotes.join('；')}`);
   }
 
   const includeSubBrief = opt.subRegionBrief !== false;
@@ -6672,6 +6969,8 @@ function buildCompactSnapshot(snapshot) {
   return {
     version: snapshot.version,
     time: snapshot.time,
+    timeSource:snapshot.timeSource,
+    timeProvisional:snapshot.timeProvisional,
     celestial: snapshot.celestial,
     upcomingCelestial: snapshot.upcomingCelestial,
     hiddenLoreNames: Array.isArray(snapshot.hiddenLoreNames) ? snapshot.hiddenLoreNames : [],
@@ -6699,6 +6998,8 @@ function buildCompactSnapshot(snapshot) {
       seed: snapshot.environment.seed,
       location: snapshot.environment.location,
       time: snapshot.environment.time,
+      timeSource:snapshot.environment.timeSource,
+      timeProvisional:snapshot.environment.timeProvisional,
       axes: snapshot.environment.axes,
       weather: snapshot.environment.weather,
       hasDisaster: snapshot.environment.hasDisaster,
@@ -6725,14 +7026,14 @@ function buildCompactSnapshot(snapshot) {
   };
 }
 
-function buildThinFloorRecord(snapshot, { msgId, phenomenaPicked, creaturePicked, creatureScene, domains } = {}) {
+function buildThinFloorRecord(snapshot, { msgId, phenomenaPicked, creaturePicked, creatureScene, domains, safetyState, encounterBand } = {}) {
   const compact=buildCompactSnapshot(snapshot);
   const sourceEnvironment=compact?.environment||{};
-  const environment=Object.fromEntries(['schemaVersion','seed','location','time','axes','ecology','weather','celestial','hasDisaster','specialKind','extraAxes','anomalies','localSurpriseKind','droughtWarn','forecastNextKind']
+  const environment=Object.fromEntries(['schemaVersion','seed','location','time','timeSource','timeProvisional','axes','ecology','weather','celestial','hasDisaster','specialKind','extraAxes','anomalies','localSurpriseKind','droughtWarn','forecastNextKind']
     .filter(key=>sourceEnvironment[key]!==undefined).map(key=>[key,sourceEnvironment[key]]));
   if(environment.extraAxes)environment.extraAxes=Object.fromEntries(Object.entries(environment.extraAxes).filter(([key])=>!['tempOff','moistOff','magicOff'].includes(key)));
   const thin={ thinVersion:2, msgId, snapshot:compact?{
-    version:compact.version,time:compact.time,location:compact.location,environment,
+    version:compact.version,time:compact.time,timeSource:compact.timeSource,timeProvisional:compact.timeProvisional,location:compact.location,environment,
     celestial:compact.celestial,hasDisaster:compact.environment?.hasDisaster,specialKind:compact.environment?.specialKind,
     localSurprise:compact.localSurprise,seed:snapshot?.seed ?? compact.environment?.seed
   }:null };
@@ -6740,6 +7041,8 @@ function buildThinFloorRecord(snapshot, { msgId, phenomenaPicked, creaturePicked
   if(creaturePicked?.length)thin.creaturePicked=[...creaturePicked];
   if(creatureScene)thin.creatureScene=creatureScene;
   if(domains)thin.domains=domains;
+  if(safetyState)thin.safetyState=safetyState;
+  if(Number.isInteger(encounterBand) && encounterBand >= 0 && encounterBand <= 3)thin.encounterBand=encounterBand;
   return thin;
 }
 
@@ -6747,7 +7050,6 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
   if (typeof h.getVariables !== 'function' || (typeof h.insertOrAssignVariables !== 'function' && typeof h.replaceVariables !== 'function')) return false;
 
-  const compact = buildCompactSnapshot(snapshot);
   const memoShare = loadMemoShare(h);
   const realismMode = loadRealismMode(h);
   const pureChassisMode = loadPureChassisMode(h);
@@ -6765,13 +7067,16 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
   let history = allHistory.filter(row => msgId == null || Number(row.msgId) < Number(msgId));
   const recentLoreNames = collectRecentFullLoreNames(history, msgId);
   const evaluated = turn?.evaluate(history, chatVars);
+  const fallbackSafety = evaluated?.resolvedSnapshot ? null : resolveTurnSafety(environmentOf(snapshot),history,msgId == null ? null : Number(msgId));
+  snapshot = evaluated?.resolvedSnapshot ?? (fallbackSafety ? {...snapshot,environment:fallbackSafety.view} : snapshot);
+  const compact = buildCompactSnapshot(snapshot);
+  const safetyState = evaluated?.safetyState ?? fallbackSafety?.state;
   const creature = evaluated ? evaluated.outputs.creature : pureChassisMode
     ? { enabled: true, unlocked: chatVars[VAR_CREATURE_CODEX] || {}, ...readSilentCreature?.(chatVars), promptText: '' }
     : prepareCreature?.(history, chatVars[VAR_CREATURE_CODEX] || {}, chatVars);
   const phenology = evaluated ? evaluated.outputs.phenology
-    : evaluatePhenology(creature?.pickedId ? { ...snapshot, creaturePicked: [creature.pickedId] } : snapshot, history);
+    : evaluatePhenology({...snapshot,encounterBand:creature?.pickedId?creature.encounterBand ?? 0:0},history);
   const reduced = evaluated && turn.reduce(evaluated, chatVars);
-  onPhenology?.(phenology);
   const promptRes = buildPromptResult(snapshot, {
     pureChassisMode,
     memoShare,
@@ -6793,7 +7098,7 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
       : sameScene || !creature?.enabled ? prior?.creaturePicked || [] : [];
     history = history.filter(item => Number(item.msgId) !== id);
     const floor = { ...buildThinFloorRecord(snapshot, { msgId:id, phenomenaPicked:phenology?.picked?.id?[phenology.picked.id]:[], creaturePicked,
-      creatureScene:creature?.scene, domains:evaluated?.outputs ? Object.fromEntries(Object.entries(evaluated.outputs).map(([key,value])=>[key,{picked:value?.picked?.id || value?.pickedId || null}])) : undefined }),
+      creatureScene:creature?.scene, safetyState, encounterBand:creature?.encounterBand ?? 0, domains:evaluated?.outputs ? Object.fromEntries(Object.entries(evaluated.outputs).map(([key,value])=>[key,{picked:value?.picked?.id || value?.pickedId || null}])) : undefined }),
       ...(phenology?.crossTickEffects?.length?{crossTickEffects:phenology.crossTickEffects}:{}),
       loreFull:promptRes.fullDeliveredNames };
     if (promptRes.phenomenonFull) floor.phenomenonFull = promptRes.phenomenonFull;
@@ -6830,10 +7135,15 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
       ...injectionPatch
     };
     createChatVarVault(h).host.insertOrAssignVariables(patch, { type: 'chat' });
-    return true;
   } catch (e) {
     return false;
   }
+  if(onPhenology) {
+    const notify=()=>onPhenology(phenology);
+    if(typeof h.afterAstariaChatCommit==='function')h.afterAstariaChatCommit(notify);
+    else notify();
+  }
+  return true;
 }
 
 function readWeatherHistory(chatVars) {
@@ -8457,7 +8767,7 @@ function computeCreaturePool(entries, snapshot, { enabled, msgId, turnIndex, his
   const ecologyMultiplier=selectedEntry ? computeEcologyMultiplier(selectedEntry,normalizedBlackboard) : 1;
   const sceneEntry=selectedEntry || resident;
   const environmentModifier=sceneEntry?.rule?.authorityTier==='apex_sovereign' ? computeCompanionEnvironmentModifier(sceneEntry,normalizedBlackboard) : null;
-  return { rows, selected, resident, scene, cooldownActive, ecologyMultiplier, environmentModifier, ...poolSummary };
+  return { rows, selected, resident, scene, cooldownActive, encounterBand:selected?.encounterBand ?? 0, ecologyMultiplier, environmentModifier, ...poolSummary };
 }
 
 function hasCreatureApproachIntent(text, entry) {
@@ -8664,7 +8974,7 @@ function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy,
       const index = new Map(state.entries.filter(entry => !entry.disabled).map(entry => [entry.name, entry]));
       for (const { term } of findBracketedLoreTerms(prose, [...index.keys()], '『』')) meet(index.get(term));
     }
-    const { rows, selected, resident, scene, cooldownActive, ecologyMultiplier, environmentModifier, ...poolSummary } = computeCreaturePool(state.entries, snapshot, {
+    const { rows, selected, resident, scene, cooldownActive, encounterBand, ecologyMultiplier, environmentModifier, ...poolSummary } = computeCreaturePool(state.entries, snapshot, {
       enabled: state.enabled, msgId, turnIndex, history, unlocked: journal.unlocked,
       poolModes: state.poolModes, mutedIds: state.mutedIds, unlockedMode: poolPolicy.global.unlockedMode, blackboard
     });
@@ -8686,7 +8996,7 @@ function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy,
     });
     const nextScene = revealing ? { ...scene, revealed: true, revealedAt: Number(msgId) } : scene;
     const view = { ...journal, rows, promptText, poolSummary, cooldownActive, playerTier: tier };
-    return { view, enabled: state.enabled, promptText, unlocked: journal.unlocked, events, scene: nextScene, pickedId: selected?.codexId, revealedId: reveal ? resident.codexId : null, ecologyMultiplier, environmentModifier };
+    return { view, enabled: state.enabled, promptText, unlocked: journal.unlocked, events, scene: nextScene, pickedId: selected?.codexId, revealedId: reveal ? resident.codexId : null, encounterBand, ecologyMultiplier, environmentModifier };
   }
 
 function createCreatureDomain() {
@@ -9125,7 +9435,13 @@ function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContex
   function evaluateDraftLive(id,form,opt={}) {id=canonical(id);const a=meta(id);if(a.evaluateDraftLive)return a.evaluateDraftLive(form,opt);
     const draft=preview(id,form).entry,snap=opt.snapshot||getSnap()||computeWorldWeather(),view=snap.environment;
     if(id==='creature'){const entry=parseCreatureEntries([draft])[0];return {entry,radar:entry?evaluateCreature(entry,snap):null};}
-    if(id==='phenology'){const entry=parsePhenomenaEntries([draft])[0],slots=Object.fromEntries(['heat','cold','drought','mana','imbalance'].map(k=>[k,{value:Math.max(0,Math.min(155,Number(opt.slots?.[k])||0))}]));return entry ? {...evaluatePhenomenaRule(entry,{view,location:view.location,season:view.time.seasonIndex,tags:readPhenologySiteTags(view.location).tags},slots),slots} : {active:false,siteMatches:false,requirements:[],slots};}
+    if(id==='phenology'){
+      const entry=parsePhenomenaEntries([draft])[0];
+      const slots=Object.fromEntries(['heat','cold','drought','mana','imbalance'].map(k=>[k,{value:Math.max(0,Math.min(155,Number(opt.slots?.[k])||0))}]));
+      const base=normalizeEnvironmentView(snap);
+      const environment=Number.isFinite(opt.safety)?projectSiteSafety(base,opt.safety):base;
+      return entry ? {...evaluatePhenomenaRule(entry,readSite({...snap,environment}),slots),slots} : {active:false,siteMatches:false,requirements:[],slots};
+    }
     if(id!=='weather'){
       const defaults = !opt.snapshot ? getSignalContext?.() : undefined;
       const signalCtx={...defaults,snapshot:snap,envView:view,...opt,...opt.signalCtx};
@@ -9244,36 +9560,44 @@ function createHostReaders(h) {
     return null;
   }
 
-  function readStatData(msgId) {
-    const idsToTry = msgId != null ? [msgId] : ['latest', -1, -2];
-    for (const mid of idsToTry) {
-      try {
-        if (typeof h.getVariables === 'function') {
-          const mv = h.getVariables({ type: 'message', message_id: mid }) || {};
-          const root = mv.stat_data ? mv : (mv.variables || mv);
-          if (root && root.stat_data) return root.stat_data;
-        }
-      } catch (e) { /* ignore */ }
+  function readStatData(msgId,{historical=false}={}) {
+    const unpack=v=>v?.stat_data ?? v?.variables?.stat_data;
+    const record=v=>v&&typeof v==='object'&&!Array.isArray(v)?v:null;
+    const read=opts=>{try{return record(unpack(h.getVariables?.(opts)));}catch{return null;}};
+    const currentId=msgId ?? (historical?null:getLatestMessageId());
+    const ids=currentId!=null?[currentId]:historical?[]:['latest',-1,-2];
+    let message=null;
+    for(const mid of ids) {
+      const data=read({type:'message',message_id:mid});
+      if(data&&Object.keys(data).length){message=data;break;}
     }
-    try {
-      if (typeof h.getMessageVar === 'function') {
-        const sd = h.getMessageVar('stat_data');
-        if (sd && typeof sd === 'object') return sd;
-      }
-    } catch (e) { /* ignore */ }
-    return {};
+    if(!message&&!historical&&(msgId==null||Number(msgId)===getLatestMessageId())) {
+      try {message=record(h.getMessageVar?.('stat_data'));} catch { /* unsupported host */ }
+    }
+    if(historical)return message||{};
+    const chat=read({type:'chat'});
+    if(!chat)return message||{};
+    if(!message)return chat;
+    const fromMessage=record(message.世界), fromChat=record(chat.世界);
+    const world={...fromChat,...Object.fromEntries(Object.entries(fromMessage||{}).filter(([,value])=>value!=null))};
+    if(!parseWorldTime(fromMessage?.时间)&&parseWorldTime(fromChat?.时间))world.时间=fromChat.时间;
+    if(!(typeof fromMessage?.地点==='string'&&fromMessage.地点.trim())&&fromChat?.地点)world.地点=fromChat.地点;
+    return {...chat,...Object.fromEntries(Object.entries(message).filter(([,value])=>value!=null)),...(fromMessage||fromChat?{世界:world}:{})};
   }
 
-  function getOrCreateSeed() {
+  function getOrCreateSeed({persist=true}={}) {
     try {
       if (typeof h.getVariables === 'function') {
         const cv = h.getVariables({ type: 'chat' }) || {};
         if (cv[SEED_KEY]) return String(cv[SEED_KEY]);
+        if(!persist || (typeof h.insertOrAssignVariables!=='function'&&typeof h.replaceVariables!=='function'))return 'astaria-default';
         const fresh = 'ast-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
-        if (typeof h.insertOrAssignVariables === 'function') {
-          h.insertOrAssignVariables({ [SEED_KEY]: fresh }, { type: 'chat' });
-        }
-        return fresh;
+        const result=typeof h.insertOrAssignVariables==='function'?h.insertOrAssignVariables({[SEED_KEY]:fresh},{type:'chat'}):
+          h.replaceVariables({...cv,[SEED_KEY]:fresh},{type:'chat'});
+        if(result===false)return 'astaria-default';
+        // Synchronous host contract: do not announce an unpersisted seed.
+        if(result?.then){result.catch(()=>{});return 'astaria-default';}
+        return String(h.getVariables({type:'chat'})?.[SEED_KEY] || 'astaria-default');
       }
     } catch (e) { /* ignore */ }
     return 'astaria-default';
@@ -9347,6 +9671,38 @@ function createHostReaders(h) {
     return null;
   }
 
+  function readOpeningHint(msgId) {
+    const end=msgId ?? getLatestMessageId();
+    const hasBound=Number.isSafeInteger(end)&&end>=0;
+    const fromStart=hasBound?readChatSlice(end):h.SillyTavern?.chat;
+    if(!Array.isArray(fromStart))return null;
+    const bound=hasBound?end:fromStart.length-1;
+    const rows=fromStart.map((m,i)=>({m,id:Number(m?.message_id??m?.msgId??m?.id??i)}))
+      .filter(({m,id})=>m&&Number.isSafeInteger(id)&&id>=0&&id<=bound&&!m.is_system&&!m.deleted&&m.is_deleted!==true&&
+        m.is_selected!==false&&m.role!=='system'&&(!m.role||['user','assistant','character'].includes(m.role))).sort((a,b)=>a.id-b.id);
+    function visible(m) {
+      const selected=m.swipes?.[m.swipe_id] ?? m.message ?? m.mes ?? '';
+      return readNarrativeStoryBody(String(selected)
+        .replace(/```[\s\S]*?(?:```|$)/g,' ')
+        .replace(/<(UpdateVariable|weather_current|weather_lore|creature_ecology|injection|blockquote|thinking|reasoning|recorder_thinking|details|tp)\b[^>]*>[\s\S]*?(?:<\/\1>|$)/gi,' ')
+        .replace(/^\s*>.*$/gm,' ').replace(/「[^」\n]*」|『[^』\n]*』|“[^”\n]*”/g,' '))
+        .split('\n').filter(line=>!/^\s*(?:\/ooc|[（(]\s*ooc|ooc\s*[:：])/i.test(line)).join('\n').trim();
+    }
+    let opening,player;
+    for(const {m} of rows) {
+      if(m.role==='user'||m.is_user===true) {
+        if(player==null)player=visible(m)||undefined;
+      } else if(!player && opening==null)opening=visible(m);
+      if(opening!=null&&player)break;
+    }
+    const first=hostExtractOpeningHint(opening), second=hostExtractOpeningHint(player);
+    if(second?.time)return second;
+    if(second&&/(?:不是|并非|不采用|不在)[^。；\n]{0,25}(?:日|日期|月份|季节)/.test(player))return second;
+    if(first?.time)return first;
+    if(second?.month)return second;
+    return first?.month?first:second||first;
+  }
+
   function readRecentUserMessages(msgId, limit) {
     const maxUsers = limit || 2;
     const out = [];
@@ -9394,7 +9750,25 @@ function createHostReaders(h) {
     return true;
   }
 
-  return { getLatestMessageId, readStatData, getOrCreateSeed, getEternalOverride, setEternalOverride, getMageBias, setMageBias, readChatSlice, readRecentUserMessages, readRecentAssistantMessages, hasPlayerStartedStory };
+  return { getLatestMessageId, readStatData, readOpeningHint, getOrCreateSeed, getEternalOverride, setEternalOverride, getMageBias, setMageBias, readChatSlice, readRecentUserMessages, readRecentAssistantMessages, hasPlayerStartedStory };
+}
+
+function hostExtractOpeningHint(text) {
+  const seasonPattern=/^(?:季节\s*[:：]?\s*|时值\s*)?(初春|春季|盛夏|夏季|深秋|金秋|秋季|隆冬|寒冬|冬季|春|夏|秋|冬)(?:时节)?$/;
+  let partial=null;
+  for(const clause of String(text||'').replace(/(\d日)\s*[，,]\s*(醒来|苏醒)/g,'$1$2').split(/[。！？；;，、\n]/).map(s=>s.trim()).filter(Boolean)) {
+    if(/去年|前年|明年|梦见|回忆|并非|不是|假如|若是|如果|曾经|示例/.test(clause))continue;
+    const anchored=/^(?:开局(?:日期|时间)?|日期|时间|此刻(?:是)?|时值)\s*[:：]?\s*/.exec(clause);
+    const body=anchored?clause.slice(anchored[0].length):clause;
+    const wake=/^在\s*(.+?)[，,]?\s*(?:醒来|苏醒)$/.exec(body);
+    const parsed=parseWorldTime(wake?.[1]||body);
+    if(parsed)return {time:parsed};
+    const month=/^(?:月份\s*[:：]\s*)?(\d{1,2})月$/.exec(body);
+    if(month&&Number(month[1])>=1&&Number(month[1])<=12)partial={month:Number(month[1])};
+    const season=seasonPattern.exec(body);
+    if(season&&!partial)partial={season:season[1]};
+  }
+  return partial;
 }
 
 // ---- cdnUpdater.js ----
@@ -9786,10 +10160,18 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens }) {
     const frozenSnapshot = domainFrozenDto(snapshot);
     const outputs = {};
     const journals = {};
-    const baseSnapshot={...snapshot,phenologyState:{slots:computePressureSlots(snapshot,history,null,{msgId:turnCtx.msgId})}};
-    let blackboard = buildBlackboardBase({ snapshot:baseSnapshot, history, extensions:null });
-    blackboard=domainFrozenDto({...blackboard,base:{...blackboard.base,pressure:Object.fromEntries(Object.entries(baseSnapshot.phenologyState.slots).map(([key,value])=>[key,value.value]))}});
-    let currentEnvView = projectLegacyEnvView(blackboard);
+    history = (history || []).filter(row=>!Number.isSafeInteger(turnCtx.msgId) || (row?.msgId != null && Number(row.msgId)<turnCtx.msgId));
+    let blackboard = buildBlackboardBase({snapshot:{...snapshot,msgId:turnCtx.msgId},history});
+    let currentEnvView = blackboard.base.environment;
+    const slots = computePressureSlots({...snapshot,environment:currentEnvView},history,null,{msgId:turnCtx.msgId});
+    const pressure=Object.fromEntries(Object.entries(slots).map(([key,value])=>[key,value.value]));
+    const pressureOffsets={};
+    for(const effect of blackboard.activeCrossTickEffects)if(effect.axis.startsWith('slot.')) {
+      const key=effect.axis.slice(5);
+      pressureOffsets[key]=(pressureOffsets[key]||0)+effect.offset;
+    }
+    for(const [key,delta] of Object.entries(pressureOffsets))if(Object.hasOwn(pressure,key))pressure[key]=Math.max(0,Math.min(155,pressure[key]+delta));
+    blackboard=Object.freeze({...blackboard,base:Object.freeze({...blackboard.base,pressure:Object.freeze(pressure)})});
     const chat = turnCtx.recentChatText ?? turnCtx.chatHistory ?? turnCtx.chat;
     const recentChatText = readRecentSignalChat(chat ?? [turnCtx.recentAiTexts?.[0], turnCtx.recentUserTexts?.[0]], turnCtx.msgId);
     for (const spec of domains.ordered()) {
@@ -9798,23 +10180,31 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens }) {
       const events = pools.readJournal(spec.id, vars, turnCtx.msgId ?? -1);
       const journalState = pools.replay(spec.id, events);
       const silent = turnCtx.pureChassisMode && spec.skipSamplingInPureChassis;
-      const phaseSnapshot=domainFrozenDto({...frozenSnapshot,environment:currentEnvView});
+      const phaseSnapshot=Object.freeze({...frozenSnapshot,environment:currentEnvView});
       const args = { turnCtx, envView:currentEnvView, blackboard, catalog, poolPolicy: policy, journalState, history,
         upstream: domainFrozenDto(Object.fromEntries(spec.consumes.map(id => [id, outputs[id]]))) };
-      const signalCtx = Object.freeze({ envView:currentEnvView, blackboard, snapshot:frozenSnapshot, upstream:args.upstream, phenologyState:args.upstream.phenology,
+      const signalCtx = Object.freeze({ envView:currentEnvView, blackboard, snapshot:phaseSnapshot, upstream:args.upstream, phenologyState:args.upstream.phenology,
         creatureCatalog:domains.getCatalog('creature'), prevPhenomena:blackboard.prevPhenomena, activeCrossTickEffects:blackboard.activeCrossTickEffects,
         recentChatText:Object.freeze(recentChatText) });
       Object.assign(args, { snapshot: phaseSnapshot, signalCtx, journalEvents: domainFrozenDto(events) });
       const result = !policy.enabled || silent ? spec.evaluateSilent?.(args) : spec.evaluate(args);
       outputs[spec.id] = domainFrozenDto(result ?? {});
       if(spec.id==='creature'){
-        blackboard=domainFrozenDto({...blackboard,ecology:{...blackboard.ecology,multiplier:Number(result?.ecologyMultiplier??1)}});
-        if(result?.environmentModifier)currentEnvView=domainFrozenDto({...currentEnvView,...result.environmentModifier,axes:{...currentEnvView.axes,...result.environmentModifier.axes},ecology:{...currentEnvView.ecology,...result.environmentModifier.ecology}});
+        if(result?.environmentModifier){
+          const {axes,ecology,...other}=result.environmentModifier;
+          currentEnvView=domainFrozenDto(projectSiteSafety({...currentEnvView,...other,axes:{...currentEnvView.axes,...axes},
+            ecology:{...currentEnvView.ecology,...ecology,gateMode:currentEnvView.ecology.gateMode,maxSize:currentEnvView.ecology.maxSize,
+              safetyEquilibrium:currentEnvView.ecology.safetyEquilibrium}}, axes?.safety ?? currentEnvView.axes.safety));
+        }
+        blackboard=Object.freeze({...blackboard,base:Object.freeze({...blackboard.base,environment:currentEnvView}),
+          ecology:Object.freeze({...blackboard.ecology,multiplier:Number(result?.ecologyMultiplier??1)})});
       }
       if(spec.id==='phenology'&&Array.isArray(result?.crossTickEffects)) outputs.phenology=domainFrozenDto({...result,crossTickEffects:result.crossTickEffects,aftermathCue:result.aftermathCue||''});
       journals[spec.id] = { state: journalState, policy, silent };
     }
-    return { outputs: Object.freeze(outputs), journals };
+    const resolvedSnapshot = Object.freeze({...frozenSnapshot,environment:currentEnvView,
+      ...(frozenSnapshot.currentRegion ? {currentRegion:Object.freeze({...frozenSnapshot.currentRegion,environment:currentEnvView})} : {})});
+    return {outputs:Object.freeze(outputs),journals,resolvedSnapshot,safetyState:blackboard.safetyState};
   }
   function reduceJournals(turnCtx, evaluated, vars) {
     const patch = {};
@@ -9877,7 +10267,7 @@ function createAstariaApi({ version, buildToken, namespaces }) {
 
 function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coordinator,
   environmentExtensions, phenologyExtensions, prefsStore, readers, reportWorldbooks, isActive, versionFetcher }) {
-  const { getLatestMessageId, readStatData, getOrCreateSeed, getEternalOverride, setEternalOverride, getMageBias, setMageBias,
+  const { getLatestMessageId, readStatData, readOpeningHint, getOrCreateSeed, getEternalOverride, setEternalOverride, getMageBias, setMageBias,
     readChatSlice, readRecentUserMessages, readRecentAssistantMessages, hasPlayerStartedStory } = readers;
   let firstInvalidFloor = null;
   let clearShareOnSync = false;
@@ -9959,14 +10349,15 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           if (id == null || id === '' || !Number.isSafeInteger(Number(id)) || Number(id) < 0) return null;
           const row=readWeatherHistory(varsNow()).find(item=>Number(item.msgId)===Number(id));
           if(row?.thinVersion===2){
-            const live=computeForMessage(Number(id),{persistSeed:false});
             const thin=row.snapshot||{};
+            const live=computeForMessage(Number(id),{persistSeed:false,historical:true,saved:thin});
             const restoredEnvironment=thin.environment?domainFrozenDto({...live.environment,...thin.environment,time:thin.environment.time||live.environment?.time,location:thin.environment.location||live.environment?.location,axes:thin.environment.axes||live.environment?.axes,ecology:thin.environment.ecology||live.environment?.ecology,weather:thin.environment.weather||live.environment?.weather,celestial:thin.environment.celestial||live.environment?.celestial}):live.environment;
-            return domainFrozenDto({...live,time:thin.time||live.time,location:thin.location||live.location,environment:restoredEnvironment,
-              celestial:thin.celestial||live.celestial,hasDisaster:thin.hasDisaster??live.hasDisaster,localSurprise:thin.localSurprise||live.localSurprise,seed:thin.seed||live.seed});
+            return domainFrozenDto({...live,time:thin.time||live.time,location:{...live.location,...thin.location},environment:restoredEnvironment,
+              currentRegion:{...live.currentRegion,environment:restoredEnvironment},
+              celestial:thin.celestial||live.celestial,hasDisaster:thin.hasDisaster??live.hasDisaster,localSurprise:thin.localSurprise??null,seed:thin.seed||live.seed});
           }
           if(row?.snapshot)return domainFrozenDto(row.snapshot);
-          return computeFallback?domainFrozenDto(computeForMessage(Number(id),{persistSeed:false})):null;
+          return computeFallback?domainFrozenDto(computeForMessage(Number(id),{persistSeed:false,historical:true})):null;
         },
         getPrefs: prefsStore.snapshot,
         async patchPrefs(partial) {
@@ -10168,12 +10559,16 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     return STATE.catalog;
   }
 
-  function computeForMessage(msgId, { persistSeed = true } = {}) {
-    const statData = readStatData(msgId);
-    const world = (statData && statData.世界) || {};
-    const worldTime = world.时间 || '';
-    const worldLocation = world.地点 || '';
-    const seed = persistSeed ? getOrCreateSeed() : String(varsNow().astaria_weather_seed || 'astaria-default');
+  function computeForMessage(msgId, {persistSeed=true,historical=false,saved,statData=readStatData(msgId,{historical})}={}) {
+    const world=statData?.世界 || {};
+    const worldTime=world.时间 || '';
+    const worldLocation=saved?.location?.raw ?? world.地点 ?? '';
+    const seed=saved?.seed || getOrCreateSeed({persist:persistSeed});
+    const confirmedTime=msgId==null?null:readWeatherHistory(varsNow()).filter(row=>Number(row.msgId)<Number(msgId)&&row.snapshot?.time&&
+      row.snapshot.timeSource!=='seed-fallback'&&row.snapshot.timeProvisional!==true).sort((a,b)=>Number(b.msgId)-Number(a.msgId))[0]?.snapshot;
+    const statTime=saved?.time?null:parseWorldTime(worldTime);
+    const timing=saved?.time ? {time:saved.time,timeSource:saved.timeSource,timeProvisional:saved.timeProvisional} :
+      resolveOpeningTime({seed,statTime,confirmed:confirmedTime,hint:statTime||confirmedTime?undefined:readOpeningHint?.(msgId)});
     const userTexts = readRecentUserMessages(msgId, 2);
     const aiTexts = readRecentAssistantMessages(msgId, 2);
     const chasedNames = extractChasedPhenomena(userTexts, STATE.catalog);
@@ -10185,7 +10580,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     const unlockedNames = Object.keys((codexData && codexData.unlocked) || {});
     return computeWorldWeather({
       seed,
-      worldTime,
+      ...timing,
       worldLocation,
       extension: environmentExtensions,
       statData,
@@ -10285,17 +10680,22 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
             chatVars.rollbackAfterFloor(firstInvalidFloor - 1, pools.journalKeys(),{creatureEntries:STATE.creature.entries||[],replayCreature:replayCreatureJournal});
           }
           if (clearShareOnSync && loadMemoShare(h)) clearMemoShare(h);
-          const snap = computeForMessage(msgId);
+          const statData=readStatData(msgId);
+          let snap = computeForMessage(msgId,{statData});
           const aiTexts = readRecentAssistantMessages(msgId, 1);
           const collect = !skipCodex && hasPlayerStartedStory(msgId);
           const turnCtx = domainFrozenDto({ msgId, messageHash: stamp?.hash, allowCollect: collect, seed: snap.seed,
-            pureChassisMode: loadPureChassisMode(h), statData: readStatData(msgId), prefs: prefsStore.snapshot(),
+            pureChassisMode: loadPureChassisMode(h), statData, prefs: prefsStore.snapshot(),
             chat: readChatSlice(msgId) || [], recentUserTexts: readRecentUserMessages(msgId, 2), recentAiTexts: aiTexts, latestRawAiMessage: aiTexts[0] || '',
             syncMode: firstInvalidFloor != null ? 'swipe_or_edit' : skipCodex ? 'pre_send' : 'normal' });
           let reduced;
           let breakdown;
           const saved = saveWeatherToChat(h, msgId, snap, null, phenology => { nextPhenology = phenology; }, null, {
-            evaluate: (history, vars) => coordinator.evaluateDomains(turnCtx, snap.environment, domainFrozenDto(history), vars, snap),
+            evaluate: (history, vars) => {
+              const evaluated=coordinator.evaluateDomains(turnCtx,snap.environment,domainFrozenDto(history),vars,snap);
+              snap=evaluated.resolvedSnapshot;
+              return evaluated;
+            },
             reduce: (evaluated, vars) => { reduced = coordinator.reduceJournals(turnCtx, evaluated, vars); return reduced; },
             project: (evaluated, prompts) => {
               const computed = coordinator.projectPrompts(turnCtx, snap.environment, domainFrozenDto({ ...evaluated.outputs,
@@ -10385,7 +10785,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
 
   function createTurnOperations() {
     return {
-      computeFallback: (msgId) => computeForMessage(msgId),
+      computeFallback: (msgId) => computeForMessage(msgId,{persistSeed:false,historical:true}),
       getEternalOverride,
       setEternalOverride: async (mode) => {
         setEternalOverride(mode);
@@ -10575,7 +10975,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         });
         return computeRegionSubRegions(rid, {
           extension: environmentExtensions,
-          seed: s.seed || getOrCreateSeed(),
+          seed: s.seed || getOrCreateSeed({persist:false}),
           time: s.time,
           eternalNight: s.eternalNight,
           disasters: s.disasters,
@@ -14749,7 +15149,7 @@ function updateWorkbenchFilterBar(shell, spec) {
 // ---- ui/units/loreArticleUnit.js ----
 const LORE_ILLUSTRATION_KEYS = /^(?:图鉴配图|配图|插图|图片)$/;
 const LORE_JOURNAL_SKIP_KEYS = /^(?:图鉴配图|配图|插图|图片|气象图标|图标)$/;
-const LORE_META_KEYS = /^(?:天象分类|天象层级|气象层级|气象图标|图标|预报简介|地图简介|现象分类|现象性质|显现时机|现象烈度|关联趋势|适用大区|适用子区|影响大区|专属子区|精细子区|常见地带|显现地带|时令倾向|时令|季节|适用月份|触发时段|出现条件|触发倾向|源头|交融源头|源头与门槛|触发与门槛|灾厄门槛|门槛|稀有权重)$/;
+const LORE_META_KEYS = /^(?:天象分类|天象层级|气象层级|气象图标|图标|预报简介|地图简介|现象分类|现象性质|显现时机|现象烈度|关联趋势|适用大区|适用子区|影响大区|专属子区|精细子区|常见地带|显现地带|时令倾向|时令|季节|适用月份|触发时段|出现条件|安全度|触发倾向|源头|交融源头|源头与门槛|触发与门槛|灾厄门槛|门槛|稀有权重)$/;
 const LORE_HOOK_KEYS = /^(?:叙事钩子|旅途钩子|观测影响|余韵|交互提示)$/;
 const LORE_BODY_KEYS = /^(?:景象|跨槽改写|现象归卷|材料引路)$/;
 
@@ -18799,6 +19199,47 @@ const PHENO_DEFAULT_WEIGHT_BY_SEVERITY = {
   '极端剧烈': 0.08,
   '极度剧烈': 0.08
 };
+const PHENO_SAFETY_PRESETS = [
+  ['unbounded', '不限', '', ''],
+  ['calm', '安稳 ≥65', '65', ''],
+  ['ok', '尚可 ≥50', '50', ''],
+  ['unrest', '动荡 ≤55', '', '55'],
+  ['danger', '高危 ≤40', '', '40']
+];
+
+function phenoExtractTextSafetyBounds(text) {
+  const raw = String(text || '').trim();
+  const bounds = { min: '', max: '' };
+  if (!raw || raw === '不限') return bounds;
+  const bands = { '安稳': ['min', '65'], '尚可': ['min', '50'], '动荡': ['max', '55'], '高危': ['max', '40'] };
+  const bandMatch = /^(安稳|尚可|动荡|高危)(?:\s*[（(]([^）)]+)[）)])?$/.exec(raw);
+  if (bandMatch && bands[bandMatch[1]]) {
+    const [k, v] = bands[bandMatch[1]];
+    bounds[k] = v;
+    return bounds;
+  }
+  const cmpMatch = /^(>=|<=|≥|≤)\s*([+-]?\d+(?:\.\d+)?)$/.exec(raw);
+  if (cmpMatch) {
+    const isMin = cmpMatch[1] === '>=' || cmpMatch[1] === '≥';
+    bounds[isMin ? 'min' : 'max'] = String(Number(cmpMatch[2]));
+    return bounds;
+  }
+  const intervalMatch = /^[\[［]\s*([+-]?\d+(?:\.\d+)?)\s*[,，]\s*([+-]?\d+(?:\.\d+)?)\s*[\]］]$/.exec(raw);
+  if (intervalMatch) {
+    bounds.min = String(Number(intervalMatch[1]));
+    bounds.max = String(Number(intervalMatch[2]));
+  }
+  return bounds;
+}
+
+function phenoFormatSafetyFieldText(minVal, maxVal) {
+  const hasMin = minVal !== '' && minVal != null && Number.isFinite(Number(minVal));
+  const hasMax = maxVal !== '' && maxVal != null && Number.isFinite(Number(maxVal));
+  if (!hasMin && !hasMax) return '';
+  if (hasMin && hasMax) return `[${Number(minVal)}, ${Number(maxVal)}]`;
+  if (hasMin) return `≥ ${Number(minVal)}`;
+  return `≤ ${Number(maxVal)}`;
+}
 
 function createDefaultPhenologyRuleUi() {
   return {
@@ -18809,7 +19250,13 @@ function createDefaultPhenologyRuleUi() {
       mana: { enabled: false, min: 0, max: 45 },
       imbalance: { enabled: false, min: 0, max: 45 }
     },
-    weight: ''
+    weight: '',
+    safetyMin: '',
+    safetyMax: '',
+    hadSafetyField: false,
+    hadConditionSafety: false,
+    hadExplicitSafetyMin: false,
+    hadExplicitSafetyMax: false
   };
 }
 
@@ -18836,8 +19283,13 @@ function createPhenologyStudioPlugin(deps) {
       }
     });
     if (pf._ruleUi.weight == null) pf._ruleUi.weight = '';
+    if (pf._ruleUi.safetyMin == null) pf._ruleUi.safetyMin = '';
+    if (pf._ruleUi.safetyMax == null) pf._ruleUi.safetyMax = '';
     if (!pf._preservedRuleBase || typeof pf._preservedRuleBase !== 'object') {
       pf._preservedRuleBase = {};
+    }
+    if (!pf._preservedExtraFields || typeof pf._preservedExtraFields !== 'object') {
+      pf._preservedExtraFields = {};
     }
     return pf._ruleUi;
   }
@@ -18905,10 +19357,21 @@ function createPhenologyStudioPlugin(deps) {
       hook: '',
       statusMsg: '',
       _ruleUi: createDefaultPhenologyRuleUi(),
-      _preservedRuleBase: {}
+      _preservedRuleBase: {},
+      _preservedExtraFields: {}
     };
     seedPhenoRuleSlotsFromQuickChips(pf, false);
     return pf;
+  }
+
+  function resolveSnapshotDefaultSafety() {
+    const UI = getUI();
+    const opts = getOpts();
+    const snap = UI.snapshot || (opts.api?.environment?.getCurrentSnapshot ? opts.api.environment.getCurrentSnapshot() : null);
+    const s = snap && snap.environment && snap.environment.axes ? snap.environment.axes.safety : undefined;
+    return (s !== undefined && s !== null && s !== '' && Number.isFinite(Number(s)))
+      ? Math.max(0, Math.min(100, Math.round(Number(s))))
+      : undefined;
   }
 
   function ensureDraft() {
@@ -18917,6 +19380,10 @@ function createPhenologyStudioPlugin(deps) {
     ensurePhenologyRuleUi(UI.devPhenologyForm);
     if (!UI.devPhenoSimSlots) {
       UI.devPhenoSimSlots = { heat: 52, cold: 30, drought: 25, mana: 55, imbalance: 20 };
+    }
+    if (UI.devPhenoSimSafety === undefined) {
+      const snapS = resolveSnapshotDefaultSafety();
+      if (snapS !== undefined) UI.devPhenoSimSafety = snapS;
     }
     return UI.devPhenologyForm;
   }
@@ -18928,6 +19395,8 @@ function createPhenologyStudioPlugin(deps) {
       : {};
     delete base.slotGates;
     delete base.weight;
+    delete base.safetyMin;
+    delete base.safetyMax;
 
     const slotGates = [];
     PHENO_STUDIO_SLOTS.forEach(([slotId]) => {
@@ -18960,6 +19429,22 @@ function createPhenologyStudioPlugin(deps) {
       base.weight = numW;
     }
 
+    const rawSMin = String(r.safetyMin != null ? r.safetyMin : '').trim();
+    const rawSMax = String(r.safetyMax != null ? r.safetyMax : '').trim();
+    const hasSMin = rawSMin !== '' && Number.isFinite(Number(rawSMin));
+    const hasSMax = rawSMax !== '' && Number.isFinite(Number(rawSMax));
+
+    // Only write safetyMin/safetyMax into <%# astaria-phenology-rules:v1 %> when structured rules are active
+    // or the entry originally carried explicit structured safety bounds (keeps pure-text cards free of workshop meta)
+    const hasOtherRuleKeys = Object.keys(base).length > 0;
+    const shouldWriteStructuredSafety = Boolean(hasOtherRuleKeys || r.hadExplicitSafetyMin || r.hadExplicitSafetyMax);
+    if (shouldWriteStructuredSafety) {
+      if (hasSMin) base.safetyMin = Number(rawSMin);
+      else if (r.hadExplicitSafetyMin && (r.hadSafetyField || r.hadConditionSafety)) base.safetyMin = null;
+      if (hasSMax) base.safetyMax = Number(rawSMax);
+      else if (r.hadExplicitSafetyMax && (r.hadSafetyField || r.hadConditionSafety)) base.safetyMax = null;
+    }
+
     return Object.keys(base).length > 0 ? base : undefined;
   }
 
@@ -18984,9 +19469,16 @@ function createPhenologyStudioPlugin(deps) {
       ? `主趋势：${mainSlot} / 副趋势：${secTrend}`
       : `主趋势：${mainSlot}`;
 
+    const r = ensurePhenologyRuleUi(pf);
+    const extra = (pf._preservedExtraFields && typeof pf._preservedExtraFields === 'object')
+      ? pf._preservedExtraFields
+      : {};
     const fields = {};
     if (noteText) {
       fields[noteKey] = noteText;
+    }
+    if (extra['现象归卷']) {
+      fields['现象归卷'] = extra['现象归卷'];
     }
     fields['现象分类'] = valenceNormMap[pf.valence] || pf.valence || '中性';
     fields['显现时机'] = stageLabel;
@@ -18995,8 +19487,23 @@ function createPhenologyStudioPlugin(deps) {
     fields['适用大区'] = regionText;
     fields['适用子区'] = subRegsText || '适用大区全境';
     fields['时令倾向'] = String(pf.seasonCustomText || pf.season || '全年').trim();
+    if (extra['出现条件']) {
+      const rawCond = String(extra['出现条件']).trim();
+      const hasSafetyEdited = r.safetyMin !== '' || r.safetyMax !== '' || r.hadSafetyField || r.hadConditionSafety;
+      const cleanedCond = hasSafetyEdited
+        ? rawCond.split(/[，,；;]/).map(s => s.trim()).filter(s => s && !/^安全度\s*[:：]/.test(s)).join('，')
+        : rawCond;
+      if (cleanedCond) fields['出现条件'] = cleanedCond;
+    }
+    const safetyFieldTxt = phenoFormatSafetyFieldText(r.safetyMin, r.safetyMax);
+    if (safetyFieldTxt) {
+      fields['安全度'] = safetyFieldTxt;
+    }
     fields['景象'] = String(pf.scene || '').trim() || (forEval ? '微光浮尘在风口缓缓盘旋，草叶凝出细碎露珠。' : '');
     fields['叙事钩子'] = String(pf.hook || '').trim();
+    if (extra['跨槽改写']) {
+      fields['跨槽改写'] = extra['跨槽改写'];
+    }
     const out = {
       bookMode: pf.bookMode,
       targetBook: pf.targetBook,
@@ -19039,6 +19546,7 @@ function createPhenologyStudioPlugin(deps) {
     pf.hook = '';
     pf._ruleUi = createDefaultPhenologyRuleUi();
     pf._preservedRuleBase = {};
+    pf._preservedExtraFields = {};
 
     const rawBody = entry.body || entry.content || '';
     const dossier = rawBody
@@ -19190,11 +19698,43 @@ function createPhenologyStudioPlugin(deps) {
       : (readAstariaRuleBlock(rawFullContent, 'phenology-rules') || {});
     const preservedBase = {};
     Object.keys(explicitRule).forEach(k => {
-      if (k !== 'slotGates' && k !== 'weight') {
+      if (k !== 'slotGates' && k !== 'weight' && k !== 'safetyMin' && k !== 'safetyMax') {
         preservedBase[k] = explicitRule[k];
       }
     });
     pf._preservedRuleBase = preservedBase;
+
+    const preservedExtra = {};
+    ['现象归卷', '出现条件', '跨槽改写'].forEach(key => {
+      if (fd[key] != null && String(fd[key]).trim() !== '') {
+        preservedExtra[key] = String(fd[key]).trim();
+      }
+    });
+    if (!preservedExtra['现象归卷'] && entry.volume) preservedExtra['现象归卷'] = String(entry.volume).trim();
+    if (!preservedExtra['跨槽改写'] && entry.aftermath) preservedExtra['跨槽改写'] = String(entry.aftermath).trim();
+    pf._preservedExtraFields = preservedExtra;
+
+    // Hydrate explicit safety bounds (from text field 安全度 / 出现条件 安全度:... and explicitRule.safetyMin/safetyMax)
+    const rawSafetyField = String(fd['安全度'] || '').trim();
+    const rawCondField = String(fd['出现条件'] || '').trim();
+    const condSafetyClause = rawCondField
+      ? rawCondField.split(/[，,；;]/).map(s => s.trim()).find(c => /^安全度\s*[:：]/.test(c))
+      : '';
+    const condSafetyText = condSafetyClause ? condSafetyClause.replace(/^安全度\s*[:：]\s*/, '').trim() : '';
+    const textSafetyBounds = phenoExtractTextSafetyBounds(rawSafetyField || condSafetyText);
+    pf._ruleUi.hadSafetyField = Boolean(rawSafetyField);
+    pf._ruleUi.hadConditionSafety = Boolean(condSafetyText);
+    pf._ruleUi.hadExplicitSafetyMin = Object.prototype.hasOwnProperty.call(explicitRule, 'safetyMin');
+    pf._ruleUi.hadExplicitSafetyMax = Object.prototype.hasOwnProperty.call(explicitRule, 'safetyMax');
+    pf._ruleUi.safetyMin = textSafetyBounds.min;
+    pf._ruleUi.safetyMax = textSafetyBounds.max;
+
+    if (Object.prototype.hasOwnProperty.call(explicitRule, 'safetyMin')) {
+      pf._ruleUi.safetyMin = explicitRule.safetyMin == null ? '' : String(explicitRule.safetyMin);
+    }
+    if (Object.prototype.hasOwnProperty.call(explicitRule, 'safetyMax')) {
+      pf._ruleUi.safetyMax = explicitRule.safetyMax == null ? '' : String(explicitRule.safetyMax);
+    }
 
     if (Array.isArray(explicitRule.slotGates) && explicitRule.slotGates.length > 0) {
       PHENO_STUDIO_SLOTS.forEach(([sid]) => {
@@ -19301,8 +19841,14 @@ function createPhenologyStudioPlugin(deps) {
       </div>`;
     }).join('');
 
+    const safetyTextPreview = phenoFormatSafetyFieldText(r.safetyMin, r.safetyMax) || '不限（未声明硬门）';
+    const safetyPresetChipsHtml = PHENO_SAFETY_PRESETS.map(([pid, plbl, pMin, pMax]) => {
+      const isMatch = String(r.safetyMin || '') === pMin && String(r.safetyMax || '') === pMax;
+      return `<button type="button" class="aw-chip ${isMatch ? 'aw-chip--on' : ''}" data-aw-dev-p-safety-preset="${esc(pid)}">${esc(plbl)}</button>`;
+    }).join('');
+
     return `<details class="aw-dev-rule-box" data-aw-dev-p-rulebox="1"${isOpen ? ' open' : ''}>
-      <summary>⚙ 显式五槽门控与单卡权重（实时同步写入 &lt;%# astaria-phenology-rules:v1 %&gt;）</summary>
+      <summary>⚙ 显式五槽门控、安全度门槛与单卡权重（实时同步写入 &lt;%# astaria-phenology-rules:v1 %&gt;）</summary>
       <div class="aw-dev-rule-body">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
           <span class="aw-note-muted" data-aw-dev-p-rule-mode="1">${esc(modeText)}</span>
@@ -19312,6 +19858,23 @@ function createPhenologyStudioPlugin(deps) {
           </div>
         </div>
         <div class="aw-dev-range-grid" data-aw-dev-p-gate-grid="1">${rowsHtml}</div>
+        <div class="aw-dev-row" style="margin-top:4px;padding:7px 9px;border:1px dashed rgba(139,115,85,0.34);border-radius:7px;background:rgba(139,115,85,0.05)" data-aw-dev-p-safety-box="1">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:4px">
+            <label style="margin:0;font-weight:700">🛡 环境治安门槛 · 安全度门控（闭区间 0..100，独立于五槽蓄压）</label>
+            <span class="aw-tag-pill" data-aw-dev-p-safety-badge="1">当前门槛：${esc(safetyTextPreview)}</span>
+          </div>
+          <div class="aw-chip-row" style="margin-bottom:5px">${safetyPresetChipsHtml}</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:center">
+            <div style="display:flex;align-items:center;gap:6px;font-size:11px">
+              <span style="flex-shrink:0">下限 safetyMin (≥)</span>
+              <input type="number" class="aw-dev-inp" min="0" max="100" step="1" placeholder="不限 (0..100)" value="${esc(String(r.safetyMin != null ? r.safetyMin : ''))}" data-aw-dev-p-safety-min="1">
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;font-size:11px">
+              <span style="flex-shrink:0">上限 safetyMax (≤)</span>
+              <input type="number" class="aw-dev-inp" min="0" max="100" step="1" placeholder="不限 (0..100)" value="${esc(String(r.safetyMax != null ? r.safetyMax : ''))}" data-aw-dev-p-safety-max="1">
+            </div>
+          </div>
+        </div>
         <div class="aw-dev-row" style="margin-top:2px">
           <label>单卡基础权重 weight（可选，写入 rule.weight；留空按现象烈度默认底权结算）</label>
           <div style="display:grid;grid-template-columns:150px 1fr;gap:8px;align-items:center">
@@ -19369,12 +19932,37 @@ function createPhenologyStudioPlugin(deps) {
         wInp.value = String(r.weight || '');
       }
     }
+    const sMinInp = formDiv.querySelector('[data-aw-dev-p-safety-min="1"]');
+    if (sMinInp && sMinInp !== activeControl && sMinInp.value !== String(r.safetyMin != null ? r.safetyMin : '')) {
+      sMinInp.value = String(r.safetyMin != null ? r.safetyMin : '');
+    }
+    const sMaxInp = formDiv.querySelector('[data-aw-dev-p-safety-max="1"]');
+    if (sMaxInp && sMaxInp !== activeControl && sMaxInp.value !== String(r.safetyMax != null ? r.safetyMax : '')) {
+      sMaxInp.value = String(r.safetyMax != null ? r.safetyMax : '');
+    }
+    const sBadge = formDiv.querySelector('[data-aw-dev-p-safety-badge="1"]');
+    if (sBadge) {
+      const safetyTextPreview = phenoFormatSafetyFieldText(r.safetyMin, r.safetyMax) || '不限（未声明硬门）';
+      sBadge.textContent = `当前门槛：${safetyTextPreview}`;
+    }
+    if (typeof formDiv.querySelectorAll === 'function') {
+      formDiv.querySelectorAll('[data-aw-dev-p-safety-preset]').forEach(btn => {
+        const pid = btn.getAttribute('data-aw-dev-p-safety-preset');
+        const preset = PHENO_SAFETY_PRESETS.find(p => p[0] === pid);
+        if (!preset) return;
+        const isMatch = String(r.safetyMin || '') === preset[2] && String(r.safetyMax || '') === preset[3];
+        if (btn.classList) {
+          if (isMatch) btn.classList.add('aw-chip--on');
+          else btn.classList.remove('aw-chip--on');
+        }
+      });
+    }
   }
 
   function bindPhenologyRuleBoxEvents(formDiv, previewDiv, pf) {
     if (!formDiv || typeof formDiv.querySelector !== 'function') return;
     const UI = getUI();
-    const r = ensurePhenologyRuleUi(pf);
+    ensurePhenologyRuleUi(pf);
 
     const ruleBox = formDiv.querySelector('[data-aw-dev-p-rulebox="1"]');
     if (ruleBox && typeof ruleBox.addEventListener === 'function') {
@@ -19397,19 +19985,64 @@ function createPhenologyStudioPlugin(deps) {
     if (clearBtn) {
       clearBtn.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
+        const curR = ensurePhenologyRuleUi(pf);
         seedPhenoRuleSlotsFromQuickChips(pf, false);
-        r.weight = '';
+        curR.weight = '';
+        curR.safetyMin = '';
+        curR.safetyMax = '';
         syncPhenoRuleBoxDom(formDiv, pf, null);
         renderPreview(previewDiv, pf, true);
       };
     }
 
+    const sMinInp = formDiv.querySelector('[data-aw-dev-p-safety-min="1"]');
+    if (sMinInp) {
+      const onSMin = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        const curR = ensurePhenologyRuleUi(pf);
+        curR.safetyMin = String(sMinInp.value != null ? sMinInp.value : '').trim();
+        syncPhenoRuleBoxDom(formDiv, pf, sMinInp);
+        renderPreview(previewDiv, pf, true);
+      };
+      sMinInp.oninput = onSMin;
+      sMinInp.onchange = onSMin;
+    }
+
+    const sMaxInp = formDiv.querySelector('[data-aw-dev-p-safety-max="1"]');
+    if (sMaxInp) {
+      const onSMax = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        const curR = ensurePhenologyRuleUi(pf);
+        curR.safetyMax = String(sMaxInp.value != null ? sMaxInp.value : '').trim();
+        syncPhenoRuleBoxDom(formDiv, pf, sMaxInp);
+        renderPreview(previewDiv, pf, true);
+      };
+      sMaxInp.oninput = onSMax;
+      sMaxInp.onchange = onSMax;
+    }
+
+    if (typeof formDiv.querySelectorAll === 'function') {
+      formDiv.querySelectorAll('[data-aw-dev-p-safety-preset]').forEach(btn => {
+        btn.onclick = ev => {
+          if (ev && ev.stopPropagation) ev.stopPropagation();
+          const pid = btn.getAttribute('data-aw-dev-p-safety-preset');
+          const preset = PHENO_SAFETY_PRESETS.find(p => p[0] === pid);
+          if (!preset) return;
+          const curR = ensurePhenologyRuleUi(pf);
+          curR.safetyMin = preset[2];
+          curR.safetyMax = preset[3];
+          syncPhenoRuleBoxDom(formDiv, pf, null);
+          renderPreview(previewDiv, pf, true);
+        };
+      });
+    }
+
     PHENO_STUDIO_SLOTS.forEach(([slotId]) => {
-      const g = r.slots[slotId];
       const flagEl = formDiv.querySelector(`[data-aw-dev-p-gate-flag="${slotId}"]`);
       if (flagEl) {
         flagEl.onchange = ev => {
           if (ev && ev.stopPropagation) ev.stopPropagation();
+          const g = ensurePhenologyRuleUi(pf).slots[slotId];
           g.enabled = Boolean(flagEl.checked);
           syncPhenoRuleBoxDom(formDiv, pf, flagEl);
           renderPreview(previewDiv, pf, true);
@@ -19417,6 +20050,7 @@ function createPhenologyStudioPlugin(deps) {
       }
 
       const handleMinChange = (ctrl, rawVal) => {
+        const g = ensurePhenologyRuleUi(pf).slots[slotId];
         const v = studioClampNum(rawVal, 0, PHENO_SLOT_MAX - 1, 0);
         g.enabled = true;
         g.min = v;
@@ -19426,6 +20060,7 @@ function createPhenologyStudioPlugin(deps) {
       };
 
       const handleMaxChange = (ctrl, rawVal) => {
+        const g = ensurePhenologyRuleUi(pf).slots[slotId];
         const v = studioClampNum(rawVal, 1, PHENO_SLOT_MAX, PHENO_SLOT_MAX);
         g.enabled = true;
         g.max = v;
@@ -19464,7 +20099,7 @@ function createPhenologyStudioPlugin(deps) {
     if (wInp) {
       const onWeight = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
-        r.weight = String(wInp.value != null ? wInp.value : '').trim();
+        ensurePhenologyRuleUi(pf).weight = String(wInp.value != null ? wInp.value : '').trim();
         renderPreview(previewDiv, pf, true);
       };
       wInp.oninput = onWeight;
@@ -19480,14 +20115,27 @@ function createPhenologyStudioPlugin(deps) {
     if (!UI.devPhenoSimSlots) {
       UI.devPhenoSimSlots = { heat: 52, cold: 30, drought: 25, mana: 55, imbalance: 20 };
     }
+    if (UI.devPhenoSimSafety === undefined) {
+      const snapS = resolveSnapshotDefaultSafety();
+      if (snapS !== undefined) UI.devPhenoSimSafety = snapS;
+    }
     const slots = UI.devPhenoSimSlots;
+    const hasExplicitSimSafety = UI.devPhenoSimSafety !== undefined && UI.devPhenoSimSafety !== null && Number.isFinite(Number(UI.devPhenoSimSafety));
+    const evalOpt = hasExplicitSimSafety
+      ? { slots, safety: studioClampNum(UI.devPhenoSimSafety, 0, 100, 75) }
+      : { slots };
     const payload = buildPayload(pf, true);
     const preview = opts.api?.authoring?.previewEntry ? opts.api.authoring.previewEntry('phenology', payload) : { title: payload.comment, content: '' };
 
     let live = null;
     if (opts.api?.authoring?.evaluateDraftLive) {
-      try { live = opts.api.authoring.evaluateDraftLive('phenology', payload, { slots }); } catch (e) { live = null; }
+      try { live = opts.api.authoring.evaluateDraftLive('phenology', payload, evalOpt); } catch (e) { live = null; }
     }
+    const simSafety = hasExplicitSimSafety
+      ? studioClampNum(UI.devPhenoSimSafety, 0, 100, 75)
+      : (live && live.safetyGate && live.safetyGate.value != null && Number.isFinite(Number(live.safetyGate.value))
+        ? Math.max(0, Math.min(100, Math.round(Number(live.safetyGate.value))))
+        : 75);
 
     const reqSlots = new Set(((live && live.requirements) || []).map(r => r.slot));
     const gaugeDims = PHENO_STUDIO_SLOTS.map(([id, label]) => {
@@ -19519,6 +20167,21 @@ function createPhenologyStudioPlugin(deps) {
       return `<span class="aw-lore-chip" style="color:${req.met ? '#2f6f4e' : '#b45309'}">${req.met ? '✓' : '✕'} ${esc(slotName)} ${req.value} ∈ [${req.min}..${maxStr})</span>`;
     }).join('');
 
+    const sg = live && live.safetyGate;
+    const ruleErr = (live && live.ruleError) || '';
+    let safetyGateHtml = '';
+    if (sg) {
+      const hasBound = sg.min != null || sg.max != null;
+      const boundText = (sg.min != null && sg.max != null)
+        ? `[${sg.min}..${sg.max}]`
+        : (sg.min != null ? `≥ ${sg.min}` : (sg.max != null ? `≤ ${sg.max}` : '不限'));
+      const curSVal = Number.isFinite(Number(sg.value)) ? Math.round(Number(sg.value)) : simSafety;
+      safetyGateHtml = `<span class="aw-lore-chip" data-aw-dev-pheno-safety-gate="${sg.met ? '1' : '0'}" style="color:${sg.met ? '#2f6f4e' : '#b91c1c'}">${sg.met ? '✓' : '✕'} 🛡 安全度 ${curSVal} ${hasBound ? `（要求 ${esc(boundText)}）` : '（不限）'}</span>`;
+    }
+    const ruleErrorHtml = ruleErr
+      ? `<div class="aw-tag-pill aw-tag-pill--warn" data-aw-dev-pheno-rule-error="1" style="margin-bottom:5px;color:#b91c1c">⚠ 规则校验错误：${esc(ruleErr)}</div>`
+      : '';
+
     const topHtml = `
       <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:6px">
         <b style="font-size:12px">现象五槽实时激活沙盘</b>
@@ -19529,7 +20192,8 @@ function createPhenologyStudioPlugin(deps) {
 
     const bottomHtml = `
       ${live ? `<div class="aw-lore-sec" style="border-style:solid;padding:7px 9px;font-size:11px;margin-bottom:8px">
-        <div class="aw-chip-row" style="margin-bottom:5px">${reqsHtml}</div>
+        ${ruleErrorHtml}
+        <div class="aw-chip-row" style="margin-bottom:5px">${reqsHtml}${safetyGateHtml}</div>
         <div class="aw-note-muted">基础权重：<b>${esc(String(live.baseWeight ?? ''))}</b> ｜ 产出标签：<b>${esc((live.worldTags || []).join(', '))}</b> ｜ 环境契合：<b>${live.siteMatches ? '✓ 满足' : '✕ 未满'}</b></div>
         <div style="margin-top:4px;white-space:pre-wrap"><b>提示词预览：</b>${esc(live.cue || '')}</div>
       </div>` : ''}
@@ -19557,8 +20221,13 @@ function createPhenologyStudioPlugin(deps) {
     previewEl.innerHTML = `
       <div data-aw-dev-pheno-top="1">${topHtml}</div>
       <div class="aw-dev-sim-box">
-        <div class="aw-sec-label" style="margin-bottom:2px">模拟调节五槽蓄压值（0..155 拖动滑块实时验算）</div>
+        <div class="aw-sec-label" style="margin-bottom:2px">模拟调节五槽蓄压值（0..155）与当地动态安全度（0..100）</div>
         ${simSlidersHtml}
+        <div class="aw-dev-sim-row" style="margin-top:4px;padding-top:4px;border-top:1px dashed rgba(139,115,85,0.28)" data-aw-dev-sim-safety-row="1">
+          <span>🛡 安全度</span>
+          <input type="range" class="aw-slider" min="0" max="100" value="${simSafety}" data-aw-dev-sim-safety="1">
+          <input type="number" class="aw-dev-range-num" min="0" max="100" step="1" value="${simSafety}" data-aw-dev-sim-safety-num="1" aria-label="模拟安全度">
+        </div>
       </div>
       <div data-aw-dev-pheno-bottom="1">${bottomHtml}</div>
     `;
@@ -19576,6 +20245,26 @@ function createPhenologyStudioPlugin(deps) {
         }
       };
     });
+
+    const simSafetyRange = previewEl.querySelector('[data-aw-dev-sim-safety="1"]');
+    const simSafetyNum = previewEl.querySelector('[data-aw-dev-sim-safety-num="1"]');
+    const syncSimSafety = (rawVal, srcCtrl) => {
+      const nextS = studioClampNum(rawVal, 0, 100, 75);
+      UI.devPhenoSimSafety = nextS;
+      if (simSafetyRange && simSafetyRange !== srcCtrl) simSafetyRange.value = String(nextS);
+      if (simSafetyNum && simSafetyNum !== srcCtrl) simSafetyNum.value = String(nextS);
+      renderPreview(previewEl, pf, true);
+    };
+    if (simSafetyRange) {
+      const onSRange = ev => { if (ev && ev.stopPropagation) ev.stopPropagation(); syncSimSafety(simSafetyRange.value, simSafetyRange); };
+      simSafetyRange.oninput = onSRange;
+      simSafetyRange.onchange = onSRange;
+    }
+    if (simSafetyNum) {
+      const onSNum = ev => { if (ev && ev.stopPropagation) ev.stopPropagation(); syncSimSafety(simSafetyNum.value, simSafetyNum); };
+      simSafetyNum.oninput = onSNum;
+      simSafetyNum.onchange = onSNum;
+    }
   }
 
   function mountPane({ formDiv, previewDiv, books, syncBooksAsync, rebuildStudio }) {
@@ -22859,6 +23548,85 @@ function createPhenologyCodexPage(ctx) {
     severe: '剧烈',
     extreme: '极端剧烈'
   };
+  const GATE_MODE_LABELS = {
+    sanctuary: '结界',
+    city: '聚落',
+    wild: '荒野'
+  };
+  const EFFECT_AXIS_LABELS = {
+    'axis.safety': '安全度',
+    'slot.heat': '炽暖',
+    'slot.cold': '严寒',
+    'slot.drought': '旱燥',
+    'slot.mana': '魔力',
+    'slot.imbalance': '生态失衡'
+  };
+
+  function resolveSnapshotAndView(UI, opts, result) {
+    const snap = UI.snapshot
+      || (opts.api?.environment?.getCurrentSnapshot ? opts.api.environment.getCurrentSnapshot() : null)
+      || (typeof opts.getSnapshot === 'function' ? opts.getSnapshot() : null)
+      || (result && result.snapshot)
+      || null;
+    const view = (snap && snap.environment)
+      || (result && result.environment)
+      || (result && result.site && result.site.view)
+      || null;
+    return { snap, view };
+  }
+
+  function formatSafetyMonitorPillHtml(view, snap) {
+    const rawS = view && view.axes ? view.axes.safety : undefined;
+    const rawE = view && view.ecology ? view.ecology.safetyEquilibrium : undefined;
+    const rawMode = (view && view.ecology && view.ecology.gateMode) || '';
+    const hasS = rawS != null && rawS !== '' && Number.isFinite(Number(rawS));
+    const hasE = rawE != null && rawE !== '' && Number.isFinite(Number(rawE));
+    const modeLabel = GATE_MODE_LABELS[rawMode] || '';
+
+    const parts = [];
+    parts.push(`🛡 动态安全度 ${hasS ? Math.round(Number(rawS)) : '—'}`);
+    if (hasE) parts.push(`基线 ${Math.round(Number(rawE))}`);
+    if (modeLabel) parts.push(modeLabel);
+    const provisional = Boolean((snap && snap.timeProvisional === true) || (view && view.timeProvisional === true));
+    const provisionalHtml = provisional
+      ? ' <span class="aw-tag-pill" data-aw-pheno-time-provisional="1" title="开局参考时间（待正文或变量锚定后转为确定时间）">⏳ 参考时间</span>'
+      : '';
+    return `<span class="aw-tag-pill" data-aw-pheno-safety-monitor="1">${esc(parts.join(' · '))}</span>${provisionalHtml}`;
+  }
+
+  function resolveEntrySafetyBounds(entry) {
+    if (!entry) return null;
+    const sg = entry.safetyGate;
+    const r = entry.rule || {};
+    const exp = entry.explicitRule || {};
+    const rawMin = (sg && sg.min != null) ? sg.min : (r.safetyMin != null ? r.safetyMin : (exp.safetyMin != null ? exp.safetyMin : null));
+    const rawMax = (sg && sg.max != null) ? sg.max : (r.safetyMax != null ? r.safetyMax : (exp.safetyMax != null ? exp.safetyMax : null));
+    const hasMin = rawMin != null && rawMin !== '' && Number.isFinite(Number(rawMin));
+    const hasMax = rawMax != null && rawMax !== '' && Number.isFinite(Number(rawMax));
+    if (!hasMin && !hasMax) return null;
+    const min = hasMin ? Number(rawMin) : null;
+    const max = hasMax ? Number(rawMax) : null;
+    const label = (hasMin && hasMax)
+      ? `安全度 ${min}–${max}`
+      : (hasMin ? `安全度 ≥ ${min}` : `安全度 ≤ ${max}`);
+    const met = sg && typeof sg.met === 'boolean' ? sg.met : null;
+    const curVal = (sg && sg.value != null && Number.isFinite(Number(sg.value))) ? Math.round(Number(sg.value)) : null;
+    return { min, max, label, met, curVal };
+  }
+
+  function formatCrossTickEffectList(effects) {
+    if (!Array.isArray(effects) || !effects.length) return [];
+    return effects
+      .map(ef => {
+        if (!ef || !ef.axis || !Number.isFinite(Number(ef.offset))) return '';
+        const axisName = EFFECT_AXIS_LABELS[ef.axis] || String(ef.axis).replace(/^(?:axis|slot)\./, '');
+        const off = Number(ef.offset);
+        const sign = off > 0 ? `+${off}` : String(off);
+        const dur = Number.isFinite(Number(ef.duration)) && Number(ef.duration) > 0 ? ` (${Number(ef.duration)}时段)` : '';
+        return `${axisName} ${sign}${dur}`;
+      })
+      .filter(Boolean);
+  }
 
   function resolveEntryVolume(entry) {
     if (!entry) return '';
@@ -22935,12 +23703,15 @@ function createPhenologyCodexPage(ctx) {
     if (selected && pageState) pageState.selectedId = selected.id;
     const activeIds = new Set(selected?.requirements?.map(requirement => requirement.slot) || []);
 
+    const { snap, view } = resolveSnapshotAndView(UI, opts, result);
+    const safetyMonitorHtml = formatSafetyMonitorPillHtml(view, snap);
+
     if (shell.headDiv) {
       updateWorkbenchShellHeader(shell, {
         ctx: c,
         domainId: 'phenology',
         sharedActions: true,
-        titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 Demo <span class="aw-note-muted">现象</span> <span class="aw-tag-pill">${active.length ? `当前激活现象 ${active.length}` : '现象蓄压五槽'}</span></div>`,
+        titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 Demo <span class="aw-note-muted">现象</span> <span class="aw-tag-pill">${active.length ? `当前激活现象 ${active.length}` : '现象蓄压五槽'}</span> ${safetyMonitorHtml}</div>`,
         onRender: triggerRender
       });
     }
@@ -23036,14 +23807,23 @@ function createPhenologyCodexPage(ctx) {
       cue: result.projection?.cue || ''
     });
 
-    const requirements = (selected?.requirements || []).map(requirement => {
+    const requirementsParts = (selected?.requirements || []).map(requirement => {
       const hasMin = requirement.min != null;
       const hasMax = requirement.max != null && Number.isFinite(requirement.max);
       const threshold = hasMin && hasMax
         ? `${requirement.min}%..${requirement.max}%`
         : (hasMin ? `≥${requirement.min}%` : `≤${requirement.max}%`);
       return `<div>${esc(labels[requirement.slot] || requirement.slot)} ${esc(threshold)} · ${requirement.met ? '已达成' : '未达成'}</div>`;
-    }).join('');
+    });
+    const selectedSafetyBounds = resolveEntrySafetyBounds(selected);
+    if (selectedSafetyBounds) {
+      const statusSuffix = selectedSafetyBounds.met === true
+        ? ' · 已达成'
+        : (selectedSafetyBounds.met === false ? ' · 未达成' : '');
+      const curSuffix = selectedSafetyBounds.curVal != null ? `（当前 ${selectedSafetyBounds.curVal}）` : '';
+      requirementsParts.push(`<div data-aw-pheno-req-safety="1">🛡 ${esc(selectedSafetyBounds.label)}${esc(curSuffix)}${esc(statusSuffix)}</div>`);
+    }
+    const requirements = requirementsParts.join('');
 
     let detailHtml = '';
     const hasPoolApi = Boolean(opts.api?.pool?.setItemMode);
@@ -23065,6 +23845,13 @@ function createPhenologyCodexPage(ctx) {
       }
       if (selected.rule?.severity) {
         pills.push(`<span class="aw-tag-pill">烈度：${esc(SEVERITY_LABELS[selected.rule.severity] || selected.rule.severity)}</span>`);
+      }
+      if (selectedSafetyBounds) {
+        pills.push(`<span class="aw-tag-pill" data-aw-pheno-safety-gate="1">🛡 ${esc(selectedSafetyBounds.label)}</span>`);
+      }
+      const effectLabels = formatCrossTickEffectList(selected.crossTickEffects || (selected.rule && selected.rule.crossTickEffects));
+      if (effectLabels.length > 0) {
+        pills.push(`<span class="aw-tag-pill" data-aw-pheno-aftermath-effects="1">余波：${esc(effectLabels.join(' / '))}</span>`);
       }
       if (selected.baseWeight != null && Number.isFinite(Number(selected.baseWeight))) {
         pills.push(`<span class="aw-tag-pill">基础权重：${esc(String(selected.baseWeight))}</span>`);

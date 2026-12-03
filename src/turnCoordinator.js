@@ -1,5 +1,5 @@
 const { domainFrozenDto } = require('./domainRegistry');
-const { projectPhysicalTempC, buildBlackboardBase, projectLegacyEnvView } = require('./envKernel');
+const { projectPhysicalTempC, buildBlackboardBase, projectSiteSafety } = require('./envKernel');
 const { SCRIPT_VERSION, DEFAULT_CDN_REPO, createCdnVersionChecker, loadCdnConfig, saveCdnConfig, fetchAndRunCdnBundle } = require('./cdnUpdater');
 const { evaluatePhenology, computePressureSlots } = require('./phenology');
 const { scanActiveWorldbooks, parseBracketPair } = require('./loreScanner');
@@ -7,6 +7,7 @@ const { evaluateCreature } = require('./creatures');
 const { CREATURE_POOL_MODES, buildCreatureBluePrompt } = require('./creaturePool');
 const { CREATURE_JOURNAL_KEY, loadCreatureJournal, replayCreatureJournal, creatureLitKeys } = require('./creatureJournal');
 const { hashStr } = require('./poolKernel');
+const { parseWorldTime, resolveOpeningTime } = require('./calendar');
 const { computeWorldWeather, computeRegionSubRegions, evaluateEntryRadar, extractChasedPhenomena, resolveDisplayMoistLabel } = require('./engine');
 const {
   saveWeatherToChat, readWeatherHistory, loadCodex, recordCodexFromSnapshot,
@@ -28,10 +29,18 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens }) {
     const frozenSnapshot = domainFrozenDto(snapshot);
     const outputs = {};
     const journals = {};
-    const baseSnapshot={...snapshot,phenologyState:{slots:computePressureSlots(snapshot,history,null,{msgId:turnCtx.msgId})}};
-    let blackboard = buildBlackboardBase({ snapshot:baseSnapshot, history, extensions:null });
-    blackboard=domainFrozenDto({...blackboard,base:{...blackboard.base,pressure:Object.fromEntries(Object.entries(baseSnapshot.phenologyState.slots).map(([key,value])=>[key,value.value]))}});
-    let currentEnvView = projectLegacyEnvView(blackboard);
+    history = (history || []).filter(row=>!Number.isSafeInteger(turnCtx.msgId) || (row?.msgId != null && Number(row.msgId)<turnCtx.msgId));
+    let blackboard = buildBlackboardBase({snapshot:{...snapshot,msgId:turnCtx.msgId},history});
+    let currentEnvView = blackboard.base.environment;
+    const slots = computePressureSlots({...snapshot,environment:currentEnvView},history,null,{msgId:turnCtx.msgId});
+    const pressure=Object.fromEntries(Object.entries(slots).map(([key,value])=>[key,value.value]));
+    const pressureOffsets={};
+    for(const effect of blackboard.activeCrossTickEffects)if(effect.axis.startsWith('slot.')) {
+      const key=effect.axis.slice(5);
+      pressureOffsets[key]=(pressureOffsets[key]||0)+effect.offset;
+    }
+    for(const [key,delta] of Object.entries(pressureOffsets))if(Object.hasOwn(pressure,key))pressure[key]=Math.max(0,Math.min(155,pressure[key]+delta));
+    blackboard=Object.freeze({...blackboard,base:Object.freeze({...blackboard.base,pressure:Object.freeze(pressure)})});
     const chat = turnCtx.recentChatText ?? turnCtx.chatHistory ?? turnCtx.chat;
     const recentChatText = readRecentSignalChat(chat ?? [turnCtx.recentAiTexts?.[0], turnCtx.recentUserTexts?.[0]], turnCtx.msgId);
     for (const spec of domains.ordered()) {
@@ -40,23 +49,31 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens }) {
       const events = pools.readJournal(spec.id, vars, turnCtx.msgId ?? -1);
       const journalState = pools.replay(spec.id, events);
       const silent = turnCtx.pureChassisMode && spec.skipSamplingInPureChassis;
-      const phaseSnapshot=domainFrozenDto({...frozenSnapshot,environment:currentEnvView});
+      const phaseSnapshot=Object.freeze({...frozenSnapshot,environment:currentEnvView});
       const args = { turnCtx, envView:currentEnvView, blackboard, catalog, poolPolicy: policy, journalState, history,
         upstream: domainFrozenDto(Object.fromEntries(spec.consumes.map(id => [id, outputs[id]]))) };
-      const signalCtx = Object.freeze({ envView:currentEnvView, blackboard, snapshot:frozenSnapshot, upstream:args.upstream, phenologyState:args.upstream.phenology,
+      const signalCtx = Object.freeze({ envView:currentEnvView, blackboard, snapshot:phaseSnapshot, upstream:args.upstream, phenologyState:args.upstream.phenology,
         creatureCatalog:domains.getCatalog('creature'), prevPhenomena:blackboard.prevPhenomena, activeCrossTickEffects:blackboard.activeCrossTickEffects,
         recentChatText:Object.freeze(recentChatText) });
       Object.assign(args, { snapshot: phaseSnapshot, signalCtx, journalEvents: domainFrozenDto(events) });
       const result = !policy.enabled || silent ? spec.evaluateSilent?.(args) : spec.evaluate(args);
       outputs[spec.id] = domainFrozenDto(result ?? {});
       if(spec.id==='creature'){
-        blackboard=domainFrozenDto({...blackboard,ecology:{...blackboard.ecology,multiplier:Number(result?.ecologyMultiplier??1)}});
-        if(result?.environmentModifier)currentEnvView=domainFrozenDto({...currentEnvView,...result.environmentModifier,axes:{...currentEnvView.axes,...result.environmentModifier.axes},ecology:{...currentEnvView.ecology,...result.environmentModifier.ecology}});
+        if(result?.environmentModifier){
+          const {axes,ecology,...other}=result.environmentModifier;
+          currentEnvView=domainFrozenDto(projectSiteSafety({...currentEnvView,...other,axes:{...currentEnvView.axes,...axes},
+            ecology:{...currentEnvView.ecology,...ecology,gateMode:currentEnvView.ecology.gateMode,maxSize:currentEnvView.ecology.maxSize,
+              safetyEquilibrium:currentEnvView.ecology.safetyEquilibrium}}, axes?.safety ?? currentEnvView.axes.safety));
+        }
+        blackboard=Object.freeze({...blackboard,base:Object.freeze({...blackboard.base,environment:currentEnvView}),
+          ecology:Object.freeze({...blackboard.ecology,multiplier:Number(result?.ecologyMultiplier??1)})});
       }
       if(spec.id==='phenology'&&Array.isArray(result?.crossTickEffects)) outputs.phenology=domainFrozenDto({...result,crossTickEffects:result.crossTickEffects,aftermathCue:result.aftermathCue||''});
       journals[spec.id] = { state: journalState, policy, silent };
     }
-    return { outputs: Object.freeze(outputs), journals };
+    const resolvedSnapshot = Object.freeze({...frozenSnapshot,environment:currentEnvView,
+      ...(frozenSnapshot.currentRegion ? {currentRegion:Object.freeze({...frozenSnapshot.currentRegion,environment:currentEnvView})} : {})});
+    return {outputs:Object.freeze(outputs),journals,resolvedSnapshot,safetyState:blackboard.safetyState};
   }
   function reduceJournals(turnCtx, evaluated, vars) {
     const patch = {};
@@ -119,7 +136,7 @@ function createAstariaApi({ version, buildToken, namespaces }) {
 
 function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coordinator,
   environmentExtensions, phenologyExtensions, prefsStore, readers, reportWorldbooks, isActive, versionFetcher }) {
-  const { getLatestMessageId, readStatData, getOrCreateSeed, getEternalOverride, setEternalOverride, getMageBias, setMageBias,
+  const { getLatestMessageId, readStatData, readOpeningHint, getOrCreateSeed, getEternalOverride, setEternalOverride, getMageBias, setMageBias,
     readChatSlice, readRecentUserMessages, readRecentAssistantMessages, hasPlayerStartedStory } = readers;
   let firstInvalidFloor = null;
   let clearShareOnSync = false;
@@ -201,14 +218,15 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           if (id == null || id === '' || !Number.isSafeInteger(Number(id)) || Number(id) < 0) return null;
           const row=readWeatherHistory(varsNow()).find(item=>Number(item.msgId)===Number(id));
           if(row?.thinVersion===2){
-            const live=computeForMessage(Number(id),{persistSeed:false});
             const thin=row.snapshot||{};
+            const live=computeForMessage(Number(id),{persistSeed:false,historical:true,saved:thin});
             const restoredEnvironment=thin.environment?domainFrozenDto({...live.environment,...thin.environment,time:thin.environment.time||live.environment?.time,location:thin.environment.location||live.environment?.location,axes:thin.environment.axes||live.environment?.axes,ecology:thin.environment.ecology||live.environment?.ecology,weather:thin.environment.weather||live.environment?.weather,celestial:thin.environment.celestial||live.environment?.celestial}):live.environment;
-            return domainFrozenDto({...live,time:thin.time||live.time,location:thin.location||live.location,environment:restoredEnvironment,
-              celestial:thin.celestial||live.celestial,hasDisaster:thin.hasDisaster??live.hasDisaster,localSurprise:thin.localSurprise||live.localSurprise,seed:thin.seed||live.seed});
+            return domainFrozenDto({...live,time:thin.time||live.time,location:{...live.location,...thin.location},environment:restoredEnvironment,
+              currentRegion:{...live.currentRegion,environment:restoredEnvironment},
+              celestial:thin.celestial||live.celestial,hasDisaster:thin.hasDisaster??live.hasDisaster,localSurprise:thin.localSurprise??null,seed:thin.seed||live.seed});
           }
           if(row?.snapshot)return domainFrozenDto(row.snapshot);
-          return computeFallback?domainFrozenDto(computeForMessage(Number(id),{persistSeed:false})):null;
+          return computeFallback?domainFrozenDto(computeForMessage(Number(id),{persistSeed:false,historical:true})):null;
         },
         getPrefs: prefsStore.snapshot,
         async patchPrefs(partial) {
@@ -410,12 +428,16 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     return STATE.catalog;
   }
 
-  function computeForMessage(msgId, { persistSeed = true } = {}) {
-    const statData = readStatData(msgId);
-    const world = (statData && statData.世界) || {};
-    const worldTime = world.时间 || '';
-    const worldLocation = world.地点 || '';
-    const seed = persistSeed ? getOrCreateSeed() : String(varsNow().astaria_weather_seed || 'astaria-default');
+  function computeForMessage(msgId, {persistSeed=true,historical=false,saved,statData=readStatData(msgId,{historical})}={}) {
+    const world=statData?.世界 || {};
+    const worldTime=world.时间 || '';
+    const worldLocation=saved?.location?.raw ?? world.地点 ?? '';
+    const seed=saved?.seed || getOrCreateSeed({persist:persistSeed});
+    const confirmedTime=msgId==null?null:readWeatherHistory(varsNow()).filter(row=>Number(row.msgId)<Number(msgId)&&row.snapshot?.time&&
+      row.snapshot.timeSource!=='seed-fallback'&&row.snapshot.timeProvisional!==true).sort((a,b)=>Number(b.msgId)-Number(a.msgId))[0]?.snapshot;
+    const statTime=saved?.time?null:parseWorldTime(worldTime);
+    const timing=saved?.time ? {time:saved.time,timeSource:saved.timeSource,timeProvisional:saved.timeProvisional} :
+      resolveOpeningTime({seed,statTime,confirmed:confirmedTime,hint:statTime||confirmedTime?undefined:readOpeningHint?.(msgId)});
     const userTexts = readRecentUserMessages(msgId, 2);
     const aiTexts = readRecentAssistantMessages(msgId, 2);
     const chasedNames = extractChasedPhenomena(userTexts, STATE.catalog);
@@ -427,7 +449,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     const unlockedNames = Object.keys((codexData && codexData.unlocked) || {});
     return computeWorldWeather({
       seed,
-      worldTime,
+      ...timing,
       worldLocation,
       extension: environmentExtensions,
       statData,
@@ -527,17 +549,22 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
             chatVars.rollbackAfterFloor(firstInvalidFloor - 1, pools.journalKeys(),{creatureEntries:STATE.creature.entries||[],replayCreature:replayCreatureJournal});
           }
           if (clearShareOnSync && loadMemoShare(h)) clearMemoShare(h);
-          const snap = computeForMessage(msgId);
+          const statData=readStatData(msgId);
+          let snap = computeForMessage(msgId,{statData});
           const aiTexts = readRecentAssistantMessages(msgId, 1);
           const collect = !skipCodex && hasPlayerStartedStory(msgId);
           const turnCtx = domainFrozenDto({ msgId, messageHash: stamp?.hash, allowCollect: collect, seed: snap.seed,
-            pureChassisMode: loadPureChassisMode(h), statData: readStatData(msgId), prefs: prefsStore.snapshot(),
+            pureChassisMode: loadPureChassisMode(h), statData, prefs: prefsStore.snapshot(),
             chat: readChatSlice(msgId) || [], recentUserTexts: readRecentUserMessages(msgId, 2), recentAiTexts: aiTexts, latestRawAiMessage: aiTexts[0] || '',
             syncMode: firstInvalidFloor != null ? 'swipe_or_edit' : skipCodex ? 'pre_send' : 'normal' });
           let reduced;
           let breakdown;
           const saved = saveWeatherToChat(h, msgId, snap, null, phenology => { nextPhenology = phenology; }, null, {
-            evaluate: (history, vars) => coordinator.evaluateDomains(turnCtx, snap.environment, domainFrozenDto(history), vars, snap),
+            evaluate: (history, vars) => {
+              const evaluated=coordinator.evaluateDomains(turnCtx,snap.environment,domainFrozenDto(history),vars,snap);
+              snap=evaluated.resolvedSnapshot;
+              return evaluated;
+            },
             reduce: (evaluated, vars) => { reduced = coordinator.reduceJournals(turnCtx, evaluated, vars); return reduced; },
             project: (evaluated, prompts) => {
               const computed = coordinator.projectPrompts(turnCtx, snap.environment, domainFrozenDto({ ...evaluated.outputs,
@@ -627,7 +654,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
 
   function createTurnOperations() {
     return {
-      computeFallback: (msgId) => computeForMessage(msgId),
+      computeFallback: (msgId) => computeForMessage(msgId,{persistSeed:false,historical:true}),
       getEternalOverride,
       setEternalOverride: async (mode) => {
         setEternalOverride(mode);
@@ -817,7 +844,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         });
         return computeRegionSubRegions(rid, {
           extension: environmentExtensions,
-          seed: s.seed || getOrCreateSeed(),
+          seed: s.seed || getOrCreateSeed({persist:false}),
           time: s.time,
           eternalNight: s.eternalNight,
           disasters: s.disasters,

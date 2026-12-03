@@ -1,6 +1,6 @@
-const { parsePhenomenaEntries, evaluatePhenomenaRule, phenoParseCrossTickEffects } = require('./phenologyRuleEngine');
+const { parsePhenomenaEntries, evaluatePhenomenaRule } = require('./phenologyRuleEngine');
 const { rand01, pickPoolRow, BLACKLIST_WEIGHT, POOL_BOOST_WEIGHT } = require('./poolKernel');
-const { environmentOf, environmentSeasonIndex, phenologyShelterBase, readPhenologySiteTags, readEnvironmentSafety, readEnvironmentIntensity, CLIMATE_FAMILY_BY_TYPE, projectPhysicalTempC, dateFromTotalSlots, simulateRegionAxes, pickBaseWeather } = require('./envKernel');
+const { environmentOf, environmentSeasonIndex, resolveSafetySite, stepSiteSafety, ENVIRONMENT_WEATHER_SEVERITY, readPhenologySiteTags, readEnvironmentSafety, readEnvironmentIntensity, CLIMATE_FAMILY_BY_TYPE, projectPhysicalTempC, dateFromTotalSlots, simulateRegionAxes, pickBaseWeather } = require('./envKernel');
 
 const SLOTS_PER_DAY = 4;
 const DAYS_PER_SEASON = 90;
@@ -35,7 +35,7 @@ const CLIMATE_AXES = ['temperature', 'moisture', 'mana'];
 const CLIMATE_DELTAS = ['temp', 'moist', 'magic'];
 const HIGH_COLD_TAGS = ['arctic', 'arctic_edge', 'snowfield', 'cold', 'high_altitude'];
 const MIGRATION_CLIMATES = ['temperate_plain', 'steppe', 'magical_forest_coast', 'mist_coast', 'rainforest', 'subarctic_maritime'];
-const CALM_PROJECTION_CUE = '时序与水土气机平顺，暂无显著蓄压异动倾向';
+const CALM_PROJECTION_CUE = '当地自然节律平稳，暂未出现明显变化';
 const COMPOUND_PROJECTION_RULES = Object.freeze({
   'drought+heat': '燥热彼此叠压，水汽消散尤快',
   'cold+imbalance': '寒潮伴随乱流，风雪侵袭更显凛冽',
@@ -77,8 +77,7 @@ const EVENT_PULSE_TABLE = Object.freeze({
   special_mana:       Object.freeze({ mana: +0.20, imbalance: +0.12 }),
   special_celestial:  Object.freeze({ mana: +0.12 }),
   local_sovereign:    Object.freeze({ mana: +0.14, imbalance: +0.10 }),
-  local_grace:        Object.freeze({ mana: +0.08, imbalance: -0.08 }),
-  creature_encounter: Object.freeze({ imbalance: +0.16 }),
+  local_grace:        Object.freeze({ mana: +0.08, imbalance: -0.22 }),
   drought_warn:       Object.freeze({ heat: +0.08, drought: +0.14, imbalance: +0.10 })
 });
 
@@ -130,7 +129,7 @@ const CLIMATE_PROJECTION_MATRIX = Object.freeze({
     cold:      { elevated: '原野北风转峭，晨昏草叶与屋瓦覆上白霜', critical: '凛冽寒潮横扫旷野，土脉冻硬，浅水河湾结起厚冰' },
     drought:   { elevated: '晴风连日带走表土湿气，官道起尘，草尖微黄', critical: '旷野久旱少雨，田畴与草场干裂扬尘，浅井溪流显著见底' },
     mana:      { elevated: '开阔天穹下地脉魔力平顺渐涨，风中气感清朗活跃', critical: '原野上空魔力潮汐奔涌充沛，旷野远眺可见微弱灵光流转' },
-    imbalance: { elevated: '旷野气压与风向频频骤变，天际云势翻涌不定', critical: '强风与剧烈冷暖锋面在原野拉锯，水土气机紊乱动荡' }
+    imbalance: { elevated: '旷野气压与风向频频骤变，天际云势翻涌不定', critical: '强风与剧烈冷暖锋面在原野拉锯，地表和空气的变化加剧' }
   })
 });
 
@@ -188,7 +187,7 @@ function readSite(snapshot) {
     ? mod(time.month - 1, 3) * 30 + clampPhenology(time.day || 1, 1, 30) - 1 : HISTORY_SLOTS;
   const totalSlots = Number.isSafeInteger(time.totalSlots) ? time.totalSlots
     : (season * DAYS_PER_SEASON + dayInSeason) * SLOTS_PER_DAY;
-  return { view, location, region, subRegion, tags, season, totalSlots,
+  return { view, location, region, subRegion, tags, season, totalSlots, safetySite:resolveSafetySite(location),
     coldSite: isColdSite(region, tags), climateFamily: CLIMATE_FAMILY_BY_TYPE[region?.climateType] || 'temperate_open',
     seed: view.seed ?? snapshot.seed ?? 'astaria-default',
     signals: Object.freeze({
@@ -214,9 +213,9 @@ function estimateSlot(site, slot, normal) {
     const weather = pickBaseWeather(site.seed, site.region, dt, axes, { whiteNight: Boolean(site.subRegion?.whiteNightPossible) });
     const temperature = clampAxis100(axes.effectiveTemp), moisture = clampAxis100(axes.effectiveMoist), mana = clampAxis100(axes.effectiveMagic);
     const intensity = clampAxis100(0.7 * Math.abs(temperature - 50) + 0.4 * Math.abs(moisture - 50));
-    const shelter = phenologyShelterBase(site.location, site.tags);
     const dayOfMonth = dt.canonicalDay || (mod(Math.floor(slot / SLOTS_PER_DAY), 30) + 1);
-    return { temperature, moisture, mana, intensity, safety: clampAxis100(shelter - 0.15 * intensity),
+    return { temperature, moisture, mana, intensity, equilibrium:site.safetySite.equilibrium,
+      safety:stepSiteSafety({site:site.safetySite,weather}).core,
       weatherKind: weather.kind, weatherIcon: weather.icon, manaTide: dayOfMonth === 15 || dayOfMonth === 16, manaEbb: dayOfMonth === 30 || dayOfMonth === 1 };
   }
   const day = Math.floor(slot / SLOTS_PER_DAY);
@@ -230,19 +229,20 @@ function estimateSlot(site, slot, normal) {
   const moisture = clampAxis100(normal.moisture + jitter('moisture', 9));
   const mana = clampAxis100(normal.mana + jitter('mana', 7) + (manaTide ? 12 : 0) - (manaEbb ? 12 : 0));
   const intensity = clampAxis100(0.7 * Math.abs(temperature - 50) + 0.4 * Math.abs(moisture - 50) + jitter('intensity', 5));
-  const shelter = phenologyShelterBase(site.location, site.tags);
-  return { temperature, moisture, mana, intensity, safety: clampAxis100(shelter - 0.15 * intensity),
-    manaTide, manaEbb };
+  return { temperature, moisture, mana, intensity, safety:site.safetySite.equilibrium, equilibrium:site.safetySite.equilibrium,
+    weatherKind:'clear',manaTide,manaEbb };
 }
 
-function overlayReadings(estimate, view, creaturePicked) {
+function overlayReadings(estimate, view, encounterBand) {
   const axes = view.axes || view;
   const readings = { ...estimate };
   for (const axis of [...CLIMATE_AXES, 'safety', 'intensity']) {
     if (Number.isFinite(axes[axis])) readings[axis] = clampAxis100(axes[axis]);
   }
-  readings.weatherKind = typeof view.weather === 'string' ? view.weather : view.weather?.kind;
-  readings.weatherIcon = view.weather?.icon;
+  const kind = typeof view.weather === 'string' ? view.weather : view.weather?.kind;
+  readings.weatherKind = kind ?? estimate.weatherKind;
+  readings.weatherIcon = kind ? view.weather?.icon : estimate.weatherIcon;
+  readings.equilibrium = view.ecology?.safetyEquilibrium ?? estimate.equilibrium;
   readings.manaTide = view.celestial?.blueMoon?.manaTide ?? view.manaTide ?? estimate.manaTide;
   readings.manaEbb = view.celestial?.blueMoon?.manaEbb ?? view.manaEbb ?? estimate.manaEbb;
   readings.eternalNight = view.celestial?.eternalNight ?? view.eternalNight;
@@ -251,7 +251,7 @@ function overlayReadings(estimate, view, creaturePicked) {
   readings.specialKind = view.specialKind ?? view.special?.kind;
   readings.disaster = Boolean(view.hasDisaster || readings.weatherKind === 'disaster' || readings.specialKind === 'disaster');
   readings.localKind = view.localSurpriseKind ?? view.localSurprise?.kind;
-  readings.encounter = Boolean((creaturePicked ?? view.creaturePicked)?.length);
+  readings.encounterBand = Number.isInteger(encounterBand) && encounterBand >= 0 && encounterBand <= 3 ? encounterBand : 0;
   readings.droughtWarn = view.droughtWarn;
   return readings;
 }
@@ -272,26 +272,24 @@ function collectEventKeys(readings) {
     (readings.specialKind === 'celestial' || readings.celestialPeak) && 'special_celestial',
     readings.localKind === 'sovereign' && 'local_sovereign',
     readings.localKind === 'grace' && 'local_grace',
-    readings.encounter && 'creature_encounter',
     readings.droughtWarn && 'drought_warn'
   ].filter(Boolean);
 }
 
-function pressureDrivers({ temperature, moisture, mana, intensity, safety }, normal, coldSite) {
+function pressureDrivers({ temperature, moisture, mana, weatherKind, equilibrium, safety }, normal, coldSite) {
   const thermalAnomaly = temperature - normal.temperature;
   const absHeat = fraction((temperature - 44) / 36);
   const anomHeat = fraction((thermalAnomaly - 7) / 20) * fraction((temperature - 24) / 20);
   const coldThaw = Number(coldSite) * 0.52 * fraction((temperature - Math.max(28, normal.temperature + 6)) / 20);
   const cold = fraction((36 - temperature) / 28);
   const drought = fraction((46 - moisture) / 32);
-  const extreme = Math.max(0.7 * drought + 0.3 * absHeat, 0.6 * cold);
+  const severity=ENVIRONMENT_WEATHER_SEVERITY[weatherKind] ?? 5;
   return {
     heat: clampPhenology(Math.max(absHeat, anomHeat, coldThaw) + 0.35 * fraction((thermalAnomaly - 16) / 28), 0, 1.25),
     cold,
     drought,
     mana: fraction((mana - 44) / 34),
-    imbalance: clampPhenology(0.50 * fraction((intensity - 22) / 50) + 0.42 * fraction((62 - safety) / 40)
-      + 0.22 * fraction((extreme - 0.52) / 0.42), 0, 1.15)
+    imbalance: 0.60 * fraction((severity-25)/63) + 0.10 * fraction((equilibrium-safety)/40)
   };
 }
 
@@ -300,9 +298,10 @@ function advancePressure(state, base, pulse, options = {}) {
   const previous = next.value;
   const releaseSeverity = ['severe','extreme'].includes(options.pickedSeverity) ? options.pickedSeverity : null;
   const releaseDriver = options.pickedDriver && Number(options.pickedMin) >= SEVERE_THRESHOLD ? options.pickedDriver : null;
-  const drive = Math.max(0, Math.min(MAX_DRIVE, Number(base) + Math.max(0, pulse)));
+  const imbalance = state.id==='imbalance';
+  const drive = Math.max(0, Math.min(MAX_DRIVE, Number(base) + (imbalance ? pulse : Math.max(0, pulse))));
   const retention = Math.max(MIN_RETENTION, 1 - BASE_DECAY - RELIEF_GAIN * Math.max(0, -pulse));
-  next.value = clampSlotValue(previous * retention + DRIVE_GAIN * drive * Math.max(0, 1 - previous / PRESSURE_CAP));
+  next.value = clampSlotValue(previous * retention + DRIVE_GAIN * drive * Math.max(0, 1 - previous / PRESSURE_CAP) - (imbalance&&options.localGrace?4:0));
   let releaseEvent = null;
   if (releaseSeverity && releaseDriver === state.id) {
     next.value = clampSlotValue(next.value * RELEASE_DAMPING[releaseSeverity]);
@@ -342,8 +341,10 @@ function historyBySlot(history, site, options = {}) {
     if (location?.subRegionId && location.subRegionId !== site.location.subRegionId) return;
     const slot = view.time?.totalSlots ?? view.totalSlots ?? row.totalSlots ?? (site.totalSlots - history.length + index);
     if (!Number.isSafeInteger(slot) || slot < site.totalSlots - MAX_REPLAY_SLOTS || slot > site.totalSlots) return;
-    const creaturePicked = row.creaturePicked?.length ? row.creaturePicked : bySlot.get(slot)?.creaturePicked;
-    bySlot.set(slot, { view, creaturePicked, phenomenaPicked: row.phenomenaPicked || [] });
+    const older = bySlot.get(slot);
+    const encounterBand = Math.max(older?.encounterBand ?? 0, Number.isInteger(row.encounterBand) && row.encounterBand >= 0 && row.encounterBand <= 3 ? row.encounterBand : 0);
+    const useRow = !older || row.msgId == null || older.msgId == null || Number(row.msgId) >= Number(older.msgId);
+    bySlot.set(slot, useRow ? {view,msgId:row.msgId,encounterBand,phenomenaPicked:row.phenomenaPicked || []} : {...older,encounterBand});
   });
   return bySlot;
 }
@@ -364,11 +365,11 @@ function replayPressure(snapshot, site, history, extensions, options = {}) {
     const sample = bySlot.get(slot);
     const view = isCurrent ? site.view : sample?.view || {};
     const hasHistoricalAxes = !isCurrent && view.axes && CLIMATE_AXES.every(axis => Number.isFinite(view.axes[axis]));
-    const estimate = hasHistoricalAxes ? { temperature:view.axes.temperature, moisture:view.axes.moisture, mana:view.axes.mana,
-      intensity:Number.isFinite(view.axes.intensity)?view.axes.intensity:0, safety:Number.isFinite(view.axes.safety)?view.axes.safety:0,
-      manaTide:view.celestial?.blueMoon?.manaTide ?? view.manaTide, manaEbb:view.celestial?.blueMoon?.manaEbb ?? view.manaEbb } : estimateSlot(site, slot, normal);
-    const creaturePicked = isCurrent ? snapshot.creaturePicked ?? sample?.creaturePicked : sample?.creaturePicked;
-    const readings = overlayReadings(estimate, view, creaturePicked);
+    const estimate = hasHistoricalAxes && view.weather?.kind ? {temperature:view.axes.temperature,moisture:view.axes.moisture,mana:view.axes.mana,
+      intensity:view.axes.intensity ?? 0,safety:view.axes.safety ?? site.safetySite.equilibrium,equilibrium:site.safetySite.equilibrium,
+      manaTide:view.celestial?.blueMoon?.manaTide ?? view.manaTide,manaEbb:view.celestial?.blueMoon?.manaEbb ?? view.manaEbb} : estimateSlot(site,slot,normal);
+    const encounterBand=isCurrent?Math.max(snapshot.encounterBand ?? 0,sample?.encounterBand ?? 0):sample?.encounterBand;
+    const readings = overlayReadings(estimate, view, encounterBand);
     const drivers = pressureDrivers(readings, normal, site.coldSite);
     const weatherPulse = resolveWeatherPulse(readings.weatherKind, readings.weatherIcon);
     const eventPulses = collectEventKeys(readings).map(key => EVENT_PULSE_TABLE[key]);
@@ -378,11 +379,12 @@ function replayPressure(snapshot, site, history, extensions, options = {}) {
     }
     if (isCurrent) current = readings;
     for (const id of SLOT_IDS) {
-      const pulse = eventPulses.reduce((sum, event) => sum + (event[id] ?? 0), weatherPulse[id] ?? 0);
+      const pulse = eventPulses.reduce((sum, event) => sum + (event[id] ?? 0), weatherPulse[id] ?? 0) +
+        (id==='imbalance'?[0,.12,.24,.38][readings.encounterBand]:0);
       const picked = !isCurrent && (sample?.phenomenaPicked || []).map(id => options.pickedEntries?.find(entry => entry.id === id)).find(Boolean);
       const driver = picked?.rule?.slotGates?.[0];
       const driverMin = driver?.min ?? (driver?.stage === 'high' ? LEGACY_HIGH_THRESHOLD : null);
-      const advanced = advancePressure(slots[id], drivers[id], pulse, { currentSlot:isCurrent, pickedSeverity:picked?.rule?.severity, pickedDriver:driver?.slot, pickedMin:driverMin });
+      const advanced = advancePressure(slots[id], drivers[id], pulse, { currentSlot:isCurrent, localGrace:readings.localKind==='grace', pickedSeverity:picked?.rule?.severity, pickedDriver:driver?.slot, pickedMin:driverMin });
       slots[id] = advanced.state;
       if (advanced.releaseEvent) releases.push(advanced.releaseEvent);
       if (slots[id].supercriticalRelease) supercritical++;
@@ -476,10 +478,11 @@ function evaluatePhenology(snapshot = {}, history, extensions, catalog, options 
     }
     active = entries.filter(entry=>entry.active);
   }
-  const crossTickEffects=picked?.rule?.severity==='extreme'&&picked.rule.aftermath?phenoParseCrossTickEffects(picked.rule.aftermath).map((effect,index)=>({id:`${picked.id}:${index}`,...effect,createdAt:site.totalSlots,expiresAt:site.totalSlots+effect.duration,source:picked.id})):[];
-  const aftermathCue=crossTickEffects.length?`余势牵动：${picked.name}留下${picked.rule.aftermath}，持续至后续时序消散。`:'';
+  const crossTickEffects=(picked?.rule?.crossTickEffects || []).map((effect,index)=>({...effect,id:`${msgId ?? site.totalSlots}:${picked.id}:${index}`,
+    sourceFloor:msgId,siteKey:site.safetySite.siteKey,createdAt:site.totalSlots,expiresAt:site.totalSlots+effect.duration,source:picked.id}));
+  const aftermathCue=crossTickEffects.length?`余势牵动：${picked.name}过后，附近环境仍有余波。`:'';
   const worldTags = [...new Set(active.flatMap(entry => entry.worldTags || []))];
-  return { slots, entries, active, eligible, picked, sampled, releases, supercritical, cooldownRemainingSlots, regionGuardRemainingSlots, worldTags, crossTickEffects, aftermathCue, ecologyMultiplier:Number(options.blackboard?.ecologyMultiplier??1), projection: projectPhenology(site, slots) };
+  return { slots, entries, active, eligible, picked, sampled, releases, supercritical, cooldownRemainingSlots, regionGuardRemainingSlots, worldTags, crossTickEffects, aftermathCue, ecologyMultiplier:Number(options.blackboard?.ecology?.multiplier??1), projection: projectPhenology(site, slots) };
 }
 
 function projectPhenology({ climateFamily, location }, slots) {
@@ -527,7 +530,7 @@ function createPhenologyDomain(extensions) {
     evaluateSilent: args => evaluateDomainPhenology(args, extensions, true) };
 }
 function evaluateDomainPhenology({ upstream, history, snapshot, catalog, poolPolicy, journalState, turnCtx, blackboard }, extensions, silent) {
-  return evaluatePhenology(upstream.creature?.pickedId ? { ...snapshot, creaturePicked: [upstream.creature.pickedId] } : snapshot,
+  return evaluatePhenology({...snapshot,encounterBand:upstream.creature?.encounterBand ?? 0},
     history, extensions, catalog, { poolPolicy, journalState, turnCtx: silent ? { ...turnCtx, pureChassisMode:true } : turnCtx, sampled:true, blackboard });
 }
 

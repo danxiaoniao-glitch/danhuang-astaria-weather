@@ -1,7 +1,7 @@
 const { readAstariaRuleBlock, mergeAstariaRules } = require('./weatherRuleEngine');
 const { stripWorkshopMeta, readLoreDossier, parseRegionIds, parseSubRegionIds, parseMonths } = require('./loreScanner');
 const { REGIONS, SUBREGION_BY_ID } = require('./regions');
-const { phenologyShelterBase } = require('./envKernel');
+const { resolveSafetySite } = require('./envKernel');
 const PHENO_SEVERITIES = [ ['极轻度','trace',1.25],['轻度','light',1],['中度','moderate',0.75],['剧烈','severe',0.45],['极端剧烈','extreme',0.08] ];
 const PHENO_DRIVERS = { 炽暖:'heat',严寒:'cold',旱燥:'drought',魔力:'mana',失衡:'imbalance',生态失衡:'imbalance' };
 const PHENO_SLOT_IDS = ['heat','cold','drought','mana','imbalance'];
@@ -59,6 +59,8 @@ const PHENO_V2_STAGE_RANGES = Object.freeze({ 低谷:[0,35], 低平:[0,45], 消�
 function phenoExplicitRange(note, severity) {
   const text = String(note || '');
   if (/不限/.test(text)) return { stage:'custom', min:null, max:null };
+  const bracket = /^[\[［(（]\s*(\d+(?:\.\d+)?)\s*[,，]\s*(\d+(?:\.\d+)?)\s*[)）\]］]$/.exec(text.trim());
+  if(bracket)return {stage:'custom',min:Number(bracket[1]),max:Number(bracket[2])};
   const exact = /(?:区间|范围)?\s*[（(]?\s*(\d+(?:\.\d+)?)\s*(?:至|到|[-~～])\s*(\d+(?:\.\d+)?)\s*[）)]?/.exec(text);
   if (exact) return { stage:'custom', min:Number(exact[1]), max:Number(exact[2]) };
   for (const [label, range] of Object.entries(PHENO_V2_STAGE_RANGES)) if (text.includes(label))
@@ -72,11 +74,7 @@ function phenoSlotGates(timing = '', trend, fallback, severity = 'moderate') {
     const drivers = Object.entries(PHENO_DRIVERS).filter(([label])=>timing.includes(label)).map(([,slot])=>slot);
     return [...new Set(drivers.length?drivers:[fallback])].map(slot=>({slot,stage}));
   }
-  const parts = trend.split(/\s*[/／]\s*(?=副趋势)/).map(part=>{
-    const match = /^(?:(?:主|副)趋势\s*[:：]\s*)?([^（(]+?)(?:\s*[（(]([^）)]*)[）)])?$/.exec(part.trim());
-    const head = match?.[1].trim();
-    return {slot:head==='平稳'?'stable':PHENO_DRIVERS[head], note:match?.[2]||''};
-  });
+  const parts = phenoTrendParts(trend);
   return parts.flatMap(({slot,note},i)=>{
     if (slot==='stable') return PHENO_SLOT_IDS.filter(k=>!parts.some(p=>p.slot===k)).map(k=>({slot:k,stage:'stable',min:0,max:k==='imbalance'?38:55}));
     if (!slot) return [{slot:'unknown',stage:'unknown'}];
@@ -88,6 +86,35 @@ function phenoSlotGates(timing = '', trend, fallback, severity = 'moderate') {
   });
 }
 
+function phenoSplitTop(text, separators) {
+  const parts=[];
+  let start=0, depth=0;
+  for(let i=0;i<text.length;i++) {
+    const c=text[i];
+    if('([（［'.includes(c))depth++;
+    else if(')]）］'.includes(c))depth=Math.max(0,depth-1);
+    else if(depth===0&&separators.includes(c)){parts.push(text.slice(start,i).trim());start=i+1;}
+  }
+  return [...parts,text.slice(start).trim()].filter(Boolean);
+}
+
+function phenoTrendParts(text) {
+  const parts=[];
+  let pending=[];
+  for(const raw of phenoSplitTop(text,'/／')) {
+    const part=raw.replace(/^(?:主|副)趋势\s*[:：]\s*/,'');
+    const [head,...suffix]=phenoSplitTop(part,'·');
+    const prefix=/^([^（(]+?)(?:\s*[（(]([\s\S]*)[）)])?$/.exec(head || '');
+    const name=prefix?.[1].trim();
+    const slot=name==='平稳'?'stable':PHENO_DRIVERS[name];
+    const note=suffix.length ? suffix.join('·') : prefix?.[2] || '';
+    if(slot&&slot!=='stable'&&!note&&!/^(?:主|副)趋势/.test(raw)){pending.push({slot,note});continue;}
+    parts.push(...pending.map(p=>suffix.length?{...p,note}:p),{slot,note});
+    pending=[];
+  }
+  return [...parts,...pending];
+}
+
 // mergeAstariaRules keeps array references; keep the authored rule independent of runtime edits.
 function phenoCopyExplicitRule(value) {
   if (Array.isArray(value)) return value.map(phenoCopyExplicitRule);
@@ -95,27 +122,101 @@ function phenoCopyExplicitRule(value) {
   return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, phenoCopyExplicitRule(item)]));
 }
 
+const PHENO_WEATHER_PREDICATES = {
+  风暴:'storm',暴风:'storm',暴雨:'storm:rain',暴雪:'storm:snow',雷暴:'storm:thunder',起风:'wind',强风:'wind',
+  风沙:'sand',扬沙:'sand',沙暴:'storm:sand_heat',沙尘暴:'storm:sand_heat',雨:'rain',降水:'rain',太阳雨:'name:太阳雨',雪:'snow'
+};
+function phenoWeatherMatches(predicate, weather, names) {
+  const kind=typeof weather==='string'?weather:weather?.kind;
+  const icon=weather?.icon;
+  if(predicate.startsWith('name:'))return names.includes(predicate.slice(5));
+  if(predicate==='wind')return kind==='wind'||kind==='storm'&&icon==='wind';
+  if(predicate==='sand')return ['wind','storm'].includes(kind)&&icon==='sand_heat';
+  if(predicate==='rain')return ['rain','rain_light'].includes(kind)||kind==='storm'&&['rain','thunder'].includes(icon);
+  if(predicate==='storm:rain')return kind==='storm'&&['rain','thunder'].includes(icon);
+  if(predicate==='snow')return kind==='snow'||kind==='storm'&&icon==='snow';
+  return predicate===kind||predicate===`${kind}:${icon}`;
+}
 function phenoConditions(text, time) {
   const source = String(text || '').trim();
-  const clauses = source.split(/[，,；;]/).map(value=>value.trim()).filter(Boolean);
-  const excluded = clauses.filter(clause=>/排除|不含|除外/.test(clause));
-  const excludeWeatherNames=excluded.flatMap(clause=>clause.replace(/排除|不含|除外/g,'').split(/[、/]/).map(value=>value.trim())).filter(value=>/雨|雪|雾|风/.test(value));
+  const clauses = phenoSplitTop(source,'，,；;');
+  const excludeWeatherNames=[], excludeWeather=[], weatherGroups=[];
+  for(const clause of clauses) {
+    if(/^安全度\s*[:：]/.test(clause))continue;
+    const group=[];
+    const allNegative=/^(?:排除|不含|禁止|无|不在)/.test(clause);
+    for(const item of phenoSplitTop(clause,'/／、')) {
+      const neg=allNegative||/排除|不含|除外|禁止|无(?:风|雨|雪|雾)|不在/.test(item);
+      const token=item.replace(/^(?:(?:排除|不含|禁止|无|不在|仅限|需|须|有|遇到|遇|夜间|夜晚)\s*)+/g,'')
+        .replace(/除外$/,'').replace(/[（(].*[）)]\s*$/,'').trim();
+      if(!token || /^(?:其他|任何|未知).*特殊天象$/.test(token))continue;
+      const key=Object.keys(PHENO_WEATHER_PREDICATES).sort((a,b)=>b.length-a.length).find(key=>token===key||token===`${key}时`||token===`${key}期间`);
+      let predicate=key&&PHENO_WEATHER_PREDICATES[key];
+      if(!predicate&&/^(?:生之雨|寒血雨|酸蚀雨|血雨|太阳雨)$/.test(token))predicate=`name:${token}`;
+      if(neg && predicate?.startsWith('name:'))excludeWeatherNames.push(predicate.slice(5));
+      else if(neg&&predicate)excludeWeather.push(predicate);
+      else if(predicate)group.push(predicate);
+      else if(neg&&token&&/[雨雪雾风]$/.test(token))excludeWeatherNames.push(token);
+      else if(!neg&&/^[\p{Script=Han}]{2,12}[雨雪雾风]$/u.test(token))group.push(`name:${token}`);
+    }
+    if(group.length)weatherGroups.push(group);
+  }
   const excludeWeatherKinds=[...(time.excludeWeatherKinds||[])];
-  if(excludeWeatherNames.includes('太阳雨')) for(const kind of ['rain_light']) if(!excludeWeatherKinds.includes(kind)) excludeWeatherKinds.push(kind);
-  const nightOnly=/仅限夜|夜间|夜晚/.test(source);
+  if(excludeWeatherNames.includes('太阳雨')&&!excludeWeatherKinds.includes('rain_light'))excludeWeatherKinds.push('rain_light');
+  const nightOnly=Boolean(time.nightOnly)||clauses.some(c=>!/排除|不含|除外/.test(c)&&/仅限夜|夜间|夜晚/.test(c));
   const minCalmRegions=Number((source.match(/(?:至少|不少于)\s*(\d+)\s*个?大区/)||[])[1])||undefined;
-  return { conditions:{requireRainOrSunshower:/雨|太阳雨|降水/.test(source),excludeWeatherNames,excludeWeatherKinds,nightOnly,minCalmRegions},
-    requireRainOrSunshower:/雨|太阳雨|降水/.test(source),excludeWeatherKinds,excludeWeatherNames,nightOnly,minCalmRegions };
+  const requireRainOrSunshower=weatherGroups.some(g=>g.every(p=>p==='rain'||p==='name:太阳雨'));
+  const values={requireRainOrSunshower,excludeWeatherNames,excludeWeatherKinds,nightOnly,minCalmRegions,weatherGroups,excludeWeather};
+  return {...values,conditions:{...values}};
 }
 function phenoParseCrossTickEffects(text) {
-  const source=String(text||'');const rules=[
-    [/大幅(?:回落|消减|下降|消退|平息|缓解)/,-35], [/(?:小幅|温和|略微)?(?:回落|消减|下降|消退|缓和)/,-18],
-    [/大幅(?:抬升|回升|攀升|激增|加剧|高涨)/,28], [/(?:小幅|温和|略微)?(?:抬升|回升|攀升|上浮)/,14]
-  ];const match=rules.find(([regex])=>regex.test(source));if(!match)return [];
-  const axisMatch=/(炽暖|严寒|旱燥|魔力|失衡|生态失衡|热|寒|干旱|水汽|温度|魔力)/.exec(source);
-  const axis=({炽暖:'heat',热:'heat',严寒:'cold',寒:'cold',旱燥:'drought',干旱:'drought',水汽:'moisture',温度:'temperature',魔力:'mana',失衡:'imbalance',生态失衡:'imbalance'})[axisMatch?.[1]]||'imbalance';
-  return [{axis:`slot.${axis}`,offset:match[1],duration:8}];
+  const rules=[
+    [/大幅(?:回落|消减|下降|消退|平息|缓解)/,-35,-22], [/(?:小幅|温和|略微)?(?:回落|消减|下降|消退|缓和)/,-18,-8],
+    [/大幅(?:抬升|回升|攀升|激增|加剧|高涨)/,28,16], [/(?:小幅|温和|略微)?(?:抬升|回升|攀升|上浮)/,14,8]
+  ];
+  const aliases={...PHENO_DRIVERS,热:'heat',寒:'cold',干旱:'drought',安全度:'safety'};
+  let pending=[];
+  return phenoSplitTop(String(text||''),'/／').flatMap(part=>{
+    const [head,action]=phenoSplitTop(part,'·');
+    const match=rules.find(([regex])=>regex.test(action ?? part));
+    if(!action&&aliases[head]&&!match){pending.push(aliases[head]);return [];}
+    const axis=action?aliases[head]:aliases[/安全度|生态失衡|炽暖|严寒|旱燥|干旱|魔力|失衡|热|寒/.exec(part)?.[0]];
+    const axes=axis&&action?[...pending,axis]:[axis];
+    pending=[];
+    return match&&axis?axes.map(ax=>({axis:ax==='safety'?'axis.safety':`slot.${ax}`,offset:match[ax==='safety'?2:1],duration:8})):[];
+  });
 }
+function phenoParseSafety(text, explicit) {
+  const raw=String(text || '').trim();
+  const number='([+-]?\\d+(?:\\.\\d+)?)';
+  const comparator=new RegExp(`^(>=|<=|≥|≤)\\s*${number}$`);
+  const bands={安稳:['safetyMin',65],尚可:['safetyMin',50],动荡:['safetyMax',55],高危:['safetyMax',40]};
+  const bounds={};
+  if(raw && raw!=='不限') {
+    const band=/^(安稳|尚可|动荡|高危)(?:\s*[（(]([^）)]+)[）)])?$/.exec(raw);
+    const cmp=comparator.exec(raw);
+    const interval=new RegExp(`^[\\[［]\\s*${number}\\s*[,，]\\s*${number}\\s*[\\]］]$`).exec(raw);
+    const key=m=>m[1]==='>='||m[1]==='≥'?'safetyMin':'safetyMax';
+    if(band) {
+      const [axis,value]=bands[band[1]];
+      const note=band[2]&&comparator.exec(band[2].trim());
+      if(band[2]&&(!note||key(note)!==axis||Number(note[2])!==value))bounds.ruleError='安全度档位与括注不一致';
+      bounds[axis]=value;
+    } else if(cmp)bounds[key(cmp)]=Number(cmp[2]);
+    else if(interval){bounds.safetyMin=Number(interval[1]);bounds.safetyMax=Number(interval[2]);}
+    else bounds.ruleError='无法识别安全度门控';
+  }
+  for(const key of ['safetyMin','safetyMax']) {
+    if(Object.hasOwn(explicit,key))bounds[key]=explicit[key];
+    const v=bounds[key];
+    if(v!=null&&(!Number.isFinite(v)||v<0||v>100)) {bounds.ruleError='安全度必须在 0–100 内';delete bounds[key];}
+  }
+  if(bounds.safetyMin!=null&&bounds.safetyMax!=null&&bounds.safetyMin>bounds.safetyMax) {
+    bounds.ruleError='安全度区间反向';delete bounds.safetyMin;delete bounds.safetyMax;
+  }
+  return bounds;
+}
+
 function parsePhenomenaEntries(source) {
   const rows = source?.entries && typeof source.entries !== 'function' ? source.entries : source;
   return Object.values(rows || {}).flatMap(raw=>{
@@ -129,14 +230,30 @@ function parsePhenomenaEntries(source) {
     const conditions = phenoConditions(field('出现条件'), time);
     const volume = field('现象归卷') || undefined;
     const aftermath = field('跨槽改写') || undefined;
-    const crossTickEffects=phenoParseCrossTickEffects(aftermath);
     const valence = ({良性:'good',好:'good',恶性:'bad',坏:'bad'})[nature] || 'neutral';
     const explicitRule = readAstariaRuleBlock(raw.content,'phenology-rules') || {};
+    const conditionSafety=phenoSplitTop(field('出现条件'),'，,；;').find(c=>/^安全度\s*[:：]/.test(c))?.replace(/^安全度\s*[:：]\s*/,'');
+    const safetyText=field('安全度')||conditionSafety;
+    const bounds=phenoParseSafety(safetyText,explicitRule);
+    const timing=field('显现时机'),trend=field('关联趋势');
+    const safetyOnly=Boolean(safetyText||Object.hasOwn(explicitRule,'safetyMin')||Object.hasOwn(explicitRule,'safetyMax'))&&!trend&&!timing&&!explicitRule.slotGates?.length;
+    const authoredEffects=Array.isArray(explicitRule.crossTickEffects)?explicitRule.crossTickEffects:phenoParseCrossTickEffects(explicitRule.aftermath ?? aftermath);
+    const crossTickEffects=authoredEffects.filter(e=>e&&(e.axis==='axis.safety'||PHENO_SLOT_IDS.some(slot=>`slot.${slot}`===e.axis))&&
+      Number.isFinite(e.offset)&&Number.isSafeInteger(e.duration)&&e.duration>0).map(e=>({axis:e.axis,offset:Math.max(e.axis==='axis.safety'?-100:-155,Math.min(e.axis==='axis.safety'?100:155,e.offset)),duration:e.duration}));
     const rule = mergeAstariaRules({ ...phenoGeography(field('适用大区'),field('适用子区'),field('常见地带','显现地带')), ...time, valence,
-      slotGates:phenoSlotGates(field('显现时机'),field('关联趋势'),valence==='bad'?'imbalance':['heat','heat','drought','cold'][time.seasons[0]]||'mana', PHENO_SEVERITIES.find(s=>s[0]===severity)?.[1]||'moderate'),
+      slotGates:safetyOnly?[]:phenoSlotGates(timing,trend,valence==='bad'?'imbalance':['heat','heat','drought','cold'][time.seasons[0]]||'mana', PHENO_SEVERITIES.find(s=>s[0]===severity)?.[1]||'moderate'),
       ...conditions, volume, aftermath, crossTickEffects,
       allowSanctuary:explicitRule.allowSanctuary===true || explicitRule.effects?.globalScope==='always',
       severity:PHENO_SEVERITIES.find(s=>s[0]===severity)?.[1] || 'moderate' }, phenoCopyExplicitRule(explicitRule));
+    delete rule.safetyMin;delete rule.safetyMax;delete rule.ruleError;
+    Object.assign(rule,bounds,{crossTickEffects});
+    const bounded=bounds.safetyMin!=null||bounds.safetyMax!=null;
+    const explicitImbalance=Array.isArray(explicitRule.slotGates)?explicitRule.slotGates.some(g=>g?.slot==='imbalance'&&(Number.isFinite(g.min)||Number.isFinite(g.max)||['low','mid','high'].includes(g.stage))) :
+      Boolean(trend&&phenoTrendParts(trend).some(p=>p.slot==='imbalance'&&!/不限/.test(p.note)));
+    const stormOrSand=(Array.isArray(rule.conditions?.weatherGroups)?rule.conditions.weatherGroups:[]).some(group=>Array.isArray(group)&&
+      group.some(p=>typeof p==='string'&&(p==='wind'||p==='sand'||p.startsWith('storm'))));
+    rule.explicitNatureGate=Boolean(!bounds.ruleError&&bounded||explicitImbalance||stormOrSand);
+    rule.safetyOnly=Boolean(safetyOnly && bounded);
     const weight = phenoPositiveWeight(rule.weight) ?? phenoPositiveWeight(raw.weight) ?? phenoPositiveWeight(field('稀有权重'));
     if (weight !== undefined) rule.weight = weight;
     else delete rule.weight;
@@ -152,12 +269,12 @@ function formatPhenomenonCue(entry) {
 }
 
 function phenoGoodSite(site, imbalance) {
-  const { view, location, tags } = site;
+  const { view, location } = site;
   const weather = typeof view.weather === 'string' ? view.weather : view.weather?.kind;
   if (view.hasDisaster || weather === 'disaster' || weather === 'storm' || view.axes.intensity >= 65 || !(imbalance <= 72)) return false;
-  // Low shelter is normal outdoors. Allow modest weather loss, not a generally unsafe site.
-  const shelter = location.isOutdoor === true ? phenologyShelterBase(location, tags) : null;
-  const minSafety = shelter === 40 || shelter === 48 ? shelter - 10 : 58;
+  const fallback=resolveSafetySite(location);
+  const minSafety=location.isOutdoor===true&&(view.ecology?.gateMode??fallback.gateMode)==='wild'
+    ? Math.min(58,Math.max(0,(view.ecology?.safetyEquilibrium??fallback.equilibrium)-10)):58;
   return view.axes.safety >= minSafety;
 }
 
@@ -176,13 +293,19 @@ function evaluatePhenomenaRule(entry,site,slots) {
   const weatherNames = Array.isArray(signals.weatherNames) ? signals.weatherNames : [];
   const calmRegions = Number(signals.calmRegions ?? 0);
   const conditions=r.conditions||r;
+  const groups=Array.isArray(conditions.weatherGroups)?conditions.weatherGroups:[];
+  const negativeWeather=Array.isArray(conditions.excludeWeather)?conditions.excludeWeather:[];
   const temporal=compatible(r.seasons,site.season)&&compatible(r.months,month)&&!r.excludedMonths?.includes(month)
     && (!(conditions.nightOnly||r.nightOnly) || site.view.time.periodId==='night') && !conditions.excludeWeatherKinds?.includes(weatherKind)
-    && (!(conditions.requireRainOrSunshower||r.requireRainOrSunshower) || ['rain','rain_light'].includes(weatherKind))
+    && (groups.length ? groups.every(group=>Array.isArray(group)&&group.some(p=>typeof p==='string'&&phenoWeatherMatches(p,site.view.weather,weatherNames))) :
+      (!(conditions.requireRainOrSunshower||r.requireRainOrSunshower) || phenoWeatherMatches('rain',site.view.weather,weatherNames)||weatherNames.includes('太阳雨')))
+    && !negativeWeather.some(p=>typeof p==='string'&&phenoWeatherMatches(p,site.view.weather,weatherNames))
     && (!conditions.excludeWeatherNames?.length || Array.isArray(signals.weatherNames) && !conditions.excludeWeatherNames.some(name=>weatherNames.includes(name)))
     && (!conditions.minCalmRegions || (signals.calmRegions != null && calmRegions >= conditions.minCalmRegions));
-  const nature=r.valence==='good'?phenoGoodSite(site,value('imbalance')):r.valence==='bad'?safety<=62||value('imbalance')>=55:true;
-  const requirements=r.slotGates.map(g=>{
+  const safetyGate={value:safety,min:r.safetyMin??null,max:r.safetyMax??null,
+    met:!r.ruleError&&(r.safetyMin==null||safety>=r.safetyMin)&&(r.safetyMax==null||safety<=r.safetyMax)};
+  const nature=r.valence==='good'?r.explicitNatureGate||phenoGoodSite(site,value('imbalance')):r.valence==='bad'?r.safetyOnly||safety<=62||value('imbalance')>=55:true;
+  const requirements=(r.slotGates||[]).map(g=>{
     // Legacy studio 初显/低 stays [45,65); the world's explicit 低平稳定 supplies its own low band.
     const stage=g.stage;
     const range={low:[45,65],mid:[65,88],high:[88,Infinity]}[stage];
@@ -191,7 +314,7 @@ function evaluatePhenomenaRule(entry,site,slots) {
     const legacyHigh=stage==='high'&&g.min==null&&g.max==null&&!!slots[g.slot]?.released;
     const met=unbounded||v>=min&&v<max||legacyHigh;
     return {slot:g.slot,min,max,value:v,met,ratio:met?1:v>=max?(v?max/v:0):min?Math.min(1,v/min):0}; });
-  const siteMatches=geography&&temporal&&nature;
-  return {...entry, requirements,siteMatches,active:!entry.disabled&&siteMatches&&requirements.every(x=>x.met),baseWeight:(phenoPositiveWeight(r.weight) ?? phenoPositiveWeight(entry.weight) ?? sev[2])*(r.preferredMonths?.includes(month)?1.5:1),cue:formatPhenomenonCue(entry),worldTags:['phenomena:'+r.valence]};
+  const siteMatches=Boolean(geography&&temporal&&safetyGate.met&&nature);
+  return {...entry,requirements,safetyGate,...(r.ruleError?{ruleError:r.ruleError}:{}),siteMatches,active:!entry.disabled&&siteMatches&&requirements.every(x=>x.met),baseWeight:(phenoPositiveWeight(r.weight) ?? phenoPositiveWeight(entry.weight) ?? sev[2])*(r.preferredMonths?.includes(month)?1.5:1),cue:formatPhenomenonCue(entry),worldTags:['phenomena:'+r.valence]};
 }
 module.exports={parsePhenomenaEntries,evaluatePhenomenaRule,formatPhenomenonCue,phenoParseCrossTickEffects,PHENO_SEVERITIES,PHENO_V2_STAGE_RANGES};
