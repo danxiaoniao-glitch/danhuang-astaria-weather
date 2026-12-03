@@ -377,12 +377,12 @@ function createDevStudioController(ctx) {
     const searchMap = ensureStudioLoadSearchMap(UI);
     const curSearch = String(searchMap[activeDomain] || '');
     const searchPlaceholder = activeDomain === 'weather'
-      ? '🔍 筛天象/大区/层级…'
+      ? '筛天象/大区/层级…'
       : (activeDomain === 'creature'
-        ? '🔍 筛魔物/分类/栖息地…'
+        ? '筛魔物/分类/栖息地…'
         : (activeDomain === 'phenology'
-          ? '🔍 筛现象/趋势/地域…'
-          : '🔍 筛词条/关键词…'));
+          ? '筛现象/趋势/地域…'
+          : '筛词条/关键词…'));
 
     const buildLoadEntryOptionsHtml = queryStr => {
       const cleanQ = String(queryStr || '').trim();
@@ -397,10 +397,10 @@ function createDevStudioController(ctx) {
       });
       const total = loadEntries.length;
       if (cleanQ && matched.length === 0) {
-        return `<option value="" disabled selected>⚠ 无匹配词条（0 / ${total}，点左侧 × 清空）</option>`;
+        return `<option value="" disabled selected>无匹配词条（0 / ${total}，点左侧 × 清空）</option>`;
       }
       const headText = cleanQ
-        ? `🔍 匹配 ${matched.length} / ${total} 条 · 点此选择回填 ▾`
+        ? `匹配 ${matched.length} / ${total} 条 · 点此选择回填 ▾`
         : `从现有图鉴词条载入回填（共 ${total} 条）▾`;
       const optsList = matched.map(({ en, origIdx }) => {
         const isSel = Boolean(
@@ -417,14 +417,16 @@ function createDevStudioController(ctx) {
     const customTabsHtml = customDomains.map(d => {
       let meta = {};
       try { meta = opts.api?.authoring?.getDomainMeta?.(d.id) || {}; } catch (e) { meta = {}; }
-      return `<button type="button" class="aw-chip ${activeDomain === d.id ? 'aw-chip--on' : ''}" data-aw-dev-domain="${esc(d.id)}">${esc(meta.tabIcon || '🧩')} ${esc(meta.label || d.label || d.id)}二创</button>`;
+      const cleanIcon = String(meta.tabIcon || '').replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2300}-\u{23FF}\u{2B50}\u{FE0F}]/gu, '').trim();
+      const iconPrefix = cleanIcon ? `${esc(cleanIcon)} ` : '';
+      return `<button type="button" class="aw-chip ${activeDomain === d.id ? 'aw-chip--on' : ''}" data-aw-dev-domain="${esc(d.id)}">${iconPrefix}${esc(meta.label || d.label || d.id)}二创</button>`;
     }).join('');
 
     topbarDiv.innerHTML = `
       <div class="aw-dev-domain-tabs">
-        <button type="button" class="aw-chip ${activeDomain === 'weather' ? 'aw-chip--on' : ''}" data-aw-dev-domain="weather">☀ 天象二创</button>
-        <button type="button" class="aw-chip ${activeDomain === 'creature' ? 'aw-chip--on' : ''}" data-aw-dev-domain="creature">🐾 魔物二创</button>
-        <button type="button" class="aw-chip ${activeDomain === 'phenology' ? 'aw-chip--on' : ''}" data-aw-dev-domain="phenology">🌾 现象二创</button>
+        <button type="button" class="aw-chip ${activeDomain === 'weather' ? 'aw-chip--on' : ''}" data-aw-dev-domain="weather">天象二创</button>
+        <button type="button" class="aw-chip ${activeDomain === 'creature' ? 'aw-chip--on' : ''}" data-aw-dev-domain="creature">魔物二创</button>
+        <button type="button" class="aw-chip ${activeDomain === 'phenology' ? 'aw-chip--on' : ''}" data-aw-dev-domain="phenology">现象二创</button>
         ${customTabsHtml}
         <button type="button" class="aw-chip ${activeDomain === '__manifest__' ? 'aw-chip--on' : ''}" data-aw-dev-domain="__manifest__">＋ 新建/管理图鉴域</button>
       </div>
@@ -451,8 +453,8 @@ function createDevStudioController(ctx) {
           </div>
           <select class="aw-dev-sel aw-dev-load-sel" data-aw-dev-load-entry="1">${loadOptsHtml}</select>
         </div>
-        <button type="button" class="aw-btn aw-btn--mini" data-aw-dev-export-json="1">📤 一键导出标准世界书 .json</button>
-        <button type="button" class="aw-btn aw-btn--mini ${UI.devImportOpen ? 'aw-btn--active' : ''}" data-aw-dev-import-toggle="1">📥 导入世界书 JSON 回填</button>
+        <button type="button" class="aw-btn aw-btn--mini" data-aw-dev-export-json="1">一键导出标准世界书 .json</button>
+        <button type="button" class="aw-btn aw-btn--mini ${UI.devImportOpen ? 'aw-btn--active' : ''}" data-aw-dev-import-toggle="1">导入世界书 JSON 回填</button>
       </div>
       ${UI.devImportOpen ? `<div class="aw-dev-import-panel">
         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">

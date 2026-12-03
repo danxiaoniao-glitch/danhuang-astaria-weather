@@ -178,7 +178,7 @@ function openAwImageLightbox(doc, src, title, subtitle, opts) {
     </div>
     <div class="aw-lb-cap">
       <span class="aw-lb-title">${esc(title || '')}${subtitle ? ` · <span style="opacity:0.75;font-weight:500">${esc(subtitle)}</span>` : ''}</span>
-      <button type="button" class="aw-lb-close" data-aw-lb-close="1">关闭 ✕</button>
+      <button type="button" class="aw-lb-close" data-aw-lb-close="1">关闭 ×</button>
     </div>
   </div>`;
   lb.style.display = 'flex';
@@ -272,7 +272,7 @@ function renderCodexIllustrationHtml(spec) {
         <img class="aw-codex-img${imgExtraCls} aw-codex-img--silhouette" src="${esc(url)}" alt="" aria-hidden="true" loading="lazy"${imgAttrs}>
       </div>
       <button type="button" class="aw-codex-peek-bar" data-aw-silhouette-peek-btn="1">
-        <span>👁 点击黑影偷偷看一眼 · 切走自动盖回</span>
+        <span>点击黑影偷偷看一眼 · 切走自动盖回</span>
       </button>
     </div>`;
   }
@@ -284,7 +284,7 @@ function renderCodexIllustrationHtml(spec) {
 
   const peekStatusBar = isPeekedImage
     ? `<div class="aw-codex-peek-bar aw-codex-peek-bar--active" data-aw-silhouette-peek-status="1">
-        <span>✨ 临时偷看中 · 切走自动恢复黑影（再点原图可放大）</span>
+        <span>临时偷看中 · 切走自动恢复黑影（再点原图可放大）</span>
         <button type="button" class="aw-codex-peek-rehide" data-aw-silhouette-rehide="1">盖回黑影</button>
       </div>`
     : '';
@@ -473,13 +473,26 @@ function unlockAndShareCodexEntry(UI, opts, payload) {
       if (!UI.phenologyUnlocked) UI.phenologyUnlocked = {};
       UI.phenologyUnlocked[entryId] = true;
       UI.phenologyUnlocked[name] = true;
+      if (UI.phenologyRevokedManual) {
+        delete UI.phenologyRevokedManual[entryId];
+        delete UI.phenologyRevokedManual[name];
+      }
       UI.phenologyPeekEntryId = '';
       UI.phenologyPeekImageId = '';
+      if (UI.phenologyPeekFields && typeof UI.phenologyPeekFields.clear === 'function') {
+        UI.phenologyPeekFields.clear();
+      }
     } else {
       if (!UI.weatherManualUnlocked) UI.weatherManualUnlocked = {};
       UI.weatherManualUnlocked[name] = { firstAt: '手动录入', region, count: 1 };
+      if (UI.weatherRevokedManual) {
+        delete UI.weatherRevokedManual[name];
+      }
       UI.weatherPeekEntryName = '';
       UI.weatherPeekImageName = '';
+      if (UI.weatherPeekFields && typeof UI.weatherPeekFields.clear === 'function') {
+        UI.weatherPeekFields.clear();
+      }
     }
   }
 
@@ -543,17 +556,181 @@ function toggleStoryShareForUnlockedEntry(opts, payload) {
   return false;
 }
 
+function revokeCodexManualEntries(UI, opts, domain, targetIdOrName) {
+  const dom = String(domain || 'weather');
+  const target = targetIdOrName != null ? String(targetIdOrName).trim() : '';
+  const revokedNames = new Set();
+
+  if (UI) {
+    if (dom === 'phenology') {
+      if (!UI.phenologyRevokedManual) UI.phenologyRevokedManual = {};
+      UI.phenologyPeekEntryId = '';
+      UI.phenologyPeekImageId = '';
+      if (UI.phenologyPeekFields && typeof UI.phenologyPeekFields.clear === 'function') {
+        UI.phenologyPeekFields.clear();
+      }
+      if (target) {
+        const hadManual = Boolean(
+          (UI.phenologyUnlocked && UI.phenologyUnlocked[target])
+          || (UI.phenologyManualLights && UI.phenologyManualLights[target] && Object.keys(UI.phenologyManualLights[target]).length)
+        );
+        if (UI.phenologyUnlocked) {
+          delete UI.phenologyUnlocked[target];
+          const stripped = target.replace(/^phenology:/, '');
+          if (UI.phenologyUnlocked[stripped]) {
+            delete UI.phenologyUnlocked[stripped];
+            revokedNames.add(stripped);
+            UI.phenologyRevokedManual[stripped] = true;
+          }
+        }
+        if (UI.phenologyManualLights) {
+          delete UI.phenologyManualLights[target];
+        }
+        if (hadManual) {
+          UI.phenologyRevokedManual[target] = true;
+          revokedNames.add(target.replace(/^phenology:/, ''));
+        }
+      } else {
+        Object.keys(UI.phenologyUnlocked || {}).forEach(k => {
+          UI.phenologyRevokedManual[k] = true;
+          revokedNames.add(k.replace(/^phenology:/, ''));
+        });
+        Object.keys(UI.phenologyManualLights || {}).forEach(k => {
+          UI.phenologyRevokedManual[k] = true;
+          revokedNames.add(k.replace(/^phenology:/, ''));
+        });
+        UI.phenologyUnlocked = {};
+        UI.phenologyManualLights = {};
+      }
+    } else {
+      if (!UI.weatherRevokedManual) UI.weatherRevokedManual = {};
+      UI.weatherPeekEntryName = '';
+      UI.weatherPeekImageName = '';
+      if (UI.weatherPeekFields && typeof UI.weatherPeekFields.clear === 'function') {
+        UI.weatherPeekFields.clear();
+      }
+      if (target) {
+        const hadManual = Boolean(
+          (UI.weatherManualUnlocked && UI.weatherManualUnlocked[target])
+          || (UI.weatherManualLights && UI.weatherManualLights[target] && Object.keys(UI.weatherManualLights[target]).length)
+        );
+        if (UI.weatherManualUnlocked) delete UI.weatherManualUnlocked[target];
+        if (UI.weatherManualLights) delete UI.weatherManualLights[target];
+        if (hadManual) {
+          UI.weatherRevokedManual[target] = true;
+          revokedNames.add(target);
+        }
+      } else {
+        Object.keys(UI.weatherManualUnlocked || {}).forEach(k => {
+          UI.weatherRevokedManual[k] = true;
+          revokedNames.add(k);
+        });
+        Object.keys(UI.weatherManualLights || {}).forEach(k => {
+          UI.weatherRevokedManual[k] = true;
+          revokedNames.add(k);
+        });
+        UI.weatherManualUnlocked = {};
+        UI.weatherManualLights = {};
+      }
+    }
+  }
+
+  try {
+    const memoApi = opts && opts.api && opts.api.memo;
+    if (memoApi) {
+      if (typeof memoApi.tearMemoPage === 'function') {
+        revokedNames.forEach(nm => {
+          if (nm) memoApi.tearMemoPage(nm);
+        });
+      }
+      if (!target) {
+        if (typeof memoApi.applyMemoCodexSync === 'function') {
+          memoApi.applyMemoCodexSync(false);
+        }
+        if (typeof memoApi.clearMemoShare === 'function') {
+          memoApi.clearMemoShare();
+        }
+      } else {
+        if (typeof memoApi.applyMemoCodexSync === 'function') {
+          memoApi.applyMemoCodexSync(false);
+          memoApi.applyMemoCodexSync(true);
+        }
+        const curShare = readActiveMemoShareName(opts);
+        if (curShare && revokedNames.has(curShare) && typeof memoApi.clearMemoShare === 'function') {
+          memoApi.clearMemoShare();
+        }
+      }
+    }
+    if (opts && opts.api && opts.api.codex && typeof opts.api.codex.revoke === 'function') {
+      revokedNames.forEach(nm => opts.api.codex.revoke(nm, dom));
+    }
+  } catch (e) { /* ignore */ }
+}
+
+function dismissCodexConfirmDialog(UI) {
+  if (!UI) return;
+  if (UI.codexConfirmDialog && typeof UI.codexConfirmDialog.remove === 'function') {
+    UI.codexConfirmDialog.remove();
+  }
+  UI.codexConfirmDialog = null;
+}
+
+function openCodexConfirmDialog(UI, spec) {
+  const s = spec || {};
+  if (!UI || UI.codexConfirmDialog || !UI.codexModal || !UI.doc) return;
+  const hostDiv = UI.doc.createElement('div');
+  hostDiv.style.display = 'contents';
+  hostDiv.innerHTML = renderScopedConfirmHtml(
+    {
+      message: s.message || '是否确认继续执行重置操作？',
+      acceptLabel: s.acceptLabel || '确认重置',
+      cancelLabel: s.cancelLabel || '取消'
+    },
+    {
+      id: '__aw_codex_confirm__',
+      messageId: '__aw_codex_confirm_message__',
+      overlayAttr: 'data-aw-creature-confirm-overlay',
+      actionAttr: 'data-aw-creature-fragment-confirm',
+      cancelValue: 'cancel',
+      okValue: 'accept'
+    }
+  );
+  const overlay = hostDiv.firstElementChild || hostDiv;
+  overlay.setAttribute?.('data-aw-codex-confirm-overlay', '1');
+  const cancel = () => {
+    dismissCodexConfirmDialog(UI);
+    if (s.focusSelector && UI.codexModal && UI.codexModal.querySelector) {
+      UI.codexModal.querySelector(s.focusSelector)?.focus?.({ preventScroll: true });
+    }
+  };
+  bindScopedConfirmEvents(overlay, { onAccept: s.onAccept }, {
+    actionAttr: 'data-aw-creature-fragment-confirm',
+    cancelValue: 'cancel',
+    okValue: 'accept',
+    onCancel: cancel,
+    onAccept: () => {
+      dismissCodexConfirmDialog(UI);
+      if (typeof s.onAccept === 'function') s.onAccept();
+    }
+  });
+  UI.codexConfirmDialog = overlay;
+  UI.codexModal.appendChild(overlay);
+  if (overlay.querySelector) {
+    overlay.querySelector('[data-aw-creature-fragment-confirm="cancel"]')?.focus?.({ preventScroll: true });
+  }
+}
+
 function renderEntryMaskDualActionsHtml(spec) {
   const s = spec || {};
   const pureChassis = Boolean(s.pureChassis);
   const extraBtnsHtml = s.extraBtnsHtml || '';
   const storyTitle = pureChassis
     ? '纯底盘模式开启中：仅可「偷偷看」，不可写入图鉴或告诉故事正文'
-    : '永久记入已探索图鉴，并将本条目同步给当前回合故事正文';
+    : '永久记入已收录图鉴，并将本条目同步给当前回合故事正文';
 
   return `<div class="aw-codex-mask-actions" data-aw-codex-mask-actions="1">
-    <button type="button" class="aw-chip" data-aw-codex-peek-entry="1" title="仅在当前窗口临时揭开本条目查看，不写入存档、不告诉故事正文；切走或关窗自动盖回">👁 偷偷看（仅本次查看）</button>
-    <button type="button" class="aw-chip aw-chip--story-unlock" data-aw-codex-story-unlock="1"${pureChassis ? ' disabled aria-disabled="true"' : ''} title="${esc(storyTitle)}">📖 记入图鉴 / 告诉正文</button>
+    <button type="button" class="aw-chip" data-aw-codex-peek-entry="1" title="仅在当前窗口临时揭开本条目查看，不写入存档、不告诉故事正文；切走或关窗自动盖回">偷偷看（仅本次查看）</button>
+    <button type="button" class="aw-chip aw-chip--story-unlock" data-aw-codex-story-unlock="1"${pureChassis ? ' disabled aria-disabled="true"' : ''} title="${esc(storyTitle)}">记入图鉴 / 告诉正文</button>
     ${extraBtnsHtml}
   </div>`;
 }
@@ -566,20 +743,27 @@ function renderEntryPeekBannerHtml(spec) {
     : '转为永久解锁并把本条目告诉当前回合故事正文';
 
   return `<div class="aw-codex-peek-banner" data-aw-codex-peek-banner="1">
-    <span>👁 <b>偷偷看模式</b> · 仅本次查看（不写记录/不发正文，切走或关窗自动恢复遮罩）</span>
+    <span><b>偷偷看模式</b> · 仅本次查看（不写记录/不发正文，切走或关窗自动恢复遮罩）</span>
     <span style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">
-      <button type="button" class="aw-chip" data-aw-codex-rehide-entry="1" title="立即盖回本条目的探索遮罩">🙈 盖回遮罩</button>
-      <button type="button" class="aw-chip aw-chip--story-unlock" data-aw-codex-story-unlock="1"${pureChassis ? ' disabled aria-disabled="true"' : ''} title="${esc(storyTitle)}">📖 记入图鉴 / 告诉正文</button>
+      <button type="button" class="aw-chip" data-aw-codex-rehide-entry="1" title="立即盖回本条目的探索遮罩">盖回遮罩</button>
+      <button type="button" class="aw-chip aw-chip--story-unlock" data-aw-codex-story-unlock="1"${pureChassis ? ' disabled aria-disabled="true"' : ''} title="${esc(storyTitle)}">记入图鉴 / 告诉正文</button>
     </span>
   </div>`;
 }
 
 function resetAllCodexEphemeralPeeks(UI, pageStatesMap) {
   if (UI) {
+    dismissCodexConfirmDialog(UI);
     UI.weatherPeekEntryName = '';
     UI.weatherPeekImageName = '';
+    if (UI.weatherPeekFields && typeof UI.weatherPeekFields.clear === 'function') {
+      UI.weatherPeekFields.clear();
+    }
     UI.phenologyPeekEntryId = '';
     UI.phenologyPeekImageId = '';
+    if (UI.phenologyPeekFields && typeof UI.phenologyPeekFields.clear === 'function') {
+      UI.phenologyPeekFields.clear();
+    }
     if (UI.creatureCodex) {
       UI.creatureCodex.peekEntry = '';
       UI.creatureCodex.peekImageId = '';
@@ -597,6 +781,9 @@ function resetAllCodexEphemeralPeeks(UI, pageStatesMap) {
       if (st && typeof st === 'object') {
         st.peekEntryId = '';
         st.peekImageEntryId = '';
+        if (st.peekFields && typeof st.peekFields.clear === 'function') {
+          st.peekFields.clear();
+        }
       }
     });
   }
@@ -611,6 +798,9 @@ module.exports = {
   readPureChassisGuard,
   readActiveMemoShareName,
   unlockAndShareCodexEntry,
+  revokeCodexManualEntries,
+  openCodexConfirmDialog,
+  dismissCodexConfirmDialog,
   toggleStoryShareForUnlockedEntry,
   renderEntryMaskDualActionsHtml,
   renderEntryPeekBannerHtml,

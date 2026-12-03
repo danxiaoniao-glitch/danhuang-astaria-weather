@@ -66,7 +66,7 @@ function createStudioCovenantHelper(deps) {
     const allChecked = clauses.length > 0 && UI._covChecks.every(Boolean);
 
     let html = `<div class="aw-covenant-scroll">
-      <div class="aw-covenant-title">📜 《阿斯塔利亚 · 天象共创公约》</div>
+      <div class="aw-covenant-title">《阿斯塔利亚 · 天象共创公约》</div>
       <div class="aw-covenant-sub">原作者 / 共创发起：<b>蛋黄鸟派</b> ｜ 在推开通用制作台的幕布前，请逐项确认并共护这份约定</div>
       <div class="aw-covenant-heart">喜欢这份内容的话，记得给我的帖子和创意工坊版本点个心！这很重要！</div>`;
 

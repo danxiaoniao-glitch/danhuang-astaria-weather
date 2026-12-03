@@ -165,7 +165,7 @@ function createTokenStatsHelper(ctx) {
         </div>`
       : '';
     const customBudgetWarnHtml = customDomainsTokens >= 440
-      ? '<span class="aw-ver-badge aw-ver-badge--warn" data-aw-custom-budget-warn="1" style="margin-left:6px">⚠ 已触发 ≤450 Tokens 汇总槽预算熔断</span>'
+      ? '<span class="aw-ver-badge aw-ver-badge--warn" data-aw-custom-budget-warn="1" style="margin-left:6px">已触发 ≤450 Tokens 汇总槽预算熔断</span>'
       : '';
     const customRowHtml = `
         <div class="aw-token-row" data-aw-token-row="customDomains">

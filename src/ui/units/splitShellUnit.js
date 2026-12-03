@@ -34,7 +34,7 @@ function splitShellDefaultPages(ctx) {
   return [
     { id: 'weather', label: '天象' },
     { id: 'creature', label: '生物' },
-    { id: 'phenology', label: '🌾 现象' }
+    { id: 'phenology', label: '现象' }
   ];
 }
 
@@ -50,7 +50,10 @@ function splitShellIsConfirmLocked(ctx) {
   if (!ctx) return false;
   if (typeof ctx.isConfirmLocked === 'function') return Boolean(ctx.isConfirmLocked());
   if (ctx.isConfirmLocked != null) return Boolean(ctx.isConfirmLocked);
-  return Boolean(ctx.UI && ctx.UI.creatureCodex && ctx.UI.creatureCodex.confirmDialog);
+  return Boolean(
+    (ctx.UI && ctx.UI.creatureCodex && ctx.UI.creatureCodex.confirmDialog)
+    || (ctx.UI && ctx.UI.codexConfirmDialog)
+  );
 }
 
 function splitShellSync(codexModal, shell, ctx) {
@@ -581,7 +584,7 @@ function renderEditEntryBtnHtml(ctx, cfg) {
   if (!isDevStudioAvailable(ctx)) return '';
   const spec = cfg || {};
   const domain = spec.domain || (ctx && ctx.UI && ctx.UI.codexDomain) || 'weather';
-  const label = spec.label || '✎ 编辑此条';
+  const label = spec.label || '编辑此条';
   const title = spec.title || '在通用制作台中打开并编辑此词条';
   return `<button type="button" class="aw-chip" data-aw-cx="edit-entry" data-aw-edit-domain="${esc(domain)}" title="${esc(title)}">${esc(label)}</button>`;
 }

@@ -57,7 +57,7 @@ function createManifestAndCustomPlugin(deps) {
       bindGlobal: true,
       id: 'custom_flora',
       label: '植物',
-      tabIcon: '🌿',
+      tabIcon: '',
       entryPrefix: '[DLC][植物]',
       maxItemsPerTurn: 1,
       promptHeader: '当地可见植物风物',
@@ -109,7 +109,7 @@ function createManifestAndCustomPlugin(deps) {
   function buildCleanManifest(mf) {
     const id = String(mf.id || '').trim();
     const label = String(mf.label || '').trim() || '自定义域';
-    const tabIcon = String(mf.tabIcon || '🧩').trim() || '🧩';
+    const tabIcon = String(mf.tabIcon || '').trim();
     const entryPrefix = String(mf.entryPrefix || `[DLC][${label}]`).trim();
     const maxItemsPerTurn = Math.min(2, Math.max(1, Number(mf.maxItemsPerTurn) || 1));
     const promptHeader = String(mf.promptHeader || `当地可见${label}`).trim();
@@ -419,7 +419,7 @@ function createManifestAndCustomPlugin(deps) {
     return `<div class="aw-dev-journal-sim" data-aw-dev-journal-sim="1">
       <div style="pointer-events:none">${dirHtml}</div>
       <div class="aw-lore-sec" style="border-style:solid;padding:8px 10px">
-        <div class="aw-card-title"><span>${esc(cleanManifest.tabIcon || '🧩')} ${esc(sampleEntry.name || `示例${cleanManifest.label || '词条'}`)}</span><span class="aw-tag-pill">手账实景</span></div>
+        <div class="aw-card-title"><span>${esc(sampleEntry.name || `示例${cleanManifest.label || '词条'}`)}</span><span class="aw-tag-pill">手账实景</span></div>
         ${articleHtml}
       </div>
     </div>`;
@@ -428,8 +428,8 @@ function createManifestAndCustomPlugin(deps) {
   function renderPreviewModeTabsHtml(mode) {
     const cur = mode === 'form' ? 'form' : 'journal';
     return `<div class="aw-chip-row" data-aw-dev-preview-tabs="1">
-      <button type="button" class="aw-chip ${cur === 'form' ? 'aw-chip--on' : ''}" data-aw-dev-preview-mode="form" aria-pressed="${cur === 'form' ? 'true' : 'false'}">📋 表单结构预览</button>
-      <button type="button" class="aw-chip ${cur === 'journal' ? 'aw-chip--on' : ''}" data-aw-dev-preview-mode="journal" aria-pressed="${cur === 'journal' ? 'true' : 'false'}">📖 手账图鉴实景预览</button>
+      <button type="button" class="aw-chip ${cur === 'form' ? 'aw-chip--on' : ''}" data-aw-dev-preview-mode="form" aria-pressed="${cur === 'form' ? 'true' : 'false'}">表单结构预览</button>
+      <button type="button" class="aw-chip ${cur === 'journal' ? 'aw-chip--on' : ''}" data-aw-dev-preview-mode="journal" aria-pressed="${cur === 'journal' ? 'true' : 'false'}">手账图鉴实景预览</button>
     </div>`;
   }
 
@@ -482,7 +482,7 @@ function createManifestAndCustomPlugin(deps) {
       ${renderPreviewModeTabsHtml(previewMode)}
       ${modeBodyHtml}
       <div class="aw-dev-guard-card">
-        <div style="font-weight:700;margin-bottom:3px">🛡 有边界开放 · 四道 Prompt 硬护栏说明</div>
+        <div style="font-weight:700;margin-bottom:3px">有边界开放 · 四道 Prompt 硬护栏说明</div>
         <ul class="aw-dev-mini-ul">
           <li><b>共享唯一扩展汇总槽</b>：所有自建域仅汇入 <code>[DLC][扩展][前端自定义域汇总注入]</code>，不污染主天象/魔物/现象槽位。</li>
           <li><b>单域硬上限 &lt;= 200 Tokens</b>：超出部分在引擎汇编层自动截断，防止单域刷屏。</li>
@@ -532,7 +532,7 @@ function createManifestAndCustomPlugin(deps) {
 
     const modeBodyHtml = previewMode === 'form'
       ? `<div class="aw-lore-sec aw-codex-reader--${esc(UI.codexTheme || 'journal')}" style="border-style:solid" data-aw-dev-preview-pane="form">
-          <div class="aw-card-title"><span>${esc((meta && meta.tabIcon) || '🧩')} ${esc(xf.name || '未命名词条')}</span></div>
+          <div class="aw-card-title"><span>${esc(xf.name || '未命名词条')}</span></div>
           <div class="aw-dev-preview-kv">${fieldsHtml}</div>
         </div>`
       : `<div data-aw-dev-preview-pane="journal">
@@ -541,7 +541,7 @@ function createManifestAndCustomPlugin(deps) {
 
     previewEl.innerHTML = `
       <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
-        <b style="font-size:12px">${esc((meta && meta.tabIcon) || '🧩')} ${esc((meta && meta.label) || domainId)} 词条实时预览</b>
+        <b style="font-size:12px">${esc((meta && meta.label) || domainId)} 词条实时预览</b>
         <span class="aw-dev-active-badge ${isActive ? 'is-active' : ''}" data-aw-dev-x-active="${isActive ? '1' : '0'}">${isActive ? '✓ 当前环境下条件满足' : '○ 当前环境下未达门控'} · 权重 ×${esc(Number(liveWeight).toFixed(2))}</span>
       </div>
       <div class="aw-lore-sec" style="border-style:solid;padding:6px 8px;font-size:10.5px" data-aw-dev-x-live="1">
@@ -564,7 +564,7 @@ function createManifestAndCustomPlugin(deps) {
       fields: [
         { key: 'id', type: 'text', label: '域 ID（须 custom_ 开头）', placeholder: 'custom_flora', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-m-inp="id"' },
         { key: 'label', type: 'text', label: '展示名称', placeholder: '植物', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-m-inp="label"' },
-        { key: 'tabIcon', type: 'text', label: 'Tab 图标', placeholder: '🌿', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-m-inp="tabIcon"' }
+        { key: 'tabIcon', type: 'text', label: 'Tab 标记', placeholder: '选填', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-m-inp="tabIcon"' }
       ]
     },
     {
@@ -591,7 +591,7 @@ function createManifestAndCustomPlugin(deps) {
     ];
 
     const presetBtnsHtml = Object.keys(presets).map(pName =>
-      `<button type="button" class="aw-chip" data-aw-dev-m-preset="${esc(pName)}">⚡ ${esc(pName)}</button>`
+      `<button type="button" class="aw-chip" data-aw-dev-m-preset="${esc(pName)}">${esc(pName)}</button>`
     ).join('');
 
     const groupsHtml = groups.filter(g => g.items.length > 0).map(g => {
@@ -611,7 +611,7 @@ function createManifestAndCustomPlugin(deps) {
 
     const depsList = deriveDependsOnDomains(Array.from(enabledSet));
     return `<details class="aw-dev-rule-box" data-aw-dev-m-signals-box="1" open>
-      <summary>⚙ 本域启用的触发条件维度（已选 ${enabledSet.size} 项 · 写词条时自动生成控件）</summary>
+      <summary>本域启用的触发条件维度（已选 ${enabledSet.size} 项 · 写词条时自动生成控件）</summary>
       <div class="aw-dev-rule-body">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
           <span class="aw-note-muted">一键模板预设：</span>
@@ -640,7 +640,7 @@ function createManifestAndCustomPlugin(deps) {
     ].map(([val, lbl]) => `<option value="${esc(val)}" ${layout.showNDimRadar === val ? 'selected' : ''}>${esc(lbl)}</option>`).join('');
 
     return `<details class="aw-dev-rule-box" data-aw-dev-m-layout-box="1" open>
-      <summary>📖 图鉴手账布局编排（manifest.layout · 驱动左树分组与右卷排版）</summary>
+      <summary>图鉴手账布局编排（manifest.layout · 驱动左树分组与右卷排版）</summary>
       <div class="aw-dev-rule-body">
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
           <div class="aw-dev-row">
@@ -699,8 +699,8 @@ function createManifestAndCustomPlugin(deps) {
       <label style="display:flex;justify-content:space-between;align-items:center"><span>自定义词条字段表（键名 / 类型 / 选项 / 手账插槽 slot / 注入）</span><button type="button" class="aw-chip" data-aw-dev-m-add-field="1">+ 新增字段</button></label>
       ${fieldsRowsHtml}
     </div>${renderManifestLayoutConfigHtml(mf)}${renderManifestSignalSelectorHtml(mf, opts)}<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:4px">
-      <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-dev-manifest-save="1">🚀 创建/更新该图鉴域到酒馆世界书</button>
-      <button type="button" class="aw-btn aw-btn--mini" data-aw-dev-manifest-export="1">📤 导出该新域标准世界书 JSON</button>
+      <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-dev-manifest-save="1">创建/更新该图鉴域到酒馆世界书</button>
+      <button type="button" class="aw-btn aw-btn--mini" data-aw-dev-manifest-export="1">导出该新域标准世界书 JSON</button>
       <span class="aw-note-muted" data-aw-dev-status="1" style="width:100%;line-height:1.5">${esc(mf.statusMsg || '')}</span>
     </div>`;
 
@@ -995,7 +995,7 @@ function createManifestAndCustomPlugin(deps) {
     }).join('');
 
     return `<details class="aw-dev-rule-box" data-aw-dev-x-rulebox="1" open>
-      <summary>⚙ 本域触发条件与权重（按域定义暴露 ${specs.length} 项 · 写入 &lt;%# astaria-custom-rules:v1 %&gt;）</summary>
+      <summary>本域触发条件与权重（按域定义暴露 ${specs.length} 项 · 写入 &lt;%# astaria-custom-rules:v1 %&gt;）</summary>
       <div class="aw-dev-rule-body">
         ${rangeRowsHtml ? `<div class="aw-dev-range-grid">${rangeRowsHtml}</div>` : ''}
         ${discreteRowsHtml}
@@ -1180,7 +1180,7 @@ function createManifestAndCustomPlugin(deps) {
     let customMeta = {
       id: domainId,
       label: domainId,
-      tabIcon: '🧩',
+      tabIcon: '',
       entryPrefix: `[DLC][${domainId}]`,
       enabledSignals: [...DEFAULT_CUSTOM_ENABLED_SIGNALS],
       fields: []
@@ -1198,7 +1198,7 @@ function createManifestAndCustomPlugin(deps) {
     ];
 
     formDiv.innerHTML = `${renderStudioWorldbookSection(xf, books)}${renderSchemaFormHtml(fullCustomSchema, xf)}${renderCustomDomainSignalsBoxHtml(xf, customMeta)}<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:4px">
-      <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-dev-x-save="1">💾 保存词条到所选世界书</button>
+      <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-dev-x-save="1">保存词条到所选世界书</button>
       <span class="aw-note-muted" data-aw-dev-status="1" style="width:100%;line-height:1.5">${esc(xf.statusMsg || '')}</span>
     </div>`;
 

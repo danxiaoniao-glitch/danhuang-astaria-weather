@@ -44,16 +44,16 @@ const WEATHER_STUDIO_CEL_GATES = [
 
 const WEATHER_STUDIO_ICON_OPTS = [
   ['auto', '自动推演'],
-  ['sun', '☀ 晴朗'],
-  ['celestial', '✨ 星穹'],
-  ['rain', '🌧 降雨'],
-  ['thunder', '⚡ 雷暴'],
-  ['snow', '❄ 冰雪'],
-  ['wind', '🌪 风系'],
-  ['fog', '🌫 雾岚'],
-  ['magic', '💠 魔力'],
-  ['grace', '🕊 神恩'],
-  ['disaster', '⚠ 灾厄']
+  ['sun', '晴朗'],
+  ['celestial', '星穹'],
+  ['rain', '降雨'],
+  ['thunder', '雷暴'],
+  ['snow', '冰雪'],
+  ['wind', '风系'],
+  ['fog', '雾岚'],
+  ['magic', '魔力'],
+  ['grace', '神恩'],
+  ['disaster', '灾厄']
 ];
 
 function createWeatherStudioPlugin(deps) {
@@ -406,7 +406,7 @@ function createWeatherStudioPlugin(deps) {
       {
         type: 'details-group',
         open: true,
-        summary: '⚙ 显式规则配置（实时同步写入 <%# astaria-rules:v1 %>）',
+        summary: '显式规则配置（实时同步写入 <%# astaria-rules:v1 %>）',
         fields: [
           { type: 'slider-range', key: 'w_temp', label: '寒暑轴', minKey: '_ruleUi.tempMin', maxKey: '_ruleUi.tempMax', min: 0, max: 100, minAttrs: 'data-aw-dev-rule-min="temp"', maxAttrs: 'data-aw-dev-rule-max="temp"' },
           { type: 'slider-range', key: 'w_moist', label: '水汽轴', minKey: '_ruleUi.moistMin', maxKey: '_ruleUi.moistMax', min: 0, max: 100, minAttrs: 'data-aw-dev-rule-min="moist"', maxAttrs: 'data-aw-dev-rule-max="moist"' },
@@ -579,10 +579,10 @@ function createWeatherStudioPlugin(deps) {
     const schema = buildWeatherSchema(tierMeta);
 
     formDiv.innerHTML = `${renderStudioWorldbookSection(f, books)}${renderSchemaFormHtml(schema, f)}<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:4px">
-      <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-dev="save" data-aw-dev-save="1">💾 保存并写入所选世界书</button>
+      <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-dev="save" data-aw-dev-save="1">保存并写入所选世界书</button>
       <button type="button" class="aw-btn aw-btn--mini" data-aw-dev="reset" data-aw-dev-clear="1">清空表单</button>
-      <button type="button" class="aw-btn aw-btn--mini" data-aw-dev="reload-page" title="保存并挂载世界书后，刷新网页即可立即重新读取并搜到新增条目">🔄 刷新网页生效</button>
-      <button type="button" class="aw-chip" style="margin-left:auto" data-aw-dev="rewatch-covenant" data-aw-dev-covenant="1" title="重温共创公约与蛋黄鸟派序言寄语">📜 重温公约与寄语</button>
+      <button type="button" class="aw-btn aw-btn--mini" data-aw-dev="reload-page" title="保存并挂载世界书后，刷新网页即可立即重新读取并搜到新增条目">刷新网页生效</button>
+      <button type="button" class="aw-chip" style="margin-left:auto" data-aw-dev="rewatch-covenant" data-aw-dev-covenant="1" title="重温共创公约与蛋黄鸟派序言寄语">重温公约与寄语</button>
       <span class="aw-note-muted" data-aw-dev-status="1" style="width:100%;line-height:1.5">${esc(f.statusMsg || '')}</span>
     </div>`;
 
@@ -659,7 +659,7 @@ function createWeatherStudioPlugin(deps) {
           syncSavedEntryToCodex('weather', f.name);
           f.statusMsg = `✓ 已${res.replaced ? '更新' : '新增'} ${res.entryName} -> ${bookName}（共${res.count}条）` +
             (f.bindGlobal
-              ? ' · 已挂载全局世界书！请记得刷新网页（或点击上方「🔄 刷新网页生效」），只有刷新网页后脚本才会重新读取世界书，从而搜索到新增条目。'
+              ? ' · 已挂载全局世界书！请记得刷新网页（或点击上方「刷新网页生效」），只有刷新网页后脚本才会重新读取世界书，从而搜索到新增条目。'
               : ' · 请记得在启用目标世界书后刷新网页，只有刷新网页后脚本才会重新读取，从而搜索到新增条目。');
           const refreshP = useApiSave
             ? Promise.resolve()

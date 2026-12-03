@@ -864,7 +864,7 @@ runTest('StructuredLoreArticleUnit', 'formatLoreSections and formatLoreJournalHt
   assert.ok(!journalSec.includes('secret_should_strip'), 'strips <%# ... %> workshop metadata');
   assert.ok(!journalSec.includes('图鉴配图'), 'omits illustration key from body');
   assert.ok(journalSec.includes('aw-lore-meta') && journalSec.includes('地方气候'), 'renders meta block');
-  assert.ok(journalSec.includes('☀ 景象') && journalSec.includes('温润翠绿的雨丝'), 'renders scene section');
+  assert.ok(journalSec.includes('◈ 景象') && journalSec.includes('温润翠绿的雨丝'), 'renders scene section');
   assert.ok(journalSec.includes('aw-lore-quote') && journalSec.includes('✦ 旅人手记'), 'renders quote section');
   assert.ok(journalSec.includes('aw-lore-hook') && journalSec.includes('⚑ 旅途钩子'), 'renders hook section');
 
@@ -1896,8 +1896,8 @@ runTest('Batch E3 :: Phenomena Rename & Alias', 'phenologyCodexPage renders 🌾
     // Alias route 'phenomena' -> 'phenology'
     assert.strictEqual(ctrl.setActiveTab('phenomena'), 'phenology', 'setActiveTab("phenomena") normalizes to "phenology"');
     const page = createPhenologyCodexPage({ UI: ctrl.UI, opts: { api: mockApi } });
-    assert.strictEqual(page.label, '🌾 现象', 'page.label renamed to 🌾 现象');
-    assert.strictEqual(page.tabLabel, '🌾 现象', 'page.tabLabel renamed to 🌾 现象');
+    assert.strictEqual(page.label, '现象', 'page.label is pure emoji-free 现象');
+    assert.strictEqual(page.tabLabel, '现象', 'page.tabLabel is pure emoji-free 现象');
 
     const shell = {
       headDiv: doc.createElement('div'),
@@ -2422,7 +2422,7 @@ runTest('Batch E3 :: Phenology Studio Note & Hook Aliases', 'supports 旅人手�
   const loreHtml = formatLoreSections(rawWorldbookEntry, '冰川消融', '', 'journal');
   assert.ok(loreHtml.includes('aw-lore-quote') && loreHtml.includes('✦ 旅人手记'), 'formatLoreSections renders 旅人手记 as quote block');
   assert.ok(loreHtml.includes('aw-lore-meta') && loreHtml.includes('现象分类') && loreHtml.includes('关联趋势'), 'formatLoreSections groups phenomena meta fields into meta block');
-  assert.ok(loreHtml.includes('☀ 景象') && !loreHtml.includes('坍塌。叙事钩子'), 'formatLoreSections renders clean 景象 section');
+  assert.ok(loreHtml.includes('◈ 景象') && !loreHtml.includes('坍塌。叙事钩子'), 'formatLoreSections renders clean 景象 section');
   assert.ok(loreHtml.includes('aw-lore-hook') && loreHtml.includes('⚑ 叙事钩子'), 'formatLoreSections renders 叙事钩子 as hook block');
 
   const journalHtml = formatLoreJournalHtml({ name: '冰川消融', content: rawWorldbookEntry }, 'journal');
@@ -2611,7 +2611,7 @@ runTest('Batch E3 :: Structural Arbitrary TravelerNote & Studio Label Preservati
   // 1. Codex & TextFloat article unit renders arbitrary note labels into quote box without leaking into scene
   const phenoLoreHtml = formatLoreSections(customPhenoRaw, '甜露之夜', '', 'journal', { id: 'phenology:甜露之夜' });
   assert.ok(phenoLoreHtml.includes('aw-lore-quote') && phenoLoreHtml.includes('✦ 未知留名'), 'phenology formatLoreSections renders 未知留名 in quote box');
-  assert.ok(phenoLoreHtml.includes('☀ 景象') && !phenoLoreHtml.includes('草叶格外清甜。未知留名'), 'phenology 景象 does not merge with 未知留名');
+  assert.ok(phenoLoreHtml.includes('◈ 景象') && !phenoLoreHtml.includes('草叶格外清甜。未知留名'), 'phenology 景象 does not merge with 未知留名');
 
   const weatherLoreHtml = formatLoreSections(customWeatherRaw, '迷雾夜航', '', 'journal', { tier: 'region' });
   assert.ok(weatherLoreHtml.includes('aw-lore-quote') && weatherLoreHtml.includes('✦ 街角传单'), 'weather formatLoreSections renders 街角传单 in quote box');
@@ -3307,12 +3307,13 @@ runTest('Batch E3 :: Creature 5-Tier Ecological Frequency (生态频度) Alignme
   const cPage = createCreatureCodexPage(creatureCtx);
   cPage.render(creatureCtx, shell, {});
 
-  assert.ok(shell.filtersDiv.innerHTML.includes('data-aw-creature-rarity-filter="奇珍"'), 'creature codex filter bar renders 5-tier 生态频度 chips');
+  assert.ok(shell.filtersDiv.innerHTML.includes('data-aw-creature-filter="rarity"'), 'creature codex filter bar renders 生态频度 <select> dropdown');
   assert.ok(shell.bodyDiv.querySelector('.aw-codex-reader').innerHTML.includes('data-aw-rarity-tier="常见"'), 'detail card renders data-aw-rarity-tier attribute');
 
-  const curioChip = shell.filtersDiv.querySelector('[data-aw-creature-rarity-filter="奇珍"]');
-  curioChip.onclick({ stopPropagation() {} });
-  assert.strictEqual(UI.creatureCodex.selected, 'c_curio', 'clicking 奇珍 filter chip filters creature list to 晶冠亚龙');
+  const raritySelect = shell.filtersDiv.querySelector('[data-aw-creature-filter="rarity"]');
+  raritySelect.value = '奇珍';
+  raritySelect.onchange({});
+  assert.strictEqual(UI.creatureCodex.selected, 'c_curio', 'selecting 奇珍 in 生态频度 dropdown filters creature list to 晶冠亚龙');
   assert.ok(shell.bodyDiv.querySelector('.aw-codex-reader').innerHTML.includes('data-aw-rarity-tier="奇珍" data-aw-creature-rarity="1">奇珍</span>'), 'filtered detail card renders 奇珍 Morandi capsule');
 });
 
@@ -3457,15 +3458,15 @@ runTest('Batch E3 :: Stage U1 + U2 Supercritical Gauges, Phenology Codex Cooldow
   const listHtml = pShell.bodyDiv.querySelector('.aw-phenology-list').innerHTML;
   const readerHtml = pShell.bodyDiv.querySelector('.aw-phenology-reader').innerHTML;
 
-  // Verify 4 distinct directory badge states: 本轮命中 / 达标待抽 / 冷却中 / 蓄压 60%
-  assert.ok(listHtml.includes('data-aw-pheno-badge="picked">本轮命中</span>'), 'renders 本轮命中 badge for picked entry');
-  assert.ok(listHtml.includes('data-aw-pheno-badge="active">达标待抽</span>'), 'renders 达标待抽 badge for active unpicked entry');
-  assert.ok(listHtml.includes('data-aw-pheno-badge="cooldown">冷却中</span>'), 'renders 冷却中 badge for entry with cooldownRemainingSlots > 0');
-  assert.ok(listHtml.includes('data-aw-pheno-badge="charging">蓄压 60%</span>'), 'renders 蓄压 60% badge for charging entry');
+  // Verify 4 distinct directory badge states all displaying unified 本区概率 XX% (no 蓄压 term in list)
+  assert.ok(listHtml.includes('data-aw-pheno-badge="picked">本区概率 '), 'renders 本区概率 badge for picked entry');
+  assert.ok(listHtml.includes('data-aw-pheno-badge="active">本区概率 '), 'renders 本区概率 badge for active unpicked entry');
+  assert.ok(listHtml.includes('data-aw-pheno-badge="cooldown">本区概率 0%</span>'), 'renders 本区概率 0% badge for entry with cooldownRemainingSlots > 0');
+  assert.ok(listHtml.includes('data-aw-pheno-badge="charging">本区概率 0%</span>') && !listHtml.includes('蓄压'), 'renders 本区概率 0% badge for charging entry without 蓄压 jargon');
 
   // Verify cooldown capsule, volume capsule, v2 stage labels & collapsible supercritical gauge in reader
-  assert.ok(readerHtml.includes('data-aw-pheno-cooldown="1">⏳ 冷却余韵 · 剩 14 时段</span>'), 'renders cooldown remaining slots capsule on detail card');
-  assert.ok(readerHtml.includes('data-aw-pheno-volume="1">📜 天地异变</span>'), 'renders volume capsule on detail card');
+  assert.ok(readerHtml.includes('data-aw-pheno-cooldown="1">冷却余韵 · 剩 14 时段</span>'), 'renders emoji-free cooldown remaining slots capsule on detail card');
+  assert.ok(readerHtml.includes('data-aw-pheno-volume="1">天地异变</span>'), 'renders emoji-free volume capsule on detail card');
   assert.ok(readerHtml.includes('严寒·爆发[>=82] / 炽暖·消退[0..55)'), 'renders v2 STAGE_LABELS (severe_high & receding_low)');
   assert.ok(
     !readerHtml.includes('data-aw-phenology-panel="1"') &&
@@ -4302,7 +4303,7 @@ runTest('Batch E3 :: Stage R2.5 Phenology Studio Safety Gate, Sandbox 0..100 Sli
 
   const monitorEl = shell.headDiv.querySelector('[data-aw-pheno-safety-monitor="1"]');
   assert.ok(monitorEl, 'renders [data-aw-pheno-safety-monitor="1"] in phenology codex header');
-  assert.strictEqual(monitorEl.textContent, '🛡 动态安全度 78 · 基线 88 · 聚落', 'displays rounded axes.safety (78), safetyEquilibrium (88), and gateMode (聚落)');
+  assert.strictEqual(monitorEl.textContent, '动态安全度 78 · 基线 88 · 聚落', 'displays emoji-free rounded axes.safety (78), safetyEquilibrium (88), and gateMode (聚落)');
   assert.ok(shell.headDiv.querySelector('[data-aw-pheno-time-provisional="1"]'), 'renders provisional time badge when timeProvisional === true');
 
   const detailSafetyPill = shell.bodyDiv.querySelector('[data-aw-pheno-safety-gate="1"]');
@@ -4319,7 +4320,7 @@ runTest('Batch E3 :: Stage R2.5 Phenology Studio Safety Gate, Sandbox 0..100 Sli
   codexUI.snapshot = { environment: { axes: {}, ecology: {} } };
   phenoPage.render(phenoCtx, shell, { search: '', selectedId: 'phenology:微风晴草', volume: 'all' });
   const fallbackMonitorText = shell.headDiv.querySelector('[data-aw-pheno-safety-monitor="1"]').textContent;
-  assert.strictEqual(fallbackMonitorText, '🛡 动态安全度 —', 'gracefully falls back to — without 0 or NaN when safety is undefined');
+  assert.strictEqual(fallbackMonitorText, '动态安全度 —', 'gracefully falls back to — without 0 or NaN when safety is undefined');
   assert.ok(!fallbackMonitorText.includes('NaN') && !fallbackMonitorText.includes('0'), 'never renders NaN or false 0 for missing safety');
 });
 
@@ -5348,6 +5349,244 @@ runTest('Batch E3', 'Codex Entry Mask (Peek vs Record), Silhouette Flip & Lightb
   modal.querySelector('[data-aw-cx="close"]').onclick({ stopPropagation() {} });
   ctrl.openCodexForTerm(undefined, 'creature');
   assert.ok(modal.querySelector('[data-aw-img-box="silhouette"]') && modal.querySelector('.aw-codex-img').classList.contains('aw-codex-img--silhouette'), 'closing and reopening codex modal automatically covers silhouette back');
+  } finally {
+    if (ctrl && typeof ctrl.destroy === 'function') ctrl.destroy();
+  }
+});
+
+runTest('Batch E3', 'Codex Unified Specification (Zero Emoji, 4-Zone Creature Alignment, Weather cand&&!unl Mask Guard, Per-Section Peek, Reset All Loop, Rarity Select & 魔造生物)', () => {
+  const { CREATURE_STUDIO_CATEGORIES } = require('../src/ui/studio/creatureStudioPlugin');
+  assert.ok(CREATURE_STUDIO_CATEGORIES.includes('魔造生物'), 'creatureStudioPlugin includes 魔造生物 preset category');
+
+  const doc = createMockDocument();
+  const mapPage = doc.createElement('div');
+  mapPage.setAttribute('data-page', 'map');
+  const osdContainer = doc.createElement('div');
+  osdContainer.className = 'openseadragon-container';
+  const osdCanvas = doc.createElement('div');
+  osdCanvas.className = 'openseadragon-canvas';
+  osdContainer.appendChild(osdCanvas);
+  mapPage.appendChild(osdContainer);
+  doc.body.appendChild(mapPage);
+
+  const host = {
+    document: doc,
+    localStorage: { _s: {}, getItem(k) { return this._s[k] || null; }, setItem(k, v) { this._s[k] = String(v); } }
+  };
+
+  const codexSet = new Set(['已知晴岚']);
+  const tornNames = [];
+
+  const weatherCatalog = [
+    {
+      uid: 101,
+      name: '幻月流萤',
+      tier: 'celestial',
+      regionIds: ['augustium'],
+      regions: ['augustium'],
+      imageUrl: 'https://images.example.test/weather-moon.webp',
+      content: '幻月流萤:\n  天象分类: 星穹\n  旅人手记: 月华如水，流萤漫天。\n  景象: 银蓝色的微光沿林冠缓缓垂落。\n  旅途钩子: 夜行旅人常借此辨认古道。'
+    },
+    {
+      uid: 102,
+      name: '已知晴岚',
+      tier: 'region',
+      regionIds: ['augustium'],
+      regions: ['augustium'],
+      content: '已知晴岚:\n  天象分类: 区域\n  景象: 晴空万里，山岚轻散。'
+    }
+  ];
+
+  const phenoEntries = [
+    {
+      id: 'pheno_frost_bell',
+      uid: 201,
+      name: '霜钟夜鸣',
+      volume: '自然',
+      category: '中性',
+      severity: 'moderate',
+      regions: ['augustium'],
+      travelerNoteLabel: '守夜人手记',
+      travelerNote: '冰钟无风自鸣三声。',
+      scene: '城墙冰凌共振出清越回音。',
+      hook: '老兵说这是寒潮退却的信号。',
+      body: '守夜人手记：冰钟无风自鸣三声。\n现象分类：中性\n现象烈度：中度\n景象：城墙冰凌共振出清越回音。\n叙事钩子：老兵说这是寒潮退却的信号。',
+      active: true,
+      eligible: true,
+      baseWeight: 0.75,
+      rule: {
+        regions: ['augustium'],
+        severity: 'moderate',
+        slotGates: [{ slot: 'cold', stage: 'gradual' }]
+      }
+    },
+    {
+      id: 'pheno_hearth_warm',
+      uid: 202,
+      name: '炉火丰穰',
+      volume: '人文社会',
+      category: '良性',
+      severity: 'light',
+      regions: ['augustium'],
+      body: '现象分类：良性\n现象烈度：轻度\n景象：街巷暖雾升腾。\n叙事钩子：酒馆麦酒半价。',
+      active: true,
+      eligible: true,
+      baseWeight: 1.0,
+      rule: {
+        regions: ['augustium'],
+        severity: 'light',
+        slotGates: [{ slot: 'heat', stage: 'stable' }]
+      }
+    }
+  ];
+
+  const { parseCreatureEntries } = require('../src/creatures');
+  const { computeCreaturePool } = require('../src/creaturePool');
+  const creatureEntries = parseCreatureEntries([
+    {
+      uid: 301,
+      comment: '[DLC][魔物] 发条巡林偶',
+      content: '发条巡林偶:\n  生物分类: 魔造生物\n  生命层级: 第二层级\n  生态频度: 奇珍\n  体型: 中型\n  栖息地: 奥古斯丁\n  核心定义: 炼金齿轮驱动的自动巡林造物。'
+    }
+  ]);
+
+  const { computeWorldWeather } = require('../src/engine');
+  const snap = computeWorldWeather({
+    timeStr: '复兴纪元488年-4月-12日-星期三-20:00',
+    locationStr: '奥古斯丁·白曜城',
+    catalogEntries: weatherCatalog
+  });
+  // Inject cand && !unl condition on currentRegion for 幻月流萤 to verify strict mask guard!
+  snap.currentRegion = Object.assign({}, snap.currentRegion || { id: 'augustium', shortName: '奥古斯丁' }, {
+    candidates: [
+      { name: '幻月流萤', tier: 'celestial', probability: 0.28, probPct: 28, isHighProb: true },
+      { name: '已知晴岚', tier: 'region', probability: 0.14, probPct: 14, isHighProb: false }
+    ]
+  });
+
+  const creaturePool = computeCreaturePool(creatureEntries, snap, { enabled: true });
+  const creatureState = {
+    enabled: true,
+    unlocked: {},
+    entries: creatureEntries,
+    rows: creaturePool.rows,
+    poolSummary: creaturePool
+  };
+
+  const phenoObj = {
+    slots: {
+      heat: { id: 'heat', value: 38, trend: 'steady' },
+      cold: { id: 'cold', value: 56, trend: 'rising' },
+      drought: { id: 'drought', value: 20, trend: 'steady' },
+      mana: { id: 'mana', value: 45, trend: 'steady' },
+      imbalance: { id: 'imbalance', value: 15, trend: 'steady' }
+    },
+    entries: phenoEntries,
+    active: phenoEntries,
+    eligible: phenoEntries,
+    picked: phenoEntries[1]
+  };
+
+  const buildCodexDto = () => ({
+    unlocked: Object.fromEntries(Array.from(codexSet).map(k => [k, { count: 1 }]))
+  });
+
+  const ctrl = createMapUiController(host, {
+    scriptVersion: '1.6.2',
+    computeFallback: () => snap,
+    getCatalog: () => ({ enabled: weatherCatalog }),
+    getCodex: buildCodexDto,
+    getCreatureState: () => creatureState,
+    getPhenology: () => phenoObj,
+    api: {
+      store: {
+        getSnapshot: () => snap,
+        getPrefs: () => ({ pureChassis: false })
+      },
+      domains: {
+        getCatalog: d => (d === 'weather' ? { enabled: weatherCatalog } : { enabled: [] }),
+        getEvaluatedState: d => (d === 'creature' ? creatureState : phenoObj)
+      },
+      environment: {
+        getEffectiveGeo: () => require('../src/effectiveGeo').getEffectiveGeo(),
+        getCurrentSnapshot: () => snap
+      },
+      codex: {
+        getDomainCodex: d => (d === 'creature' ? { unlocked: {} } : buildCodexDto()),
+        listUnlocked: () => Array.from(codexSet),
+        unlock: term => { if (term) codexSet.add(term); },
+        revoke: term => { if (term) codexSet.delete(term); }
+      },
+      memo: {
+        loadMemoBook: () => ({ entries: {} }),
+        saveMemoNote: name => { if (name) codexSet.add(name); },
+        tearMemoPage: name => { tornNames.push(name); codexSet.delete(name); },
+        applyMemoCodexSync: () => {},
+        setMemoShare: () => {},
+        getMemoShare: () => null,
+        clearMemoShare: () => {}
+      }
+    }
+  });
+
+  const emojiRe = /[\u{1F300}-\u{1FAFF}\u{2600}\u{26A1}\u{26C4}\u{2708}-\u{2712}\u{2728}\u{2744}\u{23F0}-\u{23FF}\u{2B50}\u{FE0F}]/u;
+
+  try {
+    ctrl.UI.doc = doc;
+    ctrl.UI.canvas = osdCanvas;
+    ctrl.UI.snapshot = snap;
+    ctrl.UI.codexModal = doc.createElement('div');
+    ctrl.UI.codexModal.id = '__aw_codex_modal__';
+    doc.body.appendChild(ctrl.UI.codexModal);
+
+    // 1. Weather Codex: cand && !unl NEVER breaks mask, shows 本区触发概率 & 本区概率, supports per-section peek & 全部重置
+    ctrl.openCodexForTerm('幻月流萤', 'weather');
+    const modal = ctrl.UI.codexModal;
+    assert.ok(!emojiRe.test(modal.innerHTML), 'Weather Codex DOM contains zero colorful Emoji characters');
+    assert.ok(modal.querySelector('.aw-codex-head').innerHTML.includes('已收录 1/2'), 'Weather header shows 已收录 1/2');
+    assert.ok(modal.querySelector('[data-aw-weather-pool-summary="1"]').textContent.includes('本区触发概率') && modal.querySelector('[data-aw-weather-pool-summary="1"]').textContent.includes('随机池数量：2'), 'Weather left list header shows 本区触发概率 XX% · 随机池数量：2');
+    const wListHtml = modal.querySelector('.aw-codex-list').innerHTML;
+    assert.ok(wListHtml.includes('本区概率 28%') && !wListHtml.includes('可遇'), 'Weather directory item shows 本区概率 28% instead of 可遇');
+    assert.ok(wListHtml.includes('??? · 未知星穹') && !wListHtml.includes('aw-codex-item--here'), 'Weather cand && !unl entry remains strictly masked in directory list without green highlight');
+    let wReader = modal.querySelector('.aw-codex-reader');
+    assert.ok(!wReader.innerHTML.includes('银蓝色的微光') && wReader.innerHTML.includes('data-aw-codex-fragment="scene"'), 'Weather cand && !unl entry remains masked in right detail with per-section fragment buttons');
+
+    // Click single section fragment [data-aw-codex-fragment="scene"] in peek mode -> reveals ONLY scene!
+    wReader.querySelector('[data-aw-codex-fragment="scene"]').onclick({ stopPropagation() {} });
+    wReader = modal.querySelector('.aw-codex-reader');
+    assert.ok(wReader.innerHTML.includes('银蓝色的微光') && !wReader.innerHTML.includes('月华如水，流萤漫天'), 'clicking single section fragment reveals only 景象 while keeping 旅人手记 masked');
+    assert.strictEqual(codexSet.has('幻月流萤'), false, 'per-section peek never writes to persistent codex');
+
+    // Switch to story mode -> click section -> records to codex -> click 全部重置 -> revokes back to masked!
+    modal.querySelector('[data-aw-weather-fragment-mode="story"]').onclick({ stopPropagation() {} });
+    modal.querySelector('[data-aw-codex-fragment="note"]').onclick({ stopPropagation() {} });
+    assert.strictEqual(codexSet.has('幻月流萤'), true, 'story mode fragment click records entry into codex');
+    modal.querySelector('[data-aw-weather-fragment-reset="all"]').onclick({ stopPropagation() {} });
+    assert.strictEqual(codexSet.has('幻月流萤'), false, 'clicking 全部重置 revokes manual story unlock back to masked');
+    assert.ok(tornNames.includes('幻月流萤'), '全部重置 tears manual memo page');
+
+    // 2. Phenology Codex: 已收录 x/总数, 本区触发概率 & 本区概率 (zero 蓄压 in directory), per-section peek & 全部重置
+    ctrl.UI.phenologyBrowseAll = false;
+    ctrl.openCodexForTerm('pheno_frost_bell', 'phenology');
+    assert.ok(!emojiRe.test(modal.innerHTML), 'Phenology Codex DOM contains zero colorful Emoji characters');
+    const pHeadHtml = modal.querySelector('.aw-codex-head').innerHTML;
+    assert.ok(pHeadHtml.includes('已收录 1/2') && !pHeadHtml.includes('已探索'), 'Phenology header shows 已收录 1/2 without 已探索');
+    const pListHtml = modal.querySelector('.aw-phenology-list').innerHTML;
+    assert.ok(pListHtml.includes('本区触发概率') && pListHtml.includes('随机池数量：2'), 'Phenology left list header shows 本区触发概率 XX% · 随机池数量：2');
+    assert.ok(pListHtml.includes('本区概率 ') && !pListHtml.includes('蓄压'), 'Phenology directory items show 本区概率 XX% and zero 蓄压 jargon');
+
+    let pReader = modal.querySelector('.aw-phenology-reader');
+    assert.ok(pReader.querySelector('[data-aw-codex-fragment="scene"]'), 'Phenology masked entry renders per-section clickable fragment blocks');
+    pReader.querySelector('[data-aw-codex-fragment="scene"]').onclick({ stopPropagation() {} });
+    pReader = modal.querySelector('.aw-phenology-reader');
+    assert.ok(pReader.innerHTML.includes('城墙冰凌共振') && !pReader.innerHTML.includes('冰钟无风自鸣三声'), 'Phenology per-section peek reveals only 景象 while keeping 手记 masked');
+
+    // 3. Creature Codex: 生态频度 <select> dropdown & 魔造生物 category
+    ctrl.openCodexForTerm(undefined, 'creature');
+    assert.ok(!emojiRe.test(modal.innerHTML), 'Creature Codex DOM contains zero colorful Emoji characters');
+    const cFilterHtml = modal._awShell.filtersDiv.innerHTML;
+    assert.ok(cFilterHtml.includes('data-aw-creature-filter="rarity"') && !cFilterHtml.includes('data-aw-creature-rarity-filter'), 'Creature codex uses compact <select> for 生态频度 instead of 2-row chip bar');
+    assert.ok(cFilterHtml.includes('<option value="魔造">魔造</option>'), 'Creature codex category dropdown includes 魔造');
   } finally {
     if (ctrl && typeof ctrl.destroy === 'function') ctrl.destroy();
   }

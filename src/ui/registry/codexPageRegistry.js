@@ -738,9 +738,10 @@ function createCodexPageRegistry(ctx) {
     };
     const initMeta = readMeta();
     const initTitle = initMeta.label || domainDesc.label || domainId;
+    const cleanTabIcon = String(initMeta.tabIcon || '').replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2300}-\u{23FF}\u{2B50}\u{FE0F}]/gu, '').trim();
     return {
       id: domainId,
-      label: `${initMeta.tabIcon || '📘'} ${initTitle}`,
+      label: cleanTabIcon ? `${cleanTabIcon} ${initTitle}` : initTitle,
       title: initTitle,
       order: 70,
       initialState: () => ({ search: '', selectedId: '', filterValues: { chip: 'all' }, collapsedGroups: [] }),

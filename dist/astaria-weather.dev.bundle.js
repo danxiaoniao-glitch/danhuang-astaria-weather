@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '1.6.2-dev-06a40707';
+  const ASTARIA_BUILD_TOKEN = '1.6.2-dev-40acec62';
 
 // ---- poolKernel.js ----
 // Domain-independent pool policy, weighted selection and floor history.
@@ -13179,7 +13179,7 @@ function openAwImageLightbox(doc, src, title, subtitle, opts) {
     </div>
     <div class="aw-lb-cap">
       <span class="aw-lb-title">${esc(title || '')}${subtitle ? ` · <span style="opacity:0.75;font-weight:500">${esc(subtitle)}</span>` : ''}</span>
-      <button type="button" class="aw-lb-close" data-aw-lb-close="1">关闭 ✕</button>
+      <button type="button" class="aw-lb-close" data-aw-lb-close="1">关闭 ×</button>
     </div>
   </div>`;
   lb.style.display = 'flex';
@@ -13273,7 +13273,7 @@ function renderCodexIllustrationHtml(spec) {
         <img class="aw-codex-img${imgExtraCls} aw-codex-img--silhouette" src="${esc(url)}" alt="" aria-hidden="true" loading="lazy"${imgAttrs}>
       </div>
       <button type="button" class="aw-codex-peek-bar" data-aw-silhouette-peek-btn="1">
-        <span>👁 点击黑影偷偷看一眼 · 切走自动盖回</span>
+        <span>点击黑影偷偷看一眼 · 切走自动盖回</span>
       </button>
     </div>`;
   }
@@ -13285,7 +13285,7 @@ function renderCodexIllustrationHtml(spec) {
 
   const peekStatusBar = isPeekedImage
     ? `<div class="aw-codex-peek-bar aw-codex-peek-bar--active" data-aw-silhouette-peek-status="1">
-        <span>✨ 临时偷看中 · 切走自动恢复黑影（再点原图可放大）</span>
+        <span>临时偷看中 · 切走自动恢复黑影（再点原图可放大）</span>
         <button type="button" class="aw-codex-peek-rehide" data-aw-silhouette-rehide="1">盖回黑影</button>
       </div>`
     : '';
@@ -13474,13 +13474,26 @@ function unlockAndShareCodexEntry(UI, opts, payload) {
       if (!UI.phenologyUnlocked) UI.phenologyUnlocked = {};
       UI.phenologyUnlocked[entryId] = true;
       UI.phenologyUnlocked[name] = true;
+      if (UI.phenologyRevokedManual) {
+        delete UI.phenologyRevokedManual[entryId];
+        delete UI.phenologyRevokedManual[name];
+      }
       UI.phenologyPeekEntryId = '';
       UI.phenologyPeekImageId = '';
+      if (UI.phenologyPeekFields && typeof UI.phenologyPeekFields.clear === 'function') {
+        UI.phenologyPeekFields.clear();
+      }
     } else {
       if (!UI.weatherManualUnlocked) UI.weatherManualUnlocked = {};
       UI.weatherManualUnlocked[name] = { firstAt: '手动录入', region, count: 1 };
+      if (UI.weatherRevokedManual) {
+        delete UI.weatherRevokedManual[name];
+      }
       UI.weatherPeekEntryName = '';
       UI.weatherPeekImageName = '';
+      if (UI.weatherPeekFields && typeof UI.weatherPeekFields.clear === 'function') {
+        UI.weatherPeekFields.clear();
+      }
     }
   }
 
@@ -13544,17 +13557,181 @@ function toggleStoryShareForUnlockedEntry(opts, payload) {
   return false;
 }
 
+function revokeCodexManualEntries(UI, opts, domain, targetIdOrName) {
+  const dom = String(domain || 'weather');
+  const target = targetIdOrName != null ? String(targetIdOrName).trim() : '';
+  const revokedNames = new Set();
+
+  if (UI) {
+    if (dom === 'phenology') {
+      if (!UI.phenologyRevokedManual) UI.phenologyRevokedManual = {};
+      UI.phenologyPeekEntryId = '';
+      UI.phenologyPeekImageId = '';
+      if (UI.phenologyPeekFields && typeof UI.phenologyPeekFields.clear === 'function') {
+        UI.phenologyPeekFields.clear();
+      }
+      if (target) {
+        const hadManual = Boolean(
+          (UI.phenologyUnlocked && UI.phenologyUnlocked[target])
+          || (UI.phenologyManualLights && UI.phenologyManualLights[target] && Object.keys(UI.phenologyManualLights[target]).length)
+        );
+        if (UI.phenologyUnlocked) {
+          delete UI.phenologyUnlocked[target];
+          const stripped = target.replace(/^phenology:/, '');
+          if (UI.phenologyUnlocked[stripped]) {
+            delete UI.phenologyUnlocked[stripped];
+            revokedNames.add(stripped);
+            UI.phenologyRevokedManual[stripped] = true;
+          }
+        }
+        if (UI.phenologyManualLights) {
+          delete UI.phenologyManualLights[target];
+        }
+        if (hadManual) {
+          UI.phenologyRevokedManual[target] = true;
+          revokedNames.add(target.replace(/^phenology:/, ''));
+        }
+      } else {
+        Object.keys(UI.phenologyUnlocked || {}).forEach(k => {
+          UI.phenologyRevokedManual[k] = true;
+          revokedNames.add(k.replace(/^phenology:/, ''));
+        });
+        Object.keys(UI.phenologyManualLights || {}).forEach(k => {
+          UI.phenologyRevokedManual[k] = true;
+          revokedNames.add(k.replace(/^phenology:/, ''));
+        });
+        UI.phenologyUnlocked = {};
+        UI.phenologyManualLights = {};
+      }
+    } else {
+      if (!UI.weatherRevokedManual) UI.weatherRevokedManual = {};
+      UI.weatherPeekEntryName = '';
+      UI.weatherPeekImageName = '';
+      if (UI.weatherPeekFields && typeof UI.weatherPeekFields.clear === 'function') {
+        UI.weatherPeekFields.clear();
+      }
+      if (target) {
+        const hadManual = Boolean(
+          (UI.weatherManualUnlocked && UI.weatherManualUnlocked[target])
+          || (UI.weatherManualLights && UI.weatherManualLights[target] && Object.keys(UI.weatherManualLights[target]).length)
+        );
+        if (UI.weatherManualUnlocked) delete UI.weatherManualUnlocked[target];
+        if (UI.weatherManualLights) delete UI.weatherManualLights[target];
+        if (hadManual) {
+          UI.weatherRevokedManual[target] = true;
+          revokedNames.add(target);
+        }
+      } else {
+        Object.keys(UI.weatherManualUnlocked || {}).forEach(k => {
+          UI.weatherRevokedManual[k] = true;
+          revokedNames.add(k);
+        });
+        Object.keys(UI.weatherManualLights || {}).forEach(k => {
+          UI.weatherRevokedManual[k] = true;
+          revokedNames.add(k);
+        });
+        UI.weatherManualUnlocked = {};
+        UI.weatherManualLights = {};
+      }
+    }
+  }
+
+  try {
+    const memoApi = opts && opts.api && opts.api.memo;
+    if (memoApi) {
+      if (typeof memoApi.tearMemoPage === 'function') {
+        revokedNames.forEach(nm => {
+          if (nm) memoApi.tearMemoPage(nm);
+        });
+      }
+      if (!target) {
+        if (typeof memoApi.applyMemoCodexSync === 'function') {
+          memoApi.applyMemoCodexSync(false);
+        }
+        if (typeof memoApi.clearMemoShare === 'function') {
+          memoApi.clearMemoShare();
+        }
+      } else {
+        if (typeof memoApi.applyMemoCodexSync === 'function') {
+          memoApi.applyMemoCodexSync(false);
+          memoApi.applyMemoCodexSync(true);
+        }
+        const curShare = readActiveMemoShareName(opts);
+        if (curShare && revokedNames.has(curShare) && typeof memoApi.clearMemoShare === 'function') {
+          memoApi.clearMemoShare();
+        }
+      }
+    }
+    if (opts && opts.api && opts.api.codex && typeof opts.api.codex.revoke === 'function') {
+      revokedNames.forEach(nm => opts.api.codex.revoke(nm, dom));
+    }
+  } catch (e) { /* ignore */ }
+}
+
+function dismissCodexConfirmDialog(UI) {
+  if (!UI) return;
+  if (UI.codexConfirmDialog && typeof UI.codexConfirmDialog.remove === 'function') {
+    UI.codexConfirmDialog.remove();
+  }
+  UI.codexConfirmDialog = null;
+}
+
+function openCodexConfirmDialog(UI, spec) {
+  const s = spec || {};
+  if (!UI || UI.codexConfirmDialog || !UI.codexModal || !UI.doc) return;
+  const hostDiv = UI.doc.createElement('div');
+  hostDiv.style.display = 'contents';
+  hostDiv.innerHTML = renderScopedConfirmHtml(
+    {
+      message: s.message || '是否确认继续执行重置操作？',
+      acceptLabel: s.acceptLabel || '确认重置',
+      cancelLabel: s.cancelLabel || '取消'
+    },
+    {
+      id: '__aw_codex_confirm__',
+      messageId: '__aw_codex_confirm_message__',
+      overlayAttr: 'data-aw-creature-confirm-overlay',
+      actionAttr: 'data-aw-creature-fragment-confirm',
+      cancelValue: 'cancel',
+      okValue: 'accept'
+    }
+  );
+  const overlay = hostDiv.firstElementChild || hostDiv;
+  overlay.setAttribute?.('data-aw-codex-confirm-overlay', '1');
+  const cancel = () => {
+    dismissCodexConfirmDialog(UI);
+    if (s.focusSelector && UI.codexModal && UI.codexModal.querySelector) {
+      UI.codexModal.querySelector(s.focusSelector)?.focus?.({ preventScroll: true });
+    }
+  };
+  bindScopedConfirmEvents(overlay, { onAccept: s.onAccept }, {
+    actionAttr: 'data-aw-creature-fragment-confirm',
+    cancelValue: 'cancel',
+    okValue: 'accept',
+    onCancel: cancel,
+    onAccept: () => {
+      dismissCodexConfirmDialog(UI);
+      if (typeof s.onAccept === 'function') s.onAccept();
+    }
+  });
+  UI.codexConfirmDialog = overlay;
+  UI.codexModal.appendChild(overlay);
+  if (overlay.querySelector) {
+    overlay.querySelector('[data-aw-creature-fragment-confirm="cancel"]')?.focus?.({ preventScroll: true });
+  }
+}
+
 function renderEntryMaskDualActionsHtml(spec) {
   const s = spec || {};
   const pureChassis = Boolean(s.pureChassis);
   const extraBtnsHtml = s.extraBtnsHtml || '';
   const storyTitle = pureChassis
     ? '纯底盘模式开启中：仅可「偷偷看」，不可写入图鉴或告诉故事正文'
-    : '永久记入已探索图鉴，并将本条目同步给当前回合故事正文';
+    : '永久记入已收录图鉴，并将本条目同步给当前回合故事正文';
 
   return `<div class="aw-codex-mask-actions" data-aw-codex-mask-actions="1">
-    <button type="button" class="aw-chip" data-aw-codex-peek-entry="1" title="仅在当前窗口临时揭开本条目查看，不写入存档、不告诉故事正文；切走或关窗自动盖回">👁 偷偷看（仅本次查看）</button>
-    <button type="button" class="aw-chip aw-chip--story-unlock" data-aw-codex-story-unlock="1"${pureChassis ? ' disabled aria-disabled="true"' : ''} title="${esc(storyTitle)}">📖 记入图鉴 / 告诉正文</button>
+    <button type="button" class="aw-chip" data-aw-codex-peek-entry="1" title="仅在当前窗口临时揭开本条目查看，不写入存档、不告诉故事正文；切走或关窗自动盖回">偷偷看（仅本次查看）</button>
+    <button type="button" class="aw-chip aw-chip--story-unlock" data-aw-codex-story-unlock="1"${pureChassis ? ' disabled aria-disabled="true"' : ''} title="${esc(storyTitle)}">记入图鉴 / 告诉正文</button>
     ${extraBtnsHtml}
   </div>`;
 }
@@ -13567,20 +13744,27 @@ function renderEntryPeekBannerHtml(spec) {
     : '转为永久解锁并把本条目告诉当前回合故事正文';
 
   return `<div class="aw-codex-peek-banner" data-aw-codex-peek-banner="1">
-    <span>👁 <b>偷偷看模式</b> · 仅本次查看（不写记录/不发正文，切走或关窗自动恢复遮罩）</span>
+    <span><b>偷偷看模式</b> · 仅本次查看（不写记录/不发正文，切走或关窗自动恢复遮罩）</span>
     <span style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">
-      <button type="button" class="aw-chip" data-aw-codex-rehide-entry="1" title="立即盖回本条目的探索遮罩">🙈 盖回遮罩</button>
-      <button type="button" class="aw-chip aw-chip--story-unlock" data-aw-codex-story-unlock="1"${pureChassis ? ' disabled aria-disabled="true"' : ''} title="${esc(storyTitle)}">📖 记入图鉴 / 告诉正文</button>
+      <button type="button" class="aw-chip" data-aw-codex-rehide-entry="1" title="立即盖回本条目的探索遮罩">盖回遮罩</button>
+      <button type="button" class="aw-chip aw-chip--story-unlock" data-aw-codex-story-unlock="1"${pureChassis ? ' disabled aria-disabled="true"' : ''} title="${esc(storyTitle)}">记入图鉴 / 告诉正文</button>
     </span>
   </div>`;
 }
 
 function resetAllCodexEphemeralPeeks(UI, pageStatesMap) {
   if (UI) {
+    dismissCodexConfirmDialog(UI);
     UI.weatherPeekEntryName = '';
     UI.weatherPeekImageName = '';
+    if (UI.weatherPeekFields && typeof UI.weatherPeekFields.clear === 'function') {
+      UI.weatherPeekFields.clear();
+    }
     UI.phenologyPeekEntryId = '';
     UI.phenologyPeekImageId = '';
+    if (UI.phenologyPeekFields && typeof UI.phenologyPeekFields.clear === 'function') {
+      UI.phenologyPeekFields.clear();
+    }
     if (UI.creatureCodex) {
       UI.creatureCodex.peekEntry = '';
       UI.creatureCodex.peekImageId = '';
@@ -13598,6 +13782,9 @@ function resetAllCodexEphemeralPeeks(UI, pageStatesMap) {
       if (st && typeof st === 'object') {
         st.peekEntryId = '';
         st.peekImageEntryId = '';
+        if (st.peekFields && typeof st.peekFields.clear === 'function') {
+          st.peekFields.clear();
+        }
       }
     });
   }
@@ -15293,7 +15480,7 @@ function splitShellDefaultPages(ctx) {
   return [
     { id: 'weather', label: '天象' },
     { id: 'creature', label: '生物' },
-    { id: 'phenology', label: '🌾 现象' }
+    { id: 'phenology', label: '现象' }
   ];
 }
 
@@ -15309,7 +15496,10 @@ function splitShellIsConfirmLocked(ctx) {
   if (!ctx) return false;
   if (typeof ctx.isConfirmLocked === 'function') return Boolean(ctx.isConfirmLocked());
   if (ctx.isConfirmLocked != null) return Boolean(ctx.isConfirmLocked);
-  return Boolean(ctx.UI && ctx.UI.creatureCodex && ctx.UI.creatureCodex.confirmDialog);
+  return Boolean(
+    (ctx.UI && ctx.UI.creatureCodex && ctx.UI.creatureCodex.confirmDialog)
+    || (ctx.UI && ctx.UI.codexConfirmDialog)
+  );
 }
 
 function splitShellSync(codexModal, shell, ctx) {
@@ -15840,7 +16030,7 @@ function renderEditEntryBtnHtml(ctx, cfg) {
   if (!isDevStudioAvailable(ctx)) return '';
   const spec = cfg || {};
   const domain = spec.domain || (ctx && ctx.UI && ctx.UI.codexDomain) || 'weather';
-  const label = spec.label || '✎ 编辑此条';
+  const label = spec.label || '编辑此条';
   const title = spec.title || '在通用制作台中打开并编辑此词条';
   return `<button type="button" class="aw-chip" data-aw-cx="edit-entry" data-aw-edit-domain="${esc(domain)}" title="${esc(title)}">${esc(label)}</button>`;
 }
@@ -16747,18 +16937,19 @@ function loreIsKnownSystemKey(key) {
 function loreDetectDossier(rawContent, entryName, entryOrOpts) {
   const raw = String(rawContent || '').replace(/<%#[\s\S]*?%>/g, '').trim();
   const entry = entryOrOpts && typeof entryOrOpts === 'object' ? entryOrOpts : null;
+  const firstLine = (raw.split(/\r?\n/)[0] || '').trim();
+  const hasWeatherHeader = /^.+天象[-－—][^：:]+[：:]\s*$/.test(firstLine);
   const domainHint = entry
-    ? (entry.domain || (String(entry.id || '').startsWith('phenology:') ? 'phenology' : (entry.tier ? 'weather' : '')))
-    : (typeof entryOrOpts === 'string' ? entryOrOpts : '');
+    ? (entry.domain || (String(entry.id || '').startsWith('phenology:') ? 'phenology' : ((entry.tier || hasWeatherHeader) ? 'weather' : '')))
+    : (typeof entryOrOpts === 'string' ? entryOrOpts : (hasWeatherHeader ? 'weather' : ''));
 
   let dossier = null;
   if (domainHint === 'weather' || domainHint === 'phenology') {
-    const d = readLoreDossier(raw, domainHint, entryName);
-    if (d.travelerNote) dossier = d;
+    dossier = readLoreDossier(raw, domainHint, entryName);
   }
   if (!dossier) {
     const w = readLoreDossier(raw, 'weather', entryName);
-    if (w.travelerNote) dossier = w;
+    if (w.travelerNote || hasWeatherHeader) dossier = w;
   }
   if (!dossier) {
     const p = readLoreDossier(raw, 'phenology', entryName);
@@ -16767,10 +16958,16 @@ function loreDetectDossier(rawContent, entryName, entryOrOpts) {
   if (!dossier) {
     dossier = readLoreDossier(raw, domainHint || 'weather', entryName);
   }
+  const cleanNoteLabel = /^.+天象[-－—]/.test(String(dossier.travelerNoteLabel || '').trim())
+    ? ''
+    : String((entry && entry.travelerNoteLabel) || dossier.travelerNoteLabel || '').trim();
+  const cleanNoteText = cleanNoteLabel
+    ? String((entry && entry.travelerNote) || dossier.travelerNote || '').trim()
+    : '';
   return {
     fields: dossier.fields || {},
-    travelerNoteLabel: String((entry && entry.travelerNoteLabel) || dossier.travelerNoteLabel || '').trim(),
-    travelerNote: String((entry && entry.travelerNote) || dossier.travelerNote || '').trim(),
+    travelerNoteLabel: cleanNoteLabel,
+    travelerNote: cleanNoteText,
     publicBody: dossier.publicBody || raw
   };
 }
@@ -16940,8 +17137,7 @@ function formatLoreSections(rawContent, entryName, fallbackSummary, themeId, ent
     if (LORE_HOOK_KEYS.test(sec.key)) {
       out += `<div class="aw-lore-hook"><div class="aw-lore-lbl">⚑ ${esc(sec.key)}</div><div class="aw-lore-txt">${esc(text)}</div></div>`;
     } else if (sec.key) {
-      const icon = sec.key === '景象' ? '☀ ' : '◈ ';
-      out += `<div class="aw-lore-sec"><div class="aw-lore-lbl">${icon}${esc(sec.key)}</div><div class="aw-lore-txt">${esc(text)}</div></div>`;
+      out += `<div class="aw-lore-sec"><div class="aw-lore-lbl">◈ ${esc(sec.key)}</div><div class="aw-lore-txt">${esc(text)}</div></div>`;
     } else {
       out += `<div class="aw-lore-para">${esc(text)}</div>`;
     }
@@ -16962,7 +17158,7 @@ function formatLoreJournalHtml(entry, themeId, fallbackBriefFn) {
 
   const sections = loreParseSections(raw, entry.name);
   if (!sections.length && !dossier.travelerNote) {
-    return `<div class="aw-mj-sec"><div class="aw-mj-lbl">☀ 景象</div><div style="white-space:pre-wrap">${esc(briefOf(entry) || '暂无详细记述。')}</div></div>`;
+    return `<div class="aw-mj-sec"><div class="aw-mj-lbl">◈ 景象</div><div style="white-space:pre-wrap">${esc(briefOf(entry) || '暂无详细记述。')}</div></div>`;
   }
 
   const noteLabel = loreResolveNoteLabel(sections, dossier.travelerNoteLabel);
@@ -17011,8 +17207,7 @@ function formatLoreJournalHtml(entry, themeId, fallbackBriefFn) {
     if (LORE_HOOK_KEYS.test(sec.key)) {
       h += `<div class="aw-mj-hook"><div class="aw-mj-lbl">⚑ ${esc(sec.key)}</div><div style="white-space:pre-wrap">${esc(text)}</div></div>`;
     } else if (sec.key) {
-      const icon = sec.key === '景象' ? '☀ ' : '◈ ';
-      h += `<div class="aw-mj-sec"><div class="aw-mj-lbl">${icon}${esc(sec.key)}</div><div style="white-space:pre-wrap">${esc(text)}</div></div>`;
+      h += `<div class="aw-mj-sec"><div class="aw-mj-lbl">◈ ${esc(sec.key)}</div><div style="white-space:pre-wrap">${esc(text)}</div></div>`;
     } else {
       h += `<div class="aw-mj-sec" style="white-space:pre-wrap">${esc(text)}</div>`;
     }
@@ -17137,7 +17332,7 @@ function renderCustomDomainArticleHtml(manifest, entry, opts) {
         break;
       }
     }
-    return `<div class="aw-cd-article aw-cd-article--${esc(preset)} aw-cd-article--locked" data-aw-cd-preset="${esc(preset)}" data-aw-cd-locked="1">${lockedImgHtml}<div class="aw-lore-sec"><div class="aw-lore-lbl">🔒 未解锁词条</div><div class="aw-note-muted">尚未在当前楼层命中或解锁该词条档案（???）。</div></div></div>`;
+    return `<div class="aw-cd-article aw-cd-article--${esc(preset)} aw-cd-article--locked" data-aw-cd-preset="${esc(preset)}" data-aw-cd-locked="1">${lockedImgHtml}<div class="aw-lore-sec"><div class="aw-lore-lbl">未解锁词条</div><div class="aw-note-muted">尚未在当前楼层命中或解锁该词条档案（???）。</div></div></div>`;
   }
 
   const pills = [];
@@ -17199,6 +17394,183 @@ function renderCustomDomainArticleHtml(manifest, entry, opts) {
   }
 
   return `<div class="aw-cd-article aw-cd-article--${esc(preset)}" data-aw-cd-preset="${esc(preset)}">${parts.join('')}</div>`;
+}
+
+function extractLoreFragmentList(rawContent, entryName, fallbackSummary, entryOrOpts) {
+  const raw = String(rawContent || '').replace(/<%#[\s\S]*?%>/g, '').trim();
+  const dossier = loreDetectDossier(raw, entryName, entryOrOpts);
+  const sections = loreParseSections(raw, entryName);
+  const noteLabel = loreResolveNoteLabel(sections, dossier.travelerNoteLabel);
+
+  const list = [];
+  let renderedQuote = false;
+  const metaRows = [];
+
+  const hasInlineNoteSection = Boolean(noteLabel && sections.some(s => s.key === noteLabel));
+  if (!hasInlineNoteSection && dossier.travelerNote) {
+    list.push({
+      key: 'note',
+      label: noteLabel || '旅人手记',
+      style: 'aw-lore-quote',
+      icon: '✦',
+      text: dossier.travelerNote
+    });
+    renderedQuote = true;
+  }
+
+  sections.forEach((sec, idx) => {
+    if (LORE_ILLUSTRATION_KEYS.test(sec.key)) return;
+    const text = sec.lines.join('\n').trim();
+    if (!text && !sec.key) return;
+    if (!renderedQuote && noteLabel && sec.key === noteLabel) {
+      list.push({
+        key: 'note',
+        label: sec.key,
+        style: 'aw-lore-quote',
+        icon: '✦',
+        text
+      });
+      renderedQuote = true;
+      return;
+    }
+    if (/^(?:预报简介|地图简介|核心定义)$/.test(sec.key)) {
+      list.push({
+        key: 'summary',
+        label: sec.key,
+        style: 'aw-lore-sec',
+        icon: '◈',
+        text
+      });
+      return;
+    }
+    if (/^(?:源头|交融源头|源头与门槛)$/.test(sec.key)) {
+      list.push({
+        key: 'source',
+        label: sec.key,
+        style: 'aw-lore-sec',
+        icon: '◈',
+        text
+      });
+      return;
+    }
+    if (LORE_META_KEYS.test(sec.key)) {
+      metaRows.push({ key: sec.key, text });
+      return;
+    }
+    if (LORE_HOOK_KEYS.test(sec.key)) {
+      list.push({
+        key: 'hook',
+        label: sec.key,
+        style: 'aw-lore-hook',
+        icon: '⚑',
+        text
+      });
+      return;
+    }
+    const secKey = sec.key === '景象' ? 'scene' : `sec_${idx}`;
+    list.push({
+      key: secKey,
+      label: sec.key || '景象',
+      style: 'aw-lore-sec',
+      icon: '◈',
+      text
+    });
+  });
+
+  if (!list.some(it => it.key === 'summary') && fallbackSummary && !raw.includes(fallbackSummary)) {
+    list.unshift({
+      key: 'summary',
+      label: '预报简介',
+      style: 'aw-lore-sec',
+      icon: '◈',
+      text: String(fallbackSummary).trim()
+    });
+  }
+
+  if (metaRows.length > 0) {
+    list.push({
+      key: 'meta',
+      label: '条件与特征',
+      style: 'aw-lore-sec',
+      icon: '◈',
+      text: metaRows.map(m => `${m.key}：${m.text}`).join(' ｜ ')
+    });
+  }
+
+  if (list.length === 0) {
+    list.push({
+      key: 'scene',
+      label: '景象',
+      style: 'aw-lore-sec',
+      icon: '◈',
+      text: String(fallbackSummary || raw || '暂无详细记述。').trim()
+    });
+  }
+
+  return list;
+}
+
+function formatLoreFragmentSections(rawContent, entryName, fallbackSummary, themeId, fragOpts) {
+  const o = fragOpts || {};
+  const theme = ['journal', 'parchment', 'archive', 'minimal'].includes(themeId) ? themeId : 'journal';
+  const mode = o.mode === 'story' ? 'story' : 'peek';
+  const canReveal = Boolean(o.canReveal !== false);
+  const manual = o.manual || {};
+  const encounter = Boolean(o.encounter);
+  const peekSet = o.peek instanceof Set ? o.peek : new Set(Array.isArray(o.peek) ? o.peek : []);
+  const browseAll = Boolean(o.browseAll);
+  const extraSections = Array.isArray(o.extraSections) ? o.extraSections : [];
+
+  const fragments = extractLoreFragmentList(rawContent, entryName, fallbackSummary, o.entry || o.domain || 'weather')
+    .concat(extraSections);
+
+  const sectionsHtml = [];
+  if (theme === 'parchment') {
+    sectionsHtml.push('<div class="aw-lore-scroll-div" aria-hidden="true">══ ✦ ══</div>');
+  }
+
+  for (const frag of fragments) {
+    const key = String(frag.key || frag.label);
+    const label = String(frag.label || key);
+    const text = String(frag.text || '');
+    const isEnc = encounter;
+    const isMan = !isEnc && Boolean(manual[key]);
+    const isPk = !isEnc && !isMan && (peekSet.has(key) || peekSet.has('__all__'));
+    const isBr = !isEnc && !isMan && !isPk && browseAll;
+    const state = isEnc ? 'encounter' : (isMan ? 'manual' : ((isPk || isBr) ? 'peek' : 'hidden'));
+    const attrs = `data-aw-codex-fragment="${esc(key)}" data-aw-creature-fragment="${esc(key)}" data-aw-creature-fragment-state="${state}"`;
+    const clickable = canReveal && !isEnc && !isBr;
+    const secStyle = frag.style || 'aw-lore-sec';
+    const icon = frag.icon ? `<span aria-hidden="true">${frag.icon}</span> ` : '';
+
+    if (state === 'hidden') {
+      const len = Array.from(text.replace(/\s/g, '')).length;
+      const width = Math.max(6, Math.min(28, 4 + Math.ceil(len / 4) * 2));
+      const lines = Math.max(1, Math.min(4, Math.ceil(len / 45)));
+      const mask = `<span class="aw-creature-mask" aria-hidden="true" style="--aw-mask-width:${width}em;--aw-mask-lines:${lines}"></span>`;
+      const actionDesc = mode === 'story' ? '告诉故事正文' : '临时偷看';
+      const itemHtml = clickable
+        ? `<button type="button" class="aw-creature-fragment" ${attrs} aria-pressed="false" aria-label="${esc(label)}：${actionDesc}" title="点击翻开（${actionDesc}）">${mask}</button>`
+        : `<div class="aw-creature-fragment" ${attrs}>${mask}</div>`;
+      sectionsHtml.push(`<section class="${secStyle}" data-aw-codex-section="${esc(label)}" data-aw-creature-section="${esc(label)}">
+        <h3 class="aw-lore-lbl aw-creature-heading">${icon}${esc(label)}</h3>
+        <div class="aw-creature-items">${itemHtml}</div>
+      </section>`);
+    } else {
+      const innerBody = frag.html != null ? frag.html : `<div class="aw-lore-txt">${esc(text)}</div>`;
+      const content = `<div class="aw-creature-child">${innerBody}</div>`;
+      const titleHint = isPk ? '仅临时偷看 · 点击盖回遮罩' : (isMan ? '已告诉故事正文 · 点击盖回遮罩' : '');
+      const itemHtml = clickable
+        ? `<button type="button" class="aw-creature-fragment aw-creature-fragment--${state}" ${attrs} aria-pressed="true" aria-label="${esc(label)}：${isPk ? '盖回遮罩' : '收回手动点亮'}" title="${esc(titleHint)}">${content}</button>`
+        : `<div class="aw-creature-fragment aw-creature-fragment--${state}" ${attrs}${titleHint ? ` title="${esc(titleHint)}"` : ''}>${content}</div>`;
+      sectionsHtml.push(`<section class="${secStyle}" data-aw-codex-section="${esc(label)}" data-aw-creature-section="${esc(label)}">
+        <h3 class="aw-lore-lbl aw-creature-heading">${icon}${esc(label)}</h3>
+        <div class="aw-creature-items">${itemHtml}</div>
+      </section>`);
+    }
+  }
+
+  return `<div class="aw-creature-dossier aw-codex-fragment-dossier" data-aw-creature-theme="${theme}">${sectionsHtml.join('')}</div>`;
 }
 
 // ---- ui/units/tokenStatsUnit.js ----
@@ -17367,7 +17739,7 @@ function createTokenStatsHelper(ctx) {
         </div>`
       : '';
     const customBudgetWarnHtml = customDomainsTokens >= 440
-      ? '<span class="aw-ver-badge aw-ver-badge--warn" data-aw-custom-budget-warn="1" style="margin-left:6px">⚠ 已触发 ≤450 Tokens 汇总槽预算熔断</span>'
+      ? '<span class="aw-ver-badge aw-ver-badge--warn" data-aw-custom-budget-warn="1" style="margin-left:6px">已触发 ≤450 Tokens 汇总槽预算熔断</span>'
       : '';
     const customRowHtml = `
         <div class="aw-token-row" data-aw-token-row="customDomains">
@@ -17871,12 +18243,12 @@ function sfUnit_renderMultiselectControl(field, key, label, opts, rawVal) {
   }
 
   const migratedHtml = migratedNotes.map(m =>
-    `<span class="aw-tag-pill aw-tag-pill--warn" data-aw-sf-migrated="${esc(m.fromId)}" data-aw-sf-migrated-to="${esc(m.toId)}">⚠️ 已迁移：${esc(m.fromName)} → ${esc(m.toLabel)}</span>`
+    `<span class="aw-tag-pill aw-tag-pill--warn" data-aw-sf-migrated="${esc(m.fromId)}" data-aw-sf-migrated-to="${esc(m.toId)}">已迁移：${esc(m.fromName)} → ${esc(m.toLabel)}</span>`
   ).join('');
 
   const unresolvedHtml = unresolvedItems.map(u => {
     const cAttr = field.chipAttr ? ` ${field.chipAttr}="${esc(u.id)}"` : '';
-    return `<button type="button" class="aw-chip aw-chip--on aw-chip--warn" data-aw-sf-chip="${esc(key)}" data-aw-sf-val="${esc(u.id)}" data-aw-sf-unresolved="1" aria-pressed="true" title="该子区在当前有效地理中已移除且无承接子区；点击可从草稿移除"${cAttr}>⚠️ 已移除：${esc(u.label)} ✕</button>`;
+    return `<button type="button" class="aw-chip aw-chip--on aw-chip--warn" data-aw-sf-chip="${esc(key)}" data-aw-sf-val="${esc(u.id)}" data-aw-sf-unresolved="1" aria-pressed="true" title="该子区在当前有效地理中已移除且无承接子区；点击可从草稿移除"${cAttr}>已移除：${esc(u.label)} ×</button>`;
   }).join('');
 
   const legacyBannerHtml = (migratedHtml || unresolvedHtml)
@@ -19335,9 +19707,10 @@ function createCodexPageRegistry(ctx) {
     };
     const initMeta = readMeta();
     const initTitle = initMeta.label || domainDesc.label || domainId;
+    const cleanTabIcon = String(initMeta.tabIcon || '').replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2300}-\u{23FF}\u{2B50}\u{FE0F}]/gu, '').trim();
     return {
       id: domainId,
-      label: `${initMeta.tabIcon || '📘'} ${initTitle}`,
+      label: cleanTabIcon ? `${cleanTabIcon} ${initTitle}` : initTitle,
       title: initTitle,
       order: 70,
       initialState: () => ({ search: '', selectedId: '', filterValues: { chip: 'all' }, collapsedGroups: [] }),
@@ -20315,7 +20688,7 @@ function createStudioCovenantHelper(deps) {
     const allChecked = clauses.length > 0 && UI._covChecks.every(Boolean);
 
     let html = `<div class="aw-covenant-scroll">
-      <div class="aw-covenant-title">📜 《阿斯塔利亚 · 天象共创公约》</div>
+      <div class="aw-covenant-title">《阿斯塔利亚 · 天象共创公约》</div>
       <div class="aw-covenant-sub">原作者 / 共创发起：<b>蛋黄鸟派</b> ｜ 在推开通用制作台的幕布前，请逐项确认并共护这份约定</div>
       <div class="aw-covenant-heart">喜欢这份内容的话，记得给我的帖子和创意工坊版本点个心！这很重要！</div>`;
 
@@ -20413,16 +20786,16 @@ const WEATHER_STUDIO_CEL_GATES = [
 
 const WEATHER_STUDIO_ICON_OPTS = [
   ['auto', '自动推演'],
-  ['sun', '☀ 晴朗'],
-  ['celestial', '✨ 星穹'],
-  ['rain', '🌧 降雨'],
-  ['thunder', '⚡ 雷暴'],
-  ['snow', '❄ 冰雪'],
-  ['wind', '🌪 风系'],
-  ['fog', '🌫 雾岚'],
-  ['magic', '💠 魔力'],
-  ['grace', '🕊 神恩'],
-  ['disaster', '⚠ 灾厄']
+  ['sun', '晴朗'],
+  ['celestial', '星穹'],
+  ['rain', '降雨'],
+  ['thunder', '雷暴'],
+  ['snow', '冰雪'],
+  ['wind', '风系'],
+  ['fog', '雾岚'],
+  ['magic', '魔力'],
+  ['grace', '神恩'],
+  ['disaster', '灾厄']
 ];
 
 function createWeatherStudioPlugin(deps) {
@@ -20775,7 +21148,7 @@ function createWeatherStudioPlugin(deps) {
       {
         type: 'details-group',
         open: true,
-        summary: '⚙ 显式规则配置（实时同步写入 <%# astaria-rules:v1 %>）',
+        summary: '显式规则配置（实时同步写入 <%# astaria-rules:v1 %>）',
         fields: [
           { type: 'slider-range', key: 'w_temp', label: '寒暑轴', minKey: '_ruleUi.tempMin', maxKey: '_ruleUi.tempMax', min: 0, max: 100, minAttrs: 'data-aw-dev-rule-min="temp"', maxAttrs: 'data-aw-dev-rule-max="temp"' },
           { type: 'slider-range', key: 'w_moist', label: '水汽轴', minKey: '_ruleUi.moistMin', maxKey: '_ruleUi.moistMax', min: 0, max: 100, minAttrs: 'data-aw-dev-rule-min="moist"', maxAttrs: 'data-aw-dev-rule-max="moist"' },
@@ -20948,10 +21321,10 @@ function createWeatherStudioPlugin(deps) {
     const schema = buildWeatherSchema(tierMeta);
 
     formDiv.innerHTML = `${renderStudioWorldbookSection(f, books)}${renderSchemaFormHtml(schema, f)}<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:4px">
-      <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-dev="save" data-aw-dev-save="1">💾 保存并写入所选世界书</button>
+      <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-dev="save" data-aw-dev-save="1">保存并写入所选世界书</button>
       <button type="button" class="aw-btn aw-btn--mini" data-aw-dev="reset" data-aw-dev-clear="1">清空表单</button>
-      <button type="button" class="aw-btn aw-btn--mini" data-aw-dev="reload-page" title="保存并挂载世界书后，刷新网页即可立即重新读取并搜到新增条目">🔄 刷新网页生效</button>
-      <button type="button" class="aw-chip" style="margin-left:auto" data-aw-dev="rewatch-covenant" data-aw-dev-covenant="1" title="重温共创公约与蛋黄鸟派序言寄语">📜 重温公约与寄语</button>
+      <button type="button" class="aw-btn aw-btn--mini" data-aw-dev="reload-page" title="保存并挂载世界书后，刷新网页即可立即重新读取并搜到新增条目">刷新网页生效</button>
+      <button type="button" class="aw-chip" style="margin-left:auto" data-aw-dev="rewatch-covenant" data-aw-dev-covenant="1" title="重温共创公约与蛋黄鸟派序言寄语">重温公约与寄语</button>
       <span class="aw-note-muted" data-aw-dev-status="1" style="width:100%;line-height:1.5">${esc(f.statusMsg || '')}</span>
     </div>`;
 
@@ -21028,7 +21401,7 @@ function createWeatherStudioPlugin(deps) {
           syncSavedEntryToCodex('weather', f.name);
           f.statusMsg = `✓ 已${res.replaced ? '更新' : '新增'} ${res.entryName} -> ${bookName}（共${res.count}条）` +
             (f.bindGlobal
-              ? ' · 已挂载全局世界书！请记得刷新网页（或点击上方「🔄 刷新网页生效」），只有刷新网页后脚本才会重新读取世界书，从而搜索到新增条目。'
+              ? ' · 已挂载全局世界书！请记得刷新网页（或点击上方「刷新网页生效」），只有刷新网页后脚本才会重新读取世界书，从而搜索到新增条目。'
               : ' · 请记得在启用目标世界书后刷新网页，只有刷新网页后脚本才会重新读取，从而搜索到新增条目。');
           const refreshP = useApiSave
             ? Promise.resolve()
@@ -21068,6 +21441,7 @@ const CREATURE_STUDIO_CATEGORIES = [
   '元素生物',
   '不死生物',
   '异种魔物',
+  '魔造生物',
   '自然魔物-传说级'
 ];
 
@@ -21359,7 +21733,7 @@ function createCreatureStudioPlugin(deps) {
       { key: 'terrains', type: 'multiselect', label: '栖息地貌（多选）', options: CREATURE_STUDIO_TERRAINS, rowClass: 'aw-dev-row', chipAttr: 'data-aw-dev-c-terrain' },
       {
         type: 'rule-box',
-        summary: '⚙ 生态三轴偏好（写入 <%# astaria-creature-rules:v1 %>）',
+        summary: '生态三轴偏好（写入 <%# astaria-creature-rules:v1 %>）',
         bodyClass: 'aw-dev-range-grid',
         fields: [
           { type: 'slider-range', key: 'c_safety', label: '生境安全', minKey: 'safetyMin', maxKey: 'safetyMax', min: 0, max: 100, minAttrs: 'data-aw-dev-c-rule-min="safety"', maxAttrs: 'data-aw-dev-c-rule-max="safety"' },
@@ -21462,11 +21836,11 @@ function createCreatureStudioPlugin(deps) {
     previewEl.innerHTML = `
       <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
         <b style="font-size:12px">魔物生态沙盘与双态图鉴预览</b>
-        <button type="button" class="aw-chip ${masked ? 'aw-chip--on' : ''}" data-aw-dev-c-mask-toggle="1">${masked ? '🔒 首遇近距遮罩态（点此切全解锁）' : '🔓 全解锁态（点此预览首遇遮罩）'}</button>
+        <button type="button" class="aw-chip ${masked ? 'aw-chip--on' : ''}" data-aw-dev-c-mask-toggle="1">${masked ? '首遇近距遮罩态（点此切全解锁）' : '全解锁态（点此预览首遇遮罩）'}</button>
       </div>
       ${radarHtml}
       <div class="aw-lore-sec aw-codex-reader--${esc(UI.codexTheme || 'journal')}" style="border-style:solid">
-        <div class="aw-card-title"><span>🐾 ${esc(cf.name || '未命名魔物')}</span><span class="aw-tag-pill">${esc(cf.category)}</span><span class="aw-tag-pill">${esc(cf.lifeLevel)}</span><span class="aw-tag-pill" data-aw-rarity-tier="${esc((typeof normalizeCreatureRarity === 'function' && normalizeCreatureRarity(cf.rarity)) || cf.rarity || '偶见')}">${esc((typeof normalizeCreatureRarity === 'function' && normalizeCreatureRarity(cf.rarity)) || cf.rarity || '偶见')}</span></div>
+        <div class="aw-card-title"><span>${esc(cf.name || '未命名魔物')}</span><span class="aw-tag-pill">${esc(cf.category)}</span><span class="aw-tag-pill">${esc(cf.lifeLevel)}</span><span class="aw-tag-pill" data-aw-rarity-tier="${esc((typeof normalizeCreatureRarity === 'function' && normalizeCreatureRarity(cf.rarity)) || cf.rarity || '偶见')}">${esc((typeof normalizeCreatureRarity === 'function' && normalizeCreatureRarity(cf.rarity)) || cf.rarity || '偶见')}</span></div>
         ${imgHtml}
         <div class="aw-dev-preview-kv">
           <div><b>外形：</b>${esc(cf.fields['外形'] || '（未填）')}</div>
@@ -21504,7 +21878,7 @@ function createCreatureStudioPlugin(deps) {
     const schema = buildCreatureSchema(cf);
 
     formDiv.innerHTML = `${renderStudioWorldbookSection(cf, books)}${renderSchemaFormHtml(schema, cf)}<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:4px">
-      <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-dev-c-save="1">💾 保存魔物到所选世界书</button>
+      <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-dev-c-save="1">保存魔物到所选世界书</button>
       <button type="button" class="aw-btn aw-btn--mini" data-aw-dev-c-reset="1">清空表单</button>
       <span class="aw-note-muted" data-aw-dev-status="1" style="width:100%;line-height:1.5">${esc(cf.statusMsg || '')}</span>
     </div>`;
@@ -22277,7 +22651,7 @@ function createPhenologyStudioPlugin(deps) {
     const enabledCount = countEnabledRuleSlots(pf);
     const isOpen = UI.devPhenoRuleBoxOpen !== false;
     const modeText = enabledCount > 0
-      ? `⚡ 已启用 ${enabledCount} 槽精确门控（未勾选槽位视为「不限 0..∞」）`
+      ? `已启用 ${enabledCount} 槽精确门控（未勾选槽位视为「不限 0..∞」）`
       : '当前未启用显式槽位覆盖（默认按上方维度 4 快捷档解析）';
     const curSeverityDefaultWeight = PHENO_DEFAULT_WEIGHT_BY_SEVERITY[pf.severity] ?? 0.75;
 
@@ -22303,7 +22677,7 @@ function createPhenologyStudioPlugin(deps) {
     }).join('');
 
     return `<details class="aw-dev-rule-box" data-aw-dev-p-rulebox="1"${isOpen ? ' open' : ''}>
-      <summary>⚙ 显式五槽门控、安全度门槛与单卡权重（实时同步写入 &lt;%# astaria-phenology-rules:v1 %&gt;）</summary>
+      <summary>显式五槽门控、安全度门槛与单卡权重（实时同步写入 &lt;%# astaria-phenology-rules:v1 %&gt;）</summary>
       <div class="aw-dev-rule-body">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
           <span class="aw-note-muted" data-aw-dev-p-rule-mode="1">${esc(modeText)}</span>
@@ -22315,7 +22689,7 @@ function createPhenologyStudioPlugin(deps) {
         <div class="aw-dev-range-grid" data-aw-dev-p-gate-grid="1">${rowsHtml}</div>
         <div class="aw-dev-row" style="margin-top:4px;padding:7px 9px;border:1px dashed rgba(139,115,85,0.34);border-radius:7px;background:rgba(139,115,85,0.05)" data-aw-dev-p-safety-box="1">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:4px">
-            <label style="margin:0;font-weight:700">🛡 环境治安门槛 · 安全度门控（闭区间 0..100，独立于五槽蓄压）</label>
+            <label style="margin:0;font-weight:700">环境治安门槛 · 安全度门控（闭区间 0..100，独立于五槽蓄压）</label>
             <span class="aw-tag-pill" data-aw-dev-p-safety-badge="1">当前门槛：${esc(safetyTextPreview)}</span>
           </div>
           <div class="aw-chip-row" style="margin-bottom:5px">${safetyPresetChipsHtml}</div>
@@ -22353,7 +22727,7 @@ function createPhenologyStudioPlugin(deps) {
     const modeEl = formDiv.querySelector('[data-aw-dev-p-rule-mode="1"]');
     if (modeEl) {
       modeEl.textContent = enabledCount > 0
-        ? `⚡ 已启用 ${enabledCount} 槽精确门控（未勾选槽位视为「不限 0..∞」）`
+        ? `已启用 ${enabledCount} 槽精确门控（未勾选槽位视为「不限 0..∞」）`
         : '当前未启用显式槽位覆盖（默认按上方维度 4 快捷档解析）';
     }
     PHENO_STUDIO_SLOTS.forEach(([slotId, slotLabel]) => {
@@ -22631,10 +23005,10 @@ function createPhenologyStudioPlugin(deps) {
         ? `[${sg.min}..${sg.max}]`
         : (sg.min != null ? `≥ ${sg.min}` : (sg.max != null ? `≤ ${sg.max}` : '不限'));
       const curSVal = Number.isFinite(Number(sg.value)) ? Math.round(Number(sg.value)) : simSafety;
-      safetyGateHtml = `<span class="aw-lore-chip" data-aw-dev-pheno-safety-gate="${sg.met ? '1' : '0'}" style="color:${sg.met ? '#2f6f4e' : '#b91c1c'}">${sg.met ? '✓' : '✕'} 🛡 安全度 ${curSVal} ${hasBound ? `（要求 ${esc(boundText)}）` : '（不限）'}</span>`;
+      safetyGateHtml = `<span class="aw-lore-chip" data-aw-dev-pheno-safety-gate="${sg.met ? '1' : '0'}" style="color:${sg.met ? '#2f6f4e' : '#b91c1c'}">${sg.met ? '✓' : '✕'} 安全度 ${curSVal} ${hasBound ? `（要求 ${esc(boundText)}）` : '（不限）'}</span>`;
     }
     const ruleErrorHtml = ruleErr
-      ? `<div class="aw-tag-pill aw-tag-pill--warn" data-aw-dev-pheno-rule-error="1" style="margin-bottom:5px;color:#b91c1c">⚠ 规则校验错误：${esc(ruleErr)}</div>`
+      ? `<div class="aw-tag-pill aw-tag-pill--warn" data-aw-dev-pheno-rule-error="1" style="margin-bottom:5px;color:#b91c1c">规则校验错误：${esc(ruleErr)}</div>`
       : '';
 
     const topHtml = `
@@ -22679,7 +23053,7 @@ function createPhenologyStudioPlugin(deps) {
         <div class="aw-sec-label" style="margin-bottom:2px">模拟调节五槽蓄压值（0..155）与当地动态安全度（0..100）</div>
         ${simSlidersHtml}
         <div class="aw-dev-sim-row" style="margin-top:4px;padding-top:4px;border-top:1px dashed rgba(139,115,85,0.28)" data-aw-dev-sim-safety-row="1">
-          <span>🛡 安全度</span>
+          <span>安全度</span>
           <input type="range" class="aw-slider" min="0" max="100" value="${simSafety}" data-aw-dev-sim-safety="1">
           <input type="number" class="aw-dev-range-num" min="0" max="100" step="1" value="${simSafety}" data-aw-dev-sim-safety-num="1" aria-label="模拟安全度">
         </div>
@@ -22733,7 +23107,7 @@ function createPhenologyStudioPlugin(deps) {
     const fullSchema = [...upperSchema, ...PHENOLOGY_LOWER_SCHEMA];
 
     formDiv.innerHTML = `${renderStudioWorldbookSection(pf, books)}${renderSchemaFormHtml(upperSchema, pf)}${renderPhenologyRuleBoxHtml(pf, UI)}${renderSchemaFormHtml(PHENOLOGY_LOWER_SCHEMA, pf)}<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:4px">
-      <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-dev-p-save="1">💾 保存现象到所选世界书</button>
+      <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-dev-p-save="1">保存现象到所选世界书</button>
       <button type="button" class="aw-btn aw-btn--mini" data-aw-dev-p-reset="1">清空表单</button>
       <span class="aw-note-muted" data-aw-dev-status="1" style="width:100%;line-height:1.5">${esc(pf.statusMsg || '')}</span>
     </div>`;
@@ -22851,7 +23225,7 @@ function createManifestAndCustomPlugin(deps) {
       bindGlobal: true,
       id: 'custom_flora',
       label: '植物',
-      tabIcon: '🌿',
+      tabIcon: '',
       entryPrefix: '[DLC][植物]',
       maxItemsPerTurn: 1,
       promptHeader: '当地可见植物风物',
@@ -22903,7 +23277,7 @@ function createManifestAndCustomPlugin(deps) {
   function buildCleanManifest(mf) {
     const id = String(mf.id || '').trim();
     const label = String(mf.label || '').trim() || '自定义域';
-    const tabIcon = String(mf.tabIcon || '🧩').trim() || '🧩';
+    const tabIcon = String(mf.tabIcon || '').trim();
     const entryPrefix = String(mf.entryPrefix || `[DLC][${label}]`).trim();
     const maxItemsPerTurn = Math.min(2, Math.max(1, Number(mf.maxItemsPerTurn) || 1));
     const promptHeader = String(mf.promptHeader || `当地可见${label}`).trim();
@@ -23213,7 +23587,7 @@ function createManifestAndCustomPlugin(deps) {
     return `<div class="aw-dev-journal-sim" data-aw-dev-journal-sim="1">
       <div style="pointer-events:none">${dirHtml}</div>
       <div class="aw-lore-sec" style="border-style:solid;padding:8px 10px">
-        <div class="aw-card-title"><span>${esc(cleanManifest.tabIcon || '🧩')} ${esc(sampleEntry.name || `示例${cleanManifest.label || '词条'}`)}</span><span class="aw-tag-pill">手账实景</span></div>
+        <div class="aw-card-title"><span>${esc(sampleEntry.name || `示例${cleanManifest.label || '词条'}`)}</span><span class="aw-tag-pill">手账实景</span></div>
         ${articleHtml}
       </div>
     </div>`;
@@ -23222,8 +23596,8 @@ function createManifestAndCustomPlugin(deps) {
   function renderPreviewModeTabsHtml(mode) {
     const cur = mode === 'form' ? 'form' : 'journal';
     return `<div class="aw-chip-row" data-aw-dev-preview-tabs="1">
-      <button type="button" class="aw-chip ${cur === 'form' ? 'aw-chip--on' : ''}" data-aw-dev-preview-mode="form" aria-pressed="${cur === 'form' ? 'true' : 'false'}">📋 表单结构预览</button>
-      <button type="button" class="aw-chip ${cur === 'journal' ? 'aw-chip--on' : ''}" data-aw-dev-preview-mode="journal" aria-pressed="${cur === 'journal' ? 'true' : 'false'}">📖 手账图鉴实景预览</button>
+      <button type="button" class="aw-chip ${cur === 'form' ? 'aw-chip--on' : ''}" data-aw-dev-preview-mode="form" aria-pressed="${cur === 'form' ? 'true' : 'false'}">表单结构预览</button>
+      <button type="button" class="aw-chip ${cur === 'journal' ? 'aw-chip--on' : ''}" data-aw-dev-preview-mode="journal" aria-pressed="${cur === 'journal' ? 'true' : 'false'}">手账图鉴实景预览</button>
     </div>`;
   }
 
@@ -23276,7 +23650,7 @@ function createManifestAndCustomPlugin(deps) {
       ${renderPreviewModeTabsHtml(previewMode)}
       ${modeBodyHtml}
       <div class="aw-dev-guard-card">
-        <div style="font-weight:700;margin-bottom:3px">🛡 有边界开放 · 四道 Prompt 硬护栏说明</div>
+        <div style="font-weight:700;margin-bottom:3px">有边界开放 · 四道 Prompt 硬护栏说明</div>
         <ul class="aw-dev-mini-ul">
           <li><b>共享唯一扩展汇总槽</b>：所有自建域仅汇入 <code>[DLC][扩展][前端自定义域汇总注入]</code>，不污染主天象/魔物/现象槽位。</li>
           <li><b>单域硬上限 &lt;= 200 Tokens</b>：超出部分在引擎汇编层自动截断，防止单域刷屏。</li>
@@ -23326,7 +23700,7 @@ function createManifestAndCustomPlugin(deps) {
 
     const modeBodyHtml = previewMode === 'form'
       ? `<div class="aw-lore-sec aw-codex-reader--${esc(UI.codexTheme || 'journal')}" style="border-style:solid" data-aw-dev-preview-pane="form">
-          <div class="aw-card-title"><span>${esc((meta && meta.tabIcon) || '🧩')} ${esc(xf.name || '未命名词条')}</span></div>
+          <div class="aw-card-title"><span>${esc(xf.name || '未命名词条')}</span></div>
           <div class="aw-dev-preview-kv">${fieldsHtml}</div>
         </div>`
       : `<div data-aw-dev-preview-pane="journal">
@@ -23335,7 +23709,7 @@ function createManifestAndCustomPlugin(deps) {
 
     previewEl.innerHTML = `
       <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
-        <b style="font-size:12px">${esc((meta && meta.tabIcon) || '🧩')} ${esc((meta && meta.label) || domainId)} 词条实时预览</b>
+        <b style="font-size:12px">${esc((meta && meta.label) || domainId)} 词条实时预览</b>
         <span class="aw-dev-active-badge ${isActive ? 'is-active' : ''}" data-aw-dev-x-active="${isActive ? '1' : '0'}">${isActive ? '✓ 当前环境下条件满足' : '○ 当前环境下未达门控'} · 权重 ×${esc(Number(liveWeight).toFixed(2))}</span>
       </div>
       <div class="aw-lore-sec" style="border-style:solid;padding:6px 8px;font-size:10.5px" data-aw-dev-x-live="1">
@@ -23358,7 +23732,7 @@ function createManifestAndCustomPlugin(deps) {
       fields: [
         { key: 'id', type: 'text', label: '域 ID（须 custom_ 开头）', placeholder: 'custom_flora', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-m-inp="id"' },
         { key: 'label', type: 'text', label: '展示名称', placeholder: '植物', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-m-inp="label"' },
-        { key: 'tabIcon', type: 'text', label: 'Tab 图标', placeholder: '🌿', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-m-inp="tabIcon"' }
+        { key: 'tabIcon', type: 'text', label: 'Tab 标记', placeholder: '选填', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-m-inp="tabIcon"' }
       ]
     },
     {
@@ -23385,7 +23759,7 @@ function createManifestAndCustomPlugin(deps) {
     ];
 
     const presetBtnsHtml = Object.keys(presets).map(pName =>
-      `<button type="button" class="aw-chip" data-aw-dev-m-preset="${esc(pName)}">⚡ ${esc(pName)}</button>`
+      `<button type="button" class="aw-chip" data-aw-dev-m-preset="${esc(pName)}">${esc(pName)}</button>`
     ).join('');
 
     const groupsHtml = groups.filter(g => g.items.length > 0).map(g => {
@@ -23405,7 +23779,7 @@ function createManifestAndCustomPlugin(deps) {
 
     const depsList = deriveDependsOnDomains(Array.from(enabledSet));
     return `<details class="aw-dev-rule-box" data-aw-dev-m-signals-box="1" open>
-      <summary>⚙ 本域启用的触发条件维度（已选 ${enabledSet.size} 项 · 写词条时自动生成控件）</summary>
+      <summary>本域启用的触发条件维度（已选 ${enabledSet.size} 项 · 写词条时自动生成控件）</summary>
       <div class="aw-dev-rule-body">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
           <span class="aw-note-muted">一键模板预设：</span>
@@ -23434,7 +23808,7 @@ function createManifestAndCustomPlugin(deps) {
     ].map(([val, lbl]) => `<option value="${esc(val)}" ${layout.showNDimRadar === val ? 'selected' : ''}>${esc(lbl)}</option>`).join('');
 
     return `<details class="aw-dev-rule-box" data-aw-dev-m-layout-box="1" open>
-      <summary>📖 图鉴手账布局编排（manifest.layout · 驱动左树分组与右卷排版）</summary>
+      <summary>图鉴手账布局编排（manifest.layout · 驱动左树分组与右卷排版）</summary>
       <div class="aw-dev-rule-body">
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
           <div class="aw-dev-row">
@@ -23493,8 +23867,8 @@ function createManifestAndCustomPlugin(deps) {
       <label style="display:flex;justify-content:space-between;align-items:center"><span>自定义词条字段表（键名 / 类型 / 选项 / 手账插槽 slot / 注入）</span><button type="button" class="aw-chip" data-aw-dev-m-add-field="1">+ 新增字段</button></label>
       ${fieldsRowsHtml}
     </div>${renderManifestLayoutConfigHtml(mf)}${renderManifestSignalSelectorHtml(mf, opts)}<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:4px">
-      <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-dev-manifest-save="1">🚀 创建/更新该图鉴域到酒馆世界书</button>
-      <button type="button" class="aw-btn aw-btn--mini" data-aw-dev-manifest-export="1">📤 导出该新域标准世界书 JSON</button>
+      <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-dev-manifest-save="1">创建/更新该图鉴域到酒馆世界书</button>
+      <button type="button" class="aw-btn aw-btn--mini" data-aw-dev-manifest-export="1">导出该新域标准世界书 JSON</button>
       <span class="aw-note-muted" data-aw-dev-status="1" style="width:100%;line-height:1.5">${esc(mf.statusMsg || '')}</span>
     </div>`;
 
@@ -23789,7 +24163,7 @@ function createManifestAndCustomPlugin(deps) {
     }).join('');
 
     return `<details class="aw-dev-rule-box" data-aw-dev-x-rulebox="1" open>
-      <summary>⚙ 本域触发条件与权重（按域定义暴露 ${specs.length} 项 · 写入 &lt;%# astaria-custom-rules:v1 %&gt;）</summary>
+      <summary>本域触发条件与权重（按域定义暴露 ${specs.length} 项 · 写入 &lt;%# astaria-custom-rules:v1 %&gt;）</summary>
       <div class="aw-dev-rule-body">
         ${rangeRowsHtml ? `<div class="aw-dev-range-grid">${rangeRowsHtml}</div>` : ''}
         ${discreteRowsHtml}
@@ -23974,7 +24348,7 @@ function createManifestAndCustomPlugin(deps) {
     let customMeta = {
       id: domainId,
       label: domainId,
-      tabIcon: '🧩',
+      tabIcon: '',
       entryPrefix: `[DLC][${domainId}]`,
       enabledSignals: [...DEFAULT_CUSTOM_ENABLED_SIGNALS],
       fields: []
@@ -23992,7 +24366,7 @@ function createManifestAndCustomPlugin(deps) {
     ];
 
     formDiv.innerHTML = `${renderStudioWorldbookSection(xf, books)}${renderSchemaFormHtml(fullCustomSchema, xf)}${renderCustomDomainSignalsBoxHtml(xf, customMeta)}<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:4px">
-      <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-dev-x-save="1">💾 保存词条到所选世界书</button>
+      <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-dev-x-save="1">保存词条到所选世界书</button>
       <span class="aw-note-muted" data-aw-dev-status="1" style="width:100%;line-height:1.5">${esc(xf.statusMsg || '')}</span>
     </div>`;
 
@@ -24394,12 +24768,12 @@ function createDevStudioController(ctx) {
     const searchMap = ensureStudioLoadSearchMap(UI);
     const curSearch = String(searchMap[activeDomain] || '');
     const searchPlaceholder = activeDomain === 'weather'
-      ? '🔍 筛天象/大区/层级…'
+      ? '筛天象/大区/层级…'
       : (activeDomain === 'creature'
-        ? '🔍 筛魔物/分类/栖息地…'
+        ? '筛魔物/分类/栖息地…'
         : (activeDomain === 'phenology'
-          ? '🔍 筛现象/趋势/地域…'
-          : '🔍 筛词条/关键词…'));
+          ? '筛现象/趋势/地域…'
+          : '筛词条/关键词…'));
 
     const buildLoadEntryOptionsHtml = queryStr => {
       const cleanQ = String(queryStr || '').trim();
@@ -24414,10 +24788,10 @@ function createDevStudioController(ctx) {
       });
       const total = loadEntries.length;
       if (cleanQ && matched.length === 0) {
-        return `<option value="" disabled selected>⚠ 无匹配词条（0 / ${total}，点左侧 × 清空）</option>`;
+        return `<option value="" disabled selected>无匹配词条（0 / ${total}，点左侧 × 清空）</option>`;
       }
       const headText = cleanQ
-        ? `🔍 匹配 ${matched.length} / ${total} 条 · 点此选择回填 ▾`
+        ? `匹配 ${matched.length} / ${total} 条 · 点此选择回填 ▾`
         : `从现有图鉴词条载入回填（共 ${total} 条）▾`;
       const optsList = matched.map(({ en, origIdx }) => {
         const isSel = Boolean(
@@ -24434,14 +24808,16 @@ function createDevStudioController(ctx) {
     const customTabsHtml = customDomains.map(d => {
       let meta = {};
       try { meta = opts.api?.authoring?.getDomainMeta?.(d.id) || {}; } catch (e) { meta = {}; }
-      return `<button type="button" class="aw-chip ${activeDomain === d.id ? 'aw-chip--on' : ''}" data-aw-dev-domain="${esc(d.id)}">${esc(meta.tabIcon || '🧩')} ${esc(meta.label || d.label || d.id)}二创</button>`;
+      const cleanIcon = String(meta.tabIcon || '').replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2300}-\u{23FF}\u{2B50}\u{FE0F}]/gu, '').trim();
+      const iconPrefix = cleanIcon ? `${esc(cleanIcon)} ` : '';
+      return `<button type="button" class="aw-chip ${activeDomain === d.id ? 'aw-chip--on' : ''}" data-aw-dev-domain="${esc(d.id)}">${iconPrefix}${esc(meta.label || d.label || d.id)}二创</button>`;
     }).join('');
 
     topbarDiv.innerHTML = `
       <div class="aw-dev-domain-tabs">
-        <button type="button" class="aw-chip ${activeDomain === 'weather' ? 'aw-chip--on' : ''}" data-aw-dev-domain="weather">☀ 天象二创</button>
-        <button type="button" class="aw-chip ${activeDomain === 'creature' ? 'aw-chip--on' : ''}" data-aw-dev-domain="creature">🐾 魔物二创</button>
-        <button type="button" class="aw-chip ${activeDomain === 'phenology' ? 'aw-chip--on' : ''}" data-aw-dev-domain="phenology">🌾 现象二创</button>
+        <button type="button" class="aw-chip ${activeDomain === 'weather' ? 'aw-chip--on' : ''}" data-aw-dev-domain="weather">天象二创</button>
+        <button type="button" class="aw-chip ${activeDomain === 'creature' ? 'aw-chip--on' : ''}" data-aw-dev-domain="creature">魔物二创</button>
+        <button type="button" class="aw-chip ${activeDomain === 'phenology' ? 'aw-chip--on' : ''}" data-aw-dev-domain="phenology">现象二创</button>
         ${customTabsHtml}
         <button type="button" class="aw-chip ${activeDomain === '__manifest__' ? 'aw-chip--on' : ''}" data-aw-dev-domain="__manifest__">＋ 新建/管理图鉴域</button>
       </div>
@@ -24468,8 +24844,8 @@ function createDevStudioController(ctx) {
           </div>
           <select class="aw-dev-sel aw-dev-load-sel" data-aw-dev-load-entry="1">${loadOptsHtml}</select>
         </div>
-        <button type="button" class="aw-btn aw-btn--mini" data-aw-dev-export-json="1">📤 一键导出标准世界书 .json</button>
-        <button type="button" class="aw-btn aw-btn--mini ${UI.devImportOpen ? 'aw-btn--active' : ''}" data-aw-dev-import-toggle="1">📥 导入世界书 JSON 回填</button>
+        <button type="button" class="aw-btn aw-btn--mini" data-aw-dev-export-json="1">一键导出标准世界书 .json</button>
+        <button type="button" class="aw-btn aw-btn--mini ${UI.devImportOpen ? 'aw-btn--active' : ''}" data-aw-dev-import-toggle="1">导入世界书 JSON 回填</button>
       </div>
       ${UI.devImportOpen ? `<div class="aw-dev-import-panel">
         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
@@ -24764,13 +25140,6 @@ function createDevStudioController(ctx) {
 function createWeatherCodexPage(ctx) {
   const baseCtx = ctx || {};
 
-  const CODEX_THEMES = [
-    ['journal', '手札'],
-    ['parchment', '卷轴'],
-    ['archive', '星穹'],
-    ['minimal', '纯文']
-  ];
-
   const TIER_NAMES = {
     region: '大区奇观',
     celestial: '星穹',
@@ -24791,6 +25160,62 @@ function createWeatherCodexPage(ctx) {
     disaster: '灾厄'
   };
 
+  function formatEncounterPercent(fraction) {
+    const f = Number.isFinite(Number(fraction)) ? Math.max(0, Number(fraction)) : 0;
+    const pct = f * 100;
+    return `${pct > 0 && pct < 0.01 ? '<0.01' : Number(pct.toFixed(2))}%`;
+  }
+
+  function candidateProbabilityFraction(cand, isMuted) {
+    if (isMuted || !cand) return 0;
+    if (Number.isFinite(Number(cand.probability))) return Math.max(0, Number(cand.probability));
+    if (Number.isFinite(Number(cand.probPct))) return Math.max(0, Number(cand.probPct) / 100);
+    return 0;
+  }
+
+  function weatherPoolExplanation(entries, snap, curReg, mutedSet, pureChassis) {
+    if (!Array.isArray(entries) || entries.length === 0) {
+      return '本区触发概率 0% · 随机池数量：0（未启用天象世界书）';
+    }
+    if (pureChassis) {
+      return '本区触发概率 0% · 随机池数量：0（纯底盘留白模式）';
+    }
+    const rawCands = (curReg && Array.isArray(curReg.candidates)) ? curReg.candidates : [];
+    const activeCands = rawCands.filter(c => c && !mutedSet.has(c.name) && candidateProbabilityFraction(c, false) > 0);
+    if (snap && snap.location && snap.location.sanctuary && activeCands.length === 0) {
+      return '本区触发概率 0% · 结界庇护（特殊天象不刷新）';
+    }
+    if (activeCands.length === 0) {
+      return '本区触发概率 0% · 随机池数量：0（当前时令与气象无候选放行）';
+    }
+    const macroSum = Math.min(1, activeCands
+      .filter(c => !c.isLocalOnly)
+      .reduce((sum, c) => sum + candidateProbabilityFraction(c, false), 0));
+    const localSum = Math.min(1, activeCands
+      .filter(c => c.isLocalOnly)
+      .reduce((sum, c) => sum + candidateProbabilityFraction(c, false), 0));
+    const totalFraction = Math.min(1, 1 - (1 - macroSum) * (1 - localSum));
+    return `本区触发概率 ${formatEncounterPercent(totalFraction)} · 随机池数量：${activeCands.length}（以下按概率抽取）`;
+  }
+
+  function hasAnyWeatherManualRecord(UI) {
+    if (!UI) return false;
+    if (UI.weatherManualUnlocked && Object.keys(UI.weatherManualUnlocked).length > 0) return true;
+    if (UI.weatherManualLights) {
+      return Object.values(UI.weatherManualLights).some(m => m && Object.keys(m).length > 0);
+    }
+    return false;
+  }
+
+  function clearWeatherPeekState(UI) {
+    if (!UI) return;
+    UI.weatherPeekEntryName = '';
+    UI.weatherPeekImageName = '';
+    if (UI.weatherPeekFields && typeof UI.weatherPeekFields.clear === 'function') {
+      UI.weatherPeekFields.clear();
+    }
+  }
+
   function openCodexVeilPreview(doc, entry) {
     if (!doc || !entry || !entry.imageUrl) return null;
     return openAwImageLightbox(doc, entry.imageUrl, entry.name, TIER_NAMES[entry.tier] || entry.tier);
@@ -24803,6 +25228,7 @@ function createWeatherCodexPage(ctx) {
     const snap = UI.snapshot;
     const cm = UI.codexModal;
     const forceRebuild = Boolean(extraOpts && extraOpts.forceRebuild);
+    const domainChanged = Boolean(extraOpts && extraOpts.domainChanged);
     const devStudio = c.devStudio || baseCtx.devStudio || null;
 
     const triggerRender = (force = true) => {
@@ -24852,15 +25278,36 @@ function createWeatherCodexPage(ctx) {
       ? api.codex.getDomainCodex('weather')
       : (typeof opts.getCodex === 'function' ? opts.getCodex() : null)) || { unlocked: {} };
     const chatRev = String((snap && (snap.chatId || snap.sessionKey || snap.msgId)) || '');
-    if (UI._weatherManualChatRev !== undefined && UI._weatherManualChatRev !== chatRev && Object.keys(codex.unlocked || {}).length > 0) {
-      UI.weatherManualUnlocked = {};
+    if (UI._weatherManualChatRev !== undefined && UI._weatherManualChatRev !== chatRev) {
+      if (Object.keys(codex.unlocked || {}).length > 0) {
+        UI.weatherManualUnlocked = {};
+        UI.weatherManualLights = {};
+        UI.weatherRevokedManual = {};
+      }
+      clearWeatherPeekState(UI);
+      dismissCodexConfirmDialog(UI);
     }
     UI._weatherManualChatRev = chatRev;
-    const unlocked = Object.assign({}, UI.weatherManualUnlocked || {});
+
+    if (!UI.weatherPeekFields || typeof UI.weatherPeekFields.has !== 'function') {
+      UI.weatherPeekFields = new Set();
+    }
+    if (!UI.weatherManualLights || typeof UI.weatherManualLights !== 'object') {
+      UI.weatherManualLights = {};
+    }
+    if (!UI.weatherRevokedManual || typeof UI.weatherRevokedManual !== 'object') {
+      UI.weatherRevokedManual = {};
+    }
+
+    const revokedManual = UI.weatherRevokedManual;
+    const naturalUnlocked = {};
     Object.entries((codex && codex.unlocked) || {}).forEach(([k, v]) => {
-      if (v) unlocked[k] = v;
+      if (v && !revokedManual[k]) naturalUnlocked[k] = v;
     });
+    const unlocked = Object.assign({}, UI.weatherManualUnlocked || {}, naturalUnlocked);
+
     const pureChassis = readPureChassisGuard(opts);
+    const fragmentMode = (!pureChassis && UI.weatherFragmentMode === 'story') ? 'story' : 'peek';
     const activeShareName = readActiveMemoShareName(opts);
     const domainPol = api?.pool?.listDomainPolicies ? api.pool.listDomainPolicies('weather') : null;
     const blacklistArr = domainPol ? (domainPol.downIds || []) : (typeof opts.getBlacklist === 'function' ? (opts.getBlacklist() || []) : []);
@@ -24877,8 +25324,10 @@ function createWeatherCodexPage(ctx) {
     const candMap = {};
     ((curReg && curReg.candidates) || []).forEach(cand => { candMap[cand.name] = cand; });
 
-    const stateKey = `${entries.length}|${Object.keys(unlocked).sort().join(',')}|${blacklistArr.join(',')}|${mutedArr.join(',')}|${chasedArr.join(',')}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${curReg ? curReg.id : ''}|${((curReg && curReg.candidates) || []).length}|${UI.codexBrowseAll}|${UI.codexFilterStatus}|${UI.codexFilterTier}|${UI.codexSearch}|${UI.codexSelectedName}|${UI.weatherPeekEntryName || ''}|${UI.weatherPeekImageName || ''}|${pureChassis}|${activeShareName}|${UI.codexRadarExpanded}|${UI.codexTheme}|${UI.codexStyleMenuOpen}|${UI.codexTierMenuOpen}|${UI.codexPrefMenuOpen}|${UI.codexDevOpen}|${UI.codexCovenantOpen}|${UI.iconMode}`;
-    if (!forceRebuild && cm && cm._awKey === stateKey) return;
+    const peekFieldsSig = Array.from(UI.weatherPeekFields).sort().join(',');
+    const manualLightsSig = JSON.stringify(UI.weatherManualLights);
+    const stateKey = `${entries.length}|${Object.keys(unlocked).sort().join(',')}|${blacklistArr.join(',')}|${mutedArr.join(',')}|${chasedArr.join(',')}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${curReg ? curReg.id : ''}|${((curReg && curReg.candidates) || []).length}|${UI.codexBrowseAll}|${fragmentMode}|${UI.codexFilterStatus}|${UI.codexFilterTier}|${UI.codexSearch}|${UI.codexSelectedName}|${UI.weatherPeekEntryName || ''}|${UI.weatherPeekImageName || ''}|${peekFieldsSig}|${manualLightsSig}|${pureChassis}|${activeShareName}|${UI.codexRadarExpanded}|${UI.codexTheme}|${UI.codexStyleMenuOpen}|${UI.codexTierMenuOpen}|${UI.codexPrefMenuOpen}|${UI.codexDevOpen}|${UI.codexCovenantOpen}|${UI.iconMode}`;
+    if (!forceRebuild && !domainChanged && cm && cm._awKey === stateKey) return;
     if (cm) cm._awKey = stateKey;
 
     if (shell.searchInp && (!shell.isComposing || !shell.isComposing()) && shell.searchInp.value !== (UI.codexSearch || '')) {
@@ -24889,7 +25338,6 @@ function createWeatherCodexPage(ctx) {
     const searchLow = String(UI.codexSearch || '').trim().toLowerCase();
     const totalCount = entries.length;
     const unlockedCount = entries.filter(e => Boolean(unlocked[e.name])).length;
-    const senseCount = entries.filter(e => Boolean(candMap[e.name])).length;
 
     const filtered = entries.filter(e => {
       if (UI.codexFilterTier !== 'all' && e.tier !== UI.codexFilterTier) return false;
@@ -24901,19 +25349,21 @@ function createWeatherCodexPage(ctx) {
       if (UI.codexFilterStatus === 'blacklisted' && !blacklistSet.has(e.name)) return false;
       if (UI.codexFilterStatus === 'muted' && !mutedSet.has(e.name)) return false;
       if (searchLow) {
-        const revealed = isUnl || Boolean(cand) || UI.codexBrowseAll;
-        const hay = revealed
-          ? `${e.name} ${e.summary} ${e.content}`.toLowerCase()
-          : `${TIER_NAMES[e.tier] || ''} ${(e.regionIds || []).join(' ')}`.toLowerCase();
+        // Strict mask protection: cand alone NEVER unmasks entry name or prose in search!
+        const revealedForSearch = isUnl || Boolean(UI.codexBrowseAll);
+        const regNames = (e.regionIds || []).map(id => (REGION_BY_ID[id] && (REGION_BY_ID[id].shortName || REGION_BY_ID[id].name)) || id).join(' ');
+        const hay = revealedForSearch
+          ? `${e.name} ${e.summary} ${e.content} ${regNames}`.toLowerCase()
+          : `${TIER_NAMES[e.tier] || ''} ${regNames} ${(e.regionIds || []).join(' ')}`.toLowerCase();
         if (!hay.includes(searchLow)) return false;
       }
       return true;
     });
 
     filtered.sort((a, b) => {
-      const ca = candMap[a.name] ? candMap[a.name].probPct : -1;
-      const cb = candMap[b.name] ? candMap[b.name].probPct : -1;
-      if (cb !== ca) return cb - ca;
+      const pa = candidateProbabilityFraction(candMap[a.name], mutedSet.has(a.name));
+      const pb = candidateProbabilityFraction(candMap[b.name], mutedSet.has(b.name));
+      if (pb !== pa) return pb - pa;
       const ua = unlocked[a.name] ? 1 : 0;
       const ub = unlocked[b.name] ? 1 : 0;
       if (ub !== ua) return ub - ua;
@@ -24922,6 +25372,10 @@ function createWeatherCodexPage(ctx) {
 
     const selected = filtered.find(e => e.name === UI.codexSelectedName) || entries.find(e => e.name === UI.codexSelectedName) || filtered[0] || null;
     if (selected && !UI.codexSelectedName) UI.codexSelectedName = selected.name;
+    if (UI._weatherLastSelectedName && (!selected || UI._weatherLastSelectedName !== selected.name)) {
+      clearWeatherPeekState(UI);
+    }
+    UI._weatherLastSelectedName = selected ? selected.name : '';
     if (UI.weatherPeekEntryName && (!selected || UI.weatherPeekEntryName !== selected.name)) {
       UI.weatherPeekEntryName = '';
     }
@@ -24933,26 +25387,82 @@ function createWeatherCodexPage(ctx) {
       pageState.search = UI.codexSearch || '';
       pageState.peekEntryId = UI.weatherPeekEntryName || '';
       pageState.peekImageEntryId = UI.weatherPeekImageName || '';
+      pageState.peekFields = UI.weatherPeekFields;
     }
 
-    // 1. Header (via SplitShellUnit)
-    const headKey = `${unlockedCount}|${totalCount}|${senseCount}|${UI.codexBrowseAll}`;
+    // 1. Header (aligned with Creature Codex: 已收录 x/总数 + 告诉正文 / 偷偷看 / 全部重置 / 全览)
+    const headKey = `${unlockedCount}|${totalCount}|${UI.codexBrowseAll}|${fragmentMode}|${pureChassis}`;
+    const pageActionsHtml = `<span class="aw-creature-fragment-controls" role="group" aria-label="图鉴遮罩模式">
+        <button type="button" class="aw-chip${fragmentMode === 'story' ? ' aw-chip--on' : ''}" data-aw-weather-fragment-mode="story" data-aw-codex-fragment-mode="story" aria-pressed="${fragmentMode === 'story'}"${pureChassis ? ' disabled aria-disabled="true"' : ''} title="${pureChassis ? '纯底盘模式开启中：不可写入图鉴或故事正文' : '将手动翻开的条目与字段写入记录并喂给故事正文'}">告诉正文</button>
+        <button type="button" class="aw-chip${fragmentMode === 'peek' ? ' aw-chip--on' : ''}" data-aw-weather-fragment-mode="peek" data-aw-codex-fragment-mode="peek" aria-pressed="${fragmentMode === 'peek'}" title="仅在本地临时翻开遮罩查看，不写入聊天变量或故事正文">偷偷看</button>
+      </span>
+      <button type="button" class="aw-chip" data-aw-weather-fragment-reset="all" data-aw-codex-fragment-reset="all" title="清除全部手动字段点亮与临时偷看；保留剧情遭遇收录，移除仅手动点亮的条目">全部重置</button>
+      <button type="button" class="aw-chip ${UI.codexBrowseAll ? 'aw-chip--on' : ''}" data-aw-cx="toggle-all" data-aw-weather-explore="1" aria-pressed="${Boolean(UI.codexBrowseAll)}" title="默认以手账遮罩探索；开启全览后拉开全部遮罩完整查阅资料，不写入聊天变量或故事正文">全览</button><span style="display:none" aria-hidden="true">${UI.codexBrowseAll ? '全览' : '隐藏'}</span>`;
+
     const updatedHead = updateWorkbenchShellHeader(shell, {
       ctx: c,
       domainId: 'weather',
       headKey,
+      force: domainChanged,
       sharedActions: true,
       isDev,
       isPlayer,
-      titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 Demo <span class="aw-note-muted">天象图鉴</span> <span class="aw-note-muted" style="font-size:10px;font-weight:500">原案·蛋黄鸟派</span> <span class="aw-tag-pill">已收录 ${unlockedCount}/${totalCount}</span>${senseCount ? `<span class="aw-tag-pill">本区 ${senseCount}</span>` : ''}</div>`,
-      pageActionsHtml: `<button type="button" class="aw-chip ${UI.codexBrowseAll ? 'aw-chip--on' : ''}" data-aw-cx="toggle-all" title="隐藏：保留未遇见天象剪影；全览：直接查阅全部已启用天象">${UI.codexBrowseAll ? '全览' : '隐藏'}</button>`,
+      closeAriaLabel: '关闭天象图鉴',
+      actionsWrapClass: 'aw-creature-fragment-controls',
+      isLocked: () => Boolean(UI.codexConfirmDialog),
+      titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 Demo <span class="aw-note-muted">天象图鉴</span> <span class="aw-tag-pill">已收录 ${unlockedCount}/${totalCount}</span></div>`,
+      pageActionsHtml,
       onRender: triggerRender
     });
+
     if (updatedHead && shell.headDiv) {
+      shell.headDiv.querySelectorAll('[data-aw-weather-fragment-mode]').forEach(btn => {
+        btn.onclick = ev => {
+          ev.stopPropagation();
+          if (UI.codexConfirmDialog) return;
+          const next = btn.getAttribute('data-aw-weather-fragment-mode');
+          if (next === 'story' && pureChassis) return;
+          const curMode = (!pureChassis && UI.weatherFragmentMode === 'story') ? 'story' : 'peek';
+          if (next === curMode) return;
+          const applySwitch = () => {
+            clearWeatherPeekState(UI);
+            if (next === 'peek') {
+              revokeCodexManualEntries(UI, opts, 'weather');
+            }
+            UI.weatherFragmentMode = next;
+            triggerRender(true);
+            shell.headDiv.querySelector(`[data-aw-weather-fragment-mode="${next}"]`)?.focus?.({ preventScroll: true });
+          };
+          if (next === 'peek' && hasAnyWeatherManualRecord(UI)) {
+            openCodexConfirmDialog(UI, {
+              message: '切回偷看模式将重置本次手动喂给故事正文的遮罩进度，是否继续？',
+              acceptLabel: '清除手动点亮并切换',
+              onAccept: applySwitch,
+              focusSelector: '[data-aw-weather-fragment-mode="peek"]'
+            });
+          } else {
+            applySwitch();
+          }
+        };
+      });
+
+      const resetAllBtn = shell.headDiv.querySelector('[data-aw-weather-fragment-reset="all"]');
+      if (resetAllBtn) {
+        resetAllBtn.onclick = ev => {
+          ev.stopPropagation();
+          if (UI.codexConfirmDialog) return;
+          revokeCodexManualEntries(UI, opts, 'weather');
+          triggerRender(true);
+          shell.headDiv.querySelector('[data-aw-weather-fragment-reset="all"]')?.focus?.({ preventScroll: true });
+        };
+      }
+
       const togAll = shell.headDiv.querySelector('[data-aw-cx="toggle-all"]');
       if (togAll) {
         togAll.onclick = ev => {
           ev.stopPropagation();
+          if (UI.codexConfirmDialog) return;
+          clearWeatherPeekState(UI);
           UI.codexBrowseAll = !UI.codexBrowseAll;
           if (c.pageRegistry && typeof c.pageRegistry.clearSubviews === 'function') {
             c.pageRegistry.clearSubviews();
@@ -24971,7 +25481,7 @@ function createWeatherCodexPage(ctx) {
 
     shell.bodyDiv.setAttribute('class', 'aw-codex-body');
 
-    // 2. Filter Chips + Tier & Pref Sub-drawers (via FilterToolbarUnit)
+    // 2. Filter Chips + Tier & Pref Sub-drawers
     const filterKey = `${UI.codexFilterStatus}|${UI.codexFilterTier}|${UI.codexTierMenuOpen}|${UI.codexPrefMenuOpen}|${blacklistArr.length}|${mutedArr.length}|${chasedArr.length}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}`;
     const activeTierShort = UI.codexFilterTier !== 'all' ? (TIER_SHORT[UI.codexFilterTier] || '') : '';
     const tierBtnLbl = activeTierShort ? `层级:${activeTierShort} ▾` : '层级 ▾';
@@ -25091,6 +25601,7 @@ function createWeatherCodexPage(ctx) {
       handlers: {
         chipAttr: 'data-aw-cx-st',
         menuAttr: 'data-aw-cx-menu',
+        isLocked: () => Boolean(UI.codexConfirmDialog),
         onChipClick: st => {
           UI.codexFilterStatus = st || 'all';
           triggerRender(true);
@@ -25108,32 +25619,32 @@ function createWeatherCodexPage(ctx) {
       }
     });
 
-    // 3. Body: DirectoryTreeUnit + Reader (NDimViewUnit + SegmentedPolicyUnit + LoreArticleUnit)
+    // 3. Body: Pool Summary Banner + DirectoryTreeUnit + Reader
     const curFilterSig = `${UI.codexBrowseAll}|${UI.codexFilterStatus}|${UI.codexFilterTier}|${UI.codexSearch}`;
     const shouldKeepListScroll = UI._lastCxFilterSig === curFilterSig;
     UI._lastCxFilterSig = curFilterSig;
 
+    const theme = esc(UI.codexTheme || 'journal');
+    const poolExplanation = weatherPoolExplanation(entries, snap, curReg, mutedSet, pureChassis);
+    const poolBannerHtml = `<div class="aw-creature-pool-summary aw-creature-pool-summary--${theme}" data-aw-weather-pool-summary="1" data-aw-codex-pool-summary="1">${esc(poolExplanation)}</div>`;
+
     const dirItems = filtered.map(e => {
-      const unl = unlocked[e.name];
+      const unl = Boolean(unlocked[e.name]);
       const cand = candMap[e.name];
-      const isBlk = blacklistSet.has(e.name);
       const isMuted = mutedSet.has(e.name);
-      const isChased = chasedSet.has(e.name);
       const isSel = selected && selected.name === e.name;
-      const isPeekedRow = Boolean(isSel && !unl && !cand && !UI.codexBrowseAll && UI.weatherPeekEntryName === e.name);
-      const revealed = Boolean(unl || cand || UI.codexBrowseAll || isPeekedRow);
-      const extraClass = cand ? (cand.isHighProb ? 'aw-codex-item--high' : 'aw-codex-item--ok') : '';
-      const statusBadge = isMuted
-        ? '<span class="aw-tag-pill" style="opacity:0.78">暂退池</span>'
-        : (isBlk
-          ? '<span class="aw-tag-pill" style="opacity:0.78">降权</span>'
-          : (isChased
-            ? '<span class="aw-tag-pill" style="border-color:rgba(217,119,6,0.55)">增权</span>'
-            : (unl
-              ? '<span class="aw-tag-pill">已收录</span>'
-              : (isPeekedRow
-                ? '<span class="aw-tag-pill" style="border-color:rgba(217,119,6,0.48)">👁 偷看中</span>'
-                : (cand ? `<span class="${cand.isHighProb ? 'aw-cand-pill aw-cand-pill--high' : 'aw-cand-pill'}">${cand.isHighProb ? '高概率' : '可遇'} ${cand.probPct}%</span>` : '<span class="aw-note-muted">未遇见</span>')))));
+      // Strict mask fix: cand && !unl NEVER unmasks directory title or adds green highlight!
+      const isPeekedRow = Boolean(
+        isSel && !unl && !UI.codexBrowseAll && (
+          UI.weatherPeekEntryName === e.name
+          || UI.weatherPeekFields.has('__all__')
+          || UI.weatherPeekFields.has('__title__')
+        )
+      );
+      const revealed = Boolean(unl || UI.codexBrowseAll || isPeekedRow);
+      const probFrac = candidateProbabilityFraction(cand, isMuted);
+      const probBadge = `<span class="aw-tag-pill">本区概率 ${esc(formatEncounterPercent(probFrac))}</span>`;
+
       return {
         id: e.name,
         pickAttrName: 'data-aw-cx-pick',
@@ -25141,11 +25652,10 @@ function createWeatherCodexPage(ctx) {
         active: isSel,
         locked: !revealed,
         muted: isMuted,
-        extraClass,
         iconHtml: renderWeatherIcon(revealed ? e.iconKey : 'cloudy', UI.iconMode, 15),
         title: revealed ? e.name : `??? · 未知${TIER_NAMES[e.tier] || '天象'}`,
         subtitle: `[${TIER_NAMES[e.tier] || e.tier}]`,
-        badgeHtml: statusBadge
+        badgeHtml: probBadge
       };
     });
 
@@ -25154,16 +25664,31 @@ function createWeatherCodexPage(ctx) {
       readerHtml = '<div class="aw-note-muted">点击左侧条目查看风物纪要与触发线索。</div>';
     } else {
       const unl = unlocked[selected.name];
-      const cand = candMap[selected.name];
+      const isUnl = Boolean(unl);
+      const isNaturalEnc = Boolean(naturalUnlocked[selected.name] && !unl?.syncedFromMemo && !(UI.weatherManualUnlocked && UI.weatherManualUnlocked[selected.name]));
+      const manualMap = (UI.weatherManualLights && UI.weatherManualLights[selected.name]) || {};
+      const hasManualFields = Object.keys(manualMap).length > 0;
+      const isManualEntry = Boolean((UI.weatherManualUnlocked && UI.weatherManualUnlocked[selected.name]) || hasManualFields || unl?.syncedFromMemo);
       const isBlkSel = blacklistSet.has(selected.name);
       const isMutedSel = mutedSet.has(selected.name);
       const isChasedSel = chasedSet.has(selected.name);
-      const isPeekedSel = Boolean(!unl && !cand && !UI.codexBrowseAll && UI.weatherPeekEntryName === selected.name);
-      const isImagePeekedSel = Boolean(!unl && !cand && !UI.codexBrowseAll && !isPeekedSel && UI.weatherPeekImageName === selected.name);
-      const revealed = Boolean(unl || cand || UI.codexBrowseAll || isPeekedSel);
+
+      const isFullPeeked = Boolean(!isUnl && !UI.codexBrowseAll && (UI.weatherPeekEntryName === selected.name || UI.weatherPeekFields.has('__all__')));
+      const hasPartialPeek = Boolean(!isUnl && !UI.codexBrowseAll && UI.weatherPeekFields.size > 0);
+      const isTitlePeeked = Boolean(!isUnl && !UI.codexBrowseAll && (isFullPeeked || UI.weatherPeekFields.has('__title__')));
+      const isImagePeekedSel = Boolean(!isUnl && !UI.codexBrowseAll && !isFullPeeked && UI.weatherPeekImageName === selected.name);
+      const showTrueTitle = Boolean(isUnl || UI.codexBrowseAll || isTitlePeeked);
+      const showTrueVisual = Boolean(isUnl || UI.codexBrowseAll || isFullPeeked);
+
       const regNames = (selected.regionIds || []).map(id => (REGION_BY_ID[id] && REGION_BY_ID[id].shortName) || id);
       const regionHint = regNames.length >= 13 ? '全大陆广域' : (regNames.slice(0, 5).join('、') + (regNames.length > 5 ? ' 等地' : '') || '待探索');
       const monthHint = selected.months && selected.months.length ? `${selected.months.join('/')}月` : '全年皆可';
+
+      const canResetEntry = Boolean(isManualEntry || isFullPeeked || hasPartialPeek || isImagePeekedSel);
+      const resetTitle = canResetEntry
+        ? '清除本条目字段点亮与临时偷看；若仅手动点亮则退回未收录'
+        : '当前条目尚无手动点亮或临时偷看记录可重置';
+      const resetBtnHtml = `<button type="button" class="aw-seg-btn" data-aw-weather-fragment-reset="entry" data-aw-codex-fragment-reset="entry"${canResetEntry ? '' : ' disabled'} title="${esc(resetTitle)}">重置</button>`;
 
       const isDisasterEntry = selected.tier === 'disaster';
       const canApiMode = Boolean(api?.pool?.setItemMode);
@@ -25191,9 +25716,10 @@ function createWeatherCodexPage(ctx) {
           downTitle: '压低随机权重至极低频（约 4%）',
           normalTitle: '恢复默认随机权重与随机池状态',
           upTitle: '提高此天象随机权重（4倍权重）',
-          muteTitle: '暂时退出随机池（图鉴仍完整保留）'
+          muteTitle: '暂时退出随机池（图鉴仍完整保留）',
+          extraHtml: resetBtnHtml
         })
-        : '';
+        : `<span class="aw-weight-seg aw-weight-ctrl-bar" data-aw-weight-ctrl="1">${resetBtnHtml}</span>`;
 
       let radar = null;
       if (api?.environment?.evaluateItemNDim) {
@@ -25213,6 +25739,9 @@ function createWeatherCodexPage(ctx) {
         const formulaTxt = radar.inCandidatePool
           ? `P ≈ 池门控 × (权重 ${radar.weight} / 池总权 ${radar.totalWeight}) = ${radar.probPct}%（并发 ${radar.poolCount} 项）`
           : `P = 0%（实时天象：${radar.baseLabel} · 需先满足下方绿灯门槛与三维区间）`;
+        const sanitizeTip = tip => (!showTrueTitle && selected.name)
+          ? String(tip || '').split(selected.name).join('该天象')
+          : String(tip || '');
         radarHtml = renderNDimViewHtml({
           renderer: 'polygon-radar',
           theme: UI.codexTheme || 'journal',
@@ -25253,7 +25782,7 @@ function createWeatherCodexPage(ctx) {
           gates: radar.gates,
           formula: formulaTxt,
           tipsTitle: '如何提高触发概率',
-          tips: radar.tips,
+          tips: (radar.tips || []).map(sanitizeTip),
           classicTriLabels: true
         });
       }
@@ -25263,57 +25792,73 @@ function createWeatherCodexPage(ctx) {
         entryId: selected.name
       });
 
-      if (!revealed) {
-        readerHtml += `<div class="aw-card-title">${renderWeatherIcon('cloudy', UI.iconMode, 18)}<span>??? · 未知${esc(TIER_NAMES[selected.tier] || '天象')}</span><span style="margin-left:auto;display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">${editBtnHtml}${weightGroupHtml}</span></div>`;
-        if (selected.imageUrl) {
-          readerHtml += renderCodexIllustrationHtml({
-            imageUrl: selected.imageUrl,
-            title: selected.name,
-            maskedTitle: `未知${TIER_NAMES[selected.tier] || '天象'} · 临时偷看原图`,
-            concealed: true,
-            isPeekedImage: isImagePeekedSel,
-            nameRevealed: false,
-            wrapAttrs: 'data-aw-cx-img-wrap="1"',
-            imgAttrs: 'data-aw-cx-img="1"'
-          });
+      const isSharedNow = activeShareName === selected.name;
+      const shareBtnHtml = isUnl
+        ? `<button type="button" class="aw-chip ${isSharedNow ? 'aw-chip--on' : ''}" data-aw-codex-share-story="1"${pureChassis ? ' disabled aria-disabled="true"' : ''} title="${pureChassis ? '纯底盘模式开启中：不可写入故事正文' : (isSharedNow ? '点击撤回本回合对故事正文的同步' : '把本条天象已知信息同步给当前回合故事正文')}">${isSharedNow ? '已同步正文' : '告诉正文'}</button>`
+        : '';
+
+      let titleHtml;
+      if (isUnl || UI.codexBrowseAll) {
+        const canRetractTitle = isManualEntry && !isNaturalEnc && !UI.codexBrowseAll && fragmentMode === 'story';
+        titleHtml = canRetractTitle
+          ? `<div class="aw-card-title" data-aw-weather-title="unlocked">${renderWeatherIcon(selected.iconKey, UI.iconMode, 18)}<button type="button" class="aw-creature-fragment aw-creature-fragment--manual aw-creature-title-btn" data-aw-weather-title-mask="1" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="manual" aria-pressed="true" title="已手动点亮收录 · 点击撤回并盖回遮罩">${esc(selected.name)}</button></div>`
+          : `<div class="aw-card-title" data-aw-weather-title="${UI.codexBrowseAll && !isUnl ? 'browse' : 'unlocked'}">${renderWeatherIcon(selected.iconKey, UI.iconMode, 18)}<span>${esc(selected.name)}</span></div>`;
+      } else if (isTitlePeeked) {
+        titleHtml = `<div class="aw-card-title" data-aw-weather-title="peek">${renderWeatherIcon(selected.iconKey, UI.iconMode, 18)}<button type="button" class="aw-creature-fragment aw-creature-fragment--peek aw-creature-title-btn" data-aw-weather-title-mask="1" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="peek" aria-pressed="true" title="仅临时偷看 · 点击盖回遮罩">${esc(selected.name)}</button></div>`;
+      } else {
+        titleHtml = `<div class="aw-card-title">${renderWeatherIcon('cloudy', UI.iconMode, 18)}<button type="button" class="aw-creature-fragment aw-creature-title-mask" data-aw-weather-title-mask="1" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="hidden" aria-pressed="false" aria-label="未知${esc(TIER_NAMES[selected.tier] || '天象')}真名：${fragmentMode === 'story' ? '点亮并记入图鉴' : '临时偷看真名'}" title="${fragmentMode === 'story' ? '点击点亮真名并记入图鉴（告诉故事正文）' : '点击临时翻开真名偷看一眼'}"><span class="aw-creature-mask" aria-hidden="true"></span></button><span class="aw-note-muted" style="font-size:12px">??? · 未知${esc(TIER_NAMES[selected.tier] || '天象')}</span></div>`;
+      }
+
+      const chipRowHtml = `<div class="aw-chip-row"><span class="aw-tag-pill">${esc(TIER_NAMES[selected.tier] || selected.tier)}</span><span class="aw-tag-pill">${isUnl ? '已收录' : '未收录'}</span>${shareBtnHtml}${editBtnHtml}${weightGroupHtml}</div>`;
+
+      const imgHtml = selected.imageUrl
+        ? renderCodexIllustrationHtml({
+          imageUrl: selected.imageUrl,
+          title: selected.name,
+          maskedTitle: `未知${TIER_NAMES[selected.tier] || '天象'} · 临时偷看原图`,
+          concealed: !showTrueVisual,
+          isPeekedImage: isImagePeekedSel,
+          nameRevealed: showTrueTitle,
+          wrapAttrs: 'data-aw-cx-img-wrap="1"',
+          imgAttrs: 'data-aw-cx-img="1"'
+        })
+        : '';
+
+      if (isNaturalEnc || UI.codexBrowseAll || isFullPeeked || (isUnl && !hasManualFields)) {
+        readerHtml += titleHtml;
+        readerHtml += chipRowHtml;
+        if (isFullPeeked) {
+          readerHtml += renderEntryPeekBannerHtml({ pureChassis });
+        } else if (isUnl) {
+          readerHtml += `<div class="aw-note-muted" style="margin-top:4px">首次收录：${esc(unl.firstAt || '本存档')} · ${esc(unl.region || '阿斯塔利亚')}</div>`;
         }
+        readerHtml += imgHtml;
+        readerHtml += radarHtml;
+        readerHtml += `<div class="aw-note-muted" style="margin-top:6px">收录范围：${esc(regionHint)} ｜ 时令窗口：${esc(monthHint)}</div>`;
+        readerHtml += formatLoreSections(selected.content, selected.name, selected.summary, UI.codexTheme, selected);
+      } else {
+        readerHtml += titleHtml;
+        readerHtml += chipRowHtml;
+        if (hasPartialPeek) {
+          readerHtml += renderEntryPeekBannerHtml({ pureChassis });
+        }
+        readerHtml += imgHtml;
         readerHtml += radarHtml;
         readerHtml += `<div class="aw-lore-meta">
           <div><span class="aw-lore-chip">出没大区</span><span>${esc(regionHint)}</span></div>
           <div><span class="aw-lore-chip">时令窗口</span><span>${esc(monthHint)}</span></div>
         </div>`;
-        readerHtml += `<div class="aw-lore-hook"><div class="aw-lore-lbl">探索提示</div><div class="aw-lore-txt">在对应地带满足气象与时令条件、或身处高概率感应区即可自然点亮并收录本条目；可在下方选择「偷偷看」临时查阅、「记入图鉴 / 告诉正文」永久录入，也可点右上「隐藏」切至「全览」直接查阅。</div>${renderEntryMaskDualActionsHtml({ pureChassis })}</div>`;
-      } else {
-        const isSharedNow = activeShareName === selected.name;
-        const shareBtnHtml = unl
-          ? `<button type="button" class="aw-chip ${isSharedNow ? 'aw-chip--on' : ''}" data-aw-codex-share-story="1"${pureChassis ? ' disabled aria-disabled="true"' : ''} title="${pureChassis ? '纯底盘模式开启中：不可写入故事正文' : (isSharedNow ? '点击撤回本回合对故事正文的同步' : '把本条天象已知信息同步给当前回合故事正文')}">${isSharedNow ? '✓ 本轮已同步正文' : '📣 告诉正文'}</button>`
-          : '';
-        readerHtml += `<div class="aw-card-title">${renderWeatherIcon(selected.iconKey, UI.iconMode, 18)}<span>${esc(selected.name)}</span><span class="aw-tag-pill">${esc(TIER_NAMES[selected.tier] || selected.tier)}</span><span style="margin-left:auto;display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">${shareBtnHtml}${editBtnHtml}${weightGroupHtml}</span></div>`;
-        if (isPeekedSel) {
-          readerHtml += renderEntryPeekBannerHtml({ pureChassis });
-        } else if (unl) {
-          readerHtml += `<div class="aw-note-muted" style="margin-top:4px">★ 首次收录：${esc(unl.firstAt || '本存档')} · ${esc(unl.region || '阿斯塔利亚')}</div>`;
-        } else if (cand) {
-          const candRecordBtn = !UI.codexBrowseAll
-            ? `<div style="margin-top:6px"><button type="button" class="aw-chip aw-chip--on" data-aw-codex-story-unlock="1"${pureChassis ? ' disabled aria-disabled="true"' : ''} title="${pureChassis ? '纯底盘模式开启中：不可写入图鉴或故事正文' : '将该条目正式录入图鉴，并同步给当前回合故事正文'}">📖 记入图鉴 / 告诉正文</button></div>`
-            : '';
-          readerHtml += `<div class="aw-special-box" style="margin-top:6px"><b>${cand.isHighProb ? '◎ 高概率感应就绪' : '◌ 当前地区可触发'}</b>：此刻在「${esc(curReg.shortName)}」的数学触发概率约为 <b>${cand.probPct}%</b>${cand.isChased ? '（✦ 含你的主动寻象共鸣加成）' : ''}。${candRecordBtn}</div>`;
-        }
-        readerHtml += radarHtml;
-        readerHtml += `<div class="aw-note-muted" style="margin-top:6px">收录范围：${esc(regionHint)} ｜ 时令窗口：${esc(monthHint)}</div>`;
-        if (selected.imageUrl) {
-          readerHtml += renderCodexIllustrationHtml({
-            imageUrl: selected.imageUrl,
-            title: selected.name,
-            maskedTitle: `未知${TIER_NAMES[selected.tier] || '天象'} · 临时偷看原图`,
-            concealed: false,
-            isPeekedImage: false,
-            nameRevealed: true,
-            wrapAttrs: 'data-aw-cx-img-wrap="1"',
-            imgAttrs: 'data-aw-cx-img="1"'
-          });
-        }
-        readerHtml += formatLoreSections(selected.content, selected.name, selected.summary, UI.codexTheme, selected);
+        readerHtml += formatLoreFragmentSections(selected.content, selected.name, selected.summary, UI.codexTheme, {
+          domain: 'weather',
+          entry: selected,
+          mode: fragmentMode,
+          canReveal: !pureChassis || fragmentMode === 'peek',
+          manual: manualMap,
+          encounter: false,
+          peek: UI.weatherPeekFields,
+          browseAll: false
+        });
+        readerHtml += `<div class="aw-lore-hook"><div class="aw-lore-lbl">探索提示</div><div class="aw-lore-txt">在对应地带满足气象与时令条件、或身处高概率感应区即可自然点亮并收录本条目；可点击上方各分节按需翻开，或在下方选择「偷偷看」临时查阅、「记入图鉴 / 告诉正文」永久录入，也可点右上「隐藏」切至「全览」直接查阅。</div>${renderEntryMaskDualActionsHtml({ pureChassis })}</div>`;
       }
     }
 
@@ -25322,19 +25867,35 @@ function createWeatherCodexPage(ctx) {
       readerHtml,
       dirCfg: {
         items: dirItems,
+        headerSlotHtml: poolBannerHtml,
         pickAttrName: 'data-aw-cx-pick',
         emptyText: '当前筛选条件下暂无天象条目（未启用/灰灯条目会自动隐去）。',
+        isLocked: () => Boolean(UI.codexConfirmDialog),
         onSelect: name => {
           const nextName = name || '';
           if (nextName !== UI.codexSelectedName) {
-            UI.weatherPeekEntryName = '';
-            UI.weatherPeekImageName = '';
+            clearWeatherPeekState(UI);
           }
           UI.codexSelectedName = nextName;
           triggerRender(true);
         }
       }
     });
+
+    const recordSelectedToStory = () => {
+      if (!selected || readPureChassisGuard(opts)) return;
+      const regNames = (selected.regionIds || []).map(id => (REGION_BY_ID[id] && REGION_BY_ID[id].shortName) || id);
+      const regText = regNames.length >= 13 ? '全大陆广域' : (regNames.slice(0, 5).join('、') || '阿斯塔利亚');
+      unlockAndShareCodexEntry(UI, opts, {
+        domain: 'weather',
+        id: selected.name,
+        name: selected.name,
+        region: regText,
+        tier: selected.tier || '',
+        groupName: `世界天象 · ${TIER_NAMES[selected.tier] || '天象'}`,
+        noteText: selected.summary || selected.content || ''
+      });
+    };
 
     if (selected) {
       bindDetailEditEntryAction(readerDiv, c, {
@@ -25348,6 +25909,7 @@ function createWeatherCodexPage(ctx) {
         normalAttr: 'data-aw-cx-norm',
         upAttr: 'data-aw-cx-chase',
         muteAttr: 'data-aw-cx-mute',
+        isLocked: () => Boolean(UI.codexConfirmDialog),
         onModeChange: (mode, nm) => {
           if (!nm) return;
           if (api?.pool?.setItemMode) {
@@ -25401,10 +25963,78 @@ function createWeatherCodexPage(ctx) {
       });
     }
 
+    const resetEntryBtn = readerDiv.querySelector('[data-aw-weather-fragment-reset="entry"]');
+    if (resetEntryBtn && selected) {
+      resetEntryBtn.onclick = ev => {
+        ev.stopPropagation();
+        if (UI.codexConfirmDialog || resetEntryBtn.disabled || resetEntryBtn.hasAttribute?.('disabled')) return;
+        revokeCodexManualEntries(UI, opts, 'weather', selected.name);
+        triggerRender(true);
+      };
+    }
+
+    const titleMaskBtn = readerDiv.querySelector('[data-aw-weather-title-mask]');
+    if (titleMaskBtn && selected) {
+      titleMaskBtn.onclick = ev => {
+        ev.stopPropagation();
+        if (UI.codexConfirmDialog) return;
+        if (fragmentMode === 'story') {
+          if (readPureChassisGuard(opts)) return;
+          const isCurrentlyManual = Boolean(UI.weatherManualUnlocked && UI.weatherManualUnlocked[selected.name]);
+          if (isCurrentlyManual) {
+            revokeCodexManualEntries(UI, opts, 'weather', selected.name);
+          } else {
+            recordSelectedToStory();
+          }
+          triggerRender(true);
+        } else {
+          if (UI.weatherPeekFields.has('__title__')) {
+            UI.weatherPeekFields.delete('__title__');
+          } else {
+            UI.weatherPeekFields.add('__title__');
+          }
+          triggerRender(true);
+        }
+      };
+    }
+
+    readerDiv.querySelectorAll('[data-aw-codex-fragment]').forEach(btn => {
+      if (String(btn.tagName || '').toLowerCase() !== 'button') return;
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        if (UI.codexConfirmDialog || !selected) return;
+        const key = btn.getAttribute('data-aw-codex-fragment');
+        if (!key) return;
+        if (fragmentMode === 'story') {
+          if (readPureChassisGuard(opts)) return;
+          if (!UI.weatherManualLights[selected.name]) UI.weatherManualLights[selected.name] = {};
+          const curMap = UI.weatherManualLights[selected.name];
+          if (curMap[key]) {
+            delete curMap[key];
+            if (Object.keys(curMap).length === 0) {
+              revokeCodexManualEntries(UI, opts, 'weather', selected.name);
+            }
+          } else {
+            curMap[key] = true;
+            recordSelectedToStory();
+          }
+          triggerRender(true);
+        } else {
+          if (UI.weatherPeekFields.has(key)) {
+            UI.weatherPeekFields.delete(key);
+          } else {
+            UI.weatherPeekFields.add(key);
+          }
+          triggerRender(true);
+        }
+      };
+    });
+
     const radarTogBtn = readerDiv.querySelector('[data-aw-cx-radartog]') || readerDiv.querySelector('[data-aw-radar-toggle]');
     if (radarTogBtn) {
       radarTogBtn.onclick = ev => {
         ev.stopPropagation();
+        if (UI.codexConfirmDialog) return;
         UI.codexRadarExpanded = !UI.codexRadarExpanded;
         triggerRender(true);
       };
@@ -25414,7 +26044,12 @@ function createWeatherCodexPage(ctx) {
     if (peekBtn && selected) {
       peekBtn.onclick = ev => {
         ev.stopPropagation();
+        if (UI.codexConfirmDialog) return;
         UI.weatherPeekEntryName = selected.name;
+        UI.weatherPeekFields.add('__all__');
+        UI.weatherPeekFields.add('__title__');
+        extractLoreFragmentList(selected.content, selected.name, selected.summary, selected)
+          .forEach(f => UI.weatherPeekFields.add(f.key));
         triggerRender(true);
       };
     }
@@ -25422,8 +26057,8 @@ function createWeatherCodexPage(ctx) {
     if (rehideBtn && selected) {
       rehideBtn.onclick = ev => {
         ev.stopPropagation();
-        UI.weatherPeekEntryName = '';
-        UI.weatherPeekImageName = '';
+        if (UI.codexConfirmDialog) return;
+        clearWeatherPeekState(UI);
         triggerRender(true);
       };
     }
@@ -25432,18 +26067,8 @@ function createWeatherCodexPage(ctx) {
       storyUnlockBtns.forEach(btn => {
         btn.onclick = ev => {
           ev.stopPropagation();
-          if (readPureChassisGuard(opts)) return;
-          const regNames = (selected.regionIds || []).map(id => (REGION_BY_ID[id] && REGION_BY_ID[id].shortName) || id);
-          const regText = regNames.length >= 13 ? '全大陆广域' : (regNames.slice(0, 5).join('、') || '阿斯塔利亚');
-          unlockAndShareCodexEntry(UI, opts, {
-            domain: 'weather',
-            id: selected.name,
-            name: selected.name,
-            region: regText,
-            tier: selected.tier || '',
-            groupName: `世界天象 · ${TIER_NAMES[selected.tier] || '天象'}`,
-            noteText: selected.summary || selected.content || ''
-          });
+          if (UI.codexConfirmDialog || readPureChassisGuard(opts)) return;
+          recordSelectedToStory();
           triggerRender(true);
         };
       });
@@ -25452,7 +26077,7 @@ function createWeatherCodexPage(ctx) {
     if (shareStoryBtn && selected) {
       shareStoryBtn.onclick = ev => {
         ev.stopPropagation();
-        if (readPureChassisGuard(opts)) return;
+        if (UI.codexConfirmDialog || readPureChassisGuard(opts)) return;
         const regNames = (selected.regionIds || []).map(id => (REGION_BY_ID[id] && REGION_BY_ID[id].shortName) || id);
         const regText = regNames.length >= 13 ? '全大陆广域' : (regNames.slice(0, 5).join('、') || '阿斯塔利亚');
         toggleStoryShareForUnlockedEntry(opts, {
@@ -25467,10 +26092,10 @@ function createWeatherCodexPage(ctx) {
     }
 
     if (selected && selected.imageUrl) {
-      const unlSel = unlocked[selected.name];
-      const candSel = candMap[selected.name];
-      const isPeekedSelNow = Boolean(!unlSel && !candSel && !UI.codexBrowseAll && UI.weatherPeekEntryName === selected.name);
-      const revealedNow = Boolean(unlSel || candSel || UI.codexBrowseAll || isPeekedSelNow);
+      const unlSel = Boolean(unlocked[selected.name]);
+      const isPeekedSelNow = Boolean(!unlSel && !UI.codexBrowseAll && (UI.weatherPeekEntryName === selected.name || UI.weatherPeekFields.has('__all__')));
+      const titlePeekedNow = Boolean(!unlSel && !UI.codexBrowseAll && (isPeekedSelNow || UI.weatherPeekFields.has('__title__')));
+      const revealedNow = Boolean(unlSel || UI.codexBrowseAll || isPeekedSelNow);
       bindCodexIllustrationEvents(readerDiv, {
         doc: UI.doc,
         imageUrl: selected.imageUrl,
@@ -25478,7 +26103,7 @@ function createWeatherCodexPage(ctx) {
         maskedTitle: `未知${TIER_NAMES[selected.tier] || '天象'} · 临时偷看原图`,
         subtitle: TIER_NAMES[selected.tier] || selected.tier,
         concealed: !revealedNow,
-        nameRevealed: revealedNow,
+        nameRevealed: revealedNow || titlePeekedNow,
         themeSourceEl: UI.codexModal,
         onToggleImagePeek: nextPeek => {
           UI.weatherPeekImageName = nextPeek ? selected.name : '';
@@ -25753,7 +26378,7 @@ function createCreatureCodexPage(ctx) {
     };
 
     const rows = new Map((state.rows || []).map(row => [row.entry.codexId, row]));
-    const categories = ['自然', '元素', '亚龙', '不死', '异种', '传说级', '事件总纲'];
+    const categories = ['自然', '元素', '亚龙', '不死', '异种', '魔造', '传说级', '事件总纲'];
     const badge = entry => ({ 传说级: '传说', 事件总纲: '总纲' })[entry.category] || entry.category;
     const hidden = entry => !view.browseAll && !unlocked[entry.codexId];
     const pickKeys = new Map(entries.map((entry, index) => [entry, unlocked[entry.codexId] ? entry.codexId : `unknown-${index}`]));
@@ -25880,20 +26505,7 @@ function createCreatureCodexPage(ctx) {
       { type: 'select', key: 'category', label: '大类', attrName: 'data-aw-creature-filter', value: view.category, options: [['all', '全部'], ...categories.map(category => [category, category])] },
       { type: 'select', key: 'level', label: '生命层级', attrName: 'data-aw-creature-filter', value: view.level, options: [['all', '全部'], ...[1, 2, 3, 4, 5, 6].map(level => [String(level), `${level} 级`])] },
       { type: 'select', key: 'status', label: '收录状态', attrName: 'data-aw-creature-filter', value: view.status, options: [['all', '全部'], ['unlocked', '已收录'], ['locked', '未收录']] },
-      { type: 'raw', html: '<span class="aw-note-muted" style="font-size:10.5px;margin-left:2px">生态频度</span>' },
-      ...['all', ...rarityTiers].map(tier => ({
-        id: `rarity-${tier}`,
-        label: tier === 'all' ? '全部' : tier,
-        active: curRarityFilter === tier,
-        ariaPressed: curRarityFilter === tier,
-        attrName: 'data-aw-creature-rarity-filter',
-        attrValue: tier,
-        onClick: () => {
-          if (UI.creatureCodex.confirmDialog) return;
-          view.rarity = (tier === 'all' || curRarityFilter === tier) ? 'all' : tier;
-          triggerRender(true);
-        }
-      }))
+      { type: 'select', key: 'rarity', label: '生态频度', attrName: 'data-aw-creature-filter', value: curRarityFilter, options: [['all', '全部'], ...rarityTiers.map(tier => [tier, tier])] }
     ];
     if (canBatchFeed) {
       filterControls.push({
@@ -26281,6 +26893,9 @@ function createCreatureCodexPage(ctx) {
 
 // ---- ui/pages/phenologyCodexPage.js ----
 const DEFAULT_PHENO_VOLUMES = ['自然', '生态', '人文社会'];
+const PHENOLOGY_EMPTY_WEIGHT_FALLBACK = 2.2;
+const PHENO_DOWN_WEIGHT_MULT = 0.04;
+const PHENO_UP_WEIGHT_MULT = 4;
 
 function createPhenologyCodexPage(ctx) {
   const baseCtx = ctx || {};
@@ -26370,6 +26985,12 @@ function createPhenologyCodexPage(ctx) {
     2: '秋季',
     3: '冬季'
   };
+
+  function formatEncounterPercent(fraction) {
+    const f = Number.isFinite(Number(fraction)) ? Math.max(0, Number(fraction)) : 0;
+    const pct = f * 100;
+    return `${pct > 0 && pct < 0.01 ? '<0.01' : Number(pct.toFixed(2))}%`;
+  }
 
   function isUnmappedAsciiToken(raw) {
     const s = String(raw == null ? '' : raw).trim();
@@ -26519,12 +27140,12 @@ function createPhenologyCodexPage(ctx) {
     const modeLabel = GATE_MODE_LABELS[rawMode] || '';
 
     const parts = [];
-    parts.push(`🛡 动态安全度 ${hasS ? Math.round(Number(rawS)) : '—'}`);
+    parts.push(`动态安全度 ${hasS ? Math.round(Number(rawS)) : '—'}`);
     if (hasE) parts.push(`基线 ${Math.round(Number(rawE))}`);
     if (modeLabel) parts.push(modeLabel);
     const provisional = Boolean((snap && snap.timeProvisional === true) || (view && view.timeProvisional === true));
     const provisionalHtml = provisional
-      ? ' <span class="aw-tag-pill" data-aw-pheno-time-provisional="1" title="开局参考时间（待正文或变量锚定后转为确定时间）">⏳ 参考时间</span>'
+      ? ' <span class="aw-tag-pill" data-aw-pheno-time-provisional="1" title="开局参考时间（待正文或变量锚定后转为确定时间）">参考时间</span>'
       : '';
     return `<span class="aw-tag-pill" data-aw-pheno-safety-monitor="1">${esc(parts.join(' · '))}</span>${provisionalHtml}`;
   }
@@ -26821,31 +27442,38 @@ function createPhenologyCodexPage(ctx) {
 
   function collectUnlockedPhenologyMap(UI, opts, result) {
     const map = {};
-    const mergeObj = src => {
+    const revoked = (UI && UI.phenologyRevokedManual) || {};
+    const mergeObj = (src, allowRevokeFilter) => {
       if (!src) return;
+      const checkAndSet = k => {
+        if (!k) return;
+        const s = String(k);
+        if (allowRevokeFilter && (revoked[s] || revoked[s.replace(/^phenology:/, '')])) return;
+        map[s] = true;
+      };
       if (Array.isArray(src)) {
-        src.forEach(k => { if (k) map[String(k)] = true; });
+        src.forEach(checkAndSet);
       } else if (src instanceof Set) {
-        src.forEach(k => { if (k) map[String(k)] = true; });
+        src.forEach(checkAndSet);
       } else if (typeof src === 'object') {
-        Object.keys(src).forEach(k => { if (src[k]) map[k] = src[k]; });
+        Object.keys(src).forEach(k => { if (src[k]) checkAndSet(k); });
       }
     };
     try {
       const prog = opts.api?.codex?.getDomainProgress ? opts.api.codex.getDomainProgress('phenology') : null;
-      if (prog) mergeObj(prog.unlocked || prog.seen || prog.items);
+      if (prog) mergeObj(prog.unlocked || prog.seen || prog.items, true);
     } catch (e) { /* ignore */ }
     try {
       const wxCodex = opts.api?.codex?.getDomainCodex
         ? opts.api.codex.getDomainCodex('weather')
         : (typeof opts.getCodex === 'function' ? opts.getCodex() : null);
-      if (wxCodex && wxCodex.unlocked) mergeObj(wxCodex.unlocked);
+      if (wxCodex && wxCodex.unlocked) mergeObj(wxCodex.unlocked, true);
     } catch (e) { /* ignore */ }
     if (result) {
-      mergeObj(result.unlocked);
-      if (result.journalState) mergeObj(result.journalState.unlocked);
+      mergeObj(result.unlocked, true);
+      if (result.journalState) mergeObj(result.journalState.unlocked, true);
     }
-    mergeObj(UI.phenologyUnlocked);
+    mergeObj(UI && UI.phenologyUnlocked, false);
     return map;
   }
 
@@ -26858,6 +27486,16 @@ function createPhenologyCodexPage(ctx) {
     return m ? cleanIllustrationUrl(m[1]) : '';
   }
 
+  function isEntryNaturalEncountered(entry, unlockedMap, pickedEntry, result, UI) {
+    if (!entry) return false;
+    if (entry.unlocked || entry.seen) return true;
+    if (pickedEntry && (pickedEntry.id === entry.id || pickedEntry.name === entry.name)) return true;
+    if (resolveEntryCooldown(entry, result) > 0) return true;
+    const isManualOnly = Boolean(UI && UI.phenologyUnlocked && (UI.phenologyUnlocked[entry.id] || UI.phenologyUnlocked[entry.name]));
+    if (!isManualOnly && unlockedMap && (unlockedMap[entry.id] || unlockedMap[entry.name])) return true;
+    return false;
+  }
+
   function isEntryEncountered(entry, unlockedMap, pickedEntry, result) {
     if (!entry) return false;
     if (entry.unlocked || entry.seen) return true;
@@ -26867,10 +27505,117 @@ function createPhenologyCodexPage(ctx) {
     return false;
   }
 
+  function computePhenologyPoolProbabilities(allEntries, result, curLoc, geo, opts, unlockedMap) {
+    const probMap = Object.create(null);
+    const eligibleSource = Array.isArray(result && result.eligible)
+      ? result.eligible
+      : (allEntries || []).filter(entry =>
+        entry
+        && Boolean(entry.active)
+        && resolveEntryCooldown(entry, result) <= 0
+        && isEntryMatchCurrentLocation(entry, curLoc, geo, result)
+      );
+
+    const eligibleIds = new Set(eligibleSource.map(e => e && (e.id || e.name)).filter(Boolean));
+    const poolApi = opts && opts.api && opts.api.pool;
+    const globalPol = (poolApi && typeof poolApi.getGlobalPolicy === 'function')
+      ? poolApi.getGlobalPolicy('phenology')
+      : null;
+    const globalMode = globalPol && globalPol.unlockedMode;
+
+    const poolRows = [];
+    for (const entry of (allEntries || [])) {
+      if (!entry) continue;
+      const key = String(entry.id || entry.name || '');
+      if (!eligibleIds.has(key) && !eligibleSource.includes(entry)) {
+        probMap[key] = 0;
+        continue;
+      }
+      const itemPol = (poolApi && typeof poolApi.getItemPolicy === 'function')
+        ? poolApi.getItemPolicy('phenology', key)
+        : { mode: 'normal', muted: false };
+      if (itemPol && itemPol.muted) {
+        probMap[key] = 0;
+        continue;
+      }
+      const mode = itemPol && itemPol.mode;
+      let mult = (mode === 'down' || mode === 'downweight')
+        ? PHENO_DOWN_WEIGHT_MULT
+        : ((mode === 'up' || mode === 'upweight') ? PHENO_UP_WEIGHT_MULT : 1);
+      const isUnl = Boolean(unlockedMap && (unlockedMap[entry.id] || unlockedMap[entry.name]));
+      if (isUnl && globalMode === 'mute') mult = 0;
+      else if (isUnl && globalMode === 'downweight') mult *= PHENO_DOWN_WEIGHT_MULT;
+
+      const baseW = Math.max(0, Number(entry.baseWeight ?? (entry.rule && entry.rule.weight) ?? 1));
+      const weight = Math.max(0, baseW * mult);
+      if (weight > 0) {
+        poolRows.push({ key, weight });
+      } else {
+        probMap[key] = 0;
+      }
+    }
+
+    const sumWeight = poolRows.reduce((s, r) => s + r.weight, 0);
+    const denom = sumWeight + PHENOLOGY_EMPTY_WEIGHT_FALLBACK;
+    poolRows.forEach(r => {
+      probMap[r.key] = sumWeight > 0 ? (r.weight / denom) : 0;
+    });
+
+    const poolProbFraction = sumWeight > 0 ? (sumWeight / denom) : 0;
+    return {
+      probMap,
+      poolProbFraction,
+      passCount: poolRows.length
+    };
+  }
+
+  function formatPhenologyPoolExplanation(allEntries, poolStats, curLoc, pureChassis) {
+    if (!Array.isArray(allEntries) || allEntries.length === 0) {
+      return '本区触发概率 0% · 随机池数量：0（未启用现象世界书）';
+    }
+    if (pureChassis) {
+      return '本区触发概率 0% · 随机池数量：0（纯底盘留白模式）';
+    }
+    if (curLoc && curLoc.sanctuary && poolStats.passCount === 0) {
+      return '本区触发概率 0% · 结界庇护（非良性现象不刷新）';
+    }
+    if (poolStats.passCount === 0) {
+      return '本区触发概率 0% · 随机池数量：0（当前区域与五槽无达标候选）';
+    }
+    return `本区触发概率 ${formatEncounterPercent(poolStats.poolProbFraction)} · 随机池数量：${poolStats.passCount}（以下按概率抽取）`;
+  }
+
+  function hasAnyPhenologyManualRecord(UI) {
+    if (!UI) return false;
+    if (UI.phenologyUnlocked && Object.keys(UI.phenologyUnlocked).length > 0) return true;
+    if (UI.phenologyManualLights) {
+      return Object.values(UI.phenologyManualLights).some(m => m && Object.keys(m).length > 0);
+    }
+    return false;
+  }
+
+  function clearPhenologyPeekState(UI, pageState) {
+    if (UI) {
+      UI.phenologyPeekEntryId = '';
+      UI.phenologyPeekImageId = '';
+      if (UI.phenologyPeekFields && typeof UI.phenologyPeekFields.clear === 'function') {
+        UI.phenologyPeekFields.clear();
+      }
+    }
+    if (pageState) {
+      pageState.peekEntryId = '';
+      pageState.peekImageEntryId = '';
+      if (pageState.peekFields && typeof pageState.peekFields.clear === 'function') {
+        pageState.peekFields.clear();
+      }
+    }
+  }
+
   function renderPhenologyCodexPage(liveCtx, shell, pageState, extraOpts) {
     const c = liveCtx || baseCtx;
     const UI = c.UI || {};
     const opts = c.opts || {};
+    const domainChanged = Boolean(extraOpts && extraOpts.domainChanged);
     const result = (extraOpts && extraOpts.phenologyState)
       || (opts.api?.domains?.getEvaluatedState ? opts.api.domains.getEvaluatedState('phenology') : null)
       || (typeof opts.getPhenology === 'function' ? opts.getPhenology() : null)
@@ -26902,12 +27647,28 @@ function createPhenologyCodexPage(ctx) {
           : (typeof opts.getCodex === 'function' ? opts.getCodex() : null);
         if (wxCodex && wxCodex.unlocked && Object.keys(wxCodex.unlocked).length > 0) {
           UI.phenologyUnlocked = {};
+          UI.phenologyManualLights = {};
+          UI.phenologyRevokedManual = {};
         }
       } catch (e) { /* ignore */ }
+      clearPhenologyPeekState(UI, pageState);
+      dismissCodexConfirmDialog(UI);
     }
     UI._phenologyManualChatRev = chatRev;
+
+    if (!UI.phenologyPeekFields || typeof UI.phenologyPeekFields.has !== 'function') {
+      UI.phenologyPeekFields = new Set();
+    }
+    if (!UI.phenologyManualLights || typeof UI.phenologyManualLights !== 'object') {
+      UI.phenologyManualLights = {};
+    }
+    if (!UI.phenologyRevokedManual || typeof UI.phenologyRevokedManual !== 'object') {
+      UI.phenologyRevokedManual = {};
+    }
+
     const unlockedMap = collectUnlockedPhenologyMap(UI, opts, result);
     const pureChassis = readPureChassisGuard(opts);
+    const fragmentMode = (!pureChassis && UI.phenologyFragmentMode === 'story') ? 'story' : 'peek';
     const activeShareName = readActiveMemoShareName(opts);
 
     const browseAll = (pageState && pageState.browseAll !== undefined)
@@ -26916,6 +27677,8 @@ function createPhenologyCodexPage(ctx) {
     const gaugesExpanded = (pageState && pageState.gaugesExpanded !== undefined)
       ? Boolean(pageState.gaugesExpanded)
       : Boolean(UI.phenologyGaugesExpanded);
+
+    const poolStats = computePhenologyPoolProbabilities(allEntries, result, curLoc, geo, opts, unlockedMap);
 
     const volumeSet = new Set(DEFAULT_PHENO_VOLUMES);
     allEntries.forEach(e => {
@@ -26980,6 +27743,11 @@ function createPhenologyCodexPage(ctx) {
 
     const selected = entries.find(entry => entry.id === UI.phenologySelectedId || entry.name === UI.phenologySelectedId) || entries[0];
     const selectedIdentity = selected ? String(selected.id || selected.name || '') : '';
+    if (UI._phenologyLastSelectedId && (!selected || UI._phenologyLastSelectedId !== selectedIdentity)) {
+      clearPhenologyPeekState(UI, pageState);
+    }
+    UI._phenologyLastSelectedId = selectedIdentity;
+
     const curPeekId = String((pageState && pageState.peekEntryId) || UI.phenologyPeekEntryId || '');
     const curPeekImgId = String((pageState && pageState.peekImageEntryId) || UI.phenologyPeekImageId || '');
     if (curPeekId && (!selected || curPeekId !== selectedIdentity)) {
@@ -27001,21 +27769,79 @@ function createPhenologyCodexPage(ctx) {
     const safetyMonitorHtml = formatSafetyMonitorPillHtml(view, snap);
 
     if (shell.headDiv) {
-      const maskToggleHtml = `<button type="button" class="aw-chip ${browseAll ? 'aw-chip--on' : ''}" data-aw-pheno-cx="toggle-mask" data-aw-cx="toggle-all" aria-pressed="${browseAll ? 'true' : 'false'}" title="隐藏：未遭遇现象以探索遮罩展示线索；全览：直接查阅全部现象档案">${browseAll ? '全览' : '隐藏'}</button>`;
+      const pageActionsHtml = `<span class="aw-creature-fragment-controls" role="group" aria-label="图鉴遮罩模式">
+          <button type="button" class="aw-chip${fragmentMode === 'story' ? ' aw-chip--on' : ''}" data-aw-pheno-fragment-mode="story" data-aw-codex-fragment-mode="story" aria-pressed="${fragmentMode === 'story'}"${pureChassis ? ' disabled aria-disabled="true"' : ''} title="${pureChassis ? '纯底盘模式开启中：不可写入图鉴或故事正文' : '将手动翻开的条目与字段写入记录并喂给故事正文'}">告诉正文</button>
+          <button type="button" class="aw-chip${fragmentMode === 'peek' ? ' aw-chip--on' : ''}" data-aw-pheno-fragment-mode="peek" data-aw-codex-fragment-mode="peek" aria-pressed="${fragmentMode === 'peek'}" title="仅在本地临时翻开遮罩查看，不写入聊天变量或故事正文">偷偷看</button>
+        </span>
+        <button type="button" class="aw-chip" data-aw-pheno-fragment-reset="all" data-aw-codex-fragment-reset="all" title="清除全部手动字段点亮与临时偷看；保留剧情遭遇收录，移除仅手动点亮的条目">全部重置</button>
+        <button type="button" class="aw-chip ${browseAll ? 'aw-chip--on' : ''}" data-aw-pheno-cx="toggle-mask" data-aw-cx="toggle-all" data-aw-pheno-explore="1" aria-pressed="${browseAll ? 'true' : 'false'}" title="隐藏：未遭遇现象以探索遮罩展示线索；全览：直接查阅全部现象档案">${browseAll ? '全览' : '隐藏'}</button>`;
+
       const updatedHead = updateWorkbenchShellHeader(shell, {
         ctx: c,
         domainId: 'phenology',
-        headKey: `pheno|${browseAll}|${active.length}|${encounteredCount}|${allEntries.length}|${safetyMonitorHtml}|${Boolean(UI.codexDevOpen)}|${UI.codexTheme || 'journal'}`,
+        headKey: `pheno|${browseAll}|${fragmentMode}|${pureChassis}|${active.length}|${encounteredCount}|${allEntries.length}|${safetyMonitorHtml}|${Boolean(UI.codexDevOpen)}|${UI.codexTheme || 'journal'}`,
+        force: domainChanged,
         sharedActions: true,
-        titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 Demo <span class="aw-note-muted">现象</span> <span class="aw-tag-pill" data-aw-pheno-progress="1">已探索 ${encounteredCount}/${allEntries.length}</span> <span class="aw-tag-pill">${active.length ? `当前激活现象 ${active.length}` : '现象蓄压五槽'}</span> ${safetyMonitorHtml}</div>`,
-        pageActionsHtml: maskToggleHtml,
+        closeAriaLabel: '关闭现象图鉴',
+        actionsWrapClass: 'aw-creature-fragment-controls',
+        isLocked: () => Boolean(UI.codexConfirmDialog),
+        titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 Demo <span class="aw-note-muted">现象图鉴</span> <span class="aw-tag-pill" data-aw-pheno-progress="1">已收录 ${encounteredCount}/${allEntries.length}</span><span style="display:none" aria-hidden="true">${safetyMonitorHtml}</span></div>`,
+        pageActionsHtml,
         onRender: triggerRender
       });
+
       if (updatedHead && shell.headDiv) {
+        shell.headDiv.querySelectorAll('[data-aw-pheno-fragment-mode]').forEach(btn => {
+          btn.onclick = ev => {
+            if (ev && ev.stopPropagation) ev.stopPropagation();
+            if (UI.codexConfirmDialog) return;
+            const next = btn.getAttribute('data-aw-pheno-fragment-mode');
+            if (next === 'story' && pureChassis) return;
+            const curMode = (!pureChassis && UI.phenologyFragmentMode === 'story') ? 'story' : 'peek';
+            const applySwitch = () => {
+              clearPhenologyPeekState(UI, pageState);
+              if (next === 'peek' && curMode === 'story') {
+                revokeCodexManualEntries(UI, opts, 'phenology');
+              }
+              UI.phenologyFragmentMode = next;
+              if (browseAll) {
+                UI.phenologyBrowseAll = false;
+                if (pageState) pageState.browseAll = false;
+              }
+              triggerRender(true);
+              shell.headDiv.querySelector(`[data-aw-pheno-fragment-mode="${next}"]`)?.focus?.({ preventScroll: true });
+            };
+            if (next === 'peek' && curMode === 'story' && hasAnyPhenologyManualRecord(UI)) {
+              openCodexConfirmDialog(UI, {
+                message: '切回偷看模式将重置本次手动喂给故事正文的遮罩进度，是否继续？',
+                acceptLabel: '清除手动点亮并切换',
+                onAccept: applySwitch,
+                focusSelector: '[data-aw-pheno-fragment-mode="peek"]'
+              });
+            } else {
+              applySwitch();
+            }
+          };
+        });
+
+        const resetAllBtn = shell.headDiv.querySelector('[data-aw-pheno-fragment-reset="all"]');
+        if (resetAllBtn) {
+          resetAllBtn.onclick = ev => {
+            if (ev && ev.stopPropagation) ev.stopPropagation();
+            if (UI.codexConfirmDialog) return;
+            revokeCodexManualEntries(UI, opts, 'phenology');
+            clearPhenologyPeekState(UI, pageState);
+            triggerRender(true);
+            shell.headDiv.querySelector('[data-aw-pheno-fragment-reset="all"]')?.focus?.({ preventScroll: true });
+          };
+        }
+
         const maskBtn = shell.headDiv.querySelector('[data-aw-pheno-cx="toggle-mask"]');
         if (maskBtn) {
           maskBtn.onclick = ev => {
             if (ev && ev.stopPropagation) ev.stopPropagation();
+            if (UI.codexConfirmDialog) return;
+            clearPhenologyPeekState(UI, pageState);
             const nextVal = !browseAll;
             UI.phenologyBrowseAll = nextVal;
             if (pageState) pageState.browseAll = nextVal;
@@ -27039,6 +27865,7 @@ function createPhenologyCodexPage(ctx) {
         attrName: 'data-aw-pheno-volume-filter',
         attrValue: vol,
         onClick: () => {
+          if (UI.codexConfirmDialog) return;
           const nextV = (vol === 'all' || activeVolume === vol) ? 'all' : vol;
           if (pageState) pageState.volume = nextV;
           UI.phenologyVolumeFilter = nextV;
@@ -27058,6 +27885,7 @@ function createPhenologyCodexPage(ctx) {
         attrName: 'data-aw-pheno-valence-filter',
         attrValue: val,
         onClick: () => {
+          if (UI.codexConfirmDialog) return;
           const nextVal = (val === 'all' || activeValence === val) ? 'all' : val;
           if (pageState) pageState.valence = nextVal;
           UI.phenologyValenceFilter = nextVal;
@@ -27068,13 +27896,14 @@ function createPhenologyCodexPage(ctx) {
 
     filterControls.push({
       id: 'only-here',
-      label: '📍 仅看当前地点',
+      label: '仅看当前地点',
       active: onlyHere,
       ariaPressed: onlyHere,
       attrName: 'data-aw-pheno-here-filter',
       attrValue: '1',
       title: '仅展示在当前所在大区/子区可发生的现象词条',
       onClick: () => {
+        if (UI.codexConfirmDialog) return;
         const nextHere = !onlyHere;
         if (pageState) pageState.onlyHere = nextHere;
         UI.phenologyOnlyHere = nextHere;
@@ -27123,12 +27952,13 @@ function createPhenologyCodexPage(ctx) {
 
     updateWorkbenchFilterBar(shell, {
       visible: true,
-      filterKey: `${ activeVolume }|${ activeValence }|${ onlyHere }|${ activeSeverity }|${ activeTrend }|${ browseAll }|${ entries.length }|${ allEntries.length }|${ volumeOptions.join(',') }`,
+      filterKey: `${activeVolume}|${activeValence}|${onlyHere}|${activeSeverity}|${activeTrend}|${browseAll}|${entries.length}|${allEntries.length}|${volumeOptions.join(',')}`,
       searchPlaceholder: '搜现象、大区、子区或城名（如挽歌堡/铁炉堡）…',
       searchValue: (pageState && pageState.search) || '',
       controls: filterControls,
       handlers: {
         selectAttr: 'data-aw-pheno-select',
+        isLocked: () => Boolean(UI.codexConfirmDialog),
         onSelectChange: (key, val) => {
           const next = val || 'all';
           if (key === 'severity') {
@@ -27143,41 +27973,44 @@ function createPhenologyCodexPage(ctx) {
       }
     });
 
+    const theme = esc(UI.codexTheme || 'journal');
+    const poolExplanation = formatPhenologyPoolExplanation(allEntries, poolStats, curLoc, pureChassis);
+    const poolBannerHtml = `<div class="aw-creature-pool-summary aw-creature-pool-summary--${theme}" data-aw-pheno-pool-summary="1" data-aw-codex-pool-summary="1">${esc(poolExplanation)}</div>`;
+
     const pickTokenMap = Object.create(null);
     const dirItems = entries.map((entry, idx) => {
-      const reqs = Array.isArray(entry.requirements) && entry.requirements.length ? entry.requirements : [];
-      const progress = reqs.length
-        ? Math.round(Math.min(1, ...reqs.map(requirement => Number(requirement.ratio) || 0)) * 100)
-        : 0;
       const catLabel = resolveValenceLabel(entry) || '现象';
       const volLabel = resolveEntryVolume(entry);
       const isPicked = Boolean(pickedEntry && (pickedEntry.id === entry.id || pickedEntry.name === entry.name));
       const cdSlots = resolveEntryCooldown(entry, result);
       const encountered = isEntryEncountered(entry, unlockedMap, pickedEntry, result);
       const entryIdentity = String(entry.id || entry.name || '');
-      const isPeekedRow = Boolean(entry === selected && !browseAll && !encountered && UI.phenologyPeekEntryId && UI.phenologyPeekEntryId === entryIdentity);
+      const isPeekedRow = Boolean(
+        entry === selected && !browseAll && !encountered && (
+          (UI.phenologyPeekEntryId && UI.phenologyPeekEntryId === entryIdentity)
+          || UI.phenologyPeekFields.has('__all__')
+          || UI.phenologyPeekFields.has('__title__')
+        )
+      );
       const revealed = Boolean(browseAll || encountered || isPeekedRow);
       const pickToken = revealed ? entry.id : `masked:${idx}`;
       pickTokenMap[pickToken] = entry.id;
 
-      let badgeText;
       let badgeState;
       if (isPicked) {
-        badgeText = '本轮命中';
         badgeState = 'picked';
       } else if (cdSlots > 0) {
-        badgeText = '冷却中';
         badgeState = 'cooldown';
       } else if (isPeekedRow) {
-        badgeText = '👁 偷看中';
         badgeState = 'peeked';
       } else if (entry.active) {
-        badgeText = '达标待抽';
         badgeState = 'active';
       } else {
-        badgeText = `蓄压 ${progress}%`;
         badgeState = 'charging';
       }
+
+      const rowProb = poolStats.probMap[entryIdentity] ?? 0;
+      const badgeText = `本区概率 ${formatEncounterPercent(rowProb)}`;
 
       const maskedTitle = `??? · 未知${volLabel || catLabel}现象`;
       return {
@@ -27247,7 +28080,7 @@ function createPhenologyCodexPage(ctx) {
         ? ' · 已达成'
         : (selectedSafetyBounds.met === false ? ' · 未达成' : '');
       const curSuffix = selectedSafetyBounds.curVal != null ? `（当前 ${selectedSafetyBounds.curVal}）` : '';
-      requirementsParts.push(`<div data-aw-pheno-req-safety="1">🛡 ${esc(selectedSafetyBounds.label)}${esc(curSuffix)}${esc(statusSuffix)}</div>`);
+      requirementsParts.push(`<div data-aw-pheno-req-safety="1">${esc(selectedSafetyBounds.label)}${esc(curSuffix)}${esc(statusSuffix)}</div>`);
     }
     const requirements = requirementsParts.join('');
 
@@ -27258,9 +28091,20 @@ function createPhenologyCodexPage(ctx) {
       detailHtml = '<div class="aw-note-muted" style="margin-top:8px">当前筛选条件下暂无匹配的现象词条。</div>';
     } else {
       const selectedEncountered = isEntryEncountered(selected, unlockedMap, pickedEntry, result);
-      const isPeekedSel = Boolean(!browseAll && !selectedEncountered && UI.phenologyPeekEntryId && UI.phenologyPeekEntryId === selectedIdentity);
-      const isImagePeekedSel = Boolean(!browseAll && !selectedEncountered && !isPeekedSel && UI.phenologyPeekImageId && UI.phenologyPeekImageId === selectedIdentity);
-      const selectedRevealed = Boolean(browseAll || selectedEncountered || isPeekedSel);
+      const isNaturalEnc = isEntryNaturalEncountered(selected, unlockedMap, pickedEntry, result, UI);
+      const manualMap = (UI.phenologyManualLights && UI.phenologyManualLights[selectedIdentity]) || {};
+      const hasManualFields = Object.keys(manualMap).length > 0;
+      const isManualEntry = Boolean(
+        (UI.phenologyUnlocked && (UI.phenologyUnlocked[selectedIdentity] || UI.phenologyUnlocked[selected.name]))
+        || hasManualFields
+      );
+
+      const isFullPeeked = Boolean(!browseAll && !selectedEncountered && ((UI.phenologyPeekEntryId && UI.phenologyPeekEntryId === selectedIdentity) || UI.phenologyPeekFields.has('__all__')));
+      const hasPartialPeek = Boolean(!browseAll && !selectedEncountered && UI.phenologyPeekFields.size > 0);
+      const isTitlePeeked = Boolean(!browseAll && !selectedEncountered && (isFullPeeked || UI.phenologyPeekFields.has('__title__')));
+      const isImagePeekedSel = Boolean(!browseAll && !selectedEncountered && !isFullPeeked && UI.phenologyPeekImageId && UI.phenologyPeekImageId === selectedIdentity);
+      const selectedRevealed = Boolean(browseAll || selectedEncountered || isFullPeeked);
+      const showTrueTitle = Boolean(selectedRevealed || isTitlePeeked);
       const selectedImgUrl = resolvePhenologyImageUrl(selected);
       const isWorldbookEntry = Boolean(selected.rule || selected.body || selected.baseWeight != null);
       const selectedVol = resolveEntryVolume(selected);
@@ -27280,7 +28124,7 @@ function createPhenologyCodexPage(ctx) {
 
       const pills = [];
       if (selectedVol) {
-        pills.push(`<span class="aw-tag-pill" data-aw-pheno-volume="1">📜 ${esc(selectedVol)}</span>`);
+        pills.push(`<span class="aw-tag-pill" data-aw-pheno-volume="1">${esc(selectedVol)}</span>`);
       }
       if (valenceText) pills.push(`<span class="aw-tag-pill">性质：${esc(valenceText)}</span>`);
       if (timingText) {
@@ -27289,8 +28133,9 @@ function createPhenologyCodexPage(ctx) {
       if (severityText) {
         pills.push(`<span class="aw-tag-pill">烈度：${esc(severityText)}</span>`);
       }
+      pills.push(`<span class="aw-tag-pill">${selectedEncountered ? '已收录' : '未收录'}</span>`);
       if (selectedSafetyBounds) {
-        pills.push(`<span class="aw-tag-pill" data-aw-pheno-safety-gate="1">🛡 ${esc(selectedSafetyBounds.label)}</span>`);
+        pills.push(`<span class="aw-tag-pill" data-aw-pheno-safety-gate="1">${esc(selectedSafetyBounds.label)}</span>`);
       }
       if (selectedRevealed) {
         const effectLabels = formatCrossTickEffectList(selected.crossTickEffects || (selected.rule && selected.rule.crossTickEffects));
@@ -27303,8 +28148,14 @@ function createPhenologyCodexPage(ctx) {
       }
       const selectedCooldown = resolveEntryCooldown(selected, result);
       if (selectedCooldown > 0) {
-        pills.push(`<span class="aw-tag-pill" data-aw-pheno-cooldown="1">⏳ 冷却余韵 · 剩 ${esc(String(selectedCooldown))} 时段</span>`);
+        pills.push(`<span class="aw-tag-pill" data-aw-pheno-cooldown="1">冷却余韵 · 剩 ${esc(String(selectedCooldown))} 时段</span>`);
       }
+
+      const canResetEntry = Boolean(isManualEntry || isFullPeeked || hasPartialPeek || isImagePeekedSel);
+      const resetTitle = canResetEntry
+        ? '清除本条目字段点亮与临时偷看；若仅手动点亮则退回未收录'
+        : '当前条目尚无手动点亮或临时偷看记录可重置';
+      const resetBtnHtml = `<button type="button" class="aw-seg-btn" data-aw-pheno-fragment-reset="entry" data-aw-codex-fragment-reset="entry"${canResetEntry ? '' : ' disabled'} title="${esc(resetTitle)}">重置</button>`;
 
       let policyHtml = '';
       if (hasPoolApi && selectedItemKey) {
@@ -27316,11 +28167,24 @@ function createPhenologyCodexPage(ctx) {
           muted: pol.muted,
           modeAttr: 'data-aw-pheno-policy-mode',
           muteAttr: 'data-aw-pheno-policy-mute',
-          ariaLabel: selectedRevealed ? `现象词条权重控制：${selected.name}` : '未知现象词条权重控制'
+          ariaLabel: showTrueTitle ? `现象词条权重控制：${selected.name}` : '未知现象词条权重控制',
+          extraHtml: resetBtnHtml
         });
+      } else {
+        policyHtml = `<span class="aw-weight-seg aw-weight-ctrl-bar" data-aw-weight-ctrl="1">${resetBtnHtml}</span>`;
       }
 
-      if (!selectedRevealed) {
+      const editBtnHtml = renderEditEntryBtnHtml(c, {
+        domain: 'phenology',
+        entryId: selected.id || selected.name
+      });
+
+      const isSharedNow = activeShareName === selected.name;
+      const shareBtnHtml = selectedEncountered
+        ? `<button type="button" class="aw-chip ${isSharedNow ? 'aw-chip--on' : ''}" data-aw-codex-share-story="1"${pureChassis ? ' disabled aria-disabled="true"' : ''} title="${pureChassis ? '纯底盘模式开启中：不可写入故事正文' : (isSharedNow ? '点击撤回本回合对故事正文的同步' : '把本条现象已知信息同步给当前回合故事正文')}">${isSharedNow ? '已同步正文' : '告诉正文'}</button>`
+        : '';
+
+      if (!isNaturalEnc && !browseAll && !isFullPeeked && !(selectedEncountered && !hasManualFields)) {
         const maskedTitle = `??? · 未知${selectedVol || valenceText || ''}现象`;
         const regionHint = formatEntryRegionHint(selected, geo);
         const seasonHint = formatEntrySeasonHint(selected);
@@ -27335,7 +28199,7 @@ function createPhenologyCodexPage(ctx) {
             </div>`
           : '';
 
-        const clueBtnHtml = `<button type="button" class="aw-chip ${clueExpanded ? 'aw-chip--on' : ''}" data-aw-pheno-clue-toggle="1">${clueExpanded ? '收起触发细则 ▴' : '🔍 查看如何触发 ▾'}</button>`;
+        const clueBtnHtml = `<button type="button" class="aw-chip ${clueExpanded ? 'aw-chip--on' : ''}" data-aw-pheno-clue-toggle="1">${clueExpanded ? '收起触发细则 ▴' : '查看如何触发 ▾'}</button>`;
         const imgMaskedHtml = selectedImgUrl
           ? renderCodexIllustrationHtml({
             imageUrl: selectedImgUrl,
@@ -27343,17 +28207,44 @@ function createPhenologyCodexPage(ctx) {
             maskedTitle: `${maskedTitle} · 临时偷看原图`,
             concealed: true,
             isPeekedImage: isImagePeekedSel,
-            nameRevealed: false,
+            nameRevealed: showTrueTitle,
             wrapAttrs: 'data-aw-pheno-img-wrap="1"',
             imgAttrs: 'data-aw-pheno-img="1"'
           })
           : '';
 
+        const titleBarHtml = showTrueTitle
+          ? `<div class="aw-card-title" data-aw-pheno-title="${selectedEncountered ? 'manual' : 'peek'}"><button type="button" class="aw-creature-fragment aw-creature-fragment--${selectedEncountered ? 'manual' : 'peek'} aw-creature-title-btn" data-aw-pheno-title-mask="1" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="${selectedEncountered ? 'manual' : 'peek'}" aria-pressed="true" title="点击盖回遮罩">${esc(selected.name)}</button></div>`
+          : `<div class="aw-card-title"><button type="button" class="aw-creature-fragment aw-creature-title-mask" data-aw-pheno-title-mask="1" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="hidden" aria-pressed="false" aria-label="${esc(maskedTitle)}：${fragmentMode === 'story' ? '点亮并记入图鉴' : '临时偷看真名'}" title="${fragmentMode === 'story' ? '点击点亮真名并记入图鉴（告诉故事正文）' : '点击临时翻开真名偷看一眼'}"><span class="aw-creature-mask" aria-hidden="true"></span></button><span>${esc(maskedTitle)}</span></div>`;
+
+        const rawText = selected.body || selected.content || '';
+        const fragmentSectionsHtml = formatLoreFragmentSections(rawText, selected.name, selected.summary, UI.codexTheme, {
+          domain: 'phenology',
+          entry: selected,
+          mode: fragmentMode,
+          canReveal: !pureChassis || fragmentMode === 'peek',
+          manual: manualMap,
+          encounter: false,
+          peek: UI.phenologyPeekFields,
+          browseAll: false,
+          extraSections: [
+            {
+              key: 'trigger_reqs',
+              label: '五槽与触发条件',
+              style: 'aw-lore-sec',
+              icon: '◈',
+              text: `${trendClue} ｜ 地域：${regionHint} ｜ 时令：${seasonHint}`,
+              html: requirements || '<div class="aw-note-muted">无固定五槽门槛</div>'
+            }
+          ]
+        });
+
         detailHtml = `<section class="aw-lore-sec aw-phenology-detail aw-phenology-detail--masked" data-aw-phenology-detail="1" data-aw-pheno-masked="1">
           <div class="aw-card-head" style="margin-bottom:6px;display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
-            <div class="aw-card-title">${esc(maskedTitle)}</div>
-            <div style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">${policyHtml}</div>
+            ${titleBarHtml}
+            <div style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">${shareBtnHtml}${editBtnHtml}${policyHtml}</div>
           </div>
+          ${hasPartialPeek ? renderEntryPeekBannerHtml({ pureChassis }) : ''}
           <div class="aw-chip-row">${pills.join('')}</div>
           ${imgMaskedHtml}
           <div class="aw-lore-meta" data-aw-pheno-mask-hint="1">
@@ -27361,9 +28252,10 @@ function createPhenologyCodexPage(ctx) {
             <div><span class="aw-lore-chip">出没地域</span><span>${esc(regionHint)}</span></div>
             <div><span class="aw-lore-chip">趋势方向</span><span>${esc(trendClue)}（时令：${esc(seasonHint)}）</span></div>
           </div>
+          ${fragmentSectionsHtml}
           <div class="aw-lore-hook">
             <div class="aw-lore-lbl">探索提示</div>
-            <div class="aw-lore-txt">前往对应地域并在相应气候与生态趋势下历练，本条目将在故事命中后自动揭晓；也可在下方选择「偷偷看」临时查阅，或「记入图鉴 / 告诉正文」永久录入。</div>
+            <div class="aw-lore-txt">前往对应地域并在相应气候与生态趋势下历练，本条目将在故事命中后自动揭晓；可点击上方各分节按需翻开，也可在下方选择「偷偷看」临时查阅，或「记入图鉴 / 告诉正文」永久录入。</div>
             ${renderEntryMaskDualActionsHtml({ pureChassis, extraBtnsHtml: clueBtnHtml })}
           </div>
           ${expandedClueHtml}
@@ -27377,15 +28269,7 @@ function createPhenologyCodexPage(ctx) {
         const sourceNote = isWorldbookEntry
           ? ''
           : '<div class="aw-note-muted">当前为内置现象条目，挂载 [现象] 世界书后将自动切换为世界书词条池。</div>';
-        const editBtnHtml = renderEditEntryBtnHtml(c, {
-          domain: 'phenology',
-          entryId: selected.id || selected.name
-        });
-        const isSharedNow = activeShareName === selected.name;
-        const shareBtnHtml = selectedEncountered
-          ? `<button type="button" class="aw-chip ${isSharedNow ? 'aw-chip--on' : ''}" data-aw-codex-share-story="1"${pureChassis ? ' disabled aria-disabled="true"' : ''} title="${pureChassis ? '纯底盘模式开启中：不可写入故事正文' : (isSharedNow ? '点击撤回本回合对故事正文的同步' : '把本条现象已知信息同步给当前回合故事正文')}">${isSharedNow ? '✓ 本轮已同步正文' : '📣 告诉正文'}</button>`
-          : '';
-        const peekBannerHtml = isPeekedSel ? renderEntryPeekBannerHtml({ pureChassis }) : '';
+        const peekBannerHtml = isFullPeeked ? renderEntryPeekBannerHtml({ pureChassis }) : '';
         const imgRevealedHtml = selectedImgUrl
           ? renderCodexIllustrationHtml({
             imageUrl: selectedImgUrl,
@@ -27399,9 +28283,14 @@ function createPhenologyCodexPage(ctx) {
           })
           : '';
 
+        const canRetractTitle = isManualEntry && !isNaturalEnc && !browseAll && fragmentMode === 'story';
+        const unmaskedTitleHtml = canRetractTitle
+          ? `<div class="aw-card-title" data-aw-pheno-title="manual"><button type="button" class="aw-creature-fragment aw-creature-fragment--manual aw-creature-title-btn" data-aw-pheno-title-mask="1" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="manual" aria-pressed="true" title="已手动点亮收录 · 点击撤回并盖回遮罩">${esc(selected.name)}</button></div>`
+          : `<div class="aw-card-title">${esc(selected.name)}</div>`;
+
         detailHtml = `<section class="aw-lore-sec aw-phenology-detail" data-aw-phenology-detail="1">
           <div class="aw-card-head" style="margin-bottom:6px;display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
-            <div class="aw-card-title">${esc(selected.name)}</div>
+            ${unmaskedTitleHtml}
             <div style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">${shareBtnHtml}${editBtnHtml}${policyHtml}</div>
           </div>
           ${peekBannerHtml}
@@ -27414,6 +28303,25 @@ function createPhenologyCodexPage(ctx) {
       }
     }
 
+    const recordSelectedPhenologyToStory = () => {
+      if (!selected || readPureChassisGuard(opts)) return;
+      const regionHint = formatEntryRegionHint(selected, geo);
+      const selectedVol = resolveEntryVolume(selected);
+      unlockAndShareCodexEntry(UI, opts, {
+        domain: 'phenology',
+        id: selectedIdentity,
+        name: selected.name,
+        region: regionHint,
+        tier: selectedVol || resolveValenceLabel(selected) || '',
+        groupName: selectedVol ? `世界现象 · ${selectedVol}` : '世界现象',
+        noteText: selected.summary || selected.body || selected.content || ''
+      });
+      if (pageState) {
+        pageState.peekEntryId = '';
+        pageState.peekImageEntryId = '';
+      }
+    };
+
     const bindDetailActions = readerEl => {
       if (!readerEl) return;
 
@@ -27421,6 +28329,7 @@ function createPhenologyCodexPage(ctx) {
       if (gaugesTog) {
         gaugesTog.onclick = ev => {
           if (ev && ev.stopPropagation) ev.stopPropagation();
+          if (UI.codexConfirmDialog) return;
           const nextExp = !gaugesExpanded;
           UI.phenologyGaugesExpanded = nextExp;
           if (pageState) pageState.gaugesExpanded = nextExp;
@@ -27432,6 +28341,7 @@ function createPhenologyCodexPage(ctx) {
       if (clueTog && selected) {
         clueTog.onclick = ev => {
           if (ev && ev.stopPropagation) ev.stopPropagation();
+          if (UI.codexConfirmDialog) return;
           const key = selected.id || selected.name;
           if (!UI.phenologyExpandedClues) UI.phenologyExpandedClues = {};
           const next = !UI.phenologyExpandedClues[key];
@@ -27444,11 +28354,85 @@ function createPhenologyCodexPage(ctx) {
         };
       }
 
+      const resetEntryBtn = readerEl.querySelector('[data-aw-pheno-fragment-reset="entry"]');
+      if (resetEntryBtn && selected) {
+        resetEntryBtn.onclick = ev => {
+          if (ev && ev.stopPropagation) ev.stopPropagation();
+          if (UI.codexConfirmDialog || resetEntryBtn.disabled || resetEntryBtn.hasAttribute?.('disabled')) return;
+          revokeCodexManualEntries(UI, opts, 'phenology', selectedIdentity);
+          clearPhenologyPeekState(UI, pageState);
+          triggerRender(true);
+        };
+      }
+
+      const titleMaskBtn = readerEl.querySelector('[data-aw-pheno-title-mask]');
+      if (titleMaskBtn && selected) {
+        titleMaskBtn.onclick = ev => {
+          if (ev && ev.stopPropagation) ev.stopPropagation();
+          if (UI.codexConfirmDialog) return;
+          if (fragmentMode === 'story') {
+            if (readPureChassisGuard(opts)) return;
+            const isCurrentlyManual = Boolean(UI.phenologyUnlocked && (UI.phenologyUnlocked[selectedIdentity] || UI.phenologyUnlocked[selected.name]));
+            if (isCurrentlyManual) {
+              revokeCodexManualEntries(UI, opts, 'phenology', selectedIdentity);
+            } else {
+              recordSelectedPhenologyToStory();
+            }
+            triggerRender(true);
+          } else {
+            if (UI.phenologyPeekFields.has('__title__')) {
+              UI.phenologyPeekFields.delete('__title__');
+            } else {
+              UI.phenologyPeekFields.add('__title__');
+            }
+            triggerRender(true);
+          }
+        };
+      }
+
+      readerEl.querySelectorAll('[data-aw-codex-fragment]').forEach(btn => {
+        if (String(btn.tagName || '').toLowerCase() !== 'button') return;
+        btn.onclick = ev => {
+          if (ev && ev.stopPropagation) ev.stopPropagation();
+          if (UI.codexConfirmDialog || !selected) return;
+          const key = btn.getAttribute('data-aw-codex-fragment');
+          if (!key) return;
+          if (fragmentMode === 'story') {
+            if (readPureChassisGuard(opts)) return;
+            if (!UI.phenologyManualLights[selectedIdentity]) UI.phenologyManualLights[selectedIdentity] = {};
+            const curMap = UI.phenologyManualLights[selectedIdentity];
+            if (curMap[key]) {
+              delete curMap[key];
+              if (Object.keys(curMap).length === 0) {
+                revokeCodexManualEntries(UI, opts, 'phenology', selectedIdentity);
+              }
+            } else {
+              curMap[key] = true;
+              recordSelectedPhenologyToStory();
+            }
+            triggerRender(true);
+          } else {
+            if (UI.phenologyPeekFields.has(key)) {
+              UI.phenologyPeekFields.delete(key);
+            } else {
+              UI.phenologyPeekFields.add(key);
+            }
+            triggerRender(true);
+          }
+        };
+      });
+
       const peekBtn = readerEl.querySelector('[data-aw-codex-peek-entry="1"]');
       if (peekBtn && selected) {
         peekBtn.onclick = ev => {
           if (ev && ev.stopPropagation) ev.stopPropagation();
+          if (UI.codexConfirmDialog) return;
           UI.phenologyPeekEntryId = selectedIdentity;
+          UI.phenologyPeekFields.add('__all__');
+          UI.phenologyPeekFields.add('__title__');
+          extractLoreFragmentList(selected.body || selected.content || '', selected.name, selected.summary, selected)
+            .forEach(f => UI.phenologyPeekFields.add(f.key));
+          UI.phenologyPeekFields.add('trigger_reqs');
           if (pageState) pageState.peekEntryId = selectedIdentity;
           triggerRender(true);
         };
@@ -27458,12 +28442,8 @@ function createPhenologyCodexPage(ctx) {
       if (rehideBtn && selected) {
         rehideBtn.onclick = ev => {
           if (ev && ev.stopPropagation) ev.stopPropagation();
-          UI.phenologyPeekEntryId = '';
-          UI.phenologyPeekImageId = '';
-          if (pageState) {
-            pageState.peekEntryId = '';
-            pageState.peekImageEntryId = '';
-          }
+          if (UI.codexConfirmDialog) return;
+          clearPhenologyPeekState(UI, pageState);
           triggerRender(true);
         };
       }
@@ -27473,22 +28453,8 @@ function createPhenologyCodexPage(ctx) {
         storyUnlockBtns.forEach(btn => {
           btn.onclick = ev => {
             if (ev && ev.stopPropagation) ev.stopPropagation();
-            if (readPureChassisGuard(opts)) return;
-            const regionHint = formatEntryRegionHint(selected, geo);
-            const selectedVol = resolveEntryVolume(selected);
-            unlockAndShareCodexEntry(UI, opts, {
-              domain: 'phenology',
-              id: selectedIdentity,
-              name: selected.name,
-              region: regionHint,
-              tier: selectedVol || resolveValenceLabel(selected) || '',
-              groupName: selectedVol ? `世界现象 · ${selectedVol}` : '世界现象',
-              noteText: selected.summary || selected.body || selected.content || ''
-            });
-            if (pageState) {
-              pageState.peekEntryId = '';
-              pageState.peekImageEntryId = '';
-            }
+            if (UI.codexConfirmDialog || readPureChassisGuard(opts)) return;
+            recordSelectedPhenologyToStory();
             triggerRender(true);
           };
         });
@@ -27498,7 +28464,7 @@ function createPhenologyCodexPage(ctx) {
       if (shareStoryBtn && selected) {
         shareStoryBtn.onclick = ev => {
           if (ev && ev.stopPropagation) ev.stopPropagation();
-          if (readPureChassisGuard(opts)) return;
+          if (UI.codexConfirmDialog || readPureChassisGuard(opts)) return;
           const regionHint = formatEntryRegionHint(selected, geo);
           const selectedVol = resolveEntryVolume(selected);
           toggleStoryShareForUnlockedEntry(opts, {
@@ -27515,7 +28481,8 @@ function createPhenologyCodexPage(ctx) {
       const selectedImgUrlNow = selected ? resolvePhenologyImageUrl(selected) : '';
       if (selected && selectedImgUrlNow) {
         const selectedEncNow = isEntryEncountered(selected, unlockedMap, pickedEntry, result);
-        const isPeekedSelNow = Boolean(!browseAll && !selectedEncNow && UI.phenologyPeekEntryId === selectedIdentity);
+        const isPeekedSelNow = Boolean(!browseAll && !selectedEncNow && (UI.phenologyPeekEntryId === selectedIdentity || UI.phenologyPeekFields.has('__all__')));
+        const titlePeekedNow = Boolean(!browseAll && !selectedEncNow && (isPeekedSelNow || UI.phenologyPeekFields.has('__title__')));
         const revealedNow = Boolean(browseAll || selectedEncNow || isPeekedSelNow);
         const selectedVol = resolveEntryVolume(selected);
         const valenceText = resolveValenceLabel(selected);
@@ -27526,7 +28493,7 @@ function createPhenologyCodexPage(ctx) {
           maskedTitle: `未知${selectedVol || valenceText || ''}现象 · 临时偷看原图`,
           subtitle: selectedVol ? `${selectedVol} · ${valenceText || '现象'}` : (valenceText || '世界现象'),
           concealed: !revealedNow,
-          nameRevealed: revealedNow,
+          nameRevealed: revealedNow || titlePeekedNow,
           themeSourceEl: UI.codexModal,
           onToggleImagePeek: nextPeek => {
             const val = nextPeek ? selectedIdentity : '';
@@ -27537,7 +28504,7 @@ function createPhenologyCodexPage(ctx) {
         });
       }
 
-      if (selected && (browseAll || isEntryEncountered(selected, unlockedMap, pickedEntry, result) || UI.phenologyPeekEntryId === selectedIdentity)) {
+      if (selected) {
         bindDetailEditEntryAction(readerEl, c, {
           domain: 'phenology',
           entry: selected,
@@ -27550,6 +28517,7 @@ function createPhenologyCodexPage(ctx) {
       bindSegmentedPolicyEvents(readerEl, {
         modeAttr: 'data-aw-pheno-policy-mode',
         muteAttr: 'data-aw-pheno-policy-mute',
+        isLocked: () => Boolean(UI.codexConfirmDialog),
         onModeChange: mode => {
           Promise.resolve(opts.api.pool.setItemMode('phenology', selectedItemKey, mode)).then(() => triggerRender(true));
         },
@@ -27570,19 +28538,16 @@ function createPhenologyCodexPage(ctx) {
       readerHtml: `${gaugesPanelHtml}${detailHtml}`,
       dirCfg: {
         items: dirItems,
+        headerSlotHtml: poolBannerHtml,
         listClass: 'aw-phenology-list',
         listAttrs: 'data-aw-phenology-list="1"',
         pickAttrName: 'data-aw-phenology-pick',
         emptyText: '当前筛选条件下暂无现象条目。',
+        isLocked: () => Boolean(UI.codexConfirmDialog),
         onSelect: token => {
           const resolvedId = (token && pickTokenMap[token]) || token || '';
           if (resolvedId !== UI.phenologySelectedId) {
-            UI.phenologyPeekEntryId = '';
-            UI.phenologyPeekImageId = '';
-            if (pageState) {
-              pageState.peekEntryId = '';
-              pageState.peekImageEntryId = '';
-            }
+            clearPhenologyPeekState(UI, pageState);
           }
           UI.phenologySelectedId = resolvedId;
           triggerRender(true);
@@ -27594,9 +28559,9 @@ function createPhenologyCodexPage(ctx) {
 
   return {
     id: 'phenology',
-    label: '🌾 现象',
-    tabLabel: '🌾 现象',
-    title: '现象监测',
+    label: '现象',
+    tabLabel: '现象',
+    title: '现象图鉴',
     order: 30,
     splitRatio: [0.95, 1.35],
     isVisible: liveCtx => {

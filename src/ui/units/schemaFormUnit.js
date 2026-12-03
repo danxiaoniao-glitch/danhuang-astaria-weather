@@ -430,12 +430,12 @@ function sfUnit_renderMultiselectControl(field, key, label, opts, rawVal) {
   }
 
   const migratedHtml = migratedNotes.map(m =>
-    `<span class="aw-tag-pill aw-tag-pill--warn" data-aw-sf-migrated="${esc(m.fromId)}" data-aw-sf-migrated-to="${esc(m.toId)}">⚠️ 已迁移：${esc(m.fromName)} → ${esc(m.toLabel)}</span>`
+    `<span class="aw-tag-pill aw-tag-pill--warn" data-aw-sf-migrated="${esc(m.fromId)}" data-aw-sf-migrated-to="${esc(m.toId)}">已迁移：${esc(m.fromName)} → ${esc(m.toLabel)}</span>`
   ).join('');
 
   const unresolvedHtml = unresolvedItems.map(u => {
     const cAttr = field.chipAttr ? ` ${field.chipAttr}="${esc(u.id)}"` : '';
-    return `<button type="button" class="aw-chip aw-chip--on aw-chip--warn" data-aw-sf-chip="${esc(key)}" data-aw-sf-val="${esc(u.id)}" data-aw-sf-unresolved="1" aria-pressed="true" title="该子区在当前有效地理中已移除且无承接子区；点击可从草稿移除"${cAttr}>⚠️ 已移除：${esc(u.label)} ✕</button>`;
+    return `<button type="button" class="aw-chip aw-chip--on aw-chip--warn" data-aw-sf-chip="${esc(key)}" data-aw-sf-val="${esc(u.id)}" data-aw-sf-unresolved="1" aria-pressed="true" title="该子区在当前有效地理中已移除且无承接子区；点击可从草稿移除"${cAttr}>已移除：${esc(u.label)} ×</button>`;
   }).join('');
 
   const legacyBannerHtml = (migratedHtml || unresolvedHtml)

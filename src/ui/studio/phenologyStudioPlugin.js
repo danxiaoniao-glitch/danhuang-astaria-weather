@@ -735,7 +735,7 @@ function createPhenologyStudioPlugin(deps) {
     const enabledCount = countEnabledRuleSlots(pf);
     const isOpen = UI.devPhenoRuleBoxOpen !== false;
     const modeText = enabledCount > 0
-      ? `⚡ 已启用 ${enabledCount} 槽精确门控（未勾选槽位视为「不限 0..∞」）`
+      ? `已启用 ${enabledCount} 槽精确门控（未勾选槽位视为「不限 0..∞」）`
       : '当前未启用显式槽位覆盖（默认按上方维度 4 快捷档解析）';
     const curSeverityDefaultWeight = PHENO_DEFAULT_WEIGHT_BY_SEVERITY[pf.severity] ?? 0.75;
 
@@ -761,7 +761,7 @@ function createPhenologyStudioPlugin(deps) {
     }).join('');
 
     return `<details class="aw-dev-rule-box" data-aw-dev-p-rulebox="1"${isOpen ? ' open' : ''}>
-      <summary>⚙ 显式五槽门控、安全度门槛与单卡权重（实时同步写入 &lt;%# astaria-phenology-rules:v1 %&gt;）</summary>
+      <summary>显式五槽门控、安全度门槛与单卡权重（实时同步写入 &lt;%# astaria-phenology-rules:v1 %&gt;）</summary>
       <div class="aw-dev-rule-body">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
           <span class="aw-note-muted" data-aw-dev-p-rule-mode="1">${esc(modeText)}</span>
@@ -773,7 +773,7 @@ function createPhenologyStudioPlugin(deps) {
         <div class="aw-dev-range-grid" data-aw-dev-p-gate-grid="1">${rowsHtml}</div>
         <div class="aw-dev-row" style="margin-top:4px;padding:7px 9px;border:1px dashed rgba(139,115,85,0.34);border-radius:7px;background:rgba(139,115,85,0.05)" data-aw-dev-p-safety-box="1">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:4px">
-            <label style="margin:0;font-weight:700">🛡 环境治安门槛 · 安全度门控（闭区间 0..100，独立于五槽蓄压）</label>
+            <label style="margin:0;font-weight:700">环境治安门槛 · 安全度门控（闭区间 0..100，独立于五槽蓄压）</label>
             <span class="aw-tag-pill" data-aw-dev-p-safety-badge="1">当前门槛：${esc(safetyTextPreview)}</span>
           </div>
           <div class="aw-chip-row" style="margin-bottom:5px">${safetyPresetChipsHtml}</div>
@@ -811,7 +811,7 @@ function createPhenologyStudioPlugin(deps) {
     const modeEl = formDiv.querySelector('[data-aw-dev-p-rule-mode="1"]');
     if (modeEl) {
       modeEl.textContent = enabledCount > 0
-        ? `⚡ 已启用 ${enabledCount} 槽精确门控（未勾选槽位视为「不限 0..∞」）`
+        ? `已启用 ${enabledCount} 槽精确门控（未勾选槽位视为「不限 0..∞」）`
         : '当前未启用显式槽位覆盖（默认按上方维度 4 快捷档解析）';
     }
     PHENO_STUDIO_SLOTS.forEach(([slotId, slotLabel]) => {
@@ -1089,10 +1089,10 @@ function createPhenologyStudioPlugin(deps) {
         ? `[${sg.min}..${sg.max}]`
         : (sg.min != null ? `≥ ${sg.min}` : (sg.max != null ? `≤ ${sg.max}` : '不限'));
       const curSVal = Number.isFinite(Number(sg.value)) ? Math.round(Number(sg.value)) : simSafety;
-      safetyGateHtml = `<span class="aw-lore-chip" data-aw-dev-pheno-safety-gate="${sg.met ? '1' : '0'}" style="color:${sg.met ? '#2f6f4e' : '#b91c1c'}">${sg.met ? '✓' : '✕'} 🛡 安全度 ${curSVal} ${hasBound ? `（要求 ${esc(boundText)}）` : '（不限）'}</span>`;
+      safetyGateHtml = `<span class="aw-lore-chip" data-aw-dev-pheno-safety-gate="${sg.met ? '1' : '0'}" style="color:${sg.met ? '#2f6f4e' : '#b91c1c'}">${sg.met ? '✓' : '✕'} 安全度 ${curSVal} ${hasBound ? `（要求 ${esc(boundText)}）` : '（不限）'}</span>`;
     }
     const ruleErrorHtml = ruleErr
-      ? `<div class="aw-tag-pill aw-tag-pill--warn" data-aw-dev-pheno-rule-error="1" style="margin-bottom:5px;color:#b91c1c">⚠ 规则校验错误：${esc(ruleErr)}</div>`
+      ? `<div class="aw-tag-pill aw-tag-pill--warn" data-aw-dev-pheno-rule-error="1" style="margin-bottom:5px;color:#b91c1c">规则校验错误：${esc(ruleErr)}</div>`
       : '';
 
     const topHtml = `
@@ -1137,7 +1137,7 @@ function createPhenologyStudioPlugin(deps) {
         <div class="aw-sec-label" style="margin-bottom:2px">模拟调节五槽蓄压值（0..155）与当地动态安全度（0..100）</div>
         ${simSlidersHtml}
         <div class="aw-dev-sim-row" style="margin-top:4px;padding-top:4px;border-top:1px dashed rgba(139,115,85,0.28)" data-aw-dev-sim-safety-row="1">
-          <span>🛡 安全度</span>
+          <span>安全度</span>
           <input type="range" class="aw-slider" min="0" max="100" value="${simSafety}" data-aw-dev-sim-safety="1">
           <input type="number" class="aw-dev-range-num" min="0" max="100" step="1" value="${simSafety}" data-aw-dev-sim-safety-num="1" aria-label="模拟安全度">
         </div>
@@ -1191,7 +1191,7 @@ function createPhenologyStudioPlugin(deps) {
     const fullSchema = [...upperSchema, ...PHENOLOGY_LOWER_SCHEMA];
 
     formDiv.innerHTML = `${renderStudioWorldbookSection(pf, books)}${renderSchemaFormHtml(upperSchema, pf)}${renderPhenologyRuleBoxHtml(pf, UI)}${renderSchemaFormHtml(PHENOLOGY_LOWER_SCHEMA, pf)}<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:4px">
-      <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-dev-p-save="1">💾 保存现象到所选世界书</button>
+      <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-dev-p-save="1">保存现象到所选世界书</button>
       <button type="button" class="aw-btn aw-btn--mini" data-aw-dev-p-reset="1">清空表单</button>
       <span class="aw-note-muted" data-aw-dev-status="1" style="width:100%;line-height:1.5">${esc(pf.statusMsg || '')}</span>
     </div>`;

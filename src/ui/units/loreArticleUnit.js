@@ -19,18 +19,19 @@ function loreIsKnownSystemKey(key) {
 function loreDetectDossier(rawContent, entryName, entryOrOpts) {
   const raw = String(rawContent || '').replace(/<%#[\s\S]*?%>/g, '').trim();
   const entry = entryOrOpts && typeof entryOrOpts === 'object' ? entryOrOpts : null;
+  const firstLine = (raw.split(/\r?\n/)[0] || '').trim();
+  const hasWeatherHeader = /^.+天象[-－—][^：:]+[：:]\s*$/.test(firstLine);
   const domainHint = entry
-    ? (entry.domain || (String(entry.id || '').startsWith('phenology:') ? 'phenology' : (entry.tier ? 'weather' : '')))
-    : (typeof entryOrOpts === 'string' ? entryOrOpts : '');
+    ? (entry.domain || (String(entry.id || '').startsWith('phenology:') ? 'phenology' : ((entry.tier || hasWeatherHeader) ? 'weather' : '')))
+    : (typeof entryOrOpts === 'string' ? entryOrOpts : (hasWeatherHeader ? 'weather' : ''));
 
   let dossier = null;
   if (domainHint === 'weather' || domainHint === 'phenology') {
-    const d = readLoreDossier(raw, domainHint, entryName);
-    if (d.travelerNote) dossier = d;
+    dossier = readLoreDossier(raw, domainHint, entryName);
   }
   if (!dossier) {
     const w = readLoreDossier(raw, 'weather', entryName);
-    if (w.travelerNote) dossier = w;
+    if (w.travelerNote || hasWeatherHeader) dossier = w;
   }
   if (!dossier) {
     const p = readLoreDossier(raw, 'phenology', entryName);
@@ -39,10 +40,16 @@ function loreDetectDossier(rawContent, entryName, entryOrOpts) {
   if (!dossier) {
     dossier = readLoreDossier(raw, domainHint || 'weather', entryName);
   }
+  const cleanNoteLabel = /^.+天象[-－—]/.test(String(dossier.travelerNoteLabel || '').trim())
+    ? ''
+    : String((entry && entry.travelerNoteLabel) || dossier.travelerNoteLabel || '').trim();
+  const cleanNoteText = cleanNoteLabel
+    ? String((entry && entry.travelerNote) || dossier.travelerNote || '').trim()
+    : '';
   return {
     fields: dossier.fields || {},
-    travelerNoteLabel: String((entry && entry.travelerNoteLabel) || dossier.travelerNoteLabel || '').trim(),
-    travelerNote: String((entry && entry.travelerNote) || dossier.travelerNote || '').trim(),
+    travelerNoteLabel: cleanNoteLabel,
+    travelerNote: cleanNoteText,
     publicBody: dossier.publicBody || raw
   };
 }
@@ -212,8 +219,7 @@ function formatLoreSections(rawContent, entryName, fallbackSummary, themeId, ent
     if (LORE_HOOK_KEYS.test(sec.key)) {
       out += `<div class="aw-lore-hook"><div class="aw-lore-lbl">⚑ ${esc(sec.key)}</div><div class="aw-lore-txt">${esc(text)}</div></div>`;
     } else if (sec.key) {
-      const icon = sec.key === '景象' ? '☀ ' : '◈ ';
-      out += `<div class="aw-lore-sec"><div class="aw-lore-lbl">${icon}${esc(sec.key)}</div><div class="aw-lore-txt">${esc(text)}</div></div>`;
+      out += `<div class="aw-lore-sec"><div class="aw-lore-lbl">◈ ${esc(sec.key)}</div><div class="aw-lore-txt">${esc(text)}</div></div>`;
     } else {
       out += `<div class="aw-lore-para">${esc(text)}</div>`;
     }
@@ -234,7 +240,7 @@ function formatLoreJournalHtml(entry, themeId, fallbackBriefFn) {
 
   const sections = loreParseSections(raw, entry.name);
   if (!sections.length && !dossier.travelerNote) {
-    return `<div class="aw-mj-sec"><div class="aw-mj-lbl">☀ 景象</div><div style="white-space:pre-wrap">${esc(briefOf(entry) || '暂无详细记述。')}</div></div>`;
+    return `<div class="aw-mj-sec"><div class="aw-mj-lbl">◈ 景象</div><div style="white-space:pre-wrap">${esc(briefOf(entry) || '暂无详细记述。')}</div></div>`;
   }
 
   const noteLabel = loreResolveNoteLabel(sections, dossier.travelerNoteLabel);
@@ -283,8 +289,7 @@ function formatLoreJournalHtml(entry, themeId, fallbackBriefFn) {
     if (LORE_HOOK_KEYS.test(sec.key)) {
       h += `<div class="aw-mj-hook"><div class="aw-mj-lbl">⚑ ${esc(sec.key)}</div><div style="white-space:pre-wrap">${esc(text)}</div></div>`;
     } else if (sec.key) {
-      const icon = sec.key === '景象' ? '☀ ' : '◈ ';
-      h += `<div class="aw-mj-sec"><div class="aw-mj-lbl">${icon}${esc(sec.key)}</div><div style="white-space:pre-wrap">${esc(text)}</div></div>`;
+      h += `<div class="aw-mj-sec"><div class="aw-mj-lbl">◈ ${esc(sec.key)}</div><div style="white-space:pre-wrap">${esc(text)}</div></div>`;
     } else {
       h += `<div class="aw-mj-sec" style="white-space:pre-wrap">${esc(text)}</div>`;
     }
@@ -409,7 +414,7 @@ function renderCustomDomainArticleHtml(manifest, entry, opts) {
         break;
       }
     }
-    return `<div class="aw-cd-article aw-cd-article--${esc(preset)} aw-cd-article--locked" data-aw-cd-preset="${esc(preset)}" data-aw-cd-locked="1">${lockedImgHtml}<div class="aw-lore-sec"><div class="aw-lore-lbl">🔒 未解锁词条</div><div class="aw-note-muted">尚未在当前楼层命中或解锁该词条档案（???）。</div></div></div>`;
+    return `<div class="aw-cd-article aw-cd-article--${esc(preset)} aw-cd-article--locked" data-aw-cd-preset="${esc(preset)}" data-aw-cd-locked="1">${lockedImgHtml}<div class="aw-lore-sec"><div class="aw-lore-lbl">未解锁词条</div><div class="aw-note-muted">尚未在当前楼层命中或解锁该词条档案（???）。</div></div></div>`;
   }
 
   const pills = [];
@@ -473,10 +478,189 @@ function renderCustomDomainArticleHtml(manifest, entry, opts) {
   return `<div class="aw-cd-article aw-cd-article--${esc(preset)}" data-aw-cd-preset="${esc(preset)}">${parts.join('')}</div>`;
 }
 
+function extractLoreFragmentList(rawContent, entryName, fallbackSummary, entryOrOpts) {
+  const raw = String(rawContent || '').replace(/<%#[\s\S]*?%>/g, '').trim();
+  const dossier = loreDetectDossier(raw, entryName, entryOrOpts);
+  const sections = loreParseSections(raw, entryName);
+  const noteLabel = loreResolveNoteLabel(sections, dossier.travelerNoteLabel);
+
+  const list = [];
+  let renderedQuote = false;
+  const metaRows = [];
+
+  const hasInlineNoteSection = Boolean(noteLabel && sections.some(s => s.key === noteLabel));
+  if (!hasInlineNoteSection && dossier.travelerNote) {
+    list.push({
+      key: 'note',
+      label: noteLabel || '旅人手记',
+      style: 'aw-lore-quote',
+      icon: '✦',
+      text: dossier.travelerNote
+    });
+    renderedQuote = true;
+  }
+
+  sections.forEach((sec, idx) => {
+    if (LORE_ILLUSTRATION_KEYS.test(sec.key)) return;
+    const text = sec.lines.join('\n').trim();
+    if (!text && !sec.key) return;
+    if (!renderedQuote && noteLabel && sec.key === noteLabel) {
+      list.push({
+        key: 'note',
+        label: sec.key,
+        style: 'aw-lore-quote',
+        icon: '✦',
+        text
+      });
+      renderedQuote = true;
+      return;
+    }
+    if (/^(?:预报简介|地图简介|核心定义)$/.test(sec.key)) {
+      list.push({
+        key: 'summary',
+        label: sec.key,
+        style: 'aw-lore-sec',
+        icon: '◈',
+        text
+      });
+      return;
+    }
+    if (/^(?:源头|交融源头|源头与门槛)$/.test(sec.key)) {
+      list.push({
+        key: 'source',
+        label: sec.key,
+        style: 'aw-lore-sec',
+        icon: '◈',
+        text
+      });
+      return;
+    }
+    if (LORE_META_KEYS.test(sec.key)) {
+      metaRows.push({ key: sec.key, text });
+      return;
+    }
+    if (LORE_HOOK_KEYS.test(sec.key)) {
+      list.push({
+        key: 'hook',
+        label: sec.key,
+        style: 'aw-lore-hook',
+        icon: '⚑',
+        text
+      });
+      return;
+    }
+    const secKey = sec.key === '景象' ? 'scene' : `sec_${idx}`;
+    list.push({
+      key: secKey,
+      label: sec.key || '景象',
+      style: 'aw-lore-sec',
+      icon: '◈',
+      text
+    });
+  });
+
+  if (!list.some(it => it.key === 'summary') && fallbackSummary && !raw.includes(fallbackSummary)) {
+    list.unshift({
+      key: 'summary',
+      label: '预报简介',
+      style: 'aw-lore-sec',
+      icon: '◈',
+      text: String(fallbackSummary).trim()
+    });
+  }
+
+  if (metaRows.length > 0) {
+    list.push({
+      key: 'meta',
+      label: '条件与特征',
+      style: 'aw-lore-sec',
+      icon: '◈',
+      text: metaRows.map(m => `${m.key}：${m.text}`).join(' ｜ ')
+    });
+  }
+
+  if (list.length === 0) {
+    list.push({
+      key: 'scene',
+      label: '景象',
+      style: 'aw-lore-sec',
+      icon: '◈',
+      text: String(fallbackSummary || raw || '暂无详细记述。').trim()
+    });
+  }
+
+  return list;
+}
+
+function formatLoreFragmentSections(rawContent, entryName, fallbackSummary, themeId, fragOpts) {
+  const o = fragOpts || {};
+  const theme = ['journal', 'parchment', 'archive', 'minimal'].includes(themeId) ? themeId : 'journal';
+  const mode = o.mode === 'story' ? 'story' : 'peek';
+  const canReveal = Boolean(o.canReveal !== false);
+  const manual = o.manual || {};
+  const encounter = Boolean(o.encounter);
+  const peekSet = o.peek instanceof Set ? o.peek : new Set(Array.isArray(o.peek) ? o.peek : []);
+  const browseAll = Boolean(o.browseAll);
+  const extraSections = Array.isArray(o.extraSections) ? o.extraSections : [];
+
+  const fragments = extractLoreFragmentList(rawContent, entryName, fallbackSummary, o.entry || o.domain || 'weather')
+    .concat(extraSections);
+
+  const sectionsHtml = [];
+  if (theme === 'parchment') {
+    sectionsHtml.push('<div class="aw-lore-scroll-div" aria-hidden="true">══ ✦ ══</div>');
+  }
+
+  for (const frag of fragments) {
+    const key = String(frag.key || frag.label);
+    const label = String(frag.label || key);
+    const text = String(frag.text || '');
+    const isEnc = encounter;
+    const isMan = !isEnc && Boolean(manual[key]);
+    const isPk = !isEnc && !isMan && (peekSet.has(key) || peekSet.has('__all__'));
+    const isBr = !isEnc && !isMan && !isPk && browseAll;
+    const state = isEnc ? 'encounter' : (isMan ? 'manual' : ((isPk || isBr) ? 'peek' : 'hidden'));
+    const attrs = `data-aw-codex-fragment="${esc(key)}" data-aw-creature-fragment="${esc(key)}" data-aw-creature-fragment-state="${state}"`;
+    const clickable = canReveal && !isEnc && !isBr;
+    const secStyle = frag.style || 'aw-lore-sec';
+    const icon = frag.icon ? `<span aria-hidden="true">${frag.icon}</span> ` : '';
+
+    if (state === 'hidden') {
+      const len = Array.from(text.replace(/\s/g, '')).length;
+      const width = Math.max(6, Math.min(28, 4 + Math.ceil(len / 4) * 2));
+      const lines = Math.max(1, Math.min(4, Math.ceil(len / 45)));
+      const mask = `<span class="aw-creature-mask" aria-hidden="true" style="--aw-mask-width:${width}em;--aw-mask-lines:${lines}"></span>`;
+      const actionDesc = mode === 'story' ? '告诉故事正文' : '临时偷看';
+      const itemHtml = clickable
+        ? `<button type="button" class="aw-creature-fragment" ${attrs} aria-pressed="false" aria-label="${esc(label)}：${actionDesc}" title="点击翻开（${actionDesc}）">${mask}</button>`
+        : `<div class="aw-creature-fragment" ${attrs}>${mask}</div>`;
+      sectionsHtml.push(`<section class="${secStyle}" data-aw-codex-section="${esc(label)}" data-aw-creature-section="${esc(label)}">
+        <h3 class="aw-lore-lbl aw-creature-heading">${icon}${esc(label)}</h3>
+        <div class="aw-creature-items">${itemHtml}</div>
+      </section>`);
+    } else {
+      const innerBody = frag.html != null ? frag.html : `<div class="aw-lore-txt">${esc(text)}</div>`;
+      const content = `<div class="aw-creature-child">${innerBody}</div>`;
+      const titleHint = isPk ? '仅临时偷看 · 点击盖回遮罩' : (isMan ? '已告诉故事正文 · 点击盖回遮罩' : '');
+      const itemHtml = clickable
+        ? `<button type="button" class="aw-creature-fragment aw-creature-fragment--${state}" ${attrs} aria-pressed="true" aria-label="${esc(label)}：${isPk ? '盖回遮罩' : '收回手动点亮'}" title="${esc(titleHint)}">${content}</button>`
+        : `<div class="aw-creature-fragment aw-creature-fragment--${state}" ${attrs}${titleHint ? ` title="${esc(titleHint)}"` : ''}>${content}</div>`;
+      sectionsHtml.push(`<section class="${secStyle}" data-aw-codex-section="${esc(label)}" data-aw-creature-section="${esc(label)}">
+        <h3 class="aw-lore-lbl aw-creature-heading">${icon}${esc(label)}</h3>
+        <div class="aw-creature-items">${itemHtml}</div>
+      </section>`);
+    }
+  }
+
+  return `<div class="aw-creature-dossier aw-codex-fragment-dossier" data-aw-creature-theme="${theme}">${sectionsHtml.join('')}</div>`;
+}
+
 module.exports = {
   formatCreatureSections,
   formatLoreSections,
   formatLoreJournalHtml,
+  extractLoreFragmentList,
+  formatLoreFragmentSections,
   CUSTOM_DOMAIN_FIELD_SLOTS,
   CUSTOM_DOMAIN_LAYOUT_PRESETS,
   inferCustomFieldSlot,

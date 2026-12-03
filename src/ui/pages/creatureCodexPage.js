@@ -270,7 +270,7 @@ function createCreatureCodexPage(ctx) {
     };
 
     const rows = new Map((state.rows || []).map(row => [row.entry.codexId, row]));
-    const categories = ['自然', '元素', '亚龙', '不死', '异种', '传说级', '事件总纲'];
+    const categories = ['自然', '元素', '亚龙', '不死', '异种', '魔造', '传说级', '事件总纲'];
     const badge = entry => ({ 传说级: '传说', 事件总纲: '总纲' })[entry.category] || entry.category;
     const hidden = entry => !view.browseAll && !unlocked[entry.codexId];
     const pickKeys = new Map(entries.map((entry, index) => [entry, unlocked[entry.codexId] ? entry.codexId : `unknown-${index}`]));
@@ -397,20 +397,7 @@ function createCreatureCodexPage(ctx) {
       { type: 'select', key: 'category', label: '大类', attrName: 'data-aw-creature-filter', value: view.category, options: [['all', '全部'], ...categories.map(category => [category, category])] },
       { type: 'select', key: 'level', label: '生命层级', attrName: 'data-aw-creature-filter', value: view.level, options: [['all', '全部'], ...[1, 2, 3, 4, 5, 6].map(level => [String(level), `${level} 级`])] },
       { type: 'select', key: 'status', label: '收录状态', attrName: 'data-aw-creature-filter', value: view.status, options: [['all', '全部'], ['unlocked', '已收录'], ['locked', '未收录']] },
-      { type: 'raw', html: '<span class="aw-note-muted" style="font-size:10.5px;margin-left:2px">生态频度</span>' },
-      ...['all', ...rarityTiers].map(tier => ({
-        id: `rarity-${tier}`,
-        label: tier === 'all' ? '全部' : tier,
-        active: curRarityFilter === tier,
-        ariaPressed: curRarityFilter === tier,
-        attrName: 'data-aw-creature-rarity-filter',
-        attrValue: tier,
-        onClick: () => {
-          if (UI.creatureCodex.confirmDialog) return;
-          view.rarity = (tier === 'all' || curRarityFilter === tier) ? 'all' : tier;
-          triggerRender(true);
-        }
-      }))
+      { type: 'select', key: 'rarity', label: '生态频度', attrName: 'data-aw-creature-filter', value: curRarityFilter, options: [['all', '全部'], ...rarityTiers.map(tier => [tier, tier])] }
     ];
     if (canBatchFeed) {
       filterControls.push({

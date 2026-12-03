@@ -22,6 +22,7 @@ const CREATURE_STUDIO_CATEGORIES = [
   '元素生物',
   '不死生物',
   '异种魔物',
+  '魔造生物',
   '自然魔物-传说级'
 ];
 
@@ -313,7 +314,7 @@ function createCreatureStudioPlugin(deps) {
       { key: 'terrains', type: 'multiselect', label: '栖息地貌（多选）', options: CREATURE_STUDIO_TERRAINS, rowClass: 'aw-dev-row', chipAttr: 'data-aw-dev-c-terrain' },
       {
         type: 'rule-box',
-        summary: '⚙ 生态三轴偏好（写入 <%# astaria-creature-rules:v1 %>）',
+        summary: '生态三轴偏好（写入 <%# astaria-creature-rules:v1 %>）',
         bodyClass: 'aw-dev-range-grid',
         fields: [
           { type: 'slider-range', key: 'c_safety', label: '生境安全', minKey: 'safetyMin', maxKey: 'safetyMax', min: 0, max: 100, minAttrs: 'data-aw-dev-c-rule-min="safety"', maxAttrs: 'data-aw-dev-c-rule-max="safety"' },
@@ -416,11 +417,11 @@ function createCreatureStudioPlugin(deps) {
     previewEl.innerHTML = `
       <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
         <b style="font-size:12px">魔物生态沙盘与双态图鉴预览</b>
-        <button type="button" class="aw-chip ${masked ? 'aw-chip--on' : ''}" data-aw-dev-c-mask-toggle="1">${masked ? '🔒 首遇近距遮罩态（点此切全解锁）' : '🔓 全解锁态（点此预览首遇遮罩）'}</button>
+        <button type="button" class="aw-chip ${masked ? 'aw-chip--on' : ''}" data-aw-dev-c-mask-toggle="1">${masked ? '首遇近距遮罩态（点此切全解锁）' : '全解锁态（点此预览首遇遮罩）'}</button>
       </div>
       ${radarHtml}
       <div class="aw-lore-sec aw-codex-reader--${esc(UI.codexTheme || 'journal')}" style="border-style:solid">
-        <div class="aw-card-title"><span>🐾 ${esc(cf.name || '未命名魔物')}</span><span class="aw-tag-pill">${esc(cf.category)}</span><span class="aw-tag-pill">${esc(cf.lifeLevel)}</span><span class="aw-tag-pill" data-aw-rarity-tier="${esc((typeof normalizeCreatureRarity === 'function' && normalizeCreatureRarity(cf.rarity)) || cf.rarity || '偶见')}">${esc((typeof normalizeCreatureRarity === 'function' && normalizeCreatureRarity(cf.rarity)) || cf.rarity || '偶见')}</span></div>
+        <div class="aw-card-title"><span>${esc(cf.name || '未命名魔物')}</span><span class="aw-tag-pill">${esc(cf.category)}</span><span class="aw-tag-pill">${esc(cf.lifeLevel)}</span><span class="aw-tag-pill" data-aw-rarity-tier="${esc((typeof normalizeCreatureRarity === 'function' && normalizeCreatureRarity(cf.rarity)) || cf.rarity || '偶见')}">${esc((typeof normalizeCreatureRarity === 'function' && normalizeCreatureRarity(cf.rarity)) || cf.rarity || '偶见')}</span></div>
         ${imgHtml}
         <div class="aw-dev-preview-kv">
           <div><b>外形：</b>${esc(cf.fields['外形'] || '（未填）')}</div>
@@ -458,7 +459,7 @@ function createCreatureStudioPlugin(deps) {
     const schema = buildCreatureSchema(cf);
 
     formDiv.innerHTML = `${renderStudioWorldbookSection(cf, books)}${renderSchemaFormHtml(schema, cf)}<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:4px">
-      <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-dev-c-save="1">💾 保存魔物到所选世界书</button>
+      <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-dev-c-save="1">保存魔物到所选世界书</button>
       <button type="button" class="aw-btn aw-btn--mini" data-aw-dev-c-reset="1">清空表单</button>
       <span class="aw-note-muted" data-aw-dev-status="1" style="width:100%;line-height:1.5">${esc(cf.statusMsg || '')}</span>
     </div>`;
@@ -514,5 +515,6 @@ function createCreatureStudioPlugin(deps) {
 }
 
 module.exports = {
+  CREATURE_STUDIO_CATEGORIES,
   createCreatureStudioPlugin
 };
