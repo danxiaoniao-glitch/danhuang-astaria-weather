@@ -1,5 +1,5 @@
 const { readAstariaRuleBlock, mergeAstariaRules } = require('./weatherRuleEngine');
-const { stripWorkshopMeta, readLoreDossier, parseRegionIds, parseSubRegionIds, parseMonths, extractImageUrls } = require('./loreScanner');
+const { stripWorkshopMeta, readLoreDossier, parseRegionIds, parseSubRegionIds, loreMostSpecificSubs, parseMonths, extractImageUrls } = require('./loreScanner');
 const { REGIONS, SUBREGION_BY_ID } = require('./regions');
 const { resolveSafetySite } = require('./envKernel');
 const { effGeoHasOverlay, effGeoLegacyIds, effGeoLegacySubIds, effGeoResolveScope, effGeoMatchesScope, getEffectiveGeo } = require('./effectiveGeo');
@@ -22,7 +22,7 @@ function phenoGeography(macro, subs, legacy) {
     const exact = REGIONS.find(r => [r.name,r.shortName,r.id].includes(part.trim()));
     return exact ? [exact.id] : parseRegionIds(part,false,false);
   }))];
-  const subIds = text => [...new Set([...effGeoLegacySubIds(text),...Object.values(SUBREGION_BY_ID).filter(s=>[s.name,...(s.keywords||[])].some(name=>normalize(text).includes(normalize(name)))||text.includes(s.id)).map(s=>s.id)])];
+  const subIds=text=>[...new Set([...effGeoLegacySubIds(normalize(text)),...loreMostSpecificSubs(normalize(text),Object.values(SUBREGION_BY_ID)).map(s=>s.id)])];
   const excludedRegions = [], excludedSubRegions = [];
   for (const clause of exclusions) {
     // Remove exact subregion names before matching macros: excluding one port does not exclude its country.
@@ -46,7 +46,10 @@ function phenoGeography(macro, subs, legacy) {
     return {regions,subRegions:parseSubRegionIds('',area,regions)||effGeoLegacySubIds(area),siteTags,excludedRegions,excludedSubRegions};
   }
   const regions=/^无/.test(area)?[]:regionIds(area);
-  const subRegions=subIds(local);
+  const macroLeaves=parseSubRegionIds('',area,regions)||[];
+  const subRegions=[...new Set([...subIds(local),...macroLeaves,...effGeoLegacySubIds(area)])];
+  const legacyParents=new Set(regions.filter(id=>getEffectiveGeo().legacyGeoRedirects[id]).flatMap(id=>getEffectiveGeo().legacyGeoRedirects[id]).map(id=>SUBREGION_BY_ID[id]?.regionId));
+  for(const id of [...regions])if(legacyParents.has(id)&&![REGIONS.find(r=>r.id===id)?.name,REGIONS.find(r=>r.id===id)?.shortName].some(n=>n&&area.includes(n)))regions.splice(regions.indexOf(id),1);
   const broadRegions=regions.filter(regionId=>!Object.values(SUBREGION_BY_ID).some(sub=>sub.regionId===regionId&&subRegions.includes(sub.id)));
   return { geoMode:'union', wholeRegion:!subs || local.includes('适用大区全境'), wholeRegionIds:[...new Set([...broadRegions,...(local.includes('适用大区全境')?regions:[])])],
     regions, subRegions, excludedRegions, excludedSubRegions };
@@ -254,7 +257,7 @@ function parsePhenomenaEntries(source) {
       allowSanctuary:explicitRule.allowSanctuary===true || explicitRule.effects?.globalScope==='always',
       severity:PHENO_SEVERITIES.find(s=>s[0]===severity)?.[1] || 'moderate' }, phenoCopyExplicitRule(explicitRule));
     const authoredPlace=Array.isArray(explicitRule.regions)||Array.isArray(explicitRule.subRegions);
-    if(authoredPlace||effGeoHasOverlay()){
+    if(authoredPlace||effGeoHasOverlay()||rule.regions?.length||rule.subRegions?.length||rule.excludedRegions?.length||rule.excludedSubRegions?.length){
       const explicitWhole=Array.isArray(explicitRule.wholeRegionIds)?explicitRule.wholeRegionIds:
         explicitRule.wholeRegion===true||(!authoredPlace&&field('适用子区').includes('适用大区全境'))?rule.regions:[];
       rule.geoScope=effGeoResolveScope({regionIds:rule.regions,subRegionIds:rule.subRegions,wholeRegionIds:explicitWhole,

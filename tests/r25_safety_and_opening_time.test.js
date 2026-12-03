@@ -6,14 +6,14 @@ const { buildStandardEnvironment, buildSubRegionLocInfo, stepSiteSafety, resolve
 const siteView = (raw, overrides) => buildStandardEnvironment({ location: resolveLocation(raw), base:{kind:'clear'}, time:{totalSlots:100} }, overrides);
 const close = (a,b) => assert.ok(Math.abs(a-b)<1e-8, `${a} ≠ ${b}`);
 
-test('50 subregions and named settlements share an equilibrium without turning the wild into a city', () => {
-  assert.equal(REGIONS.flatMap(r=>r.subRegions.map(s=>buildStandardEnvironment({location:buildSubRegionLocInfo(r,s)}))).filter(v=>Number.isFinite(v.ecology.safetyEquilibrium)).length,50);
+test('53 subregions and named settlements share an equilibrium without turning the wild into a city', () => {
+  assert.equal(REGIONS.flatMap(r=>r.subRegions.map(s=>buildStandardEnvironment({location:buildSubRegionLocInfo(r,s)}))).filter(v=>Number.isFinite(v.ecology.safetyEquilibrium)).length,53);
   for (const [raw, eq, mode] of [
     ['奥古斯提姆帝国-艾瑟嘉德',98,'city'], ['渡鸦港',90,'city'], ['奥古斯提姆帝国-红丘省-农垦旷野',80,'wild'],
     ['奥古斯提姆帝国-驰原省-索莱尔古战场',71,'wild'], ['奥古斯提姆帝国-驰原省-古战场-房间',79,'wild'],
     ['悲鸣沼泽-骸响之都',27,'city'], ['悲鸣沼泽-黑沼镇',27,'city'], ['悲鸣沼泽-黑沼镇-深沼',17,'wild'],
     ['龙骨丘陵',17,'wild'], ['放逐之地',10,'wild'], ['永冻冰原',22,'wild'], ['卢森提亚',88,'city'],
-    ['圣都主峰圣域',68,'city'], ['巡天王庭',44,'city'], ['潮汐王座外环城区',84,'city'],
+    ['圣都主峰圣域',68,'city'], ['巡天王庭',74,'wild'], ['巡天巨兽背上',88,'city'], ['潮汐王座外环城区',84,'city'],
     ['潮汐王座',100,'sanctuary'], ['潮汐王座-漂流环礁海面',74,'wild']
   ]) {
     const v=siteView(raw);

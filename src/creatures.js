@@ -22,7 +22,6 @@ const DOSSIER_FIELDS = new Set([
 ]);
 const LEVELS = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6 };
 const HABITAT_LANDMARKS = {
-  storm_desert: ['风蚀荒原'],
   kemosh: ['灼脊火山带']
 };
 
@@ -250,10 +249,10 @@ function findSiteLandmarks(text, regionId) {
       }
     }
   }
-  return matches.filter(hit => !matches.some(other => other.id !== hit.id && (
-    // In 驰原省铁炉堡 the province qualifies the more specific landmark.
-    (hit.name.endsWith('省') && other.start === hit.end)
-    || (other.start <= hit.start && other.end >= hit.end && other.name.length > hit.name.length)
+  return matches.filter(hit=>!matches.some(other=>other!==hit&&(
+    // Reassignment can put both a provincial qualifier and its settlement in one leaf.
+    (hit.name.endsWith('省')&&other.start===hit.end)||
+    (other.start<=hit.start&&other.end>=hit.end&&other.name.length>hit.name.length)
   )));
 }
 
@@ -440,12 +439,15 @@ function parseCreatureEntries(entries) {
     const rarityLabel = normalizeCreatureRarity(rarity) ?? inferRarity(sourceGroup, classification, habitat, lifeLevel);
     const rule = readAstariaRuleBlock(raw.content, 'creature-rules');
     const inferredGeo=inferGeography(habitat), legacyIds=effGeoLegacyIds(habitat);
-    const selected=Array.isArray(rule.subRegionIds)?rule.subRegionIds:effGeoLegacySubIds(habitat);
+    const inheritedLeaves=effGeoLegacySubIds(habitat);
+    if(/风蚀荒原|啸风沙原|沉沙(?:砾)?谷|晶脉荒丘|匿泉/.test(habitat))inheritedLeaves.push('beast_frost');
+    const selected=Array.isArray(rule.subRegionIds)?rule.subRegionIds:[...new Set(inheritedLeaves)];
     const hasMacro=Array.isArray(rule.regionIds);
     // A parent inferred solely from a migrated leaf does not grant the whole parent.
     const legacyScope=effGeoResolveScope({regionIds:legacyIds});
     const migratedParents=effGeoScopeParents(legacyScope);
-    const regionIds=hasMacro?rule.regionIds:selected.length?[]:[...inferredGeo.regionIds.filter(id=>!migratedParents.includes(id)),...legacyIds];
+    const selectedParents=effGeoScopeParents(effGeoResolveScope({subRegionIds:selected}));
+    const regionIds=hasMacro?rule.regionIds:Array.isArray(rule.subRegionIds)?[]:[...inferredGeo.regionIds.filter(id=>!migratedParents.includes(id)&&!selectedParents.includes(id)),...legacyIds];
     const geoScope=hasMacro||selected.length||legacyIds.length||rule.excludedRegionIds?.length||rule.excludedSubRegionIds?.length?
       effGeoResolveScope({regionIds,subRegionIds:selected,excludedRegionIds:rule.excludedRegionIds,excludedSubRegionIds:rule.excludedSubRegionIds}):null;
     const trophicRole=typeof rule.trophicRole==='string'?rule.trophicRole:null;

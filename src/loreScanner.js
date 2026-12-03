@@ -227,13 +227,12 @@ function splitAreaClauses(rawText) {
   for (const part of parts) {
     const cl = String(part || '').trim();
     if (!cl) continue;
-    if(effGeoHasOverlay()){
+    {
       const positive=cl.replace(/(?:^|\s)除([^，,；;]+?)(?:以外|之外|外)(?=$|\s)/g,(_,excluded)=>{excl.push(excluded);return '';}).trim();
       if(/(?:除外|不含)$/.test(positive)){excl.push(positive.replace(/(?:除外|不含)$/,''));continue;}
       if(!positive)continue;
       if(EXCL_CLAUSE_RE.test(positive))excl.push(positive);else incl.push(positive);
-    }else if (EXCL_CLAUSE_RE.test(cl)) excl.push(cl);
-    else incl.push(cl);
+    }
   }
   return { incl, excl };
 }
@@ -258,9 +257,7 @@ function resolveExcludedSets(exclClauses) {
         ...(MACRO_BROAD_ALIASES[r.id] || [])
       ]);
       const subs = Array.isArray(r.subRegions) ? r.subRegions : [];
-      const strictSubHits = subs.filter(sr =>
-        probe.includes(sr.name) || (sr.keywords || []).some(kw => !macroOnlySet.has(kw) && probe.includes(kw))
-      );
+      const strictSubHits=loreMostSpecificSubs(probe,subs,macroOnlySet);
       if (hasBroadMacro && strictSubHits.length === 0) {
         excludedMacro.add(r.id);
       } else if (strictSubHits.length > 0 && strictSubHits.length < subs.length) {
@@ -271,6 +268,15 @@ function resolveExcludedSets(exclClauses) {
     }
   }
   return { excludedMacro, excludedSub };
+}
+
+function loreMostSpecificSubs(text,subs,ignored=new Set()){
+  const hits=[];
+  for(const sr of subs)for(const term of [sr.id,sr.name,...sr.keywords]){
+    if(!term||ignored.has(term))continue;
+    for(let start=text.indexOf(term);start>=0;start=text.indexOf(term,start+term.length))hits.push({sr,start,end:start+term.length,length:term.length});
+  }
+  return [...new Set(hits.filter(a=>!hits.some(b=>b.length>a.length&&b.start<=a.start&&b.end>=a.end)).map(x=>x.sr))];
 }
 
 function parseRegionIds(text, allowAllContinent, allowCelestialFallback) {
@@ -293,6 +299,9 @@ function parseRegionIds(text, allowAllContinent, allowCelestialFallback) {
   const geo=getEffectiveGeo(), legacyIds=effGeoLegacyIds(s);
   const matched = new Set(legacyIds);
   const matchedTokens = legacyIds.flatMap(id=>geo.macroTerms[id]||[]);
+  for(const sr of Object.values(SUBREGION_BY_ID))for(const term of [sr.id,sr.name,...sr.keywords]){
+    if(term&&s.includes(term)){matched.add(sr.regionId);matchedTokens.push(term);}
+  }
   for (const r of REGIONS) {
     if (s.includes(r.name)) { matched.add(r.id); matchedTokens.push(r.name); }
     if (s.includes(r.shortName)) { matched.add(r.id); matchedTokens.push(r.shortName); }
@@ -317,12 +326,10 @@ function parseRegionIds(text, allowAllContinent, allowCelestialFallback) {
     matched.add('solentis');
     matched.add('nosgard');
     matched.add('bernes_fog');
-    matched.add('frost_ridge');
   }
   if (/极北|冰原|雪原/.test(genericProbe)) {
     matched.add('exile_frozen');
     matched.add('nosgard');
-    matched.add('frost_ridge');
   }
   if (/草原/.test(genericProbe)) matched.add('beast_steppe');
   if (/沙漠|沙海/.test(genericProbe)) { matched.add('sahra'); matched.add('storm_desert'); }
@@ -334,7 +341,6 @@ function parseRegionIds(text, allowAllContinent, allowCelestialFallback) {
   }
   if (/高山|群山|山巅|断崖/.test(genericProbe)) {
     matched.add('vania_peaks');
-    matched.add('frost_ridge');
     matched.add('dragon_spine');
   }
   if (/湿地|沼泽/.test(genericProbe)) {
@@ -344,7 +350,6 @@ function parseRegionIds(text, allowAllContinent, allowCelestialFallback) {
   if (/森林|林地|雨林/.test(genericProbe)) {
     matched.add('elven_court');
     matched.add('endless_trees');
-    matched.add('frost_ridge');
   }
   if (matched.size === 0 && (/荒野|废墟|古战场|地脉|各处|各地/.test(s) || (allowCelestialFallback && !/仅限/.test(s)))) {
     return filterExcl(REGIONS.map(r => r.id));
@@ -358,14 +363,7 @@ function parseSubRegionIds(explicitSubText, areaText, regionIds) {
   if (srcExplicit) {
     const out = new Set();
     effGeoLegacySubIds(srcExplicit).forEach(id=>out.add(id));
-    const overlay=effGeoHasOverlay();
-    Object.values(SUBREGION_BY_ID).forEach(sr => {
-      if (overlay || !allowedReg.size || allowedReg.has(sr.regionId)) {
-        if (srcExplicit.includes(sr.id) || srcExplicit.includes(sr.name) || (sr.keywords || []).some(kw => srcExplicit.includes(kw))) {
-          out.add(sr.id);
-        }
-      }
-    });
+    loreMostSpecificSubs(srcExplicit,Object.values(SUBREGION_BY_ID)).forEach(sr=>out.add(sr.id));
     return out.size ? Array.from(out) : null;
   }
 
@@ -519,12 +517,19 @@ function parseLoreEntries(rawEntries, opts) {
     const rule=mergeAstariaRules({schemaVersion:1,tier,icon:iconKey,geo:{regionIds,subRegionIds},time:{months,periods},sky:{weatherCondition}},
       defaults,preset,Object.keys(cardEffects).length?{effects:cardEffects}:null,explicit);
     if(rule.effects)rule.effects=normalizeWeatherEffects(rule.effects);
-    const effectiveOverlay=effGeoHasOverlay();
     const authoredGeo=explicit.geo;
-    const hasScope=effectiveOverlay||Boolean(authoredGeo?.subRegionIds?.length||authoredGeo?.excludedRegionIds?.length||authoredGeo?.excludedSubRegionIds?.length);
     const {incl,excl}=splitAreaClauses(areaText), {excludedMacro,excludedSub}=resolveExcludedSets(excl);
-    const scopedSubs=rule.geo.subRegionIds??(effectiveOverlay?effGeoLegacySubIds(incl.join(' ')):[]);
-    const geoScope=hasScope?effGeoResolveScope({regionIds:rule.geo.regionIds??[],subRegionIds:scopedSubs,
+    const hasScope=Boolean(rule.geo.regionIds?.some(id=>getEffectiveGeo().legacyGeoRedirects[id])||effGeoHasOverlay()||authoredGeo||rule.geo.subRegionIds?.length||explicitSubRegions||explicitRegions||excl.length);
+    const scopedSubs=rule.geo.subRegionIds??effGeoLegacySubIds(incl.join(' '));
+    const scopeRegions=rule.geo.regionIds??[];
+    const legacyParents=effGeoScopeParents(effGeoResolveScope({regionIds:scopeRegions.filter(id=>getEffectiveGeo().legacyGeoRedirects[id])}));
+    const explicitlyBroad=scopeRegions.filter(id=>{
+      const r=REGIONS.find(row=>row.id===id);
+      return !explicitSubRegions&&!authoredGeo?.subRegionIds?.length&&r&&incl.some(clause=>[id,r.name,r.shortName].some(term=>clause.trim()===term));
+    });
+    const wholeRegionIds=authoredGeo?.wholeRegionIds??explicitlyBroad;
+    const geoScope=hasScope?effGeoResolveScope({regionIds:scopeRegions.filter(id=>authoredGeo?.regionIds||!legacyParents.includes(id)||wholeRegionIds.includes(id)),
+      wholeRegionIds,subRegionIds:scopedSubs,
       excludedRegionIds:authoredGeo?.excludedRegionIds??[...excludedMacro],excludedSubRegionIds:authoredGeo?.excludedSubRegionIds??[...excludedSub]}):null;
     if(geoScope&&((explicitSubRegions&&!scopedSubs.length&&!Array.isArray(authoredGeo?.subRegionIds))||
       (explicitRegions&&!rule.geo.regionIds?.length&&!scopedSubs.length&&!excl.length&&!effGeoLegacyIds(explicitRegions).length))){
@@ -731,7 +736,7 @@ module.exports = {
   CELESTIAL_NAMES,
   MANA_NAMES,
   DEFAULT_WEATHER_BRACKET,
-  extractField, parseMonths, parseRegionIds, parseSubRegionIds, parseBracketPair,
+  extractField, parseMonths, parseRegionIds, parseSubRegionIds, loreMostSpecificSubs, parseBracketPair,
   stripWorkshopMeta, readLoreDossier,
   parseLoreEntries,
   scanActiveWorldbooks,

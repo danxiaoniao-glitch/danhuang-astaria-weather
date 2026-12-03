@@ -23,7 +23,7 @@ const coast='nosgard_whiteport', desert='storm_desert_behemoth', grass='beast_st
 const mkPatch=(subs={},more={})=>({schema:'astaria.geo-patch.v1',subRegionPatches:subs,...more});
 const fixtureSlab=[[.1,.1],[.3,.1],[.3,.3],[.1,.3]];
 const scopePatch=mkPatch({[desert]:{regionId:grass,keywords:['巡天巨兽/巡天王庭'],extraTextKeywords:['风蚀荒原','暴风沙漠']}},
-  {macroPatches:{storm_desert:{disabled:true}},legacyGeoRedirects:{storm_desert:[desert]}});
+  {legacyGeoRedirects:{storm_desert:[desert]}});
 const time='489年5月5日 12:00';
 const promptLine='[当前驻点] 灰苇哨所营地（临时营地｜高坡木栅与驱虫篝火，夜间可避沼瘴）';
 const landmark={name:'灰苇哨所营地',aliases:['灰苇哨'],kind:'camp',nx:.2,ny:.2,safetyMode:'delta',safetyValue:18,notes:'高坡木栅与驱虫篝火，夜间可避沼瘴'};
@@ -55,22 +55,14 @@ function makeRuntime({books={},bindings={},replaceOnly=false}={}){
     swap:v=>{current=v;runtime.changeChat();},tick:force=>runtime.syncLatest(Boolean(force),{skipCodex:true})};
 }
 
-test('A01: three shapes and the unchanged author export; unload restores the 15/50 baseline',()=>{
+test('A01: three overlay shapes resolve over a formal 13/53 default without a mounted export',()=>{
   const bare={[coast]:{name:'试验港',polygon:fixtureSlab}};
   for(const p of [bare,{version:1,patches:bare},mkPatch(bare)])assert.equal(applyEffectiveGeoPatches([p]).subRegionById[coast].name,'试验港');
-  const path=process.env.ASTARIA_GEO_RAW;
-  if(path){
-    const original=fs.readFileSync(path), raw=JSON.parse(original);assert.equal(createHash('sha256').update(original).digest('hex'),'fe23ede84177e33da37a4a3435f6474d5a278781d94d9e22b5c5c1e83e21e705');
-    assert.equal(Object.hasOwn(raw,'version'),false);assert.equal(Object.keys(raw).length,60);
-    const g=applyEffectiveGeoPatches([raw]);assert.equal(g.regions.length,13);assert.equal(Object.keys(g.subRegionById).length,53);
-    assert.deepEqual(g.deletedSubRegionIds.slice().sort(),['frost_ridge_whitestone','vania_peaks_high','bernes_academy','vania_cloudsea','beast_frost','storm_desert_crystal','storm_desert_sands'].sort());
-    assert.deepEqual(Object.fromEntries(Object.values(g.subRegionById).filter(s=>BASE_REGIONS.some(r=>r.id!==s.regionId&&r.subRegions.some(a=>a.id===s.id))).map(s=>[s.id,s.regionId])),
-      {frost_ridge_spine:'exile_frozen',frost_ridge_bishops:'augustium',trees_valencia:'augustium',storm_desert_behemoth:'beast_steppe'});
-    assert.equal(resolveLocation('外苍白海破冰航线').subRegionId,'nosgard_custom_2');assert.equal(resolveLocation('内苍白海').subRegionId,'nosgard_custom_1');
-    assert.equal(resolveLocation('巡天巨兽/巡天王庭').subRegionId,desert);assert.equal(resolveLocation('巡天巨兽').subRegionId,desert);
-    assert.deepEqual(fs.readFileSync(path),original);
-  }
-  const base=applyEffectiveGeoPatches([]); assert.equal(base.regions.length,15);assert.equal(Object.keys(base.subRegionById).length,50);
+  const base=applyEffectiveGeoPatches([]);assert.equal(BASE_REGIONS.length,13);assert.equal(base.regions.length,13);
+  assert.equal(Object.keys(base.subRegionById).length,53);assert.equal(base.subRegionById[coast].name,'极北苍白海与白夜圈层');
+  assert.equal(resolveLocation('外苍白海破冰航线').subRegionId,'nosgard_outer_pale_sea');
+  assert.equal(resolveLocation('内苍白海').subRegionId,'nosgard_inner_pale_sea');
+  assert.equal(resolveLocation('巡天巨兽/巡天王庭').subRegionId,desert);
 });
 
 test('A02: deterministic merge, live identity, validation, resurrection and cached revisions',()=>{
@@ -109,14 +101,14 @@ test('A03: actual scan reads disabled metadata from mounted books, retains faile
   assert.deepEqual([realWeather,realMonsters,realPhenomena],JSON.parse(before));
   books.geo=()=>{throw Error('retry');};await f.tick(true);assert.equal(f.api.environment.getEffectiveGeo().regionById.storm_desert,undefined);
   let release,started;const read=new Promise(r=>{started=r;});books.geo=()=>{started();return new Promise(r=>{release=r;});};
-  const late=f.tick(true);await read;f.swap(1);release([{content:`<%# astaria-geo-patch:v1 ${JSON.stringify(scopePatch)} %>`}]);await late;assert.equal(f.api.environment.getEffectiveGeo().regions.length,15);
-  bindings.global=[];await f.tick(true);assert.equal(f.api.environment.getEffectiveGeo().regions.length,15);
-  const g=await f.api.environment.setLocalGeoPatch(scopePatch);assert.equal(g.regions.length,14);assert.ok(f.storage.has('__aw_geo_overlay_local_v1__'));
-  await f.api.environment.setLocalGeoPatch(null);assert.equal(f.api.environment.getEffectiveGeo().regions.length,15);
+  const late=f.tick(true);await read;f.swap(1);release([{content:`<%# astaria-geo-patch:v1 ${JSON.stringify(scopePatch)} %>`}]);await late;assert.equal(f.api.environment.getEffectiveGeo().regions.length,13);
+  bindings.global=[];await f.tick(true);assert.equal(f.api.environment.getEffectiveGeo().regions.length,13);
+  const g=await f.api.environment.setLocalGeoPatch(scopePatch);assert.equal(g.regions.length,13);assert.ok(f.storage.has('__aw_geo_overlay_local_v1__'));
+  await f.api.environment.setLocalGeoPatch(null);assert.equal(f.api.environment.getEffectiveGeo().regions.length,13);
 });
 
 test('A04: migrated desert rain, thermals and explicit false north observability persist into forecast',()=>{
-  const sr=REGION_BY_ID.exile_frozen.subRegions[0];
+  const sr=SUBREGION_BY_ID.exile_hidden_wind;
   applyEffectiveGeoPatches([scopePatch,mkPatch({[sr.id]:{axisDelta:{temp:14},climateTypeOverride:'temperate',whiteNightOverride:false,ringHiddenOverride:false}})]);
   const date=parseWorldTime(time);assert.equal(date.totalDays%5,4);
   const raw=computeRawContinentalEnvironment({worldLocation:'巡天王庭',time:date});
@@ -125,7 +117,7 @@ test('A04: migrated desert rain, thermals and explicit false north observability
   assert.equal(snapshot('巡天王庭').currentSubRegion.base.kind,'rain');assert.equal(readSite(snapshot('巡天王庭')).climateFamily,'arid_sand');
   const night=snapshot(sr.id,{worldTime:'489年5月5日 22:00'});assert.equal(night.celestial.arcticWhiteNight,false);assert.equal(night.celestial.ringVisible,true);
   assert.equal(snapshot(sr.id,{worldTime:'489年3月15日 22:00'}).celestial.ringVisible,false);
-  assert.equal(snapshot(REGION_BY_ID.exile_frozen.subRegions[1].id,{worldTime:'489年5月5日 22:00'}).celestial.arcticWhiteNight,true);
+  assert.equal(snapshot(coast,{worldTime:'489年5月5日 22:00'}).celestial.arcticWhiteNight,true);
 });
 
 test('A05: migrated geography is narrow across weather, creature, phenomena and custom rules',()=>{
@@ -158,7 +150,7 @@ test('A06: polygon priority, deterministic overlaps/boundaries, edge snapping an
   const g=applyEffectiveGeoPatches([mkPatch({[coast]:{polygon:[[.0059,.006],[.3,.006],[.3,.3],[.2,.2],[.1,.3],[.0059,.006]]},[other]:{polygon:[[.7,.7],[1,.7],[1,1],[.7,1]]}})]);
   assert.deepEqual(g.subRegionById[coast].polygon[0],[0,.006]);assert.equal(g.subRegionById[coast].polygon.length,5);
   assert.deepEqual(locateNormalizedPoint(0,.006),{regionId:'nosgard',subRegionId:coast,source:'polygon'});
-  assert.equal(locateNormalizedPoint(1,1).subRegionId,other);assert.throws(()=>locateNormalizedPoint('',0),{code:'INVALID_POINT'});
+  assert.equal(locateNormalizedPoint(.75,.75).subRegionId,other);assert.throws(()=>locateNormalizedPoint('',0),{code:'INVALID_POINT'});
   const row=getSubRegionShape(coast);assert.equal(getSubRegionShape(coast),row);
   const elapsed=[];for(let i=0;i<10000;i++){const start=performance.now();const point=locateNormalizedPoint((i%100)/99,Math.floor(i/100)/99);elapsed.push(performance.now()-start);assert.ok(g.subRegionById[point.subRegionId]);}
   console.log('geo warm p95 ms',elapsed.sort((a,b)=>a-b)[9499].toFixed(4));
@@ -169,16 +161,31 @@ test('A06: polygon priority, deterministic overlaps/boundaries, edge snapping an
 });
 
 test('A07: signal getter identity, DTO group labels, live revision and legacy enum authoring',async()=>{
-  const f=makeRuntime(),api=f.api, spec=getDomainSignal('geo.subRegions');assert.equal(spec.options.length,50);
-  const authorRaw=process.env.ASTARIA_GEO_RAW?JSON.parse(fs.readFileSync(process.env.ASTARIA_GEO_RAW)):null;
-  const patch1=mkPatch({...authorRaw,new_m1:{regionId:'nosgard',name:'新增地理',keywords:['新增别名'],tags:[]}});
-  await api.environment.setLocalGeoPatch(patch1);assert.equal(spec.options.length,authorRaw?54:51);
+  const f=makeRuntime(),api=f.api, spec=getDomainSignal('geo.subRegions');assert.equal(spec.options.length,53);
+  const patch1=mkPatch({new_m1:{regionId:'nosgard',name:'新增地理',keywords:['新增别名'],tags:[]}});
+  await api.environment.setLocalGeoPatch(patch1);assert.equal(spec.options.length,54);
   assert.deepEqual(api.authoring.resolveSignalOptions(spec).find(o=>o.value==='new_m1'),resolveSignalOptions('geo.subRegions').find(o=>o.value==='new_m1'));
   assert.ok(Object.isFrozen(api.authoring.resolveSignalOptions(spec)));assert.ok(api.authoring.resolveSignalOptions(spec).some(o=>o.searchText?.includes('新增别名')));
   assert.equal(evaluateCustomDomainRule({signals:{'geo.subRegions':['new_m1']}},{envView:snapshot('新增别名').environment}).active,true);
   const rev=api.environment.getGeoRevision(),publications=f.events.length;
   await api.environment.setLocalGeoPatch(patch1);assert.equal(api.environment.getGeoRevision(),rev);assert.equal(f.events.length,publications);
-  await api.environment.setLocalGeoPatch(null);assert.equal(spec.options.length,50);
+  await api.environment.setLocalGeoPatch(null);assert.equal(spec.options.length,53);
+});
+
+test('historic thin and legacy full floors rebind deleted geography without rewriting the save',()=>{
+  const f=makeRuntime(),oldLoc={regionId:'storm_desert',subRegionId:'storm_desert_sands',raw:'风蚀荒原'};
+  const old={...snapshot('风蚀荒原'),location:oldLoc};
+  old.environment={...old.environment,location:oldLoc};
+  f.vars().astaria_weather_history=[{msgId:2,thinVersion:2,snapshot:old},{msgId:3,snapshot:old}];
+  for(const id of [2,3]){
+    const result=f.api.store.getFloorSnapshot(id);
+    assert.equal(result.location.subRegionId,'beast_frost');
+    assert.equal(result.environment.location.regionId,'beast_steppe');
+    assert.equal(result.currentSubRegion.id,'beast_frost');
+    assert.equal(result.time.totalSlots,old.time.totalSlots);
+  }
+  assert.equal(f.vars().astaria_weather_history[0].snapshot.location.subRegionId,'storm_desert_sands');
+  assert.equal(f.writes(),0);
 });
 
 test('A08: merge/replace host CRUD, import idempotence, failed writes, real rewind and chat isolation',async()=>{

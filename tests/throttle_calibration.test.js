@@ -9,7 +9,7 @@ const { SLOT_DYNAMICS, advancePressure, computePressureSlots, evaluatePhenology 
 const { parsePhenomenaEntries } = require('../src/phenologyRuleEngine');
 
 // The bounded storm window intentionally recalibrates moisture, not the range/scalar contract.
-const stormWindowAxisFingerprint = 'dd60b7ef0d7938acbf4494708a938ab4a619fdf4364e126642d0ecc283401ce4';
+const stormWindowAxisFingerprint = 'aebcdbb6f0e479940f4209c212697d977dcd717e552e954ee6d6d4064e579629';
 test('axis range reproduces all scalar DTO fields across epochs, seasons, and era start', () => {
   const hash = createHash('sha256');
   const opts = { subRegionId:'range_fixture', axisBias:{temp:-4,moist:8,magic:2}, worldSeed:12,
@@ -215,7 +215,7 @@ test('rarity, clock and geography still gate the real catalog, including all nin
   const all=parsePhenomenaEntries(require('../worldbooks/[DLC][现象][世界现象].json'));
   const danger={hasDisaster:true,specialKind:'mana'};
   const ids={魔力病涌现:'bernes_port',三色海雾膨胀:'bernes_port',炼金过载:'bernes_port',城市魔力网断裂:'bernes_port',
-    森林疯长:'elven_capital',魔力乱流潮:'solentis_bay',高天坠落:'vania_cloudsea',地上魔晶涌现:'frost_ridge_whitestone',流沙晶体化:'sahra_dunes'};
+    森林疯长:'elven_capital',魔力乱流潮:'solentis_bay',高天坠落:'vania_sanctum',地上魔晶涌现:'frost_ridge_bishops',流沙晶体化:'sahra_dunes'};
   const manaHigh=all.filter(e=>e.rule.slotGates.some(g=>g.slot==='mana'&&g.stage==='high'));
   assert.deepEqual(new Set(manaHigh.map(e=>e.name)),new Set(Object.keys(ids)));
   for(const card of manaHigh){

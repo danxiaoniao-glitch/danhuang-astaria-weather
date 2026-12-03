@@ -240,12 +240,21 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           if(row?.thinVersion===2){
             const thin=row.snapshot||{};
             const live=computeForMessage(Number(id),{persistSeed:false,historical:true,saved:thin});
-            const restoredEnvironment=thin.environment?domainFrozenDto({...live.environment,...thin.environment,time:thin.environment.time||live.environment?.time,location:thin.environment.location||live.environment?.location,axes:thin.environment.axes||live.environment?.axes,ecology:thin.environment.ecology||live.environment?.ecology,weather:thin.environment.weather||live.environment?.weather,celestial:thin.environment.celestial||live.environment?.celestial}):live.environment;
-            return domainFrozenDto({...live,time:thin.time||live.time,location:{...live.location,...thin.location},environment:restoredEnvironment,
+            const sameSite=thin.location?.regionId===live.location.regionId&&thin.location?.subRegionId===live.location.subRegionId;
+            const restoredEnvironment=thin.environment?domainFrozenDto({...live.environment,...thin.environment,time:thin.environment.time||live.environment?.time,
+              location:sameSite?thin.environment.location||live.environment?.location:live.environment.location,axes:thin.environment.axes||live.environment?.axes,
+              ecology:sameSite?thin.environment.ecology||live.environment?.ecology:live.environment.ecology,weather:thin.environment.weather||live.environment?.weather,
+              celestial:sameSite?thin.environment.celestial||live.environment?.celestial:live.environment.celestial}):live.environment;
+            return domainFrozenDto({...live,time:thin.time||live.time,location:sameSite?{...live.location,...thin.location}:live.location,environment:restoredEnvironment,
               currentRegion:{...live.currentRegion,environment:restoredEnvironment},
-              celestial:thin.celestial||live.celestial,hasDisaster:thin.hasDisaster??live.hasDisaster,localSurprise:thin.localSurprise??null,seed:thin.seed||live.seed});
+              celestial:sameSite?thin.celestial||live.celestial:live.celestial,hasDisaster:thin.hasDisaster??live.hasDisaster,localSurprise:thin.localSurprise??null,seed:thin.seed||live.seed});
           }
-          if(row?.snapshot)return domainFrozenDto(row.snapshot);
+          if(row?.snapshot){
+            const saved=row.snapshot, old=saved.location;
+            if(!old||SUBREGION_BY_ID[old.subRegionId]?.regionId===old.regionId)return domainFrozenDto(saved);
+            const live=computeForMessage(Number(id),{persistSeed:false,historical:true,saved});
+            return domainFrozenDto({...live,time:saved.time||live.time});
+          }
           return computeFallback?domainFrozenDto(computeForMessage(Number(id),{persistSeed:false,historical:true})):null;
         },
         getPrefs: prefsStore.snapshot,
@@ -590,7 +599,8 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
   function computeForMessage(msgId, {persistSeed=true,historical=false,saved,statData=readStatData(msgId,{historical})}={}) {
     const world=statData?.世界 || {};
     const worldTime=world.时间 || '';
-    const worldLocation=saved?.location?.raw ?? world.地点 ?? '';
+    const savedLoc=saved?.location;
+    const worldLocation=savedLoc?.raw || savedLoc?.subRegionId || savedLoc?.regionId || world.地点 || '';
     const seed=saved?.seed || getOrCreateSeed({persist:persistSeed});
     const confirmedTime=msgId==null?null:readWeatherHistory(varsNow()).filter(row=>Number(row.msgId)<Number(msgId)&&row.snapshot?.time&&
       row.snapshot.timeSource!=='seed-fallback'&&row.snapshot.timeProvisional!==true).sort((a,b)=>Number(b.msgId)-Number(a.msgId))[0]?.snapshot;

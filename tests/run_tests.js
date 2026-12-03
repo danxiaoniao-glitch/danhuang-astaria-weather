@@ -104,8 +104,8 @@ test('Celestial rhythms align with 天穹概览', () => {
 });
 
 // 2. Regions, Sanctuaries, Maritime Fallback & Disaster Mapping
-test('15 Regions, 5 Sanctuaries & Maritime Fallback resolve accurately', () => {
-  assert.strictEqual(REGIONS.length, 15);
+test('13 Regions, Sanctuaries & Maritime Fallback resolve accurately', () => {
+  assert.strictEqual(REGIONS.length, 13);
   REGIONS.forEach(r => {
     assert.ok(r.nx > 0 && r.nx < 1 && r.ny > 0 && r.ny < 1);
   });
@@ -122,7 +122,7 @@ test('15 Regions, 5 Sanctuaries & Maritime Fallback resolve accurately', () => {
   assert.ok(fogAcademy.sanctuary && fogAcademy.sanctuary.name === '雾晶学院结界');
 
   const ship = resolveLocation('东海航线区-商船-甲板');
-  assert.strictEqual(ship.regionId, 'solentis');
+  assert.strictEqual(ship.regionId, 'augustium');
   assert.strictEqual(ship.isMaritime, true);
 
   const iceShip = resolveLocation('北部冻海-破冰船');
@@ -205,10 +205,11 @@ test('Engine is deterministic, enforces Storm Desert 5-day rain & non-spoiler 3-
   // Deterministic across Swipe/reload
   assert.deepStrictEqual(snapA.regions.augustium.base, snapB.regions.augustium.base);
   // Storm desert 5-day rain rule (day 5 => totalDays % 5 === 4)
-  assert.strictEqual(snapA.regions.storm_desert.base.kind, 'rain');
+  const migratedDesert=snapA.regions.beast_steppe.subRegions.find(sr=>sr.id==='storm_desert_behemoth');
+  assert.strictEqual(migratedDesert.base.kind,'rain');
   // Disaster isolated to beast_steppe, NOT storm_desert
-  assert.strictEqual(snapA.regions.beast_steppe.hasDisaster, true);
-  assert.strictEqual(snapA.regions.storm_desert.hasDisaster, false);
+  assert.ok(snapA.regions.beast_steppe.subRegions.some(sr=>sr.special?.kind==='disaster'&&sr.id!=='storm_desert_behemoth'));
+  assert.notEqual(migratedDesert.special?.kind,'disaster');
 
   // Anti-spoiler check on 3-day forecasts across all 15 regions
   for (const r of Object.values(snapA.regions)) {
@@ -226,7 +227,8 @@ test('Engine is deterministic, enforces Storm Desert 5-day rain & non-spoiler 3-
   const promptWithBrief = buildPromptText(snapA, { continentBrief: true });
   assert.ok(promptWithBrief.includes('全大陆此刻简况'));
   assert.ok(promptWithBrief.includes('索伦蒂斯:'));
-  assert.ok(promptWithBrief.includes('兽族大草原:') && promptWithBrief.includes('(火风暴·灾厄)'));
+  assert.ok(!promptWithBrief.includes('兽族大草原:'), 'the migrated current macro is omitted from other-region brief');
+  assert.ok(!promptWithBrief.includes('(火风暴·灾厄)'), 'continent brief does not stamp a blanket disaster on the migrated desert');
 
   // Full moon day 15 injects mana tide without repeating (魔力涨潮) 14 times in the all-region summary
   const snapTide = computeWorldWeather({
@@ -731,7 +733,7 @@ test('Bundle compiles cleanly and mounts onto mock data-page="map" without float
         toggleBtn.onclick({ stopPropagation() {} });
         const badgesHost = osdContainer.querySelector('#__aw_badges__');
         assert.strictEqual(badgesHost.style.display, 'block');
-        assert.strictEqual(badgesHost.children.length, 15, 'All 15 region badges rendered');
+        assert.strictEqual(badgesHost.children.length, 13, 'All 13 region badges rendered');
 
         // Normal daylight: toolbar defaults collapsed; clicking master fold reveals [图鉴] [子区] [调节] [总控]
         assert.strictEqual(tb.querySelector('[data-aw-act="cycle-eternal"]'), null, 'No Eternal Night button when not active');
@@ -1959,7 +1961,7 @@ test('Prevents duplicate special + localSurprise (e.g. 不落黄昏) and isolate
 
   // 1. Named steppe/desert sub-spots shouldn't bleed to snowfield/sahra via generic 雪原/沙漠 regex
   const beastEntry = cat.byName['兽祖的风息'];
-  assert.ok(beastEntry.regionIds.includes('beast_steppe') && beastEntry.regionIds.includes('storm_desert'));
+  assert.ok(beastEntry.regionIds.includes('beast_steppe') && beastEntry.subRegionIds.includes('storm_desert_behemoth'));
   assert.ok(!beastEntry.regionIds.includes('exile_frozen') && !beastEntry.regionIds.includes('sahra'), 'Named sub-places 风泣雪原/暴风沙漠 must not bleed into 冰原/萨赫拉');
 
   // 2. Heartlands (艾瑟嘉德 -> augustium) must not list 兽祖的风息 in candidates, whereas 兽族大草原 does
@@ -3842,7 +3844,7 @@ test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Pu
     { comment: '[DLC][天气][星环连闪]', enabled: true, content: '星穹天象-星环连闪:\n  出现条件: 盛夏及春末秋初的晴朗夜晚最明亮壮观；春分与秋分星环隐没不见，永冻冰原北部与白港等极北之地亦不可见\n  景象: 跨越天穹的老银色星环流光闪耀。' },
     { comment: '[DLC][灾厄][黑色地狱]', enabled: true, content: '灾厄天象-黑色地狱:\n  常见地带: 爆发广域疫病的人类与混居人口密集城邦、贫民区、港口街区、战后难民营与湿热村镇\n  景象: 疫城上空终日笼罩黑霾。' }
   ]);
-  assert.ok(wb11Sample.byName['星环连闪'].regionIds.includes('augustium') && !wb11Sample.byName['星环连闪'].regionIds.includes('exile_frozen'), '星环连闪 covers continent while excluding arctic frozen zone');
+  assert.ok(wb11Sample.byName['星环连闪'].regionIds.includes('augustium') && wb11Sample.byName['星环连闪'].geoScope.excludedSubRegionIds.includes('exile_hidden_wind'), '星环连闪 covers continent while excluding arctic frozen zone');
   assert.ok(wb11Sample.byName['黑色地狱'].regionIds.includes('augustium') && wb11Sample.byName['黑色地狱'].regionIds.includes('solentis'), '黑色地狱 covers human city-states & ports cleanly');
 });
 
@@ -4036,14 +4038,14 @@ test('v1.4.3: Codex Weight Controls, Tear-Page Deep-Merge Fix, Mobile Album Pick
   ui4.UI.toolbar.querySelector('[data-aw-act="toggle-tb-fold"]').onclick({ stopPropagation() {} });
   assert.ok(!ui4.UI.toolbar.innerHTML.includes('📖') && !ui4.UI.toolbar.innerHTML.includes('📓') && !ui4.UI.toolbar.innerHTML.includes('🎛') && ui4.UI.toolbar.innerHTML.includes('子区'), 'Expanded toolbar strips emojis and renders 子区 button');
   ui4.UI.toolbar.querySelector('[data-aw-act="toggle-subreg"]').onclick({ stopPropagation() {} });
-  assert.ok(ui4.UI.subRegOpen && ui4.UI.subRegPop.innerHTML.includes('子区天气预报') && ui4.UI.subRegPop.innerHTML.includes('帝都辉光台地'), 'Clicking 子区 opens vertical scrollable sub-region weather drawer');
+  assert.ok(ui4.UI.subRegOpen && ui4.UI.subRegPop.innerHTML.includes('子区天气预报') && ui4.UI.subRegPop.innerHTML.includes('王都中部腹地'), 'Clicking 子区 opens vertical scrollable sub-region weather drawer');
   assert.strictEqual(ui4.UI.codexModal.style.display, 'none', 'Opening the sub-region drawer closes Codex');
   ui4.destroy();
 });
 
-test('v1.5.0: 15-Region Fine Sub-Regions, WorldBook Sub-Region Filtering & Dynamic Prompt Token Scope', () => {
-  assert.strictEqual(REGIONS.length, 15);
-  assert.ok(REGIONS.every(r => Array.isArray(r.subRegions) && r.subRegions.length >= 2), 'All 15 macro-regions define structured subRegions');
+test('v1.5.0: 13-Region Fine Sub-Regions, WorldBook Sub-Region Filtering & Dynamic Prompt Token Scope', () => {
+  assert.strictEqual(REGIONS.length, 13);
+  assert.ok(REGIONS.every(r => Array.isArray(r.subRegions) && r.subRegions.length >= 1), 'All 13 macro-regions define structured subRegions');
   const wpLoc = resolveLocation('诺斯加德-白港码头');
   assert.strictEqual(wpLoc.regionId, 'nosgard');
   assert.strictEqual(wpLoc.subRegionId, 'nosgard_whiteport', 'resolveLocation detects exact subRegionId within macro-region');
@@ -4060,10 +4062,10 @@ test('v1.5.0: 15-Region Fine Sub-Regions, WorldBook Sub-Region Filtering & Dynam
     loreCatalog: subCat
   });
   assert.ok(subSnap.currentSubRegion && subSnap.currentSubRegion.id === 'nosgard_whiteport', 'Snapshot resolves currentSubRegion');
-  assert.ok(Array.isArray(subSnap.currentRegion.subRegions) && subSnap.currentRegion.subRegions.length === 4, 'Evaluates all subRegions inside current macro-region');
+  assert.ok(Array.isArray(subSnap.currentRegion.subRegions) && subSnap.currentRegion.subRegions.length === 7, 'Evaluates all subRegions inside current macro-region');
   const promptWithSub = buildPromptText(subSnap, { continentBrief: false, subRegionBrief: true });
   const promptNoSub = buildPromptText(subSnap, { continentBrief: false, subRegionBrief: false });
-  assert.ok(promptWithSub.includes('诺斯加德联盟 · 白港（极北白夜圈）') && promptWithSub.includes('本区各子区实况:'), 'Prompt includes current subRegion header and local sub-regions summary when enabled');
+  assert.ok(promptWithSub.includes('诺斯加德联盟 · 极北苍白海与白夜圈层') && promptWithSub.includes('本区各子区实况:'), 'Prompt includes current subRegion header and local sub-regions summary when enabled');
   assert.ok(!promptNoSub.includes('本区各子区实况:'), 'Sub-region summary omits cleanly when subRegionBrief=false');
   assert.strictEqual(loadSubRegionBrief({ localStorage: { getItem: () => null } }), true, 'subRegionBrief defaults to enabled');
   const srTok = {};
@@ -4346,13 +4348,13 @@ test('v1.5.2: Sub-Region Ground Truth, Phenomenon Base Override, 5 Consistency F
 
   // Regions & WorldBook sweep alignment checks
   const capMeta = REGIONS.find(r => r.id === 'augustium').subRegions.find(sr => sr.id === 'augustium_capital');
-  assert.ok(!capMeta.keywords.includes('帝国') && !capMeta.keywords.includes('奥古斯提姆'), 'augustium_capital strips broad 帝国/奥古斯提姆 aliases');
+  assert.equal(resolveLocation('奥古斯提姆帝国-红丘省').subRegionId,'augustium_redhill',capMeta.id);
   const regSteppe = REGIONS.find(r => r.id === 'beast_steppe');
   const eqCat = parseLoreEntries([
     { comment: '[DLC][天气][地动]', enabled: true, content: '奇幻天象-地动:\n  显现地带: 暴风沙漠全境、风语草原北缘\n  景象: 沙丘微震。' },
     { comment: '[DLC][天气][祝圣恩典日]', enabled: true, content: '元素天象-祝圣恩典日:\n  触发倾向: 礼拜日（星期日）以圣日镇及各大教堂修道院上空最为显著\n  景象: 金尘洒下。' }
   ]);
-  assert.strictEqual(matchEntryCondition(eqCat.byName['地动'], regSteppe, { month: 4, periodId: 'noon', weekdayChar: '一' }, { kind: 'clear' }, { effectiveTemp: 60, effectiveMoist: 40, effectiveMagic: 50 }, { eternalNight: false, blueMoon: {} }, { subRegionId: 'beast_kalash' }), true, '地动 aligns with 风语草原 (beast_steppe)');
+  assert.strictEqual(matchEntryCondition(eqCat.byName['地动'], regSteppe, { month: 4, periodId: 'noon', weekdayChar: '一' }, { kind: 'clear' }, { effectiveTemp: 60, effectiveMoist: 40, effectiveMagic: 50 }, { eternalNight: false, blueMoon: {} }, { subRegionId: 'beast_windwhisper' }), true, '地动 aligns with 风语草原 (beast_steppe)');
   assert.strictEqual(eqCat.byName['祝圣恩典日'].subRegionIds, null, '祝圣恩典日 rhetorical example clause does not narrow-lock subRegionIds');
 
   // Star node hides muted / disabled entries in <weather_current>
@@ -5217,14 +5219,14 @@ test('Creature geography rejects regions absent from the original habitat even w
   assert.equal(result.weight, 0);
 });
 
-test('Storm Desert recognizes all 20 Wind-Eroded Wasteland habitats and still enforces local gates', () => {
+test('The northern steppe recognizes all 20 Wind-Eroded Wasteland habitats and still enforces local gates', () => {
   const entries = parseCreatureEntries(creatureBook);
   const desertEntries = entries.filter(entry => entry.habitat.includes('风蚀荒原'));
   assert.equal(desertEntries.length, 20);
-  assert.deepStrictEqual(entries.filter(entry => entry.geography.regionIds.includes('storm_desert')), desertEntries);
+  assert.ok(desertEntries.every(entry=>entry.geoScope.subRegionIds.includes('beast_frost')));
   const opts = { enabled: true, msgId: 8 };
-  const day = ecologyFixture('暴风沙漠');
-  const night = ecologyFixture('暴风沙漠', { worldTime: '复兴纪元488年-4月-15日-星期一-22:00' });
+  const day = ecologyFixture('风蚀荒原');
+  const night = ecologyFixture('风蚀荒原', { worldTime: '复兴纪元488年-4月-15日-星期一-22:00' });
   const daytime = computeCreaturePool(entries, day, opts).rows;
   const nighttime = computeCreaturePool(entries, night, opts).rows;
   const leopard = daytime.find(row => row.entry.name === '炽爪沙豹');
@@ -5503,7 +5505,7 @@ test('Resolved and legacy snapshots agree on safety, intensity and severe weathe
   assert.ok(safetyWithoutDisaster > activeSafety);
   assert.ok(active.imbalance.value > evaluatePhenology(legacyDisaster).slots.imbalance.value);
   const legacyNorth = legacy(ecologyFixture('诺斯加德-风切半岛'));
-  const north = legacyNorth.regions.nosgard.subRegions.find(row => row.id === 'nosgard_windcut');
+  const north = legacyNorth.regions.nosgard.subRegions.find(row => row.id === 'nosgard_frostcoast');
   north.base = { kind: 'clear', icon: 'sun' };
   const preBlizzard = environmentOf(legacyNorth).axes.safety;
   const calmNorth = evaluatePhenology(legacyNorth).slots.imbalance.value;
@@ -5522,7 +5524,7 @@ test('Resolved and legacy snapshots agree on safety, intensity and severe weathe
 
 test('Site inherits only regional climate tags; lake, holy peak and capital gates reject anomalies', () => {
   const { tags } = readPhenologySiteTags(resolveLocation('伯伦斯法环与雾晶港-汐潮学园区'));
-  assert.ok(tags.has('mist') && tags.has('academy') && !tags.has('coast') && !tags.has('port'));
+  assert.ok(tags.has('mist') && tags.has('academy') && tags.has('coast') && tags.has('port'));
   assert.ok(readPhenologySiteTags(resolveLocation('诺斯加德-风切半岛')).tags.has('forest'));
   const activeAt = (raw, axes, weather) => phenologyTrace(ecologyFixture(raw).environment, 10, { axes, weather }).at(-1).active.map(entry => entry.id);
   const hot = { temperature: 90, moisture: 5, mana: 95, intensity: 90, safety: 20 };
@@ -5534,7 +5536,7 @@ test('Site inherits only regional climate tags; lake, holy peak and capital gate
 });
 
 test('Projection matrix covers all climate types and all 76 matrix/compound strings are sensory', () => {
-  assert.deepEqual(new Set(Object.keys(CLIMATE_FAMILY_BY_TYPE)), new Set(REGIONS.map(region => region.climateType)));
+  assert.deepEqual(new Set(REGIONS.flatMap(region=>[region.climateType,...region.subRegions.map(s=>s.climateTypeOverride).filter(Boolean)]).filter(x=>!CLIMATE_FAMILY_BY_TYPE[x])), new Set());
   const families = Object.values(CLIMATE_PROJECTION_MATRIX);
   assert.equal(families.length, 7);
   const text = families.flatMap(cells => {
@@ -5628,7 +5630,7 @@ test('Augustium subregions change the probability ranking and conditional shares
   const chiyuan = ecologyFixture('奥古斯提姆帝国-驰原省-旷野');
   assert.equal(capital.location.regionId, 'augustium');
   assert.equal(chiyuan.location.regionId, capital.location.regionId);
-  assert.equal(chiyuan.location.subRegionId, 'augustium_chiyuan');
+  assert.equal(chiyuan.location.subRegionId, 'augustium_forge');
   const rank = snapshot => computeCreaturePool(entries, snapshot, { enabled: true, msgId: 8 }).rows
     .filter(row => row.probability > 0).sort((a, b) => b.probability - a.probability);
   const city = rank(capital);
@@ -5666,7 +5668,7 @@ test('Ecology ranks eligible creatures in the capital, northern coast, black mar
   const loreCatalog = parseLoreEntries(require('../worldbooks/[DLC][拓展][世界天象拓展].json').entries);
   for (const [site, month, hour, leader, eligible] of [
     ['奥古斯提姆帝国-艾瑟嘉德', 4, '14:00', '风絮小灵', 30],
-    ['诺斯加德-风切半岛', 1, '22:00', '滚砾地灵', 34],
+    ['诺斯加德-风切半岛', 1, '22:00', '滚砾地灵', 53],
     // Bounded storm discharge gives this seed rain (moisture 83), not the old storm.
     ['悲鸣沼泽-黑沼镇', 4, '22:00', '锈甲骷髅', 10],
     ['克摩什大陆-绝望之巢-火山', 7, '14:00', '阴暗淫蔓触手怪', 35]
@@ -5700,7 +5702,7 @@ test('Explicit schedules and extreme habitats can stop otherwise regional candid
 });
 
 test('Empty ecology pool stays silent through weighted rolls and prompt token accounting', () => {
-  const entries = parseCreatureEntries(creatureBook).filter(entry => !entry.disabled && !entry.habitat.includes('风蚀荒原'));
+  const entries = parseCreatureEntries(creatureBook).filter(entry => !entry.disabled && !entry.geography.regionIds.includes('beast_steppe'));
   assert.ok(entries.length > 0);
   const desert = ecologyFixture('暴风沙漠');
   for (let msgId = 0; msgId < 16; msgId++) {
@@ -5713,11 +5715,11 @@ test('Empty ecology pool stays silent through weighted rolls and prompt token ac
   }
 });
 
-test('Muting all eligible Storm Desert creatures writes an empty tail slot alongside the weather prompt', () => withFloatBoot({
+test('Muting all eligible northern steppe creatures writes an empty tail slot alongside the weather prompt', () => withFloatBoot({
   creatures: true,
-  location: '暴风沙漠',
+  location: '风蚀荒原',
   narrative: '<gametxt>旷野无声。</gametxt>',
-  mutedCreatureIds: parseCreatureEntries(creatureBook).filter(entry => entry.habitat.includes('风蚀荒原')).map(entry => entry.codexId)
+  mutedCreatureIds: parseCreatureEntries(creatureBook).filter(entry => entry.geography.regionIds.includes('beast_steppe')).map(entry => entry.codexId)
 }, ({ variables, state }) => {
   assert.ok(state.creature.rows.some(row => row.gates.every(gate => gate.ok) && row.poolMode === 'mute'));
   assert.equal(variables.astaria_creature_inject.text, '');
@@ -6569,15 +6571,15 @@ test('E1 four-floor physics and sampled weather retain the bounded-storm fingerp
     const snap = computeWorldWeather({ seed: 'E1-physics', worldTime: `复兴纪元488年-6月-15日-星期三-${hour}:00`, worldLocation: '诺斯加德-白港', loreCatalog: catalog });
     return Object.values(snap.regions).map(r => [r.axes, r.base, r.special?.name, r.forecast, r.subRegions.map(t => [t.id, t.axes, t.base, t.special?.name])]);
   });
-  // Bounded flood episodes and named weather corrections intentionally change moisture and affected weather.
-  assert.equal(require('crypto').createHash('sha256').update(JSON.stringify(floors)).digest('hex'), 'b87f775fde9c965f3cd956f248326a0a527aa6f998b6d5ff2d751526c6adc061');
+  // Formal 13/53 map: keep the full deterministic weather fingerprint, including both forecast and subregion contents.
+  assert.equal(require('crypto').createHash('sha256').update(JSON.stringify(floors)).digest('hex'), '7a74f470e5c2311984ac579e61312d4c95749005c14e97c125b48d93b38b526b');
 });
 
 test('E1 empty-book continental frame and sealed modifier boundary', () => {
   const { computeRawContinentalEnvironment, createEnvironmentExtensionRegistry } = require('../src/envKernel');
   const frame = computeRawContinentalEnvironment();
-  assert.equal(Object.keys(frame.regions).length, 15);
-  assert.equal(Object.values(frame.regions).flatMap(r => r.subRegions).length, 50);
+  assert.equal(Object.keys(frame.regions).length, 13);
+  assert.equal(Object.values(frame.regions).flatMap(r => r.subRegions).length, 53);
   assert.ok(Object.isFrozen(frame.regions.augustium.subRegions[0].axes));
   for (const key of ['blueMoon','silverMoon','redMoon','ringState','ringVisible','cometVisible','cometPeak','cometDaylight','doubleStarAlign','skyClockWindow','meteorPeak','meteorStatus','arcticWhiteNight','eternalNight']) assert.ok(key in frame.celestial);
   const ext = createEnvironmentExtensionRegistry();
@@ -6634,7 +6636,7 @@ test('E2 authoring draft, manifest round-trip and actual custom slot budgets', (
   const registry=createAuthoringRegistry({},()=>{},()=>ecologyFixture('奥古斯提姆帝国'),()=>null);
   const live=registry.evaluateDraftLive('weather',{name:'试算',rule:{tier:'region'}});
   assert.ok(live.probPct>0);
-  assert.equal(live.heatmap.length,15);
+  assert.equal(live.heatmap.length,13);
   assert.ok(live.heatmap.every(row=>row.seasons.length===4));
   const creature=registry.evaluateDraftLive('creature',{name:'样例',fields:{真名:'样例',体型:'5米'},rule:{sizeClass:'tiny'}});
   assert.equal(creature.entry.sizeClass,'tiny');

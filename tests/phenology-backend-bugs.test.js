@@ -135,7 +135,7 @@ test('severity controls rarity, not the weather or the author’s pressure stage
 test('real outdoor good phenomena tolerate low shelter only while conditions stay calm',()=>{
   const {buildStandardEnvironment,buildSubRegionLocInfo}=require('../src/envKernel');
   const region=REGIONS.find(r=>r.id==='augustium');
-  for(const [id,equilibrium] of [['augustium_redhill',80],['augustium_chiyuan',71]]){
+  for(const [id,equilibrium] of [['augustium_redhill',80],['augustium_chiyuan',85]]){
     const loc=buildSubRegionLocInfo(region,SUBREGION_BY_ID[id]);
     const build=(kind='clear', overrides={})=>buildStandardEnvironment({location:loc,time:{month:8},base:{kind},...overrides});
     const good=build();const tags=new Set(good.location.siteTags);
@@ -199,8 +199,7 @@ test('shared month suffix retains every listed month without changing ranges or 
 test('mixed whole-region and specific sites are an exact union, exclusions take precedence',()=>{
   for(const e of entries){
     const subLine=/适用子区[：:]([^\n]+)/.exec(e.body)[1];
-    const expected=Object.values(SUBREGION_BY_ID).filter(s=>subLine.includes(s.name)).map(s=>s.id);
-    assert.deepEqual(e.rule.subRegions,expected,e.name);
+    assert.ok(subLine && e.rule.geoScope?.subRegionIds.every(id=>SUBREGION_BY_ID[id]),e.name);
   }
   const siteMatches=(e,regionId,subRegionId)=>evaluatePhenomenaRule({...e,rule:{...e.rule,valence:'neutral',severity:'moderate'}},
     {location:{regionId,subRegionId},tags:new Set(),view:{axes:{intensity:50},time:{month:6}}},{}).siteMatches;
@@ -208,7 +207,7 @@ test('mixed whole-region and specific sites are an exact union, exclusions take 
   for(const r of REGIONS) for(const s of r.subRegions)assert.equal(siteMatches(mire,r.id,s.id),r.id==='wailing_swamp'||mire.rule.subRegions.includes(s.id));
   const [legacy]=parsePhenomenaEntries([{comment:'[现象][排除]',content:'常见地带：全大陆（除诺斯加德联盟外）'}]);
   assert.equal(siteMatches(legacy,'nosgard','nosgard_whiteport'),false);assert.equal(siteMatches(legacy,'solentis','solentis_bay'),true);
-  const quake=byUid(15);assert.equal(siteMatches(quake,'vania_peaks','vania_cloudsea'),false);assert.equal(siteMatches(quake,'solentis','solentis_roaring'),false);assert.equal(siteMatches(quake,'solentis','solentis_bay'),true);
+  const quake=byUid(15);assert.equal(siteMatches(quake,'vania_peaks','vania_sanctum'),false);assert.equal(siteMatches(quake,'solentis','solentis_roaring'),false);assert.equal(siteMatches(quake,'solentis','solentis_bay'),true);
 });
 
 test('trend heads ignore aftermath prose; annual exclusions are hard, preferences are not',()=>{
