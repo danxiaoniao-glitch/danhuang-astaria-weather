@@ -299,19 +299,19 @@ function formatLoreJournalHtml(entry, themeId, fallbackBriefFn) {
 }
 
 const CUSTOM_DOMAIN_FIELD_SLOTS = [
-  ['pill', '抬头胶囊 (pill)'],
-  ['illustration', '插图/纹章 (illustration)'],
-  ['quote', '斜体手记引言 (quote)'],
-  ['meta-grid', '双列属性格 (meta-grid)'],
-  ['section', '正文叙事段落 (section)'],
-  ['hook', '底部钩子强调框 (hook)'],
-  ['prompt-only', '仅入提示词 (prompt-only)']
+  ['pill', '抬头胶囊'],
+  ['illustration', '插图/纹章'],
+  ['quote', '斜体手记引言'],
+  ['meta-grid', '双列属性格'],
+  ['section', '正文叙事段落'],
+  ['hook', '底部钩子强调框'],
+  ['prompt-only', '仅入提示词']
 ];
 
 const CUSTOM_DOMAIN_LAYOUT_PRESETS = [
-  ['parchment-journal', '羊皮纸双栏手账 (parchment-journal)'],
-  ['field-archive', '紧凑田野图鉴 (field-archive)'],
-  ['compact-cards', '简洁条列 (compact-cards)']
+  ['parchment-journal', '羊皮纸双栏手账'],
+  ['field-archive', '紧凑田野图鉴'],
+  ['compact-cards', '简洁条列']
 ];
 
 const VALID_CUSTOM_SLOTS = new Set(CUSTOM_DOMAIN_FIELD_SLOTS.map(([id]) => id));

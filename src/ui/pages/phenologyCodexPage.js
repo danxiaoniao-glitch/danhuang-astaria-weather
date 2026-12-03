@@ -806,7 +806,7 @@ function createPhenologyCodexPage(ctx) {
 
     const unlockedMap = collectUnlockedPhenologyMap(UI, opts, result);
     const pureChassis = readPureChassisGuard(opts);
-    const fragmentMode = (!pureChassis && UI.phenologyFragmentMode === 'story') ? 'story' : 'peek';
+    const fragmentMode = 'peek';
     const activeShareName = readActiveMemoShareName(opts);
 
     const browseAll = (pageState && pageState.browseAll !== undefined)
@@ -907,17 +907,13 @@ function createPhenologyCodexPage(ctx) {
     const safetyMonitorHtml = formatSafetyMonitorPillHtml(view, snap);
 
     if (shell.headDiv) {
-      const pageActionsHtml = `<span class="aw-creature-fragment-controls" role="group" aria-label="图鉴遮罩模式">
-          <button type="button" class="aw-chip${fragmentMode === 'story' ? ' aw-chip--on' : ''}" data-aw-pheno-fragment-mode="story" data-aw-codex-fragment-mode="story" aria-pressed="${fragmentMode === 'story'}"${pureChassis ? ' disabled aria-disabled="true"' : ''} title="${pureChassis ? '纯底盘模式开启中：不可写入图鉴或故事正文' : '将手动翻开的条目与字段写入记录并喂给故事正文'}">告诉正文</button>
-          <button type="button" class="aw-chip${fragmentMode === 'peek' ? ' aw-chip--on' : ''}" data-aw-pheno-fragment-mode="peek" data-aw-codex-fragment-mode="peek" aria-pressed="${fragmentMode === 'peek'}" title="仅在本地临时翻开遮罩查看，不写入聊天变量或故事正文">偷偷看</button>
-        </span>
-        <button type="button" class="aw-chip" data-aw-pheno-fragment-reset="all" data-aw-codex-fragment-reset="all" title="清除全部手动字段点亮与临时偷看；保留剧情遭遇收录，移除仅手动点亮的条目">全部重置</button>
+      const pageActionsHtml = `<button type="button" class="aw-chip" data-aw-pheno-fragment-reset="all" data-aw-codex-fragment-reset="all" title="清除全部手动字段点亮与临时偷看；保留剧情遭遇收录，移除仅手动点亮的条目">全部重置</button>
         <button type="button" class="aw-chip ${browseAll ? 'aw-chip--on' : ''}" data-aw-pheno-cx="toggle-mask" data-aw-cx="toggle-all" data-aw-pheno-explore="1" aria-pressed="${browseAll ? 'true' : 'false'}" title="隐藏：未遭遇现象以探索遮罩展示线索；全览：直接查阅全部现象档案">${browseAll ? '全览' : '隐藏'}</button>`;
 
       const updatedHead = updateWorkbenchShellHeader(shell, {
         ctx: c,
         domainId: 'phenology',
-        headKey: `pheno|${browseAll}|${fragmentMode}|${pureChassis}|${active.length}|${encounteredCount}|${allEntries.length}|${safetyMonitorHtml}|${Boolean(UI.codexDevOpen)}|${UI.codexTheme || 'journal'}`,
+        headKey: `pheno|${browseAll}|${pureChassis}|${active.length}|${encounteredCount}|${allEntries.length}|${safetyMonitorHtml}|${Boolean(UI.codexDevOpen)}|${UI.codexTheme || 'journal'}`,
         force: domainChanged,
         sharedActions: true,
         closeAriaLabel: '关闭现象图鉴',
@@ -929,39 +925,6 @@ function createPhenologyCodexPage(ctx) {
       });
 
       if (updatedHead && shell.headDiv) {
-        shell.headDiv.querySelectorAll('[data-aw-pheno-fragment-mode]').forEach(btn => {
-          btn.onclick = ev => {
-            if (ev && ev.stopPropagation) ev.stopPropagation();
-            if (UI.codexConfirmDialog) return;
-            const next = btn.getAttribute('data-aw-pheno-fragment-mode');
-            if (next === 'story' && pureChassis) return;
-            const curMode = (!pureChassis && UI.phenologyFragmentMode === 'story') ? 'story' : 'peek';
-            const applySwitch = () => {
-              clearPhenologyPeekState(UI, pageState);
-              if (next === 'peek' && curMode === 'story') {
-                revokeCodexManualEntries(UI, opts, 'phenology');
-              }
-              UI.phenologyFragmentMode = next;
-              if (browseAll) {
-                UI.phenologyBrowseAll = false;
-                if (pageState) pageState.browseAll = false;
-              }
-              triggerRender(true);
-              shell.headDiv.querySelector(`[data-aw-pheno-fragment-mode="${next}"]`)?.focus?.({ preventScroll: true });
-            };
-            if (next === 'peek' && curMode === 'story' && hasAnyPhenologyManualRecord(UI)) {
-              openCodexConfirmDialog(UI, {
-                message: '切回偷看模式将重置本次手动喂给故事正文的遮罩进度，是否继续？',
-                acceptLabel: '清除手动点亮并切换',
-                onAccept: applySwitch,
-                focusSelector: '[data-aw-pheno-fragment-mode="peek"]'
-              });
-            } else {
-              applySwitch();
-            }
-          };
-        });
-
         const resetAllBtn = shell.headDiv.querySelector('[data-aw-pheno-fragment-reset="all"]');
         if (resetAllBtn) {
           resetAllBtn.onclick = ev => {

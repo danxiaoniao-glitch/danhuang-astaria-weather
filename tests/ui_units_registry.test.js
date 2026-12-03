@@ -5539,10 +5539,11 @@ runTest('Batch E3', 'Codex Unified Specification (Zero Emoji, 4-Zone Creature Al
     ctrl.UI.codexModal.id = '__aw_codex_modal__';
     doc.body.appendChild(ctrl.UI.codexModal);
 
-    // 1. Weather Codex: cand && !unl NEVER breaks mask, shows 本区触发概率 & 本区概率, supports per-section peek & 全部重置
+    // 1. Weather Codex: cand && !unl NEVER breaks mask, shows 本区触发概率 & 本区概率, topbar has NO fragment-mode buttons, supports per-section peek & entry 记入图鉴 / 全部重置
     ctrl.openCodexForTerm('幻月流萤', 'weather');
     const modal = ctrl.UI.codexModal;
     assert.ok(!emojiRe.test(modal.innerHTML), 'Weather Codex DOM contains zero colorful Emoji characters');
+    assert.strictEqual(modal.querySelector('[data-aw-weather-fragment-mode]'), null, 'Weather topbar has no redundant 告诉正文 / 偷偷看 mode buttons');
     assert.ok(modal.querySelector('.aw-codex-head').innerHTML.includes('已收录 1/2'), 'Weather header shows 已收录 1/2');
     assert.ok(modal.querySelector('[data-aw-weather-pool-summary="1"]').textContent.includes('本区触发概率') && modal.querySelector('[data-aw-weather-pool-summary="1"]').textContent.includes('随机池数量：2'), 'Weather left list header shows 本区触发概率 XX% · 随机池数量：2');
     const wListHtml = modal.querySelector('.aw-codex-list').innerHTML;
@@ -5551,24 +5552,24 @@ runTest('Batch E3', 'Codex Unified Specification (Zero Emoji, 4-Zone Creature Al
     let wReader = modal.querySelector('.aw-codex-reader');
     assert.ok(!wReader.innerHTML.includes('银蓝色的微光') && wReader.innerHTML.includes('data-aw-codex-fragment="scene"'), 'Weather cand && !unl entry remains masked in right detail with per-section fragment buttons');
 
-    // Click single section fragment [data-aw-codex-fragment="scene"] in peek mode -> reveals ONLY scene!
+    // Click single section fragment [data-aw-codex-fragment="scene"] -> default safe peek reveals ONLY scene!
     wReader.querySelector('[data-aw-codex-fragment="scene"]').onclick({ stopPropagation() {} });
     wReader = modal.querySelector('.aw-codex-reader');
     assert.ok(wReader.innerHTML.includes('银蓝色的微光') && !wReader.innerHTML.includes('月华如水，流萤漫天'), 'clicking single section fragment reveals only 景象 while keeping 旅人手记 masked');
     assert.strictEqual(codexSet.has('幻月流萤'), false, 'per-section peek never writes to persistent codex');
 
-    // Switch to story mode -> click section -> records to codex -> click 全部重置 -> revokes back to masked!
-    modal.querySelector('[data-aw-weather-fragment-mode="story"]').onclick({ stopPropagation() {} });
-    modal.querySelector('[data-aw-codex-fragment="note"]').onclick({ stopPropagation() {} });
-    assert.strictEqual(codexSet.has('幻月流萤'), true, 'story mode fragment click records entry into codex');
+    // Click entry-level [data-aw-codex-story-unlock="1"] (记入图鉴 / 告诉正文) -> records to codex -> click 全部重置 -> revokes back to masked!
+    modal.querySelector('[data-aw-codex-story-unlock="1"]').onclick({ stopPropagation() {} });
+    assert.strictEqual(codexSet.has('幻月流萤'), true, 'entry-level 记入图鉴 / 告诉正文 button records entry into codex');
     modal.querySelector('[data-aw-weather-fragment-reset="all"]').onclick({ stopPropagation() {} });
     assert.strictEqual(codexSet.has('幻月流萤'), false, 'clicking 全部重置 revokes manual story unlock back to masked');
     assert.ok(tornNames.includes('幻月流萤'), '全部重置 tears manual memo page');
 
-    // 2. Phenology Codex: 已收录 x/总数, 本区触发概率 & 本区概率 (zero 蓄压 in directory), per-section peek & 全部重置
+    // 2. Phenology Codex: 已收录 x/总数, NO topbar fragment-mode buttons, 本区触发概率 & 本区概率 (zero 蓄压 in directory), per-section peek & 全部重置
     ctrl.UI.phenologyBrowseAll = false;
     ctrl.openCodexForTerm('pheno_frost_bell', 'phenology');
     assert.ok(!emojiRe.test(modal.innerHTML), 'Phenology Codex DOM contains zero colorful Emoji characters');
+    assert.strictEqual(modal.querySelector('[data-aw-pheno-fragment-mode]'), null, 'Phenology topbar has no redundant 告诉正文 / 偷偷看 mode buttons');
     const pHeadHtml = modal.querySelector('.aw-codex-head').innerHTML;
     assert.ok(pHeadHtml.includes('已收录 1/2') && !pHeadHtml.includes('已探索'), 'Phenology header shows 已收录 1/2 without 已探索');
     const pListHtml = modal.querySelector('.aw-phenology-list').innerHTML;
@@ -5581,9 +5582,12 @@ runTest('Batch E3', 'Codex Unified Specification (Zero Emoji, 4-Zone Creature Al
     pReader = modal.querySelector('.aw-phenology-reader');
     assert.ok(pReader.innerHTML.includes('城墙冰凌共振') && !pReader.innerHTML.includes('冰钟无风自鸣三声'), 'Phenology per-section peek reveals only 景象 while keeping 手记 masked');
 
-    // 3. Creature Codex: 生态频度 <select> dropdown & 魔造生物 category
+    // 3. Creature Codex: NO topbar fragment-mode buttons, entry-level 偷偷看 & 记入图鉴 / 告诉正文, 生态频度 <select> dropdown & 魔造生物 category
     ctrl.openCodexForTerm(undefined, 'creature');
     assert.ok(!emojiRe.test(modal.innerHTML), 'Creature Codex DOM contains zero colorful Emoji characters');
+    assert.strictEqual(modal.querySelector('[data-aw-creature-fragment-mode]'), null, 'Creature topbar has no redundant 告诉正文 / 偷偷看 mode buttons');
+    let cReader = modal.querySelector('.aw-codex-reader');
+    assert.ok(cReader.querySelector('[data-aw-codex-peek-entry="1"]') && cReader.querySelector('[data-aw-codex-story-unlock="1"]'), 'Creature masked entry renders entry-level 偷偷看 and 记入图鉴 / 告诉正文 buttons');
     const cFilterHtml = modal._awShell.filtersDiv.innerHTML;
     assert.ok(cFilterHtml.includes('data-aw-creature-filter="rarity"') && !cFilterHtml.includes('data-aw-creature-rarity-filter'), 'Creature codex uses compact <select> for 生态频度 instead of 2-row chip bar');
     assert.ok(cFilterHtml.includes('<option value="魔造">魔造</option>'), 'Creature codex category dropdown includes 魔造');

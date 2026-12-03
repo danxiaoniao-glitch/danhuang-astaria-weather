@@ -205,7 +205,7 @@ function createWeatherCodexPage(ctx) {
     const unlocked = Object.assign({}, UI.weatherManualUnlocked || {}, naturalUnlocked);
 
     const pureChassis = readPureChassisGuard(opts);
-    const fragmentMode = (!pureChassis && UI.weatherFragmentMode === 'story') ? 'story' : 'peek';
+    const fragmentMode = 'peek';
     const activeShareName = readActiveMemoShareName(opts);
     const domainPol = api?.pool?.listDomainPolicies ? api.pool.listDomainPolicies('weather') : null;
     const blacklistArr = domainPol ? (domainPol.downIds || []) : (typeof opts.getBlacklist === 'function' ? (opts.getBlacklist() || []) : []);
@@ -288,13 +288,9 @@ function createWeatherCodexPage(ctx) {
       pageState.peekFields = UI.weatherPeekFields;
     }
 
-    // 1. Header (aligned with Creature Codex: 已收录 x/总数 + 告诉正文 / 偷偷看 / 全部重置 / 全览)
-    const headKey = `${unlockedCount}|${totalCount}|${UI.codexBrowseAll}|${fragmentMode}|${pureChassis}`;
-    const pageActionsHtml = `<span class="aw-creature-fragment-controls" role="group" aria-label="图鉴遮罩模式">
-        <button type="button" class="aw-chip${fragmentMode === 'story' ? ' aw-chip--on' : ''}" data-aw-weather-fragment-mode="story" data-aw-codex-fragment-mode="story" aria-pressed="${fragmentMode === 'story'}"${pureChassis ? ' disabled aria-disabled="true"' : ''} title="${pureChassis ? '纯底盘模式开启中：不可写入图鉴或故事正文' : '将手动翻开的条目与字段写入记录并喂给故事正文'}">告诉正文</button>
-        <button type="button" class="aw-chip${fragmentMode === 'peek' ? ' aw-chip--on' : ''}" data-aw-weather-fragment-mode="peek" data-aw-codex-fragment-mode="peek" aria-pressed="${fragmentMode === 'peek'}" title="仅在本地临时翻开遮罩查看，不写入聊天变量或故事正文">偷偷看</button>
-      </span>
-      <button type="button" class="aw-chip" data-aw-weather-fragment-reset="all" data-aw-codex-fragment-reset="all" title="清除全部手动字段点亮与临时偷看；保留剧情遭遇收录，移除仅手动点亮的条目">全部重置</button>
+    // 1. Header (aligned with Creature Codex: 已收录 x/总数 + 全部重置 + 全览)
+    const headKey = `${unlockedCount}|${totalCount}|${UI.codexBrowseAll}|${pureChassis}`;
+    const pageActionsHtml = `<button type="button" class="aw-chip" data-aw-weather-fragment-reset="all" data-aw-codex-fragment-reset="all" title="清除全部手动字段点亮与临时偷看；保留剧情遭遇收录，移除仅手动点亮的条目">全部重置</button>
       <button type="button" class="aw-chip ${UI.codexBrowseAll ? 'aw-chip--on' : ''}" data-aw-cx="toggle-all" data-aw-weather-explore="1" aria-pressed="${Boolean(UI.codexBrowseAll)}" title="默认以手账遮罩探索；开启全览后拉开全部遮罩完整查阅资料，不写入聊天变量或故事正文">全览</button><span style="display:none" aria-hidden="true">${UI.codexBrowseAll ? '全览' : '隐藏'}</span>`;
 
     const updatedHead = updateWorkbenchShellHeader(shell, {
@@ -314,36 +310,6 @@ function createWeatherCodexPage(ctx) {
     });
 
     if (updatedHead && shell.headDiv) {
-      shell.headDiv.querySelectorAll('[data-aw-weather-fragment-mode]').forEach(btn => {
-        btn.onclick = ev => {
-          ev.stopPropagation();
-          if (UI.codexConfirmDialog) return;
-          const next = btn.getAttribute('data-aw-weather-fragment-mode');
-          if (next === 'story' && pureChassis) return;
-          const curMode = (!pureChassis && UI.weatherFragmentMode === 'story') ? 'story' : 'peek';
-          if (next === curMode) return;
-          const applySwitch = () => {
-            clearWeatherPeekState(UI);
-            if (next === 'peek') {
-              revokeCodexManualEntries(UI, opts, 'weather');
-            }
-            UI.weatherFragmentMode = next;
-            triggerRender(true);
-            shell.headDiv.querySelector(`[data-aw-weather-fragment-mode="${next}"]`)?.focus?.({ preventScroll: true });
-          };
-          if (next === 'peek' && hasAnyWeatherManualRecord(UI)) {
-            openCodexConfirmDialog(UI, {
-              message: '切回偷看模式将重置本次手动喂给故事正文的遮罩进度，是否继续？',
-              acceptLabel: '清除手动点亮并切换',
-              onAccept: applySwitch,
-              focusSelector: '[data-aw-weather-fragment-mode="peek"]'
-            });
-          } else {
-            applySwitch();
-          }
-        };
-      });
-
       const resetAllBtn = shell.headDiv.querySelector('[data-aw-weather-fragment-reset="all"]');
       if (resetAllBtn) {
         resetAllBtn.onclick = ev => {

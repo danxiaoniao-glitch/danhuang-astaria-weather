@@ -567,7 +567,7 @@ function createMapCustomLandmarks(ctx) {
     }
 
     reconcilePinDomNodes();
-    if (UI.landmarkPopOpen) renderPop(true);
+    if (UI.landmarkPopOpen) renderPop(false);
   }
 
   function scheduleRefresh() {
@@ -932,8 +932,8 @@ function createMapCustomLandmarks(ctx) {
           <div style="display:flex;align-items:center;justify-content:space-between;gap:5px">
             <span class="aw-lore-lbl">导入地标 JSON 到当前聊天存档</span>
             <div class="aw-chip-row">
-              <button type="button" class="aw-chip ${state.importMode === 'merge' ? 'aw-chip--on' : ''}" data-aw-lm-import-mode="merge">合并 (merge)</button>
-              <button type="button" class="aw-chip ${state.importMode === 'replace' ? 'aw-chip--on' : ''}" data-aw-lm-import-mode="replace">替换 (replace)</button>
+              <button type="button" class="aw-chip ${state.importMode === 'merge' ? 'aw-chip--on' : ''}" data-aw-lm-import-mode="merge">合并</button>
+              <button type="button" class="aw-chip ${state.importMode === 'replace' ? 'aw-chip--on' : ''}" data-aw-lm-import-mode="replace">替换</button>
             </div>
           </div>
           <textarea class="aw-dev-ta" data-aw-lm-import-ta="1" placeholder="粘贴导出的 astaria.landmarks.v1 JSON…" style="min-height:68px;font-family:Consolas,monospace;font-size:10px">${esc(state.importText)}</textarea>
@@ -1022,8 +1022,8 @@ function createMapCustomLandmarks(ctx) {
           ${isUnresolved ? `<div class="aw-tag-pill aw-tag-pill--warn" data-aw-lm-unresolved="1">归属失效，需重选（原绑定子区 ${esc(d.subRegionId)} 已移除）</div>` : ''}
           ${isRedirected ? `<div class="aw-tag-pill">↪ 原绑定子区已迁移，已自动跟随至 ${esc((sr && sr.name) || d.subRegionId)}</div>` : ''}
           <div class="aw-chip-row">
-            <button type="button" class="aw-chip ${d.geoMode !== 'manual' ? 'aw-chip--on' : ''}" data-aw-lm-geomode="auto">自动坐标归属 (auto)</button>
-            <button type="button" class="aw-chip ${d.geoMode === 'manual' ? 'aw-chip--on' : ''}" data-aw-lm-geomode="manual">手动指定子区 (manual)</button>
+            <button type="button" class="aw-chip ${d.geoMode !== 'manual' ? 'aw-chip--on' : ''}" data-aw-lm-geomode="auto">自动坐标归属</button>
+            <button type="button" class="aw-chip ${d.geoMode === 'manual' ? 'aw-chip--on' : ''}" data-aw-lm-geomode="manual">手动指定子区</button>
           </div>
           ${d.geoMode === 'manual' ? `<select class="aw-dev-sel" data-aw-lm-manual-sub="1"><option value="">-- 请选择有效归属子区 --</option>${manualSelectOpts}</select>` : ''}
         </div>
@@ -1082,9 +1082,30 @@ function createMapCustomLandmarks(ctx) {
     ${bodyHtml}
     ${awLmCornerGripHtml('landmark', '自由拖角调整宽高 · 双击还原默认')}`;
 
-    if (!force && pop._awLastHtml === html) return;
+    const doc = UI.doc || mountedDoc || pop.ownerDocument;
+    const activeEl = doc && doc.activeElement;
+    const activeTag = activeEl && activeEl.tagName ? String(activeEl.tagName).toUpperCase() : '';
+    const isEditingInside = Boolean(
+      activeEl
+      && typeof pop.contains === 'function'
+      && pop.contains(activeEl)
+      && (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT')
+    );
+
+    if (!force && (pop._awLastHtml === html || isEditingInside)) return;
+
+    const prevListEl = pop.querySelector ? pop.querySelector('.aw-subreg-list') : null;
+    const prevBookEl = pop.querySelector ? pop.querySelector('[data-aw-lm-book-list="1"]') : null;
+    const savedListScroll = prevListEl ? (prevListEl.scrollTop || 0) : 0;
+    const savedBookScroll = prevBookEl ? (prevBookEl.scrollTop || 0) : 0;
+
     pop._awLastHtml = html;
     pop.innerHTML = html;
+
+    const nextListEl = pop.querySelector ? pop.querySelector('.aw-subreg-list') : null;
+    const nextBookEl = pop.querySelector ? pop.querySelector('[data-aw-lm-book-list="1"]') : null;
+    if (nextListEl && savedListScroll > 0) nextListEl.scrollTop = savedListScroll;
+    if (nextBookEl && savedBookScroll > 0) nextBookEl.scrollTop = savedBookScroll;
 
     const grip = pop.querySelector('[data-aw-resize="landmark"]');
     if (grip && typeof c.makeGripCtx === 'function') {

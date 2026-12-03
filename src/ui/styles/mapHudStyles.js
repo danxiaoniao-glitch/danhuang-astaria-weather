@@ -29,7 +29,7 @@ function getAwMapHudCss() {
         flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
         -webkit-overflow-scrolling: touch; padding: 8px 10px 10px;
       }
-      #__aw_subreg_pop__, .aw-geo-dev-dock {
+      #__aw_subreg_pop__, #__aw_landmark_pop__, .aw-landmark-pop, .aw-geo-dev-dock {
         z-index: 8932; --aw-window-width: 340px;
         --aw-window-height: 420px;
         height: var(--aw-window-max-height);
@@ -42,7 +42,7 @@ function getAwMapHudCss() {
         backdrop-filter: blur(6px);
         pointer-events: auto; overflow: hidden;
       }
-      #__aw_subreg_pop__.aw-card--resizing, .aw-geo-dev-dock.aw-card--resizing {
+      #__aw_subreg_pop__.aw-card--resizing, #__aw_landmark_pop__.aw-card--resizing, .aw-landmark-pop.aw-card--resizing, .aw-geo-dev-dock.aw-card--resizing {
         border-color: var(--theme-primary-bg, #8b3a2b);
         box-shadow: 0 0 0 2px color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 30%, transparent), 0 10px 28px rgba(0,0,0,0.4);
       }
@@ -678,13 +678,26 @@ function getAwMapHudCss() {
         border: 1px solid rgba(245, 158, 11, 0.65);
         box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
       }
-      .aw-landmark-pop {
+      #__aw_landmark_pop__, .aw-landmark-pop {
         --aw-window-width: 348px;
         --aw-window-height: 490px;
+        height: var(--aw-window-max-height);
         z-index: 8933;
         padding: 0;
         overflow: hidden;
         flex-direction: column;
+        background-color: var(--theme-card-bg, rgba(248, 241, 226, 0.97));
+      }
+      #__aw_landmark_pop__ .aw-subreg-head {
+        cursor: move; user-select: none;
+      }
+      #__aw_landmark_pop__ .aw-subreg-head button,
+      #__aw_landmark_pop__ .aw-subreg-head .aw-chip,
+      #__aw_landmark_pop__ .aw-subreg-head .aw-close-btn {
+        cursor: pointer;
+      }
+      #__aw_landmark_pop__ .aw-subreg-list > * {
+        flex-shrink: 0;
       }
       #__aw_reload_notice__ {
         top: 56px !important;

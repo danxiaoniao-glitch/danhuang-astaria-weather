@@ -584,10 +584,10 @@ function createManifestAndCustomPlugin(deps) {
     const enabledSet = new Set(Array.isArray(mf.enabledSignals) ? mf.enabledSignals : DEFAULT_CUSTOM_ENABLED_SIGNALS);
 
     const groups = [
-      { key: 'x1', title: 'A. x1 连续状态量（环境轴与物候五槽）', items: allSignals.filter(s => s.kind === 'range' && s.stage !== 'v2.1') },
-      { key: 'mn', title: 'B. mn 时空、地域、天色与天文元条件', items: allSignals.filter(s => (s.kind === 'enum-multi' || s.kind === 'flags') && !s.id.startsWith('upstream.')) },
-      { key: 'xn', title: 'C. xn 跨系统上游联动与对话关键词', items: allSignals.filter(s => s.id.startsWith('upstream.') || s.id.startsWith('context.')) },
-      { key: 'v21', title: 'D. v2.1 生态预留动态槽（Forward-Safe）', items: allSignals.filter(s => s.stage === 'v2.1') }
+      { key: 'x1', title: 'A. 连续状态量（环境轴与现象五槽）', items: allSignals.filter(s => s.kind === 'range' && s.stage !== 'v2.1') },
+      { key: 'mn', title: 'B. 时空、地域、天色与天文元条件', items: allSignals.filter(s => (s.kind === 'enum-multi' || s.kind === 'flags') && !s.id.startsWith('upstream.')) },
+      { key: 'xn', title: 'C. 跨系统上游联动与对话关键词', items: allSignals.filter(s => s.id.startsWith('upstream.') || s.id.startsWith('context.')) },
+      { key: 'v21', title: 'D. 生态预留动态槽', items: allSignals.filter(s => s.stage === 'v2.1') }
     ];
 
     const presetBtnsHtml = Object.keys(presets).map(pName =>
@@ -618,7 +618,7 @@ function createManifestAndCustomPlugin(deps) {
           <div class="aw-chip-row">${presetBtnsHtml}</div>
         </div>
         ${groupsHtml}
-        <div class="aw-note-muted" data-aw-dev-m-deps="1">自动推导上游域依赖 dependsOnDomains：<b>${esc(depsList.length ? depsList.join(', ') : '无（独立环境域）')}</b></div>
+        <div class="aw-note-muted" data-aw-dev-m-deps="1">自动推导上游域依赖：<b>${esc(depsList.length ? depsList.join(', ') : '无（独立环境域）')}</b></div>
       </div>
     </details>`;
   }
@@ -634,35 +634,35 @@ function createManifestAndCustomPlugin(deps) {
     const subOptsHtml = `<option value="" ${!layout.subtitleField ? 'selected' : ''}>（无副标题）</option>` +
       fieldOpts.map(f => `<option value="${esc(f.key)}" ${layout.subtitleField === f.key ? 'selected' : ''}>${esc(f.label || f.key)}</option>`).join('');
     const radarOptsHtml = [
-      ['auto', '自动 (有门限即显示)'],
-      ['always', '始终显示 (always)'],
-      ['none', '隐藏状态仪 (none)']
+      ['auto', '自动（有门限即显示）'],
+      ['always', '始终显示'],
+      ['none', '隐藏状态仪']
     ].map(([val, lbl]) => `<option value="${esc(val)}" ${layout.showNDimRadar === val ? 'selected' : ''}>${esc(lbl)}</option>`).join('');
 
     return `<details class="aw-dev-rule-box" data-aw-dev-m-layout-box="1" open>
-      <summary>图鉴手账布局编排（manifest.layout · 驱动左树分组与右卷排版）</summary>
+      <summary>图鉴手账布局编排（驱动左树分组与右卷排版）</summary>
       <div class="aw-dev-rule-body">
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;align-items:end">
           <div class="aw-dev-row">
-            <label>手账版式预设 (preset)</label>
+            <label style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">手账版式预设</label>
             <select class="aw-dev-sel" data-aw-dev-m-layout="preset">${presetOptsHtml}</select>
           </div>
           <div class="aw-dev-row">
-            <label>左栏折叠分组 &amp; 顶栏快筛字段 (groupByField)</label>
+            <label style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">左栏折叠分组与快筛字段</label>
             <select class="aw-dev-sel" data-aw-dev-m-layout="groupByField">${groupOptsHtml}</select>
           </div>
           <div class="aw-dev-row">
-            <label>左栏副标题字段 (subtitleField)</label>
+            <label style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">左栏副标题字段</label>
             <select class="aw-dev-sel" data-aw-dev-m-layout="subtitleField">${subOptsHtml}</select>
           </div>
           <div class="aw-dev-row">
-            <label>多维状态仪 (showNDimRadar)</label>
+            <label style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">多维状态仪</label>
             <select class="aw-dev-sel" data-aw-dev-m-layout="showNDimRadar">${radarOptsHtml}</select>
           </div>
         </div>
         <label style="display:inline-flex;align-items:center;gap:5px;font-size:10.5px;cursor:pointer;margin-top:2px">
           <input type="checkbox" data-aw-dev-m-layout="hideWhenLocked" ${layout.hideWhenLocked ? 'checked' : ''}>
-          <span>未命中/未解锁词条启用剪影遮罩 (hideWhenLocked)</span>
+          <span>未命中/未解锁词条启用剪影遮罩</span>
         </label>
       </div>
     </details>`;
@@ -689,14 +689,14 @@ function createManifestAndCustomPlugin(deps) {
           <option value="number" ${fd.type === 'number' ? 'selected' : ''}>数值</option>
         </select>
         <input type="text" class="aw-dev-inp" placeholder="${fd.type === 'select' ? '选项(逗号分隔)' : '展示标签(可选)'}" value="${esc(fd.type === 'select' ? (Array.isArray(fd.options) ? fd.options.join(',') : (fd.options || '')) : (fd.label || fd.key || ''))}" data-aw-dev-m-fopt="${idx}">
-        <select class="aw-dev-sel" title="图鉴手账展示插槽 (slot)" data-aw-dev-m-fslot="${idx}">${slotOptsHtml}</select>
+        <select class="aw-dev-sel" title="图鉴手账展示插槽" data-aw-dev-m-fslot="${idx}">${slotOptsHtml}</select>
         <label style="display:inline-flex;align-items:center;gap:3px;font-size:10px;white-space:nowrap;cursor:pointer"><input type="checkbox" ${fd.injectOnHere ? 'checked' : ''} data-aw-dev-m-finj="${idx}">注入</label>
         <button type="button" class="aw-chip" data-aw-dev-m-del-field="${idx}">✕</button>
       </div>`;
     }).join('');
 
     formDiv.innerHTML = `${renderStudioWorldbookSection(mf, books)}${renderSchemaFormHtml(MANIFEST_HEADER_SCHEMA, mf)}<div class="aw-dev-row">
-      <label style="display:flex;justify-content:space-between;align-items:center"><span>自定义词条字段表（键名 / 类型 / 选项 / 手账插槽 slot / 注入）</span><button type="button" class="aw-chip" data-aw-dev-m-add-field="1">+ 新增字段</button></label>
+      <label style="display:flex;justify-content:space-between;align-items:center"><span>自定义词条字段表（键名 / 类型 / 选项 / 手账插槽 / 注入）</span><button type="button" class="aw-chip" data-aw-dev-m-add-field="1">+ 新增字段</button></label>
       ${fieldsRowsHtml}
     </div>${renderManifestLayoutConfigHtml(mf)}${renderManifestSignalSelectorHtml(mf, opts)}<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:4px">
       <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-dev-manifest-save="1">创建/更新该图鉴域到酒馆世界书</button>

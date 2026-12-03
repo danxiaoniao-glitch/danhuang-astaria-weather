@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '1.6.2-player-dd2e4182';
+  const ASTARIA_BUILD_TOKEN = '1.6.2-player-63d95101';
 
 // ---- poolKernel.js ----
 // Domain-independent pool policy, weighted selection and floor history.
@@ -14240,7 +14240,7 @@ function getAwMapHudCss() {
         flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
         -webkit-overflow-scrolling: touch; padding: 8px 10px 10px;
       }
-      #__aw_subreg_pop__, .aw-geo-dev-dock {
+      #__aw_subreg_pop__, #__aw_landmark_pop__, .aw-landmark-pop, .aw-geo-dev-dock {
         z-index: 8932; --aw-window-width: 340px;
         --aw-window-height: 420px;
         height: var(--aw-window-max-height);
@@ -14253,7 +14253,7 @@ function getAwMapHudCss() {
         backdrop-filter: blur(6px);
         pointer-events: auto; overflow: hidden;
       }
-      #__aw_subreg_pop__.aw-card--resizing, .aw-geo-dev-dock.aw-card--resizing {
+      #__aw_subreg_pop__.aw-card--resizing, #__aw_landmark_pop__.aw-card--resizing, .aw-landmark-pop.aw-card--resizing, .aw-geo-dev-dock.aw-card--resizing {
         border-color: var(--theme-primary-bg, #8b3a2b);
         box-shadow: 0 0 0 2px color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 30%, transparent), 0 10px 28px rgba(0,0,0,0.4);
       }
@@ -14889,13 +14889,26 @@ function getAwMapHudCss() {
         border: 1px solid rgba(245, 158, 11, 0.65);
         box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
       }
-      .aw-landmark-pop {
+      #__aw_landmark_pop__, .aw-landmark-pop {
         --aw-window-width: 348px;
         --aw-window-height: 490px;
+        height: var(--aw-window-max-height);
         z-index: 8933;
         padding: 0;
         overflow: hidden;
         flex-direction: column;
+        background-color: var(--theme-card-bg, rgba(248, 241, 226, 0.97));
+      }
+      #__aw_landmark_pop__ .aw-subreg-head {
+        cursor: move; user-select: none;
+      }
+      #__aw_landmark_pop__ .aw-subreg-head button,
+      #__aw_landmark_pop__ .aw-subreg-head .aw-chip,
+      #__aw_landmark_pop__ .aw-subreg-head .aw-close-btn {
+        cursor: pointer;
+      }
+      #__aw_landmark_pop__ .aw-subreg-list > * {
+        flex-shrink: 0;
       }
       #__aw_reload_notice__ {
         top: 56px !important;
@@ -17491,19 +17504,19 @@ function formatLoreJournalHtml(entry, themeId, fallbackBriefFn) {
 }
 
 const CUSTOM_DOMAIN_FIELD_SLOTS = [
-  ['pill', '抬头胶囊 (pill)'],
-  ['illustration', '插图/纹章 (illustration)'],
-  ['quote', '斜体手记引言 (quote)'],
-  ['meta-grid', '双列属性格 (meta-grid)'],
-  ['section', '正文叙事段落 (section)'],
-  ['hook', '底部钩子强调框 (hook)'],
-  ['prompt-only', '仅入提示词 (prompt-only)']
+  ['pill', '抬头胶囊'],
+  ['illustration', '插图/纹章'],
+  ['quote', '斜体手记引言'],
+  ['meta-grid', '双列属性格'],
+  ['section', '正文叙事段落'],
+  ['hook', '底部钩子强调框'],
+  ['prompt-only', '仅入提示词']
 ];
 
 const CUSTOM_DOMAIN_LAYOUT_PRESETS = [
-  ['parchment-journal', '羊皮纸双栏手账 (parchment-journal)'],
-  ['field-archive', '紧凑田野图鉴 (field-archive)'],
-  ['compact-cards', '简洁条列 (compact-cards)']
+  ['parchment-journal', '羊皮纸双栏手账'],
+  ['field-archive', '紧凑田野图鉴'],
+  ['compact-cards', '简洁条列']
 ];
 
 const VALID_CUSTOM_SLOTS = new Set(CUSTOM_DOMAIN_FIELD_SLOTS.map(([id]) => id));
@@ -24026,10 +24039,10 @@ function createManifestAndCustomPlugin(deps) {
     const enabledSet = new Set(Array.isArray(mf.enabledSignals) ? mf.enabledSignals : DEFAULT_CUSTOM_ENABLED_SIGNALS);
 
     const groups = [
-      { key: 'x1', title: 'A. x1 连续状态量（环境轴与物候五槽）', items: allSignals.filter(s => s.kind === 'range' && s.stage !== 'v2.1') },
-      { key: 'mn', title: 'B. mn 时空、地域、天色与天文元条件', items: allSignals.filter(s => (s.kind === 'enum-multi' || s.kind === 'flags') && !s.id.startsWith('upstream.')) },
-      { key: 'xn', title: 'C. xn 跨系统上游联动与对话关键词', items: allSignals.filter(s => s.id.startsWith('upstream.') || s.id.startsWith('context.')) },
-      { key: 'v21', title: 'D. v2.1 生态预留动态槽（Forward-Safe）', items: allSignals.filter(s => s.stage === 'v2.1') }
+      { key: 'x1', title: 'A. 连续状态量（环境轴与现象五槽）', items: allSignals.filter(s => s.kind === 'range' && s.stage !== 'v2.1') },
+      { key: 'mn', title: 'B. 时空、地域、天色与天文元条件', items: allSignals.filter(s => (s.kind === 'enum-multi' || s.kind === 'flags') && !s.id.startsWith('upstream.')) },
+      { key: 'xn', title: 'C. 跨系统上游联动与对话关键词', items: allSignals.filter(s => s.id.startsWith('upstream.') || s.id.startsWith('context.')) },
+      { key: 'v21', title: 'D. 生态预留动态槽', items: allSignals.filter(s => s.stage === 'v2.1') }
     ];
 
     const presetBtnsHtml = Object.keys(presets).map(pName =>
@@ -24060,7 +24073,7 @@ function createManifestAndCustomPlugin(deps) {
           <div class="aw-chip-row">${presetBtnsHtml}</div>
         </div>
         ${groupsHtml}
-        <div class="aw-note-muted" data-aw-dev-m-deps="1">自动推导上游域依赖 dependsOnDomains：<b>${esc(depsList.length ? depsList.join(', ') : '无（独立环境域）')}</b></div>
+        <div class="aw-note-muted" data-aw-dev-m-deps="1">自动推导上游域依赖：<b>${esc(depsList.length ? depsList.join(', ') : '无（独立环境域）')}</b></div>
       </div>
     </details>`;
   }
@@ -24076,35 +24089,35 @@ function createManifestAndCustomPlugin(deps) {
     const subOptsHtml = `<option value="" ${!layout.subtitleField ? 'selected' : ''}>（无副标题）</option>` +
       fieldOpts.map(f => `<option value="${esc(f.key)}" ${layout.subtitleField === f.key ? 'selected' : ''}>${esc(f.label || f.key)}</option>`).join('');
     const radarOptsHtml = [
-      ['auto', '自动 (有门限即显示)'],
-      ['always', '始终显示 (always)'],
-      ['none', '隐藏状态仪 (none)']
+      ['auto', '自动（有门限即显示）'],
+      ['always', '始终显示'],
+      ['none', '隐藏状态仪']
     ].map(([val, lbl]) => `<option value="${esc(val)}" ${layout.showNDimRadar === val ? 'selected' : ''}>${esc(lbl)}</option>`).join('');
 
     return `<details class="aw-dev-rule-box" data-aw-dev-m-layout-box="1" open>
-      <summary>图鉴手账布局编排（manifest.layout · 驱动左树分组与右卷排版）</summary>
+      <summary>图鉴手账布局编排（驱动左树分组与右卷排版）</summary>
       <div class="aw-dev-rule-body">
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;align-items:end">
           <div class="aw-dev-row">
-            <label>手账版式预设 (preset)</label>
+            <label style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">手账版式预设</label>
             <select class="aw-dev-sel" data-aw-dev-m-layout="preset">${presetOptsHtml}</select>
           </div>
           <div class="aw-dev-row">
-            <label>左栏折叠分组 &amp; 顶栏快筛字段 (groupByField)</label>
+            <label style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">左栏折叠分组与快筛字段</label>
             <select class="aw-dev-sel" data-aw-dev-m-layout="groupByField">${groupOptsHtml}</select>
           </div>
           <div class="aw-dev-row">
-            <label>左栏副标题字段 (subtitleField)</label>
+            <label style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">左栏副标题字段</label>
             <select class="aw-dev-sel" data-aw-dev-m-layout="subtitleField">${subOptsHtml}</select>
           </div>
           <div class="aw-dev-row">
-            <label>多维状态仪 (showNDimRadar)</label>
+            <label style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">多维状态仪</label>
             <select class="aw-dev-sel" data-aw-dev-m-layout="showNDimRadar">${radarOptsHtml}</select>
           </div>
         </div>
         <label style="display:inline-flex;align-items:center;gap:5px;font-size:10.5px;cursor:pointer;margin-top:2px">
           <input type="checkbox" data-aw-dev-m-layout="hideWhenLocked" ${layout.hideWhenLocked ? 'checked' : ''}>
-          <span>未命中/未解锁词条启用剪影遮罩 (hideWhenLocked)</span>
+          <span>未命中/未解锁词条启用剪影遮罩</span>
         </label>
       </div>
     </details>`;
@@ -24131,14 +24144,14 @@ function createManifestAndCustomPlugin(deps) {
           <option value="number" ${fd.type === 'number' ? 'selected' : ''}>数值</option>
         </select>
         <input type="text" class="aw-dev-inp" placeholder="${fd.type === 'select' ? '选项(逗号分隔)' : '展示标签(可选)'}" value="${esc(fd.type === 'select' ? (Array.isArray(fd.options) ? fd.options.join(',') : (fd.options || '')) : (fd.label || fd.key || ''))}" data-aw-dev-m-fopt="${idx}">
-        <select class="aw-dev-sel" title="图鉴手账展示插槽 (slot)" data-aw-dev-m-fslot="${idx}">${slotOptsHtml}</select>
+        <select class="aw-dev-sel" title="图鉴手账展示插槽" data-aw-dev-m-fslot="${idx}">${slotOptsHtml}</select>
         <label style="display:inline-flex;align-items:center;gap:3px;font-size:10px;white-space:nowrap;cursor:pointer"><input type="checkbox" ${fd.injectOnHere ? 'checked' : ''} data-aw-dev-m-finj="${idx}">注入</label>
         <button type="button" class="aw-chip" data-aw-dev-m-del-field="${idx}">✕</button>
       </div>`;
     }).join('');
 
     formDiv.innerHTML = `${renderStudioWorldbookSection(mf, books)}${renderSchemaFormHtml(MANIFEST_HEADER_SCHEMA, mf)}<div class="aw-dev-row">
-      <label style="display:flex;justify-content:space-between;align-items:center"><span>自定义词条字段表（键名 / 类型 / 选项 / 手账插槽 slot / 注入）</span><button type="button" class="aw-chip" data-aw-dev-m-add-field="1">+ 新增字段</button></label>
+      <label style="display:flex;justify-content:space-between;align-items:center"><span>自定义词条字段表（键名 / 类型 / 选项 / 手账插槽 / 注入）</span><button type="button" class="aw-chip" data-aw-dev-m-add-field="1">+ 新增字段</button></label>
       ${fieldsRowsHtml}
     </div>${renderManifestLayoutConfigHtml(mf)}${renderManifestSignalSelectorHtml(mf, opts)}<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:4px">
       <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-dev-manifest-save="1">创建/更新该图鉴域到酒馆世界书</button>
@@ -25581,7 +25594,7 @@ function createWeatherCodexPage(ctx) {
     const unlocked = Object.assign({}, UI.weatherManualUnlocked || {}, naturalUnlocked);
 
     const pureChassis = readPureChassisGuard(opts);
-    const fragmentMode = (!pureChassis && UI.weatherFragmentMode === 'story') ? 'story' : 'peek';
+    const fragmentMode = 'peek';
     const activeShareName = readActiveMemoShareName(opts);
     const domainPol = api?.pool?.listDomainPolicies ? api.pool.listDomainPolicies('weather') : null;
     const blacklistArr = domainPol ? (domainPol.downIds || []) : (typeof opts.getBlacklist === 'function' ? (opts.getBlacklist() || []) : []);
@@ -25664,13 +25677,9 @@ function createWeatherCodexPage(ctx) {
       pageState.peekFields = UI.weatherPeekFields;
     }
 
-    // 1. Header (aligned with Creature Codex: 已收录 x/总数 + 告诉正文 / 偷偷看 / 全部重置 / 全览)
-    const headKey = `${unlockedCount}|${totalCount}|${UI.codexBrowseAll}|${fragmentMode}|${pureChassis}`;
-    const pageActionsHtml = `<span class="aw-creature-fragment-controls" role="group" aria-label="图鉴遮罩模式">
-        <button type="button" class="aw-chip${fragmentMode === 'story' ? ' aw-chip--on' : ''}" data-aw-weather-fragment-mode="story" data-aw-codex-fragment-mode="story" aria-pressed="${fragmentMode === 'story'}"${pureChassis ? ' disabled aria-disabled="true"' : ''} title="${pureChassis ? '纯底盘模式开启中：不可写入图鉴或故事正文' : '将手动翻开的条目与字段写入记录并喂给故事正文'}">告诉正文</button>
-        <button type="button" class="aw-chip${fragmentMode === 'peek' ? ' aw-chip--on' : ''}" data-aw-weather-fragment-mode="peek" data-aw-codex-fragment-mode="peek" aria-pressed="${fragmentMode === 'peek'}" title="仅在本地临时翻开遮罩查看，不写入聊天变量或故事正文">偷偷看</button>
-      </span>
-      <button type="button" class="aw-chip" data-aw-weather-fragment-reset="all" data-aw-codex-fragment-reset="all" title="清除全部手动字段点亮与临时偷看；保留剧情遭遇收录，移除仅手动点亮的条目">全部重置</button>
+    // 1. Header (aligned with Creature Codex: 已收录 x/总数 + 全部重置 + 全览)
+    const headKey = `${unlockedCount}|${totalCount}|${UI.codexBrowseAll}|${pureChassis}`;
+    const pageActionsHtml = `<button type="button" class="aw-chip" data-aw-weather-fragment-reset="all" data-aw-codex-fragment-reset="all" title="清除全部手动字段点亮与临时偷看；保留剧情遭遇收录，移除仅手动点亮的条目">全部重置</button>
       <button type="button" class="aw-chip ${UI.codexBrowseAll ? 'aw-chip--on' : ''}" data-aw-cx="toggle-all" data-aw-weather-explore="1" aria-pressed="${Boolean(UI.codexBrowseAll)}" title="默认以手账遮罩探索；开启全览后拉开全部遮罩完整查阅资料，不写入聊天变量或故事正文">全览</button><span style="display:none" aria-hidden="true">${UI.codexBrowseAll ? '全览' : '隐藏'}</span>`;
 
     const updatedHead = updateWorkbenchShellHeader(shell, {
@@ -25690,36 +25699,6 @@ function createWeatherCodexPage(ctx) {
     });
 
     if (updatedHead && shell.headDiv) {
-      shell.headDiv.querySelectorAll('[data-aw-weather-fragment-mode]').forEach(btn => {
-        btn.onclick = ev => {
-          ev.stopPropagation();
-          if (UI.codexConfirmDialog) return;
-          const next = btn.getAttribute('data-aw-weather-fragment-mode');
-          if (next === 'story' && pureChassis) return;
-          const curMode = (!pureChassis && UI.weatherFragmentMode === 'story') ? 'story' : 'peek';
-          if (next === curMode) return;
-          const applySwitch = () => {
-            clearWeatherPeekState(UI);
-            if (next === 'peek') {
-              revokeCodexManualEntries(UI, opts, 'weather');
-            }
-            UI.weatherFragmentMode = next;
-            triggerRender(true);
-            shell.headDiv.querySelector(`[data-aw-weather-fragment-mode="${next}"]`)?.focus?.({ preventScroll: true });
-          };
-          if (next === 'peek' && hasAnyWeatherManualRecord(UI)) {
-            openCodexConfirmDialog(UI, {
-              message: '切回偷看模式将重置本次手动喂给故事正文的遮罩进度，是否继续？',
-              acceptLabel: '清除手动点亮并切换',
-              onAccept: applySwitch,
-              focusSelector: '[data-aw-weather-fragment-mode="peek"]'
-            });
-          } else {
-            applySwitch();
-          }
-        };
-      });
-
       const resetAllBtn = shell.headDiv.querySelector('[data-aw-weather-fragment-reset="all"]');
       if (resetAllBtn) {
         resetAllBtn.onclick = ev => {
@@ -26419,7 +26398,8 @@ function createCreatureCodexPage(ctx) {
     return `本区概率 ${formatEncounterPercent(row.probability)}`;
   }
 
-  function creaturePoolExplanation(enabled, pool) {
+  function creaturePoolExplanation(enabled, pool, hasEntries) {
+    if (hasEntries === false) return '未检测到《魔物世界书》 · 随机池数量: 0';
     if (!enabled) return '生物 Demo 暂未开启 · 随机池数量: 0';
     if (!pool) return '遭遇总概率待演算';
     const { poolGateMode, poolGatePct, passCount } = pool;
@@ -26623,7 +26603,8 @@ function createCreatureCodexPage(ctx) {
       ? state.encountered
       : new Set(Array.isArray(state.encountered) ? state.encountered : []);
     const lights = state.fragmentLights || {};
-    const fragmentMode = state.fragmentMode === 'story' ? 'story' : 'peek';
+    const pureChassis = readPureChassisGuard(opts);
+    const fragmentMode = 'peek';
     const chatRevision = state.chatRevision || 0;
     if (view.chatRevision !== chatRevision) {
       view.chatRevision = chatRevision;
@@ -26632,7 +26613,6 @@ function createCreatureCodexPage(ctx) {
     }
 
     const dispatchJournal = api?.codex?.dispatchJournalAction;
-    const canSetMode = Boolean(dispatchJournal || typeof opts.setCreatureFragmentMode === 'function');
     const canReset = Boolean(dispatchJournal || typeof opts.resetCreatureFragments === 'function');
     const canBatchFeed = Boolean(dispatchJournal || typeof opts.batchFeedCreatures === 'function');
     const canToggleFrag = Boolean(dispatchJournal || typeof opts.toggleCreatureFragment === 'function');
@@ -26683,12 +26663,8 @@ function createCreatureCodexPage(ctx) {
     filtered.sort((a, b) => (rows.get(b.codexId)?.probability || 0) - (rows.get(a.codexId)?.probability || 0)
       || (hidden(a) || hidden(b) ? 0 : a.name.localeCompare(b.name, 'zh')));
 
-    const setupKey = JSON.stringify([view.category, view.level, view.status, curRarityFilter, state.enabled, collected, entries.length, view.browseAll, fragmentMode, chatRevision, filtered.length]);
-    const pageActionsHtml = `${canSetMode ? `<span class="aw-creature-fragment-controls" role="group" aria-label="图鉴遮罩模式">
-        <button type="button" class="aw-chip${fragmentMode === 'story' ? ' aw-chip--on' : ''}" data-aw-creature-fragment-mode="story" aria-pressed="${fragmentMode === 'story'}" title="将手动翻开的条目与字段写入记录并喂给故事正文">告诉正文</button>
-        <button type="button" class="aw-chip${fragmentMode === 'peek' ? ' aw-chip--on' : ''}" data-aw-creature-fragment-mode="peek" aria-pressed="${fragmentMode === 'peek'}" title="仅在本地临时翻开遮罩查看，不写入聊天变量或故事正文">偷偷看</button>
-      </span>` : ''}
-      ${canReset ? '<button type="button" class="aw-chip" data-aw-creature-fragment-reset="all" title="清除全部字段点亮与临时偷看；保留遭遇建卡，移除仅手动建卡的条目">全部重置</button>' : ''}
+    const setupKey = JSON.stringify([view.category, view.level, view.status, curRarityFilter, state.enabled, collected, entries.length, view.browseAll, pureChassis, chatRevision, filtered.length]);
+    const pageActionsHtml = `${canReset ? '<button type="button" class="aw-chip" data-aw-creature-fragment-reset="all" title="清除全部字段点亮与临时偷看；保留遭遇建卡，移除仅手动建卡的条目">全部重置</button>' : ''}
       <button type="button" class="aw-chip${view.browseAll ? ' aw-chip--on' : ''}" data-aw-creature-explore="1" aria-pressed="${view.browseAll}" title="默认以手账遮罩探索；开启全览后拉开全部遮罩完整查阅资料，不写入聊天变量或故事正文">全览</button>`;
 
     const updatedHead = updateWorkbenchShellHeader(shell, {
@@ -26706,32 +26682,6 @@ function createCreatureCodexPage(ctx) {
     });
 
     if (updatedHead && headDiv) {
-      headDiv.querySelectorAll('[data-aw-creature-fragment-mode]').forEach(button => {
-        button.onclick = ev => {
-          ev.stopPropagation();
-          if (UI.creatureCodex.confirmDialog) return;
-          const next = button.getAttribute('data-aw-creature-fragment-mode');
-          const current = readCreatureState();
-          if (view.pending || next === (current.fragmentMode === 'story' ? 'story' : 'peek')) return;
-          const change = () => updateFragments(() => {
-            clearCreaturePeek(UI);
-            return dispatchJournal
-              ? dispatchJournal('creature', { op: 'setFragmentMode', value: next })
-              : opts.setCreatureFragmentMode(next);
-          }, `[data-aw-creature-fragment-mode="${next}"]`);
-          if (next === 'peek' && Object.values(current.fragmentLights || {}).some(light => Object.keys(light?.manual || {}).length)) {
-            openCreatureConfirmDialog(UI, {
-              message: '切回偷看模式将重置本次手动喂给故事正文的遮罩进度，是否继续？',
-              acceptLabel: '清除手动点亮并切换',
-              onAccept: change,
-              focusSelector: '[data-aw-creature-fragment-mode="peek"]'
-            });
-          } else {
-            change();
-          }
-        };
-      });
-
       const resetAll = headDiv.querySelector('[data-aw-creature-fragment-reset="all"]');
       if (resetAll) {
         resetAll.onclick = ev => {
@@ -26911,29 +26861,41 @@ function createCreatureCodexPage(ctx) {
       });
 
       const concealed = !unlocked[selected.codexId];
-      const titlePeeked = concealed && !view.browseAll && fragmentMode === 'peek' && view.peekEntry === selected.codexId && view.peekFields.has('__title__');
+      const titlePeeked = concealed && !view.browseAll && view.peekEntry === selected.codexId && view.peekFields.has('__title__');
       const showTrueTitle = !concealed || view.browseAll || titlePeeked;
       const showTrueVisual = !concealed || view.browseAll;
       const isImagePeeked = Boolean(!showTrueVisual && view.peekImageId === selected.codexId);
       const { manual = {}, encounter = {} } = concealed ? {} : entryLights;
-      const canReveal = !view.browseAll && (fragmentMode === 'peek' || canToggleFrag);
+      const allFrags = Array.isArray(selected.fragments) ? selected.fragments : [];
+      const litKeysSet = new Set([...Object.keys(encounter), ...Object.keys(manual)]);
+      const isFullyLit = !concealed && allFrags.every(f => litKeysSet.has(f.key));
+      const canReveal = !view.browseAll;
       const regionHints = (selected.geography?.regionIds || []).slice(0, 3).map(id => REGION_BY_ID[id]?.name).filter(Boolean);
       const exploration = `<div class="aw-lore-sec" data-aw-creature-clue="1">
         <div class="aw-lore-lbl">出没线索</div>
         <div>${regionHints.length ? `可在 ${esc(regionHints.join('、'))} 一带寻找。` : '暂无可确认的出没地貌。'}</div>
         <div class="aw-note-muted">近距遭遇后建卡，首次只点亮可观察到的档案字段。</div>
+        ${renderEntryMaskDualActionsHtml({ pureChassis })}
       </div>`;
+
+      const peekBannerHtml = (!view.browseAll && hasEntryPeek)
+        ? renderEntryPeekBannerHtml({ pureChassis })
+        : '';
+
+      const partialFeedBarHtml = (!concealed && !isFullyLit && !view.browseAll && !hasEntryPeek)
+        ? `<div class="aw-codex-mask-actions" data-aw-codex-mask-actions="1">
+            <button type="button" class="aw-chip" data-aw-codex-peek-entry="1" title="仅在当前窗口临时揭开本条目其余遮罩字段查看，不写入存档">偷偷看（仅本次查看）</button>
+            <button type="button" class="aw-chip aw-chip--story-unlock" data-aw-codex-story-unlock="1"${pureChassis ? ' disabled aria-disabled="true"' : ''} title="${pureChassis ? '纯底盘模式开启中：不可写入图鉴或告诉故事正文' : '点亮本条目全部档案字段并同步给当前回合故事正文'}">记入图鉴 / 告诉正文</button>
+          </div>`
+        : '';
 
       let titleHtml;
       if (!concealed || view.browseAll) {
-        const canRetractTitle = !concealed && !view.browseAll && !encounteredIds.has(selected.codexId) && Object.keys(manual).length > 0 && fragmentMode === 'story' && canToggleFrag;
-        titleHtml = canRetractTitle
-          ? `<div class="aw-card-title" data-aw-creature-title="unlocked"><button type="button" class="aw-creature-fragment aw-creature-fragment--manual aw-creature-title-btn" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="manual" aria-pressed="true" aria-label="生物真名：收回手动建卡" title="已手动点亮建卡 · 点击盖回遮罩">${esc(selected.name)}</button></div>`
-          : `<div class="aw-card-title" data-aw-creature-title="${view.browseAll && concealed ? 'browse' : 'unlocked'}">${esc(selected.name)}</div>`;
+        titleHtml = `<div class="aw-card-title" data-aw-creature-title="${view.browseAll && concealed ? 'browse' : 'unlocked'}">${esc(selected.name)}</div>`;
       } else if (titlePeeked) {
         titleHtml = `<div class="aw-card-title" data-aw-creature-title="peek"><button type="button" class="aw-creature-fragment aw-creature-fragment--peek aw-creature-title-btn" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="peek" aria-pressed="true" aria-label="生物真名：盖回遮罩" title="仅临时偷看 · 点击盖回遮罩">${esc(selected.name)}</button></div>`;
       } else {
-        titleHtml = `<div class="aw-card-title"><button type="button" class="aw-creature-fragment aw-creature-title-mask" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="hidden" aria-pressed="false" aria-label="未知${esc(selected.category)}生物真名：${fragmentMode === 'story' ? '建卡并点亮真名' : '临时偷看真名'}" title="${fragmentMode === 'story' ? '点击建卡并点亮真名（告诉故事正文）' : '点击临时翻开真名偷看一眼'}"><span class="aw-creature-mask" aria-hidden="true"></span></button></div>`;
+        titleHtml = `<div class="aw-card-title"><button type="button" class="aw-creature-fragment aw-creature-title-mask" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="hidden" aria-pressed="false" aria-label="未知${esc(selected.category)}生物真名：临时偷看真名" title="点击临时翻开真名偷看一眼"><span class="aw-creature-mask" aria-hidden="true"></span></button></div>`;
       }
 
       const editBtnHtml = renderEditEntryBtnHtml(c, {
@@ -26946,15 +26908,20 @@ function createCreatureCodexPage(ctx) {
         : '';
       detailHtml = `${titleHtml}
         <div class="aw-chip-row"><span class="aw-tag-pill">${esc(showTrueTitle ? (selected.classification || selected.category) : selected.category)}</span><span class="aw-tag-pill">${esc(tierLabel(selected))}</span><span class="aw-tag-pill">${statusLabel(selected)}</span>${normSelectedRarity ? `<span class="aw-tag-pill" title="生态频度：${esc(normSelectedRarity)}" data-aw-rarity-tier="${esc(normSelectedRarity)}" data-aw-creature-rarity="1">${esc(normSelectedRarity)}</span>` : ''}${editBtnHtml}${controls}</div>
+        ${peekBannerHtml}
         ${renderCreatureImageHtml(selected, !showTrueVisual, isImagePeeked, showTrueTitle)}
         ${formatCreatureRadar(row, view.radarOpen, UI.codexTheme)}
-        ${concealed && !view.browseAll ? exploration : ''}
-        ${formatCreatureSections(selected, UI.codexTheme, { mode: fragmentMode, canReveal, manual, encounter, peek: view.peekFields, browseAll: view.browseAll })}`;
+        ${concealed && !view.browseAll ? exploration : partialFeedBarHtml}
+        ${formatCreatureSections(selected, UI.codexTheme, { mode: 'peek', canReveal, manual, encounter, peek: view.peekFields, browseAll: view.browseAll })}`;
     }
 
     const theme = esc(UI.codexTheme || 'journal');
-    const explanation = creaturePoolExplanation(state.enabled, state.poolSummary);
-    const poolBanner = `<div class="aw-creature-pool-summary aw-creature-pool-summary--${theme}" data-aw-creature-pool-summary="1">${esc(explanation)}</div>`;
+    const canToggleDomainEnabled = Boolean(api?.pool?.setDomainEnabled || typeof opts.setCreatureEnabled === 'function');
+    const explanation = creaturePoolExplanation(state.enabled, state.poolSummary, entries.length > 0);
+    const enableDemoBtnHtml = (!state.enabled && entries.length > 0 && canToggleDomainEnabled)
+      ? ' <button type="button" class="aw-chip aw-chip--on" data-aw-creature-enable-demo="1" style="margin-left:6px;padding:1px 7px">开启生物生态 Demo</button>'
+      : '';
+    const poolBanner = `<div class="aw-creature-pool-summary aw-creature-pool-summary--${theme}" data-aw-creature-pool-summary="1">${esc(explanation)}${enableDemoBtnHtml}</div>`;
     const bodySig = `${poolBanner}|${dirItems.map(i => `${i.id}:${i.active}:${i.title}:${i.badgeHtml}`).join(',')}|${detailHtml}`;
     const filterKey = JSON.stringify([view.category, view.level, view.status, curRarityFilter, view.search, view.browseAll, chatRevision]);
     const existingListEl = bodyDiv.querySelector ? bodyDiv.querySelector('.aw-codex-list') : null;
@@ -26974,7 +26941,7 @@ function createCreatureCodexPage(ctx) {
         items: dirItems,
         headerSlotHtml: poolBanner,
         pickAttrName: 'data-aw-creature-pick',
-        emptyText: '当前筛选条件下暂无魔物条目。',
+        emptyText: entries.length === 0 ? '未检测到《魔物世界书》词条。' : '当前筛选条件下暂无魔物条目。',
         isLocked: () => Boolean(UI.creatureCodex.confirmDialog),
         onSelect: key => {
           const nextId = filtered.find(entry => pickKeys.get(entry) === key)?.codexId || '';
@@ -26986,6 +26953,18 @@ function createCreatureCodexPage(ctx) {
         }
       }
     });
+
+    const enableDemoBtn = bodyDiv.querySelector ? bodyDiv.querySelector('[data-aw-creature-enable-demo="1"]') : null;
+    if (enableDemoBtn) {
+      enableDemoBtn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        if (UI.creatureCodex.confirmDialog) return;
+        const p = api?.pool?.setDomainEnabled
+          ? api.pool.setDomainEnabled('creature', true)
+          : (typeof opts.setCreatureEnabled === 'function' ? opts.setCreatureEnabled(true) : null);
+        Promise.resolve(p).then(() => { triggerRender(true); });
+      };
+    }
 
     if (selected) {
       const concealedImg = !(Boolean(unlocked[selected.codexId]) || view.browseAll);
@@ -27039,21 +27018,11 @@ function createCreatureCodexPage(ctx) {
         ev.stopPropagation();
         if (UI.creatureCodex.confirmDialog || (readCreatureState().chatRevision || 0) !== chatRevision) return;
         const focusTitle = () => bodyDiv.querySelector('[data-aw-creature-title-mask]')?.focus?.({ preventScroll: true });
-        if (fragmentMode === 'story') {
-          updateFragments(() => (
-            dispatchJournal
-              ? dispatchJournal('creature', { op: 'toggleFragment', id: selected.codexId, key: '__title__' })
-              : opts.toggleCreatureFragment(selected.codexId, '__title__')
-          )).then(() => {
-            if (UI.codexOpen && UI.codexDomain === 'creature' && view.chatRevision === chatRevision) focusTitle();
-          });
-        } else {
-          view.peekEntry = selected.codexId;
-          if (view.peekFields.has('__title__')) view.peekFields.delete('__title__');
-          else view.peekFields.add('__title__');
-          triggerRender(true);
-          focusTitle();
-        }
+        view.peekEntry = selected.codexId;
+        if (view.peekFields.has('__title__')) view.peekFields.delete('__title__');
+        else view.peekFields.add('__title__');
+        triggerRender(true);
+        focusTitle();
       };
     }
 
@@ -27065,23 +27034,64 @@ function createCreatureCodexPage(ctx) {
         const key = button.getAttribute('data-aw-creature-fragment');
         const focus = () => Array.from(bodyDiv.querySelectorAll('[data-aw-creature-fragment]'))
           .find(control => String(control.tagName || '').toLowerCase() === 'button' && control.getAttribute('data-aw-creature-fragment') === key)?.focus?.({ preventScroll: true });
-        if (fragmentMode === 'story') {
-          updateFragments(() => (
-            dispatchJournal
-              ? dispatchJournal('creature', { op: 'toggleFragment', id: selected.codexId, key })
-              : opts.toggleCreatureFragment(selected.codexId, key)
-          )).then(() => {
-            if (UI.codexOpen && UI.codexDomain === 'creature' && view.chatRevision === chatRevision) focus();
-          });
-        } else {
-          view.peekEntry = selected.codexId;
-          if (view.peekFields.has(key)) view.peekFields.delete(key);
-          else view.peekFields.add(key);
-          triggerRender(true);
-          focus();
-        }
+        view.peekEntry = selected.codexId;
+        if (view.peekFields.has(key)) view.peekFields.delete(key);
+        else view.peekFields.add(key);
+        triggerRender(true);
+        focus();
       };
     });
+
+    const peekEntryBtn = readerDiv.querySelector('[data-aw-codex-peek-entry="1"]');
+    if (peekEntryBtn && selected) {
+      peekEntryBtn.onclick = ev => {
+        ev.stopPropagation();
+        if (UI.creatureCodex.confirmDialog) return;
+        view.peekEntry = selected.codexId;
+        view.peekFields.add('__title__');
+        (selected.fragments || []).forEach(f => {
+          if (f && f.key) view.peekFields.add(f.key);
+        });
+        if (selected.imageUrl) view.peekImageId = selected.codexId;
+        triggerRender(true);
+      };
+    }
+
+    const rehideEntryBtn = readerDiv.querySelector('[data-aw-codex-rehide-entry="1"]');
+    if (rehideEntryBtn && selected) {
+      rehideEntryBtn.onclick = ev => {
+        ev.stopPropagation();
+        if (UI.creatureCodex.confirmDialog) return;
+        clearCreaturePeek(UI);
+        triggerRender(true);
+      };
+    }
+
+    const storyUnlockBtns = readerDiv.querySelectorAll('[data-aw-codex-story-unlock="1"]');
+    if (storyUnlockBtns && storyUnlockBtns.length && selected) {
+      storyUnlockBtns.forEach(btn => {
+        btn.onclick = ev => {
+          ev.stopPropagation();
+          if (UI.creatureCodex.confirmDialog || readPureChassisGuard(opts)) return;
+          updateFragments(() => {
+            clearCreaturePeek(UI);
+            if (dispatchJournal && canBatchFeed) {
+              return dispatchJournal('creature', { op: 'batchFeed', ids: [selected.codexId] });
+            }
+            if (typeof opts.batchFeedCreatures === 'function') {
+              return opts.batchFeedCreatures([selected.codexId]);
+            }
+            if (dispatchJournal && canToggleFrag) {
+              return dispatchJournal('creature', { op: 'toggleFragment', id: selected.codexId, key: '__title__' });
+            }
+            if (typeof opts.toggleCreatureFragment === 'function') {
+              return opts.toggleCreatureFragment(selected.codexId, '__title__');
+            }
+            return undefined;
+          });
+        };
+      });
+    }
 
     const radarToggle = readerDiv.querySelector('[data-aw-creature-radar-toggle]');
     if (radarToggle) {
@@ -27942,7 +27952,7 @@ function createPhenologyCodexPage(ctx) {
 
     const unlockedMap = collectUnlockedPhenologyMap(UI, opts, result);
     const pureChassis = readPureChassisGuard(opts);
-    const fragmentMode = (!pureChassis && UI.phenologyFragmentMode === 'story') ? 'story' : 'peek';
+    const fragmentMode = 'peek';
     const activeShareName = readActiveMemoShareName(opts);
 
     const browseAll = (pageState && pageState.browseAll !== undefined)
@@ -28043,17 +28053,13 @@ function createPhenologyCodexPage(ctx) {
     const safetyMonitorHtml = formatSafetyMonitorPillHtml(view, snap);
 
     if (shell.headDiv) {
-      const pageActionsHtml = `<span class="aw-creature-fragment-controls" role="group" aria-label="图鉴遮罩模式">
-          <button type="button" class="aw-chip${fragmentMode === 'story' ? ' aw-chip--on' : ''}" data-aw-pheno-fragment-mode="story" data-aw-codex-fragment-mode="story" aria-pressed="${fragmentMode === 'story'}"${pureChassis ? ' disabled aria-disabled="true"' : ''} title="${pureChassis ? '纯底盘模式开启中：不可写入图鉴或故事正文' : '将手动翻开的条目与字段写入记录并喂给故事正文'}">告诉正文</button>
-          <button type="button" class="aw-chip${fragmentMode === 'peek' ? ' aw-chip--on' : ''}" data-aw-pheno-fragment-mode="peek" data-aw-codex-fragment-mode="peek" aria-pressed="${fragmentMode === 'peek'}" title="仅在本地临时翻开遮罩查看，不写入聊天变量或故事正文">偷偷看</button>
-        </span>
-        <button type="button" class="aw-chip" data-aw-pheno-fragment-reset="all" data-aw-codex-fragment-reset="all" title="清除全部手动字段点亮与临时偷看；保留剧情遭遇收录，移除仅手动点亮的条目">全部重置</button>
+      const pageActionsHtml = `<button type="button" class="aw-chip" data-aw-pheno-fragment-reset="all" data-aw-codex-fragment-reset="all" title="清除全部手动字段点亮与临时偷看；保留剧情遭遇收录，移除仅手动点亮的条目">全部重置</button>
         <button type="button" class="aw-chip ${browseAll ? 'aw-chip--on' : ''}" data-aw-pheno-cx="toggle-mask" data-aw-cx="toggle-all" data-aw-pheno-explore="1" aria-pressed="${browseAll ? 'true' : 'false'}" title="隐藏：未遭遇现象以探索遮罩展示线索；全览：直接查阅全部现象档案">${browseAll ? '全览' : '隐藏'}</button>`;
 
       const updatedHead = updateWorkbenchShellHeader(shell, {
         ctx: c,
         domainId: 'phenology',
-        headKey: `pheno|${browseAll}|${fragmentMode}|${pureChassis}|${active.length}|${encounteredCount}|${allEntries.length}|${safetyMonitorHtml}|${Boolean(UI.codexDevOpen)}|${UI.codexTheme || 'journal'}`,
+        headKey: `pheno|${browseAll}|${pureChassis}|${active.length}|${encounteredCount}|${allEntries.length}|${safetyMonitorHtml}|${Boolean(UI.codexDevOpen)}|${UI.codexTheme || 'journal'}`,
         force: domainChanged,
         sharedActions: true,
         closeAriaLabel: '关闭现象图鉴',
@@ -28065,39 +28071,6 @@ function createPhenologyCodexPage(ctx) {
       });
 
       if (updatedHead && shell.headDiv) {
-        shell.headDiv.querySelectorAll('[data-aw-pheno-fragment-mode]').forEach(btn => {
-          btn.onclick = ev => {
-            if (ev && ev.stopPropagation) ev.stopPropagation();
-            if (UI.codexConfirmDialog) return;
-            const next = btn.getAttribute('data-aw-pheno-fragment-mode');
-            if (next === 'story' && pureChassis) return;
-            const curMode = (!pureChassis && UI.phenologyFragmentMode === 'story') ? 'story' : 'peek';
-            const applySwitch = () => {
-              clearPhenologyPeekState(UI, pageState);
-              if (next === 'peek' && curMode === 'story') {
-                revokeCodexManualEntries(UI, opts, 'phenology');
-              }
-              UI.phenologyFragmentMode = next;
-              if (browseAll) {
-                UI.phenologyBrowseAll = false;
-                if (pageState) pageState.browseAll = false;
-              }
-              triggerRender(true);
-              shell.headDiv.querySelector(`[data-aw-pheno-fragment-mode="${next}"]`)?.focus?.({ preventScroll: true });
-            };
-            if (next === 'peek' && curMode === 'story' && hasAnyPhenologyManualRecord(UI)) {
-              openCodexConfirmDialog(UI, {
-                message: '切回偷看模式将重置本次手动喂给故事正文的遮罩进度，是否继续？',
-                acceptLabel: '清除手动点亮并切换',
-                onAccept: applySwitch,
-                focusSelector: '[data-aw-pheno-fragment-mode="peek"]'
-              });
-            } else {
-              applySwitch();
-            }
-          };
-        });
-
         const resetAllBtn = shell.headDiv.querySelector('[data-aw-pheno-fragment-reset="all"]');
         if (resetAllBtn) {
           resetAllBtn.onclick = ev => {
@@ -30320,7 +30293,7 @@ function createMapCustomLandmarks(ctx) {
     }
 
     reconcilePinDomNodes();
-    if (UI.landmarkPopOpen) renderPop(true);
+    if (UI.landmarkPopOpen) renderPop(false);
   }
 
   function scheduleRefresh() {
@@ -30685,8 +30658,8 @@ function createMapCustomLandmarks(ctx) {
           <div style="display:flex;align-items:center;justify-content:space-between;gap:5px">
             <span class="aw-lore-lbl">导入地标 JSON 到当前聊天存档</span>
             <div class="aw-chip-row">
-              <button type="button" class="aw-chip ${state.importMode === 'merge' ? 'aw-chip--on' : ''}" data-aw-lm-import-mode="merge">合并 (merge)</button>
-              <button type="button" class="aw-chip ${state.importMode === 'replace' ? 'aw-chip--on' : ''}" data-aw-lm-import-mode="replace">替换 (replace)</button>
+              <button type="button" class="aw-chip ${state.importMode === 'merge' ? 'aw-chip--on' : ''}" data-aw-lm-import-mode="merge">合并</button>
+              <button type="button" class="aw-chip ${state.importMode === 'replace' ? 'aw-chip--on' : ''}" data-aw-lm-import-mode="replace">替换</button>
             </div>
           </div>
           <textarea class="aw-dev-ta" data-aw-lm-import-ta="1" placeholder="粘贴导出的 astaria.landmarks.v1 JSON…" style="min-height:68px;font-family:Consolas,monospace;font-size:10px">${esc(state.importText)}</textarea>
@@ -30775,8 +30748,8 @@ function createMapCustomLandmarks(ctx) {
           ${isUnresolved ? `<div class="aw-tag-pill aw-tag-pill--warn" data-aw-lm-unresolved="1">归属失效，需重选（原绑定子区 ${esc(d.subRegionId)} 已移除）</div>` : ''}
           ${isRedirected ? `<div class="aw-tag-pill">↪ 原绑定子区已迁移，已自动跟随至 ${esc((sr && sr.name) || d.subRegionId)}</div>` : ''}
           <div class="aw-chip-row">
-            <button type="button" class="aw-chip ${d.geoMode !== 'manual' ? 'aw-chip--on' : ''}" data-aw-lm-geomode="auto">自动坐标归属 (auto)</button>
-            <button type="button" class="aw-chip ${d.geoMode === 'manual' ? 'aw-chip--on' : ''}" data-aw-lm-geomode="manual">手动指定子区 (manual)</button>
+            <button type="button" class="aw-chip ${d.geoMode !== 'manual' ? 'aw-chip--on' : ''}" data-aw-lm-geomode="auto">自动坐标归属</button>
+            <button type="button" class="aw-chip ${d.geoMode === 'manual' ? 'aw-chip--on' : ''}" data-aw-lm-geomode="manual">手动指定子区</button>
           </div>
           ${d.geoMode === 'manual' ? `<select class="aw-dev-sel" data-aw-lm-manual-sub="1"><option value="">-- 请选择有效归属子区 --</option>${manualSelectOpts}</select>` : ''}
         </div>
@@ -30835,9 +30808,30 @@ function createMapCustomLandmarks(ctx) {
     ${bodyHtml}
     ${awLmCornerGripHtml('landmark', '自由拖角调整宽高 · 双击还原默认')}`;
 
-    if (!force && pop._awLastHtml === html) return;
+    const doc = UI.doc || mountedDoc || pop.ownerDocument;
+    const activeEl = doc && doc.activeElement;
+    const activeTag = activeEl && activeEl.tagName ? String(activeEl.tagName).toUpperCase() : '';
+    const isEditingInside = Boolean(
+      activeEl
+      && typeof pop.contains === 'function'
+      && pop.contains(activeEl)
+      && (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT')
+    );
+
+    if (!force && (pop._awLastHtml === html || isEditingInside)) return;
+
+    const prevListEl = pop.querySelector ? pop.querySelector('.aw-subreg-list') : null;
+    const prevBookEl = pop.querySelector ? pop.querySelector('[data-aw-lm-book-list="1"]') : null;
+    const savedListScroll = prevListEl ? (prevListEl.scrollTop || 0) : 0;
+    const savedBookScroll = prevBookEl ? (prevBookEl.scrollTop || 0) : 0;
+
     pop._awLastHtml = html;
     pop.innerHTML = html;
+
+    const nextListEl = pop.querySelector ? pop.querySelector('.aw-subreg-list') : null;
+    const nextBookEl = pop.querySelector ? pop.querySelector('[data-aw-lm-book-list="1"]') : null;
+    if (nextListEl && savedListScroll > 0) nextListEl.scrollTop = savedListScroll;
+    if (nextBookEl && savedBookScroll > 0) nextBookEl.scrollTop = savedBookScroll;
 
     const grip = pop.querySelector('[data-aw-resize="landmark"]');
     if (grip && typeof c.makeGripCtx === 'function') {
