@@ -67,7 +67,7 @@ function createMapUiController(host, options) {
     creaturePage.revalidateCreatureCodexLightbox(creatureState);
     if (!cm) return;
     if (!UI.codexOpen || UI.codexDomain !== 'creature') { creaturePage.clearCreaturePeek(); creaturePage.dismissCreatureFragmentConfirm(); }
-    if (!UI.codexOpen) { if (cm._awShell?.domain === 'creature') { cm._awShell.bodyDiv.innerHTML = ''; cm._awShell.creatureBodyHtml = null; } cm.style.display = 'none'; return; }
+    if (!UI.codexOpen) { pageRegistry.resetEphemeralPeeks(); if (cm._awShell?.domain === 'creature') { cm._awShell.bodyDiv.innerHTML = ''; cm._awShell.creatureBodyHtml = null; } cm.style.display = 'none'; return; }
     cm.style.display = 'flex';
     const shell = ensureWorkbenchShell(cm, ctx);
     if (shell.tokenBarDiv) {
@@ -84,6 +84,7 @@ function createMapUiController(host, options) {
     }
     const domainChanged = shell.domain !== UI.codexDomain;
     if (domainChanged) {
+      pageRegistry.resetEphemeralPeeks();
       if (shell.domain === 'creature') { shell.bodyDiv.innerHTML = ''; shell.creatureBodyHtml = null; }
       shell.domain = UI.codexDomain; cm._awKey = null; shell.headDiv._awKey = null; shell.filterBtnsSpan._awKey = null; UI._lastCxFilterSig = null; shell.syncTabs(ctx);
     }

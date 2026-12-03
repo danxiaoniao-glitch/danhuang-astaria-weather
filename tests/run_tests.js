@@ -5309,13 +5309,14 @@ test('Pure chassis mode keeps only sensory environment and silences lore and cre
   assert.equal(savePureChassisMode({ localStorage: storage }, false), false);
 });
 
-test('Phenology heat accumulates, vents after a peak and declines under normal weather', () => {
+test('Phenology heat accumulates through a heatwave and cools without an automatic 88 vent', () => {
   const base = ecologyFixture('诺斯加德-风切半岛').environment;
-  const reading = (offset, temperature) => ({ ...base, time: { ...base.time, totalSlots: base.time.totalSlots + offset },
-    axes: { ...base.axes, temperature }, weather: { kind: 'clear' } });
-  const hot = Array.from({ length: 14 }, (_, slot) => reading(slot, 90));
-  assert.ok(!evaluatePhenology(hot[0]).active.some(entry => entry.id === 'glacier_thaw'));
-  const stages = hot.map((sample, index) => evaluatePhenology(sample, hot.slice(0, index)));
+  const reading = (offset, temperature, celsius) => ({ ...base, time: { ...base.time, totalSlots: base.time.totalSlots + offset },
+    axes: { ...base.axes, temperature, celsius }, weather: { kind: 'clear' } });
+  const baseline = Array.from({length:84},(_,i)=>reading(i-84,25,5));
+  const hot = Array.from({ length: 36 }, (_, slot) => reading(slot, slot<4?52:90, slot<4?13:35));
+  assert.ok(!evaluatePhenology(hot[0],baseline).active.some(entry => entry.id === 'glacier_thaw'));
+  const stages = hot.map((sample, index) => evaluatePhenology(sample, baseline.concat(hot.slice(0, index))));
   const thaw = stages.findIndex(stage => stage.active.some(entry => entry.id === 'glacier_thaw'));
   const peak = stages.findIndex(stage => stage.slots.heat.released);
   assert.ok(thaw > 0 && peak > thaw && peak < stages.length - 1);
@@ -5332,11 +5333,12 @@ test('Phenology heat accumulates, vents after a peak and declines under normal w
   assert.equal(vented.cooldown, 0);
   assert.equal(vented.released, true);
   assert.ok(['rising','steady','falling'].includes(vented.trend));
-  const mild = Array.from({ length: 12 }, (_, slot) => reading(slot + hot.length, 45));
-  const recovered = evaluatePhenology(mild.at(-1), hot.concat(mild.slice(0, -1)));
-  assert.ok(recovered.slots.heat.value < 42);
+  const mild = Array.from({ length: 12 }, (_, slot) => reading(slot + hot.length, 45, 13));
+  const recoveryHistory=baseline.concat(hot,mild.slice(0,-1));
+  const recovered = evaluatePhenology(mild.at(-1), recoveryHistory);
+  assert.ok(recovered.slots.heat.value <= 48);
   assert.ok(recovered.slots.heat.value < peakSlots.heat.value);
-  assert.deepEqual(computePressureSlots(mild.at(-1), hot.concat(mild.slice(0, -1))), recovered.slots);
+  assert.deepEqual(computePressureSlots(mild.at(-1), recoveryHistory), recovered.slots);
 });
 
 test('Leyline resentment follows replayed five-slot pressure, even when current mana falls', () => {
@@ -5400,7 +5402,7 @@ test('Standard environment survives compact history with both safety axes and su
 test('Chat bridge keeps objective monitoring but excludes fixed phenology entries in pure chassis mode', () => {
   const snapshot = ecologyFixture('诺斯加德-风切半岛');
   const base = snapshot.environment;
-  const hot = { ...snapshot, environment: { ...base, axes: { ...base.axes, temperature: 90 } } };
+  const hot = { ...snapshot, environment: { ...base, axes: { ...base.axes, temperature: 90, celsius: 30 } } };
   let vars = {};
   let pure = false;
   const host = { getVariables: () => vars, insertOrAssignVariables: patch => { vars = { ...vars, ...patch }; },
@@ -5443,7 +5445,7 @@ test('Chat bridge keeps objective monitoring but excludes fixed phenology entrie
   assert.equal(phenology.slots.imbalance.value,unencountered);
   assert.deepEqual(vars.astaria_weather_history.at(-1).creaturePicked, ['creature:test']);
   assert.ok(saveWeatherToChat(host,8,hot,()=>({...prepareCreature(),pickedId:'creature:predator',encounterBand:2}),result=>{phenology=result;}));
-  assert.ok(phenology.slots.imbalance.value>unencountered);
+  assert.equal(phenology.slots.imbalance.value,unencountered);
   assert.equal(vars.astaria_weather_history.at(-1).encounterBand,2);
 });
 
@@ -5475,7 +5477,12 @@ test('Weather relief and moon ebb actively flush existing pressure', () => {
   assert.ok(relief.heat.value < calm.heat.value);
   assert.ok(relief.mana.value < calm.mana.value);
   const offsettingGrace = next({ kind: 'storm', icon: 'thunder' }, { manaTide: false, manaEbb: true }, { kind: 'grace' });
-  assert.equal(offsettingGrace.mana.value, calm.mana.value);
+  // Thunder +.10, ebb −.32 and grace +.08 total −.14, not zero.
+  const equivalentPulse = evaluatePhenology({ ...starting, weather:{kind:'unclassified'},
+    celestial:{blueMoon:{manaTide:false,manaEbb:false}} }, prior,
+    {prototypes:()=>[],pulseRules:()=>[(_,slot)=>slot===base.time.totalSlots?{mana:-.14}:{}]}).slots.mana.value;
+  assert.ok(Math.abs(offsettingGrace.mana.value-equivalentPulse)<1e-9);
+  assert.ok(relief.mana.value < offsettingGrace.mana.value && offsettingGrace.mana.value < calm.mana.value);
   assert.ok(next({ kind: 'storm', icon: 'sand_heat' }, {}).drought.value > calm.drought.value);
   assert.ok(next({ kind: 'unclassified' }, {}, { kind: 'grace' }).imbalance.value < calm.imbalance.value);
 });

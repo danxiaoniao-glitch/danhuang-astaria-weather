@@ -54,26 +54,33 @@ const { parsePhenomenaEntries, evaluatePhenomenaRule, phenoParseCrossTickEffects
 const { parseCreatureEntries } = require('../src/creatures');
 const card = content => parsePhenomenaEntries([{comment:'[现象][验收]',content}])[0];
 
-test('imbalance responds to weather and danger rather than chronically exposed terrain', () => {
-  const base={temperature:90,moisture:5,intensity:100,safety:17,mana:50};
-  const view=(slot,kind='clear',hasDisaster=false)=>buildStandardEnvironment({location:resolveLocation('龙骨丘陵'),time:{totalSlots:slot},axes:base,base:{kind},hasDisaster});
-  const run=(kind,disaster=false,encounterBand=0)=>computePressureSlots({environment:view(100,kind,disaster),encounterBand},
-    Array.from({length:36},(_,i)=>({snapshot:{environment:view(64+i,kind,disaster)},encounterBand}))).imbalance.value;
-  assert.equal(run('clear'),0);
-  assert.ok(run('storm')>50);
-  assert.ok(run('storm',true,3)>82);
-  assert.ok(run('clear',false,2)>run('clear'));
+test('imbalance responds to severe weather but not physical danger or ordinary weather', () => {
+  const location=resolveLocation('龙骨丘陵'), region=REGIONS.find(r=>r.id===location.regionId);
+  const delta=region.subRegions.find(s=>s.id===location.subRegionId)?.axisDelta||{};
+  const [t,w,m]=region.seasonal[0];
+  const base={temperature:t+(delta.temp||0),moisture:w+(delta.moist||0),mana:m+(delta.magic||0),intensity:100};
+  const view=(slot,kind,hasDisaster,safety)=>buildStandardEnvironment({location,time:{totalSlots:slot},axes:{...base,safety},base:{kind},hasDisaster});
+  const run=(kind,disaster=false,encounterBand=0,safety=17)=>computePressureSlots({environment:view(200,kind,disaster,safety),encounterBand},
+    Array.from({length:84},(_,i)=>({snapshot:{environment:view(116+i,kind,disaster,safety)},encounterBand}))).imbalance.value;
+  for(const kind of ['clear','mist','rain_light','rain','wind','snow'])for(const band of [0,1,2,3]){
+    assert.equal(run(kind,false,band),0);
+    assert.equal(run(kind,false,band,100),0);
+  }
+  assert.ok(run('storm')>65);
+  assert.ok(run('storm',true)>82);
+  assert.equal(run('storm',true,3),run('storm',true));
   const stagnant={id:'imbalance',value:0};
   let gap=stagnant, calm=stagnant;
   for(let i=0;i<120;i++) {
     gap=advancePressure(gap,.10,0).state;
     calm=advancePressure(calm,0,0).state;
   }
-  assert.equal(calm.value,0);assert.ok(gap.value>20&&gap.value<21);
+  const q=1-.045-1.05/155;
+  assert.equal(calm.value,0);close(gap.value,1.05*(1-q**120)/(1-q));
   const weathered={id:'imbalance',value:60};
   assert.ok(advancePressure(weathered,.6,.28-.22,{localGrace:true}).state.value<advancePressure(weathered,.6,.28).state.value);
-  close(advancePressure({id:'imbalance',value:50},0,-.22,{localGrace:true}).state.value,38.83);
-  close(advancePressure({id:'imbalance',value:50},0,0).state.value,45.25);
+  close(advancePressure({id:'imbalance',value:50},0,-.22,{localGrace:true}).state.value,38.25);
+  close(advancePressure({id:'imbalance',value:50},0,0).state.value,47.75);
   for (const [tier,role,habits,band] of [[1,'predator','捕食',0],[2,'predator','捕食',1],[4,'predator','捕食',2],[6,'predator','凶兽',3],
     [6,'herbivore','温顺',0],[6,'','不捕食其他生物，常被捕食',0]]) {
     const [entry]=parseCreatureEntries([{comment:'[魔物][验收]',content:`真名：验收\n生命层级：第${tier}层级\n生态与习性：${habits}\n<%# astaria-creature-rules:v1 ${JSON.stringify({trophicRole:role})} %>`}]);
@@ -329,7 +336,7 @@ test('runtime commits one resolved view, rewinds history and reconstructs the sa
   await tick();assert.equal(f.vars.astaria_weather_history.length,120);assert.equal(f.vars.astaria_weather_history[0].msgId,1);
 });
 
-test('physical creature caps ignore safety shocks and same-slot pressure retains only the highest real encounter',()=>{
+test('physical creature caps ignore safety shocks; encounter IDs and bands never drive imbalance',()=>{
   const entries=parseCreatureEntries(require('../worldbooks/魔物世界书.json'));
   assert.equal(entries.find(e=>e.name==='森冕巨鹿').encounterBand,0,'defending itself from predators does not make a herbivore a predator');
   assert.equal(entries.find(e=>e.name==='骨翼亡兽').encounterBand,2);
@@ -348,5 +355,5 @@ test('physical creature caps ignore safety shocks and same-slot pressure retains
   const a=computePressureSlots(snapshot,[sample],null,{msgId:4}).imbalance.value;
   const b=computePressureSlots(snapshot,[sample,{msgId:3,snapshot,encounterBand:0}],null,{msgId:4}).imbalance.value;
   const c=computePressureSlots(snapshot,[{msgId:3,snapshot,creaturePicked:['old-id']}],null,{msgId:4}).imbalance.value;
-  assert.equal(a,b);assert.ok(b>c);
+  assert.equal(a,b);assert.equal(b,c);
 });

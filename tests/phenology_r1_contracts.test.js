@@ -10,8 +10,8 @@ const snapshot=computeWorldWeather({seed:'r1-contract',worldTime:'复兴纪元48
 const site={location:snapshot.environment.location,season:1,tags:new Set(),view:{...snapshot.environment,axes:{...snapshot.environment.axes,safety:80,intensity:20},weather:{kind:'clear'},time:{...snapshot.environment.time,month:6,periodId:'noon'}}};
 
 test('R1 constants and 0..100 versus 0..155 clamps',()=>{
- assert.equal(pheno.PRESSURE_CAP,155);assert.equal(pheno.SLOT_VALUE_MAX,155);assert.equal(pheno.DRIVE_GAIN,23);
- assert.deepEqual(pheno.RELEASE_DAMPING,{severe:.76,extreme:.55});
+ assert.equal(pheno.PRESSURE_CAP,155);assert.equal(pheno.SLOT_VALUE_MAX,155);assert.equal(pheno.SLOT_DYNAMICS.heat.gain,11.2);
+ assert.deepEqual(pheno.RELEASE_DAMPING,{severe:.55,extreme:.38});
  for(const [v,a,s] of [[-1,0,0],[100,100,100],[155,100,155],[Infinity,0,0],[NaN,0,0]]){assert.equal(pheno.clampAxis100(v),a);assert.equal(pheno.clampSlotValue(v),s);}
 });
 
@@ -24,7 +24,7 @@ test('pressure replays deterministically and accepts old or standard snapshots',
 
 test('release only follows a picked severe driver; receding and supercritical valve are bounded',()=>{
  const state={id:'heat',value:100,receding:0,highStreak:0};const out=pheno.advancePressure(state,0,0,{pickedSeverity:'severe',pickedDriver:'heat',pickedMin:82});
- assert.ok(Math.abs(out.state.value-68.78)<1e-9);assert.equal(out.state.justReleased,true);assert.equal(out.state.receding,2);assert.equal(out.state.released,true);
+ assert.ok(Math.abs(out.state.value-55.796)<1e-9);assert.equal(out.state.justReleased,true);assert.equal(out.state.receding,8);assert.equal(out.state.released,true);
  const other={id:'mana',value:100,receding:0,highStreak:0};const otherNext=pheno.advancePressure(other,0,0,{pickedSeverity:'extreme',pickedDriver:'heat',pickedMin:98});assert.equal(otherNext.state.justReleased,false);assert.equal(Object.hasOwn(other,'justReleased'),false);
  const receding={id:'heat',value:70,receding:2,highStreak:0};const recedingNext=pheno.advancePressure(receding,0,0);assert.equal(recedingNext.state.receding,1);assert.ok(recedingNext.state.value<70);
  const valve={id:'heat',value:111.99,receding:0,highStreak:2};const vent=pheno.advancePressure(valve,1.8,0);assert.equal(vent.state.supercriticalRelease,true);assert.equal(vent.state.highStreak,0);assert.ok(vent.state.value<112);

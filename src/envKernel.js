@@ -441,59 +441,65 @@ function dateFromTotalSlots(baseParsed, targetSlot) {
  * Compute continuous 0-100 3-axis state for a region up to `targetSlot` deterministically.
  */
 function simulateRegionAxes(seed, region, baseParsed, targetSlot, opts) {
-  const eternalNight = Boolean(opts && opts.eternalNight);
-  const bias = (opts && opts.axisBias) || null;
-  // Deterministic 64-slot epoch with 32-slot warm-up prevents discontinuity across adjacent days
-  const epochStart = Math.max(0, Math.floor(targetSlot / 64) * 64 - 32);
+  return simulateRegionAxesRange(seed, region, baseParsed, targetSlot, targetSlot, opts)[0];
+}
 
-  let tempOff = 50;
-  let moistOff = 50;
-  let magicOff = 50;
-  let prevState = null;
-
-  for (let slot = epochStart; slot <= targetSlot; slot++) {
-    const dt = dateFromTotalSlots(baseParsed, slot);
-    const keyBase = `${seed}|${region.id}|${slot}`;
-    const rT = rand01(keyBase + '|T');
-    const rW = rand01(keyBase + '|W');
-    const rM = rand01(keyBase + '|M');
-
-    // Flood-release / storm discharge ("泄洪回落"): after heavy storm/flood moisture, drain back rapidly
-    if (moistOff >= 84) {
-      moistOff -= 22 + Math.round(rW * 12);
-    }
-    if (tempOff <= 16) {
-      tempOff += 6;
-    } else if (tempOff >= 86) {
-      tempOff -= 6;
-    }
-
-    // 1. Temp offset (mean reversion + diurnal swing + random ±12)
-    const diurnal = dt.periodId === 'noon' ? 5 : (dt.periodId === 'night' ? -6 : (dt.periodId === 'morning' ? -2 : 0));
-    const nightPenalty = eternalNight ? -8 : 0;
-    const tDelta = (50 - tempOff) * 0.16 + diurnal + nightPenalty + (rT - 0.5) * 24;
-    tempOff = clamp(tempOff + tDelta, 0, 100);
-
-    // 2. Moisture/wind offset (inertia + mean reversion + random ±17, giving healthy clear & storm tails)
-    let wBias = 0;
-    if (region.id === 'bernes_fog' && dt.month === 12) wBias = -10; // 雾晶港12月散雾
-    if (eternalNight) wBias -= 3;
-    const wDelta = (50 - moistOff) * 0.11 + wBias + (rW - 0.5) * 34;
-    moistOff = clamp(moistOff + wDelta, 0, 100);
-
-    // 3. Magic offset (lunar pull on 15/16 & 30/1)
-    let mTarget = 50;
-    if (dt.canonicalDay === 15 || dt.canonicalDay === 16) mTarget = 90;
-    else if (dt.canonicalDay === 30 || dt.canonicalDay === 1) mTarget = 12;
-    const mDelta = (mTarget - magicOff) * (mTarget !== 50 ? 0.65 : 0.20) + (rM - 0.5) * 16;
-    magicOff = clamp(magicOff + mDelta, 0, 100);
-
-    if (slot === targetSlot - 1) {
-      prevState = { tempOff, moistOff, magicOff };
-    }
+function simulateRegionAxesRange(seed, region, baseParsed, first, last, opts) {
+  if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last)) throw new RangeError('Invalid climate slot range');
+  const out = [];
+  const eternalNight = Boolean(opts?.eternalNight);
+  for (let slot = first; slot <= last && slot < 0; slot++) {
+    out.push(envProjectOffsets(seed, region, dateFromTotalSlots(baseParsed, slot), 50, 50, 50, 50, 50, opts));
   }
+  // Replay each legacy epoch separately; the previous offset at a boundary
+  // belongs to the NEW epoch's warm-up, not to the last emitted sample.
+  for (let start = Math.max(0, first); start <= last;) {
+    const epoch = Math.floor(start / 64) * 64;
+    const end = Math.min(last, epoch + 63);
+    let tempOff = 50, moistOff = 50, magicOff = 50;
+    for (let slot = Math.max(0, epoch - 32); slot <= end; slot++) {
+      const dt = dateFromTotalSlots(baseParsed, slot);
+      const prevTempOff = tempOff, prevMoistOff = moistOff;
+      const keyBase = `${seed}|${region.id}|${slot}`;
+      const rT = rand01(keyBase + '|T');
+      const rW = rand01(keyBase + '|W');
+      const rM = rand01(keyBase + '|M');
 
-  const targetDt = dateFromTotalSlots(baseParsed, targetSlot);
+      // Flood discharge and temperature reversion precede the stochastic step.
+      if (moistOff >= 84) moistOff -= 22 + Math.round(rW * 12);
+      if (tempOff <= 16) tempOff += 6;
+      else if (tempOff >= 86) tempOff -= 6;
+
+      const diurnal = dt.periodId === 'noon' ? 5 : (dt.periodId === 'night' ? -6 : (dt.periodId === 'morning' ? -2 : 0));
+      const nightPenalty = eternalNight ? -8 : 0;
+      const tDelta = (50 - tempOff) * 0.16 + diurnal + nightPenalty + (rT - 0.5) * 24;
+      tempOff = clamp(tempOff + tDelta, 0, 100);
+
+      let wBias = 0;
+      if (region.id === 'bernes_fog' && dt.month === 12) wBias = -10; // 雾晶港12月散雾
+      if (eternalNight) wBias -= 3;
+      const wDelta = (50 - moistOff) * 0.11 + wBias + (rW - 0.5) * 34;
+      moistOff = clamp(moistOff + wDelta, 0, 100);
+
+      let mTarget = 50;
+      if (dt.canonicalDay === 15 || dt.canonicalDay === 16) mTarget = 90;
+      else if (dt.canonicalDay === 30 || dt.canonicalDay === 1) mTarget = 12;
+      const mDelta = (mTarget - magicOff) * (mTarget !== 50 ? 0.65 : 0.20) + (rM - 0.5) * 16;
+      magicOff = clamp(magicOff + mDelta, 0, 100);
+
+      if (slot >= start) {
+        out.push(envProjectOffsets(seed, region, dt, tempOff, moistOff, magicOff,
+          slot === 0 ? tempOff : prevTempOff, slot === 0 ? moistOff : prevMoistOff, opts));
+      }
+    }
+    start = end + 1;
+  }
+  return out;
+}
+
+function envProjectOffsets(seed, region, targetDt, tempOff, moistOff, magicOff, prevTempOff, prevMoistOff, opts) {
+  const eternalNight = Boolean(opts?.eternalNight);
+  const bias = opts?.axisBias;
   const anomalies = opts?.extension?.sampleAnomalies(opts.worldSeed ?? seed, targetDt, { regionId: region.id, subRegionId: opts.subRegionId });
   const seasonVec = region.seasonal[targetDt.seasonIndex] || [50, 50, 50];
   const biasT = bias ? (Number(bias.temp) || 0) : 0;
@@ -513,8 +519,8 @@ function simulateRegionAxes(seed, region, baseParsed, targetSlot, opts) {
     effectiveTemp,
     effectiveMoist,
     effectiveMagic,
-    prevMoistOff: prevState ? prevState.moistOff : moistOff,
-    prevTempOff: prevState ? prevState.tempOff : tempOff,
+    prevMoistOff,
+    prevTempOff,
     ...(anomalies ? { anomalies } : {})
   };
 }
@@ -840,6 +846,6 @@ function sealStandardEnvironmentView(raw, patches = []) {
   return view;
 }
 
-module.exports = { envSiteCelestialOpts, environmentCelsius, computeRawContinentalEnvironment, sealStandardEnvironmentView, clamp, axisTier, dateFromTotalSlots, simulateRegionAxes, pickBaseWeather, detectEternalNight, buildSubRegionLocInfo, buildRegionSchedule, computeRawSubRegion, createEnvironmentExtensionRegistry, buildStandardEnvironment, normalizeEnvironmentView, environmentOf, environmentSeasonIndex, buildBlackboardBase, projectLegacyEnvView, FALLBACK_ATMOSPHERE_VIEW,
+module.exports = { envSiteCelestialOpts, environmentCelsius, computeRawContinentalEnvironment, sealStandardEnvironmentView, clamp, axisTier, dateFromTotalSlots, simulateRegionAxes, simulateRegionAxesRange, pickBaseWeather, detectEternalNight, buildSubRegionLocInfo, buildRegionSchedule, computeRawSubRegion, createEnvironmentExtensionRegistry, buildStandardEnvironment, normalizeEnvironmentView, environmentOf, environmentSeasonIndex, buildBlackboardBase, projectLegacyEnvView, FALLBACK_ATMOSPHERE_VIEW,
   readEnvironmentTime, readEnvironmentWeather, readEnvironmentAxes, readPhenologySiteTags,
   readEnvironmentSafety, resolveSafetySite, stepSiteSafety, projectSiteSafety, resolveTurnSafety, readEnvironmentIntensity, ENVIRONMENT_WEATHER_SEVERITY, CLIMATE_FAMILY_BY_TYPE, projectPhysicalTempC };

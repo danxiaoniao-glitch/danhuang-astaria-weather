@@ -32,10 +32,11 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens }) {
     const frozenSnapshot = domainFrozenDto(snapshot);
     const outputs = {};
     const journals = {};
-    history = (history || []).filter(row=>!Number.isSafeInteger(turnCtx.msgId) || (row?.msgId != null && Number(row.msgId)<turnCtx.msgId));
+    history = (history || []).filter(row=>row && (!Number.isSafeInteger(turnCtx.msgId) || row.msgId == null || Number(row.msgId)<turnCtx.msgId));
     let blackboard = buildBlackboardBase({snapshot:{...snapshot,msgId:turnCtx.msgId},history});
     let currentEnvView = blackboard.base.environment;
-    const slots = computePressureSlots({...snapshot,environment:currentEnvView},history,null,{msgId:turnCtx.msgId});
+    const slots = computePressureSlots({...snapshot,environment:currentEnvView},history,null,{msgId:turnCtx.msgId,
+      pickedEntries:domains.getCatalog('phenology')?.all || []});
     const pressure=Object.fromEntries(Object.entries(slots).map(([key,value])=>[key,value.value]));
     const pressureOffsets={};
     for(const effect of blackboard.activeCrossTickEffects)if(effect.axis.startsWith('slot.')) {
