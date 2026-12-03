@@ -1,5 +1,5 @@
 const { weatherLegacyPresets } = require('./weatherLegacyPresets');
-const { readAstariaRuleBlock, normalizeWeatherRule, mergeAstariaRules } = require('./weatherRuleEngine');
+const { readAstariaRuleBlock, normalizeWeatherRule, mergeAstariaRules, parseWeatherEffectFields, normalizeWeatherEffects } = require('./weatherRuleEngine');
 // Dynamic Worldbook Scanner for Astaria Weather & Celestial DLC
 // Scans enabled [DLC][天气][...] & [DLC][灾厄][...] entries from active SillyTavern worldbooks.
 // Supports both existing 106-entry lorebook formats AND optional future metadata tags:
@@ -60,6 +60,32 @@ function collectFields(content, labels) {
   return parts.join(' ');
 }
 
+// Read only labelled image fields plus indented URL-only backup lines.
+function extractImageUrls(rawContent, labels = ['图鉴配图', '配图', '插图', '图片']) {
+  const lines = stripWorkshopMeta(rawContent).split(/\r?\n/), urls = [];
+  const add=text=>{
+    const tokens=String(text||'').replace(/["'“”‘’<>]/g,'').trim().split(/[\s，,、|]+/).filter(Boolean);
+    if(!tokens.length||tokens.some(url=>!/^https?:\/\//i.test(url)))return false;
+    const parsed=[];
+    for(const url of tokens){
+      try{if(!new URL(url).hostname)return false;parsed.push(url);}catch{return false;}
+    }
+    for(const url of parsed)if(!urls.includes(url))urls.push(url);
+    return true;
+  };
+  for (let i = 0; i < lines.length; i++) {
+    const field = /^\s*([^\s:：][^:：]*?)\s*[:：][ \t]*(.*)$/.exec(lines[i]);
+    if (!field || !labels.includes(field[1].trim())) continue;
+    add(field[2]);
+    for (let j = i + 1; j < lines.length; j++) {
+      const line=lines[j];
+      if(!/^\s+/.test(line)||!add(line))break;
+      i=j;
+    }
+  }
+  return urls;
+}
+
 const { normalizeGeoPatchPayload, getEffectiveGeo, effGeoHasOverlay, effGeoLegacyIds, effGeoLegacySubIds, effGeoResolveScope, effGeoScopeParents } = require('./effectiveGeo');
 function extractGeoPatchesFromLorebooks(rawRows) {
   const patches=[],warnings=[];
@@ -84,7 +110,7 @@ function stripWorkshopMeta(raw) {
 
 // Dossier notes are editorial fields, not scene/trigger text. Keep the source on the record for
 // codex rendering; this projection is shared by scanners and consumers that need public prose.
-const DOSSIER_SYSTEM_FIELDS = new Set(('现象分类 现象性质 显现时机 现象烈度 关联趋势 适用大区 适用子区 常见地带 显现地带 时令倾向 时令 季节 景象 叙事钩子 旅途钩子 出现条件 安全度 跨槽改写 稀有权重 现象归卷 材料引路 天象分类 天象层级 气象层级 预报简介 地图简介 影响大区 专属子区 精细子区 适用月份 触发倾向 触发时段 气象图标 图标 图鉴配图 配图 插图 图片 源头 交融源头 源头与门槛').split(' '));
+const DOSSIER_SYSTEM_FIELDS = new Set(('现象分类 现象性质 显现时机 现象烈度 关联趋势 适用大区 适用子区 常见地带 显现地带 时令倾向 时令 季节 景象 叙事钩子 旅途钩子 出现条件 安全度 安全 跨槽改写 稀有权重 现象归卷 材料引路 天象分类 天象层级 气象层级 灾厄等级 环境推力 预报简介 地图简介 影响大区 专属子区 精细子区 适用月份 触发倾向 触发时段 气象图标 图标 图鉴配图 配图 插图 图片 源头 交融源头 源头与门槛').split(' '));
 function readLoreDossier(body, domain, name) {
   const lines = stripWorkshopMeta(body).split(/\r?\n/);
   const fields = Object.create(null);
@@ -457,11 +483,12 @@ function parseLoreEntries(rawEntries, opts) {
     const name = m[2].trim();
     if (META_SKIP_NAMES.has(name.replace(/\s+v?\d+\.\d+\.\d+$/i, '').trim())) continue;
 
-    const { publicBody: content, travelerNote, travelerNoteLabel } = readLoreDossier(body, 'weather', name);
-    const explicitTier = extractField(content, ['天象层级', '气象层级']);
-    const explicit = normalizeWeatherRule(readAstariaRuleBlock(raw.content, 'rules'));
-    const preset = weatherLegacyPresets[name];
-    const tier = explicit.tier || preset?.tier || inferTier(name, categoryTag, '', explicitTier);
+    const { publicBody:content, travelerNote, travelerNoteLabel, fields }=readLoreDossier(body,'weather',name);
+    const explicitTier=extractField(content,['天象层级','气象层级']);
+    const cardEffects=parseWeatherEffectFields(fields);
+    const explicit=normalizeWeatherRule(readAstariaRuleBlock(raw.content,'rules'));
+    const preset=weatherLegacyPresets[name];
+    const tier=explicit.tier || preset?.tier || inferTier(name,categoryTag,'',explicitTier);
     if (tier === 'skip') continue;
 
     const explicitSummary = extractField(content, ['预报简介', '地图简介']);
@@ -485,10 +512,13 @@ function parseLoreEntries(rawEntries, opts) {
     const explicitIcon = extractField(content, ['气象图标', '图标']);
     const iconKey = inferIconKey(name, tier, explicitIcon);
     const weatherCondition = inferWeatherCondition(name, content);
-    const rawImg = extractField(content, ['图鉴配图', '配图', '插图', '图片']).replace(/^["'“‘<\s]+|["'”’>\s]+$/g, '');
-    const imageUrl = /^https?:\/\/[^\s"'<>]+$/i.test(rawImg) ? rawImg : '';
+    const imageUrls = extractImageUrls(raw.content);
+    const imageUrl = imageUrls[0] || '';
 
-    const rule = mergeAstariaRules({ schemaVersion:1,tier,icon:iconKey,geo:{regionIds,subRegionIds},time:{months,periods},sky:{weatherCondition} },preset,explicit);
+    const defaults=tier==='disaster'?{effects:{disasterTier:'L2'}}:{};
+    const rule=mergeAstariaRules({schemaVersion:1,tier,icon:iconKey,geo:{regionIds,subRegionIds},time:{months,periods},sky:{weatherCondition}},
+      defaults,preset,Object.keys(cardEffects).length?{effects:cardEffects}:null,explicit);
+    if(rule.effects)rule.effects=normalizeWeatherEffects(rule.effects);
     const effectiveOverlay=effGeoHasOverlay();
     const authoredGeo=explicit.geo;
     const hasScope=effectiveOverlay||Boolean(authoredGeo?.subRegionIds?.length||authoredGeo?.excludedRegionIds?.length||authoredGeo?.excludedSubRegionIds?.length);
@@ -514,6 +544,7 @@ function parseLoreEntries(rawEntries, opts) {
       periods,
       iconKey,
       explicitIcon,
+      imageUrls,
       imageUrl,
       rule, iconKey:rule.icon, regionIds:geoScope?.restricted ? effGeoScopeParents(geoScope) : rule.geo.regionIds, subRegionIds:geoScope?.restricted ? geoScope.subRegionIds : rule.geo.subRegionIds,
       months:rule.time.months, periods:rule.time.periods, weatherCondition:rule.sky.weatherCondition,
@@ -705,5 +736,6 @@ module.exports = {
   parseLoreEntries,
   scanActiveWorldbooks,
   findBracketedLoreTerms,
-  findWinningLoreTerms: findBracketedLoreTerms
+  findWinningLoreTerms: findBracketedLoreTerms,
+  extractImageUrls
 };

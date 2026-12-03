@@ -5679,7 +5679,8 @@ test('Ecology ranks eligible creatures in the capital, northern coast, black mar
   for (const [site, month, hour, leader, eligible] of [
     ['奥古斯提姆帝国-艾瑟嘉德', 4, '14:00', '风絮小灵', 30],
     ['诺斯加德-风切半岛', 1, '22:00', '滚砾地灵', 34],
-    ['悲鸣沼泽-黑沼镇', 4, '22:00', '墓穴骸犬', 10],
+    // Bounded storm discharge gives this seed rain (moisture 83), not the old storm.
+    ['悲鸣沼泽-黑沼镇', 4, '22:00', '锈甲骷髅', 10],
     ['克摩什大陆-绝望之巢-火山', 7, '14:00', '阴暗淫蔓触手怪', 35]
   ]) {
     const snapshot = ecologyFixture(site, { loreCatalog, worldTime: `复兴纪元488年-${month}月-15日-星期一-${hour}` });
@@ -6574,13 +6575,14 @@ test('Version checker skips loopback and reads tags and manifest for a remote re
   assert.ok(urls[1].endsWith('/version.json'));
 });
 
-test('E1 four-floor physics and sampled weather retain the baseline fingerprint', () => {
+test('E1 four-floor physics and sampled weather retain the bounded-storm fingerprint', () => {
   const catalog = parseLoreEntries(require('../worldbooks/[DLC][拓展][世界天象拓展].json').entries);
   const floors = [5, 12, 18, 23].map(hour => {
     const snap = computeWorldWeather({ seed: 'E1-physics', worldTime: `复兴纪元488年-6月-15日-星期三-${hour}:00`, worldLocation: '诺斯加德-白港', loreCatalog: catalog });
     return Object.values(snap.regions).map(r => [r.axes, r.base, r.special?.name, r.forecast, r.subRegions.map(t => [t.id, t.axes, t.base, t.special?.name])]);
   });
-  assert.equal(require('crypto').createHash('sha256').update(JSON.stringify(floors)).digest('hex'), 'd6ea0850a9fd245bd5c0fbcffedbed0cde688e72198088181dbc4d23688f9f54');
+  // Bounded flood episodes and named weather corrections intentionally change moisture and affected weather.
+  assert.equal(require('crypto').createHash('sha256').update(JSON.stringify(floors)).digest('hex'), 'b87f775fde9c965f3cd956f248326a0a527aa6f998b6d5ff2d751526c6adc061');
 });
 
 test('E1 empty-book continental frame and sealed modifier boundary', () => {

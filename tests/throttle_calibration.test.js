@@ -8,8 +8,9 @@ const { buildSubRegionLocInfo, simulateRegionAxes, simulateRegionAxesRange, date
 const { SLOT_DYNAMICS, advancePressure, computePressureSlots, evaluatePhenology } = require('../src/phenology');
 const { parsePhenomenaEntries } = require('../src/phenologyRuleEngine');
 
-const preThrottleAxisFingerprint = 'c70fd4763b8b6c850d361dcd423ad728f20826e659e695af6f366c431c0986b5';
-test('axis range reproduces all legacy DTO fields across epochs, seasons, and era start', () => {
+// The bounded storm window intentionally recalibrates moisture, not the range/scalar contract.
+const stormWindowAxisFingerprint = 'dd60b7ef0d7938acbf4494708a938ab4a619fdf4364e126642d0ecc283401ce4';
+test('axis range reproduces all scalar DTO fields across epochs, seasons, and era start', () => {
   const hash = createHash('sha256');
   const opts = { subRegionId:'range_fixture', axisBias:{temp:-4,moist:8,magic:2}, worldSeed:12,
     extension:{ sampleAnomalies(seed,dt,loc) { return {temp:dt.periodIndex,moist:seed-10,mana:loc.subRegionId.length-12,wind:4}; } } };
@@ -27,7 +28,7 @@ test('axis range reproduces all legacy DTO fields across epochs, seasons, and er
   }
   const dt = parseWorldTime('1年1月1日 上午');
   check('epoch',REGIONS[0],dt,-3,135);
-  assert.equal(hash.digest('hex'),preThrottleAxisFingerprint);
+  assert.equal(hash.digest('hex'),stormWindowAxisFingerprint);
   assert.deepEqual(simulateRegionAxesRange(1,REGIONS[0],dt,64,63),[]);
   assert.throws(()=>simulateRegionAxesRange(1,REGIONS[0],dt,NaN,63),RangeError);
 });

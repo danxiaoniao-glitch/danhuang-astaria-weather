@@ -1,4 +1,6 @@
 const { parsePhenomenaEntries, evaluatePhenomenaRule } = require('./phenologyRuleEngine');
+const { weatherLegacyPresets } = require('./weatherLegacyPresets');
+const { normalizeWeatherEffects } = require('./weatherRuleEngine');
 const { rand01, pickPoolRow, BLACKLIST_WEIGHT, POOL_BOOST_WEIGHT } = require('./poolKernel');
 const { environmentOf, environmentSeasonIndex, resolveSafetySite, stepSiteSafety, ENVIRONMENT_WEATHER_SEVERITY, readPhenologySiteTags, readEnvironmentSafety, readEnvironmentIntensity, CLIMATE_FAMILY_BY_TYPE, projectPhysicalTempC, environmentCelsius, dateFromTotalSlots, simulateRegionAxesRange, pickBaseWeather } = require('./envKernel');
 
@@ -261,7 +263,7 @@ function phenoObserved(snapshot) {
   return {view, axes, weather, temperature:axes.effectiveTemp ?? axes.temperature ?? axes.temp,
     moisture:axes.effectiveMoist ?? axes.moisture ?? axes.moist, mana:axes.effectiveMagic ?? axes.mana ?? axes.magic,
     kind:(typeof weather==='string'?weather:weather?.kind) ?? view.weatherKind, icon:weather?.icon ?? view.weatherIcon,
-    local, row};
+    sp:snapshot.sp,ls:snapshot.ls,local,row};
 }
 
 function overlayReadings(estimate, observed, encounterBand, dt, location, equilibrium) {
@@ -269,8 +271,21 @@ function overlayReadings(estimate, observed, encounterBand, dt, location, equili
   const tempObserved=Number.isFinite(observed.temperature);
   const temperature=tempObserved?clampAxis100(observed.temperature):estimate.temperature;
   const weatherKind=kind ?? estimate.weatherKind;
-  const specialKind=view.specialKind ?? view.special?.kind ?? local?.special?.kind;
-  const disaster=view.hasDisaster ?? (local===row.currentRegion?local?.hasDisaster:undefined);
+  const special=view.special ?? local?.special;
+  const localHit=view.localSurprise ?? row.localSurprise;
+  const sp=observed.sp ?? row.sp ?? special?.name, ls=observed.ls ?? row.ls ?? localHit?.name;
+  const specialKind=view.specialKind ?? special?.kind ?? weatherLegacyPresets[sp]?.tier;
+  const localKind=view.localSurpriseKind ?? localHit?.kind ?? weatherLegacyPresets[ls]?.tier;
+  const disasterStage=view.disasterStage ?? special?.stage;
+  const disaster=disasterStage!=='平息' && (view.hasDisaster ?? (local===row.currentRegion?local?.hasDisaster:undefined));
+  const weatherEffects=view.weatherEffects || [
+    [sp,specialKind,special,disasterStage], [ls,localKind,localHit,undefined]
+  ].flatMap(([name,kind,hit,stage])=>{
+    if(!name||stage==='平息')return [];
+    const effect=normalizeWeatherEffects(hit?.entry?.rule?.effects ?? weatherLegacyPresets[name]?.effects);
+    if(!effect?.slotPulses&&!effect?.disasterTier&&kind!=='disaster')return [];
+    return [{name,kind,slotPulses:effect?.slotPulses,disasterTier:effect?.disasterTier??(kind==='disaster'?'L2':undefined)}];
+  });
   const celestial=view.celestial ?? row.celestial;
   const celsius=tempObserved&&Number.isFinite(axes.celsius)?axes.celsius:environmentCelsius({temperature},location,dt).celsius;
   return {temperature, celsius,
@@ -285,8 +300,9 @@ function overlayReadings(estimate, observed, encounterBand, dt, location, equili
     eternalNight:celestial?.eternalNight ?? view.eternalNight ?? row.eternalNight,
     whiteNight:Boolean(weather?.whiteNight || celestial?.arcticWhiteNight || view.whiteNight || (!kind && estimate.whiteNight)),
     celestialPeak:celestial?.cometPeak || celestial?.meteorPeak,
-    specialKind, disaster:Boolean(disaster||weatherKind==='disaster'||specialKind==='disaster'),
-    localKind:view.localSurpriseKind ?? view.localSurprise?.kind ?? row.localSurprise?.kind,
+    specialKind, sp, ls, disasterStage, weatherEffects,
+    disaster:disasterStage!=='平息'&&Boolean(disaster||weatherKind==='disaster'||specialKind==='disaster'),
+    localKind,
     encounterBand:Number.isInteger(encounterBand)&&encounterBand>=0&&encounterBand<=3?encounterBand:0,
     droughtWarn:view.droughtWarn ?? local?.droughtWarn};
 }
@@ -298,15 +314,15 @@ function resolveWeatherPulse(kind = 'cloudy', icon) {
 
 function collectEventKeys(readings) {
   return [
-    readings.manaTide && 'mana_tide',
-    readings.manaEbb && 'mana_ebb',
+    readings.manaTide && !readings.weatherEffects.some(e=>e.name==='魔力涨潮'&&Number.isFinite(e.slotPulses?.mana)) && 'mana_tide',
+    readings.manaEbb && !readings.weatherEffects.some(e=>e.name==='魔力落潮'&&Number.isFinite(e.slotPulses?.mana)) && 'mana_ebb',
     readings.eternalNight && 'eternal_night',
     readings.whiteNight && 'white_night',
-    readings.disaster && 'disaster',
-    readings.specialKind === 'mana' && 'special_mana',
-    (readings.specialKind === 'celestial' || readings.celestialPeak) && 'special_celestial',
-    readings.localKind === 'sovereign' && 'local_sovereign',
-    readings.localKind === 'grace' && 'local_grace',
+    readings.disaster && !readings.sp && !readings.weatherEffects.some(e=>e.kind==='disaster') && 'disaster',
+    readings.specialKind === 'mana' && !readings.sp && !readings.weatherEffects.some(e=>e.kind==='mana') && 'special_mana',
+    (readings.specialKind === 'celestial'&&!readings.sp || readings.celestialPeak) && 'special_celestial',
+    readings.localKind === 'sovereign' && !readings.ls && !readings.weatherEffects.some(e=>e.kind==='sovereign') && 'local_sovereign',
+    readings.localKind === 'grace' && !readings.ls && !readings.weatherEffects.some(e=>e.kind==='grace') && 'local_grace',
     readings.droughtWarn && 'drought_warn'
   ].filter(Boolean);
 }
@@ -356,6 +372,18 @@ function pressureDrivers(readings, normal, coldSite, front, canonicalDay) {
     for(const [id,value] of Object.entries(EVENT_PULSE_TABLE[key])) {
       const scale=key==='mana_tide'?1-tideLevel:key==='drought_warn'&&id==='drought'?1-arid+arid*deficit:1;
       pulse[id]=(pulse[id]??0)+value*scale;
+    }
+  }
+  const seen=new Set();
+  for(const effect of readings.weatherEffects){
+    if(!effect?.name||seen.has(effect.name)||readings.disasterStage==='平息'&&effect.kind==='disaster')continue;
+    seen.add(effect.name);
+    const pushes=effect.slotPulses ?? (effect.kind==='disaster'?{imbalance:effect.disasterTier==='L3' ? .68 : .38}:ZERO_PULSE);
+    for(const id of SLOT_IDS)if(Number.isFinite(pushes[id])){
+      // Blue moon is already present in the axis; the named tide replaces its
+      // residual pulse rather than stacking a second full lunar surge.
+      const scale=id==='mana'&&effect.name==='魔力涨潮'&&tide?1-tideLevel:1;
+      pulse[id]=(pulse[id]??0)+pushes[id]*scale;
     }
   }
   if(!tide&&!readings.manaEbb&&canonicalDay>=17&&canonicalDay<=19&&severity<72&&!readings.disaster&&!readings.eternalNight&&readings.specialKind!=='mana')pulse.mana=(pulse.mana??0)-.055;

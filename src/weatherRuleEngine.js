@@ -56,9 +56,71 @@ function mergeAstariaRules(...layers) {
   }
   return out;
 }
+const WEATHER_EFFECT_SLOTS = Object.freeze(['heat','cold','drought','mana','imbalance']);
+const WEATHER_EFFECT_AXES = Object.freeze(['temp','moist','magic']);
+const WEATHER_EFFECT_AXIS_ALIASES = Object.freeze({ temperature:'temp', moisture:'moist', mana:'magic' });
+const WEATHER_TIER_ALIASES = Object.freeze({
+  L1:'L1', L2:'L2', L3:'L3', '剧烈天象':'L1', '自然天灾':'L2', '超常灾厄':'L3'
+});
+const WEATHER_PULSE_LEVELS = Object.freeze({ '微升':0.08, '中升':0.16, '强升':0.28, '微降':-0.08, '中降':-0.16, '强降':-0.28 });
+
+function weatherFiniteNumber(value) {
+  if (value === null || value === undefined || (typeof value === 'string' && !value.trim())) return null;
+  const n = typeof value === 'number' ? value : Number(String(value).trim());
+  return Number.isFinite(n) ? n : null;
+}
+function normalizeWeatherEffects(effects={}) {
+  if (!effects || typeof effects !== 'object' || Array.isArray(effects)) return {};
+  const out = {};
+  if (effects.disasterTier !== undefined) {
+    const tierKey = String(effects.disasterTier).trim();
+    const tier = Object.hasOwn(WEATHER_TIER_ALIASES, tierKey) ? WEATHER_TIER_ALIASES[tierKey] : undefined;
+    if (tier) out.disasterTier = tier;
+  }
+  if (effects.suppressBaseOverride === true) out.suppressBaseOverride = true;
+  if (effects.baseOverride && typeof effects.baseOverride === 'object' && !Array.isArray(effects.baseOverride)) out.baseOverride = mergeAstariaRules(effects.baseOverride);
+  for (const key of ['globalScope','astroBannerNote','exemptClearOverride']) if (effects[key] !== undefined) out[key] = effects[key];
+  for (const group of ['axisDeltas','slotPulses']) {
+    if (!effects[group] || typeof effects[group] !== 'object' || Array.isArray(effects[group])) continue;
+    const allowed = group === 'slotPulses' ? WEATHER_EFFECT_SLOTS : WEATHER_EFFECT_AXES;
+    const values = {};
+    for (const [rawKey, rawValue] of Object.entries(effects[group])) {
+      const key = group === 'axisDeltas' && Object.hasOwn(WEATHER_EFFECT_AXIS_ALIASES, rawKey) ? WEATHER_EFFECT_AXIS_ALIASES[rawKey] : rawKey;
+      if (!allowed.includes(key)) continue;
+      const value = weatherFiniteNumber(rawValue);
+      if (value !== null) values[key] = value;
+    }
+    if (Object.keys(values).length) out[group] = values;
+  }
+  if (effects.safetyDelta !== undefined) {
+    const value = weatherFiniteNumber(effects.safetyDelta);
+    if (value !== null) out.safetyDelta = value;
+  }
+  return out;
+}
+function parseWeatherEffectFields(fields={}) {
+  if (!fields || typeof fields !== 'object' || Array.isArray(fields)) return {};
+  const out = {};
+  for (const [rawKey, rawValue] of Object.entries(fields)) {
+    const key = String(rawKey).replace(/[：:]/g,'').trim();
+    const value = String(rawValue ?? '').trim();
+    if (key === '灾厄等级') { const tier = Object.hasOwn(WEATHER_TIER_ALIASES, value) ? WEATHER_TIER_ALIASES[value] : undefined; if (tier) out.disasterTier = tier; continue; }
+    if (key === '安全度' || key === '安全') { const n = weatherFiniteNumber(value); if (n !== null) out.safetyDelta = n; continue; }
+    if (key !== '环境推力') continue;
+    const matches = value.match(/(炽暖|严寒|旱燥|魔力|失衡)\s*[·：:]\s*(微升|中升|强升|微降|中降|强降)/g) || [];
+    for (const item of matches) {
+      const [, label, level] = item.match(/(炽暖|严寒|旱燥|魔力|失衡)\s*[·：:]\s*(微升|中升|强升|微降|中降|强降)/);
+      const slot = {炽暖:'heat',严寒:'cold',旱燥:'drought',魔力:'mana',失衡:'imbalance'}[label];
+      (out.slotPulses ||= {})[slot] = WEATHER_PULSE_LEVELS[level];
+    }
+  }
+  return normalizeWeatherEffects(out);
+}
 function normalizeWeatherRule(r={}) {
   const paths={regions:['geo','regionIds'],subRegions:['geo','subRegionIds'],microTags:['geo','requiredMicroTags'],months:['time','months'],periods:['time','periods'],allowedBaseKinds:['sky','allowedBaseKinds'],forbidEternalNight:['celestial','forbidEternalNight'],baseOverride:['effects','baseOverride']};
-  const out=mergeAstariaRules(r); for(const [key,[group,id]] of Object.entries(paths)) if(Object.hasOwn(out,key)){ (out[group] ||= {})[id]=out[key]; delete out[key]; } return out;
+  const out=mergeAstariaRules(r); for(const [key,[group,id]] of Object.entries(paths)) if(Object.hasOwn(out,key)){ (out[group] ||= {})[id]=out[key]; delete out[key]; }
+  if (out.effects) out.effects = normalizeWeatherEffects(out.effects);
+  return out;
 }
 function matchWeatherRule(rule, {region,dt,base,axes,cel,locInfo,white,dark,celsius}) {
   const {geo:g={},time:t={},sky:s={},celestial:c={}}=rule||{};
@@ -78,4 +140,4 @@ function matchWeatherRule(rule, {region,dt,base,axes,cel,locInfo,white,dark,cels
   if(s.anyOfTriggers&&!s.anyOfTriggers.some(x=>({justCleared:base.justCleared,darkSky:dark,baseKinds:x.baseKinds?.includes(base.kind),climates:x.climates?.includes(region.climateType),baseAndTag:x.baseKinds?.includes(base.kind)&&(x.regionTags?x.regionTags.some(v=>region.tags?.includes(v)):x.siteTags?.some(site))})[x.type]))return false;
   const range=rule?.axes?.celsius;return !range||(celsius>=range[0]&&celsius<=range[1]);
 }
-module.exports={readAstariaRuleBlock,mergeAstariaRules,normalizeWeatherRule,matchWeatherRule};
+module.exports={readAstariaRuleBlock,mergeAstariaRules,normalizeWeatherRule,normalizeWeatherEffects,parseWeatherEffectFields,matchWeatherRule};

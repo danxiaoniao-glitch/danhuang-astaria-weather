@@ -1,5 +1,5 @@
 const { weatherLegacyPresets } = require('./weatherLegacyPresets');
-const { matchWeatherRule } = require('./weatherRuleEngine');
+const { matchWeatherRule, normalizeWeatherEffects } = require('./weatherRuleEngine');
 const { parseLoreEntries } = require('./loreScanner');
 const { SCRIPT_VERSION } = require('./versioning');
 // Lightweight 0-100 Three-Axis Weather Engine + Causal Companions + Anti-Spoiler 3-Day Forecast
@@ -43,8 +43,39 @@ function isManaResonanceConflict(entry, cel, globalNames) {
   return pool?.channel!=='global_fixed' && (pool?.conflictWithGlobalMana ?? entry.tier==='mana');
 }
 
+function weatherIsActiveDisaster(special) {
+  return special?.kind==='disaster' && special.stage!=='平息';
+}
+
+function weatherEffectOf(special) {
+  if(!special?.name || special.stage==='平息')return null;
+  return normalizeWeatherEffects(weatherSpecOf(special.entry?.rule?special.entry:special).effects);
+}
+
+function weatherBuildImpact(special, local, globalPhenomena, cel) {
+  const axisDeltas={}, weatherEffects=[];
+  let weatherSafetyDelta=0;
+  const seen=new Set();
+  for(const hit of [special,local,...globalPhenomena.filter(row=>row.entry&&weatherFixedGlobalVisible(row.entry,cel))]){
+    if(!hit?.name||seen.has(hit.name))continue;
+    seen.add(hit.name);
+    if(hit.stage==='平息')continue;
+    const effect=weatherEffectOf(hit)||{};
+    const disasterTier=effect.disasterTier??(weatherIsActiveDisaster(hit)?'L2':undefined);
+    const fallback={L1:-10,L2:-22,L3:-38}[disasterTier];
+    weatherSafetyDelta+=effect.safetyDelta??fallback??(hit.kind==='grace'?8:0);
+      for(const [key,axis] of [['temp','temperature'],['moist','moisture'],['magic','mana']]){
+      const delta=effect.axisDeltas?.[key];
+      if(Number.isFinite(delta))axisDeltas[axis]=(axisDeltas[axis]||0)+delta;
+    }
+    if(disasterTier||effect.slotPulses)weatherEffects.push({name:hit.name,kind:hit.kind,
+      ...(disasterTier?{disasterTier}:{}),...(effect.slotPulses?{slotPulses:effect.slotPulses}:{})});
+  }
+  return {axisDeltas,weatherEffects,...(special||local||weatherSafetyDelta?{weatherSafetyDelta}:{})};
+}
+
 function resolvePhenomenonBaseOverride(special, base, dt, cel) {
-  if (!special || !base) return base;
+  if (!special || !base || special.stage==='平息') return base;
   const nm = String(special.name || '');
   const cond = special.entry ? special.entry.weatherCondition : '';
   const origLabel = base.overriddenFrom || base.label;
@@ -52,12 +83,14 @@ function resolvePhenomenonBaseOverride(special, base, dt, cel) {
   const isNight = !whiteNight && (Boolean(cel && cel.eternalNight) || (dt && dt.periodId === 'night'));
   let next = null;
 
-  const effects = weatherSpecOf(special.entry?.rule ? special.entry : special).effects || {};
+  const effects = weatherEffectOf(special) || {};
+  if(effects.suppressBaseOverride && !effects.baseOverride)return base;
   const override = effects.baseOverride;
   if (override) {
     if ((!override.onlyWhenBaseKindsIn || override.onlyWhenBaseKindsIn.includes(base.kind)) && !override.skipKinds?.includes(base.kind)
         && !(override.skipSameIcon && base.kind==='storm' && base.icon===override.icon)) next = { label:override.label, kind:override.kind, icon:override.icon };
-  } else if (cond==='storm' && !['rain','storm'].includes(base.kind)) next = {label:'暴雨',kind:'storm',icon:'rain'};
+  } else if (special.kind==='disaster') return base;
+  else if (cond==='storm' && !['rain','storm'].includes(base.kind)) next = {label:'暴雨',kind:'storm',icon:'rain'};
   else if(cond==='mist' && base.kind!=='mist') next = {label:'浓雾弥漫',kind:'mist',icon:'fog'};
   else if (cond === 'rain' && (base.kind === 'clear' || base.kind === 'wind' || base.icon === 'sand_heat')) {
     next = { label: '阴雨', kind: 'rain', icon: 'rain' };
@@ -69,7 +102,7 @@ function resolvePhenomenonBaseOverride(special, base, dt, cel) {
     }
   }
 
-  if (!next || next.label === origLabel) return base;
+  if (!next || (next.label===base.label && next.kind===base.kind && next.icon===base.icon)) return base;
   return Object.assign({}, base, next, {
     overriddenFrom: origLabel,
     overrideBy: nm
@@ -639,7 +672,7 @@ function computeWorldWeather(params) {
     }
 
     let base = repSub ? repSub.base : pickBaseWeather(seedScope, region, parsed, axes, { eternalNight, whiteNight: Boolean(repLoc && repLoc.whiteNightPossible) });
-    if (regSync && regSync.baseOverride) {
+    if (regSync && regSync.baseOverride && !weatherIsActiveDisaster(special)) {
       base = Object.assign({}, base, regSync.baseOverride);
     } else if (regSync && regSync.specialOverride && special) {
       base = resolvePhenomenonBaseOverride(special, base, parsed, regCel);
@@ -653,7 +686,7 @@ function computeWorldWeather(params) {
     }
 
     const macroCandidates = repSub?.macroCandidates || projectWeatherCandidates(macroPlan);
-    const localPlan = special?.kind === 'disaster' ? null : buildLocalSurprisePlan(seed,
+    const localPlan = weatherIsActiveDisaster(special) ? null : buildLocalSurprisePlan(seed,
       isCurrentMacro ? currentRuleLocation : repLoc, parsed, base, axes, isCurrentMacro ? cel : regCel,
       loreCatalog, effectiveRegChased, special?.name, blacklistSet, mutedSet);
     if (isCurrentMacro) {
@@ -663,7 +696,9 @@ function computeWorldWeather(params) {
     const candidates = sortWeatherCandidates(macroCandidates.concat(projectWeatherCandidates(localPlan)));
 
     const { forecastNext } = rawRegion.schedule;
-    const todayPeriods = rawRegion.schedule.todayPeriods.map(p => p.isCurrent && regSync?.baseOverride ? { ...p, label: regSync.baseOverride.label, icon: regSync.baseOverride.icon } : p);
+    const currentOverride=weatherIsActiveDisaster(special)?(weatherEffectOf(special)?.baseOverride?base:null):regSync?.baseOverride;
+    const todayPeriods=rawRegion.schedule.todayPeriods.map(p=>p.isCurrent&&currentOverride
+      ?{...p,label:currentOverride.label,icon:currentOverride.icon}:p);
     const forecast = rawRegion.schedule.forecast.map((p, i) => i ? p : { ...p, dayLabel: base.label, icon: base.icon });
     const schedule = { todayPeriods, forecastNext, forecast };
     const droughtWarn = rawRegion.droughtWarn;
@@ -684,7 +719,7 @@ function computeWorldWeather(params) {
       narrativeSync: regSync ? { rawText: regSync.rawText, source: regSync.source } : null,
       special,
       candidates,
-      hasDisaster: Boolean(special && special.kind === 'disaster'),
+      hasDisaster: weatherIsActiveDisaster(special),
       droughtWarn,
       subRegions: subRows,
       todayPeriods: schedule.todayPeriods,
@@ -795,8 +830,11 @@ function computeWorldWeather(params) {
   const rawView = buildStandardEnvironment({ seed, location: locInfo, ...timing, celestial: cel, axes: rawRegion.axes, base: rawRegion.base,
     droughtWarn: rawRegion.droughtWarn, forecastNext: rawRegion.schedule.forecastNext, anomalies: rawRegion.axes.anomalies,
     subRegionWeather: Object.fromEntries(rawRegion.subRegions.map(sr => [sr.id, sr.rawBase])) });
+  const special=(currentSubRegion||curRegState).special;
+  const impact=weatherBuildImpact(special,localSurprise,globalPhenomena,cel);
   const patch = { weatherOverride: currentSubRegion?.base || curRegState.base,
-    hasDisaster: Boolean((currentSubRegion || curRegState).special?.kind === 'disaster'), specialKind: (currentSubRegion || curRegState).special?.kind || null,
+    hasDisaster:weatherIsActiveDisaster(special), specialKind:special?.kind||null,
+    ...(special?.stage?{disasterStage:special.stage}:{}), ...impact,
     localSurpriseKind: localSurprise?.kind || null, subRegionWeatherOverrides: Object.fromEntries(curRegState.subRegions.map(sr => [sr.id, sr.base])) };
   const sealed = extension?.applyModifiers ? extension.applyModifiers(rawView, patch) : sealStandardEnvironmentView(rawView, [patch]);
   const environment = extension?.projectDimensions(sealed) || sealed;
@@ -984,14 +1022,18 @@ function appendPlanCandidate(out, entry, probability, channel, chasedSet, blackl
 
 function buildRegionSpecialPlan(seed, region, dt, base, axes, cel, loreCatalog, activeDisasters, chasedSet, blacklistSet, mutedSet, locInfoOpt, globalNames) {
   const empty = { channel: 'macro', candidates: [], disaster: null };
-  if (!loreCatalog || !loreCatalog.enabled) return empty;
-  const active = (activeDisasters || []).find(d => d.regions.includes(region.id) && effGeoMatchesScope(d.geoScope,region.id,locInfoOpt?.subRegionId)
-    && effGeoMatchesScope(loreCatalog.byName?.[d.name]?.geoScope,region.id,locInfoOpt?.subRegionId)
-    && (!weatherSpecOf(loreCatalog.byName?.[d.name] || d).geo?.subRegionByRegion?.[region.id] || locInfoOpt?.subRegionId === weatherSpecOf(loreCatalog.byName?.[d.name] || d).geo.subRegionByRegion[region.id]));
+  const applies=d=>d.regions.includes(region.id) && effGeoMatchesScope(d.geoScope,region.id,locInfoOpt?.subRegionId)
+    && effGeoMatchesScope(loreCatalog?.byName?.[d.name]?.geoScope,region.id,locInfoOpt?.subRegionId)
+    && (!weatherSpecOf(loreCatalog?.byName?.[d.name] || d).geo?.subRegionByRegion?.[region.id] || locInfoOpt?.subRegionId === weatherSpecOf(loreCatalog?.byName?.[d.name] || d).geo.subRegionByRegion[region.id]);
+  const disasters=activeDisasters||[];
+  const active=disasters.find(d=>d.stage!=='平息'&&applies(d)) || disasters.find(applies);
   if (active) {
-    const entry = loreCatalog.byName && loreCatalog.byName[active.name];
-    return { channel: 'macro', candidates: [], disaster: { kind: 'disaster', name: active.name, summary: entry ? entry.summary : `${active.name}正在波及${region.shortName}`, icon: 'disaster', entry: entry || null, stage: active.stage || '持续中' } };
+    const entry = loreCatalog?.byName?.[active.name];
+    return { channel: 'macro', candidates: [], disaster: { kind: 'disaster', name: active.name,
+      summary: entry ? entry.summary : `${active.name}${active.stage==='平息'?'已平息':`正在波及${region.shortName}`}`,
+      icon: 'disaster', entry: entry || null, stage: active.stage || '持续中' } };
   }
+  if (!loreCatalog?.enabled) return empty;
   const candidates = [];
   const isBlocked = n => Boolean(blacklistSet && blacklistSet.has(n));
   const isChased = n => Boolean(chasedSet && chasedSet.has(n) && !isBlocked(n) && !(mutedSet && mutedSet.has(n)));
@@ -1054,7 +1096,7 @@ function buildLocalSurprisePlan(seed, locInfo, dt, base, axes, cel, loreCatalog,
   const blocked = e => Boolean(blacklistSet && blacklistSet.has(e.name));
   const chased = pool => Boolean(chasedSet && pool.some(e => chasedSet.has(e.name) && !blocked(e)));
   const rareGate = rare.length && rare.every(blocked) ? 0.01 : (chased(rare) ? 0.22 : 0.07);
-  const microGate = micro.length && micro.every(blocked) ? 0.03 : (chased(micro) ? 0.62 : 0.38);
+  const microGate = (micro.length && micro.every(blocked) ? 0.03 : (chased(micro) ? 0.62 : 0.38)) * Math.min(1,micro.length/2.5);
   let cursor = 0;
   const addPool = (pool, mass) => { if (!pool.length) return; const weights = pool.map(e => getCandidateWeight(e.name, chasedSet, blacklistSet) * (weatherSpecOf(e).pool?.weightMultiplier ?? 1)); const total = weights.reduce((a, b) => a + b, 0) || 1; pool.forEach((e, i) => { const p = mass * weights[i] / total; appendPlanCandidate(result.candidates, e, p, 'local', chasedSet, blacklistSet, mutedSet); }); };
   addPool(rare, rareGate);
@@ -1099,7 +1141,7 @@ function sortWeatherCandidates(rows) {
 
 function evaluateRegionCandidates(region, dt, base, axes, cel, loreCatalog, activeDisasters, locInfo, chasedSet, blacklistSet, mutedSet, excludeNames) {
   const macro = buildRegionSpecialPlan('', region, dt, base, axes, cel, loreCatalog, activeDisasters, chasedSet, blacklistSet, mutedSet, locInfo);
-  const local = macro.disaster ? null : buildLocalSurprisePlan('', locInfo, dt, base, axes, cel, loreCatalog, chasedSet, excludeNames, blacklistSet, mutedSet);
+  const local = weatherIsActiveDisaster(macro.disaster) ? null : buildLocalSurprisePlan('', locInfo, dt, base, axes, cel, loreCatalog, chasedSet, excludeNames, blacklistSet, mutedSet);
   return sortWeatherCandidates(projectWeatherCandidates(macro).concat(projectWeatherCandidates(local)));
 }
 

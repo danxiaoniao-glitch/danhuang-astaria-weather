@@ -121,11 +121,12 @@ function resolveSafetySite(location = {}) {
   return { siteKey, baseEquilibrium, equilibrium, gateMode, maxSize, selectedSub, tags };
 }
 
-function stepSiteSafety({ site, slot, prior, weather, hasDisaster, localKind, eligibleImpulses = [] }) {
+function stepSiteSafety({ site, slot, prior, weather, hasDisaster, localKind, weatherSafetyDelta, eligibleImpulses = [] }) {
   const eq = site.equilibrium;
   const key = site.siteKey;
   const ambient = site.gateMode === 'sanctuary' ? 0 : (weather?.kind === 'storm' ? -12 : weather?.kind === 'rain' ? -4 : weather?.kind === 'snow' ||
-    (weather?.kind === 'wind' && weather.icon === 'sand_heat') ? -5 : 0) + (hasDisaster || weather?.kind === 'disaster' ? -28 : 0) + (localKind === 'grace' ? 8 : 0);
+    (weather?.kind === 'wind' && weather.icon === 'sand_heat') ? -5 : 0) + (Number.isFinite(weatherSafetyDelta) ? weatherSafetyDelta :
+      (hasDisaster || weather?.kind === 'disaster' ? -28 : 0) + (localKind === 'grace' ? 8 : 0));
   const valid = prior?.v === 1 && key === prior.key && Number.isSafeInteger(slot) && Number.isSafeInteger(prior.slot) && slot >= prior.slot &&
     [prior.core,prior.eq,prior.ambient,prior.slotBase].every(Number.isFinite) && prior.core >= 0 && prior.core <= 100 && prior.eq >= 0 && prior.eq <= 100 &&
     clampEnvAxis(prior.slotBase + prior.ambient) === prior.core;
@@ -166,7 +167,7 @@ function resolveTurnSafety(view, history, msgId) {
     }
   }
   const state = stepSiteSafety({site,slot,prior:previousSlot != null && previousSlot !== prior?.slot ? null : prior,
-    weather:view.weather,hasDisaster:view.hasDisaster,localKind:view.localSurpriseKind,eligibleImpulses});
+    weather:view.weather,hasDisaster:view.hasDisaster,localKind:view.localSurpriseKind,weatherSafetyDelta:view.weatherSafetyDelta,eligibleImpulses});
   const delta = Number.isFinite(view.safetyViewDelta) ? view.safetyViewDelta : 0;
   return {state:Number.isSafeInteger(slot)?state:undefined,view:projectSiteSafety({...view,ecology:{...view.ecology,safetyEquilibrium:site.equilibrium,
     gateMode:site.gateMode,maxSize:site.maxSize}}, state.core+delta)};
@@ -249,7 +250,10 @@ function buildStandardEnvironment(input = {}, overrides = {}) {
   Object.assign(axes, { celsius: physical.celsius, celsiusDisplay: physical.display });
   const weather = readEnvironmentWeather(overrides.base || overrides.weather || old.base || old.weather || local.base || {});
   const specialKind = overrides.special?.kind ?? overrides.specialKind ?? old.specialKind ?? old.special?.kind ?? local.special?.kind ?? null;
-  const hasDisaster = Boolean(weather.kind === 'disaster' || specialKind === 'disaster' || (overrides.hasDisaster ?? old.hasDisaster ?? (!subRow && row?.hasDisaster)));
+  const disasterStage=overrides.disasterStage ?? old.disasterStage ?? local.special?.stage;
+  const weatherSafetyDelta=overrides.weatherSafetyDelta ?? old.weatherSafetyDelta;
+  const weatherEffects=overrides.weatherEffects ?? old.weatherEffects;
+  const hasDisaster = disasterStage !== '平息' && Boolean(weather.kind === 'disaster' || specialKind === 'disaster' || (overrides.hasDisaster ?? old.hasDisaster ?? (!subRow && row?.hasDisaster)));
   const intensity = readEnvironmentIntensity(weather, axes);
   const recalculating = Object.keys(overrides).length > 0;
   const site = resolveSafetySite(location);
@@ -258,7 +262,7 @@ function buildStandardEnvironment(input = {}, overrides = {}) {
   else {tags.delete('city');tags.delete('citySquare');}
   location.siteTags = Object.freeze([...tags]);
   const localSurpriseKind = overrides.localSurprise?.kind ?? overrides.localSurpriseKind ?? old.localSurprise?.kind ?? old.localSurpriseKind ?? snap.localSurprise?.kind ?? null;
-  const naturalSafety = stepSiteSafety({site,weather,hasDisaster,localKind:localSurpriseKind}).core;
+  const naturalSafety = stepSiteSafety({site,weather,hasDisaster,localKind:localSurpriseKind,weatherSafetyDelta}).core;
   const explicitSafety = overrides.axes?.safety ?? (!recalculating ? old.axes?.safety ?? old.safety : undefined);
   const safetyViewDelta = Number.isFinite(explicitSafety) ? clampEnvAxis(explicitSafety)-naturalSafety : (old.safetyViewDelta ?? 0);
   axes.intensity = overrides.axes?.intensity ?? (!recalculating ? old.axes?.intensity ?? old.intensity : null) ?? intensity;
@@ -274,6 +278,9 @@ function buildStandardEnvironment(input = {}, overrides = {}) {
   return projectSiteSafety({ schemaVersion: 1, seed: old.seed ?? snap.seed ?? 'astaria-default', location: Object.freeze(location), time, axes: Object.freeze(axes), safetyViewDelta, timeSource:overrides.timeSource ?? old.timeSource ?? snap.timeSource,
     timeProvisional:overrides.timeProvisional ?? old.timeProvisional ?? snap.timeProvisional,
     weather, ecology, subRegionWeather, celestial, hasDisaster, specialKind,
+    ...(disasterStage ? {disasterStage} : {}),
+    ...(Number.isFinite(weatherSafetyDelta) ? {weatherSafetyDelta} : {}),
+    ...(Array.isArray(weatherEffects) && weatherEffects.length ? {weatherEffects:frozenEnvironmentCopy(weatherEffects)} : {}),
     anomalies: anomalies ? frozenEnvironmentCopy({ ...NO_ENV_ANOMALIES, ...anomalies }) : NO_ENV_ANOMALIES,
     localSurpriseKind,
     droughtWarn: Boolean(old.droughtWarn ?? row?.droughtWarn),
@@ -457,6 +464,7 @@ function simulateRegionAxesRange(seed, region, baseParsed, first, last, opts) {
     const epoch = Math.floor(start / 64) * 64;
     const end = Math.min(last, epoch + 63);
     let tempOff = 50, moistOff = 50, magicOff = 50;
+    let stormHold=0, saturated=false;
     for (let slot = Math.max(0, epoch - 32); slot <= end; slot++) {
       const dt = dateFromTotalSlots(baseParsed, slot);
       const prevTempOff = tempOff, prevMoistOff = moistOff;
@@ -465,8 +473,12 @@ function simulateRegionAxesRange(seed, region, baseParsed, first, last, opts) {
       const rW = rand01(keyBase + '|W');
       const rM = rand01(keyBase + '|M');
 
-      // Flood discharge and temperature reversion precede the stochastic step.
-      if (moistOff >= 84) moistOff -= 22 + Math.round(rW * 12);
+      // A new saturated episode may hold for 1–2 more slots (2–3 in all).
+      // The independent key never advances or changes the original T/W/M draws.
+      const epochBoundary=slot>0&&slot%64===0;
+      const held=saturated&&stormHold>0&&!epochBoundary;
+      if(held)stormHold--;
+      else if(saturated)moistOff-=22+Math.round(rW*12);
       if (tempOff <= 16) tempOff += 6;
       else if (tempOff >= 86) tempOff -= 6;
 
@@ -479,7 +491,22 @@ function simulateRegionAxesRange(seed, region, baseParsed, first, last, opts) {
       if (region.id === 'bernes_fog' && dt.month === 12) wBias = -10; // 雾晶港12月散雾
       if (eternalNight) wBias -= 3;
       const wDelta = (50 - moistOff) * 0.11 + wBias + (rW - 0.5) * 34;
-      moistOff = clamp(moistOff + wDelta, 0, 100);
+      // A wet coast can reach storm weather below an offset of 84, while
+      // saturated air over a desert need not produce a storm. Consider both
+      // the offset flood line and the unmodified site's visible storm line.
+      const [tempNormal,moistNormal]=region.seasonal[dt.seasonIndex]||[50,50,50];
+      const projectedTemp=clamp(tempNormal+(tempOff-50)*.78+(eternalNight?-14:0)+(Number(opts?.axisBias?.temp)||0),0,100);
+      const cold=projectedTemp<=24&&!['arid_desert','storm_desert'].includes(region.climateType);
+      const stormLine=50+Math.ceil(((cold?82:84)-.5-moistNormal-(Number(opts?.axisBias?.moist)||0))/1.1);
+      const bank=Math.max(1,Math.min(84,stormLine));
+      const nextMoist=clamp(moistOff+wDelta,0,100);
+      // Do not join independent warm-up histories across the epoch seam.
+      moistOff=held?Math.max(nextMoist,bank):epochBoundary||saturated?Math.min(nextMoist,bank-1):nextMoist;
+      if(!held)stormHold=0;
+      if(!saturated&&moistOff>=bank&&rand01(`${keyBase}|storm-hold`)<.45){
+        stormHold=rand01(`${keyBase}|storm-span`)<.5?1:2;
+      }
+      saturated=moistOff>=bank;
 
       let mTarget = 50;
       if (dt.canonicalDay === 15 || dt.canonicalDay === 16) mTarget = 90;
@@ -835,11 +862,19 @@ function sealStandardEnvironmentView(raw, patches = []) {
     const overrides = {};
     if (patch.weatherOverride) overrides.weather = readEnvironmentWeather(patch.weatherOverride);
     if (patch.subRegionWeatherOverrides) overrides.subRegionWeather = { ...view.subRegionWeather, ...patch.subRegionWeatherOverrides };
-    for (const key of ['hasDisaster', 'specialKind', 'localSurpriseKind']) if (Object.hasOwn(patch, key)) overrides[key] = patch[key];
+    for (const key of ['hasDisaster','specialKind','localSurpriseKind','disasterStage','weatherEffects','weatherSafetyDelta']) {
+      if (Object.hasOwn(patch,key)) overrides[key]=patch[key];
+    }
+    if(patch.axisDeltas){
+      overrides.axes={};
+      for(const axis of ['temperature','moisture','mana']) {
+        if(Number.isFinite(patch.axisDeltas[axis]))overrides.axes[axis]=view.axes[axis]+patch.axisDeltas[axis];
+      }
+    }
     if (Object.keys(overrides).length) view = buildStandardEnvironment(view, overrides);
     if (Number.isFinite(patch.safetyDelta)) {
       const safetyViewDelta = Math.max(-100,Math.min(100,(view.safetyViewDelta ?? 0) + patch.safetyDelta));
-      const core=stepSiteSafety({site:resolveSafetySite(view.location),weather:view.weather,hasDisaster:view.hasDisaster,localKind:view.localSurpriseKind}).core;
+      const core=stepSiteSafety({site:resolveSafetySite(view.location),weather:view.weather,hasDisaster:view.hasDisaster,localKind:view.localSurpriseKind,weatherSafetyDelta:view.weatherSafetyDelta}).core;
       view = projectSiteSafety({...view,safetyViewDelta},core+safetyViewDelta);
     }
   }

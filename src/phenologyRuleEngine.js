@@ -1,5 +1,5 @@
 const { readAstariaRuleBlock, mergeAstariaRules } = require('./weatherRuleEngine');
-const { stripWorkshopMeta, readLoreDossier, parseRegionIds, parseSubRegionIds, parseMonths } = require('./loreScanner');
+const { stripWorkshopMeta, readLoreDossier, parseRegionIds, parseSubRegionIds, parseMonths, extractImageUrls } = require('./loreScanner');
 const { REGIONS, SUBREGION_BY_ID } = require('./regions');
 const { resolveSafetySite } = require('./envKernel');
 const { effGeoHasOverlay, effGeoLegacyIds, effGeoLegacySubIds, effGeoResolveScope, effGeoMatchesScope, getEffectiveGeo } = require('./effectiveGeo');
@@ -150,7 +150,7 @@ function phenoConditions(text, time) {
   const clauses = phenoSplitTop(source,'，,；;');
   const excludeWeatherNames=[], excludeWeather=[], weatherGroups=[];
   for(const clause of clauses) {
-    if(/^安全度\s*[:：]/.test(clause))continue;
+    if(/^(?:安全度|安全)\s*[:：]/.test(clause))continue;
     const group=[];
     const allNegative=/^(?:排除|不含|禁止|无|不在)/.test(clause);
     for(const item of phenoSplitTop(clause,'/／、')) {
@@ -240,8 +240,8 @@ function parsePhenomenaEntries(source) {
     const aftermath = field('跨槽改写') || undefined;
     const valence = ({良性:'good',好:'good',恶性:'bad',坏:'bad'})[nature] || 'neutral';
     const explicitRule = readAstariaRuleBlock(raw.content,'phenology-rules') || {};
-    const conditionSafety=phenoSplitTop(field('出现条件'),'，,；;').find(c=>/^安全度\s*[:：]/.test(c))?.replace(/^安全度\s*[:：]\s*/,'');
-    const safetyText=field('安全度')||conditionSafety;
+    const conditionSafety=phenoSplitTop(field('出现条件'),'，,；;').find(c=>/^(?:安全度|安全)\s*[:：]/.test(c))?.replace(/^(?:安全度|安全)\s*[:：]\s*/,'');
+    const safetyText=field('安全度')||field('安全')||conditionSafety;
     const bounds=phenoParseSafety(safetyText,explicitRule);
     const timing=field('显现时机'),trend=field('关联趋势');
     const safetyOnly=Boolean(safetyText||Object.hasOwn(explicitRule,'safetyMin')||Object.hasOwn(explicitRule,'safetyMax'))&&!trend&&!timing&&!explicitRule.slotGates?.length;
@@ -275,9 +275,10 @@ function parsePhenomenaEntries(source) {
     const weight = phenoPositiveWeight(rule.weight) ?? phenoPositiveWeight(raw.weight) ?? phenoPositiveWeight(field('稀有权重'));
     if (weight !== undefined) rule.weight = weight;
     else delete rule.weight;
+    const imageUrls=extractImageUrls(raw.content);
     return [{ id:'phenology:'+name,name,category:nature,categoryLabel:PHENO_VALENCE_LABELS[rule.valence] || '中性',
       severityLabel:(PHENO_SEVERITIES.find(s=>s[1]===rule.severity)||PHENO_SEVERITIES[2])[0],summary:field('景象'),
-      hook:field('叙事钩子','旅途钩子'),conditions,volume,aftermath,crossTickEffects,travelerNote:dossier.travelerNote || field('旅人手记'),travelerNoteLabel:dossier.travelerNoteLabel || (field('旅人手记') ? '旅人手记' : ''),body,rule,explicitRule,disabled:raw.disable===true||raw.enabled===false }];
+      hook:field('叙事钩子','旅途钩子'),conditions,volume,aftermath,crossTickEffects,imageUrls,imageUrl:imageUrls[0]||'',travelerNote:dossier.travelerNote || field('旅人手记'),travelerNoteLabel:dossier.travelerNoteLabel || (field('旅人手记') ? '旅人手记' : ''),body,rule,explicitRule,disabled:raw.disable===true||raw.enabled===false }];
   });
 }
 

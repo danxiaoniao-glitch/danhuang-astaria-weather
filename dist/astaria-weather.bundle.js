@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '1.6.2-player-346ba279';
+  const ASTARIA_BUILD_TOKEN = '1.6.2-player-d7d60548';
 
 // ---- poolKernel.js ----
 // Domain-independent pool policy, weighted selection and floor history.
@@ -2217,11 +2217,12 @@ function resolveSafetySite(location = {}) {
   return { siteKey, baseEquilibrium, equilibrium, gateMode, maxSize, selectedSub, tags };
 }
 
-function stepSiteSafety({ site, slot, prior, weather, hasDisaster, localKind, eligibleImpulses = [] }) {
+function stepSiteSafety({ site, slot, prior, weather, hasDisaster, localKind, weatherSafetyDelta, eligibleImpulses = [] }) {
   const eq = site.equilibrium;
   const key = site.siteKey;
   const ambient = site.gateMode === 'sanctuary' ? 0 : (weather?.kind === 'storm' ? -12 : weather?.kind === 'rain' ? -4 : weather?.kind === 'snow' ||
-    (weather?.kind === 'wind' && weather.icon === 'sand_heat') ? -5 : 0) + (hasDisaster || weather?.kind === 'disaster' ? -28 : 0) + (localKind === 'grace' ? 8 : 0);
+    (weather?.kind === 'wind' && weather.icon === 'sand_heat') ? -5 : 0) + (Number.isFinite(weatherSafetyDelta) ? weatherSafetyDelta :
+      (hasDisaster || weather?.kind === 'disaster' ? -28 : 0) + (localKind === 'grace' ? 8 : 0));
   const valid = prior?.v === 1 && key === prior.key && Number.isSafeInteger(slot) && Number.isSafeInteger(prior.slot) && slot >= prior.slot &&
     [prior.core,prior.eq,prior.ambient,prior.slotBase].every(Number.isFinite) && prior.core >= 0 && prior.core <= 100 && prior.eq >= 0 && prior.eq <= 100 &&
     clampEnvAxis(prior.slotBase + prior.ambient) === prior.core;
@@ -2262,7 +2263,7 @@ function resolveTurnSafety(view, history, msgId) {
     }
   }
   const state = stepSiteSafety({site,slot,prior:previousSlot != null && previousSlot !== prior?.slot ? null : prior,
-    weather:view.weather,hasDisaster:view.hasDisaster,localKind:view.localSurpriseKind,eligibleImpulses});
+    weather:view.weather,hasDisaster:view.hasDisaster,localKind:view.localSurpriseKind,weatherSafetyDelta:view.weatherSafetyDelta,eligibleImpulses});
   const delta = Number.isFinite(view.safetyViewDelta) ? view.safetyViewDelta : 0;
   return {state:Number.isSafeInteger(slot)?state:undefined,view:projectSiteSafety({...view,ecology:{...view.ecology,safetyEquilibrium:site.equilibrium,
     gateMode:site.gateMode,maxSize:site.maxSize}}, state.core+delta)};
@@ -2345,7 +2346,10 @@ function buildStandardEnvironment(input = {}, overrides = {}) {
   Object.assign(axes, { celsius: physical.celsius, celsiusDisplay: physical.display });
   const weather = readEnvironmentWeather(overrides.base || overrides.weather || old.base || old.weather || local.base || {});
   const specialKind = overrides.special?.kind ?? overrides.specialKind ?? old.specialKind ?? old.special?.kind ?? local.special?.kind ?? null;
-  const hasDisaster = Boolean(weather.kind === 'disaster' || specialKind === 'disaster' || (overrides.hasDisaster ?? old.hasDisaster ?? (!subRow && row?.hasDisaster)));
+  const disasterStage=overrides.disasterStage ?? old.disasterStage ?? local.special?.stage;
+  const weatherSafetyDelta=overrides.weatherSafetyDelta ?? old.weatherSafetyDelta;
+  const weatherEffects=overrides.weatherEffects ?? old.weatherEffects;
+  const hasDisaster = disasterStage !== '平息' && Boolean(weather.kind === 'disaster' || specialKind === 'disaster' || (overrides.hasDisaster ?? old.hasDisaster ?? (!subRow && row?.hasDisaster)));
   const intensity = readEnvironmentIntensity(weather, axes);
   const recalculating = Object.keys(overrides).length > 0;
   const site = resolveSafetySite(location);
@@ -2354,7 +2358,7 @@ function buildStandardEnvironment(input = {}, overrides = {}) {
   else {tags.delete('city');tags.delete('citySquare');}
   location.siteTags = Object.freeze([...tags]);
   const localSurpriseKind = overrides.localSurprise?.kind ?? overrides.localSurpriseKind ?? old.localSurprise?.kind ?? old.localSurpriseKind ?? snap.localSurprise?.kind ?? null;
-  const naturalSafety = stepSiteSafety({site,weather,hasDisaster,localKind:localSurpriseKind}).core;
+  const naturalSafety = stepSiteSafety({site,weather,hasDisaster,localKind:localSurpriseKind,weatherSafetyDelta}).core;
   const explicitSafety = overrides.axes?.safety ?? (!recalculating ? old.axes?.safety ?? old.safety : undefined);
   const safetyViewDelta = Number.isFinite(explicitSafety) ? clampEnvAxis(explicitSafety)-naturalSafety : (old.safetyViewDelta ?? 0);
   axes.intensity = overrides.axes?.intensity ?? (!recalculating ? old.axes?.intensity ?? old.intensity : null) ?? intensity;
@@ -2370,6 +2374,9 @@ function buildStandardEnvironment(input = {}, overrides = {}) {
   return projectSiteSafety({ schemaVersion: 1, seed: old.seed ?? snap.seed ?? 'astaria-default', location: Object.freeze(location), time, axes: Object.freeze(axes), safetyViewDelta, timeSource:overrides.timeSource ?? old.timeSource ?? snap.timeSource,
     timeProvisional:overrides.timeProvisional ?? old.timeProvisional ?? snap.timeProvisional,
     weather, ecology, subRegionWeather, celestial, hasDisaster, specialKind,
+    ...(disasterStage ? {disasterStage} : {}),
+    ...(Number.isFinite(weatherSafetyDelta) ? {weatherSafetyDelta} : {}),
+    ...(Array.isArray(weatherEffects) && weatherEffects.length ? {weatherEffects:frozenEnvironmentCopy(weatherEffects)} : {}),
     anomalies: anomalies ? frozenEnvironmentCopy({ ...NO_ENV_ANOMALIES, ...anomalies }) : NO_ENV_ANOMALIES,
     localSurpriseKind,
     droughtWarn: Boolean(old.droughtWarn ?? row?.droughtWarn),
@@ -2553,6 +2560,7 @@ function simulateRegionAxesRange(seed, region, baseParsed, first, last, opts) {
     const epoch = Math.floor(start / 64) * 64;
     const end = Math.min(last, epoch + 63);
     let tempOff = 50, moistOff = 50, magicOff = 50;
+    let stormHold=0, saturated=false;
     for (let slot = Math.max(0, epoch - 32); slot <= end; slot++) {
       const dt = dateFromTotalSlots(baseParsed, slot);
       const prevTempOff = tempOff, prevMoistOff = moistOff;
@@ -2561,8 +2569,12 @@ function simulateRegionAxesRange(seed, region, baseParsed, first, last, opts) {
       const rW = rand01(keyBase + '|W');
       const rM = rand01(keyBase + '|M');
 
-      // Flood discharge and temperature reversion precede the stochastic step.
-      if (moistOff >= 84) moistOff -= 22 + Math.round(rW * 12);
+      // A new saturated episode may hold for 1–2 more slots (2–3 in all).
+      // The independent key never advances or changes the original T/W/M draws.
+      const epochBoundary=slot>0&&slot%64===0;
+      const held=saturated&&stormHold>0&&!epochBoundary;
+      if(held)stormHold--;
+      else if(saturated)moistOff-=22+Math.round(rW*12);
       if (tempOff <= 16) tempOff += 6;
       else if (tempOff >= 86) tempOff -= 6;
 
@@ -2575,7 +2587,22 @@ function simulateRegionAxesRange(seed, region, baseParsed, first, last, opts) {
       if (region.id === 'bernes_fog' && dt.month === 12) wBias = -10; // 雾晶港12月散雾
       if (eternalNight) wBias -= 3;
       const wDelta = (50 - moistOff) * 0.11 + wBias + (rW - 0.5) * 34;
-      moistOff = clamp(moistOff + wDelta, 0, 100);
+      // A wet coast can reach storm weather below an offset of 84, while
+      // saturated air over a desert need not produce a storm. Consider both
+      // the offset flood line and the unmodified site's visible storm line.
+      const [tempNormal,moistNormal]=region.seasonal[dt.seasonIndex]||[50,50,50];
+      const projectedTemp=clamp(tempNormal+(tempOff-50)*.78+(eternalNight?-14:0)+(Number(opts?.axisBias?.temp)||0),0,100);
+      const cold=projectedTemp<=24&&!['arid_desert','storm_desert'].includes(region.climateType);
+      const stormLine=50+Math.ceil(((cold?82:84)-.5-moistNormal-(Number(opts?.axisBias?.moist)||0))/1.1);
+      const bank=Math.max(1,Math.min(84,stormLine));
+      const nextMoist=clamp(moistOff+wDelta,0,100);
+      // Do not join independent warm-up histories across the epoch seam.
+      moistOff=held?Math.max(nextMoist,bank):epochBoundary||saturated?Math.min(nextMoist,bank-1):nextMoist;
+      if(!held)stormHold=0;
+      if(!saturated&&moistOff>=bank&&rand01(`${keyBase}|storm-hold`)<.45){
+        stormHold=rand01(`${keyBase}|storm-span`)<.5?1:2;
+      }
+      saturated=moistOff>=bank;
 
       let mTarget = 50;
       if (dt.canonicalDay === 15 || dt.canonicalDay === 16) mTarget = 90;
@@ -2931,11 +2958,19 @@ function sealStandardEnvironmentView(raw, patches = []) {
     const overrides = {};
     if (patch.weatherOverride) overrides.weather = readEnvironmentWeather(patch.weatherOverride);
     if (patch.subRegionWeatherOverrides) overrides.subRegionWeather = { ...view.subRegionWeather, ...patch.subRegionWeatherOverrides };
-    for (const key of ['hasDisaster', 'specialKind', 'localSurpriseKind']) if (Object.hasOwn(patch, key)) overrides[key] = patch[key];
+    for (const key of ['hasDisaster','specialKind','localSurpriseKind','disasterStage','weatherEffects','weatherSafetyDelta']) {
+      if (Object.hasOwn(patch,key)) overrides[key]=patch[key];
+    }
+    if(patch.axisDeltas){
+      overrides.axes={};
+      for(const axis of ['temperature','moisture','mana']) {
+        if(Number.isFinite(patch.axisDeltas[axis]))overrides.axes[axis]=view.axes[axis]+patch.axisDeltas[axis];
+      }
+    }
     if (Object.keys(overrides).length) view = buildStandardEnvironment(view, overrides);
     if (Number.isFinite(patch.safetyDelta)) {
       const safetyViewDelta = Math.max(-100,Math.min(100,(view.safetyViewDelta ?? 0) + patch.safetyDelta));
-      const core=stepSiteSafety({site:resolveSafetySite(view.location),weather:view.weather,hasDisaster:view.hasDisaster,localKind:view.localSurpriseKind}).core;
+      const core=stepSiteSafety({site:resolveSafetySite(view.location),weather:view.weather,hasDisaster:view.hasDisaster,localKind:view.localSurpriseKind,weatherSafetyDelta:view.weatherSafetyDelta}).core;
       view = projectSiteSafety({...view,safetyViewDelta},core+safetyViewDelta);
     }
   }
@@ -3209,12 +3244,12 @@ const weatherLegacyPresets = {
   "魔力涨潮": {"tier":"mana","sky":{"weatherCondition":"clear"},"time":{"months":[4,5,6],"periods":["night"]},"pool":{"channel":"global_fixed"},"celestial":{"allOfGates":["blueMoon.manaTide"]},"effects":{"globalScope":"always","astroBannerNote":"满月·魔力涨潮"}},
   "魔力落潮": {"tier":"mana","sky":{"weatherCondition":"any"},"time":{"months":[10,11,12],"periods":["night"]},"pool":{"channel":"global_fixed"},"celestial":{"allOfGates":["blueMoon.manaEbb"]},"effects":{"globalScope":"always","astroBannerNote":"新月·魔力落潮"}},
   "魔力失衡": {"tier":"mana","sky":{"weatherCondition":"any"},"axes":{"magic":[56,100]},"pool":{"conflictWithGlobalMana":true}},
-  "暖雪": {"tier":"region","sky":{"weatherCondition":"snow_or_cold"},"effects":{"baseOverride":{"label":"漫天大雪","kind":"snow","icon":"snow","skipKinds":["snow"],"skipSameIcon":true}}},
-  "翠雷": {"tier":"region","sky":{"weatherCondition":"storm"},"effects":{"baseOverride":{"label":"雷暴","kind":"storm","icon":"thunder","skipKinds":["storm","rain"],"skipSameIcon":false}}},
+  "暖雪": {"tier":"region","sky":{"weatherCondition":"snow_or_cold"}},
+  "翠雷": {"tier":"region","sky":{"weatherCondition":"storm"}},
   "生之雨": {"tier":"region","sky":{"weatherCondition":"rain"}},
   "祝圣恩典日": {"tier":"grace","sky":{"weatherCondition":"clear","allowedBaseKinds":["clear"]},"celestial":{"forbidEternalNight":true},"time":{"weekdays":["日"],"festivals":["神恩日"],"weekdayOrFestivalMode":"or"}},
   "地动": {"tier":"sovereign","sky":{"weatherCondition":"any"},"geo":{"allowedRegions":["storm_desert","beast_steppe"]}},
-  "史莱姆雨": {"tier":"region","sky":{"weatherCondition":"rain","allowedBaseKinds":["rain","storm"]},"geo":{"excludeLocationKeywords":["艾瑟嘉德","伯伦斯枢纽"]},"celestial":{"allOfGates":["blueMoon.manaTide"]},"pool":{"priorityStep":{"order":10,"baseOdds":0.45,"chasedOdds":0.45,"blockedOdds":0.03,"whenCelestialGates":["blueMoon.manaTide"],"requiresEnabled":"魔力涨潮"}},"effects":{"baseOverride":{"label":"暴雨","kind":"storm","icon":"rain","skipKinds":["storm","rain"],"skipSameIcon":false}}},
+  "史莱姆雨": {"tier":"region","sky":{"weatherCondition":"rain","allowedBaseKinds":["rain","storm"]},"geo":{"excludeLocationKeywords":["艾瑟嘉德","伯伦斯枢纽"]},"celestial":{"allOfGates":["blueMoon.manaTide"]},"pool":{"priorityStep":{"order":10,"baseOdds":0.45,"chasedOdds":0.45,"blockedOdds":0.03,"whenCelestialGates":["blueMoon.manaTide"],"requiresEnabled":"魔力涨潮"}}},
   "蒲公英天": {"tier":"region","sky":{"weatherCondition":"wind","forbidBaseKinds":["snow","rain","storm"]},"time":{"months":[1,2,3]},"celestial":{"forbidEternalNight":true},"axes":{"temp":[40,100]}},
   "浮鲸云": {"tier":"region","sky":{"weatherCondition":"any"}},
   "银叶潮": {"tier":"region","sky":{"weatherCondition":"any","forbidBaseKinds":["snow","storm"]},"time":{"months":[1,2,3],"periods":["night"]},"celestial":{"requireDarkSky":true,"forbidWhiteNight":true},"axes":{"conditionalOverrides":[{"whenMonths":[4,5,6,7,8,9,10,11,12],"magic":[52,100]}]}},
@@ -3260,7 +3295,7 @@ const weatherLegacyPresets = {
   "圣艾尔摩之火": {"tier":"micro","sky":{"weatherCondition":"storm"},"axes":{"conditionalOverrides":[{"whenNotBaseKinds":["storm"],"moist":[80,100]}]},"effects":{"baseOverride":{"label":"暴雨","kind":"storm","icon":"rain","skipKinds":["storm","rain"],"skipSameIcon":false}}},
   "游光": {"tier":"micro","sky":{"weatherCondition":"any","allowedBaseKinds":["clear"]},"celestial":{"forbidEternalNight":true},"time":{"allowedPeriods":["morning","noon"]}},
   "归火石息": {"tier":"micro","sky":{"weatherCondition":"clear","allowedBaseKinds":["clear"]},"celestial":{"forbidEternalNight":true},"time":{"allowedPeriods":["dusk"]}},
-  "瞬霜": {"tier":"micro","sky":{"weatherCondition":"snow_or_cold"},"time":{"allowedPeriods":["morning"]},"axes":{"temp":[0,26]},"effects":{"baseOverride":{"label":"漫天大雪","kind":"snow","icon":"snow","skipKinds":["snow"],"skipSameIcon":true}}},
+  "瞬霜": {"tier":"micro","sky":{"weatherCondition":"snow_or_cold"},"time":{"allowedPeriods":["morning"]},"axes":{"temp":[0,26]}},
   "大地骤醒": {"tier":"micro","sky":{"weatherCondition":"rain","allowedBaseKinds":["rain","rain_light"]}},
   "纱虹": {"tier":"micro","sky":{"weatherCondition":"clear","allowedBaseKinds":["clear"]},"celestial":{"forbidEternalNight":true},"time":{"allowedPeriods":["noon"]},"geo":{"requiredMicroTags":["citySquare"]}},
   "地脉断裂": {"tier":"disaster","sky":{"weatherCondition":"any"}},
@@ -3274,6 +3309,68 @@ const weatherLegacyPresets = {
   "魔力枯竭": {"pool":{"conflictWithGlobalMana":true}},
   "魔力紊乱": {"pool":{"conflictWithGlobalMana":true}}
 };
+// Structured weather/disaster effects. Kept as an additive overlay so legacy gates and
+// pool tuning above remain untouched; explicit card rules can still replace these fields.
+const weatherEffectOverlay = {
+  '台风': { axisDeltas:{temp:-8,moist:18}, slotPulses:{cold:.08,drought:-.28,imbalance:.24}, safetyDelta:-10, disasterTier:'L1' },
+  '龙卷风': { axisDeltas:{temp:-4,moist:8}, slotPulses:{imbalance:.26}, safetyDelta:-12, disasterTier:'L1' },
+  '沙尘暴': { axisDeltas:{temp:10,moist:-18}, slotPulses:{heat:.22,drought:.36,imbalance:.26}, safetyDelta:-10, disasterTier:'L1' },
+  '暴风雪': { baseOverride:{label:'暴风雪',kind:'storm',icon:'snow',skipKinds:[],skipSameIcon:true}, slotPulses:{cold:.52,imbalance:.26}, safetyDelta:-12, disasterTier:'L1' },
+  '飓风': { baseOverride:{label:'狂风烈风',kind:'storm',icon:'wind',skipKinds:[],skipSameIcon:false}, axisDeltas:{moist:4}, slotPulses:{imbalance:.28}, safetyDelta:-14, disasterTier:'L1' },
+  '冰雹': { slotPulses:{cold:.20,imbalance:.18}, safetyDelta:-8, disasterTier:'L1' },
+  '雷暴': { slotPulses:{heat:-.18,drought:-.22,imbalance:.18}, safetyDelta:-8, disasterTier:'L1' },
+  '干热风': { slotPulses:{heat:.28,drought:.22}, safetyDelta:-7, disasterTier:'L1' },
+  '冻雨': { slotPulses:{cold:.28,imbalance:.20}, safetyDelta:-8, disasterTier:'L1' },
+  '火山灰雨': { slotPulses:{heat:.24,drought:.24,imbalance:.24}, safetyDelta:-10, disasterTier:'L1' },
+  '海天回流': { slotPulses:{drought:-.24,imbalance:.24}, safetyDelta:-8, disasterTier:'L1' },
+  '龙迹云': { slotPulses:{heat:.22,drought:.18}, safetyDelta:-6, disasterTier:'L1' },
+  '暖雪': { suppressBaseOverride:true, slotPulses:{cold:-.18}, safetyDelta:0, disasterTier:'L1' },
+  '翠雷': { suppressBaseOverride:true, slotPulses:{mana:.06,imbalance:-.16}, safetyDelta:0, disasterTier:'L1' },
+  '生之雨': { slotPulses:{drought:-.18,mana:.06,imbalance:-.18}, safetyDelta:0, disasterTier:'L1' },
+  '魔力涨潮': { slotPulses:{mana:.28}, safetyDelta:0, disasterTier:'L1' },
+  '魔力落潮': { slotPulses:{mana:-.32}, safetyDelta:0, disasterTier:'L1' },
+  '魔力失衡': { slotPulses:{mana:.24,imbalance:.30}, safetyDelta:-8, disasterTier:'L1' },
+  '眠霜': { slotPulses:{cold:.24,mana:.10}, safetyDelta:-6, disasterTier:'L1' },
+  '焦梦': { slotPulses:{heat:.24,drought:.18,mana:.10}, safetyDelta:-6, disasterTier:'L1' },
+  '蚀日': { slotPulses:{heat:.22,mana:.10,imbalance:.20}, safetyDelta:-8, disasterTier:'L1' },
+  '地动': { slotPulses:{imbalance:.26}, safetyDelta:-8, disasterTier:'L1' },
+  '声浪': { slotPulses:{drought:-.10,imbalance:.12}, safetyDelta:-6, disasterTier:'L1' },
+  '垂天': { slotPulses:{cold:-.12,imbalance:-.16}, safetyDelta:0, disasterTier:'L1' },
+  '祝圣恩典日': { slotPulses:{mana:.08,imbalance:-.22}, safetyDelta:0, disasterTier:'L1' },
+  '旅者的金风': { slotPulses:{mana:.08,imbalance:-.22}, safetyDelta:0, disasterTier:'L1' },
+  '彩绘色天穹': { slotPulses:{mana:.08,imbalance:-.22}, safetyDelta:0, disasterTier:'L1' },
+  '怜生之慈雨': { slotPulses:{mana:.08,imbalance:-.22}, safetyDelta:0, disasterTier:'L1' },
+  '裂云之光瀑': { slotPulses:{mana:.08,imbalance:-.22}, safetyDelta:0, disasterTier:'L1' },
+  '史莱姆雨': { suppressBaseOverride:true, slotPulses:{}, safetyDelta:0 },
+  '瞬霜': { suppressBaseOverride:true, slotPulses:{}, safetyDelta:0 },
+  '大雪灾': { baseOverride:{label:'暴风雪',kind:'storm',icon:'snow',skipKinds:[],skipSameIcon:true}, slotPulses:{cold:.58,imbalance:.34}, safetyDelta:-22, disasterTier:'L2' },
+  '冻灾': { baseOverride:{label:'酷寒冰封',kind:'storm',icon:'snow',skipKinds:[],skipSameIcon:true}, slotPulses:{cold:.52,imbalance:.36}, safetyDelta:-22, disasterTier:'L2' },
+  '大旱': { baseOverride:{label:'赤地千里',kind:'clear',icon:'sun',skipKinds:[],skipSameIcon:true}, slotPulses:{drought:.55,heat:.26,imbalance:.32}, safetyDelta:-18, disasterTier:'L2' },
+  '腐雨': { baseOverride:{label:'暴雨',kind:'storm',icon:'rain',skipKinds:[],skipSameIcon:false}, slotPulses:{drought:-.60,imbalance:.42,mana:.08}, safetyDelta:-20, disasterTier:'L2' },
+  '咆哮带南移': { baseOverride:{label:'烈风骤卷',kind:'storm',icon:'wind',skipKinds:[],skipSameIcon:false}, slotPulses:{cold:.30,imbalance:.38}, safetyDelta:-22, disasterTier:'L2' },
+  '黑沙过境': { baseOverride:{label:'沙暴蔽日',kind:'storm',icon:'sand_heat',skipKinds:[],skipSameIcon:true}, slotPulses:{drought:.48,heat:.22,imbalance:.42}, safetyDelta:-24, disasterTier:'L2' },
+  '火风暴': { baseOverride:{label:'灼风烈焰',kind:'storm',icon:'sand_heat',skipKinds:[],skipSameIcon:true}, slotPulses:{heat:.62,drought:.45,imbalance:.48}, safetyDelta:-28, disasterTier:'L2' },
+  '绿瘴': { baseOverride:{label:'浊雾笼罩',kind:'mist',icon:'fog',skipKinds:[],skipSameIcon:false}, slotPulses:{heat:.15,imbalance:.40}, safetyDelta:-26, disasterTier:'L2' },
+  '三色海雾登陆': { baseOverride:{label:'浓雾弥漫',kind:'mist',icon:'fog',skipKinds:[],skipSameIcon:false}, slotPulses:{mana:.28,imbalance:.38}, safetyDelta:-24, disasterTier:'L2' },
+  '地震': { slotPulses:{imbalance:.55}, safetyDelta:-28, disasterTier:'L2' },
+  '海啸': { baseOverride:{label:'暴雨',kind:'storm',icon:'rain',skipKinds:[],skipSameIcon:false}, slotPulses:{drought:-.50,imbalance:.55}, safetyDelta:-28, disasterTier:'L2' },
+  '蝗灾': { slotPulses:{drought:.20,imbalance:.44}, safetyDelta:-22, disasterTier:'L2' },
+  '黑色地狱': { baseOverride:{label:'黑霾压城',kind:'mist',icon:'fog',skipKinds:[],skipSameIcon:false}, slotPulses:{imbalance:.36}, safetyDelta:-32, disasterTier:'L2' },
+  '蚀界魔力倒灌': { baseOverride:{label:'墨紫蚀风',kind:'storm',icon:'wind',skipKinds:[],skipSameIcon:false}, slotPulses:{mana:.68,imbalance:.82}, safetyDelta:-38, disasterTier:'L3' },
+  '地脉断裂': { slotPulses:{mana:.75,heat:.30,imbalance:.85}, safetyDelta:-40, disasterTier:'L3' },
+  '空层错位': { baseOverride:{label:'碎云冰棱',kind:'storm',icon:'snow',skipKinds:[],skipSameIcon:true}, slotPulses:{cold:.48,mana:.35,imbalance:.78}, safetyDelta:-38, disasterTier:'L3' },
+  '陨石坠落': { slotPulses:{heat:.42,mana:.35,imbalance:.88}, safetyDelta:-40, disasterTier:'L3' },
+  '白霜': { baseOverride:{label:'死白霜潮',kind:'storm',icon:'snow',skipKinds:[],skipSameIcon:true}, slotPulses:{cold:.80,mana:.30,imbalance:.75}, safetyDelta:-40, disasterTier:'L3' },
+  '死霾': { baseOverride:{label:'死气浊霾',kind:'mist',icon:'fog',skipKinds:[],skipSameIcon:false}, slotPulses:{cold:.25,mana:.45,imbalance:.72}, safetyDelta:-38, disasterTier:'L3' },
+  '魔力爆鸣': { slotPulses:{mana:.58,imbalance:.68}, safetyDelta:-34, disasterTier:'L3' },
+  '魔力干涸': { slotPulses:{mana:-.80,imbalance:.68}, safetyDelta:-34, disasterTier:'L3' }
+};
+for (const [name, effects] of Object.entries(weatherEffectOverlay)) {
+  const prior = weatherLegacyPresets[name] || (weatherLegacyPresets[name] = {});
+  prior.effects = { ...(prior.effects || {}), ...effects };
+  if (effects.suppressBaseOverride) delete prior.effects.baseOverride;
+  if (effects.baseOverride) prior.effects.baseOverride = { ...(prior.effects.baseOverride || {}), ...effects.baseOverride };
+}
 
 // ---- weatherRuleEngine.js ----
 // Restricted data grammar: JSON, indentation maps/lists, and inline YAML-style collections.
@@ -3334,9 +3431,71 @@ function mergeAstariaRules(...layers) {
   }
   return out;
 }
+const WEATHER_EFFECT_SLOTS = Object.freeze(['heat','cold','drought','mana','imbalance']);
+const WEATHER_EFFECT_AXES = Object.freeze(['temp','moist','magic']);
+const WEATHER_EFFECT_AXIS_ALIASES = Object.freeze({ temperature:'temp', moisture:'moist', mana:'magic' });
+const WEATHER_TIER_ALIASES = Object.freeze({
+  L1:'L1', L2:'L2', L3:'L3', '剧烈天象':'L1', '自然天灾':'L2', '超常灾厄':'L3'
+});
+const WEATHER_PULSE_LEVELS = Object.freeze({ '微升':0.08, '中升':0.16, '强升':0.28, '微降':-0.08, '中降':-0.16, '强降':-0.28 });
+
+function weatherFiniteNumber(value) {
+  if (value === null || value === undefined || (typeof value === 'string' && !value.trim())) return null;
+  const n = typeof value === 'number' ? value : Number(String(value).trim());
+  return Number.isFinite(n) ? n : null;
+}
+function normalizeWeatherEffects(effects={}) {
+  if (!effects || typeof effects !== 'object' || Array.isArray(effects)) return {};
+  const out = {};
+  if (effects.disasterTier !== undefined) {
+    const tierKey = String(effects.disasterTier).trim();
+    const tier = Object.hasOwn(WEATHER_TIER_ALIASES, tierKey) ? WEATHER_TIER_ALIASES[tierKey] : undefined;
+    if (tier) out.disasterTier = tier;
+  }
+  if (effects.suppressBaseOverride === true) out.suppressBaseOverride = true;
+  if (effects.baseOverride && typeof effects.baseOverride === 'object' && !Array.isArray(effects.baseOverride)) out.baseOverride = mergeAstariaRules(effects.baseOverride);
+  for (const key of ['globalScope','astroBannerNote','exemptClearOverride']) if (effects[key] !== undefined) out[key] = effects[key];
+  for (const group of ['axisDeltas','slotPulses']) {
+    if (!effects[group] || typeof effects[group] !== 'object' || Array.isArray(effects[group])) continue;
+    const allowed = group === 'slotPulses' ? WEATHER_EFFECT_SLOTS : WEATHER_EFFECT_AXES;
+    const values = {};
+    for (const [rawKey, rawValue] of Object.entries(effects[group])) {
+      const key = group === 'axisDeltas' && Object.hasOwn(WEATHER_EFFECT_AXIS_ALIASES, rawKey) ? WEATHER_EFFECT_AXIS_ALIASES[rawKey] : rawKey;
+      if (!allowed.includes(key)) continue;
+      const value = weatherFiniteNumber(rawValue);
+      if (value !== null) values[key] = value;
+    }
+    if (Object.keys(values).length) out[group] = values;
+  }
+  if (effects.safetyDelta !== undefined) {
+    const value = weatherFiniteNumber(effects.safetyDelta);
+    if (value !== null) out.safetyDelta = value;
+  }
+  return out;
+}
+function parseWeatherEffectFields(fields={}) {
+  if (!fields || typeof fields !== 'object' || Array.isArray(fields)) return {};
+  const out = {};
+  for (const [rawKey, rawValue] of Object.entries(fields)) {
+    const key = String(rawKey).replace(/[：:]/g,'').trim();
+    const value = String(rawValue ?? '').trim();
+    if (key === '灾厄等级') { const tier = Object.hasOwn(WEATHER_TIER_ALIASES, value) ? WEATHER_TIER_ALIASES[value] : undefined; if (tier) out.disasterTier = tier; continue; }
+    if (key === '安全度' || key === '安全') { const n = weatherFiniteNumber(value); if (n !== null) out.safetyDelta = n; continue; }
+    if (key !== '环境推力') continue;
+    const matches = value.match(/(炽暖|严寒|旱燥|魔力|失衡)\s*[·：:]\s*(微升|中升|强升|微降|中降|强降)/g) || [];
+    for (const item of matches) {
+      const [, label, level] = item.match(/(炽暖|严寒|旱燥|魔力|失衡)\s*[·：:]\s*(微升|中升|强升|微降|中降|强降)/);
+      const slot = {炽暖:'heat',严寒:'cold',旱燥:'drought',魔力:'mana',失衡:'imbalance'}[label];
+      (out.slotPulses ||= {})[slot] = WEATHER_PULSE_LEVELS[level];
+    }
+  }
+  return normalizeWeatherEffects(out);
+}
 function normalizeWeatherRule(r={}) {
   const paths={regions:['geo','regionIds'],subRegions:['geo','subRegionIds'],microTags:['geo','requiredMicroTags'],months:['time','months'],periods:['time','periods'],allowedBaseKinds:['sky','allowedBaseKinds'],forbidEternalNight:['celestial','forbidEternalNight'],baseOverride:['effects','baseOverride']};
-  const out=mergeAstariaRules(r); for(const [key,[group,id]] of Object.entries(paths)) if(Object.hasOwn(out,key)){ (out[group] ||= {})[id]=out[key]; delete out[key]; } return out;
+  const out=mergeAstariaRules(r); for(const [key,[group,id]] of Object.entries(paths)) if(Object.hasOwn(out,key)){ (out[group] ||= {})[id]=out[key]; delete out[key]; }
+  if (out.effects) out.effects = normalizeWeatherEffects(out.effects);
+  return out;
 }
 function matchWeatherRule(rule, {region,dt,base,axes,cel,locInfo,white,dark,celsius}) {
   const {geo:g={},time:t={},sky:s={},celestial:c={}}=rule||{};
@@ -3413,6 +3572,32 @@ function collectFields(content, labels) {
   }
   return parts.join(' ');
 }
+
+// Read only labelled image fields plus indented URL-only backup lines.
+function extractImageUrls(rawContent, labels = ['图鉴配图', '配图', '插图', '图片']) {
+  const lines = stripWorkshopMeta(rawContent).split(/\r?\n/), urls = [];
+  const add=text=>{
+    const tokens=String(text||'').replace(/["'“”‘’<>]/g,'').trim().split(/[\s，,、|]+/).filter(Boolean);
+    if(!tokens.length||tokens.some(url=>!/^https?:\/\//i.test(url)))return false;
+    const parsed=[];
+    for(const url of tokens){
+      try{if(!new URL(url).hostname)return false;parsed.push(url);}catch{return false;}
+    }
+    for(const url of parsed)if(!urls.includes(url))urls.push(url);
+    return true;
+  };
+  for (let i = 0; i < lines.length; i++) {
+    const field = /^\s*([^\s:：][^:：]*?)\s*[:：][ \t]*(.*)$/.exec(lines[i]);
+    if (!field || !labels.includes(field[1].trim())) continue;
+    add(field[2]);
+    for (let j = i + 1; j < lines.length; j++) {
+      const line=lines[j];
+      if(!/^\s+/.test(line)||!add(line))break;
+      i=j;
+    }
+  }
+  return urls;
+}
 function extractGeoPatchesFromLorebooks(rawRows) {
   const patches=[],warnings=[];
   for (const [rowIndex,row] of Object.entries(rawRows||[])) {
@@ -3436,7 +3621,7 @@ function stripWorkshopMeta(raw) {
 
 // Dossier notes are editorial fields, not scene/trigger text. Keep the source on the record for
 // codex rendering; this projection is shared by scanners and consumers that need public prose.
-const DOSSIER_SYSTEM_FIELDS = new Set(('现象分类 现象性质 显现时机 现象烈度 关联趋势 适用大区 适用子区 常见地带 显现地带 时令倾向 时令 季节 景象 叙事钩子 旅途钩子 出现条件 安全度 跨槽改写 稀有权重 现象归卷 材料引路 天象分类 天象层级 气象层级 预报简介 地图简介 影响大区 专属子区 精细子区 适用月份 触发倾向 触发时段 气象图标 图标 图鉴配图 配图 插图 图片 源头 交融源头 源头与门槛').split(' '));
+const DOSSIER_SYSTEM_FIELDS = new Set(('现象分类 现象性质 显现时机 现象烈度 关联趋势 适用大区 适用子区 常见地带 显现地带 时令倾向 时令 季节 景象 叙事钩子 旅途钩子 出现条件 安全度 安全 跨槽改写 稀有权重 现象归卷 材料引路 天象分类 天象层级 气象层级 灾厄等级 环境推力 预报简介 地图简介 影响大区 专属子区 精细子区 适用月份 触发倾向 触发时段 气象图标 图标 图鉴配图 配图 插图 图片 源头 交融源头 源头与门槛').split(' '));
 function readLoreDossier(body, domain, name) {
   const lines = stripWorkshopMeta(body).split(/\r?\n/);
   const fields = Object.create(null);
@@ -3809,11 +3994,12 @@ function parseLoreEntries(rawEntries, opts) {
     const name = m[2].trim();
     if (META_SKIP_NAMES.has(name.replace(/\s+v?\d+\.\d+\.\d+$/i, '').trim())) continue;
 
-    const { publicBody: content, travelerNote, travelerNoteLabel } = readLoreDossier(body, 'weather', name);
-    const explicitTier = extractField(content, ['天象层级', '气象层级']);
-    const explicit = normalizeWeatherRule(readAstariaRuleBlock(raw.content, 'rules'));
-    const preset = weatherLegacyPresets[name];
-    const tier = explicit.tier || preset?.tier || inferTier(name, categoryTag, '', explicitTier);
+    const { publicBody:content, travelerNote, travelerNoteLabel, fields }=readLoreDossier(body,'weather',name);
+    const explicitTier=extractField(content,['天象层级','气象层级']);
+    const cardEffects=parseWeatherEffectFields(fields);
+    const explicit=normalizeWeatherRule(readAstariaRuleBlock(raw.content,'rules'));
+    const preset=weatherLegacyPresets[name];
+    const tier=explicit.tier || preset?.tier || inferTier(name,categoryTag,'',explicitTier);
     if (tier === 'skip') continue;
 
     const explicitSummary = extractField(content, ['预报简介', '地图简介']);
@@ -3837,10 +4023,13 @@ function parseLoreEntries(rawEntries, opts) {
     const explicitIcon = extractField(content, ['气象图标', '图标']);
     const iconKey = inferIconKey(name, tier, explicitIcon);
     const weatherCondition = inferWeatherCondition(name, content);
-    const rawImg = extractField(content, ['图鉴配图', '配图', '插图', '图片']).replace(/^["'“‘<\s]+|["'”’>\s]+$/g, '');
-    const imageUrl = /^https?:\/\/[^\s"'<>]+$/i.test(rawImg) ? rawImg : '';
+    const imageUrls = extractImageUrls(raw.content);
+    const imageUrl = imageUrls[0] || '';
 
-    const rule = mergeAstariaRules({ schemaVersion:1,tier,icon:iconKey,geo:{regionIds,subRegionIds},time:{months,periods},sky:{weatherCondition} },preset,explicit);
+    const defaults=tier==='disaster'?{effects:{disasterTier:'L2'}}:{};
+    const rule=mergeAstariaRules({schemaVersion:1,tier,icon:iconKey,geo:{regionIds,subRegionIds},time:{months,periods},sky:{weatherCondition}},
+      defaults,preset,Object.keys(cardEffects).length?{effects:cardEffects}:null,explicit);
+    if(rule.effects)rule.effects=normalizeWeatherEffects(rule.effects);
     const effectiveOverlay=effGeoHasOverlay();
     const authoredGeo=explicit.geo;
     const hasScope=effectiveOverlay||Boolean(authoredGeo?.subRegionIds?.length||authoredGeo?.excludedRegionIds?.length||authoredGeo?.excludedSubRegionIds?.length);
@@ -3866,6 +4055,7 @@ function parseLoreEntries(rawEntries, opts) {
       periods,
       iconKey,
       explicitIcon,
+      imageUrls,
       imageUrl,
       rule, iconKey:rule.icon, regionIds:geoScope?.restricted ? effGeoScopeParents(geoScope) : rule.geo.regionIds, subRegionIds:geoScope?.restricted ? geoScope.subRegionIds : rule.geo.subRegionIds,
       months:rule.time.months, periods:rule.time.periods, weatherCondition:rule.sky.weatherCondition,
@@ -4481,8 +4671,11 @@ function inferEcology(fields, category, lifeLevel, sizeClass) {
   const deepWater = !amphibious && /深海|深水|远洋/.test(identity) && /深海|深水|海底|外海深层|远海深层|远洋|暗流沟/.test(habitat);
   const marine = deepWater || /海马|海牛|乌贼|水母|海豚|跃豚|海龙|鱼型|巨鳗|巨蚌/.test(identity);
   const aquatic = marine || /水栖/.test(identity);
-  const magical = ['元素', '不死', '异种', '传说级'].includes(category) || /星界|星辰|暗影/.test(`${identity}。${habits}`);
-  const manaDependent = ['元素', '不死'].includes(category) || /吸收|汲取|依赖|以[^。；]{0,10}魔力为食/.test(identity) && /魔力|元素/.test(identity);
+  const construct=/魔造生物|人造造物/.test(classification)
+    || /(?:炼金|魔导|科技|人工|人造)(?:术|技术|工艺)?(?:的)?(?:生物|造物|构装|构造体|人偶|傀儡|机器)/.test(identity)
+    || /(?:由|经)(?:炼金|魔导|科技|人工).{0,12}(?:制造|造出|铸成|组装)/.test(definition);
+  const magical = !construct && (['元素', '不死', '异种', '传说级'].includes(category) || /星界|星辰|暗影/.test(`${identity}。${habits}`));
+  const manaDependent = !construct && (['元素','不死'].includes(category) || /吸收|汲取|依赖|以[^。；]{0,10}魔力为食/.test(identity) && /魔力|元素/.test(identity));
   const tier = lifeLevel.max ?? 2;
   const predator = /掠食|捕食|伏击|猎手|猎食/.test(identity) || /以[^。；]{0,12}(?:魔兽|兽类|旅人|动物)为食/.test(habits);
   const safety = tier >= 5 || ['传说级', '不死', '异种'].includes(category) ? [0, 50]
@@ -4494,10 +4687,12 @@ function inferEcology(fields, category, lifeLevel, sizeClass) {
     .filter(([, pattern]) => pattern.test(habitat)).map(([terrain]) => terrain);
   const schedule = nocturnal === diurnal ? '' : nocturnal ? 'night' : 'day';
   const affinities = inferAffinities(habitat, definition, habits, schedule);
+  const preferences=refinePreferences({safety,mana,intensity},lifeLevel,sizeClass,identity,habits,predator,manaDependent);
+  if(construct)preferences.mana=[0,100];
   return {
     schedule, dormantSeasons, extremeCold, extremeHeat, dryHabitat, deepWater, marine, aquatic, manaDependent,
     habitatTerrain, affinities,
-    preferences: refinePreferences({ safety, mana, intensity }, lifeLevel, sizeClass, identity, habits, predator, manaDependent),
+    preferences,
     activePeriods: Object.entries({ morning: /清晨|黎明|破晓|日出/, dusk: /黄昏|傍晚|日落/ })
       .filter(([, pattern]) => habits.split('。').some(clause => pattern.test(clause) && /活跃|出没|活动|猎|觅食|聚集|飞舞/.test(clause)))
       .map(([period]) => period)
@@ -4537,8 +4732,8 @@ function parseCreatureEntries(entries) {
     // The event wrapper is itself a codex record. Its script is preserved as inert text.
     const parsed = event ? null : parseFields(body);
     const fields = parsed?.fields || {};
-    const rawImg = (CREATURE_IMAGE_FIELDS.map(key => fields[key]).find(Boolean) || '').replace(/^["'“‘<\s]+|["'”’>\s]+$/g, '');
-    const imageUrl = /^https?:\/\/[^\s"'<>]+$/i.test(rawImg) ? rawImg : '';
+    const imageUrls = extractImageUrls(raw.content, CREATURE_IMAGE_FIELDS);
+    const imageUrl = imageUrls[0] || '';
     const bareTitles = titles.map(value => value.replace(/^(?:\[[^\]]+\]\s*)+/, '').trim()).filter(Boolean);
     const taggedName = title?.input.replace(/^(?:\[[^\]]+\]\s*)+/, '').trim();
     const name = event ? `${event[1]}·${event[3]}` : fields['真名'] || parsed.name || fields['名称'] || taggedName || bareTitles[0];
@@ -4582,6 +4777,7 @@ function parseCreatureEntries(entries) {
       tier: lifeLevel.max,
       body,
       summary,
+      imageUrls,
       imageUrl,
       silhouette: event ? '' : buildSilhouette(fields, raw, [name, parsed.name || '', ...bareTitles]),
       subdomain: 'monster',
@@ -4993,7 +5189,7 @@ function phenoConditions(text, time) {
   const clauses = phenoSplitTop(source,'，,；;');
   const excludeWeatherNames=[], excludeWeather=[], weatherGroups=[];
   for(const clause of clauses) {
-    if(/^安全度\s*[:：]/.test(clause))continue;
+    if(/^(?:安全度|安全)\s*[:：]/.test(clause))continue;
     const group=[];
     const allNegative=/^(?:排除|不含|禁止|无|不在)/.test(clause);
     for(const item of phenoSplitTop(clause,'/／、')) {
@@ -5083,8 +5279,8 @@ function parsePhenomenaEntries(source) {
     const aftermath = field('跨槽改写') || undefined;
     const valence = ({良性:'good',好:'good',恶性:'bad',坏:'bad'})[nature] || 'neutral';
     const explicitRule = readAstariaRuleBlock(raw.content,'phenology-rules') || {};
-    const conditionSafety=phenoSplitTop(field('出现条件'),'，,；;').find(c=>/^安全度\s*[:：]/.test(c))?.replace(/^安全度\s*[:：]\s*/,'');
-    const safetyText=field('安全度')||conditionSafety;
+    const conditionSafety=phenoSplitTop(field('出现条件'),'，,；;').find(c=>/^(?:安全度|安全)\s*[:：]/.test(c))?.replace(/^(?:安全度|安全)\s*[:：]\s*/,'');
+    const safetyText=field('安全度')||field('安全')||conditionSafety;
     const bounds=phenoParseSafety(safetyText,explicitRule);
     const timing=field('显现时机'),trend=field('关联趋势');
     const safetyOnly=Boolean(safetyText||Object.hasOwn(explicitRule,'safetyMin')||Object.hasOwn(explicitRule,'safetyMax'))&&!trend&&!timing&&!explicitRule.slotGates?.length;
@@ -5118,9 +5314,10 @@ function parsePhenomenaEntries(source) {
     const weight = phenoPositiveWeight(rule.weight) ?? phenoPositiveWeight(raw.weight) ?? phenoPositiveWeight(field('稀有权重'));
     if (weight !== undefined) rule.weight = weight;
     else delete rule.weight;
+    const imageUrls=extractImageUrls(raw.content);
     return [{ id:'phenology:'+name,name,category:nature,categoryLabel:PHENO_VALENCE_LABELS[rule.valence] || '中性',
       severityLabel:(PHENO_SEVERITIES.find(s=>s[1]===rule.severity)||PHENO_SEVERITIES[2])[0],summary:field('景象'),
-      hook:field('叙事钩子','旅途钩子'),conditions,volume,aftermath,crossTickEffects,travelerNote:dossier.travelerNote || field('旅人手记'),travelerNoteLabel:dossier.travelerNoteLabel || (field('旅人手记') ? '旅人手记' : ''),body,rule,explicitRule,disabled:raw.disable===true||raw.enabled===false }];
+      hook:field('叙事钩子','旅途钩子'),conditions,volume,aftermath,crossTickEffects,imageUrls,imageUrl:imageUrls[0]||'',travelerNote:dossier.travelerNote || field('旅人手记'),travelerNoteLabel:dossier.travelerNoteLabel || (field('旅人手记') ? '旅人手记' : ''),body,rule,explicitRule,disabled:raw.disable===true||raw.enabled===false }];
   });
 }
 
@@ -5437,7 +5634,7 @@ function phenoObserved(snapshot) {
   return {view, axes, weather, temperature:axes.effectiveTemp ?? axes.temperature ?? axes.temp,
     moisture:axes.effectiveMoist ?? axes.moisture ?? axes.moist, mana:axes.effectiveMagic ?? axes.mana ?? axes.magic,
     kind:(typeof weather==='string'?weather:weather?.kind) ?? view.weatherKind, icon:weather?.icon ?? view.weatherIcon,
-    local, row};
+    sp:snapshot.sp,ls:snapshot.ls,local,row};
 }
 
 function overlayReadings(estimate, observed, encounterBand, dt, location, equilibrium) {
@@ -5445,8 +5642,21 @@ function overlayReadings(estimate, observed, encounterBand, dt, location, equili
   const tempObserved=Number.isFinite(observed.temperature);
   const temperature=tempObserved?clampAxis100(observed.temperature):estimate.temperature;
   const weatherKind=kind ?? estimate.weatherKind;
-  const specialKind=view.specialKind ?? view.special?.kind ?? local?.special?.kind;
-  const disaster=view.hasDisaster ?? (local===row.currentRegion?local?.hasDisaster:undefined);
+  const special=view.special ?? local?.special;
+  const localHit=view.localSurprise ?? row.localSurprise;
+  const sp=observed.sp ?? row.sp ?? special?.name, ls=observed.ls ?? row.ls ?? localHit?.name;
+  const specialKind=view.specialKind ?? special?.kind ?? weatherLegacyPresets[sp]?.tier;
+  const localKind=view.localSurpriseKind ?? localHit?.kind ?? weatherLegacyPresets[ls]?.tier;
+  const disasterStage=view.disasterStage ?? special?.stage;
+  const disaster=disasterStage!=='平息' && (view.hasDisaster ?? (local===row.currentRegion?local?.hasDisaster:undefined));
+  const weatherEffects=view.weatherEffects || [
+    [sp,specialKind,special,disasterStage], [ls,localKind,localHit,undefined]
+  ].flatMap(([name,kind,hit,stage])=>{
+    if(!name||stage==='平息')return [];
+    const effect=normalizeWeatherEffects(hit?.entry?.rule?.effects ?? weatherLegacyPresets[name]?.effects);
+    if(!effect?.slotPulses&&!effect?.disasterTier&&kind!=='disaster')return [];
+    return [{name,kind,slotPulses:effect?.slotPulses,disasterTier:effect?.disasterTier??(kind==='disaster'?'L2':undefined)}];
+  });
   const celestial=view.celestial ?? row.celestial;
   const celsius=tempObserved&&Number.isFinite(axes.celsius)?axes.celsius:environmentCelsius({temperature},location,dt).celsius;
   return {temperature, celsius,
@@ -5461,8 +5671,9 @@ function overlayReadings(estimate, observed, encounterBand, dt, location, equili
     eternalNight:celestial?.eternalNight ?? view.eternalNight ?? row.eternalNight,
     whiteNight:Boolean(weather?.whiteNight || celestial?.arcticWhiteNight || view.whiteNight || (!kind && estimate.whiteNight)),
     celestialPeak:celestial?.cometPeak || celestial?.meteorPeak,
-    specialKind, disaster:Boolean(disaster||weatherKind==='disaster'||specialKind==='disaster'),
-    localKind:view.localSurpriseKind ?? view.localSurprise?.kind ?? row.localSurprise?.kind,
+    specialKind, sp, ls, disasterStage, weatherEffects,
+    disaster:disasterStage!=='平息'&&Boolean(disaster||weatherKind==='disaster'||specialKind==='disaster'),
+    localKind,
     encounterBand:Number.isInteger(encounterBand)&&encounterBand>=0&&encounterBand<=3?encounterBand:0,
     droughtWarn:view.droughtWarn ?? local?.droughtWarn};
 }
@@ -5474,15 +5685,15 @@ function resolveWeatherPulse(kind = 'cloudy', icon) {
 
 function collectEventKeys(readings) {
   return [
-    readings.manaTide && 'mana_tide',
-    readings.manaEbb && 'mana_ebb',
+    readings.manaTide && !readings.weatherEffects.some(e=>e.name==='魔力涨潮'&&Number.isFinite(e.slotPulses?.mana)) && 'mana_tide',
+    readings.manaEbb && !readings.weatherEffects.some(e=>e.name==='魔力落潮'&&Number.isFinite(e.slotPulses?.mana)) && 'mana_ebb',
     readings.eternalNight && 'eternal_night',
     readings.whiteNight && 'white_night',
-    readings.disaster && 'disaster',
-    readings.specialKind === 'mana' && 'special_mana',
-    (readings.specialKind === 'celestial' || readings.celestialPeak) && 'special_celestial',
-    readings.localKind === 'sovereign' && 'local_sovereign',
-    readings.localKind === 'grace' && 'local_grace',
+    readings.disaster && !readings.sp && !readings.weatherEffects.some(e=>e.kind==='disaster') && 'disaster',
+    readings.specialKind === 'mana' && !readings.sp && !readings.weatherEffects.some(e=>e.kind==='mana') && 'special_mana',
+    (readings.specialKind === 'celestial'&&!readings.sp || readings.celestialPeak) && 'special_celestial',
+    readings.localKind === 'sovereign' && !readings.ls && !readings.weatherEffects.some(e=>e.kind==='sovereign') && 'local_sovereign',
+    readings.localKind === 'grace' && !readings.ls && !readings.weatherEffects.some(e=>e.kind==='grace') && 'local_grace',
     readings.droughtWarn && 'drought_warn'
   ].filter(Boolean);
 }
@@ -5532,6 +5743,18 @@ function pressureDrivers(readings, normal, coldSite, front, canonicalDay) {
     for(const [id,value] of Object.entries(EVENT_PULSE_TABLE[key])) {
       const scale=key==='mana_tide'?1-tideLevel:key==='drought_warn'&&id==='drought'?1-arid+arid*deficit:1;
       pulse[id]=(pulse[id]??0)+value*scale;
+    }
+  }
+  const seen=new Set();
+  for(const effect of readings.weatherEffects){
+    if(!effect?.name||seen.has(effect.name)||readings.disasterStage==='平息'&&effect.kind==='disaster')continue;
+    seen.add(effect.name);
+    const pushes=effect.slotPulses ?? (effect.kind==='disaster'?{imbalance:effect.disasterTier==='L3' ? .68 : .38}:ZERO_PULSE);
+    for(const id of SLOT_IDS)if(Number.isFinite(pushes[id])){
+      // Blue moon is already present in the axis; the named tide replaces its
+      // residual pulse rather than stacking a second full lunar surge.
+      const scale=id==='mana'&&effect.name==='魔力涨潮'&&tide?1-tideLevel:1;
+      pulse[id]=(pulse[id]??0)+pushes[id]*scale;
     }
   }
   if(!tide&&!readings.manaEbb&&canonicalDay>=17&&canonicalDay<=19&&severity<72&&!readings.disaster&&!readings.eternalNight&&readings.specialKind!=='mana')pulse.mana=(pulse.mana??0)-.055;
@@ -5914,8 +6137,39 @@ function isManaResonanceConflict(entry, cel, globalNames) {
   return pool?.channel!=='global_fixed' && (pool?.conflictWithGlobalMana ?? entry.tier==='mana');
 }
 
+function weatherIsActiveDisaster(special) {
+  return special?.kind==='disaster' && special.stage!=='平息';
+}
+
+function weatherEffectOf(special) {
+  if(!special?.name || special.stage==='平息')return null;
+  return normalizeWeatherEffects(weatherSpecOf(special.entry?.rule?special.entry:special).effects);
+}
+
+function weatherBuildImpact(special, local, globalPhenomena, cel) {
+  const axisDeltas={}, weatherEffects=[];
+  let weatherSafetyDelta=0;
+  const seen=new Set();
+  for(const hit of [special,local,...globalPhenomena.filter(row=>row.entry&&weatherFixedGlobalVisible(row.entry,cel))]){
+    if(!hit?.name||seen.has(hit.name))continue;
+    seen.add(hit.name);
+    if(hit.stage==='平息')continue;
+    const effect=weatherEffectOf(hit)||{};
+    const disasterTier=effect.disasterTier??(weatherIsActiveDisaster(hit)?'L2':undefined);
+    const fallback={L1:-10,L2:-22,L3:-38}[disasterTier];
+    weatherSafetyDelta+=effect.safetyDelta??fallback??(hit.kind==='grace'?8:0);
+      for(const [key,axis] of [['temp','temperature'],['moist','moisture'],['magic','mana']]){
+      const delta=effect.axisDeltas?.[key];
+      if(Number.isFinite(delta))axisDeltas[axis]=(axisDeltas[axis]||0)+delta;
+    }
+    if(disasterTier||effect.slotPulses)weatherEffects.push({name:hit.name,kind:hit.kind,
+      ...(disasterTier?{disasterTier}:{}),...(effect.slotPulses?{slotPulses:effect.slotPulses}:{})});
+  }
+  return {axisDeltas,weatherEffects,...(special||local||weatherSafetyDelta?{weatherSafetyDelta}:{})};
+}
+
 function resolvePhenomenonBaseOverride(special, base, dt, cel) {
-  if (!special || !base) return base;
+  if (!special || !base || special.stage==='平息') return base;
   const nm = String(special.name || '');
   const cond = special.entry ? special.entry.weatherCondition : '';
   const origLabel = base.overriddenFrom || base.label;
@@ -5923,12 +6177,14 @@ function resolvePhenomenonBaseOverride(special, base, dt, cel) {
   const isNight = !whiteNight && (Boolean(cel && cel.eternalNight) || (dt && dt.periodId === 'night'));
   let next = null;
 
-  const effects = weatherSpecOf(special.entry?.rule ? special.entry : special).effects || {};
+  const effects = weatherEffectOf(special) || {};
+  if(effects.suppressBaseOverride && !effects.baseOverride)return base;
   const override = effects.baseOverride;
   if (override) {
     if ((!override.onlyWhenBaseKindsIn || override.onlyWhenBaseKindsIn.includes(base.kind)) && !override.skipKinds?.includes(base.kind)
         && !(override.skipSameIcon && base.kind==='storm' && base.icon===override.icon)) next = { label:override.label, kind:override.kind, icon:override.icon };
-  } else if (cond==='storm' && !['rain','storm'].includes(base.kind)) next = {label:'暴雨',kind:'storm',icon:'rain'};
+  } else if (special.kind==='disaster') return base;
+  else if (cond==='storm' && !['rain','storm'].includes(base.kind)) next = {label:'暴雨',kind:'storm',icon:'rain'};
   else if(cond==='mist' && base.kind!=='mist') next = {label:'浓雾弥漫',kind:'mist',icon:'fog'};
   else if (cond === 'rain' && (base.kind === 'clear' || base.kind === 'wind' || base.icon === 'sand_heat')) {
     next = { label: '阴雨', kind: 'rain', icon: 'rain' };
@@ -5940,7 +6196,7 @@ function resolvePhenomenonBaseOverride(special, base, dt, cel) {
     }
   }
 
-  if (!next || next.label === origLabel) return base;
+  if (!next || (next.label===base.label && next.kind===base.kind && next.icon===base.icon)) return base;
   return Object.assign({}, base, next, {
     overriddenFrom: origLabel,
     overrideBy: nm
@@ -6507,7 +6763,7 @@ function computeWorldWeather(params) {
     }
 
     let base = repSub ? repSub.base : pickBaseWeather(seedScope, region, parsed, axes, { eternalNight, whiteNight: Boolean(repLoc && repLoc.whiteNightPossible) });
-    if (regSync && regSync.baseOverride) {
+    if (regSync && regSync.baseOverride && !weatherIsActiveDisaster(special)) {
       base = Object.assign({}, base, regSync.baseOverride);
     } else if (regSync && regSync.specialOverride && special) {
       base = resolvePhenomenonBaseOverride(special, base, parsed, regCel);
@@ -6521,7 +6777,7 @@ function computeWorldWeather(params) {
     }
 
     const macroCandidates = repSub?.macroCandidates || projectWeatherCandidates(macroPlan);
-    const localPlan = special?.kind === 'disaster' ? null : buildLocalSurprisePlan(seed,
+    const localPlan = weatherIsActiveDisaster(special) ? null : buildLocalSurprisePlan(seed,
       isCurrentMacro ? currentRuleLocation : repLoc, parsed, base, axes, isCurrentMacro ? cel : regCel,
       loreCatalog, effectiveRegChased, special?.name, blacklistSet, mutedSet);
     if (isCurrentMacro) {
@@ -6531,7 +6787,9 @@ function computeWorldWeather(params) {
     const candidates = sortWeatherCandidates(macroCandidates.concat(projectWeatherCandidates(localPlan)));
 
     const { forecastNext } = rawRegion.schedule;
-    const todayPeriods = rawRegion.schedule.todayPeriods.map(p => p.isCurrent && regSync?.baseOverride ? { ...p, label: regSync.baseOverride.label, icon: regSync.baseOverride.icon } : p);
+    const currentOverride=weatherIsActiveDisaster(special)?(weatherEffectOf(special)?.baseOverride?base:null):regSync?.baseOverride;
+    const todayPeriods=rawRegion.schedule.todayPeriods.map(p=>p.isCurrent&&currentOverride
+      ?{...p,label:currentOverride.label,icon:currentOverride.icon}:p);
     const forecast = rawRegion.schedule.forecast.map((p, i) => i ? p : { ...p, dayLabel: base.label, icon: base.icon });
     const schedule = { todayPeriods, forecastNext, forecast };
     const droughtWarn = rawRegion.droughtWarn;
@@ -6552,7 +6810,7 @@ function computeWorldWeather(params) {
       narrativeSync: regSync ? { rawText: regSync.rawText, source: regSync.source } : null,
       special,
       candidates,
-      hasDisaster: Boolean(special && special.kind === 'disaster'),
+      hasDisaster: weatherIsActiveDisaster(special),
       droughtWarn,
       subRegions: subRows,
       todayPeriods: schedule.todayPeriods,
@@ -6663,8 +6921,11 @@ function computeWorldWeather(params) {
   const rawView = buildStandardEnvironment({ seed, location: locInfo, ...timing, celestial: cel, axes: rawRegion.axes, base: rawRegion.base,
     droughtWarn: rawRegion.droughtWarn, forecastNext: rawRegion.schedule.forecastNext, anomalies: rawRegion.axes.anomalies,
     subRegionWeather: Object.fromEntries(rawRegion.subRegions.map(sr => [sr.id, sr.rawBase])) });
+  const special=(currentSubRegion||curRegState).special;
+  const impact=weatherBuildImpact(special,localSurprise,globalPhenomena,cel);
   const patch = { weatherOverride: currentSubRegion?.base || curRegState.base,
-    hasDisaster: Boolean((currentSubRegion || curRegState).special?.kind === 'disaster'), specialKind: (currentSubRegion || curRegState).special?.kind || null,
+    hasDisaster:weatherIsActiveDisaster(special), specialKind:special?.kind||null,
+    ...(special?.stage?{disasterStage:special.stage}:{}), ...impact,
     localSurpriseKind: localSurprise?.kind || null, subRegionWeatherOverrides: Object.fromEntries(curRegState.subRegions.map(sr => [sr.id, sr.base])) };
   const sealed = extension?.applyModifiers ? extension.applyModifiers(rawView, patch) : sealStandardEnvironmentView(rawView, [patch]);
   const environment = extension?.projectDimensions(sealed) || sealed;
@@ -6852,14 +7113,18 @@ function appendPlanCandidate(out, entry, probability, channel, chasedSet, blackl
 
 function buildRegionSpecialPlan(seed, region, dt, base, axes, cel, loreCatalog, activeDisasters, chasedSet, blacklistSet, mutedSet, locInfoOpt, globalNames) {
   const empty = { channel: 'macro', candidates: [], disaster: null };
-  if (!loreCatalog || !loreCatalog.enabled) return empty;
-  const active = (activeDisasters || []).find(d => d.regions.includes(region.id) && effGeoMatchesScope(d.geoScope,region.id,locInfoOpt?.subRegionId)
-    && effGeoMatchesScope(loreCatalog.byName?.[d.name]?.geoScope,region.id,locInfoOpt?.subRegionId)
-    && (!weatherSpecOf(loreCatalog.byName?.[d.name] || d).geo?.subRegionByRegion?.[region.id] || locInfoOpt?.subRegionId === weatherSpecOf(loreCatalog.byName?.[d.name] || d).geo.subRegionByRegion[region.id]));
+  const applies=d=>d.regions.includes(region.id) && effGeoMatchesScope(d.geoScope,region.id,locInfoOpt?.subRegionId)
+    && effGeoMatchesScope(loreCatalog?.byName?.[d.name]?.geoScope,region.id,locInfoOpt?.subRegionId)
+    && (!weatherSpecOf(loreCatalog?.byName?.[d.name] || d).geo?.subRegionByRegion?.[region.id] || locInfoOpt?.subRegionId === weatherSpecOf(loreCatalog?.byName?.[d.name] || d).geo.subRegionByRegion[region.id]);
+  const disasters=activeDisasters||[];
+  const active=disasters.find(d=>d.stage!=='平息'&&applies(d)) || disasters.find(applies);
   if (active) {
-    const entry = loreCatalog.byName && loreCatalog.byName[active.name];
-    return { channel: 'macro', candidates: [], disaster: { kind: 'disaster', name: active.name, summary: entry ? entry.summary : `${active.name}正在波及${region.shortName}`, icon: 'disaster', entry: entry || null, stage: active.stage || '持续中' } };
+    const entry = loreCatalog?.byName?.[active.name];
+    return { channel: 'macro', candidates: [], disaster: { kind: 'disaster', name: active.name,
+      summary: entry ? entry.summary : `${active.name}${active.stage==='平息'?'已平息':`正在波及${region.shortName}`}`,
+      icon: 'disaster', entry: entry || null, stage: active.stage || '持续中' } };
   }
+  if (!loreCatalog?.enabled) return empty;
   const candidates = [];
   const isBlocked = n => Boolean(blacklistSet && blacklistSet.has(n));
   const isChased = n => Boolean(chasedSet && chasedSet.has(n) && !isBlocked(n) && !(mutedSet && mutedSet.has(n)));
@@ -6922,7 +7187,7 @@ function buildLocalSurprisePlan(seed, locInfo, dt, base, axes, cel, loreCatalog,
   const blocked = e => Boolean(blacklistSet && blacklistSet.has(e.name));
   const chased = pool => Boolean(chasedSet && pool.some(e => chasedSet.has(e.name) && !blocked(e)));
   const rareGate = rare.length && rare.every(blocked) ? 0.01 : (chased(rare) ? 0.22 : 0.07);
-  const microGate = micro.length && micro.every(blocked) ? 0.03 : (chased(micro) ? 0.62 : 0.38);
+  const microGate = (micro.length && micro.every(blocked) ? 0.03 : (chased(micro) ? 0.62 : 0.38)) * Math.min(1,micro.length/2.5);
   let cursor = 0;
   const addPool = (pool, mass) => { if (!pool.length) return; const weights = pool.map(e => getCandidateWeight(e.name, chasedSet, blacklistSet) * (weatherSpecOf(e).pool?.weightMultiplier ?? 1)); const total = weights.reduce((a, b) => a + b, 0) || 1; pool.forEach((e, i) => { const p = mass * weights[i] / total; appendPlanCandidate(result.candidates, e, p, 'local', chasedSet, blacklistSet, mutedSet); }); };
   addPool(rare, rareGate);
@@ -6967,7 +7232,7 @@ function sortWeatherCandidates(rows) {
 
 function evaluateRegionCandidates(region, dt, base, axes, cel, loreCatalog, activeDisasters, locInfo, chasedSet, blacklistSet, mutedSet, excludeNames) {
   const macro = buildRegionSpecialPlan('', region, dt, base, axes, cel, loreCatalog, activeDisasters, chasedSet, blacklistSet, mutedSet, locInfo);
-  const local = macro.disaster ? null : buildLocalSurprisePlan('', locInfo, dt, base, axes, cel, loreCatalog, chasedSet, excludeNames, blacklistSet, mutedSet);
+  const local = weatherIsActiveDisaster(macro.disaster) ? null : buildLocalSurprisePlan('', locInfo, dt, base, axes, cel, loreCatalog, chasedSet, excludeNames, blacklistSet, mutedSet);
   return sortWeatherCandidates(projectWeatherCandidates(macro).concat(projectWeatherCandidates(local)));
 }
 
@@ -7648,6 +7913,7 @@ function buildCompactSnapshot(snapshot) {
           name: sr.special.name,
           summary: sr.special.summary,
           icon: sr.special.icon || '',
+          ...(sr.special.stage ? {stage:sr.special.stage} : {}),
           isGlobalBanner: Boolean(sr.special.isGlobalBanner)
         } : null,
         isHere: Boolean(sr.isHere)
@@ -7696,6 +7962,9 @@ function buildCompactSnapshot(snapshot) {
       weather: snapshot.environment.weather,
       hasDisaster: snapshot.environment.hasDisaster,
       specialKind: snapshot.environment.specialKind,
+      ...(snapshot.environment.disasterStage ? {disasterStage:snapshot.environment.disasterStage} : {}),
+      ...(Number.isFinite(snapshot.environment.weatherSafetyDelta) ? {weatherSafetyDelta:snapshot.environment.weatherSafetyDelta} : {}),
+      ...(snapshot.environment.weatherEffects?.length ? {weatherEffects:snapshot.environment.weatherEffects} : {}),
       droughtWarn: snapshot.environment.droughtWarn,
       celestial: snapshot.environment.celestial,
       forecastNextKind: snapshot.environment.forecastNext?.[0]?.weather?.kind || snapshot.environment.forecastNextKind || ''
@@ -7721,7 +7990,7 @@ function buildCompactSnapshot(snapshot) {
 function buildThinFloorRecord(snapshot, { msgId, phenomenaPicked, creaturePicked, creatureScene, domains, safetyState, encounterBand } = {}) {
   const compact=buildCompactSnapshot(snapshot);
   const sourceEnvironment=compact?.environment||{};
-  const environment=Object.fromEntries(['schemaVersion','seed','location','time','timeSource','timeProvisional','axes','ecology','weather','celestial','hasDisaster','specialKind','extraAxes','anomalies','localSurpriseKind','droughtWarn','forecastNextKind']
+  const environment=Object.fromEntries(['schemaVersion','seed','location','time','timeSource','timeProvisional','axes','ecology','weather','celestial','hasDisaster','specialKind','disasterStage','weatherEffects','weatherSafetyDelta','extraAxes','anomalies','localSurpriseKind','droughtWarn','forecastNextKind']
     .filter(key=>sourceEnvironment[key]!==undefined).map(key=>[key,sourceEnvironment[key]]));
   if(environment.extraAxes)environment.extraAxes=Object.fromEntries(Object.entries(environment.extraAxes).filter(([key])=>!['tempOff','moistOff','magicOff'].includes(key)));
   const thin={ thinVersion:2, msgId, snapshot:compact?{
@@ -7729,6 +7998,11 @@ function buildThinFloorRecord(snapshot, { msgId, phenomenaPicked, creaturePicked
     celestial:compact.celestial,hasDisaster:compact.environment?.hasDisaster,specialKind:compact.environment?.specialKind,
     localSurprise:compact.localSurprise,seed:snapshot?.seed ?? compact.environment?.seed
   }:null };
+  const sourceRegion=snapshot?.currentRegion || snapshot?.regions?.[compact?.location?.regionId];
+  const special=(snapshot?.currentSubRegion || sourceRegion?.subRegions?.find(row=>row.id===compact?.location?.subRegionId) || sourceRegion)?.special;
+  const sp=snapshot?.sp ?? special?.name, ls=snapshot?.ls ?? snapshot?.localSurprise?.name;
+  if(typeof sp==='string'&&sp)thin.sp=sp;
+  if(typeof ls==='string'&&ls)thin.ls=ls;
   if(phenomenaPicked?.length)thin.phenomenaPicked=[...phenomenaPicked];
   if(creaturePicked?.length)thin.creaturePicked=[...creaturePicked];
   if(creatureScene)thin.creatureScene=creatureScene;

@@ -44,12 +44,12 @@ const weatherLegacyPresets = {
   "魔力涨潮": {"tier":"mana","sky":{"weatherCondition":"clear"},"time":{"months":[4,5,6],"periods":["night"]},"pool":{"channel":"global_fixed"},"celestial":{"allOfGates":["blueMoon.manaTide"]},"effects":{"globalScope":"always","astroBannerNote":"满月·魔力涨潮"}},
   "魔力落潮": {"tier":"mana","sky":{"weatherCondition":"any"},"time":{"months":[10,11,12],"periods":["night"]},"pool":{"channel":"global_fixed"},"celestial":{"allOfGates":["blueMoon.manaEbb"]},"effects":{"globalScope":"always","astroBannerNote":"新月·魔力落潮"}},
   "魔力失衡": {"tier":"mana","sky":{"weatherCondition":"any"},"axes":{"magic":[56,100]},"pool":{"conflictWithGlobalMana":true}},
-  "暖雪": {"tier":"region","sky":{"weatherCondition":"snow_or_cold"},"effects":{"baseOverride":{"label":"漫天大雪","kind":"snow","icon":"snow","skipKinds":["snow"],"skipSameIcon":true}}},
-  "翠雷": {"tier":"region","sky":{"weatherCondition":"storm"},"effects":{"baseOverride":{"label":"雷暴","kind":"storm","icon":"thunder","skipKinds":["storm","rain"],"skipSameIcon":false}}},
+  "暖雪": {"tier":"region","sky":{"weatherCondition":"snow_or_cold"}},
+  "翠雷": {"tier":"region","sky":{"weatherCondition":"storm"}},
   "生之雨": {"tier":"region","sky":{"weatherCondition":"rain"}},
   "祝圣恩典日": {"tier":"grace","sky":{"weatherCondition":"clear","allowedBaseKinds":["clear"]},"celestial":{"forbidEternalNight":true},"time":{"weekdays":["日"],"festivals":["神恩日"],"weekdayOrFestivalMode":"or"}},
   "地动": {"tier":"sovereign","sky":{"weatherCondition":"any"},"geo":{"allowedRegions":["storm_desert","beast_steppe"]}},
-  "史莱姆雨": {"tier":"region","sky":{"weatherCondition":"rain","allowedBaseKinds":["rain","storm"]},"geo":{"excludeLocationKeywords":["艾瑟嘉德","伯伦斯枢纽"]},"celestial":{"allOfGates":["blueMoon.manaTide"]},"pool":{"priorityStep":{"order":10,"baseOdds":0.45,"chasedOdds":0.45,"blockedOdds":0.03,"whenCelestialGates":["blueMoon.manaTide"],"requiresEnabled":"魔力涨潮"}},"effects":{"baseOverride":{"label":"暴雨","kind":"storm","icon":"rain","skipKinds":["storm","rain"],"skipSameIcon":false}}},
+  "史莱姆雨": {"tier":"region","sky":{"weatherCondition":"rain","allowedBaseKinds":["rain","storm"]},"geo":{"excludeLocationKeywords":["艾瑟嘉德","伯伦斯枢纽"]},"celestial":{"allOfGates":["blueMoon.manaTide"]},"pool":{"priorityStep":{"order":10,"baseOdds":0.45,"chasedOdds":0.45,"blockedOdds":0.03,"whenCelestialGates":["blueMoon.manaTide"],"requiresEnabled":"魔力涨潮"}}},
   "蒲公英天": {"tier":"region","sky":{"weatherCondition":"wind","forbidBaseKinds":["snow","rain","storm"]},"time":{"months":[1,2,3]},"celestial":{"forbidEternalNight":true},"axes":{"temp":[40,100]}},
   "浮鲸云": {"tier":"region","sky":{"weatherCondition":"any"}},
   "银叶潮": {"tier":"region","sky":{"weatherCondition":"any","forbidBaseKinds":["snow","storm"]},"time":{"months":[1,2,3],"periods":["night"]},"celestial":{"requireDarkSky":true,"forbidWhiteNight":true},"axes":{"conditionalOverrides":[{"whenMonths":[4,5,6,7,8,9,10,11,12],"magic":[52,100]}]}},
@@ -95,7 +95,7 @@ const weatherLegacyPresets = {
   "圣艾尔摩之火": {"tier":"micro","sky":{"weatherCondition":"storm"},"axes":{"conditionalOverrides":[{"whenNotBaseKinds":["storm"],"moist":[80,100]}]},"effects":{"baseOverride":{"label":"暴雨","kind":"storm","icon":"rain","skipKinds":["storm","rain"],"skipSameIcon":false}}},
   "游光": {"tier":"micro","sky":{"weatherCondition":"any","allowedBaseKinds":["clear"]},"celestial":{"forbidEternalNight":true},"time":{"allowedPeriods":["morning","noon"]}},
   "归火石息": {"tier":"micro","sky":{"weatherCondition":"clear","allowedBaseKinds":["clear"]},"celestial":{"forbidEternalNight":true},"time":{"allowedPeriods":["dusk"]}},
-  "瞬霜": {"tier":"micro","sky":{"weatherCondition":"snow_or_cold"},"time":{"allowedPeriods":["morning"]},"axes":{"temp":[0,26]},"effects":{"baseOverride":{"label":"漫天大雪","kind":"snow","icon":"snow","skipKinds":["snow"],"skipSameIcon":true}}},
+  "瞬霜": {"tier":"micro","sky":{"weatherCondition":"snow_or_cold"},"time":{"allowedPeriods":["morning"]},"axes":{"temp":[0,26]}},
   "大地骤醒": {"tier":"micro","sky":{"weatherCondition":"rain","allowedBaseKinds":["rain","rain_light"]}},
   "纱虹": {"tier":"micro","sky":{"weatherCondition":"clear","allowedBaseKinds":["clear"]},"celestial":{"forbidEternalNight":true},"time":{"allowedPeriods":["noon"]},"geo":{"requiredMicroTags":["citySquare"]}},
   "地脉断裂": {"tier":"disaster","sky":{"weatherCondition":"any"}},
@@ -109,4 +109,66 @@ const weatherLegacyPresets = {
   "魔力枯竭": {"pool":{"conflictWithGlobalMana":true}},
   "魔力紊乱": {"pool":{"conflictWithGlobalMana":true}}
 };
-module.exports = { weatherLegacyPresets };
+// Structured weather/disaster effects. Kept as an additive overlay so legacy gates and
+// pool tuning above remain untouched; explicit card rules can still replace these fields.
+const weatherEffectOverlay = {
+  '台风': { axisDeltas:{temp:-8,moist:18}, slotPulses:{cold:.08,drought:-.28,imbalance:.24}, safetyDelta:-10, disasterTier:'L1' },
+  '龙卷风': { axisDeltas:{temp:-4,moist:8}, slotPulses:{imbalance:.26}, safetyDelta:-12, disasterTier:'L1' },
+  '沙尘暴': { axisDeltas:{temp:10,moist:-18}, slotPulses:{heat:.22,drought:.36,imbalance:.26}, safetyDelta:-10, disasterTier:'L1' },
+  '暴风雪': { baseOverride:{label:'暴风雪',kind:'storm',icon:'snow',skipKinds:[],skipSameIcon:true}, slotPulses:{cold:.52,imbalance:.26}, safetyDelta:-12, disasterTier:'L1' },
+  '飓风': { baseOverride:{label:'狂风烈风',kind:'storm',icon:'wind',skipKinds:[],skipSameIcon:false}, axisDeltas:{moist:4}, slotPulses:{imbalance:.28}, safetyDelta:-14, disasterTier:'L1' },
+  '冰雹': { slotPulses:{cold:.20,imbalance:.18}, safetyDelta:-8, disasterTier:'L1' },
+  '雷暴': { slotPulses:{heat:-.18,drought:-.22,imbalance:.18}, safetyDelta:-8, disasterTier:'L1' },
+  '干热风': { slotPulses:{heat:.28,drought:.22}, safetyDelta:-7, disasterTier:'L1' },
+  '冻雨': { slotPulses:{cold:.28,imbalance:.20}, safetyDelta:-8, disasterTier:'L1' },
+  '火山灰雨': { slotPulses:{heat:.24,drought:.24,imbalance:.24}, safetyDelta:-10, disasterTier:'L1' },
+  '海天回流': { slotPulses:{drought:-.24,imbalance:.24}, safetyDelta:-8, disasterTier:'L1' },
+  '龙迹云': { slotPulses:{heat:.22,drought:.18}, safetyDelta:-6, disasterTier:'L1' },
+  '暖雪': { suppressBaseOverride:true, slotPulses:{cold:-.18}, safetyDelta:0, disasterTier:'L1' },
+  '翠雷': { suppressBaseOverride:true, slotPulses:{mana:.06,imbalance:-.16}, safetyDelta:0, disasterTier:'L1' },
+  '生之雨': { slotPulses:{drought:-.18,mana:.06,imbalance:-.18}, safetyDelta:0, disasterTier:'L1' },
+  '魔力涨潮': { slotPulses:{mana:.28}, safetyDelta:0, disasterTier:'L1' },
+  '魔力落潮': { slotPulses:{mana:-.32}, safetyDelta:0, disasterTier:'L1' },
+  '魔力失衡': { slotPulses:{mana:.24,imbalance:.30}, safetyDelta:-8, disasterTier:'L1' },
+  '眠霜': { slotPulses:{cold:.24,mana:.10}, safetyDelta:-6, disasterTier:'L1' },
+  '焦梦': { slotPulses:{heat:.24,drought:.18,mana:.10}, safetyDelta:-6, disasterTier:'L1' },
+  '蚀日': { slotPulses:{heat:.22,mana:.10,imbalance:.20}, safetyDelta:-8, disasterTier:'L1' },
+  '地动': { slotPulses:{imbalance:.26}, safetyDelta:-8, disasterTier:'L1' },
+  '声浪': { slotPulses:{drought:-.10,imbalance:.12}, safetyDelta:-6, disasterTier:'L1' },
+  '垂天': { slotPulses:{cold:-.12,imbalance:-.16}, safetyDelta:0, disasterTier:'L1' },
+  '祝圣恩典日': { slotPulses:{mana:.08,imbalance:-.22}, safetyDelta:0, disasterTier:'L1' },
+  '旅者的金风': { slotPulses:{mana:.08,imbalance:-.22}, safetyDelta:0, disasterTier:'L1' },
+  '彩绘色天穹': { slotPulses:{mana:.08,imbalance:-.22}, safetyDelta:0, disasterTier:'L1' },
+  '怜生之慈雨': { slotPulses:{mana:.08,imbalance:-.22}, safetyDelta:0, disasterTier:'L1' },
+  '裂云之光瀑': { slotPulses:{mana:.08,imbalance:-.22}, safetyDelta:0, disasterTier:'L1' },
+  '史莱姆雨': { suppressBaseOverride:true, slotPulses:{}, safetyDelta:0 },
+  '瞬霜': { suppressBaseOverride:true, slotPulses:{}, safetyDelta:0 },
+  '大雪灾': { baseOverride:{label:'暴风雪',kind:'storm',icon:'snow',skipKinds:[],skipSameIcon:true}, slotPulses:{cold:.58,imbalance:.34}, safetyDelta:-22, disasterTier:'L2' },
+  '冻灾': { baseOverride:{label:'酷寒冰封',kind:'storm',icon:'snow',skipKinds:[],skipSameIcon:true}, slotPulses:{cold:.52,imbalance:.36}, safetyDelta:-22, disasterTier:'L2' },
+  '大旱': { baseOverride:{label:'赤地千里',kind:'clear',icon:'sun',skipKinds:[],skipSameIcon:true}, slotPulses:{drought:.55,heat:.26,imbalance:.32}, safetyDelta:-18, disasterTier:'L2' },
+  '腐雨': { baseOverride:{label:'暴雨',kind:'storm',icon:'rain',skipKinds:[],skipSameIcon:false}, slotPulses:{drought:-.60,imbalance:.42,mana:.08}, safetyDelta:-20, disasterTier:'L2' },
+  '咆哮带南移': { baseOverride:{label:'烈风骤卷',kind:'storm',icon:'wind',skipKinds:[],skipSameIcon:false}, slotPulses:{cold:.30,imbalance:.38}, safetyDelta:-22, disasterTier:'L2' },
+  '黑沙过境': { baseOverride:{label:'沙暴蔽日',kind:'storm',icon:'sand_heat',skipKinds:[],skipSameIcon:true}, slotPulses:{drought:.48,heat:.22,imbalance:.42}, safetyDelta:-24, disasterTier:'L2' },
+  '火风暴': { baseOverride:{label:'灼风烈焰',kind:'storm',icon:'sand_heat',skipKinds:[],skipSameIcon:true}, slotPulses:{heat:.62,drought:.45,imbalance:.48}, safetyDelta:-28, disasterTier:'L2' },
+  '绿瘴': { baseOverride:{label:'浊雾笼罩',kind:'mist',icon:'fog',skipKinds:[],skipSameIcon:false}, slotPulses:{heat:.15,imbalance:.40}, safetyDelta:-26, disasterTier:'L2' },
+  '三色海雾登陆': { baseOverride:{label:'浓雾弥漫',kind:'mist',icon:'fog',skipKinds:[],skipSameIcon:false}, slotPulses:{mana:.28,imbalance:.38}, safetyDelta:-24, disasterTier:'L2' },
+  '地震': { slotPulses:{imbalance:.55}, safetyDelta:-28, disasterTier:'L2' },
+  '海啸': { baseOverride:{label:'暴雨',kind:'storm',icon:'rain',skipKinds:[],skipSameIcon:false}, slotPulses:{drought:-.50,imbalance:.55}, safetyDelta:-28, disasterTier:'L2' },
+  '蝗灾': { slotPulses:{drought:.20,imbalance:.44}, safetyDelta:-22, disasterTier:'L2' },
+  '黑色地狱': { baseOverride:{label:'黑霾压城',kind:'mist',icon:'fog',skipKinds:[],skipSameIcon:false}, slotPulses:{imbalance:.36}, safetyDelta:-32, disasterTier:'L2' },
+  '蚀界魔力倒灌': { baseOverride:{label:'墨紫蚀风',kind:'storm',icon:'wind',skipKinds:[],skipSameIcon:false}, slotPulses:{mana:.68,imbalance:.82}, safetyDelta:-38, disasterTier:'L3' },
+  '地脉断裂': { slotPulses:{mana:.75,heat:.30,imbalance:.85}, safetyDelta:-40, disasterTier:'L3' },
+  '空层错位': { baseOverride:{label:'碎云冰棱',kind:'storm',icon:'snow',skipKinds:[],skipSameIcon:true}, slotPulses:{cold:.48,mana:.35,imbalance:.78}, safetyDelta:-38, disasterTier:'L3' },
+  '陨石坠落': { slotPulses:{heat:.42,mana:.35,imbalance:.88}, safetyDelta:-40, disasterTier:'L3' },
+  '白霜': { baseOverride:{label:'死白霜潮',kind:'storm',icon:'snow',skipKinds:[],skipSameIcon:true}, slotPulses:{cold:.80,mana:.30,imbalance:.75}, safetyDelta:-40, disasterTier:'L3' },
+  '死霾': { baseOverride:{label:'死气浊霾',kind:'mist',icon:'fog',skipKinds:[],skipSameIcon:false}, slotPulses:{cold:.25,mana:.45,imbalance:.72}, safetyDelta:-38, disasterTier:'L3' },
+  '魔力爆鸣': { slotPulses:{mana:.58,imbalance:.68}, safetyDelta:-34, disasterTier:'L3' },
+  '魔力干涸': { slotPulses:{mana:-.80,imbalance:.68}, safetyDelta:-34, disasterTier:'L3' }
+};
+for (const [name, effects] of Object.entries(weatherEffectOverlay)) {
+  const prior = weatherLegacyPresets[name] || (weatherLegacyPresets[name] = {});
+  prior.effects = { ...(prior.effects || {}), ...effects };
+  if (effects.suppressBaseOverride) delete prior.effects.baseOverride;
+  if (effects.baseOverride) prior.effects.baseOverride = { ...(prior.effects.baseOverride || {}), ...effects.baseOverride };
+}
+module.exports = { weatherLegacyPresets, weatherEffectOverlay };

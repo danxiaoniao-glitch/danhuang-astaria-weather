@@ -1,5 +1,5 @@
 const { readAstariaRuleBlock, mergeAstariaRules } = require('./weatherRuleEngine');
-const { stripWorkshopMeta } = require('./loreScanner');
+const { stripWorkshopMeta, extractImageUrls } = require('./loreScanner');
 const { REGIONS, REGION_BY_ID, SUBREGION_BY_ID } = require('./regions');
 const { normalizeEnvironmentView } = require('./envKernel');
 
@@ -355,8 +355,11 @@ function inferEcology(fields, category, lifeLevel, sizeClass) {
   const deepWater = !amphibious && /深海|深水|远洋/.test(identity) && /深海|深水|海底|外海深层|远海深层|远洋|暗流沟/.test(habitat);
   const marine = deepWater || /海马|海牛|乌贼|水母|海豚|跃豚|海龙|鱼型|巨鳗|巨蚌/.test(identity);
   const aquatic = marine || /水栖/.test(identity);
-  const magical = ['元素', '不死', '异种', '传说级'].includes(category) || /星界|星辰|暗影/.test(`${identity}。${habits}`);
-  const manaDependent = ['元素', '不死'].includes(category) || /吸收|汲取|依赖|以[^。；]{0,10}魔力为食/.test(identity) && /魔力|元素/.test(identity);
+  const construct=/魔造生物|人造造物/.test(classification)
+    || /(?:炼金|魔导|科技|人工|人造)(?:术|技术|工艺)?(?:的)?(?:生物|造物|构装|构造体|人偶|傀儡|机器)/.test(identity)
+    || /(?:由|经)(?:炼金|魔导|科技|人工).{0,12}(?:制造|造出|铸成|组装)/.test(definition);
+  const magical = !construct && (['元素', '不死', '异种', '传说级'].includes(category) || /星界|星辰|暗影/.test(`${identity}。${habits}`));
+  const manaDependent = !construct && (['元素','不死'].includes(category) || /吸收|汲取|依赖|以[^。；]{0,10}魔力为食/.test(identity) && /魔力|元素/.test(identity));
   const tier = lifeLevel.max ?? 2;
   const predator = /掠食|捕食|伏击|猎手|猎食/.test(identity) || /以[^。；]{0,12}(?:魔兽|兽类|旅人|动物)为食/.test(habits);
   const safety = tier >= 5 || ['传说级', '不死', '异种'].includes(category) ? [0, 50]
@@ -368,10 +371,12 @@ function inferEcology(fields, category, lifeLevel, sizeClass) {
     .filter(([, pattern]) => pattern.test(habitat)).map(([terrain]) => terrain);
   const schedule = nocturnal === diurnal ? '' : nocturnal ? 'night' : 'day';
   const affinities = inferAffinities(habitat, definition, habits, schedule);
+  const preferences=refinePreferences({safety,mana,intensity},lifeLevel,sizeClass,identity,habits,predator,manaDependent);
+  if(construct)preferences.mana=[0,100];
   return {
     schedule, dormantSeasons, extremeCold, extremeHeat, dryHabitat, deepWater, marine, aquatic, manaDependent,
     habitatTerrain, affinities,
-    preferences: refinePreferences({ safety, mana, intensity }, lifeLevel, sizeClass, identity, habits, predator, manaDependent),
+    preferences,
     activePeriods: Object.entries({ morning: /清晨|黎明|破晓|日出/, dusk: /黄昏|傍晚|日落/ })
       .filter(([, pattern]) => habits.split('。').some(clause => pattern.test(clause) && /活跃|出没|活动|猎|觅食|聚集|飞舞/.test(clause)))
       .map(([period]) => period)
@@ -411,8 +416,8 @@ function parseCreatureEntries(entries) {
     // The event wrapper is itself a codex record. Its script is preserved as inert text.
     const parsed = event ? null : parseFields(body);
     const fields = parsed?.fields || {};
-    const rawImg = (CREATURE_IMAGE_FIELDS.map(key => fields[key]).find(Boolean) || '').replace(/^["'“‘<\s]+|["'”’>\s]+$/g, '');
-    const imageUrl = /^https?:\/\/[^\s"'<>]+$/i.test(rawImg) ? rawImg : '';
+    const imageUrls = extractImageUrls(raw.content, CREATURE_IMAGE_FIELDS);
+    const imageUrl = imageUrls[0] || '';
     const bareTitles = titles.map(value => value.replace(/^(?:\[[^\]]+\]\s*)+/, '').trim()).filter(Boolean);
     const taggedName = title?.input.replace(/^(?:\[[^\]]+\]\s*)+/, '').trim();
     const name = event ? `${event[1]}·${event[3]}` : fields['真名'] || parsed.name || fields['名称'] || taggedName || bareTitles[0];
@@ -456,6 +461,7 @@ function parseCreatureEntries(entries) {
       tier: lifeLevel.max,
       body,
       summary,
+      imageUrls,
       imageUrl,
       silhouette: event ? '' : buildSilhouette(fields, raw, [name, parsed.name || '', ...bareTitles]),
       subdomain: 'monster',

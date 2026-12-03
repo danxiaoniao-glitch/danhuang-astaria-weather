@@ -527,6 +527,7 @@ function buildCompactSnapshot(snapshot) {
           name: sr.special.name,
           summary: sr.special.summary,
           icon: sr.special.icon || '',
+          ...(sr.special.stage ? {stage:sr.special.stage} : {}),
           isGlobalBanner: Boolean(sr.special.isGlobalBanner)
         } : null,
         isHere: Boolean(sr.isHere)
@@ -575,6 +576,9 @@ function buildCompactSnapshot(snapshot) {
       weather: snapshot.environment.weather,
       hasDisaster: snapshot.environment.hasDisaster,
       specialKind: snapshot.environment.specialKind,
+      ...(snapshot.environment.disasterStage ? {disasterStage:snapshot.environment.disasterStage} : {}),
+      ...(Number.isFinite(snapshot.environment.weatherSafetyDelta) ? {weatherSafetyDelta:snapshot.environment.weatherSafetyDelta} : {}),
+      ...(snapshot.environment.weatherEffects?.length ? {weatherEffects:snapshot.environment.weatherEffects} : {}),
       droughtWarn: snapshot.environment.droughtWarn,
       celestial: snapshot.environment.celestial,
       forecastNextKind: snapshot.environment.forecastNext?.[0]?.weather?.kind || snapshot.environment.forecastNextKind || ''
@@ -600,7 +604,7 @@ function buildCompactSnapshot(snapshot) {
 function buildThinFloorRecord(snapshot, { msgId, phenomenaPicked, creaturePicked, creatureScene, domains, safetyState, encounterBand } = {}) {
   const compact=buildCompactSnapshot(snapshot);
   const sourceEnvironment=compact?.environment||{};
-  const environment=Object.fromEntries(['schemaVersion','seed','location','time','timeSource','timeProvisional','axes','ecology','weather','celestial','hasDisaster','specialKind','extraAxes','anomalies','localSurpriseKind','droughtWarn','forecastNextKind']
+  const environment=Object.fromEntries(['schemaVersion','seed','location','time','timeSource','timeProvisional','axes','ecology','weather','celestial','hasDisaster','specialKind','disasterStage','weatherEffects','weatherSafetyDelta','extraAxes','anomalies','localSurpriseKind','droughtWarn','forecastNextKind']
     .filter(key=>sourceEnvironment[key]!==undefined).map(key=>[key,sourceEnvironment[key]]));
   if(environment.extraAxes)environment.extraAxes=Object.fromEntries(Object.entries(environment.extraAxes).filter(([key])=>!['tempOff','moistOff','magicOff'].includes(key)));
   const thin={ thinVersion:2, msgId, snapshot:compact?{
@@ -608,6 +612,11 @@ function buildThinFloorRecord(snapshot, { msgId, phenomenaPicked, creaturePicked
     celestial:compact.celestial,hasDisaster:compact.environment?.hasDisaster,specialKind:compact.environment?.specialKind,
     localSurprise:compact.localSurprise,seed:snapshot?.seed ?? compact.environment?.seed
   }:null };
+  const sourceRegion=snapshot?.currentRegion || snapshot?.regions?.[compact?.location?.regionId];
+  const special=(snapshot?.currentSubRegion || sourceRegion?.subRegions?.find(row=>row.id===compact?.location?.subRegionId) || sourceRegion)?.special;
+  const sp=snapshot?.sp ?? special?.name, ls=snapshot?.ls ?? snapshot?.localSurprise?.name;
+  if(typeof sp==='string'&&sp)thin.sp=sp;
+  if(typeof ls==='string'&&ls)thin.ls=ls;
   if(phenomenaPicked?.length)thin.phenomenaPicked=[...phenomenaPicked];
   if(creaturePicked?.length)thin.creaturePicked=[...creaturePicked];
   if(creatureScene)thin.creatureScene=creatureScene;
