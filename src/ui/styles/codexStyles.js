@@ -367,6 +367,59 @@ function getAwCodexCss() {
         background: rgba(180, 115, 45, 0.16);
         border: 1px solid rgba(140, 88, 40, 0.38);
       }
+      .aw-pheno-gauges-toggle {
+        margin-top: 0;
+        margin-bottom: 6px;
+        padding: 4px 8px;
+        gap: 4px;
+      }
+      .aw-pheno-gauges-summary {
+        display: inline-flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 3px 4px;
+        min-width: 0;
+      }
+      .aw-pheno-mini-slot {
+        display: inline-flex;
+        align-items: center;
+        gap: 1px;
+        padding: 0 4px;
+        border-radius: 999px;
+        font-size: 9.8px;
+        line-height: 1.45;
+        white-space: nowrap;
+        border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 30%, transparent);
+        background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.08)) 65%, transparent);
+        color: var(--theme-text-secondary, #5c4935);
+      }
+      .aw-pheno-mini-slot.is-focused {
+        font-weight: 700;
+        border-color: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 58%, transparent);
+        background: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 12%, transparent);
+        color: var(--theme-primary-bg, #8b3a2b);
+      }
+      .aw-pheno-mini-slot.is-supercritical {
+        font-weight: 700;
+        border-color: rgba(217, 119, 6, 0.72);
+        background: rgba(217, 119, 6, 0.14);
+        color: #b91c1c;
+      }
+      .aw-codex-filters select.aw-chip {
+        padding: 2px 7px;
+        height: 22px;
+        font-size: 10.5px;
+        cursor: pointer;
+        outline: none;
+      }
+      .aw-pheno-filter-sep {
+        width: 1px;
+        height: 13px;
+        display: inline-block;
+        vertical-align: middle;
+        margin: 0 2px;
+        background: color-mix(in srgb, var(--theme-card-border, #8b7355) 36%, transparent);
+      }
       .aw-dir-group-hdr {
         flex-shrink: 0;
         display: flex; align-items: center; justify-content: space-between; gap: 6px;

@@ -214,6 +214,15 @@ function ndimRenderVerticalGauges(model) {
   const dims = Array.isArray(model.dimensions) ? model.dimensions : [];
   const theme = esc(model.theme || 'journal');
   const panelAttrs = model.panelAttrs ? ` ${model.panelAttrs}` : '';
+  let toggleHtml = '';
+  if (model.toggle) {
+    const t = model.toggle;
+    const toggleAttr = t.attr || 'data-aw-pheno-gauges-toggle="1"';
+    const ariaExp = t.expanded != null ? ` aria-expanded="${Boolean(t.expanded)}"` : '';
+    const titleAttr = t.title ? ` title="${esc(t.title)}"` : '';
+    toggleHtml = `<button type="button" class="aw-radar-toggle aw-pheno-gauges-toggle" ${toggleAttr}${ariaExp}${titleAttr}><span class="aw-pheno-gauges-summary">${t.labelHtml || ''}</span><span class="aw-note-muted" style="flex-shrink:0">${esc(t.hintText || (t.expanded ? '收起五槽 ▴' : '展开五槽详情 ▾'))}</span></button>`;
+    if (!t.expanded) return toggleHtml;
+  }
   const defaultColor = val => (val >= 75 ? '#8d2f2f' : val >= 45 ? '#ad7134' : '#2f6f4e');
 
   const colsHtml = dims.map(dim => {
@@ -236,7 +245,7 @@ function ndimRenderVerticalGauges(model) {
 
   const titleHtml = model.title ? `<h3>${esc(model.title)}</h3>` : '';
   const cueHtml = model.cue ? `<div class="aw-note-muted aw-phenology-cue" data-aw-phenology-cue>${esc(model.cue)}</div>` : '';
-  return `<section class="aw-radar-panel aw-phenology-panel aw-radar-panel--${theme}"${panelAttrs}>${titleHtml}<div class="aw-phenology-columns aw-ndim-gauges" style="--aw-gauge-count:${dims.length}">${colsHtml}</div>${cueHtml}</section>`;
+  return `${toggleHtml}<section class="aw-radar-panel aw-phenology-panel aw-radar-panel--${theme}"${panelAttrs}>${titleHtml}<div class="aw-phenology-columns aw-ndim-gauges" style="--aw-gauge-count:${dims.length}">${colsHtml}</div>${cueHtml}</section>`;
 }
 
 function ndimRenderHorizontalTracks(model) {

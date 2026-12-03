@@ -3463,11 +3463,18 @@ runTest('Batch E3 :: Stage U1 + U2 Supercritical Gauges, Phenology Codex Cooldow
   assert.ok(listHtml.includes('data-aw-pheno-badge="cooldown">冷却中</span>'), 'renders 冷却中 badge for entry with cooldownRemainingSlots > 0');
   assert.ok(listHtml.includes('data-aw-pheno-badge="charging">蓄压 60%</span>'), 'renders 蓄压 60% badge for charging entry');
 
-  // Verify cooldown capsule, volume capsule, v2 stage labels & supercritical gauge in reader
+  // Verify cooldown capsule, volume capsule, v2 stage labels & collapsible supercritical gauge in reader
   assert.ok(readerHtml.includes('data-aw-pheno-cooldown="1">⏳ 冷却余韵 · 剩 14 时段</span>'), 'renders cooldown remaining slots capsule on detail card');
   assert.ok(readerHtml.includes('data-aw-pheno-volume="1">📜 天地异变</span>'), 'renders volume capsule on detail card');
   assert.ok(readerHtml.includes('严寒·爆发[>=82] / 炽暖·消退[0..55)'), 'renders v2 STAGE_LABELS (severe_high & receding_low)');
-  assert.ok(readerHtml.includes('is-supercritical" data-aw-pressure-slot="heat"><strong>122%</strong>'), 'phenology codex gauge renders heat=122% as supercritical');
+  assert.ok(
+    !readerHtml.includes('data-aw-phenology-panel="1"') &&
+    readerHtml.includes('is-supercritical" data-aw-pheno-mini-slot="heat">炽暖 122%↑</span>'),
+    'phenology codex collapses 5-slot panel by default and highlights supercritical mini slot in summary bar'
+  );
+  pShell.bodyDiv.querySelector('[data-aw-pheno-gauges-toggle="1"]').onclick({ stopPropagation() {} });
+  const expandedGaugeReaderHtml = pShell.bodyDiv.querySelector('.aw-phenology-reader').innerHTML;
+  assert.ok(expandedGaugeReaderHtml.includes('is-supercritical" data-aw-pressure-slot="heat"><strong>122%</strong>'), 'phenology codex gauge renders heat=122% as supercritical once expanded');
 
   // Select 天火焚原 to verify extreme -> 极端剧烈 & extreme_high / trough labels
   UI.phenologySelectedId = 'phenology:天火焚原';
@@ -4715,6 +4722,269 @@ runTest('Batch E3 :: Stage M2 Custom Map Landmarks Controller, 0/1/64 Pins, 3-St
     assert.strictEqual(lmUI.customPinsHost.querySelectorAll('.aw-custom-pin').length, 64, 'renders all 64 pins cleanly');
   } finally {
     applyEffectiveGeoPatches([], null);
+  }
+});
+
+runTest('Batch E3 :: Phenology Codex Polish', 'validates canonical 3 volumes, default-collapsed 5-slot panel, exploration mask toggle & clues, 5-way filters, Chinese city search via effectiveGeo, and zero-English unknown fallback', () => {
+  const { DEFAULT_PHENO_VOLUMES, createPhenologyCodexPage } = require('../src/ui/pages/phenologyCodexPage');
+  const { ensureWorkbenchShell } = require('../src/ui/units/splitShellUnit');
+  const { getEffectiveGeo } = require('../src/effectiveGeo');
+
+  assert.deepStrictEqual(DEFAULT_PHENO_VOLUMES, ['自然', '生态', '人文社会'], 'DEFAULT_PHENO_VOLUMES aligns to 自然 / 生态 / 人文社会');
+
+  const doc = createMockDocument();
+  const polishEntries = [
+    {
+      id: 'phenology:北境霜鸣',
+      name: '北境霜鸣',
+      category: '恶性',
+      volume: '自然',
+      active: false,
+      summary: '严寒凝霜回荡城垣。',
+      body: '旅人手记：城墙结满幽蓝冰棱。\n现象归卷：自然\n现象分类：恶性\n现象烈度：剧烈\n时令倾向：冬季\n景象：寒雾封锁北地要塞。\n叙事钩子：守军燃起双倍篝火。',
+      requirements: [{ slot: 'cold', value: 52, min: 82, max: 155, ratio: 0.63, met: false }],
+      rule: {
+        valence: 'bad',
+        severity: 'severe',
+        volume: '自然',
+        wholeRegion: true,
+        regions: ['nosgard'],
+        subRegions: [],
+        excludedRegions: [],
+        excludedSubRegions: [],
+        seasons: ['winter'],
+        slotGates: [{ slot: 'cold', stage: 'severe_high', min: 82 }]
+      }
+    },
+    {
+      id: 'phenology:炉火丰穰',
+      name: '炉火丰穰',
+      category: '良性',
+      volume: '人文社会',
+      active: true,
+      summary: '帝都工坊与农庄暖意融融。',
+      body: '旅人手记：风车昼夜不停。\n现象归卷：人文社会\n现象分类：良性\n现象烈度：轻度\n景象：矿坊与农庄麦香四溢。\n叙事钩子：市集粮价回落。',
+      requirements: [{ slot: 'heat', value: 55, min: 45, max: 88, ratio: 1, met: true }],
+      safetyGate: { value: 78, min: 65, max: null, met: true },
+      rule: {
+        valence: 'good',
+        severity: 'light',
+        volume: '人文社会',
+        wholeRegion: true,
+        regions: ['augustium'],
+        subRegions: [],
+        excludedRegions: [],
+        excludedSubRegions: [],
+        safetyMin: 65,
+        slotGates: [{ slot: 'heat', stage: 'gradual', min: 45, max: 88 }]
+      }
+    },
+    {
+      id: 'phenology:苔原迁羽',
+      name: '苔原迁羽',
+      category: '中性',
+      volume: '生态',
+      active: false,
+      summary: '候鸟沿静风迁徙。',
+      body: '现象归卷：生态\n现象分类：中性\n现象烈度：极轻度\n景象：群鸟低空掠过草甸。',
+      requirements: [{ slot: 'unknown', stage: 'unknown', value: 20, ratio: 0.4, met: false }],
+      rule: {
+        valence: 'neutral',
+        severity: 'unknown',
+        volume: '生态',
+        wholeRegion: false,
+        regions: ['nosgard'],
+        subRegions: ['nosgard_whiteport'],
+        excludedRegions: [],
+        excludedSubRegions: [],
+        slotGates: [
+          { slot: 'unknown', stage: 'unknown' },
+          { slot: 'imbalance', stage: 'stable' }
+        ]
+      }
+    }
+  ];
+
+  const UI = {
+    doc,
+    codexOpen: true,
+    codexDomain: 'phenology',
+    codexTheme: 'journal',
+    snapshot: {
+      location: { regionId: 'augustium', subRegionId: 'augustium_capital', sanctuary: false },
+      environment: { axes: { safety: 78 }, ecology: { safetyEquilibrium: 75, gateMode: 'city' } }
+    }
+  };
+  const phenoState = {
+    slots: {
+      heat: { id: 'heat', value: 55, trend: 'rising' },
+      cold: { id: 'cold', value: 52, trend: 'steady' },
+      drought: { id: 'drought', value: 22, trend: 'falling' },
+      mana: { id: 'mana', value: 40, trend: 'steady' },
+      imbalance: { id: 'imbalance', value: 18, trend: 'steady' }
+    },
+    entries: polishEntries,
+    active: [polishEntries[1]],
+    picked: polishEntries[1], // 炉火丰穰 is encountered via picked
+    projection: { cue: '暖流平稳回升' }
+  };
+
+  const ctx = {
+    UI,
+    opts: {
+      getPhenology: () => phenoState,
+      api: {
+        environment: {
+          getEffectiveGeo: () => getEffectiveGeo(),
+          getCurrentSnapshot: () => UI.snapshot
+        }
+      }
+    }
+  };
+  const modal = doc.createElement('div');
+  UI.codexModal = modal;
+  const shell = ensureWorkbenchShell(modal, ctx);
+  const page = createPhenologyCodexPage(ctx);
+  const pageState = page.initialState();
+  ctx.renderCodexModal = () => page.render(ctx, shell, pageState);
+  page.render(ctx, shell, pageState);
+
+  // 1. Deprecated 3 volumes removed; new 3 volumes present
+  const filtersHtml = shell.filtersDiv.innerHTML;
+  assert.ok(!filtersHtml.includes('天地异变') && !filtersHtml.includes('万物生灵') && !filtersHtml.includes('人间烟火'), 'deprecated old 3 volumes are completely removed');
+  assert.ok(
+    filtersHtml.includes('data-aw-pheno-volume-filter="自然"') &&
+    filtersHtml.includes('data-aw-pheno-volume-filter="生态"') &&
+    filtersHtml.includes('data-aw-pheno-volume-filter="人文社会"'),
+    'renders current canonical volumes 自然 / 生态 / 人文社会'
+  );
+
+  // 2. Collapsible 5-slot panel defaults to collapsed, expands on click, and persists across entry switch
+  let readerEl = shell.bodyDiv.querySelector('.aw-phenology-reader');
+  assert.ok(!readerEl.innerHTML.includes('data-aw-phenology-panel="1"'), '5-slot bar chart is collapsed by default');
+  assert.ok(readerEl.innerHTML.includes('展开详情 ▾'), 'renders expand hint on compact 5-slot summary bar');
+  assert.ok(readerEl.innerHTML.includes('aw-pheno-mini-slot is-focused" data-aw-pheno-mini-slot="cold"'), 'highlights focused cold slot for 北境霜鸣 in compact summary');
+  readerEl.querySelector('[data-aw-pheno-gauges-toggle="1"]').onclick({ stopPropagation() {} });
+  readerEl = shell.bodyDiv.querySelector('.aw-phenology-reader');
+  assert.ok(readerEl.innerHTML.includes('data-aw-phenology-panel="1"') && readerEl.innerHTML.includes('暖流平稳回升'), 'clicking toggle expands full 5-slot bar chart & cue');
+  UI.phenologySelectedId = 'phenology:苔原迁羽';
+  page.render(ctx, shell, pageState);
+  assert.ok(shell.bodyDiv.querySelector('.aw-phenology-reader').innerHTML.includes('data-aw-phenology-panel="1"'), 'expanded state persists across entry switches without jumping');
+  // Collapse back
+  shell.bodyDiv.querySelector('[data-aw-pheno-gauges-toggle="1"]').onclick({ stopPropagation() {} });
+  assert.ok(!shell.bodyDiv.querySelector('.aw-phenology-reader').innerHTML.includes('data-aw-phenology-panel="1"'), 'collapses cleanly when clicked again');
+
+  // 3. Zero English leak fallback for unknown slot / stage / severity
+  const featherHtml = shell.bodyDiv.querySelector('.aw-phenology-reader').innerHTML;
+  assert.ok(!featherHtml.toLowerCase().includes('unknown') && !featherHtml.toLowerCase().includes('undefined'), 'never leaks raw English unknown or undefined in pills or requirements');
+  assert.ok(featherHtml.includes('未指定趋势·按规则判定'), 'renders graceful Chinese fallback 未指定趋势·按规则判定 for unknown slot/stage');
+  assert.ok(featherHtml.includes('烈度：常规烈度'), 'renders graceful Chinese fallback 常规烈度 for unknown severity');
+
+  // 4. Exploration mask toggle (隐藏 / 全览): masks unencountered entries with clues, reveals encountered picked entry
+  UI.phenologySelectedId = 'phenology:北境霜鸣';
+  page.render(ctx, shell, pageState);
+  const maskToggleBtn = shell.headDiv.querySelector('[data-aw-pheno-cx="toggle-mask"]');
+  assert.ok(maskToggleBtn && maskToggleBtn.textContent === '全览', 'header renders 全览 toggle button aligned with weather codex');
+  maskToggleBtn.onclick({ stopPropagation() {} });
+  assert.strictEqual(shell.headDiv.querySelector('[data-aw-pheno-cx="toggle-mask"]').textContent, '隐藏', 'toggle switches to 隐藏 (exploration mask) mode');
+
+  const maskedListHtml = shell.bodyDiv.querySelector('.aw-phenology-list').innerHTML;
+  assert.ok(!maskedListHtml.includes('北境霜鸣') && maskedListHtml.includes('??? · 未知自然现象'), 'unencountered entry name is masked in directory list');
+  assert.ok(maskedListHtml.includes('炉火丰穰'), 'picked/encountered entry 炉火丰穰 remains revealed in mask mode');
+
+  let maskedDetailHtml = shell.bodyDiv.querySelector('.aw-phenology-reader').innerHTML;
+  assert.ok(!maskedDetailHtml.includes('北境霜鸣') && !maskedDetailHtml.includes('城墙结满幽蓝冰棱'), 'masked detail hides real title and lore text');
+  assert.ok(maskedDetailHtml.includes('data-aw-pheno-mask-hint="1"') && maskedDetailHtml.includes('诺斯加德'), 'masked detail shows gentle region & volume exploration hints');
+  shell.bodyDiv.querySelector('[data-aw-pheno-clue-toggle="1"]').onclick({ stopPropagation() {} });
+  maskedDetailHtml = shell.bodyDiv.querySelector('.aw-phenology-reader').innerHTML;
+  assert.ok(maskedDetailHtml.includes('data-aw-pheno-mask-reqs="1"') && maskedDetailHtml.includes('严寒 ≥82%'), 'clicking clue toggle reveals trigger requirements without spoiling story text');
+
+  // Switch back to 全览
+  shell.headDiv.querySelector('[data-aw-pheno-cx="toggle-mask"]').onclick({ stopPropagation() {} });
+  assert.ok(shell.bodyDiv.querySelector('.aw-phenology-reader').innerHTML.includes('城墙结满幽蓝冰棱'), 'switching back to 全览 reveals full lore text');
+
+  // 5. 5-way filters: volume + valence + onlyHere + severity select + trend select
+  shell.filtersDiv.querySelector('[data-aw-pheno-here-filter="1"]').onclick({ stopPropagation() {} });
+  let curListHtml = shell.bodyDiv.querySelector('.aw-phenology-list').innerHTML;
+  assert.ok(curListHtml.includes('炉火丰穰') && !curListHtml.includes('北境霜鸣'), 'onlyHere filter matches current location augustium');
+  shell.filtersDiv.querySelector('[data-aw-pheno-here-filter="1"]').onclick({ stopPropagation() {} }); // reset onlyHere
+
+  shell.filtersDiv.querySelector('[data-aw-pheno-valence-filter="恶性"]').onclick({ stopPropagation() {} });
+  curListHtml = shell.bodyDiv.querySelector('.aw-phenology-list').innerHTML;
+  assert.ok(curListHtml.includes('北境霜鸣') && !curListHtml.includes('炉火丰穰'), 'valence filter isolates 恶性 entries');
+  shell.filtersDiv.querySelector('[data-aw-pheno-valence-filter="恶性"]').onclick({ stopPropagation() {} }); // reset valence
+
+  const sevSelect = shell.filtersDiv.querySelector('[data-aw-pheno-select="severity"]');
+  sevSelect.value = 'light';
+  sevSelect.onchange({});
+  assert.ok(shell.bodyDiv.querySelector('.aw-phenology-list').innerHTML.includes('炉火丰穰') && !shell.bodyDiv.querySelector('.aw-phenology-list').innerHTML.includes('北境霜鸣'), 'severity select filters 轻度');
+  sevSelect.value = 'all';
+  sevSelect.onchange({});
+
+  const trendSelect = shell.filtersDiv.querySelector('[data-aw-pheno-select="trend"]');
+  trendSelect.value = 'safety';
+  trendSelect.onchange({});
+  assert.ok(shell.bodyDiv.querySelector('.aw-phenology-list').innerHTML.includes('炉火丰穰') && !shell.bodyDiv.querySelector('.aw-phenology-list').innerHTML.includes('苔原迁羽'), 'trend select filters 含安全度门槛');
+  trendSelect.value = 'stable';
+  trendSelect.onchange({});
+  assert.ok(shell.bodyDiv.querySelector('.aw-phenology-list').innerHTML.includes('苔原迁羽') && !shell.bodyDiv.querySelector('.aw-phenology-list').innerHTML.includes('北境霜鸣'), 'trend select filters 平稳');
+  trendSelect.value = 'all';
+  trendSelect.onchange({});
+
+  // 6. Chinese region, subregion & city keyword search (挽歌堡 / 白曜城 / 铁炉堡 / 风车镇 / 白港)
+  // Note: 苔原迁羽 only mentions "群鸟低空掠过草甸" in body (no city name in text), only subRegionId 'nosgard_whiteharbor' -> must match "白港" via getEffectiveGeo!
+  for (const [cityQuery, expectedName, excludedName] of [
+    ['挽歌堡', '北境霜鸣', '炉火丰穰'],
+    ['白曜城', '北境霜鸣', '炉火丰穰'],
+    ['铁炉堡', '炉火丰穰', '北境霜鸣'],
+    ['风车镇', '炉火丰穰', '北境霜鸣'],
+    ['白港', '苔原迁羽', '炉火丰穰']
+  ]) {
+    pageState.search = cityQuery;
+    page.render(ctx, shell, pageState);
+    const searchListHtml = shell.bodyDiv.querySelector('.aw-phenology-list').innerHTML;
+    assert.ok(
+      searchListHtml.includes(expectedName) && !searchListHtml.includes(excludedName),
+      `searching Chinese city "${cityQuery}" resolves via effectiveGeo to ${expectedName}`
+    );
+  }
+
+  // Verify excludedSubRegions drops excluded city from geo search index
+  polishEntries[1].rule.excludedSubRegions = ['augustium_forge'];
+  pageState.search = '铁炉堡';
+  page.render(ctx, shell, pageState);
+  assert.ok(!shell.bodyDiv.querySelector('.aw-phenology-list').innerHTML.includes('炉火丰穰'), 'excludedSubRegions omits excluded city keywords');
+  pageState.search = '风车镇';
+  page.render(ctx, shell, pageState);
+  assert.ok(shell.bodyDiv.querySelector('.aw-phenology-list').innerHTML.includes('炉火丰穰'), 'non-excluded subregion city still matches');
+
+  // 7. Full 48 real worldbook entries audit: zero raw "unknown" / "undefined" across every real entry
+  const fs = require('fs');
+  const path = require('path');
+  const wbPath = path.join(__dirname, '..', 'worldbooks', '[DLC][现象][世界现象].json');
+  if (fs.existsSync(wbPath)) {
+    const wbRaw = JSON.parse(fs.readFileSync(wbPath, 'utf8'));
+    const { parsePhenomenaEntries } = require('../src/phenologyRuleEngine');
+    const parsedReal = parsePhenomenaEntries(
+      Object.values(wbRaw.entries || {}).map(e => ({
+        uid: e.uid,
+        comment: e.comment || e.name || '',
+        content: e.content || '',
+        disable: Boolean(e.disable)
+      }))
+    );
+    assert.ok(parsedReal.length >= 40, 'parses real phenomena worldbook entries');
+    phenoState.entries = parsedReal;
+    pageState.search = '';
+    for (const realEntry of parsedReal) {
+      UI.phenologySelectedId = realEntry.id;
+      page.render(ctx, shell, pageState);
+      const rHtml = shell.bodyDiv.querySelector('.aw-phenology-reader').innerHTML;
+      assert.ok(
+        !/\bunknown\b|\bundefined\b|\bNaN\b/i.test(rHtml),
+        `real worldbook entry ${realEntry.name} renders with zero unknown/undefined/NaN leaks`
+      );
+    }
   }
 });
 
