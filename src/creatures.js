@@ -31,7 +31,12 @@ function placeNames(place) {
 }
 
 // A macro name reused as a sub-region lookup hint does not indicate a sub-region habitat.
-const PLACES = REGIONS.map(region => {
+const { getGeoRevision, effGeoLegacyIds, effGeoLegacySubIds, effGeoResolveScope, effGeoMatchesScope, effGeoScopeParents } = require('./effectiveGeo');
+let creatureGeoRevision=-1, creatureGeoIndexes;
+function getCreatureGeoIndexes() {
+  const revision=getGeoRevision();
+  if(creatureGeoRevision===revision)return creatureGeoIndexes;
+  const places = REGIONS.map(region => {
   const macroNames = new Set([region.name, region.shortName, ...region.adminRegions]);
   return {
     id: region.id,
@@ -41,7 +46,12 @@ const PLACES = REGIONS.map(region => {
       names: placeNames(sub).filter(name => !macroNames.has(name))
     }))
   };
-});
+  });
+  const macros=new Set(REGIONS.flatMap(region=>[region.name,region.shortName,...region.adminRegions]));
+  const habitats=new Map(REGIONS.map(region=>[region.id,region.subRegions.map(sub=>({id:sub.id,names:placeNames(sub).filter(name=>!macros.has(name)&&!GENERIC_LOOKUP_HINTS.test(name))}))]));
+  creatureGeoRevision=revision;
+  return creatureGeoIndexes={places,habitats};
+}
 
 function unquote(value) {
   return value.trim().replace(/^(["'])((?:.|\n)*)\1$/, '$2');
@@ -114,7 +124,7 @@ function parseLevels(text) {
 function inferGeography(habitat) {
   const regionIds = [];
   const subRegionIds = [];
-  for (const region of PLACES) {
+  for (const region of getCreatureGeoIndexes().places) {
     const subs = region.subRegions.filter(sub => sub.names.some(name => habitat.includes(name)));
     if (subs.length || region.names.some(name => habitat.includes(name))) regionIds.push(region.id);
     subRegionIds.push(...subs.map(sub => sub.id));
@@ -227,16 +237,12 @@ const PERIOD_LABELS = { morning: '清晨', noon: '白天', dusk: '黄昏', night
 const SITE_LANDMARKS = { sahra: ['古代星宫'] };
 // Section 3 also treats the butterfly's low-angle light as a clear-weather cue.
 const CLEAR_TWILIGHT_SPECIES = new Set(['霞翼蝶']);
-const MACRO_NAMES = new Set(REGIONS.flatMap(region => [region.name, region.shortName, ...region.adminRegions]));
 const GENERIC_LOOKUP_HINTS = /^(?:商船|破冰船|魔导客船|魔导战船|北境内海船|圣都|赤金沙海|苍白海|龙脊山脉|神迹群山)$/;
-const HABITAT_SUBREGIONS = new Map(REGIONS.map(region => [region.id, region.subRegions.map(sub => ({
-  id: sub.id,
-  names: placeNames(sub).filter(name => !MACRO_NAMES.has(name) && !GENERIC_LOOKUP_HINTS.test(name))
-}))]));
+
 
 function findSiteLandmarks(text, regionId) {
   const matches = [];
-  const places = HABITAT_SUBREGIONS.get(regionId) || [];
+  const places = getCreatureGeoIndexes().habitats.get(regionId) || [];
   for (const { id, names } of [...places, { id: null, names: SITE_LANDMARKS[regionId] || [] }]) {
     for (const name of names) {
       for (let start = text.indexOf(name); start !== -1; start = text.indexOf(name, start + name.length)) {
@@ -428,6 +434,15 @@ function parseCreatureEntries(entries) {
     const rarity = fields['生态频度'] ?? fields['罕见度'] ?? fields['稀有度'];
     const rarityLabel = normalizeCreatureRarity(rarity) ?? inferRarity(sourceGroup, classification, habitat, lifeLevel);
     const rule = readAstariaRuleBlock(raw.content, 'creature-rules');
+    const inferredGeo=inferGeography(habitat), legacyIds=effGeoLegacyIds(habitat);
+    const selected=Array.isArray(rule.subRegionIds)?rule.subRegionIds:effGeoLegacySubIds(habitat);
+    const hasMacro=Array.isArray(rule.regionIds);
+    // A parent inferred solely from a migrated leaf does not grant the whole parent.
+    const legacyScope=effGeoResolveScope({regionIds:legacyIds});
+    const migratedParents=effGeoScopeParents(legacyScope);
+    const regionIds=hasMacro?rule.regionIds:selected.length?[]:[...inferredGeo.regionIds.filter(id=>!migratedParents.includes(id)),...legacyIds];
+    const geoScope=hasMacro||selected.length||legacyIds.length||rule.excludedRegionIds?.length||rule.excludedSubRegionIds?.length?
+      effGeoResolveScope({regionIds,subRegionIds:selected,excludedRegionIds:rule.excludedRegionIds,excludedSubRegionIds:rule.excludedSubRegionIds}):null;
     const trophicRole=typeof rule.trophicRole==='string'?rule.trophicRole:null;
     const sociality=typeof rule.sociality==='string'?rule.sociality:null;
     const sizeClass = ['tiny','medium','large','colossal'].includes(rule.sizeClass) ? rule.sizeClass : parseSizeClass(name, fields['体型']);
@@ -454,7 +469,8 @@ function parseCreatureEntries(entries) {
       encounterBand: classifyCreatureEncounter(fields,lifeLevel,rule),
       habitat,
       ecology: fields['生态与习性'] || '',
-      geography: inferGeography(habitat),
+      geography: geoScope ? {regionIds:geoScope.restricted?effGeoScopeParents(geoScope):inferredGeo.regionIds,subRegionIds:geoScope.subRegionIds} : inferredGeo,
+      ...(geoScope?{geoScope}:{}),
       habitatLandmarks: REGIONS.flatMap(region => findSiteLandmarks(habitat, region.id)
         .map(({ id, name }) => ({ regionId: region.id, subRegionId: id, name }))),
       sizeClass,
@@ -493,7 +509,7 @@ function gate(label, ok, passReason, failReason) {
 }
 
 function evaluateGates(creature, profile, env) {
-  const inRange = creature.geography.regionIds.includes(env.regionId);
+  const inRange = creature.geography.regionIds.includes(env.regionId) && effGeoMatchesScope(creature.geoScope,env.regionId,env.site?.subRegionId);
   const sizeFits = SIZE_ORDER.indexOf(creature.sizeClass) <= SIZE_ORDER.indexOf(env.maxSize);
   const sleeping = profile.dormantSeasons.includes(env.season);
   // Dawn and dusk can overlap both activity windows.

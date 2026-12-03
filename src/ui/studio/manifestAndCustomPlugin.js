@@ -14,12 +14,15 @@ const {
   triggerStudioJsonDownload,
   renderStudioExportedJsonBlock,
   renderStudioWorldbookSection,
-  bindStudioWorldbookEvents
+  bindStudioWorldbookEvents,
+  resolveStudioSubRegionOptions,
+  normalizeStudioSubRegionIds
 } = require('./studioShared');
 const {
   DOMAIN_SIGNAL_PRESETS,
   listDomainSignals,
   getDomainSignal,
+  resolveSignalOptions,
   normalizeCustomRule
 } = require('../../domainSignals');
 const { readAstariaRuleBlock } = require('../../weatherRuleEngine');
@@ -330,7 +333,12 @@ function createManifestAndCustomPlugin(deps) {
 
     Object.entries(s.in || {}).forEach(([sigId, list]) => {
       if (Array.isArray(list) && list.length > 0) {
-        inMap[sigId] = list.slice();
+        if (sigId === 'geo.subRegions') {
+          const normSubs = normalizeStudioSubRegionIds(list, typeof getOpts === 'function' ? getOpts() : null);
+          if (normSubs.length > 0) inMap[sigId] = normSubs;
+        } else {
+          inMap[sigId] = list.slice();
+        }
       }
     });
 
@@ -923,23 +931,55 @@ function createManifestAndCustomPlugin(deps) {
       </div>`;
     }).join('');
 
+    const opts = typeof getOpts === 'function' ? getOpts() : null;
+    const resolveTypedSignalOpts = sigId => {
+      if (opts && opts.api && opts.api.authoring && typeof opts.api.authoring.resolveSignalOptions === 'function') {
+        try {
+          const res = opts.api.authoring.resolveSignalOptions(sigId);
+          if (Array.isArray(res) && res.length) return res;
+        } catch (e) { /* fallback */ }
+      }
+      if (typeof resolveSignalOptions === 'function') {
+        try {
+          const res = resolveSignalOptions(sigId);
+          if (Array.isArray(res) && res.length) return res;
+        } catch (e) { /* fallback */ }
+      }
+      if (sigId === 'geo.subRegions') return resolveStudioSubRegionOptions(opts);
+      const sp = getDomainSignal(sigId);
+      return ((sp && sp.options) || []).map(o => ({ value: String(o[0]), label: String(o[1] != null ? o[1] : o[0]), regionId: o[2] ? String(o[2]) : undefined }));
+    };
+
     const selectedRegIds = new Set((s.in['geo.regions'] || []).map(String));
     const discreteRowsHtml = discreteSpecs.map(sp => {
       const bucket = sp.kind === 'flags' ? (s.flags[sp.id] || []) : (s.in[sp.id] || []);
       const selSet = new Set(bucket.map(String));
-      let optsList = Array.isArray(sp.options) ? sp.options : [];
+      let typedOpts = resolveTypedSignalOpts(sp.id);
       if (sp.id === 'geo.subRegions' && selectedRegIds.size > 0) {
-        optsList = optsList.filter(o => !o[2] || selectedRegIds.has(String(o[2])) || selSet.has(String(o[0])));
+        typedOpts = typedOpts.filter(o => !o.regionId || selectedRegIds.has(String(o.regionId)) || selSet.has(String(o.value)));
       }
-      const chipsHtml = optsList.map(opt => {
-        const valStr = String(opt[0]);
-        const lblStr = String(opt[1] != null ? opt[1] : opt[0]);
+      const isGroupedSub = sp.id === 'geo.subRegions' || typedOpts.some(o => Boolean(o.group)) || typedOpts.length > 16;
+      if (isGroupedSub) {
+        const sfHtml = renderSchemaFormHtml([{
+          key: sp.id,
+          type: 'enum-multi',
+          enhancedGroupSearch: true,
+          label: `${sp.label}（多选 OR，未选表示不限）`,
+          options: typedOpts,
+          rowClass: 'aw-dev-row',
+          chipAttr: 'data-aw-dev-x-subreg'
+        }], { [sp.id]: Array.from(selSet) });
+        return `<div data-aw-dev-x-sig-discrete="${esc(sp.id)}" data-aw-dev-x-sig-sf="1">${sfHtml}</div>`;
+      }
+      const chipsHtml = typedOpts.map(opt => {
+        const valStr = String(opt.value);
+        const lblStr = String(opt.label != null ? opt.label : opt.value);
         const on = selSet.has(valStr);
         return `<button type="button" class="aw-chip ${on ? 'aw-chip--on' : ''}" data-aw-dev-x-sig-chip="${esc(sp.id)}" data-aw-dev-x-sig-val="${esc(valStr)}" aria-pressed="${on ? 'true' : 'false'}">${esc(lblStr)}</button>`;
       }).join('');
       return `<div class="aw-dev-row" data-aw-dev-x-sig-discrete="${esc(sp.id)}">
         <label>${esc(sp.label)}（多选 OR，未选表示不限）</label>
-        <div class="aw-sf-chips" style="${sp.id === 'geo.subRegions' ? 'max-height:92px;overflow-y:auto;padding:3px' : ''}">${chipsHtml}</div>
+        <div class="aw-sf-chips">${chipsHtml}</div>
       </div>`;
     }).join('');
 
@@ -1076,6 +1116,20 @@ function createManifestAndCustomPlugin(deps) {
           tagInp.onchange = fn;
         }
       }
+    });
+
+    // Bind SchemaForm-backed grouped discrete signals (e.g. geo.subRegions)
+    formDiv.querySelectorAll('[data-aw-dev-x-sig-sf="1"]').forEach(wrapEl => {
+      const sigId = wrapEl.getAttribute('data-aw-dev-x-sig-discrete') || '';
+      const spec = getDomainSignal(sigId);
+      if (!spec) return;
+      const targetMap = spec.kind === 'flags' ? s.flags : s.in;
+      const sfTarget = { [sigId]: Array.isArray(targetMap[sigId]) ? targetMap[sigId].slice() : [] };
+      bindSchemaFormEvents(wrapEl, [{ key: sigId, type: 'enum-multi' }], sfTarget, vals => {
+        const picked = vals[sigId] !== undefined ? vals[sigId] : (vals.geo && vals.geo.subRegions);
+        targetMap[sigId] = Array.isArray(picked) ? picked.slice() : [];
+        renderCustomDomainPreview(previewDiv, domainId, xf, customMeta);
+      });
     });
 
     formDiv.querySelectorAll('[data-aw-dev-x-sig-chip]').forEach(btn => {

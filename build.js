@@ -38,6 +38,7 @@ const UI_MODULES = [
   'ui/pages/creatureCodexPage.js',
   'ui/pages/phenologyCodexPage.js',
   'ui/map/mapSubRegionHighlight.js',
+  ...(fs.existsSync(path.join(SRC, 'ui/map/mapCustomLandmarks.js')) ? ['ui/map/mapCustomLandmarks.js'] : []),
   'ui/map/mapVeilAndFx.js',
   'ui/map/mapHudLayoutEditor.js',
   'ui/map/mapChangelogModal.js',
@@ -50,6 +51,7 @@ const ORDER_PLAYER = [
   'storageAdapter.js',
   'calendar.js',
   'regions.js',
+  'effectiveGeo.js',
   'versioning.js',
   'envKernel.js',
   'domainSignals.js',
@@ -312,6 +314,9 @@ function buildEdition(opts) {
   const isDev = Boolean(opts && opts.isDev);
   const outputDir = (opts && (opts.outputDir || opts.outDir)) || DIST;
   const order = isDev ? ORDER_DEV : ORDER_PLAYER;
+  if (!order.includes('ui/map/mapCustomLandmarks.js') && /require\(['"]\.\/mapCustomLandmarks['"]\)/.test(fs.readFileSync(path.join(SRC, 'ui/map/mapVeilAndFx.js'), 'utf8'))) {
+    throw new Error('mapVeilAndFx requires missing ui/map/mapCustomLandmarks.js');
+  }
   const editionTag = isDev ? ' [开发版]' : '';
 
   const fileEntries = order.map(f => {

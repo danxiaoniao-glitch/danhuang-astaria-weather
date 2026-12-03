@@ -8,7 +8,13 @@ const {
   parseStudioYamlFields,
   renderStudioExportedJsonBlock,
   renderStudioWorldbookSection,
-  bindStudioWorldbookEvents
+  bindStudioWorldbookEvents,
+  resolveStudioGeoRevision,
+  resolveStudioRegionOptions,
+  resolveStudioSubRegionOptions,
+  normalizeStudioSubRegionIds,
+  resolveSubRegionNamesList,
+  parseSubRegionTextToIds
 } = require('./studioShared');
 const { renderWeatherIcon } = require('../../icons');
 const { REGIONS } = require('../../regions');
@@ -96,15 +102,19 @@ function createWeatherStudioPlugin(deps) {
     if (Object.keys(axes).length) rule.axes = axes;
 
     const geo = {};
-    if (r.baseGeo && typeof r.baseGeo === 'object') {
-      if (!f.allRegions && Array.isArray(f.regionIds) && f.regionIds.length) {
-        geo.regionIds = f.regionIds.slice();
-      } else if (!f.allRegions && Array.isArray(r.baseGeo.regionIds) && r.baseGeo.regionIds.length) {
-        geo.regionIds = r.baseGeo.regionIds.slice();
-      }
-      if (Array.isArray(r.baseGeo.subRegionIds) && r.baseGeo.subRegionIds.length) {
-        geo.subRegionIds = r.baseGeo.subRegionIds.slice();
-      }
+    const opts = typeof getOpts === 'function' ? getOpts() : null;
+    const subIds = normalizeStudioSubRegionIds(f.subRegionIds || [], opts);
+    if (subIds.length === 0 && r.baseGeo && typeof r.baseGeo === 'object') {
+      delete r.baseGeo.subRegionIds;
+      if (!Object.keys(r.baseGeo).length) r.baseGeo = null;
+    }
+    if (!f.allRegions && Array.isArray(f.regionIds) && f.regionIds.length) {
+      geo.regionIds = f.regionIds.slice();
+    } else if (!f.allRegions && r.baseGeo && Array.isArray(r.baseGeo.regionIds) && r.baseGeo.regionIds.length) {
+      geo.regionIds = r.baseGeo.regionIds.slice();
+    }
+    if (subIds.length > 0) {
+      geo.subRegionIds = subIds;
     }
     if (Array.isArray(r.microTags) && r.microTags.length) {
       geo.requiredMicroTags = r.microTags.slice();
@@ -166,6 +176,11 @@ function createWeatherStudioPlugin(deps) {
     if (String(f.summary || '').trim()) lines.push(`  预报简介: ${String(f.summary).trim()}`);
     if (String(f.source || '').trim()) lines.push(`  源头: ${String(f.source).trim()}`);
     lines.push(`  ${meta.area}: ${regionPhrase}`);
+    const opts = typeof getOpts === 'function' ? getOpts() : null;
+    const subNames = resolveSubRegionNamesList(f.subRegionIds || [], opts);
+    if (subNames.length > 0) {
+      lines.push(`  适用子区: ${subNames.join('、')}`);
+    }
     lines.push(`  ${meta.season}: ${condParts.join('，') || '全年皆可'}`);
     if (String(f.scene || '').trim()) lines.push(`  景象: ${String(f.scene).trim()}`);
     if (String(f.hook || '').trim()) {
@@ -195,16 +210,23 @@ function createWeatherStudioPlugin(deps) {
       r.celsiusMax = 35;
     }
     const geo = src.geo || {};
+    const hasExplicitSub = Object.prototype.hasOwnProperty.call(geo, 'subRegionIds') && Array.isArray(geo.subRegionIds);
     const baseRegIds = Array.isArray(geo.regionIds) && geo.regionIds.length
       ? geo.regionIds.slice()
       : (entry && Array.isArray(entry.regionIds) && entry.regionIds.length ? entry.regionIds.slice() : null);
-    const baseSubIds = Array.isArray(geo.subRegionIds) && geo.subRegionIds.length
-      ? geo.subRegionIds.slice()
-      : (entry && Array.isArray(entry.subRegionIds) && entry.subRegionIds.length ? entry.subRegionIds.slice() : null);
-    r.baseGeo = (baseRegIds || baseSubIds)
+    let baseSubIds = null;
+    if (hasExplicitSub) {
+      baseSubIds = geo.subRegionIds.slice();
+    } else if (entry && Array.isArray(entry.subRegionIds) && entry.subRegionIds.length) {
+      baseSubIds = entry.subRegionIds.slice();
+    } else if (f._parsedSubRegionText) {
+      baseSubIds = parseSubRegionTextToIds(f._parsedSubRegionText, typeof getOpts === 'function' ? getOpts() : null);
+    }
+    f.subRegionIds = Array.isArray(baseSubIds) ? baseSubIds.slice() : [];
+    r.baseGeo = (baseRegIds || (baseSubIds && baseSubIds.length))
       ? {
         ...(baseRegIds ? { regionIds: baseRegIds } : {}),
-        ...(baseSubIds ? { subRegionIds: baseSubIds } : {})
+        ...(baseSubIds && baseSubIds.length ? { subRegionIds: baseSubIds } : {})
       }
       : null;
     const mt = geo.requiredMicroTags || src.microTags || [];
@@ -221,6 +243,7 @@ function createWeatherStudioPlugin(deps) {
   function ensureDraft() {
     const UI = getUI();
     if (!UI.devForm) UI.devForm = getAuthoringMeta().createDefaultDevForm();
+    if (!Array.isArray(UI.devForm.subRegionIds)) UI.devForm.subRegionIds = [];
     ensureWeatherRuleUi(UI.devForm);
     return UI.devForm;
   }
@@ -282,6 +305,8 @@ function createWeatherStudioPlugin(deps) {
     f.quote = '';
     f.scene = '';
     f.hook = '';
+    f.subRegionIds = [];
+    f._parsedSubRegionText = '';
 
     const rawBody = entry.body || entry.content || '';
     if (rawBody || entry.travelerNote != null || entry.travelerNoteLabel != null) {
@@ -293,6 +318,7 @@ function createWeatherStudioPlugin(deps) {
       if (fd['天象分类']) f.weatherCategoryField = String(fd['天象分类']).trim();
       if (fd['预报简介'] && !f.summary) f.summary = fd['预报简介'];
       if (fd['源头']) f.source = fd['源头'];
+      if (fd['适用子区']) f._parsedSubRegionText = String(fd['适用子区']).trim();
       const noteLabel = String(entry.travelerNoteLabel || dossier.travelerNoteLabel || '').trim();
       const rawQuote = (entry.travelerNote != null && entry.travelerNote !== '')
         ? entry.travelerNote
@@ -312,6 +338,7 @@ function createWeatherStudioPlugin(deps) {
 
   function buildWeatherSchema(tierMeta) {
     const tierOpts = Object.entries(tierMeta || {}).map(([k, v]) => [k, v.label]);
+    const opts = typeof getOpts === 'function' ? getOpts() : null;
     return [
       {
         type: 'grid',
@@ -331,7 +358,16 @@ function createWeatherStudioPlugin(deps) {
         chipAttr: 'data-aw-dev-reg',
         extraChipAttr: 'data-aw-dev-region',
         label: '显现大区（点选即同步，不影响自由手写）',
-        options: REGIONS.map(r => [r.id, r.shortName])
+        options: resolveStudioRegionOptions(opts)
+      },
+      {
+        key: 'subRegionIds',
+        type: 'multiselect',
+        enhancedGroupSearch: true,
+        label: '精细子区限定（留空默认所选大区全境）',
+        options: resolveStudioSubRegionOptions(opts),
+        rowClass: 'aw-dev-row',
+        chipAttr: 'data-aw-dev-subreg'
       },
       {
         type: 'grid',
@@ -425,8 +461,8 @@ function createWeatherStudioPlugin(deps) {
         const evalForm = Object.assign({}, f, { name: effectiveEvalName });
         evalForm.content = buildWeatherStudioContent(evalForm);
         const evalSig = JSON.stringify([
-          effectiveEvalName, f.tier, f.allRegions, f.regionIds, f.monthsText, f.periodId, f.weatherPremise, f.rule,
-          UI.snapshot?.seed, UI.snapshot?.location?.raw, UI.snapshot?.time?.totalSlots, cat?.all?.length
+          effectiveEvalName, f.tier, f.allRegions, f.regionIds, f.subRegionIds, f.monthsText, f.periodId, f.weatherPremise, f.rule,
+          UI.snapshot?.seed, UI.snapshot?.location?.raw, UI.snapshot?.time?.totalSlots, cat?.all?.length, resolveStudioGeoRevision(opts)
         ]);
         if (!UI._devWeatherLiveCache || UI._devWeatherLiveCache.sig !== evalSig) {
           UI._devWeatherLiveCache = {

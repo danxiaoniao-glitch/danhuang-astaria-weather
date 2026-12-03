@@ -4316,6 +4316,408 @@ runTest('Batch E3 :: Stage R2.5 Phenology Studio Safety Gate, Sandbox 0..100 Sli
   assert.ok(!fallbackMonitorText.includes('NaN') && !fallbackMonitorText.includes('0'), 'never renders NaN or false 0 for missing safety');
 });
 
+runTest('Batch E3 :: Stage M1 Grouped Searchable SubRegion Selector (Pinyin/Chinese/Alias) & 4-Domain Studio Round-Trip', 'validates 16/17 threshold, baigang/bg/白港/沙 & custom alias pinyin search, view-only filter & visible-only batch select, migrated/unresolved badges, 4-domain save->import->evaluate, and unsaved draft preservation across geoRevision', () => {
+  const { applyEffectiveGeoPatches } = require('../src/effectiveGeo');
+  const { resolveSignalOptions } = require('../src/domainSignals');
+  const { computeWorldWeather } = require('../src/engine');
+  const { createAuthoringRegistry } = require('../src/authoringRegistry');
+  const { parseLoreEntries } = require('../src/loreScanner');
+  const { parseCreatureEntries, evaluateCreature } = require('../src/creatures');
+  const { parsePhenomenaEntries } = require('../src/phenologyRuleEngine');
+
+  try {
+    applyEffectiveGeoPatches([], null);
+    const doc = createMockDocument();
+
+    // 1. 16 vs 17 threshold & tuple/object compatibility
+    const opts16 = Array.from({ length: 16 }, (_, i) => [`opt_${i}`, `选项${i}`]);
+    const opts17 = Array.from({ length: 17 }, (_, i) => [`opt_${i}`, `选项${i}`]);
+    const box16 = doc.createElement('div');
+    box16.innerHTML = renderSchemaFormHtml([{ key: 's16', type: 'multiselect', label: '16项', options: opts16 }], { s16: ['opt_1'] });
+    assert.strictEqual(box16.querySelector('[data-aw-sf-enhanced="0"]') !== null, true, '<=16 ungrouped options renders flat mode');
+    assert.strictEqual(box16.querySelector('[data-aw-sf-search-inp="s16"]'), null, '<=16 ungrouped options does not render search input');
+
+    const box17 = doc.createElement('div');
+    box17.innerHTML = renderSchemaFormHtml([{ key: 's17', type: 'multiselect', label: '17项', options: opts17 }], { s17: ['opt_2'] });
+    assert.strictEqual(box17.querySelector('[data-aw-sf-enhanced="1"]') !== null, true, '17 options activates enhanced grouped mode');
+    assert.ok(box17.querySelector('[data-aw-sf-group-name="全部"]'), 'ungrouped >16 options use default group 全部');
+
+    // 2. Pinyin full-spelling (baigang), initials (bg), Chinese (白港 / 沙), custom alias, view-only filter & visible-only batch select
+    applyEffectiveGeoPatches([{
+      book: 'geo-test',
+      uid: 1,
+      ordinal: 0,
+      patch: {
+        schema: 'astaria.geo-patch.v1',
+        subRegionPatches: {
+          bernes_academy: { deleted: true, redirectToSubRegion: 'bernes_port' },
+          frost_ridge_whitestone: { deleted: true },
+          augustium_custom_54: {
+            regionId: 'augustium',
+            name: '曜金新垦区',
+            keywords: ['曜金谷', '紫晶渡口'],
+            polygon: [[0.42, 0.51], [0.46, 0.51], [0.46, 0.55], [0.42, 0.55]]
+          }
+        }
+      }
+    }], null);
+
+    const subOpts = resolveSignalOptions('geo.subRegions');
+    assert.ok(subOpts.some(o => o.value === 'augustium_custom_54'), 'resolveSignalOptions includes dynamic 54th subregion');
+    assert.ok(!subOpts.some(o => o.value === 'frost_ridge_whitestone'), 'resolveSignalOptions hides deleted subregion');
+
+    const sfBox = doc.createElement('div');
+    const sfSchema = [{
+      key: 'subIds',
+      type: 'multiselect',
+      label: '子区选择',
+      options: subOpts
+    }];
+    const sfVals = { subIds: ['bernes_academy', 'frost_ridge_whitestone', 'augustium_capital'] };
+    sfBox.innerHTML = renderSchemaFormHtml(sfSchema, sfVals);
+
+    // Check migrated & unresolved yellow badges
+    const migratedBadge = sfBox.querySelector('[data-aw-sf-migrated="bernes_academy"]');
+    assert.ok(migratedBadge && migratedBadge.textContent.includes('已迁移'), 'renders yellow 已迁移 badge for redirected old ID bernes_academy');
+    const unresolvedChip = sfBox.querySelector('[data-aw-sf-unresolved="1"]');
+    assert.ok(unresolvedChip && unresolvedChip.getAttribute('data-aw-sf-val') === 'frost_ridge_whitestone' && unresolvedChip.textContent.includes('已移除'), 'renders yellow 已移除 chip for deleted ID without redirect');
+
+    let changeCount = 0;
+    bindSchemaFormEvents(sfBox, sfSchema, sfVals, () => { changeCount++; });
+
+    const searchInp = sfBox.querySelector('[data-aw-sf-search-inp="subIds"]');
+    for (const q of ['baigang', 'bg', '白港']) {
+      searchInp.value = q;
+      searchInp.oninput({ stopPropagation() {} });
+      const wpChip = sfBox.querySelector('[data-aw-sf-val="nosgard_whiteport"]');
+      assert.strictEqual(wpChip.getAttribute('data-aw-sf-hidden'), '0', `query "${q}" matches nosgard_whiteport`);
+      const capChip = sfBox.querySelector('[data-aw-sf-val="augustium_capital"]');
+      assert.strictEqual(capChip.getAttribute('data-aw-sf-hidden'), '1', `query "${q}" hides augustium_capital`);
+    }
+
+    // Hidden selected item (augustium_capital) must NOT be lost when extracting values during active search filter!
+    const extractedDuringSearch = extractSchemaFormValues(sfBox, sfSchema, sfVals);
+    assert.ok(extractedDuringSearch.subIds.includes('augustium_capital'), 'view filter never drops hidden selected items');
+    assert.ok(extractedDuringSearch.subIds.includes('bernes_port'), 'redirected bernes_academy normalizes to canonical bernes_port');
+    assert.ok(extractedDuringSearch.subIds.includes('frost_ridge_whitestone'), 'unresolved deleted ID stays in draft until explicitly removed');
+
+    // Search "沙" & custom Chinese alias "紫晶渡口"
+    searchInp.value = '沙';
+      searchInp.oninput({ stopPropagation() {} });
+    assert.strictEqual(sfBox.querySelector('[data-aw-sf-val="storm_desert_behemoth"]').getAttribute('data-aw-sf-hidden'), '0', 'query "沙" matches desert subregion');
+    searchInp.value = '紫晶渡口';
+    searchInp.oninput({ stopPropagation() {} });
+    assert.strictEqual(sfBox.querySelector('[data-aw-sf-val="augustium_custom_54"]').getAttribute('data-aw-sf-hidden'), '0', 'query "紫晶渡口" matches newly added custom alias');
+
+    // Group select-all while filtered to "紫晶渡口" only selects visible item (augustium_custom_54) in 帝国腹地 and fires onChange once
+    const beforeChanges = changeCount;
+    const augAllBtn = sfBox.querySelector('[data-aw-sf-group-target="帝国腹地"]');
+    augAllBtn.onclick({ stopPropagation() {}, preventDefault() {} });
+    assert.strictEqual(changeCount, beforeChanges + 1, 'batch group select fires onChange exactly once');
+    assert.ok(sfVals.subIds.includes('augustium_custom_54'), 'visible item in group is selected');
+    assert.ok(!sfVals.subIds.includes('augustium_chiyuan'), 'hidden item in group is not selected by filtered group-all');
+
+    // Click unresolved chip to explicitly remove it
+    unresolvedChip.onclick({ stopPropagation() {} });
+    assert.ok(!sfVals.subIds.includes('frost_ridge_whitestone'), 'clicking unresolved chip removes it from draft');
+
+    // 3. Four Studio Domains Round-Trip & Unsaved Draft Preservation across geoRevision
+    const snap = computeWorldWeather({ seed: 'm1-studio', worldTime: '复兴纪元488年-3月-15日-星期一-14:00', worldLocation: '奥古斯提姆帝国' });
+    const authoring = createAuthoringRegistry({}, () => {}, () => snap, () => ({ all: [], enabled: [], byName: {} }));
+    authoring.registerAdapter('custom_herbs', {
+      id: 'custom_herbs',
+      label: '草药',
+      tabIcon: '🌿',
+      entryPrefix: '[DLC][草药]',
+      enabledSignals: ['geo.subRegions'],
+      fields: [{ key: '功效', label: '功效', type: 'text', slot: 'section' }]
+    });
+
+    let geoListeners = [];
+    const studioUI = { doc, codexOpen: true, codexDevOpen: true, codexTheme: 'journal', devActiveDomain: 'weather', snapshot: snap };
+    const devCtrl = createDevStudioController({
+      UI: studioUI,
+      host: { document: doc },
+      opts: {
+        api: {
+          store: {
+            subscribe(topics, fn) {
+              geoListeners.push(fn);
+              return () => { geoListeners = geoListeners.filter(x => x !== fn); };
+            }
+          },
+          environment: {
+            getEffectiveGeo: () => require('../src/effectiveGeo').getEffectiveGeo(),
+            getGeoRevision: () => require('../src/effectiveGeo').getGeoRevision()
+          },
+          domains: { list: () => [{ id: 'custom_herbs', label: '草药' }], getCatalog: () => ({ all: [], enabled: [], byName: {} }) },
+          authoring
+        }
+      }
+    });
+
+    const bodyDiv = doc.createElement('div');
+    devCtrl.renderDevStudioPane({ bodyDiv });
+
+    // (a) Weather studio: select augustium_custom_54, export -> import -> evaluate, then clear and verify baseGeo is cleared
+    studioUI.devForm.name = '曜金晴岚';
+    studioUI.devForm.allRegions = false;
+    studioUI.devForm.regionIds = ['augustium'];
+    studioUI.devForm.subRegionIds = ['augustium_custom_54'];
+    devCtrl.renderDevStudioPane({ bodyDiv });
+    bodyDiv.querySelector('[data-aw-dev-export-json="1"]').onclick({ stopPropagation() {} });
+    const wImported = authoring.importWorldbook('weather', studioUI.devLastExportedJson);
+    assert.deepStrictEqual(wImported.entries[0].rule.geo.subRegionIds, ['augustium_custom_54'], 'weather round-trip preserves subRegionIds');
+    const wParsed = parseLoreEntries([wImported.entries[0].rawEntry]);
+    assert.ok(wParsed.all[0].geoScope.subRegionIds.includes('augustium_custom_54'), 'parsed weather entry narrows geoScope to augustium_custom_54');
+
+    // Clear weather subRegionIds -> must clear _ruleUi.baseGeo.subRegionIds and not resurrect
+    devCtrl.applyEntryToDevDraft(wImported.entries[0]);
+    studioUI.devForm.subRegionIds = [];
+    devCtrl.renderDevStudioPane({ bodyDiv });
+    bodyDiv.querySelector('[data-aw-dev-export-json="1"]').onclick({ stopPropagation() {} });
+    const wCleared = authoring.importWorldbook('weather', studioUI.devLastExportedJson);
+    assert.strictEqual(wCleared.entries[0].rule?.geo?.subRegionIds, undefined, 'clearing weather subRegionIds removes geo.subRegionIds without resurrection');
+
+    // (b) Creature studio: pick augustium_custom_54 in augustium -> another subregion in augustium (augustium_capital) has 0 weight!
+    bodyDiv.querySelector('[data-aw-dev-domain="creature"]').onclick({ stopPropagation() {} });
+    studioUI.devCreatureForm.name = '曜金岩蜥';
+    studioUI.devCreatureForm.regionIds = ['augustium'];
+    studioUI.devCreatureForm.subRegionIds = ['augustium_custom_54'];
+    devCtrl.renderDevStudioPane({ bodyDiv });
+    bodyDiv.querySelector('[data-aw-dev-export-json="1"]').onclick({ stopPropagation() {} });
+    const cImported = authoring.importWorldbook('creature', studioUI.devLastExportedJson);
+    assert.deepStrictEqual(cImported.entries[0].rule.subRegionIds, ['augustium_custom_54'], 'creature round-trip saves rule.subRegionIds');
+    const cParsed = parseCreatureEntries([cImported.entries[0].rawEntry])[0];
+    const snapInCustom54 = computeWorldWeather({ seed: 'm1-c', worldTime: '复兴纪元488年-3月-15日-星期一-14:00', worldLocation: '奥古斯提姆·曜金谷' });
+    const snapInCapital = computeWorldWeather({ seed: 'm1-c', worldTime: '复兴纪元488年-3月-15日-星期一-14:00', worldLocation: '奥古斯提姆·阿斯塔利亚帝都' });
+    const radarIn54 = evaluateCreature(cParsed, snapInCustom54);
+    const radarInCap = evaluateCreature(cParsed, snapInCapital);
+    assert.ok(radarIn54.gates.find(g => g.label === '地貌大区').ok === true, 'creature passes region gate in selected subregion augustium_custom_54');
+    assert.strictEqual(radarInCap.gates.find(g => g.label === '地貌大区').ok, false, 'creature hard-fails region gate in sibling subregion augustium_capital');
+    assert.strictEqual(radarInCap.weight, 0, 'creature weight is strictly 0 in sibling subregion augustium_capital');
+
+    // (c) Phenology studio: macro region augustium + outside leaf storm_desert_behemoth -> union scope
+    bodyDiv.querySelector('[data-aw-dev-domain="phenology"]').onclick({ stopPropagation() {} });
+    studioUI.devPhenologyForm.name = '金沙共鸣';
+    studioUI.devPhenologyForm.allRegions = false;
+    studioUI.devPhenologyForm.regionIds = ['augustium'];
+    studioUI.devPhenologyForm.subRegionIds = ['storm_desert_behemoth'];
+    studioUI.devPhenologyForm.subRegionIdsEdited = true;
+    devCtrl.renderDevStudioPane({ bodyDiv });
+    bodyDiv.querySelector('[data-aw-dev-export-json="1"]').onclick({ stopPropagation() {} });
+    const pImported = authoring.importWorldbook('phenology', studioUI.devLastExportedJson);
+    const pParsed = parsePhenomenaEntries([pImported.entries[0].rawEntry])[0];
+    assert.ok(pParsed.rule.geoScope.wholeRegionIds.includes('augustium'), 'un-narrowed macro region augustium stays wholeRegion');
+    assert.ok(pParsed.rule.geoScope.subRegionIds.includes('storm_desert_behemoth'), 'outside leaf storm_desert_behemoth is included in union');
+
+    // (d) Custom domain studio: geo.subRegions saves into rule.in['geo.subRegions']
+    bodyDiv.querySelector('[data-aw-dev-domain="custom_herbs"]').onclick({ stopPropagation() {} });
+    const herbChip = bodyDiv.querySelector('[data-aw-dev-x-subreg="augustium_custom_54"]');
+    assert.ok(herbChip, 'custom_herbs renders grouped subregion chip for augustium_custom_54');
+    herbChip.onclick({ stopPropagation() {} });
+    studioUI.devCustomForms.custom_herbs.name = '紫晶灵草';
+    bodyDiv.querySelector('[data-aw-dev-export-json="1"]').onclick({ stopPropagation() {} });
+    const xImported = authoring.importWorldbook('custom_herbs', studioUI.devLastExportedJson);
+    assert.deepStrictEqual(xImported.entries[0].rule.in['geo.subRegions'], ['augustium_custom_54'], 'custom domain writes rule.in["geo.subRegions"]');
+    assert.strictEqual(xImported.entries[0].rule.signals, undefined, 'custom domain does not duplicate into rule.signals');
+
+    // (e) Unsaved draft & search query preserved across geoRevision change
+    const sfSearch = bodyDiv.querySelector('[data-aw-sf-search-inp="geo.subRegions"]');
+    sfSearch.value = '曜金';
+    sfSearch.oninput({ stopPropagation() {} });
+    applyEffectiveGeoPatches([], null); // triggers geoRevision increment back to 50 subregions
+    studioUI._devForceRebuildNext = true;
+    devCtrl.renderDevStudioPane({ bodyDiv });
+    assert.strictEqual(studioUI.devCustomForms.custom_herbs.name, '紫晶灵草', 'unsaved custom draft name preserved across geoRevision change');
+    assert.strictEqual(bodyDiv.querySelector('[data-aw-sf-search-inp="geo.subRegions"]').value, '曜金', 'search query preserved across geoRevision rebuild');
+  } finally {
+    applyEffectiveGeoPatches([], null);
+  }
+});
+
+runTest('Batch E3 :: Stage M2 Custom Map Landmarks Controller, 0/1/64 Pins, 3-State Display, Lifecycle & Player/Dev Draft Separation', 'validates Player effective polygon isolation from unapplied Dev drafts, subscriber stability across mount/unmount/remount, 0/1/64 pins, 3-state display (always/near/hidden), and lossless M3 extraProps on update without external floor', () => {
+  const { applyEffectiveGeoPatches } = require('../src/effectiveGeo');
+  const { createMapSubRegionHighlight } = require('../src/ui/map/mapSubRegionHighlight');
+  const { createMapCustomLandmarks } = require('../src/ui/map/mapCustomLandmarks');
+
+  try {
+    const doc = createMockDocument();
+    const anchor = doc.createElement('div');
+    const canvas = doc.createElement('div');
+    canvas.clientWidth = 1200;
+    canvas.clientHeight = 760;
+    anchor.appendChild(canvas);
+
+    // 1. Player/Normal preview uses only effective sr.polygon, ignoring unapplied Dev drafts when Lasso is closed
+    const effectivePoly = [[0.51, 0.21], [0.58, 0.21], [0.58, 0.27], [0.51, 0.27]];
+    const unappliedDraftPoly = [[0.11, 0.11], [0.19, 0.11], [0.19, 0.19]];
+    applyEffectiveGeoPatches([{
+      book: 'geo-m2',
+      uid: 1,
+      ordinal: 0,
+      patch: {
+        schema: 'astaria.geo-patch.v1',
+        subRegionPatches: {
+          nosgard_whiteport: { polygon: effectivePoly }
+        }
+      }
+    }], null);
+
+    const hlUI = {
+      doc,
+      canvas,
+      k: 0.25,
+      ox: 0,
+      oy: 0,
+      lassoOpen: false,
+      subRegHighlightOn: true,
+      activeHighlightSubId: 'nosgard_whiteport'
+    };
+    const hlCtrl = createMapSubRegionHighlight({
+      UI: hlUI,
+      geoDevTool: {
+        getDraftsMap: () => ({
+          nosgard_whiteport: { id: 'nosgard_whiteport', polygon: unappliedDraftPoly }
+        })
+      }
+    });
+    hlCtrl.renderGeoOverlay();
+    const expectedX = (0.51 * 4864 * 0.25).toFixed(2);
+    assert.ok(hlUI.geoSvg.innerHTML.includes(`M ${expectedX}`), 'closed-lasso / Player highlight uses effective sr.polygon, not unapplied Dev draft');
+
+    // 2. Custom Landmarks mount/unmount/remount subscriber stability & 0 / 1 / 64 pins + 3-state visibility
+    let activeSubs = 0;
+    let storedItems = [];
+    let lastUpdateArgs = null;
+    const lmUI = {
+      doc,
+      canvas,
+      k: 0.25,
+      ox: 10,
+      oy: 20,
+      msgId: 20,
+      landmarkDisplayMode: 'always'
+    };
+    const lmCtx = {
+      UI: lmUI,
+      opts: {
+        api: {
+          store: {
+            subscribe(_topics, _fn) {
+              activeSubs++;
+              return () => { activeSubs--; };
+            }
+          },
+          environment: {
+            listLandmarks: () => storedItems,
+            getLandmark: id => storedItems.find(x => x.id === id) || null,
+            updateLandmark: (id, partial) => {
+              lastUpdateArgs = { id, partial };
+              return Promise.resolve(Object.assign({}, storedItems[0], partial));
+            }
+          }
+        }
+      }
+    };
+
+    const lmCtrl = createMapCustomLandmarks(lmCtx);
+    lmCtrl.mount(canvas, anchor, doc);
+    const firstPinsHost = lmUI.customPinsHost;
+    assert.strictEqual(activeSubs, 1, 'mount registers 1 store subscription');
+    // Idempotent second mount on same anchor
+    lmCtrl.mount(canvas, anchor, doc);
+    assert.strictEqual(lmUI.customPinsHost, firstPinsHost, 'second mount on same anchor reuses same #__aw_custom_pins__ node');
+    assert.strictEqual(activeSubs, 1, 'second mount does not duplicate store subscription');
+
+    // Unmount and remount
+    lmCtrl.unmount();
+    assert.strictEqual(activeSubs, 0, 'unmount releases store subscription');
+    assert.strictEqual(anchor.querySelector('#__aw_custom_pins__'), null, 'unmount removes #__aw_custom_pins__');
+    lmCtrl.mount(canvas, anchor, doc);
+    assert.strictEqual(activeSubs, 1, 'remount restores exactly 1 store subscription');
+
+    // 0 pins
+    assert.strictEqual(lmUI.customPinsHost.querySelectorAll('.aw-custom-pin').length, 0, '0 landmarks renders 0 pins');
+    assert.strictEqual(lmUI.customPinsHost.style.display, 'none', '0 landmarks hides pin container');
+
+    // 1 pin
+    storedItems = [{
+      id: 'lm_1',
+      name: '灰苇营地',
+      aliases: ['芦苇点'],
+      nx: 0.5,
+      ny: 0.5,
+      regionId: 'wailing_swamp',
+      subRegionId: 'wailing_swamp_core',
+      geoMode: 'auto',
+      kind: 'camp',
+      icon: 'campfire',
+      safetyMode: 'delta',
+      safetyValue: 18,
+      sanctuary: false,
+      pinToPrompt: true,
+      notes: '高坡篝火',
+      createdAtMsgId: 12,
+      pinnedPermanent: false,
+      customTags: ['alchemy_bench'],
+      extraProps: { supplyTier: 2 }
+    }];
+    lmCtrl.refresh();
+    assert.strictEqual(lmUI.customPinsHost.querySelectorAll('.aw-custom-pin').length, 1, '1 landmark renders 1 pin');
+    assert.strictEqual(lmUI.customPinsHost.style.display, 'block', 'always mode displays pins');
+
+    // 3-state visibility: near (threshold k / (1200/4864) >= 1.5 -> k >= 0.370) & hidden
+    lmUI.landmarkDisplayMode = 'near';
+    lmUI.k = 0.25; // ratio ~1.01 < 1.5
+    lmCtrl.position();
+    assert.strictEqual(lmUI.customPinsHost.style.display, 'none', 'near mode hides pins when zoom ratio < 1.5x');
+    lmUI.k = 0.42; // ratio ~1.70 >= 1.5
+    lmCtrl.position();
+    assert.strictEqual(lmUI.customPinsHost.style.display, 'block', 'near mode shows pins when zoom ratio >= 1.5x');
+    lmUI.landmarkDisplayMode = 'hidden';
+    lmCtrl.position();
+    assert.strictEqual(lmUI.customPinsHost.style.display, 'none', 'hidden mode hides pins');
+    lmUI.landmarkDisplayMode = 'always';
+    lmCtrl.position();
+    assert.strictEqual(lmUI.customPinsHost.style.display, 'block', 'always mode restores pins');
+
+    // Edit & save landmark -> preserves customTags / extraProps and does NOT send createdAtMsgId
+    lmCtrl.openEdit('lm_1');
+    const saveBtn = lmUI.landmarkPop.querySelector('[data-aw-lm-act="save"]');
+    saveBtn.onclick({ stopPropagation() {} });
+    assert.ok(lastUpdateArgs && lastUpdateArgs.id === 'lm_1', 'calls updateLandmark for lm_1');
+    assert.strictEqual(Object.prototype.hasOwnProperty.call(lastUpdateArgs.partial, 'createdAtMsgId'), false, 'update payload does not pass external createdAtMsgId');
+    assert.deepStrictEqual(lastUpdateArgs.partial.customTags, ['alchemy_bench'], 'update payload preserves M3 customTags');
+    assert.deepStrictEqual(lastUpdateArgs.partial.extraProps, { supplyTier: 2 }, 'update payload preserves M3 extraProps');
+
+    // 64 pins
+    storedItems = Array.from({ length: 64 }, (_, i) => ({
+      id: `lm_${i + 1}`,
+      name: `驻点${i + 1}`,
+      aliases: [],
+      nx: ((i % 8) + 1) / 10,
+      ny: (Math.floor(i / 8) + 1) / 10,
+      regionId: 'augustium',
+      subRegionId: 'augustium_capital',
+      geoMode: 'auto',
+      kind: 'camp',
+      icon: 'campfire',
+      safetyMode: 'delta',
+      safetyValue: 15,
+      sanctuary: false,
+      pinToPrompt: true,
+      notes: '',
+      createdAtMsgId: 1,
+      pinnedPermanent: false
+    }));
+    lmCtrl.refresh();
+    assert.strictEqual(lmUI.customPinsHost.querySelectorAll('.aw-custom-pin').length, 64, 'renders all 64 pins cleanly');
+  } finally {
+    applyEffectiveGeoPatches([], null);
+  }
+});
+
 // ---------------------------------------------------------------------------
 // Summary
 // ---------------------------------------------------------------------------

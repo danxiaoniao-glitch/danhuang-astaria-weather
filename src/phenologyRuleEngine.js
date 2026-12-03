@@ -2,6 +2,7 @@ const { readAstariaRuleBlock, mergeAstariaRules } = require('./weatherRuleEngine
 const { stripWorkshopMeta, readLoreDossier, parseRegionIds, parseSubRegionIds, parseMonths } = require('./loreScanner');
 const { REGIONS, SUBREGION_BY_ID } = require('./regions');
 const { resolveSafetySite } = require('./envKernel');
+const { effGeoHasOverlay, effGeoLegacyIds, effGeoLegacySubIds, effGeoResolveScope, effGeoMatchesScope, getEffectiveGeo } = require('./effectiveGeo');
 const PHENO_SEVERITIES = [ ['极轻度','trace',1.25],['轻度','light',1],['中度','moderate',0.75],['剧烈','severe',0.45],['极端剧烈','extreme',0.08] ];
 const PHENO_DRIVERS = { 炽暖:'heat',严寒:'cold',旱燥:'drought',魔力:'mana',失衡:'imbalance',生态失衡:'imbalance' };
 const PHENO_SLOT_IDS = ['heat','cold','drought','mana','imbalance'];
@@ -21,12 +22,19 @@ function phenoGeography(macro, subs, legacy) {
     const exact = REGIONS.find(r => [r.name,r.shortName,r.id].includes(part.trim()));
     return exact ? [exact.id] : parseRegionIds(part,false,false);
   }))];
-  const subIds = text => Object.values(SUBREGION_BY_ID).filter(s=>[s.name,...(s.keywords||[])].some(name=>normalize(text).includes(normalize(name)))||text.includes(s.id)).map(s=>s.id);
+  const subIds = text => [...new Set([...effGeoLegacySubIds(text),...Object.values(SUBREGION_BY_ID).filter(s=>[s.name,...(s.keywords||[])].some(name=>normalize(text).includes(normalize(name)))||text.includes(s.id)).map(s=>s.id)])];
   const excludedRegions = [], excludedSubRegions = [];
   for (const clause of exclusions) {
     // Remove exact subregion names before matching macros: excluding one port does not exclude its country.
     let rest = clause;
-    for (const id of subIds(clause)) { excludedSubRegions.push(id); rest = rest.replaceAll(SUBREGION_BY_ID[id].name,'').replaceAll(id,''); }
+    for(const id of effGeoLegacyIds(clause)){
+      excludedRegions.push(id);
+      for(const token of [id,...(getEffectiveGeo().macroTerms[id]||[])])if(token)rest=rest.replaceAll(token,'');
+    }
+    for (const id of subIds(rest)) {
+      excludedSubRegions.push(id);
+      for(const token of [id,SUBREGION_BY_ID[id]?.name,...(getEffectiveGeo().subTerms[id]||[])])if(token)rest=rest.replaceAll(token,'');
+    }
     if (rest.includes('高空浮岛')) { excludedRegions.push('vania_peaks'); rest = rest.replaceAll('高空浮岛',''); }
     if (rest.includes('远洋')) { excludedSubRegions.push('solentis_roaring','solentis_shattered'); rest = rest.replaceAll('远洋',''); }
     excludedRegions.push(...regionIds(rest));
@@ -35,7 +43,7 @@ function phenoGeography(macro, subs, legacy) {
     const regions = parseRegionIds(area,false,false);
     const siteTags = Object.entries({海岸:'coast',森林:'forest',高寒:'cold',荒漠:'desert',沼泽:'swamp',火山:'volcanic',城镇:'citySquare'})
       .filter(([k])=>area.includes(k)).map(([,t])=>t);
-    return {regions,subRegions:parseSubRegionIds('',area,regions)||[],siteTags,excludedRegions,excludedSubRegions};
+    return {regions,subRegions:parseSubRegionIds('',area,regions)||effGeoLegacySubIds(area),siteTags,excludedRegions,excludedSubRegions};
   }
   const regions=/^无/.test(area)?[]:regionIds(area);
   const subRegions=subIds(local);
@@ -245,6 +253,16 @@ function parsePhenomenaEntries(source) {
       ...conditions, volume, aftermath, crossTickEffects,
       allowSanctuary:explicitRule.allowSanctuary===true || explicitRule.effects?.globalScope==='always',
       severity:PHENO_SEVERITIES.find(s=>s[0]===severity)?.[1] || 'moderate' }, phenoCopyExplicitRule(explicitRule));
+    const authoredPlace=Array.isArray(explicitRule.regions)||Array.isArray(explicitRule.subRegions);
+    if(authoredPlace||effGeoHasOverlay()){
+      const explicitWhole=Array.isArray(explicitRule.wholeRegionIds)?explicitRule.wholeRegionIds:
+        explicitRule.wholeRegion===true||(!authoredPlace&&field('适用子区').includes('适用大区全境'))?rule.regions:[];
+      rule.geoScope=effGeoResolveScope({regionIds:rule.regions,subRegionIds:rule.subRegions,wholeRegionIds:explicitWhole,
+        excludedRegionIds:rule.excludedRegions,excludedSubRegionIds:rule.excludedSubRegions});
+      if(!authoredPlace&&field('适用子区')&&!field('适用子区').includes('适用大区全境')&&!rule.subRegions?.length){
+        rule.geoScope.restricted=true;rule.geoScope.wholeRegionIds=[];
+      }
+    }
     delete rule.safetyMin;delete rule.safetyMax;delete rule.ruleError;
     Object.assign(rule,bounds,{crossTickEffects});
     const bounded=bounds.safetyMin!=null||bounds.safetyMax!=null;
@@ -285,7 +303,7 @@ function evaluatePhenomenaRule(entry,site,slots) {
   const {regionId,subRegionId} = site.location;
   const place = r.geoMode==='union' ? (r.wholeRegion && r.regions.includes(regionId) || r.wholeRegionIds?.includes(regionId) || r.subRegions.includes(subRegionId))
     : compatible(r.regions,regionId)&&compatible(r.subRegions,subRegionId);
-  const geography = place && !r.excludedRegions?.includes(regionId) && !r.excludedSubRegions?.includes(subRegionId)
+  const geography = (r.geoScope ? effGeoMatchesScope(r.geoScope,regionId,site.location.geoScopeSubRegionId===null?null:subRegionId) : place && !r.excludedRegions?.includes(regionId) && !r.excludedSubRegions?.includes(subRegionId))
     && (!r.siteTags?.length||r.siteTags.some(t=>site.tags.has(t)));
   const month = site.view.time.month;
   const weatherKind = typeof site.view.weather === 'string' ? site.view.weather : site.view.weather?.kind;

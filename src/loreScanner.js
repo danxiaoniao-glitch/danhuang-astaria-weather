@@ -60,6 +60,24 @@ function collectFields(content, labels) {
   return parts.join(' ');
 }
 
+const { normalizeGeoPatchPayload, getEffectiveGeo, effGeoHasOverlay, effGeoLegacyIds, effGeoLegacySubIds, effGeoResolveScope, effGeoScopeParents } = require('./effectiveGeo');
+function extractGeoPatchesFromLorebooks(rawRows) {
+  const patches=[],warnings=[];
+  for (const [rowIndex,row] of Object.entries(rawRows||[])) {
+    if (!row) continue;
+    const book=String(row._world??row.world??''), ordinalBase=Number(rowIndex)||0;
+    const uid=Number.isFinite(row.uid)?row.uid:ordinalBase;
+    let block=0;
+    for(const match of String(row.content||'').matchAll(/<%#\s*astaria-geo-patch:v1\s+([\s\S]*?)%>/g)) {
+      const ordinal=ordinalBase*65536+block++;
+      try {const patch=normalizeGeoPatchPayload(match[1]);patch.patchId||=`${book}:${uid}:${ordinal}`;patches.push({book,uid,ordinal,patch});}
+      catch(error){warnings.push({code:error.code||'INVALID_PATCH',source:book,path:`${uid}:${error.path||ordinal}`});}
+    }
+  }
+  return {patches,warnings};
+}
+function loreGeoMetadataOnly(row) { return /<%#\s*astaria-geo-patch:v1\b/.test(String(row?.content||'')) && !stripWorkshopMeta(row.content).trim(); }
+
 function stripWorkshopMeta(raw) {
   return String(raw || '').replace(/<%#[\s\S]*?%>/g, '').trim();
 }
@@ -183,7 +201,12 @@ function splitAreaClauses(rawText) {
   for (const part of parts) {
     const cl = String(part || '').trim();
     if (!cl) continue;
-    if (EXCL_CLAUSE_RE.test(cl)) excl.push(cl);
+    if(effGeoHasOverlay()){
+      const positive=cl.replace(/(?:^|\s)除([^，,；;]+?)(?:以外|之外|外)(?=$|\s)/g,(_,excluded)=>{excl.push(excluded);return '';}).trim();
+      if(/(?:除外|不含)$/.test(positive)){excl.push(positive.replace(/(?:除外|不含)$/,''));continue;}
+      if(!positive)continue;
+      if(EXCL_CLAUSE_RE.test(positive))excl.push(positive);else incl.push(positive);
+    }else if (EXCL_CLAUSE_RE.test(cl)) excl.push(cl);
     else incl.push(cl);
   }
   return { incl, excl };
@@ -193,11 +216,15 @@ function resolveExcludedSets(exclClauses) {
   const excludedMacro = new Set();
   const excludedSub = new Set();
   for (const cl of exclClauses || []) {
+    const geo=getEffectiveGeo(),legacyMacros=effGeoLegacyIds(cl),legacySubs=effGeoLegacySubIds(cl);
+    legacyMacros.forEach(id=>excludedMacro.add(id));legacySubs.forEach(id=>excludedSub.add(id));
+    let probe=cl;
+    for(const token of [...legacyMacros.flatMap(id=>[id,...(geo.macroTerms[id]||[])]),...legacySubs.flatMap(id=>[id,...(geo.subTerms[id]||[])])].sort((a,b)=>b.length-a.length))if(token)probe=probe.replaceAll(token,'');
     for (const r of REGIONS) {
-      const hasBroadMacro = cl.includes(r.name)
-        || cl.includes(r.shortName)
-        || (r.adminRegions || []).some(a => cl.includes(a))
-        || (MACRO_BROAD_ALIASES[r.id] || []).some(a => cl.includes(a));
+      const hasBroadMacro = probe.includes(r.name)
+        || probe.includes(r.shortName)
+        || (r.adminRegions || []).some(a => probe.includes(a))
+        || (MACRO_BROAD_ALIASES[r.id] || []).some(a => probe.includes(a));
       const macroOnlySet = new Set([
         r.name,
         r.shortName,
@@ -206,13 +233,13 @@ function resolveExcludedSets(exclClauses) {
       ]);
       const subs = Array.isArray(r.subRegions) ? r.subRegions : [];
       const strictSubHits = subs.filter(sr =>
-        cl.includes(sr.name) || (sr.keywords || []).some(kw => !macroOnlySet.has(kw) && cl.includes(kw))
+        probe.includes(sr.name) || (sr.keywords || []).some(kw => !macroOnlySet.has(kw) && probe.includes(kw))
       );
       if (hasBroadMacro && strictSubHits.length === 0) {
         excludedMacro.add(r.id);
       } else if (strictSubHits.length > 0 && strictSubHits.length < subs.length) {
         strictSubHits.forEach(sr => excludedSub.add(sr.id));
-      } else if (r.keywords.some(kw => cl.includes(kw))) {
+      } else if (r.keywords.some(kw => probe.includes(kw))) {
         excludedMacro.add(r.id);
       }
     }
@@ -237,8 +264,9 @@ function parseRegionIds(text, allowAllContinent, allowCelestialFallback) {
   if ((/全大陆|大陆任意|各陆地|各地皆|各地常见/.test(s) || allowAllContinent) && !/仅限/.test(s)) {
     return filterExcl(REGIONS.map(r => r.id));
   }
-  const matched = new Set();
-  const matchedTokens = [];
+  const geo=getEffectiveGeo(), legacyIds=effGeoLegacyIds(s);
+  const matched = new Set(legacyIds);
+  const matchedTokens = legacyIds.flatMap(id=>geo.macroTerms[id]||[]);
   for (const r of REGIONS) {
     if (s.includes(r.name)) { matched.add(r.id); matchedTokens.push(r.name); }
     if (s.includes(r.shortName)) { matched.add(r.id); matchedTokens.push(r.shortName); }
@@ -303,8 +331,10 @@ function parseSubRegionIds(explicitSubText, areaText, regionIds) {
   const srcExplicit = String(explicitSubText || '').trim();
   if (srcExplicit) {
     const out = new Set();
+    effGeoLegacySubIds(srcExplicit).forEach(id=>out.add(id));
+    const overlay=effGeoHasOverlay();
     Object.values(SUBREGION_BY_ID).forEach(sr => {
-      if (!allowedReg.size || allowedReg.has(sr.regionId)) {
+      if (overlay || !allowedReg.size || allowedReg.has(sr.regionId)) {
         if (srcExplicit.includes(sr.id) || srcExplicit.includes(sr.name) || (sr.keywords || []).some(kw => srcExplicit.includes(kw))) {
           out.add(sr.id);
         }
@@ -416,7 +446,7 @@ function parseLoreEntries(rawEntries, opts) {
   const byName = {};
 
   for (const raw of list) {
-    if (!raw) continue;
+    if (!raw || loreGeoMetadataOnly(raw)) continue;
     const title = String(raw.comment || raw.name || '').trim();
     const disabled = raw.disable === true || raw.enabled === false;
     const body = stripWorkshopMeta(raw.content || '');
@@ -438,7 +468,7 @@ function parseLoreEntries(rawEntries, opts) {
     const sceneText = extractField(content, ['景象']);
     const summary = explicitSummary || firstSentence(sceneText, 56) || `${name}已降临`;
 
-    const explicitRegions = extractField(content, ['适用大区', '影响大区']);
+    const explicitRegions = extractField(content, ['适用大区', '适用区域', '影响大区']);
     const areaText = explicitRegions || extractField(content, ['常见地带', '显现地带', '出现条件', '触发倾向']);
     const regionIds = parseRegionIds(areaText, /全大陆|大陆任意/.test(areaText), tier === 'celestial');
     const explicitSubRegions = extractField(content, ['适用子区', '专属子区', '精细子区']);
@@ -459,7 +489,19 @@ function parseLoreEntries(rawEntries, opts) {
     const imageUrl = /^https?:\/\/[^\s"'<>]+$/i.test(rawImg) ? rawImg : '';
 
     const rule = mergeAstariaRules({ schemaVersion:1,tier,icon:iconKey,geo:{regionIds,subRegionIds},time:{months,periods},sky:{weatherCondition} },preset,explicit);
+    const effectiveOverlay=effGeoHasOverlay();
+    const authoredGeo=explicit.geo;
+    const hasScope=effectiveOverlay||Boolean(authoredGeo?.subRegionIds?.length||authoredGeo?.excludedRegionIds?.length||authoredGeo?.excludedSubRegionIds?.length);
+    const {incl,excl}=splitAreaClauses(areaText), {excludedMacro,excludedSub}=resolveExcludedSets(excl);
+    const scopedSubs=rule.geo.subRegionIds??(effectiveOverlay?effGeoLegacySubIds(incl.join(' ')):[]);
+    const geoScope=hasScope?effGeoResolveScope({regionIds:rule.geo.regionIds??[],subRegionIds:scopedSubs,
+      excludedRegionIds:authoredGeo?.excludedRegionIds??[...excludedMacro],excludedSubRegionIds:authoredGeo?.excludedSubRegionIds??[...excludedSub]}):null;
+    if(geoScope&&((explicitSubRegions&&!scopedSubs.length&&!Array.isArray(authoredGeo?.subRegionIds))||
+      (explicitRegions&&!rule.geo.regionIds?.length&&!scopedSubs.length&&!excl.length&&!effGeoLegacyIds(explicitRegions).length))){
+      geoScope.restricted=true;geoScope.wholeRegionIds=[];geoScope.unresolved.push(explicitSubRegions);
+    }
     const rec = {
+      ...(geoScope?{geoScope}:{}),
       name,
       title,
       categoryTag,
@@ -473,7 +515,7 @@ function parseLoreEntries(rawEntries, opts) {
       iconKey,
       explicitIcon,
       imageUrl,
-      rule, iconKey:rule.icon, regionIds:rule.geo.regionIds, subRegionIds:rule.geo.subRegionIds,
+      rule, iconKey:rule.icon, regionIds:geoScope?.restricted ? effGeoScopeParents(geoScope) : rule.geo.regionIds, subRegionIds:geoScope?.restricted ? geoScope.subRegionIds : rule.geo.subRegionIds,
       months:rule.time.months, periods:rule.time.periods, weatherCondition:rule.sky.weatherCondition,
       content: body, travelerNote, travelerNoteLabel,
       sourceWorld: raw.world || raw._world || ''
@@ -568,14 +610,14 @@ async function scanActiveWorldbooks(host, onScanReportOrOpts, onRawEntries) {
       books.push({ name: wbName, status: Array.isArray(entries) ? 'read' : 'unexpected_response', entryCount: Array.isArray(entries) ? entries.length : 0 });
       if (Array.isArray(entries)) {
         for (const e of entries) {
-          if (e) allEntries.push(Object.assign({ _world: wbName }, e));
+          if (e) allEntries.push({ ...e, _world: wbName });
         }
       }
     } catch (e) {
       books.push({ name: wbName, status: 'read_failed', error: e?.message });
     }
   }
-  const suppliedCatalog = typeof onRawEntries === 'function' ? onRawEntries(allEntries, scanOpts) : null;
+  const suppliedCatalog = typeof onRawEntries === 'function' ? onRawEntries(allEntries, { ...scanOpts, books }) : null;
   const catalog = suppliedCatalog || parseLoreEntries(allEntries, scanOpts);
   report({
     status: 'completed', books, rawEntryCount: allEntries.length, totalCount: catalog.all.length,
@@ -650,6 +692,7 @@ function findBracketedLoreTerms(text, namesOrCatalog, bracketSpec) {
 }
 
 module.exports = {
+  extractGeoPatchesFromLorebooks, loreGeoMetadataOnly,
   META_SKIP_NAMES,
   MICRO_NAMES,
   SOVEREIGN_NAMES,

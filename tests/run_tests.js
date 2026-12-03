@@ -6747,4 +6747,10 @@ test('E2 ready SDK, one-stop domain registration, dimensions, pool weights and m
   assert.ok(!api.injection.getTokenBreakdown().slots.some(s=>s.id==='extensions'));
 }));
 
+for (const file of ['r25_safety_and_opening_time.test.js', 'm1_m2_effective_geo_landmarks.test.js']) {
+  test(`Independent regression: ${file}`, () => {
+    require('node:child_process').execFileSync(process.execPath, ['--test', path.join(__dirname, file)], { stdio: 'inherit' });
+  });
+}
+
 runAll();

@@ -1,8 +1,11 @@
 const { domainFrozenDto } = require('./domainRegistry');
-const { projectPhysicalTempC, buildBlackboardBase, projectSiteSafety } = require('./envKernel');
+const { resolveSafetySite, projectPhysicalTempC, buildBlackboardBase, projectSiteSafety } = require('./envKernel');
 const { SCRIPT_VERSION, DEFAULT_CDN_REPO, createCdnVersionChecker, loadCdnConfig, saveCdnConfig, fetchAndRunCdnBundle } = require('./cdnUpdater');
 const { evaluatePhenology, computePressureSlots } = require('./phenology');
-const { scanActiveWorldbooks, parseBracketPair } = require('./loreScanner');
+const { scanActiveWorldbooks, parseBracketPair, extractGeoPatchesFromLorebooks, loreGeoMetadataOnly } = require('./loreScanner');
+const { REGION_BY_ID, SUBREGION_BY_ID, resolveLocation } = require('./regions');
+const { getEffectiveGeo, getGeoRevision, applyEffectiveGeoPatches, normalizeGeoPatchPayload, locateNormalizedPoint, getSubRegionShape,
+  getActiveCustomLandmarks, setGeoLandmarkProvider, effGeoLandmarkBinding, effGeoLandmarkRecord, effGeoCleanLandmark, effGeoCanonical, effGeoName, effGeoError, CUSTOM_LANDMARK_KEY } = require('./effectiveGeo');
 const { evaluateCreature } = require('./creatures');
 const { CREATURE_POOL_MODES, buildCreatureBluePrompt } = require('./creaturePool');
 const { CREATURE_JOURNAL_KEY, loadCreatureJournal, replayCreatureJournal, creatureLitKeys } = require('./creatureJournal');
@@ -123,13 +126,17 @@ function createAstariaApi({ version, buildToken, namespaces }) {
       }
     }
   }
-  const api = { version, buildToken,apiVersion:'1.1.0' };
-  for (const [id, methods] of Object.entries({ ...namespaces, store: { ...namespaces.store, subscribe } })) {
-    api[id] = Object.freeze(Object.fromEntries(Object.entries(methods).map(([name, method]) => [name,
-      typeof method !== 'function' ? method : (...args) => {
+  function wrapMethods(methods) {
+    return Object.freeze(Object.fromEntries(Object.entries(methods).map(([name, method]) => [name,
+      typeof method !== 'function' ? (name==='landmarks'&&method?wrapMethods(method):method) : (...args) => {
         const value = method(...args);
+        if(method===getEffectiveGeo||method===getSubRegionShape||name==='resolveSignalOptions')return value;
         return value?.then ? value.then(domainFrozenDto) : domainFrozenDto(value);
       }])));
+  }
+  const api = { version, buildToken,apiVersion:'1.1.0' };
+  for (const [id, methods] of Object.entries({ ...namespaces, store: { ...namespaces.store, subscribe } })) {
+    api[id] = wrapMethods(methods);
   }
   return { api: Object.freeze(api), publish };
 }
@@ -141,6 +148,18 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
   let firstInvalidFloor = null;
   let clearShareOnSync = false;
   let chatRevision = 0;
+  let geoSources=[], geoBooks=new Map(), lastGeoRows=[], geoWarnings=[], pendingGeo=false, lastLandmarkSignature='[]';
+  let localGeo;
+  function normalizeRuntimeLocal(value) {
+    if(value==null)return null;
+    if(Object.hasOwn(value,'enabled')){
+      if(typeof value.enabled!=='boolean')throw effGeoError('INVALID_PATCH','enabled');
+      return {enabled:value.enabled,patch:normalizeGeoPatchPayload(value.patch)};
+    }
+    return {enabled:true,patch:normalizeGeoPatchPayload(value)};
+  }
+  try{localGeo=normalizeRuntimeLocal(prefsStore.getLocalGeoPatch?.());}catch{localGeo=null;}
+  try{applyEffectiveGeoPatches([],localGeo);}catch{localGeo=null;applyEffectiveGeoPatches([]);}
   const { getVersionState, checkVersionUpdates } = createCdnVersionChecker(h, () => STATE.catalog?.worldbookMeta, () => {
     if (!isActive()) return;
     publishApi(['version']);
@@ -360,6 +379,28 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         memo: memoApi
       },
       environment: {
+        getEffectiveGeo, getGeoRevision, locateNormalizedPoint, getSubRegionShape,
+        getLocalGeoPatch:()=>localGeo,
+        setLocalGeoPatch(next) {
+          const revision=chatRevision;
+          return enqueueTurn(async()=>{
+            if(revision!==chatRevision||!isActive())throw effGeoError('STALE_CHAT','geo');
+            const candidate=normalizeRuntimeLocal(next),before=getGeoRevision();
+            if(effGeoCanonical(localGeo)===effGeoCanonical(candidate))return getEffectiveGeo();
+            applyEffectiveGeoPatches(geoSources,candidate);
+            localGeo=candidate;
+            const persisted=prefsStore.setLocalGeoPatch?.(candidate);
+            if(getGeoRevision()!==before){
+              pendingGeo=true;
+              ingestGeoRows(lastGeoRows);
+              await runSyncLatest(false,{skipCodex:true,skipGeoScan:true});
+            }
+            if(revision!==chatRevision||!isActive())throw effGeoError('STALE_CHAT','geo');
+            return persisted?getEffectiveGeo():{...getEffectiveGeo(),persistence:'session-only'};
+          });
+        },
+        listLandmarks, getLandmark, previewLandmark, createLandmark, updateLandmark, removeLandmark, exportLandmarks, importLandmarks,
+        landmarks: {list:listLandmarks,get:getLandmark,preview:previewLandmark,create:createLandmark,update:updateLandmark,remove:removeLandmark,exportJSON:exportLandmarks,importJSON:importLandmarks},
         getCurrentView: () => STATE.lastSnapshot?.environment || null,
         getRegionDetailView(regionId, subRegionId, snapOverride = STATE.lastSnapshot) {
           const row = snapOverride?.regions?.[regionId];
@@ -375,7 +416,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           if (!snapshot) return null;
           const currentRegion = snapshot.regions[opts.regionId] || snapshot.currentRegion;
           const currentSubRegion = currentRegion.subRegions?.find(row => row.id === opts.subRegionId);
-          if (id === 'weather') return evaluateEntryRadar(STATE.catalog.byName[itemId], { ...snapshot, currentRegion });
+          if (id === 'weather') return evaluateEntryRadar(STATE.catalog.byName[itemId], { ...snapshot, currentRegion }, opts);
           if (id === 'creature') {
             const entry = STATE.creature.entries.find(row => row.codexId === itemId);
             const useOverride = opts.regionId || opts.subRegionId;
@@ -412,18 +453,135 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     });
   }
 
+  function ingestGeoRows(raw) {
+    syncManifests(raw.filter(row=>!loreGeoMetadataOnly(row)),{bridgeResult:STATE.bridgeResult});
+    STATE.catalog=domains.getCatalog('weather');
+    STATE.creature.entries=domains.getCatalog('creature').all;
+  }
+  let runtimeLandmarkCache;
+  function listLandmarks({maxMsgId=journalFloor()}={}) {
+    if(!Number.isSafeInteger(maxMsgId)||maxMsgId< -1)throw effGeoError('NO_FLOOR','maxMsgId');
+    return getActiveCustomLandmarks(chatVars,maxMsgId);
+  }
+  // The implicit location resolver should not query variables or rebuild polygons in helper hot paths.
+  setGeoLandmarkProvider(()=>isActive()?runtimeLandmarkCache??[]:[]);
+  function getLandmark(id,opts){return listLandmarks(opts).find(row=>row.id===id)||null;}
+  function cleanBoundLandmark(draft,prior){
+    const clean=effGeoCleanLandmark(draft), bound=effGeoLandmarkBinding(clean);
+    if(bound.bindingStatus==='unresolved'){
+      if(prior?.geoMode==='manual'&&prior.subRegionId===clean.subRegionId&&prior.regionId===clean.regionId)return clean;
+      throw effGeoError('INVALID_BINDING','subRegionId');
+    }
+    if(clean.geoMode==='manual'&&bound.bindingStatus==='valid'&&clean.regionId!=null&&clean.regionId!==bound.regionId)throw effGeoError('INVALID_BINDING','regionId');
+    return {...clean,regionId:bound.regionId,subRegionId:bound.subRegionId};
+  }
+  function previewLandmark(draft){
+    const clean=cleanBoundLandmark(draft), point=effGeoLandmarkBinding(clean);
+    const region=REGION_BY_ID[point.regionId],subRegion=SUBREGION_BY_ID[point.subRegionId];
+    const locationText=`${region.shortName}·${clean.name}`;
+    const loc=resolveLocation(locationText,{customLandmarks:[{...point,id:'lm_0'}]});
+    const site=resolveSafetySite({...loc,regionId:region.id,subRegionId:subRegion.id,explicitSubRegionId:subRegion.id,landmark:{...point,id:'lm_0'}});
+    const {baseEquilibrium,equilibrium,gateMode,maxSize}=site;
+    return {regionId:region.id,subRegionId:subRegion.id,bindingStatus:point.bindingStatus,baseEquilibrium,equilibrium,gateMode,maxSize,locationText};
+  }
+  function validateLandmarkNames(items){
+    if(items.length>64)throw effGeoError('LIMIT','64 landmarks');
+    const seen=new Set();
+    for(const row of items)for(const n of [row.name,...row.aliases].map(effGeoName)){
+      if(seen.has(n))throw effGeoError('NAME_CONFLICT',n);seen.add(n);
+    }
+  }
+  function allocateLandmark(record,row,floor){
+    if(floor<0&&!row.pinnedPermanent)throw effGeoError('NO_FLOOR','create');
+    if(record.seq>=Number.MAX_SAFE_INTEGER)throw effGeoError('LIMIT','landmark sequence');
+    return {...row,id:`lm_${++record.seq}`,createdAtMsgId:row.pinnedPermanent?0:floor};
+  }
+  function mutateLandmarks(change){
+    const revision=chatRevision,floor=journalFloor();
+    return enqueueTurn(async()=>{
+      const check=()=>{if(revision!==chatRevision||floor!==journalFloor()||!isActive())throw effGeoError('STALE_CHAT','landmarks');};
+      check();
+      if(firstInvalidFloor!=null)await runSyncLatest(false,{skipCodex:true});
+      check();
+      let changed=false, result;
+      try{result=chatVars.run(()=>{
+        const record=effGeoLandmarkRecord(varsNow()[CUSTOM_LANDMARK_KEY]), before=effGeoCanonical(record);
+        const value=change(record,floor);
+        if(before!==effGeoCanonical(record)){
+          validateLandmarkNames(record.items);
+          h.insertOrAssignVariables({[CUSTOM_LANDMARK_KEY]:record},{type:'chat'});
+          changed=true;
+        }
+        return value;
+      });}catch(error){if(error.code)throw error;throw effGeoError('WRITE_FAILED',error.message);}
+      if(changed){
+        try{await runSyncLatest(false,{skipCodex:true});}
+        catch(error){
+          // The landmark commit already succeeded. Retain it and report the refresh failure separately.
+          if(revision!==chatRevision||!isActive())throw effGeoError('STALE_CHAT','landmarks');
+          runtimeLandmarkCache=listLandmarks();lastLandmarkSignature=effGeoCanonical(runtimeLandmarkCache);
+          publishApi(['landmarks']);
+          console.warn('[AstariaWeather] landmark refresh failed',error);
+        }
+        check();
+      }
+      return result;
+    });
+  }
+  function createLandmark(draft){return mutateLandmarks((record,floor)=>{
+    const row=allocateLandmark(record,cleanBoundLandmark(draft),floor);record.items.push(row);return effGeoLandmarkBinding(row);
+  });}
+  function updateLandmark(id,partial){return mutateLandmarks((record,floor)=>{
+    const i=record.items.findIndex(r=>r.id===id);if(i<0)throw effGeoError('NOT_FOUND',id);
+    const old=record.items[i],clean=cleanBoundLandmark({...old,...partial},old);
+    if(old.pinnedPermanent&&!clean.pinnedPermanent&&floor<0)throw effGeoError('NO_FLOOR','update');
+    const row={...clean,id:old.id,createdAtMsgId:clean.pinnedPermanent?0:old.pinnedPermanent?floor:old.createdAtMsgId};
+    record.items[i]=row;return effGeoLandmarkBinding(row);
+  });}
+  function removeLandmark(id){return mutateLandmarks(record=>{const i=record.items.findIndex(r=>r.id===id);if(i<0)return false;record.items.splice(i,1);return true;});}
+  function exportLandmarks(){const record=effGeoLandmarkRecord(varsNow()[CUSTOM_LANDMARK_KEY]);return JSON.stringify({...record,items:record.items.filter(r=>r.pinnedPermanent||r.createdAtMsgId<=journalFloor())},null,2);}
+  function importLandmarks(json,{mode='merge'}={}){
+    return mutateLandmarks((record,floor)=>{
+      let data;try{data=JSON.parse(json);}catch{throw effGeoError('BAD_LANDMARK','import JSON');}
+      if(!['merge','replace'].includes(mode)||data?.schema!=='astaria.landmarks.v1'||!Array.isArray(data.items))throw effGeoError('BAD_LANDMARK','import schema');
+      const incoming=data.items.map(r=>cleanBoundLandmark(r));validateLandmarkNames(incoming);
+      let added=0,updated=0,skipped=0;
+      const original=record.items,replacement=mode==='replace'?[]:[...original];
+      for(const item of incoming){
+        const old=original.find(r=>effGeoName(r.name)===effGeoName(item.name));
+        if(old&&effGeoCanonical(cleanBoundLandmark(old,old))===effGeoCanonical(item)){skipped++;if(mode==='replace')replacement.push(old);continue;}
+        if(old&&mode==='merge')throw effGeoError('NAME_CONFLICT',item.name);
+        if(old){
+          if(old.pinnedPermanent&&!item.pinnedPermanent&&floor<0)throw effGeoError('NO_FLOOR','import');
+          replacement.push({...item,id:old.id,createdAtMsgId:item.pinnedPermanent?0:old.pinnedPermanent?floor:old.createdAtMsgId});updated++;
+        }else{replacement.push(allocateLandmark(record,item,floor));added++;}
+      }
+      record.items=replacement;return {added,updated,skipped,total:replacement.length};
+    });
+  }
   async function refreshCatalog(force) {
     const now = Date.now();
     if (!force && STATE.lastScanAt && now - STATE.lastScanAt < 8000) return STATE.catalog;
+    const revision=chatRevision;
     try {
-      let creatureEntries = [];
-      STATE.catalog = await scanActiveWorldbooks(h, { onScanReport: reportWorldbooks, bridgeResult: STATE.bridgeResult }, (rawEntries, scanOpts) => {
-        syncManifests(rawEntries, { bridgeResult: scanOpts.bridgeResult });
-        creatureEntries = domains.getCatalog('creature').all;
-        return domains.getCatalog('weather');
+      const catalog=await scanActiveWorldbooks(h,{onScanReport:details=>{
+        if(isActive()&&revision===chatRevision)reportWorldbooks?.({...details,geoWarnings});
+      },bridgeResult:STATE.bridgeResult},(rawEntries,{books})=>{
+        if(!isActive()||revision!==chatRevision)return STATE.catalog;
+        const bookRows=new Map(books.map(book=>[book.name,book.status==='read'?[]:(geoBooks.get(book.name)||[])]));
+        for(const row of rawEntries)bookRows.get(row._world)?.push(row);
+        const rows=[...bookRows.values()].flat();
+        const {patches,warnings}=extractGeoPatchesFromLorebooks(rows),before=getGeoRevision();
+        try{applyEffectiveGeoPatches(patches,localGeo);geoSources=patches;geoWarnings=[...warnings,...getEffectiveGeo().warnings];}
+        catch(error){geoWarnings=[...warnings,{code:error.code,source:'effective',path:error.path}];}
+        if(before!==getGeoRevision())pendingGeo=true;
+        geoBooks=bookRows;lastGeoRows=rows;
+        ingestGeoRows(rows);
+        return STATE.catalog;
       });
-      STATE.creature.entries = creatureEntries;
-      STATE.lastScanAt = now;
+      if(!isActive()||revision!==chatRevision)return STATE.lastSnapshot;
+      STATE.catalog=catalog;
+      STATE.lastScanAt=now;
     } catch (e) { /* keep previous */ }
     return STATE.catalog;
   }
@@ -451,6 +609,8 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
       seed,
       ...timing,
       worldLocation,
+      customLandmarks: saved ? (saved.location?.landmark&&SUBREGION_BY_ID[saved.location.subRegionId]?[{...saved.location.landmark,regionId:saved.location.regionId,subRegionId:saved.location.subRegionId,aliases:[worldLocation]}]:[]) :
+        listLandmarks({maxMsgId:Number.isSafeInteger(msgId)?msgId:journalFloor()}),
       extension: environmentExtensions,
       statData,
       loreCatalog: STATE.catalog,
@@ -526,7 +686,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     const skipCodex = Boolean(syncOpts?.skipCodex);
     const revision = chatRevision;
     try {
-      await refreshCatalog(Boolean(forceCatalog));
+      if(!syncOpts?.skipGeoScan)await refreshCatalog(Boolean(forceCatalog));
       if (!isActive() || revision !== chatRevision) return STATE.lastSnapshot;
       let nextPhenology;
       let glow;
@@ -541,6 +701,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           // Ordinary refreshes on the same floor are not a regeneration.
           const stamp = message && { id: msgId, hash: hashStr(JSON.stringify([message.swipe_id, message.is_user, message.role, message.message ?? message.mes])) };
           if (stamp && STATE.creatureFloorStamp?.id === msgId && STATE.creatureFloorStamp.hash !== stamp.hash) invalidateCreatureFloor(msgId);
+          if (Number.isSafeInteger(msgId)&&Number.isSafeInteger(STATE.creatureFloorStamp?.id)&&msgId<STATE.creatureFloorStamp.id)invalidateCreatureFloor(msgId+1);
           if (firstInvalidFloor != null) {
             const vars = h.getVariables({ type: 'chat' });
             if (!Array.isArray(vars[CREATURE_JOURNAL_KEY])) {
@@ -638,7 +799,12 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         await refreshCatalog(true);
         if (!isActive() || revision !== chatRevision) return STATE.lastSnapshot;
       }
-      publishApi(['snapshot', 'catalog', 'pool', 'codex', 'memo', 'tokenBudget']);
+      runtimeLandmarkCache=listLandmarks();
+      const lmSignature=effGeoCanonical(runtimeLandmarkCache);
+      const topics=['snapshot','catalog','pool','codex','memo','tokenBudget'];
+      if(pendingGeo){topics.push('geo');pendingGeo=false;}
+      if(lastLandmarkSignature!==lmSignature){topics.push('landmarks');lastLandmarkSignature=lmSignature;}
+      publishApi(topics);
       if (glow !== undefined) {
         if (STATE.memoBookCtrl) STATE.memoBookCtrl.setPurpleGlow(glow);
         else STATE.pendingPurpleGlow = glow;
@@ -899,7 +1065,15 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
 
   return { astariaApi, publishApi, computeForMessage, journalFloor, syncLatest, invalidateCreatureFloor, changeCreatureJournal,
     operations,
-    changeChat() { chatRevision++; firstInvalidFloor = null; clearShareOnSync = false; },
+    changeChat() {
+      chatRevision++;firstInvalidFloor=null;clearShareOnSync=false;
+      geoSources=[];geoBooks.clear();lastGeoRows=[];geoWarnings=[];lastLandmarkSignature='[]';runtimeLandmarkCache=undefined;
+      const before=getGeoRevision();applyEffectiveGeoPatches([],localGeo);pendingGeo=before!==getGeoRevision();
+      STATE.lastScanAt=0;STATE.lastSnapshot=null;STATE.creatureFloorStamp=null;ingestGeoRows([]);
+      const topics=pendingGeo?['geo','landmarks','snapshot','catalog']:['landmarks','snapshot','catalog'];
+      pendingGeo=false;publishApi(topics);
+    },
+    releaseGeo(){chatRevision++;geoBooks.clear();geoSources=[];lastGeoRows=[];setGeoLandmarkProvider(null);applyEffectiveGeoPatches([]);},
     clearShareNextSync() { clearShareOnSync = true; } };
 }
 

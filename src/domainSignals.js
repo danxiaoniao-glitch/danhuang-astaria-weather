@@ -6,14 +6,42 @@ const DOMAIN_SIGNAL_REGISTRY = Object.create(null);
 const domainSignalSpecs = new Map();
 const domainSignalKinds = ['range', 'enum-multi', 'flags', 'tag-match', 'keyword-any'];
 
+const { getGeoRevision, effGeoResolveScope, effGeoMatchesScope, getEffectiveGeo } = require('./effectiveGeo');
+let domainGeoOptionsRev = -1;
+const domainGeoOptions = new Map(), domainTypedOptions = new WeakMap();
+function refreshGeoSignalOptions() { domainGeoOptionsRev=-1; domainGeoOptions.clear(); }
+function domainReadGeoOptions(id) {
+  const revision=getGeoRevision();
+  if(revision!==domainGeoOptionsRev){refreshGeoSignalOptions();domainGeoOptionsRev=revision;}
+  if(!domainGeoOptions.has(id)){
+    const tuples=id==='geo.regions'?REGIONS.map(r=>[r.id,r.shortName]):REGIONS.flatMap(r=>r.subRegions.map(s=>[s.id,s.name,r.id]));
+    domainGeoOptions.set(id,Object.freeze(tuples.map(row=>Object.freeze(row))));
+  }
+  return domainGeoOptions.get(id);
+}
+const DOMAIN_EMPTY_OPTIONS = Object.freeze([]);
+function resolveSignalOptions(sigOrKey) {
+  const spec=getDomainSignal(typeof sigOrKey==='string'?sigOrKey:sigOrKey?.id), options=spec?.options;
+  if(!options)return DOMAIN_EMPTY_OPTIONS;
+  if(!domainTypedOptions.has(options)){
+    const geo=spec.id==='geo.subRegions'?getEffectiveGeo():null;
+    domainTypedOptions.set(options,Object.freeze(options.map(([value,label,regionId])=>{
+      const group=geo?.regionById[regionId]?.shortName;
+      return Object.freeze(group?{value,label:`${group} · ${label}`,group,regionId,searchText:[value,label,group,...geo.subRegionById[value].keywords].join(' ')}:{value,label});
+    })));
+  }
+  return domainTypedOptions.get(options);
+}
 function registerSignal(spec) {
   if (typeof spec?.id !== 'string' || !/^[\w-]+(?:\.[\w-]+)+$/.test(spec.id) || !domainSignalKinds.includes(spec.kind) || typeof spec.read !== 'function') {
     throw new TypeError('Invalid domain signal');
   }
   if (domainSignalSpecs.has(spec.id)) throw new Error(`Duplicate domain signal: ${spec.id}`);
-  const value = Object.freeze({ ...spec, stage: spec.stage ?? 'runtime',
+  const value = { ...spec, stage: spec.stage ?? 'runtime',
     ...(spec.options ? { options: Object.freeze(spec.options.map(option => Object.freeze([...option]))) } : {}),
-    ...(spec.dependsOnDomains ? { dependsOnDomains: Object.freeze([...spec.dependsOnDomains]) } : {}) });
+    ...(spec.dependsOnDomains ? { dependsOnDomains: Object.freeze([...spec.dependsOnDomains]) } : {}) };
+  if(spec.geoOptions)Object.defineProperty(value,'options',{enumerable:true,get:()=>domainReadGeoOptions(spec.id)});
+  Object.freeze(value);
   domainSignalSpecs.set(value.id, value);
   Object.defineProperty(DOMAIN_SIGNAL_REGISTRY, value.id, { configurable: true, enumerable: true, get: () => value });
   return () => {
@@ -117,8 +145,8 @@ for (const [key,label] of Object.entries(domainSignalSlotLabels)) domainSignalRa
   const slot = domainSignalPhenology(ctx)?.slots?.[key];
   return typeof slot === 'number' ? slot : slot?.value ?? ctx.blackboard?.base?.pressure?.[key];
 });
-domainSignalDiscrete('geo.regions','适用大区','enum-multi',REGIONS.map(r => [r.id,r.shortName]),ctx => domainSignalEnv(ctx).location?.regionId);
-domainSignalDiscrete('geo.subRegions','专属子区','enum-multi',REGIONS.flatMap(r => r.subRegions.map(s => [s.id,s.name,r.id])),ctx => domainSignalEnv(ctx).location?.subRegionId);
+registerSignal({id:'geo.regions',label:'适用大区',kind:'enum-multi',geoOptions:true,read:ctx=>domainSignalEnv(ctx).location?.regionId});
+registerSignal({id:'geo.subRegions',label:'专属子区',kind:'enum-multi',geoOptions:true,read:ctx=>domainSignalEnv(ctx).location?.subRegionId});
 domainSignalDiscrete('geo.siteTags','场所标签','flags',Object.entries(domainSignalSiteLabels),domainSignalSiteTags);
 domainSignalDiscrete('geo.gateMode','聚落安全分档','enum-multi',[['wild','荒野'],['city','城邦人居'],['sanctuary','结界庇护']],ctx => domainSignalEnv(ctx).ecology?.gateMode);
 domainSignalDiscrete('time.seasons','四季倾向','enum-multi',[...new Set(SEASONS)].map((s,i) => [i,s]),ctx => {
@@ -157,10 +185,11 @@ function normalizeCustomRule(rawRule) {
   const aliases = { temp:'temperature', moist:'moisture', magic:'mana' };
   const ranges = Object.fromEntries(Object.entries(domainSignalRecord(raw.axes)).map(([k,v]) => [`axis.${Object.hasOwn(aliases,k) ? aliases[k] : k}`,v]));
   const upstream = Object.fromEntries(Object.entries(domainSignalRecord(raw.upstream)).map(([k,v]) => [k.includes('.') ? k : k === 'chatKeywords' ? 'context.chatKeywords' : `upstream.${k}`,v]));
-  const { axes, ...rest } = raw;
+  const { axes, signals, ...rest } = raw;
+  const legacySub=domainSignalRecord(signals)['geo.subRegions'];
   const weight = (typeof raw.weight === 'number' || typeof raw.weight === 'string') ? Number(raw.weight) : NaN;
   return { ...rest, weight: Number.isFinite(weight) && weight > 0 ? weight : 1,
-    ranges: { ...ranges, ...domainSignalRecord(raw.ranges) }, in: { ...domainSignalRecord(raw.in) }, flags: { ...domainSignalRecord(raw.flags) }, upstream };
+    ranges: { ...ranges, ...domainSignalRecord(raw.ranges) }, in: { ...(Array.isArray(legacySub)?{'geo.subRegions':legacySub}:{}), ...domainSignalRecord(raw.in) }, flags: { ...domainSignalRecord(raw.flags) }, upstream };
 }
 
 function evaluateCustomDomainRule(rawRule, ctx = {}, { onMissingSignal = 'ignore' } = {}) {
@@ -173,7 +202,10 @@ function evaluateCustomDomainRule(rawRule, ctx = {}, { onMissingSignal = 'ignore
       const numeric = group === 'ranges' || spec?.kind === 'range';
       const missing = !spec || value == null || (numeric && !Number.isFinite(value));
       let matched;
-      if (missing) matched = onMissingSignal === 'ignore';
+      if (group==='in' && (id==='geo.regions'||id==='geo.subRegions') && domainSignalEnv(ctx).location?.regionId) {
+        const loc=domainSignalEnv(ctx).location, choices=domainSignalArray(expected);
+        matched=effGeoMatchesScope(effGeoResolveScope(id==='geo.regions'?{regionIds:choices}:{subRegionIds:choices}),loc.regionId,loc.geoScopeSubRegionId===null?null:loc.subRegionId);
+      } else if (missing) matched = onMissingSignal === 'ignore';
       else if (numeric) {
         const [min,max] = Array.isArray(expected) ? expected : [expected.min,expected.max];
         matched = value >= (min ?? -Infinity) && value <= (max ?? Infinity) && (min != null || max != null);
@@ -192,4 +224,4 @@ function evaluateCustomDomainRule(rawRule, ctx = {}, { onMissingSignal = 'ignore
 }
 
 module.exports = { DOMAIN_SIGNAL_REGISTRY, DOMAIN_SIGNAL_PRESETS, listDomainSignals, getDomainSignal, registerSignal,
-  readSignalValue, normalizeCustomRule, evaluateCustomDomainRule };
+  readSignalValue, normalizeCustomRule, evaluateCustomDomainRule, refreshGeoSignalOptions, resolveSignalOptions };

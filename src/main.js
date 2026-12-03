@@ -141,6 +141,7 @@ function bootAstariaWeather(host) {
 
   TOP.__astariaWeatherTeardown = () => {
     unsubscribePrefs();
+    if (TOP.__astariaActiveToken === instanceToken) backend.releaseGeo();
     if (TOP.AstariaWeather?.api === astariaApi) delete TOP.AstariaWeather.api;
     if (TOP.__astariaActiveToken === instanceToken) TOP.__astariaActiveToken = null;
     try {

@@ -177,10 +177,12 @@ const fraction = value => clampPhenology(value, 0, 1);
 const mod = (value, size) => ((value % size) + size) % size;
 const slotSeason = slot => Math.floor(mod(Math.floor(slot / SLOTS_PER_DAY), DAYS_PER_SEASON * 4) / DAYS_PER_SEASON);
 
+const { effGeoRegionForSite } = require('./effectiveGeo');
 function readSite(snapshot) {
   const view = environmentOf(snapshot);
   const location = view.location || {};
-  const { region, subRegion, tags } = readPhenologySiteTags(location);
+  const { region:parent, subRegion, tags } = readPhenologySiteTags(location);
+  const region=effGeoRegionForSite(parent,subRegion);
   const time = view.time || {};
   const season = environmentSeasonIndex(time);
   const dayInSeason = time.month >= 1 && time.month <= 12
@@ -209,8 +211,10 @@ function estimateSlot(site, slot, normal) {
   const baseTime = site.view.time || {};
   if (site.region?.id && Number.isSafeInteger(baseTime.totalDays)) {
     const dt = dateFromTotalSlots(baseTime, slot);
-    const axes = simulateRegionAxes(site.seed, site.region, baseTime, slot, { subRegionId: site.subRegion?.id });
-    const weather = pickBaseWeather(site.seed, site.region, dt, axes, { whiteNight: Boolean(site.subRegion?.whiteNightPossible) });
+    const modified=site.subRegion?.climateTypeOverride!=null||site.subRegion?.fiveDayRainRule!=null||site.subRegion?.whiteNightOverride!=null;
+    const seed=modified?`${site.seed}|${site.subRegion.id}`:site.seed;
+    const axes = simulateRegionAxes(seed,site.region,baseTime,slot,{subRegionId:site.subRegion?.id,...(modified?{axisBias:site.subRegion.axisDelta,worldSeed:site.seed}:{})});
+    const weather = pickBaseWeather(seed,site.region,dt,axes,{whiteNight:site.subRegion?.whiteNightOverride??Boolean(site.subRegion?.whiteNightPossible)});
     const temperature = clampAxis100(axes.effectiveTemp), moisture = clampAxis100(axes.effectiveMoist), mana = clampAxis100(axes.effectiveMagic);
     const intensity = clampAxis100(0.7 * Math.abs(temperature - 50) + 0.4 * Math.abs(moisture - 50));
     const dayOfMonth = dt.canonicalDay || (mod(Math.floor(slot / SLOTS_PER_DAY), 30) + 1);

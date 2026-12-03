@@ -134,7 +134,16 @@ function bridgeTimeLine(snapshot, formatted, normalLabel) {
     mode==='opening'?`依开场指定时间：${formatted}`:`${normalLabel}${formatted}`;
 }
 
+const { EFF_GEO_KINDS } = require('./effectiveGeo');
+function formatCurrentLandmarkNote(location) {
+  const item=location?.landmark;
+  if(!item||item.pinToPrompt===false||!item.notes?.trim()||!Object.hasOwn(EFF_GEO_KINDS,item.kind))return '';
+  const prefix=`[当前驻点] ${item.name}（${EFF_GEO_KINDS[item.kind][0]}｜`;
+  const notes=[...item.notes.trim()].slice(0,Math.max(1,44-[...prefix].length)).join('');
+  return `${prefix}${notes}）`;
+}
 function buildPureChassisPrompt(snapshot, phenologyInput) {
+  const landmarkLine=formatCurrentLandmarkNote(snapshot.location);
   const env = environmentOf(snapshot);
   const t = snapshot.time || env.time || {};
   const loc = env.location || snapshot.location || {};
@@ -153,7 +162,7 @@ function buildPureChassisPrompt(snapshot, phenologyInput) {
   const phenologyMonitorLine = formatPureChassisPhenologyLine(phenology, loc);
   const provisional=bridgeTimeMode(snapshot)==='provisional';
   const date=bridgeTimeLine(snapshot,`${t.era || '当前'}纪元${t.year || ''}年${t.month || ''}月${t.day || ''}日，${t.periodLabel || ''}`,'时空：');
-  return `<weather_current>\n[纯底盘留白模式] ${date}；地点：${reg.name || '所在大区'}${sub.name ? ` · ${sub.name}` : ''}。\n${provisional?'参考':''}底色：${weather.label || '基础天色'}，${reg.tempLabel || '冷暖适中'}，${reg.moistLabel || '湿风平缓'}，${sky}。\n环境感官：${security}，${pulse}，${intensity >= 70 ? '风暴烈势' : intensity >= 40 ? '气候起伏' : '气候平缓'}；${trend}。\n${phenologyMonitorLine}\n[纯底盘留白模式] 仅提供${provisional?'参考':'客观'}时令、天色与物候蓄压监测底色；蓄压读数仅表水土气候演化倾向而非既定剧情事件，未知异变、特殊遭遇与生态反应均由当前剧情自由推演，严禁强行套用外部世界书或图鉴固定词条。\n</weather_current>`;
+  return `<weather_current>\n[纯底盘留白模式] ${date}；地点：${reg.name || '所在大区'}${sub.name ? ` · ${sub.name}` : ''}。\n${provisional?'参考':''}底色：${weather.label || '基础天色'}，${reg.tempLabel || '冷暖适中'}，${reg.moistLabel || '湿风平缓'}，${sky}。\n${landmarkLine ? `${landmarkLine}\n` : ''}环境感官：${security}，${pulse}，${intensity >= 70 ? '风暴烈势' : intensity >= 40 ? '气候起伏' : '气候平缓'}；${trend}。\n${phenologyMonitorLine}\n[纯底盘留白模式] 仅提供${provisional?'参考':'客观'}时令、天色与物候蓄压监测底色；蓄压读数仅表水土气候演化倾向而非既定剧情事件，未知异变、特殊遭遇与生态反应均由当前剧情自由推演，严禁强行套用外部世界书或图鉴固定词条。\n</weather_current>`;
 }
 
 function loadSubRegionBrief(host) {
@@ -293,6 +302,8 @@ function buildPromptResult(snapshot, extraOpts) {
     const overrideNote = reg.base && reg.base.overriddenFrom ? `(突发覆写,原预报:${reg.base.overriddenFrom})` : '';
     lines.push(`天色:${reg.base.label}${overrideNote} | 体感:${reg.tempLabel} | 湿风:${reg.moistLabel}`);
   }
+  const landmarkLine=formatCurrentLandmarkNote(loc);
+  if(landmarkLine)lines.push(landmarkLine);
   if (reg.narrativeSync && reg.narrativeSync.rawText) {
     lines.push(`正文/${reg.narrativeSync.source}同步: 已捕获「${reg.narrativeSync.rawText}」，实况已覆写。`);
   }
@@ -537,6 +548,8 @@ function buildCompactSnapshot(snapshot) {
       regionId: snapshot.location.regionId,
       regionName: snapshot.location.region.name,
       subRegionId: snapshot.location.subRegionId || '',
+      ...(snapshot.location.explicitSubRegionId?{explicitSubRegionId:snapshot.location.explicitSubRegionId}:{}),
+      ...(snapshot.location.landmark?{landmark:snapshot.location.landmark,isCustomSettlement:snapshot.location.isCustomSettlement}:{}),
       sanctuary: snapshot.location.sanctuary ? {
         name: snapshot.location.sanctuary.name,
         desc: snapshot.location.sanctuary.desc
@@ -2136,6 +2149,7 @@ function clearMemoShare(host) {
 }
 
 module.exports = {
+  formatCurrentLandmarkNote,
   STORY_YIELD_RULE, readRecentSignalChat,
   VAR_STATE,
   VAR_HISTORY,

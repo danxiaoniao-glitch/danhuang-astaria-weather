@@ -6,10 +6,15 @@ const {
   parseStudioYamlFields,
   renderStudioExportedJsonBlock,
   renderStudioWorldbookSection,
-  bindStudioWorldbookEvents
+  bindStudioWorldbookEvents,
+  resolveStudioRegionOptions,
+  resolveStudioSubRegionOptions,
+  normalizeStudioSubRegionIds,
+  resolveSubRegionNamesList
 } = require('./studioShared');
 const { REGIONS } = require('../../regions');
 const { CREATURE_RARITIES, normalizeCreatureRarity } = require('../../creatures');
+const { readAstariaRuleBlock } = require('../../weatherRuleEngine');
 
 const CREATURE_STUDIO_CATEGORIES = [
   '自然魔物',
@@ -62,6 +67,9 @@ function createCreatureStudioPlugin(deps) {
       sizeClass: 'medium',
       imageUrl: '',
       regionIds: [],
+      subRegionIds: [],
+      inferredSubRegionHint: '',
+      _preservedRuleBase: {},
       terrains: ['森林'],
       schedule: '全天',
       safetyMin: 25,
@@ -88,17 +96,24 @@ function createCreatureStudioPlugin(deps) {
   function ensureDraft() {
     const UI = getUI();
     if (!UI.devCreatureForm) UI.devCreatureForm = createDefaultCreatureForm(UI.devForm);
+    if (!Array.isArray(UI.devCreatureForm.subRegionIds)) UI.devCreatureForm.subRegionIds = [];
+    if (!UI.devCreatureForm._preservedRuleBase || typeof UI.devCreatureForm._preservedRuleBase !== 'object') {
+      UI.devCreatureForm._preservedRuleBase = {};
+    }
     return UI.devCreatureForm;
   }
 
   function buildPayload(cf, forEval) {
+    const opts = typeof getOpts === 'function' ? getOpts() : null;
     const cleanName = String(cf.name || '').trim() || (forEval ? '示例魔物' : '');
     const regionNames = (cf.regionIds || [])
       .map(id => REGIONS.find(r => r.id === id))
       .filter(Boolean)
       .map(r => r.shortName);
+    const subNames = resolveSubRegionNamesList(cf.subRegionIds || [], opts);
     const autoHabitatParts = [
       regionNames.length ? regionNames.join('、') : '',
+      subNames.length ? subNames.join('、') : '',
       (cf.terrains || []).length ? cf.terrains.join('、') : ''
     ].filter(Boolean);
     const habitatText = String(cf.fields['栖息地'] || '').trim() || autoHabitatParts.join('的') || '全大陆荒野';
@@ -140,6 +155,26 @@ function createCreatureStudioPlugin(deps) {
       intensity: [studioClampNum(cf.intensityMin, 0, 100, 0), studioClampNum(cf.intensityMax, 0, 100, 100)]
     };
 
+    const preserved = (cf._preservedRuleBase && typeof cf._preservedRuleBase === 'object') ? cf._preservedRuleBase : {};
+    const rule = Object.assign({}, preserved, {
+      sizeClass: cf.sizeClass || 'medium',
+      preferences: prefs,
+      ecologicalProfile: Object.assign({}, (preserved.ecologicalProfile && typeof preserved.ecologicalProfile === 'object') ? preserved.ecologicalProfile : {}, { preferences: prefs })
+    });
+    if (Array.isArray(cf.regionIds) && cf.regionIds.length > 0) {
+      rule.regionIds = cf.regionIds.slice();
+    } else {
+      delete rule.regionIds;
+    }
+    const normSubIds = normalizeStudioSubRegionIds(cf.subRegionIds || [], opts);
+    if (normSubIds.length > 0) {
+      rule.subRegionIds = normSubIds;
+    } else if (Array.isArray(preserved.subRegionIds) && preserved.subRegionIds.length > 0) {
+      rule.subRegionIds = [];
+    } else {
+      delete rule.subRegionIds;
+    }
+
     return {
       bookMode: cf.bookMode,
       targetBook: cf.targetBook,
@@ -148,11 +183,7 @@ function createCreatureStudioPlugin(deps) {
       name: cleanName,
       comment: `[DLC][魔物][${cleanName || '未命名魔物'}]`,
       content: lines.join('\n'),
-      rule: {
-        sizeClass: cf.sizeClass || 'medium',
-        preferences: prefs,
-        ecologicalProfile: { preferences: prefs }
-      }
+      rule
     };
   }
 
@@ -182,10 +213,33 @@ function createCreatureStudioPlugin(deps) {
       cf.rarity = '偶见';
     }
     if (entry.sizeClass) cf.sizeClass = entry.sizeClass;
-    if (entry.imageUrl || fd['图鉴配图']) cf.imageUrl = entry.imageUrl || fd['图鉴配图'] || '';
-    if (entry.geography && Array.isArray(entry.geography.regionIds) && entry.geography.regionIds.length) {
+    cf.imageUrl = entry.imageUrl || fd['图鉴配图'] || '';
+    const rawBody = entry.body || entry.content || (entry.rawEntry && entry.rawEntry.content) || '';
+    const explicitRule = (entry.rule && typeof entry.rule === 'object')
+      ? entry.rule
+      : (readAstariaRuleBlock(rawBody, 'creature-rules') || {});
+    cf._preservedRuleBase = Object.assign({}, explicitRule);
+
+    if (Array.isArray(explicitRule.regionIds)) {
+      cf.regionIds = explicitRule.regionIds.slice();
+    } else if (entry.geography && Array.isArray(entry.geography.regionIds) && entry.geography.regionIds.length) {
       cf.regionIds = entry.geography.regionIds.slice();
+    } else {
+      cf.regionIds = [];
     }
+
+    // Only explicit rule.subRegionIds becomes a hard gate in the draft; inferred habitat landmarks stay a hint!
+    if (Array.isArray(explicitRule.subRegionIds)) {
+      cf.subRegionIds = explicitRule.subRegionIds.slice();
+    } else {
+      cf.subRegionIds = [];
+    }
+    const inferredLandmarks = Array.isArray(entry.habitatLandmarks)
+      ? entry.habitatLandmarks.map(x => x && x.name).filter(Boolean)
+      : (entry.geography && Array.isArray(entry.geography.subRegionIds)
+        ? resolveSubRegionNamesList(entry.geography.subRegionIds, typeof getOpts === 'function' ? getOpts() : null)
+        : []);
+    cf.inferredSubRegionHint = inferredLandmarks.length ? [...new Set(inferredLandmarks)].join('、') : '';
     if (Array.isArray(entry.fragments) && entry.fragments.length) {
       const abFromFrags = [];
       const drFromFrags = [];
@@ -223,72 +277,85 @@ function createCreatureStudioPlugin(deps) {
     return cf;
   }
 
-  const CREATURE_SCHEMA = [
-    {
-      type: 'grid',
-      columns: '1.1fr 1fr 0.9fr',
-      fields: [
-        { key: 'name', type: 'text', label: '魔物真名', placeholder: '如：霜冠林枭', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-c-inp="name"' },
-        { key: 'category', type: 'select', label: '生物分类', options: CREATURE_STUDIO_CATEGORIES, rowClass: 'aw-dev-row', controlClass: 'aw-dev-sel', extraAttrs: 'data-aw-dev-c-sel="category"' },
-        { key: 'lifeLevel', type: 'select', label: '生命层级', options: CREATURE_STUDIO_LIFE_LEVELS, rowClass: 'aw-dev-row', controlClass: 'aw-dev-sel', extraAttrs: 'data-aw-dev-c-sel="lifeLevel"' }
-      ]
-    },
-    {
-      type: 'grid',
-      columns: '0.8fr 1.2fr 0.8fr',
-      fields: [
-        { key: 'rarity', type: 'select', label: '生态频度', options: CREATURE_STUDIO_RARITIES, rowClass: 'aw-dev-row', controlClass: 'aw-dev-sel', extraAttrs: 'data-aw-dev-c-sel="rarity"' },
-        { key: 'sizeClass', type: 'select', label: '体型分档', options: CREATURE_STUDIO_SIZE_CLASSES, rowClass: 'aw-dev-row', controlClass: 'aw-dev-sel', extraAttrs: 'data-aw-dev-c-sel="sizeClass"' },
-        { key: 'schedule', type: 'select', label: '作息偏好', options: ['全天', '昼行', '夜行'], rowClass: 'aw-dev-row', controlClass: 'aw-dev-sel', extraAttrs: 'data-aw-dev-c-sel="schedule"' }
-      ]
-    },
-    { key: 'imageUrl', type: 'text', label: '图鉴配图外链（http/https 直链）', placeholder: 'https://i.ibb.co/...', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-c-inp="imageUrl"' },
-    { key: 'regionIds', type: 'multiselect', label: '栖息大区（多选）', options: REGIONS.map(r => [r.id, r.shortName]), rowClass: 'aw-dev-row', chipAttr: 'data-aw-dev-c-region' },
-    { key: 'terrains', type: 'multiselect', label: '栖息地貌（多选）', options: CREATURE_STUDIO_TERRAINS, rowClass: 'aw-dev-row', chipAttr: 'data-aw-dev-c-terrain' },
-    {
-      type: 'rule-box',
-      summary: '⚙ 生态三轴偏好（写入 <%# astaria-creature-rules:v1 %>）',
-      bodyClass: 'aw-dev-range-grid',
-      fields: [
-        { type: 'slider-range', key: 'c_safety', label: '生境安全', minKey: 'safetyMin', maxKey: 'safetyMax', min: 0, max: 100, minAttrs: 'data-aw-dev-c-rule-min="safety"', maxAttrs: 'data-aw-dev-c-rule-max="safety"' },
-        { type: 'slider-range', key: 'c_mana', label: '魔力浓度', minKey: 'manaMin', maxKey: 'manaMax', min: 0, max: 100, minAttrs: 'data-aw-dev-c-rule-min="mana"', maxAttrs: 'data-aw-dev-c-rule-max="mana"' },
-        { type: 'slider-range', key: 'c_intensity', label: '气候剧烈', minKey: 'intensityMin', maxKey: 'intensityMax', min: 0, max: 100, minAttrs: 'data-aw-dev-c-rule-min="intensity"', maxAttrs: 'data-aw-dev-c-rule-max="intensity"' }
-      ]
-    },
-    ...CREATURE_STUDIO_TEXT_KEYS.map(k => ({
-      key: `fields.${k}`,
-      type: 'textarea',
-      label: k,
-      rowClass: 'aw-dev-row',
-      controlClass: 'aw-dev-ta',
-      controlStyle: 'min-height:38px',
-      extraAttrs: `data-aw-dev-c-ta="${esc(k)}"`
-    })),
-    {
-      type: 'kv-list',
-      key: 'abilities',
-      label: '能力列表（自动对应 ability_0..N）',
-      addLabel: '+ 新增能力',
-      addAttrs: 'data-aw-dev-c-add-ability="1"',
-      namePlaceholder: '能力名',
-      descPlaceholder: '能力效果描写',
-      nameAttrPrefix: 'data-aw-dev-c-ab-name',
-      descAttrPrefix: 'data-aw-dev-c-ab-desc',
-      delAttrPrefix: 'data-aw-dev-c-del-ability'
-    },
-    {
-      type: 'kv-list',
-      key: 'drops',
-      label: '材料价值（自动对应 drop_0..N）',
-      addLabel: '+ 新增材料',
-      addAttrs: 'data-aw-dev-c-add-drop="1"',
-      namePlaceholder: '材料名',
-      descPlaceholder: '用途/价值描写',
-      nameAttrPrefix: 'data-aw-dev-c-dr-name',
-      descAttrPrefix: 'data-aw-dev-c-dr-desc',
-      delAttrPrefix: 'data-aw-dev-c-del-drop'
-    }
-  ];
+  function buildCreatureSchema(cf) {
+    const opts = typeof getOpts === 'function' ? getOpts() : null;
+    return [
+      {
+        type: 'grid',
+        columns: '1.1fr 1fr 0.9fr',
+        fields: [
+          { key: 'name', type: 'text', label: '魔物真名', placeholder: '如：霜冠林枭', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-c-inp="name"' },
+          { key: 'category', type: 'select', label: '生物分类', options: CREATURE_STUDIO_CATEGORIES, rowClass: 'aw-dev-row', controlClass: 'aw-dev-sel', extraAttrs: 'data-aw-dev-c-sel="category"' },
+          { key: 'lifeLevel', type: 'select', label: '生命层级', options: CREATURE_STUDIO_LIFE_LEVELS, rowClass: 'aw-dev-row', controlClass: 'aw-dev-sel', extraAttrs: 'data-aw-dev-c-sel="lifeLevel"' }
+        ]
+      },
+      {
+        type: 'grid',
+        columns: '0.8fr 1.2fr 0.8fr',
+        fields: [
+          { key: 'rarity', type: 'select', label: '生态频度', options: CREATURE_STUDIO_RARITIES, rowClass: 'aw-dev-row', controlClass: 'aw-dev-sel', extraAttrs: 'data-aw-dev-c-sel="rarity"' },
+          { key: 'sizeClass', type: 'select', label: '体型分档', options: CREATURE_STUDIO_SIZE_CLASSES, rowClass: 'aw-dev-row', controlClass: 'aw-dev-sel', extraAttrs: 'data-aw-dev-c-sel="sizeClass"' },
+          { key: 'schedule', type: 'select', label: '作息偏好', options: ['全天', '昼行', '夜行'], rowClass: 'aw-dev-row', controlClass: 'aw-dev-sel', extraAttrs: 'data-aw-dev-c-sel="schedule"' }
+        ]
+      },
+      { key: 'imageUrl', type: 'text', label: '图鉴配图外链（http/https 直链）', placeholder: 'https://i.ibb.co/...', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-c-inp="imageUrl"' },
+      { key: 'regionIds', type: 'multiselect', label: '栖息大区（多选）', options: resolveStudioRegionOptions(opts), rowClass: 'aw-dev-row', chipAttr: 'data-aw-dev-c-region' },
+      {
+        key: 'subRegionIds',
+        type: 'multiselect',
+        enhancedGroupSearch: true,
+        label: '精细栖息子区限定（可选硬门控，留空按栖息地自然语言与大区匹配）',
+        hint: cf && cf.inferredSubRegionHint ? `原书文本推断亲和地标（未勾选时不作硬门控）：${cf.inferredSubRegionHint}` : '',
+        options: resolveStudioSubRegionOptions(opts),
+        rowClass: 'aw-dev-row',
+        chipAttr: 'data-aw-dev-c-subreg'
+      },
+      { key: 'terrains', type: 'multiselect', label: '栖息地貌（多选）', options: CREATURE_STUDIO_TERRAINS, rowClass: 'aw-dev-row', chipAttr: 'data-aw-dev-c-terrain' },
+      {
+        type: 'rule-box',
+        summary: '⚙ 生态三轴偏好（写入 <%# astaria-creature-rules:v1 %>）',
+        bodyClass: 'aw-dev-range-grid',
+        fields: [
+          { type: 'slider-range', key: 'c_safety', label: '生境安全', minKey: 'safetyMin', maxKey: 'safetyMax', min: 0, max: 100, minAttrs: 'data-aw-dev-c-rule-min="safety"', maxAttrs: 'data-aw-dev-c-rule-max="safety"' },
+          { type: 'slider-range', key: 'c_mana', label: '魔力浓度', minKey: 'manaMin', maxKey: 'manaMax', min: 0, max: 100, minAttrs: 'data-aw-dev-c-rule-min="mana"', maxAttrs: 'data-aw-dev-c-rule-max="mana"' },
+          { type: 'slider-range', key: 'c_intensity', label: '气候剧烈', minKey: 'intensityMin', maxKey: 'intensityMax', min: 0, max: 100, minAttrs: 'data-aw-dev-c-rule-min="intensity"', maxAttrs: 'data-aw-dev-c-rule-max="intensity"' }
+        ]
+      },
+      ...CREATURE_STUDIO_TEXT_KEYS.map(k => ({
+        key: `fields.${k}`,
+        type: 'textarea',
+        label: k,
+        rowClass: 'aw-dev-row',
+        controlClass: 'aw-dev-ta',
+        controlStyle: 'min-height:38px',
+        extraAttrs: `data-aw-dev-c-ta="${esc(k)}"`
+      })),
+      {
+        type: 'kv-list',
+        key: 'abilities',
+        label: '能力列表（自动对应 ability_0..N）',
+        addLabel: '+ 新增能力',
+        addAttrs: 'data-aw-dev-c-add-ability="1"',
+        namePlaceholder: '能力名',
+        descPlaceholder: '能力效果描写',
+        nameAttrPrefix: 'data-aw-dev-c-ab-name',
+        descAttrPrefix: 'data-aw-dev-c-ab-desc',
+        delAttrPrefix: 'data-aw-dev-c-del-ability'
+      },
+      {
+        type: 'kv-list',
+        key: 'drops',
+        label: '材料价值（自动对应 drop_0..N）',
+        addLabel: '+ 新增材料',
+        addAttrs: 'data-aw-dev-c-add-drop="1"',
+        namePlaceholder: '材料名',
+        descPlaceholder: '用途/价值描写',
+        nameAttrPrefix: 'data-aw-dev-c-dr-name',
+        descAttrPrefix: 'data-aw-dev-c-dr-desc',
+        delAttrPrefix: 'data-aw-dev-c-del-drop'
+      }
+    ];
+  }
 
   function renderPreview(previewEl, form) {
     const cf = form || ensureDraft();
@@ -388,8 +455,9 @@ function createCreatureStudioPlugin(deps) {
     const opts = getOpts();
     const cf = ensureDraft();
     if (!cf.targetBook && books.length) cf.targetBook = books[0];
+    const schema = buildCreatureSchema(cf);
 
-    formDiv.innerHTML = `${renderStudioWorldbookSection(cf, books)}${renderSchemaFormHtml(CREATURE_SCHEMA, cf)}<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:4px">
+    formDiv.innerHTML = `${renderStudioWorldbookSection(cf, books)}${renderSchemaFormHtml(schema, cf)}<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:4px">
       <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-dev-c-save="1">💾 保存魔物到所选世界书</button>
       <button type="button" class="aw-btn aw-btn--mini" data-aw-dev-c-reset="1">清空表单</button>
       <span class="aw-note-muted" data-aw-dev-status="1" style="width:100%;line-height:1.5">${esc(cf.statusMsg || '')}</span>
@@ -399,7 +467,7 @@ function createCreatureStudioPlugin(deps) {
     syncBooksAsync(cf);
 
     bindStudioWorldbookEvents(formDiv, cf, rebuildStudio);
-    bindSchemaFormEvents(formDiv, CREATURE_SCHEMA, cf, (_vals, _key, meta) => {
+    bindSchemaFormEvents(formDiv, schema, cf, (_vals, _key, meta) => {
       if (meta && meta.structural) rebuildStudio();
       else renderPreview(previewDiv, cf);
     });

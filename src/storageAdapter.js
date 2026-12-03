@@ -87,6 +87,11 @@ function createChatVarVault(host) {
     }
     const pins=vars.astaria_weather_chase_pins;
     if(pins&&Array.isArray(pins.items))patch.astaria_weather_chase_pins={...pins,items:pins.items.filter(item=>Number(item?.activeFromMsgId??0)<=cutoff)};
+    const landmarks=vars.astaria_custom_landmarks;
+    if(Array.isArray(landmarks?.items)) {
+      const items=landmarks.items.filter(l=>l?.pinnedPermanent===true||Number.isSafeInteger(l?.createdAtMsgId)&&l.createdAtMsgId<=cutoff);
+      if(items.length!==landmarks.items.length)patch.astaria_custom_landmarks={...landmarks,items};
+    }
     if(typeof replayCreature==='function'&&Array.isArray(creatureEntries)&&creatureEntries.length){
       const events=patch.astaria_creature_journal??vars.astaria_creature_journal??[];
       const replayed=replayCreature(events,creatureEntries);
@@ -135,20 +140,22 @@ function createUiLayoutVault(storage) {
         if (typeof storage?.setItem === 'function') {
           storage.setItem(key, text);
           fallback.delete(key);
-          return;
+          return true;
         }
       } catch (e) { /* Keep the session preference when persistence is unavailable. */ }
       fallback.set(key, text);
+      return false;
     },
     removeItem(key) {
       try {
         if (typeof storage?.removeItem === 'function') {
           storage.removeItem(key);
           fallback.delete(key);
-          return;
+          return true;
         }
       } catch (e) { /* Keep the session deletion. */ }
       fallback.set(key, null);
+      return false;
     }
   };
 }
@@ -202,7 +209,11 @@ function createSharedPrefsStore(layout, legacy) {
     last = next;
     if (changed.length) for (const listener of listeners) listener(next, changed);
   }
-  return { get, patch, refresh, snapshot, subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); } };
+  const geoKey='__aw_geo_overlay_local_v1__';
+  return { get, patch, refresh, snapshot,
+    getLocalGeoPatch() {try{return JSON.parse(layout.getItem(geoKey)||'null');}catch{return null;}},
+    setLocalGeoPatch(value) {return (value===null?layout.removeItem(geoKey):layout.setItem(geoKey,JSON.stringify(value)))===true;},
+    subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); } };
 }
 
 function createJsonPreferences(storage) {

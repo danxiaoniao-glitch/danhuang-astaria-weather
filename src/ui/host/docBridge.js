@@ -509,10 +509,21 @@ function resolveLiveMapTransform(host, UI, imgW = 4864, imgH = 2774, onViewportS
   for (const v of viewerCandidates) {
     if (!v || !v.viewport) continue;
     try {
-      if (typeof onViewportSync === 'function' && !v._awViewportHooked && typeof v.addHandler === 'function') {
-        v._awViewportHooked = true;
-        v.addHandler('animation', onViewportSync);
-        v.addHandler('update-viewport', onViewportSync);
+      if (typeof onViewportSync === 'function' && typeof v.addHandler === 'function') {
+        if (v._awViewportHandler !== onViewportSync) {
+          if (v._awViewportHandler && typeof v.removeHandler === 'function') {
+            try {
+              v.removeHandler('animation', v._awViewportHandler);
+              v.removeHandler('update-viewport', v._awViewportHandler);
+            } catch (e) { /* ignore */ }
+          }
+          v._awViewportHandler = onViewportSync;
+          v._awViewportHooked = true;
+          v.addHandler('animation', onViewportSync);
+          v.addHandler('update-viewport', onViewportSync);
+        }
+        UI._hookedOsdViewer = v;
+        UI._hookedOsdHandler = onViewportSync;
       }
       let p0 = null, p1 = null;
       if (typeof v.viewport.imageToViewerElementCoordinates === 'function') {
@@ -579,6 +590,26 @@ function resolveLiveMapTransform(host, UI, imgW = 4864, imgH = 2774, onViewportS
   return false;
 }
 
+function releaseLiveMapTransformHook(UI) {
+  if (!UI) return;
+  const v = UI._hookedOsdViewer || UI.osdViewer || (UI.canvas && (UI.canvas._osdViewer || UI.canvas.viewer));
+  const fn = UI._hookedOsdHandler || (v && v._awViewportHandler);
+  if (v && fn) {
+    if (typeof v.removeHandler === 'function') {
+      try {
+        v.removeHandler('animation', fn);
+        v.removeHandler('update-viewport', fn);
+      } catch (e) { /* ignore */ }
+    }
+    if (v._awViewportHandler === fn) {
+      v._awViewportHandler = null;
+      v._awViewportHooked = false;
+    }
+  }
+  UI._hookedOsdViewer = null;
+  UI._hookedOsdHandler = null;
+}
+
 function normToCanvasPx(UI, nx, ny, imgW = 4864, imgH = 2774) {
   const k = Number(UI && UI.k) || 0;
   const ox = Number(UI && UI.ox) || 0;
@@ -617,6 +648,7 @@ module.exports = {
   collectMapRefs,
   estimateMapTransform,
   resolveLiveMapTransform,
+  releaseLiveMapTransformHook,
   detectMapMessageId,
   AW_THEME_CACHE_KEY,
   syncThemeVariablesTo,

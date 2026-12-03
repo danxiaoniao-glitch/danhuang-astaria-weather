@@ -371,6 +371,15 @@ REGIONS.forEach(r => {
   });
 });
 
+function regionsFreezeBase(value) {
+  if (!value || typeof value !== 'object') return value;
+  return Object.freeze(Array.isArray(value) ? value.map(regionsFreezeBase) :
+    Object.fromEntries(Object.entries(value).map(([key, item]) => [key, regionsFreezeBase(item)])));
+}
+const BASE_REGIONS = regionsFreezeBase(REGIONS);
+let regionsGeoHooks = {};
+function installGeoRuntimeHooks(hooks) { regionsGeoHooks = { ...regionsGeoHooks, ...hooks }; }
+
 function getSubRegionsForRegion(regionId) {
   const reg = REGION_BY_ID[regionId];
   return (reg && Array.isArray(reg.subRegions)) ? reg.subRegions : [];
@@ -417,7 +426,7 @@ const DISASTER_REGION_OVERRIDES = {
   '冻灾': ['beast_steppe', 'augustium']
 };
 
-function mapDisasterToRegions(disasterName, adminRegion, playerLocation) {
+function regionsDisasterSourceIds(disasterName, adminRegion, playerLocation) {
   const name = String(disasterName || '').trim();
   const admin = String(adminRegion || '').trim();
   const loc = String(playerLocation || '').trim();
@@ -452,6 +461,12 @@ function mapDisasterToRegions(disasterName, adminRegion, playerLocation) {
   return ['augustium'];
 }
 
+function mapDisasterToRegions(disasterName, adminRegion, playerLocation, options = {}) {
+  const ids=regionsDisasterSourceIds(disasterName,adminRegion,playerLocation);
+  if(options.rawIds)return ids;
+  return regionsGeoHooks.disasterRegions?.(ids) ?? ids;
+}
+
 function detectMaritimeFallback(loc) {
   if (/苍白海|内苍白海|外苍白海|北境内海船|破冰船/.test(loc)) {
     if (/外苍白海|破冰船/.test(loc)) return 'exile_frozen';
@@ -470,7 +485,7 @@ function detectMaritimeFallback(loc) {
 /**
  * Resolve `stat_data.世界.地点` into a meteorological region + sanctuary + micro-environment tags.
  */
-function resolveLocation(rawLocation) {
+function resolveLocation(rawLocation, opts = {}) {
   const loc = String(Array.isArray(rawLocation) ? rawLocation.join('-') : (rawLocation || '')).trim();
   const segments = loc.split(/[-－—>＞/／,，、;；\s]+/).filter(Boolean);
 
@@ -498,7 +513,8 @@ function resolveLocation(rawLocation) {
     if (seaId) matchedRegion = REGION_BY_ID[seaId];
   }
 
-  const region = matchedRegion || REGION_BY_ID.augustium;
+  const located = regionsGeoHooks.locate?.(loc, opts, matchedRegion);
+  const region = located?.region || matchedRegion || REGION_BY_ID.augustium || REGIONS[0];
 
   // Resolve fine-grained subRegion within the matched region
   const subList = region.subRegions || [];
@@ -520,7 +536,8 @@ function resolveLocation(rawLocation) {
       }
     }
   }
-  const subRegion = matchedSub || subList[0] || null;
+  const subRegion = located?.subRegion || matchedSub || subList[0] || null;
+  const landmark = located?.landmark;
 
   // Sanctuary check
   let sanctuary = null;
@@ -530,6 +547,9 @@ function resolveLocation(rawLocation) {
       break;
     }
   }
+
+  if (regionsGeoHooks.sanctuary) sanctuary = regionsGeoHooks.sanctuary(loc, region, subRegion, sanctuary);
+  if (landmark?.sanctuary) sanctuary = { name: landmark.name, desc: landmark.notes || '', regionId: region.id };
 
   const isIndoor = /(?:室内|屋内|房间|酒馆内|旅馆内|宫殿内|大殿|教堂内|书房|地窖|密室|工坊内|帐篷内|石屋|木屋|地下城|矿坑深处)/.test(loc);
   const isMaritime = /(?:无尽海|苍白海|海峡|远洋|大洋|海面|甲板|商船|客船|战船|破冰船|海船|船上)/.test(loc);
@@ -562,14 +582,18 @@ function resolveLocation(rawLocation) {
     isOutdoor: !isIndoor,
     isMaritime,
     isArcticSpot,
-    ringHidden: Boolean(region.ringHidden || (region.ringHiddenAreas && region.ringHiddenAreas.some(a => loc.includes(a)))),
-    whiteNightPossible: Boolean(region.whiteNightRegion || (region.whiteNightAreas && region.whiteNightAreas.some(a => loc.includes(a)))),
+    ringHidden: subRegion?.ringHiddenOverride ?? Boolean(region.ringHidden || (region.ringHiddenAreas && region.ringHiddenAreas.some(a => loc.includes(a)))),
+    whiteNightPossible: subRegion?.whiteNightOverride ?? Boolean(region.whiteNightRegion || (region.whiteNightAreas && region.whiteNightAreas.some(a => loc.includes(a)))),
+    ...(located ? (located.explicit ? { explicitSubRegionId: subRegion.id } : {geoScopeSubRegionId:null}) : matchedSub ? { explicitSubRegionId: matchedSub.id } : {}),
+    ...(landmark ? { landmark, isCustomSettlement: landmark.kind === 'town' } : {}),
     microTags
   };
 }
 
 module.exports = {
   REGIONS,
+  BASE_REGIONS,
+  installGeoRuntimeHooks,
   REGION_BY_ID,
   SUBREGION_BY_ID,
   getSubRegionsForRegion,

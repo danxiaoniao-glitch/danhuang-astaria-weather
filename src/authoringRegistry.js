@@ -1,5 +1,5 @@
 const { readAstariaRuleBlock, mergeAstariaRules } = require('./weatherRuleEngine');
-const { listDomainSignals, getDomainSignal, registerSignal, DOMAIN_SIGNAL_PRESETS, normalizeCustomRule, evaluateCustomDomainRule } = require('./domainSignals');
+const { listDomainSignals, getDomainSignal, registerSignal, resolveSignalOptions, DOMAIN_SIGNAL_PRESETS, normalizeCustomRule, evaluateCustomDomainRule } = require('./domainSignals');
 const { parseLoreEntries, stripWorkshopMeta, extractField } = require('./loreScanner');
 const { parseCreatureEntries, evaluateCreature } = require('./creatures');
 const { parsePhenomenaEntries, evaluatePhenomenaRule } = require('./phenologyRuleEngine');
@@ -7,6 +7,7 @@ const { computeRawSubRegion, projectSiteSafety, normalizeEnvironmentView } = req
 const { readSite } = require('./phenology');
 const { parseWorldTime, FESTIVALS } = require('./calendar');
 const { REGIONS } = require('./regions');
+const { getGeoRevision, effGeoMatchesScope } = require('./effectiveGeo');
 const { computeWorldWeather, evaluateEntryRadar, matchEntryCondition, buildRegionSpecialPlan, buildLocalSurprisePlan,
   executeWeatherPlan, resolvePhenomenonBaseOverride, weatherFixedGlobalVisible } = require('./engine');
 const { createWeatherAuthoringFacade, devWorldbookDefaults, savePhenomenonToWorldbook } = require('./devEditor');
@@ -61,7 +62,7 @@ function createAuthoringWeatherSampler() {
   let scope;
   return function sample(entry, catalog, snap) {
     const year = snap.environment.time.year || 488, seed = snap.seed || 'astaria-default';
-    const key = JSON.stringify([seed,year]);
+    const key = JSON.stringify([getGeoRevision(),seed,year]);
     if (scope !== key) { rawSites.clear(); scope = key; }
     const periods = entry.periods?.length ? entry.periods : Object.keys(hours);
     const dates = new Map();
@@ -70,7 +71,7 @@ function createAuthoringWeatherSampler() {
       const named = r.subRegions.filter(sr => entry.subRegionIds?.includes(sr.id));
       if (!named.length) return r.subRegions;
       const defaultSub = r.subRegions[0];
-      return defaultSub && !named.includes(defaultSub) ? [defaultSub, named[0]] : [named[0]];
+      return defaultSub && !named.includes(defaultSub) ? [defaultSub, ...named] : named;
     };
     return REGIONS.map(r => ({regionId:r.id, seasons:[2,5,8,11].map(mid => {
       if (entry.regionIds?.length && !entry.regionIds.includes(r.id)) return 0;
@@ -99,6 +100,7 @@ function createAuthoringWeatherSampler() {
           const cacheKey = `${sr.id}:${dt.totalSlots}`;
           if (!rawSites.has(cacheKey)) rawSites.set(cacheKey,computeRawSubRegion(seed,r,sr,dt,false));
           const {srLoc, srCel, axes, rawBase} = rawSites.get(cacheKey);
+          if (entry.geoScope && !effGeoMatchesScope(entry.geoScope,r.id,sr.id)) continue;
           if (fixed && weatherFixedGlobalVisible(entry,srCel)) return 100;
           const local = ['local_micro','local_rare'].includes(entry.rule.pool?.channel) ||
             ((!entry.rule.pool?.channel || entry.rule.pool.channel==='auto') && ['micro','grace','sovereign'].includes(entry.tier));
@@ -156,13 +158,15 @@ function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContex
     }
     const entry=parseLoreEntries([draft]).all[0],all=[...(getCatalog('weather')?.all||[]).filter(e=>e.name!==entry.name),entry], enabled=all.filter(e=>!e.disabled);
     const catalog={all,enabled,byName:Object.fromEntries(all.map(e=>[e.name,e])),enabledByTier:Object.fromEntries(['micro','region','mana','celestial','grace','sovereign','disaster'].map(t=>[t,enabled.filter(e=>e.tier===t)]))};
-    const run=(loc,time)=>computeWorldWeather({seed:snap.seed,worldLocation:loc,worldTime:time,loreCatalog:catalog});
+    const loc=snap.location;
+    const customLandmarks=loc?.landmark?[{...loc.landmark,regionId:loc.regionId,subRegionId:loc.subRegionId,aliases:[loc.raw]}]:undefined;
+    const run=(where,time)=>computeWorldWeather({seed:snap.seed,worldLocation:where,worldTime:time,loreCatalog:catalog,customLandmarks});
     const time=(month,day=15)=>`复兴纪元${view.time.year||488}年-${month}月-${day}日-星期三-12:00`;
     const live=run(snap.location?.raw,snap.worldTime||time(view.time.month,view.time.day)); const radar=evaluateEntryRadar(entry,live);
     return {...radar,heatmap:weatherMatrix(entry,catalog,snap)};
   }
   return {getDomainMeta:meta,previewEntry:preview,listWritableBooks:weather.listWritableBooks,evaluateDraftLive,exportWorldbook:exportBook,importWorldbook:importBook,
-    listDomainSignals,getDomainSignal,registerSignal,getDomainSignalPresets:()=>DOMAIN_SIGNAL_PRESETS,
+    listDomainSignals,getDomainSignal,registerSignal,resolveSignalOptions,getDomainSignalPresets:()=>DOMAIN_SIGNAL_PRESETS,
     registerAdapter(id,adapter){adapters.set(id,adapter);return ()=>adapters.get(id)===adapter && adapters.delete(id);},
     async saveEntry(id, form) {
       const result = await savePhenomenonToWorldbook(host, form, (value, uid) => preview(id, { ...value, uid }).entry);

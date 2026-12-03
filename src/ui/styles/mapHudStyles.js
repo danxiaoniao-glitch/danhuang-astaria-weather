@@ -611,6 +611,84 @@ function getAwMapHudCss() {
       }
       .aw-geo-envelope { transition: fill-opacity 0.18s ease; }
       .aw-geo-pin-halo { filter: drop-shadow(0 0 4px rgba(245, 158, 11, 0.45)); }
+      .aw-custom-pins-layer {
+        position: absolute; inset: 0; left: 0; top: 0; width: 100%; height: 100%;
+        z-index: 8815; pointer-events: none; overflow: visible;
+      }
+      .aw-custom-pins-layer.is-lasso-passthrough {
+        opacity: 0.45 !important; pointer-events: none !important;
+      }
+      .aw-custom-pins-layer.is-lasso-passthrough .aw-custom-pin {
+        pointer-events: none !important;
+      }
+      .aw-custom-pin {
+        position: absolute; left: 0; top: 0; width: 22px; height: 26px;
+        margin-left: -11px; margin-top: -26px; padding: 0; border: none;
+        background: transparent; pointer-events: auto; cursor: pointer;
+        display: inline-flex; flex-direction: column; align-items: center; justify-content: flex-end;
+        user-select: none; will-change: transform;
+      }
+      .aw-custom-pin-anchor {
+        display: inline-flex; flex-direction: column; align-items: center;
+      }
+      .aw-custom-pin-head {
+        width: 20px; height: 20px; border-radius: 50%;
+        display: inline-flex; align-items: center; justify-content: center;
+        font-size: 11px; line-height: 1;
+        background: rgba(252, 246, 232, 0.92);
+        border: 1.6px solid #9a6b32;
+        box-shadow: 0 2px 6px rgba(30, 20, 10, 0.36);
+        color: #3d2a16;
+      }
+      .aw-custom-pin-tip {
+        width: 0; height: 0;
+        border-left: 4px solid transparent;
+        border-right: 4px solid transparent;
+        border-top: 6px solid #9a6b32;
+        margin-top: -1px;
+      }
+      .aw-custom-pin.is-active .aw-custom-pin-head,
+      .aw-custom-pin.is-flash .aw-custom-pin-head,
+      .aw-custom-pin.is-here .aw-custom-pin-head {
+        border-color: #d97706;
+        box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.38), 0 3px 8px rgba(30, 20, 10, 0.45);
+      }
+      .aw-custom-pin.is-unresolved .aw-custom-pin-head {
+        border-color: #dc2626;
+        background: rgba(254, 242, 242, 0.95);
+      }
+      .aw-custom-pin-label {
+        position: absolute; bottom: 28px; left: 50%; transform: translateX(-50%);
+        white-space: nowrap; pointer-events: none;
+        padding: 2px 7px; border-radius: 6px; font-size: 10px; line-height: 1.3;
+        background: rgba(43, 32, 21, 0.92); color: #fffaf0;
+        border: 1px solid rgba(217, 158, 75, 0.55);
+        display: none; flex-direction: column; align-items: center;
+        z-index: 2;
+      }
+      .aw-custom-pin-label small { font-size: 9px; opacity: 0.84; }
+      .aw-custom-pin:hover .aw-custom-pin-label,
+      .aw-custom-pin:focus-visible .aw-custom-pin-label,
+      .aw-custom-pin.is-active .aw-custom-pin-label,
+      .aw-custom-pin.is-flash .aw-custom-pin-label {
+        display: inline-flex;
+      }
+      .aw-landmark-banner {
+        background: rgba(43, 32, 21, 0.92); color: #fffaf0;
+        border: 1px solid rgba(245, 158, 11, 0.65);
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+      }
+      .aw-landmark-pop {
+        --aw-window-width: 348px;
+        --aw-window-height: 490px;
+        z-index: 8933;
+        padding: 0;
+        overflow: hidden;
+        flex-direction: column;
+      }
+      #__aw_reload_notice__ {
+        top: 56px !important;
+      }
       @media (max-width: 720px) {
         #__aw_toolbar__ { top: 8px; right: 8px; gap: 4px; max-width: calc(100% - 20px); }
         #__aw_toolbar__ .aw-btn { padding: 3px 8px; font-size: 10.5px; }

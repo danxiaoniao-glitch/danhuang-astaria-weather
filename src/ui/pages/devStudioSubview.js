@@ -1,5 +1,5 @@
 const { esc } = require('../host/domUtils');
-const { triggerStudioJsonDownload } = require('../studio/studioShared');
+const { triggerStudioJsonDownload, resolveStudioGeoRevision } = require('../studio/studioShared');
 const { createStudioCovenantHelper } = require('../studio/covenantSubview');
 const { createWeatherStudioPlugin } = require('../studio/weatherStudioPlugin');
 const { createCreatureStudioPlugin } = require('../studio/creatureStudioPlugin');
@@ -308,13 +308,28 @@ function createDevStudioController(ctx) {
       UI.devActiveDomain = 'weather';
     }
 
-    const studioShellSig = `${activeDomain}|${Boolean(UI.devImportOpen)}|${customDomains.map(d => `${d.id}:${d.label || ''}`).join(',')}|${UI.codexTheme || 'journal'}`;
+    const geoRev = resolveStudioGeoRevision(opts);
+    if (!UI._devGeoSubHooked && opts.api && opts.api.store && typeof opts.api.store.subscribe === 'function') {
+      UI._devGeoSubHooked = true;
+      try {
+        UI._devGeoUnsub = opts.api.store.subscribe(['geo', 'catalog'], topics => {
+          if (Array.isArray(topics) && topics.includes('geo')) {
+            UI._devForceRebuildNext = true;
+            if (UI.codexOpen && (UI.codexDevOpen || (c.pageRegistry && typeof c.pageRegistry.getTopSubview === 'function' && c.pageRegistry.getTopSubview() === 'devStudio'))) {
+              triggerRender(true);
+            }
+          }
+        });
+      } catch (e) { /* ignore */ }
+    }
+
+    const studioShellSig = `${activeDomain}|${Boolean(UI.devImportOpen)}|${customDomains.map(d => `${d.id}:${d.label || ''}`).join(',')}|${UI.codexTheme || 'journal'}|geo:${geoRev}`;
     const existingFormEl = shell.bodyDiv && shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('.aw-dev-form') : null;
     const existingPreviewEl = shell.bodyDiv && shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('.aw-dev-preview') : null;
     const forceStudioRebuild = Boolean(UI._devForceRebuildNext);
     if (forceStudioRebuild) UI._devForceRebuildNext = false;
     if (!forceStudioRebuild && renderOpts && renderOpts.fromPageRender && existingFormEl && existingPreviewEl && shell.bodyDiv._awStudioShellSig === studioShellSig) {
-      const envSig = `${UI.snapshot?.seed || ''}|${UI.snapshot?.location?.raw || ''}|${UI.snapshot?.time?.totalSlots || ''}`;
+      const envSig = `${UI.snapshot?.seed || ''}|${UI.snapshot?.location?.raw || ''}|${UI.snapshot?.time?.totalSlots || ''}|geo:${geoRev}`;
       if (shell.bodyDiv._awStudioEnvSig !== envSig) {
         shell.bodyDiv._awStudioEnvSig = envSig;
         if (builtinPlugins[activeDomain]) builtinPlugins[activeDomain].renderPreview(existingPreviewEl);
@@ -326,13 +341,33 @@ function createDevStudioController(ctx) {
     const savedPreviewScroll = existingPreviewEl ? (Number(existingPreviewEl.scrollTop) || 0) : (Number(UI._devPreviewScrollTop) || 0);
     const savedBodyScroll = shell.bodyDiv ? (Number(shell.bodyDiv.scrollTop) || 0) : 0;
 
+    // Preserve active input focus and grouped subregion search filter query across geoRevision / domain rebuilds
+    const doc = UI.doc || (shell.bodyDiv && shell.bodyDiv.ownerDocument);
+    const savedSfSearchByKey = {};
+    if (existingFormEl && typeof existingFormEl.querySelectorAll === 'function') {
+      existingFormEl.querySelectorAll('[data-aw-sf-search-inp]').forEach(inp => {
+        const k = inp.getAttribute('data-aw-sf-search-inp');
+        if (k && inp.value) savedSfSearchByKey[k] = String(inp.value);
+      });
+    }
+    let savedFocusSelector = '';
+    const prevActiveEl = doc && doc.activeElement;
+    if (prevActiveEl && shell.bodyDiv && typeof shell.bodyDiv.contains === 'function' && shell.bodyDiv.contains(prevActiveEl) && typeof prevActiveEl.getAttribute === 'function') {
+      const focusAttrs = ['data-aw-dev-load-search', 'data-aw-sf-search-inp', 'data-aw-sf-field', 'data-aw-dev-inp', 'data-aw-dev-c-inp', 'data-aw-dev-p-inp', 'data-aw-dev-x-inp'];
+      for (const attr of focusAttrs) {
+        const v = prevActiveEl.getAttribute(attr);
+        if (v) {
+          savedFocusSelector = `[${attr}="${v}"]`;
+          break;
+        }
+      }
+    }
+
     shell.bodyDiv._awStudioShellSig = studioShellSig;
-    shell.bodyDiv._awStudioEnvSig = `${UI.snapshot?.seed || ''}|${UI.snapshot?.location?.raw || ''}|${UI.snapshot?.time?.totalSlots || ''}`;
+    shell.bodyDiv._awStudioEnvSig = `${UI.snapshot?.seed || ''}|${UI.snapshot?.location?.raw || ''}|${UI.snapshot?.time?.totalSlots || ''}|geo:${geoRev}`;
     shell.bodyDiv.setAttribute('class', 'aw-dev-shell');
     shell.bodyDiv.setAttribute('data-aw-codex-body', '1');
     shell.bodyDiv.innerHTML = '';
-
-    const doc = UI.doc || (shell.bodyDiv && shell.bodyDiv.ownerDocument);
     const topbarDiv = doc.createElement('div');
     topbarDiv.setAttribute('class', 'aw-dev-topbar');
 
@@ -658,6 +693,22 @@ function createDevStudioController(ctx) {
       customPlugin.mountManifestPane(paneCtx);
     } else {
       customPlugin.mountCustomDomainPane(activeDomain, paneCtx);
+    }
+
+    // Restore grouped subregion search filter query & input focus after geoRevision / domain rebuild
+    Object.entries(savedSfSearchByKey).forEach(([sfKey, qVal]) => {
+      if (!qVal || !formDiv || typeof formDiv.querySelector !== 'function') return;
+      const inp = formDiv.querySelector(`[data-aw-sf-search-inp="${sfKey}"]`);
+      if (inp) {
+        inp.value = qVal;
+        if (typeof inp.oninput === 'function') inp.oninput({ stopPropagation() {} });
+      }
+    });
+    if (savedFocusSelector && shell.bodyDiv && typeof shell.bodyDiv.querySelector === 'function') {
+      const nextFocusEl = shell.bodyDiv.querySelector(savedFocusSelector);
+      if (nextFocusEl && typeof nextFocusEl.focus === 'function') {
+        nextFocusEl.focus();
+      }
     }
   }
 

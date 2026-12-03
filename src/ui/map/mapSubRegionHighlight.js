@@ -3,6 +3,7 @@
 
 const { esc, norm, stripParen, clampUi } = require('../host/domUtils');
 const { REGIONS, REGION_BY_ID, SUBREGION_BY_ID } = require('../../regions');
+const { getEffectiveGeo, getGeoRevision, getSubRegionShape } = require('../../effectiveGeo');
 
 const AW_GEO_DRAFT_STORAGE_KEY = '__astaria_dev_subregion_lasso_drafts__';
 
@@ -295,8 +296,9 @@ function awGeoComputeVoronoiCells(regionsList, markersList) {
   const regs = Array.isArray(regionsList) && regionsList.length ? regionsList : REGIONS;
   const markers = Array.isArray(markersList) ? markersList : [];
   const isDefaultRegs = regs === REGIONS;
+  const rev = typeof getGeoRevision === 'function' ? getGeoRevision() : 0;
   const sig = isDefaultRegs
-    ? `${markers.length}:${markers.slice(0, 12).map(m => `${m.name}@${m.nx},${m.ny}`).join('|')}`
+    ? `${rev}:${regs.length}:${markers.length}:${markers.slice(0, 12).map(m => `${m.name}@${m.nx},${m.ny}`).join('|')}`
     : '';
   if (isDefaultRegs && sig && awGeoCachedVoronoiSig === sig && awGeoCachedVoronoiResult) {
     return awGeoCachedVoronoiResult;
@@ -598,7 +600,7 @@ function awGeoLoadDraftsMap(storage) {
   }
 }
 
-function awGeoHasActiveOverlay(UI) {
+function awGeoHasHighlightOverlay(UI) {
   if (!UI) return false;
   if (UI.lassoOpen || UI.lassoMode || UI.geoAuditMode || UI.continentalMeshOn) return true;
   if (UI.subRegHighlightOn && (UI.activeHighlightSubId || (UI.activeHighlightRegionAll && (UI.subRegOpen || UI.selectedRegionId)))) {
@@ -607,11 +609,79 @@ function awGeoHasActiveOverlay(UI) {
   return false;
 }
 
+function awGeoHasActiveOverlay(UI) {
+  if (!UI) return false;
+  if (awGeoHasHighlightOverlay(UI)) return true;
+  if (UI.landmarkPlacementActive || UI.landmarkPopOpen || UI.landmarkDraggingId) return true;
+  if (UI.landmarkDisplayMode !== 'hidden' && Number(UI.activeLandmarksCount) > 0) return true;
+  return false;
+}
+
 function createMapSubRegionHighlight(ctx) {
   const c = ctx || {};
   const MAP_IMG_W = Number.isFinite(c.imgW) ? c.imgW : 4864;
   const MAP_IMG_H = Number.isFinite(c.imgH) ? c.imgH : 2774;
   const getUI = () => c.UI || {};
+  let lastSeenGeoRev = -1;
+
+  function reconcileGeoRevisionIfNeeded() {
+    const UI = getUI();
+    const curRev = (c.opts && c.opts.api && c.opts.api.environment && typeof c.opts.api.environment.getGeoRevision === 'function')
+      ? c.opts.api.environment.getGeoRevision()
+      : (typeof getGeoRevision === 'function' ? getGeoRevision() : 0);
+    if (curRev === lastSeenGeoRev) return;
+    lastSeenGeoRev = curRev;
+    awGeoCachedVoronoiSig = '';
+    awGeoCachedVoronoiResult = null;
+    let geo = null;
+    if (c.opts && c.opts.api && c.opts.api.environment && typeof c.opts.api.environment.getEffectiveGeo === 'function') {
+      try { geo = c.opts.api.environment.getEffectiveGeo(); } catch (e) { geo = null; }
+    }
+    if (!geo && typeof getEffectiveGeo === 'function') {
+      try { geo = getEffectiveGeo(); } catch (e) { geo = null; }
+    }
+    if (!geo) return;
+
+    if (UI.activeHighlightSubId && !geo.subRegionById[UI.activeHighlightSubId]) {
+      const targetSub = geo.subRegionRedirects && geo.subRegionRedirects[UI.activeHighlightSubId];
+      if (targetSub && geo.subRegionById[targetSub]) {
+        UI.activeHighlightSubId = targetSub;
+        UI.subRegRegionId = geo.subRegionById[targetSub].regionId;
+      } else {
+        UI.activeHighlightSubId = '';
+      }
+    }
+    for (const rKey of ['selectedRegionId', 'subRegRegionId']) {
+      const rid = UI[rKey];
+      if (rid && !geo.regionById[rid]) {
+        const legSubs = geo.legacyGeoRedirects && geo.legacyGeoRedirects[rid];
+        const firstSub = Array.isArray(legSubs) && legSubs[0] ? geo.subRegionById[legSubs[0]] : null;
+        UI[rKey] = (firstSub && firstSub.regionId) || (geo.regions[0] && geo.regions[0].id) || '';
+      }
+    }
+  }
+
+  function getActiveDevDraftsIfEditing() {
+    const UI = getUI();
+    if (c.geoDevTool && (UI.lassoOpen || UI.lassoMode || UI.geoAuditMode) && typeof c.geoDevTool.getDraftsMap === 'function') {
+      return c.geoDevTool.getDraftsMap() || {};
+    }
+    return {};
+  }
+
+  function queryShapePolygon(subId) {
+    if (!subId) return null;
+    const fn = (c.opts && c.opts.api && c.opts.api.environment && typeof c.opts.api.environment.getSubRegionShape === 'function')
+      ? c.opts.api.environment.getSubRegionShape
+      : (typeof getSubRegionShape === 'function' ? getSubRegionShape : null);
+    if (!fn) return null;
+    try {
+      const sh = fn(subId);
+      return (sh && Array.isArray(sh.polygon) && sh.polygon.length >= 3) ? sh.polygon : null;
+    } catch (e) {
+      return null;
+    }
+  }
 
   function toCanvasPx(nx, ny) {
     if (typeof c.toCanvasPx === 'function') return c.toCanvasPx(nx, ny);
@@ -655,11 +725,17 @@ function createMapSubRegionHighlight(ctx) {
     if (!sr) return null;
     const draft = draftsMap && draftsMap[sr.id];
     const vPoly = voronoiById && voronoiById[sr.id];
-    const effectivePolygon = (draft && Array.isArray(draft.polygon) && draft.polygon.length >= 3)
-      ? draft.polygon
-      : ((Array.isArray(sr.polygon) && sr.polygon.length >= 3)
-        ? sr.polygon
-        : (Array.isArray(vPoly) && vPoly.length >= 3 ? vPoly : undefined));
+    let effectivePolygon;
+    if (draft && Array.isArray(draft.polygon) && draft.polygon.length >= 3) {
+      effectivePolygon = draft.polygon;
+    } else if (Array.isArray(sr.polygon) && sr.polygon.length >= 3) {
+      effectivePolygon = sr.polygon;
+    } else if (Array.isArray(vPoly) && vPoly.length >= 3) {
+      effectivePolygon = vPoly;
+    } else {
+      const shPoly = queryShapePolygon(sr.id);
+      if (shPoly) effectivePolygon = shPoly;
+    }
     return Object.assign({}, sr, {
       name: (draft && draft.name) || sr.name,
       keywords: (draft && Array.isArray(draft.keywords)) ? draft.keywords : sr.keywords,
@@ -669,15 +745,14 @@ function createMapSubRegionHighlight(ctx) {
 
   function getActiveMarkerHighlightSet() {
     const UI = getUI();
-    if (!awGeoHasActiveOverlay(UI)) return null;
+    reconcileGeoRevisionIfNeeded();
+    if (!awGeoHasHighlightOverlay(UI)) return null;
     if (c.geoDevTool && (UI.lassoOpen || UI.lassoMode || UI.geoAuditMode) && typeof c.geoDevTool.getHighlightedMarkerNormSet === 'function') {
       const devSet = c.geoDevTool.getHighlightedMarkerNormSet();
       if (devSet) return devSet;
     }
     const markers = Array.isArray(UI.mapMarkers) ? UI.mapMarkers : [];
-    const draftsMap = c.geoDevTool && typeof c.geoDevTool.getDraftsMap === 'function'
-      ? c.geoDevTool.getDraftsMap()
-      : {};
+    const draftsMap = getActiveDevDraftsIfEditing();
     const voronoi = awGeoComputeVoronoiCells(REGIONS, markers);
     const targetSubIds = [];
     if (UI.activeHighlightSubId) {
@@ -707,10 +782,11 @@ function createMapSubRegionHighlight(ctx) {
 
   function renderGeoOverlay() {
     const UI = getUI();
+    reconcileGeoRevisionIfNeeded();
     const svg = ensureGeoSvgLayer();
     if (!svg) return;
 
-    if (!awGeoHasActiveOverlay(UI)) {
+    if (!awGeoHasHighlightOverlay(UI)) {
       if (svg.innerHTML) svg.innerHTML = '';
       svg.style.display = 'none';
       return;
@@ -723,9 +799,7 @@ function createMapSubRegionHighlight(ctx) {
     }
 
     const markers = Array.isArray(UI.mapMarkers) ? UI.mapMarkers : [];
-    const draftsMap = c.geoDevTool && typeof c.geoDevTool.getDraftsMap === 'function'
-      ? c.geoDevTool.getDraftsMap()
-      : {};
+    const draftsMap = getActiveDevDraftsIfEditing();
     const voronoi = awGeoComputeVoronoiCells(REGIONS, markers);
     const padR = clampUi(105 * (UI.k || 0.25), 26, 58);
 
@@ -821,7 +895,7 @@ function createMapSubRegionHighlight(ctx) {
     ensureGeoSvgLayer,
     renderGeoOverlay,
     getActiveMarkerHighlightSet,
-    hasActiveGeoOverlay: () => awGeoHasActiveOverlay(getUI())
+    hasActiveGeoOverlay: () => awGeoHasHighlightOverlay(getUI())
   };
 }
 
@@ -848,6 +922,7 @@ module.exports = {
   matchSubRegionMarkers: awGeoMatchSubRegionMarkers,
   awGeoMatchSubRegionMarkers,
   awGeoLoadDraftsMap,
+  awGeoHasHighlightOverlay,
   awGeoHasActiveOverlay,
   createMapSubRegionHighlight
 };

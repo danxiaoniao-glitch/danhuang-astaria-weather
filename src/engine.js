@@ -7,7 +7,8 @@ const { SCRIPT_VERSION } = require('./versioning');
 
 const { PERIODS, resolveOpeningTime, addDays, getCelestialState } = require('./calendar');
 const { REGIONS, REGION_BY_ID, mapDisasterToRegions, resolveLocation } = require('./regions');
-const { environmentCelsius, computeRawContinentalEnvironment, sealStandardEnvironmentView, axisTier, simulateRegionAxes, pickBaseWeather, detectEternalNight, buildSubRegionLocInfo, buildRegionSchedule, computeRawSubRegion, buildStandardEnvironment, readEnvironmentTime, readEnvironmentAxes, readEnvironmentWeather } = require('./envKernel');
+const { effGeoMatchesScope, effGeoResolveScope, effGeoScopeParents, effGeoRegionForSite, getEffectiveGeo } = require('./effectiveGeo');
+const { envSiteCelestialOpts, environmentCelsius, computeRawContinentalEnvironment, sealStandardEnvironmentView, axisTier, simulateRegionAxes, pickBaseWeather, detectEternalNight, buildSubRegionLocInfo, buildRegionSchedule, computeRawSubRegion, buildStandardEnvironment, readEnvironmentTime, readEnvironmentAxes, readEnvironmentWeather } = require('./envKernel');
 
 const { hashStr, rand01 } = require('./poolKernel');
 
@@ -85,12 +86,19 @@ function matchEntryCondition(entry, region, dt, base, axes, cel, locInfo, allowA
   const isWhiteNight = Boolean(
     (cel && cel.arcticWhiteNight) ||
     (!cel.eternalNight && (dt.month === 5 || dt.month === 6) && dt.periodId === 'night' &&
-      (region.whiteNightRegion || (locInfo && locInfo.whiteNightPossible)))
+      (locInfo?.subRegion?.whiteNightOverride ?? (region.whiteNightRegion || locInfo?.whiteNightPossible)))
   );
   const isDarkSky = !isWhiteNight && (dt.periodId === 'night' || cel.eternalNight);
   const rule = entry.rule || weatherLegacyPresets[entry.name] || {};
   if (isWhiteNight && (entry.tier === 'celestial' || entry.periods?.join(',') === 'night')) return false;
-  if (!matchWeatherRule(rule, { region,dt,base,axes,cel,locInfo,white:isWhiteNight,dark:isDarkSky,
+  const sid=locInfo?.geoScopeSubRegionId !== undefined ? locInfo.geoScopeSubRegionId : locInfo?.subRegionId;
+  if (!effGeoMatchesScope(entry.geoScope,region.id,sid)) return false;
+  const legacy=getEffectiveGeo().legacyGeoRedirects,geo=rule.geo;
+  const hasLegacy=ids=>ids?.some(id=>Object.hasOwn(legacy,id));
+  const patchedGeo=geo&&(hasLegacy(geo.allowedRegions)||hasLegacy(geo.regionOrMicroTags?.regionIds))?{...geo,
+    ...(hasLegacy(geo.allowedRegions)?{allowedRegions:effGeoMatchesScope(effGeoResolveScope({regionIds:geo.allowedRegions}),region.id,sid)?[region.id]:[]}:{}),
+    ...(hasLegacy(geo.regionOrMicroTags?.regionIds)?{regionOrMicroTags:{...geo.regionOrMicroTags,regionIds:effGeoMatchesScope(effGeoResolveScope({regionIds:geo.regionOrMicroTags.regionIds}),region.id,sid)?[region.id]:[]}}:{})}:geo;
+  if (!matchWeatherRule(patchedGeo!==geo?{...rule,geo:patchedGeo}:rule, { region:effGeoRegionForSite(region,locInfo?.subRegion),dt,base,axes,cel,locInfo,white:isWhiteNight,dark:isDarkSky,
     celsius:rule.axes?.celsius ? environmentCelsius({temperature:axes.effectiveTemp},locInfo || {regionId:region.id},dt).celsius : undefined })) return false;
 
   // Region check
@@ -99,7 +107,7 @@ function matchEntryCondition(entry, region, dt, base, axes, cel, locInfo, allowA
   }
 
   // Sub-region check (when lorebook entry targets specific sub-regions within this macro-region)
-  if (entry.subRegionIds && entry.subRegionIds.length > 0 && locInfo && locInfo.subRegionId) {
+  if (!entry.geoScope && entry.subRegionIds && entry.subRegionIds.length > 0 && locInfo && locInfo.subRegionId) {
     const regSubs = (region.subRegions || []).map(sr => sr.id);
     const targetedInReg = entry.subRegionIds.filter(sid => regSubs.includes(sid));
     if (targetedInReg.length > 0 && !targetedInReg.includes(locInfo.subRegionId)) return false;
@@ -203,7 +211,7 @@ function readActiveDisasters(statData, playerLocation, eternalOverride) {
       name: String(randDis.当前灾厄),
       stage: String(randDis.状态),
       adminRegion: String(randDis.所属地区 || ''),
-      regions: mapDisasterToRegions(randDis.当前灾厄, randDis.所属地区, playerLocation)
+      regions: mapDisasterToRegions(randDis.当前灾厄, randDis.所属地区, playerLocation, {rawIds:true})
     });
   }
 
@@ -217,7 +225,11 @@ function readActiveDisasters(statData, playerLocation, eternalOverride) {
     });
   }
 
-  return { disasters: out, eternalNight };
+  const legacy=getEffectiveGeo().legacyGeoRedirects;
+  return {disasters:out.map(d=>{
+    if(!d.regions.some(id=>Object.hasOwn(legacy,id)))return d;
+    const geoScope=effGeoResolveScope({regionIds:d.regions});return {...d,regions:effGeoScopeParents(geoScope),geoScope};
+  }),eternalNight};
 }
 
 /**
@@ -504,6 +516,7 @@ function computeWorldWeather(params) {
     worldTime,
     time, timeSource, timeProvisional, openingHint, confirmedTime,
     worldLocation,
+    location, customLandmarks,
     statData,
     loreCatalog,
     eternalOverride = 'auto',
@@ -521,9 +534,10 @@ function computeWorldWeather(params) {
 
   const timing=time?{time,timeSource,timeProvisional}:resolveOpeningTime({seed,worldTime:worldTime ?? statData?.世界?.时间,hint:openingHint,confirmed:confirmedTime});
   const parsed=timing.time;
-  const locInfo = resolveLocation(worldLocation);
+  const locInfo = location || resolveLocation(worldLocation,{customLandmarks});
+  const currentRuleLocation = locInfo.explicitSubRegionId ? locInfo : {...locInfo,geoScopeSubRegionId:null};
   const { disasters, eternalNight } = readActiveDisasters(statData, locInfo.raw, eternalOverride);
-  const cel = getCelestialState(parsed, { isArctic: locInfo.isArcticSpot, eternalNight });
+  const cel = getCelestialState(parsed, envSiteCelestialOpts(locInfo,eternalNight));
   const chasedSet = new Set(Array.isArray(chasedNames) ? chasedNames.map(String) : []);
   const curMsgNum = msgId != null && isFinite(Number(msgId)) ? Number(msgId) : null;
   const activePinMap = {};
@@ -616,7 +630,7 @@ function computeWorldWeather(params) {
     }
 
     const repLoc = subMeta ? buildSubRegionLocInfo(region, subMeta, isCurrentMacro ? locInfo : null) : (isCurrentMacro ? locInfo : null);
-    const regCel = getCelestialState(parsed, { isArctic: Boolean((repLoc && repLoc.isArcticSpot) || region.id === 'exile_frozen'), eternalNight });
+    const regCel = getCelestialState(parsed, { isArctic: Boolean((repLoc && repLoc.isArcticSpot) || region.id === 'exile_frozen'), eternalNight, ...envSiteCelestialOpts(repLoc||{isArcticSpot:region.id==='exile_frozen'},eternalNight) });
 
     const macroPlan = repSub ? null : buildRegionSpecialPlan(seed, region, parsed, { ...pickBaseWeather(seedScope, region, parsed, axes, { eternalNight }), ...regSync?.baseOverride }, axes, regCel, loreCatalog, disasters, effectiveRegChased, blacklistSet, mutedSet, repLoc);
     let special = repSub ? repSub.special : executeWeatherPlan(macroPlan, rand01(`${seed}|${region.id}|${parsed.totalSlots}|spec`));
@@ -640,7 +654,7 @@ function computeWorldWeather(params) {
 
     const macroCandidates = repSub?.macroCandidates || projectWeatherCandidates(macroPlan);
     const localPlan = special?.kind === 'disaster' ? null : buildLocalSurprisePlan(seed,
-      isCurrentMacro ? locInfo : repLoc, parsed, base, axes, isCurrentMacro ? cel : regCel,
+      isCurrentMacro ? currentRuleLocation : repLoc, parsed, base, axes, isCurrentMacro ? cel : regCel,
       loreCatalog, effectiveRegChased, special?.name, blacklistSet, mutedSet);
     if (isCurrentMacro) {
       currentLocalPlan = localPlan;
@@ -715,7 +729,7 @@ function computeWorldWeather(params) {
   };
   for (const e of Object.values(loreCatalog?.byName || {})) {
     const r=weatherSpecOf(e);
-    if (!mutedSet.has(e.name) && weatherFixedGlobalVisible(e,cel)) addGlobalItem(e,e.name,e.iconKey||'mana',r.effects.astroBannerNote||e.name);
+    if (!mutedSet.has(e.name) && effGeoMatchesScope(e.geoScope,locInfo.regionId,locInfo.subRegionId) && (!e.geoScope?.restricted || !e.geoScope.subRegionIds.length) && weatherFixedGlobalVisible(e,cel)) addGlobalItem(e,e.name,e.iconKey||'mana',r.effects.astroBannerNote||e.name);
   }
   const specSpreadCounts = {};
   Object.values(regions).forEach(r => {
@@ -725,8 +739,8 @@ function computeWorldWeather(params) {
   });
   Object.keys(specSpreadCounts).forEach(spName => {
     const ent = loreCatalog && loreCatalog.byName && loreCatalog.byName[spName];
-    const isContinentScope = Boolean(ent && ((Array.isArray(ent.regionIds) && ent.regionIds.length >= 13) || ent.tier === 'mana' || ent.tier === 'celestial'));
-    if (isContinentScope && specSpreadCounts[spName] >= 6) {
+    const isContinentScope = Boolean(ent && ((Array.isArray(ent.regionIds) && ent.regionIds.length >= Math.min(13,REGIONS.length)) || ent.tier === 'mana' || ent.tier === 'celestial'));
+    if (isContinentScope && !ent.geoScope?.subRegionIds.length && specSpreadCounts[spName] >= 6) {
       addGlobalItem(ent, spName, (ent && ent.iconKey) || 'celestial', `${spName}·全大陆共见`);
       Object.values(regions).forEach(r => {
         if (r && r.special && r.special.name === spName) {
@@ -759,7 +773,7 @@ function computeWorldWeather(params) {
   const upcomingCelestial = [];
   for (let dOff = 0; dOff <= 3; dOff++) {
     const dt = dOff === 0 ? parsed : addDays(parsed, dOff);
-    const c = getCelestialState(dt, { isArctic: locInfo.isArcticSpot, eternalNight });
+    const c = getCelestialState(dt, envSiteCelestialOpts(locInfo,eternalNight));
     const tags = [];
     if (dt.festival) tags.push(dt.festival);
     if (c.blueMoon.manaTide && !isAstroNameHidden('魔力涨潮')) tags.push('满月·魔力涨潮');
@@ -852,7 +866,9 @@ function evaluateEntryRadar(entry, snapshot, opts) {
   const syncPct = Math.round((tFit.score + wFit.score + mFit.score) / 3);
 
   const cands = (reg && Array.isArray(reg.candidates)) ? reg.candidates : [];
-  const cand = cands.find(c => c.name === entry.name) || null;
+  const sid=o.subRegionId ?? (snap.location?.regionId===reg?.id?snap.location.explicitSubRegionId:reg?.activeSubRegionId);
+  const scopeAllows=effGeoMatchesScope(entry.geoScope,reg?.id,sid);
+  const cand = scopeAllows ? cands.find(c => c.name === entry.name) || null : null;
   const isBlocked = Boolean(o.isBlacklisted || (cand && cand.isBlacklisted));
   const isChased = Boolean((cand && cand.isChased) || (Array.isArray(snap.chasedNames) && snap.chasedNames.includes(entry.name))) && !isBlocked;
   const weight = isBlocked ? BLACKLIST_WEIGHT : (isChased ? 4 : 1);
@@ -862,7 +878,7 @@ function evaluateEntryRadar(entry, snapshot, opts) {
   const probPct = cand ? cand.probPct : 0;
 
   const regId = reg && reg.id;
-  const regionOk = !entry.regionIds || !entry.regionIds.length || (regId ? entry.regionIds.includes(regId) : false);
+  const regionOk = scopeAllows && (!entry.regionIds || !entry.regionIds.length || (regId ? entry.regionIds.includes(regId) : false));
   const monthOk = !entry.months || !entry.months.length || (dt.month ? entry.months.includes(dt.month) : false);
   const periodOk = !entry.periods || !entry.periods.length || (dt.periodId ? (entry.periods.includes(dt.periodId) || (snap.eternalNight && entry.periods.includes('night'))) : false);
   const skyOk = Boolean(cand) || !(regionOk && monthOk && periodOk && tFit.ok && wFit.ok && mFit.ok);
@@ -969,7 +985,8 @@ function appendPlanCandidate(out, entry, probability, channel, chasedSet, blackl
 function buildRegionSpecialPlan(seed, region, dt, base, axes, cel, loreCatalog, activeDisasters, chasedSet, blacklistSet, mutedSet, locInfoOpt, globalNames) {
   const empty = { channel: 'macro', candidates: [], disaster: null };
   if (!loreCatalog || !loreCatalog.enabled) return empty;
-  const active = (activeDisasters || []).find(d => d.regions.includes(region.id)
+  const active = (activeDisasters || []).find(d => d.regions.includes(region.id) && effGeoMatchesScope(d.geoScope,region.id,locInfoOpt?.subRegionId)
+    && effGeoMatchesScope(loreCatalog.byName?.[d.name]?.geoScope,region.id,locInfoOpt?.subRegionId)
     && (!weatherSpecOf(loreCatalog.byName?.[d.name] || d).geo?.subRegionByRegion?.[region.id] || locInfoOpt?.subRegionId === weatherSpecOf(loreCatalog.byName?.[d.name] || d).geo.subRegionByRegion[region.id]));
   if (active) {
     const entry = loreCatalog.byName && loreCatalog.byName[active.name];
@@ -988,7 +1005,7 @@ function buildRegionSpecialPlan(seed, region, dt, base, axes, cel, loreCatalog, 
   const byName = loreCatalog.byName || {};
   const steps = Object.values(byName).map(e=>[e,weatherSpecOf(e).pool?.priorityStep]).filter(([,step])=>step).sort((a,b)=>a[1].order-b[1].order);
   for(const [e,step] of steps){
-    if(step.whenCelestialGates?.some(k=>!weatherSignal(cel,k)) || step.whenRegionIds&&!step.whenRegionIds.includes(region.id)
+    if(step.whenCelestialGates?.some(k=>!weatherSignal(cel,k)) || step.whenRegionIds&&!(step.whenRegionIds.some(id=>Object.hasOwn(getEffectiveGeo().legacyGeoRedirects,id))?effGeoMatchesScope(effGeoResolveScope({regionIds:step.whenRegionIds}),region.id,locInfoOpt?.subRegionId):step.whenRegionIds.includes(region.id))
       || step.whenSiteTags?.some(k=>!region.tags.includes(k)) || step.whenPeriods&&!step.whenPeriods.includes(dt.periodId)
       || step.requiresEnabled&&(!byName[step.requiresEnabled]||byName[step.requiresEnabled].disabled) || step.requireJustCleared&&!base.justCleared) continue;
     if(matchEntryCondition(e,region,dt,base,axes,cel,locInfoOpt,false))addStep(e,isBlocked(e.name)?step.blockedOdds:isChased(e.name)?step.chasedOdds??step.baseOdds:step.baseOdds);

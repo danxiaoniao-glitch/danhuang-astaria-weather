@@ -245,6 +245,19 @@ function createHudAppletRegistry(initialOpts) {
     if (except !== 'subreg') UI.subRegOpen = false;
     if (except !== 'settings') UI.settingsOpen = false;
     if (except !== 'modules') UI.modulesOpen = false;
+    if (except !== 'lasso' && UI.lassoOpen) {
+      UI.lassoOpen = false;
+      UI.lassoMode = false;
+      UI.geoAuditMode = false;
+      if (UI.lassoDock && UI.lassoDock.style) UI.lassoDock.style.display = 'none';
+    }
+    if (except !== 'landmark') {
+      UI.landmarkPopOpen = false;
+      UI.landmarkPlacementActive = false;
+      UI.landmarkDraggingId = '';
+      if (UI.landmarkPop && UI.landmarkPop.style) UI.landmarkPop.style.display = 'none';
+      if (UI.landmarkBanner && UI.landmarkBanner.style) UI.landmarkBanner.style.display = 'none';
+    }
     if (except !== 'codex') {
       UI.codexOpen = false;
       UI.codexDevOpen = false;

@@ -80,6 +80,9 @@ function createInitialUiState(defaultBracket) {
     subRegHighlightOn: false, activeHighlightSubId: '', activeHighlightRegionAll: false, continentalMeshOn: false,
     lassoOpen: false, lassoMode: false, lassoPanMode: false, lassoSpaceHeld: false, geoAuditMode: false,
     lassoHitLayer: null, lassoDock: null, lassoWidth: 376, lassoHeight: 520, lassoPos: null,
+    landmarkDisplayMode: 'always', landmarkPlacementActive: false, landmarkPopOpen: false, landmarkBookMode: false,
+    landmarkEditingId: '', landmarkDraggingId: '', activeLandmarksCount: 0,
+    customPinsHost: null, landmarkPop: null, landmarkBanner: null, landmarkWidth: 348, landmarkHeight: 490, landmarkPos: null,
     placeNamesById: {}, k: 0, ox: 0, oy: 0, estimated: false, estSize: null, msgId: null,
     snapshot: null, selectedRegionId: null, forecastMode: false, settingsOpen: false, modulesOpen: false,
     subRegOpen: false, subRegRegionId: '', detailSubRegionMap: {}, toolbarCollapsed: true,
@@ -143,6 +146,14 @@ function loadUiPrefs(host, UI, helpers) {
     if (o.lassoPos && typeof o.lassoPos === 'object' && Number.isFinite(Number(o.lassoPos.left)) && Number.isFinite(Number(o.lassoPos.top))) {
       UI.lassoPos = { left: Math.round(Number(o.lassoPos.left)), top: Math.round(Number(o.lassoPos.top)) };
     }
+    if (o.landmarkDisplayMode === 'always' || o.landmarkDisplayMode === 'near' || o.landmarkDisplayMode === 'hidden') {
+      UI.landmarkDisplayMode = o.landmarkDisplayMode;
+    }
+    if (Number.isFinite(o.landmarkWidth)) UI.landmarkWidth = Math.max(280, Math.min(560, Math.round(o.landmarkWidth)));
+    if (Number.isFinite(o.landmarkHeight)) UI.landmarkHeight = Math.max(300, Math.min(720, Math.round(o.landmarkHeight)));
+    if (o.landmarkPos && typeof o.landmarkPos === 'object' && Number.isFinite(Number(o.landmarkPos.left)) && Number.isFinite(Number(o.landmarkPos.top))) {
+      UI.landmarkPos = { left: Math.round(Number(o.landmarkPos.left)), top: Math.round(Number(o.landmarkPos.top)) };
+    }
     if (Number.isFinite(o.fontScale)) UI.fontScale = Math.max(0.85, Math.min(1.25, o.fontScale));
     if (Number.isFinite(o.badgeScale)) UI.badgeScale = Math.max(0.65, Math.min(1.30, Number(o.badgeScale.toFixed(2))));
     if (['serif', 'scroll', 'glass', 'clean'].includes(o.badgeTheme)) UI.badgeTheme = o.badgeTheme;
@@ -188,6 +199,7 @@ function saveUiPrefs(host, UI) {
       textFloatFontSize: UI.textFloatFontSize, realismMode: UI.realismMode, weatherBracket: UI.weatherBracket,
       memoWidthPct: UI.memoWidthPct, memoHeightPct: UI.memoHeightPct, covenantSigned: UI.covenantSigned,
       lassoWidth: UI.lassoWidth, lassoHeight: UI.lassoHeight, lassoPos: UI.lassoPos || null,
+      landmarkDisplayMode: UI.landmarkDisplayMode || 'always', landmarkWidth: UI.landmarkWidth, landmarkHeight: UI.landmarkHeight, landmarkPos: UI.landmarkPos || null,
       windowScales: UI.windowScales, hudLayout: UI.hudPos
     }));
   } catch (e) { /* ignore */ }

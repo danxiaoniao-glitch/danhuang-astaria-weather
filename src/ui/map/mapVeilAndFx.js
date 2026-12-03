@@ -2,7 +2,9 @@
 // map overlay layer lifecycle, and bottom-left Astaria celestial resonance bar.
 
 const { esc, norm, stripParen } = require('../host/domUtils');
+const { releaseLiveMapTransformHook } = require('../host/docBridge');
 const { ensureUiStyles } = require('../styles/uiStyles');
+const { createMapCustomLandmarks } = require('./mapCustomLandmarks');
 const { renderWeatherIcon, renderMoonDot } = require('../../icons');
 
 const VEIL_PALETTE = {
@@ -28,6 +30,9 @@ function createMapVeilAndFx(ctx) {
   const getUI = () => (typeof c.getUI === 'function' ? c.getUI() : c.UI) || {};
   const getOpts = () => (typeof c.getOpts === 'function' ? c.getOpts() : c.opts) || {};
   const getHost = () => (typeof c.getHost === 'function' ? c.getHost() : c.host) || (typeof window !== 'undefined' ? window : null);
+  if (!c.customLandmarks) {
+    c.customLandmarks = createMapCustomLandmarks(c);
+  }
 
   function toCanvasPx(nx, ny) {
     if (typeof c.toCanvasPx === 'function') return c.toCanvasPx(nx, ny);
@@ -58,6 +63,10 @@ function createMapVeilAndFx(ctx) {
 
   function applyForecastMarkerFade() {
     const UI = getUI();
+    if (c.customLandmarks) {
+      if (typeof c.customLandmarks.syncLassoPassthrough === 'function') c.customLandmarks.syncLassoPassthrough();
+      if (typeof c.customLandmarks.position === 'function') c.customLandmarks.position();
+    }
     const scope = UI.canvas || UI.overlayHost;
     if (!scope) return;
     const geoActive = Boolean(c.subRegionHighlight && typeof c.subRegionHighlight.hasActiveGeoOverlay === 'function' && c.subRegionHighlight.hasActiveGeoOverlay());
@@ -333,6 +342,9 @@ function createMapVeilAndFx(ctx) {
     if (c.geoDevTool && typeof c.geoDevTool.ensureLayers === 'function') {
       c.geoDevTool.ensureLayers(canvas, anchor, doc);
     }
+    if (c.customLandmarks && typeof c.customLandmarks.mount === 'function') {
+      c.customLandmarks.mount(canvas, anchor, doc);
+    }
 
     return true;
   }
@@ -588,6 +600,9 @@ function createMapVeilAndFx(ctx) {
     if (c.subRegionHighlight && typeof c.subRegionHighlight.renderGeoOverlay === 'function') {
       c.subRegionHighlight.renderGeoOverlay();
     }
+    if (c.customLandmarks && typeof c.customLandmarks.position === 'function') {
+      c.customLandmarks.position();
+    }
     const snap = UI.snapshot;
     if (!UI.forecastMode || !snap || !snap.regions) return;
     const radiusPx = Math.max(46, Math.min(150, 350 * (UI.k || 0.25)));
@@ -709,13 +724,34 @@ function createMapVeilAndFx(ctx) {
       UI.svg.appendChild(defs);
     }
 
-    if (Object.keys(UI.veilMap).length === 0) {
-      for (const rid of Object.keys(snap.regions)) {
+    const activeRegIds = new Set(Object.keys(snap.regions));
+    for (const rid of Object.keys(UI.veilMap)) {
+      if (!activeRegIds.has(rid)) {
+        try { if (UI.veilMap[rid] && typeof UI.veilMap[rid].remove === 'function') UI.veilMap[rid].remove(); } catch (e) { /* ignore */ }
+        delete UI.veilMap[rid];
+      }
+    }
+    for (const rid of Object.keys(UI.ringMap)) {
+      if (!activeRegIds.has(rid)) {
+        try { if (UI.ringMap[rid] && typeof UI.ringMap[rid].remove === 'function') UI.ringMap[rid].remove(); } catch (e) { /* ignore */ }
+        delete UI.ringMap[rid];
+      }
+    }
+    for (const rid of Object.keys(UI.badgeMap)) {
+      if (!activeRegIds.has(rid)) {
+        try { if (UI.badgeMap[rid] && typeof UI.badgeMap[rid].remove === 'function') UI.badgeMap[rid].remove(); } catch (e) { /* ignore */ }
+        delete UI.badgeMap[rid];
+      }
+    }
+
+    for (const rid of activeRegIds) {
+      if (!UI.veilMap[rid]) {
         const cEl = doc.createElementNS('http://www.w3.org/2000/svg', 'circle');
         cEl.setAttribute('pointer-events', 'none');
         UI.svg.appendChild(cEl);
         UI.veilMap[rid] = cEl;
-
+      }
+      if (!UI.ringMap[rid]) {
         const ring = doc.createElementNS('http://www.w3.org/2000/svg', 'circle');
         ring.setAttribute('pointer-events', 'none');
         ring.setAttribute('fill', 'none');
@@ -724,15 +760,13 @@ function createMapVeilAndFx(ctx) {
         UI.svg.appendChild(ring);
         UI.ringMap[rid] = ring;
       }
-    }
-
-    if (Object.keys(UI.badgeMap).length === 0) {
-      for (const rid of Object.keys(snap.regions)) {
+      if (!UI.badgeMap[rid]) {
         const btn = doc.createElement('button');
         btn.type = 'button';
         btn.className = 'aw-region-badge';
         btn.dataset.regionId = rid;
         btn.onclick = ev => {
+          if (UI.landmarkPlacementActive || UI.lassoOpen || (Date.now() - (UI._landmarkJustPlacedAt || 0) < 200)) return;
           ev.stopPropagation();
           const nextRid = UI.selectedRegionId === rid ? null : rid;
           if (nextRid) closeOtherPanels('detail');
@@ -872,12 +906,16 @@ function createMapVeilAndFx(ctx) {
     if (!canvas) return;
     const UI = getUI();
     stopFxLoop();
+    releaseLiveMapTransformHook(UI);
     if (UI.dragCleanup) UI.dragCleanup();
     try {
       canvas.querySelectorAll('#__aw_veil_svg__, #__aw_fx_canvas__, #__aw_geo_svg__').forEach(el => el.remove());
       UI.geoSvg = null;
       if (c.geoDevTool && typeof c.geoDevTool.unmount === 'function') {
         c.geoDevTool.unmount(canvas);
+      }
+      if (c.customLandmarks && typeof c.customLandmarks.unmount === 'function') {
+        c.customLandmarks.unmount();
       }
       canvas.parentElement?.querySelectorAll('#__aw_badges__, #__aw_toolbar__, #__aw_settings_pop__, #__aw_modules_pop__, #__aw_astro_bar__, #__aw_detail_card__, #__aw_codex_modal__, #__aw_subreg_pop__').forEach(el => el.remove());
       const registry = c.hudAppletRegistry || c.hudRegistry;

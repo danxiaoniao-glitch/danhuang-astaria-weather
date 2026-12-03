@@ -2,6 +2,13 @@
 const { rand01 } = require('./poolKernel');
 const { PERIODS, resolveOpeningTime, addDays, getCelestialState } = require('./calendar');
 const { REGIONS, resolveLocation, REGION_BY_ID, SUBREGION_BY_ID } = require('./regions');
+const { getEffectiveGeo, effGeoRegionForSite } = require('./effectiveGeo');
+function envSiteCelestialOpts(location, eternalNight) {
+  const sr=location?.subRegion;
+  return {isArctic:Boolean(location?.isArcticSpot),eternalNight,
+    ...(sr?.whiteNightOverride!=null?{whiteNightPossible:sr.whiteNightOverride}:{}),
+    ...(sr?.ringHiddenOverride!=null?{ringHidden:sr.ringHiddenOverride}:{})};
+}
 
 const REGION_SAFETY = {
   exile_frozen: 22, nosgard: 67, frost_ridge: 55, augustium: 80, bernes_fog: 68,
@@ -71,7 +78,9 @@ function readPhenologySiteTags(location = {}) {
 function resolveSafetySite(location = {}) {
   const region = REGION_BY_ID[location.regionId];
   const sub = SUBREGION_BY_ID[location.explicitSubRegionId || location.subRegionId];
-  const raw = String(location.safetyRaw ?? location.raw ?? '');
+  const landmark=location.landmark;
+  const siteRaw=String(location.safetyRaw ?? location.raw ?? '');
+  const raw=landmark&&landmark.kind!=='marker' ? (sub?.name||'') : siteRaw;
   // Display/forecast proxies receive a canonical location distinct from the player's raw leaf.
   const parts = raw.split(/[-－·—>＞/／,，、;；\s]+/).filter(Boolean);
   const macroNames = [region?.name, region?.shortName, ...(region?.adminRegions || [])];
@@ -94,17 +103,22 @@ function resolveSafetySite(location = {}) {
   if (/深沼|沼泽|湿地/.test(finalTerrain)) tags.add('swamp');
   const core = SAFETY_CITY_CORES.has(selectedSub?.id) && !(/漂流环礁|烁露林/.test(leaf));
   const named = SAFETY_SETTLEMENTS[selectedSub?.id]?.test(localParts.join('-'));
-  const settlement = !natural && (royalAlias || core || named || LOCALITY_CITY.test(leaf) || LOCALITY_ALLEY.test(leaf) ||
+  const settlement = landmark&&landmark.kind!=='marker' ? landmark.kind==='town' : !natural && (royalAlias || core || named || LOCALITY_CITY.test(leaf) || LOCALITY_ALLEY.test(leaf) ||
     LOCALITY_CHURCH.test(leaf) || ['city','port','academy','church'].some(tag=>tags.has(tag)) && Boolean(selectedSub || location.tags));
   if (settlement) tags.add('city');
-  else if (natural) { tags.delete('city'); tags.delete('church'); tags.delete('academy'); }
+  else if (natural || landmark&&landmark.kind!=='marker') { tags.delete('city'); tags.delete('church'); tags.delete('academy'); }
   const exposed = natural || ['battlefield','swamp','exile','undead','ash'].some(tag=>tags.has(tag));
-  const gateMode = location.sanctuary ? 'sanctuary' : settlement || (tags.has('indoor') && !exposed) ? 'city' : 'wild';
+  const gateMode = location.sanctuary || landmark?.sanctuary ? 'sanctuary' : settlement || ((!landmark||landmark.kind==='marker')&&tags.has('indoor')&&!exposed) ? 'city' : 'wild';
   const maxSize = gateMode === 'city' || NARROW_TAGS.some(tag=>tags.has(tag)) ? 'medium' : !selectedSub || OPEN_TAGS.some(tag=>tags.has(tag)) ? 'colossal' : 'large';
   const locals = Object.keys(LOCAL_SAFETY).filter(tag=>tags.has(tag));
-  const equilibrium = gateMode === 'sanctuary' ? 100 : Math.max(10, clampEnvAxis((REGION_SAFETY[location.regionId] ?? 50) + locals.reduce((sum,tag)=>sum+LOCAL_SAFETY[tag],0) + (tags.has('indoor')?8:0)));
-  const siteKey = [location.regionId || 'unknown',selectedSub?.id || 'macro',gateMode,tags.has('indoor')?'in':'out',locals.join(',')].join('/');
-  return { siteKey, equilibrium, gateMode, maxSize, selectedSub, tags };
+  const legacyEq=Math.max(10, clampEnvAxis((REGION_SAFETY[location.regionId] ?? 50) + locals.reduce((sum,tag)=>sum+LOCAL_SAFETY[tag],0) + (tags.has('indoor')?8:0)));
+  const matched=Object.entries(getEffectiveGeo().settlementSafetyPatches).filter(([name,p])=>p.subRegionId===selectedSub?.id&&siteRaw.includes(name)).sort((a,b)=>b[0].length-a[0].length)[0]?.[1];
+  const baseEquilibrium=matched?.safety ?? selectedSub?.safetyBaseOverride ?? legacyEq;
+  const equilibrium=gateMode==='sanctuary'?100:landmark?.safetyMode==='delta'?Math.max(5,Math.min(96,baseEquilibrium+landmark.safetyValue)):
+    landmark?.safetyMode==='override'?Math.max(5,Math.min(96,landmark.safetyValue)):baseEquilibrium;
+  const siteKey = [location.regionId || 'unknown',selectedSub?.id || 'macro',gateMode,tags.has('indoor')?'in':'out',locals.join(','),
+    ...(landmark?[landmark.id,landmark.kind,landmark.safetyMode,landmark.safetyValue,baseEquilibrium]:[])].join('/');
+  return { siteKey, baseEquilibrium, equilibrium, gateMode, maxSize, selectedSub, tags };
 }
 
 function stepSiteSafety({ site, slot, prior, weather, hasDisaster, localKind, eligibleImpulses = [] }) {
@@ -113,7 +127,7 @@ function stepSiteSafety({ site, slot, prior, weather, hasDisaster, localKind, el
   const ambient = site.gateMode === 'sanctuary' ? 0 : (weather?.kind === 'storm' ? -12 : weather?.kind === 'rain' ? -4 : weather?.kind === 'snow' ||
     (weather?.kind === 'wind' && weather.icon === 'sand_heat') ? -5 : 0) + (hasDisaster || weather?.kind === 'disaster' ? -28 : 0) + (localKind === 'grace' ? 8 : 0);
   const valid = prior?.v === 1 && key === prior.key && Number.isSafeInteger(slot) && Number.isSafeInteger(prior.slot) && slot >= prior.slot &&
-    [prior.core,prior.eq,prior.ambient,prior.slotBase].every(Number.isFinite) && prior.core >= 0 && prior.core <= 100 && prior.eq >= 10 && prior.eq <= 100 &&
+    [prior.core,prior.eq,prior.ambient,prior.slotBase].every(Number.isFinite) && prior.core >= 0 && prior.core <= 100 && prior.eq >= 0 && prior.eq <= 100 &&
     clampEnvAxis(prior.slotBase + prior.ambient) === prior.core;
   const gap = valid ? slot - prior.slot : 0;
   const slotBase = site.gateMode === 'sanctuary' ? 100 : (valid ? (gap ? eq + (prior.core-prior.eq)*EQUILIBRIUM_RETENTION**gap : prior.slotBase) : eq) +
@@ -216,6 +230,8 @@ function buildStandardEnvironment(input = {}, overrides = {}) {
   const location = { raw: loc.raw || '', regionId, subRegionId, isOutdoor: loc.isOutdoor !== false,
     isMaritime: Boolean(loc.isMaritime), sanctuary: Boolean(loc.sanctuary), microTags: frozenEnvironmentCopy(loc.microTags || {}) };
   if (explicitSub) location.explicitSubRegionId = explicitSub;
+  else if(loc.geoScopeSubRegionId===null)location.geoScopeSubRegionId=null;
+  if(loc.landmark&&subRegionId===loc.subRegionId){location.landmark=frozenEnvironmentCopy(loc.landmark);location.isCustomSettlement=loc.isCustomSettlement===true;}
   if (overrides.subRegionId && overrides.subRegionId!==loc.subRegionId && overrides.location?.raw==null) {
     location.safetyRaw=SUBREGION_BY_ID[overrides.subRegionId]?.name;
   } else if (loc.safetyRaw && overrides.location?.raw==null) location.safetyRaw = loc.safetyRaw;
@@ -332,7 +348,7 @@ function projectPhysicalTempC(snapshot = {}) {
 function environmentCelsius(axes, location, time) {
   const { region, subRegion } = readPhenologySiteTags(location);
   const base = clampEnvAxis((region?.seasonal[environmentSeasonIndex(time)]?.[0] ?? 50) + (subRegion?.axisDelta?.temp || 0));
-  const family = CLIMATE_FAMILY_BY_TYPE[region?.climateType] || 'temperate_open';
+  const family = CLIMATE_FAMILY_BY_TYPE[effGeoRegionForSite(region,subRegion)?.climateType] || 'temperate_open';
   const effective = axes.temperature;
   const calibratedAxis = location.sanctuary ? 40 + (21 - 10) * (60 - 40) / (22 - 10)
     : clampEnvAxis(base + THERMAL_INERTIA_BY_FAMILY[family] * ((Number.isFinite(effective) ? effective : base) - base));
@@ -654,11 +670,13 @@ function buildSubRegionLocInfo(reg, sr, baseLocInfo) {
     subRegionId: sr.id,
     subRegion: sr,
     sanctuary: isHere && baseLocInfo ? baseLocInfo.sanctuary : null,
+    ...(isHere&&baseLocInfo?.landmark?{landmark:baseLocInfo.landmark,isCustomSettlement:baseLocInfo.isCustomSettlement}:{}),
+    ...(isHere&&baseLocInfo?.explicitSubRegionId?{explicitSubRegionId:sr.id}:{}),
     isOutdoor: isHere && baseLocInfo ? baseLocInfo.isOutdoor : true,
     isMaritime: isHere && baseLocInfo ? baseLocInfo.isMaritime : srTags.includes('ocean'),
     isArcticSpot,
-    ringHidden: Boolean(reg.ringHidden || (reg.ringHiddenAreas && sr.keywords.some(k => reg.ringHiddenAreas.includes(k)))),
-    whiteNightPossible: Boolean(reg.whiteNightRegion || isArcticSpot),
+    ringHidden: sr.ringHiddenOverride ?? Boolean(reg.ringHidden || (reg.ringHiddenAreas && sr.keywords.some(k => reg.ringHiddenAreas.includes(k)))),
+    whiteNightPossible: sr.whiteNightOverride ?? Boolean(reg.whiteNightRegion || isArcticSpot),
     microTags: {
       forest: srTags.includes('forest') || srTags.includes('rainforest'),
       coast: srTags.includes('coast') || srTags.includes('ocean'),
@@ -676,7 +694,8 @@ function buildSubRegionLocInfo(reg, sr, baseLocInfo) {
 }
 
 function buildRegionSchedule(opts) {
-  const { seedScope, region, parsed, eternalNight, axisBias, extension, worldSeed, subRegionId, regSync, curBase, curCel, subWhiteNight } = opts;
+  const { seedScope, region, parsed, eternalNight, axisBias, extension, worldSeed, subRegionId, regSync, curBase, curCel, subWhiteNight, siteCelestial } = opts;
+  const forecastCelestial = {isArctic:Boolean(subWhiteNight||region.id==='exile_frozen'),eternalNight,...siteCelestial};
   const dayStartSlot = parsed.totalDays * 4;
   const readSlot = totalSlots => {
     const time = dateFromTotalSlots(parsed, totalSlots);
@@ -706,13 +725,13 @@ function buildRegionSchedule(opts) {
   const ax1Night = simulateRegionAxes(seedScope, region, parsed, day1NightSlot, { eternalNight, axisBias, extension, worldSeed, subRegionId });
   const bw1Day = pickBaseWeather(seedScope, region, dateFromTotalSlots(parsed, day1NoonSlot), ax1Day, { eternalNight, whiteNight: subWhiteNight });
   const bw1Night = pickBaseWeather(seedScope, region, dateFromTotalSlots(parsed, day1NightSlot), ax1Night, { eternalNight, whiteNight: subWhiteNight });
-  const cel1 = getCelestialState(day1Date, { isArctic: Boolean(subWhiteNight || region.id === 'exile_frozen'), eternalNight });
+  const cel1 = getCelestialState(day1Date, forecastCelestial);
 
   const day2Date = addDays(parsed, 2);
   const day2NoonSlot = day2Date.totalDays * 4 + 1;
   const ax2 = simulateRegionAxes(seedScope, region, parsed, day2NoonSlot, { eternalNight, axisBias, extension, worldSeed, subRegionId });
   const bw2 = pickBaseWeather(seedScope, region, dateFromTotalSlots(parsed, day2NoonSlot), ax2, { eternalNight, whiteNight: subWhiteNight });
-  const cel2 = getCelestialState(day2Date, { isArctic: Boolean(subWhiteNight || region.id === 'exile_frozen'), eternalNight });
+  const cel2 = getCelestialState(day2Date, forecastCelestial);
 
   const day2Outlook = eternalNight ? '永夜笼罩·暗空未知' : (
     bw2.kind === 'storm' ? '水汽偏盛·谨防风雨' :
@@ -771,35 +790,36 @@ function computeRawSubRegion(seed, reg, sr, parsed, eternalNight, regBias, locIn
     moist: (regBias ? (Number(regBias.moist) || 0) : 0) + (Number(delta.moist) || 0),
     magic: (regBias ? (Number(regBias.magic) || 0) : 0) + (Number(delta.magic) || 0)
   };
-  const subSeed = `${seed}|${sr.id}`;
-  const axes = simulateRegionAxes(subSeed, reg, parsed, parsed.totalSlots, { eternalNight, axisBias: combinedBias, extension, worldSeed: seed, subRegionId: sr.id });
-  const prevDayAxes = simulateRegionAxes(subSeed, reg, parsed, Math.max(0, parsed.totalSlots - 4), { eternalNight, axisBias: combinedBias, extension, worldSeed: seed, subRegionId: sr.id });
+  const subSeed = `${seed}|${sr.id}`, siteRegion=effGeoRegionForSite(reg,sr);
+  const axes = simulateRegionAxes(subSeed, siteRegion, parsed, parsed.totalSlots, { eternalNight, axisBias: combinedBias, extension, worldSeed: seed, subRegionId: sr.id });
+  const prevDayAxes = simulateRegionAxes(subSeed, siteRegion, parsed, Math.max(0, parsed.totalSlots - 4), { eternalNight, axisBias: combinedBias, extension, worldSeed: seed, subRegionId: sr.id });
   axes.dTemp = axes.effectiveTemp - prevDayAxes.effectiveTemp;
   axes.dMoist = axes.effectiveMoist - prevDayAxes.effectiveMoist;
   axes.dMagic = axes.effectiveMagic - prevDayAxes.effectiveMagic;
 
   const srLoc = buildSubRegionLocInfo(reg, sr, locInfo);
-  const srCel = getCelestialState(parsed, { isArctic: Boolean(srLoc.isArcticSpot), eternalNight });
-  const rawBase = pickBaseWeather(subSeed, reg, parsed, axes, { eternalNight, whiteNight: Boolean(srLoc.whiteNightPossible) });
+  const srCel = getCelestialState(parsed, envSiteCelestialOpts(srLoc,eternalNight));
+  const rawBase = pickBaseWeather(subSeed, siteRegion, parsed, axes, { eternalNight, whiteNight: Boolean(srLoc.whiteNightPossible) });
   return { id: sr.id, axes, srLoc, srCel, rawBase, physicalTemp: environmentCelsius({ temperature: axes.effectiveTemp }, srLoc, parsed), combinedBias };
 }
 
-function computeRawContinentalEnvironment({ seed = 'astaria-default', worldTime, worldLocation, time, timeSource, timeProvisional, location, statData, eternalOverride, mageBias, extension } = {}) {
+function computeRawContinentalEnvironment({ seed = 'astaria-default', worldTime, worldLocation, time, timeSource, timeProvisional, location, customLandmarks, statData, eternalOverride, mageBias, extension } = {}) {
   const timing=time?{time,timeSource,timeProvisional}:resolveOpeningTime({seed,worldTime:worldTime ?? statData?.世界?.时间});
   const parsed=timing.time;
-  const loc = location || resolveLocation(worldLocation);
+  const loc = location || resolveLocation(worldLocation,{customLandmarks});
   const eternalNight = detectEternalNight(statData, eternalOverride);
   const regions = {};
   for (const region of REGIONS) {
     const here = loc.regionId === region.id;
     const subs = region.subRegions.map(sr => computeRawSubRegion(seed, region, sr, parsed, eternalNight, here ? mageBias : null, here ? loc : null, extension));
     const row = subs.find(sub => here && sub.id === loc.subRegionId) || subs[0];
-    const schedule = buildRegionSchedule({ seedScope: `${seed}|${row.id}`, region, parsed, eternalNight, axisBias: row.combinedBias,
-      extension, worldSeed: seed, subRegionId: row.id, curBase: row.rawBase, curCel: row.srCel, subWhiteNight: row.srLoc.whiteNightPossible });
+    const schedule = buildRegionSchedule({ seedScope: `${seed}|${row.id}`, region:effGeoRegionForSite(region,row.srLoc.subRegion), parsed, eternalNight, axisBias: row.combinedBias,
+      extension, worldSeed: seed, subRegionId: row.id, curBase: row.rawBase, curCel: row.srCel, subWhiteNight: row.srLoc.whiteNightPossible,
+      siteCelestial: row.srLoc.subRegion?.whiteNightOverride!=null||row.srLoc.subRegion?.ringHiddenOverride!=null?envSiteCelestialOpts(row.srLoc,eternalNight):null });
     const droughtWarn = !eternalNight && ['beast_steppe','augustium','sahra'].includes(region.id) && parsed.month >= 4 && parsed.month <= 9 && row.axes.effectiveTemp >= 72 && row.axes.effectiveMoist <= 22;
     regions[region.id] = { id: region.id, axes: row.axes, physicalTemp: row.physicalTemp, base: row.rawBase, subRegions: subs, schedule, droughtWarn };
   }
-  return frozenEnvironmentCopy({ seed, ...timing, location: loc, celestial: getCelestialState(parsed, { isArctic: loc.isArcticSpot, eternalNight }), regions });
+  return frozenEnvironmentCopy({ seed, ...timing, location: loc, celestial: getCelestialState(parsed, envSiteCelestialOpts(loc,eternalNight)), regions });
 }
 
 function sealStandardEnvironmentView(raw, patches = []) {
@@ -820,6 +840,6 @@ function sealStandardEnvironmentView(raw, patches = []) {
   return view;
 }
 
-module.exports = { environmentCelsius, computeRawContinentalEnvironment, sealStandardEnvironmentView, clamp, axisTier, dateFromTotalSlots, simulateRegionAxes, pickBaseWeather, detectEternalNight, buildSubRegionLocInfo, buildRegionSchedule, computeRawSubRegion, createEnvironmentExtensionRegistry, buildStandardEnvironment, normalizeEnvironmentView, environmentOf, environmentSeasonIndex, buildBlackboardBase, projectLegacyEnvView, FALLBACK_ATMOSPHERE_VIEW,
+module.exports = { envSiteCelestialOpts, environmentCelsius, computeRawContinentalEnvironment, sealStandardEnvironmentView, clamp, axisTier, dateFromTotalSlots, simulateRegionAxes, pickBaseWeather, detectEternalNight, buildSubRegionLocInfo, buildRegionSchedule, computeRawSubRegion, createEnvironmentExtensionRegistry, buildStandardEnvironment, normalizeEnvironmentView, environmentOf, environmentSeasonIndex, buildBlackboardBase, projectLegacyEnvView, FALLBACK_ATMOSPHERE_VIEW,
   readEnvironmentTime, readEnvironmentWeather, readEnvironmentAxes, readPhenologySiteTags,
   readEnvironmentSafety, resolveSafetySite, stepSiteSafety, projectSiteSafety, resolveTurnSafety, readEnvironmentIntensity, ENVIRONMENT_WEATHER_SEVERITY, CLIMATE_FAMILY_BY_TYPE, projectPhysicalTempC };

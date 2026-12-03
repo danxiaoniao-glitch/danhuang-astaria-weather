@@ -6,7 +6,13 @@ const {
   parseStudioYamlFields,
   renderStudioExportedJsonBlock,
   renderStudioWorldbookSection,
-  bindStudioWorldbookEvents
+  bindStudioWorldbookEvents,
+  resolveStudioEffectiveGeo,
+  resolveStudioRegionOptions,
+  resolveStudioSubRegionOptions,
+  normalizeStudioSubRegionIds,
+  resolveSubRegionNamesList,
+  parseSubRegionTextToIds
 } = require('./studioShared');
 const { REGIONS } = require('../../regions');
 const { readLoreDossier } = require('../../loreScanner');
@@ -193,6 +199,8 @@ function createPhenologyStudioPlugin(deps) {
       name: '',
       allRegions: true,
       regionIds: [],
+      subRegionIds: [],
+      subRegionIdsEdited: false,
       subRegionsText: '',
       season: '初春',
       seasonCustomText: '',
@@ -280,6 +288,33 @@ function createPhenologyStudioPlugin(deps) {
       base.weight = numW;
     }
 
+    if (pf.subRegionIdsEdited) {
+      const opts = typeof getOpts === 'function' ? getOpts() : null;
+      const normSubs = normalizeStudioSubRegionIds(pf.subRegionIds || [], opts);
+      if (normSubs.length > 0) {
+        const geo = resolveStudioEffectiveGeo(opts);
+        const subParents = new Set(normSubs.map(sid => geo.subRegionById && geo.subRegionById[sid] && geo.subRegionById[sid].regionId).filter(Boolean));
+        const explicitMacros = (!pf.allRegions && Array.isArray(pf.regionIds)) ? pf.regionIds.slice() : [];
+        base.subRegions = normSubs;
+        if (explicitMacros.length > 0) {
+          base.regions = explicitMacros;
+        } else {
+          delete base.regions;
+        }
+        const wholeIds = explicitMacros.filter(rid => !subParents.has(rid));
+        if (wholeIds.length > 0) {
+          base.wholeRegionIds = wholeIds;
+          base.geoMode = 'union';
+        } else {
+          delete base.wholeRegionIds;
+        }
+      } else {
+        delete base.subRegions;
+        delete base.wholeRegionIds;
+        delete base.geoMode;
+      }
+    }
+
     const rawSMin = String(r.safetyMin != null ? r.safetyMin : '').trim();
     const rawSMax = String(r.safetyMax != null ? r.safetyMax : '').trim();
     const hasSMin = rawSMin !== '' && Number.isFinite(Number(rawSMin));
@@ -300,8 +335,13 @@ function createPhenologyStudioPlugin(deps) {
   }
 
   function buildPayload(pf, forEval) {
+    const opts = typeof getOpts === 'function' ? getOpts() : null;
     const cleanName = String(pf.name || '').trim() || (forEval ? '示例现象' : '');
-    const subRegsText = String(pf.subRegionsText || '').trim();
+    let subRegsText = String(pf.subRegionsText || '').trim();
+    if (!subRegsText && Array.isArray(pf.subRegionIds) && pf.subRegionIds.length > 0) {
+      const names = resolveSubRegionNamesList(pf.subRegionIds, opts);
+      if (names.length) subRegsText = names.join('、');
+    }
     const regionText = (!pf.allRegions && (!pf.regionIds || !pf.regionIds.length) && subRegsText)
       ? '无（仅限特定子区）'
       : ((pf.allRegions || !pf.regionIds || !pf.regionIds.length)
@@ -381,6 +421,8 @@ function createPhenologyStudioPlugin(deps) {
     pf.name = entry.name || '';
     pf.allRegions = true;
     pf.regionIds = [];
+    pf.subRegionIds = [];
+    pf.subRegionIdsEdited = false;
     pf.subRegionsText = '';
     pf.season = '全年';
     pf.seasonCustomText = '';
@@ -555,6 +597,16 @@ function createPhenologyStudioPlugin(deps) {
     });
     pf._preservedRuleBase = preservedBase;
 
+    const opts = typeof getOpts === 'function' ? getOpts() : null;
+    if (Array.isArray(explicitRule.subRegions)) {
+      pf.subRegionIds = explicitRule.subRegions.slice();
+      pf.subRegionIdsEdited = true;
+    } else if (entry.rule && Array.isArray(entry.rule.subRegions) && entry.rule.subRegions.length) {
+      pf.subRegionIds = entry.rule.subRegions.slice();
+    } else if (pf.subRegionsText) {
+      pf.subRegionIds = parseSubRegionTextToIds(pf.subRegionsText, opts);
+    }
+
     const preservedExtra = {};
     ['现象归卷', '出现条件', '跨槽改写'].forEach(key => {
       if (fd[key] != null && String(fd[key]).trim() !== '') {
@@ -629,35 +681,45 @@ function createPhenologyStudioPlugin(deps) {
     return pf;
   }
 
-  const PHENOLOGY_UPPER_SCHEMA = [
-    { key: 'name', type: 'text', label: '现象名称', placeholder: '如：霜叶初凝', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-p-inp="name"' },
-    {
-      type: 'region-select',
-      key: 'regionIds',
-      allKey: 'allRegions',
-      allLabel: '全大陆',
-      allAttrs: 'data-aw-dev-p-all-regions="1"',
-      chipAttr: 'data-aw-dev-p-region',
-      label: '维度 1 · 适用大区（多选）',
-      options: REGIONS.map(r => [r.id, r.shortName])
-    },
-    { key: 'subRegionsText', type: 'text', label: '适用子区（可选，留空默认为适用大区全境）', placeholder: '适用大区全境 / 指定子区（如：烬骨谷与炽岭火山带）', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-p-inp="subRegionsText"' },
-    { key: 'season', type: 'chip-select', label: '维度 2 · 时令倾向（快捷点选或下方补充完整表述）', options: PHENO_STUDIO_SEASONS, chipAttr: 'data-aw-dev-p-season' },
-    { key: 'seasonCustomText', type: 'text', hideLabel: true, placeholder: '可选完整时令倾向（如：全年（尤以4月、10月最盛），留空则使用上方所选时令）', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-p-inp="seasonCustomText"' },
-    { key: 'valence', type: 'chip-select', label: '维度 3 · 现象分类（良性 / 中性 / 恶性）', options: PHENO_STUDIO_VALENCES, chipAttr: 'data-aw-dev-p-valence' },
-    { key: 'slotLabel', type: 'chip-select', label: '维度 4 · 显现时机与关联趋势（主趋势五槽 × 三阶时机）', options: PHENO_STUDIO_SLOTS.map(([, lbl]) => [lbl, lbl]), chipAttr: 'data-aw-dev-p-slot' },
-    { key: 'stage', type: 'chip-select', bareChips: true, options: PHENO_STUDIO_STAGES, chipAttr: 'data-aw-dev-p-stage' },
-    { key: 'secondaryTrend', type: 'chip-select', label: '副趋势（可选，组合多槽或其余四槽平稳条件）', options: PHENO_STUDIO_SECONDARY_TRENDS, chipAttr: 'data-aw-dev-p-sectrend' },
-    { key: 'severity', type: 'chip-select', label: '维度 5 · 现象烈度（五档）', options: PHENO_STUDIO_SEVERITIES, chipAttr: 'data-aw-dev-p-severity' }
-  ];
+  function buildPhenologyUpperSchema() {
+    const opts = typeof getOpts === 'function' ? getOpts() : null;
+    return [
+      { key: 'name', type: 'text', label: '现象名称', placeholder: '如：霜叶初凝', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-p-inp="name"' },
+      {
+        type: 'region-select',
+        key: 'regionIds',
+        allKey: 'allRegions',
+        allLabel: '全大陆',
+        allAttrs: 'data-aw-dev-p-all-regions="1"',
+        chipAttr: 'data-aw-dev-p-region',
+        label: '维度 1 · 适用大区（多选）',
+        options: resolveStudioRegionOptions(opts)
+      },
+      {
+        key: 'subRegionIds',
+        type: 'multiselect',
+        enhancedGroupSearch: true,
+        label: '精细适用子区限定（可多选，留空为所选大区全境）',
+        options: resolveStudioSubRegionOptions(opts),
+        rowClass: 'aw-dev-row',
+        chipAttr: 'data-aw-dev-p-subreg'
+      },
+      { key: 'subRegionsText', type: 'text', label: '适用子区文本 / 排除补充（可选，支持「适用大区全境」或「除…外」句式）', placeholder: '适用大区全境 / 指定子区（如：烬骨谷与炽岭火山带）', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-p-inp="subRegionsText"' },
+      { key: 'season', type: 'chip-select', label: '维度 2 · 时令倾向（快捷点选或下方补充完整表述）', options: PHENO_STUDIO_SEASONS, chipAttr: 'data-aw-dev-p-season' },
+      { key: 'seasonCustomText', type: 'text', hideLabel: true, placeholder: '可选完整时令倾向（如：全年（尤以4月、10月最盛），留空则使用上方所选时令）', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-p-inp="seasonCustomText"' },
+      { key: 'valence', type: 'chip-select', label: '维度 3 · 现象分类（良性 / 中性 / 恶性）', options: PHENO_STUDIO_VALENCES, chipAttr: 'data-aw-dev-p-valence' },
+      { key: 'slotLabel', type: 'chip-select', label: '维度 4 · 显现时机与关联趋势（主趋势五槽 × 三阶时机）', options: PHENO_STUDIO_SLOTS.map(([, lbl]) => [lbl, lbl]), chipAttr: 'data-aw-dev-p-slot' },
+      { key: 'stage', type: 'chip-select', bareChips: true, options: PHENO_STUDIO_STAGES, chipAttr: 'data-aw-dev-p-stage' },
+      { key: 'secondaryTrend', type: 'chip-select', label: '副趋势（可选，组合多槽或其余四槽平稳条件）', options: PHENO_STUDIO_SECONDARY_TRENDS, chipAttr: 'data-aw-dev-p-sectrend' },
+      { key: 'severity', type: 'chip-select', label: '维度 5 · 现象烈度（五档）', options: PHENO_STUDIO_SEVERITIES, chipAttr: 'data-aw-dev-p-severity' }
+    ];
+  }
 
   const PHENOLOGY_LOWER_SCHEMA = [
     { key: 'note', type: 'textarea', label: '旅人手记（第一视角见闻，不进正文提示词、仅作图鉴展示）', placeholder: '第一视角旅途见闻（仅在图鉴展示，不进正文提示词）…', rowClass: 'aw-dev-row', controlClass: 'aw-dev-ta', extraAttrs: 'data-aw-dev-p-ta="note"' },
     { key: 'scene', type: 'textarea', label: '景象描写', placeholder: '田野、市集或草木呈现的现象风貌…', rowClass: 'aw-dev-row', controlClass: 'aw-dev-ta', extraAttrs: 'data-aw-dev-p-ta="scene"' },
     { key: 'hook', type: 'textarea', label: '叙事钩子', placeholder: '旅人或当地居民的反应与行动…', rowClass: 'aw-dev-row', controlClass: 'aw-dev-ta', extraAttrs: 'data-aw-dev-p-ta="hook"' }
   ];
-
-  const PHENOLOGY_SCHEMA = [...PHENOLOGY_UPPER_SCHEMA, ...PHENOLOGY_LOWER_SCHEMA];
 
   function formatGateRangeLabel(slotLabel, g, enabledCount) {
     if (g && g.enabled) {
@@ -1125,7 +1187,10 @@ function createPhenologyStudioPlugin(deps) {
     if (!pf.note && pf.quote) pf.note = pf.quote;
     if (!pf.targetBook && books.length) pf.targetBook = books[0];
 
-    formDiv.innerHTML = `${renderStudioWorldbookSection(pf, books)}${renderSchemaFormHtml(PHENOLOGY_UPPER_SCHEMA, pf)}${renderPhenologyRuleBoxHtml(pf, UI)}${renderSchemaFormHtml(PHENOLOGY_LOWER_SCHEMA, pf)}<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:4px">
+    const upperSchema = buildPhenologyUpperSchema();
+    const fullSchema = [...upperSchema, ...PHENOLOGY_LOWER_SCHEMA];
+
+    formDiv.innerHTML = `${renderStudioWorldbookSection(pf, books)}${renderSchemaFormHtml(upperSchema, pf)}${renderPhenologyRuleBoxHtml(pf, UI)}${renderSchemaFormHtml(PHENOLOGY_LOWER_SCHEMA, pf)}<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:4px">
       <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-dev-p-save="1">💾 保存现象到所选世界书</button>
       <button type="button" class="aw-btn aw-btn--mini" data-aw-dev-p-reset="1">清空表单</button>
       <span class="aw-note-muted" data-aw-dev-status="1" style="width:100%;line-height:1.5">${esc(pf.statusMsg || '')}</span>
@@ -1136,9 +1201,28 @@ function createPhenologyStudioPlugin(deps) {
 
     bindStudioWorldbookEvents(formDiv, pf, rebuildStudio);
     bindPhenologyRuleBoxEvents(formDiv, previewDiv, pf);
-    bindSchemaFormEvents(formDiv, PHENOLOGY_SCHEMA, pf, (_vals, changedKey, meta) => {
+    bindSchemaFormEvents(formDiv, fullSchema, pf, (_vals, changedKey, meta) => {
       pf.quote = pf.note || '';
-      if (changedKey === 'season') {
+      if (changedKey === 'subRegionIds') {
+        pf.subRegionIdsEdited = true;
+        const exclMatch = /([（(]?(?:除|不含|不包括)[^）)]+[）)]?)/.exec(String(pf.subRegionsText || ''));
+        const exclClause = exclMatch ? exclMatch[1] : '';
+        const names = resolveSubRegionNamesList(pf.subRegionIds || [], opts);
+        const geo = resolveStudioEffectiveGeo(opts);
+        const subParents = new Set((pf.subRegionIds || []).map(sid => geo.subRegionById && geo.subRegionById[sid] && geo.subRegionById[sid].regionId).filter(Boolean));
+        const hasWholeMacro = !pf.allRegions && Array.isArray(pf.regionIds) && pf.regionIds.some(rid => !subParents.has(rid));
+        let nextTxt = '';
+        if (names.length > 0) {
+          nextTxt = (hasWholeMacro ? `适用大区全境、${names.join('、')}` : names.join('、')) + (exclClause ? `（${exclClause.replace(/^[（(]|[）)]$/g, '')}）` : '');
+        } else if (exclClause) {
+          nextTxt = `适用大区全境（${exclClause.replace(/^[（(]|[）)]$/g, '')}）`;
+        }
+        pf.subRegionsText = nextTxt;
+        const srTxtInp = formDiv.querySelector('[data-aw-dev-p-inp="subRegionsText"]');
+        if (srTxtInp) srTxtInp.value = nextTxt;
+      } else if (changedKey === 'subRegionsText') {
+        pf.subRegionIds = parseSubRegionTextToIds(pf.subRegionsText, opts);
+      } else if (changedKey === 'season') {
         pf.seasonCustomText = '';
         const scInp = formDiv.querySelector('[data-aw-dev-p-inp="seasonCustomText"]');
         if (scInp) scInp.value = '';

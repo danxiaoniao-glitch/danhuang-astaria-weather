@@ -217,12 +217,13 @@ function getCelestialState(parsed, opts) {
   const redLabel = redIllum >= 82 ? '盈辉' : (redIllum <= 20 ? '晦暗' : '半辉');
 
   // 4. White Night in Arctic (5-6月)
-  const arcticWhiteNight = isArctic && !eternalNight && (month === 5 || month === 6);
+  const arcticWhiteNight = (o.whiteNightPossible ?? isArctic) && !eternalNight && (month === 5 || month === 6);
 
   // 5. Star Ring (老银星环): hidden in Arctic (永冻冰原/白港) & during equinoxes (approx 3/15 & 9/15)
   const nearEquinox = (month === 3 && canonicalDay >= 13 && canonicalDay <= 17) || (month === 9 && canonicalDay >= 13 && canonicalDay <= 17);
   let ringState = '明亮反射期';
-  if (isArctic) ringState = '极北圈不可见';
+  const ringHidden = o.ringHidden ?? isArctic;
+  if (ringHidden) ringState = '极北圈不可见';
   else if (nearEquinox) ringState = '分点掠射隐没';
   else if (month >= 4 && month <= 8) ringState = '夏期明亮（星闪活跃）';
   else ringState = '冬期透光暗淡';
@@ -289,7 +290,7 @@ function getCelestialState(parsed, opts) {
     silverMoon: { label: silverLabel, illum: silverIllum, bowAndWingsWindow },
     redMoon: { label: redLabel, illum: redIllum },
     ringState,
-    ringVisible: !isArctic && !nearEquinox && !arcticWhiteNight,
+    ringVisible: !ringHidden && !nearEquinox && (o.ringHidden === false || !arcticWhiteNight),
     cometVisible: cometDaylight || (!arcticWhiteNight && (eternalNight || parsed.periodId === 'night')),
     doubleStarAlign: ['日', '三', '四'].includes(weekdayChar),
     cometStatus,

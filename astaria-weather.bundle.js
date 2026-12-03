@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '1.6.2-player-5dfc2bb8';
+  const ASTARIA_BUILD_TOKEN = '1.6.2-player-7cec26e9';
 
 // ---- poolKernel.js ----
 // Domain-independent pool policy, weighted selection and floor history.
@@ -179,6 +179,11 @@ function createChatVarVault(host) {
     }
     const pins=vars.astaria_weather_chase_pins;
     if(pins&&Array.isArray(pins.items))patch.astaria_weather_chase_pins={...pins,items:pins.items.filter(item=>Number(item?.activeFromMsgId??0)<=cutoff)};
+    const landmarks=vars.astaria_custom_landmarks;
+    if(Array.isArray(landmarks?.items)) {
+      const items=landmarks.items.filter(l=>l?.pinnedPermanent===true||Number.isSafeInteger(l?.createdAtMsgId)&&l.createdAtMsgId<=cutoff);
+      if(items.length!==landmarks.items.length)patch.astaria_custom_landmarks={...landmarks,items};
+    }
     if(typeof replayCreature==='function'&&Array.isArray(creatureEntries)&&creatureEntries.length){
       const events=patch.astaria_creature_journal??vars.astaria_creature_journal??[];
       const replayed=replayCreature(events,creatureEntries);
@@ -227,20 +232,22 @@ function createUiLayoutVault(storage) {
         if (typeof storage?.setItem === 'function') {
           storage.setItem(key, text);
           fallback.delete(key);
-          return;
+          return true;
         }
       } catch (e) { /* Keep the session preference when persistence is unavailable. */ }
       fallback.set(key, text);
+      return false;
     },
     removeItem(key) {
       try {
         if (typeof storage?.removeItem === 'function') {
           storage.removeItem(key);
           fallback.delete(key);
-          return;
+          return true;
         }
       } catch (e) { /* Keep the session deletion. */ }
       fallback.set(key, null);
+      return false;
     }
   };
 }
@@ -294,7 +301,11 @@ function createSharedPrefsStore(layout, legacy) {
     last = next;
     if (changed.length) for (const listener of listeners) listener(next, changed);
   }
-  return { get, patch, refresh, snapshot, subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); } };
+  const geoKey='__aw_geo_overlay_local_v1__';
+  return { get, patch, refresh, snapshot,
+    getLocalGeoPatch() {try{return JSON.parse(layout.getItem(geoKey)||'null');}catch{return null;}},
+    setLocalGeoPatch(value) {return (value===null?layout.removeItem(geoKey):layout.setItem(geoKey,JSON.stringify(value)))===true;},
+    subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); } };
 }
 
 function createJsonPreferences(storage) {
@@ -526,12 +537,13 @@ function getCelestialState(parsed, opts) {
   const redLabel = redIllum >= 82 ? '盈辉' : (redIllum <= 20 ? '晦暗' : '半辉');
 
   // 4. White Night in Arctic (5-6月)
-  const arcticWhiteNight = isArctic && !eternalNight && (month === 5 || month === 6);
+  const arcticWhiteNight = (o.whiteNightPossible ?? isArctic) && !eternalNight && (month === 5 || month === 6);
 
   // 5. Star Ring (老银星环): hidden in Arctic (永冻冰原/白港) & during equinoxes (approx 3/15 & 9/15)
   const nearEquinox = (month === 3 && canonicalDay >= 13 && canonicalDay <= 17) || (month === 9 && canonicalDay >= 13 && canonicalDay <= 17);
   let ringState = '明亮反射期';
-  if (isArctic) ringState = '极北圈不可见';
+  const ringHidden = o.ringHidden ?? isArctic;
+  if (ringHidden) ringState = '极北圈不可见';
   else if (nearEquinox) ringState = '分点掠射隐没';
   else if (month >= 4 && month <= 8) ringState = '夏期明亮（星闪活跃）';
   else ringState = '冬期透光暗淡';
@@ -598,7 +610,7 @@ function getCelestialState(parsed, opts) {
     silverMoon: { label: silverLabel, illum: silverIllum, bowAndWingsWindow },
     redMoon: { label: redLabel, illum: redIllum },
     ringState,
-    ringVisible: !isArctic && !nearEquinox && !arcticWhiteNight,
+    ringVisible: !ringHidden && !nearEquinox && (o.ringHidden === false || !arcticWhiteNight),
     cometVisible: cometDaylight || (!arcticWhiteNight && (eternalNight || parsed.periodId === 'night')),
     doubleStarAlign: ['日', '三', '四'].includes(weekdayChar),
     cometStatus,
@@ -987,6 +999,15 @@ REGIONS.forEach(r => {
   });
 });
 
+function regionsFreezeBase(value) {
+  if (!value || typeof value !== 'object') return value;
+  return Object.freeze(Array.isArray(value) ? value.map(regionsFreezeBase) :
+    Object.fromEntries(Object.entries(value).map(([key, item]) => [key, regionsFreezeBase(item)])));
+}
+const BASE_REGIONS = regionsFreezeBase(REGIONS);
+let regionsGeoHooks = {};
+function installGeoRuntimeHooks(hooks) { regionsGeoHooks = { ...regionsGeoHooks, ...hooks }; }
+
 function getSubRegionsForRegion(regionId) {
   const reg = REGION_BY_ID[regionId];
   return (reg && Array.isArray(reg.subRegions)) ? reg.subRegions : [];
@@ -1033,7 +1054,7 @@ const DISASTER_REGION_OVERRIDES = {
   '冻灾': ['beast_steppe', 'augustium']
 };
 
-function mapDisasterToRegions(disasterName, adminRegion, playerLocation) {
+function regionsDisasterSourceIds(disasterName, adminRegion, playerLocation) {
   const name = String(disasterName || '').trim();
   const admin = String(adminRegion || '').trim();
   const loc = String(playerLocation || '').trim();
@@ -1068,6 +1089,12 @@ function mapDisasterToRegions(disasterName, adminRegion, playerLocation) {
   return ['augustium'];
 }
 
+function mapDisasterToRegions(disasterName, adminRegion, playerLocation, options = {}) {
+  const ids=regionsDisasterSourceIds(disasterName,adminRegion,playerLocation);
+  if(options.rawIds)return ids;
+  return regionsGeoHooks.disasterRegions?.(ids) ?? ids;
+}
+
 function detectMaritimeFallback(loc) {
   if (/苍白海|内苍白海|外苍白海|北境内海船|破冰船/.test(loc)) {
     if (/外苍白海|破冰船/.test(loc)) return 'exile_frozen';
@@ -1086,7 +1113,7 @@ function detectMaritimeFallback(loc) {
 /**
  * Resolve `stat_data.世界.地点` into a meteorological region + sanctuary + micro-environment tags.
  */
-function resolveLocation(rawLocation) {
+function resolveLocation(rawLocation, opts = {}) {
   const loc = String(Array.isArray(rawLocation) ? rawLocation.join('-') : (rawLocation || '')).trim();
   const segments = loc.split(/[-－—>＞/／,，、;；\s]+/).filter(Boolean);
 
@@ -1114,7 +1141,8 @@ function resolveLocation(rawLocation) {
     if (seaId) matchedRegion = REGION_BY_ID[seaId];
   }
 
-  const region = matchedRegion || REGION_BY_ID.augustium;
+  const located = regionsGeoHooks.locate?.(loc, opts, matchedRegion);
+  const region = located?.region || matchedRegion || REGION_BY_ID.augustium || REGIONS[0];
 
   // Resolve fine-grained subRegion within the matched region
   const subList = region.subRegions || [];
@@ -1136,7 +1164,8 @@ function resolveLocation(rawLocation) {
       }
     }
   }
-  const subRegion = matchedSub || subList[0] || null;
+  const subRegion = located?.subRegion || matchedSub || subList[0] || null;
+  const landmark = located?.landmark;
 
   // Sanctuary check
   let sanctuary = null;
@@ -1146,6 +1175,9 @@ function resolveLocation(rawLocation) {
       break;
     }
   }
+
+  if (regionsGeoHooks.sanctuary) sanctuary = regionsGeoHooks.sanctuary(loc, region, subRegion, sanctuary);
+  if (landmark?.sanctuary) sanctuary = { name: landmark.name, desc: landmark.notes || '', regionId: region.id };
 
   const isIndoor = /(?:室内|屋内|房间|酒馆内|旅馆内|宫殿内|大殿|教堂内|书房|地窖|密室|工坊内|帐篷内|石屋|木屋|地下城|矿坑深处)/.test(loc);
   const isMaritime = /(?:无尽海|苍白海|海峡|远洋|大洋|海面|甲板|商船|客船|战船|破冰船|海船|船上)/.test(loc);
@@ -1178,11 +1210,348 @@ function resolveLocation(rawLocation) {
     isOutdoor: !isIndoor,
     isMaritime,
     isArcticSpot,
-    ringHidden: Boolean(region.ringHidden || (region.ringHiddenAreas && region.ringHiddenAreas.some(a => loc.includes(a)))),
-    whiteNightPossible: Boolean(region.whiteNightRegion || (region.whiteNightAreas && region.whiteNightAreas.some(a => loc.includes(a)))),
+    ringHidden: subRegion?.ringHiddenOverride ?? Boolean(region.ringHidden || (region.ringHiddenAreas && region.ringHiddenAreas.some(a => loc.includes(a)))),
+    whiteNightPossible: subRegion?.whiteNightOverride ?? Boolean(region.whiteNightRegion || (region.whiteNightAreas && region.whiteNightAreas.some(a => loc.includes(a)))),
+    ...(located ? (located.explicit ? { explicitSubRegionId: subRegion.id } : {geoScopeSubRegionId:null}) : matchedSub ? { explicitSubRegionId: matchedSub.id } : {}),
+    ...(landmark ? { landmark, isCustomSettlement: landmark.kind === 'town' } : {}),
     microTags
   };
 }
+
+// ---- effectiveGeo.js ----
+const EFF_GEO_PATCH_SCHEMA = 'astaria.geo-patch.v1';
+const CUSTOM_LANDMARK_KEY = 'astaria_custom_landmarks';
+const EFF_GEO_KINDS = Object.freeze({camp:['临时营地','campfire','delta',15],outpost:['据点/哨所','outpost','delta',25],town:['村镇/聚落','town','override',68],sanctuary:['庇护结界点','sanctuary','override',88],ruins:['遗迹/险地','ruins','delta',-12],dungeon:['秘境/巢穴','dungeon','delta',-22],marker:['纯地理标记','marker','inherit',0]});
+const EFF_GEO_CLIMATES = Object.freeze({arid_desert:'arid_desert',storm_desert:'storm_desert',cold:'alpine_cold',temperate:'temperate_plain',rainforest:'rainforest',marine:'tropical_marine'});
+const effGeoOwn = (obj, key) => Object.hasOwn(obj || {},key);
+const effGeoCmp = (a,b) => a<b?-1:a>b?1:0;
+const effGeoClamp = (n,a,b) => Math.max(a,Math.min(b,n));
+const effGeoRecord = v => v && typeof v==='object' && (Object.getPrototypeOf(v)===Object.prototype || Object.getPrototypeOf(v)===null);
+const effGeoUnique = a => [...new Set(a)];
+const effGeoName = v => String(v??'').trim().normalize('NFKC').toLowerCase();
+const effGeoSafeKey = k => !['__proto__','prototype','constructor'].includes(k);
+const effGeoId = k => typeof k==='string' && /^[a-z0-9_-]+$/i.test(k) && effGeoSafeKey(k);
+function effGeoError(code,path) { return Object.assign(new Error(`${code}: ${path}`),{code,path}); }
+function effGeoFreeze(obj) { if (obj && typeof obj==='object' && !Object.isFrozen(obj)) { Object.values(obj).forEach(effGeoFreeze); Object.freeze(obj); } return obj; }
+function effGeoCanonical(obj) {
+  if (Array.isArray(obj)) return `[${obj.map(effGeoCanonical).join(',')}]`;
+  if (effGeoRecord(obj)) return `{${Object.keys(obj).sort(effGeoCmp).map(k=>`${JSON.stringify(k)}:${effGeoCanonical(obj[k])}`).join(',')}}`;
+  return JSON.stringify(obj);
+}
+function effGeoHash(s) {
+  let hash=2166136261;
+  const mix=byte=>{hash=Math.imul(hash^byte,16777619);};
+  for(const char of s){
+    const cp=char.codePointAt(0);
+    if(cp<0x80)mix(cp);
+    else if(cp<0x800){mix(0xc0|(cp>>6));mix(0x80|(cp&63));}
+    else if(cp<0x10000){mix(0xe0|(cp>>12));mix(0x80|((cp>>6)&63));mix(0x80|(cp&63));}
+    else{mix(0xf0|(cp>>18));mix(0x80|((cp>>12)&63));mix(0x80|((cp>>6)&63));mix(0x80|(cp&63));}
+  }
+  return (hash>>>0).toString(16).padStart(8,'0');
+}
+function effGeoValidateJson(v,path,seen=new Set()) {
+  if (v===null || typeof v==='string' || typeof v==='boolean' || Number.isFinite(v)) return;
+  if ((!effGeoRecord(v)&&!Array.isArray(v)) || seen.has(v)) throw effGeoError('INVALID_PATCH',path);
+  seen.add(v);
+  for(const [k,item] of Object.entries(v)) { if(!effGeoSafeKey(k)) throw effGeoError('INVALID_PATCH',`${path}.${k}`); effGeoValidateJson(item,`${path}.${k}`,seen); }
+  seen.delete(v);
+}
+function effGeoWords(a) { return effGeoUnique(a.map(t=>t.trim()).filter(Boolean)); }
+function effGeoSplitWords(a) {
+  return effGeoWords(a.flatMap(t=>[t,...t.split(/[\/／、｜|]/),...(t.match(/[（(]/)?t.split(/[（）()]/):[])]));
+}
+function effGeoExtraProps(v,path,code='INVALID_PATCH') {
+  if(!effGeoRecord(v)||Object.keys(v).length>16||Object.entries(v).some(([k,x])=>!effGeoSafeKey(k)||!(typeof x==='string'||typeof x==='boolean'||Number.isFinite(x)))) throw effGeoError(code,path);
+  return {...v};
+}
+function effGeoPolygonInfo(poly) {
+  let s=0,x=0,y=0;
+  for(let i=0;i<poly.length;i++){ const [a,b]=poly[i], [c,d]=poly[(i+1)%poly.length],cross=a*d-c*b;s+=cross;x+=(a+c)*cross;y+=(b+d)*cross; }
+  return Math.abs(s)>1e-12 ? {centroid:[x/(3*s),y/(3*s)],area:Math.abs(s)/2} : null;
+}
+function effGeoPolygon(poly) {
+  if(!Array.isArray(poly)||poly.some(p=>!Array.isArray(p)||p.length!==2||!p.every(Number.isFinite))) return null;
+  const out=[];
+  for(const pt of poly){const next=pt.map(v=>v<0.006?0:v>0.994?1:effGeoClamp(v,0,1)); if(!out.length||String(next)!==String(out.at(-1))) out.push(next);}
+  if(out.length>1&&String(out[0])===String(out.at(-1))) out.pop();
+  return new Set(out.map(String)).size>=3&&effGeoPolygonInfo(out)?out:null;
+}
+function effGeoNormalizeRows(rows,kind) {
+  if (!effGeoRecord(rows)) throw effGeoError('INVALID_PATCH',kind);
+  return Object.fromEntries(Object.entries(rows).map(([id,row])=>{
+    const path=`${kind}.${id}`;
+    if(!effGeoId(id)||!effGeoRecord(row)||(effGeoOwn(row,'id')&&row.id!==id)) throw effGeoError('INVALID_PATCH',path);
+    const macro=kind==='macroPatches', out={};
+    function field(k,ok,map=x=>x){ if(!effGeoOwn(row,k))return;if(!ok(row[k]))throw effGeoError('INVALID_PATCH',`${path}.${k}`);out[k]=map(row[k]); }
+    for(const k of macro?['name','shortName']:['name','shortName','notes','origName']) field(k,v=>typeof v==='string',v=>v.trim());
+    for(const k of macro?['redirectToSubRegion']:['regionId','origRegionId','redirectToSubRegion']) field(k,effGeoId);
+    for(const k of macro?['keywords']:['keywords','extraTextKeywords','excludedMarkers','excludedTextKeywords','tags','customTags']) field(k,v=>Array.isArray(v)&&v.every(x=>typeof x==='string'),effGeoWords);
+    for(const k of macro?['disabled']:['deleted','isCustom','custom','sanctuary','fiveDayRainRule','ringHiddenOverride','whiteNightOverride']) field(k,v=>typeof v==='boolean');
+    if(macro) for(const k of ['nx','ny'])field(k,Number.isFinite,v=>effGeoClamp(v,0,1));
+    if(!macro){
+      if(effGeoOwn(row,'polygon')) out.polygon=effGeoPolygon(row.polygon);
+      field('axisDelta',effGeoRecord,v=>Object.fromEntries(['temp','moist','magic'].filter(k=>effGeoOwn(v,k)).map(k=>{if(!Number.isFinite(v[k]))throw effGeoError('INVALID_PATCH',`${path}.axisDelta.${k}`);return [k,effGeoClamp(v[k],-45,45)];})));
+      field('climateTypeOverride',v=>v===null||effGeoOwn(EFF_GEO_CLIMATES,v));
+      field('safetyBaseOverride',v=>v===null||Number.isFinite(v),v=>v===null?null:effGeoClamp(v,0,100));
+      field('extraProps',effGeoRecord,v=>effGeoExtraProps(v,`${path}.extraProps`));
+    }
+    return [id,out];
+  }));
+}
+function normalizeGeoPatchPayload(raw) {
+  if(typeof raw==='string') { try { raw=JSON.parse(raw); } catch { throw effGeoError('INVALID_PATCH','JSON'); } }
+  if(!effGeoRecord(raw))throw effGeoError('INVALID_PATCH','payload');
+  effGeoValidateJson(raw,'payload');
+  if(effGeoOwn(raw,'schema')) { if(raw.schema!==EFF_GEO_PATCH_SCHEMA)throw effGeoError('INVALID_PATCH','schema'); }
+  else if(effGeoOwn(raw,'version')){ if(raw.version!==1||!effGeoRecord(raw.patches))throw effGeoError('INVALID_PATCH','version/patches'); raw={subRegionPatches:raw.patches}; }
+  else raw={subRegionPatches:raw};
+  if(effGeoOwn(raw,'priority')&&!Number.isFinite(raw.priority))throw effGeoError('INVALID_PATCH','priority');
+  const legacy=raw.legacyGeoRedirects??{}, sanctuary=raw.sanctuaryPatches??{}, settlements=raw.settlementSafetyPatches??{};
+  if(![legacy,sanctuary,settlements].every(effGeoRecord))throw effGeoError('INVALID_PATCH','redirect/settlement maps');
+  for(const [k,v] of Object.entries(legacy))if(!effGeoId(k)||!Array.isArray(v)||!v.every(effGeoId))throw effGeoError('INVALID_PATCH',`legacyGeoRedirects.${k}`);
+  for(const [k,v] of Object.entries(sanctuary))if(!k.trim()||!effGeoRecord(v)||!effGeoId(v.regionId)||!effGeoId(v.subRegionId))throw effGeoError('INVALID_PATCH',`sanctuaryPatches.${k}`);
+  for(const [k,v] of Object.entries(settlements))if(!k.trim()||!effGeoRecord(v)||!effGeoId(v.subRegionId)||!Number.isFinite(v.safety))throw effGeoError('INVALID_PATCH',`settlementSafetyPatches.${k}`);
+  const out={schema:EFF_GEO_PATCH_SCHEMA,patchId:typeof raw.patchId==='string'?raw.patchId.trim():'',title:typeof raw.title==='string'?raw.title.trim():'',priority:raw.priority??0,
+    macroPatches:effGeoNormalizeRows(raw.macroPatches??{},'macroPatches'),subRegionPatches:effGeoNormalizeRows(raw.subRegionPatches??{},'subRegionPatches'),
+    legacyGeoRedirects:Object.fromEntries(Object.entries(legacy).map(([k,v])=>[k,effGeoUnique(v)])),
+    sanctuaryPatches:Object.fromEntries(Object.entries(sanctuary).map(([k,v])=>[k,{regionId:v.regionId,subRegionId:v.subRegionId}])),
+    settlementSafetyPatches:Object.fromEntries(Object.entries(settlements).map(([k,v])=>[k,{subRegionId:v.subRegionId,safety:effGeoClamp(v.safety,0,100)}]))};
+  const warnings=[];
+  for(const [id,row] of Object.entries(raw.subRegionPatches??{}))if(row.polygon!=null&&!out.subRegionPatches[id].polygon)warnings.push({code:'INVALID_POLYGON',source:out.patchId,path:`subRegionPatches.${id}.polygon`});
+  for(const warning of Array.isArray(raw.warnings)?raw.warnings:[])if(warning?.code==='INVALID_POLYGON'&&/^subRegionPatches\.[\w-]+\.polygon$/.test(warning.path)&&!warnings.some(w=>w.path===warning.path))warnings.push({code:warning.code,source:out.patchId,path:warning.path});
+  if(warnings.length)out.warnings=warnings;
+  return out;
+}
+
+let effGeoView, effGeoSignature, effGeoGeometry;
+const effGeoBaseNames = Object.fromEntries(BASE_REGIONS.map(r=>[r.id,r]));
+function effGeoAssemble(patches,local) {
+  const sources=patches.map((s,i)=>({book:String(s.book??''),uid:Number.isFinite(s.uid)?s.uid:i,ordinal:Number.isFinite(s.ordinal)?s.ordinal:0,patch:normalizeGeoPatchPayload(s.patch??s)})).sort((a,b)=>a.patch.priority-b.patch.priority||effGeoCmp(a.book,b.book)||a.uid-b.uid||a.ordinal-b.ordinal);
+  if(local?.enabled) sources.push({book:'@local',uid:0,ordinal:0,patch:normalizeGeoPatchPayload(local.patch)});
+  const meaningful=sources.filter(({patch:p})=>[p.macroPatches,p.subRegionPatches,p.legacyGeoRedirects,p.sanctuaryPatches,p.settlementSafetyPatches].some(rows=>Object.keys(rows).length));
+  const signature=effGeoCanonical(meaningful); if(effGeoView&&effGeoSignature===signature)return effGeoView;
+  const macros={},subs={},legacy={},sanctuary={},settlements={},warnings=[];
+  const macroTerms={},subTerms={};
+  for(const {subRegions,...r} of BASE_REGIONS){macros[r.id]={...r,subRegions:[]};macroTerms[r.id]=[r.name,r.shortName,...r.keywords];for(const sr of subRegions){subs[sr.id]={...sr};subTerms[sr.id]=[sr.name];}}
+  for(const {patch,book} of meaningful){
+    for(const warning of patch.warnings||[])warnings.push({...warning,source:warning.source||book});
+    for(const id of Object.keys(patch.macroPatches).sort(effGeoCmp)) {
+      if(!effGeoOwn(macros,id)){warnings.push({code:'UNKNOWN_MACRO',source:book,path:id});continue;}
+      const row=patch.macroPatches[id]; if(row.name)macroTerms[id].push(macros[id].name);Object.assign(macros[id],row);
+    }
+    for(const id of Object.keys(patch.subRegionPatches).sort(effGeoCmp)) {
+      const row=patch.subRegionPatches[id],old=subs[id]||{id,keywords:[],tags:[],notes:'',customTags:[],extraProps:{}};
+      if(row.name&&old.name)(subTerms[id]??=[]).push(old.name);
+      subs[id]={...old,...row,...(row.axisDelta?{axisDelta:{...old.axisDelta,...row.axisDelta}}:{})};
+    }
+    Object.assign(legacy,patch.legacyGeoRedirects);Object.assign(sanctuary,patch.sanctuaryPatches);Object.assign(settlements,patch.settlementSafetyPatches);
+  }
+  const active={},deleted=[], disabled=[];
+  for(const id of Object.keys(subs)){
+    const row=subs[id], reg=effGeoOwn(macros,row.regionId)?macros[row.regionId]:null;
+    if(row.deleted||!reg||reg.disabled||!row.name){deleted.push(id);if(!row.deleted&&!reg)warnings.push({code:'UNKNOWN_PARENT',source:'effective',path:id});continue;}
+    const exclude=new Set([...(row.excludedMarkers||[]),...(row.excludedTextKeywords||[])].map(effGeoName));
+    if(meaningful.length){
+      row.keywords=effGeoSplitWords([...(row.keywords||[]),...(row.extraTextKeywords||[]),...(subTerms[id]||[]),...(row.origName?[row.origName]:[]),row.name]).filter(k=>!exclude.has(effGeoName(k)));
+      row.customTags??=[]; row.extraProps??={}; row.safetyBaseOverride??=null;
+      const oldReg=BASE_REGIONS.find(r=>r.subRegions.some(s=>s.id===id));
+      if(oldReg?.id==='storm_desert'&&row.regionId!==oldReg.id){row.fiveDayRainRule??=true;row.climateTypeOverride??='storm_desert';}
+    }
+    if(!meaningful.length||effGeoOwn(effGeoBaseNames,reg.id)&&effGeoBaseNames[reg.id].subRegions.some(s=>s.id===id))reg.subRegions.push(row);
+    active[id]=row;
+  }
+  for(const row of Object.values(active)) if(!macros[row.regionId].subRegions.includes(row))macros[row.regionId].subRegions.push(row);
+  const regions=Object.values(macros).filter(r=>{if(r.disabled||!r.subRegions.length){disabled.push(r.id);return false;} return true;});
+  if(!regions.length)throw effGeoError('INVALID_PATCH','all macro regions disabled');
+  const regionById=Object.fromEntries(regions.map(r=>[r.id,r]));
+  const leafRedirect={};
+  function target(id){const seen=new Set();while(!effGeoOwn(active,id)&&effGeoOwn(subs,id)&&subs[id].redirectToSubRegion&&!seen.has(id)){seen.add(id);id=subs[id].redirectToSubRegion;}return effGeoOwn(active,id)?id:null;}
+  for(const id of deleted){const to=target(id);if(to)leafRedirect[id]=to;else if(subs[id]?.redirectToSubRegion)warnings.push({code:'INVALID_REDIRECT',source:'effective',path:id});}
+  for(const id of disabled){if(!effGeoOwn(legacy,id))legacy[id]=macros[id].redirectToSubRegion?[macros[id].redirectToSubRegion]:effGeoBaseNames[id].subRegions.map(s=>s.id).filter(k=>effGeoOwn(active,k));}
+  for(const [id,ids] of Object.entries(legacy)){legacy[id]=effGeoUnique(ids.map(target).filter(Boolean));if(!legacy[id].length&&ids.length)warnings.push({code:'INVALID_REDIRECT',source:'effective',path:id});}
+  for(const [name,v] of Object.entries(sanctuary))if(active[v.subRegionId]?.regionId!==v.regionId){delete sanctuary[name];warnings.push({code:'INVALID_SANCTUARY',source:'effective',path:name});}
+  for(const [name,v] of Object.entries(settlements))if(!effGeoOwn(active,v.subRegionId)){delete settlements[name];warnings.push({code:'INVALID_SETTLEMENT',source:'effective',path:name});}
+  const dto={schema:'astaria.effective-geo.v1',geoRevision:effGeoView?effGeoView.geoRevision+1:0,geoHash:effGeoHash(signature),regions,regionById,subRegionById:active,deletedSubRegionIds:deleted,disabledMacroIds:disabled,
+    subRegionRedirects:leafRedirect,legacyGeoRedirects:legacy,sanctuaryPatches:sanctuary,settlementSafetyPatches:settlements,warnings};
+  if(effGeoView||meaningful.length){
+    const rows=JSON.parse(JSON.stringify(regions));
+    REGIONS.splice(0,REGIONS.length,...rows);
+    for(const key of Object.keys(REGION_BY_ID))delete REGION_BY_ID[key];
+    for(const key of Object.keys(SUBREGION_BY_ID))delete SUBREGION_BY_ID[key];
+    for(const r of rows){REGION_BY_ID[r.id]=r;for(const sr of r.subRegions)SUBREGION_BY_ID[sr.id]=sr;}
+  }
+  effGeoSignature=signature;effGeoGeometry=null;
+  return effGeoView=effGeoFreeze({...dto,macroTerms,subTerms});
+}
+function getEffectiveGeo(){return effGeoView||effGeoAssemble([],null);}
+function getGeoRevision(){return getEffectiveGeo().geoRevision;}
+function effGeoHasOverlay(){getEffectiveGeo();return effGeoSignature!=='[]';}
+function applyEffectiveGeoPatches(patches,local=null){getEffectiveGeo();return effGeoAssemble(patches,local);}
+
+function effGeoDistance(a,b){return (a[0]-b[0])**2+(a[1]-b[1])**2;}
+function effGeoShapes(){
+  if(effGeoGeometry)return effGeoGeometry;
+  const geo=getEffectiveGeo(), rows=[];
+  for(const r of geo.regions)r.subRegions.forEach((sr,i)=>{
+    const theta=-Math.PI/2+2*Math.PI*i/r.subRegions.length,p=sr.polygon&&effGeoPolygonInfo(sr.polygon);
+    const seed=p?p.centroid:[effGeoClamp(r.nx+.032*Math.cos(theta),.02,.98),effGeoClamp(r.ny+.032*Math.sin(theta),.02,.98)];
+    const polygon=p?sr.polygon:null;
+    const bbox=polygon?polygon.reduce(([x0,y0,x1,y1],[x,y])=>[Math.min(x0,x),Math.min(y0,y),Math.max(x1,x),Math.max(y1,y)],[1,1,0,0]):null;
+    rows.push({key:`${r.id}/${sr.id}`,regionId:r.id,subRegionId:sr.id,seed,polygon,bbox});
+  });
+  rows.sort((a,b)=>effGeoCmp(a.key,b.key));
+  for(let pass=0;pass<8;pass++)for(let i=0;i<rows.length;i++)for(let j=i+1;j<rows.length;j++){
+    const a=rows[i],b=rows[j];let x=b.seed[0]-a.seed[0],y=b.seed[1]-a.seed[1],d=Math.hypot(x,y);
+    if(d>=.012)continue;if(d<1e-7){const t=(i*1.6180339+j*.754877)*2*Math.PI;x=Math.cos(t);y=Math.sin(t);d=0;}else{x/=d;y/=d;}
+    const push=(.014-d)/2; if(!a.polygon)a.seed=[effGeoClamp(a.seed[0]-x*push,.015,.985),effGeoClamp(a.seed[1]-y*push,.015,.985)];if(!b.polygon)b.seed=[effGeoClamp(b.seed[0]+x*push,.015,.985),effGeoClamp(b.seed[1]+y*push,.015,.985)];
+  }
+  return effGeoGeometry={rows,byId:new Map(rows.map(r=>[r.subRegionId,r])),shapes:new Map()};
+}
+function effGeoInside(q,p){
+  let inside=false;
+  for(let i=0,j=p.length-1;i<p.length;j=i++){
+    const a=p[j],b=p[i],u=b[0]-a[0],v=b[1]-a[1],d=u*u+v*v;
+    const t=d?effGeoClamp(((q[0]-a[0])*u+(q[1]-a[1])*v)/d,0,1):0;
+    if(effGeoDistance(q,[a[0]+t*u,a[1]+t*v])<=1.5e-4**2)return true;
+    if((a[1]>q[1])!==(b[1]>q[1])&&q[0]<a[0]+u*(q[1]-a[1])/v)inside=!inside;
+  }
+  return inside;
+}
+function locateNormalizedPoint(nx,ny){
+  if(![nx,ny].every(v=>Number.isFinite(v)&&v>=0&&v<=1))throw effGeoError('INVALID_POINT','nx/ny');
+  const q=[nx,ny],{rows}=effGeoShapes();let hit=null,nearest=null,hd=Infinity,nd=Infinity;
+  const eps=1.5e-4;
+  for(const r of rows){
+    const d=effGeoDistance(q,r.seed);if(d<nd){nearest=r;nd=d;}
+    if(r.bbox&&d<hd&&nx>=r.bbox[0]-eps&&ny>=r.bbox[1]-eps&&nx<=r.bbox[2]+eps&&ny<=r.bbox[3]+eps&&effGeoInside(q,r.polygon)){hit=r;hd=d;}
+  }
+  const r=hit||nearest;
+  if(r)return {regionId:r.regionId,subRegionId:r.subRegionId,source:hit?'polygon':'voronoi'};
+  const reg=getEffectiveGeo().regions.slice().sort((a,b)=>effGeoDistance(q,[a.nx,a.ny])-effGeoDistance(q,[b.nx,b.ny])||effGeoCmp(a.id,b.id))[0];
+  return {regionId:reg.id,subRegionId:reg.subRegions[0].id,source:'anchor'};
+}
+function getSubRegionShape(id){
+  const {byId,rows,shapes}=effGeoShapes(),r=byId.get(id);if(!r)return null;if(shapes.has(id))return shapes.get(id);
+  let polygon=r.polygon||[[0,0],[1,0],[1,1],[0,1]];
+  if(!r.polygon)for(const peer of rows){if(peer===r)continue;const d=p=>effGeoDistance(p,r.seed)-effGeoDistance(p,peer.seed),next=[];
+    for(let i=0;i<polygon.length;i++){const a=polygon[i],b=polygon[(i+1)%polygon.length],u=d(a),v=d(b);if(u<=0)next.push(a);if((u<=0)!==(v<=0)){const t=u/(u-v);next.push([a[0]+t*(b[0]-a[0]),a[1]+t*(b[1]-a[1])]);}}
+    polygon=next;if(!polygon.length)break;
+  }
+  const shape=effGeoFreeze({regionId:r.regionId,subRegionId:id,polygon,centroid:effGeoPolygonInfo(polygon)?.centroid||r.seed,source:r.polygon?'polygon':'voronoi'});shapes.set(id,shape);return shape;
+}
+
+function effGeoRegionForSite(reg,sr){
+  const climate=EFF_GEO_CLIMATES[sr?.climateTypeOverride];
+  if(!climate&&sr?.fiveDayRainRule==null)return reg;
+  return {...reg,...(climate?{climateType:climate}:{}),fiveDayRainRule:sr?.fiveDayRainRule??reg.fiveDayRainRule??(reg.id==='storm_desert')};
+}
+function effGeoResolveScope({regionIds=[],subRegionIds=[],excludedRegionIds=[],excludedSubRegionIds=[],unrestricted=false,wholeRegionIds=[]}={},geo=getEffectiveGeo()){
+  const leaf=id=>effGeoOwn(geo.subRegionById,id)?id:geo.subRegionRedirects[id];
+  const subs=new Set(subRegionIds.map(leaf).filter(Boolean));
+  const leafParents=new Set(subRegionIds.filter(id=>effGeoOwn(geo.subRegionById,id)).map(id=>geo.subRegionById[id].regionId));
+  const whole=new Set(),excluded=new Set(excludedSubRegionIds.map(leaf).filter(Boolean)),excludedWhole=new Set(),unresolved=[];
+  for(const id of regionIds){if(effGeoOwn(geo.legacyGeoRedirects,id)){for(const to of geo.legacyGeoRedirects[id])subs.add(to);}else if(effGeoOwn(geo.regionById,id)){if(!leafParents.has(id)||wholeRegionIds.includes(id))whole.add(id);}else unresolved.push(id);}
+  for(const id of excludedRegionIds){if(effGeoOwn(geo.legacyGeoRedirects,id)){for(const to of geo.legacyGeoRedirects[id])excluded.add(to);}else if(effGeoOwn(geo.regionById,id))excludedWhole.add(id);}
+  for(const id of subRegionIds)if(!leaf(id))unresolved.push(id);
+  return {wholeRegionIds:[...whole],subRegionIds:[...subs],excludedRegionIds:[...excludedWhole],excludedSubRegionIds:[...excluded],restricted:!unrestricted&&Boolean(regionIds.length||subRegionIds.length),unresolved};
+}
+function effGeoMatchesScope(scope,rid,sid){return !scope||(!scope.excludedRegionIds.includes(rid)&&!scope.excludedSubRegionIds.includes(sid)&&(!scope.restricted||scope.wholeRegionIds.includes(rid)||scope.subRegionIds.includes(sid)));}
+function effGeoScopeParents(scope,geo=getEffectiveGeo()){return effGeoUnique([...scope.wholeRegionIds,...scope.subRegionIds.map(id=>geo.subRegionById[id]?.regionId).filter(Boolean)]);}
+function effGeoLegacyTerms(){
+  const g=getEffectiveGeo();
+  return Object.entries(g.legacyGeoRedirects).map(([id,subs])=>({id,subs,terms:[id,...(g.macroTerms[id]||[])]}));
+}
+function effGeoLegacyIds(text){const normalized=effGeoName(text);return effGeoLegacyTerms().filter(r=>r.terms.some(t=>t&&normalized.includes(effGeoName(t)))).map(r=>r.id);}
+function effGeoLegacySubIds(text) {
+  const g=getEffectiveGeo(),normalized=effGeoName(text);
+  return g.deletedSubRegionIds.filter(id=>normalized.includes(effGeoName(id))||(g.subTerms[id]||[]).some(t=>t&&normalized.includes(effGeoName(t))));
+}
+function effGeoLandmarkSite(item){return Object.fromEntries(['id','name','kind','nx','ny','safetyMode','safetyValue','sanctuary','pinToPrompt','notes'].map(k=>[k,item[k]]));}
+function effGeoLandmarkBinding(item,geo=getEffectiveGeo()){
+  if(item.geoMode!=='manual'){const p=locateNormalizedPoint(item.nx,item.ny);return {...item,regionId:p.regionId,subRegionId:p.subRegionId,bindingStatus:'valid'};}
+  const id=effGeoOwn(geo.subRegionById,item.subRegionId)?item.subRegionId:geo.subRegionRedirects[item.subRegionId],sr=id&&geo.subRegionById[id];
+  return sr?{...item,regionId:sr.regionId,subRegionId:id,bindingStatus:id===item.subRegionId?'valid':'redirected'}:{...item,bindingStatus:'unresolved'};
+}
+function effGeoSanctuaryMatch(loc){
+  const g=getEffectiveGeo();
+  for(const [name,p] of Object.entries(g.sanctuaryPatches)){
+    const base=SANCTUARIES.find(x=>x.name===name);
+    if(base?.pattern.test(loc)||loc.includes(name))return {...base,...p,name,desc:base?.desc||''};
+  }
+  return null;
+}
+function effGeoLocMatch(text,opts,legacyRegion){
+  const g=getEffectiveGeo(),changed=effGeoHasOverlay();
+  const items=opts.customLandmarks??effGeoLandmarkProvider?.()??[];
+  if(!changed&&!items.length&&opts.nx==null&&opts.ny==null)return null;
+  const segments=effGeoName(text).split(/[·\-－—>＞/／,，、;；\s]+/).filter(Boolean);
+  const whole=effGeoName(text),matches=[];
+  function enter(terms,regionId,subRegionId,kind,landmark){
+    for(const word of terms){const t=effGeoName(word);if(!t)continue;let pos=-2,exact=false;
+      for(let i=segments.length-1;i>=0;i--)if(segments[i]===t||t.length>1&&segments[i].includes(t)){pos=i;exact=segments[i]===t;break;}
+      if(whole===t){pos=Math.max(0,segments.length-1);exact=true;}else if(pos<0&&t.length>1&&whole.includes(t))pos=Math.max(0,segments.length-1);
+      if(pos>=0)matches.push({t,pos,exact,regionId,subRegionId,kind,landmark,parent:legacyRegion?.id===regionId});
+    }
+  }
+  for(const l of items) if(l.bindingStatus!=='unresolved'&&effGeoOwn(g.subRegionById,l.subRegionId)){enter([l.name],l.regionId,l.subRegionId,5,l);enter(l.aliases||[],l.regionId,l.subRegionId,4,l);}
+  if(opts.nx!=null||opts.ny!=null){const p=locateNormalizedPoint(opts.nx,opts.ny),lm=effGeoUnique(matches.filter(m=>m.subRegionId===p.subRegionId).map(m=>m.landmark));return {region:REGION_BY_ID[p.regionId],subRegion:SUBREGION_BY_ID[p.subRegionId],explicit:true,landmark:lm.length===1&&lm[0]?effGeoLandmarkSite(lm[0]):undefined};}
+  if(changed){
+    for(const r of g.regions){
+      const macro=[r.id,r.name,r.shortName,...r.keywords,...g.macroTerms[r.id]];
+      enter(macro,r.id,null,2);
+      for(const sr of r.subRegions){const broad=new Set(macro.map(effGeoName));enter([sr.id,sr.name,...sr.keywords.filter(k=>!broad.has(effGeoName(k)))],r.id,sr.id,3);}
+    }
+    for(const {terms,subs} of effGeoLegacyTerms()){const sr=g.subRegionById[subs[0]];if(sr)enter(terms,sr.regionId,sr.id,3);}
+    for(const [old,id] of Object.entries(g.subRegionRedirects)) {const sr=g.subRegionById[id];enter([old,...(g.subTerms[old]||[])],sr.regionId,id,3);}
+    const sanctuary=effGeoSanctuaryMatch(text);
+    if(sanctuary)enter([text],sanctuary.regionId,sanctuary.subRegionId,3);
+  }
+  matches.sort((a,b)=>b.pos-a.pos||b.t.length-a.t.length||Number(b.exact)-Number(a.exact)||Number(b.parent)-Number(a.parent)||b.kind-a.kind||(a.landmark&&b.landmark?Number(a.landmark.id.slice(3))-Number(b.landmark.id.slice(3)):0)||effGeoCmp(`${a.regionId}/${a.subRegionId}`,`${b.regionId}/${b.subRegionId}`));
+  const m=matches[0];if(!m)return null;
+  return {region:REGION_BY_ID[m.regionId],subRegion:m.subRegionId?SUBREGION_BY_ID[m.subRegionId]:null,explicit:Boolean(m.subRegionId),landmark:m.landmark?effGeoLandmarkSite(m.landmark):undefined};
+}
+let effGeoLandmarkProvider;
+function setGeoLandmarkProvider(provider){effGeoLandmarkProvider=provider;}
+installGeoRuntimeHooks({locate:effGeoLocMatch,disasterRegions:ids=>effGeoHasOverlay()?effGeoScopeParents(effGeoResolveScope({regionIds:ids})):ids,
+  sanctuary:(loc,r,sr,old)=>{
+    const next=effGeoSanctuaryMatch(loc);
+    if(next)return next.regionId===r.id&&next.subRegionId===sr?.id?next:null;
+    return old;
+  }});
+
+function effGeoCleanLandmark(draft){
+  const reject=k=>{throw effGeoError('BAD_LANDMARK',k);};
+  if(!effGeoRecord(draft))reject('object');
+  function txt(v,key,max,required=false){if(typeof v!=='string')reject(key);const out=v.replace(/[\x00-\x1f\x7f\u2028\u2029]/g,' ').trim();if(/[<>]|\{\{|\}\}/.test(out)||[...out].length>max||(required&&!out))reject(key);return out;}
+  const name=txt(draft.name,'name',24,true),rawAliases=draft.aliases??[];
+  if(!Array.isArray(rawAliases)||rawAliases.length>4)reject('aliases');
+  const aliases=[...new Map(rawAliases.map(a=>{const v=txt(a,'aliases',24,true);return [effGeoName(v),v];})).values()].filter(a=>effGeoName(a)!==effGeoName(name));
+  const kind=draft.kind??'marker';if(!effGeoOwn(EFF_GEO_KINDS,kind))reject('kind');
+  const [,defaultIcon,defaultMode,defaultValue]=EFF_GEO_KINDS[kind],safetyMode=draft.safetyMode??defaultMode;
+  if(!['inherit','delta','override'].includes(safetyMode))reject('safetyMode');
+  let safetyValue=draft.safetyValue??(safetyMode===defaultMode?defaultValue:safetyMode==='override'?50:0);
+  if(!Number.isFinite(safetyValue)||safetyMode==='delta'&&(safetyValue< -30||safetyValue>35)||safetyMode==='override'&&(safetyValue<5||safetyValue>96))reject('safetyValue');
+  if(safetyMode==='inherit')safetyValue=0;
+  const {nx,ny}=draft;if(![nx,ny].every(v=>Number.isFinite(v)&&v>=0&&v<=1))reject('nx/ny');
+  const geoMode=draft.geoMode??'auto';if(!['manual','auto'].includes(geoMode))reject('geoMode');
+  for(const k of ['sanctuary','pinToPrompt','pinnedPermanent'])if(effGeoOwn(draft,k)&&typeof draft[k]!=='boolean')reject(k);
+  if(draft.customTags!=null&&(!Array.isArray(draft.customTags)||!draft.customTags.every(x=>typeof x==='string')))reject('customTags');
+  return {name,aliases,nx:Math.round(nx*1e4)/1e4,ny:Math.round(ny*1e4)/1e4,regionId:draft.regionId,subRegionId:draft.subRegionId,geoMode,kind,
+    icon:Object.values(EFF_GEO_KINDS).some(d=>d[1]===draft.icon)?draft.icon:defaultIcon,safetyMode,safetyValue,sanctuary:kind==='sanctuary'||draft.sanctuary===true,pinToPrompt:draft.pinToPrompt!==false,
+    notes:txt(draft.notes??'','notes',45),pinnedPermanent:draft.pinnedPermanent===true,customTags:effGeoWords(draft.customTags??[]),extraProps:effGeoExtraProps(draft.extraProps??{},'extraProps','BAD_LANDMARK')};
+}
+function effGeoLandmarkRecord(raw){
+  const out={schema:'astaria.landmarks.v1',seq:Number.isSafeInteger(raw?.seq)&&raw.seq>=0?raw.seq:0,items:[]};
+  const seen=new Set();
+  for(const row of Array.isArray(raw?.items)?raw.items:[]){
+    if(!/^lm_[1-9]\d*$/.test(row?.id)||!Number.isSafeInteger(Number(row.id.slice(3)))||!Number.isSafeInteger(row.createdAtMsgId)||row.createdAtMsgId<0||seen.has(row.id))continue;
+    try{const item=effGeoCleanLandmark(row);out.seq=Math.max(out.seq,Number(row.id.slice(3)));seen.add(row.id);out.items.push({...item,id:row.id,createdAtMsgId:item.pinnedPermanent?0:row.createdAtMsgId});}catch{/* ignore invalid persisted row */}
+  }
+  return out;
+}
+function effGeoActiveLandmarks(raw,maxMsgId){return effGeoLandmarkRecord(raw).items.filter(l=>l.pinnedPermanent||l.createdAtMsgId<=maxMsgId).map(l=>effGeoLandmarkBinding(l));}
+function getActiveCustomLandmarks(vault,maxMsgId){return effGeoActiveLandmarks(vault.host.getVariables({type:'chat'})?.[CUSTOM_LANDMARK_KEY],maxMsgId);}
 
 // ---- versioning.js ----
 // Three-part Semantic Versioning (Major.Minor.Patch), Decoupled Worldbook Baseline & Remote Update Checker
@@ -1730,6 +2099,13 @@ function evaluateUpdateState(params) {
 
 // ---- envKernel.js ----
 // Read-only shared environment. A weather representative is not necessarily a creature habitat.
+function envSiteCelestialOpts(location, eternalNight) {
+  const sr=location?.subRegion;
+  return {isArctic:Boolean(location?.isArcticSpot),eternalNight,
+    ...(sr?.whiteNightOverride!=null?{whiteNightPossible:sr.whiteNightOverride}:{}),
+    ...(sr?.ringHiddenOverride!=null?{ringHidden:sr.ringHiddenOverride}:{})};
+}
+
 const REGION_SAFETY = {
   exile_frozen: 22, nosgard: 67, frost_ridge: 55, augustium: 80, bernes_fog: 68,
   vania_peaks: 58, beast_steppe: 57, storm_desert: 34, dragon_spine: 47, kemosh: 25,
@@ -1798,7 +2174,9 @@ function readPhenologySiteTags(location = {}) {
 function resolveSafetySite(location = {}) {
   const region = REGION_BY_ID[location.regionId];
   const sub = SUBREGION_BY_ID[location.explicitSubRegionId || location.subRegionId];
-  const raw = String(location.safetyRaw ?? location.raw ?? '');
+  const landmark=location.landmark;
+  const siteRaw=String(location.safetyRaw ?? location.raw ?? '');
+  const raw=landmark&&landmark.kind!=='marker' ? (sub?.name||'') : siteRaw;
   // Display/forecast proxies receive a canonical location distinct from the player's raw leaf.
   const parts = raw.split(/[-－·—>＞/／,，、;；\s]+/).filter(Boolean);
   const macroNames = [region?.name, region?.shortName, ...(region?.adminRegions || [])];
@@ -1821,17 +2199,22 @@ function resolveSafetySite(location = {}) {
   if (/深沼|沼泽|湿地/.test(finalTerrain)) tags.add('swamp');
   const core = SAFETY_CITY_CORES.has(selectedSub?.id) && !(/漂流环礁|烁露林/.test(leaf));
   const named = SAFETY_SETTLEMENTS[selectedSub?.id]?.test(localParts.join('-'));
-  const settlement = !natural && (royalAlias || core || named || LOCALITY_CITY.test(leaf) || LOCALITY_ALLEY.test(leaf) ||
+  const settlement = landmark&&landmark.kind!=='marker' ? landmark.kind==='town' : !natural && (royalAlias || core || named || LOCALITY_CITY.test(leaf) || LOCALITY_ALLEY.test(leaf) ||
     LOCALITY_CHURCH.test(leaf) || ['city','port','academy','church'].some(tag=>tags.has(tag)) && Boolean(selectedSub || location.tags));
   if (settlement) tags.add('city');
-  else if (natural) { tags.delete('city'); tags.delete('church'); tags.delete('academy'); }
+  else if (natural || landmark&&landmark.kind!=='marker') { tags.delete('city'); tags.delete('church'); tags.delete('academy'); }
   const exposed = natural || ['battlefield','swamp','exile','undead','ash'].some(tag=>tags.has(tag));
-  const gateMode = location.sanctuary ? 'sanctuary' : settlement || (tags.has('indoor') && !exposed) ? 'city' : 'wild';
+  const gateMode = location.sanctuary || landmark?.sanctuary ? 'sanctuary' : settlement || ((!landmark||landmark.kind==='marker')&&tags.has('indoor')&&!exposed) ? 'city' : 'wild';
   const maxSize = gateMode === 'city' || NARROW_TAGS.some(tag=>tags.has(tag)) ? 'medium' : !selectedSub || OPEN_TAGS.some(tag=>tags.has(tag)) ? 'colossal' : 'large';
   const locals = Object.keys(LOCAL_SAFETY).filter(tag=>tags.has(tag));
-  const equilibrium = gateMode === 'sanctuary' ? 100 : Math.max(10, clampEnvAxis((REGION_SAFETY[location.regionId] ?? 50) + locals.reduce((sum,tag)=>sum+LOCAL_SAFETY[tag],0) + (tags.has('indoor')?8:0)));
-  const siteKey = [location.regionId || 'unknown',selectedSub?.id || 'macro',gateMode,tags.has('indoor')?'in':'out',locals.join(',')].join('/');
-  return { siteKey, equilibrium, gateMode, maxSize, selectedSub, tags };
+  const legacyEq=Math.max(10, clampEnvAxis((REGION_SAFETY[location.regionId] ?? 50) + locals.reduce((sum,tag)=>sum+LOCAL_SAFETY[tag],0) + (tags.has('indoor')?8:0)));
+  const matched=Object.entries(getEffectiveGeo().settlementSafetyPatches).filter(([name,p])=>p.subRegionId===selectedSub?.id&&siteRaw.includes(name)).sort((a,b)=>b[0].length-a[0].length)[0]?.[1];
+  const baseEquilibrium=matched?.safety ?? selectedSub?.safetyBaseOverride ?? legacyEq;
+  const equilibrium=gateMode==='sanctuary'?100:landmark?.safetyMode==='delta'?Math.max(5,Math.min(96,baseEquilibrium+landmark.safetyValue)):
+    landmark?.safetyMode==='override'?Math.max(5,Math.min(96,landmark.safetyValue)):baseEquilibrium;
+  const siteKey = [location.regionId || 'unknown',selectedSub?.id || 'macro',gateMode,tags.has('indoor')?'in':'out',locals.join(','),
+    ...(landmark?[landmark.id,landmark.kind,landmark.safetyMode,landmark.safetyValue,baseEquilibrium]:[])].join('/');
+  return { siteKey, baseEquilibrium, equilibrium, gateMode, maxSize, selectedSub, tags };
 }
 
 function stepSiteSafety({ site, slot, prior, weather, hasDisaster, localKind, eligibleImpulses = [] }) {
@@ -1840,7 +2223,7 @@ function stepSiteSafety({ site, slot, prior, weather, hasDisaster, localKind, el
   const ambient = site.gateMode === 'sanctuary' ? 0 : (weather?.kind === 'storm' ? -12 : weather?.kind === 'rain' ? -4 : weather?.kind === 'snow' ||
     (weather?.kind === 'wind' && weather.icon === 'sand_heat') ? -5 : 0) + (hasDisaster || weather?.kind === 'disaster' ? -28 : 0) + (localKind === 'grace' ? 8 : 0);
   const valid = prior?.v === 1 && key === prior.key && Number.isSafeInteger(slot) && Number.isSafeInteger(prior.slot) && slot >= prior.slot &&
-    [prior.core,prior.eq,prior.ambient,prior.slotBase].every(Number.isFinite) && prior.core >= 0 && prior.core <= 100 && prior.eq >= 10 && prior.eq <= 100 &&
+    [prior.core,prior.eq,prior.ambient,prior.slotBase].every(Number.isFinite) && prior.core >= 0 && prior.core <= 100 && prior.eq >= 0 && prior.eq <= 100 &&
     clampEnvAxis(prior.slotBase + prior.ambient) === prior.core;
   const gap = valid ? slot - prior.slot : 0;
   const slotBase = site.gateMode === 'sanctuary' ? 100 : (valid ? (gap ? eq + (prior.core-prior.eq)*EQUILIBRIUM_RETENTION**gap : prior.slotBase) : eq) +
@@ -1943,6 +2326,8 @@ function buildStandardEnvironment(input = {}, overrides = {}) {
   const location = { raw: loc.raw || '', regionId, subRegionId, isOutdoor: loc.isOutdoor !== false,
     isMaritime: Boolean(loc.isMaritime), sanctuary: Boolean(loc.sanctuary), microTags: frozenEnvironmentCopy(loc.microTags || {}) };
   if (explicitSub) location.explicitSubRegionId = explicitSub;
+  else if(loc.geoScopeSubRegionId===null)location.geoScopeSubRegionId=null;
+  if(loc.landmark&&subRegionId===loc.subRegionId){location.landmark=frozenEnvironmentCopy(loc.landmark);location.isCustomSettlement=loc.isCustomSettlement===true;}
   if (overrides.subRegionId && overrides.subRegionId!==loc.subRegionId && overrides.location?.raw==null) {
     location.safetyRaw=SUBREGION_BY_ID[overrides.subRegionId]?.name;
   } else if (loc.safetyRaw && overrides.location?.raw==null) location.safetyRaw = loc.safetyRaw;
@@ -2059,7 +2444,7 @@ function projectPhysicalTempC(snapshot = {}) {
 function environmentCelsius(axes, location, time) {
   const { region, subRegion } = readPhenologySiteTags(location);
   const base = clampEnvAxis((region?.seasonal[environmentSeasonIndex(time)]?.[0] ?? 50) + (subRegion?.axisDelta?.temp || 0));
-  const family = CLIMATE_FAMILY_BY_TYPE[region?.climateType] || 'temperate_open';
+  const family = CLIMATE_FAMILY_BY_TYPE[effGeoRegionForSite(region,subRegion)?.climateType] || 'temperate_open';
   const effective = axes.temperature;
   const calibratedAxis = location.sanctuary ? 40 + (21 - 10) * (60 - 40) / (22 - 10)
     : clampEnvAxis(base + THERMAL_INERTIA_BY_FAMILY[family] * ((Number.isFinite(effective) ? effective : base) - base));
@@ -2381,11 +2766,13 @@ function buildSubRegionLocInfo(reg, sr, baseLocInfo) {
     subRegionId: sr.id,
     subRegion: sr,
     sanctuary: isHere && baseLocInfo ? baseLocInfo.sanctuary : null,
+    ...(isHere&&baseLocInfo?.landmark?{landmark:baseLocInfo.landmark,isCustomSettlement:baseLocInfo.isCustomSettlement}:{}),
+    ...(isHere&&baseLocInfo?.explicitSubRegionId?{explicitSubRegionId:sr.id}:{}),
     isOutdoor: isHere && baseLocInfo ? baseLocInfo.isOutdoor : true,
     isMaritime: isHere && baseLocInfo ? baseLocInfo.isMaritime : srTags.includes('ocean'),
     isArcticSpot,
-    ringHidden: Boolean(reg.ringHidden || (reg.ringHiddenAreas && sr.keywords.some(k => reg.ringHiddenAreas.includes(k)))),
-    whiteNightPossible: Boolean(reg.whiteNightRegion || isArcticSpot),
+    ringHidden: sr.ringHiddenOverride ?? Boolean(reg.ringHidden || (reg.ringHiddenAreas && sr.keywords.some(k => reg.ringHiddenAreas.includes(k)))),
+    whiteNightPossible: sr.whiteNightOverride ?? Boolean(reg.whiteNightRegion || isArcticSpot),
     microTags: {
       forest: srTags.includes('forest') || srTags.includes('rainforest'),
       coast: srTags.includes('coast') || srTags.includes('ocean'),
@@ -2403,7 +2790,8 @@ function buildSubRegionLocInfo(reg, sr, baseLocInfo) {
 }
 
 function buildRegionSchedule(opts) {
-  const { seedScope, region, parsed, eternalNight, axisBias, extension, worldSeed, subRegionId, regSync, curBase, curCel, subWhiteNight } = opts;
+  const { seedScope, region, parsed, eternalNight, axisBias, extension, worldSeed, subRegionId, regSync, curBase, curCel, subWhiteNight, siteCelestial } = opts;
+  const forecastCelestial = {isArctic:Boolean(subWhiteNight||region.id==='exile_frozen'),eternalNight,...siteCelestial};
   const dayStartSlot = parsed.totalDays * 4;
   const readSlot = totalSlots => {
     const time = dateFromTotalSlots(parsed, totalSlots);
@@ -2433,13 +2821,13 @@ function buildRegionSchedule(opts) {
   const ax1Night = simulateRegionAxes(seedScope, region, parsed, day1NightSlot, { eternalNight, axisBias, extension, worldSeed, subRegionId });
   const bw1Day = pickBaseWeather(seedScope, region, dateFromTotalSlots(parsed, day1NoonSlot), ax1Day, { eternalNight, whiteNight: subWhiteNight });
   const bw1Night = pickBaseWeather(seedScope, region, dateFromTotalSlots(parsed, day1NightSlot), ax1Night, { eternalNight, whiteNight: subWhiteNight });
-  const cel1 = getCelestialState(day1Date, { isArctic: Boolean(subWhiteNight || region.id === 'exile_frozen'), eternalNight });
+  const cel1 = getCelestialState(day1Date, forecastCelestial);
 
   const day2Date = addDays(parsed, 2);
   const day2NoonSlot = day2Date.totalDays * 4 + 1;
   const ax2 = simulateRegionAxes(seedScope, region, parsed, day2NoonSlot, { eternalNight, axisBias, extension, worldSeed, subRegionId });
   const bw2 = pickBaseWeather(seedScope, region, dateFromTotalSlots(parsed, day2NoonSlot), ax2, { eternalNight, whiteNight: subWhiteNight });
-  const cel2 = getCelestialState(day2Date, { isArctic: Boolean(subWhiteNight || region.id === 'exile_frozen'), eternalNight });
+  const cel2 = getCelestialState(day2Date, forecastCelestial);
 
   const day2Outlook = eternalNight ? '永夜笼罩·暗空未知' : (
     bw2.kind === 'storm' ? '水汽偏盛·谨防风雨' :
@@ -2498,35 +2886,36 @@ function computeRawSubRegion(seed, reg, sr, parsed, eternalNight, regBias, locIn
     moist: (regBias ? (Number(regBias.moist) || 0) : 0) + (Number(delta.moist) || 0),
     magic: (regBias ? (Number(regBias.magic) || 0) : 0) + (Number(delta.magic) || 0)
   };
-  const subSeed = `${seed}|${sr.id}`;
-  const axes = simulateRegionAxes(subSeed, reg, parsed, parsed.totalSlots, { eternalNight, axisBias: combinedBias, extension, worldSeed: seed, subRegionId: sr.id });
-  const prevDayAxes = simulateRegionAxes(subSeed, reg, parsed, Math.max(0, parsed.totalSlots - 4), { eternalNight, axisBias: combinedBias, extension, worldSeed: seed, subRegionId: sr.id });
+  const subSeed = `${seed}|${sr.id}`, siteRegion=effGeoRegionForSite(reg,sr);
+  const axes = simulateRegionAxes(subSeed, siteRegion, parsed, parsed.totalSlots, { eternalNight, axisBias: combinedBias, extension, worldSeed: seed, subRegionId: sr.id });
+  const prevDayAxes = simulateRegionAxes(subSeed, siteRegion, parsed, Math.max(0, parsed.totalSlots - 4), { eternalNight, axisBias: combinedBias, extension, worldSeed: seed, subRegionId: sr.id });
   axes.dTemp = axes.effectiveTemp - prevDayAxes.effectiveTemp;
   axes.dMoist = axes.effectiveMoist - prevDayAxes.effectiveMoist;
   axes.dMagic = axes.effectiveMagic - prevDayAxes.effectiveMagic;
 
   const srLoc = buildSubRegionLocInfo(reg, sr, locInfo);
-  const srCel = getCelestialState(parsed, { isArctic: Boolean(srLoc.isArcticSpot), eternalNight });
-  const rawBase = pickBaseWeather(subSeed, reg, parsed, axes, { eternalNight, whiteNight: Boolean(srLoc.whiteNightPossible) });
+  const srCel = getCelestialState(parsed, envSiteCelestialOpts(srLoc,eternalNight));
+  const rawBase = pickBaseWeather(subSeed, siteRegion, parsed, axes, { eternalNight, whiteNight: Boolean(srLoc.whiteNightPossible) });
   return { id: sr.id, axes, srLoc, srCel, rawBase, physicalTemp: environmentCelsius({ temperature: axes.effectiveTemp }, srLoc, parsed), combinedBias };
 }
 
-function computeRawContinentalEnvironment({ seed = 'astaria-default', worldTime, worldLocation, time, timeSource, timeProvisional, location, statData, eternalOverride, mageBias, extension } = {}) {
+function computeRawContinentalEnvironment({ seed = 'astaria-default', worldTime, worldLocation, time, timeSource, timeProvisional, location, customLandmarks, statData, eternalOverride, mageBias, extension } = {}) {
   const timing=time?{time,timeSource,timeProvisional}:resolveOpeningTime({seed,worldTime:worldTime ?? statData?.世界?.时间});
   const parsed=timing.time;
-  const loc = location || resolveLocation(worldLocation);
+  const loc = location || resolveLocation(worldLocation,{customLandmarks});
   const eternalNight = detectEternalNight(statData, eternalOverride);
   const regions = {};
   for (const region of REGIONS) {
     const here = loc.regionId === region.id;
     const subs = region.subRegions.map(sr => computeRawSubRegion(seed, region, sr, parsed, eternalNight, here ? mageBias : null, here ? loc : null, extension));
     const row = subs.find(sub => here && sub.id === loc.subRegionId) || subs[0];
-    const schedule = buildRegionSchedule({ seedScope: `${seed}|${row.id}`, region, parsed, eternalNight, axisBias: row.combinedBias,
-      extension, worldSeed: seed, subRegionId: row.id, curBase: row.rawBase, curCel: row.srCel, subWhiteNight: row.srLoc.whiteNightPossible });
+    const schedule = buildRegionSchedule({ seedScope: `${seed}|${row.id}`, region:effGeoRegionForSite(region,row.srLoc.subRegion), parsed, eternalNight, axisBias: row.combinedBias,
+      extension, worldSeed: seed, subRegionId: row.id, curBase: row.rawBase, curCel: row.srCel, subWhiteNight: row.srLoc.whiteNightPossible,
+      siteCelestial: row.srLoc.subRegion?.whiteNightOverride!=null||row.srLoc.subRegion?.ringHiddenOverride!=null?envSiteCelestialOpts(row.srLoc,eternalNight):null });
     const droughtWarn = !eternalNight && ['beast_steppe','augustium','sahra'].includes(region.id) && parsed.month >= 4 && parsed.month <= 9 && row.axes.effectiveTemp >= 72 && row.axes.effectiveMoist <= 22;
     regions[region.id] = { id: region.id, axes: row.axes, physicalTemp: row.physicalTemp, base: row.rawBase, subRegions: subs, schedule, droughtWarn };
   }
-  return frozenEnvironmentCopy({ seed, ...timing, location: loc, celestial: getCelestialState(parsed, { isArctic: loc.isArcticSpot, eternalNight }), regions });
+  return frozenEnvironmentCopy({ seed, ...timing, location: loc, celestial: getCelestialState(parsed, envSiteCelestialOpts(loc,eternalNight)), regions });
 }
 
 function sealStandardEnvironmentView(raw, patches = []) {
@@ -2551,15 +2940,41 @@ function sealStandardEnvironmentView(raw, patches = []) {
 const DOMAIN_SIGNAL_REGISTRY = Object.create(null);
 const domainSignalSpecs = new Map();
 const domainSignalKinds = ['range', 'enum-multi', 'flags', 'tag-match', 'keyword-any'];
-
+let domainGeoOptionsRev = -1;
+const domainGeoOptions = new Map(), domainTypedOptions = new WeakMap();
+function refreshGeoSignalOptions() { domainGeoOptionsRev=-1; domainGeoOptions.clear(); }
+function domainReadGeoOptions(id) {
+  const revision=getGeoRevision();
+  if(revision!==domainGeoOptionsRev){refreshGeoSignalOptions();domainGeoOptionsRev=revision;}
+  if(!domainGeoOptions.has(id)){
+    const tuples=id==='geo.regions'?REGIONS.map(r=>[r.id,r.shortName]):REGIONS.flatMap(r=>r.subRegions.map(s=>[s.id,s.name,r.id]));
+    domainGeoOptions.set(id,Object.freeze(tuples.map(row=>Object.freeze(row))));
+  }
+  return domainGeoOptions.get(id);
+}
+const DOMAIN_EMPTY_OPTIONS = Object.freeze([]);
+function resolveSignalOptions(sigOrKey) {
+  const spec=getDomainSignal(typeof sigOrKey==='string'?sigOrKey:sigOrKey?.id), options=spec?.options;
+  if(!options)return DOMAIN_EMPTY_OPTIONS;
+  if(!domainTypedOptions.has(options)){
+    const geo=spec.id==='geo.subRegions'?getEffectiveGeo():null;
+    domainTypedOptions.set(options,Object.freeze(options.map(([value,label,regionId])=>{
+      const group=geo?.regionById[regionId]?.shortName;
+      return Object.freeze(group?{value,label:`${group} · ${label}`,group,regionId,searchText:[value,label,group,...geo.subRegionById[value].keywords].join(' ')}:{value,label});
+    })));
+  }
+  return domainTypedOptions.get(options);
+}
 function registerSignal(spec) {
   if (typeof spec?.id !== 'string' || !/^[\w-]+(?:\.[\w-]+)+$/.test(spec.id) || !domainSignalKinds.includes(spec.kind) || typeof spec.read !== 'function') {
     throw new TypeError('Invalid domain signal');
   }
   if (domainSignalSpecs.has(spec.id)) throw new Error(`Duplicate domain signal: ${spec.id}`);
-  const value = Object.freeze({ ...spec, stage: spec.stage ?? 'runtime',
+  const value = { ...spec, stage: spec.stage ?? 'runtime',
     ...(spec.options ? { options: Object.freeze(spec.options.map(option => Object.freeze([...option]))) } : {}),
-    ...(spec.dependsOnDomains ? { dependsOnDomains: Object.freeze([...spec.dependsOnDomains]) } : {}) });
+    ...(spec.dependsOnDomains ? { dependsOnDomains: Object.freeze([...spec.dependsOnDomains]) } : {}) };
+  if(spec.geoOptions)Object.defineProperty(value,'options',{enumerable:true,get:()=>domainReadGeoOptions(spec.id)});
+  Object.freeze(value);
   domainSignalSpecs.set(value.id, value);
   Object.defineProperty(DOMAIN_SIGNAL_REGISTRY, value.id, { configurable: true, enumerable: true, get: () => value });
   return () => {
@@ -2663,8 +3078,8 @@ for (const [key,label] of Object.entries(domainSignalSlotLabels)) domainSignalRa
   const slot = domainSignalPhenology(ctx)?.slots?.[key];
   return typeof slot === 'number' ? slot : slot?.value ?? ctx.blackboard?.base?.pressure?.[key];
 });
-domainSignalDiscrete('geo.regions','适用大区','enum-multi',REGIONS.map(r => [r.id,r.shortName]),ctx => domainSignalEnv(ctx).location?.regionId);
-domainSignalDiscrete('geo.subRegions','专属子区','enum-multi',REGIONS.flatMap(r => r.subRegions.map(s => [s.id,s.name,r.id])),ctx => domainSignalEnv(ctx).location?.subRegionId);
+registerSignal({id:'geo.regions',label:'适用大区',kind:'enum-multi',geoOptions:true,read:ctx=>domainSignalEnv(ctx).location?.regionId});
+registerSignal({id:'geo.subRegions',label:'专属子区',kind:'enum-multi',geoOptions:true,read:ctx=>domainSignalEnv(ctx).location?.subRegionId});
 domainSignalDiscrete('geo.siteTags','场所标签','flags',Object.entries(domainSignalSiteLabels),domainSignalSiteTags);
 domainSignalDiscrete('geo.gateMode','聚落安全分档','enum-multi',[['wild','荒野'],['city','城邦人居'],['sanctuary','结界庇护']],ctx => domainSignalEnv(ctx).ecology?.gateMode);
 domainSignalDiscrete('time.seasons','四季倾向','enum-multi',[...new Set(SEASONS)].map((s,i) => [i,s]),ctx => {
@@ -2703,10 +3118,11 @@ function normalizeCustomRule(rawRule) {
   const aliases = { temp:'temperature', moist:'moisture', magic:'mana' };
   const ranges = Object.fromEntries(Object.entries(domainSignalRecord(raw.axes)).map(([k,v]) => [`axis.${Object.hasOwn(aliases,k) ? aliases[k] : k}`,v]));
   const upstream = Object.fromEntries(Object.entries(domainSignalRecord(raw.upstream)).map(([k,v]) => [k.includes('.') ? k : k === 'chatKeywords' ? 'context.chatKeywords' : `upstream.${k}`,v]));
-  const { axes, ...rest } = raw;
+  const { axes, signals, ...rest } = raw;
+  const legacySub=domainSignalRecord(signals)['geo.subRegions'];
   const weight = (typeof raw.weight === 'number' || typeof raw.weight === 'string') ? Number(raw.weight) : NaN;
   return { ...rest, weight: Number.isFinite(weight) && weight > 0 ? weight : 1,
-    ranges: { ...ranges, ...domainSignalRecord(raw.ranges) }, in: { ...domainSignalRecord(raw.in) }, flags: { ...domainSignalRecord(raw.flags) }, upstream };
+    ranges: { ...ranges, ...domainSignalRecord(raw.ranges) }, in: { ...(Array.isArray(legacySub)?{'geo.subRegions':legacySub}:{}), ...domainSignalRecord(raw.in) }, flags: { ...domainSignalRecord(raw.flags) }, upstream };
 }
 
 function evaluateCustomDomainRule(rawRule, ctx = {}, { onMissingSignal = 'ignore' } = {}) {
@@ -2719,7 +3135,10 @@ function evaluateCustomDomainRule(rawRule, ctx = {}, { onMissingSignal = 'ignore
       const numeric = group === 'ranges' || spec?.kind === 'range';
       const missing = !spec || value == null || (numeric && !Number.isFinite(value));
       let matched;
-      if (missing) matched = onMissingSignal === 'ignore';
+      if (group==='in' && (id==='geo.regions'||id==='geo.subRegions') && domainSignalEnv(ctx).location?.regionId) {
+        const loc=domainSignalEnv(ctx).location, choices=domainSignalArray(expected);
+        matched=effGeoMatchesScope(effGeoResolveScope(id==='geo.regions'?{regionIds:choices}:{subRegionIds:choices}),loc.regionId,loc.geoScopeSubRegionId===null?null:loc.subRegionId);
+      } else if (missing) matched = onMissingSignal === 'ignore';
       else if (numeric) {
         const [min,max] = Array.isArray(expected) ? expected : [expected.min,expected.max];
         matched = value >= (min ?? -Infinity) && value <= (max ?? Infinity) && (min != null || max != null);
@@ -2988,6 +3407,22 @@ function collectFields(content, labels) {
   }
   return parts.join(' ');
 }
+function extractGeoPatchesFromLorebooks(rawRows) {
+  const patches=[],warnings=[];
+  for (const [rowIndex,row] of Object.entries(rawRows||[])) {
+    if (!row) continue;
+    const book=String(row._world??row.world??''), ordinalBase=Number(rowIndex)||0;
+    const uid=Number.isFinite(row.uid)?row.uid:ordinalBase;
+    let block=0;
+    for(const match of String(row.content||'').matchAll(/<%#\s*astaria-geo-patch:v1\s+([\s\S]*?)%>/g)) {
+      const ordinal=ordinalBase*65536+block++;
+      try {const patch=normalizeGeoPatchPayload(match[1]);patch.patchId||=`${book}:${uid}:${ordinal}`;patches.push({book,uid,ordinal,patch});}
+      catch(error){warnings.push({code:error.code||'INVALID_PATCH',source:book,path:`${uid}:${error.path||ordinal}`});}
+    }
+  }
+  return {patches,warnings};
+}
+function loreGeoMetadataOnly(row) { return /<%#\s*astaria-geo-patch:v1\b/.test(String(row?.content||'')) && !stripWorkshopMeta(row.content).trim(); }
 
 function stripWorkshopMeta(raw) {
   return String(raw || '').replace(/<%#[\s\S]*?%>/g, '').trim();
@@ -3112,7 +3547,12 @@ function splitAreaClauses(rawText) {
   for (const part of parts) {
     const cl = String(part || '').trim();
     if (!cl) continue;
-    if (EXCL_CLAUSE_RE.test(cl)) excl.push(cl);
+    if(effGeoHasOverlay()){
+      const positive=cl.replace(/(?:^|\s)除([^，,；;]+?)(?:以外|之外|外)(?=$|\s)/g,(_,excluded)=>{excl.push(excluded);return '';}).trim();
+      if(/(?:除外|不含)$/.test(positive)){excl.push(positive.replace(/(?:除外|不含)$/,''));continue;}
+      if(!positive)continue;
+      if(EXCL_CLAUSE_RE.test(positive))excl.push(positive);else incl.push(positive);
+    }else if (EXCL_CLAUSE_RE.test(cl)) excl.push(cl);
     else incl.push(cl);
   }
   return { incl, excl };
@@ -3122,11 +3562,15 @@ function resolveExcludedSets(exclClauses) {
   const excludedMacro = new Set();
   const excludedSub = new Set();
   for (const cl of exclClauses || []) {
+    const geo=getEffectiveGeo(),legacyMacros=effGeoLegacyIds(cl),legacySubs=effGeoLegacySubIds(cl);
+    legacyMacros.forEach(id=>excludedMacro.add(id));legacySubs.forEach(id=>excludedSub.add(id));
+    let probe=cl;
+    for(const token of [...legacyMacros.flatMap(id=>[id,...(geo.macroTerms[id]||[])]),...legacySubs.flatMap(id=>[id,...(geo.subTerms[id]||[])])].sort((a,b)=>b.length-a.length))if(token)probe=probe.replaceAll(token,'');
     for (const r of REGIONS) {
-      const hasBroadMacro = cl.includes(r.name)
-        || cl.includes(r.shortName)
-        || (r.adminRegions || []).some(a => cl.includes(a))
-        || (MACRO_BROAD_ALIASES[r.id] || []).some(a => cl.includes(a));
+      const hasBroadMacro = probe.includes(r.name)
+        || probe.includes(r.shortName)
+        || (r.adminRegions || []).some(a => probe.includes(a))
+        || (MACRO_BROAD_ALIASES[r.id] || []).some(a => probe.includes(a));
       const macroOnlySet = new Set([
         r.name,
         r.shortName,
@@ -3135,13 +3579,13 @@ function resolveExcludedSets(exclClauses) {
       ]);
       const subs = Array.isArray(r.subRegions) ? r.subRegions : [];
       const strictSubHits = subs.filter(sr =>
-        cl.includes(sr.name) || (sr.keywords || []).some(kw => !macroOnlySet.has(kw) && cl.includes(kw))
+        probe.includes(sr.name) || (sr.keywords || []).some(kw => !macroOnlySet.has(kw) && probe.includes(kw))
       );
       if (hasBroadMacro && strictSubHits.length === 0) {
         excludedMacro.add(r.id);
       } else if (strictSubHits.length > 0 && strictSubHits.length < subs.length) {
         strictSubHits.forEach(sr => excludedSub.add(sr.id));
-      } else if (r.keywords.some(kw => cl.includes(kw))) {
+      } else if (r.keywords.some(kw => probe.includes(kw))) {
         excludedMacro.add(r.id);
       }
     }
@@ -3166,8 +3610,9 @@ function parseRegionIds(text, allowAllContinent, allowCelestialFallback) {
   if ((/全大陆|大陆任意|各陆地|各地皆|各地常见/.test(s) || allowAllContinent) && !/仅限/.test(s)) {
     return filterExcl(REGIONS.map(r => r.id));
   }
-  const matched = new Set();
-  const matchedTokens = [];
+  const geo=getEffectiveGeo(), legacyIds=effGeoLegacyIds(s);
+  const matched = new Set(legacyIds);
+  const matchedTokens = legacyIds.flatMap(id=>geo.macroTerms[id]||[]);
   for (const r of REGIONS) {
     if (s.includes(r.name)) { matched.add(r.id); matchedTokens.push(r.name); }
     if (s.includes(r.shortName)) { matched.add(r.id); matchedTokens.push(r.shortName); }
@@ -3232,8 +3677,10 @@ function parseSubRegionIds(explicitSubText, areaText, regionIds) {
   const srcExplicit = String(explicitSubText || '').trim();
   if (srcExplicit) {
     const out = new Set();
+    effGeoLegacySubIds(srcExplicit).forEach(id=>out.add(id));
+    const overlay=effGeoHasOverlay();
     Object.values(SUBREGION_BY_ID).forEach(sr => {
-      if (!allowedReg.size || allowedReg.has(sr.regionId)) {
+      if (overlay || !allowedReg.size || allowedReg.has(sr.regionId)) {
         if (srcExplicit.includes(sr.id) || srcExplicit.includes(sr.name) || (sr.keywords || []).some(kw => srcExplicit.includes(kw))) {
           out.add(sr.id);
         }
@@ -3345,7 +3792,7 @@ function parseLoreEntries(rawEntries, opts) {
   const byName = {};
 
   for (const raw of list) {
-    if (!raw) continue;
+    if (!raw || loreGeoMetadataOnly(raw)) continue;
     const title = String(raw.comment || raw.name || '').trim();
     const disabled = raw.disable === true || raw.enabled === false;
     const body = stripWorkshopMeta(raw.content || '');
@@ -3367,7 +3814,7 @@ function parseLoreEntries(rawEntries, opts) {
     const sceneText = extractField(content, ['景象']);
     const summary = explicitSummary || firstSentence(sceneText, 56) || `${name}已降临`;
 
-    const explicitRegions = extractField(content, ['适用大区', '影响大区']);
+    const explicitRegions = extractField(content, ['适用大区', '适用区域', '影响大区']);
     const areaText = explicitRegions || extractField(content, ['常见地带', '显现地带', '出现条件', '触发倾向']);
     const regionIds = parseRegionIds(areaText, /全大陆|大陆任意/.test(areaText), tier === 'celestial');
     const explicitSubRegions = extractField(content, ['适用子区', '专属子区', '精细子区']);
@@ -3388,7 +3835,19 @@ function parseLoreEntries(rawEntries, opts) {
     const imageUrl = /^https?:\/\/[^\s"'<>]+$/i.test(rawImg) ? rawImg : '';
 
     const rule = mergeAstariaRules({ schemaVersion:1,tier,icon:iconKey,geo:{regionIds,subRegionIds},time:{months,periods},sky:{weatherCondition} },preset,explicit);
+    const effectiveOverlay=effGeoHasOverlay();
+    const authoredGeo=explicit.geo;
+    const hasScope=effectiveOverlay||Boolean(authoredGeo?.subRegionIds?.length||authoredGeo?.excludedRegionIds?.length||authoredGeo?.excludedSubRegionIds?.length);
+    const {incl,excl}=splitAreaClauses(areaText), {excludedMacro,excludedSub}=resolveExcludedSets(excl);
+    const scopedSubs=rule.geo.subRegionIds??(effectiveOverlay?effGeoLegacySubIds(incl.join(' ')):[]);
+    const geoScope=hasScope?effGeoResolveScope({regionIds:rule.geo.regionIds??[],subRegionIds:scopedSubs,
+      excludedRegionIds:authoredGeo?.excludedRegionIds??[...excludedMacro],excludedSubRegionIds:authoredGeo?.excludedSubRegionIds??[...excludedSub]}):null;
+    if(geoScope&&((explicitSubRegions&&!scopedSubs.length&&!Array.isArray(authoredGeo?.subRegionIds))||
+      (explicitRegions&&!rule.geo.regionIds?.length&&!scopedSubs.length&&!excl.length&&!effGeoLegacyIds(explicitRegions).length))){
+      geoScope.restricted=true;geoScope.wholeRegionIds=[];geoScope.unresolved.push(explicitSubRegions);
+    }
     const rec = {
+      ...(geoScope?{geoScope}:{}),
       name,
       title,
       categoryTag,
@@ -3402,7 +3861,7 @@ function parseLoreEntries(rawEntries, opts) {
       iconKey,
       explicitIcon,
       imageUrl,
-      rule, iconKey:rule.icon, regionIds:rule.geo.regionIds, subRegionIds:rule.geo.subRegionIds,
+      rule, iconKey:rule.icon, regionIds:geoScope?.restricted ? effGeoScopeParents(geoScope) : rule.geo.regionIds, subRegionIds:geoScope?.restricted ? geoScope.subRegionIds : rule.geo.subRegionIds,
       months:rule.time.months, periods:rule.time.periods, weatherCondition:rule.sky.weatherCondition,
       content: body, travelerNote, travelerNoteLabel,
       sourceWorld: raw.world || raw._world || ''
@@ -3497,14 +3956,14 @@ async function scanActiveWorldbooks(host, onScanReportOrOpts, onRawEntries) {
       books.push({ name: wbName, status: Array.isArray(entries) ? 'read' : 'unexpected_response', entryCount: Array.isArray(entries) ? entries.length : 0 });
       if (Array.isArray(entries)) {
         for (const e of entries) {
-          if (e) allEntries.push(Object.assign({ _world: wbName }, e));
+          if (e) allEntries.push({ ...e, _world: wbName });
         }
       }
     } catch (e) {
       books.push({ name: wbName, status: 'read_failed', error: e?.message });
     }
   }
-  const suppliedCatalog = typeof onRawEntries === 'function' ? onRawEntries(allEntries, scanOpts) : null;
+  const suppliedCatalog = typeof onRawEntries === 'function' ? onRawEntries(allEntries, { ...scanOpts, books }) : null;
   const catalog = suppliedCatalog || parseLoreEntries(allEntries, scanOpts);
   report({
     status: 'completed', books, rawEntryCount: allEntries.length, totalCount: catalog.all.length,
@@ -3693,7 +4152,11 @@ function placeNames(place) {
 }
 
 // A macro name reused as a sub-region lookup hint does not indicate a sub-region habitat.
-const PLACES = REGIONS.map(region => {
+let creatureGeoRevision=-1, creatureGeoIndexes;
+function getCreatureGeoIndexes() {
+  const revision=getGeoRevision();
+  if(creatureGeoRevision===revision)return creatureGeoIndexes;
+  const places = REGIONS.map(region => {
   const macroNames = new Set([region.name, region.shortName, ...region.adminRegions]);
   return {
     id: region.id,
@@ -3703,7 +4166,12 @@ const PLACES = REGIONS.map(region => {
       names: placeNames(sub).filter(name => !macroNames.has(name))
     }))
   };
-});
+  });
+  const macros=new Set(REGIONS.flatMap(region=>[region.name,region.shortName,...region.adminRegions]));
+  const habitats=new Map(REGIONS.map(region=>[region.id,region.subRegions.map(sub=>({id:sub.id,names:placeNames(sub).filter(name=>!macros.has(name)&&!GENERIC_LOOKUP_HINTS.test(name))}))]));
+  creatureGeoRevision=revision;
+  return creatureGeoIndexes={places,habitats};
+}
 
 function unquote(value) {
   return value.trim().replace(/^(["'])((?:.|\n)*)\1$/, '$2');
@@ -3776,7 +4244,7 @@ function parseLevels(text) {
 function inferGeography(habitat) {
   const regionIds = [];
   const subRegionIds = [];
-  for (const region of PLACES) {
+  for (const region of getCreatureGeoIndexes().places) {
     const subs = region.subRegions.filter(sub => sub.names.some(name => habitat.includes(name)));
     if (subs.length || region.names.some(name => habitat.includes(name))) regionIds.push(region.id);
     subRegionIds.push(...subs.map(sub => sub.id));
@@ -3889,16 +4357,12 @@ const PERIOD_LABELS = { morning: '清晨', noon: '白天', dusk: '黄昏', night
 const SITE_LANDMARKS = { sahra: ['古代星宫'] };
 // Section 3 also treats the butterfly's low-angle light as a clear-weather cue.
 const CLEAR_TWILIGHT_SPECIES = new Set(['霞翼蝶']);
-const MACRO_NAMES = new Set(REGIONS.flatMap(region => [region.name, region.shortName, ...region.adminRegions]));
 const GENERIC_LOOKUP_HINTS = /^(?:商船|破冰船|魔导客船|魔导战船|北境内海船|圣都|赤金沙海|苍白海|龙脊山脉|神迹群山)$/;
-const HABITAT_SUBREGIONS = new Map(REGIONS.map(region => [region.id, region.subRegions.map(sub => ({
-  id: sub.id,
-  names: placeNames(sub).filter(name => !MACRO_NAMES.has(name) && !GENERIC_LOOKUP_HINTS.test(name))
-}))]));
+
 
 function findSiteLandmarks(text, regionId) {
   const matches = [];
-  const places = HABITAT_SUBREGIONS.get(regionId) || [];
+  const places = getCreatureGeoIndexes().habitats.get(regionId) || [];
   for (const { id, names } of [...places, { id: null, names: SITE_LANDMARKS[regionId] || [] }]) {
     for (const name of names) {
       for (let start = text.indexOf(name); start !== -1; start = text.indexOf(name, start + name.length)) {
@@ -4090,6 +4554,15 @@ function parseCreatureEntries(entries) {
     const rarity = fields['生态频度'] ?? fields['罕见度'] ?? fields['稀有度'];
     const rarityLabel = normalizeCreatureRarity(rarity) ?? inferRarity(sourceGroup, classification, habitat, lifeLevel);
     const rule = readAstariaRuleBlock(raw.content, 'creature-rules');
+    const inferredGeo=inferGeography(habitat), legacyIds=effGeoLegacyIds(habitat);
+    const selected=Array.isArray(rule.subRegionIds)?rule.subRegionIds:effGeoLegacySubIds(habitat);
+    const hasMacro=Array.isArray(rule.regionIds);
+    // A parent inferred solely from a migrated leaf does not grant the whole parent.
+    const legacyScope=effGeoResolveScope({regionIds:legacyIds});
+    const migratedParents=effGeoScopeParents(legacyScope);
+    const regionIds=hasMacro?rule.regionIds:selected.length?[]:[...inferredGeo.regionIds.filter(id=>!migratedParents.includes(id)),...legacyIds];
+    const geoScope=hasMacro||selected.length||legacyIds.length||rule.excludedRegionIds?.length||rule.excludedSubRegionIds?.length?
+      effGeoResolveScope({regionIds,subRegionIds:selected,excludedRegionIds:rule.excludedRegionIds,excludedSubRegionIds:rule.excludedSubRegionIds}):null;
     const trophicRole=typeof rule.trophicRole==='string'?rule.trophicRole:null;
     const sociality=typeof rule.sociality==='string'?rule.sociality:null;
     const sizeClass = ['tiny','medium','large','colossal'].includes(rule.sizeClass) ? rule.sizeClass : parseSizeClass(name, fields['体型']);
@@ -4116,7 +4589,8 @@ function parseCreatureEntries(entries) {
       encounterBand: classifyCreatureEncounter(fields,lifeLevel,rule),
       habitat,
       ecology: fields['生态与习性'] || '',
-      geography: inferGeography(habitat),
+      geography: geoScope ? {regionIds:geoScope.restricted?effGeoScopeParents(geoScope):inferredGeo.regionIds,subRegionIds:geoScope.subRegionIds} : inferredGeo,
+      ...(geoScope?{geoScope}:{}),
       habitatLandmarks: REGIONS.flatMap(region => findSiteLandmarks(habitat, region.id)
         .map(({ id, name }) => ({ regionId: region.id, subRegionId: id, name }))),
       sizeClass,
@@ -4155,7 +4629,7 @@ function gate(label, ok, passReason, failReason) {
 }
 
 function evaluateGates(creature, profile, env) {
-  const inRange = creature.geography.regionIds.includes(env.regionId);
+  const inRange = creature.geography.regionIds.includes(env.regionId) && effGeoMatchesScope(creature.geoScope,env.regionId,env.site?.subRegionId);
   const sizeFits = SIZE_ORDER.indexOf(creature.sizeClass) <= SIZE_ORDER.indexOf(env.maxSize);
   const sleeping = profile.dormantSeasons.includes(env.season);
   // Dawn and dusk can overlap both activity windows.
@@ -4385,12 +4859,19 @@ function phenoGeography(macro, subs, legacy) {
     const exact = REGIONS.find(r => [r.name,r.shortName,r.id].includes(part.trim()));
     return exact ? [exact.id] : parseRegionIds(part,false,false);
   }))];
-  const subIds = text => Object.values(SUBREGION_BY_ID).filter(s=>[s.name,...(s.keywords||[])].some(name=>normalize(text).includes(normalize(name)))||text.includes(s.id)).map(s=>s.id);
+  const subIds = text => [...new Set([...effGeoLegacySubIds(text),...Object.values(SUBREGION_BY_ID).filter(s=>[s.name,...(s.keywords||[])].some(name=>normalize(text).includes(normalize(name)))||text.includes(s.id)).map(s=>s.id)])];
   const excludedRegions = [], excludedSubRegions = [];
   for (const clause of exclusions) {
     // Remove exact subregion names before matching macros: excluding one port does not exclude its country.
     let rest = clause;
-    for (const id of subIds(clause)) { excludedSubRegions.push(id); rest = rest.replaceAll(SUBREGION_BY_ID[id].name,'').replaceAll(id,''); }
+    for(const id of effGeoLegacyIds(clause)){
+      excludedRegions.push(id);
+      for(const token of [id,...(getEffectiveGeo().macroTerms[id]||[])])if(token)rest=rest.replaceAll(token,'');
+    }
+    for (const id of subIds(rest)) {
+      excludedSubRegions.push(id);
+      for(const token of [id,SUBREGION_BY_ID[id]?.name,...(getEffectiveGeo().subTerms[id]||[])])if(token)rest=rest.replaceAll(token,'');
+    }
     if (rest.includes('高空浮岛')) { excludedRegions.push('vania_peaks'); rest = rest.replaceAll('高空浮岛',''); }
     if (rest.includes('远洋')) { excludedSubRegions.push('solentis_roaring','solentis_shattered'); rest = rest.replaceAll('远洋',''); }
     excludedRegions.push(...regionIds(rest));
@@ -4399,7 +4880,7 @@ function phenoGeography(macro, subs, legacy) {
     const regions = parseRegionIds(area,false,false);
     const siteTags = Object.entries({海岸:'coast',森林:'forest',高寒:'cold',荒漠:'desert',沼泽:'swamp',火山:'volcanic',城镇:'citySquare'})
       .filter(([k])=>area.includes(k)).map(([,t])=>t);
-    return {regions,subRegions:parseSubRegionIds('',area,regions)||[],siteTags,excludedRegions,excludedSubRegions};
+    return {regions,subRegions:parseSubRegionIds('',area,regions)||effGeoLegacySubIds(area),siteTags,excludedRegions,excludedSubRegions};
   }
   const regions=/^无/.test(area)?[]:regionIds(area);
   const subRegions=subIds(local);
@@ -4609,6 +5090,16 @@ function parsePhenomenaEntries(source) {
       ...conditions, volume, aftermath, crossTickEffects,
       allowSanctuary:explicitRule.allowSanctuary===true || explicitRule.effects?.globalScope==='always',
       severity:PHENO_SEVERITIES.find(s=>s[0]===severity)?.[1] || 'moderate' }, phenoCopyExplicitRule(explicitRule));
+    const authoredPlace=Array.isArray(explicitRule.regions)||Array.isArray(explicitRule.subRegions);
+    if(authoredPlace||effGeoHasOverlay()){
+      const explicitWhole=Array.isArray(explicitRule.wholeRegionIds)?explicitRule.wholeRegionIds:
+        explicitRule.wholeRegion===true||(!authoredPlace&&field('适用子区').includes('适用大区全境'))?rule.regions:[];
+      rule.geoScope=effGeoResolveScope({regionIds:rule.regions,subRegionIds:rule.subRegions,wholeRegionIds:explicitWhole,
+        excludedRegionIds:rule.excludedRegions,excludedSubRegionIds:rule.excludedSubRegions});
+      if(!authoredPlace&&field('适用子区')&&!field('适用子区').includes('适用大区全境')&&!rule.subRegions?.length){
+        rule.geoScope.restricted=true;rule.geoScope.wholeRegionIds=[];
+      }
+    }
     delete rule.safetyMin;delete rule.safetyMax;delete rule.ruleError;
     Object.assign(rule,bounds,{crossTickEffects});
     const bounded=bounds.safetyMin!=null||bounds.safetyMax!=null;
@@ -4649,7 +5140,7 @@ function evaluatePhenomenaRule(entry,site,slots) {
   const {regionId,subRegionId} = site.location;
   const place = r.geoMode==='union' ? (r.wholeRegion && r.regions.includes(regionId) || r.wholeRegionIds?.includes(regionId) || r.subRegions.includes(subRegionId))
     : compatible(r.regions,regionId)&&compatible(r.subRegions,subRegionId);
-  const geography = place && !r.excludedRegions?.includes(regionId) && !r.excludedSubRegions?.includes(subRegionId)
+  const geography = (r.geoScope ? effGeoMatchesScope(r.geoScope,regionId,site.location.geoScopeSubRegionId===null?null:subRegionId) : place && !r.excludedRegions?.includes(regionId) && !r.excludedSubRegions?.includes(subRegionId))
     && (!r.siteTags?.length||r.siteTags.some(t=>site.tags.has(t)));
   const month = site.view.time.month;
   const weatherKind = typeof site.view.weather === 'string' ? site.view.weather : site.view.weather?.kind;
@@ -4857,11 +5348,11 @@ const clampPhenology = (value, min = 0, max = 100) => Number.isFinite(Number(val
 const fraction = value => clampPhenology(value, 0, 1);
 const mod = (value, size) => ((value % size) + size) % size;
 const slotSeason = slot => Math.floor(mod(Math.floor(slot / SLOTS_PER_DAY), DAYS_PER_SEASON * 4) / DAYS_PER_SEASON);
-
 function readSite(snapshot) {
   const view = environmentOf(snapshot);
   const location = view.location || {};
-  const { region, subRegion, tags } = readPhenologySiteTags(location);
+  const { region:parent, subRegion, tags } = readPhenologySiteTags(location);
+  const region=effGeoRegionForSite(parent,subRegion);
   const time = view.time || {};
   const season = environmentSeasonIndex(time);
   const dayInSeason = time.month >= 1 && time.month <= 12
@@ -4890,8 +5381,10 @@ function estimateSlot(site, slot, normal) {
   const baseTime = site.view.time || {};
   if (site.region?.id && Number.isSafeInteger(baseTime.totalDays)) {
     const dt = dateFromTotalSlots(baseTime, slot);
-    const axes = simulateRegionAxes(site.seed, site.region, baseTime, slot, { subRegionId: site.subRegion?.id });
-    const weather = pickBaseWeather(site.seed, site.region, dt, axes, { whiteNight: Boolean(site.subRegion?.whiteNightPossible) });
+    const modified=site.subRegion?.climateTypeOverride!=null||site.subRegion?.fiveDayRainRule!=null||site.subRegion?.whiteNightOverride!=null;
+    const seed=modified?`${site.seed}|${site.subRegion.id}`:site.seed;
+    const axes = simulateRegionAxes(seed,site.region,baseTime,slot,{subRegionId:site.subRegion?.id,...(modified?{axisBias:site.subRegion.axisDelta,worldSeed:site.seed}:{})});
+    const weather = pickBaseWeather(seed,site.region,dt,axes,{whiteNight:site.subRegion?.whiteNightOverride??Boolean(site.subRegion?.whiteNightPossible)});
     const temperature = clampAxis100(axes.effectiveTemp), moisture = clampAxis100(axes.effectiveMoist), mana = clampAxis100(axes.effectiveMagic);
     const intensity = clampAxis100(0.7 * Math.abs(temperature - 50) + 0.4 * Math.abs(moisture - 50));
     const dayOfMonth = dt.canonicalDay || (mod(Math.floor(slot / SLOTS_PER_DAY), 30) + 1);
@@ -5292,12 +5785,19 @@ function matchEntryCondition(entry, region, dt, base, axes, cel, locInfo, allowA
   const isWhiteNight = Boolean(
     (cel && cel.arcticWhiteNight) ||
     (!cel.eternalNight && (dt.month === 5 || dt.month === 6) && dt.periodId === 'night' &&
-      (region.whiteNightRegion || (locInfo && locInfo.whiteNightPossible)))
+      (locInfo?.subRegion?.whiteNightOverride ?? (region.whiteNightRegion || locInfo?.whiteNightPossible)))
   );
   const isDarkSky = !isWhiteNight && (dt.periodId === 'night' || cel.eternalNight);
   const rule = entry.rule || weatherLegacyPresets[entry.name] || {};
   if (isWhiteNight && (entry.tier === 'celestial' || entry.periods?.join(',') === 'night')) return false;
-  if (!matchWeatherRule(rule, { region,dt,base,axes,cel,locInfo,white:isWhiteNight,dark:isDarkSky,
+  const sid=locInfo?.geoScopeSubRegionId !== undefined ? locInfo.geoScopeSubRegionId : locInfo?.subRegionId;
+  if (!effGeoMatchesScope(entry.geoScope,region.id,sid)) return false;
+  const legacy=getEffectiveGeo().legacyGeoRedirects,geo=rule.geo;
+  const hasLegacy=ids=>ids?.some(id=>Object.hasOwn(legacy,id));
+  const patchedGeo=geo&&(hasLegacy(geo.allowedRegions)||hasLegacy(geo.regionOrMicroTags?.regionIds))?{...geo,
+    ...(hasLegacy(geo.allowedRegions)?{allowedRegions:effGeoMatchesScope(effGeoResolveScope({regionIds:geo.allowedRegions}),region.id,sid)?[region.id]:[]}:{}),
+    ...(hasLegacy(geo.regionOrMicroTags?.regionIds)?{regionOrMicroTags:{...geo.regionOrMicroTags,regionIds:effGeoMatchesScope(effGeoResolveScope({regionIds:geo.regionOrMicroTags.regionIds}),region.id,sid)?[region.id]:[]}}:{})}:geo;
+  if (!matchWeatherRule(patchedGeo!==geo?{...rule,geo:patchedGeo}:rule, { region:effGeoRegionForSite(region,locInfo?.subRegion),dt,base,axes,cel,locInfo,white:isWhiteNight,dark:isDarkSky,
     celsius:rule.axes?.celsius ? environmentCelsius({temperature:axes.effectiveTemp},locInfo || {regionId:region.id},dt).celsius : undefined })) return false;
 
   // Region check
@@ -5306,7 +5806,7 @@ function matchEntryCondition(entry, region, dt, base, axes, cel, locInfo, allowA
   }
 
   // Sub-region check (when lorebook entry targets specific sub-regions within this macro-region)
-  if (entry.subRegionIds && entry.subRegionIds.length > 0 && locInfo && locInfo.subRegionId) {
+  if (!entry.geoScope && entry.subRegionIds && entry.subRegionIds.length > 0 && locInfo && locInfo.subRegionId) {
     const regSubs = (region.subRegions || []).map(sr => sr.id);
     const targetedInReg = entry.subRegionIds.filter(sid => regSubs.includes(sid));
     if (targetedInReg.length > 0 && !targetedInReg.includes(locInfo.subRegionId)) return false;
@@ -5407,7 +5907,7 @@ function readActiveDisasters(statData, playerLocation, eternalOverride) {
       name: String(randDis.当前灾厄),
       stage: String(randDis.状态),
       adminRegion: String(randDis.所属地区 || ''),
-      regions: mapDisasterToRegions(randDis.当前灾厄, randDis.所属地区, playerLocation)
+      regions: mapDisasterToRegions(randDis.当前灾厄, randDis.所属地区, playerLocation, {rawIds:true})
     });
   }
 
@@ -5421,7 +5921,11 @@ function readActiveDisasters(statData, playerLocation, eternalOverride) {
     });
   }
 
-  return { disasters: out, eternalNight };
+  const legacy=getEffectiveGeo().legacyGeoRedirects;
+  return {disasters:out.map(d=>{
+    if(!d.regions.some(id=>Object.hasOwn(legacy,id)))return d;
+    const geoScope=effGeoResolveScope({regionIds:d.regions});return {...d,regions:effGeoScopeParents(geoScope),geoScope};
+  }),eternalNight};
 }
 
 /**
@@ -5708,6 +6212,7 @@ function computeWorldWeather(params) {
     worldTime,
     time, timeSource, timeProvisional, openingHint, confirmedTime,
     worldLocation,
+    location, customLandmarks,
     statData,
     loreCatalog,
     eternalOverride = 'auto',
@@ -5725,9 +6230,10 @@ function computeWorldWeather(params) {
 
   const timing=time?{time,timeSource,timeProvisional}:resolveOpeningTime({seed,worldTime:worldTime ?? statData?.世界?.时间,hint:openingHint,confirmed:confirmedTime});
   const parsed=timing.time;
-  const locInfo = resolveLocation(worldLocation);
+  const locInfo = location || resolveLocation(worldLocation,{customLandmarks});
+  const currentRuleLocation = locInfo.explicitSubRegionId ? locInfo : {...locInfo,geoScopeSubRegionId:null};
   const { disasters, eternalNight } = readActiveDisasters(statData, locInfo.raw, eternalOverride);
-  const cel = getCelestialState(parsed, { isArctic: locInfo.isArcticSpot, eternalNight });
+  const cel = getCelestialState(parsed, envSiteCelestialOpts(locInfo,eternalNight));
   const chasedSet = new Set(Array.isArray(chasedNames) ? chasedNames.map(String) : []);
   const curMsgNum = msgId != null && isFinite(Number(msgId)) ? Number(msgId) : null;
   const activePinMap = {};
@@ -5820,7 +6326,7 @@ function computeWorldWeather(params) {
     }
 
     const repLoc = subMeta ? buildSubRegionLocInfo(region, subMeta, isCurrentMacro ? locInfo : null) : (isCurrentMacro ? locInfo : null);
-    const regCel = getCelestialState(parsed, { isArctic: Boolean((repLoc && repLoc.isArcticSpot) || region.id === 'exile_frozen'), eternalNight });
+    const regCel = getCelestialState(parsed, { isArctic: Boolean((repLoc && repLoc.isArcticSpot) || region.id === 'exile_frozen'), eternalNight, ...envSiteCelestialOpts(repLoc||{isArcticSpot:region.id==='exile_frozen'},eternalNight) });
 
     const macroPlan = repSub ? null : buildRegionSpecialPlan(seed, region, parsed, { ...pickBaseWeather(seedScope, region, parsed, axes, { eternalNight }), ...regSync?.baseOverride }, axes, regCel, loreCatalog, disasters, effectiveRegChased, blacklistSet, mutedSet, repLoc);
     let special = repSub ? repSub.special : executeWeatherPlan(macroPlan, rand01(`${seed}|${region.id}|${parsed.totalSlots}|spec`));
@@ -5844,7 +6350,7 @@ function computeWorldWeather(params) {
 
     const macroCandidates = repSub?.macroCandidates || projectWeatherCandidates(macroPlan);
     const localPlan = special?.kind === 'disaster' ? null : buildLocalSurprisePlan(seed,
-      isCurrentMacro ? locInfo : repLoc, parsed, base, axes, isCurrentMacro ? cel : regCel,
+      isCurrentMacro ? currentRuleLocation : repLoc, parsed, base, axes, isCurrentMacro ? cel : regCel,
       loreCatalog, effectiveRegChased, special?.name, blacklistSet, mutedSet);
     if (isCurrentMacro) {
       currentLocalPlan = localPlan;
@@ -5919,7 +6425,7 @@ function computeWorldWeather(params) {
   };
   for (const e of Object.values(loreCatalog?.byName || {})) {
     const r=weatherSpecOf(e);
-    if (!mutedSet.has(e.name) && weatherFixedGlobalVisible(e,cel)) addGlobalItem(e,e.name,e.iconKey||'mana',r.effects.astroBannerNote||e.name);
+    if (!mutedSet.has(e.name) && effGeoMatchesScope(e.geoScope,locInfo.regionId,locInfo.subRegionId) && (!e.geoScope?.restricted || !e.geoScope.subRegionIds.length) && weatherFixedGlobalVisible(e,cel)) addGlobalItem(e,e.name,e.iconKey||'mana',r.effects.astroBannerNote||e.name);
   }
   const specSpreadCounts = {};
   Object.values(regions).forEach(r => {
@@ -5929,8 +6435,8 @@ function computeWorldWeather(params) {
   });
   Object.keys(specSpreadCounts).forEach(spName => {
     const ent = loreCatalog && loreCatalog.byName && loreCatalog.byName[spName];
-    const isContinentScope = Boolean(ent && ((Array.isArray(ent.regionIds) && ent.regionIds.length >= 13) || ent.tier === 'mana' || ent.tier === 'celestial'));
-    if (isContinentScope && specSpreadCounts[spName] >= 6) {
+    const isContinentScope = Boolean(ent && ((Array.isArray(ent.regionIds) && ent.regionIds.length >= Math.min(13,REGIONS.length)) || ent.tier === 'mana' || ent.tier === 'celestial'));
+    if (isContinentScope && !ent.geoScope?.subRegionIds.length && specSpreadCounts[spName] >= 6) {
       addGlobalItem(ent, spName, (ent && ent.iconKey) || 'celestial', `${spName}·全大陆共见`);
       Object.values(regions).forEach(r => {
         if (r && r.special && r.special.name === spName) {
@@ -5963,7 +6469,7 @@ function computeWorldWeather(params) {
   const upcomingCelestial = [];
   for (let dOff = 0; dOff <= 3; dOff++) {
     const dt = dOff === 0 ? parsed : addDays(parsed, dOff);
-    const c = getCelestialState(dt, { isArctic: locInfo.isArcticSpot, eternalNight });
+    const c = getCelestialState(dt, envSiteCelestialOpts(locInfo,eternalNight));
     const tags = [];
     if (dt.festival) tags.push(dt.festival);
     if (c.blueMoon.manaTide && !isAstroNameHidden('魔力涨潮')) tags.push('满月·魔力涨潮');
@@ -6056,7 +6562,9 @@ function evaluateEntryRadar(entry, snapshot, opts) {
   const syncPct = Math.round((tFit.score + wFit.score + mFit.score) / 3);
 
   const cands = (reg && Array.isArray(reg.candidates)) ? reg.candidates : [];
-  const cand = cands.find(c => c.name === entry.name) || null;
+  const sid=o.subRegionId ?? (snap.location?.regionId===reg?.id?snap.location.explicitSubRegionId:reg?.activeSubRegionId);
+  const scopeAllows=effGeoMatchesScope(entry.geoScope,reg?.id,sid);
+  const cand = scopeAllows ? cands.find(c => c.name === entry.name) || null : null;
   const isBlocked = Boolean(o.isBlacklisted || (cand && cand.isBlacklisted));
   const isChased = Boolean((cand && cand.isChased) || (Array.isArray(snap.chasedNames) && snap.chasedNames.includes(entry.name))) && !isBlocked;
   const weight = isBlocked ? BLACKLIST_WEIGHT : (isChased ? 4 : 1);
@@ -6066,7 +6574,7 @@ function evaluateEntryRadar(entry, snapshot, opts) {
   const probPct = cand ? cand.probPct : 0;
 
   const regId = reg && reg.id;
-  const regionOk = !entry.regionIds || !entry.regionIds.length || (regId ? entry.regionIds.includes(regId) : false);
+  const regionOk = scopeAllows && (!entry.regionIds || !entry.regionIds.length || (regId ? entry.regionIds.includes(regId) : false));
   const monthOk = !entry.months || !entry.months.length || (dt.month ? entry.months.includes(dt.month) : false);
   const periodOk = !entry.periods || !entry.periods.length || (dt.periodId ? (entry.periods.includes(dt.periodId) || (snap.eternalNight && entry.periods.includes('night'))) : false);
   const skyOk = Boolean(cand) || !(regionOk && monthOk && periodOk && tFit.ok && wFit.ok && mFit.ok);
@@ -6173,7 +6681,8 @@ function appendPlanCandidate(out, entry, probability, channel, chasedSet, blackl
 function buildRegionSpecialPlan(seed, region, dt, base, axes, cel, loreCatalog, activeDisasters, chasedSet, blacklistSet, mutedSet, locInfoOpt, globalNames) {
   const empty = { channel: 'macro', candidates: [], disaster: null };
   if (!loreCatalog || !loreCatalog.enabled) return empty;
-  const active = (activeDisasters || []).find(d => d.regions.includes(region.id)
+  const active = (activeDisasters || []).find(d => d.regions.includes(region.id) && effGeoMatchesScope(d.geoScope,region.id,locInfoOpt?.subRegionId)
+    && effGeoMatchesScope(loreCatalog.byName?.[d.name]?.geoScope,region.id,locInfoOpt?.subRegionId)
     && (!weatherSpecOf(loreCatalog.byName?.[d.name] || d).geo?.subRegionByRegion?.[region.id] || locInfoOpt?.subRegionId === weatherSpecOf(loreCatalog.byName?.[d.name] || d).geo.subRegionByRegion[region.id]));
   if (active) {
     const entry = loreCatalog.byName && loreCatalog.byName[active.name];
@@ -6192,7 +6701,7 @@ function buildRegionSpecialPlan(seed, region, dt, base, axes, cel, loreCatalog, 
   const byName = loreCatalog.byName || {};
   const steps = Object.values(byName).map(e=>[e,weatherSpecOf(e).pool?.priorityStep]).filter(([,step])=>step).sort((a,b)=>a[1].order-b[1].order);
   for(const [e,step] of steps){
-    if(step.whenCelestialGates?.some(k=>!weatherSignal(cel,k)) || step.whenRegionIds&&!step.whenRegionIds.includes(region.id)
+    if(step.whenCelestialGates?.some(k=>!weatherSignal(cel,k)) || step.whenRegionIds&&!(step.whenRegionIds.some(id=>Object.hasOwn(getEffectiveGeo().legacyGeoRedirects,id))?effGeoMatchesScope(effGeoResolveScope({regionIds:step.whenRegionIds}),region.id,locInfoOpt?.subRegionId):step.whenRegionIds.includes(region.id))
       || step.whenSiteTags?.some(k=>!region.tags.includes(k)) || step.whenPeriods&&!step.whenPeriods.includes(dt.periodId)
       || step.requiresEnabled&&(!byName[step.requiresEnabled]||byName[step.requiresEnabled].disabled) || step.requireJustCleared&&!base.justCleared) continue;
     if(matchEntryCondition(e,region,dt,base,axes,cel,locInfoOpt,false))addStep(e,isBlocked(e.name)?step.blockedOdds:isChased(e.name)?step.chasedOdds??step.baseOdds:step.baseOdds);
@@ -6575,8 +7084,15 @@ function bridgeTimeLine(snapshot, formatted, normalLabel) {
   return mode==='provisional'?`初始参考时间：${formatted}（若开局设定或玩家已指定日期，以开局设定为准；世界时间确认后，气象下拍自动同步。）`:
     mode==='opening'?`依开场指定时间：${formatted}`:`${normalLabel}${formatted}`;
 }
-
+function formatCurrentLandmarkNote(location) {
+  const item=location?.landmark;
+  if(!item||item.pinToPrompt===false||!item.notes?.trim()||!Object.hasOwn(EFF_GEO_KINDS,item.kind))return '';
+  const prefix=`[当前驻点] ${item.name}（${EFF_GEO_KINDS[item.kind][0]}｜`;
+  const notes=[...item.notes.trim()].slice(0,Math.max(1,44-[...prefix].length)).join('');
+  return `${prefix}${notes}）`;
+}
 function buildPureChassisPrompt(snapshot, phenologyInput) {
+  const landmarkLine=formatCurrentLandmarkNote(snapshot.location);
   const env = environmentOf(snapshot);
   const t = snapshot.time || env.time || {};
   const loc = env.location || snapshot.location || {};
@@ -6595,7 +7111,7 @@ function buildPureChassisPrompt(snapshot, phenologyInput) {
   const phenologyMonitorLine = formatPureChassisPhenologyLine(phenology, loc);
   const provisional=bridgeTimeMode(snapshot)==='provisional';
   const date=bridgeTimeLine(snapshot,`${t.era || '当前'}纪元${t.year || ''}年${t.month || ''}月${t.day || ''}日，${t.periodLabel || ''}`,'时空：');
-  return `<weather_current>\n[纯底盘留白模式] ${date}；地点：${reg.name || '所在大区'}${sub.name ? ` · ${sub.name}` : ''}。\n${provisional?'参考':''}底色：${weather.label || '基础天色'}，${reg.tempLabel || '冷暖适中'}，${reg.moistLabel || '湿风平缓'}，${sky}。\n环境感官：${security}，${pulse}，${intensity >= 70 ? '风暴烈势' : intensity >= 40 ? '气候起伏' : '气候平缓'}；${trend}。\n${phenologyMonitorLine}\n[纯底盘留白模式] 仅提供${provisional?'参考':'客观'}时令、天色与物候蓄压监测底色；蓄压读数仅表水土气候演化倾向而非既定剧情事件，未知异变、特殊遭遇与生态反应均由当前剧情自由推演，严禁强行套用外部世界书或图鉴固定词条。\n</weather_current>`;
+  return `<weather_current>\n[纯底盘留白模式] ${date}；地点：${reg.name || '所在大区'}${sub.name ? ` · ${sub.name}` : ''}。\n${provisional?'参考':''}底色：${weather.label || '基础天色'}，${reg.tempLabel || '冷暖适中'}，${reg.moistLabel || '湿风平缓'}，${sky}。\n${landmarkLine ? `${landmarkLine}\n` : ''}环境感官：${security}，${pulse}，${intensity >= 70 ? '风暴烈势' : intensity >= 40 ? '气候起伏' : '气候平缓'}；${trend}。\n${phenologyMonitorLine}\n[纯底盘留白模式] 仅提供${provisional?'参考':'客观'}时令、天色与物候蓄压监测底色；蓄压读数仅表水土气候演化倾向而非既定剧情事件，未知异变、特殊遭遇与生态反应均由当前剧情自由推演，严禁强行套用外部世界书或图鉴固定词条。\n</weather_current>`;
 }
 
 function loadSubRegionBrief(host) {
@@ -6735,6 +7251,8 @@ function buildPromptResult(snapshot, extraOpts) {
     const overrideNote = reg.base && reg.base.overriddenFrom ? `(突发覆写,原预报:${reg.base.overriddenFrom})` : '';
     lines.push(`天色:${reg.base.label}${overrideNote} | 体感:${reg.tempLabel} | 湿风:${reg.moistLabel}`);
   }
+  const landmarkLine=formatCurrentLandmarkNote(loc);
+  if(landmarkLine)lines.push(landmarkLine);
   if (reg.narrativeSync && reg.narrativeSync.rawText) {
     lines.push(`正文/${reg.narrativeSync.source}同步: 已捕获「${reg.narrativeSync.rawText}」，实况已覆写。`);
   }
@@ -6979,6 +7497,8 @@ function buildCompactSnapshot(snapshot) {
       regionId: snapshot.location.regionId,
       regionName: snapshot.location.region.name,
       subRegionId: snapshot.location.subRegionId || '',
+      ...(snapshot.location.explicitSubRegionId?{explicitSubRegionId:snapshot.location.explicitSubRegionId}:{}),
+      ...(snapshot.location.landmark?{landmark:snapshot.location.landmark,isCustomSettlement:snapshot.location.isCustomSettlement}:{}),
       sanctuary: snapshot.location.sanctuary ? {
         name: snapshot.location.sanctuary.name,
         desc: snapshot.location.sanctuary.desc
@@ -9357,7 +9877,7 @@ function createAuthoringWeatherSampler() {
   let scope;
   return function sample(entry, catalog, snap) {
     const year = snap.environment.time.year || 488, seed = snap.seed || 'astaria-default';
-    const key = JSON.stringify([seed,year]);
+    const key = JSON.stringify([getGeoRevision(),seed,year]);
     if (scope !== key) { rawSites.clear(); scope = key; }
     const periods = entry.periods?.length ? entry.periods : Object.keys(hours);
     const dates = new Map();
@@ -9366,7 +9886,7 @@ function createAuthoringWeatherSampler() {
       const named = r.subRegions.filter(sr => entry.subRegionIds?.includes(sr.id));
       if (!named.length) return r.subRegions;
       const defaultSub = r.subRegions[0];
-      return defaultSub && !named.includes(defaultSub) ? [defaultSub, named[0]] : [named[0]];
+      return defaultSub && !named.includes(defaultSub) ? [defaultSub, ...named] : named;
     };
     return REGIONS.map(r => ({regionId:r.id, seasons:[2,5,8,11].map(mid => {
       if (entry.regionIds?.length && !entry.regionIds.includes(r.id)) return 0;
@@ -9395,6 +9915,7 @@ function createAuthoringWeatherSampler() {
           const cacheKey = `${sr.id}:${dt.totalSlots}`;
           if (!rawSites.has(cacheKey)) rawSites.set(cacheKey,computeRawSubRegion(seed,r,sr,dt,false));
           const {srLoc, srCel, axes, rawBase} = rawSites.get(cacheKey);
+          if (entry.geoScope && !effGeoMatchesScope(entry.geoScope,r.id,sr.id)) continue;
           if (fixed && weatherFixedGlobalVisible(entry,srCel)) return 100;
           const local = ['local_micro','local_rare'].includes(entry.rule.pool?.channel) ||
             ((!entry.rule.pool?.channel || entry.rule.pool.channel==='auto') && ['micro','grace','sovereign'].includes(entry.tier));
@@ -9452,13 +9973,15 @@ function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContex
     }
     const entry=parseLoreEntries([draft]).all[0],all=[...(getCatalog('weather')?.all||[]).filter(e=>e.name!==entry.name),entry], enabled=all.filter(e=>!e.disabled);
     const catalog={all,enabled,byName:Object.fromEntries(all.map(e=>[e.name,e])),enabledByTier:Object.fromEntries(['micro','region','mana','celestial','grace','sovereign','disaster'].map(t=>[t,enabled.filter(e=>e.tier===t)]))};
-    const run=(loc,time)=>computeWorldWeather({seed:snap.seed,worldLocation:loc,worldTime:time,loreCatalog:catalog});
+    const loc=snap.location;
+    const customLandmarks=loc?.landmark?[{...loc.landmark,regionId:loc.regionId,subRegionId:loc.subRegionId,aliases:[loc.raw]}]:undefined;
+    const run=(where,time)=>computeWorldWeather({seed:snap.seed,worldLocation:where,worldTime:time,loreCatalog:catalog,customLandmarks});
     const time=(month,day=15)=>`复兴纪元${view.time.year||488}年-${month}月-${day}日-星期三-12:00`;
     const live=run(snap.location?.raw,snap.worldTime||time(view.time.month,view.time.day)); const radar=evaluateEntryRadar(entry,live);
     return {...radar,heatmap:weatherMatrix(entry,catalog,snap)};
   }
   return {getDomainMeta:meta,previewEntry:preview,listWritableBooks:weather.listWritableBooks,evaluateDraftLive,exportWorldbook:exportBook,importWorldbook:importBook,
-    listDomainSignals,getDomainSignal,registerSignal,getDomainSignalPresets:()=>DOMAIN_SIGNAL_PRESETS,
+    listDomainSignals,getDomainSignal,registerSignal,resolveSignalOptions,getDomainSignalPresets:()=>DOMAIN_SIGNAL_PRESETS,
     registerAdapter(id,adapter){adapters.set(id,adapter);return ()=>adapters.get(id)===adapter && adapters.delete(id);},
     async saveEntry(id, form) {
       const result = await savePhenomenonToWorldbook(host, form, (value, uid) => preview(id, { ...value, uid }).entry);
@@ -10254,13 +10777,17 @@ function createAstariaApi({ version, buildToken, namespaces }) {
       }
     }
   }
-  const api = { version, buildToken,apiVersion:'1.1.0' };
-  for (const [id, methods] of Object.entries({ ...namespaces, store: { ...namespaces.store, subscribe } })) {
-    api[id] = Object.freeze(Object.fromEntries(Object.entries(methods).map(([name, method]) => [name,
-      typeof method !== 'function' ? method : (...args) => {
+  function wrapMethods(methods) {
+    return Object.freeze(Object.fromEntries(Object.entries(methods).map(([name, method]) => [name,
+      typeof method !== 'function' ? (name==='landmarks'&&method?wrapMethods(method):method) : (...args) => {
         const value = method(...args);
+        if(method===getEffectiveGeo||method===getSubRegionShape||name==='resolveSignalOptions')return value;
         return value?.then ? value.then(domainFrozenDto) : domainFrozenDto(value);
       }])));
+  }
+  const api = { version, buildToken,apiVersion:'1.1.0' };
+  for (const [id, methods] of Object.entries({ ...namespaces, store: { ...namespaces.store, subscribe } })) {
+    api[id] = wrapMethods(methods);
   }
   return { api: Object.freeze(api), publish };
 }
@@ -10272,6 +10799,18 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
   let firstInvalidFloor = null;
   let clearShareOnSync = false;
   let chatRevision = 0;
+  let geoSources=[], geoBooks=new Map(), lastGeoRows=[], geoWarnings=[], pendingGeo=false, lastLandmarkSignature='[]';
+  let localGeo;
+  function normalizeRuntimeLocal(value) {
+    if(value==null)return null;
+    if(Object.hasOwn(value,'enabled')){
+      if(typeof value.enabled!=='boolean')throw effGeoError('INVALID_PATCH','enabled');
+      return {enabled:value.enabled,patch:normalizeGeoPatchPayload(value.patch)};
+    }
+    return {enabled:true,patch:normalizeGeoPatchPayload(value)};
+  }
+  try{localGeo=normalizeRuntimeLocal(prefsStore.getLocalGeoPatch?.());}catch{localGeo=null;}
+  try{applyEffectiveGeoPatches([],localGeo);}catch{localGeo=null;applyEffectiveGeoPatches([]);}
   const { getVersionState, checkVersionUpdates } = createCdnVersionChecker(h, () => STATE.catalog?.worldbookMeta, () => {
     if (!isActive()) return;
     publishApi(['version']);
@@ -10491,6 +11030,28 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         memo: memoApi
       },
       environment: {
+        getEffectiveGeo, getGeoRevision, locateNormalizedPoint, getSubRegionShape,
+        getLocalGeoPatch:()=>localGeo,
+        setLocalGeoPatch(next) {
+          const revision=chatRevision;
+          return enqueueTurn(async()=>{
+            if(revision!==chatRevision||!isActive())throw effGeoError('STALE_CHAT','geo');
+            const candidate=normalizeRuntimeLocal(next),before=getGeoRevision();
+            if(effGeoCanonical(localGeo)===effGeoCanonical(candidate))return getEffectiveGeo();
+            applyEffectiveGeoPatches(geoSources,candidate);
+            localGeo=candidate;
+            const persisted=prefsStore.setLocalGeoPatch?.(candidate);
+            if(getGeoRevision()!==before){
+              pendingGeo=true;
+              ingestGeoRows(lastGeoRows);
+              await runSyncLatest(false,{skipCodex:true,skipGeoScan:true});
+            }
+            if(revision!==chatRevision||!isActive())throw effGeoError('STALE_CHAT','geo');
+            return persisted?getEffectiveGeo():{...getEffectiveGeo(),persistence:'session-only'};
+          });
+        },
+        listLandmarks, getLandmark, previewLandmark, createLandmark, updateLandmark, removeLandmark, exportLandmarks, importLandmarks,
+        landmarks: {list:listLandmarks,get:getLandmark,preview:previewLandmark,create:createLandmark,update:updateLandmark,remove:removeLandmark,exportJSON:exportLandmarks,importJSON:importLandmarks},
         getCurrentView: () => STATE.lastSnapshot?.environment || null,
         getRegionDetailView(regionId, subRegionId, snapOverride = STATE.lastSnapshot) {
           const row = snapOverride?.regions?.[regionId];
@@ -10506,7 +11067,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           if (!snapshot) return null;
           const currentRegion = snapshot.regions[opts.regionId] || snapshot.currentRegion;
           const currentSubRegion = currentRegion.subRegions?.find(row => row.id === opts.subRegionId);
-          if (id === 'weather') return evaluateEntryRadar(STATE.catalog.byName[itemId], { ...snapshot, currentRegion });
+          if (id === 'weather') return evaluateEntryRadar(STATE.catalog.byName[itemId], { ...snapshot, currentRegion }, opts);
           if (id === 'creature') {
             const entry = STATE.creature.entries.find(row => row.codexId === itemId);
             const useOverride = opts.regionId || opts.subRegionId;
@@ -10543,18 +11104,135 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     });
   }
 
+  function ingestGeoRows(raw) {
+    syncManifests(raw.filter(row=>!loreGeoMetadataOnly(row)),{bridgeResult:STATE.bridgeResult});
+    STATE.catalog=domains.getCatalog('weather');
+    STATE.creature.entries=domains.getCatalog('creature').all;
+  }
+  let runtimeLandmarkCache;
+  function listLandmarks({maxMsgId=journalFloor()}={}) {
+    if(!Number.isSafeInteger(maxMsgId)||maxMsgId< -1)throw effGeoError('NO_FLOOR','maxMsgId');
+    return getActiveCustomLandmarks(chatVars,maxMsgId);
+  }
+  // The implicit location resolver should not query variables or rebuild polygons in helper hot paths.
+  setGeoLandmarkProvider(()=>isActive()?runtimeLandmarkCache??[]:[]);
+  function getLandmark(id,opts){return listLandmarks(opts).find(row=>row.id===id)||null;}
+  function cleanBoundLandmark(draft,prior){
+    const clean=effGeoCleanLandmark(draft), bound=effGeoLandmarkBinding(clean);
+    if(bound.bindingStatus==='unresolved'){
+      if(prior?.geoMode==='manual'&&prior.subRegionId===clean.subRegionId&&prior.regionId===clean.regionId)return clean;
+      throw effGeoError('INVALID_BINDING','subRegionId');
+    }
+    if(clean.geoMode==='manual'&&bound.bindingStatus==='valid'&&clean.regionId!=null&&clean.regionId!==bound.regionId)throw effGeoError('INVALID_BINDING','regionId');
+    return {...clean,regionId:bound.regionId,subRegionId:bound.subRegionId};
+  }
+  function previewLandmark(draft){
+    const clean=cleanBoundLandmark(draft), point=effGeoLandmarkBinding(clean);
+    const region=REGION_BY_ID[point.regionId],subRegion=SUBREGION_BY_ID[point.subRegionId];
+    const locationText=`${region.shortName}·${clean.name}`;
+    const loc=resolveLocation(locationText,{customLandmarks:[{...point,id:'lm_0'}]});
+    const site=resolveSafetySite({...loc,regionId:region.id,subRegionId:subRegion.id,explicitSubRegionId:subRegion.id,landmark:{...point,id:'lm_0'}});
+    const {baseEquilibrium,equilibrium,gateMode,maxSize}=site;
+    return {regionId:region.id,subRegionId:subRegion.id,bindingStatus:point.bindingStatus,baseEquilibrium,equilibrium,gateMode,maxSize,locationText};
+  }
+  function validateLandmarkNames(items){
+    if(items.length>64)throw effGeoError('LIMIT','64 landmarks');
+    const seen=new Set();
+    for(const row of items)for(const n of [row.name,...row.aliases].map(effGeoName)){
+      if(seen.has(n))throw effGeoError('NAME_CONFLICT',n);seen.add(n);
+    }
+  }
+  function allocateLandmark(record,row,floor){
+    if(floor<0&&!row.pinnedPermanent)throw effGeoError('NO_FLOOR','create');
+    if(record.seq>=Number.MAX_SAFE_INTEGER)throw effGeoError('LIMIT','landmark sequence');
+    return {...row,id:`lm_${++record.seq}`,createdAtMsgId:row.pinnedPermanent?0:floor};
+  }
+  function mutateLandmarks(change){
+    const revision=chatRevision,floor=journalFloor();
+    return enqueueTurn(async()=>{
+      const check=()=>{if(revision!==chatRevision||floor!==journalFloor()||!isActive())throw effGeoError('STALE_CHAT','landmarks');};
+      check();
+      if(firstInvalidFloor!=null)await runSyncLatest(false,{skipCodex:true});
+      check();
+      let changed=false, result;
+      try{result=chatVars.run(()=>{
+        const record=effGeoLandmarkRecord(varsNow()[CUSTOM_LANDMARK_KEY]), before=effGeoCanonical(record);
+        const value=change(record,floor);
+        if(before!==effGeoCanonical(record)){
+          validateLandmarkNames(record.items);
+          h.insertOrAssignVariables({[CUSTOM_LANDMARK_KEY]:record},{type:'chat'});
+          changed=true;
+        }
+        return value;
+      });}catch(error){if(error.code)throw error;throw effGeoError('WRITE_FAILED',error.message);}
+      if(changed){
+        try{await runSyncLatest(false,{skipCodex:true});}
+        catch(error){
+          // The landmark commit already succeeded. Retain it and report the refresh failure separately.
+          if(revision!==chatRevision||!isActive())throw effGeoError('STALE_CHAT','landmarks');
+          runtimeLandmarkCache=listLandmarks();lastLandmarkSignature=effGeoCanonical(runtimeLandmarkCache);
+          publishApi(['landmarks']);
+          console.warn('[AstariaWeather] landmark refresh failed',error);
+        }
+        check();
+      }
+      return result;
+    });
+  }
+  function createLandmark(draft){return mutateLandmarks((record,floor)=>{
+    const row=allocateLandmark(record,cleanBoundLandmark(draft),floor);record.items.push(row);return effGeoLandmarkBinding(row);
+  });}
+  function updateLandmark(id,partial){return mutateLandmarks((record,floor)=>{
+    const i=record.items.findIndex(r=>r.id===id);if(i<0)throw effGeoError('NOT_FOUND',id);
+    const old=record.items[i],clean=cleanBoundLandmark({...old,...partial},old);
+    if(old.pinnedPermanent&&!clean.pinnedPermanent&&floor<0)throw effGeoError('NO_FLOOR','update');
+    const row={...clean,id:old.id,createdAtMsgId:clean.pinnedPermanent?0:old.pinnedPermanent?floor:old.createdAtMsgId};
+    record.items[i]=row;return effGeoLandmarkBinding(row);
+  });}
+  function removeLandmark(id){return mutateLandmarks(record=>{const i=record.items.findIndex(r=>r.id===id);if(i<0)return false;record.items.splice(i,1);return true;});}
+  function exportLandmarks(){const record=effGeoLandmarkRecord(varsNow()[CUSTOM_LANDMARK_KEY]);return JSON.stringify({...record,items:record.items.filter(r=>r.pinnedPermanent||r.createdAtMsgId<=journalFloor())},null,2);}
+  function importLandmarks(json,{mode='merge'}={}){
+    return mutateLandmarks((record,floor)=>{
+      let data;try{data=JSON.parse(json);}catch{throw effGeoError('BAD_LANDMARK','import JSON');}
+      if(!['merge','replace'].includes(mode)||data?.schema!=='astaria.landmarks.v1'||!Array.isArray(data.items))throw effGeoError('BAD_LANDMARK','import schema');
+      const incoming=data.items.map(r=>cleanBoundLandmark(r));validateLandmarkNames(incoming);
+      let added=0,updated=0,skipped=0;
+      const original=record.items,replacement=mode==='replace'?[]:[...original];
+      for(const item of incoming){
+        const old=original.find(r=>effGeoName(r.name)===effGeoName(item.name));
+        if(old&&effGeoCanonical(cleanBoundLandmark(old,old))===effGeoCanonical(item)){skipped++;if(mode==='replace')replacement.push(old);continue;}
+        if(old&&mode==='merge')throw effGeoError('NAME_CONFLICT',item.name);
+        if(old){
+          if(old.pinnedPermanent&&!item.pinnedPermanent&&floor<0)throw effGeoError('NO_FLOOR','import');
+          replacement.push({...item,id:old.id,createdAtMsgId:item.pinnedPermanent?0:old.pinnedPermanent?floor:old.createdAtMsgId});updated++;
+        }else{replacement.push(allocateLandmark(record,item,floor));added++;}
+      }
+      record.items=replacement;return {added,updated,skipped,total:replacement.length};
+    });
+  }
   async function refreshCatalog(force) {
     const now = Date.now();
     if (!force && STATE.lastScanAt && now - STATE.lastScanAt < 8000) return STATE.catalog;
+    const revision=chatRevision;
     try {
-      let creatureEntries = [];
-      STATE.catalog = await scanActiveWorldbooks(h, { onScanReport: reportWorldbooks, bridgeResult: STATE.bridgeResult }, (rawEntries, scanOpts) => {
-        syncManifests(rawEntries, { bridgeResult: scanOpts.bridgeResult });
-        creatureEntries = domains.getCatalog('creature').all;
-        return domains.getCatalog('weather');
+      const catalog=await scanActiveWorldbooks(h,{onScanReport:details=>{
+        if(isActive()&&revision===chatRevision)reportWorldbooks?.({...details,geoWarnings});
+      },bridgeResult:STATE.bridgeResult},(rawEntries,{books})=>{
+        if(!isActive()||revision!==chatRevision)return STATE.catalog;
+        const bookRows=new Map(books.map(book=>[book.name,book.status==='read'?[]:(geoBooks.get(book.name)||[])]));
+        for(const row of rawEntries)bookRows.get(row._world)?.push(row);
+        const rows=[...bookRows.values()].flat();
+        const {patches,warnings}=extractGeoPatchesFromLorebooks(rows),before=getGeoRevision();
+        try{applyEffectiveGeoPatches(patches,localGeo);geoSources=patches;geoWarnings=[...warnings,...getEffectiveGeo().warnings];}
+        catch(error){geoWarnings=[...warnings,{code:error.code,source:'effective',path:error.path}];}
+        if(before!==getGeoRevision())pendingGeo=true;
+        geoBooks=bookRows;lastGeoRows=rows;
+        ingestGeoRows(rows);
+        return STATE.catalog;
       });
-      STATE.creature.entries = creatureEntries;
-      STATE.lastScanAt = now;
+      if(!isActive()||revision!==chatRevision)return STATE.lastSnapshot;
+      STATE.catalog=catalog;
+      STATE.lastScanAt=now;
     } catch (e) { /* keep previous */ }
     return STATE.catalog;
   }
@@ -10582,6 +11260,8 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
       seed,
       ...timing,
       worldLocation,
+      customLandmarks: saved ? (saved.location?.landmark&&SUBREGION_BY_ID[saved.location.subRegionId]?[{...saved.location.landmark,regionId:saved.location.regionId,subRegionId:saved.location.subRegionId,aliases:[worldLocation]}]:[]) :
+        listLandmarks({maxMsgId:Number.isSafeInteger(msgId)?msgId:journalFloor()}),
       extension: environmentExtensions,
       statData,
       loreCatalog: STATE.catalog,
@@ -10657,7 +11337,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     const skipCodex = Boolean(syncOpts?.skipCodex);
     const revision = chatRevision;
     try {
-      await refreshCatalog(Boolean(forceCatalog));
+      if(!syncOpts?.skipGeoScan)await refreshCatalog(Boolean(forceCatalog));
       if (!isActive() || revision !== chatRevision) return STATE.lastSnapshot;
       let nextPhenology;
       let glow;
@@ -10672,6 +11352,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           // Ordinary refreshes on the same floor are not a regeneration.
           const stamp = message && { id: msgId, hash: hashStr(JSON.stringify([message.swipe_id, message.is_user, message.role, message.message ?? message.mes])) };
           if (stamp && STATE.creatureFloorStamp?.id === msgId && STATE.creatureFloorStamp.hash !== stamp.hash) invalidateCreatureFloor(msgId);
+          if (Number.isSafeInteger(msgId)&&Number.isSafeInteger(STATE.creatureFloorStamp?.id)&&msgId<STATE.creatureFloorStamp.id)invalidateCreatureFloor(msgId+1);
           if (firstInvalidFloor != null) {
             const vars = h.getVariables({ type: 'chat' });
             if (!Array.isArray(vars[CREATURE_JOURNAL_KEY])) {
@@ -10769,7 +11450,12 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         await refreshCatalog(true);
         if (!isActive() || revision !== chatRevision) return STATE.lastSnapshot;
       }
-      publishApi(['snapshot', 'catalog', 'pool', 'codex', 'memo', 'tokenBudget']);
+      runtimeLandmarkCache=listLandmarks();
+      const lmSignature=effGeoCanonical(runtimeLandmarkCache);
+      const topics=['snapshot','catalog','pool','codex','memo','tokenBudget'];
+      if(pendingGeo){topics.push('geo');pendingGeo=false;}
+      if(lastLandmarkSignature!==lmSignature){topics.push('landmarks');lastLandmarkSignature=lmSignature;}
+      publishApi(topics);
       if (glow !== undefined) {
         if (STATE.memoBookCtrl) STATE.memoBookCtrl.setPurpleGlow(glow);
         else STATE.pendingPurpleGlow = glow;
@@ -11030,7 +11716,15 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
 
   return { astariaApi, publishApi, computeForMessage, journalFloor, syncLatest, invalidateCreatureFloor, changeCreatureJournal,
     operations,
-    changeChat() { chatRevision++; firstInvalidFloor = null; clearShareOnSync = false; },
+    changeChat() {
+      chatRevision++;firstInvalidFloor=null;clearShareOnSync=false;
+      geoSources=[];geoBooks.clear();lastGeoRows=[];geoWarnings=[];lastLandmarkSignature='[]';runtimeLandmarkCache=undefined;
+      const before=getGeoRevision();applyEffectiveGeoPatches([],localGeo);pendingGeo=before!==getGeoRevision();
+      STATE.lastScanAt=0;STATE.lastSnapshot=null;STATE.creatureFloorStamp=null;ingestGeoRows([]);
+      const topics=pendingGeo?['geo','landmarks','snapshot','catalog']:['landmarks','snapshot','catalog'];
+      pendingGeo=false;publishApi(topics);
+    },
+    releaseGeo(){chatRevision++;geoBooks.clear();geoSources=[];lastGeoRows=[];setGeoLandmarkProvider(null);applyEffectiveGeoPatches([]);},
     clearShareNextSync() { clearShareOnSync = true; } };
 }
 
@@ -11114,6 +11808,9 @@ function createInitialUiState(defaultBracket) {
     subRegHighlightOn: false, activeHighlightSubId: '', activeHighlightRegionAll: false, continentalMeshOn: false,
     lassoOpen: false, lassoMode: false, lassoPanMode: false, lassoSpaceHeld: false, geoAuditMode: false,
     lassoHitLayer: null, lassoDock: null, lassoWidth: 376, lassoHeight: 520, lassoPos: null,
+    landmarkDisplayMode: 'always', landmarkPlacementActive: false, landmarkPopOpen: false, landmarkBookMode: false,
+    landmarkEditingId: '', landmarkDraggingId: '', activeLandmarksCount: 0,
+    customPinsHost: null, landmarkPop: null, landmarkBanner: null, landmarkWidth: 348, landmarkHeight: 490, landmarkPos: null,
     placeNamesById: {}, k: 0, ox: 0, oy: 0, estimated: false, estSize: null, msgId: null,
     snapshot: null, selectedRegionId: null, forecastMode: false, settingsOpen: false, modulesOpen: false,
     subRegOpen: false, subRegRegionId: '', detailSubRegionMap: {}, toolbarCollapsed: true,
@@ -11177,6 +11874,14 @@ function loadUiPrefs(host, UI, helpers) {
     if (o.lassoPos && typeof o.lassoPos === 'object' && Number.isFinite(Number(o.lassoPos.left)) && Number.isFinite(Number(o.lassoPos.top))) {
       UI.lassoPos = { left: Math.round(Number(o.lassoPos.left)), top: Math.round(Number(o.lassoPos.top)) };
     }
+    if (o.landmarkDisplayMode === 'always' || o.landmarkDisplayMode === 'near' || o.landmarkDisplayMode === 'hidden') {
+      UI.landmarkDisplayMode = o.landmarkDisplayMode;
+    }
+    if (Number.isFinite(o.landmarkWidth)) UI.landmarkWidth = Math.max(280, Math.min(560, Math.round(o.landmarkWidth)));
+    if (Number.isFinite(o.landmarkHeight)) UI.landmarkHeight = Math.max(300, Math.min(720, Math.round(o.landmarkHeight)));
+    if (o.landmarkPos && typeof o.landmarkPos === 'object' && Number.isFinite(Number(o.landmarkPos.left)) && Number.isFinite(Number(o.landmarkPos.top))) {
+      UI.landmarkPos = { left: Math.round(Number(o.landmarkPos.left)), top: Math.round(Number(o.landmarkPos.top)) };
+    }
     if (Number.isFinite(o.fontScale)) UI.fontScale = Math.max(0.85, Math.min(1.25, o.fontScale));
     if (Number.isFinite(o.badgeScale)) UI.badgeScale = Math.max(0.65, Math.min(1.30, Number(o.badgeScale.toFixed(2))));
     if (['serif', 'scroll', 'glass', 'clean'].includes(o.badgeTheme)) UI.badgeTheme = o.badgeTheme;
@@ -11222,6 +11927,7 @@ function saveUiPrefs(host, UI) {
       textFloatFontSize: UI.textFloatFontSize, realismMode: UI.realismMode, weatherBracket: UI.weatherBracket,
       memoWidthPct: UI.memoWidthPct, memoHeightPct: UI.memoHeightPct, covenantSigned: UI.covenantSigned,
       lassoWidth: UI.lassoWidth, lassoHeight: UI.lassoHeight, lassoPos: UI.lassoPos || null,
+      landmarkDisplayMode: UI.landmarkDisplayMode || 'always', landmarkWidth: UI.landmarkWidth, landmarkHeight: UI.landmarkHeight, landmarkPos: UI.landmarkPos || null,
       windowScales: UI.windowScales, hudLayout: UI.hudPos
     }));
   } catch (e) { /* ignore */ }
@@ -11736,10 +12442,21 @@ function resolveLiveMapTransform(host, UI, imgW = 4864, imgH = 2774, onViewportS
   for (const v of viewerCandidates) {
     if (!v || !v.viewport) continue;
     try {
-      if (typeof onViewportSync === 'function' && !v._awViewportHooked && typeof v.addHandler === 'function') {
-        v._awViewportHooked = true;
-        v.addHandler('animation', onViewportSync);
-        v.addHandler('update-viewport', onViewportSync);
+      if (typeof onViewportSync === 'function' && typeof v.addHandler === 'function') {
+        if (v._awViewportHandler !== onViewportSync) {
+          if (v._awViewportHandler && typeof v.removeHandler === 'function') {
+            try {
+              v.removeHandler('animation', v._awViewportHandler);
+              v.removeHandler('update-viewport', v._awViewportHandler);
+            } catch (e) { /* ignore */ }
+          }
+          v._awViewportHandler = onViewportSync;
+          v._awViewportHooked = true;
+          v.addHandler('animation', onViewportSync);
+          v.addHandler('update-viewport', onViewportSync);
+        }
+        UI._hookedOsdViewer = v;
+        UI._hookedOsdHandler = onViewportSync;
       }
       let p0 = null, p1 = null;
       if (typeof v.viewport.imageToViewerElementCoordinates === 'function') {
@@ -11804,6 +12521,26 @@ function resolveLiveMapTransform(host, UI, imgW = 4864, imgH = 2774, onViewportS
     return true;
   }
   return false;
+}
+
+function releaseLiveMapTransformHook(UI) {
+  if (!UI) return;
+  const v = UI._hookedOsdViewer || UI.osdViewer || (UI.canvas && (UI.canvas._osdViewer || UI.canvas.viewer));
+  const fn = UI._hookedOsdHandler || (v && v._awViewportHandler);
+  if (v && fn) {
+    if (typeof v.removeHandler === 'function') {
+      try {
+        v.removeHandler('animation', fn);
+        v.removeHandler('update-viewport', fn);
+      } catch (e) { /* ignore */ }
+    }
+    if (v._awViewportHandler === fn) {
+      v._awViewportHandler = null;
+      v._awViewportHooked = false;
+    }
+  }
+  UI._hookedOsdViewer = null;
+  UI._hookedOsdHandler = null;
 }
 
 function normToCanvasPx(UI, nx, ny, imgW = 4864, imgH = 2774) {
@@ -13013,6 +13750,84 @@ function getAwMapHudCss() {
       }
       .aw-geo-envelope { transition: fill-opacity 0.18s ease; }
       .aw-geo-pin-halo { filter: drop-shadow(0 0 4px rgba(245, 158, 11, 0.45)); }
+      .aw-custom-pins-layer {
+        position: absolute; inset: 0; left: 0; top: 0; width: 100%; height: 100%;
+        z-index: 8815; pointer-events: none; overflow: visible;
+      }
+      .aw-custom-pins-layer.is-lasso-passthrough {
+        opacity: 0.45 !important; pointer-events: none !important;
+      }
+      .aw-custom-pins-layer.is-lasso-passthrough .aw-custom-pin {
+        pointer-events: none !important;
+      }
+      .aw-custom-pin {
+        position: absolute; left: 0; top: 0; width: 22px; height: 26px;
+        margin-left: -11px; margin-top: -26px; padding: 0; border: none;
+        background: transparent; pointer-events: auto; cursor: pointer;
+        display: inline-flex; flex-direction: column; align-items: center; justify-content: flex-end;
+        user-select: none; will-change: transform;
+      }
+      .aw-custom-pin-anchor {
+        display: inline-flex; flex-direction: column; align-items: center;
+      }
+      .aw-custom-pin-head {
+        width: 20px; height: 20px; border-radius: 50%;
+        display: inline-flex; align-items: center; justify-content: center;
+        font-size: 11px; line-height: 1;
+        background: rgba(252, 246, 232, 0.92);
+        border: 1.6px solid #9a6b32;
+        box-shadow: 0 2px 6px rgba(30, 20, 10, 0.36);
+        color: #3d2a16;
+      }
+      .aw-custom-pin-tip {
+        width: 0; height: 0;
+        border-left: 4px solid transparent;
+        border-right: 4px solid transparent;
+        border-top: 6px solid #9a6b32;
+        margin-top: -1px;
+      }
+      .aw-custom-pin.is-active .aw-custom-pin-head,
+      .aw-custom-pin.is-flash .aw-custom-pin-head,
+      .aw-custom-pin.is-here .aw-custom-pin-head {
+        border-color: #d97706;
+        box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.38), 0 3px 8px rgba(30, 20, 10, 0.45);
+      }
+      .aw-custom-pin.is-unresolved .aw-custom-pin-head {
+        border-color: #dc2626;
+        background: rgba(254, 242, 242, 0.95);
+      }
+      .aw-custom-pin-label {
+        position: absolute; bottom: 28px; left: 50%; transform: translateX(-50%);
+        white-space: nowrap; pointer-events: none;
+        padding: 2px 7px; border-radius: 6px; font-size: 10px; line-height: 1.3;
+        background: rgba(43, 32, 21, 0.92); color: #fffaf0;
+        border: 1px solid rgba(217, 158, 75, 0.55);
+        display: none; flex-direction: column; align-items: center;
+        z-index: 2;
+      }
+      .aw-custom-pin-label small { font-size: 9px; opacity: 0.84; }
+      .aw-custom-pin:hover .aw-custom-pin-label,
+      .aw-custom-pin:focus-visible .aw-custom-pin-label,
+      .aw-custom-pin.is-active .aw-custom-pin-label,
+      .aw-custom-pin.is-flash .aw-custom-pin-label {
+        display: inline-flex;
+      }
+      .aw-landmark-banner {
+        background: rgba(43, 32, 21, 0.92); color: #fffaf0;
+        border: 1px solid rgba(245, 158, 11, 0.65);
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+      }
+      .aw-landmark-pop {
+        --aw-window-width: 348px;
+        --aw-window-height: 490px;
+        z-index: 8933;
+        padding: 0;
+        overflow: hidden;
+        flex-direction: column;
+      }
+      #__aw_reload_notice__ {
+        top: 56px !important;
+      }
       @media (max-width: 720px) {
         #__aw_toolbar__ { top: 8px; right: 8px; gap: 4px; max-width: calc(100% - 20px); }
         #__aw_toolbar__ .aw-btn { padding: 3px 8px; font-size: 10.5px; }
@@ -15844,8 +16659,243 @@ function createTokenStatsHelper(ctx) {
 }
 
 // ---- ui/units/schemaFormUnit.js ----
+// Offline Pinyin Syllable Index (derived from CC-CEDICT / Unihan public-domain / MIT pinyin readings).
+// Zero network/CDN/npm dependencies; covers Astaria baseline, 53-subregion DLC patches, and common Chinese characters.
+const SF_POLYPHONE_PHRASES = Object.freeze([
+  ['白港', 'bai gang'],
+  ['王庭', 'wang ting'],
+  ['行省', 'xing sheng'],
+  ['重镇', 'zhong zhen'],
+  ['长城', 'chang cheng'],
+  ['朝歌', 'zhao ge'],
+  ['调律', 'tiao lv'],
+  ['秘境', 'mi jing'],
+  ['都城', 'du cheng'],
+  ['帝都', 'di du'],
+  ['藏书', 'cang shu'],
+  ['乐土', 'le tu'],
+  ['堡垒', 'bao lei'],
+  ['高原', 'gao yuan'],
+  ['海湾', 'hai wan'],
+  ['海峡', 'hai xia'],
+  ['瀑布', 'pu bu'],
+  ['修道院', 'xiu dao yuan']
+]);
+
+const SF_PINYIN_BY_SYLLABLE = Object.freeze({
+  a: '阿啊', ai: '艾隘埃矮哀爱碍', an: '岸暗安鞍庵按案', ang: '昂盎', ao: '奥傲凹敖熬澳',
+  ba: '巴坝拔霸八疤跋吧罢', bai: '白拜百柏败摆', ban: '半板般斑搬伴拌坂', bang: '邦傍帮绑榜', bao: '暴堡抱薄瀑包宝保报豹',
+  bei: '北背碑悲杯贝备倍辈', ben: '本奔笨', beng: '崩绷蹦', bi: '比碧庇壁必彼笔币闭弊秘', bian: '边遍变编辨辩便',
+  biao: '表标彪飙', bie: '别憋', bin: '滨宾濒彬', bing: '并冰兵柄饼病', bo: '泊波伯驳薄博勃玻璃',
+  bu: '部布步补捕不堡埔', ca: '擦', cai: '采彩材才财裁猜', can: '残参餐灿惨', cang: '苍藏舱沧仓',
+  cao: '草槽操嘈糙', ce: '侧测策册', cen: '岑参', ceng: '层曾蹭', cha: '差叉查茶察岔刹沙',
+  chai: '柴豺拆', chan: '缠产铲阐颤潺禅', chang: '常长场敞昌倡唱偿畅', chao: '潮朝巢超吵炒嘲', che: '车彻撤澈掣',
+  chen: '沉辰尘晨臣陈趁衬', cheng: '城澄乘呈程承诚称撑成秤', chi: '驰炽池迟持尺赤齿斥翅', chong: '冲重虫崇宠充', chou: '臭愁稠筹酬丑',
+  chu: '初处除厨础储楚触畜出', chuan: '穿船传川喘串', chuang: '创窗床闯疮', chui: '垂吹炊锤槌', chun: '春纯醇唇蠢',
+  chuo: '绰戳', ci: '此刺次词祠慈磁赐', cong: '葱丛从匆聪囱', cou: '凑', cu: '粗促簇猝醋',
+  cuan: '窜攒篡', cui: '翠脆催摧淬粹', cun: '村存寸忖', cuo: '错措挫搓撮', da: '大达答打搭塔',
+  dai: '带待代袋歹逮戴殆', dan: '旦单担胆淡弹蛋诞丹耽', dang: '当挡党荡档', dao: '道倒岛刀导到祷盗稻', de: '的得德底地',
+  deng: '灯登等瞪凳邓', di: '地低帝第底抵邸滴敌迪堤蒂', dian: '巅殿点店电垫淀奠颠典', diao: '雕吊钓调掉鸟', die: '叠蝶跌谍喋',
+  ding: '顶定钉鼎订盯锭', diu: '丢', dong: '东动冬洞冻栋懂', dou: '都斗陡豆逗兜抖', du: '毒渡都独读堵赌度肚镀',
+  duan: '段断端短锻缎', dui: '对队堆兑敦', dun: '盾顿蹲墩囤钝', duo: '多夺朵躲舵堕跺度', e: '峨恶厄扼鳄俄鹅饿额',
+  en: '恩摁', er: '儿尔耳二饵迩', fa: '法发伐罚阀乏筏', fan: '帆繁凡烦反返犯泛范番翻', fang: '坊方舟房防妨仿访放',
+  fei: '废沸飞非菲肥匪吠肺费', fen: '分氛纷坟焚粉份奋愤粪', feng: '风丰峰封枫疯锋蜂逢缝凤奉', fo: '佛', fou: '否缶',
+  fu: '浮腹腐伏扶芙服俘福抚斧俯辅釜腐父付负附赴复副富赋覆幅肤敷', ga: '嘎噶', gai: '改概钙盖溉丐', gan: '干甘杆肝柑竿秆赶敢感赣',
+  gang: '港岗刚纲缸钢冈扛', gao: '高膏羔糕搞稿告诰', ge: '歌隔戈割搁阁格葛蛤个各铬', gei: '给', gen: '根跟亘艮',
+  geng: '更耕庚羹埂耿梗', gong: '工公宫弓功攻供恭拱共贡', gou: '沟钩狗苟构购垢够', gu: '古谷骨孤姑辜箍鹘鼓固故顾雇贾',
+  gua: '刮瓜剐寡挂褂', guai: '乖拐怪', guan: '关官冠观管馆贯惯灌罐', guang: '光广逛恍', gui: '归鬼瑰规硅轨诡癸桂柜贵跪龟',
+  gun: '滚棍辊', guo: '过果国锅郭裹聒', ha: '哈蛤虾', hai: '海骸亥骇害氦还', han: '寒罕汗旱喊汉瀚酣憨含函涵韩',
+  hang: '航行杭肮巷夯', hao: '浩号毫豪嚎壕好郝耗昊', he: '河和合何核禾盒荷涸褐赫鹤贺壑', hei: '黑嘿', hen: '痕很狠恨',
+  heng: '恒横衡哼亨', hong: '红洪虹鸿宏弘哄烘轰', hou: '后候喉猴吼厚侯', hu: '湖呼狐弧胡壶斛糊蝴虎唬互户护沪忽惚瑚',
+  hua: '化花划华哗滑猾画话桦', huai: '怀徊淮槐坏', huan: '桓环还缓幻宦唤换涣患焕欢', huang: '荒皇黄凰惶煌蝗磺簧恍晃谎幌',
+  hui: '灰辉汇会回徊毁悔晦慧惠绘徽恢挥晖秽', hun: '昏浑魂混婚荤', huo: '火活或货获祸惑霍豁伙',
+  ji: '极集季霁寂姬脊迹激及吉级即急疾棘籍几己挤脊计记纪伎技际剂季既济继寂寄祭蓟冀籍机肌鸡奇祈齐旗骑起岂启契砌器',
+  jia: '嘉甲加夹佳迦枷家笳荚颊贾钾价驾架假嫁稼挟', jian: '间尖坚兼监笺缄煎拣俭柬茧捡减剪检睑碱简见件建饯剑荐贱涧舰渐溅鉴键箭浅',
+  jiang: '疆降将江姜浆僵疆讲奖桨匠酱强', jiao: '交接较角脚礁焦蕉椒胶教酵骄娇浇搅铰矫侥狡饺绞叫轿较酵觉嚼徼',
+  jie: '接界结街阶节劫杰洁捷竭姐解介戒芥届界疥诫借藉', jin: '金近紧浸烬津襟仅谨锦尽劲进晋浸禁靳筋巾今斤',
+  jing: '境镜京净晶鲸荆惊旌精兢井颈景警径痉竞竟敬靖静境镜像径茎', jiong: '迥炯窘', jiu: '酒旧久九灸玖韭救就舅咎揪',
+  ju: '聚巨据踞居驹菊局矩举沮咀句巨拒具炬俱剧惧据距锯飓橘', juan: '卷捐鹃娟倦眷绢圈', jue: '绝觉决诀抉角脚嚼掘崛倔爵攫',
+  jun: '军君均钧菌俊峻浚骏郡', ka: '卡喀咖咔', kai: '开揩凯慨楷铠', kan: '坎看刊勘堪砍槛瞰', kang: '康慷糠扛抗亢炕',
+  kao: '烤考拷靠铐', ke: '克客可坷苛柯科棵颗磕壳咳渴课恪刻氪', ken: '垦肯啃恳', keng: '坑吭铿', kong: '空孔恐控穹',
+  kou: '口扣寇抠叩', ku: '酷枯哭窟苦库裤喾', kua: '夸垮挎跨胯', kuai: '块快侩脍筷', kuan: '宽款髋',
+  kuang: '矿旷狂匡筐眶况框诳邝', kui: '亏岿盔窥奎葵魁傀馈愧溃匮', kun: '昆坤捆困鲲', kuo: '阔扩括廓',
+  la: '喇拉啦邋旯腊蜡辣落', lai: '莱籁来莱徕赖濑癞', lan: '蓝澜兰拦栏婪岚览揽缆榄懒烂滥', lang: '朗浪狼廊榔琅榔锒阆',
+  lao: '老劳牢涝烙酪姥唠落', le: '勒乐肋了仂', lei: '雷垒泪类累擂蕾儡肋', leng: '冷棱愣塄',
+  li: '里力历立丽利励砾例隶俐莉栗狸离梨犁厘黎篱礼李里理鲤力历厉立吏丽利励沥例隶俐俪栎郦璃离粒笠',
+  lian: '连链联怜帘莲涟脸上炼练恋敛脸廉镰', liang: '凉两亮良梁粮粱辆量晾谅踉', liao: '辽瞭撩僚嘹寥潦了料理廖镣',
+  lie: '冽列劣烈猎裂咧', lin: '临林邻琳淋霖鳞麟凛廪懔吝赁蔺', ling: '岭陵灵凌铃陵聆菱零龄领岭令另伶泠翎',
+  liu: '流鎏琉留刘瘤柳六陆溜碌', long: '龙笼聋隆窿拢垄弄', lou: '楼娄搂篓陋漏露骷',
+  lu: '卢鲁陆鹿路露炉庐芦颅轳卢卤虏掳鲁陆录赂鹿禄碌路戮璐鹭绿', lv: '律绿旅履屡缕侣虑滤驴吕铝榈',
+  luan: '乱峦孪挛鸾卵', lue: '略掠', lun: '伦轮沦仑论囵', luo: '落罗络洛骆逻锣箩骡螺裸荦',
+  ma: '马吗麻玛码蚂骂抹摩', mai: '麦脉埋买迈卖劢', man: '漫满蔓馒瞒蛮曼慢漫谩鳗', mang: '茫忙盲氓莽蟒芒',
+  mao: '贸毛矛茅锚卯铆茂冒贸帽貌猫髦', me: '么麽', mei: '梅枚媒煤霉每美镁妹昧媚眉嵋没', men: '门闷们扪焖',
+  meng: '梦蒙盟檬朦猛锰孟懵氓', mi: '迷密弥秘米靡谜醚糜迷祢觅秘密幂蜜谧', mian: '冕面眠绵棉免勉娩冕缅腼',
+  miao: '苗描瞄秒渺藐妙庙缪', mie: '灭蔑篾咩', min: '民民主皿抿闽悯敏泯旻', ming: '鸣明名茗铭鸣冥命明暝',
+  miu: '谬缪', mo: '魔摩抹末沫茉陌莫寞漠磨蘑模膜摩擦墨默脉没', mou: '谋眸某牟', mu: '穆木牧幕墓暮慕睦目沐苜母牡亩姆拇',
+  na: '纳拿哪那呐娜钠捺', nai: '乃奶奈耐氖鼐', nan: '南喃难男楠腩', nang: '囊囔曩', nao: '脑恼闹挠瑙淖',
+  ne: '呢哪呐', nei: '内馁', nen: '嫩恁', neng: '能', ni: '尼泥匿妮霓拟你昵逆溺腻猊',
+  nian: '年念捻辇碾廿黏', niang: '娘酿', niao: '鸟尿袅茑', nie: '捏涅聂啮镊镍孽蘖', nin: '您',
+  ning: '凝宁拧柠狞泞佞', niu: '牛扭纽扣拗', nong: '浓农脓弄侬', nu: '怒奴努弩驽', nv: '女钕恧',
+  nuan: '暖', nue: '虐疟', nuo: '诺挪懦糯傩', o: '哦喔噢', ou: '偶欧殴鸥呕偶藕怄区',
+  pa: '爬帕怕琶趴啪葩', pai: '徘派排牌迫拍湃', pan: '盘畔潘攀盘磐判叛盼泮', pang: '旁庞膀磅螃彷滂',
+  pao: '咆抛泡炮袍跑疱', pei: '沛陪培赔裴佩配辔', pen: '盆喷湓', peng: '棚蓬鹏澎彭膨捧碰砰烹朋',
+  pi: '偏劈批披坯砒噼皮毗疲啤琵脾匹痞屁僻譬辟否', pian: '偏篇片骗翩便', piao: '漂飘瓢票朴剽缥',
+  pie: '撇瞥苤', pin: '贫频品聘拼姘', ping: '平坪凭瓶萍屏乒评苹', po: '破坡泊颇婆迫魄粕朴繁',
+  pou: '剖裒', pu: '铺瀑扑铺噗匍菩葡蒲朴圃埔浦普谱曝堡暴',
+  qi: '栖泣奇祈齐其奇歧祈祇崎骑琪琦棋旗企岂启起气讫迄弃汽泣契砌器憩期七妻凄栖戚漆欺蹊',
+  qia: '卡掐洽恰髂', qian: '前浅潜迁钎牵铅谦签愆钱钳乾潜黔浅遣谴欠芡嵌歉纤茜',
+  qiang: '强墙蔷枪腔羌戕强抢襁呛', qiao: '桥峭敲锹橇乔侨翘桥憔瞧巧俏峭窍翘撬鞘雀',
+  qie: '切且怯窃茄砌惬锲伽', qin: '侵亲钦侵衾琴秦禽勤擒寝沁钦',
+  qing: '清青轻倾卿清蜻情晴氰顷请庆磬', qiong: '穹穷琼蛩茕', qiu: '丘秋邱球求泅酋逑虬蚯',
+  qu: '区曲驱屈蛆躯趋取娶龋去趣戌渠瞿觑', quan: '圈泉全权诠泉拳痊蜷颧犬劝券醛',
+  que: '缺炔瘸却雀确鹊榷推', qun: '群裙逡麇', ran: '然燃冉染髯', rang: '壤攘嚷让禳', rao: '饶扰绕娆',
+  re: '热惹喏', ren: '人仁壬忍刃认任纫妊韧稔', reng: '扔仍', ri: '日驲',
+  rong: '融荣容溶榕熔融戎绒茸冗', rou: '柔揉肉蹂糅', ru: '如入儒濡孺茹蠕辱乳汝辱褥洳',
+  ruan: '软阮朊', rui: '瑞蕊锐芮睿蚋', run: '润闰', ruo: '若弱偌箬',
+  sa: '萨撒洒飒卅脎', sai: '赛塞腮鳃思', san: '三散伞叁霰', sang: '桑嗓丧搡颡', sao: '扫嫂骚臊埽',
+  se: '色瑟涩塞啬铯', sen: '森', seng: '僧', sha: '沙砂杀刹纱砂莎傻啥煞厦杉鲨',
+  shai: '筛晒色', shan: '山闪扇杉删珊煽衫栅山闪陕汕扇善缮擅膳赡鳝单',
+  shang: '商上伤汤尚赏晌裳熵', shao: '哨烧梢稍捎芍勺韶少邵绍哨潲鞘',
+  she: '设社舍蛇舌折奢赊赦摄慑涉射麝拾', shen: '深神身伸呻绅娠砷深神沈审婶肾甚渗慎椹参莘',
+  sheng: '生盛省升声胜笙甥圣盛剩乘牲', shi: '石时室市世始湿失师诗虱狮施湿十石时识实拾蚀食史矢使始驶屎士氏世仕市示式事侍势视试饰室恃拭是柿适逝释嗜誓噬似殖',
+  shou: '受手守首寿受狩兽售授瘦收熟', shu: '属树书枢叔淑殊梳舒疏输蔬赎孰熟暑黍署鼠蜀薯曙术戍束述树竖恕庶数漱塾熟',
+  shua: '刷耍唰', shuai: '衰摔甩帅率', shuan: '栓拴涮闩', shuang: '霜双爽孀泷',
+  shui: '水谁睡税说', shun: '顺吮瞬舜', shuo: '烁说烁朔硕数槊',
+  si: '斯死肆丝司私思斯撕嘶死巳四寺似伺祀食饲驷俟', song: '凇松嵩怂耸讼宋诵送颂',
+  sou: '搜艘擞嗽叟嗖馊薮', su: '苏肃素速宿粟塑溯诉俗酥稣夙愫', suan: '蒜算酸狻',
+  sui: '碎邃随绥髓岁祟遂碎隧穗尿', sun: '损笋孙荪隼', suo: '索锁所缩梭蓑唆琐索锁莎',
+  ta: '塔踏他它她塌塔獭挞踏榻拓沓', tai: '台泰胎苔抬台态太汰泰钛肽',
+  tan: '滩坛谈弹坦毯叹炭探贪摊瘫檀痰潭', tang: '堂汤唐糖塘膛螳倘躺淌趟烫帑',
+  tao: '涛逃桃陶萄淘讨套韬饕', te: '特忒忑铽', teng: '腾疼藤誊滕',
+  ti: '提体替梯踢啼提题蹄体屉剃涕惕替嚏醍', tian: '天田添甜填腆舔掭阗',
+  tiao: '调条迢调挑跳眺粜龆', tie: '铁帖贴餮萜', ting: '庭停听烃廷亭庭停挺艇汀莛霆',
+  tong: '同通痛铜童酮瞳统捅桶筒痛恸潼', tou: '透头投偷透露钭',
+  tu: '土图途徒涂荼屠土吐兔突秃凸钍', tuan: '团湍疃图案', tui: '推颓腿退蜕褪忒',
+  tun: '吞屯囤豚臀褪暾', tuo: '托拖脱驮陀驼鸵妥椭拓唾魄箨',
+  wa: '洼瓦挖哇蛙娃瓦袜娲', wai: '外歪崴', wan: '湾挽万完玩顽丸烷碗挽晚婉惋宛腕蔓莞',
+  wang: '王望亡网往枉妄忘旺王望惘魍', wei: '维围危威微薇为韦围违唯惟维伟伪尾纬委萎卫未位味畏胃尉谓喂慰魏蔚帷隈',
+  wen: '温文闻纹蚊温和吻紊稳问瘟阌', weng: '翁嗡瓮蓊蕹', wo: '沃窝涡蜗我沃卧握斡倭幄',
+  wu: '雾无屋巫诬钨无毋吾吴梧武五捂午舞伍侮坞戊物务误悟雾恶乌污呜巫屋恶兀机',
+  xi: '息溪西希昔析矽锡牺悉惜烯硒西吸汐希昔析膝席习袭媳檄洗玺徙喜戏系细隙夕兮吸汐栖溪嬉熹羲',
+  xia: '峡下夏虾匣狭暇辖霞下吓夏厦唬洽', xian: '现险县先仙掀纤暹闲贤弦咸涎娴衔嫌显险县现线限宪陷馅羡献腺霰鲜',
+  xiang: '香相象向乡相香厢湘箱襄骧详祥翔享响饷想向巷项象像橡降',
+  xiao: '晓啸小消宵逍萧硝销潇箫淆小晓孝肖哮效校笑啸削嚣骁',
+  xie: '胁些歇蝎协邪胁挟谐携鞋写泄泻卸屑械谢懈蟹血叶契颉',
+  xin: '信新心辛欣新薪馨芯信衅忻昕鑫', xing: '星行省兴刑行形邢醒幸杏性姓腥猩惺硎',
+  xiong: '凶兄匈汹胸雄熊芎', xiu: '修休羞朽秀袖绣臭宿嗅咻岫',
+  xu: '墟需虚嘘墟徐许诩栩叙恤畜勖绪续酗婿絮蓄煦戌蓿',
+  xuan: '漩悬轩宣喧揎玄旋悬选癣绚眩炫萱暄', xue: '雪血学穴雪血削靴薛谑噱',
+  xun: '巡寻旬巡驯询荀循训讯汛迅逊殉熏薰曛醺蕈',
+  ya: '鸦崖压呀押鸦鸭牙芽蚜崖涯衙哑雅亚讶娅氩砑',
+  yan: '岩焰炎沿盐严言岩沿炎研阎蜒颜奄衍掩眼演厌彦砚唁宴艳验谚堰焰雁燕咽烟淹焉阉延严妍芫闫阎阽',
+  yang: '洋央殃秧鸯扬羊阳杨佯疡养仰氧痒样漾徉炀恙',
+  yao: '曜要腰邀尧肴姚窑谣摇遥瑶杳咬舀药要耀钥侥夭妖幺约',
+  ye: '夜叶野业爷耶揶也冶野业叶页夜液谒腋咽哗曳晔',
+  yi: '遗宜易一伊衣医依仪夷宜怡移遗颐疑彝乙已以矣蚁倚椅义亿弋艺忆议亦屹异役抑译邑易绎诣疫益谊逸意溢毅翼臆翌翳艾尾食',
+  yin: '隐银茵阴因音姻茵荫殷吟寅淫银引饮隐印胤堙湮狺',
+  ying: '映营鹰应英莺婴瑛缨樱鹦迎盈莹萤营蝇赢颖影映硬萦滢蓥郢',
+  yo: '哟唷', yong: '涌永拥佣庸雍臃永咏泳勇涌恿蛹踊用俑壅墉慵邕',
+  you: '幽由邮犹油铀游友有酉又右幼佑诱釉优忧悠尤由猷宥祐呦',
+  yu: '域屿余浴郁雨与予于孟余妤盂鱼俞娱渔隅逾愉瑜榆虞愚舆与宇屿羽雨语玉驭芋育郁狱浴预域欲谕遇御裕愈誉豫鹬吁蔚谷熨',
+  yuan: '原远缘垣渊冤鸳元园员圆原援缘源猿辕远苑怨院愿媛瑗塬螈',
+  yue: '跃月约曰约月岳钥悦阅跃越粤刖瀹钺',
+  yun: '云陨匀云耘允陨孕运晕酝韵蕴芸昀氲恽',
+  za: '杂砸咋匝扎咱', zai: '灾在栽哉灾宰载再在崽载体', zan: '赞暂攒簪昝趱錾',
+  zang: '葬脏赃藏奘臧', zao: '燥早遭糟凿早枣蚤澡藻灶皂造噪燥躁唣',
+  ze: '泽则择泽责啧帻笮赜作侧', zei: '贼', zen: '怎谮', zeng: '增憎曾赠缯甑',
+  zha: '渣扎札轧闸铡眨栅榨乍诈炸查吒哳揸楂痄', zhai: '寨摘斋宅窄债寨侧祭择',
+  zhan: '战站占沾毡粘詹瞻斩展盏崭辗占战栈站绽湛蘸颤',
+  zhang: '瘴障张章彰漳璋樟涨掌丈仗帐杖胀账障瘴长幛嶂',
+  zhao: '照朝沼招昭找沼召兆诏照罩肇爪着棹钊',
+  zhe: '这者折哲蛰辙者锗蔗这浙着褶鹧柘',
+  zhen: '镇震阵真针侦珍诊枕疹阵振赈震镇臻桢祯箴轸榛',
+  zheng: '整正争征怔挣峥狰蒸整正证郑政症丁帧诤钲',
+  zhi: '之地直至织只支汁芝枝知织肢脂蜘蛛执侄直值职植殖止只旨址纸指趾至志制帜治炙质峙挚秩致掷痔窒智滞置雉栀祉轵贽踯',
+  zhong: '中钟重忠终钟盅衷肿种仲众重中忪螽舯踵',
+  zhou: '舟洲周州洲诌粥轴肘帚咒宙昼皱骤帚繇酎',
+  zhu: '诸珠主朱诛株珠诸猪蛛竹烛逐主拄煮嘱瞩住助注贮驻柱祝著蛀筑铸竺箸翥躅麈',
+  zhua: '爪抓挝', zhuai: '拽转', zhuan: '转专砖传转撰篆啭馔',
+  zhuang: '庄装壮状桩妆装壮状撞幢戆', zhui: '坠追椎锥坠缀赘惴骓缒',
+  zhun: '准谆屯肫窀', zhuo: '卓捉桌灼茁浊酌啄着琢缴擢浞濯镯',
+  zi: '兹子自资姿滋淄孜紫籽子字自渍恣眦姊耔笫赀趑觜鲻',
+  zong: '总踪宗综棕踪鬃总纵粽偬枞腙', zou: '走奏揍邹诹陬鲰',
+  zu: '族足租足卒族诅阻组祖蹴', zuan: '钻纂赚攥缵',
+  zui: '最罪嘴醉最蕞觜', zun: '尊遵樽鳟撙', zuo: '座做作坐座左佐作做凿撮怍胙阼'
+});
+
+const SF_CHAR_TO_PINYIN = (() => {
+  const map = new Map();
+  for (const [syl, chars] of Object.entries(SF_PINYIN_BY_SYLLABLE)) {
+    for (const ch of chars) {
+      if (!map.has(ch)) map.set(ch, [syl]);
+      else if (!map.get(ch).includes(syl)) map.get(ch).push(syl);
+    }
+  }
+  return map;
+})();
+
+const SF_TONE_FOLD_MAP = Object.freeze({
+  'ā': 'a', 'á': 'a', 'ǎ': 'a', 'à': 'a',
+  'ē': 'e', 'é': 'e', 'ě': 'e', 'è': 'e',
+  'ī': 'i', 'í': 'i', 'ǐ': 'i', 'ì': 'i',
+  'ō': 'o', 'ó': 'o', 'ǒ': 'o', 'ò': 'o',
+  'ū': 'u', 'ú': 'u', 'ǔ': 'u', 'ù': 'u',
+  'ǖ': 'v', 'ǘ': 'v', 'ǚ': 'v', 'ǜ': 'v', 'ü': 'v'
+});
+
+function sfUnit_foldQuery(raw) {
+  const s = String(raw || '').toLowerCase();
+  let out = '';
+  for (const ch of s) {
+    if (SF_TONE_FOLD_MAP[ch]) out += SF_TONE_FOLD_MAP[ch];
+    else if (!/[\s·\-_/,，、|｜()（）'"+]/.test(ch)) out += ch;
+  }
+  return out;
+}
+
+function sfUnit_buildPinyinTokens(rawText) {
+  let working = String(rawText || '');
+  if (!working) return '';
+  for (const [phrase, py] of SF_POLYPHONE_PHRASES) {
+    if (working.includes(phrase)) {
+      working += ` ${py} ${py.replace(/\s+/g, '')} ${py.split(/\s+/).map(s => s[0]).join('')}`;
+    }
+  }
+  const primaryFull = [];
+  const primaryInit = [];
+  const extraTokens = [];
+  for (const ch of String(rawText || '')) {
+    const syls = SF_CHAR_TO_PINYIN.get(ch);
+    if (syls && syls.length) {
+      primaryFull.push(syls[0]);
+      primaryInit.push(syls[0][0]);
+      if (syls.length > 1) {
+        for (let i = 1; i < syls.length; i++) {
+          extraTokens.push(syls[i]);
+        }
+      }
+    } else if (/[a-zA-Z0-9]/.test(ch)) {
+      const lc = ch.toLowerCase();
+      primaryFull.push(lc);
+      primaryInit.push(lc);
+    }
+  }
+  const fullJoined = primaryFull.join('');
+  const fullU = fullJoined.replace(/v/g, 'u');
+  const initJoined = primaryInit.join('');
+  return `${fullJoined} ${fullU} ${initJoined} ${extraTokens.join(' ')}`;
+}
+
+function sfUnit_buildOptionSearchHaystack(opt) {
+  const rawBase = `${opt.value || ''} ${opt.label || ''} ${opt.group || ''} ${opt.regionId || ''} ${opt.searchText || ''}`;
+  const py = sfUnit_buildPinyinTokens(rawBase);
+  const combined = `${rawBase.toLowerCase()} ${py}`;
+  return `${combined} ${sfUnit_foldQuery(combined)}`;
+}
+
 function sfUnit_getByPath(obj, path) {
   if (!obj || !path) return undefined;
+  if (Object.prototype.hasOwnProperty.call(obj, path)) return obj[path];
   const parts = String(path).split('.');
   let cur = obj;
   for (const p of parts) {
@@ -15857,6 +16907,10 @@ function sfUnit_getByPath(obj, path) {
 
 function sfUnit_setByPath(obj, path, value) {
   if (!obj || !path) return;
+  if (Object.prototype.hasOwnProperty.call(obj, path)) {
+    obj[path] = value;
+    return;
+  }
   const parts = String(path).split('.');
   let cur = obj;
   for (let i = 0; i < parts.length - 1; i++) {
@@ -15869,6 +16923,7 @@ function sfUnit_setByPath(obj, path, value) {
 
 function sfUnit_hasByPath(obj, path) {
   if (!obj || !path) return false;
+  if (Object.prototype.hasOwnProperty.call(obj, path)) return true;
   const parts = String(path).split('.');
   let cur = obj;
   for (const p of parts) {
@@ -15893,17 +16948,35 @@ function sfUnit_flattenLeafFields(schemaFields, out = []) {
 }
 
 function sfUnit_normOptions(options) {
-  if (!Array.isArray(options)) return [];
-  return options.map(opt => {
+  const rawList = typeof options === 'function' ? options() : options;
+  if (!Array.isArray(rawList)) return [];
+  return rawList.map(opt => {
     if (opt && typeof opt === 'object' && !Array.isArray(opt)) {
       const val = opt.value != null ? String(opt.value) : String(opt.id != null ? opt.id : '');
-      return { value: val, label: String(opt.label != null ? opt.label : val) };
+      const lbl = String(opt.label != null ? opt.label : (opt.name != null ? opt.name : val));
+      return {
+        value: val,
+        label: lbl,
+        group: opt.group != null && opt.group !== '' ? String(opt.group) : undefined,
+        regionId: opt.regionId != null && opt.regionId !== '' ? String(opt.regionId) : undefined,
+        searchText: opt.searchText != null ? String(opt.searchText) : ''
+      };
     }
     if (Array.isArray(opt)) {
-      return { value: String(opt[0] != null ? opt[0] : ''), label: String(opt[1] != null ? opt[1] : opt[0] || '') };
+      const val = String(opt[0] != null ? opt[0] : '');
+      const lbl = String(opt[1] != null ? opt[1] : opt[0] || '');
+      const regionId = opt[2] != null && opt[2] !== '' ? String(opt[2]) : undefined;
+      let group;
+      if (regionId && typeof getEffectiveGeo === 'function') {
+        try {
+          const geo = getEffectiveGeo();
+          group = geo && geo.regionById && geo.regionById[regionId] ? geo.regionById[regionId].shortName : undefined;
+        } catch (e) { /* ignore */ }
+      }
+      return { value: val, label: lbl, group, regionId, searchText: '' };
     }
     const s = String(opt != null ? opt : '');
-    return { value: s, label: s };
+    return { value: s, label: s, group: undefined, regionId: undefined, searchText: '' };
   });
 }
 
@@ -15931,12 +17004,131 @@ function sfUnit_normRangePair(val, field) {
 
 function sfUnit_setChipState(btn, isOn) {
   if (!btn) return;
-  const cls = isOn ? 'aw-chip aw-chip--on' : 'aw-chip';
+  const isWarn = (btn.classList && btn.classList.contains('aw-chip--warn'))
+    || (typeof btn.getAttribute === 'function' && btn.getAttribute('data-aw-sf-unresolved') === '1');
+  const cls = isOn
+    ? (isWarn ? 'aw-chip aw-chip--on aw-chip--warn' : 'aw-chip aw-chip--on')
+    : (isWarn ? 'aw-chip aw-chip--warn' : 'aw-chip');
   btn.className = cls;
   if (typeof btn.setAttribute === 'function') {
     btn.setAttribute('class', cls);
     btn.setAttribute('aria-pressed', isOn ? 'true' : 'false');
   }
+}
+
+function sfUnit_resolveLegacySubRegionStatus(rawIds, optById, field) {
+  let geo = (field && field.effectiveGeo) || null;
+  if (!geo && typeof getEffectiveGeo === 'function') {
+    try { geo = getEffectiveGeo(); } catch (e) { geo = null; }
+  }
+  const redirects = (geo && geo.subRegionRedirects) || {};
+  const subTerms = (geo && geo.subTerms) || {};
+  const effectiveSelected = new Set();
+  const migratedNotes = [];
+  const unresolvedItems = [];
+
+  for (const rawId of rawIds) {
+    const id = String(rawId || '').trim();
+    if (!id) continue;
+    if (optById.has(id)) {
+      effectiveSelected.add(id);
+      continue;
+    }
+    const redirectedId = redirects[id];
+    if (redirectedId && optById.has(redirectedId)) {
+      effectiveSelected.add(redirectedId);
+      const oldName = (Array.isArray(subTerms[id]) && subTerms[id][0]) || id;
+      const targetOpt = optById.get(redirectedId);
+      migratedNotes.push({
+        fromId: id,
+        fromName: oldName,
+        toId: redirectedId,
+        toLabel: targetOpt ? targetOpt.label : redirectedId
+      });
+      continue;
+    }
+    const oldName = (Array.isArray(subTerms[id]) && subTerms[id][0]) || id;
+    unresolvedItems.push({
+      id,
+      label: oldName !== id ? `${oldName} (${id})` : id
+    });
+  }
+  return { effectiveSelected, migratedNotes, unresolvedItems };
+}
+
+function sfUnit_renderMultiselectControl(field, key, label, opts, rawVal) {
+  const rawArr = sfUnit_normArray(rawVal);
+  const optById = new Map(opts.map(o => [o.value, o]));
+  const hasGroup = opts.some(o => Boolean(o.group));
+  const useEnhanced = Boolean(field.enhancedGroupSearch || hasGroup || opts.length > 16);
+
+  if (!useEnhanced) {
+    const selectedSet = new Set(rawArr);
+    const chipsHtml = opts.map(o => {
+      const active = selectedSet.has(o.value);
+      const cAttr = field.chipAttr ? ` ${field.chipAttr}="${esc(o.value)}"` : '';
+      return `<button type="button" class="aw-chip${active ? ' aw-chip--on' : ''}" data-aw-sf-chip="${esc(key)}" data-aw-sf-val="${esc(o.value)}" aria-pressed="${active ? 'true' : 'false'}"${cAttr}>${esc(o.label)}</button>`;
+    }).join('');
+    return `<div class="aw-sf-chips aw-chip-row" data-aw-sf-chips="${esc(key)}" data-aw-sf-enhanced="0">${chipsHtml}</div>`;
+  }
+
+  const { effectiveSelected, migratedNotes, unresolvedItems } = sfUnit_resolveLegacySubRegionStatus(rawArr, optById, field);
+
+  // Group options preserving encounter order
+  const groups = [];
+  const groupMap = new Map();
+  for (const o of opts) {
+    const gName = o.group || '全部';
+    if (!groupMap.has(gName)) {
+      const bucket = { name: gName, regionId: o.regionId || '', items: [] };
+      groupMap.set(gName, bucket);
+      groups.push(bucket);
+    }
+    groupMap.get(gName).items.push(o);
+  }
+
+  const migratedHtml = migratedNotes.map(m =>
+    `<span class="aw-tag-pill aw-tag-pill--warn" data-aw-sf-migrated="${esc(m.fromId)}" data-aw-sf-migrated-to="${esc(m.toId)}">⚠️ 已迁移：${esc(m.fromName)} → ${esc(m.toLabel)}</span>`
+  ).join('');
+
+  const unresolvedHtml = unresolvedItems.map(u => {
+    const cAttr = field.chipAttr ? ` ${field.chipAttr}="${esc(u.id)}"` : '';
+    return `<button type="button" class="aw-chip aw-chip--on aw-chip--warn" data-aw-sf-chip="${esc(key)}" data-aw-sf-val="${esc(u.id)}" data-aw-sf-unresolved="1" aria-pressed="true" title="该子区在当前有效地理中已移除且无承接子区；点击可从草稿移除"${cAttr}>⚠️ 已移除：${esc(u.label)} ✕</button>`;
+  }).join('');
+
+  const legacyBannerHtml = (migratedHtml || unresolvedHtml)
+    ? `<div class="aw-sf-legacy-bar aw-chip-row" data-aw-sf-legacy="${esc(key)}" style="margin-bottom:5px;padding:4px 6px;border-radius:6px;background:rgba(217,119,6,0.08);border:1px dashed rgba(217,119,6,0.38)">${migratedHtml}${unresolvedHtml}</div>`
+    : '';
+
+  const groupsHtml = groups.map(g => {
+    const selCount = g.items.filter(it => effectiveSelected.has(it.value)).length;
+    const chipsHtml = g.items.map(o => {
+      const active = effectiveSelected.has(o.value);
+      const haystack = sfUnit_buildOptionSearchHaystack(o);
+      const cAttr = field.chipAttr ? ` ${field.chipAttr}="${esc(o.value)}"` : '';
+      return `<button type="button" class="aw-chip${active ? ' aw-chip--on' : ''}" data-aw-sf-chip="${esc(key)}" data-aw-sf-val="${esc(o.value)}" data-aw-sf-group-item="${esc(g.name)}" data-aw-sf-search="${esc(haystack)}" data-aw-sf-hidden="0" aria-pressed="${active ? 'true' : 'false'}"${cAttr}>${esc(o.label)}</button>`;
+    }).join('');
+    return `<details class="aw-sf-group" data-aw-sf-group="${esc(key)}" data-aw-sf-group-name="${esc(g.name)}" open style="border:1px solid rgba(139,115,85,0.22);border-radius:6px;padding:4px 6px;margin-bottom:4px">
+      <summary class="aw-sf-group-head" style="display:flex;align-items:center;justify-content:space-between;gap:6px;cursor:pointer;font-size:11px;font-weight:700">
+        <span>${esc(g.name)} <span class="aw-note-muted" data-aw-sf-group-count="${esc(g.name)}">(${selCount}/${g.items.length})</span></span>
+        <span class="aw-chip-row" style="gap:4px">
+          <button type="button" class="aw-chip" data-aw-sf-group-all="${esc(key)}" data-aw-sf-group-target="${esc(g.name)}" title="全选本组当前可见子区">全选本组</button>
+          <button type="button" class="aw-chip" data-aw-sf-group-clear="${esc(key)}" data-aw-sf-group-target="${esc(g.name)}" title="清空本组当前可见子区">清空本组</button>
+        </span>
+      </summary>
+      <div class="aw-sf-chips aw-chip-row" style="margin-top:5px">${chipsHtml}</div>
+    </details>`;
+  }).join('');
+
+  return `<div class="aw-sf-grouped-select" data-aw-sf-chips="${esc(key)}" data-aw-sf-enhanced="1">
+    <div class="aw-sf-search-bar" style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-bottom:5px">
+      <input type="search" class="aw-dev-inp aw-sf-search-inp" data-aw-sf-search-inp="${esc(key)}" placeholder="搜索汉字 / 拼音(如 baigang、bg) / ID / 别名…" aria-label="${esc(label)}搜索过滤" aria-describedby="aw-sf-search-note-${esc(key)}" style="flex:1;min-width:150px">
+      <button type="button" class="aw-chip" data-aw-sf-search-clear="${esc(key)}">× 清空过滤</button>
+    </div>
+    <div id="aw-sf-search-note-${esc(key)}" class="aw-note-muted" data-aw-sf-search-note="${esc(key)}" aria-live="polite" style="font-size:10px;margin-bottom:4px">过滤仅改变当前视图，不会移除隐藏的已选项；组内全选/清空仅作用于当前可见项</div>
+    ${legacyBannerHtml}
+    <div class="aw-sf-groups-wrap" data-aw-sf-groups-wrap="${esc(key)}" style="max-height:220px;overflow-y:auto">${groupsHtml}</div>
+  </div>`;
 }
 
 function sfUnit_renderField(field, values) {
@@ -16100,17 +17292,12 @@ function sfUnit_renderField(field, values) {
       `<option value="${esc(o.value)}"${o.value === cur ? ' selected' : ''}>${esc(o.label)}</option>`
     ).join('');
     controlHtml = `<select class="${esc(field.controlClass || 'aw-dev-select')}" data-aw-sf-field="${esc(key)}"${reqAttr}${extraAttrs}>${optsHtml}</select>`;
-  } else if (type === 'multiselect' || type === 'multi-chips' || type === 'tags') {
+  } else if (type === 'multiselect' || type === 'multi-chips' || type === 'tags' || type === 'enum-multi') {
     const opts = sfUnit_normOptions(field.options);
-    const selectedSet = new Set(sfUnit_normArray(rawVal));
     if (opts.length) {
-      const chipsHtml = opts.map(o => {
-        const active = selectedSet.has(o.value);
-        const cAttr = field.chipAttr ? ` ${field.chipAttr}="${esc(o.value)}"` : '';
-        return `<button type="button" class="aw-chip${active ? ' aw-chip--on' : ''}" data-aw-sf-chip="${esc(key)}" data-aw-sf-val="${esc(o.value)}" aria-pressed="${active ? 'true' : 'false'}"${cAttr}>${esc(o.label)}</button>`;
-      }).join('');
-      controlHtml = `<div class="aw-sf-chips aw-chip-row" data-aw-sf-chips="${esc(key)}">${chipsHtml}</div>`;
+      controlHtml = sfUnit_renderMultiselectControl(field, key, label, opts, rawVal);
     } else {
+      const selectedSet = new Set(sfUnit_normArray(rawVal));
       controlHtml = `<input type="text" class="aw-dev-input" data-aw-sf-field="${esc(key)}" data-aw-sf-tags="1" value="${esc(Array.from(selectedSet).join(', '))}"${phAttr || ' placeholder="以逗号分隔多个标签"'}${reqAttr}${extraAttrs}/>`;
     }
   } else if (type === 'range-pair') {
@@ -16218,19 +17405,23 @@ function extractSchemaFormValues(containerEl, schemaFields, baseValues = {}) {
       }
       if (field.allKey) sfUnit_setByPath(out, field.allKey, allOn || picked.length === 0);
       sfUnit_setByPath(out, key, allOn ? [] : picked);
-    } else if (type === 'multiselect' || type === 'multi-chips' || type === 'tags') {
+    } else if (type === 'multiselect' || type === 'multi-chips' || type === 'tags' || type === 'enum-multi') {
       let chips = containerEl.querySelectorAll ? containerEl.querySelectorAll(`[data-aw-sf-chip="${key}"]`) : [];
       if ((!chips || !chips.length) && field.chipAttr && containerEl.querySelectorAll) {
         chips = containerEl.querySelectorAll(`[${field.chipAttr}]`);
       }
       if (chips && chips.length) {
         const picked = [];
+        const seen = new Set();
         chips.forEach(btn => {
           const isOn = (btn.classList && btn.classList.contains('aw-chip--on'))
             || (typeof btn.getAttribute === 'function' && btn.getAttribute('aria-pressed') === 'true');
           if (isOn) {
             const v = btn.getAttribute('data-aw-sf-val') || (field.chipAttr ? btn.getAttribute(field.chipAttr) : '');
-            if (v != null && v !== '') picked.push(v);
+            if (v != null && v !== '' && !seen.has(v)) {
+              seen.add(v);
+              picked.push(v);
+            }
           }
         });
         sfUnit_setByPath(out, key, picked);
@@ -16253,6 +17444,61 @@ function extractSchemaFormValues(containerEl, schemaFields, baseValues = {}) {
   return out;
 }
 
+function sfUnit_refreshGroupCounts(containerEl, key) {
+  if (!containerEl || typeof containerEl.querySelectorAll !== 'function') return;
+  const groups = containerEl.querySelectorAll(`[data-aw-sf-group="${key}"]`);
+  const allChips = containerEl.querySelectorAll(`[data-aw-sf-chip="${key}"]`);
+  groups.forEach(gEl => {
+    const gName = gEl.getAttribute('data-aw-sf-group-name') || '';
+    let total = 0, selected = 0;
+    allChips.forEach(btn => {
+      if (btn.getAttribute('data-aw-sf-group-item') !== gName) return;
+      total++;
+      const isOn = (btn.classList && btn.classList.contains('aw-chip--on'))
+        || (typeof btn.getAttribute === 'function' && btn.getAttribute('aria-pressed') === 'true');
+      if (isOn) selected++;
+    });
+    const cntEl = gEl.querySelector(`[data-aw-sf-group-count="${gName}"]`);
+    if (cntEl) cntEl.textContent = `(${selected}/${total})`;
+  });
+}
+
+function sfUnit_applySearchFilter(containerEl, key, rawQuery) {
+  if (!containerEl || typeof containerEl.querySelectorAll !== 'function') return;
+  const qRaw = String(rawQuery || '').trim().toLowerCase();
+  const qFold = sfUnit_foldQuery(qRaw);
+  const tokens = qRaw ? qRaw.split(/\s+/).filter(Boolean) : [];
+  const foldedTokens = tokens.map(sfUnit_foldQuery).filter(Boolean);
+
+  const chips = containerEl.querySelectorAll(`[data-aw-sf-chip="${key}"]`);
+  const visByGroup = new Map();
+
+  chips.forEach(btn => {
+    if (btn.getAttribute('data-aw-sf-unresolved') === '1') return;
+    const gName = btn.getAttribute('data-aw-sf-group-item') || '';
+    const haystack = String(btn.getAttribute('data-aw-sf-search') || btn.textContent || '').toLowerCase();
+    let matched = true;
+    if (qRaw) {
+      matched = tokens.every((tok, idx) => {
+        const fTok = foldedTokens[idx] || tok;
+        return haystack.includes(tok) || (fTok && haystack.includes(fTok));
+      }) || (qFold && haystack.includes(qFold));
+    }
+    btn.setAttribute('data-aw-sf-hidden', matched ? '0' : '1');
+    if (btn.style) btn.style.display = matched ? '' : 'none';
+    if (matched && gName) {
+      visByGroup.set(gName, (visByGroup.get(gName) || 0) + 1);
+    }
+  });
+
+  const groups = containerEl.querySelectorAll(`[data-aw-sf-group="${key}"]`);
+  groups.forEach(gEl => {
+    const gName = gEl.getAttribute('data-aw-sf-group-name') || '';
+    const vis = qRaw ? (visByGroup.get(gName) || 0) : 1;
+    if (gEl.style) gEl.style.display = vis > 0 ? '' : 'none';
+  });
+}
+
 function bindSchemaFormEvents(containerEl, schemaFields, values, onChange) {
   if (!containerEl || typeof containerEl.querySelectorAll !== 'function') return;
   const leafFields = sfUnit_flattenLeafFields(schemaFields);
@@ -16272,6 +17518,7 @@ function bindSchemaFormEvents(containerEl, schemaFields, values, onChange) {
   const emit = changedKey => {
     const next = extractSchemaFormValues(containerEl, schemaFields, target);
     Object.assign(target, next);
+    sfUnit_refreshGroupCounts(containerEl, changedKey);
     notify(changedKey, { structural: false });
   };
 
@@ -16310,13 +17557,67 @@ function bindSchemaFormEvents(containerEl, schemaFields, values, onChange) {
   });
 
   containerEl.querySelectorAll('[data-aw-sf-chip]').forEach(btn => {
+    const key = btn.getAttribute('data-aw-sf-chip') || '';
+    if (!fieldByKey.has(key)) return;
     btn.onclick = ev => {
       if (ev && ev.stopPropagation) ev.stopPropagation();
-      const key = btn.getAttribute('data-aw-sf-chip') || '';
+      const isUnresolved = btn.getAttribute('data-aw-sf-unresolved') === '1';
       const wasOn = (btn.classList && btn.classList.contains('aw-chip--on'))
         || (typeof btn.getAttribute === 'function' && btn.getAttribute('aria-pressed') === 'true');
-      sfUnit_setChipState(btn, !wasOn);
+      if (isUnresolved && wasOn) {
+        sfUnit_setChipState(btn, false);
+        if (btn.style) btn.style.display = 'none';
+      } else if (!isUnresolved) {
+        sfUnit_setChipState(btn, !wasOn);
+      }
       emit(key);
+    };
+  });
+
+  containerEl.querySelectorAll('[data-aw-sf-search-inp]').forEach(inp => {
+    const key = inp.getAttribute('data-aw-sf-search-inp') || '';
+    if (!fieldByKey.has(key)) return;
+    const onSearch = ev => {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      sfUnit_applySearchFilter(containerEl, key, inp.value || '');
+    };
+    inp.oninput = onSearch;
+    inp.onchange = onSearch;
+  });
+
+  containerEl.querySelectorAll('[data-aw-sf-search-clear]').forEach(btn => {
+    const key = btn.getAttribute('data-aw-sf-search-clear') || '';
+    if (!fieldByKey.has(key)) return;
+    btn.onclick = ev => {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      const inp = containerEl.querySelector(`[data-aw-sf-search-inp="${key}"]`);
+      if (inp) inp.value = '';
+      sfUnit_applySearchFilter(containerEl, key, '');
+    };
+  });
+
+  containerEl.querySelectorAll('[data-aw-sf-group-all], [data-aw-sf-group-clear]').forEach(btn => {
+    const isAll = Boolean(btn.getAttribute('data-aw-sf-group-all'));
+    const key = btn.getAttribute(isAll ? 'data-aw-sf-group-all' : 'data-aw-sf-group-clear') || '';
+    if (!fieldByKey.has(key)) return;
+    const gName = btn.getAttribute('data-aw-sf-group-target') || '';
+    btn.onclick = ev => {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      if (ev && ev.preventDefault) ev.preventDefault();
+      const chips = containerEl.querySelectorAll(`[data-aw-sf-chip="${key}"]`);
+      let changed = false;
+      chips.forEach(chip => {
+        if (chip.getAttribute('data-aw-sf-group-item') !== gName) return;
+        if (chip.getAttribute('data-aw-sf-hidden') === '1') return;
+        if (chip.getAttribute('data-aw-sf-unresolved') === '1') return;
+        const wasOn = (chip.classList && chip.classList.contains('aw-chip--on'))
+          || (typeof chip.getAttribute === 'function' && chip.getAttribute('aria-pressed') === 'true');
+        if (wasOn !== isAll) {
+          sfUnit_setChipState(chip, isAll);
+          changed = true;
+        }
+      });
+      if (changed) emit(key);
     };
   });
 
@@ -16483,7 +17784,7 @@ function validateSchemaForm(schemaFields, values) {
     if (field.required) {
       const empty = type === 'toggle' || type === 'boolean' || type === 'slider-range'
         ? false
-        : (type === 'multiselect' || type === 'multi-chips' || type === 'tags' || type === 'region-select'
+        : (type === 'multiselect' || type === 'multi-chips' || type === 'tags' || type === 'enum-multi' || type === 'region-select'
           ? (field.allKey && sfUnit_getByPath(vals, field.allKey) ? false : sfUnit_normArray(val).length === 0)
           : (type === 'range-pair'
             ? (!Array.isArray(val) || val[0] === '' || val[0] == null || val[1] === '' || val[1] == null)
@@ -16535,7 +17836,9 @@ const SchemaFormUnit = Object.freeze({
   renderSchemaFormHtml,
   extractSchemaFormValues,
   bindSchemaFormEvents,
-  validateSchemaForm
+  validateSchemaForm,
+  sfUnit_buildOptionSearchHaystack,
+  sfUnit_normOptions
 });
 
 // ---- ui/registry/codexPageRegistry.js ----
@@ -17686,6 +18989,19 @@ function createHudAppletRegistry(initialOpts) {
     if (except !== 'subreg') UI.subRegOpen = false;
     if (except !== 'settings') UI.settingsOpen = false;
     if (except !== 'modules') UI.modulesOpen = false;
+    if (except !== 'lasso' && UI.lassoOpen) {
+      UI.lassoOpen = false;
+      UI.lassoMode = false;
+      UI.geoAuditMode = false;
+      if (UI.lassoDock && UI.lassoDock.style) UI.lassoDock.style.display = 'none';
+    }
+    if (except !== 'landmark') {
+      UI.landmarkPopOpen = false;
+      UI.landmarkPlacementActive = false;
+      UI.landmarkDraggingId = '';
+      if (UI.landmarkPop && UI.landmarkPop.style) UI.landmarkPop.style.display = 'none';
+      if (UI.landmarkBanner && UI.landmarkBanner.style) UI.landmarkBanner.style.display = 'none';
+    }
     if (except !== 'codex') {
       UI.codexOpen = false;
       UI.codexDevOpen = false;
@@ -17807,6 +19123,151 @@ function createHudAppletRegistry(initialOpts) {
 }
 
 // ---- ui/studio/studioShared.js ----
+function resolveStudioEffectiveGeo(opts) {
+  if (opts && opts.api && opts.api.environment && typeof opts.api.environment.getEffectiveGeo === 'function') {
+    try { return opts.api.environment.getEffectiveGeo(); } catch (e) { /* fallback */ }
+  }
+  if (typeof getEffectiveGeo === 'function') {
+    try { return getEffectiveGeo(); } catch (e) { /* fallback */ }
+  }
+  return {
+    regions: REGIONS,
+    regionById: Object.fromEntries(REGIONS.map(r => [r.id, r])),
+    subRegionById: Object.fromEntries(REGIONS.flatMap(r => (r.subRegions || []).map(s => [s.id, s]))),
+    subRegionRedirects: {},
+    legacyGeoRedirects: {},
+    deletedSubRegionIds: [],
+    subTerms: {}
+  };
+}
+
+function resolveStudioGeoRevision(opts) {
+  if (opts && opts.api && opts.api.environment && typeof opts.api.environment.getGeoRevision === 'function') {
+    try { return Number(opts.api.environment.getGeoRevision()) || 0; } catch (e) { /* fallback */ }
+  }
+  if (typeof getGeoRevision === 'function') {
+    try { return Number(getGeoRevision()) || 0; } catch (e) { /* fallback */ }
+  }
+  return 0;
+}
+
+function resolveStudioRegionOptions(opts) {
+  if (opts && opts.api && opts.api.authoring && typeof opts.api.authoring.resolveSignalOptions === 'function') {
+    try {
+      const list = opts.api.authoring.resolveSignalOptions('geo.regions');
+      if (Array.isArray(list) && list.length) return list.map(o => [o.value, o.label]);
+    } catch (e) { /* fallback */ }
+  }
+  const geo = resolveStudioEffectiveGeo(opts);
+  return (geo.regions || REGIONS).map(r => [r.id, r.shortName || r.name || r.id]);
+}
+
+function resolveStudioSubRegionOptions(opts) {
+  if (opts && opts.api && opts.api.authoring && typeof opts.api.authoring.resolveSignalOptions === 'function') {
+    try {
+      const list = opts.api.authoring.resolveSignalOptions('geo.subRegions');
+      if (Array.isArray(list) && list.length) return list;
+    } catch (e) { /* fallback */ }
+  }
+  if (typeof resolveSignalOptions === 'function') {
+    try {
+      const list = resolveSignalOptions('geo.subRegions');
+      if (Array.isArray(list) && list.length) return list;
+    } catch (e) { /* fallback */ }
+  }
+  const geo = resolveStudioEffectiveGeo(opts);
+  return (geo.regions || REGIONS).flatMap(r =>
+    (r.subRegions || []).map(sr => ({
+      value: sr.id,
+      label: `${r.shortName} · ${sr.name}`,
+      group: r.shortName,
+      regionId: r.id,
+      searchText: [sr.id, sr.name, r.shortName, ...(sr.keywords || [])].join(' ')
+    }))
+  );
+}
+
+function normalizeStudioSubRegionIds(rawIds, opts) {
+  const geo = resolveStudioEffectiveGeo(opts);
+  const redirects = (geo && geo.subRegionRedirects) || {};
+  const subById = (geo && geo.subRegionById) || {};
+  const out = [];
+  const seen = new Set();
+  for (const raw of (Array.isArray(rawIds) ? rawIds : [])) {
+    const id = String(raw || '').trim();
+    if (!id) continue;
+    const canonical = subById[id] ? id : (redirects[id] && subById[redirects[id]] ? redirects[id] : id);
+    if (!seen.has(canonical)) {
+      seen.add(canonical);
+      out.push(canonical);
+    }
+  }
+  return out;
+}
+
+function resolveSubRegionNamesList(subIds, opts) {
+  const geo = resolveStudioEffectiveGeo(opts);
+  const subById = (geo && geo.subRegionById) || {};
+  const redirects = (geo && geo.subRegionRedirects) || {};
+  const subTerms = (geo && geo.subTerms) || {};
+  const names = [];
+  for (const raw of (Array.isArray(subIds) ? subIds : [])) {
+    const id = String(raw || '').trim();
+    if (!id) continue;
+    const sr = subById[id] || (redirects[id] && subById[redirects[id]]);
+    if (sr && sr.name) {
+      if (!names.includes(sr.name)) names.push(sr.name);
+    } else if (Array.isArray(subTerms[id]) && subTerms[id][0]) {
+      if (!names.includes(subTerms[id][0])) names.push(subTerms[id][0]);
+    } else if (!names.includes(id)) {
+      names.push(id);
+    }
+  }
+  return names;
+}
+
+function parseSubRegionTextToIds(text, opts) {
+  const raw = String(text || '').trim();
+  if (!raw || raw === '适用大区全境') return [];
+  const geo = resolveStudioEffectiveGeo(opts);
+  const subById = (geo && geo.subRegionById) || {};
+  const redirects = (geo && geo.subRegionRedirects) || {};
+  const subTerms = (geo && geo.subTerms) || {};
+  const tokens = raw.split(/[、,，/｜|\s]+/).map(s => s.trim()).filter(s => s && s !== '适用大区全境');
+  const out = [];
+  const pushId = id => {
+    if (id && !out.includes(id)) out.push(id);
+  };
+  for (const tok of tokens) {
+    if (subById[tok]) { pushId(tok); continue; }
+    if (redirects[tok]) { pushId(redirects[tok]); continue; }
+    let matched = false;
+    for (const sr of Object.values(subById)) {
+      if (sr.name === tok || raw.includes(sr.name) || (Array.isArray(sr.keywords) && sr.keywords.includes(tok))) {
+        if (sr.name === tok || tok.includes(sr.name) || sr.name.includes(tok)) {
+          pushId(sr.id);
+          matched = true;
+          break;
+        }
+      }
+    }
+    if (matched) continue;
+    for (const [oldId, terms] of Object.entries(subTerms)) {
+      if (oldId === tok || (Array.isArray(terms) && terms.some(t => t === tok))) {
+        pushId(redirects[oldId] || oldId);
+        matched = true;
+        break;
+      }
+    }
+  }
+  if (!out.length) {
+    for (const sr of Object.values(subById)) {
+      if (raw.includes(sr.name)) pushId(sr.id);
+    }
+  }
+  return out;
+}
+
 const STUDIO_CODEX_THEMES = [
   ['journal', '手札'],
   ['parchment', '卷轴'],
@@ -18165,15 +19626,19 @@ function createWeatherStudioPlugin(deps) {
     if (Object.keys(axes).length) rule.axes = axes;
 
     const geo = {};
-    if (r.baseGeo && typeof r.baseGeo === 'object') {
-      if (!f.allRegions && Array.isArray(f.regionIds) && f.regionIds.length) {
-        geo.regionIds = f.regionIds.slice();
-      } else if (!f.allRegions && Array.isArray(r.baseGeo.regionIds) && r.baseGeo.regionIds.length) {
-        geo.regionIds = r.baseGeo.regionIds.slice();
-      }
-      if (Array.isArray(r.baseGeo.subRegionIds) && r.baseGeo.subRegionIds.length) {
-        geo.subRegionIds = r.baseGeo.subRegionIds.slice();
-      }
+    const opts = typeof getOpts === 'function' ? getOpts() : null;
+    const subIds = normalizeStudioSubRegionIds(f.subRegionIds || [], opts);
+    if (subIds.length === 0 && r.baseGeo && typeof r.baseGeo === 'object') {
+      delete r.baseGeo.subRegionIds;
+      if (!Object.keys(r.baseGeo).length) r.baseGeo = null;
+    }
+    if (!f.allRegions && Array.isArray(f.regionIds) && f.regionIds.length) {
+      geo.regionIds = f.regionIds.slice();
+    } else if (!f.allRegions && r.baseGeo && Array.isArray(r.baseGeo.regionIds) && r.baseGeo.regionIds.length) {
+      geo.regionIds = r.baseGeo.regionIds.slice();
+    }
+    if (subIds.length > 0) {
+      geo.subRegionIds = subIds;
     }
     if (Array.isArray(r.microTags) && r.microTags.length) {
       geo.requiredMicroTags = r.microTags.slice();
@@ -18235,6 +19700,11 @@ function createWeatherStudioPlugin(deps) {
     if (String(f.summary || '').trim()) lines.push(`  预报简介: ${String(f.summary).trim()}`);
     if (String(f.source || '').trim()) lines.push(`  源头: ${String(f.source).trim()}`);
     lines.push(`  ${meta.area}: ${regionPhrase}`);
+    const opts = typeof getOpts === 'function' ? getOpts() : null;
+    const subNames = resolveSubRegionNamesList(f.subRegionIds || [], opts);
+    if (subNames.length > 0) {
+      lines.push(`  适用子区: ${subNames.join('、')}`);
+    }
     lines.push(`  ${meta.season}: ${condParts.join('，') || '全年皆可'}`);
     if (String(f.scene || '').trim()) lines.push(`  景象: ${String(f.scene).trim()}`);
     if (String(f.hook || '').trim()) {
@@ -18264,16 +19734,23 @@ function createWeatherStudioPlugin(deps) {
       r.celsiusMax = 35;
     }
     const geo = src.geo || {};
+    const hasExplicitSub = Object.prototype.hasOwnProperty.call(geo, 'subRegionIds') && Array.isArray(geo.subRegionIds);
     const baseRegIds = Array.isArray(geo.regionIds) && geo.regionIds.length
       ? geo.regionIds.slice()
       : (entry && Array.isArray(entry.regionIds) && entry.regionIds.length ? entry.regionIds.slice() : null);
-    const baseSubIds = Array.isArray(geo.subRegionIds) && geo.subRegionIds.length
-      ? geo.subRegionIds.slice()
-      : (entry && Array.isArray(entry.subRegionIds) && entry.subRegionIds.length ? entry.subRegionIds.slice() : null);
-    r.baseGeo = (baseRegIds || baseSubIds)
+    let baseSubIds = null;
+    if (hasExplicitSub) {
+      baseSubIds = geo.subRegionIds.slice();
+    } else if (entry && Array.isArray(entry.subRegionIds) && entry.subRegionIds.length) {
+      baseSubIds = entry.subRegionIds.slice();
+    } else if (f._parsedSubRegionText) {
+      baseSubIds = parseSubRegionTextToIds(f._parsedSubRegionText, typeof getOpts === 'function' ? getOpts() : null);
+    }
+    f.subRegionIds = Array.isArray(baseSubIds) ? baseSubIds.slice() : [];
+    r.baseGeo = (baseRegIds || (baseSubIds && baseSubIds.length))
       ? {
         ...(baseRegIds ? { regionIds: baseRegIds } : {}),
-        ...(baseSubIds ? { subRegionIds: baseSubIds } : {})
+        ...(baseSubIds && baseSubIds.length ? { subRegionIds: baseSubIds } : {})
       }
       : null;
     const mt = geo.requiredMicroTags || src.microTags || [];
@@ -18290,6 +19767,7 @@ function createWeatherStudioPlugin(deps) {
   function ensureDraft() {
     const UI = getUI();
     if (!UI.devForm) UI.devForm = getAuthoringMeta().createDefaultDevForm();
+    if (!Array.isArray(UI.devForm.subRegionIds)) UI.devForm.subRegionIds = [];
     ensureWeatherRuleUi(UI.devForm);
     return UI.devForm;
   }
@@ -18351,6 +19829,8 @@ function createWeatherStudioPlugin(deps) {
     f.quote = '';
     f.scene = '';
     f.hook = '';
+    f.subRegionIds = [];
+    f._parsedSubRegionText = '';
 
     const rawBody = entry.body || entry.content || '';
     if (rawBody || entry.travelerNote != null || entry.travelerNoteLabel != null) {
@@ -18362,6 +19842,7 @@ function createWeatherStudioPlugin(deps) {
       if (fd['天象分类']) f.weatherCategoryField = String(fd['天象分类']).trim();
       if (fd['预报简介'] && !f.summary) f.summary = fd['预报简介'];
       if (fd['源头']) f.source = fd['源头'];
+      if (fd['适用子区']) f._parsedSubRegionText = String(fd['适用子区']).trim();
       const noteLabel = String(entry.travelerNoteLabel || dossier.travelerNoteLabel || '').trim();
       const rawQuote = (entry.travelerNote != null && entry.travelerNote !== '')
         ? entry.travelerNote
@@ -18381,6 +19862,7 @@ function createWeatherStudioPlugin(deps) {
 
   function buildWeatherSchema(tierMeta) {
     const tierOpts = Object.entries(tierMeta || {}).map(([k, v]) => [k, v.label]);
+    const opts = typeof getOpts === 'function' ? getOpts() : null;
     return [
       {
         type: 'grid',
@@ -18400,7 +19882,16 @@ function createWeatherStudioPlugin(deps) {
         chipAttr: 'data-aw-dev-reg',
         extraChipAttr: 'data-aw-dev-region',
         label: '显现大区（点选即同步，不影响自由手写）',
-        options: REGIONS.map(r => [r.id, r.shortName])
+        options: resolveStudioRegionOptions(opts)
+      },
+      {
+        key: 'subRegionIds',
+        type: 'multiselect',
+        enhancedGroupSearch: true,
+        label: '精细子区限定（留空默认所选大区全境）',
+        options: resolveStudioSubRegionOptions(opts),
+        rowClass: 'aw-dev-row',
+        chipAttr: 'data-aw-dev-subreg'
       },
       {
         type: 'grid',
@@ -18494,8 +19985,8 @@ function createWeatherStudioPlugin(deps) {
         const evalForm = Object.assign({}, f, { name: effectiveEvalName });
         evalForm.content = buildWeatherStudioContent(evalForm);
         const evalSig = JSON.stringify([
-          effectiveEvalName, f.tier, f.allRegions, f.regionIds, f.monthsText, f.periodId, f.weatherPremise, f.rule,
-          UI.snapshot?.seed, UI.snapshot?.location?.raw, UI.snapshot?.time?.totalSlots, cat?.all?.length
+          effectiveEvalName, f.tier, f.allRegions, f.regionIds, f.subRegionIds, f.monthsText, f.periodId, f.weatherPremise, f.rule,
+          UI.snapshot?.seed, UI.snapshot?.location?.raw, UI.snapshot?.time?.totalSlots, cat?.all?.length, resolveStudioGeoRevision(opts)
         ]);
         if (!UI._devWeatherLiveCache || UI._devWeatherLiveCache.sig !== evalSig) {
           UI._devWeatherLiveCache = {
@@ -18777,6 +20268,9 @@ function createCreatureStudioPlugin(deps) {
       sizeClass: 'medium',
       imageUrl: '',
       regionIds: [],
+      subRegionIds: [],
+      inferredSubRegionHint: '',
+      _preservedRuleBase: {},
       terrains: ['森林'],
       schedule: '全天',
       safetyMin: 25,
@@ -18803,17 +20297,24 @@ function createCreatureStudioPlugin(deps) {
   function ensureDraft() {
     const UI = getUI();
     if (!UI.devCreatureForm) UI.devCreatureForm = createDefaultCreatureForm(UI.devForm);
+    if (!Array.isArray(UI.devCreatureForm.subRegionIds)) UI.devCreatureForm.subRegionIds = [];
+    if (!UI.devCreatureForm._preservedRuleBase || typeof UI.devCreatureForm._preservedRuleBase !== 'object') {
+      UI.devCreatureForm._preservedRuleBase = {};
+    }
     return UI.devCreatureForm;
   }
 
   function buildPayload(cf, forEval) {
+    const opts = typeof getOpts === 'function' ? getOpts() : null;
     const cleanName = String(cf.name || '').trim() || (forEval ? '示例魔物' : '');
     const regionNames = (cf.regionIds || [])
       .map(id => REGIONS.find(r => r.id === id))
       .filter(Boolean)
       .map(r => r.shortName);
+    const subNames = resolveSubRegionNamesList(cf.subRegionIds || [], opts);
     const autoHabitatParts = [
       regionNames.length ? regionNames.join('、') : '',
+      subNames.length ? subNames.join('、') : '',
       (cf.terrains || []).length ? cf.terrains.join('、') : ''
     ].filter(Boolean);
     const habitatText = String(cf.fields['栖息地'] || '').trim() || autoHabitatParts.join('的') || '全大陆荒野';
@@ -18855,6 +20356,26 @@ function createCreatureStudioPlugin(deps) {
       intensity: [studioClampNum(cf.intensityMin, 0, 100, 0), studioClampNum(cf.intensityMax, 0, 100, 100)]
     };
 
+    const preserved = (cf._preservedRuleBase && typeof cf._preservedRuleBase === 'object') ? cf._preservedRuleBase : {};
+    const rule = Object.assign({}, preserved, {
+      sizeClass: cf.sizeClass || 'medium',
+      preferences: prefs,
+      ecologicalProfile: Object.assign({}, (preserved.ecologicalProfile && typeof preserved.ecologicalProfile === 'object') ? preserved.ecologicalProfile : {}, { preferences: prefs })
+    });
+    if (Array.isArray(cf.regionIds) && cf.regionIds.length > 0) {
+      rule.regionIds = cf.regionIds.slice();
+    } else {
+      delete rule.regionIds;
+    }
+    const normSubIds = normalizeStudioSubRegionIds(cf.subRegionIds || [], opts);
+    if (normSubIds.length > 0) {
+      rule.subRegionIds = normSubIds;
+    } else if (Array.isArray(preserved.subRegionIds) && preserved.subRegionIds.length > 0) {
+      rule.subRegionIds = [];
+    } else {
+      delete rule.subRegionIds;
+    }
+
     return {
       bookMode: cf.bookMode,
       targetBook: cf.targetBook,
@@ -18863,11 +20384,7 @@ function createCreatureStudioPlugin(deps) {
       name: cleanName,
       comment: `[DLC][魔物][${cleanName || '未命名魔物'}]`,
       content: lines.join('\n'),
-      rule: {
-        sizeClass: cf.sizeClass || 'medium',
-        preferences: prefs,
-        ecologicalProfile: { preferences: prefs }
-      }
+      rule
     };
   }
 
@@ -18897,10 +20414,33 @@ function createCreatureStudioPlugin(deps) {
       cf.rarity = '偶见';
     }
     if (entry.sizeClass) cf.sizeClass = entry.sizeClass;
-    if (entry.imageUrl || fd['图鉴配图']) cf.imageUrl = entry.imageUrl || fd['图鉴配图'] || '';
-    if (entry.geography && Array.isArray(entry.geography.regionIds) && entry.geography.regionIds.length) {
+    cf.imageUrl = entry.imageUrl || fd['图鉴配图'] || '';
+    const rawBody = entry.body || entry.content || (entry.rawEntry && entry.rawEntry.content) || '';
+    const explicitRule = (entry.rule && typeof entry.rule === 'object')
+      ? entry.rule
+      : (readAstariaRuleBlock(rawBody, 'creature-rules') || {});
+    cf._preservedRuleBase = Object.assign({}, explicitRule);
+
+    if (Array.isArray(explicitRule.regionIds)) {
+      cf.regionIds = explicitRule.regionIds.slice();
+    } else if (entry.geography && Array.isArray(entry.geography.regionIds) && entry.geography.regionIds.length) {
       cf.regionIds = entry.geography.regionIds.slice();
+    } else {
+      cf.regionIds = [];
     }
+
+    // Only explicit rule.subRegionIds becomes a hard gate in the draft; inferred habitat landmarks stay a hint!
+    if (Array.isArray(explicitRule.subRegionIds)) {
+      cf.subRegionIds = explicitRule.subRegionIds.slice();
+    } else {
+      cf.subRegionIds = [];
+    }
+    const inferredLandmarks = Array.isArray(entry.habitatLandmarks)
+      ? entry.habitatLandmarks.map(x => x && x.name).filter(Boolean)
+      : (entry.geography && Array.isArray(entry.geography.subRegionIds)
+        ? resolveSubRegionNamesList(entry.geography.subRegionIds, typeof getOpts === 'function' ? getOpts() : null)
+        : []);
+    cf.inferredSubRegionHint = inferredLandmarks.length ? [...new Set(inferredLandmarks)].join('、') : '';
     if (Array.isArray(entry.fragments) && entry.fragments.length) {
       const abFromFrags = [];
       const drFromFrags = [];
@@ -18938,72 +20478,85 @@ function createCreatureStudioPlugin(deps) {
     return cf;
   }
 
-  const CREATURE_SCHEMA = [
-    {
-      type: 'grid',
-      columns: '1.1fr 1fr 0.9fr',
-      fields: [
-        { key: 'name', type: 'text', label: '魔物真名', placeholder: '如：霜冠林枭', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-c-inp="name"' },
-        { key: 'category', type: 'select', label: '生物分类', options: CREATURE_STUDIO_CATEGORIES, rowClass: 'aw-dev-row', controlClass: 'aw-dev-sel', extraAttrs: 'data-aw-dev-c-sel="category"' },
-        { key: 'lifeLevel', type: 'select', label: '生命层级', options: CREATURE_STUDIO_LIFE_LEVELS, rowClass: 'aw-dev-row', controlClass: 'aw-dev-sel', extraAttrs: 'data-aw-dev-c-sel="lifeLevel"' }
-      ]
-    },
-    {
-      type: 'grid',
-      columns: '0.8fr 1.2fr 0.8fr',
-      fields: [
-        { key: 'rarity', type: 'select', label: '生态频度', options: CREATURE_STUDIO_RARITIES, rowClass: 'aw-dev-row', controlClass: 'aw-dev-sel', extraAttrs: 'data-aw-dev-c-sel="rarity"' },
-        { key: 'sizeClass', type: 'select', label: '体型分档', options: CREATURE_STUDIO_SIZE_CLASSES, rowClass: 'aw-dev-row', controlClass: 'aw-dev-sel', extraAttrs: 'data-aw-dev-c-sel="sizeClass"' },
-        { key: 'schedule', type: 'select', label: '作息偏好', options: ['全天', '昼行', '夜行'], rowClass: 'aw-dev-row', controlClass: 'aw-dev-sel', extraAttrs: 'data-aw-dev-c-sel="schedule"' }
-      ]
-    },
-    { key: 'imageUrl', type: 'text', label: '图鉴配图外链（http/https 直链）', placeholder: 'https://i.ibb.co/...', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-c-inp="imageUrl"' },
-    { key: 'regionIds', type: 'multiselect', label: '栖息大区（多选）', options: REGIONS.map(r => [r.id, r.shortName]), rowClass: 'aw-dev-row', chipAttr: 'data-aw-dev-c-region' },
-    { key: 'terrains', type: 'multiselect', label: '栖息地貌（多选）', options: CREATURE_STUDIO_TERRAINS, rowClass: 'aw-dev-row', chipAttr: 'data-aw-dev-c-terrain' },
-    {
-      type: 'rule-box',
-      summary: '⚙ 生态三轴偏好（写入 <%# astaria-creature-rules:v1 %>）',
-      bodyClass: 'aw-dev-range-grid',
-      fields: [
-        { type: 'slider-range', key: 'c_safety', label: '生境安全', minKey: 'safetyMin', maxKey: 'safetyMax', min: 0, max: 100, minAttrs: 'data-aw-dev-c-rule-min="safety"', maxAttrs: 'data-aw-dev-c-rule-max="safety"' },
-        { type: 'slider-range', key: 'c_mana', label: '魔力浓度', minKey: 'manaMin', maxKey: 'manaMax', min: 0, max: 100, minAttrs: 'data-aw-dev-c-rule-min="mana"', maxAttrs: 'data-aw-dev-c-rule-max="mana"' },
-        { type: 'slider-range', key: 'c_intensity', label: '气候剧烈', minKey: 'intensityMin', maxKey: 'intensityMax', min: 0, max: 100, minAttrs: 'data-aw-dev-c-rule-min="intensity"', maxAttrs: 'data-aw-dev-c-rule-max="intensity"' }
-      ]
-    },
-    ...CREATURE_STUDIO_TEXT_KEYS.map(k => ({
-      key: `fields.${k}`,
-      type: 'textarea',
-      label: k,
-      rowClass: 'aw-dev-row',
-      controlClass: 'aw-dev-ta',
-      controlStyle: 'min-height:38px',
-      extraAttrs: `data-aw-dev-c-ta="${esc(k)}"`
-    })),
-    {
-      type: 'kv-list',
-      key: 'abilities',
-      label: '能力列表（自动对应 ability_0..N）',
-      addLabel: '+ 新增能力',
-      addAttrs: 'data-aw-dev-c-add-ability="1"',
-      namePlaceholder: '能力名',
-      descPlaceholder: '能力效果描写',
-      nameAttrPrefix: 'data-aw-dev-c-ab-name',
-      descAttrPrefix: 'data-aw-dev-c-ab-desc',
-      delAttrPrefix: 'data-aw-dev-c-del-ability'
-    },
-    {
-      type: 'kv-list',
-      key: 'drops',
-      label: '材料价值（自动对应 drop_0..N）',
-      addLabel: '+ 新增材料',
-      addAttrs: 'data-aw-dev-c-add-drop="1"',
-      namePlaceholder: '材料名',
-      descPlaceholder: '用途/价值描写',
-      nameAttrPrefix: 'data-aw-dev-c-dr-name',
-      descAttrPrefix: 'data-aw-dev-c-dr-desc',
-      delAttrPrefix: 'data-aw-dev-c-del-drop'
-    }
-  ];
+  function buildCreatureSchema(cf) {
+    const opts = typeof getOpts === 'function' ? getOpts() : null;
+    return [
+      {
+        type: 'grid',
+        columns: '1.1fr 1fr 0.9fr',
+        fields: [
+          { key: 'name', type: 'text', label: '魔物真名', placeholder: '如：霜冠林枭', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-c-inp="name"' },
+          { key: 'category', type: 'select', label: '生物分类', options: CREATURE_STUDIO_CATEGORIES, rowClass: 'aw-dev-row', controlClass: 'aw-dev-sel', extraAttrs: 'data-aw-dev-c-sel="category"' },
+          { key: 'lifeLevel', type: 'select', label: '生命层级', options: CREATURE_STUDIO_LIFE_LEVELS, rowClass: 'aw-dev-row', controlClass: 'aw-dev-sel', extraAttrs: 'data-aw-dev-c-sel="lifeLevel"' }
+        ]
+      },
+      {
+        type: 'grid',
+        columns: '0.8fr 1.2fr 0.8fr',
+        fields: [
+          { key: 'rarity', type: 'select', label: '生态频度', options: CREATURE_STUDIO_RARITIES, rowClass: 'aw-dev-row', controlClass: 'aw-dev-sel', extraAttrs: 'data-aw-dev-c-sel="rarity"' },
+          { key: 'sizeClass', type: 'select', label: '体型分档', options: CREATURE_STUDIO_SIZE_CLASSES, rowClass: 'aw-dev-row', controlClass: 'aw-dev-sel', extraAttrs: 'data-aw-dev-c-sel="sizeClass"' },
+          { key: 'schedule', type: 'select', label: '作息偏好', options: ['全天', '昼行', '夜行'], rowClass: 'aw-dev-row', controlClass: 'aw-dev-sel', extraAttrs: 'data-aw-dev-c-sel="schedule"' }
+        ]
+      },
+      { key: 'imageUrl', type: 'text', label: '图鉴配图外链（http/https 直链）', placeholder: 'https://i.ibb.co/...', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-c-inp="imageUrl"' },
+      { key: 'regionIds', type: 'multiselect', label: '栖息大区（多选）', options: resolveStudioRegionOptions(opts), rowClass: 'aw-dev-row', chipAttr: 'data-aw-dev-c-region' },
+      {
+        key: 'subRegionIds',
+        type: 'multiselect',
+        enhancedGroupSearch: true,
+        label: '精细栖息子区限定（可选硬门控，留空按栖息地自然语言与大区匹配）',
+        hint: cf && cf.inferredSubRegionHint ? `原书文本推断亲和地标（未勾选时不作硬门控）：${cf.inferredSubRegionHint}` : '',
+        options: resolveStudioSubRegionOptions(opts),
+        rowClass: 'aw-dev-row',
+        chipAttr: 'data-aw-dev-c-subreg'
+      },
+      { key: 'terrains', type: 'multiselect', label: '栖息地貌（多选）', options: CREATURE_STUDIO_TERRAINS, rowClass: 'aw-dev-row', chipAttr: 'data-aw-dev-c-terrain' },
+      {
+        type: 'rule-box',
+        summary: '⚙ 生态三轴偏好（写入 <%# astaria-creature-rules:v1 %>）',
+        bodyClass: 'aw-dev-range-grid',
+        fields: [
+          { type: 'slider-range', key: 'c_safety', label: '生境安全', minKey: 'safetyMin', maxKey: 'safetyMax', min: 0, max: 100, minAttrs: 'data-aw-dev-c-rule-min="safety"', maxAttrs: 'data-aw-dev-c-rule-max="safety"' },
+          { type: 'slider-range', key: 'c_mana', label: '魔力浓度', minKey: 'manaMin', maxKey: 'manaMax', min: 0, max: 100, minAttrs: 'data-aw-dev-c-rule-min="mana"', maxAttrs: 'data-aw-dev-c-rule-max="mana"' },
+          { type: 'slider-range', key: 'c_intensity', label: '气候剧烈', minKey: 'intensityMin', maxKey: 'intensityMax', min: 0, max: 100, minAttrs: 'data-aw-dev-c-rule-min="intensity"', maxAttrs: 'data-aw-dev-c-rule-max="intensity"' }
+        ]
+      },
+      ...CREATURE_STUDIO_TEXT_KEYS.map(k => ({
+        key: `fields.${k}`,
+        type: 'textarea',
+        label: k,
+        rowClass: 'aw-dev-row',
+        controlClass: 'aw-dev-ta',
+        controlStyle: 'min-height:38px',
+        extraAttrs: `data-aw-dev-c-ta="${esc(k)}"`
+      })),
+      {
+        type: 'kv-list',
+        key: 'abilities',
+        label: '能力列表（自动对应 ability_0..N）',
+        addLabel: '+ 新增能力',
+        addAttrs: 'data-aw-dev-c-add-ability="1"',
+        namePlaceholder: '能力名',
+        descPlaceholder: '能力效果描写',
+        nameAttrPrefix: 'data-aw-dev-c-ab-name',
+        descAttrPrefix: 'data-aw-dev-c-ab-desc',
+        delAttrPrefix: 'data-aw-dev-c-del-ability'
+      },
+      {
+        type: 'kv-list',
+        key: 'drops',
+        label: '材料价值（自动对应 drop_0..N）',
+        addLabel: '+ 新增材料',
+        addAttrs: 'data-aw-dev-c-add-drop="1"',
+        namePlaceholder: '材料名',
+        descPlaceholder: '用途/价值描写',
+        nameAttrPrefix: 'data-aw-dev-c-dr-name',
+        descAttrPrefix: 'data-aw-dev-c-dr-desc',
+        delAttrPrefix: 'data-aw-dev-c-del-drop'
+      }
+    ];
+  }
 
   function renderPreview(previewEl, form) {
     const cf = form || ensureDraft();
@@ -19103,8 +20656,9 @@ function createCreatureStudioPlugin(deps) {
     const opts = getOpts();
     const cf = ensureDraft();
     if (!cf.targetBook && books.length) cf.targetBook = books[0];
+    const schema = buildCreatureSchema(cf);
 
-    formDiv.innerHTML = `${renderStudioWorldbookSection(cf, books)}${renderSchemaFormHtml(CREATURE_SCHEMA, cf)}<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:4px">
+    formDiv.innerHTML = `${renderStudioWorldbookSection(cf, books)}${renderSchemaFormHtml(schema, cf)}<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:4px">
       <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-dev-c-save="1">💾 保存魔物到所选世界书</button>
       <button type="button" class="aw-btn aw-btn--mini" data-aw-dev-c-reset="1">清空表单</button>
       <span class="aw-note-muted" data-aw-dev-status="1" style="width:100%;line-height:1.5">${esc(cf.statusMsg || '')}</span>
@@ -19114,7 +20668,7 @@ function createCreatureStudioPlugin(deps) {
     syncBooksAsync(cf);
 
     bindStudioWorldbookEvents(formDiv, cf, rebuildStudio);
-    bindSchemaFormEvents(formDiv, CREATURE_SCHEMA, cf, (_vals, _key, meta) => {
+    bindSchemaFormEvents(formDiv, schema, cf, (_vals, _key, meta) => {
       if (meta && meta.structural) rebuildStudio();
       else renderPreview(previewDiv, cf);
     });
@@ -19342,6 +20896,8 @@ function createPhenologyStudioPlugin(deps) {
       name: '',
       allRegions: true,
       regionIds: [],
+      subRegionIds: [],
+      subRegionIdsEdited: false,
       subRegionsText: '',
       season: '初春',
       seasonCustomText: '',
@@ -19429,6 +20985,33 @@ function createPhenologyStudioPlugin(deps) {
       base.weight = numW;
     }
 
+    if (pf.subRegionIdsEdited) {
+      const opts = typeof getOpts === 'function' ? getOpts() : null;
+      const normSubs = normalizeStudioSubRegionIds(pf.subRegionIds || [], opts);
+      if (normSubs.length > 0) {
+        const geo = resolveStudioEffectiveGeo(opts);
+        const subParents = new Set(normSubs.map(sid => geo.subRegionById && geo.subRegionById[sid] && geo.subRegionById[sid].regionId).filter(Boolean));
+        const explicitMacros = (!pf.allRegions && Array.isArray(pf.regionIds)) ? pf.regionIds.slice() : [];
+        base.subRegions = normSubs;
+        if (explicitMacros.length > 0) {
+          base.regions = explicitMacros;
+        } else {
+          delete base.regions;
+        }
+        const wholeIds = explicitMacros.filter(rid => !subParents.has(rid));
+        if (wholeIds.length > 0) {
+          base.wholeRegionIds = wholeIds;
+          base.geoMode = 'union';
+        } else {
+          delete base.wholeRegionIds;
+        }
+      } else {
+        delete base.subRegions;
+        delete base.wholeRegionIds;
+        delete base.geoMode;
+      }
+    }
+
     const rawSMin = String(r.safetyMin != null ? r.safetyMin : '').trim();
     const rawSMax = String(r.safetyMax != null ? r.safetyMax : '').trim();
     const hasSMin = rawSMin !== '' && Number.isFinite(Number(rawSMin));
@@ -19449,8 +21032,13 @@ function createPhenologyStudioPlugin(deps) {
   }
 
   function buildPayload(pf, forEval) {
+    const opts = typeof getOpts === 'function' ? getOpts() : null;
     const cleanName = String(pf.name || '').trim() || (forEval ? '示例现象' : '');
-    const subRegsText = String(pf.subRegionsText || '').trim();
+    let subRegsText = String(pf.subRegionsText || '').trim();
+    if (!subRegsText && Array.isArray(pf.subRegionIds) && pf.subRegionIds.length > 0) {
+      const names = resolveSubRegionNamesList(pf.subRegionIds, opts);
+      if (names.length) subRegsText = names.join('、');
+    }
     const regionText = (!pf.allRegions && (!pf.regionIds || !pf.regionIds.length) && subRegsText)
       ? '无（仅限特定子区）'
       : ((pf.allRegions || !pf.regionIds || !pf.regionIds.length)
@@ -19530,6 +21118,8 @@ function createPhenologyStudioPlugin(deps) {
     pf.name = entry.name || '';
     pf.allRegions = true;
     pf.regionIds = [];
+    pf.subRegionIds = [];
+    pf.subRegionIdsEdited = false;
     pf.subRegionsText = '';
     pf.season = '全年';
     pf.seasonCustomText = '';
@@ -19704,6 +21294,16 @@ function createPhenologyStudioPlugin(deps) {
     });
     pf._preservedRuleBase = preservedBase;
 
+    const opts = typeof getOpts === 'function' ? getOpts() : null;
+    if (Array.isArray(explicitRule.subRegions)) {
+      pf.subRegionIds = explicitRule.subRegions.slice();
+      pf.subRegionIdsEdited = true;
+    } else if (entry.rule && Array.isArray(entry.rule.subRegions) && entry.rule.subRegions.length) {
+      pf.subRegionIds = entry.rule.subRegions.slice();
+    } else if (pf.subRegionsText) {
+      pf.subRegionIds = parseSubRegionTextToIds(pf.subRegionsText, opts);
+    }
+
     const preservedExtra = {};
     ['现象归卷', '出现条件', '跨槽改写'].forEach(key => {
       if (fd[key] != null && String(fd[key]).trim() !== '') {
@@ -19778,35 +21378,45 @@ function createPhenologyStudioPlugin(deps) {
     return pf;
   }
 
-  const PHENOLOGY_UPPER_SCHEMA = [
-    { key: 'name', type: 'text', label: '现象名称', placeholder: '如：霜叶初凝', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-p-inp="name"' },
-    {
-      type: 'region-select',
-      key: 'regionIds',
-      allKey: 'allRegions',
-      allLabel: '全大陆',
-      allAttrs: 'data-aw-dev-p-all-regions="1"',
-      chipAttr: 'data-aw-dev-p-region',
-      label: '维度 1 · 适用大区（多选）',
-      options: REGIONS.map(r => [r.id, r.shortName])
-    },
-    { key: 'subRegionsText', type: 'text', label: '适用子区（可选，留空默认为适用大区全境）', placeholder: '适用大区全境 / 指定子区（如：烬骨谷与炽岭火山带）', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-p-inp="subRegionsText"' },
-    { key: 'season', type: 'chip-select', label: '维度 2 · 时令倾向（快捷点选或下方补充完整表述）', options: PHENO_STUDIO_SEASONS, chipAttr: 'data-aw-dev-p-season' },
-    { key: 'seasonCustomText', type: 'text', hideLabel: true, placeholder: '可选完整时令倾向（如：全年（尤以4月、10月最盛），留空则使用上方所选时令）', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-p-inp="seasonCustomText"' },
-    { key: 'valence', type: 'chip-select', label: '维度 3 · 现象分类（良性 / 中性 / 恶性）', options: PHENO_STUDIO_VALENCES, chipAttr: 'data-aw-dev-p-valence' },
-    { key: 'slotLabel', type: 'chip-select', label: '维度 4 · 显现时机与关联趋势（主趋势五槽 × 三阶时机）', options: PHENO_STUDIO_SLOTS.map(([, lbl]) => [lbl, lbl]), chipAttr: 'data-aw-dev-p-slot' },
-    { key: 'stage', type: 'chip-select', bareChips: true, options: PHENO_STUDIO_STAGES, chipAttr: 'data-aw-dev-p-stage' },
-    { key: 'secondaryTrend', type: 'chip-select', label: '副趋势（可选，组合多槽或其余四槽平稳条件）', options: PHENO_STUDIO_SECONDARY_TRENDS, chipAttr: 'data-aw-dev-p-sectrend' },
-    { key: 'severity', type: 'chip-select', label: '维度 5 · 现象烈度（五档）', options: PHENO_STUDIO_SEVERITIES, chipAttr: 'data-aw-dev-p-severity' }
-  ];
+  function buildPhenologyUpperSchema() {
+    const opts = typeof getOpts === 'function' ? getOpts() : null;
+    return [
+      { key: 'name', type: 'text', label: '现象名称', placeholder: '如：霜叶初凝', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-p-inp="name"' },
+      {
+        type: 'region-select',
+        key: 'regionIds',
+        allKey: 'allRegions',
+        allLabel: '全大陆',
+        allAttrs: 'data-aw-dev-p-all-regions="1"',
+        chipAttr: 'data-aw-dev-p-region',
+        label: '维度 1 · 适用大区（多选）',
+        options: resolveStudioRegionOptions(opts)
+      },
+      {
+        key: 'subRegionIds',
+        type: 'multiselect',
+        enhancedGroupSearch: true,
+        label: '精细适用子区限定（可多选，留空为所选大区全境）',
+        options: resolveStudioSubRegionOptions(opts),
+        rowClass: 'aw-dev-row',
+        chipAttr: 'data-aw-dev-p-subreg'
+      },
+      { key: 'subRegionsText', type: 'text', label: '适用子区文本 / 排除补充（可选，支持「适用大区全境」或「除…外」句式）', placeholder: '适用大区全境 / 指定子区（如：烬骨谷与炽岭火山带）', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-p-inp="subRegionsText"' },
+      { key: 'season', type: 'chip-select', label: '维度 2 · 时令倾向（快捷点选或下方补充完整表述）', options: PHENO_STUDIO_SEASONS, chipAttr: 'data-aw-dev-p-season' },
+      { key: 'seasonCustomText', type: 'text', hideLabel: true, placeholder: '可选完整时令倾向（如：全年（尤以4月、10月最盛），留空则使用上方所选时令）', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-p-inp="seasonCustomText"' },
+      { key: 'valence', type: 'chip-select', label: '维度 3 · 现象分类（良性 / 中性 / 恶性）', options: PHENO_STUDIO_VALENCES, chipAttr: 'data-aw-dev-p-valence' },
+      { key: 'slotLabel', type: 'chip-select', label: '维度 4 · 显现时机与关联趋势（主趋势五槽 × 三阶时机）', options: PHENO_STUDIO_SLOTS.map(([, lbl]) => [lbl, lbl]), chipAttr: 'data-aw-dev-p-slot' },
+      { key: 'stage', type: 'chip-select', bareChips: true, options: PHENO_STUDIO_STAGES, chipAttr: 'data-aw-dev-p-stage' },
+      { key: 'secondaryTrend', type: 'chip-select', label: '副趋势（可选，组合多槽或其余四槽平稳条件）', options: PHENO_STUDIO_SECONDARY_TRENDS, chipAttr: 'data-aw-dev-p-sectrend' },
+      { key: 'severity', type: 'chip-select', label: '维度 5 · 现象烈度（五档）', options: PHENO_STUDIO_SEVERITIES, chipAttr: 'data-aw-dev-p-severity' }
+    ];
+  }
 
   const PHENOLOGY_LOWER_SCHEMA = [
     { key: 'note', type: 'textarea', label: '旅人手记（第一视角见闻，不进正文提示词、仅作图鉴展示）', placeholder: '第一视角旅途见闻（仅在图鉴展示，不进正文提示词）…', rowClass: 'aw-dev-row', controlClass: 'aw-dev-ta', extraAttrs: 'data-aw-dev-p-ta="note"' },
     { key: 'scene', type: 'textarea', label: '景象描写', placeholder: '田野、市集或草木呈现的现象风貌…', rowClass: 'aw-dev-row', controlClass: 'aw-dev-ta', extraAttrs: 'data-aw-dev-p-ta="scene"' },
     { key: 'hook', type: 'textarea', label: '叙事钩子', placeholder: '旅人或当地居民的反应与行动…', rowClass: 'aw-dev-row', controlClass: 'aw-dev-ta', extraAttrs: 'data-aw-dev-p-ta="hook"' }
   ];
-
-  const PHENOLOGY_SCHEMA = [...PHENOLOGY_UPPER_SCHEMA, ...PHENOLOGY_LOWER_SCHEMA];
 
   function formatGateRangeLabel(slotLabel, g, enabledCount) {
     if (g && g.enabled) {
@@ -20274,7 +21884,10 @@ function createPhenologyStudioPlugin(deps) {
     if (!pf.note && pf.quote) pf.note = pf.quote;
     if (!pf.targetBook && books.length) pf.targetBook = books[0];
 
-    formDiv.innerHTML = `${renderStudioWorldbookSection(pf, books)}${renderSchemaFormHtml(PHENOLOGY_UPPER_SCHEMA, pf)}${renderPhenologyRuleBoxHtml(pf, UI)}${renderSchemaFormHtml(PHENOLOGY_LOWER_SCHEMA, pf)}<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:4px">
+    const upperSchema = buildPhenologyUpperSchema();
+    const fullSchema = [...upperSchema, ...PHENOLOGY_LOWER_SCHEMA];
+
+    formDiv.innerHTML = `${renderStudioWorldbookSection(pf, books)}${renderSchemaFormHtml(upperSchema, pf)}${renderPhenologyRuleBoxHtml(pf, UI)}${renderSchemaFormHtml(PHENOLOGY_LOWER_SCHEMA, pf)}<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:4px">
       <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-dev-p-save="1">💾 保存现象到所选世界书</button>
       <button type="button" class="aw-btn aw-btn--mini" data-aw-dev-p-reset="1">清空表单</button>
       <span class="aw-note-muted" data-aw-dev-status="1" style="width:100%;line-height:1.5">${esc(pf.statusMsg || '')}</span>
@@ -20285,9 +21898,28 @@ function createPhenologyStudioPlugin(deps) {
 
     bindStudioWorldbookEvents(formDiv, pf, rebuildStudio);
     bindPhenologyRuleBoxEvents(formDiv, previewDiv, pf);
-    bindSchemaFormEvents(formDiv, PHENOLOGY_SCHEMA, pf, (_vals, changedKey, meta) => {
+    bindSchemaFormEvents(formDiv, fullSchema, pf, (_vals, changedKey, meta) => {
       pf.quote = pf.note || '';
-      if (changedKey === 'season') {
+      if (changedKey === 'subRegionIds') {
+        pf.subRegionIdsEdited = true;
+        const exclMatch = /([（(]?(?:除|不含|不包括)[^）)]+[）)]?)/.exec(String(pf.subRegionsText || ''));
+        const exclClause = exclMatch ? exclMatch[1] : '';
+        const names = resolveSubRegionNamesList(pf.subRegionIds || [], opts);
+        const geo = resolveStudioEffectiveGeo(opts);
+        const subParents = new Set((pf.subRegionIds || []).map(sid => geo.subRegionById && geo.subRegionById[sid] && geo.subRegionById[sid].regionId).filter(Boolean));
+        const hasWholeMacro = !pf.allRegions && Array.isArray(pf.regionIds) && pf.regionIds.some(rid => !subParents.has(rid));
+        let nextTxt = '';
+        if (names.length > 0) {
+          nextTxt = (hasWholeMacro ? `适用大区全境、${names.join('、')}` : names.join('、')) + (exclClause ? `（${exclClause.replace(/^[（(]|[）)]$/g, '')}）` : '');
+        } else if (exclClause) {
+          nextTxt = `适用大区全境（${exclClause.replace(/^[（(]|[）)]$/g, '')}）`;
+        }
+        pf.subRegionsText = nextTxt;
+        const srTxtInp = formDiv.querySelector('[data-aw-dev-p-inp="subRegionsText"]');
+        if (srTxtInp) srTxtInp.value = nextTxt;
+      } else if (changedKey === 'subRegionsText') {
+        pf.subRegionIds = parseSubRegionTextToIds(pf.subRegionsText, opts);
+      } else if (changedKey === 'season') {
         pf.seasonCustomText = '';
         const scInp = formDiv.querySelector('[data-aw-dev-p-inp="seasonCustomText"]');
         if (scInp) scInp.value = '';
@@ -20650,7 +22282,12 @@ function createManifestAndCustomPlugin(deps) {
 
     Object.entries(s.in || {}).forEach(([sigId, list]) => {
       if (Array.isArray(list) && list.length > 0) {
-        inMap[sigId] = list.slice();
+        if (sigId === 'geo.subRegions') {
+          const normSubs = normalizeStudioSubRegionIds(list, typeof getOpts === 'function' ? getOpts() : null);
+          if (normSubs.length > 0) inMap[sigId] = normSubs;
+        } else {
+          inMap[sigId] = list.slice();
+        }
       }
     });
 
@@ -21243,23 +22880,55 @@ function createManifestAndCustomPlugin(deps) {
       </div>`;
     }).join('');
 
+    const opts = typeof getOpts === 'function' ? getOpts() : null;
+    const resolveTypedSignalOpts = sigId => {
+      if (opts && opts.api && opts.api.authoring && typeof opts.api.authoring.resolveSignalOptions === 'function') {
+        try {
+          const res = opts.api.authoring.resolveSignalOptions(sigId);
+          if (Array.isArray(res) && res.length) return res;
+        } catch (e) { /* fallback */ }
+      }
+      if (typeof resolveSignalOptions === 'function') {
+        try {
+          const res = resolveSignalOptions(sigId);
+          if (Array.isArray(res) && res.length) return res;
+        } catch (e) { /* fallback */ }
+      }
+      if (sigId === 'geo.subRegions') return resolveStudioSubRegionOptions(opts);
+      const sp = getDomainSignal(sigId);
+      return ((sp && sp.options) || []).map(o => ({ value: String(o[0]), label: String(o[1] != null ? o[1] : o[0]), regionId: o[2] ? String(o[2]) : undefined }));
+    };
+
     const selectedRegIds = new Set((s.in['geo.regions'] || []).map(String));
     const discreteRowsHtml = discreteSpecs.map(sp => {
       const bucket = sp.kind === 'flags' ? (s.flags[sp.id] || []) : (s.in[sp.id] || []);
       const selSet = new Set(bucket.map(String));
-      let optsList = Array.isArray(sp.options) ? sp.options : [];
+      let typedOpts = resolveTypedSignalOpts(sp.id);
       if (sp.id === 'geo.subRegions' && selectedRegIds.size > 0) {
-        optsList = optsList.filter(o => !o[2] || selectedRegIds.has(String(o[2])) || selSet.has(String(o[0])));
+        typedOpts = typedOpts.filter(o => !o.regionId || selectedRegIds.has(String(o.regionId)) || selSet.has(String(o.value)));
       }
-      const chipsHtml = optsList.map(opt => {
-        const valStr = String(opt[0]);
-        const lblStr = String(opt[1] != null ? opt[1] : opt[0]);
+      const isGroupedSub = sp.id === 'geo.subRegions' || typedOpts.some(o => Boolean(o.group)) || typedOpts.length > 16;
+      if (isGroupedSub) {
+        const sfHtml = renderSchemaFormHtml([{
+          key: sp.id,
+          type: 'enum-multi',
+          enhancedGroupSearch: true,
+          label: `${sp.label}（多选 OR，未选表示不限）`,
+          options: typedOpts,
+          rowClass: 'aw-dev-row',
+          chipAttr: 'data-aw-dev-x-subreg'
+        }], { [sp.id]: Array.from(selSet) });
+        return `<div data-aw-dev-x-sig-discrete="${esc(sp.id)}" data-aw-dev-x-sig-sf="1">${sfHtml}</div>`;
+      }
+      const chipsHtml = typedOpts.map(opt => {
+        const valStr = String(opt.value);
+        const lblStr = String(opt.label != null ? opt.label : opt.value);
         const on = selSet.has(valStr);
         return `<button type="button" class="aw-chip ${on ? 'aw-chip--on' : ''}" data-aw-dev-x-sig-chip="${esc(sp.id)}" data-aw-dev-x-sig-val="${esc(valStr)}" aria-pressed="${on ? 'true' : 'false'}">${esc(lblStr)}</button>`;
       }).join('');
       return `<div class="aw-dev-row" data-aw-dev-x-sig-discrete="${esc(sp.id)}">
         <label>${esc(sp.label)}（多选 OR，未选表示不限）</label>
-        <div class="aw-sf-chips" style="${sp.id === 'geo.subRegions' ? 'max-height:92px;overflow-y:auto;padding:3px' : ''}">${chipsHtml}</div>
+        <div class="aw-sf-chips">${chipsHtml}</div>
       </div>`;
     }).join('');
 
@@ -21396,6 +23065,20 @@ function createManifestAndCustomPlugin(deps) {
           tagInp.onchange = fn;
         }
       }
+    });
+
+    // Bind SchemaForm-backed grouped discrete signals (e.g. geo.subRegions)
+    formDiv.querySelectorAll('[data-aw-dev-x-sig-sf="1"]').forEach(wrapEl => {
+      const sigId = wrapEl.getAttribute('data-aw-dev-x-sig-discrete') || '';
+      const spec = getDomainSignal(sigId);
+      if (!spec) return;
+      const targetMap = spec.kind === 'flags' ? s.flags : s.in;
+      const sfTarget = { [sigId]: Array.isArray(targetMap[sigId]) ? targetMap[sigId].slice() : [] };
+      bindSchemaFormEvents(wrapEl, [{ key: sigId, type: 'enum-multi' }], sfTarget, vals => {
+        const picked = vals[sigId] !== undefined ? vals[sigId] : (vals.geo && vals.geo.subRegions);
+        targetMap[sigId] = Array.isArray(picked) ? picked.slice() : [];
+        renderCustomDomainPreview(previewDiv, domainId, xf, customMeta);
+      });
     });
 
     formDiv.querySelectorAll('[data-aw-dev-x-sig-chip]').forEach(btn => {
@@ -21798,13 +23481,28 @@ function createDevStudioController(ctx) {
       UI.devActiveDomain = 'weather';
     }
 
-    const studioShellSig = `${activeDomain}|${Boolean(UI.devImportOpen)}|${customDomains.map(d => `${d.id}:${d.label || ''}`).join(',')}|${UI.codexTheme || 'journal'}`;
+    const geoRev = resolveStudioGeoRevision(opts);
+    if (!UI._devGeoSubHooked && opts.api && opts.api.store && typeof opts.api.store.subscribe === 'function') {
+      UI._devGeoSubHooked = true;
+      try {
+        UI._devGeoUnsub = opts.api.store.subscribe(['geo', 'catalog'], topics => {
+          if (Array.isArray(topics) && topics.includes('geo')) {
+            UI._devForceRebuildNext = true;
+            if (UI.codexOpen && (UI.codexDevOpen || (c.pageRegistry && typeof c.pageRegistry.getTopSubview === 'function' && c.pageRegistry.getTopSubview() === 'devStudio'))) {
+              triggerRender(true);
+            }
+          }
+        });
+      } catch (e) { /* ignore */ }
+    }
+
+    const studioShellSig = `${activeDomain}|${Boolean(UI.devImportOpen)}|${customDomains.map(d => `${d.id}:${d.label || ''}`).join(',')}|${UI.codexTheme || 'journal'}|geo:${geoRev}`;
     const existingFormEl = shell.bodyDiv && shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('.aw-dev-form') : null;
     const existingPreviewEl = shell.bodyDiv && shell.bodyDiv.querySelector ? shell.bodyDiv.querySelector('.aw-dev-preview') : null;
     const forceStudioRebuild = Boolean(UI._devForceRebuildNext);
     if (forceStudioRebuild) UI._devForceRebuildNext = false;
     if (!forceStudioRebuild && renderOpts && renderOpts.fromPageRender && existingFormEl && existingPreviewEl && shell.bodyDiv._awStudioShellSig === studioShellSig) {
-      const envSig = `${UI.snapshot?.seed || ''}|${UI.snapshot?.location?.raw || ''}|${UI.snapshot?.time?.totalSlots || ''}`;
+      const envSig = `${UI.snapshot?.seed || ''}|${UI.snapshot?.location?.raw || ''}|${UI.snapshot?.time?.totalSlots || ''}|geo:${geoRev}`;
       if (shell.bodyDiv._awStudioEnvSig !== envSig) {
         shell.bodyDiv._awStudioEnvSig = envSig;
         if (builtinPlugins[activeDomain]) builtinPlugins[activeDomain].renderPreview(existingPreviewEl);
@@ -21816,13 +23514,33 @@ function createDevStudioController(ctx) {
     const savedPreviewScroll = existingPreviewEl ? (Number(existingPreviewEl.scrollTop) || 0) : (Number(UI._devPreviewScrollTop) || 0);
     const savedBodyScroll = shell.bodyDiv ? (Number(shell.bodyDiv.scrollTop) || 0) : 0;
 
+    // Preserve active input focus and grouped subregion search filter query across geoRevision / domain rebuilds
+    const doc = UI.doc || (shell.bodyDiv && shell.bodyDiv.ownerDocument);
+    const savedSfSearchByKey = {};
+    if (existingFormEl && typeof existingFormEl.querySelectorAll === 'function') {
+      existingFormEl.querySelectorAll('[data-aw-sf-search-inp]').forEach(inp => {
+        const k = inp.getAttribute('data-aw-sf-search-inp');
+        if (k && inp.value) savedSfSearchByKey[k] = String(inp.value);
+      });
+    }
+    let savedFocusSelector = '';
+    const prevActiveEl = doc && doc.activeElement;
+    if (prevActiveEl && shell.bodyDiv && typeof shell.bodyDiv.contains === 'function' && shell.bodyDiv.contains(prevActiveEl) && typeof prevActiveEl.getAttribute === 'function') {
+      const focusAttrs = ['data-aw-dev-load-search', 'data-aw-sf-search-inp', 'data-aw-sf-field', 'data-aw-dev-inp', 'data-aw-dev-c-inp', 'data-aw-dev-p-inp', 'data-aw-dev-x-inp'];
+      for (const attr of focusAttrs) {
+        const v = prevActiveEl.getAttribute(attr);
+        if (v) {
+          savedFocusSelector = `[${attr}="${v}"]`;
+          break;
+        }
+      }
+    }
+
     shell.bodyDiv._awStudioShellSig = studioShellSig;
-    shell.bodyDiv._awStudioEnvSig = `${UI.snapshot?.seed || ''}|${UI.snapshot?.location?.raw || ''}|${UI.snapshot?.time?.totalSlots || ''}`;
+    shell.bodyDiv._awStudioEnvSig = `${UI.snapshot?.seed || ''}|${UI.snapshot?.location?.raw || ''}|${UI.snapshot?.time?.totalSlots || ''}|geo:${geoRev}`;
     shell.bodyDiv.setAttribute('class', 'aw-dev-shell');
     shell.bodyDiv.setAttribute('data-aw-codex-body', '1');
     shell.bodyDiv.innerHTML = '';
-
-    const doc = UI.doc || (shell.bodyDiv && shell.bodyDiv.ownerDocument);
     const topbarDiv = doc.createElement('div');
     topbarDiv.setAttribute('class', 'aw-dev-topbar');
 
@@ -22148,6 +23866,22 @@ function createDevStudioController(ctx) {
       customPlugin.mountManifestPane(paneCtx);
     } else {
       customPlugin.mountCustomDomainPane(activeDomain, paneCtx);
+    }
+
+    // Restore grouped subregion search filter query & input focus after geoRevision / domain rebuild
+    Object.entries(savedSfSearchByKey).forEach(([sfKey, qVal]) => {
+      if (!qVal || !formDiv || typeof formDiv.querySelector !== 'function') return;
+      const inp = formDiv.querySelector(`[data-aw-sf-search-inp="${sfKey}"]`);
+      if (inp) {
+        inp.value = qVal;
+        if (typeof inp.oninput === 'function') inp.oninput({ stopPropagation() {} });
+      }
+    });
+    if (savedFocusSelector && shell.bodyDiv && typeof shell.bodyDiv.querySelector === 'function') {
+      const nextFocusEl = shell.bodyDiv.querySelector(savedFocusSelector);
+      if (nextFocusEl && typeof nextFocusEl.focus === 'function') {
+        nextFocusEl.focus();
+      }
     }
   }
 
@@ -24263,8 +25997,9 @@ function awGeoComputeVoronoiCells(regionsList, markersList) {
   const regs = Array.isArray(regionsList) && regionsList.length ? regionsList : REGIONS;
   const markers = Array.isArray(markersList) ? markersList : [];
   const isDefaultRegs = regs === REGIONS;
+  const rev = typeof getGeoRevision === 'function' ? getGeoRevision() : 0;
   const sig = isDefaultRegs
-    ? `${markers.length}:${markers.slice(0, 12).map(m => `${m.name}@${m.nx},${m.ny}`).join('|')}`
+    ? `${rev}:${regs.length}:${markers.length}:${markers.slice(0, 12).map(m => `${m.name}@${m.nx},${m.ny}`).join('|')}`
     : '';
   if (isDefaultRegs && sig && awGeoCachedVoronoiSig === sig && awGeoCachedVoronoiResult) {
     return awGeoCachedVoronoiResult;
@@ -24566,7 +26301,7 @@ function awGeoLoadDraftsMap(storage) {
   }
 }
 
-function awGeoHasActiveOverlay(UI) {
+function awGeoHasHighlightOverlay(UI) {
   if (!UI) return false;
   if (UI.lassoOpen || UI.lassoMode || UI.geoAuditMode || UI.continentalMeshOn) return true;
   if (UI.subRegHighlightOn && (UI.activeHighlightSubId || (UI.activeHighlightRegionAll && (UI.subRegOpen || UI.selectedRegionId)))) {
@@ -24575,11 +26310,79 @@ function awGeoHasActiveOverlay(UI) {
   return false;
 }
 
+function awGeoHasActiveOverlay(UI) {
+  if (!UI) return false;
+  if (awGeoHasHighlightOverlay(UI)) return true;
+  if (UI.landmarkPlacementActive || UI.landmarkPopOpen || UI.landmarkDraggingId) return true;
+  if (UI.landmarkDisplayMode !== 'hidden' && Number(UI.activeLandmarksCount) > 0) return true;
+  return false;
+}
+
 function createMapSubRegionHighlight(ctx) {
   const c = ctx || {};
   const MAP_IMG_W = Number.isFinite(c.imgW) ? c.imgW : 4864;
   const MAP_IMG_H = Number.isFinite(c.imgH) ? c.imgH : 2774;
   const getUI = () => c.UI || {};
+  let lastSeenGeoRev = -1;
+
+  function reconcileGeoRevisionIfNeeded() {
+    const UI = getUI();
+    const curRev = (c.opts && c.opts.api && c.opts.api.environment && typeof c.opts.api.environment.getGeoRevision === 'function')
+      ? c.opts.api.environment.getGeoRevision()
+      : (typeof getGeoRevision === 'function' ? getGeoRevision() : 0);
+    if (curRev === lastSeenGeoRev) return;
+    lastSeenGeoRev = curRev;
+    awGeoCachedVoronoiSig = '';
+    awGeoCachedVoronoiResult = null;
+    let geo = null;
+    if (c.opts && c.opts.api && c.opts.api.environment && typeof c.opts.api.environment.getEffectiveGeo === 'function') {
+      try { geo = c.opts.api.environment.getEffectiveGeo(); } catch (e) { geo = null; }
+    }
+    if (!geo && typeof getEffectiveGeo === 'function') {
+      try { geo = getEffectiveGeo(); } catch (e) { geo = null; }
+    }
+    if (!geo) return;
+
+    if (UI.activeHighlightSubId && !geo.subRegionById[UI.activeHighlightSubId]) {
+      const targetSub = geo.subRegionRedirects && geo.subRegionRedirects[UI.activeHighlightSubId];
+      if (targetSub && geo.subRegionById[targetSub]) {
+        UI.activeHighlightSubId = targetSub;
+        UI.subRegRegionId = geo.subRegionById[targetSub].regionId;
+      } else {
+        UI.activeHighlightSubId = '';
+      }
+    }
+    for (const rKey of ['selectedRegionId', 'subRegRegionId']) {
+      const rid = UI[rKey];
+      if (rid && !geo.regionById[rid]) {
+        const legSubs = geo.legacyGeoRedirects && geo.legacyGeoRedirects[rid];
+        const firstSub = Array.isArray(legSubs) && legSubs[0] ? geo.subRegionById[legSubs[0]] : null;
+        UI[rKey] = (firstSub && firstSub.regionId) || (geo.regions[0] && geo.regions[0].id) || '';
+      }
+    }
+  }
+
+  function getActiveDevDraftsIfEditing() {
+    const UI = getUI();
+    if (c.geoDevTool && (UI.lassoOpen || UI.lassoMode || UI.geoAuditMode) && typeof c.geoDevTool.getDraftsMap === 'function') {
+      return c.geoDevTool.getDraftsMap() || {};
+    }
+    return {};
+  }
+
+  function queryShapePolygon(subId) {
+    if (!subId) return null;
+    const fn = (c.opts && c.opts.api && c.opts.api.environment && typeof c.opts.api.environment.getSubRegionShape === 'function')
+      ? c.opts.api.environment.getSubRegionShape
+      : (typeof getSubRegionShape === 'function' ? getSubRegionShape : null);
+    if (!fn) return null;
+    try {
+      const sh = fn(subId);
+      return (sh && Array.isArray(sh.polygon) && sh.polygon.length >= 3) ? sh.polygon : null;
+    } catch (e) {
+      return null;
+    }
+  }
 
   function toCanvasPx(nx, ny) {
     if (typeof c.toCanvasPx === 'function') return c.toCanvasPx(nx, ny);
@@ -24623,11 +26426,17 @@ function createMapSubRegionHighlight(ctx) {
     if (!sr) return null;
     const draft = draftsMap && draftsMap[sr.id];
     const vPoly = voronoiById && voronoiById[sr.id];
-    const effectivePolygon = (draft && Array.isArray(draft.polygon) && draft.polygon.length >= 3)
-      ? draft.polygon
-      : ((Array.isArray(sr.polygon) && sr.polygon.length >= 3)
-        ? sr.polygon
-        : (Array.isArray(vPoly) && vPoly.length >= 3 ? vPoly : undefined));
+    let effectivePolygon;
+    if (draft && Array.isArray(draft.polygon) && draft.polygon.length >= 3) {
+      effectivePolygon = draft.polygon;
+    } else if (Array.isArray(sr.polygon) && sr.polygon.length >= 3) {
+      effectivePolygon = sr.polygon;
+    } else if (Array.isArray(vPoly) && vPoly.length >= 3) {
+      effectivePolygon = vPoly;
+    } else {
+      const shPoly = queryShapePolygon(sr.id);
+      if (shPoly) effectivePolygon = shPoly;
+    }
     return Object.assign({}, sr, {
       name: (draft && draft.name) || sr.name,
       keywords: (draft && Array.isArray(draft.keywords)) ? draft.keywords : sr.keywords,
@@ -24637,15 +26446,14 @@ function createMapSubRegionHighlight(ctx) {
 
   function getActiveMarkerHighlightSet() {
     const UI = getUI();
-    if (!awGeoHasActiveOverlay(UI)) return null;
+    reconcileGeoRevisionIfNeeded();
+    if (!awGeoHasHighlightOverlay(UI)) return null;
     if (c.geoDevTool && (UI.lassoOpen || UI.lassoMode || UI.geoAuditMode) && typeof c.geoDevTool.getHighlightedMarkerNormSet === 'function') {
       const devSet = c.geoDevTool.getHighlightedMarkerNormSet();
       if (devSet) return devSet;
     }
     const markers = Array.isArray(UI.mapMarkers) ? UI.mapMarkers : [];
-    const draftsMap = c.geoDevTool && typeof c.geoDevTool.getDraftsMap === 'function'
-      ? c.geoDevTool.getDraftsMap()
-      : {};
+    const draftsMap = getActiveDevDraftsIfEditing();
     const voronoi = awGeoComputeVoronoiCells(REGIONS, markers);
     const targetSubIds = [];
     if (UI.activeHighlightSubId) {
@@ -24675,10 +26483,11 @@ function createMapSubRegionHighlight(ctx) {
 
   function renderGeoOverlay() {
     const UI = getUI();
+    reconcileGeoRevisionIfNeeded();
     const svg = ensureGeoSvgLayer();
     if (!svg) return;
 
-    if (!awGeoHasActiveOverlay(UI)) {
+    if (!awGeoHasHighlightOverlay(UI)) {
       if (svg.innerHTML) svg.innerHTML = '';
       svg.style.display = 'none';
       return;
@@ -24691,9 +26500,7 @@ function createMapSubRegionHighlight(ctx) {
     }
 
     const markers = Array.isArray(UI.mapMarkers) ? UI.mapMarkers : [];
-    const draftsMap = c.geoDevTool && typeof c.geoDevTool.getDraftsMap === 'function'
-      ? c.geoDevTool.getDraftsMap()
-      : {};
+    const draftsMap = getActiveDevDraftsIfEditing();
     const voronoi = awGeoComputeVoronoiCells(REGIONS, markers);
     const padR = clampUi(105 * (UI.k || 0.25), 26, 58);
 
@@ -24789,7 +26596,1663 @@ function createMapSubRegionHighlight(ctx) {
     ensureGeoSvgLayer,
     renderGeoOverlay,
     getActiveMarkerHighlightSet,
-    hasActiveGeoOverlay: () => awGeoHasActiveOverlay(getUI())
+    hasActiveGeoOverlay: () => awGeoHasHighlightOverlay(getUI())
+  };
+}
+
+// ---- ui/map/mapCustomLandmarks.js ----
+// Non-Invasive Custom Map Landmarks Layer (#__aw_custom_pins__ at z-index 8815),
+// 60fps Matrix Follower, Crosshair <5px Placement, Editor & Landmark Book (#__aw_landmark_pop__).
+// Shared across Player and Dev Editions; zero mutation of host chr.map_markers or .openseadragon-overlay-wrapper.
+const AW_LM_KINDS = Object.freeze([
+  { id: 'camp', label: '临时营地', icon: 'campfire', badge: '⛺', mode: 'delta', val: 15, sanctuary: false },
+  { id: 'outpost', label: '据点/哨所', icon: 'outpost', badge: '🚩', mode: 'delta', val: 25, sanctuary: false },
+  { id: 'town', label: '村镇/聚落', icon: 'town', badge: '🏘', mode: 'override', val: 68, sanctuary: false },
+  { id: 'sanctuary', label: '庇护结界点', icon: 'sanctuary', badge: '🛡', mode: 'override', val: 88, sanctuary: true },
+  { id: 'ruins', label: '遗迹/险地', icon: 'ruins', badge: '🏛', mode: 'delta', val: -12, sanctuary: false },
+  { id: 'dungeon', label: '秘境/巢穴', icon: 'dungeon', badge: '🕳', mode: 'delta', val: -22, sanctuary: false },
+  { id: 'marker', label: '纯地理标记', icon: 'marker', badge: '📍', mode: 'inherit', val: 0, sanctuary: false }
+]);
+
+const AW_LM_KIND_BY_ID = Object.freeze(Object.fromEntries(AW_LM_KINDS.map(k => [k.id, k])));
+
+const AW_LM_ICON_GLYPHS = Object.freeze({
+  campfire: '⛺',
+  outpost: '🚩',
+  town: '🏘',
+  sanctuary: '🛡',
+  ruins: '🏛',
+  dungeon: '🕳',
+  marker: '📍'
+});
+
+function awLmEstimateNoteTokens(name, kindLabel, notes) {
+  const cleanNotes = String(notes || '').trim().slice(0, 45);
+  if (!cleanNotes) return 0;
+  const line = `[当前驻点] ${String(name || '未命名地标').trim()}（${kindLabel || '标记'}｜${cleanNotes}）`;
+  let cjk = 0, other = 0;
+  for (const ch of line) {
+    if (/[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]/.test(ch)) cjk++;
+    else other++;
+  }
+  return Math.max(1, Math.round(cjk * 1.15 + other * 0.35));
+}
+
+function awLmCornerGripHtml(target, title) {
+  return `<div class="aw-pop-foot"><div class="aw-resize-grip" data-aw-resize="${esc(target)}" title="${esc(title || '自由拖角调整宽高 · 双击还原默认')}">↙</div><span class="aw-pop-foot-hint">拖角缩放 · 双击还原</span></div>`;
+}
+
+function awLmCreateDefaultDraft(point) {
+  const pt = point && typeof point === 'object' ? point : {};
+  const nx = Number.isFinite(Number(pt.nx)) ? Math.round(clampUi(Number(pt.nx), 0, 1) * 1e4) / 1e4 : 0.5;
+  const ny = Number.isFinite(Number(pt.ny)) ? Math.round(clampUi(Number(pt.ny), 0, 1) * 1e4) / 1e4 : 0.5;
+  return {
+    id: '',
+    name: '',
+    aliasesText: '',
+    nx,
+    ny,
+    geoMode: pt.geoMode === 'manual' ? 'manual' : 'auto',
+    regionId: pt.regionId || '',
+    subRegionId: pt.subRegionId || '',
+    kind: 'camp',
+    icon: 'campfire',
+    safetyMode: 'delta',
+    safetyValue: 15,
+    sanctuary: false,
+    pinToPrompt: true,
+    notes: '',
+    pinnedPermanent: false,
+    customTags: [],
+    extraProps: {},
+    _safetyTouched: false
+  };
+}
+
+function createMapCustomLandmarks(ctx) {
+  const c = ctx || {};
+  const MAP_IMG_W = Number.isFinite(c.imgW) ? c.imgW : 4864;
+  const MAP_IMG_H = Number.isFinite(c.imgH) ? c.imgH : 2774;
+  const getUI = () => (typeof c.getUI === 'function' ? c.getUI() : c.UI) || {};
+  const getOpts = () => (typeof c.getOpts === 'function' ? c.getOpts() : c.opts) || {};
+  const getHost = () => (typeof c.getHost === 'function' ? c.getHost() : c.host) || (typeof window !== 'undefined' ? window : null);
+
+  let mountedAnchor = null;
+  let mountedCanvas = null;
+  let mountedDoc = null;
+  let storeUnsub = null;
+  let rafId = null;
+  let lastKnownFloor = undefined;
+  let lastKnownChatSig = '';
+  let cachedItems = [];
+  const pinElById = new Map();
+
+  const state = {
+    mode: 'book', // 'edit' | 'book'
+    draft: awLmCreateDefaultDraft(),
+    pendingDeleteId: '',
+    errorMsg: '',
+    statusMsg: '',
+    exportText: '',
+    importOpen: false,
+    importText: '',
+    importMode: 'merge',
+    importPreview: null,
+    flashPinId: '',
+    dragPreviewNorm: null,
+    placementDown: null
+  };
+
+  function getEnvApi() {
+    const opts = getOpts();
+    return (opts && opts.api && opts.api.environment) || null;
+  }
+
+  function queryEffectiveGeo() {
+    const env = getEnvApi();
+    if (env && typeof env.getEffectiveGeo === 'function') {
+      try { return env.getEffectiveGeo(); } catch (e) { /* fallback */ }
+    }
+    if (typeof getEffectiveGeo === 'function') {
+      try { return getEffectiveGeo(); } catch (e) { /* fallback */ }
+    }
+    return {
+      regions: REGIONS,
+      regionById: REGION_BY_ID,
+      subRegionById: SUBREGION_BY_ID,
+      subRegionRedirects: {}
+    };
+  }
+
+  function queryLocatePoint(nx, ny) {
+    const env = getEnvApi();
+    const fn = (env && typeof env.locateNormalizedPoint === 'function')
+      ? env.locateNormalizedPoint
+      : (typeof locateNormalizedPoint === 'function' ? locateNormalizedPoint : null);
+    if (fn) {
+      try { return fn(nx, ny); } catch (e) { /* fallback */ }
+    }
+    const r0 = REGIONS[0] || { id: 'augustium', subRegions: [{ id: 'augustium_capital' }] };
+    return { regionId: r0.id, subRegionId: (r0.subRegions[0] && r0.subRegions[0].id) || '', source: 'anchor' };
+  }
+
+  function querySubRegionShape(subId) {
+    const env = getEnvApi();
+    const fn = (env && typeof env.getSubRegionShape === 'function')
+      ? env.getSubRegionShape
+      : (typeof getSubRegionShape === 'function' ? getSubRegionShape : null);
+    if (fn && subId) {
+      try { return fn(subId); } catch (e) { /* fallback */ }
+    }
+    return null;
+  }
+
+  function resolveInteriorPointForSubRegion(subId) {
+    const shape = querySubRegionShape(subId);
+    if (!shape) {
+      const sr = SUBREGION_BY_ID[subId];
+      const reg = (sr && REGION_BY_ID[sr.regionId]) || REGIONS[0] || { nx: 0.5, ny: 0.5 };
+      return [Number(reg.nx) || 0.5, Number(reg.ny) || 0.5];
+    }
+    const [cx, cy] = Array.isArray(shape.centroid) ? shape.centroid : [0.5, 0.5];
+    const check = queryLocatePoint(cx, cy);
+    if (check && check.subRegionId === subId) {
+      return [Math.round(cx * 1e4) / 1e4, Math.round(cy * 1e4) / 1e4];
+    }
+    const poly = Array.isArray(shape.polygon) ? shape.polygon : [];
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i];
+      const b = poly[(i + 1) % poly.length];
+      const cPt = poly[(i + 2) % poly.length];
+      const candidates = [
+        [0.75 * cx + 0.25 * a[0], 0.75 * cy + 0.25 * a[1]],
+        [(a[0] + b[0] + cx) / 3, (a[1] + b[1] + cy) / 3],
+        [(a[0] + b[0] + cPt[0]) / 3, (a[1] + b[1] + cPt[1]) / 3],
+        [0.5 * a[0] + 0.5 * cx, 0.5 * a[1] + 0.5 * cy]
+      ];
+      for (const [tx, ty] of candidates) {
+        const x = clampUi(tx, 0, 1);
+        const y = clampUi(ty, 0, 1);
+        const loc = queryLocatePoint(x, y);
+        if (loc && loc.subRegionId === subId) {
+          return [Math.round(x * 1e4) / 1e4, Math.round(y * 1e4) / 1e4];
+        }
+      }
+    }
+    return [Math.round(clampUi(cx, 0, 1) * 1e4) / 1e4, Math.round(clampUi(cy, 0, 1) * 1e4) / 1e4];
+  }
+
+  function toCanvasPx(nx, ny) {
+    if (typeof c.toCanvasPx === 'function') return c.toCanvasPx(nx, ny);
+    const UI = getUI();
+    return [
+      (UI.k || 0) * (nx * MAP_IMG_W) + (UI.ox || 0),
+      (UI.k || 0) * (ny * MAP_IMG_H) + (UI.oy || 0)
+    ];
+  }
+
+  function queryActiveLandmarksList() {
+    const UI = getUI();
+    const env = getEnvApi();
+    if (!env) return [];
+    const listFn = (env.landmarks && typeof env.landmarks.list === 'function')
+      ? env.landmarks.list
+      : (typeof env.listLandmarks === 'function' ? env.listLandmarks : null);
+    if (!listFn) return [];
+    try {
+      const arg = (UI.msgId != null && Number.isSafeInteger(Number(UI.msgId)) && Number(UI.msgId) >= 0)
+        ? { maxMsgId: Number(UI.msgId) }
+        : {};
+      const res = listFn(arg);
+      return Array.isArray(res) ? res : [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function queryPreviewLandmark(draftObj) {
+    const env = getEnvApi();
+    const previewFn = (env && env.landmarks && typeof env.landmarks.preview === 'function')
+      ? env.landmarks.preview
+      : (env && typeof env.previewLandmark === 'function' ? env.previewLandmark : null);
+    const payload = buildDraftPayload(draftObj, true);
+    if (previewFn) {
+      try {
+        return { ok: true, data: previewFn(payload) };
+      } catch (err) {
+        return { ok: false, error: (err && err.message) || String(err) };
+      }
+    }
+    const loc = payload.geoMode === 'manual' && payload.subRegionId
+      ? { regionId: payload.regionId, subRegionId: payload.subRegionId }
+      : queryLocatePoint(payload.nx, payload.ny);
+    const geo = queryEffectiveGeo();
+    const reg = (geo.regionById && geo.regionById[loc.regionId]) || REGION_BY_ID[loc.regionId] || REGIONS[0] || {};
+    const baseEq = 55;
+    const eq = payload.sanctuary
+      ? 100
+      : (payload.safetyMode === 'inherit'
+        ? baseEq
+        : (payload.safetyMode === 'delta'
+          ? clampUi(baseEq + Number(payload.safetyValue || 0), 5, 96)
+          : clampUi(Number(payload.safetyValue || 68), 5, 96)));
+    return {
+      ok: true,
+      data: {
+        regionId: loc.regionId,
+        subRegionId: loc.subRegionId,
+        bindingStatus: 'valid',
+        baseEquilibrium: baseEq,
+        equilibrium: eq,
+        gateMode: payload.sanctuary ? 'sanctuary' : (payload.kind === 'town' ? 'city' : 'wild'),
+        maxSize: payload.kind === 'town' ? 'medium' : 'colossal',
+        locationText: `${reg.shortName || reg.id || '阿斯塔利亚'}·${payload.name || '未命名地标'}`
+      }
+    };
+  }
+
+  function buildDraftPayload(d, forPreview) {
+    const src = d || state.draft;
+    const rawName = String(src.name || '').trim() || (forPreview ? '新驻点' : '');
+    const aliases = String(src.aliasesText || '')
+      .split(/[,，、/｜|\n]+/)
+      .map(s => s.trim())
+      .filter(Boolean)
+      .slice(0, 4);
+    const nx = Number.isFinite(Number(src.nx)) ? Math.round(clampUi(Number(src.nx), 0, 1) * 1e4) / 1e4 : 0.5;
+    const ny = Number.isFinite(Number(src.ny)) ? Math.round(clampUi(Number(src.ny), 0, 1) * 1e4) / 1e4 : 0.5;
+    const geoMode = src.geoMode === 'manual' ? 'manual' : 'auto';
+    let regionId = src.regionId || '';
+    let subRegionId = src.subRegionId || '';
+    if (geoMode === 'auto' || !subRegionId) {
+      const loc = queryLocatePoint(nx, ny);
+      regionId = loc.regionId;
+      subRegionId = loc.subRegionId;
+    } else {
+      const geo = queryEffectiveGeo();
+      const sr = geo.subRegionById && geo.subRegionById[subRegionId];
+      if (sr) regionId = sr.regionId;
+    }
+    const kindMeta = AW_LM_KIND_BY_ID[src.kind] || AW_LM_KINDS[0];
+    const safetyMode = ['inherit', 'delta', 'override'].includes(src.safetyMode) ? src.safetyMode : kindMeta.mode;
+    let safetyValue = Number(src.safetyValue);
+    if (!Number.isFinite(safetyValue)) safetyValue = kindMeta.val;
+    if (safetyMode === 'inherit') safetyValue = 0;
+    else if (safetyMode === 'delta') safetyValue = clampUi(Math.round(safetyValue), -30, 35);
+    else if (safetyMode === 'override') safetyValue = clampUi(Math.round(safetyValue), 5, 95);
+
+    const out = {
+      name: rawName,
+      aliases,
+      nx,
+      ny,
+      geoMode,
+      regionId,
+      subRegionId,
+      kind: kindMeta.id,
+      icon: src.icon || kindMeta.icon,
+      safetyMode,
+      safetyValue,
+      sanctuary: kindMeta.id === 'sanctuary' || Boolean(src.sanctuary),
+      pinToPrompt: src.pinToPrompt !== false,
+      notes: String(src.notes || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 45),
+      pinnedPermanent: Boolean(src.pinnedPermanent)
+    };
+    if (Array.isArray(src.customTags) && src.customTags.length) {
+      out.customTags = src.customTags.slice();
+    }
+    if (src.extraProps && typeof src.extraProps === 'object' && Object.keys(src.extraProps).length) {
+      out.extraProps = Object.assign({}, src.extraProps);
+    }
+    return out;
+  }
+
+  function syncLassoPassthrough() {
+    const UI = getUI();
+    const hostEl = UI.customPinsHost;
+    if (!hostEl) return;
+    const lassoActive = Boolean(UI.lassoOpen && (UI.lassoMode || UI.geoAuditMode));
+    if (hostEl.classList && typeof hostEl.classList.toggle === 'function') {
+      hostEl.classList.toggle('is-lasso-passthrough', lassoActive);
+    } else {
+      const base = 'aw-custom-pins-layer';
+      hostEl.className = lassoActive ? `${base} is-lasso-passthrough` : base;
+    }
+    if (hostEl.style) {
+      hostEl.style.opacity = lassoActive ? '0.45' : '';
+    }
+    pinElById.forEach(pinEl => {
+      if (pinEl && pinEl.style) {
+        pinEl.style.pointerEvents = lassoActive ? 'none' : 'auto';
+      }
+    });
+  }
+
+  function isPinsLayerVisible() {
+    const UI = getUI();
+    const mode = UI.landmarkDisplayMode || 'always';
+    if (mode === 'hidden') return false;
+    if (mode === 'near') {
+      const canvas = UI.canvas || mountedCanvas;
+      const cw = (canvas && (canvas.clientWidth || canvas.offsetWidth)) || 1200;
+      const baseK = cw / MAP_IMG_W;
+      const ratio = baseK > 0 ? ((UI.k || 0) / baseK) : 1;
+      return ratio >= 1.5;
+    }
+    return true;
+  }
+
+  // 60fps hot path: ONLY updates transform / visibility from cached items & UI.k / UI.ox / UI.oy
+  function position() {
+    const UI = getUI();
+    const hostEl = UI.customPinsHost;
+    if (!hostEl) return;
+
+    if (!cachedItems.length || !isPinsLayerVisible()) {
+      if (hostEl.style && hostEl.style.display !== 'none') {
+        hostEl.style.display = 'none';
+      }
+      return;
+    }
+    if (hostEl.style && hostEl.style.display !== 'block') {
+      hostEl.style.display = 'block';
+    }
+
+    const canvas = UI.canvas || mountedCanvas;
+    const offX = (canvas && Number.isFinite(canvas.offsetLeft)) ? canvas.offsetLeft : 0;
+    const offY = (canvas && Number.isFinite(canvas.offsetTop)) ? canvas.offsetTop : 0;
+
+    for (let i = 0; i < cachedItems.length; i++) {
+      const lm = cachedItems[i];
+      const pinEl = pinElById.get(lm.id);
+      if (!pinEl) continue;
+      const isDraggingThis = UI.landmarkDraggingId === lm.id && Array.isArray(state.dragPreviewNorm);
+      const nx = isDraggingThis ? state.dragPreviewNorm[0] : lm.nx;
+      const ny = isDraggingThis ? state.dragPreviewNorm[1] : lm.ny;
+      const [cx, cy] = toCanvasPx(nx, ny);
+      const px = cx + offX;
+      const py = cy + offY;
+      const tf = `translate3d(${px.toFixed(2)}px, ${py.toFixed(2)}px, 0)`;
+      if (pinEl._awLastTf !== tf) {
+        pinEl._awLastTf = tf;
+        if (pinEl.style) pinEl.style.transform = tf;
+      }
+    }
+  }
+
+  function reconcilePinDomNodes() {
+    const UI = getUI();
+    const hostEl = UI.customPinsHost;
+    const doc = UI.doc || mountedDoc;
+    if (!hostEl || !doc) return;
+
+    const geo = queryEffectiveGeo();
+    const nextIds = new Set(cachedItems.map(x => x.id));
+
+    for (const [oldId, el] of pinElById.entries()) {
+      if (!nextIds.has(oldId)) {
+        try { if (typeof el.remove === 'function') el.remove(); } catch (e) { /* ignore */ }
+        pinElById.delete(oldId);
+      }
+    }
+
+    const lassoActive = Boolean(UI.lassoOpen && (UI.lassoMode || UI.geoAuditMode));
+    const hereLmId = UI.snapshot && UI.snapshot.location && UI.snapshot.location.landmark && UI.snapshot.location.landmark.id;
+
+    cachedItems.forEach(lm => {
+      let pinEl = pinElById.get(lm.id);
+      const isNew = !pinEl;
+      if (isNew) {
+        pinEl = doc.createElement('button');
+        pinEl.type = 'button';
+        pinEl.setAttribute('data-aw-lm-pin', lm.id);
+        pinEl.setAttribute('data-aw-lm-id', lm.id);
+        pinElById.set(lm.id, pinEl);
+        bindPinEvents(pinEl, lm.id);
+        hostEl.appendChild(pinEl);
+      }
+
+      const sr = geo.subRegionById && geo.subRegionById[lm.subRegionId];
+      const reg = geo.regionById && geo.regionById[lm.regionId];
+      const subLabel = lm.bindingStatus === 'unresolved'
+        ? '⚠️ 归属失效'
+        : `${(reg && reg.shortName) || lm.regionId || ''} · ${(sr && sr.name) || lm.subRegionId || ''}`;
+      const glyph = AW_LM_ICON_GLYPHS[lm.icon] || (AW_LM_KIND_BY_ID[lm.kind] && AW_LM_KIND_BY_ID[lm.kind].badge) || '📍';
+      const isActive = UI.landmarkPopOpen && !state.mode.startsWith('book') && state.draft.id === lm.id;
+      const isDragging = UI.landmarkDraggingId === lm.id;
+      const isFlash = state.flashPinId === lm.id;
+      const isHere = hereLmId === lm.id;
+
+      const cls = [
+        'aw-custom-pin',
+        `aw-custom-pin--${lm.kind || 'marker'}`,
+        isActive ? 'is-active' : '',
+        isDragging ? 'is-dragging' : '',
+        isFlash ? 'is-flash' : '',
+        isHere ? 'is-here' : '',
+        lm.bindingStatus === 'unresolved' ? 'is-unresolved' : ''
+      ].filter(Boolean).join(' ');
+
+      if (pinEl.className !== cls) {
+        pinEl.className = cls;
+        if (typeof pinEl.setAttribute === 'function') pinEl.setAttribute('class', cls);
+      }
+      if (pinEl.style) {
+        pinEl.style.pointerEvents = lassoActive ? 'none' : 'auto';
+      }
+      pinEl.title = `${lm.name}（${subLabel}）`;
+      const html = `<span class="aw-custom-pin-anchor"><span class="aw-custom-pin-head">${esc(glyph)}</span><span class="aw-custom-pin-tip"></span></span><span class="aw-custom-pin-label"><b>${esc(lm.name)}</b><small>${esc(subLabel)}</small></span>`;
+      if (pinEl._awLastHtml !== html) {
+        pinEl._awLastHtml = html;
+        pinEl.innerHTML = html;
+      }
+    });
+
+    syncLassoPassthrough();
+    position();
+  }
+
+  function bindPinEvents(pinEl, lmId) {
+    let downPt = null;
+    let dragging = false;
+
+    const onDown = ev => {
+      const UI = getUI();
+      if (UI.lassoOpen && (UI.lassoMode || UI.geoAuditMode)) return;
+      if (ev.button != null && ev.button !== 0) return;
+      if (ev.stopPropagation) ev.stopPropagation();
+
+      if (UI.landmarkDraggingId === lmId) {
+        if (ev.preventDefault) ev.preventDefault();
+        dragging = true;
+        downPt = { x: ev.clientX, y: ev.clientY };
+        if (ev.pointerId != null && typeof pinEl.setPointerCapture === 'function') {
+          try { pinEl.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
+        }
+        return;
+      }
+      downPt = { x: ev.clientX, y: ev.clientY };
+    };
+
+    const onMove = ev => {
+      const UI = getUI();
+      if (!dragging || UI.landmarkDraggingId !== lmId) return;
+      if (ev.stopPropagation) ev.stopPropagation();
+      if (ev.preventDefault) ev.preventDefault();
+      const pxPy = clientToCanvasPx(UI, ev.clientX, ev.clientY);
+      if (!pxPy) return;
+      const norm = canvasPxToNorm(UI, pxPy[0], pxPy[1], MAP_IMG_W, MAP_IMG_H);
+      if (!norm) return;
+      state.dragPreviewNorm = norm;
+      state.draft.nx = norm[0];
+      state.draft.ny = norm[1];
+      if (state.draft.geoMode !== 'manual') {
+        const loc = queryLocatePoint(norm[0], norm[1]);
+        state.draft.regionId = loc.regionId;
+        state.draft.subRegionId = loc.subRegionId;
+      }
+      position();
+      updatePopPreviewInPlace();
+    };
+
+    const onUp = ev => {
+      const UI = getUI();
+      if (dragging && UI.landmarkDraggingId === lmId) {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        if (ev && ev.pointerId != null && typeof pinEl.releasePointerCapture === 'function') {
+          try { pinEl.releasePointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
+        }
+        dragging = false;
+        state.dragPreviewNorm = null;
+        renderPop(true);
+        return;
+      }
+      if (downPt) {
+        const dist = Math.hypot((ev.clientX || 0) - downPt.x, (ev.clientY || 0) - downPt.y);
+        downPt = null;
+        if (dist <= 6) {
+          if (ev && ev.stopPropagation) ev.stopPropagation();
+          openEdit(lmId);
+        }
+      }
+    };
+
+    pinEl.onpointerdown = onDown;
+    pinEl.onpointermove = onMove;
+    pinEl.onpointerup = onUp;
+    pinEl.onclick = ev => {
+      const UI = getUI();
+      if (UI.lassoOpen && (UI.lassoMode || UI.geoAuditMode)) return;
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      if (!dragging) openEdit(lmId);
+    };
+  }
+
+  function refresh() {
+    const UI = getUI();
+    const curChatSig = `${UI.snapshot && UI.snapshot.seed ? UI.snapshot.seed : ''}`;
+    if (lastKnownChatSig && curChatSig && curChatSig !== lastKnownChatSig) {
+      // Chat switch: clear active placement, dragging, stale editor & status
+      cancelPlacement();
+      UI.landmarkDraggingId = '';
+      state.dragPreviewNorm = null;
+      state.errorMsg = '';
+      state.statusMsg = '';
+      state.importPreview = null;
+      if (UI.landmarkPopOpen && state.mode === 'edit' && state.draft.id) {
+        UI.landmarkPopOpen = false;
+      }
+    }
+    lastKnownChatSig = curChatSig;
+    lastKnownFloor = UI.msgId;
+
+    cachedItems = queryActiveLandmarksList();
+    UI.activeLandmarksCount = cachedItems.length;
+
+    if (UI.landmarkPopOpen && state.mode === 'edit' && state.draft.id) {
+      const stillExists = cachedItems.find(x => x.id === state.draft.id);
+      if (!stillExists) {
+        state.mode = 'book';
+        state.draft = awLmCreateDefaultDraft();
+        UI.landmarkDraggingId = '';
+      }
+    }
+
+    reconcilePinDomNodes();
+    if (UI.landmarkPopOpen) renderPop(true);
+  }
+
+  function scheduleRefresh() {
+    const UI = getUI();
+    const doc = UI.doc || mountedDoc;
+    const Win = (doc && doc.defaultView) || getHost();
+    if (rafId != null) return;
+    if (Win && typeof Win.requestAnimationFrame === 'function') {
+      rafId = Win.requestAnimationFrame(() => {
+        rafId = null;
+        refresh();
+      });
+    } else {
+      refresh();
+    }
+  }
+
+  function syncPlacementBanner() {
+    const UI = getUI();
+    const banner = UI.landmarkBanner;
+    if (!banner) return;
+    if (!UI.landmarkPlacementActive) {
+      banner.style.display = 'none';
+      return;
+    }
+    banner.style.display = 'flex';
+    const html = `<span>📍 点击地图任意位置安放地标 · 按 Esc 取消</span><button type="button" class="aw-chip" data-aw-lm-cancel-place="1">取消</button>`;
+    if (banner._awLastHtml !== html) {
+      banner._awLastHtml = html;
+      banner.innerHTML = html;
+      const btn = banner.querySelector('[data-aw-lm-cancel-place="1"]');
+      if (btn) {
+        btn.onclick = ev => {
+          ev.stopPropagation();
+          cancelPlacement();
+        };
+      }
+    }
+  }
+
+  function startPlacement() {
+    const UI = getUI();
+    if (UI.lassoOpen) return false;
+    UI.landmarkPlacementActive = true;
+    UI.landmarkDraggingId = '';
+    state.placementDown = null;
+    if (UI.canvas && UI.canvas.style) UI.canvas.style.cursor = 'crosshair';
+    if (UI.badgesHost && UI.badgesHost.style) UI.badgesHost.style.pointerEvents = 'none';
+    syncPlacementBanner();
+    if (typeof c.renderToolbar === 'function') c.renderToolbar(true);
+    return true;
+  }
+
+  function cancelPlacement() {
+    const UI = getUI();
+    if (!UI.landmarkPlacementActive && !state.placementDown) return;
+    UI.landmarkPlacementActive = false;
+    state.placementDown = null;
+    if (UI.canvas && UI.canvas.style && UI.canvas.style.cursor === 'crosshair') {
+      UI.canvas.style.cursor = '';
+    }
+    if (UI.badgesHost && UI.badgesHost.style) UI.badgesHost.style.pointerEvents = '';
+    syncPlacementBanner();
+    if (typeof c.renderToolbar === 'function') c.renderToolbar(true);
+  }
+
+  function openCreate(point) {
+    const UI = getUI();
+    cancelPlacement();
+    if (typeof c.closeOtherPanels === 'function') c.closeOtherPanels('landmark');
+    UI.landmarkPopOpen = true;
+    UI.landmarkBookMode = false;
+    UI.landmarkDraggingId = '';
+    state.mode = 'edit';
+    state.pendingDeleteId = '';
+    state.errorMsg = '';
+    state.statusMsg = '';
+    state.draft = awLmCreateDefaultDraft(point);
+    const loc = (state.draft.geoMode === 'manual' && state.draft.subRegionId)
+      ? { regionId: state.draft.regionId, subRegionId: state.draft.subRegionId }
+      : queryLocatePoint(state.draft.nx, state.draft.ny);
+    state.draft.regionId = loc.regionId;
+    state.draft.subRegionId = loc.subRegionId;
+    renderPop(true);
+    if (typeof c.renderAll === 'function') c.renderAll(true);
+  }
+
+  function openCreateForCurrentSubRegion(preferredSubId, preferredRegionId) {
+    const UI = getUI();
+    const geo = queryEffectiveGeo();
+    let targetSubId = preferredSubId || UI.activeHighlightSubId || '';
+    if (!targetSubId || !(geo.subRegionById && geo.subRegionById[targetSubId])) {
+      const rid = preferredRegionId || UI.subRegRegionId || UI.selectedRegionId || (UI.snapshot && UI.snapshot.location && UI.snapshot.location.regionId) || (geo.regions[0] && geo.regions[0].id) || '';
+      const reg = (geo.regionById && geo.regionById[rid]) || geo.regions[0];
+      const snapSubId = UI.snapshot && UI.snapshot.location && UI.snapshot.location.subRegionId;
+      if (snapSubId && reg && (reg.subRegions || []).some(s => s.id === snapSubId)) {
+        targetSubId = snapSubId;
+      } else if (reg && Array.isArray(reg.subRegions) && reg.subRegions[0]) {
+        targetSubId = reg.subRegions[0].id;
+      }
+    }
+    const [nx, ny] = resolveInteriorPointForSubRegion(targetSubId);
+    const sr = geo.subRegionById && geo.subRegionById[targetSubId];
+    openCreate({
+      nx,
+      ny,
+      regionId: (sr && sr.regionId) || preferredRegionId || '',
+      subRegionId: targetSubId
+    });
+  }
+
+  function openEdit(id) {
+    const UI = getUI();
+    cancelPlacement();
+    const env = getEnvApi();
+    const getFn = (env && env.landmarks && typeof env.landmarks.get === 'function')
+      ? env.landmarks.get
+      : (env && typeof env.getLandmark === 'function' ? env.getLandmark : null);
+    const arg = (UI.msgId != null && Number.isSafeInteger(Number(UI.msgId)) && Number(UI.msgId) >= 0)
+      ? { maxMsgId: Number(UI.msgId) }
+      : {};
+    const lm = (getFn ? getFn(id, arg) : null) || cachedItems.find(x => x.id === id);
+    if (!lm) return false;
+
+    if (typeof c.closeOtherPanels === 'function') c.closeOtherPanels('landmark');
+    UI.landmarkPopOpen = true;
+    UI.landmarkBookMode = false;
+    UI.landmarkEditingId = lm.id;
+    UI.landmarkDraggingId = '';
+    state.mode = 'edit';
+    state.pendingDeleteId = '';
+    state.errorMsg = '';
+    state.statusMsg = '';
+    state.draft = {
+      id: lm.id,
+      name: lm.name || '',
+      aliasesText: Array.isArray(lm.aliases) ? lm.aliases.join('、') : '',
+      nx: Number(lm.nx) || 0.5,
+      ny: Number(lm.ny) || 0.5,
+      geoMode: lm.geoMode === 'manual' ? 'manual' : 'auto',
+      regionId: lm.regionId || '',
+      subRegionId: lm.subRegionId || '',
+      bindingStatus: lm.bindingStatus || 'valid',
+      kind: lm.kind || 'camp',
+      icon: lm.icon || 'campfire',
+      safetyMode: lm.safetyMode || 'delta',
+      safetyValue: Number.isFinite(Number(lm.safetyValue)) ? Number(lm.safetyValue) : 0,
+      sanctuary: Boolean(lm.sanctuary),
+      pinToPrompt: lm.pinToPrompt !== false,
+      notes: lm.notes || '',
+      pinnedPermanent: Boolean(lm.pinnedPermanent),
+      createdAtMsgId: lm.createdAtMsgId,
+      customTags: Array.isArray(lm.customTags) ? lm.customTags.slice() : [],
+      extraProps: (lm.extraProps && typeof lm.extraProps === 'object') ? Object.assign({}, lm.extraProps) : {},
+      _safetyTouched: true
+    };
+    reconcilePinDomNodes();
+    renderPop(true);
+    return true;
+  }
+
+  function openBook() {
+    const UI = getUI();
+    cancelPlacement();
+    if (typeof c.closeOtherPanels === 'function') c.closeOtherPanels('landmark');
+    UI.landmarkPopOpen = true;
+    UI.landmarkBookMode = true;
+    UI.landmarkDraggingId = '';
+    state.mode = 'book';
+    state.pendingDeleteId = '';
+    state.errorMsg = '';
+    state.statusMsg = '';
+    refresh();
+    renderPop(true);
+  }
+
+  function closePop() {
+    const UI = getUI();
+    UI.landmarkPopOpen = false;
+    UI.landmarkDraggingId = '';
+    state.dragPreviewNorm = null;
+    if (UI.landmarkPop && UI.landmarkPop.style) UI.landmarkPop.style.display = 'none';
+    reconcilePinDomNodes();
+    if (typeof c.renderAll === 'function') c.renderAll(true);
+  }
+
+  function focusLandmarkOnMap(lm) {
+    if (!lm) return;
+    const UI = getUI();
+    state.flashPinId = lm.id;
+    if (lm.subRegionId && lm.bindingStatus !== 'unresolved') {
+      UI.subRegHighlightOn = true;
+      UI.activeHighlightSubId = lm.subRegionId;
+      UI.activeHighlightRegionAll = false;
+      if (lm.regionId) UI.subRegRegionId = lm.regionId;
+    }
+    let panned = false;
+    const viewer = UI._hookedOsdViewer || UI.osdViewer || (UI.canvas && (UI.canvas._osdViewer || UI.canvas.viewer));
+    if (viewer && viewer.viewport && typeof viewer.viewport.panTo === 'function') {
+      try {
+        if (typeof viewer.viewport.imageToViewportCoordinates === 'function') {
+          const vpPt = viewer.viewport.imageToViewportCoordinates(lm.nx * MAP_IMG_W, lm.ny * MAP_IMG_H);
+          viewer.viewport.panTo(vpPt, false);
+          panned = true;
+        } else {
+          viewer.viewport.panTo({ x: lm.nx, y: lm.ny * (MAP_IMG_H / MAP_IMG_W) }, false);
+          panned = true;
+        }
+      } catch (e) { panned = false; }
+    }
+    state.statusMsg = panned
+      ? `✓ 已平滑聚焦并高亮「${lm.name}」`
+      : `✓ 已在当前地图高亮闪烁「${lm.name}」`;
+    reconcilePinDomNodes();
+    if (c.subRegionHighlight && typeof c.subRegionHighlight.renderGeoOverlay === 'function') {
+      c.subRegionHighlight.renderGeoOverlay();
+    }
+    renderPop(true);
+  }
+
+  function updatePopPreviewInPlace() {
+    const UI = getUI();
+    const pop = UI.landmarkPop;
+    if (!pop || typeof pop.querySelector !== 'function') return;
+    const d = state.draft;
+    const coordEl = pop.querySelector('[data-aw-lm-coord-text="1"]');
+    const geo = queryEffectiveGeo();
+    const reg = (geo.regionById && geo.regionById[d.regionId]) || REGION_BY_ID[d.regionId];
+    const sr = (geo.subRegionById && geo.subRegionById[d.subRegionId]) || SUBREGION_BY_ID[d.subRegionId];
+    if (coordEl) {
+      coordEl.textContent = `坐标 (${Number(d.nx).toFixed(4)}, ${Number(d.ny).toFixed(4)}) · 归属：${(reg && reg.shortName) || d.regionId || '未知'} · ${(sr && sr.name) || d.subRegionId || '未定'}`;
+    }
+    const prevRes = queryPreviewLandmark(d);
+    const seqEl = pop.querySelector('[data-aw-lm-seq-preview="1"]');
+    if (seqEl && prevRes.ok && prevRes.data) {
+      const pv = prevRes.data;
+      const gateLbl = pv.gateMode === 'sanctuary'
+        ? '结界庇护 0%'
+        : (pv.gateMode === 'city' ? `聚落 4% · 限体型 ${pv.maxSize}` : '野外 34%');
+      seqEl.textContent = `Seq: ${Math.round(pv.baseEquilibrium)} → ${Math.round(pv.equilibrium)}（${gateLbl}）`;
+    }
+  }
+
+  function buildImportPreviewSummary(rawJson, mode) {
+    let parsed;
+    try {
+      parsed = typeof rawJson === 'string' ? JSON.parse(rawJson) : rawJson;
+    } catch (e) {
+      return { ok: false, error: 'JSON 格式不合法，无法解析' };
+    }
+    const items = Array.isArray(parsed) ? parsed : (parsed && Array.isArray(parsed.items) ? parsed.items : null);
+    if (!items) return { ok: false, error: '未找到 items 数组' };
+    const curNames = new Map(cachedItems.map(x => [String(x.name || '').trim().toLowerCase(), x]));
+    let added = 0, sameOrUpdate = 0, conflicts = 0;
+    const seenInBatch = new Set();
+    for (const it of items) {
+      const nm = String((it && it.name) || '').trim();
+      const key = nm.toLowerCase();
+      if (!nm || seenInBatch.has(key)) {
+        conflicts++;
+        continue;
+      }
+      seenInBatch.add(key);
+      if (curNames.has(key)) {
+        const existing = curNames.get(key);
+        const isIdentical = Math.abs(Number(existing.nx) - Number(it.nx)) < 1e-4 &&
+          Math.abs(Number(existing.ny) - Number(it.ny)) < 1e-4 &&
+          existing.kind === (it.kind || 'marker');
+        if (mode === 'replace' || isIdentical) sameOrUpdate++;
+        else conflicts++;
+      } else {
+        added++;
+      }
+    }
+    return {
+      ok: true,
+      total: items.length,
+      added,
+      sameOrUpdate,
+      conflicts,
+      replacingCount: mode === 'replace' ? cachedItems.length : 0
+    };
+  }
+
+  function renderPop(force) {
+    const UI = getUI();
+    const pop = UI.landmarkPop;
+    if (!pop) return;
+    if (!UI.landmarkPopOpen) {
+      pop.style.display = 'none';
+      return;
+    }
+    pop.style.display = 'flex';
+    if (pop.style && typeof pop.style.setProperty === 'function') {
+      pop.style.setProperty('--aw-font-scale', String(UI.fontScale || 1));
+      pop.style.setProperty('--aw-window-width', `${num(UI.landmarkWidth, 348)}px`);
+      pop.style.setProperty('--aw-window-height', `${num(UI.landmarkHeight, 490)}px`);
+    }
+
+    const geo = queryEffectiveGeo();
+    let bodyHtml = '';
+
+    if (state.mode === 'book') {
+      const byRegion = new Map();
+      const unresolvedList = [];
+      (geo.regions || REGIONS).forEach(r => byRegion.set(r.id, { reg: r, list: [] }));
+      cachedItems.forEach(lm => {
+        if (lm.bindingStatus === 'unresolved' || !byRegion.has(lm.regionId)) {
+          unresolvedList.push(lm);
+        } else {
+          byRegion.get(lm.regionId).list.push(lm);
+        }
+      });
+
+      const sections = [];
+      if (unresolvedList.length > 0) {
+        const rows = unresolvedList.map(lm =>
+          `<div class="aw-subreg-row" data-aw-lm-book-row="${esc(lm.id)}" style="cursor:pointer;border-color:rgba(217,119,6,0.55)">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
+              <b>⚠️ ${esc(lm.name)} <span class="aw-tag-pill aw-tag-pill--warn">归属失效，需重选</span></b>
+              <button type="button" class="aw-chip" data-aw-lm-book-edit="${esc(lm.id)}">✎ 修复归属</button>
+            </div>
+            <div class="aw-note-muted" style="font-size:10px">原绑定子区 ${esc(lm.subRegionId)} · (${Number(lm.nx).toFixed(3)}, ${Number(lm.ny).toFixed(3)})</div>
+          </div>`
+        ).join('');
+        sections.push(`<div class="aw-lore-sec" style="padding:6px 8px"><div class="aw-lore-lbl" style="color:#b45309">⚠️ 归属失效（需重选子区 · ${unresolvedList.length}）</div><div style="display:flex;flex-direction:column;gap:4px">${rows}</div></div>`);
+      }
+
+      byRegion.forEach(({ reg, list }) => {
+        if (!list.length) return;
+        const rows = list.map(lm => {
+          const sr = geo.subRegionById && geo.subRegionById[lm.subRegionId];
+          const glyph = AW_LM_ICON_GLYPHS[lm.icon] || '📍';
+          const permTag = lm.pinnedPermanent ? '<span class="aw-tag-pill">常驻</span>' : `<span class="aw-tag-pill">#${lm.createdAtMsgId}楼</span>`;
+          return `<div class="aw-subreg-row" data-aw-lm-book-row="${esc(lm.id)}" style="cursor:pointer">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
+              <span><b>${esc(glyph)} ${esc(lm.name)}</b> ${permTag}</span>
+              <button type="button" class="aw-chip" data-aw-lm-book-edit="${esc(lm.id)}">✎ 编辑</button>
+            </div>
+            <div class="aw-note-muted" style="font-size:10px">${esc((sr && sr.name) || lm.subRegionId)} · (${Number(lm.nx).toFixed(3)}, ${Number(lm.ny).toFixed(3)})${lm.notes ? ` · ${esc(lm.notes)}` : ''}</div>
+          </div>`;
+        }).join('');
+        sections.push(`<div class="aw-lore-sec" style="padding:6px 8px"><div class="aw-lore-lbl">${esc(reg.shortName)} (${list.length})</div><div style="display:flex;flex-direction:column;gap:4px">${rows}</div></div>`);
+      });
+
+      const listContent = sections.length
+        ? sections.join('')
+        : '<div class="aw-note-muted" style="padding:12px;text-align:center">当前聊天存档尚未安放自建地标。<br>可点下方「+ 地图选点新建」或在子区抽屉点「+ 在此设驻点」。</div>';
+
+      let importBoxHtml = '';
+      if (state.importOpen) {
+        const pv = state.importPreview;
+        const pvHtml = pv
+          ? (pv.ok
+            ? `<div class="aw-lore-sec" data-aw-lm-import-preview="1" style="padding:5px 8px;font-size:10.5px;border-color:rgba(22,163,74,0.45)">
+                <div>📊 <b>本存档导入预览</b>：共 <b>${pv.total}</b> 条 ｜ 将新增 <b>${pv.added}</b> 条 ｜ 同名跳过/更新 <b>${pv.sameOrUpdate}</b> 条 ｜ 冲突 <b>${pv.conflicts}</b> 条${pv.replacingCount ? ` ｜ 替换现有 <b>${pv.replacingCount}</b> 条` : ''}</div>
+                <button type="button" class="aw-btn aw-btn--active aw-btn--mini" style="margin-top:4px" data-aw-lm-act="confirm-import">✓ 确认导入到本聊天存档</button>
+              </div>`
+            : `<div class="aw-tag-pill aw-tag-pill--warn" data-aw-lm-import-preview="error">⚠ ${esc(pv.error)}</div>`)
+          : '';
+        importBoxHtml = `<div class="aw-lore-sec" style="padding:6px 8px;display:flex;flex-direction:column;gap:5px">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:5px">
+            <span class="aw-lore-lbl">导入地标 JSON 到当前聊天存档</span>
+            <div class="aw-chip-row">
+              <button type="button" class="aw-chip ${state.importMode === 'merge' ? 'aw-chip--on' : ''}" data-aw-lm-import-mode="merge">合并 (merge)</button>
+              <button type="button" class="aw-chip ${state.importMode === 'replace' ? 'aw-chip--on' : ''}" data-aw-lm-import-mode="replace">替换 (replace)</button>
+            </div>
+          </div>
+          <textarea class="aw-dev-ta" data-aw-lm-import-ta="1" placeholder="粘贴导出的 astaria.landmarks.v1 JSON…" style="min-height:68px;font-family:Consolas,monospace;font-size:10px">${esc(state.importText)}</textarea>
+          <div style="display:flex;gap:5px">
+            <button type="button" class="aw-chip aw-chip--on" data-aw-lm-act="preview-import">🔍 预览导入影响</button>
+            <button type="button" class="aw-chip" data-aw-lm-act="toggle-import">收起</button>
+          </div>
+          ${pvHtml}
+        </div>`;
+      }
+
+      bodyHtml = `<div class="aw-subreg-list" style="padding:8px 10px;display:flex;flex-direction:column;gap:6px">
+        <div style="display:flex;gap:5px;flex-wrap:wrap">
+          <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-lm-act="start-placement">📍 + 地图选点新建</button>
+          <button type="button" class="aw-btn aw-btn--mini" data-aw-lm-act="create-here">⛺ + 当前子区设驻点</button>
+          <button type="button" class="aw-btn aw-btn--mini" data-aw-lm-act="export-json">📤 导出 JSON</button>
+          <button type="button" class="aw-btn aw-btn--mini" data-aw-lm-act="toggle-import">📥 导入 JSON</button>
+        </div>
+        ${state.errorMsg ? `<div class="aw-tag-pill aw-tag-pill--warn" data-aw-lm-error="1">⚠ ${esc(state.errorMsg)}</div>` : ''}
+        ${state.statusMsg ? `<div class="aw-note-muted" data-aw-lm-status="1" style="font-size:10px">${esc(state.statusMsg)}</div>` : ''}
+        ${importBoxHtml}
+        <div style="display:flex;flex-direction:column;gap:5px;max-height:310px;overflow-y:auto" data-aw-lm-book-list="1">${listContent}</div>
+        ${state.exportText ? `<textarea class="aw-dev-ta" data-aw-lm-export-ta="1" readonly style="min-height:74px;font-family:Consolas,monospace;font-size:10px">${esc(state.exportText)}</textarea>` : ''}
+      </div>`;
+    } else {
+      const d = state.draft;
+      const kindChipsHtml = AW_LM_KINDS.map(k => {
+        const on = d.kind === k.id;
+        return `<button type="button" class="aw-chip ${on ? 'aw-chip--on' : ''}" data-aw-lm-kind="${esc(k.id)}" aria-pressed="${on ? 'true' : 'false'}">${esc(k.badge)} ${esc(k.label)}</button>`;
+      }).join('');
+
+      const reg = (geo.regionById && geo.regionById[d.regionId]) || REGION_BY_ID[d.regionId];
+      const sr = (geo.subRegionById && geo.subRegionById[d.subRegionId]) || SUBREGION_BY_ID[d.subRegionId];
+      const isUnresolved = d.geoMode === 'manual' && (!sr || d.bindingStatus === 'unresolved');
+      const isRedirected = d.bindingStatus === 'redirected';
+
+      const manualSelectOpts = (geo.regions || REGIONS).map(r => {
+        const subOpts = (r.subRegions || []).map(s =>
+          `<option value="${esc(s.id)}" ${s.id === d.subRegionId ? 'selected' : ''}>${esc(r.shortName)} · ${esc(s.name)}</option>`
+        ).join('');
+        return `<optgroup label="${esc(r.shortName)}">${subOpts}</optgroup>`;
+      }).join('');
+
+      const prevRes = queryPreviewLandmark(d);
+      const pv = prevRes.ok ? prevRes.data : null;
+      const gateLbl = pv
+        ? (pv.gateMode === 'sanctuary'
+          ? '结界庇护 0%'
+          : (pv.gateMode === 'city' ? `聚落 4% · 限体型 ${pv.maxSize}` : '野外 34%'))
+        : '推演中';
+      const seqText = pv
+        ? `Seq: ${Math.round(pv.baseEquilibrium)} → ${Math.round(pv.equilibrium)}（${gateLbl}）`
+        : (prevRes.error || '预览不可用');
+
+      const kindMeta = AW_LM_KIND_BY_ID[d.kind] || AW_LM_KINDS[0];
+      const noteChars = [...String(d.notes || '')].length;
+      const estTokens = awLmEstimateNoteTokens(d.name, kindMeta.label, d.notes);
+      const isDraggingPin = UI.landmarkDraggingId && UI.landmarkDraggingId === d.id;
+
+      const deleteBtnHtml = d.id
+        ? (state.pendingDeleteId === d.id
+          ? `<button type="button" class="aw-chip aw-chip--on" data-aw-lm-act="confirm-delete" style="color:#b91c1c;border-color:#dc2626">⚠️ 确认删除</button><button type="button" class="aw-chip" data-aw-lm-act="cancel-delete">取消</button>`
+          : `<button type="button" class="aw-btn aw-btn--mini" data-aw-lm-act="request-delete" style="color:#b91c1c">🗑 删除</button>`)
+        : '';
+
+      bodyHtml = `<div class="aw-subreg-list" style="padding:8px 10px;display:flex;flex-direction:column;gap:6px">
+        <div style="display:grid;grid-template-columns:1.1fr 1fr;gap:5px">
+          <div>
+            <label style="font-size:10px;font-weight:700">地标名称 (1..24字)*</label>
+            <input type="text" class="aw-dev-inp" maxlength="24" placeholder="如：灰苇哨所营地" value="${esc(d.name)}" data-aw-lm-inp="name">
+          </div>
+          <div>
+            <label style="font-size:10px;font-weight:700">简称/别名 (最多4个，顿号分隔)</label>
+            <input type="text" class="aw-dev-inp" placeholder="如：灰苇营地、芦苇哨所" value="${esc(d.aliasesText)}" data-aw-lm-inp="aliases">
+          </div>
+        </div>
+        <div>
+          <label style="font-size:10px;font-weight:700">驻点类型 (7选1)</label>
+          <div class="aw-chip-row" style="margin-top:2px">${kindChipsHtml}</div>
+        </div>
+        <div class="aw-lore-sec" style="padding:6px 8px;display:flex;flex-direction:column;gap:4px">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:5px;flex-wrap:wrap">
+            <span style="font-size:10.5px;font-weight:700" data-aw-lm-coord-text="1">坐标 (${Number(d.nx).toFixed(4)}, ${Number(d.ny).toFixed(4)}) · 归属：${esc((reg && reg.shortName) || d.regionId || '未知')} · ${esc((sr && sr.name) || d.subRegionId || '未定')}</span>
+            ${d.id ? `<button type="button" class="aw-chip ${isDraggingPin ? 'aw-chip--on' : ''}" data-aw-lm-act="toggle-drag-pin">${isDraggingPin ? '✓ 拖动图钉中 (点此结束)' : '🎯 微调位置'}</button>` : ''}
+          </div>
+          ${isUnresolved ? `<div class="aw-tag-pill aw-tag-pill--warn" data-aw-lm-unresolved="1">⚠️ 归属失效，需重选（原绑定子区 ${esc(d.subRegionId)} 已移除）</div>` : ''}
+          ${isRedirected ? `<div class="aw-tag-pill">↪ 原绑定子区已迁移，已自动跟随至 ${esc((sr && sr.name) || d.subRegionId)}</div>` : ''}
+          <div class="aw-chip-row">
+            <button type="button" class="aw-chip ${d.geoMode !== 'manual' ? 'aw-chip--on' : ''}" data-aw-lm-geomode="auto">自动坐标归属 (auto)</button>
+            <button type="button" class="aw-chip ${d.geoMode === 'manual' ? 'aw-chip--on' : ''}" data-aw-lm-geomode="manual">手动指定子区 (manual)</button>
+          </div>
+          ${d.geoMode === 'manual' ? `<select class="aw-dev-sel" data-aw-lm-manual-sub="1"><option value="">-- 请选择有效归属子区 --</option>${manualSelectOpts}</select>` : ''}
+        </div>
+        <div class="aw-lore-sec" style="padding:6px 8px;display:flex;flex-direction:column;gap:4px">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:5px;flex-wrap:wrap">
+            <span class="aw-lore-lbl">🛡 动态安全度均衡修正</span>
+            <span class="aw-tag-pill" data-aw-lm-seq-preview="1">${esc(seqText)}</span>
+          </div>
+          <div class="aw-chip-row">
+            <button type="button" class="aw-chip ${d.safetyMode === 'inherit' ? 'aw-chip--on' : ''}" data-aw-lm-smode="inherit">继承子区</button>
+            <button type="button" class="aw-chip ${d.safetyMode === 'delta' ? 'aw-chip--on' : ''}" data-aw-lm-smode="delta">偏移修正 (-30..+35)</button>
+            <button type="button" class="aw-chip ${d.safetyMode === 'override' ? 'aw-chip--on' : ''}" data-aw-lm-smode="override">固定基准 (5..95)</button>
+          </div>
+          ${d.safetyMode !== 'inherit' ? `<div style="display:flex;align-items:center;gap:6px">
+            <input type="range" class="aw-slider" min="${d.safetyMode === 'delta' ? -30 : 5}" max="${d.safetyMode === 'delta' ? 35 : 95}" step="1" value="${d.safetyValue}" data-aw-lm-safety-slider="1" style="flex:1">
+            <input type="number" class="aw-dev-inp" min="${d.safetyMode === 'delta' ? -30 : 5}" max="${d.safetyMode === 'delta' ? 35 : 95}" step="1" value="${d.safetyValue}" data-aw-lm-safety-val="1" style="width:62px">
+          </div>` : ''}
+          <label style="display:inline-flex;align-items:center;gap:5px;font-size:10.5px;cursor:pointer">
+            <input type="checkbox" data-aw-lm-chk="sanctuary" ${d.sanctuary || d.kind === 'sanctuary' ? 'checked' : ''} ${d.kind === 'sanctuary' ? 'disabled' : ''}>
+            <span>赋予魔法结界庇护（安全度锁 100 · 魔物池 0%）</span>
+          </label>
+        </div>
+        <div class="aw-lore-sec" style="padding:6px 8px;display:flex;flex-direction:column;gap:4px">
+          <div style="display:flex;align-items:center;justify-content:space-between">
+            <span class="aw-lore-lbl">📝 一句话驻点环境注记（上限 45 字）</span>
+            <span class="aw-note-muted" data-aw-lm-note-count="1" style="font-size:10px">${noteChars}/45 字 · 约 ${estTokens} Tokens</span>
+          </div>
+          <input type="text" class="aw-dev-inp" maxlength="45" placeholder="如：高坡木栅与驱虫篝火，夜间可避沼瘴" value="${esc(d.notes)}" data-aw-lm-inp="notes">
+          <label style="display:inline-flex;align-items:center;gap:5px;font-size:10.5px;cursor:pointer">
+            <input type="checkbox" data-aw-lm-chk="pinToPrompt" ${d.pinToPrompt !== false ? 'checked' : ''}>
+            <span>身处此地时注入正文背景（不在场时 0 Token）</span>
+          </label>
+          <label style="display:inline-flex;align-items:center;gap:5px;font-size:10.5px;cursor:pointer">
+            <input type="checkbox" data-aw-lm-chk="pinnedPermanent" ${d.pinnedPermanent ? 'checked' : ''}>
+            <span>设为跨楼层常驻地标（删楼/回退不消失）</span>
+          </label>
+        </div>
+        ${state.errorMsg ? `<div class="aw-tag-pill aw-tag-pill--warn" data-aw-lm-error="1" style="color:#b91c1c">⚠ ${esc(state.errorMsg)}</div>` : ''}
+        ${state.statusMsg ? `<div class="aw-note-muted" data-aw-lm-status="1" style="font-size:10px">${esc(state.statusMsg)}</div>` : ''}
+        <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center">
+          <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-lm-act="save">💾 保存地标</button>
+          <button type="button" class="aw-btn aw-btn--mini" data-aw-lm-act="set-here">📍 设为当前所在地</button>
+          ${deleteBtnHtml}
+          <button type="button" class="aw-chip" style="margin-left:auto" data-aw-lm-act="open-book">📖 地标簿 (${cachedItems.length})</button>
+        </div>
+      </div>`;
+    }
+
+    const html = `<div class="aw-subreg-head">
+      <div class="aw-chip-row">
+        <button type="button" class="aw-chip ${state.mode === 'edit' ? 'aw-chip--on' : ''}" data-aw-lm-tab="edit">${state.draft.id ? `✎ 编辑驻点 (${esc(state.draft.name || state.draft.id)})` : '📍 新建地图驻点'}</button>
+        <button type="button" class="aw-chip ${state.mode === 'book' ? 'aw-chip--on' : ''}" data-aw-lm-tab="book">📖 地标簿 (${cachedItems.length})</button>
+      </div>
+      <button type="button" class="aw-close-btn" data-aw-lm-close="1">×</button>
+    </div>
+    ${bodyHtml}
+    ${awLmCornerGripHtml('landmark', '自由拖角调整宽高 · 双击还原默认')}`;
+
+    if (!force && pop._awLastHtml === html) return;
+    pop._awLastHtml = html;
+    pop.innerHTML = html;
+
+    const grip = pop.querySelector('[data-aw-resize="landmark"]');
+    if (grip && typeof c.makeGripCtx === 'function') {
+      bindCornerResizeGrip(c.makeGripCtx(), grip, pop, {
+        hudKey: 'landmark',
+        wKey: 'landmarkWidth',
+        hKey: 'landmarkHeight',
+        heightMode: 'px',
+        unit: 'px',
+        getW: () => num(UI.landmarkWidth, 348),
+        setW: v => {
+          UI.landmarkWidth = v;
+          if (pop.style && typeof pop.style.setProperty === 'function') pop.style.setProperty('--aw-window-width', `${v}px`);
+        },
+        getH: () => num(UI.landmarkHeight, 490),
+        setH: v => {
+          UI.landmarkHeight = v;
+          if (pop.style && typeof pop.style.setProperty === 'function') pop.style.setProperty('--aw-window-height', `${v}px`);
+        },
+        minW: 280, maxW: 560, minH: 300, maxH: 720,
+        resetW: 348, resetH: 490
+      });
+    }
+
+    const closeBtn = pop.querySelector('[data-aw-lm-close="1"]');
+    if (closeBtn) closeBtn.onclick = ev => { ev.stopPropagation(); closePop(); };
+
+    pop.querySelectorAll('[data-aw-lm-tab]').forEach(btn => {
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        state.mode = btn.getAttribute('data-aw-lm-tab') === 'book' ? 'book' : 'edit';
+        UI.landmarkBookMode = state.mode === 'book';
+        renderPop(true);
+      };
+    });
+
+    const nameInp = pop.querySelector('[data-aw-lm-inp="name"]');
+    if (nameInp) {
+      nameInp.oninput = ev => {
+        ev.stopPropagation();
+        state.draft.name = nameInp.value || '';
+        updatePopPreviewInPlace();
+      };
+    }
+
+    const aliasInp = pop.querySelector('[data-aw-lm-inp="aliases"]');
+    if (aliasInp) {
+      aliasInp.oninput = ev => {
+        ev.stopPropagation();
+        state.draft.aliasesText = aliasInp.value || '';
+      };
+    }
+
+    const notesInp = pop.querySelector('[data-aw-lm-inp="notes"]');
+    if (notesInp) {
+      notesInp.oninput = ev => {
+        ev.stopPropagation();
+        state.draft.notes = notesInp.value || '';
+        const cntEl = pop.querySelector('[data-aw-lm-note-count="1"]');
+        if (cntEl) {
+          const kindMeta = AW_LM_KIND_BY_ID[state.draft.kind] || AW_LM_KINDS[0];
+          const chars = [...String(state.draft.notes || '')].length;
+          const toks = awLmEstimateNoteTokens(state.draft.name, kindMeta.label, state.draft.notes);
+          cntEl.textContent = `${chars}/45 字 · 约 ${toks} Tokens`;
+        }
+      };
+    }
+
+    pop.querySelectorAll('[data-aw-lm-kind]').forEach(btn => {
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        const kId = btn.getAttribute('data-aw-lm-kind') || 'camp';
+        const kMeta = AW_LM_KIND_BY_ID[kId] || AW_LM_KINDS[0];
+        state.draft.kind = kMeta.id;
+        state.draft.icon = kMeta.icon;
+        if (!state.draft.id && !state.draft._safetyTouched) {
+          state.draft.safetyMode = kMeta.mode;
+          state.draft.safetyValue = kMeta.val;
+          state.draft.sanctuary = kMeta.sanctuary;
+        } else if (kMeta.id === 'sanctuary') {
+          state.draft.sanctuary = true;
+        }
+        renderPop(true);
+      };
+    });
+
+    pop.querySelectorAll('[data-aw-lm-geomode]').forEach(btn => {
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        const gm = btn.getAttribute('data-aw-lm-geomode') === 'manual' ? 'manual' : 'auto';
+        state.draft.geoMode = gm;
+        if (gm === 'auto') {
+          const loc = queryLocatePoint(state.draft.nx, state.draft.ny);
+          state.draft.regionId = loc.regionId;
+          state.draft.subRegionId = loc.subRegionId;
+          state.draft.bindingStatus = 'valid';
+        }
+        renderPop(true);
+      };
+    });
+
+    const manualSubSel = pop.querySelector('[data-aw-lm-manual-sub="1"]');
+    if (manualSubSel) {
+      manualSubSel.onchange = ev => {
+        ev.stopPropagation();
+        const sid = manualSubSel.value || '';
+        state.draft.subRegionId = sid;
+        const sr = geo.subRegionById && geo.subRegionById[sid];
+        if (sr) {
+          state.draft.regionId = sr.regionId;
+          state.draft.bindingStatus = 'valid';
+        }
+        renderPop(true);
+      };
+    }
+
+    pop.querySelectorAll('[data-aw-lm-smode]').forEach(btn => {
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        const sm = btn.getAttribute('data-aw-lm-smode') || 'inherit';
+        state.draft.safetyMode = sm;
+        state.draft._safetyTouched = true;
+        if (sm === 'inherit') state.draft.safetyValue = 0;
+        else if (sm === 'delta') state.draft.safetyValue = clampUi(Number(state.draft.safetyValue) || 15, -30, 35);
+        else if (sm === 'override') state.draft.safetyValue = clampUi(Number(state.draft.safetyValue) || 68, 5, 95);
+        renderPop(true);
+      };
+    });
+
+    const sSlider = pop.querySelector('[data-aw-lm-safety-slider="1"]');
+    const sValInp = pop.querySelector('[data-aw-lm-safety-val="1"]');
+    const syncSafetyVal = (rawVal, srcEl) => {
+      const lo = state.draft.safetyMode === 'delta' ? -30 : 5;
+      const hi = state.draft.safetyMode === 'delta' ? 35 : 95;
+      const v = clampUi(Math.round(Number(rawVal) || 0), lo, hi);
+      state.draft.safetyValue = v;
+      state.draft._safetyTouched = true;
+      if (sSlider && sSlider !== srcEl) sSlider.value = String(v);
+      if (sValInp && sValInp !== srcEl) sValInp.value = String(v);
+      updatePopPreviewInPlace();
+    };
+    if (sSlider) {
+      sSlider.oninput = ev => { ev.stopPropagation(); syncSafetyVal(sSlider.value, sSlider); };
+      sSlider.onchange = ev => { ev.stopPropagation(); syncSafetyVal(sSlider.value, sSlider); };
+    }
+    if (sValInp) {
+      sValInp.oninput = ev => { ev.stopPropagation(); syncSafetyVal(sValInp.value, sValInp); };
+      sValInp.onchange = ev => { ev.stopPropagation(); syncSafetyVal(sValInp.value, sValInp); };
+    }
+
+    pop.querySelectorAll('[data-aw-lm-chk]').forEach(chk => {
+      chk.onchange = ev => {
+        ev.stopPropagation();
+        const k = chk.getAttribute('data-aw-lm-chk');
+        if (k === 'sanctuary') {
+          state.draft.sanctuary = Boolean(chk.checked);
+          state.draft._safetyTouched = true;
+          updatePopPreviewInPlace();
+        } else if (k === 'pinToPrompt') {
+          state.draft.pinToPrompt = Boolean(chk.checked);
+        } else if (k === 'pinnedPermanent') {
+          state.draft.pinnedPermanent = Boolean(chk.checked);
+        }
+      };
+    });
+
+    pop.querySelectorAll('[data-aw-lm-book-edit]').forEach(btn => {
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        openEdit(btn.getAttribute('data-aw-lm-book-edit') || '');
+      };
+    });
+
+    pop.querySelectorAll('[data-aw-lm-book-row]').forEach(row => {
+      row.onclick = ev => {
+        if (ev.target && ev.target.closest && ev.target.closest('[data-aw-lm-book-edit]')) return;
+        ev.stopPropagation();
+        const id = row.getAttribute('data-aw-lm-book-row') || '';
+        const lm = cachedItems.find(x => x.id === id);
+        if (lm) focusLandmarkOnMap(lm);
+      };
+    });
+
+    pop.querySelectorAll('[data-aw-lm-import-mode]').forEach(btn => {
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        state.importMode = btn.getAttribute('data-aw-lm-import-mode') === 'replace' ? 'replace' : 'merge';
+        if (state.importText) {
+          state.importPreview = buildImportPreviewSummary(state.importText, state.importMode);
+        }
+        renderPop(true);
+      };
+    });
+
+    const impTa = pop.querySelector('[data-aw-lm-import-ta="1"]');
+    if (impTa) {
+      impTa.oninput = ev => {
+        ev.stopPropagation();
+        state.importText = impTa.value || '';
+        state.importPreview = null;
+      };
+    }
+
+    pop.querySelectorAll('[data-aw-lm-act]').forEach(btn => {
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        const act = btn.getAttribute('data-aw-lm-act');
+        const env = getEnvApi();
+
+        if (act === 'open-book') {
+          state.mode = 'book';
+          UI.landmarkBookMode = true;
+          UI.landmarkDraggingId = '';
+          renderPop(true);
+        } else if (act === 'start-placement') {
+          UI.landmarkPopOpen = false;
+          if (pop.style) pop.style.display = 'none';
+          startPlacement();
+        } else if (act === 'create-here') {
+          openCreateForCurrentSubRegion();
+        } else if (act === 'toggle-drag-pin') {
+          if (UI.landmarkDraggingId === state.draft.id) {
+            UI.landmarkDraggingId = '';
+          } else {
+            UI.landmarkDraggingId = state.draft.id;
+          }
+          reconcilePinDomNodes();
+          renderPop(true);
+        } else if (act === 'save') {
+          state.errorMsg = '';
+          state.statusMsg = '';
+          const payload = buildDraftPayload(state.draft, false);
+          if (!payload.name) {
+            state.errorMsg = '请填写地标名称（1..24 字）';
+            renderPop(true);
+            return;
+          }
+          if (!env) {
+            state.errorMsg = '当前环境未挂载 environment.landmarks 接口';
+            renderPop(true);
+            return;
+          }
+          const isUpdate = Boolean(state.draft.id);
+          const fn = isUpdate
+            ? ((env.landmarks && env.landmarks.update) || env.updateLandmark)
+            : ((env.landmarks && env.landmarks.create) || env.createLandmark);
+          if (typeof fn !== 'function') {
+            state.errorMsg = '缺少地标写入接口';
+            renderPop(true);
+            return;
+          }
+          const p = isUpdate ? fn(state.draft.id, payload) : fn(payload);
+          Promise.resolve(p).then(saved => {
+            UI.landmarkDraggingId = '';
+            state.dragPreviewNorm = null;
+            if (saved && saved.id) {
+              state.draft.id = saved.id;
+              state.draft.regionId = saved.regionId || state.draft.regionId;
+              state.draft.subRegionId = saved.subRegionId || state.draft.subRegionId;
+              state.draft.bindingStatus = saved.bindingStatus || 'valid';
+            }
+            state.statusMsg = `✓ 已保存地标「${(saved && saved.name) || payload.name}」`;
+            refresh();
+            renderPop(true);
+          }).catch(err => {
+            state.errorMsg = `${(err && err.code) ? `[${err.code}] ` : ''}${(err && err.message) || String(err)}`;
+            renderPop(true);
+          });
+        } else if (act === 'set-here') {
+          const prev = queryPreviewLandmark(state.draft);
+          const locText = (prev.ok && prev.data && prev.data.locationText) || `${state.draft.regionId}·${state.draft.name || '未命名地标'}`;
+          const opts = getOpts();
+          const hostSetLoc = opts.onSetLocation || opts.setLocation;
+          if (typeof hostSetLoc === 'function') {
+            hostSetLoc(locText, state.draft);
+            state.statusMsg = `✓ 已通过宿主回调切换所在地至「${locText}」`;
+            renderPop(true);
+            return;
+          }
+          try {
+            const host = getHost();
+            const nav = (host && host.navigator) || (typeof navigator !== 'undefined' ? navigator : null);
+            if (nav && nav.clipboard && typeof nav.clipboard.writeText === 'function') {
+              nav.clipboard.writeText(locText).catch(() => {});
+            }
+          } catch (e) { /* ignore */ }
+          state.statusMsg = `📋 已复制标准地点串「${locText}」（尚未改变当前所在地，可在行动或状态栏中引用）`;
+          renderPop(true);
+        } else if (act === 'request-delete') {
+          state.pendingDeleteId = state.draft.id;
+          renderPop(true);
+        } else if (act === 'cancel-delete') {
+          state.pendingDeleteId = '';
+          renderPop(true);
+        } else if (act === 'confirm-delete') {
+          const delId = state.draft.id;
+          if (!delId || !env) return;
+          const delFn = (env.landmarks && env.landmarks.remove) || env.removeLandmark;
+          if (typeof delFn !== 'function') return;
+          Promise.resolve(delFn(delId)).then(() => {
+            state.pendingDeleteId = '';
+            UI.landmarkDraggingId = '';
+            state.mode = 'book';
+            state.draft = awLmCreateDefaultDraft();
+            state.statusMsg = '🗑 已从本聊天存档移除该地标';
+            refresh();
+            renderPop(true);
+          }).catch(err => {
+            state.errorMsg = (err && err.message) || String(err);
+            renderPop(true);
+          });
+        } else if (act === 'export-json') {
+          const expFn = (env && env.landmarks && env.landmarks.exportJSON) || (env && env.exportLandmarks);
+          if (typeof expFn !== 'function') return;
+          try {
+            const jsonStr = expFn();
+            state.exportText = jsonStr;
+            state.statusMsg = `✓ 已导出本存档全部 ${cachedItems.length} 处有效自建地标 JSON`;
+            const host = getHost();
+            const nav = (host && host.navigator) || (typeof navigator !== 'undefined' ? navigator : null);
+            if (nav && nav.clipboard && typeof nav.clipboard.writeText === 'function') {
+              nav.clipboard.writeText(jsonStr).catch(() => {});
+            }
+            renderPop(true);
+          } catch (err) {
+            state.errorMsg = (err && err.message) || String(err);
+            renderPop(true);
+          }
+        } else if (act === 'toggle-import') {
+          state.importOpen = !state.importOpen;
+          state.importPreview = null;
+          renderPop(true);
+        } else if (act === 'preview-import') {
+          state.errorMsg = '';
+          state.importPreview = buildImportPreviewSummary(state.importText, state.importMode);
+          renderPop(true);
+        } else if (act === 'confirm-import') {
+          const impFn = (env && env.landmarks && env.landmarks.importJSON) || (env && env.importLandmarks);
+          if (typeof impFn !== 'function') return;
+          Promise.resolve(impFn(state.importText, { mode: state.importMode })).then(res => {
+            state.importOpen = false;
+            state.importPreview = null;
+            state.statusMsg = `✓ 导入完成：新增 ${res.added} 项、更新 ${res.updated} 项、跳过 ${res.skipped} 项（当前共 ${res.total} 项）`;
+            refresh();
+            renderPop(true);
+          }).catch(err => {
+            state.errorMsg = `${(err && err.code) ? `[${err.code}] ` : ''}${(err && err.message) || String(err)}`;
+            renderPop(true);
+          });
+        }
+      };
+    });
+  }
+
+  function isTargetInsideUiControl(target, anchor) {
+    let el = target;
+    let guard = 0;
+    while (el && el !== anchor && guard++ < 14) {
+      const id = el.id || (typeof el.getAttribute === 'function' ? el.getAttribute('id') : '');
+      if (id === '__aw_landmark_pop__' || id === '__aw_landmark_banner__' || id === '__aw_toolbar__' || id === '__aw_subreg_pop__' || id === '__aw_settings_pop__' || id === '__aw_modules_pop__' || id === '__aw_detail_card__' || id === '__aw_codex_modal__') {
+        return true;
+      }
+      if (el.classList && typeof el.classList.contains === 'function' && (el.classList.contains('aw-corner-pop') || el.classList.contains('aw-custom-pin'))) {
+        return true;
+      }
+      el = el.parentElement;
+    }
+    return false;
+  }
+
+  function mount(canvas, anchor, doc) {
+    const UI = getUI();
+    if (!canvas || !anchor || !doc) return;
+    mountedCanvas = canvas;
+    mountedAnchor = anchor;
+    mountedDoc = doc;
+
+    // 1. Mount #__aw_custom_pins__ inside anchor (sibling of #__aw_badges__, NEVER inside .openseadragon-overlay-wrapper)
+    let pinsHost = UI.customPinsHost;
+    if (!pinsHost || pinsHost.parentElement !== anchor) {
+      const existing = anchor.querySelector ? anchor.querySelector('#__aw_custom_pins__') : null;
+      if (existing && existing.parentElement === anchor) {
+        pinsHost = existing;
+      } else {
+        pinsHost = doc.createElement('div');
+        pinsHost.id = '__aw_custom_pins__';
+        pinsHost.className = 'aw-custom-pins-layer';
+        pinsHost.style.cssText = 'position:absolute;inset:0;left:0;top:0;width:100%;height:100%;z-index:8815;pointer-events:none;overflow:visible';
+        anchor.appendChild(pinsHost);
+      }
+      UI.customPinsHost = pinsHost;
+      pinElById.clear();
+    }
+
+    // 2. Mount placement banner #__aw_landmark_banner__
+    if (!UI.landmarkBanner || UI.landmarkBanner.parentElement !== anchor) {
+      const existingBanner = anchor.querySelector ? anchor.querySelector('#__aw_landmark_banner__') : null;
+      if (existingBanner && existingBanner.parentElement === anchor) {
+        UI.landmarkBanner = existingBanner;
+      } else {
+        const banner = doc.createElement('div');
+        banner.id = '__aw_landmark_banner__';
+        banner.className = 'aw-landmark-banner';
+        banner.style.cssText = 'position:absolute;top:12px;left:50%;transform:translateX(-50%);z-index:8936;display:none;align-items:center;gap:8px;padding:6px 14px;border-radius:999px;font-size:12px;font-weight:700;pointer-events:auto';
+        ['pointerdown', 'mousedown', 'touchstart', 'click'].forEach(t =>
+          banner.addEventListener(t, ev => ev.stopPropagation(), false)
+        );
+        anchor.appendChild(banner);
+        UI.landmarkBanner = banner;
+      }
+    }
+
+    // 3. Mount editor / book popover #__aw_landmark_pop__
+    if (!UI.landmarkPop || UI.landmarkPop.parentElement !== anchor) {
+      const existingPop = anchor.querySelector ? anchor.querySelector('#__aw_landmark_pop__') : null;
+      if (existingPop && existingPop.parentElement === anchor) {
+        UI.landmarkPop = existingPop;
+      } else {
+        const pop = doc.createElement('div');
+        pop.id = '__aw_landmark_pop__';
+        pop.className = 'aw-corner-pop aw-landmark-pop';
+        pop.style.display = 'none';
+        ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick', 'click'].forEach(t =>
+          pop.addEventListener(t, ev => ev.stopPropagation(), false)
+        );
+        anchor.appendChild(pop);
+        UI.landmarkPop = pop;
+      }
+    }
+
+    // 4. Bind non-blocking passive placement listeners on anchor (once per anchor)
+    if (!anchor._awLmAnchorBound && typeof anchor.addEventListener === 'function') {
+      anchor._awLmAnchorBound = true;
+      let lastDownTs = 0;
+      let lastUpTs = 0;
+
+      const onPassiveDown = ev => {
+        if (!UI.landmarkPlacementActive || UI.lassoOpen) return;
+        if (ev.button != null && ev.button !== 0) return;
+        if (ev.isPrimary === false) {
+          state.placementDown = null;
+          return;
+        }
+        if (isTargetInsideUiControl(ev.target, anchor)) {
+          state.placementDown = null;
+          return;
+        }
+        // NEVER stopPropagation or preventDefault so map drag & pan work 100% natively!
+        state.placementDown = {
+          pointerId: ev.pointerId,
+          x: Number(ev.clientX) || 0,
+          y: Number(ev.clientY) || 0
+        };
+      };
+
+      const onPassiveUp = ev => {
+        if (!UI.landmarkPlacementActive || !state.placementDown) return;
+        const down = state.placementDown;
+        if (down.pointerId != null && ev.pointerId != null && down.pointerId !== ev.pointerId) return;
+        state.placementDown = null;
+        if (isTargetInsideUiControl(ev.target, anchor)) return;
+
+        const dist = Math.hypot((Number(ev.clientX) || 0) - down.x, (Number(ev.clientY) || 0) - down.y);
+        // Strictly < 5 CSS px for placement; >= 5px was a drag pan!
+        if (!(dist < 5)) return;
+
+        resolveLiveMapTransform(getHost(), UI, MAP_IMG_W, MAP_IMG_H, c.syncNow);
+        if (!(UI.k > 0)) return;
+        const pxPy = clientToCanvasPx(UI, ev.clientX, ev.clientY);
+        if (!pxPy) return;
+        const norm = canvasPxToNorm(UI, pxPy[0], pxPy[1], MAP_IMG_W, MAP_IMG_H);
+        if (!norm) return;
+
+        UI._landmarkJustPlacedAt = Date.now();
+        cancelPlacement();
+        openCreate({ nx: norm[0], ny: norm[1] });
+      };
+
+      const onPassiveCancel = () => {
+        state.placementDown = null;
+      };
+
+      anchor.addEventListener('pointerdown', ev => {
+        lastDownTs = Date.now();
+        onPassiveDown(ev);
+      }, { capture: true, passive: true });
+      anchor.addEventListener('mousedown', ev => {
+        if (Date.now() - lastDownTs > 50) onPassiveDown(ev);
+      }, { capture: true, passive: true });
+      anchor.addEventListener('pointerup', ev => {
+        lastUpTs = Date.now();
+        onPassiveUp(ev);
+      }, { capture: true, passive: true });
+      anchor.addEventListener('mouseup', ev => {
+        if (Date.now() - lastUpTs > 50) onPassiveUp(ev);
+      }, { capture: true, passive: true });
+      anchor.addEventListener('pointercancel', onPassiveCancel, { capture: true, passive: true });
+
+      anchor._awLmCleanup = () => {
+        anchor._awLmAnchorBound = false;
+      };
+    }
+
+    // 5. Bind Esc key on doc to cancel placement
+    if (!doc._awLmKeyBound && typeof doc.addEventListener === 'function') {
+      doc._awLmKeyBound = true;
+      doc.addEventListener('keydown', ev => {
+        if (ev && ev.key === 'Escape' && UI.landmarkPlacementActive) {
+          cancelPlacement();
+        }
+      });
+    }
+
+    // 6. Subscribe to store ['geo', 'landmarks', 'snapshot'] at most once
+    const opts = getOpts();
+    if (!storeUnsub && opts.api && opts.api.store && typeof opts.api.store.subscribe === 'function') {
+      try {
+        storeUnsub = opts.api.store.subscribe(['geo', 'landmarks', 'snapshot'], () => {
+          scheduleRefresh();
+        });
+      } catch (e) { storeUnsub = null; }
+    }
+
+    syncPlacementBanner();
+    refresh();
+  }
+
+  function unmount() {
+    const UI = getUI();
+    cancelPlacement();
+    UI.landmarkDraggingId = '';
+    UI.landmarkPopOpen = false;
+    state.dragPreviewNorm = null;
+
+    if (storeUnsub) {
+      try { storeUnsub(); } catch (e) { /* ignore */ }
+      storeUnsub = null;
+    }
+    if (rafId != null) {
+      const Win = (mountedDoc && mountedDoc.defaultView) || getHost();
+      if (Win && typeof Win.cancelAnimationFrame === 'function') {
+        try { Win.cancelAnimationFrame(rafId); } catch (e) { /* ignore */ }
+      }
+      rafId = null;
+    }
+    try {
+      if (mountedAnchor && typeof mountedAnchor.querySelectorAll === 'function') {
+        mountedAnchor.querySelectorAll('#__aw_custom_pins__, #__aw_landmark_pop__, #__aw_landmark_banner__').forEach(el => el.remove());
+      }
+    } catch (e) { /* ignore */ }
+    pinElById.clear();
+    cachedItems = [];
+    UI.customPinsHost = null;
+    UI.landmarkPop = null;
+    UI.landmarkBanner = null;
+    UI.activeLandmarksCount = 0;
+    mountedAnchor = null;
+    mountedCanvas = null;
+    mountedDoc = null;
+  }
+
+  return {
+    state,
+    mount,
+    refresh,
+    position,
+    openCreate,
+    openCreateForCurrentSubRegion,
+    openEdit,
+    openBook,
+    closePop,
+    startPlacement,
+    cancelPlacement,
+    syncLassoPassthrough,
+    renderPop,
+    unmount
   };
 }
 
@@ -24819,6 +28282,9 @@ function createMapVeilAndFx(ctx) {
   const getUI = () => (typeof c.getUI === 'function' ? c.getUI() : c.UI) || {};
   const getOpts = () => (typeof c.getOpts === 'function' ? c.getOpts() : c.opts) || {};
   const getHost = () => (typeof c.getHost === 'function' ? c.getHost() : c.host) || (typeof window !== 'undefined' ? window : null);
+  if (!c.customLandmarks) {
+    c.customLandmarks = createMapCustomLandmarks(c);
+  }
 
   function toCanvasPx(nx, ny) {
     if (typeof c.toCanvasPx === 'function') return c.toCanvasPx(nx, ny);
@@ -24849,6 +28315,10 @@ function createMapVeilAndFx(ctx) {
 
   function applyForecastMarkerFade() {
     const UI = getUI();
+    if (c.customLandmarks) {
+      if (typeof c.customLandmarks.syncLassoPassthrough === 'function') c.customLandmarks.syncLassoPassthrough();
+      if (typeof c.customLandmarks.position === 'function') c.customLandmarks.position();
+    }
     const scope = UI.canvas || UI.overlayHost;
     if (!scope) return;
     const geoActive = Boolean(c.subRegionHighlight && typeof c.subRegionHighlight.hasActiveGeoOverlay === 'function' && c.subRegionHighlight.hasActiveGeoOverlay());
@@ -25124,6 +28594,9 @@ function createMapVeilAndFx(ctx) {
     if (c.geoDevTool && typeof c.geoDevTool.ensureLayers === 'function') {
       c.geoDevTool.ensureLayers(canvas, anchor, doc);
     }
+    if (c.customLandmarks && typeof c.customLandmarks.mount === 'function') {
+      c.customLandmarks.mount(canvas, anchor, doc);
+    }
 
     return true;
   }
@@ -25379,6 +28852,9 @@ function createMapVeilAndFx(ctx) {
     if (c.subRegionHighlight && typeof c.subRegionHighlight.renderGeoOverlay === 'function') {
       c.subRegionHighlight.renderGeoOverlay();
     }
+    if (c.customLandmarks && typeof c.customLandmarks.position === 'function') {
+      c.customLandmarks.position();
+    }
     const snap = UI.snapshot;
     if (!UI.forecastMode || !snap || !snap.regions) return;
     const radiusPx = Math.max(46, Math.min(150, 350 * (UI.k || 0.25)));
@@ -25500,13 +28976,34 @@ function createMapVeilAndFx(ctx) {
       UI.svg.appendChild(defs);
     }
 
-    if (Object.keys(UI.veilMap).length === 0) {
-      for (const rid of Object.keys(snap.regions)) {
+    const activeRegIds = new Set(Object.keys(snap.regions));
+    for (const rid of Object.keys(UI.veilMap)) {
+      if (!activeRegIds.has(rid)) {
+        try { if (UI.veilMap[rid] && typeof UI.veilMap[rid].remove === 'function') UI.veilMap[rid].remove(); } catch (e) { /* ignore */ }
+        delete UI.veilMap[rid];
+      }
+    }
+    for (const rid of Object.keys(UI.ringMap)) {
+      if (!activeRegIds.has(rid)) {
+        try { if (UI.ringMap[rid] && typeof UI.ringMap[rid].remove === 'function') UI.ringMap[rid].remove(); } catch (e) { /* ignore */ }
+        delete UI.ringMap[rid];
+      }
+    }
+    for (const rid of Object.keys(UI.badgeMap)) {
+      if (!activeRegIds.has(rid)) {
+        try { if (UI.badgeMap[rid] && typeof UI.badgeMap[rid].remove === 'function') UI.badgeMap[rid].remove(); } catch (e) { /* ignore */ }
+        delete UI.badgeMap[rid];
+      }
+    }
+
+    for (const rid of activeRegIds) {
+      if (!UI.veilMap[rid]) {
         const cEl = doc.createElementNS('http://www.w3.org/2000/svg', 'circle');
         cEl.setAttribute('pointer-events', 'none');
         UI.svg.appendChild(cEl);
         UI.veilMap[rid] = cEl;
-
+      }
+      if (!UI.ringMap[rid]) {
         const ring = doc.createElementNS('http://www.w3.org/2000/svg', 'circle');
         ring.setAttribute('pointer-events', 'none');
         ring.setAttribute('fill', 'none');
@@ -25515,15 +29012,13 @@ function createMapVeilAndFx(ctx) {
         UI.svg.appendChild(ring);
         UI.ringMap[rid] = ring;
       }
-    }
-
-    if (Object.keys(UI.badgeMap).length === 0) {
-      for (const rid of Object.keys(snap.regions)) {
+      if (!UI.badgeMap[rid]) {
         const btn = doc.createElement('button');
         btn.type = 'button';
         btn.className = 'aw-region-badge';
         btn.dataset.regionId = rid;
         btn.onclick = ev => {
+          if (UI.landmarkPlacementActive || UI.lassoOpen || (Date.now() - (UI._landmarkJustPlacedAt || 0) < 200)) return;
           ev.stopPropagation();
           const nextRid = UI.selectedRegionId === rid ? null : rid;
           if (nextRid) closeOtherPanels('detail');
@@ -25663,12 +29158,16 @@ function createMapVeilAndFx(ctx) {
     if (!canvas) return;
     const UI = getUI();
     stopFxLoop();
+    releaseLiveMapTransformHook(UI);
     if (UI.dragCleanup) UI.dragCleanup();
     try {
       canvas.querySelectorAll('#__aw_veil_svg__, #__aw_fx_canvas__, #__aw_geo_svg__').forEach(el => el.remove());
       UI.geoSvg = null;
       if (c.geoDevTool && typeof c.geoDevTool.unmount === 'function') {
         c.geoDevTool.unmount(canvas);
+      }
+      if (c.customLandmarks && typeof c.customLandmarks.unmount === 'function') {
+        c.customLandmarks.unmount();
       }
       canvas.parentElement?.querySelectorAll('#__aw_badges__, #__aw_toolbar__, #__aw_settings_pop__, #__aw_modules_pop__, #__aw_astro_bar__, #__aw_detail_card__, #__aw_codex_modal__, #__aw_subreg_pop__').forEach(el => el.remove());
       const registry = c.hudAppletRegistry || c.hudRegistry;
@@ -27030,6 +30529,14 @@ function createMapModulesAndSettings(ctx) {
             <div class="aw-set-head"><span>高度</span><span class="aw-set-val">${esc(hDisp)}</span></div>
             <input type="range" class="aw-slider" min="40" max="94" step="2" value="${UI.memoHeightPct > 0 ? UI.memoHeightPct : 62}" data-aw-mbsize-h="1">
           </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+            <span class="aw-mod-name">显示自建地标</span>
+            <div class="aw-chip-row">
+              <button type="button" class="aw-chip ${(UI.landmarkDisplayMode || 'always') === 'always' ? 'aw-chip--on' : ''}" data-aw-lm-disp="always">常显</button>
+              <button type="button" class="aw-chip ${UI.landmarkDisplayMode === 'near' ? 'aw-chip--on' : ''}" data-aw-lm-disp="near">仅近景</button>
+              <button type="button" class="aw-chip ${UI.landmarkDisplayMode === 'hidden' ? 'aw-chip--on' : ''}" data-aw-lm-disp="hidden">隐藏</button>
+            </div>
+          </div>
         </div>
       </details>
     </div>`;
@@ -27208,6 +30715,21 @@ function createMapModulesAndSettings(ctx) {
         renderModulesPop(true);
       };
     }
+
+    mp.querySelectorAll('[data-aw-lm-disp]').forEach(btn => {
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        const mode = btn.getAttribute('data-aw-lm-disp');
+        if (mode === 'always' || mode === 'near' || mode === 'hidden') {
+          UI.landmarkDisplayMode = mode;
+          savePrefs();
+          if (c.customLandmarks && typeof c.customLandmarks.position === 'function') {
+            c.customLandmarks.position();
+          }
+          renderModulesPop(true);
+        }
+      };
+    });
 
     const verInp = mp.querySelector('[data-aw-cdn-ver]');
     const repoInp = mp.querySelector('[data-aw-cdn-repo]');
@@ -27627,6 +31149,7 @@ function createMapModulesAndSettings(ctx) {
 
       if (UI.modMapView) {
         html += `<button type="button" class="aw-btn aw-btn--mini ${UI.subRegOpen ? 'aw-btn--active' : ''}" data-aw-act="toggle-subreg" title="展开当前或任意大区的极简竖版子区天气预报">子区</button>`;
+        html += `<button type="button" class="aw-btn aw-btn--mini ${UI.landmarkPlacementActive || UI.landmarkPopOpen ? 'aw-btn--active' : ''}" data-aw-act="toggle-landmark-place" title="点击地图任意位置安放自建驻点或管理地标簿">📍 标点</button>`;
         if (c.geoDevTool && typeof c.geoDevTool.renderToolbarBtnHtml === 'function') {
           html += c.geoDevTool.renderToolbarBtnHtml();
         }
@@ -27708,6 +31231,12 @@ function createMapModulesAndSettings(ctx) {
           }
           UI.settingsOpen = nextOpen;
           renderAll(true);
+        } else if (act === 'toggle-landmark-place') {
+          if (c.customLandmarks) {
+            if (UI.landmarkPlacementActive) c.customLandmarks.cancelPlacement();
+            else if (UI.landmarkPopOpen) c.customLandmarks.closePop();
+            else c.customLandmarks.startPlacement();
+          }
         } else if (c.geoDevTool && typeof c.geoDevTool.handleToolbarAct === 'function' && c.geoDevTool.handleToolbarAct(act)) {
           return;
         } else if (act && act.startsWith('toggle-applet:')) {
@@ -27766,11 +31295,13 @@ function createMapModulesAndSettings(ctx) {
     const em = readEternalOverride();
     const badgePct = Math.round(UI.badgeScale * 100);
     const BADGE_THEMES = { serif: '典雅衬线', scroll: '古籍手卷', glass: '琉璃夜影', clean: '极简清晰' };
-    const stateKey = `${UI.markerOpacity}|${UI.fontScale}|${UI.badgeScale}|${UI.badgeTheme}|${UI.fxLevel}|${UI.iconMode}|${em}`;
+    const stateKey = `${UI.markerOpacity}|${UI.landmarkDisplayMode || 'always'}|${UI.fontScale}|${UI.badgeScale}|${UI.badgeTheme}|${UI.fxLevel}|${UI.iconMode}|${em}`;
     if (!forceRebuild && sp._awKey === stateKey) return;
     sp._awKey = stateKey;
 
     const opText = UI.markerOpacity === 0 ? '已隐藏 (防误触)' : `${UI.markerOpacity}%`;
+    const lmMode = UI.landmarkDisplayMode || 'always';
+    const lmModeText = lmMode === 'hidden' ? '隐藏' : (lmMode === 'near' ? '仅近景 (>=1.5x)' : '常显');
     const fontText = UI.fontScale < 0.95 ? '小' : (UI.fontScale > 1.05 ? '大' : '适中');
     let html = '<div class="aw-card-head"><span style="font-weight:800;font-size:12px">天象视图调节</span><button type="button" class="aw-close-btn" data-aw-act="close-settings">×</button></div>';
 
@@ -27781,6 +31312,15 @@ function createMapModulesAndSettings(ctx) {
         <button type="button" class="aw-chip ${UI.markerOpacity === 0 ? 'aw-chip--on' : ''}" data-aw-act="marker-0">全隐(防误触)</button>
         <button type="button" class="aw-chip ${UI.markerOpacity === 20 ? 'aw-chip--on' : ''}" data-aw-act="marker-20">淡淡透底</button>
         <button type="button" class="aw-chip ${UI.markerOpacity === 100 ? 'aw-chip--on' : ''}" data-aw-act="marker-100">全显</button>
+      </div>
+    </div>`;
+
+    html += `<div class="aw-set-row">
+      <div class="aw-set-head"><span>显示自建地标</span><span class="aw-set-val" data-aw-val="landmark-mode">${lmModeText}</span></div>
+      <div class="aw-chip-row">
+        <button type="button" class="aw-chip ${lmMode === 'always' ? 'aw-chip--on' : ''}" data-aw-act="lm-mode-always">常显</button>
+        <button type="button" class="aw-chip ${lmMode === 'near' ? 'aw-chip--on' : ''}" data-aw-act="lm-mode-near">仅近景</button>
+        <button type="button" class="aw-chip ${lmMode === 'hidden' ? 'aw-chip--on' : ''}" data-aw-act="lm-mode-hidden">隐藏</button>
       </div>
     </div>`;
 
@@ -27889,6 +31429,16 @@ function createMapModulesAndSettings(ctx) {
           savePrefs();
           applyForecastMarkerFade();
           renderSettingsPop(true);
+        } else if (act.startsWith('lm-mode-')) {
+          const nextLmMode = act.slice(8);
+          if (nextLmMode === 'always' || nextLmMode === 'near' || nextLmMode === 'hidden') {
+            UI.landmarkDisplayMode = nextLmMode;
+            savePrefs();
+            if (c.customLandmarks && typeof c.customLandmarks.position === 'function') {
+              c.customLandmarks.position();
+            }
+            renderSettingsPop(true);
+          }
         } else if (act.startsWith('badge-')) {
           UI.badgeScale = Math.max(0.65, Math.min(1.30, Number(act.slice(6)) || 1));
           savePrefs();
@@ -28368,6 +31918,9 @@ function createMapHudPanels(ctx) {
   function renderSubRegionPop(forceRebuild) {
     const UI = getUI();
     const opts = getOpts();
+    if (c.customLandmarks && typeof c.customLandmarks.renderPop === 'function') {
+      c.customLandmarks.renderPop(forceRebuild);
+    }
     const pop = UI.subRegPop;
     const snap = UI.snapshot;
     if (!pop) return;
@@ -28424,7 +31977,7 @@ function createMapHudPanels(ctx) {
 
     const extraAxisDims = buildExtraAxisDimensions(snap);
     const extraAxisSig = extraAxisDims.map(d => `${d.id}:${d.displayValue}`).join(',');
-    const hlSig = `${Boolean(UI.subRegHighlightOn)}:${UI.activeHighlightSubId || ''}:${Boolean(UI.activeHighlightRegionAll)}:${Boolean(UI.continentalMeshOn)}`;
+    const hlSig = `${Boolean(UI.subRegHighlightOn)}:${UI.activeHighlightSubId || ''}:${Boolean(UI.activeHighlightRegionAll)}:${Boolean(UI.continentalMeshOn)}:${UI.activeLandmarksCount || 0}`;
     const key = `${targetRid}|${UI.msgId}|${UI.iconMode}|${extraAxisSig}|${hlSig}|${subRows.map(s => `${s.id}:${s.base && s.base.label}:${s.special && s.special.name}:${s.isHere}:${Boolean(s.notes)}`).join(',')}`;
     if (!forceRebuild && pop._awKey === key) return;
     pop._awKey = key;
@@ -28485,7 +32038,7 @@ function createMapHudPanels(ctx) {
 
     pop.innerHTML = `<div class="aw-subreg-head">
         <span style="display:inline-flex;align-items:center;gap:5px;font-weight:800;font-size:12px">${renderWeatherIcon(headIconKey, UI.iconMode, 15)}<span>子区天气预报 · ${esc((regObj && regObj.shortName) || '')}</span></span>
-        <span style="display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap"><button type="button" class="aw-chip ${hlOn ? 'aw-chip--on' : ''}" data-aw-sr-hl-toggle="1" title="在地图上高亮子区范围包络与归属地标">🗺 地图范围</button><button type="button" class="aw-chip ${meshOn ? 'aw-chip--on' : ''}" data-aw-sr-mesh-toggle="1" title="同屏铺开全大陆 15 大区 50 子区无缝泰森多边形行政区划拼图">🌐 全陆区划</button>${devHeadBtnsHtml}<button type="button" class="aw-close-btn" data-aw-sr-close="1">×</button></span>
+        <span style="display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap"><button type="button" class="aw-chip ${hlOn ? 'aw-chip--on' : ''}" data-aw-sr-hl-toggle="1" title="在地图上高亮子区范围包络与归属地标">🗺 地图范围</button><button type="button" class="aw-chip ${meshOn ? 'aw-chip--on' : ''}" data-aw-sr-mesh-toggle="1" title="同屏铺开全大陆 15 大区 50 子区无缝泰森多边形行政区划拼图">🌐 全陆区划</button><button type="button" class="aw-chip" data-aw-sr-lm-add="1" title="在当前子区安放营地/据点/标记">+ 在此设驻点</button><button type="button" class="aw-chip" data-aw-sr-lm-book="1" title="打开本存档自建地标簿">地标簿 (${UI.activeLandmarksCount || 0})</button>${devHeadBtnsHtml}<button type="button" class="aw-close-btn" data-aw-sr-close="1">×</button></span>
       </div>
       <div class="aw-subreg-tabs">${tabsHtml}</div>
       <div class="aw-subreg-list">${rowsHtml}</div>
@@ -28545,6 +32098,24 @@ function createMapHudPanels(ctx) {
           UI.subRegHighlightOn = true;
         }
         renderAll(true);
+      };
+    }
+    const lmAddBtn = pop.querySelector('[data-aw-sr-lm-add="1"]');
+    if (lmAddBtn) {
+      lmAddBtn.onclick = ev => {
+        ev.stopPropagation();
+        if (c.customLandmarks && typeof c.customLandmarks.openCreateForCurrentSubRegion === 'function') {
+          c.customLandmarks.openCreateForCurrentSubRegion(UI.activeHighlightSubId, targetRid);
+        }
+      };
+    }
+    const lmBookBtn = pop.querySelector('[data-aw-sr-lm-book="1"]');
+    if (lmBookBtn) {
+      lmBookBtn.onclick = ev => {
+        ev.stopPropagation();
+        if (c.customLandmarks && typeof c.customLandmarks.openBook === 'function') {
+          c.customLandmarks.openBook();
+        }
       };
     }
     pop.querySelectorAll('[data-aw-sr-row]').forEach(row => {
@@ -35180,6 +38751,7 @@ function bootAstariaWeather(host) {
 
   TOP.__astariaWeatherTeardown = () => {
     unsubscribePrefs();
+    if (TOP.__astariaActiveToken === instanceToken) backend.releaseGeo();
     if (TOP.AstariaWeather?.api === astariaApi) delete TOP.AstariaWeather.api;
     if (TOP.__astariaActiveToken === instanceToken) TOP.__astariaActiveToken = null;
     try {

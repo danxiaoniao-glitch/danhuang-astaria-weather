@@ -17,7 +17,14 @@ const {
   awGeoMatchSubRegionMarkers,
   awGeoLoadDraftsMap
 } = require('./mapSubRegionHighlight');
-const { REGIONS, REGION_BY_ID, SUBREGION_BY_ID } = require('../../regions');
+const { REGIONS, REGION_BY_ID, SUBREGION_BY_ID, BASE_REGIONS } = require('../../regions');
+const { applyEffectiveGeoPatches } = require('../../effectiveGeo');
+
+const AW_LASSO_BASE_REGIONS = Array.isArray(BASE_REGIONS) && BASE_REGIONS.length ? BASE_REGIONS : REGIONS;
+const AW_LASSO_BASE_REG_BY_ID = Object.fromEntries(AW_LASSO_BASE_REGIONS.map(r => [r.id, r]));
+const AW_LASSO_BASE_SUB_BY_ID = Object.fromEntries(
+  AW_LASSO_BASE_REGIONS.flatMap(r => (r.subRegions || []).map(s => [s.id, Object.assign({}, s, { regionId: r.id })]))
+);
 
 function awLassoCornerGripHtml(target, title, footCls) {
   const cls = footCls || 'aw-pop-foot';
@@ -58,7 +65,7 @@ function awLassoSimplifyPolygon(polygon, minDist = 0.0035) {
 }
 
 function awLassoCollectAllEffectiveSubRegions(regionsList, draftsMap, voronoiById) {
-  const regs = Array.isArray(regionsList) && regionsList.length ? regionsList : REGIONS;
+  const regs = Array.isArray(regionsList) && regionsList.length ? regionsList : AW_LASSO_BASE_REGIONS;
   const drafts = (draftsMap && typeof draftsMap === 'object') ? draftsMap : {};
   const list = [];
   const seenIds = new Set();
@@ -70,8 +77,8 @@ function awLassoCollectAllEffectiveSubRegions(regionsList, draftsMap, voronoiByI
       const d = drafts[sr.id];
       seenIds.add(sr.id);
       if (d && d.deleted === true) return;
-      const effRegionId = (d && d.regionId && REGION_BY_ID[d.regionId]) ? d.regionId : (sr.regionId || rId);
-      const effRegObj = REGION_BY_ID[effRegionId] || reg;
+      const effRegionId = (d && d.regionId && (AW_LASSO_BASE_REG_BY_ID[d.regionId] || REGION_BY_ID[d.regionId])) ? d.regionId : (sr.regionId || rId);
+      const effRegObj = AW_LASSO_BASE_REG_BY_ID[effRegionId] || REGION_BY_ID[effRegionId] || reg;
       const effRegionName = effRegObj.shortName || effRegObj.name || effRegionId;
       const poly = (d && Array.isArray(d.polygon) && d.polygon.length >= 3)
         ? d.polygon
@@ -102,11 +109,11 @@ function awLassoCollectAllEffectiveSubRegions(regionsList, draftsMap, voronoiByI
     const entryId = d.id || key;
     if (seenIds.has(origKey) || seenIds.has(entryId)) return;
     seenIds.add(entryId);
-    const parentReg = REGION_BY_ID[d.regionId] || regs[0] || {};
+    const parentReg = AW_LASSO_BASE_REG_BY_ID[d.regionId] || REGION_BY_ID[d.regionId] || regs[0] || {};
     list.push({
       id: entryId,
       origId: d.origId || undefined,
-      isCustom: d.isCustom !== undefined ? Boolean(d.isCustom) : !SUBREGION_BY_ID[origKey],
+      isCustom: d.isCustom !== undefined ? Boolean(d.isCustom) : !AW_LASSO_BASE_SUB_BY_ID[origKey],
       deleted: false,
       name: d.name || entryId,
       origName: d.origName || undefined,
@@ -344,6 +351,36 @@ function awLassoBuildSingleSubRegionJs(srSpec, diff) {
   return lines.join('\n');
 }
 
+function awLassoBuildGeoPatchPayload(draftsMap, title = '阿斯塔利亚划区校准地理补丁') {
+  const subRegionPatches = {};
+  for (const [k, row] of Object.entries(draftsMap || {})) {
+    if (!row || typeof row !== 'object') continue;
+    const copy = Object.assign({}, row);
+    if (copy.id && copy.id !== k) copy.id = k;
+    subRegionPatches[k] = copy;
+  }
+  return {
+    schema: 'astaria.geo-patch.v1',
+    patchId: 'astaria-dev-lasso-patch-v1',
+    title: String(title || '阿斯塔利亚划区校准地理补丁'),
+    priority: 100,
+    subRegionPatches
+  };
+}
+
+function awLassoBuildGeoPatchWorldbookEntry(draftsMap, title = '阿斯塔利亚划区校准地理补丁') {
+  const patch = awLassoBuildGeoPatchPayload(draftsMap, title);
+  return {
+    uid: 0,
+    comment: `[DLC][地理] ${patch.title}`,
+    disable: true,
+    enabled: false,
+    constant: false,
+    key: [],
+    content: `<%# astaria-geo-patch:v1\n${JSON.stringify(patch, null, 2)}\n%>`
+  };
+}
+
 function awLassoBuildAuditReportMarkdown(audit) {
   const lines = [
     `# 全大陆地图地标归属巡检报告`,
@@ -422,7 +459,7 @@ function createMapDevLassoTool(ctx) {
 
   function getVoronoiById() {
     const UI = getUI();
-    const cells = awGeoComputeVoronoiCells(REGIONS, UI.mapMarkers || []);
+    const cells = awGeoComputeVoronoiCells(AW_LASSO_BASE_REGIONS, UI.mapMarkers || []);
     return cells.byId || {};
   }
 
@@ -440,7 +477,7 @@ function createMapDevLassoTool(ctx) {
   }
 
   function getEffectiveSubRegionsList(voronoiById) {
-    return awLassoCollectAllEffectiveSubRegions(REGIONS, draftsMap, voronoiById);
+    return awLassoCollectAllEffectiveSubRegions(AW_LASSO_BASE_REGIONS, draftsMap, voronoiById);
   }
 
   function getEffectiveSubRegionsByRegion(regionId, voronoiById) {
@@ -450,7 +487,7 @@ function createMapDevLassoTool(ctx) {
 
   function getDeletedSubRegionsList() {
     const deleted = [];
-    REGIONS.forEach(reg => {
+    AW_LASSO_BASE_REGIONS.forEach(reg => {
       (reg.subRegions || []).forEach(sr => {
         const d = draftsMap[sr.id];
         if (d && d.deleted === true) {
@@ -2111,7 +2148,13 @@ function createMapDevLassoTool(ctx) {
         <div style="display:flex;gap:5px;flex-wrap:wrap">
           <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-lasso-act="export-single-js">📋 复制当前子区 JS</button>
           <button type="button" class="aw-btn aw-btn--mini" data-aw-lasso-act="export-all-json">📦 复制全部已改补丁 JSON (${draftCount})</button>
+          <button type="button" class="aw-btn aw-btn--mini" data-aw-lasso-act="export-wb-geopatch" title="导出含 <%# astaria-geo-patch:v1 %> 的禁用世界书条目 JSON">📜 导出 &lt;%# astaria-geo-patch:v1 %&gt; 世界书条目</button>
           <button type="button" class="aw-btn aw-btn--mini" data-aw-lasso-act="export-audit">🩺 导出全陆巡检报告</button>
+        </div>
+        <div style="display:flex;gap:5px;flex-wrap:wrap;padding-top:2px;border-top:1px dashed rgba(139,115,85,0.28)">
+          <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-lasso-act="apply-local-geo" title="把当前草稿写入本地有效地理叠加层，立即在地图、天象、魔物、工作台中实时预览">⚡ 应用至本地有效地理预览</button>
+          <button type="button" class="aw-btn aw-btn--mini" data-aw-lasso-act="toggle-local-geo" title="暂停或恢复本地有效地理叠加层（保留手绘草稿）">⏯ 暂停/恢复本地预览</button>
+          <button type="button" class="aw-btn aw-btn--mini" data-aw-lasso-act="clear-local-geo" title="仅清空已应用的本地有效地理叠加层，不删除当前手绘草稿">🧹 清空本地预览层</button>
         </div>
         ${state.statusMsg ? `<div class="aw-note-muted" style="font-size:10px">${esc(state.statusMsg)}</div>` : ''}
         ${state.exportText ? `<textarea class="aw-dev-ta" data-aw-lasso-export-out="1" data-aw-lasso-scroll="export" readonly style="min-height:84px;font-family:Consolas,monospace;font-size:10px">${esc(state.exportText)}</textarea>` : ''}
@@ -2488,6 +2531,62 @@ function createMapDevLassoTool(ctx) {
           persistCurrentDraft();
           const jsonStr = JSON.stringify(draftsMap, null, 2);
           copyWithFallback(jsonStr, `✓ 已导出全部 ${Object.keys(draftsMap).length} 个已修改子区补丁 JSON`);
+        } else if (act === 'export-wb-geopatch') {
+          persistCurrentDraft();
+          const entryObj = awLassoBuildGeoPatchWorldbookEntry(draftsMap);
+          const wbJsonStr = JSON.stringify({ entries: { 0: entryObj } }, null, 2);
+          copyWithFallback(wbJsonStr, `✓ 已导出标准 <%# astaria-geo-patch:v1 %> 禁用世界书条目 JSON（共 ${Object.keys(draftsMap).length} 项子区补丁）`);
+        } else if (act === 'apply-local-geo') {
+          persistCurrentDraft();
+          const patchPayload = awLassoBuildGeoPatchPayload(draftsMap);
+          const envApi = c.opts && c.opts.api && c.opts.api.environment;
+          if (envApi && typeof envApi.setLocalGeoPatch === 'function') {
+            Promise.resolve(envApi.setLocalGeoPatch({ enabled: true, patch: patchPayload })).then(geo => {
+              state.statusMsg = `✓ 已应用至本地有效地理预览（有效大区 ${(geo && geo.regions && geo.regions.length) || REGIONS.length} / 有效子区 ${Object.keys((geo && geo.subRegionById) || SUBREGION_BY_ID).length}）`;
+              if (typeof c.renderAll === 'function') c.renderAll(true);
+              else renderDock(true);
+            }).catch(err => {
+              state.statusMsg = `⚠ 本地有效地理预览应用失败：${(err && err.message) || err}`;
+              renderDock(true);
+            });
+          } else if (typeof applyEffectiveGeoPatches === 'function') {
+            const geo = applyEffectiveGeoPatches([], { enabled: true, patch: patchPayload });
+            state.statusMsg = `✓ 已应用至本地有效地理预览（有效大区 ${geo.regions.length} / 有效子区 ${Object.keys(geo.subRegionById).length}）`;
+            if (typeof c.renderAll === 'function') c.renderAll(true);
+            else renderDock(true);
+          }
+        } else if (act === 'toggle-local-geo') {
+          const envApi = c.opts && c.opts.api && c.opts.api.environment;
+          const curLocal = (envApi && typeof envApi.getLocalGeoPatch === 'function') ? envApi.getLocalGeoPatch() : null;
+          const nextEnabled = curLocal ? !curLocal.enabled : true;
+          const patchPayload = (curLocal && curLocal.patch) || awLassoBuildGeoPatchPayload(draftsMap);
+          if (envApi && typeof envApi.setLocalGeoPatch === 'function') {
+            Promise.resolve(envApi.setLocalGeoPatch({ enabled: nextEnabled, patch: patchPayload })).then(() => {
+              state.statusMsg = nextEnabled ? '✓ 已恢复本地有效地理叠加预览' : '⏸ 已暂停本地有效地理叠加预览（草稿仍完整保留）';
+              if (typeof c.renderAll === 'function') c.renderAll(true);
+              else renderDock(true);
+            }).catch(err => {
+              state.statusMsg = `⚠ 切换本地预览状态失败：${(err && err.message) || err}`;
+              renderDock(true);
+            });
+          }
+        } else if (act === 'clear-local-geo') {
+          const envApi = c.opts && c.opts.api && c.opts.api.environment;
+          if (envApi && typeof envApi.setLocalGeoPatch === 'function') {
+            Promise.resolve(envApi.setLocalGeoPatch(null)).then(() => {
+              state.statusMsg = '🧹 已清空本地有效地理预览层（手绘草稿未删除）';
+              if (typeof c.renderAll === 'function') c.renderAll(true);
+              else renderDock(true);
+            }).catch(err => {
+              state.statusMsg = `⚠ 清空本地预览失败：${(err && err.message) || err}`;
+              renderDock(true);
+            });
+          } else if (typeof applyEffectiveGeoPatches === 'function') {
+            applyEffectiveGeoPatches([], null);
+            state.statusMsg = '🧹 已清空本地有效地理预览层（手绘草稿未删除）';
+            if (typeof c.renderAll === 'function') c.renderAll(true);
+            else renderDock(true);
+          }
         } else if (act === 'export-audit') {
           const md = awLassoBuildAuditReportMarkdown(audit);
           copyWithFallback(md, `✓ 已导出全大陆地标归属巡检报告（漏网 ${audit.orphanCount} 处 / 撞车 ${audit.conflictCount} 处）`);
@@ -2574,6 +2673,8 @@ module.exports = {
   computeSubRegionLassoDiff: awLassoComputeSubRegionDiff,
   awLassoComputeSubRegionDiff,
   awLassoBuildSingleSubRegionJs,
+  awLassoBuildGeoPatchPayload,
+  awLassoBuildGeoPatchWorldbookEntry,
   awLassoBuildAuditReportMarkdown,
   createMapDevLassoTool
 };

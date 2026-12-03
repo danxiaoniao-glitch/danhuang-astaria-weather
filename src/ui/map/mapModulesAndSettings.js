@@ -313,6 +313,14 @@ function createMapModulesAndSettings(ctx) {
             <div class="aw-set-head"><span>高度</span><span class="aw-set-val">${esc(hDisp)}</span></div>
             <input type="range" class="aw-slider" min="40" max="94" step="2" value="${UI.memoHeightPct > 0 ? UI.memoHeightPct : 62}" data-aw-mbsize-h="1">
           </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+            <span class="aw-mod-name">显示自建地标</span>
+            <div class="aw-chip-row">
+              <button type="button" class="aw-chip ${(UI.landmarkDisplayMode || 'always') === 'always' ? 'aw-chip--on' : ''}" data-aw-lm-disp="always">常显</button>
+              <button type="button" class="aw-chip ${UI.landmarkDisplayMode === 'near' ? 'aw-chip--on' : ''}" data-aw-lm-disp="near">仅近景</button>
+              <button type="button" class="aw-chip ${UI.landmarkDisplayMode === 'hidden' ? 'aw-chip--on' : ''}" data-aw-lm-disp="hidden">隐藏</button>
+            </div>
+          </div>
         </div>
       </details>
     </div>`;
@@ -491,6 +499,21 @@ function createMapModulesAndSettings(ctx) {
         renderModulesPop(true);
       };
     }
+
+    mp.querySelectorAll('[data-aw-lm-disp]').forEach(btn => {
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        const mode = btn.getAttribute('data-aw-lm-disp');
+        if (mode === 'always' || mode === 'near' || mode === 'hidden') {
+          UI.landmarkDisplayMode = mode;
+          savePrefs();
+          if (c.customLandmarks && typeof c.customLandmarks.position === 'function') {
+            c.customLandmarks.position();
+          }
+          renderModulesPop(true);
+        }
+      };
+    });
 
     const verInp = mp.querySelector('[data-aw-cdn-ver]');
     const repoInp = mp.querySelector('[data-aw-cdn-repo]');
@@ -910,6 +933,7 @@ function createMapModulesAndSettings(ctx) {
 
       if (UI.modMapView) {
         html += `<button type="button" class="aw-btn aw-btn--mini ${UI.subRegOpen ? 'aw-btn--active' : ''}" data-aw-act="toggle-subreg" title="展开当前或任意大区的极简竖版子区天气预报">子区</button>`;
+        html += `<button type="button" class="aw-btn aw-btn--mini ${UI.landmarkPlacementActive || UI.landmarkPopOpen ? 'aw-btn--active' : ''}" data-aw-act="toggle-landmark-place" title="点击地图任意位置安放自建驻点或管理地标簿">📍 标点</button>`;
         if (c.geoDevTool && typeof c.geoDevTool.renderToolbarBtnHtml === 'function') {
           html += c.geoDevTool.renderToolbarBtnHtml();
         }
@@ -991,6 +1015,12 @@ function createMapModulesAndSettings(ctx) {
           }
           UI.settingsOpen = nextOpen;
           renderAll(true);
+        } else if (act === 'toggle-landmark-place') {
+          if (c.customLandmarks) {
+            if (UI.landmarkPlacementActive) c.customLandmarks.cancelPlacement();
+            else if (UI.landmarkPopOpen) c.customLandmarks.closePop();
+            else c.customLandmarks.startPlacement();
+          }
         } else if (c.geoDevTool && typeof c.geoDevTool.handleToolbarAct === 'function' && c.geoDevTool.handleToolbarAct(act)) {
           return;
         } else if (act && act.startsWith('toggle-applet:')) {
@@ -1049,11 +1079,13 @@ function createMapModulesAndSettings(ctx) {
     const em = readEternalOverride();
     const badgePct = Math.round(UI.badgeScale * 100);
     const BADGE_THEMES = { serif: '典雅衬线', scroll: '古籍手卷', glass: '琉璃夜影', clean: '极简清晰' };
-    const stateKey = `${UI.markerOpacity}|${UI.fontScale}|${UI.badgeScale}|${UI.badgeTheme}|${UI.fxLevel}|${UI.iconMode}|${em}`;
+    const stateKey = `${UI.markerOpacity}|${UI.landmarkDisplayMode || 'always'}|${UI.fontScale}|${UI.badgeScale}|${UI.badgeTheme}|${UI.fxLevel}|${UI.iconMode}|${em}`;
     if (!forceRebuild && sp._awKey === stateKey) return;
     sp._awKey = stateKey;
 
     const opText = UI.markerOpacity === 0 ? '已隐藏 (防误触)' : `${UI.markerOpacity}%`;
+    const lmMode = UI.landmarkDisplayMode || 'always';
+    const lmModeText = lmMode === 'hidden' ? '隐藏' : (lmMode === 'near' ? '仅近景 (>=1.5x)' : '常显');
     const fontText = UI.fontScale < 0.95 ? '小' : (UI.fontScale > 1.05 ? '大' : '适中');
     let html = '<div class="aw-card-head"><span style="font-weight:800;font-size:12px">天象视图调节</span><button type="button" class="aw-close-btn" data-aw-act="close-settings">×</button></div>';
 
@@ -1064,6 +1096,15 @@ function createMapModulesAndSettings(ctx) {
         <button type="button" class="aw-chip ${UI.markerOpacity === 0 ? 'aw-chip--on' : ''}" data-aw-act="marker-0">全隐(防误触)</button>
         <button type="button" class="aw-chip ${UI.markerOpacity === 20 ? 'aw-chip--on' : ''}" data-aw-act="marker-20">淡淡透底</button>
         <button type="button" class="aw-chip ${UI.markerOpacity === 100 ? 'aw-chip--on' : ''}" data-aw-act="marker-100">全显</button>
+      </div>
+    </div>`;
+
+    html += `<div class="aw-set-row">
+      <div class="aw-set-head"><span>显示自建地标</span><span class="aw-set-val" data-aw-val="landmark-mode">${lmModeText}</span></div>
+      <div class="aw-chip-row">
+        <button type="button" class="aw-chip ${lmMode === 'always' ? 'aw-chip--on' : ''}" data-aw-act="lm-mode-always">常显</button>
+        <button type="button" class="aw-chip ${lmMode === 'near' ? 'aw-chip--on' : ''}" data-aw-act="lm-mode-near">仅近景</button>
+        <button type="button" class="aw-chip ${lmMode === 'hidden' ? 'aw-chip--on' : ''}" data-aw-act="lm-mode-hidden">隐藏</button>
       </div>
     </div>`;
 
@@ -1172,6 +1213,16 @@ function createMapModulesAndSettings(ctx) {
           savePrefs();
           applyForecastMarkerFade();
           renderSettingsPop(true);
+        } else if (act.startsWith('lm-mode-')) {
+          const nextLmMode = act.slice(8);
+          if (nextLmMode === 'always' || nextLmMode === 'near' || nextLmMode === 'hidden') {
+            UI.landmarkDisplayMode = nextLmMode;
+            savePrefs();
+            if (c.customLandmarks && typeof c.customLandmarks.position === 'function') {
+              c.customLandmarks.position();
+            }
+            renderSettingsPop(true);
+          }
         } else if (act.startsWith('badge-')) {
           UI.badgeScale = Math.max(0.65, Math.min(1.30, Number(act.slice(6)) || 1));
           savePrefs();

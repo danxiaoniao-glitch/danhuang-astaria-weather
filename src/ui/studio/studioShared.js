@@ -1,4 +1,152 @@
 const { esc } = require('../host/domUtils');
+const { REGIONS } = require('../../regions');
+const { getEffectiveGeo, getGeoRevision } = require('../../effectiveGeo');
+const { resolveSignalOptions } = require('../../domainSignals');
+
+function resolveStudioEffectiveGeo(opts) {
+  if (opts && opts.api && opts.api.environment && typeof opts.api.environment.getEffectiveGeo === 'function') {
+    try { return opts.api.environment.getEffectiveGeo(); } catch (e) { /* fallback */ }
+  }
+  if (typeof getEffectiveGeo === 'function') {
+    try { return getEffectiveGeo(); } catch (e) { /* fallback */ }
+  }
+  return {
+    regions: REGIONS,
+    regionById: Object.fromEntries(REGIONS.map(r => [r.id, r])),
+    subRegionById: Object.fromEntries(REGIONS.flatMap(r => (r.subRegions || []).map(s => [s.id, s]))),
+    subRegionRedirects: {},
+    legacyGeoRedirects: {},
+    deletedSubRegionIds: [],
+    subTerms: {}
+  };
+}
+
+function resolveStudioGeoRevision(opts) {
+  if (opts && opts.api && opts.api.environment && typeof opts.api.environment.getGeoRevision === 'function') {
+    try { return Number(opts.api.environment.getGeoRevision()) || 0; } catch (e) { /* fallback */ }
+  }
+  if (typeof getGeoRevision === 'function') {
+    try { return Number(getGeoRevision()) || 0; } catch (e) { /* fallback */ }
+  }
+  return 0;
+}
+
+function resolveStudioRegionOptions(opts) {
+  if (opts && opts.api && opts.api.authoring && typeof opts.api.authoring.resolveSignalOptions === 'function') {
+    try {
+      const list = opts.api.authoring.resolveSignalOptions('geo.regions');
+      if (Array.isArray(list) && list.length) return list.map(o => [o.value, o.label]);
+    } catch (e) { /* fallback */ }
+  }
+  const geo = resolveStudioEffectiveGeo(opts);
+  return (geo.regions || REGIONS).map(r => [r.id, r.shortName || r.name || r.id]);
+}
+
+function resolveStudioSubRegionOptions(opts) {
+  if (opts && opts.api && opts.api.authoring && typeof opts.api.authoring.resolveSignalOptions === 'function') {
+    try {
+      const list = opts.api.authoring.resolveSignalOptions('geo.subRegions');
+      if (Array.isArray(list) && list.length) return list;
+    } catch (e) { /* fallback */ }
+  }
+  if (typeof resolveSignalOptions === 'function') {
+    try {
+      const list = resolveSignalOptions('geo.subRegions');
+      if (Array.isArray(list) && list.length) return list;
+    } catch (e) { /* fallback */ }
+  }
+  const geo = resolveStudioEffectiveGeo(opts);
+  return (geo.regions || REGIONS).flatMap(r =>
+    (r.subRegions || []).map(sr => ({
+      value: sr.id,
+      label: `${r.shortName} · ${sr.name}`,
+      group: r.shortName,
+      regionId: r.id,
+      searchText: [sr.id, sr.name, r.shortName, ...(sr.keywords || [])].join(' ')
+    }))
+  );
+}
+
+function normalizeStudioSubRegionIds(rawIds, opts) {
+  const geo = resolveStudioEffectiveGeo(opts);
+  const redirects = (geo && geo.subRegionRedirects) || {};
+  const subById = (geo && geo.subRegionById) || {};
+  const out = [];
+  const seen = new Set();
+  for (const raw of (Array.isArray(rawIds) ? rawIds : [])) {
+    const id = String(raw || '').trim();
+    if (!id) continue;
+    const canonical = subById[id] ? id : (redirects[id] && subById[redirects[id]] ? redirects[id] : id);
+    if (!seen.has(canonical)) {
+      seen.add(canonical);
+      out.push(canonical);
+    }
+  }
+  return out;
+}
+
+function resolveSubRegionNamesList(subIds, opts) {
+  const geo = resolveStudioEffectiveGeo(opts);
+  const subById = (geo && geo.subRegionById) || {};
+  const redirects = (geo && geo.subRegionRedirects) || {};
+  const subTerms = (geo && geo.subTerms) || {};
+  const names = [];
+  for (const raw of (Array.isArray(subIds) ? subIds : [])) {
+    const id = String(raw || '').trim();
+    if (!id) continue;
+    const sr = subById[id] || (redirects[id] && subById[redirects[id]]);
+    if (sr && sr.name) {
+      if (!names.includes(sr.name)) names.push(sr.name);
+    } else if (Array.isArray(subTerms[id]) && subTerms[id][0]) {
+      if (!names.includes(subTerms[id][0])) names.push(subTerms[id][0]);
+    } else if (!names.includes(id)) {
+      names.push(id);
+    }
+  }
+  return names;
+}
+
+function parseSubRegionTextToIds(text, opts) {
+  const raw = String(text || '').trim();
+  if (!raw || raw === '适用大区全境') return [];
+  const geo = resolveStudioEffectiveGeo(opts);
+  const subById = (geo && geo.subRegionById) || {};
+  const redirects = (geo && geo.subRegionRedirects) || {};
+  const subTerms = (geo && geo.subTerms) || {};
+  const tokens = raw.split(/[、,，/｜|\s]+/).map(s => s.trim()).filter(s => s && s !== '适用大区全境');
+  const out = [];
+  const pushId = id => {
+    if (id && !out.includes(id)) out.push(id);
+  };
+  for (const tok of tokens) {
+    if (subById[tok]) { pushId(tok); continue; }
+    if (redirects[tok]) { pushId(redirects[tok]); continue; }
+    let matched = false;
+    for (const sr of Object.values(subById)) {
+      if (sr.name === tok || raw.includes(sr.name) || (Array.isArray(sr.keywords) && sr.keywords.includes(tok))) {
+        if (sr.name === tok || tok.includes(sr.name) || sr.name.includes(tok)) {
+          pushId(sr.id);
+          matched = true;
+          break;
+        }
+      }
+    }
+    if (matched) continue;
+    for (const [oldId, terms] of Object.entries(subTerms)) {
+      if (oldId === tok || (Array.isArray(terms) && terms.some(t => t === tok))) {
+        pushId(redirects[oldId] || oldId);
+        matched = true;
+        break;
+      }
+    }
+  }
+  if (!out.length) {
+    for (const sr of Object.values(subById)) {
+      if (raw.includes(sr.name)) pushId(sr.id);
+    }
+  }
+  return out;
+}
 
 const STUDIO_CODEX_THEMES = [
   ['journal', '手札'],
@@ -143,5 +291,12 @@ module.exports = {
   triggerStudioJsonDownload,
   renderStudioExportedJsonBlock,
   renderStudioWorldbookSection,
-  bindStudioWorldbookEvents
+  bindStudioWorldbookEvents,
+  resolveStudioEffectiveGeo,
+  resolveStudioGeoRevision,
+  resolveStudioRegionOptions,
+  resolveStudioSubRegionOptions,
+  normalizeStudioSubRegionIds,
+  resolveSubRegionNamesList,
+  parseSubRegionTextToIds
 };
