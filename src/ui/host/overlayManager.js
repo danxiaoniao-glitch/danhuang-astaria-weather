@@ -379,12 +379,15 @@ function renderScopedConfirmHtml(dialog, opts) {
   const acceptLabel = d.acceptLabel || '确认';
   const titleHtml = d.title ? `<div class="aw-card-title" style="margin-bottom:6px">${esc(d.title)}</div>` : '';
 
+  const peekLabel = o.peekLabel || '';
+
   return `<div class="aw-creature-confirm-overlay" ${overlayAttr}="1">
     <div id="${esc(id)}" class="aw-creature-confirm" role="dialog" aria-modal="true" aria-labelledby="${esc(messageId)}" tabindex="-1">
       ${titleHtml}
       <p id="${esc(messageId)}">${esc(d.message || '')}</p>
       <div class="aw-creature-confirm-actions">
         <button type="button" class="aw-chip" ${actionAttr}="${esc(cancelValue)}">${esc(cancelLabel)}</button>
+        ${peekLabel ? `<button type="button" class="aw-chip" ${actionAttr}-peek="1">${esc(peekLabel)}</button>` : ''}
         <button type="button" class="aw-chip aw-chip--on" ${actionAttr}="${esc(okValue)}">${esc(acceptLabel)}</button>
       </div>
     </div>
@@ -401,6 +404,9 @@ function bindScopedConfirmEvents(containerEl, dialog, handlers) {
   const onAccept = typeof h.onAccept === 'function'
     ? h.onAccept
     : (dialog && typeof dialog.onAccept === 'function' ? dialog.onAccept : (() => {}));
+  const onPeek = typeof h.onPeek === 'function'
+    ? h.onPeek
+    : (dialog && typeof dialog.onPeek === 'function' ? dialog.onPeek : null);
 
   ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick', 'click'].forEach(evt => {
     containerEl.addEventListener(evt, ev => {
@@ -433,7 +439,20 @@ function bindScopedConfirmEvents(containerEl, dialog, handlers) {
       onAccept();
     };
   }
+  const peekBtn = containerEl.querySelector(`[${actionAttr}-peek="1"]`);
+  if (peekBtn && onPeek) {
+    peekBtn.onclick = ev => {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      onPeek();
+    };
+  }
   cancelBtn?.focus?.({ preventScroll: true });
+}
+
+function confirmCodexReset(UI, message) {
+  const win = UI && UI.doc && UI.doc.defaultView;
+  if (win && typeof win.confirm === 'function') return Boolean(win.confirm(message));
+  return true;
 }
 
 function readPureChassisGuard(opts) {
@@ -455,105 +474,174 @@ function readActiveMemoShareName(opts) {
   return '';
 }
 
-function unlockAndShareCodexEntry(UI, opts, payload) {
-  const p = payload || {};
-  const name = String(p.name || '').trim();
-  if (!name) return false;
-  if (readPureChassisGuard(opts)) return false;
+const CODEX_STORY_DIRECTIVE = '仅当当前场景与在场角色身份条件允许时才可以自然披露，严禁因为玩家直接打听就把设定或未解锁情报全盘倒出.';
 
-  const domain = String(p.domain || 'weather');
-  const entryId = String(p.id || name);
-  const region = String(p.region || '阿斯塔利亚');
-  const tier = String(p.tier || '');
-  const groupName = String(p.groupName || (domain === 'phenology' ? '世界现象' : '世界天象'));
-  const noteText = String(p.noteText || p.summary || '').trim().slice(0, 2400);
+function showCodexDomNotice(UI, message, isError = false) {
+  const text = String(message || '').trim();
+  if (!UI || !text) return;
+  const doc = UI.doc || null;
+  const host = UI.codexModal || (doc && (doc.body || doc.documentElement));
+  if (!host || typeof host.appendChild !== 'function' || !doc || typeof doc.createElement !== 'function') return;
+  const notice = doc.createElement('div');
+  notice.setAttribute?.('role', isError ? 'alert' : 'status');
+  notice.setAttribute?.('data-aw-codex-notice', isError ? 'error' : 'info');
+  notice.textContent = text;
+  notice.style.cssText = 'position:fixed;left:50%;bottom:max(18px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:2147483647;max-width:min(92vw,560px);padding:9px 13px;border-radius:8px;border:1px solid rgba(214,178,114,.55);background:rgba(24,22,20,.96);color:#f5efe4;font:13px/1.5 var(--aw-chat-font,sans-serif);box-shadow:0 8px 28px rgba(0,0,0,.35);white-space:pre-wrap;';
+  host.appendChild(notice);
+  setTimeout(() => { if (typeof notice.remove === 'function') notice.remove(); }, isError ? 6000 : 4500);
+}
 
-  if (UI) {
-    if (domain === 'phenology') {
-      if (!UI.phenologyUnlocked) UI.phenologyUnlocked = {};
-      UI.phenologyUnlocked[entryId] = true;
-      UI.phenologyUnlocked[name] = true;
-      if (UI.phenologyRevokedManual) {
-        delete UI.phenologyRevokedManual[entryId];
-        delete UI.phenologyRevokedManual[name];
-      }
-      UI.phenologyPeekEntryId = '';
-      UI.phenologyPeekImageId = '';
-      if (UI.phenologyPeekFields && typeof UI.phenologyPeekFields.clear === 'function') {
-        UI.phenologyPeekFields.clear();
-      }
-    } else {
-      if (!UI.weatherManualUnlocked) UI.weatherManualUnlocked = {};
-      UI.weatherManualUnlocked[name] = { firstAt: '手动录入', region, count: 1 };
-      if (UI.weatherRevokedManual) {
-        delete UI.weatherRevokedManual[name];
-      }
-      UI.weatherPeekEntryName = '';
-      UI.weatherPeekImageName = '';
-      if (UI.weatherPeekFields && typeof UI.weatherPeekFields.clear === 'function') {
-        UI.weatherPeekFields.clear();
-      }
-    }
+function codexCueCatalogRows(opts, domain) {
+  const api = opts && opts.api;
+  if (!api || !api.domains || typeof api.domains.getCatalog !== 'function') {
+    throw new Error('图鉴目录 API 不可用，无法排入正文');
   }
+  const catalog = api.domains.getCatalog(domain);
+  let rows = Array.isArray(catalog) ? catalog : (catalog && (catalog.all || catalog.entries || catalog.enabled)) || [];
+  if (!Array.isArray(catalog) && domain === 'material' && Array.isArray(catalog?.plants)) rows = [...rows, ...catalog.plants];
+  return Array.isArray(rows) ? rows : [];
+}
 
+function resolveCodexCueRef(opts, domain, idOrName, subkind) {
+  const dom = String(domain || '').trim();
+  if (!['weather', 'phenology', 'creature', 'material'].includes(dom)) {
+    throw new Error(`域「${dom}」暂不支持排入故事正文`);
+  }
+  const request = idOrName && typeof idOrName === 'object'
+    ? idOrName
+    : { id: idOrName, name: idOrName, subkind };
+  const requestedId = String(request.entryId ?? request.id ?? request.codexId ?? request.name ?? '').trim();
+  if (!requestedId) throw new Error('缺少图鉴条目 ID，无法排入正文');
+  const wantedSubkind = String(request.subkind || request.subdomain || subkind || (dom === 'creature' ? 'monster' : '')).trim();
+  let rows = codexCueCatalogRows(opts, dom);
+  if (dom === 'creature' && wantedSubkind === 'plant') {
+    rows = [...rows, ...codexCueCatalogRows(opts, 'material').filter(row => row && (row.subkind === 'plant' || row.domain === 'plant'))];
+  }
+  const entry = rows.find(row => {
+    if (!row || typeof row !== 'object') return false;
+    const rowSubkind = String(row.subkind || row.subdomain || (dom === 'creature' ? 'monster' : '')).trim();
+    if (dom === 'creature' && wantedSubkind && rowSubkind !== wantedSubkind) return false;
+    return [row.entryId, row.id, row.codexId, row.name].some(value => String(value ?? '').trim() === requestedId);
+  });
+  if (!entry) throw new Error(`图鉴目录中找不到条目「${requestedId}」，无法排入正文`);
+  const entrySubkind = String(entry.subkind || entry.subdomain || wantedSubkind || (dom === 'creature' ? 'monster' : '')).trim();
+  const entryId = String(dom === 'creature' && entrySubkind === 'monster'
+    ? (entry.codexId ?? entry.entryId ?? entry.id)
+    : (entry.entryId ?? entry.id ?? entry.codexId ?? '')).trim();
+  if (!entryId) throw new Error('该图鉴条目没有可用 ID，无法排入正文');
+  return { domain: dom, ...(dom === 'creature' ? { subkind: entrySubkind } : {}), entryId };
+}
+
+function readCodexFloor(UI, opts) {
+  const candidates = [UI && UI.msgId, opts && opts.latestMsgId,
+    opts && typeof opts.getLatestMessageId === 'function' ? opts.getLatestMessageId() : undefined,
+    UI && UI.snapshot && UI.snapshot.msgId,
+    opts && opts.api?.store?.getSnapshot ? opts.api.store.getSnapshot().msgId : undefined];
+  const floor = candidates.find(value => value != null && Number.isSafeInteger(Number(value)) && Number(value) >= 0);
+  return floor == null ? undefined : Number(floor);
+}
+
+function isCodexCueActive(opts, domain, idOrName, subkind) {
   try {
-    const memoApi = opts && opts.api && opts.api.memo;
-    if (memoApi) {
-      if (typeof memoApi.saveMemoNote === 'function') {
-        const existingMemo = typeof memoApi.loadMemoBook === 'function' ? memoApi.loadMemoBook() : null;
-        const prevNote = existingMemo && existingMemo.entries && existingMemo.entries[name]
-          ? existingMemo.entries[name].note
-          : '';
-        memoApi.saveMemoNote(name, prevNote || '', {
-          firstAt: '手动录入',
-          region,
-          tier
-        });
-      }
-      if (typeof memoApi.applyMemoCodexSync === 'function') {
-        memoApi.applyMemoCodexSync(true);
-      }
-      if (typeof memoApi.setMemoShare === 'function') {
-        memoApi.setMemoShare({
-          mode: 'text',
-          name,
-          firstAt: '手动录入',
-          region,
-          groupName,
-          noteText
-        });
-      }
-    }
-  } catch (e) { /* ignore */ }
+    if (readPureChassisGuard(opts)) return false;
+    const ref = resolveCodexCueRef(opts, domain, idOrName, subkind);
+    const rows = opts.api.injection.getNextTurnCues();
+    return Array.isArray(rows) && rows.some(row => row && row.domain === ref.domain
+      && String(row.subkind || '') === String(ref.subkind || '')
+      && String(row.entryId) === ref.entryId);
+  } catch (e) {
+    return false;
+  }
+}
 
+function clearCodexCue(UI, opts, domain, idOrName, subkind) {
+  try {
+    if (readPureChassisGuard(opts)) return false;
+    const ref = resolveCodexCueRef(opts, domain, idOrName, subkind);
+    const injection = opts.api.injection;
+    const prepared = injection.prepareNextTurnCues();
+    const target = Array.isArray(prepared) && prepared.find(row => row && row.domain === ref.domain
+      && String(row.subkind || '') === String(ref.subkind || '')
+      && String(row.entryId) === ref.entryId);
+    if (!target || !target.deliveryId) throw new Error('没有找到可撤回的正文线索');
+    const result = injection.ackNextTurnCues([target.deliveryId], readCodexFloor(UI, opts));
+    if (!result) throw new Error('正文线索撤回保存失败');
+    return true;
+  } catch (e) {
+    showCodexDomNotice(UI, `撤回失败：${e && e.message ? e.message : String(e)}`, true);
+    return false;
+  }
+}
+
+function queueCodexCue(UI, opts, domain, idOrName, subkind, extras = {}) {
+  try {
+    if (readPureChassisGuard(opts)) return false;
+    const ref = resolveCodexCueRef(opts, domain, idOrName, subkind);
+    const result = opts.api.injection.queueNextTurnCue({ ...ref, ...extras });
+    if (!result || result.ok !== true) {
+      throw new Error(result && result.reason ? `backend:${result.reason}` : 'backend 未确认入队');
+    }
+    return true;
+  } catch (e) {
+    showCodexDomNotice(UI, `排入正文失败：${e && e.message ? e.message : String(e)}`, true);
+    return false;
+  }
+}
+
+function toggleCodexCue(UI, opts, domain, idOrName, subkind, extras = {}) {
+  if (isCodexCueActive(opts, domain, idOrName, subkind)) {
+    clearCodexCue(UI, opts, domain, idOrName, subkind);
+    return false;
+  }
+  return queueCodexCue(UI, opts, domain, idOrName, subkind, extras);
+}
+
+function askCodexInStory(UI, opts, payload) {
+  const p = payload || {};
+  const question = String(p.question || `我想向当前场景中的角色了解「${p.name || p.id || '这个线索'}」，请只叙说他们此刻有条件知道的内容。`).trim();
+  const fullQuestion = `${question}\n${CODEX_STORY_DIRECTIVE}`;
+  if (!queueCodexCue(UI, opts, p.domain || 'weather', p.id || p.entryId || p.name, p.subkind, {
+    directive: CODEX_STORY_DIRECTIVE,
+    question: fullQuestion
+  })) return false;
+  const doc = UI && UI.doc;
+  const input = doc && (doc.querySelector('#send_textarea')
+    || doc.querySelector('textarea')
+    || doc.querySelector('[contenteditable="true"]'));
+  if (!input) {
+    showCodexDomNotice(UI, '已排入下轮正文；未找到聊天输入框，请手动输入你的问题。');
+    return true;
+  }
+  if ('value' in input) input.value = fullQuestion;
+  else input.textContent = fullQuestion;
+  let event;
+  try {
+    const EventCtor = doc.defaultView && doc.defaultView.Event;
+    event = EventCtor ? new EventCtor('input', { bubbles: true, composed: true }) : doc.createEvent('Event');
+    if (!EventCtor) event.initEvent('input', true, true);
+  } catch (e) {
+    showCodexDomNotice(UI, '问题已填入，但输入事件未被宿主接收；请检查聊天输入框。', true);
+    return false;
+  }
+  try {
+    input.dispatchEvent(event);
+  } catch (e) {
+    showCodexDomNotice(UI, '问题已填入，但输入事件未被宿主接收；请检查聊天输入框。', true);
+    return false;
+  }
+  if (typeof input.focus === 'function') input.focus({ preventScroll: true });
+  showCodexDomNotice(UI, '问题已填入输入框，并已排入下轮正文。');
   return true;
 }
 
-function toggleStoryShareForUnlockedEntry(opts, payload) {
+function unlockAndShareCodexEntry(UI, opts, payload) {
   const p = payload || {};
-  const name = String(p.name || '').trim();
-  if (!name || readPureChassisGuard(opts)) return false;
-  try {
-    const memoApi = opts && opts.api && opts.api.memo;
-    if (!memoApi) return false;
-    const curName = readActiveMemoShareName(opts);
-    if (curName === name && typeof memoApi.clearMemoShare === 'function') {
-      memoApi.clearMemoShare();
-      return false;
-    }
-    if (typeof memoApi.setMemoShare === 'function') {
-      memoApi.setMemoShare({
-        mode: 'text',
-        name,
-        firstAt: String(p.firstAt || '图鉴收录'),
-        region: String(p.region || '阿斯塔利亚'),
-        groupName: String(p.groupName || '世界图鉴'),
-        noteText: String(p.noteText || p.summary || '').trim().slice(0, 2400)
-      });
-      return true;
-    }
-  } catch (e) { /* ignore */ }
-  return false;
+  return queueCodexCue(UI, opts, p.domain || 'weather', p.id || p.entryId || p.name, p.subkind);
+}
+
+function toggleStoryShareForUnlockedEntry(UI, opts, payload) {
+  const p = payload || {};
+  return toggleCodexCue(UI, opts, p.domain || 'weather', p.id || p.entryId || p.name, p.subkind);
 }
 
 function revokeCodexManualEntries(UI, opts, domain, targetIdOrName) {
@@ -684,7 +772,8 @@ function openCodexConfirmDialog(UI, spec) {
     {
       message: s.message || '是否确认继续执行重置操作？',
       acceptLabel: s.acceptLabel || '确认重置',
-      cancelLabel: s.cancelLabel || '取消'
+      cancelLabel: s.cancelLabel || '取消',
+      peekLabel: s.peekLabel || ''
     },
     {
       id: '__aw_codex_confirm__',
@@ -703,11 +792,15 @@ function openCodexConfirmDialog(UI, spec) {
       UI.codexModal.querySelector(s.focusSelector)?.focus?.({ preventScroll: true });
     }
   };
-  bindScopedConfirmEvents(overlay, { onAccept: s.onAccept }, {
+  bindScopedConfirmEvents(overlay, { onAccept: s.onAccept, onPeek: s.onPeek }, {
     actionAttr: 'data-aw-creature-fragment-confirm',
     cancelValue: 'cancel',
     okValue: 'accept',
     onCancel: cancel,
+    onPeek: () => {
+      dismissCodexConfirmDialog(UI);
+      if (typeof s.onPeek === 'function') s.onPeek();
+    },
     onAccept: () => {
       dismissCodexConfirmDialog(UI);
       if (typeof s.onAccept === 'function') s.onAccept();
@@ -724,13 +817,10 @@ function renderEntryMaskDualActionsHtml(spec) {
   const s = spec || {};
   const pureChassis = Boolean(s.pureChassis);
   const extraBtnsHtml = s.extraBtnsHtml || '';
-  const storyTitle = pureChassis
-    ? '纯底盘模式开启中：仅可「偷偷看」，不可写入图鉴或告诉故事正文'
-    : '永久记入已收录图鉴，并将本条目同步给当前回合故事正文';
 
   return `<div class="aw-codex-mask-actions" data-aw-codex-mask-actions="1">
     <button type="button" class="aw-chip" data-aw-codex-peek-entry="1" title="仅在当前窗口临时揭开本条目查看，不写入存档、不告诉故事正文；切走或关窗自动盖回">偷偷看（仅本次查看）</button>
-    <button type="button" class="aw-chip aw-chip--story-unlock" data-aw-codex-story-unlock="1"${pureChassis ? ' disabled aria-disabled="true"' : ''} title="${esc(storyTitle)}">记入图鉴 / 告诉正文</button>
+    <button type="button" class="aw-chip" data-aw-codex-ask-story="1"${pureChassis ? ' disabled aria-disabled="true"' : ''} title="把询问填入聊天输入框，并只在本轮递交防剧透线索">问正文</button>
     ${extraBtnsHtml}
   </div>`;
 }
@@ -738,16 +828,12 @@ function renderEntryMaskDualActionsHtml(spec) {
 function renderEntryPeekBannerHtml(spec) {
   const s = spec || {};
   const pureChassis = Boolean(s.pureChassis);
-  const storyTitle = pureChassis
-    ? '纯底盘模式开启中：仅可「偷偷看」，不可写入图鉴或告诉故事正文'
-    : '转为永久解锁并把本条目告诉当前回合故事正文';
 
   return `<div class="aw-codex-peek-banner" data-aw-codex-peek-banner="1">
     <span><b>偷偷看模式</b> · 仅本次查看（不写记录/不发正文，切走或关窗自动恢复遮罩）</span>
     <span style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">
       <button type="button" class="aw-chip" data-aw-codex-rehide-entry="1" title="立即盖回本条目的探索遮罩">盖回遮罩</button>
-      <button type="button" class="aw-chip aw-chip--story-unlock" data-aw-codex-story-unlock="1"${pureChassis ? ' disabled aria-disabled="true"' : ''} title="${esc(storyTitle)}">记入图鉴 / 告诉正文</button>
-    </span>
+      </span>
   </div>`;
 }
 
@@ -795,8 +881,14 @@ module.exports = {
   closeAwImageLightbox,
   renderCodexIllustrationHtml,
   bindCodexIllustrationEvents,
+  confirmCodexReset,
   readPureChassisGuard,
   readActiveMemoShareName,
+  CODEX_STORY_DIRECTIVE,
+  isCodexCueActive,
+  toggleCodexCue,
+  clearCodexCue,
+  askCodexInStory,
   unlockAndShareCodexEntry,
   revokeCodexManualEntries,
   openCodexConfirmDialog,

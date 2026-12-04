@@ -199,6 +199,17 @@ function formatCreatureSections(entry, themeId, { mode = 'peek', canReveal = fal
   return `<div class="aw-creature-dossier" data-aw-creature-theme="${theme}">${sections.join('')}</div>`;
 }
 
+function renderLoreCrossLinks(text) {
+  const lines = String(text || '').split(/\r?\n/);
+  return lines.map(line => {
+    const parts = line.split(/[、,，;；]/).map(part => part.trim()).filter(Boolean);
+    return parts.map(part => {
+      const name = part.replace(/[↑↓]{1,3}\s*\(?[\d.]+x?\)?/gi, '').replace(/\[必现\]/g, '').trim();
+      return name ? `<button type="button" class="aw-chip" data-aw-lore-link="${esc(name)}">${esc(part)}</button>` : '';
+    }).join(' ');
+  }).join('<br>');
+}
+
 function formatLoreSections(rawContent, entryName, fallbackSummary, themeId, entryOrOpts) {
   const theme = themeId || 'journal';
   const raw = loreSanitizeBuiltinProse(rawContent, entryOrOpts);
@@ -224,13 +235,13 @@ function formatLoreSections(rawContent, entryName, fallbackSummary, themeId, ent
     if (theme === 'archive') {
       out += '<table class="aw-lore-table">';
       metaRows.forEach(m => {
-        out += `<tr><th>${esc(m.key)}</th><td>${esc(m.text)}</td></tr>`;
+        out += `<tr><th>${esc(m.key)}</th><td>${/^(?:影响|来源生物|来源植物|伴生材料)$/.test(m.key) ? renderLoreCrossLinks(m.text) : esc(m.text)}</td></tr>`;
       });
       out += '</table>';
     } else {
       out += '<div class="aw-lore-meta">';
       metaRows.forEach(m => {
-        out += `<div><span class="aw-lore-chip">${esc(m.key)}</span><span>${esc(m.text)}</span></div>`;
+        out += `<div><span class="aw-lore-chip">${esc(m.key)}</span><span>${/^(?:影响|来源生物|来源植物|伴生材料)$/.test(m.key) ? renderLoreCrossLinks(m.text) : esc(m.text)}</span></div>`;
       });
       out += '</div>';
     }
@@ -705,6 +716,7 @@ function formatLoreFragmentSections(rawContent, entryName, fallbackSummary, them
 
 module.exports = {
   formatCreatureSections,
+  renderLoreCrossLinks,
   formatLoreSections,
   formatLoreJournalHtml,
   extractLoreFragmentList,

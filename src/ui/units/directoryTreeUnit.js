@@ -251,6 +251,8 @@ function mountWorkbenchSplitPanes(shell, ctx, spec) {
     dirCfg.savedScrollTop = s.keepListScroll !== false ? prevListScroll : 0;
   }
 
+  const entryKey = String(s.entryKey || dirCfg.selectedId || dirCfg.activeId || (dirCfg.items || []).find(it => it && it.active)?.id || '');
+  const keepReaderScroll = s.keepReaderScroll != null ? s.keepReaderScroll : !entryKey || existingReaderEl?._awLastEntryKey === entryKey;
   bodyDiv.setAttribute('class', 'aw-codex-body');
   if (
     canReuseSplitPanes &&
@@ -261,8 +263,11 @@ function mountWorkbenchSplitPanes(shell, ctx, spec) {
   ) {
     mountOrUpdateDirectoryTree(existingListEl, dirCfg);
     existingReaderEl.className = readerFullClass;
-    existingReaderEl.innerHTML = s.readerHtml || '';
-    if (s.keepReaderScroll && prevReaderScroll) existingReaderEl.scrollTop = prevReaderScroll;
+    const nextHtml = s.readerHtml || '';
+    if (existingReaderEl._awLastReaderHtml !== nextHtml) existingReaderEl.innerHTML = nextHtml;
+    existingReaderEl._awLastReaderHtml = nextHtml;
+    if (existingReaderEl._awLastEntryKey !== entryKey || keepReaderScroll) existingReaderEl.scrollTop = keepReaderScroll ? prevReaderScroll : 0;
+    existingReaderEl._awLastEntryKey = entryKey;
     return { listEl: existingListEl, readerEl: existingReaderEl };
   }
   if (canReuseSplitPanes && doc && typeof doc.createElement === 'function') {
@@ -277,20 +282,22 @@ function mountWorkbenchSplitPanes(shell, ctx, spec) {
     const readerNode = doc.createElement('div');
     readerNode.className = readerFullClass;
     readerNode.innerHTML = s.readerHtml || '';
+    readerNode._awLastReaderHtml = s.readerHtml || '';
+    readerNode._awLastEntryKey = entryKey;
     bodyDiv.appendChild(listNode);
     bodyDiv.appendChild(readerNode);
     mountOrUpdateDirectoryTree(listNode, dirCfg);
-    if (s.keepReaderScroll && prevReaderScroll) readerNode.scrollTop = prevReaderScroll;
+    if (keepReaderScroll && prevReaderScroll) readerNode.scrollTop = prevReaderScroll;
     return { listEl: listNode, readerEl: readerNode };
   }
   bodyDiv.innerHTML = `${renderDirectoryTreeHtml(dirCfg)}<div class="${esc(readerFullClass)}">${s.readerHtml || ''}</div>`;
   const fallbackList = (bodyDiv.querySelector && bodyDiv.querySelector(listClassSelector)) || bodyDiv;
   bindDirectoryTreeEvents(fallbackList, dirCfg);
-  if (s.keepReaderScroll && prevReaderScroll && bodyDiv.querySelector) {
-    const subReader = bodyDiv.querySelector(readerClassSelector);
-    if (subReader) subReader.scrollTop = prevReaderScroll;
-  }
-  return { listEl: fallbackList, readerEl: bodyDiv };
+  const fallbackReader = (bodyDiv.querySelector && bodyDiv.querySelector(readerClassSelector)) || bodyDiv;
+  fallbackReader._awLastReaderHtml = s.readerHtml || '';
+  fallbackReader._awLastEntryKey = entryKey;
+  if (keepReaderScroll && prevReaderScroll && fallbackReader) fallbackReader.scrollTop = prevReaderScroll;
+  return { listEl: fallbackList, readerEl: fallbackReader };
 }
 
 module.exports = {

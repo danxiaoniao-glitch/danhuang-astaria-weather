@@ -6,6 +6,7 @@ const { esc, num, clampUi, saveUiPrefs } = require('../host/domUtils');
 const { clientToCanvasPx, canvasPxToNorm, resolveLiveMapTransform } = require('../host/docBridge');
 const { bindCornerResizeGrip } = require('../host/gestureKit');
 const { REGIONS, REGION_BY_ID, SUBREGION_BY_ID } = require('../../regions');
+const { renderUiIcon } = require('../../icons');
 const {
   getEffectiveGeo,
   locateNormalizedPoint,
@@ -24,15 +25,20 @@ const AW_LM_KINDS = Object.freeze([
 
 const AW_LM_KIND_BY_ID = Object.freeze(Object.fromEntries(AW_LM_KINDS.map(k => [k.id, k])));
 
-const AW_LM_ICON_GLYPHS = Object.freeze({
-  campfire: '营',
-  outpost: '哨',
-  town: '镇',
-  sanctuary: '结',
-  ruins: '迹',
-  dungeon: '巢',
-  marker: '标'
+const AW_LM_ICON_KEYS = Object.freeze(['pin', 'castle', 'anchor', 'forest', 'peak', 'arcane_orb', 'crossed_swords', 'camp']);
+const AW_LM_ICON_GLYPHS = Object.freeze(Object.fromEntries(AW_LM_ICON_KEYS.map(key => [key, renderUiIcon(key, 15)])));
+const LEGACY_LANDMARK_EMOJI_TO_ICON = Object.freeze({
+  '\u{1F4CC}': 'pin', '\u{1F3F0}': 'castle', '\u{2693}': 'anchor', '\u{1F332}': 'forest',
+  '\u{26F0}': 'peak', '\u{1F52E}': 'arcane_orb', '\u{2694}': 'crossed_swords', '\u{26FA}': 'camp'
 });
+const AW_LM_KIND_ICONS = Object.freeze({
+  camp: 'camp', outpost: 'crossed_swords', town: 'castle', sanctuary: 'arcane_orb',
+  ruins: 'peak', dungeon: 'arcane_orb', marker: 'pin'
+});
+
+function awLmIconKey(icon, kind) {
+  return LEGACY_LANDMARK_EMOJI_TO_ICON[icon] || (AW_LM_ICON_GLYPHS[icon] ? icon : AW_LM_KIND_ICONS[kind]) || 'pin';
+}
 
 function awLmEstimateNoteTokens(name, kindLabel, notes) {
   const cleanNotes = String(notes || '').trim().slice(0, 45);
@@ -64,7 +70,7 @@ function awLmCreateDefaultDraft(point) {
     regionId: pt.regionId || '',
     subRegionId: pt.subRegionId || '',
     kind: 'camp',
-    icon: 'campfire',
+    icon: 'camp',
     safetyMode: 'delta',
     safetyValue: 15,
     sanctuary: false,
@@ -425,7 +431,7 @@ function createMapCustomLandmarks(ctx) {
       const subLabel = lm.bindingStatus === 'unresolved'
         ? '归属失效'
         : `${(reg && reg.shortName) || lm.regionId || ''} · ${(sr && sr.name) || lm.subRegionId || ''}`;
-      const glyph = AW_LM_ICON_GLYPHS[lm.icon] || (AW_LM_KIND_BY_ID[lm.kind] && AW_LM_KIND_BY_ID[lm.kind].badge) || '标';
+      const glyph = AW_LM_ICON_GLYPHS[awLmIconKey(lm.icon, lm.kind)];
       const isActive = UI.landmarkPopOpen && !state.mode.startsWith('book') && state.draft.id === lm.id;
       const isDragging = UI.landmarkDraggingId === lm.id;
       const isFlash = state.flashPinId === lm.id;
@@ -712,7 +718,7 @@ function createMapCustomLandmarks(ctx) {
       subRegionId: lm.subRegionId || '',
       bindingStatus: lm.bindingStatus || 'valid',
       kind: lm.kind || 'camp',
-      icon: lm.icon || 'campfire',
+      icon: lm.icon || 'camp',
       safetyMode: lm.safetyMode || 'delta',
       safetyValue: Number.isFinite(Number(lm.safetyValue)) ? Number(lm.safetyValue) : 0,
       sanctuary: Boolean(lm.sanctuary),
@@ -900,7 +906,7 @@ function createMapCustomLandmarks(ctx) {
         if (!list.length) return;
         const rows = list.map(lm => {
           const sr = geo.subRegionById && geo.subRegionById[lm.subRegionId];
-          const glyph = AW_LM_ICON_GLYPHS[lm.icon] || '标';
+          const glyph = AW_LM_ICON_GLYPHS[awLmIconKey(lm.icon, lm.kind)];
           const permTag = lm.pinnedPermanent ? '<span class="aw-tag-pill">常驻</span>' : `<span class="aw-tag-pill">#${lm.createdAtMsgId}楼</span>`;
           return `<div class="aw-subreg-row" data-aw-lm-book-row="${esc(lm.id)}" style="cursor:pointer">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
@@ -1180,7 +1186,7 @@ function createMapCustomLandmarks(ctx) {
         const kId = btn.getAttribute('data-aw-lm-kind') || 'camp';
         const kMeta = AW_LM_KIND_BY_ID[kId] || AW_LM_KINDS[0];
         state.draft.kind = kMeta.id;
-        state.draft.icon = kMeta.icon;
+        state.draft.icon = awLmIconKey(kMeta.icon, kMeta.id);
         if (!state.draft.id && !state.draft._safetyTouched) {
           state.draft.safetyMode = kMeta.mode;
           state.draft.safetyValue = kMeta.val;

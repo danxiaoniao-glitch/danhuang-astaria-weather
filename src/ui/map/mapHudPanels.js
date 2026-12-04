@@ -98,6 +98,18 @@ function createMapHudPanels(ctx) {
     formatFeedbackMarkdown: changelogModal.formatFeedbackMarkdown
   }));
 
+  function readCurrentSiteResources(snap, api) {
+    // No per-region resource API exists: this view only describes the evaluated site.
+    try {
+      const state = typeof api?.domains?.getEvaluatedState === 'function'
+        ? api.domains.getEvaluatedState('material')
+        : null;
+      if (!state || !Array.isArray(state.plants) || !Array.isArray(state.materials)) return null;
+      if (state.regionId && state.regionId !== snap.location?.regionId) return null;
+      return { plants: state.plants.length, materials: state.materials.length };
+    } catch (e) { return null; }
+  }
+
   function renderDetailCard(forceRebuild) {
     const UI = getUI();
     const opts = getOpts();
@@ -126,6 +138,8 @@ function createMapHudPanels(ctx) {
     const globalListCard = Array.isArray(snap.globalPhenomena) ? snap.globalPhenomena : [];
     const globalSig = globalListCard.map(g => g.name).join(',');
     const syncRaw = reg.narrativeSync ? reg.narrativeSync.rawText : '';
+    const siteResources = readCurrentSiteResources(snap, api);
+    const resourceSig = siteResources ? `${siteResources.plants}/${siteResources.materials}` : 'unevaluated';
 
     const curSubId = UI.detailSubRegionMap[rid] || (isHere
       ? ((snap.currentSubRegion && snap.currentSubRegion.id) || (snap.location && snap.location.subRegionId) || reg.activeSubRegionId || '')
@@ -183,7 +197,7 @@ function createMapHudPanels(ctx) {
 
     const extraAxisDims = buildExtraAxisDimensions(snap);
     const extraAxisSig = extraAxisDims.map(d => `${d.id}:${d.displayValue}`).join(',');
-    const cardKey = `${UI.msgId}|${rid}|${displaySubId}|${isSanctuaryHere}|${UI.iconMode}|${dispBase.label}|${dispSpecial && dispSpecial.name}|${isHere && snap.localSurprise && snap.localSurprise.name}|${snap.eternalNight}|${globalSig}|${effT}|${effW}|${effM}|${extraAxisSig}|${UI.showMageTuner}|${UI.candsCollapsed}|${syncRaw}|${pinSig}|${curBias.temp},${curBias.moist},${curBias.magic}`;
+    const cardKey = `${UI.msgId}|${rid}|${displaySubId}|${isSanctuaryHere}|${UI.iconMode}|${dispBase.label}|${dispSpecial && dispSpecial.name}|${isHere && snap.localSurprise && snap.localSurprise.name}|${snap.eternalNight}|${globalSig}|${effT}|${effW}|${effM}|${extraAxisSig}|${UI.showMageTuner}|${UI.candsCollapsed}|${syncRaw}|${pinSig}|${resourceSig}|${curBias.temp},${curBias.moist},${curBias.magic}`;
     const wasVisible = dc.style.display === 'block';
     dc.style.display = 'block';
     if (!forceRebuild && wasVisible && dc._awKey === cardKey) return;
@@ -230,6 +244,13 @@ function createMapHudPanels(ctx) {
       }
     });
     html += '</div>';
+
+    if (isHere) {
+      const counts = siteResources
+        ? `当前地点评估：植物 ${siteResources.plants} 种 ｜ 材料 ${siteResources.materials} 种`
+        : '当前地点资源尚未评估';
+      html += `<div class="aw-card-sec"><div class="aw-sec-label">植物与材料</div><div class="aw-note-muted">${esc(counts)}（仅当前所在地，不代表其他大区）</div><div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px"><button type="button" class="aw-chip" data-aw-resource-domain="creature">植物图鉴</button><button type="button" class="aw-chip" data-aw-resource-domain="material">材料图鉴</button></div></div>`;
+    }
 
     if (!isSanctuaryHere && dispSpecial) {
       html += `<div class="aw-card-sec"><div class="aw-special-box ${reg.hasDisaster || dispSpecial.kind === 'disaster' ? 'aw-special-box--disaster' : ''}"><b>${reg.hasDisaster || dispSpecial.kind === 'disaster' ? '灾厄警报' : '✦ 正在显现'}：${esc(dispSpecial.name)}</b><br>${esc(dispSpecial.summary)}</div></div>`;
@@ -412,6 +433,16 @@ function createMapHudPanels(ctx) {
         if (c.subRegionHighlight && typeof c.subRegionHighlight.renderGeoOverlay === 'function') {
           c.subRegionHighlight.renderGeoOverlay();
         }
+      };
+    });
+    dc.querySelectorAll('[data-aw-resource-domain]').forEach(btn => {
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        closeOtherPanels('codex');
+        UI.codexDomain = btn.getAttribute('data-aw-resource-domain') || 'material';
+        UI.codexSelectedName = '';
+        UI.codexOpen = true;
+        renderAll(true);
       };
     });
     dc.querySelectorAll('[data-aw-codex-jump]').forEach(btn => {

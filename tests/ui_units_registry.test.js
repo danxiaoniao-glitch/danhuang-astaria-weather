@@ -3307,12 +3307,15 @@ runTest('Batch E3 :: Creature 5-Tier Ecological Frequency (生态频度) Alignme
   const cPage = createCreatureCodexPage(creatureCtx);
   cPage.render(creatureCtx, shell, {});
 
-  assert.ok(shell.filtersDiv.innerHTML.includes('data-aw-creature-filter="rarity"'), 'creature codex filter bar renders 生态频度 <select> dropdown');
+  assert.ok(shell.filtersDiv.innerHTML.includes('生态频度 ▾'), 'creature codex collapses 生态频度 into a drawer');
+  assert.ok(!shell.filtersDiv.querySelector('[data-aw-creature-filter="rarity"]'), '生态频度 no longer occupies a permanent second row');
   assert.ok(shell.bodyDiv.querySelector('.aw-codex-reader').innerHTML.includes('data-aw-rarity-tier="常见"'), 'detail card renders data-aw-rarity-tier attribute');
 
-  const raritySelect = shell.filtersDiv.querySelector('[data-aw-creature-filter="rarity"]');
-  raritySelect.value = '奇珍';
-  raritySelect.onchange({});
+  const rarityDrawer = shell.filtersDiv.querySelector('[data-aw-cx-menu="rarity"]') || shell.filtersDiv.querySelector('[data-aw-creature-rarity-filter="奇珍"]');
+  assert.ok(rarityDrawer, '生态频度 drawer exposes rarity choices');
+  shell.filtersDiv.querySelector('[data-aw-cx-menu="rarity"]').onclick({ stopPropagation() {} });
+  const raritySelect = shell.filtersDiv.querySelector('[data-aw-creature-rarity-filter="奇珍"]');
+  raritySelect.onclick({ stopPropagation() {} });
   assert.strictEqual(UI.creatureCodex.selected, 'c_curio', 'selecting 奇珍 in 生态频度 dropdown filters creature list to 晶冠亚龙');
   assert.ok(shell.bodyDiv.querySelector('.aw-codex-reader').innerHTML.includes('data-aw-rarity-tier="奇珍" data-aw-creature-rarity="1">奇珍</span>'), 'filtered detail card renders 奇珍 Morandi capsule');
 });
@@ -5622,7 +5625,7 @@ runTest('Batch E3', 'Codex Entry Mask (Peek vs Record), Silhouette Flip & Lightb
   let wReader = modal.querySelector('.aw-codex-reader');
   assert.ok(wReader && /[?？]{3}/.test(wReader.innerHTML) && !wReader.innerHTML.includes('银蓝色的微光'), 'unencountered weather entry starts masked');
   assert.ok(wBody.querySelector('[data-aw-codex-peek-entry="1"]'), 'weather masked entry renders 偷偷看 button');
-  assert.ok(wBody.querySelector('[data-aw-codex-story-unlock="1"]'), 'weather masked entry renders 记入图鉴 button');
+  assert.ok(wBody.querySelector('[data-aw-codex-share-story="1"]'), 'weather masked entry renders the unified 告诉正文 cue');
 
   // Click 偷偷看 -> reveals title, prose, and illustration without mutating codexSet
   wBody.querySelector('[data-aw-codex-peek-entry="1"]').onclick({ stopPropagation() {} });
@@ -5666,17 +5669,18 @@ runTest('Batch E3', 'Codex Entry Mask (Peek vs Record), Silhouette Flip & Lightb
   // Pure-chassis guard disables 记入图鉴 button
   pureChassisMode = true;
   ctrl.openCodexForTerm('幻月流萤', 'weather');
-  const disabledRecBtn = wBody.querySelector('[data-aw-codex-story-unlock="1"]');
-  assert.ok(disabledRecBtn && (disabledRecBtn.disabled || disabledRecBtn.getAttribute('disabled') !== null), 'pureChassis mode disables weather 记入图鉴 button');
+  const disabledRecBtn = wBody.querySelector('[data-aw-codex-share-story="1"]');
+  assert.ok(disabledRecBtn && (disabledRecBtn.disabled || disabledRecBtn.getAttribute('disabled') !== null), 'pureChassis mode disables weather 告诉正文 cue');
   pureChassisMode = false;
   ctrl.openCodexForTerm('幻月流萤', 'weather');
 
-  // Click 📖 记入图鉴 / 告诉正文 -> permanently unlocks entry in codexSet!
-  wBody.querySelector('[data-aw-codex-story-unlock="1"]').onclick({ stopPropagation() {} });
-  assert.strictEqual(codexSet.has('幻月流萤'), true, 'clicking 记入图鉴 persists weather entry into codex');
-  assert.ok(memoShares.some(s => s && s.name === '幻月流萤'), 'clicking 记入图鉴 shares entry to story');
+  // W3 contract: telling the story is a reversible one-turn cue, never permanent discovery.
+  wBody.querySelector('[data-aw-codex-share-story="1"]').onclick({ stopPropagation() {} });
+  wBody.querySelector('[data-aw-creature-fragment-confirm="accept"]')?.onclick({ stopPropagation() {} });
+  assert.strictEqual(codexSet.has('幻月流萤'), false, 'telling story never permanently records weather entry');
+  assert.ok(!memoShares.some(s => s && s.name === '幻月流萤'), 'telling story never writes memo share');
   wReader = modal.querySelector('.aw-codex-reader');
-  assert.ok(wReader.innerHTML.includes('银蓝色的微光') && !wBody.querySelector('[data-aw-codex-peek-entry="1"]'), 'recorded weather entry renders permanently unlocked');
+  assert.ok(!wReader.innerHTML.includes('银蓝色的微光'), 'queued clue does not tear off the discovery mask');
 
   // -------------------------------------------------------------------------
   // 2. Phenology Codex: Per-entry Peek (memory-only) + Switch/Reopen Reset + Record + Lightbox
@@ -5730,11 +5734,12 @@ runTest('Batch E3', 'Codex Entry Mask (Peek vs Record), Silhouette Flip & Lightb
   pReader = modal.querySelector('.aw-phenology-reader');
   assert.ok(pReader.innerHTML.includes('???') && !pReader.innerHTML.includes('城墙冰凌共振'), 'closing and reopening modal resets phenology peek');
 
-  // Click 📖 记入图鉴 / 告诉正文 -> permanently records phenology entry!
-  pReader.querySelector('[data-aw-codex-story-unlock="1"]').onclick({ stopPropagation() {} });
-  assert.strictEqual(codexSet.has('霜钟夜鸣'), true, 'clicking 记入图鉴 persists phenology entry into codex');
+  // Telling the story is a reversible cue, never permanent discovery.
+  pReader.querySelector('[data-aw-codex-share-story="1"]').onclick({ stopPropagation() {} });
+  pReader.querySelector('[data-aw-creature-fragment-confirm="accept"]')?.onclick({ stopPropagation() {} });
+  assert.strictEqual(codexSet.has('霜钟夜鸣'), false, 'telling story never persists phenology entry into codex');
   pReader = modal.querySelector('.aw-phenology-reader');
-  assert.ok(pReader.innerHTML.includes('霜钟夜鸣') && pReader.innerHTML.includes('城墙冰凌共振') && !pReader.querySelector('[data-aw-codex-peek-entry="1"]'), 'recorded phenology entry stays unlocked');
+  assert.ok(!pReader.innerHTML.includes('城墙冰凌共振'), 'queued phenology clue does not tear off the discovery mask');
 
   // -------------------------------------------------------------------------
   // 3. Creature Codex: Unencountered Silhouette Click-to-Peek Flip + Lightbox + Auto-Rehide
@@ -5991,12 +5996,13 @@ runTest('Batch E3', 'Codex Unified Specification (Zero Emoji, 4-Zone Creature Al
     assert.ok(wReader.innerHTML.includes('银蓝色的微光') && !wReader.innerHTML.includes('月华如水，流萤漫天'), 'clicking single section fragment reveals only 景象 while keeping 旅人手记 masked');
     assert.strictEqual(codexSet.has('幻月流萤'), false, 'per-section peek never writes to persistent codex');
 
-    // Click entry-level [data-aw-codex-story-unlock="1"] (记入图鉴 / 告诉正文) -> records to codex -> click 全部重置 -> revokes back to masked!
-    modal.querySelector('[data-aw-codex-story-unlock="1"]').onclick({ stopPropagation() {} });
-    assert.strictEqual(codexSet.has('幻月流萤'), true, 'entry-level 记入图鉴 / 告诉正文 button records entry into codex');
+    // Entry-level story action is a reversible cue and must not mutate permanent codex state.
+    modal.querySelector('[data-aw-codex-share-story="1"]').onclick({ stopPropagation() {} });
+    modal.querySelector('[data-aw-creature-fragment-confirm="accept"]')?.onclick({ stopPropagation() {} });
+    assert.strictEqual(codexSet.has('幻月流萤'), false, 'entry-level 告诉正文 never records entry into codex');
+    assert.ok(!modal.querySelector('[data-aw-codex-peek-entry="1"]') || !modal.querySelector('.aw-codex-reader').innerHTML.includes('银蓝色的微光'), 'story action alone never permanently reveals weather entry');
     modal.querySelector('[data-aw-weather-fragment-reset="all"]').onclick({ stopPropagation() {} });
-    assert.strictEqual(codexSet.has('幻月流萤'), false, 'clicking 全部重置 revokes manual story unlock back to masked');
-    assert.ok(tornNames.includes('幻月流萤'), '全部重置 tears manual memo page');
+    assert.strictEqual(codexSet.has('幻月流萤'), false, '全部重置 leaves naturally unrecorded entry masked');
 
     // 2. Phenology Codex: 已收录 x/总数, NO topbar fragment-mode buttons, 本区触发概率 & 本区概率 (zero 蓄压 in directory), per-section peek & 全部重置
     ctrl.UI.phenologyBrowseAll = false;
@@ -6020,13 +6026,82 @@ runTest('Batch E3', 'Codex Unified Specification (Zero Emoji, 4-Zone Creature Al
     assert.ok(!emojiRe.test(modal.innerHTML), 'Creature Codex DOM contains zero colorful Emoji characters');
     assert.strictEqual(modal.querySelector('[data-aw-creature-fragment-mode]'), null, 'Creature topbar has no redundant 告诉正文 / 偷偷看 mode buttons');
     let cReader = modal.querySelector('.aw-codex-reader');
-    assert.ok(cReader.querySelector('[data-aw-codex-peek-entry="1"]') && cReader.querySelector('[data-aw-codex-story-unlock="1"]'), 'Creature masked entry renders entry-level 偷偷看 and 记入图鉴 / 告诉正文 buttons');
+    assert.ok(cReader.querySelector('[data-aw-codex-peek-entry="1"]') && cReader.querySelector('[data-aw-creature-cue="1"]'), 'Creature masked entry renders entry-level 偷偷看 and one reversible 告诉正文 cue');
+    assert.strictEqual(cReader.querySelector('[data-aw-codex-story-unlock="1"]'), null, 'Creature has no permanent story-unlock duplicate');
     const cFilterHtml = modal._awShell.filtersDiv.innerHTML;
-    assert.ok(cFilterHtml.includes('data-aw-creature-filter="rarity"') && !cFilterHtml.includes('data-aw-creature-rarity-filter'), 'Creature codex uses compact <select> for 生态频度 instead of 2-row chip bar');
+    assert.ok(cFilterHtml.includes('生态频度 ▾') && cFilterHtml.includes('data-aw-creature-subtab="plant"'), 'Creature codex collapses rarity and exposes the plant subtab');
     assert.ok(cFilterHtml.includes('<option value="魔造">魔造</option>'), 'Creature codex category dropdown includes 魔造');
   } finally {
     if (ctrl && typeof ctrl.destroy === 'function') ctrl.destroy();
   }
+});
+
+runTest('W3 frontend :: reversible cue queue never mutates discovery or memo, ask fills host input', 'real prepare/ack contract and anti-spoiler input directive', () => {
+  const { toggleCodexCue, isCodexCueActive, askCodexInStory, CODEX_STORY_DIRECTIVE } = require('../src/ui/host/overlayManager');
+  const rows = [];
+  const entry = { id: 'material:real-id', name: '沙之魔晶', domain: 'material', role: 'entry' };
+  const api = { domains: { getCatalog: () => ({ all: [entry] }) }, injection: {
+    getNextTurnCues: () => rows.filter(row => row.status !== 'consumed'),
+    queueNextTurnCue: cue => { if (!rows.some(row => row.key === cue.entryId && row.status !== 'consumed')) rows.push({ ...cue, key: cue.entryId, status: 'queued' }); return { ok: true, changed: true }; },
+    prepareNextTurnCues: () => rows.filter(row => row.status !== 'consumed').map(row => ({ ...row, status: 'prepared', deliveryId: `delivery:${row.entryId}` })),
+    ackNextTurnCues: ids => { rows.forEach(row => { if (ids.includes(`delivery:${row.entryId}`)) row.status = 'consumed'; }); return {}; }
+  }, memo: { saveMemoNote: () => { throw Error('memo must not be written'); } } };
+  const opts = { api, getPureChassisMode: () => false };
+  const UI = { weatherManualUnlocked: { 沙之魔晶: { firstAt: 'manual' } }, msgId: 7 };
+  const before = JSON.stringify(UI);
+  assert.strictEqual(toggleCodexCue(UI, opts, 'material', entry.id, undefined, entry), true);
+  assert.strictEqual(isCodexCueActive(opts, 'material', entry.id), true);
+  assert.strictEqual(JSON.stringify(UI), before, 'queue action leaves permanent UI discovery untouched');
+  assert.strictEqual(toggleCodexCue(UI, opts, 'material', entry.id), false);
+  assert.strictEqual(isCodexCueActive(opts, 'material', entry.id), false);
+  assert.strictEqual(rows[0].status, 'consumed', 'revoke is persisted through real prepare/ack contract');
+  const doc = createMockDocument();
+  doc.defaultView = { localStorage: { getItem: () => null, setItem: () => {} }, Event: class { constructor(type, opts) { this.type = type; Object.assign(this, opts); } initEvent(type) { this.type = type; } } };
+  const input = doc.createElement('textarea'); input.id = 'send_textarea'; doc.body.appendChild(input);
+  UI.doc = doc;
+  assert.strictEqual(askCodexInStory(UI, opts, { domain: 'material', entry, name: entry.name }), true);
+  assert.ok(input.value.includes(entry.name) && input.value.includes(CODEX_STORY_DIRECTIVE));
+  assert.ok(CODEX_STORY_DIRECTIVE.includes('严禁因为玩家直接打听就把设定或未解锁情报全盘倒出'));
+});
+
+runTest('W3 frontend :: same-entry reader refresh preserves scroll, entry switch resets, icons are monochrome', 'Bug 2 regression and complete SVG icon coverage', () => {
+  const { mountWorkbenchSplitPanes } = require('../src/ui/units/directoryTreeUnit');
+  const { renderUiIcon, UI_ICON_PATHS } = require('../src/icons');
+  const doc = createMockDocument();
+  const shell = { bodyDiv: doc.createElement('div') };
+  const ctx = { UI: { doc } };
+  const spec = { entryKey: 'a', readerHtml: '<p>long entry</p>', dirCfg: { items: [{ id: 'a', title: 'A' }] } };
+  let pane = mountWorkbenchSplitPanes(shell, ctx, spec);
+  pane.readerEl.scrollTop = 240;
+  pane = mountWorkbenchSplitPanes(shell, ctx, spec);
+  assert.strictEqual(pane.readerEl.scrollTop, 240);
+  assert.strictEqual(pane.readerEl._awLastReaderHtml, spec.readerHtml);
+  pane = mountWorkbenchSplitPanes(shell, ctx, { ...spec, entryKey: 'b', readerHtml: '<p>other</p>' });
+  assert.strictEqual(pane.readerEl.scrollTop, 0);
+  for (const key of ['flora_leaf', 'pheno_wave', 'plant_sprout', 'material_crystal', 'occult_sigil', 'freq_sliders', 'tell_story', 'peek_eye', 'peek_eye_off', 'pin', 'castle', 'anchor', 'forest', 'peak', 'arcane_orb', 'crossed_swords', 'camp']) {
+    assert.ok(UI_ICON_PATHS[key], `missing icon ${key}`);
+    assert.ok(renderUiIcon(key).includes('stroke="currentColor"'));
+  }
+});
+
+runTest('W3 frontend :: two-step theme-colored hero is persisted and replayable', '2.0.0 non-red two-stage opening', () => {
+  const { ensureWorkbenchShell, renderCodexHero } = require('../src/ui/units/splitShellUnit');
+  const doc = createMockDocument();
+  doc.defaultView = { localStorage: { getItem: () => null, setItem: () => {} } };
+  const modal = doc.createElement('div');
+  const ctx = { UI: { doc, codexModal: modal }, opts: {} };
+  ensureWorkbenchShell(modal, ctx);
+  let hero = modal.querySelector('[data-aw-codex-hero]');
+  assert.ok(hero && hero.textContent.includes('项目创作者') && hero.textContent.includes('蛋黄鸟派'));
+  assert.ok(!/#8b3a2b|red|crimson/i.test(hero.style.cssText + hero.innerHTML));
+  hero.querySelector('[data-aw-codex-hero-next]').onclick({ stopPropagation() {} });
+  hero = modal.querySelector('[data-aw-codex-hero]');
+  assert.ok(hero.textContent.includes('致谢帮助者') && hero.textContent.includes('fiona') && hero.textContent.includes('hkg3') && hero.textContent.includes('大白兔泡芙'));
+  hero.querySelector('[data-aw-codex-hero-next]').onclick({ stopPropagation() {} });
+  assert.strictEqual(modal.querySelector('[data-aw-codex-hero]'), null);
+  assert.strictEqual(ctx.UI.codexHeroSeen, true);
+  renderCodexHero(modal, ctx, true);
+  assert.ok(modal.querySelector('[data-aw-codex-hero]'));
 });
 
 // ---------------------------------------------------------------------------

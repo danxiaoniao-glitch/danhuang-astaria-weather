@@ -5,12 +5,12 @@ const { renderWeatherIcon } = require('./icons');
 const { findBracketedLoreTerms, parseBracketPair, readLoreDossier, DEFAULT_WEATHER_BRACKET } = require('./loreScanner');
 const { REGION_BY_ID } = require('./regions');
 const { openAwImageLightbox } = require('./ui/host/overlayManager');
-const { formatLoreJournalHtml } = require('./ui/units/loreArticleUnit');
+const { formatLoreJournalHtml, formatCreatureSections } = require('./ui/units/loreArticleUnit');
 const { syncThemeVariablesTo } = require('./ui/host/docBridge');
 const { wireBoxCornerResize } = require('./ui/host/gestureKit');
 const { mountOrUpdateDirectoryTree } = require('./ui/units/directoryTreeUnit');
 
-const TF_STYLE_VER = '1.6.2-creature-polish-v2' + (typeof ASTARIA_BUILD_TOKEN === 'string' && ASTARIA_BUILD_TOKEN ? ':' + ASTARIA_BUILD_TOKEN : '');
+const TF_STYLE_VER = '1.7.0-public-five-domain' + (typeof ASTARIA_BUILD_TOKEN === 'string' && ASTARIA_BUILD_TOKEN ? ':' + ASTARIA_BUILD_TOKEN : '');
 const TF_STYLE_ID = '__astaria_text_float_css__';
 const TF_DEBUG_PREFIX = '[AstariaWeather][TF-DBG]';
 const TF_DEBUG_INTERVAL = 4000;
@@ -511,37 +511,171 @@ function debugAlternativeStructures(doc) {
   return { href: debugDocHref(doc), selectors: counts, shadow };
 }
 
-function formatCreatureImage(entry, concealed, surface) {
-  if (!entry.imageUrl) return '';
-  const css = surface === 'popover' ? 'aw-pop-img' : 'aw-codex-img';
-  return `<div class="${css}-wrap ${css}-wrap--creature${concealed ? ` ${css}-wrap--silhouette` : ''}" data-aw-creature-image="1"${concealed ? '' : ' data-aw-creature-image-zoom="1" title="点击查看大图"'}>
-    <img class="${css} ${css}--contain${concealed ? ` ${css}--silhouette` : ''}" src="${escTf(entry.imageUrl)}" alt="${concealed ? '' : escTf(entry.name)}"${concealed ? ' aria-hidden="true"' : ''} loading="lazy">${!concealed && surface === 'popover' ? '<span class="aw-pop-img-hint">点击看大图</span>' : ''}
+function formatLegacyCreatureImage(entry) {
+  if (!entry?.imageUrl) return '';
+  return `<div class="aw-pop-img-wrap aw-pop-img-wrap--creature aw-pop-img-wrap--silhouette" data-aw-creature-image="1">
+    <img class="aw-pop-img aw-pop-img--contain aw-pop-img--silhouette" src="${escTf(entry.imageUrl)}" alt="" aria-hidden="true" loading="lazy">
   </div>`;
+}
+
+function formatCreatureImage(entry, concealed, surface) {
+  // Unrevealed cards expose no illustration URL, filename, alt text or zoom affordance.
+  if (concealed) return '';
+  const urls = publicTermImageUrls(entry);
+  if (!urls.length) return '';
+  const css = surface === 'popover' ? 'aw-pop-img' : 'aw-codex-img';
+  return `<div class="${css}-wrap ${css}-wrap--creature" data-aw-creature-image="1" data-aw-creature-image-zoom="1" data-aw-image-urls="${escTf(JSON.stringify(urls))}" title="点击查看大图">
+    <img class="${css} ${css}--contain" src="${escTf(urls[0])}" alt="${escTf(entry.name)}" loading="lazy">${surface === 'popover' ? '<span class="aw-pop-img-hint">点击看大图</span>' : ''}
+  </div>`;
+}
+
+function formatFallbackImage(entry, concealed, extraClass = '') {
+  if (concealed) return '';
+  const urls = publicTermImageUrls(entry);
+  if (!urls.length) return '';
+  return `<div class="aw-pop-img-wrap ${extraClass}" data-aw-pop-zoom="1" data-aw-image-zoom="1" data-aw-image-urls="${escTf(JSON.stringify(urls))}" title="点击查看大图">
+    <img class="aw-pop-img" src="${escTf(urls[0])}" alt="${escTf(entry.name)}" loading="lazy"><span class="aw-pop-img-hint">点击看大图</span>
+  </div>`;
+}
+
+function bindImageFallback(container, entry, onOpen) {
+  const wrap = container?.querySelector('[data-aw-pop-zoom]') || container?.querySelector('[data-aw-creature-image]') || container?.querySelector('[data-aw-image-urls]');
+  // Some host/test DOMs flatten generated HTML; do not require img to be a descendant of wrap.
+  const img = wrap?.querySelector('img') || container?.querySelector('.aw-pop-img');
+  if (!wrap || !img) return () => {};
+  let urls = [];
+  try { urls = JSON.parse(wrap.getAttribute('data-aw-image-urls') || '[]'); } catch (error) { /* invalid markup */ }
+  if (!Array.isArray(urls) || !urls.length) urls = publicTermImageUrls(entry);
+  let index = Math.max(0, urls.indexOf(img.getAttribute('src')));
+  const open = () => {
+    const url = urls[index] || img.getAttribute('src');
+    if (url && typeof onOpen === 'function') onOpen(url);
+  };
+  img.onerror = () => {
+    index++;
+    if (index < urls.length) img.src = urls[index];
+    else wrap.remove();
+  };
+  if (wrap.getAttribute('data-aw-creature-image-zoom') === '1' || wrap.getAttribute('data-aw-image-zoom') === '1' || wrap.getAttribute('data-aw-pop-zoom') === '1') wrap.onclick = ev => {
+    ev.stopPropagation();
+    open();
+  };
+  return () => { img.onerror = null; wrap.onclick = null; };
 }
 
 function bindCreatureImage(container, entry, doc, subtitle, onLightbox) {
   const wrap = container.querySelector('[data-aw-creature-image]');
-  const img = container.querySelector('.aw-pop-img--contain, .aw-codex-img--contain');
-  if (!wrap || !img) return;
-  img.onerror = () => wrap.remove();
-  if (img.complete && img.naturalWidth === 0) {
-    img.onerror();
-    return;
-  }
-  if (wrap.getAttribute('data-aw-creature-image-zoom') === '1') {
-    wrap.onclick = ev => {
-      ev.stopPropagation();
-      const lightbox = openImageLightbox(doc, entry.imageUrl, entry.name, subtitle);
-      lightbox?.setAttribute?.('data-aw-creature-lightbox', entry.codexId);
-      onLightbox?.(lightbox);
-    };
-  }
+  if (!wrap) return;
+  bindImageFallback(container, entry, url => {
+    const lightbox = openImageLightbox(doc, url, entry.name, subtitle);
+    lightbox?.setAttribute?.('data-aw-creature-lightbox', entry.codexId);
+    onLightbox?.(lightbox);
+  });
 }
 
 function openImageLightbox(doc, imageUrl, title, subtitle) {
   if (!doc || !imageUrl) return null;
   ensureTextFloatStyles(doc);
   return openAwImageLightbox(doc, imageUrl, title, subtitle);
+}
+
+// Frontend-only public term projection. Raw DTOs never become hidden search text.
+const PUBLIC_DOMAINS = Object.freeze(['weather', 'phenology', 'monster', 'plant', 'material']);
+const PUBLIC_DOMAIN_LABELS = Object.freeze({ weather: '天象', phenology: '现象', monster: '魔物', plant: '植物', material: '材料' });
+
+function publicTermArray(value) { return Array.isArray(value) ? value : []; }
+function publicTermId(entry) { return String(entry?.codexId ?? entry?.id ?? entry?.w3Id ?? entry?.sourceKey ?? entry?.name ?? ''); }
+function publicTermCodexState(api, domain) {
+  if (!api?.codex?.getDomainCodex) return {};
+  try { return api.codex.getDomainCodex(domain) || {}; } catch (error) { return {}; }
+}
+function publicTermEvaluatedState(api, domain, legacy) {
+  try { return api?.domains?.getEvaluatedState?.(domain) || legacy?.() || {}; } catch (error) { return {}; }
+}
+function publicTermUnlocked(codex, entry, domain, state) {
+  const name = entry?.name, id = publicTermId(entry);
+  if (domain === 'monster') return Boolean(codex.unlocked?.[id] || codex.unlocked?.[name] || state.unlocked?.[id] || state.unlocked?.[name]);
+  if (codex.unlocked?.[name] != null || codex.unlocked?.[id] != null) return Boolean(codex.unlocked[name] || codex.unlocked[id]);
+  const pickedIds = publicTermArray(state?.pickedIds);
+  const picked = publicTermArray(state?.picked).map(row => row?.id || row?.codexId || row?.entryId || row?.name);
+  const seen = publicTermArray(codex.seen).concat(publicTermArray(codex.records).map(row => row?.entryId || row?.id));
+  const current = publicTermArray(state?.all).concat(publicTermArray(state?.candidates)).filter(row => row?.picked || row?.selected)
+    .map(row => row?.id || row?.entryId || row?.entry?.id || row?.entry?.name);
+  return [id, name].some(key => key && (pickedIds.includes(key) || picked.includes(key) || seen.includes(key) || current.includes(key)));
+}
+function publicTermCreatureLights(codex, state, entry) {
+  const light = codex.fragmentLights?.[publicTermId(entry)] || state.fragmentLights?.[publicTermId(entry)] || {};
+  const manual = light.manual && typeof light.manual === 'object' ? light.manual : {};
+  const encounter = light.encounter && typeof light.encounter === 'object' ? light.encounter : {};
+  return { manual, encounter, keys: new Set([...Object.keys(manual), ...Object.keys(encounter)]) };
+}
+function publicTermVisibleFragments(entry, lights, unlocked) {
+  return unlocked ? publicTermArray(entry?.fragments).filter(fragment => lights.keys.has(fragment.key)) : [];
+}
+function publicTermImageUrls(entry) {
+  const values = publicTermArray(entry?.imageUrls).concat(entry?.imageUrl || []);
+  return [...new Set(values.map(value => String(value || '').trim()).filter(value => /^https?:\/\/[^\s"'<>]+$/i.test(value)))];
+}
+function publicTermSearchText(entry, domain, unlocked, fragments) {
+  if (!unlocked) return '';
+  const values = domain === 'monster'
+    ? [entry.name, ...fragments.map(fragment => fragment.label), ...fragments.map(fragment => fragment.name)]
+    : [entry.name, entry.category, entry.categoryLabel, entry.severityLabel, entry.grade, entry.classification,
+      entry.summary, entry.hook, entry.appearance, entry.usage, entry.travelerNote,
+      entry.fields?.['景象'], entry.fields?.['核心定义'], entry.fields?.['外观特征'], entry.fields?.['特性与用途']];
+  return values.filter(value => typeof value === 'string' && value.trim()).join('\n');
+}
+function buildPublicTermIndex({ api, catalogs = {}, legacy = {} } = {}) {
+  const rows = [];
+  const add = (entry, domain, backendDomain, state) => {
+    if (!entry || typeof entry.name !== 'string' || !entry.name.trim() || entry.disabled || (entry.role && entry.role !== 'entry')) return;
+    const codex = domain === 'weather' && !api?.codex?.getDomainCodex && legacy.weatherCodex
+      ? legacy.weatherCodex() : publicTermCodexState(api, backendDomain);
+    const unlocked = publicTermUnlocked(codex, entry, domain, state);
+    const lights = domain === 'monster' ? publicTermCreatureLights(codex, state, entry) : { manual: {}, encounter: {}, keys: new Set() };
+    const fragments = publicTermVisibleFragments(entry, lights, unlocked);
+    rows.push({ domain, backendDomain, entry, codex, state, unlocked, lights, fragments,
+      imageUrls: publicTermImageUrls(entry), searchText: publicTermSearchText(entry, domain, unlocked, fragments) });
+  };
+  const weather = catalogs.weather || legacy.weather?.(), phenology = catalogs.phenology || legacy.phenology?.();
+  const creature = catalogs.creature || legacy.creature?.(), material = catalogs.material || legacy.material?.();
+  const weatherState = publicTermEvaluatedState(api, 'weather');
+  const phenologyState = publicTermEvaluatedState(api, 'phenology', legacy.phenologyState);
+  const creatureState = publicTermEvaluatedState(api, 'creature', legacy.creatureState);
+  const materialState = publicTermEvaluatedState(api, 'material');
+  for (const entry of publicTermArray(weather?.all ?? weather?.enabled)) add(entry, 'weather', 'weather', weatherState);
+  for (const entry of publicTermArray(phenology?.all ?? phenology?.enabled)) add(entry, 'phenology', 'phenology', phenologyState);
+  for (const entry of publicTermArray(creature?.all ?? creature?.entries)) {
+    if (entry.subkind === 'plant' || entry.subdomain === 'plant' || entry.domain === 'plant') add(entry, 'plant', 'material', materialState);
+    else add(entry, 'monster', 'creature', creatureState);
+  }
+  for (const entry of publicTermArray(material?.all ?? material?.enabled)) {
+    if (entry.subkind === 'plant' || entry.domain === 'creature') {
+      if (!rows.some(row => row.domain === 'plant' && publicTermId(row.entry) === publicTermId(entry))) add(entry, 'plant', 'material', materialState);
+    } else add(entry, 'material', 'material', materialState);
+  }
+  rows.sort((a, b) => b.entry.name.length - a.entry.name.length || PUBLIC_DOMAINS.indexOf(a.domain) - PUBLIC_DOMAINS.indexOf(b.domain));
+  const byName = new Map();
+  for (const row of rows) {
+    const list = byName.get(row.entry.name) || [];
+    if (!list.some(item => item.domain === row.domain && publicTermId(item.entry) === publicTermId(row.entry))) list.push(row);
+    byName.set(row.entry.name, list);
+  }
+  return { rows, byName, domains: PUBLIC_DOMAINS, labels: PUBLIC_DOMAIN_LABELS };
+}
+function findPublicTermRows(index, name, domain) {
+  const rows = index?.byName?.get?.(name) || [];
+  if (!domain) return rows[0] ? [rows[0]] : [];
+  const aliases = domain === 'creature' ? ['monster', 'plant'] : domain === 'phenomena' ? ['phenology'] : [domain];
+  const exact = rows.find(row => aliases.includes(row.domain));
+  return exact ? [exact] : [];
+}
+function publicTermLabel(row) {
+  if (!row) return '';
+  if (row.domain === 'monster') return row.entry.category || '魔物';
+  if (row.domain === 'plant' || row.domain === 'material') return PUBLIC_DOMAIN_LABELS[row.domain];
+  if (row.domain === 'phenology') return row.entry.categoryLabel || row.entry.category || '现象';
+  return row.entry.tier || '天象';
 }
 
 function createTextFloatController(host, options) {
@@ -563,6 +697,10 @@ function createTextFloatController(host, options) {
     activeName: '',
     activeFromClick: false,
     activeCreatureProgress: null,
+    activeDomain: '',
+    activePublicSignature: '',
+    miniDomain: 'weather',
+    publicIndex: null,
     creatureLightbox: null,
     closeTimer: null,
     scanTimer: null,
@@ -867,26 +1005,24 @@ function createTextFloatController(host, options) {
   }
 
   function buildCatalogMatcher() {
-    const cat = getWeatherCatalog();
-    const enabled = (cat && Array.isArray(cat.enabled)) ? cat.enabled : [];
-    const creatures = getEnabledCreatureState();
-    const creatureEntries = Array.isArray(creatures?.entries) ? creatures.entries : [];
-    const bracketRaw = getWeatherBracket();
-    const bracket = parseBracketPair(bracketRaw);
-    const validName = name => typeof name === 'string' && name.length >= 2;
-    const weatherNames = new Set(enabled.map(e => e && e.name).filter(validName));
-    const creatureNames = new Set(creatureEntries.filter(e => e && !e.disabled).map(e => e.name).filter(validName));
-    // The same brackets mark both domains. Keep weather precedence for names already recognized there.
-    for (const name of weatherNames) creatureNames.delete(name);
-    const names = [...weatherNames, ...creatureNames].sort((a, b) => b.length - a.length);
-    const sig = JSON.stringify([bracket.raw, names, [...creatureNames]]);
+    const get = id => opts.api?.domains?.getCatalog?.(id);
+    const index = buildPublicTermIndex({ api: opts.api, catalogs: {
+      weather: get('weather') || getWeatherCatalog(), phenology: get('phenology'),
+      creature: get('creature'), material: get('material')
+    }, legacy: { weather: getWeatherCatalog, weatherCodex: getWeatherCodex,
+      creature: () => ({ entries: getEnabledCreatureState()?.entries || [] }), creatureState: getEnabledCreatureState } });
+    TF.publicIndex = index;
+    const bracket = parseBracketPair(getWeatherBracket());
+    const names = [...index.byName.keys()].filter(name => name.length >= 2);
+    const visibility = index.rows.map(row => [row.domain, publicTermId(row.entry), row.unlocked, row.fragments.map(item => item.key)]);
+    const sig = JSON.stringify([bracket.raw, names, visibility]);
     const changed = sig !== TF.lastCatSig;
     if (changed) {
       TF.lastCatSig = sig;
       TF.compiledNames = names;
       debugMatcherVersion++;
     }
-    return { sig, changed, names: TF.compiledNames, creatureNames, bracket, enabledCount: enabled.length };
+    return { sig, changed, names: TF.compiledNames, index, bracket, enabledCount: index.rows.length };
   }
 
   function unwrapContainer(root) {
@@ -965,6 +1101,8 @@ function createTextFloatController(host, options) {
     TF.activeTermEl = null;
     TF.activeName = '';
     TF.activeFromClick = false;
+    TF.activeDomain = '';
+    TF.activePublicSignature = '';
     TF.activeCreatureProgress = null;
   }
 
@@ -1103,47 +1241,45 @@ function createTextFloatController(host, options) {
     return pop;
   }
 
-  function formatMiniDetailHtml(entry, unlockedObj, isRevealed, iconMode) {
-    if (!entry) return '<div style="opacity:0.7">未找到匹配的天象条目。</div>';
-    const tierLbl = TF_TIER_LABELS[entry.tier] || '天象';
-    const isUnl = Boolean(unlockedObj);
-    const regNames = (entry.regionIds || []).map(id => (REGION_BY_ID[id] && REGION_BY_ID[id].shortName) || id);
-    const regionHint = regNames.length >= 13 ? '全大陆广域' : (regNames.slice(0, 5).join('、') + (regNames.length > 5 ? ' 等地' : '') || '待探索');
-    const monthHint = entry.months && entry.months.length ? `${entry.months.join('/')}月` : '全年皆可';
-
+  function formatMiniDetailHtml(row, isRevealed, iconMode) {
+    if (!row) return '<div style="opacity:0.7">未找到匹配条目。</div>';
+    const { entry, domain, unlocked, lights, fragments, codex } = row;
+    const domainLabel = row.domain === 'weather' ? (TF_TIER_LABELS[entry.tier] || '天象') :
+      row.domain === 'phenology' ? (entry.categoryLabel || '现象') : publicTermLabel(row);
     if (!isRevealed) {
-      let mh = `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-        ${renderWeatherIcon('cloudy', iconMode, 16)}
-        <b style="font-size:12.5px">??? · 未知${escTf(tierLbl)}</b>
-        <span class="aw-pop-pill">？ 未遇见</span>
-      </div>`;
-      mh += `<div class="aw-mj-meta">
-        <div><span class="aw-mj-chip">出没大区</span><span>${escTf(regionHint)}</span></div>
-        <div><span class="aw-mj-chip">时令窗口</span><span>${escTf(monthHint)}</span></div>
-      </div>`;
-      mh += `<div class="aw-mj-hook"><div class="aw-mj-lbl">探索提示</div><div>在对应地带满足气象与时令条件即可点亮收录；点右上「隐藏」切至「全览」查阅。</div></div>`;
-      return mh;
+      return `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+        ${domain === 'weather' ? renderWeatherIcon('cloudy', iconMode, 16) : ''}
+        <b style="font-size:12.5px">??? · 未知${escTf(domainLabel)}</b>
+        <span class="aw-pop-pill">未解锁</span>
+      </div><div class="aw-mj-hook"><div class="aw-mj-lbl">探索提示</div><div>在故事中遭遇或采集后点亮收录；未点亮条目的名称与档案不会参与搜索。</div></div>`;
     }
-
     let h = `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-      ${renderWeatherIcon(entry.iconKey, iconMode, 16)}
+      ${domain === 'weather' ? renderWeatherIcon(entry.iconKey, iconMode, 16) : ''}
       <b style="font-size:13.5px">${escTf(entry.name)}</b>
-      <span class="aw-pop-pill">${escTf(tierLbl)}</span>
-      <span class="aw-pop-pill ${isUnl ? 'aw-pop-pill--unlocked' : ''}">${isUnl ? '已收录' : '未遇见'}</span>
+      <span class="aw-pop-pill">${escTf(domainLabel)}</span>
+      <span class="aw-pop-pill ${unlocked ? 'aw-pop-pill--unlocked' : ''}">${unlocked ? '已收录' : '临时全览'}</span>
     </div>`;
-    if (isUnl && (unlockedObj.firstAt || unlockedObj.region)) {
-      h += `<div style="font-size:10px;opacity:0.75;margin-top:4px">★ 首次收录：${escTf(unlockedObj.region || '阿斯塔利亚')} · ${escTf(unlockedObj.firstAt || '')}</div>`;
+    const unlockInfo = domain === 'monster' ? codex.unlocked?.[publicTermId(entry)] : codex.unlocked?.[entry.name];
+    if (unlocked && (unlockInfo?.firstAt || unlockInfo?.region)) {
+      h += `<div style="font-size:10px;opacity:0.75;margin-top:4px">★ 首次收录：${escTf(unlockInfo.region || '阿斯塔利亚')} · ${escTf(unlockInfo.firstAt || '')}</div>`;
     }
-    h += `<div style="font-size:10px;opacity:0.75;margin-top:4px">收录范围：${escTf(regionHint)} ｜ 时令窗口：${escTf(monthHint)}</div>`;
-
-    if (entry.imageUrl) {
-      h += `<div class="aw-pop-img-wrap" data-aw-mc-zoom="1" title="点击查看大图">
-        <img class="aw-pop-img" src="${escTf(entry.imageUrl)}" alt="${escTf(entry.name)}" loading="lazy">
-      </div>`;
+    if (domain === 'weather') {
+      const regNames = (entry.regionIds || []).map(id => (REGION_BY_ID[id] && REGION_BY_ID[id].shortName) || id);
+      const regionHint = regNames.length >= 13 ? '全大陆广域' : (regNames.slice(0, 5).join('、') + (regNames.length > 5 ? ' 等地' : '') || '待探索');
+      const monthHint = entry.months && entry.months.length ? `${entry.months.join('/')}月` : '全年皆可';
+      h += `<div style="font-size:10px;opacity:0.75;margin-top:4px">收录范围：${escTf(regionHint)} ｜ 时令窗口：${escTf(monthHint)}</div>`;
     }
-
-    // Complete untruncated formatting synced to Map Codex active theme
-    h += formatLoreJournalHtml(entry, getActiveCodexTheme());
+    h += formatFallbackImage(entry, false, domain === 'monster' ? 'aw-pop-img-wrap--creature' : '');
+    if (domain === 'monster') {
+      // Browse-all is a local reveal, not a fragment unlock: keep every fragment masked.
+      h += formatCreatureSections(entry, getActiveCodexTheme(), {
+        mode: 'peek', canReveal: false, manual: unlocked ? lights.manual : {},
+        encounter: unlocked ? lights.encounter : {}, browseAll: false
+      });
+    } else {
+      const rendered = { ...entry, domain: domain === 'phenology' ? 'phenology' : domain === 'plant' ? 'creature' : domain };
+      h += formatLoreJournalHtml(rendered, getActiveCodexTheme());
+    }
     return h;
   }
 
@@ -1239,133 +1375,97 @@ function createTextFloatController(host, options) {
       else shell.bodyDiv.classList.remove('aw-mini-body--stack');
     }
     mc.style.display = 'flex';
-
-    const cat = getWeatherCatalog();
-    const entries = (cat && Array.isArray(cat.enabled)) ? cat.enabled : [];
-    const codex = getWeatherCodex();
-    const unlocked = codex.unlocked || {};
+    const matcher = buildCatalogMatcher();
+    const index = matcher.index;
+    const domain = TF.miniDomain;
+    const entries = index.rows.filter(row => row.domain === domain);
     const iconMode = getIconMode();
-    const unlockedCount = entries.filter(e => Boolean(unlocked[e.name])).length;
-
-    if (!shell.isComposing() && shell.searchInp.value !== (TF.miniSearch || '')) {
-      shell.searchInp.value = TF.miniSearch || '';
-    }
+    const unlockedCount = entries.filter(row => row.unlocked).length;
+    shell.searchInp.setAttribute('placeholder', `搜${index.labels[domain]}…`);
+    if (!shell.isComposing() && shell.searchInp.value !== (TF.miniSearch || '')) shell.searchInp.value = TF.miniSearch || '';
 
     const searchLow = String(TF.miniSearch || '').trim().toLowerCase();
-    const filtered = entries.filter(e => {
-      if (TF.miniFilterTier !== 'all' && e.tier !== TF.miniFilterTier) return false;
-      const isUnl = Boolean(unlocked[e.name]);
-      if (TF.miniFilterStatus === 'unlocked' && !isUnl) return false;
-      if (searchLow) {
-        const revealed = isUnl || TF.miniBrowseAll;
-        const hay = revealed ? `${e.name} ${e.summary} ${e.content}`.toLowerCase() : (TF_TIER_LABELS[e.tier] || '').toLowerCase();
-        if (!hay.includes(searchLow)) return false;
-      }
-      return true;
-    }).sort((a, b) => {
-      const ua = unlocked[a.name] ? 1 : 0;
-      const ub = unlocked[b.name] ? 1 : 0;
-      if (ub !== ua) return ub - ua;
-      return a.name.localeCompare(b.name, 'zh');
-    });
+    const filtered = entries.filter(row => {
+      if (domain === 'weather' && TF.miniFilterTier !== 'all' && row.entry.tier !== TF.miniFilterTier) return false;
+      if (TF.miniFilterStatus === 'unlocked' && !row.unlocked) return false;
+      // Browse-all reveals display text only; it never makes hidden DTO fields searchable.
+      const hay = `${row.unlocked ? row.searchText : ''} ${index.labels[domain]} ${row.domain === 'weather' ? (TF_TIER_LABELS[row.entry.tier] || '') : ''}`.toLowerCase();
+      return !searchLow || hay.includes(searchLow);
+    }).sort((a, b) => Number(b.unlocked) - Number(a.unlocked) || a.entry.name.localeCompare(b.entry.name, 'zh'));
+    const selected = filtered.find(row => row.entry.name === TF.miniSelectedName && row.domain === domain)
+      || entries.find(row => row.entry.name === TF.miniSelectedName) || filtered[0] || null;
+    if (selected && !TF.miniSelectedName) TF.miniSelectedName = selected.entry.name;
 
-    const selected = filtered.find(e => e.name === TF.miniSelectedName)
-      || entries.find(e => e.name === TF.miniSelectedName)
-      || filtered[0]
-      || null;
-    if (selected && !TF.miniSelectedName) TF.miniSelectedName = selected.name;
-
+    const domainTabs = index.domains.map(id => `<button type="button" class="aw-mini-chip ${domain === id ? 'aw-mini-chip--on' : ''}" data-aw-mc-domain="${id}">${index.labels[id]}</button>`).join('');
     shell.headDiv.innerHTML = `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-weight:800;font-size:12.5px">
-        <span>天象图鉴</span>
-        <span class="aw-pop-pill">已收录 ${unlockedCount}/${entries.length}</span>
+        <span>${index.labels[domain]}图鉴</span><span class="aw-pop-pill">已收录 ${unlockedCount}/${entries.length}</span>
+        <span style="display:inline-flex;gap:3px;flex-wrap:wrap">${domainTabs}</span>
       </div>
       <div style="display:flex;align-items:center;gap:5px">
         <button type="button" class="aw-mini-chip ${TF.miniBrowseAll ? 'aw-mini-chip--on' : ''}" data-aw-mc-act="toggle-all">${TF.miniBrowseAll ? '全览' : '隐藏'}</button>
         <button type="button" class="aw-pop-close" data-aw-mc-act="close" title="关闭图鉴小窗">×</button>
       </div>`;
     const closeBtn = shell.headDiv.querySelector('[data-aw-mc-act="close"]');
-    if (closeBtn) closeBtn.onclick = ev => { if (ev && ev.stopPropagation) ev.stopPropagation(); closeMiniCodex(); };
+    if (closeBtn) closeBtn.onclick = ev => { ev.stopPropagation(); closeMiniCodex(); };
     const togAllBtn = shell.headDiv.querySelector('[data-aw-mc-act="toggle-all"]');
-    if (togAllBtn) {
-      togAllBtn.onclick = ev => {
-        if (ev && ev.stopPropagation) ev.stopPropagation();
-        TF.miniBrowseAll = !TF.miniBrowseAll;
+    if (togAllBtn) togAllBtn.onclick = ev => {
+      ev.stopPropagation(); TF.miniBrowseAll = !TF.miniBrowseAll; renderMiniCodex();
+    };
+    shell.headDiv.querySelectorAll('[data-aw-mc-domain]').forEach(button => {
+      button.onclick = ev => {
+        ev.stopPropagation();
+        TF.miniDomain = button.getAttribute('data-aw-mc-domain');
+        TF.miniSelectedName = ''; TF.miniFilterStatus = 'all'; TF.miniFilterTier = 'all'; TF.miniSearch = '';
         renderMiniCodex();
       };
-    }
+    });
 
-    let fHtml = '';
-    [['all', '全部'], ['unlocked', '已收录']].forEach(([sid, lbl]) => {
-      fHtml += `<button type="button" class="aw-mini-chip ${TF.miniFilterStatus === sid ? 'aw-mini-chip--on' : ''}" data-aw-mc-st="${sid}">${lbl}</button>`;
-    });
-    [['all', '全层级'], ['region', '大区'], ['celestial', '星穹'], ['micro', '微观'], ['mana', '魔力'], ['grace', '神恩'], ['sovereign', '尊位'], ['disaster', '灾厄']].forEach(([tid, lbl]) => {
-      fHtml += `<button type="button" class="aw-mini-chip ${TF.miniFilterTier === tid ? 'aw-mini-chip--on' : ''}" data-aw-mc-tr="${tid}">${lbl}</button>`;
-    });
+    let fHtml = [['all', '全部'], ['unlocked', '已收录']].map(([sid, lbl]) =>
+      `<button type="button" class="aw-mini-chip ${TF.miniFilterStatus === sid ? 'aw-mini-chip--on' : ''}" data-aw-mc-st="${sid}">${lbl}</button>`).join('');
+    if (domain === 'weather') fHtml += [['all', '全层级'], ['region', '大区'], ['celestial', '星穹'], ['micro', '微观'], ['mana', '魔力'], ['grace', '神恩'], ['sovereign', '尊位'], ['disaster', '灾厄']].map(([tid, lbl]) =>
+      `<button type="button" class="aw-mini-chip ${TF.miniFilterTier === tid ? 'aw-mini-chip--on' : ''}" data-aw-mc-tr="${tid}">${lbl}</button>`).join('');
     shell.filterBtnsSpan.innerHTML = fHtml;
-    shell.filterBtnsSpan.querySelectorAll('[data-aw-mc-st]').forEach(b => {
-      b.onclick = ev => {
-        if (ev && ev.stopPropagation) ev.stopPropagation();
-        TF.miniFilterStatus = b.getAttribute('data-aw-mc-st') || 'all';
-        renderMiniCodex();
-      };
+    shell.filterBtnsSpan.querySelectorAll('[data-aw-mc-st]').forEach(button => {
+      button.onclick = ev => { ev.stopPropagation(); TF.miniFilterStatus = button.getAttribute('data-aw-mc-st') || 'all'; renderMiniCodex(); };
     });
-    shell.filterBtnsSpan.querySelectorAll('[data-aw-mc-tr]').forEach(b => {
-      b.onclick = ev => {
-        if (ev && ev.stopPropagation) ev.stopPropagation();
-        TF.miniFilterTier = b.getAttribute('data-aw-mc-tr') || 'all';
-        renderMiniCodex();
-      };
+    shell.filterBtnsSpan.querySelectorAll('[data-aw-mc-tr]').forEach(button => {
+      button.onclick = ev => { ev.stopPropagation(); TF.miniFilterTier = button.getAttribute('data-aw-mc-tr') || 'all'; renderMiniCodex(); };
     });
-
-    const miniFilterSig = `${TF.miniBrowseAll}|${TF.miniFilterStatus}|${TF.miniFilterTier}|${TF.miniSearch}`;
+    const miniFilterSig = `${domain}|${TF.miniBrowseAll}|${TF.miniFilterStatus}|${TF.miniFilterTier}|${TF.miniSearch}`;
     const keepMiniScroll = TF._lastMiniFilterSig === miniFilterSig;
     TF._lastMiniFilterSig = miniFilterSig;
-
     mountOrUpdateDirectoryTree(shell.listDiv, {
-      mode: 'flat',
-      listClass: 'aw-tf-mini-list',
-      pickAttrName: 'data-aw-mc-pick',
-      preserveScroll: keepMiniScroll,
-      emptyText: '无匹配条目',
-      items: filtered.map((e, idx) => ({ id: String(idx), entry: e })),
-      renderItemHtml: (it, idx) => {
-        const e = it.entry;
-        const isSel = selected && selected.name === e.name;
-        const isUnl = Boolean(unlocked[e.name]);
-        const revealed = isUnl || TF.miniBrowseAll;
-        const tierLbl = TF_TIER_LABELS[e.tier] || '天象';
-        const displayName = revealed ? e.name : `??? · 未知${tierLbl}`;
+      mode: 'flat', listClass: 'aw-tf-mini-list', pickAttrName: 'data-aw-mc-pick', preserveScroll: keepMiniScroll,
+      emptyText: '无匹配条目', items: filtered.map((row, idx) => ({ id: String(idx), entry: row })),
+      renderItemHtml: (item, idx) => {
+        const row = item.entry;
+        const isSel = selected === row;
+        const revealed = row.unlocked || TF.miniBrowseAll;
+        const label = row.domain === 'weather' ? (TF_TIER_LABELS[row.entry.tier] || '天象') : index.labels[row.domain];
+        const displayName = revealed ? row.entry.name : `??? · 未知${label}`;
+        const icon = row.domain === 'weather' ? renderWeatherIcon(revealed ? row.entry.iconKey : 'cloudy', iconMode, 12) : '';
         return `<div class="aw-mini-item ${isSel ? 'aw-mini-item--sel' : ''} ${revealed ? '' : 'aw-mini-item--locked'}" data-aw-mc-pick="${idx}">
-          <span style="display:inline-flex;align-items:center;gap:4px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${renderWeatherIcon(revealed ? e.iconKey : 'cloudy', iconMode, 12)}<span>${escTf(displayName)}</span></span>
-          <span style="font-size:10px;opacity:0.75;flex-shrink:0">${isUnl ? '★' : '？'}</span>
-        </div>`;
+          <span style="display:inline-flex;align-items:center;gap:4px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${icon}<span>${escTf(displayName)}</span></span>
+          <span style="font-size:10px;opacity:0.75;flex-shrink:0">${row.unlocked ? '★' : '？'}</span></div>`;
       },
       onSelect: idxStr => {
         const picked = filtered[Number(idxStr)];
-        if (picked && picked.name) {
-          TF.miniSelectedName = picked.name;
-          renderMiniCodex();
-        }
+        if (picked) { TF.miniSelectedName = picked.entry.name; renderMiniCodex(); }
       }
     });
-
-    const isRevealed = Boolean(selected && (unlocked[selected.name] || TF.miniBrowseAll));
-    const activeTheme = getActiveCodexTheme();
-    shell.detailDiv.setAttribute('class', `aw-mini-detail aw-mini-detail--${activeTheme}`);
-    shell.detailDiv.innerHTML = formatMiniDetailHtml(selected, selected ? unlocked[selected.name] : null, isRevealed, iconMode);
-    const mcZoom = shell.detailDiv.querySelector('[data-aw-mc-zoom]');
-    if (mcZoom && selected && selected.imageUrl) {
-      mcZoom.onclick = ev => {
-        if (ev && ev.stopPropagation) ev.stopPropagation();
-        const lb = openImageLightbox(doc, selected.imageUrl, selected.name, TF_TIER_LABELS[selected.tier] || '天象');
-        syncThemeVarsTo(lb);
-      };
-    }
+    const isRevealed = Boolean(selected && (selected.unlocked || TF.miniBrowseAll));
+    shell.detailDiv.setAttribute('class', `aw-mini-detail aw-mini-detail--${getActiveCodexTheme()}`);
+    shell.detailDiv.innerHTML = formatMiniDetailHtml(selected, isRevealed, iconMode);
+    if (selected && isRevealed) bindImageFallback(shell.detailDiv, selected.entry, url => {
+      const lb = openImageLightbox(doc, url, selected.entry.name, publicTermLabel(selected));
+      syncThemeVarsTo(lb);
+    });
   }
 
-  function openMiniCodex(termName, anchorEl) {
+  function openMiniCodex(termName, anchorEl, domain) {
     if (!TF.doc) return false;
     TF.miniOpen = true;
+    TF.miniDomain = domain || TF.activeDomain || 'weather';
     TF.miniSelectedName = String(termName || '');
     TF.miniUnlockHintName = String(termName || '');
     TF.miniFilterStatus = 'all';
@@ -1380,23 +1480,24 @@ function createTextFloatController(host, options) {
     return cat && cat.byName && cat.byName[name];
   }
 
-  function findTermEntry(name, isCreature) {
-    if (!isCreature) return { entry: findCatalogEntry(name), row: null };
-    const state = getEnabledCreatureState();
-    const entry = state?.entries?.find(e => e?.name === name && !e.disabled);
-    const row = entry && state.rows?.find(r => r?.entry?.codexId === entry.codexId && r?.entry?.name === name);
-    return { entry, row, state };
+  function findTermEntry(name, domain) {
+    const index = buildCatalogMatcher().index;
+    const row = findPublicTermRows(index, name, domain)[0] || null;
+    if (!row) return { entry: null, row: null, state: null };
+    const poolRow = domain === 'monster' ? row.state.rows?.find(item =>
+      item?.entry?.codexId === row.entry.codexId && item?.entry?.name === name) : null;
+    return { entry: row.entry, row: poolRow, state: row.state, publicRow: row };
   }
 
   function creaturePopoverProgress(entry, state) {
     const id = entry.codexId;
-    const unlocked = Boolean(state.unlocked?.[id]);
+    const unlocked = Boolean(state.unlocked?.[id] || state.unlocked?.[entry.name]);
     const light = state.fragmentLights?.[id];
     const visible = unlocked ? (entry.fragments || []).filter(item =>
       Object.hasOwn(light?.manual || {}, item.key) || Object.hasOwn(light?.encounter || {}, item.key)) : [];
     const brief = visible.find(item => item.key === 'definition')?.text
       || visible.find(item => item.key === 'appearance')?.text
-      || (unlocked ? '其余档案尚未点亮。' : entry.silhouette || '遭遇后解锁详细档案。');
+      || (unlocked ? '其余档案尚未点亮。' : '遭遇后解锁详细档案。');
     return {
       unlocked,
       brief,
@@ -1405,7 +1506,12 @@ function createTextFloatController(host, options) {
   }
 
   function revalidateCreaturePopover({ close = false } = {}) {
-    if (TF.activeCreatureProgress) {
+    if (TF.activePublicSignature) {
+      const { publicRow } = findTermEntry(TF.activeName, TF.activeDomain);
+      const signature = publicRow ? JSON.stringify([publicRow.domain, publicTermId(publicRow.entry), publicRow.unlocked,
+        publicRow.fragments.map(item => item.key), publicRow.entry.imageUrl]) : '';
+      if (close || TF.activeTermEl?.isConnected === false || !publicRow || signature !== TF.activePublicSignature) hidePopover(true);
+    } else if (TF.activeCreatureProgress) {
       const { entry, state } = findTermEntry(TF.activeName, true);
       if (close || TF.activeTermEl?.isConnected === false || !entry ||
           creaturePopoverProgress(entry, state).signature !== TF.activeCreatureProgress) hidePopover(true);
@@ -1428,8 +1534,10 @@ function createTextFloatController(host, options) {
       if (click) click.reason = 'precondition';
       return;
     }
-    const isCreature = termEl.getAttribute?.('data-aw-domain') === 'creature';
-    const { entry, row, state } = findTermEntry(name, isCreature);
+    const domain = termEl.getAttribute?.('data-aw-domain') || 'weather';
+    const legacyCreature = domain === 'creature';
+    const isCreature = domain === 'monster' || legacyCreature;
+    const { entry, row, state, publicRow } = findTermEntry(name, domain);
     if (click) click.catalogHit = Boolean(entry);
     if (!entry || entry.disabled) {
       if (click) click.reason = entry ? 'entry-disabled' : 'entry-missing';
@@ -1446,20 +1554,24 @@ function createTextFloatController(host, options) {
     syncThemeVarsTo(pop);
     applySizeVars(pop, 'pop');
 
-    const codex = getWeatherCodex();
+    const codex = publicRow?.codex || getWeatherCodex();
     const progress = isCreature ? creaturePopoverProgress(entry, state) : null;
-    const unlocked = progress ? progress.unlocked : Boolean(codex.unlocked?.[name]);
+    const unlocked = Boolean(publicRow?.unlocked);
     const iconMode = getIconMode();
     const codexEnabled = getCodexEnabled();
-    const concealed = isCreature && !unlocked;
-    const canJump = codexEnabled && (!isCreature || (!concealed && typeof opts.onOpenCodex === 'function'));
-    const title = concealed ? `??? · 未知${entry.category || '魔物'}生物` : entry.name;
-    const jumpTitle = isCreature ? '点击查看生物图鉴详情' : '点击在旁边展开图鉴目录详情';
-    const tierLbl = isCreature
-      ? (entry.subdomain === 'monster' ? '魔物' : '普通生态')
-      : (TF_TIER_LABELS[entry.tier] || '天象');
-    const brief = progress ? progress.brief : distillBrief(entry);
-    const icon = isCreature ? '' : renderWeatherIcon(entry.iconKey, iconMode, 15);
+    // Weather popovers historically expose the forecast entry; mini-codex and search remain gated.
+    const concealed = !unlocked && domain !== 'weather';
+    const jumpDomain = domain === 'monster' || domain === 'plant' ? 'creature' : domain;
+    const canJump = codexEnabled && (legacyCreature ? unlocked :
+      (typeof opts.onOpenCodex === 'function' || (domain === 'weather' && typeof opts.onJumpToCodex === 'function')));
+    const title = concealed ? `??? · 未知${publicTermLabel(publicRow)}${isCreature ? '生物' : ''}` : entry.name;
+    const jumpTitle = '在完整图鉴中打开此条目（未解锁时保持遮罩）';
+    const tierLbl = publicTermLabel(publicRow);
+    const brief = !unlocked && domain !== 'weather' ? (legacyCreature ? entry.silhouette || '遭遇后解锁详细档案。' : '遭遇或采集后解锁详细档案。')
+      : progress ? progress.brief
+      : domain === 'weather' ? distillBrief(entry)
+      : String(entry.summary || entry.hook || entry.appearance || entry.usage || '已收录，详细档案见完整图鉴。');
+    const icon = domain === 'weather' ? renderWeatherIcon(entry.iconKey, iconMode, 15) : '';
 
     let html = `<div class="aw-pop-head">
       <div class="aw-pop-title">${icon}<span>${escTf(title)}</span></div>
@@ -1484,22 +1596,19 @@ function createTextFloatController(host, options) {
     }
     html += `<div class="aw-pop-body">${escTf(brief)}</div>`;
 
-    if (isCreature) {
-      html += formatCreatureImage(entry, concealed, 'popover');
-    } else if (entry.imageUrl) {
-      html += `<div class="aw-pop-img-wrap" data-aw-pop-zoom="1" title="点击查看高清大图">
-        <img class="aw-pop-img" src="${escTf(entry.imageUrl)}" alt="${escTf(entry.name)}" loading="lazy">
-        <span class="aw-pop-img-hint">🔍 点击看大图</span>
-      </div>`;
-    }
+    if (isCreature) html += legacyCreature && concealed ? formatLegacyCreatureImage(entry) : formatCreatureImage(entry, concealed, 'popover');
+    else html += formatFallbackImage(entry, concealed);
     html += '<div class="aw-tf-resize-grip" data-aw-tf-resize="pop" title="按住斜拉调整浮窗宽高（自动记住大小）">↘</div>';
 
     pop.innerHTML = html;
     pop.style.display = 'block';
     TF.activeTermEl = termEl;
     TF.activeName = name;
+    TF.activeDomain = domain;
     TF.activeFromClick = Boolean(click);
     TF.activeCreatureProgress = progress?.signature || null;
+    TF.activePublicSignature = publicRow ? JSON.stringify([publicRow.domain, publicTermId(publicRow.entry), publicRow.unlocked,
+      publicRow.fragments.map(item => item.key), publicRow.entry.imageUrl]) : '';
     positionPopover(termEl);
     if (click) click.reason = 'shown';
 
@@ -1519,13 +1628,13 @@ function createTextFloatController(host, options) {
     if (jumpBtn) {
       jumpBtn.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
-        if (isCreature) {
-          closeMiniCodex();
-          hidePopover(true);
-          opts.onOpenCodex(name, 'creature');
-        } else {
+        closeMiniCodex();
+        hidePopover(true);
+        if (jumpDomain === 'weather') {
           if (typeof opts.onJumpToCodex === 'function') opts.onJumpToCodex(name);
           openMiniCodex(name, termEl);
+        } else {
+          opts.onOpenCodex(name, jumpDomain);
         }
       };
     }
@@ -1539,21 +1648,10 @@ function createTextFloatController(host, options) {
       });
       return;
     }
-    const imgWrap = pop.querySelector('[data-aw-pop-zoom]');
-    const imgEl = pop.querySelector('.aw-pop-img');
-    if (imgEl) {
-      imgEl.onerror = () => {
-        if (imgWrap && typeof imgWrap.remove === 'function') imgWrap.remove();
-        else if (imgWrap && imgWrap.style) imgWrap.style.display = 'none';
-      };
-    }
-    if (imgWrap && entry.imageUrl) {
-      imgWrap.onclick = ev => {
-        if (ev && ev.stopPropagation) ev.stopPropagation();
-        const lb = openImageLightbox(TF.doc, entry.imageUrl, entry.name, tierLbl);
-        syncThemeVarsTo(lb);
-      };
-    }
+    if (!concealed) bindImageFallback(pop, entry, url => {
+      const lb = openImageLightbox(TF.doc, url, entry.name, tierLbl);
+      syncThemeVarsTo(lb);
+    });
   }
 
   function highlightMesText(mesText, matcher, detail, blockedReason) {
@@ -1642,9 +1740,9 @@ function createTextFloatController(host, options) {
           span.setAttribute('data-aw-term', w.term);
           span.setAttribute('tabindex', '0');
           span.textContent = w.term;
-          const isCreature = matcher.creatureNames.has(w.term);
-          if (isCreature) span.setAttribute('data-aw-domain', 'creature');
-          bindTermEvents(span, w.term, isCreature);
+          const domain = findPublicTermRows(matcher.index || { byName: new Map() }, w.term)[0]?.domain || 'weather';
+          if (domain !== 'weather') span.setAttribute('data-aw-domain', domain);
+          bindTermEvents(span, w.term, domain);
           frag.appendChild(span);
           lastIdx = w.end;
         }
@@ -1667,20 +1765,20 @@ function createTextFloatController(host, options) {
     }
   }
 
-  function bindTermEvents(span, term, isCreature) {
+  function bindTermEvents(span, term, domain) {
     span.onmouseenter = () => showPopoverForTerm(span, term);
     span.onmouseleave = () => scheduleClosePopover();
     span.onclick = ev => {
       if (ev && ev.stopPropagation) ev.stopPropagation();
       const click = { term: String(term).slice(0, 120), catalogHit: null, reason: null };
-      if (TF.activeTermEl === span && TF.popover?.style.display === 'block' && (!isCreature || TF.activeFromClick)) {
+      if (TF.activeTermEl === span && TF.popover?.style.display === 'block' && (domain !== 'monster' || TF.activeFromClick)) {
         hidePopover(true);
         click.reason = 'toggled-closed';
       } else {
         showPopoverForTerm(span, term, click);
       }
       if (click.catalogHit === null) {
-        try { click.catalogHit = Boolean(findTermEntry(term, isCreature).entry); } catch (e) { /* diagnostic lookup only */ }
+        try { click.catalogHit = Boolean(findTermEntry(term, domain).entry); } catch (e) { /* diagnostic lookup only */ }
       }
       click.display = TF.popover ? TF.popover.style.display : null;
       click.position = click.reason === 'shown' || click.reason === 'toggled-closed' ? debugPopoverPosition : null;

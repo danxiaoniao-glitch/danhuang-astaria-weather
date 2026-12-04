@@ -8,6 +8,47 @@ const CODEX_THEMES = [
   ['minimal', '纯文']
 ];
 
+const CODEX_HERO_SEEN_KEY = 'aw_codex_hero_seen_v2_0_0';
+
+function codexHeroSeen(ctx) {
+  try {
+    const win = ctx?.UI?.doc?.defaultView;
+    if (win?.localStorage?.getItem(CODEX_HERO_SEEN_KEY) === '1') return true;
+  } catch (e) { /* storage may be unavailable in embedded hosts */ }
+  return Boolean(ctx?.UI?.codexHeroSeen);
+}
+
+function renderCodexHero(codexModal, ctx, replay) {
+  if (!codexModal || !ctx?.UI) return;
+  const UI = ctx.UI;
+  if (replay) UI.codexHeroStage = 0;
+  if (!Number.isInteger(UI.codexHeroStage)) UI.codexHeroStage = codexHeroSeen(ctx) ? -1 : 0;
+  const old = codexModal.querySelector('[data-aw-codex-hero]');
+  if (UI.codexHeroStage < 0) { old?.remove(); return; }
+  const doc = UI.doc || codexModal.ownerDocument;
+  if (!doc?.createElement) return;
+  const stage = UI.codexHeroStage;
+  const title = stage === 0 ? '项目创作者' : '致谢帮助者';
+  const detail = stage === 0 ? '蛋黄鸟派 · ruaji' : '宇宙设定支持：fiona<br>魔兽系统支持：hkg3<br>图鉴立绘提供：大白兔泡芙';
+  const hero = old || doc.createElement('div');
+  hero.setAttribute('data-aw-codex-hero', String(stage + 1));
+  hero.setAttribute('role', 'dialog');
+  hero.setAttribute('aria-label', title);
+  hero.style.cssText = 'position:absolute;inset:0;z-index:1000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;text-align:center;padding:40px;background:var(--theme-card-bg,#f7f0df);color:var(--theme-text-main,#3b3328);border-radius:inherit;box-shadow:inset 0 0 0 2px var(--theme-primary-bg,#dfd2b8)';
+  hero.innerHTML = `<div style="font-size:13px;letter-spacing:.35em;color:var(--theme-text-muted,#786f5e)">阿斯塔利亚 · 世界天象预报</div><div style="font-size:32px;font-weight:700;letter-spacing:.12em">${title}</div><div style="width:72px;border-top:1px solid var(--theme-primary-bg,#b8a783)"></div><div style="font-size:17px;line-height:2">${detail}</div><button type="button" data-aw-codex-hero-next="1" style="padding:10px 24px;border:1px solid var(--theme-primary-bg,#b8a783);border-radius:8px;background:var(--theme-primary-bg,#e8dcc3);color:var(--theme-text-main,#3b3328);cursor:pointer">${stage === 0 ? '继续' : '步入图鉴'}</button>`;
+  if (!old) codexModal.appendChild(hero);
+  const next = hero.querySelector('[data-aw-codex-hero-next]');
+  if (!next) return;
+  next.onclick = ev => {
+    ev?.stopPropagation?.();
+    if (stage === 0) { UI.codexHeroStage = 1; renderCodexHero(codexModal, ctx); return; }
+    UI.codexHeroStage = -1; UI.codexHeroSeen = true;
+    try { (UI.doc?.defaultView || doc.defaultView)?.localStorage?.setItem(CODEX_HERO_SEEN_KEY, '1'); } catch (e) { /* session fallback */ }
+    hero.remove();
+    ctx.renderCodexModal?.(true);
+  };
+}
+
 function isDevStudioAvailable(ctx) {
   const c = ctx || {};
   if (c.devStudio && typeof c.devStudio.isDevEditionAvailable === 'function') {
@@ -278,6 +319,7 @@ function ensureWorkbenchShell(codexModal, ctx) {
     )
   );
   if (existing && existing.searchInp && existing.bodyDiv && existing.headDiv && existing.filterBtnsSpan && hasBodyInDom) {
+    renderCodexHero(codexModal, liveCtx);
     applyCodexModalTransform(codexModal, liveCtx.UI);
     splitShellSync(codexModal, existing, liveCtx);
     return existing;
@@ -385,6 +427,7 @@ function ensureWorkbenchShell(codexModal, ctx) {
   codexModal.appendChild(resizeGrip);
 
   codexModal._awShell = shell;
+  renderCodexHero(codexModal, liveCtx);
   applyCodexModalTransform(codexModal, liveCtx.UI);
   wireCodexModalDragAndResize(codexModal, shell, doc);
   splitShellSync(codexModal, shell, liveCtx);
@@ -452,10 +495,13 @@ function updateWorkbenchShellHeader(shell, headerCfg) {
     const closeAria = headerCfg.closeAriaLabel || '关闭图鉴';
     const closeBtnHtml = `<button type="button" class="aw-close-btn" data-aw-cx="close" data-aw-cx-act="close" aria-label="${esc(closeAria)}">×</button>`;
     const wrapCls = headerCfg.actionsWrapClass ? ` class="${esc(headerCfg.actionsWrapClass)}"` : '';
-    headDiv.innerHTML = `${headerCfg.titleHtml || ''}<div${wrapCls} style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">${devBtnHtml}${styleMenuHtml}${pageActionsHtml}${closeBtnHtml}</div>`;
+    headDiv.innerHTML = `${headerCfg.titleHtml || ''}<div${wrapCls} style="display:flex;align-items:center;gap:5px;flex-wrap:wrap"><button type="button" class="aw-chip" data-aw-cx="replay-hero" title="重温 2.0.0 开场扉页">重温扉页</button>${devBtnHtml}${styleMenuHtml}${pageActionsHtml}${closeBtnHtml}</div>`;
   } else {
     headDiv.innerHTML = `${headerCfg.titleHtml || ''}${headerCfg.actionsHtml || ''}`;
   }
+
+  const replayHero = headDiv.querySelector('[data-aw-cx="replay-hero"]');
+  if (replayHero && UI.codexModal) replayHero.onclick = ev => { ev?.stopPropagation?.(); renderCodexHero(UI.codexModal, c, true); };
 
   const closeSel = headerCfg.closeSelector || '[data-aw-cx="close"], [data-aw-cx-act="close"]';
   const closeBtn = headDiv.querySelector ? headDiv.querySelector(closeSel) : null;
@@ -621,5 +667,7 @@ module.exports = {
   renderStudioSubviewIfActive,
   renderEditEntryBtnHtml,
   bindDetailEditEntryAction,
-  isDevStudioAvailable
+  isDevStudioAvailable,
+  renderCodexHero,
+  CODEX_HERO_SEEN_KEY
 };

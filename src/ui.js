@@ -15,7 +15,7 @@ const { createCodexPageRegistry, registerGlobalCodexPage, unregisterGlobalCodexP
 const { createHudAppletRegistry, registerGlobalHudApplet, unregisterGlobalHudApplet, registerGlobalChatPortal, unregisterGlobalChatPortal } = require('./ui/registry/hudAppletRegistry');
 const { createDevStudioController } = require('./ui/pages/devStudioSubview');
 const { createWeatherCodexPage } = require('./ui/pages/weatherCodexPage');
-const { createCreatureCodexPage } = require('./ui/pages/creatureCodexPage');
+const { createCreatureCodexPage, createMaterialCodexPage } = require('./ui/pages/creatureCodexPage');
 const { createPhenologyCodexPage } = require('./ui/pages/phenologyCodexPage');
 const { VEIL_PALETTE, createMapVeilAndFx } = require('./ui/map/mapVeilAndFx');
 const { createMapHudLayoutEditor } = require('./ui/map/mapHudLayoutEditor');
@@ -42,8 +42,8 @@ function createMapUiController(host, options) {
   };
   const hudRegistry = createHudAppletRegistry(), pageRegistry = createCodexPageRegistry(ctx);
   Object.assign(ctx, { hudAppletRegistry: hudRegistry, pageRegistry, devStudio: createDevStudioController(ctx) });
-  const weatherPage = createWeatherCodexPage(ctx), creaturePage = createCreatureCodexPage(ctx), phenologyPage = createPhenologyCodexPage(ctx);
-  [weatherPage, creaturePage, phenologyPage].forEach(p => pageRegistry.registerPage(p));
+  const weatherPage = createWeatherCodexPage(ctx), creaturePage = createCreatureCodexPage(ctx), phenologyPage = createPhenologyCodexPage(ctx), materialPage = createMaterialCodexPage(ctx);
+  [weatherPage, creaturePage, phenologyPage, materialPage].forEach(p => pageRegistry.registerPage(p));
   const tokenHelper = createTokenStatsHelper({ UI, opts, parseBracketPair, pageRegistry });
   const subRegionHighlight = createMapSubRegionHighlight(ctx);
   const devExtFactory = getAwGeoDevExtensionFactory();
@@ -135,6 +135,11 @@ function createMapUiController(host, options) {
   }) : null;
   function tick() {
     if (UI.destroyed) return;
+    const schedule = () => { UI.mountedTimer = setTimeout(tick, UI.forecastMode && !UI.refEls.length ? 300 : 850); };
+    const tickDigest = UI.codexOpen ? JSON.stringify([UI.msgId, UI.codexDomain, UI.snapshot?.time, UI.snapshot?.location, UI.snapshot?.currentRegion?.candidates?.length,
+      opts.api?.injection?.getNextTurnCues?.() || [], opts.api?.domains?.getEvaluatedState?.('creature')?.pickedIds || [], opts.api?.domains?.getEvaluatedState?.('phenology')?.pickedIds || []]) : '';
+    if (tickDigest && tickDigest === UI._lastTickDigest) { schedule(); return; }
+    UI._lastTickDigest = tickDigest;
     try {
       if ((UI.canvas && !UI.canvas.isConnected) || (UI.overlayHost && !UI.overlayHost.isConnected)) resetMap();
       const m = findMap();
@@ -152,7 +157,7 @@ function createMapUiController(host, options) {
         }
       }
     } catch (e) { if (typeof opts.onWarn === 'function') opts.onWarn(e); }
-    UI.mountedTimer = setTimeout(tick, UI.forecastMode && !UI.refEls.length ? 300 : 850);
+    schedule();
   }
 
   const globalRoot = host || (typeof window !== 'undefined' ? window : globalThis);

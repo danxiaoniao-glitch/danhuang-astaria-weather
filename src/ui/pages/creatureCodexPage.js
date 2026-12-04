@@ -5,6 +5,10 @@ const {
   renderCodexIllustrationHtml,
   bindCodexIllustrationEvents,
   readPureChassisGuard,
+  confirmCodexReset,
+  isCodexCueActive,
+  toggleCodexCue,
+  askCodexInStory,
   renderEntryMaskDualActionsHtml,
   renderEntryPeekBannerHtml,
   renderScopedConfirmHtml,
@@ -26,6 +30,216 @@ const {
 } = require('../units/splitShellUnit');
 const { REGION_BY_ID } = require('../../regions');
 const { CREATURE_RARITIES, normalizeCreatureRarity } = require('../../creatures');
+const { renderUiIcon } = require('../../icons');
+
+function renderPlantCodex(liveCtx, shell, pageState, extraOpts) {
+  const c = liveCtx, UI = c.UI, api = c.opts?.api, view = UI.creatureCodex;
+  const state = extraOpts?.creatureState || api?.domains?.getEvaluatedState?.('creature') || {};
+  const materialState = api?.domains?.getEvaluatedState?.('material') || {};
+  const materialCatalog = api?.domains?.getCatalog?.('material') || {};
+  const all = (materialCatalog.plants || materialState.plants || state.entries || []).filter(entry => entry.subkind === 'plant' || entry.subdomain === 'plant' || entry.domain === 'plant' || entry.role === 'entry');
+  const materialCodex = api?.codex?.getDomainCodex?.('material') || {};
+  const unlocked = materialCodex.unlocked || {}, lights = materialCodex.fragmentLights || {};
+  const seen = entry => Boolean(unlocked[entry.codexId] || unlocked[entry.id] || Object.keys(lights[entry.codexId] || lights[entry.id] || {}).length);
+  const resources = materialState.plants || state.rows || [];
+  const q = String(view.search || '').trim().toLowerCase();
+  const terms = q.split(/\s+/).filter(Boolean);
+  const entries = all.filter(entry => {
+    const known = seen(entry);
+    if (view.level !== 'all' && !String(entry.lifeLevels || []).includes(String(view.level))) return false;
+    if (view.status === 'unlocked' && !known || view.status === 'locked' && known) return false;
+    if (view.category !== 'all' && entry.category !== view.category) return false;
+    const fields = entry.fields || {};
+    const hay = known ? `${entry.name} ${entry.body || ''}` : `${entry.category || ''} ${fields['出现大区'] || ''} ${fields['出现子区'] || ''} ${fields['出现城市/区域'] || ''} ${fields['出现地貌'] || ''}`;
+    return terms.every(term => hay.toLowerCase().includes(term));
+  });
+  entries.sort((a, b) => a.name.localeCompare(b.name, 'zh'));
+  const selected = entries.find(entry => (entry.id || entry.codexId) === view.selected) || entries[0] || null;
+  if (selected) view.selected = (selected.id || selected.codexId);
+  const known = Boolean(selected && seen(selected));
+  const peeked = Boolean(selected && !known && UI.creaturePeekEntryId === (selected.id || selected.codexId));
+  const cueActive = Boolean(selected && isCodexCueActive(c.opts, 'creature', (selected.id || selected.codexId), 'plant'));
+  const rerender = () => c.renderCodexModal?.(true);
+  const categories = [...new Set(all.map(entry => entry.category).filter(Boolean))];
+  const updated = updateWorkbenchShellHeader(shell, {
+    ctx: c, domainId: 'creature', force: Boolean(extraOpts?.domainChanged), sharedActions: true, closeAriaLabel: '关闭生物图鉴',
+    titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 Demo <span class="aw-note-muted">生物图鉴 · 植物</span> <span class="aw-tag-pill">已收录 ${all.filter(entry => seen(entry) || materialCodex.seen?.includes?.(entry.id)).length}/${all.length}</span></div>`,
+    pageActionsHtml: '<button type="button" class="aw-chip" data-aw-plant-peek-all="1">全览</button>', onRender: rerender
+  });
+  if (updated) shell.headDiv.querySelector('[data-aw-plant-peek-all]').onclick = ev => { ev.stopPropagation(); view.browseAll = !view.browseAll; rerender(); };
+  if (renderStudioSubviewIfActive(shell, c, extraOpts)) return;
+  updateWorkbenchFilterBar(shell, { visible: true, force: true, searchPlaceholder: '搜植物、大区、子区或城名…', searchValue: view.search || '', controls: [
+    { id: 'all', label: '全部', active: view.subkind !== 'monster', attrName: 'data-aw-creature-subtab', attrValue: 'all' },
+    { id: 'monster', label: `魔物 (${(state.entries || []).filter(e => e.subdomain === 'monster').length})`, active: view.subkind === 'monster', attrName: 'data-aw-creature-subtab', attrValue: 'monster' },
+    { id: 'plant', label: `植物 (${all.length})`, active: view.subkind === 'plant', attrName: 'data-aw-creature-subtab', attrValue: 'plant' },
+    { type: 'select', key: 'category', label: '分类', attrName: 'data-aw-creature-filter', value: view.category, options: [['all', '全部'], ...categories.map(v => [v, v])] },
+    { type: 'select', key: 'status', label: '收录状态', attrName: 'data-aw-creature-filter', value: view.status, options: [['all', '全部'], ['unlocked', '已收录'], ['locked', '未收录']] }
+  ], handlers: { chipAttr: 'data-aw-creature-subtab', selectAttr: 'data-aw-creature-filter',
+    onChipClick: id => { view.subkind = id === 'all' ? 'plant' : id; view.category = 'all'; view.selected = ''; rerender(); },
+    onSelectChange: (key, value) => { view[key] = value; } } });
+  const items = entries.map(entry => {
+    const isKnown = seen(entry) || materialCodex.seen?.includes?.(entry.id), revealed = isKnown || view.browseAll || peeked && (selected?.id || selected?.codexId) === (entry.id || entry.codexId);
+    return { id: entry.id || entry.codexId, title: revealed ? entry.name : `??? · 未知${entry.category || '植物'}`, subtitle: entry.category || '', locked: !revealed,
+      iconHtml: renderUiIcon('plant_sprout', 15), pickAttrName: 'data-aw-plant-pick', pickAttrValue: entry.id || entry.codexId, active: (selected?.id || selected?.codexId) === (entry.id || entry.codexId) };
+  });
+  let html = '<div class="aw-note-muted">点击左侧植物查看详情。</div>';
+  if (selected) {
+    const reveal = known || peeked || view.browseAll;
+    html = `<div class="aw-card-head"><div class="aw-card-title">${renderUiIcon('plant_sprout', 18)} ${esc(reveal ? selected.name : `??? · 未知${selected.category || '植物'}`)}</div>${renderEditEntryBtnHtml(c, { domain: 'creature', entryId: (selected.id || selected.codexId) })}</div>`;
+    html += `<div class="aw-chip-row"><span class="aw-tag-pill">${esc(selected.category || '植物')}</span><span class="aw-tag-pill">${known ? '已收录' : '未收录'}</span><button type="button" class="aw-chip ${cueActive ? 'aw-chip--on' : ''}" data-aw-plant-cue="1">${cueActive ? '已排入下轮正文 · 点击撤回' : '告诉正文'}</button><button type="button" class="aw-chip" data-aw-plant-peek="1">${peeked ? '退出偷看' : '偷偷看'}</button>${known ? '' : '<button type="button" class="aw-chip" data-aw-plant-ask="1">问正文</button>'}</div>`;
+    if (peeked) html += '<div class="aw-note-muted">临时偷看 · 不会写入聊天变量或故事正文。</div>';
+    if (selected.imageUrls?.length) html += renderCodexIllustrationHtml({ imageUrl: selected.imageUrls[0], title: selected.name, maskedTitle: '未知植物', concealed: !reveal, isPeekedImage: peeked, nameRevealed: reveal });
+    const fields = Object.entries(selected.fields || {}).filter(([key, value]) => value && (reveal || /分类|层级|出现|地貌|时令/.test(key)));
+    html += '<div class="aw-lore-meta">' + fields.map(([key, value]) => `<div><span class="aw-lore-chip">${esc(key)}</span><span>${esc(value)}</span></div>`).join('') + '</div>';
+  }
+  const { readerEl } = mountWorkbenchSplitPanes(shell, c, { entryKey: selected?.id || selected?.codexId || '', readerHtml: html, dirCfg: { items,
+    headerSlotHtml: `<div class="aw-creature-pool-summary">本区触发概率 ${resources.length ? '34' : '0'}% · 随机池数量：${resources.length}（以下按概率抽取）</div>`,
+    pickAttrName: 'data-aw-plant-pick', emptyText: '暂无植物条目。', onSelect: id => { view.selected = id; rerender(); } } });
+  const bindPlantOnce = (selector, handler) => { const button = readerEl.querySelector(selector); if (button) button.onclick = handler; };
+  bindPlantOnce('[data-aw-plant-cue]', ev => { ev.stopPropagation(); try { toggleCodexCue(UI, c.opts, 'creature', (selected.id || selected.codexId), 'plant', selected); } catch (error) { c.opts?.onWarn?.(error); } rerender(); });
+  bindPlantOnce('[data-aw-plant-peek]', ev => { ev.stopPropagation(); UI.creaturePeekEntryId = peeked ? '' : (selected.id || selected.codexId); rerender(); });
+  bindPlantOnce('[data-aw-plant-ask]', ev => { ev.stopPropagation(); try { askCodexInStory(UI, c.opts, { domain: 'creature', subkind: 'plant', entry: selected, name: selected.name }); } catch (error) { c.opts?.onWarn?.(error); } });
+  if (selected) bindDetailEditEntryAction(readerEl, c, { domain: 'creature', entry: selected, entryId: (selected.id || selected.codexId), onRender: rerender });
+  if (selected?.imageUrls?.length) bindCodexIllustrationEvents(readerEl, { doc: UI.doc, imageUrl: selected.imageUrls[0], title: selected.name, maskedTitle: '未知植物', concealed: !(known || peeked || view.browseAll), nameRevealed: known || peeked || view.browseAll, onToggleImagePeek: next => { UI.creaturePeekEntryId = next ? (selected.id || selected.codexId) : ''; rerender(); } });
+}
+
+
+const PUBLIC_FIELDS = ['材料分类', '品质与层级', '出现大区', '出现子区', '出现城市/区域', '出现地貌', '时令'];
+
+function materialPageFields(entry) {
+  return Object.entries(entry?.fields || {}).filter(([key, value]) => key && String(value || '').trim());
+}
+
+function findMaterial(api, name) {
+  const catalog = api?.domains?.getCatalog?.('material');
+  return (catalog?.all || catalog?.enabled || []).find(row => row.name === name || row.id === name) || null;
+}
+
+function materialPublicText(entry) {
+  return PUBLIC_FIELDS.map(key => entry?.fields?.[key] || '').join(' ');
+}
+
+function createMaterialCodexPage(ctx) {
+  const baseCtx = ctx || {};
+  function render(liveCtx, shell, pageState, extraOpts) {
+    const c = liveCtx || baseCtx, UI = c.UI || {}, api = c.opts?.api;
+    const cat = api?.domains?.getCatalog?.('material');
+    const entries = (cat?.enabled || cat?.all || []).filter(entry => entry.role !== 'occultMeta' && entry.role !== 'meta');
+    const codex = api?.codex?.getDomainCodex?.('material') || {};
+    const seen = new Set([...(codex.seen || []), ...Object.keys(codex.unlocked || {})]);
+    const state = api?.domains?.getEvaluatedState?.('material') || {};
+    const resources = [...(state.materials || []), ...(state.rows || []).filter(row => (!row.domain || row.domain === 'material'))];
+    const resourceMap = new Map(resources.map(row => [row.name || row.entry?.name || row.id, row]));
+    const q = String(pageState?.search || '').trim().toLowerCase();
+    const status = pageState?.filterValues?.status || 'all';
+    const grade = pageState?.filterValues?.grade || 'all';
+    const grades = [...new Set(entries.map(entry => entry.grade || entry.fields?.['品质与层级']).filter(Boolean))];
+    const terms = q.split(/\s+/).filter(Boolean);
+    const list = entries.filter(entry => {
+      const unlocked = seen.has(entry.id) || seen.has(entry.name);
+      if (status === 'seen' && !unlocked) return false;
+      if (status === 'here' && !resourceMap.has(entry.name)) return false;
+      if (grade !== 'all' && (entry.grade || entry.fields?.['品质与层级']) !== grade) return false;
+      // Locked names and hidden properties never participate in search.
+      const hay = unlocked ? `${entry.name} ${entry.summary || ''} ${entry.body || ''}` : `${materialPublicText(entry)} ${entry.id}`;
+      return terms.every(term => hay.toLowerCase().includes(term));
+    });
+    list.sort((a, b) => Number(resourceMap.has(b.name)) - Number(resourceMap.has(a.name)) || a.name.localeCompare(b.name, 'zh'));
+    const selected = list.find(entry => entry.id === pageState?.selectedId || entry.name === pageState?.selectedId) || list[0] || null;
+    if (selected) pageState.selectedId = selected.id;
+    const peeked = Boolean(selected && !seen.has(selected.id) && pageState?.peekEntryId === selected.id);
+    const unlocked = Boolean(selected && (seen.has(selected.id) || seen.has(selected.name)));
+    const cueActive = Boolean(selected && isCodexCueActive(c.opts, 'material', selected.id));
+    const rerender = () => c.renderCodexModal?.(true);
+    const header = updateWorkbenchShellHeader(shell, {
+      ctx: c, domainId: 'material', force: Boolean(extraOpts?.domainChanged), sharedActions: true,
+      closeAriaLabel: '关闭材料图鉴', titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 Demo <span class="aw-note-muted">材料图鉴</span> <span class="aw-tag-pill">已收录 ${entries.filter(entry => seen.has(entry.id)).length}/${entries.length}</span></div>`,
+      pageActionsHtml: `<button type="button" class="aw-chip" data-aw-material-reset="1">全部重置</button><button type="button" class="aw-chip ${pageState?.browseAll ? 'aw-chip--on' : ''}" data-aw-material-browse="1">全览</button>`,
+      onRender: rerender
+    });
+    if (header) {
+      shell.headDiv.querySelector('[data-aw-material-reset]').onclick = ev => {
+        ev?.stopPropagation?.();
+        if (!confirmCodexReset(UI, '重置材料图鉴的临时偷看与单次投递？永久收录记录不会被清除。')) return;
+        pageState.peekEntryId = ''; pageState.browseAll = false;
+        for (const cue of api?.injection?.getNextTurnCues?.() || []) if (cue.domain === 'material') toggleCodexCue(UI, c.opts, 'material', cue.entryId);
+        rerender();
+      };
+      shell.headDiv.querySelector('[data-aw-material-browse]').onclick = ev => { ev?.stopPropagation?.(); pageState.browseAll = !pageState.browseAll; pageState.peekEntryId = ''; rerender(); };
+    }
+    if (renderStudioSubviewIfActive(shell, c, extraOpts)) return;
+    updateWorkbenchFilterBar(shell, {
+      visible: true, force: true, searchPlaceholder: '搜材料、大区、子区或城名…', searchValue: pageState?.search || '',
+      controls: [
+        ...[['all', '全部'], ['seen', '已收录'], ['here', '本区可遇']].map(([id, label]) => ({ id, label, active: status === id, attrName: 'data-aw-material-status', attrValue: id })),
+        { type: 'select', key: 'grade', label: '品质', attrName: 'data-aw-material-grade', value: grade, options: [['all', '全部'], ...grades.map(value => [value, value])] }
+      ],
+      handlers: {
+        chipAttr: 'data-aw-material-status', selectAttr: 'data-aw-material-grade',
+        onChipClick: id => { pageState.filterValues.status = id; pageState.peekEntryId = ''; },
+        onSelectChange: (key, value) => { pageState.filterValues[key] = value; }
+      }
+    });
+    const items = list.map(entry => {
+      const known = seen.has(entry.id), resource = resourceMap.get(entry.name);
+      const revealed = known || pageState?.browseAll || (peeked && selected?.id === entry.id);
+      const prob = resource?.probability ?? resource?.weight;
+      const badge = resource ? `<span class="aw-tag-pill">本区概率 ${esc(Number.isFinite(Number(prob)) ? `${Number(prob)}%` : '可遇')}</span>` : '';
+      return { id: entry.id, title: revealed ? entry.name : `??? · 未知${entry.category || '材料'}`, subtitle: entry.category || entry.fields?.['材料分类'] || '', locked: !revealed,
+        iconHtml: renderUiIcon('material_crystal', 15), badgeHtml: badge, pickAttrName: 'data-aw-material-pick', pickAttrValue: entry.id, active: selected?.id === entry.id };
+    });
+    let readerHtml = '<div class="aw-note-muted">点击左侧材料查看详情。</div>';
+    if (selected) {
+      const revealAll = unlocked || peeked || pageState?.browseAll;
+      const resource = resourceMap.get(selected.name);
+      const title = revealAll ? selected.name : `??? · 未知${selected.category || '材料'}`;
+      readerHtml = `<div class="aw-card-head"><div class="aw-card-title">${renderUiIcon('material_crystal', 18)} ${esc(title)}</div>${renderEditEntryBtnHtml(c, { domain: 'material', entryId: selected.id })}</div>`;
+      readerHtml += `<div class="aw-chip-row"><span class="aw-tag-pill">${esc(selected.category || selected.fields?.['材料分类'] || '材料')}</span><span class="aw-tag-pill">${unlocked ? '已收录' : '未收录'}</span><button type="button" class="aw-chip ${cueActive ? 'aw-chip--on' : ''}" data-aw-material-cue="1">${cueActive ? '已排入下轮正文 · 点击撤回' : '告诉正文'}</button><button type="button" class="aw-chip ${peeked ? 'aw-chip--on' : ''}" data-aw-material-peek="1">${peeked ? '退出偷看' : '偷偷看'}</button>${!unlocked ? '<button type="button" class="aw-chip" data-aw-material-ask="1">问正文</button>' : ''}</div>`;
+      if (peeked) readerHtml += '<div class="aw-note-muted">临时偷看 · 不会计入图鉴收录，也不会泄漏给故事正文。</div>';
+      if (resource) readerHtml += `<div class="aw-creature-pool-summary">本区物产：${esc(resource.name)}${resource.multiplier ? ` · 影响 ×${esc(resource.multiplier)}` : ''}${resource.guaranteed ? ' · [必现]' : ''}</div>`;
+      if (selected.imageUrls?.length) readerHtml += renderCodexIllustrationHtml({ imageUrl: selected.imageUrls[0], title: selected.name, maskedTitle: '未知材料 · 临时偷看', concealed: !revealAll, isPeekedImage: peeked, nameRevealed: revealAll });
+      const fields = revealAll ? materialPageFields(selected) : materialPageFields(selected).filter(([key]) => PUBLIC_FIELDS.includes(key));
+      readerHtml += '<div class="aw-lore-meta">';
+      for (const [key, value] of fields) {
+        const cross = /^(影响|来源生物|来源植物|伴生材料)$/.test(key);
+        const values = cross ? String(value).split(/[、,，;；\n]/).map(v => v.replace(/[↑↓]+\(?[\d.]+\)?|\[必现\]/g, '').trim()).filter(Boolean) : [String(value)];
+        readerHtml += `<div><span class="aw-lore-chip">${esc(key)}</span><span>${values.map(v => cross ? `<button type="button" class="aw-chip" data-aw-material-link="${esc(v)}">${esc(v)}</button>` : esc(v)).join(' ')}</span></div>`;
+      }
+      readerHtml += '</div>';
+      if (!unlocked) readerHtml += '<div class="aw-lore-hook"><div class="aw-lore-lbl">探索提示</div><div class="aw-lore-txt">在对应产地满足获取条件后自然收录；「问正文」只会把询问排入下轮，不会永久点亮。</div></div>';
+    }
+    const { readerEl } = mountWorkbenchSplitPanes(shell, c, { entryKey: selected?.id || '', readerHtml, dirCfg: {
+      items, headerSlotHtml: `<div class="aw-creature-pool-summary">本区触发概率 ${resources.length ? '100' : '0'}% · 随机池数量：${resources.length}（以下按概率抽取）</div>`,
+      pickAttrName: 'data-aw-material-pick', emptyText: '当前筛选条件下暂无材料。',
+      onSelect: id => { pageState.selectedId = id; pageState.peekEntryId = ''; rerender(); }
+    } });
+    const selectedEntry = selected;
+    const bindOnce = (selector, handler) => { const button = readerEl.querySelector(selector); if (button) button.onclick = handler; };
+    bindOnce('[data-aw-material-cue]', ev => {
+      ev?.stopPropagation?.();
+      const queue = () => {
+        try { toggleCodexCue(UI, c.opts, 'material', selectedEntry.id, undefined, selectedEntry); }
+        catch (error) { c.opts?.onWarn?.(error); c.UI.doc?.defaultView?.alert?.(`投递失败：${error.message}`); }
+        rerender();
+      };
+      if (!unlocked && !cueActive) {
+        const choose = c.UI.doc?.defaultView?.confirm?.('下轮把该材料线索告诉故事正文？不会提前点亮收录，可随时撤回。取消则仅偷看。');
+        if (choose === false) { pageState.peekEntryId = selectedEntry.id; rerender(); return; }
+      }
+      queue();
+    });
+    bindOnce('[data-aw-material-peek]', ev => { ev?.stopPropagation?.(); pageState.peekEntryId = peeked ? '' : selectedEntry.id; rerender(); });
+    bindOnce('[data-aw-material-ask]', ev => { ev?.stopPropagation?.(); try { askCodexInStory(UI, c.opts, { domain: 'material', entry: selectedEntry, name: selectedEntry.name }); } catch (error) { c.opts?.onWarn?.(error); } });
+    readerEl.querySelectorAll('[data-aw-material-link]').forEach(button => { button.onclick = ev => { ev?.stopPropagation?.(); const term = button.getAttribute('data-aw-material-link'); const target = findMaterial(api, term); c.onDomainSwitch?.(target ? 'material' : 'creature'); c.openCodexForTerm?.(term, target ? 'material' : 'creature'); }; });
+    bindDetailEditEntryAction(readerEl, c, { domain: 'material', entry: selectedEntry, entryId: selectedEntry.id, onRender: rerender });
+    if (selectedEntry.imageUrls?.length) bindCodexIllustrationEvents(readerEl, { doc: UI.doc, imageUrl: selectedEntry.imageUrls[0], title: selectedEntry.name, maskedTitle: '未知材料', concealed: !revealAll, nameRevealed: revealAll, themeSourceEl: UI.codexModal, onToggleImagePeek: next => { pageState.peekEntryId = next ? selectedEntry.id : ''; rerender(); } });
+  }
+  return { id: 'material', label: '材料', title: '材料图鉴', order: 40, isVisible: () => true,
+    initialState: () => ({ search: '', selectedId: '', filterValues: { status: 'all', grade: 'all' } }),
+    onOpenTerm(name, state) { state.selectedId = name; state.search = ''; }, render };
+}
+
+
 
 function createCreatureCodexPage(ctx) {
   const baseCtx = ctx || {};
@@ -237,6 +451,7 @@ function createCreatureCodexPage(ctx) {
 
     const { headDiv, filtersDiv, filterBtnsSpan, searchInp, bodyDiv } = shell;
     const view = UI.creatureCodex;
+    if (view.subkind === 'plant') { renderPlantCodex(c, shell, pageState, extraOpts); return; }
     const entries = (state.entries || []).filter(entry => entry.subdomain === 'monster');
     const unlocked = state.unlocked || {};
     const modes = state.poolModes || {};
@@ -276,7 +491,7 @@ function createCreatureCodexPage(ctx) {
     const rows = new Map((state.rows || []).map(row => [row.entry.codexId, row]));
     const categories = ['自然', '元素', '亚龙', '不死', '异种', '魔造', '传说级', '事件总纲'];
     const badge = entry => ({ 传说级: '传说', 事件总纲: '总纲' })[entry.category] || entry.category;
-    const hidden = entry => !view.browseAll && !unlocked[entry.codexId];
+    const hidden = entry => !unlocked[entry.codexId];
     const pickKeys = new Map(entries.map((entry, index) => [entry, unlocked[entry.codexId] ? entry.codexId : `unknown-${index}`]));
     const collected = entries.filter(entry => Boolean(unlocked[entry.codexId])).length;
     const curRarityFilter = view.rarity || 'all';
@@ -305,7 +520,7 @@ function createCreatureCodexPage(ctx) {
     filtered.sort((a, b) => (rows.get(b.codexId)?.probability || 0) - (rows.get(a.codexId)?.probability || 0)
       || (hidden(a) || hidden(b) ? 0 : a.name.localeCompare(b.name, 'zh')));
 
-    const setupKey = JSON.stringify([view.category, view.level, view.status, curRarityFilter, state.enabled, collected, entries.length, view.browseAll, pureChassis, chatRevision, filtered.length]);
+    const setupKey = JSON.stringify([view.subkind, view.category, view.level, view.status, curRarityFilter, view.rarityOpen, state.enabled, collected, entries.length, view.browseAll, pureChassis, chatRevision, filtered.length]);
     const pageActionsHtml = `${canReset ? '<button type="button" class="aw-chip" data-aw-creature-fragment-reset="all" title="清除全部字段点亮与临时偷看；保留遭遇建卡，移除仅手动建卡的条目">全部重置</button>' : ''}
       <button type="button" class="aw-chip${view.browseAll ? ' aw-chip--on' : ''}" data-aw-creature-explore="1" aria-pressed="${view.browseAll}" title="默认以手账遮罩探索；开启全览后拉开全部遮罩完整查阅资料，不写入聊天变量或故事正文">全览</button>`;
 
@@ -329,6 +544,7 @@ function createCreatureCodexPage(ctx) {
         resetAll.onclick = ev => {
           ev.stopPropagation();
           if (UI.creatureCodex.confirmDialog) return;
+          if (!confirmCodexReset(UI, '重置生物图鉴的手动点亮与临时偷看？自然收录记录会保留。')) return;
           updateFragments(() => {
             clearCreaturePeek(UI);
             return dispatchJournal
@@ -366,12 +582,15 @@ function createCreatureCodexPage(ctx) {
       ? CREATURE_RARITIES
       : ['常见', '偶见', '罕见', '奇珍', '传说'];
     const filterControls = [
-      { id: 'monster', label: '魔物', active: true, ariaPressed: true, attrName: 'data-aw-creature-subtab', attrValue: 'monster' },
+      { id: 'all', label: '全部', active: !view.subkind || view.subkind === 'all', ariaPressed: true, attrName: 'data-aw-creature-subtab', attrValue: 'all' },
+      { id: 'monster', label: '魔物', active: view.subkind === 'monster', ariaPressed: true, attrName: 'data-aw-creature-subtab', attrValue: 'monster' },
+      { id: 'plant', label: '植物', active: false, ariaPressed: false, attrName: 'data-aw-creature-subtab', attrValue: 'plant' },
       { id: 'normal', label: '普通生态', disabled: true, title: '普通生态子区尚无条目', attrName: 'data-aw-creature-subtab', attrValue: 'normal' },
       { type: 'select', key: 'category', label: '大类', attrName: 'data-aw-creature-filter', value: view.category, options: [['all', '全部'], ...categories.map(category => [category, category])] },
       { type: 'select', key: 'level', label: '生命层级', attrName: 'data-aw-creature-filter', value: view.level, options: [['all', '全部'], ...[1, 2, 3, 4, 5, 6].map(level => [String(level), `${level} 级`])] },
       { type: 'select', key: 'status', label: '收录状态', attrName: 'data-aw-creature-filter', value: view.status, options: [['all', '全部'], ['unlocked', '已收录'], ['locked', '未收录']] },
-      { type: 'select', key: 'rarity', label: '生态频度', attrName: 'data-aw-creature-filter', value: curRarityFilter, options: [['all', '全部'], ...rarityTiers.map(tier => [tier, tier])] }
+      { type: 'drawer-toggle', id: 'rarity', label: curRarityFilter === 'all' ? '生态频度 ▾' : `生态频度:${curRarityFilter} ▾`, active: curRarityFilter !== 'all', title: '展开生态频度筛选' },
+      { type: 'drawer', id: 'rarity', open: Boolean(view.rarityOpen), controls: [['all', '全部'], ...rarityTiers.map(tier => [tier, tier])].map(([id, label]) => ({ id, label, active: curRarityFilter === id, attrName: 'data-aw-creature-rarity-filter', attrValue: id })) }
     ];
     if (canBatchFeed) {
       filterControls.push({
@@ -392,6 +611,9 @@ function createCreatureCodexPage(ctx) {
       controls: filterControls,
       handlers: {
         selectAttr: 'data-aw-creature-filter',
+        chipAttr: 'data-aw-creature-subtab',
+        onChipClick: id => { view.subkind = id === 'all' ? '' : id; view.selected = ''; view.search = ''; triggerRender(true); },
+        onDrawerToggle: id => { if (id === 'rarity') { view.rarityOpen = !view.rarityOpen; triggerRender(true); } },
         isLocked: () => Boolean(UI.creatureCodex.confirmDialog),
         onSelectChange: (key, val) => {
           view[key] = val;
@@ -401,6 +623,7 @@ function createCreatureCodexPage(ctx) {
     });
 
     const batchFeedBtn = filterBtnsSpan.querySelector('[data-aw-creature-batch-feed]');
+    filterBtnsSpan.querySelectorAll('[data-aw-creature-rarity-filter]').forEach(btn => { btn.onclick = ev => { ev.stopPropagation(); view.rarity = btn.getAttribute('data-aw-creature-rarity-filter'); view.rarityOpen = false; triggerRender(true); }; });
     if (batchFeedBtn) {
       batchFeedBtn.onclick = ev => {
         ev.stopPropagation();
@@ -504,8 +727,8 @@ function createCreatureCodexPage(ctx) {
 
       const concealed = !unlocked[selected.codexId];
       const titlePeeked = concealed && !view.browseAll && view.peekEntry === selected.codexId && view.peekFields.has('__title__');
-      const showTrueTitle = !concealed || view.browseAll || titlePeeked;
-      const showTrueVisual = !concealed || view.browseAll;
+      const showTrueTitle = !concealed || titlePeeked;
+      const showTrueVisual = !concealed;
       const isImagePeeked = Boolean(!showTrueVisual && view.peekImageId === selected.codexId);
       const { manual = {}, encounter = {} } = concealed ? {} : entryLights;
       const allFrags = Array.isArray(selected.fragments) ? selected.fragments : [];
@@ -527,12 +750,11 @@ function createCreatureCodexPage(ctx) {
       const partialFeedBarHtml = (!concealed && !isFullyLit && !view.browseAll && !hasEntryPeek)
         ? `<div class="aw-codex-mask-actions" data-aw-codex-mask-actions="1">
             <button type="button" class="aw-chip" data-aw-codex-peek-entry="1" title="仅在当前窗口临时揭开本条目其余遮罩字段查看，不写入存档">偷偷看（仅本次查看）</button>
-            <button type="button" class="aw-chip aw-chip--story-unlock" data-aw-codex-story-unlock="1"${pureChassis ? ' disabled aria-disabled="true"' : ''} title="${pureChassis ? '纯底盘模式开启中：不可写入图鉴或告诉故事正文' : '点亮本条目全部档案字段并同步给当前回合故事正文'}">记入图鉴 / 告诉正文</button>
           </div>`
         : '';
 
       let titleHtml;
-      if (!concealed || view.browseAll) {
+      if (!concealed) {
         titleHtml = `<div class="aw-card-title" data-aw-creature-title="${view.browseAll && concealed ? 'browse' : 'unlocked'}">${esc(selected.name)}</div>`;
       } else if (titlePeeked) {
         titleHtml = `<div class="aw-card-title" data-aw-creature-title="peek"><button type="button" class="aw-creature-fragment aw-creature-fragment--peek aw-creature-title-btn" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="peek" aria-pressed="true" aria-label="生物真名：盖回遮罩" title="仅临时偷看 · 点击盖回遮罩">${esc(selected.name)}</button></div>`;
@@ -545,16 +767,18 @@ function createCreatureCodexPage(ctx) {
         entryId: selected.codexId || selected.name
       });
 
+      const creatureCueActive = isCodexCueActive(opts, 'creature', selected.codexId, 'monster');
+      const cueBtnHtml = `<button type="button" class="aw-chip ${creatureCueActive ? 'aw-chip--on' : ''}" data-aw-creature-cue="1"${pureChassis ? ' disabled' : ''}>${creatureCueActive ? '已排入下轮正文 · 点击撤回' : '告诉正文'}</button>`;
       const normSelectedRarity = selected.rarityLabel
         ? ((typeof normalizeCreatureRarity === 'function' && normalizeCreatureRarity(selected.rarityLabel)) || selected.rarityLabel)
         : '';
       detailHtml = `${titleHtml}
-        <div class="aw-chip-row"><span class="aw-tag-pill">${esc(showTrueTitle ? (selected.classification || selected.category) : selected.category)}</span><span class="aw-tag-pill">${esc(tierLabel(selected))}</span><span class="aw-tag-pill">${statusLabel(selected)}</span>${normSelectedRarity ? `<span class="aw-tag-pill" title="生态频度：${esc(normSelectedRarity)}" data-aw-rarity-tier="${esc(normSelectedRarity)}" data-aw-creature-rarity="1">${esc(normSelectedRarity)}</span>` : ''}${editBtnHtml}${controls}</div>
+        <div class="aw-chip-row"><span class="aw-tag-pill">${esc(showTrueTitle ? (selected.classification || selected.category) : selected.category)}</span><span class="aw-tag-pill">${esc(tierLabel(selected))}</span><span class="aw-tag-pill">${statusLabel(selected)}</span>${normSelectedRarity ? `<span class="aw-tag-pill" title="生态频度：${esc(normSelectedRarity)}" data-aw-rarity-tier="${esc(normSelectedRarity)}" data-aw-creature-rarity="1">${esc(normSelectedRarity)}</span>` : ''}${cueBtnHtml}${editBtnHtml}${controls}</div>
         ${peekBannerHtml}
         ${renderCreatureImageHtml(selected, !showTrueVisual, isImagePeeked, showTrueTitle)}
         ${formatCreatureRadar(row, view.radarOpen, UI.codexTheme)}
-        ${concealed && !view.browseAll ? exploration : partialFeedBarHtml}
-        ${formatCreatureSections(selected, UI.codexTheme, { mode: 'peek', canReveal, manual, encounter, peek: view.peekFields, browseAll: view.browseAll })}`;
+        ${concealed ? exploration : partialFeedBarHtml}
+        ${formatCreatureSections(selected, UI.codexTheme, { mode: 'peek', canReveal, manual, encounter, peek: view.peekFields, browseAll: concealed ? false : view.browseAll })}`;
     }
 
     const theme = esc(UI.codexTheme || 'journal');
@@ -576,6 +800,7 @@ function createCreatureCodexPage(ctx) {
     shell.creatureSelected = view.selected;
 
     const { readerEl: readerDiv } = mountWorkbenchSplitPanes(shell, c, {
+      entryKey: selected?.codexId || '',
       keepListScroll: keepList,
       keepReaderScroll: keepReader,
       readerHtml: detailHtml,
@@ -609,7 +834,7 @@ function createCreatureCodexPage(ctx) {
     }
 
     if (selected) {
-      const concealedImg = !(Boolean(unlocked[selected.codexId]) || view.browseAll);
+      const concealedImg = !Boolean(unlocked[selected.codexId]);
       const titlePeekedNow = concealedImg && fragmentMode === 'peek' && view.peekEntry === selected.codexId && view.peekFields.has('__title__');
       bindDetailEditEntryAction(readerDiv, c, {
         domain: 'creature',
@@ -617,7 +842,7 @@ function createCreatureCodexPage(ctx) {
         entryId: selected.codexId || selected.name,
         onRender: triggerRender
       });
-      bindCreatureImageEl(readerDiv, selected, UI.doc, selected.category, {
+      bindCreatureImageEl(bodyDiv, selected, UI.doc, selected.category, {
         concealed: concealedImg,
         nameRevealed: !concealedImg || titlePeekedNow,
         themeSourceEl: UI.codexModal,
@@ -639,7 +864,7 @@ function createCreatureCodexPage(ctx) {
       });
     }
 
-    const resetEntry = readerDiv.querySelector('[data-aw-creature-fragment-reset="entry"]');
+    const resetEntry = bodyDiv.querySelector('[data-aw-creature-fragment-reset="entry"]');
     if (resetEntry && selected) {
       resetEntry.onclick = ev => {
         ev.stopPropagation();
@@ -654,7 +879,7 @@ function createCreatureCodexPage(ctx) {
       };
     }
 
-    const titleMaskBtn = readerDiv.querySelector('[data-aw-creature-title-mask]');
+    const titleMaskBtn = bodyDiv.querySelector('[data-aw-creature-title-mask]');
     if (titleMaskBtn && selected) {
       titleMaskBtn.onclick = ev => {
         ev.stopPropagation();
@@ -668,7 +893,7 @@ function createCreatureCodexPage(ctx) {
       };
     }
 
-    readerDiv.querySelectorAll('[data-aw-creature-fragment]').forEach(button => {
+    bodyDiv.querySelectorAll('[data-aw-creature-fragment]').forEach(button => {
       if (String(button.tagName || '').toLowerCase() !== 'button') return;
       button.onclick = ev => {
         ev.stopPropagation();
@@ -683,6 +908,23 @@ function createCreatureCodexPage(ctx) {
         focus();
       };
     });
+
+    const creatureCueBtn = readerDiv.querySelector('[data-aw-creature-cue="1"]');
+    if (creatureCueBtn && selected) creatureCueBtn.onclick = ev => {
+      ev.stopPropagation();
+      if (!unlocked[selected.codexId] && !creatureCueActive) {
+        const proceed = UI.doc?.defaultView?.confirm?.('下轮把该生物线索告诉故事正文？不会提前点亮收录，可随时撤回。');
+        if (proceed === false) return;
+      }
+      toggleCodexCue(UI, opts, 'creature', selected.codexId, 'monster', selected);
+      triggerRender(true);
+    };
+    const askStoryBtn = readerDiv.querySelector('[data-aw-codex-ask-story="1"]');
+    if (askStoryBtn && selected) askStoryBtn.onclick = ev => {
+      ev.stopPropagation();
+      askCodexInStory(UI, opts, { domain: 'creature', subkind: 'monster', id: (selected.id || selected.codexId), name: selected.name });
+      triggerRender(true);
+    };
 
     const peekEntryBtn = readerDiv.querySelector('[data-aw-codex-peek-entry="1"]');
     if (peekEntryBtn && selected) {
@@ -709,33 +951,7 @@ function createCreatureCodexPage(ctx) {
       };
     }
 
-    const storyUnlockBtns = readerDiv.querySelectorAll('[data-aw-codex-story-unlock="1"]');
-    if (storyUnlockBtns && storyUnlockBtns.length && selected) {
-      storyUnlockBtns.forEach(btn => {
-        btn.onclick = ev => {
-          ev.stopPropagation();
-          if (UI.creatureCodex.confirmDialog || readPureChassisGuard(opts)) return;
-          updateFragments(() => {
-            clearCreaturePeek(UI);
-            if (dispatchJournal && canBatchFeed) {
-              return dispatchJournal('creature', { op: 'batchFeed', ids: [selected.codexId] });
-            }
-            if (typeof opts.batchFeedCreatures === 'function') {
-              return opts.batchFeedCreatures([selected.codexId]);
-            }
-            if (dispatchJournal && canToggleFrag) {
-              return dispatchJournal('creature', { op: 'toggleFragment', id: selected.codexId, key: '__title__' });
-            }
-            if (typeof opts.toggleCreatureFragment === 'function') {
-              return opts.toggleCreatureFragment(selected.codexId, '__title__');
-            }
-            return undefined;
-          });
-        };
-      });
-    }
-
-    const radarToggle = readerDiv.querySelector('[data-aw-creature-radar-toggle]');
+    const radarToggle = bodyDiv.querySelector('[data-aw-creature-radar-toggle]');
     if (radarToggle) {
       radarToggle.onclick = () => {
         if (UI.creatureCodex.confirmDialog) return;
@@ -818,5 +1034,6 @@ function createCreatureCodexPage(ctx) {
 }
 
 module.exports = {
-  createCreatureCodexPage
+  createCreatureCodexPage,
+  createMaterialCodexPage
 };

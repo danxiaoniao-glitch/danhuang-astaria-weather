@@ -3,12 +3,28 @@
 
 const GLOBAL_HUD_APPLETS = new Map();
 const GLOBAL_CHAT_PORTALS = new Map();
+const CODEX_SHORTCUT_APPLET_ID = '__aw_builtin_codex_ball__';
+const CODEX_SHORTCUT_PORTAL_ID = '__aw_builtin_codex_tavern__';
+const CODEX_SHORTCUT_INPUT_ID = '__aw_builtin_codex_input__';
+
+function hudAppletUnlockToast(spec) {
+  const emit = root => {
+    if (!root) return;
+    try {
+      const Ctor = root.CustomEvent || (typeof CustomEvent !== 'undefined' ? CustomEvent : null);
+      if (Ctor) root.dispatchEvent(new Ctor('astaria:hud-applet-unlocked', { detail: { id: spec.id, label: spec.label || spec.title || spec.id } }));
+    } catch (e) { /* optional host notification */ }
+  };
+  emit(typeof document !== 'undefined' ? document : null);
+  emit(typeof window !== 'undefined' ? window : null);
+}
 
 function registerGlobalHudApplet(spec) {
   if (!spec || !spec.id) return false;
   const id = String(spec.id).trim();
   if (!id) return false;
   GLOBAL_HUD_APPLETS.set(id, Object.assign({ id, isCornerPop: true, hudDraggable: true, order: 100 }, spec));
+  hudAppletUnlockToast(spec);
   return true;
 }
 
@@ -63,7 +79,82 @@ function createHudAppletRegistry(initialOpts) {
     const id = String(spec.id).trim();
     if (!id) return false;
     localApplets.set(id, Object.assign({ id, isCornerPop: true, hudDraggable: true, order: 100 }, spec));
+    hudAppletUnlockToast(spec);
     return true;
+  }
+
+  function openBuiltinCodex(c) {
+    const UI = c.UI || {};
+    UI.codexOpen = true;
+    if (typeof c.renderCodexModal === 'function') c.renderCodexModal(true);
+  }
+
+  function syncBuiltinCodexShortcuts(ctx) {
+    const c = ctx || {};
+    const UI = c.UI || {};
+    const doc = UI.doc;
+    const ballOn = UI.modCodexFloatingBall === true;
+    const portalOn = UI.modCodexTavernPortal === true;
+    const inputOn = UI.modCodexInputButton === true;
+    if (ballOn) {
+      const spec = localApplets.get(CODEX_SHORTCUT_APPLET_ID) || {
+        id: CODEX_SHORTCUT_APPLET_ID, label: '图鉴浮球', title: '打开阿斯塔利亚图鉴',
+        isCornerPop: false, hudDraggable: false, order: -1000, showInToolbar: false,
+        elementId: CODEX_SHORTCUT_APPLET_ID,
+        ensureElement(actx, anchor, targetDoc) {
+          let el = typeof targetDoc.getElementById === 'function' ? targetDoc.getElementById(CODEX_SHORTCUT_APPLET_ID) : null;
+          if (!el) {
+            el = targetDoc.createElement('button');
+            el.type = 'button';
+            el.id = CODEX_SHORTCUT_APPLET_ID;
+            el.textContent = '图鉴';
+            el.setAttribute('aria-label', '打开阿斯塔利亚图鉴');
+            el.style.cssText = 'position:fixed;right:18px;bottom:92px;z-index:99985;border:1px solid var(--theme-card-border,#8b7355);border-radius:999px;padding:8px 13px;background:var(--theme-card-bg,#fff8e7);color:var(--theme-text,#4a3728);box-shadow:0 4px 18px rgba(0,0,0,.18);cursor:pointer';
+            el.onclick = ev => { ev.stopPropagation(); openBuiltinCodex(actx); };
+            (targetDoc.body || targetDoc.documentElement).appendChild(el);
+          }
+        },
+        render(actx) {
+          const targetDoc = actx.UI && actx.UI.doc;
+          const el = targetDoc && typeof targetDoc.getElementById === 'function' ? targetDoc.getElementById(CODEX_SHORTCUT_APPLET_ID) : null;
+          if (el) el.style.display = actx.UI.modCodexFloatingBall === true ? '' : 'none';
+        }
+      };
+      localApplets.set(CODEX_SHORTCUT_APPLET_ID, spec);
+    } else {
+      localApplets.delete(CODEX_SHORTCUT_APPLET_ID);
+      const el = doc && typeof doc.getElementById === 'function' ? doc.getElementById(CODEX_SHORTCUT_APPLET_ID) : null;
+      if (el) el.remove();
+    }
+    if (portalOn && !localPortals.has(CODEX_SHORTCUT_PORTAL_ID)) {
+      localPortals.set(CODEX_SHORTCUT_PORTAL_ID, {
+        id: CODEX_SHORTCUT_PORTAL_ID, elementId: CODEX_SHORTCUT_PORTAL_ID,
+        label: '阿斯塔利亚图鉴', order: -1000,
+        html: '<span>阿斯塔利亚图鉴</span>',
+        onClick: ev => { ev.stopPropagation(); openBuiltinCodex(c); }
+      });
+    } else if (!portalOn) {
+      localPortals.delete(CODEX_SHORTCUT_PORTAL_ID);
+      const el = doc && typeof doc.getElementById === 'function' ? doc.getElementById(CODEX_SHORTCUT_PORTAL_ID) : null;
+      if (el) el.remove();
+    }
+    const inputHost = doc && typeof doc.getElementById === 'function' ? (doc.getElementById('send_form') || doc.getElementById('form_sheld')) : null;
+    if (inputOn && inputHost) {
+      let btn = typeof doc.getElementById === 'function' ? doc.getElementById(CODEX_SHORTCUT_INPUT_ID) : null;
+      if (!btn) {
+        btn = doc.createElement('button');
+        btn.type = 'button'; btn.id = CODEX_SHORTCUT_INPUT_ID;
+        btn.textContent = '图鉴';
+        btn.title = '打开阿斯塔利亚图鉴';
+        btn.style.cssText = 'flex:0 0 auto;align-self:flex-end;margin:0 4px 4px;cursor:pointer';
+        btn.onclick = ev => { ev.stopPropagation(); openBuiltinCodex(c); };
+      }
+      if (btn.parentElement !== inputHost) inputHost.insertBefore(btn, inputHost.firstChild);
+      btn.style.display = '';
+    } else if (!inputOn) {
+      const btn = doc && typeof doc.getElementById === 'function' ? doc.getElementById(CODEX_SHORTCUT_INPUT_ID) : null;
+      if (btn) btn.remove();
+    }
   }
 
   function unregisterApplet(id, doc) {
@@ -192,6 +283,7 @@ function createHudAppletRegistry(initialOpts) {
 
   function ensureCustomLayers(ctx, anchor, doc) {
     const c = ctx || {};
+    syncBuiltinCodexShortcuts(c);
     const UI = c.UI || {};
     const targetDoc = doc || UI.doc;
     const targetAnchor = anchor || (UI.canvas && UI.canvas.parentElement);
@@ -221,6 +313,8 @@ function createHudAppletRegistry(initialOpts) {
 
   function renderCustomApplets(ctx, force) {
     const c = ctx || {};
+    syncBuiltinCodexShortcuts(c);
+    if (c.UI && c.UI.doc) mountChatPortals(c.UI.doc);
     for (const applet of getCustomApplets()) {
       if (typeof applet.render === 'function') {
         try { applet.render(c, Boolean(force)); } catch (e) { /* isolate custom applet errors */ }

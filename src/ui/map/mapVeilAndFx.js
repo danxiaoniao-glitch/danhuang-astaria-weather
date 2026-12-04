@@ -646,6 +646,7 @@ function createMapVeilAndFx(ctx) {
     const hideSeen = Boolean(poolPolicy.hideSeenOnMap);
     const codexData = hideSeen && typeof opts.getCodex === 'function' ? (opts.getCodex() || {}) : {};
     const unlockedMap = codexData.unlocked || {};
+    const hereResources = readCurrentSiteResources(snap, opts);
 
     for (const [rid, reg] of Object.entries(snap.regions)) {
       const el = UI.badgeMap[rid];
@@ -675,7 +676,10 @@ function createMapVeilAndFx(ctx) {
         const hideSpec = Boolean(reg.special && (reg.special.isGlobalBanner || (hideSeen && reg.special.kind !== 'disaster' && unlockedMap[reg.special.name])));
         const specTxt = (reg.special && !hideSpec) ? `<span class="aw-badge-spec">· ${esc(reg.special.name)}</span>` : '';
         const hereDot = hereId === rid ? '<span class="aw-here-beacon" title="当前所在大区"><span class="aw-here-pulse"></span><span class="aw-here-dot"></span></span>' : '';
-        const nextHtml = `${renderWeatherIcon(iconKey, UI.iconMode, 15)}<span class="aw-badge-text"><span class="aw-badge-name">${esc(reg.shortName)}${hereDot}</span><span class="aw-badge-weather">${esc(reg.base.label)} ${specTxt}</span></span>`;
+        const resourceText = hereId === rid && hereResources
+          ? `<span class="aw-badge-spec">· 植物${hereResources.plants} 材料${hereResources.materials}</span>`
+          : (hereId === rid ? '<span class="aw-badge-spec">· 资源未评估</span>' : '');
+        const nextHtml = `${renderWeatherIcon(iconKey, UI.iconMode, 15)}<span class="aw-badge-text"><span class="aw-badge-name">${esc(reg.shortName)}${hereDot}</span><span class="aw-badge-weather">${esc(reg.base.label)} ${specTxt}${resourceText}</span></span>`;
         if (el._awLastHtml !== nextHtml) {
           el._awLastHtml = nextHtml;
           el.innerHTML = nextHtml;
@@ -795,18 +799,43 @@ function createMapVeilAndFx(ctx) {
     return first.slice(0, Math.max(4, maxLen - 1)) + '…';
   }
 
+  function readPhenology(snap, opts) {
+    const fromSnapshot = snap && snap.phenology;
+    if (fromSnapshot && typeof fromSnapshot === 'object') return fromSnapshot;
+    try {
+      return typeof opts.api?.domains?.getEvaluatedState === 'function'
+        ? opts.api.domains.getEvaluatedState('phenology')
+        : null;
+    } catch (e) { return null; }
+  }
+
+  function readCurrentSiteResources(snap, opts) {
+    // The evaluated material view is site-specific, not a per-region inventory.
+    try {
+      const state = typeof opts.api?.domains?.getEvaluatedState === 'function'
+        ? opts.api.domains.getEvaluatedState('material')
+        : null;
+      if (!state || !Array.isArray(state.plants) || !Array.isArray(state.materials)) return null;
+      if (state.regionId && state.regionId !== snap.location?.regionId) return null;
+      return { plants: state.plants.length, materials: state.materials.length };
+    } catch (e) { return null; }
+  }
+
   function renderAstroBar() {
     const UI = getUI();
     const ab = UI.astroBar;
     const snap = UI.snapshot;
     if (!ab) return;
-    if ((!editingTarget('astro') && (!UI.modMapView || !UI.forecastMode)) || !snap || !snap.time || !snap.celestial) {
+    const celestial = snap && (snap.celestial || (snap.environment && (snap.environment.celestial || snap.environment.comet)));
+    if ((!editingTarget('astro') && (!UI.modMapView || !UI.forecastMode)) || !snap || !snap.time || !celestial) {
       ab.style.display = 'none';
       return;
     }
     ab.style.display = 'flex';
     const t = snap.time;
-    const cel = snap.celestial;
+    const cel = celestial;
+    const cometStatus = cel.cometStatus ?? cel.comet?.status ?? cel.status;
+    const phenology = readPhenology(snap, getOpts());
     const globalList = Array.isArray(snap.globalPhenomena) ? snap.globalPhenomena : [];
     const asc = snap.ascension;
     const showSovereign = Boolean(asc && asc.active);
@@ -828,6 +857,14 @@ function createMapVeilAndFx(ctx) {
         html += `<button type="button" class="${cls}" data-aw-global-jump="${esc(gp.name)}" title="${esc(gp.summary || gp.name)}（全大陆共见天象 · 点击查看图鉴）">${renderWeatherIcon(gp.icon || 'celestial', UI.iconMode, 13)}<span>${esc(gp.tagLabel || gp.name)} · 全域生效</span></button>`;
       });
       html += '</div>';
+    }
+
+    if (phenology) {
+      const slots = Object.values(phenology.slots || {}).filter(slot => Number.isFinite(slot.value))
+        .sort((a, b) => b.value - a.value).slice(0, 3);
+      const slotText = slots.map(slot => `${slot.label || slot.id} ${Math.round(slot.value)}${slot.released ? '·宣泄' : ''}`).join(' ｜ ');
+      const picked = phenology.picked;
+      html += `<div class="aw-global-stack" data-aw-phenology-strip="1" title="物候蓄压 · 当前地点的实时评估"><span class="aw-global-banner aw-global-banner--mana">物候 · ${esc(slotText || phenology.projection?.cue || '暂无蓄压数据')}${picked ? ` ｜ 显现：${esc(picked.name)}` : ''}</span></div>`;
     }
 
     html += '<div class="aw-astro-card">';
@@ -853,7 +890,13 @@ function createMapVeilAndFx(ctx) {
       html += '<div class="aw-astro-meta">';
       html += `<span>星环: ${esc(cel.ringState)}</span>`;
       html += `<span>双星: ${esc(cel.doubleStar)}</span>`;
-      html += `<span>天帷彗星: ${esc(cel.cometStatus)}</span>`;
+      html += `<span>天帷彗星: ${esc(cometStatus)}</span>`;
+      const cometReturn = /回归/.test(String(cometStatus || ''));
+      const cometVisible = cel.cometPeak || cel.cometDaylight || cel.cometVisible || cel.comet?.visible;
+      if (cometReturn || cometVisible) {
+        const returnText = cometReturn ? '八年周期回归提示 · 当前天象由日历实际状态给出' : '天帷大彗当前可见';
+        html += `<button type="button" class="aw-tag-pill" data-aw-comet-jump="1" title="${esc(returnText)}">天帷大彗 · ${cometReturn ? '回归期' : '可见'}</button>`;
+      }
       if (cel.skyClockWindow) html += `<span style="color:#0284c7;font-weight:700">星钟归中时刻</span>`;
       html += '</div>';
 
@@ -890,6 +933,17 @@ function createMapVeilAndFx(ctx) {
         renderAll(true);
       };
     });
+    const cometJump = ab.querySelector('[data-aw-comet-jump]');
+    if (cometJump) {
+      cometJump.onclick = ev => {
+        ev.stopPropagation();
+        closeOtherPanels('codex');
+        UI.codexDomain = 'weather';
+        UI.codexSelectedName = '天帷大彗';
+        UI.codexOpen = true;
+        renderAll(true);
+      };
+    }
     const head = ab.querySelector('[data-aw-astro-toggle]');
     if (head) {
       head.onclick = ev => {

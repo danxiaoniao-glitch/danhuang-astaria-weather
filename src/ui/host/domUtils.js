@@ -101,7 +101,8 @@ function createInitialUiState(defaultBracket) {
     codexStyleMenuOpen: false, codexTierMenuOpen: false, codexPrefMenuOpen: false,
     codexDevOpen: false, codexCovenantOpen: false, _covChecks: [false, false, false, false],
     covenantSigned: false, modMapView: true, modTextFloat: true, modMemoBook: false, memoExplicit: false,
-    modMemoAutoCollect: false, textFloatFontSize: 15, realismMode: 'atmosphere',
+    modMemoAutoCollect: false, modCodexFloatingBall: false, modCodexTavernPortal: false, modCodexInputButton: false,
+    textFloatFontSize: 15, realismMode: 'atmosphere',
     weatherBracket: defaultBracket, bracketDraft: defaultBracket,
     memoWidthPct: 0, memoHeightPct: 0, cdnStatusMsg: '', changelogOpen: false, changelogModal: null,
     changelogEditMode: false, changelogDraft: '', changelogStatusMsg: '', feedbackOpen: false,
@@ -124,7 +125,7 @@ function loadUiPrefs(host, UI, helpers) {
     if (o.fxLevel === 'off' || o.fxLevel === 'veil' || o.fxLevel === 'dynamic') UI.fxLevel = o.fxLevel;
     else if (typeof o.showVeil === 'boolean') UI.fxLevel = o.showVeil ? 'dynamic' : 'off';
     UI.showVeil = UI.fxLevel !== 'off';
-    for (const k of ['astroCollapsed', 'candsCollapsed', 'showCornerBadge', 'modMapView', 'modTextFloat', 'modMemoAutoCollect', 'toolbarCollapsed', 'covenantSigned']) {
+    for (const k of ['astroCollapsed', 'candsCollapsed', 'showCornerBadge', 'modMapView', 'modTextFloat', 'modMemoAutoCollect', 'modCodexFloatingBall', 'modCodexTavernPortal', 'modCodexInputButton', 'toolbarCollapsed', 'covenantSigned']) {
       if (typeof o[k] === 'boolean') UI[k] = o[k];
     }
     if ((o.prefsVer && compareSemVer(String(o.prefsVer || '0.0.0'), '1.5.3') >= 0) || o.memoExplicit === true) {
@@ -195,6 +196,7 @@ function saveUiPrefs(host, UI) {
       fontScale: UI.fontScale, badgeScale: UI.badgeScale, badgeTheme: UI.badgeTheme, codexTheme: UI.codexTheme,
       modMapView: UI.modMapView, modTextFloat: UI.modTextFloat, modMemoBook: UI.modMemoBook,
       memoExplicit: UI.memoExplicit, modMemoAutoCollect: UI.modMemoAutoCollect, toolbarCollapsed: UI.toolbarCollapsed,
+      modCodexFloatingBall: UI.modCodexFloatingBall, modCodexTavernPortal: UI.modCodexTavernPortal, modCodexInputButton: UI.modCodexInputButton,
       toolbarOrientation: UI.toolbarOrientation,
       textFloatFontSize: UI.textFloatFontSize, realismMode: UI.realismMode, weatherBracket: UI.weatherBracket,
       memoWidthPct: UI.memoWidthPct, memoHeightPct: UI.memoHeightPct, covenantSigned: UI.covenantSigned,

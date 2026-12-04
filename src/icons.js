@@ -1,21 +1,9 @@
 // Custom parchment/engrave-style monochrome & tinted SVG weather icons + Emoji fallback + Moon phase SVG
 
 const EMOJI_MAP = {
-  sun: '☀️',
-  clear_night: '🌙',
-  partly: '⛅',
-  cloudy: '☁️',
-  fog: '🌫️',
-  wind: '💨',
-  rain: '🌧️',
-  thunder: '⛈️',
-  snow: '❄️',
-  sand_heat: '🏜️',
-  celestial: '✨',
-  magic: '🔮',
-  grace: '🕊️',
-  sovereign: '👑',
-  disaster: '⚠️'
+  sun: '☼', clear_night: '☾', partly: '☁', cloudy: '☁', fog: '≋', wind: '≋',
+  rain: '☂', thunder: 'ϟ', snow: '✳', sand_heat: '☼', celestial: '✦', magic: '◇',
+  grace: '♧', sovereign: '♛', disaster: '△', comet: '✦'
 };
 
 const SVG_PATHS = {
@@ -36,23 +24,27 @@ const SVG_PATHS = {
   disaster: '<path d="M12 3.5 2.8 19.5h18.4L12 3.5Z"/><path d="M12 10v4.5M12 17.2h.01"/>'
 };
 
-const ICON_COLORS = {
-  sun: '#d97706',
-  clear_night: '#6366f1',
-  partly: '#ca8a04',
-  cloudy: '#64748b',
-  fog: '#94a3b8',
-  wind: '#0891b2',
-  rain: '#2563eb',
-  thunder: '#7c3aed',
-  snow: '#38bdf8',
-  sand_heat: '#d97706',
-  celestial: '#a855f7',
-  magic: '#14b8a6',
-  grace: '#eab308',
-  sovereign: '#ec4899',
-  disaster: '#dc2626'
+const UI_ICON_PATHS = {
+  flora_leaf: '<path d="M5 19C3 9 9 4 20 4c0 10-5 16-15 15Z"/><path d="M4 21 16 9"/>',
+  pheno_wave: '<path d="M2 8c3-4 5 4 8 0s5 4 8 0 4 0 4 0M2 13c3-4 5 4 8 0s5 4 8 0 4 0 4 0M2 18c3-4 5 4 8 0s5 4 8 0 4 0 4 0"/>',
+  plant_sprout: '<path d="M12 21V10M12 14C5 14 4 9 4 5c6 0 8 3 8 9ZM12 10c0-5 3-7 8-7 0 5-3 7-8 7Z"/>',
+  material_crystal: '<path d="m12 2 7 6-3 12H8L5 8l7-6ZM5 8h14M12 2v18M8 20l4-12 4 12"/>',
+  occult_sigil: '<circle cx="12" cy="12" r="4"/><path d="m12 1 2 5 5-2-2 5 5 3-5 1 2 6-5-3-3 5-1-6-6 2 3-5-4-3 5-1-1-6 5 2Z"/>',
+  freq_sliders: '<path d="M4 5h16M4 12h16M4 19h16"/><circle cx="9" cy="5" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="8" cy="19" r="2"/>',
+  tell_story: '<path d="m3 11 18-8-7 18-2-8-9-2ZM11 13 21 3"/>',
+  peek_eye: '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',
+  peek_eye_off: '<path d="m3 3 18 18M10 5c7-1 12 7 12 7a20 20 0 0 1-4 5M6 6a20 20 0 0 0-4 6s4 7 10 7a12 12 0 0 0 4-1M10 10a3 3 0 0 0 4 4"/>',
+  pin: '<path d="M19 10c0 5-7 12-7 12S5 15 5 10a7 7 0 1 1 14 0Z"/><circle cx="12" cy="10" r="2.5"/>',
+  castle: '<path d="M4 21V7h3V3h3v4h4V3h3v4h3v14H4ZM4 12h16M9 21v-5h6v5"/>',
+  anchor: '<circle cx="12" cy="4" r="2"/><path d="M12 6v15M8 10h8M3 14v3c0 3 5 5 9 5s9-2 9-5v-3M3 14l3 2M21 14l-3 2"/>',
+  forest: '<path d="m8 2-5 8h3l-4 6h12l-4-6h3L8 2ZM8 16v6M16 8l-4 7h3l-3 5h10l-4-5h3l-5-7ZM17 20v4"/>',
+  peak: '<path d="m2 21 8-17 5 10 3-5 5 12H2ZM7 11l3 2 3-2"/>',
+  arcane_orb: '<circle cx="12" cy="12" r="8"/><path d="m12 4 3 8-3 8-3-8 3-8ZM4 12h16"/>',
+  crossed_swords: '<path d="m4 3 14 14M4 3l1 6 8 8M20 3 6 17M20 3l-1 6-8 8M3 17l4 4M21 17l-4 4"/>',
+  camp: '<path d="m12 3 10 18H2L12 3ZM12 11l-5 10M12 11l5 10M8 3 6 8M16 3l2 5"/>'
 };
+
+const ICON_COLORS = Object.fromEntries(Object.keys(SVG_PATHS).map(k => [k, 'currentColor']));
 
 function renderWeatherIcon(key, mode, size) {
   const sz = size || 16;
@@ -65,6 +57,12 @@ function renderWeatherIcon(key, mode, size) {
   return `<svg class="aw-icon-svg" width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${SVG_PATHS[k]}</svg>`;
 }
 
+function renderUiIcon(key, size) {
+  const path = UI_ICON_PATHS[key] || UI_ICON_PATHS.material_crystal;
+  const sz = size || 16;
+  return `<svg class="aw-icon-svg" width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
+}
+
 function renderMoonDot(illum, tint) {
   const pct = Math.max(0, Math.min(100, Number(illum) || 0));
   const op = (0.25 + 0.75 * (pct / 100)).toFixed(2);
@@ -74,6 +72,8 @@ function renderMoonDot(illum, tint) {
 module.exports = {
   EMOJI_MAP,
   SVG_PATHS,
+  UI_ICON_PATHS,
+  renderUiIcon,
   ICON_COLORS,
   renderWeatherIcon,
   renderMoonDot

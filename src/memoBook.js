@@ -3,7 +3,7 @@
 // Features pure physical hardcover book (collapsible corner utility panel), paper inbox for repeat triggers & tear-page support,
 // selectable fonts/font-size/rulings/custom imports, panel-safe sticker placement & auto-ghost drag mode.
 
-const { renderWeatherIcon } = require('./icons');
+const { renderWeatherIcon, renderUiIcon } = require('./icons');
 const { syncThemeVariablesTo } = require('./ui/host/docBridge');
 const {
   loadMemoBook,
@@ -143,52 +143,52 @@ const MB_STICKER_PACKS = {
   wiki: {
     label: 'Wiki天象',
     items: [
-      { emoji: '☄️', label: '彗星' },
-      { emoji: '🌟', label: '流星' },
-      { emoji: '🌙', label: '蓝月' },
-      { emoji: '☀️', label: '白夜' },
-      { emoji: '🌌', label: '星穹' },
-      { emoji: '⛈️', label: '雷暴' },
-      { emoji: '❄️', label: '霜雪' },
-      { emoji: '🕯️', label: '圣光' },
-      { emoji: '👑', label: '冠冕' },
-      { emoji: '📜', label: '卷轴' },
-      { emoji: '🧭', label: '星盘' },
-      { emoji: '🔮', label: '魔潮' }
+      { emoji: '✦', iconKey: 'celestial', label: '彗星' },
+      { emoji: '✦', iconKey: 'celestial', label: '流星' },
+      { emoji: '✦', iconKey: 'clear_night', label: '蓝月' },
+      { emoji: '☀️', iconKey: 'sun', label: '白夜' },
+      { emoji: '✦', iconKey: 'celestial', label: '星穹' },
+      { emoji: '⛈️', iconKey: 'thunder', label: '雷暴' },
+      { emoji: '❄️', iconKey: 'snow', label: '霜雪' },
+      { emoji: '✦', iconKey: 'grace', label: '圣光' },
+      { emoji: '✦', iconKey: 'sovereign', label: '冠冕' },
+      { emoji: '✦', iconKey: 'tell_story', label: '卷轴' },
+      { emoji: '✦', iconKey: 'compass', label: '星盘' },
+      { emoji: '✦', iconKey: 'arcane_orb', label: '魔潮' }
     ]
   },
   mood: {
     label: '心情情绪',
     items: [
-      { emoji: '😊', label: '开心' },
-      { emoji: '🥰', label: '欣喜' },
-      { emoji: '😢', label: '难过' },
-      { emoji: '😭', label: '悲伤' },
-      { emoji: '😌', label: '安心' },
-      { emoji: '🥺', label: '动容' },
-      { emoji: '😠', label: '生气' },
-      { emoji: '😴', label: '困倦' },
-      { emoji: '🤔', label: '沉思' },
-      { emoji: '✨', label: '惊艳' },
-      { emoji: '💕', label: '心动' },
-      { emoji: '🫂', label: '陪伴' }
+      { emoji: '✦', iconKey: 'tell_story', label: '开心' },
+      { emoji: '✦', iconKey: 'grace', label: '欣喜' },
+      { emoji: '✦', iconKey: 'pheno_wave', label: '难过' },
+      { emoji: '✦', iconKey: 'rain', label: '悲伤' },
+      { emoji: '✦', iconKey: 'clear_night', label: '安心' },
+      { emoji: '✦', iconKey: 'peek_eye', label: '动容' },
+      { emoji: '✦', iconKey: 'thunder', label: '生气' },
+      { emoji: '✦', iconKey: 'clear_night', label: '困倦' },
+      { emoji: '✦', iconKey: 'peek_eye', label: '沉思' },
+      { emoji: '✦', iconKey: 'celestial', label: '惊艳' },
+      { emoji: '✦', iconKey: 'grace', label: '心动' },
+      { emoji: '✦', iconKey: 'tell_story', label: '陪伴' }
     ]
   },
   travel: {
     label: '旅途小物',
     items: [
-      { emoji: '🌸', label: '花瓣' },
-      { emoji: '🍀', label: '四叶草' },
-      { emoji: '☕', label: '热茶' },
-      { emoji: '🔥', label: '篝火' },
-      { emoji: '🪶', label: '羽毛笔' },
-      { emoji: '🎵', label: '吟游琴' },
-      { emoji: '🗡️', label: '佩剑' },
-      { emoji: '💌', label: '信笺' },
-      { emoji: '🦋', label: '蝶影' },
-      { emoji: '🐾', label: '足迹' },
-      { emoji: '🎀', label: '缎带' },
-      { emoji: '⭐', label: '星标' }
+      { emoji: '✦', iconKey: 'flora_leaf', label: '花瓣' },
+      { emoji: '✦', iconKey: 'plant_sprout', label: '四叶草' },
+      { emoji: '☕', iconKey: 'camp', label: '热茶' },
+      { emoji: '✦', iconKey: 'camp', label: '篝火' },
+      { emoji: '✦', iconKey: 'tell_story', label: '羽毛笔' },
+      { emoji: '✦', iconKey: 'pheno_wave', label: '吟游琴' },
+      { emoji: '✦', iconKey: 'crossed_swords', label: '佩剑' },
+      { emoji: '✦', iconKey: 'tell_story', label: '信笺' },
+      { emoji: '✦', iconKey: 'flora_leaf', label: '蝶影' },
+      { emoji: '✦', iconKey: 'pin', label: '足迹' },
+      { emoji: '✦', iconKey: 'grace', label: '缎带' },
+      { emoji: '✦', iconKey: 'celestial', label: '星标' }
     ]
   }
 };
@@ -1578,7 +1578,7 @@ function createMemoBookController(host, options) {
       } else {
         const curCat = MB_STICKER_PACKS[MB.stickerCat] || MB_STICKER_PACKS.wiki;
         itemsHtml = curCat.items.map(it =>
-          `<button type="button" class="aw-mb-stk-btn" data-aw-mb-addstk="${escMb(it.emoji)}:${escMb(it.label)}" title="${escMb(it.label)}（点击贴上或直接按住拖到书页）">${escMb(it.emoji)}</button>`
+          `<button type="button" class="aw-mb-stk-btn" data-aw-mb-addstk="${escMb(it.emoji)}:${escMb(it.label)}" title="${escMb(it.label)}（点击贴上或直接按住拖到书页）">${it.iconKey ? renderUiIcon(it.iconKey, 18) : renderWeatherIcon(it.iconKey || 'magic', 'svg', 18)}</button>`
         ).join('');
       }
 
@@ -1594,8 +1594,8 @@ function createMemoBookController(host, options) {
           <input type="text" class="aw-mb-custom-emoji" data-aw-mb-customemoji="1" placeholder="写短句/颜文字，或 Ctrl+V 临时贴图/贴图网址…">
           <span style="display:inline-flex;align-items:center;gap:4px">${colorDots}</span>
           <button type="button" class="aw-mb-chip aw-mb-chip--on" data-aw-mb-act="add-custom-emoji">＋ 贴上</button>
-          <button type="button" class="aw-mb-chip" data-aw-mb-act="pick-temp-img" title="从手机相册或电脑选取图片作为一次性临时贴图贴到当前页（不加入常用库）">📷 相册/上传临时贴图</button>
-          <button type="button" class="aw-mb-chip" data-aw-mb-act="pick-stk-img" title="从手机相册或电脑选取图片并永久加入「常用表情」库，跨存档全局可用">🖼 相册/上传常用表情</button>
+          <button type="button" class="aw-mb-chip" data-aw-mb-act="pick-temp-img" title="从手机相册或电脑选取图片作为一次性临时贴图贴到当前页（不加入常用库）">相册/上传临时贴图</button>
+          <button type="button" class="aw-mb-chip" data-aw-mb-act="pick-stk-img" title="从手机相册或电脑选取图片并永久加入「常用表情」库，跨存档全局可用">相册/上传常用表情</button>
         </div>
         <div style="font-size:10px;opacity:0.74;line-height:1.4">提示：手机端可直接在弹出面板点选「图库/相册」选图；点选或上传后自动贴在空白书页区，按住贴纸或拖曳入页时工具栏会半透明让路。</div>`;
     }
@@ -1693,7 +1693,7 @@ function createMemoBookController(host, options) {
       </button>
       <span style="display:inline-flex;align-items:center;gap:4px;flex-shrink:0">
         <span style="font-size:10px;opacity:0.72">${hasNote ? '✎ 已题' : '· 留白'}</span>
-        <button type="button" class="aw-mb-pin-mini${it.pinned ? ' aw-mb-pin-mini--on' : ''}" data-aw-mb-pin="${escMb(it.name)}" title="${it.pinned ? '取消置顶' : '置顶此条记忆'}">${it.pinned ? '⭐' : '☆'}</button>
+        <button type="button" class="aw-mb-pin-mini${it.pinned ? ' aw-mb-pin-mini--on' : ''}" data-aw-mb-pin="${escMb(it.name)}" title="${it.pinned ? '取消置顶' : '置顶此条记忆'}">${it.pinned ? '✦' : '☆'}</button>
       </span>
     </div>`;
   }
@@ -1736,12 +1736,12 @@ function createMemoBookController(host, options) {
 
       const sections = [];
       if (pinnedList.length) {
-        sections.push(`<div class="aw-mb-group-hdr"><span>⭐ 置顶珍藏 (${pinnedList.length})</span></div>`);
+        sections.push(`<div class="aw-mb-group-hdr"><span>✦ 置顶珍藏 (${pinnedList.length})</span></div>`);
         sections.push(pinnedList.map(it => renderIndexItemRow(it, iconMode)).join(''));
       }
       if (localList.length) {
         if (pinnedList.length || Object.keys(groupedMap).length) {
-          sections.push(`<div class="aw-mb-group-hdr"><span>📖 本档见闻 (${localList.length})</span></div>`);
+          sections.push(`<div class="aw-mb-group-hdr"><span>本档见闻 (${localList.length})</span></div>`);
         }
         sections.push(localList.map(it => renderIndexItemRow(it, iconMode)).join(''));
       }
@@ -1750,13 +1750,13 @@ function createMemoBookController(host, options) {
         const items = groupedMap[gid];
         if (MB.editingGroupId === gid) {
           sections.push(`<div class="aw-mb-group-hdr">
-            <span>📂</span>
+            <span>分组</span>
             <input type="text" class="aw-mb-group-rename-inp" data-aw-mb-grpnameinp="${escMb(gid)}" value="${escMb(grp.name)}">
             <button type="button" class="aw-mb-action-link" data-aw-mb-grpsave="${escMb(gid)}">保存</button>
           </div>`);
         } else {
           sections.push(`<div class="aw-mb-group-hdr">
-            <span>📂 ${escMb(grp.name)} (${items.length})</span>
+            <span>分组 ${escMb(grp.name)} (${items.length})</span>
             <button type="button" class="aw-mb-action-link" data-aw-mb-grpedit="${escMb(gid)}" title="自定义分区名称">✎ 改名</button>
           </div>`);
         }
@@ -1992,7 +1992,7 @@ function createMemoBookController(host, options) {
       ctx.font = `700 28px ${fontStack}`;
       ctx.textBaseline = 'top';
       ctx.textAlign = 'left';
-      const titleStr = page.originTitle ? `📖 ${page.originTitle} · ${page.name || ''}` : `天象手札 · ${page.name || ''}`;
+      const titleStr = page.originTitle ? `${page.originTitle} · ${page.name || ''}` : `天象手札 · ${page.name || ''}`;
       ctx.fillText(titleStr, 44, 38);
 
       const tierLbl = MB_TIER_LABELS[page.tier] || '天象';
@@ -2218,7 +2218,7 @@ function createMemoBookController(host, options) {
       return {
         id,
         kind: 'image',
-        emoji: '🖼️',
+        emoji: '',
         src: srcVal,
         favId: String(o.favId || ''),
         label: String(o.label || '表情包'),
@@ -3463,7 +3463,7 @@ function createMemoBookController(host, options) {
             groupName: grpVal || undefined,
             syncCodex: syncChoice
           });
-          MB.archiveMsg = `🛡️ 已从防炸档保险箱捞回「${picked.saveLabel}」的 ${res.imported} 项记忆与 ${res.importedStickers} 枚贴纸至分区「${res.groupName}」！`;
+          MB.archiveMsg = `已从防炸档保险箱捞回「${picked.saveLabel}」的 ${res.imported} 项记忆与 ${res.importedStickers} 枚贴纸至分区「${res.groupName}」！`;
           if (typeof opts.onCodexChanged === 'function') opts.onCodexChanged();
           renderBook();
         };
@@ -3511,7 +3511,7 @@ function createMemoBookController(host, options) {
         const totalImp = (res.imported || 0) + (res.importedStickers || 0);
         MB.archiveMsg = totalImp > 0
           ? `✦ 已将 ${res.imported} 项记忆${res.importedStickers ? `与 ${res.importedStickers} 枚贴纸` : ''}归入分区「${res.groupName}」（图鉴：${syncChoice ? '已点亮收录' : '保持未收录'}）！`
-          : '未检测到可识别的日记条目（可粘贴导出全文或带「━━ 📖 天象名 ━━」的段落）';
+          : '未检测到可识别的日记条目（可粘贴导出全文或带「━━ 天象名 ━━」的段落）';
         if (typeof opts.onCodexChanged === 'function') opts.onCodexChanged();
         renderBook();
       };
@@ -3874,7 +3874,7 @@ function createMemoBookController(host, options) {
         const nm = btn.getAttribute('data-aw-mb-shareimg') || '';
         if (!nm) return;
         flushPendingSaves();
-        btn.textContent = '📸 生成快照中…';
+        btn.textContent = '生成快照中…';
         btn.disabled = true;
         const freshData = getBookPages();
         const pageObj = freshData.allPages.find(p => p.name === nm) || { kind: 'entry', name: nm, firstAt: '', region: '', note: '' };
@@ -3917,7 +3917,7 @@ function createMemoBookController(host, options) {
           closeBook();
           syncShareToast(Boolean(res.attachedVia));
         }).catch(() => {
-          btn.textContent = '📸 拍这页快照+文字给AI看';
+          btn.textContent = '拍这页快照+文字给AI看';
           btn.disabled = false;
         });
       };
@@ -4284,19 +4284,19 @@ function createMemoBookController(host, options) {
     const stats = estimateShareTextStats(active.noteText, active.name, stamp);
     const msg = isImg
       ? (attachedViaFlag === false
-        ? `📸 已启用「${active.name}」（快照+防遮挡文字，约260~990 + ${stats.totalImgCompanionTokens} Tokens），若未自动上栏可点💾手动挂入`
-        : `📸 已启用「${active.name}」（快照+完整文字 · 图片约260~990 + 文字${stats.totalImgCompanionTokens} Tokens），下轮发消息自动递给角色看`)
-      : `📨 已启用「${active.name}」（纯文字 ${stats.charCount}字 · 约${stats.totalTextModeTokens} Tokens），下轮发消息自动递给角色看`;
+        ? `快照已启用「${active.name}」（快照+防遮挡文字，约260~990 + ${stats.totalImgCompanionTokens} Tokens），若未自动上栏可点保存快照手动挂入`
+        : `快照已启用「${active.name}」（快照+完整文字 · 图片约260~990 + 文字${stats.totalImgCompanionTokens} Tokens），下轮发消息自动递给角色看`)
+      : `递送已启用「${active.name}」（纯文字 ${stats.charCount}字 · 约${stats.totalTextModeTokens} Tokens），下轮发消息自动递给角色看`;
     const thumbHtml = isImg && MB.lastSharePreviewUrl
       ? `<img src="${escMb(MB.lastSharePreviewUrl)}" alt="快照预览" style="width:34px;height:44px;object-fit:cover;border-radius:4px;border:1px solid rgba(255,255,255,0.28);flex-shrink:0">`
       : '';
     const dlHtml = isImg && MB.lastShareBlob
-      ? `<button type="button" class="aw-mb-action-link" data-aw-mt-dl="1">💾 保存快照</button>`
+      ? `<button type="button" class="aw-mb-action-link" data-aw-mt-dl="1">保存快照</button>`
       : '';
 
     toast.innerHTML = `<div class="aw-mb-toast-drag" data-aw-mt-drag="1" title="按住此处自由拖动悬浮窗，避免遮挡输入栏">
         <span>⋮⋮ 拖动位置 · 下轮手账递送常驻提醒</span>
-        <button type="button" style="background:transparent;border:none;cursor:pointer;opacity:0.7;color:inherit;font-size:12px;padding:0 2px" data-aw-mt-close="1" title="仅收起此提示窗（仍保持已启用，点📓✦可随时查看）">✕</button>
+        <button type="button" style="background:transparent;border:none;cursor:pointer;opacity:0.7;color:inherit;font-size:12px;padding:0 2px" data-aw-mt-close="1" title="仅收起此提示窗（仍保持已启用，可从手账入口随时查看）">✕</button>
       </div>
       <div class="aw-mb-toast-body">
         ${thumbHtml}
@@ -4355,8 +4355,28 @@ function createMemoBookController(host, options) {
     const hasHits = Array.isArray(names) && names.length > 0;
     const hasPages = Array.isArray(grantedPages) && grantedPages.length > 0;
     if (!hasHits && !hasPages) return;
-    // Never auto-open the diary or pop blocking unlock toasts; calmly light up the bottom-left purple peeking-paper icon!
+    // Keep unlocks non-blocking: light up the existing chat-bar entry.
     setPurpleGlow(true);
+  }
+
+  function notifyHudAppletUnlocked(detail) {
+    const doc = MB.doc || findHostDoc();
+    if (!doc || !doc.body) return;
+    let toast = doc.getElementById('__aw_hud_unlock_toast__');
+    if (!toast) {
+      toast = doc.createElement('div');
+      toast.id = '__aw_hud_unlock_toast__';
+      toast.setAttribute('role', 'status');
+      toast.style.cssText = 'position:fixed;right:18px;bottom:132px;z-index:99999;max-width:280px;padding:9px 13px;border:1px solid var(--theme-card-border,#8b7355);border-radius:8px;background:var(--theme-card-bg,#fff8e7);color:var(--theme-text,#4a3728);box-shadow:0 5px 20px rgba(0,0,0,.18);font-size:12px';
+      doc.body.appendChild(toast);
+    }
+    const label = String(detail && detail.label || detail && detail.id || 'HUD 挂件');
+    toast.innerHTML = `${renderUiIcon('occult_sigil', 15)} <span>${escMb(label)} 已解锁</span>`;
+    toast.style.display = 'flex';
+    toast.style.alignItems = 'center';
+    toast.style.gap = '7px';
+    if (MB.hudUnlockTimer) clearTimeout(MB.hudUnlockTimer);
+    MB.hudUnlockTimer = setTimeout(() => { toast.style.display = 'none'; }, 3200);
   }
 
   function refresh() {
@@ -4376,6 +4396,10 @@ function createMemoBookController(host, options) {
   let unsubStore = null;
 
   function start() {
+    const eventRoot = (MB.doc && MB.doc.defaultView) || host;
+    if (eventRoot && typeof eventRoot.addEventListener === 'function') {
+      eventRoot.addEventListener('astaria:hud-applet-unlocked', ev => notifyHudAppletUnlocked(ev && ev.detail));
+    }
     if (!unsubStore && typeof opts.api?.store?.subscribe === 'function') {
       unsubStore = opts.api.store.subscribe(['prefs', 'memo', 'codex', 'snapshot'], changed => {
         if (MB.destroyed) return;
@@ -4404,6 +4428,9 @@ function createMemoBookController(host, options) {
       unsubStore = null;
     }
     if (MB.pollTimer) clearTimeout(MB.pollTimer);
+    if (MB.hudUnlockTimer) clearTimeout(MB.hudUnlockTimer);
+    const unlockToast = MB.doc && MB.doc.getElementById('__aw_hud_unlock_toast__');
+    if (unlockToast) unlockToast.remove();
     if (MB.toastTimer) clearTimeout(MB.toastTimer);
     closeBook();
     if (MB.chatBtn && typeof MB.chatBtn.remove === 'function') MB.chatBtn.remove();
@@ -4416,6 +4443,7 @@ function createMemoBookController(host, options) {
     openBook,
     closeBook,
     notifyNewUnlock,
+    notifyHudAppletUnlocked,
     setPurpleGlow,
     destroy
   };

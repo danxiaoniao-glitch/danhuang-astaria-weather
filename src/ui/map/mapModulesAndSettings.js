@@ -173,10 +173,19 @@ function createMapModulesAndSettings(ctx) {
     const tokenInfo = tokenStatsHelper.computeCurrentTokenStats();
     const { tStats, rMode, pureChassis, bPair, cBrief, srBrief, hasCreature, creatureEnabled } = tokenInfo;
     const poolPolicy = readUiPoolPolicy();
+    const store = opts.api?.store || {};
+    const occultEnabled = typeof store.getOccultSystemEnabled === 'function' ? store.getOccultSystemEnabled() !== false : null;
+    const frequency = typeof store.getTriggerFrequencyConfig === 'function' ? store.getTriggerFrequencyConfig() : null;
+    const domainEnabled = id => typeof opts.api?.pool?.isDomainEnabled === 'function' ? opts.api.pool.isDomainEnabled(id) : null;
+    const moduleState = { phenomenon: domainEnabled('phenology'), material: domainEnabled('material') };
+    const shortcutState = {
+      floating: UI.modCodexFloatingBall === true, tavern: UI.modCodexTavernPortal === true,
+      input: UI.modCodexInputButton === true
+    };
     const tokenOpen = Boolean(UI.tokenStatsOpen || UI.modTokenDetailsOpen);
     const wbRep = verState.wbReport || {};
     const verSig = `${verState.showRedDot}|${wbRep.status}|${wbRep.installedWorldbookLabel}|${verState.latestFrontend ? verState.latestFrontend.raw : ''}|${verState.compatibleFrontend ? verState.compatibleFrontend.raw : ''}|${verState.checkedAt}|${verState.remoteError}`;
-    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${tokenOpen}|${UI.toolbarOrientation}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${verSig}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}|${creatureEnabled}|${pureChassis}`;
+    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${tokenOpen}|${UI.toolbarOrientation}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${verSig}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}|${creatureEnabled}|${pureChassis}|${occultEnabled}|${frequency ? frequency.preset : ''}|${moduleState.phenomenon}|${moduleState.material}|${shortcutState.floating}|${shortcutState.tavern}|${shortcutState.input}`;
     const tokenSig = JSON.stringify([tStats, rMode, pureChassis, cBrief, srBrief, hasCreature, creatureEnabled, tokenInfo.extraItems]);
     const tokenHtml = tokenStatsHelper.buildCollapsibleTokenStatsHtml(tokenInfo, tokenOpen, 'data-aw-mod-token-stats="1"');
 
@@ -209,6 +218,10 @@ function createMapModulesAndSettings(ctx) {
     if (hasCreature && (opts.api?.pool?.setDomainEnabled || typeof opts.setCreatureEnabled === 'function')) {
       rows.push(['creature', '生物生态 Demo', '启用生物随机池、尾部注入与正文生物词条浮窗', creatureEnabled]);
     }
+    if (typeof opts.api?.pool?.setDomainEnabled === 'function') {
+      rows.push(['phenomenon', '物候现象', '当前后端将 phenology 设为核心常开域，未提供可关闭 API', null]);
+      rows.push(['material', '植物与材料', '控制植物材料随机池与世界材料叙事', moduleState.material]);
+    }
 
     let html = `<div class="aw-card-head"><span style="font-weight:800;font-size:12px">阿斯塔利亚 <span class="aw-tag-pill">运行 v${esc(curVer)}</span></span><button type="button" class="aw-close-btn" data-aw-mod-close="1">×</button></div>`;
     html += tokenHtml;
@@ -223,9 +236,27 @@ function createMapModulesAndSettings(ctx) {
         : '';
       html += `<div class="aw-mod-row">
         <div class="aw-mod-info"><span class="aw-mod-name">${esc(title)}</span><span class="aw-mod-desc">${esc(desc)}</span>${fsCtrlHtml}</div>
-        <button type="button" class="aw-mod-toggle ${on ? 'aw-mod-toggle--on' : ''}" data-aw-mod="${id}">${on ? '已开启' : '已关闭'}</button>
+        <button type="button" class="aw-mod-toggle ${on ? 'aw-mod-toggle--on' : ''}" data-aw-mod="${id}" ${on == null ? 'disabled title="当前后端接口不可用"' : ''}>${on == null ? '不可关闭' : (on ? '已开启' : '已关闭')}</button>
       </div>`;
     });
+
+    html += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:5px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+        <span class="aw-mod-info"><span class="aw-mod-name">神秘学系统</span><span class="aw-mod-desc">控制神秘学专属条目与相关叙事；宿主世界书同步结果以实际方法回传为准。</span></span>
+        ${occultEnabled == null ? '<span class="aw-chip">接口不可用</span>' : `<button type="button" class="aw-mod-toggle ${occultEnabled ? 'aw-mod-toggle--on' : ''}" data-aw-occult="1">${occultEnabled ? '已开启' : '已关闭'}</button>`}
+      </div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+        <span class="aw-mod-name">触发频率</span>
+        ${frequency ? `<span style="display:inline-flex;gap:4px;flex-wrap:wrap">
+          ${[['restrained', '0.5× 克制'], ['balanced', '1× 均衡'], ['rich', '1.35× 丰富'], ['dense', '1.8× 密集']].map(([id, label]) => `<button type="button" class="aw-chip ${frequency.preset === id ? 'aw-chip--on' : ''}" data-aw-frequency="${id}">${label}</button>`).join('')}
+          <button type="button" class="aw-chip" data-aw-frequency-reset="1">恢复均衡</button>
+        </span><span class="aw-mod-desc">当前：${esc(frequency.preset || 'custom')}</span>` : '<span class="aw-chip">接口不可用</span>'}
+      </div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+        <span class="aw-mod-info"><span class="aw-mod-name">可选图鉴快捷入口</span><span class="aw-mod-desc">默认全部关闭，保留工具栏原有图鉴入口。</span></span>
+      </div>
+      ${[['floating', '图鉴浮球'], ['tavern', '酒馆魔棒图鉴项'], ['input', '输入框上方图鉴按钮']].map(([id, label]) => `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><span class="aw-mod-name">${label}</span><button type="button" class="aw-mod-toggle ${shortcutState[id] ? 'aw-mod-toggle--on' : ''}" data-aw-codex-shortcut="${id}">${shortcutState[id] ? '已开启' : '已关闭'}</button></div>`).join('')}
+    </div>`;
 
     html += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:4px">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
@@ -845,16 +876,53 @@ function createMapModulesAndSettings(ctx) {
         applyBracketSpec(brInput ? brInput.value : UI.bracketDraft);
       };
     }
+    mp.querySelectorAll('[data-aw-codex-shortcut]').forEach(btn => {
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        const id = btn.getAttribute('data-aw-codex-shortcut');
+        const key = id === 'floating' ? 'modCodexFloatingBall' : id === 'tavern' ? 'modCodexTavernPortal' : 'modCodexInputButton';
+        UI[key] = !UI[key];
+        savePrefs();
+        if (typeof getHudRegistry()?.mountChatPortals === 'function') getHudRegistry().mountChatPortals(UI.doc);
+        renderAll(true);
+      };
+    });
+    const occultBtn = mp.querySelector('[data-aw-occult]');
+    if (occultBtn) occultBtn.onclick = async ev => {
+      ev.stopPropagation();
+      occultBtn.disabled = true;
+      try { await store.setOccultSystemEnabled(!occultEnabled); renderAll(true); }
+      catch (e) { UI.cdnStatusMsg = '神秘学开关更新失败：' + (e && e.message ? e.message : String(e)); renderModulesPop(true); }
+      finally { occultBtn.disabled = false; }
+    };
+    mp.querySelectorAll('[data-aw-frequency]').forEach(btn => {
+      btn.onclick = async ev => {
+        ev.stopPropagation();
+        btn.disabled = true;
+        try { await store.setTriggerFrequencyConfig({ preset: btn.getAttribute('data-aw-frequency') }); renderModulesPop(true); }
+        catch (e) { UI.cdnStatusMsg = '频率更新失败：' + (e && e.message ? e.message : String(e)); renderModulesPop(true); }
+        finally { btn.disabled = false; }
+      };
+    });
+    const frequencyReset = mp.querySelector('[data-aw-frequency-reset]');
+    if (frequencyReset) frequencyReset.onclick = async ev => {
+      ev.stopPropagation(); frequencyReset.disabled = true;
+      try { await store.resetTriggerFrequencyConfig(); renderModulesPop(true); }
+      catch (e) { UI.cdnStatusMsg = '频率重置失败：' + (e && e.message ? e.message : String(e)); renderModulesPop(true); }
+      finally { frequencyReset.disabled = false; }
+    };
     mp.querySelectorAll('[data-aw-mod]').forEach(btn => {
       btn.onclick = ev => {
         ev.stopPropagation();
         const k = btn.getAttribute('data-aw-mod');
-        if (k === 'creature') {
+        if (k === 'creature' || k === 'material') {
           btn.disabled = true;
-          const setCreatureP = opts.api?.pool?.setDomainEnabled
-            ? opts.api.pool.setDomainEnabled('creature', !creatureEnabled)
-            : opts.setCreatureEnabled(!creatureEnabled);
-          Promise.resolve(setCreatureP).then(() => renderAll(true)).finally(() => {
+          const domain = k === 'creature' ? 'creature' : 'material';
+          const next = k === 'creature' ? !creatureEnabled : !moduleState.material;
+          const setDomainP = opts.api?.pool?.setDomainEnabled
+            ? opts.api.pool.setDomainEnabled(domain, next)
+            : opts.setCreatureEnabled(next);
+          Promise.resolve(setDomainP).then(() => renderAll(true)).catch(() => {}).finally(() => {
             btn.disabled = false;
           });
           return;
@@ -873,6 +941,12 @@ function createMapModulesAndSettings(ctx) {
           UI.memoExplicit = true;
         } else if (k === 'memoAuto') {
           UI.modMemoAutoCollect = !UI.modMemoAutoCollect;
+        } else if (k === 'floating' || k === 'tavern' || k === 'input') {
+          const key = k === 'floating' ? 'modCodexFloatingBall' : k === 'tavern' ? 'modCodexTavernPortal' : 'modCodexInputButton';
+          UI[key] = !UI[key];
+          savePrefs();
+          renderAll(true);
+          return;
         }
         savePrefs();
         const modPatch = {

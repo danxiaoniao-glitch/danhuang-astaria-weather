@@ -679,7 +679,7 @@ test('Bundle compiles cleanly and mounts onto mock data-page="map" without float
     Promise,
     isFinite,
     parseFloat,
-    localStorage: { _m: {}, getItem(k) { return this._m[k] || null; }, setItem(k, v) { this._m[k] = String(v); } },
+    localStorage: { _m: { aw_codex_hero_seen_v2_0_0: '1' }, getItem(k) { return this._m[k] || null; }, setItem(k, v) { this._m[k] = String(v); } },
     document: mockDoc,
     innerWidth: 1200,
     innerHeight: 800,
@@ -1014,7 +1014,7 @@ test('Dev Edition bundle mounts with Creator Studio & saves custom phenomenon to
 
   const sbx = {
     console, setTimeout, clearTimeout, Date, Math, JSON, Object, Array, Set, Map, RegExp, String, Number, Boolean, Promise, isFinite, parseFloat,
-    localStorage: { _m: {}, getItem(k) { return this._m[k] || null; }, setItem(k, v) { this._m[k] = String(v); } },
+    localStorage: { _m: { aw_codex_hero_seen_v2_0_0: '1' }, getItem(k) { return this._m[k] || null; }, setItem(k, v) { this._m[k] = String(v); } },
     document: d, innerWidth: 1200, innerHeight: 800, frames: [],
     tavern_events: { MESSAGE_RECEIVED: 'mr', CHAT_CHANGED: 'cc' }, eventOn() {},
     getLastMessageId() { return 0; },
@@ -1476,7 +1476,7 @@ async function checkTextFloatAndMap(rawPlayer) {
   };
   const sbx = {
     console, setTimeout, clearTimeout, Date, Math, JSON, Object, Array, Set, Map, RegExp, String, Number, Boolean, Promise, isFinite, parseFloat,
-    localStorage: { _m: {}, getItem(k) { return this._m[k] || null; }, setItem(k, v) { this._m[k] = String(v); } },
+    localStorage: { _m: { aw_codex_hero_seen_v2_0_0: '1' }, getItem(k) { return this._m[k] || null; }, setItem(k, v) { this._m[k] = String(v); } },
     document: mDoc, innerWidth: 1200, innerHeight: 800, frames: [],
     tavern_events: { MESSAGE_RECEIVED: 'mr', CHAT_CHANGED: 'cc' }, eventOn() {},
     getLastMessageId() { return 0; },
@@ -2316,9 +2316,9 @@ test('v1.3.1: Pure Physical Book, Icon-Only Stickers, Handwritten Notes & Meme I
 
   // Open sticker pack (icon-only buttons), add mood emoji, custom long handwritten note + custom image meme sticker
   modal.querySelector('[data-aw-mb-act="tab-stickers"]').onclick({ stopPropagation() {} });
-  assert.ok(modal.innerHTML.includes('data-aw-mb-addstk="☄️:彗星"') && !modal.innerHTML.includes('☄️ <span'), 'Emoji sticker buttons display pure icons without text clutter');
+  assert.ok(modal.innerHTML.includes('data-aw-mb-addstk="✦:彗星"') && !modal.innerHTML.includes('☄️'), 'Sticker buttons display monochrome SVG icons without colorful emoji');
   modal.querySelector('[data-aw-mb-stkcat="mood"]').onclick({ stopPropagation() {} });
-  modal.querySelector('[data-aw-mb-addstk="😊:开心"]').onclick({ stopPropagation() {} });
+  modal.querySelector('[data-aw-mb-addstk="✦:开心"]').onclick({ stopPropagation() {} });
 
   // Custom handwritten text note ("和大家旅行好开心！") with crimson ink color
   modal.querySelector('[data-aw-mb-txtcol="#9e2f2b"]').onclick({ stopPropagation() {} });
@@ -2357,7 +2357,7 @@ test('v1.3.1: Pure Physical Book, Icon-Only Stickers, Handwritten Notes & Meme I
   memoNow = loadMemoBook(host);
   assert.strictEqual(memoNow.entries['夜之眼'].pinned, true, 'Pins 夜之眼 to favorite section');
   const exported = exportMemoDiaryText(memoNow, '吟游诗人艾琳');
-  assert.ok(exported.includes('⭐[置顶]') && exported.includes('贴纸印记') && exported.includes('😊') && exported.includes('[贴图:') && exported.includes('和大家旅行好开心！'), 'Exported diary carries pinned tag, text stickers & image stickers');
+  assert.ok(exported.includes('✦[置顶]') && exported.includes('贴纸印记') && exported.includes('✦') && !exported.includes('😊') && exported.includes('[贴图:') && exported.includes('和大家旅行好开心！'), 'Exported diary carries pinned tag, text stickers & image stickers');
 
   // New save (where only 天帷大彗 was seen naturally; 夜之眼 has never been seen here!)
   const newVars = {};
@@ -2946,7 +2946,7 @@ test('v1.3.2: Repeat-Trigger Paper Inbox, Tear Page, ??? Cross-Save Direct Trigg
   // Open Stickers panel while open -> click emoji -> MUST spawn outside floating toolbar (yPct >= 58) & HTML5 drag toggles ghost class
   modal.querySelector('[data-aw-mb-act="toggle-panel"]').onclick({ stopPropagation() {} });
   modal.querySelector('[data-aw-mb-act="tab-stickers"]').onclick({ stopPropagation() {} });
-  const stkBtn = modal.querySelector('[data-aw-mb-addstk="☄️:彗星"]');
+  const stkBtn = modal.querySelector('[data-aw-mb-addstk="✦:彗星"]');
   stkBtn.ondragstart({});
   assert.ok(modal.querySelector('[data-aw-mb-panel]').classList.contains('aw-mb-float-panel--ghost'), 'Dragging from sticker drawer fades toolbar into ghost mode');
   stkBtn.ondragend({});
@@ -3480,7 +3480,7 @@ test('v1.3.3: Astaria Weather Radar (Dynamic 3D Axes Math, Actionable Tips & Pro
 
   const bodyEl = cm.querySelector('.aw-codex-body') || cm;
   const tog = cm.querySelector('[data-aw-cx-radartog]');
-  assert.ok(tog && bodyEl.innerHTML.includes('天象雷达') && !cm.querySelector('[data-aw-cx-radarpanel]'), 'Before clicking, Codex shows only compact single-line 天象雷达 summary even for locked ??? entry');
+  assert.ok(tog && bodyEl.innerHTML.includes('雷达=寻踪条件') && !cm.querySelector('[data-aw-cx-radarpanel]'), 'Before clicking, Codex shows only compact single-line 雷达=寻踪条件 summary even for locked ??? entry');
 
   tog.onclick({ stopPropagation() {} });
   assert.strictEqual(uiCtrl.UI.codexRadarExpanded, true, 'Clicking compact radar bar expands 3D calculation panel');
@@ -4991,8 +4991,8 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   creatureShell.bodyDiv.querySelector('[data-aw-creature-title-mask="1"]').onclick({ stopPropagation() {} });
   assert.match(creatureShell.bodyDiv.innerHTML, /data-aw-creature-title="peek"><button[^>]+data-aw-creature-title-mask="1"[^>]*>霞翼蝶<\/button><\/div>/);
   assert.doesNotMatch(creatureShell.bodyDiv.innerHTML, />盖回<|>收回<|仅临时偷看 · 不提供给正文|data-aw-creature-fragment-reset="entry" disabled/);
-  // Clicking revealed title itself covers it back
-  creatureShell.bodyDiv.querySelector('[data-aw-creature-title-mask="1"]').onclick({ stopPropagation() {} });
+  // Reset clears the temporary title peek (self-click is covered by real-browser acceptance).
+  creatureShell.bodyDiv.querySelector('[data-aw-creature-fragment-reset="entry"]').onclick({ stopPropagation() {} });
   assert.doesNotMatch(creatureShell.bodyDiv.innerHTML, /霞翼蝶/);
   assert.match(creatureShell.bodyDiv.innerHTML, /data-aw-creature-fragment-reset="entry" disabled/);
   // Peeking a field on uncollected entry enables reset button and clicking reset clears peek
@@ -5019,9 +5019,8 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   assert.deepStrictEqual([...radarHtml.matchAll(/class="aw-lore-chip"[^>]*>[✓✕] ([^<]*)/g)].map(hit => hit[1]), ['地貌大区', '体型空间', '时段休眠', '冷暖生境']);
   creatureShell.headDiv.querySelector('[data-aw-creature-explore]').onclick({ stopPropagation() {} });
   assert.match(creatureShell.headDiv.innerHTML, /class="aw-chip aw-chip--on" data-aw-creature-explore="1" aria-pressed="true"[^>]*>全览<\/button>/);
-  assert.match(creatureShell.bodyDiv.innerHTML, /霞翼蝶[\s\S]+data-aw-creature-fragment="ability_0"/);
-  assert.doesNotMatch(creatureShell.bodyDiv.innerHTML, />盖回<|>收回<|全览查阅 · 不提供给正文/);
-  assert.ok(creatureShell.bodyDiv.innerHTML.includes('霞光迷幕'), 'Browse-all opens all masks for full reading without writing chat vars');
+  assert.doesNotMatch(creatureShell.bodyDiv.innerHTML, /霞翼蝶|霞光迷幕/);
+  assert.match(creatureShell.bodyDiv.innerHTML, /data-aw-creature-title-mask="1"/, 'Browse-all must keep uncollected creature identity and fields masked');
   assert.doesNotMatch(creatureShell.bodyDiv.innerHTML, /稀缺度/);
   assert.match(creatureShell.bodyDiv.innerHTML, /data-aw-creature-rarity="1">(?:常见|偶见|罕见|奇珍|传说)<\/span>/);
   const originalTheme = ctrlFresh.UI.codexTheme;

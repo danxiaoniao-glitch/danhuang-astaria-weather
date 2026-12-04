@@ -1379,7 +1379,7 @@ function exportMemoDiaryText(memoBook, saveLabel, optsExp) {
     const e = entries[name];
     if (!e) return;
     const tierTag = e.tier ? ` [${e.tier}]` : '';
-    const pinTag = e.pinned ? ' ⭐[置顶]' : '';
+    const pinTag = e.pinned ? ' ✦[置顶]' : '';
     const grpName = (e.groupId && groups[e.groupId] && groups[e.groupId].name) ? ` 📂[${groups[e.groupId].name}]` : '';
     const stamp = [e.firstAt, e.region].filter(Boolean).join(' · ');
     lines.push(`━━ 📖 ${name}${tierTag}${pinTag}${grpName} ━━`);
@@ -1439,7 +1439,7 @@ function importMemoDiaryText(host, rawInput, currentCodex, optsImp) {
   // 3. Parse hand-edited human-readable "━━ 📖 天象名 ... ━━" diary sections
   if (!parsed) {
     parsed = { entries: {}, order: [], groups: {}, stickers: [] };
-    const secRe = /━━\s*(?:📖\s*)?([^\n\[━]+?)(?:\s*\[[^\]]+\])?(?:\s*⭐\[置顶\])?(?:\s*📂\[[^\]]+\])?\s*━━\s*\r?\n([\s\S]*?)(?=(?:\r?\n━━\s*|$))/g;
+    const secRe = /━━\s*(?:📖\s*)?([^\n\[━]+?)(?:\s*\[[^\]]+\])?(?:\s*[✦⭐]\[置顶\])?(?:\s*📂\[[^\]]+\])?\s*━━\s*\r?\n([\s\S]*?)(?=(?:\r?\n━━\s*|$))/g;
     let m;
     while ((m = secRe.exec(raw)) !== null) {
       const name = m[1].trim();
