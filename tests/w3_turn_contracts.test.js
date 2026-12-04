@@ -9,7 +9,7 @@ const { createChatVarVault, createUiLayoutVault, createSharedPrefsStore } = requ
 const { createDomainRegistry, domainFrozenDto } = require('../src/domainRegistry');
 const { createPoolCodexService } = require('../src/poolCodexService');
 const { createMaterialDomain } = require('../src/floraMaterialPool');
-const { evaluateEntryRadar } = require('../src/engine');
+const { evaluateEntryRadar, isWeatherGlobalFixedActive } = require('../src/engine');
 const { parseLoreEntries } = require('../src/loreScanner');
 const { createAstariaApi } = require('../src/turnCoordinator');
 const { w3ReadEntity } = require('../src/loreScanner');
@@ -278,6 +278,8 @@ test('global fixed mana tide radar is visible on November 15 full moon', () => {
     globalPhenomena: [{ name: '魔力涨潮', entry }],
     location: { regionId: 'augustium', explicitSubRegionId: 'augustium_capital' },
   };
+  assert.equal(isWeatherGlobalFixedActive(entry, snapshot), true);
+  assert.equal(isWeatherGlobalFixedActive(entry, { celestial: snapshot.celestial }), true);
   const radar = evaluateEntryRadar(entry, snapshot);
   assert.equal(radar.probPct, 100);
   assert.equal(radar.inCandidatePool, true);

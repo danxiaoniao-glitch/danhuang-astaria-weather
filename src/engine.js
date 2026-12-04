@@ -34,6 +34,11 @@ function weatherFixedGlobalVisible(entry, celestial) {
   return !entry.disabled && rule.effects?.globalScope === 'always'
     && (rule.celestial?.allOfGates || []).every(key => weatherSignal(celestial,key));
 }
+function isWeatherGlobalFixedActive(entry, snapshot) {
+  if (!entry || !snapshot) return false;
+  if (Array.isArray(snapshot.globalPhenomena) && snapshot.globalPhenomena.some(g => g && g.name === entry.name)) return true;
+  return Boolean(snapshot.celestial && weatherFixedGlobalVisible(entry, snapshot.celestial));
+}
 function isManaResonanceConflict(entry, cel, globalNames) {
   if (!entry) return false;
   const gSet = globalNames instanceof Set ? globalNames : new Set(Array.isArray(globalNames) ? globalNames : []);
@@ -730,8 +735,7 @@ function evaluateEntryRadar(entry, snapshot, opts) {
   const syncPct = Math.round((tFit.score + wFit.score + mFit.score) / 3);
 
   const cands = (reg && Array.isArray(reg.candidates)) ? reg.candidates : [];
-  const globalPhenomenaVisible = Array.isArray(snap.globalPhenomena) && snap.globalPhenomena.some(g => g?.name === entry.name);
-  const globalFixedVisible = globalPhenomenaVisible || weatherFixedGlobalVisible(entry, cel);
+  const globalFixedVisible = isWeatherGlobalFixedActive(entry, snap);
   const sid=o.subRegionId ?? (snap.location?.regionId===reg?.id?snap.location.explicitSubRegionId:reg?.activeSubRegionId);
   const scopeAllows=effGeoMatchesScope(entry.geoScope,reg?.id,sid);
   const cand = scopeAllows ? cands.find(c => c.name === entry.name) || null : null;
@@ -986,7 +990,7 @@ function createWeatherDomain() {
     evaluate: ({ envView }) => ({ environment: envView }) };
 }
 
-module.exports = { createWeatherDomain, weatherFixedGlobalVisible,
+module.exports = { createWeatherDomain, weatherFixedGlobalVisible, isWeatherGlobalFixedActive,
   hashStr,
   rand01,
   axisTier,
