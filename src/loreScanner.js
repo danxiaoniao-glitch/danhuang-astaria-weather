@@ -175,16 +175,31 @@ function classifyWorldbookEntry(raw) {
   return name?{domain,subkind,role,name:name.trim(),sourceKey:loreW3SourceKey(raw)}:null;
 }
 
+function normalizeMacroCategory(rawCategory, entryName = '', fallbackLabel = '未分类') {
+  const prefix = String(rawCategory || '').replace(/[（(][^）)]*[）)]/g, '').trim()
+    .split(/\s*[-－—~～·/／|｜]\s*/)[0].trim();
+  const name = String(entryName || '').trim();
+  if (name && (prefix.includes(name) || (name.length >= 2 && prefix.length > 3 && prefix.includes(name.slice(-2))))) {
+    return fallbackLabel;
+  }
+  return prefix || fallbackLabel;
+}
+
 function w3ReadEntity(raw,classification=classifyWorldbookEntry(raw),dossier=w3ReadDossier(raw)) {
   if(!classification||!dossier.w3&&classification.role==='entry')return null;
   const {domain,subkind,role,name,sourceKey}=classification, fields=dossier.fields;
   const w3Id=`${domain}:${subkind?subkind+':':''}${sourceKey}`;
   const body=stripWorkshopMeta(splitEntrySections(raw.content,subkind==='plant'?'plant':domain).narrativeBody).replace(/<%[\s\S]*?%>/g,'');
   const imageUrls=extractImageUrls(body), compiled=role==='entry'?w3CompileRules(dossier,subkind==='plant'?'plant':domain,getEffectiveGeo()):null;
+  const resourceFallback = role !== 'entry' ? '' : subkind === 'plant' ? '奇异植物' : domain === 'material' ? '超凡材料' : '';
+  const rawCategory = resourceFallback
+    ? fields[subkind === 'plant' ? '植物分类' : '材料分类'] || ''
+    : fields['植物分类'] || fields['材料分类'] || fields['生物分类'] || '';
   return rememberLoreAuthorSource({w3:true,id:w3Id,w3Id,sourceKey,domain,subkind,role,name,title:loreW3Title(raw)[0]||name,
     disabled:raw.disable===true||raw.enabled===false,sourceWorld:raw._world??raw.world??raw.book??'',sourceUid:raw.uid,
     body,fields,fieldRecords:dossier.records,travelerNote:dossier.note?.text||'',travelerNoteLabel:dossier.note?.label||'',
-    impactText:fields['影响']||'',impactLine:dossier.records['影响']?.line??null,category:fields['植物分类']||fields['材料分类']||fields['生物分类']||'',
+    impactText:fields['影响']||'',impactLine:dossier.records['影响']?.line??null,
+    ...(resourceFallback ? { classification: rawCategory, category: normalizeMacroCategory(rawCategory, name, resourceFallback) } : { category: rawCategory }),
     grade:fields['品质与层级']||null,appearance:fields['外观特征']||fields['外形']||'',usage:fields['特性与用途']||'',
     sourceCreature:fields['来源生物']||'',summary:fields['景象']||fields['核心定义']||fields['外观特征']||'',imageUrls,imageUrl:imageUrls[0]||'',
     ...(compiled?{rule:compiled.patch,diagnostics:compiled.diagnostics}:{}),
@@ -837,7 +852,7 @@ module.exports = {
   DEFAULT_WEATHER_BRACKET,
   extractField, parseMonths, parseRegionIds, parseSubRegionIds, loreMostSpecificSubs, parseBracketPair,
   rememberLoreAuthorSource,getLoreAuthorSource,
-  stripWorkshopMeta, readLoreDossier, classifyWorldbookEntry, w3ReadDossier, w3ReadEntity,
+  stripWorkshopMeta, readLoreDossier, classifyWorldbookEntry, w3ReadDossier, w3ReadEntity, normalizeMacroCategory,
   parseLoreEntries,
   scanActiveWorldbooks,
   findBracketedLoreTerms,

@@ -4,7 +4,6 @@ const { PERIODS, resolveOpeningTime, addDays, getCelestialState } = require('./c
 const { REGIONS, resolveLocation, REGION_BY_ID, SUBREGION_BY_ID } = require('./regions');
 const { getEffectiveGeo, effGeoRegionForSite } = require('./effectiveGeo');
 function envSiteCelestialOpts(location, eternalNight) {
-  const sr=location?.subRegion;
   return {isArctic:Boolean(location?.isArcticSpot),eternalNight,
     ...(location?.whiteNightPossible!=null?{whiteNightPossible:location.whiteNightPossible}:{}),
     ...(location?.ringHidden!=null?{ringHidden:location.ringHidden}:{})};
@@ -902,7 +901,7 @@ function computeRawContinentalEnvironment({ seed = 'astaria-default', worldTime,
     const row = subs.find(sub => here && sub.id === loc.subRegionId) || subs[0];
     const schedule = buildRegionSchedule({ seedScope: `${seed}|${row.id}`, region:effGeoRegionForSite(region,row.srLoc.subRegion), parsed, eternalNight, axisBias: row.combinedBias,
       extension, worldSeed: seed, subRegionId: row.id, simulationVersion, curBase: row.rawBase, curCel: row.srCel, subWhiteNight: row.srLoc.whiteNightPossible, isolatedSky:row.srLoc.isolatedSky,
-      siteCelestial: row.srLoc.subRegion?.whiteNightOverride!=null||row.srLoc.subRegion?.ringHiddenOverride!=null?envSiteCelestialOpts(row.srLoc,eternalNight):null });
+      siteCelestial: envSiteCelestialOpts(row.srLoc,eternalNight) });
     const droughtWarn = !eternalNight && ['beast_steppe','augustium','sahra'].includes(region.id) && parsed.month >= 4 && parsed.month <= 9 && row.axes.effectiveTemp >= 72 && row.axes.effectiveMoist <= 22;
     regions[region.id] = { id: region.id, axes: row.axes, physicalTemp: row.physicalTemp, base: row.rawBase, subRegions: subs, schedule, droughtWarn };
   }

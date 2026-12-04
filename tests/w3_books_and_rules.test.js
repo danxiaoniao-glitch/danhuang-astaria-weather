@@ -4,6 +4,7 @@ const {readFileSync} = require('node:fs');
 const {createHash} = require('node:crypto');
 const {join} = require('node:path');
 const lore = require('../src/loreScanner');
+const {parseW3ResourceEntries, buildRegionalResources} = require('../src/floraMaterialPool');
 const {parseCreatureEntries} = require('../src/creatures');
 const {parsePhenomenaEntries} = require('../src/phenologyRuleEngine');
 
@@ -55,4 +56,42 @@ test('runtime catalogs preserve weather name identity and add W3 entities withou
   assert.equal(phenomena.length,60);
   assert.ok(phenomena.every(e=>e.w3&&e.sourceKey&&e.w3Id===e.id));
   assert.equal(phenomena[0].impactText,'生物:游荡雨狩↑4.5；材料:温银天泪[必现]');
+});
+
+test('real plant and material classifications retain full text but expose only six macro categories each', () => {
+  const catalogs = parseW3ResourceEntries(rows);
+  const pool = buildRegionalResources({catalogs, site: {regionId: 'augustium'}});
+  assert.equal(pool.rows.length, 47);
+  const projected = new Map(pool.rows.map(row => [row.entryId, row]));
+  for (const [entries, field, expected] of [
+    [catalogs.plants, '植物分类', {'超凡农作物': 1, '超凡异变作物': 1, '超凡魔法植物': 3, '超凡魔法真菌': 1, '超凡魔法乔木': 1, '超凡草本植物': 1}],
+    [catalogs.materials, '材料分类', {'生物材料': 24, '超凡矿物': 5, '超凡异变矿物': 1, '超凡元素材料': 6, '超凡炼金与烹饪素材': 2, '基础与炼金素材': 1}],
+  ]) {
+    const counts = {};
+    for (const entry of entries) {
+      assert.equal(entry.classification, entry.fields[field], entry.name);
+      assert.doesNotMatch(entry.category, /[-－—~～·/／|｜()（）]/, entry.name);
+      assert.ok(!entry.category.includes(entry.name), entry.name);
+      assert.equal(projected.get(entry.id).category, entry.category, entry.name);
+      assert.equal(projected.get(entry.id).classification, entry.classification, entry.name);
+      counts[entry.category] = (counts[entry.category] || 0) + 1;
+    }
+    assert.deepEqual(counts, expected);
+  }
+});
+
+test('macro category strips qualifiers and separators and rejects spoilers in the prefix', () => {
+  const {normalizeMacroCategory} = lore;
+  for (const separator of '-－—~～·/／|｜') {
+    assert.equal(normalizeMacroCategory(`超凡矿物（矿物科）(临时-注) ${separator} 六角霜花`, '六角霜花'), '超凡矿物');
+  }
+  assert.equal(normalizeMacroCategory('霜花', '霜花', '超凡材料'), '超凡材料');
+  assert.equal(normalizeMacroCategory('珍稀霜花晶', '六角霜花', '超凡材料'), '超凡材料');
+  assert.equal(normalizeMacroCategory('霜花科', '六角霜花'), '霜花科');
+  assert.equal(normalizeMacroCategory('（材料科）-亚种', '', '超凡材料'), '超凡材料');
+  assert.equal(normalizeMacroCategory(undefined), '未分类');
+  const plant = {id: 'legacy-plant', subkind: 'plant', name: '六角霜花', category: '珍稀霜花晶-花科'};
+  const material = {id: 'legacy-material', domain: 'material', name: '旧材料'};
+  const {rows: [p, m]} = buildRegionalResources({catalogs: {plants: [plant], materials: [material]}, site: {regionId: 'augustium'}});
+  assert.deepEqual([p.category, p.classification, m.category], ['奇异植物', plant.category, '超凡材料']);
 });

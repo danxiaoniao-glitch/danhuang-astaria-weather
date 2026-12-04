@@ -189,7 +189,6 @@ function getCelestialState(parsed, opts) {
   const { year, month, canonicalDay, rawDay = parsed.day, hour, minute, weekdayChar, totalDays } = parsed;
 
   // 1. Blue Moon (青月/风月): 30-day cycle; 15-16 full (魔力涨潮), 30 & 1 new (魔力落潮)
-  const bluePhase = (canonicalDay - 1) / 30; // 0 = new moon on day 1, 0.5 = full moon on day 16
   let blueLabel = '盈凸月';
   let blueIllum = Math.round((1 - Math.cos(2 * Math.PI * ((canonicalDay - 1) / 29))) * 50);
   const manaTide = canonicalDay === 15 || canonicalDay === 16;
@@ -272,7 +271,7 @@ function getCelestialState(parsed, opts) {
   }
 
   // 8. Double Star Pendulum (掩映双星之摆)
-  let doubleStar = '双星并悬';
+  let doubleStar;
   if (weekdayChar === '日') doubleStar = '炽炬星遮掩守望星（日间微明·礼拜日）';
   else if (weekdayChar === '一' || weekdayChar === '二') doubleStar = '炽炬星居守望星之东';
   else if (weekdayChar === '三' || weekdayChar === '四') doubleStar = '守望星遮掩炽炬星（蓝红晕彩）';

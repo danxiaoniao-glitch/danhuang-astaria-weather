@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '1.9.9-player-4402646d';
+  const ASTARIA_BUILD_TOKEN = '1.9.9-player-ade61787';
 
 // ---- poolKernel.js ----
 // Domain-independent pool policy, weighted selection and floor history.
@@ -707,7 +707,6 @@ function getCelestialState(parsed, opts) {
   const { year, month, canonicalDay, rawDay = parsed.day, hour, minute, weekdayChar, totalDays } = parsed;
 
   // 1. Blue Moon (青月/风月): 30-day cycle; 15-16 full (魔力涨潮), 30 & 1 new (魔力落潮)
-  const bluePhase = (canonicalDay - 1) / 30; // 0 = new moon on day 1, 0.5 = full moon on day 16
   let blueLabel = '盈凸月';
   let blueIllum = Math.round((1 - Math.cos(2 * Math.PI * ((canonicalDay - 1) / 29))) * 50);
   const manaTide = canonicalDay === 15 || canonicalDay === 16;
@@ -790,7 +789,7 @@ function getCelestialState(parsed, opts) {
   }
 
   // 8. Double Star Pendulum (掩映双星之摆)
-  let doubleStar = '双星并悬';
+  let doubleStar;
   if (weekdayChar === '日') doubleStar = '炽炬星遮掩守望星（日间微明·礼拜日）';
   else if (weekdayChar === '一' || weekdayChar === '二') doubleStar = '炽炬星居守望星之东';
   else if (weekdayChar === '三' || weekdayChar === '四') doubleStar = '守望星遮掩炽炬星（蓝红晕彩）';
@@ -3081,7 +3080,6 @@ function evaluateUpdateState(params) {
 // ---- envKernel.js ----
 // Read-only shared environment. A weather representative is not necessarily a creature habitat.
 function envSiteCelestialOpts(location, eternalNight) {
-  const sr=location?.subRegion;
   return {isArctic:Boolean(location?.isArcticSpot),eternalNight,
     ...(location?.whiteNightPossible!=null?{whiteNightPossible:location.whiteNightPossible}:{}),
     ...(location?.ringHidden!=null?{ringHidden:location.ringHidden}:{})};
@@ -3979,7 +3977,7 @@ function computeRawContinentalEnvironment({ seed = 'astaria-default', worldTime,
     const row = subs.find(sub => here && sub.id === loc.subRegionId) || subs[0];
     const schedule = buildRegionSchedule({ seedScope: `${seed}|${row.id}`, region:effGeoRegionForSite(region,row.srLoc.subRegion), parsed, eternalNight, axisBias: row.combinedBias,
       extension, worldSeed: seed, subRegionId: row.id, simulationVersion, curBase: row.rawBase, curCel: row.srCel, subWhiteNight: row.srLoc.whiteNightPossible, isolatedSky:row.srLoc.isolatedSky,
-      siteCelestial: row.srLoc.subRegion?.whiteNightOverride!=null||row.srLoc.subRegion?.ringHiddenOverride!=null?envSiteCelestialOpts(row.srLoc,eternalNight):null });
+      siteCelestial: envSiteCelestialOpts(row.srLoc,eternalNight) });
     const droughtWarn = !eternalNight && ['beast_steppe','augustium','sahra'].includes(region.id) && parsed.month >= 4 && parsed.month <= 9 && row.axes.effectiveTemp >= 72 && row.axes.effectiveMoist <= 22;
     regions[region.id] = { id: region.id, axes: row.axes, physicalTemp: row.physicalTemp, base: row.rawBase, subRegions: subs, schedule, droughtWarn };
   }
@@ -4730,16 +4728,31 @@ function classifyWorldbookEntry(raw) {
   return name?{domain,subkind,role,name:name.trim(),sourceKey:loreW3SourceKey(raw)}:null;
 }
 
+function normalizeMacroCategory(rawCategory, entryName = '', fallbackLabel = '未分类') {
+  const prefix = String(rawCategory || '').replace(/[（(][^）)]*[）)]/g, '').trim()
+    .split(/\s*[-－—~～·/／|｜]\s*/)[0].trim();
+  const name = String(entryName || '').trim();
+  if (name && (prefix.includes(name) || (name.length >= 2 && prefix.length > 3 && prefix.includes(name.slice(-2))))) {
+    return fallbackLabel;
+  }
+  return prefix || fallbackLabel;
+}
+
 function w3ReadEntity(raw,classification=classifyWorldbookEntry(raw),dossier=w3ReadDossier(raw)) {
   if(!classification||!dossier.w3&&classification.role==='entry')return null;
   const {domain,subkind,role,name,sourceKey}=classification, fields=dossier.fields;
   const w3Id=`${domain}:${subkind?subkind+':':''}${sourceKey}`;
   const body=stripWorkshopMeta(splitEntrySections(raw.content,subkind==='plant'?'plant':domain).narrativeBody).replace(/<%[\s\S]*?%>/g,'');
   const imageUrls=extractImageUrls(body), compiled=role==='entry'?w3CompileRules(dossier,subkind==='plant'?'plant':domain,getEffectiveGeo()):null;
+  const resourceFallback = role !== 'entry' ? '' : subkind === 'plant' ? '奇异植物' : domain === 'material' ? '超凡材料' : '';
+  const rawCategory = resourceFallback
+    ? fields[subkind === 'plant' ? '植物分类' : '材料分类'] || ''
+    : fields['植物分类'] || fields['材料分类'] || fields['生物分类'] || '';
   return rememberLoreAuthorSource({w3:true,id:w3Id,w3Id,sourceKey,domain,subkind,role,name,title:loreW3Title(raw)[0]||name,
     disabled:raw.disable===true||raw.enabled===false,sourceWorld:raw._world??raw.world??raw.book??'',sourceUid:raw.uid,
     body,fields,fieldRecords:dossier.records,travelerNote:dossier.note?.text||'',travelerNoteLabel:dossier.note?.label||'',
-    impactText:fields['影响']||'',impactLine:dossier.records['影响']?.line??null,category:fields['植物分类']||fields['材料分类']||fields['生物分类']||'',
+    impactText:fields['影响']||'',impactLine:dossier.records['影响']?.line??null,
+    ...(resourceFallback ? { classification: rawCategory, category: normalizeMacroCategory(rawCategory, name, resourceFallback) } : { category: rawCategory }),
     grade:fields['品质与层级']||null,appearance:fields['外观特征']||fields['外形']||'',usage:fields['特性与用途']||'',
     sourceCreature:fields['来源生物']||'',summary:fields['景象']||fields['核心定义']||fields['外观特征']||'',imageUrls,imageUrl:imageUrls[0]||'',
     ...(compiled?{rule:compiled.patch,diagnostics:compiled.diagnostics}:{}),
@@ -12102,9 +12115,10 @@ function floraMaterialBuildRegionalResources({ catalogs = {}, site: rawSite = {}
       const scoreWeight = weight > 0 ? weight : 0;
       const u = floraMaterialRoll(`${seed}|${domain}|${site.regionId}|${site.subRegionId || ''}|${epochBucket ?? 0}|${id}`);
       const priority = scoreWeight > 0 ? -Math.log(Math.max(u, Number.EPSILON)) / scoreWeight : Infinity;
+      const classification = entry.classification ?? (floraMaterialField(entry, domain === 'plant' ? '植物分类' : '材料分类') || entry.category || '');
       rows.push({ domain: domain === 'plant' ? 'creature' : 'material', subkind: domain === 'plant' ? 'plant' : undefined,
-        entryId: id, displayName: name, name, entry,
-        category: entry.category || floraMaterialField(entry, '植物分类', '材料分类') || null,
+        entryId: id, displayName: name, name, entry, classification,
+        category: normalizeMacroCategory(classification, name, domain === 'plant' ? '奇异植物' : '超凡材料'),
         grade: (entry.grade ?? floraMaterialField(entry, '品质与层级')) || null,
         sourceCreature: source.name, source: source.entry ? { found: true, entryId: floraMaterialEntryId(source.entry, 'creature'), displayName: source.name } : source.name ? { found: false, displayName: source.name } : null,
         baseWeight: base, policyMultiplier, multiplier: impact.multiplier, tier: impact.tier, weight, priority,

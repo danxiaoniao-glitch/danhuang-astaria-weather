@@ -1,6 +1,6 @@
 'use strict';
 
-const { w3ReadEntity } = require('./loreScanner');
+const { w3ReadEntity, normalizeMacroCategory } = require('./loreScanner');
 
 // Static flora/material candidates. This module deliberately has no prompt injection,
 // worldbook IO, or turn coordination side effects. It only projects catalog rows into
@@ -389,9 +389,10 @@ function floraMaterialBuildRegionalResources({ catalogs = {}, site: rawSite = {}
       const scoreWeight = weight > 0 ? weight : 0;
       const u = floraMaterialRoll(`${seed}|${domain}|${site.regionId}|${site.subRegionId || ''}|${epochBucket ?? 0}|${id}`);
       const priority = scoreWeight > 0 ? -Math.log(Math.max(u, Number.EPSILON)) / scoreWeight : Infinity;
+      const classification = entry.classification ?? (floraMaterialField(entry, domain === 'plant' ? '植物分类' : '材料分类') || entry.category || '');
       rows.push({ domain: domain === 'plant' ? 'creature' : 'material', subkind: domain === 'plant' ? 'plant' : undefined,
-        entryId: id, displayName: name, name, entry,
-        category: entry.category || floraMaterialField(entry, '植物分类', '材料分类') || null,
+        entryId: id, displayName: name, name, entry, classification,
+        category: normalizeMacroCategory(classification, name, domain === 'plant' ? '奇异植物' : '超凡材料'),
         grade: (entry.grade ?? floraMaterialField(entry, '品质与层级')) || null,
         sourceCreature: source.name, source: source.entry ? { found: true, entryId: floraMaterialEntryId(source.entry, 'creature'), displayName: source.name } : source.name ? { found: false, displayName: source.name } : null,
         baseWeight: base, policyMultiplier, multiplier: impact.multiplier, tier: impact.tier, weight, priority,

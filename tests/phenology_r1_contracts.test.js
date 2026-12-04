@@ -22,6 +22,19 @@ test('pressure replays deterministically and accepts old or standard snapshots',
  assert.ok(Object.values(first).every(x=>x.value>=0&&x.value<=155));
 });
 
+test('legacy pressure readings derive blue moon tides from date unless explicit flags are present',()=>{
+ for (const [day, manaTide, manaEbb] of [[15,true,false],[16,true,false],[1,false,true],[30,false,true],[17,false,false]]) {
+  const actual = computeWorldWeather({seed:'r1-contract',worldTime:`488年6月${day}日 14:00`,worldLocation:'白港'});
+  const {celestial, ...environment} = actual.environment;
+  const legacy = {...actual, celestial: undefined, environment};
+  const legacyReading = pheno.replayPressure(legacy,pheno.readSite(legacy),[]).current;
+  assert.deepEqual([legacyReading.manaTide,legacyReading.manaEbb],[manaTide,manaEbb]);
+  const explicit = {...legacy,environment:{...environment,celestial:{blueMoon:{manaTide:false,manaEbb:false}}}};
+  const explicitReading = pheno.replayPressure(explicit,pheno.readSite(explicit),[]).current;
+  assert.deepEqual([explicitReading.manaTide,explicitReading.manaEbb],[false,false]);
+ }
+});
+
 test('release only follows a picked severe driver; receding and supercritical valve are bounded',()=>{
  const state={id:'heat',value:100,receding:0,highStreak:0};const out=pheno.advancePressure(state,0,0,{pickedSeverity:'severe',pickedDriver:'heat',pickedMin:82});
  assert.ok(Math.abs(out.state.value-55.796)<1e-9);assert.equal(out.state.justReleased,true);assert.equal(out.state.receding,8);assert.equal(out.state.released,true);
