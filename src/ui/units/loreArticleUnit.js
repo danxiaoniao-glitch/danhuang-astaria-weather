@@ -1,29 +1,61 @@
 const { esc } = require('../host/domUtils');
 const { cleanIllustrationUrl, renderCodexIllustrationHtml } = require('../host/overlayManager');
 const { readLoreDossier } = require('../../loreScanner');
+const { stripXsmRuleSectionsForProse } = require('../../xsmYamlCompiler');
 
 const LORE_ILLUSTRATION_KEYS = /^(?:图鉴配图|配图|插图|图片)$/;
 const LORE_JOURNAL_SKIP_KEYS = /^(?:图鉴配图|配图|插图|图片|气象图标|图标)$/;
-const LORE_META_KEYS = /^(?:天象分类|天象层级|气象层级|气象图标|图标|预报简介|地图简介|现象分类|现象性质|显现时机|现象烈度|关联趋势|适用大区|适用子区|影响大区|专属子区|精细子区|常见地带|显现地带|时令倾向|时令|季节|适用月份|触发时段|出现条件|安全度|触发倾向|源头|交融源头|源头与门槛|触发与门槛|灾厄门槛|门槛|稀有权重)$/;
+const LORE_RULE_SECTION_KEYS = /^(?:环境条件|触发条件|出现门限|生态偏好|抽选调度|环境修正|伴生修正|跨槽余波|体型档位|食性角色|社会习性|生态位阶|全局显现)$/;
+const LORE_META_KEYS = /^(?:天象分类|天象层级|气象层级|灾厄等级|环境推力|气象图标|图标|预报简介|地图简介|现象分类|现象性质|显现时机|现象烈度|关联趋势|适用大区|适用子区|影响大区|专属子区|精细子区|常见地带|显现地带|时令倾向|时令|季节|适用月份|触发时段|出现条件|安全度|触发倾向|源头|交融源头|源头与门槛|触发与门槛|灾厄门槛|门槛|稀有权重)$/;
 const LORE_HOOK_KEYS = /^(?:叙事钩子|旅途钩子|观测影响|余韵|交互提示)$/;
 const LORE_BODY_KEYS = /^(?:景象|跨槽改写|现象归卷|材料引路)$/;
 
 function loreIsKnownSystemKey(key) {
   if (!key) return true;
   return LORE_ILLUSTRATION_KEYS.test(key)
+    || LORE_RULE_SECTION_KEYS.test(key)
     || LORE_META_KEYS.test(key)
     || LORE_HOOK_KEYS.test(key)
     || LORE_BODY_KEYS.test(key);
 }
 
+function loreResolveBuiltinDomain(rawContent, entryOrOpts) {
+  const entry = entryOrOpts && typeof entryOrOpts === 'object' ? entryOrOpts : null;
+  if (entry && (entry._manifest || String(entry.domain || '').startsWith('custom_'))) return null;
+  if (typeof entryOrOpts === 'string' && entryOrOpts.startsWith('custom_')) return null;
+  if (typeof entryOrOpts === 'string' && ['weather', 'phenology', 'creature', 'phenomena'].includes(entryOrOpts)) {
+    return entryOrOpts === 'phenomena' ? 'phenology' : entryOrOpts;
+  }
+  if (entry) {
+    const dom = entry.domain === 'phenomena' ? 'phenology' : entry.domain;
+    if (dom === 'weather' || dom === 'phenology' || dom === 'creature') return dom;
+    if (String(entry.id || '').startsWith('phenology:') || entry.valence || entry.severityLabel) return 'phenology';
+    if (entry.classification || entry.lifeLevel || String(entry.codexId || '').startsWith('creature:')) return 'creature';
+    if (entry.tier) return 'weather';
+  }
+  const firstLine = (String(rawContent || '').split(/\r?\n/)[0] || '').trim();
+  if (/^.+天象[-－—][^：:]+[：:]\s*$/.test(firstLine)) return 'weather';
+  return 'weather';
+}
+
+function loreSanitizeBuiltinProse(rawContent, entryOrOpts) {
+  const str = String(rawContent || '');
+  const domain = loreResolveBuiltinDomain(str, entryOrOpts);
+  if (!domain) return str.replace(/<%#[\s\S]*?%>/g, '').trim();
+  if (typeof stripXsmRuleSectionsForProse === 'function') {
+    return stripXsmRuleSectionsForProse(str, domain).trim();
+  }
+  return str.replace(/<%#[\s\S]*?%>/g, '').trim();
+}
+
 function loreDetectDossier(rawContent, entryName, entryOrOpts) {
-  const raw = String(rawContent || '').replace(/<%#[\s\S]*?%>/g, '').trim();
+  const raw = loreSanitizeBuiltinProse(rawContent, entryOrOpts);
   const entry = entryOrOpts && typeof entryOrOpts === 'object' ? entryOrOpts : null;
   const firstLine = (raw.split(/\r?\n/)[0] || '').trim();
   const hasWeatherHeader = /^.+天象[-－—][^：:]+[：:]\s*$/.test(firstLine);
   const domainHint = entry
-    ? (entry.domain || (String(entry.id || '').startsWith('phenology:') ? 'phenology' : ((entry.tier || hasWeatherHeader) ? 'weather' : '')))
-    : (typeof entryOrOpts === 'string' ? entryOrOpts : (hasWeatherHeader ? 'weather' : ''));
+    ? ((entry.domain === 'phenomena' ? 'phenology' : entry.domain) || (String(entry.id || '').startsWith('phenology:') ? 'phenology' : ((entry.tier || hasWeatherHeader) ? 'weather' : '')))
+    : (typeof entryOrOpts === 'string' ? (entryOrOpts === 'phenomena' ? 'phenology' : entryOrOpts) : (hasWeatherHeader ? 'weather' : ''));
 
   let dossier = null;
   if (domainHint === 'weather' || domainHint === 'phenology') {
@@ -46,11 +78,14 @@ function loreDetectDossier(rawContent, entryName, entryOrOpts) {
   const cleanNoteText = cleanNoteLabel
     ? String((entry && entry.travelerNote) || dossier.travelerNote || '').trim()
     : '';
+  const cleanPublicBody = dossier.publicBody != null
+    ? loreSanitizeBuiltinProse(dossier.publicBody, entryOrOpts)
+    : raw;
   return {
     fields: dossier.fields || {},
     travelerNoteLabel: cleanNoteLabel,
     travelerNote: cleanNoteText,
-    publicBody: dossier.publicBody || raw
+    publicBody: cleanPublicBody
   };
 }
 
@@ -67,7 +102,12 @@ function loreParseSections(raw, entryName) {
 
     const kv = line.match(/^([^\s：:][^：:]{0,24})[：:]\s*(.*)$/);
     if (kv) {
-      cur = { key: kv[1].trim(), lines: kv[2] ? [kv[2]] : [] };
+      const k = kv[1].trim();
+      if (LORE_RULE_SECTION_KEYS.test(k)) {
+        cur = null;
+        return;
+      }
+      cur = { key: k, lines: kv[2] ? [kv[2]] : [] };
       sections.push(cur);
     } else if (cur) {
       cur.lines.push(line);
@@ -88,7 +128,7 @@ function loreResolveNoteLabel(sections, detectedLabel) {
 
 function loreDistillFallbackBrief(entry) {
   if (!entry) return '';
-  const content = String(entry.content || entry.body || '');
+  const content = loreSanitizeBuiltinProse(entry.content || entry.body || '', entry);
   const dossier = loreDetectDossier(content, entry.name, entry);
   const sceneText = String(dossier.fields['景象'] || '').trim().replace(/^["“]|["”]$/g, '');
   if (sceneText) return sceneText;
@@ -99,8 +139,10 @@ function loreDistillFallbackBrief(entry) {
     || ''
   ).trim().replace(/^["“]|["”]$/g, '');
   if (briefText) return briefText;
-  if (entry.summary && !String(entry.summary).endsWith('…')) return String(entry.summary).trim();
-  return (dossier.publicBody || content).trim() || String(entry.summary || `${entry.name}已显现。`);
+  const cleanSummary = entry.summary ? loreSanitizeBuiltinProse(String(entry.summary), entry) : '';
+  if (cleanSummary && !cleanSummary.endsWith('…')) return cleanSummary;
+  const pub = String(dossier.publicBody != null ? dossier.publicBody : content).trim();
+  return pub || cleanSummary || `${entry.name || '词条'}已显现。`;
 }
 
 function formatCreatureSections(entry, themeId, { mode = 'peek', canReveal = false, manual = {}, encounter = {}, peek = new Set(), browseAll = false } = {}) {
@@ -159,18 +201,17 @@ function formatCreatureSections(entry, themeId, { mode = 'peek', canReveal = fal
 
 function formatLoreSections(rawContent, entryName, fallbackSummary, themeId, entryOrOpts) {
   const theme = themeId || 'journal';
-  const raw = String(rawContent || '').replace(/<%#[\s\S]*?%>/g, '').trim();
+  const raw = loreSanitizeBuiltinProse(rawContent, entryOrOpts);
+  const cleanFallback = fallbackSummary ? loreSanitizeBuiltinProse(fallbackSummary, entryOrOpts) : '';
   const dossier = loreDetectDossier(raw, entryName, entryOrOpts);
-  if (!raw && !dossier.travelerNote) {
-    return `<div class="aw-lore-para">${esc(fallbackSummary || '暂无详细记述。')}</div>`;
+  const sections = loreParseSections(raw, entryName);
+  const hasRealContent = sections.length > 0 || Boolean(dossier.travelerNote);
+  if (!hasRealContent) {
+    return `<div class="aw-lore-para">${esc(cleanFallback || '暂无详细记述。')}</div>`;
   }
   if (theme === 'minimal') {
-    return `<div class="aw-lore-para">${esc(raw || dossier.travelerNote)}</div>`;
-  }
-
-  const sections = loreParseSections(raw, entryName);
-  if (!sections.length && !dossier.travelerNote) {
-    return `<div class="aw-lore-para">${esc(fallbackSummary || raw)}</div>`;
+    const minText = sections.map(s => (s.key ? `${s.key}：${s.lines.join('\n').trim()}` : s.lines.join('\n').trim())).filter(Boolean).join('\n') || dossier.travelerNote || cleanFallback || '暂无详细记述。';
+    return `<div class="aw-lore-para">${esc(minText)}</div>`;
   }
 
   const noteLabel = loreResolveNoteLabel(sections, dossier.travelerNoteLabel);
@@ -231,14 +272,19 @@ function formatLoreSections(rawContent, entryName, fallbackSummary, themeId, ent
 function formatLoreJournalHtml(entry, themeId, fallbackBriefFn) {
   if (!entry) return '';
   const theme = themeId || 'journal';
-  const briefOf = typeof fallbackBriefFn === 'function' ? fallbackBriefFn : loreDistillFallbackBrief;
-  const raw = String(entry.content || entry.body || '').replace(/<%#[\s\S]*?%>/g, '').trim();
+  const briefOf = typeof fallbackBriefFn === 'function'
+    ? e => loreSanitizeBuiltinProse(fallbackBriefFn(e), e)
+    : loreDistillFallbackBrief;
+  const raw = loreSanitizeBuiltinProse(entry.content || entry.body || '', entry);
   const dossier = loreDetectDossier(raw, entry.name, entry);
+  const sections = loreParseSections(raw, entry.name);
   if (theme === 'minimal') {
-    return `<div class="aw-mj-para">${esc(raw || briefOf(entry) || '暂无详细记述。')}</div>`;
+    const minText = (sections.length || dossier.travelerNote)
+      ? (sections.map(s => (s.key ? `${s.key}：${s.lines.join('\n').trim()}` : s.lines.join('\n').trim())).filter(Boolean).join('\n') || dossier.travelerNote)
+      : '';
+    return `<div class="aw-mj-para">${esc(minText || briefOf(entry) || '暂无详细记述。')}</div>`;
   }
 
-  const sections = loreParseSections(raw, entry.name);
   if (!sections.length && !dossier.travelerNote) {
     return `<div class="aw-mj-sec"><div class="aw-mj-lbl">◈ 景象</div><div style="white-space:pre-wrap">${esc(briefOf(entry) || '暂无详细记述。')}</div></div>`;
   }
@@ -479,7 +525,8 @@ function renderCustomDomainArticleHtml(manifest, entry, opts) {
 }
 
 function extractLoreFragmentList(rawContent, entryName, fallbackSummary, entryOrOpts) {
-  const raw = String(rawContent || '').replace(/<%#[\s\S]*?%>/g, '').trim();
+  const raw = loreSanitizeBuiltinProse(rawContent, entryOrOpts);
+  const cleanFallback = fallbackSummary ? loreSanitizeBuiltinProse(fallbackSummary, entryOrOpts) : '';
   const dossier = loreDetectDossier(raw, entryName, entryOrOpts);
   const sections = loreParseSections(raw, entryName);
   const noteLabel = loreResolveNoteLabel(sections, dossier.travelerNoteLabel);
@@ -559,13 +606,13 @@ function extractLoreFragmentList(rawContent, entryName, fallbackSummary, entryOr
     });
   });
 
-  if (!list.some(it => it.key === 'summary') && fallbackSummary && !raw.includes(fallbackSummary)) {
+  if (!list.some(it => it.key === 'summary') && cleanFallback && !raw.includes(cleanFallback)) {
     list.unshift({
       key: 'summary',
       label: '预报简介',
       style: 'aw-lore-sec',
       icon: '◈',
-      text: String(fallbackSummary).trim()
+      text: String(cleanFallback).trim()
     });
   }
 
@@ -580,12 +627,13 @@ function extractLoreFragmentList(rawContent, entryName, fallbackSummary, entryOr
   }
 
   if (list.length === 0) {
+    const cleanBody = sections.map(s => s.lines.join('\n').trim()).filter(Boolean).join('\n');
     list.push({
       key: 'scene',
       label: '景象',
       style: 'aw-lore-sec',
       icon: '◈',
-      text: String(fallbackSummary || raw || '暂无详细记述。').trim()
+      text: String(cleanFallback || cleanBody || '暂无详细记述。').trim()
     });
   }
 

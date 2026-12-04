@@ -1,5 +1,6 @@
 const { weatherLegacyPresets } = require('./weatherLegacyPresets');
 const { readAstariaRuleBlock, normalizeWeatherRule, mergeAstariaRules, parseWeatherEffectFields, normalizeWeatherEffects } = require('./weatherRuleEngine');
+const { compileXsmNaturalYaml, mergeThreeLayerRules, splitEntrySections, validateXsmIR } = require('./xsmYamlCompiler');
 // Dynamic Worldbook Scanner for Astaria Weather & Celestial DLC
 // Scans enabled [DLC][天气][...] & [DLC][灾厄][...] entries from active SillyTavern worldbooks.
 // Supports both existing 106-entry lorebook formats AND optional future metadata tags:
@@ -110,9 +111,13 @@ function stripWorkshopMeta(raw) {
 
 // Dossier notes are editorial fields, not scene/trigger text. Keep the source on the record for
 // codex rendering; this projection is shared by scanners and consumers that need public prose.
-const DOSSIER_SYSTEM_FIELDS = new Set(('现象分类 现象性质 显现时机 现象烈度 关联趋势 适用大区 适用子区 常见地带 显现地带 时令倾向 时令 季节 景象 叙事钩子 旅途钩子 出现条件 安全度 安全 跨槽改写 稀有权重 现象归卷 材料引路 天象分类 天象层级 气象层级 灾厄等级 环境推力 预报简介 地图简介 影响大区 专属子区 精细子区 适用月份 触发倾向 触发时段 气象图标 图标 图鉴配图 配图 插图 图片 源头 交融源头 源头与门槛').split(' '));
-function readLoreDossier(body, domain, name) {
-  const lines = stripWorkshopMeta(body).split(/\r?\n/);
+const DOSSIER_SYSTEM_FIELDS = new Set(('现象分类 现象性质 显现时机 现象烈度 关联趋势 适用大区 适用子区 常见地带 显现地带 时令倾向 时令 季节 景象 叙事钩子 旅途钩子 出现条件 安全度 安全 跨槽改写 稀有权重 现象归卷 材料引路 天象分类 天象层级 气象层级 灾厄等级 环境推力 预报简介 地图简介 影响大区 专属子区 精细子区 适用月份 触发倾向 触发时段 气象图标 图标 图鉴配图 配图 插图 图片 源头 交融源头 源头与门槛 环境条件 触发条件 出现门限 生态偏好 抽选调度 环境修正 伴生修正 跨槽余波 体型档位 食性角色 社会习性 生态位阶 全局显现').split(' '));
+const loreAuthorSources=new WeakMap();
+function rememberLoreAuthorSource(entry,raw){loreAuthorSources.set(entry,raw);return entry;}
+function getLoreAuthorSource(entry){return loreAuthorSources.get(entry);}
+function readLoreDossier(body, domain, name, naturalSplit) {
+  const split=naturalSplit||splitEntrySections(body,domain);
+  const lines = stripWorkshopMeta(split.narrativeBody).split(/\r?\n/);
   const fields = Object.create(null);
   let first = true, afterCategory = false, key, indent, noteLabel = '', note = false;
   const noteLines = [], publicLines = [];
@@ -124,7 +129,10 @@ function readLoreDossier(body, domain, name) {
       if (first && !m[3].trim() && (key === name || (domain === 'weather' && /^.+天象[-－]/.test(key)))) {
         key = undefined; afterCategory = domain === 'weather'; publicLines.push(line); continue;
       }
-      note = !DOSSIER_SYSTEM_FIELDS.has(key) && (domain === 'phenology' ? first : afterCategory);
+      const fieldIndent=split.sections[0]?.indent??0;
+      note = !DOSSIER_SYSTEM_FIELDS.has(key) && (split.hasNatural
+        ? !noteLabel&&m[1].length===fieldIndent
+        : domain === 'phenology' ? first : afterCategory);
       first = false; afterCategory = domain === 'weather' && key === '天象分类';
       if (note) { noteLabel = key; noteLines.push(m[3]); }
       else fields[key] = m[3].trim();
@@ -473,7 +481,6 @@ function parseLoreEntries(rawEntries, opts) {
     if (!raw || loreGeoMetadataOnly(raw)) continue;
     const title = String(raw.comment || raw.name || '').trim();
     const disabled = raw.disable === true || raw.enabled === false;
-    const body = stripWorkshopMeta(raw.content || '');
     const m = /\[DLC\]\[(天气|灾厄|气象)\]\[([^\]]+)\]/.exec(title);
     if (!m) continue;
 
@@ -481,12 +488,14 @@ function parseLoreEntries(rawEntries, opts) {
     const name = m[2].trim();
     if (META_SKIP_NAMES.has(name.replace(/\s+v?\d+\.\d+\.\d+$/i, '').trim())) continue;
 
-    const { publicBody:content, travelerNote, travelerNoteLabel, fields }=readLoreDossier(body,'weather',name);
+    const natural=compileXsmNaturalYaml(raw.content,'weather',getEffectiveGeo());
+    const hasNatural=natural.split.hasNatural, body=stripWorkshopMeta(natural.split.narrativeBody);
+    const { publicBody:content, travelerNote, travelerNoteLabel, fields }=readLoreDossier(body,'weather',name,natural.split);
     const explicitTier=extractField(content,['天象层级','气象层级']);
     const cardEffects=parseWeatherEffectFields(fields);
-    const explicit=normalizeWeatherRule(readAstariaRuleBlock(raw.content,'rules'));
+    const legacy=normalizeWeatherRule(readAstariaRuleBlock(raw.content,'rules'));
     const preset=weatherLegacyPresets[name];
-    const tier=explicit.tier || preset?.tier || inferTier(name,categoryTag,'',explicitTier);
+    const tier=natural.patch.tier || legacy.tier || preset?.tier || inferTier(name,categoryTag,'',explicitTier);
     if (tier === 'skip') continue;
 
     const explicitSummary = extractField(content, ['预报简介', '地图简介']);
@@ -510,18 +519,23 @@ function parseLoreEntries(rawEntries, opts) {
     const explicitIcon = extractField(content, ['气象图标', '图标']);
     const iconKey = inferIconKey(name, tier, explicitIcon);
     const weatherCondition = inferWeatherCondition(name, content);
-    const imageUrls = extractImageUrls(raw.content);
+    const imageUrls = extractImageUrls(hasNatural?body:raw.content);
     const imageUrl = imageUrls[0] || '';
 
     const defaults=tier==='disaster'?{effects:{disasterTier:'L2'}}:{};
-    const rule=mergeAstariaRules({schemaVersion:1,tier,icon:iconKey,geo:{regionIds,subRegionIds},time:{months,periods},sky:{weatherCondition}},
-      defaults,preset,Object.keys(cardEffects).length?{effects:cardEffects}:null,explicit);
-    if(rule.effects)rule.effects=normalizeWeatherEffects(rule.effects);
-    const authoredGeo=explicit.geo;
+    const inferred={schemaVersion:1,tier,icon:iconKey,geo:{regionIds,subRegionIds},time:{months,periods},sky:{weatherCondition}};
+    const grounded=hasNatural?validateXsmIR({...natural.ir,tier}):natural;
+    const paths=hasNatural?Object.entries(grounded.patch).flatMap(([group,values])=>['geo','time'].includes(group)?Object.keys(values||{}).map(k=>`${group}.${k}`):[]):[];
+    const legacyPaths=[['geo','allowedRegions','regionIds'],['time','allowedPeriods','periods']].filter(([g,a,c])=>Object.hasOwn(legacy[g]||{},a)&&!Object.hasOwn(legacy[g]||{},c)).map(([g,a])=>`${g}.${a}`);
+    const authored=hasNatural?mergeThreeLayerRules({},normalizeWeatherRule(legacy,{naturalPaths:legacyPaths}),grounded):null;
+    const rule=hasNatural?normalizeWeatherRule(mergeAstariaRules(inferred,defaults,preset,Object.keys(cardEffects).length?{effects:cardEffects}:null,authored.rule),{naturalPaths:paths}):
+      mergeAstariaRules(inferred,defaults,preset,Object.keys(cardEffects).length?{effects:cardEffects}:null,legacy);
+    if(rule.effects&&!hasNatural)rule.effects=normalizeWeatherEffects(rule.effects);
+    const authoredGeo=hasNatural?authored.rule.geo:legacy.geo;
     const {incl,excl}=splitAreaClauses(areaText), {excludedMacro,excludedSub}=resolveExcludedSets(excl);
     const hasScope=Boolean(rule.geo.regionIds?.some(id=>getEffectiveGeo().legacyGeoRedirects[id])||effGeoHasOverlay()||authoredGeo||rule.geo.subRegionIds?.length||explicitSubRegions||explicitRegions||excl.length);
     const scopedSubs=rule.geo.subRegionIds??effGeoLegacySubIds(incl.join(' '));
-    const scopeRegions=rule.geo.regionIds??[];
+    const scopeRegions=hasNatural?[...new Set([...(rule.geo.regionIds??[]),...(rule.geo.wholeRegionIds??[])])]:rule.geo.regionIds??[];
     const legacyParents=effGeoScopeParents(effGeoResolveScope({regionIds:scopeRegions.filter(id=>getEffectiveGeo().legacyGeoRedirects[id])}));
     const explicitlyBroad=scopeRegions.filter(id=>{
       const r=REGIONS.find(row=>row.id===id);
@@ -535,19 +549,19 @@ function parseLoreEntries(rawEntries, opts) {
       (explicitRegions&&!rule.geo.regionIds?.length&&!scopedSubs.length&&!excl.length&&!effGeoLegacyIds(explicitRegions).length))){
       geoScope.restricted=true;geoScope.wholeRegionIds=[];geoScope.unresolved.push(explicitSubRegions);
     }
+    if(hasNatural&&geoScope){
+      if(grounded.geoDenied)Object.assign(geoScope,{restricted:true,wholeRegionIds:[],subRegionIds:[]});
+      if(paths.some(p=>['geo.regionIds','geo.subRegionIds','geo.wholeRegionIds'].includes(p)))rule.geo.allowedRegions=geoScope.restricted?effGeoScopeParents(geoScope):null;
+    }
     const rec = {
       ...(geoScope?{geoScope}:{}),
+      ...(hasNatural?{diagnostics:authored.diagnostics}:{}),
       name,
       title,
       categoryTag,
       tier,
       disabled,
       summary,
-      regionIds,
-      subRegionIds,
-      months,
-      periods,
-      iconKey,
       explicitIcon,
       imageUrls,
       imageUrl,
@@ -561,7 +575,7 @@ function parseLoreEntries(rawEntries, opts) {
     if (!byName[name] || (byName[name].disabled && !rec.disabled)) {
       byName[name] = rec;
     }
-    items.push(rec);
+    items.push(rememberLoreAuthorSource(rec,raw));
   }
 
   const enabled = Object.values(byName).filter(x => !x.disabled);
@@ -737,6 +751,7 @@ module.exports = {
   MANA_NAMES,
   DEFAULT_WEATHER_BRACKET,
   extractField, parseMonths, parseRegionIds, parseSubRegionIds, loreMostSpecificSubs, parseBracketPair,
+  rememberLoreAuthorSource,getLoreAuthorSource,
   stripWorkshopMeta, readLoreDossier,
   parseLoreEntries,
   scanActiveWorldbooks,

@@ -6,6 +6,17 @@ const {
   STUDIO_CODEX_THEMES,
   studioClampNum,
   parseStudioYamlFields,
+  studioInspectEntry,
+  studioResetAuthoringState,
+  studioMarkDirtyPath,
+  studioPruneUndefinedRuleLeaves,
+  studioComposeContentWithSourceRules,
+  studioRenderFormatBarHtml,
+  studioBindFormatBarEvents,
+  studioRenderRawAndDiagnosticsHtml,
+  studioMountDiagnosticsDom,
+  studioFocusRawLine,
+  studioBindRawEditorAndDiagnostics,
   renderStudioExportedJsonBlock,
   renderStudioWorldbookSection,
   bindStudioWorldbookEvents,
@@ -14,11 +25,15 @@ const {
   resolveStudioSubRegionOptions,
   normalizeStudioSubRegionIds,
   resolveSubRegionNamesList,
-  parseSubRegionTextToIds
+  parseSubRegionTextToIds,
+  xsmYamlMerge,
+  xsmYamlGet,
+  xsmYamlSet,
+  xsmYamlEqual
 } = require('./studioShared');
 const { renderWeatherIcon } = require('../../icons');
 const { REGIONS } = require('../../regions');
-const { readLoreDossier } = require('../../loreScanner');
+const { readLoreDossier, parseMonths } = require('../../loreScanner');
 const { buildLoreEntryContent, buildTavernWorldbookEntry, savePhenomenonToWorldbook } = require('../../devEditor');
 
 const WEATHER_STUDIO_MICROTAGS = [
@@ -37,24 +52,87 @@ const WEATHER_STUDIO_CEL_GATES = [
   ['silverMoon.bowAndWingsWindow', '银月弓翼'],
   ['ringVisible', '星环可见'],
   ['skyClockWindow', '星钟归中'],
-  ['cometVisible', '天帷大彗'],
-  ['meteorPeak', '流星雨极盛'],
-  ['doubleStarAlign', '双星之摆']
+  ['cometPeak', '天帷大彗最盛'],
+  ['cometDaylight', '大彗白昼可见'],
+  ['meteorPeak', '流星雨极盛']
 ];
 
 const WEATHER_STUDIO_ICON_OPTS = [
   ['auto', '自动推演'],
-  ['sun', '晴朗'],
+  ['sun', '晴日'],
+  ['moon', '晴夜'],
+  ['partly', '间晴'],
+  ['cloudy', '阴云'],
   ['celestial', '星穹'],
   ['rain', '降雨'],
   ['thunder', '雷暴'],
   ['snow', '冰雪'],
   ['wind', '风系'],
   ['fog', '雾岚'],
+  ['sand_heat', '沙暴'],
   ['magic', '魔力'],
   ['grace', '神恩'],
+  ['sovereign', '尊位'],
   ['disaster', '灾厄']
 ];
+
+const WEATHER_PERIOD_LABELS = {
+  morning: '清晨',
+  noon: '正午',
+  dusk: '黄昏',
+  night: '夜晚'
+};
+
+const WEATHER_COND_TO_PREMISE = {
+  any: '任意',
+  clear: '晴朗',
+  rain_light: '小雨',
+  rain: '下雨',
+  storm: '暴雨',
+  mist: '起雾',
+  wind: '大风',
+  cloudy: '多云',
+  partly: '间晴',
+  snow: '降雪',
+  snow_or_cold: '降雪',
+  clear_cold: '极寒晴夜'
+};
+
+const WEATHER_PREMISE_TO_COND = {
+  '任意': 'any',
+  '晴朗': 'clear',
+  '小雨': 'rain_light',
+  '下雨': 'rain',
+  '暴雨': 'storm',
+  '起雾': 'mist',
+  '大风': 'wind',
+  '多云': 'cloudy',
+  '间晴': 'partly',
+  '降雪': 'snow_or_cold',
+  '极寒晴夜': 'clear_cold'
+};
+
+function weatherFormatPeriodsPhrase(periodId, periodsArr) {
+  const list = Array.isArray(periodsArr) && periodsArr.length
+    ? periodsArr
+    : (periodId && periodId !== 'all' ? String(periodId).split(',').map(s => s.trim()).filter(Boolean) : []);
+  if (!list.length || list.length >= 4) return '昼夜皆可';
+  if (list.length === 1) {
+    const p = list[0];
+    if (p === 'morning') return '清晨';
+    if (p === 'noon') return '正午白昼';
+    if (p === 'dusk') return '黄昏日落';
+    if (p === 'night') return '夜晚深夜';
+  }
+  return list.map(p => WEATHER_PERIOD_LABELS[p] || p).join('、');
+}
+
+function weatherParsePeriodIdToArray(periodId) {
+  const s = String(periodId || 'all').trim();
+  if (!s || s === 'all') return null;
+  const parts = s.split(',').map(x => x.trim()).filter(x => ['morning', 'noon', 'dusk', 'night'].includes(x));
+  return parts.length ? parts : null;
+}
 
 function createWeatherStudioPlugin(deps) {
   const {
@@ -91,51 +169,45 @@ function createWeatherStudioPlugin(deps) {
     return f._ruleUi;
   }
 
-  function syncWeatherFormRule(f) {
+  function takeWeatherFormSnapshot(f) {
     const r = ensureWeatherRuleUi(f);
-    const rule = {};
-    const axes = {};
-    if (r.tempMin > 0 || r.tempMax < 100) axes.temp = [r.tempMin, r.tempMax];
-    if (r.moistMin > 0 || r.moistMax < 100) axes.moist = [r.moistMin, r.moistMax];
-    if (r.magicMin > 0 || r.magicMax < 100) axes.magic = [r.magicMin, r.magicMax];
-    if (r.celsiusEnabled) axes.celsius = [r.celsiusMin, r.celsiusMax];
-    if (Object.keys(axes).length) rule.axes = axes;
-
-    const geo = {};
     const opts = typeof getOpts === 'function' ? getOpts() : null;
-    const subIds = normalizeStudioSubRegionIds(f.subRegionIds || [], opts);
-    if (subIds.length === 0 && r.baseGeo && typeof r.baseGeo === 'object') {
-      delete r.baseGeo.subRegionIds;
-      if (!Object.keys(r.baseGeo).length) r.baseGeo = null;
-    }
-    if (!f.allRegions && Array.isArray(f.regionIds) && f.regionIds.length) {
-      geo.regionIds = f.regionIds.slice();
-    } else if (!f.allRegions && r.baseGeo && Array.isArray(r.baseGeo.regionIds) && r.baseGeo.regionIds.length) {
-      geo.regionIds = r.baseGeo.regionIds.slice();
-    }
-    if (subIds.length > 0) {
-      geo.subRegionIds = subIds;
-    }
-    if (Array.isArray(r.microTags) && r.microTags.length) {
-      geo.requiredMicroTags = r.microTags.slice();
-    }
-    if (Object.keys(geo).length) {
-      rule.geo = geo;
-    }
-
-    const celestial = {};
-    if (Array.isArray(r.celGates) && r.celGates.length) celestial.allOfGates = r.celGates.slice();
-    if (r.forbidEternalNight) celestial.forbidEternalNight = true;
-    if (r.forbidWhiteNight) celestial.forbidWhiteNight = true;
-    if (Object.keys(celestial).length) rule.celestial = celestial;
-
-    if (r.requireJustCleared) {
-      rule.sky = { requireJustCleared: true };
-    }
-
-    f.rule = Object.keys(rule).length ? rule : null;
-    f.content = buildWeatherStudioContent(f);
-    return f.rule;
+    return {
+      name: String(f.name || ''),
+      tier: String(f.tier || 'region'),
+      icon: String(f.icon || 'auto'),
+      allRegions: Boolean(f.allRegions),
+      regionIds: Array.isArray(f.regionIds) ? f.regionIds.slice() : [],
+      subRegionIds: normalizeStudioSubRegionIds(f.subRegionIds || [], opts),
+      monthsText: String(f.monthsText || '全年皆可'),
+      periodId: String(f.periodId || 'all'),
+      weatherPremise: String(f.weatherPremise || '任意'),
+      summary: String(f.summary || ''),
+      source: String(f.source || ''),
+      imageUrl: String(f.imageUrl || ''),
+      quote: String(f.quote || ''),
+      scene: String(f.scene || ''),
+      hook: String(f.hook || ''),
+      weatherCategoryField: String(f.weatherCategoryField || ''),
+      travelerNoteLabel: String(f.travelerNoteLabel || ''),
+      hookLabel: String(f.hookLabel || ''),
+      ruleUi: {
+        tempMin: Number(r.tempMin) || 0,
+        tempMax: Number(r.tempMax ?? 100),
+        moistMin: Number(r.moistMin) || 0,
+        moistMax: Number(r.moistMax ?? 100),
+        magicMin: Number(r.magicMin) || 0,
+        magicMax: Number(r.magicMax ?? 100),
+        celsiusEnabled: Boolean(r.celsiusEnabled),
+        celsiusMin: Number(r.celsiusMin ?? -10),
+        celsiusMax: Number(r.celsiusMax ?? 35),
+        microTags: Array.isArray(r.microTags) ? r.microTags.slice() : [],
+        celGates: Array.isArray(r.celGates) ? r.celGates.slice() : [],
+        forbidEternalNight: Boolean(r.forbidEternalNight),
+        forbidWhiteNight: Boolean(r.forbidWhiteNight),
+        requireJustCleared: Boolean(r.requireJustCleared)
+      }
+    };
   }
 
   function buildWeatherStudioContent(form) {
@@ -145,11 +217,7 @@ function createWeatherStudioPlugin(deps) {
     const meta = (tierMeta && (tierMeta[f.tier] || tierMeta.region)) || {
       prefix: '自然天象', label: '大区奇观', cat: '天气', tierName: '大区', quote: '旅人手记', area: '常见地带', season: '时令倾向'
     };
-    const periodLabel = f.periodId === 'morning'
-      ? '清晨'
-      : (f.periodId === 'noon'
-        ? '正午白昼'
-        : (f.periodId === 'dusk' ? '黄昏日落' : (f.periodId === 'night' ? '夜晚深夜' : '昼夜皆可')));
+    const periodLabel = weatherFormatPeriodsPhrase(f.periodId, f.periods);
     const condParts = [
       String(f.monthsText || '全年皆可').trim(),
       periodLabel !== '昼夜皆可' ? periodLabel : '',
@@ -190,7 +258,189 @@ function createWeatherStudioPlugin(deps) {
     return lines.join('\n');
   }
 
-  function hydrateWeatherRuleUi(f, rule, entry) {
+  function syncWeatherFormRule(f) {
+    const r = ensureWeatherRuleUi(f);
+    const opts = typeof getOpts === 'function' ? getOpts() : null;
+    const { DEV_TIER_META: tierMeta } = getAuthoringMeta();
+    const meta = (tierMeta && (tierMeta[f.tier] || tierMeta.region)) || { cat: '天气' };
+    if (f.name && (!f.comment || !f.sourceEntry)) {
+      f.comment = `[DLC][${meta.cat || '天气'}][${String(f.name).trim()}]`;
+    }
+    f.periods = weatherParsePeriodIdToArray(f.periodId);
+
+    if (typeof f._rawOverrideContent === 'string') {
+      f.content = f._rawOverrideContent;
+      f.sourceContent = f._rawOverrideContent;
+      const reInspected = studioInspectEntry('weather', { name: f.name, comment: f.comment, content: f._rawOverrideContent }, opts);
+      f.rule = reInspected && Object.keys(reInspected.explicitRule || {}).length ? xsmYamlMerge(reInspected.explicitRule) : null;
+      return f.rule;
+    }
+
+    const subIds = normalizeStudioSubRegionIds(f.subRegionIds || [], opts);
+    if (subIds.length === 0 && r.baseGeo && typeof r.baseGeo === 'object') {
+      delete r.baseGeo.subRegionIds;
+      if (!Object.keys(r.baseGeo).length) r.baseGeo = null;
+    }
+
+    const snap = f._hydratedSnapshot;
+    if (snap && typeof f.sourceContent === 'string') {
+      const ru = snap.ruleUi;
+      const sources = f._sources || {};
+      const isStructSource = f._sourceFormat === 'yaml' || f._sourceFormat === 'ejs' || f._sourceFormat === 'mixed';
+      const wantsStruct = isStructSource || (f.ruleFormat && f.ruleFormat !== 'preserve');
+
+      if (r.tempMin !== ru.tempMin || r.tempMax !== ru.tempMax) studioMarkDirtyPath(f, 'axes.temp');
+      if (r.moistMin !== ru.moistMin || r.moistMax !== ru.moistMax) studioMarkDirtyPath(f, 'axes.moist');
+      if (r.magicMin !== ru.magicMin || r.magicMax !== ru.magicMax) studioMarkDirtyPath(f, 'axes.magic');
+      if (r.celsiusEnabled !== ru.celsiusEnabled || (r.celsiusEnabled && (r.celsiusMin !== ru.celsiusMin || r.celsiusMax !== ru.celsiusMax))) {
+        studioMarkDirtyPath(f, 'axes.celsius');
+      }
+      if (!xsmYamlEqual(r.microTags || [], ru.microTags || [])) studioMarkDirtyPath(f, 'geo.requiredMicroTags');
+      if (!xsmYamlEqual(r.celGates || [], ru.celGates || [])) studioMarkDirtyPath(f, 'celestial.allOfGates');
+      if (Boolean(r.forbidEternalNight) !== ru.forbidEternalNight) studioMarkDirtyPath(f, 'celestial.forbidEternalNight');
+      if (Boolean(r.forbidWhiteNight) !== ru.forbidWhiteNight) studioMarkDirtyPath(f, 'celestial.forbidWhiteNight');
+      if (Boolean(r.requireJustCleared) !== ru.requireJustCleared) studioMarkDirtyPath(f, 'sky.requireJustCleared');
+
+      if (!xsmYamlEqual(subIds, snap.subRegionIds)) {
+        studioMarkDirtyPath(f, 'geo.subRegionIds');
+        if (f._sourceFormat === 'plain') studioMarkDirtyPath(f, 'fields.适用子区');
+      }
+      if (Boolean(f.allRegions) !== snap.allRegions || !xsmYamlEqual(f.regionIds || [], snap.regionIds)) {
+        if (sources['geo.regionIds'] || sources['geo.allowedRegions'] || wantsStruct || subIds.length > 0) {
+          studioMarkDirtyPath(f, 'geo.regionIds');
+        }
+        if (f._sourceFormat === 'plain') studioMarkDirtyPath(f, 'fields.常见地带');
+      }
+      if (String(f.monthsText || '') !== snap.monthsText) {
+        if (sources['time.months'] || wantsStruct) studioMarkDirtyPath(f, 'time.months');
+        if (f._sourceFormat === 'plain') studioMarkDirtyPath(f, 'fields.时令倾向');
+      }
+      if (String(f.periodId || 'all') !== snap.periodId) {
+        if (sources['time.periods'] || sources['time.allowedPeriods'] || wantsStruct) studioMarkDirtyPath(f, 'time.periods');
+        if (f._sourceFormat === 'plain') studioMarkDirtyPath(f, 'fields.触发时段');
+      }
+      if (String(f.weatherPremise || '任意') !== snap.weatherPremise) {
+        if (sources['sky.weatherCondition'] || sources['sky.allowedBaseKinds'] || wantsStruct) {
+          studioMarkDirtyPath(f, 'sky.weatherCondition');
+          if (sources['sky.allowedBaseKinds']) studioMarkDirtyPath(f, 'sky.allowedBaseKinds');
+        }
+        if (f._sourceFormat === 'plain') studioMarkDirtyPath(f, 'fields.天色前提');
+      }
+      if (String(f.tier || '') !== snap.tier) {
+        if (sources.tier || wantsStruct) studioMarkDirtyPath(f, 'tier');
+        if (f._sourceFormat === 'plain') studioMarkDirtyPath(f, 'fields.天象层级');
+      }
+      if (String(f.icon || 'auto') !== snap.icon) {
+        if (sources.icon || wantsStruct) studioMarkDirtyPath(f, 'icon');
+        if (f._sourceFormat === 'plain') studioMarkDirtyPath(f, 'fields.气象图标');
+      }
+
+      if (String(f.name || '') !== snap.name) studioMarkDirtyPath(f, 'fields.名称');
+      if (String(f.summary || '') !== snap.summary) studioMarkDirtyPath(f, 'fields.预报简介');
+      if (String(f.source || '') !== snap.source) studioMarkDirtyPath(f, 'fields.源头');
+      if (String(f.imageUrl || '') !== snap.imageUrl) studioMarkDirtyPath(f, 'fields.图鉴配图');
+      if (String(f.quote || '') !== snap.quote) studioMarkDirtyPath(f, 'fields.旅人手记');
+      if (String(f.scene || '') !== snap.scene) studioMarkDirtyPath(f, 'fields.景象');
+      if (String(f.hook || '') !== snap.hook) studioMarkDirtyPath(f, 'fields.旅途钩子');
+
+      const merged = xsmYamlMerge(f._baselineExplicitRule || {});
+      const dirtyRules = (f.dirtyPaths || []).filter(p => !p.startsWith('fields.'));
+      const candidatePatch = {
+        tier: f.tier,
+        icon: f.icon && f.icon !== 'auto' ? f.icon : undefined,
+        axes: {
+          temp: (r.tempMin > 0 || r.tempMax < 100 || sources['axes.temp']) ? [r.tempMin, r.tempMax] : undefined,
+          moist: (r.moistMin > 0 || r.moistMax < 100 || sources['axes.moist']) ? [r.moistMin, r.moistMax] : undefined,
+          magic: (r.magicMin > 0 || r.magicMax < 100 || sources['axes.magic']) ? [r.magicMin, r.magicMax] : undefined,
+          celsius: r.celsiusEnabled ? [r.celsiusMin, r.celsiusMax] : undefined
+        },
+        geo: {
+          regionIds: (!f.allRegions && Array.isArray(f.regionIds) && f.regionIds.length)
+            ? f.regionIds.slice()
+            : (sources['geo.regionIds'] ? null : undefined),
+          subRegionIds: subIds.length > 0 ? subIds : undefined,
+          requiredMicroTags: (Array.isArray(r.microTags) && r.microTags.length) ? r.microTags.slice() : undefined
+        },
+        time: {
+          months: parseMonths(f.monthsText),
+          periods: f.periods
+        },
+        sky: {
+          weatherCondition: WEATHER_PREMISE_TO_COND[f.weatherPremise] || 'any',
+          allowedBaseKinds: (() => {
+            const cond = WEATHER_PREMISE_TO_COND[f.weatherPremise] || 'any';
+            if (cond === 'clear_cold' || cond === 'snow_or_cold') return null;
+            if (cond === 'any') return null;
+            return [cond];
+          })(),
+          requireJustCleared: r.requireJustCleared ? true : (sources['sky.requireJustCleared'] ? false : undefined)
+        },
+        celestial: {
+          allOfGates: (Array.isArray(r.celGates) && r.celGates.length) ? r.celGates.slice() : undefined,
+          forbidEternalNight: r.forbidEternalNight ? true : (sources['celestial.forbidEternalNight'] ? false : undefined),
+          forbidWhiteNight: r.forbidWhiteNight ? true : (sources['celestial.forbidWhiteNight'] ? false : undefined)
+        }
+      };
+
+      for (const p of dirtyRules) {
+        const keys = p.split('.');
+        const val = xsmYamlGet(candidatePatch, keys);
+        xsmYamlSet(merged, keys, val);
+      }
+
+      const displayRule = xsmYamlMerge(merged);
+      studioPruneUndefinedRuleLeaves(displayRule);
+      if (!displayRule.geo && r.baseGeo && Object.keys(r.baseGeo).length && !dirtyRules.includes('geo.subRegionIds')) {
+        displayRule.geo = xsmYamlMerge(r.baseGeo);
+      }
+      f.rule = Object.keys(displayRule).length ? displayRule : (dirtyRules.length ? merged : null);
+
+      const hasNarrativeDirty = (f.dirtyPaths || []).some(p => p.startsWith('fields.'));
+      f.content = studioComposeContentWithSourceRules('weather', f.sourceContent, buildWeatherStudioContent(f), hasNarrativeDirty);
+      return f.rule;
+    }
+
+    // Fresh draft (no sourceContent loaded)
+    const rule = {};
+    const axes = {};
+    if (r.tempMin > 0 || r.tempMax < 100) axes.temp = [r.tempMin, r.tempMax];
+    if (r.moistMin > 0 || r.moistMax < 100) axes.moist = [r.moistMin, r.moistMax];
+    if (r.magicMin > 0 || r.magicMax < 100) axes.magic = [r.magicMin, r.magicMax];
+    if (r.celsiusEnabled) axes.celsius = [r.celsiusMin, r.celsiusMax];
+    if (Object.keys(axes).length) rule.axes = axes;
+
+    const geo = {};
+    if (!f.allRegions && Array.isArray(f.regionIds) && f.regionIds.length) {
+      geo.regionIds = f.regionIds.slice();
+    } else if (!f.allRegions && r.baseGeo && Array.isArray(r.baseGeo.regionIds) && r.baseGeo.regionIds.length) {
+      geo.regionIds = r.baseGeo.regionIds.slice();
+    }
+    if (subIds.length > 0) {
+      geo.subRegionIds = subIds;
+    }
+    if (Array.isArray(r.microTags) && r.microTags.length) {
+      geo.requiredMicroTags = r.microTags.slice();
+    }
+    if (Object.keys(geo).length) {
+      rule.geo = geo;
+    }
+
+    const celestial = {};
+    if (Array.isArray(r.celGates) && r.celGates.length) celestial.allOfGates = r.celGates.slice();
+    if (r.forbidEternalNight) celestial.forbidEternalNight = true;
+    if (r.forbidWhiteNight) celestial.forbidWhiteNight = true;
+    if (Object.keys(celestial).length) rule.celestial = celestial;
+
+    if (r.requireJustCleared) {
+      rule.sky = { requireJustCleared: true };
+    }
+
+    f.rule = Object.keys(rule).length ? rule : null;
+    f.content = buildWeatherStudioContent(f);
+    return f.rule;
+  }
+
+  function hydrateWeatherRuleUi(f, rule, entry, isHydrating = false) {
     const r = ensureWeatherRuleUi(f);
     const src = rule && typeof rule === 'object' ? rule : {};
     const ax = src.axes || {};
@@ -202,8 +452,8 @@ function createWeatherStudioPlugin(deps) {
     r.magicMax = Array.isArray(ax.magic) ? studioClampNum(ax.magic[1], 0, 100, 100) : 100;
     if (Array.isArray(ax.celsius)) {
       r.celsiusEnabled = true;
-      r.celsiusMin = studioClampNum(ax.celsius[0], -38, 46, -10);
-      r.celsiusMax = studioClampNum(ax.celsius[1], -38, 46, 35);
+      r.celsiusMin = studioClampNum(ax.celsius[0], -60, 60, -10);
+      r.celsiusMax = studioClampNum(ax.celsius[1], -60, 60, 35);
     } else {
       r.celsiusEnabled = false;
       r.celsiusMin = -10;
@@ -237,13 +487,29 @@ function createWeatherStudioPlugin(deps) {
     r.forbidWhiteNight = Boolean(cel.forbidWhiteNight);
     const sky = src.sky || {};
     r.requireJustCleared = Boolean(sky.requireJustCleared);
-    syncWeatherFormRule(f);
+
+    if (isHydrating) {
+      const initRule = xsmYamlMerge(f._baselineExplicitRule || {});
+      if (!initRule.geo && r.baseGeo && Object.keys(r.baseGeo).length) {
+        initRule.geo = xsmYamlMerge(r.baseGeo);
+      }
+      f.rule = Object.keys(initRule).length ? initRule : null;
+      if (typeof f.sourceContent === 'string') {
+        f.content = f.sourceContent;
+      } else {
+        f.content = buildWeatherStudioContent(f);
+      }
+    } else {
+      syncWeatherFormRule(f);
+    }
   }
 
   function ensureDraft() {
     const UI = getUI();
     if (!UI.devForm) UI.devForm = getAuthoringMeta().createDefaultDevForm();
     if (!Array.isArray(UI.devForm.subRegionIds)) UI.devForm.subRegionIds = [];
+    if (!UI.devForm.ruleFormat) UI.devForm.ruleFormat = 'preserve';
+    if (!Array.isArray(UI.devForm.dirtyPaths)) UI.devForm.dirtyPaths = [];
     ensureWeatherRuleUi(UI.devForm);
     return UI.devForm;
   }
@@ -252,16 +518,28 @@ function createWeatherStudioPlugin(deps) {
     const f = ensureDraft();
     const { DEV_TIER_META: tierMeta } = getAuthoringMeta();
     if (!entry) return f;
+    const opts = typeof getOpts === 'function' ? getOpts() : null;
     const srcBook = entry._world || entry.world || entry.book || '';
     if (srcBook) f.targetBook = srcBook;
 
+    f._domain = 'weather';
+    const inspected = studioInspectEntry('weather', entry, opts);
+    const effEntry = (inspected && inspected.entry) || entry;
+    const explicitRule = (inspected && inspected.explicitRule) || {};
+    studioResetAuthoringState(f, inspected, entry, opts);
+
     // Reset all entry-specific fields first so switching entries never retains stale values
-    f.name = entry.name || '';
-    f.tier = (entry.tier && tierMeta && tierMeta[entry.tier]) ? entry.tier : 'region';
-    f.icon = entry.iconKey || 'auto';
-    const regIds = Array.isArray(entry.regionIds)
-      ? entry.regionIds.slice()
-      : (Array.isArray(entry.rule?.geo?.regionIds) ? entry.rule.geo.regionIds.slice() : []);
+    f.name = entry.name || effEntry.name || '';
+    const rawTier = explicitRule.tier || effEntry.tier || entry.tier;
+    f.tier = (rawTier && tierMeta && tierMeta[rawTier]) ? rawTier : 'region';
+    f.icon = explicitRule.icon || effEntry.iconKey || entry.iconKey || 'auto';
+    f.comment = (f.sourceEntry && f.sourceEntry.comment) || entry.comment || '';
+
+    const regIds = Array.isArray(explicitRule.geo?.regionIds)
+      ? explicitRule.geo.regionIds.slice()
+      : (Array.isArray(effEntry.regionIds)
+        ? effEntry.regionIds.slice()
+        : (Array.isArray(entry.rule?.geo?.regionIds) ? entry.rule.geo.regionIds.slice() : []));
     if (!regIds.length || regIds.length >= REGIONS.length) {
       f.allRegions = true;
       f.regionIds = [];
@@ -270,34 +548,37 @@ function createWeatherStudioPlugin(deps) {
       f.regionIds = regIds;
     }
 
-    const months = Array.isArray(entry.months) && entry.months.length
-      ? entry.months
-      : (Array.isArray(entry.rule?.time?.months) && entry.rule.time.months.length ? entry.rule.time.months : null);
+    const months = Array.isArray(explicitRule.time?.months) && explicitRule.time.months.length
+      ? explicitRule.time.months
+      : (Array.isArray(effEntry.months) && effEntry.months.length
+        ? effEntry.months
+        : (Array.isArray(entry.rule?.time?.months) && entry.rule.time.months.length ? entry.rule.time.months : null));
     f.monthsText = months ? `${months.join('/')}月` : '全年皆可';
 
-    const periods = Array.isArray(entry.periods) && entry.periods.length
-      ? entry.periods
-      : (Array.isArray(entry.rule?.time?.periods) && entry.rule.time.periods.length ? entry.rule.time.periods : null);
-    f.periodId = (periods && periods.length === 1 && ['morning', 'noon', 'dusk', 'night'].includes(periods[0]))
-      ? periods[0]
-      : 'all';
+    const periods = Array.isArray(explicitRule.time?.periods) && explicitRule.time.periods.length
+      ? explicitRule.time.periods.slice()
+      : (Array.isArray(effEntry.periods) && effEntry.periods.length
+        ? effEntry.periods.slice()
+        : (Array.isArray(entry.rule?.time?.periods) && entry.rule.time.periods.length ? entry.rule.time.periods.slice() : null));
+    f.periods = periods && periods.length ? periods.slice() : null;
+    if (periods && periods.length === 1 && ['morning', 'noon', 'dusk', 'night'].includes(periods[0])) {
+      f.periodId = periods[0];
+    } else if (periods && periods.length > 1) {
+      f.periodId = periods.filter(p => ['morning', 'noon', 'dusk', 'night'].includes(p)).join(',') || 'all';
+    } else {
+      f.periodId = 'all';
+    }
 
-    const condMap = {
-      any: '任意',
-      clear: '晴朗',
-      rain: '下雨',
-      rain_light: '下雨',
-      storm: '暴雨',
-      mist: '起雾',
-      wind: '大风',
-      snow_or_cold: '降雪',
-      clear_cold: '极寒晴夜'
-    };
-    const rawCond = entry.weatherCondition || entry.rule?.sky?.weatherCondition || 'any';
-    f.weatherPremise = condMap[rawCond] || '任意';
+    const skyRule = explicitRule.sky || effEntry.rule?.sky || entry.rule?.sky || {};
+    const rawCond = skyRule.weatherCondition || effEntry.weatherCondition || entry.weatherCondition || 'any';
+    if (rawCond === 'any' && Array.isArray(skyRule.allowedBaseKinds) && skyRule.allowedBaseKinds.length === 1) {
+      f.weatherPremise = WEATHER_COND_TO_PREMISE[skyRule.allowedBaseKinds[0]] || '任意';
+    } else {
+      f.weatherPremise = WEATHER_COND_TO_PREMISE[rawCond] || '任意';
+    }
 
-    f.summary = entry.summary || '';
-    f.imageUrl = entry.imageUrl || '';
+    f.summary = effEntry.summary || entry.summary || '';
+    f.imageUrl = effEntry.imageUrl || entry.imageUrl || '';
     f.travelerNoteLabel = '';
     f.weatherCategoryField = '';
     f.hookLabel = '';
@@ -308,21 +589,25 @@ function createWeatherStudioPlugin(deps) {
     f.subRegionIds = [];
     f._parsedSubRegionText = '';
 
-    const rawBody = entry.body || entry.content || '';
-    if (rawBody || entry.travelerNote != null || entry.travelerNoteLabel != null) {
-      const dossier = rawBody
-        ? readLoreDossier(rawBody, 'weather', entry.name)
+    const narrativeSource = (inspected && typeof inspected.narrativeContent === 'string' && inspected.narrativeContent)
+      ? inspected.narrativeContent
+      : (entry.body || entry.content || '');
+    if (narrativeSource || entry.travelerNote != null || entry.travelerNoteLabel != null || effEntry.travelerNote != null) {
+      const dossier = narrativeSource
+        ? readLoreDossier(narrativeSource, 'weather', f.name)
         : { fields: {}, travelerNoteLabel: '', travelerNote: '' };
-      const parsed = parseStudioYamlFields(rawBody);
+      const parsed = parseStudioYamlFields(narrativeSource, 'weather');
       const fd = Object.assign({}, parsed.fields, dossier.fields || {});
       if (fd['天象分类']) f.weatherCategoryField = String(fd['天象分类']).trim();
-      if (fd['预报简介'] && !f.summary) f.summary = fd['预报简介'];
+      if (fd['预报简介']) f.summary = fd['预报简介'];
       if (fd['源头']) f.source = fd['源头'];
       if (fd['适用子区']) f._parsedSubRegionText = String(fd['适用子区']).trim();
-      const noteLabel = String(entry.travelerNoteLabel || dossier.travelerNoteLabel || '').trim();
-      const rawQuote = (entry.travelerNote != null && entry.travelerNote !== '')
-        ? entry.travelerNote
-        : (dossier.travelerNote || fd['旅人手记'] || fd['星象纪要'] || fd['灾厄纪要'] || '');
+      const noteLabel = String(effEntry.travelerNoteLabel || entry.travelerNoteLabel || dossier.travelerNoteLabel || '').trim();
+      const rawQuote = (effEntry.travelerNote != null && effEntry.travelerNote !== '')
+        ? effEntry.travelerNote
+        : ((entry.travelerNote != null && entry.travelerNote !== '')
+          ? entry.travelerNote
+          : (dossier.travelerNote || fd['旅人手记'] || fd['星象纪要'] || fd['灾厄纪要'] || ''));
       f.travelerNoteLabel = noteLabel;
       f.quote = String(rawQuote).replace(/^["“]|["”]$/g, '');
       if (fd['景象']) f.scene = fd['景象'];
@@ -332,13 +617,30 @@ function createWeatherStudioPlugin(deps) {
       }
       if (fd['图鉴配图'] && !f.imageUrl) f.imageUrl = fd['图鉴配图'];
     }
-    hydrateWeatherRuleUi(f, entry.rule || null, entry);
+
+    const mergedRuleForUi = xsmYamlMerge(effEntry.rule || entry.rule || {}, explicitRule);
+    hydrateWeatherRuleUi(f, Object.keys(mergedRuleForUi).length ? mergedRuleForUi : null, effEntry, true);
+    f._hydratedSnapshot = takeWeatherFormSnapshot(f);
+    f.dirtyPaths = [];
     return f;
   }
 
-  function buildWeatherSchema(tierMeta) {
+  function buildWeatherSchema(tierMeta, f) {
     const tierOpts = Object.entries(tierMeta || {}).map(([k, v]) => [k, v.label]);
     const opts = typeof getOpts === 'function' ? getOpts() : null;
+    const periodOpts = [
+      ['all', '昼夜皆可'],
+      ['morning', '清晨'],
+      ['noon', '正午'],
+      ['dusk', '黄昏'],
+      ['night', '夜晚'],
+      ['morning,dusk', '晨暮（清晨+黄昏）'],
+      ['noon,dusk', '午暮（正午+黄昏）'],
+      ['morning,noon,dusk', '白昼（晨+午+暮）']
+    ];
+    if (f && f.periodId && !periodOpts.some(o => o[0] === f.periodId)) {
+      periodOpts.push([f.periodId, weatherFormatPeriodsPhrase(f.periodId, f.periods)]);
+    }
     return [
       {
         type: 'grid',
@@ -378,7 +680,7 @@ function createWeatherStudioPlugin(deps) {
             key: 'periodId',
             type: 'select',
             label: '触发时段',
-            options: [['all', '昼夜皆可'], ['morning', '清晨'], ['noon', '正午'], ['dusk', '黄昏'], ['night', '夜晚']],
+            options: periodOpts,
             rowClass: 'aw-dev-row',
             controlClass: 'aw-dev-sel',
             extraAttrs: 'data-aw-dev-sel="periodId"'
@@ -390,12 +692,15 @@ function createWeatherStudioPlugin(deps) {
             options: [
               ['任意', '不限天色'],
               ['晴朗', '晴朗天空'],
+              ['小雨', '小雨/微雨'],
               ['下雨', '降雨期间'],
               ['暴雨', '雷暴/暴雨'],
               ['降雪', '寒潮/降雪'],
               ['极寒晴夜', '极寒晴夜'],
               ['起雾', '薄雾/阴湿'],
-              ['大风', '大风/扬沙']
+              ['大风', '大风/扬沙'],
+              ['多云', '多云/阴天'],
+              ['间晴', '间晴']
             ],
             rowClass: 'aw-dev-row',
             controlClass: 'aw-dev-sel',
@@ -406,12 +711,12 @@ function createWeatherStudioPlugin(deps) {
       {
         type: 'details-group',
         open: true,
-        summary: '显式规则配置（实时同步写入 <%# astaria-rules:v1 %>）',
+        summary: '显式规则配置（按所选格式同步写入自然 YAML 或 <%# astaria-rules:v1 %>）',
         fields: [
           { type: 'slider-range', key: 'w_temp', label: '寒暑轴', minKey: '_ruleUi.tempMin', maxKey: '_ruleUi.tempMax', min: 0, max: 100, minAttrs: 'data-aw-dev-rule-min="temp"', maxAttrs: 'data-aw-dev-rule-max="temp"' },
           { type: 'slider-range', key: 'w_moist', label: '水汽轴', minKey: '_ruleUi.moistMin', maxKey: '_ruleUi.moistMax', min: 0, max: 100, minAttrs: 'data-aw-dev-rule-min="moist"', maxAttrs: 'data-aw-dev-rule-max="moist"' },
           { type: 'slider-range', key: 'w_magic', label: '魔力轴', minKey: '_ruleUi.magicMin', maxKey: '_ruleUi.magicMax', min: 0, max: 100, minAttrs: 'data-aw-dev-rule-min="magic"', maxAttrs: 'data-aw-dev-rule-max="magic"' },
-          { type: 'slider-range', key: 'w_celsius', label: '摄氏度', unit: '°C', flagKey: '_ruleUi.celsiusEnabled', autoEnableFlagOnSlide: true, flagAttrs: 'data-aw-dev-rule-flag="celsiusEnabled"', minKey: '_ruleUi.celsiusMin', maxKey: '_ruleUi.celsiusMax', min: -38, max: 46, minAttrs: 'data-aw-dev-rule-min="celsius"', maxAttrs: 'data-aw-dev-rule-max="celsius"' },
+          { type: 'slider-range', key: 'w_celsius', label: '摄氏度', unit: '°C', flagKey: '_ruleUi.celsiusEnabled', autoEnableFlagOnSlide: true, flagAttrs: 'data-aw-dev-rule-flag="celsiusEnabled"', minKey: '_ruleUi.celsiusMin', maxKey: '_ruleUi.celsiusMax', min: -60, max: 60, minAttrs: 'data-aw-dev-rule-min="celsius"', maxAttrs: 'data-aw-dev-rule-max="celsius"' },
           { key: '_ruleUi.microTags', type: 'multiselect', label: '微地标要求', options: WEATHER_STUDIO_MICROTAGS, rowClass: 'aw-dev-row', chipAttr: 'data-aw-dev-microtag' },
           { key: '_ruleUi.celGates', type: 'multiselect', label: '天文窗口与法则开关', options: WEATHER_STUDIO_CEL_GATES, rowClass: 'aw-dev-row', chipAttr: 'data-aw-dev-cel-gate' },
           {
@@ -453,15 +758,19 @@ function createWeatherStudioPlugin(deps) {
     const themeCls = `aw-codex-reader--${UI.codexTheme || 'journal'}`;
 
     let liveHtml = '';
+    let liveDiags = [];
     if (opts.api?.authoring?.evaluateDraftLive) {
       try {
         const cleanName = String(f.name || '').trim();
         const cat = opts.api?.domains?.getCatalog?.('weather');
         const effectiveEvalName = (cleanName && cat?.byName?.[cleanName]) ? cleanName : '__aw_draft_eval__';
         const evalForm = Object.assign({}, f, { name: effectiveEvalName });
-        evalForm.content = buildWeatherStudioContent(evalForm);
+        if (!f.sourceContent && typeof f._rawOverrideContent !== 'string') {
+          evalForm.content = buildWeatherStudioContent(evalForm);
+        }
         const evalSig = JSON.stringify([
           effectiveEvalName, f.tier, f.allRegions, f.regionIds, f.subRegionIds, f.monthsText, f.periodId, f.weatherPremise, f.rule,
+          f.ruleFormat, f.dirtyPaths, f.sourceContent, f.content,
           UI.snapshot?.seed, UI.snapshot?.location?.raw, UI.snapshot?.time?.totalSlots, cat?.all?.length, resolveStudioGeoRevision(opts)
         ]);
         if (!UI._devWeatherLiveCache || UI._devWeatherLiveCache.sig !== evalSig) {
@@ -471,6 +780,7 @@ function createWeatherStudioPlugin(deps) {
           };
         }
         const live = UI._devWeatherLiveCache.res;
+        if (live && Array.isArray(live.diagnostics)) liveDiags = live.diagnostics;
         if (live && live.axes) {
           const ax = live.axes;
           const dims = [ax.temp, ax.moist, ax.magic].filter(Boolean);
@@ -514,6 +824,13 @@ function createWeatherStudioPlugin(deps) {
       }
     }
 
+    const previewDiags = (preview && Array.isArray(preview.diagnostics))
+      ? preview.diagnostics
+      : (liveDiags.length ? liveDiags : (f._sourceDiagnostics || []));
+    const canSave = preview && typeof preview.canSave === 'boolean'
+      ? preview.canSave
+      : !previewDiags.some(d => d && d.severity === 'error');
+
     let html = `<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
       <b style="font-size:12px">实时图鉴预览（${esc(STUDIO_CODEX_THEMES.find(x => x[0] === UI.codexTheme)?.[1] || '手札')}）</b>
       <div class="aw-chip-row">
@@ -529,9 +846,9 @@ function createWeatherStudioPlugin(deps) {
     html += `<div class="aw-lore-sec ${themeCls}" style="border-style:solid">
       <div class="aw-card-title">${renderWeatherIcon(f.icon === 'auto' ? 'celestial' : f.icon, UI.iconMode, 16)}<span>${esc(f.name || '未命名天象')}</span><span class="aw-tag-pill">${esc(meta.label)}</span></div>
       ${previewImgHtml}
-      ${formatLoreSections(rawContent, f.name, f.summary, UI.codexTheme)}
+      ${formatLoreSections(rawContent, f.name, f.summary, UI.codexTheme, 'weather')}
     </div>`;
-    html += `<div><div class="aw-sec-label">即将写入世界书的标准原文（标题: ${esc(entryTitle)}）</div><div class="aw-dev-raw">${esc(rawContent)}</div></div>`;
+    html += studioRenderRawAndDiagnosticsHtml(entryTitle, rawContent, 'weather');
     html += renderStudioExportedJsonBlock(UI);
     previewEl.innerHTML = html;
 
@@ -543,6 +860,34 @@ function createWeatherStudioPlugin(deps) {
       const stEl = previewEl.parentElement && previewEl.parentElement.querySelector ? previewEl.parentElement.querySelector('[data-aw-dev-status]') : null;
       if (stEl) stEl.textContent = msg;
     };
+
+    studioBindRawEditorAndDiagnostics({
+      previewEl,
+      formDiv: previewEl.parentElement,
+      form: f,
+      domain: 'weather',
+      diagnostics: previewDiags,
+      canSave,
+      onRawChange: (nextRaw, rawEditorEl) => {
+        const reInspected = studioInspectEntry('weather', { name: f.name, comment: entryTitle, content: nextRaw }, opts);
+        if (reInspected) {
+          f._baselineExplicitRule = xsmYamlMerge(reInspected.explicitRule || {});
+          f._sourceFormat = reInspected.sourceFormat || 'plain';
+          f._sources = reInspected.sources || {};
+          f._sourceDiagnostics = reInspected.diagnostics || [];
+        }
+        const rawDiv = previewEl.querySelector('[data-aw-dev-raw="1"]');
+        const nextPreview = opts.api?.authoring?.previewEntry ? opts.api.authoring.previewEntry('weather', f) : { content: nextRaw, diagnostics: reInspected?.diagnostics || [], canSave: !(reInspected?.diagnostics || []).some(d => d.severity === 'error') };
+        if (rawDiv) rawDiv.textContent = nextPreview.content || nextRaw;
+        const diagBox = previewEl.querySelector('[data-aw-dev-diagnostics="1"]');
+        if (diagBox) {
+          studioMountDiagnosticsDom(diagBox, nextPreview.diagnostics || [], ln => studioFocusRawLine(previewEl, ln));
+        }
+        f._lastDiagnostics = nextPreview.diagnostics || [];
+        f._lastCanSave = nextPreview.canSave !== false;
+        if (rawEditorEl && typeof rawEditorEl.focus === 'function') rawEditorEl.focus();
+      }
+    });
 
     const copyRaw = previewEl.querySelector('[data-aw-dev="copy-raw"]');
     if (copyRaw) {
@@ -576,9 +921,9 @@ function createWeatherStudioPlugin(deps) {
     const { DEV_TIER_META: tierMeta, COVENANT_CLAUSES: covClauses, createDefaultDevForm: createForm } = getAuthoringMeta();
     const f = ensureDraft();
     if (!f.targetBook && books.length) f.targetBook = books[0];
-    const schema = buildWeatherSchema(tierMeta);
+    const schema = buildWeatherSchema(tierMeta, f);
 
-    formDiv.innerHTML = `${renderStudioWorldbookSection(f, books)}${renderSchemaFormHtml(schema, f)}<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:4px">
+    formDiv.innerHTML = `${renderStudioWorldbookSection(f, books)}${studioRenderFormatBarHtml(f)}${renderSchemaFormHtml(schema, f)}<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:4px">
       <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-dev="save" data-aw-dev-save="1">保存并写入所选世界书</button>
       <button type="button" class="aw-btn aw-btn--mini" data-aw-dev="reset" data-aw-dev-clear="1">清空表单</button>
       <button type="button" class="aw-btn aw-btn--mini" data-aw-dev="reload-page" title="保存并挂载世界书后，刷新网页即可立即重新读取并搜到新增条目">刷新网页生效</button>
@@ -590,7 +935,11 @@ function createWeatherStudioPlugin(deps) {
     syncBooksAsync(f);
 
     bindStudioWorldbookEvents(formDiv, f, rebuildStudio);
+    studioBindFormatBarEvents(formDiv, f, () => {
+      renderPreview(previewDiv, f);
+    });
     bindSchemaFormEvents(formDiv, schema, f, (_vals, _key, meta) => {
+      f._rawOverrideContent = null;
       syncWeatherFormRule(f);
       if (meta && meta.structural) rebuildStudio();
       else renderPreview(previewDiv, f);
@@ -621,6 +970,8 @@ function createWeatherStudioPlugin(deps) {
         UI.devForm.targetBook = f.targetBook;
         UI.devForm.newBookName = f.newBookName;
         ensureWeatherRuleUi(UI.devForm);
+        studioResetAuthoringState(UI.devForm, null, null);
+        UI.devForm._hydratedSnapshot = null;
         rebuildStudio();
       };
     }
@@ -642,6 +993,19 @@ function createWeatherStudioPlugin(deps) {
         ev.stopPropagation();
         syncWeatherFormRule(f);
         const useApiSave = Boolean(opts.api?.authoring?.saveEntry);
+        if (!useApiSave && (f.ruleFormat === 'yaml' || f._sourceFormat === 'yaml' || f._sourceFormat === 'mixed')) {
+          f.statusMsg = '当前环境缺少 authoring.saveEntry 接口，已阻止降级写回以免丢失自然 YAML 声明';
+          const stEl = formDiv.querySelector('[data-aw-dev-status]');
+          if (stEl) stEl.textContent = f.statusMsg;
+          return;
+        }
+        if (f._lastCanSave === false) {
+          const firstErr = (f._lastDiagnostics || []).find(d => d && d.severity === 'error');
+          f.statusMsg = `规则校验未通过（${firstErr ? firstErr.message : '存在错误'}），已阻断保存`;
+          const stEl = formDiv.querySelector('[data-aw-dev-status]');
+          if (stEl) stEl.textContent = f.statusMsg;
+          return;
+        }
         const saveP = useApiSave
           ? opts.api.authoring.saveEntry('weather', f)
           : savePhenomenonToWorldbook(host, f, (val, uid) => ({
@@ -650,7 +1014,12 @@ function createWeatherStudioPlugin(deps) {
           }));
         Promise.resolve(saveP).then(res => {
           if (!res || !res.ok) {
-            f.statusMsg = (res && res.error) || '写入失败';
+            if (res && Array.isArray(res.diagnostics) && res.diagnostics.length) {
+              f._exportErrorDiagnostics = res.diagnostics;
+              renderPreview(previewDiv, f);
+            }
+            const firstDiag = res && Array.isArray(res.diagnostics) && res.diagnostics.find(d => d && d.severity === 'error');
+            f.statusMsg = (res && res.error) || (firstDiag && firstDiag.message) || '写入失败：存在未修正的规则错误';
             const stEl = formDiv.querySelector('[data-aw-dev-status]');
             if (stEl) stEl.textContent = f.statusMsg;
             return;

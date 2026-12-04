@@ -29,11 +29,12 @@ function ruleDataAtom(text) {
   if(/^(true|false|null|-?\d+(\.\d+)?)$/.test(s)) return JSON.parse(s);
   return s;
 }
-function readAstariaRuleBlock(content, protocol) {
+function readAstariaRuleBlock(content, protocol, {strict=false}={}) {
   const body=String(content||'').match(new RegExp('<%#\\s*astaria-'+protocol+':v1\\s+([\\s\\S]*?)%>'))?.[1]?.trim();
-  if(!body || body.length>65536) return {};
+  const invalid=()=>{if(strict)throw Error('Invalid legacy rule block');return {};};
+  if(!body || body.length>65536) return invalid();
   try {
-    if(body.startsWith('{')) return JSON.parse(body,(key,value)=>{if(key)ruleDataKey(key);return value;});
+    if(body.startsWith('{')) return JSON.parse(body,(key,value)=>{if(key)ruleDataKey(key);if(strict&&typeof value==='number'&&!Number.isFinite(value))throw Error('Non-finite legacy value');return value;});
     const lines=body.split(/\r?\n/).filter(l=>l.trim()&&!l.trimStart().startsWith('#')).map(l=>[l.length-l.trimStart().length,l.trim()]);
     let i=0;
     function parse(indent) {
@@ -46,8 +47,8 @@ function readAstariaRuleBlock(content, protocol) {
       }
       return result;
     }
-    const out=parse(lines[0][0]); return i===lines.length?out:{};
-  } catch { return {}; }
+    const out=parse(lines[0][0]); return i===lines.length&&(!strict||!Array.isArray(out))?out:invalid();
+  } catch { return invalid(); }
 }
 function mergeAstariaRules(...layers) {
   const out={};
@@ -116,10 +117,19 @@ function parseWeatherEffectFields(fields={}) {
   }
   return normalizeWeatherEffects(out);
 }
-function normalizeWeatherRule(r={}) {
+function normalizeWeatherRule(r={}, {naturalPaths}={}) {
   const paths={regions:['geo','regionIds'],subRegions:['geo','subRegionIds'],microTags:['geo','requiredMicroTags'],months:['time','months'],periods:['time','periods'],allowedBaseKinds:['sky','allowedBaseKinds'],forbidEternalNight:['celestial','forbidEternalNight'],baseOverride:['effects','baseOverride']};
   const out=mergeAstariaRules(r); for(const [key,[group,id]] of Object.entries(paths)) if(Object.hasOwn(out,key)){ (out[group] ||= {})[id]=out[key]; delete out[key]; }
-  if (out.effects) out.effects = normalizeWeatherEffects(out.effects);
+  if(naturalPaths)for(const [group,canonical,alias] of [['geo','regionIds','allowedRegions'],['time','periods','allowedPeriods']]){
+    const keys=out[group];if(!keys)continue;
+    const primary=naturalPaths.includes(`${group}.${canonical}`),secondary=naturalPaths.includes(`${group}.${alias}`);
+    if(primary||secondary){const value=keys[primary?canonical:alias];keys[canonical]=keys[alias]=value?.length?value:null;}
+  }
+  if (out.effects) {
+    const keepFalse=naturalPaths&&out.effects.suppressBaseOverride===false;
+    out.effects = normalizeWeatherEffects(out.effects);
+    if(keepFalse)out.effects.suppressBaseOverride=false;
+  }
   return out;
 }
 function matchWeatherRule(rule, {region,dt,base,axes,cel,locInfo,white,dark,celsius}) {

@@ -1,5 +1,6 @@
 const { readAstariaRuleBlock, mergeAstariaRules } = require('./weatherRuleEngine');
-const { stripWorkshopMeta, readLoreDossier, parseRegionIds, parseSubRegionIds, loreMostSpecificSubs, parseMonths, extractImageUrls } = require('./loreScanner');
+const { compileXsmNaturalYaml, mergeThreeLayerRules } = require('./xsmYamlCompiler');
+const { stripWorkshopMeta, readLoreDossier, parseRegionIds, parseSubRegionIds, loreMostSpecificSubs, parseMonths, extractImageUrls, rememberLoreAuthorSource } = require('./loreScanner');
 const { REGIONS, SUBREGION_BY_ID } = require('./regions');
 const { resolveSafetySite } = require('./envKernel');
 const { effGeoHasOverlay, effGeoLegacyIds, effGeoLegacySubIds, effGeoResolveScope, effGeoMatchesScope, getEffectiveGeo } = require('./effectiveGeo');
@@ -233,8 +234,9 @@ function parsePhenomenaEntries(source) {
   return Object.values(rows || {}).flatMap(raw=>{
     const name = /(?:\[DLC\])?\[现象\]\[([^\]]+)\]/.exec(raw?.comment || raw?.name)?.[1];
     if (!name || raw.constant === true || raw.strategy?.type === 'constant' || /总览|参数说明/.test(name)) return [];
-    const body = stripWorkshopMeta(raw.content);
-    const dossier = readLoreDossier(body, 'phenology', name);
+    const natural=compileXsmNaturalYaml(raw.content,'phenology',getEffectiveGeo());
+    const hasNatural=natural.split.hasNatural,body=stripWorkshopMeta(natural.split.narrativeBody);
+    const dossier = readLoreDossier(body, 'phenology', name,natural.split);
     const field = (...keys) => keys.map(k => dossier.fields[k]).find(Boolean) || '';
     const nature = field('现象分类','现象性质'), severity = field('现象烈度').replace('极度剧烈','极端剧烈');
     const time = phenoTime(field('时令倾向','时令','季节'));
@@ -242,7 +244,8 @@ function parsePhenomenaEntries(source) {
     const volume = field('现象归卷') || undefined;
     const aftermath = field('跨槽改写') || undefined;
     const valence = ({良性:'good',好:'good',恶性:'bad',坏:'bad'})[nature] || 'neutral';
-    const explicitRule = readAstariaRuleBlock(raw.content,'phenology-rules') || {};
+    const legacy=readAstariaRuleBlock(raw.content,'phenology-rules')||{};
+    const authored=hasNatural?mergeThreeLayerRules({},legacy,natural):null, explicitRule=authored?.rule||legacy;
     const conditionSafety=phenoSplitTop(field('出现条件'),'，,；;').find(c=>/^(?:安全度|安全)\s*[:：]/.test(c))?.replace(/^(?:安全度|安全)\s*[:：]\s*/,'');
     const safetyText=field('安全度')||field('安全')||conditionSafety;
     const bounds=phenoParseSafety(safetyText,explicitRule);
@@ -251,17 +254,20 @@ function parsePhenomenaEntries(source) {
     const authoredEffects=Array.isArray(explicitRule.crossTickEffects)?explicitRule.crossTickEffects:phenoParseCrossTickEffects(explicitRule.aftermath ?? aftermath);
     const crossTickEffects=authoredEffects.filter(e=>e&&(e.axis==='axis.safety'||PHENO_SLOT_IDS.some(slot=>`slot.${slot}`===e.axis))&&
       Number.isFinite(e.offset)&&Number.isSafeInteger(e.duration)&&e.duration>0).map(e=>({axis:e.axis,offset:Math.max(e.axis==='axis.safety'?-100:-155,Math.min(e.axis==='axis.safety'?100:155,e.offset)),duration:e.duration}));
-    const rule = mergeAstariaRules({ ...phenoGeography(field('适用大区'),field('适用子区'),field('常见地带','显现地带')), ...time, valence,
+    const inferred={ ...phenoGeography(field('适用大区'),field('适用子区'),field('常见地带','显现地带')), ...time, valence,
       slotGates:safetyOnly?[]:phenoSlotGates(timing,trend,valence==='bad'?'imbalance':['heat','heat','drought','cold'][time.seasons[0]]||'mana', PHENO_SEVERITIES.find(s=>s[0]===severity)?.[1]||'moderate'),
       ...conditions, volume, aftermath, crossTickEffects,
       allowSanctuary:explicitRule.allowSanctuary===true || explicitRule.effects?.globalScope==='always',
-      severity:PHENO_SEVERITIES.find(s=>s[0]===severity)?.[1] || 'moderate' }, phenoCopyExplicitRule(explicitRule));
+      severity:PHENO_SEVERITIES.find(s=>s[0]===severity)?.[1] || 'moderate' };
+    const rule=hasNatural?mergeThreeLayerRules(inferred,legacy,natural).rule:mergeAstariaRules(inferred,phenoCopyExplicitRule(explicitRule));
     const authoredPlace=Array.isArray(explicitRule.regions)||Array.isArray(explicitRule.subRegions);
-    if(authoredPlace||effGeoHasOverlay()||rule.regions?.length||rule.subRegions?.length||rule.excludedRegions?.length||rule.excludedSubRegions?.length){
+    if(authoredPlace||natural.geoDenied||effGeoHasOverlay()||rule.regions?.length||rule.subRegions?.length||rule.excludedRegions?.length||rule.excludedSubRegions?.length){
       const explicitWhole=Array.isArray(explicitRule.wholeRegionIds)?explicitRule.wholeRegionIds:
         explicitRule.wholeRegion===true||(!authoredPlace&&field('适用子区').includes('适用大区全境'))?rule.regions:[];
-      rule.geoScope=effGeoResolveScope({regionIds:rule.regions,subRegionIds:rule.subRegions,wholeRegionIds:explicitWhole,
+      const regions=hasNatural?[...new Set([...(rule.regions||[]),...(explicitRule.wholeRegionIds||[])])]:rule.regions;
+      rule.geoScope=effGeoResolveScope({regionIds:regions,subRegionIds:rule.subRegions,wholeRegionIds:explicitWhole,
         excludedRegionIds:rule.excludedRegions,excludedSubRegionIds:rule.excludedSubRegions});
+      if(natural.geoDenied)Object.assign(rule.geoScope,{restricted:true,wholeRegionIds:[],subRegionIds:[]});
       if(!authoredPlace&&field('适用子区')&&!field('适用子区').includes('适用大区全境')&&!rule.subRegions?.length){
         rule.geoScope.restricted=true;rule.geoScope.wholeRegionIds=[];
       }
@@ -278,10 +284,10 @@ function parsePhenomenaEntries(source) {
     const weight = phenoPositiveWeight(rule.weight) ?? phenoPositiveWeight(raw.weight) ?? phenoPositiveWeight(field('稀有权重'));
     if (weight !== undefined) rule.weight = weight;
     else delete rule.weight;
-    const imageUrls=extractImageUrls(raw.content);
-    return [{ id:'phenology:'+name,name,category:nature,categoryLabel:PHENO_VALENCE_LABELS[rule.valence] || '中性',
+    const imageUrls=extractImageUrls(hasNatural?body:raw.content);
+    return [rememberLoreAuthorSource({ id:'phenology:'+name,name,category:hasNatural?(PHENO_VALENCE_LABELS[rule.valence]||nature):nature,categoryLabel:PHENO_VALENCE_LABELS[rule.valence] || '中性',
       severityLabel:(PHENO_SEVERITIES.find(s=>s[1]===rule.severity)||PHENO_SEVERITIES[2])[0],summary:field('景象'),
-      hook:field('叙事钩子','旅途钩子'),conditions,volume,aftermath,crossTickEffects,imageUrls,imageUrl:imageUrls[0]||'',travelerNote:dossier.travelerNote || field('旅人手记'),travelerNoteLabel:dossier.travelerNoteLabel || (field('旅人手记') ? '旅人手记' : ''),body,rule,explicitRule,disabled:raw.disable===true||raw.enabled===false }];
+      hook:field('叙事钩子','旅途钩子'),conditions:hasNatural?rule.conditions:conditions,volume:hasNatural?rule.volume:volume,aftermath,crossTickEffects,imageUrls,imageUrl:imageUrls[0]||'',travelerNote:dossier.travelerNote || field('旅人手记'),travelerNoteLabel:dossier.travelerNoteLabel || (field('旅人手记') ? '旅人手记' : ''),body,rule,explicitRule,...(authored?{diagnostics:authored.diagnostics}:{}),disabled:raw.disable===true||raw.enabled===false },raw)];
   });
 }
 

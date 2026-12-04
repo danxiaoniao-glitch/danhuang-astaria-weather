@@ -4552,6 +4552,431 @@ runTest('Batch E3 :: Stage M1 Grouped Searchable SubRegion Selector (Pinyin/Chin
   }
 });
 
+
+// Stage G: real authoring registry + studio DOM. node:test awaits host writes and
+// keeps these async groups independent of the synchronous legacy runner above.
+{
+  const stageGTest = require('node:test');
+  const { setImmediate: nextTurn } = require('node:timers/promises');
+  const { createAuthoringRegistry } = require('../src/authoringRegistry');
+  const { createDevStudioController } = require('../src/ui/pages/devStudioSubview');
+  const { formatLoreSections, formatLoreJournalHtml, extractLoreFragmentList, formatLoreFragmentSections } = require('../src/ui/units/loreArticleUnit');
+  const { parseLoreEntries } = require('../src/loreScanner');
+  const { parseCreatureEntries, evaluateCreature } = require('../src/creatures');
+  const { parsePhenomenaEntries, evaluatePhenomenaRule } = require('../src/phenologyRuleEngine');
+  const { resolveLocation } = require('../src/regions');
+  const { computeWorldWeather, matchEntryCondition } = require('../src/engine');
+  const { readSite } = require('../src/phenology');
+  const { xsmYamlComparable } = require('../src/xsmYamlCompiler');
+  const event = { stopPropagation() {} };
+  const tag = { weather: '天气', creature: '魔物', phenology: '现象' };
+  const fixture = (domain, name, content) => ({ uid: 9, comment: `[DLC][${tag[domain]}][${name}]`, content, key: ['保留宿主键'] });
+  function studio() {
+    let hostWrites = 0;
+    const books = new Map(), catalogs = new Map();
+    const host = {
+      async getWorldbook(name) { return structuredClone(books.get(name) || []); },
+      async createOrReplaceWorldbook(name, rows) { hostWrites++; books.set(name, structuredClone(rows)); }
+    };
+    const snap = computeWorldWeather({ seed: 'f1-verify', worldTime: '复兴纪元489年-6月-8日-星期三-18:00', worldLocation: '风语草原' });
+    const authoring = createAuthoringRegistry(host, () => {}, () => snap, d => catalogs.get(d) || { all: [], enabled: [] });
+    const doc = createMockDocument();
+    const UI = { doc, codexOpen: true, codexTheme: 'journal', devActiveDomain: 'weather', snapshot: snap };
+    const opts = { api: { domains: { list: () => [], getCatalog: d => catalogs.get(d) }, authoring } };
+    const devCtrl = createDevStudioController({ UI, host, opts });
+    const bodyDiv = doc.createElement('div');
+    const render = () => devCtrl.renderDevStudioPane({ bodyDiv });
+    const form = d => UI[{ weather: 'devForm', creature: 'devCreatureForm', phenology: 'devPhenologyForm' }[d]];
+    const parse = (d, r) => d==='weather'?parseLoreEntries([r]).all[0]:d==='creature'?parseCreatureEntries([r])[0]:parsePhenomenaEntries([r])[0];
+    function load(d, r, ingress='import', target='测试书') {
+      UI.devActiveDomain = d;
+      if(ingress==='codex') {
+        const parsed=parse(d,r); catalogs.set(d,{all:[parsed],enabled:[parsed]});
+        assert.ok(devCtrl.openAndLoadEntry(d,parsed.name), '图鉴直接编辑打开制作台');
+      } else {
+        const imported=authoring.importWorldbook(d,{entries:{[r.uid??0]:r}}).entries[0];
+        devCtrl[{weather:'applyEntryToDevDraft',creature:'applyEntryToCreatureDraft',phenology:'applyEntryToPhenologyDraft'}[d]](imported);
+      }
+      form(d).targetBook=target;render();
+    }
+    return {UI,doc,devCtrl,authoring,bodyDiv,host,books,snap,parse,render,load,form,writes:()=>hostWrites};
+  }
+  function stageGClick(root, selector) {
+    const el=root.querySelector(selector);
+    assert.ok(el, selector);
+    el.onclick(event);
+  }
+  function stageGInput(root, selector, value) {
+    const el=root.querySelector(selector);
+    assert.ok(el, selector);
+    el.value=String(value);
+    el.oninput(event);
+  }
+
+  stageGTest("Stage G :: 27 format round trips via each ingress (54 saves)", async () => {
+    const {UI,authoring,bodyDiv,devCtrl,writes,books,render,load,form,snap,parse}=studio();
+    const matrixCases = [
+      {
+        domain: 'weather',
+        name: '矩阵天象',
+        yaml: '自然天象-矩阵天象:\n  景象: 矩阵霞光。\n  环境条件:\n    寒暑: 25~75\n    水汽: 30~80',
+        ejs: '自然天象-矩阵天象:\n  景象: 矩阵霞光。\n<%# astaria-rules:v1 {"axes":{"temp":[25,75],"moist":[30,80]}} %>',
+        mixed: '自然天象-矩阵天象:\n  景象: 矩阵霞光。\n  环境条件:\n    寒暑: 25~75\n<%# astaria-rules:v1 {"axes":{"moist":[30,80]}} %>',
+        edit(bDiv) {
+          const inp = bDiv.querySelector('[data-aw-dev-rule-min="temp"]');
+          inp.value = '40';
+          inp.oninput({ stopPropagation() {} });
+        },
+        saveSel: '[data-aw-dev="save"]',
+        checkRule(r) {
+          assert.deepEqual(r.axes.temp, [40, 75]);
+          assert.deepEqual(r.axes.moist, [30, 80]);
+        }
+      },
+      {
+        domain: 'creature',
+        name: '矩阵魔物',
+        yaml: '真名: 矩阵魔物\n生物分类: 自然魔物\n生命层级: 第二层级\n栖息地: 奥古斯丁\n生态偏好:\n  生境安全: 20~70\n  魔力: 30~85',
+        ejs: '真名: 矩阵魔物\n生物分类: 自然魔物\n生命层级: 第二层级\n栖息地: 奥古斯丁\n<%# astaria-creature-rules:v1 {"ecologicalProfile":{"preferences":{"safety":[20,70],"mana":[30,85]}}} %>',
+        mixed: '真名: 矩阵魔物\n生物分类: 自然魔物\n生命层级: 第二层级\n栖息地: 奥古斯丁\n生态偏好:\n  生境安全: 20~70\n<%# astaria-creature-rules:v1 {"ecologicalProfile":{"preferences":{"mana":[30,85]}}} %>',
+        edit(bDiv) {
+          const inp = bDiv.querySelector('[data-aw-dev-c-rule-min="safety"]');
+          inp.value = '35';
+          inp.oninput({ stopPropagation() {} });
+        },
+        saveSel: '[data-aw-dev-c-save="1"]',
+        checkRule(r) {
+          assert.deepEqual(r.ecologicalProfile.preferences.safety, [35, 70]);
+          assert.deepEqual(r.ecologicalProfile.preferences.mana, [30, 85]);
+          assert.equal(r.preferences, undefined, 'no top-level preferences mirror');
+        }
+      },
+      {
+        domain: 'phenology',
+        name: '矩阵现象',
+        yaml: '景象：矩阵暖雾。\n环境条件：\n  安全度：25~75\n抽选调度：\n  基础权重：1.4',
+        ejs: '景象：矩阵暖雾。\n<%# astaria-phenology-rules:v1 {"safetyMin":25,"safetyMax":75,"weight":1.4} %>',
+        mixed: '景象：矩阵暖雾。\n环境条件：\n  安全度：25~75\n<%# astaria-phenology-rules:v1 {"weight":1.4} %>',
+        edit(bDiv) {
+          const inp = bDiv.querySelector('[data-aw-dev-p-safety-min="1"]');
+          inp.value = '40';
+          inp.oninput({ stopPropagation() {} });
+        },
+        saveSel: '[data-aw-dev-p-save="1"]',
+        checkRule(r) {
+          assert.equal(r.safetyMin, 40);
+          assert.equal(r.safetyMax, 75);
+          assert.equal(r.weight, 1.4);
+        }
+      }
+    ];
+
+
+    const expectedEdits={weather:r=>{r.axes.temp=[40,75];},creature:r=>{r.ecologicalProfile.preferences.safety=[35,70];},phenology:r=>{r.safetyMin=40;}};
+    function assertLive(domain,entry) {
+      assert.ok(entry);
+      if(domain==='weather') {
+        const loc=resolveLocation('风语草原'),time={month:6,periodId:'dusk'},base={kind:'clear'};
+        const match=t=>matchEntryCondition(entry,loc.region,time,base,{effectiveTemp:t,effectiveMoist:50,effectiveMagic:50},{},loc);
+        assert.equal(match(50),true);assert.equal(match(0),false);
+      } else if(domain==='creature') {
+        const score=evaluateCreature(entry,snap);assert.equal(score.axes.mana.min,30);assert.equal(score.axes.safety.max,70);
+      } else {
+        const site=readSite(snap),at=safety=>evaluatePhenomenaRule(entry,{...site,view:{...site.view,axes:{...site.view.axes,safety}}},{});
+        assert.equal(at(55).siteMatches,true);assert.equal(at(10).siteMatches,false);
+      }
+    }
+    let combos=0;
+    for (const mc of matrixCases) {
+      assertLive(mc.domain,parse(mc.domain,fixture(mc.domain,mc.name,mc.yaml)));
+      for (const source of ['yaml','ejs','mixed']) for(const target of ['preserve','yaml','ejs']) {
+        // Run both public ingress paths for every cell, each with an independent host record.
+        for(const ingress of ['import','codex']) {
+          const label=`${mc.domain} ${source}→${target} (${ingress})`;
+          const row=fixture(mc.domain,mc.name,mc[source]);
+          const book=`矩阵书${combos}`;books.set(book,[row]);
+          const expected=structuredClone(authoring.inspectEntry(mc.domain,row).explicitRule);expectedEdits[mc.domain](expected);
+          load(mc.domain,row,ingress,book);
+          assert.equal(bodyDiv.querySelector('.aw-dev-raw').textContent,row.content,label);
+          stageGClick(bodyDiv,`[data-aw-dev-rule-format="${target}"]`);
+          mc.edit(bodyDiv);
+          const preview=bodyDiv.querySelector('.aw-dev-raw').textContent;
+          stageGClick(bodyDiv,'[data-aw-dev-export-json="1"]');
+          const exported=JSON.parse(UI.devLastExportedJson).entries[0];
+          assert.equal(exported.content,preview,label);
+          assert.deepEqual(exported.key,row.key,label);
+          const before=writes();stageGClick(bodyDiv,mc.saveSel);await nextTurn();
+          assert.equal(writes(),before+1,label);
+          const [saved]=books.get(book);assert.equal(saved.content,preview,label);assert.deepEqual(saved.key,row.key,label);
+          const parsed=authoring.inspectEntry(mc.domain,saved);
+          assert.deepEqual(parsed.diagnostics,[],label);
+          const format=target==='preserve'?source:target;assert.equal(parsed.sourceFormat,format,label);
+          if(format==='yaml')assert.doesNotMatch(saved.content,/<%#/,label);
+          assert.deepEqual(xsmYamlComparable(mc.domain,parsed.explicitRule),xsmYamlComparable(mc.domain,expected),label);
+          mc.checkRule(parsed.explicitRule);
+          if(format==='ejs')assertLive(mc.domain,parse(mc.domain,saved));
+          combos++;
+        }
+      }
+    }
+    assert.equal(combos,54);
+  });
+
+  stageGTest("Stage G :: creature A/B reset and nested preferences", async () => {
+    const {UI,authoring,bodyDiv,devCtrl,writes,books,render,load,form,snap,parse}=studio();
+    UI.devActiveDomain='creature';
+    const cCardA = parseCreatureEntries([{
+      comment: '[DLC][魔物][霜爪狼]',
+      content: [
+        '真名: 霜爪狼',
+        '生物分类: 自然魔物',
+        '生命层级: 第四层级',
+        '生态频度: 罕见',
+        '体型档位: 大型',
+        '食性角色: 掠食',
+        '社会习性: 群居',
+        '生态位阶: 霸主尊位',
+        '核心定义: 寒原狼王。',
+        '栖息地: 诺斯加德的霜镜港',
+        '能力:',
+        '  霜袭: 冻结撕咬。',
+        '材料价值:',
+        '  霜狼牙: 锋利冰牙。',
+        '环境条件:',
+        '  适用大区: [诺斯加德]',
+        '  适用子区: [白港]',
+        '生态偏好:',
+        '  生境安全: 10~40',
+        '  魔力浓度: 60~95',
+        '伴生修正:',
+        '  - 目标: 寒暑',
+        '    偏移: -15'
+      ].join('\n')
+    }])[0];
+    const cCardB = parseCreatureEntries([{
+      comment: '[DLC][魔物][灰毛兔]',
+      content: [
+        '真名: 灰毛兔',
+        '生物分类: 自然魔物',
+        '生命层级: 第一层级',
+        '生态频度: 常见',
+        '栖息地: 奥古斯丁与风语草原'
+      ].join('\n')
+    }])[0];
+
+    devCtrl.applyEntryToCreatureDraft(cCardA);
+    assert.equal(UI.devCreatureForm.abilities.length, 1);
+    assert.equal(UI.devCreatureForm.drops.length, 1);
+    assert.deepEqual(UI.devCreatureForm.subRegionIds, ['nosgard_whiteport']);
+    assert.equal(UI.devCreatureForm.safetyMin, 10);
+    assert.equal(UI.devCreatureForm.safetyMax, 40);
+
+
+    devCtrl.applyEntryToCreatureDraft(cCardB);
+    assert.deepEqual([UI.devCreatureForm.abilities.length,UI.devCreatureForm.drops.length],[0,0]);
+    assert.equal(UI.devCreatureForm.fields['核心定义'],'');assert.deepEqual(UI.devCreatureForm.subRegionIds,[]);
+    devCtrl.applyEntryToCreatureDraft(cCardA);
+    UI.devCreatureForm.targetBook='魔物测试书';render();
+    stageGInput(bodyDiv,'[data-aw-dev-c-rule-min="mana"]',50);
+    stageGClick(bodyDiv,'[data-aw-dev-rule-format="ejs"]');
+    stageGClick(bodyDiv,'[data-aw-dev-c-save="1"]');await nextTurn();assert.equal(writes(),1);
+    const saved=authoring.inspectEntry('creature',books.get('魔物测试书')[0]);
+    assert.equal(saved.explicitRule.preferences,undefined);
+    assert.deepEqual(saved.explicitRule.ecologicalProfile.preferences.mana,[50,95]);
+    assert.equal(saved.explicitRule.trophicRole,'predator');assert.deepEqual(saved.explicitRule.companion_pull,{axis:'temperature',offset:-15});
+    assert.match(saved.narrativeContent,/霜袭/);assert.match(saved.narrativeContent,/霜狼牙/);
+  });
+
+  stageGTest("Stage G :: 55℃, multi-period rain_light and half-open slot order", async () => {
+    const {UI,authoring,bodyDiv,devCtrl,writes,books,render,load,form,snap,parse}=studio();
+    const wYamlContent = [
+      '自然天象-绯烬焚风:',
+      '  天象层级: 大区',
+      '  气象图标: 沙暴',
+      '  预报简介: 日下散出热气。',
+      '  荒原行商手记: 水囊像漏了一样。',
+      '  景象: 天光如熔铜。',
+      '  旅途钩子: 及时补水。',
+      '  环境条件:',
+      '    适用大区: [兽族大草原, 龙脊山脉]',
+      '    排除子区: [巡天王庭]',
+      '    适用月份: 4~8月',
+      '    触发时段: [午, 暮]',
+      '    寒暑: 20~90',
+      '    摄氏温度: -20~55℃',
+      '    天气前提: 小雨',
+      '  环境修正:',
+      '    寒暑偏移: +12',
+      '    槽位推力: {炽暖: 中升}'
+    ].join('\n');
+    const wRow = { uid: 1, comment: '[DLC][天气][绯烬焚风]', content: wYamlContent };
+
+    load('weather',wRow,'codex');
+    assert.equal(UI.devForm._ruleUi.celsiusMax,55);assert.equal(UI.devForm.periodId,'noon,dusk');assert.equal(UI.devForm.weatherPremise,'小雨');
+    stageGInput(bodyDiv,'[data-aw-dev-rule-min="temp"]',35);
+    stageGClick(bodyDiv,'[data-aw-dev-export-json="1"]');
+    const rule=authoring.importWorldbook('weather',UI.devLastExportedJson).entries[0].explicitRule;
+    assert.deepEqual(rule.axes,{celsius:[-20,55],temp:[35,90]});assert.deepEqual(rule.time.periods,['noon','dusk']);
+    assert.equal(rule.sky.weatherCondition,'rain_light');assert.deepEqual(rule.effects,{axisDeltas:{temp:12},slotPulses:{heat:.16}});
+    const pYamlContent = [
+      '巡山人手记：雪化作白雾。',
+      '现象归卷：自然',
+      '现象分类：良性',
+      '现象烈度：中度',
+      '景象：泉边浮起暖雾。',
+      '叙事钩子：泉眼边可以避寒。',
+      '环境条件：',
+      '  安全度：25~80',
+      '  槽位门限：',
+      '    魔力：[45, 155)',
+      '    严寒：>=88'
+    ].join('\n');
+    const pRow = { uid: 2, comment: '[DLC][现象][暖泉白雾]', content: pYamlContent };
+
+    load('phenology',pRow);
+    assert.deepEqual(UI.devPhenologyForm._ruleUi.slotOrder,['mana','cold']);
+    stageGInput(bodyDiv,'[data-aw-dev-p-safety-min="1"]',30);
+    stageGClick(bodyDiv,'[data-aw-dev-rule-format="ejs"]');
+    stageGClick(bodyDiv,'[data-aw-dev-export-json="1"]');
+    const p=authoring.importWorldbook('phenology',UI.devLastExportedJson).entries[0].explicitRule;
+    assert.equal(p.safetyMin,30);assert.deepEqual(p.slotGates,[{slot:'mana',stage:'custom',min:45,max:155},{slot:'cold',stage:'high',min:88}]);
+  });
+
+  stageGTest("Stage G :: source-line diagnosis, blocked writes and online repair", async () => {
+    const {UI,authoring,bodyDiv,devCtrl,writes,books,render,load,form,snap,parse}=studio();
+    UI.devActiveDomain='phenology';
+    const errRow = {
+      uid: 3,
+      comment: '[DLC][现象][错误测试卡]',
+      content: '景象：测试。\n环境条件：\n  安全度：95~20'
+    };
+    const errImported = authoring.importWorldbook('phenology', { entries: { 3: errRow } }).entries[0];
+    devCtrl.applyEntryToPhenologyDraft(errImported);
+    UI.devPhenologyForm.targetBook = '现象测试书';
+    devCtrl.renderDevStudioPane({ bodyDiv });
+
+    const diagBox = bodyDiv.querySelector('[data-aw-dev-diagnostics="1"]');
+    assert.ok(diagBox, 'renders diagnostics container');
+    const diagItem = diagBox.querySelector('[data-aw-dev-diag-code="INTERVAL_REVERSED"]');
+    assert.ok(diagItem, 'renders INTERVAL_REVERSED diagnostic item on load');
+    assert.equal(diagItem.getAttribute('data-aw-dev-diag-line'), '3', 'diagnostic points to exact line 3');
+
+    // Click diagnostic item -> focuses raw editor on line 3
+    const rawEditor = bodyDiv.querySelector('[data-aw-dev-raw-editor="1"]');
+    let selected; rawEditor.setSelectionRange=(from,to)=>{selected=[from,to];};
+    diagItem.onclick(event);
+    assert.equal(rawEditor.value.slice(...selected).trim(),'安全度：95~20');
+    assert.equal(rawEditor.getAttribute('data-aw-focused-line'), '3', 'clicking diagnostic focuses line 3 in raw editor');
+
+    // Attempt save while error is present -> 0 host writes
+    const writesBeforeErrSave = writes();
+    bodyDiv.querySelector('[data-aw-dev-p-save="1"]').onclick({ stopPropagation() {} });
+    await nextTurn();
+    assert.equal(writes(), writesBeforeErrSave, 'save is blocked with 0 host writes when error exists');
+
+    assert.throws(()=>authoring.exportWorldbook('phenology',[{name:'错误测试卡',content:errRow.content}]),{code:'INVALID_DRAFT'});
+    // Attempt export while error is present -> caught and reported in status
+    bodyDiv.querySelector('[data-aw-dev-export-json="1"]').onclick({ stopPropagation() {} });
+    assert.match(UI.devPhenologyForm.statusMsg, /导出失败/, 'export catches INVALID_DRAFT and shows error status');
+
+    // Fix error in raw editor -> diagnostics clear -> save succeeds (1 host write)
+    rawEditor.value = '景象：测试。\n环境条件：\n  安全度：20~95';
+    rawEditor.oninput({ stopPropagation() {} });
+    assert.equal(bodyDiv.querySelector('[data-aw-dev-diagnostics="1"]').getAttribute('data-aw-dev-diag-count'), '0', 'fixing raw editor clears error diagnostics');
+    bodyDiv.querySelector('[data-aw-dev-p-save="1"]').onclick({ stopPropagation() {} });
+    await nextTurn();
+    assert.equal(writes(), writesBeforeErrSave + 1, 'save writes 1 time after error is fixed');
+  });
+
+  stageGTest("Stage G :: reserved warnings, lossy conversion, manifest and custom preservation", async () => {
+    const {UI,authoring,bodyDiv,devCtrl,writes,books,render,load,form,snap,parse}=studio();
+    UI.devActiveDomain='phenology';
+    const warnContent = [
+      '景象：带预留字段的现象。',
+      '环境条件：',
+      '  安全度：20~80',
+      '  寒暑：30~70'
+    ].join('\n');
+    const warnRow = { uid: 10, comment: '[DLC][现象][预留告警卡]', content: warnContent };
+    devCtrl.applyEntryToPhenologyDraft(authoring.importWorldbook('phenology', { entries: { 10: warnRow } }).entries[0]);
+    UI.devPhenologyForm.targetBook = '现象测试书';
+    devCtrl.renderDevStudioPane({ bodyDiv });
+
+    const warnDiag = bodyDiv.querySelector('[data-aw-dev-diag-code="UNIMPLEMENTED_ENGINE_CAPABILITY"]');
+    assert.ok(warnDiag, 'renders UNIMPLEMENTED_ENGINE_CAPABILITY warning on load');
+    assert.equal(warnDiag.getAttribute('data-aw-dev-diag-severity'), 'warning');
+
+    // Edit safetyMin under preserve -> warning does NOT block save and reserved line 寒暑: 30~70 is NOT swallowed!
+    const pMinWarn = bodyDiv.querySelector('[data-aw-dev-p-safety-min="1"]');
+    pMinWarn.value = '35';
+    pMinWarn.oninput({ stopPropagation() {} });
+    const warnPreserveRaw = bodyDiv.querySelector('.aw-dev-raw').textContent;
+    assert.match(warnPreserveRaw, /安全度: 35~80/, 'updates 安全度 under preserve');
+    assert.match(warnPreserveRaw, /寒暑[:：]\s*30~70/, 'preserve mode does not swallow reserved 寒暑 declaration');
+    const wBeforeWarn = writes();
+    bodyDiv.querySelector('[data-aw-dev-p-save="1"]').onclick({ stopPropagation() {} });
+    await nextTurn();
+    assert.equal(writes(), wBeforeWarn + 1, 'warning does not block save in preserve mode');
+
+    // Attempting to convert card with reserved declaration to EJS must report LOSSY_FORMAT_CONVERSION error and keep original text
+    bodyDiv.querySelector('[data-aw-dev-rule-format="ejs"]').onclick({ stopPropagation() {} });
+    const lossyDiag = bodyDiv.querySelector('[data-aw-dev-diag-code="LOSSY_FORMAT_CONVERSION"]');
+    assert.ok(lossyDiag, 'converting reserved card to ejs produces LOSSY_FORMAT_CONVERSION error');
+    const wBeforeLossy = writes();
+    bodyDiv.querySelector('[data-aw-dev-p-save="1"]').onclick({ stopPropagation() {} });
+    await nextTurn();
+    assert.equal(writes(), wBeforeLossy, 'lossy format conversion error blocks save (0 host writes)');
+
+    // Switch to clean card -> old diagnostics are completely cleared
+    assert.equal(bodyDiv.querySelector('.aw-dev-raw').textContent,warnContent,'failed conversion retains original bytes');
+    load('phenology',fixture('phenology','清洁卡','景象：清光。'));
+    devCtrl.renderDevStudioPane({ bodyDiv });
+    assert.equal(bodyDiv.querySelector('[data-aw-dev-diagnostics="1"]').getAttribute('data-aw-dev-diag-count'), '0', 'switching cards clears all old diagnostics');
+
+
+    const manifest={id:'custom_stageg',label:'集成自定义域',enabledSignals:['axis.temperature']};
+    authoring.registerAdapter(manifest.id,{entryPrefix:'[DLC][集成域]'});
+    const book=authoring.exportWorldbook(manifest.id,[{name:'样例',rule:{ranges:{'axis.temperature':[20,80]}}}],manifest);
+    assert.match(book.entries[0].content,/<%# astaria-domain-manifest:v1/);
+    assert.match(book.entries[1].content,/<%# astaria-custom-rules:v1/);
+    assert.deepEqual(authoring.importWorldbook(manifest.id,book).entries[0].rule,{ranges:{'axis.temperature':[20,80]}});
+  });
+
+  stageGTest("Stage G :: four themes, two prose renderers, fragments and empty prose", async () => {
+    const sentinelText = [
+      '自然天象-哨兵测试:',
+      '  旅人手记: "正常手记内容"',
+      '  景象: 正常景象内容',
+      '  环境条件:',
+      '    寒暑: 30~79',
+      '    排除地点词: [绝密规则哨兵_ALPHA]',
+      '  抽选调度:',
+      '    追猎别名: [绝密规则哨兵_BETA]',
+      '  环境修正:',
+      '    星穹横幅注记: 绝密规则哨兵_GAMMA'
+    ].join('\n');
+    for (const theme of ['journal', 'parchment', 'archive', 'minimal']) {
+      const h1 = formatLoreSections(sentinelText, '哨兵测试', '', theme, 'weather');
+      const h2 = formatLoreJournalHtml({ name: '哨兵测试', content: sentinelText, domain: 'weather' }, theme);
+      for (const h of [h1, h2]) {
+        assert.ok(h.includes('正常景象内容'), `theme ${theme} retains normal prose`);
+        assert.doesNotMatch(h, /绝密规则哨兵|环境条件|抽选调度|环境修正|30~79/, `theme ${theme} has zero rule/sentinel leakage`);
+      }
+    }
+    const fragHtml = formatLoreFragmentSections(sentinelText, '哨兵测试', '', 'journal', { browseAll: true, domain: 'weather' });
+    assert.doesNotMatch(fragHtml, /绝密规则哨兵|环境条件|抽选调度|环境修正/, 'fragment sections have zero rule/sentinel leakage');
+
+    // Rule-only card (empty prose after sanitization) must NOT fallback to raw!
+    const ruleOnlyText = '环境条件:\n  寒暑: 30~79\n  排除地点词: [绝密纯规则卡哨兵]';
+    for (const theme of ['journal', 'parchment', 'archive', 'minimal']) {
+      const h1 = formatLoreSections(ruleOnlyText, '纯规则', '', theme, 'weather');
+      const h2 = formatLoreJournalHtml({ name: '纯规则', content: ruleOnlyText, domain: 'weather' }, theme);
+      const fl = extractLoreFragmentList(ruleOnlyText, '纯规则', '', 'weather');
+      assert.doesNotMatch(h1 + h2 + JSON.stringify(fl), /绝密纯规则卡哨兵|环境条件|30~79/, `rule-only card in ${theme} never falls back to raw`);
+    }
+  });
+}
+
 runTest('Batch E3 :: Stage M2 Custom Map Landmarks Controller, 0/1/64 Pins, 3-State Display, Lifecycle & Player/Dev Draft Separation', 'validates Player effective polygon isolation from unapplied Dev drafts, subscriber stability across mount/unmount/remount, 0/1/64 pins, 3-state display (always/near/hidden), and lossless M3 extraProps on update without external floor', () => {
   const { applyEffectiveGeoPatches } = require('../src/effectiveGeo');
   const { createMapSubRegionHighlight } = require('../src/ui/map/mapSubRegionHighlight');

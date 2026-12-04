@@ -1,13 +1,15 @@
-const { readAstariaRuleBlock, mergeAstariaRules } = require('./weatherRuleEngine');
+const { readAstariaRuleBlock, mergeAstariaRules, normalizeWeatherRule } = require('./weatherRuleEngine');
+const { compileXsmNaturalYaml, mergeThreeLayerRules, serializeXsmNaturalYaml, xsmYamlLeafRecords, xsmYamlComparable, xsmYamlEditNatural,
+  xsmYamlStripSpans, xsmYamlConversionError, xsmYamlEqual, xsmYamlMerge, xsmYamlGet, xsmYamlSet } = require('./xsmYamlCompiler');
 const { listDomainSignals, getDomainSignal, registerSignal, resolveSignalOptions, DOMAIN_SIGNAL_PRESETS, normalizeCustomRule, evaluateCustomDomainRule } = require('./domainSignals');
-const { parseLoreEntries, stripWorkshopMeta, extractField } = require('./loreScanner');
+const { parseLoreEntries, stripWorkshopMeta, extractField, getLoreAuthorSource } = require('./loreScanner');
 const { parseCreatureEntries, evaluateCreature } = require('./creatures');
 const { parsePhenomenaEntries, evaluatePhenomenaRule } = require('./phenologyRuleEngine');
 const { computeRawSubRegion, projectSiteSafety, normalizeEnvironmentView } = require('./envKernel');
 const { readSite } = require('./phenology');
 const { parseWorldTime, FESTIVALS } = require('./calendar');
 const { REGIONS } = require('./regions');
-const { getGeoRevision, effGeoMatchesScope } = require('./effectiveGeo');
+const { getEffectiveGeo, getGeoRevision, effGeoMatchesScope } = require('./effectiveGeo');
 const { computeWorldWeather, evaluateEntryRadar, matchEntryCondition, buildRegionSpecialPlan, buildLocalSurprisePlan,
   executeWeatherPlan, resolvePhenomenonBaseOverride, weatherFixedGlobalVisible } = require('./engine');
 const { createWeatherAuthoringFacade, devWorldbookDefaults, savePhenomenonToWorldbook } = require('./devEditor');
@@ -129,24 +131,120 @@ function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContex
   const protocols={weather:'rules',creature:'creature-rules',phenology:'phenology-rules'};
   const specs={weather:{entryPrefix:'[DLC][天气]'},creature:{entryPrefix:'[DLC][魔物]'},phenology:{entryPrefix:'[DLC][现象]'}};
   function meta(id){id=canonical(id);const value=adapters.get(id)||specs[id];if(!value)throw Error('Unknown authoring domain: '+id);return id==='weather'?{...weather.getDomainMeta(id),...value}:value;}
-  function preview(id,form){id=canonical(id);const a=meta(id);if(a.previewEntry)return a.previewEntry(form);
-    const native=id==='weather'?weather.previewEntry(id,form).entry:devWorldbookDefaults(form);
-    const title=form.comment||native.comment||`${a.entryPrefix}[${form.name}]`;
-    const body=form.content??native.content??[`${form.name}:`,...Object.entries(form.fields||{}).map(([k,v])=>`  ${k}: ${v}`)].join('\n');
-    const content=form.rule?`${stripWorkshopMeta(body)}\n<%# astaria-${protocols[id]||'custom-rules'}:v1\n${JSON.stringify(form.rule,null,2)}\n%>`:body;
-    return {title,content,entry:{...native,uid:form.uid??0,comment:title,name:title,content}};
+  const hasError=ds=>ds.some(d=>d.severity==='error');
+  const uniqueDiagnostics=ds=>[...new Map(ds.map(d=>[`${d.line}:${d.code}:${d.fieldPath}`,d])).values()].sort((a,b)=>a.line-b.line);
+  function parseEntry(id,raw){return id==='weather'?parseLoreEntries([raw]).all[0]:id==='creature'?parseCreatureEntries([raw])[0]:parsePhenomenaEntries([raw])[0];}
+  function rawSource(id,raw){
+    if(raw?.sourceEntry)return raw.sourceEntry;if(raw?.rawEntry)return raw.rawEntry;
+    const direct=getLoreAuthorSource(raw);if(direct)return direct;
+    if(raw?.rule&&raw.name){
+      const cat=getCatalog?.(id),matches=(cat?.all||[]).filter(e=>e.name===raw.name&&(!raw.sourceWorld||e.sourceWorld===raw.sourceWorld));
+      return matches.length===1?getLoreAuthorSource(matches[0])||null:null;
+    }
+    return raw;
   }
-  function exportBook(id,forms,manifest){const rows=forms.map(f=>f.rawEntry?{...f.rawEntry}:preview(id,f).entry);if(manifest)rows.unshift({uid:0,comment:`[DLC][系统定义][${manifest.label}]`,constant:false,disable:true,key:[],content:`<%# astaria-domain-manifest:v1\n${JSON.stringify(manifest,null,2)}\n%>`});return {entries:Object.fromEntries(rows.map((r,i)=>[i,{...r,uid:i}]))};}
-  function importBook(id,input){const rows=Object.values((typeof input==='string'?JSON.parse(input):input).entries);return {manifest:[...readDomainManifests(rows).values()][0]||null,entries:rows.filter(r=>!r.comment?.startsWith('[DLC][系统定义]')).map(r=>({name:(r.comment||r.name||'').match(/\[([^\]]+)\]$/)?.[1],comment:r.comment,content:stripWorkshopMeta(r.content),rule:protocols[canonical(id)]?readAstariaRuleBlock(r.content,protocols[canonical(id)]):authoringReadCustomRule(r.content),rawEntry:r}))};}
+  function inspectEntry(id,rawEntry){
+    id=canonical(id);if(!protocols[id])return null;
+    const raw=rawSource(id,rawEntry);
+    if(!raw||typeof raw.content!=='string')return {entry:null,sourceContent:null,narrativeContent:'',explicitRule:{},sources:{},sourceFormat:'plain',diagnostics:xsmYamlConversionError('','未找到此条目的原始世界书正文。').diagnostics};
+    const sourceContent=raw.content,entry=parseEntry(id,raw)||null;
+    const expectedHeader=new RegExp(`<%#\\s*astaria-${protocols[id]}:v1\\b`);
+    const hasLegacy=expectedHeader.test(sourceContent);
+    let decoded={},invalid=false;
+    if(hasLegacy)try{decoded=readAstariaRuleBlock(sourceContent,protocols[id],{strict:true});}catch{invalid=true;}
+    const legacy=id==='weather'?normalizeWeatherRule(decoded,{naturalPaths:[]}):decoded;
+    const natural=compileXsmNaturalYaml(sourceContent,id,getEffectiveGeo(),{authorityTier:legacy.authorityTier,tier:entry?.tier});
+    const {split}=natural,malformed=hasLegacy&&(invalid||split.legacyBlocks.length!==1);
+    const canonicalLegacy=id==='weather'&&split.hasNatural?normalizeWeatherRule(legacy,{naturalPaths:['geo.allowedRegions','time.allowedPeriods'].filter(p=>xsmYamlGet(legacy,p.split('.'))!==undefined&&xsmYamlGet(legacy,p.split('.').slice(0,-1).concat(p.endsWith('Regions')?'regionIds':'periods'))===undefined)}):legacy;
+    const merged=mergeThreeLayerRules({},canonicalLegacy,natural),sources={};
+    const leaves=(o,path=[])=>Object.entries(o||{}).forEach(([k,v])=>{const p=[...path,k];if(v&&typeof v==='object'&&!Array.isArray(v))leaves(v,p);else sources[p.join('.')]={layer:2,line:split.legacyBlocks[0]?.line??null};});
+    leaves(canonicalLegacy);for(const [p,s] of Object.entries(xsmYamlLeafRecords(natural)))sources[p]={layer:3,line:s.line};
+    const diagnostics=uniqueDiagnostics([...merged.diagnostics,...entry?.diagnostics||[],...(malformed?[{code:'INVALID_LEGACY_BLOCK',severity:'error',line:split.legacyBlocks[0]?.line??sourceContent.slice(0,sourceContent.search(expectedHeader)).split('\n').length,fieldPath:'旧式规则',message:'旧规则块不能安全解码或重复声明。',suggestion:'核对协议头及 JSON，或显式删除有问题的旧块。'}]:[])]);
+    return {entry,sourceContent,narrativeContent:stripWorkshopMeta(split.narrativeBody),explicitRule:merged.rule,sources,sourceFormat:split.hasNatural?(hasLegacy?'mixed':'yaml'):hasLegacy?'ejs':'plain',diagnostics};
+  }
+  function preview(id,form){
+    id=canonical(id);const a=meta(id);if(a.previewEntry)return a.previewEntry(form);
+    const native=id==='weather'?weather.previewEntry(id,form).entry:devWorldbookDefaults(form);
+    const title=form.comment||form.sourceEntry?.comment||native.comment||`${a.entryPrefix}[${form.name}]`;
+    const original=form.sourceContent??form.sourceEntry?.content??form.rawEntry?.content;
+    const originalNarrative=typeof original==='string'&&protocols[id]?stripWorkshopMeta(compileXsmNaturalYaml(original,id,getEffectiveGeo()).split.narrativeBody):null;
+    const body=(form.content===originalNarrative&&original!==undefined?original:form.content)??original??native.content??[`${form.name}:`,...Object.entries(form.fields||{}).map(([k,v])=>`  ${k}: ${v}`)].join('\n');
+    const dto=content=>({...native,uid:form.uid??0,comment:title,name:title,content});
+    if(!protocols[id]||title.startsWith('[DLC][系统定义]')||/<%#\s*astaria-(?:domain-manifest|geo-patch):v1/.test(body)&&!form.rule){
+      const content=form.rule?`${stripWorkshopMeta(body)}\n<%# astaria-${protocols[id]||'custom-rules'}:v1\n${JSON.stringify(form.rule,null,2)}\n%>`:body;
+      return {title,content,entry:dto(content),diagnostics:[],canSave:true};
+    }
+    const source=inspectEntry(id,{...dto(body),rule:undefined});
+    const split=compileXsmNaturalYaml(body,id,getEffectiveGeo()).split, geo=getEffectiveGeo();
+    const requested=form.ruleFormat||'preserve',dirty=(form.dirtyPaths||[]).filter(p=>typeof p==='string'&&!p.startsWith('fields.')&&!p.split('.').some(k=>['__proto__','constructor','prototype'].includes(k)));
+    const edited=original===undefined||dirty.length||requested!=='preserve';
+    const input=id==='weather'?normalizeWeatherRule(form.rule||{},{naturalPaths:[]}):form.rule||{};
+    const before=source.explicitRule,after=original===undefined?xsmYamlMerge(before,input):xsmYamlMerge(before);
+    for(const p of dirty){const keys=p.split('.'),v=xsmYamlGet(input,keys);xsmYamlSet(after,keys,v);}
+    if(original!==undefined&&!dirty.length&&requested!=='preserve'&&form.rule)Object.assign(after,xsmYamlMerge(after,input));
+    let content=body,diagnostics=source.diagnostics;
+    const emitEjs=(text,rule,spans)=>{
+      const data=JSON.stringify(rule,null,2).replace(/%>/g,'%\\u003e');
+      const nl=text.includes('\r\n')?'\r\n':'\n';
+      const block=`<%# astaria-${protocols[id]}:v1\n${data}\n%>`.replace(/\n/g,nl);
+      if(spans.length===1){const s=spans[0];return text.slice(0,s.start)+block+text.slice(s.end);}
+      return `${text}${text&&!text.endsWith('\n')?nl:''}${block}`;
+    };
+    if(!hasError(diagnostics)&&edited){
+      if(requested==='yaml')({content,diagnostics}=serializeXsmNaturalYaml(id,{content:body,sourceContent:body,rule:after,effectiveGeo:geo}));
+      else if(requested==='ejs'){
+        const yamlRule=compileXsmNaturalYaml(body,id,geo),bad=source.diagnostics.some(d=>['UNIMPLEMENTED_ENGINE_CAPABILITY','UNKNOWN_GEO_NAME'].includes(d.code));
+        const hasComment=split.sections.some(s=>s.text.split(/\r?\n/).some(l=>/^\s*#|\s+#/.test(l)));
+        if(bad||hasComment||source.sourceFormat==='mixed'&&source.diagnostics.some(d=>d.code==='LEGACY_BLOCK_OVERRIDDEN'))({content,diagnostics}=xsmYamlConversionError(body,'原稿含重叠规则、未实现声明、未解析地名或规则注释；不能无损转换成旧块。'));
+        else if(Object.keys(after).length||split.legacyBlocks.length){
+          // Preserve top-level identity and flat prose fields. Only protocol-owned spans are removed.
+          const base=xsmYamlStripSpans(split.narrativeBody,compileXsmNaturalYaml(split.narrativeBody,id,geo).split.legacyBlocks);
+          const explicit=xsmYamlMerge(after);
+          if(id==='weather'){
+            if(Object.hasOwn(yamlRule.patch.time||{},'periods'))(explicit.time||={}).allowedPeriods=explicit.time.periods;
+            if(Object.hasOwn(yamlRule.patch.geo||{},'regionIds'))(explicit.geo||={}).allowedRegions=source.entry?.geoScope?.restricted?source.entry.regionIds:null;
+          }
+          content=emitEjs(base,explicit,[]);
+          const check=inspectEntry(id,{...dto(content),rule:undefined});
+          if(!xsmYamlEqual(xsmYamlComparable(id,explicit),xsmYamlComparable(id,check.explicitRule)))({content,diagnostics}=xsmYamlConversionError(body,'目标旧式块无法保留全部显式规则。'));
+        }
+      }else if(split.hasNatural&&dirty.length){
+        const forceLegacy=source.sourceFormat==='mixed',old=readAstariaRuleBlock(body,protocols[id]),initial=compileXsmNaturalYaml(body,id,geo,{authorityTier:old.authorityTier,tier:source.entry?.tier}).patch;
+        const next=xsmYamlMerge(initial),l2=xsmYamlMerge(old),paths=[];
+        for(const p of dirty){const keys=p.split('.');if(forceLegacy&&source.sources[p]?.layer===2)xsmYamlSet(l2,keys,xsmYamlGet(after,keys));else {xsmYamlSet(next,keys,xsmYamlGet(after,keys));paths.push(p);}}
+        if(paths.length)({content,diagnostics}=xsmYamlEditNatural(id,body,initial,next,geo,paths));
+        if(!hasError(diagnostics)&&!xsmYamlEqual(old,l2))content=emitEjs(content,l2,compileXsmNaturalYaml(content,id,geo).split.legacyBlocks);
+      }else if(!split.hasNatural&&Object.keys(after).length&&(dirty.length||original===undefined&&form.rule))content=emitEjs(body,after,split.legacyBlocks);
+    }
+    const result=inspectEntry(id,{...dto(content),rule:undefined});
+    diagnostics=uniqueDiagnostics([...diagnostics,...result.diagnostics]);
+    return {title,content,entry:dto(content),diagnostics,canSave:!hasError(diagnostics)};
+  }
+  function exportBook(id,forms,manifest){
+    const rows=forms.map(f=>{
+      const raw=f.rawEntry||f.sourceEntry;
+      if(raw&&(!f.ruleFormat||f.ruleFormat==='preserve')&&!f.dirtyPaths?.length&&(f.content===undefined||f.content===raw.content)&&(!f.comment||f.comment===raw.comment))return {...raw};
+      const result=preview(id,f);if(result.canSave===false)throw Object.assign(Error('条目有未修正的规则错误。'),{code:'INVALID_DRAFT',diagnostics:result.diagnostics});
+      return raw?{...result.entry,...raw,comment:result.entry.comment,name:result.entry.name,content:result.content}:result.entry;
+    });
+    if(manifest)rows.unshift({uid:0,comment:`[DLC][系统定义][${manifest.label}]`,constant:false,disable:true,key:[],content:`<%# astaria-domain-manifest:v1\n${JSON.stringify(manifest,null,2)}\n%>`});
+    return {entries:Object.fromEntries(rows.map((r,i)=>[i,{...r,uid:i}]))};
+  }
+  function importBook(id,input){
+    const rows=Object.values((typeof input==='string'?JSON.parse(input):input).entries);
+    return {manifest:[...readDomainManifests(rows).values()][0]||null,entries:rows.filter(r=>!r.comment?.startsWith('[DLC][系统定义]')).map(r=>{
+      const info=inspectEntry(id,r);return {name:(r.comment||r.name||'').match(/\[([^\]]+)\]$/)?.[1],comment:r.comment,content:info?.narrativeContent??stripWorkshopMeta(r.content),rule:info?.explicitRule??authoringReadCustomRule(r.content),rawEntry:r,...info};
+    })};
+  }
   function evaluateDraftLive(id,form,opt={}) {id=canonical(id);const a=meta(id);if(a.evaluateDraftLive)return a.evaluateDraftLive(form,opt);
-    const draft=preview(id,form).entry,snap=opt.snapshot||getSnap()||computeWorldWeather(),view=snap.environment;
-    if(id==='creature'){const entry=parseCreatureEntries([draft])[0];return {entry,radar:entry?evaluateCreature(entry,snap):null};}
+    const {entry:draft,diagnostics=[]}=preview(id,form),snap=opt.snapshot||getSnap()||computeWorldWeather(),view=snap.environment;
+    if(id==='creature'){const entry=parseCreatureEntries([draft])[0];return {entry,radar:entry?evaluateCreature(entry,snap):null,diagnostics};}
     if(id==='phenology'){
       const entry=parsePhenomenaEntries([draft])[0];
       const slots=Object.fromEntries(['heat','cold','drought','mana','imbalance'].map(k=>[k,{value:Math.max(0,Math.min(155,Number(opt.slots?.[k])||0))}]));
       const base=normalizeEnvironmentView(snap);
       const environment=Number.isFinite(opt.safety)?projectSiteSafety(base,opt.safety):base;
-      return entry ? {...evaluatePhenomenaRule(entry,readSite({...snap,environment}),slots),slots} : {active:false,siteMatches:false,requirements:[],slots};
+      return entry ? {...evaluatePhenomenaRule(entry,readSite({...snap,environment}),slots),slots,diagnostics} : {active:false,siteMatches:false,requirements:[],slots,diagnostics};
     }
     if(id!=='weather'){
       const defaults = !opt.snapshot ? getSignalContext?.() : undefined;
@@ -156,20 +254,22 @@ function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContex
       }
       return {entry:draft,...evaluateCustomDomainRule(authoringReadCustomRule(draft.content),signalCtx,opt)};
     }
-    const entry=parseLoreEntries([draft]).all[0],all=[...(getCatalog('weather')?.all||[]).filter(e=>e.name!==entry.name),entry], enabled=all.filter(e=>!e.disabled);
+    const entry=parseLoreEntries([draft]).all[0];if(!entry)return {active:false,probPct:0,heatmap:[],diagnostics};
+    const all=[...(getCatalog('weather')?.all||[]).filter(e=>e.name!==entry.name),entry], enabled=all.filter(e=>!e.disabled);
     const catalog={all,enabled,byName:Object.fromEntries(all.map(e=>[e.name,e])),enabledByTier:Object.fromEntries(['micro','region','mana','celestial','grace','sovereign','disaster'].map(t=>[t,enabled.filter(e=>e.tier===t)]))};
     const loc=snap.location;
     const customLandmarks=loc?.landmark?[{...loc.landmark,regionId:loc.regionId,subRegionId:loc.subRegionId,aliases:[loc.raw]}]:undefined;
     const run=(where,time)=>computeWorldWeather({seed:snap.seed,worldLocation:where,worldTime:time,loreCatalog:catalog,customLandmarks});
     const time=(month,day=15)=>`复兴纪元${view.time.year||488}年-${month}月-${day}日-星期三-12:00`;
     const live=run(snap.location?.raw,snap.worldTime||time(view.time.month,view.time.day)); const radar=evaluateEntryRadar(entry,live);
-    return {...radar,heatmap:weatherMatrix(entry,catalog,snap)};
+    return {...radar,heatmap:weatherMatrix(entry,catalog,snap),diagnostics};
   }
-  return {getDomainMeta:meta,previewEntry:preview,listWritableBooks:weather.listWritableBooks,evaluateDraftLive,exportWorldbook:exportBook,importWorldbook:importBook,
+  return {getDomainMeta:meta,previewEntry:preview,inspectEntry,listWritableBooks:weather.listWritableBooks,evaluateDraftLive,exportWorldbook:exportBook,importWorldbook:importBook,
     listDomainSignals,getDomainSignal,registerSignal,resolveSignalOptions,getDomainSignalPresets:()=>DOMAIN_SIGNAL_PRESETS,
     registerAdapter(id,adapter){adapters.set(id,adapter);return ()=>adapters.get(id)===adapter && adapters.delete(id);},
     async saveEntry(id, form) {
-      const result = await savePhenomenonToWorldbook(host, form, (value, uid) => preview(id, { ...value, uid }).entry);
+      const draft=preview(id,form);if(draft.canSave===false)return {ok:false,diagnostics:draft.diagnostics};
+      const result = await savePhenomenonToWorldbook(host, form, (_value, uid) => ({...draft.entry,uid}));
       if (result.ok) await refresh();
       return { ...result, bookName: result.book };
     }

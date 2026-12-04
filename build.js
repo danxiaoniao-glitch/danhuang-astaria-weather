@@ -52,6 +52,8 @@ const ORDER_PLAYER = [
   'calendar.js',
   'regions.js',
   'effectiveGeo.js',
+  'xsmYamlLexicon.js',
+  'xsmYamlCompiler.js',
   'versioning.js',
   'envKernel.js',
   'domainSignals.js',

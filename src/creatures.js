@@ -1,5 +1,6 @@
 const { readAstariaRuleBlock, mergeAstariaRules } = require('./weatherRuleEngine');
-const { stripWorkshopMeta, extractImageUrls } = require('./loreScanner');
+const { compileXsmNaturalYaml, mergeThreeLayerRules } = require('./xsmYamlCompiler');
+const { stripWorkshopMeta, extractImageUrls, rememberLoreAuthorSource } = require('./loreScanner');
 const { REGIONS, REGION_BY_ID, SUBREGION_BY_ID } = require('./regions');
 const { normalizeEnvironmentView } = require('./envKernel');
 
@@ -30,7 +31,7 @@ function placeNames(place) {
 }
 
 // A macro name reused as a sub-region lookup hint does not indicate a sub-region habitat.
-const { getGeoRevision, effGeoLegacyIds, effGeoLegacySubIds, effGeoResolveScope, effGeoMatchesScope, effGeoScopeParents } = require('./effectiveGeo');
+const { getEffectiveGeo, getGeoRevision, effGeoLegacyIds, effGeoLegacySubIds, effGeoResolveScope, effGeoMatchesScope, effGeoScopeParents } = require('./effectiveGeo');
 let creatureGeoRevision=-1, creatureGeoIndexes;
 function getCreatureGeoIndexes() {
   const revision=getGeoRevision();
@@ -399,6 +400,14 @@ function classifyCreatureEncounter(fields, lifeLevel, rule) {
 }
 
 /** Parse a runtime array, ID map, or exported book. Disabled records remain available to the codex. */
+function creatureSafeEcology(profile){
+  if(!profile||typeof profile!=='object'||Array.isArray(profile))return {};
+  if(!Object.hasOwn(profile,'preferences'))return profile;
+  const values=profile.preferences;
+  return {...profile,preferences:Object.fromEntries(Object.entries(values&&typeof values==='object'&&!Array.isArray(values)?values:{}).filter(([axis,v])=>
+    ['safety','mana','intensity','temperature','moisture'].includes(axis)&&Array.isArray(v)&&v.length===2&&v.every(Number.isFinite)&&v[0]<=v[1]))};
+}
+
 function parseCreatureEntries(entries) {
   const source = entries?.entries && typeof entries.entries !== 'function' ? entries.entries : entries;
   const list = Array.isArray(source) ? source : Object.values(source || {});
@@ -409,13 +418,15 @@ function parseCreatureEntries(entries) {
     const title = titles.map(value => CREATURE_TITLE.exec(value)).find(Boolean);
     const event = titles.map(value => EVENT_TITLE.exec(value)).find(Boolean);
     if (!event && !title) continue;
-    const body = stripWorkshopMeta(raw.content);
+    const legacy=readAstariaRuleBlock(raw.content,'creature-rules');
+    const natural=event?null:compileXsmNaturalYaml(raw.content,'creature',getEffectiveGeo(),{authorityTier:legacy.authorityTier});
+    const hasNatural=natural?.split.hasNatural, body=stripWorkshopMeta(hasNatural?natural.split.narrativeBody:raw.content);
     const disabled = Boolean(event) || raw.disable === true || raw.enabled === false;
 
     // The event wrapper is itself a codex record. Its script is preserved as inert text.
     const parsed = event ? null : parseFields(body);
     const fields = parsed?.fields || {};
-    const imageUrls = extractImageUrls(raw.content, CREATURE_IMAGE_FIELDS);
+    const imageUrls = extractImageUrls(hasNatural?body:raw.content, CREATURE_IMAGE_FIELDS);
     const imageUrl = imageUrls[0] || '';
     const bareTitles = titles.map(value => value.replace(/^(?:\[[^\]]+\]\s*)+/, '').trim()).filter(Boolean);
     const taggedName = title?.input.replace(/^(?:\[[^\]]+\]\s*)+/, '').trim();
@@ -437,7 +448,7 @@ function parseCreatureEntries(entries) {
     const summary = sentence.length > 64 ? `${sentence.slice(0, 63)}…` : sentence;
     const rarity = fields['生态频度'] ?? fields['罕见度'] ?? fields['稀有度'];
     const rarityLabel = normalizeCreatureRarity(rarity) ?? inferRarity(sourceGroup, classification, habitat, lifeLevel);
-    const rule = readAstariaRuleBlock(raw.content, 'creature-rules');
+    const authored=hasNatural?mergeThreeLayerRules({},legacy,natural):null,rule=authored?.rule||legacy;
     const inferredGeo=inferGeography(habitat), legacyIds=effGeoLegacyIds(habitat);
     const inheritedLeaves=effGeoLegacySubIds(habitat);
     if(/风蚀荒原|啸风沙原|沉沙(?:砾)?谷|晶脉荒丘|匿泉/.test(habitat))inheritedLeaves.push('beast_frost');
@@ -448,12 +459,13 @@ function parseCreatureEntries(entries) {
     const migratedParents=effGeoScopeParents(legacyScope);
     const selectedParents=effGeoScopeParents(effGeoResolveScope({subRegionIds:selected}));
     const regionIds=hasMacro?rule.regionIds:Array.isArray(rule.subRegionIds)?[]:[...inferredGeo.regionIds.filter(id=>!migratedParents.includes(id)&&!selectedParents.includes(id)),...legacyIds];
-    const geoScope=hasMacro||selected.length||legacyIds.length||rule.excludedRegionIds?.length||rule.excludedSubRegionIds?.length?
+    const geoScope=hasMacro||selected.length||legacyIds.length||rule.excludedRegionIds?.length||rule.excludedSubRegionIds?.length||natural?.geoDenied?
       effGeoResolveScope({regionIds,subRegionIds:selected,excludedRegionIds:rule.excludedRegionIds,excludedSubRegionIds:rule.excludedSubRegionIds}):null;
+    if(natural?.geoDenied)Object.assign(geoScope,{restricted:true,wholeRegionIds:[],subRegionIds:[]});
     const trophicRole=typeof rule.trophicRole==='string'?rule.trophicRole:null;
     const sociality=typeof rule.sociality==='string'?rule.sociality:null;
     const sizeClass = ['tiny','medium','large','colossal'].includes(rule.sizeClass) ? rule.sizeClass : parseSizeClass(name, fields['体型']);
-    creatures.set(name, {
+    creatures.set(name,rememberLoreAuthorSource({
       name,
       codexId: `creature:${name}`,
       category,
@@ -484,8 +496,9 @@ function parseCreatureEntries(entries) {
       sizeClass,
       rarityLabel,
       rarityBase: RARITY_BASE[rarityLabel],
-      rule, ecologicalProfile: mergeAstariaRules(inferEcology(fields, category, lifeLevel, sizeClass), rule.ecologicalProfile || {})
-    });
+      ...(authored?{diagnostics:authored.diagnostics}:{}),
+      rule, ecologicalProfile: mergeAstariaRules(inferEcology(fields, category, lifeLevel, sizeClass), creatureSafeEcology(rule.ecologicalProfile))
+    },raw));
   }
   return [...creatures.values()];
 }
@@ -636,7 +649,7 @@ function describeTips(creature, profile, axes, gates) {
     intensity: ['等天气转剧，或探索气候更严酷的地貌。', '等天气平稳，或移步气候较温和的地貌。']
   };
   for (const [key, axis] of Object.entries(axes)) {
-    if (!axis.ok) tips.push(axisTips[key][Number(axis.current > axis.max)]);
+    if (!axis.ok&&Object.hasOwn(axisTips,key)) tips.push(axisTips[key][Number(axis.current > axis.max)]);
   }
   if (!tips.length) tips.push('当前环境符合生态偏好，可在记载栖息地继续探索。');
   return tips;
@@ -649,7 +662,9 @@ function evaluateCreature(creature, context = {}) {
   const gates = evaluateGates(creature, profile, env);
   const axes = {};
   let fitFactor = 1;
-  for (const [key, [min, max]] of Object.entries(profile.preferences)) {
+  for (const [key, range] of Object.entries(profile.preferences||{})) {
+    if(!Number.isFinite(env[key])||!Array.isArray(range)||range.length!==2||!range.every(Number.isFinite))continue;
+    const [min,max]=range;
     const current = Math.round(env[key]);
     const distance = Math.max(0, min - current, current - max);
     axes[key] = { current, min, max, ok: distance === 0 };

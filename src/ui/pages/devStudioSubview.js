@@ -1,6 +1,6 @@
 const { esc } = require('../host/domUtils');
 const { openAwImageLightbox } = require('../host/overlayManager');
-const { triggerStudioJsonDownload, resolveStudioGeoRevision } = require('../studio/studioShared');
+const { triggerStudioJsonDownload, resolveStudioGeoRevision, studioInspectEntry, studioWarmupAuthorSources, studioResolveRawAuthorEntry } = require('../studio/studioShared');
 const { createStudioCovenantHelper } = require('../studio/covenantSubview');
 const { createWeatherStudioPlugin } = require('../studio/weatherStudioPlugin');
 const { createCreatureStudioPlugin } = require('../studio/creatureStudioPlugin');
@@ -186,6 +186,15 @@ function createDevStudioController(ctx) {
     phenology: phenologyPlugin
   };
 
+  studioWarmupAuthorSources(getHost(), getOpts());
+  if (ctx.opts && ctx.opts.api && ctx.opts.api.store && typeof ctx.opts.api.store.subscribe === 'function') {
+    try {
+      ctx.opts.api.store.subscribe(['catalog', 'snapshot'], () => {
+        studioWarmupAuthorSources(getHost(), getOpts());
+      });
+    } catch (e) { /* ignore */ }
+  }
+
   function listCatalogEntriesForDomain(domainId) {
     const opts = getOpts();
     const domains = opts.api && opts.api.domains;
@@ -225,10 +234,24 @@ function createDevStudioController(ctx) {
 
   function hydrateEntryIntoDomain(domainId, entry) {
     const opts = getOpts();
+    const UI = getUI();
+    UI.devLastExportedJson = '';
     if (builtinPlugins[domainId]) {
       const labels = { weather: '天象', creature: '魔物', phenology: '现象' };
+      const rawAuthor = studioResolveRawAuthorEntry(domainId, entry, opts);
       builtinPlugins[domainId].applyEntryToDraft(entry);
-      builtinPlugins[domainId].ensureDraft().statusMsg = `✓ 已载入${labels[domainId]}「${entry.name}」`;
+      const draft = builtinPlugins[domainId].ensureDraft();
+      draft.statusMsg = `✓ 已载入${labels[domainId]}「${draft.name || entry.name || ''}」`;
+      if (!rawAuthor && entry && typeof entry === 'object' && (entry.rule || entry.ecologicalProfile || entry.fragments)) {
+        studioWarmupAuthorSources(getHost(), opts, () => {
+          const recovered = studioResolveRawAuthorEntry(domainId, entry, opts);
+          if (recovered) {
+            builtinPlugins[domainId].applyEntryToDraft(entry);
+            builtinPlugins[domainId].ensureDraft().statusMsg = `✓ 已载入${labels[domainId]}「${entry.name || ''}」`;
+            triggerRender(true);
+          }
+        });
+      }
     } else if (domainId === '__manifest__' && entry._manifest) {
       const mf = customPlugin.ensureManifestDraft();
       Object.assign(mf, entry._manifest, { statusMsg: `✓ 已载入域定义「${entry._manifest.label || entry._manifest.id}」` });
@@ -254,7 +277,7 @@ function createDevStudioController(ctx) {
       const matched = list.find(en =>
         en && (en === entryOrId || en.id === key || en.codexId === key || en.name === entryOrId.name)
       );
-      targetEntry = matched ? Object.assign({}, matched, entryOrId) : entryOrId;
+      targetEntry = matched || entryOrId;
     } else if (entryOrId != null && String(entryOrId)) {
       const key = String(entryOrId);
       targetEntry = list.find(en =>
@@ -593,6 +616,14 @@ function createDevStudioController(ctx) {
           let spec;
           if (builtinPlugins[activeDomain]) {
             spec = builtinPlugins[activeDomain].buildExportSpec();
+            const draft = builtinPlugins[activeDomain].ensureDraft();
+            const hasActiveErr = draft._lastCanSave === false || (Array.isArray(draft._lastDiagnostics) && draft._lastDiagnostics.some(d => d && d.severity === 'error'));
+            if (hasActiveErr && Array.isArray(spec.entries)) {
+              spec = {
+                ...spec,
+                entries: spec.entries.map(en => ({ ...en, rawEntry: undefined, sourceEntry: undefined }))
+              };
+            }
           } else if (activeDomain === '__manifest__') {
             const clean = customPlugin.buildCleanManifest(customPlugin.ensureManifestDraft());
             spec = { domain: 'weather', entries: [], manifest: clean, fileName: clean.id || 'astaria-domain-manifest' };
@@ -609,7 +640,15 @@ function createDevStudioController(ctx) {
           setActiveStatus(formDiv, activeDomain, '✓ 已导出标准世界书 JSON');
           rebuildStudio();
         } catch (e) {
-          setActiveStatus(formDiv, activeDomain, `导出失败：${(e && e.message) || e}`);
+          const diags = e && Array.isArray(e.diagnostics) ? e.diagnostics : [];
+          if (builtinPlugins[activeDomain] && diags.length) {
+            const draft = builtinPlugins[activeDomain].ensureDraft();
+            draft._exportErrorDiagnostics = diags;
+            builtinPlugins[activeDomain].renderPreview(previewDiv, draft, true);
+          }
+          const firstErr = diags.find(d => d && d.severity === 'error');
+          const detailMsg = firstErr ? `${(e && e.message) || '规则错误'}（${firstErr.message}）` : ((e && e.message) || String(e));
+          setActiveStatus(formDiv, activeDomain, `导出失败：${detailMsg}`);
         }
       };
     }
