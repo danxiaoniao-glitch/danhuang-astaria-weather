@@ -1,4 +1,5 @@
 const { esc } = require('../host/domUtils');
+const { resolveCodexOwnerDoc } = require('../host/docBridge');
 const {
   openAwImageLightbox,
   closeAwImageLightbox,
@@ -102,7 +103,7 @@ function renderPlantCodex(liveCtx, shell, pageState, extraOpts) {
   bindPlantOnce('[data-aw-plant-peek]', ev => { ev.stopPropagation(); UI.creaturePeekEntryId = peeked ? '' : (selected.id || selected.codexId); rerender(); });
   bindPlantOnce('[data-aw-plant-ask]', ev => { ev.stopPropagation(); try { askCodexInStory(UI, c.opts, { domain: 'creature', subkind: 'plant', entry: selected, name: selected.name }); } catch (error) { c.opts?.onWarn?.(error); } });
   if (selected) bindDetailEditEntryAction(readerEl, c, { domain: 'creature', entry: selected, entryId: (selected.id || selected.codexId), onRender: rerender });
-  if (selected?.imageUrls?.length) bindCodexIllustrationEvents(readerEl, { doc: UI.doc, imageUrl: selected.imageUrls[0], title: selected.name, maskedTitle: '未知植物', concealed: !(known || peeked || view.browseAll), nameRevealed: known || peeked || view.browseAll, onToggleImagePeek: next => { UI.creaturePeekEntryId = next ? (selected.id || selected.codexId) : ''; rerender(); } });
+  if (selected?.imageUrls?.length) bindCodexIllustrationEvents(readerEl, { doc: resolveCodexOwnerDoc(c.host, UI) || readerEl.ownerDocument, imageUrl: selected.imageUrls[0], title: selected.name, maskedTitle: '未知植物', concealed: !(known || peeked || view.browseAll), nameRevealed: known || peeked || view.browseAll, onToggleImagePeek: next => { UI.creaturePeekEntryId = next ? (selected.id || selected.codexId) : ''; rerender(); } });
 }
 
 
@@ -221,7 +222,7 @@ function createMaterialCodexPage(ctx) {
       ev?.stopPropagation?.();
       const queue = () => {
         try { toggleCodexCue(UI, c.opts, 'material', selectedEntry.id, undefined, selectedEntry); }
-        catch (error) { c.opts?.onWarn?.(error); c.UI.doc?.defaultView?.alert?.(`投递失败：${error.message}`); }
+        catch (error) { c.opts?.onWarn?.(error); (c.UI.codexModal?.ownerDocument?.defaultView || c.UI.hostDoc?.defaultView || c.UI.doc?.defaultView)?.alert?.(`投递失败：${error.message}`); }
         rerender();
       };
       if (!unlocked && !cueActive) {
@@ -235,7 +236,7 @@ function createMaterialCodexPage(ctx) {
     readerEl.querySelectorAll('[data-aw-material-link]').forEach(button => { button.onclick = ev => { ev?.stopPropagation?.(); const term = button.getAttribute('data-aw-material-link'); const target = findMaterial(api, term); c.onDomainSwitch?.(target ? 'material' : 'creature'); c.openCodexForTerm?.(term, target ? 'material' : 'creature'); }; });
     if (selectedEntry) {
       bindDetailEditEntryAction(readerEl, c, { domain: 'material', entry: selectedEntry, entryId: selectedEntry.id, onRender: rerender });
-      if (selectedEntry.imageUrls?.length) bindCodexIllustrationEvents(readerEl, { doc: UI.doc, imageUrl: selectedEntry.imageUrls[0], title: selectedEntry.name, maskedTitle: '未知材料', concealed: !revealAll, nameRevealed: revealAll, themeSourceEl: UI.codexModal, onToggleImagePeek: next => { pageState.peekEntryId = next ? selectedEntry.id : ''; rerender(); } });
+      if (selectedEntry.imageUrls?.length) bindCodexIllustrationEvents(readerEl, { doc: resolveCodexOwnerDoc(c.host, UI) || readerEl.ownerDocument, imageUrl: selectedEntry.imageUrls[0], title: selectedEntry.name, maskedTitle: '未知材料', concealed: !revealAll, nameRevealed: revealAll, themeSourceEl: UI.codexModal, onToggleImagePeek: next => { pageState.peekEntryId = next ? selectedEntry.id : ''; rerender(); } });
     }
   }
   return { id: 'material', label: '材料', title: '材料图鉴', order: 40, isVisible: () => true,
@@ -386,8 +387,9 @@ function createCreatureCodexPage(ctx) {
         || view.peekImageId === image.id
       );
     if (!canKeep) {
-      if (UI && UI.doc) {
-        closeAwImageLightbox(UI.doc);
+      const lightboxDoc = image.element?.ownerDocument || UI?.codexModal?.ownerDocument || UI?.hostDoc || UI?.doc;
+      if (lightboxDoc) {
+        closeAwImageLightbox(lightboxDoc);
       } else if (image.element && image.element.getAttribute && image.element.getAttribute('data-aw-creature-lightbox') === image.id) {
         image.element.style.display = 'none';
         image.element.innerHTML = '';
@@ -848,7 +850,7 @@ function createCreatureCodexPage(ctx) {
         entryId: selected.codexId || selected.name,
         onRender: triggerRender
       });
-      bindCreatureImageEl(bodyDiv, selected, UI.doc, selected.category, {
+      bindCreatureImageEl(bodyDiv, selected, resolveCodexOwnerDoc(c.host, UI) || bodyDiv.ownerDocument, selected.category, {
         concealed: concealedImg,
         nameRevealed: !concealedImg || titlePeekedNow,
         themeSourceEl: UI.codexModal,

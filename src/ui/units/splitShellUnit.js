@@ -156,12 +156,14 @@ function splitShellSync(codexModal, shell, ctx) {
       if (typeof domainTabs.setAttribute === 'function') {
         domainTabs.setAttribute('aria-label', '图鉴主区');
       }
-      const tabsSig = pages.map(p => `${p.id}:${p.label || p.title || p.id}`).join('|');
+      const tabsSig = pages.map(p => `${p.id}:${p.label || p.title || p.id}:${p.alignEnd ? 1 : 0}:${typeof p.hasRedDot === 'function' && p.hasRedDot(activeCtx) ? 1 : 0}`).join('|');
       if (domainTabs._awTabsSig !== tabsSig) {
         domainTabs._awTabsSig = tabsSig;
-        domainTabs.innerHTML = pages.map(p =>
-          `<button type="button" class="aw-chip" data-aw-cx-domain="${esc(p.id)}">${esc(p.label || p.title || p.id)}</button>`
-        ).join('\n');
+        domainTabs.innerHTML = pages.map(p => {
+          const redDot = typeof p.hasRedDot === 'function' && p.hasRedDot(activeCtx)
+            ? '<span class="aw-red-dot" data-aw-red-dot="1"></span>' : '';
+          return `<button type="button" class="aw-chip ${p.alignEnd ? 'aw-codex-domain-tab--end' : ''}" data-aw-cx-domain="${esc(p.id)}">${esc(p.label || p.title || p.id)}${redDot}</button>`;
+        }).join('\n');
         domainTabs.querySelectorAll('[data-aw-cx-domain]').forEach(button => {
           button.onclick = ev => {
             if (ev && ev.stopPropagation) ev.stopPropagation();
@@ -199,7 +201,9 @@ function splitShellSync(codexModal, shell, ctx) {
   const bodyDiv = shell.bodyDiv;
   if (bodyDiv && bodyDiv.style) {
     const activePage = pages.find(p => p.id === activeDomain);
-    if (activePage && Array.isArray(activePage.splitRatio) && activePage.splitRatio.length === 2) {
+    if (activePage && (activePage.workbenchCols === '1fr' || activePage.id === 'master')) {
+      if (typeof bodyDiv.style.setProperty === 'function') bodyDiv.style.setProperty('--aw-workbench-cols', '1fr');
+    } else if (activePage && Array.isArray(activePage.splitRatio) && activePage.splitRatio.length === 2) {
       if (typeof bodyDiv.style.setProperty === 'function') {
         bodyDiv.style.setProperty('--aw-workbench-cols', `${activePage.splitRatio[0]}fr ${activePage.splitRatio[1]}fr`);
       }
@@ -433,11 +437,11 @@ function ensureWorkbenchShell(codexModal, ctx) {
     }
   }
 
-  searchInp.addEventListener('compositionstart', () => {
+  searchInp.addEventListener?.('compositionstart', () => {
     composing = true;
     shell.composing = true;
   });
-  searchInp.addEventListener('compositionend', () => {
+  searchInp.addEventListener?.('compositionend', () => {
     composing = false;
     shell.composing = false;
     dispatchSearch();
@@ -448,7 +452,7 @@ function ensureWorkbenchShell(codexModal, ctx) {
     dispatchSearch();
   };
   ['pointerdown', 'mousedown', 'touchstart', 'keydown', 'keyup'].forEach(evt => {
-    searchInp.addEventListener(evt, ev => {
+    searchInp.addEventListener?.(evt, ev => {
       if (ev && ev.stopPropagation) ev.stopPropagation();
     });
   });

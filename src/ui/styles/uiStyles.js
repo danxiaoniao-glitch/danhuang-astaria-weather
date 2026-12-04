@@ -24,7 +24,7 @@ function ensureUiStyles(doc, host) {
   st.id = '__astaria_weather_css__';
   if (typeof st.setAttribute === 'function') st.setAttribute('data-aw-style-ver', STYLE_VER);
   st.textContent = buildCombinedUiStylesheet();
-  if (!prev) (doc.head || doc.documentElement).appendChild(st);
+  if (!prev) (doc.head || doc.documentElement || doc.body)?.appendChild?.(st);
 }
 
 module.exports = {

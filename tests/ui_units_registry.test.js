@@ -1188,7 +1188,6 @@ runTest('HudAppletRegistry', 'custom hudDraggable applet dynamically extends get
     detailCard: doc.createElement('div'),
     subRegPop: doc.createElement('div'),
     settingsPop: doc.createElement('div'),
-    modulesPop: doc.createElement('div'),
     fontScale: 1.1,
     cardWidth: 360,
     cardMaxHeightPct: 70,
@@ -1234,7 +1233,7 @@ runTest('HudAppletRegistry', 'custom hudDraggable applet dynamically extends get
 
   // Dynamic HUD layout targets include custom draggable applet
   const targets = registry.getHudLayoutTargets(ctx);
-  assert.ok(targets.toolbar && targets.settings && targets.modules, 'built-in targets preserved');
+  assert.ok(targets.toolbar && targets.settings && targets.subreg, 'built-in targets preserved');
   assert.ok(targets.alchemy_bag, 'custom hudDraggable applet dynamically added to getHudLayoutTargets');
   assert.strictEqual(targets.alchemy_bag.label, '随身药囊');
   assert.strictEqual(targets.alchemy_bag.isCorner, true);
@@ -1247,7 +1246,6 @@ runTest('HudAppletRegistry', 'custom hudDraggable applet dynamically extends get
   assert.strictEqual(UI.selectedRegionId, null, 'detail closed');
   assert.strictEqual(UI.subRegOpen, false, 'subreg closed');
   assert.strictEqual(UI.settingsOpen, false, 'settings closed');
-  assert.strictEqual(UI.modulesOpen, false, 'modules closed');
   assert.strictEqual(UI.codexOpen, false, 'codex closed');
   assert.strictEqual(UI.codexDevOpen, false, 'codexDev closed');
   assert.strictEqual(UI.customApplets.alchemy_bag, true, 'excepted custom applet stays open');
@@ -1454,8 +1452,6 @@ runTest('Stage 4 astariaApi Cutover', 'createMapUiController operates purely via
     ctrl.UI.doc = doc;
     ctrl.UI.canvas = canvas;
     ctrl.UI.toolbar = doc.createElement('div');
-    ctrl.UI.modulesPop = doc.createElement('div');
-    ctrl.UI.modulesOpen = true;
     ctrl.UI.codexModal = doc.createElement('div');
     ctrl.UI.codexOpen = true;
     ctrl.UI.codexDomain = 'weather';
@@ -2112,18 +2108,19 @@ runTest('Batch E3', 'Studio UX Fixes :: concise modules header, 通用制作台 
   try {
     ctrl.UI.doc = doc;
     ctrl.UI.snapshot = snap;
-    ctrl.UI.modulesPop = doc.createElement('div');
-    ctrl.UI.modulesOpen = true;
+    ctrl.UI.codexDomain = 'master';
     ctrl.UI.codexModal = doc.createElement('div');
     ctrl.UI.codexModal.id = '__aw_codex_modal__';
     ctrl.UI.codexOpen = true;
-    doc.body.appendChild(ctrl.UI.modulesPop);
     doc.body.appendChild(ctrl.UI.codexModal);
 
-    // 1. Concise modules header without '世界 Demo 前端模块总控'
-    ctrl.renderModulesPop(true);
-    assert.ok(!ctrl.UI.modulesPop.innerHTML.includes('世界 Demo 前端模块总控'), 'modulesPop removes verbose 世界 Demo 前端模块总控');
-    assert.ok(ctrl.UI.modulesPop.innerHTML.includes('阿斯塔利亚') && ctrl.UI.modulesPop.innerHTML.includes('运行 v'), 'modulesPop retains concise 阿斯塔利亚 · 运行 vX.Y.Z');
+    // 1. Master controls now live in the standalone codex workbench.
+    ctrl.renderAll(true);
+    const masterBody = ctrl.UI.codexModal.querySelector('.aw-master-workbench');
+    const masterHead = ctrl.UI.codexModal.querySelector('.aw-codex-head');
+    assert.ok(masterBody && masterHead, 'master codex workbench renders: ' + ctrl.UI.codexModal.innerHTML.slice(-1200));
+    assert.ok(!masterHead.innerHTML.includes('世界 Demo 前端模块总控'), 'master header removes verbose 世界 Demo 前端模块总控');
+    assert.ok(masterHead.innerHTML.includes('阿斯塔利亚世界 · 模块与系统总控') && masterHead.innerHTML.includes('运行 v'), 'master header retains concise title and version');
 
     // 2. Rename to 通用制作台
     ctrl.renderAll(true);
@@ -6126,7 +6123,7 @@ runTest('W3 step-5b :: hero motion contract is complete and red-theme variables 
 runTest('W3 step-5b :: settings remove the phenology placeholder and material empty state is safe', 'no 物候现象 / 不可关闭 row; empty material catalog and empty filter render without null dereference', () => {
   const fs = require('fs');
   const path = require('path');
-  const settings = fs.readFileSync(path.join(__dirname, '../src/ui/map/mapModulesAndSettings.js'), 'utf8');
+  const settings = fs.readFileSync(path.join(__dirname, '../src/ui/pages/masterControlCodexPage.js'), 'utf8');
   assert.ok(!settings.includes('物候现象') && !settings.includes('moduleState.phenomenon'));
   assert.ok(settings.includes("rows.push(['material'"));
 
@@ -6207,7 +6204,7 @@ runTest('W3 step-6b :: host preferences', 'phenology browse-all defaults off and
   const { PREFS_KEY, createInitialUiState, loadUiPrefs, saveUiPrefs } = require('../src/ui/host/domUtils');
   const state = createInitialUiState();
   assert.strictEqual(state.phenologyBrowseAll, false);
-  assert.deepStrictEqual(state.codexBookPos, { xRatio: null, yRatio: 0.78, side: 'right', docked: false });
+  assert.deepStrictEqual(state.codexBookPos, { xRatio: null, yRatio: 0.72, side: 'right', docked: false });
   const store = { [PREFS_KEY]: JSON.stringify({ codexBookPos: { xRatio: 0.25, yRatio: 0.42, side: 'left', docked: false } }) };
   const host = { localStorage: { getItem: key => store[key] || null, setItem: (key, value) => { store[key] = String(value); } } };
   const loaded = createInitialUiState();
@@ -6247,37 +6244,40 @@ runTest('W3 step-6b :: cross-window host bridge', 'resolves tavern top document,
   assert.strictEqual(isMapViewportVisible(topWin, { modMapView: true, canvas: { isConnected: true, getBoundingClientRect: () => ({ width: 700, height: 500 }) }, doc: mapDoc }), false);
 });
 
-runTest('W3 step-6b :: codex dual-mode host', 'collapsed map promotes the modal to top document and visible map reclaims it', () => {
+runTest('W3 step-2.5 :: codex standalone host', 'cross-window codex modal permanently stays in the top document regardless of map viewport', () => {
   const { ensureCodexModalHost } = require('../src/ui/host/docBridge');
   const mapDoc = createMockDocument();
   const topDoc = createMockDocument();
-  const frameElement = { ownerDocument: topDoc, getBoundingClientRect: () => ({ width: 0, height: 0 }) };
+  const chat = topDoc.createElement('div'); chat.id = 'chat'; topDoc.body.appendChild(chat);
+  const frameElement = { ownerDocument: topDoc, getBoundingClientRect: () => ({ width: 0, height: 0, top: 2400, bottom: 2400, left: 0, right: 0 }) };
   const mapWin = { document: mapDoc, frameElement, top: null, parent: null, frames: [] };
   const topWin = { document: topDoc, frames: [], addEventListener() {}, removeEventListener() {} };
   mapWin.top = topWin; mapWin.parent = topWin; topWin.top = topWin; topWin.parent = topWin;
   mapDoc.defaultView = mapWin; topDoc.defaultView = topWin;
   const anchor = mapDoc.createElement('div');
   const canvas = mapDoc.createElement('div');
-  canvas.getBoundingClientRect = () => ({ width: 700, height: 500 });
+  canvas.getBoundingClientRect = () => ({ width: 700, height: 500, top: 0, bottom: 500, left: 0, right: 700 });
   anchor.appendChild(canvas); mapDoc.body.appendChild(anchor);
   const UI = { doc: mapDoc, canvas, modMapView: true, codexOpen: true, snapshot: {} };
   let styles = 0;
   const helpers = { ensureStyles: doc => { if (doc === topDoc) styles += 1; }, refreshSnapshot: () => {} };
-  const promoted = ensureCodexModalHost(mapWin, UI, helpers);
-  assert.strictEqual(promoted.ownerDocument, topDoc);
-  assert.strictEqual(promoted.parentElement, topDoc.body);
-  assert.strictEqual(promoted.getAttribute('data-aw-top-portal'), '1');
-  assert.strictEqual(styles, 1);
-  frameElement.getBoundingClientRect = () => ({ width: 800, height: 600 });
-  const reclaimed = ensureCodexModalHost(mapWin, UI, helpers);
-  assert.strictEqual(reclaimed.ownerDocument, mapDoc);
-  assert.strictEqual(reclaimed.parentElement, anchor);
-  assert.strictEqual(reclaimed.getAttribute('data-aw-top-portal'), null);
+  const first = ensureCodexModalHost(mapWin, UI, helpers);
+  assert.strictEqual(first.ownerDocument, topDoc);
+  assert.strictEqual(first.parentElement, topDoc.body);
+  assert.strictEqual(first.getAttribute('data-aw-top-portal'), '1');
+  frameElement.getBoundingClientRect = () => ({ width: 800, height: 600, top: 80, bottom: 680, left: 0, right: 800 });
+  const second = ensureCodexModalHost(mapWin, UI, helpers);
+  assert.strictEqual(second, first);
+  assert.strictEqual(second.ownerDocument, topDoc);
+  assert.strictEqual(second.parentElement, topDoc.body);
+  assert.strictEqual(second.getAttribute('data-aw-top-portal'), '1');
+  assert.strictEqual(styles, 2);
 });
 
 runTest('W3 step-6b :: floating book lifecycle', 'mounts one top-document book, deduplicates hot reload, and removes every node on destroy', () => {
   const doc = createMockDocument();
   doc.head = doc.body;
+  const chat = doc.createElement('div'); chat.id = 'chat'; doc.body.appendChild(chat);
   const win = { document: doc, frames: [], innerWidth: 1280, innerHeight: 900, addEventListener() {}, removeEventListener() {} };
   doc.defaultView = win; win.top = win; win.parent = win;
   const registry = createHudAppletRegistry();

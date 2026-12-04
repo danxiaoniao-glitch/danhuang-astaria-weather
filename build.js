@@ -37,6 +37,7 @@ const UI_MODULES = [
   'ui/pages/weatherCodexPage.js',
   'ui/pages/creatureCodexPage.js',
   'ui/pages/phenologyCodexPage.js',
+  'ui/pages/masterControlCodexPage.js',
   'ui/map/mapSubRegionHighlight.js',
   ...(fs.existsSync(path.join(SRC, 'ui/map/mapCustomLandmarks.js')) ? ['ui/map/mapCustomLandmarks.js'] : []),
   'ui/map/mapVeilAndFx.js',

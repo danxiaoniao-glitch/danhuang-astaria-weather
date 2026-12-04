@@ -1,4 +1,5 @@
 const { esc } = require('../host/domUtils');
+const { resolveCodexOwnerDoc } = require('../host/docBridge');
 const {
   cleanIllustrationUrl,
   renderCodexIllustrationHtml,
@@ -1647,7 +1648,7 @@ function createPhenologyCodexPage(ctx) {
         const selectedVol = resolveEntryVolume(selected);
         const valenceText = resolveValenceLabel(selected);
         bindCodexIllustrationEvents(readerEl, {
-          doc: UI.doc,
+          doc: resolveCodexOwnerDoc(c.host, UI) || readerEl.ownerDocument,
           imageUrl: selectedImgUrlNow,
           title: selected.name,
           maskedTitle: `未知${selectedVol || valenceText || ''}现象 · 临时偷看原图`,

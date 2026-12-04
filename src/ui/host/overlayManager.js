@@ -463,7 +463,7 @@ function bindScopedConfirmEvents(containerEl, dialog, handlers) {
 }
 
 function confirmCodexReset(UI, message) {
-  const win = UI && UI.doc && UI.doc.defaultView;
+  const win = UI && (UI.codexModal?.ownerDocument?.defaultView || UI.hostDoc?.defaultView || UI.doc?.defaultView) || (typeof window !== 'undefined' ? window : null);
   if (win && typeof win.confirm === 'function') return Boolean(win.confirm(message));
   return true;
 }
@@ -492,7 +492,7 @@ const CODEX_STORY_DIRECTIVE = '仅当当前场景与在场角色身份条件允�
 function showCodexDomNotice(UI, message, isError = false) {
   const text = String(message || '').trim();
   if (!UI || !text) return;
-  const doc = preferCodexOwnerDoc(UI && (UI.codexModal?.ownerDocument || UI.doc));
+  const doc = preferCodexOwnerDoc(UI && (UI.codexModal?.ownerDocument || UI.hostDoc || UI.doc));
   const host = UI.codexModal || (doc && (doc.body || doc.documentElement));
   if (!host || typeof host.appendChild !== 'function' || !doc || typeof doc.createElement !== 'function') return;
   const notice = doc.createElement('div');
@@ -857,9 +857,8 @@ function resetAllCodexEphemeralPeeks(UI, pageStatesMap) {
       }
       UI.creatureCodex.lightbox = null;
     }
-    if (UI.doc) {
-      closeAwImageLightbox(UI.doc);
-    }
+    const lightboxDoc = UI.codexModal?.ownerDocument || UI.hostDoc || UI.doc;
+    if (lightboxDoc) closeAwImageLightbox(lightboxDoc);
   }
   if (pageStatesMap && typeof pageStatesMap.forEach === 'function') {
     pageStatesMap.forEach(st => {

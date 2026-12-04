@@ -28,6 +28,30 @@ function test(name, fn) {
   queue.push({ name, fn });
 }
 
+function openMasterCodex(ctrl) {
+  ctrl.UI.codexDomain = 'master';
+  ctrl.UI.codexOpen = true;
+  const ownerDoc = ctrl.UI.doc || ctrl.UI.hostDoc;
+  if (!ctrl.UI.codexModal && ownerDoc?.body) {
+    const modal = ownerDoc.createElement('div');
+    modal.id = '__aw_codex_modal__';
+    modal.ownerDocument = ownerDoc;
+    ownerDoc.body.appendChild(modal);
+    ctrl.UI.codexModal = modal;
+  }
+  ctrl.renderAll(true);
+  const modal = ctrl.UI.codexModal;
+  assert.ok(modal, 'master codex modal exists');
+  return modal._awShell?.bodyDiv || modal;
+}
+
+function masterCodexHtml(ctrl) {
+  const shell = ctrl.UI.codexModal?._awShell;
+  if (!shell) return ctrl.UI.codexModal?.innerHTML || '';
+  return [shell.domainTabs, shell.headDiv, shell.tokenBarDiv, shell.filterBtnsSpan, shell.bodyDiv]
+    .map(el => el?.innerHTML || '').join('');
+}
+
 function stepMemoAppearance(modal, setting, direction, count = 1) {
   for (let i = 0; i < count; i++) {
     const selector = `[data-aw-mb-style-step="${setting}:${direction}"]`;
@@ -743,7 +767,7 @@ test('Bundle compiles cleanly and mounts onto mock data-page="map" without float
         foldBtn.onclick({ stopPropagation() {} });
         assert.ok(tb.querySelector('[data-aw-act="toggle-settings"]'), 'Settings toggle present after expanding toolbar');
         assert.ok(osdContainer.querySelector('#__aw_fx_canvas__'), 'Dynamic FX canvas mounted');
-        for (const id of ['__aw_subreg_pop__', '__aw_settings_pop__', '__aw_modules_pop__']) {
+        for (const id of ['__aw_subreg_pop__', '__aw_settings_pop__']) {
           const pop = osdContainer.querySelector(`#${id}`);
           assert.ok(pop && pop.className.split(/\s+/).includes('aw-corner-pop'), `${id} mounts in the map with the shared corner anchor`);
           assert.strictEqual(pop.parentElement, tb.parentElement, `${id} shares the toolbar positioning container`);
@@ -1037,8 +1061,9 @@ test('Dev Edition bundle mounts with Creator Studio & saves custom phenomenon to
         const tb = oc.querySelector('#__aw_toolbar__');
         tb.querySelector('[data-aw-act="toggle-mode"]').onclick({ stopPropagation() {} });
         tb.querySelector('[data-aw-act="toggle-tb-fold"]').onclick({ stopPropagation() {} });
-        tb.querySelector('[data-aw-act="toggle-codex"]').onclick({ stopPropagation() {} });
-        const cm = oc.querySelector('#__aw_codex_modal__');
+        let cm = oc.querySelector('#__aw_codex_modal__');
+        if (cm.style.display === 'none') tb.querySelector('[data-aw-act="toggle-codex"]').onclick({ stopPropagation() {} });
+        cm = oc.querySelector('#__aw_codex_modal__');
         const devBtn = cm.querySelector('[data-aw-cx="toggle-dev"]');
         assert.ok(devBtn, 'Dev Edition displays 新增天象 studio button in Codex');
         devBtn.onclick({ stopPropagation() {} });
@@ -1434,7 +1459,7 @@ async function checkTextFloatAndMap(rawPlayer) {
       set(v) {
         this._html = String(v);
         this.children = [];
-        const re = /<(button|div|input|select|textarea|span)[^>]*data-aw-(act|close|cx|cx-st|cx-tr|cx-pick|cx-search|mod|mod-close|cov-chk|cov-act|dev|dev-inp|dev-sel|dev-ta|dev-status)="([^"]+)"([^>]*)>/g;
+        const re = /<(button|div|input|select|textarea|span)[^>]*data-aw-(act|close|cx|cx-st|cx-tr|cx-pick|cx-search|cx-domain|mod|mod-close|cov-chk|cov-act|dev|dev-inp|dev-sel|dev-ta|dev-status)="([^"]+)"([^>]*)>/g;
         let m;
         while ((m = re.exec(this._html)) !== null) {
           const ch = makeMapEl(m[1], doc);
@@ -1509,21 +1534,23 @@ async function checkTextFloatAndMap(rawPlayer) {
         const modBtn = tb.querySelector('[data-aw-act="toggle-modules"]');
         assert.ok(modBtn, 'Permanent master module control button exists when expanded');
         modBtn.onclick({ stopPropagation() {} });
-        const modPop = oc.querySelector('#__aw_modules_pop__');
+        const modPop = oc.querySelector('#__aw_codex_modal__');
+        const masterBody = modPop?._awShell?.bodyDiv || modPop;
+        assert.ok(modPop && modPop.getAttribute('data-aw-codex-domain') === 'master', 'toolbar master button opens codex master page');
         assert.strictEqual(modPop.style.display, 'flex');
-        modPop.querySelector('[data-aw-mod="map"]').onclick({ stopPropagation() {} });
-        modPop.querySelector('[data-aw-mod="text"]').onclick({ stopPropagation() {} });
+        masterBody.querySelector('[data-aw-mod="map"]').onclick({ stopPropagation() {} });
+        masterBody.querySelector('[data-aw-mod="text"]').onclick({ stopPropagation() {} });
         assert.strictEqual(astroOnMap.style.display, 'none', 'Turning Map View OFF hides map overlays');
         assert.strictEqual(tb.querySelector('[data-aw-act="toggle-mode"]'), null, 'Turning Map View OFF hides forecast entry');
-        assert.strictEqual(modPop.querySelector('[data-aw-mod="codex"]'), null, 'Codex has no duplicate module toggle');
+        assert.strictEqual(masterBody.querySelector('[data-aw-mod="codex"]'), null, 'Codex has no duplicate module toggle');
         assert.ok(tb.querySelector('[data-aw-act="toggle-codex"]'), 'Codex remains accessible directly from the toolbar');
         assert.ok(tb.querySelector('[data-aw-act="toggle-modules"]'), 'Master control stays accessible when map and text modules are off');
 
         // Re-enable Map View -> open Codex -> click 天象创作台 -> Covenant gate -> Curtain dedication
-        modPop.querySelector('[data-aw-mod="map"]').onclick({ stopPropagation() {} });
+        masterBody.querySelector('[data-aw-mod="map"]').onclick({ stopPropagation() {} });
         tb.querySelector('[data-aw-act="toggle-mode"]').onclick({ stopPropagation() {} });
-        tb.querySelector('[data-aw-act="toggle-codex"]').onclick({ stopPropagation() {} });
         const cm = oc.querySelector('#__aw_codex_modal__');
+        cm.querySelector('[data-aw-cx-domain="weather"]').onclick({ stopPropagation() {} });
         cm.querySelector('[data-aw-cx="toggle-dev"]').onclick({ stopPropagation() {} });
         const covBody = cm.querySelector('.aw-covenant-wrap');
         assert.ok(covBody && covBody.innerHTML.includes('阿斯塔利亚 · 天象共创公约'), 'Official edition shows Covenant scroll before entering Workbench');
@@ -1721,10 +1748,8 @@ test('v1.5.5: Master module toggle restores the same highlight immediately after
   clickManaTide(body, host.document);
   // The chat DOM fixture supplies the module panel normally created on the map page.
   const map = state.uiCtrl;
-  map.UI.modulesPop = host.document.createElement('div');
-  map.UI.modulesOpen = true;
-  map.renderModulesPop(true);
-  const toggle = () => map.UI.modulesPop.querySelector('[data-aw-mod="text"]').onclick({ stopPropagation() {} });
+  const master = openMasterCodex(map);
+  const toggle = () => master.querySelector('[data-aw-mod="text"]').onclick({ stopPropagation() {} });
   toggle();
   assert.strictEqual(body.querySelectorAll('.aw-lore-term').length, 0);
   assert.strictEqual(body.textContent, '『魔力涨潮』');
@@ -3153,21 +3178,19 @@ test('v1.3.2: jsDelivr Cloud Hot-Update Loader (Dual-Mirror Failover, Teardown) 
     onMemoSizeChanged: () => { memoSizeChangedCount += 1; }
   });
   uiCtrl.UI.doc = fakeDoc;
-  uiCtrl.UI.modulesPop = mkUiEl('div', fakeDoc);
-  uiCtrl.UI.modulesOpen = true;
-  uiCtrl.renderModulesPop(true);
+  let master = openMasterCodex(uiCtrl);
 
   assert.strictEqual(uiCtrl.UI.modMemoAutoCollect, false, '手札自动收录 defaults to OFF so new saves stay spotless');
-  const verInp = uiCtrl.UI.modulesPop.querySelector('[data-aw-cdn-ver]');
+  const verInp = master.querySelector('[data-aw-cdn-ver]');
   assert.ok(verInp, '⚙ 前端模块总控 renders clean version input');
   verInp.value = '1.5.0';
-  await uiCtrl.UI.modulesPop.querySelector('[data-aw-cdn-apply]').onclick({ stopPropagation() {} });
+  await master.querySelector('[data-aw-cdn-apply]').onclick({ stopPropagation() {} });
   assert.strictEqual(appliedPatch && appliedPatch.targetVersion, '1.5.0', 'Saving version from ⚙ 模块总控 triggers jsDelivr hot-update with new version');
-  assert.ok(uiCtrl.UI.modulesPop.innerHTML.includes('已切换至 v1.5.0'), 'Displays live CDN hot-update feedback inside popover');
+  assert.ok(master.innerHTML.includes('已切换至 v1.5.0'), 'Displays live CDN hot-update feedback inside popover');
 
   // Test built-in scrollable Markdown Changelog popup + edit/save/restore cycle (including editable 独立解绑 版本安装须知!)
-  uiCtrl.UI.modulesPop.querySelector('[data-aw-open-changelog]').onclick({ stopPropagation() {} });
-  assert.strictEqual(uiCtrl.UI.modulesPop.style.display, 'none', 'Opening changelog closes the overlapping modules window');
+  master.querySelector('[data-aw-open-changelog]').onclick({ stopPropagation() {} });
+  assert.strictEqual(uiCtrl.UI.codexModal.style.display, 'none', 'Opening changelog closes the overlapping codex window');
   const clModal = fakeDoc.getElementById('__aw_changelog_modal__');
   assert.ok(clModal && clModal.style.display === 'flex' && clModal.innerHTML.includes('v1.3.3') && clModal.innerHTML.includes('版本更新公告') && clModal.innerHTML.includes('<h1>【版本安装须知】</h1>') && clModal.innerHTML.includes('独立解绑设计'), 'Built-in Markdown Changelog modal renders large 【版本安装须知】 heading + 独立解绑 wording');
   clModal.querySelector('[data-aw-cl-edit]').onclick({ stopPropagation() {} });
@@ -3181,11 +3204,10 @@ test('v1.3.2: jsDelivr Cloud Hot-Update Loader (Dual-Mirror Failover, Teardown) 
   clModal.onclick({ target: clModal });
   assert.strictEqual(clModal.style.display, 'none', 'Clicking outside Changelog popup closes it cleanly');
 
-  // Reopen the modules window in this mock (there is no toolbar mounted).
-  uiCtrl.UI.modulesOpen = true;
-  uiCtrl.renderModulesPop(true);
+  // Reopen the master codex page in this mock (there is no toolbar mounted).
+  master = openMasterCodex(uiCtrl);
   // Test MemoBook size sliders (unified aw-slider styling + anti-fullscreen mobile control)
-  const wRange = uiCtrl.UI.modulesPop.querySelector('[data-aw-mbsize-w]');
+  const wRange = master.querySelector('[data-aw-mbsize-w]');
   assert.ok(wRange && (wRange.getAttribute('class') || '').includes('aw-slider'), 'MemoBook size slider shares unified .aw-slider styling');
   wRange.value = '74';
   wRange.oninput({ stopPropagation() {} });
@@ -3193,15 +3215,15 @@ test('v1.3.2: jsDelivr Cloud Hot-Update Loader (Dual-Mirror Failover, Teardown) 
   assert.strictEqual(memoSizeChangedCount, 1);
 
   // Test collapsible Feedback Drawer (expanded categories + Discord link)
-  uiCtrl.UI.modulesPop.querySelector('[data-aw-fb-toggle]').onclick({ stopPropagation() {} });
-  const fbBody = uiCtrl.UI.modulesPop.querySelector('[data-aw-fb-body]');
-  assert.ok(fbBody && !uiCtrl.UI.modulesPop.querySelector('[data-aw-fb-pickimg]') && uiCtrl.UI.modulesPop.querySelector('[data-aw-fb-dc]') && uiCtrl.UI.modulesPop.innerHTML.includes('天象灵感'), 'Feedback drawer expands cleanly without unused screenshot upload button');
+  master.querySelector('[data-aw-fb-toggle]').onclick({ stopPropagation() {} });
+  const fbBody = master.querySelector('[data-aw-fb-body]');
+  assert.ok(fbBody && !master.querySelector('[data-aw-fb-pickimg]') && master.querySelector('[data-aw-fb-dc]') && master.innerHTML.includes('天象灵感'), 'Feedback drawer expands cleanly without unused screenshot upload button');
   fbBody.value = '测试手札拖拽';
   fbBody.oninput();
-  uiCtrl.UI.modulesPop.querySelector('[data-aw-fb-copy]').onclick({ stopPropagation() {} });
+  master.querySelector('[data-aw-fb-copy]').onclick({ stopPropagation() {} });
   assert.ok(uiCtrl.UI.feedbackStatusMsg.length > 0, 'Copy formatted report triggers status feedback');
 
-  uiCtrl.UI.modulesPop.querySelector('[data-aw-cdn-local]').onclick({ stopPropagation() {} });
+  master.querySelector('[data-aw-cdn-local]').onclick({ stopPropagation() {} });
   assert.strictEqual(disabledCalled, 1, 'Clicking local fallback toggles CDN override off cleanly');
   assert.strictEqual(loadCdnConfig(host).enabled, false);
   uiCtrl.destroy();
@@ -3580,19 +3602,17 @@ test('v1.3.3: Astaria Weather Radar (Dynamic 3D Axes Math, Actionable Tips & Pro
     getTokenStats: (m, b) => getRealismTokenStats(coldSnap, { realismMode: m, bracketPair: b })
   });
   modCtrl.UI.doc = cxDoc;
-  modCtrl.UI.modulesPop = mkEl('div', cxDoc);
-  modCtrl.UI.modulesOpen = true;
-  modCtrl.renderModulesPop(true);
-  const popHtml = modCtrl.UI.modulesPop.innerHTML;
+  const master = openMasterCodex(modCtrl);
+  const popHtml = masterCodexHtml(modCtrl);
   assert.ok(popHtml.includes('最真实演算(测试版)') && popHtml.includes('正文天象识别框'), 'Advanced settings retain realism and bracket controls');
   const detailsStart = popHtml.indexOf('<details class="aw-mod-details">');
   const tokenBar = popHtml.match(/<details[^>]*data-aw-token-stats="1"[^>]*>([\s\S]*?)<\/details>/);
   assert.ok(tokenBar && detailsStart > tokenBar.index, 'Token disclosure is always visible before collapsed preferences');
   assert.match(tokenBar[1], /Token 公示：[\s\S]*本轮实算约[\s\S]*\d+[\s\S]*Tokens[\s\S]*天象底盘[\s\S]*氛围感[\s\S]*真实演算/);
   assert.match(popHtml, /class="aw-chip aw-chip--on" data-aw-unlmode="downweight"/, 'Default pool mode is highlighted in the module panel');
-  modCtrl.UI.modulesPop.querySelector('[data-aw-realism="atmosphere"]').onclick({ stopPropagation() {} });
+  master.querySelector('[data-aw-realism="atmosphere"]').onclick({ stopPropagation() {} });
   assert.strictEqual(setModeCalled, 'atmosphere', 'Clicking 氛围感渲染 toggles back cleanly');
-  modCtrl.UI.modulesPop.querySelector('[data-aw-bracket="[]"]').onclick({ stopPropagation() {} });
+  master.querySelector('[data-aw-bracket="[]"]').onclick({ stopPropagation() {} });
   assert.strictEqual(setBracketCalled, '[]', 'Clicking [] preset updates bracket delimiter cleanly');
   assert.deepStrictEqual(parseBracketPair('  〔 〕 '), { open: '〔', close: '〕', raw: '〔〕' }, 'Parses spaced custom bracket input cleanly');
   modCtrl.destroy();
@@ -3806,13 +3826,12 @@ test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Pu
     getTokenStats: (m, b, cb) => getRealismTokenStats(snapEarly, { realismMode: m, bracketPair: b, continentBrief: cb })
   });
   upgCtrl.UI.doc = evDoc;
-  upgCtrl.UI.modulesPop = mkEl3('div', evDoc);
-  upgCtrl.UI.modulesOpen = true;
-  upgCtrl.renderModulesPop(true);
-  assert.ok(upgCtrl.UI.modulesPop.innerHTML.includes('运行 v1.6.2') && !upgCtrl.UI.modulesPop.innerHTML.includes('尊位冠冕横幅') && upgCtrl.UI.modulesPop.innerHTML.includes('鸽子乐园') && upgCtrl.UI.modulesPop.innerHTML.includes('附带全大陆14区简况') && upgCtrl.UI.modulesPop.innerHTML.includes('附带本大区子区实况') && upgCtrl.UI.modulesPop.innerHTML.includes('data-aw-resize="modules"') && upgCtrl.UI.modulesPop.innerHTML.includes('aw-mod-details') && upgCtrl.UI.modulesPop.innerHTML.includes('下一轮Token上传公示'), 'Cloud updater displays live running v1.6.2 header, removes sovereign toggle, keeps subRegion brief toggle, collapsed Token disclosure, resize grip & collapsible details');
-  upgCtrl.UI.modulesPop.querySelector('[data-aw-cbrief]').onclick({ stopPropagation() {} });
+  const upgMaster = openMasterCodex(upgCtrl);
+  const upgHtml = masterCodexHtml(upgCtrl);
+  assert.ok(upgHtml.includes('运行 v1.6.2') && !upgHtml.includes('尊位冠冕横幅') && upgHtml.includes('鸽子乐园') && upgHtml.includes('附带全大陆14区简况') && upgHtml.includes('附带本大区子区实况') && upgHtml.includes('data-aw-fbook-reset="1"') && upgHtml.includes('aw-mod-details') && upgHtml.includes('下一轮Token上传公示'), 'Cloud updater displays live running v1.6.2 header, removes sovereign toggle, keeps brief toggles, book reset, collapsed Token disclosure & collapsible details');
+  upgMaster.querySelector('[data-aw-cbrief]').onclick({ stopPropagation() {} });
   assert.strictEqual(briefToggledTo, false, 'Clicking 14-region brief toggle switches it off');
-  upgCtrl.UI.modulesPop.querySelector('[data-aw-open-changelog]').onclick({ stopPropagation() {} });
+  upgMaster.querySelector('[data-aw-open-changelog]').onclick({ stopPropagation() {} });
   const clUpd = evDoc.getElementById('__aw_changelog_modal__');
   assert.ok(clUpd && ['v1.6.2', 'v1.6.1', 'v1.6.0', 'v1.5.5', 'v1.5.4', 'v1.5.3 极简回归重构', '日常Token不足1000', '思维链', '鸽子乐园'].every(text => clUpd.innerHTML.includes(text)), 'Changelog sync adds v1.6.2 and preserves previous entries');
   assert.ok(clUpd.innerHTML.indexOf('v1.6.2') < clUpd.innerHTML.indexOf('v1.6.1') && clUpd.innerHTML.indexOf('v1.6.1') < clUpd.innerHTML.indexOf('v1.6.0') && clUpd.innerHTML.indexOf('v1.6.0') < clUpd.innerHTML.indexOf('v1.5.5') && clUpd.innerHTML.indexOf('v1.5.5') < clUpd.innerHTML.indexOf('v1.5.4') && clUpd.innerHTML.indexOf('v1.5.4') < clUpd.innerHTML.indexOf('v1.5.3 极简回归重构'), 'Recent changelog versions are in reverse chronological order');
@@ -4188,7 +4207,6 @@ test('v1.5.1: Sub-Region Exclusions & Broad Aliases, Dawn Glow Gate, <gametxt> T
   ui5.UI.detailCard = mkEl5('div', d5); parent5.appendChild(ui5.UI.detailCard);
   ui5.UI.subRegPop = mkEl5('div', d5); parent5.appendChild(ui5.UI.subRegPop);
   ui5.UI.settingsPop = mkEl5('div', d5); parent5.appendChild(ui5.UI.settingsPop);
-  ui5.UI.modulesPop = mkEl5('div', d5); parent5.appendChild(ui5.UI.modulesPop);
   ui5.UI.codexModal = mkEl5('div', d5); parent5.appendChild(ui5.UI.codexModal);
 
   // Open subReg -> then openCodexForTerm -> mutual exclusion closes subReg & memoBook
@@ -4678,7 +4696,6 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   ctrlFresh.UI.overlayHost = overlayHost;
   ctrlFresh.UI.snapshot = snapTier3;
   ctrlFresh.UI.toolbar = mkNode('div', doc1); mapAnchor.appendChild(ctrlFresh.UI.toolbar);
-  ctrlFresh.UI.modulesPop = mkNode('div', doc1); mapAnchor.appendChild(ctrlFresh.UI.modulesPop);
   ctrlFresh.UI.settingsPop = mkNode('div', doc1); mapAnchor.appendChild(ctrlFresh.UI.settingsPop);
   ctrlFresh.UI.astroBar = mkNode('div', doc1); mapAnchor.appendChild(ctrlFresh.UI.astroBar);
   ctrlFresh.UI.detailCard = mkNode('div', doc1); mapAnchor.appendChild(ctrlFresh.UI.detailCard);
@@ -4703,7 +4720,8 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
 
   // Verify remaining modules, memo opt-in persistence, and float font-size stepper
   ctrlFresh.UI.toolbar.querySelector('[data-aw-act="toggle-modules"]').onclick({ stopPropagation() {} });
-  const modHtml = ctrlFresh.UI.modulesPop.innerHTML;
+  const masterFresh = ctrlFresh.UI.codexModal.querySelector('.aw-master-workbench');
+  const modHtml = masterCodexHtml(ctrlFresh);
   assert.ok(modHtml.includes('地图世界视图') && modHtml.includes('正文世界浮窗') && modHtml.includes('手账本'), 'Modules popover retains map, text and memo controls');
   assert.doesNotMatch(modHtml, /地图天象视图|图鉴 Wiki 入口|天象手札本|尊位冠冕横幅|data-aw-quick|图鉴百科|子区预报|视图调节|data-aw-mod="codex"/, 'Modules popover has no obsolete or duplicate controls');
   assert.match(modHtml, /界面布局编辑/);
@@ -4715,12 +4733,12 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   assert.ok(modHtml.includes('aw-mod-token-details') && modHtml.includes('<summary>下一轮Token上传公示'), 'Token banner collapses into a single summary line by default');
   assert.doesNotMatch(modHtml, /data-aw-token-details="1"\s+open/, 'Token disclosure stays collapsed until user opens it');
   assert.ok(modHtml.indexOf('下一轮Token上传公示') >= 0 && modHtml.indexOf('下一轮Token上传公示') < modHtml.indexOf('高级偏好'), 'Collapsed Token disclosure appears before collapsed settings');
-  ctrlFresh.UI.modulesPop.querySelector('[data-aw-float-fs="+1"]').onclick({ stopPropagation() {} });
-  ctrlFresh.UI.modulesPop.querySelector('[data-aw-float-fs="+1"]').onclick({ stopPropagation() {} });
+  ctrlFresh.UI.codexModal._awShell.bodyDiv.querySelector('[data-aw-float-fs="+1"]').onclick({ stopPropagation() {} });
+  ctrlFresh.UI.codexModal._awShell.bodyDiv.querySelector('[data-aw-float-fs="+1"]').onclick({ stopPropagation() {} });
   assert.strictEqual(ctrlFresh.UI.textFloatFontSize, 17, 'Float font-size + stepper increments to 17px');
   assert.strictEqual(syncedFloatFs, 17, 'Notifies TextFloat controller immediately');
   assert.strictEqual(JSON.parse(lsFresh.getItem('__astaria_weather_prefs__')).textFloatFontSize, 17, 'Persists custom float font-size in localStorage');
-  ctrlFresh.UI.modulesPop.querySelector('[data-aw-mod="memo"]').onclick({ stopPropagation() {} });
+  ctrlFresh.UI.codexModal._awShell.bodyDiv.querySelector('[data-aw-mod="memo"]').onclick({ stopPropagation() {} });
   assert.strictEqual(ctrlFresh.UI.modMemoBook, true, 'User can explicitly enable 手账本');
   const ctrlReloaded = createMapUiController({ document: makeDoc(), localStorage: lsFresh }, { scriptVersion: '1.5.5' });
   ctrlReloaded.start();
@@ -4809,7 +4827,7 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   ctrlFresh.renderAll(true);
   assert.ok(ctrlFresh.UI.astroBar.innerHTML.includes('data-aw-sovereign-pill="1"') && ctrlFresh.UI.astroBar.innerHTML.includes('尊位 · 第六层级 · 晨星守望者'), 'Tier 6 renders single-line 尊位 pill inside bottom-left resonance bar');
 
-  const cornerWindows = { subreg: ctrlFresh.UI.subRegPop, settings: ctrlFresh.UI.settingsPop, modules: ctrlFresh.UI.modulesPop };
+  const cornerWindows = { subreg: ctrlFresh.UI.subRegPop, settings: ctrlFresh.UI.settingsPop };
   const cornerCss = injectedCss.match(/\.aw-corner-pop\s*\{([^}]+)\}/)?.[1] || '';
   assert.match(cornerCss, /position:\s*absolute;\s*top:\s*44px;\s*right:/, 'All three windows anchor below the top-right toolbar');
   assert.doesNotMatch(cornerCss, /transform:\s*scale/, 'Corner popups resize natively by width/height instead of locked transform:scale');
@@ -4836,8 +4854,7 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   const dimVal = (pop, prop) => pop.style.getPropertyValue(prop);
   const windowDefaults = {
     subreg: { w: '340px', h: '420px' },
-    settings: { w: '256px', h: '62%' },
-    modules: { w: '304px', h: '58%' }
+    settings: { w: '256px', h: '62%' }
   };
   for (const [key, pop] of Object.entries(cornerWindows)) {
     clickToolbar(key);
@@ -4871,25 +4888,23 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   assert.strictEqual(savedAfterDrag.subRegWidth, 375);
   assert.strictEqual(savedAfterDrag.subRegHeight, 484);
   assert.strictEqual(savedAfterDrag.settingsWidth, 291);
-  assert.strictEqual(savedAfterDrag.modulesWidth, 339);
   const reopened = createMapUiController({ document: makeDoc(), localStorage: lsFresh }, { scriptVersion: '1.6.2' });
   reopened.start();
   assert.strictEqual(reopened.UI.subRegWidth, 375, 'Saved independent subreg width reloads');
   assert.strictEqual(reopened.UI.subRegHeight, 484, 'Saved independent subreg height reloads');
   assert.strictEqual(reopened.UI.settingsWidth, 291, 'Saved independent settings width reloads');
-  assert.strictEqual(reopened.UI.modulesWidth, 339, 'Saved independent modules width reloads');
   reopened.destroy();
 
-  // Test toolbar vertical vs horizontal orientation switch (modules is already open from the loop above)
-  assertOnlyOpen('modules');
-  ctrlFresh.UI.modulesPop.querySelector('[data-aw-tb-orient]').onclick({ stopPropagation() {} });
+  // Test toolbar vertical vs horizontal orientation switch from the standalone master page.
+  clickToolbar('modules');
+  assertOnlyOpen('codex');
+  ctrlFresh.UI.codexModal._awShell.bodyDiv.querySelector('[data-aw-tb-orient]').onclick({ stopPropagation() {} });
   assert.strictEqual(ctrlFresh.UI.toolbarOrientation, 'col', 'Clicking 工具栏:横排 switches toolbar to vertical column mode');
   assert.ok(ctrlFresh.UI.toolbar.classList.contains('aw-tb--col'), 'Toolbar receives .aw-tb--col class when expanded in vertical mode');
-  ctrlFresh.UI.modulesPop.querySelector('[data-aw-tb-orient]').onclick({ stopPropagation() {} });
+  ctrlFresh.UI.codexModal._awShell.bodyDiv.querySelector('[data-aw-tb-orient]').onclick({ stopPropagation() {} });
   assert.strictEqual(ctrlFresh.UI.toolbarOrientation, 'row', 'Clicking again switches toolbar back to horizontal row mode');
   assert.ok(!ctrlFresh.UI.toolbar.classList.contains('aw-tb--col'), 'Toolbar removes .aw-tb--col in row mode');
 
-  clickToolbar('codex');
   assertOnlyOpen('codex');
   clickToolbar('settings');
   assertOnlyOpen('settings');
@@ -4900,16 +4915,18 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
     assert.strictEqual(cityMarker.style.opacity, '1');
     assert.strictEqual(cityMarker.style.pointerEvents, 'auto');
   };
+  ctrlFresh.UI.canvas = mkNode('div', doc1); ctrlFresh.UI.canvas.isConnected = true; ctrlFresh.UI.canvas.getBoundingClientRect = () => ({ left: 0, top: 0, right: 900, bottom: 600, width: 900, height: 600 }); doc1.body.appendChild(ctrlFresh.UI.canvas);
+  ctrlFresh.UI.modMapView = true;
   const enterLayout = () => {
-    clickToolbar('modules');
-    ctrlFresh.UI.modulesPop.querySelector('[data-aw-hud-edit]').onclick({ stopPropagation() {} });
+    if (!ctrlFresh.UI.codexOpen || ctrlFresh.UI.codexDomain !== 'master') clickToolbar('modules');
+    ctrlFresh.UI.codexModal._awShell.bodyDiv.querySelector('[data-aw-hud-edit]').onclick({ stopPropagation() {} });
     assert.strictEqual(ctrlFresh.UI.hudEditMode, true);
     const editor = doc1.getElementById('__aw_hud_editor__');
     assert.ok(editor?.querySelector('#__aw_hud_edit_bar__'), 'Entering layout editing mounts the control bar');
     assert.ok(editor.querySelector('[data-aw-layout-orient]'), 'Layout bar provides direct horizontal/vertical toolbar toggle');
     assert.match(editor.innerHTML, /完成编辑/);
     assert.match(editor.innerHTML, /重置布局/);
-    for (const key of ['toolbar', 'astro', 'detail', 'subreg', 'settings', 'modules']) {
+    for (const key of ['toolbar', 'astro', 'detail', 'subreg', 'settings']) {
       assert.ok(editor.querySelector(`[data-aw-layout-target="${key}"]`), `Editor can select ${key}`);
     }
     assert.ok(editor.querySelector('[data-aw-layout-move]'), 'The outline identifies where to drag');
@@ -4956,7 +4973,7 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   assert.deepStrictEqual(restored.UI.hudPos, savedLayout, 'Explicit custom layout reloads');
   restored.destroy();
 
-  for (const key of ['subreg', 'settings', 'modules']) {
+  for (const key of ['subreg', 'settings']) {
     clickToolbar(key);
     assertOnlyOpen(key);
   }
@@ -4966,11 +4983,9 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
     assert.strictEqual(ctrlFresh.UI.subRegWidth, 340, 'Reset restores subreg width');
     assert.strictEqual(ctrlFresh.UI.subRegHeight, 420, 'Reset restores subreg height');
     assert.strictEqual(ctrlFresh.UI.settingsWidth, 256, 'Reset restores settings width');
-    assert.strictEqual(ctrlFresh.UI.modulesWidth, 304, 'Reset restores modules width');
   };
-  ctrlFresh.UI.modulesPop.querySelector('[data-aw-window-reset]').onclick({ stopPropagation() {} });
+  ctrlFresh.UI.codexModal._awShell.bodyDiv.querySelector('[data-aw-window-reset]').onclick({ stopPropagation() {} });
   assertLayoutReset();
-  clickToolbar('modules');
   editor = enterLayout();
   drag(moveGrip(), -60, 32);
   assert.ok(ctrlFresh.UI.hudPos.toolbar, 'Editing remains usable after resetting');
@@ -6516,7 +6531,7 @@ test('v1.9.9: Three-part SemVer compatibility, decoupled script/worldbook versio
   });
   rdCtrl.UI.doc = rdDoc;
   rdCtrl.UI.toolbar = rdMk('div');
-  rdCtrl.UI.modulesPop = rdMk('div');
+  rdCtrl.UI.codexModal = rdMk('div'); rdCtrl.UI.codexModal.id = '__aw_codex_modal__'; rdDoc.body?.appendChild?.(rdCtrl.UI.codexModal);
   rdCtrl.renderAll(true);
   assert.strictEqual(rdCtrl.UI.toolbar.querySelectorAll('[data-aw-red-dot]').length, 0, 'Red dot hidden when matched and latest');
 
@@ -6530,10 +6545,12 @@ test('v1.9.9: Three-part SemVer compatibility, decoupled script/worldbook versio
   assert.ok(silentChecks >= 1, 'Expanding toolbar triggers silent background update check');
 
   rdCtrl.UI.toolbar.querySelector('[data-aw-act="toggle-modules"]').onclick({ stopPropagation() {} });
-  assert.ok(rdCtrl.UI.modulesPop.innerHTML.includes('当前世界书：v1.6.0（最新：v1.6.0）') && rdCtrl.UI.modulesPop.innerHTML.includes('✓ 与脚本匹配'));
-  assert.ok(rdCtrl.UI.modulesPop.innerHTML.includes('适配当前最新前端：v1.6.2（可更新）'));
-  assert.ok(rdCtrl.UI.modulesPop.innerHTML.includes('当前脚本：v1.6.1 ｜ 最新前端：v1.6.2'));
-  const qSwitch = rdCtrl.UI.modulesPop.querySelector('[data-aw-cdn-quick]');
+  const rdMaster = rdCtrl.UI.codexModal._awShell.bodyDiv;
+  const rdHtml = masterCodexHtml(rdCtrl);
+  assert.ok(rdHtml.includes('当前世界书：v1.6.0（最新：v1.6.0）') && rdHtml.includes('✓ 与脚本匹配'));
+  assert.ok(rdHtml.includes('适配当前最新前端：v1.6.2（可更新）'));
+  assert.ok(rdHtml.includes('当前脚本：v1.6.1 ｜ 最新前端：v1.6.2'));
+  const qSwitch = rdMaster.querySelector('[data-aw-cdn-quick]');
   assert.ok(qSwitch && qSwitch.getAttribute('data-aw-cdn-quick') === '1.6.2', 'Renders quick-switch button for v1.6.2');
   await qSwitch.onclick({ stopPropagation() {} });
   assert.strictEqual(switchedTo, '1.6.2', 'Quick-switch triggers hot update to compatible v1.6.2');

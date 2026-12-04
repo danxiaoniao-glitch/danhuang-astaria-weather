@@ -8,7 +8,7 @@ const LEGACY_CODEX_SHORTCUT_APPLET_ID = '__aw_builtin_codex_ball__';
 const CODEX_SHORTCUT_PORTAL_ID = '__aw_builtin_codex_tavern__';
 const CODEX_SHORTCUT_INPUT_ID = '__aw_builtin_codex_input__';
 const CODEX_FBOOK_CSS_ID = '__aw_codex_floating_book_css__';
-const { collectAccessibleDocs, resolveTavernHostDoc } = require('../host/docBridge');
+const { collectAccessibleDocs, resolveTavernHostDoc, hasTavernShellMarkers } = require('../host/docBridge');
 
 const CODEX_FBOOK_CSS = `
 @keyframes awFbookStarPulse { 0%,100%{opacity:.82;filter:drop-shadow(0 0 0 rgba(212,180,120,0))} 50%{opacity:1;filter:drop-shadow(0 0 5px rgba(212,180,120,.38))} }
@@ -28,6 +28,7 @@ html[data-theme-mode="light"] #__aw_codex_floating_book__.aw-fbook,body.light-mo
 .aw-fbook:focus-visible .aw-fbook-cover{box-shadow:0 0 0 2px var(--aw-fb-brass)}
 .aw-fbook.is-docked[data-aw-side="right"]:not(:hover):not(:focus-visible):not([aria-expanded="true"]):not(.is-dragging){transform:translateX(24px);opacity:.84}
 .aw-fbook.is-docked[data-aw-side="left"]:not(:hover):not(:focus-visible):not([aria-expanded="true"]):not(.is-dragging){transform:translateX(-24px);opacity:.84}
+#__aw_codex_floating_book__.aw-fbook.is-dragging,#__aw_codex_floating_book__.aw-fbook.is-dragging .aw-fbook-tome,#__aw_codex_floating_book__.aw-fbook.is-dragging .aw-fbook-cover{transition:none!important;transform:none!important}
 .aw-fbook-plaque{position:absolute;top:50%;right:calc(100% + 10px);transform:translateY(-50%) translateX(6px);opacity:0;pointer-events:none;white-space:nowrap;display:flex;flex-direction:column;align-items:flex-end;gap:1px;padding:5px 10px;border-radius:7px;border:1px solid var(--aw-fb-brass-soft);background:var(--aw-fb-plaque-bg);color:var(--aw-fb-plaque-fg);box-shadow:0 6px 18px rgba(0,0,0,.34);backdrop-filter:blur(6px);transition:opacity 180ms ease,transform 200ms cubic-bezier(.22,1,.36,1)}
 .aw-fbook[data-aw-side="left"] .aw-fbook-plaque{right:auto;left:calc(100% + 10px);align-items:flex-start;transform:translateY(-50%) translateX(-6px)}
 .aw-fbook:hover:not(.is-dragging) .aw-fbook-plaque,.aw-fbook:focus-visible .aw-fbook-plaque{opacity:1;transform:translateY(-50%) translateX(0)}
@@ -148,11 +149,12 @@ function createHudAppletRegistry(initialOpts) {
   }
 
   function applyBookPosition(el, UI, win) {
-    if (!el?.style) return;
+    if (!el?.style || UI._fbookDragging) return;
     const vw = Number(win?.innerWidth) || 1440;
     const vh = Number(win?.innerHeight) || 900;
-    const pos = UI.codexBookPos || { xRatio: null, yRatio: 0.78, side: 'right', docked: false };
-    const top = Math.max(8, Math.min(vh - 62, Number(pos.yRatio) * vh));
+    const width = Number(el.offsetWidth) || (vw <= 640 ? 40 : 46);
+    const pos = UI.codexBookPos || { xRatio: null, yRatio: 0.72, side: 'right', docked: false };
+    const top = Math.max(58, Math.min(vh - 118, Number(pos.yRatio) * vh));
     el.style.top = `${Math.round(top)}px`;
     el.style.bottom = 'auto';
     el.classList.toggle?.('is-docked', Boolean(pos.docked));
@@ -161,7 +163,7 @@ function createHudAppletRegistry(initialOpts) {
       el.style.left = pos.side === 'left' ? '0px' : 'auto';
       el.style.right = pos.side === 'left' ? 'auto' : '0px';
     } else if (pos.xRatio !== null && Number.isFinite(Number(pos.xRatio))) {
-      el.style.left = `${Math.round(Math.max(8, Math.min(vw - 54, Number(pos.xRatio) * vw)))}px`;
+      el.style.left = `${Math.round(Math.max(8, Math.min(vw - width - 8, Number(pos.xRatio) * vw)))}px`;
       el.style.right = 'auto';
     } else {
       el.style.left = 'auto';
@@ -180,60 +182,95 @@ function createHudAppletRegistry(initialOpts) {
     el.setAttribute('aria-label', '打开阿斯塔利亚世界图鉴');
     el.setAttribute('aria-expanded', UI.codexOpen ? 'true' : 'false');
     el.innerHTML = `<span class="aw-fbook-plaque" aria-hidden="true"><span class="aw-fbook-plaque-title">阿斯塔利亚 · 图鉴</span><span class="aw-fbook-plaque-sub">点击翻阅 · 按住移位</span></span><span class="aw-fbook-tome" aria-hidden="true"><span class="aw-fbook-pages"></span><span class="aw-fbook-cover"><span class="aw-fbook-spine"></span><span class="aw-fbook-frame"><svg class="aw-fbook-svg" viewBox="0 0 28 32" width="22" height="25" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M3 5.5V3H5.5M22.5 3H25V5.5M3 26.5V29H5.5M22.5 29H25V26.5" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" opacity="0.62"/><circle cx="14" cy="15" r="8.2" stroke="currentColor" stroke-width="1.05" stroke-dasharray="2.1 1.6" opacity="0.72"/><path d="M16.8 9.2A6.2 6.2 0 1 0 19.6 19.4A5.1 5.1 0 1 1 16.8 9.2Z" stroke="currentColor" stroke-width="1.05" opacity="0.55"/><path d="M14 8.6L15.45 13.55L20.4 15L15.45 16.45L14 21.4L12.55 16.45L7.6 15L12.55 13.55Z" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.15" stroke-linejoin="round"/><circle cx="14" cy="15" r="1.25" fill="currentColor"/><line x1="8.5" y1="26" x2="19.5" y2="26" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.5"/></svg></span></span><span class="aw-fbook-ribbon"></span></span>`;
-    let start = null, moved = false, suppressClickUntil = 0;
-    const onMove = ev => {
-      if (!start) return;
-      const dx = ev.clientX - start.x, dy = ev.clientY - start.y;
-      if (!moved && Math.hypot(dx, dy) < 6) return;
-      moved = true;
-      el.classList.add?.('is-dragging');
+    let drag = null, suppressClickUntil = 0;
+    const geometry = () => {
       const vw = Number(win?.innerWidth) || 1440, vh = Number(win?.innerHeight) || 900;
-      el.style.left = `${Math.max(0, Math.min(vw - 40, start.left + dx))}px`;
-      el.style.top = `${Math.max(0, Math.min(vh - 48, start.top + dy))}px`;
-      el.style.right = 'auto'; el.style.bottom = 'auto';
+      const width = Number(el.offsetWidth) || (vw <= 640 ? 40 : 46);
+      const height = Number(el.offsetHeight) || (vw <= 640 ? 48 : 54);
+      return { vw, vh, width, height };
     };
-    const onUp = () => {
-      if (!start) return;
-      if (moved) {
-        suppressClickUntil = Date.now() + 200;
-        const rect = el.getBoundingClientRect?.() || { left: 0, right: 46 };
-        const vw = Number(win?.innerWidth) || 1440, vh = Number(win?.innerHeight) || 900;
-        const cx = rect.left + rect.width / 2;
-        const side = cx < vw / 2 ? 'left' : 'right';
-        const docked = rect.left <= 18 || vw - rect.right <= 18;
-        UI.codexBookPos = { xRatio: docked ? null : Math.max(0, Math.min(1, rect.left / vw)), yRatio: Math.max(0, Math.min(1, rect.top / vh)), side, docked };
+    const finish = ev => {
+      if (!drag) return;
+      if (drag.moved) {
+        suppressClickUntil = Date.now() + 240;
+        const { vw, vh, width } = geometry();
+        const left = Math.max(0, Math.min(vw - width, drag.liveLeft));
+        const top = Math.max(0, Math.min(vh - drag.height, drag.liveTop));
+        const side = left + width / 2 < vw / 2 ? 'left' : 'right';
+        const docked = left <= 10 || left + width >= vw - 10;
+        UI.codexBookPos = { xRatio: docked ? null : left / vw, yRatio: top / vh, side, docked };
         try { c.savePrefs?.(); } catch (e) { /* ignore */ }
-        applyBookPosition(el, UI, win);
       }
-      start = null; moved = false;
+      const pointerId = drag.pointerId;
+      drag = null;
+      UI._fbookDragging = false;
       el.classList.remove?.('is-dragging');
+      el.removeAttribute?.('data-aw-dragging');
+      try { if (pointerId !== undefined && el.releasePointerCapture) el.releasePointerCapture(pointerId); } catch (e) { /* ignore */ }
+      applyBookPosition(el, UI, win);
+      ev?.stopPropagation?.();
+    };
+    const onMove = ev => {
+      if (!drag || (drag.pointerId !== undefined && ev.pointerId !== undefined && ev.pointerId !== drag.pointerId)) return;
+      const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
+      if (!drag.moved && Math.hypot(dx, dy) < 6) return;
+      drag.moved = true;
+      const { vw, vh, width } = geometry();
+      drag.liveLeft = Math.max(0, Math.min(vw - width, drag.baseLeft + dx));
+      drag.liveTop = Math.max(0, Math.min(vh - drag.height, drag.baseTop + dy));
+      el.style.left = `${Math.round(drag.liveLeft)}px`;
+      el.style.top = `${Math.round(drag.liveTop)}px`;
+      el.style.right = 'auto'; el.style.bottom = 'auto';
+      ev.preventDefault?.(); ev.stopPropagation?.();
     };
     const onDown = ev => {
       if (ev.button !== undefined && ev.button !== 0) return;
-      const rect = el.getBoundingClientRect?.() || { left: 0, top: 0 };
-      start = { x: ev.clientX, y: ev.clientY, left: rect.left, top: rect.top };
-      moved = false;
+      const { vw, vh, width, height } = geometry();
+      let baseLeft;
+      if (el.classList.contains?.('is-docked') && el.getAttribute('data-aw-side') !== 'left') baseLeft = vw - width;
+      else if (el.classList.contains?.('is-docked')) baseLeft = 0;
+      else if (el.style.left && el.style.left !== 'auto') baseLeft = parseFloat(el.style.left) || 0;
+      else baseLeft = vw - width - 16;
+      const baseTop = el.style.top && el.style.top !== 'auto' ? parseFloat(el.style.top) || 0 : Math.round(0.72 * vh);
+      drag = { pointerId: ev.pointerId, x: ev.clientX, y: ev.clientY, baseLeft, baseTop, liveLeft: baseLeft, liveTop: baseTop, height, moved: false };
+      UI._fbookDragging = true;
+      el.classList.add?.('is-dragging');
+      el.setAttribute?.('data-aw-dragging', '1');
+      ev.preventDefault?.(); ev.stopPropagation?.();
+      try { el.setPointerCapture?.(ev.pointerId); } catch (e) { /* ignore */ }
     };
+    const onCancel = ev => finish(ev);
     const onResize = () => applyBookPosition(el, UI, win);
     const onClick = ev => {
       ev?.stopPropagation?.();
-      if (Date.now() < suppressClickUntil) return;
+      if (Date.now() < suppressClickUntil || UI._fbookDragging) return;
       UI.codexOpen = !UI.codexOpen;
       el.setAttribute('aria-expanded', UI.codexOpen ? 'true' : 'false');
       c.renderCodexModal?.(true);
     };
     el.addEventListener?.('pointerdown', onDown);
+    el.addEventListener?.('pointermove', onMove);
+    el.addEventListener?.('pointerup', finish);
+    el.addEventListener?.('pointercancel', onCancel);
+    el.addEventListener?.('lostpointercapture', onCancel);
     el.addEventListener?.('click', onClick);
     win?.addEventListener?.('pointermove', onMove);
-    win?.addEventListener?.('pointerup', onUp);
+    win?.addEventListener?.('pointerup', finish);
+    win?.addEventListener?.('pointercancel', onCancel);
     win?.addEventListener?.('resize', onResize);
     el._awToken = instanceToken;
     el._awDispose = () => {
       el.removeEventListener?.('pointerdown', onDown);
+      el.removeEventListener?.('pointermove', onMove);
+      el.removeEventListener?.('pointerup', finish);
+      el.removeEventListener?.('pointercancel', onCancel);
+      el.removeEventListener?.('lostpointercapture', onCancel);
       el.removeEventListener?.('click', onClick);
       win?.removeEventListener?.('pointermove', onMove);
-      win?.removeEventListener?.('pointerup', onUp);
+      win?.removeEventListener?.('pointerup', finish);
+      win?.removeEventListener?.('pointercancel', onCancel);
       win?.removeEventListener?.('resize', onResize);
+      UI._fbookDragging = false;
     };
     (hostDoc.body || hostDoc.documentElement)?.appendChild?.(el);
     applyBookPosition(el, UI, win);
@@ -252,7 +289,8 @@ function createHudAppletRegistry(initialOpts) {
       try { d.getElementById?.(LEGACY_CODEX_SHORTCUT_APPLET_ID)?.remove?.(); } catch (e) { /* ignore */ }
     }
     const ballOn = UI.modCodexFloatingBall === true;
-    if (!ballOn) removeShortcutNodes(docs, true);
+    const autoHost = hasTavernShellMarkers(hostDoc) || Boolean(init.hostDoc && init.hostDoc === hostDoc);
+    if (!ballOn || !autoHost) removeShortcutNodes(docs, true);
     else if (hostDoc?.body) {
       ensureFbookStyles(hostDoc);
       for (const d of docs) {
@@ -260,9 +298,10 @@ function createHudAppletRegistry(initialOpts) {
         try { disposeBookNode(d.getElementById?.(CODEX_SHORTCUT_APPLET_ID)); } catch (e) { /* ignore */ }
       }
       let book = hostDoc.getElementById?.(CODEX_SHORTCUT_APPLET_ID);
-      if (book && book._awToken !== instanceToken) { disposeBookNode(book); book = null; }
-      if (!book) book = createFbook(c, hostDoc);
-      book.setAttribute?.('aria-expanded', UI.codexOpen ? 'true' : 'false');
+      const draggingBook = book?.getAttribute?.('data-aw-dragging') === '1';
+      if (!draggingBook && book && book._awToken !== instanceToken) { disposeBookNode(book); book = null; }
+      if (!book && !draggingBook) book = createFbook(c, hostDoc);
+      if (!draggingBook) book?.setAttribute?.('aria-expanded', UI.codexOpen ? 'true' : 'false');
     }
 
     const portalOn = UI.modCodexTavernPortal === true;
@@ -495,7 +534,6 @@ function createHudAppletRegistry(initialOpts) {
     if (except !== 'detail') UI.selectedRegionId = null;
     if (except !== 'subreg') UI.subRegOpen = false;
     if (except !== 'settings') UI.settingsOpen = false;
-    if (except !== 'modules') UI.modulesOpen = false;
     if (except !== 'lasso' && UI.lassoOpen) {
       UI.lassoOpen = false;
       UI.lassoMode = false;
@@ -557,13 +595,9 @@ function createHudAppletRegistry(initialOpts) {
       settings: {
         w: `${Number.isFinite(UI.settingsWidth) ? UI.settingsWidth : 256}px`,
         h: `${Number.isFinite(UI.settingsMaxHeightPct) ? UI.settingsMaxHeightPct : 62}%`
-      },
-      modules: {
-        w: `${Number.isFinite(UI.modulesWidth) ? UI.modulesWidth : 304}px`,
-        h: `${Number.isFinite(UI.modulesMaxHeightPct) ? UI.modulesMaxHeightPct : 58}%`
       }
     };
-    for (const [key, el] of [['subreg', UI.subRegPop], ['settings', UI.settingsPop], ['modules', UI.modulesPop]]) {
+    for (const [key, el] of [['subreg', UI.subRegPop], ['settings', UI.settingsPop]]) {
       if (el && el.style && typeof el.style.setProperty === 'function') {
         el.style.setProperty('--aw-font-scale', String(UI.fontScale));
         el.style.setProperty('--aw-window-width', cornerDims[key].w);
@@ -573,7 +607,7 @@ function createHudAppletRegistry(initialOpts) {
       }
     }
 
-    if (!UI.windowScales) UI.windowScales = { subreg: 1, settings: 1, modules: 1 };
+    if (!UI.windowScales) UI.windowScales = { subreg: 1, settings: 1 };
     for (const applet of getCustomApplets()) {
       if (applet.isCornerPop === false) continue;
       const el = resolveAppletElement(applet, c);
@@ -593,8 +627,7 @@ function createHudAppletRegistry(initialOpts) {
       astro: { key: 'astro', prop: 'astroBar', label: '星穹 / 共鸣', isCorner: false, getEl: () => UI.astroBar || null },
       detail: { key: 'detail', prop: 'detailCard', label: '地区详情', isCorner: false, getEl: () => UI.detailCard || null },
       subreg: { key: 'subreg', prop: 'subRegPop', label: '子区', isCorner: true, getEl: () => UI.subRegPop || null },
-      settings: { key: 'settings', prop: 'settingsPop', label: '调节', isCorner: true, getEl: () => UI.settingsPop || null },
-      modules: { key: 'modules', prop: 'modulesPop', label: '总控', isCorner: true, getEl: () => UI.modulesPop || null }
+      settings: { key: 'settings', prop: 'settingsPop', label: '调节', isCorner: true, getEl: () => UI.settingsPop || null }
     };
 
     for (const applet of getCustomApplets()) {
@@ -612,6 +645,14 @@ function createHudAppletRegistry(initialOpts) {
     return targets;
   }
 
+  function resetBookPosition(ctx) {
+    const c = ctx || {}, UI = c.UI || {};
+    UI.codexBookPos = { xRatio: null, yRatio: 0.72, side: 'right', docked: false };
+    const doc = resolveTavernHostDoc(c.host, UI.doc) || UI.hostDoc;
+    applyBookPosition(doc?.getElementById?.(CODEX_SHORTCUT_APPLET_ID), UI, doc?.defaultView || c.host);
+    try { c.savePrefs?.(); } catch (e) { /* ignore */ }
+  }
+
   return {
     registerApplet,
     unregisterApplet,
@@ -627,6 +668,7 @@ function createHudAppletRegistry(initialOpts) {
     applyCardSizing,
     getHudLayoutTargets,
     syncHostCodexShortcuts,
+    resetBookPosition,
     destroyShortcuts
   };
 }

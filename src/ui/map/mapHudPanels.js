@@ -710,12 +710,10 @@ function createMapHudPanels(ctx) {
     makeGripCtx,
     renderToolbar: modulesAndSettings.renderToolbar,
     renderSettingsPop: modulesAndSettings.renderSettingsPop,
-    renderModulesPop: modulesAndSettings.renderModulesPop,
     renderChangelogModal: changelogModal.renderChangelogModal,
     checkAutoPopupChangelog: changelogModal.checkAutoPopupChangelog,
     renderDetailCard,
     renderSubRegionPop,
-    tokenStatsHelper: modulesAndSettings.tokenStatsHelper,
     readVersionState: modulesAndSettings.readVersionState,
     triggerSilentVersionCheck: modulesAndSettings.triggerSilentVersionCheck
   };

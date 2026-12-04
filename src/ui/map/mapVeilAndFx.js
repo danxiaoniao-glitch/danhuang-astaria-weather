@@ -271,18 +271,6 @@ function createMapVeilAndFx(ctx) {
       UI.settingsPop = sp;
     }
 
-    if (!UI.modulesPop || UI.modulesPop.parentElement !== anchor) {
-      const mp = doc.createElement('div');
-      mp.id = '__aw_modules_pop__';
-      mp.className = 'aw-corner-pop';
-      mp.style.display = 'none';
-      ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick', 'click'].forEach(t =>
-        mp.addEventListener(t, ev => ev.stopPropagation(), false)
-      );
-      anchor.appendChild(mp);
-      UI.modulesPop = mp;
-    }
-
     // 4. Bottom-left Astaria Celestial & Resonance Bar
     if (!UI.astroBar || UI.astroBar.parentElement !== anchor) {
       const ab = doc.createElement('div');
@@ -305,18 +293,6 @@ function createMapVeilAndFx(ctx) {
       );
       anchor.appendChild(dc);
       UI.detailCard = dc;
-    }
-
-    // 6. Weather Codex Wiki Modal
-    if (!UI.codexModal || UI.codexModal.parentElement !== anchor) {
-      const cm = doc.createElement('div');
-      cm.id = '__aw_codex_modal__';
-      cm.style.display = 'none';
-      ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick', 'click'].forEach(t =>
-        cm.addEventListener(t, ev => ev.stopPropagation(), false)
-      );
-      anchor.appendChild(cm);
-      UI.codexModal = cm;
     }
 
     // 7. Vertical Scrollable Sub-Region Weather Report Drawer
@@ -978,7 +954,7 @@ function createMapVeilAndFx(ctx) {
       if (c.customLandmarks && typeof c.customLandmarks.unmount === 'function') {
         c.customLandmarks.unmount();
       }
-      canvas.parentElement?.querySelectorAll('#__aw_badges__, #__aw_toolbar__, #__aw_settings_pop__, #__aw_modules_pop__, #__aw_astro_bar__, #__aw_detail_card__, #__aw_codex_modal__, #__aw_subreg_pop__').forEach(el => el.remove());
+      canvas.parentElement?.querySelectorAll('#__aw_badges__, #__aw_toolbar__, #__aw_settings_pop__, #__aw_astro_bar__, #__aw_detail_card__, #__aw_codex_modal__, #__aw_subreg_pop__').forEach(el => el.remove());
       const registry = c.hudAppletRegistry || c.hudRegistry;
       if (registry && typeof registry.getCustomApplets === 'function') {
         for (const applet of registry.getCustomApplets()) {

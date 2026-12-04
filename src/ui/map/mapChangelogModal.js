@@ -8,6 +8,7 @@ const {
   getUiStorage
 } = require('../host/domUtils');
 const { SCRIPT_VERSION } = require('../../versioning');
+const { resolveCodexOwnerDoc } = require('../host/docBridge');
 
 const BUILT_IN_CHANGELOG_V155 = [
   '# 【版本安装须知】',
@@ -246,7 +247,7 @@ function createMapChangelogModal(ctx) {
     const UI = getUI();
     const host = getHost();
     try {
-      return getUiStorage(host) || (UI.doc && UI.doc.defaultView && UI.doc.defaultView.localStorage) || null;
+      return getUiStorage(host) || (resolveCodexOwnerDoc(host, UI)?.defaultView?.localStorage) || null;
     } catch (e) { return null; }
   }
 
@@ -300,7 +301,8 @@ function createMapChangelogModal(ctx) {
       other: '其他综合反馈'
     };
     const catText = catLabels[UI.feedbackCategory] || '问题反馈';
-    const Win = (UI.doc && UI.doc.defaultView) || host;
+    const ownerDoc = resolveCodexOwnerDoc(host, UI);
+    const Win = (ownerDoc && ownerDoc.defaultView) || host;
     const vw = (Win && Win.innerWidth) || 0;
     const devSide = vw && vw <= 640 ? `手机端 (${vw}px)` : `桌面端 (${vw || '?'}px)`;
     const lines = [
@@ -317,7 +319,7 @@ function createMapChangelogModal(ctx) {
   function renderChangelogModal() {
     const UI = getUI();
     const opts = getOpts();
-    const doc = UI.doc;
+    const doc = resolveCodexOwnerDoc(getHost(), UI);
     if (!doc) return;
     let cm = UI.changelogModal && UI.changelogModal.isConnected ? UI.changelogModal : doc.getElementById('__aw_changelog_modal__');
     if (!UI.changelogOpen) {
@@ -330,6 +332,7 @@ function createMapChangelogModal(ctx) {
       cm = doc.createElement('div');
       cm.id = '__aw_changelog_modal__';
       cm.setAttribute('data-aw-ignore', '1');
+      if (doc !== UI.doc) cm.setAttribute('data-aw-top-portal', '1');
       (doc.body || doc.documentElement).appendChild(cm);
     }
     cm.onclick = ev => {
@@ -438,7 +441,7 @@ function createMapChangelogModal(ctx) {
         ev.stopPropagation();
         const mdTxt = readChangelogStore(AW_CHANGELOG_CUR_KEY, BUILT_IN_CHANGELOG_V155);
         try {
-          const nav = (UI.doc && UI.doc.defaultView && UI.doc.defaultView.navigator) || (typeof navigator !== 'undefined' ? navigator : null);
+          const nav = (doc && doc.defaultView && doc.defaultView.navigator) || (typeof navigator !== 'undefined' ? navigator : null);
           if (nav && nav.clipboard && typeof nav.clipboard.writeText === 'function') {
             nav.clipboard.writeText(mdTxt);
             UI.changelogStatusMsg = '已复制当前公告 Markdown';

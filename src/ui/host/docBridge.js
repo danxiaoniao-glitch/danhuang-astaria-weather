@@ -28,6 +28,12 @@ function collectAccessibleDocs(host, extraDoc) {
   return docs;
 }
 
+function hasTavernShellMarkers(doc) {
+  try {
+    return Boolean(doc?.querySelector?.('#chat, #send_textarea, #send_form, #extensionsMenu, #leftSendForm, #rightSendForm'));
+  } catch (e) { return false; }
+}
+
 function resolveTavernHostDoc(host, fallbackDoc) {
   const docs = collectAccessibleDocs(host, fallbackDoc);
   for (const d of docs) {
@@ -100,18 +106,29 @@ function isMapViewportVisible(host, UI) {
   if (typeof UI.canvas.getBoundingClientRect !== 'function') return true;
   let rect = null;
   try { rect = UI.canvas.getBoundingClientRect(); } catch (e) { return false; }
+  const mapWin = UI.doc.defaultView || host;
+  const mapVw = Number(mapWin?.innerWidth) || 1440;
+  const mapVh = Number(mapWin?.innerHeight) || 900;
   if (!rect || rect.width < 140 || rect.height < 120) return false;
-  let w = UI.doc.defaultView || host;
+  if (rect.bottom <= 0 || rect.top >= mapVh || rect.right <= 0 || rect.left >= mapVw) return false;
+  let w = mapWin;
   let guard = 0;
   while (w && guard++ < 12) {
     let fe = null;
     try { fe = w.frameElement; } catch (e) { return false; }
     if (!fe) break;
     let fr = null, style = null;
-    try { fr = fe.getBoundingClientRect(); style = fe.ownerDocument?.defaultView?.getComputedStyle?.(fe); } catch (e) { return false; }
+    try {
+      fr = fe.getBoundingClientRect();
+      style = fe.ownerDocument?.defaultView?.getComputedStyle?.(fe);
+    } catch (e) { return false; }
+    const parentWin = fe.ownerDocument?.defaultView || w;
+    const vw = Number(parentWin?.innerWidth) || 1440;
+    const vh = Number(parentWin?.innerHeight) || 900;
     if (!fr || fr.width < 140 || fr.height < 120) return false;
+    if (fr.bottom <= 0 || fr.top >= vh || fr.right <= 0 || fr.left >= vw) return false;
     if (style && (style.display === 'none' || style.visibility === 'hidden')) return false;
-    try { w = fe.ownerDocument?.defaultView; } catch (e) { break; }
+    try { w = parentWin; } catch (e) { break; }
   }
   return true;
 }
@@ -328,15 +345,40 @@ function detectMapMessageId(host, doc) {
   return null;
 }
 
+function resolveCodexOwnerDoc(host, UI) {
+  if (UI?.codexModal?.ownerDocument) return UI.codexModal.ownerDocument;
+  const topDoc = resolveTavernHostDoc(host, UI?.doc);
+  if (topDoc && (hasTavernShellMarkers(topDoc) || (UI?.doc && topDoc !== UI.doc))) return topDoc;
+  return UI?.doc || topDoc || null;
+}
+
 function ensureCodexModalHost(host, UI, helpers) {
   const ensureStyles = helpers && helpers.ensureStyles;
   const refreshSnapshot = helpers && helpers.refreshSnapshot;
   const oldCm = UI.codexModal;
-  const mapVisible = isMapViewportVisible(host, UI) || (!UI.canvas && oldCm && (!oldCm.ownerDocument || oldCm.ownerDocument === UI.doc));
-  if (mapVisible) {
-    if (!UI.canvas && oldCm) return oldCm;
+  const topDoc = resolveTavernHostDoc(host, UI.doc) || UI.hostDoc;
+  const tavernHost = Boolean(topDoc?.body && (hasTavernShellMarkers(topDoc) || (UI.doc && topDoc !== UI.doc)));
+  if (tavernHost) {
+    if (ensureStyles) ensureStyles(topDoc, host);
+    if (!UI.snapshot && typeof refreshSnapshot === 'function') refreshSnapshot();
+    if (oldCm && oldCm.ownerDocument && oldCm.ownerDocument !== topDoc) {
+      try { oldCm.remove?.(); } catch (e) { /* ignore */ }
+      UI.codexModal = null;
+    }
+    if (!UI.codexModal) {
+      const cm = topDoc.createElement('div');
+      cm.id = '__aw_codex_modal__'; cm.style.display = 'none';
+      cm.setAttribute('data-aw-top-portal', '1');
+      ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick', 'click'].forEach(t => cm.addEventListener(t, ev => ev.stopPropagation(), false));
+      UI.codexModal = cm;
+    }
+    if (UI.codexModal.parentElement !== topDoc.body) topDoc.body.appendChild(UI.codexModal);
+    UI.codexModal.setAttribute?.('data-aw-top-portal', '1');
+    syncThemeVariablesTo(UI.codexModal, UI.doc, host);
+    return UI.codexModal;
+  }
+  if (UI.doc && UI.canvas?.parentElement) {
     const anchor = UI.canvas.parentElement;
-    if (!anchor) return oldCm || null;
     if (oldCm && ((oldCm.ownerDocument && oldCm.ownerDocument !== UI.doc) || (oldCm.parentElement && oldCm.parentElement !== anchor))) {
       try { oldCm.remove?.(); } catch (e) { /* ignore */ }
       UI.codexModal = null;
@@ -345,30 +387,13 @@ function ensureCodexModalHost(host, UI, helpers) {
       const cm = UI.doc.createElement('div');
       cm.id = '__aw_codex_modal__'; cm.style.display = 'none';
       ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick', 'click'].forEach(t => cm.addEventListener(t, ev => ev.stopPropagation(), false));
-      anchor.appendChild(cm); UI.codexModal = cm;
+      UI.codexModal = cm;
     }
+    if (UI.codexModal.parentElement !== anchor) anchor.appendChild(UI.codexModal);
     UI.codexModal.removeAttribute?.('data-aw-top-portal');
     return UI.codexModal;
   }
-  if (!UI.codexOpen && !oldCm) return null;
-  const topDoc = resolveTavernHostDoc(host, UI.doc) || UI.hostDoc;
-  if (!topDoc?.body) return null;
-  if (ensureStyles) ensureStyles(topDoc, host);
-  if (!UI.snapshot) refreshSnapshot();
-  if (oldCm && oldCm.ownerDocument && oldCm.ownerDocument !== topDoc) {
-    try { oldCm.remove?.(); } catch (e) { /* ignore */ }
-    UI.codexModal = null;
-  }
-  if (!UI.codexModal) {
-    const cm = topDoc.createElement('div');
-    cm.id = '__aw_codex_modal__'; cm.style.display = 'none';
-    cm.setAttribute('data-aw-top-portal', '1');
-    ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick', 'click'].forEach(t => cm.addEventListener(t, ev => ev.stopPropagation(), false));
-    topDoc.body.appendChild(cm); UI.codexModal = cm;
-  }
-  UI.codexModal.setAttribute?.('data-aw-top-portal', '1');
-  syncThemeVariablesTo(UI.codexModal, UI.doc, host);
-  return UI.codexModal;
+  return oldCm || null;
 }
 
 
@@ -800,6 +825,8 @@ module.exports = {
   classifyMapPage,
   collectAccessibleDocs,
   resolveTavernHostDoc,
+  hasTavernShellMarkers,
+  resolveCodexOwnerDoc,
   findTavernChatInput,
   writeTavernChatInput,
   isMapViewportVisible,

@@ -1,4 +1,5 @@
 const { esc, escStamp } = require('../host/domUtils');
+const { resolveCodexOwnerDoc } = require('../host/docBridge');
 const {
   openAwImageLightbox,
   renderCodexIllustrationHtml,
@@ -1048,7 +1049,7 @@ function createWeatherCodexPage(ctx) {
       const titlePeekedNow = Boolean(!unlSel && !UI.codexBrowseAll && (isPeekedSelNow || UI.weatherPeekFields.has('__title__')));
       const revealedNow = Boolean(unlSel || UI.codexBrowseAll || isPeekedSelNow);
       bindCodexIllustrationEvents(readerDiv, {
-        doc: UI.doc,
+        doc: resolveCodexOwnerDoc(c.host, UI) || readerDiv.ownerDocument,
         imageUrl: selected.imageUrl,
         title: selected.name,
         maskedTitle: `未知${TIER_NAMES[selected.tier] || '天象'} · 临时偷看原图`,

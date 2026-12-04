@@ -38,8 +38,7 @@ function createMapHudLayoutEditor(ctx) {
       astro: { key: 'astro', prop: 'astroBar', label: '星穹 / 共鸣', isCorner: false, getEl: () => UI.astroBar || null },
       detail: { key: 'detail', prop: 'detailCard', label: '地区详情', isCorner: false, getEl: () => UI.detailCard || null },
       subreg: { key: 'subreg', prop: 'subRegPop', label: '子区', isCorner: true, getEl: () => UI.subRegPop || null },
-      settings: { key: 'settings', prop: 'settingsPop', label: '调节', isCorner: true, getEl: () => UI.settingsPop || null },
-      modules: { key: 'modules', prop: 'modulesPop', label: '总控', isCorner: true, getEl: () => UI.modulesPop || null }
+      settings: { key: 'settings', prop: 'settingsPop', label: '调节', isCorner: true, getEl: () => UI.settingsPop || null }
     };
   }
 
@@ -102,9 +101,6 @@ function createMapHudLayoutEditor(ctx) {
     } else if (key === 'settings') {
       UI.settingsWidth = 256;
       UI.settingsMaxHeightPct = 62;
-    } else if (key === 'modules') {
-      UI.modulesWidth = 304;
-      UI.modulesMaxHeightPct = 58;
     }
     savePrefs();
     applyCardSizing();
@@ -124,8 +120,6 @@ function createMapHudLayoutEditor(ctx) {
     UI.subRegHeight = 420;
     UI.settingsWidth = 256;
     UI.settingsMaxHeightPct = 62;
-    UI.modulesWidth = 304;
-    UI.modulesMaxHeightPct = 58;
     UI.cardWidth = 350;
     UI.cardMaxHeightPct = 76;
     savePrefs();
@@ -360,7 +354,6 @@ function createMapHudLayoutEditor(ctx) {
     const hudBoxCfgs = {
       subreg: { getW: () => UI.subRegWidth, setW: v => { UI.subRegWidth = v; }, getH: () => UI.subRegHeight, setH: v => { UI.subRegHeight = v; }, unit: 'px', minW: 240, maxW: 560, minH: 220, maxH: 680 },
       settings: { getW: () => UI.settingsWidth, setW: v => { UI.settingsWidth = v; }, getH: () => UI.settingsMaxHeightPct, setH: v => { UI.settingsMaxHeightPct = v; }, minW: 210, maxW: 520, minH: 28, maxH: 94 },
-      modules: { getW: () => UI.modulesWidth, setW: v => { UI.modulesWidth = v; }, getH: () => UI.modulesMaxHeightPct, setH: v => { UI.modulesMaxHeightPct = v; }, minW: 240, maxW: 560, minH: 28, maxH: 94 },
       detail: { getW: () => UI.cardWidth, setW: v => { UI.cardWidth = v; }, getH: () => UI.cardMaxHeightPct, setH: v => { UI.cardMaxHeightPct = v; }, minW: 240, maxW: 540, minH: 40, maxH: 92 }
     };
     const boxCfg = hudBoxCfgs[target];

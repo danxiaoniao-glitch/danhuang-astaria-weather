@@ -17,6 +17,7 @@ const { createDevStudioController } = require('./ui/pages/devStudioSubview');
 const { createWeatherCodexPage } = require('./ui/pages/weatherCodexPage');
 const { createCreatureCodexPage, createMaterialCodexPage } = require('./ui/pages/creatureCodexPage');
 const { createPhenologyCodexPage } = require('./ui/pages/phenologyCodexPage');
+const { createMasterControlCodexPage } = require('./ui/pages/masterControlCodexPage');
 const { VEIL_PALETTE, createMapVeilAndFx } = require('./ui/map/mapVeilAndFx');
 const { createMapHudLayoutEditor } = require('./ui/map/mapHudLayoutEditor');
 const { createMapHudPanels } = require('./ui/map/mapHudPanels');
@@ -42,8 +43,8 @@ function createMapUiController(host, options) {
   };
   const hudRegistry = createHudAppletRegistry(), pageRegistry = createCodexPageRegistry(ctx);
   Object.assign(ctx, { hudAppletRegistry: hudRegistry, pageRegistry, devStudio: createDevStudioController(ctx) });
-  const weatherPage = createWeatherCodexPage(ctx), creaturePage = createCreatureCodexPage(ctx), phenologyPage = createPhenologyCodexPage(ctx), materialPage = createMaterialCodexPage(ctx);
-  [weatherPage, creaturePage, phenologyPage, materialPage].forEach(p => pageRegistry.registerPage(p));
+  const weatherPage = createWeatherCodexPage(ctx), creaturePage = createCreatureCodexPage(ctx), phenologyPage = createPhenologyCodexPage(ctx), materialPage = createMaterialCodexPage(ctx), masterPage = createMasterControlCodexPage(ctx);
+  [weatherPage, creaturePage, phenologyPage, materialPage, masterPage].forEach(p => pageRegistry.registerPage(p));
   const tokenHelper = createTokenStatsHelper({ UI, opts, parseBracketPair, pageRegistry });
   const subRegionHighlight = createMapSubRegionHighlight(ctx);
   const devExtFactory = getAwGeoDevExtensionFactory();
@@ -94,7 +95,7 @@ function createMapUiController(host, options) {
   }
   function renderAll(forceRebuild) {
     const f = Boolean(forceRebuild);
-    veilAndFx.applyForecastMarkerFade(); hudPanels.renderToolbar(); hudPanels.renderModulesPop(f); hudPanels.renderSettingsPop(f); hudPanels.renderSubRegionPop(f);
+    veilAndFx.applyForecastMarkerFade(); hudPanels.renderToolbar(); hudPanels.renderSettingsPop(f); hudPanels.renderSubRegionPop(f);
     veilAndFx.renderVeilAndBadges(); subRegionHighlight.renderGeoOverlay(); geoDevTool?.renderDock?.(f); veilAndFx.renderAstroBar(); hudPanels.renderDetailCard(f); renderCodexModal(f);
     hudRegistry.renderCustomApplets(ctx, f); hudRegistry.applyCardSizing(ctx); hudLayout.applyHudLayout(); hudLayout.renderHudEditor();
   }
@@ -114,14 +115,15 @@ function createMapUiController(host, options) {
   function resetMap() {
     veilAndFx.stopFxLoop(); if (UI.observer) { try { UI.observer.disconnect(); } catch (e) { /* ignore */ } UI.observer = null; }
     veilAndFx.unmountFrom(UI.canvas);
-    UI.codexModal?.remove?.();
-    Object.assign(UI, { doc: null, canvas: null, overlayHost: null, svg: null, eternalVeil: null, fxCanvas: null, badgesHost: null, toolbar: null, settingsPop: null, modulesPop: null, astroBar: null, detailCard: null, codexModal: null, subRegPop: null, refEls: [], mapMarkersLoaded: false, transformMode: 'none', badgeMap: {}, veilMap: {}, ringMap: {}, gradMap: {} });
+    const keepTopCodex = UI.codexModal?.getAttribute?.('data-aw-top-portal') === '1';
+    if (!keepTopCodex) UI.codexModal?.remove?.();
+    Object.assign(UI, { doc: null, canvas: null, overlayHost: null, svg: null, eternalVeil: null, fxCanvas: null, badgesHost: null, toolbar: null, settingsPop: null, astroBar: null, detailCard: null, codexModal: keepTopCodex ? UI.codexModal : null, subRegPop: null, refEls: [], mapMarkersLoaded: false, transformMode: 'none', badgeMap: {}, veilMap: {}, ringMap: {}, gradMap: {} });
   }
   const findMap = () => findMapInHost(host, UI.canvas), detectMessageId = doc => detectMapMessageId(host, doc);
   const refreshSnapshot = () => {
-    syncManifestCodexPages(); UI.msgId = detectMessageId(UI.doc); const api = opts.api;
+    syncManifestCodexPages(); UI.msgId = detectMessageId(UI.doc) ?? UI.snapshot?.msgId ?? host.getLastMessageId?.() ?? null; const api = opts.api;
     if (UI.msgId != null && api?.store?.getFloorSnapshot) { UI.snapshot = api.store.getFloorSnapshot(UI.msgId, { computeFallback: true }) || api.store.getSnapshot?.() || null; return; }
-    if (api?.store?.getSnapshot) { UI.snapshot = api.store.getSnapshot(); return; }
+    if (api?.store?.getSnapshot) { UI.snapshot = api.store.getSnapshot(); UI.msgId = UI.msgId ?? UI.snapshot?.msgId ?? null; return; }
     UI.snapshot = (UI.msgId != null && typeof opts.computeFallback === 'function' ? opts.computeFallback(UI.msgId) : null) || (typeof opts.getSnapshot === 'function' ? opts.getSnapshot() : null) || (typeof opts.computeFallback === 'function' ? opts.computeFallback(UI.msgId) : null);
   };
   function syncSharedPrefsFromApi() {
@@ -148,7 +150,7 @@ function createMapUiController(host, options) {
       if ((UI.canvas && !UI.canvas.isConnected) || (UI.overlayHost && !UI.overlayHost.isConnected)) resetMap();
       const m = findMap();
       if (m && (!UI.canvas || !UI.toolbar || m.doc !== UI.doc || m.canvas !== UI.canvas || m.overlayHost !== UI.overlayHost)) {
-        if (m.doc !== UI.doc || m.canvas !== UI.canvas) { veilAndFx.unmountFrom(UI.canvas); Object.assign(UI, { svg: null, eternalVeil: null, fxCanvas: null, badgesHost: null, toolbar: null, settingsPop: null, modulesPop: null, astroBar: null, detailCard: null, codexModal: null, badgeMap: {}, veilMap: {}, ringMap: {}, gradMap: {}, refEls: [] }); }
+        if (m.doc !== UI.doc || m.canvas !== UI.canvas) { const keepTopCodex = UI.codexModal?.getAttribute?.('data-aw-top-portal') === '1'; veilAndFx.unmountFrom(UI.canvas); Object.assign(UI, { svg: null, eternalVeil: null, fxCanvas: null, badgesHost: null, toolbar: null, settingsPop: null, astroBar: null, detailCard: null, codexModal: keepTopCodex ? UI.codexModal : null, badgeMap: {}, veilMap: {}, ringMap: {}, gradMap: {}, refEls: [] }); }
         else if (m.overlayHost !== UI.overlayHost) UI.refEls = [];
         UI.doc = m.doc; UI.canvas = m.canvas; UI.overlayHost = m.overlayHost; refreshSnapshot();
       }
@@ -173,14 +175,14 @@ function createMapUiController(host, options) {
     registerHudApplet: def => { registerGlobalHudApplet(def); hudRegistry.registerApplet(def); },
     unregisterHudApplet: id => { unregisterGlobalHudApplet(id); const ok = hudRegistry.unregisterApplet(id, UI.doc); if (UI.doc) hudPanels.renderToolbar(true); return ok; },
     registerChatPortal: def => { registerGlobalChatPortal(def); hudRegistry.registerChatPortal(def); },
-    unregisterChatPortal: id => { unregisterGlobalChatPortal(id); return hudRegistry.unregisterChatPortal(id, UI.doc); },
+    unregisterChatPortal: id => { unregisterGlobalChatPortal(id); return hudRegistry.unregisterChatPortal(id, UI.hostDoc || resolveTavernHostDoc(host, UI.doc)); },
     units: { computePolygonRadarGeometry, renderNDimViewHtml, renderDirectoryTreeHtml, mountOrUpdateDirectoryTree, renderSegmentedPolicyHtml, formatCreatureSections, formatLoreSections, formatLoreJournalHtml, SchemaFormUnit, renderSchemaFormHtml, bindSchemaFormEvents }
   };
 
   return {
-    UI, setActiveTab, start() { loadUiPrefs(host, UI, { parseBracketPair, clampHudBlock: hudLayout.clampHudBlock, clampWindowScale: hudLayout.clampWindowScale }); syncSharedPrefsFromApi(); syncManifestCodexPages(); hudRegistry.syncHostCodexShortcuts(ctx); tick(); },
-    notifyUpdated() { if (UI.doc && UI.canvas) { refreshSnapshot(); renderAll(true); } },
-    renderModulesPop: hudPanels.renderModulesPop, renderAstroBar: veilAndFx.renderAstroBar, renderAll,
+    UI, setActiveTab, start() { loadUiPrefs(host, UI, { parseBracketPair, clampHudBlock: hudLayout.clampHudBlock, clampWindowScale: hudLayout.clampWindowScale }); syncSharedPrefsFromApi(); refreshSnapshot(); hudRegistry.syncHostCodexShortcuts(ctx); tick(); },
+    notifyUpdated() { refreshSnapshot(); if (UI.doc && UI.canvas) renderAll(true); else { hudRegistry.syncHostCodexShortcuts(ctx); if (UI.codexOpen) renderCodexModal(true); } },
+    renderAstroBar: veilAndFx.renderAstroBar, renderAll,
     openCodexForTerm: (termName, domain) => pageRegistry.openCodexForTerm(termName, normalizeTab(domain)),
     closePanelsForMemo() { hudRegistry.closeOtherPanels('memo', ctx); renderAll(); },
     getDiagSnapshot: () => ({ mounted: Boolean(UI.doc && UI.canvas && UI.canvas.isConnected), doc: UI.doc || null }),

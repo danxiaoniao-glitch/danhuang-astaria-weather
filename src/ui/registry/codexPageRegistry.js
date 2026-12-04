@@ -1,4 +1,5 @@
 const { esc } = require('../host/domUtils');
+const { resolveCodexOwnerDoc } = require('../host/docBridge');
 const {
   openAwImageLightbox,
   bindCodexIllustrationEvents,
@@ -373,7 +374,7 @@ function createCodexPageRegistry(ctx) {
       : {};
     const resolveSpec = spec => (typeof spec === 'function' ? spec(derived, pageState, liveCtx) : spec);
     const theme = (liveCtx.UI && liveCtx.UI.codexTheme) || 'journal';
-    const doc = (liveCtx.UI && liveCtx.UI.doc) || (shell.bodyDiv && shell.bodyDiv.ownerDocument);
+    const doc = (shell.bodyDiv && shell.bodyDiv.ownerDocument) || resolveCodexOwnerDoc(liveCtx.host, liveCtx.UI);
 
     // 1. Header
     const hdr = resolveSpec(units.header) || {};
@@ -667,7 +668,8 @@ function createCodexPageRegistry(ctx) {
       };
     });
 
-    if (readerDiv && liveCtx.UI && liveCtx.UI.doc) {
+    const codexDoc = readerDiv?.ownerDocument || resolveCodexOwnerDoc(liveCtx.host, liveCtx.UI);
+    if (readerDiv && liveCtx.UI && codexDoc) {
       const imgBoxes = readerDiv.querySelectorAll ? readerDiv.querySelectorAll('[data-aw-img-box]') : [];
       if (imgBoxes && imgBoxes.length > 0) {
         imgBoxes.forEach(box => {
@@ -677,7 +679,7 @@ function createCodexPageRegistry(ctx) {
           const isSil = box.getAttribute('data-aw-img-box') === 'silhouette' || box.getAttribute('data-aw-img-box') === 'peeked';
           const artTitle = (articleSpec && typeof articleSpec === 'object' && (articleSpec.realTitle || articleSpec.title)) || page.title || page.label || '';
           bindCodexIllustrationEvents(box, {
-            doc: liveCtx.UI.doc,
+            doc: codexDoc,
             imageUrl: imgSrc,
             title: artTitle,
             maskedTitle: `未知${page.title || '词条'} · 临时偷看原图`,
@@ -701,7 +703,7 @@ function createCodexPageRegistry(ctx) {
             w.onclick = ev => {
               if (ev && ev.stopPropagation) ev.stopPropagation();
               openAwImageLightbox(
-                liveCtx.UI.doc,
+                codexDoc,
                 imgSrc,
                 (imgEl.getAttribute && imgEl.getAttribute('alt')) || page.title || '',
                 page.title || page.label || '',

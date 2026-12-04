@@ -1471,7 +1471,7 @@ function createMapCustomLandmarks(ctx) {
     let guard = 0;
     while (el && el !== anchor && guard++ < 14) {
       const id = el.id || (typeof el.getAttribute === 'function' ? el.getAttribute('id') : '');
-      if (id === '__aw_landmark_pop__' || id === '__aw_landmark_banner__' || id === '__aw_toolbar__' || id === '__aw_subreg_pop__' || id === '__aw_settings_pop__' || id === '__aw_modules_pop__' || id === '__aw_detail_card__' || id === '__aw_codex_modal__') {
+      if (id === '__aw_landmark_pop__' || id === '__aw_landmark_banner__' || id === '__aw_toolbar__' || id === '__aw_subreg_pop__' || id === '__aw_settings_pop__' || id === '__aw_detail_card__' || id === '__aw_codex_modal__') {
         return true;
       }
       if (el.classList && typeof el.classList.contains === 'function' && (el.classList.contains('aw-corner-pop') || el.classList.contains('aw-custom-pin'))) {

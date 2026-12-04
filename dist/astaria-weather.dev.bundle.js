@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '1.9.9-dev-2aa463a0';
+  const ASTARIA_BUILD_TOKEN = '1.9.9-dev-d0ded3cc';
 
 // ---- poolKernel.js ----
 // Domain-independent pool policy, weighted selection and floor history.
@@ -14630,7 +14630,7 @@ function setClassFlag(el, cls, on) {
 function createInitialUiState(defaultBracket) {
   return {
     doc: null, hostDoc: null, topWin: null, canvas: null, overlayHost: null, svg: null, eternalVeil: null, fxCanvas: null,
-    badgesHost: null, toolbar: null, settingsPop: null, modulesPop: null, astroBar: null,
+    badgesHost: null, toolbar: null, settingsPop: null, astroBar: null,
     detailCard: null, codexModal: null, subRegPop: null, geoSvg: null, refEls: [], mapMarkers: [], mapMarkersLoaded: false, transformMode: 'none', markerById: {}, markerIdx: {},
     subRegHighlightOn: false, activeHighlightSubId: '', activeHighlightRegionAll: false, continentalMeshOn: false,
     lassoOpen: false, lassoMode: false, lassoPanMode: false, lassoSpaceHeld: false, geoAuditMode: false,
@@ -14639,13 +14639,12 @@ function createInitialUiState(defaultBracket) {
     landmarkEditingId: '', landmarkDraggingId: '', activeLandmarksCount: 0,
     customPinsHost: null, landmarkPop: null, landmarkBanner: null, landmarkWidth: 348, landmarkHeight: 490, landmarkPos: null,
     placeNamesById: {}, k: 0, ox: 0, oy: 0, estimated: false, estSize: null, msgId: null,
-    snapshot: null, selectedRegionId: null, forecastMode: false, settingsOpen: false, modulesOpen: false,
+    snapshot: null, selectedRegionId: null, forecastMode: false, settingsOpen: false,
     subRegOpen: false, subRegRegionId: '', detailSubRegionMap: {}, toolbarCollapsed: true,
     toolbarOrientation: 'row', tokenStatsOpen: false,
     subRegWidth: 340, subRegHeight: 420,
     settingsWidth: 256, settingsMaxHeightPct: 62,
-    modulesWidth: 304, modulesMaxHeightPct: 58,
-    windowScales: { subreg: 1, settings: 1, modules: 1 }, hudPos: {}, hudEditMode: false,
+    windowScales: { subreg: 1, settings: 1 }, hudPos: {}, hudEditMode: false,
     hudEditTarget: 'toolbar', hudEditor: null, codexOpen: false, codexDomain: 'weather',
     creatureCodex: {
       category: 'all', level: 'all', status: 'all', search: '', selected: '', browseAll: false, radarOpen: false,
@@ -14653,11 +14652,11 @@ function createInitialUiState(defaultBracket) {
     },
     codexBrowseAll: false, codexFilterStatus: 'all', codexFilterTier: 'all', codexSearch: '',
     codexSelectedName: '', phenologySelectedId: '', phenologyBrowseAll: false, codexRadarExpanded: false, codexTheme: 'journal',
-    codexBookPos: { xRatio: null, yRatio: 0.78, side: 'right', docked: false },
+    codexBookPos: { xRatio: null, yRatio: 0.72, side: 'right', docked: false },
     codexStyleMenuOpen: false, codexTierMenuOpen: false, codexPrefMenuOpen: false,
     codexDevOpen: false, codexCovenantOpen: false, _covChecks: [false, false, false, false],
     covenantSigned: false, modMapView: true, modTextFloat: true, modMemoBook: false, memoExplicit: false,
-    modMemoAutoCollect: false, modCodexFloatingBall: false, modCodexTavernPortal: false, modCodexInputButton: false,
+    modMemoAutoCollect: false, modCodexFloatingBall: true, codexFloatingExplicit: false, modCodexTavernPortal: false, modCodexInputButton: false,
     textFloatFontSize: 15, realismMode: 'atmosphere',
     weatherBracket: defaultBracket, bracketDraft: defaultBracket,
     memoWidthPct: 0, memoHeightPct: 0, cdnStatusMsg: '', changelogOpen: false, changelogModal: null,
@@ -14681,8 +14680,14 @@ function loadUiPrefs(host, UI, helpers) {
     if (o.fxLevel === 'off' || o.fxLevel === 'veil' || o.fxLevel === 'dynamic') UI.fxLevel = o.fxLevel;
     else if (typeof o.showVeil === 'boolean') UI.fxLevel = o.showVeil ? 'dynamic' : 'off';
     UI.showVeil = UI.fxLevel !== 'off';
-    for (const k of ['astroCollapsed', 'candsCollapsed', 'showCornerBadge', 'modMapView', 'modTextFloat', 'modMemoAutoCollect', 'modCodexFloatingBall', 'modCodexTavernPortal', 'modCodexInputButton', 'toolbarCollapsed', 'covenantSigned']) {
+    for (const k of ['astroCollapsed', 'candsCollapsed', 'showCornerBadge', 'modMapView', 'modTextFloat', 'modMemoAutoCollect', 'modCodexTavernPortal', 'modCodexInputButton', 'toolbarCollapsed', 'covenantSigned']) {
       if (typeof o[k] === 'boolean') UI[k] = o[k];
+    }
+    UI.codexFloatingExplicit = Boolean(o.codexFloatingExplicit);
+    if (UI.codexFloatingExplicit || compareSemVer(String(o.prefsVer || '0.0.0'), '1.6.3') >= 0) {
+      if (typeof o.modCodexFloatingBall === 'boolean') UI.modCodexFloatingBall = o.modCodexFloatingBall;
+    } else {
+      UI.modCodexFloatingBall = true;
     }
     if ((o.prefsVer && compareSemVer(String(o.prefsVer || '0.0.0'), '1.5.3') >= 0) || o.memoExplicit === true) {
       if (typeof o.modMemoBook === 'boolean') UI.modMemoBook = o.modMemoBook;
@@ -14696,8 +14701,6 @@ function loadUiPrefs(host, UI, helpers) {
     if (Number.isFinite(o.subRegHeight)) UI.subRegHeight = Math.max(220, Math.min(680, Math.round(o.subRegHeight)));
     if (Number.isFinite(o.settingsWidth)) UI.settingsWidth = Math.max(210, Math.min(520, Math.round(o.settingsWidth)));
     if (Number.isFinite(o.settingsMaxHeightPct)) UI.settingsMaxHeightPct = Math.max(28, Math.min(94, Math.round(o.settingsMaxHeightPct)));
-    if (Number.isFinite(o.modulesWidth)) UI.modulesWidth = Math.max(240, Math.min(560, Math.round(o.modulesWidth)));
-    if (Number.isFinite(o.modulesMaxHeightPct)) UI.modulesMaxHeightPct = Math.max(28, Math.min(94, Math.round(o.modulesMaxHeightPct)));
     if (Number.isFinite(o.lassoWidth)) UI.lassoWidth = Math.max(300, Math.min(620, Math.round(o.lassoWidth)));
     if (Number.isFinite(o.lassoHeight)) UI.lassoHeight = Math.max(320, Math.min(760, Math.round(o.lassoHeight)));
     if (o.lassoPos && typeof o.lassoPos === 'object' && Number.isFinite(Number(o.lassoPos.left)) && Number.isFinite(Number(o.lassoPos.top))) {
@@ -14720,7 +14723,7 @@ function loadUiPrefs(host, UI, helpers) {
       const p = o.codexBookPos;
       UI.codexBookPos = {
         xRatio: p.xRatio === null || Number.isFinite(Number(p.xRatio)) ? (p.xRatio === null ? null : Math.max(0, Math.min(1, Number(p.xRatio)))) : null,
-        yRatio: Number.isFinite(Number(p.yRatio)) ? Math.max(0, Math.min(1, Number(p.yRatio))) : 0.78,
+        yRatio: Number.isFinite(Number(p.yRatio)) ? Math.max(0, Math.min(1, Number(p.yRatio))) : 0.72,
         side: p.side === 'left' ? 'left' : 'right',
         docked: Boolean(p.docked)
       };
@@ -14753,16 +14756,15 @@ function saveUiPrefs(host, UI) {
     const st = getUiStorage(host);
     if (!st) return;
     st.setItem(PREFS_KEY, JSON.stringify({
-      prefsVer: '1.6.2', iconMode: UI.iconMode, fxLevel: UI.fxLevel, showVeil: UI.fxLevel !== 'off',
+      prefsVer: '1.6.3', iconMode: UI.iconMode, fxLevel: UI.fxLevel, showVeil: UI.fxLevel !== 'off',
       astroCollapsed: UI.astroCollapsed, candsCollapsed: UI.candsCollapsed, showCornerBadge: UI.showCornerBadge,
       markerOpacity: UI.markerOpacity, cardWidth: UI.cardWidth, cardMaxHeightPct: UI.cardMaxHeightPct,
       subRegWidth: UI.subRegWidth, subRegHeight: UI.subRegHeight,
       settingsWidth: UI.settingsWidth, settingsMaxHeightPct: UI.settingsMaxHeightPct,
-      modulesWidth: UI.modulesWidth, modulesMaxHeightPct: UI.modulesMaxHeightPct,
       fontScale: UI.fontScale, badgeScale: UI.badgeScale, badgeTheme: UI.badgeTheme, codexTheme: UI.codexTheme,
       modMapView: UI.modMapView, modTextFloat: UI.modTextFloat, modMemoBook: UI.modMemoBook,
       memoExplicit: UI.memoExplicit, modMemoAutoCollect: UI.modMemoAutoCollect, toolbarCollapsed: UI.toolbarCollapsed,
-      modCodexFloatingBall: UI.modCodexFloatingBall, modCodexTavernPortal: UI.modCodexTavernPortal, modCodexInputButton: UI.modCodexInputButton,
+      modCodexFloatingBall: UI.modCodexFloatingBall, codexFloatingExplicit: Boolean(UI.codexFloatingExplicit), modCodexTavernPortal: UI.modCodexTavernPortal, modCodexInputButton: UI.modCodexInputButton,
       toolbarOrientation: UI.toolbarOrientation,
       textFloatFontSize: UI.textFloatFontSize, realismMode: UI.realismMode, weatherBracket: UI.weatherBracket,
       memoWidthPct: UI.memoWidthPct, memoHeightPct: UI.memoHeightPct, covenantSigned: UI.covenantSigned,
@@ -14800,6 +14802,12 @@ function collectAccessibleDocs(host, extraDoc) {
   }
   if (extraDoc && !seenD.has(extraDoc)) docs.push(extraDoc);
   return docs;
+}
+
+function hasTavernShellMarkers(doc) {
+  try {
+    return Boolean(doc?.querySelector?.('#chat, #send_textarea, #send_form, #extensionsMenu, #leftSendForm, #rightSendForm'));
+  } catch (e) { return false; }
 }
 
 function resolveTavernHostDoc(host, fallbackDoc) {
@@ -14874,18 +14882,29 @@ function isMapViewportVisible(host, UI) {
   if (typeof UI.canvas.getBoundingClientRect !== 'function') return true;
   let rect = null;
   try { rect = UI.canvas.getBoundingClientRect(); } catch (e) { return false; }
+  const mapWin = UI.doc.defaultView || host;
+  const mapVw = Number(mapWin?.innerWidth) || 1440;
+  const mapVh = Number(mapWin?.innerHeight) || 900;
   if (!rect || rect.width < 140 || rect.height < 120) return false;
-  let w = UI.doc.defaultView || host;
+  if (rect.bottom <= 0 || rect.top >= mapVh || rect.right <= 0 || rect.left >= mapVw) return false;
+  let w = mapWin;
   let guard = 0;
   while (w && guard++ < 12) {
     let fe = null;
     try { fe = w.frameElement; } catch (e) { return false; }
     if (!fe) break;
     let fr = null, style = null;
-    try { fr = fe.getBoundingClientRect(); style = fe.ownerDocument?.defaultView?.getComputedStyle?.(fe); } catch (e) { return false; }
+    try {
+      fr = fe.getBoundingClientRect();
+      style = fe.ownerDocument?.defaultView?.getComputedStyle?.(fe);
+    } catch (e) { return false; }
+    const parentWin = fe.ownerDocument?.defaultView || w;
+    const vw = Number(parentWin?.innerWidth) || 1440;
+    const vh = Number(parentWin?.innerHeight) || 900;
     if (!fr || fr.width < 140 || fr.height < 120) return false;
+    if (fr.bottom <= 0 || fr.top >= vh || fr.right <= 0 || fr.left >= vw) return false;
     if (style && (style.display === 'none' || style.visibility === 'hidden')) return false;
-    try { w = fe.ownerDocument?.defaultView; } catch (e) { break; }
+    try { w = parentWin; } catch (e) { break; }
   }
   return true;
 }
@@ -15102,15 +15121,40 @@ function detectMapMessageId(host, doc) {
   return null;
 }
 
+function resolveCodexOwnerDoc(host, UI) {
+  if (UI?.codexModal?.ownerDocument) return UI.codexModal.ownerDocument;
+  const topDoc = resolveTavernHostDoc(host, UI?.doc);
+  if (topDoc && (hasTavernShellMarkers(topDoc) || (UI?.doc && topDoc !== UI.doc))) return topDoc;
+  return UI?.doc || topDoc || null;
+}
+
 function ensureCodexModalHost(host, UI, helpers) {
   const ensureStyles = helpers && helpers.ensureStyles;
   const refreshSnapshot = helpers && helpers.refreshSnapshot;
   const oldCm = UI.codexModal;
-  const mapVisible = isMapViewportVisible(host, UI) || (!UI.canvas && oldCm && (!oldCm.ownerDocument || oldCm.ownerDocument === UI.doc));
-  if (mapVisible) {
-    if (!UI.canvas && oldCm) return oldCm;
+  const topDoc = resolveTavernHostDoc(host, UI.doc) || UI.hostDoc;
+  const tavernHost = Boolean(topDoc?.body && (hasTavernShellMarkers(topDoc) || (UI.doc && topDoc !== UI.doc)));
+  if (tavernHost) {
+    if (ensureStyles) ensureStyles(topDoc, host);
+    if (!UI.snapshot && typeof refreshSnapshot === 'function') refreshSnapshot();
+    if (oldCm && oldCm.ownerDocument && oldCm.ownerDocument !== topDoc) {
+      try { oldCm.remove?.(); } catch (e) { /* ignore */ }
+      UI.codexModal = null;
+    }
+    if (!UI.codexModal) {
+      const cm = topDoc.createElement('div');
+      cm.id = '__aw_codex_modal__'; cm.style.display = 'none';
+      cm.setAttribute('data-aw-top-portal', '1');
+      ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick', 'click'].forEach(t => cm.addEventListener(t, ev => ev.stopPropagation(), false));
+      UI.codexModal = cm;
+    }
+    if (UI.codexModal.parentElement !== topDoc.body) topDoc.body.appendChild(UI.codexModal);
+    UI.codexModal.setAttribute?.('data-aw-top-portal', '1');
+    syncThemeVariablesTo(UI.codexModal, UI.doc, host);
+    return UI.codexModal;
+  }
+  if (UI.doc && UI.canvas?.parentElement) {
     const anchor = UI.canvas.parentElement;
-    if (!anchor) return oldCm || null;
     if (oldCm && ((oldCm.ownerDocument && oldCm.ownerDocument !== UI.doc) || (oldCm.parentElement && oldCm.parentElement !== anchor))) {
       try { oldCm.remove?.(); } catch (e) { /* ignore */ }
       UI.codexModal = null;
@@ -15119,30 +15163,13 @@ function ensureCodexModalHost(host, UI, helpers) {
       const cm = UI.doc.createElement('div');
       cm.id = '__aw_codex_modal__'; cm.style.display = 'none';
       ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick', 'click'].forEach(t => cm.addEventListener(t, ev => ev.stopPropagation(), false));
-      anchor.appendChild(cm); UI.codexModal = cm;
+      UI.codexModal = cm;
     }
+    if (UI.codexModal.parentElement !== anchor) anchor.appendChild(UI.codexModal);
     UI.codexModal.removeAttribute?.('data-aw-top-portal');
     return UI.codexModal;
   }
-  if (!UI.codexOpen && !oldCm) return null;
-  const topDoc = resolveTavernHostDoc(host, UI.doc) || UI.hostDoc;
-  if (!topDoc?.body) return null;
-  if (ensureStyles) ensureStyles(topDoc, host);
-  if (!UI.snapshot) refreshSnapshot();
-  if (oldCm && oldCm.ownerDocument && oldCm.ownerDocument !== topDoc) {
-    try { oldCm.remove?.(); } catch (e) { /* ignore */ }
-    UI.codexModal = null;
-  }
-  if (!UI.codexModal) {
-    const cm = topDoc.createElement('div');
-    cm.id = '__aw_codex_modal__'; cm.style.display = 'none';
-    cm.setAttribute('data-aw-top-portal', '1');
-    ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick', 'click'].forEach(t => cm.addEventListener(t, ev => ev.stopPropagation(), false));
-    topDoc.body.appendChild(cm); UI.codexModal = cm;
-  }
-  UI.codexModal.setAttribute?.('data-aw-top-portal', '1');
-  syncThemeVariablesTo(UI.codexModal, UI.doc, host);
-  return UI.codexModal;
+  return oldCm || null;
 }
 
 
@@ -16287,7 +16314,7 @@ function bindScopedConfirmEvents(containerEl, dialog, handlers) {
 }
 
 function confirmCodexReset(UI, message) {
-  const win = UI && UI.doc && UI.doc.defaultView;
+  const win = UI && (UI.codexModal?.ownerDocument?.defaultView || UI.hostDoc?.defaultView || UI.doc?.defaultView) || (typeof window !== 'undefined' ? window : null);
   if (win && typeof win.confirm === 'function') return Boolean(win.confirm(message));
   return true;
 }
@@ -16316,7 +16343,7 @@ const CODEX_STORY_DIRECTIVE = '仅当当前场景与在场角色身份条件允�
 function showCodexDomNotice(UI, message, isError = false) {
   const text = String(message || '').trim();
   if (!UI || !text) return;
-  const doc = preferCodexOwnerDoc(UI && (UI.codexModal?.ownerDocument || UI.doc));
+  const doc = preferCodexOwnerDoc(UI && (UI.codexModal?.ownerDocument || UI.hostDoc || UI.doc));
   const host = UI.codexModal || (doc && (doc.body || doc.documentElement));
   if (!host || typeof host.appendChild !== 'function' || !doc || typeof doc.createElement !== 'function') return;
   const notice = doc.createElement('div');
@@ -16681,9 +16708,8 @@ function resetAllCodexEphemeralPeeks(UI, pageStatesMap) {
       }
       UI.creatureCodex.lightbox = null;
     }
-    if (UI.doc) {
-      closeAwImageLightbox(UI.doc);
-    }
+    const lightboxDoc = UI.codexModal?.ownerDocument || UI.hostDoc || UI.doc;
+    if (lightboxDoc) closeAwImageLightbox(lightboxDoc);
   }
   if (pageStatesMap && typeof pageStatesMap.forEach === 'function') {
     pageStatesMap.forEach(st => {
@@ -17301,22 +17327,6 @@ function getAwMapHudCss() {
       html:not([data-theme-mode="light"]) .aw-cand-pill { color: #86efac; border-color: rgba(110, 231, 183, 0.32); background: rgba(16, 185, 129, 0.12); }
       html:not([data-theme-mode="light"]) .aw-cand-pill--high { color: #fcd34d; border-color: rgba(251, 191, 36, 0.42); background: rgba(245, 158, 11, 0.16); }
       html:not([data-theme-mode="light"]) .aw-cand-pill--chased { border-color: #c084fc !important; box-shadow: 0 0 0 1px rgba(192, 132, 252, 0.32); }
-      #__aw_modules_pop__ {
-        z-index: 8940; --aw-window-width: 304px;
-        --aw-window-height: 58%;
-        border: 1px solid var(--theme-card-border, rgba(130, 100, 62, 0.58));
-        border-radius: 10px;
-        background: color-mix(in srgb, var(--theme-card-bg, rgba(248, 241, 226, 0.98)) 97%, transparent);
-        color: var(--theme-text-primary, #2b2015);
-        font: calc(11px * var(--aw-font-scale, 1))/1.48 "Noto Sans SC", "Microsoft YaHei", sans-serif;
-        box-shadow: 0 10px 28px rgba(0,0,0,0.36);
-        backdrop-filter: blur(7px);
-        pointer-events: auto;
-      }
-      #__aw_modules_pop__.aw-card--resizing {
-        border-color: var(--theme-primary-bg, #8b3a2b);
-        box-shadow: 0 0 0 2px color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 30%, transparent), 0 10px 28px rgba(0,0,0,0.4);
-      }
       #__aw_hud_editor__ { position: absolute; inset: 0; z-index: 8960; touch-action: none; }
       #__aw_hud_edit_bar__ {
         position: absolute; top: 6px; left: 50%; transform: translateX(-50%);
@@ -17362,6 +17372,7 @@ function getAwMapHudCss() {
         margin-top: 3px; padding: 4px 6px; border-radius: 6px;
         background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.10)) 75%, transparent);
       }
+      #__aw_changelog_modal__[data-aw-top-portal="1"] { z-index: 2147482940; }
       #__aw_changelog_modal__ {
         position: fixed; inset: 0; z-index: 99993; display: none; align-items: center; justify-content: center;
         padding: 16px; background: rgba(14, 11, 8, 0.34); backdrop-filter: blur(2px);
@@ -17594,6 +17605,17 @@ function getAwCodexCss() {
         backdrop-filter: blur(8px);
         pointer-events: auto;
       }
+      #__aw_codex_modal__[data-aw-top-portal="1"] { z-index: 2147482920; }
+      #__aw_changelog_modal__[data-aw-top-portal="1"] { z-index: 2147482940; }
+      #__aw_lightbox__, #__aw_img_lightbox__ { z-index: 2147482960; }
+      .aw-codex-domain-tab--end { margin-left: auto; position: relative; }
+      .aw-codex-domain-tab--end .aw-red-dot { right: -5px; top: -4px; }
+      .aw-codex-body > .aw-master-workbench { min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 10px 12px 16px; }
+      .aw-master-anchors { position: sticky; top: -10px; z-index: 2; display: flex; flex-wrap: wrap; gap: 5px; padding: 7px 0 10px; background: color-mix(in srgb, var(--theme-card-bg, rgba(248,241,226,.98)) 94%, transparent); backdrop-filter: blur(6px); }
+      .aw-master-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; align-items: start; }
+      .aw-master-card { min-width: 0; padding: 10px; border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 34%, transparent); border-radius: 10px; background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,.07)) 58%, transparent); box-shadow: 0 5px 16px rgba(40,28,16,.08); scroll-margin-top: 46px; }
+      .aw-master-card > h3 { margin: 0 0 7px; padding-bottom: 5px; border-bottom: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 32%, transparent); font: 700 12px/1.4 "Noto Serif SC", "Microsoft YaHei", serif; color: var(--theme-text-primary, #2b2015); }
+      @media (max-width: 600px) { .aw-master-grid { grid-template-columns: minmax(0, 1fr); } }
       @media (max-width: 380px) {
         #__aw_codex_modal__ { min-width: 0; width: calc(100vw - 8px); height: calc(100vh - 8px); }
       }
@@ -18434,7 +18456,7 @@ function ensureUiStyles(doc, host) {
   st.id = '__astaria_weather_css__';
   if (typeof st.setAttribute === 'function') st.setAttribute('data-aw-style-ver', STYLE_VER);
   st.textContent = buildCombinedUiStylesheet();
-  if (!prev) (doc.head || doc.documentElement).appendChild(st);
+  if (!prev) (doc.head || doc.documentElement || doc.body)?.appendChild?.(st);
 }
 
 // ---- ui/units/splitShellUnit.js ----
@@ -18593,12 +18615,14 @@ function splitShellSync(codexModal, shell, ctx) {
       if (typeof domainTabs.setAttribute === 'function') {
         domainTabs.setAttribute('aria-label', '图鉴主区');
       }
-      const tabsSig = pages.map(p => `${p.id}:${p.label || p.title || p.id}`).join('|');
+      const tabsSig = pages.map(p => `${p.id}:${p.label || p.title || p.id}:${p.alignEnd ? 1 : 0}:${typeof p.hasRedDot === 'function' && p.hasRedDot(activeCtx) ? 1 : 0}`).join('|');
       if (domainTabs._awTabsSig !== tabsSig) {
         domainTabs._awTabsSig = tabsSig;
-        domainTabs.innerHTML = pages.map(p =>
-          `<button type="button" class="aw-chip" data-aw-cx-domain="${esc(p.id)}">${esc(p.label || p.title || p.id)}</button>`
-        ).join('\n');
+        domainTabs.innerHTML = pages.map(p => {
+          const redDot = typeof p.hasRedDot === 'function' && p.hasRedDot(activeCtx)
+            ? '<span class="aw-red-dot" data-aw-red-dot="1"></span>' : '';
+          return `<button type="button" class="aw-chip ${p.alignEnd ? 'aw-codex-domain-tab--end' : ''}" data-aw-cx-domain="${esc(p.id)}">${esc(p.label || p.title || p.id)}${redDot}</button>`;
+        }).join('\n');
         domainTabs.querySelectorAll('[data-aw-cx-domain]').forEach(button => {
           button.onclick = ev => {
             if (ev && ev.stopPropagation) ev.stopPropagation();
@@ -18636,7 +18660,9 @@ function splitShellSync(codexModal, shell, ctx) {
   const bodyDiv = shell.bodyDiv;
   if (bodyDiv && bodyDiv.style) {
     const activePage = pages.find(p => p.id === activeDomain);
-    if (activePage && Array.isArray(activePage.splitRatio) && activePage.splitRatio.length === 2) {
+    if (activePage && (activePage.workbenchCols === '1fr' || activePage.id === 'master')) {
+      if (typeof bodyDiv.style.setProperty === 'function') bodyDiv.style.setProperty('--aw-workbench-cols', '1fr');
+    } else if (activePage && Array.isArray(activePage.splitRatio) && activePage.splitRatio.length === 2) {
       if (typeof bodyDiv.style.setProperty === 'function') {
         bodyDiv.style.setProperty('--aw-workbench-cols', `${activePage.splitRatio[0]}fr ${activePage.splitRatio[1]}fr`);
       }
@@ -18870,11 +18896,11 @@ function ensureWorkbenchShell(codexModal, ctx) {
     }
   }
 
-  searchInp.addEventListener('compositionstart', () => {
+  searchInp.addEventListener?.('compositionstart', () => {
     composing = true;
     shell.composing = true;
   });
-  searchInp.addEventListener('compositionend', () => {
+  searchInp.addEventListener?.('compositionend', () => {
     composing = false;
     shell.composing = false;
     dispatchSearch();
@@ -18885,7 +18911,7 @@ function ensureWorkbenchShell(codexModal, ctx) {
     dispatchSearch();
   };
   ['pointerdown', 'mousedown', 'touchstart', 'keydown', 'keyup'].forEach(evt => {
-    searchInp.addEventListener(evt, ev => {
+    searchInp.addEventListener?.(evt, ev => {
       if (ev && ev.stopPropagation) ev.stopPropagation();
     });
   });
@@ -22473,7 +22499,7 @@ function createCodexPageRegistry(ctx) {
       : {};
     const resolveSpec = spec => (typeof spec === 'function' ? spec(derived, pageState, liveCtx) : spec);
     const theme = (liveCtx.UI && liveCtx.UI.codexTheme) || 'journal';
-    const doc = (liveCtx.UI && liveCtx.UI.doc) || (shell.bodyDiv && shell.bodyDiv.ownerDocument);
+    const doc = (shell.bodyDiv && shell.bodyDiv.ownerDocument) || resolveCodexOwnerDoc(liveCtx.host, liveCtx.UI);
 
     // 1. Header
     const hdr = resolveSpec(units.header) || {};
@@ -22767,7 +22793,8 @@ function createCodexPageRegistry(ctx) {
       };
     });
 
-    if (readerDiv && liveCtx.UI && liveCtx.UI.doc) {
+    const codexDoc = readerDiv?.ownerDocument || resolveCodexOwnerDoc(liveCtx.host, liveCtx.UI);
+    if (readerDiv && liveCtx.UI && codexDoc) {
       const imgBoxes = readerDiv.querySelectorAll ? readerDiv.querySelectorAll('[data-aw-img-box]') : [];
       if (imgBoxes && imgBoxes.length > 0) {
         imgBoxes.forEach(box => {
@@ -22777,7 +22804,7 @@ function createCodexPageRegistry(ctx) {
           const isSil = box.getAttribute('data-aw-img-box') === 'silhouette' || box.getAttribute('data-aw-img-box') === 'peeked';
           const artTitle = (articleSpec && typeof articleSpec === 'object' && (articleSpec.realTitle || articleSpec.title)) || page.title || page.label || '';
           bindCodexIllustrationEvents(box, {
-            doc: liveCtx.UI.doc,
+            doc: codexDoc,
             imageUrl: imgSrc,
             title: artTitle,
             maskedTitle: `未知${page.title || '词条'} · 临时偷看原图`,
@@ -22801,7 +22828,7 @@ function createCodexPageRegistry(ctx) {
             w.onclick = ev => {
               if (ev && ev.stopPropagation) ev.stopPropagation();
               openAwImageLightbox(
-                liveCtx.UI.doc,
+                codexDoc,
                 imgSrc,
                 (imgEl.getAttribute && imgEl.getAttribute('alt')) || page.title || '',
                 page.title || page.label || '',
@@ -23254,6 +23281,7 @@ html[data-theme-mode="light"] #__aw_codex_floating_book__.aw-fbook,body.light-mo
 .aw-fbook:focus-visible .aw-fbook-cover{box-shadow:0 0 0 2px var(--aw-fb-brass)}
 .aw-fbook.is-docked[data-aw-side="right"]:not(:hover):not(:focus-visible):not([aria-expanded="true"]):not(.is-dragging){transform:translateX(24px);opacity:.84}
 .aw-fbook.is-docked[data-aw-side="left"]:not(:hover):not(:focus-visible):not([aria-expanded="true"]):not(.is-dragging){transform:translateX(-24px);opacity:.84}
+#__aw_codex_floating_book__.aw-fbook.is-dragging,#__aw_codex_floating_book__.aw-fbook.is-dragging .aw-fbook-tome,#__aw_codex_floating_book__.aw-fbook.is-dragging .aw-fbook-cover{transition:none!important;transform:none!important}
 .aw-fbook-plaque{position:absolute;top:50%;right:calc(100% + 10px);transform:translateY(-50%) translateX(6px);opacity:0;pointer-events:none;white-space:nowrap;display:flex;flex-direction:column;align-items:flex-end;gap:1px;padding:5px 10px;border-radius:7px;border:1px solid var(--aw-fb-brass-soft);background:var(--aw-fb-plaque-bg);color:var(--aw-fb-plaque-fg);box-shadow:0 6px 18px rgba(0,0,0,.34);backdrop-filter:blur(6px);transition:opacity 180ms ease,transform 200ms cubic-bezier(.22,1,.36,1)}
 .aw-fbook[data-aw-side="left"] .aw-fbook-plaque{right:auto;left:calc(100% + 10px);align-items:flex-start;transform:translateY(-50%) translateX(-6px)}
 .aw-fbook:hover:not(.is-dragging) .aw-fbook-plaque,.aw-fbook:focus-visible .aw-fbook-plaque{opacity:1;transform:translateY(-50%) translateX(0)}
@@ -23374,11 +23402,12 @@ function createHudAppletRegistry(initialOpts) {
   }
 
   function applyBookPosition(el, UI, win) {
-    if (!el?.style) return;
+    if (!el?.style || UI._fbookDragging) return;
     const vw = Number(win?.innerWidth) || 1440;
     const vh = Number(win?.innerHeight) || 900;
-    const pos = UI.codexBookPos || { xRatio: null, yRatio: 0.78, side: 'right', docked: false };
-    const top = Math.max(8, Math.min(vh - 62, Number(pos.yRatio) * vh));
+    const width = Number(el.offsetWidth) || (vw <= 640 ? 40 : 46);
+    const pos = UI.codexBookPos || { xRatio: null, yRatio: 0.72, side: 'right', docked: false };
+    const top = Math.max(58, Math.min(vh - 118, Number(pos.yRatio) * vh));
     el.style.top = `${Math.round(top)}px`;
     el.style.bottom = 'auto';
     el.classList.toggle?.('is-docked', Boolean(pos.docked));
@@ -23387,7 +23416,7 @@ function createHudAppletRegistry(initialOpts) {
       el.style.left = pos.side === 'left' ? '0px' : 'auto';
       el.style.right = pos.side === 'left' ? 'auto' : '0px';
     } else if (pos.xRatio !== null && Number.isFinite(Number(pos.xRatio))) {
-      el.style.left = `${Math.round(Math.max(8, Math.min(vw - 54, Number(pos.xRatio) * vw)))}px`;
+      el.style.left = `${Math.round(Math.max(8, Math.min(vw - width - 8, Number(pos.xRatio) * vw)))}px`;
       el.style.right = 'auto';
     } else {
       el.style.left = 'auto';
@@ -23406,60 +23435,95 @@ function createHudAppletRegistry(initialOpts) {
     el.setAttribute('aria-label', '打开阿斯塔利亚世界图鉴');
     el.setAttribute('aria-expanded', UI.codexOpen ? 'true' : 'false');
     el.innerHTML = `<span class="aw-fbook-plaque" aria-hidden="true"><span class="aw-fbook-plaque-title">阿斯塔利亚 · 图鉴</span><span class="aw-fbook-plaque-sub">点击翻阅 · 按住移位</span></span><span class="aw-fbook-tome" aria-hidden="true"><span class="aw-fbook-pages"></span><span class="aw-fbook-cover"><span class="aw-fbook-spine"></span><span class="aw-fbook-frame"><svg class="aw-fbook-svg" viewBox="0 0 28 32" width="22" height="25" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M3 5.5V3H5.5M22.5 3H25V5.5M3 26.5V29H5.5M22.5 29H25V26.5" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" opacity="0.62"/><circle cx="14" cy="15" r="8.2" stroke="currentColor" stroke-width="1.05" stroke-dasharray="2.1 1.6" opacity="0.72"/><path d="M16.8 9.2A6.2 6.2 0 1 0 19.6 19.4A5.1 5.1 0 1 1 16.8 9.2Z" stroke="currentColor" stroke-width="1.05" opacity="0.55"/><path d="M14 8.6L15.45 13.55L20.4 15L15.45 16.45L14 21.4L12.55 16.45L7.6 15L12.55 13.55Z" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.15" stroke-linejoin="round"/><circle cx="14" cy="15" r="1.25" fill="currentColor"/><line x1="8.5" y1="26" x2="19.5" y2="26" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.5"/></svg></span></span><span class="aw-fbook-ribbon"></span></span>`;
-    let start = null, moved = false, suppressClickUntil = 0;
-    const onMove = ev => {
-      if (!start) return;
-      const dx = ev.clientX - start.x, dy = ev.clientY - start.y;
-      if (!moved && Math.hypot(dx, dy) < 6) return;
-      moved = true;
-      el.classList.add?.('is-dragging');
+    let drag = null, suppressClickUntil = 0;
+    const geometry = () => {
       const vw = Number(win?.innerWidth) || 1440, vh = Number(win?.innerHeight) || 900;
-      el.style.left = `${Math.max(0, Math.min(vw - 40, start.left + dx))}px`;
-      el.style.top = `${Math.max(0, Math.min(vh - 48, start.top + dy))}px`;
-      el.style.right = 'auto'; el.style.bottom = 'auto';
+      const width = Number(el.offsetWidth) || (vw <= 640 ? 40 : 46);
+      const height = Number(el.offsetHeight) || (vw <= 640 ? 48 : 54);
+      return { vw, vh, width, height };
     };
-    const onUp = () => {
-      if (!start) return;
-      if (moved) {
-        suppressClickUntil = Date.now() + 200;
-        const rect = el.getBoundingClientRect?.() || { left: 0, right: 46 };
-        const vw = Number(win?.innerWidth) || 1440, vh = Number(win?.innerHeight) || 900;
-        const cx = rect.left + rect.width / 2;
-        const side = cx < vw / 2 ? 'left' : 'right';
-        const docked = rect.left <= 18 || vw - rect.right <= 18;
-        UI.codexBookPos = { xRatio: docked ? null : Math.max(0, Math.min(1, rect.left / vw)), yRatio: Math.max(0, Math.min(1, rect.top / vh)), side, docked };
+    const finish = ev => {
+      if (!drag) return;
+      if (drag.moved) {
+        suppressClickUntil = Date.now() + 240;
+        const { vw, vh, width } = geometry();
+        const left = Math.max(0, Math.min(vw - width, drag.liveLeft));
+        const top = Math.max(0, Math.min(vh - drag.height, drag.liveTop));
+        const side = left + width / 2 < vw / 2 ? 'left' : 'right';
+        const docked = left <= 10 || left + width >= vw - 10;
+        UI.codexBookPos = { xRatio: docked ? null : left / vw, yRatio: top / vh, side, docked };
         try { c.savePrefs?.(); } catch (e) { /* ignore */ }
-        applyBookPosition(el, UI, win);
       }
-      start = null; moved = false;
+      const pointerId = drag.pointerId;
+      drag = null;
+      UI._fbookDragging = false;
       el.classList.remove?.('is-dragging');
+      el.removeAttribute?.('data-aw-dragging');
+      try { if (pointerId !== undefined && el.releasePointerCapture) el.releasePointerCapture(pointerId); } catch (e) { /* ignore */ }
+      applyBookPosition(el, UI, win);
+      ev?.stopPropagation?.();
+    };
+    const onMove = ev => {
+      if (!drag || (drag.pointerId !== undefined && ev.pointerId !== undefined && ev.pointerId !== drag.pointerId)) return;
+      const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
+      if (!drag.moved && Math.hypot(dx, dy) < 6) return;
+      drag.moved = true;
+      const { vw, vh, width } = geometry();
+      drag.liveLeft = Math.max(0, Math.min(vw - width, drag.baseLeft + dx));
+      drag.liveTop = Math.max(0, Math.min(vh - drag.height, drag.baseTop + dy));
+      el.style.left = `${Math.round(drag.liveLeft)}px`;
+      el.style.top = `${Math.round(drag.liveTop)}px`;
+      el.style.right = 'auto'; el.style.bottom = 'auto';
+      ev.preventDefault?.(); ev.stopPropagation?.();
     };
     const onDown = ev => {
       if (ev.button !== undefined && ev.button !== 0) return;
-      const rect = el.getBoundingClientRect?.() || { left: 0, top: 0 };
-      start = { x: ev.clientX, y: ev.clientY, left: rect.left, top: rect.top };
-      moved = false;
+      const { vw, vh, width, height } = geometry();
+      let baseLeft;
+      if (el.classList.contains?.('is-docked') && el.getAttribute('data-aw-side') !== 'left') baseLeft = vw - width;
+      else if (el.classList.contains?.('is-docked')) baseLeft = 0;
+      else if (el.style.left && el.style.left !== 'auto') baseLeft = parseFloat(el.style.left) || 0;
+      else baseLeft = vw - width - 16;
+      const baseTop = el.style.top && el.style.top !== 'auto' ? parseFloat(el.style.top) || 0 : Math.round(0.72 * vh);
+      drag = { pointerId: ev.pointerId, x: ev.clientX, y: ev.clientY, baseLeft, baseTop, liveLeft: baseLeft, liveTop: baseTop, height, moved: false };
+      UI._fbookDragging = true;
+      el.classList.add?.('is-dragging');
+      el.setAttribute?.('data-aw-dragging', '1');
+      ev.preventDefault?.(); ev.stopPropagation?.();
+      try { el.setPointerCapture?.(ev.pointerId); } catch (e) { /* ignore */ }
     };
+    const onCancel = ev => finish(ev);
     const onResize = () => applyBookPosition(el, UI, win);
     const onClick = ev => {
       ev?.stopPropagation?.();
-      if (Date.now() < suppressClickUntil) return;
+      if (Date.now() < suppressClickUntil || UI._fbookDragging) return;
       UI.codexOpen = !UI.codexOpen;
       el.setAttribute('aria-expanded', UI.codexOpen ? 'true' : 'false');
       c.renderCodexModal?.(true);
     };
     el.addEventListener?.('pointerdown', onDown);
+    el.addEventListener?.('pointermove', onMove);
+    el.addEventListener?.('pointerup', finish);
+    el.addEventListener?.('pointercancel', onCancel);
+    el.addEventListener?.('lostpointercapture', onCancel);
     el.addEventListener?.('click', onClick);
     win?.addEventListener?.('pointermove', onMove);
-    win?.addEventListener?.('pointerup', onUp);
+    win?.addEventListener?.('pointerup', finish);
+    win?.addEventListener?.('pointercancel', onCancel);
     win?.addEventListener?.('resize', onResize);
     el._awToken = instanceToken;
     el._awDispose = () => {
       el.removeEventListener?.('pointerdown', onDown);
+      el.removeEventListener?.('pointermove', onMove);
+      el.removeEventListener?.('pointerup', finish);
+      el.removeEventListener?.('pointercancel', onCancel);
+      el.removeEventListener?.('lostpointercapture', onCancel);
       el.removeEventListener?.('click', onClick);
       win?.removeEventListener?.('pointermove', onMove);
-      win?.removeEventListener?.('pointerup', onUp);
+      win?.removeEventListener?.('pointerup', finish);
+      win?.removeEventListener?.('pointercancel', onCancel);
       win?.removeEventListener?.('resize', onResize);
+      UI._fbookDragging = false;
     };
     (hostDoc.body || hostDoc.documentElement)?.appendChild?.(el);
     applyBookPosition(el, UI, win);
@@ -23478,7 +23542,8 @@ function createHudAppletRegistry(initialOpts) {
       try { d.getElementById?.(LEGACY_CODEX_SHORTCUT_APPLET_ID)?.remove?.(); } catch (e) { /* ignore */ }
     }
     const ballOn = UI.modCodexFloatingBall === true;
-    if (!ballOn) removeShortcutNodes(docs, true);
+    const autoHost = hasTavernShellMarkers(hostDoc) || Boolean(init.hostDoc && init.hostDoc === hostDoc);
+    if (!ballOn || !autoHost) removeShortcutNodes(docs, true);
     else if (hostDoc?.body) {
       ensureFbookStyles(hostDoc);
       for (const d of docs) {
@@ -23486,9 +23551,10 @@ function createHudAppletRegistry(initialOpts) {
         try { disposeBookNode(d.getElementById?.(CODEX_SHORTCUT_APPLET_ID)); } catch (e) { /* ignore */ }
       }
       let book = hostDoc.getElementById?.(CODEX_SHORTCUT_APPLET_ID);
-      if (book && book._awToken !== instanceToken) { disposeBookNode(book); book = null; }
-      if (!book) book = createFbook(c, hostDoc);
-      book.setAttribute?.('aria-expanded', UI.codexOpen ? 'true' : 'false');
+      const draggingBook = book?.getAttribute?.('data-aw-dragging') === '1';
+      if (!draggingBook && book && book._awToken !== instanceToken) { disposeBookNode(book); book = null; }
+      if (!book && !draggingBook) book = createFbook(c, hostDoc);
+      if (!draggingBook) book?.setAttribute?.('aria-expanded', UI.codexOpen ? 'true' : 'false');
     }
 
     const portalOn = UI.modCodexTavernPortal === true;
@@ -23721,7 +23787,6 @@ function createHudAppletRegistry(initialOpts) {
     if (except !== 'detail') UI.selectedRegionId = null;
     if (except !== 'subreg') UI.subRegOpen = false;
     if (except !== 'settings') UI.settingsOpen = false;
-    if (except !== 'modules') UI.modulesOpen = false;
     if (except !== 'lasso' && UI.lassoOpen) {
       UI.lassoOpen = false;
       UI.lassoMode = false;
@@ -23783,13 +23848,9 @@ function createHudAppletRegistry(initialOpts) {
       settings: {
         w: `${Number.isFinite(UI.settingsWidth) ? UI.settingsWidth : 256}px`,
         h: `${Number.isFinite(UI.settingsMaxHeightPct) ? UI.settingsMaxHeightPct : 62}%`
-      },
-      modules: {
-        w: `${Number.isFinite(UI.modulesWidth) ? UI.modulesWidth : 304}px`,
-        h: `${Number.isFinite(UI.modulesMaxHeightPct) ? UI.modulesMaxHeightPct : 58}%`
       }
     };
-    for (const [key, el] of [['subreg', UI.subRegPop], ['settings', UI.settingsPop], ['modules', UI.modulesPop]]) {
+    for (const [key, el] of [['subreg', UI.subRegPop], ['settings', UI.settingsPop]]) {
       if (el && el.style && typeof el.style.setProperty === 'function') {
         el.style.setProperty('--aw-font-scale', String(UI.fontScale));
         el.style.setProperty('--aw-window-width', cornerDims[key].w);
@@ -23799,7 +23860,7 @@ function createHudAppletRegistry(initialOpts) {
       }
     }
 
-    if (!UI.windowScales) UI.windowScales = { subreg: 1, settings: 1, modules: 1 };
+    if (!UI.windowScales) UI.windowScales = { subreg: 1, settings: 1 };
     for (const applet of getCustomApplets()) {
       if (applet.isCornerPop === false) continue;
       const el = resolveAppletElement(applet, c);
@@ -23819,8 +23880,7 @@ function createHudAppletRegistry(initialOpts) {
       astro: { key: 'astro', prop: 'astroBar', label: '星穹 / 共鸣', isCorner: false, getEl: () => UI.astroBar || null },
       detail: { key: 'detail', prop: 'detailCard', label: '地区详情', isCorner: false, getEl: () => UI.detailCard || null },
       subreg: { key: 'subreg', prop: 'subRegPop', label: '子区', isCorner: true, getEl: () => UI.subRegPop || null },
-      settings: { key: 'settings', prop: 'settingsPop', label: '调节', isCorner: true, getEl: () => UI.settingsPop || null },
-      modules: { key: 'modules', prop: 'modulesPop', label: '总控', isCorner: true, getEl: () => UI.modulesPop || null }
+      settings: { key: 'settings', prop: 'settingsPop', label: '调节', isCorner: true, getEl: () => UI.settingsPop || null }
     };
 
     for (const applet of getCustomApplets()) {
@@ -23838,6 +23898,14 @@ function createHudAppletRegistry(initialOpts) {
     return targets;
   }
 
+  function resetBookPosition(ctx) {
+    const c = ctx || {}, UI = c.UI || {};
+    UI.codexBookPos = { xRatio: null, yRatio: 0.72, side: 'right', docked: false };
+    const doc = resolveTavernHostDoc(c.host, UI.doc) || UI.hostDoc;
+    applyBookPosition(doc?.getElementById?.(CODEX_SHORTCUT_APPLET_ID), UI, doc?.defaultView || c.host);
+    try { c.savePrefs?.(); } catch (e) { /* ignore */ }
+  }
+
   return {
     registerApplet,
     unregisterApplet,
@@ -23853,6 +23921,7 @@ function createHudAppletRegistry(initialOpts) {
     applyCardSizing,
     getHudLayoutTargets,
     syncHostCodexShortcuts,
+    resetBookPosition,
     destroyShortcuts
   };
 }
@@ -31450,7 +31519,7 @@ function createWeatherCodexPage(ctx) {
       const titlePeekedNow = Boolean(!unlSel && !UI.codexBrowseAll && (isPeekedSelNow || UI.weatherPeekFields.has('__title__')));
       const revealedNow = Boolean(unlSel || UI.codexBrowseAll || isPeekedSelNow);
       bindCodexIllustrationEvents(readerDiv, {
-        doc: UI.doc,
+        doc: resolveCodexOwnerDoc(c.host, UI) || readerDiv.ownerDocument,
         imageUrl: selected.imageUrl,
         title: selected.name,
         maskedTitle: `未知${TIER_NAMES[selected.tier] || '天象'} · 临时偷看原图`,
@@ -31554,7 +31623,7 @@ function renderPlantCodex(liveCtx, shell, pageState, extraOpts) {
   bindPlantOnce('[data-aw-plant-peek]', ev => { ev.stopPropagation(); UI.creaturePeekEntryId = peeked ? '' : (selected.id || selected.codexId); rerender(); });
   bindPlantOnce('[data-aw-plant-ask]', ev => { ev.stopPropagation(); try { askCodexInStory(UI, c.opts, { domain: 'creature', subkind: 'plant', entry: selected, name: selected.name }); } catch (error) { c.opts?.onWarn?.(error); } });
   if (selected) bindDetailEditEntryAction(readerEl, c, { domain: 'creature', entry: selected, entryId: (selected.id || selected.codexId), onRender: rerender });
-  if (selected?.imageUrls?.length) bindCodexIllustrationEvents(readerEl, { doc: UI.doc, imageUrl: selected.imageUrls[0], title: selected.name, maskedTitle: '未知植物', concealed: !(known || peeked || view.browseAll), nameRevealed: known || peeked || view.browseAll, onToggleImagePeek: next => { UI.creaturePeekEntryId = next ? (selected.id || selected.codexId) : ''; rerender(); } });
+  if (selected?.imageUrls?.length) bindCodexIllustrationEvents(readerEl, { doc: resolveCodexOwnerDoc(c.host, UI) || readerEl.ownerDocument, imageUrl: selected.imageUrls[0], title: selected.name, maskedTitle: '未知植物', concealed: !(known || peeked || view.browseAll), nameRevealed: known || peeked || view.browseAll, onToggleImagePeek: next => { UI.creaturePeekEntryId = next ? (selected.id || selected.codexId) : ''; rerender(); } });
 }
 
 
@@ -31673,7 +31742,7 @@ function createMaterialCodexPage(ctx) {
       ev?.stopPropagation?.();
       const queue = () => {
         try { toggleCodexCue(UI, c.opts, 'material', selectedEntry.id, undefined, selectedEntry); }
-        catch (error) { c.opts?.onWarn?.(error); c.UI.doc?.defaultView?.alert?.(`投递失败：${error.message}`); }
+        catch (error) { c.opts?.onWarn?.(error); (c.UI.codexModal?.ownerDocument?.defaultView || c.UI.hostDoc?.defaultView || c.UI.doc?.defaultView)?.alert?.(`投递失败：${error.message}`); }
         rerender();
       };
       if (!unlocked && !cueActive) {
@@ -31687,7 +31756,7 @@ function createMaterialCodexPage(ctx) {
     readerEl.querySelectorAll('[data-aw-material-link]').forEach(button => { button.onclick = ev => { ev?.stopPropagation?.(); const term = button.getAttribute('data-aw-material-link'); const target = findMaterial(api, term); c.onDomainSwitch?.(target ? 'material' : 'creature'); c.openCodexForTerm?.(term, target ? 'material' : 'creature'); }; });
     if (selectedEntry) {
       bindDetailEditEntryAction(readerEl, c, { domain: 'material', entry: selectedEntry, entryId: selectedEntry.id, onRender: rerender });
-      if (selectedEntry.imageUrls?.length) bindCodexIllustrationEvents(readerEl, { doc: UI.doc, imageUrl: selectedEntry.imageUrls[0], title: selectedEntry.name, maskedTitle: '未知材料', concealed: !revealAll, nameRevealed: revealAll, themeSourceEl: UI.codexModal, onToggleImagePeek: next => { pageState.peekEntryId = next ? selectedEntry.id : ''; rerender(); } });
+      if (selectedEntry.imageUrls?.length) bindCodexIllustrationEvents(readerEl, { doc: resolveCodexOwnerDoc(c.host, UI) || readerEl.ownerDocument, imageUrl: selectedEntry.imageUrls[0], title: selectedEntry.name, maskedTitle: '未知材料', concealed: !revealAll, nameRevealed: revealAll, themeSourceEl: UI.codexModal, onToggleImagePeek: next => { pageState.peekEntryId = next ? selectedEntry.id : ''; rerender(); } });
     }
   }
   return { id: 'material', label: '材料', title: '材料图鉴', order: 40, isVisible: () => true,
@@ -31838,8 +31907,9 @@ function createCreatureCodexPage(ctx) {
         || view.peekImageId === image.id
       );
     if (!canKeep) {
-      if (UI && UI.doc) {
-        closeAwImageLightbox(UI.doc);
+      const lightboxDoc = image.element?.ownerDocument || UI?.codexModal?.ownerDocument || UI?.hostDoc || UI?.doc;
+      if (lightboxDoc) {
+        closeAwImageLightbox(lightboxDoc);
       } else if (image.element && image.element.getAttribute && image.element.getAttribute('data-aw-creature-lightbox') === image.id) {
         image.element.style.display = 'none';
         image.element.innerHTML = '';
@@ -32300,7 +32370,7 @@ function createCreatureCodexPage(ctx) {
         entryId: selected.codexId || selected.name,
         onRender: triggerRender
       });
-      bindCreatureImageEl(bodyDiv, selected, UI.doc, selected.category, {
+      bindCreatureImageEl(bodyDiv, selected, resolveCodexOwnerDoc(c.host, UI) || bodyDiv.ownerDocument, selected.category, {
         concealed: concealedImg,
         nameRevealed: !concealedImg || titlePeekedNow,
         themeSourceEl: UI.codexModal,
@@ -34143,7 +34213,7 @@ function createPhenologyCodexPage(ctx) {
         const selectedVol = resolveEntryVolume(selected);
         const valenceText = resolveValenceLabel(selected);
         bindCodexIllustrationEvents(readerEl, {
-          doc: UI.doc,
+          doc: resolveCodexOwnerDoc(c.host, UI) || readerEl.ownerDocument,
           imageUrl: selectedImgUrlNow,
           title: selected.name,
           maskedTitle: `未知${selectedVol || valenceText || ''}现象 · 临时偷看原图`,
@@ -34244,6 +34314,953 @@ function createPhenologyCodexPage(ctx) {
       if (pageState) pageState.selectedId = name;
     },
     render: renderPhenologyCodexPage
+  };
+}
+
+// ---- ui/pages/masterControlCodexPage.js ----
+// Standalone codex master-control workbench (with v1.6.2 version health card, red-dot alerts,
+// collapsible token disclosure, horizontal/vertical toolbar switch, custom HUD applets),
+// and view settings popover.
+function createMasterControlCodexPage(ctx) {
+  const c = ctx || {};
+  const DEFAULT_GH_REPO = 'danxiaoniao-glitch/danhuang-astaria-weather';
+  const AUTHOR_DISCORD_URL = 'https://discord.com/channels/@danhuangniaopai';
+  const FEEDBACK_ENDPOINT = typeof c.feedbackEndpoint === 'string' ? c.feedbackEndpoint : '';
+
+  const getUI = () => (typeof c.getUI === 'function' ? c.getUI() : c.UI) || {};
+  const getOpts = () => (typeof c.getOpts === 'function' ? c.getOpts() : c.opts) || {};
+  const getHost = () => (typeof c.getHost === 'function' ? c.getHost() : c.host) || (typeof window !== 'undefined' ? window : null);
+  const getHudRegistry = () => c.hudRegistry || c.hudAppletRegistry || null;
+
+  const tokenStatsHelper = createTokenStatsHelper({
+    getUI,
+    getOpts,
+    parseBracketPair,
+    pageRegistry: c.pageRegistry
+  });
+
+  function patchSharedPrefs(partial) {
+    const fn = getOpts().api?.store?.patchPrefs;
+    return typeof fn === 'function' ? Promise.resolve(fn(partial)) : null;
+  }
+
+  function readEternalOverride() {
+    const o = getOpts();
+    if (o.api?.environment?.getEternalOverride) return o.api.environment.getEternalOverride();
+    return typeof o.getEternalOverride === 'function' ? o.getEternalOverride() : 'auto';
+  }
+
+  function writeEternalOverride(mode) {
+    const o = getOpts();
+    const fn = o.api?.environment?.setEternalOverride || o.setEternalOverride;
+    return typeof fn === 'function' ? Promise.resolve(fn(mode)) : null;
+  }
+
+  function writeUiPoolPolicy(patch) {
+    const o = getOpts();
+    if (o.api?.pool?.setGlobalPolicy) return Promise.resolve(o.api.pool.setGlobalPolicy('weather', patch));
+    if (typeof o.setPoolPolicy === 'function') return Promise.resolve(o.setPoolPolicy(patch));
+    return null;
+  }
+
+  function savePrefs() { if (typeof c.savePrefs === 'function') c.savePrefs(); }
+  function applyCardSizing() { if (typeof c.applyCardSizing === 'function') c.applyCardSizing(); }
+  function applyBadgeScale() { if (typeof c.applyBadgeScale === 'function') c.applyBadgeScale(); }
+  function applyForecastMarkerFade() { if (typeof c.applyForecastMarkerFade === 'function') c.applyForecastMarkerFade(); }
+  function renderVeilAndBadges() { if (typeof c.renderVeilAndBadges === 'function') c.renderVeilAndBadges(); }
+  function closeOtherPanels(keepKey) { if (typeof c.closeOtherPanels === 'function') c.closeOtherPanels(keepKey); }
+  function renderAll(force) { if (typeof c.renderAll === 'function') c.renderAll(force); }
+  function startHudEdit(ev) { if (typeof c.startHudEdit === 'function') c.startHudEdit(ev); }
+  function resetHudLayout(ev) { if (typeof c.resetHudLayout === 'function') c.resetHudLayout(ev); }
+  function renderChangelogModal() { if (typeof c.renderChangelogModal === 'function') c.renderChangelogModal(); }
+  function formatFeedbackMarkdown(curVer) {
+    if (typeof c.formatFeedbackMarkdown === 'function') return c.formatFeedbackMarkdown(curVer);
+    return String(getUI().feedbackBody || '');
+  }
+  function editingTarget(key) {
+    if (typeof c.editingTarget === 'function') return Boolean(c.editingTarget(key));
+    const UI = getUI();
+    return Boolean(UI.hudEditMode && UI.hudEditTarget === key);
+  }
+  function readVersionState() {
+    const opts = getOpts();
+    if (opts.api && opts.api.cdn && typeof opts.api.cdn.getVersionState === 'function') {
+      const st = opts.api.cdn.getVersionState();
+      if (st && typeof st === 'object') return st;
+    }
+    if (typeof opts.getVersionState === 'function') {
+      const st = opts.getVersionState();
+      if (st && typeof st === 'object') return st;
+    }
+    return evaluateUpdateState({
+      scriptVersion: opts.scriptVersion || SCRIPT_VERSION,
+      worldbookVersion: opts.worldbookVersion || WORLDBOOK_VERSION
+    });
+  }
+
+  let activeShell = null;
+  let _silentCheckAt = 0;
+  function triggerSilentVersionCheck(force) {
+    const opts = getOpts();
+    const checkFn = (opts.api && opts.api.cdn && typeof opts.api.cdn.checkUpdates === 'function')
+      ? opts.api.cdn.checkUpdates
+      : (typeof opts.checkVersionUpdates === 'function' ? opts.checkVersionUpdates : null);
+    if (!checkFn) return;
+    const now = Date.now();
+    if (!force && now - _silentCheckAt < 15000) return;
+    _silentCheckAt = now;
+    Promise.resolve(checkFn(Boolean(force))).then(() => {
+      const UI = getUI();
+      if (typeof c.renderToolbar === 'function') c.renderToolbar(true);
+      if (UI.codexOpen && UI.codexDomain === 'master') renderMaster(true);
+    }).catch(() => {});
+  }
+
+  function readUiPoolPolicy() {
+    const opts = getOpts();
+    const policy = opts.api?.pool?.getGlobalPolicy
+      ? opts.api.pool.getGlobalPolicy('weather')
+      : (typeof opts.getPoolPolicy === 'function' ? opts.getPoolPolicy() : null);
+    const mode = policy && policy.unlockedMode;
+    return {
+      unlockedMode: mode === 'normal' || mode === 'mute' ? mode : 'downweight',
+      hideSeenOnMap: Boolean(policy && policy.hideSeenOnMap)
+    };
+  }
+
+  function renderMasterPage(shell, forceRebuild) {
+    if (renderStudioSubviewIfActive(shell, c, { forceRebuild: Boolean(forceRebuild) })) return;
+    const UI = getUI();
+    const opts = getOpts();
+    const host = getHost();
+    const mp = shell && shell.bodyDiv;
+    if (!mp) return;
+    if (shell.filtersDiv) shell.filtersDiv.style.display = 'none';
+    const ownerDoc = mp.ownerDocument || UI.hostDoc || UI.doc || host?.document || null;
+
+    const defaultRepo = String(opts.defaultCdnRepo || DEFAULT_GH_REPO);
+    const cdnCfg = opts.api?.cdn?.getConfig
+      ? opts.api.cdn.getConfig()
+      : (typeof opts.getCdnConfig === 'function'
+        ? opts.getCdnConfig()
+        : { enabled: false, repo: defaultRepo, targetVersion: opts.scriptVersion || SCRIPT_VERSION, activeVersion: opts.scriptVersion || SCRIPT_VERSION });
+    const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || SCRIPT_VERSION);
+    updateWorkbenchShellHeader(shell, { ctx: c, domainId: 'master', sharedActions: true, force: true, headKey: `master|${curVer}`, titleHtml: `<div class="aw-codex-title"><strong>阿斯塔利亚世界 · 模块与系统总控</strong> <span class="aw-tag-pill">运行 v${esc(curVer)}</span></div>` });
+    const verState = readVersionState();
+    const tokenInfo = tokenStatsHelper.computeCurrentTokenStats();
+    const { tStats, rMode, pureChassis, bPair, cBrief, srBrief, hasCreature, creatureEnabled } = tokenInfo;
+    const poolPolicy = readUiPoolPolicy();
+    const store = opts.api?.store || {};
+    const occultEnabled = typeof store.getOccultSystemEnabled === 'function' ? store.getOccultSystemEnabled() !== false : null;
+    const frequency = typeof store.getTriggerFrequencyConfig === 'function' ? store.getTriggerFrequencyConfig() : null;
+    const domainEnabled = id => typeof opts.api?.pool?.isDomainEnabled === 'function' ? opts.api.pool.isDomainEnabled(id) : null;
+    const moduleState = { material: domainEnabled('material') };
+    const shortcutState = {
+      floating: UI.modCodexFloatingBall === true, tavern: UI.modCodexTavernPortal === true,
+      input: UI.modCodexInputButton === true
+    };
+    const tokenOpen = Boolean(UI.tokenStatsOpen || UI.modTokenDetailsOpen);
+    const wbRep = verState.wbReport || {};
+    const verSig = `${verState.showRedDot}|${wbRep.status}|${wbRep.installedWorldbookLabel}|${verState.latestFrontend ? verState.latestFrontend.raw : ''}|${verState.compatibleFrontend ? verState.compatibleFrontend.raw : ''}|${verState.checkedAt}|${verState.remoteError}`;
+    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${tokenOpen}|${UI.toolbarOrientation}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${verSig}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}|${creatureEnabled}|${pureChassis}|${occultEnabled}|${frequency ? frequency.preset : ''}|${moduleState.material}|${shortcutState.floating}|${shortcutState.tavern}|${shortcutState.input}`;
+    const tokenSig = JSON.stringify([tStats, rMode, pureChassis, cBrief, srBrief, hasCreature, creatureEnabled, tokenInfo.extraItems]);
+    const tokenHtml = tokenStatsHelper.buildCollapsibleTokenStatsHtml(tokenInfo, tokenOpen, 'data-aw-mod-token-stats="1"');
+
+    if (!forceRebuild && mp._awKey === key) {
+      if (mp._awTokenSig !== tokenSig) {
+        mp._awTokenSig = tokenSig;
+        const statsEl = mp.querySelector('[data-aw-token-details], [data-aw-token-stats]');
+        if (statsEl) {
+          const wasOpen = Boolean(statsEl.open);
+          UI.tokenStatsOpen = wasOpen;
+          UI.modTokenDetailsOpen = wasOpen;
+          statsEl.outerHTML = tokenStatsHelper.buildCollapsibleTokenStatsHtml(tokenInfo, wasOpen, 'data-aw-mod-token-stats="1"');
+          const fbookReset = mp.querySelector('[data-aw-fbook-reset]');
+    if (fbookReset) fbookReset.onclick = ev => {
+      ev.stopPropagation();
+      if (typeof getHudRegistry()?.resetBookPosition === 'function') getHudRegistry().resetBookPosition(c);
+      else { UI.codexBookPos = { xRatio: null, yRatio: 0.72, side: 'right', docked: false }; savePrefs(); }
+      renderMaster(true);
+    };
+    mp.querySelectorAll('[data-aw-master-theme]').forEach(btn => {
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        UI.codexTheme = btn.getAttribute('data-aw-master-theme') || 'journal';
+        savePrefs(); renderMaster(true);
+      };
+    });
+    mp.querySelectorAll('[data-aw-master-anchor]').forEach(btn => {
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        const card = mp.querySelector(`[data-aw-master-card="${btn.getAttribute('data-aw-master-anchor')}"]`);
+        card?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+      };
+    });
+
+    tokenStatsHelper.bindTokenStatsToggle(mp, open => {
+            UI.tokenStatsOpen = open;
+            UI.modTokenDetailsOpen = open;
+            savePrefs();
+          });
+        }
+      }
+      return;
+    }
+    mp._awKey = key;
+    mp._awTokenSig = tokenSig;
+
+    const rows = [
+      ['map', '地图世界视图', '大区气象、子区实况、现象蓄压、物产与三日预报', UI.modMapView],
+      ['text', '正文世界浮窗', '正文天象、生物、现象与材料词条高亮及随文浮窗', UI.modTextFloat],
+      ['memo', '手账本', '默认关闭；开启后从酒馆魔棒菜单打开（已写内容永久保留）', UI.modMemoBook]
+    ];
+    if (hasCreature && (opts.api?.pool?.setDomainEnabled || typeof opts.setCreatureEnabled === 'function')) {
+      rows.push(['creature', '生物生态 Demo', '启用生物随机池、尾部注入与正文生物词条浮窗', creatureEnabled]);
+    }
+    if (typeof opts.api?.pool?.setDomainEnabled === 'function') {
+      rows.push(['material', '植物与材料', '控制植物材料随机池与世界材料叙事', moduleState.material]);
+    }
+
+    let html = '<div class="aw-master-grid"><section class="aw-master-card" data-aw-master-card="modules"><h3>模块与推演</h3>';
+    rows.forEach(([id, title, desc, on]) => {
+      const fsCtrlHtml = id === 'text'
+        ? `<div style="display:flex;align-items:center;gap:5px;margin-top:4px;font-size:10px;color:var(--theme-text-secondary,#5c4935)">
+            <span>浮窗字号</span>
+            <button type="button" class="aw-mini-step" data-aw-float-fs="-1" title="减小浮窗字号">-</button>
+            <button type="button" class="aw-chip" data-aw-float-fs-reset="1" title="点击恢复默认 15px" style="padding:1px 6px">${UI.textFloatFontSize}px</button>
+            <button type="button" class="aw-mini-step" data-aw-float-fs="+1" title="增大浮窗字号">+</button>
+          </div>`
+        : '';
+      html += `<div class="aw-mod-row">
+        <div class="aw-mod-info"><span class="aw-mod-name">${esc(title)}</span><span class="aw-mod-desc">${esc(desc)}</span>${fsCtrlHtml}</div>
+        <button type="button" class="aw-mod-toggle ${on ? 'aw-mod-toggle--on' : ''}" data-aw-mod="${id}" ${on == null ? 'disabled title="当前后端接口不可用"' : ''}>${on == null ? '不可关闭' : (on ? '已开启' : '已关闭')}</button>
+      </div>`;
+    });
+
+    html += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:5px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+        <span class="aw-mod-info"><span class="aw-mod-name">神秘学系统</span><span class="aw-mod-desc">控制神秘学专属条目与相关叙事；宿主世界书同步结果以实际方法回传为准。</span></span>
+        ${occultEnabled == null ? '<span class="aw-chip">接口不可用</span>' : `<button type="button" class="aw-mod-toggle ${occultEnabled ? 'aw-mod-toggle--on' : ''}" data-aw-occult="1">${occultEnabled ? '已开启' : '已关闭'}</button>`}
+      </div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+        <span class="aw-mod-name">触发频率</span>
+        ${frequency ? `<span style="display:inline-flex;gap:4px;flex-wrap:wrap">
+          ${[['restrained', '0.5× 克制'], ['balanced', '1× 均衡'], ['rich', '1.35× 丰富'], ['dense', '1.8× 密集']].map(([id, label]) => `<button type="button" class="aw-chip ${frequency.preset === id ? 'aw-chip--on' : ''}" data-aw-frequency="${id}">${label}</button>`).join('')}
+          <button type="button" class="aw-chip" data-aw-frequency-reset="1">恢复均衡</button>
+        </span><span class="aw-mod-desc">当前：${esc(frequency.preset || 'custom')}</span>` : '<span class="aw-chip">接口不可用</span>'}
+      </div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+        <span class="aw-mod-info"><span class="aw-mod-name">可选图鉴快捷入口</span><span class="aw-mod-desc">默认全部关闭，保留工具栏原有图鉴入口。</span></span>
+      </div>
+      ${[['floating', '随行图鉴典籍（全局悬浮）'], ['tavern', '酒馆魔棒图鉴项'], ['input', '输入框上方图鉴按钮']].map(([id, label]) => `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><span class="aw-mod-name">${label}</span><span class="aw-chip-row">${id === 'floating' ? '<button type="button" class="aw-chip" data-aw-fbook-reset="1">复位典籍位置</button>' : ''}<button type="button" class="aw-mod-toggle ${shortcutState[id] ? 'aw-mod-toggle--on' : ''}" data-aw-codex-shortcut="${id}">${shortcutState[id] ? '已开启' : '已关闭'}</button></span></div>`).join('')}
+    </div>`;
+
+    html += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:4px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+        <span class="aw-mod-name">附带本大区子区实况</span>
+        <button type="button" class="aw-mod-toggle ${srBrief ? 'aw-mod-toggle--on' : ''}" data-aw-srbrief="1">${srBrief ? '已开启' : '已关闭'}</button>
+      </div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+        <span class="aw-mod-name">附带全大陆14区简况</span>
+        <button type="button" class="aw-mod-toggle ${cBrief ? 'aw-mod-toggle--on' : ''}" data-aw-cbrief="1">${cBrief ? '已开启' : '已关闭'}</button>
+      </div>
+    </div>`;
+
+    html += `</section><section class="aw-master-card" data-aw-master-card="entry"><h3>入口与界面</h3><div class="aw-chip-row" style="margin-bottom:6px"><span class="aw-mod-name">图鉴主题</span>${[['journal','手札'],['parchment','羊皮卷'],['archive','档案馆'],['minimal','极简']].map(([id,label]) => `<button type="button" class="aw-chip ${UI.codexTheme === id ? 'aw-chip--on' : ''}" data-aw-master-theme="${id}">${label}</button>`).join('')}</div><div class="aw-mod-row">
+      <span class="aw-mod-name">界面布局编辑</span>
+      <span class="aw-chip-row">
+        <button type="button" class="aw-chip" data-aw-tb-orient="1" title="切换工具栏展开方向：横排 / 竖排">${UI.toolbarOrientation === 'col' ? '工具栏:竖排' : '工具栏:横排'}</button>
+        <button type="button" class="aw-chip" data-aw-hud-edit="1">自定义布局</button>
+        <button type="button" class="aw-chip" data-aw-window-reset="1">重置</button>
+      </span>
+    </div>`;
+
+    const bracketPresets = [
+      ['『』', '『』推荐'],
+      ['「」', '「」原版'],
+      ['【】', '【】'],
+      ['[]', '[]'],
+      ['《》', '《》']
+    ];
+    const wDisp = UI.memoWidthPct > 0 ? `${UI.memoWidthPct}%` : '默认';
+    const hDisp = UI.memoHeightPct > 0 ? `${UI.memoHeightPct}%` : '默认';
+    html += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:4px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+        <span class="aw-mod-info"><span class="aw-mod-name">纯底盘推演（自由留白）</span><span class="aw-mod-desc">开启后停用预设图鉴抽卡，只给 AI 基本天色、气候和环境感受，剧情怎么演由你决定。</span></span>
+        <button type="button" class="aw-mod-toggle ${pureChassis ? 'aw-mod-toggle--on' : ''}" data-aw-pure-chassis="1">${pureChassis ? '已开启' : '已关闭'}</button>
+      </div>
+    </div>`;
+
+    html += `</section><section class="aw-master-card" data-aw-master-card="advanced"><h3>高级偏好</h3><div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:4px">
+      <details class="aw-mod-details">
+        <summary>随机池避让 / 演算强度 / 识别框 / 手账参数</summary>（随机池避让 / 演算强度 / 识别框 / 手账参数）</summary>
+        <div style="display:flex;flex-direction:column;gap:7px">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+            <span class="aw-mod-name">防看腻：预报隐藏已收录天象</span>
+            <button type="button" class="aw-mod-toggle ${poolPolicy.hideSeenOnMap ? 'aw-mod-toggle--on' : ''}" data-aw-hideseen="1">${poolPolicy.hideSeenOnMap ? '已开启' : '已关闭'}</button>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
+            <span class="aw-mod-name">已收录自动避让</span>
+            <span style="display:inline-flex;gap:4px;flex-wrap:wrap">
+              <button type="button" class="aw-chip ${poolPolicy.unlockedMode === 'normal' ? 'aw-chip--on' : ''}" data-aw-unlmode="normal">正常</button>
+              <button type="button" class="aw-chip ${poolPolicy.unlockedMode === 'downweight' ? 'aw-chip--on' : ''}" data-aw-unlmode="downweight">自动降权4%</button>
+              <button type="button" class="aw-chip ${poolPolicy.unlockedMode === 'mute' ? 'aw-chip--on' : ''}" data-aw-unlmode="mute">暂退随机池</button>
+            </span>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
+            <span class="aw-mod-name">天象交互演算强度</span>
+            <span style="display:inline-flex;gap:4px">
+              <button type="button" class="aw-chip ${rMode !== 'realism' ? 'aw-chip--on' : ''}" data-aw-realism="atmosphere">氛围感渲染</button>
+              <button type="button" class="aw-chip ${rMode === 'realism' ? 'aw-chip--on' : ''}" data-aw-realism="realism">最真实演算(测试版)</button>
+            </span>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:4px">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
+              <span class="aw-mod-name">正文天象识别框</span>
+              <span style="font-size:10px;opacity:0.82">当前：<b>${esc(bPair.open)}天象名${esc(bPair.close)}</b></span>
+            </div>
+            <div style="display:flex;gap:4px;flex-wrap:wrap">
+              ${bracketPresets.map(([val, lbl]) => `<button type="button" class="aw-chip ${bPair.raw === val ? 'aw-chip--on' : ''}" data-aw-bracket="${esc(val)}">${esc(lbl)}</button>`).join('')}
+            </div>
+            <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap">
+              <input type="text" class="aw-codex-search" style="flex:1;min-width:92px;padding:2px 6px;font-size:10.5px" data-aw-bracket-input="1" value="${esc(UI.bracketDraft || bPair.raw)}" placeholder="自定义成对框如 〔〕">
+              <button type="button" class="aw-chip" data-aw-bracket-apply="1">应用自定义</button>
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+            <span class="aw-mod-name">手账自动收录</span>
+            <button type="button" class="aw-mod-toggle ${UI.modMemoAutoCollect ? 'aw-mod-toggle--on' : ''}" data-aw-mod="memoAuto">${UI.modMemoAutoCollect ? '已开启' : '已关闭'}</button>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:3px">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
+              <span class="aw-mod-name">手账窗口大小</span>
+              <button type="button" class="aw-chip" data-aw-mbsize-reset="1">恢复默认</button>
+            </div>
+            <div class="aw-set-head"><span>宽度</span><span class="aw-set-val">${esc(wDisp)}</span></div>
+            <input type="range" class="aw-slider" min="55" max="98" step="2" value="${UI.memoWidthPct > 0 ? UI.memoWidthPct : 86}" data-aw-mbsize-w="1">
+            <div class="aw-set-head"><span>高度</span><span class="aw-set-val">${esc(hDisp)}</span></div>
+            <input type="range" class="aw-slider" min="40" max="94" step="2" value="${UI.memoHeightPct > 0 ? UI.memoHeightPct : 62}" data-aw-mbsize-h="1">
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+            <span class="aw-mod-name">显示自建地标</span>
+            <div class="aw-chip-row">
+              <button type="button" class="aw-chip ${(UI.landmarkDisplayMode || 'always') === 'always' ? 'aw-chip--on' : ''}" data-aw-lm-disp="always">常显</button>
+              <button type="button" class="aw-chip ${UI.landmarkDisplayMode === 'near' ? 'aw-chip--on' : ''}" data-aw-lm-disp="near">仅近景</button>
+              <button type="button" class="aw-chip ${UI.landmarkDisplayMode === 'hidden' ? 'aw-chip--on' : ''}" data-aw-lm-disp="hidden">隐藏</button>
+            </div>
+          </div>
+        </div>
+      </details>
+    </div>`;
+
+    const wbBadgeCls = wbRep.status === 'matched'
+      ? 'aw-ver-badge--ok'
+      : (wbRep.status === 'wb_outdated' || wbRep.status === 'script_outdated' ? 'aw-ver-badge--warn' : 'aw-ver-badge--err');
+    const wbBadgeTxt = wbRep.status === 'matched' ? `✓ ${wbRep.statusLabel}` : (wbRep.statusLabel || '未知');
+    const compatSwitchTarget = (wbRep.status === 'wb_outdated' && verState.compatibleFrontend && verState.compatibleFrontend.raw !== curVer)
+      ? { ver: verState.compatibleFrontend.raw, label: `切回兼容版 ${verState.compatibleFrontend.tag}` }
+      : (verState.hasCompatibleUpdate && verState.compatibleFrontend
+        ? { ver: verState.compatibleFrontend.raw, label: `切换至 ${verState.compatibleFrontend.tag}` }
+        : null);
+    const latestSwitchTarget = (verState.hasFrontendUpdate && verState.latestFrontend && (!compatSwitchTarget || compatSwitchTarget.ver !== verState.latestFrontend.raw))
+      ? { ver: verState.latestFrontend.raw, label: `更新至 ${verState.latestFrontend.tag}` }
+      : null;
+    const checkSourceLbl = verState.remoteOk
+      ? (verState.remoteSource === 'jsdelivr' ? 'jsDelivr' : 'GitHub') + (verState.fromCache ? '·缓存' : '')
+      : (verState.remoteError ? '离线/本地' : '未检查');
+
+    html += `</section><section class="aw-master-card" data-aw-master-card="version"><h3>版本与热更</h3><div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:5px;margin-top:2px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
+        <span class="aw-mod-name">版本匹配与更新${verState.showRedDot ? ' · <span style="color:#e11d48;font-weight:700">待处理</span>' : ''}</span>
+        <span style="display:inline-flex;gap:4px;flex-wrap:wrap">
+          <button type="button" class="aw-chip" data-aw-ver-check="1" title="检查 GitHub / jsDelivr 最新版本">${esc('检查更新 · ' + checkSourceLbl)}</button>
+          <button type="button" class="aw-chip" data-aw-open-changelog="1">查看更新公告</button>
+        </span>
+      </div>
+      <div class="aw-ver-card" data-aw-ver-card="1">
+        <div class="aw-ver-row">
+          <span>${esc(verState.wbLine)}</span>
+          <span class="aw-ver-badge ${wbBadgeCls}">${esc(wbBadgeTxt)}</span>
+        </div>
+        <div class="aw-ver-row">
+          <span>${esc(verState.compatLine)}</span>
+          ${compatSwitchTarget ? `<button type="button" class="aw-mod-toggle aw-mod-toggle--on" data-aw-cdn-quick="${esc(compatSwitchTarget.ver)}">${esc(compatSwitchTarget.label)}</button>` : ''}
+        </div>
+        <div class="aw-ver-row" style="opacity:0.86;font-size:10px">
+          <span>${esc(verState.scriptLine)} ｜ 配套世界书：${esc(verState.worldbookTag)}</span>
+          ${latestSwitchTarget ? `<button type="button" class="aw-mod-toggle aw-mod-toggle--on" data-aw-cdn-quick="${esc(latestSwitchTarget.ver)}">${esc(latestSwitchTarget.label)}</button>` : ''}
+        </div>
+        ${wbRep.detailMessage ? `<div class="aw-ver-hint">${esc(wbRep.detailMessage)}</div>` : ''}
+      </div>
+      <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
+        <label style="font-size:10px;opacity:0.8">目标版本</label>
+        <input type="text" class="aw-codex-search" style="width:76px;flex:0 0 auto;padding:2px 6px;font-size:10.5px" data-aw-cdn-ver="1" value="${esc(cdnCfg.targetVersion || curVer)}" placeholder="${esc(curVer)}">
+        <button type="button" class="aw-mod-toggle aw-mod-toggle--on" data-aw-cdn-apply="1">拉取更新</button>
+        <button type="button" class="aw-mod-toggle" data-aw-cdn-local="1">${cdnCfg.enabled ? '切回本地' : '当前:内置'}</button>
+      </div>
+      <details style="font-size:10px;opacity:0.78">
+        <summary style="cursor:pointer;user-select:none">官方源：${esc(cdnCfg.repo || defaultRepo)}（展开可改） · 当前内核 v${esc(curVer)}</summary>
+        <div style="display:flex;gap:4px;margin-top:4px">
+          <input type="text" class="aw-codex-search" style="flex:1;min-width:0;padding:2px 6px;font-size:10px" data-aw-cdn-repo="1" value="${esc(cdnCfg.repo || defaultRepo)}" placeholder="用户名/仓库名">
+          <button type="button" class="aw-chip" data-aw-cdn-resetrepo="1">恢复官方源</button>
+        </div>
+      </details>
+      <div class="aw-mod-desc" data-aw-cdn-status="1">${esc(UI.cdnStatusMsg || '输入创意工坊目前最新脚本版本号，或以鸽子乐园置顶最新版本号为主（支持 GitHub/jsDelivr 自动查新与 5 分钟缓存冷却）；当前 v' + curVer)}</div>
+    </div>`;
+
+    const fbCats = [
+      ['bug', '使用 Bug'],
+      ['opt', '优化建议'],
+      ['idea', '天象灵感'],
+      ['auth', '授权联系'],
+      ['other', '其他反馈']
+    ].map(([id, lbl]) => `<button type="button" class="aw-chip ${UI.feedbackCategory === id ? 'aw-chip--on' : ''}" data-aw-fb-cat="${id}">${lbl}</button>`).join('');
+
+    html += `</section><section class="aw-master-card" data-aw-master-card="feedback"><h3>问题反馈</h3><div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:5px">
+      <button type="button" class="aw-cands-toggle" data-aw-fb-toggle="1">
+        <span class="aw-mod-name">问题反馈与交流窗口</span>
+        <span style="font-size:10px;opacity:0.75">${UI.feedbackOpen ? '收起 ▾' : '展开 ▸'}</span>
+      </button>
+      ${UI.feedbackOpen ? `<div class="aw-fb-box" data-aw-fb-panel="1">
+        <div style="display:flex;gap:4px;flex-wrap:wrap">${fbCats}</div>
+        <textarea class="aw-fb-ta" data-aw-fb-body="1" placeholder="【必填】描述遇到的问题、优化建议、天象灵感投稿或授权联系说明…">${esc(UI.feedbackBody)}</textarea>
+        <input type="text" class="aw-codex-search" style="width:100%;box-sizing:border-box;padding:3px 6px;font-size:10px" data-aw-fb-expect="1" value="${esc(UI.feedbackExpect)}" placeholder="期待修复后效果 / 灵感补充设定（选填）">
+        <input type="text" class="aw-codex-search" style="width:100%;box-sizing:border-box;padding:3px 6px;font-size:10px" data-aw-fb-contact="1" value="${esc(UI.feedbackContact)}" placeholder="你的称呼 / Discord 或 QQ 备注（选填）">
+        <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
+          <button type="button" class="aw-mod-toggle aw-mod-toggle--on" data-aw-fb-dc="1">前往作者 Discord</button>
+          ${FEEDBACK_ENDPOINT ? '<button type="button" class="aw-mod-toggle aw-mod-toggle--on" data-aw-fb-send="1">直达投递</button>' : ''}
+          <button type="button" class="aw-mod-toggle" data-aw-fb-copy="1">复制规范报告</button>
+          <button type="button" class="aw-mod-toggle" data-aw-fb-gh="1">提交到 GitHub</button>
+        </div>
+        ${UI.feedbackStatusMsg ? `<div class="aw-mod-desc" style="color:var(--theme-primary-bg, #8b3a2b)">${esc(UI.feedbackStatusMsg)}</div>` : ''}
+        <div class="aw-mod-desc" style="font-size:9.5px;opacity:0.78">提示：填写上方内容后点「复制规范报告」，直达作者 Discord 或 GitHub 主页粘贴并附上截图发送即可；恶意辱骂将直接屏蔽。</div>
+      </div>` : ''}
+    </div>`;
+
+    html += '<div class="aw-note-muted" style="margin-top:6px;padding-top:5px;border-top:1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent);font-size:10px">✦ 底层天气演算、&lt;weather_current&gt; 注入与 &lt;tp&gt; 同步永久静默运行，不受界面开关影响。</div>';
+    html += '</section></div>';
+    mp.innerHTML = `<div class="aw-master-workbench"><nav class="aw-master-anchors">${[['modules','模块与推演'],['entry','入口与界面'],['advanced','高级偏好'],['version','版本与热更'],['feedback','问题反馈']].map(([id,label]) => `<button type="button" class="aw-chip" data-aw-master-anchor="${id}">${label}</button>`).join('')}</nav>${html}</div>`;
+
+    tokenStatsHelper.bindTokenStatsToggle(mp, open => {
+      UI.tokenStatsOpen = open;
+      UI.modTokenDetailsOpen = open;
+      savePrefs();
+    });
+
+    const tbOrientBtn = mp.querySelector('[data-aw-tb-orient]');
+    if (tbOrientBtn) {
+      tbOrientBtn.onclick = ev => {
+        ev.stopPropagation();
+        UI.toolbarOrientation = UI.toolbarOrientation === 'col' ? 'row' : 'col';
+        savePrefs();
+        renderAll(true);
+      };
+    }
+    const editLayout = mp.querySelector('[data-aw-hud-edit]');
+    if (editLayout) editLayout.onclick = ev => {
+      ev.stopPropagation();
+      if (!isMapViewportVisible(getHost(), UI)) {
+        UI.cdnStatusMsg = '展开状态栏地图后可调整地图 HUD 位置';
+        renderMaster(true);
+        return;
+      }
+      UI.codexOpen = false;
+      if (typeof c.renderCodexModal === 'function') c.renderCodexModal(true);
+      startHudEdit(ev);
+    };
+    const resetWindows = mp.querySelector('[data-aw-window-reset]');
+    if (resetWindows) resetWindows.onclick = resetHudLayout;
+
+    const clBtn = mp.querySelector('[data-aw-open-changelog]');
+    if (clBtn) {
+      clBtn.onclick = ev => {
+        ev.stopPropagation();
+        closeOtherPanels('changelog');
+        UI.changelogOpen = true;
+        renderAll();
+        renderChangelogModal();
+      };
+    }
+    const mbWInp = mp.querySelector('[data-aw-mbsize-w]');
+    const mbHInp = mp.querySelector('[data-aw-mbsize-h]');
+    const mbReset = mp.querySelector('[data-aw-mbsize-reset]');
+    if (mbWInp) {
+      mbWInp.onclick = ev => ev.stopPropagation();
+      mbWInp.oninput = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        UI.memoWidthPct = Math.max(55, Math.min(98, Math.round(Number(mbWInp.value) || 86)));
+        savePrefs();
+        if (!patchSharedPrefs({ memoWidthPct: UI.memoWidthPct }) && typeof opts.onMemoSizeChanged === 'function') opts.onMemoSizeChanged();
+        renderMaster(true);
+      };
+    }
+    if (mbHInp) {
+      mbHInp.onclick = ev => ev.stopPropagation();
+      mbHInp.oninput = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        UI.memoHeightPct = Math.max(40, Math.min(94, Math.round(Number(mbHInp.value) || 62)));
+        savePrefs();
+        if (!patchSharedPrefs({ memoHeightPct: UI.memoHeightPct }) && typeof opts.onMemoSizeChanged === 'function') opts.onMemoSizeChanged();
+        renderMaster(true);
+      };
+    }
+    if (mbReset) {
+      mbReset.onclick = ev => {
+        ev.stopPropagation();
+        UI.memoWidthPct = 0;
+        UI.memoHeightPct = 0;
+        savePrefs();
+        if (!patchSharedPrefs({ memoWidthPct: 0, memoHeightPct: 0 }) && typeof opts.onMemoSizeChanged === 'function') opts.onMemoSizeChanged();
+        renderMaster(true);
+      };
+    }
+
+    mp.querySelectorAll('[data-aw-lm-disp]').forEach(btn => {
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        const mode = btn.getAttribute('data-aw-lm-disp');
+        if (mode === 'always' || mode === 'near' || mode === 'hidden') {
+          UI.landmarkDisplayMode = mode;
+          savePrefs();
+          if (c.customLandmarks && typeof c.customLandmarks.position === 'function') {
+            c.customLandmarks.position();
+          }
+          renderMaster(true);
+        }
+      };
+    });
+
+    const verInp = mp.querySelector('[data-aw-cdn-ver]');
+    const repoInp = mp.querySelector('[data-aw-cdn-repo]');
+    const resetRepoBtn = mp.querySelector('[data-aw-cdn-resetrepo]');
+    const applyUpdateFn = (opts.api && opts.api.cdn && typeof opts.api.cdn.applyUpdate === 'function')
+      ? opts.api.cdn.applyUpdate
+      : (typeof opts.applyCdnUpdate === 'function' ? opts.applyCdnUpdate : null);
+    const disableUpdateFn = (opts.api && opts.api.cdn && typeof opts.api.cdn.disable === 'function')
+      ? opts.api.cdn.disable
+      : ((opts.api && opts.api.cdn && typeof opts.api.cdn.disableUpdate === 'function')
+        ? opts.api.cdn.disableUpdate
+        : (typeof opts.disableCdnUpdate === 'function' ? opts.disableCdnUpdate : null));
+    const checkUpdatesFn = (opts.api && opts.api.cdn && typeof opts.api.cdn.checkUpdates === 'function')
+      ? opts.api.cdn.checkUpdates
+      : (typeof opts.checkVersionUpdates === 'function' ? opts.checkVersionUpdates : null);
+
+    if (verInp) verInp.onclick = ev => ev.stopPropagation();
+    if (repoInp) repoInp.onclick = ev => ev.stopPropagation();
+    if (resetRepoBtn) {
+      resetRepoBtn.onclick = ev => {
+        ev.stopPropagation();
+        if (repoInp) repoInp.value = defaultRepo;
+        if (applyUpdateFn) {
+          UI.cdnStatusMsg = '已重置为官方源：' + defaultRepo;
+        }
+        renderMaster(true);
+      };
+    }
+    const verCheckBtn = mp.querySelector('[data-aw-ver-check]');
+    if (verCheckBtn) {
+      verCheckBtn.onclick = async ev => {
+        ev.stopPropagation();
+        UI.cdnStatusMsg = '正在检查 GitHub / jsDelivr 最新版本...';
+        renderMaster(true);
+        if (checkUpdatesFn) {
+          try {
+            const st = await checkUpdatesFn(true);
+            UI.cdnStatusMsg = st && st.remoteOk
+              ? `检查完成（${st.remoteSource === 'jsdelivr' ? 'jsDelivr' : 'GitHub'}）：最新前端 ${st.latestFrontend ? st.latestFrontend.tag : 'v' + curVer}，最新世界书 ${st.latestWorldbook ? st.latestWorldbook.tag : verState.worldbookTag}`
+              : `版本检查未连接（${(st && st.remoteError) || '请检查网络'}），已保留本地世界书检测`;
+          } catch (e) {
+            UI.cdnStatusMsg = '版本检查失败：' + (e && e.message ? e.message : '网络异常');
+          }
+          renderToolbar(true);
+          renderMaster(true);
+        }
+      };
+    }
+    mp.querySelectorAll('[data-aw-cdn-quick]').forEach(qBtn => {
+      qBtn.onclick = async ev => {
+        ev.stopPropagation();
+        const ver = String(qBtn.getAttribute('data-aw-cdn-quick') || '').trim();
+        const repo = (repoInp ? String(repoInp.value || '').trim() : '') || String(cdnCfg.repo || defaultRepo);
+        if (!ver) return;
+        UI.cdnStatusMsg = `正在从 jsDelivr 热切换至 v${ver}...`;
+        renderMaster(true);
+        if (applyUpdateFn) {
+          try {
+            const res = await applyUpdateFn({ enabled: true, repo, targetVersion: ver });
+            UI.cdnStatusMsg = (res && res.message) ? res.message : `已切换至 v${ver}`;
+          } catch (e) {
+            UI.cdnStatusMsg = '切换失败：' + (e && e.message ? e.message : '网络或版本号有误');
+          }
+          renderMaster(true);
+        }
+      };
+    });
+    const applyCdnBtn = mp.querySelector('[data-aw-cdn-apply]');
+    if (applyCdnBtn) {
+      applyCdnBtn.onclick = async ev => {
+        ev.stopPropagation();
+        const ver = verInp ? String(verInp.value || '').trim() : curVer;
+        const repo = (repoInp ? String(repoInp.value || '').trim() : '') || String(cdnCfg.repo || defaultRepo);
+        UI.cdnStatusMsg = `正在从 jsDelivr 拉取 ${ver || curVer}...`;
+        renderMaster(true);
+        if (applyUpdateFn) {
+          try {
+            const res = await applyUpdateFn({ enabled: true, repo, targetVersion: ver || curVer });
+            UI.cdnStatusMsg = (res && res.message) ? res.message : '已完成热更新检查';
+          } catch (e) {
+            UI.cdnStatusMsg = '拉取失败：' + (e && e.message ? e.message : '网络或版本号有误');
+          }
+          renderMaster(true);
+        }
+      };
+    }
+    const localCdnBtn = mp.querySelector('[data-aw-cdn-local]');
+    if (localCdnBtn) {
+      localCdnBtn.onclick = ev => {
+        ev.stopPropagation();
+        if (disableUpdateFn) disableUpdateFn();
+        UI.cdnStatusMsg = '已切回本地内置脚本（刷新后不再联网检测）';
+        renderMaster(true);
+      };
+    }
+    const fbToggle = mp.querySelector('[data-aw-fb-toggle]');
+    if (fbToggle) {
+      fbToggle.onclick = ev => {
+        ev.stopPropagation();
+        UI.feedbackOpen = !UI.feedbackOpen;
+        renderMaster(true);
+      };
+    }
+    if (UI.feedbackOpen) {
+      mp.querySelectorAll('[data-aw-fb-cat]').forEach(cb => {
+        cb.onclick = ev => {
+          ev.stopPropagation();
+          UI.feedbackCategory = cb.getAttribute('data-aw-fb-cat') || 'bug';
+          renderMaster(true);
+        };
+      });
+      const fbBodyInp = mp.querySelector('[data-aw-fb-body]');
+      const fbExpInp = mp.querySelector('[data-aw-fb-expect]');
+      const fbConInp = mp.querySelector('[data-aw-fb-contact]');
+      if (fbBodyInp) {
+        fbBodyInp.onclick = ev => ev.stopPropagation();
+        fbBodyInp.oninput = () => { UI.feedbackBody = fbBodyInp.value || ''; };
+      }
+      if (fbExpInp) {
+        fbExpInp.onclick = ev => ev.stopPropagation();
+        fbExpInp.oninput = () => { UI.feedbackExpect = fbExpInp.value || ''; };
+      }
+      if (fbConInp) {
+        fbConInp.onclick = ev => ev.stopPropagation();
+        fbConInp.oninput = () => { UI.feedbackContact = fbConInp.value || ''; };
+      }
+      const fbCopy = mp.querySelector('[data-aw-fb-copy]');
+      if (fbCopy) {
+        fbCopy.onclick = ev => {
+          ev.stopPropagation();
+          const md = formatFeedbackMarkdown(curVer);
+          try {
+            const nav = (ownerDoc && ownerDoc.defaultView && ownerDoc.defaultView.navigator) || (typeof navigator !== 'undefined' ? navigator : null);
+            if (nav && nav.clipboard && typeof nav.clipboard.writeText === 'function') {
+              nav.clipboard.writeText(md);
+              UI.feedbackStatusMsg = '已复制规范反馈模板，可直接粘贴发给作者 ✓';
+            } else {
+              UI.feedbackStatusMsg = '已生成规范文本：请在开发工具或文本区复制';
+            }
+          } catch (e) {
+            UI.feedbackStatusMsg = '请手动复制内容';
+          }
+          renderMaster(true);
+        };
+      }
+      const fbDc = mp.querySelector('[data-aw-fb-dc]');
+      if (fbDc) {
+        fbDc.onclick = ev => {
+          ev.stopPropagation();
+          try {
+            const Win = (ownerDoc && ownerDoc.defaultView) || host;
+            if (Win && typeof Win.open === 'function') Win.open(AUTHOR_DISCORD_URL, '_blank', 'noopener');
+            UI.feedbackStatusMsg = '已打开作者 Discord 页面（可点击「复制规范报告」粘贴发送）';
+          } catch (e) {
+            UI.feedbackStatusMsg = '请前往 Discord：' + AUTHOR_DISCORD_URL;
+          }
+          renderMaster(true);
+        };
+      }
+      const fbGh = mp.querySelector('[data-aw-fb-gh]');
+      if (fbGh) {
+        fbGh.onclick = ev => {
+          ev.stopPropagation();
+          const repoSlug = (cdnCfg && cdnCfg.repo) || defaultRepo;
+          const title = encodeURIComponent(`[${UI.feedbackCategory}] ${(UI.feedbackBody || '反馈').slice(0, 36)}`);
+          const body = encodeURIComponent(formatFeedbackMarkdown(curVer));
+          const issueUrl = `https://github.com/${repoSlug}/issues/new?title=${title}&body=${body}`;
+          try {
+            const Win = (ownerDoc && ownerDoc.defaultView) || host;
+            if (Win && typeof Win.open === 'function') Win.open(issueUrl, '_blank', 'noopener');
+            UI.feedbackStatusMsg = '已打开反馈提交页（如有截图请在页面直接粘贴）✓';
+          } catch (e) {
+            UI.feedbackStatusMsg = '请访问：' + issueUrl;
+          }
+          renderMaster(true);
+        };
+      }
+      const fbSend = mp.querySelector('[data-aw-fb-send]');
+      if (fbSend && FEEDBACK_ENDPOINT) {
+        fbSend.onclick = async ev => {
+          ev.stopPropagation();
+          UI.feedbackStatusMsg = '正在投递反馈...';
+          renderMaster(true);
+          try {
+            const fd = new FormData();
+            fd.append('category', UI.feedbackCategory);
+            fd.append('message', formatFeedbackMarkdown(curVer));
+            const ffn = (host && host.fetch) || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
+            const r = ffn ? await ffn(FEEDBACK_ENDPOINT, { method: 'POST', body: fd }) : null;
+            UI.feedbackStatusMsg = r && r.ok ? '已成功投递至开发者反馈箱，感谢建议！' : '投递未成功，可点「复制规范报告」或前往 GitHub 提交';
+          } catch (e) {
+            UI.feedbackStatusMsg = '网络异常，可点「复制规范报告」或前往 GitHub 提交';
+          }
+          renderMaster(true);
+        };
+      }
+    }
+    const pureBtn = mp.querySelector('[data-aw-pure-chassis]');
+    if (pureBtn) pureBtn.onclick = () => {
+      const p = patchSharedPrefs({ pureChassisMode: !pureChassis });
+      if (p) { p.then(() => renderMaster(true)); return; }
+      if (typeof opts.setPureChassisMode !== 'function') return;
+      Promise.resolve(opts.setPureChassisMode(!pureChassis)).then(() => renderMaster(true));
+    };
+    mp.querySelectorAll('[data-aw-realism]').forEach(btn => {
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        const nextMode = btn.getAttribute('data-aw-realism') === 'realism' ? 'realism' : 'atmosphere';
+        UI.realismMode = nextMode;
+        savePrefs();
+        const p = patchSharedPrefs({ realismMode: nextMode });
+        if (p) {
+          p.then(() => { renderMaster(true); });
+        } else if (typeof opts.setRealismMode === 'function') {
+          Promise.resolve(opts.setRealismMode(nextMode)).then(() => { renderMaster(true); });
+        } else {
+          renderMaster(true);
+        }
+      };
+    });
+    const cbBtn = mp.querySelector('[data-aw-cbrief]');
+    if (cbBtn) {
+      cbBtn.onclick = ev => {
+        ev.stopPropagation();
+        const nextBrief = !cBrief;
+        const p = patchSharedPrefs({ continentBrief: nextBrief });
+        if (p) {
+          p.then(() => { renderMaster(true); });
+        } else if (typeof opts.setContinentBrief === 'function') {
+          Promise.resolve(opts.setContinentBrief(nextBrief)).then(() => { renderMaster(true); });
+        } else {
+          renderMaster(true);
+        }
+      };
+    }
+    const applyBracketSpec = rawSpec => {
+      const nextPair = parseBracketPair(rawSpec);
+      UI.weatherBracket = nextPair.raw;
+      UI.bracketDraft = nextPair.raw;
+      savePrefs();
+      const p = patchSharedPrefs({ weatherBracket: nextPair.raw });
+      if (p) {
+        p.then(() => { renderMaster(true); });
+      } else if (typeof opts.setWeatherBracket === 'function') {
+        Promise.resolve(opts.setWeatherBracket(nextPair.raw)).then(() => { renderMaster(true); });
+      } else {
+        renderMaster(true);
+      }
+    };
+    const srBriefBtn = mp.querySelector('[data-aw-srbrief]');
+    if (srBriefBtn) {
+      srBriefBtn.onclick = ev => {
+        ev.stopPropagation();
+        const nextSr = !srBrief;
+        const p = patchSharedPrefs({ subRegionBrief: nextSr });
+        if (p) {
+          p.then(() => { renderMaster(true); });
+        } else if (typeof opts.setSubRegionBrief === 'function') {
+          Promise.resolve(opts.setSubRegionBrief(nextSr)).then(() => { renderMaster(true); });
+        } else {
+          renderMaster(true);
+        }
+      };
+    }
+    mp.querySelectorAll('[data-aw-float-fs]').forEach(btn => {
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        const d = Number(btn.getAttribute('data-aw-float-fs')) || 0;
+        UI.textFloatFontSize = Math.max(12, Math.min(22, Math.round((UI.textFloatFontSize || 15) + d)));
+        savePrefs();
+        if (!patchSharedPrefs({ textFloatFontSize: UI.textFloatFontSize }) && typeof opts.onTextFloatFontSizeChanged === 'function') {
+          opts.onTextFloatFontSizeChanged(UI.textFloatFontSize);
+        }
+        renderMaster(true);
+      };
+    });
+    const fsResetBtn = mp.querySelector('[data-aw-float-fs-reset]');
+    if (fsResetBtn) {
+      fsResetBtn.onclick = ev => {
+        ev.stopPropagation();
+        UI.textFloatFontSize = 15;
+        savePrefs();
+        if (!patchSharedPrefs({ textFloatFontSize: 15 }) && typeof opts.onTextFloatFontSizeChanged === 'function') {
+          opts.onTextFloatFontSizeChanged(UI.textFloatFontSize);
+        }
+        renderMaster(true);
+      };
+    }
+    const hideSeenBtn = mp.querySelector('[data-aw-hideseen]');
+    if (hideSeenBtn) {
+      hideSeenBtn.onclick = ev => {
+        ev.stopPropagation();
+        const nextHide = !poolPolicy.hideSeenOnMap;
+        const p = writeUiPoolPolicy({ hideSeenOnMap: nextHide });
+        if (p) p.then(() => { renderAll(true); });
+        else renderAll(true);
+      };
+    }
+    mp.querySelectorAll('[data-aw-unlmode]').forEach(btn => {
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        const mode = btn.getAttribute('data-aw-unlmode') || 'downweight';
+        const p = writeUiPoolPolicy({ unlockedMode: mode });
+        if (p) p.then(() => { renderAll(true); });
+        else renderAll(true);
+      };
+    });
+    mp.querySelectorAll('[data-aw-bracket]').forEach(btn => {
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        applyBracketSpec(btn.getAttribute('data-aw-bracket'));
+      };
+    });
+    const brInput = mp.querySelector('[data-aw-bracket-input]');
+    if (brInput) {
+      brInput.onclick = ev => ev.stopPropagation();
+      brInput.oninput = () => { UI.bracketDraft = brInput.value; };
+      brInput.onkeydown = ev => {
+        if (ev && ev.key === 'Enter') {
+          ev.stopPropagation();
+          applyBracketSpec(brInput.value);
+        }
+      };
+    }
+    const brApply = mp.querySelector('[data-aw-bracket-apply]');
+    if (brApply) {
+      brApply.onclick = ev => {
+        ev.stopPropagation();
+        applyBracketSpec(brInput ? brInput.value : UI.bracketDraft);
+      };
+    }
+    mp.querySelectorAll('[data-aw-codex-shortcut]').forEach(btn => {
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        const id = btn.getAttribute('data-aw-codex-shortcut');
+        const key = id === 'floating' ? 'modCodexFloatingBall' : id === 'tavern' ? 'modCodexTavernPortal' : 'modCodexInputButton';
+        UI[key] = !UI[key];
+        if (id === 'floating') UI.codexFloatingExplicit = true;
+        savePrefs();
+        if (typeof getHudRegistry()?.syncHostCodexShortcuts === 'function') getHudRegistry().syncHostCodexShortcuts(c);
+        if (typeof getHudRegistry()?.mountChatPortals === 'function') getHudRegistry().mountChatPortals(UI.hostDoc || ownerDoc);
+        renderAll(true);
+        renderMaster(true);
+      };
+    });
+    const occultBtn = mp.querySelector('[data-aw-occult]');
+    if (occultBtn) occultBtn.onclick = async ev => {
+      ev.stopPropagation();
+      occultBtn.disabled = true;
+      try { await store.setOccultSystemEnabled(!occultEnabled); renderAll(true); }
+      catch (e) { UI.cdnStatusMsg = '神秘学开关更新失败：' + (e && e.message ? e.message : String(e)); renderMaster(true); }
+      finally { occultBtn.disabled = false; }
+    };
+    mp.querySelectorAll('[data-aw-frequency]').forEach(btn => {
+      btn.onclick = async ev => {
+        ev.stopPropagation();
+        btn.disabled = true;
+        try { await store.setTriggerFrequencyConfig({ preset: btn.getAttribute('data-aw-frequency') }); renderMaster(true); }
+        catch (e) { UI.cdnStatusMsg = '频率更新失败：' + (e && e.message ? e.message : String(e)); renderMaster(true); }
+        finally { btn.disabled = false; }
+      };
+    });
+    const frequencyReset = mp.querySelector('[data-aw-frequency-reset]');
+    if (frequencyReset) frequencyReset.onclick = async ev => {
+      ev.stopPropagation(); frequencyReset.disabled = true;
+      try { await store.resetTriggerFrequencyConfig(); renderMaster(true); }
+      catch (e) { UI.cdnStatusMsg = '频率重置失败：' + (e && e.message ? e.message : String(e)); renderMaster(true); }
+      finally { frequencyReset.disabled = false; }
+    };
+    mp.querySelectorAll('[data-aw-mod]').forEach(btn => {
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        const k = btn.getAttribute('data-aw-mod');
+        if (k === 'creature' || k === 'material') {
+          btn.disabled = true;
+          const domain = k === 'creature' ? 'creature' : 'material';
+          const next = k === 'creature' ? !creatureEnabled : !moduleState.material;
+          const setDomainP = opts.api?.pool?.setDomainEnabled
+            ? opts.api.pool.setDomainEnabled(domain, next)
+            : opts.setCreatureEnabled(next);
+          Promise.resolve(setDomainP).then(() => renderAll(true)).catch(() => {}).finally(() => {
+            btn.disabled = false;
+          });
+          return;
+        }
+        if (k === 'map') {
+          UI.modMapView = !UI.modMapView;
+          if (!UI.modMapView) {
+            UI.forecastMode = false;
+            UI.selectedRegionId = null;
+            UI.settingsOpen = false;
+          }
+        } else if (k === 'text') {
+          UI.modTextFloat = !UI.modTextFloat;
+        } else if (k === 'memo') {
+          UI.modMemoBook = !UI.modMemoBook;
+          UI.memoExplicit = true;
+        } else if (k === 'memoAuto') {
+          UI.modMemoAutoCollect = !UI.modMemoAutoCollect;
+        } else if (k === 'floating' || k === 'tavern' || k === 'input') {
+          const key = k === 'floating' ? 'modCodexFloatingBall' : k === 'tavern' ? 'modCodexTavernPortal' : 'modCodexInputButton';
+          UI[key] = !UI[key];
+          if (k === 'floating') UI.codexFloatingExplicit = true;
+          savePrefs();
+          renderAll(true);
+          return;
+        }
+        savePrefs();
+        const modPatch = {
+          modMapView: UI.modMapView,
+          modTextFloat: UI.modTextFloat,
+          modMemoBook: UI.modMemoBook,
+          modMemoAutoCollect: UI.modMemoAutoCollect
+        };
+        if (!patchSharedPrefs(modPatch) && typeof opts.onModulePrefsChanged === 'function') {
+          opts.onModulePrefsChanged(modPatch);
+        }
+        renderAll(true);
+      };
+    });
+  }
+
+  function renderMaster(forceRebuild) {
+    if (activeShell) renderMasterPage(activeShell, forceRebuild);
+  }
+
+  return {
+    id: 'master', label: '总控', order: 90, alignEnd: true,
+    hasRedDot: () => Boolean(readVersionState().showRedDot),
+    initialState: () => ({}),
+    render(liveCtx, shell) { activeShell = shell; renderMasterPage(shell, true); },
+    triggerSilentVersionCheck
   };
 }
 
@@ -36469,7 +37486,7 @@ function createMapDevLassoTool(ctx) {
     let guard = 0;
     while (el && guard++ < 14) {
       const id = el.id || (typeof el.getAttribute === 'function' ? el.getAttribute('id') : '');
-      if (id === '__aw_lasso_dock__' || id === '__aw_toolbar__' || id === '__aw_subreg_pop__' || id === '__aw_settings_pop__' || id === '__aw_modules_pop__' || id === '__aw_detail_card__' || id === '__aw_codex_modal__') {
+      if (id === '__aw_lasso_dock__' || id === '__aw_toolbar__' || id === '__aw_subreg_pop__' || id === '__aw_settings_pop__' || id === '__aw_detail_card__' || id === '__aw_codex_modal__') {
         return true;
       }
       if (el.classList && typeof el.classList.contains === 'function' && el.classList.contains('aw-corner-pop')) {
@@ -39255,7 +40272,7 @@ function createMapCustomLandmarks(ctx) {
     let guard = 0;
     while (el && el !== anchor && guard++ < 14) {
       const id = el.id || (typeof el.getAttribute === 'function' ? el.getAttribute('id') : '');
-      if (id === '__aw_landmark_pop__' || id === '__aw_landmark_banner__' || id === '__aw_toolbar__' || id === '__aw_subreg_pop__' || id === '__aw_settings_pop__' || id === '__aw_modules_pop__' || id === '__aw_detail_card__' || id === '__aw_codex_modal__') {
+      if (id === '__aw_landmark_pop__' || id === '__aw_landmark_banner__' || id === '__aw_toolbar__' || id === '__aw_subreg_pop__' || id === '__aw_settings_pop__' || id === '__aw_detail_card__' || id === '__aw_codex_modal__') {
         return true;
       }
       if (el.classList && typeof el.classList.contains === 'function' && (el.classList.contains('aw-corner-pop') || el.classList.contains('aw-custom-pin'))) {
@@ -39742,18 +40759,6 @@ function createMapVeilAndFx(ctx) {
       UI.settingsPop = sp;
     }
 
-    if (!UI.modulesPop || UI.modulesPop.parentElement !== anchor) {
-      const mp = doc.createElement('div');
-      mp.id = '__aw_modules_pop__';
-      mp.className = 'aw-corner-pop';
-      mp.style.display = 'none';
-      ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick', 'click'].forEach(t =>
-        mp.addEventListener(t, ev => ev.stopPropagation(), false)
-      );
-      anchor.appendChild(mp);
-      UI.modulesPop = mp;
-    }
-
     // 4. Bottom-left Astaria Celestial & Resonance Bar
     if (!UI.astroBar || UI.astroBar.parentElement !== anchor) {
       const ab = doc.createElement('div');
@@ -39776,18 +40781,6 @@ function createMapVeilAndFx(ctx) {
       );
       anchor.appendChild(dc);
       UI.detailCard = dc;
-    }
-
-    // 6. Weather Codex Wiki Modal
-    if (!UI.codexModal || UI.codexModal.parentElement !== anchor) {
-      const cm = doc.createElement('div');
-      cm.id = '__aw_codex_modal__';
-      cm.style.display = 'none';
-      ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick', 'click'].forEach(t =>
-        cm.addEventListener(t, ev => ev.stopPropagation(), false)
-      );
-      anchor.appendChild(cm);
-      UI.codexModal = cm;
     }
 
     // 7. Vertical Scrollable Sub-Region Weather Report Drawer
@@ -40449,7 +41442,7 @@ function createMapVeilAndFx(ctx) {
       if (c.customLandmarks && typeof c.customLandmarks.unmount === 'function') {
         c.customLandmarks.unmount();
       }
-      canvas.parentElement?.querySelectorAll('#__aw_badges__, #__aw_toolbar__, #__aw_settings_pop__, #__aw_modules_pop__, #__aw_astro_bar__, #__aw_detail_card__, #__aw_codex_modal__, #__aw_subreg_pop__').forEach(el => el.remove());
+      canvas.parentElement?.querySelectorAll('#__aw_badges__, #__aw_toolbar__, #__aw_settings_pop__, #__aw_astro_bar__, #__aw_detail_card__, #__aw_codex_modal__, #__aw_subreg_pop__').forEach(el => el.remove());
       const registry = c.hudAppletRegistry || c.hudRegistry;
       if (registry && typeof registry.getCustomApplets === 'function') {
         for (const applet of registry.getCustomApplets()) {
@@ -40537,8 +41530,7 @@ function createMapHudLayoutEditor(ctx) {
       astro: { key: 'astro', prop: 'astroBar', label: '星穹 / 共鸣', isCorner: false, getEl: () => UI.astroBar || null },
       detail: { key: 'detail', prop: 'detailCard', label: '地区详情', isCorner: false, getEl: () => UI.detailCard || null },
       subreg: { key: 'subreg', prop: 'subRegPop', label: '子区', isCorner: true, getEl: () => UI.subRegPop || null },
-      settings: { key: 'settings', prop: 'settingsPop', label: '调节', isCorner: true, getEl: () => UI.settingsPop || null },
-      modules: { key: 'modules', prop: 'modulesPop', label: '总控', isCorner: true, getEl: () => UI.modulesPop || null }
+      settings: { key: 'settings', prop: 'settingsPop', label: '调节', isCorner: true, getEl: () => UI.settingsPop || null }
     };
   }
 
@@ -40601,9 +41593,6 @@ function createMapHudLayoutEditor(ctx) {
     } else if (key === 'settings') {
       UI.settingsWidth = 256;
       UI.settingsMaxHeightPct = 62;
-    } else if (key === 'modules') {
-      UI.modulesWidth = 304;
-      UI.modulesMaxHeightPct = 58;
     }
     savePrefs();
     applyCardSizing();
@@ -40623,8 +41612,6 @@ function createMapHudLayoutEditor(ctx) {
     UI.subRegHeight = 420;
     UI.settingsWidth = 256;
     UI.settingsMaxHeightPct = 62;
-    UI.modulesWidth = 304;
-    UI.modulesMaxHeightPct = 58;
     UI.cardWidth = 350;
     UI.cardMaxHeightPct = 76;
     savePrefs();
@@ -40859,7 +41846,6 @@ function createMapHudLayoutEditor(ctx) {
     const hudBoxCfgs = {
       subreg: { getW: () => UI.subRegWidth, setW: v => { UI.subRegWidth = v; }, getH: () => UI.subRegHeight, setH: v => { UI.subRegHeight = v; }, unit: 'px', minW: 240, maxW: 560, minH: 220, maxH: 680 },
       settings: { getW: () => UI.settingsWidth, setW: v => { UI.settingsWidth = v; }, getH: () => UI.settingsMaxHeightPct, setH: v => { UI.settingsMaxHeightPct = v; }, minW: 210, maxW: 520, minH: 28, maxH: 94 },
-      modules: { getW: () => UI.modulesWidth, setW: v => { UI.modulesWidth = v; }, getH: () => UI.modulesMaxHeightPct, setH: v => { UI.modulesMaxHeightPct = v; }, minW: 240, maxW: 560, minH: 28, maxH: 94 },
       detail: { getW: () => UI.cardWidth, setW: v => { UI.cardWidth = v; }, getH: () => UI.cardMaxHeightPct, setH: v => { UI.cardMaxHeightPct = v; }, minW: 240, maxW: 540, minH: 40, maxH: 92 }
     };
     const boxCfg = hudBoxCfgs[target];
@@ -41287,7 +42273,7 @@ function createMapChangelogModal(ctx) {
     const UI = getUI();
     const host = getHost();
     try {
-      return getUiStorage(host) || (UI.doc && UI.doc.defaultView && UI.doc.defaultView.localStorage) || null;
+      return getUiStorage(host) || (resolveCodexOwnerDoc(host, UI)?.defaultView?.localStorage) || null;
     } catch (e) { return null; }
   }
 
@@ -41341,7 +42327,8 @@ function createMapChangelogModal(ctx) {
       other: '其他综合反馈'
     };
     const catText = catLabels[UI.feedbackCategory] || '问题反馈';
-    const Win = (UI.doc && UI.doc.defaultView) || host;
+    const ownerDoc = resolveCodexOwnerDoc(host, UI);
+    const Win = (ownerDoc && ownerDoc.defaultView) || host;
     const vw = (Win && Win.innerWidth) || 0;
     const devSide = vw && vw <= 640 ? `手机端 (${vw}px)` : `桌面端 (${vw || '?'}px)`;
     const lines = [
@@ -41358,7 +42345,7 @@ function createMapChangelogModal(ctx) {
   function renderChangelogModal() {
     const UI = getUI();
     const opts = getOpts();
-    const doc = UI.doc;
+    const doc = resolveCodexOwnerDoc(getHost(), UI);
     if (!doc) return;
     let cm = UI.changelogModal && UI.changelogModal.isConnected ? UI.changelogModal : doc.getElementById('__aw_changelog_modal__');
     if (!UI.changelogOpen) {
@@ -41371,6 +42358,7 @@ function createMapChangelogModal(ctx) {
       cm = doc.createElement('div');
       cm.id = '__aw_changelog_modal__';
       cm.setAttribute('data-aw-ignore', '1');
+      if (doc !== UI.doc) cm.setAttribute('data-aw-top-portal', '1');
       (doc.body || doc.documentElement).appendChild(cm);
     }
     cm.onclick = ev => {
@@ -41479,7 +42467,7 @@ function createMapChangelogModal(ctx) {
         ev.stopPropagation();
         const mdTxt = readChangelogStore(AW_CHANGELOG_CUR_KEY, BUILT_IN_CHANGELOG_V155);
         try {
-          const nav = (UI.doc && UI.doc.defaultView && UI.doc.defaultView.navigator) || (typeof navigator !== 'undefined' ? navigator : null);
+          const nav = (doc && doc.defaultView && doc.defaultView.navigator) || (typeof navigator !== 'undefined' ? navigator : null);
           if (nav && nav.clipboard && typeof nav.clipboard.writeText === 'function') {
             nav.clipboard.writeText(mdTxt);
             UI.changelogStatusMsg = '已复制当前公告 Markdown';
@@ -41502,31 +42490,15 @@ function createMapChangelogModal(ctx) {
 }
 
 // ---- ui/map/mapModulesAndSettings.js ----
-// Map HUD toolbar, modules master popover (with v1.6.2 version health card, red-dot alerts,
-// collapsible token disclosure, horizontal/vertical toolbar switch, custom HUD applets),
-// and view settings popover.
+// Map HUD toolbar and view settings popover. Master controls live in the codex workbench.
 function createMapModulesAndSettings(ctx) {
   const c = ctx || {};
   const DEFAULT_GH_REPO = 'danxiaoniao-glitch/danhuang-astaria-weather';
-  const AUTHOR_DISCORD_URL = 'https://discord.com/channels/@danhuangniaopai';
-  const FEEDBACK_ENDPOINT = typeof c.feedbackEndpoint === 'string' ? c.feedbackEndpoint : '';
 
   const getUI = () => (typeof c.getUI === 'function' ? c.getUI() : c.UI) || {};
   const getOpts = () => (typeof c.getOpts === 'function' ? c.getOpts() : c.opts) || {};
   const getHost = () => (typeof c.getHost === 'function' ? c.getHost() : c.host) || (typeof window !== 'undefined' ? window : null);
   const getHudRegistry = () => c.hudRegistry || c.hudAppletRegistry || null;
-
-  const tokenStatsHelper = createTokenStatsHelper({
-    getUI,
-    getOpts,
-    parseBracketPair,
-    pageRegistry: c.pageRegistry
-  });
-
-  function patchSharedPrefs(partial) {
-    const fn = getOpts().api?.store?.patchPrefs;
-    return typeof fn === 'function' ? Promise.resolve(fn(partial)) : null;
-  }
 
   function readEternalOverride() {
     const o = getOpts();
@@ -41540,13 +42512,6 @@ function createMapModulesAndSettings(ctx) {
     return typeof fn === 'function' ? Promise.resolve(fn(mode)) : null;
   }
 
-  function writeUiPoolPolicy(patch) {
-    const o = getOpts();
-    if (o.api?.pool?.setGlobalPolicy) return Promise.resolve(o.api.pool.setGlobalPolicy('weather', patch));
-    if (typeof o.setPoolPolicy === 'function') return Promise.resolve(o.setPoolPolicy(patch));
-    return null;
-  }
-
   function savePrefs() { if (typeof c.savePrefs === 'function') c.savePrefs(); }
   function applyCardSizing() { if (typeof c.applyCardSizing === 'function') c.applyCardSizing(); }
   function applyBadgeScale() { if (typeof c.applyBadgeScale === 'function') c.applyBadgeScale(); }
@@ -41554,13 +42519,6 @@ function createMapModulesAndSettings(ctx) {
   function renderVeilAndBadges() { if (typeof c.renderVeilAndBadges === 'function') c.renderVeilAndBadges(); }
   function closeOtherPanels(keepKey) { if (typeof c.closeOtherPanels === 'function') c.closeOtherPanels(keepKey); }
   function renderAll(force) { if (typeof c.renderAll === 'function') c.renderAll(force); }
-  function startHudEdit(ev) { if (typeof c.startHudEdit === 'function') c.startHudEdit(ev); }
-  function resetHudLayout(ev) { if (typeof c.resetHudLayout === 'function') c.resetHudLayout(ev); }
-  function renderChangelogModal() { if (typeof c.renderChangelogModal === 'function') c.renderChangelogModal(); }
-  function formatFeedbackMarkdown(curVer) {
-    if (typeof c.formatFeedbackMarkdown === 'function') return c.formatFeedbackMarkdown(curVer);
-    return String(getUI().feedbackBody || '');
-  }
   function editingTarget(key) {
     if (typeof c.editingTarget === 'function') return Boolean(c.editingTarget(key));
     const UI = getUI();
@@ -41629,833 +42587,8 @@ function createMapModulesAndSettings(ctx) {
     Promise.resolve(checkFn(Boolean(force))).then(() => {
       const UI = getUI();
       renderToolbar(true);
-      if (UI.modulesOpen) renderModulesPop(true);
+      if (UI.codexOpen && UI.codexDomain === 'master' && typeof c.renderCodexModal === 'function') c.renderCodexModal(true);
     }).catch(() => {});
-  }
-
-  function readUiPoolPolicy() {
-    const opts = getOpts();
-    const policy = opts.api?.pool?.getGlobalPolicy
-      ? opts.api.pool.getGlobalPolicy('weather')
-      : (typeof opts.getPoolPolicy === 'function' ? opts.getPoolPolicy() : null);
-    const mode = policy && policy.unlockedMode;
-    return {
-      unlockedMode: mode === 'normal' || mode === 'mute' ? mode : 'downweight',
-      hideSeenOnMap: Boolean(policy && policy.hideSeenOnMap)
-    };
-  }
-
-  function renderModulesPop(forceRebuild) {
-    const UI = getUI();
-    const opts = getOpts();
-    const host = getHost();
-    const mp = UI.modulesPop;
-    if (!mp) return;
-    if (!UI.modulesOpen && !editingTarget('modules')) {
-      mp.style.display = 'none';
-      return;
-    }
-    mp.style.display = 'flex';
-    applyCardSizing();
-
-    const defaultRepo = String(opts.defaultCdnRepo || DEFAULT_GH_REPO);
-    const cdnCfg = opts.api?.cdn?.getConfig
-      ? opts.api.cdn.getConfig()
-      : (typeof opts.getCdnConfig === 'function'
-        ? opts.getCdnConfig()
-        : { enabled: false, repo: defaultRepo, targetVersion: opts.scriptVersion || SCRIPT_VERSION, activeVersion: opts.scriptVersion || SCRIPT_VERSION });
-    const curVer = String(opts.scriptVersion || (cdnCfg && cdnCfg.activeVersion) || SCRIPT_VERSION);
-    const verState = readVersionState();
-    const tokenInfo = tokenStatsHelper.computeCurrentTokenStats();
-    const { tStats, rMode, pureChassis, bPair, cBrief, srBrief, hasCreature, creatureEnabled } = tokenInfo;
-    const poolPolicy = readUiPoolPolicy();
-    const store = opts.api?.store || {};
-    const occultEnabled = typeof store.getOccultSystemEnabled === 'function' ? store.getOccultSystemEnabled() !== false : null;
-    const frequency = typeof store.getTriggerFrequencyConfig === 'function' ? store.getTriggerFrequencyConfig() : null;
-    const domainEnabled = id => typeof opts.api?.pool?.isDomainEnabled === 'function' ? opts.api.pool.isDomainEnabled(id) : null;
-    const moduleState = { material: domainEnabled('material') };
-    const shortcutState = {
-      floating: UI.modCodexFloatingBall === true, tavern: UI.modCodexTavernPortal === true,
-      input: UI.modCodexInputButton === true
-    };
-    const tokenOpen = Boolean(UI.tokenStatsOpen || UI.modTokenDetailsOpen);
-    const wbRep = verState.wbReport || {};
-    const verSig = `${verState.showRedDot}|${wbRep.status}|${wbRep.installedWorldbookLabel}|${verState.latestFrontend ? verState.latestFrontend.raw : ''}|${verState.compatibleFrontend ? verState.compatibleFrontend.raw : ''}|${verState.checkedAt}|${verState.remoteError}`;
-    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${tokenOpen}|${UI.toolbarOrientation}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${verSig}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}|${creatureEnabled}|${pureChassis}|${occultEnabled}|${frequency ? frequency.preset : ''}|${moduleState.material}|${shortcutState.floating}|${shortcutState.tavern}|${shortcutState.input}`;
-    const tokenSig = JSON.stringify([tStats, rMode, pureChassis, cBrief, srBrief, hasCreature, creatureEnabled, tokenInfo.extraItems]);
-    const tokenHtml = tokenStatsHelper.buildCollapsibleTokenStatsHtml(tokenInfo, tokenOpen, 'data-aw-mod-token-stats="1"');
-
-    if (!forceRebuild && mp._awKey === key) {
-      if (mp._awTokenSig !== tokenSig) {
-        mp._awTokenSig = tokenSig;
-        const statsEl = mp.querySelector('[data-aw-token-details], [data-aw-token-stats]');
-        if (statsEl) {
-          const wasOpen = Boolean(statsEl.open);
-          UI.tokenStatsOpen = wasOpen;
-          UI.modTokenDetailsOpen = wasOpen;
-          statsEl.outerHTML = tokenStatsHelper.buildCollapsibleTokenStatsHtml(tokenInfo, wasOpen, 'data-aw-mod-token-stats="1"');
-          tokenStatsHelper.bindTokenStatsToggle(mp, open => {
-            UI.tokenStatsOpen = open;
-            UI.modTokenDetailsOpen = open;
-            savePrefs();
-          });
-        }
-      }
-      return;
-    }
-    mp._awKey = key;
-    mp._awTokenSig = tokenSig;
-
-    const rows = [
-      ['map', '地图世界视图', '大区气象、子区实况、现象蓄压、物产与三日预报', UI.modMapView],
-      ['text', '正文世界浮窗', '正文天象、生物、现象与材料词条高亮及随文浮窗', UI.modTextFloat],
-      ['memo', '手账本', '默认关闭；开启后从酒馆魔棒菜单打开（已写内容永久保留）', UI.modMemoBook]
-    ];
-    if (hasCreature && (opts.api?.pool?.setDomainEnabled || typeof opts.setCreatureEnabled === 'function')) {
-      rows.push(['creature', '生物生态 Demo', '启用生物随机池、尾部注入与正文生物词条浮窗', creatureEnabled]);
-    }
-    if (typeof opts.api?.pool?.setDomainEnabled === 'function') {
-      rows.push(['material', '植物与材料', '控制植物材料随机池与世界材料叙事', moduleState.material]);
-    }
-
-    let html = `<div class="aw-card-head"><span style="font-weight:800;font-size:12px">阿斯塔利亚 <span class="aw-tag-pill">运行 v${esc(curVer)}</span></span><button type="button" class="aw-close-btn" data-aw-mod-close="1">×</button></div>`;
-    html += tokenHtml;
-    rows.forEach(([id, title, desc, on]) => {
-      const fsCtrlHtml = id === 'text'
-        ? `<div style="display:flex;align-items:center;gap:5px;margin-top:4px;font-size:10px;color:var(--theme-text-secondary,#5c4935)">
-            <span>浮窗字号</span>
-            <button type="button" class="aw-mini-step" data-aw-float-fs="-1" title="减小浮窗字号">-</button>
-            <button type="button" class="aw-chip" data-aw-float-fs-reset="1" title="点击恢复默认 15px" style="padding:1px 6px">${UI.textFloatFontSize}px</button>
-            <button type="button" class="aw-mini-step" data-aw-float-fs="+1" title="增大浮窗字号">+</button>
-          </div>`
-        : '';
-      html += `<div class="aw-mod-row">
-        <div class="aw-mod-info"><span class="aw-mod-name">${esc(title)}</span><span class="aw-mod-desc">${esc(desc)}</span>${fsCtrlHtml}</div>
-        <button type="button" class="aw-mod-toggle ${on ? 'aw-mod-toggle--on' : ''}" data-aw-mod="${id}" ${on == null ? 'disabled title="当前后端接口不可用"' : ''}>${on == null ? '不可关闭' : (on ? '已开启' : '已关闭')}</button>
-      </div>`;
-    });
-
-    html += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:5px">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-        <span class="aw-mod-info"><span class="aw-mod-name">神秘学系统</span><span class="aw-mod-desc">控制神秘学专属条目与相关叙事；宿主世界书同步结果以实际方法回传为准。</span></span>
-        ${occultEnabled == null ? '<span class="aw-chip">接口不可用</span>' : `<button type="button" class="aw-mod-toggle ${occultEnabled ? 'aw-mod-toggle--on' : ''}" data-aw-occult="1">${occultEnabled ? '已开启' : '已关闭'}</button>`}
-      </div>
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-        <span class="aw-mod-name">触发频率</span>
-        ${frequency ? `<span style="display:inline-flex;gap:4px;flex-wrap:wrap">
-          ${[['restrained', '0.5× 克制'], ['balanced', '1× 均衡'], ['rich', '1.35× 丰富'], ['dense', '1.8× 密集']].map(([id, label]) => `<button type="button" class="aw-chip ${frequency.preset === id ? 'aw-chip--on' : ''}" data-aw-frequency="${id}">${label}</button>`).join('')}
-          <button type="button" class="aw-chip" data-aw-frequency-reset="1">恢复均衡</button>
-        </span><span class="aw-mod-desc">当前：${esc(frequency.preset || 'custom')}</span>` : '<span class="aw-chip">接口不可用</span>'}
-      </div>
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-        <span class="aw-mod-info"><span class="aw-mod-name">可选图鉴快捷入口</span><span class="aw-mod-desc">默认全部关闭，保留工具栏原有图鉴入口。</span></span>
-      </div>
-      ${[['floating', '随行图鉴典籍（全局悬浮）'], ['tavern', '酒馆魔棒图鉴项'], ['input', '输入框上方图鉴按钮']].map(([id, label]) => `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><span class="aw-mod-name">${label}</span><button type="button" class="aw-mod-toggle ${shortcutState[id] ? 'aw-mod-toggle--on' : ''}" data-aw-codex-shortcut="${id}">${shortcutState[id] ? '已开启' : '已关闭'}</button></div>`).join('')}
-    </div>`;
-
-    html += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:4px">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-        <span class="aw-mod-name">附带本大区子区实况</span>
-        <button type="button" class="aw-mod-toggle ${srBrief ? 'aw-mod-toggle--on' : ''}" data-aw-srbrief="1">${srBrief ? '已开启' : '已关闭'}</button>
-      </div>
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-        <span class="aw-mod-name">附带全大陆14区简况</span>
-        <button type="button" class="aw-mod-toggle ${cBrief ? 'aw-mod-toggle--on' : ''}" data-aw-cbrief="1">${cBrief ? '已开启' : '已关闭'}</button>
-      </div>
-    </div>`;
-
-    html += `<div class="aw-mod-row">
-      <span class="aw-mod-name">界面布局编辑</span>
-      <span class="aw-chip-row">
-        <button type="button" class="aw-chip" data-aw-tb-orient="1" title="切换工具栏展开方向：横排 / 竖排">${UI.toolbarOrientation === 'col' ? '工具栏:竖排' : '工具栏:横排'}</button>
-        <button type="button" class="aw-chip" data-aw-hud-edit="1">自定义布局</button>
-        <button type="button" class="aw-chip" data-aw-window-reset="1">重置</button>
-      </span>
-    </div>`;
-
-    const bracketPresets = [
-      ['『』', '『』推荐'],
-      ['「」', '「」原版'],
-      ['【】', '【】'],
-      ['[]', '[]'],
-      ['《》', '《》']
-    ];
-    const wDisp = UI.memoWidthPct > 0 ? `${UI.memoWidthPct}%` : '默认';
-    const hDisp = UI.memoHeightPct > 0 ? `${UI.memoHeightPct}%` : '默认';
-    html += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:4px">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-        <span class="aw-mod-info"><span class="aw-mod-name">纯底盘推演（自由留白）</span><span class="aw-mod-desc">开启后停用预设图鉴抽卡，只给 AI 基本天色、气候和环境感受，剧情怎么演由你决定。</span></span>
-        <button type="button" class="aw-mod-toggle ${pureChassis ? 'aw-mod-toggle--on' : ''}" data-aw-pure-chassis="1">${pureChassis ? '已开启' : '已关闭'}</button>
-      </div>
-    </div>`;
-
-    html += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:4px">
-      <details class="aw-mod-details">
-        <summary>高级偏好（随机池避让 / 演算强度 / 识别框 / 手账参数）</summary>
-        <div style="display:flex;flex-direction:column;gap:7px">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-            <span class="aw-mod-name">防看腻：预报隐藏已收录天象</span>
-            <button type="button" class="aw-mod-toggle ${poolPolicy.hideSeenOnMap ? 'aw-mod-toggle--on' : ''}" data-aw-hideseen="1">${poolPolicy.hideSeenOnMap ? '已开启' : '已关闭'}</button>
-          </div>
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
-            <span class="aw-mod-name">已收录自动避让</span>
-            <span style="display:inline-flex;gap:4px;flex-wrap:wrap">
-              <button type="button" class="aw-chip ${poolPolicy.unlockedMode === 'normal' ? 'aw-chip--on' : ''}" data-aw-unlmode="normal">正常</button>
-              <button type="button" class="aw-chip ${poolPolicy.unlockedMode === 'downweight' ? 'aw-chip--on' : ''}" data-aw-unlmode="downweight">自动降权4%</button>
-              <button type="button" class="aw-chip ${poolPolicy.unlockedMode === 'mute' ? 'aw-chip--on' : ''}" data-aw-unlmode="mute">暂退随机池</button>
-            </span>
-          </div>
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
-            <span class="aw-mod-name">天象交互演算强度</span>
-            <span style="display:inline-flex;gap:4px">
-              <button type="button" class="aw-chip ${rMode !== 'realism' ? 'aw-chip--on' : ''}" data-aw-realism="atmosphere">氛围感渲染</button>
-              <button type="button" class="aw-chip ${rMode === 'realism' ? 'aw-chip--on' : ''}" data-aw-realism="realism">最真实演算(测试版)</button>
-            </span>
-          </div>
-          <div style="display:flex;flex-direction:column;gap:4px">
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
-              <span class="aw-mod-name">正文天象识别框</span>
-              <span style="font-size:10px;opacity:0.82">当前：<b>${esc(bPair.open)}天象名${esc(bPair.close)}</b></span>
-            </div>
-            <div style="display:flex;gap:4px;flex-wrap:wrap">
-              ${bracketPresets.map(([val, lbl]) => `<button type="button" class="aw-chip ${bPair.raw === val ? 'aw-chip--on' : ''}" data-aw-bracket="${esc(val)}">${esc(lbl)}</button>`).join('')}
-            </div>
-            <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap">
-              <input type="text" class="aw-codex-search" style="flex:1;min-width:92px;padding:2px 6px;font-size:10.5px" data-aw-bracket-input="1" value="${esc(UI.bracketDraft || bPair.raw)}" placeholder="自定义成对框如 〔〕">
-              <button type="button" class="aw-chip" data-aw-bracket-apply="1">应用自定义</button>
-            </div>
-          </div>
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-            <span class="aw-mod-name">手账自动收录</span>
-            <button type="button" class="aw-mod-toggle ${UI.modMemoAutoCollect ? 'aw-mod-toggle--on' : ''}" data-aw-mod="memoAuto">${UI.modMemoAutoCollect ? '已开启' : '已关闭'}</button>
-          </div>
-          <div style="display:flex;flex-direction:column;gap:3px">
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
-              <span class="aw-mod-name">手账窗口大小</span>
-              <button type="button" class="aw-chip" data-aw-mbsize-reset="1">恢复默认</button>
-            </div>
-            <div class="aw-set-head"><span>宽度</span><span class="aw-set-val">${esc(wDisp)}</span></div>
-            <input type="range" class="aw-slider" min="55" max="98" step="2" value="${UI.memoWidthPct > 0 ? UI.memoWidthPct : 86}" data-aw-mbsize-w="1">
-            <div class="aw-set-head"><span>高度</span><span class="aw-set-val">${esc(hDisp)}</span></div>
-            <input type="range" class="aw-slider" min="40" max="94" step="2" value="${UI.memoHeightPct > 0 ? UI.memoHeightPct : 62}" data-aw-mbsize-h="1">
-          </div>
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-            <span class="aw-mod-name">显示自建地标</span>
-            <div class="aw-chip-row">
-              <button type="button" class="aw-chip ${(UI.landmarkDisplayMode || 'always') === 'always' ? 'aw-chip--on' : ''}" data-aw-lm-disp="always">常显</button>
-              <button type="button" class="aw-chip ${UI.landmarkDisplayMode === 'near' ? 'aw-chip--on' : ''}" data-aw-lm-disp="near">仅近景</button>
-              <button type="button" class="aw-chip ${UI.landmarkDisplayMode === 'hidden' ? 'aw-chip--on' : ''}" data-aw-lm-disp="hidden">隐藏</button>
-            </div>
-          </div>
-        </div>
-      </details>
-    </div>`;
-
-    const wbBadgeCls = wbRep.status === 'matched'
-      ? 'aw-ver-badge--ok'
-      : (wbRep.status === 'wb_outdated' || wbRep.status === 'script_outdated' ? 'aw-ver-badge--warn' : 'aw-ver-badge--err');
-    const wbBadgeTxt = wbRep.status === 'matched' ? `✓ ${wbRep.statusLabel}` : (wbRep.statusLabel || '未知');
-    const compatSwitchTarget = (wbRep.status === 'wb_outdated' && verState.compatibleFrontend && verState.compatibleFrontend.raw !== curVer)
-      ? { ver: verState.compatibleFrontend.raw, label: `切回兼容版 ${verState.compatibleFrontend.tag}` }
-      : (verState.hasCompatibleUpdate && verState.compatibleFrontend
-        ? { ver: verState.compatibleFrontend.raw, label: `切换至 ${verState.compatibleFrontend.tag}` }
-        : null);
-    const latestSwitchTarget = (verState.hasFrontendUpdate && verState.latestFrontend && (!compatSwitchTarget || compatSwitchTarget.ver !== verState.latestFrontend.raw))
-      ? { ver: verState.latestFrontend.raw, label: `更新至 ${verState.latestFrontend.tag}` }
-      : null;
-    const checkSourceLbl = verState.remoteOk
-      ? (verState.remoteSource === 'jsdelivr' ? 'jsDelivr' : 'GitHub') + (verState.fromCache ? '·缓存' : '')
-      : (verState.remoteError ? '离线/本地' : '未检查');
-
-    html += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:5px;margin-top:2px">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
-        <span class="aw-mod-name">版本匹配与更新${verState.showRedDot ? ' · <span style="color:#e11d48;font-weight:700">待处理</span>' : ''}</span>
-        <span style="display:inline-flex;gap:4px;flex-wrap:wrap">
-          <button type="button" class="aw-chip" data-aw-ver-check="1" title="检查 GitHub / jsDelivr 最新版本">${esc('检查更新 · ' + checkSourceLbl)}</button>
-          <button type="button" class="aw-chip" data-aw-open-changelog="1">查看更新公告</button>
-        </span>
-      </div>
-      <div class="aw-ver-card" data-aw-ver-card="1">
-        <div class="aw-ver-row">
-          <span>${esc(verState.wbLine)}</span>
-          <span class="aw-ver-badge ${wbBadgeCls}">${esc(wbBadgeTxt)}</span>
-        </div>
-        <div class="aw-ver-row">
-          <span>${esc(verState.compatLine)}</span>
-          ${compatSwitchTarget ? `<button type="button" class="aw-mod-toggle aw-mod-toggle--on" data-aw-cdn-quick="${esc(compatSwitchTarget.ver)}">${esc(compatSwitchTarget.label)}</button>` : ''}
-        </div>
-        <div class="aw-ver-row" style="opacity:0.86;font-size:10px">
-          <span>${esc(verState.scriptLine)} ｜ 配套世界书：${esc(verState.worldbookTag)}</span>
-          ${latestSwitchTarget ? `<button type="button" class="aw-mod-toggle aw-mod-toggle--on" data-aw-cdn-quick="${esc(latestSwitchTarget.ver)}">${esc(latestSwitchTarget.label)}</button>` : ''}
-        </div>
-        ${wbRep.detailMessage ? `<div class="aw-ver-hint">${esc(wbRep.detailMessage)}</div>` : ''}
-      </div>
-      <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
-        <label style="font-size:10px;opacity:0.8">目标版本</label>
-        <input type="text" class="aw-codex-search" style="width:76px;flex:0 0 auto;padding:2px 6px;font-size:10.5px" data-aw-cdn-ver="1" value="${esc(cdnCfg.targetVersion || curVer)}" placeholder="${esc(curVer)}">
-        <button type="button" class="aw-mod-toggle aw-mod-toggle--on" data-aw-cdn-apply="1">拉取更新</button>
-        <button type="button" class="aw-mod-toggle" data-aw-cdn-local="1">${cdnCfg.enabled ? '切回本地' : '当前:内置'}</button>
-      </div>
-      <details style="font-size:10px;opacity:0.78">
-        <summary style="cursor:pointer;user-select:none">官方源：${esc(cdnCfg.repo || defaultRepo)}（展开可改） · 当前内核 v${esc(curVer)}</summary>
-        <div style="display:flex;gap:4px;margin-top:4px">
-          <input type="text" class="aw-codex-search" style="flex:1;min-width:0;padding:2px 6px;font-size:10px" data-aw-cdn-repo="1" value="${esc(cdnCfg.repo || defaultRepo)}" placeholder="用户名/仓库名">
-          <button type="button" class="aw-chip" data-aw-cdn-resetrepo="1">恢复官方源</button>
-        </div>
-      </details>
-      <div class="aw-mod-desc" data-aw-cdn-status="1">${esc(UI.cdnStatusMsg || '输入创意工坊目前最新脚本版本号，或以鸽子乐园置顶最新版本号为主（支持 GitHub/jsDelivr 自动查新与 5 分钟缓存冷却）；当前 v' + curVer)}</div>
-    </div>`;
-
-    const fbCats = [
-      ['bug', '使用 Bug'],
-      ['opt', '优化建议'],
-      ['idea', '天象灵感'],
-      ['auth', '授权联系'],
-      ['other', '其他反馈']
-    ].map(([id, lbl]) => `<button type="button" class="aw-chip ${UI.feedbackCategory === id ? 'aw-chip--on' : ''}" data-aw-fb-cat="${id}">${lbl}</button>`).join('');
-
-    html += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:5px">
-      <button type="button" class="aw-cands-toggle" data-aw-fb-toggle="1">
-        <span class="aw-mod-name">问题反馈与交流窗口</span>
-        <span style="font-size:10px;opacity:0.75">${UI.feedbackOpen ? '收起 ▾' : '展开 ▸'}</span>
-      </button>
-      ${UI.feedbackOpen ? `<div class="aw-fb-box" data-aw-fb-panel="1">
-        <div style="display:flex;gap:4px;flex-wrap:wrap">${fbCats}</div>
-        <textarea class="aw-fb-ta" data-aw-fb-body="1" placeholder="【必填】描述遇到的问题、优化建议、天象灵感投稿或授权联系说明…">${esc(UI.feedbackBody)}</textarea>
-        <input type="text" class="aw-codex-search" style="width:100%;box-sizing:border-box;padding:3px 6px;font-size:10px" data-aw-fb-expect="1" value="${esc(UI.feedbackExpect)}" placeholder="期待修复后效果 / 灵感补充设定（选填）">
-        <input type="text" class="aw-codex-search" style="width:100%;box-sizing:border-box;padding:3px 6px;font-size:10px" data-aw-fb-contact="1" value="${esc(UI.feedbackContact)}" placeholder="你的称呼 / Discord 或 QQ 备注（选填）">
-        <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
-          <button type="button" class="aw-mod-toggle aw-mod-toggle--on" data-aw-fb-dc="1">前往作者 Discord</button>
-          ${FEEDBACK_ENDPOINT ? '<button type="button" class="aw-mod-toggle aw-mod-toggle--on" data-aw-fb-send="1">直达投递</button>' : ''}
-          <button type="button" class="aw-mod-toggle" data-aw-fb-copy="1">复制规范报告</button>
-          <button type="button" class="aw-mod-toggle" data-aw-fb-gh="1">提交到 GitHub</button>
-        </div>
-        ${UI.feedbackStatusMsg ? `<div class="aw-mod-desc" style="color:var(--theme-primary-bg, #8b3a2b)">${esc(UI.feedbackStatusMsg)}</div>` : ''}
-        <div class="aw-mod-desc" style="font-size:9.5px;opacity:0.78">提示：填写上方内容后点「复制规范报告」，直达作者 Discord 或 GitHub 主页粘贴并附上截图发送即可；恶意辱骂将直接屏蔽。</div>
-      </div>` : ''}
-    </div>`;
-
-    html += '<div class="aw-note-muted" style="margin-top:6px;padding-top:5px;border-top:1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent);font-size:10px">✦ 底层天气演算、&lt;weather_current&gt; 注入与 &lt;tp&gt; 同步永久静默运行，不受界面开关影响。</div>';
-    mp.innerHTML = `<div class="aw-corner-scroll">${html}</div>${cornerGripHtml('modules', '自由拖角调整宽高 · 双击还原默认')}`;
-
-    tokenStatsHelper.bindTokenStatsToggle(mp, open => {
-      UI.tokenStatsOpen = open;
-      UI.modTokenDetailsOpen = open;
-      savePrefs();
-    });
-
-    const modResizeGrip = mp.querySelector('[data-aw-resize="modules"]');
-    bindCornerResizeGrip(makeGripCtx(), modResizeGrip, mp, {
-      hudKey: 'modules',
-      wKey: 'modulesWidth',
-      hKey: 'modulesMaxHeightPct',
-      heightMode: 'pct',
-      unit: 'pct',
-      getW: () => num(UI.modulesWidth, 304),
-      setW: v => { UI.modulesWidth = v; },
-      getH: () => num(UI.modulesMaxHeightPct, 58),
-      setH: v => { UI.modulesMaxHeightPct = v; },
-      minW: 240, maxW: 560, minH: 28, maxH: 94,
-      resetW: 304, resetH: 58
-    });
-
-    const tbOrientBtn = mp.querySelector('[data-aw-tb-orient]');
-    if (tbOrientBtn) {
-      tbOrientBtn.onclick = ev => {
-        ev.stopPropagation();
-        UI.toolbarOrientation = UI.toolbarOrientation === 'col' ? 'row' : 'col';
-        savePrefs();
-        renderAll(true);
-      };
-    }
-    const editLayout = mp.querySelector('[data-aw-hud-edit]');
-    if (editLayout) editLayout.onclick = startHudEdit;
-    const resetWindows = mp.querySelector('[data-aw-window-reset]');
-    if (resetWindows) resetWindows.onclick = resetHudLayout;
-
-    const closeBtn = mp.querySelector('[data-aw-mod-close]');
-    if (closeBtn) {
-      closeBtn.onclick = ev => {
-        ev.stopPropagation();
-        UI.modulesOpen = false;
-        renderToolbar(true);
-        renderModulesPop(true);
-      };
-    }
-    const clBtn = mp.querySelector('[data-aw-open-changelog]');
-    if (clBtn) {
-      clBtn.onclick = ev => {
-        ev.stopPropagation();
-        closeOtherPanels('changelog');
-        UI.changelogOpen = true;
-        renderAll();
-        renderChangelogModal();
-      };
-    }
-    const mbWInp = mp.querySelector('[data-aw-mbsize-w]');
-    const mbHInp = mp.querySelector('[data-aw-mbsize-h]');
-    const mbReset = mp.querySelector('[data-aw-mbsize-reset]');
-    if (mbWInp) {
-      mbWInp.onclick = ev => ev.stopPropagation();
-      mbWInp.oninput = ev => {
-        if (ev && ev.stopPropagation) ev.stopPropagation();
-        UI.memoWidthPct = Math.max(55, Math.min(98, Math.round(Number(mbWInp.value) || 86)));
-        savePrefs();
-        if (!patchSharedPrefs({ memoWidthPct: UI.memoWidthPct }) && typeof opts.onMemoSizeChanged === 'function') opts.onMemoSizeChanged();
-        renderModulesPop(true);
-      };
-    }
-    if (mbHInp) {
-      mbHInp.onclick = ev => ev.stopPropagation();
-      mbHInp.oninput = ev => {
-        if (ev && ev.stopPropagation) ev.stopPropagation();
-        UI.memoHeightPct = Math.max(40, Math.min(94, Math.round(Number(mbHInp.value) || 62)));
-        savePrefs();
-        if (!patchSharedPrefs({ memoHeightPct: UI.memoHeightPct }) && typeof opts.onMemoSizeChanged === 'function') opts.onMemoSizeChanged();
-        renderModulesPop(true);
-      };
-    }
-    if (mbReset) {
-      mbReset.onclick = ev => {
-        ev.stopPropagation();
-        UI.memoWidthPct = 0;
-        UI.memoHeightPct = 0;
-        savePrefs();
-        if (!patchSharedPrefs({ memoWidthPct: 0, memoHeightPct: 0 }) && typeof opts.onMemoSizeChanged === 'function') opts.onMemoSizeChanged();
-        renderModulesPop(true);
-      };
-    }
-
-    mp.querySelectorAll('[data-aw-lm-disp]').forEach(btn => {
-      btn.onclick = ev => {
-        ev.stopPropagation();
-        const mode = btn.getAttribute('data-aw-lm-disp');
-        if (mode === 'always' || mode === 'near' || mode === 'hidden') {
-          UI.landmarkDisplayMode = mode;
-          savePrefs();
-          if (c.customLandmarks && typeof c.customLandmarks.position === 'function') {
-            c.customLandmarks.position();
-          }
-          renderModulesPop(true);
-        }
-      };
-    });
-
-    const verInp = mp.querySelector('[data-aw-cdn-ver]');
-    const repoInp = mp.querySelector('[data-aw-cdn-repo]');
-    const resetRepoBtn = mp.querySelector('[data-aw-cdn-resetrepo]');
-    const applyUpdateFn = (opts.api && opts.api.cdn && typeof opts.api.cdn.applyUpdate === 'function')
-      ? opts.api.cdn.applyUpdate
-      : (typeof opts.applyCdnUpdate === 'function' ? opts.applyCdnUpdate : null);
-    const disableUpdateFn = (opts.api && opts.api.cdn && typeof opts.api.cdn.disable === 'function')
-      ? opts.api.cdn.disable
-      : ((opts.api && opts.api.cdn && typeof opts.api.cdn.disableUpdate === 'function')
-        ? opts.api.cdn.disableUpdate
-        : (typeof opts.disableCdnUpdate === 'function' ? opts.disableCdnUpdate : null));
-    const checkUpdatesFn = (opts.api && opts.api.cdn && typeof opts.api.cdn.checkUpdates === 'function')
-      ? opts.api.cdn.checkUpdates
-      : (typeof opts.checkVersionUpdates === 'function' ? opts.checkVersionUpdates : null);
-
-    if (verInp) verInp.onclick = ev => ev.stopPropagation();
-    if (repoInp) repoInp.onclick = ev => ev.stopPropagation();
-    if (resetRepoBtn) {
-      resetRepoBtn.onclick = ev => {
-        ev.stopPropagation();
-        if (repoInp) repoInp.value = defaultRepo;
-        if (applyUpdateFn) {
-          UI.cdnStatusMsg = '已重置为官方源：' + defaultRepo;
-        }
-        renderModulesPop(true);
-      };
-    }
-    const verCheckBtn = mp.querySelector('[data-aw-ver-check]');
-    if (verCheckBtn) {
-      verCheckBtn.onclick = async ev => {
-        ev.stopPropagation();
-        UI.cdnStatusMsg = '正在检查 GitHub / jsDelivr 最新版本...';
-        renderModulesPop(true);
-        if (checkUpdatesFn) {
-          try {
-            const st = await checkUpdatesFn(true);
-            UI.cdnStatusMsg = st && st.remoteOk
-              ? `检查完成（${st.remoteSource === 'jsdelivr' ? 'jsDelivr' : 'GitHub'}）：最新前端 ${st.latestFrontend ? st.latestFrontend.tag : 'v' + curVer}，最新世界书 ${st.latestWorldbook ? st.latestWorldbook.tag : verState.worldbookTag}`
-              : `版本检查未连接（${(st && st.remoteError) || '请检查网络'}），已保留本地世界书检测`;
-          } catch (e) {
-            UI.cdnStatusMsg = '版本检查失败：' + (e && e.message ? e.message : '网络异常');
-          }
-          renderToolbar(true);
-          renderModulesPop(true);
-        }
-      };
-    }
-    mp.querySelectorAll('[data-aw-cdn-quick]').forEach(qBtn => {
-      qBtn.onclick = async ev => {
-        ev.stopPropagation();
-        const ver = String(qBtn.getAttribute('data-aw-cdn-quick') || '').trim();
-        const repo = (repoInp ? String(repoInp.value || '').trim() : '') || String(cdnCfg.repo || defaultRepo);
-        if (!ver) return;
-        UI.cdnStatusMsg = `正在从 jsDelivr 热切换至 v${ver}...`;
-        renderModulesPop(true);
-        if (applyUpdateFn) {
-          try {
-            const res = await applyUpdateFn({ enabled: true, repo, targetVersion: ver });
-            UI.cdnStatusMsg = (res && res.message) ? res.message : `已切换至 v${ver}`;
-          } catch (e) {
-            UI.cdnStatusMsg = '切换失败：' + (e && e.message ? e.message : '网络或版本号有误');
-          }
-          renderModulesPop(true);
-        }
-      };
-    });
-    const applyCdnBtn = mp.querySelector('[data-aw-cdn-apply]');
-    if (applyCdnBtn) {
-      applyCdnBtn.onclick = async ev => {
-        ev.stopPropagation();
-        const ver = verInp ? String(verInp.value || '').trim() : curVer;
-        const repo = (repoInp ? String(repoInp.value || '').trim() : '') || String(cdnCfg.repo || defaultRepo);
-        UI.cdnStatusMsg = `正在从 jsDelivr 拉取 ${ver || curVer}...`;
-        renderModulesPop(true);
-        if (applyUpdateFn) {
-          try {
-            const res = await applyUpdateFn({ enabled: true, repo, targetVersion: ver || curVer });
-            UI.cdnStatusMsg = (res && res.message) ? res.message : '已完成热更新检查';
-          } catch (e) {
-            UI.cdnStatusMsg = '拉取失败：' + (e && e.message ? e.message : '网络或版本号有误');
-          }
-          renderModulesPop(true);
-        }
-      };
-    }
-    const localCdnBtn = mp.querySelector('[data-aw-cdn-local]');
-    if (localCdnBtn) {
-      localCdnBtn.onclick = ev => {
-        ev.stopPropagation();
-        if (disableUpdateFn) disableUpdateFn();
-        UI.cdnStatusMsg = '已切回本地内置脚本（刷新后不再联网检测）';
-        renderModulesPop(true);
-      };
-    }
-    const fbToggle = mp.querySelector('[data-aw-fb-toggle]');
-    if (fbToggle) {
-      fbToggle.onclick = ev => {
-        ev.stopPropagation();
-        UI.feedbackOpen = !UI.feedbackOpen;
-        renderModulesPop(true);
-      };
-    }
-    if (UI.feedbackOpen) {
-      mp.querySelectorAll('[data-aw-fb-cat]').forEach(cb => {
-        cb.onclick = ev => {
-          ev.stopPropagation();
-          UI.feedbackCategory = cb.getAttribute('data-aw-fb-cat') || 'bug';
-          renderModulesPop(true);
-        };
-      });
-      const fbBodyInp = mp.querySelector('[data-aw-fb-body]');
-      const fbExpInp = mp.querySelector('[data-aw-fb-expect]');
-      const fbConInp = mp.querySelector('[data-aw-fb-contact]');
-      if (fbBodyInp) {
-        fbBodyInp.onclick = ev => ev.stopPropagation();
-        fbBodyInp.oninput = () => { UI.feedbackBody = fbBodyInp.value || ''; };
-      }
-      if (fbExpInp) {
-        fbExpInp.onclick = ev => ev.stopPropagation();
-        fbExpInp.oninput = () => { UI.feedbackExpect = fbExpInp.value || ''; };
-      }
-      if (fbConInp) {
-        fbConInp.onclick = ev => ev.stopPropagation();
-        fbConInp.oninput = () => { UI.feedbackContact = fbConInp.value || ''; };
-      }
-      const fbCopy = mp.querySelector('[data-aw-fb-copy]');
-      if (fbCopy) {
-        fbCopy.onclick = ev => {
-          ev.stopPropagation();
-          const md = formatFeedbackMarkdown(curVer);
-          try {
-            const nav = (UI.doc && UI.doc.defaultView && UI.doc.defaultView.navigator) || (typeof navigator !== 'undefined' ? navigator : null);
-            if (nav && nav.clipboard && typeof nav.clipboard.writeText === 'function') {
-              nav.clipboard.writeText(md);
-              UI.feedbackStatusMsg = '已复制规范反馈模板，可直接粘贴发给作者 ✓';
-            } else {
-              UI.feedbackStatusMsg = '已生成规范文本：请在开发工具或文本区复制';
-            }
-          } catch (e) {
-            UI.feedbackStatusMsg = '请手动复制内容';
-          }
-          renderModulesPop(true);
-        };
-      }
-      const fbDc = mp.querySelector('[data-aw-fb-dc]');
-      if (fbDc) {
-        fbDc.onclick = ev => {
-          ev.stopPropagation();
-          try {
-            const Win = (UI.doc && UI.doc.defaultView) || host;
-            if (Win && typeof Win.open === 'function') Win.open(AUTHOR_DISCORD_URL, '_blank', 'noopener');
-            UI.feedbackStatusMsg = '已打开作者 Discord 页面（可点击「复制规范报告」粘贴发送）';
-          } catch (e) {
-            UI.feedbackStatusMsg = '请前往 Discord：' + AUTHOR_DISCORD_URL;
-          }
-          renderModulesPop(true);
-        };
-      }
-      const fbGh = mp.querySelector('[data-aw-fb-gh]');
-      if (fbGh) {
-        fbGh.onclick = ev => {
-          ev.stopPropagation();
-          const repoSlug = (cdnCfg && cdnCfg.repo) || defaultRepo;
-          const title = encodeURIComponent(`[${UI.feedbackCategory}] ${(UI.feedbackBody || '反馈').slice(0, 36)}`);
-          const body = encodeURIComponent(formatFeedbackMarkdown(curVer));
-          const issueUrl = `https://github.com/${repoSlug}/issues/new?title=${title}&body=${body}`;
-          try {
-            const Win = (UI.doc && UI.doc.defaultView) || host;
-            if (Win && typeof Win.open === 'function') Win.open(issueUrl, '_blank', 'noopener');
-            UI.feedbackStatusMsg = '已打开反馈提交页（如有截图请在页面直接粘贴）✓';
-          } catch (e) {
-            UI.feedbackStatusMsg = '请访问：' + issueUrl;
-          }
-          renderModulesPop(true);
-        };
-      }
-      const fbSend = mp.querySelector('[data-aw-fb-send]');
-      if (fbSend && FEEDBACK_ENDPOINT) {
-        fbSend.onclick = async ev => {
-          ev.stopPropagation();
-          UI.feedbackStatusMsg = '正在投递反馈...';
-          renderModulesPop(true);
-          try {
-            const fd = new FormData();
-            fd.append('category', UI.feedbackCategory);
-            fd.append('message', formatFeedbackMarkdown(curVer));
-            const ffn = (host && host.fetch) || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
-            const r = ffn ? await ffn(FEEDBACK_ENDPOINT, { method: 'POST', body: fd }) : null;
-            UI.feedbackStatusMsg = r && r.ok ? '已成功投递至开发者反馈箱，感谢建议！' : '投递未成功，可点「复制规范报告」或前往 GitHub 提交';
-          } catch (e) {
-            UI.feedbackStatusMsg = '网络异常，可点「复制规范报告」或前往 GitHub 提交';
-          }
-          renderModulesPop(true);
-        };
-      }
-    }
-    const pureBtn = mp.querySelector('[data-aw-pure-chassis]');
-    if (pureBtn) pureBtn.onclick = () => {
-      const p = patchSharedPrefs({ pureChassisMode: !pureChassis });
-      if (p) { p.then(() => renderModulesPop(true)); return; }
-      if (typeof opts.setPureChassisMode !== 'function') return;
-      Promise.resolve(opts.setPureChassisMode(!pureChassis)).then(() => renderModulesPop(true));
-    };
-    mp.querySelectorAll('[data-aw-realism]').forEach(btn => {
-      btn.onclick = ev => {
-        ev.stopPropagation();
-        const nextMode = btn.getAttribute('data-aw-realism') === 'realism' ? 'realism' : 'atmosphere';
-        UI.realismMode = nextMode;
-        savePrefs();
-        const p = patchSharedPrefs({ realismMode: nextMode });
-        if (p) {
-          p.then(() => { renderModulesPop(true); });
-        } else if (typeof opts.setRealismMode === 'function') {
-          Promise.resolve(opts.setRealismMode(nextMode)).then(() => { renderModulesPop(true); });
-        } else {
-          renderModulesPop(true);
-        }
-      };
-    });
-    const cbBtn = mp.querySelector('[data-aw-cbrief]');
-    if (cbBtn) {
-      cbBtn.onclick = ev => {
-        ev.stopPropagation();
-        const nextBrief = !cBrief;
-        const p = patchSharedPrefs({ continentBrief: nextBrief });
-        if (p) {
-          p.then(() => { renderModulesPop(true); });
-        } else if (typeof opts.setContinentBrief === 'function') {
-          Promise.resolve(opts.setContinentBrief(nextBrief)).then(() => { renderModulesPop(true); });
-        } else {
-          renderModulesPop(true);
-        }
-      };
-    }
-    const applyBracketSpec = rawSpec => {
-      const nextPair = parseBracketPair(rawSpec);
-      UI.weatherBracket = nextPair.raw;
-      UI.bracketDraft = nextPair.raw;
-      savePrefs();
-      const p = patchSharedPrefs({ weatherBracket: nextPair.raw });
-      if (p) {
-        p.then(() => { renderModulesPop(true); });
-      } else if (typeof opts.setWeatherBracket === 'function') {
-        Promise.resolve(opts.setWeatherBracket(nextPair.raw)).then(() => { renderModulesPop(true); });
-      } else {
-        renderModulesPop(true);
-      }
-    };
-    const srBriefBtn = mp.querySelector('[data-aw-srbrief]');
-    if (srBriefBtn) {
-      srBriefBtn.onclick = ev => {
-        ev.stopPropagation();
-        const nextSr = !srBrief;
-        const p = patchSharedPrefs({ subRegionBrief: nextSr });
-        if (p) {
-          p.then(() => { renderModulesPop(true); });
-        } else if (typeof opts.setSubRegionBrief === 'function') {
-          Promise.resolve(opts.setSubRegionBrief(nextSr)).then(() => { renderModulesPop(true); });
-        } else {
-          renderModulesPop(true);
-        }
-      };
-    }
-    mp.querySelectorAll('[data-aw-float-fs]').forEach(btn => {
-      btn.onclick = ev => {
-        ev.stopPropagation();
-        const d = Number(btn.getAttribute('data-aw-float-fs')) || 0;
-        UI.textFloatFontSize = Math.max(12, Math.min(22, Math.round((UI.textFloatFontSize || 15) + d)));
-        savePrefs();
-        if (!patchSharedPrefs({ textFloatFontSize: UI.textFloatFontSize }) && typeof opts.onTextFloatFontSizeChanged === 'function') {
-          opts.onTextFloatFontSizeChanged(UI.textFloatFontSize);
-        }
-        renderModulesPop(true);
-      };
-    });
-    const fsResetBtn = mp.querySelector('[data-aw-float-fs-reset]');
-    if (fsResetBtn) {
-      fsResetBtn.onclick = ev => {
-        ev.stopPropagation();
-        UI.textFloatFontSize = 15;
-        savePrefs();
-        if (!patchSharedPrefs({ textFloatFontSize: 15 }) && typeof opts.onTextFloatFontSizeChanged === 'function') {
-          opts.onTextFloatFontSizeChanged(UI.textFloatFontSize);
-        }
-        renderModulesPop(true);
-      };
-    }
-    const hideSeenBtn = mp.querySelector('[data-aw-hideseen]');
-    if (hideSeenBtn) {
-      hideSeenBtn.onclick = ev => {
-        ev.stopPropagation();
-        const nextHide = !poolPolicy.hideSeenOnMap;
-        const p = writeUiPoolPolicy({ hideSeenOnMap: nextHide });
-        if (p) p.then(() => { renderAll(true); });
-        else renderAll(true);
-      };
-    }
-    mp.querySelectorAll('[data-aw-unlmode]').forEach(btn => {
-      btn.onclick = ev => {
-        ev.stopPropagation();
-        const mode = btn.getAttribute('data-aw-unlmode') || 'downweight';
-        const p = writeUiPoolPolicy({ unlockedMode: mode });
-        if (p) p.then(() => { renderAll(true); });
-        else renderAll(true);
-      };
-    });
-    mp.querySelectorAll('[data-aw-bracket]').forEach(btn => {
-      btn.onclick = ev => {
-        ev.stopPropagation();
-        applyBracketSpec(btn.getAttribute('data-aw-bracket'));
-      };
-    });
-    const brInput = mp.querySelector('[data-aw-bracket-input]');
-    if (brInput) {
-      brInput.onclick = ev => ev.stopPropagation();
-      brInput.oninput = () => { UI.bracketDraft = brInput.value; };
-      brInput.onkeydown = ev => {
-        if (ev && ev.key === 'Enter') {
-          ev.stopPropagation();
-          applyBracketSpec(brInput.value);
-        }
-      };
-    }
-    const brApply = mp.querySelector('[data-aw-bracket-apply]');
-    if (brApply) {
-      brApply.onclick = ev => {
-        ev.stopPropagation();
-        applyBracketSpec(brInput ? brInput.value : UI.bracketDraft);
-      };
-    }
-    mp.querySelectorAll('[data-aw-codex-shortcut]').forEach(btn => {
-      btn.onclick = ev => {
-        ev.stopPropagation();
-        const id = btn.getAttribute('data-aw-codex-shortcut');
-        const key = id === 'floating' ? 'modCodexFloatingBall' : id === 'tavern' ? 'modCodexTavernPortal' : 'modCodexInputButton';
-        UI[key] = !UI[key];
-        savePrefs();
-        if (typeof getHudRegistry()?.mountChatPortals === 'function') getHudRegistry().mountChatPortals(UI.doc);
-        renderAll(true);
-      };
-    });
-    const occultBtn = mp.querySelector('[data-aw-occult]');
-    if (occultBtn) occultBtn.onclick = async ev => {
-      ev.stopPropagation();
-      occultBtn.disabled = true;
-      try { await store.setOccultSystemEnabled(!occultEnabled); renderAll(true); }
-      catch (e) { UI.cdnStatusMsg = '神秘学开关更新失败：' + (e && e.message ? e.message : String(e)); renderModulesPop(true); }
-      finally { occultBtn.disabled = false; }
-    };
-    mp.querySelectorAll('[data-aw-frequency]').forEach(btn => {
-      btn.onclick = async ev => {
-        ev.stopPropagation();
-        btn.disabled = true;
-        try { await store.setTriggerFrequencyConfig({ preset: btn.getAttribute('data-aw-frequency') }); renderModulesPop(true); }
-        catch (e) { UI.cdnStatusMsg = '频率更新失败：' + (e && e.message ? e.message : String(e)); renderModulesPop(true); }
-        finally { btn.disabled = false; }
-      };
-    });
-    const frequencyReset = mp.querySelector('[data-aw-frequency-reset]');
-    if (frequencyReset) frequencyReset.onclick = async ev => {
-      ev.stopPropagation(); frequencyReset.disabled = true;
-      try { await store.resetTriggerFrequencyConfig(); renderModulesPop(true); }
-      catch (e) { UI.cdnStatusMsg = '频率重置失败：' + (e && e.message ? e.message : String(e)); renderModulesPop(true); }
-      finally { frequencyReset.disabled = false; }
-    };
-    mp.querySelectorAll('[data-aw-mod]').forEach(btn => {
-      btn.onclick = ev => {
-        ev.stopPropagation();
-        const k = btn.getAttribute('data-aw-mod');
-        if (k === 'creature' || k === 'material') {
-          btn.disabled = true;
-          const domain = k === 'creature' ? 'creature' : 'material';
-          const next = k === 'creature' ? !creatureEnabled : !moduleState.material;
-          const setDomainP = opts.api?.pool?.setDomainEnabled
-            ? opts.api.pool.setDomainEnabled(domain, next)
-            : opts.setCreatureEnabled(next);
-          Promise.resolve(setDomainP).then(() => renderAll(true)).catch(() => {}).finally(() => {
-            btn.disabled = false;
-          });
-          return;
-        }
-        if (k === 'map') {
-          UI.modMapView = !UI.modMapView;
-          if (!UI.modMapView) {
-            UI.forecastMode = false;
-            UI.selectedRegionId = null;
-            UI.settingsOpen = false;
-          }
-        } else if (k === 'text') {
-          UI.modTextFloat = !UI.modTextFloat;
-        } else if (k === 'memo') {
-          UI.modMemoBook = !UI.modMemoBook;
-          UI.memoExplicit = true;
-        } else if (k === 'memoAuto') {
-          UI.modMemoAutoCollect = !UI.modMemoAutoCollect;
-        } else if (k === 'floating' || k === 'tavern' || k === 'input') {
-          const key = k === 'floating' ? 'modCodexFloatingBall' : k === 'tavern' ? 'modCodexTavernPortal' : 'modCodexInputButton';
-          UI[key] = !UI[key];
-          savePrefs();
-          renderAll(true);
-          return;
-        }
-        savePrefs();
-        const modPatch = {
-          modMapView: UI.modMapView,
-          modTextFloat: UI.modTextFloat,
-          modMemoBook: UI.modMemoBook,
-          modMemoAutoCollect: UI.modMemoAutoCollect
-        };
-        if (!patchSharedPrefs(modPatch) && typeof opts.onModulePrefsChanged === 'function') {
-          opts.onModulePrefsChanged(modPatch);
-        }
-        renderAll(true);
-      };
-    });
   }
 
   function renderToolbar(force) {
@@ -42524,7 +42657,7 @@ function createMapModulesAndSettings(ctx) {
         html += `<button type="button" class="aw-btn aw-btn--mini ${isActive ? 'aw-btn--active' : ''}" data-aw-act="toggle-applet:${esc(applet.id)}" title="${esc(btnTitle)}">${esc(btnLabel)}</button>`;
       }
 
-      html += `<button type="button" class="aw-btn aw-btn--mini aw-btn--master ${UI.modulesOpen ? 'aw-btn--active' : ''}" data-aw-act="toggle-modules" title="前端模块总控">总控${redDotHtml}</button>`;
+      html += `<button type="button" class="aw-btn aw-btn--mini aw-btn--master ${UI.codexOpen && UI.codexDomain === 'master' ? 'aw-btn--active' : ''}" data-aw-act="toggle-modules" title="前端模块总控">总控${redDotHtml}</button>`;
     }
 
     if (UI.modMapView) {
@@ -42551,16 +42684,19 @@ function createMapModulesAndSettings(ctx) {
           if (!UI.toolbarCollapsed) triggerSilentVersionCheck(false);
           renderAll(true);
         } else if (act === 'toggle-modules') {
-          const nextOpen = !UI.modulesOpen;
-          if (nextOpen) {
-            closeOtherPanels('modules');
+          const isMasterOpen = Boolean(UI.codexOpen && UI.codexDomain === 'master');
+          if (isMasterOpen) {
+            UI.codexOpen = false;
+          } else {
+            closeOtherPanels('codex');
+            UI.codexDomain = 'master';
+            if (typeof c.pageRegistry?.clearSubviews === 'function') c.pageRegistry.clearSubviews();
+            UI.codexOpen = true;
             triggerSilentVersionCheck(false);
           }
-          UI.modulesOpen = nextOpen;
           renderAll(true);
         } else if (act === 'toggle-mode') {
           UI.forecastMode = !UI.forecastMode;
-          UI.modulesOpen = false;
           if (!UI.forecastMode) closeOtherPanels('none');
           renderAll();
         } else if (act === 'toggle-codex') {
@@ -42843,10 +42979,8 @@ function createMapModulesAndSettings(ctx) {
   return {
     readVersionState,
     triggerSilentVersionCheck,
-    renderModulesPop,
     renderSettingsPop,
-    renderToolbar,
-    tokenStatsHelper
+    renderToolbar
   };
 }
 
@@ -43552,12 +43686,10 @@ function createMapHudPanels(ctx) {
     makeGripCtx,
     renderToolbar: modulesAndSettings.renderToolbar,
     renderSettingsPop: modulesAndSettings.renderSettingsPop,
-    renderModulesPop: modulesAndSettings.renderModulesPop,
     renderChangelogModal: changelogModal.renderChangelogModal,
     checkAutoPopupChangelog: changelogModal.checkAutoPopupChangelog,
     renderDetailCard,
     renderSubRegionPop,
-    tokenStatsHelper: modulesAndSettings.tokenStatsHelper,
     readVersionState: modulesAndSettings.readVersionState,
     triggerSilentVersionCheck: modulesAndSettings.triggerSilentVersionCheck
   };
@@ -50004,8 +50136,8 @@ function createMapUiController(host, options) {
   };
   const hudRegistry = createHudAppletRegistry(), pageRegistry = createCodexPageRegistry(ctx);
   Object.assign(ctx, { hudAppletRegistry: hudRegistry, pageRegistry, devStudio: createDevStudioController(ctx) });
-  const weatherPage = createWeatherCodexPage(ctx), creaturePage = createCreatureCodexPage(ctx), phenologyPage = createPhenologyCodexPage(ctx), materialPage = createMaterialCodexPage(ctx);
-  [weatherPage, creaturePage, phenologyPage, materialPage].forEach(p => pageRegistry.registerPage(p));
+  const weatherPage = createWeatherCodexPage(ctx), creaturePage = createCreatureCodexPage(ctx), phenologyPage = createPhenologyCodexPage(ctx), materialPage = createMaterialCodexPage(ctx), masterPage = createMasterControlCodexPage(ctx);
+  [weatherPage, creaturePage, phenologyPage, materialPage, masterPage].forEach(p => pageRegistry.registerPage(p));
   const tokenHelper = createTokenStatsHelper({ UI, opts, parseBracketPair, pageRegistry });
   const subRegionHighlight = createMapSubRegionHighlight(ctx);
   const devExtFactory = getAwGeoDevExtensionFactory();
@@ -50056,7 +50188,7 @@ function createMapUiController(host, options) {
   }
   function renderAll(forceRebuild) {
     const f = Boolean(forceRebuild);
-    veilAndFx.applyForecastMarkerFade(); hudPanels.renderToolbar(); hudPanels.renderModulesPop(f); hudPanels.renderSettingsPop(f); hudPanels.renderSubRegionPop(f);
+    veilAndFx.applyForecastMarkerFade(); hudPanels.renderToolbar(); hudPanels.renderSettingsPop(f); hudPanels.renderSubRegionPop(f);
     veilAndFx.renderVeilAndBadges(); subRegionHighlight.renderGeoOverlay(); geoDevTool?.renderDock?.(f); veilAndFx.renderAstroBar(); hudPanels.renderDetailCard(f); renderCodexModal(f);
     hudRegistry.renderCustomApplets(ctx, f); hudRegistry.applyCardSizing(ctx); hudLayout.applyHudLayout(); hudLayout.renderHudEditor();
   }
@@ -50076,14 +50208,15 @@ function createMapUiController(host, options) {
   function resetMap() {
     veilAndFx.stopFxLoop(); if (UI.observer) { try { UI.observer.disconnect(); } catch (e) { /* ignore */ } UI.observer = null; }
     veilAndFx.unmountFrom(UI.canvas);
-    UI.codexModal?.remove?.();
-    Object.assign(UI, { doc: null, canvas: null, overlayHost: null, svg: null, eternalVeil: null, fxCanvas: null, badgesHost: null, toolbar: null, settingsPop: null, modulesPop: null, astroBar: null, detailCard: null, codexModal: null, subRegPop: null, refEls: [], mapMarkersLoaded: false, transformMode: 'none', badgeMap: {}, veilMap: {}, ringMap: {}, gradMap: {} });
+    const keepTopCodex = UI.codexModal?.getAttribute?.('data-aw-top-portal') === '1';
+    if (!keepTopCodex) UI.codexModal?.remove?.();
+    Object.assign(UI, { doc: null, canvas: null, overlayHost: null, svg: null, eternalVeil: null, fxCanvas: null, badgesHost: null, toolbar: null, settingsPop: null, astroBar: null, detailCard: null, codexModal: keepTopCodex ? UI.codexModal : null, subRegPop: null, refEls: [], mapMarkersLoaded: false, transformMode: 'none', badgeMap: {}, veilMap: {}, ringMap: {}, gradMap: {} });
   }
   const findMap = () => findMapInHost(host, UI.canvas), detectMessageId = doc => detectMapMessageId(host, doc);
   const refreshSnapshot = () => {
-    syncManifestCodexPages(); UI.msgId = detectMessageId(UI.doc); const api = opts.api;
+    syncManifestCodexPages(); UI.msgId = detectMessageId(UI.doc) ?? UI.snapshot?.msgId ?? host.getLastMessageId?.() ?? null; const api = opts.api;
     if (UI.msgId != null && api?.store?.getFloorSnapshot) { UI.snapshot = api.store.getFloorSnapshot(UI.msgId, { computeFallback: true }) || api.store.getSnapshot?.() || null; return; }
-    if (api?.store?.getSnapshot) { UI.snapshot = api.store.getSnapshot(); return; }
+    if (api?.store?.getSnapshot) { UI.snapshot = api.store.getSnapshot(); UI.msgId = UI.msgId ?? UI.snapshot?.msgId ?? null; return; }
     UI.snapshot = (UI.msgId != null && typeof opts.computeFallback === 'function' ? opts.computeFallback(UI.msgId) : null) || (typeof opts.getSnapshot === 'function' ? opts.getSnapshot() : null) || (typeof opts.computeFallback === 'function' ? opts.computeFallback(UI.msgId) : null);
   };
   function syncSharedPrefsFromApi() {
@@ -50110,7 +50243,7 @@ function createMapUiController(host, options) {
       if ((UI.canvas && !UI.canvas.isConnected) || (UI.overlayHost && !UI.overlayHost.isConnected)) resetMap();
       const m = findMap();
       if (m && (!UI.canvas || !UI.toolbar || m.doc !== UI.doc || m.canvas !== UI.canvas || m.overlayHost !== UI.overlayHost)) {
-        if (m.doc !== UI.doc || m.canvas !== UI.canvas) { veilAndFx.unmountFrom(UI.canvas); Object.assign(UI, { svg: null, eternalVeil: null, fxCanvas: null, badgesHost: null, toolbar: null, settingsPop: null, modulesPop: null, astroBar: null, detailCard: null, codexModal: null, badgeMap: {}, veilMap: {}, ringMap: {}, gradMap: {}, refEls: [] }); }
+        if (m.doc !== UI.doc || m.canvas !== UI.canvas) { const keepTopCodex = UI.codexModal?.getAttribute?.('data-aw-top-portal') === '1'; veilAndFx.unmountFrom(UI.canvas); Object.assign(UI, { svg: null, eternalVeil: null, fxCanvas: null, badgesHost: null, toolbar: null, settingsPop: null, astroBar: null, detailCard: null, codexModal: keepTopCodex ? UI.codexModal : null, badgeMap: {}, veilMap: {}, ringMap: {}, gradMap: {}, refEls: [] }); }
         else if (m.overlayHost !== UI.overlayHost) UI.refEls = [];
         UI.doc = m.doc; UI.canvas = m.canvas; UI.overlayHost = m.overlayHost; refreshSnapshot();
       }
@@ -50135,14 +50268,14 @@ function createMapUiController(host, options) {
     registerHudApplet: def => { registerGlobalHudApplet(def); hudRegistry.registerApplet(def); },
     unregisterHudApplet: id => { unregisterGlobalHudApplet(id); const ok = hudRegistry.unregisterApplet(id, UI.doc); if (UI.doc) hudPanels.renderToolbar(true); return ok; },
     registerChatPortal: def => { registerGlobalChatPortal(def); hudRegistry.registerChatPortal(def); },
-    unregisterChatPortal: id => { unregisterGlobalChatPortal(id); return hudRegistry.unregisterChatPortal(id, UI.doc); },
+    unregisterChatPortal: id => { unregisterGlobalChatPortal(id); return hudRegistry.unregisterChatPortal(id, UI.hostDoc || resolveTavernHostDoc(host, UI.doc)); },
     units: { computePolygonRadarGeometry, renderNDimViewHtml, renderDirectoryTreeHtml, mountOrUpdateDirectoryTree, renderSegmentedPolicyHtml, formatCreatureSections, formatLoreSections, formatLoreJournalHtml, SchemaFormUnit, renderSchemaFormHtml, bindSchemaFormEvents }
   };
 
   return {
-    UI, setActiveTab, start() { loadUiPrefs(host, UI, { parseBracketPair, clampHudBlock: hudLayout.clampHudBlock, clampWindowScale: hudLayout.clampWindowScale }); syncSharedPrefsFromApi(); syncManifestCodexPages(); hudRegistry.syncHostCodexShortcuts(ctx); tick(); },
-    notifyUpdated() { if (UI.doc && UI.canvas) { refreshSnapshot(); renderAll(true); } },
-    renderModulesPop: hudPanels.renderModulesPop, renderAstroBar: veilAndFx.renderAstroBar, renderAll,
+    UI, setActiveTab, start() { loadUiPrefs(host, UI, { parseBracketPair, clampHudBlock: hudLayout.clampHudBlock, clampWindowScale: hudLayout.clampWindowScale }); syncSharedPrefsFromApi(); refreshSnapshot(); hudRegistry.syncHostCodexShortcuts(ctx); tick(); },
+    notifyUpdated() { refreshSnapshot(); if (UI.doc && UI.canvas) renderAll(true); else { hudRegistry.syncHostCodexShortcuts(ctx); if (UI.codexOpen) renderCodexModal(true); } },
+    renderAstroBar: veilAndFx.renderAstroBar, renderAll,
     openCodexForTerm: (termName, domain) => pageRegistry.openCodexForTerm(termName, normalizeTab(domain)),
     closePanelsForMemo() { hudRegistry.closeOtherPanels('memo', ctx); renderAll(); },
     getDiagSnapshot: () => ({ mounted: Boolean(UI.doc && UI.canvas && UI.canvas.isConnected), doc: UI.doc || null }),

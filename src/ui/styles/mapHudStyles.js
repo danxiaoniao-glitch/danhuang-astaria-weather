@@ -455,22 +455,6 @@ function getAwMapHudCss() {
       html:not([data-theme-mode="light"]) .aw-cand-pill { color: #86efac; border-color: rgba(110, 231, 183, 0.32); background: rgba(16, 185, 129, 0.12); }
       html:not([data-theme-mode="light"]) .aw-cand-pill--high { color: #fcd34d; border-color: rgba(251, 191, 36, 0.42); background: rgba(245, 158, 11, 0.16); }
       html:not([data-theme-mode="light"]) .aw-cand-pill--chased { border-color: #c084fc !important; box-shadow: 0 0 0 1px rgba(192, 132, 252, 0.32); }
-      #__aw_modules_pop__ {
-        z-index: 8940; --aw-window-width: 304px;
-        --aw-window-height: 58%;
-        border: 1px solid var(--theme-card-border, rgba(130, 100, 62, 0.58));
-        border-radius: 10px;
-        background: color-mix(in srgb, var(--theme-card-bg, rgba(248, 241, 226, 0.98)) 97%, transparent);
-        color: var(--theme-text-primary, #2b2015);
-        font: calc(11px * var(--aw-font-scale, 1))/1.48 "Noto Sans SC", "Microsoft YaHei", sans-serif;
-        box-shadow: 0 10px 28px rgba(0,0,0,0.36);
-        backdrop-filter: blur(7px);
-        pointer-events: auto;
-      }
-      #__aw_modules_pop__.aw-card--resizing {
-        border-color: var(--theme-primary-bg, #8b3a2b);
-        box-shadow: 0 0 0 2px color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 30%, transparent), 0 10px 28px rgba(0,0,0,0.4);
-      }
       #__aw_hud_editor__ { position: absolute; inset: 0; z-index: 8960; touch-action: none; }
       #__aw_hud_edit_bar__ {
         position: absolute; top: 6px; left: 50%; transform: translateX(-50%);
@@ -516,6 +500,7 @@ function getAwMapHudCss() {
         margin-top: 3px; padding: 4px 6px; border-radius: 6px;
         background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.10)) 75%, transparent);
       }
+      #__aw_changelog_modal__[data-aw-top-portal="1"] { z-index: 2147482940; }
       #__aw_changelog_modal__ {
         position: fixed; inset: 0; z-index: 99993; display: none; align-items: center; justify-content: center;
         padding: 16px; background: rgba(14, 11, 8, 0.34); backdrop-filter: blur(2px);
