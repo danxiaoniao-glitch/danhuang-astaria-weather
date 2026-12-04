@@ -5,6 +5,7 @@ const { renderWeatherIcon } = require('./icons');
 const { findBracketedLoreTerms, parseBracketPair, readLoreDossier, DEFAULT_WEATHER_BRACKET } = require('./loreScanner');
 const { REGION_BY_ID } = require('./regions');
 const { openAwImageLightbox } = require('./ui/host/overlayManager');
+const { escStamp } = require('./ui/host/domUtils');
 const { formatLoreJournalHtml, formatCreatureSections } = require('./ui/units/loreArticleUnit');
 const { syncThemeVariablesTo } = require('./ui/host/docBridge');
 const { wireBoxCornerResize } = require('./ui/host/gestureKit');
@@ -1261,7 +1262,7 @@ function createTextFloatController(host, options) {
     </div>`;
     const unlockInfo = domain === 'monster' ? codex.unlocked?.[publicTermId(entry)] : codex.unlocked?.[entry.name];
     if (unlocked && (unlockInfo?.firstAt || unlockInfo?.region)) {
-      h += `<div style="font-size:10px;opacity:0.75;margin-top:4px">★ 首次收录：${escTf(unlockInfo.region || '阿斯塔利亚')} · ${escTf(unlockInfo.firstAt || '')}</div>`;
+      h += `<div style="font-size:10px;opacity:0.75;margin-top:4px">★ 首次收录：${escTf(unlockInfo.region || '阿斯塔利亚')} · ${escStamp(unlockInfo.firstAt || '')}</div>`;
     }
     if (domain === 'weather') {
       const regNames = (entry.regionIds || []).map(id => (REGION_BY_ID[id] && REGION_BY_ID[id].shortName) || id);

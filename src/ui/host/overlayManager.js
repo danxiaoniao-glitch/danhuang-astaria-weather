@@ -521,13 +521,11 @@ function resolveCodexCueRef(opts, domain, idOrName, subkind) {
     if (!row || typeof row !== 'object') return false;
     const rowSubkind = String(row.subkind || row.subdomain || (dom === 'creature' ? 'monster' : '')).trim();
     if (dom === 'creature' && wantedSubkind && rowSubkind !== wantedSubkind) return false;
-    return [row.entryId, row.id, row.codexId, row.name].some(value => String(value ?? '').trim() === requestedId);
+    return [row.entryId, row.id, row.codexId, row.w3Id, row.name].some(value => String(value ?? '').trim() === requestedId);
   });
   if (!entry) throw new Error(`图鉴目录中找不到条目「${requestedId}」，无法排入正文`);
   const entrySubkind = String(entry.subkind || entry.subdomain || wantedSubkind || (dom === 'creature' ? 'monster' : '')).trim();
-  const entryId = String(dom === 'creature' && entrySubkind === 'monster'
-    ? (entry.codexId ?? entry.entryId ?? entry.id)
-    : (entry.entryId ?? entry.id ?? entry.codexId ?? '')).trim();
+  const entryId = String(entry.entryId ?? entry.id ?? entry.codexId ?? entry.w3Id ?? entry.name ?? '').trim();
   if (!entryId) throw new Error('该图鉴条目没有可用 ID，无法排入正文');
   return { domain: dom, ...(dom === 'creature' ? { subkind: entrySubkind } : {}), entryId };
 }
@@ -818,8 +816,9 @@ function renderEntryMaskDualActionsHtml(spec) {
   const pureChassis = Boolean(s.pureChassis);
   const extraBtnsHtml = s.extraBtnsHtml || '';
 
+  const peekActive = Boolean(s.peekActive);
   return `<div class="aw-codex-mask-actions" data-aw-codex-mask-actions="1">
-    <button type="button" class="aw-chip" data-aw-codex-peek-entry="1" title="仅在当前窗口临时揭开本条目查看，不写入存档、不告诉故事正文；切走或关窗自动盖回">偷偷看（仅本次查看）</button>
+    <button type="button" class="aw-chip${peekActive ? ' aw-chip--on' : ''}" ${peekActive ? 'data-aw-codex-rehide-entry="1"' : 'data-aw-codex-peek-entry="1"'} title="${peekActive ? '立即盖回本条目的探索遮罩' : '仅在当前窗口临时揭开本条目查看，不写入存档、不告诉故事正文；切走或关窗自动盖回'}">${peekActive ? '盖回遮罩' : '偷偷看'}</button>
     <button type="button" class="aw-chip" data-aw-codex-ask-story="1"${pureChassis ? ' disabled aria-disabled="true"' : ''} title="把询问填入聊天输入框，并只在本轮递交防剧透线索">问正文</button>
     ${extraBtnsHtml}
   </div>`;

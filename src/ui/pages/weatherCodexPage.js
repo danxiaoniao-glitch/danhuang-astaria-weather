@@ -1,4 +1,4 @@
-const { esc } = require('../host/domUtils');
+const { esc, escStamp } = require('../host/domUtils');
 const {
   openAwImageLightbox,
   renderCodexIllustrationHtml,
@@ -678,7 +678,8 @@ function createWeatherCodexPage(ctx) {
         titleHtml = `<div class="aw-card-title">${renderWeatherIcon('cloudy', UI.iconMode, 18)}<button type="button" class="aw-creature-fragment aw-creature-title-mask" data-aw-weather-title-mask="1" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="hidden" aria-pressed="false" aria-label="未知${esc(TIER_NAMES[selected.tier] || '天象')}真名：${fragmentMode === 'story' ? '点亮并记入图鉴' : '临时偷看真名'}" title="${fragmentMode === 'story' ? '点击点亮真名并记入图鉴（告诉故事正文）' : '点击临时翻开真名偷看一眼'}"><span class="aw-creature-mask" aria-hidden="true"></span></button><span class="aw-note-muted" style="font-size:12px">??? · 未知${esc(TIER_NAMES[selected.tier] || '天象')}</span></div>`;
       }
 
-      const chipRowHtml = `<div class="aw-chip-row"><span class="aw-tag-pill">${esc(TIER_NAMES[selected.tier] || selected.tier)}</span><span class="aw-tag-pill">${isUnl ? '已收录' : '未收录'}</span>${shareBtnHtml}${editBtnHtml}${weightGroupHtml}</div>`;
+      const maskActionsHtml = !isUnl ? renderEntryMaskDualActionsHtml({ pureChassis, peekActive: isFullPeeked || hasPartialPeek }) : '';
+      const chipRowHtml = `<div class="aw-chip-row"><span class="aw-tag-pill">${esc(TIER_NAMES[selected.tier] || selected.tier)}</span><span class="aw-tag-pill">${isUnl ? '已收录' : '未收录'}</span>${maskActionsHtml}${shareBtnHtml}${editBtnHtml}${weightGroupHtml}</div>`;
 
       const imgHtml = selected.imageUrl
         ? renderCodexIllustrationHtml({
@@ -699,12 +700,13 @@ function createWeatherCodexPage(ctx) {
         if (isFullPeeked) {
           readerHtml += renderEntryPeekBannerHtml({ pureChassis });
         } else if (isUnl) {
-          readerHtml += `<div class="aw-note-muted" style="margin-top:4px">首次收录：${esc(unl.firstAt || '本存档')} · ${esc(unl.region || '阿斯塔利亚')}</div>`;
+          readerHtml += `<div class="aw-note-muted" style="margin-top:4px">首次收录：${escStamp(unl.firstAt || '本存档')} · ${esc(unl.region || '阿斯塔利亚')}</div>`;
         }
         readerHtml += imgHtml;
         readerHtml += radarHtml;
         readerHtml += `<div class="aw-note-muted" style="margin-top:6px">收录范围：${esc(regionHint)} ｜ 时令窗口：${esc(monthHint)}</div>`;
         readerHtml += formatLoreSections(selected.content, selected.name, selected.summary, UI.codexTheme, selected);
+        if (isManualEntry && !unl.syncedFromMemo) readerHtml += '<div class="aw-lore-hook"><div class="aw-lore-lbl">收录提示</div><div class="aw-lore-txt">本条目为手动补录，未向故事正文投递任何内容。</div><div style="display:flex;justify-content:flex-end;margin-top:8px"><button type="button" class="aw-chip" data-aw-weather-manual-record="1">撤回手动补录</button></div></div>';
       } else {
         readerHtml += titleHtml;
         readerHtml += chipRowHtml;
@@ -727,7 +729,7 @@ function createWeatherCodexPage(ctx) {
           peek: UI.weatherPeekFields,
           browseAll: false
         });
-        readerHtml += `<div class="aw-lore-hook"><div class="aw-lore-lbl">探索提示</div><div class="aw-lore-txt">在对应地带满足气象与时令条件、或身处高概率感应区即可自然点亮并收录本条目；可点击上方各分节按需翻开，或在下方选择「偷偷看」临时查阅、「告诉正文」排入下一轮叙事，也可点右上「隐藏」切至「全览」直接查阅。</div>${renderEntryMaskDualActionsHtml({ pureChassis })}</div>`;
+        readerHtml += `<div class="aw-lore-hook"><div class="aw-lore-lbl">探索提示</div><div class="aw-lore-txt">在对应地带满足气象与时令条件、或身处高概率感应区即可自然点亮并收录本条目。顶部「告诉正文」只投递下一轮线索，可随时撤回；下方补录只改变本条目收录状态。</div><div style="display:flex;justify-content:flex-end;margin-top:8px"><button type="button" class="aw-chip" data-aw-weather-manual-record="1">${isManualEntry ? '撤回手动补录' : '手动补录图鉴'}</button></div></div>`;
       }
     }
 
@@ -794,12 +796,10 @@ function createWeatherCodexPage(ctx) {
       clearWeatherPeekState(UI);
       triggerRender(true);
       openCodexConfirmDialog(UI, {
-        message: '这条线索尚未收录。可以仅临时偷看，或只排入下一轮故事正文；两种选择都不会永久解锁或写入图鉴。',
+        message: '这条线索尚未收录。只排入下一轮故事正文；不会永久解锁或写入图鉴，可随时撤回。',
         acceptLabel: '排入下轮正文',
-        peekLabel: '仅偷偷看',
         cancelLabel: '取消',
-        onAccept: queueSelectedToStory,
-        onPeek: peekSelectedEntry
+        onAccept: queueSelectedToStory
       });
     };
 
@@ -876,6 +876,31 @@ function createWeatherCodexPage(ctx) {
         if (UI.codexConfirmDialog || resetEntryBtn.disabled || resetEntryBtn.hasAttribute?.('disabled')) return;
         revokeCodexManualEntries(UI, opts, 'weather', selected.name);
         triggerRender(true);
+      };
+    }
+
+    const manualRecordBtn = shell.bodyDiv.querySelector('[data-aw-weather-manual-record="1"]');
+    if (manualRecordBtn && selected) {
+      manualRecordBtn.onclick = ev => {
+        ev.stopPropagation();
+        if (UI.codexConfirmDialog) return;
+        const manualActive = Boolean(UI.weatherManualUnlocked?.[selected.name] || Object.keys(UI.weatherManualLights?.[selected.name] || {}).length || unlocked[selected.name]?.syncedFromMemo);
+        const manualRegionHint = (selected.regionIds || []).map(id => displayRegion(id)).filter(Boolean).join(' / ') || '未知区域';
+        if (manualActive) { revokeCodexManualEntries(UI, opts, 'weather', selected.name); triggerRender(true); return; }
+        openCodexConfirmDialog(UI, {
+          message: '将该条目手动标记为“已收录”？（适合旧档迁移或剧情已目击但未自动识别；不会强塞下轮正文，后续可随时撤回补录）',
+          acceptLabel: '确认补录',
+          cancelLabel: '取消',
+          onAccept: () => {
+            if (!UI.weatherManualUnlocked) UI.weatherManualUnlocked = {};
+            UI.weatherManualUnlocked[selected.name] = { firstAt: '手动补录', region: manualRegionHint, count: 1 };
+            try {
+              opts.api?.memo?.saveMemoNote?.(selected.name, selected.summary || selected.content || '', { firstAt: '手动补录', region: manualRegionHint, kind: 'entry', name: selected.name });
+              opts.api?.memo?.applyMemoCodexSync?.(true);
+            } catch (error) { /* manual UI state remains usable when memo storage is unavailable */ }
+            triggerRender(true);
+          }
+        });
       };
     }
 
@@ -984,7 +1009,7 @@ function createWeatherCodexPage(ctx) {
         if (UI.codexConfirmDialog || readPureChassisGuard(opts)) return;
         const payload = selectedCuePayload();
         if (!payload) return;
-        if (!Boolean(unlocked[selected.name])) {
+        if (!Boolean(unlocked[selected.name]) && !isCodexCueActive(opts, 'weather', selected.entryId ?? selected.id ?? selected.name)) {
           confirmSelectedToStory();
           return;
         }

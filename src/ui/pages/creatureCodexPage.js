@@ -9,6 +9,7 @@ const {
   isCodexCueActive,
   toggleCodexCue,
   askCodexInStory,
+  openCodexConfirmDialog,
   renderEntryMaskDualActionsHtml,
   renderEntryPeekBannerHtml,
   renderScopedConfirmHtml,
@@ -86,17 +87,18 @@ function renderPlantCodex(liveCtx, shell, pageState, extraOpts) {
   if (selected) {
     const reveal = known || peeked || view.browseAll;
     html = `<div class="aw-card-head"><div class="aw-card-title">${renderUiIcon('plant_sprout', 18)} ${esc(reveal ? selected.name : `??? · 未知${selected.category || '植物'}`)}</div>${renderEditEntryBtnHtml(c, { domain: 'creature', entryId: (selected.id || selected.codexId) })}</div>`;
-    html += `<div class="aw-chip-row"><span class="aw-tag-pill">${esc(selected.category || '植物')}</span><span class="aw-tag-pill">${known ? '已收录' : '未收录'}</span><button type="button" class="aw-chip ${cueActive ? 'aw-chip--on' : ''}" data-aw-plant-cue="1">${cueActive ? '已排入下轮正文 · 点击撤回' : '告诉正文'}</button><button type="button" class="aw-chip" data-aw-plant-peek="1">${peeked ? '退出偷看' : '偷偷看'}</button>${known ? '' : '<button type="button" class="aw-chip" data-aw-plant-ask="1">问正文</button>'}</div>`;
+    html += `<div class="aw-chip-row"><span class="aw-tag-pill">${esc(selected.category || '植物')}</span><span class="aw-tag-pill">${known ? '已收录' : '未收录'}</span><button type="button" class="aw-chip ${cueActive ? 'aw-chip--on' : ''}" data-aw-plant-cue="1">${cueActive ? '已排入下轮正文 · 点击撤回' : '告诉正文'}</button><button type="button" class="aw-chip" data-aw-plant-peek="1">${peeked ? '盖回遮罩' : '偷偷看'}</button>${known ? '' : '<button type="button" class="aw-chip" data-aw-plant-ask="1">问正文</button>'}</div>`;
     if (peeked) html += '<div class="aw-note-muted">临时偷看 · 不会写入聊天变量或故事正文。</div>';
     if (selected.imageUrls?.length) html += renderCodexIllustrationHtml({ imageUrl: selected.imageUrls[0], title: selected.name, maskedTitle: '未知植物', concealed: !reveal, isPeekedImage: peeked, nameRevealed: reveal });
     const fields = Object.entries(selected.fields || {}).filter(([key, value]) => value && (reveal || /分类|层级|出现|地貌|时令/.test(key)));
+    if (!known) html += '<div class="aw-lore-hook"><div class="aw-lore-lbl">探索提示</div><div class="aw-lore-txt">当前植物域未提供可逆手动补录接口，需在对应产地自然遭遇后收录。</div><div style="display:flex;justify-content:flex-end;margin-top:8px"><button type="button" class="aw-chip" disabled title="当前植物域未提供手动补录接口">手动补录图鉴</button></div></div>';
     html += '<div class="aw-lore-meta">' + fields.map(([key, value]) => `<div><span class="aw-lore-chip">${esc(key)}</span><span>${esc(value)}</span></div>`).join('') + '</div>';
   }
   const { readerEl } = mountWorkbenchSplitPanes(shell, c, { entryKey: selected?.id || selected?.codexId || '', readerHtml: html, dirCfg: { items,
     headerSlotHtml: `<div class="aw-creature-pool-summary">本区触发概率 ${resources.length ? '34' : '0'}% · 随机池数量：${resources.length}（以下按概率抽取）</div>`,
     pickAttrName: 'data-aw-plant-pick', emptyText: '暂无植物条目。', onSelect: id => { view.selected = id; rerender(); } } });
   const bindPlantOnce = (selector, handler) => { const button = readerEl.querySelector(selector); if (button) button.onclick = handler; };
-  bindPlantOnce('[data-aw-plant-cue]', ev => { ev.stopPropagation(); try { toggleCodexCue(UI, c.opts, 'creature', (selected.id || selected.codexId), 'plant', selected); } catch (error) { c.opts?.onWarn?.(error); } rerender(); });
+  bindPlantOnce('[data-aw-plant-cue]', ev => { ev.stopPropagation(); const queue = () => { try { toggleCodexCue(UI, c.opts, 'creature', (selected.id || selected.codexId), 'plant', selected); } catch (error) { c.opts?.onWarn?.(error); } rerender(); }; if (!known && !cueActive) { openCodexConfirmDialog(UI, { message: '这条植物线索尚未收录。只排入下一轮故事正文；不会永久解锁或写入图鉴，可随时撤回。', acceptLabel: '排入下轮正文', cancelLabel: '取消', onAccept: queue }); return; } queue(); });
   bindPlantOnce('[data-aw-plant-peek]', ev => { ev.stopPropagation(); UI.creaturePeekEntryId = peeked ? '' : (selected.id || selected.codexId); rerender(); });
   bindPlantOnce('[data-aw-plant-ask]', ev => { ev.stopPropagation(); try { askCodexInStory(UI, c.opts, { domain: 'creature', subkind: 'plant', entry: selected, name: selected.name }); } catch (error) { c.opts?.onWarn?.(error); } });
   if (selected) bindDetailEditEntryAction(readerEl, c, { domain: 'creature', entry: selected, entryId: (selected.id || selected.codexId), onRender: rerender });
@@ -194,7 +196,7 @@ function createMaterialCodexPage(ctx) {
       const resource = resourceMap.get(selected.name);
       const title = revealAll ? selected.name : `??? · 未知${selected.category || '材料'}`;
       readerHtml = `<div class="aw-card-head"><div class="aw-card-title">${renderUiIcon('material_crystal', 18)} ${esc(title)}</div>${renderEditEntryBtnHtml(c, { domain: 'material', entryId: selected.id })}</div>`;
-      readerHtml += `<div class="aw-chip-row"><span class="aw-tag-pill">${esc(selected.category || selected.fields?.['材料分类'] || '材料')}</span><span class="aw-tag-pill">${unlocked ? '已收录' : '未收录'}</span><button type="button" class="aw-chip ${cueActive ? 'aw-chip--on' : ''}" data-aw-material-cue="1">${cueActive ? '已排入下轮正文 · 点击撤回' : '告诉正文'}</button><button type="button" class="aw-chip ${peeked ? 'aw-chip--on' : ''}" data-aw-material-peek="1">${peeked ? '退出偷看' : '偷偷看'}</button>${!unlocked ? '<button type="button" class="aw-chip" data-aw-material-ask="1">问正文</button>' : ''}</div>`;
+      readerHtml += `<div class="aw-chip-row"><span class="aw-tag-pill">${esc(selected.category || selected.fields?.['材料分类'] || '材料')}</span><span class="aw-tag-pill">${unlocked ? '已收录' : '未收录'}</span><button type="button" class="aw-chip ${cueActive ? 'aw-chip--on' : ''}" data-aw-material-cue="1">${cueActive ? '已排入下轮正文 · 点击撤回' : '告诉正文'}</button><button type="button" class="aw-chip ${peeked ? 'aw-chip--on' : ''}" data-aw-material-peek="1">${peeked ? '盖回遮罩' : '偷偷看'}</button>${!unlocked ? '<button type="button" class="aw-chip" data-aw-material-ask="1">问正文</button>' : ''}</div>`;
       if (peeked) readerHtml += '<div class="aw-note-muted">临时偷看 · 不会计入图鉴收录，也不会泄漏给故事正文。</div>';
       if (resource) readerHtml += `<div class="aw-creature-pool-summary">本区物产：${esc(resource.name)}${resource.multiplier ? ` · 影响 ×${esc(resource.multiplier)}` : ''}${resource.guaranteed ? ' · [必现]' : ''}</div>`;
       if (selected.imageUrls?.length) readerHtml += renderCodexIllustrationHtml({ imageUrl: selected.imageUrls[0], title: selected.name, maskedTitle: '未知材料 · 临时偷看', concealed: !revealAll, isPeekedImage: peeked, nameRevealed: revealAll });
@@ -206,11 +208,11 @@ function createMaterialCodexPage(ctx) {
         readerHtml += `<div><span class="aw-lore-chip">${esc(key)}</span><span>${values.map(v => cross ? `<button type="button" class="aw-chip" data-aw-material-link="${esc(v)}">${esc(v)}</button>` : esc(v)).join(' ')}</span></div>`;
       }
       readerHtml += '</div>';
-      if (!unlocked) readerHtml += '<div class="aw-lore-hook"><div class="aw-lore-lbl">探索提示</div><div class="aw-lore-txt">在对应产地满足获取条件后自然收录；「问正文」只会把询问排入下轮，不会永久点亮。</div></div>';
+      if (!unlocked) readerHtml += '<div class="aw-lore-hook"><div class="aw-lore-lbl">探索提示</div><div class="aw-lore-txt">在对应产地满足获取条件后自然收录；当前材料域未提供可逆手动补录接口。</div><div style="display:flex;justify-content:flex-end;margin-top:8px"><button type="button" class="aw-chip" disabled title="当前材料域未提供手动补录接口">手动补录图鉴</button></div></div>';
     }
     const { readerEl } = mountWorkbenchSplitPanes(shell, c, { entryKey: selected?.id || '', readerHtml, dirCfg: {
       items, headerSlotHtml: `<div class="aw-creature-pool-summary">本区触发概率 ${resources.length ? '100' : '0'}% · 随机池数量：${resources.length}（以下按概率抽取）</div>`,
-      pickAttrName: 'data-aw-material-pick', emptyText: '当前筛选条件下暂无材料。',
+      pickAttrName: 'data-aw-material-pick', emptyText: entries.length === 0 ? '未检测到已启用的《世界材料拓展》词条。' : '当前筛选条件下暂无匹配材料。',
       onSelect: id => { pageState.selectedId = id; pageState.peekEntryId = ''; rerender(); }
     } });
     const selectedEntry = selected;
@@ -223,16 +225,18 @@ function createMaterialCodexPage(ctx) {
         rerender();
       };
       if (!unlocked && !cueActive) {
-        const choose = c.UI.doc?.defaultView?.confirm?.('下轮把该材料线索告诉故事正文？不会提前点亮收录，可随时撤回。取消则仅偷看。');
-        if (choose === false) { pageState.peekEntryId = selectedEntry.id; rerender(); return; }
+        openCodexConfirmDialog(UI, { message: '这条材料线索尚未收录。只排入下一轮故事正文；不会永久解锁或写入图鉴，可随时撤回。', acceptLabel: '排入下轮正文', cancelLabel: '取消', onAccept: queue });
+        return;
       }
       queue();
     });
     bindOnce('[data-aw-material-peek]', ev => { ev?.stopPropagation?.(); pageState.peekEntryId = peeked ? '' : selectedEntry.id; rerender(); });
     bindOnce('[data-aw-material-ask]', ev => { ev?.stopPropagation?.(); try { askCodexInStory(UI, c.opts, { domain: 'material', entry: selectedEntry, name: selectedEntry.name }); } catch (error) { c.opts?.onWarn?.(error); } });
     readerEl.querySelectorAll('[data-aw-material-link]').forEach(button => { button.onclick = ev => { ev?.stopPropagation?.(); const term = button.getAttribute('data-aw-material-link'); const target = findMaterial(api, term); c.onDomainSwitch?.(target ? 'material' : 'creature'); c.openCodexForTerm?.(term, target ? 'material' : 'creature'); }; });
-    bindDetailEditEntryAction(readerEl, c, { domain: 'material', entry: selectedEntry, entryId: selectedEntry.id, onRender: rerender });
-    if (selectedEntry.imageUrls?.length) bindCodexIllustrationEvents(readerEl, { doc: UI.doc, imageUrl: selectedEntry.imageUrls[0], title: selectedEntry.name, maskedTitle: '未知材料', concealed: !revealAll, nameRevealed: revealAll, themeSourceEl: UI.codexModal, onToggleImagePeek: next => { pageState.peekEntryId = next ? selectedEntry.id : ''; rerender(); } });
+    if (selectedEntry) {
+      bindDetailEditEntryAction(readerEl, c, { domain: 'material', entry: selectedEntry, entryId: selectedEntry.id, onRender: rerender });
+      if (selectedEntry.imageUrls?.length) bindCodexIllustrationEvents(readerEl, { doc: UI.doc, imageUrl: selectedEntry.imageUrls[0], title: selectedEntry.name, maskedTitle: '未知材料', concealed: !revealAll, nameRevealed: revealAll, themeSourceEl: UI.codexModal, onToggleImagePeek: next => { pageState.peekEntryId = next ? selectedEntry.id : ''; rerender(); } });
+    }
   }
   return { id: 'material', label: '材料', title: '材料图鉴', order: 40, isVisible: () => true,
     initialState: () => ({ search: '', selectedId: '', filterValues: { status: 'all', grade: 'all' } }),
@@ -731,6 +735,7 @@ function createCreatureCodexPage(ctx) {
       const showTrueVisual = !concealed;
       const isImagePeeked = Boolean(!showTrueVisual && view.peekImageId === selected.codexId);
       const { manual = {}, encounter = {} } = concealed ? {} : entryLights;
+      const hasManualRecord = Object.keys(entryLights.manual || {}).length > 0;
       const allFrags = Array.isArray(selected.fragments) ? selected.fragments : [];
       const litKeysSet = new Set([...Object.keys(encounter), ...Object.keys(manual)]);
       const isFullyLit = !concealed && allFrags.every(f => litKeysSet.has(f.key));
@@ -740,17 +745,16 @@ function createCreatureCodexPage(ctx) {
         <div class="aw-lore-lbl">出没线索</div>
         <div>${regionHints.length ? `可在 ${esc(regionHints.join('、'))} 一带寻找。` : '暂无可确认的出没地貌。'}</div>
         <div class="aw-note-muted">近距遭遇后建卡，首次只点亮可观察到的档案字段。</div>
-        ${renderEntryMaskDualActionsHtml({ pureChassis })}
       </div>`;
 
       const peekBannerHtml = (!view.browseAll && hasEntryPeek)
         ? renderEntryPeekBannerHtml({ pureChassis })
         : '';
 
-      const partialFeedBarHtml = (!concealed && !isFullyLit && !view.browseAll && !hasEntryPeek)
-        ? `<div class="aw-codex-mask-actions" data-aw-codex-mask-actions="1">
-            <button type="button" class="aw-chip" data-aw-codex-peek-entry="1" title="仅在当前窗口临时揭开本条目其余遮罩字段查看，不写入存档">偷偷看（仅本次查看）</button>
-          </div>`
+      const needsMaskActions = concealed || (!isFullyLit && !view.browseAll);
+      const maskActionsHtml = needsMaskActions ? renderEntryMaskDualActionsHtml({ pureChassis, peekActive: hasEntryPeek }) : '';
+      const manualRecordHtml = (concealed || hasManualRecord)
+        ? `<div class="aw-lore-hook"><div class="aw-lore-lbl">探索提示</div><div class="aw-lore-txt">${hasManualRecord ? '本条目为手动补录，未向故事正文投递任何内容。' : '近距遭遇后建卡会自然点亮基础档案；手动补录只标记收录，不投递正文。'}</div><div style="display:flex;justify-content:flex-end;margin-top:8px"><button type="button" class="aw-chip" data-aw-creature-manual-record="1">${hasManualRecord ? '撤回手动补录' : '手动补录图鉴'}</button></div></div>`
         : '';
 
       let titleHtml;
@@ -773,12 +777,12 @@ function createCreatureCodexPage(ctx) {
         ? ((typeof normalizeCreatureRarity === 'function' && normalizeCreatureRarity(selected.rarityLabel)) || selected.rarityLabel)
         : '';
       detailHtml = `${titleHtml}
-        <div class="aw-chip-row"><span class="aw-tag-pill">${esc(showTrueTitle ? (selected.classification || selected.category) : selected.category)}</span><span class="aw-tag-pill">${esc(tierLabel(selected))}</span><span class="aw-tag-pill">${statusLabel(selected)}</span>${normSelectedRarity ? `<span class="aw-tag-pill" title="生态频度：${esc(normSelectedRarity)}" data-aw-rarity-tier="${esc(normSelectedRarity)}" data-aw-creature-rarity="1">${esc(normSelectedRarity)}</span>` : ''}${cueBtnHtml}${editBtnHtml}${controls}</div>
+        <div class="aw-chip-row"><span class="aw-tag-pill">${esc(showTrueTitle ? (selected.classification || selected.category) : selected.category)}</span><span class="aw-tag-pill">${esc(tierLabel(selected))}</span><span class="aw-tag-pill">${statusLabel(selected)}</span>${normSelectedRarity ? `<span class="aw-tag-pill" title="生态频度：${esc(normSelectedRarity)}" data-aw-rarity-tier="${esc(normSelectedRarity)}" data-aw-creature-rarity="1">${esc(normSelectedRarity)}</span>` : ''}${maskActionsHtml}${cueBtnHtml}${editBtnHtml}${controls}</div>
         ${peekBannerHtml}
         ${renderCreatureImageHtml(selected, !showTrueVisual, isImagePeeked, showTrueTitle)}
         ${formatCreatureRadar(row, view.radarOpen, UI.codexTheme)}
-        ${concealed ? exploration : partialFeedBarHtml}
-        ${formatCreatureSections(selected, UI.codexTheme, { mode: 'peek', canReveal, manual, encounter, peek: view.peekFields, browseAll: concealed ? false : view.browseAll })}`;
+        ${concealed ? exploration : ''}
+        ${formatCreatureSections(selected, UI.codexTheme, { mode: 'peek', canReveal, manual, encounter, peek: view.peekFields, browseAll: concealed ? false : view.browseAll })}${manualRecordHtml}`;
     }
 
     const theme = esc(UI.codexTheme || 'journal');
@@ -913,8 +917,11 @@ function createCreatureCodexPage(ctx) {
     if (creatureCueBtn && selected) creatureCueBtn.onclick = ev => {
       ev.stopPropagation();
       if (!unlocked[selected.codexId] && !creatureCueActive) {
-        const proceed = UI.doc?.defaultView?.confirm?.('下轮把该生物线索告诉故事正文？不会提前点亮收录，可随时撤回。');
-        if (proceed === false) return;
+        openCodexConfirmDialog(UI, { message: '这条生物线索尚未收录。只排入下一轮故事正文；不会永久解锁或写入图鉴，可随时撤回。', acceptLabel: '排入下轮正文', cancelLabel: '取消', onAccept: () => {
+          toggleCodexCue(UI, opts, 'creature', selected.codexId, 'monster', selected);
+          triggerRender(true);
+        } });
+        return;
       }
       toggleCodexCue(UI, opts, 'creature', selected.codexId, 'monster', selected);
       triggerRender(true);
@@ -925,6 +932,39 @@ function createCreatureCodexPage(ctx) {
       askCodexInStory(UI, opts, { domain: 'creature', subkind: 'monster', id: (selected.id || selected.codexId), name: selected.name });
       triggerRender(true);
     };
+
+    const manualRecordBtn = readerDiv.querySelector('[data-aw-creature-manual-record="1"]');
+    if (manualRecordBtn && selected) {
+      manualRecordBtn.onclick = ev => {
+        ev.stopPropagation();
+        if (UI.creatureCodex.confirmDialog || view.pending) return;
+        const manualKeys = Object.keys(lights[selected.codexId]?.manual || {});
+        if (manualKeys.length) {
+          updateFragments(async () => {
+            if (dispatchJournal) await dispatchJournal('creature', { op: 'setFragmentMode', value: 'story' });
+            else if (typeof opts.setCreatureFragmentMode === 'function') await opts.setCreatureFragmentMode('story');
+            for (const key of manualKeys) {
+              if (dispatchJournal) await dispatchJournal('creature', { op: 'toggleFragment', id: selected.codexId, key });
+              else if (typeof opts.toggleCreatureFragment === 'function') await opts.toggleCreatureFragment(selected.codexId, key);
+            }
+          }, '[data-aw-creature-manual-record="1"]');
+          return;
+        }
+        openCreatureConfirmDialog(UI, {
+          message: '将该条目手动标记为“已收录”？（适合旧档迁移或剧情已目击但未自动识别；不会强塞下轮正文，后续可随时撤回补录）',
+          acceptLabel: '确认补录',
+          onAccept: () => updateFragments(async () => {
+            if (dispatchJournal) {
+              await dispatchJournal('creature', { op: 'setFragmentMode', value: 'story' });
+              await dispatchJournal('creature', { op: 'batchFeed', ids: [selected.codexId] });
+            } else {
+              if (typeof opts.setCreatureFragmentMode === 'function') await opts.setCreatureFragmentMode('story');
+              if (typeof opts.batchFeedCreatures === 'function') await opts.batchFeedCreatures([selected.codexId]);
+            }
+          }, '[data-aw-creature-manual-record="1"]')
+        });
+      };
+    }
 
     const peekEntryBtn = readerDiv.querySelector('[data-aw-codex-peek-entry="1"]');
     if (peekEntryBtn && selected) {

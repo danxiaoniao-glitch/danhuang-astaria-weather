@@ -1211,6 +1211,7 @@ function createPhenologyCodexPage(ctx) {
       const hasPartialPeek = Boolean(!browseAll && !selectedEncountered && UI.phenologyPeekFields.size > 0);
       const isTitlePeeked = Boolean(!browseAll && !selectedEncountered && (isFullPeeked || UI.phenologyPeekFields.has('__title__')));
       const isImagePeekedSel = Boolean(!browseAll && !selectedEncountered && !isFullPeeked && UI.phenologyPeekImageId && UI.phenologyPeekImageId === selectedIdentity);
+      const maskActionsHtml = !selectedEncountered ? renderEntryMaskDualActionsHtml({ pureChassis, peekActive: isFullPeeked || hasPartialPeek }) : '';
       const selectedRevealed = Boolean(browseAll || selectedEncountered || isFullPeeked);
       const showTrueTitle = Boolean(selectedRevealed || isTitlePeeked);
       const selectedImgUrl = resolvePhenologyImageUrl(selected);
@@ -1348,7 +1349,7 @@ function createPhenologyCodexPage(ctx) {
         detailHtml = `<section class="aw-lore-sec aw-phenology-detail aw-phenology-detail--masked" data-aw-phenology-detail="1" data-aw-pheno-masked="1">
           <div class="aw-card-head" style="margin-bottom:6px;display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
             ${titleBarHtml}
-            <div style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">${shareBtnHtml}${editBtnHtml}${policyHtml}</div>
+            <div style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">${shareBtnHtml}${maskActionsHtml}${editBtnHtml}${policyHtml}</div>
           </div>
           ${hasPartialPeek ? renderEntryPeekBannerHtml({ pureChassis }) : ''}
           <div class="aw-chip-row">${pills.join('')}</div>
@@ -1361,8 +1362,9 @@ function createPhenologyCodexPage(ctx) {
           ${fragmentSectionsHtml}
           <div class="aw-lore-hook">
             <div class="aw-lore-lbl">探索提示</div>
-            <div class="aw-lore-txt">前往对应地域并在相应气候与生态趋势下历练，本条目将在故事命中后自动揭晓；可点击上方各分节按需翻开，也可在下方选择「偷偷看」临时查阅，或「告诉正文」排入下一轮叙事。</div>
-            ${renderEntryMaskDualActionsHtml({ pureChassis, extraBtnsHtml: clueBtnHtml })}
+            <div class="aw-lore-txt">前往对应地域并在相应气候与生态趋势下历练，本条目将在故事命中后自动揭晓。顶部「告诉正文」只投递下一轮线索，可随时撤回；下方补录只改变本条目收录状态。</div>
+            ${clueBtnHtml}
+            <div style="display:flex;justify-content:flex-end;margin-top:8px"><button type="button" class="aw-chip" data-aw-pheno-manual-record="1">手动补录图鉴</button></div>
           </div>
           ${expandedClueHtml}
         </section>`;
@@ -1397,7 +1399,7 @@ function createPhenologyCodexPage(ctx) {
         detailHtml = `<section class="aw-lore-sec aw-phenology-detail" data-aw-phenology-detail="1">
           <div class="aw-card-head" style="margin-bottom:6px;display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
             ${unmaskedTitleHtml}
-            <div style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">${shareBtnHtml}${editBtnHtml}${policyHtml}</div>
+            <div style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">${shareBtnHtml}${maskActionsHtml}${editBtnHtml}${policyHtml}</div>
           </div>
           ${peekBannerHtml}
           <div class="aw-chip-row">${pills.join('')}</div>
@@ -1405,6 +1407,7 @@ function createPhenologyCodexPage(ctx) {
           ${imgRevealedHtml}
           ${loreHtml}
           <div class="aw-lore-meta"><div class="aw-lore-lbl">现象规则与触发门槛</div>${requirements || '<div class="aw-note-muted">无固定五槽门槛</div>'}</div>
+          ${isManualEntry && !isNaturalEnc ? '<div class="aw-lore-hook"><div class="aw-lore-txt">本条目为手动补录，未向故事正文投递任何内容。</div><div style="display:flex;justify-content:flex-end;margin-top:8px"><button type="button" class="aw-chip" data-aw-pheno-manual-record="1">撤回手动补录</button></div></div>' : ''}
         </section>`;
       }
     }
@@ -1453,12 +1456,10 @@ function createPhenologyCodexPage(ctx) {
       clearPhenologyPeekState(UI, pageState);
       triggerRender(true);
       openCodexConfirmDialog(UI, {
-        message: '这条线索尚未收录。可以仅临时偷看，或只排入下一轮故事正文；两种选择都不会永久解锁或写入图鉴。',
+        message: '这条线索尚未收录。只排入下一轮故事正文；不会永久解锁或写入图鉴，可随时撤回。',
         acceptLabel: '排入下轮正文',
-        peekLabel: '仅偷偷看',
         cancelLabel: '取消',
-        onAccept: queueSelectedPhenologyToStory,
-        onPeek: peekSelectedPhenologyEntry
+        onAccept: queueSelectedPhenologyToStory
       });
     };
 
@@ -1491,6 +1492,27 @@ function createPhenologyCodexPage(ctx) {
             pageState.expandedClues[key] = next;
           }
           triggerRender(true);
+        };
+      }
+
+      const manualRecordBtn = readerEl.querySelector('[data-aw-pheno-manual-record="1"]');
+      if (manualRecordBtn && selected) {
+        manualRecordBtn.onclick = ev => {
+          if (ev && ev.stopPropagation) ev.stopPropagation();
+          if (UI.codexConfirmDialog) return;
+          if (isManualEntry && !isNaturalEnc) { revokeCodexManualEntries(UI, opts, 'phenology', selectedIdentity); triggerRender(true); return; }
+          openCodexConfirmDialog(UI, {
+            message: '将该条目手动标记为“已收录”？（适合旧档迁移或剧情已目击但未自动识别；不会强塞下轮正文，后续可随时撤回补录）',
+            acceptLabel: '确认补录',
+            cancelLabel: '取消',
+            onAccept: () => {
+              if (!UI.phenologyUnlocked) UI.phenologyUnlocked = {};
+              UI.phenologyUnlocked[selectedIdentity] = true;
+              UI.phenologyUnlocked[selected.name] = true;
+              try { opts.api?.memo?.saveMemoNote?.(selected.name, selected.summary || selected.body || selected.content || '', { firstAt: '手动补录', region: formatEntryRegionHint(selected, geo), kind: 'entry', name: selected.name }); } catch (error) { /* session manual state remains usable */ }
+              triggerRender(true);
+            }
+          });
         };
       }
 
@@ -1603,7 +1625,7 @@ function createPhenologyCodexPage(ctx) {
           if (UI.codexConfirmDialog || readPureChassisGuard(opts)) return;
           const payload = selectedCuePayload();
           if (!payload) return;
-          if (!isEntryEncountered(selected, unlockedMap, pickedEntry, result)) {
+          if (!isEntryEncountered(selected, unlockedMap, pickedEntry, result) && !isCodexCueActive(opts, 'phenology', selected.entryId ?? selected.id ?? selected.w3Id ?? selected.name)) {
             confirmSelectedPhenologyToStory();
             return;
           }

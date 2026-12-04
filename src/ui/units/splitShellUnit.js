@@ -31,11 +31,35 @@ function renderCodexHero(codexModal, ctx, replay) {
   const title = stage === 0 ? '项目创作者' : '致谢帮助者';
   const detail = stage === 0 ? '蛋黄鸟派 · ruaji' : '宇宙设定支持：fiona<br>魔兽系统支持：hkg3<br>图鉴立绘提供：大白兔泡芙';
   const hero = old || doc.createElement('div');
+  hero.className = 'aw-codex-hero';
   hero.setAttribute('data-aw-codex-hero', String(stage + 1));
   hero.setAttribute('role', 'dialog');
   hero.setAttribute('aria-label', title);
-  hero.style.cssText = 'position:absolute;inset:0;z-index:1000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;text-align:center;padding:40px;background:var(--theme-card-bg,#f7f0df);color:var(--theme-text-main,#3b3328);border-radius:inherit;box-shadow:inset 0 0 0 2px var(--theme-primary-bg,#dfd2b8)';
-  hero.innerHTML = `<div style="font-size:13px;letter-spacing:.35em;color:var(--theme-text-muted,#786f5e)">阿斯塔利亚 · 世界天象预报</div><div style="font-size:32px;font-weight:700;letter-spacing:.12em">${title}</div><div style="width:72px;border-top:1px solid var(--theme-primary-bg,#b8a783)"></div><div style="font-size:17px;line-height:2">${detail}</div><button type="button" data-aw-codex-hero-next="1" style="padding:10px 24px;border:1px solid var(--theme-primary-bg,#b8a783);border-radius:8px;background:var(--theme-primary-bg,#e8dcc3);color:var(--theme-text-main,#3b3328);cursor:pointer">${stage === 0 ? '继续' : '步入图鉴'}</button>`;
+  hero.removeAttribute?.('style');
+  const previousStage = hero.querySelector('.aw-hero-stage:not(.aw-hero-stage--out)');
+  if (stage === 1 && previousStage) {
+    previousStage.classList.add('aw-hero-stage--out');
+    previousStage.setAttribute('aria-hidden', 'true');
+    const staleNext = previousStage.querySelector('[data-aw-codex-hero-next]');
+    staleNext?.removeAttribute?.('data-aw-codex-hero-next');
+    if (staleNext) { staleNext.disabled = true; staleNext.setAttribute('tabindex', '-1'); }
+    const win = doc.defaultView;
+    if (typeof win?.setTimeout === 'function') win.setTimeout(() => previousStage.remove?.(), 220);
+  }
+  const stageClass = stage === 0 ? 'aw-hero-stage--initial' : 'aw-hero-stage--in';
+  const stageHtml = `<div class="aw-hero-stage ${stageClass}">
+    <div class="aw-hero-eyebrow">阿斯塔利亚 · 世界天象预报</div>
+    <div class="aw-hero-title">${title}</div>
+    <div class="aw-hero-rule"></div>
+    <div class="aw-hero-detail">${detail}</div>
+    <div class="aw-hero-footer"><div class="aw-hero-dots"><span class="aw-hero-dot ${stage === 0 ? 'is-active' : ''}"></span><span class="aw-hero-dot ${stage === 1 ? 'is-active' : ''}"></span></div><button type="button" class="aw-hero-btn" data-aw-codex-hero-next="1">${stage === 0 ? '继续' : '步入图鉴'}</button></div>
+  </div>`;
+  if (stage === 1 && previousStage) {
+    const previousHtml = previousStage.outerHTML;
+    hero.innerHTML = `<div class="aw-hero-stage-wrap">${previousHtml}${stageHtml}</div>`;
+  } else {
+    hero.innerHTML = `<div class="aw-hero-stage-wrap">${stageHtml}</div>`;
+  }
   if (!old) codexModal.appendChild(hero);
   const next = hero.querySelector('[data-aw-codex-hero-next]');
   if (!next) return;
@@ -44,8 +68,21 @@ function renderCodexHero(codexModal, ctx, replay) {
     if (stage === 0) { UI.codexHeroStage = 1; renderCodexHero(codexModal, ctx); return; }
     UI.codexHeroStage = -1; UI.codexHeroSeen = true;
     try { (UI.doc?.defaultView || doc.defaultView)?.localStorage?.setItem(CODEX_HERO_SEEN_KEY, '1'); } catch (e) { /* session fallback */ }
+    const win = doc.defaultView;
+    const canAnimate = typeof win?.matchMedia === 'function' && !win.matchMedia('(prefers-reduced-motion: reduce)').matches && typeof win.setTimeout === 'function';
+    const exitGhost = canAnimate && typeof hero.cloneNode === 'function' ? hero.cloneNode(true) : null;
+    if (exitGhost) {
+      exitGhost.removeAttribute?.('data-aw-codex-hero');
+      exitGhost.setAttribute('data-aw-codex-hero-exit', '1');
+      exitGhost.setAttribute('aria-hidden', 'true');
+      exitGhost.classList.add('aw-codex-hero--exit');
+    }
     hero.remove();
     ctx.renderCodexModal?.(true);
+    if (exitGhost) {
+      codexModal.appendChild(exitGhost);
+      win.setTimeout(() => exitGhost.remove?.(), 320);
+    }
   };
 }
 

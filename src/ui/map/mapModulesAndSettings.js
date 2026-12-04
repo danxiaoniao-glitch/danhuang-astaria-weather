@@ -177,7 +177,7 @@ function createMapModulesAndSettings(ctx) {
     const occultEnabled = typeof store.getOccultSystemEnabled === 'function' ? store.getOccultSystemEnabled() !== false : null;
     const frequency = typeof store.getTriggerFrequencyConfig === 'function' ? store.getTriggerFrequencyConfig() : null;
     const domainEnabled = id => typeof opts.api?.pool?.isDomainEnabled === 'function' ? opts.api.pool.isDomainEnabled(id) : null;
-    const moduleState = { phenomenon: domainEnabled('phenology'), material: domainEnabled('material') };
+    const moduleState = { material: domainEnabled('material') };
     const shortcutState = {
       floating: UI.modCodexFloatingBall === true, tavern: UI.modCodexTavernPortal === true,
       input: UI.modCodexInputButton === true
@@ -185,7 +185,7 @@ function createMapModulesAndSettings(ctx) {
     const tokenOpen = Boolean(UI.tokenStatsOpen || UI.modTokenDetailsOpen);
     const wbRep = verState.wbReport || {};
     const verSig = `${verState.showRedDot}|${wbRep.status}|${wbRep.installedWorldbookLabel}|${verState.latestFrontend ? verState.latestFrontend.raw : ''}|${verState.compatibleFrontend ? verState.compatibleFrontend.raw : ''}|${verState.checkedAt}|${verState.remoteError}`;
-    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${tokenOpen}|${UI.toolbarOrientation}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${verSig}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}|${creatureEnabled}|${pureChassis}|${occultEnabled}|${frequency ? frequency.preset : ''}|${moduleState.phenomenon}|${moduleState.material}|${shortcutState.floating}|${shortcutState.tavern}|${shortcutState.input}`;
+    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${tokenOpen}|${UI.toolbarOrientation}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${verSig}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}|${creatureEnabled}|${pureChassis}|${occultEnabled}|${frequency ? frequency.preset : ''}|${moduleState.material}|${shortcutState.floating}|${shortcutState.tavern}|${shortcutState.input}`;
     const tokenSig = JSON.stringify([tStats, rMode, pureChassis, cBrief, srBrief, hasCreature, creatureEnabled, tokenInfo.extraItems]);
     const tokenHtml = tokenStatsHelper.buildCollapsibleTokenStatsHtml(tokenInfo, tokenOpen, 'data-aw-mod-token-stats="1"');
 
@@ -219,7 +219,6 @@ function createMapModulesAndSettings(ctx) {
       rows.push(['creature', '生物生态 Demo', '启用生物随机池、尾部注入与正文生物词条浮窗', creatureEnabled]);
     }
     if (typeof opts.api?.pool?.setDomainEnabled === 'function') {
-      rows.push(['phenomenon', '物候现象', '当前后端将 phenology 设为核心常开域，未提供可关闭 API', null]);
       rows.push(['material', '植物与材料', '控制植物材料随机池与世界材料叙事', moduleState.material]);
     }
 

@@ -29,6 +29,16 @@ function esc(s) {
   }[c]));
 }
 
+function decodeStamp(raw) {
+  return String(raw == null ? '' : raw)
+    .replace(/&(?:amp;)?#91;|&#x5b;/gi, '[')
+    .replace(/&(?:amp;)?#93;|&#x5d;/gi, ']');
+}
+
+function escStamp(raw) {
+  return esc(decodeStamp(raw));
+}
+
 function norm(s) {
   return String(s == null ? '' : s).trim().toLowerCase()
     .replace(/（/g, '(').replace(/）/g, ')')
@@ -215,6 +225,8 @@ module.exports = {
   AW_FEEDBACK_API_URL,
   getUiStorage,
   esc,
+  decodeStamp,
+  escStamp,
   norm,
   stripParen,
   num,

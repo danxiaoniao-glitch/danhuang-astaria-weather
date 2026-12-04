@@ -5044,7 +5044,7 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   const cxBody = cx.querySelector('.aw-codex-body');
   assert.ok(!cxHead.innerHTML.includes('📖') && !cxHead.innerHTML.includes('🎨') && !cxHead.innerHTML.includes('✍') && cxHead.innerHTML.includes('阿斯塔利亚 · 世界 Demo') && cxHead.innerHTML.includes('天象图鉴'), 'Almanac header removes emojis');
   assert.ok(cxHead.innerHTML.includes('样式 ▾') && !cxHead.innerHTML.includes('典雅手札') && cxHead.innerHTML.includes('>隐藏<'), 'Almanac collapses styles into 样式 ▾ and uses 2-char 隐藏 toggle');
-  assert.ok(cxBody.innerHTML.includes('点右上「隐藏」切至「全览」直接查阅'), 'Unrevealed reader hint updated to match 隐藏/全览');
+  assert.ok(cxBody.innerHTML.includes('顶部「告诉正文」只投递下一轮线索') && cxBody.innerHTML.includes('下方补录只改变本条目收录状态'), 'Unrevealed reader hint separates reversible story cues from manual recording');
   assert.ok(
     cxFilterBtns.innerHTML.includes('>全部<') &&
     cxFilterBtns.innerHTML.includes('>本区<') &&

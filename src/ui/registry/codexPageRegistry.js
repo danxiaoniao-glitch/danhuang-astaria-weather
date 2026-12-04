@@ -540,8 +540,8 @@ function createCodexPageRegistry(ctx) {
       articleCuePayload.id, articleCuePayload.subkind);
     const pureChassis = readPureChassisGuard(liveCtx.opts || {});
     const commonActionsHtml = articleEntryId ? `<button type="button" class="aw-chip ${articleCueActive ? 'aw-chip--on' : ''}" data-aw-codex-share-story="1"${pureChassis ? ' disabled aria-disabled="true"' : ''}>${articleCueActive ? '已排入下轮正文 · 点击撤回' : '告诉正文'}</button>
-      ${articleMasked ? `<button type="button" class="aw-chip" data-aw-codex-peek-entry="1">偷偷看（仅本次查看）</button>
-      <button type="button" class="aw-chip" data-aw-codex-ask-story="1"${pureChassis ? ' disabled aria-disabled="true"' : ''}>问问正文</button>` : ''}` : '';
+      ${articleMasked ? `<button type="button" class="aw-chip${articlePeeked ? ' aw-chip--on' : ''}" ${articlePeeked ? 'data-aw-codex-rehide-entry="1"' : 'data-aw-codex-peek-entry="1"'}>${articlePeeked ? '盖回遮罩' : '偷偷看'}</button>
+      <button type="button" class="aw-chip" data-aw-codex-ask-story="1"${pureChassis ? ' disabled aria-disabled="true"' : ''}>问正文</button>` : ''}` : '';
 
     let readerHtml = '';
     const editEntryTarget = (articleSpec && typeof articleSpec === 'object' && articleSpec.entry) || null;
@@ -626,12 +626,10 @@ function createCodexPageRegistry(ctx) {
         return;
       }
       openCodexConfirmDialog(liveCtx.UI, {
-        message: '这条线索尚未收录。可以仅临时偷看，或只排入下一轮故事正文；两种选择都不会永久解锁或写入图鉴。',
-        acceptLabel: '排入下轮正文',
-        peekLabel: '仅偷偷看',
+        message: '这条线索尚未收录。只排入下一轮故事正文；不会永久解锁或写入图鉴，可随时撤回。',
+        acceptLabel: '排入下一轮正文',
         cancelLabel: '取消',
-        onAccept: queueDeclarativeCue,
-        onPeek: peekDeclarativeEntry
+        onAccept: queueDeclarativeCue
       });
     };
     const shareStoryBtn = readerDiv.querySelector('[data-aw-codex-share-story="1"]');
@@ -643,6 +641,13 @@ function createCodexPageRegistry(ctx) {
     if (peekEntryBtn) peekEntryBtn.onclick = ev => {
       if (ev && ev.stopPropagation) ev.stopPropagation();
       peekDeclarativeEntry();
+    };
+    const rehideEntryBtn = readerDiv.querySelector('[data-aw-codex-rehide-entry="1"]');
+    if (rehideEntryBtn) rehideEntryBtn.onclick = ev => {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      pageState.peekEntryId = '';
+      pageState.peekFields.clear();
+      requestRender(true);
     };
     const askStoryBtn = readerDiv.querySelector('[data-aw-codex-ask-story="1"]');
     if (askStoryBtn) askStoryBtn.onclick = ev => {

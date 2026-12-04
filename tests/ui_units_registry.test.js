@@ -6104,6 +6104,100 @@ runTest('W3 frontend :: two-step theme-colored hero is persisted and replayable'
   assert.ok(modal.querySelector('[data-aw-codex-hero]'));
 });
 
+runTest('W3 step-5b :: hero motion contract is complete and red-theme variables are absent', 'six keyframes, staggered stages, reduced-motion fallback, soft theme tokens', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const css = fs.readFileSync(path.join(__dirname, '../src/ui/styles/codexStyles.js'), 'utf8');
+  const heroCss = css.slice(css.indexOf('@keyframes awHeroBackdropIn'));
+  for (const name of ['awHeroBackdropIn', 'awHeroItemRise', 'awHeroRuleDraw', 'awHeroStageOut', 'awHeroStageIn', 'awHeroCurtainExit']) {
+    assert.ok(heroCss.includes(`@keyframes ${name}`), `missing ${name}`);
+  }
+  assert.ok(heroCss.includes('@media (prefers-reduced-motion: reduce)'));
+  assert.ok(heroCss.includes('.aw-hero-stage--initial .aw-hero-title'));
+  assert.ok(heroCss.includes('.aw-codex-hero--exit'));
+  assert.ok(!heroCss.includes('--theme-primary-bg') && !heroCss.includes('--theme-text-main'));
+  assert.ok(!/#8b3a2b|red|crimson/i.test(heroCss));
+});
+
+runTest('W3 step-5b :: settings remove the phenology placeholder and material empty state is safe', 'no 物候现象 / 不可关闭 row; empty material catalog and empty filter render without null dereference', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const settings = fs.readFileSync(path.join(__dirname, '../src/ui/map/mapModulesAndSettings.js'), 'utf8');
+  assert.ok(!settings.includes('物候现象') && !settings.includes('moduleState.phenomenon'));
+  assert.ok(settings.includes("rows.push(['material'"));
+
+  const { ensureWorkbenchShell } = require('../src/ui/units/splitShellUnit');
+  const { createMaterialCodexPage } = require('../src/ui/pages/creatureCodexPage');
+  const doc = createMockDocument();
+  doc.defaultView = { localStorage: { getItem: () => null, setItem: () => {} } };
+  const modal = doc.createElement('div'); doc.body.appendChild(modal);
+  const api = {
+    domains: { getCatalog: () => ({ all: [{ id: 'material:test', name: '测试材料', role: 'entry', fields: {} }], enabled: [{ id: 'material:test', name: '测试材料', role: 'entry', fields: {} }] }), getEvaluatedState: () => ({ materials: [], rows: [] }) },
+    codex: { getDomainCodex: () => ({ seen: [], unlocked: {} }) },
+    injection: { getNextTurnCues: () => [] }
+  };
+  const UI = { doc, codexModal: modal, codexTheme: 'journal' };
+  const ctx = { UI, opts: { api }, renderCodexModal: () => {} };
+  const shell = ensureWorkbenchShell(modal, ctx);
+  const page = createMaterialCodexPage(ctx);
+  const state = page.initialState();
+  page.render(ctx, shell, state, { domainChanged: true });
+  state.search = 'material:test';
+  page.render(ctx, shell, state, { domainChanged: true });
+  assert.ok(shell.bodyDiv.innerHTML.includes('data-aw-material-pick="material:test"'));
+  state.search = '不存在的材料'; state.filterValues.status = 'seen';
+  page.render(ctx, shell, state, { domainChanged: true });
+  assert.ok(shell.bodyDiv.innerHTML.includes('当前筛选条件下暂无匹配材料。'));
+});
+
+runTest('W3 step-5b :: weather name-only IDs resolve and timestamp entities decode safely', '海天回流 ask/tell fallback plus escStamp XSS-safe entity normalization', () => {
+  const { isCodexCueActive, askCodexInStory } = require('../src/ui/host/overlayManager');
+  const { escStamp } = require('../src/ui/host/domUtils');
+  const rows = [];
+  const entry = { name: '海天回流', w3Id: 'weather:haitian' };
+  const api = { domains: { getCatalog: () => ({ all: [entry] }) }, injection: {
+    getNextTurnCues: () => rows,
+    queueNextTurnCue: cue => { rows.push(cue); return { ok: true }; }
+  } };
+  const opts = { api, getPureChassisMode: () => false };
+  assert.strictEqual(isCodexCueActive(opts, 'weather', '海天回流'), false);
+  assert.strictEqual(require('../src/ui/host/overlayManager').unlockAndShareCodexEntry({ msgId: 1 }, opts, { domain: 'weather', entry, name: entry.name }), true);
+  assert.strictEqual(rows[0].entryId, 'weather:haitian');
+  const doc = createMockDocument();
+  doc.defaultView = { localStorage: { getItem: () => null, setItem: () => {} }, Event: class { constructor(type, opts) { this.type = type; Object.assign(this, opts); } initEvent(type) { this.type = type; } } };
+  const input = doc.createElement('textarea'); input.id = 'send_textarea'; doc.body.appendChild(input);
+  assert.strictEqual(askCodexInStory({ doc, msgId: 1 }, opts, { domain: 'weather', entry, name: entry.name }), true);
+  assert.ok(input.value.includes('海天回流'));
+  assert.strictEqual(escStamp('复兴纪元488年11月15日 &#91;午&#93;'), '复兴纪元488年11月15日 [午]');
+  assert.strictEqual(escStamp('&amp;#91;午&amp;#93;'), '[午]');
+  assert.strictEqual(escStamp('<img src=x onerror=alert(1)>'), '&lt;img src=x onerror=alert(1)&gt;');
+});
+
+runTest('W3 step-5b :: manual record is reversible and independent from next-turn cues', 'manual revoke clears discovery overlays but never acknowledges or mutates queued story cues', () => {
+  const { revokeCodexManualEntries } = require('../src/ui/host/overlayManager');
+  const UI = { weatherManualUnlocked: { 海天回流: { firstAt: '手动补录' } }, weatherManualLights: {}, weatherPeekFields: new Set() };
+  const cue = { domain: 'weather', entryId: 'weather:haitian', status: 'queued' };
+  let acked = 0;
+  const opts = { api: { injection: { ackNextTurnCues: () => { acked += 1; } }, memo: {} } };
+  revokeCodexManualEntries(UI, opts, 'weather', '海天回流');
+  assert.ok(!UI.weatherManualUnlocked['海天回流']);
+  assert.strictEqual(cue.status, 'queued');
+  assert.strictEqual(acked, 0);
+  const fs = require('fs'); const path = require('path');
+  const weather = fs.readFileSync(path.join(__dirname, '../src/ui/pages/weatherCodexPage.js'), 'utf8');
+  const creature = fs.readFileSync(path.join(__dirname, '../src/ui/pages/creatureCodexPage.js'), 'utf8');
+  assert.ok(weather.includes('data-aw-weather-manual-record') && weather.includes('手动补录图鉴') && weather.includes('撤回手动补录'));
+  assert.ok(creature.includes('data-aw-creature-manual-record') && creature.includes("op: 'batchFeed'"));
+});
+
+runTest('W3 step-5b :: map resource shortcuts select plants and remain available off-location', 'plant jump sets subkind and non-current cards retain explanatory shortcuts', () => {
+  const fs = require('fs'); const path = require('path');
+  const src = fs.readFileSync(path.join(__dirname, '../src/ui/map/mapHudPanels.js'), 'utf8');
+  assert.ok(src.includes("UI.creatureCodex.subkind = 'plant'"));
+  assert.ok(src.includes('物产评估仅对当前所在地点实时计算'));
+  assert.ok(src.includes('data-aw-resource-domain="creature"') && src.includes('data-aw-resource-domain="material"'));
+});
+
 // ---------------------------------------------------------------------------
 // Summary
 // ---------------------------------------------------------------------------

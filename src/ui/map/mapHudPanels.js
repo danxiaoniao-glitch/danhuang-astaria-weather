@@ -245,11 +245,12 @@ function createMapHudPanels(ctx) {
     });
     html += '</div>';
 
-    if (isHere) {
+    {
       const counts = siteResources
         ? `当前地点评估：植物 ${siteResources.plants} 种 ｜ 材料 ${siteResources.materials} 种`
         : '当前地点资源尚未评估';
-      html += `<div class="aw-card-sec"><div class="aw-sec-label">植物与材料</div><div class="aw-note-muted">${esc(counts)}（仅当前所在地，不代表其他大区）</div><div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px"><button type="button" class="aw-chip" data-aw-resource-domain="creature">植物图鉴</button><button type="button" class="aw-chip" data-aw-resource-domain="material">材料图鉴</button></div></div>`;
+      const note = isHere ? `${counts}（仅当前所在地，不代表其他大区）` : '物产评估仅对当前所在地点实时计算；可前往图鉴查看植物与材料档案。';
+      html += `<div class="aw-card-sec"><div class="aw-sec-label">植物与材料</div><div class="aw-note-muted">${esc(note)}</div><div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px"><button type="button" class="aw-chip" data-aw-resource-domain="creature">植物图鉴</button><button type="button" class="aw-chip" data-aw-resource-domain="material">材料图鉴</button></div></div>`;
     }
 
     if (!isSanctuaryHere && dispSpecial) {
@@ -440,6 +441,7 @@ function createMapHudPanels(ctx) {
         ev.stopPropagation();
         closeOtherPanels('codex');
         UI.codexDomain = btn.getAttribute('data-aw-resource-domain') || 'material';
+        if (UI.codexDomain === 'creature' && UI.creatureCodex) UI.creatureCodex.subkind = 'plant';
         UI.codexSelectedName = '';
         UI.codexOpen = true;
         renderAll(true);

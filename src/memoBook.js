@@ -4,6 +4,7 @@
 // selectable fonts/font-size/rulings/custom imports, panel-safe sticker placement & auto-ghost drag mode.
 
 const { renderWeatherIcon, renderUiIcon } = require('./icons');
+const { escStamp, decodeStamp } = require('./ui/host/domUtils');
 const { syncThemeVariablesTo } = require('./ui/host/docBridge');
 const {
   loadMemoBook,
@@ -1775,7 +1776,7 @@ function createMemoBookController(host, options) {
             </div>
             ${inboxList.length
               ? inboxList.map(ib => `<div class="aw-mb-inbox-item" data-aw-mb-inboxid="${escMb(ib.id)}">
-                  <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><b>${escMb(ib.name)}</b> <span style="opacity:0.72">(${escMb([ib.firstAt, ib.region].filter(Boolean).join(' · ') || '重复邂逅')})</span></span>
+                  <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><b>${escMb(ib.name)}</b> <span style="opacity:0.72">(${[escStamp(ib.firstAt), escMb(ib.region)].filter(Boolean).join(' · ') || '重复邂逅'})</span></span>
                   <span style="display:inline-flex;gap:5px;flex-shrink:0">
                     <button type="button" class="aw-mb-action-link" data-aw-mb-claiminbox="${escMb(ib.id)}" title="取一张写进手账">取页</button>
                     <button type="button" class="aw-mb-action-link" data-aw-mb-dropinbox="${escMb(ib.id)}" title="撕毁这张重复触发纸页">销毁</button>
@@ -1839,7 +1840,7 @@ function createMemoBookController(host, options) {
         </span>
       </div>
       <div class="aw-mb-stamp">
-        <span>★ ${escMb(stampText)}${pageMeta.st.hasCustom ? ' <span class="aw-mb-pill" title="该页拥有独立纸页/字体/底图设置">✦ 独立纸页</span>' : ''}</span>
+        <span>★ ${escStamp(stampText)}${pageMeta.st.hasCustom ? ' <span class="aw-mb-pill" title="该页拥有独立纸页/字体/底图设置">✦ 独立纸页</span>' : ''}</span>
         <span style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">
           ${activeShare ? `<span class="aw-mb-pill" data-aw-mb-sharestatus="${escMb(page.name)}">✓ 已启用递送(${activeShare.mode === 'image' ? '快照+文字' : '纯文字'})</span><button type="button" class="aw-mb-action-link" data-aw-mb-sharecancel="${escMb(page.name)}">取消启用</button>` : ''}
           <span data-aw-mb-saved="${escMb(page.name)}" style="opacity:0.74">${savedMark}</span>
@@ -2007,7 +2008,7 @@ function createMemoBookController(host, options) {
       ctx.fillStyle = muted;
       ctx.font = `18px ${fontStack}`;
       ctx.textAlign = 'left';
-      ctx.fillText(`★ ${stampText}`, 44, 82);
+      ctx.fillText(`★ ${decodeStamp(stampText)}`, 44, 82);
 
       ctx.save();
       ctx.setLineDash([7, 6]);
