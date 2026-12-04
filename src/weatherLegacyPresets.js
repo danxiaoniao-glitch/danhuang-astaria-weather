@@ -41,7 +41,7 @@ const weatherLegacyPresets = {
   "星环连闪": {"tier":"celestial","sky":{"weatherCondition":"clear","allowedBaseKinds":["clear"]},"time":{"months":[1,2,3,4,5,6,7,8,9],"periods":["night"]},"celestial":{"requireDarkSky":true,"forbidWhiteNight":true,"allOfGates":["ringVisible"]}},
   "金丝垂星": {"tier":"celestial","sky":{"weatherCondition":"clear","allowedBaseKinds":["clear"]},"time":{"periods":["dusk"],"allowedPeriods":["dusk"]},"celestial":{"forbidEternalNight":true}},
   "夜之眼": {"tier":"celestial","sky":{"weatherCondition":"clear","allowedBaseKinds":["clear"]},"time":{"periods":["night"]},"celestial":{"requireDarkSky":true,"forbidWhiteNight":true},"axes":{"temp":[0,44]}},
-  "魔力涨潮": {"tier":"mana","sky":{"weatherCondition":"clear"},"time":{"months":[4,5,6],"periods":["night"]},"pool":{"channel":"global_fixed"},"celestial":{"allOfGates":["blueMoon.manaTide"]},"effects":{"globalScope":"always","astroBannerNote":"满月·魔力涨潮"}},
+  "魔力涨潮": {"tier":"mana","sky":{"weatherCondition":"clear"},"time":{},"pool":{"channel":"global_fixed"},"celestial":{"allOfGates":["blueMoon.manaTide"]},"effects":{"globalScope":"always","astroBannerNote":"满月·魔力涨潮"}},
   "魔力落潮": {"tier":"mana","sky":{"weatherCondition":"any"},"time":{"months":[10,11,12],"periods":["night"]},"pool":{"channel":"global_fixed"},"celestial":{"allOfGates":["blueMoon.manaEbb"]},"effects":{"globalScope":"always","astroBannerNote":"新月·魔力落潮"}},
   "魔力失衡": {"tier":"mana","sky":{"weatherCondition":"any"},"axes":{"magic":[56,100]},"pool":{"conflictWithGlobalMana":true}},
   "暖雪": {"tier":"region","sky":{"weatherCondition":"snow_or_cold"}},

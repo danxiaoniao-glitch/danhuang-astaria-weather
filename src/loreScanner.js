@@ -636,6 +636,7 @@ function parseLoreEntries(rawEntries, opts) {
     const rec = {
       ...(geoScope?{geoScope}:{}),
       ...(hasNatural?{diagnostics:authored.diagnostics}:{}),
+      entryId: w3Entity?.w3Id || name,
       name,
       title,
       categoryTag,

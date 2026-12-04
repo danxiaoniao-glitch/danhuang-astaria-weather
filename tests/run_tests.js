@@ -3416,7 +3416,7 @@ test('v1.3.3: Astaria Weather Radar (Dynamic 3D Axes Math, Actionable Tips & Pro
 
   const hotRadar = evaluateEntryRadar(hotWind, warmSnap);
   assert.ok(hotRadar.tips.some(t => t.includes('地理门槛')), 'Actionable tips explicitly diagnose region travel requirement');
-  assert.ok(!hotRadar.tips.join('\n').includes('干热风') && hotRadar.tips.some(t => t.includes('在图鉴顶部点击「提高权重」')), 'Radar tips NEVER leak secret entry name on locked ??? entries');
+  assert.ok(!hotRadar.tips.join('\n').includes('干热风') && hotRadar.tips.some(t => t.includes('在图鉴顶部点击「增权」')), 'Radar tips NEVER leak secret entry name on locked ??? entries');
 
   // Verify Progressive Disclosure inside Codex UI (collapsed compact bar -> click -> expanded 3D SVG radar)
   function mkEl(tag, dRef) {

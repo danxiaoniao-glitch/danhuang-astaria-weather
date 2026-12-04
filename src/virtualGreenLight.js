@@ -42,7 +42,7 @@ function w3EntryRef(entry, domain, subkind) {
   if (!entry || typeof entry !== 'object') return null;
   const d = domain ?? entry.domain;
   const k = subkind ?? entry.subkind ?? entry.subdomain ?? (d === 'creature' ? 'monster' : undefined);
-  const id = entry.entryId ?? (d === 'creature' && k === 'monster' ? entry.codexId : undefined) ?? entry.id ?? entry.codexId;
+  const id = entry.entryId ?? (d === 'creature' && k === 'monster' ? entry.codexId : undefined) ?? entry.id ?? entry.codexId ?? entry.w3Id ?? entry.name;
   if (!['weather', 'phenology', 'creature', 'material'].includes(d) || (d === 'creature' && !['monster', 'plant'].includes(k)) || typeof id !== 'string' || !id.trim()) return null;
   return { domain: d, ...(d === 'creature' ? { subkind: k } : {}), entryId: id };
 }

@@ -9,13 +9,15 @@ const { createChatVarVault, createUiLayoutVault, createSharedPrefsStore } = requ
 const { createDomainRegistry, domainFrozenDto } = require('../src/domainRegistry');
 const { createPoolCodexService } = require('../src/poolCodexService');
 const { createMaterialDomain } = require('../src/floraMaterialPool');
+const { evaluateEntryRadar } = require('../src/engine');
+const { parseLoreEntries } = require('../src/loreScanner');
 const { createAstariaApi } = require('../src/turnCoordinator');
 const { w3ReadEntity } = require('../src/loreScanner');
 const {
   buildVirtualGreenLightIndex,
   buildWorldMaterialsPrompt,
   projectW3Narrative,
-  queueNextTurnCue, prepareNextTurnCues, ackNextTurnCues,
+  queueNextTurnCue, prepareNextTurnCues, ackNextTurnCues, w3EntryRef,
 } = require('../src/virtualGreenLight');
 const { syncOccultWorldbooks } = require('../src/bridge');
 
@@ -248,6 +250,40 @@ test('empty host and empty prompt paths have zero side effects/tokens', () => {
   assert.equal(prompt.text, '');
   assert.equal(prompt.tokens, 0);
   assert.deepEqual(before, []);
+});
+
+test('weather entries without id/codexId still receive a stable cue reference', () => {
+  const weatherEntry = { domain: 'weather', name: '海天回流', disabled: false };
+  const ref = w3EntryRef(weatherEntry);
+  assert.deepEqual(ref, { domain: 'weather', entryId: '海天回流' });
+  const vars = {};
+  const catalog = { weather: { all: [weatherEntry] } };
+  const queued = queueNextTurnCue(vars, { domain: 'weather', entry: weatherEntry }, catalog);
+  assert.equal(queued.ok, true);
+  Object.assign(vars, queued.patch);
+  const prepared = prepareNextTurnCues(vars, catalog, { generation: 'weather-g1' });
+  assert.equal(prepared[0].entryId, '海天回流');
+  const consumed = ackNextTurnCues(vars, [prepared[0].deliveryId], 8);
+  assert.equal(consumed.astaria_next_turn_cues_v1[0].status, 'consumed');
+});
+
+test('global fixed mana tide radar is visible on November 15 full moon', () => {
+  const catalog = parseLoreEntries([{ uid: 1, comment: '[DLC][天气][魔力涨潮]', enabled: true,
+    content: '魔力天象-魔力涨潮:\n  景象: 青月满月带来全境魔力潮汐。' }]);
+  const entry = catalog.byName['魔力涨潮'];
+  const snapshot = {
+    time: { month: 11, day: 15, periodId: 'noon' },
+    celestial: { blueMoon: { manaTide: true }, arcticWhiteNight: false },
+    currentRegion: { id: 'augustium', base: { label: '晴朗' }, axes: { effectiveTemp: 50, effectiveMoist: 50, effectiveMagic: 50 }, candidates: [] },
+    globalPhenomena: [{ name: '魔力涨潮', entry }],
+    location: { regionId: 'augustium', explicitSubRegionId: 'augustium_capital' },
+  };
+  const radar = evaluateEntryRadar(entry, snapshot);
+  assert.equal(radar.probPct, 100);
+  assert.equal(radar.inCandidatePool, true);
+  assert.equal(radar.gates.find(gate => gate.label === '时令').ok, true);
+  assert.equal(radar.gates.find(gate => gate.label === '时段').ok, true);
+  assert.doesNotMatch(radar.tips.join('\n'), /需等待至 4\/5\/6 月|需等待至 4\/5\/6/);
 });
 
 test('next-turn cue queue prepares and consumes only the delivered receipt', () => {

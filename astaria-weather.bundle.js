@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '1.9.9-player-1d2011ae';
+  const ASTARIA_BUILD_TOKEN = '1.9.9-player-b4e55c6b';
 
 // ---- poolKernel.js ----
 // Domain-independent pool policy, weighted selection and floor history.
@@ -4276,7 +4276,7 @@ const weatherLegacyPresets = {
   "星环连闪": {"tier":"celestial","sky":{"weatherCondition":"clear","allowedBaseKinds":["clear"]},"time":{"months":[1,2,3,4,5,6,7,8,9],"periods":["night"]},"celestial":{"requireDarkSky":true,"forbidWhiteNight":true,"allOfGates":["ringVisible"]}},
   "金丝垂星": {"tier":"celestial","sky":{"weatherCondition":"clear","allowedBaseKinds":["clear"]},"time":{"periods":["dusk"],"allowedPeriods":["dusk"]},"celestial":{"forbidEternalNight":true}},
   "夜之眼": {"tier":"celestial","sky":{"weatherCondition":"clear","allowedBaseKinds":["clear"]},"time":{"periods":["night"]},"celestial":{"requireDarkSky":true,"forbidWhiteNight":true},"axes":{"temp":[0,44]}},
-  "魔力涨潮": {"tier":"mana","sky":{"weatherCondition":"clear"},"time":{"months":[4,5,6],"periods":["night"]},"pool":{"channel":"global_fixed"},"celestial":{"allOfGates":["blueMoon.manaTide"]},"effects":{"globalScope":"always","astroBannerNote":"满月·魔力涨潮"}},
+  "魔力涨潮": {"tier":"mana","sky":{"weatherCondition":"clear"},"time":{},"pool":{"channel":"global_fixed"},"celestial":{"allOfGates":["blueMoon.manaTide"]},"effects":{"globalScope":"always","astroBannerNote":"满月·魔力涨潮"}},
   "魔力落潮": {"tier":"mana","sky":{"weatherCondition":"any"},"time":{"months":[10,11,12],"periods":["night"]},"pool":{"channel":"global_fixed"},"celestial":{"allOfGates":["blueMoon.manaEbb"]},"effects":{"globalScope":"always","astroBannerNote":"新月·魔力落潮"}},
   "魔力失衡": {"tier":"mana","sky":{"weatherCondition":"any"},"axes":{"magic":[56,100]},"pool":{"conflictWithGlobalMana":true}},
   "暖雪": {"tier":"region","sky":{"weatherCondition":"snow_or_cold"}},
@@ -5191,6 +5191,7 @@ function parseLoreEntries(rawEntries, opts) {
     const rec = {
       ...(geoScope?{geoScope}:{}),
       ...(hasNatural?{diagnostics:authored.diagnostics}:{}),
+      entryId: w3Entity?.w3Id || name,
       name,
       title,
       categoryTag,
@@ -8024,6 +8025,8 @@ function evaluateEntryRadar(entry, snapshot, opts) {
   const syncPct = Math.round((tFit.score + wFit.score + mFit.score) / 3);
 
   const cands = (reg && Array.isArray(reg.candidates)) ? reg.candidates : [];
+  const globalPhenomenaVisible = Array.isArray(snap.globalPhenomena) && snap.globalPhenomena.some(g => g?.name === entry.name);
+  const globalFixedVisible = globalPhenomenaVisible || weatherFixedGlobalVisible(entry, cel);
   const sid=o.subRegionId ?? (snap.location?.regionId===reg?.id?snap.location.explicitSubRegionId:reg?.activeSubRegionId);
   const scopeAllows=effGeoMatchesScope(entry.geoScope,reg?.id,sid);
   const cand = scopeAllows ? cands.find(c => c.name === entry.name) || null : null;
@@ -8033,13 +8036,13 @@ function evaluateEntryRadar(entry, snapshot, opts) {
   const localTier = ['micro', 'grace', 'sovereign'].includes(entry.tier);
   const totalWeight = cands.filter(c => Boolean(c.isLocalOnly) === localTier && (!localTier || (c.tier === 'micro') === (entry.tier === 'micro')))
     .reduce((s, c) => s + (c.isBlacklisted ? BLACKLIST_WEIGHT : (c.isChased ? 4 : 1)), 0);
-  const probPct = cand ? cand.probPct : 0;
+  const probPct = globalFixedVisible ? 100 : (cand ? cand.probPct : 0);
 
   const regId = reg && reg.id;
-  const regionOk = scopeAllows && (!entry.regionIds || !entry.regionIds.length || (regId ? entry.regionIds.includes(regId) : false));
-  const monthOk = !entry.months || !entry.months.length || (dt.month ? entry.months.includes(dt.month) : false);
-  const periodOk = !entry.periods || !entry.periods.length || (dt.periodId ? (entry.periods.includes(dt.periodId) || (snap.eternalNight && entry.periods.includes('night'))) : false);
-  const skyOk = Boolean(cand) || !(regionOk && monthOk && periodOk && tFit.ok && wFit.ok && mFit.ok);
+  const regionOk = globalFixedVisible || (scopeAllows && (!entry.regionIds || !entry.regionIds.length || (regId ? entry.regionIds.includes(regId) : false)));
+  const monthOk = globalFixedVisible || !entry.months || !entry.months.length || (dt.month ? entry.months.includes(dt.month) : false);
+  const periodOk = globalFixedVisible || !entry.periods || !entry.periods.length || (dt.periodId ? (entry.periods.includes(dt.periodId) || (snap.eternalNight && entry.periods.includes('night'))) : false);
+  const skyOk = globalFixedVisible || Boolean(cand) || !(regionOk && monthOk && periodOk && tFit.ok && wFit.ok && mFit.ok);
 
   const P_MAP = { morning: '晨', noon: '午', dusk: '暮', night: '夜' };
   const periodLabel = (entry.periods && entry.periods.length)
@@ -8049,6 +8052,7 @@ function evaluateEntryRadar(entry, snapshot, opts) {
   const regionText = regionNames.length >= 13 ? '全大陆广域' : (regionNames.slice(0, 4).join('、') + (regionNames.length > 4 ? ' 等' : '') || '当前海域/荒野');
 
   const tips = [];
+  if (globalFixedVisible) tips.push('星穹周期：青月盈满，魔力涨潮正处于全大陆固定显现中。');
   if (!regionOk) tips.push(`地理门槛：当前位于「${(reg && reg.shortName) || '未知大区'}」，前往 ${regionText} 可进入该大区抽取池。`);
   if (!monthOk && entry.months && entry.months.length) tips.push(`时令门槛：需等待至 ${entry.months.join('/')} 月（当前 ${dt.month || '?'} 月）。`);
   if (!periodOk) tips.push(`时段门槛：仅在「${periodLabel}」显现，随剧情推进或等候对应时段即可。`);
@@ -8059,9 +8063,9 @@ function evaluateEntryRadar(entry, snapshot, opts) {
     tips.push('微观/特殊场景：当前处于室内或结界庇护区，走入对应户外场景才会参与局部判定。');
   }
   if (isBlocked) {
-    tips.push('当前已启用「降低权重」(权重 0.04)，在上方点击「已降权(4%)」即可还原 100% 正常权重。');
+    tips.push('当前已启用「降权」(权重 0.04)，在上方点击「常态」即可还原正常权重。');
   } else if (!isChased) {
-    tips.push('提升比重：在图鉴顶部点击「提高权重」，或正文主动提及，抽选权重立刻提升至 4 倍！');
+    tips.push('提升比重：在图鉴顶部点击「增权」，或正文主动提及，抽选权重立刻提升至 4 倍！');
   }
   if (!tips.length) {
     tips.push(`三维数值与天穹环境全契合！目前在 ${Math.max(1, cands.length)} 个并发候选中占权重 ${weight}（总权 ${totalWeight.toFixed(1).replace(/\.0$/, '')}），可随时静待显现。`);
@@ -8078,7 +8082,7 @@ function evaluateEntryRadar(entry, snapshot, opts) {
     poolCount: cands.length,
     isBlocked,
     isChased,
-    inCandidatePool: Boolean(cand),
+    inCandidatePool: globalFixedVisible || Boolean(cand),
     axes: {
       temp: { label: '寒暑', current: curT, min: spec.tMin, max: spec.tMax, targetText: fmtBand(spec.tMin, spec.tMax), ok: tFit.ok, score: tFit.score, delta: tFit.delta },
       moist: { label: '水汽', current: curW, min: spec.wMin, max: spec.wMax, targetText: fmtBand(spec.wMin, spec.wMax), ok: wFit.ok, score: wFit.score, delta: wFit.delta },
@@ -12186,7 +12190,7 @@ function w3EntryRef(entry, domain, subkind) {
   if (!entry || typeof entry !== 'object') return null;
   const d = domain ?? entry.domain;
   const k = subkind ?? entry.subkind ?? entry.subdomain ?? (d === 'creature' ? 'monster' : undefined);
-  const id = entry.entryId ?? (d === 'creature' && k === 'monster' ? entry.codexId : undefined) ?? entry.id ?? entry.codexId;
+  const id = entry.entryId ?? (d === 'creature' && k === 'monster' ? entry.codexId : undefined) ?? entry.id ?? entry.codexId ?? entry.w3Id ?? entry.name;
   if (!['weather', 'phenology', 'creature', 'material'].includes(d) || (d === 'creature' && !['monster', 'plant'].includes(k)) || typeof id !== 'string' || !id.trim()) return null;
   return { domain: d, ...(d === 'creature' ? { subkind: k } : {}), entryId: id };
 }
