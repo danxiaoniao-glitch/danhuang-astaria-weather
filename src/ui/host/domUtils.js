@@ -107,6 +107,8 @@ function createInitialUiState(defaultBracket) {
     },
     codexBrowseAll: false, codexFilterStatus: 'all', codexFilterTier: 'all', codexSearch: '',
     codexSelectedName: '', phenologySelectedId: '', phenologyBrowseAll: false, codexRadarExpanded: false, codexTheme: 'journal',
+    plantPeekEntryId: '', plantPeekImageId: '', plantPeekFields: new Set(), plantManualUnlocked: {}, plantManualLights: {}, plantRevokedManual: {},
+    materialPeekEntryId: '', materialPeekImageId: '', materialPeekFields: new Set(), materialManualUnlocked: {}, materialManualLights: {}, materialRevokedManual: {},
     codexBookPos: { xRatio: null, yRatio: 0.72, side: 'right', docked: false },
     codexStyleMenuOpen: false, codexTierMenuOpen: false, codexPrefMenuOpen: false,
     codexDevOpen: false, codexCovenantOpen: false, _covChecks: [false, false, false, false],
@@ -174,6 +176,8 @@ function loadUiPrefs(host, UI, helpers) {
     if (['serif', 'scroll', 'glass', 'clean'].includes(o.badgeTheme)) UI.badgeTheme = o.badgeTheme;
     if (['journal', 'parchment', 'archive', 'minimal'].includes(o.codexTheme)) UI.codexTheme = o.codexTheme;
     if (typeof o.phenologyBrowseAll === 'boolean') UI.phenologyBrowseAll = o.phenologyBrowseAll;
+    if (o.plantManualUnlocked && typeof o.plantManualUnlocked === 'object') UI.plantManualUnlocked = Object.assign({}, o.plantManualUnlocked);
+    if (o.materialManualUnlocked && typeof o.materialManualUnlocked === 'object') UI.materialManualUnlocked = Object.assign({}, o.materialManualUnlocked);
     if (o.codexBookPos && typeof o.codexBookPos === 'object') {
       const p = o.codexBookPos;
       UI.codexBookPos = {
@@ -223,7 +227,10 @@ function saveUiPrefs(host, UI) {
       toolbarOrientation: UI.toolbarOrientation,
       textFloatFontSize: UI.textFloatFontSize, realismMode: UI.realismMode, weatherBracket: UI.weatherBracket,
       memoWidthPct: UI.memoWidthPct, memoHeightPct: UI.memoHeightPct, covenantSigned: UI.covenantSigned,
-      phenologyBrowseAll: UI.phenologyBrowseAll, codexBookPos: UI.codexBookPos,
+      phenologyBrowseAll: UI.phenologyBrowseAll,
+      plantManualUnlocked: UI.plantManualUnlocked || {},
+      materialManualUnlocked: UI.materialManualUnlocked || {},
+      codexBookPos: UI.codexBookPos,
       lassoWidth: UI.lassoWidth, lassoHeight: UI.lassoHeight, lassoPos: UI.lassoPos || null,
       landmarkDisplayMode: UI.landmarkDisplayMode || 'always', landmarkWidth: UI.landmarkWidth, landmarkHeight: UI.landmarkHeight, landmarkPos: UI.landmarkPos || null,
       windowScales: UI.windowScales, hudLayout: UI.hudPos

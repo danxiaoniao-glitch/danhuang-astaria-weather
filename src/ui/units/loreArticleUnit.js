@@ -1,6 +1,6 @@
 const { esc } = require('../host/domUtils');
 const { cleanIllustrationUrl, renderCodexIllustrationHtml } = require('../host/overlayManager');
-const { readLoreDossier } = require('../../loreScanner');
+const { readLoreDossier, normalizeMacroCategory } = require('../../loreScanner');
 const { stripXsmRuleSectionsForProse } = require('../../xsmYamlCompiler');
 
 const LORE_ILLUSTRATION_KEYS = /^(?:图鉴配图|配图|插图|图片)$/;
@@ -714,6 +714,327 @@ function formatLoreFragmentSections(rawContent, entryName, fallbackSummary, them
   return `<div class="aw-creature-dossier aw-codex-fragment-dossier" data-aw-creature-theme="${theme}">${sectionsHtml.join('')}</div>`;
 }
 
+function extractShortGradeLabel(entry, domainHint) {
+  if (!entry || typeof entry !== 'object') return '';
+  const rawGrade = String(
+    entry.grade
+    || (entry.fields && (entry.fields['品质与层级'] || entry.fields['生命层级'] || entry.fields['现象烈度'] || entry.fields['天象层级'] || entry.fields['气象层级']))
+    || entry.lifeLevel
+    || entry.severityLabel
+    || entry.tierLabel
+    || ''
+  ).trim();
+  if (!rawGrade) {
+    if (domainHint === 'plant' || entry.subkind === 'plant') return '植物生态';
+    if (domainHint === 'material' || entry.domain === 'material') return '物产素材';
+    return '';
+  }
+  return rawGrade
+    .replace(/（对应(第[^）]+)）/g, '（$1）')
+    .replace(/\(对应(第[^)]+)\)/g, '（$1）')
+    .replace(/第([一二三四五六七八九十0-9]+)层级/g, (_, n) => {
+      const map = { 一: '1', 二: '2', 三: '3', 四: '4', 五: '5', 六: '6', 七: '7', 八: '8', 九: '9', 十: '10' };
+      return `第${map[n] || n}层级`;
+    });
+}
+
+function formatCodexEntryIdentity(entry, domain, revealed = false) {
+  const e = entry && typeof entry === 'object' ? entry : {};
+  const subkind = String(e.subkind || e.subdomain || '').trim();
+  const dom = String(domain || e.domain || '').trim();
+  const isPlant = subkind === 'plant' || dom === 'plant';
+  const isMaterial = dom === 'material' || subkind === 'material';
+  const fallbackLabel = isPlant
+    ? '奇异植物'
+    : (isMaterial ? '超凡材料' : (dom === 'creature' ? '未知生物' : (dom === 'phenology' ? '世界现象' : '特殊天象')));
+  const rawCategory = String(
+    e.category
+    || e.classification
+    || (e.fields && (e.fields['植物分类'] || e.fields['材料分类'] || e.fields['生物分类'] || e.fields['现象分类'] || e.fields['天象分类']))
+    || ''
+  ).trim();
+  const entryName = String(e.name || e.displayName || e.title || '').trim();
+  const macroCategory = typeof normalizeMacroCategory === 'function'
+    ? normalizeMacroCategory(rawCategory, entryName, fallbackLabel)
+    : (rawCategory.replace(/[（(][^）)]*[）)]/g, '').split(/\s*[-－—~～·/／|｜]\s*/)[0].trim() || fallbackLabel);
+  const rawFull = String(
+    e.classification
+    || (e.fields && (e.fields['植物分类'] || e.fields['材料分类'] || e.fields['生物分类']))
+    || rawCategory
+    || macroCategory
+  ).trim() || macroCategory;
+  const shortGrade = extractShortGradeLabel(e, isPlant ? 'plant' : dom);
+  const isRev = Boolean(revealed);
+  return {
+    macroCategory,
+    fullClassification: rawFull,
+    shortGrade,
+    displayTitle: isRev ? (entryName || macroCategory) : `??? · 未知${macroCategory}`,
+    maskedTitle: `未知${macroCategory} · 临时偷看原图`,
+    tagCategoryLabel: isRev ? rawFull : macroCategory,
+    buildSubtitle(subOpts = {}) {
+      const prefix = subOpts.kindPrefix ? `${subOpts.kindPrefix} · ${macroCategory}` : macroCategory;
+      const tail = subOpts.tailLabel || shortGrade || subOpts.fallbackTail || '';
+      return tail ? `[${prefix}] · ${tail}` : `[${prefix}]`;
+    }
+  };
+}
+
+function stripOccultClause(text, occultEnabled = true) {
+  const raw = String(text || '').trim();
+  if (!raw || occultEnabled !== false) return raw;
+  return raw
+    .replace(/[（(][^）)]*(?:星曜|命途|占星|黄道|神秘学|相位|曜)[^）)]*[）)]/g, '')
+    .replace(/(?:^|[，,；;。])\s*[^，,；;。]*(?:星曜|命途|占星|神秘学象征)[^，,；;。]*/g, '')
+    .replace(/^[，,；;。\s]+/, '')
+    .trim();
+}
+
+function extractResourceUsageChildren(entry) {
+  const rec = entry && entry.fieldRecords && entry.fieldRecords['特性与用途'];
+  if (rec && Array.isArray(rec.children) && rec.children.length > 0) {
+    return rec.children
+      .map(c => ({
+        name: String(c.key || '').trim(),
+        text: String(c.text || c.value || '').trim()
+      }))
+      .filter(c => c.name || c.text);
+  }
+  const rawUsage = String((entry && entry.fields && entry.fields['特性与用途']) || (entry && entry.usage) || '').trim();
+  if (!rawUsage) return [];
+  const lines = rawUsage.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  const parsed = [];
+  for (const line of lines) {
+    const m = line.match(/^([^\s:：][^:：]{0,28})\s*[:：]\s*(.+)$/);
+    if (m) {
+      parsed.push({ name: m[1].trim(), text: m[2].trim() });
+    } else if (parsed.length > 0) {
+      parsed[parsed.length - 1].text += `\n${line}`;
+    } else {
+      parsed.push({ name: '', text: line });
+    }
+  }
+  return parsed;
+}
+
+function formatResourceFragmentSections(entry, themeId, fragOpts) {
+  const e = entry && typeof entry === 'object' ? entry : {};
+  const o = fragOpts || {};
+  const theme = ['journal', 'parchment', 'archive', 'minimal'].includes(themeId) ? themeId : 'journal';
+  const mode = o.mode === 'story' ? 'story' : 'peek';
+  const canReveal = Boolean(o.canReveal !== false);
+  const manual = o.manual || {};
+  const encounter = Boolean(o.encounter);
+  const peekSet = o.peek instanceof Set ? o.peek : new Set(Array.isArray(o.peek) ? o.peek : []);
+  const browseAll = Boolean(o.browseAll);
+  const occultEnabled = o.occultEnabled !== false;
+  const renderLinkChip = typeof o.renderLinkChip === 'function' ? o.renderLinkChip : null;
+  const fields = (e.fields && typeof e.fields === 'object') ? e.fields : {};
+
+  const sectionDefs = [];
+  const storyText = String(e.travelerNote || fields['背后的故事'] || fields['旅人手记'] || '').trim();
+  if (storyText) {
+    sectionDefs.push({
+      heading: '背后的故事',
+      style: 'aw-lore-quote',
+      icon: '✦',
+      items: [{ key: 'story', label: '背后的故事', name: '', text: storyText }]
+    });
+  }
+
+  const defText = String(fields['核心定义'] || e.summary || '').trim();
+  if (defText) {
+    sectionDefs.push({
+      heading: '核心定义',
+      style: 'aw-lore-sec',
+      icon: '◈',
+      items: [{ key: 'definition', label: '核心定义', name: '', text: defText }]
+    });
+  }
+
+  const appText = String(fields['外观特征'] || fields['外形'] || e.appearance || '').trim();
+  if (appText) {
+    sectionDefs.push({
+      heading: '外观特征',
+      style: 'aw-lore-sec',
+      icon: '◈',
+      items: [{ key: 'appearance', label: '外观特征', name: '', text: appText }]
+    });
+  }
+
+  const rawOccult = String(fields['性质与神秘学定性'] || '').trim();
+  const occultText = stripOccultClause(rawOccult, occultEnabled);
+  if (occultText) {
+    sectionDefs.push({
+      heading: '性质与神秘学定性',
+      style: 'aw-lore-sec',
+      icon: '◈',
+      items: [{ key: 'occult', label: '性质与神秘学定性', name: '', text: occultText }]
+    });
+  }
+
+  const harvestLabel = fields['获取与生长环境'] ? '获取与生长环境' : (fields['获取与保存方式'] ? '获取与保存方式' : '');
+  const harvestText = harvestLabel ? String(fields[harvestLabel] || '').trim() : '';
+  if (harvestText) {
+    sectionDefs.push({
+      heading: harvestLabel,
+      style: 'aw-lore-sec',
+      icon: '◈',
+      items: [{ key: 'harvest', label: harvestLabel, name: '', text: harvestText }]
+    });
+  }
+
+  const usageChildren = extractResourceUsageChildren(e);
+  if (usageChildren.length > 0) {
+    sectionDefs.push({
+      heading: '特性与用途',
+      style: 'aw-lore-sec aw-creature-abilities',
+      icon: '✧',
+      items: usageChildren.map((u, idx) => ({
+        key: `use_${idx}`,
+        label: `特性与用途 ${idx + 1}`,
+        name: u.name,
+        text: u.text
+      }))
+    });
+  }
+
+  const crossRows = [];
+  for (const [k, linkDomain, linkSubkind] of [
+    ['来源生物', 'creature', 'monster'],
+    ['来源植物', 'creature', 'plant'],
+    ['伴生材料', 'material', ''],
+    ['影响', 'material', '']
+  ]) {
+    const val = String(fields[k] || (k === '来源生物' ? (e.sourceCreature || '') : '') || (k === '影响' ? (e.impactText || '') : '')).trim();
+    if (!val || val === '无') continue;
+    crossRows.push({ fieldKey: k, val, linkDomain, linkSubkind });
+  }
+  if (crossRows.length > 0) {
+    const crossText = crossRows.map(r => `${r.fieldKey}：${r.val}`).join(' ｜ ');
+    const crossHtml = crossRows.map(r => {
+      const rendered = renderLinkChip
+        ? renderLinkChip(r.fieldKey, r.val, r.linkDomain, r.linkSubkind)
+        : (r.fieldKey === '影响' || r.fieldKey === '来源生物' || r.fieldKey === '来源植物' || r.fieldKey === '伴生材料'
+          ? renderLoreCrossLinks(r.val)
+          : esc(r.val));
+      return `<div><span class="aw-lore-chip">${esc(r.fieldKey)}</span><span>${rendered}</span></div>`;
+    }).join('');
+    sectionDefs.push({
+      heading: '生态关联与来源',
+      style: 'aw-lore-sec',
+      icon: '◈',
+      items: [{ key: 'links', label: '生态关联与来源', name: '', text: crossText, html: `<div class="aw-lore-meta" style="margin-top:0">${crossHtml}</div>` }]
+    });
+  }
+
+  const sectionsHtml = [];
+  if (theme === 'parchment') {
+    sectionsHtml.push('<div class="aw-lore-scroll-div" aria-hidden="true">══ ✦ ══</div>');
+  }
+
+  for (const sec of sectionDefs) {
+    const itemHtmlList = [];
+    for (const item of sec.items) {
+      const key = String(item.key);
+      const isEnc = encounter;
+      const isMan = !isEnc && Boolean(manual[key]);
+      const isPk = !isEnc && !isMan && (peekSet.has(key) || peekSet.has('__all__'));
+      const isBr = !isEnc && !isMan && !isPk && browseAll;
+      const state = isEnc ? 'encounter' : (isMan ? 'manual' : ((isPk || isBr) ? 'peek' : 'hidden'));
+      const attrs = `data-aw-codex-fragment="${esc(key)}" data-aw-creature-fragment="${esc(key)}" data-aw-creature-fragment-state="${state}"`;
+      const clickable = canReveal && !isEnc && !isBr;
+
+      if (state === 'hidden') {
+        const len = Array.from(`${item.name || ''}${item.text || ''}`.replace(/\s/g, '')).length;
+        const width = Math.max(6, Math.min(28, 4 + Math.ceil(len / 4) * 2));
+        const lines = Math.max(1, Math.min(4, Math.ceil(len / 45)));
+        const mask = `<span class="aw-creature-mask" aria-hidden="true" style="--aw-mask-width:${width}em;--aw-mask-lines:${lines}"></span>`;
+        const actionDesc = mode === 'story' ? '告诉故事正文' : '临时偷看';
+        itemHtmlList.push(clickable
+          ? `<button type="button" class="aw-creature-fragment" ${attrs} aria-pressed="false" aria-label="${esc(item.label)}：${actionDesc}" title="点击翻开（${actionDesc}）">${mask}</button>`
+          : `<div class="aw-creature-fragment" ${attrs}>${mask}</div>`);
+      } else {
+        const innerBody = item.html != null
+          ? item.html
+          : `<div class="aw-creature-child">${item.name ? `<strong class="aw-lore-chip aw-creature-child-name">${esc(item.name)}</strong>` : ''}<div class="aw-lore-txt">${esc(item.text)}</div></div>`;
+        const titleHint = isPk ? '仅临时偷看 · 点击盖回遮罩' : (isMan ? '已告诉故事正文 · 点击盖回遮罩' : '');
+        itemHtmlList.push(clickable
+          ? `<button type="button" class="aw-creature-fragment aw-creature-fragment--${state}" ${attrs} aria-pressed="true" aria-label="${esc(item.label)}：${isPk ? '盖回遮罩' : '收回手动点亮'}" title="${esc(titleHint)}">${innerBody}</button>`
+          : `<div class="aw-creature-fragment aw-creature-fragment--${state}" ${attrs}${titleHint ? ` title="${esc(titleHint)}"` : ''}>${innerBody}</div>`);
+      }
+    }
+    const iconHtml = sec.icon ? `<span aria-hidden="true">${sec.icon}</span> ` : '';
+    sectionsHtml.push(`<section class="${sec.style || 'aw-lore-sec'}" data-aw-codex-section="${esc(sec.heading)}" data-aw-creature-section="${esc(sec.heading)}">
+      <h3 class="aw-lore-lbl aw-creature-heading">${iconHtml}${esc(sec.heading)}</h3>
+      <div class="aw-creature-items">${itemHtmlList.join('')}</div>
+    </section>`);
+  }
+
+  if (!sectionsHtml.length) {
+    sectionsHtml.push('<div class="aw-lore-para">暂无可点亮的档案字段。</div>');
+  }
+  return `<div class="aw-creature-dossier aw-codex-fragment-dossier" data-aw-creature-theme="${theme}">${sectionsHtml.join('')}</div>`;
+}
+
+function renderCodexDetailCard(spec) {
+  const s = spec || {};
+  const rootTag = s.rootTag || 'div';
+  const rootClass = s.rootClass || 'aw-codex-detail-card';
+  const rootAttrs = s.rootAttrs ? ` ${String(s.rootAttrs).trim()}` : '';
+  const iconHtml = s.iconHtml || '';
+  const titleHtml = s.titleHtml || '';
+  const editBtnHtml = s.editBtnHtml || '';
+  const tagPillsHtml = s.tagPillsHtml || '';
+  const maskActionsHtml = s.maskActionsHtml || '';
+  const cueBtnHtml = s.cueBtnHtml || '';
+  const extraChipHtml = s.extraChipHtml || '';
+  const policyBarHtml = s.policyBarHtml || '';
+  const peekBannerHtml = s.peekBannerHtml || '';
+  const firstAtHtml = s.firstAtHtml || '';
+  const sourceNoticeHtml = s.sourceNoticeHtml || '';
+  const illustrationHtml = s.illustrationHtml || '';
+  const summaryHtml = s.summaryHtml || '';
+  const dossierHtml = s.dossierHtml || '';
+  const hookSpec = s.hookSpec || null;
+
+  let hookHtml = '';
+  if (hookSpec && hookSpec.mode !== 'hidden') {
+    const hookTitle = hookSpec.title || (hookSpec.mode === 'manual_recorded' ? '收录提示' : '探索提示');
+    const hookTextBody = hookSpec.textHtml != null ? hookSpec.textHtml : esc(hookSpec.text || '');
+    const hookExtra = hookSpec.extraHtml || '';
+    let manualActionsHtml = '';
+    if (hookSpec.manualBtnHtml != null) {
+      manualActionsHtml = hookSpec.manualBtnHtml
+        ? `<div class="aw-lore-hook-actions" style="display:flex;justify-content:flex-end;margin-top:8px">${hookSpec.manualBtnHtml}</div>`
+        : '';
+    } else if (hookSpec.manualBtnLabel) {
+      const btnAttrs = hookSpec.manualBtnAttrs ? ` ${String(hookSpec.manualBtnAttrs).trim()}` : '';
+      const disabledAttr = hookSpec.manualBtnDisabled ? ' disabled aria-disabled="true"' : '';
+      const titleAttr = hookSpec.manualBtnTitle ? ` title="${esc(hookSpec.manualBtnTitle)}"` : '';
+      const activeCls = hookSpec.manualBtnActive ? ' aw-chip--on' : '';
+      manualActionsHtml = `<div class="aw-lore-hook-actions" style="display:flex;justify-content:flex-end;margin-top:8px"><button type="button" class="aw-chip${activeCls}" data-aw-codex-manual-record="1"${btnAttrs}${disabledAttr}${titleAttr}>${esc(hookSpec.manualBtnLabel)}</button></div>`;
+    }
+    const hookAttrs = hookSpec.hookAttrs ? ` ${String(hookSpec.hookAttrs).trim()}` : '';
+    hookHtml = `<div class="aw-lore-hook" data-aw-detail-slot="hook"${hookAttrs}><div class="aw-lore-lbl">${esc(hookTitle)}</div><div class="aw-lore-txt">${hookTextBody}</div>${hookExtra}${manualActionsHtml}</div>`;
+  }
+
+  return `<${rootTag} class="${esc(rootClass)}" data-aw-codex-detail-card="1"${rootAttrs}>`
+    + `<div class="aw-card-head aw-codex-detail-head" data-aw-detail-slot="head">`
+    + `<div class="aw-codex-detail-title-wrap" style="display:flex;align-items:center;gap:6px;min-width:0;flex:1;flex-wrap:wrap">${iconHtml}${titleHtml}</div>`
+    + (editBtnHtml ? `<div class="aw-codex-detail-head-tools" style="display:inline-flex;align-items:center;gap:4px">${editBtnHtml}</div>` : '')
+    + `</div>`
+    + `<div class="aw-chip-row aw-codex-detail-chips" data-aw-detail-slot="chips">`
+    + `${tagPillsHtml}${maskActionsHtml}${cueBtnHtml}${extraChipHtml}${policyBarHtml}`
+    + `</div>`
+    + `${peekBannerHtml}${firstAtHtml}${sourceNoticeHtml}`
+    + `${illustrationHtml}`
+    + (summaryHtml ? `<div class="aw-codex-detail-summary" data-aw-detail-slot="summary">${summaryHtml}</div>` : '')
+    + `<div class="aw-codex-detail-body" data-aw-detail-slot="body">${dossierHtml}</div>`
+    + `${hookHtml}`
+    + `</${rootTag}>`;
+}
+
 module.exports = {
   formatCreatureSections,
   renderLoreCrossLinks,
@@ -721,6 +1042,10 @@ module.exports = {
   formatLoreJournalHtml,
   extractLoreFragmentList,
   formatLoreFragmentSections,
+  extractShortGradeLabel,
+  formatCodexEntryIdentity,
+  formatResourceFragmentSections,
+  renderCodexDetailCard,
   CUSTOM_DOMAIN_FIELD_SLOTS,
   CUSTOM_DOMAIN_LAYOUT_PRESETS,
   inferCustomFieldSlot,

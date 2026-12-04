@@ -6,7 +6,8 @@ const { bindCornerResizeGrip } = require('../host/gestureKit');
 const { renderNDimViewHtml } = require('../units/ndimViewUnit');
 const { renderWeatherIcon } = require('../../icons');
 const { computeRegionSubRegions, buildRegionSchedule, resolveDisplayMoistLabel } = require('../../engine');
-const { REGIONS, REGION_BY_ID, SUBREGION_BY_ID } = require('../../regions');
+const { REGIONS, REGION_BY_ID, SUBREGION_BY_ID, resolveLocation } = require('../../regions');
+const { effGeoRegionForSite } = require('../../effectiveGeo');
 const { awGeoMatchSubRegionMarkers } = require('./mapSubRegionHighlight');
 const { BUILT_IN_CHANGELOG_V155, createMapChangelogModal } = require('./mapChangelogModal');
 const { createMapModulesAndSettings } = require('./mapModulesAndSettings');
@@ -179,16 +180,26 @@ function createMapHudPanels(ctx) {
           moist: (isHere ? curBias.moist : 0) + (Number(subDelta.moist) || 0),
           magic: (isHere ? curBias.magic : 0) + (Number(subDelta.magic) || 0)
         };
+        const srLoc = typeof resolveLocation === 'function' ? resolveLocation(subMetaObj.name, meta.name) : null;
+        const eternalNight = Boolean(snap.eternalNight);
+        const siteCelestial = {
+          isArctic: Boolean(srLoc?.isArcticSpot),
+          eternalNight,
+          ...(srLoc?.whiteNightPossible != null ? { whiteNightPossible: srLoc.whiteNightPossible } : {}),
+          ...(srLoc?.ringHidden != null ? { ringHidden: srLoc.ringHidden } : {})
+        };
         const subSched = buildRegionSchedule({
           seedScope: `${snap.seed || 'astaria-default'}|${subMetaObj.id}`,
-          region: meta,
+          region: typeof effGeoRegionForSite === 'function' ? effGeoRegionForSite(meta, srLoc?.subRegion || subMetaObj) : meta,
           parsed: parsedTime,
-          eternalNight: Boolean(snap.eternalNight),
+          eternalNight,
           axisBias: subBias,
           regSync: null,
           curBase: dispBase,
           curCel: snap.celestial || {},
-          subWhiteNight: Boolean(meta.whiteNightRegion || meta.id === 'nosgard')
+          subWhiteNight: Boolean(srLoc && srLoc.whiteNightPossible != null ? srLoc.whiteNightPossible : (meta.whiteNightRegion || meta.id === 'nosgard')),
+          isolatedSky: Boolean(srLoc?.isolatedSky),
+          siteCelestial
         });
         viewTodayPeriods = subSched.todayPeriods;
         viewForecast = subSched.forecast;

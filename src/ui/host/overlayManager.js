@@ -646,7 +646,67 @@ function revokeCodexManualEntries(UI, opts, domain, targetIdOrName) {
   const revokedNames = new Set();
 
   if (UI) {
-    if (dom === 'phenology') {
+    if (dom === 'plant' || dom === 'creature:plant') {
+      if (!UI.plantRevokedManual) UI.plantRevokedManual = {};
+      UI.plantPeekEntryId = '';
+      UI.plantPeekImageId = '';
+      if (UI.plantPeekFields && typeof UI.plantPeekFields.clear === 'function') {
+        UI.plantPeekFields.clear();
+      }
+      if (target) {
+        const hadManual = Boolean(
+          (UI.plantManualUnlocked && UI.plantManualUnlocked[target])
+          || (UI.plantManualLights && UI.plantManualLights[target] && Object.keys(UI.plantManualLights[target]).length)
+        );
+        if (UI.plantManualUnlocked) delete UI.plantManualUnlocked[target];
+        if (UI.plantManualLights) delete UI.plantManualLights[target];
+        if (hadManual) {
+          UI.plantRevokedManual[target] = true;
+          revokedNames.add(target);
+        }
+      } else {
+        Object.keys(UI.plantManualUnlocked || {}).forEach(k => {
+          UI.plantRevokedManual[k] = true;
+          revokedNames.add(k);
+        });
+        Object.keys(UI.plantManualLights || {}).forEach(k => {
+          UI.plantRevokedManual[k] = true;
+          revokedNames.add(k);
+        });
+        UI.plantManualUnlocked = {};
+        UI.plantManualLights = {};
+      }
+    } else if (dom === 'material') {
+      if (!UI.materialRevokedManual) UI.materialRevokedManual = {};
+      UI.materialPeekEntryId = '';
+      UI.materialPeekImageId = '';
+      if (UI.materialPeekFields && typeof UI.materialPeekFields.clear === 'function') {
+        UI.materialPeekFields.clear();
+      }
+      if (target) {
+        const hadManual = Boolean(
+          (UI.materialManualUnlocked && UI.materialManualUnlocked[target])
+          || (UI.materialManualLights && UI.materialManualLights[target] && Object.keys(UI.materialManualLights[target]).length)
+        );
+        if (UI.materialManualUnlocked) delete UI.materialManualUnlocked[target];
+        if (UI.materialManualLights) delete UI.materialManualLights[target];
+        if (hadManual) {
+          UI.materialRevokedManual[target] = true;
+          revokedNames.add(target);
+        }
+      } else {
+        Object.keys(UI.materialManualUnlocked || {}).forEach(k => {
+          UI.materialRevokedManual[k] = true;
+          revokedNames.add(k);
+        });
+        Object.keys(UI.materialManualLights || {}).forEach(k => {
+          UI.materialRevokedManual[k] = true;
+          revokedNames.add(k);
+        });
+        UI.materialManualUnlocked = {};
+        UI.materialManualLights = {};
+      }
+    } else if (dom === 'phenology') {
       if (!UI.phenologyRevokedManual) UI.phenologyRevokedManual = {};
       UI.phenologyPeekEntryId = '';
       UI.phenologyPeekImageId = '';
@@ -815,11 +875,13 @@ function renderEntryMaskDualActionsHtml(spec) {
   const s = spec || {};
   const pureChassis = Boolean(s.pureChassis);
   const extraBtnsHtml = s.extraBtnsHtml || '';
+  const peekExtraAttr = s.peekExtraAttr ? ` ${String(s.peekExtraAttr).trim()}` : '';
+  const askExtraAttr = s.askExtraAttr ? ` ${String(s.askExtraAttr).trim()}` : '';
 
   const peekActive = Boolean(s.peekActive);
   return `<div class="aw-codex-mask-actions" data-aw-codex-mask-actions="1">
-    <button type="button" class="aw-chip${peekActive ? ' aw-chip--on' : ''}" ${peekActive ? 'data-aw-codex-rehide-entry="1"' : 'data-aw-codex-peek-entry="1"'} title="${peekActive ? '立即盖回本条目的探索遮罩' : '仅在当前窗口临时揭开本条目查看，不写入存档、不告诉故事正文；切走或关窗自动盖回'}">${peekActive ? '盖回遮罩' : '偷偷看'}</button>
-    <button type="button" class="aw-chip" data-aw-codex-ask-story="1"${pureChassis ? ' disabled aria-disabled="true"' : ''} title="把询问填入聊天输入框，并只在本轮递交防剧透线索">问正文</button>
+    <button type="button" class="aw-chip${peekActive ? ' aw-chip--on' : ''}" ${peekActive ? 'data-aw-codex-rehide-entry="1"' : 'data-aw-codex-peek-entry="1"'}${peekExtraAttr} title="${peekActive ? '立即盖回本条目的探索遮罩' : '仅在当前窗口临时揭开本条目查看，不写入存档、不告诉故事正文；切走或关窗自动盖回'}">${peekActive ? '盖回遮罩' : '偷偷看'}</button>
+    <button type="button" class="aw-chip" data-aw-codex-ask-story="1"${askExtraAttr}${pureChassis ? ' disabled aria-disabled="true"' : ''} title="把询问填入聊天输入框，并只在本轮递交防剧透线索">问正文</button>
     ${extraBtnsHtml}
   </div>`;
 }
@@ -848,6 +910,16 @@ function resetAllCodexEphemeralPeeks(UI, pageStatesMap) {
     UI.phenologyPeekImageId = '';
     if (UI.phenologyPeekFields && typeof UI.phenologyPeekFields.clear === 'function') {
       UI.phenologyPeekFields.clear();
+    }
+    UI.plantPeekEntryId = '';
+    UI.plantPeekImageId = '';
+    if (UI.plantPeekFields && typeof UI.plantPeekFields.clear === 'function') {
+      UI.plantPeekFields.clear();
+    }
+    UI.materialPeekEntryId = '';
+    UI.materialPeekImageId = '';
+    if (UI.materialPeekFields && typeof UI.materialPeekFields.clear === 'function') {
+      UI.materialPeekFields.clear();
     }
     if (UI.creatureCodex) {
       UI.creatureCodex.peekEntry = '';

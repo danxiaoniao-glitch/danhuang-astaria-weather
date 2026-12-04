@@ -23,7 +23,8 @@ const {
   formatLoreFragmentSections,
   extractLoreFragmentList,
   resolveCustomManifestLayout,
-  renderCustomDomainArticleHtml
+  renderCustomDomainArticleHtml,
+  renderCodexDetailCard
 } = require('../units/loreArticleUnit');
 const {
   updateWorkbenchShellHeader,
@@ -540,9 +541,12 @@ function createCodexPageRegistry(ctx) {
     const articleCueActive = articleEntryId && isCodexCueActive(liveCtx.opts || {}, articleCuePayload.domain,
       articleCuePayload.id, articleCuePayload.subkind);
     const pureChassis = readPureChassisGuard(liveCtx.opts || {});
-    const commonActionsHtml = articleEntryId ? `<button type="button" class="aw-chip ${articleCueActive ? 'aw-chip--on' : ''}" data-aw-codex-share-story="1"${pureChassis ? ' disabled aria-disabled="true"' : ''}>${articleCueActive ? '已排入下轮正文 · 点击撤回' : '告诉正文'}</button>
-      ${articleMasked ? `<button type="button" class="aw-chip${articlePeeked ? ' aw-chip--on' : ''}" ${articlePeeked ? 'data-aw-codex-rehide-entry="1"' : 'data-aw-codex-peek-entry="1"'}>${articlePeeked ? '盖回遮罩' : '偷偷看'}</button>
-      <button type="button" class="aw-chip" data-aw-codex-ask-story="1"${pureChassis ? ' disabled aria-disabled="true"' : ''}>问正文</button>` : ''}` : '';
+    const cueBtnHtml = articleEntryId
+      ? `<button type="button" class="aw-chip ${articleCueActive ? 'aw-chip--on' : ''}" data-aw-codex-share-story="1"${pureChassis ? ' disabled aria-disabled="true"' : ''}>${articleCueActive ? '已排入下轮正文 · 点击撤回' : '告诉正文'}</button>`
+      : '';
+    const maskActionsHtml = (articleEntryId && articleMasked)
+      ? `<div class="aw-codex-mask-actions" data-aw-codex-mask-actions="1"><button type="button" class="aw-chip${articlePeeked ? ' aw-chip--on' : ''}" ${articlePeeked ? 'data-aw-codex-rehide-entry="1"' : 'data-aw-codex-peek-entry="1"'}>${articlePeeked ? '盖回遮罩' : '偷偷看'}</button><button type="button" class="aw-chip" data-aw-codex-ask-story="1"${pureChassis ? ' disabled aria-disabled="true"' : ''}>问正文</button></div>`
+      : '';
 
     let readerHtml = '';
     const editEntryTarget = (articleSpec && typeof articleSpec === 'object' && articleSpec.entry) || null;
@@ -550,27 +554,17 @@ function createCodexPageRegistry(ctx) {
     const editBtnHtml = editEntryId
       ? renderEditEntryBtnHtml(liveCtx, { domain: page.id, entryId: editEntryId })
       : '';
-    const inlinePolicyInHead = Boolean(policySpec && policySpec.inlineInHead);
     const policyHtmlStr = policySpec ? renderSegmentedPolicyHtml(policySpec) : '';
-    if (articleSpec && typeof articleSpec === 'object' && articleSpec.title) {
-      const headRightHtml = `<div style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">${editBtnHtml}${inlinePolicyInHead ? policyHtmlStr : ''}${commonActionsHtml}</div>`;
-      readerHtml += `<div class="aw-card-head" style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap"><div class="aw-card-title">${esc(articleMasked && !articlePeeked ? `??? · ${articleSpec.title || page.title || '未知词条'}` : articleSpec.title)}${articleSpec.badge ? ` <span class="aw-tag-pill">${esc(articleSpec.badge)}</span>` : ''}</div>${headRightHtml}</div>`;
-    } else if (editBtnHtml || commonActionsHtml) {
-      readerHtml += `<div style="display:flex;justify-content:flex-end;margin-bottom:4px;gap:5px;flex-wrap:wrap">${editBtnHtml}${commonActionsHtml}</div>`;
-    }
-    if (policySpec && !inlinePolicyInHead) {
-      readerHtml += `<div class="aw-chip-row" style="margin:6px 0">${policyHtmlStr}</div>`;
-    }
-    if (ndimSpec) {
-      readerHtml += renderNDimViewHtml(Object.assign({ theme }, ndimSpec));
-    }
+    const ndimHtmlStr = ndimSpec ? renderNDimViewHtml(Object.assign({ theme }, ndimSpec)) : '';
+
+    let bodyDossierHtml = '';
     if (typeof articleSpec === 'string') {
-      readerHtml += articleSpec;
+      bodyDossierHtml = articleSpec;
     } else if (articleSpec && typeof articleSpec === 'object') {
       if (typeof articleSpec.html === 'string') {
-        readerHtml += articleSpec.html;
+        bodyDossierHtml = articleSpec.html;
       } else if (articleMasked && !articlePeeked) {
-        readerHtml += formatLoreFragmentSections(
+        bodyDossierHtml = formatLoreFragmentSections(
           articleSpec.content || '',
           articleSpec.name || articleSpec.title || '',
           articleSpec.summary || '',
@@ -578,7 +572,7 @@ function createCodexPageRegistry(ctx) {
           { domain: page.id, entry: articleEntry, mode: 'peek', canReveal: true, peek: pageState.peekFields, browseAll: false }
         );
       } else {
-        readerHtml += formatLoreSections(
+        bodyDossierHtml = formatLoreSections(
           articleSpec.content || '',
           articleSpec.name || articleSpec.title || '',
           articleSpec.summary || '',
@@ -586,7 +580,35 @@ function createCodexPageRegistry(ctx) {
         );
       }
     }
-    if (!readerHtml) {
+
+    if ((articleSpec && typeof articleSpec === 'object' && articleSpec.title) || bodyDossierHtml || ndimHtmlStr || policyHtmlStr || editBtnHtml || cueBtnHtml) {
+      const displayTitleText = articleSpec && typeof articleSpec === 'object' && articleSpec.title
+        ? (articleMasked && !articlePeeked ? `??? · ${articleSpec.title || page.title || '未知词条'}` : articleSpec.title)
+        : (page.title || '词条详情');
+      const tagPillsHtml = (articleSpec && typeof articleSpec === 'object' && articleSpec.badge)
+        ? `<span class="aw-tag-pill">${esc(articleSpec.badge)}</span>`
+        : '';
+      readerHtml = renderCodexDetailCard({
+        titleHtml: `<div class="aw-card-title">${esc(displayTitleText)}</div>`,
+        editBtnHtml,
+        tagPillsHtml,
+        maskActionsHtml,
+        cueBtnHtml,
+        policyBarHtml: policyHtmlStr,
+        summaryHtml: ndimHtmlStr,
+        dossierHtml: bodyDossierHtml,
+        hookSpec: articleMasked && !articlePeeked
+          ? {
+            mode: 'explore',
+            title: '探索提示',
+            text: '在故事进程中命中或发现本词条后自动揭晓。',
+            manualBtnLabel: '手动补录图鉴',
+            manualBtnDisabled: true,
+            manualBtnTitle: '当前自定义域暂不支持手动补录'
+          }
+          : { mode: 'hidden' }
+      });
+    } else {
       readerHtml = '<div class="aw-note-muted">点击左侧条目查看详情。</div>';
     }
 

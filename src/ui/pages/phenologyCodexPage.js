@@ -22,7 +22,8 @@ const { renderSegmentedPolicyHtml, bindSegmentedPolicyEvents, updateWorkbenchFil
 const {
   formatLoreSections,
   extractLoreFragmentList,
-  formatLoreFragmentSections
+  formatLoreFragmentSections,
+  renderCodexDetailCard
 } = require('../units/loreArticleUnit');
 const {
   updateWorkbenchShellHeader,
@@ -1351,28 +1352,33 @@ function createPhenologyCodexPage(ctx) {
           ]
         });
 
-        detailHtml = `<section class="aw-lore-sec aw-phenology-detail aw-phenology-detail--masked" data-aw-phenology-detail="1" data-aw-pheno-masked="1">
-          <div class="aw-card-head" style="margin-bottom:6px;display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
-            ${titleBarHtml}
-            <div style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">${shareBtnHtml}${maskActionsHtml}${editBtnHtml}${policyHtml}</div>
-          </div>
-          ${hasPartialPeek ? renderEntryPeekBannerHtml({ pureChassis }) : ''}
-          <div class="aw-chip-row">${pills.join('')}</div>
-          ${imgMaskedHtml}
-          <div class="aw-lore-meta" data-aw-pheno-mask-hint="1">
+        detailHtml = renderCodexDetailCard({
+          rootTag: 'section',
+          rootClass: 'aw-lore-sec aw-phenology-detail aw-phenology-detail--masked',
+          rootAttrs: 'data-aw-phenology-detail="1" data-aw-pheno-masked="1"',
+          titleHtml: titleBarHtml,
+          editBtnHtml,
+          tagPillsHtml: pills.join(''),
+          maskActionsHtml,
+          cueBtnHtml: shareBtnHtml,
+          policyBarHtml: policyHtml,
+          peekBannerHtml: hasPartialPeek ? renderEntryPeekBannerHtml({ pureChassis }) : '',
+          illustrationHtml: imgMaskedHtml,
+          summaryHtml: `<div class="aw-lore-meta" data-aw-pheno-mask-hint="1">
             <div><span class="aw-lore-chip">所属归卷</span><span>${esc(selectedVol || '未分卷')} · ${esc(valenceText || '未知性质')}</span></div>
             <div><span class="aw-lore-chip">出没地域</span><span>${esc(regionHint)}</span></div>
             <div><span class="aw-lore-chip">趋势方向</span><span>${esc(trendClue)}（时令：${esc(seasonHint)}）</span></div>
-          </div>
-          ${fragmentSectionsHtml}
-          <div class="aw-lore-hook">
-            <div class="aw-lore-lbl">探索提示</div>
-            <div class="aw-lore-txt">前往对应地域并在相应气候与生态趋势下历练，本条目将在故事命中后自动揭晓。顶部「告诉正文」只投递下一轮线索，可随时撤回；下方补录只改变本条目收录状态。</div>
-            ${clueBtnHtml}
-            <div style="display:flex;justify-content:flex-end;margin-top:8px"><button type="button" class="aw-chip" data-aw-pheno-manual-record="1">手动补录图鉴</button></div>
-          </div>
-          ${expandedClueHtml}
-        </section>`;
+          </div>`,
+          dossierHtml: fragmentSectionsHtml,
+          hookSpec: {
+            mode: 'explore',
+            title: '探索提示',
+            text: '前往对应地域并在相应气候与生态趋势下历练，本条目将在故事命中后自动揭晓。顶部「告诉正文」只投递下一轮线索，可随时撤回；下方补录只改变本条目收录状态。',
+            extraHtml: `${clueBtnHtml}${expandedClueHtml}`,
+            manualBtnLabel: '手动补录图鉴',
+            manualBtnAttrs: 'data-aw-pheno-manual-record="1"'
+          }
+        });
       } else {
         const rawText = selected.body || selected.content || '';
         const loreHtml = rawText
@@ -1401,19 +1407,31 @@ function createPhenologyCodexPage(ctx) {
           ? `<div class="aw-card-title" data-aw-pheno-title="manual"><button type="button" class="aw-creature-fragment aw-creature-fragment--manual aw-creature-title-btn" data-aw-pheno-title-mask="1" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="manual" aria-pressed="true" title="已手动点亮收录 · 点击撤回并盖回遮罩">${esc(selected.name)}</button></div>`
           : `<div class="aw-card-title">${esc(selected.name)}</div>`;
 
-        detailHtml = `<section class="aw-lore-sec aw-phenology-detail" data-aw-phenology-detail="1">
-          <div class="aw-card-head" style="margin-bottom:6px;display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
-            ${unmaskedTitleHtml}
-            <div style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">${shareBtnHtml}${maskActionsHtml}${editBtnHtml}${policyHtml}</div>
-          </div>
-          ${peekBannerHtml}
-          <div class="aw-chip-row">${pills.join('')}</div>
-          ${sourceNote}
-          ${imgRevealedHtml}
-          ${loreHtml}
-          <div class="aw-lore-meta"><div class="aw-lore-lbl">现象规则与触发门槛</div>${requirements || '<div class="aw-note-muted">无固定五槽门槛</div>'}</div>
-          ${isManualEntry && !isNaturalEnc ? '<div class="aw-lore-hook"><div class="aw-lore-txt">本条目为手动补录，未向故事正文投递任何内容。</div><div style="display:flex;justify-content:flex-end;margin-top:8px"><button type="button" class="aw-chip" data-aw-pheno-manual-record="1">撤回手动补录</button></div></div>' : ''}
-        </section>`;
+        detailHtml = renderCodexDetailCard({
+          rootTag: 'section',
+          rootClass: 'aw-lore-sec aw-phenology-detail',
+          rootAttrs: 'data-aw-phenology-detail="1"',
+          titleHtml: unmaskedTitleHtml,
+          editBtnHtml,
+          tagPillsHtml: pills.join(''),
+          maskActionsHtml,
+          cueBtnHtml: shareBtnHtml,
+          policyBarHtml: policyHtml,
+          peekBannerHtml,
+          sourceNoticeHtml: sourceNote,
+          illustrationHtml: imgRevealedHtml,
+          summaryHtml: `<div class="aw-lore-meta"><div class="aw-lore-lbl">现象规则与触发门槛</div>${requirements || '<div class="aw-note-muted">无固定五槽门槛</div>'}</div>`,
+          dossierHtml: loreHtml,
+          hookSpec: (isManualEntry && !isNaturalEnc)
+            ? {
+              mode: 'manual_recorded',
+              title: '收录提示',
+              text: '本条目为手动补录，未向故事正文投递任何内容。',
+              manualBtnLabel: '撤回手动补录',
+              manualBtnAttrs: 'data-aw-pheno-manual-record="1"'
+            }
+            : { mode: 'hidden' }
+        });
       }
     }
 

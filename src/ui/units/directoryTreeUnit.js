@@ -13,7 +13,8 @@ function dirTreeDefaultItemHtml(item, idx, config) {
   const subtitleHtml = item && item.subtitle ? ` <span class="aw-note-muted">${esc(item.subtitle)}</span>` : '';
   const badgeHtml = item && item.badgeHtml ? item.badgeHtml : '';
   const mutedAttr = muted ? ' data-aw-dir-muted="1"' : '';
-  return `<button type="button" class="${cls}" ${pickAttr}="${esc(pickVal)}" aria-pressed="${active ? 'true' : 'false'}"${mutedAttr}>${iconHtml}<span style="flex:1;min-width:0"><b>${esc(titleText)}</b>${subtitleHtml}</span>${badgeHtml}</button>`;
+  const extraAttrs = item && item.extraAttrs ? ` ${String(item.extraAttrs).trim()}` : '';
+  return `<button type="button" class="${cls}" ${pickAttr}="${esc(pickVal)}"${extraAttrs} aria-pressed="${active ? 'true' : 'false'}"${mutedAttr}>${iconHtml}<span style="flex:1;min-width:0"><b>${esc(titleText)}</b>${subtitleHtml}</span>${badgeHtml}</button>`;
 }
 
 function dirTreeFindClosest(node, stopRoot, predicate) {

@@ -6330,6 +6330,523 @@ runTest('W3 step-6b :: map five-slot HUD', 'renders all five pressure slots with
   assert.ok(css.includes('.aw-pheno-strip-banner') && css.includes('flex-wrap: wrap'));
 });
 
+runTest('W3 unification gate :: all 5 codex domains enforce identical 7-slot detail card topology', 'head -> chips -> body -> hook(:last-child) across weather, phenology, monster, plant, and material', () => {
+  const { ensureWorkbenchShell } = require('../src/ui/units/splitShellUnit');
+  const { createWeatherCodexPage } = require('../src/ui/pages/weatherCodexPage');
+  const { createPhenologyCodexPage } = require('../src/ui/pages/phenologyCodexPage');
+  const { createCreatureCodexPage, createMaterialCodexPage } = require('../src/ui/pages/creatureCodexPage');
+  const { w3ReadEntity } = require('../src/loreScanner');
+
+  const plantRaw = {
+    uid: 701,
+    comment: '[DLC][植物][祝圣麦穗]',
+    content: [
+      '背后的故事: 神殿秋收时最先献上的金色麦穗。',
+      '植物-祝圣麦穗:',
+      '  植物分类: 超凡农作物-祝圣谷物',
+      '  品质与层级: 优良（对应第二层级）',
+      '  出现大区: 奥古斯提姆帝国',
+      '  出现子区: 帝国腹地',
+      '  出现城市/区域: 无',
+      '  出现地貌: 平原与农田',
+      '  时令: 秋',
+      '  核心定义: 沐浴温和祝圣魔力的作物。',
+      '  外观特征: 麦芒泛着柔和金辉。',
+      '  性质与神秘学定性: 温和滋养（太阳星曜）。',
+      '  获取与生长环境: 秋季成熟期收割。',
+      '  特性与用途:',
+      '    甘醇烘焙与酿造: 可制成恢复体力的圣饼与麦酒。',
+      '    温和滋养: 长期食用舒缓疲惫。'
+    ].join('\n')
+  };
+  const materialRaw = {
+    uid: 801,
+    comment: '[DLC][材料][凝光魔晶]',
+    content: [
+      '背后的故事: 矿工在晶脉深处偶然撬出的澄澈矿石。',
+      '材料-凝光魔晶:',
+      '  材料分类: 超凡矿物-天然属性魔晶',
+      '  品质与层级: 精良（对应第三层级）',
+      '  出现大区: 诺斯加德',
+      '  出现子区: 凛冬海岸',
+      '  出现城市/区域: 无',
+      '  出现地貌: 山脉与矿洞',
+      '  核心定义: 富含高纯度以太的天然结晶体。',
+      '  外观特征: 琥珀金色半透明六棱魔晶。',
+      '  性质与神秘学定性: 稳定导魔。',
+      '  获取与保存方式: 矿脉镐采后密封保存。',
+      '  特性与用途:',
+      '    法杖镶嵌: 作为中阶施法媒介。',
+      '    炼金触媒: 调和元素药剂。'
+    ].join('\n')
+  };
+  const plantEntry = w3ReadEntity(plantRaw);
+  const materialEntry = w3ReadEntity(materialRaw);
+  const weatherEntry = {
+    id: 'weather:aurora',
+    w3Id: '极光帷幕',
+    name: '极光帷幕',
+    enabled: true,
+    tier: 'celestial',
+    regionIds: ['nosgard'],
+    months: [10, 11, 12],
+    summary: '极北夜空垂落的翠紫光幕。',
+    content: '旅人手记：冰原夜行者的引路灯。\n星穹天象-极光帷幕：\n  景象：夜空垂下流动的极光。\n  叙事钩子：观星者在此驻足。'
+  };
+  const phenoEntry = {
+    id: 'phenology:frost-bell',
+    name: '霜钟自鸣',
+    domain: 'phenology',
+    enabled: true,
+    valence: 'omen',
+    severityLabel: '中度',
+    summary: '寒潮将至时城钟无风自鸣。',
+    body: '旅人手记：听见第三声钟响便该封门。\n现象归卷：天时卷\n景象：冰凌挂满钟楼，寒音回荡。\n旅途钩子：守夜人点燃火盆。'
+  };
+  const monsterEntry = {
+    codexId: 'creature:frost-wolf',
+    id: 'creature:frost-wolf',
+    name: '霜脊冬狼',
+    subdomain: 'monster',
+    category: '自然',
+    classification: '自然魔物-冰原狼种',
+    lifeLevel: { min: 2, max: 3 },
+    lifeLevels: [2, 3],
+    rarityLabel: '常见',
+    geography: { regionIds: ['nosgard'] },
+    fragments: [
+      { key: 'definition', label: '核心定义', group: 'field', name: '', text: '游荡在冰原成群狩猎的魔狼。' },
+      { key: 'ability_0', label: '能力', group: 'ability', name: '霜息撕咬', text: '牙锋附带冻伤寒气。' }
+    ]
+  };
+
+  const doc = createMockDocument();
+  doc.defaultView = { localStorage: { getItem: () => null, setItem: () => {} } };
+  const modal = doc.createElement('div');
+  doc.body.appendChild(modal);
+
+  const UI = {
+    doc,
+    codexModal: modal,
+    codexTheme: 'journal',
+    codexSearch: '',
+    codexFilterTier: 'all',
+    codexFilterStatus: 'all',
+    codexBrowseAll: false,
+    phenologyBrowseAll: false,
+    weatherPeekFields: new Set(),
+    phenologyPeekFields: new Set(),
+    plantPeekFields: new Set(),
+    materialPeekFields: new Set(),
+    creatureCodex: {
+      subkind: 'monster', category: 'all', level: 'all', status: 'all', rarity: 'all',
+      search: '', selected: '', browseAll: false, radarOpen: false,
+      chatRevision: 1, peekEntry: '', peekFields: new Set()
+    },
+    snapshot: {
+      chatId: 'gate-chat',
+      globalPhenomena: [],
+      currentRegion: { id: 'nosgard', name: '诺斯加德', candidates: [{ name: '极光帷幕', prob: 18 }] },
+      location: { regionId: 'nosgard', sanctuary: false }
+    }
+  };
+  const api = {
+    domains: {
+      getCatalog: dom => {
+        if (dom === 'weather') return { enabled: [weatherEntry], all: [weatherEntry] };
+        if (dom === 'phenology') return { enabled: [phenoEntry], all: [phenoEntry] };
+        if (dom === 'creature') return { all: [monsterEntry, plantEntry], plants: [plantEntry] };
+        if (dom === 'material') return { all: [materialEntry], enabled: [materialEntry], plants: [plantEntry] };
+        return { all: [] };
+      },
+      getEvaluatedState: dom => {
+        if (dom === 'creature') {
+          return {
+            enabled: true,
+            entries: [monsterEntry],
+            plants: [plantEntry],
+            rows: [{
+              entry: monsterEntry, probability: 0.12, weight: 1, totalWeight: 1, poolGatePct: 34, passCount: 1,
+              axes: { safety: { current: 50, min: 0, max: 100, ok: true }, mana: { current: 50, min: 0, max: 100, ok: true }, intensity: { current: 50, min: 0, max: 100, ok: true } },
+              gates: [], environment: { regionName: '诺斯加德' }, tips: []
+            }],
+            unlocked: {},
+            fragmentLights: {},
+            poolSummary: { poolGateMode: 'wild', poolGatePct: 34, passCount: 1 }
+          };
+        }
+        if (dom === 'material') return { materials: [], plants: [], rows: [] };
+        if (dom === 'phenology') return { entries: [phenoEntry], rows: [], unlocked: {} };
+        return {};
+      }
+    },
+    codex: {
+      getDomainCodex: () => ({ unlocked: {}, seen: [], fragmentLights: {} }),
+      dispatchJournalAction: () => {}
+    },
+    pool: {
+      listDomainPolicies: () => ({ downIds: [], mutedIds: [] }),
+      getChasePins: () => ({ items: [] }),
+      getItemPolicy: () => ({ mode: 'normal', muted: false }),
+      setItemMode: () => {},
+      toggleItemMuted: () => {}
+    },
+    injection: { getNextTurnCues: () => [] },
+    store: { getPrefs: () => ({ pureChassis: false, occultSystemEnabled: true }) }
+  };
+
+  const ctx = { UI, opts: { api }, renderCodexModal: () => {} };
+  const shell = ensureWorkbenchShell(modal, ctx);
+
+  const weatherPage = createWeatherCodexPage(ctx);
+  const phenoPage = createPhenologyCodexPage(ctx);
+  const creaturePage = createCreatureCodexPage(ctx);
+  const materialPage = createMaterialCodexPage(ctx);
+
+  const cases = [
+    ['weather', () => weatherPage.render(ctx, shell, { search: '', selectedId: '极光帷幕' }, { domainChanged: true })],
+    ['phenology', () => phenoPage.render(ctx, shell, phenoPage.initialState(), { domainChanged: true })],
+    ['creature-monster', () => { UI.creatureCodex.subkind = 'monster'; UI.creatureCodex.selected = ''; creaturePage.render(ctx, shell, {}, { domainChanged: true }); }],
+    ['creature-plant', () => { UI.creatureCodex.subkind = 'plant'; UI.creatureCodex.selected = ''; creaturePage.render(ctx, shell, {}, { domainChanged: true }); }],
+    ['material', () => materialPage.render(ctx, shell, materialPage.initialState(), { domainChanged: true })]
+  ];
+
+  for (const [label, renderFn] of cases) {
+    renderFn();
+    const reader = shell.bodyDiv.querySelector('.aw-codex-reader');
+    assert.ok(reader, `[${label}] mounts .aw-codex-reader`);
+    const card = reader.querySelector('[data-aw-codex-detail-card="1"]');
+    assert.ok(card, `[${label}] renders unified [data-aw-codex-detail-card="1"]`);
+
+    const headEl = card.querySelector('[data-aw-detail-slot="head"]');
+    const chipsEl = card.querySelector('[data-aw-detail-slot="chips"]');
+    const bodyEl = card.querySelector('[data-aw-detail-slot="body"]');
+    const hookEl = card.querySelector('[data-aw-detail-slot="hook"]');
+    assert.ok(headEl && chipsEl && bodyEl && hookEl, `[${label}] contains head, chips, body, and hook slots`);
+
+    assert.strictEqual(headEl.querySelector('[data-aw-codex-peek-entry]'), null, `[${label}] head must not contain peek button`);
+    assert.strictEqual(headEl.querySelector('[data-aw-codex-ask-story]'), null, `[${label}] head must not contain ask-story button`);
+    assert.strictEqual(headEl.querySelector('.aw-weight-seg'), null, `[${label}] head must not contain weight segmented bar`);
+
+    assert.ok(chipsEl.querySelector('.aw-tag-pill'), `[${label}] chips slot contains tag pill`);
+    assert.ok(chipsEl.querySelector('[data-aw-codex-peek-entry="1"]'), `[${label}] chips slot contains 偷偷看 button`);
+    assert.ok(chipsEl.querySelector('[data-aw-codex-ask-story="1"]'), `[${label}] chips slot contains 问正文 button`);
+    assert.ok(chipsEl.querySelector('.aw-weight-seg'), `[${label}] chips slot contains segmented policy bar`);
+
+    const maskBtns = bodyEl.querySelectorAll('[data-aw-codex-fragment], [data-aw-creature-fragment]');
+    assert.ok(maskBtns.length >= 2, `[${label}] body slot renders at least 2 masked section buttons (got ${maskBtns.length})`);
+
+    const directChildren = Array.from(card.children);
+    const idxHead = directChildren.indexOf(headEl);
+    const idxChips = directChildren.indexOf(chipsEl);
+    const idxBody = directChildren.indexOf(bodyEl);
+    const idxHook = directChildren.indexOf(hookEl);
+    assert.ok(idxHead >= 0 && idxHead < idxChips && idxChips < idxBody && idxBody < idxHook, `[${label}] enforces strict slot order head(${idxHead}) < chips(${idxChips}) < body(${idxBody}) < hook(${idxHook})`);
+    const lastChild = card.lastElementChild || directChildren[directChildren.length - 1];
+    assert.ok(lastChild === hookEl, `[${label}] .aw-lore-hook is strictly :last-child of detail card`);
+    assert.ok(hookEl.querySelector('[data-aw-codex-manual-record="1"]'), `[${label}] hook bottom-right contains manual record button`);
+  }
+});
+
+runTest('W3 unification gate :: plant and material mask narrative sections under subheadings and support per-section & entry peek', 'preserves 背后的故事 and 特性与用途 subheadings while masking prose until peeked', () => {
+  const { ensureWorkbenchShell } = require('../src/ui/units/splitShellUnit');
+  const { createCreatureCodexPage, createMaterialCodexPage } = require('../src/ui/pages/creatureCodexPage');
+  const { w3ReadEntity } = require('../src/loreScanner');
+
+  const plantEntry = w3ReadEntity({
+    uid: 702,
+    comment: '[DLC][植物][祝圣麦穗]',
+    content: [
+      '背后的故事: 神殿秋收时最先献上的金色麦穗。',
+      '植物-祝圣麦穗:',
+      '  植物分类: 超凡农作物-祝圣谷物',
+      '  品质与层级: 优良（对应第二层级）',
+      '  出现大区: 奥古斯提姆帝国',
+      '  出现地貌: 平原与农田',
+      '  时令: 秋',
+      '  核心定义: 沐浴温和祝圣魔力的作物。',
+      '  外观特征: 麦芒泛着柔和金辉。',
+      '  特性与用途:',
+      '    甘醇烘焙与酿造: 可制成恢复体力的圣饼与麦酒。',
+      '    温和滋养: 长期食用舒缓疲惫。'
+    ].join('\n')
+  });
+  const materialEntry = w3ReadEntity({
+    uid: 802,
+    comment: '[DLC][材料][凝光魔晶]',
+    content: [
+      '背后的故事: 矿工在晶脉深处偶然撬出的澄澈矿石。',
+      '材料-凝光魔晶:',
+      '  材料分类: 超凡矿物-天然属性魔晶',
+      '  品质与层级: 精良（对应第三层级）',
+      '  出现大区: 诺斯加德',
+      '  出现地貌: 山脉与矿洞',
+      '  核心定义: 富含高纯度以太的天然结晶体。',
+      '  外观特征: 琥珀金色半透明六棱魔晶。',
+      '  特性与用途:',
+      '    法杖镶嵌: 作为中阶施法媒介。'
+    ].join('\n')
+  });
+
+  const doc = createMockDocument();
+  doc.defaultView = { localStorage: { getItem: () => null, setItem: () => {} } };
+  const modal = doc.createElement('div');
+  doc.body.appendChild(modal);
+
+  const UI = {
+    doc,
+    codexModal: modal,
+    codexTheme: 'journal',
+    plantPeekFields: new Set(),
+    materialPeekFields: new Set(),
+    creatureCodex: {
+      subkind: 'plant', category: 'all', level: 'all', status: 'all', rarity: 'all',
+      search: '', selected: '', browseAll: false, radarOpen: false,
+      chatRevision: 1, peekEntry: '', peekFields: new Set()
+    }
+  };
+  const api = {
+    domains: {
+      getCatalog: dom => dom === 'material'
+        ? { all: [materialEntry], enabled: [materialEntry], plants: [plantEntry] }
+        : { all: [plantEntry], plants: [plantEntry] },
+      getEvaluatedState: () => ({ entries: [], plants: [plantEntry], materials: [materialEntry], rows: [] })
+    },
+    codex: { getDomainCodex: () => ({ unlocked: {}, seen: [], fragmentLights: {} }) },
+    pool: { getItemPolicy: () => ({ mode: 'normal', muted: false }), setItemMode: () => {}, toggleItemMuted: () => {} },
+    injection: { getNextTurnCues: () => [] },
+    store: { getPrefs: () => ({ pureChassis: false, occultSystemEnabled: true }) }
+  };
+  let activePage = null;
+  let activeState = {};
+  const ctx = {
+    UI,
+    opts: { api },
+    renderCodexModal: () => { if (activePage) activePage.render(ctx, shell, activeState, { domainChanged: false }); }
+  };
+  const shell = ensureWorkbenchShell(modal, ctx);
+
+  // 1. Plant per-section & entry peek
+  const cPage = createCreatureCodexPage(ctx);
+  activePage = cPage;
+  activeState = {};
+  cPage.render(ctx, shell, activeState, { domainChanged: true });
+  let readerHtml = shell.bodyDiv.querySelector('.aw-codex-reader').innerHTML;
+  assert.ok(readerHtml.includes('背后的故事') && readerHtml.includes('核心定义') && readerHtml.includes('外观特征') && readerHtml.includes('特性与用途'), 'plant unrevealed card keeps all section subheadings');
+  assert.ok(!readerHtml.includes('神殿秋收时最先献上的金色麦穗') && !readerHtml.includes('甘醇烘焙与酿造') && !readerHtml.includes('圣饼与麦酒'), 'plant unrevealed card masks story and usage prose');
+
+  shell.bodyDiv.querySelector('[data-aw-codex-fragment="story"]').onclick({ stopPropagation() {} });
+  readerHtml = shell.bodyDiv.querySelector('.aw-codex-reader').innerHTML;
+  assert.ok(readerHtml.includes('神殿秋收时最先献上的金色麦穗'), 'clicking story fragment reveals 背后的故事');
+  assert.ok(!readerHtml.includes('甘醇烘焙与酿造'), 'other sections remain masked during single-section peek');
+
+  shell.bodyDiv.querySelector('[data-aw-codex-peek-entry="1"]').onclick({ stopPropagation() {} });
+  readerHtml = shell.bodyDiv.querySelector('.aw-codex-reader').innerHTML;
+  assert.ok(readerHtml.includes('甘醇烘焙与酿造') && readerHtml.includes('圣饼与麦酒') && readerHtml.includes('温和滋养'), 'entry-level 偷偷看 reveals all usage children');
+
+  shell.bodyDiv.querySelector('[data-aw-codex-rehide-entry="1"]').onclick({ stopPropagation() {} });
+  readerHtml = shell.bodyDiv.querySelector('.aw-codex-reader').innerHTML;
+  assert.ok(!readerHtml.includes('神殿秋收时最先献上的金色麦穗') && !readerHtml.includes('甘醇烘焙与酿造'), '盖回遮罩 restores full mask');
+
+  // 2. Material per-section & entry peek
+  const mPage = createMaterialCodexPage(ctx);
+  activePage = mPage;
+  activeState = mPage.initialState();
+  mPage.render(ctx, shell, activeState, { domainChanged: true });
+  readerHtml = shell.bodyDiv.querySelector('.aw-codex-reader').innerHTML;
+  assert.ok(readerHtml.includes('背后的故事') && readerHtml.includes('特性与用途'), 'material unrevealed card keeps subheadings');
+  assert.ok(!readerHtml.includes('琥珀金色半透明六棱魔晶') && !readerHtml.includes('法杖镶嵌'), 'material unrevealed card masks prose');
+
+  shell.bodyDiv.querySelector('[data-aw-codex-peek-entry="1"]').onclick({ stopPropagation() {} });
+  readerHtml = shell.bodyDiv.querySelector('.aw-codex-reader').innerHTML;
+  assert.ok(readerHtml.includes('琥珀金色半透明六棱魔晶') && readerHtml.includes('法杖镶嵌'), 'material 偷偷看 reveals full dossier');
+});
+
+runTest('W3 unification gate :: creature subtabs (全部 / 魔物 / 植物) maintain live counts, single-active highlight, and round-trip switching', 'eliminates renderPlantCodex lockup and stale signature cache', () => {
+  const { ensureWorkbenchShell } = require('../src/ui/units/splitShellUnit');
+  const { createCreatureCodexPage } = require('../src/ui/pages/creatureCodexPage');
+  const { w3ReadEntity } = require('../src/loreScanner');
+
+  const monsters = [
+    { codexId: 'm_wolf', name: '霜脊冬狼', subdomain: 'monster', category: '自然', classification: '自然魔物-冬狼', lifeLevel: { min: 2, max: 2 }, lifeLevels: [2], rarityLabel: '常见', geography: { regionIds: [] }, fragments: [] },
+    { codexId: 'm_drake', name: '晶冠亚龙', subdomain: 'monster', category: '亚龙', classification: '亚龙魔物-晶龙', lifeLevel: { min: 4, max: 4 }, lifeLevels: [4], rarityLabel: '奇珍', geography: { regionIds: [] }, fragments: [] }
+  ];
+  const plants = [
+    w3ReadEntity({ uid: 901, comment: '[DLC][植物][爱梅斯薰衣梦草]', content: '植物-爱梅斯薰衣梦草:\n  植物分类: 超凡魔法植物-梦境安神香草\n  品质与层级: 优良（对应第二层级）\n  出现大区: 艾琉德雷姆\n  核心定义: 安神香草。' }),
+    w3ReadEntity({ uid: 902, comment: '[DLC][植物][翠蕾白花]', content: '植物-翠蕾白花:\n  植物分类: 超凡魔法植物-雷激瞬生花\n  品质与层级: 精良（对应第三层级）\n  出现大区: 诺斯加德\n  核心定义: 雷雨花朵。' })
+  ];
+
+  const doc = createMockDocument();
+  doc.defaultView = { localStorage: { getItem: () => null, setItem: () => {} } };
+  const modal = doc.createElement('div');
+  doc.body.appendChild(modal);
+
+  const UI = {
+    doc,
+    codexModal: modal,
+    codexTheme: 'journal',
+    plantPeekFields: new Set(),
+    creatureCodex: {
+      subkind: 'all', category: 'all', level: 'all', status: 'all', rarity: 'all',
+      search: '', selected: '', browseAll: false, radarOpen: false,
+      chatRevision: 1, peekEntry: '', peekFields: new Set()
+    }
+  };
+  const api = {
+    domains: {
+      getCatalog: () => ({ all: [...monsters, ...plants], plants }),
+      getEvaluatedState: () => ({
+        enabled: true,
+        entries: monsters,
+        plants,
+        rows: monsters.map(m => ({
+          entry: m, probability: 0.1, weight: 1, totalWeight: 2, poolGatePct: 34, passCount: 2,
+          axes: { safety: { current: 50, min: 0, max: 100, ok: true }, mana: { current: 50, min: 0, max: 100, ok: true }, intensity: { current: 50, min: 0, max: 100, ok: true } },
+          gates: [], environment: { regionName: '诺斯加德' }, tips: []
+        })),
+        unlocked: { m_wolf: true, m_drake: true },
+        poolSummary: { poolGateMode: 'wild', poolGatePct: 34, passCount: 2 }
+      })
+    },
+    codex: { getDomainCodex: () => ({ unlocked: {}, seen: [], fragmentLights: {} }) },
+    pool: { getItemPolicy: () => ({ mode: 'normal', muted: false }) },
+    injection: { getNextTurnCues: () => [] },
+    store: { getPrefs: () => ({ pureChassis: false, occultSystemEnabled: true }) }
+  };
+
+  let page = null;
+  const ctx = {
+    UI,
+    opts: { api },
+    renderCodexModal: () => page.render(ctx, shell, {}, { domainChanged: false })
+  };
+  const shell = ensureWorkbenchShell(modal, ctx);
+  page = createCreatureCodexPage(ctx);
+  page.render(ctx, shell, {}, { domainChanged: true });
+
+  const getSubtabs = () => Array.from(shell.filtersDiv.querySelectorAll('[data-aw-creature-subtab]')).filter(b => !b.disabled && b.getAttribute('disabled') == null);
+  const getActiveSubtabs = () => getSubtabs().filter(b => (b.getAttribute('class') || '').includes('aw-chip--on'));
+  const getListItems = () => Array.from(shell.bodyDiv.querySelectorAll('[data-aw-creature-pick]'));
+
+  // Initial 'all' view: 4 items (2 monsters + 2 plants), only 'all' active
+  assert.deepStrictEqual(getSubtabs().map(b => b.textContent.trim()), ['全部 (4)', '魔物 (2)', '植物 (2)']);
+  assert.strictEqual(getActiveSubtabs().length, 1);
+  assert.strictEqual(getActiveSubtabs()[0].getAttribute('data-aw-creature-subtab'), 'all');
+  assert.strictEqual(getListItems().length, 4);
+
+  // Switch to 'plant' -> 2 items, only 'plant' active
+  shell.filtersDiv.querySelector('[data-aw-creature-subtab="plant"]').onclick({ stopPropagation() {} });
+  assert.strictEqual(UI.creatureCodex.subkind, 'plant');
+  assert.strictEqual(getActiveSubtabs().length, 1);
+  assert.strictEqual(getActiveSubtabs()[0].getAttribute('data-aw-creature-subtab'), 'plant');
+  assert.strictEqual(getListItems().length, 2);
+
+  // Switch from 'plant' back to 'monster' -> must NOT hit stale cache, immediately renders 2 monsters
+  shell.filtersDiv.querySelector('[data-aw-creature-subtab="monster"]').onclick({ stopPropagation() {} });
+  assert.strictEqual(UI.creatureCodex.subkind, 'monster');
+  assert.strictEqual(getActiveSubtabs().length, 1);
+  assert.strictEqual(getActiveSubtabs()[0].getAttribute('data-aw-creature-subtab'), 'monster');
+  assert.strictEqual(getListItems().length, 2);
+  assert.ok(shell.bodyDiv.innerHTML.includes('霜脊冬狼') && shell.bodyDiv.innerHTML.includes('晶冠亚龙'));
+
+  // Switch back to 'plant', then click 'all' -> must NOT lock back to 'plant', renders all 4 items
+  shell.filtersDiv.querySelector('[data-aw-creature-subtab="plant"]').onclick({ stopPropagation() {} });
+  assert.strictEqual(getListItems().length, 2);
+  shell.filtersDiv.querySelector('[data-aw-creature-subtab="all"]').onclick({ stopPropagation() {} });
+  assert.strictEqual(UI.creatureCodex.subkind, 'all');
+  assert.strictEqual(getActiveSubtabs().length, 1);
+  assert.strictEqual(getActiveSubtabs()[0].getAttribute('data-aw-creature-subtab'), 'all');
+  assert.strictEqual(getListItems().length, 4);
+});
+
+runTest('W3 unification gate :: unrevealed category dropdown, directory rows, and detail tags strip hyphenated subtype spoilers', 'collapses hyphenated categories to pure macro-categories and reveals full classification only after unlock/peek', () => {
+  const { ensureWorkbenchShell } = require('../src/ui/units/splitShellUnit');
+  const { createCreatureCodexPage, createMaterialCodexPage } = require('../src/ui/pages/creatureCodexPage');
+  const { w3ReadEntity } = require('../src/loreScanner');
+
+  const p1 = w3ReadEntity({
+    uid: 911,
+    comment: '[DLC][植物][爱梅斯薰衣梦草]',
+    content: '植物-爱梅斯薰衣梦草:\n  植物分类: 超凡魔法植物-梦境安神香草\n  品质与层级: 优良（对应第二层级）\n  出现大区: 艾琉德雷姆\n  核心定义: 让人安眠的紫色香草。'
+  });
+  const p2 = w3ReadEntity({
+    uid: 912,
+    comment: '[DLC][植物][翠蕾白花]',
+    content: '植物-翠蕾白花:\n  植物分类: 超凡魔法植物-雷激瞬生花\n  品质与层级: 精良（对应第三层级）\n  出现大区: 诺斯加德\n  核心定义: 雷暴中绽放的白花。'
+  });
+  const m1 = w3ReadEntity({
+    uid: 913,
+    comment: '[DLC][材料][六角霜花]',
+    content: '材料-六角霜花:\n  材料分类: 超凡元素材料-凝实霜晶（元素与矿物交融科）\n  品质与层级: 精良（对应第三层级）\n  出现大区: 诺斯加德\n  核心定义: 永不融化的六角冰晶。'
+  });
+
+  assert.strictEqual(p1.category, '超凡魔法植物');
+  assert.strictEqual(p2.category, '超凡魔法植物');
+  assert.strictEqual(m1.category, '超凡元素材料');
+
+  const doc = createMockDocument();
+  doc.defaultView = { localStorage: { getItem: () => null, setItem: () => {} } };
+  const modal = doc.createElement('div');
+  doc.body.appendChild(modal);
+
+  const UI = {
+    doc,
+    codexModal: modal,
+    codexTheme: 'journal',
+    plantPeekFields: new Set(),
+    materialPeekFields: new Set(),
+    creatureCodex: {
+      subkind: 'plant', category: 'all', level: 'all', status: 'all', rarity: 'all',
+      search: '', selected: '', browseAll: false, radarOpen: false,
+      chatRevision: 1, peekEntry: '', peekFields: new Set()
+    }
+  };
+  const api = {
+    domains: {
+      getCatalog: dom => dom === 'material'
+        ? { all: [m1], enabled: [m1], plants: [p1, p2] }
+        : { all: [p1, p2], plants: [p1, p2] },
+      getEvaluatedState: () => ({ entries: [], plants: [p1, p2], materials: [m1], rows: [] })
+    },
+    codex: { getDomainCodex: () => ({ unlocked: {}, seen: [], fragmentLights: {} }) },
+    pool: { getItemPolicy: () => ({ mode: 'normal', muted: false }) },
+    injection: { getNextTurnCues: () => [] },
+    store: { getPrefs: () => ({ pureChassis: false, occultSystemEnabled: true }) }
+  };
+  const ctx = { UI, opts: { api }, renderCodexModal: () => {} };
+  const shell = ensureWorkbenchShell(modal, ctx);
+
+  // Check plant codex unrevealed state
+  const cPage = createCreatureCodexPage(ctx);
+  cPage.render(ctx, shell, {}, { domainChanged: true });
+  const plantFilterHtml = shell.filtersDiv.innerHTML;
+  const plantBodyHtml = shell.bodyDiv.innerHTML;
+  const magicPlantOptionCount = (plantFilterHtml.match(/<option value="超凡魔法植物"/g) || []).length;
+  assert.strictEqual(magicPlantOptionCount, 1, 'two magic plants collapse into a single 超凡魔法植物 <option>');
+  for (const spoiler of ['梦境安神香草', '雷激瞬生花', '爱梅斯薰衣梦草', '翠蕾白花']) {
+    assert.ok(!plantFilterHtml.includes(spoiler), `plant filter bar must not leak "${spoiler}"`);
+    assert.ok(!plantBodyHtml.includes(spoiler), `plant directory and detail must not leak "${spoiler}"`);
+  }
+  assert.ok(plantBodyHtml.includes('??? · 未知超凡魔法植物') && plantBodyHtml.includes('[超凡魔法植物] · 优良（第2层级）'));
+
+  // Check material codex unrevealed state
+  const mPage = createMaterialCodexPage(ctx);
+  const mState = mPage.initialState();
+  mPage.render(ctx, shell, mState, { domainChanged: true });
+  const matFilterHtml = shell.filtersDiv.innerHTML;
+  const matBodyHtml = shell.bodyDiv.innerHTML;
+  for (const spoiler of ['凝实霜晶', '元素与矿物交融科', '六角霜花']) {
+    assert.ok(!matFilterHtml.includes(spoiler), `material filter bar must not leak "${spoiler}"`);
+    assert.ok(!matBodyHtml.includes(spoiler), `material directory and detail must not leak "${spoiler}"`);
+  }
+  assert.ok(matBodyHtml.includes('??? · 未知超凡元素材料') && matBodyHtml.includes('[超凡元素材料] · 精良（第3层级）'));
+
+  // Reveal via browseAll -> full classification appears
+  mState.browseAll = true;
+  mPage.render(ctx, shell, mState, { domainChanged: false });
+  assert.ok(shell.bodyDiv.innerHTML.includes('超凡元素材料-凝实霜晶（元素与矿物交融科）'), 'revealed state displays full classification');
+});
+
 // ---------------------------------------------------------------------------
 // Summary
 // ---------------------------------------------------------------------------

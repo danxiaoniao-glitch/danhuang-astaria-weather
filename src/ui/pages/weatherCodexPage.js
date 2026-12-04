@@ -27,7 +27,8 @@ const {
 const {
   formatLoreSections,
   extractLoreFragmentList,
-  formatLoreFragmentSections
+  formatLoreFragmentSections,
+  renderCodexDetailCard
 } = require('../units/loreArticleUnit');
 const {
   updateWorkbenchShellHeader,
@@ -704,7 +705,7 @@ function createWeatherCodexPage(ctx) {
       }
 
       const maskActionsHtml = !isUnl ? renderEntryMaskDualActionsHtml({ pureChassis, peekActive: isFullPeeked || hasPartialPeek }) : '';
-      const chipRowHtml = `<div class="aw-chip-row"><span class="aw-tag-pill">${esc(TIER_NAMES[selected.tier] || selected.tier)}</span><span class="aw-tag-pill">${isUnl ? '已收录' : '未收录'}</span>${maskActionsHtml}${shareBtnHtml}${editBtnHtml}${weightGroupHtml}</div>`;
+      const tagPillsHtml = `<span class="aw-tag-pill">${esc(TIER_NAMES[selected.tier] || selected.tier)}</span><span class="aw-tag-pill">${isUnl ? '已收录' : '未收录'}</span>`;
 
       const imgHtml = selected.imageUrl
         ? renderCodexIllustrationHtml({
@@ -720,41 +721,62 @@ function createWeatherCodexPage(ctx) {
         : '';
 
       if (isNaturalEnc || UI.codexBrowseAll || isFullPeeked || (isUnl && !hasManualFields)) {
-        readerHtml += titleHtml;
-        readerHtml += chipRowHtml;
-        if (isFullPeeked) {
-          readerHtml += renderEntryPeekBannerHtml({ pureChassis });
-        } else if (isUnl) {
-          readerHtml += `<div class="aw-note-muted" style="margin-top:4px">首次收录：${escStamp(unl.firstAt || '本存档')} · ${esc(unl.region || '阿斯塔利亚')}</div>`;
-        }
-        readerHtml += imgHtml;
-        readerHtml += radarHtml;
-        readerHtml += `<div class="aw-note-muted" style="margin-top:6px">收录范围：${esc(regionHint)} ｜ 时令窗口：${esc(monthHint)}</div>`;
-        readerHtml += formatLoreSections(selected.content, selected.name, selected.summary, UI.codexTheme, selected);
-        if (isManualEntry && !unl.syncedFromMemo) readerHtml += '<div class="aw-lore-hook"><div class="aw-lore-lbl">收录提示</div><div class="aw-lore-txt">本条目为手动补录，未向故事正文投递任何内容。</div><div style="display:flex;justify-content:flex-end;margin-top:8px"><button type="button" class="aw-chip" data-aw-weather-manual-record="1">撤回手动补录</button></div></div>';
+        readerHtml += renderCodexDetailCard({
+          titleHtml,
+          editBtnHtml,
+          tagPillsHtml,
+          maskActionsHtml,
+          cueBtnHtml: shareBtnHtml,
+          policyBarHtml: weightGroupHtml,
+          peekBannerHtml: isFullPeeked ? renderEntryPeekBannerHtml({ pureChassis }) : '',
+          firstAtHtml: (!isFullPeeked && isUnl)
+            ? `<div class="aw-note-muted" style="margin-top:4px">首次收录：${escStamp(unl.firstAt || '本存档')} · ${esc(unl.region || '阿斯塔利亚')}</div>`
+            : '',
+          illustrationHtml: imgHtml,
+          summaryHtml: `${radarHtml}<div class="aw-note-muted" style="margin-top:6px">收录范围：${esc(regionHint)} ｜ 时令窗口：${esc(monthHint)}</div>`,
+          dossierHtml: formatLoreSections(selected.content, selected.name, selected.summary, UI.codexTheme, selected),
+          hookSpec: (isManualEntry && !unl.syncedFromMemo)
+            ? {
+              mode: 'manual_recorded',
+              title: '收录提示',
+              text: '本条目为手动补录，未向故事正文投递任何内容。',
+              manualBtnLabel: '撤回手动补录',
+              manualBtnAttrs: 'data-aw-weather-manual-record="1"'
+            }
+            : { mode: 'hidden' }
+        });
       } else {
-        readerHtml += titleHtml;
-        readerHtml += chipRowHtml;
-        if (hasPartialPeek) {
-          readerHtml += renderEntryPeekBannerHtml({ pureChassis });
-        }
-        readerHtml += imgHtml;
-        readerHtml += radarHtml;
-        readerHtml += `<div class="aw-lore-meta">
+        readerHtml += renderCodexDetailCard({
+          titleHtml,
+          editBtnHtml,
+          tagPillsHtml,
+          maskActionsHtml,
+          cueBtnHtml: shareBtnHtml,
+          policyBarHtml: weightGroupHtml,
+          peekBannerHtml: hasPartialPeek ? renderEntryPeekBannerHtml({ pureChassis }) : '',
+          illustrationHtml: imgHtml,
+          summaryHtml: `${radarHtml}<div class="aw-lore-meta">
           <div><span class="aw-lore-chip">出没大区</span><span>${esc(regionHint)}</span></div>
           <div><span class="aw-lore-chip">时令窗口</span><span>${esc(monthHint)}</span></div>
-        </div>`;
-        readerHtml += formatLoreFragmentSections(selected.content, selected.name, selected.summary, UI.codexTheme, {
-          domain: 'weather',
-          entry: selected,
-          mode: fragmentMode,
-          canReveal: !pureChassis || fragmentMode === 'peek',
-          manual: manualMap,
-          encounter: false,
-          peek: UI.weatherPeekFields,
-          browseAll: false
+        </div>`,
+          dossierHtml: formatLoreFragmentSections(selected.content, selected.name, selected.summary, UI.codexTheme, {
+            domain: 'weather',
+            entry: selected,
+            mode: fragmentMode,
+            canReveal: !pureChassis || fragmentMode === 'peek',
+            manual: manualMap,
+            encounter: false,
+            peek: UI.weatherPeekFields,
+            browseAll: false
+          }),
+          hookSpec: {
+            mode: 'explore',
+            title: '探索提示',
+            text: '在对应地带满足气象与时令条件、或身处高概率感应区即可自然点亮并收录本条目。顶部「告诉正文」只投递下一轮线索，可随时撤回；下方补录只改变本条目收录状态。',
+            manualBtnLabel: isManualEntry ? '撤回手动补录' : '手动补录图鉴',
+            manualBtnAttrs: 'data-aw-weather-manual-record="1"'
+          }
         });
-        readerHtml += `<div class="aw-lore-hook"><div class="aw-lore-lbl">探索提示</div><div class="aw-lore-txt">在对应地带满足气象与时令条件、或身处高概率感应区即可自然点亮并收录本条目。顶部「告诉正文」只投递下一轮线索，可随时撤回；下方补录只改变本条目收录状态。</div><div style="display:flex;justify-content:flex-end;margin-top:8px"><button type="button" class="aw-chip" data-aw-weather-manual-record="1">${isManualEntry ? '撤回手动补录' : '手动补录图鉴'}</button></div></div>`;
       }
     }
 
