@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '1.9.9-player-347eff4c';
+  const ASTARIA_BUILD_TOKEN = '1.9.9-player-1d2011ae';
 
 // ---- poolKernel.js ----
 // Domain-independent pool policy, weighted selection and floor history.
@@ -8408,7 +8408,7 @@ function renderWeatherIcon(key, mode, size) {
   const sz = size || 16;
   const k = SVG_PATHS[key] ? key : 'magic';
   if (mode === 'emoji') {
-    const em = EMOJI_MAP[k] || '✨';
+    const em = EMOJI_MAP[k] || '✦';
     return `<span class="aw-icon-emoji" style="font-size:${Math.round(sz * 0.92)}px;line-height:1">${em}</span>`;
   }
   const color = ICON_COLORS[k] || 'currentColor';
@@ -40457,10 +40457,10 @@ const MB_STICKER_PACKS = {
       { emoji: '✦', iconKey: 'celestial', label: '彗星' },
       { emoji: '✦', iconKey: 'celestial', label: '流星' },
       { emoji: '✦', iconKey: 'clear_night', label: '蓝月' },
-      { emoji: '☀️', iconKey: 'sun', label: '白夜' },
+      { emoji: '✦', iconKey: 'sun', label: '白夜' },
       { emoji: '✦', iconKey: 'celestial', label: '星穹' },
-      { emoji: '⛈️', iconKey: 'thunder', label: '雷暴' },
-      { emoji: '❄️', iconKey: 'snow', label: '霜雪' },
+      { emoji: '✦', iconKey: 'thunder', label: '雷暴' },
+      { emoji: '✦', iconKey: 'snow', label: '霜雪' },
       { emoji: '✦', iconKey: 'grace', label: '圣光' },
       { emoji: '✦', iconKey: 'sovereign', label: '冠冕' },
       { emoji: '✦', iconKey: 'tell_story', label: '卷轴' },

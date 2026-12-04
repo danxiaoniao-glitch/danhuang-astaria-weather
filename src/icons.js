@@ -50,7 +50,7 @@ function renderWeatherIcon(key, mode, size) {
   const sz = size || 16;
   const k = SVG_PATHS[key] ? key : 'magic';
   if (mode === 'emoji') {
-    const em = EMOJI_MAP[k] || '✨';
+    const em = EMOJI_MAP[k] || '✦';
     return `<span class="aw-icon-emoji" style="font-size:${Math.round(sz * 0.92)}px;line-height:1">${em}</span>`;
   }
   const color = ICON_COLORS[k] || 'currentColor';
