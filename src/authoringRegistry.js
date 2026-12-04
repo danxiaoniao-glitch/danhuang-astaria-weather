@@ -15,6 +15,52 @@ const { computeWorldWeather, evaluateEntryRadar, matchEntryCondition, buildRegio
 const { createWeatherAuthoringFacade, devWorldbookDefaults, savePhenomenonToWorldbook } = require('./devEditor');
 const { rand01 } = require('./poolKernel');
 const authoringDefaultSignals = ['axis.temperature','axis.moisture','axis.mana'];
+const authoringPersistenceProfiles = Object.freeze(['stateless','picked','seen','echo']);
+function authoringPersistenceProfile(value, fallback = 'stateless') {
+  const raw = value && typeof value === 'object' && !Array.isArray(value) ? value.profile : value;
+  const profile = raw == null ? fallback : String(raw);
+  if (!authoringPersistenceProfiles.includes(profile)) throw new TypeError(`Unsupported persistence profile: ${profile}`);
+  return profile;
+}
+function createW3ResourcePersistence(domain, profile = 'seen') {
+  if (!['material','plant'].includes(domain)) throw new TypeError('Resource persistence domain must be material or plant');
+  profile = authoringPersistenceProfile(profile, 'seen');
+  if (profile === 'stateless') return undefined;
+  const key = profile === 'picked' ? 'picked' : profile === 'echo' ? 'echo' : 'seen';
+  return {
+    storageMode: 'namespaced',
+    profile,
+    initialState: { domain, [key]: [], records: [] },
+    journalReducer(state, event) {
+      const originFloor = Number.isSafeInteger(event?.originFloor) ? event.originFloor : event?.floor;
+      if (!event || event.domain !== domain || !event.entryId || !Number.isSafeInteger(originFloor)) return state;
+      const records = Array.isArray(state?.records) ? state.records : [];
+      const row = { entryId:String(event.entryId), slot:Number.isSafeInteger(event.slot) ? event.slot : null,
+        siteKey:typeof event.siteKey === 'string' ? event.siteKey : null, originFloor };
+      if (records.some(item => item.entryId === row.entryId && item.originFloor === row.originFloor)) return state;
+      const current = Array.isArray(state?.[key]) ? state[key].map(item => typeof item === 'string' ? item : item?.entryId).filter(Boolean) : [];
+      return { ...state, [key]: [...new Set([...current, row.entryId])], records: [...records, row] };
+    }
+  };
+}
+function authoringManifestPersistence(manifest) {
+  const declaration = manifest?.persistenceProfile ?? manifest?.persistence;
+  const profile = authoringPersistenceProfile(declaration, 'stateless');
+  if (profile === 'stateless') return undefined;
+  const key = profile === 'picked' ? 'picked' : profile === 'echo' ? 'echo' : 'seen';
+  return {
+    storageMode: 'namespaced', profile, domain: manifest.id,
+    initialState: { domain: manifest.id, [key]: [] },
+    journalReducer(state, event) {
+      if (!event || event.domain !== manifest.id || !event.entryId || !Number.isSafeInteger(event.originFloor)) return state;
+      const current = Array.isArray(state?.[key]) ? state[key] : [];
+      const row = { entryId:String(event.entryId), slot:Number.isSafeInteger(event.slot) ? event.slot : null,
+        siteKey:typeof event.siteKey === 'string' ? event.siteKey : null, originFloor:event.originFloor };
+      if (current.some(item => item.entryId === row.entryId && item.originFloor === row.originFloor)) return state;
+      return { ...state, [key]: [...current, row] };
+    }
+  };
+}
 function authoringManifestSpec(m) {
   const enabledSignals = Array.isArray(m.enabledSignals) ? [...new Set(m.enabledSignals.filter(id=>typeof id==='string'))] : [...authoringDefaultSignals];
   const dependencies = id => id.startsWith('slot.') || id.startsWith('upstream.phenomena') ? ['phenology']
@@ -42,7 +88,13 @@ function createManifestDomain(manifest) {
   const parseEntries=rows=>rows.filter(r=>(r._world||r.world||'')===(m.book||'') && (r.comment||r.name||'').startsWith(m.entryPrefix)).map(r=>{
     const body=stripWorkshopMeta(r.content); const name=(r.comment||r.name).slice(m.entryPrefix.length).replace(/^\[|\]$/g,'');
     return {id:name,name, fields:Object.fromEntries(m.fields.map(f=>[f.key,extractField(body,[f.key])])),rules:normalizeCustomRule(authoringReadCustomRule(r.content))}; });
-  return {id:m.id,label:m.label,version:1,manifest:m,consumes:m.dependsOnDomains,skipSamplingInPureChassis:true,worldbook:{parseEntries},
+  const persistence = authoringManifestPersistence(m);
+  return {id:m.id,label:m.label,version:1,manifest:m,consumes:m.dependsOnDomains,skipSamplingInPureChassis:true,
+    ...(persistence ? {persistence,collectTurnEvents({turnCtx,evalResult}) {
+      if (!Number.isSafeInteger(turnCtx?.msgId) || !Array.isArray(evalResult?.pickedIds)) return [];
+      return evalResult.pickedIds.filter(id=>typeof id==='string'&&id).map(entryId=>({domain:m.id,entryId,slot:Number.isSafeInteger(turnCtx.slot)?turnCtx.slot:null,
+        siteKey:typeof turnCtx.siteKey==='string'?turnCtx.siteKey:null,originFloor:turnCtx.msgId}));
+    }} : {}), worldbook:{parseEntries},
     evaluate({envView,catalog,poolPolicy={},signalCtx}) {
     const score=({id},weight)=>-Math.log(Math.max(1e-9,rand01(`${envView.seed}|${envView.time.totalSlots}|${m.id}|${id}`))) / (weight*({up:4,down:0.04}[poolPolicy.modes?.[id]]||1));
     const items=[];
@@ -275,4 +327,4 @@ function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContex
     }
   };
 }
-module.exports={createAuthoringRegistry,readDomainManifests,createManifestDomain};
+module.exports={createAuthoringRegistry,readDomainManifests,createManifestDomain,createDescriptorPersistence:createW3ResourcePersistence,authoringPersistenceProfile};

@@ -21,6 +21,8 @@ function createInjectionRegistry() {
     renderPrompt: ({ output }) => output?.prompt || '' });
   registerSlot({ domainId: 'creature', entryName: '[DLC][生物][前端生物生态注入]', depth: 0, order: 505,
     renderPrompt: ({ output }) => output?.prompt || '' });
+  registerSlot({ domainId: 'material', entryName: '[DLC][扩展][前端风物材料注入]', depth: 0, order: 507,
+    renderPrompt: ({ output }) => output?.promptText || '' });
   function registerSummarySlot() {
     return registerSlot({ domainId:'extensions',entryName:'[DLC][扩展][前端自定义域汇总注入]',depth:0,order:506,
       renderPrompt:({domainOutputs,estimateTokens})=>{
@@ -60,7 +62,9 @@ function createInjectionRegistry() {
   }
   function renderAll(turnCtx, envView, domainOutputs, estimateTokens) {
     const patch = {};
-    const readings = ordered().map(slot => {
+    // Keep the legacy two-slot breakdown unchanged until the material domain has a runtime output.
+    const visibleSlots = ordered().filter(slot => slot.domainId !== 'material' || Object.hasOwn(domainOutputs || {}, 'material'));
+    const readings = visibleSlots.map(slot => {
       const enabled = !turnCtx.pureChassisMode || slot.allowInPureChassis === true;
       const value = enabled ? slot.renderPrompt({ estimateTokens, turnCtx, envView, domainOutputs, output: domainOutputs[slot.domainId] }) : '';
       const { text = '', meta = {} } = typeof value === 'string' ? { text: value } : value || {};

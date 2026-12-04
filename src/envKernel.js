@@ -245,11 +245,12 @@ function buildStandardEnvironment(input = {}, overrides = {}) {
   for (const key of ['periodId', 'month', 'seasonIndex', 'season', 'totalSlots']) dt[key] = overrides[key] ?? overrides.time?.[key] ?? old[key] ?? dt[key];
   if (dt.seasonIndex == null && dt.month >= 1 && dt.month <= 12) dt.seasonIndex = Math.floor((dt.month - 1) / 3);
   const time = readEnvironmentTime(dt);
+  const simulationVersion = overrides.simulationVersion ?? old.simulationVersion ?? snap.simulationVersion;
   const climate = readEnvironmentAxes(old.axes || local.axes || old);
   const changedAxes = readEnvironmentAxes(overrides.axes || {});
   const axes = { temperature: clampEnvAxis(changedAxes.temperature ?? climate.temperature ?? 50),
     moisture: clampEnvAxis(changedAxes.moisture ?? climate.moisture ?? 50), mana: clampEnvAxis(changedAxes.mana ?? climate.mana ?? 50) };
-  const physical = environmentCelsius(axes, location, time);
+  const physical = environmentCelsius(axes, location, time, simulationVersion);
   Object.assign(axes, { celsius: physical.celsius, celsiusDisplay: physical.display });
   const weather = readEnvironmentWeather(overrides.base || overrides.weather || old.base || old.weather || local.base || {});
   const specialKind = overrides.special?.kind ?? overrides.specialKind ?? old.specialKind ?? old.special?.kind ?? local.special?.kind ?? null;
@@ -278,7 +279,7 @@ function buildStandardEnvironment(input = {}, overrides = {}) {
   const subWeathers = overrides.subRegionWeather || old.subRegionWeather || Object.fromEntries((row?.subRegions || []).filter(s => s.base).map(s => [s.id, s.base]));
   const subRegionWeather = Object.freeze(Object.fromEntries(Object.entries(subWeathers).map(([id, base]) => [id, readEnvironmentWeather(base)])));
   const anomalies = overrides.anomalies || old.anomalies;
-  return projectSiteSafety({ schemaVersion: 1, seed: old.seed ?? snap.seed ?? 'astaria-default', location: Object.freeze(location), time, axes: Object.freeze(axes), safetyViewDelta, timeSource:overrides.timeSource ?? old.timeSource ?? snap.timeSource,
+  return projectSiteSafety({ schemaVersion: 1, ...(simulationVersion === 3 ? {simulationVersion} : {}), seed: old.seed ?? snap.seed ?? 'astaria-default', location: Object.freeze(location), time, axes: Object.freeze(axes), safetyViewDelta, timeSource:overrides.timeSource ?? old.timeSource ?? snap.timeSource,
     timeProvisional:overrides.timeProvisional ?? old.timeProvisional ?? snap.timeProvisional,
     weather, ecology, subRegionWeather, celestial, hasDisaster, specialKind,
     ...(disasterStage ? {disasterStage} : {}),
@@ -350,15 +351,39 @@ function environmentSeasonIndex(time) {
       : Number.isSafeInteger(time.totalSlots) ? Math.floor(((Math.floor(time.totalSlots / 4) % 360 + 360) % 360) / 90) : 0;
 }
 
-function projectPhysicalTempC(snapshot = {}) {
-  const { axes, location, time } = normalizeEnvironmentView(snapshot);
-  return environmentCelsius(axes, location, time);
+// Calendar labels stay discrete; the physical normal is continuous around the four mid-season anchors.
+function envSeasonalNormal(region, time, opts = {}) {
+  const seasonal = region?.seasonal;
+  if (!seasonal || opts.simulationVersion !== 3) return seasonal?.[environmentSeasonIndex(time)] || [50, 50, 50];
+  const day = time.month >= 1 && time.month <= 12 ? (time.month - 1) * 30 + Math.min(30,time.canonicalDay ?? time.day ?? 15) - .5
+    : Number.isSafeInteger(time.totalSlots) ? ((Math.floor(time.totalSlots / 4) % 360 + 360) % 360) + .5 : environmentSeasonIndex(time) * 90 + 45;
+  const blend = (d, axis) => {
+    const u = ((d - 45) % 360 + 360) % 360 / 90;
+    const i = Math.floor(u), h = (1 - Math.cos(Math.PI * (u - i))) / 2;
+    return (1-h)*seasonal[i][axis] + h*seasonal[(i+1)%4][axis];
+  };
+  const sub=SUBREGION_BY_ID[opts.subRegionId];
+  const maritime = (sub?.tags ?? region.tags)?.some(tag=>tag==='coast'||tag==='ocean');
+  const temperate = ['temperate_plain','steppe','mist_coast','magical_forest_coast'].includes(region.climateType)
+    && !(sub?.tags ?? region.tags)?.some(tag=>['arctic','arctic_edge','cold','snowfield'].includes(tag));
+  const avg = maritime && temperate ? (seasonal[0][0]+seasonal[1][0]+seasonal[2][0]+seasonal[3][0])/4 : null;
+  return [avg===null?blend(day,0):avg+.85*(blend(day-12,0)-avg),blend(day,1),blend(day,2)];
 }
 
-function environmentCelsius(axes, location, time) {
+function envSiteAxisBias(subRegion, simulationVersion) {
+  const delta=subRegion?.axisDelta;
+  return simulationVersion===3&&subRegion?.id==='augustium_raven' ? {temp:5,moist:8,magic:2} : delta || {};
+}
+
+function projectPhysicalTempC(snapshot = {}) {
+  const { axes, location, time, simulationVersion } = normalizeEnvironmentView(snapshot);
+  return environmentCelsius(axes, location, time, simulationVersion);
+}
+
+function environmentCelsius(axes, location, time, simulationVersion) {
   const { region, subRegion } = readPhenologySiteTags(location);
   const siteRegion=effGeoRegionForSite(region,subRegion);
-  const base = clampEnvAxis((siteRegion?.seasonal[environmentSeasonIndex(time)]?.[0] ?? 50) + (subRegion?.axisDelta?.temp || 0));
+  const base = clampEnvAxis(envSeasonalNormal(siteRegion,time,{simulationVersion,subRegionId:subRegion?.id})[0] + (envSiteAxisBias(subRegion,simulationVersion).temp || 0));
   const family = CLIMATE_FAMILY_BY_TYPE[effGeoRegionForSite(region,subRegion)?.climateType] || 'temperate_open';
   const effective = axes.temperature;
   const calibratedAxis = location.sanctuary ? 40 + (21 - 10) * (60 - 40) / (22 - 10)
@@ -459,6 +484,7 @@ function simulateRegionAxesRange(seed, region, baseParsed, first, last, opts) {
   if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last)) throw new RangeError('Invalid climate slot range');
   const out = [];
   const eternalNight = Boolean(opts?.eternalNight);
+  const w3=opts?.simulationVersion===3;
   for (let slot = first; slot <= last && slot < 0; slot++) {
     out.push(envProjectOffsets(seed, region, dateFromTotalSlots(baseParsed, slot), 50, 50, 50, 50, 50, opts));
   }
@@ -469,10 +495,20 @@ function simulateRegionAxesRange(seed, region, baseParsed, first, last, opts) {
     const end = Math.min(last, epoch + 63);
     let tempOff = 50, moistOff = 50, magicOff = 50;
     let stormHold=0, saturated=false;
+    let dayRH=0, dayRT=0, dailyNormal, front=false;
     for (let slot = Math.max(0, epoch - 32); slot <= end; slot++) {
       const dt = dateFromTotalSlots(baseParsed, slot);
       const prevTempOff = tempOff, prevMoistOff = moistOff;
       const keyBase = `${seed}|${region.id}|${slot}`;
+      if(w3 && (!dailyNormal||dt.periodIndex===0)){
+        const dayKey=`${seed}|${region.id}|${dt.totalDays}|air-mass`;
+        dayRT=rand01(`${dayKey}|T`)-.5;
+        dayRH=rand01(`${dayKey}|W`)-.5;
+        // Mark fronts before any within-day disturbance is drawn.
+        const prevRT=rand01(`${seed}|${region.id}|${dt.totalDays-1}|air-mass|T`)-.5;
+        front=Math.abs(dayRT-prevRT)>.82;
+        dailyNormal=envSeasonalNormal(region,dt,opts);
+      }
       const rT = rand01(keyBase + '|T');
       const rW = rand01(keyBase + '|W');
       const rM = rand01(keyBase + '|M');
@@ -489,17 +525,22 @@ function simulateRegionAxesRange(seed, region, baseParsed, first, last, opts) {
       const diurnal = dt.periodId === 'noon' ? 5 : (dt.periodId === 'night' ? -6 : (dt.periodId === 'morning' ? -2 : 0));
       const nightPenalty = eternalNight ? -8 : 0;
       const tDelta = (50 - tempOff) * 0.16 + diurnal + nightPenalty + (rT - 0.5) * 24;
-      tempOff = clamp(tempOff + tDelta, 0, 100);
+      if(!w3)tempOff = clamp(tempOff + tDelta, 0, 100);
+      else if(dt.periodIndex===0)tempOff=clamp(50+(tempOff-50)*.56+dayRT*46, 0, 100);
+      // A bounded view-only perturbation: noon's minimum exceeds the maxima at dawn/night on stable days.
+      // Neither the curve nor the front timing is ever added to the air-mass accumulator.
+      const w3Temp= w3 ? tempOff + [-3,3,1,-3.5][dt.periodIndex] + (rT-.5)*[5,5,6,4][dt.periodIndex]
+        + (front ? (dt.periodIndex-1.5)*dayRT*4 : 0) : tempOff;
 
       let wBias = 0;
       if (region.id === 'bernes_fog' && dt.month === 12) wBias = -10; // 雾晶港12月散雾
       if (eternalNight) wBias -= 3;
-      const wDelta = (50 - moistOff) * 0.11 + wBias + (rW - 0.5) * 34;
+      const wDelta = (50 - moistOff) * 0.11 + wBias + (w3 ? dayRH*23+(rW-.5)*9 : (rW - 0.5) * 34);
       // A wet coast can reach storm weather below an offset of 84, while
       // saturated air over a desert need not produce a storm. Consider both
       // the offset flood line and the unmodified site's visible storm line.
-      const [tempNormal,moistNormal]=region.seasonal[dt.seasonIndex]||[50,50,50];
-      const projectedTemp=clamp(tempNormal+(tempOff-50)*.78+(eternalNight?-14:0)+(Number(opts?.axisBias?.temp)||0),0,100);
+      const [tempNormal,moistNormal]=dailyNormal||region.seasonal[dt.seasonIndex]||[50,50,50];
+      const projectedTemp=clamp(tempNormal+(w3Temp-50)*.78+(eternalNight?-14:0)+(Number(opts?.axisBias?.temp)||0),0,100);
       const cold=projectedTemp<=24&&!['arid_desert','storm_desert'].includes(region.climateType);
       const stormLine=50+Math.ceil(((cold?82:84)-.5-moistNormal-(Number(opts?.axisBias?.moist)||0))/1.1);
       const bank=Math.max(1,Math.min(84,stormLine));
@@ -519,8 +560,8 @@ function simulateRegionAxesRange(seed, region, baseParsed, first, last, opts) {
       magicOff = clamp(magicOff + mDelta, 0, 100);
 
       if (slot >= start) {
-        out.push(envProjectOffsets(seed, region, dt, tempOff, moistOff, magicOff,
-          slot === 0 ? tempOff : prevTempOff, slot === 0 ? moistOff : prevMoistOff, opts));
+        out.push(envProjectOffsets(seed, region, dt, w3Temp, moistOff, magicOff,
+          slot === 0 ? tempOff : prevTempOff, slot === 0 ? moistOff : prevMoistOff, opts, dailyNormal, front));
       }
     }
     start = end + 1;
@@ -528,11 +569,11 @@ function simulateRegionAxesRange(seed, region, baseParsed, first, last, opts) {
   return out;
 }
 
-function envProjectOffsets(seed, region, targetDt, tempOff, moistOff, magicOff, prevTempOff, prevMoistOff, opts) {
+function envProjectOffsets(seed, region, targetDt, tempOff, moistOff, magicOff, prevTempOff, prevMoistOff, opts, dailyNormal, front = false) {
   const eternalNight = Boolean(opts?.eternalNight);
   const bias = opts?.axisBias;
   const anomalies = opts?.extension?.sampleAnomalies(opts.worldSeed ?? seed, targetDt, { regionId: region.id, subRegionId: opts.subRegionId });
-  const seasonVec = region.seasonal[targetDt.seasonIndex] || [50, 50, 50];
+  const seasonVec = dailyNormal || envSeasonalNormal(region,targetDt,opts);
   const biasT = bias ? (Number(bias.temp) || 0) : 0;
   const biasW = bias ? (Number(bias.moist) || 0) : 0;
   const biasM = bias ? (Number(bias.magic) || 0) : 0;
@@ -552,6 +593,7 @@ function envProjectOffsets(seed, region, targetDt, tempOff, moistOff, magicOff, 
     effectiveMagic,
     prevMoistOff,
     prevTempOff,
+    ...(opts?.simulationVersion===3 ? {front} : {}),
     ...(anomalies ? { anomalies } : {})
   };
 }
@@ -736,12 +778,14 @@ function buildSubRegionLocInfo(reg, sr, baseLocInfo) {
 function envIsolatedSkyWeather(){return {kind:'special',icon:'celestial',label:'空岛·独立天候',ruleNote:'艾琉德雷姆·尼尔不沿用地面天气'};}
 
 function buildRegionSchedule(opts) {
-  const { seedScope, region, parsed, eternalNight, axisBias, extension, worldSeed, subRegionId, regSync, curBase, curCel, subWhiteNight, siteCelestial, isolatedSky } = opts;
+  const { seedScope, region, parsed, eternalNight, axisBias, extension, worldSeed, subRegionId, regSync, curBase, curCel, subWhiteNight, siteCelestial, isolatedSky, simulationVersion } = opts;
   const forecastCelestial = {isArctic:Boolean(subWhiteNight||region.id==='exile_frozen'),eternalNight,...siteCelestial};
   const dayStartSlot = parsed.totalDays * 4;
+  const axesOpts = { eternalNight, axisBias, extension, worldSeed, subRegionId, simulationVersion };
+  const daily = simulationVersion===3 ? simulateRegionAxesRange(seedScope,region,parsed,dayStartSlot,dayStartSlot+9,axesOpts) : null;
   const readSlot = totalSlots => {
     const time = dateFromTotalSlots(parsed, totalSlots);
-    const axes = simulateRegionAxes(seedScope, region, parsed, totalSlots, { eternalNight, axisBias, extension, worldSeed, subRegionId });
+    const axes = daily?.[totalSlots-dayStartSlot] ?? simulateRegionAxes(seedScope, region, parsed, totalSlots, axesOpts);
     const weather = isolatedSky?envIsolatedSkyWeather():pickBaseWeather(seedScope, region, time, axes, { eternalNight, whiteNight: subWhiteNight });
     return { time, axes, weather };
   };
@@ -763,15 +807,15 @@ function buildRegionSchedule(opts) {
   const day1Date = addDays(parsed, 1);
   const day1NoonSlot = day1Date.totalDays * 4 + 1;
   const day1NightSlot = day1Date.totalDays * 4 + 3;
-  const ax1Day = simulateRegionAxes(seedScope, region, parsed, day1NoonSlot, { eternalNight, axisBias, extension, worldSeed, subRegionId });
-  const ax1Night = simulateRegionAxes(seedScope, region, parsed, day1NightSlot, { eternalNight, axisBias, extension, worldSeed, subRegionId });
+  const ax1Day = daily?.[day1NoonSlot-dayStartSlot] ?? simulateRegionAxes(seedScope, region, parsed, day1NoonSlot, axesOpts);
+  const ax1Night = daily?.[day1NightSlot-dayStartSlot] ?? simulateRegionAxes(seedScope, region, parsed, day1NightSlot, axesOpts);
   const bw1Day = pickBaseWeather(seedScope, region, dateFromTotalSlots(parsed, day1NoonSlot), ax1Day, { eternalNight, whiteNight: subWhiteNight });
   const bw1Night = pickBaseWeather(seedScope, region, dateFromTotalSlots(parsed, day1NightSlot), ax1Night, { eternalNight, whiteNight: subWhiteNight });
   const cel1 = getCelestialState(day1Date, forecastCelestial);
 
   const day2Date = addDays(parsed, 2);
   const day2NoonSlot = day2Date.totalDays * 4 + 1;
-  const ax2 = simulateRegionAxes(seedScope, region, parsed, day2NoonSlot, { eternalNight, axisBias, extension, worldSeed, subRegionId });
+  const ax2 = daily?.[day2NoonSlot-dayStartSlot] ?? simulateRegionAxes(seedScope, region, parsed, day2NoonSlot, axesOpts);
   const bw2 = pickBaseWeather(seedScope, region, dateFromTotalSlots(parsed, day2NoonSlot), ax2, { eternalNight, whiteNight: subWhiteNight });
   const cel2 = getCelestialState(day2Date, forecastCelestial);
 
@@ -825,16 +869,17 @@ function buildRegionSchedule(opts) {
 }
 
 
-function computeRawSubRegion(seed, reg, sr, parsed, eternalNight, regBias, locInfo, extension) {
-  const delta = sr.axisDelta || {};
+function computeRawSubRegion(seed, reg, sr, parsed, eternalNight, regBias, locInfo, extension, simulationVersion) {
+  const delta = envSiteAxisBias(sr,simulationVersion);
   const combinedBias = {
     temp: (regBias ? (Number(regBias.temp) || 0) : 0) + (Number(delta.temp) || 0),
     moist: (regBias ? (Number(regBias.moist) || 0) : 0) + (Number(delta.moist) || 0),
     magic: (regBias ? (Number(regBias.magic) || 0) : 0) + (Number(delta.magic) || 0)
   };
   const subSeed = `${seed}|${sr.id}`, siteRegion=effGeoRegionForSite(reg,sr);
-  const axes = simulateRegionAxes(subSeed, siteRegion, parsed, parsed.totalSlots, { eternalNight, axisBias: combinedBias, extension, worldSeed: seed, subRegionId: sr.id });
-  const prevDayAxes = simulateRegionAxes(subSeed, siteRegion, parsed, Math.max(0, parsed.totalSlots - 4), { eternalNight, axisBias: combinedBias, extension, worldSeed: seed, subRegionId: sr.id });
+  const axisOpts = { eternalNight, axisBias: combinedBias, extension, worldSeed: seed, subRegionId: sr.id, simulationVersion };
+  const axes = simulateRegionAxes(subSeed, siteRegion, parsed, parsed.totalSlots, axisOpts);
+  const prevDayAxes = simulateRegionAxes(subSeed, siteRegion, parsed, Math.max(0, parsed.totalSlots - 4), axisOpts);
   axes.dTemp = axes.effectiveTemp - prevDayAxes.effectiveTemp;
   axes.dMoist = axes.effectiveMoist - prevDayAxes.effectiveMoist;
   axes.dMagic = axes.effectiveMagic - prevDayAxes.effectiveMagic;
@@ -842,10 +887,10 @@ function computeRawSubRegion(seed, reg, sr, parsed, eternalNight, regBias, locIn
   const srLoc = buildSubRegionLocInfo(reg, sr, locInfo);
   const srCel = getCelestialState(parsed, envSiteCelestialOpts(srLoc,eternalNight));
   const rawBase = srLoc.isolatedSky?envIsolatedSkyWeather():pickBaseWeather(subSeed, siteRegion, parsed, axes, { eternalNight, whiteNight: Boolean(srLoc.whiteNightPossible) });
-  return { id: sr.id, axes, srLoc, srCel, rawBase, physicalTemp: environmentCelsius({ temperature: axes.effectiveTemp }, srLoc, parsed), combinedBias };
+  return { id: sr.id, axes, srLoc, srCel, rawBase, physicalTemp: environmentCelsius({ temperature: axes.effectiveTemp }, srLoc, parsed, simulationVersion), combinedBias };
 }
 
-function computeRawContinentalEnvironment({ seed = 'astaria-default', worldTime, worldLocation, time, timeSource, timeProvisional, location, customLandmarks, statData, eternalOverride, mageBias, extension } = {}) {
+function computeRawContinentalEnvironment({ seed = 'astaria-default', worldTime, worldLocation, time, timeSource, timeProvisional, location, customLandmarks, statData, eternalOverride, mageBias, extension, simulationVersion } = {}) {
   const timing=time?{time,timeSource,timeProvisional}:resolveOpeningTime({seed,worldTime:worldTime ?? statData?.世界?.时间});
   const parsed=timing.time;
   const loc = location || resolveLocation(worldLocation,{customLandmarks});
@@ -853,10 +898,10 @@ function computeRawContinentalEnvironment({ seed = 'astaria-default', worldTime,
   const regions = {};
   for (const region of REGIONS) {
     const here = loc.regionId === region.id;
-    const subs = region.subRegions.map(sr => computeRawSubRegion(seed, region, sr, parsed, eternalNight, here ? mageBias : null, here ? loc : null, extension));
+    const subs = region.subRegions.map(sr => computeRawSubRegion(seed, region, sr, parsed, eternalNight, here ? mageBias : null, here ? loc : null, extension, simulationVersion));
     const row = subs.find(sub => here && sub.id === loc.subRegionId) || subs[0];
     const schedule = buildRegionSchedule({ seedScope: `${seed}|${row.id}`, region:effGeoRegionForSite(region,row.srLoc.subRegion), parsed, eternalNight, axisBias: row.combinedBias,
-      extension, worldSeed: seed, subRegionId: row.id, curBase: row.rawBase, curCel: row.srCel, subWhiteNight: row.srLoc.whiteNightPossible, isolatedSky:row.srLoc.isolatedSky,
+      extension, worldSeed: seed, subRegionId: row.id, simulationVersion, curBase: row.rawBase, curCel: row.srCel, subWhiteNight: row.srLoc.whiteNightPossible, isolatedSky:row.srLoc.isolatedSky,
       siteCelestial: row.srLoc.subRegion?.whiteNightOverride!=null||row.srLoc.subRegion?.ringHiddenOverride!=null?envSiteCelestialOpts(row.srLoc,eternalNight):null });
     const droughtWarn = !eternalNight && ['beast_steppe','augustium','sahra'].includes(region.id) && parsed.month >= 4 && parsed.month <= 9 && row.axes.effectiveTemp >= 72 && row.axes.effectiveMoist <= 22;
     regions[region.id] = { id: region.id, axes: row.axes, physicalTemp: row.physicalTemp, base: row.rawBase, subRegions: subs, schedule, droughtWarn };
@@ -890,6 +935,6 @@ function sealStandardEnvironmentView(raw, patches = []) {
   return view;
 }
 
-module.exports = { envSiteCelestialOpts, environmentCelsius, computeRawContinentalEnvironment, sealStandardEnvironmentView, clamp, axisTier, dateFromTotalSlots, simulateRegionAxes, simulateRegionAxesRange, pickBaseWeather, detectEternalNight, buildSubRegionLocInfo, buildRegionSchedule, computeRawSubRegion, createEnvironmentExtensionRegistry, buildStandardEnvironment, normalizeEnvironmentView, environmentOf, environmentSeasonIndex, buildBlackboardBase, projectLegacyEnvView, FALLBACK_ATMOSPHERE_VIEW,
+module.exports = { envSiteCelestialOpts, envSeasonalNormal, envSiteAxisBias, environmentCelsius, computeRawContinentalEnvironment, sealStandardEnvironmentView, clamp, axisTier, dateFromTotalSlots, simulateRegionAxes, simulateRegionAxesRange, pickBaseWeather, detectEternalNight, buildSubRegionLocInfo, buildRegionSchedule, computeRawSubRegion, createEnvironmentExtensionRegistry, buildStandardEnvironment, normalizeEnvironmentView, environmentOf, environmentSeasonIndex, buildBlackboardBase, projectLegacyEnvView, FALLBACK_ATMOSPHERE_VIEW,
   readEnvironmentTime, readEnvironmentWeather, readEnvironmentAxes, readPhenologySiteTags,
   readEnvironmentSafety, resolveSafetySite, stepSiteSafety, projectSiteSafety, resolveTurnSafety, readEnvironmentIntensity, ENVIRONMENT_WEATHER_SEVERITY, CLIMATE_FAMILY_BY_TYPE, projectPhysicalTempC };

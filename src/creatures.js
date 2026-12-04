@@ -1,6 +1,6 @@
 const { readAstariaRuleBlock, mergeAstariaRules } = require('./weatherRuleEngine');
 const { compileXsmNaturalYaml, mergeThreeLayerRules } = require('./xsmYamlCompiler');
-const { stripWorkshopMeta, extractImageUrls, rememberLoreAuthorSource } = require('./loreScanner');
+const { stripWorkshopMeta, extractImageUrls, rememberLoreAuthorSource, classifyWorldbookEntry, w3ReadEntity } = require('./loreScanner');
 const { REGIONS, REGION_BY_ID, SUBREGION_BY_ID } = require('./regions');
 const { normalizeEnvironmentView } = require('./envKernel');
 
@@ -415,9 +415,12 @@ function parseCreatureEntries(entries) {
   for (const raw of list) {
     if (!raw) continue;
     const titles = [raw.comment, raw.name].map(value => String(value || '').trim()).filter(Boolean);
-    const title = titles.map(value => CREATURE_TITLE.exec(value)).find(Boolean);
+    const w3Entity = classifyWorldbookEntry(raw)?.domain === 'creature' ? w3ReadEntity(raw) : null;
+    const title = titles.map(value => CREATURE_TITLE.exec(value)).find(Boolean)
+      || titles.map(value => /^\[DLC\]\[魔物\]\[([^\]]+)\]/.exec(value)).find(Boolean);
     const event = titles.map(value => EVENT_TITLE.exec(value)).find(Boolean);
-    if (!event && !title) continue;
+    const w3Creature = Boolean(w3Entity && w3Entity.subkind === 'monster');
+    if (!event && !title && !w3Creature) continue;
     const legacy=readAstariaRuleBlock(raw.content,'creature-rules');
     const natural=event?null:compileXsmNaturalYaml(raw.content,'creature',getEffectiveGeo(),{authorityTier:legacy.authorityTier});
     const hasNatural=natural?.split.hasNatural, body=stripWorkshopMeta(hasNatural?natural.split.narrativeBody:raw.content);
@@ -425,19 +428,20 @@ function parseCreatureEntries(entries) {
 
     // The event wrapper is itself a codex record. Its script is preserved as inert text.
     const parsed = event ? null : parseFields(body);
-    const fields = parsed?.fields || {};
+    const fields = {...(w3Entity?.fields || {}), ...(parsed?.fields || {})};
     const imageUrls = extractImageUrls(hasNatural?body:raw.content, CREATURE_IMAGE_FIELDS);
     const imageUrl = imageUrls[0] || '';
     const bareTitles = titles.map(value => value.replace(/^(?:\[[^\]]+\]\s*)+/, '').trim()).filter(Boolean);
-    const taggedName = title?.input.replace(/^(?:\[[^\]]+\]\s*)+/, '').trim();
-    const name = event ? `${event[1]}·${event[3]}` : fields['真名'] || parsed.name || fields['名称'] || taggedName || bareTitles[0];
+    const taggedName = title?.[3] || (title?.[0]?.startsWith('[DLC][魔物]') ? title?.[1] : '') ||
+      (title?.input ? title.input.replace(/^(?:\[[^\]]+\]\s*)+/, '').trim() : '');
+    const name = event ? `${event[1]}·${event[3]}` : w3Entity?.name || fields['真名'] || parsed?.name || fields['名称'] || taggedName || bareTitles[0];
     if (!name) continue;
-    const sourceGroup = event ? event[2] : title[2] || title[1];
+    const sourceGroup = event ? event[2] : title?.[2] || title?.[1] || w3Entity?.subkind || '';
     const previous = creatures.get(name);
     if (previous && (!previous.disabled || disabled)) continue;
     const classification = fields['生物分类'] || '';
     const category = event ? '事件总纲' : classifyCreature(classification, sourceGroup, fields['核心定义'] || '');
-    const habitat = fields['栖息地'] || '';
+    const habitat = fields['栖息地'] || [fields['出现子区'],fields['出现城市/区域'],fields['栖息地貌']].filter(Boolean).join('、');
     const lifeLevel = parseLevels(fields['生命层级'] || '');
     const lifeLevels = lifeLevel.min === null ? [] : Array.from(
       { length: lifeLevel.max - lifeLevel.min + 1 }, (_, index) => lifeLevel.min + index
@@ -448,7 +452,7 @@ function parseCreatureEntries(entries) {
     const summary = sentence.length > 64 ? `${sentence.slice(0, 63)}…` : sentence;
     const rarity = fields['生态频度'] ?? fields['罕见度'] ?? fields['稀有度'];
     const rarityLabel = normalizeCreatureRarity(rarity) ?? inferRarity(sourceGroup, classification, habitat, lifeLevel);
-    const authored=hasNatural?mergeThreeLayerRules({},legacy,natural):null,rule=authored?.rule||legacy;
+    const authored=hasNatural?mergeThreeLayerRules({},legacy,natural):null,rule=authored?.rule||mergeAstariaRules(w3Entity?.rule||{},legacy);
     const inferredGeo=inferGeography(habitat), legacyIds=effGeoLegacyIds(habitat);
     const inheritedLeaves=effGeoLegacySubIds(habitat);
     if(/风蚀荒原|啸风沙原|沉沙(?:砾)?谷|晶脉荒丘|匿泉/.test(habitat))inheritedLeaves.push('beast_frost');
@@ -467,6 +471,7 @@ function parseCreatureEntries(entries) {
     const sizeClass = ['tiny','medium','large','colossal'].includes(rule.sizeClass) ? rule.sizeClass : parseSizeClass(name, fields['体型']);
     creatures.set(name,rememberLoreAuthorSource({
       name,
+      ...(w3Entity ? { id: w3Entity.w3Id } : {}),
       codexId: `creature:${name}`,
       category,
       sourceGroup,
@@ -497,6 +502,7 @@ function parseCreatureEntries(entries) {
       rarityLabel,
       rarityBase: RARITY_BASE[rarityLabel],
       ...(authored?{diagnostics:authored.diagnostics}:{}),
+      ...(w3Entity?{w3:true,w3Id:w3Entity.w3Id,sourceKey:w3Entity.sourceKey,travelerNote:w3Entity.travelerNote,travelerNoteLabel:w3Entity.travelerNoteLabel,impactText:w3Entity.impactText,remoteHook:fields['远景钩子']||''}:{}),
       rule, ecologicalProfile: mergeAstariaRules(inferEcology(fields, category, lifeLevel, sizeClass), creatureSafeEcology(rule.ecologicalProfile))
     },raw));
   }

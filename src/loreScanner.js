@@ -1,6 +1,6 @@
 const { weatherLegacyPresets } = require('./weatherLegacyPresets');
 const { readAstariaRuleBlock, normalizeWeatherRule, mergeAstariaRules, parseWeatherEffectFields, normalizeWeatherEffects } = require('./weatherRuleEngine');
-const { compileXsmNaturalYaml, mergeThreeLayerRules, splitEntrySections, validateXsmIR } = require('./xsmYamlCompiler');
+const { compileXsmNaturalYaml, mergeThreeLayerRules, splitEntrySections, validateXsmIR, w3CompileRules } = require('./xsmYamlCompiler');
 // Dynamic Worldbook Scanner for Astaria Weather & Celestial DLC
 // Scans enabled [DLC][天气][...] & [DLC][灾厄][...] entries from active SillyTavern worldbooks.
 // Supports both existing 106-entry lorebook formats AND optional future metadata tags:
@@ -112,6 +112,85 @@ function stripWorkshopMeta(raw) {
 // Dossier notes are editorial fields, not scene/trigger text. Keep the source on the record for
 // codex rendering; this projection is shared by scanners and consumers that need public prose.
 const DOSSIER_SYSTEM_FIELDS = new Set(('现象分类 现象性质 显现时机 现象烈度 关联趋势 适用大区 适用子区 常见地带 显现地带 时令倾向 时令 季节 景象 叙事钩子 旅途钩子 出现条件 安全度 安全 跨槽改写 稀有权重 现象归卷 材料引路 天象分类 天象层级 气象层级 灾厄等级 环境推力 预报简介 地图简介 影响大区 专属子区 精细子区 适用月份 触发倾向 触发时段 气象图标 图标 图鉴配图 配图 插图 图片 源头 交融源头 源头与门槛 环境条件 触发条件 出现门限 生态偏好 抽选调度 环境修正 伴生修正 跨槽余波 体型档位 食性角色 社会习性 生态位阶 全局显现').split(' '));
+for (const key of '出现大区 出现子区 出现城市/区域 出现地貌 栖息地貌 天色前提 影响 三维约束 三维偏好 性质与神秘学定性 远景钩子 核心定义 生物分类 植物分类 材料分类 品质与层级 生命层级 生态频率 作息偏好 外形 体型 能力 材料价值 来源生物 外观特征 特性与用途'.split(' ')) DOSSIER_SYSTEM_FIELDS.add(key);
+const loreW3Domains={天气:['weather','weather'],气象:['weather','weather'],灾厄:['weather','disaster'],现象:['phenology'],物候:['phenology'],魔物:['creature','monster'],植物:['creature','plant'],材料:['material'],神秘学:['material']};
+const loreW3Header=/^([ \t]*)([^\s:：][^:：]*?)\s*[:：][ \t]*(.*)$/;
+const loreW3SourceKey=raw=>JSON.stringify([String(raw._world??raw.world??raw.book??''),raw.uid??String(raw.comment||raw.name||'')]);
+const loreW3Title=raw=>[raw.comment,raw.name].map(x=>String(x||'').trim()).filter(Boolean);
+const loreW3Management=name=>META_SKIP_NAMES.has(name.replace(/\s+v?\d+\.\d+\.\d+$/i,'').trim());
+
+function w3ReadDossier(raw) {
+  const original=String(raw?.content??raw??'');
+  // Preserve physical line numbers while excluding workshop metadata from the parse copy.
+  const body=original.replace(/<%[\s\S]*?%>/g,m=>m.replace(/[^\r\n]/g,' '));
+  const lines=body.split(/\r?\n/), rows=lines.flatMap((text,i)=>{
+    const m=loreW3Header.exec(text);return m?[{key:m[2],value:m[3].trim(),line:i+1,indent:m[1].length}]:[];
+  });
+  const first=rows[0], second=rows[1], third=rows[2];
+  const noteRow=first?.value&&!DOSSIER_SYSTEM_FIELDS.has(first.key)&&second&&(!second.value&&third?.indent>second.indent||DOSSIER_SYSTEM_FIELDS.has(second.key))?first:null;
+  const head=rows[noteRow?1:0];
+  const child=rows[noteRow?2:1];
+  const parent=head&&!head.value&&!DOSSIER_SYSTEM_FIELDS.has(head.key)&&child?.indent>head.indent?head:null;
+  const indent=parent?child.indent:head?.indent??0;
+  const direct=rows.filter(r=>r!==noteRow&&r!==parent&&r.indent===indent&&(!parent||r.line>parent.line));
+  function readRecord(row,endLine){
+    const continuation=lines.slice(row.line,endLine-1).join('\n').trimEnd();
+    const children=rows.filter(r=>r.line>row.line&&r.line<endLine&&r.indent>row.indent);
+    const childIndent=Math.min(...children.map(c=>c.indent));
+    const directChildren=children.filter(c=>c.indent===childIndent);
+    return {...row,endLine:endLine-1,text:[row.value,continuation].filter(Boolean).join('\n').trim(),children:directChildren.map((c,i)=>readRecord(c,directChildren[i+1]?.line??endLine))};
+  }
+  const records=Object.create(null),fields=Object.create(null);
+  for(const [i,r] of direct.entries()){
+    const record=readRecord(r,direct[i+1]?.line??lines.length+1);
+    records[r.key]=record;fields[r.key]=record.text;
+  }
+  const note=noteRow?{label:noteRow.key,line:noteRow.line,text:readRecord(noteRow,second.line).text}:null;
+  const w3=['出现大区','出现子区','出现城市/区域','出现地貌','栖息地貌','性质与神秘学定性','三维约束','三维偏好','天色前提'].some(k=>Object.hasOwn(fields,k));
+  return {w3,fields,records,note,parent:parent?.key??null,body:body.trim(),original};
+}
+
+function classifyWorldbookEntry(raw) {
+  if(!raw||typeof raw!=='object'||loreGeoMetadataOnly(raw))return null;
+  const content=String(raw.content||'');
+  if(/^\s*<%#\s*astaria-(?:domain-manifest|plugin|geo-patch|injection)\b/.test(content))return null;
+  const titles=loreW3Title(raw);
+  const explicit=titles.map(t=>/^\[DLC\]\[(天气|气象|灾厄|现象|物候|魔物|植物|材料|神秘学)\](?:\[([^\]]+)\])?(.*)$/.exec(t)).find(Boolean);
+  const dossier=(!explicit||!(explicit[2]||explicit[3].trim()))?w3ReadDossier(raw):null;
+  let route=explicit&&loreW3Domains[explicit[1]], name=explicit&&(explicit[2]||explicit[3].trim()||dossier?.parent||titles[0]), role='entry';
+  if(explicit?.[1]==='神秘学')role='occultMeta';
+  if(!route&&dossier?.w3){
+    const markers=[['天象层级','天气'],['气象层级','天气'],['现象归卷','现象'],['现象分类','现象'],['生物分类','魔物'],['植物分类','植物'],['材料分类','材料']];
+    const found=[...new Set(markers.filter(([k])=>Object.hasOwn(dossier.fields,k)).map(([,d])=>d))];
+    if(found.length===1){route=loreW3Domains[found[0]];name=(dossier.parent||titles[0]||'').replace(/^.+天象[-－]/,'');}
+  }
+  if(!route){
+    const legacy=titles.map(t=>/\[DLC\]\[(天气|气象|灾厄)\]\[([^\]]+)\]|\[现象\]\[([^\]]+)\]|\[魔物\]|\[DLC\]\[(?:拓展|扩展)\]\[(?:魔兽拓展(?:II|III)?|神兽拓展IV|亚龙拓展(?:III|V)|元素拓展VI|死灵拓展VII|异种拓展VIII)\]/.exec(t)).find(Boolean);
+    if(!legacy)return null;
+    route=loreW3Domains[legacy[1]||(legacy[3]?'现象':'魔物')];
+    name=legacy[2]||legacy[3]||dossier?.fields['真名']||dossier?.parent||legacy.input.replace(/^(?:\[[^\]]+\]\s*)+/,'').trim();
+  }
+  const [domain,subkind]=route;
+  if(domain==='weather'&&loreW3Management(name||'')||domain==='phenology'&&(raw.constant===true||raw.strategy?.type==='constant'||/总览|参数说明/.test(name)))role='meta';
+  return name?{domain,subkind,role,name:name.trim(),sourceKey:loreW3SourceKey(raw)}:null;
+}
+
+function w3ReadEntity(raw,classification=classifyWorldbookEntry(raw),dossier=w3ReadDossier(raw)) {
+  if(!classification||!dossier.w3&&classification.role==='entry')return null;
+  const {domain,subkind,role,name,sourceKey}=classification, fields=dossier.fields;
+  const w3Id=`${domain}:${subkind?subkind+':':''}${sourceKey}`;
+  const body=stripWorkshopMeta(splitEntrySections(raw.content,subkind==='plant'?'plant':domain).narrativeBody).replace(/<%[\s\S]*?%>/g,'');
+  const imageUrls=extractImageUrls(body), compiled=role==='entry'?w3CompileRules(dossier,subkind==='plant'?'plant':domain,getEffectiveGeo()):null;
+  return rememberLoreAuthorSource({w3:true,id:w3Id,w3Id,sourceKey,domain,subkind,role,name,title:loreW3Title(raw)[0]||name,
+    disabled:raw.disable===true||raw.enabled===false,sourceWorld:raw._world??raw.world??raw.book??'',sourceUid:raw.uid,
+    body,fields,fieldRecords:dossier.records,travelerNote:dossier.note?.text||'',travelerNoteLabel:dossier.note?.label||'',
+    impactText:fields['影响']||'',impactLine:dossier.records['影响']?.line??null,category:fields['植物分类']||fields['材料分类']||fields['生物分类']||'',
+    grade:fields['品质与层级']||null,appearance:fields['外观特征']||fields['外形']||'',usage:fields['特性与用途']||'',
+    sourceCreature:fields['来源生物']||'',summary:fields['景象']||fields['核心定义']||fields['外观特征']||'',imageUrls,imageUrl:imageUrls[0]||'',
+    ...(compiled?{rule:compiled.patch,diagnostics:compiled.diagnostics}:{}),
+  },raw);
+}
+
 const loreAuthorSources=new WeakMap();
 function rememberLoreAuthorSource(entry,raw){loreAuthorSources.set(entry,raw);return entry;}
 function getLoreAuthorSource(entry){return loreAuthorSources.get(entry);}
@@ -488,6 +567,7 @@ function parseLoreEntries(rawEntries, opts) {
     const name = m[2].trim();
     if (META_SKIP_NAMES.has(name.replace(/\s+v?\d+\.\d+\.\d+$/i, '').trim())) continue;
 
+    const w3Entity=classifyWorldbookEntry(raw)?.domain==='weather'?w3ReadEntity(raw):null;
     const natural=compileXsmNaturalYaml(raw.content,'weather',getEffectiveGeo());
     const hasNatural=natural.split.hasNatural, body=stripWorkshopMeta(natural.split.narrativeBody);
     const { publicBody:content, travelerNote, travelerNoteLabel, fields }=readLoreDossier(body,'weather',name,natural.split);
@@ -568,7 +648,8 @@ function parseLoreEntries(rawEntries, opts) {
       rule, iconKey:rule.icon, regionIds:geoScope?.restricted ? effGeoScopeParents(geoScope) : rule.geo.regionIds, subRegionIds:geoScope?.restricted ? geoScope.subRegionIds : rule.geo.subRegionIds,
       months:rule.time.months, periods:rule.time.periods, weatherCondition:rule.sky.weatherCondition,
       content: body, travelerNote, travelerNoteLabel,
-      sourceWorld: raw.world || raw._world || ''
+      sourceWorld: raw.world || raw._world || '',
+      ...(w3Entity?{w3:true,w3Id:w3Entity.w3Id,sourceKey:w3Entity.sourceKey,sourceUid:w3Entity.sourceUid,sourceWorld:w3Entity.sourceWorld||raw.world||raw._world||'',travelerNote:w3Entity.travelerNote||travelerNote,travelerNoteLabel:w3Entity.travelerNoteLabel||travelerNoteLabel,impactText:w3Entity.impactText||''}: {})
     };
 
     // Prefer enabled entry if duplicate names exist across worldbooks
@@ -579,7 +660,7 @@ function parseLoreEntries(rawEntries, opts) {
   }
 
   const enabled = Object.values(byName).filter(x => !x.disabled);
-  return {
+  const result = {
     all: items,
     byName,
     enabled,
@@ -594,6 +675,9 @@ function parseLoreEntries(rawEntries, opts) {
       disaster: enabled.filter(x => x.tier === 'disaster')
     }
   };
+  // Keep the archival source inventory available without changing legacy JSON fingerprints.
+  Object.defineProperty(result, 'sourceList', { value: list.filter(raw => raw && /^\[DLC\]\[(天气|灾厄|气象)\]/.test(String(raw.comment || raw.name || '').trim())), enumerable: false });
+  return result;
 }
 
 /**
@@ -752,7 +836,7 @@ module.exports = {
   DEFAULT_WEATHER_BRACKET,
   extractField, parseMonths, parseRegionIds, parseSubRegionIds, loreMostSpecificSubs, parseBracketPair,
   rememberLoreAuthorSource,getLoreAuthorSource,
-  stripWorkshopMeta, readLoreDossier,
+  stripWorkshopMeta, readLoreDossier, classifyWorldbookEntry, w3ReadDossier, w3ReadEntity,
   parseLoreEntries,
   scanActiveWorldbooks,
   findBracketedLoreTerms,

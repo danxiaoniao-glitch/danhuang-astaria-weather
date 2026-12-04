@@ -48,6 +48,7 @@ const UI_MODULES = [
 
 const ORDER_PLAYER = [
   'poolKernel.js',
+  'impactBridge.js',
   'storageAdapter.js',
   'calendar.js',
   'regions.js',
@@ -73,6 +74,8 @@ const ORDER_PLAYER = [
   'creaturePool.js',
   'devEditor.js',
   'authoringRegistry.js',
+  'floraMaterialPool.js',
+  'virtualGreenLight.js',
   'hostResolver.js',
   'cdnUpdater.js',
   'turnCoordinator.js',

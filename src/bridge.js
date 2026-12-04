@@ -27,6 +27,10 @@ const WEATHER_BRACKET_KEY = '__astaria_weather_bracket__';
 const CONTINENT_BRIEF_KEY = '__astaria_weather_continent_brief__';
 const SUBREGION_BRIEF_KEY = '__astaria_weather_subregion_brief__';
 const PURE_CHASSIS_KEY = '__astaria_weather_pure_chassis__';
+const OCCULT_SYSTEM_KEY = '__astaria_occult_system_enabled__';
+const occultHostOriginalState = new Map();
+const OCCULT_CHAT_KEY = 'astaria_occult_system_enabled';
+const NEXT_TURN_CUES_KEY = 'astaria_next_turn_cues_v1';
 
 const REALISM_RULE_ATMOSPHERE = '天象规则(氛围感): 仅作氛围与非战斗互动，严禁借天象擅改战斗协议数值或造必死绝境。';
 const REALISM_RULE_BETA = '天象规则(最真实演算·测试版): 须真实演算天象与极端气象对剧情、状态、探索及战斗的实质影响（雷雨触电、冰雹/风暴伤与遮蔽视野、烈风致漂流物/探索机遇、极寒暑耗体等）；危局可致真实伤亡或逆转，须因果自洽公正，禁无端秒杀。';
@@ -99,6 +103,86 @@ function savePureChassisMode(host, enabled) {
   const next = enabled === true;
   try { getBridgeStorage(host)?.setItem(PURE_CHASSIS_KEY, next ? '1' : '0'); } catch (e) { /* ignore */ }
   return next;
+}
+
+function loadOccultSystemEnabled(host) {
+  try {
+    const vars = host?.getVariables?.({ type: 'chat' }) || {};
+    if (typeof vars[OCCULT_CHAT_KEY] === 'boolean') return vars[OCCULT_CHAT_KEY];
+    return getBridgeStorage(host)?.getItem(OCCULT_SYSTEM_KEY) !== '0';
+  } catch (e) { return true; }
+}
+function saveOccultSystemEnabled(host, enabled, { chatOverride = false } = {}) {
+  const next = enabled !== false;
+  try {
+    if (chatOverride && typeof host?.insertOrAssignVariables === 'function') {
+      host.insertOrAssignVariables({ [OCCULT_CHAT_KEY]: next }, { type: 'chat' });
+    } else getBridgeStorage(host)?.setItem(OCCULT_SYSTEM_KEY, next ? '1' : '0');
+  } catch (e) { /* Keep the current runtime value when persistence is unavailable. */ }
+  return next;
+}
+
+function occultHostEntryKey(bookName, row, index) {
+  return `${bookName}::${row?.uid ?? index}`;
+}
+function occultHostIsManaged(row) {
+  return /^\s*\[DLC\]\[神秘学\]/.test(String(row?.comment || row?.name || ''));
+}
+async function syncOccultWorldbooks(host, enabled) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  if (typeof h.getWorldbook !== 'function' || typeof h.createOrReplaceWorldbook !== 'function') {
+    return { hostStatus: 'unsupported', changedBooks: [], entries: 0 };
+  }
+  let names = [];
+  try {
+    if (typeof h.getWorldbookNames === 'function') names = await Promise.resolve(h.getWorldbookNames()) || [];
+    if (!names.length && typeof h.getChatWorldbookName === 'function') {
+      const chatBook = await Promise.resolve(h.getChatWorldbookName());
+      if (chatBook) names.push(chatBook);
+    }
+    if (typeof h.getCharWorldbookNames === 'function') {
+      const characterBooks = await Promise.resolve(h.getCharWorldbookNames()) || [];
+      names.push(...(Array.isArray(characterBooks) ? characterBooks : []));
+    }
+    if (typeof h.getGlobalWorldbookNames === 'function') {
+      const globalBooks = await Promise.resolve(h.getGlobalWorldbookNames()) || [];
+      names.push(...(Array.isArray(globalBooks) ? globalBooks : []));
+    }
+    names = [...new Set(names.map(String).filter(Boolean))];
+  } catch (error) { return { hostStatus: 'error', error: error.message, changedBooks: [], entries: 0 }; }
+  const report = [], target = enabled !== false;
+  for (const bookName of names) {
+    let source;
+    try { source = await Promise.resolve(h.getWorldbook(bookName)); }
+    catch (error) { report.push({ book: bookName, status: 'error', error: error.message }); continue; }
+    if (!Array.isArray(source)) continue;
+    const rows = source.map(row => row && typeof row === 'object' ? { ...row } : row);
+    let changed = false, count = 0;
+    rows.forEach((row, index) => {
+      if (!occultHostIsManaged(row)) return;
+      count++;
+      const key = occultHostEntryKey(bookName, row, index);
+      if (!occultHostOriginalState.has(key)) occultHostOriginalState.set(key, { enabled: row.enabled, disable: row.disable });
+      const original = occultHostOriginalState.get(key);
+      const nextEnabled = target ? (original.enabled ?? true) : false;
+      const nextDisable = target ? (original.disable ?? false) : true;
+      if (row.enabled !== nextEnabled || row.disable !== nextDisable) { row.enabled = nextEnabled; row.disable = nextDisable; changed = true; }
+    });
+    if (!count) continue;
+    if (changed) {
+      try {
+        await h.createOrReplaceWorldbook(bookName, rows);
+        const verify = await Promise.resolve(h.getWorldbook(bookName));
+        const valid = Array.isArray(verify) && verify.every((row, index) => !occultHostIsManaged(row) ||
+          (row.enabled === (target ? (occultHostOriginalState.get(occultHostEntryKey(bookName, row, index))?.enabled ?? true) : false) &&
+           row.disable === (target ? (occultHostOriginalState.get(occultHostEntryKey(bookName, row, index))?.disable ?? false) : true)));
+        if (!valid) { report.push({ book: bookName, status: 'conflict', entries: count }); continue; }
+        report.push({ book: bookName, status: 'updated', entries: count });
+      } catch (error) { report.push({ book: bookName, status: 'error', entries: count, error: error.message }); }
+    } else report.push({ book: bookName, status: 'unchanged', entries: count });
+  }
+  const failed = report.some(row => ['error', 'conflict'].includes(row.status));
+  return { hostStatus: failed ? 'error' : 'ok', changedBooks: report.filter(row => row.status === 'updated').map(row => row.book), entries: report.reduce((sum, row) => sum + (row.entries || 0), 0), report };
 }
 
 function formatPureChassisPhenologyLine(phenology, location) {
@@ -695,7 +779,9 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
   try {
     const creatureText = creature?.promptText ? `${creature.promptText}\n${STORY_YIELD_RULE}` : '';
     const injectionPatch = reduced ? turn.project(evaluated, {
-      weather: { text: promptText, meta: { v: injectObj.v, at: injectObj.at } }, creature: creatureText
+      weather: { text: promptText, meta: { v: injectObj.v, at: injectObj.at } },
+      creature: creatureText,
+      material: evaluated?.outputs?.material || { promptText: '' }
     }) : {
       [VAR_INJECT]: injectObj,
       ...(creature ? { [VAR_CREATURE_INJECT]: { msgId, text: creatureText } } : {})
@@ -710,7 +796,10 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
       ...reduced?.patch,
       ...injectionPatch
     };
+    const finalPatch = turn?.finalizePatch?.(patch, msgId);
+    if (finalPatch && typeof finalPatch === 'object') Object.assign(patch, finalPatch);
     createChatVarVault(h).host.insertOrAssignVariables(patch, { type: 'chat' });
+    turn?.afterCommit?.();
   } catch (e) {
     return false;
   }
@@ -2164,6 +2253,8 @@ module.exports = {
   VAR_MAGE_BIAS,
   VAR_CHASE_PINS,
   VAR_MEMO_SHARE,
+  NEXT_TURN_CUES_KEY,
+  OCCULT_CHAT_KEY,
   BRIDGE_BOOK_NAME,
   BRIDGE_ENTRY_NAME,
   formatSnapshotTimestamp,
@@ -2224,6 +2315,9 @@ module.exports = {
   saveSubRegionBrief,
   loadPureChassisMode,
   savePureChassisMode,
+  loadOccultSystemEnabled,
+  saveOccultSystemEnabled,
+  syncOccultWorldbooks,
   estimateTextTokens,
   getRealismTokenStats,
   extractNarrativeBodyForCodex, readNarrativeStoryBody,

@@ -160,6 +160,14 @@ function createUiLayoutVault(storage) {
   };
 }
 
+const W3_FREQUENCY_KEY = 'aw_freq_regulator_v1';
+const W3_FREQUENCY_FIELDS = Object.freeze(['weatherFreqMult','phenologyFreqMult','creatureFreqMult','floraEchoFreqMult']);
+const W3_FREQUENCY_PRESETS = Object.freeze({restrained:.5,balanced:1,rich:1.35,dense:1.8});
+
+function vaultFrequencyPreset(preset = 'balanced') {
+  return {version:1,preset,...Object.fromEntries(W3_FREQUENCY_FIELDS.map(key=>[key,W3_FREQUENCY_PRESETS[preset]]))};
+}
+
 function createSharedPrefsStore(layout, legacy) {
   const key = '__astaria_weather_prefs__';
   const bool = fallback => value => typeof value === 'boolean' ? value : fallback;
@@ -210,7 +218,37 @@ function createSharedPrefsStore(layout, legacy) {
     if (changed.length) for (const listener of listeners) listener(next, changed);
   }
   const geoKey='__aw_geo_overlay_local_v1__';
+  let triggerFrequency = Object.freeze(vaultFrequencyPreset());
+  try {
+    const saved = JSON.parse(layout.getItem(W3_FREQUENCY_KEY) || 'null');
+    if (saved?.version === 1 && W3_FREQUENCY_FIELDS.every(key=>typeof saved[key] === 'number' && Number.isFinite(saved[key]) && saved[key]>=0 && saved[key]<=2)) {
+      triggerFrequency = Object.freeze(Object.hasOwn(W3_FREQUENCY_PRESETS,saved.preset) ? vaultFrequencyPreset(saved.preset) :
+        {version:1,preset:'custom',...Object.fromEntries(W3_FREQUENCY_FIELDS.map(key=>[key,saved[key]]))});
+    }
+  } catch { /* damaged/missing preferences use the balanced preset */ }
+  function setTriggerFrequencyConfig(partial) {
+    if (!vaultRecord(partial)) throw new TypeError('Expected a frequency settings object');
+    if (partial.version !== undefined && partial.version !== 1) throw new RangeError('Unsupported frequency settings version');
+    const preset = partial.preset;
+    if (preset !== undefined && preset !== 'custom' && !Object.hasOwn(W3_FREQUENCY_PRESETS,preset)) throw new RangeError('Unknown frequency preset');
+    const next = preset && preset !== 'custom' ? vaultFrequencyPreset(preset) : {...triggerFrequency};
+    for (const key of W3_FREQUENCY_FIELDS) {
+      if (!Object.hasOwn(partial,key)) continue;
+      const value = partial[key];
+      if (!Number.isFinite(value) || value<0 || value>2) throw new RangeError(`Invalid frequency: ${key}`);
+      if (preset && preset !== 'custom' && value === next[key]) continue;
+      next[key] = Math.round(value*10)/10;
+      next.preset = 'custom';
+    }
+    if (preset === 'custom') next.preset = 'custom';
+    if (JSON.stringify(next) === JSON.stringify(triggerFrequency)) return triggerFrequency;
+    if (layout.setItem(W3_FREQUENCY_KEY,JSON.stringify(next)) !== true) throw new Error('Could not persist frequency settings');
+    return triggerFrequency = Object.freeze(next);
+  }
   return { get, patch, refresh, snapshot,
+    getTriggerFrequencyConfig: () => triggerFrequency,
+    setTriggerFrequencyConfig,
+    resetTriggerFrequencyConfig: () => setTriggerFrequencyConfig({preset:'balanced'}),
     getLocalGeoPatch() {try{return JSON.parse(layout.getItem(geoKey)||'null');}catch{return null;}},
     setLocalGeoPatch(value) {return (value===null?layout.removeItem(geoKey):layout.setItem(geoKey,JSON.stringify(value)))===true;},
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); } };

@@ -7,6 +7,30 @@ function domainFrozenDto(value) {
   return Object.freeze(copy);
 }
 
+// Persistence is deliberately a descriptor contract, not an arbitrary manifest payload.
+// Legacy adapters remain valid; namespaced journals must be replayable so rollback cannot
+// silently publish a journal whose state cannot be reconstructed.
+function createDescriptorPersistence(persistence) {
+  if (persistence == null) return undefined;
+  if (!persistence || typeof persistence !== 'object' || Array.isArray(persistence)) {
+    throw new TypeError('Invalid domain persistence descriptor');
+  }
+  const storageMode = persistence.storageMode;
+  if (storageMode !== 'namespaced' && storageMode !== 'legacy-adapter') {
+    throw new TypeError('Unsupported domain persistence storage mode');
+  }
+  if (storageMode === 'namespaced') {
+    if (typeof persistence.journalReducer !== 'function') {
+      throw new TypeError('Namespaced domain persistence requires journalReducer');
+    }
+    if (persistence.initialState !== undefined && typeof persistence.initialState !== 'function' &&
+        (!persistence.initialState || typeof persistence.initialState !== 'object' || Array.isArray(persistence.initialState))) {
+      throw new TypeError('Invalid domain persistence initialState');
+    }
+  }
+  return { ...persistence, storageMode };
+}
+
 function createDomainRegistry() {
   let descriptors = new Map();
   const catalogs = new Map();
@@ -44,7 +68,8 @@ function createDomainRegistry() {
     if (!/^[a-z][a-z0-9_]*$/.test(spec?.id || '') || typeof spec.evaluate !== 'function') {
       throw new TypeError('Invalid domain descriptor');
     }
-    return domainFrozenDto({ ...spec, consumes: [...new Set(spec.consumes ?? spec.dependsOnDomains ?? [])] });
+    return domainFrozenDto({ ...spec, persistence: createDescriptorPersistence(spec.persistence),
+      consumes: [...new Set(spec.consumes ?? spec.dependsOnDomains ?? [])] });
   }
   function registerDomain(spec) {
     const descriptor = makeDescriptor(spec);
@@ -83,4 +108,4 @@ function createDomainRegistry() {
   });
 }
 
-module.exports = { createDomainRegistry, domainFrozenDto };
+module.exports = { createDomainRegistry, domainFrozenDto, createDescriptorPersistence };

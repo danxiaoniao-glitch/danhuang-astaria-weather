@@ -1,7 +1,8 @@
 const { xsmYamlLexicon } = require('./xsmYamlLexicon');
 const { FESTIVALS } = require('./calendar');
 
-const xsmYamlProtocols={weather:'rules',creature:'creature-rules',phenology:'phenology-rules'};
+const xsmYamlProtocols={weather:'rules',creature:'creature-rules',phenology:'phenology-rules',plant:'plant-rules',material:'material-rules'};
+
 const xsmYamlNewEntity=new Set(['体型档位','食性角色','社会习性','生态位阶','全局显现']);
 const xsmYamlFlat={'适用大区':'适用大区','适用子区':'适用子区','适用月份':'适用月份','触发时段':'触发时段','安全度':'安全度','安全':'安全度','稀有权重':'基础权重'};
 const xsmYamlOwn=(o,k)=>Object.hasOwn(o||{},k);
@@ -445,6 +446,79 @@ function compileXsmNaturalYaml(rawContent,domain,effectiveGeo,context){
   const split=splitEntrySections(rawContent,domain),ir=normalizeToXsmIR(parseSafeNaturalYaml(split),domain,effectiveGeo);
   return {split,...validateXsmIR({...ir,...context})};
 }
+
+// V2 worldbooks keep their rule fields as ordinary dossier lines rather than an
+// XSM rule section. Compile one canonical W3 dossier path for every static domain;
+// the raw dossier remains the source of truth and unknown prose is never guessed.
+function w3CompileRules(dossier,domain,effectiveGeo){
+  const fields=dossier?.fields||{}, patch={}, diagnostics=[];
+  const text=(...keys)=>keys.map(key=>String(fields[key]??'').trim()).find(Boolean)||'';
+  const words=value=>String(value||'').split(/[、，,；;\/／+和及]/).map(x=>x.trim()).filter(Boolean);
+  const enumMap=(value,map)=>map[words(value)[0]];
+  const interval=value=>{
+    const m=/[\[［(（]\s*(-?\d+(?:\.\d+)?)\s*[,，]\s*(-?\d+(?:\.\d+)?)\s*[\]］)）]/.exec(String(value||''))
+      || /(-?\d+(?:\.\d+)?)\s*(?:~|～|至|到|-|—)\s*(-?\d+(?:\.\d+)?)/.exec(String(value||''));
+    if(!m)return undefined;
+    const min=Number(m[1]),max=Number(m[2]);
+    return Number.isFinite(min)&&Number.isFinite(max)&&min<=max?[min,max]:undefined;
+  };
+  const slotMap={炽暖:'heat',炽暖槽:'heat',热量:'heat',严寒:'cold',严寒槽:'cold',寒意:'cold',旱燥:'drought',旱燥槽:'drought',干旱:'drought',魔力:'mana',魔力槽:'mana',失衡:'imbalance',生态失衡:'imbalance'};
+  const severityMap={极轻度:'trace',轻度:'light',中度:'moderate',剧烈:'severe',极端剧烈:'extreme',极度剧烈:'extreme'};
+  if(domain==='phenology'){
+    const valence=enumMap(text('现象分类','现象性质'),{良性:'good',好:'good',中性:'neutral',中:'neutral',恶性:'bad',坏:'bad'});
+    const severity=severityMap[text('现象烈度')?.replace('极度剧烈','极端剧烈')];
+    if(valence)patch.valence=valence;if(severity)patch.severity=severity;
+    const volume=text('现象归卷');if(volume)patch.volume=volume;
+    const trend=text('关联趋势'), gates=[];
+    for(const clause of trend.split(/[+＋\/／]/).map(x=>x.trim()).filter(Boolean)){
+      const head=/^([^·\s（(]+)\s*(?:·\s*)?(.*)$/.exec(clause);if(!head)continue;
+      const slot=slotMap[head[1]];if(!slot)continue;const range=interval(head[2]);
+      if(range)gates.push({slot,stage:'custom',min:range[0],max:range[1]});
+    }
+    if(gates.length)patch.slotGates=gates;
+    const sky=text('天色前提');const weatherMap={晴朗:'clear',晴:'clear',多云:'cloudy',阴:'cloudy',雾:'mist',起雾:'mist',风:'wind',起风:'wind',小雨:'rain_light',雨:'rain',降水:'rain',雪:'snow',降雪:'snow',暴雨:'storm:rain',暴风:'storm',雷暴:'storm:thunder',沙暴:'storm:sand_heat',风沙:'sand'};
+    const weather=words(sky).map(x=>weatherMap[x]).filter(Boolean);if(weather.length)patch.conditions={weatherGroups:[weather]};
+    const timing=text('触发时段');if(/夜/.test(timing))patch.nightOnly=true;
+  } else if(domain==='creature'){
+    const profile={preferences:{}};
+    const schedule=enumMap(text('作息偏好'),{夜行:'night',昼行:'day',全天:'',不限:''});if(schedule!==undefined)profile.schedule=schedule;
+    const pref=text('三维偏好'), lines=pref.split(/\r?\n/);
+    for(const line of lines){const m=/^\s*([^:：]+)\s*[:：]\s*(.*)$/.exec(line);if(!m)continue;const range=interval(m[2]);if(!range)continue;const axis={生境安全:'safety',野外安全:'safety',魔力浓度:'mana',魔力:'mana',气候剧烈:'intensity',气候烈度:'intensity'}[m[1].trim()];if(axis)profile.preferences[axis]=range;}
+    const terrain=text('栖息地貌');const terrainMap={海洋:'ocean',海岸:'coast',森林:'forest',雨林:'rainforest',高山:'mountain',山地:'mountain',雪原:'snowfield',极寒:'arctic',沙漠:'desert',草原:'grassland',荒原:'steppe',沼泽:'swamp',湿地:'wetland',火山:'volcano',峡谷:'canyon',遗迹:'ruins',战场:'battlefield',洞窟:'cave'};
+    const terrainValues=words(terrain).map(x=>terrainMap[x]).filter(Boolean);if(terrainValues.length)profile.habitatTerrain=terrainValues;
+    if(Object.keys(profile.preferences).length||profile.schedule||profile.habitatTerrain)patch.ecologicalProfile=profile;
+    const size=enumMap(text('体型档位'),{微型:'tiny',小型:'tiny',中型:'medium',常规:'medium',大型:'large',巨型:'colossal',超巨型:'colossal'});if(size)patch.sizeClass=size;
+    const trophic=enumMap(text('食性角色'),{草食:'herbivore',植食:'herbivore',掠食:'predator',肉食:'predator',杂食:'omnivore'});if(trophic)patch.trophicRole=trophic;
+    const social=enumMap(text('社会习性'),{独居:'solitary',群居:'pack_herd',集群:'pack_herd',迁徙:'migratory'});if(social)patch.sociality=social;
+  } else if(domain==='weather'){
+    const tier=enumMap(text('天象层级','气象层级'),{大区:'region',星穹:'celestial',星象:'celestial',微观:'micro',局部:'micro',魔力:'mana',神恩:'grace',尊位:'sovereign',灾厄:'disaster'});if(tier)patch.tier=tier;
+    const icon=text('气象图标','图标');if(icon)patch.iconLabel=icon;
+  } else if(domain==='plant' || domain==='material'){
+    const monthsText=text('时令','适用月份','适用月份范围');
+    if(monthsText)patch.monthsText=monthsText;
+    const periodsText=text('触发时段','时段','获取与生长环境');
+    if(periodsText)patch.periodsText=periodsText;
+    const terrainText=text('出现地貌','栖息地貌','三维偏好');
+    if(terrainText)patch.terrainText=terrainText;
+    const geoText=text('出现大区','适用大区','出现子区','适用子区','出现城市/区域','常见地带','显现地带');
+    if(geoText){
+      patch.geoText=geoText;
+      if(effectiveGeo){
+        const regionText=text('出现大区','适用大区');
+        const subText=text('出现子区','适用子区');
+        if(regionText)patch.regionText=regionText;
+        if(subText)patch.subRegionText=subText;
+      }
+    }
+    const weight=text('稀有权重','基础权重','权重');
+    if(weight){const n=Number(String(weight).match(/[+-]?(?:\d+(?:\.\d+)?|\.\d+)/)?.[0]);if(Number.isFinite(n))patch.baseWeight=n;}
+    const source=text('来源生物','关联来源');if(source)patch.sourceCreature=source;
+    const impact=text('影响');if(impact)patch.impactText=impact;
+    const category=text(domain==='plant'?'植物分类':'材料分类');if(category)patch.category=category;
+    const grade=text('品质与层级');if(grade)patch.grade=grade;
+  }
+  return {ir:{domain,protocol:xsmYamlProtocols[domain]||'custom-rules',fields},patch,diagnostics};
+}
 function stripXsmRuleSectionsForProse(rawContent,domain){
   return splitEntrySections(rawContent,domain).narrativeBody.replace(/<%#[\s\S]*?%>/g,'');
 }
@@ -604,5 +678,5 @@ function serializeXsmNaturalYaml(domain,form){
   return {content:result,diagnostics:compiled.diagnostics};
 }
 
-module.exports={splitEntrySections,parseSafeNaturalYaml,normalizeToXsmIR,validateXsmIR,mergeThreeLayerRules,compileXsmNaturalYaml,stripXsmRuleSectionsForProse,serializeXsmNaturalYaml,
-  xsmYamlLeafRecords,xsmYamlComparable,xsmYamlEditNatural,xsmYamlStripSpans,xsmYamlConversionError,xsmYamlEqual,xsmYamlMerge,xsmYamlGet,xsmYamlSet};
+module.exports={w3CompileRules,splitEntrySections,parseSafeNaturalYaml,normalizeToXsmIR,validateXsmIR,mergeThreeLayerRules,compileXsmNaturalYaml,stripXsmRuleSectionsForProse,serializeXsmNaturalYaml,
+  xsmYamlLeafRecords,xsmYamlComparable,xsmYamlEditNatural,xsmYamlStripSpans,xsmYamlConversionError,xsmYamlEqual,xsmYamlMerge,xsmYamlGet,xsmYamlSet,w3CompileRules};

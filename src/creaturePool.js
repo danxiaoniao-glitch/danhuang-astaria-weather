@@ -365,6 +365,10 @@ function createCreatureDomain() {
   return { id: 'creature', label: '生物', version: 1, consumes: ['weather'], skipSamplingInPureChassis: true,
     worldbook: { parseEntries: parseCreatureEntries, includeDisabled: true },
     evaluate: evaluateCreatureTurn,
+    modifierAxes: ['axis.temperature','axis.moisture','axis.mana','axis.intensity','axis.safety','ecology.multiplier'],
+    applyModifiers(result) {
+      return result ? { environmentPatch: result.environmentModifier, ecologyMultiplier: result.ecologyMultiplier } : null;
+    },
     evaluateSilent: ({ journalEvents, journalState, poolPolicy, turnCtx }) => turnCtx.pureChassisMode
       ? { enabled: true, events: journalEvents, unlocked: journalState.unlocked, view: { ...journalState, promptText: '' } }
       : { enabled: poolPolicy.enabled, events: journalEvents, unlocked: journalState.unlocked,

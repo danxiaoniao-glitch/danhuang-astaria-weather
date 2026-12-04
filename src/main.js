@@ -9,11 +9,12 @@ const { createTurnCoordinator, createTurnRuntime } = require('./turnCoordinator'
 
 const { parseLoreEntries } = require('./loreScanner');
 const { createCreatureDomain } = require('./creaturePool');
+const { createMaterialDomain: floraMaterialCreateDomain } = require('./floraMaterialPool');
 const { createChatVarVault, createUiLayoutVault, createSharedPrefsStore, createJsonPreferences, resolveAstariaStorage } = require('./storageAdapter');
 const { createWeatherDomain } = require('./engine');
 const { loadRealismMode, saveRealismMode,
   loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief, loadSubRegionBrief, saveSubRegionBrief,
-  loadPureChassisMode, savePureChassisMode, estimateTextTokens } = require('./bridge');
+  loadPureChassisMode, savePureChassisMode, loadOccultSystemEnabled, saveOccultSystemEnabled, estimateTextTokens } = require('./bridge');
 const { createTextFloatController } = require('./textFloat');
 const { createMemoBookController } = require('./memoBook');
 const { createMapUiController } = require('./ui');
@@ -79,7 +80,8 @@ function bootAstariaWeather(host) {
     realismMode: { read: () => loadRealismMode(h), write: value => saveRealismMode(h, value) },
     weatherBracket: { read: () => loadWeatherBracket(h), write: value => saveWeatherBracket(h, value) },
     continentBrief: { read: () => loadContinentBrief(h), write: value => saveContinentBrief(h, value) },
-    subRegionBrief: { read: () => loadSubRegionBrief(h), write: value => saveSubRegionBrief(h, value) }
+    subRegionBrief: { read: () => loadSubRegionBrief(h), write: value => saveSubRegionBrief(h, value) },
+    occultSystemEnabled: { read: () => loadOccultSystemEnabled(h), write: value => saveOccultSystemEnabled(h, value) }
   });
   const getThemeDoc = () => STATE.uiCtrl?.getDiagSnapshot?.()?.doc || null;
   const textFloatDocFound = () => Boolean(STATE.textFloatCtrl?.getDiagSnapshot?.()?.docFound);
@@ -109,6 +111,7 @@ function bootAstariaWeather(host) {
   domains.registerDomain(createWeatherDomain());
   domains.registerDomain(createCreatureDomain());
   domains.registerDomain(createPhenologyDomain(phenologyExtensions));
+  domains.registerDomain(floraMaterialCreateDomain());
   const pools = createPoolCodexService(domains, backendStorage, createLegacyPoolAdapters(h, STATE.creature, prefsStore, writeCreaturePreference));
   const coordinator = createTurnCoordinator({ domains, pools, injection, estimateTokens: estimateTextTokens });
   const backend = createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coordinator, environmentExtensions, phenologyExtensions,

@@ -6,7 +6,7 @@ const ETERNAL_MODE_KEY = 'astaria_weather_eternal_mode';
 
 const HOST_API_FUNCTIONS = new Set([
   'getVariables', 'insertOrAssignVariables', 'replaceVariables', 'getMessageVar', 'getWorldbook',
-  'getCharWorldbookNames', 'getChatWorldbookName', 'getGlobalWorldbookNames',
+  'getWorldbookNames', 'getCharWorldbookNames', 'getChatWorldbookName', 'getGlobalWorldbookNames',
   'createOrReplaceWorldbook', 'rebindGlobalWorldbooks', 'getChatMessages', 'getLastMessageId', 'eventOn'
 ]);
 const HOST_API_OBJECTS = new Set(['tavern_events', 'SillyTavern', 'TavernHelper']);

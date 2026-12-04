@@ -2,7 +2,7 @@
 const xsmYamlLexicon = (() => {
   const sections=Object.fromEntries(['环境条件','生态偏好','抽选调度','环境修正','伴生修正','跨槽余波'].map(k=>[k,k]));
   Object.assign(sections,{触发条件:'环境条件',出现门限:'环境条件'});
-  const fields={weather:{},creature:{},phenology:{}},enums={};
+  const fields={weather:{},creature:{},phenology:{},plant:{},material:{}},enums={};
   const add=(d,p,n,kind,target,extra={})=>{
     const [label,...aliases]=n.split('|');const spec={key:label,label,kind,target:target?target.split('.'):[],status:'active',...extra};
     for(const k of [label,...aliases])(fields[d][p]??={})[k]=spec;
@@ -85,6 +85,19 @@ const xsmYamlLexicon = (() => {
       ax(p,'habitatSafety',ep+'preferences.safety');ax(p,'magic',ep+'preferences.mana');ax(p,'intensity',ep+'preferences.intensity');
       A(p,'魔力依赖','bool',ep+'manaDependent');L(p,'偏好地貌',ep+'habitatTerrain','tag');L(p,'活跃天气',ep+'affinities.weather','affinity');L(p,'活跃时段',ep+'affinities.periods','period');
       A(p,'生态信号牵引','reserved','',reserved);A('伴生修正','目标','text','axis');A('伴生修正','偏移','delta','offset',num(-35,35));
+    }else if(d==='plant'||d==='material'){
+      const kind=d==='plant'?'植物分类':'材料分类';
+      A('',kind,'text','category');
+      A('', '品质与层级','text','grade');
+      A('', '来源生物|关联来源','text','sourceCreature');
+      A('', '影响','text','impactText');
+      A('', '稀有权重|基础权重','number','baseWeight',num(.05,10));
+      A(g,'适用月份|时令','months','months');
+      A(g,'触发时段|获取与生长环境','text','periodsText');
+      A(g,'出现大区','region','regionIds');
+      A(g,'出现子区','subregion','subRegionIds');
+      A(g,'出现城市/区域|常见地带|显现地带','text','locationInRegion');
+      A(g,'出现地貌|栖息地貌','enums','terrainTags',en('tag'));
     }else{
       E('','现象分类|现象性质','valence','valence');E('','现象烈度','severity','severity');A('','现象归卷','text','volume');
       A(g,'允许结界内','bool','allowSanctuary');A(g,'仅限夜间','bool','nightOnly');ax(g,'safety','safetyMin');A(g,'槽位门限','slots','slotGates');
