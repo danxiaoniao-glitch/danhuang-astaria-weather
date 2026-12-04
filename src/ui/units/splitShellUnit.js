@@ -25,11 +25,11 @@ function renderCodexHero(codexModal, ctx, replay) {
   if (!Number.isInteger(UI.codexHeroStage)) UI.codexHeroStage = codexHeroSeen(ctx) ? -1 : 0;
   const old = codexModal.querySelector('[data-aw-codex-hero]');
   if (UI.codexHeroStage < 0) { old?.remove(); return; }
-  const doc = UI.doc || codexModal.ownerDocument;
+  const doc = codexModal.ownerDocument || UI.doc;
   if (!doc?.createElement) return;
   const stage = UI.codexHeroStage;
   const title = stage === 0 ? '项目创作者' : '致谢帮助者';
-  const detail = stage === 0 ? '蛋黄鸟派 · ruaji' : '宇宙设定支持：fiona<br>魔兽系统支持：hkg3<br>图鉴立绘提供：大白兔泡芙';
+  const detail = stage === 0 ? '蛋黄鸟派 · 鼠鼠剧终' : '宇宙设定支持：fiona<br>魔兽系统支持：hkg3<br>图鉴立绘提供：大白兔泡芙';
   const hero = old || doc.createElement('div');
   hero.className = 'aw-codex-hero';
   hero.setAttribute('data-aw-codex-hero', String(stage + 1));
@@ -48,7 +48,7 @@ function renderCodexHero(codexModal, ctx, replay) {
   }
   const stageClass = stage === 0 ? 'aw-hero-stage--initial' : 'aw-hero-stage--in';
   const stageHtml = `<div class="aw-hero-stage ${stageClass}">
-    <div class="aw-hero-eyebrow">阿斯塔利亚 · 世界天象预报</div>
+    <div class="aw-hero-eyebrow">阿斯塔利亚世界</div>
     <div class="aw-hero-title">${title}</div>
     <div class="aw-hero-rule"></div>
     <div class="aw-hero-detail">${detail}</div>
@@ -67,7 +67,7 @@ function renderCodexHero(codexModal, ctx, replay) {
     ev?.stopPropagation?.();
     if (stage === 0) { UI.codexHeroStage = 1; renderCodexHero(codexModal, ctx); return; }
     UI.codexHeroStage = -1; UI.codexHeroSeen = true;
-    try { (UI.doc?.defaultView || doc.defaultView)?.localStorage?.setItem(CODEX_HERO_SEEN_KEY, '1'); } catch (e) { /* session fallback */ }
+    try { (doc.defaultView || UI.doc?.defaultView)?.localStorage?.setItem(CODEX_HERO_SEEN_KEY, '1'); } catch (e) { /* session fallback */ }
     const win = doc.defaultView;
     const canAnimate = typeof win?.matchMedia === 'function' && !win.matchMedia('(prefers-reduced-motion: reduce)').matches && typeof win.setTimeout === 'function';
     const exitGhost = canAnimate && typeof hero.cloneNode === 'function' ? hero.cloneNode(true) : null;
@@ -362,7 +362,7 @@ function ensureWorkbenchShell(codexModal, ctx) {
     return existing;
   }
 
-  const doc = liveCtx.doc || (liveCtx.UI && liveCtx.UI.doc) || codexModal.ownerDocument;
+  const doc = codexModal.ownerDocument || liveCtx.doc || (liveCtx.UI && liveCtx.UI.doc);
   if (!doc || typeof doc.createElement !== 'function') return null;
 
   codexModal.innerHTML = '';

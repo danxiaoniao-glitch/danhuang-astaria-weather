@@ -299,7 +299,7 @@ function scheduleInitialAutoReload(host, opts) {
       ].join('');
       if (!notice.parentElement) doc.body.appendChild(notice);
     }
-    notice.innerHTML = `<span style="flex:1;min-width:190px">✦ 《阿斯塔利亚 · 世界天象预报 v${SCRIPT_VERSION}》（创作者：<b>蛋黄鸟派</b>）已启用，<b>${rem} 秒</b>后将自动刷新网页以确保世界书与天象完整载入…</span>` +
+    notice.innerHTML = `<span style="flex:1;min-width:190px">✦ 《阿斯塔利亚世界 v${SCRIPT_VERSION}》（创作者：<b>蛋黄鸟派</b>）已启用，<b>${rem} 秒</b>后将自动刷新网页以确保世界书与天象完整载入…</span>` +
       '<button type="button" data-aw-rld="now" style="padding:3px 9px;border-radius:999px;cursor:pointer;font-size:11px;font-weight:700;border:1px solid var(--theme-primary-bg,#8b3a2b);background:var(--theme-primary-bg,#8b3a2b);color:var(--theme-primary-text,#fffaf0)">立即刷新</button>' +
       '<button type="button" data-aw-rld="cancel" style="padding:3px 8px;border-radius:999px;cursor:pointer;font-size:11px;border:1px solid var(--theme-card-border,rgba(145,114,70,0.5));background:transparent;color:var(--theme-text-secondary,#5a4632)">暂不刷新</button>';
     const nowBtn = notice.querySelector ? notice.querySelector('[data-aw-rld="now"]') : null;

@@ -211,8 +211,8 @@ function createMapModulesAndSettings(ctx) {
     mp._awTokenSig = tokenSig;
 
     const rows = [
-      ['map', '地图天象预报', '大区气象、子区实况、星穹共鸣与三日预报', UI.modMapView],
-      ['text', '正文天象浮窗', '正文专有天象词条高亮与随文解释浮窗', UI.modTextFloat],
+      ['map', '地图世界视图', '大区气象、子区实况、现象蓄压、物产与三日预报', UI.modMapView],
+      ['text', '正文世界浮窗', '正文天象、生物、现象与材料词条高亮及随文浮窗', UI.modTextFloat],
       ['memo', '手账本', '默认关闭；开启后从酒馆魔棒菜单打开（已写内容永久保留）', UI.modMemoBook]
     ];
     if (hasCreature && (opts.api?.pool?.setDomainEnabled || typeof opts.setCreatureEnabled === 'function')) {
@@ -254,7 +254,7 @@ function createMapModulesAndSettings(ctx) {
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
         <span class="aw-mod-info"><span class="aw-mod-name">可选图鉴快捷入口</span><span class="aw-mod-desc">默认全部关闭，保留工具栏原有图鉴入口。</span></span>
       </div>
-      ${[['floating', '图鉴浮球'], ['tavern', '酒馆魔棒图鉴项'], ['input', '输入框上方图鉴按钮']].map(([id, label]) => `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><span class="aw-mod-name">${label}</span><button type="button" class="aw-mod-toggle ${shortcutState[id] ? 'aw-mod-toggle--on' : ''}" data-aw-codex-shortcut="${id}">${shortcutState[id] ? '已开启' : '已关闭'}</button></div>`).join('')}
+      ${[['floating', '随行图鉴典籍（全局悬浮）'], ['tavern', '酒馆魔棒图鉴项'], ['input', '输入框上方图鉴按钮']].map(([id, label]) => `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><span class="aw-mod-name">${label}</span><button type="button" class="aw-mod-toggle ${shortcutState[id] ? 'aw-mod-toggle--on' : ''}" data-aw-codex-shortcut="${id}">${shortcutState[id] ? '已开启' : '已关闭'}</button></div>`).join('')}
     </div>`;
 
     html += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:4px">
@@ -1032,10 +1032,10 @@ function createMapModulesAndSettings(ctx) {
     }
 
     if (UI.modMapView) {
-      html += `<button type="button" class="aw-btn ${UI.forecastMode ? 'aw-btn--active' : ''}" data-aw-act="toggle-mode"><span>${UI.forecastMode ? '返回地图' : '天象预报'}</span></button>`;
+      html += `<button type="button" class="aw-btn ${UI.forecastMode ? 'aw-btn--active' : ''}" data-aw-act="toggle-mode"><span>${UI.forecastMode ? '返回地图' : '世界'}</span></button>`;
     }
 
-    html += `<button type="button" class="aw-btn aw-btn--mini aw-btn--fold ${!isCollapsed ? 'aw-btn--active' : ''}" data-aw-act="toggle-tb-fold" title="${isCollapsed ? '展开图鉴、子区、调节与总控' : '收起右上角工具栏'}">${isCollapsed ? `天象 ▾${redDotHtml}` : '收起 ▴'}</button>`;
+    html += `<button type="button" class="aw-btn aw-btn--mini aw-btn--fold ${!isCollapsed ? 'aw-btn--active' : ''}" data-aw-act="toggle-tb-fold" title="${isCollapsed ? '展开图鉴、子区、调节与总控' : '收起右上角工具栏'}">${isCollapsed ? `世界 ▾${redDotHtml}` : '收起 ▴'}</button>`;
 
     const isCol = !isCollapsed && UI.toolbarOrientation === 'col';
     const isLeftTb = Boolean(UI.hudPos && UI.hudPos.toolbar && Number.isFinite(UI.hudPos.toolbar.x) && UI.hudPos.toolbar.x < 0.35);
@@ -1160,7 +1160,7 @@ function createMapModulesAndSettings(ctx) {
     const lmMode = UI.landmarkDisplayMode || 'always';
     const lmModeText = lmMode === 'hidden' ? '隐藏' : (lmMode === 'near' ? '仅近景 (>=1.5x)' : '常显');
     const fontText = UI.fontScale < 0.95 ? '小' : (UI.fontScale > 1.05 ? '大' : '适中');
-    let html = '<div class="aw-card-head"><span style="font-weight:800;font-size:12px">天象视图调节</span><button type="button" class="aw-close-btn" data-aw-act="close-settings">×</button></div>';
+    let html = '<div class="aw-card-head"><span style="font-weight:800;font-size:12px">世界视图调节</span><button type="button" class="aw-close-btn" data-aw-act="close-settings">×</button></div>';
 
     html += `<div class="aw-set-row">
       <div class="aw-set-head"><span>原版城市地标显隐</span><span class="aw-set-val" data-aw-val="marker">${opText}</span></div>

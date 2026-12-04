@@ -3,9 +3,38 @@
 
 const GLOBAL_HUD_APPLETS = new Map();
 const GLOBAL_CHAT_PORTALS = new Map();
-const CODEX_SHORTCUT_APPLET_ID = '__aw_builtin_codex_ball__';
+const CODEX_SHORTCUT_APPLET_ID = '__aw_codex_floating_book__';
+const LEGACY_CODEX_SHORTCUT_APPLET_ID = '__aw_builtin_codex_ball__';
 const CODEX_SHORTCUT_PORTAL_ID = '__aw_builtin_codex_tavern__';
 const CODEX_SHORTCUT_INPUT_ID = '__aw_builtin_codex_input__';
+const CODEX_FBOOK_CSS_ID = '__aw_codex_floating_book_css__';
+const { collectAccessibleDocs, resolveTavernHostDoc } = require('../host/docBridge');
+
+const CODEX_FBOOK_CSS = `
+@keyframes awFbookStarPulse { 0%,100%{opacity:.82;filter:drop-shadow(0 0 0 rgba(212,180,120,0))} 50%{opacity:1;filter:drop-shadow(0 0 5px rgba(212,180,120,.38))} }
+#__aw_codex_floating_book__.aw-fbook{--aw-fb-leather-hi:#352b22;--aw-fb-leather-lo:#1f1914;--aw-fb-spine:#17120e;--aw-fb-brass:#d4b478;--aw-fb-brass-soft:rgba(212,180,120,.38);--aw-fb-paper:#efe4cc;--aw-fb-paper-line:#cbb996;--aw-fb-ribbon:#b89558;--aw-fb-plaque-bg:rgba(26,21,17,.94);--aw-fb-plaque-fg:#f3ead8;--aw-fb-plaque-sub:#b3a389;position:fixed;right:16px;bottom:max(108px,calc(env(safe-area-inset-bottom,0px) + 92px));z-index:2147482900;width:46px;height:54px;padding:0;border:none;background:transparent;cursor:pointer;user-select:none;-webkit-user-select:none;touch-action:none;perspective:420px;outline:none;font-family:"Noto Serif SC","PingFang SC","Microsoft YaHei",serif;transition:transform 220ms cubic-bezier(.22,1,.36,1),opacity 200ms ease}
+html[data-theme-mode="light"] #__aw_codex_floating_book__.aw-fbook,body.light-mode #__aw_codex_floating_book__.aw-fbook{--aw-fb-leather-hi:#f5ecd8;--aw-fb-leather-lo:#e4d4b7;--aw-fb-spine:#cbb592;--aw-fb-brass:#6e532b;--aw-fb-brass-soft:rgba(110,83,43,.36);--aw-fb-paper:#fffdf7;--aw-fb-paper-line:#d6c7ab;--aw-fb-ribbon:#9c7a44;--aw-fb-plaque-bg:rgba(248,241,226,.96);--aw-fb-plaque-fg:#2f2519;--aw-fb-plaque-sub:#75634b}
+.aw-fbook-tome{position:relative;display:block;width:100%;height:100%;transform-style:preserve-3d;transition:transform 220ms cubic-bezier(.22,1,.36,1),filter 220ms ease;filter:drop-shadow(0 6px 16px rgba(0,0,0,.36))}
+.aw-fbook-pages{position:absolute;top:3px;bottom:3px;right:0;width:6px;border-radius:0 4px 4px 0;background:repeating-linear-gradient(180deg,var(--aw-fb-paper) 0,var(--aw-fb-paper) 2px,var(--aw-fb-paper-line) 2px,var(--aw-fb-paper-line) 3px);border:1px solid var(--aw-fb-brass-soft);border-left:none}
+.aw-fbook-cover{position:absolute;inset:0 3px 0 0;display:flex;align-items:stretch;border-radius:3px 6px 6px 3px;background:linear-gradient(145deg,var(--aw-fb-leather-hi) 0%,var(--aw-fb-leather-lo) 100%);border:1px solid var(--aw-fb-brass-soft);box-shadow:inset 0 1px 0 rgba(255,255,255,.10),inset 0 -1px 0 rgba(0,0,0,.28);transform-origin:left center;transition:transform 240ms cubic-bezier(.22,1,.36,1),border-color 180ms ease;overflow:hidden}
+.aw-fbook-spine{width:7px;flex-shrink:0;background:linear-gradient(180deg,transparent 16%,var(--aw-fb-brass-soft) 16%,var(--aw-fb-brass-soft) 19%,transparent 19%,transparent 81%,var(--aw-fb-brass-soft) 81%,var(--aw-fb-brass-soft) 84%,transparent 84%),var(--aw-fb-spine);border-right:1px solid var(--aw-fb-brass-soft)}
+.aw-fbook-frame{flex:1;margin:4px;border-radius:2px 3px 3px 2px;border:1px solid color-mix(in srgb,var(--aw-fb-brass) 28%,transparent);display:flex;align-items:center;justify-content:center;color:var(--aw-fb-brass)}
+.aw-fbook-svg{display:block;animation:awFbookStarPulse 4.2s ease-in-out infinite}
+.aw-fbook-ribbon{position:absolute;right:9px;bottom:-5px;width:7px;height:8px;background:var(--aw-fb-ribbon);clip-path:polygon(0 0,100% 0,100% 100%,50% 68%,0 100%);transition:height 180ms cubic-bezier(.22,1,.36,1),bottom 180ms cubic-bezier(.22,1,.36,1)}
+.aw-fbook:hover:not(.is-dragging) .aw-fbook-tome,.aw-fbook:focus-visible .aw-fbook-tome{transform:translateY(-2px);filter:drop-shadow(0 9px 20px rgba(0,0,0,.44))}
+.aw-fbook:hover:not(.is-dragging) .aw-fbook-cover,.aw-fbook[aria-expanded="true"] .aw-fbook-cover{transform:rotateY(-14deg);border-color:var(--aw-fb-brass)}
+.aw-fbook:hover:not(.is-dragging) .aw-fbook-ribbon{height:11px;bottom:-8px}
+.aw-fbook:active:not(.is-dragging) .aw-fbook-tome{transform:scale(.95);transition-duration:80ms}
+.aw-fbook:focus-visible .aw-fbook-cover{box-shadow:0 0 0 2px var(--aw-fb-brass)}
+.aw-fbook.is-docked[data-aw-side="right"]:not(:hover):not(:focus-visible):not([aria-expanded="true"]):not(.is-dragging){transform:translateX(24px);opacity:.84}
+.aw-fbook.is-docked[data-aw-side="left"]:not(:hover):not(:focus-visible):not([aria-expanded="true"]):not(.is-dragging){transform:translateX(-24px);opacity:.84}
+.aw-fbook-plaque{position:absolute;top:50%;right:calc(100% + 10px);transform:translateY(-50%) translateX(6px);opacity:0;pointer-events:none;white-space:nowrap;display:flex;flex-direction:column;align-items:flex-end;gap:1px;padding:5px 10px;border-radius:7px;border:1px solid var(--aw-fb-brass-soft);background:var(--aw-fb-plaque-bg);color:var(--aw-fb-plaque-fg);box-shadow:0 6px 18px rgba(0,0,0,.34);backdrop-filter:blur(6px);transition:opacity 180ms ease,transform 200ms cubic-bezier(.22,1,.36,1)}
+.aw-fbook[data-aw-side="left"] .aw-fbook-plaque{right:auto;left:calc(100% + 10px);align-items:flex-start;transform:translateY(-50%) translateX(-6px)}
+.aw-fbook:hover:not(.is-dragging) .aw-fbook-plaque,.aw-fbook:focus-visible .aw-fbook-plaque{opacity:1;transform:translateY(-50%) translateX(0)}
+.aw-fbook-plaque-title{font-size:11.5px;font-weight:700;letter-spacing:.06em;line-height:1.3}.aw-fbook-plaque-sub{font-size:9.5px;color:var(--aw-fb-plaque-sub);font-family:"Noto Sans SC",sans-serif;line-height:1.25}
+@media(max-width:640px){#__aw_codex_floating_book__.aw-fbook{width:40px;height:48px}.aw-fbook-svg{width:19px;height:22px}.aw-fbook-plaque{display:none}}
+@media(prefers-reduced-motion:reduce){#__aw_codex_floating_book__.aw-fbook,.aw-fbook-tome,.aw-fbook-cover,.aw-fbook-ribbon,.aw-fbook-plaque,.aw-fbook-svg{animation:none!important;transition-duration:.01ms!important}}
+`;
 
 function hudAppletUnlockToast(spec) {
   const emit = root => {
@@ -62,6 +91,8 @@ function createHudAppletRegistry(initialOpts) {
   let lastLayerDoc = null;
   let lastPortalDoc = null;
   const init = initialOpts || {};
+  const instanceToken = Symbol('awHudShortcut');
+  let lastHostDoc = null;
 
   if (Array.isArray(init.applets)) {
     init.applets.forEach(spec => {
@@ -89,72 +120,198 @@ function createHudAppletRegistry(initialOpts) {
     if (typeof c.renderCodexModal === 'function') c.renderCodexModal(true);
   }
 
-  function syncBuiltinCodexShortcuts(ctx) {
-    const c = ctx || {};
-    const UI = c.UI || {};
-    const doc = UI.doc;
-    const ballOn = UI.modCodexFloatingBall === true;
-    const portalOn = UI.modCodexTavernPortal === true;
-    const inputOn = UI.modCodexInputButton === true;
-    if (ballOn) {
-      const spec = localApplets.get(CODEX_SHORTCUT_APPLET_ID) || {
-        id: CODEX_SHORTCUT_APPLET_ID, label: '图鉴浮球', title: '打开阿斯塔利亚图鉴',
-        isCornerPop: false, hudDraggable: false, order: -1000, showInToolbar: false,
-        elementId: CODEX_SHORTCUT_APPLET_ID,
-        ensureElement(actx, anchor, targetDoc) {
-          let el = typeof targetDoc.getElementById === 'function' ? targetDoc.getElementById(CODEX_SHORTCUT_APPLET_ID) : null;
-          if (!el) {
-            el = targetDoc.createElement('button');
-            el.type = 'button';
-            el.id = CODEX_SHORTCUT_APPLET_ID;
-            el.textContent = '图鉴';
-            el.setAttribute('aria-label', '打开阿斯塔利亚图鉴');
-            el.style.cssText = 'position:fixed;right:18px;bottom:92px;z-index:99985;border:1px solid var(--theme-card-border,#8b7355);border-radius:999px;padding:8px 13px;background:var(--theme-card-bg,#fff8e7);color:var(--theme-text,#4a3728);box-shadow:0 4px 18px rgba(0,0,0,.18);cursor:pointer';
-            el.onclick = ev => { ev.stopPropagation(); openBuiltinCodex(actx); };
-            (targetDoc.body || targetDoc.documentElement).appendChild(el);
-          }
-        },
-        render(actx) {
-          const targetDoc = actx.UI && actx.UI.doc;
-          const el = targetDoc && typeof targetDoc.getElementById === 'function' ? targetDoc.getElementById(CODEX_SHORTCUT_APPLET_ID) : null;
-          if (el) el.style.display = actx.UI.modCodexFloatingBall === true ? '' : 'none';
-        }
-      };
-      localApplets.set(CODEX_SHORTCUT_APPLET_ID, spec);
-    } else {
-      localApplets.delete(CODEX_SHORTCUT_APPLET_ID);
-      const el = doc && typeof doc.getElementById === 'function' ? doc.getElementById(CODEX_SHORTCUT_APPLET_ID) : null;
-      if (el) el.remove();
+  function disposeBookNode(el) {
+    if (!el) return;
+    try { if (typeof el._awDispose === 'function') el._awDispose(); } catch (e) { /* ignore */ }
+    try { el.remove?.(); } catch (e) { /* ignore */ }
+  }
+
+  function removeShortcutNodes(docs, includeCss = false) {
+    for (const d of docs) {
+      try {
+        disposeBookNode(d.getElementById?.(CODEX_SHORTCUT_APPLET_ID));
+        disposeBookNode(d.getElementById?.(LEGACY_CODEX_SHORTCUT_APPLET_ID));
+        d.getElementById?.(CODEX_SHORTCUT_PORTAL_ID)?.remove?.();
+        d.getElementById?.(CODEX_SHORTCUT_INPUT_ID)?.remove?.();
+        d.querySelectorAll?.('[data-aw-chat-portal="__aw_builtin_codex_tavern__"]').forEach?.(el => el.remove?.());
+        if (includeCss) d.getElementById?.(CODEX_FBOOK_CSS_ID)?.remove?.();
+      } catch (e) { /* ignore cross-document cleanup */ }
     }
+  }
+
+  function ensureFbookStyles(doc) {
+    if (!doc || doc.getElementById?.(CODEX_FBOOK_CSS_ID)) return;
+    const style = doc.createElement('style');
+    style.id = CODEX_FBOOK_CSS_ID;
+    style.textContent = CODEX_FBOOK_CSS;
+    (doc.head || doc.documentElement || doc.body)?.appendChild?.(style);
+  }
+
+  function applyBookPosition(el, UI, win) {
+    if (!el?.style) return;
+    const vw = Number(win?.innerWidth) || 1440;
+    const vh = Number(win?.innerHeight) || 900;
+    const pos = UI.codexBookPos || { xRatio: null, yRatio: 0.78, side: 'right', docked: false };
+    const top = Math.max(8, Math.min(vh - 62, Number(pos.yRatio) * vh));
+    el.style.top = `${Math.round(top)}px`;
+    el.style.bottom = 'auto';
+    el.classList.toggle?.('is-docked', Boolean(pos.docked));
+    el.setAttribute?.('data-aw-side', pos.side === 'left' ? 'left' : 'right');
+    if (pos.docked) {
+      el.style.left = pos.side === 'left' ? '0px' : 'auto';
+      el.style.right = pos.side === 'left' ? 'auto' : '0px';
+    } else if (pos.xRatio !== null && Number.isFinite(Number(pos.xRatio))) {
+      el.style.left = `${Math.round(Math.max(8, Math.min(vw - 54, Number(pos.xRatio) * vw)))}px`;
+      el.style.right = 'auto';
+    } else {
+      el.style.left = 'auto';
+      el.style.right = '16px';
+    }
+  }
+
+  function createFbook(ctx, hostDoc) {
+    const c = ctx || {}, UI = c.UI || {};
+    const win = hostDoc.defaultView || c.host || (typeof window !== 'undefined' ? window : null);
+    const el = hostDoc.createElement('button');
+    el.type = 'button';
+    el.id = CODEX_SHORTCUT_APPLET_ID;
+    el.className = 'aw-fbook';
+    el.setAttribute('data-aw-side', 'right');
+    el.setAttribute('aria-label', '打开阿斯塔利亚世界图鉴');
+    el.setAttribute('aria-expanded', UI.codexOpen ? 'true' : 'false');
+    el.innerHTML = `<span class="aw-fbook-plaque" aria-hidden="true"><span class="aw-fbook-plaque-title">阿斯塔利亚 · 图鉴</span><span class="aw-fbook-plaque-sub">点击翻阅 · 按住移位</span></span><span class="aw-fbook-tome" aria-hidden="true"><span class="aw-fbook-pages"></span><span class="aw-fbook-cover"><span class="aw-fbook-spine"></span><span class="aw-fbook-frame"><svg class="aw-fbook-svg" viewBox="0 0 28 32" width="22" height="25" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M3 5.5V3H5.5M22.5 3H25V5.5M3 26.5V29H5.5M22.5 29H25V26.5" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" opacity="0.62"/><circle cx="14" cy="15" r="8.2" stroke="currentColor" stroke-width="1.05" stroke-dasharray="2.1 1.6" opacity="0.72"/><path d="M16.8 9.2A6.2 6.2 0 1 0 19.6 19.4A5.1 5.1 0 1 1 16.8 9.2Z" stroke="currentColor" stroke-width="1.05" opacity="0.55"/><path d="M14 8.6L15.45 13.55L20.4 15L15.45 16.45L14 21.4L12.55 16.45L7.6 15L12.55 13.55Z" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.15" stroke-linejoin="round"/><circle cx="14" cy="15" r="1.25" fill="currentColor"/><line x1="8.5" y1="26" x2="19.5" y2="26" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.5"/></svg></span></span><span class="aw-fbook-ribbon"></span></span>`;
+    let start = null, moved = false, suppressClickUntil = 0;
+    const onMove = ev => {
+      if (!start) return;
+      const dx = ev.clientX - start.x, dy = ev.clientY - start.y;
+      if (!moved && Math.hypot(dx, dy) < 6) return;
+      moved = true;
+      el.classList.add?.('is-dragging');
+      const vw = Number(win?.innerWidth) || 1440, vh = Number(win?.innerHeight) || 900;
+      el.style.left = `${Math.max(0, Math.min(vw - 40, start.left + dx))}px`;
+      el.style.top = `${Math.max(0, Math.min(vh - 48, start.top + dy))}px`;
+      el.style.right = 'auto'; el.style.bottom = 'auto';
+    };
+    const onUp = () => {
+      if (!start) return;
+      if (moved) {
+        suppressClickUntil = Date.now() + 200;
+        const rect = el.getBoundingClientRect?.() || { left: 0, right: 46 };
+        const vw = Number(win?.innerWidth) || 1440, vh = Number(win?.innerHeight) || 900;
+        const cx = rect.left + rect.width / 2;
+        const side = cx < vw / 2 ? 'left' : 'right';
+        const docked = rect.left <= 18 || vw - rect.right <= 18;
+        UI.codexBookPos = { xRatio: docked ? null : Math.max(0, Math.min(1, rect.left / vw)), yRatio: Math.max(0, Math.min(1, rect.top / vh)), side, docked };
+        try { c.savePrefs?.(); } catch (e) { /* ignore */ }
+        applyBookPosition(el, UI, win);
+      }
+      start = null; moved = false;
+      el.classList.remove?.('is-dragging');
+    };
+    const onDown = ev => {
+      if (ev.button !== undefined && ev.button !== 0) return;
+      const rect = el.getBoundingClientRect?.() || { left: 0, top: 0 };
+      start = { x: ev.clientX, y: ev.clientY, left: rect.left, top: rect.top };
+      moved = false;
+    };
+    const onResize = () => applyBookPosition(el, UI, win);
+    const onClick = ev => {
+      ev?.stopPropagation?.();
+      if (Date.now() < suppressClickUntil) return;
+      UI.codexOpen = !UI.codexOpen;
+      el.setAttribute('aria-expanded', UI.codexOpen ? 'true' : 'false');
+      c.renderCodexModal?.(true);
+    };
+    el.addEventListener?.('pointerdown', onDown);
+    el.addEventListener?.('click', onClick);
+    win?.addEventListener?.('pointermove', onMove);
+    win?.addEventListener?.('pointerup', onUp);
+    win?.addEventListener?.('resize', onResize);
+    el._awToken = instanceToken;
+    el._awDispose = () => {
+      el.removeEventListener?.('pointerdown', onDown);
+      el.removeEventListener?.('click', onClick);
+      win?.removeEventListener?.('pointermove', onMove);
+      win?.removeEventListener?.('pointerup', onUp);
+      win?.removeEventListener?.('resize', onResize);
+    };
+    (hostDoc.body || hostDoc.documentElement)?.appendChild?.(el);
+    applyBookPosition(el, UI, win);
+    return el;
+  }
+
+  function syncHostCodexShortcuts(ctx) {
+    const c = ctx || {}, UI = c.UI || {};
+    const docs = collectAccessibleDocs(c.host, UI.doc);
+    const hostDoc = resolveTavernHostDoc(c.host, UI.doc);
+    UI.hostDoc = hostDoc;
+    UI.topWin = hostDoc?.defaultView || c.host || null;
+    if (lastHostDoc && lastHostDoc !== hostDoc) removeShortcutNodes([lastHostDoc]);
+    lastHostDoc = hostDoc;
+    for (const d of docs) {
+      try { d.getElementById?.(LEGACY_CODEX_SHORTCUT_APPLET_ID)?.remove?.(); } catch (e) { /* ignore */ }
+    }
+    const ballOn = UI.modCodexFloatingBall === true;
+    if (!ballOn) removeShortcutNodes(docs, true);
+    else if (hostDoc?.body) {
+      ensureFbookStyles(hostDoc);
+      for (const d of docs) {
+        if (d === hostDoc) continue;
+        try { disposeBookNode(d.getElementById?.(CODEX_SHORTCUT_APPLET_ID)); } catch (e) { /* ignore */ }
+      }
+      let book = hostDoc.getElementById?.(CODEX_SHORTCUT_APPLET_ID);
+      if (book && book._awToken !== instanceToken) { disposeBookNode(book); book = null; }
+      if (!book) book = createFbook(c, hostDoc);
+      book.setAttribute?.('aria-expanded', UI.codexOpen ? 'true' : 'false');
+    }
+
+    const portalOn = UI.modCodexTavernPortal === true;
     if (portalOn && !localPortals.has(CODEX_SHORTCUT_PORTAL_ID)) {
       localPortals.set(CODEX_SHORTCUT_PORTAL_ID, {
         id: CODEX_SHORTCUT_PORTAL_ID, elementId: CODEX_SHORTCUT_PORTAL_ID,
-        label: '阿斯塔利亚图鉴', order: -1000,
-        html: '<span>阿斯塔利亚图鉴</span>',
+        label: '阿斯塔利亚世界图鉴', order: -1000,
+        html: '<span>阿斯塔利亚世界图鉴</span>',
         onClick: ev => { ev.stopPropagation(); openBuiltinCodex(c); }
       });
     } else if (!portalOn) {
       localPortals.delete(CODEX_SHORTCUT_PORTAL_ID);
-      const el = doc && typeof doc.getElementById === 'function' ? doc.getElementById(CODEX_SHORTCUT_PORTAL_ID) : null;
-      if (el) el.remove();
+      for (const d of docs) {
+        try { d.getElementById?.(CODEX_SHORTCUT_PORTAL_ID)?.remove?.(); d.querySelectorAll?.('[data-aw-chat-portal="__aw_builtin_codex_tavern__"]').forEach?.(el => el.remove?.()); } catch (e) { /* ignore */ }
+      }
     }
-    const inputHost = doc && typeof doc.getElementById === 'function' ? (doc.getElementById('send_form') || doc.getElementById('form_sheld')) : null;
+    if (portalOn && hostDoc) {
+      for (const d of docs) {
+        if (d === hostDoc) continue;
+        try { d.getElementById?.(CODEX_SHORTCUT_PORTAL_ID)?.remove?.(); d.querySelectorAll?.('[data-aw-chat-portal="__aw_builtin_codex_tavern__"]').forEach?.(el => el.remove?.()); } catch (e) { /* ignore */ }
+      }
+      mountChatPortals(hostDoc);
+    }
+
+    const inputOn = UI.modCodexInputButton === true;
+    const inputHost = hostDoc?.getElementById?.('send_form') || hostDoc?.getElementById?.('form_sheld') || null;
     if (inputOn && inputHost) {
-      let btn = typeof doc.getElementById === 'function' ? doc.getElementById(CODEX_SHORTCUT_INPUT_ID) : null;
+      let btn = hostDoc.getElementById?.(CODEX_SHORTCUT_INPUT_ID);
       if (!btn) {
-        btn = doc.createElement('button');
-        btn.type = 'button'; btn.id = CODEX_SHORTCUT_INPUT_ID;
-        btn.textContent = '图鉴';
-        btn.title = '打开阿斯塔利亚图鉴';
+        btn = hostDoc.createElement('button');
+        btn.type = 'button'; btn.id = CODEX_SHORTCUT_INPUT_ID; btn.textContent = '图鉴';
+        btn.title = '打开阿斯塔利亚世界图鉴';
         btn.style.cssText = 'flex:0 0 auto;align-self:flex-end;margin:0 4px 4px;cursor:pointer';
         btn.onclick = ev => { ev.stopPropagation(); openBuiltinCodex(c); };
       }
-      if (btn.parentElement !== inputHost) inputHost.insertBefore(btn, inputHost.firstChild);
+      if (btn.parentElement !== inputHost) inputHost.insertBefore?.(btn, inputHost.firstChild);
       btn.style.display = '';
-    } else if (!inputOn) {
-      const btn = doc && typeof doc.getElementById === 'function' ? doc.getElementById(CODEX_SHORTCUT_INPUT_ID) : null;
-      if (btn) btn.remove();
+    } else {
+      for (const d of docs) {
+        try { d.getElementById?.(CODEX_SHORTCUT_INPUT_ID)?.remove?.(); } catch (e) { /* ignore */ }
+      }
     }
+  }
+
+  function destroyShortcuts(ctx) {
+    const c = ctx || {}, UI = c.UI || {};
+    removeShortcutNodes(collectAccessibleDocs(c.host, UI.doc), true);
+    localPortals.delete(CODEX_SHORTCUT_PORTAL_ID);
+    lastHostDoc = null;
   }
 
   function unregisterApplet(id, doc) {
@@ -283,7 +440,7 @@ function createHudAppletRegistry(initialOpts) {
 
   function ensureCustomLayers(ctx, anchor, doc) {
     const c = ctx || {};
-    syncBuiltinCodexShortcuts(c);
+    syncHostCodexShortcuts(c);
     const UI = c.UI || {};
     const targetDoc = doc || UI.doc;
     const targetAnchor = anchor || (UI.canvas && UI.canvas.parentElement);
@@ -313,8 +470,8 @@ function createHudAppletRegistry(initialOpts) {
 
   function renderCustomApplets(ctx, force) {
     const c = ctx || {};
-    syncBuiltinCodexShortcuts(c);
-    if (c.UI && c.UI.doc) mountChatPortals(c.UI.doc);
+    syncHostCodexShortcuts(c);
+    if (c.UI?.hostDoc) mountChatPortals(c.UI.hostDoc);
     for (const applet of getCustomApplets()) {
       if (typeof applet.render === 'function') {
         try { applet.render(c, Boolean(force)); } catch (e) { /* isolate custom applet errors */ }
@@ -468,7 +625,9 @@ function createHudAppletRegistry(initialOpts) {
     renderCustomApplets,
     closeOtherPanels,
     applyCardSizing,
-    getHudLayoutTargets
+    getHudLayoutTargets,
+    syncHostCodexShortcuts,
+    destroyShortcuts
   };
 }
 

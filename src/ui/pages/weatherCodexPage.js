@@ -16,6 +16,7 @@ const {
   renderEntryPeekBannerHtml
 } = require('../host/overlayManager');
 const { mountWorkbenchSplitPanes } = require('../units/directoryTreeUnit');
+const { isWeatherGlobalFixedActive } = require('../../engine');
 const { renderNDimViewHtml } = require('../units/ndimViewUnit');
 const {
   renderSegmentedPolicyHtml,
@@ -73,6 +74,23 @@ function createWeatherCodexPage(ctx) {
     return 0;
   }
 
+  function resolveWeatherRowPoolStatus(entry, snap, candMap, mutedSet, pureChassis) {
+    const isMuted = Boolean(entry && mutedSet.has(entry.name));
+    if (!entry || pureChassis || isMuted) {
+      return { isGlobalActive: false, inHerePool: false, probFrac: 0, badgeText: '本区概率 0%' };
+    }
+    if (isWeatherGlobalFixedActive(entry, snap)) {
+      return { isGlobalActive: true, inHerePool: true, probFrac: 1, badgeText: '全域生效 100%' };
+    }
+    const probFrac = candidateProbabilityFraction(candMap[entry.name], false);
+    return {
+      isGlobalActive: false,
+      inHerePool: Boolean(candMap[entry.name] && probFrac > 0),
+      probFrac,
+      badgeText: `本区概率 ${formatEncounterPercent(probFrac)}`
+    };
+  }
+
   function weatherPoolExplanation(entries, snap, curReg, mutedSet, pureChassis) {
     if (!Array.isArray(entries) || entries.length === 0) {
       return '本区触发概率 0% · 随机池数量：0（未启用天象世界书）';
@@ -82,6 +100,10 @@ function createWeatherCodexPage(ctx) {
     }
     const rawCands = (curReg && Array.isArray(curReg.candidates)) ? curReg.candidates : [];
     const activeCands = rawCands.filter(c => c && !mutedSet.has(c.name) && candidateProbabilityFraction(c, false) > 0);
+    const activeGlobals = entries.filter(e => !mutedSet.has(e.name) && isWeatherGlobalFixedActive(e, snap));
+    if (activeGlobals.length && activeCands.length === 0) {
+      return `全域固定生效 100%（${activeGlobals.map(e => e.name).join('、')}） · 随机池数量：0`;
+    }
     if (snap && snap.location && snap.location.sanctuary && activeCands.length === 0) {
       return '本区触发概率 0% · 结界庇护（特殊天象不刷新）';
     }
@@ -95,7 +117,8 @@ function createWeatherCodexPage(ctx) {
       .filter(c => c.isLocalOnly)
       .reduce((sum, c) => sum + candidateProbabilityFraction(c, false), 0));
     const totalFraction = Math.min(1, 1 - (1 - macroSum) * (1 - localSum));
-    return `本区触发概率 ${formatEncounterPercent(totalFraction)} · 随机池数量：${activeCands.length}（以下按概率抽取）`;
+    const base = `本区触发概率 ${formatEncounterPercent(totalFraction)} · 随机池数量：${activeCands.length}（以下按概率抽取）`;
+    return activeGlobals.length ? `${base} ｜ 全域固定生效：${activeGlobals.map(e => `${e.name} (100%)`).join('、')}` : base;
   }
 
   function hasAnyWeatherManualRecord(UI) {
@@ -230,7 +253,7 @@ function createWeatherCodexPage(ctx) {
 
     const peekFieldsSig = Array.from(UI.weatherPeekFields).sort().join(',');
     const manualLightsSig = JSON.stringify(UI.weatherManualLights);
-    const stateKey = `${entries.length}|${Object.keys(unlocked).sort().join(',')}|${blacklistArr.join(',')}|${mutedArr.join(',')}|${chasedArr.join(',')}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${curReg ? curReg.id : ''}|${((curReg && curReg.candidates) || []).length}|${UI.codexBrowseAll}|${fragmentMode}|${UI.codexFilterStatus}|${UI.codexFilterTier}|${UI.codexSearch}|${UI.codexSelectedName}|${UI.weatherPeekEntryName || ''}|${UI.weatherPeekImageName || ''}|${peekFieldsSig}|${manualLightsSig}|${pureChassis}|${nextTurnCueSig}|${UI.codexRadarExpanded}|${UI.codexTheme}|${UI.codexStyleMenuOpen}|${UI.codexTierMenuOpen}|${UI.codexPrefMenuOpen}|${UI.codexDevOpen}|${UI.codexCovenantOpen}|${UI.iconMode}`;
+    const stateKey = `${entries.length}|${Object.keys(unlocked).sort().join(',')}|${blacklistArr.join(',')}|${mutedArr.join(',')}|${chasedArr.join(',')}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${curReg ? curReg.id : ''}|${((curReg && curReg.candidates) || []).length}|${((snap && snap.globalPhenomena) || []).map(g => g && g.name).join(',')}|${snap && snap.time ? snap.time.day : ''}|${UI.codexBrowseAll}|${fragmentMode}|${UI.codexFilterStatus}|${UI.codexFilterTier}|${UI.codexSearch}|${UI.codexSelectedName}|${UI.weatherPeekEntryName || ''}|${UI.weatherPeekImageName || ''}|${peekFieldsSig}|${manualLightsSig}|${pureChassis}|${nextTurnCueSig}|${UI.codexRadarExpanded}|${UI.codexTheme}|${UI.codexStyleMenuOpen}|${UI.codexTierMenuOpen}|${UI.codexPrefMenuOpen}|${UI.codexDevOpen}|${UI.codexCovenantOpen}|${UI.iconMode}`;
     if (!forceRebuild && !domainChanged && cm && cm._awKey === stateKey) return;
     if (cm) cm._awKey = stateKey;
 
@@ -246,9 +269,9 @@ function createWeatherCodexPage(ctx) {
     const filtered = entries.filter(e => {
       if (UI.codexFilterTier !== 'all' && e.tier !== UI.codexFilterTier) return false;
       const isUnl = Boolean(unlocked[e.name]);
-      const cand = candMap[e.name];
+      const rowStatus = resolveWeatherRowPoolStatus(e, snap, candMap, mutedSet, pureChassis);
       if (UI.codexFilterStatus === 'unlocked' && !isUnl) return false;
-      if (UI.codexFilterStatus === 'here' && !cand) return false;
+      if (UI.codexFilterStatus === 'here' && !rowStatus.inHerePool) return false;
       if (UI.codexFilterStatus === 'chased' && !chasedSet.has(e.name)) return false;
       if (UI.codexFilterStatus === 'blacklisted' && !blacklistSet.has(e.name)) return false;
       if (UI.codexFilterStatus === 'muted' && !mutedSet.has(e.name)) return false;
@@ -265,9 +288,10 @@ function createWeatherCodexPage(ctx) {
     });
 
     filtered.sort((a, b) => {
-      const pa = candidateProbabilityFraction(candMap[a.name], mutedSet.has(a.name));
-      const pb = candidateProbabilityFraction(candMap[b.name], mutedSet.has(b.name));
-      if (pb !== pa) return pb - pa;
+      const sa = resolveWeatherRowPoolStatus(a, snap, candMap, mutedSet, pureChassis);
+      const sb = resolveWeatherRowPoolStatus(b, snap, candMap, mutedSet, pureChassis);
+      if (Number(sb.isGlobalActive) !== Number(sa.isGlobalActive)) return Number(sb.isGlobalActive) - Number(sa.isGlobalActive);
+      if (sb.probFrac !== sa.probFrac) return sb.probFrac - sa.probFrac;
       const ua = unlocked[a.name] ? 1 : 0;
       const ub = unlocked[b.name] ? 1 : 0;
       if (ub !== ua) return ub - ua;
@@ -513,8 +537,8 @@ function createWeatherCodexPage(ctx) {
         )
       );
       const revealed = Boolean(unl || UI.codexBrowseAll || isPeekedRow);
-      const probFrac = candidateProbabilityFraction(cand, isMuted);
-      const probBadge = `<span class="aw-tag-pill">本区概率 ${esc(formatEncounterPercent(probFrac))}</span>`;
+      const rowStatus = resolveWeatherRowPoolStatus(e, snap, candMap, mutedSet, pureChassis);
+      const probBadge = `<span class="aw-tag-pill">${esc(rowStatus.badgeText)}</span>`;
 
       return {
         id: e.name,

@@ -366,7 +366,7 @@ function createDevStudioController(ctx) {
     const savedBodyScroll = shell.bodyDiv ? (Number(shell.bodyDiv.scrollTop) || 0) : 0;
 
     // Preserve active input focus and grouped subregion search filter query across geoRevision / domain rebuilds
-    const doc = UI.doc || (shell.bodyDiv && shell.bodyDiv.ownerDocument);
+    const doc = (shell.bodyDiv && shell.bodyDiv.ownerDocument) || UI.doc;
     const savedSfSearchByKey = {};
     if (existingFormEl && typeof existingFormEl.querySelectorAll === 'function') {
       existingFormEl.querySelectorAll('[data-aw-sf-search-inp]').forEach(inp => {

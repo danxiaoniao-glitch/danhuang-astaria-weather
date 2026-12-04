@@ -1,6 +1,7 @@
 // Standalone HD image lightbox, codex illustration peek/zoom primitive & scoped modal confirm overlay primitives.
 
 const { esc } = require('./domUtils');
+const { findTavernChatInput, writeTavernChatInput } = require('./docBridge');
 
 const THEME_VAR_NAMES = [
   '--theme-window-bg',
@@ -16,6 +17,17 @@ const THEME_VAR_NAMES = [
 ];
 
 const ZOOM_ICON_SVG = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="10 2 14 2 14 6"></polyline><polyline points="6 14 2 14 2 10"></polyline><line x1="14" y1="2" x2="9.5" y2="6.5"></line><line x1="2" y1="14" x2="6.5" y2="9.5"></line></svg>';
+
+function preferCodexOwnerDoc(doc) {
+  try {
+    const local = doc && doc.getElementById ? doc.getElementById('__aw_codex_modal__') : null;
+    if (local && local.ownerDocument) return local.ownerDocument;
+    const topDoc = doc && doc.defaultView && doc.defaultView.top && doc.defaultView.top.document;
+    const topModal = topDoc && topDoc.getElementById ? topDoc.getElementById('__aw_codex_modal__') : null;
+    if (topModal && topModal.ownerDocument) return topModal.ownerDocument;
+  } catch (e) { /* cross-origin */ }
+  return doc || null;
+}
 
 function ensureLightboxStyles(doc) {
   if (!doc || typeof doc.createElement !== 'function') return;
@@ -137,6 +149,7 @@ function closeAwImageLightbox(doc) {
 }
 
 function openAwImageLightbox(doc, src, title, subtitle, opts) {
+  doc = preferCodexOwnerDoc(doc);
   const cleanSrc = String(src || '').trim();
   if (!doc || !cleanSrc) return null;
   ensureLightboxStyles(doc);
@@ -301,7 +314,7 @@ function renderCodexIllustrationHtml(spec) {
 function bindCodexIllustrationEvents(containerEl, spec) {
   if (!containerEl || typeof containerEl.querySelector !== 'function') return;
   const s = spec || {};
-  const doc = s.doc || containerEl.ownerDocument;
+  const doc = preferCodexOwnerDoc(s.doc || containerEl.ownerDocument);
   const url = cleanIllustrationUrl(s.imageUrl);
   if (!url || !doc) return;
 
@@ -479,7 +492,7 @@ const CODEX_STORY_DIRECTIVE = '仅当当前场景与在场角色身份条件允�
 function showCodexDomNotice(UI, message, isError = false) {
   const text = String(message || '').trim();
   if (!UI || !text) return;
-  const doc = UI.doc || null;
+  const doc = preferCodexOwnerDoc(UI && (UI.codexModal?.ownerDocument || UI.doc));
   const host = UI.codexModal || (doc && (doc.body || doc.documentElement));
   if (!host || typeof host.appendChild !== 'function' || !doc || typeof doc.createElement !== 'function') return;
   const notice = doc.createElement('div');
@@ -602,32 +615,17 @@ function askCodexInStory(UI, opts, payload) {
     directive: CODEX_STORY_DIRECTIVE,
     question: fullQuestion
   })) return false;
-  const doc = UI && UI.doc;
-  const input = doc && (doc.querySelector('#send_textarea')
-    || doc.querySelector('textarea')
-    || doc.querySelector('[contenteditable="true"]'));
+  const hostWin = (UI?.codexModal?.ownerDocument?.defaultView) || (UI?.doc?.defaultView) || (typeof window !== 'undefined' ? window : null);
+  const hit = findTavernChatInput(hostWin, UI?.codexModal?.ownerDocument || UI?.doc);
+  const input = hit && hit.input;
   if (!input) {
     showCodexDomNotice(UI, '已排入下轮正文；未找到聊天输入框，请手动输入你的问题。');
     return true;
   }
-  if ('value' in input) input.value = fullQuestion;
-  else input.textContent = fullQuestion;
-  let event;
-  try {
-    const EventCtor = doc.defaultView && doc.defaultView.Event;
-    event = EventCtor ? new EventCtor('input', { bubbles: true, composed: true }) : doc.createEvent('Event');
-    if (!EventCtor) event.initEvent('input', true, true);
-  } catch (e) {
+  if (!writeTavernChatInput(input, fullQuestion)) {
     showCodexDomNotice(UI, '问题已填入，但输入事件未被宿主接收；请检查聊天输入框。', true);
     return false;
   }
-  try {
-    input.dispatchEvent(event);
-  } catch (e) {
-    showCodexDomNotice(UI, '问题已填入，但输入事件未被宿主接收；请检查聊天输入框。', true);
-    return false;
-  }
-  if (typeof input.focus === 'function') input.focus({ preventScroll: true });
   showCodexDomNotice(UI, '问题已填入输入框，并已排入下轮正文。');
   return true;
 }
@@ -763,8 +761,10 @@ function dismissCodexConfirmDialog(UI) {
 
 function openCodexConfirmDialog(UI, spec) {
   const s = spec || {};
-  if (!UI || UI.codexConfirmDialog || !UI.codexModal || !UI.doc) return;
-  const hostDiv = UI.doc.createElement('div');
+  if (!UI || UI.codexConfirmDialog || !UI.codexModal) return;
+  const doc = UI.codexModal.ownerDocument || UI.doc;
+  if (!doc) return;
+  const hostDiv = doc.createElement('div');
   hostDiv.style.display = 'contents';
   hostDiv.innerHTML = renderScopedConfirmHtml(
     {

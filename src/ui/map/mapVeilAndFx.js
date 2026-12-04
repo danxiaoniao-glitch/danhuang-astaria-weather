@@ -860,11 +860,18 @@ function createMapVeilAndFx(ctx) {
     }
 
     if (phenology) {
-      const slots = Object.values(phenology.slots || {}).filter(slot => Number.isFinite(slot.value))
-        .sort((a, b) => b.value - a.value).slice(0, 3);
-      const slotText = slots.map(slot => `${slot.label || slot.id} ${Math.round(slot.value)}${slot.released ? '·宣泄' : ''}`).join(' ｜ ');
+      const SLOT_ORDER = [['heat', '炽暖蓄压'], ['cold', '严寒蓄压'], ['drought', '旱燥蓄压'], ['mana', '魔力蓄压'], ['imbalance', '生态失衡']];
+      const slotMap = phenology.slots || {};
+      const slotChips = SLOT_ORDER.map(([id, fallbackLabel]) => {
+        const slot = slotMap[id];
+        if (!slot || !Number.isFinite(slot.value)) return '';
+        return `<span class="aw-pheno-hud-slot">${esc(slot.label || fallbackLabel)} ${Math.round(slot.value)}${slot.released ? '·宣泄' : ''}</span>`;
+      }).filter(Boolean);
       const picked = phenology.picked;
-      html += `<div class="aw-global-stack" data-aw-phenology-strip="1" title="物候蓄压 · 当前地点的实时评估"><span class="aw-global-banner aw-global-banner--mana">物候 · ${esc(slotText || phenology.projection?.cue || '暂无蓄压数据')}${picked ? ` ｜ 显现：${esc(picked.name)}` : ''}</span></div>`;
+      const bodyHtml = slotChips.length
+        ? slotChips.join('<span class="aw-pheno-hud-sep" aria-hidden="true">｜</span>')
+        : esc(phenology.projection?.cue || '暂无蓄压数据');
+      html += `<div class="aw-global-stack" data-aw-phenology-strip="1" title="现象蓄压 · 当前地点的实时评估"><span class="aw-global-banner aw-global-banner--mana aw-pheno-strip-banner"><span class="aw-pheno-hud-prefix">现象 ·</span>${bodyHtml}${picked ? `<span class="aw-pheno-hud-picked">｜ 显现：${esc(picked.name)}</span>` : ''}</span></div>`;
     }
 
     html += '<div class="aw-astro-card">';

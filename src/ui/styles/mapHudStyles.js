@@ -254,6 +254,17 @@ function getAwMapHudCss() {
         border-color: rgba(16, 185, 129, 0.55);
         color: var(--theme-text-primary, #064e3b);
       }
+      .aw-global-banner.aw-pheno-strip-banner {
+        border-radius: 10px; padding: 4px 10px; display: inline-flex; flex-wrap: wrap;
+        align-items: center; gap: 2px 5px; max-width: 100%; box-sizing: border-box;
+        line-height: 1.4; cursor: default;
+      }
+      .aw-pheno-hud-prefix, .aw-pheno-hud-slot, .aw-pheno-hud-picked { white-space: nowrap; }
+      .aw-pheno-hud-sep { opacity: 0.45; font-weight: 400; }
+      @media (max-width: 560px) {
+        .aw-pheno-hud-sep { display: none; }
+        .aw-global-banner.aw-pheno-strip-banner { gap: 3px 8px; }
+      }
       .aw-global-banner--sovereign {
         flex-wrap: nowrap; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
         background: color-mix(in srgb, #92400e 16%, var(--theme-card-bg, rgba(247, 239, 222, 0.96)));

@@ -51,14 +51,15 @@ function getAwBaseAndCommonCss() {
         pointer-events: none;
       }
       .aw-tag-pill {
-        padding: 1px 6px; border-radius: 999px; font-size: 9.5px; font-weight: 600;
+        display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;
+        padding: 1px 6px; border-radius: 999px; font-size: 9.5px; font-weight: 600; line-height: 1.2;
         background: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 12%, transparent);
         border: 1px solid color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 35%, transparent);
         color: var(--theme-primary-bg, #8b3a2b);
       }
       .aw-tag-pill--warn { background: rgba(220,38,38,0.14); border-color: rgba(220,38,38,0.45); color: #dc2626; }
       .aw-slider { width: 100%; accent-color: var(--theme-primary-bg, #8b3a2b); cursor: pointer; height: 18px; touch-action: pan-x; }
-      .aw-chip-row { display: flex; flex-wrap: wrap; gap: 4px; }
+      .aw-chip-row { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
       .aw-chip {
         padding: 2px 7px; border-radius: 999px; font-size: 10px; cursor: pointer;
         border: 1px solid var(--theme-card-border, rgba(130, 100, 62, 0.45));

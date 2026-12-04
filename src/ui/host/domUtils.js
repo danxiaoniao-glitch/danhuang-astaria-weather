@@ -84,7 +84,7 @@ function setClassFlag(el, cls, on) {
 
 function createInitialUiState(defaultBracket) {
   return {
-    doc: null, canvas: null, overlayHost: null, svg: null, eternalVeil: null, fxCanvas: null,
+    doc: null, hostDoc: null, topWin: null, canvas: null, overlayHost: null, svg: null, eternalVeil: null, fxCanvas: null,
     badgesHost: null, toolbar: null, settingsPop: null, modulesPop: null, astroBar: null,
     detailCard: null, codexModal: null, subRegPop: null, geoSvg: null, refEls: [], mapMarkers: [], mapMarkersLoaded: false, transformMode: 'none', markerById: {}, markerIdx: {},
     subRegHighlightOn: false, activeHighlightSubId: '', activeHighlightRegionAll: false, continentalMeshOn: false,
@@ -107,7 +107,8 @@ function createInitialUiState(defaultBracket) {
       chatRevision: 0, peekEntry: '', peekFields: new Set(), confirmDialog: null, lightbox: null, pending: false
     },
     codexBrowseAll: false, codexFilterStatus: 'all', codexFilterTier: 'all', codexSearch: '',
-    codexSelectedName: '', phenologySelectedId: '', codexRadarExpanded: false, codexTheme: 'journal',
+    codexSelectedName: '', phenologySelectedId: '', phenologyBrowseAll: false, codexRadarExpanded: false, codexTheme: 'journal',
+    codexBookPos: { xRatio: null, yRatio: 0.78, side: 'right', docked: false },
     codexStyleMenuOpen: false, codexTierMenuOpen: false, codexPrefMenuOpen: false,
     codexDevOpen: false, codexCovenantOpen: false, _covChecks: [false, false, false, false],
     covenantSigned: false, modMapView: true, modTextFloat: true, modMemoBook: false, memoExplicit: false,
@@ -169,6 +170,16 @@ function loadUiPrefs(host, UI, helpers) {
     if (Number.isFinite(o.badgeScale)) UI.badgeScale = Math.max(0.65, Math.min(1.30, Number(o.badgeScale.toFixed(2))));
     if (['serif', 'scroll', 'glass', 'clean'].includes(o.badgeTheme)) UI.badgeTheme = o.badgeTheme;
     if (['journal', 'parchment', 'archive', 'minimal'].includes(o.codexTheme)) UI.codexTheme = o.codexTheme;
+    if (typeof o.phenologyBrowseAll === 'boolean') UI.phenologyBrowseAll = o.phenologyBrowseAll;
+    if (o.codexBookPos && typeof o.codexBookPos === 'object') {
+      const p = o.codexBookPos;
+      UI.codexBookPos = {
+        xRatio: p.xRatio === null || Number.isFinite(Number(p.xRatio)) ? (p.xRatio === null ? null : Math.max(0, Math.min(1, Number(p.xRatio)))) : null,
+        yRatio: Number.isFinite(Number(p.yRatio)) ? Math.max(0, Math.min(1, Number(p.yRatio))) : 0.78,
+        side: p.side === 'left' ? 'left' : 'right',
+        docked: Boolean(p.docked)
+      };
+    }
     if (Number.isFinite(o.textFloatFontSize)) UI.textFloatFontSize = Math.max(12, Math.min(22, Math.round(o.textFloatFontSize)));
     if (o.realismMode === 'realism' || o.realismMode === 'atmosphere') UI.realismMode = o.realismMode;
     if (typeof o.weatherBracket === 'string' && o.weatherBracket.trim() && helpers && typeof helpers.parseBracketPair === 'function') {
@@ -210,6 +221,7 @@ function saveUiPrefs(host, UI) {
       toolbarOrientation: UI.toolbarOrientation,
       textFloatFontSize: UI.textFloatFontSize, realismMode: UI.realismMode, weatherBracket: UI.weatherBracket,
       memoWidthPct: UI.memoWidthPct, memoHeightPct: UI.memoHeightPct, covenantSigned: UI.covenantSigned,
+      phenologyBrowseAll: UI.phenologyBrowseAll, codexBookPos: UI.codexBookPos,
       lassoWidth: UI.lassoWidth, lassoHeight: UI.lassoHeight, lassoPos: UI.lassoPos || null,
       landmarkDisplayMode: UI.landmarkDisplayMode || 'always', landmarkWidth: UI.landmarkWidth, landmarkHeight: UI.landmarkHeight, landmarkPos: UI.landmarkPos || null,
       windowScales: UI.windowScales, hudLayout: UI.hudPos

@@ -37,6 +37,10 @@ const PHENOLOGY_EMPTY_WEIGHT_FALLBACK = 2.2;
 const PHENO_DOWN_WEIGHT_MULT = 0.04;
 const PHENO_UP_WEIGHT_MULT = 4;
 
+function isPhenologyPrototypePlaceholder(entry) {
+  return Boolean(entry && !entry.rule && !entry.body && !entry.content && !entry.w3);
+}
+
 function createPhenologyCodexPage(ctx) {
   const baseCtx = ctx || {};
   const VALENCE_LABELS = {
@@ -817,7 +821,7 @@ function createPhenologyCodexPage(ctx) {
 
     const browseAll = (pageState && pageState.browseAll !== undefined)
       ? Boolean(pageState.browseAll)
-      : (UI.phenologyBrowseAll !== undefined ? Boolean(UI.phenologyBrowseAll) : true);
+      : (UI.phenologyBrowseAll !== undefined ? Boolean(UI.phenologyBrowseAll) : false);
     const gaugesExpanded = (pageState && pageState.gaugesExpanded !== undefined)
       ? Boolean(pageState.gaugesExpanded)
       : Boolean(UI.phenologyGaugesExpanded);
@@ -860,7 +864,7 @@ function createPhenologyCodexPage(ctx) {
       }
       if (!searchTokens.length) return true;
 
-      const revealed = Boolean(browseAll || isEntryEncountered(entry, unlockedMap, pickedEntry, result));
+      const revealed = Boolean(browseAll || isPhenologyPrototypePlaceholder(entry) || isEntryEncountered(entry, unlockedMap, pickedEntry, result));
       const slotNames = (entry.rule?.slotGates || entry.requirements || [])
         .map(g => `${formatSlotLabel(g.slot)} ${formatStageLabel(g.stage, g)}`)
         .join(' ');
@@ -1100,7 +1104,7 @@ function createPhenologyCodexPage(ctx) {
           || UI.phenologyPeekFields.has('__title__')
         )
       );
-      const revealed = Boolean(browseAll || encountered || isPeekedRow);
+      const revealed = Boolean(browseAll || isPhenologyPrototypePlaceholder(entry) || encountered || isPeekedRow);
       const pickToken = revealed ? entry.id : `masked:${idx}`;
       pickTokenMap[pickToken] = entry.id;
 
@@ -1212,7 +1216,7 @@ function createPhenologyCodexPage(ctx) {
       const isTitlePeeked = Boolean(!browseAll && !selectedEncountered && (isFullPeeked || UI.phenologyPeekFields.has('__title__')));
       const isImagePeekedSel = Boolean(!browseAll && !selectedEncountered && !isFullPeeked && UI.phenologyPeekImageId && UI.phenologyPeekImageId === selectedIdentity);
       const maskActionsHtml = !selectedEncountered ? renderEntryMaskDualActionsHtml({ pureChassis, peekActive: isFullPeeked || hasPartialPeek }) : '';
-      const selectedRevealed = Boolean(browseAll || selectedEncountered || isFullPeeked);
+      const selectedRevealed = Boolean(browseAll || isPhenologyPrototypePlaceholder(selected) || selectedEncountered || isFullPeeked);
       const showTrueTitle = Boolean(selectedRevealed || isTitlePeeked);
       const selectedImgUrl = resolvePhenologyImageUrl(selected);
       const isWorldbookEntry = Boolean(selected.rule || selected.body || selected.baseWeight != null);
@@ -1639,7 +1643,7 @@ function createPhenologyCodexPage(ctx) {
         const selectedEncNow = isEntryEncountered(selected, unlockedMap, pickedEntry, result);
         const isPeekedSelNow = Boolean(!browseAll && !selectedEncNow && (UI.phenologyPeekEntryId === selectedIdentity || UI.phenologyPeekFields.has('__all__')));
         const titlePeekedNow = Boolean(!browseAll && !selectedEncNow && (isPeekedSelNow || UI.phenologyPeekFields.has('__title__')));
-        const revealedNow = Boolean(browseAll || selectedEncNow || isPeekedSelNow);
+        const revealedNow = Boolean(browseAll || isPhenologyPrototypePlaceholder(selected) || selectedEncNow || isPeekedSelNow);
         const selectedVol = resolveEntryVolume(selected);
         const valenceText = resolveValenceLabel(selected);
         bindCodexIllustrationEvents(readerEl, {

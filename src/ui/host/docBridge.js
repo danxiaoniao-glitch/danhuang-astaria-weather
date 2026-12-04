@@ -4,6 +4,118 @@ const { norm, stripParen, num } = require('./domUtils');
 
 const AW_THEME_CACHE_KEY = '__astaria_weather_theme_cache__';
 
+function collectAccessibleDocs(host, extraDoc) {
+  const wins = [], docs = [];
+  const seenW = new Set(), seenD = new Set();
+  const pushW = w => { try { if (w && !seenW.has(w)) { seenW.add(w); wins.push(w); } } catch (e) { /* cross-origin */ } };
+  try { if (host && host.top) pushW(host.top); } catch (e) { /* ignore */ }
+  try { if (host && host.parent) pushW(host.parent); } catch (e) { /* ignore */ }
+  pushW(host);
+  for (let i = 0; i < wins.length && i < 30; i++) {
+    try {
+      const fr = wins[i].frames;
+      if (!fr) continue;
+      for (let k = 0; k < fr.length && k < 30; k++) pushW(fr[k]);
+    } catch (e) { /* ignore */ }
+  }
+  for (const w of wins) {
+    try {
+      const d = w.document;
+      if (d && !seenD.has(d)) { seenD.add(d); docs.push(d); }
+    } catch (e) { /* ignore */ }
+  }
+  if (extraDoc && !seenD.has(extraDoc)) docs.push(extraDoc);
+  return docs;
+}
+
+function resolveTavernHostDoc(host, fallbackDoc) {
+  const docs = collectAccessibleDocs(host, fallbackDoc);
+  for (const d of docs) {
+    try {
+      if (d.querySelector('#chat, #send_textarea, #send_form, #extensionsMenu, #leftSendForm, #rightSendForm')) return d;
+    } catch (e) { /* ignore */ }
+  }
+  for (const d of docs) {
+    try { if (d.body) return d; } catch (e) { /* ignore */ }
+  }
+  return fallbackDoc || null;
+}
+
+function findTavernChatInput(host, fallbackDoc) {
+  const docs = collectAccessibleDocs(host, fallbackDoc);
+  const exact = ['#send_textarea', '#send_form textarea', '#form_sheld textarea', '#leftSendForm textarea', '#rightSendForm textarea'];
+  for (const d of docs) {
+    try {
+      for (const selector of exact) {
+        const input = d.querySelector(selector);
+        if (input) return { doc: d, input };
+      }
+    } catch (e) { /* ignore */ }
+  }
+  for (const d of docs) {
+    try {
+      if (!d.querySelector('#chat, .mes_text')) continue;
+      const nodes = d.querySelectorAll('textarea:not([disabled]):not([readonly]), [contenteditable="true"]') || [];
+      for (const input of Array.from(nodes)) {
+        if (input.closest && input.closest('[id^="__aw_"]')) continue;
+        return { doc: d, input };
+      }
+    } catch (e) { /* ignore */ }
+  }
+  return null;
+}
+
+function writeTavernChatInput(input, text) {
+  if (!input) return false;
+  const doc = input.ownerDocument || (typeof document !== 'undefined' ? document : null);
+  const win = (doc && doc.defaultView) || (typeof window !== 'undefined' ? window : null);
+  if ('value' in input) {
+    const proto = win && (input.tagName === 'TEXTAREA' ? win.HTMLTextAreaElement?.prototype : win.HTMLInputElement?.prototype);
+    const nativeSetter = proto && Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+    if (nativeSetter) nativeSetter.call(input, text);
+    else input.value = text;
+    if (typeof input.setSelectionRange === 'function') {
+      try { input.setSelectionRange(text.length, text.length); } catch (e) { /* ignore */ }
+    }
+  } else {
+    input.textContent = text;
+  }
+  for (const type of ['input', 'change']) {
+    let ev;
+    try {
+      const Ctor = (type === 'input' && win?.InputEvent) ? win.InputEvent : win?.Event;
+      ev = Ctor ? new Ctor(type, { bubbles: true, composed: true }) : doc.createEvent('Event');
+      if (!Ctor) ev.initEvent(type, true, true);
+      input.dispatchEvent(ev);
+    } catch (e) { return false; }
+  }
+  if (typeof input.focus === 'function') {
+    try { input.focus({ preventScroll: true }); } catch (e) { input.focus(); }
+  }
+  return true;
+}
+
+function isMapViewportVisible(host, UI) {
+  if (!UI || !UI.doc || !UI.canvas || !UI.canvas.isConnected || !UI.modMapView) return false;
+  if (typeof UI.canvas.getBoundingClientRect !== 'function') return true;
+  let rect = null;
+  try { rect = UI.canvas.getBoundingClientRect(); } catch (e) { return false; }
+  if (!rect || rect.width < 140 || rect.height < 120) return false;
+  let w = UI.doc.defaultView || host;
+  let guard = 0;
+  while (w && guard++ < 12) {
+    let fe = null;
+    try { fe = w.frameElement; } catch (e) { return false; }
+    if (!fe) break;
+    let fr = null, style = null;
+    try { fr = fe.getBoundingClientRect(); style = fe.ownerDocument?.defaultView?.getComputedStyle?.(fe); } catch (e) { return false; }
+    if (!fr || fr.width < 140 || fr.height < 120) return false;
+    if (style && (style.display === 'none' || style.visibility === 'hidden')) return false;
+    try { w = fe.ownerDocument?.defaultView; } catch (e) { break; }
+  }
+  return true;
+}
+
 function classifyMapPage(winOrCanvas, doc) {
   // Support both classifyMapPage(canvasEl) and classifyMapPage(win, doc)
   if (winOrCanvas && typeof winOrCanvas === 'object' && typeof winOrCanvas.getAttribute === 'function' && !doc) {
@@ -215,6 +327,50 @@ function detectMapMessageId(host, doc) {
   } catch (e) { /* ignore */ }
   return null;
 }
+
+function ensureCodexModalHost(host, UI, helpers) {
+  const ensureStyles = helpers && helpers.ensureStyles;
+  const refreshSnapshot = helpers && helpers.refreshSnapshot;
+  const oldCm = UI.codexModal;
+  const mapVisible = isMapViewportVisible(host, UI) || (!UI.canvas && oldCm && (!oldCm.ownerDocument || oldCm.ownerDocument === UI.doc));
+  if (mapVisible) {
+    if (!UI.canvas && oldCm) return oldCm;
+    const anchor = UI.canvas.parentElement;
+    if (!anchor) return oldCm || null;
+    if (oldCm && ((oldCm.ownerDocument && oldCm.ownerDocument !== UI.doc) || (oldCm.parentElement && oldCm.parentElement !== anchor))) {
+      try { oldCm.remove?.(); } catch (e) { /* ignore */ }
+      UI.codexModal = null;
+    }
+    if (!UI.codexModal) {
+      const cm = UI.doc.createElement('div');
+      cm.id = '__aw_codex_modal__'; cm.style.display = 'none';
+      ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick', 'click'].forEach(t => cm.addEventListener(t, ev => ev.stopPropagation(), false));
+      anchor.appendChild(cm); UI.codexModal = cm;
+    }
+    UI.codexModal.removeAttribute?.('data-aw-top-portal');
+    return UI.codexModal;
+  }
+  if (!UI.codexOpen && !oldCm) return null;
+  const topDoc = resolveTavernHostDoc(host, UI.doc) || UI.hostDoc;
+  if (!topDoc?.body) return null;
+  if (ensureStyles) ensureStyles(topDoc, host);
+  if (!UI.snapshot) refreshSnapshot();
+  if (oldCm && oldCm.ownerDocument && oldCm.ownerDocument !== topDoc) {
+    try { oldCm.remove?.(); } catch (e) { /* ignore */ }
+    UI.codexModal = null;
+  }
+  if (!UI.codexModal) {
+    const cm = topDoc.createElement('div');
+    cm.id = '__aw_codex_modal__'; cm.style.display = 'none';
+    cm.setAttribute('data-aw-top-portal', '1');
+    ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick', 'click'].forEach(t => cm.addEventListener(t, ev => ev.stopPropagation(), false));
+    topDoc.body.appendChild(cm); UI.codexModal = cm;
+  }
+  UI.codexModal.setAttribute?.('data-aw-top-portal', '1');
+  syncThemeVariablesTo(UI.codexModal, UI.doc, host);
+  return UI.codexModal;
+}
+
 
 function syncThemeVariablesTo(targetEl, sourceDoc, host) {
   if (!targetEl || !targetEl.style || typeof targetEl.style.setProperty !== 'function') return;
@@ -642,6 +798,12 @@ function canvasPxToNorm(UI, px, py, imgW = 4864, imgH = 2774) {
 
 module.exports = {
   classifyMapPage,
+  collectAccessibleDocs,
+  resolveTavernHostDoc,
+  findTavernChatInput,
+  writeTavernChatInput,
+  isMapViewportVisible,
+  ensureCodexModalHost,
   findMapInHost,
   solveOsdLinear,
   setupMapRefs,

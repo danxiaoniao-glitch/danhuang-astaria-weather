@@ -4704,7 +4704,7 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   // Verify remaining modules, memo opt-in persistence, and float font-size stepper
   ctrlFresh.UI.toolbar.querySelector('[data-aw-act="toggle-modules"]').onclick({ stopPropagation() {} });
   const modHtml = ctrlFresh.UI.modulesPop.innerHTML;
-  assert.ok(modHtml.includes('地图天象预报') && modHtml.includes('正文天象浮窗') && modHtml.includes('手账本'), 'Modules popover retains map, text and memo controls');
+  assert.ok(modHtml.includes('地图世界视图') && modHtml.includes('正文世界浮窗') && modHtml.includes('手账本'), 'Modules popover retains map, text and memo controls');
   assert.doesNotMatch(modHtml, /地图天象视图|图鉴 Wiki 入口|天象手札本|尊位冠冕横幅|data-aw-quick|图鉴百科|子区预报|视图调节|data-aw-mod="codex"/, 'Modules popover has no obsolete or duplicate controls');
   assert.match(modHtml, /界面布局编辑/);
   assert.match(modHtml, /data-aw-tb-orient[^>]*>工具栏:横排<\/button>/);
@@ -6522,7 +6522,7 @@ test('v1.9.9: Three-part SemVer compatibility, decoupled script/worldbook versio
 
   curVerState = updateState;
   rdCtrl.renderAll(true);
-  assert.ok(rdCtrl.UI.toolbar.innerHTML.includes('天象 ▾<span class="aw-red-dot"'), 'Collapsed fold button shows red dot when update exists');
+  assert.ok(rdCtrl.UI.toolbar.innerHTML.includes('世界 ▾<span class="aw-red-dot"'), 'Collapsed fold button shows red dot when update exists');
 
   // Expand toolbar -> 总控 shows red dot; open 总控 -> concise 3-line panel + quick-switch button
   rdCtrl.UI.toolbar.querySelector('[data-aw-act="toggle-tb-fold"]').onclick({ stopPropagation() {} });

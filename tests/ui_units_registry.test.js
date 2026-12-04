@@ -3428,6 +3428,7 @@ runTest('Batch E3 :: Stage U1 + U2 Supercritical Gauges, Phenology Codex Cooldow
     codexOpen: true,
     codexDomain: 'phenology',
     codexTheme: 'journal',
+    phenologyBrowseAll: true,
     phenologySelectedId: 'phenology:死冰锁港'
   };
   const pageState = { search: '', selectedId: 'phenology:死冰锁港', volume: 'all' };
@@ -4278,6 +4279,7 @@ runTest('Batch E3 :: Stage R2.5 Phenology Studio Safety Gate, Sandbox 0..100 Sli
     codexOpen: true,
     codexDomain: 'phenology',
     codexTheme: 'journal',
+    phenologyBrowseAll: true,
     phenologySelectedId: 'phenology:夜巡灯火',
     snapshot: {
       timeProvisional: true,
@@ -5247,6 +5249,7 @@ runTest('Batch E3 :: Phenology Codex Polish', 'validates canonical 3 volumes, de
     codexOpen: true,
     codexDomain: 'phenology',
     codexTheme: 'journal',
+    phenologyBrowseAll: true,
     snapshot: {
       location: { regionId: 'augustium', subRegionId: 'augustium_capital', sanctuary: false },
       environment: { axes: { safety: 78 }, ecology: { safetyEquilibrium: 75, gateMode: 'city' } }
@@ -6092,6 +6095,7 @@ runTest('W3 frontend :: two-step theme-colored hero is persisted and replayable'
   const ctx = { UI: { doc, codexModal: modal }, opts: {} };
   ensureWorkbenchShell(modal, ctx);
   let hero = modal.querySelector('[data-aw-codex-hero]');
+  assert.ok(hero && hero.textContent.includes('阿斯塔利亚世界'));
   assert.ok(hero && hero.textContent.includes('项目创作者') && hero.textContent.includes('蛋黄鸟派'));
   assert.ok(!/#8b3a2b|red|crimson/i.test(hero.style.cssText + hero.innerHTML));
   hero.querySelector('[data-aw-codex-hero-next]').onclick({ stopPropagation() {} });
@@ -6196,6 +6200,134 @@ runTest('W3 step-5b :: map resource shortcuts select plants and remain available
   assert.ok(src.includes("UI.creatureCodex.subkind = 'plant'"));
   assert.ok(src.includes('物产评估仅对当前所在地点实时计算'));
   assert.ok(src.includes('data-aw-resource-domain="creature"') && src.includes('data-aw-resource-domain="material"'));
+});
+
+
+runTest('W3 step-6b :: host preferences', 'phenology browse-all defaults off and codex book position persists', () => {
+  const { PREFS_KEY, createInitialUiState, loadUiPrefs, saveUiPrefs } = require('../src/ui/host/domUtils');
+  const state = createInitialUiState();
+  assert.strictEqual(state.phenologyBrowseAll, false);
+  assert.deepStrictEqual(state.codexBookPos, { xRatio: null, yRatio: 0.78, side: 'right', docked: false });
+  const store = { [PREFS_KEY]: JSON.stringify({ codexBookPos: { xRatio: 0.25, yRatio: 0.42, side: 'left', docked: false } }) };
+  const host = { localStorage: { getItem: key => store[key] || null, setItem: (key, value) => { store[key] = String(value); } } };
+  const loaded = createInitialUiState();
+  loadUiPrefs(host, loaded, {});
+  assert.deepStrictEqual(loaded.codexBookPos, { xRatio: 0.25, yRatio: 0.42, side: 'left', docked: false });
+  saveUiPrefs(host, loaded, {});
+  assert.deepStrictEqual(JSON.parse(store[PREFS_KEY]).codexBookPos, { xRatio: 0.25, yRatio: 0.42, side: 'left', docked: false });
+});
+
+runTest('W3 step-6b :: cross-window host bridge', 'resolves tavern top document, writes its input, and detects collapsed map viewport', () => {
+  const { resolveTavernHostDoc, findTavernChatInput, writeTavernChatInput, isMapViewportVisible } = require('../src/ui/host/docBridge');
+  const events = [];
+  const input = {
+    value: '', ownerDocument: null, tagName: 'TEXTAREA', focused: false,
+    focus() { this.focused = true; },
+    setSelectionRange() {},
+    dispatchEvent(event) { events.push(event.type); return true; }
+  };
+  const topDoc = { querySelector: selector => selector === '#send_textarea' ? input : null, getElementById: () => null, body: {}, defaultView: null };
+  input.ownerDocument = topDoc;
+  class FakeEvent { constructor(type, init) { this.type = type; Object.assign(this, init || {}); } }
+  const topWin = { document: topDoc, frames: [], addEventListener() {}, removeEventListener() {}, innerWidth: 1280, innerHeight: 900, Event: FakeEvent, InputEvent: FakeEvent };
+  topDoc.defaultView = topWin; topWin.top = topWin; topWin.parent = topWin;
+  const mapWin = { document: {}, frames: [], top: topWin, parent: topWin };
+  assert.strictEqual(resolveTavernHostDoc(mapWin, mapWin.document), topDoc);
+  const found = findTavernChatInput(topWin);
+  assert.strictEqual(found.doc, topDoc);
+  assert.strictEqual(found.input, input);
+  assert.strictEqual(writeTavernChatInput(input, '测试线索'), true);
+  assert.strictEqual(input.value, '测试线索');
+  assert.strictEqual(input.focused, true);
+  assert.deepStrictEqual(events, ['input', 'change']);
+  const frameElement = { ownerDocument: { defaultView: {} }, getBoundingClientRect: () => ({ width: 800, height: 600, top: 0, left: 0, bottom: 600, right: 800 }) };
+  const mapDoc = { defaultView: { frameElement } };
+  assert.strictEqual(isMapViewportVisible(topWin, { modMapView: true, canvas: { isConnected: true, getBoundingClientRect: () => ({ width: 700, height: 500 }) }, doc: mapDoc }), true);
+  frameElement.getBoundingClientRect = () => ({ width: 0, height: 0, top: 0, left: 0, bottom: 0, right: 0 });
+  assert.strictEqual(isMapViewportVisible(topWin, { modMapView: true, canvas: { isConnected: true, getBoundingClientRect: () => ({ width: 700, height: 500 }) }, doc: mapDoc }), false);
+});
+
+runTest('W3 step-6b :: codex dual-mode host', 'collapsed map promotes the modal to top document and visible map reclaims it', () => {
+  const { ensureCodexModalHost } = require('../src/ui/host/docBridge');
+  const mapDoc = createMockDocument();
+  const topDoc = createMockDocument();
+  const frameElement = { ownerDocument: topDoc, getBoundingClientRect: () => ({ width: 0, height: 0 }) };
+  const mapWin = { document: mapDoc, frameElement, top: null, parent: null, frames: [] };
+  const topWin = { document: topDoc, frames: [], addEventListener() {}, removeEventListener() {} };
+  mapWin.top = topWin; mapWin.parent = topWin; topWin.top = topWin; topWin.parent = topWin;
+  mapDoc.defaultView = mapWin; topDoc.defaultView = topWin;
+  const anchor = mapDoc.createElement('div');
+  const canvas = mapDoc.createElement('div');
+  canvas.getBoundingClientRect = () => ({ width: 700, height: 500 });
+  anchor.appendChild(canvas); mapDoc.body.appendChild(anchor);
+  const UI = { doc: mapDoc, canvas, modMapView: true, codexOpen: true, snapshot: {} };
+  let styles = 0;
+  const helpers = { ensureStyles: doc => { if (doc === topDoc) styles += 1; }, refreshSnapshot: () => {} };
+  const promoted = ensureCodexModalHost(mapWin, UI, helpers);
+  assert.strictEqual(promoted.ownerDocument, topDoc);
+  assert.strictEqual(promoted.parentElement, topDoc.body);
+  assert.strictEqual(promoted.getAttribute('data-aw-top-portal'), '1');
+  assert.strictEqual(styles, 1);
+  frameElement.getBoundingClientRect = () => ({ width: 800, height: 600 });
+  const reclaimed = ensureCodexModalHost(mapWin, UI, helpers);
+  assert.strictEqual(reclaimed.ownerDocument, mapDoc);
+  assert.strictEqual(reclaimed.parentElement, anchor);
+  assert.strictEqual(reclaimed.getAttribute('data-aw-top-portal'), null);
+});
+
+runTest('W3 step-6b :: floating book lifecycle', 'mounts one top-document book, deduplicates hot reload, and removes every node on destroy', () => {
+  const doc = createMockDocument();
+  doc.head = doc.body;
+  const win = { document: doc, frames: [], innerWidth: 1280, innerHeight: 900, addEventListener() {}, removeEventListener() {} };
+  doc.defaultView = win; win.top = win; win.parent = win;
+  const registry = createHudAppletRegistry();
+  const ctx = { host: win, UI: { doc, modCodexFloatingBall: true, codexBookPos: null }, renderCodexModal() {} };
+  registry.syncHostCodexShortcuts(ctx);
+  const first = doc.getElementById('__aw_codex_floating_book__');
+  assert.ok(first && first.parentElement === doc.body);
+  registry.syncHostCodexShortcuts(ctx);
+  assert.strictEqual(doc.getElementById('__aw_codex_floating_book__'), first);
+  assert.strictEqual(doc.querySelectorAll('#__aw_codex_floating_book__').length, 1);
+  const reloaded = createHudAppletRegistry();
+  reloaded.syncHostCodexShortcuts(ctx);
+  const second = doc.getElementById('__aw_codex_floating_book__');
+  assert.ok(second && second !== first);
+  assert.strictEqual(doc.querySelectorAll('#__aw_codex_floating_book__').length, 1);
+  reloaded.destroyShortcuts(ctx);
+  assert.strictEqual(doc.getElementById('__aw_codex_floating_book__'), null);
+  assert.strictEqual(doc.getElementById('__aw_codex_floating_book_css__'), null);
+});
+
+runTest('W3 step-6b :: weather global fixed state', 'blue-moon global weather shows 100% in directory badge, pool banner, and survives current-region filtering', () => {
+  const { createWeatherCodexPage } = require('../src/ui/pages/weatherCodexPage');
+  const doc = createMockDocument();
+  const entry = { id: 'weather:mana-tide', w3Id: '魔力涨潮', name: '魔力涨潮', enabled: true, tier: 'mana', content: '魔力天象-魔力涨潮:\n  常见地带: 全大陆\n  景象: 青月满月带来全境魔力潮汐。' };
+  const UI = {
+    doc, codexModal: doc.createElement('div'), codexSearch: '', codexFilterTier: 'all', codexFilterStatus: 'all', weatherCodexBrowseAll: false,
+    snapshot: { chatId: 'global-weather', globalPhenomena: [{ name: '魔力涨潮' }], currentRegion: { id: 'test', candidates: [] }, location: { regionId: 'test', sanctuary: false } }
+  };
+  const api = {
+    domains: { getCatalog: () => ({ enabled: [entry] }) },
+    codex: { getDomainCodex: () => ({ unlocked: {} }) },
+    pool: { listDomainPolicies: () => ({ downIds: [], mutedIds: [] }), getChasePins: () => ({ items: [] }) },
+    injection: { getNextTurnCues: () => [] }
+  };
+  const page = createWeatherCodexPage({ UI, opts: { api } });
+  const shell = { searchInp: doc.createElement('input'), filtersDiv: doc.createElement('div'), headDiv: doc.createElement('div'), bodyDiv: doc.createElement('div') };
+  page.render({ UI, opts: { api } }, shell, { search: '', selectedId: '魔力涨潮' });
+  const html = shell.bodyDiv.innerHTML;
+  assert.match(html, /全域生效 100%/);
+  assert.match(html, /全域固定生效 100%（魔力涨潮）/);
+  assert.ok(html.indexOf('魔力涨潮') < html.length, 'global entry remains selectable');
+});
+
+runTest('W3 step-6b :: map five-slot HUD', 'renders all five pressure slots with 现象 prefixes and wraps the banner', () => {
+  const fs = require('fs'); const path = require('path');
+  const src = fs.readFileSync(path.join(__dirname, '../src/ui/map/mapVeilAndFx.js'), 'utf8');
+  const css = fs.readFileSync(path.join(__dirname, '../src/ui/styles/mapHudStyles.js'), 'utf8');
+  assert.ok(!src.includes('.slice(0, 3)'), 'five-slot HUD must not truncate the list');
+  assert.ok(src.includes('现象 ·') && src.includes('生态失衡'));
+  assert.ok(css.includes('.aw-pheno-strip-banner') && css.includes('flex-wrap: wrap'));
 });
 
 // ---------------------------------------------------------------------------

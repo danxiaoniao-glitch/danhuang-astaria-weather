@@ -232,7 +232,7 @@ function mountWorkbenchSplitPanes(shell, ctx, spec) {
   if (!bodyDiv) return { listEl: null, readerEl: null };
   const s = spec || {};
   const UI = (ctx && ctx.UI) || {};
-  const doc = UI.doc || bodyDiv.ownerDocument;
+  const doc = bodyDiv.ownerDocument || UI.doc;
   const theme = String(s.theme || UI.codexTheme || 'journal');
   const dirCfg = Object.assign({}, s.dirCfg || {});
   const listClassSelector = s.listSelector || '.aw-codex-list';

@@ -399,7 +399,9 @@ function createCreatureCodexPage(ctx) {
 
   function openCreatureConfirmDialog(UI, { message, acceptLabel, onAccept, focusSelector }) {
     if (!UI || !UI.creatureCodex || UI.creatureCodex.confirmDialog || !UI.codexModal) return;
-    const hostDiv = UI.doc.createElement('div');
+    const doc = UI.codexModal.ownerDocument || UI.doc;
+    if (!doc) return;
+    const hostDiv = doc.createElement('div');
     hostDiv.style.display = 'contents';
     hostDiv.innerHTML = renderScopedConfirmHtml(
       { message, acceptLabel, cancelLabel: '取消' },

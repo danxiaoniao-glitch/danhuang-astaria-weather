@@ -22,6 +22,9 @@ function getAwCodexCss() {
         backdrop-filter: blur(8px);
         pointer-events: auto;
       }
+      @media (max-width: 380px) {
+        #__aw_codex_modal__ { min-width: 0; width: calc(100vw - 8px); height: calc(100vh - 8px); }
+      }
       .aw-codex-head, .aw-codex-domain-tabs { cursor: move; user-select: none; }
       .aw-codex-resize-grip {
         position: absolute; right: 3px; bottom: 3px; z-index: 25;
@@ -417,6 +420,17 @@ function getAwCodexCss() {
       .aw-codex-mask-actions {
         margin-top: 8px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
       }
+      #__aw_codex_modal__ .aw-tag-pill,
+      #__aw_codex_modal__ .aw-chip {
+        display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;
+        height: 22px; padding: 0 8px; border-radius: 999px; font-size: 10.5px;
+        line-height: 1; vertical-align: middle; white-space: nowrap;
+      }
+      #__aw_codex_modal__ .aw-codex-filters select.aw-chip { height: 22px; padding: 0 20px 0 8px; line-height: 20px; }
+      #__aw_codex_modal__ .aw-weight-seg { display: inline-flex; align-items: center; box-sizing: border-box; height: 22px; border-radius: 999px; overflow: hidden; }
+      #__aw_codex_modal__ .aw-seg-btn { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; height: 100%; padding: 0 8px; font-size: 10.5px; line-height: 1; }
+      .aw-chip-row > .aw-codex-mask-actions { display: contents; margin-top: 0; }
+      [data-aw-top-portal="1"]#__aw_codex_modal__ { z-index: 2147483000; }
       .aw-chip--story-unlock {
         font-weight: 700;
         border-color: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 55%, transparent);

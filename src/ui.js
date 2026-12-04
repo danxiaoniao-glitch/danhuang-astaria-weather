@@ -2,7 +2,7 @@
 // Delegates rendering, registries, and interactions to modular src/ui/** units.
 const { parseBracketPair, DEFAULT_WEATHER_BRACKET } = require('./loreScanner');
 const { createInitialUiState, loadUiPrefs, saveUiPrefs } = require('./ui/host/domUtils');
-const { findMapInHost, solveOsdLinear, setupMapRefs, collectMapRefs, estimateMapTransform, resolveLiveMapTransform, detectMapMessageId } = require('./ui/host/docBridge');
+const { findMapInHost, solveOsdLinear, setupMapRefs, collectMapRefs, estimateMapTransform, resolveLiveMapTransform, detectMapMessageId, resolveTavernHostDoc, isMapViewportVisible, syncThemeVariablesTo, ensureCodexModalHost } = require('./ui/host/docBridge');
 const { ensureUiStyles } = require('./ui/styles/uiStyles');
 const { ensureWorkbenchShell } = require('./ui/units/splitShellUnit');
 const { renderDirectoryTreeHtml, mountOrUpdateDirectoryTree } = require('./ui/units/directoryTreeUnit');
@@ -62,6 +62,7 @@ function createMapUiController(host, options) {
 
   function renderCodexModal(forceRebuild) {
     syncManifestCodexPages();
+    ensureCodexModalHost(host, UI, { ensureStyles: doc => ensureUiStyles(doc, host), refreshSnapshot });
     const cm = UI.codexModal, api = opts.api;
     const creatureState = api?.domains?.getEvaluatedState ? Object.assign({}, api.domains.getEvaluatedState('creature') || {}, api.codex?.getDomainCodex?.('creature') || {}) : opts.getCreatureState?.();
     creaturePage.revalidateCreatureCodexLightbox(creatureState);
@@ -113,6 +114,7 @@ function createMapUiController(host, options) {
   function resetMap() {
     veilAndFx.stopFxLoop(); if (UI.observer) { try { UI.observer.disconnect(); } catch (e) { /* ignore */ } UI.observer = null; }
     veilAndFx.unmountFrom(UI.canvas);
+    UI.codexModal?.remove?.();
     Object.assign(UI, { doc: null, canvas: null, overlayHost: null, svg: null, eternalVeil: null, fxCanvas: null, badgesHost: null, toolbar: null, settingsPop: null, modulesPop: null, astroBar: null, detailCard: null, codexModal: null, subRegPop: null, refEls: [], mapMarkersLoaded: false, transformMode: 'none', badgeMap: {}, veilMap: {}, ringMap: {}, gradMap: {} });
   }
   const findMap = () => findMapInHost(host, UI.canvas), detectMessageId = doc => detectMapMessageId(host, doc);
@@ -132,9 +134,11 @@ function createMapUiController(host, options) {
     if (list.includes('catalog')) syncManifestCodexPages();
     if (list.includes('snapshot')) refreshSnapshot();
     if (UI.doc && UI.canvas) renderAll(true);
+    else if (UI.codexOpen) renderCodexModal(true);
   }) : null;
   function tick() {
     if (UI.destroyed) return;
+    hudRegistry.syncHostCodexShortcuts(ctx);
     const schedule = () => { UI.mountedTimer = setTimeout(tick, UI.forecastMode && !UI.refEls.length ? 300 : 850); };
     const tickDigest = UI.codexOpen ? JSON.stringify([UI.msgId, UI.codexDomain, UI.snapshot?.time, UI.snapshot?.location, UI.snapshot?.currentRegion?.candidates?.length,
       opts.api?.injection?.getNextTurnCues?.() || [], opts.api?.domains?.getEvaluatedState?.('creature')?.pickedIds || [], opts.api?.domains?.getEvaluatedState?.('phenology')?.pickedIds || []]) : '';
@@ -149,13 +153,14 @@ function createMapUiController(host, options) {
         UI.doc = m.doc; UI.canvas = m.canvas; UI.overlayHost = m.overlayHost; refreshSnapshot();
       }
       if (UI.doc && UI.canvas) {
+        ensureCodexModalHost(host, UI, { ensureStyles: doc => ensureUiStyles(doc, host), refreshSnapshot });
         if (!UI.snapshot) refreshSnapshot();
         if (veilAndFx.ensureLayers()) {
           if (!UI.mapMarkersLoaded || (!UI.refEls.length && UI.overlayHost)) { setupMapRefs(host, UI); if (UI.refEls.length >= 2) attachObserver(); }
           resolveLiveMapTransform(host, UI, IMG_W, IMG_H, syncNow);
           renderAll(false);
         }
-      }
+      } else if (UI.codexOpen) renderCodexModal(false);
     } catch (e) { if (typeof opts.onWarn === 'function') opts.onWarn(e); }
     schedule();
   }
@@ -173,13 +178,13 @@ function createMapUiController(host, options) {
   };
 
   return {
-    UI, setActiveTab, start() { loadUiPrefs(host, UI, { parseBracketPair, clampHudBlock: hudLayout.clampHudBlock, clampWindowScale: hudLayout.clampWindowScale }); syncSharedPrefsFromApi(); syncManifestCodexPages(); tick(); },
+    UI, setActiveTab, start() { loadUiPrefs(host, UI, { parseBracketPair, clampHudBlock: hudLayout.clampHudBlock, clampWindowScale: hudLayout.clampWindowScale }); syncSharedPrefsFromApi(); syncManifestCodexPages(); hudRegistry.syncHostCodexShortcuts(ctx); tick(); },
     notifyUpdated() { if (UI.doc && UI.canvas) { refreshSnapshot(); renderAll(true); } },
     renderModulesPop: hudPanels.renderModulesPop, renderAstroBar: veilAndFx.renderAstroBar, renderAll,
     openCodexForTerm: (termName, domain) => pageRegistry.openCodexForTerm(termName, normalizeTab(domain)),
     closePanelsForMemo() { hudRegistry.closeOtherPanels('memo', ctx); renderAll(); },
     getDiagSnapshot: () => ({ mounted: Boolean(UI.doc && UI.canvas && UI.canvas.isConnected), doc: UI.doc || null }),
-    destroy() { UI.destroyed = true; if (typeof unsubscribeStore === 'function') { try { unsubscribeStore(); } catch (e) { /* ignore */ } unsubscribeStore = null; } creaturePage.clearCreaturePeek(); creaturePage.dismissCreatureFragmentConfirm(); creaturePage.revalidateCreatureCodexLightbox(null, true); veilAndFx.stopFxLoop(); if (UI.mountedTimer) clearTimeout(UI.mountedTimer); UI.changelogModal?.remove?.(); UI.changelogModal = null; pageRegistry.destroy(); resetMap(); },
+    destroy() { UI.destroyed = true; if (typeof unsubscribeStore === 'function') { try { unsubscribeStore(); } catch (e) { /* ignore */ } unsubscribeStore = null; } creaturePage.clearCreaturePeek(); creaturePage.dismissCreatureFragmentConfirm(); creaturePage.revalidateCreatureCodexLightbox(null, true); veilAndFx.stopFxLoop(); if (UI.mountedTimer) clearTimeout(UI.mountedTimer); UI.changelogModal?.remove?.(); UI.changelogModal = null; hudRegistry.destroyShortcuts(ctx); UI.codexModal?.remove?.(); UI.codexModal = null; pageRegistry.destroy(); resetMap(); },
     findMap, detectMessageId
   };
 }

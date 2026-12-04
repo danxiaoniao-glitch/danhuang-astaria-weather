@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '1.9.9-player-b2fe18b9';
+  const ASTARIA_BUILD_TOKEN = '1.9.9-player-b8a4e5fe';
 
 // ---- poolKernel.js ----
 // Domain-independent pool policy, weighted selection and floor history.
@@ -13158,7 +13158,7 @@ function scheduleInitialAutoReload(host, opts) {
       ].join('');
       if (!notice.parentElement) doc.body.appendChild(notice);
     }
-    notice.innerHTML = `<span style="flex:1;min-width:190px">✦ 《阿斯塔利亚 · 世界天象预报 v${SCRIPT_VERSION}》（创作者：<b>蛋黄鸟派</b>）已启用，<b>${rem} 秒</b>后将自动刷新网页以确保世界书与天象完整载入…</span>` +
+    notice.innerHTML = `<span style="flex:1;min-width:190px">✦ 《阿斯塔利亚世界 v${SCRIPT_VERSION}》（创作者：<b>蛋黄鸟派</b>）已启用，<b>${rem} 秒</b>后将自动刷新网页以确保世界书与天象完整载入…</span>` +
       '<button type="button" data-aw-rld="now" style="padding:3px 9px;border-radius:999px;cursor:pointer;font-size:11px;font-weight:700;border:1px solid var(--theme-primary-bg,#8b3a2b);background:var(--theme-primary-bg,#8b3a2b);color:var(--theme-primary-text,#fffaf0)">立即刷新</button>' +
       '<button type="button" data-aw-rld="cancel" style="padding:3px 8px;border-radius:999px;cursor:pointer;font-size:11px;border:1px solid var(--theme-card-border,rgba(145,114,70,0.5));background:transparent;color:var(--theme-text-secondary,#5a4632)">暂不刷新</button>';
     const nowBtn = notice.querySelector ? notice.querySelector('[data-aw-rld="now"]') : null;
@@ -14629,7 +14629,7 @@ function setClassFlag(el, cls, on) {
 
 function createInitialUiState(defaultBracket) {
   return {
-    doc: null, canvas: null, overlayHost: null, svg: null, eternalVeil: null, fxCanvas: null,
+    doc: null, hostDoc: null, topWin: null, canvas: null, overlayHost: null, svg: null, eternalVeil: null, fxCanvas: null,
     badgesHost: null, toolbar: null, settingsPop: null, modulesPop: null, astroBar: null,
     detailCard: null, codexModal: null, subRegPop: null, geoSvg: null, refEls: [], mapMarkers: [], mapMarkersLoaded: false, transformMode: 'none', markerById: {}, markerIdx: {},
     subRegHighlightOn: false, activeHighlightSubId: '', activeHighlightRegionAll: false, continentalMeshOn: false,
@@ -14652,7 +14652,8 @@ function createInitialUiState(defaultBracket) {
       chatRevision: 0, peekEntry: '', peekFields: new Set(), confirmDialog: null, lightbox: null, pending: false
     },
     codexBrowseAll: false, codexFilterStatus: 'all', codexFilterTier: 'all', codexSearch: '',
-    codexSelectedName: '', phenologySelectedId: '', codexRadarExpanded: false, codexTheme: 'journal',
+    codexSelectedName: '', phenologySelectedId: '', phenologyBrowseAll: false, codexRadarExpanded: false, codexTheme: 'journal',
+    codexBookPos: { xRatio: null, yRatio: 0.78, side: 'right', docked: false },
     codexStyleMenuOpen: false, codexTierMenuOpen: false, codexPrefMenuOpen: false,
     codexDevOpen: false, codexCovenantOpen: false, _covChecks: [false, false, false, false],
     covenantSigned: false, modMapView: true, modTextFloat: true, modMemoBook: false, memoExplicit: false,
@@ -14714,6 +14715,16 @@ function loadUiPrefs(host, UI, helpers) {
     if (Number.isFinite(o.badgeScale)) UI.badgeScale = Math.max(0.65, Math.min(1.30, Number(o.badgeScale.toFixed(2))));
     if (['serif', 'scroll', 'glass', 'clean'].includes(o.badgeTheme)) UI.badgeTheme = o.badgeTheme;
     if (['journal', 'parchment', 'archive', 'minimal'].includes(o.codexTheme)) UI.codexTheme = o.codexTheme;
+    if (typeof o.phenologyBrowseAll === 'boolean') UI.phenologyBrowseAll = o.phenologyBrowseAll;
+    if (o.codexBookPos && typeof o.codexBookPos === 'object') {
+      const p = o.codexBookPos;
+      UI.codexBookPos = {
+        xRatio: p.xRatio === null || Number.isFinite(Number(p.xRatio)) ? (p.xRatio === null ? null : Math.max(0, Math.min(1, Number(p.xRatio)))) : null,
+        yRatio: Number.isFinite(Number(p.yRatio)) ? Math.max(0, Math.min(1, Number(p.yRatio))) : 0.78,
+        side: p.side === 'left' ? 'left' : 'right',
+        docked: Boolean(p.docked)
+      };
+    }
     if (Number.isFinite(o.textFloatFontSize)) UI.textFloatFontSize = Math.max(12, Math.min(22, Math.round(o.textFloatFontSize)));
     if (o.realismMode === 'realism' || o.realismMode === 'atmosphere') UI.realismMode = o.realismMode;
     if (typeof o.weatherBracket === 'string' && o.weatherBracket.trim() && helpers && typeof helpers.parseBracketPair === 'function') {
@@ -14755,6 +14766,7 @@ function saveUiPrefs(host, UI) {
       toolbarOrientation: UI.toolbarOrientation,
       textFloatFontSize: UI.textFloatFontSize, realismMode: UI.realismMode, weatherBracket: UI.weatherBracket,
       memoWidthPct: UI.memoWidthPct, memoHeightPct: UI.memoHeightPct, covenantSigned: UI.covenantSigned,
+      phenologyBrowseAll: UI.phenologyBrowseAll, codexBookPos: UI.codexBookPos,
       lassoWidth: UI.lassoWidth, lassoHeight: UI.lassoHeight, lassoPos: UI.lassoPos || null,
       landmarkDisplayMode: UI.landmarkDisplayMode || 'always', landmarkWidth: UI.landmarkWidth, landmarkHeight: UI.landmarkHeight, landmarkPos: UI.landmarkPos || null,
       windowScales: UI.windowScales, hudLayout: UI.hudPos
@@ -14765,6 +14777,118 @@ function saveUiPrefs(host, UI) {
 // ---- ui/host/docBridge.js ----
 // Host document discovery, OpenSeadragon coordinate math, message ID detection & theme CSS var sync.
 const AW_THEME_CACHE_KEY = '__astaria_weather_theme_cache__';
+
+function collectAccessibleDocs(host, extraDoc) {
+  const wins = [], docs = [];
+  const seenW = new Set(), seenD = new Set();
+  const pushW = w => { try { if (w && !seenW.has(w)) { seenW.add(w); wins.push(w); } } catch (e) { /* cross-origin */ } };
+  try { if (host && host.top) pushW(host.top); } catch (e) { /* ignore */ }
+  try { if (host && host.parent) pushW(host.parent); } catch (e) { /* ignore */ }
+  pushW(host);
+  for (let i = 0; i < wins.length && i < 30; i++) {
+    try {
+      const fr = wins[i].frames;
+      if (!fr) continue;
+      for (let k = 0; k < fr.length && k < 30; k++) pushW(fr[k]);
+    } catch (e) { /* ignore */ }
+  }
+  for (const w of wins) {
+    try {
+      const d = w.document;
+      if (d && !seenD.has(d)) { seenD.add(d); docs.push(d); }
+    } catch (e) { /* ignore */ }
+  }
+  if (extraDoc && !seenD.has(extraDoc)) docs.push(extraDoc);
+  return docs;
+}
+
+function resolveTavernHostDoc(host, fallbackDoc) {
+  const docs = collectAccessibleDocs(host, fallbackDoc);
+  for (const d of docs) {
+    try {
+      if (d.querySelector('#chat, #send_textarea, #send_form, #extensionsMenu, #leftSendForm, #rightSendForm')) return d;
+    } catch (e) { /* ignore */ }
+  }
+  for (const d of docs) {
+    try { if (d.body) return d; } catch (e) { /* ignore */ }
+  }
+  return fallbackDoc || null;
+}
+
+function findTavernChatInput(host, fallbackDoc) {
+  const docs = collectAccessibleDocs(host, fallbackDoc);
+  const exact = ['#send_textarea', '#send_form textarea', '#form_sheld textarea', '#leftSendForm textarea', '#rightSendForm textarea'];
+  for (const d of docs) {
+    try {
+      for (const selector of exact) {
+        const input = d.querySelector(selector);
+        if (input) return { doc: d, input };
+      }
+    } catch (e) { /* ignore */ }
+  }
+  for (const d of docs) {
+    try {
+      if (!d.querySelector('#chat, .mes_text')) continue;
+      const nodes = d.querySelectorAll('textarea:not([disabled]):not([readonly]), [contenteditable="true"]') || [];
+      for (const input of Array.from(nodes)) {
+        if (input.closest && input.closest('[id^="__aw_"]')) continue;
+        return { doc: d, input };
+      }
+    } catch (e) { /* ignore */ }
+  }
+  return null;
+}
+
+function writeTavernChatInput(input, text) {
+  if (!input) return false;
+  const doc = input.ownerDocument || (typeof document !== 'undefined' ? document : null);
+  const win = (doc && doc.defaultView) || (typeof window !== 'undefined' ? window : null);
+  if ('value' in input) {
+    const proto = win && (input.tagName === 'TEXTAREA' ? win.HTMLTextAreaElement?.prototype : win.HTMLInputElement?.prototype);
+    const nativeSetter = proto && Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+    if (nativeSetter) nativeSetter.call(input, text);
+    else input.value = text;
+    if (typeof input.setSelectionRange === 'function') {
+      try { input.setSelectionRange(text.length, text.length); } catch (e) { /* ignore */ }
+    }
+  } else {
+    input.textContent = text;
+  }
+  for (const type of ['input', 'change']) {
+    let ev;
+    try {
+      const Ctor = (type === 'input' && win?.InputEvent) ? win.InputEvent : win?.Event;
+      ev = Ctor ? new Ctor(type, { bubbles: true, composed: true }) : doc.createEvent('Event');
+      if (!Ctor) ev.initEvent(type, true, true);
+      input.dispatchEvent(ev);
+    } catch (e) { return false; }
+  }
+  if (typeof input.focus === 'function') {
+    try { input.focus({ preventScroll: true }); } catch (e) { input.focus(); }
+  }
+  return true;
+}
+
+function isMapViewportVisible(host, UI) {
+  if (!UI || !UI.doc || !UI.canvas || !UI.canvas.isConnected || !UI.modMapView) return false;
+  if (typeof UI.canvas.getBoundingClientRect !== 'function') return true;
+  let rect = null;
+  try { rect = UI.canvas.getBoundingClientRect(); } catch (e) { return false; }
+  if (!rect || rect.width < 140 || rect.height < 120) return false;
+  let w = UI.doc.defaultView || host;
+  let guard = 0;
+  while (w && guard++ < 12) {
+    let fe = null;
+    try { fe = w.frameElement; } catch (e) { return false; }
+    if (!fe) break;
+    let fr = null, style = null;
+    try { fr = fe.getBoundingClientRect(); style = fe.ownerDocument?.defaultView?.getComputedStyle?.(fe); } catch (e) { return false; }
+    if (!fr || fr.width < 140 || fr.height < 120) return false;
+    if (style && (style.display === 'none' || style.visibility === 'hidden')) return false;
+    try { w = fe.ownerDocument?.defaultView; } catch (e) { break; }
+  }
+  return true;
+}
 
 function classifyMapPage(winOrCanvas, doc) {
   // Support both classifyMapPage(canvasEl) and classifyMapPage(win, doc)
@@ -14977,6 +15101,50 @@ function detectMapMessageId(host, doc) {
   } catch (e) { /* ignore */ }
   return null;
 }
+
+function ensureCodexModalHost(host, UI, helpers) {
+  const ensureStyles = helpers && helpers.ensureStyles;
+  const refreshSnapshot = helpers && helpers.refreshSnapshot;
+  const oldCm = UI.codexModal;
+  const mapVisible = isMapViewportVisible(host, UI) || (!UI.canvas && oldCm && (!oldCm.ownerDocument || oldCm.ownerDocument === UI.doc));
+  if (mapVisible) {
+    if (!UI.canvas && oldCm) return oldCm;
+    const anchor = UI.canvas.parentElement;
+    if (!anchor) return oldCm || null;
+    if (oldCm && ((oldCm.ownerDocument && oldCm.ownerDocument !== UI.doc) || (oldCm.parentElement && oldCm.parentElement !== anchor))) {
+      try { oldCm.remove?.(); } catch (e) { /* ignore */ }
+      UI.codexModal = null;
+    }
+    if (!UI.codexModal) {
+      const cm = UI.doc.createElement('div');
+      cm.id = '__aw_codex_modal__'; cm.style.display = 'none';
+      ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick', 'click'].forEach(t => cm.addEventListener(t, ev => ev.stopPropagation(), false));
+      anchor.appendChild(cm); UI.codexModal = cm;
+    }
+    UI.codexModal.removeAttribute?.('data-aw-top-portal');
+    return UI.codexModal;
+  }
+  if (!UI.codexOpen && !oldCm) return null;
+  const topDoc = resolveTavernHostDoc(host, UI.doc) || UI.hostDoc;
+  if (!topDoc?.body) return null;
+  if (ensureStyles) ensureStyles(topDoc, host);
+  if (!UI.snapshot) refreshSnapshot();
+  if (oldCm && oldCm.ownerDocument && oldCm.ownerDocument !== topDoc) {
+    try { oldCm.remove?.(); } catch (e) { /* ignore */ }
+    UI.codexModal = null;
+  }
+  if (!UI.codexModal) {
+    const cm = topDoc.createElement('div');
+    cm.id = '__aw_codex_modal__'; cm.style.display = 'none';
+    cm.setAttribute('data-aw-top-portal', '1');
+    ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick', 'click'].forEach(t => cm.addEventListener(t, ev => ev.stopPropagation(), false));
+    topDoc.body.appendChild(cm); UI.codexModal = cm;
+  }
+  UI.codexModal.setAttribute?.('data-aw-top-portal', '1');
+  syncThemeVariablesTo(UI.codexModal, UI.doc, host);
+  return UI.codexModal;
+}
+
 
 function syncThemeVariablesTo(targetEl, sourceDoc, host) {
   if (!targetEl || !targetEl.style || typeof targetEl.style.setProperty !== 'function') return;
@@ -15674,6 +15842,17 @@ const THEME_VAR_NAMES = [
 
 const ZOOM_ICON_SVG = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="10 2 14 2 14 6"></polyline><polyline points="6 14 2 14 2 10"></polyline><line x1="14" y1="2" x2="9.5" y2="6.5"></line><line x1="2" y1="14" x2="6.5" y2="9.5"></line></svg>';
 
+function preferCodexOwnerDoc(doc) {
+  try {
+    const local = doc && doc.getElementById ? doc.getElementById('__aw_codex_modal__') : null;
+    if (local && local.ownerDocument) return local.ownerDocument;
+    const topDoc = doc && doc.defaultView && doc.defaultView.top && doc.defaultView.top.document;
+    const topModal = topDoc && topDoc.getElementById ? topDoc.getElementById('__aw_codex_modal__') : null;
+    if (topModal && topModal.ownerDocument) return topModal.ownerDocument;
+  } catch (e) { /* cross-origin */ }
+  return doc || null;
+}
+
 function ensureLightboxStyles(doc) {
   if (!doc || typeof doc.createElement !== 'function') return;
   const existing = doc.getElementById ? doc.getElementById('__aw_lightbox_css__') : null;
@@ -15794,6 +15973,7 @@ function closeAwImageLightbox(doc) {
 }
 
 function openAwImageLightbox(doc, src, title, subtitle, opts) {
+  doc = preferCodexOwnerDoc(doc);
   const cleanSrc = String(src || '').trim();
   if (!doc || !cleanSrc) return null;
   ensureLightboxStyles(doc);
@@ -15958,7 +16138,7 @@ function renderCodexIllustrationHtml(spec) {
 function bindCodexIllustrationEvents(containerEl, spec) {
   if (!containerEl || typeof containerEl.querySelector !== 'function') return;
   const s = spec || {};
-  const doc = s.doc || containerEl.ownerDocument;
+  const doc = preferCodexOwnerDoc(s.doc || containerEl.ownerDocument);
   const url = cleanIllustrationUrl(s.imageUrl);
   if (!url || !doc) return;
 
@@ -16136,7 +16316,7 @@ const CODEX_STORY_DIRECTIVE = '仅当当前场景与在场角色身份条件允�
 function showCodexDomNotice(UI, message, isError = false) {
   const text = String(message || '').trim();
   if (!UI || !text) return;
-  const doc = UI.doc || null;
+  const doc = preferCodexOwnerDoc(UI && (UI.codexModal?.ownerDocument || UI.doc));
   const host = UI.codexModal || (doc && (doc.body || doc.documentElement));
   if (!host || typeof host.appendChild !== 'function' || !doc || typeof doc.createElement !== 'function') return;
   const notice = doc.createElement('div');
@@ -16259,32 +16439,17 @@ function askCodexInStory(UI, opts, payload) {
     directive: CODEX_STORY_DIRECTIVE,
     question: fullQuestion
   })) return false;
-  const doc = UI && UI.doc;
-  const input = doc && (doc.querySelector('#send_textarea')
-    || doc.querySelector('textarea')
-    || doc.querySelector('[contenteditable="true"]'));
+  const hostWin = (UI?.codexModal?.ownerDocument?.defaultView) || (UI?.doc?.defaultView) || (typeof window !== 'undefined' ? window : null);
+  const hit = findTavernChatInput(hostWin, UI?.codexModal?.ownerDocument || UI?.doc);
+  const input = hit && hit.input;
   if (!input) {
     showCodexDomNotice(UI, '已排入下轮正文；未找到聊天输入框，请手动输入你的问题。');
     return true;
   }
-  if ('value' in input) input.value = fullQuestion;
-  else input.textContent = fullQuestion;
-  let event;
-  try {
-    const EventCtor = doc.defaultView && doc.defaultView.Event;
-    event = EventCtor ? new EventCtor('input', { bubbles: true, composed: true }) : doc.createEvent('Event');
-    if (!EventCtor) event.initEvent('input', true, true);
-  } catch (e) {
+  if (!writeTavernChatInput(input, fullQuestion)) {
     showCodexDomNotice(UI, '问题已填入，但输入事件未被宿主接收；请检查聊天输入框。', true);
     return false;
   }
-  try {
-    input.dispatchEvent(event);
-  } catch (e) {
-    showCodexDomNotice(UI, '问题已填入，但输入事件未被宿主接收；请检查聊天输入框。', true);
-    return false;
-  }
-  if (typeof input.focus === 'function') input.focus({ preventScroll: true });
   showCodexDomNotice(UI, '问题已填入输入框，并已排入下轮正文。');
   return true;
 }
@@ -16420,8 +16585,10 @@ function dismissCodexConfirmDialog(UI) {
 
 function openCodexConfirmDialog(UI, spec) {
   const s = spec || {};
-  if (!UI || UI.codexConfirmDialog || !UI.codexModal || !UI.doc) return;
-  const hostDiv = UI.doc.createElement('div');
+  if (!UI || UI.codexConfirmDialog || !UI.codexModal) return;
+  const doc = UI.codexModal.ownerDocument || UI.doc;
+  if (!doc) return;
+  const hostDiv = doc.createElement('div');
   hostDiv.style.display = 'contents';
   hostDiv.innerHTML = renderScopedConfirmHtml(
     {
@@ -16585,14 +16752,15 @@ function getAwBaseAndCommonCss() {
         pointer-events: none;
       }
       .aw-tag-pill {
-        padding: 1px 6px; border-radius: 999px; font-size: 9.5px; font-weight: 600;
+        display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;
+        padding: 1px 6px; border-radius: 999px; font-size: 9.5px; font-weight: 600; line-height: 1.2;
         background: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 12%, transparent);
         border: 1px solid color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 35%, transparent);
         color: var(--theme-primary-bg, #8b3a2b);
       }
       .aw-tag-pill--warn { background: rgba(220,38,38,0.14); border-color: rgba(220,38,38,0.45); color: #dc2626; }
       .aw-slider { width: 100%; accent-color: var(--theme-primary-bg, #8b3a2b); cursor: pointer; height: 18px; touch-action: pan-x; }
-      .aw-chip-row { display: flex; flex-wrap: wrap; gap: 4px; }
+      .aw-chip-row { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
       .aw-chip {
         padding: 2px 7px; border-radius: 999px; font-size: 10px; cursor: pointer;
         border: 1px solid var(--theme-card-border, rgba(130, 100, 62, 0.45));
@@ -16931,6 +17099,17 @@ function getAwMapHudCss() {
         background: color-mix(in srgb, #065f46 22%, var(--theme-card-bg, rgba(247, 239, 222, 0.95)));
         border-color: rgba(16, 185, 129, 0.55);
         color: var(--theme-text-primary, #064e3b);
+      }
+      .aw-global-banner.aw-pheno-strip-banner {
+        border-radius: 10px; padding: 4px 10px; display: inline-flex; flex-wrap: wrap;
+        align-items: center; gap: 2px 5px; max-width: 100%; box-sizing: border-box;
+        line-height: 1.4; cursor: default;
+      }
+      .aw-pheno-hud-prefix, .aw-pheno-hud-slot, .aw-pheno-hud-picked { white-space: nowrap; }
+      .aw-pheno-hud-sep { opacity: 0.45; font-weight: 400; }
+      @media (max-width: 560px) {
+        .aw-pheno-hud-sep { display: none; }
+        .aw-global-banner.aw-pheno-strip-banner { gap: 3px 8px; }
       }
       .aw-global-banner--sovereign {
         flex-wrap: nowrap; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -17415,6 +17594,9 @@ function getAwCodexCss() {
         backdrop-filter: blur(8px);
         pointer-events: auto;
       }
+      @media (max-width: 380px) {
+        #__aw_codex_modal__ { min-width: 0; width: calc(100vw - 8px); height: calc(100vh - 8px); }
+      }
       .aw-codex-head, .aw-codex-domain-tabs { cursor: move; user-select: none; }
       .aw-codex-resize-grip {
         position: absolute; right: 3px; bottom: 3px; z-index: 25;
@@ -17810,6 +17992,17 @@ function getAwCodexCss() {
       .aw-codex-mask-actions {
         margin-top: 8px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
       }
+      #__aw_codex_modal__ .aw-tag-pill,
+      #__aw_codex_modal__ .aw-chip {
+        display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;
+        height: 22px; padding: 0 8px; border-radius: 999px; font-size: 10.5px;
+        line-height: 1; vertical-align: middle; white-space: nowrap;
+      }
+      #__aw_codex_modal__ .aw-codex-filters select.aw-chip { height: 22px; padding: 0 20px 0 8px; line-height: 20px; }
+      #__aw_codex_modal__ .aw-weight-seg { display: inline-flex; align-items: center; box-sizing: border-box; height: 22px; border-radius: 999px; overflow: hidden; }
+      #__aw_codex_modal__ .aw-seg-btn { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; height: 100%; padding: 0 8px; font-size: 10.5px; line-height: 1; }
+      .aw-chip-row > .aw-codex-mask-actions { display: contents; margin-top: 0; }
+      [data-aw-top-portal="1"]#__aw_codex_modal__ { z-index: 2147483000; }
       .aw-chip--story-unlock {
         font-weight: 700;
         border-color: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 55%, transparent);
@@ -18269,11 +18462,11 @@ function renderCodexHero(codexModal, ctx, replay) {
   if (!Number.isInteger(UI.codexHeroStage)) UI.codexHeroStage = codexHeroSeen(ctx) ? -1 : 0;
   const old = codexModal.querySelector('[data-aw-codex-hero]');
   if (UI.codexHeroStage < 0) { old?.remove(); return; }
-  const doc = UI.doc || codexModal.ownerDocument;
+  const doc = codexModal.ownerDocument || UI.doc;
   if (!doc?.createElement) return;
   const stage = UI.codexHeroStage;
   const title = stage === 0 ? '项目创作者' : '致谢帮助者';
-  const detail = stage === 0 ? '蛋黄鸟派 · ruaji' : '宇宙设定支持：fiona<br>魔兽系统支持：hkg3<br>图鉴立绘提供：大白兔泡芙';
+  const detail = stage === 0 ? '蛋黄鸟派 · 鼠鼠剧终' : '宇宙设定支持：fiona<br>魔兽系统支持：hkg3<br>图鉴立绘提供：大白兔泡芙';
   const hero = old || doc.createElement('div');
   hero.className = 'aw-codex-hero';
   hero.setAttribute('data-aw-codex-hero', String(stage + 1));
@@ -18292,7 +18485,7 @@ function renderCodexHero(codexModal, ctx, replay) {
   }
   const stageClass = stage === 0 ? 'aw-hero-stage--initial' : 'aw-hero-stage--in';
   const stageHtml = `<div class="aw-hero-stage ${stageClass}">
-    <div class="aw-hero-eyebrow">阿斯塔利亚 · 世界天象预报</div>
+    <div class="aw-hero-eyebrow">阿斯塔利亚世界</div>
     <div class="aw-hero-title">${title}</div>
     <div class="aw-hero-rule"></div>
     <div class="aw-hero-detail">${detail}</div>
@@ -18311,7 +18504,7 @@ function renderCodexHero(codexModal, ctx, replay) {
     ev?.stopPropagation?.();
     if (stage === 0) { UI.codexHeroStage = 1; renderCodexHero(codexModal, ctx); return; }
     UI.codexHeroStage = -1; UI.codexHeroSeen = true;
-    try { (UI.doc?.defaultView || doc.defaultView)?.localStorage?.setItem(CODEX_HERO_SEEN_KEY, '1'); } catch (e) { /* session fallback */ }
+    try { (doc.defaultView || UI.doc?.defaultView)?.localStorage?.setItem(CODEX_HERO_SEEN_KEY, '1'); } catch (e) { /* session fallback */ }
     const win = doc.defaultView;
     const canAnimate = typeof win?.matchMedia === 'function' && !win.matchMedia('(prefers-reduced-motion: reduce)').matches && typeof win.setTimeout === 'function';
     const exitGhost = canAnimate && typeof hero.cloneNode === 'function' ? hero.cloneNode(true) : null;
@@ -18606,7 +18799,7 @@ function ensureWorkbenchShell(codexModal, ctx) {
     return existing;
   }
 
-  const doc = liveCtx.doc || (liveCtx.UI && liveCtx.UI.doc) || codexModal.ownerDocument;
+  const doc = codexModal.ownerDocument || liveCtx.doc || (liveCtx.UI && liveCtx.UI.doc);
   if (!doc || typeof doc.createElement !== 'function') return null;
 
   codexModal.innerHTML = '';
@@ -19175,7 +19368,7 @@ function mountWorkbenchSplitPanes(shell, ctx, spec) {
   if (!bodyDiv) return { listEl: null, readerEl: null };
   const s = spec || {};
   const UI = (ctx && ctx.UI) || {};
-  const doc = UI.doc || bodyDiv.ownerDocument;
+  const doc = bodyDiv.ownerDocument || UI.doc;
   const theme = String(s.theme || UI.codexTheme || 'journal');
   const dirCfg = Object.assign({}, s.dirCfg || {});
   const listClassSelector = s.listSelector || '.aw-codex-list';
@@ -23038,9 +23231,36 @@ function createCodexPageRegistry(ctx) {
 
 const GLOBAL_HUD_APPLETS = new Map();
 const GLOBAL_CHAT_PORTALS = new Map();
-const CODEX_SHORTCUT_APPLET_ID = '__aw_builtin_codex_ball__';
+const CODEX_SHORTCUT_APPLET_ID = '__aw_codex_floating_book__';
+const LEGACY_CODEX_SHORTCUT_APPLET_ID = '__aw_builtin_codex_ball__';
 const CODEX_SHORTCUT_PORTAL_ID = '__aw_builtin_codex_tavern__';
 const CODEX_SHORTCUT_INPUT_ID = '__aw_builtin_codex_input__';
+const CODEX_FBOOK_CSS_ID = '__aw_codex_floating_book_css__';
+const CODEX_FBOOK_CSS = `
+@keyframes awFbookStarPulse { 0%,100%{opacity:.82;filter:drop-shadow(0 0 0 rgba(212,180,120,0))} 50%{opacity:1;filter:drop-shadow(0 0 5px rgba(212,180,120,.38))} }
+#__aw_codex_floating_book__.aw-fbook{--aw-fb-leather-hi:#352b22;--aw-fb-leather-lo:#1f1914;--aw-fb-spine:#17120e;--aw-fb-brass:#d4b478;--aw-fb-brass-soft:rgba(212,180,120,.38);--aw-fb-paper:#efe4cc;--aw-fb-paper-line:#cbb996;--aw-fb-ribbon:#b89558;--aw-fb-plaque-bg:rgba(26,21,17,.94);--aw-fb-plaque-fg:#f3ead8;--aw-fb-plaque-sub:#b3a389;position:fixed;right:16px;bottom:max(108px,calc(env(safe-area-inset-bottom,0px) + 92px));z-index:2147482900;width:46px;height:54px;padding:0;border:none;background:transparent;cursor:pointer;user-select:none;-webkit-user-select:none;touch-action:none;perspective:420px;outline:none;font-family:"Noto Serif SC","PingFang SC","Microsoft YaHei",serif;transition:transform 220ms cubic-bezier(.22,1,.36,1),opacity 200ms ease}
+html[data-theme-mode="light"] #__aw_codex_floating_book__.aw-fbook,body.light-mode #__aw_codex_floating_book__.aw-fbook{--aw-fb-leather-hi:#f5ecd8;--aw-fb-leather-lo:#e4d4b7;--aw-fb-spine:#cbb592;--aw-fb-brass:#6e532b;--aw-fb-brass-soft:rgba(110,83,43,.36);--aw-fb-paper:#fffdf7;--aw-fb-paper-line:#d6c7ab;--aw-fb-ribbon:#9c7a44;--aw-fb-plaque-bg:rgba(248,241,226,.96);--aw-fb-plaque-fg:#2f2519;--aw-fb-plaque-sub:#75634b}
+.aw-fbook-tome{position:relative;display:block;width:100%;height:100%;transform-style:preserve-3d;transition:transform 220ms cubic-bezier(.22,1,.36,1),filter 220ms ease;filter:drop-shadow(0 6px 16px rgba(0,0,0,.36))}
+.aw-fbook-pages{position:absolute;top:3px;bottom:3px;right:0;width:6px;border-radius:0 4px 4px 0;background:repeating-linear-gradient(180deg,var(--aw-fb-paper) 0,var(--aw-fb-paper) 2px,var(--aw-fb-paper-line) 2px,var(--aw-fb-paper-line) 3px);border:1px solid var(--aw-fb-brass-soft);border-left:none}
+.aw-fbook-cover{position:absolute;inset:0 3px 0 0;display:flex;align-items:stretch;border-radius:3px 6px 6px 3px;background:linear-gradient(145deg,var(--aw-fb-leather-hi) 0%,var(--aw-fb-leather-lo) 100%);border:1px solid var(--aw-fb-brass-soft);box-shadow:inset 0 1px 0 rgba(255,255,255,.10),inset 0 -1px 0 rgba(0,0,0,.28);transform-origin:left center;transition:transform 240ms cubic-bezier(.22,1,.36,1),border-color 180ms ease;overflow:hidden}
+.aw-fbook-spine{width:7px;flex-shrink:0;background:linear-gradient(180deg,transparent 16%,var(--aw-fb-brass-soft) 16%,var(--aw-fb-brass-soft) 19%,transparent 19%,transparent 81%,var(--aw-fb-brass-soft) 81%,var(--aw-fb-brass-soft) 84%,transparent 84%),var(--aw-fb-spine);border-right:1px solid var(--aw-fb-brass-soft)}
+.aw-fbook-frame{flex:1;margin:4px;border-radius:2px 3px 3px 2px;border:1px solid color-mix(in srgb,var(--aw-fb-brass) 28%,transparent);display:flex;align-items:center;justify-content:center;color:var(--aw-fb-brass)}
+.aw-fbook-svg{display:block;animation:awFbookStarPulse 4.2s ease-in-out infinite}
+.aw-fbook-ribbon{position:absolute;right:9px;bottom:-5px;width:7px;height:8px;background:var(--aw-fb-ribbon);clip-path:polygon(0 0,100% 0,100% 100%,50% 68%,0 100%);transition:height 180ms cubic-bezier(.22,1,.36,1),bottom 180ms cubic-bezier(.22,1,.36,1)}
+.aw-fbook:hover:not(.is-dragging) .aw-fbook-tome,.aw-fbook:focus-visible .aw-fbook-tome{transform:translateY(-2px);filter:drop-shadow(0 9px 20px rgba(0,0,0,.44))}
+.aw-fbook:hover:not(.is-dragging) .aw-fbook-cover,.aw-fbook[aria-expanded="true"] .aw-fbook-cover{transform:rotateY(-14deg);border-color:var(--aw-fb-brass)}
+.aw-fbook:hover:not(.is-dragging) .aw-fbook-ribbon{height:11px;bottom:-8px}
+.aw-fbook:active:not(.is-dragging) .aw-fbook-tome{transform:scale(.95);transition-duration:80ms}
+.aw-fbook:focus-visible .aw-fbook-cover{box-shadow:0 0 0 2px var(--aw-fb-brass)}
+.aw-fbook.is-docked[data-aw-side="right"]:not(:hover):not(:focus-visible):not([aria-expanded="true"]):not(.is-dragging){transform:translateX(24px);opacity:.84}
+.aw-fbook.is-docked[data-aw-side="left"]:not(:hover):not(:focus-visible):not([aria-expanded="true"]):not(.is-dragging){transform:translateX(-24px);opacity:.84}
+.aw-fbook-plaque{position:absolute;top:50%;right:calc(100% + 10px);transform:translateY(-50%) translateX(6px);opacity:0;pointer-events:none;white-space:nowrap;display:flex;flex-direction:column;align-items:flex-end;gap:1px;padding:5px 10px;border-radius:7px;border:1px solid var(--aw-fb-brass-soft);background:var(--aw-fb-plaque-bg);color:var(--aw-fb-plaque-fg);box-shadow:0 6px 18px rgba(0,0,0,.34);backdrop-filter:blur(6px);transition:opacity 180ms ease,transform 200ms cubic-bezier(.22,1,.36,1)}
+.aw-fbook[data-aw-side="left"] .aw-fbook-plaque{right:auto;left:calc(100% + 10px);align-items:flex-start;transform:translateY(-50%) translateX(-6px)}
+.aw-fbook:hover:not(.is-dragging) .aw-fbook-plaque,.aw-fbook:focus-visible .aw-fbook-plaque{opacity:1;transform:translateY(-50%) translateX(0)}
+.aw-fbook-plaque-title{font-size:11.5px;font-weight:700;letter-spacing:.06em;line-height:1.3}.aw-fbook-plaque-sub{font-size:9.5px;color:var(--aw-fb-plaque-sub);font-family:"Noto Sans SC",sans-serif;line-height:1.25}
+@media(max-width:640px){#__aw_codex_floating_book__.aw-fbook{width:40px;height:48px}.aw-fbook-svg{width:19px;height:22px}.aw-fbook-plaque{display:none}}
+@media(prefers-reduced-motion:reduce){#__aw_codex_floating_book__.aw-fbook,.aw-fbook-tome,.aw-fbook-cover,.aw-fbook-ribbon,.aw-fbook-plaque,.aw-fbook-svg{animation:none!important;transition-duration:.01ms!important}}
+`;
 
 function hudAppletUnlockToast(spec) {
   const emit = root => {
@@ -23097,6 +23317,8 @@ function createHudAppletRegistry(initialOpts) {
   let lastLayerDoc = null;
   let lastPortalDoc = null;
   const init = initialOpts || {};
+  const instanceToken = Symbol('awHudShortcut');
+  let lastHostDoc = null;
 
   if (Array.isArray(init.applets)) {
     init.applets.forEach(spec => {
@@ -23124,72 +23346,198 @@ function createHudAppletRegistry(initialOpts) {
     if (typeof c.renderCodexModal === 'function') c.renderCodexModal(true);
   }
 
-  function syncBuiltinCodexShortcuts(ctx) {
-    const c = ctx || {};
-    const UI = c.UI || {};
-    const doc = UI.doc;
-    const ballOn = UI.modCodexFloatingBall === true;
-    const portalOn = UI.modCodexTavernPortal === true;
-    const inputOn = UI.modCodexInputButton === true;
-    if (ballOn) {
-      const spec = localApplets.get(CODEX_SHORTCUT_APPLET_ID) || {
-        id: CODEX_SHORTCUT_APPLET_ID, label: '图鉴浮球', title: '打开阿斯塔利亚图鉴',
-        isCornerPop: false, hudDraggable: false, order: -1000, showInToolbar: false,
-        elementId: CODEX_SHORTCUT_APPLET_ID,
-        ensureElement(actx, anchor, targetDoc) {
-          let el = typeof targetDoc.getElementById === 'function' ? targetDoc.getElementById(CODEX_SHORTCUT_APPLET_ID) : null;
-          if (!el) {
-            el = targetDoc.createElement('button');
-            el.type = 'button';
-            el.id = CODEX_SHORTCUT_APPLET_ID;
-            el.textContent = '图鉴';
-            el.setAttribute('aria-label', '打开阿斯塔利亚图鉴');
-            el.style.cssText = 'position:fixed;right:18px;bottom:92px;z-index:99985;border:1px solid var(--theme-card-border,#8b7355);border-radius:999px;padding:8px 13px;background:var(--theme-card-bg,#fff8e7);color:var(--theme-text,#4a3728);box-shadow:0 4px 18px rgba(0,0,0,.18);cursor:pointer';
-            el.onclick = ev => { ev.stopPropagation(); openBuiltinCodex(actx); };
-            (targetDoc.body || targetDoc.documentElement).appendChild(el);
-          }
-        },
-        render(actx) {
-          const targetDoc = actx.UI && actx.UI.doc;
-          const el = targetDoc && typeof targetDoc.getElementById === 'function' ? targetDoc.getElementById(CODEX_SHORTCUT_APPLET_ID) : null;
-          if (el) el.style.display = actx.UI.modCodexFloatingBall === true ? '' : 'none';
-        }
-      };
-      localApplets.set(CODEX_SHORTCUT_APPLET_ID, spec);
-    } else {
-      localApplets.delete(CODEX_SHORTCUT_APPLET_ID);
-      const el = doc && typeof doc.getElementById === 'function' ? doc.getElementById(CODEX_SHORTCUT_APPLET_ID) : null;
-      if (el) el.remove();
+  function disposeBookNode(el) {
+    if (!el) return;
+    try { if (typeof el._awDispose === 'function') el._awDispose(); } catch (e) { /* ignore */ }
+    try { el.remove?.(); } catch (e) { /* ignore */ }
+  }
+
+  function removeShortcutNodes(docs, includeCss = false) {
+    for (const d of docs) {
+      try {
+        disposeBookNode(d.getElementById?.(CODEX_SHORTCUT_APPLET_ID));
+        disposeBookNode(d.getElementById?.(LEGACY_CODEX_SHORTCUT_APPLET_ID));
+        d.getElementById?.(CODEX_SHORTCUT_PORTAL_ID)?.remove?.();
+        d.getElementById?.(CODEX_SHORTCUT_INPUT_ID)?.remove?.();
+        d.querySelectorAll?.('[data-aw-chat-portal="__aw_builtin_codex_tavern__"]').forEach?.(el => el.remove?.());
+        if (includeCss) d.getElementById?.(CODEX_FBOOK_CSS_ID)?.remove?.();
+      } catch (e) { /* ignore cross-document cleanup */ }
     }
+  }
+
+  function ensureFbookStyles(doc) {
+    if (!doc || doc.getElementById?.(CODEX_FBOOK_CSS_ID)) return;
+    const style = doc.createElement('style');
+    style.id = CODEX_FBOOK_CSS_ID;
+    style.textContent = CODEX_FBOOK_CSS;
+    (doc.head || doc.documentElement || doc.body)?.appendChild?.(style);
+  }
+
+  function applyBookPosition(el, UI, win) {
+    if (!el?.style) return;
+    const vw = Number(win?.innerWidth) || 1440;
+    const vh = Number(win?.innerHeight) || 900;
+    const pos = UI.codexBookPos || { xRatio: null, yRatio: 0.78, side: 'right', docked: false };
+    const top = Math.max(8, Math.min(vh - 62, Number(pos.yRatio) * vh));
+    el.style.top = `${Math.round(top)}px`;
+    el.style.bottom = 'auto';
+    el.classList.toggle?.('is-docked', Boolean(pos.docked));
+    el.setAttribute?.('data-aw-side', pos.side === 'left' ? 'left' : 'right');
+    if (pos.docked) {
+      el.style.left = pos.side === 'left' ? '0px' : 'auto';
+      el.style.right = pos.side === 'left' ? 'auto' : '0px';
+    } else if (pos.xRatio !== null && Number.isFinite(Number(pos.xRatio))) {
+      el.style.left = `${Math.round(Math.max(8, Math.min(vw - 54, Number(pos.xRatio) * vw)))}px`;
+      el.style.right = 'auto';
+    } else {
+      el.style.left = 'auto';
+      el.style.right = '16px';
+    }
+  }
+
+  function createFbook(ctx, hostDoc) {
+    const c = ctx || {}, UI = c.UI || {};
+    const win = hostDoc.defaultView || c.host || (typeof window !== 'undefined' ? window : null);
+    const el = hostDoc.createElement('button');
+    el.type = 'button';
+    el.id = CODEX_SHORTCUT_APPLET_ID;
+    el.className = 'aw-fbook';
+    el.setAttribute('data-aw-side', 'right');
+    el.setAttribute('aria-label', '打开阿斯塔利亚世界图鉴');
+    el.setAttribute('aria-expanded', UI.codexOpen ? 'true' : 'false');
+    el.innerHTML = `<span class="aw-fbook-plaque" aria-hidden="true"><span class="aw-fbook-plaque-title">阿斯塔利亚 · 图鉴</span><span class="aw-fbook-plaque-sub">点击翻阅 · 按住移位</span></span><span class="aw-fbook-tome" aria-hidden="true"><span class="aw-fbook-pages"></span><span class="aw-fbook-cover"><span class="aw-fbook-spine"></span><span class="aw-fbook-frame"><svg class="aw-fbook-svg" viewBox="0 0 28 32" width="22" height="25" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M3 5.5V3H5.5M22.5 3H25V5.5M3 26.5V29H5.5M22.5 29H25V26.5" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" opacity="0.62"/><circle cx="14" cy="15" r="8.2" stroke="currentColor" stroke-width="1.05" stroke-dasharray="2.1 1.6" opacity="0.72"/><path d="M16.8 9.2A6.2 6.2 0 1 0 19.6 19.4A5.1 5.1 0 1 1 16.8 9.2Z" stroke="currentColor" stroke-width="1.05" opacity="0.55"/><path d="M14 8.6L15.45 13.55L20.4 15L15.45 16.45L14 21.4L12.55 16.45L7.6 15L12.55 13.55Z" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.15" stroke-linejoin="round"/><circle cx="14" cy="15" r="1.25" fill="currentColor"/><line x1="8.5" y1="26" x2="19.5" y2="26" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.5"/></svg></span></span><span class="aw-fbook-ribbon"></span></span>`;
+    let start = null, moved = false, suppressClickUntil = 0;
+    const onMove = ev => {
+      if (!start) return;
+      const dx = ev.clientX - start.x, dy = ev.clientY - start.y;
+      if (!moved && Math.hypot(dx, dy) < 6) return;
+      moved = true;
+      el.classList.add?.('is-dragging');
+      const vw = Number(win?.innerWidth) || 1440, vh = Number(win?.innerHeight) || 900;
+      el.style.left = `${Math.max(0, Math.min(vw - 40, start.left + dx))}px`;
+      el.style.top = `${Math.max(0, Math.min(vh - 48, start.top + dy))}px`;
+      el.style.right = 'auto'; el.style.bottom = 'auto';
+    };
+    const onUp = () => {
+      if (!start) return;
+      if (moved) {
+        suppressClickUntil = Date.now() + 200;
+        const rect = el.getBoundingClientRect?.() || { left: 0, right: 46 };
+        const vw = Number(win?.innerWidth) || 1440, vh = Number(win?.innerHeight) || 900;
+        const cx = rect.left + rect.width / 2;
+        const side = cx < vw / 2 ? 'left' : 'right';
+        const docked = rect.left <= 18 || vw - rect.right <= 18;
+        UI.codexBookPos = { xRatio: docked ? null : Math.max(0, Math.min(1, rect.left / vw)), yRatio: Math.max(0, Math.min(1, rect.top / vh)), side, docked };
+        try { c.savePrefs?.(); } catch (e) { /* ignore */ }
+        applyBookPosition(el, UI, win);
+      }
+      start = null; moved = false;
+      el.classList.remove?.('is-dragging');
+    };
+    const onDown = ev => {
+      if (ev.button !== undefined && ev.button !== 0) return;
+      const rect = el.getBoundingClientRect?.() || { left: 0, top: 0 };
+      start = { x: ev.clientX, y: ev.clientY, left: rect.left, top: rect.top };
+      moved = false;
+    };
+    const onResize = () => applyBookPosition(el, UI, win);
+    const onClick = ev => {
+      ev?.stopPropagation?.();
+      if (Date.now() < suppressClickUntil) return;
+      UI.codexOpen = !UI.codexOpen;
+      el.setAttribute('aria-expanded', UI.codexOpen ? 'true' : 'false');
+      c.renderCodexModal?.(true);
+    };
+    el.addEventListener?.('pointerdown', onDown);
+    el.addEventListener?.('click', onClick);
+    win?.addEventListener?.('pointermove', onMove);
+    win?.addEventListener?.('pointerup', onUp);
+    win?.addEventListener?.('resize', onResize);
+    el._awToken = instanceToken;
+    el._awDispose = () => {
+      el.removeEventListener?.('pointerdown', onDown);
+      el.removeEventListener?.('click', onClick);
+      win?.removeEventListener?.('pointermove', onMove);
+      win?.removeEventListener?.('pointerup', onUp);
+      win?.removeEventListener?.('resize', onResize);
+    };
+    (hostDoc.body || hostDoc.documentElement)?.appendChild?.(el);
+    applyBookPosition(el, UI, win);
+    return el;
+  }
+
+  function syncHostCodexShortcuts(ctx) {
+    const c = ctx || {}, UI = c.UI || {};
+    const docs = collectAccessibleDocs(c.host, UI.doc);
+    const hostDoc = resolveTavernHostDoc(c.host, UI.doc);
+    UI.hostDoc = hostDoc;
+    UI.topWin = hostDoc?.defaultView || c.host || null;
+    if (lastHostDoc && lastHostDoc !== hostDoc) removeShortcutNodes([lastHostDoc]);
+    lastHostDoc = hostDoc;
+    for (const d of docs) {
+      try { d.getElementById?.(LEGACY_CODEX_SHORTCUT_APPLET_ID)?.remove?.(); } catch (e) { /* ignore */ }
+    }
+    const ballOn = UI.modCodexFloatingBall === true;
+    if (!ballOn) removeShortcutNodes(docs, true);
+    else if (hostDoc?.body) {
+      ensureFbookStyles(hostDoc);
+      for (const d of docs) {
+        if (d === hostDoc) continue;
+        try { disposeBookNode(d.getElementById?.(CODEX_SHORTCUT_APPLET_ID)); } catch (e) { /* ignore */ }
+      }
+      let book = hostDoc.getElementById?.(CODEX_SHORTCUT_APPLET_ID);
+      if (book && book._awToken !== instanceToken) { disposeBookNode(book); book = null; }
+      if (!book) book = createFbook(c, hostDoc);
+      book.setAttribute?.('aria-expanded', UI.codexOpen ? 'true' : 'false');
+    }
+
+    const portalOn = UI.modCodexTavernPortal === true;
     if (portalOn && !localPortals.has(CODEX_SHORTCUT_PORTAL_ID)) {
       localPortals.set(CODEX_SHORTCUT_PORTAL_ID, {
         id: CODEX_SHORTCUT_PORTAL_ID, elementId: CODEX_SHORTCUT_PORTAL_ID,
-        label: '阿斯塔利亚图鉴', order: -1000,
-        html: '<span>阿斯塔利亚图鉴</span>',
+        label: '阿斯塔利亚世界图鉴', order: -1000,
+        html: '<span>阿斯塔利亚世界图鉴</span>',
         onClick: ev => { ev.stopPropagation(); openBuiltinCodex(c); }
       });
     } else if (!portalOn) {
       localPortals.delete(CODEX_SHORTCUT_PORTAL_ID);
-      const el = doc && typeof doc.getElementById === 'function' ? doc.getElementById(CODEX_SHORTCUT_PORTAL_ID) : null;
-      if (el) el.remove();
+      for (const d of docs) {
+        try { d.getElementById?.(CODEX_SHORTCUT_PORTAL_ID)?.remove?.(); d.querySelectorAll?.('[data-aw-chat-portal="__aw_builtin_codex_tavern__"]').forEach?.(el => el.remove?.()); } catch (e) { /* ignore */ }
+      }
     }
-    const inputHost = doc && typeof doc.getElementById === 'function' ? (doc.getElementById('send_form') || doc.getElementById('form_sheld')) : null;
+    if (portalOn && hostDoc) {
+      for (const d of docs) {
+        if (d === hostDoc) continue;
+        try { d.getElementById?.(CODEX_SHORTCUT_PORTAL_ID)?.remove?.(); d.querySelectorAll?.('[data-aw-chat-portal="__aw_builtin_codex_tavern__"]').forEach?.(el => el.remove?.()); } catch (e) { /* ignore */ }
+      }
+      mountChatPortals(hostDoc);
+    }
+
+    const inputOn = UI.modCodexInputButton === true;
+    const inputHost = hostDoc?.getElementById?.('send_form') || hostDoc?.getElementById?.('form_sheld') || null;
     if (inputOn && inputHost) {
-      let btn = typeof doc.getElementById === 'function' ? doc.getElementById(CODEX_SHORTCUT_INPUT_ID) : null;
+      let btn = hostDoc.getElementById?.(CODEX_SHORTCUT_INPUT_ID);
       if (!btn) {
-        btn = doc.createElement('button');
-        btn.type = 'button'; btn.id = CODEX_SHORTCUT_INPUT_ID;
-        btn.textContent = '图鉴';
-        btn.title = '打开阿斯塔利亚图鉴';
+        btn = hostDoc.createElement('button');
+        btn.type = 'button'; btn.id = CODEX_SHORTCUT_INPUT_ID; btn.textContent = '图鉴';
+        btn.title = '打开阿斯塔利亚世界图鉴';
         btn.style.cssText = 'flex:0 0 auto;align-self:flex-end;margin:0 4px 4px;cursor:pointer';
         btn.onclick = ev => { ev.stopPropagation(); openBuiltinCodex(c); };
       }
-      if (btn.parentElement !== inputHost) inputHost.insertBefore(btn, inputHost.firstChild);
+      if (btn.parentElement !== inputHost) inputHost.insertBefore?.(btn, inputHost.firstChild);
       btn.style.display = '';
-    } else if (!inputOn) {
-      const btn = doc && typeof doc.getElementById === 'function' ? doc.getElementById(CODEX_SHORTCUT_INPUT_ID) : null;
-      if (btn) btn.remove();
+    } else {
+      for (const d of docs) {
+        try { d.getElementById?.(CODEX_SHORTCUT_INPUT_ID)?.remove?.(); } catch (e) { /* ignore */ }
+      }
     }
+  }
+
+  function destroyShortcuts(ctx) {
+    const c = ctx || {}, UI = c.UI || {};
+    removeShortcutNodes(collectAccessibleDocs(c.host, UI.doc), true);
+    localPortals.delete(CODEX_SHORTCUT_PORTAL_ID);
+    lastHostDoc = null;
   }
 
   function unregisterApplet(id, doc) {
@@ -23318,7 +23666,7 @@ function createHudAppletRegistry(initialOpts) {
 
   function ensureCustomLayers(ctx, anchor, doc) {
     const c = ctx || {};
-    syncBuiltinCodexShortcuts(c);
+    syncHostCodexShortcuts(c);
     const UI = c.UI || {};
     const targetDoc = doc || UI.doc;
     const targetAnchor = anchor || (UI.canvas && UI.canvas.parentElement);
@@ -23348,8 +23696,8 @@ function createHudAppletRegistry(initialOpts) {
 
   function renderCustomApplets(ctx, force) {
     const c = ctx || {};
-    syncBuiltinCodexShortcuts(c);
-    if (c.UI && c.UI.doc) mountChatPortals(c.UI.doc);
+    syncHostCodexShortcuts(c);
+    if (c.UI?.hostDoc) mountChatPortals(c.UI.hostDoc);
     for (const applet of getCustomApplets()) {
       if (typeof applet.render === 'function') {
         try { applet.render(c, Boolean(force)); } catch (e) { /* isolate custom applet errors */ }
@@ -23503,7 +23851,9 @@ function createHudAppletRegistry(initialOpts) {
     renderCustomApplets,
     closeOtherPanels,
     applyCardSizing,
-    getHudLayoutTargets
+    getHudLayoutTargets,
+    syncHostCodexShortcuts,
+    destroyShortcuts
   };
 }
 
@@ -29671,7 +30021,7 @@ function createDevStudioController(ctx) {
     const savedBodyScroll = shell.bodyDiv ? (Number(shell.bodyDiv.scrollTop) || 0) : 0;
 
     // Preserve active input focus and grouped subregion search filter query across geoRevision / domain rebuilds
-    const doc = UI.doc || (shell.bodyDiv && shell.bodyDiv.ownerDocument);
+    const doc = (shell.bodyDiv && shell.bodyDiv.ownerDocument) || UI.doc;
     const savedSfSearchByKey = {};
     if (existingFormEl && typeof existingFormEl.querySelectorAll === 'function') {
       existingFormEl.querySelectorAll('[data-aw-sf-search-inp]').forEach(inp => {
@@ -30126,6 +30476,23 @@ function createWeatherCodexPage(ctx) {
     return 0;
   }
 
+  function resolveWeatherRowPoolStatus(entry, snap, candMap, mutedSet, pureChassis) {
+    const isMuted = Boolean(entry && mutedSet.has(entry.name));
+    if (!entry || pureChassis || isMuted) {
+      return { isGlobalActive: false, inHerePool: false, probFrac: 0, badgeText: '本区概率 0%' };
+    }
+    if (isWeatherGlobalFixedActive(entry, snap)) {
+      return { isGlobalActive: true, inHerePool: true, probFrac: 1, badgeText: '全域生效 100%' };
+    }
+    const probFrac = candidateProbabilityFraction(candMap[entry.name], false);
+    return {
+      isGlobalActive: false,
+      inHerePool: Boolean(candMap[entry.name] && probFrac > 0),
+      probFrac,
+      badgeText: `本区概率 ${formatEncounterPercent(probFrac)}`
+    };
+  }
+
   function weatherPoolExplanation(entries, snap, curReg, mutedSet, pureChassis) {
     if (!Array.isArray(entries) || entries.length === 0) {
       return '本区触发概率 0% · 随机池数量：0（未启用天象世界书）';
@@ -30135,6 +30502,10 @@ function createWeatherCodexPage(ctx) {
     }
     const rawCands = (curReg && Array.isArray(curReg.candidates)) ? curReg.candidates : [];
     const activeCands = rawCands.filter(c => c && !mutedSet.has(c.name) && candidateProbabilityFraction(c, false) > 0);
+    const activeGlobals = entries.filter(e => !mutedSet.has(e.name) && isWeatherGlobalFixedActive(e, snap));
+    if (activeGlobals.length && activeCands.length === 0) {
+      return `全域固定生效 100%（${activeGlobals.map(e => e.name).join('、')}） · 随机池数量：0`;
+    }
     if (snap && snap.location && snap.location.sanctuary && activeCands.length === 0) {
       return '本区触发概率 0% · 结界庇护（特殊天象不刷新）';
     }
@@ -30148,7 +30519,8 @@ function createWeatherCodexPage(ctx) {
       .filter(c => c.isLocalOnly)
       .reduce((sum, c) => sum + candidateProbabilityFraction(c, false), 0));
     const totalFraction = Math.min(1, 1 - (1 - macroSum) * (1 - localSum));
-    return `本区触发概率 ${formatEncounterPercent(totalFraction)} · 随机池数量：${activeCands.length}（以下按概率抽取）`;
+    const base = `本区触发概率 ${formatEncounterPercent(totalFraction)} · 随机池数量：${activeCands.length}（以下按概率抽取）`;
+    return activeGlobals.length ? `${base} ｜ 全域固定生效：${activeGlobals.map(e => `${e.name} (100%)`).join('、')}` : base;
   }
 
   function hasAnyWeatherManualRecord(UI) {
@@ -30283,7 +30655,7 @@ function createWeatherCodexPage(ctx) {
 
     const peekFieldsSig = Array.from(UI.weatherPeekFields).sort().join(',');
     const manualLightsSig = JSON.stringify(UI.weatherManualLights);
-    const stateKey = `${entries.length}|${Object.keys(unlocked).sort().join(',')}|${blacklistArr.join(',')}|${mutedArr.join(',')}|${chasedArr.join(',')}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${curReg ? curReg.id : ''}|${((curReg && curReg.candidates) || []).length}|${UI.codexBrowseAll}|${fragmentMode}|${UI.codexFilterStatus}|${UI.codexFilterTier}|${UI.codexSearch}|${UI.codexSelectedName}|${UI.weatherPeekEntryName || ''}|${UI.weatherPeekImageName || ''}|${peekFieldsSig}|${manualLightsSig}|${pureChassis}|${nextTurnCueSig}|${UI.codexRadarExpanded}|${UI.codexTheme}|${UI.codexStyleMenuOpen}|${UI.codexTierMenuOpen}|${UI.codexPrefMenuOpen}|${UI.codexDevOpen}|${UI.codexCovenantOpen}|${UI.iconMode}`;
+    const stateKey = `${entries.length}|${Object.keys(unlocked).sort().join(',')}|${blacklistArr.join(',')}|${mutedArr.join(',')}|${chasedArr.join(',')}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${curReg ? curReg.id : ''}|${((curReg && curReg.candidates) || []).length}|${((snap && snap.globalPhenomena) || []).map(g => g && g.name).join(',')}|${snap && snap.time ? snap.time.day : ''}|${UI.codexBrowseAll}|${fragmentMode}|${UI.codexFilterStatus}|${UI.codexFilterTier}|${UI.codexSearch}|${UI.codexSelectedName}|${UI.weatherPeekEntryName || ''}|${UI.weatherPeekImageName || ''}|${peekFieldsSig}|${manualLightsSig}|${pureChassis}|${nextTurnCueSig}|${UI.codexRadarExpanded}|${UI.codexTheme}|${UI.codexStyleMenuOpen}|${UI.codexTierMenuOpen}|${UI.codexPrefMenuOpen}|${UI.codexDevOpen}|${UI.codexCovenantOpen}|${UI.iconMode}`;
     if (!forceRebuild && !domainChanged && cm && cm._awKey === stateKey) return;
     if (cm) cm._awKey = stateKey;
 
@@ -30299,9 +30671,9 @@ function createWeatherCodexPage(ctx) {
     const filtered = entries.filter(e => {
       if (UI.codexFilterTier !== 'all' && e.tier !== UI.codexFilterTier) return false;
       const isUnl = Boolean(unlocked[e.name]);
-      const cand = candMap[e.name];
+      const rowStatus = resolveWeatherRowPoolStatus(e, snap, candMap, mutedSet, pureChassis);
       if (UI.codexFilterStatus === 'unlocked' && !isUnl) return false;
-      if (UI.codexFilterStatus === 'here' && !cand) return false;
+      if (UI.codexFilterStatus === 'here' && !rowStatus.inHerePool) return false;
       if (UI.codexFilterStatus === 'chased' && !chasedSet.has(e.name)) return false;
       if (UI.codexFilterStatus === 'blacklisted' && !blacklistSet.has(e.name)) return false;
       if (UI.codexFilterStatus === 'muted' && !mutedSet.has(e.name)) return false;
@@ -30318,9 +30690,10 @@ function createWeatherCodexPage(ctx) {
     });
 
     filtered.sort((a, b) => {
-      const pa = candidateProbabilityFraction(candMap[a.name], mutedSet.has(a.name));
-      const pb = candidateProbabilityFraction(candMap[b.name], mutedSet.has(b.name));
-      if (pb !== pa) return pb - pa;
+      const sa = resolveWeatherRowPoolStatus(a, snap, candMap, mutedSet, pureChassis);
+      const sb = resolveWeatherRowPoolStatus(b, snap, candMap, mutedSet, pureChassis);
+      if (Number(sb.isGlobalActive) !== Number(sa.isGlobalActive)) return Number(sb.isGlobalActive) - Number(sa.isGlobalActive);
+      if (sb.probFrac !== sa.probFrac) return sb.probFrac - sa.probFrac;
       const ua = unlocked[a.name] ? 1 : 0;
       const ub = unlocked[b.name] ? 1 : 0;
       if (ub !== ua) return ub - ua;
@@ -30566,8 +30939,8 @@ function createWeatherCodexPage(ctx) {
         )
       );
       const revealed = Boolean(unl || UI.codexBrowseAll || isPeekedRow);
-      const probFrac = candidateProbabilityFraction(cand, isMuted);
-      const probBadge = `<span class="aw-tag-pill">本区概率 ${esc(formatEncounterPercent(probFrac))}</span>`;
+      const rowStatus = resolveWeatherRowPoolStatus(e, snap, candMap, mutedSet, pureChassis);
+      const probBadge = `<span class="aw-tag-pill">${esc(rowStatus.badgeText)}</span>`;
 
       return {
         id: e.name,
@@ -31478,7 +31851,9 @@ function createCreatureCodexPage(ctx) {
 
   function openCreatureConfirmDialog(UI, { message, acceptLabel, onAccept, focusSelector }) {
     if (!UI || !UI.creatureCodex || UI.creatureCodex.confirmDialog || !UI.codexModal) return;
-    const hostDiv = UI.doc.createElement('div');
+    const doc = UI.codexModal.ownerDocument || UI.doc;
+    if (!doc) return;
+    const hostDiv = doc.createElement('div');
     hostDiv.style.display = 'contents';
     hostDiv.innerHTML = renderScopedConfirmHtml(
       { message, acceptLabel, cancelLabel: '取消' },
@@ -32157,6 +32532,10 @@ const DEFAULT_PHENO_VOLUMES = ['自然', '生态', '人文社会'];
 const PHENOLOGY_EMPTY_WEIGHT_FALLBACK = 2.2;
 const PHENO_DOWN_WEIGHT_MULT = 0.04;
 const PHENO_UP_WEIGHT_MULT = 4;
+
+function isPhenologyPrototypePlaceholder(entry) {
+  return Boolean(entry && !entry.rule && !entry.body && !entry.content && !entry.w3);
+}
 
 function createPhenologyCodexPage(ctx) {
   const baseCtx = ctx || {};
@@ -32938,7 +33317,7 @@ function createPhenologyCodexPage(ctx) {
 
     const browseAll = (pageState && pageState.browseAll !== undefined)
       ? Boolean(pageState.browseAll)
-      : (UI.phenologyBrowseAll !== undefined ? Boolean(UI.phenologyBrowseAll) : true);
+      : (UI.phenologyBrowseAll !== undefined ? Boolean(UI.phenologyBrowseAll) : false);
     const gaugesExpanded = (pageState && pageState.gaugesExpanded !== undefined)
       ? Boolean(pageState.gaugesExpanded)
       : Boolean(UI.phenologyGaugesExpanded);
@@ -32981,7 +33360,7 @@ function createPhenologyCodexPage(ctx) {
       }
       if (!searchTokens.length) return true;
 
-      const revealed = Boolean(browseAll || isEntryEncountered(entry, unlockedMap, pickedEntry, result));
+      const revealed = Boolean(browseAll || isPhenologyPrototypePlaceholder(entry) || isEntryEncountered(entry, unlockedMap, pickedEntry, result));
       const slotNames = (entry.rule?.slotGates || entry.requirements || [])
         .map(g => `${formatSlotLabel(g.slot)} ${formatStageLabel(g.stage, g)}`)
         .join(' ');
@@ -33221,7 +33600,7 @@ function createPhenologyCodexPage(ctx) {
           || UI.phenologyPeekFields.has('__title__')
         )
       );
-      const revealed = Boolean(browseAll || encountered || isPeekedRow);
+      const revealed = Boolean(browseAll || isPhenologyPrototypePlaceholder(entry) || encountered || isPeekedRow);
       const pickToken = revealed ? entry.id : `masked:${idx}`;
       pickTokenMap[pickToken] = entry.id;
 
@@ -33333,7 +33712,7 @@ function createPhenologyCodexPage(ctx) {
       const isTitlePeeked = Boolean(!browseAll && !selectedEncountered && (isFullPeeked || UI.phenologyPeekFields.has('__title__')));
       const isImagePeekedSel = Boolean(!browseAll && !selectedEncountered && !isFullPeeked && UI.phenologyPeekImageId && UI.phenologyPeekImageId === selectedIdentity);
       const maskActionsHtml = !selectedEncountered ? renderEntryMaskDualActionsHtml({ pureChassis, peekActive: isFullPeeked || hasPartialPeek }) : '';
-      const selectedRevealed = Boolean(browseAll || selectedEncountered || isFullPeeked);
+      const selectedRevealed = Boolean(browseAll || isPhenologyPrototypePlaceholder(selected) || selectedEncountered || isFullPeeked);
       const showTrueTitle = Boolean(selectedRevealed || isTitlePeeked);
       const selectedImgUrl = resolvePhenologyImageUrl(selected);
       const isWorldbookEntry = Boolean(selected.rule || selected.body || selected.baseWeight != null);
@@ -33760,7 +34139,7 @@ function createPhenologyCodexPage(ctx) {
         const selectedEncNow = isEntryEncountered(selected, unlockedMap, pickedEntry, result);
         const isPeekedSelNow = Boolean(!browseAll && !selectedEncNow && (UI.phenologyPeekEntryId === selectedIdentity || UI.phenologyPeekFields.has('__all__')));
         const titlePeekedNow = Boolean(!browseAll && !selectedEncNow && (isPeekedSelNow || UI.phenologyPeekFields.has('__title__')));
-        const revealedNow = Boolean(browseAll || selectedEncNow || isPeekedSelNow);
+        const revealedNow = Boolean(browseAll || isPhenologyPrototypePlaceholder(selected) || selectedEncNow || isPeekedSelNow);
         const selectedVol = resolveEntryVolume(selected);
         const valenceText = resolveValenceLabel(selected);
         bindCodexIllustrationEvents(readerEl, {
@@ -37303,11 +37682,18 @@ function createMapVeilAndFx(ctx) {
     }
 
     if (phenology) {
-      const slots = Object.values(phenology.slots || {}).filter(slot => Number.isFinite(slot.value))
-        .sort((a, b) => b.value - a.value).slice(0, 3);
-      const slotText = slots.map(slot => `${slot.label || slot.id} ${Math.round(slot.value)}${slot.released ? '·宣泄' : ''}`).join(' ｜ ');
+      const SLOT_ORDER = [['heat', '炽暖蓄压'], ['cold', '严寒蓄压'], ['drought', '旱燥蓄压'], ['mana', '魔力蓄压'], ['imbalance', '生态失衡']];
+      const slotMap = phenology.slots || {};
+      const slotChips = SLOT_ORDER.map(([id, fallbackLabel]) => {
+        const slot = slotMap[id];
+        if (!slot || !Number.isFinite(slot.value)) return '';
+        return `<span class="aw-pheno-hud-slot">${esc(slot.label || fallbackLabel)} ${Math.round(slot.value)}${slot.released ? '·宣泄' : ''}</span>`;
+      }).filter(Boolean);
       const picked = phenology.picked;
-      html += `<div class="aw-global-stack" data-aw-phenology-strip="1" title="物候蓄压 · 当前地点的实时评估"><span class="aw-global-banner aw-global-banner--mana">物候 · ${esc(slotText || phenology.projection?.cue || '暂无蓄压数据')}${picked ? ` ｜ 显现：${esc(picked.name)}` : ''}</span></div>`;
+      const bodyHtml = slotChips.length
+        ? slotChips.join('<span class="aw-pheno-hud-sep" aria-hidden="true">｜</span>')
+        : esc(phenology.projection?.cue || '暂无蓄压数据');
+      html += `<div class="aw-global-stack" data-aw-phenology-strip="1" title="现象蓄压 · 当前地点的实时评估"><span class="aw-global-banner aw-global-banner--mana aw-pheno-strip-banner"><span class="aw-pheno-hud-prefix">现象 ·</span>${bodyHtml}${picked ? `<span class="aw-pheno-hud-picked">｜ 显现：${esc(picked.name)}</span>` : ''}</span></div>`;
     }
 
     html += '<div class="aw-astro-card">';
@@ -38672,8 +39058,8 @@ function createMapModulesAndSettings(ctx) {
     mp._awTokenSig = tokenSig;
 
     const rows = [
-      ['map', '地图天象预报', '大区气象、子区实况、星穹共鸣与三日预报', UI.modMapView],
-      ['text', '正文天象浮窗', '正文专有天象词条高亮与随文解释浮窗', UI.modTextFloat],
+      ['map', '地图世界视图', '大区气象、子区实况、现象蓄压、物产与三日预报', UI.modMapView],
+      ['text', '正文世界浮窗', '正文天象、生物、现象与材料词条高亮及随文浮窗', UI.modTextFloat],
       ['memo', '手账本', '默认关闭；开启后从酒馆魔棒菜单打开（已写内容永久保留）', UI.modMemoBook]
     ];
     if (hasCreature && (opts.api?.pool?.setDomainEnabled || typeof opts.setCreatureEnabled === 'function')) {
@@ -38715,7 +39101,7 @@ function createMapModulesAndSettings(ctx) {
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
         <span class="aw-mod-info"><span class="aw-mod-name">可选图鉴快捷入口</span><span class="aw-mod-desc">默认全部关闭，保留工具栏原有图鉴入口。</span></span>
       </div>
-      ${[['floating', '图鉴浮球'], ['tavern', '酒馆魔棒图鉴项'], ['input', '输入框上方图鉴按钮']].map(([id, label]) => `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><span class="aw-mod-name">${label}</span><button type="button" class="aw-mod-toggle ${shortcutState[id] ? 'aw-mod-toggle--on' : ''}" data-aw-codex-shortcut="${id}">${shortcutState[id] ? '已开启' : '已关闭'}</button></div>`).join('')}
+      ${[['floating', '随行图鉴典籍（全局悬浮）'], ['tavern', '酒馆魔棒图鉴项'], ['input', '输入框上方图鉴按钮']].map(([id, label]) => `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><span class="aw-mod-name">${label}</span><button type="button" class="aw-mod-toggle ${shortcutState[id] ? 'aw-mod-toggle--on' : ''}" data-aw-codex-shortcut="${id}">${shortcutState[id] ? '已开启' : '已关闭'}</button></div>`).join('')}
     </div>`;
 
     html += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:4px">
@@ -39493,10 +39879,10 @@ function createMapModulesAndSettings(ctx) {
     }
 
     if (UI.modMapView) {
-      html += `<button type="button" class="aw-btn ${UI.forecastMode ? 'aw-btn--active' : ''}" data-aw-act="toggle-mode"><span>${UI.forecastMode ? '返回地图' : '天象预报'}</span></button>`;
+      html += `<button type="button" class="aw-btn ${UI.forecastMode ? 'aw-btn--active' : ''}" data-aw-act="toggle-mode"><span>${UI.forecastMode ? '返回地图' : '世界'}</span></button>`;
     }
 
-    html += `<button type="button" class="aw-btn aw-btn--mini aw-btn--fold ${!isCollapsed ? 'aw-btn--active' : ''}" data-aw-act="toggle-tb-fold" title="${isCollapsed ? '展开图鉴、子区、调节与总控' : '收起右上角工具栏'}">${isCollapsed ? `天象 ▾${redDotHtml}` : '收起 ▴'}</button>`;
+    html += `<button type="button" class="aw-btn aw-btn--mini aw-btn--fold ${!isCollapsed ? 'aw-btn--active' : ''}" data-aw-act="toggle-tb-fold" title="${isCollapsed ? '展开图鉴、子区、调节与总控' : '收起右上角工具栏'}">${isCollapsed ? `世界 ▾${redDotHtml}` : '收起 ▴'}</button>`;
 
     const isCol = !isCollapsed && UI.toolbarOrientation === 'col';
     const isLeftTb = Boolean(UI.hudPos && UI.hudPos.toolbar && Number.isFinite(UI.hudPos.toolbar.x) && UI.hudPos.toolbar.x < 0.35);
@@ -39621,7 +40007,7 @@ function createMapModulesAndSettings(ctx) {
     const lmMode = UI.landmarkDisplayMode || 'always';
     const lmModeText = lmMode === 'hidden' ? '隐藏' : (lmMode === 'near' ? '仅近景 (>=1.5x)' : '常显');
     const fontText = UI.fontScale < 0.95 ? '小' : (UI.fontScale > 1.05 ? '大' : '适中');
-    let html = '<div class="aw-card-head"><span style="font-weight:800;font-size:12px">天象视图调节</span><button type="button" class="aw-close-btn" data-aw-act="close-settings">×</button></div>';
+    let html = '<div class="aw-card-head"><span style="font-weight:800;font-size:12px">世界视图调节</span><button type="button" class="aw-close-btn" data-aw-act="close-settings">×</button></div>';
 
     html += `<div class="aw-set-row">
       <div class="aw-set-head"><span>原版城市地标显隐</span><span class="aw-set-val" data-aw-val="marker">${opText}</span></div>
@@ -46989,6 +47375,7 @@ function createMapUiController(host, options) {
 
   function renderCodexModal(forceRebuild) {
     syncManifestCodexPages();
+    ensureCodexModalHost(host, UI, { ensureStyles: doc => ensureUiStyles(doc, host), refreshSnapshot });
     const cm = UI.codexModal, api = opts.api;
     const creatureState = api?.domains?.getEvaluatedState ? Object.assign({}, api.domains.getEvaluatedState('creature') || {}, api.codex?.getDomainCodex?.('creature') || {}) : opts.getCreatureState?.();
     creaturePage.revalidateCreatureCodexLightbox(creatureState);
@@ -47040,6 +47427,7 @@ function createMapUiController(host, options) {
   function resetMap() {
     veilAndFx.stopFxLoop(); if (UI.observer) { try { UI.observer.disconnect(); } catch (e) { /* ignore */ } UI.observer = null; }
     veilAndFx.unmountFrom(UI.canvas);
+    UI.codexModal?.remove?.();
     Object.assign(UI, { doc: null, canvas: null, overlayHost: null, svg: null, eternalVeil: null, fxCanvas: null, badgesHost: null, toolbar: null, settingsPop: null, modulesPop: null, astroBar: null, detailCard: null, codexModal: null, subRegPop: null, refEls: [], mapMarkersLoaded: false, transformMode: 'none', badgeMap: {}, veilMap: {}, ringMap: {}, gradMap: {} });
   }
   const findMap = () => findMapInHost(host, UI.canvas), detectMessageId = doc => detectMapMessageId(host, doc);
@@ -47059,9 +47447,11 @@ function createMapUiController(host, options) {
     if (list.includes('catalog')) syncManifestCodexPages();
     if (list.includes('snapshot')) refreshSnapshot();
     if (UI.doc && UI.canvas) renderAll(true);
+    else if (UI.codexOpen) renderCodexModal(true);
   }) : null;
   function tick() {
     if (UI.destroyed) return;
+    hudRegistry.syncHostCodexShortcuts(ctx);
     const schedule = () => { UI.mountedTimer = setTimeout(tick, UI.forecastMode && !UI.refEls.length ? 300 : 850); };
     const tickDigest = UI.codexOpen ? JSON.stringify([UI.msgId, UI.codexDomain, UI.snapshot?.time, UI.snapshot?.location, UI.snapshot?.currentRegion?.candidates?.length,
       opts.api?.injection?.getNextTurnCues?.() || [], opts.api?.domains?.getEvaluatedState?.('creature')?.pickedIds || [], opts.api?.domains?.getEvaluatedState?.('phenology')?.pickedIds || []]) : '';
@@ -47076,13 +47466,14 @@ function createMapUiController(host, options) {
         UI.doc = m.doc; UI.canvas = m.canvas; UI.overlayHost = m.overlayHost; refreshSnapshot();
       }
       if (UI.doc && UI.canvas) {
+        ensureCodexModalHost(host, UI, { ensureStyles: doc => ensureUiStyles(doc, host), refreshSnapshot });
         if (!UI.snapshot) refreshSnapshot();
         if (veilAndFx.ensureLayers()) {
           if (!UI.mapMarkersLoaded || (!UI.refEls.length && UI.overlayHost)) { setupMapRefs(host, UI); if (UI.refEls.length >= 2) attachObserver(); }
           resolveLiveMapTransform(host, UI, IMG_W, IMG_H, syncNow);
           renderAll(false);
         }
-      }
+      } else if (UI.codexOpen) renderCodexModal(false);
     } catch (e) { if (typeof opts.onWarn === 'function') opts.onWarn(e); }
     schedule();
   }
@@ -47100,13 +47491,13 @@ function createMapUiController(host, options) {
   };
 
   return {
-    UI, setActiveTab, start() { loadUiPrefs(host, UI, { parseBracketPair, clampHudBlock: hudLayout.clampHudBlock, clampWindowScale: hudLayout.clampWindowScale }); syncSharedPrefsFromApi(); syncManifestCodexPages(); tick(); },
+    UI, setActiveTab, start() { loadUiPrefs(host, UI, { parseBracketPair, clampHudBlock: hudLayout.clampHudBlock, clampWindowScale: hudLayout.clampWindowScale }); syncSharedPrefsFromApi(); syncManifestCodexPages(); hudRegistry.syncHostCodexShortcuts(ctx); tick(); },
     notifyUpdated() { if (UI.doc && UI.canvas) { refreshSnapshot(); renderAll(true); } },
     renderModulesPop: hudPanels.renderModulesPop, renderAstroBar: veilAndFx.renderAstroBar, renderAll,
     openCodexForTerm: (termName, domain) => pageRegistry.openCodexForTerm(termName, normalizeTab(domain)),
     closePanelsForMemo() { hudRegistry.closeOtherPanels('memo', ctx); renderAll(); },
     getDiagSnapshot: () => ({ mounted: Boolean(UI.doc && UI.canvas && UI.canvas.isConnected), doc: UI.doc || null }),
-    destroy() { UI.destroyed = true; if (typeof unsubscribeStore === 'function') { try { unsubscribeStore(); } catch (e) { /* ignore */ } unsubscribeStore = null; } creaturePage.clearCreaturePeek(); creaturePage.dismissCreatureFragmentConfirm(); creaturePage.revalidateCreatureCodexLightbox(null, true); veilAndFx.stopFxLoop(); if (UI.mountedTimer) clearTimeout(UI.mountedTimer); UI.changelogModal?.remove?.(); UI.changelogModal = null; pageRegistry.destroy(); resetMap(); },
+    destroy() { UI.destroyed = true; if (typeof unsubscribeStore === 'function') { try { unsubscribeStore(); } catch (e) { /* ignore */ } unsubscribeStore = null; } creaturePage.clearCreaturePeek(); creaturePage.dismissCreatureFragmentConfirm(); creaturePage.revalidateCreatureCodexLightbox(null, true); veilAndFx.stopFxLoop(); if (UI.mountedTimer) clearTimeout(UI.mountedTimer); UI.changelogModal?.remove?.(); UI.changelogModal = null; hudRegistry.destroyShortcuts(ctx); UI.codexModal?.remove?.(); UI.codexModal = null; pageRegistry.destroy(); resetMap(); },
     findMap, detectMessageId
   };
 }
@@ -47337,7 +47728,7 @@ function bootAstariaWeather(host) {
     sdk._finishReady();
 
     const editionLabel = (typeof ASTARIA_EDITION !== 'undefined' && ASTARIA_EDITION === 'dev') ? ' [开发版]' : '';
-    log(`阿斯塔利亚 · 世界天象预报${editionLabel} v${SCRIPT_VERSION}（作者：蛋黄鸟派）已启动，已扫描启用天象条目：` + STATE.catalog.enabled.length);
+    log(`阿斯塔利亚世界${editionLabel} v${SCRIPT_VERSION}（作者：蛋黄鸟派）已启动，已扫描启用天象条目：` + STATE.catalog.enabled.length);
     scheduleInitialAutoReload(h);
   }
 
