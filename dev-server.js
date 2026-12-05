@@ -7,7 +7,8 @@ const { build } = require('./build');
 async function startDevServer({ host = process.env.HOST || '127.0.0.1', port = Number(process.env.PORT || 8788),
   source = path.join(__dirname, 'src'), buildProject = build } = {}) {
   const outputDir = fs.mkdtempSync(path.join(os.tmpdir(), 'astaria-dev-'));
-  const jsonName = '阿斯塔利亚 · 世界天象预报.json';
+  const jsonName = '阿斯塔利亚 · 世界.json';
+  const legacyJsonName = '阿斯塔利亚 · 世界天象预报.json';
   let files = new Map();
   let buildError = null;
   let timer;
@@ -16,10 +17,12 @@ async function startDevServer({ host = process.env.HOST || '127.0.0.1', port = N
   function rebuild() {
     try {
       const { player, dev, manifest } = buildProject({ outputDir });
+      const playerJson = fs.readFileSync(player.json);
       files = new Map([
         ['/astaria-weather.bundle.js', fs.readFileSync(player.js)],
         ['/astaria-weather.dev.bundle.js', fs.readFileSync(dev.js)],
-        [`/${jsonName}`, fs.readFileSync(player.json)],
+        [`/${jsonName}`, playerJson],
+        [`/${legacyJsonName}`, playerJson],
         ['/version.json', fs.readFileSync(manifest)]
       ]);
       buildError = null;

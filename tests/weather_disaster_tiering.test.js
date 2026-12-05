@@ -10,7 +10,7 @@ const {computePressureSlots}=require('../src/phenology');
 const {buildStandardEnvironment,buildSubRegionLocInfo,simulateRegionAxes,simulateRegionAxesRange,pickBaseWeather,dateFromTotalSlots,resolveSafetySite,resolveTurnSafety}=require('../src/envKernel');
 const {REGION_BY_ID,resolveLocation}=require('../src/regions');
 const {parseWorldTime,getCelestialState}=require('../src/calendar');
-const weatherBook=require('../worldbooks/[DLC][拓展][世界天象拓展].json');
+const weatherBook=require('../worldbooks/世界的世界书.json');
 const book=()=>parseLoreEntries(weatherBook.entries);
 const time=parseWorldTime('复兴纪元488年-6月-8日-星期三-12:00');
 assert.ok(time);
@@ -36,8 +36,8 @@ function compareWeather(c, name, raw=cloudy, snapshot=timeline()){
   return {weather, reference, withHit, effects:card.rule.effects};
 }
 
-test('every named effect is present; design section C enumerates 14, giving 50 effects including 13 L2 and 8 L3',()=>{
-  const c=book(), hazards=c.enabled.filter(e=>e.rule.effects?.disasterTier), count=tier=>hazards.filter(e=>e.rule.effects.disasterTier===tier).length;
+test('historical design section C enumerates 14, giving 50 effects including 13 L2 and 8 L3',()=>{
+  const c=parseLoreEntries(require('./historical-worldbooks').readHistoricalWorldbook('weather').entries), hazards=c.enabled.filter(e=>e.rule.effects?.disasterTier), count=tier=>hazards.filter(e=>e.rule.effects.disasterTier===tier).length;
   assert.equal(c.enabled.length,103);
   assert.deepEqual(['L2','L3'].map(count),[13,8]);
   assert.equal(c.enabled.filter(e=>Object.keys(e.rule.effects?.slotPulses||{}).length).length,50);
@@ -72,8 +72,27 @@ function disaster(c,name,stage, location='萨赫拉-金蚀荒海',district='萨�
   return computeWorldWeather({seed,time,worldLocation:location,loreCatalog:c,aiTexts,statData:{事件:{随机灾厄:{当前灾厄:name,状态:stage,所属地区:district}}}});
 }
 
-test('host outbreak locks the climate and layers explicit safety; but 平息 neither locks nor deals a fresh blow',()=>{
+test('unified host drought locks only the authored Sahra site, and 平息 stops the lock',()=>{
   const c=book();
+  // Seed 1 reaches the unified card's authored weather and axis gates here.
+  const active=disaster(c,'大旱','爆发','sahra_oasis','萨赫拉',1);
+  assert.equal(active.currentSubRegion.special?.name,'大旱');
+  assert.equal(active.environment.weather.kind,'clear');
+  assert.equal(active.environment.weatherSafetyDelta,-18);
+  const outside=disaster(c,'大旱','爆发','sahra_dunes','萨赫拉',1);
+  assert.notEqual(outside.currentSubRegion.special?.name,'大旱');
+  assert.ok(!outside.environment.weatherEffects?.some(e=>e.name==='大旱'));
+  const calmed=disaster(c,'大旱','平息','sahra_oasis','萨赫拉',1);
+  assert.equal(calmed.environment.disasterStage,'平息');
+  assert.equal(calmed.environment.hasDisaster,false);
+  assert.equal(calmed.environment.weatherSafetyDelta,0);
+  assert.notEqual(calmed.environment.weather.overrideBy,'大旱');
+});
+
+test('historical host outbreaks lock the climate and layer explicit safety; 平息 neither locks nor deals a fresh blow',()=>{
+  // The unified cards have explicit geography/season restrictions, which can
+  // block the historical outbreak sequence before the lifecycle is exercised.
+  const c=parseLoreEntries(require('./historical-worldbooks').readHistoricalWorldbook('weather').entries);
   const drought=disaster(c,'大旱','爆发');
   assert.equal(drought.currentSubRegion.special.name,'大旱');assert.equal(drought.environment.weather.kind,'clear');assert.equal(drought.environment.weather.icon,'sun');
   assert.equal(drought.environment.weatherSafetyDelta,-18);assert.equal(drought.environment.hasDisaster,true);

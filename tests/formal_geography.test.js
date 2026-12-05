@@ -8,7 +8,7 @@ const C=require('../src/creatures');
 const {parseLoreEntries}=require('../src/loreScanner');
 const {parsePhenomenaEntries,evaluatePhenomenaRule}=require('../src/phenologyRuleEngine');
 const {readSite}=require('../src/phenology');
-const wb=parseLoreEntries(require('../worldbooks/[DLC][拓展][世界天象拓展].json').entries);
+const wb=parseLoreEntries(require('../worldbooks/世界的世界书.json').entries);
 const raw='复兴纪元489年-5月-5日-星期一-22:00';
 const compute=(where,opt={})=>E.computeWorldWeather({seed:'formal-geo',worldTime:raw,worldLocation:where,...opt});
 
@@ -75,7 +75,7 @@ test('star ring and white-night markers distinguish northern leaves and the pois
   }
 });
 
-test('old worldbook scopes stay narrow, and all twenty wasteland monster habitats still reach the northern steppe',()=>{
+test('old worldbook scopes stay narrow, and all twenty historical wasteland monster habitats still reach the northern steppe',()=>{
   const legacy=G.effGeoResolveScope({regionIds:['frost_ridge']});
   assert.deepEqual(legacy.subRegionIds,['frost_ridge_spine','frost_ridge_bishops']);assert.equal(legacy.wholeRegionIds.length,0);
   const author=label=>parseLoreEntries([{comment:'[DLC][天气][旧大区验证]',content:`适用大区：${label}\n景象：天光。`}]).all[0];
@@ -88,7 +88,7 @@ test('old worldbook scopes stay narrow, and all twenty wasteland monster habitat
     assert.equal(evaluatePhenomenaRule(p,readSite(compute(allowed)),{}).siteMatches,true);
     assert.equal(evaluatePhenomenaRule(p,readSite(compute(blocked)),{}).siteMatches,false);
   }
-  const beasts=C.parseCreatureEntries(require('../worldbooks/魔物世界书.json')).filter(e=>e.habitat.includes('风蚀荒原'));
+  const beasts=C.parseCreatureEntries(require('./historical-worldbooks').readHistoricalWorldbook('creature')).filter(e=>e.habitat.includes('风蚀荒原'));
   const north=compute('风蚀荒原'),court=compute('巡天王庭'),plain=compute('恒风草原南部');
   assert.equal(beasts.length,20);assert.ok(beasts.every(e=>C.evaluateCreature(e,north).gates[0].ok));
   assert.ok(beasts.some(e=>C.evaluateCreature(e,north).weight>0));

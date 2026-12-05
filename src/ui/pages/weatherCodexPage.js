@@ -82,6 +82,58 @@ function createWeatherCodexPage(ctx) {
     return 0;
   }
 
+  function resolveWeatherEntryGeoInfo(entry, api) {
+    const scope = (entry && (entry.v2GeoScope || entry.geoScope || (entry.rule && entry.rule.geoScope))) || null;
+    const effGeo = api?.environment && typeof api.environment.getEffectiveGeo === 'function'
+      ? api.environment.getEffectiveGeo()
+      : null;
+    const subById = (effGeo && effGeo.subRegionById) || {};
+    const wholeIds = Array.isArray(scope && scope.wholeRegionIds) ? scope.wholeRegionIds : [];
+    const regIds = (Array.isArray(entry && entry.regionIds) && entry.regionIds.length)
+      ? entry.regionIds
+      : (Array.isArray(scope && scope.regionIds) ? scope.regionIds : []);
+    const subIds = (Array.isArray(entry && entry.subRegionIds) && entry.subRegionIds.length)
+      ? entry.subRegionIds
+      : (Array.isArray(scope && scope.subRegionIds) ? scope.subRegionIds : []);
+    const placeNames = (Array.isArray(scope && scope.places) ? scope.places : [])
+      .map(p => String((p && (p.term || p.raw || p.name)) || '').trim())
+      .filter(Boolean);
+    const subNames = subIds
+      .filter(sid => {
+        const sr = subById[sid];
+        return sr && !wholeIds.includes(sr.regionId);
+      })
+      .map(sid => (subById[sid] && subById[sid].name) || '')
+      .filter(Boolean);
+    const regNames = regIds
+      .map(id => (REGION_BY_ID[id] && (REGION_BY_ID[id].shortName || REGION_BY_ID[id].name)) || id)
+      .filter(Boolean);
+    const fineNames = [...new Set([...subNames, ...placeNames])];
+    const isUnrestricted = Boolean(scope && scope.unrestricted) || regIds.length >= 13;
+    let regionHint = '待探索';
+    if (isUnrestricted && (!scope || (!scope.excludedRegionIds?.length && !scope.excludedSubRegionIds?.length))) {
+      regionHint = '全大陆广域';
+    } else if (wholeIds.length > 0 && fineNames.length === 0) {
+      const wNames = wholeIds.map(id => (REGION_BY_ID[id] && (REGION_BY_ID[id].shortName || REGION_BY_ID[id].name)) || id).filter(Boolean);
+      regionHint = wNames.slice(0, 5).join('、') + (wNames.length > 5 ? ' 等地' : '');
+    } else if (wholeIds.length === 0 && fineNames.length > 0) {
+      const fineLbl = fineNames.slice(0, 4).join('、') + (fineNames.length > 4 ? ' 等地' : '');
+      regionHint = (regNames.length > 0 && regNames.length <= 4)
+        ? `${regNames.join('、')}（${fineLbl}）`
+        : fineLbl;
+    } else if (regNames.length > 0) {
+      const regLbl = regNames.slice(0, 5).join('、') + (regNames.length > 5 ? ' 等地' : '');
+      regionHint = fineNames.length > 0
+        ? `${regLbl}（含${fineNames.slice(0, 3).join('、')}${fineNames.length > 3 ? '等' : ''}）`
+        : regLbl;
+    } else if (fineNames.length > 0) {
+      regionHint = fineNames.slice(0, 5).join('、') + (fineNames.length > 5 ? ' 等地' : '');
+    }
+    const subKeywords = subIds.flatMap(sid => (subById[sid] && Array.isArray(subById[sid].keywords)) ? subById[sid].keywords : []);
+    const searchTokens = [...regNames, ...regIds, ...subNames, ...subKeywords, ...placeNames].filter(Boolean).join(' ');
+    return { regIds, regNames, regionHint, searchTokens };
+  }
+
   function resolveWeatherRowPoolStatus(entry, snap, candMap, mutedSet, pureChassis, api) {
     const isMuted = Boolean(entry && mutedSet.has(entry.name));
     if (!entry) {
@@ -316,10 +368,10 @@ function createWeatherCodexPage(ctx) {
       if (searchTerms.length) {
         // Strict mask protection: cand alone NEVER unmasks entry name or prose in search!
         const revealedForSearch = isUnl;
-        const regNames = (e.regionIds || []).map(id => (REGION_BY_ID[id] && (REGION_BY_ID[id].shortName || REGION_BY_ID[id].name)) || id).join(' ');
+        const geoInfo = resolveWeatherEntryGeoInfo(e, api);
         const hay = revealedForSearch
-          ? `${e.name} ${e.summary} ${e.content} ${regNames}`.toLowerCase()
-          : `${TIER_NAMES[e.tier] || ''} ${regNames} ${(e.regionIds || []).join(' ')}`.toLowerCase();
+          ? `${e.name} ${e.summary} ${e.content} ${geoInfo.searchTokens}`.toLowerCase()
+          : `${TIER_NAMES[e.tier] || ''} ${geoInfo.searchTokens}`.toLowerCase();
         if (!searchTerms.every(term => hay.includes(term))) return false;
       }
       return true;
@@ -632,10 +684,10 @@ function createWeatherCodexPage(ctx) {
 
       const selectedPres = resolveCodexEntryPresentation(api, 'weather', selected);
       const selectedRowStatus = resolveWeatherRowPoolStatus(selected, snap, candMap, mutedSet, pureChassis, api);
-      const regNames = (selected.regionIds || []).map(id => (REGION_BY_ID[id] && REGION_BY_ID[id].shortName) || id);
-      const regionHint = selectedRowStatus.isCodexOnly && !regNames.length
+      const selectedGeoInfo = resolveWeatherEntryGeoInfo(selected, api);
+      const regionHint = selectedRowStatus.isCodexOnly && !selectedGeoInfo.regNames.length && selectedGeoInfo.regionHint === '待探索'
         ? '仅图鉴档案'
-        : (regNames.length >= 13 ? '全大陆广域' : (regNames.slice(0, 5).join('、') + (regNames.length > 5 ? ' 等地' : '') || '待探索'));
+        : selectedGeoInfo.regionHint;
       const monthHint = formatCodexMonthsDisplay(
         selectedPres?.allowedMonths || selected.allowedMonths || selected.months,
         selectedPres?.excludedMonths || selected.excludedMonths

@@ -2,9 +2,9 @@
 // Script and worldbook versions evolve independently: script patches/minors (e.g. 1.6.1, 1.7.0)
 // remain compatible with an unchanged worldbook (e.g. 1.6.0) via MIN_WORLDBOOK_VERSION & remote version.json.
 
-const SCRIPT_VERSION = '1.9.9';
-const WORLDBOOK_VERSION = '1.6.0';
-const MIN_WORLDBOOK_VERSION = '1.6.0';
+const SCRIPT_VERSION = '2.0.0';
+const WORLDBOOK_VERSION = '2.0.0';
+const MIN_WORLDBOOK_VERSION = '2.0.0';
 const REMOTE_TAGS_CACHE_KEY = '__astaria_weather_remote_tags_cache__';
 const REMOTE_TAGS_CACHE_TTL_MS = 5 * 60 * 1000;
 

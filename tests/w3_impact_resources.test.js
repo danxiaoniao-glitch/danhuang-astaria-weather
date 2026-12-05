@@ -35,10 +35,15 @@ test('real W3 plant/material catalogs produce stable, non-injecting resource sna
   assert.deepEqual(names(first), names(second));
   assert.equal(first.tokenCount, 0);
   assert.equal(first.promptText, '');
-  assert.equal(first.empty, true);
+  assert.equal(first.empty, false);
   assert.equal(first.rows.length, 73);
-  assert.ok(first.rows.every(row => row.entry.name && row.entry.admission.channel === 'codex_only' && !row.eligibleHere));
-  assert.deepEqual(first.all, []);
+  for (const { entry } of first.rows) {
+    assert.ok(entry.name);
+    assert.equal(entry.admission.channel, 'impact_only', entry.name);
+    assert.equal(entry.admission.reason, 'domain_on_demand', entry.name);
+    assert.equal(entry.admission.poolEligible, false, entry.name);
+  }
+  assert.deepEqual(first.guaranteedRefs, []);
   assert.deepEqual(first,second);
   assert.deepEqual(names(buildRegionalResources({...args,seed:'different',totalSlots:12})),names(first));
   assert.deepEqual(first.deliveredRefs,[]);
@@ -64,33 +69,49 @@ test('geography and season are hard gates while terrain affinity alone cannot lo
 });
 
 test('guaranteed impact retains an eligible resource, while source-creature drops stay excluded', () => {
-  const picked=parsePhenomenaEntries(raw).find(row=>row.sourceUid===64);
-  const {contributions}=collectImpactContributions([{entry:picked,sourceDomain:'phenology'}],buildImpactIndex({material:catalogs}),{...site(),appliesAtSlot:24});
-  const args={catalogs,site:site(),totalSlots:24,impacts:contributions,policy:{allowExclusive:true}};
-  assert.equal(resource('温银天泪').admission.reason, 'explicit_codex_only');
-  assert.equal(resource('雨狩水核').admission.reason, 'explicit_codex_only');
-  assert.deepEqual(buildRegionalResources(args).guaranteedRefs, []);
+  const phenomena = parsePhenomenaEntries(raw);
+  const index = buildImpactIndex({ material: catalogs });
+  for (const [uid, sourceName, targetName, localSite] of [
+    [64, '天之泪雨·平息', '温银天泪', site()],
+    [86, '清泉涌现', '山泉活水', site({ regionId: 'augustium', subRegionId: 'augustium_capital',
+      siteName: '白石镇', siteTags: ['city', 'plain'], month: 5, periodId: 'noon' })],
+  ]) {
+    const entry = phenomena.find(row => row.sourceUid === uid);
+    assert.equal(entry.name, sourceName);
+    const { contributions } = collectImpactContributions([{ entry, sourceDomain: 'phenology' }], index, { ...localSite, appliesAtSlot: 24 });
+    const args = { catalogs, site: localSite, totalSlots: 24, impacts: contributions, policy: { allowExclusive: true } };
+    const guaranteed = buildRegionalResources(args);
+    assert.deepEqual(buildRegionalResources({ ...args, totalSlots: 25 }).guaranteedRefs, []);
+    assert.deepEqual(buildRegionalResources({ ...args, site: { ...localSite, siteName: '别处' } }).guaranteedRefs, []);
+    const guaranteedRow = guaranteed.materials.find(row => row.name === targetName);
+    assert.ok(guaranteedRow);
+    assert.equal(guaranteedRow.guaranteed, true);
+    assert.equal(guaranteedRow.guaranteedEffective, true);
+    assert.deepEqual(guaranteed.guaranteedRefs, [guaranteedRow.ref]);
+    const prompt = buildWorldMaterialsPrompt({ resources: guaranteed.candidates, estimateTokens: estimateTextTokens });
+    const line = prompt.text.split('\n').find(row => row.includes(`受「${sourceName}」`));
+    assert.ok(line, prompt.text);
+    assert.match(line, new RegExp(`${targetName}.*未实际采集，不写入背包`));
+    assert.ok(estimateTextTokens(line) >= 55 && estimateTextTokens(line) <= 75);
+    assert.equal(prompt.guaranteedKeys.length, 1);
+    assert.equal(buildWorldMaterialsPrompt({ resources: guaranteed.candidates, estimateTokens: estimateTextTokens, quota: { capMaterial: 0 } }).text, '');
 
-  // This positive fixture opts the two dossiers into resource matching. The
-  // real 249-entry book explicitly marks both as codex-only.
-  const fixtureCatalogs = parseW3ResourceEntries(raw.map(row => [31, 36].includes(row.uid)
-    ? { ...row, content: row.content.replace(/^\s*刷新模式: 仅图鉴\r?\n/m, '') } : row));
-  const guaranteed=buildRegionalResources({...args,catalogs:fixtureCatalogs});
-  assert.equal(buildRegionalResources({...args,catalogs:fixtureCatalogs,totalSlots:25}).guaranteedRefs.length,0);
-  assert.equal(buildRegionalResources({...args,catalogs:fixtureCatalogs,site:site({siteName:'白石镇'})}).guaranteedRefs.length,0);
-  const prompt=buildWorldMaterialsPrompt({resources:guaranteed.candidates,estimateTokens:estimateTextTokens});
-  const line=prompt.text.split('\n').find(row=>row.includes('受「天之泪雨·平息」'));
-  assert.ok(line,prompt.text);
-  assert.match(line,/温银天泪.*未实际采集，不写入背包/);
-  assert.ok(estimateTextTokens(line)>=55&&estimateTextTokens(line)<=75);
-  assert.equal(prompt.guaranteedKeys.length,1);
-  assert.equal(buildWorldMaterialsPrompt({resources:guaranteed.candidates,estimateTokens:estimateTextTokens,quota:{capMaterial:0}}).text,'');
-  const guaranteedRow = guaranteed.materials.find(row => row.name === '温银天泪');
-  assert.ok(guaranteedRow);
-  assert.equal(guaranteedRow.guaranteed, true);
-  assert.equal(guaranteedRow.guaranteedEffective, true);
+    if (uid === 86) {
+      const original = raw.find(row => row.uid === 2);
+      const blockedCatalogs = parseW3ResourceEntries([{ ...original,
+        content: original.content.replace(/^(  材料分类:)/m, '  刷新模式: 仅图鉴\n$1') }]);
+      const blockedEntry = blockedCatalogs.materials[0];
+      assert.equal(blockedEntry.id, guaranteedRow.entryId);
+      assert.equal(blockedEntry.admission.reason, 'explicit_codex_only');
+      const blocked = buildRegionalResources({ ...args, catalogs: blockedCatalogs });
+      assert.equal(blocked.rows[0].gates.ok, true);
+      assert.equal(blocked.rows[0].eligibleHere, false);
+      assert.deepEqual(blocked.guaranteedRefs, []);
+      assert.equal(buildWorldMaterialsPrompt({ resources: blocked.candidates, estimateTokens: estimateTextTokens }).text, '');
+    }
+  }
 
-  const drop = fixtureCatalogs.materials.find(row => row.sourceUid === 36);
+  const drop = resource('雨狩水核');
   assert.equal(drop.sourceCreature, '游荡雨狩');
   const withoutSource = buildRegionalResources({ catalogs: { plants: [], materials: [drop] }, site: site(), seed: 'drop', totalSlots: 0 });
   assert.equal(withoutSource.all.length, 0);

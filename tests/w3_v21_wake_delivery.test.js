@@ -202,8 +202,10 @@ test('host runtime scans beyond the old tail limit, atomically delivers a cue an
   assert.equal(vars.astaria_weather_history.some(row => row.msgId === 2), false);
 });
 
-test('the published 清泉涌现 pick cannot deliver its explicitly codex-only target', async () => {
-  const { runtime, messages, commits } = wakeRuntimeFixture({ seed: 'v21-causal-5', location: '白石镇' });
+test('a 清泉涌现 pick cannot deliver an explicitly codex-only target', async () => {
+  const rows = worldbook.map(row => row.uid === 2
+    ? { ...row, content: row.content.replace(/^(  材料分类:)/m, '  刷新模式: 仅图鉴\n$1') } : row);
+  const { runtime, messages, commits } = wakeRuntimeFixture({ seed: 'v21-causal-5', location: '白石镇', rows });
   const api = runtime.astariaApi;
   const target = api.domains.getCatalog('material').all.find(row => row.sourceUid === 2);
   assert.equal(target.admission.reason, 'explicit_codex_only');
@@ -216,13 +218,12 @@ test('the published 清泉涌现 pick cannot deliver its explicitly codex-only t
   assert.ok(!committed.astaria_domain_material_journal?.some(row => row.entryId === target.id));
 });
 
-test('a real 清泉涌现 pick stages one bounded causal card and journal entry together when its target is eligible', async () => {
-  // Only the fixture target changes; the real phenomenon and competing pool keep their authored rules.
-  const rows = worldbook.map(row => row.uid === 2
-    ? { ...row, content: row.content.replace(/^\s*刷新模式: 仅图鉴\r?\n/m, '') } : row);
-  const { runtime, vars, messages, commits } = wakeRuntimeFixture({ seed: 'v21-causal-5', location: '白石镇', rows });
+test('a real 清泉涌现 pick stages one bounded causal card and journal entry together', async () => {
+  const { runtime, vars, messages, commits } = wakeRuntimeFixture({ seed: 'v21-causal-5', location: '白石镇' });
   const api = runtime.astariaApi;
   const target = api.domains.getCatalog('material').all.find(row => row.sourceUid === 2);
+  assert.equal(target.admission.channel, 'impact_only');
+  assert.equal(target.admission.reason, 'domain_on_demand');
   messages.push({ role: 'assistant', message: '沿着石路前行。' });
   await runtime.syncLatest(false);
   assert.equal(api.domains.getEvaluatedState('phenology').picked?.name, '清泉涌现');

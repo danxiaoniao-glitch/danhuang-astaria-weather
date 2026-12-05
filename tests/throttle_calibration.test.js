@@ -90,7 +90,9 @@ test('physical warmth caps early melt but leaves extreme glacier damage gated se
   const prototype=evaluatePhenology(latest,history);
   assert.ok(prototype.slots.heat.value>=38&&prototype.slots.heat.value<=48);
   assert.ok(prototype.active.some(e=>e.id==='glacier_thaw'));
-  const all=parsePhenomenaEntries(require('../worldbooks/[DLC][现象][世界现象].json'));
+  // The unified card raises both gates and adds an aftermath. This case
+  // distinguishes the original extreme card from the built-in early thaw.
+  const all=parsePhenomenaEntries(require('./historical-worldbooks').readHistoricalWorldbook('phenology'));
   const glacier=all.find(e=>e.name==='冰川消融');
   assert.equal(evaluatePhenology(latest,history,null,{all:[glacier]}).active.length,0);
   const extreme=Array.from({length:85},(_,i)=>phenoFrame(coldSite,i-84,{temperature:100,celsius:36,safety:25},{kind:'storm',icon:'sand_heat'},{hasDisaster:true}));
@@ -211,8 +213,9 @@ test('a real pick on the third high tick replaces the safety valve rather than d
   assert.ok(proof,'fixture must exercise the same-turn valve');
 });
 
-test('rarity, clock and geography still gate the real catalog, including all nine high-mana entries',()=>{
-  const all=parsePhenomenaEntries(require('../worldbooks/[DLC][现象][世界现象].json'));
+test('rarity, clock and geography still gate all nine historical high-mana entries',()=>{
+  // Unified cards are authored with custom ranges instead of a stage=high gate.
+  const all=parsePhenomenaEntries(require('./historical-worldbooks').readHistoricalWorldbook('phenology'));
   const danger={hasDisaster:true,specialKind:'mana'};
   const ids={魔力病涌现:'bernes_port',三色海雾膨胀:'bernes_port',炼金过载:'bernes_port',城市魔力网断裂:'bernes_port',
     森林疯长:'elven_capital',魔力乱流潮:'solentis_bay',高天坠落:'vania_sanctum',地上魔晶涌现:'frost_ridge_bishops',流沙晶体化:'sahra_dunes'};
@@ -240,8 +243,8 @@ test('rarity, clock and geography still gate the real catalog, including all nin
   assert.equal(evaluatePhenology(high.at(-1),high.slice(0,-1),null,{all:[tree]},{pickRoll:0}).picked,null);
 });
 
-test('naturally absent high-pressure cards can still draw when supported continuous weather reaches their real gates',()=>{
-  const entries=parsePhenomenaEntries(require('../worldbooks/[DLC][现象][世界现象].json'));
+test('historical high-pressure cards can still draw when supported continuous weather reaches their real gates',()=>{
+  const entries=parsePhenomenaEntries(require('./historical-worldbooks').readHistoricalWorldbook('phenology'));
   const cases=[
     ['地火涌现','augustium_forge',6,100,45,45,53,'clear','sun',false],
     ['板块级撕裂','sahra_dunes',6,100,44,5,62,'storm','sand_heat',true],

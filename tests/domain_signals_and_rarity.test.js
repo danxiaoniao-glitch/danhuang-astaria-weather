@@ -90,7 +90,7 @@ test('coordinator uses same-turn weather, phenology and last two story texts in 
   const domains=createDomainRegistry();
   const m={...manifest,enabledSignals:['upstream.weatherNames','slot.mana','context.chatKeywords']};
   const { createPhenologyDomain, computePressureSlots }=require('../src/phenology');
-  const loreCatalog=require('../src/loreScanner').parseLoreEntries(require('../worldbooks/[DLC][拓展][世界天象拓展].json').entries);
+  const loreCatalog=require('../src/loreScanner').parseLoreEntries(require('../worldbooks/世界的世界书.json').entries);
   const snapshot=computeWorldWeather({worldTime:'复兴纪元488年-11月-30日-星期三-22:00',worldLocation:'奥古斯提姆帝国',loreCatalog});
   assert.ok(snapshot.globalPhenomena.some(e=>e.name==='魔力落潮'));
   const mana=computePressureSlots(snapshot,[]).mana.value;
@@ -115,11 +115,11 @@ test('coordinator uses same-turn weather, phenology and last two story texts in 
   assert.deepEqual(run(['我去采摘']),['青叶']);
 });
 
-test('creature frequency has five populated tiers and honors new labels before legacy labels',()=>{
+test('historical creature book populates all five tiers; new labels take precedence over legacy labels',()=>{
   assert.deepEqual(CREATURE_RARITIES,['常见','偶见','罕见','奇珍','传说']);
   assert.deepEqual(Object.values(RARITY_BASE),[1,0.5,0.22,0.08,0.03]);
   for(const [a,b] of Object.entries({少见:'偶见',稀有:'罕见',珍稀:'奇珍',极罕见:'奇珍',神话:'传说'}))assert.equal(normalizeCreatureRarity(a),b);
-  const raw=require('../worldbooks/魔物世界书.json');
+  const raw=require('./historical-worldbooks').readHistoricalWorldbook('creature');
   assert.equal(Object.values(raw.entries).filter(row=>/^\s*稀有度\s*[:：]/m.test(row.content)).length,0);
   const rows=parseCreatureEntries(raw);
   assert.equal(rows.length,112);

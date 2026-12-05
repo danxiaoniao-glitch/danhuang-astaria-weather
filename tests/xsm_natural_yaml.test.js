@@ -274,17 +274,36 @@ test('data-driven author field table: supported leaves project, reserved fields 
 });
 
 
-test('all 267 official source rows, 263 parsed / 262 enabled and 20 fixed turns are byte-identical to 411587e',()=>{
-  const books=[require('../worldbooks/[DLC][拓展][世界天象拓展].json'),require('../worldbooks/魔物世界书.json'),require('../worldbooks/[DLC][现象][世界现象].json')];
-  const [w,c,p]=[parseLoreEntries(books[0].entries),parseCreatureEntries(books[1].entries),parsePhenomenaEntries(books[2])];
+function readLegacyXsmCorpus(){
+  const {readHistoricalWorldbook}=require('./historical-worldbooks');
+  const books=['weather','creature','phenology'].map(readHistoricalWorldbook);
+  return {books,w:parseLoreEntries(books[0].entries),c:parseCreatureEntries(books[1].entries),p:parsePhenomenaEntries(books[2])};
+}
+const sha=o=>createHash('sha256').update(JSON.stringify(o)).digest('hex');
+const legacyPhenologyHash='9461f0cc1790e99ae4cc51a1c5d67fafb15cea619884368f0fbbc9b187d119b2';
+
+test('all 267 historical source rows still produce 263 parsed / 262 enabled entries; phenology is byte-identical to 411587e',()=>{
+  const {books,w,c,p}=readLegacyXsmCorpus();
   assert.deepEqual(books.map(x=>Object.keys(x.entries).length),[106,112,49]);
   assert.deepEqual([w.all.length,c.length,p.length],[103,112,48]);
   assert.deepEqual([w.enabled.length,c.filter(x=>!x.disabled).length,p.filter(x=>!x.disabled).length],[103,111,48]);
-  const sha=o=>createHash('sha256').update(JSON.stringify(o)).digest('hex');
+  assert.equal(sha(p),legacyPhenologyHash);
+});
+
+test('pinned 411587e engine replays the original DTO and 20 fixed-turn fingerprints',()=>{
+  const {readHistoricalWorldbook,withHistoricalEngine}=require('./historical-worldbooks');
+  withHistoricalEngine(load=>{
+  const w=load('loreScanner').parseLoreEntries(readHistoricalWorldbook('weather').entries);
+  const c=load('creatures').parseCreatureEntries(readHistoricalWorldbook('creature').entries);
+  const p=load('phenologyRuleEngine').parsePhenomenaEntries(readHistoricalWorldbook('phenology'));
+  const {computeWorldWeather}=load('engine');
+  const {computeCreaturePool}=load('creaturePool');
+  const {evaluatePhenology}=load('phenology');
+  const {buildPromptResult}=load('bridge');
   assert.deepEqual([w,c,p].map(sha),[
   "2efe03a75c1f6fad5a04f167e7f25a493ce062bdf6a775467c681667b3d73447",
   "26221be176f2cf47a2a49df00fb9f13058a93a60565b8f18e0a980140fda74af",
-  "9461f0cc1790e99ae4cc51a1c5d67fafb15cea619884368f0fbbc9b187d119b2"
+  legacyPhenologyHash
 ]);
   const sites=['红丘省','白港','风蚀荒原','巡天王庭','黑沼镇','辰钟省','瓦伦蒂亚外环','萨赫拉','白焰港','群山大裂谷','铁炉堡','时钟塔','怒涛海峡','绝东关','深海大漩涡','诺瓦尔河','风切崖','冬帷林海','雾晶学院','碧霜省'];
   const turns=sites.map((worldLocation,i)=>{const s=computeWorldWeather({seed:`xsm-${i}`,worldTime:`复兴纪元489年-${i%12+1}月-${i+4}日-星期三-${[6,12,18,22][i%4]}:00`,worldLocation,loreCatalog:w});const creatures=computeCreaturePool(c,s,{enabled:true,msgId:i+20});const phenology=evaluatePhenology(s,[],null,{all:p},{sampled:true,msgId:i+20});return [s,creatures,phenology,buildPromptResult(s,{phenology})];});
@@ -310,4 +329,5 @@ test('all 267 official source rows, 263 parsed / 262 enabled and 20 fixed turns 
   "706716f52ed3a7438f3cdf0817f3b2b6926f818fc889ce117c90a9120cd15471",
   "ba8986fd4567371dece6da72b43250b654127b9231fc5816d16a1f1e9bb98419"
 ]);
+  });
 });

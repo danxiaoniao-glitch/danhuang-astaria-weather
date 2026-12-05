@@ -14,13 +14,27 @@ const { createMemoBookController, MB_FONTS, MB_TEXTURES, MB_RULINGS, MB_STICKER_
 const { createMapUiController, formatCreatureSections } = require('../src/ui');
 const { bootAstariaWeather, scheduleInitialAutoReload, loadCdnConfig, saveCdnConfig, buildJsdelivrUrls, fetchAndRunCdnBundle } = require('../src/main');
 const { build } = require('../build');
+const { readHistoricalWorldbook, withHistoricalEngine } = require('./historical-worldbooks');
 const { parseCreatureEntries, evaluateCreature } = require('../src/creatures');
 const { computeCreaturePool, buildCreaturePrompt, COOLDOWN_TURNS } = require('../src/creaturePool');
 const { SCRIPT_VERSION, WORLDBOOK_VERSION, MIN_WORLDBOOK_VERSION, deriveWorldbookVersion, REMOTE_TAGS_CACHE_TTL_MS, compareSemVer, inspectWorldbookCompatibility, resolveRemoteVersionsFromTags, fetchRemoteVersionTags, evaluateUpdateState } = require('../src/versioning');
 const { getCandidateWeight, pickWeighted, resolvePoolPolicy, recentPoolIds } = require('../src/poolKernel');
 const { computePressureSlots, evaluatePhenology, projectPhysicalTempC, environmentOf, readPhenologySiteTags,
   PHENOLOGY_PROTOTYPES, CLIMATE_FAMILY_BY_TYPE, CLIMATE_PROJECTION_MATRIX, COMPOUND_PROJECTION_RULES } = require('../src/phenology');
-const creatureBook = require('../worldbooks/魔物世界书.json');
+const { register: registerCreatureFragmentTests, readCreatureFixture } = require('./creature-fragment-prompts');
+const { book: creatureBook, illustrated: hasIllustratedCreatureBook } = readCreatureFixture();
+const unifiedWorldbook = require('../worldbooks/世界的世界书.json');
+const repoRoot = path.join(__dirname, '..');
+const scratch = path.join(repoRoot, 'roming', 'demo-weather-creature');
+
+function makeScratchDir(prefix) {
+  fs.mkdirSync(scratch, { recursive: true });
+  return fs.mkdtempSync(path.join(scratch, prefix));
+}
+
+// Use the unmodified split books for historical scan counts and original habitat contracts.
+const legacyWeatherBook = () => readHistoricalWorldbook('weather');
+const legacyCreatureBook = () => readHistoricalWorldbook('creature');
 
 let passed = 0;
 const queue = [];
@@ -510,13 +524,11 @@ test('Player chasing phenomena boosts odds & weights while preserving preconditi
   assert.strictEqual(etSnap.currentRegion.forecast[2].dayLabel, '永夜笼罩·暗空未知');
 });
 test('Bundle compiles cleanly and mounts onto mock data-page="map" without floating balls', async () => {
-  const scratch = path.join(__dirname, '..', 'roming', 'astaria-v153');
-  fs.mkdirSync(scratch, { recursive: true });
-  const buildDir = fs.mkdtempSync(path.join(scratch, 'test-build-'));
+  const buildDir = makeScratchDir('test-build-');
   let raw;
   try {
     build({ outputDir: buildDir });
-    const bundlePath = path.join(buildDir, '阿斯塔利亚 · 世界天象预报.json');
+    const bundlePath = path.join(buildDir, '阿斯塔利亚 · 世界.json');
     raw = JSON.parse(fs.readFileSync(bundlePath, 'utf8'));
   } finally {
     fs.rmSync(buildDir, { recursive: true, force: true });
@@ -954,19 +966,17 @@ test('Bundle compiles cleanly and mounts onto mock data-page="map" without float
 });
 
 test('Dev Edition bundle mounts with Creator Studio & saves custom phenomenon to standalone worldbook', async () => {
-  const playerPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报.json');
+  const playerPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界.json');
   const rawPlayer = JSON.parse(fs.readFileSync(playerPath, 'utf8'));
-  const devDistPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报 [开发版].json');
+  const devDistPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界 [开发版].json');
   let rawDev;
   if (fs.existsSync(devDistPath)) {
     rawDev = JSON.parse(fs.readFileSync(devDistPath, 'utf8'));
   } else {
-    const scratch = path.join(__dirname, '..', 'roming', 'demo-weather-creature');
-    fs.mkdirSync(scratch, { recursive: true });
-    const tmpDir = fs.mkdtempSync(path.join(scratch, 'aw-dev-test-'));
+    const tmpDir = makeScratchDir('aw-dev-test-');
     try {
       build({ outputDir: tmpDir });
-      rawDev = JSON.parse(fs.readFileSync(path.join(tmpDir, '阿斯塔利亚 · 世界天象预报 [开发版].json'), 'utf8'));
+      rawDev = JSON.parse(fs.readFileSync(path.join(tmpDir, '阿斯塔利亚 · 世界 [开发版].json'), 'utf8'));
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
@@ -1089,7 +1099,7 @@ test('Dev Edition bundle mounts with Creator Studio & saves custom phenomenon to
 });
 
 test('v1.2.0: Master Module Toggles (no deadlock), TextFloat Popover & Lightbox, Official Covenant+Curtain, and 6th-Tier Ascension Banner', async () => {
-  const playerPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报.json');
+  const playerPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界.json');
   const rawPlayer = JSON.parse(fs.readFileSync(playerPath, 'utf8'));
 
   // 1. Unit check: extractAscensionState & devEditor imageUrl
@@ -1553,8 +1563,8 @@ async function checkTextFloatAndMap(rawPlayer) {
         cm.querySelector('[data-aw-cx-domain="weather"]').onclick({ stopPropagation() {} });
         cm.querySelector('[data-aw-cx="toggle-dev"]').onclick({ stopPropagation() {} });
         const covBody = cm.querySelector('.aw-covenant-wrap');
-        assert.ok(covBody && covBody.innerHTML.includes('阿斯塔利亚 · 天象共创公约'), 'Official edition shows Covenant scroll before entering Workbench');
-        assert.ok(covBody && covBody.innerHTML.includes('喜欢这份内容的话，记得给我的帖子和创意工坊版本点个心！这很重要！'), 'Covenant displays single-line heart reminder under author line');
+        assert.ok(covBody && covBody.innerHTML.includes('阿斯塔利亚 · 世界共创公约'), 'Official edition shows Covenant scroll before entering Workbench');
+        assert.ok(covBody && covBody.innerHTML.includes('喜欢这份内容的话，记得给我们的帖子和创意工坊版本点个心！这很重要！'), 'Covenant displays single-line heart reminder under author line');
         assert.ok(covBody && covBody.innerHTML.includes('需要授权请来问我') && covBody.innerHTML.includes('未授权盗用'), 'Covenant scroll displays creator protection tip in corner');
         let signBtn = cm.querySelector('[data-aw-cov-act="sign"]');
         assert.strictEqual(signBtn.disabled, true, 'Sign button stays disabled until ALL clauses are manually checked');
@@ -1569,7 +1579,7 @@ async function checkTextFloatAndMap(rawPlayer) {
         signBtn.onclick({ stopPropagation() {} });
 
         const stage = cm.querySelector('.aw-curtain-stage');
-        assert.ok(stage && stage.innerHTML.includes('“你已经可以在天象的设计留下你的脚印，这里是你的第一个舞台。”') && stage.innerHTML.includes('“请带着爱去创作吧。”') && stage.innerHTML.includes('蛋黄鸟派'), 'Curtain transition wraps both dedication lines in double quotes and credits 蛋黄鸟派');
+        assert.ok(stage && stage.innerHTML.includes('“你已经可以在我们的世界留下足迹，这里是你的第一个舞台。”') && stage.innerHTML.includes('“请带着爱去创作吧。”') && stage.innerHTML.includes('蛋黄鸟派') && stage.innerHTML.includes('鼠鼠剧终'), 'Curtain quotes the new dedication and credits both creators');
         stage.onclick({ stopPropagation() {} });
         setTimeout(() => {
           try {
@@ -1650,10 +1660,9 @@ function makeFloatBootFixture({ inline = false, failInitialSync = false, reasoni
   chat.appendChild(message);
   tfDoc.body.appendChild(chat);
 
-  // Use the release worldbook as returned by the host and the real controller wiring.
+  // Exercise the originally shipped split-book fixture through the real host/controller wiring.
   const worldbookName = '[DLC][拓展][世界天象拓展]';
-  const worldbook = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'worldbooks', `${worldbookName}.json`), 'utf8'));
-  const entries = Object.values(worldbook.entries);
+  const entries = Object.values(legacyWeatherBook().entries);
   const variables = {};
   const listeners = new Map();
   let syncFailed = false;
@@ -3100,6 +3109,10 @@ test('v1.3.2: jsDelivr Cloud Hot-Update Loader (Dual-Mirror Failover, Teardown) 
   assert.strictEqual(shortRes.ok, true, 'Resolves shorthand "1.3" seamlessly to v1.3.0 JSON export on @main');
   assert.ok(fallbackExec.includes('short130'), 'Extracts .content from SillyTavern script JSON export');
   assert.ok(fallbackHits.some(u => u.includes('@v1.3.0/')), 'Probes expanded v1.3.0 git tag before @main JSON fallback');
+  const mainJsonPaths = fallbackHits.map(u => decodeURIComponent(u)).filter(u => u.includes('@main/') && u.endsWith('.json'));
+  const currentPath = mainJsonPaths.findIndex(u => u.endsWith('@main/阿斯塔利亚 · 世界 v1.3.0.json'));
+  const legacyPath = mainJsonPaths.findIndex(u => u.endsWith('@main/阿斯塔利亚 · 世界天象预报 v1.3.0.json'));
+  assert.ok(currentPath >= 0 && currentPath < legacyPath, 'Current filename is tried before the legacy fallback');
 
   // Verify UI Modules Popover: version input (without requiring user repo), Changelog viewer modal, MemoBook size sliders & Feedback drawer
   let appliedPatch = null;
@@ -3192,7 +3205,7 @@ test('v1.3.2: jsDelivr Cloud Hot-Update Loader (Dual-Mirror Failover, Teardown) 
   master.querySelector('[data-aw-open-changelog]').onclick({ stopPropagation() {} });
   assert.strictEqual(uiCtrl.UI.codexModal.style.display, 'none', 'Opening changelog closes the overlapping codex window');
   const clModal = fakeDoc.getElementById('__aw_changelog_modal__');
-  assert.ok(clModal && clModal.style.display === 'flex' && clModal.innerHTML.includes('v1.3.3') && clModal.innerHTML.includes('版本更新公告') && clModal.innerHTML.includes('<h1>【版本安装须知】</h1>') && clModal.innerHTML.includes('独立解绑设计'), 'Built-in Markdown Changelog modal renders large 【版本安装须知】 heading + 独立解绑 wording');
+  assert.ok(clModal && clModal.style.display === 'flex' && clModal.innerHTML.includes('v2.0.0') && clModal.innerHTML.includes('阿斯塔利亚 · 世界 2.0.0') && clModal.innerHTML.includes('<h1>【版本安装须知】</h1>') && clModal.innerHTML.includes('独立解绑设计'), 'Built-in Markdown Changelog modal renders large 【版本安装须知】 heading + 独立解绑 wording');
   clModal.querySelector('[data-aw-cl-edit]').onclick({ stopPropagation() {} });
   const clEd = clModal.querySelector('[data-aw-cl-editor]');
   assert.ok(clEd && uiCtrl.UI.changelogDraft.includes('# 【版本安装须知】'), 'Changelog editor includes 【版本安装须知】 so author can customize both notice & changelog');
@@ -3200,7 +3213,7 @@ test('v1.3.2: jsDelivr Cloud Hot-Update Loader (Dual-Mirror Failover, Teardown) 
   clModal.querySelector('[data-aw-cl-save]').onclick({ stopPropagation() {} });
   assert.ok(clModal.innerHTML.includes('<strong>自定义公告母版测试</strong>') && clModal.querySelector('[data-aw-cl-restore]'), 'Saves custom Markdown as master & offers restore-previous button');
   clModal.querySelector('[data-aw-cl-restore]').onclick({ stopPropagation() {} });
-  assert.ok(clModal.innerHTML.includes('v1.3.3') && clModal.innerHTML.includes('v1.3.4'), 'Restores previous changelog cleanly');
+  assert.ok(clModal.innerHTML.includes('v2.0.0') && clModal.innerHTML.includes('阿斯塔利亚 · 世界 2.0.0'), 'Restores previous changelog cleanly');
   clModal.onclick({ target: clModal });
   assert.strictEqual(clModal.style.display, 'none', 'Clicking outside Changelog popup closes it cleanly');
 
@@ -3242,10 +3255,12 @@ test('v1.3.3: Phenomenon Blacklist (4% Low-Weight + Keep Codex), Sticker zIndex 
   };
   const cat = parseLoreEntries([
     { comment: '[DLC][天气][天帷大彗]', enabled: true, content: '星穹天象-天帷大彗:\n  景象: 盛大彗星掠过星海。' },
-    { comment: '[DLC][天气][夜之眼]', enabled: true, content: '星穹天象-夜之眼:\n  景象: 苍白渊瞳注视大地。' }
+    { comment: '[DLC][天气][夜之眼]', enabled: true, content: '星穹天象-夜之眼:\n  景象: 苍白渊瞳注视大地。' },
+    { comment: '[DLC][天气][池权测试天象]', enabled: true, content: '自然天象-池权测试天象:\n  景象: 测试天象掠过远山。' }
   ]);
+  const poolName = '池权测试天象';
 
-  // 1. Active Blacklist: suppresses high-frequency ambient 天帷大彗 trigger while keeping Codex intact & drops candidate % sharply
+  // Comet stays ambient, not a random candidate; exercise random weighting on an eligible entry.
   const cometSnap = {
     time: { era: '复兴', year: 488, month: 3, day: 12, periodId: 'night', periodLabel: '夜', season: '初春', monthName: '风信之月', weekday: '星期一', hour: 21, minute: 0 },
     celestial: { cometDaylight: true, cometPeak: true, blueMoon: {}, silverMoon: {}, meteorPeak: false, skyClockWindow: false, eternalNight: false },
@@ -3259,11 +3274,14 @@ test('v1.3.3: Phenomenon Blacklist (4% Low-Weight + Keep Codex), Sticker zIndex 
     loreCatalog: cat,
     blacklistedNames: []
   });
-  const unblockedComet = unblockedEng.currentRegion.candidates.find(c => c.name === '天帷大彗');
-  assert.ok(unblockedComet && unblockedComet.probPct >= 10, 'Normally 天帷大彗 carries full random pool candidate %');
+  assert.ok(cat.byName['天帷大彗'], 'The comet still has a Codex entry');
+  assert.ok(!unblockedEng.currentRegion.candidates.some(c => c.name === '天帷大彗'), 'The comet is not a random candidate');
+  const unblocked = unblockedEng.currentRegion.candidates.find(c => c.name === poolName);
+  assert.ok(unblocked && unblocked.probPct >= 10, 'Normally an eligible entry carries full random pool candidate %');
 
   toggleBlacklist(host, '天帷大彗');
-  assert.deepStrictEqual(loadBlacklist(host), ['天帷大彗'], 'Persists active phenomenon blacklist');
+  toggleBlacklist(host, poolName);
+  assert.deepStrictEqual(new Set(loadBlacklist(host)), new Set(['天帷大彗', poolName]), 'Persists active phenomenon blacklist');
   const blockedEng = computeWorldWeather({
     seed: 'blk-test',
     worldTime: '复兴纪元488年-3月-12日-星期一-21:00',
@@ -3271,23 +3289,24 @@ test('v1.3.3: Phenomenon Blacklist (4% Low-Weight + Keep Codex), Sticker zIndex 
     loreCatalog: cat,
     blacklistedNames: loadBlacklist(host)
   });
-  const blockedComet = blockedEng.currentRegion.candidates.find(c => c.name === '天帷大彗');
-  assert.ok(blockedComet && blockedComet.isBlacklisted === true && blockedComet.probPct < unblockedComet.probPct, 'Blacklisted 天帷大彗 stays visible in pool with sharply crushed weight');
+  const blocked = blockedEng.currentRegion.candidates.find(c => c.name === poolName);
+  assert.ok(blocked && blocked.isBlacklisted === true && blocked.probPct < unblocked.probPct, 'Blacklisted candidate stays visible in the pool with sharply reduced weight');
+  assert.strictEqual(blocked.probPct, 4, 'A pool with only downweighted entries has the 4% gate');
 
-  const seenCometParams = {
+  const seenParams = {
     seed: 'blk-test',
     worldTime: '复兴纪元488年-3月-12日-星期一-21:00',
     worldLocation: '奥古斯提姆帝国-艾瑟嘉德',
     loreCatalog: cat,
-    unlockedNames: ['天帷大彗']
+    unlockedNames: [poolName]
   };
-  const seenComet = poolPolicy => computeWorldWeather({ ...seenCometParams, poolPolicy })
-    .currentRegion.candidates.find(c => c.name === '天帷大彗');
+  const seenCandidate = poolPolicy => computeWorldWeather({ ...seenParams, poolPolicy })
+    .currentRegion.candidates.find(c => c.name === poolName);
   for (const policy of [undefined, {}, { unlockedMode: 'downweight' }]) {
-    assert.deepStrictEqual(seenComet(policy), blockedComet, 'Unlocked comet uses the established 4% weighting by default');
+    assert.deepStrictEqual(seenCandidate(policy), blocked, 'Unlocked candidate uses the established 4% weighting by default');
   }
-  assert.deepStrictEqual(seenComet({ unlockedMode: 'normal' }), unblockedComet, 'Explicit normal preserves full candidate weight');
-  assert.strictEqual(seenComet({ unlockedMode: 'mute' }), undefined, 'Explicit mute removes the unlocked candidate');
+  assert.deepStrictEqual(seenCandidate({ unlockedMode: 'normal' }), unblocked, 'Explicit normal preserves full candidate weight');
+  assert.strictEqual(seenCandidate({ unlockedMode: 'mute' }), undefined, 'Explicit mute removes the unlocked candidate');
 
   // Ambient celestial check won't auto-unlock 天帷大彗 while blacklisted, AND autoMintMemo=false keeps diary empty of forced pages!
   const hitRes = recordCodexFromSnapshot(host, cometSnap, { loreCatalog: cat, msgId: 2, blacklistNames: loadBlacklist(host), autoMintMemo: false });
@@ -3816,9 +3835,9 @@ test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Pu
   const upgLs = { getItem: k => upgStore[k] || null, setItem: (k, v) => { upgStore[k] = String(v); }, removeItem: k => { delete upgStore[k]; } };
   let briefToggledTo = null;
   const upgCtrl = createMapUiController({ document: evDoc, localStorage: upgLs }, {
-    scriptVersion: '1.6.2',
-    worldbookVersion: '1.6.0',
-    getCdnConfig: () => ({ enabled: false, repo: 'danxiaoniao-glitch/danhuang-astaria-weather', targetVersion: '1.6.2' }),
+    scriptVersion: SCRIPT_VERSION,
+    worldbookVersion: WORLDBOOK_VERSION,
+    getCdnConfig: () => ({ enabled: false, repo: 'danxiaoniao-glitch/danhuang-astaria-weather', targetVersion: SCRIPT_VERSION }),
     getRealismMode: () => 'atmosphere',
     getWeatherBracket: () => '『』',
     getContinentBrief: () => loadContinentBrief(bHost),
@@ -3828,13 +3847,14 @@ test('v1.3.5: Token-Compressed Prompt Alignment, Same-Turn Paper Dedup & Tear/Pu
   upgCtrl.UI.doc = evDoc;
   const upgMaster = openMasterCodex(upgCtrl);
   const upgHtml = masterCodexHtml(upgCtrl);
-  assert.ok(upgHtml.includes('运行 v1.6.2') && !upgHtml.includes('尊位冠冕横幅') && upgHtml.includes('鸽子乐园') && upgHtml.includes('附带全大陆14区简况') && upgHtml.includes('附带本大区子区实况') && upgHtml.includes('data-aw-fbook-reset="1"') && upgHtml.includes('aw-mod-details') && upgHtml.includes('下一轮Token上传公示'), 'Cloud updater displays live running v1.6.2 header, removes sovereign toggle, keeps brief toggles, book reset, collapsed Token disclosure & collapsible details');
+  assert.ok(upgHtml.includes('运行 v2.0.0') && !upgHtml.includes('尊位冠冕横幅') && upgHtml.includes('鸽子乐园') && upgHtml.includes('附带全大陆14区简况') && upgHtml.includes('附带本大区子区实况') && upgHtml.includes('data-aw-fbook-reset="1"') && upgHtml.includes('aw-mod-details') && upgHtml.includes('下一轮Token上传公示'), 'Cloud updater displays live running v2.0.0 header, removes sovereign toggle, keeps brief toggles, book reset, collapsed Token disclosure & collapsible details');
   upgMaster.querySelector('[data-aw-cbrief]').onclick({ stopPropagation() {} });
   assert.strictEqual(briefToggledTo, false, 'Clicking 14-region brief toggle switches it off');
   upgMaster.querySelector('[data-aw-open-changelog]').onclick({ stopPropagation() {} });
   const clUpd = evDoc.getElementById('__aw_changelog_modal__');
-  assert.ok(clUpd && ['v1.6.2', 'v1.6.1', 'v1.6.0', 'v1.5.5', 'v1.5.4', 'v1.5.3 极简回归重构', '日常Token不足1000', '思维链', '鸽子乐园'].every(text => clUpd.innerHTML.includes(text)), 'Changelog sync adds v1.6.2 and preserves previous entries');
-  assert.ok(clUpd.innerHTML.indexOf('v1.6.2') < clUpd.innerHTML.indexOf('v1.6.1') && clUpd.innerHTML.indexOf('v1.6.1') < clUpd.innerHTML.indexOf('v1.6.0') && clUpd.innerHTML.indexOf('v1.6.0') < clUpd.innerHTML.indexOf('v1.5.5') && clUpd.innerHTML.indexOf('v1.5.5') < clUpd.innerHTML.indexOf('v1.5.4') && clUpd.innerHTML.indexOf('v1.5.4') < clUpd.innerHTML.indexOf('v1.5.3 极简回归重构'), 'Recent changelog versions are in reverse chronological order');
+  assert.ok(clUpd && ['<h1>【版本安装须知】</h1>', '阿斯塔利亚 · 世界 2.0.0', 'v2.0.0 五域生态合闸', '日常 Token 稳居 1000 以内', '常见疑问速查'].every(text => clUpd.innerHTML.includes(text)), 'Changelog sync displays the new 2.0.0 release announcement');
+  assert.ok(!clUpd.innerHTML.includes('旧缓存公告'), 'The old announcement is no longer the visible master');
+  assert.strictEqual(upgStore['__astaria_weather_changelog_built_ver__'], '2.0.0');
   assert.ok(upgStore['__astaria_weather_changelog_prev__'].includes('v1.3.3 旧缓存公告'), 'Backs up previous cached changelog for restore');
 
   // 6. Verify v1.5.3 Sovereign pill renders compact single-line inside bottom-left astroBar ONLY when ascension.active is true
@@ -4439,12 +4459,12 @@ test('v1.5.2: Sub-Region Ground Truth, Phenomenon Base Override, 5 Consistency F
 });
 
 test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry, Sovereign pill, and minimalist Almanac', async () => {
-  const loaderPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报 [云端热更加载器].json');
-  const playerPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报.json');
-  const devPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界天象预报 [开发版].json');
-  const rootPlayerPath = path.join(__dirname, '..', '阿斯塔利亚 · 世界天象预报.json');
-  const rootDevPath = path.join(__dirname, '..', '阿斯塔利亚 · 世界天象预报 [开发版].json');
-  const rootLoaderPath = path.join(__dirname, '..', '阿斯塔利亚 · 世界天象预报 [云端热更加载器].json');
+  const loaderPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界 [云端热更加载器].json');
+  const playerPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界.json');
+  const devPath = path.join(__dirname, '..', 'dist', '阿斯塔利亚 · 世界 [开发版].json');
+  const rootPlayerPath = path.join(__dirname, '..', '阿斯塔利亚 · 世界.json');
+  const rootDevPath = path.join(__dirname, '..', '阿斯塔利亚 · 世界 [开发版].json');
+  const rootLoaderPath = path.join(__dirname, '..', '阿斯塔利亚 · 世界 [云端热更加载器].json');
 
   // 1. Release version and byte-for-byte player artifact consistency.
   assert.deepStrictEqual(fs.readFileSync(playerPath), fs.readFileSync(rootPlayerPath), 'Root player JSON matches dist/');
@@ -4453,24 +4473,21 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
     fs.readFileSync(path.join(__dirname, '..', 'astaria-weather.bundle.js')),
     'Root player bundle matches dist/'
   );
-  if (fs.existsSync(devPath) && fs.existsSync(rootDevPath)) {
-    assert.strictEqual(fs.readFileSync(devPath, 'utf8'), fs.readFileSync(rootDevPath, 'utf8'), 'Root dev JSON matches dist/');
+  const distManifest = fs.readFileSync(path.join(repoRoot, 'dist', 'version.json'));
+  assert.deepStrictEqual(distManifest, fs.readFileSync(path.join(repoRoot, 'version.json')), 'Root release manifest matches dist/');
+  assert.deepStrictEqual(JSON.parse(distManifest.toString('utf8')), {
+    scriptVersion: '2.0.0', worldbookVersion: '2.0.0', minWorldbookVersion: '2.0.0'
+  });
+  const devJsonBytes = fs.readFileSync(devPath);
+  if (fs.existsSync(rootDevPath)) {
+    assert.deepStrictEqual(devJsonBytes, fs.readFileSync(rootDevPath), 'Root dev JSON matches dist/');
   }
-  let loaderJson;
-  if (fs.existsSync(loaderPath) && fs.existsSync(rootLoaderPath)) {
-    assert.strictEqual(fs.readFileSync(loaderPath, 'utf8'), fs.readFileSync(rootLoaderPath, 'utf8'), 'Root loader JSON matches dist/');
-    loaderJson = JSON.parse(fs.readFileSync(loaderPath, 'utf8'));
-  } else {
-    const scratch = path.join(__dirname, '..', 'roming', 'astaria-v153');
-    fs.mkdirSync(scratch, { recursive: true });
-    const tmpDir = fs.mkdtempSync(path.join(scratch, 'aw-v155-test-'));
-    try {
-      build({ outputDir: tmpDir });
-      loaderJson = JSON.parse(fs.readFileSync(path.join(tmpDir, '阿斯塔利亚 · 世界天象预报 [云端热更加载器].json'), 'utf8'));
-    } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-    }
+  const loaderJsonBytes = fs.readFileSync(loaderPath);
+  if (fs.existsSync(rootLoaderPath)) {
+    assert.deepStrictEqual(loaderJsonBytes, fs.readFileSync(rootLoaderPath), 'Root loader JSON matches dist/');
   }
+  const loaderJson = JSON.parse(loaderJsonBytes.toString('utf8'));
+  assert.strictEqual(loaderJson.name, '阿斯塔利亚 · 世界 [云端热更加载器]');
   assert.ok(loaderJson.content.includes(`const DEFAULT_VER = '${SCRIPT_VERSION}';`), 'Cloud loader targets current script version');
 
   const testCat = parseLoreEntries([
@@ -4627,8 +4644,16 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   let poolPol = { unlockedMode: 'normal', hideSeenOnMap: false };
   const creatureEntries = parseCreatureEntries(creatureBook);
   const illustrated = creatureEntries.find(entry => entry.name === '霞翼蝶');
-  illustrated.imageUrl = 'https://images.example.test/butterfly.webp';
-  const creaturePool = computeCreaturePool(creatureEntries, snapTier3, { enabled: true });
+  if (hasIllustratedCreatureBook) {
+    assert.match(illustrated.imageUrl, /^https:\/\//, 'The real illustrated book supplies the butterfly image');
+  } else {
+    assert.equal(illustrated.imageUrl, '', 'The original source has no illustration');
+    // Explicit test-only renderer input; the historical book itself stays unmodified.
+    illustrated.imageUrl = 'https://images.example.test/butterfly.webp';
+  }
+  const creatureSnapshot = ecologyFixture('精灵王庭-艾尔文海姆');
+  const creaturePool = computeCreaturePool(creatureEntries, creatureSnapshot, { enabled: true });
+  assert.ok(creaturePool.rows.find(row => row.entry === illustrated).probability > 0, 'The butterfly must be eligible at the radar test site');
   const creatureState = { enabled: true, entries: creatureEntries, rows: creaturePool.rows, poolSummary: creaturePool };
   const ctrlFresh = createMapUiController({ document: doc1, localStorage: lsFresh }, {
     scriptVersion: '1.5.5',
@@ -5049,7 +5074,7 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   }
   ctrlFresh.UI.codexTheme = originalTheme;
   const originalRows = creatureState.rows;
-  creatureState.rows = computeCreaturePool(creatureEntries, snapTier3, { enabled: false }).rows;
+  creatureState.rows = computeCreaturePool(creatureEntries, creatureSnapshot, { enabled: false }).rows;
   ctrlFresh.openCodexForTerm('霞翼蝶', 'creature');
   assert.match(creatureShell.bodyDiv.innerHTML, /class="aw-radar-formula">P = 0%（生物 Demo 已关闭）<\/div>/);
   creatureState.rows = originalRows;
@@ -5153,8 +5178,10 @@ test('Creature admission requires a supported title even when unmarked lore has 
 });
 
 test('Creature Demo parses all 112 real entries, retaining the disabled source entry without Workshop metadata', () => {
-  const source = Object.values(creatureBook.entries);
-  const entries = parseCreatureEntries(creatureBook);
+  // The original Workshop export retained metadata; the illustrated docs export does not.
+  const originalBook = legacyCreatureBook();
+  const source = Object.values(originalBook.entries);
+  const entries = parseCreatureEntries(originalBook);
   assert.strictEqual(entries.length, source.length);
   assert.strictEqual(entries.length, 112);
   assert.strictEqual(new Set(entries.map(e => e.codexId)).size, 112);
@@ -5234,8 +5261,8 @@ test('Creature geography rejects regions absent from the original habitat even w
   assert.equal(result.weight, 0);
 });
 
-test('The northern steppe recognizes all 20 Wind-Eroded Wasteland habitats and still enforces local gates', () => {
-  const entries = parseCreatureEntries(creatureBook);
+test('The northern steppe recognizes all 20 legacy Wind-Eroded Wasteland habitats and still enforces local gates', () => {
+  const entries = parseCreatureEntries(legacyCreatureBook());
   const desertEntries = entries.filter(entry => entry.habitat.includes('风蚀荒原'));
   assert.equal(desertEntries.length, 20);
   assert.ok(desertEntries.every(entry=>entry.geoScope.subRegionIds.includes('beast_frost')));
@@ -5623,7 +5650,7 @@ test('Physical reference temperature respects inertia, freezing and seasonal anc
 });
 
 test('Creature ecology peaks at the preference center and spreads same-rarity probabilities', () => {
-  const entries = parseCreatureEntries(creatureBook);
+  const entries = parseCreatureEntries(legacyCreatureBook());
   const snapshot = ecologyFixture('奥古斯提姆帝国-红丘省-旷野');
   const { rows } = computeCreaturePool(entries, snapshot, { enabled: true, msgId: 8 });
   const common = rows.filter(row => row.probability > 0 && row.entry.rarityLabel === '常见');
@@ -5640,7 +5667,7 @@ test('Creature ecology peaks at the preference center and spreads same-rarity pr
 });
 
 test('Augustium subregions change the probability ranking and conditional shares', () => {
-  const entries = parseCreatureEntries(creatureBook);
+  const entries = parseCreatureEntries(legacyCreatureBook());
   const capital = ecologyFixture('奥古斯提姆帝国-艾瑟嘉德');
   const chiyuan = ecologyFixture('奥古斯提姆帝国-驰原省-旷野');
   assert.equal(capital.location.regionId, 'augustium');
@@ -5660,7 +5687,7 @@ test('Augustium subregions change the probability ranking and conditional shares
 });
 
 test('Named habitats and matching weather shift weights without changing the hard gates', () => {
-  const mouse = parseCreatureEntries(creatureBook).find(entry => entry.name === '雷囊跳鼠');
+  const mouse = parseCreatureEntries(legacyCreatureBook()).find(entry => entry.name === '雷囊跳鼠');
   const forge = ecologyFixture('奥古斯提姆帝国-铁炉堡');
   const capital = ecologyFixture('奥古斯提姆帝国-艾瑟嘉德');
   const weather = label => ({ kind: 'storm', label });
@@ -5678,31 +5705,39 @@ test('Named habitats and matching weather shift weights without changing the har
   assert.ok(Math.abs(thunder.weight / snow.weight - 1.55) < 1e-12);
 });
 
-test('Ecology ranks eligible creatures in the capital, northern coast, black marsh and volcano', () => {
-  const entries = parseCreatureEntries(creatureBook);
-  const loreCatalog = parseLoreEntries(require('../worldbooks/[DLC][拓展][世界天象拓展].json').entries);
-  for (const [site, month, hour, leader, eligible] of [
+test('Historical ecology ranks and current pool gates in the capital, coast, marsh and volcano', () => {
+  const sites = [
     ['奥古斯提姆帝国-艾瑟嘉德', 4, '14:00', '风絮小灵', 30],
     ['诺斯加德-风切半岛', 1, '22:00', '滚砾地灵', 53],
     // Bounded storm discharge gives this seed rain (moisture 83), not the old storm.
     ['悲鸣沼泽-黑沼镇', 4, '22:00', '锈甲骷髅', 10],
     ['克摩什大陆-绝望之巢-火山', 7, '14:00', '阴暗淫蔓触手怪', 35]
-  ]) {
-    const snapshot = ecologyFixture(site, { loreCatalog, worldTime: `复兴纪元488年-${month}月-15日-星期一-${hour}` });
-    const { rows, poolGatePct } = computeCreaturePool(entries, snapshot, { enabled: true, msgId: 8 });
-    const candidates = rows.filter(row => row.weight > 0).sort((a, b) => b.weight - a.weight);
-    assert.equal(candidates.length, eligible, site);
-    assert.equal(candidates[0].entry.name, leader, site);
-    assert.ok(candidates.every(row => row.entry.geography.regionIds.includes(snapshot.location.regionId) && row.gates.every(gate => gate.ok)), site);
-    assert.ok(Math.abs(candidates.reduce((sum, row) => sum + row.probability, 0) - poolGatePct / 100) < 1e-12, site);
-    if (snapshot.location.regionId === 'kemosh') {
-      assert.equal(rows.find(row => row.entry.name === '毒藻海龙').gates[3].ok, false);
+  ];
+  function verifyPools(compute, pool, loreCatalog, entries, historical) {
+    for (const [site, month, hour, leader, eligible] of sites) {
+      const snapshot = compute({ seed: 'eco-v4-fixture', worldLocation: site, loreCatalog, worldTime: `复兴纪元488年-${month}月-15日-星期一-${hour}` });
+      const { rows, poolGatePct } = pool(entries, snapshot, { enabled: true, msgId: 8 });
+      const candidates = rows.filter(row => row.weight > 0).sort((a, b) => b.weight - a.weight);
+      assert.ok(candidates.length > 0, site);
+      assert.ok(candidates.every(row => row.entry.geography.regionIds.includes(snapshot.location.regionId) && row.gates.every(gate => gate.ok)), site);
+      assert.ok(rows.filter(row => row.gates.some(gate => !gate.ok)).every(row => row.probability === 0), site);
+      assert.ok(Math.abs(candidates.reduce((sum, row) => sum + row.probability, 0) - poolGatePct / 100) < 1e-12, site);
+      if (historical) {
+        assert.equal(candidates.length, eligible, site);
+        assert.equal(candidates[0].entry.name, leader, site);
+        if (snapshot.location.regionId === 'kemosh') {
+          assert.equal(rows.find(row => row.entry.name === '毒藻海龙').gates[3].ok, false);
+        }
+      }
     }
   }
+  withHistoricalEngine(load => verifyPools(load('engine').computeWorldWeather, load('creaturePool').computeCreaturePool,
+    load('loreScanner').parseLoreEntries(legacyWeatherBook().entries), load('creatures').parseCreatureEntries(legacyCreatureBook()), true));
+  verifyPools(computeWorldWeather, computeCreaturePool, parseLoreEntries(unifiedWorldbook.entries), parseCreatureEntries(creatureBook), false);
 });
 
 test('Explicit schedules and extreme habitats can stop otherwise regional candidates', () => {
-  const entries = parseCreatureEntries(creatureBook);
+  const entries = parseCreatureEntries(legacyCreatureBook());
   const owl = entries.find(entry => entry.name === '雾羽圆鸮');
   const owlSite = { regionId: owl.geography.regionIds[0] };
   assert.equal(evaluateCreature(owl, { ...owlSite, periodId: 'noon' }).gates[2].ok, false);
@@ -5798,7 +5833,7 @@ test('Creature dossier families come from 生物分类 for all 112 entries', () 
 });
 
 test('Creature radar uses three live environment axes and the static rarity weight', () => {
-  const entries = parseCreatureEntries(creatureBook);
+  const entries = parseCreatureEntries(legacyCreatureBook());
   const entry = entries.find(e => e.name === '霞翼蝶');
   assert.strictEqual(entry.category, '自然');
   const context = { regionId: 'elven_court', periodId: 'dusk', axes: { effectiveTemp: 70, effectiveMoist: 80, effectiveMagic: 60 } };
@@ -5842,7 +5877,7 @@ test('Creature dossier nests 霞翼蝶 ability cards and renders its other struc
 
 test('Creature progress rolls back additions, retractions, resets and mode changes to the exact floor', () => {
   const { loadCreatureJournal, replayCreatureJournal } = require('../src/creatureJournal');
-  const entries = parseCreatureEntries(creatureBook);
+  const entries = parseCreatureEntries(legacyCreatureBook());
   const { codexId: id } = entries.find(entry => entry.name === '霞翼蝶');
   const vars = { astaria_creature_journal: [
     { op: 'meet', floor: 4, id }, { op: 'mode', value: 'story', floor: 5 },
@@ -5864,7 +5899,7 @@ test('Creature progress rolls back additions, retractions, resets and mode chang
   assert.deepEqual(loadCreatureJournal({ ...legacy, astaria_creature_journal: [] }, 5), []);
 });
 
-require('./creature-fragment-prompts').register(test, assert);
+registerCreatureFragmentTests(test, assert);
 
 test('Granular per-engine Token stats breakdown and creature title/batch journal support', () => {
   const { loadCreatureJournal, replayCreatureJournal, creatureLitKeys } = require('../src/creatureJournal');
@@ -6176,7 +6211,7 @@ test('B4 public extension traverses catalog, environment, journal and injection 
 test('B5 loopback CDN URLs preserve explicit endpoints and encode Chinese JSON paths', () => {
   assert.deepEqual(buildJsdelivrUrls({ repo: 'http://localhost:8788', filePath: 'dist/astaria-weather.dev.bundle.js' }),
     ['http://localhost:8788/astaria-weather.dev.bundle.js']);
-  const name = '阿斯塔利亚 · 世界天象预报.json';
+  const name = '阿斯塔利亚 · 世界.json';
   assert.deepEqual(buildJsdelivrUrls({ repo: `http://127.0.0.1:8788/${name}` }),
     [`http://127.0.0.1:8788/${encodeURIComponent(name)}`]);
 });
@@ -6186,12 +6221,12 @@ test('B5 dev server serves real builds and keeps the last success after a watch 
   const path = require('node:path');
   const { build } = require('../build');
   const { startDevServer } = require('../dev-server');
-  const watched = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'astaria-watch-test-'));
+  const watched = makeScratchDir('astaria-watch-test-');
   let fail = false;
   let attempts = 0;
   let server;
   try {
-    server = await startDevServer({ port: 0, source: watched, buildProject(options) {
+    server = await startDevServer({ port: 0, source: watched, scratchDir: scratch, buildProject(options) {
       attempts++;
       if (fail) throw new Error('watch test build error');
       return build(options);
@@ -6205,7 +6240,7 @@ test('B5 dev server serves real builds and keeps the last success after a watch 
     assert.match(original, /ASTARIA_BUILD_TOKEN/);
     const player = await fetch(`${origin}/astaria-weather.bundle.js`);
     assert.match(await player.text(), /ASTARIA_BUILD_TOKEN/);
-    const json = await fetch(`${origin}/${encodeURIComponent('阿斯塔利亚 · 世界天象预报.json')}`);
+    const json = await fetch(`${origin}/${encodeURIComponent('阿斯塔利亚 · 世界.json')}`);
     assert.match((await json.json()).content, /ASTARIA_BUILD_TOKEN/);
     fail = true;
     const trigger = path.join(watched, 'trigger.js');
@@ -6303,10 +6338,10 @@ test('Stage 4 public API scopes pins, clears policies independently, and publish
   assert.equal(loadMemoBook(host.TavernHelper).ackedTurnKey, key);
 }));
 
-test('v1.9.9: Three-part SemVer compatibility, decoupled script/worldbook versions, anomaly detection, GitHub->jsDelivr 5m cache & red-dot alerts', async () => {
-  assert.strictEqual(SCRIPT_VERSION, '1.9.9');
-  assert.strictEqual(WORLDBOOK_VERSION, '1.6.0');
-  assert.strictEqual(MIN_WORLDBOOK_VERSION, '1.6.0');
+test('v2.0.0: Three-part SemVer compatibility, decoupled script/worldbook versions, anomaly detection, GitHub->jsDelivr 5m cache & red-dot alerts', async () => {
+  assert.strictEqual(SCRIPT_VERSION, '2.0.0');
+  assert.strictEqual(WORLDBOOK_VERSION, '2.0.0');
+  assert.strictEqual(MIN_WORLDBOOK_VERSION, '2.0.0');
   assert.strictEqual(deriveWorldbookVersion('1.6.4'), '1.6.0');
   assert.strictEqual(compareSemVer('v1.10.0', 'v1.6.0'), 1);
 
@@ -6329,14 +6364,19 @@ test('v1.9.9: Three-part SemVer compatibility, decoupled script/worldbook versio
   assert.strictEqual(resolvedDecoupled.latestWorldbook.tag, 'v1.6.0', 'Remote worldbook stays v1.6.0 when script bumps to v1.7.0 alone');
   assert.strictEqual(resolvedDecoupled.compatibleFrontend.tag, 'v1.7.0', 'v1.7.0 script is recognized as compatible with v1.6.0 worldbook');
 
-  // 2. Actual repository worldbook parses cleanly as matched v1.6.0
-  const wbJson = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'worldbooks', '[DLC][拓展][世界天象拓展].json'), 'utf8'));
+  // 2. The real unified release book and current script match without overrides.
+  assert.match(unifiedWorldbook.entries[125].comment, /\bv2\.0\.0\b/);
+  assert.match(unifiedWorldbook.entries[125].content, /^\/\/ @version v2\.0\.0$/m);
+  const releaseCatalog = parseLoreEntries(unifiedWorldbook.entries);
+  assert.strictEqual(releaseCatalog.worldbookMeta.status, 'matched');
+  assert.strictEqual(releaseCatalog.worldbookMeta.installedWorldbookTag, 'v2.0.0');
+
+  // 2b. Historical split book: a script-only version bump stays compatible with the unchanged worldbook.
+  const wbJson = legacyWeatherBook();
   const wbCat = parseLoreEntries(wbJson.entries, { scriptVersion: '1.6.1', worldbookVersion: '1.6.0', minWorldbookVersion: '1.6.0' });
   assert.strictEqual(wbCat.worldbookMeta.status, 'matched');
   assert.strictEqual(wbCat.worldbookMeta.installedWorldbookTag, 'v1.6.0');
-  assert.ok(wbCat.enabled.length >= 100, 'Repository worldbook lore entries remain intact after v1.6.0 annotation');
-
-  // 2b. Local check: future script 1.7.0 + untouched 1.6.0 worldbook must pass with zero mismatch
+  assert.ok(wbCat.enabled.length >= 100, 'Historical worldbook lore entries remain intact after v1.6.0 annotation');
   const wb170 = parseLoreEntries(wbJson.entries, { scriptVersion: '1.7.0', worldbookVersion: '1.6.0', minWorldbookVersion: '1.6.0' });
   assert.strictEqual(wb170.worldbookMeta.status, 'matched', 'Script v1.7.0 with unchanged v1.6.0 worldbook stays matched');
 
@@ -6566,8 +6606,8 @@ test('Version checker skips loopback and reads tags and manifest for a remote re
   const checker = createCdnVersionChecker(host, () => null, () => {}, async url => {
     urls.push(url);
     return { ok: true, json: async () => url.endsWith('/version.json')
-      ? { scriptVersion: '1.10.0', worldbookVersion: '1.6.0', minWorldbookVersion: '1.6.0' }
-      : [{ name: 'v1.10.0' }] };
+      ? { scriptVersion: '2.0.1', worldbookVersion: '2.0.0', minWorldbookVersion: '2.0.0' }
+      : [{ name: 'v2.0.1' }] };
   });
   for (const repo of ['http://localhost:8788', 'http://127.0.0.1:8788']) {
     saveCdnConfig(host, { repo });
@@ -6582,14 +6622,25 @@ test('Version checker skips loopback and reads tags and manifest for a remote re
   assert.ok(urls[1].endsWith('/version.json'));
 });
 
-test('E1 four-floor physics and sampled weather retain the bounded-storm fingerprint', () => {
-  const catalog = parseLoreEntries(require('../worldbooks/[DLC][拓展][世界天象拓展].json').entries);
-  const floors = [5, 12, 18, 23].map(hour => {
-    const snap = computeWorldWeather({ seed: 'E1-physics', worldTime: `复兴纪元488年-6月-15日-星期三-${hour}:00`, worldLocation: '诺斯加德-白港', loreCatalog: catalog });
-    return Object.values(snap.regions).map(r => [r.axes, r.base, r.special?.name, r.forecast, r.subRegions.map(t => [t.id, t.axes, t.base, t.special?.name])]);
+test('E1 four-floor physics retains the original fingerprint and current 13/53 deterministic replay', () => {
+  const hours = [5, 12, 18, 23];
+  const sample = (compute, catalog, hour) => compute({ seed: 'E1-physics', worldTime: `复兴纪元488年-6月-15日-星期三-${hour}:00`, worldLocation: '诺斯加德-白港', loreCatalog: catalog });
+  withHistoricalEngine(load => {
+    const catalog = load('loreScanner').parseLoreEntries(legacyWeatherBook().entries);
+    const compute = load('engine').computeWorldWeather;
+    const floors = hours.map(hour => Object.values(sample(compute, catalog, hour).regions)
+      .map(r => [r.axes, r.base, r.special?.name, r.forecast, r.subRegions.map(t => [t.id, t.axes, t.base, t.special?.name])]));
+    assert.equal(require('crypto').createHash('sha256').update(JSON.stringify(floors)).digest('hex'), '7a74f470e5c2311984ac579e61312d4c95749005c14e97c125b48d93b38b526b');
   });
-  // Formal 13/53 map: keep the full deterministic weather fingerprint, including both forecast and subregion contents.
-  assert.equal(require('crypto').createHash('sha256').update(JSON.stringify(floors)).digest('hex'), '7a74f470e5c2311984ac579e61312d4c95749005c14e97c125b48d93b38b526b');
+  const catalog = parseLoreEntries(unifiedWorldbook.entries);
+  for (const hour of hours) {
+    const snap = sample(computeWorldWeather, catalog, hour);
+    const regions = Object.values(snap.regions);
+    assert.equal(regions.length, 13);
+    assert.equal(regions.flatMap(region => region.subRegions).length, 53);
+    assert.ok(regions.every(region => region.forecast.length === 3 && region.subRegions.every(sub => sub.base?.kind)));
+    assert.deepStrictEqual(snap, sample(computeWorldWeather, catalog, hour));
+  }
 });
 
 test('E1 empty-book continental frame and sealed modifier boundary', () => {

@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { fetchAndRunCdnBundle } = require('../src/cdnUpdater');
 const { scanActiveWorldbooks, parseLoreEntries, w3ReadDossier, w3ReadEntity } = require('../src/loreScanner');
 const { createDomainRegistry } = require('../src/domainRegistry');
 const { createWeatherDomain } = require('../src/engine');
@@ -75,7 +76,7 @@ const v2 = { scriptVersion: '2.0.0', worldbookVersion: '2.0.0', minWorldbookVers
 const entry = (comment, content = '', extra) => ({ comment, content, ...extra });
 
 test('unified overview accepts plain and bracketed titles, and content markers take priority over title suffixes', () => {
-  assert.deepEqual([SCRIPT_VERSION, WORLDBOOK_VERSION, MIN_WORLDBOOK_VERSION], ['1.9.9', '1.6.0', '1.6.0']);
+  assert.deepEqual([SCRIPT_VERSION, WORLDBOOK_VERSION, MIN_WORLDBOOK_VERSION], ['2.0.0', '2.0.0', '2.0.0']);
   for (const overview of [
     entry('世界总览 v2.0.0'),
     entry('[DLC][世界][世界总览] v2.0.0'),
@@ -87,8 +88,9 @@ test('unified overview accepts plain and bracketed titles, and content markers t
     const current = inspectWorldbookCompatibility(rows);
     assert.equal(current.overviewCount, 1, overview.comment);
     assert.equal(current.installedWorldbook, '2.0.0', overview.comment);
-    assert.equal(current.status, 'script_outdated', overview.comment);
-    assert.equal(inspectWorldbookCompatibility(rows, v2).status, 'matched', overview.comment);
+    assert.equal(current.status, 'matched', overview.comment);
+    const legacy = { scriptVersion: '1.9.9', worldbookVersion: '1.6.0', minWorldbookVersion: '1.6.0' };
+    assert.equal(inspectWorldbookCompatibility(rows, legacy).status, 'script_outdated', overview.comment);
   }
 });
 
@@ -110,11 +112,42 @@ test('every supported DLC domain contributes title and content versions while di
   assert.equal(conflict.installedWorldbook, '2.1.0');
 });
 
-test('legacy overview and the current unmodified unified book both keep their v1.6.0 match', () => {
-  for (const rows of [worldbook, [entry('[DLC][天气][世界天象总览] v1.6.0'), entry('[DLC][天气][流星雨]')]]) {
-    const report = inspectWorldbookCompatibility(rows);
-    assert.equal(report.status, 'matched');
-    assert.equal(report.overviewCount, 1);
-    assert.equal(report.installedWorldbook, '1.6.0');
+test('the unified book matches 2.0.0 while a 1.6.0 overview needs an upgrade', () => {
+  const overview = worldbook.find(row => row.uid === 125);
+  assert.equal(overview.comment, '[DLC][天气][世界天象总览] v2.0.0');
+  assert.equal(overview.content.split(/\r?\n/, 1)[0], '// @version v2.0.0');
+  const report = inspectWorldbookCompatibility(worldbook);
+  assert.equal(report.status, 'matched');
+  assert.equal(report.overviewCount, 1);
+  assert.equal(report.installedWorldbook, '2.0.0');
+  const oldRows = [entry('[DLC][天气][世界天象总览] v1.6.0'), entry('[DLC][天气][流星雨]')];
+  assert.equal(inspectWorldbookCompatibility(oldRows).status, 'wb_outdated');
+  assert.equal(inspectWorldbookCompatibility(oldRows, {
+    scriptVersion: '1.9.9', worldbookVersion: '1.6.0', minWorldbookVersion: '1.6.0'
+  }).status, 'matched');
+});
+
+test('CDN JSON fallbacks try new unversioned and versioned names before old names', async () => {
+  const newName = '阿斯塔利亚 · 世界.json';
+  const versioned = '阿斯塔利亚 · 世界 v2.0.0.json';
+  const legacy = '阿斯塔利亚 · 世界天象预报.json';
+  for (const [targetVersion, served, expected] of [
+    ['main', newName, [newName]],
+    ['2.0.0', versioned, [newName, versioned]],
+    ['2.0.0', legacy, [newName, versioned, '阿斯塔利亚 · 世界v2.0.0.json', legacy]]
+  ]) {
+    const attempted = new Set();
+    const code = '// mocked JSON script body for the fallback regression\n'.repeat(2);
+    const host = { fetch: async url => {
+      const name = decodeURIComponent(url.split('/').at(-1));
+      if (name.endsWith('.json')) attempted.add(name);
+      return name === served ? { ok: true, text: async () => JSON.stringify({ content: code }) } : { ok: false, status: 404 };
+    } };
+    const delivered = [];
+    const result = await fetchAndRunCdnBundle(host, { repo: 'danxiaoniao-glitch/danhuang-astaria-weather', targetVersion },
+      { dryRunExecutor: body => delivered.push(body) });
+    assert.equal(result.ok, true);
+    assert.deepEqual([...attempted], expected);
+    assert.deepEqual(delivered, [code]);
   }
 });

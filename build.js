@@ -386,7 +386,7 @@ function buildEdition(opts) {
   };
 
   if (!fs.existsSync(outputDir)) fs.mkdirSync(outputDir, { recursive: true });
-  const outJsonPath = path.join(outputDir, `阿斯塔利亚 · 世界天象预报${editionTag}.json`);
+  const outJsonPath = path.join(outputDir, `阿斯塔利亚 · 世界${editionTag}.json`);
   const outJsPath = path.join(outputDir, isDev ? 'astaria-weather.dev.bundle.js' : 'astaria-weather.bundle.js');
   fs.writeFileSync(outJsonPath, JSON.stringify(scriptJson, null, 2), 'utf8');
   fs.writeFileSync(outJsPath, bundledJs, 'utf8');
@@ -399,7 +399,7 @@ function buildCdnLoader(opts) {
   const outputDir = (opts && (opts.outputDir || opts.outDir)) || DIST;
   const loaderJs = [
     '// ============================================================',
-    '// 阿斯塔利亚 · 世界天象预报 [云端热更加载器]',
+    '// 阿斯塔利亚 · 世界 [云端热更加载器]',
     '// 创作者 / 原世界书作者：蛋黄鸟派',
     '// 说明：已内置绑定仓库 danxiaoniao-glitch/danhuang-astaria-weather；改版本号即可从 jsDelivr 拉取新版。',
     '// ============================================================',
@@ -423,10 +423,10 @@ function buildCdnLoader(opts) {
     '  const verList = Array.from(new Set([cleanVer, dottedVer].filter(Boolean)));',
     "  const ref = /^(main|master)$/i.test(rawVer) ? rawVer : ('v' + cleanVer);",
     '  const basePaths = [cfg.filePath || FILE_PATH, "astaria-weather.bundle.js"];',
-    '  const jsonPaths = [encodeURIComponent("阿斯塔利亚 · 世界天象预报.json")].concat(verList.flatMap(v => [',
-    '    encodeURIComponent("阿斯塔利亚 · 世界天象预报 v" + v + ".json"),',
-    '    encodeURIComponent("阿斯塔利亚 · 世界天象预报v" + v + ".json")',
-    '  ]));',
+    '  const jsonPaths = ["阿斯塔利亚 · 世界", "阿斯塔利亚 · 世界天象预报"].flatMap(name => [',
+    '    name + ".json",',
+    '    ...verList.flatMap(v => [name + " v" + v + ".json", name + "v" + v + ".json"])',
+    '  ]).map(encodeURIComponent);',
     '  const refs = Array.from(new Set([ref].concat(verList.flatMap(v => ["v" + v, v])).concat(["main"])));',
     '  for (const r of refs) {',
     '    const paths = r === "main" ? basePaths.concat(jsonPaths) : basePaths;',
@@ -458,7 +458,7 @@ function buildCdnLoader(opts) {
   const loaderJson = {
     type: 'script',
     enabled: false,
-    name: '阿斯塔利亚 · 世界天象预报 [云端热更加载器]',
+    name: '阿斯塔利亚 · 世界 [云端热更加载器]',
     id: 'a7c3f8d2-9e14-4b65-a821-7f4e90c3b299',
     content: loaderJs,
     info: '极简云端加载器：已永久绑定官方 GitHub 仓库，改版本号即可通过 jsDelivr 自动拉取最新脚本',
@@ -468,7 +468,7 @@ function buildCdnLoader(opts) {
   };
 
   if (!fs.existsSync(outputDir)) fs.mkdirSync(outputDir, { recursive: true });
-  const outLoaderPath = path.join(outputDir, '阿斯塔利亚 · 世界天象预报 [云端热更加载器].json');
+  const outLoaderPath = path.join(outputDir, '阿斯塔利亚 · 世界 [云端热更加载器].json');
   fs.writeFileSync(outLoaderPath, JSON.stringify(loaderJson, null, 2), 'utf8');
   console.log('Built:', outLoaderPath, '(' + Math.round(fs.statSync(outLoaderPath).size / 1024) + ' KB)');
   return outLoaderPath;
@@ -497,6 +497,13 @@ function build(opts) {
     [player.json, player.js, dev.json, dev.js, loader, manifest].forEach(file => {
       fs.copyFileSync(file, path.join(ROOT, path.basename(file)));
     });
+    for (const dir of [ROOT, DIST]) {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (entry.isFile() && /^阿斯塔利亚 · 世界天象预报.*\.json$/u.test(entry.name)) {
+          fs.unlinkSync(path.join(dir, entry.name));
+        }
+      }
+    }
   }
   return { player, dev, loader, manifest, outputDir };
 }

@@ -4,7 +4,7 @@ const pheno=require('../src/phenology');const {parsePhenomenaEntries,evaluatePhe
 const {computeWorldWeather}=require('../src/engine');const {parseLoreEntries}=require('../src/loreScanner');
 const {createPhenologyDomain,createPhenologyExtensions,evaluatePhenology}=pheno;
 const {buildPromptResult,saveWeatherToChat,readWeatherHistory}=require('../src/bridge');
-const worldbook=require('../worldbooks/[DLC][现象][世界现象].json');
+const worldbook=require('../worldbooks/世界的世界书.json');
 const catalog={all:parsePhenomenaEntries(worldbook)};
 const snapshot=computeWorldWeather({seed:'r1-contract',worldTime:'复兴纪元488年-6月-15日-星期三-14:00',worldLocation:'诺斯加德-白港',loreCatalog:parseLoreEntries([])});
 const site={location:snapshot.environment.location,season:1,tags:new Set(),view:{...snapshot.environment,axes:{...snapshot.environment.axes,safety:80,intensity:20},weather:{kind:'clear'},time:{...snapshot.environment.time,month:6,periodId:'noon'}}};
@@ -72,7 +72,7 @@ test('domain sampling, prompt fallback and floor reroll boundaries',()=>{
  const domain=createPhenologyDomain(createPhenologyExtensions());const result=domain.evaluate({upstream:{creature:{}},history:[],snapshot,catalog:{all:[]},poolPolicy:{enabled:true},turnCtx:{msgId:4}});assert.equal(result.sampled,true);
  const selected=catalog.all[0];assert.ok(buildPromptResult(snapshot,{phenology:{picked:selected,active:[],sampled:true}}).text.includes(selected.name));
  assert.ok(!buildPromptResult(snapshot,{phenology:{picked:null,active:catalog.all,sampled:true}}).text.includes(catalog.all[0].name));
- const vars={},host={getVariables:()=>vars,insertOrAssignVariables:p=>Object.assign(vars,p)};const ph=catalog.all.find(e=>e.name==='麦浪成金');let seen;
+ const vars={},host={getVariables:()=>vars,insertOrAssignVariables:p=>Object.assign(vars,p)};const ph=catalog.all.find(e=>e.name==='金麦浪海');let seen;
  const turn={evaluate:h=>{seen=h.map(x=>x.msgId);return{outputs:{phenology:{active:[ph],picked:ph,sampled:true},creature:{enabled:false}}}},reduce:()=>({floors:{},patch:{}}),project:(_,p)=>({astaria_weather_inject:{text:p.weather.text}})};
  saveWeatherToChat(host,1,snapshot,null,null,null,turn);assert.deepEqual(readWeatherHistory(vars)[0].phenomenaPicked,[ph.id]);
  saveWeatherToChat(host,1,snapshot,null,null,null,{...turn,evaluate:h=>{seen=h.map(x=>x.msgId);return{outputs:{phenology:{active:[],picked:null,sampled:true},creature:{enabled:false}}}}});assert.deepEqual(seen,[]);assert.equal(readWeatherHistory(vars)[0].phenomenaPicked,undefined);

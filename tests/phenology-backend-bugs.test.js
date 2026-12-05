@@ -6,7 +6,7 @@ const { computeWorldWeather } = require('../src/engine');
 const { buildPromptResult, getRealismTokenStats, estimateTextTokens, saveWeatherToChat } = require('../src/bridge');
 const { REGIONS, SUBREGION_BY_ID } = require('../src/regions');
 const directorBoundary = '现象仅提供客观环境氛围与背景动向，勿强行扭转主角与核心在场角色当前的主观情绪或打断主线行动。';
-const book = require('../worldbooks/[DLC][现象][世界现象].json');
+const book = require('./historical-worldbooks').readHistoricalWorldbook('phenology');
 const entries = parsePhenomenaEntries(book);
 const byUid = uid => entries.find(e=>book.entries[uid].comment.endsWith(`[${e.name}]`));
 const snapshot = computeWorldWeather({seed:'regression',worldTime:'复兴纪元488年-3月-15日-星期一-14:00',worldLocation:'诺斯加德-白港'});
@@ -46,7 +46,7 @@ test('saving a body does not replace host policy, and repairs incomplete legacy 
   assert.equal((await unreadable.saveEntry('phenology',form)).ok,false);
 });
 
-test('all real dossiers exclude UID 32 and expose only parsed narrative fields; 4a previews old and new labels',()=>{
+test('all historical dossiers exclude UID 32 and expose only parsed narrative fields; 4a previews old and new labels',()=>{
   assert.equal(entries.length,48);assert.equal(byUid(32),undefined);
   assert.deepEqual(['good','neutral','bad'].map(v=>entries.filter(e=>e.rule.valence===v).length),[16,16,16]);
   assert.equal(entries.filter(e=>e.rule.severity==='extreme').length,4);
@@ -105,18 +105,22 @@ test('studio cue matches the delivered worldbook fragment, even when optional fi
 });
 
 test('season matrix probes real night, coastal subregion, weather prerequisites and fixed moon broadcasts',()=>{
-  const rows=Object.values(require('../worldbooks/[DLC][拓展][世界天象拓展].json').entries);
+  const rows=Object.values(require('../worldbooks/世界的世界书.json').entries);
   const catalog=require('../src/loreScanner').parseLoreEntries(rows);
   const snap=computeWorldWeather({seed:'astaria-default',worldLocation:'奥古斯提姆帝国',loreCatalog:catalog});
   const a=createAuthoringRegistry({},()=>{},()=>snap,()=>catalog);
+  const legacySandstorm=Object.values(require('./historical-worldbooks').readHistoricalWorldbook('weather').entries)
+    .find(r=>r.comment.endsWith('[沙尘暴]'));
+  // The unified sandstorm's narrower weather/axis gates produce no positive
+  // cells in this fixed matrix. Retain the original Sahra positive-control card.
   for(const [name,regions] of [['流星雨',[]],['雾天',[]],['沙尘暴',['sahra']],['极光爆发',[]],['绿闪',['augustium']],
-    ['虚海倒影',['augustium','bernes_fog','vania_peaks','elven_court','solentis']],['魔力落潮',[]]]) {
-    const raw=rows.find(r=>r.comment.endsWith(`[${name}]`));
+    ['虚海倒影',['exile_frozen','bernes_fog','elven_court','wailing_swamp','solentis']],['魔力落潮',[]]]) {
+    const raw=name==='沙尘暴'?legacySandstorm:rows.find(r=>r.comment.endsWith(`[${name}]`));
     const {heatmap}=a.evaluateDraftLive('weather',{name,content:raw.content,comment:raw.comment});
     assert.ok(heatmap.some(r=>r.seasons.some(p=>p>0)),name);
     for(const id of regions)assert.ok(heatmap.find(r=>r.regionId===id).seasons.some(p=>p>0),name+'/'+id);
     if(name==='魔力落潮')assert.ok(heatmap.some(r=>r.seasons[3]===100));
-    if(name==='雾天')assert.ok(heatmap.some(r=>r.seasons.some(p=>p>0)));
+    if(name==='虚海倒影')for(const id of ['augustium','vania_peaks'])assert.ok(heatmap.find(r=>r.regionId===id).seasons.every(p=>p===0),name+'/'+id);
   }
 });
 

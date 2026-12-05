@@ -145,24 +145,21 @@ async function fetchAndRunCdnBundle(host, cfg, opts) {
         });
       });
     });
-    if (cleanVer && !/^(main|master)$/i.test(cleanVer)) {
-      const jsonCandidates = [
-        `阿斯塔利亚 · 世界天象预报${edTag}.json`,
-        '阿斯塔利亚 · 世界天象预报.json'
-      ].concat(verVariants.flatMap(v => [
-        `阿斯塔利亚 · 世界天象预报${edTag} v${v}.json`,
-        `阿斯塔利亚 · 世界天象预报${edTag}v${v}.json`,
-        `阿斯塔利亚 · 世界天象预报 v${v}.json`,
-        `阿斯塔利亚 · 世界天象预报v${v}.json`
-      ]));
-      jsonCandidates.forEach(fname => {
-        const encName = encodeURIComponent(fname);
-        EXTENDED_JSDELIVR_HOSTS.forEach(dom => {
-          const u = `https://${dom}/gh/${repo}@main/${encName}`;
-          if (!tryUrls.includes(u)) tryUrls.push(u);
-        });
+    const jsonVersions = verVariants.filter(v => !/^(main|master)$/i.test(v));
+    const jsonCandidates = ['阿斯塔利亚 · 世界', '阿斯塔利亚 · 世界天象预报'].flatMap(name => [
+      `${name}${edTag}.json`, `${name}.json`,
+      ...jsonVersions.flatMap(v => [
+        `${name}${edTag} v${v}.json`, `${name}${edTag}v${v}.json`,
+        `${name} v${v}.json`, `${name}v${v}.json`
+      ])
+    ]);
+    jsonCandidates.forEach(fname => {
+      const encName = encodeURIComponent(fname);
+      EXTENDED_JSDELIVR_HOSTS.forEach(dom => {
+        const u = `https://${dom}/gh/${repo}@main/${encName}`;
+        if (!tryUrls.includes(u)) tryUrls.push(u);
       });
-    }
+    });
   }
 
   logTextFloatDebug('CDN fetch', { status: 'starting', repo, targetRef: normalizeCdnRef(rawVer), candidateCount: tryUrls.length });

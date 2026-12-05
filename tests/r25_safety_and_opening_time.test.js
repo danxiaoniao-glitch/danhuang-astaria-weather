@@ -337,9 +337,10 @@ test('runtime commits one resolved view, rewinds history and reconstructs the sa
 });
 
 test('physical creature caps ignore safety shocks; encounter IDs and bands never drive imbalance',()=>{
-  const entries=parseCreatureEntries(require('../worldbooks/魔物世界书.json'));
-  assert.equal(entries.find(e=>e.name==='森冕巨鹿').encounterBand,0,'defending itself from predators does not make a herbivore a predator');
-  assert.equal(entries.find(e=>e.name==='骨翼亡兽').encounterBand,2);
+  const entries=parseCreatureEntries(require('../worldbooks/世界的世界书.json'));
+  const historical=parseCreatureEntries(require('./historical-worldbooks').readHistoricalWorldbook('creature'));
+  assert.equal(historical.find(e=>e.name==='森冕巨鹿').encounterBand,0,'defending itself from predators does not make a herbivore a predator');
+  assert.equal(historical.find(e=>e.name==='骨翼亡兽').encounterBand,2);
   for(const [loc,mode,rate] of [['悲鸣沼泽-黑沼镇','city',4],['悲鸣沼泽-黑沼镇-深沼','wild',34],['潮汐王座','sanctuary',0]]) {
     const s=computeWorldWeather({worldTime:'复兴纪元488年-4月-15日-星期一-22:00',worldLocation:loc});
     for(const safety of [0,100]) {
@@ -347,7 +348,11 @@ test('physical creature caps ignore safety shocks; encounter IDs and bands never
       const result=computeCreaturePool(entries,{...s,environment:v},{enabled:true,msgId:8});
       assert.equal(result.poolGateMode,mode);
       assert.equal(result.poolGatePct,rate);
-      if(mode==='city')assert.ok(result.rows.filter(row=>['large','colossal'].includes(row.entry.sizeClass)).every(row=>row.weight===0));
+      if(mode==='city') {
+        const large=result.rows.filter(row=>['large','colossal'].includes(row.entry.sizeClass));
+        assert.ok(large.length>0,'the real catalog must exercise the physical size cap');
+        assert.ok(large.every(row=>row.weight===0));
+      }
     }
   }
   const v=siteView('龙骨丘陵');

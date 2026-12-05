@@ -31,6 +31,7 @@ const {
   renderCodexDetailCard
 } = require('../units/loreArticleUnit');
 const { normalizeMacroCategory } = require('../../loreScanner');
+const { poolAdmMatchGeo } = require('../../poolAdmission');
 const {
   updateWorkbenchShellHeader,
   renderStudioSubviewIfActive,
@@ -385,13 +386,37 @@ function createPhenologyCodexPage(ctx) {
     const subRegionById = (geo && geo.subRegionById) || {};
     const legRedirects = (geo && geo.legacyGeoRedirects) || {};
     const r = (entry && entry.rule) || {};
+    const scope = (entry && (entry.v2GeoScope || entry.geoScope)) || (r && (r.v2GeoScope || r.geoScope)) || null;
+    const hasV2Scope = Boolean(scope && scope.declared === true);
 
-    const excludedRegSet = new Set(Array.isArray(r.excludedRegions) ? r.excludedRegions : []);
-    const excludedSubSet = new Set(normalizeSubIds(r.excludedSubRegions, geo));
+    const excludedRegSet = new Set([
+      ...(Array.isArray(r.excludedRegions) ? r.excludedRegions : []),
+      ...(Array.isArray(entry && entry.excludedRegionIds) ? entry.excludedRegionIds : []),
+      ...(Array.isArray(scope && scope.excludedRegionIds) ? scope.excludedRegionIds : [])
+    ].filter(Boolean));
+    const excludedSubSet = new Set([
+      ...normalizeSubIds(r.excludedSubRegions, geo),
+      ...normalizeSubIds(entry && entry.excludedSubRegionIds, geo),
+      ...normalizeSubIds(scope && scope.excludedSubRegionIds, geo)
+    ].filter(Boolean));
+    const excludedPlacesSet = new Set(Array.isArray(scope && scope.excludedPlaces) ? scope.excludedPlaces.filter(Boolean) : []);
 
-    const rawRegions = Array.isArray(r.regions) ? r.regions : [];
-    const rawWhole = Array.isArray(r.wholeRegionIds) ? r.wholeRegionIds : [];
-    const rawSubs = normalizeSubIds(r.subRegions, geo);
+    const rawWhole = [...new Set([
+      ...(Array.isArray(r.wholeRegionIds) ? r.wholeRegionIds : []),
+      ...(Array.isArray(entry && entry.wholeRegionIds) ? entry.wholeRegionIds : []),
+      ...(Array.isArray(scope && scope.wholeRegionIds) ? scope.wholeRegionIds : [])
+    ].filter(Boolean))];
+    const rawRegions = [...new Set([
+      ...(Array.isArray(r.regions) ? r.regions : []),
+      ...(Array.isArray(entry && entry.regionIds) ? entry.regionIds : []),
+      ...(Array.isArray(scope && scope.regionIds) ? scope.regionIds : [])
+    ].filter(Boolean))];
+    const rawSubs = [...new Set([
+      ...normalizeSubIds(r.subRegions, geo),
+      ...normalizeSubIds(entry && entry.subRegionIds, geo),
+      ...normalizeSubIds(scope && scope.subRegionIds, geo)
+    ].filter(Boolean))];
+    const places = Array.isArray(scope && scope.places) ? scope.places : [];
 
     const coveredRegIds = new Set();
     const wholeRegIds = new Set();
@@ -421,6 +446,18 @@ function createPhenologyCodexPage(ctx) {
         coveredRegIds.add(sr.regionId);
       }
     });
+    places.forEach(p => {
+      if (!p || !Array.isArray(p.parents)) return;
+      p.parents.forEach(par => {
+        if (!par) return;
+        if (par.subRegionId && !excludedSubSet.has(par.subRegionId)) {
+          coveredSubIds.add(par.subRegionId);
+        }
+        if (par.regionId && !excludedRegSet.has(par.regionId)) {
+          coveredRegIds.add(par.regionId);
+        }
+      });
+    });
 
     const subRestrictedParents = new Set();
     coveredSubIds.forEach(sid => {
@@ -429,12 +466,16 @@ function createPhenologyCodexPage(ctx) {
     });
 
     rawRegions.forEach(rid => {
-      const treatWhole = r.wholeRegion === true || rawSubs.length === 0 || !subRestrictedParents.has(rid);
+      const treatWhole = hasV2Scope
+        ? rawWhole.includes(rid)
+        : (r.wholeRegion === true || rawSubs.length === 0 || !subRestrictedParents.has(rid));
       addRegOrLegacy(rid, treatWhole);
     });
 
-    const isContinentWide = r.globalScope === 'always'
-      || (rawRegions.length === 0 && rawWhole.length === 0 && rawSubs.length === 0 && r.wholeRegion !== false);
+    const isContinentWide = hasV2Scope
+      ? (Boolean(scope.unrestricted) || r.globalScope === 'always')
+      : (r.globalScope === 'always'
+        || (rawRegions.length === 0 && rawWhole.length === 0 && rawSubs.length === 0 && places.length === 0 && r.wholeRegion !== false));
 
     if (isContinentWide) {
       regionsList.forEach(reg => {
@@ -455,6 +496,10 @@ function createPhenologyCodexPage(ctx) {
 
     return {
       isContinentWide,
+      hasV2Scope,
+      scope,
+      places,
+      excludedPlacesSet,
       coveredRegIds,
       wholeRegIds,
       coveredSubIds,
@@ -474,13 +519,22 @@ function createPhenologyCodexPage(ctx) {
 
     const regId = curLoc && curLoc.regionId;
     const subId = curLoc && curLoc.subRegionId;
-    if (!regId && !subId) return true;
+    if (!regId && !subId && !(curLoc && (curLoc.raw || curLoc.siteName))) return true;
 
     const r = entry.rule || {};
     if (curLoc && curLoc.sanctuary && r.valence !== 'good' && r.allowSanctuary !== true && r.globalScope !== 'always') {
       return false;
     }
     const cov = expandEntryGeoCoverage(entry, geo);
+    if (cov.hasV2Scope && cov.scope && typeof poolAdmMatchGeo === 'function') {
+      if (subId || (curLoc && (curLoc.raw || curLoc.siteName || (Array.isArray(curLoc.landmarkTerms) && curLoc.landmarkTerms.length)))) {
+        return poolAdmMatchGeo(cov.scope, curLoc);
+      }
+      if (regId) {
+        if (cov.excludedRegSet.has(regId)) return false;
+        return cov.isContinentWide || cov.coveredRegIds.has(regId);
+      }
+    }
     if (regId && cov.excludedRegSet.has(regId)) return false;
     if (subId && cov.excludedSubSet.has(subId)) return false;
     if (cov.isContinentWide) return true;
@@ -521,6 +575,11 @@ function createPhenologyCodexPage(ctx) {
       if (Array.isArray(sr.keywords)) parts.push(...sr.keywords);
     });
 
+    (cov.places || []).forEach(p => {
+      const term = p && (p.term || p.raw || p.name);
+      if (term) parts.push(term);
+    });
+
     if (Array.isArray(customLandmarks) && customLandmarks.length) {
       customLandmarks.forEach(lm => {
         if (!lm) return;
@@ -534,7 +593,7 @@ function createPhenologyCodexPage(ctx) {
     }
 
     const body = String((entry && (entry.body || entry.content)) || '');
-    const geoLines = body.match(/^\s*(?:适用大区|适用子区|常见地带)\s*[:：]\s*([^\r\n]+)/gm);
+    const geoLines = body.match(/^\s*(?:出现大区|出现子区|出现城市\/区域|适用大区|适用子区|常见地带)\s*[:：]\s*([^\r\n]+)/gm);
     if (geoLines) parts.push(...geoLines);
 
     return parts.join(' ');
@@ -542,23 +601,56 @@ function createPhenologyCodexPage(ctx) {
 
   function formatEntryRegionHint(entry, geo) {
     const cov = expandEntryGeoCoverage(entry, geo);
-    const totalRegs = (geo && Array.isArray(geo.regions) && geo.regions.length) ? geo.regions.length : 15;
-    if (cov.isContinentWide && cov.excludedRegSet.size === 0 && cov.excludedSubSet.size === 0) {
+    const totalRegs = (geo && Array.isArray(geo.regions) && geo.regions.length) ? geo.regions.length : 13;
+    if (cov.isContinentWide && cov.excludedRegSet.size === 0 && cov.excludedSubSet.size === 0 && cov.excludedPlacesSet.size === 0) {
       return '全大陆广域';
     }
     const regionById = (geo && geo.regionById) || {};
+    const subRegionById = (geo && geo.subRegionById) || {};
+    const wholeNames = Array.from(cov.wholeRegIds)
+      .map(rid => (regionById[rid] && (regionById[rid].shortName || regionById[rid].name)) || '')
+      .filter(Boolean);
     const regNames = Array.from(cov.coveredRegIds)
       .map(rid => (regionById[rid] && (regionById[rid].shortName || regionById[rid].name)) || '')
       .filter(Boolean);
-    if (regNames.length >= Math.max(10, totalRegs - 2)) {
+    const specificSubNames = Array.from(cov.coveredSubIds)
+      .filter(sid => {
+        const sr = subRegionById[sid];
+        return sr && !cov.wholeRegIds.has(sr.regionId);
+      })
+      .map(sid => (subRegionById[sid] && subRegionById[sid].name) || '')
+      .filter(Boolean);
+    const placeNames = (cov.places || [])
+      .map(p => String((p && (p.term || p.raw || p.name)) || '').trim())
+      .filter(Boolean);
+    const fineNames = [...new Set([...specificSubNames, ...placeNames])];
+
+    if (wholeNames.length >= Math.max(10, totalRegs - 2)) {
       return '全大陆多数大区';
     }
+    if (wholeNames.length > 0 && fineNames.length === 0) {
+      return wholeNames.slice(0, 5).join('、') + (wholeNames.length > 5 ? ' 等地' : '');
+    }
+    if (wholeNames.length === 0 && fineNames.length > 0) {
+      const fineLabel = fineNames.slice(0, 4).join('、') + (fineNames.length > 4 ? ' 等地' : '');
+      if (regNames.length > 0 && regNames.length <= 4) {
+        return `${regNames.join('、')}（${fineLabel}）`;
+      }
+      return fineLabel;
+    }
     if (regNames.length > 0) {
-      return regNames.slice(0, 5).join('、') + (regNames.length > 5 ? ' 等地' : '');
+      const regLabel = regNames.slice(0, 5).join('、') + (regNames.length > 5 ? ' 等地' : '');
+      if (fineNames.length > 0) {
+        return `${regLabel}（含${fineNames.slice(0, 3).join('、')}${fineNames.length > 3 ? '等' : ''}）`;
+      }
+      return regLabel;
+    }
+    if (fineNames.length > 0) {
+      return fineNames.slice(0, 5).join('、') + (fineNames.length > 5 ? ' 等地' : '');
     }
     const body = String((entry && (entry.body || entry.content)) || '');
-    const m = body.match(/^\s*(?:适用大区|常见地带)\s*[:：]\s*([^\r\n]+)/m);
-    if (m && m[1].trim()) return m[1].trim();
+    const m = body.match(/^\s*(?:出现大区|出现子区|出现城市\/区域|适用大区|常见地带)\s*[:：]\s*([^\r\n]+)/m);
+    if (m && m[1].trim() && m[1].trim() !== '无') return m[1].trim();
     return '待探索地域';
   }
 

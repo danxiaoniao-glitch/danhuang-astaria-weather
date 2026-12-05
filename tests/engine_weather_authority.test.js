@@ -5,7 +5,7 @@ const { computeWorldWeather, evaluateEntryRadar } = require('../src/engine');
 const { parseLoreEntries } = require('../src/loreScanner');
 const { buildPromptText, buildCompactSnapshot } = require('../src/bridge');
 const { SCRIPT_VERSION, WORLDBOOK_VERSION, MIN_WORLDBOOK_VERSION, compareSemVer } = require('../src/versioning');
-const loreCatalog = parseLoreEntries(require('../worldbooks/[DLC][拓展][世界天象拓展].json').entries);
+const loreCatalog = parseLoreEntries(require('../worldbooks/世界的世界书.json').entries);
 const fixture = { seed:'authority-199', worldTime:'复兴纪元488年-4月-8日-星期三-12:00',
   worldLocation:'奥古斯提姆-红丘省', loreCatalog };
 
@@ -53,8 +53,13 @@ test('legacy sync metadata is ignored by the prompt and not carried into new com
   assert.equal(Object.hasOwn(buildCompactSnapshot(legacy).regions[baseline.currentRegion.id],'narrativeSync'),false);
 });
 
-test('the 1.9.9 script version remains numeric SemVer and does not change worldbook compatibility', () => {
-  assert.deepEqual([SCRIPT_VERSION,WORLDBOOK_VERSION,MIN_WORLDBOOK_VERSION],['1.9.9','1.6.0','1.6.0']);
-  assert.ok(compareSemVer('1.10.0',SCRIPT_VERSION)>0);
-  assert.ok(compareSemVer(SCRIPT_VERSION,'1.6.2')>0);
+test('release versions are numeric SemVer and the bundled worldbook meets the minimum', () => {
+  for (const version of [SCRIPT_VERSION,WORLDBOOK_VERSION,MIN_WORLDBOOK_VERSION]) assert.match(version,/^\d+\.\d+\.\d+$/);
+  assert.deepEqual([SCRIPT_VERSION,WORLDBOOK_VERSION,MIN_WORLDBOOK_VERSION],['2.0.0','2.0.0','2.0.0']);
+  const manifest=require('../version.json');
+  assert.deepEqual([manifest.scriptVersion,manifest.worldbookVersion,manifest.minWorldbookVersion],
+    [SCRIPT_VERSION,WORLDBOOK_VERSION,MIN_WORLDBOOK_VERSION]);
+  assert.ok(compareSemVer(WORLDBOOK_VERSION,MIN_WORLDBOOK_VERSION)>=0);
+  assert.ok(compareSemVer('1.10.0','1.9.9')>0);
+  assert.ok(compareSemVer('1.9.9','1.6.2')>0);
 });

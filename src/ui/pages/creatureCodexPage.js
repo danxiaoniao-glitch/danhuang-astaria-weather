@@ -1675,7 +1675,18 @@ function createCreatureCodexPage(ctx) {
       const isFullyLit = !concealed && allFrags.every(f => litKeysSet.has(f.key));
       const isFullPeekedNow = Boolean(concealed && view.peekEntry === selected.codexId && allFrags.length > 0 && allFrags.every(f => view.peekFields.has(f.key)));
       const canReveal = !view.browseAll;
-      const regionHints = (selected.geography?.regionIds || []).slice(0, 3).map(id => REGION_BY_ID[id]?.name).filter(Boolean);
+      const mScope = selected.v2GeoScope || selected.geoScope || null;
+      const mRegIds = (selected.geography?.regionIds && selected.geography.regionIds.length)
+        ? selected.geography.regionIds
+        : (Array.isArray(mScope && mScope.regionIds) ? mScope.regionIds : []);
+      const mPlaceNames = (Array.isArray(mScope && mScope.places) ? mScope.places : [])
+        .map(p => String((p && (p.term || p.raw || p.name)) || '').trim())
+        .filter(Boolean);
+      const regionHints = mRegIds.length >= 13
+        ? ['全大陆广域']
+        : (mRegIds.slice(0, 4).map(id => REGION_BY_ID[id]?.name).filter(Boolean).length
+          ? mRegIds.slice(0, 4).map(id => REGION_BY_ID[id]?.name).filter(Boolean)
+          : mPlaceNames.slice(0, 4));
       const exploration = `<div class="aw-lore-sec" data-aw-creature-clue="1">
         <div class="aw-lore-lbl">出没线索</div>
         <div>${regionHints.length ? `可在 ${esc(regionHints.join('、'))} 一带寻找。` : '暂无可确认的出没地貌。'}</div>

@@ -1,6 +1,14 @@
 const { parseCreatureEntries, CREATURE_BASE_FRAGMENT_KEYS } = require('../src/creatures');
 const { buildCreaturePrompt, buildCreatureDirectory, hasCreatureApproachIntent } = require('../src/creaturePool');
-const creatureBook = require('../worldbooks/魔物世界书.json');
+const { existsSync } = require('node:fs');
+const { join } = require('node:path');
+const { readHistoricalWorldbook } = require('./historical-worldbooks');
+
+const illustratedCreatureBookPath = join(__dirname, '..', 'docs', '命定拓展-魔兽拓展_已配图.json');
+function readCreatureFixture() {
+  const illustrated = existsSync(illustratedCreatureBookPath);
+  return { illustrated, book: illustrated ? require(illustratedCreatureBookPath) : readHistoricalWorldbook('creature') };
+}
 
 const pair = { open: '『', close: '』' };
 const fixture = {
@@ -35,7 +43,7 @@ function register(test, assert) {
     assert.equal(entry.classification, '自然魔物-犬科');
     assert.equal(entry.tier, 2);
     assert.deepEqual(CREATURE_BASE_FRAGMENT_KEYS, ['appearance', 'size', 'habitat']);
-    const real = parseCreatureEntries(creatureBook).filter(item => item.category !== '事件总纲');
+    const real = parseCreatureEntries(readCreatureFixture().book).filter(item => item.category !== '事件总纲');
     assert.equal(real.length, 111);
     for (const item of real) {
       assert.equal(item.fragments.filter(fragment => fragment.group === 'ability').length, item.fields['能力'].split('\n').length, item.name);
@@ -144,4 +152,9 @@ function register(test, assert) {
   });
 }
 
-module.exports = { register };
+module.exports = { register, readCreatureFixture };
+
+if (require.main === module) {
+  const { test } = require('node:test');
+  register(test, require('node:assert/strict'));
+}

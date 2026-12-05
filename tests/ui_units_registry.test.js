@@ -3734,7 +3734,7 @@ runTest('Batch E3 :: SubRegion Map Range Highlight & Dev Lasso Tool (5 Quantitat
   // 6. Player vs Dev bundle physical isolation & 0 floating balls check
   const rootDir = path.resolve(__dirname, '..');
   const playerBundlePath = path.join(rootDir, 'astaria-weather.bundle.js');
-  const devJsonPath = path.join(rootDir, 'dist', '阿斯塔利亚 · 世界天象预报 [开发版].json');
+  const devJsonPath = path.join(rootDir, 'dist', '阿斯塔利亚 · 世界 [开发版].json');
   if (fs.existsSync(playerBundlePath) && fs.existsSync(devJsonPath)) {
     const playerCode = fs.readFileSync(playerBundlePath, 'utf8');
     const devCode = fs.readFileSync(devJsonPath, 'utf8');
@@ -7426,6 +7426,47 @@ runTest('W3 V2.1 Frontend Unification :: admission badges, wake quota 11-item pa
   }).then(() => {
     assert.strictEqual(masterCtx.UI.wakeQuotaStatusErr, true, 'WAKE_QUOTA_CONFLICT reports real error state');
     assert.ok(masterCtx.UI.wakeQuotaStatusMsg.includes('WAKE_QUOTA_CONFLICT'), 'status message includes WAKE_QUOTA_CONFLICT');
+
+    // Step 32: Real worldbook phenomena v2GeoScope region hint & location filter verification
+    const wbRows = Object.values(require('../worldbooks/世界的世界书.json').entries);
+    const { parsePhenomenaEntries } = require('../src/phenologyRuleEngine');
+    const { getEffectiveGeo } = require('../src/effectiveGeo');
+    const effGeo = getEffectiveGeo();
+    const realPhenoEntries = parsePhenomenaEntries(wbRows, { effectiveGeo: effGeo });
+    const bingchuan = realPhenoEntries.find(e => e.name === '冰川消融');
+    const shahai = realPhenoEntries.find(e => e.name === '沙海融化');
+    assert.ok(bingchuan && shahai, 'finds 冰川消融 and 沙海融化 in 世界的世界书.json');
+    const phenoCtx = {
+      UI: Object.assign(createInitialUiState('『』'), { doc, codexModal: modal, codexOpen: true, codexDomain: 'phenology', phenologySelectedId: bingchuan.id, phenologyBrowseAll: false }),
+      opts: {
+        api: {
+          environment: { getEffectiveGeo: () => effGeo },
+          domains: {
+            getCatalog: () => ({ all: realPhenoEntries, enabled: realPhenoEntries }),
+            getEvaluatedState: () => ({ entries: realPhenoEntries, picked: null })
+          },
+          codex: { getDomainCodex: () => ({ unlocked: {} }) },
+          store: { getPrefs: () => ({ pureChassis: false }), getSnapshot: () => ({ location: { regionId: 'sahra', subRegionId: 'sahra_dunes' } }) }
+        }
+      }
+    };
+    const phenoShell = ensureWorkbenchShell(modal, phenoCtx);
+    const phenoPage = createPhenologyCodexPage(phenoCtx);
+    const phenoState = { selectedId: bingchuan.id, filterValues: { volume: 'all', valence: 'all', severity: 'all', trend: 'all' }, hereOnly: false, browseAll: false };
+    phenoPage.render(phenoCtx, phenoShell, phenoState, { domainChanged: true });
+    const maskHintEl = phenoShell.bodyDiv.querySelector('[data-aw-pheno-mask-hint="1"]');
+    assert.ok(maskHintEl && !maskHintEl.textContent.includes('全大陆广域') && !maskHintEl.textContent.includes('全大陆多数大区'), `冰川消融 must not be mislabeled as 全大陆广域: ${maskHintEl && maskHintEl.textContent}`);
+    assert.ok(maskHintEl.textContent.includes('诺斯加德') || maskHintEl.textContent.includes('永冻冰原'), `冰川消融 displays its real regions/subregions: ${maskHintEl.textContent}`);
+
+    // Verify location filter (onlyHere at sahra_dunes includes 沙海融化 and excludes 冰川消融)
+    phenoState.onlyHere = true;
+    phenoCtx.UI.phenologyOnlyHere = true;
+    phenoState.browseAll = true;
+    phenoCtx.UI.phenologyBrowseAll = true;
+    phenoCtx.UI.snapshot = { location: { regionId: 'sahra', subRegionId: 'sahra_dunes' } };
+    phenoPage.render(phenoCtx, phenoShell, phenoState, { forceRebuild: true });
+    const listHtml = phenoShell.bodyDiv.querySelector('.aw-phenology-list').innerHTML;
+    assert.ok(listHtml.includes(shahai.name) && !listHtml.includes(bingchuan.name), 'onlyHere at sahra_dunes includes 沙海融化 and excludes 冰川消融');
   });
 });
 
