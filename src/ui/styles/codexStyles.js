@@ -351,7 +351,7 @@ function getAwCodexCss() {
         display: flex; flex-direction: column; gap: 7px; font-size: 10.8px;
       }
       .aw-radar-grid {
-        display: grid; grid-template-columns: 126px minmax(0, 1fr); gap: 10px; align-items: center;
+        display: grid; grid-template-columns: 162px minmax(0, 1fr); gap: 8px; align-items: center;
       }
       @media (max-width: 540px) { .aw-radar-grid { grid-template-columns: 1fr; } }
       [data-aw-creature-radar-panel] { container-type: inline-size; }
@@ -399,8 +399,9 @@ function getAwCodexCss() {
         background: color-mix(in srgb, var(--theme-card-bg, #fff) 65%, transparent);
       }
       .aw-radar-ax {
-        display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; align-items: center; gap: 6px; font-size: 10.5px;
+        display: grid; grid-template-columns: auto minmax(42px, 1fr) auto; align-items: center; gap: 6px; font-size: 10.5px;
       }
+      .aw-radar-ax > span:first-child { white-space: nowrap; }
       .aw-radar-tips {
         margin: 0; padding-left: 16px; display: flex; flex-direction: column; gap: 2px; font-size: 10.5px; line-height: 1.5;
       }
@@ -816,6 +817,8 @@ function getAwCodexCss() {
           max-height: calc(100vh - 8px); max-height: calc(100dvh - 8px);
           grid-template-columns: minmax(0, 1fr); grid-template-rows: 30px minmax(0, 1fr);
           border-radius: 10px;
+          background: color-mix(in srgb, var(--aw-book-jacket-solid, #2a1e15) 92%, #110c08);
+          box-shadow: 0 0 0 8px rgba(14, 10, 7, 0.90), 0 12px 32px rgba(0, 0, 0, 0.45);
         }
         .aw-book-case { grid-column: 1; grid-row: 2; padding: 4px 4px 4px 8px; border-radius: 8px; }
         .aw-book-case::before {

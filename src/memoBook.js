@@ -23,14 +23,16 @@ const {
   removeFavoriteMeme,
   listMemoVaultSnapshots,
   saveMemoVaultSnapshot,
-  formatSnapshotTimestamp,
-  capturePresentCharacters,
-  extractStorySnippetForMemo,
   exportMemoDiaryText,
   importMemoDiaryText,
   loadMemoShare,
   setMemoShare,
   clearMemoShare
+} = require('./memoStorage');
+const {
+  formatSnapshotTimestamp,
+  capturePresentCharacters,
+  extractStorySnippetForMemo
 } = require('./bridge');
 const MB_STYLE_VER = '1.3.13' + (typeof ASTARIA_BUILD_TOKEN === 'string' && ASTARIA_BUILD_TOKEN ? ':' + ASTARIA_BUILD_TOKEN : '');
 const MB_PREFS_KEY = '__astaria_weather_mb_prefs__';
@@ -226,7 +228,7 @@ function ensureMemoBookStyles(doc) {
     .aw-mb-toast-actions {
     display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap; }
     #__aw_memo_book__ {
-    position: fixed; inset: 0; z-index: 99994; width: 100%; height: 100vh; height: 100dvh; max-height: 100dvh; box-sizing: border-box; display: none; align-items: center; justify-content: center; padding: max(12px, env(safe-area-inset-top, 12px)) 16px max(18px, env(safe-area-inset-bottom, 18px)); background: rgba(14, 11, 8, 0.24); font-family: var(--aw-chat-font, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif); pointer-events: auto; overflow: hidden; }
+    position: fixed; inset: 0; z-index: 2147482930; width: 100%; height: 100vh; height: 100dvh; max-height: 100dvh; box-sizing: border-box; display: none; align-items: center; justify-content: center; padding: max(12px, env(safe-area-inset-top, 12px)) 16px max(18px, env(safe-area-inset-bottom, 18px)); background: rgba(14, 11, 8, 0.24); font-family: var(--aw-chat-font, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif); pointer-events: auto; overflow: hidden; }
     /* Transparent outer wrapper (no ugly dark workbench bars!) holding the pure physical book */
     .aw-mb-desk {
     position: relative; width: var(--aw-mb-desk-w, min(868px, 92vw)); max-width: calc(100vw - 20px); height: var(--aw-mb-desk-h, min(552px, 84vh)); max-height: calc(100vh - 28px); max-height: calc(100dvh - 34px); display: flex; flex-direction: column; background: transparent; border: none; box-shadow: none; padding: 0; box-sizing: border-box; overflow: visible; will-change: transform; }
@@ -449,6 +451,7 @@ function ensureMemoBookStyles(doc) {
     width: 34px; padding: 1px 2px; border-radius: 4px; text-align: center; border: 1px solid rgba(214, 178, 114, 0.45); background: rgba(255, 250, 240, 0.12); color: #fde6ba; font-size: 10px; font-weight: 700; font-family: inherit; outline: none; }
     .aw-mb-stk-fsinp::-webkit-outer-spin-button,
     .aw-mb-stk-fsinp::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+    .aw-mb-only-sm { display: none; }
     @media (max-width: 640px) {
       #__aw_memo_book__ { padding: max(10px, env(safe-area-inset-top, 10px)) 10px max(18px, env(safe-area-inset-bottom, 18px)); }
       .aw-mb-desk { width: var(--aw-mb-desk-w, 86vw); height: var(--aw-mb-desk-h, 62vh); max-height: 560px; max-height: calc(100dvh - 36px); max-width: calc(100vw - 20px); }
@@ -457,6 +460,9 @@ function ensureMemoBookStyles(doc) {
       .aw-mb-spread { grid-template-columns: minmax(0, 1fr); }
       .aw-mb-spine { display: none; }
       .aw-mb-page--hidden-sm { display: none; }
+      .aw-mb-only-sm { display: inline-flex; }
+      .aw-mb-page--left .aw-mb-pagenum { right: 50%; transform: translateX(50%); }
+      .aw-mb-page--right .aw-mb-pagenum { left: 50%; transform: translateX(-50%); }
       .aw-mb-float-panel { right: 6px; width: calc(100vw - 36px); max-height: min(64vh, 420px); }
       .aw-mb-stk-bar { max-width: calc(100vw - 28px); flex-wrap: wrap; justify-content: center; } }
   `; ensureVersionedStyle(doc, {
@@ -1033,6 +1039,7 @@ function createMemoBookController(host, options) {
         <div style="flex:1;display:flex;align-items:center;justify-content:center;text-align:center;opacity:0.55;font-size:11.5px;padding:18px;line-height:1.9">
           故事的书页仍敞开着，<br>下一次遇见新天象或导入过往记忆时，<br>这一页会为你写满回忆。
         </div>
+        ${!isLeft ? '<button type="button" class="aw-mb-turn-ear aw-mb-turn-ear--prev aw-mb-only-sm" data-aw-mb-nav="prev">‹ 上一页</button>' : ''}
         ${!isLeft ? `<button type="button" class="aw-mb-turn-ear aw-mb-turn-ear--next" data-aw-mb-nav="next" ${canNext ? '' : 'disabled'}>下一页 ›</button>` : ''}
         <span class="aw-mb-pagenum">P.${pageNum}</span>
       </div>`;
@@ -1107,6 +1114,7 @@ function createMemoBookController(host, options) {
         </div>` : ''}
         <div class="aw-mb-index-scroll">${rowsHtml}</div>
         ${canPrev ? `<button type="button" class="aw-mb-turn-ear aw-mb-turn-ear--prev" data-aw-mb-nav="prev">‹ 上一页</button>` : ''}
+        <button type="button" class="aw-mb-turn-ear aw-mb-turn-ear--next aw-mb-only-sm" data-aw-mb-nav="next" ${(optsPage.hasRightPage || canNext) ? '' : 'disabled'}>下一页 ›</button>
         <span class="aw-mb-pagenum">扉页</span>
       </div>`;
     }
@@ -1154,8 +1162,8 @@ function createMemoBookController(host, options) {
       </div>` : ''}
       <textarea class="aw-mb-paper" data-aw-mb-name="${esc(page.name)}" placeholder="第一行可写日期与在场同行，慢慢写下这一刻的故事、心事或拾取本轮剧情……">${esc(page.note)}</textarea>
       ${isLeft
-        ? `<button type="button" class="aw-mb-turn-ear aw-mb-turn-ear--prev" data-aw-mb-nav="prev" ${canPrev ? '' : 'disabled'}>‹ 上一页</button>`
-        : `<button type="button" class="aw-mb-turn-ear aw-mb-turn-ear--next" data-aw-mb-nav="next" ${canNext ? '' : 'disabled'}>下一页 ›</button>`}
+        ? `<button type="button" class="aw-mb-turn-ear aw-mb-turn-ear--prev" data-aw-mb-nav="prev" ${canPrev ? '' : 'disabled'}>‹ 上一页</button><button type="button" class="aw-mb-turn-ear aw-mb-turn-ear--next aw-mb-only-sm" data-aw-mb-nav="next" ${(optsPage.hasRightPage || canNext) ? '' : 'disabled'}>下一页 ›</button>`
+        : `<button type="button" class="aw-mb-turn-ear aw-mb-turn-ear--prev aw-mb-only-sm" data-aw-mb-nav="prev">‹ 上一页</button><button type="button" class="aw-mb-turn-ear aw-mb-turn-ear--next" data-aw-mb-nav="next" ${canNext ? '' : 'disabled'}>下一页 ›</button>`}
       <span class="aw-mb-pagenum">P.${pageNum}</span>
     </div>`;
   }
@@ -1671,8 +1679,8 @@ function createMemoBookController(host, options) {
           <div class="aw-mb-spine"></div>
           ${MB.archiveMode
             ? renderArchiveSpreadHtml(data.memo)
-            : renderPageHtml(leftPage, 'left', leftIdx + 1, { spreadIdx: MB.spreadIdx, maxSpread, isMobileActive: MB.mobilePageOffset === 0, stickers, favMap, activeShare }) +
-              renderPageHtml(rightPage, 'right', rightIdx + 1, { spreadIdx: MB.spreadIdx, maxSpread, isMobileActive: MB.mobilePageOffset === 1, stickers, favMap, activeShare })}
+            : renderPageHtml(leftPage, 'left', leftIdx + 1, { spreadIdx: MB.spreadIdx, maxSpread, hasRightPage: Boolean(rightPage), isMobileActive: MB.mobilePageOffset === 0, stickers, favMap, activeShare }) +
+              renderPageHtml(rightPage, 'right', rightIdx + 1, { spreadIdx: MB.spreadIdx, maxSpread, hasRightPage: Boolean(rightPage), isMobileActive: MB.mobilePageOffset === 1, stickers, favMap, activeShare })}
         </div>
       </div>
     </div>`; modal.style.display = 'flex'; const styleRow = modal.querySelector('[data-aw-mb-style-row]'); if (styleRow) {
@@ -2353,13 +2361,32 @@ function createMemoBookController(host, options) {
     setPurpleGlow(true);
   }
   function notifyHudAppletUnlocked(detail) {
+    if (!isEnabled()) return;
     const doc = MB.doc || findHostDoc(); if (!doc || !doc.body) return; let toast = doc.getElementById('__aw_hud_unlock_toast__'); if (!toast) {
-      toast = doc.createElement('div'); toast.id = '__aw_hud_unlock_toast__'; toast.setAttribute('role', 'status'); toast.style.cssText = 'position:fixed;right:18px;bottom:132px;z-index:99999;max-width:280px;padding:9px 13px;border:1px solid var(--theme-card-border,#8b7355);border-radius:8px;background:var(--theme-card-bg,#fff8e7);color:var(--theme-text,#4a3728);box-shadow:0 5px 20px rgba(0,0,0,.18);font-size:12px'; doc.body.appendChild(toast);
+      toast = doc.createElement('div'); toast.id = '__aw_hud_unlock_toast__'; toast.setAttribute('role', 'status'); toast.style.cssText = 'position:fixed;right:18px;bottom:132px;z-index:2147482920;max-width:280px;padding:9px 13px;border:1px solid var(--theme-card-border,#8b7355);border-radius:8px;background:var(--theme-card-bg,#fff8e7);color:var(--theme-text,#4a3728);box-shadow:0 5px 20px rgba(0,0,0,.18);font-size:12px'; doc.body.appendChild(toast);
     }
     const label = String(detail && detail.label || detail && detail.id || 'HUD 挂件'); toast.innerHTML = `${renderUiIcon('occult_sigil', 15)} <span>${esc(label)} 已解锁</span>`; toast.style.display = 'flex'; toast.style.alignItems = 'center'; toast.style.gap = '7px'; if (MB.hudUnlockTimer) clearTimeout(MB.hudUnlockTimer); MB.hudUnlockTimer = setTimeout(() => { toast.style.display = 'none'; }, 3200);
   }
+  function scheduleMemoPoll() {
+    if (MB.destroyed || !isEnabled()) {
+      if (MB.pollTimer) { clearTimeout(MB.pollTimer); MB.pollTimer = null; }
+      return;
+    }
+    if (MB.pollTimer) return;
+    const tick = () => {
+      MB.pollTimer = null;
+      if (MB.destroyed || !isEnabled()) return;
+      if (!MB.chatBtn || !MB.chatBtn.isConnected) {
+        MB.doc = findHostDoc(); ensureChatBarBtn();
+      }
+      scheduleMemoPoll();
+    };
+    MB.pollTimer = setTimeout(tick, 1800);
+  }
   function refresh() {
     if (!isEnabled()) {
+      if (MB.pollTimer) { clearTimeout(MB.pollTimer); MB.pollTimer = null; }
+      if (MB._disabledCleaned && !MB.open) return;
       // Disable cleanup must not discover documents or inject/create UI first: stale
       // instances can outlive a changed host, and re-enable rebuilds from scratch.
       closeBook(); const cleanupDoc = MB.doc || (MB.toastEl && MB.toastEl.ownerDocument) ||
@@ -2371,9 +2398,11 @@ function createMemoBookController(host, options) {
           const staleBtn = cleanupDoc.getElementById(id); if (staleBtn && staleBtn.style) staleBtn.style.display = 'none';
         }
       }
-      if (MB.chatBtn && MB.chatBtn.style) MB.chatBtn.style.display = 'none'; MB.toastKind = ''; return;
+      if (MB.chatBtn && MB.chatBtn.style) MB.chatBtn.style.display = 'none'; MB.toastKind = ''; MB._disabledCleaned = true; return;
     }
+    MB._disabledCleaned = false;
     MB.doc = MB.doc || findHostDoc(); if (!MB.doc) return; ensureMemoBookStyles(MB.doc); ensureChatBarBtn(); syncShareToast(); if (MB.open) renderBook();
+    scheduleMemoPoll();
   }
   let unsubStore = null; function start() {
     const eventRoot = (MB.doc && MB.doc.defaultView) || host; if (eventRoot && typeof eventRoot.addEventListener === 'function') {
@@ -2386,12 +2415,7 @@ function createMemoBookController(host, options) {
         }
       });
     }
-    refresh(); const tick = () => {
-      if (MB.destroyed) return; if (isEnabled() && (!MB.chatBtn || !MB.chatBtn.isConnected)) {
-        MB.doc = findHostDoc(); ensureChatBarBtn();
-      }
-      MB.pollTimer = setTimeout(tick, 1800);
-    }; MB.pollTimer = setTimeout(tick, 1800);
+    refresh();
   }
   function destroy() {
     MB.destroyed = true; if (typeof unsubStore === 'function') {

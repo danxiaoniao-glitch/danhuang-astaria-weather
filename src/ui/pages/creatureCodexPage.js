@@ -30,7 +30,7 @@ const {
   creatureResourceRenderDetail,
   creatureResourceBindDetailActions,
   creatureResourceCreateMaterialCodexPage
-} = require('../units/creatureResourceCodexUnit');
+} = require('./creatureResourceCodexUnit');
 const { renderNDimViewHtml } = require('../units/ndimViewUnit');
 const {
   renderSegmentedPolicyHtml,

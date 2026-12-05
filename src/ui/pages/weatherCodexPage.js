@@ -1,6 +1,6 @@
 // Manual discovery stays in the domain adapter: data-aw-weather-manual-record="1"
 // toggles 手动补录图鉴 / 撤回手动补录 without touching the reversible next-turn cue queue.
-const { createWeatherCodexPageDefinition } = require('../units/weatherCodexAdapter');
+const { createWeatherCodexPageDefinition } = require('./weatherCodexAdapter');
 const { createCodexPageRegistry } = require('../registry/codexPageRegistry');
 
 function createWeatherCodexPage(ctx) {

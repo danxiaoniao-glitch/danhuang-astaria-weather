@@ -1368,11 +1368,62 @@ function validateSchemaForm(schemaFields, values) {
   return issues;
 }
 
+function syncSchemaFormDom(rootEl, schema, values, activeControl) {
+  if (!rootEl || typeof rootEl.querySelector !== 'function') return;
+  const rawFields = Array.isArray(schema) ? schema : (schema && Array.isArray(schema.fields) ? schema.fields : []);
+  const fields = sfUnit_flattenLeafFields(rawFields);
+  for (const field of fields) {
+    const type = String(field.type || 'text').toLowerCase();
+    if (sfUnit_isGatedRangeType(type)) {
+      if (activeControl != null) continue;
+      const items = sfUnit_gatedRangeItems(field);
+      const enabledCount = items.filter(item => !item.flagKey || sfUnit_getByPath(values, item.flagKey)).length;
+      for (const item of items) {
+        const defMin = item.min != null ? Number(item.min) : 0;
+        const defMax = item.max != null ? Number(item.max) : 100;
+        const min = sfUnit_rangeValue(sfUnit_getByPath(values, item.minKey), defMin, defMin, defMax);
+        const max = sfUnit_rangeValue(sfUnit_getByPath(values, item.maxKey), defMax, defMin, defMax);
+        const enabled = !item.flagKey || Boolean(sfUnit_getByPath(values, item.flagKey));
+        const lbl = rootEl.querySelector(`[data-aw-sf-grlbl="${item.key}"]`);
+        if (lbl) lbl.textContent = sfUnit_formatGateLabel(field, item, values, enabledCount);
+        const row = rootEl.querySelector(`[data-aw-sf-gr-row="${item.key}"]`);
+        if (row && row.classList) row.classList.toggle('is-disabled', !enabled);
+        const flag = rootEl.querySelector(`[data-aw-sf-grflag="${item.key}"]`);
+        if (flag) flag.checked = enabled;
+        for (const attr of ['data-aw-sf-grmin', 'data-aw-sf-grnum-min']) {
+          const el = rootEl.querySelector(`[${attr}="${item.key}"]`);
+          if (el && Number(el.value) !== min) el.value = String(min);
+        }
+        for (const attr of ['data-aw-sf-grmax', 'data-aw-sf-grnum-max']) {
+          const el = rootEl.querySelector(`[${attr}="${item.key}"]`);
+          if (el && Number(el.value) !== max) el.value = String(max);
+        }
+      }
+      continue;
+    }
+    if (!field.key) continue;
+    const inp = rootEl.querySelector(`[data-aw-sf-field="${field.key}"]`);
+    if (!inp) continue;
+    if (field.placeholder != null) {
+      if (typeof inp.setAttribute === 'function') inp.setAttribute('placeholder', String(field.placeholder));
+      inp.placeholder = String(field.placeholder);
+    }
+    if (inp === activeControl) continue;
+    const curVal = sfUnit_getByPath(values, field.key);
+    if (type === 'toggle' || type === 'checkbox') inp.checked = Boolean(curVal);
+    else {
+      const nextStr = curVal == null ? '' : String(curVal);
+      if (inp.value !== nextStr) inp.value = nextStr;
+    }
+  }
+}
+
 const SchemaFormUnit = Object.freeze({
   renderSchemaFormHtml,
   extractSchemaFormValues,
   bindSchemaFormEvents,
   validateSchemaForm,
+  syncSchemaFormDom,
   sfUnit_buildOptionSearchHaystack,
   sfUnit_normOptions
 });
@@ -1382,6 +1433,7 @@ module.exports = {
   extractSchemaFormValues,
   bindSchemaFormEvents,
   validateSchemaForm,
+  syncSchemaFormDom,
   sfUnit_buildOptionSearchHaystack,
   sfUnit_normOptions,
   SchemaFormUnit

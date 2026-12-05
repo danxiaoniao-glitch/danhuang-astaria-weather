@@ -1,5 +1,5 @@
 const { esc } = require('../host/domUtils');
-const { extractShortGradeLabel } = require('../units/loreArticleUnit');
+const { extractShortGradeLabel, formatResourceFragmentSections, renderCodexDetailCard } = require('../units/loreArticleUnit');
 const { renderSchemaFormHtml, bindSchemaFormEvents } = require('../units/schemaFormUnit');
 const {
   studioNormalizeImageUrlInput,
@@ -7,8 +7,6 @@ const {
   studioRenderImagePreviewHtml,
   parseStudioYamlFields,
   studioMarkDirtyPath,
-  studioRenderFormatBarHtml,
-  studioBindFormatBarEvents,
   studioRenderRawAndDiagnosticsHtml,
   studioBindRawEditorAndDiagnostics,
   renderStudioExportedJsonBlock,
@@ -220,14 +218,42 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
       const canSave = !diagnostics.some(d => d.severity === 'error');
       const shortGrade = extractShortGradeLabel({ grade: rf.grade }, domainId) || rf.grade || '未定品级';
       const displaySeason = String(rf.seasonText || '全年皆可').replace(/(^|[、,，\s])-(\d{1,2}月)/g, '$1$2');
-      const html = `${studioRenderImagePreviewHtml(rf.imageUrl)}
-        <div class="aw-chip-row" style="margin:7px 0">
+      const parsedPreviewEntry = (resourceStudioParseW3ResourceEntries([
+        { uid: 0, comment: payload.comment, content: preview.content || payload.content || '' }
+      ], domainId)[0]) || {
+        name: rf.name || `未命名${label}`,
+        domain: domainId,
+        category: rf.category || '',
+        grade: rf.grade || '',
+        travelerNote: rf.note || '',
+        appearance: rf.appearance || '',
+        physicalTraits: rf.physicalTraits || '',
+        acquisition: rf.acquisition || '',
+        usageText: rf.usage || ''
+      };
+      const sectionsHtml = formatResourceFragmentSections(parsedPreviewEntry, UI.codexTheme || 'journal', {
+        domain: domainId,
+        revealed: true,
+        canReveal: false,
+        occultEnabled: true
+      });
+      const cardHtml = renderCodexDetailCard({
+        theme: UI.codexTheme || 'journal',
+        titleHtml: `<div class="aw-codex-title"><strong>${esc(rf.name || `未命名${label}`)}</strong></div>`,
+        chipsHtml: `<div class="aw-chip-row">
           <span class="aw-tag-pill">${esc(rf.category || (isPlant ? '未分类植物' : '未分类材料'))}</span>
           <span class="aw-tag-pill">${esc(shortGrade)}</span>
           <span class="aw-tag-pill">${esc(rf.refreshMode === '仅图鉴' ? '仅图鉴' : '按需唤醒')}</span>
           <span class="aw-tag-pill">${esc(displaySeason)}</span>
+        </div>`,
+        illustrationHtml: studioRenderImagePreviewHtml(rf.imageUrl),
+        bodyHtml: `<div class="aw-creature-dossier">${sectionsHtml}</div>`
+      });
+      const html = `<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:5px">
+          <span style="font-weight:700;font-size:11.5px;color:var(--theme-primary-bg)">实时图鉴预览（手札）</span>
+          <span class="aw-tag-pill">${esc(isPlant ? '植物二创' : '材料二创')}</span>
         </div>
-        <div class="aw-creature-dossier">${Object.entries(payload.fields || {}).filter(([key]) => !RESOURCE_STUDIO_IMAGE_ALIASES.includes(key)).map(([key, value]) => `<section><h4>${esc(key)}</h4><div style="white-space:pre-wrap">${esc(value)}</div></section>`).join('')}</div>
+        ${cardHtml}
         ${studioRenderRawAndDiagnosticsHtml(preview.title || payload.comment, preview.content || payload.content || '', domainId)}
         ${renderStudioExportedJsonBlock(UI)}`;
       if (onlyDynamic && previewEl.querySelector('[data-aw-w3res-preview="1"]')) previewEl.querySelector('[data-aw-w3res-preview="1"]').innerHTML = html;
@@ -239,14 +265,13 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
       const rf = ensureDraft(), opts = getOpts();
       if (!rf.targetBook && books.length) rf.targetBook = books[0];
       const schema = buildSchema();
-      formDiv.innerHTML = `${renderStudioWorldbookSection(rf, books)}${studioRenderFormatBarHtml(rf)}${renderSchemaFormHtml(schema, rf)}<div>
+      formDiv.innerHTML = `${renderStudioWorldbookSection(rf, books)}${renderSchemaFormHtml(schema, rf)}<div>
         <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-dev-w3res-save="1">保存${label}到所选世界书</button>
         <button type="button" class="aw-btn aw-btn--mini" data-aw-dev-w3res-reset="1">清空表单</button>
         <span class="aw-note-muted" data-aw-dev-status="1">${esc(rf.statusMsg || '')}</span></div>`;
       renderPreview(previewDiv, rf);
       syncBooksAsync(rf);
       bindStudioWorldbookEvents(formDiv, rf, rebuildStudio);
-      studioBindFormatBarEvents(formDiv, rf, () => renderPreview(previewDiv, rf, true));
       bindSchemaFormEvents(formDiv, schema, rf, (_values, changedKey) => {
         if (changedKey === 'imageUrl') { rf.imageUrl = studioNormalizeImageUrlInput(rf.imageUrl); studioMarkDirtyPath(rf, 'fields.图鉴配图'); }
         if (changedKey === 'subRegionsText') rf.subRegionIds = parseSubRegionTextToIds(rf.subRegionsText, opts);

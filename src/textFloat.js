@@ -457,6 +457,21 @@ function createTextFloatController(host, options) {
   function setFontSize(nextFs) {
     TF.prefs.fontSize = clampFontSize(nextFs); saveTfPrefs(); if (TF.popover) applySizeVars(TF.popover, 'pop'); if (TF.miniCodex) applySizeVars(TF.miniCodex, 'mini'); return TF.prefs.fontSize;
   }
+  function clampFloatingBoxInViewport(boxEl, kind) {
+    const doc = TF.doc; if (!boxEl || !boxEl.style || !doc) return;
+    const Win = doc.defaultView || host; const vw = (Win && Win.innerWidth) || 960; const vh = (Win && Win.innerHeight) || 720;
+    const marginX = 10; const marginY = kind === 'mini' ? 12 : 10;
+    if (kind === 'mini' && typeof boxEl.style.setProperty === 'function') {
+      boxEl.style.maxWidth = Math.max(240, vw - marginX * 2) + 'px';
+      boxEl.style.maxHeight = Math.max(200, vh - marginY * 2) + 'px';
+    }
+    const r = typeof boxEl.getBoundingClientRect === 'function' ? boxEl.getBoundingClientRect() : null;
+    const bw = Math.min(vw - marginX * 2, (r && r.width) || boxEl.offsetWidth || (kind === 'mini' ? TF.prefs.miniWidth : TF.prefs.popWidth) || 320);
+    const bh = Math.min(vh - marginY * 2, (r && r.height) || boxEl.offsetHeight || (kind === 'mini' ? TF.prefs.miniHeight : TF.prefs.popMaxHeight) || 240);
+    const curLeft = parseFloat(boxEl.style.left); const curTop = parseFloat(boxEl.style.top);
+    if (Number.isFinite(curLeft)) boxEl.style.left = Math.round(Math.max(marginX, Math.min(vw - bw - marginX, curLeft))) + 'px';
+    if (Number.isFinite(curTop)) boxEl.style.top = Math.round(Math.max(marginY, Math.min(vh - bh - marginY, curTop))) + 'px';
+  }
   function wireCornerResize(gripEl, boxEl, kind) {
     if (!gripEl || !boxEl || !TF.doc) return; wireBoxCornerResize(TF.doc, boxEl, gripEl, {
       host,
@@ -469,16 +484,21 @@ function createTextFloatController(host, options) {
         : { width: TF.prefs.popWidth, height: TF.prefs.popMaxHeight || 180 }),
       onStart: () => { cancelCloseTimer(); TF.resizing = true; },
       onResize: (w, h) => {
+        const Win = TF.doc && TF.doc.defaultView || host;
+        const maxW = Math.max(240, ((Win && Win.innerWidth) || 960) - 20);
+        const maxH = Math.max(200, ((Win && Win.innerHeight) || 720) - 24);
+        const cw = Math.min(w, maxW), ch = Math.min(h, maxH);
         if (kind === 'pop') {
-          TF.prefs.popWidth = w; TF.prefs.popMaxHeight = h;
+          TF.prefs.popWidth = cw; TF.prefs.popMaxHeight = ch;
         } else {
-          TF.prefs.miniWidth = w; TF.prefs.miniHeight = h; const bodyEl = boxEl.querySelector ? boxEl.querySelector('.aw-mini-body') : null; if (bodyEl && bodyEl.classList) {
+          TF.prefs.miniWidth = cw; TF.prefs.miniHeight = ch; const bodyEl = boxEl.querySelector ? boxEl.querySelector('.aw-mini-body') : null; if (bodyEl && bodyEl.classList) {
             if (TF.prefs.miniWidth < 370) bodyEl.classList.add('aw-mini-body--stack'); else bodyEl.classList.remove('aw-mini-body--stack');
           }
         }
         applySizeVars(boxEl, kind);
+        clampFloatingBoxInViewport(boxEl, kind);
       },
-      onEnd: () => { TF.resizing = false; saveTfPrefs(); }
+      onEnd: () => { TF.resizing = false; clampFloatingBoxInViewport(boxEl, kind); saveTfPrefs(); }
     });
   }
   function isEnabled() {
@@ -601,6 +621,7 @@ function createTextFloatController(host, options) {
       left = Math.max(10, Math.round((vw - mcW) / 2));
     }
     let top = rect.top; if (top + mcH > vh - 12) top = Math.max(12, vh - mcH - 12); if (top < 12) top = 12; mc.style.left = Math.round(left) + 'px'; mc.style.top = Math.round(top) + 'px';
+    clampFloatingBoxInViewport(mc, 'mini');
   }
   function getActiveCodexTheme() {
     try {

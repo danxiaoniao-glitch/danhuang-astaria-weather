@@ -925,6 +925,10 @@ function revokeCodexManualEntries(UI, opts, domain, targetIdOrName) {
 
 function dismissCodexConfirmDialog(UI) {
   if (!UI) return;
+  if (typeof UI._codexConfirmEscCleanup === 'function') {
+    try { UI._codexConfirmEscCleanup(); } catch (e) { /* ignore */ }
+    UI._codexConfirmEscCleanup = null;
+  }
   if (UI.codexConfirmDialog && typeof UI.codexConfirmDialog.remove === 'function') {
     UI.codexConfirmDialog.remove();
   }
@@ -933,7 +937,11 @@ function dismissCodexConfirmDialog(UI) {
 
 function openCodexConfirmDialog(UI, spec) {
   const s = spec || {};
-  if (!UI || UI.codexConfirmDialog || !UI.codexModal) return;
+  if (!UI || !UI.codexModal) return;
+  if (UI.codexConfirmDialog && UI.codexConfirmDialog.isConnected === false) {
+    dismissCodexConfirmDialog(UI);
+  }
+  if (UI.codexConfirmDialog) return;
   const doc = UI.codexModal.ownerDocument || UI.doc;
   if (!doc) return;
   const hostDiv = doc.createElement('div');
@@ -962,6 +970,23 @@ function openCodexConfirmDialog(UI, spec) {
       UI.codexModal.querySelector(s.focusSelector)?.focus?.({ preventScroll: true });
     }
   };
+  overlay.onclick = ev => {
+    if (ev && ev.target === overlay) {
+      if (ev.stopPropagation) ev.stopPropagation();
+      cancel();
+    }
+  };
+  if (typeof doc.addEventListener === 'function') {
+    const onEsc = ev => {
+      if (ev && ev.key === 'Escape' && UI.codexConfirmDialog === overlay) {
+        if (ev.stopPropagation) ev.stopPropagation();
+        if (ev.preventDefault) ev.preventDefault();
+        cancel();
+      }
+    };
+    doc.addEventListener('keydown', onEsc, true);
+    UI._codexConfirmEscCleanup = () => doc.removeEventListener?.('keydown', onEsc, true);
+  }
   bindScopedConfirmEvents(overlay, { onAccept: s.onAccept, onPeek: s.onPeek }, {
     actionAttr: 'data-aw-creature-fragment-confirm',
     cancelValue: 'cancel',

@@ -153,11 +153,16 @@ function bindUnifiedResizeGrip(grip, boxEl, cfg) {
   const win = o.host || (doc && doc.defaultView) || null;
   const mode = o.mode || (typeof o.getScale === 'function' ? 'scale' : 'size');
   const anchorPosition = o.anchorPosition || {};
-  const leftAnchored = Boolean((boxEl.style && boxEl.style.left && boxEl.style.left !== 'auto') || (Number.isFinite(anchorPosition.x) && anchorPosition.x < 0.5 && !(boxEl.style && boxEl.style.right && boxEl.style.right !== 'auto')));
-  const bottomAnchored = Boolean((boxEl.style && boxEl.style.bottom && boxEl.style.bottom !== 'auto') || (Number.isFinite(anchorPosition.y) && anchorPosition.y > 0.65 && !(boxEl.style && boxEl.style.top && boxEl.style.top !== 'auto')));
-  const direction = o.direction || (leftAnchored ? 'se' : 'sw');
-  const signX = direction === 'sw' ? -1 : 1;
-  const signY = o.signY != null ? o.signY : (bottomAnchored ? -1 : 1);
+  const resolveSigns = () => {
+    const leftAnchored = Boolean((boxEl.style && boxEl.style.left && boxEl.style.left !== 'auto') || (Number.isFinite(anchorPosition.x) && anchorPosition.x < 0.5 && !(boxEl.style && boxEl.style.right && boxEl.style.right !== 'auto')));
+    const bottomAnchored = Boolean((boxEl.style && boxEl.style.bottom && boxEl.style.bottom !== 'auto') || (Number.isFinite(anchorPosition.y) && anchorPosition.y > 0.65 && !(boxEl.style && boxEl.style.top && boxEl.style.top !== 'auto')));
+    const direction = o.direction || (leftAnchored ? 'se' : 'sw');
+    return {
+      signX: direction === 'sw' ? -1 : 1,
+      signY: o.signY != null ? o.signY : (bottomAnchored ? -1 : 1)
+    };
+  };
+  let activeSigns = resolveSigns();
   const unit = o.unit || o.heightMode || 'px';
   const anchorEl = (o.anchor && o.anchor.clientWidth) ? o.anchor : (boxEl.parentElement || doc.documentElement);
   const hostW = () => (o.hostWidth || (anchorEl && (anchorEl.clientWidth || anchorEl.offsetWidth)) || (win && win.innerWidth) || 1280) - (o.hostWidth ? 0 : 16);
@@ -168,15 +173,13 @@ function bindUnifiedResizeGrip(grip, boxEl, cfg) {
   };
   const setSize = size => {
     if (typeof o.setSize === 'function') o.setSize(size);
-    else {
-      if (boxEl.style) {
-        if (typeof boxEl.style.setProperty === 'function') {
-          boxEl.style.setProperty('--aw-window-width', `${size.width}px`);
-          boxEl.style.setProperty('--aw-window-height', `${size.height}px`);
-        } else {
-          boxEl.style.width = `${size.width}px`;
-          boxEl.style.height = `${size.height}px`;
-        }
+    else if (typeof o.onResize !== 'function' && boxEl.style) {
+      if (typeof boxEl.style.setProperty === 'function') {
+        boxEl.style.setProperty('--aw-window-width', `${size.width}px`);
+        boxEl.style.setProperty('--aw-window-height', `${size.height}px`);
+      } else {
+        boxEl.style.width = `${size.width}px`;
+        boxEl.style.height = `${size.height}px`;
       }
     }
     if (o.onResize) o.onResize(size);
@@ -193,6 +196,7 @@ function bindUnifiedResizeGrip(grip, boxEl, cfg) {
     draggingClass: o.resizingClass || 'aw-card--resizing',
     dragCleanupTarget: o.dragCleanupTarget,
     onMove: (pt, dx, dy) => {
+      const { signX, signY } = activeSigns;
       const sx = Number(o.xScale) || 1;
       const sy = Number(o.yScale) || 1;
       dx *= sx;
@@ -215,6 +219,7 @@ function bindUnifiedResizeGrip(grip, boxEl, cfg) {
       }
     },
     onStart: () => {
+      activeSigns = resolveSigns();
       o._startSize = readSize();
       o._startScale = getScale();
       if (typeof o.onStart === 'function') o.onStart();

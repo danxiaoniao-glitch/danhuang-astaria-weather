@@ -198,13 +198,13 @@ function ndimRenderPolygonRadar(model) {
   return `${toggleHtml}<div class="aw-radar-panel aw-radar-panel--${theme}"${panelAttrs}>
     ${formulaBlock}
     <div class="aw-radar-grid">
-      <div class="aw-radar-svg-wrap" style="display:flex;flex-direction:column;align-items:center;gap:2px">
-        <svg viewBox="0 0 ${viewSize} ${viewSize}" width="${svgSize}" height="${svgSize}" role="img" aria-label="${esc(ariaLabel)}" style="display:block;color:var(--theme-text-primary,#2b2015)">
+      <div class="aw-radar-svg-wrap" style="display:flex;flex-direction:column;align-items:center;gap:2px;min-width:0;padding:0 22px;box-sizing:border-box;overflow:visible">
+        <svg viewBox="0 0 ${viewSize} ${viewSize}" width="${svgSize}" height="${svgSize}" role="img" aria-label="${esc(ariaLabel)}" style="display:block;overflow:visible;color:var(--theme-text-primary,#2b2015)">
           ${ringsSvg}${raysSvg}${tgtSvg}${curSvg}${dotsSvg}${captionsSvg}
         </svg>
         <span class="aw-note-muted" style="font-size:9.5px;white-space:nowrap">${esc(legendText)}</span>
       </div>
-      <div class="aw-radar-axes" style="display:flex;flex-direction:column;gap:5px">${gatesHtml}${rowsHtml}</div>
+      <div class="aw-radar-axes" style="display:flex;flex-direction:column;gap:5px;min-width:0">${gatesHtml}${rowsHtml}</div>
     </div>
     ${tipsBlock}
   </div>`;

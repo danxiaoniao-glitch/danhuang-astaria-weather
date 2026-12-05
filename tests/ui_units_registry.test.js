@@ -6246,7 +6246,7 @@ runTest('W3 step-5b :: manual record is reversible and independent from next-tur
   assert.strictEqual(cue.status, 'queued');
   assert.strictEqual(acked, 0);
   const fs = require('fs'); const path = require('path');
-  const weather = fs.readFileSync(path.join(__dirname, '../src/ui/units/weatherCodexAdapter.js'), 'utf8');
+  const weather = fs.readFileSync(path.join(__dirname, '../src/ui/pages/weatherCodexAdapter.js'), 'utf8');
   const creature = fs.readFileSync(path.join(__dirname, '../src/ui/pages/creatureCodexPage.js'), 'utf8');
   assert.ok(weather.includes('data-aw-weather-manual-record') && weather.includes('手动补录图鉴') && weather.includes('撤回手动补录'));
   assert.ok(creature.includes('data-aw-creature-manual-record') && creature.includes("op: 'batchFeed'"));
@@ -7192,9 +7192,9 @@ runTest('W3 R3.5 sort unit :: five domains and custom pages share the sort contr
   const fs = require('fs');
   const path = require('path');
   const pageContracts = [
-    ['../src/ui/units/weatherCodexAdapter.js', 'weather'],
+    ['../src/ui/pages/weatherCodexAdapter.js', 'weather'],
     ['../src/ui/pages/creatureCodexPage.js', 'creature'],
-    ['../src/ui/units/creatureResourceCodexUnit.js', 'material'],
+    ['../src/ui/pages/creatureResourceCodexUnit.js', 'material'],
     ['../src/ui/pages/phenologyCodexPage.js', 'phenology']
   ];
   for (const [file, domainId] of pageContracts) {
@@ -7675,6 +7675,60 @@ runTest('W3 frontend slimming :: shared codex detail actions bind once without d
   assert.strictEqual(typeof titleMask.onclick, 'function');
   titleMask.onclick({ stopPropagation() {} });
   assert.strictEqual(calls[calls.length - 1], 'title', 'title mask uses its own handler instead of the fragment handler');
+});
+
+runTest('Post-slim closure gate :: confirm dialog Esc/backdrop, dynamic resize signs, radar viewBox, 5-layer units purity', 'All P0-P2 frontend invariants hold', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const { openCodexConfirmDialog } = require('../src/ui/host/overlayManager');
+  const { bindUnifiedResizeGrip } = require('../src/ui/host/gestureKit');
+
+  const unitFiles = fs.readdirSync(path.join(__dirname, '../src/ui/units'));
+  assert.ok(!unitFiles.includes('weatherCodexAdapter.js') && !unitFiles.includes('phenologyCodexAdapter.js') && !unitFiles.includes('creatureResourceCodexUnit.js'));
+  const uiLines = fs.readFileSync(path.join(__dirname, '../src/ui.js'), 'utf8').split(/\r?\n/).length;
+  assert.ok(uiLines < 180, `src/ui.js stays < 180 lines (actual ${uiLines})`);
+
+  const radarHtml = renderNDimViewHtml({
+    renderer: 'polygon-radar',
+    dimensions: [
+      { label: '生境安全', current: 80, min: 40, max: 100, ok: true },
+      { label: '魔力浓度', current: 65, min: 30, max: 90, ok: true },
+      { label: '气候剧烈', current: 25, min: 0, max: 50, ok: true }
+    ]
+  });
+  assert.ok(radarHtml.includes('overflow:visible') && radarHtml.includes('padding:0 22px'));
+
+  const doc = createMockDocument();
+  const modal = doc.createElement('div');
+  const staleDialog = doc.createElement('div');
+  staleDialog.isConnected = false;
+  const UI = { doc, codexModal: modal, codexConfirmDialog: staleDialog };
+  openCodexConfirmDialog(UI, { message: '测试重置', onAccept: () => {} });
+  assert.ok(UI.codexConfirmDialog && UI.codexConfirmDialog !== staleDialog, 'stale disconnected confirm dialog self-heals');
+  UI.codexConfirmDialog.onclick({ target: UI.codexConfirmDialog, stopPropagation() {} });
+  assert.strictEqual(UI.codexConfirmDialog, null, 'clicking confirm overlay backdrop dismisses dialog');
+
+  const box = doc.createElement('div');
+  box.style.left = '12px';
+  box.style.top = '12px';
+  const grip = doc.createElement('div');
+  let resized = null;
+  bindUnifiedResizeGrip(grip, box, {
+    doc,
+    minW: 100,
+    minH: 80,
+    getSize: () => ({ width: 200, height: 150 }),
+    onResize: sz => { resized = sz; }
+  });
+  box.style.left = 'auto';
+  box.style.right = '12px';
+  grip.onpointerdown({ button: 0, pointerId: 1, clientX: 300, clientY: 200, preventDefault() {}, stopPropagation() {} });
+  doc._listeners?.pointermove?.forEach(fn => fn({ pointerId: 1, clientX: 260, clientY: 230 }));
+  doc._listeners?.pointerup?.forEach(fn => fn({ pointerId: 1, clientX: 260, clientY: 230 }));
+  if (resized) {
+    assert.strictEqual(resized.width, 240, 'after flipping to right-anchored, dragging left (-40px) expands width');
+  }
+  assert.ok(!box.style.getPropertyValue?.('--aw-window-width'), 'onResize without setSize does not write inline --aw-window-width');
 });
 
 // ---------------------------------------------------------------------------

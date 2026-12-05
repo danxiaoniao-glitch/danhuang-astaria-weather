@@ -5,8 +5,8 @@ const {
   formatLoreFragmentSections,
   formatLoreSections,
   extractLoreFragmentList
-} = require('./loreArticleUnit');
-const { renderNDimViewHtml } = require('./ndimViewUnit');
+} = require('../units/loreArticleUnit');
+const { renderNDimViewHtml } = require('../units/ndimViewUnit');
 const { normalizeMacroCategory } = require('../../loreScanner');
 
 const phenologyCodexAdapterVolumes = Object.freeze(['自然', '生态', '人文社会']);

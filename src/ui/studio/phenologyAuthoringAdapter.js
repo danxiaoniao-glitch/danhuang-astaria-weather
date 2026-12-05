@@ -1,5 +1,5 @@
 const { esc } = require('../host/domUtils');
-const { renderSchemaFormHtml } = require('../units/schemaFormUnit');
+const { renderSchemaFormHtml, syncSchemaFormDom } = require('../units/schemaFormUnit');
 const {
   studioClampNum,
   studioNormalizeImageUrlInput,
@@ -1155,29 +1155,6 @@ function phenologyAuthoringCreateAdapter(deps) {
     </details>`;
   }
 
-  function syncPhenologyGateSchemaDom(formDiv, pf) {
-    if (!formDiv || typeof formDiv.querySelector !== 'function') return;
-    const r = ensurePhenologyRuleUi(pf);
-    const enabledCount = countEnabledRuleSlots(pf);
-    PHENOLOGY_AUTHORING_SLOTS.forEach(([slotId, slotLabel]) => {
-      const g = r.slots[slotId];
-      const lbl = formDiv.querySelector(`[data-aw-dev-p-gate-lbl="${slotId}"]`);
-      if (lbl) lbl.textContent = formatGateRangeLabel(slotLabel, g, enabledCount);
-      const row = formDiv.querySelector(`[data-aw-dev-p-gate-row="${slotId}"]`);
-      if (row && row.classList) row.classList.toggle('is-disabled', !g.enabled);
-      const flag = formDiv.querySelector(`[data-aw-dev-p-gate-flag="${slotId}"]`);
-      if (flag) flag.checked = Boolean(g.enabled);
-      ['min', 'num-min'].forEach(suffix => {
-        const el = formDiv.querySelector(`[data-aw-dev-p-gate-${suffix}="${slotId}"]`);
-        if (el && Number(el.value) !== Number(g.min)) el.value = String(g.min);
-      });
-      ['max', 'num-max'].forEach(suffix => {
-        const el = formDiv.querySelector(`[data-aw-dev-p-gate-${suffix}="${slotId}"]`);
-        if (el && Number(el.value) !== Number(g.max)) el.value = String(g.max);
-      });
-    });
-  }
-
   function syncPhenoRuleBoxDom(formDiv, pf, activeControl) {
     if (!formDiv || typeof formDiv.querySelector !== 'function') return;
     const r = ensurePhenologyRuleUi(pf);
@@ -1188,24 +1165,7 @@ function phenologyAuthoringCreateAdapter(deps) {
         ? `已启用 ${enabledCount} 槽精确门控（未勾选槽位视为「不限 0..∞」）`
         : '当前未启用显式槽位覆盖（默认按上方维度 4 快捷档解析）';
     }
-    if (activeControl === null) syncPhenologyGateSchemaDom(formDiv, pf);
-    const wInp = formDiv.querySelector('[data-aw-dev-p-weight="1"]');
-    if (wInp) {
-      const defW = PHENOLOGY_AUTHORING_DEFAULT_WEIGHT_BY_SEVERITY[pf.severity] ?? 0.75;
-      if (typeof wInp.setAttribute === 'function') wInp.setAttribute('placeholder', `留空默认 (${defW})`);
-      wInp.placeholder = `留空默认 (${defW})`;
-      if (wInp !== activeControl && wInp.value !== String(r.weight || '')) {
-        wInp.value = String(r.weight || '');
-      }
-    }
-    const sMinInp = formDiv.querySelector('[data-aw-dev-p-safety-min="1"]');
-    if (sMinInp && sMinInp !== activeControl && sMinInp.value !== String(r.safetyMin != null ? r.safetyMin : '')) {
-      sMinInp.value = String(r.safetyMin != null ? r.safetyMin : '');
-    }
-    const sMaxInp = formDiv.querySelector('[data-aw-dev-p-safety-max="1"]');
-    if (sMaxInp && sMaxInp !== activeControl && sMaxInp.value !== String(r.safetyMax != null ? r.safetyMax : '')) {
-      sMaxInp.value = String(r.safetyMax != null ? r.safetyMax : '');
-    }
+    syncSchemaFormDom(formDiv, [buildPhenologyGateSchema(), ...buildPhenologySafetyWeightSchema(pf)], pf, activeControl);
     const sBadge = formDiv.querySelector('[data-aw-dev-p-safety-badge="1"]');
     if (sBadge) {
       const safetyTextPreview = phenologyAuthoringFormatSafetyFieldText(r.safetyMin, r.safetyMax) || '不限（未声明硬门）';

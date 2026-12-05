@@ -13,10 +13,10 @@ const {
   renderEntryPeekBannerHtml,
   renderCodexIllustrationHtml
 } = require('../host/overlayManager');
-const { resolveCodexDomainSortMode, setCodexDomainSortMode, sortCodexDirectoryEntries } = require('./directorySortUnit');
+const { resolveCodexDomainSortMode, setCodexDomainSortMode, sortCodexDirectoryEntries } = require('../units/directorySortUnit');
 const { isWeatherGlobalFixedActive, evaluateEntryRadar } = require('../../engine');
-const { renderNDimViewHtml } = require('./ndimViewUnit');
-const { renderSegmentedPolicyHtml } = require('./filterToolbarUnit');
+const { renderNDimViewHtml } = require('../units/ndimViewUnit');
+const { renderSegmentedPolicyHtml } = require('../units/filterToolbarUnit');
 const {
   extractLoreFragmentList,
   formatLoreFragmentSections,
@@ -26,8 +26,8 @@ const {
   formatCodexPeriodsDisplay,
   formatCodexBiomesDisplay,
   formatLoreSections
-} = require('./loreArticleUnit');
-const { renderEditEntryBtnHtml } = require('./splitShellUnit');
+} = require('../units/loreArticleUnit');
+const { renderEditEntryBtnHtml } = require('../units/splitShellUnit');
 const { renderWeatherIcon } = require('../../icons');
 const { REGION_BY_ID } = require('../../regions');
 
@@ -411,7 +411,7 @@ function weatherCodexAdapterPageDefinition(ctx) {
       toggle: {
         attr: 'data-aw-cx-radartog="1" data-aw-radar-toggle="1"', expanded: Boolean(d.UI.codexRadarExpanded),
         title: '点击展开/收起实时三维天气运算与概率提升建议',
-        labelHtml: `<b>◎ 雷达=寻踪条件</b> · ${esc(radar.regionName)} · ${esc(compact)} · 三维契合 ${radar.syncPct}%`,
+        labelHtml: `<b title="雷达=寻踪条件">◎ 雷达 · 寻踪条件</b> · ${esc(radar.regionName)} · ${esc(compact)} · 三维契合 ${radar.syncPct}%`,
         hintText: d.UI.codexRadarExpanded ? '收起雷达 ▾' : '展开三维演算 ▸'
       },
       dimensions: ['temp', 'moist', 'magic'].map(key => ({

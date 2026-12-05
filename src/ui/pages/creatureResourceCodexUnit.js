@@ -11,13 +11,13 @@ const {
   renderEntryMaskDualActionsHtml,
   renderEntryPeekBannerHtml
 } = require('../host/overlayManager');
-const { mountWorkbenchSplitPanes } = require('./directoryTreeUnit');
-const { sortCodexDirectoryEntries, resolveCodexDomainSortMode, setCodexDomainSortMode } = require('./directorySortUnit');
+const { mountWorkbenchSplitPanes } = require('../units/directoryTreeUnit');
+const { sortCodexDirectoryEntries, resolveCodexDomainSortMode, setCodexDomainSortMode } = require('../units/directorySortUnit');
 const {
   renderSegmentedPolicyHtml,
   bindSegmentedPolicyEvents,
   updateWorkbenchFilterBar
-} = require('./filterToolbarUnit');
+} = require('../units/filterToolbarUnit');
 const {
   formatCodexEntryIdentity,
   resolveCodexEntryPresentation,
@@ -26,13 +26,13 @@ const {
   formatResourceFragmentSections,
   renderCodexDetailCard,
   bindCodexDetailActions
-} = require('./loreArticleUnit');
+} = require('../units/loreArticleUnit');
 const {
   updateWorkbenchShellHeader,
   renderStudioSubviewIfActive,
   renderEditEntryBtnHtml,
   bindDetailEditEntryAction
-} = require('./splitShellUnit');
+} = require('../units/splitShellUnit');
 const { renderUiIcon } = require('../../icons');
 
 const creatureResourcePublicFields = ['出现大区', '出现子区', '出现城市/区域', '出现地貌', '时令'];
@@ -722,7 +722,7 @@ function creatureResourceCreateMaterialCodexPage(ctx, renderEditBtn) {
       force: Boolean(extraOpts && extraOpts.domainChanged),
       sharedActions: true,
       closeAriaLabel: '关闭材料图鉴',
-      titleHtml: `<div class="aw-card-title">阿斯塔利亚世界 <span class="aw-note-muted">材料图鉴</span> <span class="aw-tag-pill">已收录 ${collectedCount}/${entries.length}</span></div>`,
+      titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 <span class="aw-note-muted">材料图鉴</span> <span class="aw-tag-pill">已收录 ${collectedCount}/${entries.length}</span></div>`,
       pageActionsHtml: '<button type="button" class="aw-chip" data-aw-material-reset="1">全部重置</button>',
       browseToggle: {
         pressed: Boolean(stateBag.browseAll),

@@ -12,9 +12,9 @@ const { updateWorkbenchShellHeader, renderStudioSubviewIfActive, renderEditEntry
 const {
   DEFAULT_PHENO_VOLUMES, buildView, clearPeek, ensureState, identity, article, cuePayload,
   directoryRow, gaugeHtml, poolText, regionHint
-} = require('../units/phenologyCodexAdapter');
+} = require('./phenologyCodexAdapter');
 
-function phenologyCodexHeaderMeta(UI) {
+function phenologyCodexMonitorText(UI) {
   const env = UI && UI.snapshot && UI.snapshot.environment || {};
   const safetyRaw = env.axes && env.axes.safety;
   const baselineRaw = env.ecology && env.ecology.safetyEquilibrium;
@@ -23,10 +23,14 @@ function phenologyCodexHeaderMeta(UI) {
   const gateLabels = { city: '聚落', settlement: '聚落', wilderness: '荒野', sanctuary: '结界', wild: '荒野' };
   const gateRaw = env.ecology && env.ecology.gateMode;
   const gate = gateLabels[gateRaw] || gateRaw || '—';
-  const monitorText = safetyRaw == null && baselineRaw == null
+  return safetyRaw == null && baselineRaw == null
     ? `动态安全度 ${safety}`
     : `动态安全度 ${safety} · 基线 ${baseline} · ${gate}`;
-  return `<span class="aw-tag-pill" data-aw-pheno-safety-monitor="1">${esc(monitorText)}</span>`
+}
+
+function phenologyCodexHeaderMeta(UI) {
+  const monitorText = phenologyCodexMonitorText(UI);
+  return `<span data-aw-pheno-safety-monitor="1" style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0">${esc(monitorText)}</span>`
     + (UI && UI.snapshot && UI.snapshot.timeProvisional ? '<span class="aw-tag-pill" data-aw-pheno-time-provisional="1">时间 provisional</span>' : '');
 }
 
@@ -229,7 +233,7 @@ function createPhenologyCodexPage(ctx) {
           const byToken = new Map(items.map(item => [item.id, item.entryId]));
           return { items, listClass: 'aw-phenology-list', listAttrs: 'data-aw-phenology-list="1"', listDataAttr: 'data-aw-phenology-list',
             pickAttrName: 'data-aw-phenology-pick', emptyText: '当前筛选条件下暂无现象条目。',
-            headerSlotHtml: `<div class="aw-creature-pool-summary aw-creature-pool-summary--${esc(view.UI.codexTheme || 'journal')}" data-aw-pheno-pool-summary="1" data-aw-codex-pool-summary="1">${esc(poolText(view))}</div>`,
+            headerSlotHtml: `<div class="aw-creature-pool-summary aw-creature-pool-summary--${esc(view.UI.codexTheme || 'journal')}" data-aw-pheno-pool-summary="1" data-aw-codex-pool-summary="1">${esc(poolText(view))} · ${esc(phenologyCodexMonitorText(view.UI))}</div>`,
             onSelect: token => { const id = byToken.get(token) || token; pageState.selectedId = id; view.UI.phenologySelectedId = id; clearPeek(view.UI, pageState); } };
         },
         ndimView: () => null,
@@ -305,7 +309,7 @@ function createPhenologyCodexPage(ctx) {
     const tokenMap = new Map(items.map(item => [item.id, item.entryId]));
     const articleSpec = declaration.units.article({ view: derived.view, row: selected });
     const theme = esc(UI.codexTheme || 'journal');
-    const poolBanner = `<div class="aw-creature-pool-summary aw-creature-pool-summary--${theme}" data-aw-pheno-pool-summary="1" data-aw-codex-pool-summary="1">${esc(poolText(view))}</div>`;
+    const poolBanner = `<div class="aw-creature-pool-summary aw-creature-pool-summary--${theme}" data-aw-pheno-pool-summary="1" data-aw-codex-pool-summary="1">${esc(poolText(view))} · ${esc(phenologyCodexMonitorText(UI))}</div>`;
     const readerHtml = `${gaugeHtml(derived.view, selected)}<div class="aw-note-muted" style="margin-top:8px">当前筛选条件下暂无匹配的现象词条。</div>`;
     const policySpec = selected ? declaration.units.poolPolicy(derived) : null;
     articleSpec.editBtnHtml = selected ? renderEditEntryBtnHtml(context, { domain: 'phenology', entryId: selected.id, entry: selected.entry }) : '';

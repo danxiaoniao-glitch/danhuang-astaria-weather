@@ -55,7 +55,7 @@ function weatherPreviewRenderLive(UI, f, opts, buildWeatherStudioContent) {
           return `<div class="aw-hm-row"><span class="aw-hm-reg">${esc(regName)}</span>${cols}</div>`;
         }).join('');
         hmHtml = `<div class="aw-dev-heatmap" data-aw-dev-heatmap="15x4">
-          <div class="aw-sec-label">全大陆 15 大区 × 四季出率热力矩阵</div>
+          <div class="aw-sec-label">全大陆 13 大区 × 四季出率热力矩阵</div>
           <div class="aw-hm-head"><span>大区</span><span>春</span><span>夏</span><span>秋</span><span>冬</span></div>
           <div class="aw-hm-grid">${cellsHtml}</div>
         </div>`;
