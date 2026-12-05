@@ -1,4 +1,5 @@
 const { esc } = require('../host/domUtils');
+const { buildCodexSortControlSpec, normalizeCodexSortMode } = require('./directorySortUnit');
 
 function renderSegmentedPolicyHtml(cfg) {
   const c = cfg || {};
@@ -109,7 +110,7 @@ function renderDeclarativeFiltersInner(controls, actionBucket) {
         `<option value="${esc(val)}"${String(ctrl.value) === String(val) ? ' selected' : ''}>${esc(text)}</option>`
       ).join('');
       const selectHtml = `<select class="aw-chip" ${attrName}="${esc(ctrl.key || ctrl.id || '')}" aria-label="${esc(ctrl.label || '')}">${optsHtml}</select>`;
-      return ctrl.label ? `<label>${esc(ctrl.label)} ${selectHtml}</label>` : selectHtml;
+      return ctrl.label ? `<label class="aw-filter-select-lbl">${esc(ctrl.label)} ${selectHtml}</label>` : selectHtml;
     }
     if (ctrl.type === 'drawer') {
       if (!ctrl.open) return '';
@@ -175,6 +176,16 @@ function bindDeclarativeFiltersEvents(rootEl, handlers) {
     });
   }
 
+  const sortAttr = 'data-aw-codex-sort';
+  if (typeof handlers.onSortChange === 'function') {
+    rootEl.querySelectorAll(`[${sortAttr}]`).forEach(sel => {
+      sel.onchange = ev => {
+        if (isLocked()) return;
+        handlers.onSortChange(normalizeCodexSortMode(sel.value), sel, ev);
+      };
+    });
+  }
+
   const menuAttr = handlers.menuAttr || 'data-aw-cx-menu';
   if (typeof handlers.onDrawerToggle === 'function') {
     rootEl.querySelectorAll(`[${menuAttr}]`).forEach(btn => {
@@ -204,10 +215,17 @@ function updateWorkbenchFilterBar(shell, spec) {
   if (!shell) return false;
   const s = spec || {};
   const visible = s.visible !== false;
+  const syncMobileFiltersHeight = () => {
+    const height = Number(shell.filtersDiv && shell.filtersDiv.offsetHeight);
+    if (height > 0 && typeof shell.bookSpread?.style?.setProperty === 'function') {
+      shell.bookSpread.style.setProperty('--aw-mobile-filters-h', `${Math.min(220, height)}px`);
+    }
+  };
   if (shell.filtersDiv && shell.filtersDiv.style) {
     shell.filtersDiv.style.display = visible ? 'flex' : 'none';
   }
   if (!visible) return false;
+  syncMobileFiltersHeight();
 
   const sInp = shell.searchInp || shell.searchInput;
   if (sInp) {
@@ -224,18 +242,23 @@ function updateWorkbenchFilterBar(shell, spec) {
 
   const span = shell.filterBtnsSpan;
   if (!span) return false;
-  if (s.filterKey != null && !s.force && span._awKey === s.filterKey) {
+  const sortMode = s.sort ? normalizeCodexSortMode(s.sort.value) : '';
+  const filterKey = s.filterKey != null ? `${s.filterKey}${sortMode ? `|sort:${sortMode}` : ''}` : null;
+  if (filterKey != null && !s.force && span._awKey === filterKey) {
+    syncMobileFiltersHeight();
     return false;
   }
-  if (s.filterKey != null) span._awKey = s.filterKey;
-  else span._awKey = null;
+  span._awKey = filterKey;
 
-  const controls = Array.isArray(s.controls) ? s.controls : [];
+  const controls = Array.isArray(s.controls) ? s.controls.slice() : [];
+  if (s.sort) controls.push(buildCodexSortControlSpec(Object.assign({}, s.sort, { value: sortMode })));
   const actionControls = [];
   span.innerHTML = renderDeclarativeFiltersInner(controls, actionControls);
   bindDeclarativeFiltersEvents(span, Object.assign({}, s.handlers || {}, {
-    _actionControls: actionControls
+    _actionControls: actionControls,
+    onSortChange: s.sort && typeof s.sort.onChange === 'function' ? s.sort.onChange : undefined
   }));
+  syncMobileFiltersHeight();
   return true;
 }
 

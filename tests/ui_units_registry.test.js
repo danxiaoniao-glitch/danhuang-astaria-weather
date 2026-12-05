@@ -16,8 +16,16 @@ const {
   renderSegmentedPolicyHtml,
   bindSegmentedPolicyEvents,
   renderDeclarativeFiltersHtml,
-  bindDeclarativeFiltersEvents
+  bindDeclarativeFiltersEvents,
+  updateWorkbenchFilterBar
 } = require('../src/ui/units/filterToolbarUnit');
+const {
+  CODEX_SORT_DEFAULT,
+  CODEX_SORT_OPTIONS,
+  normalizeCodexSortMode,
+  sortCodexDirectoryEntries,
+  sortCodexDirectoryGroups
+} = require('../src/ui/units/directorySortUnit');
 const {
   formatCreatureSections,
   formatLoreSections,
@@ -5284,6 +5292,7 @@ runTest('Batch E3 :: Phenology Codex Polish', 'validates canonical 3 volumes, de
   const page = createPhenologyCodexPage(ctx);
   const pageState = page.initialState();
   ctx.renderCodexModal = () => page.render(ctx, shell, pageState);
+  UI.phenologySelectedId = 'phenology:北境霜鸣';
   page.render(ctx, shell, pageState);
 
   // 1. Deprecated 3 volumes removed; new 3 volumes present
@@ -5321,9 +5330,11 @@ runTest('Batch E3 :: Phenology Codex Polish', 'validates canonical 3 volumes, de
   UI.phenologySelectedId = 'phenology:北境霜鸣';
   page.render(ctx, shell, pageState);
   const maskToggleBtn = shell.headDiv.querySelector('[data-aw-pheno-cx="toggle-mask"]');
-  assert.ok(maskToggleBtn && maskToggleBtn.textContent === '全览', 'header renders 全览 toggle button aligned with weather codex');
+  assert.ok(maskToggleBtn && maskToggleBtn.textContent === '全览', 'header renders the shared fixed 全览 toggle button');
+  assert.strictEqual(maskToggleBtn.getAttribute('aria-pressed'), 'true', 'phenology starts in browse-all mode');
   maskToggleBtn.onclick({ stopPropagation() {} });
-  assert.strictEqual(shell.headDiv.querySelector('[data-aw-pheno-cx="toggle-mask"]').textContent, '隐藏', 'toggle switches to 隐藏 (exploration mask) mode');
+  assert.strictEqual(shell.headDiv.querySelector('[data-aw-pheno-cx="toggle-mask"]').textContent, '全览', 'toggle keeps the fixed 全览 label when returning to exploration mask mode');
+  assert.strictEqual(shell.headDiv.querySelector('[data-aw-pheno-cx="toggle-mask"]').getAttribute('aria-pressed'), 'false');
 
   const maskedListHtml = shell.bodyDiv.querySelector('.aw-phenology-list').innerHTML;
   assert.ok(!maskedListHtml.includes('北境霜鸣') && maskedListHtml.includes('??? · 未知自然现象'), 'unencountered entry name is masked in directory list');
@@ -5338,6 +5349,7 @@ runTest('Batch E3 :: Phenology Codex Polish', 'validates canonical 3 volumes, de
 
   // Switch back to 全览
   shell.headDiv.querySelector('[data-aw-pheno-cx="toggle-mask"]').onclick({ stopPropagation() {} });
+  assert.strictEqual(shell.headDiv.querySelector('[data-aw-pheno-cx="toggle-mask"]').getAttribute('aria-pressed'), 'true');
   assert.ok(shell.bodyDiv.querySelector('.aw-phenology-reader').innerHTML.includes('城墙结满幽蓝冰棱'), 'switching back to 全览 reveals full lore text');
 
   // 5. 5-way filters: volume + valence + onlyHere + severity select + trend select
@@ -5688,7 +5700,7 @@ runTest('Batch E3', 'Codex Entry Mask (Peek vs Record), Silhouette Flip & Lightb
   ctrl.openCodexForTerm('霜钟夜鸣', 'phenology');
   // Turn on exploration mask (phenology defaults to unmasked for legacy compatibility, toggle mask ON)
   let pToggleMask = modal.querySelector('[data-aw-pheno-cx="toggle-mask"]');
-  if (pToggleMask && pToggleMask.textContent.includes('全览')) {
+  if (pToggleMask && pToggleMask.getAttribute('aria-pressed') === 'true') {
     pToggleMask.onclick({ stopPropagation() {} });
   }
   let pReader = modal.querySelector('.aw-phenology-reader');
@@ -5731,6 +5743,9 @@ runTest('Batch E3', 'Codex Entry Mask (Peek vs Record), Silhouette Flip & Lightb
   assert.ok(modal.querySelector('.aw-phenology-reader').innerHTML.includes('城墙冰凌共振'), 'phenology peeked before modal close');
   modal.querySelector('[data-aw-cx="close"]').onclick({ stopPropagation() {} });
   ctrl.openCodexForTerm(undefined, 'phenology');
+  const reopenedMaskedItem = Array.from(modal.querySelectorAll('[data-aw-phenology-pick]')).find(el => el.getAttribute('data-aw-phenology-pick') !== 'pheno_hearth_warm');
+  assert.ok(reopenedMaskedItem, 'masked phenology entry remains available after reopen');
+  reopenedMaskedItem.onclick({ stopPropagation() {} });
   pReader = modal.querySelector('.aw-phenology-reader');
   assert.ok(pReader.innerHTML.includes('???') && !pReader.innerHTML.includes('城墙冰凌共振'), 'closing and reopening modal resets phenology peek');
 
@@ -6961,6 +6976,261 @@ runTest('W3 R3.5 :: responsive book styling contract', 'Desktop spread, mobile d
   assert.ok(css.includes('prefers-reduced-motion: reduce') && css.includes('#__aw_codex_modal__, .aw-book-spine-line'), 'reduced-motion protection covers the book shell');
   const newShellCss = css.slice(css.indexOf('#__aw_codex_modal__[data-aw-book-theme="journal"]'), css.indexOf('.aw-codex-item {'));
   assert.ok(!newShellCss.includes('--theme-primary-bg, #8b3a2b'), 'new book shell has no dark-red primary fallback');
+});
+
+runTest('W3 R3.5 fix :: short grade labels strip parenthetical spoilers and retain fullGrade', 'Material and plant identities expose safe short labels without leaking named resources', () => {
+  const { extractShortGradeLabel, formatCodexEntryIdentity } = require('../src/ui/units/loreArticleUnit');
+  const raw = '普通至稀有（依凝聚时的能量转化规模与纯净度，从第一层级碎晶至第三层级高纯结晶不等）';
+  const entry = { name: '未知材料', domain: 'material', fields: { '品质与层级': raw } };
+  assert.strictEqual(extractShortGradeLabel(entry, 'material'), '普通至稀有（第1-3层级）');
+  const id = formatCodexEntryIdentity(entry, 'material', false);
+  assert.strictEqual(id.shortGrade, '普通至稀有（第1-3层级）');
+  assert.strictEqual(id.fullGrade, raw);
+  for (const secret of ['碎晶', '高纯结晶', '能量转化']) assert.ok(!id.shortGrade.includes(secret), `short grade leaks ${secret}`);
+  const single = formatCodexEntryIdentity({ domain: 'plant', fields: { '品质与层级': '优良（对应第二层级自然魔力凝聚物，若集齐一整瓶高纯度露蜜可达稀有级价值）' } }, 'plant', false);
+  assert.strictEqual(single.shortGrade, '优良（第2层级）');
+  assert.ok(!single.shortGrade.includes('露蜜'));
+  const noLevel = formatCodexEntryIdentity({ domain: 'material', fields: { '品质与层级': '优良（单朵完整六角霜花即为第二层级优良材料）' } }, 'material', false);
+  assert.strictEqual(noLevel.shortGrade, '优良（第2层级）');
+});
+
+runTest('W3 R3.5 fix :: filter toolbar labels and mobile filter height are measured', 'Declarative selects stay elastic and the drawer list follows the real filter height', () => {
+  const { renderDeclarativeFiltersHtml, updateWorkbenchFilterBar } = require('../src/ui/units/filterToolbarUnit');
+  const html = renderDeclarativeFiltersHtml([{ type: 'select', key: 'grade', label: '品质', options: [['all', '全部'], ['rare', '稀有']] }]);
+  assert.ok(html.includes('class="aw-filter-select-lbl"'));
+  const doc = createMockDocument();
+  const span = doc.createElement('span');
+  const filtersDiv = doc.createElement('div');
+  filtersDiv.offsetHeight = 170;
+  const bookSpread = doc.createElement('div');
+  const shell = { filtersDiv, filterBtnsSpan: span, bookSpread };
+  updateWorkbenchFilterBar(shell, { visible: true, controls: [{ type: 'select', key: 'grade', label: '品质', options: [['all', '全部']] }] });
+  assert.strictEqual(bookSpread.style.getPropertyValue('--aw-mobile-filters-h'), '170px');
+  filtersDiv.offsetHeight = 260;
+  updateWorkbenchFilterBar(shell, { visible: true, force: true, controls: [] });
+  assert.strictEqual(bookSpread.style.getPropertyValue('--aw-mobile-filters-h'), '220px');
+});
+
+runTest('W3 R3.5 fix :: book shell CSS enforces grid, weighted tabs, scrollbar isolation, and symmetric studio', 'Open-state inline flex cannot defeat the book grid and host scrollbars cannot bleed through', () => {
+  const { getAwCodexCss } = require('../src/ui/styles/codexStyles');
+  const { getAwStudioCss } = require('../src/ui/styles/studioStyles');
+  const css = getAwCodexCss();
+  assert.ok(css.includes('color-scheme: light;'));
+  assert.ok(css.includes('#__aw_codex_modal__:not([style*="none"]) { display: grid !important; }'));
+  assert.ok(css.includes('#__aw_codex_modal__ .aw-codex-domain-tabs .aw-chip {'));
+  assert.ok(css.includes('width: 36px; margin-left: -8px; padding-left: 8px;'));
+  assert.ok(css.includes('#__aw_codex_modal__ ::-webkit-scrollbar-thumb'));
+  assert.ok(css.includes('#__aw_codex_modal__ label { color: var(--aw-book-muted); margin: 0; }'));
+  assert.ok(css.includes('top: var(--aw-mobile-filters-h, 112px)'));
+  assert.ok(css.includes('[data-aw-book-view="studio"] .aw-book-spread > [data-aw-codex-body="1"] { display: flex; flex-direction: column;'));
+  const studio = getAwStudioCss();
+  assert.ok(studio.includes('grid-template-columns: minmax(0, 1fr) minmax(0, 1fr)'));
+  assert.ok(!studio.includes('grid-template-columns: minmax(0, 1.15fr)'));
+  assert.ok(studio.includes('padding: 12px 18px 16px 14px') && studio.includes('padding: 12px 14px 16px 18px'));
+});
+
+runTest('W3 R3.5 fix :: master columns, markup, inputs, and frontend API fallbacks', 'Master workbench has two independent page stacks and no dead occult/frequency controls', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const src = fs.readFileSync(path.join(__dirname, '../src/ui/pages/masterControlCodexPage.js'), 'utf8');
+  assert.ok(src.includes('<div class="aw-master-col">${modulesHtml}${advancedHtml}</div>'));
+  assert.ok(src.includes('<div class="aw-master-col">${entryHtml}${versionHtml}${feedbackHtml}${noteHtml}</div>'));
+  assert.ok(!src.includes('</summary>（随机池避让 / 演算强度 / 识别框 / 手账参数）</summary>'));
+  assert.ok(!src.includes('class="aw-codex-search"'));
+  assert.ok(src.includes('class="aw-master-input"'));
+  assert.ok(src.includes('随行图鉴典籍默认开启；其余快捷入口可按需开启，地图工具栏始终保留图鉴入口。'));
+  assert.ok(src.includes('opts.getOccultSystemEnabled') && src.includes('store.getPrefs()?.occultSystemEnabled'));
+  assert.ok(src.includes('opts.getTriggerFrequencyConfig') && src.includes("aw_freq_regulator_v1"));
+});
+
+runTest('W3 R3.5 fix :: plant season exclusion months render as readable Chinese', 'Public resource summaries format negative-month DSL without mutating the source entry', () => {
+  const { createCreatureCodexPage } = require('../src/ui/pages/creatureCodexPage');
+  const { w3ReadEntity } = require('../src/loreScanner');
+  const plant = w3ReadEntity({
+    uid: 914,
+    comment: '[DLC][植物][试点霜花]',
+    content: '植物-试点霜花:\n  植物分类: 超凡元素植物-试点霜花\n  品质与层级: 优良（对应第二层级）\n  出现大区: 诺斯加德\n  时令: -4月、-5月、-6月、-7月、-8月、-9月\n  核心定义: 试点公开摘要。'
+  });
+  const doc = createMockDocument();
+  doc.defaultView = { localStorage: { getItem: () => null, setItem: () => {} } };
+  const modal = doc.createElement('div');
+  doc.body.appendChild(modal);
+  const UI = {
+    doc, codexModal: modal, codexTheme: 'journal', plantPeekFields: new Set(), materialPeekFields: new Set(),
+    creatureCodex: { subkind: 'plant', category: 'all', level: 'all', status: 'all', rarity: 'all', search: '', selected: '', browseAll: true, radarOpen: false, chatRevision: 1, peekEntry: '', peekFields: new Set() }
+  };
+  const api = {
+    domains: { getCatalog: () => ({ all: [plant], plants: [plant] }), getEvaluatedState: () => ({ entries: [], plants: [plant], materials: [], rows: [] }) },
+    codex: { getDomainCodex: () => ({ unlocked: {}, seen: [], fragmentLights: {} }) },
+    pool: { getItemPolicy: () => ({ mode: 'normal', muted: false }) },
+    injection: { getNextTurnCues: () => [] },
+    store: { getPrefs: () => ({ pureChassis: false, occultSystemEnabled: true }) }
+  };
+  const ctx = { UI, opts: { api }, renderCodexModal: () => {} };
+  const shell = ensureWorkbenchShell(modal, ctx);
+  createCreatureCodexPage(ctx).render(ctx, shell, {}, { domainChanged: true });
+  assert.ok(shell.bodyDiv.innerHTML.includes('全年（避开 4–9 月）'));
+  assert.ok(!shell.bodyDiv.innerHTML.includes('-4月、-5月'));
+  assert.strictEqual(plant.fields['时令'], '-4月、-5月、-6月、-7月、-8月、-9月');
+});
+
+runTest('W3 R3.5 polish :: selects keep the parchment skin and master has no anchor bar', 'Desktop dropdowns retain custom arrows, hover/focus feedback, safe option colors, and max-width', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const { getAwCodexCss } = require('../src/ui/styles/codexStyles');
+  const css = getAwCodexCss();
+  const master = fs.readFileSync(path.join(__dirname, '../src/ui/pages/masterControlCodexPage.js'), 'utf8');
+  assert.ok(css.includes('#__aw_codex_modal__ select {'));
+  assert.ok(css.includes('appearance: none !important; -webkit-appearance: none !important; -moz-appearance: none !important;'));
+  assert.ok(css.includes('background-image: url("data:image/svg+xml,'));
+  assert.ok(css.includes('#__aw_codex_modal__ select:hover:not(:disabled)'));
+  assert.ok(css.includes('#__aw_codex_modal__ select:focus-visible'));
+  assert.ok(css.includes('#__aw_codex_modal__ select option'));
+  assert.ok(css.includes('max-width: min(185px, calc(100% - 34px))'));
+  assert.ok(!css.includes('.aw-master-anchors'));
+  assert.ok(!master.includes('aw-master-anchors'));
+  assert.ok(!master.includes('data-aw-master-anchor'));
+});
+
+runTest('W3 R3.5 search bar :: filters stack above a full-width final search row', 'All codex domains keep search on its own last row on desktop and mobile', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const { getAwCodexCss } = require('../src/ui/styles/codexStyles');
+  const css = getAwCodexCss();
+  const shell = fs.readFileSync(path.join(__dirname, '../src/ui/units/splitShellUnit.js'), 'utf8');
+  assert.ok(css.includes('display: flex; flex-direction: column; flex-wrap: nowrap; gap: 5px; align-items: stretch;'));
+  assert.ok(css.includes('#__aw_codex_modal__ .aw-codex-filter-btns { display: flex; flex-wrap: wrap;'));
+  assert.ok(css.includes('width: 100%; min-width: 0; max-width: 100%; flex: 0 0 auto;'));
+  assert.ok(css.includes('flex: 0 0 26px; width: 100%; min-width: 0; max-width: 100%; margin-left: 0;'));
+  assert.ok(css.includes('.aw-codex-search:focus { border-color: var(--aw-book-brass);'));
+  assert.ok(shell.includes('flex:0 0 auto;min-width:0;width:100%;align-items:center;'));
+});
+
+runTest('W3 R3.5 sort unit :: phenology defaults to probability descending', 'The phenomenon directory follows poolStats probability instead of source-book order', () => {
+  const { getEffectiveGeo } = require('../src/effectiveGeo');
+  const doc = createMockDocument();
+  const entries = [
+    { id: 'p:low', name: '低概率', volume: '自然', baseWeight: 1, active: true, body: '低概率现象。', rule: { volume: '自然', valence: 'neutral', severity: 'light', wholeRegion: true, slotGates: [] } },
+    { id: 'p:high', name: '高概率', volume: '自然', baseWeight: 9, active: true, body: '高概率现象。', rule: { volume: '自然', valence: 'neutral', severity: 'light', wholeRegion: true, slotGates: [] } },
+    { id: 'p:mid', name: '中概率', volume: '自然', baseWeight: 4, active: true, body: '中概率现象。', rule: { volume: '自然', valence: 'neutral', severity: 'light', wholeRegion: true, slotGates: [] } }
+  ];
+  const UI = {
+    doc, codexOpen: true, codexDomain: 'phenology', codexTheme: 'journal', phenologyBrowseAll: true,
+    snapshot: { location: { regionId: 'augustium', subRegionId: 'augustium_capital', sanctuary: false }, environment: { axes: { safety: 78 } } }
+  };
+  const phenologyState = { slots: {}, entries, eligible: entries, active: entries, picked: null };
+  const ctx = { UI, opts: { getPhenology: () => phenologyState, api: { environment: { getEffectiveGeo: () => getEffectiveGeo(), getCurrentSnapshot: () => UI.snapshot } } } };
+  const modal = doc.createElement('div');
+  UI.codexModal = modal;
+  const shell = ensureWorkbenchShell(modal, ctx);
+  const page = createPhenologyCodexPage(ctx);
+  const pageState = page.initialState();
+  page.render(ctx, shell, pageState);
+  const order = Array.from(shell.bodyDiv.querySelectorAll('[data-aw-phenology-pick]')).map(el => el.getAttribute('data-aw-phenology-pick'));
+  assert.deepStrictEqual(order, ['p:high', 'p:mid', 'p:low']);
+  assert.strictEqual(shell.filtersDiv.querySelector('[data-aw-codex-sort="phenology"]').value, CODEX_SORT_DEFAULT);
+});
+
+runTest('W3 R3.5 sort unit :: five domains and custom pages share the sort control', 'Sort selection is declarative, persistent, cache-aware, and leaves search on the final row', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const pageContracts = [
+    ['weatherCodexPage.js', 'weather'],
+    ['creatureCodexPage.js', 'creature'],
+    ['creatureCodexPage.js', 'material'],
+    ['phenologyCodexPage.js', 'phenology']
+  ];
+  for (const [file, domainId] of pageContracts) {
+    const source = fs.readFileSync(path.join(__dirname, '../src/ui/pages', file), 'utf8');
+    assert.ok(source.includes(`domainId: '${domainId}'`) && source.includes('sortCodexDirectoryEntries'), `${file} wires ${domainId} sorting`);
+  }
+  const doc = createMockDocument();
+  const UI = { doc, codexTheme: 'journal', codexSortByDomain: {} };
+  for (const domainId of ['weather', 'creature', 'phenology', 'material']) {
+    const modal = doc.createElement('div');
+    const shell = ensureWorkbenchShell(modal, { UI });
+    updateWorkbenchFilterBar(shell, {
+      visible: true, force: true, filterKey: `fixture:${domainId}`, controls: [],
+      sort: { domainId, value: CODEX_SORT_DEFAULT, onChange: nextMode => { UI.codexSortByDomain[domainId] = nextMode; } }
+    });
+    const select = shell.filtersDiv.querySelector(`[data-aw-codex-sort="${domainId}"]`);
+    assert.ok(select, `${domainId} mounts the shared sort select`);
+    assert.strictEqual(select.value, CODEX_SORT_DEFAULT, `${domainId} sort defaults to probability`);
+    select.value = 'name_asc';
+    select.onchange({});
+    assert.strictEqual(UI.codexSortByDomain[domainId], 'name_asc', `${domainId} sort change persists`);
+    updateWorkbenchFilterBar(shell, {
+      visible: true, force: true, filterKey: `fixture:${domainId}`, controls: [],
+      sort: { domainId, value: UI.codexSortByDomain[domainId], onChange: nextMode => { UI.codexSortByDomain[domainId] = nextMode; } }
+    });
+    assert.ok(shell.filterBtnsSpan._awKey.endsWith('|sort:name_asc'), `${domainId} filter cache key includes sort`);
+    assert.strictEqual(shell.filtersDiv.children[shell.filtersDiv.children.length - 1], shell.searchInp, `${domainId} search remains final row`);
+  }
+
+  let reg;
+  const customUi = { doc, codexOpen: true, codexDomain: 'custom_sort_fixture', codexTheme: 'journal', codexSortByDomain: {} };
+  const customCtx = {
+    UI: customUi, opts: { api: {} },
+    requestRender: () => { if (reg && customUi.codexModal?._awShell) reg.renderActivePage(customUi.codexModal._awShell); }
+  };
+  reg = createCodexPageRegistry(customCtx);
+  reg.registerPage({
+    id: 'custom_sort_fixture', label: '排序夹具',
+    units: {
+      filters: { controls: [] },
+      directory: { items: [{ id: 'b', title: 'Beta' }, { id: 'a', title: 'Alpha' }] },
+      article: () => '<div class="aw-note-muted">fixture</div>'
+    }
+  });
+  const modal = doc.createElement('div');
+  customUi.codexModal = modal;
+  const shell = ensureWorkbenchShell(modal, customCtx);
+  reg.renderActivePage(shell);
+  const customSort = shell.filtersDiv.querySelector('[data-aw-codex-sort="custom_sort_fixture"]');
+  assert.ok(customSort, 'custom_* pages receive the shared sort control automatically');
+  customSort.value = 'name_asc';
+  customSort.onchange({});
+  assert.strictEqual(customUi.codexSortByDomain.custom_sort_fixture, 'name_asc');
+  const customListHtml = shell.bodyDiv.querySelector('.aw-codex-list').innerHTML;
+  assert.ok(customListHtml.indexOf('Alpha') >= 0 && customListHtml.indexOf('Alpha') < customListHtml.indexOf('Beta'), 'custom_* directory reorders immediately after name_asc');
+});
+
+runTest('W3 R3.5 sort unit :: masked name sorting never leaks hidden titles', 'Unrevealed entries stay after revealed entries and retain catalog order in both name directions', () => {
+  const entries = [
+    { id: 'z', name: 'Zebra', revealed: false, category: '同大类' },
+    { id: 'a', name: 'Alpha', revealed: false, category: '同大类' },
+    { id: 'm', name: 'Middle', revealed: false, category: '同大类' },
+    { id: 'r', name: 'Beta', revealed: true, category: '同大类' }
+  ];
+  const extractMeta = (entry, catalogIndex) => ({
+    isRevealed: entry.revealed,
+    publicTitle: entry.revealed ? entry.name : '',
+    macroCategory: entry.category,
+    catalogIndex
+  });
+  for (const mode of ['name_asc', 'name_desc']) {
+    const sorted = sortCodexDirectoryEntries(entries, { mode, extractMeta });
+    assert.deepStrictEqual(sorted.map(entry => entry.id), ['r', 'z', 'a', 'm']);
+  }
+  assert.deepStrictEqual(entries.map(entry => entry.id), ['z', 'a', 'm', 'r'], 'sorting never mutates the source array');
+  assert.deepStrictEqual(CODEX_SORT_OPTIONS.map(([mode]) => mode), ['prob_desc', 'name_asc', 'name_desc', 'collected_first', 'source_order']);
+  assert.strictEqual(normalizeCodexSortMode('invalid'), CODEX_SORT_DEFAULT);
+});
+
+runTest('W3 R3.5 sort unit :: grouped trees preserve group shell and membership', 'Only items inside each group are sorted; group order, counts, and identities remain stable', () => {
+  const groups = [
+    { id: 'g2', label: '第二组', items: [{ id: 'b', title: 'Beta' }, { id: 'a', title: 'Alpha' }] },
+    { id: 'g1', label: '第一组', items: [{ id: 'd', title: 'Delta' }, { id: 'c', title: 'Charlie' }] }
+  ];
+  const sorted = sortCodexDirectoryGroups(groups, {
+    mode: 'name_asc',
+    extractMeta: (item, catalogIndex) => ({ isRevealed: true, publicTitle: item.title, catalogIndex })
+  });
+  assert.deepStrictEqual(sorted.map(group => group.id), ['g2', 'g1']);
+  assert.deepStrictEqual(sorted.map(group => group.items.length), [2, 2]);
+  assert.deepStrictEqual(sorted[0].items.map(item => item.id), ['a', 'b']);
+  assert.deepStrictEqual(sorted[1].items.map(item => item.id), ['c', 'd']);
+  assert.deepStrictEqual(groups[0].items.map(item => item.id), ['b', 'a']);
 });
 
 // ---------------------------------------------------------------------------

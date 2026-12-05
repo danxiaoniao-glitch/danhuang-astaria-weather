@@ -714,7 +714,7 @@ function formatLoreFragmentSections(rawContent, entryName, fallbackSummary, them
   return `<div class="aw-creature-dossier aw-codex-fragment-dossier" data-aw-creature-theme="${theme}">${sectionsHtml.join('')}</div>`;
 }
 
-function extractShortGradeLabel(entry, domainHint) {
+function extractShortGradeLabel(entry, domainHint, raw = false) {
   if (!entry || typeof entry !== 'object') return '';
   const rawGrade = String(
     entry.grade
@@ -729,13 +729,28 @@ function extractShortGradeLabel(entry, domainHint) {
     if (domainHint === 'material' || entry.domain === 'material') return '物产素材';
     return '';
   }
-  return rawGrade
-    .replace(/（对应(第[^）]+)）/g, '（$1）')
-    .replace(/\(对应(第[^)]+)\)/g, '（$1）')
-    .replace(/第([一二三四五六七八九十0-9]+)层级/g, (_, n) => {
-      const map = { 一: '1', 二: '2', 三: '3', 四: '4', 五: '5', 六: '6', 七: '7', 八: '8', 九: '9', 十: '10' };
-      return `第${map[n] || n}层级`;
-    });
+  if (raw) return rawGrade;
+  const cnNum = value => {
+    const text = String(value).replace(/[０-９]/g, ch => String(ch.charCodeAt(0) - 0xff10));
+    if (/^\d+$/.test(text)) return String(Number(text));
+    const digits = { 零: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+    if (text === '十') return '10';
+    if (text.includes('十')) {
+      const [tens, ones] = text.split('十');
+      return String((tens ? digits[tens] : 1) * 10 + (ones ? digits[ones] : 0));
+    }
+    return digits[text] != null ? String(digits[text]) : text;
+  };
+  const normalized = rawGrade.replace(/第\s*([一二三四五六七八九十两0-9０-９]+)\s*层级/g, (_, n) => `第${cnNum(n)}层级`);
+  const match = normalized.match(/^(.*?)[（(]([^）)]*)[）)]/);
+  if (!match) return normalized;
+  const prefix = match[1].trim();
+  const detail = match[2];
+  const levels = [...new Set([...detail.matchAll(/第\s*(\d+)\s*层级/g)].map(m => Number(m[1])))].sort((a, b) => a - b);
+  if (levels.length >= 2) return `${prefix}（第${levels[0]}-${levels[levels.length - 1]}层级）`;
+  if (levels.length === 1) return `${prefix}（第${levels[0]}层级）`;
+  if (normalized.length > 16) return prefix;
+  return normalized;
 }
 
 function formatCodexEntryIdentity(entry, domain, revealed = false) {
@@ -769,6 +784,7 @@ function formatCodexEntryIdentity(entry, domain, revealed = false) {
     macroCategory,
     fullClassification: rawFull,
     shortGrade,
+    fullGrade: extractShortGradeLabel(e, isPlant ? 'plant' : dom, true),
     displayTitle: isRev ? (entryName || macroCategory) : `??? · 未知${macroCategory}`,
     maskedTitle: `未知${macroCategory} · 临时偷看原图`,
     tagCategoryLabel: isRev ? rawFull : macroCategory,

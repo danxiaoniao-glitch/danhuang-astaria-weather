@@ -827,10 +827,10 @@ test('Bundle compiles cleanly and mounts onto mock data-page="map" without float
         const codexHead = codexModal.querySelector('.aw-codex-head');
         const codexBody = codexModal.querySelector('.aw-codex-body');
         const searchInpBefore = codexModal.querySelector('[data-aw-cx-search="1"]');
-        assert.ok(codexHead.innerHTML.includes('>隐藏<'), 'Codex defaults to 2-char 隐藏 exploration mode');
+        assert.ok(codexHead.innerHTML.includes('data-aw-cx="toggle-browse-all"') && codexHead.innerHTML.includes('aria-pressed="false"') && codexHead.innerHTML.includes('>全览</button>'), 'Codex defaults to the shared 全览 toggle in exploration mode');
         assert.ok(codexBody.innerHTML.includes('aw-codex-reader--journal'), 'Codex opens with 手札 journal style by default');
-        codexHead.querySelector('[data-aw-cx="toggle-all"]').onclick({ stopPropagation() {} });
-        assert.ok(codexHead.innerHTML.includes('>全览<'), 'Codex switches to 2-char 全览 mode');
+        codexHead.querySelector('[data-aw-cx="toggle-browse-all"]').onclick({ stopPropagation() {} });
+        assert.ok(codexHead.innerHTML.includes('aria-pressed="true"') && codexHead.innerHTML.includes('>全览</button>'), 'Codex keeps the fixed 全览 label and lights the shared toggle');
         // Verify clicking another entry in Map Codex preserves .aw-codex-list scrollTop without jumping back to top
         const cxListEl = codexBody.querySelector('.aw-codex-list');
         if (cxListEl) cxListEl.scrollTop = 180;
@@ -5033,9 +5033,10 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   assert.deepStrictEqual([...radarHtml.matchAll(/class="aw-radar-ax"><span>([^<]+)/g)].map(hit => hit[1]), ['环境安全', '魔力浓度', '气候烈度']);
   assert.deepStrictEqual([...radarHtml.matchAll(/class="aw-lore-chip"[^>]*>[✓✕] ([^<]*)/g)].map(hit => hit[1]), ['地貌大区', '体型空间', '时段休眠', '冷暖生境']);
   creatureShell.headDiv.querySelector('[data-aw-creature-explore]').onclick({ stopPropagation() {} });
-  assert.match(creatureShell.headDiv.innerHTML, /class="aw-chip aw-chip--on" data-aw-creature-explore="1" aria-pressed="true"[^>]*>全览<\/button>/);
-  assert.doesNotMatch(creatureShell.bodyDiv.innerHTML, /霞翼蝶|霞光迷幕/);
-  assert.match(creatureShell.bodyDiv.innerHTML, /data-aw-creature-title-mask="1"/, 'Browse-all must keep uncollected creature identity and fields masked');
+  assert.match(creatureShell.headDiv.innerHTML, /class="aw-chip aw-chip--on" data-aw-cx="toggle-browse-all" data-aw-creature-explore="1" aria-pressed="true"[^>]*>全览<\/button>/);
+  assert.match(creatureShell.bodyDiv.innerHTML, /霞翼蝶/);
+  assert.match(creatureShell.bodyDiv.innerHTML, /霞光迷幕/);
+  assert.doesNotMatch(creatureShell.bodyDiv.innerHTML, /data-aw-creature-title-mask="1"/, 'Browse-all reveals uncollected creature identity and fields without writing persistent state');
   assert.doesNotMatch(creatureShell.bodyDiv.innerHTML, /稀缺度/);
   assert.match(creatureShell.bodyDiv.innerHTML, /data-aw-creature-rarity="1">(?:常见|偶见|罕见|奇珍|传说)<\/span>/);
   const originalTheme = ctrlFresh.UI.codexTheme;
@@ -5058,7 +5059,7 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   const cxFilterBtns = cx._awShell.filterBtnsSpan;
   const cxBody = cx.querySelector('.aw-codex-body');
   assert.ok(!cxHead.innerHTML.includes('📖') && !cxHead.innerHTML.includes('🎨') && !cxHead.innerHTML.includes('✍') && cxHead.innerHTML.includes('阿斯塔利亚 · 世界 Demo') && cxHead.innerHTML.includes('天象图鉴'), 'Almanac header removes emojis');
-  assert.ok(cxHead.innerHTML.includes('样式 ▾') && !cxHead.innerHTML.includes('典雅手札') && cxHead.innerHTML.includes('>隐藏<'), 'Almanac collapses styles into 样式 ▾ and uses 2-char 隐藏 toggle');
+  assert.ok(cxHead.innerHTML.includes('样式 ▾') && !cxHead.innerHTML.includes('典雅手札') && cxHead.innerHTML.includes('>全览</button>') && cxHead.querySelector('[data-aw-cx="toggle-browse-all"]').getAttribute('aria-pressed') === 'false', 'Almanac collapses styles into 样式 ▾ and uses the shared 全览 toggle');
   assert.ok(cxBody.innerHTML.includes('顶部「告诉正文」只投递下一轮线索') && cxBody.innerHTML.includes('下方补录只改变本条目收录状态'), 'Unrevealed reader hint separates reversible story cues from manual recording');
   assert.ok(
     cxFilterBtns.innerHTML.includes('>全部<') &&

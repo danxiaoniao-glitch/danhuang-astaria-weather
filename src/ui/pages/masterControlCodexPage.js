@@ -7,6 +7,7 @@ const { createTokenStatsHelper } = require('../units/tokenStatsUnit');
 const { parseBracketPair } = require('../../loreScanner');
 const { SCRIPT_VERSION, WORLDBOOK_VERSION, evaluateUpdateState } = require('../../versioning');
 const { isMapViewportVisible } = require('../host/docBridge');
+const { resolveAstariaStorage } = require('../../storageAdapter');
 const { updateWorkbenchShellHeader, renderStudioSubviewIfActive } = require('../units/splitShellUnit');
 
 function createMasterControlCodexPage(ctx) {
@@ -30,6 +31,59 @@ function createMasterControlCodexPage(ctx) {
   function patchSharedPrefs(partial) {
     const fn = getOpts().api?.store?.patchPrefs;
     return typeof fn === 'function' ? Promise.resolve(fn(partial)) : null;
+  }
+
+  const FREQUENCY_PRESETS = Object.freeze({ restrained: 0.5, balanced: 1, rich: 1.35, dense: 1.8 });
+  const FREQUENCY_FIELDS = Object.freeze(['weatherFreqMult', 'phenologyFreqMult', 'creatureFreqMult', 'floraEchoFreqMult']);
+  function defaultFrequency(preset = 'balanced') {
+    const mult = FREQUENCY_PRESETS[preset] ?? 1;
+    return { version: 1, preset, ...Object.fromEntries(FREQUENCY_FIELDS.map(key => [key, mult])) };
+  }
+  function readOccultSystemEnabled(store, opts) {
+    if (typeof store.getOccultSystemEnabled === 'function') return store.getOccultSystemEnabled() !== false;
+    if (typeof opts.getOccultSystemEnabled === 'function') return opts.getOccultSystemEnabled() !== false;
+    if (typeof store.getPrefs === 'function') return store.getPrefs()?.occultSystemEnabled !== false;
+    return null;
+  }
+  async function writeOccultSystemEnabled(store, opts, enabled) {
+    if (typeof store.setOccultSystemEnabled === 'function') return store.setOccultSystemEnabled(enabled);
+    if (typeof opts.setOccultSystemEnabled === 'function') return opts.setOccultSystemEnabled(enabled);
+    if (typeof store.patchPrefs === 'function') return store.patchPrefs({ occultSystemEnabled: enabled });
+    throw new Error('没有可用的神秘学系统写入接口');
+  }
+  function readFrequencyConfig(store, opts) {
+    if (typeof store.getTriggerFrequencyConfig === 'function') return store.getTriggerFrequencyConfig();
+    if (typeof opts.getTriggerFrequencyConfig === 'function') return opts.getTriggerFrequencyConfig();
+    try {
+      const storage = resolveAstariaStorage(getHost());
+      const saved = JSON.parse(storage?.getItem('aw_freq_regulator_v1') || 'null');
+      if (saved?.version === 1 && FREQUENCY_FIELDS.every(key => Number.isFinite(saved[key]) && saved[key] >= 0 && saved[key] <= 2)) {
+        if (Object.hasOwn(FREQUENCY_PRESETS, saved.preset)) return defaultFrequency(saved.preset);
+        return { version: 1, preset: 'custom', ...Object.fromEntries(FREQUENCY_FIELDS.map(key => [key, saved[key]])) };
+      }
+    } catch (e) { /* use balanced defaults for damaged or unavailable storage */ }
+    return defaultFrequency('balanced');
+  }
+  async function writeFrequencyConfig(store, opts, partial) {
+    if (typeof store.setTriggerFrequencyConfig === 'function') return store.setTriggerFrequencyConfig(partial);
+    if (typeof opts.setTriggerFrequencyConfig === 'function') return opts.setTriggerFrequencyConfig(partial);
+    const current = readFrequencyConfig({}, {});
+    const preset = partial?.preset;
+    if (preset !== undefined && preset !== 'custom' && !Object.hasOwn(FREQUENCY_PRESETS, preset)) throw new RangeError('未知触发频率档位');
+    const next = preset && preset !== 'custom' ? defaultFrequency(preset) : { ...current };
+    for (const key of FREQUENCY_FIELDS) {
+      if (!Object.hasOwn(partial || {}, key)) continue;
+      const value = Number(partial[key]);
+      if (!Number.isFinite(value) || value < 0 || value > 2) throw new RangeError('触发频率超出有效范围');
+      next[key] = Math.round(value * 10) / 10;
+      next.preset = 'custom';
+    }
+    if (preset === 'custom') next.preset = 'custom';
+    const storage = resolveAstariaStorage(getHost());
+    if (typeof storage?.setItem !== 'function') throw new Error('无法持久化触发频率');
+    storage.setItem('aw_freq_regulator_v1', JSON.stringify(next));
+    await patchSharedPrefs({});
+    return next;
   }
 
   function readEternalOverride() {
@@ -139,8 +193,8 @@ function createMasterControlCodexPage(ctx) {
     const { tStats, rMode, pureChassis, bPair, cBrief, srBrief, hasCreature, creatureEnabled } = tokenInfo;
     const poolPolicy = readUiPoolPolicy();
     const store = opts.api?.store || {};
-    const occultEnabled = typeof store.getOccultSystemEnabled === 'function' ? store.getOccultSystemEnabled() !== false : null;
-    const frequency = typeof store.getTriggerFrequencyConfig === 'function' ? store.getTriggerFrequencyConfig() : null;
+    const occultEnabled = readOccultSystemEnabled(store, opts) ?? true;
+    const frequency = readFrequencyConfig(store, opts);
     const domainEnabled = id => typeof opts.api?.pool?.isDomainEnabled === 'function' ? opts.api.pool.isDomainEnabled(id) : null;
     const moduleState = { material: domainEnabled('material') };
     const shortcutState = {
@@ -177,14 +231,6 @@ function createMasterControlCodexPage(ctx) {
         savePrefs(); renderMaster(true);
       };
     });
-    mp.querySelectorAll('[data-aw-master-anchor]').forEach(btn => {
-      btn.onclick = ev => {
-        ev.stopPropagation();
-        const card = mp.querySelector(`[data-aw-master-card="${btn.getAttribute('data-aw-master-anchor')}"]`);
-        card?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
-      };
-    });
-
     tokenStatsHelper.bindTokenStatsToggle(mp, open => {
             UI.tokenStatsOpen = open;
             UI.modTokenDetailsOpen = open;
@@ -209,7 +255,7 @@ function createMasterControlCodexPage(ctx) {
       rows.push(['material', '植物与材料', '控制植物材料随机池与世界材料叙事', moduleState.material]);
     }
 
-    let html = '<div class="aw-master-grid"><section class="aw-master-card" data-aw-master-card="modules"><h3>模块与推演</h3>';
+    let modulesHtml = '<section class="aw-master-card" data-aw-master-card="modules"><h3>模块与推演</h3>';
     rows.forEach(([id, title, desc, on]) => {
       const fsCtrlHtml = id === 'text'
         ? `<div style="display:flex;align-items:center;gap:5px;margin-top:4px;font-size:10px;color:var(--theme-text-secondary,#5c4935)">
@@ -219,16 +265,16 @@ function createMasterControlCodexPage(ctx) {
             <button type="button" class="aw-mini-step" data-aw-float-fs="+1" title="增大浮窗字号">+</button>
           </div>`
         : '';
-      html += `<div class="aw-mod-row">
+      modulesHtml += `<div class="aw-mod-row">
         <div class="aw-mod-info"><span class="aw-mod-name">${esc(title)}</span><span class="aw-mod-desc">${esc(desc)}</span>${fsCtrlHtml}</div>
         <button type="button" class="aw-mod-toggle ${on ? 'aw-mod-toggle--on' : ''}" data-aw-mod="${id}" ${on == null ? 'disabled title="当前后端接口不可用"' : ''}>${on == null ? '不可关闭' : (on ? '已开启' : '已关闭')}</button>
       </div>`;
     });
 
-    html += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:5px">
+    modulesHtml += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:5px">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
         <span class="aw-mod-info"><span class="aw-mod-name">神秘学系统</span><span class="aw-mod-desc">控制神秘学专属条目与相关叙事；宿主世界书同步结果以实际方法回传为准。</span></span>
-        ${occultEnabled == null ? '<span class="aw-chip">接口不可用</span>' : `<button type="button" class="aw-mod-toggle ${occultEnabled ? 'aw-mod-toggle--on' : ''}" data-aw-occult="1">${occultEnabled ? '已开启' : '已关闭'}</button>`}
+        <button type="button" class="aw-mod-toggle ${occultEnabled ? 'aw-mod-toggle--on' : ''}" data-aw-occult="1">${occultEnabled ? '已开启' : '已关闭'}</button>
       </div>
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
         <span class="aw-mod-name">触发频率</span>
@@ -238,12 +284,12 @@ function createMasterControlCodexPage(ctx) {
         </span><span class="aw-mod-desc">当前：${esc(frequency.preset || 'custom')}</span>` : '<span class="aw-chip">接口不可用</span>'}
       </div>
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-        <span class="aw-mod-info"><span class="aw-mod-name">可选图鉴快捷入口</span><span class="aw-mod-desc">默认全部关闭，保留工具栏原有图鉴入口。</span></span>
+        <span class="aw-mod-info"><span class="aw-mod-name">可选图鉴快捷入口</span><span class="aw-mod-desc">随行图鉴典籍默认开启；其余快捷入口可按需开启，地图工具栏始终保留图鉴入口。</span></span>
       </div>
-      ${[['floating', '随行图鉴典籍（全局悬浮）'], ['tavern', '酒馆魔棒图鉴项'], ['input', '输入框上方图鉴按钮']].map(([id, label]) => `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><span class="aw-mod-name">${label}</span><span class="aw-chip-row">${id === 'floating' ? '<button type="button" class="aw-chip" data-aw-fbook-reset="1">复位典籍位置</button>' : ''}<button type="button" class="aw-mod-toggle ${shortcutState[id] ? 'aw-mod-toggle--on' : ''}" data-aw-codex-shortcut="${id}">${shortcutState[id] ? '已开启' : '已关闭'}</button></span></div>`).join('')}
+      ${[['floating', '随行图鉴典籍（全局悬浮）'], ['tavern', '酒馆魔棒图鉴项'], ['input', '输入框上方图鉴按钮']].map(([id, label]) => `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><span class="aw-mod-name">${label}</span><span class="aw-chip-row" style="flex-shrink:0;white-space:nowrap">${id === 'floating' ? '<button type="button" class="aw-chip" data-aw-fbook-reset="1">复位典籍位置</button>' : ''}<button type="button" class="aw-mod-toggle ${shortcutState[id] ? 'aw-mod-toggle--on' : ''}" data-aw-codex-shortcut="${id}">${shortcutState[id] ? '已开启' : '已关闭'}</button></span></div>`).join('')}
     </div>`;
 
-    html += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:4px">
+    modulesHtml += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:4px">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
         <span class="aw-mod-name">附带本大区子区实况</span>
         <button type="button" class="aw-mod-toggle ${srBrief ? 'aw-mod-toggle--on' : ''}" data-aw-srbrief="1">${srBrief ? '已开启' : '已关闭'}</button>
@@ -254,7 +300,8 @@ function createMasterControlCodexPage(ctx) {
       </div>
     </div>`;
 
-    html += `</section><section class="aw-master-card" data-aw-master-card="entry"><h3>入口与界面</h3><div class="aw-chip-row" style="margin-bottom:6px"><span class="aw-mod-name">图鉴主题</span>${[['journal','手札'],['parchment','羊皮卷'],['archive','档案馆'],['minimal','极简']].map(([id,label]) => `<button type="button" class="aw-chip ${UI.codexTheme === id ? 'aw-chip--on' : ''}" data-aw-master-theme="${id}">${label}</button>`).join('')}</div><div class="aw-mod-row">
+    modulesHtml += '</section>';
+    let entryHtml = `<section class="aw-master-card" data-aw-master-card="entry"><h3>入口与界面</h3><div class="aw-chip-row" style="margin-bottom:6px"><span class="aw-mod-name">图鉴主题</span>${[['journal','手札'],['parchment','羊皮卷'],['archive','档案馆'],['minimal','极简']].map(([id,label]) => `<button type="button" class="aw-chip ${UI.codexTheme === id ? 'aw-chip--on' : ''}" data-aw-master-theme="${id}">${label}</button>`).join('')}</div><div class="aw-mod-row">
       <span class="aw-mod-name">界面布局编辑</span>
       <span class="aw-chip-row">
         <button type="button" class="aw-chip" data-aw-tb-orient="1" title="切换工具栏展开方向：横排 / 竖排">${UI.toolbarOrientation === 'col' ? '工具栏:竖排' : '工具栏:横排'}</button>
@@ -272,16 +319,17 @@ function createMasterControlCodexPage(ctx) {
     ];
     const wDisp = UI.memoWidthPct > 0 ? `${UI.memoWidthPct}%` : '默认';
     const hDisp = UI.memoHeightPct > 0 ? `${UI.memoHeightPct}%` : '默认';
-    html += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:4px">
+    entryHtml += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:4px">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
         <span class="aw-mod-info"><span class="aw-mod-name">纯底盘推演（自由留白）</span><span class="aw-mod-desc">开启后停用预设图鉴抽卡，只给 AI 基本天色、气候和环境感受，剧情怎么演由你决定。</span></span>
         <button type="button" class="aw-mod-toggle ${pureChassis ? 'aw-mod-toggle--on' : ''}" data-aw-pure-chassis="1">${pureChassis ? '已开启' : '已关闭'}</button>
       </div>
     </div>`;
 
-    html += `</section><section class="aw-master-card" data-aw-master-card="advanced"><h3>高级偏好</h3><div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:4px">
+    entryHtml += '</section>';
+    let advancedHtml = `<section class="aw-master-card" data-aw-master-card="advanced"><h3>高级偏好</h3><div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:4px">
       <details class="aw-mod-details">
-        <summary>随机池避让 / 演算强度 / 识别框 / 手账参数</summary>（随机池避让 / 演算强度 / 识别框 / 手账参数）</summary>
+        <summary>随机池避让 / 演算强度 / 识别框 / 手账参数</summary>
         <div style="display:flex;flex-direction:column;gap:7px">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
             <span class="aw-mod-name">防看腻：预报隐藏已收录天象</span>
@@ -311,7 +359,7 @@ function createMasterControlCodexPage(ctx) {
               ${bracketPresets.map(([val, lbl]) => `<button type="button" class="aw-chip ${bPair.raw === val ? 'aw-chip--on' : ''}" data-aw-bracket="${esc(val)}">${esc(lbl)}</button>`).join('')}
             </div>
             <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap">
-              <input type="text" class="aw-codex-search" style="flex:1;min-width:92px;padding:2px 6px;font-size:10.5px" data-aw-bracket-input="1" value="${esc(UI.bracketDraft || bPair.raw)}" placeholder="自定义成对框如 〔〕">
+              <input type="text" class="aw-master-input" style="flex:1;min-width:92px" data-aw-bracket-input="1" value="${esc(UI.bracketDraft || bPair.raw)}" placeholder="自定义成对框如 〔〕">
               <button type="button" class="aw-chip" data-aw-bracket-apply="1">应用自定义</button>
             </div>
           </div>
@@ -357,7 +405,8 @@ function createMasterControlCodexPage(ctx) {
       ? (verState.remoteSource === 'jsdelivr' ? 'jsDelivr' : 'GitHub') + (verState.fromCache ? '·缓存' : '')
       : (verState.remoteError ? '离线/本地' : '未检查');
 
-    html += `</section><section class="aw-master-card" data-aw-master-card="version"><h3>版本与热更</h3><div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:5px;margin-top:2px">
+    advancedHtml += '</section>';
+    let versionHtml = `<section class="aw-master-card" data-aw-master-card="version"><h3>版本与热更</h3><div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:5px;margin-top:2px">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
         <span class="aw-mod-name">版本匹配与更新${verState.showRedDot ? ' · <span style="color:#e11d48;font-weight:700">待处理</span>' : ''}</span>
         <span style="display:inline-flex;gap:4px;flex-wrap:wrap">
@@ -382,14 +431,14 @@ function createMasterControlCodexPage(ctx) {
       </div>
       <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
         <label style="font-size:10px;opacity:0.8">目标版本</label>
-        <input type="text" class="aw-codex-search" style="width:76px;flex:0 0 auto;padding:2px 6px;font-size:10.5px" data-aw-cdn-ver="1" value="${esc(cdnCfg.targetVersion || curVer)}" placeholder="${esc(curVer)}">
+        <input type="text" class="aw-master-input" style="width:76px;flex:0 0 auto" data-aw-cdn-ver="1" value="${esc(cdnCfg.targetVersion || curVer)}" placeholder="${esc(curVer)}">
         <button type="button" class="aw-mod-toggle aw-mod-toggle--on" data-aw-cdn-apply="1">拉取更新</button>
         <button type="button" class="aw-mod-toggle" data-aw-cdn-local="1">${cdnCfg.enabled ? '切回本地' : '当前:内置'}</button>
       </div>
       <details style="font-size:10px;opacity:0.78">
         <summary style="cursor:pointer;user-select:none">官方源：${esc(cdnCfg.repo || defaultRepo)}（展开可改） · 当前内核 v${esc(curVer)}</summary>
         <div style="display:flex;gap:4px;margin-top:4px">
-          <input type="text" class="aw-codex-search" style="flex:1;min-width:0;padding:2px 6px;font-size:10px" data-aw-cdn-repo="1" value="${esc(cdnCfg.repo || defaultRepo)}" placeholder="用户名/仓库名">
+          <input type="text" class="aw-master-input" style="flex:1;min-width:0" data-aw-cdn-repo="1" value="${esc(cdnCfg.repo || defaultRepo)}" placeholder="用户名/仓库名">
           <button type="button" class="aw-chip" data-aw-cdn-resetrepo="1">恢复官方源</button>
         </div>
       </details>
@@ -404,7 +453,8 @@ function createMasterControlCodexPage(ctx) {
       ['other', '其他反馈']
     ].map(([id, lbl]) => `<button type="button" class="aw-chip ${UI.feedbackCategory === id ? 'aw-chip--on' : ''}" data-aw-fb-cat="${id}">${lbl}</button>`).join('');
 
-    html += `</section><section class="aw-master-card" data-aw-master-card="feedback"><h3>问题反馈</h3><div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:5px">
+    versionHtml += '</section>';
+    let feedbackHtml = `<section class="aw-master-card" data-aw-master-card="feedback"><h3>问题反馈</h3><div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:5px">
       <button type="button" class="aw-cands-toggle" data-aw-fb-toggle="1">
         <span class="aw-mod-name">问题反馈与交流窗口</span>
         <span style="font-size:10px;opacity:0.75">${UI.feedbackOpen ? '收起 ▾' : '展开 ▸'}</span>
@@ -412,8 +462,8 @@ function createMasterControlCodexPage(ctx) {
       ${UI.feedbackOpen ? `<div class="aw-fb-box" data-aw-fb-panel="1">
         <div style="display:flex;gap:4px;flex-wrap:wrap">${fbCats}</div>
         <textarea class="aw-fb-ta" data-aw-fb-body="1" placeholder="【必填】描述遇到的问题、优化建议、天象灵感投稿或授权联系说明…">${esc(UI.feedbackBody)}</textarea>
-        <input type="text" class="aw-codex-search" style="width:100%;box-sizing:border-box;padding:3px 6px;font-size:10px" data-aw-fb-expect="1" value="${esc(UI.feedbackExpect)}" placeholder="期待修复后效果 / 灵感补充设定（选填）">
-        <input type="text" class="aw-codex-search" style="width:100%;box-sizing:border-box;padding:3px 6px;font-size:10px" data-aw-fb-contact="1" value="${esc(UI.feedbackContact)}" placeholder="你的称呼 / Discord 或 QQ 备注（选填）">
+        <input type="text" class="aw-master-input" style="width:100%;box-sizing:border-box" data-aw-fb-expect="1" value="${esc(UI.feedbackExpect)}" placeholder="期待修复后效果 / 灵感补充设定（选填）">
+        <input type="text" class="aw-master-input" style="width:100%;box-sizing:border-box" data-aw-fb-contact="1" value="${esc(UI.feedbackContact)}" placeholder="你的称呼 / Discord 或 QQ 备注（选填）">
         <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
           <button type="button" class="aw-mod-toggle aw-mod-toggle--on" data-aw-fb-dc="1">前往作者 Discord</button>
           ${FEEDBACK_ENDPOINT ? '<button type="button" class="aw-mod-toggle aw-mod-toggle--on" data-aw-fb-send="1">直达投递</button>' : ''}
@@ -425,9 +475,10 @@ function createMasterControlCodexPage(ctx) {
       </div>` : ''}
     </div>`;
 
-    html += '<div class="aw-note-muted" style="margin-top:6px;padding-top:5px;border-top:1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent);font-size:10px">✦ 底层天气演算、&lt;weather_current&gt; 注入与 &lt;tp&gt; 同步永久静默运行，不受界面开关影响。</div>';
-    html += '</section></div>';
-    mp.innerHTML = `<div class="aw-master-workbench"><nav class="aw-master-anchors">${[['modules','模块与推演'],['entry','入口与界面'],['advanced','高级偏好'],['version','版本与热更'],['feedback','问题反馈']].map(([id,label]) => `<button type="button" class="aw-chip" data-aw-master-anchor="${id}">${label}</button>`).join('')}</nav>${html}</div>`;
+    feedbackHtml += '</section>';
+    const noteHtml = '<div class="aw-note-muted" style="margin-top:6px;padding-top:5px;border-top:1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent);font-size:10px">✦ 底层天气演算、&lt;weather_current&gt; 注入与 &lt;tp&gt; 同步永久静默运行，不受界面开关影响。</div>';
+    const html = `<div class="aw-master-grid"><div class="aw-master-col">${modulesHtml}${advancedHtml}</div><div class="aw-master-col">${entryHtml}${versionHtml}${feedbackHtml}${noteHtml}</div></div>`;
+    mp.innerHTML = `<div class="aw-master-workbench">${html}</div>`;
 
     tokenStatsHelper.bindTokenStatsToggle(mp, open => {
       UI.tokenStatsOpen = open;
@@ -866,7 +917,7 @@ function createMasterControlCodexPage(ctx) {
     if (occultBtn) occultBtn.onclick = async ev => {
       ev.stopPropagation();
       occultBtn.disabled = true;
-      try { await store.setOccultSystemEnabled(!occultEnabled); renderAll(true); }
+      try { await writeOccultSystemEnabled(store, opts, !occultEnabled); renderAll(true); }
       catch (e) { UI.cdnStatusMsg = '神秘学开关更新失败：' + (e && e.message ? e.message : String(e)); renderMaster(true); }
       finally { occultBtn.disabled = false; }
     };
@@ -874,7 +925,7 @@ function createMasterControlCodexPage(ctx) {
       btn.onclick = async ev => {
         ev.stopPropagation();
         btn.disabled = true;
-        try { await store.setTriggerFrequencyConfig({ preset: btn.getAttribute('data-aw-frequency') }); renderMaster(true); }
+        try { await writeFrequencyConfig(store, opts, { preset: btn.getAttribute('data-aw-frequency') }); renderMaster(true); }
         catch (e) { UI.cdnStatusMsg = '频率更新失败：' + (e && e.message ? e.message : String(e)); renderMaster(true); }
         finally { btn.disabled = false; }
       };
@@ -882,7 +933,7 @@ function createMasterControlCodexPage(ctx) {
     const frequencyReset = mp.querySelector('[data-aw-frequency-reset]');
     if (frequencyReset) frequencyReset.onclick = async ev => {
       ev.stopPropagation(); frequencyReset.disabled = true;
-      try { await store.resetTriggerFrequencyConfig(); renderMaster(true); }
+      try { await writeFrequencyConfig(store, opts, { preset: 'balanced' }); renderMaster(true); }
       catch (e) { UI.cdnStatusMsg = '频率重置失败：' + (e && e.message ? e.message : String(e)); renderMaster(true); }
       finally { frequencyReset.disabled = false; }
     };

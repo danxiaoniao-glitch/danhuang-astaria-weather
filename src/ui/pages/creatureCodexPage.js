@@ -18,6 +18,7 @@ const {
   bindScopedConfirmEvents
 } = require('../host/overlayManager');
 const { mountWorkbenchSplitPanes } = require('../units/directoryTreeUnit');
+const { sortCodexDirectoryEntries, resolveCodexDomainSortMode, setCodexDomainSortMode } = require('../units/directorySortUnit');
 const { renderNDimViewHtml } = require('../units/ndimViewUnit');
 const {
   renderSegmentedPolicyHtml,
@@ -41,6 +42,50 @@ const { CREATURE_RARITIES, normalizeCreatureRarity } = require('../../creatures'
 const { renderUiIcon } = require('../../icons');
 
 const PUBLIC_RESOURCE_FIELDS = ['出现大区', '出现子区', '出现城市/区域', '出现地貌', '时令'];
+
+function formatResourcePublicSeason(raw) {
+  const text = String(raw || '').trim();
+  if (!text) return '';
+  const tokens = text.split(/[、,，;；\s]+/).filter(Boolean);
+  if (!tokens.length) return text;
+  const nums = [];
+  for (const token of tokens) {
+    const range = token.match(/^[-−](\d+)\s*(?:\.\.|~|～|–|—)\s*[-−]?(\d+)\s*月?$/);
+    const single = token.match(/^[-−](\d+)\s*月?$/);
+    if (range) {
+      const a = Number(range[1]);
+      const b = Number(range[2]);
+      for (let m = Math.min(a, b); m <= Math.max(a, b); m++) nums.push(m);
+    } else if (single) {
+      nums.push(Number(single[1]));
+    } else {
+      return text;
+    }
+  }
+  const months = [...new Set(nums)].sort((a, b) => a - b);
+  if (!months.length) return text;
+  const ranges = [];
+  let start = months[0];
+  let prev = months[0];
+  for (let i = 1; i <= months.length; i++) {
+    const cur = months[i];
+    if (cur === prev + 1) { prev = cur; continue; }
+    ranges.push(start === prev ? `${start}` : `${start}–${prev}`);
+    start = prev = cur;
+  }
+  return `全年（避开 ${ranges.join('、')} 月）`;
+}
+
+function renderResourceGradePill(idInfo, revealed) {
+  const full = String(idInfo?.fullGrade || '');
+  const short = String(idInfo?.shortGrade || '');
+  const useFull = Boolean(revealed && full && full.length <= 18);
+  const label = useFull ? full : short;
+  if (!label) return '';
+  const title = revealed && full.length > 18 ? ` title="${esc(full)}"` : '';
+  return `<span class="aw-tag-pill"${title}>${esc(label)}</span>`;
+}
+
 const RESOURCE_ALL_FRAGMENT_KEYS = ['story', 'definition', 'appearance', 'occult', 'harvest', 'links', 'use_0', 'use_1', 'use_2', 'use_3', 'use_4', 'use_5', 'use_6', 'use_7'];
 
 function findMaterial(api, name) {
@@ -66,7 +111,8 @@ function buildResourcePublicSummaryHtml(entry, resourceRow, isPlant, revealed = 
     if (key === '时令' && !isPlant && !fields[key]) continue;
     const val = String(fields[key] || '').trim();
     if (!val || val === '无') continue;
-    metaRows.push(`<div><span class="aw-lore-chip">${esc(key)}</span><span>${esc(val)}</span></div>`);
+    const displayVal = key === '时令' ? formatResourcePublicSeason(val) : val;
+    metaRows.push(`<div><span class="aw-lore-chip">${esc(key)}</span><span>${esc(displayVal)}</span></div>`);
   }
   const displayTarget = revealed
     ? (resourceRow?.displayName || resourceRow?.name || entry?.name || info.displayTitle)
@@ -148,6 +194,7 @@ function createMaterialCodexPage(ctx) {
     const opts = c.opts || {};
     const api = opts.api;
     const stateBag = pageState || { search: '', selectedId: '', filterValues: { status: 'all', category: 'all', grade: 'all' } };
+    const sortMode = resolveCodexDomainSortMode(UI, 'material', stateBag);
     if (!stateBag.filterValues) stateBag.filterValues = { status: 'all', category: 'all', grade: 'all' };
     ensureMaterialUiBags(UI, stateBag);
 
@@ -184,7 +231,7 @@ function createMaterialCodexPage(ctx) {
     const grades = [...new Set(entries.map(entry => formatCodexEntryIdentity(entry, 'material', false).shortGrade || entry.grade || entry.fields?.['品质与层级']).filter(Boolean))];
     const terms = q.split(/\s+/).filter(Boolean);
 
-    const list = entries.filter(entry => {
+    const listSource = entries.filter(entry => {
       const unlocked = isMaterialKnown(entry);
       const idInfo = formatCodexEntryIdentity(entry, 'material', unlocked || Boolean(stateBag.browseAll));
       if (status === 'seen' && !unlocked) return false;
@@ -199,7 +246,33 @@ function createMaterialCodexPage(ctx) {
         : `${resourcePublicSearchText(entry, 'material')} ${entry.id || ''}`;
       return terms.every(term => hay.toLowerCase().includes(term));
     });
-    list.sort((a, b) => Number(resourceMap.has(b.name)) - Number(resourceMap.has(a.name)) || a.name.localeCompare(b.name, 'zh'));
+    const list = sortCodexDirectoryEntries(listSource, {
+      mode: sortMode,
+      extractMeta: (entry, catalogIndex) => {
+        const eid = entry.id || entry.name;
+        const known = isMaterialKnown(entry);
+        const resource = resourceMap.get(entry.name);
+        const peekFields = UI.materialPeekFields instanceof Set ? UI.materialPeekFields : stateBag.peekFields;
+        const peeked = !known && (stateBag.peekEntryId === eid || UI.materialPeekEntryId === eid) && (peekFields?.has?.('__all__') || peekFields?.has?.('__title__'));
+        const revealed = Boolean(known || stateBag.browseAll || peeked);
+        const weight = Number(resource?.weight);
+        const totalWeight = Number(resource?.totalWeight);
+        const probability = Number(resource?.probability);
+        const probFrac = Number.isFinite(weight) && weight > 0
+          ? weight / Math.max(weight, Number.isFinite(totalWeight) && totalWeight > 0 ? totalWeight : 1)
+          : (Number.isFinite(probability) ? probability : 0);
+        return {
+          pinTop: Boolean(resource?.guaranteedEffective),
+          inHerePool: Boolean(resource && (probFrac > 0 || resource.guaranteedEffective)),
+          probFrac,
+          isRevealed: revealed,
+          isCollected: known,
+          publicTitle: revealed ? String(entry.name || entry.id || '') : '',
+          macroCategory: formatCodexEntryIdentity(entry, 'material', false).macroCategory,
+          catalogIndex
+        };
+      }
+    });
 
     const selected = list.find(entry => entry.id === stateBag.selectedId || entry.name === stateBag.selectedId) || list[0] || null;
     const selectedId = selected ? (selected.id || selected.name) : '';
@@ -241,7 +314,16 @@ function createMaterialCodexPage(ctx) {
       sharedActions: true,
       closeAriaLabel: '关闭材料图鉴',
       titleHtml: `<div class="aw-card-title">阿斯塔利亚世界 <span class="aw-note-muted">材料图鉴</span> <span class="aw-tag-pill">已收录 ${collectedCount}/${entries.length}</span></div>`,
-      pageActionsHtml: `<button type="button" class="aw-chip" data-aw-material-reset="1">全部重置</button><button type="button" class="aw-chip ${stateBag.browseAll ? 'aw-chip--on' : ''}" data-aw-material-browse="1">全览</button>`,
+      pageActionsHtml: `<button type="button" class="aw-chip" data-aw-material-reset="1">全部重置</button>`,
+      browseToggle: {
+        pressed: Boolean(stateBag.browseAll),
+        dataAttribute: 'data-aw-material-browse="1"',
+        onToggle: () => {
+          stateBag.browseAll = !stateBag.browseAll;
+          clearMaterialPeekState(UI, stateBag);
+          rerender();
+        }
+      },
       onRender: rerender
     });
     if (header && shell.headDiv) {
@@ -253,31 +335,31 @@ function createMaterialCodexPage(ctx) {
           revokeCodexManualEntries(UI, opts, 'material');
           clearMaterialPeekState(UI, stateBag);
           stateBag.browseAll = false;
+          setCodexDomainSortMode(UI, 'material', 'prob_desc', stateBag);
           for (const cue of api?.injection?.getNextTurnCues?.() || []) {
             if (cue && cue.domain === 'material') toggleCodexCue(UI, opts, 'material', cue.entryId);
           }
           rerender();
         };
       }
-      const browseBtn = shell.headDiv.querySelector('[data-aw-material-browse]');
-      if (browseBtn) {
-        browseBtn.onclick = ev => {
-          ev?.stopPropagation?.();
-          stateBag.browseAll = !stateBag.browseAll;
-          clearMaterialPeekState(UI, stateBag);
-          rerender();
-        };
-      }
     }
     if (renderStudioSubviewIfActive(shell, c, extraOpts)) return;
 
-    const filterKey = `material|${status}|${categoryFilter}|${gradeFilter}|${q}|${categories.join(',')}|${grades.join(',')}`;
+    const filterKey = `material|${status}|${categoryFilter}|${gradeFilter}|${q}|${categories.join(',')}|${grades.join(',')}|sort:${sortMode}`;
     updateWorkbenchFilterBar(shell, {
       visible: true,
       filterKey,
       force: Boolean(extraOpts?.domainChanged),
       searchPlaceholder: '搜材料、大区、子区或城名…',
       searchValue: stateBag.search || '',
+      sort: {
+        domainId: 'material',
+        value: sortMode,
+        onChange: nextMode => {
+          setCodexDomainSortMode(UI, 'material', nextMode, stateBag);
+          rerender();
+        }
+      },
       controls: [
         ...[['all', '全部'], ['seen', '已收录'], ['locked', '未收录'], ['here', '本区可遇']].map(([id, label]) => ({
           id,
@@ -361,7 +443,7 @@ function createMaterialCodexPage(ctx) {
 
       const editBtnHtml = renderEditEntryBtnHtml(c, { domain: 'material', entryId: selectedId });
       const tagPillsHtml = `<span class="aw-tag-pill">${esc(revealAll ? idInfo.fullClassification : idInfo.macroCategory)}</span>`
-        + (idInfo.shortGrade ? `<span class="aw-tag-pill">${esc(idInfo.shortGrade)}</span>` : '')
+        + renderResourceGradePill(idInfo, revealAll)
         + `<span class="aw-tag-pill">${unlocked ? '已收录' : '未收录'}</span>`;
       const maskActionsHtml = (!unlocked && !stateBag.browseAll)
         ? renderEntryMaskDualActionsHtml({
@@ -925,6 +1007,7 @@ function createCreatureCodexPage(ctx) {
 
     const { headDiv, filterBtnsSpan, bodyDiv } = shell;
     const view = UI.creatureCodex;
+    const sortMode = resolveCodexDomainSortMode(UI, 'creature', pageState);
     const activeSubkind = (view.subkind === 'monster' || view.subkind === 'plant') ? view.subkind : 'all';
     view.subkind = activeSubkind;
 
@@ -998,7 +1081,7 @@ function createCreatureCodexPage(ctx) {
     }
 
     const badge = entry => ({ 传说级: '传说', 事件总纲: '总纲' })[entry.category] || entry.category;
-    const hiddenMonster = entry => !unlocked[entry.codexId];
+    const hiddenMonster = entry => !unlocked[entry.codexId] && !view.browseAll;
     const monsterPickKeys = new Map(monsters.map((entry, index) => [entry, unlocked[entry.codexId] ? entry.codexId : `unknown-${index}`]));
 
     const collectedMonsters = monsters.filter(entry => Boolean(unlocked[entry.codexId])).length;
@@ -1014,7 +1097,7 @@ function createCreatureCodexPage(ctx) {
     const needle = String(view.search || '').trim().toLowerCase();
     const terms = needle.split(/\s+/).filter(Boolean);
 
-    const unifiedCandidates = [];
+    let unifiedCandidates = [];
     if (activeSubkind === 'all' || activeSubkind === 'monster') {
       for (const entry of monsters) {
         const idInfo = formatCodexEntryIdentity(entry, 'creature', !hiddenMonster(entry) || view.browseAll);
@@ -1046,8 +1129,7 @@ function createCreatureCodexPage(ctx) {
           entry,
           itemId: entry.codexId,
           pickKey: monsterPickKeys.get(entry),
-          known: Boolean(unlocked[entry.codexId]),
-          probScore: row?.probability || 0
+          known: Boolean(unlocked[entry.codexId])
         });
       }
     }
@@ -1080,19 +1162,54 @@ function createCreatureCodexPage(ctx) {
           entry,
           itemId: pid,
           pickKey: pid,
-          known,
-          probScore: resRow ? (Number(resRow.probability ?? resRow.weight ?? 0.1) || 0.1) : 0
+          known
         });
       }
     }
 
-    unifiedCandidates.sort((a, b) => {
-      if (b.probScore !== a.probScore) return b.probScore - a.probScore;
-      if (a.kind === 'monster' && b.kind === 'monster') {
-        return (!a.known || !b.known) ? 0 : String(a.entry.name || '').localeCompare(String(b.entry.name || ''), 'zh');
+    unifiedCandidates = sortCodexDirectoryEntries(unifiedCandidates, {
+      mode: sortMode,
+      extractMeta: (candidate, catalogIndex) => {
+        const entry = candidate.entry;
+        if (candidate.kind === 'monster') {
+          const row = rows.get(entry.codexId);
+          const probFrac = Number(row?.probability) || 0;
+          const peeked = Boolean(view.browseAll || view.peekEntry === entry.codexId || view.peekEntry === candidate.pickKey);
+          const revealed = Boolean(candidate.known || peeked);
+          return {
+            pinTop: view.selected === entry.codexId || view.selected === candidate.pickKey,
+            inHerePool: probFrac > 0,
+            probFrac,
+            isRevealed: revealed,
+            isCollected: candidate.known,
+            publicTitle: revealed ? String(entry.name || entry.codexId || '') : '',
+            macroCategory: entry.category || formatCodexEntryIdentity(entry, 'creature', false).macroCategory,
+            subkindRank: 0,
+            catalogIndex
+          };
+        }
+        const pid = String(entry.id || entry.codexId || entry.name || '');
+        const resRow = plantResourceMap.get(entry.name) || plantResourceMap.get(pid);
+        const weight = Number(resRow?.weight);
+        const totalWeight = Number(resRow?.totalWeight);
+        const probability = Number(resRow?.probability);
+        const probFrac = Number.isFinite(weight) && weight > 0
+          ? weight / Math.max(weight, Number.isFinite(totalWeight) && totalWeight > 0 ? totalWeight : 1)
+          : (Number.isFinite(probability) ? probability : 0);
+        const peeked = UI.plantPeekEntryId === pid;
+        const revealed = Boolean(candidate.known || view.browseAll || peeked);
+        return {
+          pinTop: Boolean(resRow?.guaranteedEffective),
+          inHerePool: probFrac > 0 || Boolean(resRow?.guaranteedEffective),
+          probFrac,
+          isRevealed: revealed,
+          isCollected: candidate.known,
+          publicTitle: revealed ? String(entry.name || entry.id || '') : '',
+          macroCategory: formatCodexEntryIdentity(entry, 'plant', false).macroCategory,
+          subkindRank: 1,
+          catalogIndex
+        };
       }
-      if (a.kind !== b.kind) return a.kind === 'monster' ? -1 : 1;
-      return String(a.entry.name || '').localeCompare(String(b.entry.name || ''), 'zh');
     });
 
     const filteredMonsters = unifiedCandidates.filter(cItem => cItem.kind === 'monster').map(cItem => cItem.entry);
@@ -1112,10 +1229,10 @@ function createCreatureCodexPage(ctx) {
       view.browseAll,
       pureChassis,
       chatRevision,
-      unifiedCandidates.length
+      unifiedCandidates.length,
+      sortMode
     ]);
-    const pageActionsHtml = `${canReset ? '<button type="button" class="aw-chip" data-aw-creature-fragment-reset="all" title="清除全部字段点亮与临时偷看；保留遭遇建卡，移除仅手动建卡的条目">全部重置</button>' : ''}
-      <button type="button" class="aw-chip${view.browseAll ? ' aw-chip--on' : ''}" data-aw-creature-explore="1" aria-pressed="${view.browseAll}" title="默认以手账遮罩探索；开启全览后拉开全部遮罩完整查阅资料，不写入聊天变量或故事正文">全览</button>`;
+    const pageActionsHtml = `${canReset ? '<button type="button" class="aw-chip" data-aw-creature-fragment-reset="all" title="清除全部字段点亮与临时偷看；保留遭遇建卡，移除仅手动建卡的条目">全部重置</button>' : ''}`;
 
     const subtitleSuffix = activeSubkind === 'plant' ? ' · 植物' : (activeSubkind === 'monster' ? ' · 魔物' : '');
     const updatedHead = updateWorkbenchShellHeader(shell, {
@@ -1129,6 +1246,17 @@ function createCreatureCodexPage(ctx) {
       isLocked: () => Boolean(UI.creatureCodex && UI.creatureCodex.confirmDialog),
       titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 Demo <span class="aw-note-muted">生物图鉴${subTitleSuffix(subtitleSuffix)}</span> <span class="aw-tag-pill">已收录 ${headerCollected}/${headerTotal}</span>${state.enabled || activeSubkind === 'plant' ? '' : ' <span class="aw-tag-pill">Demo 已关闭</span>'}</div>`,
       pageActionsHtml,
+      browseToggle: {
+        pressed: Boolean(view.browseAll),
+        dataAttribute: 'data-aw-creature-explore="1"',
+        onToggle: () => {
+          clearCreaturePeek(UI);
+          view.browseAll = !view.browseAll;
+          view.search = '';
+          triggerRender(true);
+          headDiv.querySelector('[data-aw-creature-explore]')?.focus?.({ preventScroll: true });
+        }
+      },
       onRender: triggerRender
     });
 
@@ -1141,6 +1269,7 @@ function createCreatureCodexPage(ctx) {
           ev.stopPropagation();
           if (UI.creatureCodex.confirmDialog) return;
           if (!confirmCodexReset(UI, '重置生物图鉴（含魔物与植物）的手动点亮与临时偷看？自然收录记录会保留。')) return;
+          setCodexDomainSortMode(UI, 'creature', 'prob_desc', pageState);
           updateFragments(() => {
             clearCreaturePeek(UI);
             revokeCodexManualEntries(UI, opts, 'plant');
@@ -1151,18 +1280,6 @@ function createCreatureCodexPage(ctx) {
         };
       }
 
-      const exploreBtn = headDiv.querySelector('[data-aw-creature-explore]');
-      if (exploreBtn) {
-        exploreBtn.onclick = ev => {
-          ev.stopPropagation();
-          if (UI.creatureCodex.confirmDialog) return;
-          clearCreaturePeek(UI);
-          view.browseAll = !view.browseAll;
-          view.search = '';
-          triggerRender(true);
-          headDiv.querySelector('[data-aw-creature-explore]')?.focus?.({ preventScroll: true });
-        };
-      }
     }
 
     if (renderStudioSubviewIfActive(shell, c, extraOpts)) {
@@ -1208,6 +1325,14 @@ function createCreatureCodexPage(ctx) {
       force: domainChanged,
       searchPlaceholder: activeSubkind === 'plant' ? '搜植物、大区、子区或城名…' : '搜生物/关键词…',
       searchValue: view.search || '',
+      sort: {
+        domainId: 'creature',
+        value: sortMode,
+        onChange: nextMode => {
+          setCodexDomainSortMode(UI, 'creature', nextMode, pageState);
+          triggerRender(true);
+        }
+      },
       controls: filterControls,
       handlers: {
         selectAttr: 'data-aw-creature-filter',
@@ -1398,7 +1523,7 @@ function createCreatureCodexPage(ctx) {
 
       const editBtnHtml = renderEditEntryBtnHtml(c, { domain: 'creature', entryId: pid });
       const tagPillsHtml = `<span class="aw-tag-pill">${esc(revealAll ? idInfo.fullClassification : idInfo.macroCategory)}</span>`
-        + (idInfo.shortGrade ? `<span class="aw-tag-pill">${esc(idInfo.shortGrade)}</span>` : '')
+        + renderResourceGradePill(idInfo, revealAll)
         + `<span class="aw-tag-pill">${known ? '已收录' : '未收录'}</span>`;
       const maskActionsHtml = (!known && !view.browseAll)
         ? renderEntryMaskDualActionsHtml({
@@ -1503,7 +1628,7 @@ function createCreatureCodexPage(ctx) {
         extraHtml: resetHtml
       });
 
-      const concealed = !unlocked[selected.codexId];
+      const concealed = !unlocked[selected.codexId] && !view.browseAll;
       const titlePeeked = concealed && !view.browseAll && view.peekEntry === selected.codexId && view.peekFields.has('__title__');
       const showTrueTitle = !concealed || titlePeeked;
       const showTrueVisual = !concealed;
@@ -1532,7 +1657,7 @@ function createCreatureCodexPage(ctx) {
 
       let titleHtml;
       if (!concealed) {
-        titleHtml = `<div class="aw-card-title" data-aw-creature-title="${view.browseAll && concealed ? 'browse' : 'unlocked'}">${esc(selected.name)}</div>`;
+        titleHtml = `<div class="aw-card-title" data-aw-creature-title="${view.browseAll && !unlocked[selected.codexId] ? 'browse' : 'unlocked'}">${esc(selected.name)}</div>`;
       } else if (titlePeeked) {
         titleHtml = `<div class="aw-card-title" data-aw-creature-title="peek"><button type="button" class="aw-creature-fragment aw-creature-fragment--peek aw-creature-title-btn" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="peek" aria-pressed="true" aria-label="生物真名：盖回遮罩" title="仅临时偷看 · 点击盖回遮罩">${esc(selected.name)}</button></div>`;
       } else {
@@ -1593,8 +1718,8 @@ function createCreatureCodexPage(ctx) {
       ? ' <button type="button" class="aw-chip aw-chip--on" data-aw-creature-enable-demo="1" style="margin-left:6px;padding:1px 7px">开启生物生态 Demo</button>'
       : '';
     const poolBanner = `<div class="aw-creature-pool-summary aw-creature-pool-summary--${theme}" data-aw-creature-pool-summary="1">${esc(explanation)}${enableDemoBtnHtml}</div>`;
-    const bodySig = `${activeSubkind}|${poolBanner}|${dirItems.map(i => `${i.id}:${i.active}:${i.title}:${i.subtitle}:${i.badgeHtml}`).join(',')}|${detailHtml}`;
-    const filterKey = JSON.stringify([activeSubkind, view.category, view.level, view.status, curRarityFilter, view.search, view.browseAll, chatRevision]);
+    const bodySig = `${activeSubkind}|sort:${sortMode}|${poolBanner}|${dirItems.map(i => `${i.id}:${i.active}:${i.title}:${i.subtitle}:${i.badgeHtml}`).join(',')}|${detailHtml}`;
+    const filterKey = JSON.stringify([activeSubkind, view.category, view.level, view.status, curRarityFilter, view.search, view.browseAll, chatRevision, sortMode]);
     const existingListEl = bodyDiv.querySelector ? bodyDiv.querySelector('.aw-codex-list') : null;
     const existingReaderEl = bodyDiv.querySelector ? bodyDiv.querySelector('.aw-codex-reader') : null;
     if (!domainChanged && existingListEl && existingReaderEl && shell.creatureBodyHtml === bodySig && shell.creatureFilterKey === filterKey) return;
@@ -1832,7 +1957,7 @@ function createCreatureCodexPage(ctx) {
       return;
     }
 
-    const concealedImg = !Boolean(unlocked[selected.codexId]);
+    const concealedImg = !Boolean(unlocked[selected.codexId]) && !view.browseAll;
     const titlePeekedNow = concealedImg && fragmentMode === 'peek' && view.peekEntry === selected.codexId && view.peekFields.has('__title__');
     bindDetailEditEntryAction(readerDiv, c, {
       domain: 'creature',

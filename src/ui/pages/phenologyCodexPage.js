@@ -17,6 +17,7 @@ const {
   renderEntryPeekBannerHtml
 } = require('../host/overlayManager');
 const { mountWorkbenchSplitPanes } = require('../units/directoryTreeUnit');
+const { sortCodexDirectoryEntries, resolveCodexDomainSortMode, setCodexDomainSortMode } = require('../units/directorySortUnit');
 const { renderNDimViewHtml } = require('../units/ndimViewUnit');
 const { renderSegmentedPolicyHtml, bindSegmentedPolicyEvents, updateWorkbenchFilterBar } = require('../units/filterToolbarUnit');
 const {
@@ -760,6 +761,7 @@ function createPhenologyCodexPage(ctx) {
   function renderPhenologyCodexPage(liveCtx, shell, pageState, extraOpts) {
     const c = liveCtx || baseCtx;
     const UI = c.UI || {};
+    const sortMode = resolveCodexDomainSortMode(UI, 'phenology', pageState);
     const opts = c.opts || {};
     const domainChanged = Boolean(extraOpts && extraOpts.domainChanged);
     const result = (extraOpts && extraOpts.phenologyState)
@@ -848,7 +850,7 @@ function createPhenologyCodexPage(ctx) {
 
     const encounteredCount = allEntries.filter(e => isEntryEncountered(e, unlockedMap, pickedEntry, result)).length;
 
-    const entries = allEntries.filter(entry => {
+    const filteredEntries = allEntries.filter(entry => {
       if (activeVolume && activeVolume !== 'all') {
         if (resolveEntryVolume(entry) !== activeVolume) return false;
       }
@@ -891,6 +893,28 @@ function createPhenologyCodexPage(ctx) {
       return searchTokens.every(tok => haystack.includes(tok));
     });
 
+    const entries = sortCodexDirectoryEntries(filteredEntries, {
+      mode: sortMode,
+      extractMeta: (entry, catalogIndex) => {
+        const entryIdentity = String(entry.id || entry.name || '');
+        const isPicked = Boolean(pickedEntry && (pickedEntry.id === entry.id || pickedEntry.name === entry.name));
+        const encountered = isEntryEncountered(entry, unlockedMap, pickedEntry, result);
+        const isPeeked = UI.phenologyPeekEntryId === entryIdentity || UI.phenologyPeekFields.has('__all__') || UI.phenologyPeekFields.has('__title__');
+        const isRevealed = Boolean(browseAll || isPhenologyPrototypePlaceholder(entry) || encountered || isPeeked);
+        const probFrac = poolStats.probMap[entryIdentity] ?? 0;
+        return {
+          pinTop: isPicked,
+          inHerePool: probFrac > 0,
+          probFrac,
+          isRevealed,
+          isCollected: encountered,
+          publicTitle: isRevealed ? String(entry.name || entry.id || '') : '',
+          macroCategory: resolveEntryVolume(entry) || resolveValenceLabel(entry) || '现象',
+          catalogIndex
+        };
+      }
+    });
+
     const selected = entries.find(entry => entry.id === UI.phenologySelectedId || entry.name === UI.phenologySelectedId) || entries[0];
     const selectedIdentity = selected ? String(selected.id || selected.name || '') : '';
     if (UI._phenologyLastSelectedId && (!selected || UI._phenologyLastSelectedId !== selectedIdentity)) {
@@ -919,8 +943,7 @@ function createPhenologyCodexPage(ctx) {
     const safetyMonitorHtml = formatSafetyMonitorPillHtml(view, snap);
 
     if (shell.headDiv) {
-      const pageActionsHtml = `<button type="button" class="aw-chip" data-aw-pheno-fragment-reset="all" data-aw-codex-fragment-reset="all" title="清除全部手动字段点亮与临时偷看；保留剧情遭遇收录，移除仅手动点亮的条目">全部重置</button>
-        <button type="button" class="aw-chip ${browseAll ? 'aw-chip--on' : ''}" data-aw-pheno-cx="toggle-mask" data-aw-cx="toggle-all" data-aw-pheno-explore="1" aria-pressed="${browseAll ? 'true' : 'false'}" title="隐藏：未遭遇现象以探索遮罩展示线索；全览：直接查阅全部现象档案">${browseAll ? '全览' : '隐藏'}</button>`;
+      const pageActionsHtml = `<button type="button" class="aw-chip" data-aw-pheno-fragment-reset="all" data-aw-codex-fragment-reset="all" title="清除全部手动字段点亮与临时偷看；保留剧情遭遇收录，移除仅手动点亮的条目">全部重置</button>`;
 
       const updatedHead = updateWorkbenchShellHeader(shell, {
         ctx: c,
@@ -933,6 +956,17 @@ function createPhenologyCodexPage(ctx) {
         isLocked: () => Boolean(UI.codexConfirmDialog),
         titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 Demo <span class="aw-note-muted">现象图鉴</span> <span class="aw-tag-pill" data-aw-pheno-progress="1">已收录 ${encounteredCount}/${allEntries.length}</span><span style="display:none" aria-hidden="true">${safetyMonitorHtml}</span></div>`,
         pageActionsHtml,
+        browseToggle: {
+          pressed: Boolean(browseAll),
+          dataAttribute: 'data-aw-pheno-cx="toggle-mask" data-aw-pheno-explore="1"',
+          onToggle: () => {
+            clearPhenologyPeekState(UI, pageState);
+            const nextVal = !browseAll;
+            UI.phenologyBrowseAll = nextVal;
+            if (pageState) pageState.browseAll = nextVal;
+            triggerRender(true);
+          }
+        },
         onRender: triggerRender
       });
 
@@ -945,23 +979,12 @@ function createPhenologyCodexPage(ctx) {
             if (!confirmCodexReset(UI, '重置现象图鉴的手动点亮与临时偷看？自然收录记录会保留。')) return;
             revokeCodexManualEntries(UI, opts, 'phenology');
             clearPhenologyPeekState(UI, pageState);
+            setCodexDomainSortMode(UI, 'phenology', 'prob_desc', pageState);
             triggerRender(true);
             shell.headDiv.querySelector('[data-aw-pheno-fragment-reset="all"]')?.focus?.({ preventScroll: true });
           };
         }
 
-        const maskBtn = shell.headDiv.querySelector('[data-aw-pheno-cx="toggle-mask"]');
-        if (maskBtn) {
-          maskBtn.onclick = ev => {
-            if (ev && ev.stopPropagation) ev.stopPropagation();
-            if (UI.codexConfirmDialog) return;
-            clearPhenologyPeekState(UI, pageState);
-            const nextVal = !browseAll;
-            UI.phenologyBrowseAll = nextVal;
-            if (pageState) pageState.browseAll = nextVal;
-            triggerRender(true);
-          };
-        }
       }
     }
 
@@ -1066,9 +1089,18 @@ function createPhenologyCodexPage(ctx) {
 
     updateWorkbenchFilterBar(shell, {
       visible: true,
-      filterKey: `${activeVolume}|${activeValence}|${onlyHere}|${activeSeverity}|${activeTrend}|${browseAll}|${entries.length}|${allEntries.length}|${volumeOptions.join(',')}`,
+      filterKey: `${activeVolume}|${activeValence}|${onlyHere}|${activeSeverity}|${activeTrend}|${browseAll}|${entries.length}|${allEntries.length}|${volumeOptions.join(',')}|sort:${sortMode}`,
       searchPlaceholder: '搜现象、大区、子区或城名（如挽歌堡/铁炉堡）…',
       searchValue: (pageState && pageState.search) || '',
+      sort: {
+        domainId: 'phenology',
+        value: sortMode,
+        onChange: nextMode => {
+          setCodexDomainSortMode(UI, 'phenology', nextMode, pageState);
+          if (typeof c.savePrefs === 'function') c.savePrefs();
+          triggerRender(true);
+        }
+      },
       controls: filterControls,
       handlers: {
         selectAttr: 'data-aw-pheno-select',

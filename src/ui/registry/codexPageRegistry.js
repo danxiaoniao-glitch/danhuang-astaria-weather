@@ -12,6 +12,7 @@ const {
   openCodexConfirmDialog
 } = require('../host/overlayManager');
 const { mountWorkbenchSplitPanes } = require('../units/directoryTreeUnit');
+const { sortCodexDirectoryEntries, sortCodexDirectoryGroups, resolveCodexDomainSortMode, setCodexDomainSortMode } = require('../units/directorySortUnit');
 const { renderNDimViewHtml } = require('../units/ndimViewUnit');
 const {
   renderSegmentedPolicyHtml,
@@ -376,6 +377,7 @@ function createCodexPageRegistry(ctx) {
     const resolveSpec = spec => (typeof spec === 'function' ? spec(derived, pageState, liveCtx) : spec);
     const theme = (liveCtx.UI && liveCtx.UI.codexTheme) || 'journal';
     const doc = (shell.bodyDiv && shell.bodyDiv.ownerDocument) || resolveCodexOwnerDoc(liveCtx.host, liveCtx.UI);
+    const sortMode = resolveCodexDomainSortMode(liveCtx.UI, page.id, pageState);
 
     // 1. Header
     const hdr = resolveSpec(units.header) || {};
@@ -429,6 +431,15 @@ function createCodexPageRegistry(ctx) {
         force: true,
         searchPlaceholder: (fltSpec && fltSpec.searchPlaceholder) || `搜${page.label || page.title || '条目'}/关键词…`,
         searchValue: String(pageState.search || ''),
+        sort: {
+          domainId: page.id,
+          value: sortMode,
+          onChange: nextMode => {
+            setCodexDomainSortMode(liveCtx.UI, page.id, nextMode, pageState);
+            if (typeof liveCtx.savePrefs === 'function') liveCtx.savePrefs();
+            requestRender(true);
+          }
+        },
         controls,
         handlers: {
           chipAttr: fltSpec.chipAttr,
@@ -463,14 +474,33 @@ function createCodexPageRegistry(ctx) {
 
     // 3. Body: Directory + Reader
     const dirSpec = resolveSpec(units.directory) || {};
-    const rawItems = Array.isArray(dirSpec.items) ? dirSpec.items : [];
+    const extractSortMeta = (item, catalogIndex) => {
+      const meta = item && item.sortMeta && typeof item.sortMeta === 'object' ? item.sortMeta : {};
+      const isRevealed = meta.isRevealed !== undefined ? Boolean(meta.isRevealed) : !(item && item.locked === true);
+      const probFrac = Number(meta.probFrac !== undefined ? meta.probFrac : (item && item.probFrac));
+      return {
+        pinTop: Boolean(meta.pinTop !== undefined ? meta.pinTop : item && item.pinTop),
+        inHerePool: meta.inHerePool !== undefined ? Boolean(meta.inHerePool) : Number.isFinite(probFrac) && probFrac > 0,
+        probFrac: Number.isFinite(probFrac) ? probFrac : 0,
+        isRevealed,
+        isCollected: Boolean(meta.isCollected !== undefined ? meta.isCollected : item && item.collected),
+        publicTitle: isRevealed ? String(meta.publicTitle !== undefined ? meta.publicTitle : (item && (item.title || item.name)) || '') : '',
+        macroCategory: String(meta.macroCategory !== undefined ? meta.macroCategory : (item && (item.groupId || item.macroCategory)) || ''),
+        subkindRank: Number(meta.subkindRank !== undefined ? meta.subkindRank : (item && item.subkindRank)) || 0,
+        catalogIndex: Number(meta.catalogIndex !== undefined ? meta.catalogIndex : catalogIndex) || 0
+      };
+    };
+    const sortedRawItems = sortCodexDirectoryEntries(Array.isArray(dirSpec.items) ? dirSpec.items : [], { mode: sortMode, extractMeta: extractSortMeta });
+    const sortedGroups = Array.isArray(dirSpec.groups)
+      ? sortCodexDirectoryGroups(dirSpec.groups, { mode: sortMode, extractMeta: extractSortMeta })
+      : undefined;
     const allGroupItems = [];
-    if (Array.isArray(dirSpec.groups)) {
-      dirSpec.groups.forEach(g => {
+    if (sortedGroups) {
+      sortedGroups.forEach(g => {
         if (Array.isArray(g.items)) g.items.forEach(it => allGroupItems.push(it));
       });
     }
-    const candidateItems = rawItems.length ? rawItems : allGroupItems;
+    const candidateItems = sortedRawItems.length ? sortedRawItems : allGroupItems;
     if (!pageState.selectedId && candidateItems.length) {
       pageState.selectedId = candidateItems[0].id != null ? String(candidateItems[0].id) : '';
     }
@@ -483,9 +513,9 @@ function createCodexPageRegistry(ctx) {
         : Object.assign({}, it, { active: String(it && it.id) === String(pageState.selectedId) })
     );
     const dirConfig = Object.assign({}, dirSpec, {
-      items: rawItems.map(decorateItem),
-      groups: Array.isArray(dirSpec.groups)
-        ? dirSpec.groups.map(g => Object.assign({}, g, {
+      items: sortedRawItems.map(decorateItem),
+      groups: sortedGroups
+        ? sortedGroups.map(g => Object.assign({}, g, {
           collapsed: g.collapsed != null ? g.collapsed : collapsedSet.has(String(g.id)),
           items: Array.isArray(g.items) ? g.items.map(decorateItem) : undefined
         }))
@@ -999,7 +1029,7 @@ function createCodexPageRegistry(ctx) {
           };
         },
         directory: d => {
-          const mapItem = it => {
+          const mapItem = (it, catalogIndex) => {
             const isLocked = Boolean(d.layout.hideWhenLocked && !d.picked.has(it.id));
             const subVal = (!isLocked && d.layout.subtitleField && it.fields)
               ? String(it.fields[d.layout.subtitleField] || '').trim()
@@ -1016,6 +1046,13 @@ function createCodexPageRegistry(ctx) {
               locked: isLocked,
               title: isLocked ? `??? · 未知${d.title}` : it.name,
               subtitle: subVal,
+              sortMeta: {
+                pinTop: d.picked.has(it.id),
+                isRevealed: !isLocked,
+                publicTitle: isLocked ? '' : String(it.name || ''),
+                macroCategory: grpVal,
+                catalogIndex
+              },
               badgeHtml: d.picked.has(it.id) ? '<span class="aw-tag-pill">已选中</span>' : ''
             };
           };

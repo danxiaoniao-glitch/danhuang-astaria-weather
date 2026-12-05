@@ -134,7 +134,16 @@ function splitShellIsConfirmLocked(ctx) {
   );
 }
 
+function splitShellSyncMobileFiltersHeight(shell) {
+  if (!shell || !shell.filtersDiv || !shell.bookSpread) return;
+  const height = Number(shell.filtersDiv.offsetHeight);
+  if (height > 0 && typeof shell.bookSpread.style?.setProperty === 'function') {
+    shell.bookSpread.style.setProperty('--aw-mobile-filters-h', `${Math.min(220, height)}px`);
+  }
+}
+
 function splitShellSetMobileDrawer(shell, open, ctx) {
+  if (open) splitShellSyncMobileFiltersHeight(shell);
   const c = ctx || (shell && shell._ctx) || {};
   const UI = c.UI;
   if (UI && typeof UI === 'object') UI.codexMobileDrawerOpen = Boolean(open);
@@ -470,7 +479,7 @@ function ensureWorkbenchShell(codexModal, ctx) {
 
   const filterBtnsSpan = doc.createElement('div');
   filterBtnsSpan.setAttribute('class', 'aw-codex-filter-btns');
-  filterBtnsSpan.style.cssText = 'display:flex;flex-wrap:wrap;gap:4px 6px;flex:1;min-width:180px;align-items:center;';
+  filterBtnsSpan.style.cssText = 'display:flex;flex-wrap:wrap;gap:4px 6px;flex:0 0 auto;min-width:0;width:100%;align-items:center;';
 
   const searchInp = doc.createElement('input');
   searchInp.type = 'text';
@@ -512,7 +521,6 @@ function ensureWorkbenchShell(codexModal, ctx) {
   resizeGrip.setAttribute('class', 'aw-codex-resize-grip');
   resizeGrip.setAttribute('data-aw-codex-resize', '1');
   resizeGrip.setAttribute('title', '按住拖拽调整图鉴/通用制作台窗口大小 · 双击还原默认尺寸');
-  resizeGrip.textContent = '↘';
 
   let composing = false;
   const shell = {
@@ -679,6 +687,7 @@ function updateWorkbenchShellHeader(shell, headerCfg) {
   const useShared = Boolean(
     headerCfg.sharedActions ||
     headerCfg.pageActionsHtml !== undefined ||
+    headerCfg.browseToggle ||
     headerCfg.includeDevToggle ||
     headerCfg.includeStyleMenu
   );
@@ -691,7 +700,7 @@ function updateWorkbenchShellHeader(shell, headerCfg) {
   const inStudio = Boolean(UI.codexDevOpen || UI.codexCovenantOpen);
   const effectiveKey = headerCfg.headKey != null
     ? (useShared
-      ? `${headerCfg.headKey}|shared:${UI.codexTheme || 'journal'}|${Boolean(UI.codexStyleMenuOpen)}|${inStudio}|${isDev}`
+      ? `${headerCfg.headKey}|shared:${UI.codexTheme || 'journal'}|${Boolean(UI.codexStyleMenuOpen)}|${inStudio}|${isDev}|browse:${Boolean(headerCfg.browseToggle && headerCfg.browseToggle.pressed)}`
       : String(headerCfg.headKey))
     : null;
 
@@ -726,11 +735,15 @@ function updateWorkbenchShellHeader(shell, headerCfg) {
           ${UI.codexStyleMenuOpen ? `<div class="aw-codex-pop-menu" data-aw-cx-style-menu="1">${themeChips}</div>` : ''}
         </div>`
       : '';
+    const browseToggle = headerCfg.browseToggle || null;
+    const browseToggleHtml = browseToggle
+      ? `<button type="button" class="aw-chip ${browseToggle.pressed ? 'aw-chip--on' : ''}" data-aw-cx="toggle-browse-all" ${browseToggle.dataAttribute || ''} aria-pressed="${browseToggle.pressed ? 'true' : 'false'}" title="${esc(browseToggle.title || '开启全览后完整查阅全部资料，不写入聊天变量或故事正文')}">全览</button>`
+      : '';
     const pageActionsHtml = headerCfg.pageActionsHtml || '';
     const closeAria = headerCfg.closeAriaLabel || '关闭图鉴';
     const closeBtnHtml = `<button type="button" class="aw-close-btn" data-aw-cx="close" data-aw-cx-act="close" aria-label="${esc(closeAria)}">×</button>`;
     const wrapCls = headerCfg.actionsWrapClass ? ` class="${esc(headerCfg.actionsWrapClass)}"` : '';
-    headDiv.innerHTML = `${headerCfg.titleHtml || ''}<div${wrapCls} style="display:flex;align-items:center;gap:5px;flex-wrap:wrap"><button type="button" class="aw-chip" data-aw-cx="replay-hero" title="重温 2.0.0 开场扉页">重温扉页</button>${devBtnHtml}${styleMenuHtml}${pageActionsHtml}${closeBtnHtml}</div>`;
+    headDiv.innerHTML = `${headerCfg.titleHtml || ''}<div${wrapCls} style="display:flex;align-items:center;gap:5px;flex-wrap:wrap"><button type="button" class="aw-chip" data-aw-cx="replay-hero" title="重温 2.0.0 开场扉页">重温扉页</button>${devBtnHtml}${styleMenuHtml}${browseToggleHtml}${pageActionsHtml}${closeBtnHtml}</div>`;
   } else {
     headDiv.innerHTML = `${headerCfg.titleHtml || ''}${headerCfg.actionsHtml || ''}`;
   }
@@ -758,6 +771,18 @@ function updateWorkbenchShellHeader(shell, headerCfg) {
   }
 
   if (useShared && headDiv.querySelector) {
+    const togBrowse = headDiv.querySelector('[data-aw-cx="toggle-browse-all"]');
+    if (togBrowse && headerCfg.browseToggle) {
+      togBrowse.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        if (isLocked()) return;
+        if (typeof headerCfg.browseToggle.onToggle === 'function') headerCfg.browseToggle.onToggle(ev, togBrowse);
+        else {
+          UI.codexBrowseAll = !UI.codexBrowseAll;
+          triggerRender(true);
+        }
+      };
+    }
     const togStyle = headDiv.querySelector('[data-aw-cx="toggle-style-menu"]');
     if (togStyle) {
       togStyle.onclick = ev => {

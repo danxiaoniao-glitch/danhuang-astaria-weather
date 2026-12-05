@@ -424,7 +424,7 @@ function createDevStudioController(ctx) {
       }
       const headText = cleanQ
         ? `匹配 ${matched.length} / ${total} 条 · 点此选择回填 ▾`
-        : `从现有图鉴词条载入回填（共 ${total} 条）▾`;
+        : `载入已有词条（共 ${total} 条）▾`;
       const optsList = matched.map(({ en, origIdx }) => {
         const isSel = Boolean(
           (activeDraftName && en.name === activeDraftName) ||
@@ -476,8 +476,10 @@ function createDevStudioController(ctx) {
           </div>
           <select class="aw-dev-sel aw-dev-load-sel" data-aw-dev-load-entry="1">${loadOptsHtml}</select>
         </div>
-        <button type="button" class="aw-btn aw-btn--mini" data-aw-dev-export-json="1">一键导出标准世界书 .json</button>
-        <button type="button" class="aw-btn aw-btn--mini ${UI.devImportOpen ? 'aw-btn--active' : ''}" data-aw-dev-import-toggle="1">导入世界书 JSON 回填</button>
+        <div class="aw-dev-json-actions">
+          <button type="button" class="aw-btn aw-btn--mini" data-aw-dev-export-json="1">一键导出标准世界书 .json</button>
+          <button type="button" class="aw-btn aw-btn--mini ${UI.devImportOpen ? 'aw-btn--active' : ''}" data-aw-dev-import-toggle="1">导入世界书 JSON 回填</button>
+        </div>
       </div>
       ${UI.devImportOpen ? `<div class="aw-dev-import-panel">
         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">

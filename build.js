@@ -20,6 +20,7 @@ const UI_MODULES = [
   'ui/styles/uiStyles.js',
   'ui/units/splitShellUnit.js',
   'ui/units/directoryTreeUnit.js',
+  'ui/units/directorySortUnit.js',
   'ui/units/ndimViewUnit.js',
   'ui/units/filterToolbarUnit.js',
   'ui/units/loreArticleUnit.js',

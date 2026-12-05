@@ -107,6 +107,7 @@ function createInitialUiState(defaultBracket) {
     },
     codexBrowseAll: false, codexFilterStatus: 'all', codexFilterTier: 'all', codexSearch: '',
     codexSelectedName: '', phenologySelectedId: '', phenologyBrowseAll: false, codexRadarExpanded: false, codexTheme: 'journal',
+    codexSortByDomain: { weather: 'prob_desc', creature: 'prob_desc', phenology: 'prob_desc', material: 'prob_desc' },
     plantPeekEntryId: '', plantPeekImageId: '', plantPeekFields: new Set(), plantManualUnlocked: {}, plantManualLights: {}, plantRevokedManual: {},
     materialPeekEntryId: '', materialPeekImageId: '', materialPeekFields: new Set(), materialManualUnlocked: {}, materialManualLights: {}, materialRevokedManual: {},
     codexBookPos: { xRatio: null, yRatio: 0.72, side: 'right', docked: false },
@@ -175,6 +176,13 @@ function loadUiPrefs(host, UI, helpers) {
     if (Number.isFinite(o.badgeScale)) UI.badgeScale = Math.max(0.65, Math.min(1.30, Number(o.badgeScale.toFixed(2))));
     if (['serif', 'scroll', 'glass', 'clean'].includes(o.badgeTheme)) UI.badgeTheme = o.badgeTheme;
     if (['journal', 'parchment', 'archive', 'minimal'].includes(o.codexTheme)) UI.codexTheme = o.codexTheme;
+    if (o.codexSortByDomain && typeof o.codexSortByDomain === 'object') {
+      const validSortModes = new Set(['prob_desc', 'name_asc', 'name_desc', 'collected_first', 'source_order']);
+      if (!UI.codexSortByDomain || typeof UI.codexSortByDomain !== 'object') UI.codexSortByDomain = {};
+      for (const [domainId, sortMode] of Object.entries(o.codexSortByDomain)) {
+        if (domainId && validSortModes.has(sortMode)) UI.codexSortByDomain[domainId] = sortMode;
+      }
+    }
     if (typeof o.phenologyBrowseAll === 'boolean') UI.phenologyBrowseAll = o.phenologyBrowseAll;
     if (o.plantManualUnlocked && typeof o.plantManualUnlocked === 'object') UI.plantManualUnlocked = Object.assign({}, o.plantManualUnlocked);
     if (o.materialManualUnlocked && typeof o.materialManualUnlocked === 'object') UI.materialManualUnlocked = Object.assign({}, o.materialManualUnlocked);
@@ -221,6 +229,7 @@ function saveUiPrefs(host, UI) {
       subRegWidth: UI.subRegWidth, subRegHeight: UI.subRegHeight,
       settingsWidth: UI.settingsWidth, settingsMaxHeightPct: UI.settingsMaxHeightPct,
       fontScale: UI.fontScale, badgeScale: UI.badgeScale, badgeTheme: UI.badgeTheme, codexTheme: UI.codexTheme,
+      codexSortByDomain: UI.codexSortByDomain,
       modMapView: UI.modMapView, modTextFloat: UI.modTextFloat, modMemoBook: UI.modMemoBook,
       memoExplicit: UI.memoExplicit, modMemoAutoCollect: UI.modMemoAutoCollect, toolbarCollapsed: UI.toolbarCollapsed,
       modCodexFloatingBall: UI.modCodexFloatingBall, codexFloatingExplicit: Boolean(UI.codexFloatingExplicit), modCodexTavernPortal: UI.modCodexTavernPortal, modCodexInputButton: UI.modCodexInputButton,
