@@ -1800,7 +1800,7 @@ function createMemoBookController(host, options) {
         ${renderStickersForTarget(stickers, '__index__', optsPage.favMap)}
         <div class="aw-mb-page-head">
           <span class="aw-mb-page-title">✦ 扉页 · 天象回忆录</span>
-          <span class="aw-mb-pill">已写 ${page.totalAnnotated}/${page.totalCollected}</span>
+          <span class="aw-mb-pill" style="color:#f5e6c8;text-shadow:0 1px 2px rgba(0,0,0,.55)">已写 ${page.totalAnnotated}/${page.totalCollected}</span>
         </div>
         <div class="aw-mb-stamp">
           <button type="button" class="aw-mb-action-link" data-aw-mb-act="toggle-codex-sync" title="切换是否将手札记录同步点亮到大图鉴">

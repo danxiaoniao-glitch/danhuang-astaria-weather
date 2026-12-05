@@ -683,7 +683,12 @@ function ensureWorkbenchShell(codexModal, ctx) {
     }, true);
   }
 
-  const refreshAfterPageRender = () => {
+  const refreshAfterPageRender = mutations => {
+    if (Array.isArray(mutations) && mutations.length > 0 && mutations.every(mutation => (
+      mutation && mutation.type === 'attributes' &&
+      mutation.target && mutation.target.classList &&
+      mutation.target.classList.contains('aw-codex-item')
+    ))) return;
     shell.refreshMobileBar();
     const UI = liveCtx.UI || {};
     const win = doc.defaultView;

@@ -57,7 +57,7 @@ function getAwCodexCss() {
       @media (min-width: 760px) { .aw-master-grid { column-gap: 32px; } }
       @media (max-width: 759px) { .aw-master-grid { grid-template-columns: minmax(0, 1fr); } }
       @media (max-width: 380px) {
-        #__aw_codex_modal__ { min-width: 0; width: calc(100vw - 8px); height: calc(100vh - 8px); }
+        #__aw_codex_modal__ { min-width: 0; width: calc(100vw - 8px); height: calc(100vh - 8px); height: calc(100dvh - 8px); max-height: calc(100vh - 8px); max-height: calc(100dvh - 8px); }
       }
       .aw-codex-head, .aw-codex-domain-tabs { cursor: move; user-select: none; }
       .aw-codex-resize-grip {
@@ -263,6 +263,7 @@ function getAwCodexCss() {
       }
       @keyframes awBookPageTurnFade { from { opacity: .35; } to { opacity: 1; } }
       .aw-codex-item {
+        content-visibility: auto; contain-intrinsic-size: auto 42px;
         flex-shrink: 0;
         display: flex; align-items: center; gap: 7px; padding: 6px 8px; border-radius: 8px; cursor: pointer; text-align: left;
         border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 30%, transparent);
@@ -467,7 +468,7 @@ function getAwCodexCss() {
         display: flex; align-items: center; justify-content: center;
         padding: 16px; box-sizing: border-box;
         background: rgba(18, 13, 8, 0.48);
-        backdrop-filter: blur(2px);
+        backdrop-filter: none;
         pointer-events: auto;
       }
       .aw-creature-confirm {
@@ -776,6 +777,18 @@ function getAwCodexCss() {
         background: var(--aw-book-page-bg, #faf5ea); color: var(--aw-book-ink, #3b2a1b);
       }
       #__aw_codex_modal__ select option:checked { background: color-mix(in srgb, var(--aw-book-brass-light) 32%, var(--aw-book-page-bg)); color: var(--aw-book-ink); }
+      #__aw_codex_modal__ input,
+      #__aw_codex_modal__ select,
+      #__aw_codex_modal__ textarea {
+        background-color: color-mix(in srgb, var(--aw-book-page-deep) 58%, var(--aw-book-page-bg)) !important;
+        color: var(--aw-book-ink) !important;
+        border-color: var(--aw-book-line) !important;
+      }
+      #__aw_codex_modal__ select option,
+      #__aw_codex_modal__ select optgroup {
+        background-color: var(--aw-book-page-bg) !important;
+        color: var(--aw-book-ink) !important;
+      }
       .aw-pheno-filter-sep {
         width: 1px;
         height: 13px;
@@ -829,7 +842,8 @@ function getAwCodexCss() {
           left: 50% !important; top: 50% !important;
           --aw-codex-dx: 0px !important; --aw-codex-dy: 0px !important;
           transform: translate(-50%, -50%) !important;
-          width: calc(100vw - 8px); height: calc(100vh - 8px);
+          width: calc(100vw - 8px); height: calc(100vh - 8px); height: calc(100dvh - 8px);
+          max-height: calc(100vh - 8px); max-height: calc(100dvh - 8px);
           grid-template-columns: minmax(0, 1fr); grid-template-rows: 30px minmax(0, 1fr);
           border-radius: 10px;
         }
@@ -898,7 +912,7 @@ function getAwCodexCss() {
         .aw-book-spread > .aw-codex-filters .aw-codex-search { width: 100%; margin-left: 0; }
         .aw-book-drawer-scrim {
           display: block; position: absolute; z-index: 20; inset: 0; background: rgba(22,16,10,.30);
-          backdrop-filter: blur(1px); opacity: 0; pointer-events: none; transition: opacity 220ms ease;
+          backdrop-filter: none; opacity: 0; pointer-events: none; transition: opacity 220ms ease;
         }
         #__aw_codex_modal__[data-aw-mobile-drawer="open"] .aw-book-drawer-scrim { opacity: 1; pointer-events: auto; }
         .aw-book-ribbon-grip { left: 50%; bottom: -12px; }

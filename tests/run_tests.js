@@ -803,7 +803,7 @@ test('Bundle compiles cleanly and mounts onto mock data-page="map" without float
         // Click first region badge -> Detail Card opens with draggable bottom-left resize grip & 3-axis bars
         badgesHost.children[0].onclick({ stopPropagation() {} });
         const detail = osdContainer.querySelector('#__aw_detail_card__');
-        assert.strictEqual(detail.style.display, 'block');
+        assert.strictEqual(detail.style.display, 'flex');
         assert.ok(detail.innerHTML.includes('天地三维实况'), 'Detail card renders 3-axis bars');
         const candsTog = detail.querySelector('[data-aw-card-act="toggle-cands"]');
         if (candsTog) {

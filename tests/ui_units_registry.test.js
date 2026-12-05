@@ -447,14 +447,33 @@ runTest('DirectoryTreeUnit', 'mountOrUpdateDirectoryTree preserves scrollTop = 1
   const items = Array.from({ length: 12 }, (_, i) => ({ id: `it-${i}`, title: `条目 ${i}`, active: i === 0 }));
 
   const firstList = mountOrUpdateDirectoryTree(host, { mode: 'flat', items });
+  const firstButton = firstList.querySelector('[data-aw-dir-pick="it-0"]');
   firstList.scrollTop = 185;
+  const originalQuerySelectorAll = firstList.querySelectorAll.bind(firstList);
+  let selectionFullScanCalls = 0;
+  firstList.querySelectorAll = selector => {
+    if (selector === '[data-aw-dir-pick]') selectionFullScanCalls += 1;
+    return originalQuerySelectorAll(selector);
+  };
 
-  const updatedList = mountOrUpdateDirectoryTree(host, {
+  const updatedList = mountOrUpdateDirectoryTree(firstList, {
     mode: 'flat',
     items: items.map((it, i) => Object.assign({}, it, { active: i === 5 }))
   });
-  assert.notStrictEqual(updatedList, firstList, 're-render creates new list node');
-  assert.strictEqual(updatedList.scrollTop, 185, 'new list preserves exact scrollTop = 185');
+  assert.strictEqual(updatedList, firstList, 'selection-only update reuses the list node');
+  assert.strictEqual(updatedList.querySelector('[data-aw-dir-pick="it-0"]'), firstButton, 'selection-only update reuses item nodes');
+  assert.strictEqual(firstButton.getAttribute('aria-pressed'), 'false');
+  assert.strictEqual(firstButton.getAttribute('aria-current'), null);
+  assert.strictEqual(updatedList.querySelector('[data-aw-dir-pick="it-5"]').getAttribute('aria-current'), 'true');
+  assert.strictEqual(selectionFullScanCalls, 0, 'selection-only update never scans or rebinds the full directory');
+  assert.strictEqual(updatedList.scrollTop, 185, 'incremental update preserves exact scrollTop = 185');
+
+  const changedList = mountOrUpdateDirectoryTree(firstList, {
+    mode: 'flat',
+    items: items.map((it, i) => Object.assign({}, it, { active: i === 5, title: i === 0 ? 'changed' : it.title }))
+  });
+  assert.strictEqual(changedList, firstList, 'list shell remains stable when content changes');
+  assert.notStrictEqual(changedList.querySelector('[data-aw-dir-pick="it-0"]'), firstButton, 'content changes still rebuild item nodes');
 });
 
 runTest('DirectoryTreeUnit', 'empty state renders empty message and fires onReset when reset button clicked', () => {
@@ -6098,14 +6117,26 @@ runTest('W3 frontend :: same-entry reader refresh preserves scroll, entry switch
   const { renderUiIcon, UI_ICON_PATHS } = require('../src/icons');
   const doc = createMockDocument();
   const shell = { bodyDiv: doc.createElement('div') };
+  shell.bodyDiv.cloneNode = () => doc.createElement('div');
   const ctx = { UI: { doc } };
-  const spec = { entryKey: 'a', readerHtml: '<p>long entry</p>', dirCfg: { items: [{ id: 'a', title: 'A' }] } };
+  const spec = { entryKey: 'a', readerHtml: '<p>long entry</p>', dirCfg: { items: [{ id: 'a', title: 'A', active: true }, { id: 'b', title: 'B', active: false }] } };
   let pane = mountWorkbenchSplitPanes(shell, ctx, spec);
+  const listNode = pane.listEl;
+  const firstItemNode = listNode.querySelector('[data-aw-dir-pick="a"]');
   pane.readerEl.scrollTop = 240;
   pane = mountWorkbenchSplitPanes(shell, ctx, spec);
   assert.strictEqual(pane.readerEl.scrollTop, 240);
   assert.strictEqual(pane.readerEl._awLastReaderHtml, spec.readerHtml);
-  pane = mountWorkbenchSplitPanes(shell, ctx, { ...spec, entryKey: 'b', readerHtml: '<p>other</p>' });
+  pane = mountWorkbenchSplitPanes(shell, ctx, {
+    ...spec,
+    entryKey: 'b',
+    readerHtml: '<p>other</p>',
+    dirCfg: { items: [{ id: 'a', title: 'A', active: false }, { id: 'b', title: 'B', active: true }] }
+  });
+  assert.strictEqual(pane.listEl, listNode, 'entry switch keeps the directory list node');
+  assert.strictEqual(pane.listEl.querySelector('[data-aw-dir-pick="a"]'), firstItemNode, 'entry switch keeps directory item nodes');
+  assert.strictEqual(firstItemNode.getAttribute('aria-pressed'), 'false');
+  assert.strictEqual(pane.listEl.querySelector('[data-aw-dir-pick="b"]').getAttribute('aria-current'), 'true');
   assert.strictEqual(pane.readerEl.scrollTop, 0);
   for (const key of ['flora_leaf', 'pheno_wave', 'plant_sprout', 'material_crystal', 'occult_sigil', 'freq_sliders', 'tell_story', 'peek_eye', 'peek_eye_off', 'pin', 'castle', 'anchor', 'forest', 'peak', 'arcane_orb', 'crossed_swords', 'camp']) {
     assert.ok(UI_ICON_PATHS[key], `missing icon ${key}`);
@@ -6984,6 +7015,11 @@ runTest('W3 R3.5 :: responsive book styling contract', 'Desktop spread, mobile d
   assert.ok(mobileCss.includes('@media (max-width: 759px)'), 'mobile book breakpoint is 759px');
   assert.ok(mobileCss.includes('width: 5px'), 'mobile spine strip is 5px');
   assert.ok(mobileCss.includes('transform 220ms cubic-bezier(.22,1,.36,1)'), 'mobile drawer uses the specified 220ms easing');
+  assert.ok(css.includes('content-visibility: auto; contain-intrinsic-size: auto 42px;'), 'directory items use native off-screen rendering skips');
+  assert.ok(mobileCss.includes('height: calc(100vh - 8px); height: calc(100dvh - 8px);'), 'mobile height keeps vh fallback before dvh');
+  assert.ok(mobileCss.includes('max-height: calc(100vh - 8px); max-height: calc(100dvh - 8px);'), 'mobile max-height follows the dynamic viewport');
+  assert.ok(css.includes('#__aw_codex_modal__ input,') && css.includes('background-color: color-mix(in srgb, var(--aw-book-page-deep) 58%, var(--aw-book-page-bg)) !important;'), 'form controls override external dark important skins');
+  assert.ok(css.includes('color: var(--aw-book-ink) !important;') && css.includes('border-color: var(--aw-book-line) !important;'), 'form control text and borders stay theme-bound under external important skins');
   assert.ok(shellCss.includes('data-aw-cx') === false, 'styling contract does not duplicate interaction hooks');
   for (const theme of ['journal', 'parchment', 'archive', 'minimal']) assert.ok(shellCss.includes(`data-aw-book-theme="${theme}"`), `${theme} book theme is mapped`);
   assert.ok(shellCss.includes('--theme-primary-bg: var(--aw-book-brass)'), 'legacy primary token is remapped from dark red to book brass');
