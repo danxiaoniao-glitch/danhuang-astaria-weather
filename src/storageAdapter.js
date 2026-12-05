@@ -68,11 +68,7 @@ function createChatVarVault(host) {
     const previous = vaultClone(Object.fromEntries(Object.getOwnPropertyNames(vars).map(key => [key, vars[key]])));
     const migration = migrateChatVarsOnce(previous);
     const migrationPatch = {};
-    for (const key of ['astaria_weather_history', 'astaria_creature_journal']) {
-      if (Object.hasOwn(migration.vars, key) && JSON.stringify(migration.vars[key]) !== JSON.stringify(previous[key])) {
-        migrationPatch[key] = migration.vars[key];
-      }
-    }
+    for (const key of migration.changedKeys) migrationPatch[key] = migration.vars[key];
     const tx = { previous, patch: migrationPatch, view: null, afterCommit: [] };
     let result;
     active = tx;

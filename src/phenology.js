@@ -575,6 +575,18 @@ function replayPressure(snapshot, site, history, extensions, options = {}) {
   return { slots, current, releases, supercritical, currentStart };
 }
 
+function preparePhenologyReplay(snapshot = {}, history, extensions, options = {}) {
+  const site = readSite(snapshot);
+  const activeEffects = options.blackboard?.activeCrossTickEffects || [];
+  const offsets = Object.create(null);
+  for (const effect of activeEffects) if (typeof effect.axis === 'string' && Number.isFinite(effect.offset)) offsets[effect.axis] = (offsets[effect.axis] || 0) + effect.offset;
+  const replayed = replayPressure(snapshot, site, history, extensions, { ...options, deferCurrentValve: true });
+  const slots = replayed.slots;
+  const projectedSlots = Object.fromEntries(SLOT_IDS.filter(id => offsets[`slot.${id}`]).map(id => [id, slots[id].value]));
+  for (const id of Object.keys(projectedSlots)) slots[id].value = clampSlotValue(projectedSlots[id] + offsets[`slot.${id}`]);
+  return Object.freeze({ replayed, slots, offsets: Object.freeze(offsets), projectedSlots: Object.freeze(projectedSlots), site });
+}
+
 // Both public evaluators accept a world snapshot or its environment view and optional prior samples.
 function computePressureSlots(snapshot = {}, history, extensions, options) {
   return replayPressure(snapshot, readSite(snapshot), history, extensions, options).slots;
@@ -582,14 +594,12 @@ function computePressureSlots(snapshot = {}, history, extensions, options) {
 
 function evaluatePhenology(snapshot = {}, history, extensions, catalog, options = {}) {
   const site = readSite(snapshot);
-  const activeEffects=options.blackboard?.activeCrossTickEffects||[];
-  const offsets=Object.create(null);
-  for(const effect of activeEffects)if(typeof effect.axis==='string'&&Number.isFinite(effect.offset))offsets[effect.axis]=(offsets[effect.axis]||0)+effect.offset;
   const pickedEntries = catalog?.all?.length ? catalog.all : [];
-  const { slots, current, releases, currentStart, supercritical: replayValves } = replayPressure(snapshot, site, history, extensions,
-    { ...options, msgId: options.turnCtx?.msgId ?? options.msgId, pickedEntries, deferCurrentValve:true });
+  const preparedReplay = options.preparedReplay || preparePhenologyReplay(snapshot, history, extensions,
+    { ...options, msgId: options.turnCtx?.msgId ?? options.msgId, pickedEntries });
+  const { slots, offsets, projectedSlots, replayed } = preparedReplay;
+  const { current, releases, currentStart, supercritical: replayValves } = replayed;
   let supercritical=replayValves;
-  const projectedSlots=Object.fromEntries(SLOT_IDS.filter(id=>offsets[`slot.${id}`]).map(id=>[id,slots[id].value]));
   const projectedIds=Object.keys(projectedSlots);
   for(const id of projectedIds){
     slots[id].value=clampSlotValue(projectedSlots[id]+offsets[`slot.${id}`]);
@@ -740,15 +750,15 @@ function createPhenologyDomain(extensions) {
     evaluate: args => evaluateDomainPhenology(args, extensions, false),
     evaluateSilent: args => evaluateDomainPhenology(args, extensions, true) };
 }
-function evaluateDomainPhenology({ upstream, history, snapshot, catalog, poolPolicy, journalState, turnCtx, blackboard }, extensions, silent) {
+function evaluateDomainPhenology({ upstream, history, snapshot, catalog, poolPolicy, journalState, turnCtx, blackboard, preparedReplay }, extensions, silent) {
   return evaluatePhenology({...snapshot,encounterBand:upstream.creature?.encounterBand ?? 0},
-    history, extensions, catalog, { poolPolicy, journalState, turnCtx: silent ? { ...turnCtx, pureChassisMode:true } : turnCtx, sampled:true, blackboard });
+    history, extensions, catalog, { poolPolicy, journalState, turnCtx: silent ? { ...turnCtx, pureChassisMode:true } : turnCtx, sampled:true, blackboard, preparedReplay });
 }
 
 module.exports = { createPhenologyDomain,
   createPhenologyExtensions, PHENOLOGY_PROTOTYPES, WEATHER_PRESSURE_TABLE, EVENT_PULSE_TABLE, CLIMATE_FAMILY_BY_TYPE,
   CLIMATE_PROJECTION_MATRIX, COMPOUND_PROJECTION_RULES, CALM_PROJECTION_CUE,
-  computePressureSlots, replayPressure, advancePressure, evaluatePhenology, readSite, projectPhysicalTempC, environmentOf,
+  computePressureSlots, replayPressure, preparePhenologyReplay, advancePressure, evaluatePhenology, readSite, projectPhysicalTempC, environmentOf,
   readPhenologySiteTags, readEnvironmentSafety, readEnvironmentIntensity, clampAxis100, clampSlotValue,
   PRESSURE_CAP, SLOT_VALUE_MAX, SEVERE_THRESHOLD, LEGACY_HIGH_THRESHOLD, EXTREME_THRESHOLD, SUPERCRITICAL_VALVE,
   SUPERCRITICAL_STREAK_LIMIT, RELEASE_DAMPING, SLOT_DYNAMICS, PHENO_COOLDOWN_SLOTS,

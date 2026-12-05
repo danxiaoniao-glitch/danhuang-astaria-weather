@@ -236,7 +236,6 @@ function bootAstariaWeather(host) {
     for (const tgt of unloadTargets) {
       try {
         tgt.removeEventListener?.('pagehide', onSelfContextUnload);
-        tgt.removeEventListener?.('unload', onSelfContextUnload);
       } catch (e) { /* ignore */ }
     }
     unsubscribePrefs();
@@ -272,7 +271,6 @@ function bootAstariaWeather(host) {
   for (const tgt of unloadTargets) {
     try {
       tgt.addEventListener?.('pagehide', onSelfContextUnload);
-      tgt.addEventListener?.('unload', onSelfContextUnload);
     } catch (e) { /* ignore */ }
   }
 

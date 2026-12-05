@@ -30,7 +30,7 @@ function resolveDisplayMoistLabel(base, axes) {
   return MOIST_LABELS[String(clampedTier)] || MOIST_LABELS['0'];
 }
 
-function weatherSpecOf(e) { return e?.rule || {}; }
+function weatherSpecOf(e) { return e?.rule || weatherLegacyPresets[e?.name] || {}; }
 function weatherCanSample(entry) {
   const pool = weatherSpecOf(entry).pool;
   return !entry?.disabled && entry?.admission?.poolEligible !== false && pool?.randomEligible !== false && pool?.channel !== 'global_fixed';
@@ -64,8 +64,8 @@ function weatherIsActiveDisaster(special) {
 
 function weatherEffectOf(special) {
   if(!special?.name || special.stage==='平息')return null;
-  const source = special.entry?.rule ? special.entry : (special.entry || special);
-  return normalizeWeatherEffects((source.rule || weatherLegacyPresets[special.name] || weatherLegacyPresets[source.name] || source).effects);
+  const source = special.entry?.rule ? special.entry : { ...special.entry, name: special.entry?.name || special.name };
+  return normalizeWeatherEffects(weatherSpecOf(source).effects);
 }
 
 function weatherBuildImpact(special, local, globalPhenomena, cel) {
@@ -140,7 +140,7 @@ function matchEntryCondition(entry, region, dt, base, axes, cel, locInfo, allowA
       (locInfo?.subRegion?.whiteNightOverride ?? (region.whiteNightRegion || locInfo?.whiteNightPossible)))
   );
   const isDarkSky = !isWhiteNight && (dt.periodId === 'night' || cel.eternalNight);
-  const rule = entry.rule || weatherLegacyPresets[entry.name] || {};
+  const rule = weatherSpecOf(entry);
   if (isWhiteNight && (entry.tier === 'celestial' || entry.periods?.join(',') === 'night' || rule.time?.periods?.join(',') === 'night')) return false;
   const sid=locInfo?.geoScopeSubRegionId !== undefined ? locInfo.geoScopeSubRegionId : locInfo?.subRegionId;
   const disjointGeo=Boolean(entry.v2GeoScope);
@@ -837,7 +837,7 @@ function dtSafeMonth(m) {
 function resolveEntryConditionEnvelope(entry, ctx) {
   const e = entry || {};
   const nm = String(e.name || '');
-  const rule = e.rule || weatherLegacyPresets[nm] || {};
+  const rule = weatherSpecOf(e);
   const cond = ctx?.allowAllTags ? '' : e.weatherCondition;
   const dt = ctx?.dt || {};
   const kind = ctx?.base?.kind;
@@ -906,7 +906,7 @@ function buildRegionSpecialPlan(seed, region, dt, base, axes, cel, loreCatalog, 
     remaining *= (1 - odds);
   };
   const byName = loreCatalog.byName || {};
-  const steps = Object.values(byName).map(e=>[e,(weatherSpecOf(e).pool?.priorityStep || weatherLegacyPresets[e.name]?.pool?.priorityStep)]).filter(([,step])=>step).sort((a,b)=>a[1].order-b[1].order);
+  const steps = Object.values(byName).map(e=>[e,weatherSpecOf(e).pool?.priorityStep]).filter(([,step])=>step).sort((a,b)=>a[1].order-b[1].order);
   for(const [e,step] of steps){
     if(step.whenCelestialGates?.some(k=>!weatherSignal(cel,k)) || step.whenRegionIds&&!(step.whenRegionIds.some(id=>Object.hasOwn(getEffectiveGeo().legacyGeoRedirects,id))?effGeoMatchesScope(effGeoResolveScope({regionIds:step.whenRegionIds}),region.id,locInfoOpt?.subRegionId):step.whenRegionIds.includes(region.id))
       || step.whenSiteTags?.some(k=>!region.tags.includes(k)) || step.whenPeriods&&!step.whenPeriods.includes(dt.periodId)

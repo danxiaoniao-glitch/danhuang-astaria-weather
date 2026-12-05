@@ -52,13 +52,10 @@ function pickPoolRow(rows, roll, total) {
 
 function pickWeighted(candidates, rVal, chasedSet, blacklistSet) {
   if (!candidates.length) return null;
-  const hasChased = Boolean(chasedSet?.size);
-  const hasBlocked = Boolean(blacklistSet?.size && candidates.some(candidate => blacklistSet.has(candidate.name)));
-  if (!hasChased && !hasBlocked) {
-    const index = Math.min(candidates.length - 1, Math.floor(rVal * candidates.length));
-    return candidates[index];
-  }
-  const rows = candidates.map(entry => ({ entry, weight: getCandidateWeight(entry.name, chasedSet, blacklistSet) }));
+  const rows = candidates.map(entry => {
+    const key = entry.id ?? entry.codexId ?? entry.name;
+    return { entry, weight: getCandidateWeight(key, chasedSet, blacklistSet) };
+  });
   const total = rows.reduce((sum, row) => sum + row.weight, 0);
   return pickPoolRow(rows, rVal, total)?.entry || null;
 }
@@ -85,7 +82,7 @@ function drawSingleWithBlank(rows, roll, blankWeight = 0, audit = {}) {
 }
 
 function drawWithoutReplacement(rows, count, rollForDraw, audit = {}) {
-  let remaining = Array.isArray(rows) ? rows.filter(row => row && Number(row.weight) > 0).map(row => ({ ...row })) : [];
+  let remaining = Array.isArray(rows) ? rows.filter(row => row && Number(row.weight) > 0) : [];
   const draws = [];
   for (let index = 0; index < Math.max(0, Number(count) || 0) && remaining.length; index++) {
     const total = remaining.reduce((sum, row) => sum + Number(row.weight), 0);

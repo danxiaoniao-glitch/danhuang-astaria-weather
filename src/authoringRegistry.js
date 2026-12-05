@@ -17,29 +17,6 @@ const { DEV_TIER_META, COVENANT_CLAUSES, createDefaultDevForm, buildAuthoringGui
 const { rand01 } = require('./poolKernel');
 const { poolAdmResolve } = require('./poolAdmission');
 const authoringDefaultSignals = ['axis.temperature','axis.moisture','axis.mana'];
-function createWeatherAuthoringFacade(host, refresh) {
-  function requireWeather(domainId) {
-    if (domainId !== 'weather') throw new TypeError(`No authoring adapter for ${domainId}`);
-  }
-  return {
-    getDomainMeta(domainId) {
-      requireWeather(domainId);
-      return { DEV_TIER_META, COVENANT_CLAUSES, createDefaultDevForm, buildAuthoringGuideText };
-    },
-    async listWritableBooks() { return listAvailableWorldbooks(host); },
-    previewEntry(domainId, form) {
-      requireWeather(domainId);
-      const entry = buildTavernWorldbookEntry(form, 0);
-      return { title: entry.name, content: entry.content, entry };
-    },
-    async saveEntry(domainId, form) {
-      requireWeather(domainId);
-      const result = await savePhenomenonToWorldbook(host, form);
-      if (result.ok) await refresh();
-      return { ...result, bookName: result.book };
-    }
-  };
-}
 
 function authoringManifestPersistence(manifest) {
   const declaration = manifest?.persistenceProfile ?? manifest?.persistence;
@@ -197,10 +174,10 @@ function createAuthoringWeatherSampler() {
 
 function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContext) {
   const weatherMatrix = createAuthoringWeatherSampler();
-  const weather=createWeatherAuthoringFacade(host,refresh), adapters=new Map(), canonical=id=>id==='phenomena'?'phenology':id;
+  const adapters=new Map(), canonical=id=>id==='phenomena'?'phenology':id;
   const protocols={weather:'rules',creature:'creature-rules',phenology:'phenology-rules'};
-  const specs={weather:{entryPrefix:'[DLC][天气]'},creature:{entryPrefix:'[DLC][魔物]'},phenology:{entryPrefix:'[DLC][现象]'},plant:{entryPrefix:'[DLC][植物]'},material:{entryPrefix:'[DLC][材料]'}};
-  function meta(id){id=canonical(id);const value=adapters.get(id)||specs[id];if(!value)throw Error('Unknown authoring domain: '+id);return id==='weather'?{...weather.getDomainMeta(id),...value}:value;}
+  const specs={weather:{entryPrefix:'[DLC][天气]',DEV_TIER_META,COVENANT_CLAUSES,createDefaultDevForm,buildAuthoringGuideText},creature:{entryPrefix:'[DLC][魔物]'},phenology:{entryPrefix:'[DLC][现象]'},plant:{entryPrefix:'[DLC][植物]'},material:{entryPrefix:'[DLC][材料]'}};
+  function meta(id){id=canonical(id);const value=adapters.get(id)||specs[id];if(!value)throw Error('Unknown authoring domain: '+id);return {...value};}
   const hasError=ds=>ds.some(d=>d.severity==='error');
   const uniqueDiagnostics=ds=>[...new Map(ds.map(d=>[`${d.line}:${d.code}:${d.fieldPath}`,d])).values()].sort((a,b)=>a.line-b.line);
   function parseEntry(id,raw){return id==='weather'?parseLoreEntries([raw]).all[0]:id==='creature'?parseCreatureEntries([raw])[0]:['plant','material'].includes(id)?floraMaterialParseW3ResourceEntries([raw]).all[0]:parsePhenomenaEntries([raw])[0];}
@@ -257,7 +234,7 @@ function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContex
       diagnostics.push(...(parseEntry(id,entry)?.diagnostics||[]));
       return {title,content,entry,diagnostics,canSave:!hasError(diagnostics)};
     }
-    const native=id==='weather'?weather.previewEntry(id,form).entry:devWorldbookDefaults(form);
+    const native=id==='weather'?buildTavernWorldbookEntry(form,0):devWorldbookDefaults(form);
     const title=form.comment||form.sourceEntry?.comment||native.comment||`${a.entryPrefix}[${form.name}]`;
     const original=form.sourceContent??form.sourceEntry?.content??form.rawEntry?.content;
     const originalNarrative=typeof original==='string'&&protocols[id]?stripWorkshopMeta(compileXsmNaturalYaml(original,id,getEffectiveGeo()).split.narrativeBody):null;
@@ -358,7 +335,7 @@ function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContex
     const live=run(snap.location?.raw,snap.worldTime||time(view.time.month,view.time.day)); const radar=evaluateEntryRadar(entry,live);
     return {...radar,heatmap:weatherMatrix(entry,catalog,snap),diagnostics};
   }
-  return {getDomainMeta:meta,previewEntry:preview,inspectEntry,listWritableBooks:weather.listWritableBooks,evaluateDraftLive,exportWorldbook:exportBook,importWorldbook:importBook,
+  return {getDomainMeta:meta,previewEntry:preview,inspectEntry,listWritableBooks:()=>listAvailableWorldbooks(host),evaluateDraftLive,exportWorldbook:exportBook,importWorldbook:importBook,
     listDomainSignals,getDomainSignal,registerSignal,resolveSignalOptions,getDomainSignalPresets:()=>DOMAIN_SIGNAL_PRESETS,
     registerAdapter(id,adapter){adapters.set(id,adapter);return ()=>adapters.get(id)===adapter && adapters.delete(id);},
     async saveEntry(id, form) {

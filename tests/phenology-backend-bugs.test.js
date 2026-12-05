@@ -2,7 +2,8 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { createAuthoringRegistry } = require('../src/authoringRegistry');
 const { parsePhenomenaEntries, evaluatePhenomenaRule } = require('../src/phenologyRuleEngine');
-const { computeWorldWeather } = require('../src/engine');
+const { computeWorldWeather, isManaResonanceConflict } = require('../src/engine');
+const { migrateChatVarsOnce } = require('../src/saveMigration');
 const { buildPromptResult, getRealismTokenStats, estimateTextTokens, saveWeatherToChat } = require('../src/bridge');
 const { REGIONS, SUBREGION_BY_ID } = require('../src/regions');
 const directorBoundary = '现象仅提供客观环境氛围与背景动向，勿强行扭转主角与核心在场角色当前的主观情绪或打断主线行动。';
@@ -11,6 +12,32 @@ const entries = parsePhenomenaEntries(book);
 const byUid = uid => entries.find(e=>book.entries[uid].comment.endsWith(`[${e.name}]`));
 const snapshot = computeWorldWeather({seed:'regression',worldTime:'复兴纪元488年-3月-15日-星期一-14:00',worldLocation:'诺斯加德-白港'});
 const studio = host => createAuthoringRegistry(host,()=>{},()=>snapshot,()=>null);
+
+test('canonical save migration is reference-preserving and empty scenes stay null',()=>{
+  const history=[{msgId:1,snapshot:{},creaturePicked:[],creatureScene:null}];
+  const journal=[{floor:1,msgId:1}];
+  const result=migrateChatVarsOnce({astaria_weather_history:history,astaria_creature_journal:journal});
+  assert.equal(result.changed,false);
+  assert.deepEqual(result.changedKeys,[]);
+  assert.equal(result.vars.astaria_weather_history,history);
+  assert.equal(result.vars.astaria_creature_journal,journal);
+  assert.equal(result.vars.astaria_weather_history[0].creatureScene,null);
+});
+
+test('legacy picked scenes are synthesized and normalized arrays retain identity',()=>{
+  const snapshot={environment:{location:{regionId:'augustium',subRegionId:'augustium_redhill'},time:{periodId:'day',totalDays:0},seed:'s'}};
+  const history=[{msgId:3,snapshot,creaturePicked:['x']}];
+  const migrated=migrateChatVarsOnce({astaria_weather_history:history});
+  assert.equal(migrated.changed,true);
+  assert.deepEqual(migrated.vars.astaria_weather_history[0].creatureScene,{key:JSON.stringify(['s','augustium','augustium_redhill',0,'day']),turn:0,msgId:3,id:'x'});
+  const normalized=migrated.vars.astaria_weather_history;
+  const again=migrateChatVarsOnce({astaria_weather_history:normalized});
+  assert.equal(again.changed,false);assert.equal(again.vars.astaria_weather_history,normalized);
+});
+
+test('global fixed legacy weather blocks mana resonance',()=>{
+  assert.equal(isManaResonanceConflict({name:'魔力失衡',tier:'mana'}, {}, ['魔力落潮']),true);
+});
 
 test('new non-weather entries use the same selective policy as weather; key and strategy agree',()=>{
   const a=studio({}); a.registerAdapter('custom_test',{entryPrefix:'[DLC][测试]'});

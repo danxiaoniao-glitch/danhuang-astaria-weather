@@ -3,11 +3,31 @@
 // One-shot normalization for chat-save compatibility. This module only converts
 // persisted data; it never reads stat_data and never writes to the host itself.
 function saveMigrationFiniteFloor(value, fallback = null) {
+  if (value == null || value === '') return fallback;
   const floor = Number(value);
   return Number.isSafeInteger(floor) ? floor : fallback;
 }
 
+function saveMigrationSceneKey(snapshot) {
+  const view = snapshot?.environment || snapshot;
+  const { location, time } = view || {};
+  const seed = snapshot?.seed ?? view?.seed;
+  if (!location?.regionId || !time?.periodId) return null;
+  const day = time.totalDays ?? [time.year, time.month, time.day].join('-');
+  return JSON.stringify([seed, location.regionId, location.subRegionId || '', day, time.periodId]);
+}
+
 function saveMigrationHistory(raw) {
+  if (Array.isArray(raw)) {
+    let previous = -Infinity;
+    let canonical = true;
+    for (const row of raw) {
+      if (!row || typeof row !== 'object' || !Object.hasOwn(row, 'snapshot') || !Number.isSafeInteger(row.msgId) || row.msgId <= previous
+        || (row.creatureScene === undefined && Array.isArray(row.creaturePicked) && row.creaturePicked.length > 0)) { canonical = false; break; }
+      previous = row.msgId;
+    }
+    if (canonical) return raw;
+  }
   const rows = Array.isArray(raw)
     ? raw
     : raw && typeof raw === 'object'
@@ -16,8 +36,10 @@ function saveMigrationHistory(raw) {
   const normalized = rows
     .map((row, index) => {
       if (!row || typeof row !== 'object') return null;
-      const msgId = saveMigrationFiniteFloor(row.msgId ?? row.messageId ?? row.id, index);
+      const hasFloor = row.msgId != null || row.messageId != null || row.id != null;
+      const msgId = saveMigrationFiniteFloor(row.msgId ?? row.messageId ?? row.id, Array.isArray(raw) && !hasFloor ? index : null);
       const snapshot = row.snapshot ?? row.weather ?? row.state ?? row;
+      if (!Number.isSafeInteger(msgId)) return null;
       return { ...row, msgId, snapshot };
     })
     .filter(Boolean)
@@ -29,6 +51,15 @@ function saveMigrationHistory(raw) {
 
 function saveMigrationCreatureJournal(raw) {
   const rows = Array.isArray(raw) ? raw : raw && typeof raw === 'object' ? Object.values(raw) : [];
+  if (Array.isArray(raw)) {
+    let previous = -Infinity;
+    let canonical = true;
+    for (const row of rows) {
+      if (!row || typeof row !== 'object' || !Number.isSafeInteger(row.floor) || row.floor <= previous || !Number.isSafeInteger(row.msgId)) { canonical = false; break; }
+      previous = row.floor;
+    }
+    if (canonical) return raw;
+  }
   return rows.map(row => {
     if (!row || typeof row !== 'object') return null;
     const floor = saveMigrationFiniteFloor(row.floor ?? row.msgId ?? row.messageId);
@@ -38,29 +69,40 @@ function saveMigrationCreatureJournal(raw) {
 }
 
 function saveMigrationCreatureScene(row) {
-  if (!row || typeof row !== 'object') return row;
-  if (row.creatureScene || !row.creaturePicked) return row;
-  return { ...row, creatureScene: row.creaturePicked };
+  if (!row || typeof row !== 'object' || row.creatureScene !== undefined || !Array.isArray(row.creaturePicked) || !row.creaturePicked.length) return row;
+  const key = saveMigrationSceneKey(row.snapshot);
+  return key ? { ...row, creatureScene: { key, turn: 0, msgId: row.msgId, id: row.creaturePicked[0] } } : row;
 }
 
 function saveMigrationFloorLedger(vars) {
   const source = vars && typeof vars === 'object' ? vars : {};
   const migrated = { ...source };
+  const changedKeys = [];
   if (Object.hasOwn(source, 'astaria_weather_history')) {
-    migrated.astaria_weather_history = saveMigrationHistory(source.astaria_weather_history).map(saveMigrationCreatureScene);
+    const rows = saveMigrationHistory(source.astaria_weather_history);
+    let value = rows;
+    for (let index = 0; index < rows.length; index++) {
+      const migratedRow = saveMigrationCreatureScene(rows[index]);
+      if (migratedRow !== rows[index]) {
+        value = rows.slice();
+        value[index] = migratedRow;
+        for (let next = index + 1; next < rows.length; next++) value[next] = saveMigrationCreatureScene(rows[next]);
+        break;
+      }
+    }
+    if (value !== source.astaria_weather_history) { migrated.astaria_weather_history = value; changedKeys.push('astaria_weather_history'); }
   }
   if (Object.hasOwn(source, 'astaria_creature_journal')) {
-    migrated.astaria_creature_journal = saveMigrationCreatureJournal(source.astaria_creature_journal);
+    const value = saveMigrationCreatureJournal(source.astaria_creature_journal);
+    if (value !== source.astaria_creature_journal) { migrated.astaria_creature_journal = value; changedKeys.push('astaria_creature_journal'); }
   }
-  return migrated;
+  return { vars: migrated, changedKeys };
 }
 
 function migrateChatVarsOnce(vars) {
   const source = vars && typeof vars === 'object' ? vars : {};
-  const migrated = saveMigrationFloorLedger(source);
-  const changed = ['astaria_weather_history', 'astaria_creature_journal'].some(key =>
-    Object.hasOwn(source, key) && JSON.stringify(migrated[key]) !== JSON.stringify(source[key]));
-  return { vars: migrated, changed };
+  const migration = saveMigrationFloorLedger(source);
+  return { vars: migration.vars, changedKeys: migration.changedKeys, changed: migration.changedKeys.length > 0 };
 }
 
-module.exports = { migrateChatVarsOnce, saveMigrationHistory, saveMigrationCreatureJournal, saveMigrationFloorLedger };
+module.exports = { migrateChatVarsOnce, saveMigrationHistory, saveMigrationCreatureJournal, saveMigrationFloorLedger, saveMigrationSceneKey };

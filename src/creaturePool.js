@@ -5,7 +5,7 @@ const { parseCreatureEntries, readEnvironment, evaluateGates } = require('./crea
 const { replayCreatureJournal, creatureLitKeys } = require('./creatureJournal');
 const { findBracketedLoreTerms, parseBracketPair } = require('./loreScanner');
 const { CREATURE_BASE_FRAGMENT_KEYS, evaluateCreature, getCreaturePoolGateMode } = require('./creatures');
-const { rand01, BLACKLIST_WEIGHT, getCandidateWeight, resolvePoolPolicy, pickPoolRow, scanPriorWindow } = require('./poolKernel');
+const { rand01, BLACKLIST_WEIGHT, getCandidateWeight, resolvePoolPolicy, pickPoolRow, drawWithoutReplacement, scanPriorWindow } = require('./poolKernel');
 
 const CREATURE_POOL_GATES = {
   sanctuary: { limit: 0, label: '结界庇护' },
@@ -59,7 +59,7 @@ function creatureResidence(history, msgId, turn, sceneKey) {
   const latest = floors.reduce((last, floor) => !last || Number(floor.msgId) > Number(last.msgId) ? floor : last, null);
   if (!sceneKey || !latest) return null;
   const scene = latest.creatureScene;
-  if (scene) return scene.key === sceneKey ? scene : null;
+  if (scene && typeof scene === 'object' && !Array.isArray(scene) && scene.key) return scene.key === sceneKey ? scene : null;
   // Histories from the previous release did not persist a scene record.
   const legacy = floors.filter(floor => floor.creaturePicked?.length && creatureSceneKey(floor.snapshot) === sceneKey)
     .sort((a, b) => Number(b.msgId) - Number(a.msgId))[0];
@@ -227,7 +227,8 @@ function evaluateCompanionRail({entries=[],snapshot={},history=[],msgId,turnInde
     const passed = gateRoll < chance;
     const pickRoll = passed ? roll(`${salt}|pick`) : null;
     const total = passed || draws ? remaining.reduce((sum, item) => sum + item.weight, 0) : 0;
-    const row = passed ? pickPoolRow(remaining, pickRoll, total) : null;
+    const drawResult = passed ? drawWithoutReplacement(remaining, 1, () => pickRoll) : { draws: [] };
+    const row = drawResult.draws[0] || null;
     if (draws) recordDraw(draw + 1, chance, gateRoll, pickRoll, row, total, row ? 'picked' : 'miss',
       row ? '命中候选权重区间，后续不放回' : '随机抽签未中（伴生门槛）');
     if (!row) break;

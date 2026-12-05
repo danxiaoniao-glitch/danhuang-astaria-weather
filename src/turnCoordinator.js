@@ -1,7 +1,7 @@
 const { domainFrozenDto } = require('./domainRegistry');
 const { resolveSafetySite, projectPhysicalTempC, buildBlackboardBase, projectSiteSafety } = require('./envKernel');
 const { SCRIPT_VERSION, DEFAULT_CDN_REPO, createCdnVersionChecker, loadCdnConfig, saveCdnConfig, fetchAndRunCdnBundle } = require('./cdnUpdater');
-const { evaluatePhenology, computePressureSlots } = require('./phenology');
+const { evaluatePhenology, preparePhenologyReplay } = require('./phenology');
 const { scanActiveWorldbooks, parseBracketPair, extractGeoPatchesFromLorebooks, loreGeoMetadataOnly, normalizeMacroCategory, getLoreAuthorSource } = require('./loreScanner');
 const { REGION_BY_ID, SUBREGION_BY_ID, resolveLocation } = require('./regions');
 const { getEffectiveGeo, getGeoRevision, applyEffectiveGeoPatches, normalizeGeoPatchPayload, locateNormalizedPoint, getSubRegionShape,
@@ -315,15 +315,17 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens }) {
     let blackboard = buildBlackboardBase({snapshot:{...snapshot,msgId:turnCtx.msgId},history});
     let currentEnvView = blackboard.base.environment;
     let pressureReady = false;
+    let preparedReplay = null;
+    const ensurePressureReplay = () => {
+      if (preparedReplay) return preparedReplay;
+      preparedReplay = preparePhenologyReplay({...snapshot,environment:currentEnvView},history,null,{msgId:turnCtx.msgId,
+        pickedEntries:domains.getCatalog('phenology')?.all || [], blackboard});
+      return preparedReplay;
+    };
     const ensurePressure = () => {
       if (pressureReady) return;
-      const slots = computePressureSlots({...snapshot,environment:currentEnvView},history,null,{msgId:turnCtx.msgId,
-        pickedEntries:domains.getCatalog('phenology')?.all || []});
+      const slots = ensurePressureReplay().slots;
       const pressure = Object.fromEntries(Object.entries(slots).map(([key,value])=>[key,value.value]));
-      for (const effect of blackboard.activeCrossTickEffects) if (effect.axis.startsWith('slot.')) {
-        const key = effect.axis.slice(5);
-        if (Object.hasOwn(pressure,key)) pressure[key] = Math.max(0,Math.min(155,pressure[key] + effect.offset));
-      }
       blackboard = Object.freeze({...blackboard,base:Object.freeze({...blackboard.base,pressure:Object.freeze(pressure)})});
       pressureReady = true;
     };
@@ -341,6 +343,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens }) {
       if (spec.id !== 'phenology' && !pressureReady && spec.id.startsWith('custom_')) ensurePressure();
       const phaseSnapshot=Object.freeze({...frozenSnapshot,environment:currentEnvView});
       const args = { turnCtx, envView:currentEnvView, blackboard, catalog, poolPolicy: policy, journalState, history,
+        ...(spec.id === 'phenology' ? { preparedReplay: ensurePressureReplay() } : {}),
         upstream: domainFrozenDto(Object.fromEntries(spec.consumes.map(id => [id, outputs[id]]))),
         promptEstimateTokens: estimateTokens };
       const signalCtx = Object.freeze({ envView:currentEnvView, blackboard, snapshot:phaseSnapshot, upstream:args.upstream, phenologyState:args.upstream.phenology,
