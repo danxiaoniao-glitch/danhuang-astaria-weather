@@ -16,8 +16,13 @@ const { createTurnCoordinator, createTurnRuntime } = require('../src/turnCoordin
 const { buildVirtualGreenLightIndex, buildWorldMaterialsPrompt, w3RefKey } = require('../src/virtualGreenLight');
 const worldbook = Object.values(require('../worldbooks/世界的世界书.json').entries);
 
-function fixture({ seed = 'v21-causal-5' } = {}) {
-  const rows = worldbook.map(row => row.uid === 0 ? { ...row, content: row.content.replace(/^  材料分类:/m, '    材料分类:') } : row);
+function fixture({ seed = 'v21-causal-5', admitSpringWater = false } = {}) {
+  const rows = worldbook.map(row => {
+    if (row.uid === 0) return { ...row, content: row.content.replace(/^  材料分类:/m, '    材料分类:') };
+    // Exercise the causal channel with an eligible target; the published card is codex-only.
+    if (admitSpringWater && row.uid === 2) return { ...row, content: row.content.replace(/^\s*刷新模式: 仅图鉴\r?\n/m, '') };
+    return row;
+  });
   const vars = { astaria_weather_seed: seed, stat_data: { 世界: { 地点: '白石镇', 时间: '489年5月5日 12:00' } } };
   const messages = [{ role: 'user', message: '沿石路出发。' }];
   const commits = [];
@@ -93,7 +98,7 @@ test('default-off preference is normalized, persists with shared keys, and never
 
 test('a committed turn audits actual phenomenon, companion, causal, wake and explicit deliveries', async t => {
   const calls = capture(t);
-  const { runtime, vars, messages, commits } = fixture();
+  const { runtime, vars, messages, commits } = fixture({ admitSpringWater: true });
   const api = runtime.astariaApi;
   await api.store.patchPrefs({ debugInjectionLog: true });
   const catalog = api.domains.getCatalog('material');

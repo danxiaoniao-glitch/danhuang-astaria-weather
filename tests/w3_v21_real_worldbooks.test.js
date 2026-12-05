@@ -2,15 +2,16 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { createHash } = require('node:crypto');
-const { parseLoreEntries, w3ReadEntity, extractImageUrls } = require('../src/loreScanner');
+const { parseLoreEntries, w3ReadEntity, extractImageUrls, scanActiveWorldbooks } = require('../src/loreScanner');
+const { createDomainRegistry } = require('../src/domainRegistry');
 const { parseCreatureEntries, evaluateCreature } = require('../src/creatures');
 const { parsePhenomenaEntries, evaluatePhenomenaRule } = require('../src/phenologyRuleEngine');
-const { parseW3ResourceEntries, floraMaterialEntryGate } = require('../src/floraMaterialPool');
+const { parseW3ResourceEntries, floraMaterialEntryGate, createMaterialDomain } = require('../src/floraMaterialPool');
 const { buildImpactIndex, resolveImpacts, parseImpactDirectives } = require('../src/impactBridge');
-const { readSite } = require('../src/phenology');
+const { readSite, createPhenologyDomain, createPhenologyExtensions } = require('../src/phenology');
 const { resolveLocation } = require('../src/regions');
-const { computeWorldWeather, evaluateEntryRadar, extractChasedPhenomena, matchEntryCondition } = require('../src/engine');
-const { creatureSelectRemoteHook, evaluateCompanionRail } = require('../src/creaturePool');
+const { computeWorldWeather, evaluateEntryRadar, extractChasedPhenomena, matchEntryCondition, createWeatherDomain } = require('../src/engine');
+const { creatureSelectRemoteHook, evaluateCompanionRail, createCreatureDomain } = require('../src/creaturePool');
 
 function readBook(file) {
   const bytes=fs.readFileSync(file);
@@ -27,15 +28,43 @@ const byUid=(rows,id)=>rows.find(row=>row.sourceUid===id);
 const world=(where,time='489年5月5日 12:00')=>computeWorldWeather({seed:'v21-real',worldLocation:where,worldTime:time});
 const local=(where,month=5,periodId='noon')=>({...resolveLocation(where),month,periodId});
 
+test('the unified book has 249 rows and all new phenomena parse without diagnostics',async()=>{
+  assert.equal(W.length,249);
+  assert.equal(W.filter(row=>row.enabled!==false&&!row.disable).length,248);
+  const entities=W.map(row=>w3ReadEntity(row));
+  // The authored totals include overview rows; the runtime weather catalog does not.
+  assert.equal(entities.filter(row=>row?.subkind==='weather').length,73);
+  assert.equal(entities.filter(row=>row?.subkind==='disaster').length,22);
+  const registry=createDomainRegistry();
+  for(const spec of [createWeatherDomain(),createCreatureDomain(),createPhenologyDomain(createPhenologyExtensions()),createMaterialDomain()]) registry.registerDomain(spec);
+  const reports=[];
+  await scanActiveWorldbooks({getGlobalWorldbookNames:()=>['阿斯塔利亚 · 世界'],getWorldbook:()=>W},
+    report=>reports.push(report),all=>{
+      registry.ingest(all);
+      return registry.getCatalog('weather');
+    });
+  const report=reports.find(row=>row.status==='completed');
+  assert.deepEqual(report?.warnings,[]);
+  const catalog=registry.getCatalog('weather');
+  assert.equal(catalog.all.length,92);
+  assert.equal(catalog.all.filter(row=>row.tier==='disaster').length,21);
+  const ingestedPhenomena=registry.getCatalog('phenology').all;
+  assert.equal(ingestedPhenomena.length,64);
+  assert.equal(registry.getCatalog('creature').all.length,16);
+  const ingestedResources=registry.getCatalog('material');
+  assert.equal(ingestedResources.all.length,73);
+  assert.equal(ingestedResources.plants.length,22);
+  assert.equal(ingestedResources.materials.length,51);
+  for(const [uid,name] of [[220,'曼德拉草大声唱！'],[246,'小动物打架'],[247,'猫咪的午夜会'],[248,'群星正位之时']]){
+    assert.equal(byUid(ingestedPhenomena,uid)?.name,name);
+    assert.deepEqual(w3ReadEntity(W.find(row=>row.uid===uid)).diagnostics,[],name);
+  }
+});
+
 test('real W and M catalogs parse every enabled dossier and preserve image ordering', {skip:!M&&`missing ${external}`},()=>{
   const monsters=parseCreatureEntries(M);
-  assert.equal(weather.all.length,92);
-  assert.equal(phenomena.length,60);
-  assert.equal(worldMonsters.length,16);
   assert.equal(monsters.filter(e=>!e.disabled).length,111);
   assert.deepEqual(monsters.filter(e=>e.disabled).map(e=>e.name),['潮陆裂天·本体']);
-  assert.equal(resources.all.length,47);
-  assert.equal(resources.plants.length,8);
   assert.ok([W,M].every(book=>book.every(row=>!/仙子小鼠|黑帽星杖猫/.test(row.content))));
   for(const [book,entries] of [[W,worldMonsters],[M,monsters.filter(e=>!e.disabled)]]){
     for(const raw of book){
@@ -104,7 +133,7 @@ test('W/61 and W/59 preserve the authored season and three geographic branches',
   const bloom=byUid(resources.plants,61), fungus=byUid(resources.plants,59);
   assert.deepEqual(bloom.allowedMonths,[3,4,5]);
   assert.deepEqual(fungus.allowedMonths,[4,5,6,7,8]);
-  assert.equal(resources.plants.filter(row=>row.allowedMonths.length).length,6);
+  assert.equal(resources.plants.filter(row=>row.allowedMonths.length).length,16);
   for(const plant of resources.plants)assert.deepEqual(plant.allowedPeriods,[],plant.name);
   for(const periodId of ['morning','noon','dusk','night'])assert.equal(floraMaterialEntryGate(bloom,local('翠庭城',5,periodId)).ok,true);
   assert.equal(floraMaterialEntryGate(bloom,local('翠庭城',10)).ok,false);
@@ -126,5 +155,5 @@ test('W impact directives resolve completely including W/64→31 and W/86→2',(
     directives+=parsed.directives.length;
     if(raw.uid===64||raw.uid===86)assert.ok(resolved.contributions.some(row=>row.guaranteed&&row.targetName===byUid(resources.all,raw.uid===64?31:2).name));
   }
-  assert.deepEqual([lines,directives],[73,169]);
+  assert.deepEqual([lines,directives],[74,170]);
 });

@@ -134,7 +134,7 @@ test('two settings writers serialize fresh disk reads, migrate old leaves and fa
   assert.equal(refused.getWakeQuotaConfig().revision, 0);
 });
 
-function wakeRuntimeFixture({ seed = 'v21-wake', location = '迷雾村' } = {}) {
+function wakeRuntimeFixture({ seed = 'v21-wake', location = '迷雾村', rows = worldbook } = {}) {
   const vars = { astaria_weather_seed: seed, stat_data: { 世界: { 地点: location, 时间: '489年5月5日 12:00' }, 主角: { 背包: ['原有物品'] } } }; 
   const messages = [{ role: 'user', message: '出发。' }];
   const commits = [];
@@ -153,7 +153,7 @@ function wakeRuntimeFixture({ seed = 'v21-wake', location = '迷雾村' } = {}) 
   const domains = createDomainRegistry();
   const phenologyExtensions = createPhenologyExtensions();
   for (const spec of [createWeatherDomain(), createCreatureDomain(), createPhenologyDomain(phenologyExtensions), createMaterialDomain()]) domains.registerDomain(spec);
-  domains.ingest(worldbook);
+  domains.ingest(rows);
   const storage = memoryStorage();
   const prefsStore = createSharedPrefsStore(createUiLayoutVault(storage), {});
   const pools = createPoolCodexService(domains, storage);
@@ -202,8 +202,25 @@ test('host runtime scans beyond the old tail limit, atomically delivers a cue an
   assert.equal(vars.astaria_weather_history.some(row => row.msgId === 2), false);
 });
 
-test('a real 清泉涌现 pick stages one bounded causal card and journal entry together', async () => {
-  const { runtime, vars, messages, commits } = wakeRuntimeFixture({ seed: 'v21-causal-5', location: '白石镇' });
+test('the published 清泉涌现 pick cannot deliver its explicitly codex-only target', async () => {
+  const { runtime, messages, commits } = wakeRuntimeFixture({ seed: 'v21-causal-5', location: '白石镇' });
+  const api = runtime.astariaApi;
+  const target = api.domains.getCatalog('material').all.find(row => row.sourceUid === 2);
+  assert.equal(target.admission.reason, 'explicit_codex_only');
+  messages.push({ role: 'assistant', message: '沿着石路前行。' });
+  await runtime.syncLatest(false);
+  assert.equal(api.domains.getEvaluatedState('phenology').picked?.name, '清泉涌现');
+  const committed = commits.findLast(patch => patch.astaria_weather_history);
+  assert.doesNotMatch(committed.astaria_inject_material.text, /山泉活水/);
+  assert.deepEqual(committed.astaria_weather_history.at(-1).domains.material.wake.guaranteedKeys, []);
+  assert.ok(!committed.astaria_domain_material_journal?.some(row => row.entryId === target.id));
+});
+
+test('a real 清泉涌现 pick stages one bounded causal card and journal entry together when its target is eligible', async () => {
+  // Only the fixture target changes; the real phenomenon and competing pool keep their authored rules.
+  const rows = worldbook.map(row => row.uid === 2
+    ? { ...row, content: row.content.replace(/^\s*刷新模式: 仅图鉴\r?\n/m, '') } : row);
+  const { runtime, vars, messages, commits } = wakeRuntimeFixture({ seed: 'v21-causal-5', location: '白石镇', rows });
   const api = runtime.astariaApi;
   const target = api.domains.getCatalog('material').all.find(row => row.sourceUid === 2);
   messages.push({ role: 'assistant', message: '沿着石路前行。' });

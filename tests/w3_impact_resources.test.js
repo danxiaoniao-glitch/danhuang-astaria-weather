@@ -26,16 +26,19 @@ function resource(name) {
 }
 
 test('real W3 plant/material catalogs produce stable, non-injecting resource snapshots', () => {
-  assert.equal(plants.length, 8);
-  assert.equal(materials.length, 39);
+  assert.equal(plants.length, 22);
+  assert.equal(materials.length, 51);
+  assert.equal(catalogs.all.length, 73);
   const args = { catalogs, site: site(), seed: 'w3-resource-stability', totalSlots: 11, policy: { allowExclusive: true } };
   const first = buildRegionalResources(args);
   const second = buildRegionalResources(args);
   assert.deepEqual(names(first), names(second));
   assert.equal(first.tokenCount, 0);
   assert.equal(first.promptText, '');
-  assert.equal(first.empty, false);
-  assert.equal(first.rows.every(row => row.entry && row.entry.name), true);
+  assert.equal(first.empty, true);
+  assert.equal(first.rows.length, 73);
+  assert.ok(first.rows.every(row => row.entry.name && row.entry.admission.channel === 'codex_only' && !row.eligibleHere));
+  assert.deepEqual(first.all, []);
   assert.deepEqual(first,second);
   assert.deepEqual(names(buildRegionalResources({...args,seed:'different',totalSlots:12})),names(first));
   assert.deepEqual(first.deliveredRefs,[]);
@@ -64,9 +67,17 @@ test('guaranteed impact retains an eligible resource, while source-creature drop
   const picked=parsePhenomenaEntries(raw).find(row=>row.sourceUid===64);
   const {contributions}=collectImpactContributions([{entry:picked,sourceDomain:'phenology'}],buildImpactIndex({material:catalogs}),{...site(),appliesAtSlot:24});
   const args={catalogs,site:site(),totalSlots:24,impacts:contributions,policy:{allowExclusive:true}};
-  const guaranteed=buildRegionalResources(args);
-  assert.equal(buildRegionalResources({...args,totalSlots:25}).guaranteedRefs.length,0);
-  assert.equal(buildRegionalResources({...args,site:site({siteName:'白石镇'})}).guaranteedRefs.length,0);
+  assert.equal(resource('温银天泪').admission.reason, 'explicit_codex_only');
+  assert.equal(resource('雨狩水核').admission.reason, 'explicit_codex_only');
+  assert.deepEqual(buildRegionalResources(args).guaranteedRefs, []);
+
+  // This positive fixture opts the two dossiers into resource matching. The
+  // real 249-entry book explicitly marks both as codex-only.
+  const fixtureCatalogs = parseW3ResourceEntries(raw.map(row => [31, 36].includes(row.uid)
+    ? { ...row, content: row.content.replace(/^\s*刷新模式: 仅图鉴\r?\n/m, '') } : row));
+  const guaranteed=buildRegionalResources({...args,catalogs:fixtureCatalogs});
+  assert.equal(buildRegionalResources({...args,catalogs:fixtureCatalogs,totalSlots:25}).guaranteedRefs.length,0);
+  assert.equal(buildRegionalResources({...args,catalogs:fixtureCatalogs,site:site({siteName:'白石镇'})}).guaranteedRefs.length,0);
   const prompt=buildWorldMaterialsPrompt({resources:guaranteed.candidates,estimateTokens:estimateTextTokens});
   const line=prompt.text.split('\n').find(row=>row.includes('受「天之泪雨·平息」'));
   assert.ok(line,prompt.text);
@@ -79,7 +90,7 @@ test('guaranteed impact retains an eligible resource, while source-creature drop
   assert.equal(guaranteedRow.guaranteed, true);
   assert.equal(guaranteedRow.guaranteedEffective, true);
 
-  const drop = resource('雨狩水核');
+  const drop = fixtureCatalogs.materials.find(row => row.sourceUid === 36);
   assert.equal(drop.sourceCreature, '游荡雨狩');
   const withoutSource = buildRegionalResources({ catalogs: { plants: [], materials: [drop] }, site: site(), seed: 'drop', totalSlots: 0 });
   assert.equal(withoutSource.all.length, 0);
