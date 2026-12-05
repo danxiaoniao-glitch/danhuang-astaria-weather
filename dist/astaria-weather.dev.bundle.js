@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.0.0-dev-e1d4e06a';
+  const ASTARIA_BUILD_TOKEN = '2.0.0-dev-70280bad';
 
 // ---- poolKernel.js ----
 // Domain-independent pool policy, weighted selection and floor history.
@@ -291,15 +291,21 @@ function createChatVarVault(host) {
       // Route legacy writers through one arbitration point, including replace-only hosts.
       if (key === 'replaceVariables') return undefined;
       if (key === 'getVariables' && typeof host.getVariables === 'function') {
-        return options => options?.type === 'chat' && active
-          ? vaultClone({ ...active.previous, ...active.patch })
-          : host.getVariables(options);
+        return options => {
+          if (options?.type !== 'chat' || !active) return host.getVariables(options);
+          if (!active.view) active.view = { ...active.previous, ...active.patch };
+          // Callers historically receive an isolated clone and may mutate nested
+          // arrays (journals/landmarks) before staging a replacement.
+          return vaultClone(active.view);
+        };
       }
       if (key === 'insertOrAssignVariables' && (typeof host.insertOrAssignVariables === 'function' || typeof host.replaceVariables === 'function')) {
         return (patch, options) => {
           if (options?.type !== 'chat') return host.insertOrAssignVariables?.(patch, options);
-          if (active) Object.assign(active.patch, vaultClone(patch));
-          else commit(host.getVariables?.(scope) || {}, patch);
+          if (active) {
+            Object.assign(active.patch, vaultClone(patch));
+            active.view = null;
+          } else commit(host.getVariables?.(scope) || {}, patch);
         };
       }
       return host[key];
@@ -311,7 +317,7 @@ function createChatVarVault(host) {
     if (active) throw new Error('Chat transactions must not be nested');
     const vars = host.getVariables?.(scope) || {};
     const previous = vaultClone(Object.fromEntries(Object.getOwnPropertyNames(vars).map(key => [key, vars[key]])));
-    const tx = { previous, patch: {}, afterCommit: [] };
+    const tx = { previous, patch: {}, view: null, afterCommit: [] };
     let result;
     active = tx;
     try {
@@ -5001,8 +5007,13 @@ const loreW3IsIndentKey = key => DOSSIER_SYSTEM_FIELDS.has(key) || loreW3ExtraIn
 const loreW3SourceKey=raw=>JSON.stringify([String(raw._world??raw.world??raw.book??''),raw.uid??String(raw.comment||raw.name||'')]);
 const loreW3Title=raw=>[raw.comment,raw.name].map(x=>String(x||'').trim()).filter(Boolean);
 const loreW3Management=name=>META_SKIP_NAMES.has(name.replace(/\s+v?\d+\.\d+\.\d+$/i,'').trim());
+const loreW3DossierCache = new WeakMap();
 
 function w3ReadDossier(raw) {
+  if (raw && typeof raw === 'object') {
+    const cached = loreW3DossierCache.get(raw);
+    if (cached) return cached;
+  }
   const original=String(raw?.content??raw??'');
   // Preserve physical line numbers while excluding workshop metadata from the parse copy.
   const body=original.replace(/<%[\s\S]*?%>/g,m=>m.replace(/[^\r\n]/g,' '));
@@ -5054,7 +5065,9 @@ function w3ReadDossier(raw) {
   }
   const note=noteRow?{label:noteRow.key,line:noteRow.line,text:readRecord(noteRow,second.line).text}:null;
   const w3=['出现大区','出现子区','出现城市/区域','出现地貌','栖息地貌','性质与神秘学定性','三维约束','三维偏好','天色前提'].some(k=>Object.hasOwn(fields,k));
-  return {w3,fields,records,note,parent:parent?.key??null,body:body.trim(),original,warnings};
+  const result={w3,fields,records,note,parent:parent?.key??null,body:body.trim(),original,warnings};
+  if (raw && typeof raw === 'object') loreW3DossierCache.set(raw,result);
+  return result;
 }
 
 function classifyWorldbookEntry(raw) {
@@ -5491,6 +5504,7 @@ function parseLoreEntries(rawEntries, opts) {
   const list = Array.isArray(rawEntries) ? rawEntries : Object.values(rawEntries || {});
   const items = [];
   const byName = {};
+  const scanWarnings = [];
 
   for (const raw of list) {
     if (!raw || loreGeoMetadataOnly(raw)) continue;
@@ -5503,7 +5517,10 @@ function parseLoreEntries(rawEntries, opts) {
     const name = m[2].trim();
     if (META_SKIP_NAMES.has(name.replace(/\s+v?\d+\.\d+\.\d+$/i, '').trim())) continue;
 
-    const w3Entity=classifyWorldbookEntry(raw)?.domain==='weather'?w3ReadEntity(raw):null;
+    const w3Classification = classifyWorldbookEntry(raw);
+    const w3Dossier = w3ReadDossier(raw);
+    if (w3Dossier.warnings?.length) scanWarnings.push(...w3Dossier.warnings);
+    const w3Entity=w3Classification?.domain==='weather'?w3ReadEntity(raw,w3Classification,w3Dossier):null;
     const natural=compileXsmNaturalYaml(raw.content,'weather',getEffectiveGeo());
     const hasNatural=natural.split.hasNatural, body=stripWorkshopMeta(natural.split.narrativeBody);
     const { publicBody:content, travelerNote, travelerNoteLabel, fields }=readLoreDossier(body,'weather',name,natural.split);
@@ -5621,6 +5638,7 @@ function parseLoreEntries(rawEntries, opts) {
   };
   // Keep the archival source inventory available without changing legacy JSON fingerprints.
   Object.defineProperty(result, 'sourceList', { value: list.filter(raw => raw && /^\[DLC\]\[(天气|灾厄|气象)\]/.test(String(raw.comment || raw.name || '').trim())), enumerable: false });
+  Object.defineProperty(result, 'scanWarnings', { value: scanWarnings, enumerable: false });
   return result;
 }
 
@@ -5630,6 +5648,10 @@ function parseLoreEntries(rawEntries, opts) {
  */
 async function scanActiveWorldbooks(host, onScanReportOrOpts, onRawEntries) {
   const scanOpts = typeof onScanReportOrOpts === 'function' ? { onScanReport: onScanReportOrOpts } : (onScanReportOrOpts || {});
+  if (scanOpts.force && scanOpts.cache && typeof scanOpts.cache === 'object') {
+    scanOpts.cache.catalog = null;
+    scanOpts.cache.bookNames = new Set();
+  }
   const { onScanReport } = scanOpts;
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
   const resolve = name => {
@@ -5682,25 +5704,49 @@ async function scanActiveWorldbooks(host, onScanReportOrOpts, onRawEntries) {
 
   const allEntries = [];
   const books = [];
+  const cache = scanOpts.cache && typeof scanOpts.cache === 'object' ? scanOpts.cache : null;
+  let allUnchanged = Boolean(cache?.catalog && cache?.bookNames && cache.bookNames.size === bookNames.size && [...bookNames].every(name => cache.bookNames.has(name)));
+  let cacheValid = true;
+  const stableEntryKey = entry => entry && typeof entry === 'object' ? JSON.stringify([entry.uid, entry.comment, entry.name, entry.content, entry.enabled, entry.disable, entry.position]) : String(entry);
   for (const wbName of bookNames) {
     try {
       const entries = await getWorldbook(wbName);
-      books.push({ name: wbName, status: Array.isArray(entries) ? 'read' : 'unexpected_response', entryCount: Array.isArray(entries) ? entries.length : 0 });
-      if (Array.isArray(entries)) {
-        for (const e of entries) {
-          if (e) allEntries.push({ ...e, _world: wbName });
-        }
-      }
+      if (!Array.isArray(entries)) { allUnchanged = false; cacheValid = false; cache?.books?.delete(wbName); books.push({ name: wbName, status: 'unexpected_response', entryCount: 0, unchanged: false }); continue; }
+      const fingerprint = JSON.stringify(entries.map(stableEntryKey));
+      const prior = cache?.books?.get(wbName);
+      const unchanged = prior && prior.fingerprint === fingerprint;
+      const rows = unchanged ? prior.rows : Array.isArray(entries) ? entries.filter(Boolean).map(e => ({ ...e, _world: wbName })) : [];
+      if (!unchanged) allUnchanged = false;
+      if (cache) { cache.books ||= new Map(); cache.books.set(wbName, { fingerprint, rows }); }
+      books.push({ name: wbName, status: Array.isArray(entries) ? 'read' : 'unexpected_response', entryCount: rows.length, unchanged: Boolean(unchanged) });
+      allEntries.push(...rows);
     } catch (e) {
+      allUnchanged = false;
+      cacheValid = false;
+      cache?.books?.delete(wbName);
       books.push({ name: wbName, status: 'read_failed', error: e?.message });
     }
   }
+  if (cache && allUnchanged && typeof onRawEntries !== 'function') {
+    cache.bookNames = new Set(bookNames);
+    report({ status: 'completed', books, rawEntryCount: cache.catalog.all.length, totalCount: cache.catalog.all.length,
+      enabledCount: cache.catalog.enabled.length, firstEnabledNames: cache.catalog.enabled.slice(0, 5).map(entry => entry.name),
+      warnings: cache.catalog.scanWarnings || [] , cached: true });
+    return cache.catalog;
+  }
   const suppliedCatalog = typeof onRawEntries === 'function' ? onRawEntries(allEntries, { ...scanOpts, books }) : null;
   const catalog = suppliedCatalog || parseLoreEntries(allEntries, scanOpts);
+  if (cache) {
+    cache.catalog = cacheValid ? catalog : null;
+    cache.bookNames = cacheValid ? new Set(bookNames) : new Set();
+  }
+  // The domain callback may return a prebuilt multi-domain catalog, so collect
+  // warnings from the same cached dossier objects without reparsing their text.
+  const warnings = allEntries.flatMap(raw => w3ReadDossier(raw).warnings || []);
   report({
     status: 'completed', books, rawEntryCount: allEntries.length, totalCount: catalog.all.length,
     enabledCount: catalog.enabled.length, firstEnabledNames: catalog.enabled.slice(0, 5).map(entry => entry.name),
-    warnings: typeof onScanReport === 'function' ? allEntries.flatMap(raw => w3ReadDossier(raw).warnings) : []
+    warnings
   });
   if (!catalog.enabled.length) console.warn('[AstariaWeather] 当前世界书未开启天象条目。');
   return catalog;
@@ -13558,6 +13604,51 @@ function createResolvedHost(rawHost, topWin = getHostTop(rawHost)) {
 }
 
 function createHostReaders(h) {
+  // TavernHelper deep-clones every returned message. Keep only a short-lived,
+  // immutable request cache and never ask it for the complete chat transcript.
+  const sliceCache = new Map();
+  const SLICE_WIDTH = 24;
+  const SLICE_CACHE_MS = 500;
+  const sliceKey = value => value == null ? 'tail' : String(Math.trunc(Number(value)));
+  const cloneRows = rows => Array.isArray(rows) ? rows.map(row => row && typeof row === 'object' ? { ...row } : row) : rows;
+  function readBoundedSlice(msgId, { start = null, end = null, cache = true } = {}) {
+    const latest = getLatestMessageId();
+    const upper = end == null ? (msgId == null ? latest : Math.trunc(Number(msgId))) : Math.trunc(Number(end));
+    if (!Number.isSafeInteger(upper) || upper < 0) return null;
+    const requestedLower = start == null ? Math.max(0, upper - SLICE_WIDTH + 1) : Math.max(0, Math.trunc(Number(start)));
+    if (requestedLower > upper) return [];
+    // Explicit recent-page callers provide aligned ranges themselves. A direct
+    // readChatSlice(msgId) must preserve the exact trailing window, including
+    // a non-aligned upper bound such as floor 598.
+    const lower = requestedLower;
+    const fetchUpper = upper;
+    const key = `${lower}-${fetchUpper}`;
+    const hit = cache && sliceCache.get(key);
+    if (hit && Date.now() - hit.at <= SLICE_CACHE_MS) return cloneRows(hit.rows);
+    const trim = list => {
+      if (!Array.isArray(list)) return null;
+      return list.filter((row, index) => {
+        const id = Number(row?.message_id ?? row?.msgId ?? row?.id);
+        const fallbackId = lower + index;
+        return Number.isSafeInteger(id) ? id >= requestedLower && id <= upper : fallbackId >= requestedLower && fallbackId <= upper;
+      });
+    };
+    try {
+      if (typeof h.getChatMessages === 'function') {
+        const raw = h.getChatMessages(`${lower}-${fetchUpper}`);
+        const list = Array.isArray(raw) ? raw : null;
+        if (list) { if (cache) sliceCache.set(key, { at: Date.now(), rows: list }); return cloneRows(trim(list)); }
+      }
+    } catch (e) { /* fall through to the local chat mirror */ }
+    try {
+      if (Array.isArray(h.SillyTavern?.chat)) {
+        const rows = h.SillyTavern.chat.slice(lower, fetchUpper + 1);
+        if (cache) sliceCache.set(key, { at: Date.now(), rows });
+        return cloneRows(trim(rows));
+      }
+    } catch (e) { /* ignore */ }
+    return null;
+  }
   function getLatestMessageId() {
     try {
       if (typeof h.getLastMessageId === 'function') {
@@ -13669,28 +13760,58 @@ function createHostReaders(h) {
   }
 
   function readChatSlice(msgId) {
-    try {
-      if (typeof h.getChatMessages === 'function') {
-        const range = msgId != null ? `0-${Math.max(0, Number(msgId))}` : -8;
-        const list = h.getChatMessages(range);
-        if (Array.isArray(list)) return list;
+    if (msgId == null) return readBoundedSlice(null, { start: null, end: getLatestMessageId() });
+    const id = Number(msgId);
+    if (!Number.isSafeInteger(id) || id < 0) return null;
+    return readBoundedSlice(id);
+  }
+  function readRecentSlices(msgId, maxPages = 1) {
+    const latest = msgId == null ? getLatestMessageId() : Math.trunc(Number(msgId));
+    if (!Number.isSafeInteger(latest) || latest < 0) return [];
+    const rows = [], seen = new Set();
+    const firstEnd = latest;
+    for (let page = 0, end = firstEnd; page < maxPages && end >= 0; page++, end -= SLICE_WIDTH) {
+      const start = Math.max(0, end - SLICE_WIDTH + 1);
+      const batch = readBoundedSlice(latest, { start, end });
+      if (!Array.isArray(batch)) break;
+      for (const row of batch) {
+        const id = Number(row?.message_id ?? row?.msgId ?? row?.id);
+        if (Number.isSafeInteger(id) && id > latest) continue;
+        const key = Number.isSafeInteger(id) ? `id:${id}` : row;
+        if (!seen.has(key)) { seen.add(key); rows.push(row); }
       }
-    } catch (e) { /* ignore */ }
-    try {
-      if (typeof h.SillyTavern !== 'undefined' && Array.isArray(h.SillyTavern.chat)) {
-        return msgId != null ? h.SillyTavern.chat.slice(0, Number(msgId) + 1) : h.SillyTavern.chat;
-      }
-    } catch (e) { /* ignore */ }
-    return null;
+      if (end < SLICE_WIDTH) break;
+    }
+    return rows.sort((a, b) => Number(a?.message_id ?? a?.msgId ?? a?.id ?? 0) - Number(b?.message_id ?? b?.msgId ?? b?.id ?? 0));
+  }
+
+  function readChatContext(msgId) {
+    const rows = readRecentSlices(msgId);
+    if (!Array.isArray(rows)) return rows;
+    const source = h.SillyTavern?.chat;
+    if (!Array.isArray(source)) return rows;
+    const bound = Number(msgId ?? getLatestMessageId());
+    const isUser = row => row?.is_user === true || row?.role === 'user';
+    const totalUsers = source.reduce((count, row, index) => {
+      const id = Number(row?.message_id ?? row?.msgId ?? row?.id ?? index);
+      return id <= bound && isUser(row) ? count + 1 : count;
+    }, 0);
+    const presentUsers = rows.reduce((count, row) => count + (isUser(row) ? 1 : 0), 0);
+    // creaturePool uses chat.length/filter(user) for its deterministic turn
+    // salt. Preserve that count without cloning the historical message bodies.
+    const placeholders = Array.from({ length: Math.max(0, totalUsers - presentUsers) }, (_, index) => ({
+      message_id: -index - 1, role: 'user', is_user: true, message: ''
+    }));
+    return placeholders.concat(rows);
   }
 
   function readOpeningHint(msgId) {
-    const end=msgId ?? getLatestMessageId();
-    const hasBound=Number.isSafeInteger(end)&&end>=0;
-    const fromStart=hasBound?readChatSlice(end):h.SillyTavern?.chat;
+    // Opening metadata is only defined by the first few floors; never scan 0..N.
+    const end = Math.min(5, Math.max(0, Number(msgId ?? getLatestMessageId())));
+    const fromStart = readBoundedSlice(end, { start: 0, end, cache: false });
     if(!Array.isArray(fromStart))return null;
-    const bound=hasBound?end:fromStart.length-1;
-    const rows=fromStart.map((m,i)=>({m,id:Number(m?.message_id??m?.msgId??m?.id??i)}))
+    const bound=Math.min(Number(msgId ?? getLatestMessageId()), end);
+    const rows=fromStart.map((m,i)=>({m,id:Number(m?.message_id??m?.msgId??i)}))
       .filter(({m,id})=>m&&Number.isSafeInteger(id)&&id>=0&&id<=bound&&!m.is_system&&!m.deleted&&m.is_deleted!==true&&
         m.is_selected!==false&&m.role!=='system'&&(!m.role||['user','assistant','character'].includes(m.role))).sort((a,b)=>a.id-b.id);
     function visible(m) {
@@ -13720,7 +13841,8 @@ function createHostReaders(h) {
     const maxRows = Number.isInteger(config.greenLightScanFloors) ? Math.max(1, config.greenLightScanFloors) : 4;
     const maxChars = Number.isInteger(config.greenLightScanCharsPerFloor) ? Math.max(0, config.greenLightScanCharsPerFloor) : 3000;
     const bound = beforeFloor == null ? getLatestMessageId() : Number(beforeFloor) - 1;
-    const chat = readChatSlice(Number.isSafeInteger(bound) && bound >= 0 ? bound : undefined);
+    if (!Number.isSafeInteger(bound) || bound < 0) return [];
+    const chat = readRecentSlices(bound, maxRows);
     if (!Array.isArray(chat)) return [];
     const rows=[];
     for(let i=chat.length-1;i>=0&&rows.length<maxRows;i--){
@@ -13736,40 +13858,36 @@ function createHostReaders(h) {
     return rows;
   }
 
-  function readRecentUserMessages(msgId, limit) {
-    const maxUsers = limit || 2;
-    const out = [];
-    const chat = readChatSlice(msgId);
-    if (!Array.isArray(chat)) return out;
-
-    for (let i = chat.length - 1; i >= 0 && out.length < maxUsers; i--) {
-      const m = chat[i];
-      if (!m) continue;
-      const isUser = m.is_user === true || m.role === 'user';
-      if (!isUser) continue;
-      const txt = String(m.message != null ? m.message : (m.mes != null ? m.mes : '')).trim();
-      if (!txt || /^(?:\/ooc|[（(]\s*ooc)/i.test(txt)) continue;
-      out.push(txt.slice(0, 900));
+  function collectRecentMessages(msgId, limit, predicate, project, maxPages = 4) {
+    const out = [], seen = new Set();
+    for (let pages = 1; pages <= maxPages && out.length < limit; pages++) {
+      const chat = readRecentSlices(msgId, pages);
+      if (!Array.isArray(chat)) return out;
+      for (let i = chat.length - 1; i >= 0 && out.length < limit; i--) {
+        const message = chat[i];
+        const id = Number(message?.message_id ?? message?.msgId ?? message?.id);
+        const key = Number.isSafeInteger(id) ? `id:${id}` : `page:${pages}:index:${i}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const value = project(message);
+        if (predicate(message, value)) out.push(value);
+      }
     }
     return out;
   }
 
+  function readRecentUserMessages(msgId, limit) {
+    const maxUsers = limit || 2;
+    return collectRecentMessages(msgId, maxUsers,
+      (message, text) => (message?.is_user === true || message?.role === 'user') && text && !/^(?:\/ooc|[（(]\s*ooc)/i.test(text),
+      message => String(message?.message != null ? message.message : (message?.mes != null ? message.mes : '')).trim().slice(0, 900));
+  }
+
   function readRecentAssistantMessages(msgId, limit) {
     const maxAi = limit || 2;
-    const out = [];
-    const chat = readChatSlice(msgId);
-    if (!Array.isArray(chat)) return out;
-
-    for (let i = chat.length - 1; i >= 0 && out.length < maxAi; i--) {
-      const m = chat[i];
-      if (!m) continue;
-      const isUser = m.is_user === true || m.role === 'user';
-      if (isUser || m.role === 'system') continue;
-      const txt = String(m.message != null ? m.message : (m.mes != null ? m.mes : '')).trim();
-      if (!txt) continue;
-      out.push(txt.slice(0, 6000));
-    }
-    return out;
+    return collectRecentMessages(msgId, maxAi,
+      (message, text) => message && message.is_user !== true && message.role !== 'user' && message.role !== 'system' && Boolean(text),
+      message => String(message?.message != null ? message.message : (message?.mes != null ? message.mes : '')).trim().slice(0, 6000));
   }
 
   function hasPlayerStartedStory(msgId) {
@@ -13783,7 +13901,8 @@ function createHostReaders(h) {
     return true;
   }
 
-  return { getLatestMessageId, readStatData, readOpeningHint, getOrCreateSeed, getEternalOverride, setEternalOverride, getMageBias, setMageBias, readChatSlice, readWakeWindow, readRecentUserMessages, readRecentAssistantMessages, hasPlayerStartedStory };
+  function clearChatCache() { sliceCache.clear(); }
+  return { getLatestMessageId, readStatData, getOrCreateSeed, getEternalOverride, setEternalOverride, getMageBias, setMageBias, readChatSlice, readChatContext, readWakeWindow, readRecentUserMessages, readRecentAssistantMessages, readOpeningHint, hasPlayerStartedStory, clearChatCache };
 }
 
 function hostExtractOpeningHint(text) {
@@ -14644,12 +14763,13 @@ function createAstariaApi({ version, buildToken, namespaces }) {
 function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coordinator,
   environmentExtensions, phenologyExtensions, prefsStore, readers, reportWorldbooks, isActive, versionFetcher }) {
   const { getLatestMessageId, readStatData, readOpeningHint, getOrCreateSeed, getEternalOverride, setEternalOverride, getMageBias, setMageBias,
-    readChatSlice, readWakeWindow, readRecentUserMessages, readRecentAssistantMessages, hasPlayerStartedStory } = readers;
+    readChatSlice, readChatContext = readChatSlice, readWakeWindow, readRecentUserMessages, readRecentAssistantMessages, hasPlayerStartedStory, clearChatCache } = readers;
   let firstInvalidFloor = null;
   let clearShareOnSync = false;
   let occultHostSynced = false;
   let chatRevision = 0;
   let scanWarnings = [];
+  const catalogScanCache = { books: new Map(), bookNames: new Set(), catalog: null };
   let lastTurnDebugReport = null;
   let turnDebugRevision = 0;
   let lastPreSendAudit = null;
@@ -15261,7 +15381,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     if (!force && STATE.lastScanAt && now - STATE.lastScanAt < 8000) return STATE.catalog;
     const revision=chatRevision;
     try {
-      const catalog=await scanActiveWorldbooks(h,{onScanReport:details=>{
+      const catalog=await scanActiveWorldbooks(h,{force: Boolean(force), cache:catalogScanCache,onScanReport:details=>{
         if (isActive() && revision === chatRevision) {
           if (details.status === 'completed') scanWarnings = [...(details.warnings || []), ...geoWarnings];
           reportWorldbooks?.({ ...details, geoWarnings });
@@ -15385,6 +15505,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
 
   async function runSyncLatest(forceCatalog, syncOpts) {
     STATE.busy = true;
+    clearChatCache?.();
     const skipCodex = Boolean(syncOpts?.skipCodex);
     const revision = chatRevision;
     try {
@@ -15440,7 +15561,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
             pureChassisMode: loadPureChassisMode(h), occultSystemEnabled: prefsStore.get('occultSystemEnabled') !== false,
             statData, prefs: prefsStore.snapshot(), wakeConfig, preparedCues: cues.prepared,
             wakeMessages:readWakeWindow?.(msgId,wakeConfig),
-            chat: readChatSlice(msgId) || [], recentUserTexts: readRecentUserMessages(msgId, 2), recentAiTexts: aiTexts, latestRawAiMessage: aiTexts[0] || '',
+            chat: readChatContext(msgId) || [], recentUserTexts: readRecentUserMessages(msgId, 2), recentAiTexts: aiTexts, latestRawAiMessage: aiTexts[0] || '',
             syncMode: firstInvalidFloor != null ? 'swipe_or_edit' : skipCodex ? 'pre_send' : 'normal' });
           let reduced;
           let renderReceipts = [];
@@ -15572,7 +15693,8 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         if (STATE.memoBookCtrl) STATE.memoBookCtrl.setPurpleGlow(glow);
         else STATE.pendingPurpleGlow = glow;
       }
-      if (STATE.uiCtrl) STATE.uiCtrl.notifyUpdated();
+      // `publishApi(topics)` above is the single UI invalidation path. Calling
+      // notifyUpdated here would synchronously refresh and render the same floor twice.
       if (STATE.textFloatCtrl) STATE.textFloatCtrl.scheduleScan(120);
       if (STATE.memoBookCtrl) STATE.memoBookCtrl.refresh();
       return turn.snap;
@@ -19203,7 +19325,7 @@ function getAwCodexCss() {
       @media (min-width: 760px) { .aw-master-grid { column-gap: 32px; } }
       @media (max-width: 759px) { .aw-master-grid { grid-template-columns: minmax(0, 1fr); } }
       @media (max-width: 380px) {
-        #__aw_codex_modal__ { min-width: 0; width: calc(100vw - 8px); height: calc(100vh - 8px); }
+        #__aw_codex_modal__ { min-width: 0; width: calc(100vw - 8px); height: calc(100vh - 8px); height: calc(100dvh - 8px); max-height: calc(100vh - 8px); max-height: calc(100dvh - 8px); }
       }
       .aw-codex-head, .aw-codex-domain-tabs { cursor: move; user-select: none; }
       .aw-codex-resize-grip {
@@ -19409,6 +19531,7 @@ function getAwCodexCss() {
       }
       @keyframes awBookPageTurnFade { from { opacity: .35; } to { opacity: 1; } }
       .aw-codex-item {
+        content-visibility: auto; contain-intrinsic-size: auto 42px;
         flex-shrink: 0;
         display: flex; align-items: center; gap: 7px; padding: 6px 8px; border-radius: 8px; cursor: pointer; text-align: left;
         border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 30%, transparent);
@@ -19613,7 +19736,7 @@ function getAwCodexCss() {
         display: flex; align-items: center; justify-content: center;
         padding: 16px; box-sizing: border-box;
         background: rgba(18, 13, 8, 0.48);
-        backdrop-filter: blur(2px);
+        backdrop-filter: none;
         pointer-events: auto;
       }
       .aw-creature-confirm {
@@ -19922,6 +20045,18 @@ function getAwCodexCss() {
         background: var(--aw-book-page-bg, #faf5ea); color: var(--aw-book-ink, #3b2a1b);
       }
       #__aw_codex_modal__ select option:checked { background: color-mix(in srgb, var(--aw-book-brass-light) 32%, var(--aw-book-page-bg)); color: var(--aw-book-ink); }
+      #__aw_codex_modal__ input,
+      #__aw_codex_modal__ select,
+      #__aw_codex_modal__ textarea {
+        background-color: color-mix(in srgb, var(--aw-book-page-deep) 58%, var(--aw-book-page-bg)) !important;
+        color: var(--aw-book-ink) !important;
+        border-color: var(--aw-book-line) !important;
+      }
+      #__aw_codex_modal__ select option,
+      #__aw_codex_modal__ select optgroup {
+        background-color: var(--aw-book-page-bg) !important;
+        color: var(--aw-book-ink) !important;
+      }
       .aw-pheno-filter-sep {
         width: 1px;
         height: 13px;
@@ -19975,7 +20110,8 @@ function getAwCodexCss() {
           left: 50% !important; top: 50% !important;
           --aw-codex-dx: 0px !important; --aw-codex-dy: 0px !important;
           transform: translate(-50%, -50%) !important;
-          width: calc(100vw - 8px); height: calc(100vh - 8px);
+          width: calc(100vw - 8px); height: calc(100vh - 8px); height: calc(100dvh - 8px);
+          max-height: calc(100vh - 8px); max-height: calc(100dvh - 8px);
           grid-template-columns: minmax(0, 1fr); grid-template-rows: 30px minmax(0, 1fr);
           border-radius: 10px;
         }
@@ -20044,7 +20180,7 @@ function getAwCodexCss() {
         .aw-book-spread > .aw-codex-filters .aw-codex-search { width: 100%; margin-left: 0; }
         .aw-book-drawer-scrim {
           display: block; position: absolute; z-index: 20; inset: 0; background: rgba(22,16,10,.30);
-          backdrop-filter: blur(1px); opacity: 0; pointer-events: none; transition: opacity 220ms ease;
+          backdrop-filter: none; opacity: 0; pointer-events: none; transition: opacity 220ms ease;
         }
         #__aw_codex_modal__[data-aw-mobile-drawer="open"] .aw-book-drawer-scrim { opacity: 1; pointer-events: auto; }
         .aw-book-ribbon-grip { left: 50%; bottom: -12px; }
@@ -21034,7 +21170,12 @@ function ensureWorkbenchShell(codexModal, ctx) {
     }, true);
   }
 
-  const refreshAfterPageRender = () => {
+  const refreshAfterPageRender = mutations => {
+    if (Array.isArray(mutations) && mutations.length > 0 && mutations.every(mutation => (
+      mutation && mutation.type === 'attributes' &&
+      mutation.target && mutation.target.classList &&
+      mutation.target.classList.contains('aw-codex-item')
+    ))) return;
     shell.refreshMobileBar();
     const UI = liveCtx.UI || {};
     const win = doc.defaultView;
@@ -21321,7 +21462,7 @@ function dirTreeDefaultItemHtml(item, idx, config) {
   const badgeHtml = item && item.badgeHtml ? item.badgeHtml : '';
   const mutedAttr = muted ? ' data-aw-dir-muted="1"' : '';
   const extraAttrs = item && item.extraAttrs ? ` ${String(item.extraAttrs).trim()}` : '';
-  return `<button type="button" class="${cls}" ${pickAttr}="${esc(pickVal)}"${extraAttrs} aria-pressed="${active ? 'true' : 'false'}"${mutedAttr}>${iconHtml}<span style="flex:1;min-width:0"><b>${esc(titleText)}</b>${subtitleHtml}</span>${badgeHtml}</button>`;
+  return `<button type="button" class="${cls}" ${pickAttr}="${esc(pickVal)}"${extraAttrs} aria-pressed="${active ? 'true' : 'false'}"${active ? ' aria-current="true"' : ''}${mutedAttr}>${iconHtml}<span style="flex:1;min-width:0"><b>${esc(titleText)}</b>${subtitleHtml}</span>${badgeHtml}</button>`;
 }
 
 function dirTreeFindClosest(node, stopRoot, predicate) {
@@ -21385,46 +21526,61 @@ function renderDirectoryTreeHtml(config) {
   return `<div class="${listClass}"${listAttrs}>${renderDirectoryTreeInnerHtml(cfg)}</div>`;
 }
 
+function dirTreeDispatchSelection(listEl, cfg, btn, ev, pickAttr) {
+  const id = btn.getAttribute(pickAttr);
+  const pendingPick = String(id);
+  listEl._awDirPendingPick = pendingPick;
+  try {
+    if (typeof cfg.onSelect === 'function') cfg.onSelect(id, btn, ev);
+  } finally {
+    if (listEl._awDirPendingPick === pendingPick) delete listEl._awDirPendingPick;
+  }
+}
+
 function bindDirectoryTreeEvents(listEl, config) {
   if (!listEl) return null;
   const cfg = config || {};
   const pickAttr = cfg.pickAttrName || 'data-aw-dir-pick';
+  const liveCfg = () => listEl._awDirCfg || cfg;
+  listEl._awDirCfg = cfg;
 
   if (cfg.savedScrollTop != null && Number.isFinite(Number(cfg.savedScrollTop))) {
-    listEl.scrollTop = Math.max(0, Number(cfg.savedScrollTop));
+    const nextScrollTop = Math.max(0, Number(cfg.savedScrollTop));
+    if (Number(listEl.scrollTop) !== nextScrollTop) listEl.scrollTop = nextScrollTop;
   }
 
   listEl.onclick = ev => {
     const target = ev && ev.target;
     if (!target) return;
-    if (typeof cfg.isLocked === 'function' && cfg.isLocked()) return;
+    const activeCfg = liveCfg();
+    if (typeof activeCfg.isLocked === 'function' && activeCfg.isLocked()) return;
 
     const groupBtn = dirTreeFindClosest(target, listEl, el => el.getAttribute && el.getAttribute('data-aw-dir-group') != null);
     if (groupBtn) {
       if (ev.stopPropagation) ev.stopPropagation();
       const gid = groupBtn.getAttribute('data-aw-dir-group');
-      if (typeof cfg.onToggleGroup === 'function') cfg.onToggleGroup(gid, groupBtn, ev);
+      if (typeof activeCfg.onToggleGroup === 'function') activeCfg.onToggleGroup(gid, groupBtn, ev);
       return;
     }
 
     const resetBtn = dirTreeFindClosest(target, listEl, el => el.getAttribute && el.getAttribute('data-aw-dir-reset') != null);
     if (resetBtn) {
       if (ev.stopPropagation) ev.stopPropagation();
-      if (typeof cfg.onReset === 'function') cfg.onReset(ev);
+      if (typeof activeCfg.onReset === 'function') activeCfg.onReset(ev);
       return;
     }
 
     const itemBtn = dirTreeFindClosest(target, listEl, el => el.getAttribute && el.getAttribute(pickAttr) != null);
     if (itemBtn) {
       if (ev.stopPropagation) ev.stopPropagation();
-      const id = itemBtn.getAttribute(pickAttr);
-      if (typeof cfg.onSelect === 'function') cfg.onSelect(id, itemBtn, ev);
+      dirTreeDispatchSelection(listEl, activeCfg, itemBtn, ev, pickAttr);
     }
   };
 
   listEl.onkeydown = ev => {
     if (!ev || (ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp')) return;
-    if (typeof cfg.isLocked === 'function' && cfg.isLocked()) return;
+    const activeCfg = liveCfg();
+    if (typeof activeCfg.isLocked === 'function' && activeCfg.isLocked()) return;
     const buttons = listEl.querySelectorAll ? Array.from(listEl.querySelectorAll(`[${pickAttr}]`)) : [];
     if (!buttons.length) return;
     let curIdx = buttons.findIndex(b => (b.classList && b.classList.contains('aw-codex-item--sel')) || (b.getAttribute && b.getAttribute('aria-pressed') === 'true'));
@@ -21439,25 +21595,96 @@ function bindDirectoryTreeEvents(listEl, config) {
     if (ev.preventDefault) ev.preventDefault();
     if (ev.stopPropagation) ev.stopPropagation();
     if (typeof nextBtn.focus === 'function') nextBtn.focus();
-    const id = nextBtn.getAttribute(pickAttr);
-    if (typeof cfg.onSelect === 'function') cfg.onSelect(id, nextBtn, ev);
+    dirTreeDispatchSelection(listEl, activeCfg, nextBtn, ev, pickAttr);
   };
 
   // Fallback for lightweight mock DOMs that dispatch directly on button.onclick without bubbling
   if (typeof listEl.querySelectorAll === 'function') {
     listEl.querySelectorAll(`[${pickAttr}]`).forEach(btn => {
-      if (!btn.onclick) {
-        btn.onclick = ev => {
-          if (ev && ev.stopPropagation) ev.stopPropagation();
-          if (typeof cfg.isLocked === 'function' && cfg.isLocked()) return;
-          const id = btn.getAttribute(pickAttr);
-          if (typeof cfg.onSelect === 'function') cfg.onSelect(id, btn, ev);
-        };
-      }
+      btn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        const activeCfg = liveCfg();
+        if (typeof activeCfg.isLocked === 'function' && activeCfg.isLocked()) return;
+        dirTreeDispatchSelection(listEl, activeCfg, btn, ev, pickAttr);
+      };
     });
   }
 
   return listEl;
+}
+
+function dirTreeShapePart(value) {
+  if (value == null) return '0:';
+  const text = String(value);
+  return `${text.length}:${text}`;
+}
+
+function dirTreeItemShape(item) {
+  if (!item) return '0:';
+  return [
+    item.id, item.pickAttrValue, item.title, item.subtitle, item.badgeHtml,
+    item.iconHtml, item.extraClass, item.extraAttrs, item.locked, item.muted, item.groupId
+  ].map(dirTreeShapePart).join('|');
+}
+
+function dirTreeConfigShape(cfg) {
+  const parts = [
+    cfg.mode, cfg.headerSlotHtml, cfg.emptyText, cfg.resetActionHtml,
+    cfg.listClass, cfg.listAttrs, cfg.pickAttrName
+  ].map(dirTreeShapePart);
+  (Array.isArray(cfg.items) ? cfg.items : []).forEach(item => parts.push(dirTreeItemShape(item)));
+  (Array.isArray(cfg.groups) ? cfg.groups : []).forEach(group => {
+    parts.push(dirTreeShapePart(group.id), dirTreeShapePart(group.label), dirTreeShapePart(group.count), dirTreeShapePart(group.collapsed));
+    (Array.isArray(group.items) ? group.items : []).forEach(item => parts.push(dirTreeItemShape(item)));
+  });
+  return parts.join('|');
+}
+
+function dirTreeSelectedPick(cfg) {
+  const items = Array.isArray(cfg.items) ? cfg.items : [];
+  for (const item of items) {
+    if (item && item.active) return String(item.pickAttrValue != null ? item.pickAttrValue : (item.id != null ? item.id : ''));
+  }
+  for (const group of (Array.isArray(cfg.groups) ? cfg.groups : [])) {
+    for (const item of (Array.isArray(group.items) ? group.items : [])) {
+      if (item && item.active) return String(item.pickAttrValue != null ? item.pickAttrValue : (item.id != null ? item.id : ''));
+    }
+  }
+  return '';
+}
+
+function dirTreePickSelector(pickAttr, pickValue) {
+  const escaped = String(pickValue).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  return `[${pickAttr}="${escaped}"]`;
+}
+
+function dirTreePatchSelectionOnly(listEl, cfg) {
+  const pickAttr = cfg.pickAttrName || 'data-aw-dir-pick';
+  const previousPick = listEl._awDirSelectedPick || '';
+  const nextPick = listEl._awDirPendingPick != null
+    ? String(listEl._awDirPendingPick)
+    : dirTreeSelectedPick(cfg);
+  delete listEl._awDirPendingPick;
+  if (previousPick === nextPick) return;
+
+  const previousBtn = previousPick && typeof listEl.querySelector === 'function'
+    ? listEl.querySelector(dirTreePickSelector(pickAttr, previousPick))
+    : null;
+  const nextBtn = nextPick && typeof listEl.querySelector === 'function'
+    ? listEl.querySelector(dirTreePickSelector(pickAttr, nextPick))
+    : null;
+  const setActive = (btn, active) => {
+    if (!btn) return;
+    if (btn.classList && typeof btn.classList.toggle === 'function') btn.classList.toggle('aw-codex-item--sel', active);
+    else if (active && btn.classList && typeof btn.classList.add === 'function') btn.classList.add('aw-codex-item--sel');
+    else if (!active && btn.classList && typeof btn.classList.remove === 'function') btn.classList.remove('aw-codex-item--sel');
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    if (active) btn.setAttribute('aria-current', 'true');
+    else if (typeof btn.removeAttribute === 'function') btn.removeAttribute('aria-current');
+  };
+  setActive(previousBtn, false);
+  setActive(nextBtn, true);
+  listEl._awDirSelectedPick = nextPick;
 }
 
 function mountOrUpdateDirectoryTree(containerEl, config) {
@@ -21476,8 +21703,23 @@ function mountOrUpdateDirectoryTree(containerEl, config) {
     ? Math.max(0, Number(cfg.savedScrollTop))
     : (cfg.preserveScroll !== false ? (liveScroll || cachedScroll) : 0);
 
+  const nextShape = dirTreeConfigShape(cfg);
+  const canPatchSelectionOnly = Boolean(
+    isSelfList &&
+    oldListEl &&
+    !cfg.renderItemHtml &&
+    oldListEl._awLastDirDefaultRenderer === true &&
+    oldListEl._awLastDirShape === nextShape &&
+    typeof oldListEl.querySelectorAll === 'function'
+  );
+
   let newListEl;
-  if (isSelfList) {
+  if (canPatchSelectionOnly) {
+    oldListEl._awDirPatchCount = (Number(oldListEl._awDirPatchCount) || 0) + 1;
+    oldListEl._awDirCfg = Object.assign({}, cfg, { savedScrollTop: targetScroll });
+    dirTreePatchSelectionOnly(oldListEl, cfg);
+    newListEl = oldListEl;
+  } else if (isSelfList) {
     containerEl.innerHTML = renderDirectoryTreeInnerHtml(cfg);
     newListEl = containerEl;
   } else {
@@ -21485,9 +21727,14 @@ function mountOrUpdateDirectoryTree(containerEl, config) {
     newListEl = (containerEl.querySelector ? containerEl.querySelector('.aw-codex-list') : null) || containerEl;
   }
 
+  newListEl._awLastDirShape = nextShape;
+  newListEl._awLastDirDefaultRenderer = !cfg.renderItemHtml;
+  if (!canPatchSelectionOnly) newListEl._awDirSelectedPick = dirTreeSelectedPick(cfg);
   containerEl._awLastListScrollTop = targetScroll;
-  const bound = bindDirectoryTreeEvents(newListEl, Object.assign({}, cfg, { savedScrollTop: targetScroll }));
-  newListEl.scrollTop = targetScroll;
+  const bound = canPatchSelectionOnly
+    ? newListEl
+    : bindDirectoryTreeEvents(newListEl, Object.assign({}, cfg, { savedScrollTop: targetScroll }));
+  if (Number(newListEl.scrollTop) !== targetScroll) newListEl.scrollTop = targetScroll;
 
   if (typeof newListEl.addEventListener === 'function' && !newListEl._awScrollTracked) {
     newListEl._awScrollTracked = true;
@@ -21570,7 +21817,7 @@ function mountWorkbenchSplitPanes(shell, ctx, spec) {
     existingReaderEl.parentElement === bodyDiv
   ) {
     mountOrUpdateDirectoryTree(existingListEl, dirCfg);
-    existingReaderEl.className = readerFullClass;
+    existingReaderEl.setAttribute('class', readerFullClass);
     const nextHtml = s.readerHtml || '';
     if (existingReaderEl._awLastReaderHtml !== nextHtml) existingReaderEl.innerHTML = nextHtml;
     existingReaderEl._awLastReaderHtml = nextHtml;
@@ -21581,14 +21828,14 @@ function mountWorkbenchSplitPanes(shell, ctx, spec) {
   if (canReuseSplitPanes && doc && typeof doc.createElement === 'function') {
     bodyDiv.innerHTML = '';
     const listNode = doc.createElement('div');
-    listNode.className = dirCfg.listClass ? `aw-codex-list ${dirCfg.listClass}` : 'aw-codex-list';
+    listNode.setAttribute('class', dirCfg.listClass ? `aw-codex-list ${dirCfg.listClass}` : 'aw-codex-list');
     if (Array.isArray(s.listAttrs)) {
       s.listAttrs.forEach(([k, v]) => listNode.setAttribute(k, v));
     } else if (s.listDataAttr) {
       listNode.setAttribute(s.listDataAttr, '1');
     }
     const readerNode = doc.createElement('div');
-    readerNode.className = readerFullClass;
+    readerNode.setAttribute('class', readerFullClass);
     readerNode.innerHTML = s.readerHtml || '';
     readerNode._awLastReaderHtml = s.readerHtml || '';
     readerNode._awLastEntryKey = entryKey;
@@ -50734,7 +50981,7 @@ function createMemoBookController(host, options) {
         ${renderStickersForTarget(stickers, '__index__', optsPage.favMap)}
         <div class="aw-mb-page-head">
           <span class="aw-mb-page-title">✦ 扉页 · 天象回忆录</span>
-          <span class="aw-mb-pill">已写 ${page.totalAnnotated}/${page.totalCollected}</span>
+          <span class="aw-mb-pill" style="color:#f5e6c8;text-shadow:0 1px 2px rgba(0,0,0,.55)">已写 ${page.totalAnnotated}/${page.totalCollected}</span>
         </div>
         <div class="aw-mb-stamp">
           <button type="button" class="aw-mb-action-link" data-aw-mb-act="toggle-codex-sync" title="切换是否将手札记录同步点亮到大图鉴">
@@ -55366,12 +55613,18 @@ function createTextFloatController(host, options) {
   function scanNow(source = 'manual') {
     if (TF.destroyed) return;
     const enabled = isEnabled();
-    const found = enabled ? findChatDoc() : null;
+    if (!enabled && TF._disabledCleaned) return;
+    if (!enabled) {
+      TF._disabledCleaned = true;
+      clearAllHighlights();
+      reportScan({ enabled: false, reason: 'disabled', catalogEnabledCount: null, matcherVersion: debugMatcherVersion, matcherNamesCount: 0, matcherNamesPreview: [], watchedTerms: {}, rootMesTextCount: null, docMesTextCount: null }, { messages: [] }, source, false);
+      return;
+    }
+    TF._disabledCleaned = false;
+    const found = findChatDoc();
     const targetChanged = Boolean(found && (TF.doc !== found.doc || TF.chatRoot !== found.root));
     revalidateCreaturePopover({ close: !found || targetChanged });
-    if (!enabled) {
-      clearAllHighlights();
-    } else if (targetChanged) {
+    if (targetChanged) {
       TF.doc = found.doc;
       TF.chatRoot = found.root;
       TF.docBound = false;
@@ -55382,15 +55635,7 @@ function createTextFloatController(host, options) {
       ensureStyle();
     }
 
-    let matcher;
-    if (enabled && found) {
-      matcher = buildCatalogMatcher();
-    } else {
-      // These paths previously returned before reading the catalog. Keep debug-only failures isolated.
-      try { matcher = buildCatalogMatcher(); } catch (e) {
-        matcher = { bracket: parseBracketPair(DEFAULT_WEATHER_BRACKET), enabledCount: null, names: [], sig: '' };
-      }
-    }
+    const matcher = found ? buildCatalogMatcher() : { bracket: parseBracketPair(DEFAULT_WEATHER_BRACKET), enabledCount: null, names: [], sig: '' };
     const doc = enabled ? found && found.doc : TF.doc;
     const root = enabled ? found && (found.root || found.doc) : TF.chatRoot || doc;
     let nodes = null;
@@ -55424,7 +55669,7 @@ function createTextFloatController(host, options) {
   }
 
   function scheduleScan(delayMs, source = 'scheduled') {
-    if (TF.destroyed) return;
+    if (TF.destroyed || !isEnabled()) return;
     if (TF.scanTimer) clearTimeout(TF.scanTimer);
     TF.scanTimer = setTimeout(() => {
       TF.scanTimer = null;
@@ -55565,6 +55810,16 @@ function createMapUiController(host, options) {
   const syncManifestCodexPages = () => pageRegistry.syncManifestPages();
 
   function renderCodexModal(forceRebuild) {
+    if (!UI.codexOpen) {
+      const cm = UI.codexModal;
+      if (!cm) return;
+      pageRegistry.resetEphemeralPeeks();
+      creaturePage.clearCreaturePeek();
+      creaturePage.dismissCreatureFragmentConfirm();
+      if (cm._awShell?.domain === 'creature') { cm._awShell.bodyDiv.innerHTML = ''; cm._awShell.creatureBodyHtml = null; }
+      cm.style.display = 'none';
+      return;
+    }
     syncManifestCodexPages();
     ensureCodexModalHost(host, UI, { ensureStyles: doc => ensureUiStyles(doc, host), refreshSnapshot });
     const cm = UI.codexModal, api = opts.api;
@@ -55572,7 +55827,6 @@ function createMapUiController(host, options) {
     creaturePage.revalidateCreatureCodexLightbox(creatureState);
     if (!cm) return;
     if (!UI.codexOpen || UI.codexDomain !== 'creature') { creaturePage.clearCreaturePeek(); creaturePage.dismissCreatureFragmentConfirm(); }
-    if (!UI.codexOpen) { pageRegistry.resetEphemeralPeeks(); if (cm._awShell?.domain === 'creature') { cm._awShell.bodyDiv.innerHTML = ''; cm._awShell.creatureBodyHtml = null; } cm.style.display = 'none'; return; }
     cm.style.display = 'flex';
     const shell = ensureWorkbenchShell(cm, ctx);
     if (shell.tokenBarDiv) {
@@ -55599,7 +55853,7 @@ function createMapUiController(host, options) {
   function renderAll(forceRebuild) {
     const f = Boolean(forceRebuild);
     veilAndFx.applyForecastMarkerFade(); hudPanels.renderToolbar(); hudPanels.renderSettingsPop(f); hudPanels.renderSubRegionPop(f);
-    veilAndFx.renderVeilAndBadges(); subRegionHighlight.renderGeoOverlay(); geoDevTool?.renderDock?.(f); veilAndFx.renderAstroBar(); hudPanels.renderDetailCard(f); renderCodexModal(f);
+    veilAndFx.renderVeilAndBadges(); subRegionHighlight.renderGeoOverlay(); geoDevTool?.renderDock?.(f); veilAndFx.renderAstroBar(); hudPanels.renderDetailCard(f); if (UI.codexOpen || (UI.codexModal && UI.codexModal.style.display !== 'none')) renderCodexModal(f);
     hudRegistry.renderCustomApplets(ctx, f); hudRegistry.applyCardSizing(ctx); hudLayout.applyHudLayout(); hudLayout.renderHudEditor();
   }
   function solveTransform(refs) { const res = solveOsdLinear(refs, { imgW: IMG_W, imgH: IMG_H }); if (!res) return false; UI.k = res.k; UI.ox = res.ox; UI.oy = res.oy; return true; }
@@ -55624,7 +55878,7 @@ function createMapUiController(host, options) {
   }
   const findMap = () => findMapInHost(host, UI.canvas), detectMessageId = doc => detectMapMessageId(host, doc);
   const refreshSnapshot = () => {
-    syncManifestCodexPages(); UI.msgId = detectMessageId(UI.doc) ?? UI.snapshot?.msgId ?? host.getLastMessageId?.() ?? null; const api = opts.api;
+    UI.msgId = detectMessageId(UI.doc) ?? UI.snapshot?.msgId ?? host.getLastMessageId?.() ?? null; const api = opts.api;
     if (UI.msgId != null && api?.store?.getFloorSnapshot) { UI.snapshot = api.store.getFloorSnapshot(UI.msgId, { computeFallback: true }) || api.store.getSnapshot?.() || null; return; }
     if (api?.store?.getSnapshot) { UI.snapshot = api.store.getSnapshot(); UI.msgId = UI.msgId ?? UI.snapshot?.msgId ?? null; return; }
     UI.snapshot = (UI.msgId != null && typeof opts.computeFallback === 'function' ? opts.computeFallback(UI.msgId) : null) || (typeof opts.getSnapshot === 'function' ? opts.getSnapshot() : null) || (typeof opts.computeFallback === 'function' ? opts.computeFallback(UI.msgId) : null);
@@ -55633,8 +55887,9 @@ function createMapUiController(host, options) {
     const prefs = opts.api?.store?.getPrefs?.(); if (!prefs || typeof prefs !== 'object') return;
     for (const k of ['modMapView', 'modTextFloat', 'modMemoBook', 'modMemoAutoCollect', 'textFloatFontSize', 'iconMode', 'codexTheme', 'memoWidthPct', 'memoHeightPct', 'realismMode', 'weatherBracket']) if (prefs[k] !== undefined) UI[k] = prefs[k];
   }
-  let unsubscribeStore = opts.api?.store?.subscribe ? opts.api.store.subscribe(['prefs', 'snapshot', 'catalog', 'pool', 'codex', 'version'], changed => {
+  let unsubscribeStore = opts.api?.store?.subscribe ? opts.api.store.subscribe(['prefs', 'snapshot', 'catalog', 'pool', 'codex', 'cues', 'version'], changed => {
     if (UI.destroyed) return; const list = Array.isArray(changed) ? changed : [];
+    UI._tickRevision = (UI._tickRevision || 0) + 1;
     if (list.includes('prefs')) syncSharedPrefsFromApi();
     if (list.includes('catalog')) syncManifestCodexPages();
     if (list.includes('snapshot')) refreshSnapshot();
@@ -55643,14 +55898,16 @@ function createMapUiController(host, options) {
   }) : null;
   function tick() {
     if (UI.destroyed) return;
-    hudRegistry.syncHostCodexShortcuts(ctx);
     const schedule = () => { UI.mountedTimer = setTimeout(tick, UI.forecastMode && !UI.refEls.length ? 300 : 850); };
-    const tickDigest = UI.codexOpen ? JSON.stringify([UI.msgId, UI.codexDomain, UI.snapshot?.time, UI.snapshot?.location, UI.snapshot?.currentRegion?.candidates?.length,
-      opts.api?.injection?.getNextTurnCues?.() || [], opts.api?.domains?.getEvaluatedState?.('creature')?.pickedIds || [], opts.api?.domains?.getEvaluatedState?.('phenology')?.pickedIds || []]) : '';
-    if (tickDigest && tickDigest === UI._lastTickDigest) { schedule(); return; }
+    const m = findMap();
+    const mapChanged = Boolean(m && (!UI.canvas || !UI.toolbar || m.doc !== UI.doc || m.canvas !== UI.canvas || m.overlayHost !== UI.overlayHost));
+    const mapLost = Boolean((UI.canvas && !UI.canvas.isConnected) || (UI.overlayHost && !UI.overlayHost.isConnected));
+    const tickDigest = UI.codexOpen ? JSON.stringify([UI.msgId, UI.codexDomain, UI.snapshot?.time, UI.snapshot?.location, UI.snapshot?.currentRegion?.candidates?.length, UI._tickRevision || 0]) : 'closed';
+    if (!mapChanged && !mapLost && tickDigest === UI._lastTickDigest) { schedule(); return; }
     UI._lastTickDigest = tickDigest;
+    hudRegistry.syncHostCodexShortcuts(ctx);
     try {
-      if ((UI.canvas && !UI.canvas.isConnected) || (UI.overlayHost && !UI.overlayHost.isConnected)) resetMap();
+      if (mapLost) resetMap();
       const m = findMap();
       if (m && (!UI.canvas || !UI.toolbar || m.doc !== UI.doc || m.canvas !== UI.canvas || m.overlayHost !== UI.overlayHost)) {
         if (m.doc !== UI.doc || m.canvas !== UI.canvas) { const keepTopCodex = UI.codexModal?.getAttribute?.('data-aw-top-portal') === '1'; veilAndFx.unmountFrom(UI.canvas); Object.assign(UI, { svg: null, eternalVeil: null, fxCanvas: null, badgesHost: null, toolbar: null, settingsPop: null, astroBar: null, detailCard: null, codexModal: keepTopCodex ? UI.codexModal : null, badgeMap: {}, veilMap: {}, ringMap: {}, gradMap: {}, refEls: [] }); }
@@ -55658,7 +55915,7 @@ function createMapUiController(host, options) {
         UI.doc = m.doc; UI.canvas = m.canvas; UI.overlayHost = m.overlayHost; refreshSnapshot();
       }
       if (UI.doc && UI.canvas) {
-        ensureCodexModalHost(host, UI, { ensureStyles: doc => ensureUiStyles(doc, host), refreshSnapshot });
+        if (UI.codexOpen || !UI.codexModal || mapChanged) ensureCodexModalHost(host, UI, { ensureStyles: doc => ensureUiStyles(doc, host), refreshSnapshot });
         if (!UI.snapshot) refreshSnapshot();
         if (veilAndFx.ensureLayers()) {
           if (!UI.mapMarkersLoaded || (!UI.refEls.length && UI.overlayHost)) { setupMapRefs(host, UI); if (UI.refEls.length >= 2) attachObserver(); }

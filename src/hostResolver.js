@@ -78,6 +78,51 @@ function createResolvedHost(rawHost, topWin = getHostTop(rawHost)) {
 }
 
 function createHostReaders(h) {
+  // TavernHelper deep-clones every returned message. Keep only a short-lived,
+  // immutable request cache and never ask it for the complete chat transcript.
+  const sliceCache = new Map();
+  const SLICE_WIDTH = 24;
+  const SLICE_CACHE_MS = 500;
+  const sliceKey = value => value == null ? 'tail' : String(Math.trunc(Number(value)));
+  const cloneRows = rows => Array.isArray(rows) ? rows.map(row => row && typeof row === 'object' ? { ...row } : row) : rows;
+  function readBoundedSlice(msgId, { start = null, end = null, cache = true } = {}) {
+    const latest = getLatestMessageId();
+    const upper = end == null ? (msgId == null ? latest : Math.trunc(Number(msgId))) : Math.trunc(Number(end));
+    if (!Number.isSafeInteger(upper) || upper < 0) return null;
+    const requestedLower = start == null ? Math.max(0, upper - SLICE_WIDTH + 1) : Math.max(0, Math.trunc(Number(start)));
+    if (requestedLower > upper) return [];
+    // Explicit recent-page callers provide aligned ranges themselves. A direct
+    // readChatSlice(msgId) must preserve the exact trailing window, including
+    // a non-aligned upper bound such as floor 598.
+    const lower = requestedLower;
+    const fetchUpper = upper;
+    const key = `${lower}-${fetchUpper}`;
+    const hit = cache && sliceCache.get(key);
+    if (hit && Date.now() - hit.at <= SLICE_CACHE_MS) return cloneRows(hit.rows);
+    const trim = list => {
+      if (!Array.isArray(list)) return null;
+      return list.filter((row, index) => {
+        const id = Number(row?.message_id ?? row?.msgId ?? row?.id);
+        const fallbackId = lower + index;
+        return Number.isSafeInteger(id) ? id >= requestedLower && id <= upper : fallbackId >= requestedLower && fallbackId <= upper;
+      });
+    };
+    try {
+      if (typeof h.getChatMessages === 'function') {
+        const raw = h.getChatMessages(`${lower}-${fetchUpper}`);
+        const list = Array.isArray(raw) ? raw : null;
+        if (list) { if (cache) sliceCache.set(key, { at: Date.now(), rows: list }); return cloneRows(trim(list)); }
+      }
+    } catch (e) { /* fall through to the local chat mirror */ }
+    try {
+      if (Array.isArray(h.SillyTavern?.chat)) {
+        const rows = h.SillyTavern.chat.slice(lower, fetchUpper + 1);
+        if (cache) sliceCache.set(key, { at: Date.now(), rows });
+        return cloneRows(trim(rows));
+      }
+    } catch (e) { /* ignore */ }
+    return null;
+  }
   function getLatestMessageId() {
     try {
       if (typeof h.getLastMessageId === 'function') {
@@ -189,28 +234,58 @@ function createHostReaders(h) {
   }
 
   function readChatSlice(msgId) {
-    try {
-      if (typeof h.getChatMessages === 'function') {
-        const range = msgId != null ? `0-${Math.max(0, Number(msgId))}` : -8;
-        const list = h.getChatMessages(range);
-        if (Array.isArray(list)) return list;
+    if (msgId == null) return readBoundedSlice(null, { start: null, end: getLatestMessageId() });
+    const id = Number(msgId);
+    if (!Number.isSafeInteger(id) || id < 0) return null;
+    return readBoundedSlice(id);
+  }
+  function readRecentSlices(msgId, maxPages = 1) {
+    const latest = msgId == null ? getLatestMessageId() : Math.trunc(Number(msgId));
+    if (!Number.isSafeInteger(latest) || latest < 0) return [];
+    const rows = [], seen = new Set();
+    const firstEnd = latest;
+    for (let page = 0, end = firstEnd; page < maxPages && end >= 0; page++, end -= SLICE_WIDTH) {
+      const start = Math.max(0, end - SLICE_WIDTH + 1);
+      const batch = readBoundedSlice(latest, { start, end });
+      if (!Array.isArray(batch)) break;
+      for (const row of batch) {
+        const id = Number(row?.message_id ?? row?.msgId ?? row?.id);
+        if (Number.isSafeInteger(id) && id > latest) continue;
+        const key = Number.isSafeInteger(id) ? `id:${id}` : row;
+        if (!seen.has(key)) { seen.add(key); rows.push(row); }
       }
-    } catch (e) { /* ignore */ }
-    try {
-      if (typeof h.SillyTavern !== 'undefined' && Array.isArray(h.SillyTavern.chat)) {
-        return msgId != null ? h.SillyTavern.chat.slice(0, Number(msgId) + 1) : h.SillyTavern.chat;
-      }
-    } catch (e) { /* ignore */ }
-    return null;
+      if (end < SLICE_WIDTH) break;
+    }
+    return rows.sort((a, b) => Number(a?.message_id ?? a?.msgId ?? a?.id ?? 0) - Number(b?.message_id ?? b?.msgId ?? b?.id ?? 0));
+  }
+
+  function readChatContext(msgId) {
+    const rows = readRecentSlices(msgId);
+    if (!Array.isArray(rows)) return rows;
+    const source = h.SillyTavern?.chat;
+    if (!Array.isArray(source)) return rows;
+    const bound = Number(msgId ?? getLatestMessageId());
+    const isUser = row => row?.is_user === true || row?.role === 'user';
+    const totalUsers = source.reduce((count, row, index) => {
+      const id = Number(row?.message_id ?? row?.msgId ?? row?.id ?? index);
+      return id <= bound && isUser(row) ? count + 1 : count;
+    }, 0);
+    const presentUsers = rows.reduce((count, row) => count + (isUser(row) ? 1 : 0), 0);
+    // creaturePool uses chat.length/filter(user) for its deterministic turn
+    // salt. Preserve that count without cloning the historical message bodies.
+    const placeholders = Array.from({ length: Math.max(0, totalUsers - presentUsers) }, (_, index) => ({
+      message_id: -index - 1, role: 'user', is_user: true, message: ''
+    }));
+    return placeholders.concat(rows);
   }
 
   function readOpeningHint(msgId) {
-    const end=msgId ?? getLatestMessageId();
-    const hasBound=Number.isSafeInteger(end)&&end>=0;
-    const fromStart=hasBound?readChatSlice(end):h.SillyTavern?.chat;
+    // Opening metadata is only defined by the first few floors; never scan 0..N.
+    const end = Math.min(5, Math.max(0, Number(msgId ?? getLatestMessageId())));
+    const fromStart = readBoundedSlice(end, { start: 0, end, cache: false });
     if(!Array.isArray(fromStart))return null;
-    const bound=hasBound?end:fromStart.length-1;
-    const rows=fromStart.map((m,i)=>({m,id:Number(m?.message_id??m?.msgId??m?.id??i)}))
+    const bound=Math.min(Number(msgId ?? getLatestMessageId()), end);
+    const rows=fromStart.map((m,i)=>({m,id:Number(m?.message_id??m?.msgId??i)}))
       .filter(({m,id})=>m&&Number.isSafeInteger(id)&&id>=0&&id<=bound&&!m.is_system&&!m.deleted&&m.is_deleted!==true&&
         m.is_selected!==false&&m.role!=='system'&&(!m.role||['user','assistant','character'].includes(m.role))).sort((a,b)=>a.id-b.id);
     function visible(m) {
@@ -240,7 +315,8 @@ function createHostReaders(h) {
     const maxRows = Number.isInteger(config.greenLightScanFloors) ? Math.max(1, config.greenLightScanFloors) : 4;
     const maxChars = Number.isInteger(config.greenLightScanCharsPerFloor) ? Math.max(0, config.greenLightScanCharsPerFloor) : 3000;
     const bound = beforeFloor == null ? getLatestMessageId() : Number(beforeFloor) - 1;
-    const chat = readChatSlice(Number.isSafeInteger(bound) && bound >= 0 ? bound : undefined);
+    if (!Number.isSafeInteger(bound) || bound < 0) return [];
+    const chat = readRecentSlices(bound, maxRows);
     if (!Array.isArray(chat)) return [];
     const rows=[];
     for(let i=chat.length-1;i>=0&&rows.length<maxRows;i--){
@@ -256,40 +332,36 @@ function createHostReaders(h) {
     return rows;
   }
 
-  function readRecentUserMessages(msgId, limit) {
-    const maxUsers = limit || 2;
-    const out = [];
-    const chat = readChatSlice(msgId);
-    if (!Array.isArray(chat)) return out;
-
-    for (let i = chat.length - 1; i >= 0 && out.length < maxUsers; i--) {
-      const m = chat[i];
-      if (!m) continue;
-      const isUser = m.is_user === true || m.role === 'user';
-      if (!isUser) continue;
-      const txt = String(m.message != null ? m.message : (m.mes != null ? m.mes : '')).trim();
-      if (!txt || /^(?:\/ooc|[（(]\s*ooc)/i.test(txt)) continue;
-      out.push(txt.slice(0, 900));
+  function collectRecentMessages(msgId, limit, predicate, project, maxPages = 4) {
+    const out = [], seen = new Set();
+    for (let pages = 1; pages <= maxPages && out.length < limit; pages++) {
+      const chat = readRecentSlices(msgId, pages);
+      if (!Array.isArray(chat)) return out;
+      for (let i = chat.length - 1; i >= 0 && out.length < limit; i--) {
+        const message = chat[i];
+        const id = Number(message?.message_id ?? message?.msgId ?? message?.id);
+        const key = Number.isSafeInteger(id) ? `id:${id}` : `page:${pages}:index:${i}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const value = project(message);
+        if (predicate(message, value)) out.push(value);
+      }
     }
     return out;
   }
 
+  function readRecentUserMessages(msgId, limit) {
+    const maxUsers = limit || 2;
+    return collectRecentMessages(msgId, maxUsers,
+      (message, text) => (message?.is_user === true || message?.role === 'user') && text && !/^(?:\/ooc|[（(]\s*ooc)/i.test(text),
+      message => String(message?.message != null ? message.message : (message?.mes != null ? message.mes : '')).trim().slice(0, 900));
+  }
+
   function readRecentAssistantMessages(msgId, limit) {
     const maxAi = limit || 2;
-    const out = [];
-    const chat = readChatSlice(msgId);
-    if (!Array.isArray(chat)) return out;
-
-    for (let i = chat.length - 1; i >= 0 && out.length < maxAi; i--) {
-      const m = chat[i];
-      if (!m) continue;
-      const isUser = m.is_user === true || m.role === 'user';
-      if (isUser || m.role === 'system') continue;
-      const txt = String(m.message != null ? m.message : (m.mes != null ? m.mes : '')).trim();
-      if (!txt) continue;
-      out.push(txt.slice(0, 6000));
-    }
-    return out;
+    return collectRecentMessages(msgId, maxAi,
+      (message, text) => message && message.is_user !== true && message.role !== 'user' && message.role !== 'system' && Boolean(text),
+      message => String(message?.message != null ? message.message : (message?.mes != null ? message.mes : '')).trim().slice(0, 6000));
   }
 
   function hasPlayerStartedStory(msgId) {
@@ -303,7 +375,8 @@ function createHostReaders(h) {
     return true;
   }
 
-  return { getLatestMessageId, readStatData, readOpeningHint, getOrCreateSeed, getEternalOverride, setEternalOverride, getMageBias, setMageBias, readChatSlice, readWakeWindow, readRecentUserMessages, readRecentAssistantMessages, hasPlayerStartedStory };
+  function clearChatCache() { sliceCache.clear(); }
+  return { getLatestMessageId, readStatData, getOrCreateSeed, getEternalOverride, setEternalOverride, getMageBias, setMageBias, readChatSlice, readChatContext, readWakeWindow, readRecentUserMessages, readRecentAssistantMessages, readOpeningHint, hasPlayerStartedStory, clearChatCache };
 }
 
 function hostExtractOpeningHint(text) {

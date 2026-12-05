@@ -121,8 +121,13 @@ const loreW3IsIndentKey = key => DOSSIER_SYSTEM_FIELDS.has(key) || loreW3ExtraIn
 const loreW3SourceKey=raw=>JSON.stringify([String(raw._world??raw.world??raw.book??''),raw.uid??String(raw.comment||raw.name||'')]);
 const loreW3Title=raw=>[raw.comment,raw.name].map(x=>String(x||'').trim()).filter(Boolean);
 const loreW3Management=name=>META_SKIP_NAMES.has(name.replace(/\s+v?\d+\.\d+\.\d+$/i,'').trim());
+const loreW3DossierCache = new WeakMap();
 
 function w3ReadDossier(raw) {
+  if (raw && typeof raw === 'object') {
+    const cached = loreW3DossierCache.get(raw);
+    if (cached) return cached;
+  }
   const original=String(raw?.content??raw??'');
   // Preserve physical line numbers while excluding workshop metadata from the parse copy.
   const body=original.replace(/<%[\s\S]*?%>/g,m=>m.replace(/[^\r\n]/g,' '));
@@ -174,7 +179,9 @@ function w3ReadDossier(raw) {
   }
   const note=noteRow?{label:noteRow.key,line:noteRow.line,text:readRecord(noteRow,second.line).text}:null;
   const w3=['出现大区','出现子区','出现城市/区域','出现地貌','栖息地貌','性质与神秘学定性','三维约束','三维偏好','天色前提'].some(k=>Object.hasOwn(fields,k));
-  return {w3,fields,records,note,parent:parent?.key??null,body:body.trim(),original,warnings};
+  const result={w3,fields,records,note,parent:parent?.key??null,body:body.trim(),original,warnings};
+  if (raw && typeof raw === 'object') loreW3DossierCache.set(raw,result);
+  return result;
 }
 
 function classifyWorldbookEntry(raw) {
@@ -611,6 +618,7 @@ function parseLoreEntries(rawEntries, opts) {
   const list = Array.isArray(rawEntries) ? rawEntries : Object.values(rawEntries || {});
   const items = [];
   const byName = {};
+  const scanWarnings = [];
 
   for (const raw of list) {
     if (!raw || loreGeoMetadataOnly(raw)) continue;
@@ -623,7 +631,10 @@ function parseLoreEntries(rawEntries, opts) {
     const name = m[2].trim();
     if (META_SKIP_NAMES.has(name.replace(/\s+v?\d+\.\d+\.\d+$/i, '').trim())) continue;
 
-    const w3Entity=classifyWorldbookEntry(raw)?.domain==='weather'?w3ReadEntity(raw):null;
+    const w3Classification = classifyWorldbookEntry(raw);
+    const w3Dossier = w3ReadDossier(raw);
+    if (w3Dossier.warnings?.length) scanWarnings.push(...w3Dossier.warnings);
+    const w3Entity=w3Classification?.domain==='weather'?w3ReadEntity(raw,w3Classification,w3Dossier):null;
     const natural=compileXsmNaturalYaml(raw.content,'weather',getEffectiveGeo());
     const hasNatural=natural.split.hasNatural, body=stripWorkshopMeta(natural.split.narrativeBody);
     const { publicBody:content, travelerNote, travelerNoteLabel, fields }=readLoreDossier(body,'weather',name,natural.split);
@@ -741,6 +752,7 @@ function parseLoreEntries(rawEntries, opts) {
   };
   // Keep the archival source inventory available without changing legacy JSON fingerprints.
   Object.defineProperty(result, 'sourceList', { value: list.filter(raw => raw && /^\[DLC\]\[(天气|灾厄|气象)\]/.test(String(raw.comment || raw.name || '').trim())), enumerable: false });
+  Object.defineProperty(result, 'scanWarnings', { value: scanWarnings, enumerable: false });
   return result;
 }
 
@@ -750,6 +762,10 @@ function parseLoreEntries(rawEntries, opts) {
  */
 async function scanActiveWorldbooks(host, onScanReportOrOpts, onRawEntries) {
   const scanOpts = typeof onScanReportOrOpts === 'function' ? { onScanReport: onScanReportOrOpts } : (onScanReportOrOpts || {});
+  if (scanOpts.force && scanOpts.cache && typeof scanOpts.cache === 'object') {
+    scanOpts.cache.catalog = null;
+    scanOpts.cache.bookNames = new Set();
+  }
   const { onScanReport } = scanOpts;
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
   const resolve = name => {
@@ -802,25 +818,49 @@ async function scanActiveWorldbooks(host, onScanReportOrOpts, onRawEntries) {
 
   const allEntries = [];
   const books = [];
+  const cache = scanOpts.cache && typeof scanOpts.cache === 'object' ? scanOpts.cache : null;
+  let allUnchanged = Boolean(cache?.catalog && cache?.bookNames && cache.bookNames.size === bookNames.size && [...bookNames].every(name => cache.bookNames.has(name)));
+  let cacheValid = true;
+  const stableEntryKey = entry => entry && typeof entry === 'object' ? JSON.stringify([entry.uid, entry.comment, entry.name, entry.content, entry.enabled, entry.disable, entry.position]) : String(entry);
   for (const wbName of bookNames) {
     try {
       const entries = await getWorldbook(wbName);
-      books.push({ name: wbName, status: Array.isArray(entries) ? 'read' : 'unexpected_response', entryCount: Array.isArray(entries) ? entries.length : 0 });
-      if (Array.isArray(entries)) {
-        for (const e of entries) {
-          if (e) allEntries.push({ ...e, _world: wbName });
-        }
-      }
+      if (!Array.isArray(entries)) { allUnchanged = false; cacheValid = false; cache?.books?.delete(wbName); books.push({ name: wbName, status: 'unexpected_response', entryCount: 0, unchanged: false }); continue; }
+      const fingerprint = JSON.stringify(entries.map(stableEntryKey));
+      const prior = cache?.books?.get(wbName);
+      const unchanged = prior && prior.fingerprint === fingerprint;
+      const rows = unchanged ? prior.rows : Array.isArray(entries) ? entries.filter(Boolean).map(e => ({ ...e, _world: wbName })) : [];
+      if (!unchanged) allUnchanged = false;
+      if (cache) { cache.books ||= new Map(); cache.books.set(wbName, { fingerprint, rows }); }
+      books.push({ name: wbName, status: Array.isArray(entries) ? 'read' : 'unexpected_response', entryCount: rows.length, unchanged: Boolean(unchanged) });
+      allEntries.push(...rows);
     } catch (e) {
+      allUnchanged = false;
+      cacheValid = false;
+      cache?.books?.delete(wbName);
       books.push({ name: wbName, status: 'read_failed', error: e?.message });
     }
   }
+  if (cache && allUnchanged && typeof onRawEntries !== 'function') {
+    cache.bookNames = new Set(bookNames);
+    report({ status: 'completed', books, rawEntryCount: cache.catalog.all.length, totalCount: cache.catalog.all.length,
+      enabledCount: cache.catalog.enabled.length, firstEnabledNames: cache.catalog.enabled.slice(0, 5).map(entry => entry.name),
+      warnings: cache.catalog.scanWarnings || [] , cached: true });
+    return cache.catalog;
+  }
   const suppliedCatalog = typeof onRawEntries === 'function' ? onRawEntries(allEntries, { ...scanOpts, books }) : null;
   const catalog = suppliedCatalog || parseLoreEntries(allEntries, scanOpts);
+  if (cache) {
+    cache.catalog = cacheValid ? catalog : null;
+    cache.bookNames = cacheValid ? new Set(bookNames) : new Set();
+  }
+  // The domain callback may return a prebuilt multi-domain catalog, so collect
+  // warnings from the same cached dossier objects without reparsing their text.
+  const warnings = allEntries.flatMap(raw => w3ReadDossier(raw).warnings || []);
   report({
     status: 'completed', books, rawEntryCount: allEntries.length, totalCount: catalog.all.length,
     enabledCount: catalog.enabled.length, firstEnabledNames: catalog.enabled.slice(0, 5).map(entry => entry.name),
-    warnings: typeof onScanReport === 'function' ? allEntries.flatMap(raw => w3ReadDossier(raw).warnings) : []
+    warnings
   });
   if (!catalog.enabled.length) console.warn('[AstariaWeather] 当前世界书未开启天象条目。');
   return catalog;

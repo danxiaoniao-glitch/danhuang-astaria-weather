@@ -1945,12 +1945,18 @@ function createTextFloatController(host, options) {
   function scanNow(source = 'manual') {
     if (TF.destroyed) return;
     const enabled = isEnabled();
-    const found = enabled ? findChatDoc() : null;
+    if (!enabled && TF._disabledCleaned) return;
+    if (!enabled) {
+      TF._disabledCleaned = true;
+      clearAllHighlights();
+      reportScan({ enabled: false, reason: 'disabled', catalogEnabledCount: null, matcherVersion: debugMatcherVersion, matcherNamesCount: 0, matcherNamesPreview: [], watchedTerms: {}, rootMesTextCount: null, docMesTextCount: null }, { messages: [] }, source, false);
+      return;
+    }
+    TF._disabledCleaned = false;
+    const found = findChatDoc();
     const targetChanged = Boolean(found && (TF.doc !== found.doc || TF.chatRoot !== found.root));
     revalidateCreaturePopover({ close: !found || targetChanged });
-    if (!enabled) {
-      clearAllHighlights();
-    } else if (targetChanged) {
+    if (targetChanged) {
       TF.doc = found.doc;
       TF.chatRoot = found.root;
       TF.docBound = false;
@@ -1961,15 +1967,7 @@ function createTextFloatController(host, options) {
       ensureStyle();
     }
 
-    let matcher;
-    if (enabled && found) {
-      matcher = buildCatalogMatcher();
-    } else {
-      // These paths previously returned before reading the catalog. Keep debug-only failures isolated.
-      try { matcher = buildCatalogMatcher(); } catch (e) {
-        matcher = { bracket: parseBracketPair(DEFAULT_WEATHER_BRACKET), enabledCount: null, names: [], sig: '' };
-      }
-    }
+    const matcher = found ? buildCatalogMatcher() : { bracket: parseBracketPair(DEFAULT_WEATHER_BRACKET), enabledCount: null, names: [], sig: '' };
     const doc = enabled ? found && found.doc : TF.doc;
     const root = enabled ? found && (found.root || found.doc) : TF.chatRoot || doc;
     let nodes = null;
@@ -2003,7 +2001,7 @@ function createTextFloatController(host, options) {
   }
 
   function scheduleScan(delayMs, source = 'scheduled') {
-    if (TF.destroyed) return;
+    if (TF.destroyed || !isEnabled()) return;
     if (TF.scanTimer) clearTimeout(TF.scanTimer);
     TF.scanTimer = setTimeout(() => {
       TF.scanTimer = null;

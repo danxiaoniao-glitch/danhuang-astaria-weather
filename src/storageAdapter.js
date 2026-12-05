@@ -39,15 +39,21 @@ function createChatVarVault(host) {
       // Route legacy writers through one arbitration point, including replace-only hosts.
       if (key === 'replaceVariables') return undefined;
       if (key === 'getVariables' && typeof host.getVariables === 'function') {
-        return options => options?.type === 'chat' && active
-          ? vaultClone({ ...active.previous, ...active.patch })
-          : host.getVariables(options);
+        return options => {
+          if (options?.type !== 'chat' || !active) return host.getVariables(options);
+          if (!active.view) active.view = { ...active.previous, ...active.patch };
+          // Callers historically receive an isolated clone and may mutate nested
+          // arrays (journals/landmarks) before staging a replacement.
+          return vaultClone(active.view);
+        };
       }
       if (key === 'insertOrAssignVariables' && (typeof host.insertOrAssignVariables === 'function' || typeof host.replaceVariables === 'function')) {
         return (patch, options) => {
           if (options?.type !== 'chat') return host.insertOrAssignVariables?.(patch, options);
-          if (active) Object.assign(active.patch, vaultClone(patch));
-          else commit(host.getVariables?.(scope) || {}, patch);
+          if (active) {
+            Object.assign(active.patch, vaultClone(patch));
+            active.view = null;
+          } else commit(host.getVariables?.(scope) || {}, patch);
         };
       }
       return host[key];
@@ -59,7 +65,7 @@ function createChatVarVault(host) {
     if (active) throw new Error('Chat transactions must not be nested');
     const vars = host.getVariables?.(scope) || {};
     const previous = vaultClone(Object.fromEntries(Object.getOwnPropertyNames(vars).map(key => [key, vars[key]])));
-    const tx = { previous, patch: {}, afterCommit: [] };
+    const tx = { previous, patch: {}, view: null, afterCommit: [] };
     let result;
     active = tx;
     try {

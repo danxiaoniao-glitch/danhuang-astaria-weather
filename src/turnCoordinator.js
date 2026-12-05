@@ -493,12 +493,13 @@ function createAstariaApi({ version, buildToken, namespaces }) {
 function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coordinator,
   environmentExtensions, phenologyExtensions, prefsStore, readers, reportWorldbooks, isActive, versionFetcher }) {
   const { getLatestMessageId, readStatData, readOpeningHint, getOrCreateSeed, getEternalOverride, setEternalOverride, getMageBias, setMageBias,
-    readChatSlice, readWakeWindow, readRecentUserMessages, readRecentAssistantMessages, hasPlayerStartedStory } = readers;
+    readChatSlice, readChatContext = readChatSlice, readWakeWindow, readRecentUserMessages, readRecentAssistantMessages, hasPlayerStartedStory, clearChatCache } = readers;
   let firstInvalidFloor = null;
   let clearShareOnSync = false;
   let occultHostSynced = false;
   let chatRevision = 0;
   let scanWarnings = [];
+  const catalogScanCache = { books: new Map(), bookNames: new Set(), catalog: null };
   let lastTurnDebugReport = null;
   let turnDebugRevision = 0;
   let lastPreSendAudit = null;
@@ -1110,7 +1111,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     if (!force && STATE.lastScanAt && now - STATE.lastScanAt < 8000) return STATE.catalog;
     const revision=chatRevision;
     try {
-      const catalog=await scanActiveWorldbooks(h,{onScanReport:details=>{
+      const catalog=await scanActiveWorldbooks(h,{force: Boolean(force), cache:catalogScanCache,onScanReport:details=>{
         if (isActive() && revision === chatRevision) {
           if (details.status === 'completed') scanWarnings = [...(details.warnings || []), ...geoWarnings];
           reportWorldbooks?.({ ...details, geoWarnings });
@@ -1234,6 +1235,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
 
   async function runSyncLatest(forceCatalog, syncOpts) {
     STATE.busy = true;
+    clearChatCache?.();
     const skipCodex = Boolean(syncOpts?.skipCodex);
     const revision = chatRevision;
     try {
@@ -1289,7 +1291,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
             pureChassisMode: loadPureChassisMode(h), occultSystemEnabled: prefsStore.get('occultSystemEnabled') !== false,
             statData, prefs: prefsStore.snapshot(), wakeConfig, preparedCues: cues.prepared,
             wakeMessages:readWakeWindow?.(msgId,wakeConfig),
-            chat: readChatSlice(msgId) || [], recentUserTexts: readRecentUserMessages(msgId, 2), recentAiTexts: aiTexts, latestRawAiMessage: aiTexts[0] || '',
+            chat: readChatContext(msgId) || [], recentUserTexts: readRecentUserMessages(msgId, 2), recentAiTexts: aiTexts, latestRawAiMessage: aiTexts[0] || '',
             syncMode: firstInvalidFloor != null ? 'swipe_or_edit' : skipCodex ? 'pre_send' : 'normal' });
           let reduced;
           let renderReceipts = [];
@@ -1421,7 +1423,8 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         if (STATE.memoBookCtrl) STATE.memoBookCtrl.setPurpleGlow(glow);
         else STATE.pendingPurpleGlow = glow;
       }
-      if (STATE.uiCtrl) STATE.uiCtrl.notifyUpdated();
+      // `publishApi(topics)` above is the single UI invalidation path. Calling
+      // notifyUpdated here would synchronously refresh and render the same floor twice.
       if (STATE.textFloatCtrl) STATE.textFloatCtrl.scheduleScan(120);
       if (STATE.memoBookCtrl) STATE.memoBookCtrl.refresh();
       return turn.snap;
