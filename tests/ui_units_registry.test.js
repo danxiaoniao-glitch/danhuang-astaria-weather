@@ -6847,6 +6847,122 @@ runTest('W3 unification gate :: unrevealed category dropdown, directory rows, an
   assert.ok(shell.bodyDiv.innerHTML.includes('超凡元素材料-凝实霜晶（元素与矿物交融科）'), 'revealed state displays full classification');
 });
 
+runTest('W3 R3.5 :: open-book shell, mobile drawer, entry paging, and Escape priority', 'Book exterior controls stay outside the five-domain detail pipeline', () => {
+  const doc = createMockDocument();
+  doc.defaultView = {
+    localStorage: { getItem: () => '1', setItem: () => {} },
+    matchMedia: query => ({ matches: String(query).includes('max-width: 759px') }),
+    setTimeout: fn => { fn(); return 1; }
+  };
+  const modal = doc.createElement('div');
+  doc.body.appendChild(modal);
+  const UI = { doc, codexModal: modal, codexOpen: true, codexDomain: 'weather', codexTheme: 'journal' };
+  let lastRender = null;
+  const ctx = { UI, doc, renderCodexModal: force => { lastRender = force; } };
+  const shell = ensureWorkbenchShell(modal, ctx);
+
+  assert.ok(shell.bookCase && shell.bookSpread && shell.spineLine && shell.bookRibbonGrip, 'physical book case, spread, spine, and ribbon grip exist');
+  assert.ok(shell.mobileBar && shell.drawerScrim, 'mobile navigation bar and drawer scrim exist');
+  assert.strictEqual(UI.codexMobileDrawerOpen, false, 'mobile drawer defaults closed');
+  assert.strictEqual(modal.getAttribute('data-aw-mobile-drawer'), 'closed');
+  assert.strictEqual(modal.getAttribute('data-aw-book-view'), 'spread');
+
+  shell.mobileDrawerToggle.onclick({ stopPropagation() {} });
+  assert.strictEqual(UI.codexMobileDrawerOpen, true, 'directory button opens the drawer');
+  assert.strictEqual(modal.getAttribute('data-aw-mobile-drawer'), 'open');
+  assert.strictEqual(shell.mobileDrawerToggle.getAttribute('aria-expanded'), 'true');
+
+  shell.bodyDiv.innerHTML = '<div class="aw-codex-list"><button class="aw-codex-item aw-codex-item--sel" data-id="a">甲</button><button class="aw-codex-item" data-id="b">乙</button></div><div class="aw-codex-reader"></div>';
+  shell.refreshMobileBar();
+  assert.strictEqual(shell.mobileCount.textContent, '2 条');
+  assert.strictEqual(shell.mobilePosition.textContent, '1/2');
+  const items = shell.bodyDiv.querySelectorAll('.aw-codex-item');
+  let selectedId = '';
+  items.forEach(item => { item.onclick = () => { selectedId = item.getAttribute('data-id'); }; });
+  shell.bodyDiv.dispatchEvent('click', { target: items[1], stopPropagation() {} });
+  items[1].onclick(); // mock dispatch does not synthesize the native onclick phase
+  assert.strictEqual(selectedId, 'b', 'captured directory click preserves the existing page selection handler');
+  assert.strictEqual(UI.codexMobileDrawerOpen, false, 'selecting an entry automatically closes the drawer');
+  assert.strictEqual(modal.getAttribute('data-aw-mobile-drawer'), 'closed');
+
+  items[0].classList.add('aw-codex-item--sel');
+  items[1].classList.remove('aw-codex-item--sel');
+  shell.refreshMobileBar();
+  shell.mobileNext.onclick({ stopPropagation() {} });
+  assert.strictEqual(selectedId, 'b', 'next-entry button clicks the adjacent existing directory item');
+  items[1].classList.add('aw-codex-item--sel');
+  items[0].classList.remove('aw-codex-item--sel');
+  shell.refreshMobileBar();
+  shell.mobilePrev.onclick({ stopPropagation() {} });
+  assert.strictEqual(selectedId, 'a', 'prev-entry button clicks the adjacent existing directory item');
+
+  shell.mobileDrawerToggle.onclick({ stopPropagation() {} });
+  let immediateStops = 0;
+  const esc = { key: 'Escape', preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() { immediateStops += 1; } };
+  doc._listeners.keydown[0](esc);
+  assert.strictEqual(UI.codexMobileDrawerOpen, false, 'first Escape closes the open mobile drawer');
+  assert.strictEqual(UI.codexOpen, true, 'first Escape does not also close the codex');
+  assert.strictEqual(immediateStops, 1, 'drawer Escape is consumed before outer handlers');
+  doc._listeners.keydown[0](esc);
+  assert.strictEqual(UI.codexOpen, false, 'second Escape closes the codex');
+  assert.strictEqual(lastRender, false, 'Escape close follows the existing render contract');
+});
+
+runTest('W3 R3.5 :: empty mobile directory auto-opens and master mode retires drawer', 'Narrow-screen empty states cannot strand the reader on a blank page', () => {
+  const doc = createMockDocument();
+  doc.defaultView = {
+    localStorage: { getItem: () => '1', setItem: () => {} },
+    matchMedia: query => ({ matches: String(query).includes('max-width: 759px') })
+  };
+  const modal = doc.createElement('div');
+  doc.body.appendChild(modal);
+  const UI = { doc, codexModal: modal, codexOpen: true, codexDomain: 'weather', codexTheme: 'archive' };
+  const shell = ensureWorkbenchShell(modal, { UI, doc });
+  shell.bodyDiv.innerHTML = '<div class="aw-codex-list"></div><div class="aw-codex-reader"></div>';
+  shell._awRefreshBookBar();
+  assert.strictEqual(UI.codexMobileDrawerOpen, true, 'empty narrow-screen directory auto-opens');
+  assert.strictEqual(modal.getAttribute('data-aw-mobile-drawer'), 'open');
+  assert.strictEqual(modal.getAttribute('data-aw-book-theme'), 'archive', 'current book theme is mirrored to the shell root');
+  shell.mobileDrawerToggle.onclick({ stopPropagation() {} });
+  shell.bodyDiv.innerHTML = '<div class="aw-codex-list"><button class="aw-codex-item">未选条目</button></div><div class="aw-codex-reader"></div>';
+  shell._awRefreshBookBar();
+  assert.strictEqual(UI.codexMobileDrawerOpen, true, 'a non-empty directory with no selection also auto-opens');
+
+  UI.codexDomain = 'master';
+  shell.syncTabs();
+  assert.strictEqual(modal.getAttribute('data-aw-book-view'), 'master');
+  assert.strictEqual(UI.codexMobileDrawerOpen, false, 'master mode force-closes the entry drawer');
+  assert.strictEqual(modal.getAttribute('data-aw-mobile-drawer'), 'closed');
+
+  UI.codexDomain = 'weather';
+  UI.codexDevOpen = true;
+  shell.syncTabs();
+  assert.strictEqual(modal.getAttribute('data-aw-book-view'), 'studio', 'dev studio is a single-page book view');
+});
+
+runTest('W3 R3.5 :: responsive book styling contract', 'Desktop spread, mobile drawer, four themes, and reduced-motion guards are present', () => {
+  const { getAwCodexCss } = require('../src/ui/styles/codexStyles');
+  const css = getAwCodexCss();
+  const shellCss = css.slice(css.indexOf('#__aw_codex_modal__ {'), css.indexOf('.aw-codex-item {'));
+  assert.ok(shellCss.includes('var(--aw-codex-w, 820px)') && shellCss.includes('var(--aw-codex-h, 580px)'), 'desktop default open book is 820 by 580');
+  assert.ok(shellCss.includes('grid-template-columns: minmax(0, 1fr) 28px'), 'desktop shell reserves an in-bounds 28px thumb-index column');
+  assert.ok(shellCss.includes('grid-template-columns: minmax(0, 1fr) minmax(0, 1fr)'), 'desktop pages are strictly symmetric');
+  assert.ok(shellCss.includes('width: 28px; transform: translateX(-50%)'), 'center spine gutter is 28px wide');
+  assert.ok(shellCss.includes('column-gap: 32px'), 'master cards use a 32px cross-spine gap');
+  assert.ok(shellCss.includes('[data-aw-book-view="master"] .aw-book-spine-line { opacity: .32; }'), 'master spine fades to a gatefold crease');
+  const mobileCss = css.slice(css.indexOf('@media (max-width: 759px)'));
+  assert.ok(mobileCss.includes('@media (max-width: 759px)'), 'mobile book breakpoint is 759px');
+  assert.ok(mobileCss.includes('width: 5px'), 'mobile spine strip is 5px');
+  assert.ok(mobileCss.includes('transform 220ms cubic-bezier(.22,1,.36,1)'), 'mobile drawer uses the specified 220ms easing');
+  assert.ok(shellCss.includes('data-aw-cx') === false, 'styling contract does not duplicate interaction hooks');
+  for (const theme of ['journal', 'parchment', 'archive', 'minimal']) assert.ok(shellCss.includes(`data-aw-book-theme="${theme}"`), `${theme} book theme is mapped`);
+  assert.ok(shellCss.includes('--theme-primary-bg: var(--aw-book-brass)'), 'legacy primary token is remapped from dark red to book brass');
+  assert.ok(shellCss.includes('@keyframes awBookSpreadOpen') && shellCss.includes('@keyframes awBookPageTurnFade'), 'open and page-turn animations exist');
+  assert.ok(css.includes('prefers-reduced-motion: reduce') && css.includes('#__aw_codex_modal__, .aw-book-spine-line'), 'reduced-motion protection covers the book shell');
+  const newShellCss = css.slice(css.indexOf('#__aw_codex_modal__[data-aw-book-theme="journal"]'), css.indexOf('.aw-codex-item {'));
+  assert.ok(!newShellCss.includes('--theme-primary-bg, #8b3a2b'), 'new book shell has no dark-red primary fallback');
+});
+
 // ---------------------------------------------------------------------------
 // Summary
 // ---------------------------------------------------------------------------

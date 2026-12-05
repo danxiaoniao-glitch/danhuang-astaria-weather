@@ -134,6 +134,50 @@ function splitShellIsConfirmLocked(ctx) {
   );
 }
 
+function splitShellSetMobileDrawer(shell, open, ctx) {
+  const c = ctx || (shell && shell._ctx) || {};
+  const UI = c.UI;
+  if (UI && typeof UI === 'object') UI.codexMobileDrawerOpen = Boolean(open);
+  const root = (UI && UI.codexModal) || (shell && shell._codexModal);
+  if (root && typeof root.setAttribute === 'function') root.setAttribute('data-aw-mobile-drawer', open ? 'open' : 'closed');
+  if (shell && shell.drawerScrim && typeof shell.drawerScrim.setAttribute === 'function') {
+    shell.drawerScrim.setAttribute('aria-hidden', open ? 'false' : 'true');
+  }
+  const toggle = shell && shell.mobileDrawerToggle;
+  if (toggle && typeof toggle.setAttribute === 'function') toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+}
+
+function splitShellIsEntryView(domain, UI) {
+  if (domain === 'master') return false;
+  if (UI && (UI.codexDevOpen || UI.codexCovenantOpen)) return false;
+  return true;
+}
+
+function splitShellEntryItems(shell) {
+  if (!shell || !shell.bodyDiv || typeof shell.bodyDiv.querySelectorAll !== 'function') return [];
+  return Array.from(shell.bodyDiv.querySelectorAll('.aw-codex-item')).filter(item => {
+    let cur = item.parentElement || item.parentNode;
+    while (cur && cur !== shell.bodyDiv) {
+      if (cur.classList && (cur.classList.contains('aw-codex-list') || cur.classList.contains('aw-phenology-list'))) return true;
+      cur = cur.parentElement || cur.parentNode;
+    }
+    return false;
+  });
+}
+
+function splitShellRefreshMobileBar(shell) {
+  if (!shell || !shell.mobileBar) return;
+  const items = splitShellEntryItems(shell);
+  let selectedIndex = items.findIndex(item => item.classList && (item.classList.contains('aw-codex-item--sel') || item.getAttribute('aria-pressed') === 'true'));
+  if (selectedIndex < 0) selectedIndex = items.findIndex(item => item.getAttribute('aria-current') === 'true');
+  if (shell.mobileCount) shell.mobileCount.textContent = `${items.length} 条`;
+  if (shell.mobilePosition) shell.mobilePosition.textContent = items.length ? `${selectedIndex >= 0 ? selectedIndex + 1 : '–'}/${items.length}` : `0/${items.length}`;
+  if (shell.mobilePrev) shell.mobilePrev.disabled = items.length === 0;
+  if (shell.mobileNext) shell.mobileNext.disabled = items.length === 0;
+  shell._awMobileEntryCount = items.length;
+  shell._awMobileSelectedIndex = selectedIndex;
+}
+
 function splitShellSync(codexModal, shell, ctx) {
   shell._ctx = ctx || shell._ctx || {};
   const activeCtx = shell._ctx;
@@ -146,6 +190,13 @@ function splitShellSync(codexModal, shell, ctx) {
 
   if (codexModal && typeof codexModal.setAttribute === 'function') {
     codexModal.setAttribute('data-aw-codex-domain', activeDomain);
+    const UI = activeCtx.UI || {};
+    if (typeof UI.codexMobileDrawerOpen !== 'boolean') UI.codexMobileDrawerOpen = false;
+    const bookView = activeDomain === 'master' ? 'master' : (UI.codexDevOpen || UI.codexCovenantOpen ? 'studio' : 'spread');
+    codexModal.setAttribute('data-aw-book-theme', UI.codexTheme || 'journal');
+    codexModal.setAttribute('data-aw-book-view', bookView);
+    if (bookView !== 'spread') splitShellSetMobileDrawer(shell, false, activeCtx);
+    else codexModal.setAttribute('data-aw-mobile-drawer', UI.codexMobileDrawerOpen ? 'open' : 'closed');
   }
 
   const domainTabs = shell.domainTabs;
@@ -197,6 +248,8 @@ function splitShellSync(codexModal, shell, ctx) {
       domainTabs.style.display = 'none';
     }
   }
+
+  if (typeof shell.refreshMobileBar === 'function') shell.refreshMobileBar();
 
   const bodyDiv = shell.bodyDiv;
   if (bodyDiv && bodyDiv.style) {
@@ -280,7 +333,7 @@ function wireCodexModalDragAndResize(codexModal, shell, doc) {
     doc.addEventListener('pointerup', onUp, true);
   };
 
-  [shell.headDiv, shell.domainTabs].forEach(bar => {
+  [shell.headDiv, shell.domainTabs, shell.bookRibbonGrip].forEach(bar => {
     if (!bar) return;
     bar.onmousedown = startDrag;
     bar.ondblclick = ev => {
@@ -291,6 +344,35 @@ function wireCodexModalDragAndResize(codexModal, shell, doc) {
       applyCodexModalTransform(codexModal, UI);
     };
   });
+
+  const onBookKeyDown = ev => {
+    if (!ev || ev.key !== 'Escape') return false;
+    const liveCtx = shell._ctx || {};
+    const UI = liveCtx.UI || {};
+    const lightbox = doc.getElementById?.('__aw_lightbox__') || doc.getElementById?.('__aw_img_lightbox__');
+    if (lightbox && lightbox.style && lightbox.style.display !== 'none') return false;
+    if (UI.codexMobileDrawerOpen) {
+      if (ev.preventDefault) ev.preventDefault();
+      if (ev.stopPropagation) ev.stopPropagation();
+      if (ev.stopImmediatePropagation) ev.stopImmediatePropagation();
+      splitShellSetMobileDrawer(shell, false, liveCtx);
+      return true;
+    }
+    if (UI.codexOpen && !splitShellIsConfirmLocked(liveCtx)) {
+      if (ev.preventDefault) ev.preventDefault();
+      if (ev.stopPropagation) ev.stopPropagation();
+      if (ev.stopImmediatePropagation) ev.stopImmediatePropagation();
+      UI.codexOpen = false;
+      UI.codexStyleMenuOpen = false;
+      if (typeof liveCtx.renderToolbar === 'function') liveCtx.renderToolbar();
+      if (typeof liveCtx.renderCodexModal === 'function') liveCtx.renderCodexModal(false);
+      else if (typeof liveCtx.requestRender === 'function') liveCtx.requestRender(false);
+      return true;
+    }
+    return false;
+  };
+  doc.addEventListener('keydown', onBookKeyDown, true);
+  shell._awCleanupBookKeydown = () => doc.removeEventListener?.('keydown', onBookKeyDown, true);
 
   if (shell.resizeGrip) {
     shell.resizeGrip.onmousedown = ev => {
@@ -355,11 +437,12 @@ function ensureWorkbenchShell(codexModal, ctx) {
     existing && existing.bodyDiv && (
       existing.bodyDiv.parentElement === codexModal ||
       existing.bodyDiv.parentNode === codexModal ||
+      (existing.bookSpread && (existing.bodyDiv.parentElement === existing.bookSpread || existing.bodyDiv.parentNode === existing.bookSpread)) ||
       !codexModal.querySelector ||
       codexModal.querySelector('[data-aw-codex-body="1"], .aw-codex-body, .aw-dev-shell, .aw-covenant-wrap')
     )
   );
-  if (existing && existing.searchInp && existing.bodyDiv && existing.headDiv && existing.filterBtnsSpan && hasBodyInDom) {
+  if (existing && existing.searchInp && existing.bodyDiv && existing.headDiv && existing.filterBtnsSpan && existing.bookCase && existing.mobileBar && hasBodyInDom) {
     renderCodexHero(codexModal, liveCtx);
     applyCodexModalTransform(codexModal, liveCtx.UI);
     splitShellSync(codexModal, existing, liveCtx);
@@ -369,6 +452,7 @@ function ensureWorkbenchShell(codexModal, ctx) {
   const doc = codexModal.ownerDocument || liveCtx.doc || (liveCtx.UI && liveCtx.UI.doc);
   if (!doc || typeof doc.createElement !== 'function') return null;
 
+  if (typeof codexModal._awCleanupBookKeydown === 'function') codexModal._awCleanupBookKeydown();
   codexModal.innerHTML = '';
 
   const domainTabs = doc.createElement('div');
@@ -398,6 +482,32 @@ function ensureWorkbenchShell(codexModal, ctx) {
   bodyDiv.setAttribute('class', 'aw-codex-body');
   bodyDiv.setAttribute('data-aw-codex-body', '1');
 
+  const bookCase = doc.createElement('div');
+  bookCase.setAttribute('class', 'aw-book-case');
+
+  const bookSpread = doc.createElement('div');
+  bookSpread.setAttribute('class', 'aw-book-spread');
+
+  const spineLine = doc.createElement('div');
+  spineLine.setAttribute('class', 'aw-book-spine-line');
+  spineLine.setAttribute('aria-hidden', 'true');
+
+  const mobileBar = doc.createElement('div');
+  mobileBar.setAttribute('class', 'aw-book-mobile-bar');
+  mobileBar.setAttribute('data-aw-book-mobile-bar', '1');
+  mobileBar.innerHTML = '<button type="button" class="aw-chip" data-aw-cx="toggle-mobile-drawer" aria-expanded="false"><span>目录</span><span class="aw-cx-cnt" data-aw-mobile-entry-count>0 条</span></button><span class="aw-book-mobile-position" data-aw-mobile-position>0/0</span><span class="aw-book-mobile-nav"><button type="button" class="aw-chip" data-aw-cx="prev-entry" aria-label="上一条">←</button><button type="button" class="aw-chip" data-aw-cx="next-entry" aria-label="下一条">→</button></span>';
+
+  const drawerScrim = doc.createElement('div');
+  drawerScrim.setAttribute('class', 'aw-book-drawer-scrim');
+  drawerScrim.setAttribute('data-aw-cx', 'close-mobile-drawer');
+  drawerScrim.setAttribute('aria-hidden', 'true');
+
+  const bookRibbonGrip = doc.createElement('div');
+  bookRibbonGrip.setAttribute('class', 'aw-book-ribbon-grip');
+  bookRibbonGrip.setAttribute('data-aw-book-ribbon', '1');
+  bookRibbonGrip.setAttribute('title', '按住移动典籍位置 · 双击归中');
+  bookRibbonGrip.setAttribute('aria-hidden', 'true');
+
   const resizeGrip = doc.createElement('div');
   resizeGrip.setAttribute('class', 'aw-codex-resize-grip');
   resizeGrip.setAttribute('data-aw-codex-resize', '1');
@@ -413,10 +523,17 @@ function ensureWorkbenchShell(codexModal, ctx) {
     filterBtnsSpan,
     searchInp,
     bodyDiv,
+    bookCase,
+    bookSpread,
+    spineLine,
+    mobileBar,
+    drawerScrim,
+    bookRibbonGrip,
     resizeGrip,
     composing: false,
     isComposing: () => composing,
     syncTabs: nextCtx => splitShellSync(codexModal, shell, nextCtx || shell._ctx),
+    refreshMobileBar: () => splitShellRefreshMobileBar(shell),
     _ctx: liveCtx
   };
 
@@ -460,13 +577,90 @@ function ensureWorkbenchShell(codexModal, ctx) {
   filtersDiv.appendChild(filterBtnsSpan);
   filtersDiv.appendChild(searchInp);
 
+  bookCase.appendChild(headDiv);
+  bookCase.appendChild(tokenBarDiv);
+  bookCase.appendChild(mobileBar);
+  bookSpread.appendChild(filtersDiv);
+  bookSpread.appendChild(bodyDiv);
+  bookSpread.appendChild(spineLine);
+  bookSpread.appendChild(drawerScrim);
+  bookCase.appendChild(bookSpread);
+
+  codexModal.appendChild(bookCase);
   codexModal.appendChild(domainTabs);
-  codexModal.appendChild(headDiv);
-  codexModal.appendChild(tokenBarDiv);
-  codexModal.appendChild(filtersDiv);
-  codexModal.appendChild(bodyDiv);
+  codexModal.appendChild(bookRibbonGrip);
   codexModal.appendChild(resizeGrip);
 
+  const mobileDrawerToggle = mobileBar.querySelector('[data-aw-cx="toggle-mobile-drawer"]');
+  const mobilePrev = mobileBar.querySelector('[data-aw-cx="prev-entry"]');
+  const mobileNext = mobileBar.querySelector('[data-aw-cx="next-entry"]');
+  shell.mobileDrawerToggle = mobileDrawerToggle;
+  shell.mobileCount = mobileBar.querySelector('[data-aw-mobile-entry-count]');
+  shell.mobilePosition = mobileBar.querySelector('[data-aw-mobile-position]');
+  shell.mobilePrev = mobilePrev;
+  shell.mobileNext = mobileNext;
+
+  if (mobileDrawerToggle) mobileDrawerToggle.onclick = ev => {
+    if (ev && ev.stopPropagation) ev.stopPropagation();
+    const UI = liveCtx.UI || {};
+    splitShellSetMobileDrawer(shell, !UI.codexMobileDrawerOpen, liveCtx);
+    shell.refreshMobileBar();
+  };
+  if (drawerScrim) drawerScrim.onclick = ev => {
+    if (ev && ev.stopPropagation) ev.stopPropagation();
+    splitShellSetMobileDrawer(shell, false, liveCtx);
+  };
+
+  const moveMobileSelection = direction => {
+    const items = splitShellEntryItems(shell);
+    if (!items.length) return;
+    shell.refreshMobileBar();
+    const current = Number.isInteger(shell._awMobileSelectedIndex) ? shell._awMobileSelectedIndex : -1;
+    const nextIndex = current < 0
+      ? (direction > 0 ? 0 : items.length - 1)
+      : Math.max(0, Math.min(items.length - 1, current + direction));
+    const item = items[nextIndex];
+    if (item && typeof item.onclick === 'function') item.onclick({ stopPropagation() {} });
+    else if (item && typeof item.click === 'function') item.click();
+    splitShellSetMobileDrawer(shell, false, liveCtx);
+    shell.refreshMobileBar();
+  };
+  if (mobilePrev) mobilePrev.onclick = ev => { if (ev && ev.stopPropagation) ev.stopPropagation(); moveMobileSelection(-1); };
+  if (mobileNext) mobileNext.onclick = ev => { if (ev && ev.stopPropagation) ev.stopPropagation(); moveMobileSelection(1); };
+
+  if (typeof bodyDiv.addEventListener === 'function') {
+    bodyDiv.addEventListener('click', ev => {
+      let cur = ev && ev.target;
+      let item = null;
+      while (cur && cur !== bodyDiv) {
+        if (cur.classList && cur.classList.contains('aw-codex-item')) { item = cur; break; }
+        cur = cur.parentElement || cur.parentNode;
+      }
+      if (!item) return;
+      const UI = liveCtx.UI || {};
+      if (UI.codexMobileDrawerOpen) splitShellSetMobileDrawer(shell, false, liveCtx);
+      const reader = bodyDiv.querySelector('.aw-codex-reader');
+      const win = doc.defaultView;
+      if (reader && win && typeof win.setTimeout === 'function') win.setTimeout(() => { reader.scrollTop = 0; }, 0);
+    }, true);
+  }
+
+  const refreshAfterPageRender = () => {
+    shell.refreshMobileBar();
+    const UI = liveCtx.UI || {};
+    const win = doc.defaultView;
+    const narrow = typeof win?.matchMedia === 'function' && win.matchMedia('(max-width: 759px)').matches;
+    if (narrow && splitShellIsEntryView(UI.codexDomain, UI) && (shell._awMobileEntryCount === 0 || shell._awMobileSelectedIndex < 0)) {
+      splitShellSetMobileDrawer(shell, true, liveCtx);
+    }
+  };
+  if (typeof doc.defaultView?.MutationObserver === 'function') {
+    shell._awBookObserver = new doc.defaultView.MutationObserver(refreshAfterPageRender);
+    shell._awBookObserver.observe(bodyDiv, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'aria-pressed', 'aria-current'] });
+  }
+  shell._awRefreshBookBar = refreshAfterPageRender;
+
+  shell._codexModal = codexModal;
   codexModal._awShell = shell;
   renderCodexHero(codexModal, liveCtx);
   applyCodexModalTransform(codexModal, liveCtx.UI);
