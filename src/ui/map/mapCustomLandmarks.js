@@ -1131,7 +1131,7 @@ function createMapCustomLandmarks(ctx) {
           UI.landmarkHeight = v;
           if (pop.style && typeof pop.style.setProperty === 'function') pop.style.setProperty('--aw-window-height', `${v}px`);
         },
-        minW: 280, maxW: 560, minH: 300, maxH: 720,
+        minW: 280, minH: 300,
         resetW: 348, resetH: 490
       });
     }

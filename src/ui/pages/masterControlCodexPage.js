@@ -205,7 +205,7 @@ function createMasterControlCodexPage(ctx) {
       : '<div class="aw-note-muted">无拦截跳过或世界书解析告警</div>';
 
     const payloadsHtml = injectedPayloads.length
-      ? injectedPayloads.map(slot => `<div style="margin-top:4px"><div style="font-weight:700;font-size:10px">${esc(slot.label || slot.slotId || '-')} (${esc(slot.varKey || slot.slotId || '-')}) · ${esc(String(slot.estimatedChars ?? 0))} 字 / ~${esc(String(slot.estimatedTokens ?? 0))} Tokens</div><pre data-aw-debug-payload-slot="${esc(slot.slotId || '')}" style="margin:2px 0 0;padding:5px 7px;max-height:140px;overflow:auto;white-space:pre-wrap;word-break:break-all;border-radius:5px;border:1px solid var(--aw-book-line);background:color-mix(in srgb,var(--aw-book-page-deep) 55%,#fff);font-size:9.8px;line-height:1.42">${esc(slot.text || '')}</pre></div>`).join('')
+      ? injectedPayloads.map(slot => `<div style="margin-top:4px"><div style="font-weight:700;font-size:10px">${esc(slot.label || slot.slotId || '-')} (${esc(slot.varKey || slot.slotId || '-')}) · ${esc(String(slot.estimatedChars ?? 0))} 字 / ~${esc(String(slot.estimatedTokens ?? 0))} Tokens</div><pre data-aw-debug-payload-slot="${esc(slot.slotId || '')}" style="margin:2px 0 0;padding:5px 7px;max-height:140px;overflow:auto;white-space:pre-wrap;word-break:break-all;border-radius:5px;border:1px solid var(--aw-book-line);background:color-mix(in srgb,var(--aw-book-page-deep) 55%,var(--aw-book-page-bg));font-size:9.8px;line-height:1.42">${esc(slot.text || '')}</pre></div>`).join('')
       : '<div class="aw-note-muted">本轮无非空槽位写入</div>';
 
     return `<div style="display:flex;flex-direction:column;gap:5px;font-size:10.2px;line-height:1.45" data-aw-debug-report-content="1">
@@ -374,7 +374,7 @@ function createMasterControlCodexPage(ctx) {
     const tokenOpen = Boolean(UI.tokenStatsOpen || UI.modTokenDetailsOpen);
     const wbRep = verState.wbReport || {};
     const verSig = `${verState.showRedDot}|${wbRep.status}|${wbRep.installedWorldbookLabel}|${verState.latestFrontend ? verState.latestFrontend.raw : ''}|${verState.compatibleFrontend ? verState.compatibleFrontend.raw : ''}|${verState.checkedAt}|${verState.remoteError}`;
-    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${tokenOpen}|${UI.toolbarOrientation}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${verSig}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}|${creatureEnabled}|${pureChassis}|${occultEnabled}|${frequency ? frequency.preset : ''}|${moduleState.material}|${shortcutState.floating}|${shortcutState.tavern}|${shortcutState.input}|${wakeQuotaSig}|${debugSig}`;
+    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${tokenOpen}|${UI.toolbarOrientation}|${UI.codexTheme}|${UI.iconMode}|${UI.fbookStyle}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${verSig}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}|${creatureEnabled}|${pureChassis}|${occultEnabled}|${frequency ? frequency.preset : ''}|${moduleState.material}|${shortcutState.floating}|${shortcutState.tavern}|${shortcutState.input}|${wakeQuotaSig}|${debugSig}`;
     const tokenSig = JSON.stringify([tStats, rMode, pureChassis, cBrief, srBrief, hasCreature, creatureEnabled, tokenInfo.extraItems]);
     const tokenHtml = tokenStatsHelper.buildCollapsibleTokenStatsHtml(tokenInfo, tokenOpen, 'data-aw-mod-token-stats="1"');
 
@@ -458,7 +458,7 @@ function createMasterControlCodexPage(ctx) {
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
         <span class="aw-mod-info"><span class="aw-mod-name">可选图鉴快捷入口</span><span class="aw-mod-desc">随行图鉴典籍默认开启；其余快捷入口可按需开启，地图工具栏始终保留图鉴入口。</span></span>
       </div>
-      ${[['floating', '随行图鉴典籍（全局悬浮）'], ['tavern', '酒馆魔棒图鉴项'], ['input', '输入框上方图鉴按钮']].map(([id, label]) => `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><span class="aw-mod-name">${label}</span><span class="aw-chip-row" style="flex-shrink:0;white-space:nowrap">${id === 'floating' ? '<button type="button" class="aw-chip" data-aw-fbook-reset="1">复位典籍位置</button>' : ''}<button type="button" class="aw-mod-toggle ${shortcutState[id] ? 'aw-mod-toggle--on' : ''}" data-aw-codex-shortcut="${id}">${shortcutState[id] ? '已开启' : '已关闭'}</button></span></div>`).join('')}
+      ${[['floating', '随行图鉴典籍（全局悬浮）'], ['tavern', '酒馆魔棒图鉴项'], ['input', '输入框上方图鉴按钮']].map(([id, label]) => `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap"><span class="aw-mod-name">${label}</span><span class="aw-chip-row" style="flex-shrink:0;white-space:nowrap">${id === 'floating' ? `<button type="button" class="aw-chip ${(UI.fbookStyle || 'tome') !== 'minimal' ? 'aw-chip--on' : ''}" data-aw-fbook-style="tome" title="精装硬壳小书外观">典籍精装</button><button type="button" class="aw-chip ${UI.fbookStyle === 'minimal' ? 'aw-chip--on' : ''}" data-aw-fbook-style="minimal" title="极简软角徽章外观">极简软角徽章</button><button type="button" class="aw-chip" data-aw-fbook-reset="1">复位典籍位置</button>` : ''}<button type="button" class="aw-mod-toggle ${shortcutState[id] ? 'aw-mod-toggle--on' : ''}" data-aw-codex-shortcut="${id}">${shortcutState[id] ? '已开启' : '已关闭'}</button></span></div>`).join('')}
     </div>`;
 
     modulesHtml += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:4px">
@@ -473,7 +473,7 @@ function createMasterControlCodexPage(ctx) {
     </div>`;
 
     modulesHtml += '</section>';
-    let entryHtml = `<section class="aw-master-card" data-aw-master-card="entry"><h3>入口与界面</h3><div class="aw-chip-row" style="margin-bottom:6px"><span class="aw-mod-name">图鉴主题</span>${[['journal','手札'],['parchment','羊皮卷'],['archive','档案馆'],['minimal','极简']].map(([id,label]) => `<button type="button" class="aw-chip ${UI.codexTheme === id ? 'aw-chip--on' : ''}" data-aw-master-theme="${id}">${label}</button>`).join('')}</div><div class="aw-mod-row">
+    let entryHtml = `<section class="aw-master-card" data-aw-master-card="entry"><h3>入口与界面</h3><div class="aw-chip-row" style="margin-bottom:6px"><span class="aw-mod-name">图鉴排版</span>${[['journal','手札'],['parchment','羊皮卷'],['archive','档案馆'],['minimal','极简']].map(([id,label]) => `<button type="button" class="aw-chip ${UI.codexTheme === id ? 'aw-chip--on' : ''}" data-aw-master-theme="${id}">${label}</button>`).join('')}</div><div class="aw-chip-row" style="margin-bottom:6px"><span class="aw-mod-name">图标配色</span><button type="button" class="aw-chip ${UI.iconMode !== 'mono' ? 'aw-chip--on' : ''}" data-aw-icon-mode="svg">原版彩线 SVG</button><button type="button" class="aw-chip ${UI.iconMode === 'mono' ? 'aw-chip--on' : ''}" data-aw-icon-mode="mono">素色墨线 SVG</button></div><div class="aw-mod-row">
       <span class="aw-mod-name">界面布局编辑</span>
       <span class="aw-chip-row">
         <button type="button" class="aw-chip" data-aw-tb-orient="1" title="切换工具栏展开方向：横排 / 竖排">${UI.toolbarOrientation === 'col' ? '工具栏:竖排' : '工具栏:横排'}</button>
@@ -491,7 +491,20 @@ function createMasterControlCodexPage(ctx) {
     ];
     const wDisp = UI.memoWidthPct > 0 ? `${UI.memoWidthPct}%` : '默认';
     const hDisp = UI.memoHeightPct > 0 ? `${UI.memoHeightPct}%` : '默认';
-    entryHtml += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:4px">
+    entryHtml += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:5px" data-aw-bracket-box="1">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
+        <span class="aw-mod-name">正文天象识别框</span>
+        <span style="font-size:10px;opacity:0.86">当前：<b>${esc(bPair.open)}天象名${esc(bPair.close)}</b></span>
+      </div>
+      <div style="display:flex;gap:4px;flex-wrap:wrap">
+        ${bracketPresets.map(([val, lbl]) => `<button type="button" class="aw-chip ${bPair.raw === val ? 'aw-chip--on' : ''}" data-aw-bracket="${esc(val)}">${esc(lbl)}</button>`).join('')}
+      </div>
+      <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap">
+        <input type="text" class="aw-master-input" style="flex:1 1 110px;min-width:92px;height:24px;max-height:24px;box-sizing:border-box" data-aw-bracket-input="1" value="${esc(UI.bracketDraft || bPair.raw)}" placeholder="自定义成对框如 〔〕">
+        <button type="button" class="aw-chip" data-aw-bracket-apply="1">应用自定义</button>
+      </div>
+    </div>
+    <div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:4px">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
         <span class="aw-mod-info"><span class="aw-mod-name">纯底盘推演（自由留白）</span><span class="aw-mod-desc">开启后停用预设图鉴抽卡，只给 AI 基本天色、气候和环境感受，剧情怎么演由你决定。</span></span>
         <button type="button" class="aw-mod-toggle ${pureChassis ? 'aw-mod-toggle--on' : ''}" data-aw-pure-chassis="1">${pureChassis ? '已开启' : '已关闭'}</button>
@@ -501,7 +514,7 @@ function createMasterControlCodexPage(ctx) {
     entryHtml += '</section>';
     let advancedHtml = `<section class="aw-master-card" data-aw-master-card="advanced"><h3>高级偏好</h3><div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:4px">
       <details class="aw-mod-details">
-        <summary>随机池避让 / 演算强度 / 识别框 / 手账参数</summary>
+        <summary>随机池避让 / 演算强度 / 手账与地标参数</summary>
         <div style="display:flex;flex-direction:column;gap:7px">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
             <span class="aw-mod-name">防看腻：预报隐藏已收录天象</span>
@@ -521,19 +534,6 @@ function createMasterControlCodexPage(ctx) {
               <button type="button" class="aw-chip ${rMode !== 'realism' ? 'aw-chip--on' : ''}" data-aw-realism="atmosphere">氛围感渲染</button>
               <button type="button" class="aw-chip ${rMode === 'realism' ? 'aw-chip--on' : ''}" data-aw-realism="realism">最真实演算(测试版)</button>
             </span>
-          </div>
-          <div style="display:flex;flex-direction:column;gap:4px">
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
-              <span class="aw-mod-name">正文天象识别框</span>
-              <span style="font-size:10px;opacity:0.82">当前：<b>${esc(bPair.open)}天象名${esc(bPair.close)}</b></span>
-            </div>
-            <div style="display:flex;gap:4px;flex-wrap:wrap">
-              ${bracketPresets.map(([val, lbl]) => `<button type="button" class="aw-chip ${bPair.raw === val ? 'aw-chip--on' : ''}" data-aw-bracket="${esc(val)}">${esc(lbl)}</button>`).join('')}
-            </div>
-            <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap">
-              <input type="text" class="aw-master-input" style="flex:1;min-width:92px" data-aw-bracket-input="1" value="${esc(UI.bracketDraft || bPair.raw)}" placeholder="自定义成对框如 〔〕">
-              <button type="button" class="aw-chip" data-aw-bracket-apply="1">应用自定义</button>
-            </div>
           </div>
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
             <span class="aw-mod-name">手账自动收录</span>
@@ -701,6 +701,61 @@ function createMasterControlCodexPage(ctx) {
       UI.tokenStatsOpen = open;
       UI.modTokenDetailsOpen = open;
       savePrefs();
+    });
+
+    const fbookResetBtn = mp.querySelector('[data-aw-fbook-reset]');
+    if (fbookResetBtn) {
+      fbookResetBtn.onclick = ev => {
+        ev.stopPropagation();
+        const reg = getHudRegistry();
+        if (reg && typeof reg.resetBookPosition === 'function') {
+          reg.resetBookPosition(c);
+        } else {
+          UI.codexBookPos = { xRatio: null, yRatio: 0.72, side: 'right', docked: false };
+          savePrefs();
+        }
+        if (reg && typeof reg.syncHostCodexShortcuts === 'function') reg.syncHostCodexShortcuts(c);
+        renderMaster(true);
+      };
+    }
+
+    mp.querySelectorAll('[data-aw-fbook-style]').forEach(btn => {
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        UI.fbookStyle = btn.getAttribute('data-aw-fbook-style') === 'minimal' ? 'minimal' : 'tome';
+        savePrefs();
+        const reg = getHudRegistry();
+        if (reg && typeof reg.syncHostCodexShortcuts === 'function') reg.syncHostCodexShortcuts(c);
+        if (reg && typeof reg.resetBookPosition === 'function' && UI.codexBookPos) {
+          const doc = (UI.codexModal && UI.codexModal.ownerDocument) || UI.hostDoc || UI.doc;
+          const bookEl = doc && typeof doc.getElementById === 'function' ? doc.getElementById('__aw_codex_floating_book__') : null;
+          if (bookEl) bookEl.setAttribute('data-aw-fbook-style', UI.fbookStyle);
+        }
+        renderMaster(true);
+      };
+    });
+
+    mp.querySelectorAll('[data-aw-master-theme]').forEach(btn => {
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        UI.codexTheme = btn.getAttribute('data-aw-master-theme') || 'journal';
+        if (UI.codexModal && typeof UI.codexModal.setAttribute === 'function') {
+          UI.codexModal.setAttribute('data-aw-book-theme', UI.codexTheme);
+        }
+        savePrefs();
+        renderAll(true);
+        renderMaster(true);
+      };
+    });
+
+    mp.querySelectorAll('[data-aw-icon-mode]').forEach(btn => {
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        UI.iconMode = btn.getAttribute('data-aw-icon-mode') === 'mono' ? 'mono' : 'svg';
+        savePrefs();
+        renderAll(true);
+        renderMaster(true);
+      };
     });
 
     const tbOrientBtn = mp.querySelector('[data-aw-tb-orient]');

@@ -216,17 +216,21 @@ function createMapHudPanels(ctx) {
     const extraAxisDims = buildExtraAxisDimensions(snap);
     const extraAxisSig = extraAxisDims.map(d => `${d.id}:${d.displayValue}`).join(',');
     const cardKey = `${UI.msgId}|${rid}|${displaySubId}|${isSanctuaryHere}|${UI.iconMode}|${dispBase.label}|${dispSpecial && dispSpecial.name}|${isHere && snap.localSurprise && snap.localSurprise.name}|${snap.eternalNight}|${globalSig}|${effT}|${effW}|${effM}|${extraAxisSig}|${UI.showMageTuner}|${UI.candsCollapsed}|${syncRaw}|${pinSig}|${resourceSig}|${curBias.temp},${curBias.moist},${curBias.magic}`;
-    const wasVisible = dc.style.display === 'block';
-    dc.style.display = 'block';
+    const wasVisible = dc.style.display === 'flex' || dc.style.display === 'block';
+    dc.style.display = 'flex';
     if (!forceRebuild && wasVisible && dc._awKey === cardKey) return;
     dc._awKey = cardKey;
 
-    let html = '<div class="aw-card-head">';
+    const prevScrollEl = dc.querySelector ? dc.querySelector('.aw-detail-scroll') : null;
+    const prevScrollTop = prevScrollEl ? (prevScrollEl.scrollTop || 0) : 0;
+
+    let html = '<div class="aw-card-head" style="flex-shrink:0">';
     const headIcon = isSanctuaryHere ? 'grace' : (dispSpecial ? dispSpecial.icon : dispBase.icon);
     const subTagName = activeSubRow ? activeSubRow.name : ((isHere && snap.currentSubRegion) ? snap.currentSubRegion.name : '');
     html += `<div class="aw-card-title">${renderWeatherIcon(headIcon, UI.iconMode, 18)}<span>${esc(reg.name)}</span>${isHere ? '<span class="aw-tag-pill">当前所在</span>' : ''}${subTagName ? `<span class="aw-tag-pill">${esc(subTagName)}</span>` : ''}${isHere && snap.ascension && snap.ascension.active ? `<span class="aw-tag-pill" title="尊位冠冕共鸣">${esc(snap.ascension.tierLabel)}</span>` : ''}${reg.narrativeSync ? `<span class="aw-tag-pill" title="已自动从正文${esc(reg.narrativeSync.source)}同步最新气象">${esc(reg.narrativeSync.source)}同步</span>` : ''}</div>`;
     html += `<span style="display:inline-flex;align-items:center;gap:4px"><button type="button" class="aw-chip" data-aw-open-subreg="${esc(rid)}" title="查看全大陆15大区竖版子区天气预报">子区实况</button><button type="button" class="aw-close-btn" data-aw-close="1">✕</button></span>`;
     html += '</div>';
+    html += '<div class="aw-detail-scroll">';
 
     if (isSanctuaryHere) {
       html += `<div class="aw-note-muted">实况：<b>结界内：恒温常润（庇护生效中）</b></div>`;
@@ -353,9 +357,12 @@ function createMapHudPanels(ctx) {
     if (meta && meta.notes) {
       html += `<div class="aw-card-sec aw-note-muted">区域气候志：${esc(meta.notes)}</div>`;
     }
+    html += '</div>';
     html += cornerGripHtml('1', '自由拖角调整宽高 · 双击还原默认', 'aw-detail-foot');
 
     dc.innerHTML = html;
+    const nextScrollEl = dc.querySelector ? dc.querySelector('.aw-detail-scroll') : null;
+    if (nextScrollEl && prevScrollTop > 0) nextScrollEl.scrollTop = prevScrollTop;
     const detailResizeGrip = dc.querySelector('[data-aw-resize]');
     bindCornerResizeGrip(makeGripCtx(), detailResizeGrip, dc, {
       hudKey: 'detail',
@@ -367,7 +374,7 @@ function createMapHudPanels(ctx) {
       setW: v => { UI.cardWidth = v; },
       getH: () => num(UI.cardMaxHeightPct, 76),
       setH: v => { UI.cardMaxHeightPct = v; },
-      minW: 240, maxW: 540, minH: 40, maxH: 92,
+      minW: 240, minH: 40, maxH: 96,
       resetW: 350, resetH: 76
     });
     const closeBtn = dc.querySelector('[data-aw-close]');
@@ -620,7 +627,7 @@ function createMapHudPanels(ctx) {
       setW: v => { UI.subRegWidth = v; },
       getH: () => num(UI.subRegHeight, 420),
       setH: v => { UI.subRegHeight = v; },
-      minW: 240, maxW: 560, minH: 220, maxH: 680,
+      minW: 240, minH: 220,
       resetW: 340, resetH: 420
     });
     const closeBtn = pop.querySelector('[data-aw-sr-close]');

@@ -279,10 +279,31 @@ function splitShellSync(codexModal, shell, ctx) {
 
 function applyCodexModalTransform(codexModal, UI) {
   if (!codexModal || !codexModal.style || typeof codexModal.style.setProperty !== 'function' || !UI) return;
-  if (Number.isFinite(UI.codexDx)) codexModal.style.setProperty('--aw-codex-dx', `${Math.round(UI.codexDx)}px`);
-  else if (typeof codexModal.style.removeProperty === 'function') codexModal.style.removeProperty('--aw-codex-dx');
-  if (Number.isFinite(UI.codexDy)) codexModal.style.setProperty('--aw-codex-dy', `${Math.round(UI.codexDy)}px`);
-  else if (typeof codexModal.style.removeProperty === 'function') codexModal.style.removeProperty('--aw-codex-dy');
+  const doc = codexModal.ownerDocument;
+  const win = doc && doc.defaultView;
+  const vW = (win && Number(win.innerWidth) > 0) ? Number(win.innerWidth) : 0;
+  const vH = (win && Number(win.innerHeight) > 0) ? Number(win.innerHeight) : 0;
+  if (vW > 0 && vW < 760) {
+    codexModal.style.setProperty('--aw-codex-dx', '0px');
+    codexModal.style.setProperty('--aw-codex-dy', '0px');
+  } else {
+    const mW = Math.min(Number(UI.codexW) || 820, vW > 0 ? Math.max(320, vW - 24) : 820);
+    const mH = Math.min(Number(UI.codexH) || 580, vH > 0 ? Math.max(260, vH - 24) : 580);
+    const maxDx = vW > 0 ? Math.max(0, Math.round((vW - mW) / 2 - 4)) : 600;
+    const maxDy = vH > 0 ? Math.max(0, Math.round((vH - mH) / 2 - 4)) : 400;
+    if (Number.isFinite(UI.codexDx)) {
+      const clampedDx = Math.max(-maxDx, Math.min(maxDx, Math.round(UI.codexDx)));
+      codexModal.style.setProperty('--aw-codex-dx', `${clampedDx}px`);
+    } else if (typeof codexModal.style.removeProperty === 'function') {
+      codexModal.style.removeProperty('--aw-codex-dx');
+    }
+    if (Number.isFinite(UI.codexDy)) {
+      const clampedDy = Math.max(-maxDy, Math.min(maxDy, Math.round(UI.codexDy)));
+      codexModal.style.setProperty('--aw-codex-dy', `${clampedDy}px`);
+    } else if (typeof codexModal.style.removeProperty === 'function') {
+      codexModal.style.removeProperty('--aw-codex-dy');
+    }
+  }
   if (Number.isFinite(UI.codexW) && UI.codexW > 0) codexModal.style.setProperty('--aw-codex-w', `${Math.round(UI.codexW)}px`);
   else if (typeof codexModal.style.removeProperty === 'function') codexModal.style.removeProperty('--aw-codex-w');
   if (Number.isFinite(UI.codexH) && UI.codexH > 0) codexModal.style.setProperty('--aw-codex-h', `${Math.round(UI.codexH)}px`);
@@ -303,17 +324,25 @@ function wireCodexModalDragAndResize(codexModal, shell, doc) {
     return false;
   };
 
+  const readDragPt = ev => {
+    if (ev?.touches?.[0]) return { x: Number(ev.touches[0].clientX) || 0, y: Number(ev.touches[0].clientY) || 0 };
+    if (ev?.changedTouches?.[0]) return { x: Number(ev.changedTouches[0].clientX) || 0, y: Number(ev.changedTouches[0].clientY) || 0 };
+    return { x: Number(ev && ev.clientX) || 0, y: Number(ev && ev.clientY) || 0 };
+  };
+
   const startDrag = ev => {
     if (ev && ev.button != null && ev.button !== 0) return;
     if (ev && isInteractiveTarget(ev.target)) return;
+    const win = doc.defaultView || (typeof window !== 'undefined' ? window : null);
+    if (win && Number(win.innerWidth) > 0 && Number(win.innerWidth) < 760) return;
     if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
     if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
     const UI = (shell._ctx && shell._ctx.UI) || {};
-    const startX = Number(ev && ev.clientX) || 0;
-    const startY = Number(ev && ev.clientY) || 0;
+    const pt0 = readDragPt(ev);
+    const startX = pt0.x;
+    const startY = pt0.y;
     const startDx = Number.isFinite(UI.codexDx) ? UI.codexDx : 0;
     const startDy = Number.isFinite(UI.codexDy) ? UI.codexDy : 0;
-    const win = doc.defaultView || (typeof window !== 'undefined' ? window : null);
     const parentEl = codexModal.parentElement || doc.documentElement;
     const pRect = (parentEl && typeof parentEl.getBoundingClientRect === 'function') ? parentEl.getBoundingClientRect() : { width: 1200, height: 800 };
     const mRect = (typeof codexModal.getBoundingClientRect === 'function') ? codexModal.getBoundingClientRect() : { width: 760, height: 540 };
@@ -321,15 +350,14 @@ function wireCodexModalDragAndResize(codexModal, shell, doc) {
     const pH = (win && Number(win.innerHeight) > 0) ? Number(win.innerHeight) : (pRect.height || 800);
     const mW = mRect.width || Number(UI.codexW) || 760;
     const mH = mRect.height || Number(UI.codexH) || 540;
-    const maxDx = Math.max(80, (pW - mW) / 2 + mW * 0.35);
-    const minDy = -Math.max(40, (pH - mH) / 2);
-    const maxDy = Math.max(80, (pH - mH) / 2 + mH * 0.35);
+    const maxDx = Math.max(0, Math.round((pW - mW) / 2 - 4));
+    const minDy = -Math.max(0, Math.round((pH - mH) / 2 - 4));
+    const maxDy = Math.max(0, Math.round((pH - mH) / 2 - 4));
 
     const onMove = mv => {
-      const cx = Number(mv && mv.clientX) || 0;
-      const cy = Number(mv && mv.clientY) || 0;
-      UI.codexDx = Math.round(Math.max(-maxDx, Math.min(maxDx, startDx + (cx - startX))));
-      UI.codexDy = Math.round(Math.max(minDy, Math.min(maxDy, startDy + (cy - startY))));
+      const pt = readDragPt(mv);
+      UI.codexDx = Math.round(Math.max(-maxDx, Math.min(maxDx, startDx + (pt.x - startX))));
+      UI.codexDy = Math.round(Math.max(minDy, Math.min(maxDy, startDy + (pt.y - startY))));
       applyCodexModalTransform(codexModal, UI);
     };
     const onUp = () => {
@@ -514,9 +542,9 @@ function ensureWorkbenchShell(codexModal, ctx) {
   drawerScrim.setAttribute('aria-hidden', 'true');
 
   const bookRibbonGrip = doc.createElement('div');
-  bookRibbonGrip.setAttribute('class', 'aw-book-ribbon-grip');
+  bookRibbonGrip.setAttribute('class', 'aw-book-ribbon-grip aw-book-ribbon');
   bookRibbonGrip.setAttribute('data-aw-book-ribbon', '1');
-  bookRibbonGrip.setAttribute('title', '按住移动典籍位置 · 双击归中');
+  bookRibbonGrip.setAttribute('title', '按住暗红书签绸带移动典籍位置 · 双击居中复位');
   bookRibbonGrip.setAttribute('aria-hidden', 'true');
 
   const resizeGrip = doc.createElement('div');

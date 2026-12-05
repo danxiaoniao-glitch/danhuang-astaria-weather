@@ -3,7 +3,7 @@
 // Features pure physical hardcover book (collapsible corner utility panel), paper inbox for repeat triggers & tear-page support,
 // selectable fonts/font-size/rulings/custom imports, panel-safe sticker placement & auto-ghost drag mode.
 
-const { renderWeatherIcon, renderUiIcon } = require('./icons');
+const { renderWeatherIcon, renderUiIcon, getStickerSvgDataUrl, UI_ICON_PATHS, SVG_PATHS } = require('./icons');
 const { escStamp, decodeStamp } = require('./ui/host/domUtils');
 const { syncThemeVariablesTo } = require('./ui/host/docBridge');
 const {
@@ -144,55 +144,59 @@ const MB_STICKER_PACKS = {
   wiki: {
     label: 'Wiki天象',
     items: [
-      { emoji: '✦', iconKey: 'celestial', label: '彗星' },
-      { emoji: '✦', iconKey: 'celestial', label: '流星' },
-      { emoji: '✦', iconKey: 'clear_night', label: '蓝月' },
-      { emoji: '✦', iconKey: 'sun', label: '白夜' },
-      { emoji: '✦', iconKey: 'celestial', label: '星穹' },
-      { emoji: '✦', iconKey: 'thunder', label: '雷暴' },
-      { emoji: '✦', iconKey: 'snow', label: '霜雪' },
-      { emoji: '✦', iconKey: 'grace', label: '圣光' },
-      { emoji: '✦', iconKey: 'sovereign', label: '冠冕' },
-      { emoji: '✦', iconKey: 'tell_story', label: '卷轴' },
-      { emoji: '✦', iconKey: 'compass', label: '星盘' },
-      { emoji: '✦', iconKey: 'arcane_orb', label: '魔潮' }
+      { emoji: '✦', iconKey: 'stk_comet', label: '彗星' },
+      { emoji: '✦', iconKey: 'stk_meteor', label: '流星' },
+      { emoji: '✦', iconKey: 'stk_bluemoon', label: '蓝月' },
+      { emoji: '✦', iconKey: 'stk_whitenight', label: '白夜' },
+      { emoji: '✦', iconKey: 'stk_firmament', label: '星穹' },
+      { emoji: '✦', iconKey: 'stk_thunder', label: '雷暴' },
+      { emoji: '✦', iconKey: 'stk_frost', label: '霜雪' },
+      { emoji: '✦', iconKey: 'stk_grace', label: '圣光' },
+      { emoji: '✦', iconKey: 'stk_crown', label: '冠冕' },
+      { emoji: '✦', iconKey: 'stk_scroll', label: '卷轴' },
+      { emoji: '✦', iconKey: 'stk_astrolabe', label: '星盘' },
+      { emoji: '✦', iconKey: 'stk_manatide', label: '魔潮' }
     ]
   },
   mood: {
     label: '心情情绪',
     items: [
-      { emoji: '✦', iconKey: 'tell_story', label: '开心' },
-      { emoji: '✦', iconKey: 'grace', label: '欣喜' },
-      { emoji: '✦', iconKey: 'pheno_wave', label: '难过' },
-      { emoji: '✦', iconKey: 'rain', label: '悲伤' },
-      { emoji: '✦', iconKey: 'clear_night', label: '安心' },
-      { emoji: '✦', iconKey: 'peek_eye', label: '动容' },
-      { emoji: '✦', iconKey: 'thunder', label: '生气' },
-      { emoji: '✦', iconKey: 'clear_night', label: '困倦' },
-      { emoji: '✦', iconKey: 'peek_eye', label: '沉思' },
-      { emoji: '✦', iconKey: 'celestial', label: '惊艳' },
-      { emoji: '✦', iconKey: 'grace', label: '心动' },
-      { emoji: '✦', iconKey: 'tell_story', label: '陪伴' }
+      { emoji: '✦', iconKey: 'stk_happy', label: '开心' },
+      { emoji: '✦', iconKey: 'stk_joy', label: '欣喜' },
+      { emoji: '✦', iconKey: 'stk_sad', label: '难过' },
+      { emoji: '✦', iconKey: 'stk_sorrow', label: '悲伤' },
+      { emoji: '✦', iconKey: 'stk_peace', label: '安心' },
+      { emoji: '✦', iconKey: 'stk_touched', label: '动容' },
+      { emoji: '✦', iconKey: 'stk_angry', label: '生气' },
+      { emoji: '✦', iconKey: 'stk_sleepy', label: '困倦' },
+      { emoji: '✦', iconKey: 'stk_ponder', label: '沉思' },
+      { emoji: '✦', iconKey: 'stk_amazed', label: '惊艳' },
+      { emoji: '✦', iconKey: 'stk_heart', label: '心动' },
+      { emoji: '✦', iconKey: 'stk_company', label: '陪伴' }
     ]
   },
   travel: {
     label: '旅途小物',
     items: [
-      { emoji: '✦', iconKey: 'flora_leaf', label: '花瓣' },
-      { emoji: '✦', iconKey: 'plant_sprout', label: '四叶草' },
-      { emoji: '☕', iconKey: 'camp', label: '热茶' },
-      { emoji: '✦', iconKey: 'camp', label: '篝火' },
-      { emoji: '✦', iconKey: 'tell_story', label: '羽毛笔' },
-      { emoji: '✦', iconKey: 'pheno_wave', label: '吟游琴' },
-      { emoji: '✦', iconKey: 'crossed_swords', label: '佩剑' },
-      { emoji: '✦', iconKey: 'tell_story', label: '信笺' },
-      { emoji: '✦', iconKey: 'flora_leaf', label: '蝶影' },
-      { emoji: '✦', iconKey: 'pin', label: '足迹' },
-      { emoji: '✦', iconKey: 'grace', label: '缎带' },
-      { emoji: '✦', iconKey: 'celestial', label: '星标' }
+      { emoji: '✦', iconKey: 'stk_petal', label: '花瓣' },
+      { emoji: '✦', iconKey: 'stk_clover', label: '四叶草' },
+      { emoji: '✦', iconKey: 'stk_teacup', label: '热茶' },
+      { emoji: '✦', iconKey: 'stk_campfire', label: '篝火' },
+      { emoji: '✦', iconKey: 'stk_quill', label: '羽毛笔' },
+      { emoji: '✦', iconKey: 'stk_lyre', label: '吟游琴' },
+      { emoji: '✦', iconKey: 'stk_sword', label: '佩剑' },
+      { emoji: '✦', iconKey: 'stk_letter', label: '信笺' },
+      { emoji: '✦', iconKey: 'stk_butterfly', label: '蝶影' },
+      { emoji: '✦', iconKey: 'stk_footprints', label: '足迹' },
+      { emoji: '✦', iconKey: 'stk_ribbon', label: '缎带' },
+      { emoji: '✦', iconKey: 'stk_starbadge', label: '星标' }
     ]
   }
 };
+
+const MB_STICKER_LABEL_TO_ICON = Object.fromEntries(
+  Object.values(MB_STICKER_PACKS).flatMap(pack => (pack.items || []).map(it => [it.label, it.iconKey]))
+);
 
 function makePageRulingBg(rulingId, strokeHexEncoded, lineH) {
   const lh = Math.max(20, Math.min(56, Math.round(Number(lineH) || 28)));
@@ -1479,13 +1483,19 @@ function createMemoBookController(host, options) {
       const posTrans = `left:${s.xPct}%;top:${s.yPct}%;${dimStyle}transform:translate(-50%,-50%) rotate(${s.rot}deg);`;
       // Keep the sticker content strictly at its true user zIndex (never pull selected content above foreground layers!)
       const styleStr = `${posTrans}z-index:${baseZ};`;
+      const stkIconKey = (!isImg && !isText)
+        ? (s.iconKey || MB_STICKER_LABEL_TO_ICON[s.label] || ((UI_ICON_PATHS[s.emoji] || SVG_PATHS[s.emoji]) ? s.emoji : ''))
+        : '';
+      const stkRenderHtml = stkIconKey
+        ? renderUiIcon(stkIconKey, Number(s.size) || 28, { color: s.color || 'currentColor' })
+        : escMb(s.emoji);
       const bodyHtml = isImg
         ? `<img class="aw-mb-stk-img" src="${escMb(resolvedSrc)}" alt="${escMb(s.label || '贴图')}" draggable="false">`
-        : (isText ? `<span class="aw-mb-stk-txt">${escMb(s.emoji)}</span>` : escMb(s.emoji));
+        : (isText ? `<span class="aw-mb-stk-txt">${escMb(s.emoji)}</span>` : `<span class="aw-mb-stk-svg" data-aw-mb-svg-key="${escMb(stkIconKey)}">${stkRenderHtml}</span>`);
       if (isSel) {
-        const colorBtns = isText
+        const colorBtns = (isText || Boolean(stkIconKey))
           ? MB_TEXT_COLORS.map(c => `<button type="button" class="aw-mb-colordot${s.color === c.id ? ' aw-mb-colordot--on' : ''}" style="background:${c.id}" data-aw-mb-stkrecolor="${escMb(s.id)}:${c.id}" title="直接换色：${c.label}"></button>`).join('') +
-            `<input type="color" value="${escMb(/^#[0-9a-f]{6}$/i.test(String(s.color || '')) ? s.color : '#2d2013')}" data-aw-mb-stkcolpick="${escMb(s.id)}" title="自选任意字体颜色" style="width:18px;height:16px;padding:0;border:none;background:transparent;cursor:pointer">`
+            `<input type="color" value="${escMb(/^#[0-9a-f]{6}$/i.test(String(s.color || '')) ? s.color : '#2d2013')}" data-aw-mb-stkcolpick="${escMb(s.id)}" title="自选任意颜色" style="width:18px;height:16px;padding:0;border:none;background:transparent;cursor:pointer">`
           : '';
         const stepVal = isImg ? 12 : 2;
         const resetBtn = (hasBoxW || hasBoxH)
@@ -1496,7 +1506,7 @@ function createMemoBookController(host, options) {
         const handles = `<span class="aw-mb-stk-rot-stem"></span><span class="aw-mb-stk-rot-knob" data-aw-mb-stkrot="${escMb(s.id)}" title="按住围绕中心自由旋转（支持倒转）"></span><button type="button" class="aw-mb-stk-del-x" data-aw-mb-stkdel="${escMb(s.id)}" title="撕下贴纸">✕</button><span class="aw-mb-stk-resize-grip" data-aw-mb-stksize="${escMb(s.id)}" title="按住单角自由拉宽、拉高与缩放">↘</span>`;
         const mirrorHtml = isImg
           ? `<span class="aw-mb-stk-mirror"><span style="display:block;width:${s.size}px;${hasBoxH ? `height:${s.boxH}px;` : `height:${s.size}px;`}"></span></span>`
-          : `<span class="aw-mb-stk-mirror">${isText ? escMb(s.emoji) : escMb(s.emoji)}</span>`;
+          : `<span class="aw-mb-stk-mirror">${isText ? escMb(s.emoji) : stkRenderHtml}</span>`;
         selCtrlHtml = `<span class="aw-mb-stk-ctrlwrap" data-aw-mb-ctrlfor="${escMb(s.id)}" style="${posTrans}z-index:9500;">${handles}${mirrorHtml}${selBar}</span>`;
       }
       const cls = `aw-mb-sticker${isText ? ' aw-mb-sticker--text' : ''}${isSel ? ' aw-mb-sticker--sel' : ''}`;
@@ -2082,19 +2092,28 @@ function createMemoBookController(host, options) {
         .slice()
         .sort((a, b) => (Number(a.zIndex) || 10) - (Number(b.zIndex) || 10));
       return Promise.all(list.map(s => {
-        if (s.kind !== 'image') return Promise.resolve(null);
-        const src = s.src || (s.favId && favMap && favMap[s.favId]) || '';
-        return loadCanvasStickerImage(doc, src);
+        if (s.kind === 'image') {
+          const src = s.src || (s.favId && favMap && favMap[s.favId]) || '';
+          return loadCanvasStickerImage(doc, src);
+        }
+        if (s.kind !== 'text') {
+          const stkKey = s.iconKey || MB_STICKER_LABEL_TO_ICON[s.label] || ((UI_ICON_PATHS[s.emoji] || SVG_PATHS[s.emoji]) ? s.emoji : '');
+          if (stkKey && typeof getStickerSvgDataUrl === 'function') {
+            return loadCanvasStickerImage(doc, getStickerSvgDataUrl(stkKey, s.color || ink));
+          }
+        }
+        return Promise.resolve(null);
       })).then(imgs => {
         const scale = W / 440;
         list.forEach((s, idx) => {
           ctx.save();
           ctx.translate(((Number(s.xPct) || 50) / 100) * W, ((Number(s.yPct) || 50) / 100) * H);
           ctx.rotate(((Number(s.rot) || 0) * Math.PI) / 180);
-          if (s.kind === 'image') {
+          if (s.kind === 'image' || (s.kind !== 'text' && imgs[idx])) {
             const img = imgs[idx];
             if (img) {
-              const dw = Math.max(32, Math.round((Number(s.size) || 88) * scale));
+              const baseSz = s.kind === 'image' ? (Number(s.size) || 88) : (Number(s.size) || 28);
+              const dw = Math.max(20, Math.round(baseSz * scale));
               const dh = (isFinite(Number(s.boxH)) && Number(s.boxH) > 0)
                 ? Math.round(Number(s.boxH) * scale)
                 : (img.width ? Math.round(dw * ((img.height || dw) / img.width)) : dw);
@@ -2232,14 +2251,16 @@ function createMemoBookController(host, options) {
       };
     }
     const cleanTxt = String(rawInput || '').trim();
-    const isText = Array.from(cleanTxt).length > 3 || /[a-zA-Z0-9\u4e00-\u9fa5]/.test(cleanTxt);
+    const mappedIconKey = o.iconKey || MB_STICKER_LABEL_TO_ICON[o.label] || ((UI_ICON_PATHS[cleanTxt] || SVG_PATHS[cleanTxt]) ? cleanTxt : '');
+    const isText = !mappedIconKey && (Array.from(cleanTxt).length > 3 || /[a-zA-Z0-9\u4e00-\u9fa5]/.test(cleanTxt));
     return {
       id,
       kind: isText ? 'text' : 'emoji',
-      emoji: cleanTxt,
+      emoji: cleanTxt || '✦',
+      iconKey: mappedIconKey || '',
       src: '',
       label: String(o.label || ''),
-      color: isText ? (o.color || MB.customTextColor || '#2d2013') : '',
+      color: (isText || mappedIconKey) ? (o.color || MB.customTextColor || '#2d2013') : '',
       target: targetKey,
       xPct,
       yPct,
@@ -2722,9 +2743,16 @@ function createMemoBookController(host, options) {
               }
             } else {
               const spec = String(btn.getAttribute('data-aw-mb-addstk') || '');
-              const emoji = spec.includes(':') ? spec.slice(0, spec.indexOf(':')) : spec;
-              proxy.textContent = emoji;
-              proxy.style.fontSize = '30px';
+              const sep = spec.indexOf(':');
+              const emoji = sep >= 0 ? spec.slice(0, sep) : spec;
+              const lbl = sep >= 0 ? spec.slice(sep + 1) : '';
+              const dragIconKey = MB_STICKER_LABEL_TO_ICON[lbl] || ((UI_ICON_PATHS[emoji] || SVG_PATHS[emoji]) ? emoji : '');
+              if (dragIconKey) {
+                proxy.innerHTML = renderUiIcon(dragIconKey, 30, { color: MB.customTextColor || '#2d2013' });
+              } else {
+                proxy.textContent = emoji;
+                proxy.style.fontSize = '30px';
+              }
               proxy.style.lineHeight = '1';
             }
             (doc.body || modal).appendChild(proxy);
@@ -4430,11 +4458,28 @@ function createMemoBookController(host, options) {
     }
     if (MB.pollTimer) clearTimeout(MB.pollTimer);
     if (MB.hudUnlockTimer) clearTimeout(MB.hudUnlockTimer);
-    const unlockToast = MB.doc && MB.doc.getElementById('__aw_hud_unlock_toast__');
-    if (unlockToast) unlockToast.remove();
     if (MB.toastTimer) clearTimeout(MB.toastTimer);
     closeBook();
-    if (MB.chatBtn && typeof MB.chatBtn.remove === 'function') MB.chatBtn.remove();
+    if (MB.bookModal && typeof MB.bookModal.remove === 'function') {
+      try { MB.bookModal.remove(); } catch (e) { /* ignore */ }
+      MB.bookModal = null;
+    }
+    if (MB.toastEl && typeof MB.toastEl.remove === 'function') {
+      try { MB.toastEl.remove(); } catch (e) { /* ignore */ }
+      MB.toastEl = null;
+    }
+    if (MB.chatBtn && typeof MB.chatBtn.remove === 'function') {
+      try { MB.chatBtn.remove(); } catch (e) { /* ignore */ }
+      MB.chatBtn = null;
+    }
+    if (MB.doc && typeof MB.doc.getElementById === 'function') {
+      ['__aw_hud_unlock_toast__', '__aw_mb_drag_proxy__', '__aw_memo_book__', '__aw_memo_toast__', '__aw_chat_memo_btn__', '__aw_ext_memo_btn__', '__astaria_memo_book_css__'].forEach(id => {
+        try {
+          const el = MB.doc.getElementById(id);
+          if (el && typeof el.remove === 'function') el.remove();
+        } catch (e) { /* ignore */ }
+      });
+    }
   }
 
   return {

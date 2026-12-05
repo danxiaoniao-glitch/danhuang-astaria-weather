@@ -6,7 +6,7 @@ const { w3ReadEntity, normalizeMacroCategory } = require('./loreScanner');
 // worldbook IO, or turn coordination side effects. It only projects catalog rows into
 // a deterministic, gated, without-replacement resource ordering.
 const { REGIONS } = require('./regions');
-const { createDescriptorPersistence: createW3ResourcePersistence } = require('./authoringRegistry');
+const { createW3ResourcePersistence } = require('./devEditor');
 
 const FLORA_MATERIAL_TERRAIN_ALIASES = Object.freeze({
   '高山': ['high_altitude'], '山地': ['mountain', 'canyon'], '草原': ['grassland', 'steppe'],

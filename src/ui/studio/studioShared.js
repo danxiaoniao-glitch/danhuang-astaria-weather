@@ -184,6 +184,47 @@ const STUDIO_SOURCE_FORMAT_LABELS = {
   mixed: '自然 YAML + 旧式 EJS 混合'
 };
 
+function studioNormalizeImageUrlInput(raw) {
+  let value = String(raw == null ? '' : raw).trim();
+  if (!value) return '';
+  const markdown = /^!\[[^\]]*\]\(\s*(?:<([^>]+)>|([^\s)]+))\s*\)$/.exec(value);
+  if (markdown) value = String(markdown[1] || markdown[2] || '').trim();
+  else {
+    const angle = /^<([^>]+)>$/.exec(value);
+    if (angle) value = angle[1].trim();
+  }
+  return value;
+}
+
+function studioValidateHttpImageUrl(raw) {
+  const input = studioNormalizeImageUrlInput(raw);
+  if (!input) return { empty: true, ok: true, url: '' };
+  try {
+    const parsed = new URL(input);
+    if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password || /\s/.test(input)) {
+      throw new TypeError('invalid image url');
+    }
+    return { empty: false, ok: true, url: input };
+  } catch (e) {
+    return { empty: false, ok: false, url: '', reason: '请填写以 http:// 或 https:// 开头的有效图片直链' };
+  }
+}
+
+function studioRenderImagePreviewHtml(rawUrl) {
+  const checked = studioValidateHttpImageUrl(rawUrl);
+  if (checked.empty) return '';
+  if (!checked.ok) {
+    return `<div class="aw-note-muted" data-aw-studio-image-invalid="1" style="margin:5px 0;padding:6px 9px;border:1px solid rgba(139,115,85,0.28);border-radius:6px;background:rgba(139,115,85,0.05);line-height:1.5">${esc(checked.reason)}</div>`;
+  }
+  const url = esc(checked.url);
+  return `<div class="aw-codex-img-box" data-aw-studio-image-preview="1">
+    <div class="aw-codex-img-wrap">
+      <img class="aw-codex-img" src="${url}" alt="图鉴配图预览" loading="lazy" onerror="this.style.display='none';var n=this.parentElement&&this.parentElement.querySelector('[data-aw-studio-image-error]');if(n)n.style.display='block'">
+      <div data-aw-studio-image-error style="display:none;padding:10px;color:var(--aw-book-muted);font-size:11px;line-height:1.5">外链图片暂无法加载，请核对直链或跨域权限</div>
+    </div>
+  </div>`;
+}
+
 function studioClampNum(v, lo, hi, fallback) {
   const n = Number(v);
   if (!Number.isFinite(n)) return fallback;
@@ -969,6 +1010,9 @@ module.exports = {
   STUDIO_RULE_FORMATS,
   STUDIO_SOURCE_FORMAT_LABELS,
   studioClampNum,
+  studioNormalizeImageUrlInput,
+  studioValidateHttpImageUrl,
+  studioRenderImagePreviewHtml,
   parseStudioYamlFields,
   studioWarmupAuthorSources,
   studioBindCatalogAuthorSources,

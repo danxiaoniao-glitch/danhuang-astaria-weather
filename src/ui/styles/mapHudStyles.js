@@ -71,7 +71,7 @@ function getAwMapHudCss() {
         border-top: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 30%, transparent);
         background: color-mix(in srgb, var(--theme-card-bg, rgba(248, 241, 226, 0.96)) 94%, transparent);
       }
-      .aw-detail-foot { margin: 8px -12px -14px; padding: 4px 8px 6px; }
+      .aw-detail-foot { margin: 0 -12px; padding: 4px 8px 6px; flex-shrink: 0; }
       .aw-pop-foot .aw-resize-grip, .aw-detail-foot .aw-resize-grip {
         position: static; float: none; margin: 0; width: 22px; height: 22px; flex-shrink: 0; z-index: 4;
       }
@@ -330,8 +330,7 @@ function getAwMapHudCss() {
         position: absolute; top: 48px; right: 10px; z-index: 8930;
         width: min(var(--aw-card-w, 350px), calc(100% - 20px));
         max-height: min(var(--aw-card-mh, 76%), calc(100% - 62px));
-        overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
-        -webkit-overflow-scrolling: touch;
+        display: flex; flex-direction: column; overflow: hidden;
         border: 1px solid var(--theme-card-border, rgba(130, 100, 62, 0.55));
         border-radius: 10px;
         background: color-mix(in srgb, var(--theme-card-bg, rgba(248, 241, 226, 0.97)) 97%, transparent);
@@ -340,10 +339,14 @@ function getAwMapHudCss() {
         box-shadow: 0 8px 26px rgba(0,0,0,0.36);
         backdrop-filter: blur(6px);
         pointer-events: auto;
-        padding: 10px 12px 14px 12px;
+        padding: 10px 12px 0 12px;
       }
-      #__aw_detail_card__::-webkit-scrollbar, .aw-corner-scroll::-webkit-scrollbar, .aw-subreg-list::-webkit-scrollbar { width: 5px; }
-      #__aw_detail_card__::-webkit-scrollbar-thumb, .aw-corner-scroll::-webkit-scrollbar-thumb, .aw-subreg-list::-webkit-scrollbar-thumb {
+      .aw-detail-scroll {
+        flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
+        -webkit-overflow-scrolling: touch; padding: 0 2px 10px 0;
+      }
+      #__aw_detail_card__::-webkit-scrollbar, .aw-detail-scroll::-webkit-scrollbar, .aw-corner-scroll::-webkit-scrollbar, .aw-subreg-list::-webkit-scrollbar { width: 5px; }
+      #__aw_detail_card__::-webkit-scrollbar-thumb, .aw-detail-scroll::-webkit-scrollbar-thumb, .aw-corner-scroll::-webkit-scrollbar-thumb, .aw-subreg-list::-webkit-scrollbar-thumb {
         background: color-mix(in srgb, var(--theme-card-border, #8b7355) 55%, transparent);
         border-radius: 999px;
       }

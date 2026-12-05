@@ -1,0 +1,188 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { createPhenologyStudioPlugin, createW3ResourceStudioPlugin } = require('../src/ui/studio/phenologyStudioPlugin');
+const { createManifestAndCustomPlugin } = require('../src/ui/studio/manifestAndCustomPlugin');
+const { studioNormalizeImageUrlInput, studioValidateHttpImageUrl, studioRenderImagePreviewHtml } = require('../src/ui/studio/studioShared');
+const { createAuthoringRegistry } = require('../src/authoringRegistry');
+const { parsePhenomenaEntries } = require('../src/phenologyRuleEngine');
+const { parseW3ResourceEntries } = require('../src/floraMaterialPool');
+const { getLoreAuthorSource } = require('../src/loreScanner');
+const { computeWorldWeather } = require('../src/engine');
+const book = require('../worldbooks/世界的世界书.json');
+
+const snap = computeWorldWeather({ seed: 'step34', worldLocation: '奥古斯提姆帝国', worldTime: '复兴纪元488年-3月-15日-星期一-14:00' });
+const resources = parseW3ResourceEntries(book.entries);
+const phenomena = parsePhenomenaEntries(book.entries);
+const image = 'https://example.com/step34.webp';
+
+function deps() {
+  const UI = {};
+  const host = {
+    async getWorldbook() { return book.entries; },
+    async createOrReplaceWorldbook() {}
+  };
+  const authoring = createAuthoringRegistry(host, () => {}, () => snap, () => null);
+  return { UI, opts: { api: { authoring } } };
+}
+function pluginDeps() {
+  const d = deps();
+  return { getUI: () => d.UI, getOpts: () => d.opts, getHost: () => ({}),
+    syncSavedEntryToCodex() {}, setActiveStatus() {}, triggerRender() {}, ...d };
+}
+
+test('image helpers normalize Markdown, validate HTTP URLs and render zero-height empty state', () => {
+  assert.equal(studioNormalizeImageUrlInput(`  ![x](${image}) `), image);
+  assert.equal(studioNormalizeImageUrlInput(` <${image}> `), image);
+  assert.deepEqual(studioValidateHttpImageUrl('  '), { empty: true, ok: true, url: '' });
+  assert.deepEqual(studioValidateHttpImageUrl(image), { empty: false, ok: true, url: image });
+  for (const bad of ['file:///tmp/a.png', 'https://user:pass@example.com/a.png', 'https://example.com/a b.png', 'not-a-url']) {
+    assert.equal(studioValidateHttpImageUrl(bad).ok, false, bad);
+  }
+  assert.equal(studioRenderImagePreviewHtml(''), '');
+  assert.doesNotMatch(studioRenderImagePreviewHtml('bad'), /#8b3a2b|--theme-primary-bg/);
+  assert.match(studioRenderImagePreviewHtml(image), /aw-codex-img-box[\s\S]*aw-codex-img-wrap[\s\S]*img class="aw-codex-img"/);
+  assert.match(studioRenderImagePreviewHtml(image), /onerror=/);
+});
+
+test('phenomenon studio hydrates image and preserves all V2.1 fields through narrative edits', () => {
+  const raw = { comment: '[DLC][现象][配图回归]', content: `背后的故事：“源头故事”\n配图回归:\n  现象分类: 中性\n  现象烈度: 中度\n  显现时机: 低平稳定\n  关联趋势: 主趋势：魔力\n  适用大区: 全大陆\n  时令倾向: 全年\n  刷新模式: 仅图鉴\n  入池策略: 条件伴生\n  出现大区: 奥古斯提姆\n  出现子区: 白港\n  出现城市/区域: 白港城区\n  出现地貌: 海岸\n  时令: 全年皆可\n  触发时段: 清晨\n  天色前提: 雨后\n  影响: 魔力回升\n  稀有权重: 0.75\n  出现条件: 安全度: ≥50\n  跨槽改写: 炽暖槽 +5\n  景象: 微光\n  叙事钩子: 旅人驻足` };
+  const p = createPhenologyStudioPlugin(pluginDeps());
+  p.applyEntryToDraft(raw);
+  assert.equal(p.ensureDraft().imageUrl, '');
+  p.ensureDraft().imageUrl = image;
+  p.ensureDraft().scene = '微光 altered';
+  const payload = p.buildPayload(p.ensureDraft(), false);
+  assert.ok(payload.dirtyPaths.includes('fields.图鉴配图'));
+  for (const field of ['刷新模式', '入池策略', '出现大区', '出现子区', '出现城市/区域', '出现地貌', '时令', '触发时段', '天色前提', '影响', '稀有权重', '跨槽改写']) {
+    assert.match(payload.content, new RegExp(`  ${field}:`), field);
+  }
+  assert.match(payload.content, /^背后的故事：“源头故事”\n配图回归:/);
+  assert.match(payload.content, new RegExp(`  图鉴配图: ${image.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
+  const roundTrip = parsePhenomenaEntries([{ ...raw, content: payload.content }])[0];
+  assert.equal(roundTrip.imageUrl, image);
+  p.ensureDraft().imageUrl = '';
+  const cleared = p.buildPayload(p.ensureDraft(), false).content;
+  assert.doesNotMatch(cleared, /图鉴配图|配图:/);
+  p.ensureDraft().imageUrl = 'javascript:alert(1)';
+  assert.doesNotMatch(p.buildPayload(p.ensureDraft(), false).content, /图鉴配图/);
+});
+
+test('phenomenon alias image stays verbatim until explicitly edited', () => {
+  const raw = { comment: '[DLC][现象][别名]', content: '别名:\n  现象分类: 中性\n  配图: https://example.com/old.png\n  刷新模式: 仅图鉴\n  景象: 原稿' };
+  const p = createPhenologyStudioPlugin(pluginDeps());
+  p.applyEntryToDraft(raw);
+  assert.equal(p.ensureDraft().imageUrl, 'https://example.com/old.png');
+  p.ensureDraft().scene = '改动';
+  const content = p.buildPayload(p.ensureDraft(), false).content;
+  assert.match(content, /  配图: https:\/\/example.com\/old.png/);
+  assert.doesNotMatch(content, /  图鉴配图:/);
+});
+
+for (const domain of ['plant', 'material']) {
+  test(`${domain} studio loads real worldbook entry, edits, saves and round-trips image`, async () => {
+    const entry = (domain === 'plant' ? resources.plants : resources.materials)[0];
+    assert.ok(entry);
+    const raw = getLoreAuthorSource(entry);
+    assert.ok(raw && typeof raw.content === 'string');
+    const d = deps();
+    const p = createW3ResourceStudioPlugin(domain, pluginDeps());
+    p.applyEntryToDraft(entry);
+    assert.equal(p.ensureDraft().name, entry.name);
+    const unmodified = p.buildPayload(p.ensureDraft(), false);
+    assert.equal(unmodified.content, raw.content);
+    p.ensureDraft().imageUrl = image;
+    p.ensureDraft().appearance = 'Step 34 edited appearance';
+    p.ensureDraft().targetBook = 'Step34 测试世界书';
+    const payload = p.buildPayload(p.ensureDraft(), false);
+    assert.ok(payload.dirtyPaths.includes('fields.图鉴配图'));
+    assert.match(payload.content, new RegExp(`  图鉴配图: ${image.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
+    const parsed = parseW3ResourceEntries([{ ...raw, content: payload.content }]).all[0];
+    assert.equal(parsed.imageUrl, image);
+    assert.equal(parsed.name, entry.name);
+    const inspected = d.opts.api.authoring.inspectEntry(domain, { ...raw, content: payload.content });
+    assert.equal(inspected.entry.imageUrl, image);
+    assert.equal(d.opts.api.authoring.previewEntry(domain, payload).canSave, true);
+    assert.equal(d.opts.api.authoring.evaluateDraftLive(domain, payload).entry.imageUrl, image);
+    const exported = d.opts.api.authoring.exportWorldbook(domain, [payload]);
+    const imported = d.opts.api.authoring.importWorldbook(domain, exported);
+    assert.equal(imported.entries.length, 1);
+    let saved;
+    const host = { async getWorldbook() { return []; }, async createOrReplaceWorldbook(_name, rows) { saved = rows; } };
+    const registry = createAuthoringRegistry(host, () => {}, () => snap, () => null);
+    const result = await registry.saveEntry(domain, payload);
+    assert.equal(result.ok, true, JSON.stringify(result.diagnostics));
+    assert.equal(parseW3ResourceEntries(saved).all[0].imageUrl, image);
+    const invalid = { ...payload, imageUrl: 'ftp://bad', fields: { ...payload.fields, 图鉴配图: 'ftp://bad' } };
+    assert.equal(registry.previewEntry(domain, invalid).canSave, false);
+    assert.equal((await registry.saveEntry(domain, invalid)).ok, false);
+  });
+}
+
+test('plant and material codex detail edit actions carry the correct domain and entry', () => {
+  const fs = require('node:fs');
+  const source = fs.readFileSync(require('node:path').join(__dirname, '../src/ui/pages/creatureCodexPage.js'), 'utf8');
+  assert.match(source, /renderEditEntryBtnHtml\(c, \{ domain: 'plant', entryId: pid, entry: selected \}\)/);
+  assert.match(source, /renderEditEntryBtnHtml\(c, \{ domain: 'material', entryId: selectedId, entry: selected \}\)/);
+  assert.match(source, /bindDetailEditEntryAction\(readerDiv, c, \{\s*domain: 'plant',[\s\S]*?entryId: pid/);
+});
+
+test('same-name plant and material saves target separate worldbook prefixes', async () => {
+  const { savePhenomenonToWorldbook } = require('../src/devEditor');
+  const rows = [
+    { uid: 1, comment: '[DLC][植物][同名]', name: '[DLC][植物][同名]', content: '植物' },
+    { uid: 2, comment: '[DLC][材料][同名]', name: '[DLC][材料][同名]', content: '材料' }
+  ];
+  let saved;
+  const host = { async getWorldbook() { return rows; }, async createOrReplaceWorldbook(_n, next) { saved = next; } };
+  const result = await savePhenomenonToWorldbook(host, { name: '同名', targetBook: '测试', bookMode: 'existing' }, form => ({ uid: 0, comment: '[DLC][材料][同名]', name: '[DLC][材料][同名]', content: '更新材料' }));
+  assert.equal(result.ok, true);
+  assert.equal(saved.length, 2);
+  assert.equal(saved[0].content, '植物');
+  assert.equal(saved[1].content, '更新材料');
+});
+
+test('custom domain preserves undeclared fields and normalizes illustration input', () => {
+  const meta = { id: 'custom_test', label: '测试', entryPrefix: '[DLC][测试]', fields: [
+    { key: '图鉴配图', label: '图鉴配图', type: 'text', slot: 'illustration' },
+    { key: '外观', label: '外观', type: 'textarea' }
+  ] };
+  const plugin = createManifestAndCustomPlugin(pluginDeps());
+  const entry = { name: '自定义', comment: '[DLC][测试][自定义]', content: `自定义:\n  图鉴配图: ![x](${image})\n  外观: 旧外观\n  隐藏附加字段: 必须保留` };
+  plugin.applyEntryToCustomDraft('custom_test', entry, meta);
+  const xf = plugin.ensureCustomDomainDraft('custom_test', meta);
+  assert.equal(xf.fields['图鉴配图'], image);
+  xf.fields['外观'] = '新外观';
+  const payload = plugin.buildCustomDomainPayload('custom_test', xf, meta, false);
+  assert.match(payload.content, /  隐藏附加字段: 必须保留/);
+  assert.match(payload.content, new RegExp(`  图鉴配图: ${image.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
+});
+
+test('resource studio preserves specific region, empty-macro-region (无), biome scan fallback and single top-level story header', () => {
+  const p = createW3ResourceStudioPlugin('plant', pluginDeps());
+  const swampPlant = {
+    comment: '[DLC][植物][沼泽幻菌]',
+    content: '背后的故事：“旧传说”\n沼泽幻菌:\n  植物分类: 超凡魔法真菌\n  品质与层级: 稀有（第3层级）\n  出现大区: 悲鸣沼泽\n  出现子区: 无\n  出现地貌: 沼泽、洞窟\n  时令: 全年皆可\n  外观特征: 幽蓝菌盖'
+  };
+  p.applyEntryToDraft(swampPlant);
+  assert.equal(p.ensureDraft().allRegions, false);
+  assert.deepEqual(p.ensureDraft().regionIds, ['wailing_swamp']);
+  p.ensureDraft().note = '改写后的传说';
+  p.ensureDraft().imageUrl = image;
+  const outSwamp = p.buildPayload(p.ensureDraft(), false).content;
+  assert.match(outSwamp, /^背后的故事：“改写后的传说”\n沼泽幻菌:/);
+  assert.equal((outSwamp.match(/背后的故事/g) || []).length, 1);
+  assert.match(outSwamp, /  出现大区: 悲鸣沼泽/);
+
+  const cityOnly = {
+    comment: '[DLC][植物][盆栽香草]',
+    content: '盆栽香草:\n  植物分类: 超凡魔法植物\n  出现大区: 无\n  出现城市/区域: 迷雾村\n  出现地貌: 城镇'
+  };
+  p.applyEntryToDraft({ name: '盆栽香草', comment: cityOnly.comment, sourceContent: cityOnly.content, fields: { '出现大区': '无', '出现城市/区域': '迷雾村', '出现地貌': '城镇' }, biomeIds: [] });
+  assert.equal(p.ensureDraft().allRegions, false);
+  assert.deepEqual(p.ensureDraft().regionIds, []);
+  assert.ok(p.ensureDraft().terrains.includes('town'));
+  p.ensureDraft().imageUrl = image;
+  const outCity = p.buildPayload(p.ensureDraft(), false).content;
+  assert.match(outCity, /  出现大区: 无/);
+  assert.match(outCity, /  出现城市\/区域: 迷雾村/);
+});

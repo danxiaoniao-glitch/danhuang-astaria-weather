@@ -11,30 +11,28 @@ const CODEX_FBOOK_CSS_ID = '__aw_codex_floating_book_css__';
 const { collectAccessibleDocs, resolveTavernHostDoc, hasTavernShellMarkers } = require('../host/docBridge');
 
 const CODEX_FBOOK_CSS = `
-@keyframes awFbookStarPulse { 0%,100%{opacity:.82;filter:drop-shadow(0 0 0 rgba(212,180,120,0))} 50%{opacity:1;filter:drop-shadow(0 0 5px rgba(212,180,120,.38))} }
-#__aw_codex_floating_book__.aw-fbook{--aw-fb-leather-hi:#352b22;--aw-fb-leather-lo:#1f1914;--aw-fb-spine:#17120e;--aw-fb-brass:#d4b478;--aw-fb-brass-soft:rgba(212,180,120,.38);--aw-fb-paper:#efe4cc;--aw-fb-paper-line:#cbb996;--aw-fb-ribbon:#b89558;--aw-fb-plaque-bg:rgba(26,21,17,.94);--aw-fb-plaque-fg:#f3ead8;--aw-fb-plaque-sub:#b3a389;position:fixed;right:16px;bottom:max(108px,calc(env(safe-area-inset-bottom,0px) + 92px));z-index:2147482900;width:46px;height:54px;padding:0;border:none;background:transparent;cursor:pointer;user-select:none;-webkit-user-select:none;touch-action:none;perspective:420px;outline:none;font-family:"Noto Serif SC","PingFang SC","Microsoft YaHei",serif;transition:transform 220ms cubic-bezier(.22,1,.36,1),opacity 200ms ease}
-html[data-theme-mode="light"] #__aw_codex_floating_book__.aw-fbook,body.light-mode #__aw_codex_floating_book__.aw-fbook{--aw-fb-leather-hi:#f5ecd8;--aw-fb-leather-lo:#e4d4b7;--aw-fb-spine:#cbb592;--aw-fb-brass:#6e532b;--aw-fb-brass-soft:rgba(110,83,43,.36);--aw-fb-paper:#fffdf7;--aw-fb-paper-line:#d6c7ab;--aw-fb-ribbon:#9c7a44;--aw-fb-plaque-bg:rgba(248,241,226,.96);--aw-fb-plaque-fg:#2f2519;--aw-fb-plaque-sub:#75634b}
-.aw-fbook-tome{position:relative;display:block;width:100%;height:100%;transform-style:preserve-3d;transition:transform 220ms cubic-bezier(.22,1,.36,1),filter 220ms ease;filter:drop-shadow(0 6px 16px rgba(0,0,0,.36))}
+#__aw_codex_floating_book__.aw-fbook{--aw-fb-leather-hi:#352b22;--aw-fb-leather-lo:#1f1914;--aw-fb-spine:#17120e;--aw-fb-brass:#d4b478;--aw-fb-brass-soft:rgba(212,180,120,.38);--aw-fb-paper:#efe4cc;--aw-fb-paper-line:#cbb996;--aw-fb-ribbon:#8c1d1d;--aw-fb-plaque-bg:rgba(26,21,17,.94);--aw-fb-plaque-fg:#f3ead8;--aw-fb-plaque-sub:#b3a389;position:fixed;right:16px;bottom:max(108px,calc(env(safe-area-inset-bottom,0px) + 92px));z-index:2147482900;width:46px;height:54px;padding:0;border:none;background:transparent;cursor:pointer;user-select:none;-webkit-user-select:none;touch-action:none;outline:none;font-family:"Noto Serif SC","PingFang SC","Microsoft YaHei",serif;transition:opacity 180ms ease}
+html[data-theme-mode="light"] #__aw_codex_floating_book__.aw-fbook,body.light-mode #__aw_codex_floating_book__.aw-fbook{--aw-fb-leather-hi:#f5ecd8;--aw-fb-leather-lo:#e4d4b7;--aw-fb-spine:#cbb592;--aw-fb-brass:#6e532b;--aw-fb-brass-soft:rgba(110,83,43,.36);--aw-fb-paper:#fffdf7;--aw-fb-paper-line:#d6c7ab;--aw-fb-ribbon:#8c1d1d;--aw-fb-plaque-bg:rgba(248,241,226,.96);--aw-fb-plaque-fg:#2f2519;--aw-fb-plaque-sub:#75634b}
+#__aw_codex_floating_book__.aw-fbook[data-aw-fbook-style="minimal"]{width:38px;height:38px}
+.aw-fbook-tome{position:relative;display:block;width:100%;height:100%;filter:drop-shadow(0 5px 14px rgba(0,0,0,.32))}
+#__aw_codex_floating_book__.aw-fbook[data-aw-fbook-style="minimal"] .aw-fbook-tome{display:none}
+.aw-fbook-minimal{display:none;width:100%;height:100%;box-sizing:border-box;align-items:center;justify-content:center;border-radius:11px;border:1px solid var(--aw-fb-brass-soft);background:linear-gradient(145deg,var(--aw-fb-leather-hi) 0%,var(--aw-fb-leather-lo) 100%);color:var(--aw-fb-brass);box-shadow:0 4px 12px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.08)}
+#__aw_codex_floating_book__.aw-fbook[data-aw-fbook-style="minimal"] .aw-fbook-minimal{display:flex}
 .aw-fbook-pages{position:absolute;top:3px;bottom:3px;right:0;width:6px;border-radius:0 4px 4px 0;background:repeating-linear-gradient(180deg,var(--aw-fb-paper) 0,var(--aw-fb-paper) 2px,var(--aw-fb-paper-line) 2px,var(--aw-fb-paper-line) 3px);border:1px solid var(--aw-fb-brass-soft);border-left:none}
-.aw-fbook-cover{position:absolute;inset:0 3px 0 0;display:flex;align-items:stretch;border-radius:3px 6px 6px 3px;background:linear-gradient(145deg,var(--aw-fb-leather-hi) 0%,var(--aw-fb-leather-lo) 100%);border:1px solid var(--aw-fb-brass-soft);box-shadow:inset 0 1px 0 rgba(255,255,255,.10),inset 0 -1px 0 rgba(0,0,0,.28);transform-origin:left center;transition:transform 240ms cubic-bezier(.22,1,.36,1),border-color 180ms ease;overflow:hidden}
+.aw-fbook-cover{position:absolute;inset:0 3px 0 0;display:flex;align-items:stretch;border-radius:3px 6px 6px 3px;background:linear-gradient(145deg,var(--aw-fb-leather-hi) 0%,var(--aw-fb-leather-lo) 100%);border:1px solid var(--aw-fb-brass-soft);box-shadow:inset 0 1px 0 rgba(255,255,255,.10),inset 0 -1px 0 rgba(0,0,0,.28);overflow:hidden}
 .aw-fbook-spine{width:7px;flex-shrink:0;background:linear-gradient(180deg,transparent 16%,var(--aw-fb-brass-soft) 16%,var(--aw-fb-brass-soft) 19%,transparent 19%,transparent 81%,var(--aw-fb-brass-soft) 81%,var(--aw-fb-brass-soft) 84%,transparent 84%),var(--aw-fb-spine);border-right:1px solid var(--aw-fb-brass-soft)}
 .aw-fbook-frame{flex:1;margin:4px;border-radius:2px 3px 3px 2px;border:1px solid color-mix(in srgb,var(--aw-fb-brass) 28%,transparent);display:flex;align-items:center;justify-content:center;color:var(--aw-fb-brass)}
-.aw-fbook-svg{display:block;animation:awFbookStarPulse 4.2s ease-in-out infinite}
-.aw-fbook-ribbon{position:absolute;right:9px;bottom:-5px;width:7px;height:8px;background:var(--aw-fb-ribbon);clip-path:polygon(0 0,100% 0,100% 100%,50% 68%,0 100%);transition:height 180ms cubic-bezier(.22,1,.36,1),bottom 180ms cubic-bezier(.22,1,.36,1)}
-.aw-fbook:hover:not(.is-dragging) .aw-fbook-tome,.aw-fbook:focus-visible .aw-fbook-tome{transform:translateY(-2px);filter:drop-shadow(0 9px 20px rgba(0,0,0,.44))}
-.aw-fbook:hover:not(.is-dragging) .aw-fbook-cover,.aw-fbook[aria-expanded="true"] .aw-fbook-cover{transform:rotateY(-14deg);border-color:var(--aw-fb-brass)}
-.aw-fbook:hover:not(.is-dragging) .aw-fbook-ribbon{height:11px;bottom:-8px}
-.aw-fbook:active:not(.is-dragging) .aw-fbook-tome{transform:scale(.95);transition-duration:80ms}
-.aw-fbook:focus-visible .aw-fbook-cover{box-shadow:0 0 0 2px var(--aw-fb-brass)}
-.aw-fbook.is-docked[data-aw-side="right"]:not(:hover):not(:focus-visible):not([aria-expanded="true"]):not(.is-dragging){transform:translateX(24px);opacity:.84}
-.aw-fbook.is-docked[data-aw-side="left"]:not(:hover):not(:focus-visible):not([aria-expanded="true"]):not(.is-dragging){transform:translateX(-24px);opacity:.84}
+.aw-fbook-svg{display:block}
+.aw-fbook-ribbon{position:absolute;right:9px;bottom:-5px;width:7px;height:8px;background:var(--aw-fb-ribbon);clip-path:polygon(0 0,100% 0,100% 100%,50% 68%,0 100%)}
+.aw-fbook:hover:not(.is-dragging) .aw-fbook-cover,.aw-fbook:hover:not(.is-dragging) .aw-fbook-minimal{border-color:var(--aw-fb-brass)}
+.aw-fbook:focus-visible .aw-fbook-cover,.aw-fbook:focus-visible .aw-fbook-minimal{box-shadow:0 0 0 2px var(--aw-fb-brass)}
 #__aw_codex_floating_book__.aw-fbook.is-dragging,#__aw_codex_floating_book__.aw-fbook.is-dragging .aw-fbook-tome,#__aw_codex_floating_book__.aw-fbook.is-dragging .aw-fbook-cover{transition:none!important;transform:none!important}
 #__aw_codex_floating_book__.aw-fbook[aria-expanded="true"]{opacity:0!important;pointer-events:none!important}
-.aw-fbook-plaque{position:absolute;top:50%;right:calc(100% + 10px);transform:translateY(-50%) translateX(6px);opacity:0;pointer-events:none;white-space:nowrap;display:flex;flex-direction:column;align-items:flex-end;gap:1px;padding:5px 10px;border-radius:7px;border:1px solid var(--aw-fb-brass-soft);background:var(--aw-fb-plaque-bg);color:var(--aw-fb-plaque-fg);box-shadow:0 6px 18px rgba(0,0,0,.34);backdrop-filter:blur(6px);transition:opacity 180ms ease,transform 200ms cubic-bezier(.22,1,.36,1)}
-.aw-fbook[data-aw-side="left"] .aw-fbook-plaque{right:auto;left:calc(100% + 10px);align-items:flex-start;transform:translateY(-50%) translateX(-6px)}
-.aw-fbook:hover:not(.is-dragging) .aw-fbook-plaque,.aw-fbook:focus-visible .aw-fbook-plaque{opacity:1;transform:translateY(-50%) translateX(0)}
+.aw-fbook-plaque{position:absolute;top:50%;right:calc(100% + 10px);transform:translateY(-50%);opacity:0;pointer-events:none;white-space:nowrap;display:flex;flex-direction:column;align-items:flex-end;gap:1px;padding:5px 10px;border-radius:7px;border:1px solid var(--aw-fb-brass-soft);background:var(--aw-fb-plaque-bg);color:var(--aw-fb-plaque-fg);box-shadow:0 6px 18px rgba(0,0,0,.34);backdrop-filter:blur(6px);transition:opacity 160ms ease}
+.aw-fbook[data-aw-side="left"] .aw-fbook-plaque{right:auto;left:calc(100% + 10px);align-items:flex-start;transform:translateY(-50%)}
+.aw-fbook:hover:not(.is-dragging) .aw-fbook-plaque,.aw-fbook:focus-visible .aw-fbook-plaque{opacity:1}
 .aw-fbook-plaque-title{font-size:11.5px;font-weight:700;letter-spacing:.06em;line-height:1.3}.aw-fbook-plaque-sub{font-size:9.5px;color:var(--aw-fb-plaque-sub);font-family:"Noto Sans SC",sans-serif;line-height:1.25}
-@media(max-width:640px){#__aw_codex_floating_book__.aw-fbook{width:40px;height:48px}.aw-fbook-svg{width:19px;height:22px}.aw-fbook-plaque{display:none}}
+@media(max-width:640px){#__aw_codex_floating_book__.aw-fbook{width:40px;height:48px}#__aw_codex_floating_book__.aw-fbook[data-aw-fbook-style="minimal"]{width:36px;height:36px}.aw-fbook-svg{width:19px;height:22px}.aw-fbook-plaque{display:none}}
 @media(prefers-reduced-motion:reduce){#__aw_codex_floating_book__.aw-fbook,.aw-fbook-tome,.aw-fbook-cover,.aw-fbook-ribbon,.aw-fbook-plaque,.aw-fbook-svg{animation:none!important;transition-duration:.01ms!important}}
 `;
 
@@ -142,7 +140,12 @@ function createHudAppletRegistry(initialOpts) {
   }
 
   function ensureFbookStyles(doc) {
-    if (!doc || doc.getElementById?.(CODEX_FBOOK_CSS_ID)) return;
+    if (!doc) return;
+    const existing = doc.getElementById?.(CODEX_FBOOK_CSS_ID);
+    if (existing) {
+      if (existing.textContent !== CODEX_FBOOK_CSS) existing.textContent = CODEX_FBOOK_CSS;
+      return;
+    }
     const style = doc.createElement('style');
     style.id = CODEX_FBOOK_CSS_ID;
     style.textContent = CODEX_FBOOK_CSS;
@@ -151,10 +154,14 @@ function createHudAppletRegistry(initialOpts) {
 
   function applyBookPosition(el, UI, win) {
     if (!el?.style || UI._fbookDragging) return;
+    const isMinimal = UI.fbookStyle === 'minimal';
+    el.setAttribute?.('data-aw-fbook-style', isMinimal ? 'minimal' : 'tome');
     const vw = Number(win?.innerWidth) || 1440;
     const vh = Number(win?.innerHeight) || 900;
-    const width = Number(el.offsetWidth) || (vw <= 640 ? 40 : 46);
-    const height = Number(el.offsetHeight) || (vw <= 640 ? 48 : 54);
+    const fallbackW = isMinimal ? (vw <= 640 ? 36 : 38) : (vw <= 640 ? 40 : 46);
+    const fallbackH = isMinimal ? (vw <= 640 ? 36 : 38) : (vw <= 640 ? 48 : 54);
+    const width = Number(el.offsetWidth) || fallbackW;
+    const height = Number(el.offsetHeight) || fallbackH;
     const pos = UI.codexBookPos || { xRatio: null, yRatio: 0.72, side: 'right', docked: false };
     const top = Math.max(8, Math.min(Math.max(8, vh - height - 8), Number(pos.yRatio) * vh));
     el.style.top = `${Math.round(top)}px`;
@@ -162,10 +169,10 @@ function createHudAppletRegistry(initialOpts) {
     el.classList.toggle?.('is-docked', Boolean(pos.docked));
     el.setAttribute?.('data-aw-side', pos.side === 'left' ? 'left' : 'right');
     if (pos.docked) {
-      el.style.left = pos.side === 'left' ? '0px' : 'auto';
-      el.style.right = pos.side === 'left' ? 'auto' : '0px';
+      el.style.left = pos.side === 'left' ? '8px' : 'auto';
+      el.style.right = pos.side === 'left' ? 'auto' : '8px';
     } else if (pos.xRatio !== null && Number.isFinite(Number(pos.xRatio))) {
-      el.style.left = `${Math.round(Math.max(8, Math.min(vw - width - 8, Number(pos.xRatio) * vw)))}px`;
+      el.style.left = `${Math.round(Math.max(8, Math.min(Math.max(8, vw - width - 8), Number(pos.xRatio) * vw)))}px`;
       el.style.right = 'auto';
     } else {
       el.style.left = 'auto';
@@ -181,20 +188,30 @@ function createHudAppletRegistry(initialOpts) {
     el.id = CODEX_SHORTCUT_APPLET_ID;
     el.className = 'aw-fbook';
     el.setAttribute('data-aw-side', 'right');
+    el.setAttribute('data-aw-fbook-style', UI.fbookStyle === 'minimal' ? 'minimal' : 'tome');
     el.setAttribute('aria-label', '打开阿斯塔利亚世界图鉴');
     el.setAttribute('aria-expanded', UI.codexOpen ? 'true' : 'false');
-    el.innerHTML = `<span class="aw-fbook-plaque" aria-hidden="true"><span class="aw-fbook-plaque-title">阿斯塔利亚 · 图鉴</span><span class="aw-fbook-plaque-sub">点击翻阅 · 按住移位</span></span><span class="aw-fbook-tome" aria-hidden="true"><span class="aw-fbook-pages"></span><span class="aw-fbook-cover"><span class="aw-fbook-spine"></span><span class="aw-fbook-frame"><svg class="aw-fbook-svg" viewBox="0 0 28 32" width="22" height="25" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M3 5.5V3H5.5M22.5 3H25V5.5M3 26.5V29H5.5M22.5 29H25V26.5" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" opacity="0.62"/><circle cx="14" cy="15" r="8.2" stroke="currentColor" stroke-width="1.05" stroke-dasharray="2.1 1.6" opacity="0.72"/><path d="M16.8 9.2A6.2 6.2 0 1 0 19.6 19.4A5.1 5.1 0 1 1 16.8 9.2Z" stroke="currentColor" stroke-width="1.05" opacity="0.55"/><path d="M14 8.6L15.45 13.55L20.4 15L15.45 16.45L14 21.4L12.55 16.45L7.6 15L12.55 13.55Z" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.15" stroke-linejoin="round"/><circle cx="14" cy="15" r="1.25" fill="currentColor"/><line x1="8.5" y1="26" x2="19.5" y2="26" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.5"/></svg></span></span><span class="aw-fbook-ribbon"></span></span>`;
-    let drag = null, suppressClickUntil = 0;
+    el.innerHTML = `<span class="aw-fbook-plaque" aria-hidden="true"><span class="aw-fbook-plaque-title">阿斯塔利亚 · 图鉴</span><span class="aw-fbook-plaque-sub">点击翻阅 · 按住移位</span></span><span class="aw-fbook-tome" aria-hidden="true"><span class="aw-fbook-pages"></span><span class="aw-fbook-cover"><span class="aw-fbook-spine"></span><span class="aw-fbook-frame"><svg class="aw-fbook-svg" viewBox="0 0 28 32" width="22" height="25" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M3 5.5V3H5.5M22.5 3H25V5.5M3 26.5V29H5.5M22.5 29H25V26.5" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" opacity="0.62"/><circle cx="14" cy="15" r="8.2" stroke="currentColor" stroke-width="1.05" stroke-dasharray="2.1 1.6" opacity="0.72"/><path d="M16.8 9.2A6.2 6.2 0 1 0 19.6 19.4A5.1 5.1 0 1 1 16.8 9.2Z" stroke="currentColor" stroke-width="1.05" opacity="0.55"/><path d="M14 8.6L15.45 13.55L20.4 15L15.45 16.45L14 21.4L12.55 16.45L7.6 15L12.55 13.55Z" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.15" stroke-linejoin="round"/><circle cx="14" cy="15" r="1.25" fill="currentColor"/><line x1="8.5" y1="26" x2="19.5" y2="26" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.5"/></svg></span></span><span class="aw-fbook-ribbon"></span></span><span class="aw-fbook-minimal" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="12" cy="12" r="8.2" stroke="currentColor" stroke-width="1.4" stroke-dasharray="2.2 1.6" opacity="0.75"/><path d="M12 5.2L13.65 10.35L18.8 12L13.65 13.65L12 18.8L10.35 13.65L5.2 12L10.35 10.35Z" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/></svg></span>`;
+    let drag = null, suppressClickUntil = 0, lastToggleAt = 0;
     const geometry = () => {
       const vw = Number(win?.innerWidth) || 1440, vh = Number(win?.innerHeight) || 900;
-      const width = Number(el.offsetWidth) || (vw <= 640 ? 40 : 46);
-      const height = Number(el.offsetHeight) || (vw <= 640 ? 48 : 54);
+      const isMin = UI.fbookStyle === 'minimal';
+      const width = Number(el.offsetWidth) || (isMin ? 38 : (vw <= 640 ? 40 : 46));
+      const height = Number(el.offsetHeight) || (isMin ? 38 : (vw <= 640 ? 48 : 54));
       return { vw, vh, width, height };
     };
     const readClientPt = ev => {
       if (ev?.touches?.[0]) return { x: Number(ev.touches[0].clientX) || 0, y: Number(ev.touches[0].clientY) || 0 };
       if (ev?.changedTouches?.[0]) return { x: Number(ev.changedTouches[0].clientX) || 0, y: Number(ev.changedTouches[0].clientY) || 0 };
       return { x: Number(ev?.clientX) || 0, y: Number(ev?.clientY) || 0 };
+    };
+    const toggleCodexOpen = () => {
+      const now = Date.now();
+      if (now - lastToggleAt < 280) return;
+      lastToggleAt = now;
+      UI.codexOpen = !UI.codexOpen;
+      el.setAttribute('aria-expanded', UI.codexOpen ? 'true' : 'false');
+      c.renderCodexModal?.(true);
     };
     const finish = ev => {
       if (!drag) return;
@@ -209,12 +226,12 @@ function createHudAppletRegistry(initialOpts) {
       el.removeAttribute?.('data-aw-dragging');
       try { if (pointerId !== undefined && el.releasePointerCapture) el.releasePointerCapture(pointerId); } catch (e) { /* ignore */ }
       if (wasMoved) {
-        suppressClickUntil = Date.now() + 260;
+        suppressClickUntil = Date.now() + 320;
         const { vw, vh, width } = geometry();
-        const left = Math.max(0, Math.min(vw - width, finalLeft));
+        const left = Math.max(8, Math.min(Math.max(8, vw - width - 8), finalLeft));
         const top = Math.max(8, Math.min(Math.max(8, vh - dragHeight - 8), finalTop));
         const side = left + width / 2 < vw / 2 ? 'left' : 'right';
-        const docked = left <= 10 || left + width >= vw - 10;
+        const docked = left <= 12 || left + width >= vw - 12;
         UI.codexBookPos = { xRatio: docked ? null : left / vw, yRatio: top / vh, side, docked };
         try { c.savePrefs?.(); } catch (e) { /* ignore */ }
       }
@@ -225,13 +242,13 @@ function createHudAppletRegistry(initialOpts) {
       if (!drag || (drag.pointerId !== undefined && ev.pointerId !== undefined && ev.pointerId !== drag.pointerId)) return;
       const pt = readClientPt(ev);
       const dx = pt.x - drag.x, dy = pt.y - drag.y;
-      if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+      if (!drag.moved && Math.hypot(dx, dy) < 5) return;
       if (!drag.moved) {
         drag.moved = true;
         el.classList.add?.('is-dragging');
       }
       const { vw, vh, width } = geometry();
-      drag.liveLeft = Math.max(0, Math.min(vw - width, drag.baseLeft + dx));
+      drag.liveLeft = Math.max(8, Math.min(Math.max(8, vw - width - 8), drag.baseLeft + dx));
       drag.liveTop = Math.max(8, Math.min(Math.max(8, vh - drag.height - 8), drag.baseTop + dy));
       el.style.left = `${Math.round(drag.liveLeft)}px`;
       el.style.top = `${Math.round(drag.liveTop)}px`;
@@ -240,25 +257,26 @@ function createHudAppletRegistry(initialOpts) {
     };
     const onDown = ev => {
       if (ev.button !== undefined && ev.button !== 0) return;
+      if (drag) return;
       const { vw, vh, width, height } = geometry();
       const rect = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
       let baseLeft;
       let baseTop;
       if (rect && rect.width > 0 && rect.height > 0) {
-        baseLeft = Math.max(0, Math.min(vw - width, rect.left));
+        baseLeft = Math.max(8, Math.min(Math.max(8, vw - width - 8), rect.left));
         baseTop = Math.max(8, Math.min(Math.max(8, vh - height - 8), rect.top));
       } else {
-        if (el.classList.contains?.('is-docked') && el.getAttribute('data-aw-side') !== 'left') baseLeft = vw - width;
-        else if (el.classList.contains?.('is-docked')) baseLeft = 0;
-        else if (el.style.left && el.style.left !== 'auto') baseLeft = parseFloat(el.style.left) || 0;
+        if (el.classList.contains?.('is-docked') && el.getAttribute('data-aw-side') !== 'left') baseLeft = vw - width - 8;
+        else if (el.classList.contains?.('is-docked')) baseLeft = 8;
+        else if (el.style.left && el.style.left !== 'auto') baseLeft = parseFloat(el.style.left) || 8;
         else baseLeft = vw - width - 16;
-        baseTop = el.style.top && el.style.top !== 'auto' ? parseFloat(el.style.top) || 0 : Math.round(0.72 * vh);
+        baseTop = el.style.top && el.style.top !== 'auto' ? parseFloat(el.style.top) || 8 : Math.round(0.72 * vh);
       }
       const pt = readClientPt(ev);
       drag = { pointerId: ev.pointerId, x: pt.x, y: pt.y, baseLeft, baseTop, liveLeft: baseLeft, liveTop: baseTop, height, moved: false };
       UI._fbookDragging = true;
       el.setAttribute?.('data-aw-dragging', '1');
-      ev.preventDefault?.(); ev.stopPropagation?.();
+      ev.stopPropagation?.();
       try { if (ev.pointerId !== undefined) el.setPointerCapture?.(ev.pointerId); } catch (e) { /* ignore */ }
     };
     const onCancel = ev => finish(ev);
@@ -266,13 +284,11 @@ function createHudAppletRegistry(initialOpts) {
     const onClick = ev => {
       ev?.stopPropagation?.();
       if (Date.now() < suppressClickUntil || UI._fbookDragging) return;
-      UI.codexOpen = !UI.codexOpen;
-      el.setAttribute('aria-expanded', UI.codexOpen ? 'true' : 'false');
-      c.renderCodexModal?.(true);
+      toggleCodexOpen();
     };
     el.addEventListener?.('pointerdown', onDown);
     el.addEventListener?.('mousedown', onDown);
-    el.addEventListener?.('touchstart', onDown, { passive: false });
+    el.addEventListener?.('touchstart', onDown, { passive: true });
     el.addEventListener?.('pointermove', onMove);
     el.addEventListener?.('pointerup', finish);
     el.addEventListener?.('pointercancel', onCancel);
@@ -337,7 +353,10 @@ function createHudAppletRegistry(initialOpts) {
       const draggingBook = book?.getAttribute?.('data-aw-dragging') === '1';
       if (!draggingBook && book && book._awToken !== instanceToken) { disposeBookNode(book); book = null; }
       if (!book && !draggingBook) book = createFbook(c, hostDoc);
-      if (!draggingBook) book?.setAttribute?.('aria-expanded', UI.codexOpen ? 'true' : 'false');
+      if (!draggingBook && book) {
+        book.setAttribute?.('aria-expanded', UI.codexOpen ? 'true' : 'false');
+        book.setAttribute?.('data-aw-fbook-style', UI.fbookStyle === 'minimal' ? 'minimal' : 'tome');
+      }
     }
 
     const portalOn = UI.modCodexTavernPortal === true;
@@ -408,7 +427,36 @@ function createHudAppletRegistry(initialOpts) {
 
   function destroyShortcuts(ctx) {
     const c = ctx || {}, UI = c.UI || {};
-    removeShortcutNodes(collectAccessibleDocs(c.host, UI.doc), true);
+    const docs = collectAccessibleDocs(c.host, UI.doc);
+    removeShortcutNodes(docs, true);
+    for (const d of docs) {
+      try {
+        d.getElementById?.('__aw_codex_modal__')?.remove?.();
+        d.getElementById?.('__aw_changelog_modal__')?.remove?.();
+        d.getElementById?.('__aw_lightbox__')?.remove?.();
+        d.getElementById?.('__aw_img_lightbox__')?.remove?.();
+      } catch (e) { /* ignore */ }
+    }
+    const helperScopes = [
+      c.host?.TavernHelper,
+      c.host,
+      UI.topWin?.TavernHelper,
+      UI.topWin,
+      typeof window !== 'undefined' ? window.TavernHelper : null,
+      typeof window !== 'undefined' ? window : null
+    ].filter(Boolean);
+    for (const scope of helperScopes) {
+      try {
+        scope._awNativeCodexBtnBound = false;
+        if (typeof scope.getScriptButtons === 'function' && typeof scope.replaceScriptButtons === 'function') {
+          const curBtns = scope.getScriptButtons();
+          if (Array.isArray(curBtns) && curBtns.some(b => b && b.name === '阿斯塔利亚图鉴')) {
+            scope.replaceScriptButtons(curBtns.filter(b => !b || b.name !== '阿斯塔利亚图鉴'));
+          }
+          break;
+        }
+      } catch (e) { /* ignore */ }
+    }
     localPortals.delete(CODEX_SHORTCUT_PORTAL_ID);
     lastHostDoc = null;
   }

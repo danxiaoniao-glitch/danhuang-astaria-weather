@@ -120,7 +120,7 @@ function getAwStudioCss() {
         font-size: 10.5px; color: var(--theme-text-secondary, #5c4935);
       }
       .aw-dev-range-row--pheno {
-        grid-template-columns: minmax(112px, 1.15fr) 48px minmax(48px, 1fr) minmax(48px, 1fr) 48px; gap: 5px;
+        grid-template-columns: minmax(108px, 1.15fr) 56px minmax(48px, 1fr) minmax(48px, 1fr) 56px; gap: 5px;
       }
       .aw-dev-range-row--pheno.is-disabled { opacity: 0.72; }
       .aw-dev-gate-chk {
@@ -129,10 +129,15 @@ function getAwStudioCss() {
       }
       .aw-dev-gate-chk input { margin: 0; flex-shrink: 0; accent-color: var(--theme-primary-bg, #8b3a2b); }
       .aw-dev-range-num {
-        width: 100%; box-sizing: border-box; padding: 2px 4px; border-radius: 5px; font: inherit; font-size: 10.5px; text-align: center;
+        width: 100%; min-width: 48px; box-sizing: border-box; padding: 2px 5px; border-radius: 5px; font: inherit; font-size: 10.5px; text-align: center;
+        font-variant-numeric: tabular-nums; -moz-appearance: textfield;
         border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 48%, transparent);
         background: color-mix(in srgb, var(--theme-card-bg, #fff) 82%, transparent);
         color: var(--theme-text-primary, #2b2015);
+      }
+      .aw-dev-range-num::-webkit-inner-spin-button,
+      .aw-dev-range-num::-webkit-outer-spin-button {
+        -webkit-appearance: none; margin: 0;
       }
       .aw-dev-heatmap {
         padding: 7px 9px; border-radius: 7px;
@@ -179,7 +184,7 @@ function getAwStudioCss() {
         border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 36%, transparent);
         background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.08)) 65%, transparent);
       }
-      .aw-dev-sim-row { display: grid; grid-template-columns: 64px 1fr 30px; align-items: center; gap: 6px; font-size: 10.5px; }
+      .aw-dev-sim-row { display: grid; grid-template-columns: 64px minmax(0, 1fr) 54px; align-items: center; gap: 6px; font-size: 10.5px; }
       .aw-dev-sim-val { text-align: right; color: var(--theme-primary-bg, #8b3a2b); }
       .aw-dev-active-badge {
         display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px;
@@ -213,7 +218,7 @@ function getAwStudioCss() {
         .aw-dev-json-actions { grid-column: 1; justify-content: flex-start; }
         .aw-dev-load-search-wrap { flex: 1 1 180px; min-width: 140px; }
         .aw-dev-load-sel { flex: 1 1 170px; min-width: 140px; max-width: 100%; }
-        .aw-dev-range-row--pheno { grid-template-columns: minmax(98px, 1.1fr) 44px 1fr 1fr 44px; gap: 4px; }
+        .aw-dev-range-row--pheno { grid-template-columns: minmax(94px, 1.1fr) 52px 1fr 1fr 52px; gap: 4px; }
       }`;
 }
 

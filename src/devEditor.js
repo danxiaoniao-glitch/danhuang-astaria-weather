@@ -42,6 +42,34 @@ const DEV_TIER_META = {
   disaster: { prefix: '灾厄天象', label: '灾厄', cat: '灾厄', tierName: '灾厄', quote: '灾厄纪要', area: '常见地带', season: '灾厄门槛' }
 };
 
+const AUTHORING_PERSISTENCE_PROFILES = Object.freeze(['stateless','picked','seen','echo']);
+function authoringPersistenceProfile(value, fallback = 'stateless') {
+  const raw = value && typeof value === 'object' && !Array.isArray(value) ? value.profile : value;
+  const profile = raw == null ? fallback : String(raw);
+  if (!AUTHORING_PERSISTENCE_PROFILES.includes(profile)) throw new TypeError(`Unsupported persistence profile: ${profile}`);
+  return profile;
+}
+function createW3ResourcePersistence(domain, profile = 'seen') {
+  if (!['material','plant'].includes(domain)) throw new TypeError('Resource persistence domain must be material or plant');
+  profile = authoringPersistenceProfile(profile, 'seen');
+  if (profile === 'stateless') return undefined;
+  const key = profile === 'picked' ? 'picked' : profile === 'echo' ? 'echo' : 'seen';
+  return {
+    storageMode: 'namespaced', profile,
+    initialState: { domain, [key]: [], records: [] },
+    journalReducer(state, event) {
+      const originFloor = Number.isSafeInteger(event?.originFloor) ? event.originFloor : event?.floor;
+      if (!event || event.domain !== domain || !event.entryId || !Number.isSafeInteger(originFloor)) return state;
+      const records = Array.isArray(state?.records) ? state.records : [];
+      const row = { entryId:String(event.entryId), slot:Number.isSafeInteger(event.slot)?event.slot:null,
+        siteKey:typeof event.siteKey==='string'?event.siteKey:null, originFloor };
+      if (records.some(item => item.entryId === row.entryId && item.originFloor === row.originFloor)) return state;
+      const current = Array.isArray(state?.[key]) ? state[key].map(item => typeof item === 'string' ? item : item?.entryId).filter(Boolean) : [];
+      return { ...state, [key]: [...new Set([...current, row.entryId])], records: [...records, row] };
+    }
+  };
+}
+
 function createDefaultDevForm() {
   return {
     bookMode: 'existing', // 'existing' | 'new'
@@ -231,7 +259,17 @@ async function savePhenomenonToWorldbook(host, form, buildEntry = buildTavernWor
   }
 
   const probeEntry = buildEntry(form, 0);
-  const idx = existing.findIndex(e => e && (e.name === probeEntry.name || e.comment === probeEntry.name));
+  const draftPrefix = /^\[DLC\]\[(植物|材料|现象)\]/.exec(String(probeEntry.comment || probeEntry.name || ''));
+  const shortName = String(probeEntry.name || probeEntry.comment || '').match(/\[([^\]]+)\]$/)?.[1] || cleanName;
+  const idx = existing.findIndex(e => {
+    if (!e) return false;
+    if (draftPrefix) {
+      const existingPrefix = /^\[DLC\]\[(植物|材料|现象)\]/.exec(String(e.comment || e.name || ''));
+      return Boolean(existingPrefix && existingPrefix[1] === draftPrefix[1]
+        && (String(e.name || e.comment || '').match(/\[([^\]]+)\]$/)?.[1] || '') === shortName);
+    }
+    return e.name === probeEntry.name || e.comment === probeEntry.name;
+  });
   let replaced = false;
   if (idx >= 0) {
     const keepUid = existing[idx].uid != null ? existing[idx].uid : idx;
@@ -299,6 +337,8 @@ function createWeatherAuthoringFacade(host, refresh) {
 
 module.exports = {
   createWeatherAuthoringFacade,
+  createW3ResourcePersistence,
+  authoringPersistenceProfile,
   DEV_TIER_META,
   COVENANT_CLAUSES,
   AUTHOR_DEDICATION,

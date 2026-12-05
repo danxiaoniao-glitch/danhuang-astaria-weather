@@ -41,10 +41,65 @@ const UI_ICON_PATHS = {
   peak: '<path d="m2 21 8-17 5 10 3-5 5 12H2ZM7 11l3 2 3-2"/>',
   arcane_orb: '<circle cx="12" cy="12" r="8"/><path d="m12 4 3 8-3 8-3-8 3-8ZM4 12h16"/>',
   crossed_swords: '<path d="m4 3 14 14M4 3l1 6 8 8M20 3 6 17M20 3l-1 6-8 8M3 17l4 4M21 17l-4 4"/>',
-  camp: '<path d="m12 3 10 18H2L12 3ZM12 11l-5 10M12 11l5 10M8 3 6 8M16 3l2 5"/>'
+  camp: '<path d="m12 3 10 18H2L12 3ZM12 11l-5 10M12 11l5 10M8 3 6 8M16 3l2 5"/>',
+  compass: '<circle cx="12" cy="12" r="9"/><polygon points="16.2 7.8 14 14 7.8 16.2 10 10 16.2 7.8"/>',
+  // 36 distinct vector SVG paths for MemoBook stickers (12 Wiki + 12 Mood + 12 Travel)
+  stk_comet: '<circle cx="17.2" cy="6.8" r="2.8"/><path d="M15 9 4 20M13.5 5.5 3 14.5M18.5 10.5 9.5 21M17.2 2.4v1.6M21.6 6.8H20"/>',
+  stk_meteor: '<path d="m18 4 1.1 2.4L21.5 7.5l-2.4 1.1L18 11l-1.1-2.4-2.4-1.1 2.4-1.1Z"/><path d="M14 10 4 20M11 7 3 15M17 13l-8 8"/>',
+  stk_bluemoon: '<path d="M15.8 4.2a7.8 7.8 0 1 0 4 13.8 6.4 6.4 0 1 1-4-13.8Z"/><path d="m17.5 8 0.7 1.6 1.6 0.7-1.6 0.7-0.7 1.6-0.7-1.6-1.6-0.7 1.6-0.7Z"/>',
+  stk_whitenight: '<path d="M3 16h18M6 19h12"/><path d="M7.5 16a4.5 4.5 0 0 1 9 0"/><path d="M12 7.5V5M6.8 9.8 5 8M17.2 9.8 19 8"/>',
+  stk_firmament: '<path d="M4 18a8 8 0 0 1 16 0"/><circle cx="8" cy="12" r="1.1"/><circle cx="12" cy="8.5" r="1.2"/><circle cx="16.2" cy="12.5" r="1.1"/><path d="m8 12 4-3.5 4.2 4"/>',
+  stk_thunder: '<path d="M17.5 16.5a3.5 3.5 0 0 0 0-7h-1.1A5.2 5.2 0 0 0 6.2 11a3 3 0 0 0 .3 5.5"/><path d="M13 11 9.5 16h3.2L11 21"/>',
+  stk_frost: '<path d="M12 3v18M4.5 7.5l15 9M19.5 7.5l-15 9"/><path d="m10 4.5 2 1.5 2-1.5M10 19.5l2-1.5 2 1.5"/>',
+  stk_grace: '<path d="M12 2.5 14.3 9.7 21.5 12l-7.2 2.3L12 21.5 9.7 14.3 2.5 12l7.2-2.3Z"/><circle cx="12" cy="12" r="5.2" stroke-dasharray="2 2"/>',
+  stk_crown: '<path d="m3.5 17.5 1.5-9.5 4.5 4 2.5-5.5 2.5 5.5 4.5-4 1.5 9.5Z"/><path d="M4 20h16"/><circle cx="12" cy="6" r="1"/>',
+  stk_scroll: '<path d="M7 4h10a2 2 0 0 1 2 2v11a3 3 0 0 1-3 3H6a2 2 0 0 1-2-2V7a3 3 0 0 1 3-3Z"/><path d="M9 9h6M9 12.5h6M9 16h4"/>',
+  stk_astrolabe: '<circle cx="12" cy="12" r="8"/><ellipse cx="12" cy="12" rx="8" ry="3.2" transform="rotate(-28 12 12)"/><path d="M12 4v16M7 17 17 7"/><circle cx="12" cy="12" r="1.6"/>',
+  stk_manatide: '<path d="M3 15c2.2-2.4 4.6-2.4 6.8 0s4.6 2.4 6.8 0 3.2-1.8 4.4-.6"/><path d="M3 19c2.2-2.4 4.6-2.4 6.8 0s4.6 2.4 6.8 0 3.2-1.8 4.4-.6"/><path d="m12 4 1.4 2.8L16.2 8l-2.8 1.2L12 12l-1.4-2.8L7.8 8l2.8-1.2Z"/>',
+  stk_happy: '<circle cx="12" cy="12" r="8.5"/><path d="M8.2 10.2c.6-1 1.8-1 2.4 0M13.4 10.2c.6-1 1.8-1 2.4 0"/><path d="M8.4 14.2a4.4 4.4 0 0 0 7.2 0"/>',
+  stk_joy: '<circle cx="12" cy="12.5" r="8"/><path d="m8.8 9.2.6 1.2 1.2.6-1.2.6-.6 1.2-.6-1.2-1.2-.6 1.2-.6ZM15.2 9.2l.6 1.2 1.2.6-1.2.6-.6 1.2-.6-1.2-1.2-.6 1.2-.6Z"/><path d="M8.2 14.5c1.1 2.1 6.5 2.1 7.6 0Z"/><path d="M12 2v1.8M18.5 3.5l-1 1.4M5.5 3.5l1 1.4"/>',
+  stk_sad: '<circle cx="12" cy="12" r="8.5"/><path d="m7.8 9.5 2.4-.8M16.2 9.5l-2.4-.8"/><circle cx="9.2" cy="11.4" r=".8"/><circle cx="14.8" cy="11.4" r=".8"/><path d="M8.8 16.2a4.2 4.2 0 0 1 6.4 0"/>',
+  stk_sorrow: '<circle cx="12" cy="12" r="8.5"/><path d="M8 10.6c.7.7 1.8.7 2.5 0M13.5 10.6c.7.7 1.8.7 2.5 0"/><path d="M9.2 16a3.8 3.8 0 0 1 5.6 0"/><path d="M16.4 12.8c.9 1.3.9 2.6 0 3.1-.9-.5-.9-1.8 0-3.1Z"/>',
+  stk_peace: '<circle cx="12" cy="12.5" r="8"/><path d="M8.2 11c.7.6 1.7.6 2.4 0M13.4 11c.7.6 1.7.6 2.4 0"/><path d="M9.2 14.6a3.6 3.6 0 0 0 5.6 0"/><path d="M9.5 4.2c1.6-1.2 3.4-1.2 5 0"/>',
+  stk_touched: '<circle cx="12" cy="12" r="8.5"/><circle cx="9" cy="10.5" r="1.4"/><circle cx="15" cy="10.5" r="1.4"/><path d="M6.8 13.4h1.4M15.8 13.4h1.4"/><path d="M9.6 15.2c1.2.9 3.6.9 4.8 0"/>',
+  stk_angry: '<circle cx="12" cy="12.5" r="8"/><path d="m8 9 2.6 1.4M16 9l-2.6 1.4"/><circle cx="9.3" cy="11.8" r=".8"/><circle cx="14.7" cy="11.8" r=".8"/><path d="M9 16c1.4-1.2 4.6-1.2 6 0"/><path d="M17.2 4.2 16 6l1.8-.3M19.5 6.5 17.7 7l.4 1.7"/>',
+  stk_sleepy: '<circle cx="11" cy="13" r="7.5"/><path d="M7.6 12.2c.6.6 1.6.6 2.2 0M12.2 12.2c.6.6 1.6.6 2.2 0"/><circle cx="11" cy="15.8" r="1.1"/><path d="M15.5 6.5h2.8l-2.8 3h2.8M18.8 3h2.2l-2.2 2.4h2.2"/>',
+  stk_ponder: '<circle cx="11.5" cy="11.5" r="7.5"/><path d="M8.2 9.5h2.2M13 9l2.2.6"/><circle cx="9.3" cy="11.2" r=".7"/><circle cx="14" cy="11.2" r=".7"/><path d="M9.5 14.6h3.8"/><circle cx="18.2" cy="5.8" r="1.2"/><circle cx="20.4" cy="3.6" r="1.7"/>',
+  stk_amazed: '<circle cx="12" cy="12" r="8.5"/><path d="m8.8 8.2.7 1.5 1.5.7-1.5.7-.7 1.5-.7-1.5-1.5-.7 1.5-.7ZM15.2 8.2l.7 1.5 1.5.7-1.5.7-.7 1.5-.7-1.5-1.5-.7 1.5-.7Z"/><ellipse cx="12" cy="15.5" rx="1.8" ry="2.2"/>',
+  stk_heart: '<path d="M12 20.2 5.4 13.8a4.3 4.3 0 0 1 6.1-6.1l.5.5.5-.5a4.3 4.3 0 0 1 6.1 6.1Z"/><path d="M7.8 12.5h2.1l1.1-2.2 1.5 3.8 1.1-1.6h2.6"/>',
+  stk_company: '<circle cx="8.8" cy="9" r="2.4"/><circle cx="15.2" cy="9.6" r="2.1"/><path d="M4.5 18.5a4.5 4.5 0 0 1 8.6 0M12.2 18.5a3.8 3.8 0 0 1 7.3 0"/><path d="M5 5.8a9.5 9.5 0 0 1 14 0"/>',
+  stk_petal: '<circle cx="12" cy="12" r="2.1"/><circle cx="12" cy="6.8" r="2.5"/><circle cx="16.9" cy="10.4" r="2.5"/><circle cx="15" cy="16.2" r="2.5"/><circle cx="9" cy="16.2" r="2.5"/><circle cx="7.1" cy="10.4" r="2.5"/>',
+  stk_clover: '<circle cx="9.2" cy="9.2" r="2.7"/><circle cx="14.8" cy="9.2" r="2.7"/><circle cx="9.2" cy="14.4" r="2.7"/><circle cx="14.8" cy="14.4" r="2.7"/><path d="M12 14.5c0 3 1.2 5 3.2 6.2"/>',
+  stk_teacup: '<path d="M5 10h11v4.5a4.5 4.5 0 0 1-4.5 4.5h-2A4.5 4.5 0 0 1 5 14.5Z"/><path d="M16 11h1.8a2.2 2.2 0 0 1 0 4.4H16"/><path d="M4 20.5h13M8.5 7.5c0-1.2 1-1.8 1-3M12.5 7.5c0-1.2 1-1.8 1-3"/>',
+  stk_campfire: '<path d="m5 19.5 14-4.5M5 15l14 4.5"/><path d="M12 4.5c2.6 2.8 4 5.2 4 7.6a4 4 0 0 1-8 0c0-2.4 1.4-4.8 4-7.6Z"/><path d="M12 9.2c1.2 1.4 1.8 2.5 1.8 3.6a1.8 1.8 0 0 1-3.6 0c0-1.1.6-2.2 1.8-3.6Z"/>',
+  stk_quill: '<path d="M20 4c-5.5 0-10.5 3.8-12.5 9.8L5 20l6.2-2.5C17.2 15.5 21 10.5 20 4Z"/><path d="M15.5 8.5 5 19M11.5 12.5l3.2.4"/>',
+  stk_lyre: '<path d="M7 5c-1.8 3.2-1.5 8.5 1.2 11.2h7.6C18.5 13.5 18.8 8.2 17 5"/><path d="M6.5 5h11M7.5 19h9M9 16.2V19M15 16.2V19"/><path d="M10.2 5v11.2M12 5v11.2M13.8 5v11.2"/>',
+  stk_sword: '<path d="m18.5 3.5-9.8 9.8-2.2-.4-.4-2.2 9.8-9.8 2.6-.1Z"/><path d="m5.5 12.5 6 6M7 15.5 4 18.5M3.2 17.8l3 3"/>',
+  stk_letter: '<rect x="3.5" y="6" width="17" height="12" rx="1.8"/><path d="m4 6.8 8 5.7 8-5.7"/><circle cx="12" cy="12.5" r="1.6"/>',
+  stk_butterfly: '<path d="M12 6v12M10.2 4.2 12 6l1.8-1.8"/><path d="M12 8.5C8.5 5 4 6.2 4.5 10c.4 2.5 3.5 3.2 7.5 2.2-3.5 1.2-5.5 3.5-4.2 5.6 1.2 1.9 4.2.8 6.2-2.8"/><path d="M12 8.5c3.5-3.5 8-2.3 7.5 1.5-.4 2.5-3.5 3.2-7.5 2.2 3.5 1.2 5.5 3.5 4.2 5.6-1.2 1.9-4.2.8-6.2-2.8"/>',
+  stk_footprints: '<ellipse cx="8.5" cy="14.5" rx="2.1" ry="3.2" transform="rotate(-12 8.5 14.5)"/><circle cx="7" cy="9.6" r=".8"/><circle cx="8.6" cy="9.2" r=".8"/><circle cx="10.2" cy="9.8" r=".8"/><ellipse cx="15.5" cy="10.5" rx="2.1" ry="3.2" transform="rotate(12 15.5 10.5)"/><circle cx="14" cy="5.8" r=".8"/><circle cx="15.6" cy="5.2" r=".8"/><circle cx="17.2" cy="5.8" r=".8"/>',
+  stk_ribbon: '<path d="M12 11c-2.8-3.2-6.8-3.8-7.5-1.2-.7 2.6 3.2 3.8 7.5 1.2Z"/><path d="M12 11c2.8-3.2 6.8-3.8 7.5-1.2.7 2.6-3.2 3.8-7.5 1.2Z"/><circle cx="12" cy="11" r="1.4"/><path d="M10.8 12.2 7.5 20l2.4-1.2 1.3 2 1.2-6.5M13.2 12.2 16.5 20l-2.4-1.2-1.3 2-1.2-6.5"/>',
+  stk_starbadge: '<path d="m12 2.5 2.2 5.8 5.8-2.3-2.3 5.8 5.8 2.2-5.8 2.2 2.3 5.8-5.8-2.3L12 21.5 9.8 15.7 4 18l2.3-5.8L2.5 10l5.8-2.2L6 2l5.8 2.3Z"/><circle cx="12" cy="12" r="2.2"/>'
 };
 
-const ICON_COLORS = Object.fromEntries(Object.keys(SVG_PATHS).map(k => [k, 'currentColor']));
+const ICON_COLORS = {
+  sun: '#eab308',
+  clear_night: '#818cf8',
+  partly: '#d97706',
+  cloudy: '#64748b',
+  fog: '#94a3b8',
+  wind: '#0d9488',
+  rain: '#3b82f6',
+  thunder: '#f59e0b',
+  snow: '#38bdf8',
+  sand_heat: '#ea580c',
+  celestial: '#a855f7',
+  comet: '#fbbf24',
+  magic: '#8b5cf6',
+  grace: '#10b981',
+  sovereign: '#d97706',
+  disaster: '#dc2626'
+};
 
 function renderWeatherIcon(key, mode, size) {
   const sz = size || 16;
@@ -53,14 +108,24 @@ function renderWeatherIcon(key, mode, size) {
     const em = EMOJI_MAP[k] || '✦';
     return `<span class="aw-icon-emoji" style="font-size:${Math.round(sz * 0.92)}px;line-height:1">${em}</span>`;
   }
-  const color = ICON_COLORS[k] || 'currentColor';
-  return `<svg class="aw-icon-svg" width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${SVG_PATHS[k]}</svg>`;
+  const isMono = mode === 'mono' || mode === 'ink';
+  const color = isMono ? 'currentColor' : (ICON_COLORS[k] || 'currentColor');
+  return `<svg class="aw-icon-svg" data-aw-icon-mode="${isMono ? 'mono' : 'color'}" width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${SVG_PATHS[k]}</svg>`;
 }
 
-function renderUiIcon(key, size) {
-  const path = UI_ICON_PATHS[key] || UI_ICON_PATHS.material_crystal;
+function renderUiIcon(key, size, opts) {
+  const path = UI_ICON_PATHS[key] || SVG_PATHS[key] || UI_ICON_PATHS.material_crystal;
   const sz = size || 16;
-  return `<svg class="aw-icon-svg" width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
+  const o = opts || {};
+  const strokeColor = o.color || (o.mode === 'color' && ICON_COLORS[key] ? ICON_COLORS[key] : 'currentColor');
+  return `<svg class="aw-icon-svg" data-aw-ui-icon="${key || ''}" width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="none" stroke="${strokeColor}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
+}
+
+function getStickerSvgDataUrl(key, color) {
+  const path = UI_ICON_PATHS[key] || SVG_PATHS[key] || UI_ICON_PATHS.material_crystal;
+  const strokeColor = color && color !== 'currentColor' ? color : '#2d2013';
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 24 24" fill="none" stroke="${strokeColor}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${path}</svg>`;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 }
 
 function renderMoonDot(illum, tint) {
@@ -74,6 +139,7 @@ module.exports = {
   SVG_PATHS,
   UI_ICON_PATHS,
   renderUiIcon,
+  getStickerSvgDataUrl,
   ICON_COLORS,
   renderWeatherIcon,
   renderMoonDot

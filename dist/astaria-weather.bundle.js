@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'player';
-  const ASTARIA_BUILD_TOKEN = '2.0.0-player-cf9acd01';
+  const ASTARIA_BUILD_TOKEN = '2.0.0-player-736c33d4';
 
 // ---- poolKernel.js ----
 // Domain-independent pool policy, weighted selection and floor history.
@@ -8905,10 +8905,65 @@ const UI_ICON_PATHS = {
   peak: '<path d="m2 21 8-17 5 10 3-5 5 12H2ZM7 11l3 2 3-2"/>',
   arcane_orb: '<circle cx="12" cy="12" r="8"/><path d="m12 4 3 8-3 8-3-8 3-8ZM4 12h16"/>',
   crossed_swords: '<path d="m4 3 14 14M4 3l1 6 8 8M20 3 6 17M20 3l-1 6-8 8M3 17l4 4M21 17l-4 4"/>',
-  camp: '<path d="m12 3 10 18H2L12 3ZM12 11l-5 10M12 11l5 10M8 3 6 8M16 3l2 5"/>'
+  camp: '<path d="m12 3 10 18H2L12 3ZM12 11l-5 10M12 11l5 10M8 3 6 8M16 3l2 5"/>',
+  compass: '<circle cx="12" cy="12" r="9"/><polygon points="16.2 7.8 14 14 7.8 16.2 10 10 16.2 7.8"/>',
+  // 36 distinct vector SVG paths for MemoBook stickers (12 Wiki + 12 Mood + 12 Travel)
+  stk_comet: '<circle cx="17.2" cy="6.8" r="2.8"/><path d="M15 9 4 20M13.5 5.5 3 14.5M18.5 10.5 9.5 21M17.2 2.4v1.6M21.6 6.8H20"/>',
+  stk_meteor: '<path d="m18 4 1.1 2.4L21.5 7.5l-2.4 1.1L18 11l-1.1-2.4-2.4-1.1 2.4-1.1Z"/><path d="M14 10 4 20M11 7 3 15M17 13l-8 8"/>',
+  stk_bluemoon: '<path d="M15.8 4.2a7.8 7.8 0 1 0 4 13.8 6.4 6.4 0 1 1-4-13.8Z"/><path d="m17.5 8 0.7 1.6 1.6 0.7-1.6 0.7-0.7 1.6-0.7-1.6-1.6-0.7 1.6-0.7Z"/>',
+  stk_whitenight: '<path d="M3 16h18M6 19h12"/><path d="M7.5 16a4.5 4.5 0 0 1 9 0"/><path d="M12 7.5V5M6.8 9.8 5 8M17.2 9.8 19 8"/>',
+  stk_firmament: '<path d="M4 18a8 8 0 0 1 16 0"/><circle cx="8" cy="12" r="1.1"/><circle cx="12" cy="8.5" r="1.2"/><circle cx="16.2" cy="12.5" r="1.1"/><path d="m8 12 4-3.5 4.2 4"/>',
+  stk_thunder: '<path d="M17.5 16.5a3.5 3.5 0 0 0 0-7h-1.1A5.2 5.2 0 0 0 6.2 11a3 3 0 0 0 .3 5.5"/><path d="M13 11 9.5 16h3.2L11 21"/>',
+  stk_frost: '<path d="M12 3v18M4.5 7.5l15 9M19.5 7.5l-15 9"/><path d="m10 4.5 2 1.5 2-1.5M10 19.5l2-1.5 2 1.5"/>',
+  stk_grace: '<path d="M12 2.5 14.3 9.7 21.5 12l-7.2 2.3L12 21.5 9.7 14.3 2.5 12l7.2-2.3Z"/><circle cx="12" cy="12" r="5.2" stroke-dasharray="2 2"/>',
+  stk_crown: '<path d="m3.5 17.5 1.5-9.5 4.5 4 2.5-5.5 2.5 5.5 4.5-4 1.5 9.5Z"/><path d="M4 20h16"/><circle cx="12" cy="6" r="1"/>',
+  stk_scroll: '<path d="M7 4h10a2 2 0 0 1 2 2v11a3 3 0 0 1-3 3H6a2 2 0 0 1-2-2V7a3 3 0 0 1 3-3Z"/><path d="M9 9h6M9 12.5h6M9 16h4"/>',
+  stk_astrolabe: '<circle cx="12" cy="12" r="8"/><ellipse cx="12" cy="12" rx="8" ry="3.2" transform="rotate(-28 12 12)"/><path d="M12 4v16M7 17 17 7"/><circle cx="12" cy="12" r="1.6"/>',
+  stk_manatide: '<path d="M3 15c2.2-2.4 4.6-2.4 6.8 0s4.6 2.4 6.8 0 3.2-1.8 4.4-.6"/><path d="M3 19c2.2-2.4 4.6-2.4 6.8 0s4.6 2.4 6.8 0 3.2-1.8 4.4-.6"/><path d="m12 4 1.4 2.8L16.2 8l-2.8 1.2L12 12l-1.4-2.8L7.8 8l2.8-1.2Z"/>',
+  stk_happy: '<circle cx="12" cy="12" r="8.5"/><path d="M8.2 10.2c.6-1 1.8-1 2.4 0M13.4 10.2c.6-1 1.8-1 2.4 0"/><path d="M8.4 14.2a4.4 4.4 0 0 0 7.2 0"/>',
+  stk_joy: '<circle cx="12" cy="12.5" r="8"/><path d="m8.8 9.2.6 1.2 1.2.6-1.2.6-.6 1.2-.6-1.2-1.2-.6 1.2-.6ZM15.2 9.2l.6 1.2 1.2.6-1.2.6-.6 1.2-.6-1.2-1.2-.6 1.2-.6Z"/><path d="M8.2 14.5c1.1 2.1 6.5 2.1 7.6 0Z"/><path d="M12 2v1.8M18.5 3.5l-1 1.4M5.5 3.5l1 1.4"/>',
+  stk_sad: '<circle cx="12" cy="12" r="8.5"/><path d="m7.8 9.5 2.4-.8M16.2 9.5l-2.4-.8"/><circle cx="9.2" cy="11.4" r=".8"/><circle cx="14.8" cy="11.4" r=".8"/><path d="M8.8 16.2a4.2 4.2 0 0 1 6.4 0"/>',
+  stk_sorrow: '<circle cx="12" cy="12" r="8.5"/><path d="M8 10.6c.7.7 1.8.7 2.5 0M13.5 10.6c.7.7 1.8.7 2.5 0"/><path d="M9.2 16a3.8 3.8 0 0 1 5.6 0"/><path d="M16.4 12.8c.9 1.3.9 2.6 0 3.1-.9-.5-.9-1.8 0-3.1Z"/>',
+  stk_peace: '<circle cx="12" cy="12.5" r="8"/><path d="M8.2 11c.7.6 1.7.6 2.4 0M13.4 11c.7.6 1.7.6 2.4 0"/><path d="M9.2 14.6a3.6 3.6 0 0 0 5.6 0"/><path d="M9.5 4.2c1.6-1.2 3.4-1.2 5 0"/>',
+  stk_touched: '<circle cx="12" cy="12" r="8.5"/><circle cx="9" cy="10.5" r="1.4"/><circle cx="15" cy="10.5" r="1.4"/><path d="M6.8 13.4h1.4M15.8 13.4h1.4"/><path d="M9.6 15.2c1.2.9 3.6.9 4.8 0"/>',
+  stk_angry: '<circle cx="12" cy="12.5" r="8"/><path d="m8 9 2.6 1.4M16 9l-2.6 1.4"/><circle cx="9.3" cy="11.8" r=".8"/><circle cx="14.7" cy="11.8" r=".8"/><path d="M9 16c1.4-1.2 4.6-1.2 6 0"/><path d="M17.2 4.2 16 6l1.8-.3M19.5 6.5 17.7 7l.4 1.7"/>',
+  stk_sleepy: '<circle cx="11" cy="13" r="7.5"/><path d="M7.6 12.2c.6.6 1.6.6 2.2 0M12.2 12.2c.6.6 1.6.6 2.2 0"/><circle cx="11" cy="15.8" r="1.1"/><path d="M15.5 6.5h2.8l-2.8 3h2.8M18.8 3h2.2l-2.2 2.4h2.2"/>',
+  stk_ponder: '<circle cx="11.5" cy="11.5" r="7.5"/><path d="M8.2 9.5h2.2M13 9l2.2.6"/><circle cx="9.3" cy="11.2" r=".7"/><circle cx="14" cy="11.2" r=".7"/><path d="M9.5 14.6h3.8"/><circle cx="18.2" cy="5.8" r="1.2"/><circle cx="20.4" cy="3.6" r="1.7"/>',
+  stk_amazed: '<circle cx="12" cy="12" r="8.5"/><path d="m8.8 8.2.7 1.5 1.5.7-1.5.7-.7 1.5-.7-1.5-1.5-.7 1.5-.7ZM15.2 8.2l.7 1.5 1.5.7-1.5.7-.7 1.5-.7-1.5-1.5-.7 1.5-.7Z"/><ellipse cx="12" cy="15.5" rx="1.8" ry="2.2"/>',
+  stk_heart: '<path d="M12 20.2 5.4 13.8a4.3 4.3 0 0 1 6.1-6.1l.5.5.5-.5a4.3 4.3 0 0 1 6.1 6.1Z"/><path d="M7.8 12.5h2.1l1.1-2.2 1.5 3.8 1.1-1.6h2.6"/>',
+  stk_company: '<circle cx="8.8" cy="9" r="2.4"/><circle cx="15.2" cy="9.6" r="2.1"/><path d="M4.5 18.5a4.5 4.5 0 0 1 8.6 0M12.2 18.5a3.8 3.8 0 0 1 7.3 0"/><path d="M5 5.8a9.5 9.5 0 0 1 14 0"/>',
+  stk_petal: '<circle cx="12" cy="12" r="2.1"/><circle cx="12" cy="6.8" r="2.5"/><circle cx="16.9" cy="10.4" r="2.5"/><circle cx="15" cy="16.2" r="2.5"/><circle cx="9" cy="16.2" r="2.5"/><circle cx="7.1" cy="10.4" r="2.5"/>',
+  stk_clover: '<circle cx="9.2" cy="9.2" r="2.7"/><circle cx="14.8" cy="9.2" r="2.7"/><circle cx="9.2" cy="14.4" r="2.7"/><circle cx="14.8" cy="14.4" r="2.7"/><path d="M12 14.5c0 3 1.2 5 3.2 6.2"/>',
+  stk_teacup: '<path d="M5 10h11v4.5a4.5 4.5 0 0 1-4.5 4.5h-2A4.5 4.5 0 0 1 5 14.5Z"/><path d="M16 11h1.8a2.2 2.2 0 0 1 0 4.4H16"/><path d="M4 20.5h13M8.5 7.5c0-1.2 1-1.8 1-3M12.5 7.5c0-1.2 1-1.8 1-3"/>',
+  stk_campfire: '<path d="m5 19.5 14-4.5M5 15l14 4.5"/><path d="M12 4.5c2.6 2.8 4 5.2 4 7.6a4 4 0 0 1-8 0c0-2.4 1.4-4.8 4-7.6Z"/><path d="M12 9.2c1.2 1.4 1.8 2.5 1.8 3.6a1.8 1.8 0 0 1-3.6 0c0-1.1.6-2.2 1.8-3.6Z"/>',
+  stk_quill: '<path d="M20 4c-5.5 0-10.5 3.8-12.5 9.8L5 20l6.2-2.5C17.2 15.5 21 10.5 20 4Z"/><path d="M15.5 8.5 5 19M11.5 12.5l3.2.4"/>',
+  stk_lyre: '<path d="M7 5c-1.8 3.2-1.5 8.5 1.2 11.2h7.6C18.5 13.5 18.8 8.2 17 5"/><path d="M6.5 5h11M7.5 19h9M9 16.2V19M15 16.2V19"/><path d="M10.2 5v11.2M12 5v11.2M13.8 5v11.2"/>',
+  stk_sword: '<path d="m18.5 3.5-9.8 9.8-2.2-.4-.4-2.2 9.8-9.8 2.6-.1Z"/><path d="m5.5 12.5 6 6M7 15.5 4 18.5M3.2 17.8l3 3"/>',
+  stk_letter: '<rect x="3.5" y="6" width="17" height="12" rx="1.8"/><path d="m4 6.8 8 5.7 8-5.7"/><circle cx="12" cy="12.5" r="1.6"/>',
+  stk_butterfly: '<path d="M12 6v12M10.2 4.2 12 6l1.8-1.8"/><path d="M12 8.5C8.5 5 4 6.2 4.5 10c.4 2.5 3.5 3.2 7.5 2.2-3.5 1.2-5.5 3.5-4.2 5.6 1.2 1.9 4.2.8 6.2-2.8"/><path d="M12 8.5c3.5-3.5 8-2.3 7.5 1.5-.4 2.5-3.5 3.2-7.5 2.2 3.5 1.2 5.5 3.5 4.2 5.6-1.2 1.9-4.2.8-6.2-2.8"/>',
+  stk_footprints: '<ellipse cx="8.5" cy="14.5" rx="2.1" ry="3.2" transform="rotate(-12 8.5 14.5)"/><circle cx="7" cy="9.6" r=".8"/><circle cx="8.6" cy="9.2" r=".8"/><circle cx="10.2" cy="9.8" r=".8"/><ellipse cx="15.5" cy="10.5" rx="2.1" ry="3.2" transform="rotate(12 15.5 10.5)"/><circle cx="14" cy="5.8" r=".8"/><circle cx="15.6" cy="5.2" r=".8"/><circle cx="17.2" cy="5.8" r=".8"/>',
+  stk_ribbon: '<path d="M12 11c-2.8-3.2-6.8-3.8-7.5-1.2-.7 2.6 3.2 3.8 7.5 1.2Z"/><path d="M12 11c2.8-3.2 6.8-3.8 7.5-1.2.7 2.6-3.2 3.8-7.5 1.2Z"/><circle cx="12" cy="11" r="1.4"/><path d="M10.8 12.2 7.5 20l2.4-1.2 1.3 2 1.2-6.5M13.2 12.2 16.5 20l-2.4-1.2-1.3 2-1.2-6.5"/>',
+  stk_starbadge: '<path d="m12 2.5 2.2 5.8 5.8-2.3-2.3 5.8 5.8 2.2-5.8 2.2 2.3 5.8-5.8-2.3L12 21.5 9.8 15.7 4 18l2.3-5.8L2.5 10l5.8-2.2L6 2l5.8 2.3Z"/><circle cx="12" cy="12" r="2.2"/>'
 };
 
-const ICON_COLORS = Object.fromEntries(Object.keys(SVG_PATHS).map(k => [k, 'currentColor']));
+const ICON_COLORS = {
+  sun: '#eab308',
+  clear_night: '#818cf8',
+  partly: '#d97706',
+  cloudy: '#64748b',
+  fog: '#94a3b8',
+  wind: '#0d9488',
+  rain: '#3b82f6',
+  thunder: '#f59e0b',
+  snow: '#38bdf8',
+  sand_heat: '#ea580c',
+  celestial: '#a855f7',
+  comet: '#fbbf24',
+  magic: '#8b5cf6',
+  grace: '#10b981',
+  sovereign: '#d97706',
+  disaster: '#dc2626'
+};
 
 function renderWeatherIcon(key, mode, size) {
   const sz = size || 16;
@@ -8917,14 +8972,24 @@ function renderWeatherIcon(key, mode, size) {
     const em = EMOJI_MAP[k] || '✦';
     return `<span class="aw-icon-emoji" style="font-size:${Math.round(sz * 0.92)}px;line-height:1">${em}</span>`;
   }
-  const color = ICON_COLORS[k] || 'currentColor';
-  return `<svg class="aw-icon-svg" width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${SVG_PATHS[k]}</svg>`;
+  const isMono = mode === 'mono' || mode === 'ink';
+  const color = isMono ? 'currentColor' : (ICON_COLORS[k] || 'currentColor');
+  return `<svg class="aw-icon-svg" data-aw-icon-mode="${isMono ? 'mono' : 'color'}" width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${SVG_PATHS[k]}</svg>`;
 }
 
-function renderUiIcon(key, size) {
-  const path = UI_ICON_PATHS[key] || UI_ICON_PATHS.material_crystal;
+function renderUiIcon(key, size, opts) {
+  const path = UI_ICON_PATHS[key] || SVG_PATHS[key] || UI_ICON_PATHS.material_crystal;
   const sz = size || 16;
-  return `<svg class="aw-icon-svg" width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
+  const o = opts || {};
+  const strokeColor = o.color || (o.mode === 'color' && ICON_COLORS[key] ? ICON_COLORS[key] : 'currentColor');
+  return `<svg class="aw-icon-svg" data-aw-ui-icon="${key || ''}" width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="none" stroke="${strokeColor}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
+}
+
+function getStickerSvgDataUrl(key, color) {
+  const path = UI_ICON_PATHS[key] || SVG_PATHS[key] || UI_ICON_PATHS.material_crystal;
+  const strokeColor = color && color !== 'currentColor' ? color : '#2d2013';
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 24 24" fill="none" stroke="${strokeColor}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${path}</svg>`;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 }
 
 function renderMoonDot(illum, tint) {
@@ -11859,6 +11924,34 @@ const DEV_TIER_META = {
   disaster: { prefix: '灾厄天象', label: '灾厄', cat: '灾厄', tierName: '灾厄', quote: '灾厄纪要', area: '常见地带', season: '灾厄门槛' }
 };
 
+const AUTHORING_PERSISTENCE_PROFILES = Object.freeze(['stateless','picked','seen','echo']);
+function authoringPersistenceProfile(value, fallback = 'stateless') {
+  const raw = value && typeof value === 'object' && !Array.isArray(value) ? value.profile : value;
+  const profile = raw == null ? fallback : String(raw);
+  if (!AUTHORING_PERSISTENCE_PROFILES.includes(profile)) throw new TypeError(`Unsupported persistence profile: ${profile}`);
+  return profile;
+}
+function createW3ResourcePersistence(domain, profile = 'seen') {
+  if (!['material','plant'].includes(domain)) throw new TypeError('Resource persistence domain must be material or plant');
+  profile = authoringPersistenceProfile(profile, 'seen');
+  if (profile === 'stateless') return undefined;
+  const key = profile === 'picked' ? 'picked' : profile === 'echo' ? 'echo' : 'seen';
+  return {
+    storageMode: 'namespaced', profile,
+    initialState: { domain, [key]: [], records: [] },
+    journalReducer(state, event) {
+      const originFloor = Number.isSafeInteger(event?.originFloor) ? event.originFloor : event?.floor;
+      if (!event || event.domain !== domain || !event.entryId || !Number.isSafeInteger(originFloor)) return state;
+      const records = Array.isArray(state?.records) ? state.records : [];
+      const row = { entryId:String(event.entryId), slot:Number.isSafeInteger(event.slot)?event.slot:null,
+        siteKey:typeof event.siteKey==='string'?event.siteKey:null, originFloor };
+      if (records.some(item => item.entryId === row.entryId && item.originFloor === row.originFloor)) return state;
+      const current = Array.isArray(state?.[key]) ? state[key].map(item => typeof item === 'string' ? item : item?.entryId).filter(Boolean) : [];
+      return { ...state, [key]: [...new Set([...current, row.entryId])], records: [...records, row] };
+    }
+  };
+}
+
 function createDefaultDevForm() {
   return {
     bookMode: 'existing', // 'existing' | 'new'
@@ -12048,7 +12141,17 @@ async function savePhenomenonToWorldbook(host, form, buildEntry = buildTavernWor
   }
 
   const probeEntry = buildEntry(form, 0);
-  const idx = existing.findIndex(e => e && (e.name === probeEntry.name || e.comment === probeEntry.name));
+  const draftPrefix = /^\[DLC\]\[(植物|材料|现象)\]/.exec(String(probeEntry.comment || probeEntry.name || ''));
+  const shortName = String(probeEntry.name || probeEntry.comment || '').match(/\[([^\]]+)\]$/)?.[1] || cleanName;
+  const idx = existing.findIndex(e => {
+    if (!e) return false;
+    if (draftPrefix) {
+      const existingPrefix = /^\[DLC\]\[(植物|材料|现象)\]/.exec(String(e.comment || e.name || ''));
+      return Boolean(existingPrefix && existingPrefix[1] === draftPrefix[1]
+        && (String(e.name || e.comment || '').match(/\[([^\]]+)\]$/)?.[1] || '') === shortName);
+    }
+    return e.name === probeEntry.name || e.comment === probeEntry.name;
+  });
   let replaced = false;
   if (idx >= 0) {
     const keepUid = existing[idx].uid != null ? existing[idx].uid : idx;
@@ -12116,34 +12219,6 @@ function createWeatherAuthoringFacade(host, refresh) {
 
 // ---- authoringRegistry.js ----
 const authoringDefaultSignals = ['axis.temperature','axis.moisture','axis.mana'];
-const authoringPersistenceProfiles = Object.freeze(['stateless','picked','seen','echo']);
-function authoringPersistenceProfile(value, fallback = 'stateless') {
-  const raw = value && typeof value === 'object' && !Array.isArray(value) ? value.profile : value;
-  const profile = raw == null ? fallback : String(raw);
-  if (!authoringPersistenceProfiles.includes(profile)) throw new TypeError(`Unsupported persistence profile: ${profile}`);
-  return profile;
-}
-function createW3ResourcePersistence(domain, profile = 'seen') {
-  if (!['material','plant'].includes(domain)) throw new TypeError('Resource persistence domain must be material or plant');
-  profile = authoringPersistenceProfile(profile, 'seen');
-  if (profile === 'stateless') return undefined;
-  const key = profile === 'picked' ? 'picked' : profile === 'echo' ? 'echo' : 'seen';
-  return {
-    storageMode: 'namespaced',
-    profile,
-    initialState: { domain, [key]: [], records: [] },
-    journalReducer(state, event) {
-      const originFloor = Number.isSafeInteger(event?.originFloor) ? event.originFloor : event?.floor;
-      if (!event || event.domain !== domain || !event.entryId || !Number.isSafeInteger(originFloor)) return state;
-      const records = Array.isArray(state?.records) ? state.records : [];
-      const row = { entryId:String(event.entryId), slot:Number.isSafeInteger(event.slot) ? event.slot : null,
-        siteKey:typeof event.siteKey === 'string' ? event.siteKey : null, originFloor };
-      if (records.some(item => item.entryId === row.entryId && item.originFloor === row.originFloor)) return state;
-      const current = Array.isArray(state?.[key]) ? state[key].map(item => typeof item === 'string' ? item : item?.entryId).filter(Boolean) : [];
-      return { ...state, [key]: [...new Set([...current, row.entryId])], records: [...records, row] };
-    }
-  };
-}
 function authoringManifestPersistence(manifest) {
   const declaration = manifest?.persistenceProfile ?? manifest?.persistence;
   const profile = authoringPersistenceProfile(declaration, 'stateless');
@@ -12302,11 +12377,11 @@ function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContex
   const weatherMatrix = createAuthoringWeatherSampler();
   const weather=createWeatherAuthoringFacade(host,refresh), adapters=new Map(), canonical=id=>id==='phenomena'?'phenology':id;
   const protocols={weather:'rules',creature:'creature-rules',phenology:'phenology-rules'};
-  const specs={weather:{entryPrefix:'[DLC][天气]'},creature:{entryPrefix:'[DLC][魔物]'},phenology:{entryPrefix:'[DLC][现象]'}};
+  const specs={weather:{entryPrefix:'[DLC][天气]'},creature:{entryPrefix:'[DLC][魔物]'},phenology:{entryPrefix:'[DLC][现象]'},plant:{entryPrefix:'[DLC][植物]'},material:{entryPrefix:'[DLC][材料]'}};
   function meta(id){id=canonical(id);const value=adapters.get(id)||specs[id];if(!value)throw Error('Unknown authoring domain: '+id);return id==='weather'?{...weather.getDomainMeta(id),...value}:value;}
   const hasError=ds=>ds.some(d=>d.severity==='error');
   const uniqueDiagnostics=ds=>[...new Map(ds.map(d=>[`${d.line}:${d.code}:${d.fieldPath}`,d])).values()].sort((a,b)=>a.line-b.line);
-  function parseEntry(id,raw){return id==='weather'?parseLoreEntries([raw]).all[0]:id==='creature'?parseCreatureEntries([raw])[0]:parsePhenomenaEntries([raw])[0];}
+  function parseEntry(id,raw){return id==='weather'?parseLoreEntries([raw]).all[0]:id==='creature'?parseCreatureEntries([raw])[0]:['plant','material'].includes(id)?floraMaterialParseW3ResourceEntries([raw]).all[0]:parsePhenomenaEntries([raw])[0];}
   function rawSource(id,raw){
     if(raw?.sourceEntry)return raw.sourceEntry;if(raw?.rawEntry)return raw.rawEntry;
     const direct=getLoreAuthorSource(raw);if(direct)return direct;
@@ -12317,7 +12392,14 @@ function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContex
     return raw;
   }
   function inspectEntry(id,rawEntry){
-    id=canonical(id);if(!protocols[id])return null;
+    id=canonical(id);
+    if(['plant','material'].includes(id)){
+      const raw=rawSource(id,rawEntry);
+      if(!raw||typeof raw.content!=='string')return {entry:null,sourceContent:null,narrativeContent:'',explicitRule:{},sources:{},sourceFormat:'plain',diagnostics:[]};
+      const entry=parseEntry(id,raw)||null;
+      return {entry,sourceContent:raw.content,narrativeContent:stripWorkshopMeta(raw.content),explicitRule:{},sources:{},sourceFormat:'plain',diagnostics:entry?.diagnostics||[]};
+    }
+    if(!protocols[id])return null;
     const raw=rawSource(id,rawEntry);
     if(!raw||typeof raw.content!=='string')return {entry:null,sourceContent:null,narrativeContent:'',explicitRule:{},sources:{},sourceFormat:'plain',diagnostics:xsmYamlConversionError('','未找到此条目的原始世界书正文。').diagnostics};
     const sourceContent=raw.content,entry=parseEntry(id,raw)||null;
@@ -12337,6 +12419,22 @@ function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContex
   }
   function preview(id,form){
     id=canonical(id);const a=meta(id);if(a.previewEntry)return a.previewEntry(form);
+    if(['plant','material'].includes(id)){
+      const prefix=a.entryPrefix,cleanName=String(form.name||'').trim();
+      const source=form.sourceContent??form.sourceEntry?.content??form.rawEntry?.content;
+      const content=form.content??source??`${cleanName||'未命名'}:`;
+      const title=form.comment||form.sourceEntry?.comment||`${prefix}[${cleanName||'未命名'}]`;
+      const entry={...devWorldbookDefaults(form),uid:form.uid??0,comment:title,name:title,content};
+      const diagnostics=[];
+      if(!cleanName)diagnostics.push({code:'EMPTY_NAME',severity:'error',line:1,fieldPath:'名称',message:'请填写条目名称'});
+      const imageRaw=form.fields?.['图鉴配图']??form.imageUrl??'';
+      if(String(imageRaw||'').trim()){
+        try{const u=new URL(String(imageRaw).trim());if(!['http:','https:'].includes(u.protocol)||u.username||u.password||/\s/.test(String(imageRaw).trim()))throw Error();}
+        catch{diagnostics.push({code:'INVALID_IMAGE_URL',severity:'error',line:1,fieldPath:'图鉴配图',message:'请填写以 http:// 或 https:// 开头的有效图片直链'});}
+      }
+      diagnostics.push(...(parseEntry(id,entry)?.diagnostics||[]));
+      return {title,content,entry,diagnostics,canSave:!hasError(diagnostics)};
+    }
     const native=id==='weather'?weather.previewEntry(id,form).entry:devWorldbookDefaults(form);
     const title=form.comment||form.sourceEntry?.comment||native.comment||`${a.entryPrefix}[${form.name}]`;
     const original=form.sourceContent??form.sourceEntry?.content??form.rawEntry?.content;
@@ -12411,6 +12509,7 @@ function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContex
   }
   function evaluateDraftLive(id,form,opt={}) {id=canonical(id);const a=meta(id);if(a.evaluateDraftLive)return a.evaluateDraftLive(form,opt);
     const {entry:draft,diagnostics=[]}=preview(id,form),snap=opt.snapshot||getSnap()||computeWorldWeather(),view=snap.environment;
+    if(['plant','material'].includes(id))return {entry:parseEntry(id,draft)||null,diagnostics};
     if(id==='creature'){const entry=parseCreatureEntries([draft])[0];return {entry,radar:entry?evaluateCreature(entry,snap):null,diagnostics};}
     if(id==='phenology'){
       const entry=parsePhenomenaEntries([draft])[0];
@@ -15895,7 +15994,8 @@ function loadUiPrefs(host, UI, helpers) {
     const raw = st && st.getItem(PREFS_KEY);
     if (!raw) return;
     const o = JSON.parse(raw);
-    if (o.iconMode === 'svg' || o.iconMode === 'emoji') UI.iconMode = o.iconMode;
+    if (o.iconMode === 'svg' || o.iconMode === 'mono' || o.iconMode === 'emoji') UI.iconMode = o.iconMode;
+    if (o.fbookStyle === 'tome' || o.fbookStyle === 'minimal') UI.fbookStyle = o.fbookStyle;
     if (o.fxLevel === 'off' || o.fxLevel === 'veil' || o.fxLevel === 'dynamic') UI.fxLevel = o.fxLevel;
     else if (typeof o.showVeil === 'boolean') UI.fxLevel = o.showVeil ? 'dynamic' : 'off';
     UI.showVeil = UI.fxLevel !== 'off';
@@ -15922,22 +16022,22 @@ function loadUiPrefs(host, UI, helpers) {
     } else { UI.modMemoBook = false; UI.memoExplicit = false; }
     if (o.toolbarOrientation === 'row' || o.toolbarOrientation === 'col') UI.toolbarOrientation = o.toolbarOrientation;
     if (Number.isFinite(o.markerOpacity)) UI.markerOpacity = Math.max(0, Math.min(100, Math.round(o.markerOpacity)));
-    if (Number.isFinite(o.cardWidth)) UI.cardWidth = Math.max(240, Math.min(540, Math.round(o.cardWidth)));
-    if (Number.isFinite(o.cardMaxHeightPct)) UI.cardMaxHeightPct = Math.max(40, Math.min(92, Math.round(o.cardMaxHeightPct)));
-    if (Number.isFinite(o.subRegWidth)) UI.subRegWidth = Math.max(240, Math.min(560, Math.round(o.subRegWidth)));
-    if (Number.isFinite(o.subRegHeight)) UI.subRegHeight = Math.max(220, Math.min(680, Math.round(o.subRegHeight)));
-    if (Number.isFinite(o.settingsWidth)) UI.settingsWidth = Math.max(210, Math.min(520, Math.round(o.settingsWidth)));
-    if (Number.isFinite(o.settingsMaxHeightPct)) UI.settingsMaxHeightPct = Math.max(28, Math.min(94, Math.round(o.settingsMaxHeightPct)));
-    if (Number.isFinite(o.lassoWidth)) UI.lassoWidth = Math.max(300, Math.min(620, Math.round(o.lassoWidth)));
-    if (Number.isFinite(o.lassoHeight)) UI.lassoHeight = Math.max(320, Math.min(760, Math.round(o.lassoHeight)));
+    if (Number.isFinite(o.cardWidth)) UI.cardWidth = Math.max(240, Math.min(4096, Math.round(o.cardWidth)));
+    if (Number.isFinite(o.cardMaxHeightPct)) UI.cardMaxHeightPct = Math.max(40, Math.min(96, Math.round(o.cardMaxHeightPct)));
+    if (Number.isFinite(o.subRegWidth)) UI.subRegWidth = Math.max(240, Math.min(4096, Math.round(o.subRegWidth)));
+    if (Number.isFinite(o.subRegHeight)) UI.subRegHeight = Math.max(220, Math.min(4096, Math.round(o.subRegHeight)));
+    if (Number.isFinite(o.settingsWidth)) UI.settingsWidth = Math.max(210, Math.min(4096, Math.round(o.settingsWidth)));
+    if (Number.isFinite(o.settingsMaxHeightPct)) UI.settingsMaxHeightPct = Math.max(28, Math.min(96, Math.round(o.settingsMaxHeightPct)));
+    if (Number.isFinite(o.lassoWidth)) UI.lassoWidth = Math.max(300, Math.min(4096, Math.round(o.lassoWidth)));
+    if (Number.isFinite(o.lassoHeight)) UI.lassoHeight = Math.max(320, Math.min(4096, Math.round(o.lassoHeight)));
     if (o.lassoPos && typeof o.lassoPos === 'object' && Number.isFinite(Number(o.lassoPos.left)) && Number.isFinite(Number(o.lassoPos.top))) {
       UI.lassoPos = { left: Math.round(Number(o.lassoPos.left)), top: Math.round(Number(o.lassoPos.top)) };
     }
     if (o.landmarkDisplayMode === 'always' || o.landmarkDisplayMode === 'near' || o.landmarkDisplayMode === 'hidden') {
       UI.landmarkDisplayMode = o.landmarkDisplayMode;
     }
-    if (Number.isFinite(o.landmarkWidth)) UI.landmarkWidth = Math.max(280, Math.min(560, Math.round(o.landmarkWidth)));
-    if (Number.isFinite(o.landmarkHeight)) UI.landmarkHeight = Math.max(300, Math.min(720, Math.round(o.landmarkHeight)));
+    if (Number.isFinite(o.landmarkWidth)) UI.landmarkWidth = Math.max(280, Math.min(4096, Math.round(o.landmarkWidth)));
+    if (Number.isFinite(o.landmarkHeight)) UI.landmarkHeight = Math.max(300, Math.min(4096, Math.round(o.landmarkHeight)));
     if (o.landmarkPos && typeof o.landmarkPos === 'object' && Number.isFinite(Number(o.landmarkPos.left)) && Number.isFinite(Number(o.landmarkPos.top))) {
       UI.landmarkPos = { left: Math.round(Number(o.landmarkPos.left)), top: Math.round(Number(o.landmarkPos.top)) };
     }
@@ -15992,7 +16092,7 @@ function saveUiPrefs(host, UI) {
     const st = getUiStorage(host);
     if (!st) return;
     st.setItem(PREFS_KEY, JSON.stringify({
-      prefsVer: '1.6.3', iconMode: UI.iconMode, fxLevel: UI.fxLevel, showVeil: UI.fxLevel !== 'off',
+      prefsVer: '1.6.3', iconMode: UI.iconMode, fbookStyle: UI.fbookStyle || 'tome', fxLevel: UI.fxLevel, showVeil: UI.fxLevel !== 'off',
       astroCollapsed: UI.astroCollapsed, candsCollapsed: UI.candsCollapsed, showCornerBadge: UI.showCornerBadge,
       markerOpacity: UI.markerOpacity, cardWidth: UI.cardWidth, cardMaxHeightPct: UI.cardMaxHeightPct,
       subRegWidth: UI.subRegWidth, subRegHeight: UI.subRegHeight,
@@ -16456,6 +16556,34 @@ function syncThemeVariablesTo(targetEl, sourceDoc, host) {
       }
     }
 
+    const applyHostBookVars = mapObj => {
+      if (!mapObj || typeof mapObj !== 'object') return;
+      const cardBg = mapObj['--theme-card-bg'];
+      const surfMuted = mapObj['--theme-surface-muted'];
+      const borderCol = mapObj['--theme-card-border'];
+      const textPri = mapObj['--theme-text-primary'];
+      const textSec = mapObj['--theme-text-secondary'];
+      const priBg = mapObj['--theme-primary-bg'];
+      const priText = mapObj['--theme-primary-text'];
+      const winBg = mapObj['--theme-window-bg'];
+      if (cardBg) targetEl.style.setProperty('--aw-host-card-bg', cardBg);
+      if (surfMuted || cardBg) {
+        targetEl.style.setProperty('--aw-host-page-deep', surfMuted ? `color-mix(in srgb, ${surfMuted} 72%, ${cardBg || '#f3ead7'})` : cardBg);
+      }
+      if (winBg || cardBg) {
+        targetEl.style.setProperty('--aw-host-jacket-hi', `color-mix(in srgb, ${winBg || cardBg} 74%, #1a1410)`);
+        targetEl.style.setProperty('--aw-host-jacket-lo', `color-mix(in srgb, ${winBg || cardBg} 58%, #0d0a08)`);
+      }
+      if (priBg) {
+        targetEl.style.setProperty('--aw-host-brass', priBg);
+        targetEl.style.setProperty('--aw-host-brass-light', `color-mix(in srgb, ${priBg} 72%, ${textPri || '#f4ead4'})`);
+      }
+      if (textPri) targetEl.style.setProperty('--aw-host-ink', textPri);
+      if (textSec || textPri) targetEl.style.setProperty('--aw-host-muted', textSec || textPri);
+      if (borderCol) targetEl.style.setProperty('--aw-host-line', borderCol);
+      if (priText) targetEl.style.setProperty('--aw-host-primary-text', priText);
+    };
+
     // 1. Apply cached theme immediately to avoid first-paint flash
     const st = getStorageSafe();
     if (st) {
@@ -16467,6 +16595,7 @@ function syncThemeVariablesTo(targetEl, sourceDoc, host) {
             for (const v of vars) {
               if (cached[v]) targetEl.style.setProperty(v, String(cached[v]));
             }
+            applyHostBookVars(cached);
           }
         }
       } catch (e) { /* ignore */ }
@@ -16497,6 +16626,7 @@ function syncThemeVariablesTo(targetEl, sourceDoc, host) {
           captured[v] = val;
         }
       }
+      applyHostBookVars(captured);
       if (st && Object.keys(captured).length) {
         try { st.setItem(AW_THEME_CACHE_KEY, JSON.stringify(captured)); } catch (e) { /* ignore */ }
       }
@@ -16923,9 +17053,9 @@ function bindCornerResizeGrip(ctx, grip, cardEl, cfg) {
   const setH = typeof rawCfg.setH === 'function' ? rawCfg.setH : v => { UI[hKey] = v; };
   const unit = rawCfg.unit || rawCfg.heightMode || 'pct';
   const minW = Number.isFinite(rawCfg.minW) ? rawCfg.minW : 240;
-  const maxW = Number.isFinite(rawCfg.maxW) ? rawCfg.maxW : 540;
+  const cfgMaxW = Number.isFinite(rawCfg.maxW) ? rawCfg.maxW : Infinity;
   const minH = Number.isFinite(rawCfg.minH) ? rawCfg.minH : 40;
-  const maxH = Number.isFinite(rawCfg.maxH) ? rawCfg.maxH : 92;
+  const cfgMaxH = Number.isFinite(rawCfg.maxH) ? rawCfg.maxH : (unit === 'px' ? Infinity : 96);
   const resetW = typeof rawCfg.resetW === 'number' ? rawCfg.resetW : (cfg ? undefined : 350);
   const resetH = typeof rawCfg.resetH === 'number' ? rawCfg.resetH : (cfg ? undefined : 76);
   const hudKey = rawCfg.hudKey || '';
@@ -16945,7 +17075,11 @@ function bindCornerResizeGrip(ctx, grip, cardEl, cfg) {
     const p0 = getPt(ev);
     const startW = getW();
     const startPct = getH();
-    const hostH = (UI.canvas && (UI.canvas.clientHeight || UI.canvas.offsetHeight)) || 600;
+    const anchorEl = (UI.canvas && UI.canvas.parentElement) || boxEl.parentElement || doc.documentElement;
+    const hostW = (anchorEl && (anchorEl.clientWidth || anchorEl.offsetWidth)) || (UI.canvas && (UI.canvas.clientWidth || UI.canvas.offsetWidth)) || (Win && Number(Win.innerWidth)) || 1280;
+    const hostH = (anchorEl && (anchorEl.clientHeight || anchorEl.offsetHeight)) || (UI.canvas && (UI.canvas.clientHeight || UI.canvas.offsetHeight)) || (Win && Number(Win.innerHeight)) || 800;
+    const maxW = Math.max(minW, Math.min(cfgMaxW, hostW - 16));
+    const maxH = unit === 'px' ? Math.max(minH, Math.min(cfgMaxH, hostH - 16)) : Math.max(minH, Math.min(cfgMaxH, 96));
     const hudPos = hudKey && UI.hudPos ? UI.hudPos[hudKey] : null;
     const isLeftAnchored = Boolean(
       (boxEl.style && boxEl.style.left && boxEl.style.left !== 'auto') ||
@@ -18369,7 +18503,7 @@ function getAwMapHudCss() {
         border-top: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 30%, transparent);
         background: color-mix(in srgb, var(--theme-card-bg, rgba(248, 241, 226, 0.96)) 94%, transparent);
       }
-      .aw-detail-foot { margin: 8px -12px -14px; padding: 4px 8px 6px; }
+      .aw-detail-foot { margin: 0 -12px; padding: 4px 8px 6px; flex-shrink: 0; }
       .aw-pop-foot .aw-resize-grip, .aw-detail-foot .aw-resize-grip {
         position: static; float: none; margin: 0; width: 22px; height: 22px; flex-shrink: 0; z-index: 4;
       }
@@ -18628,8 +18762,7 @@ function getAwMapHudCss() {
         position: absolute; top: 48px; right: 10px; z-index: 8930;
         width: min(var(--aw-card-w, 350px), calc(100% - 20px));
         max-height: min(var(--aw-card-mh, 76%), calc(100% - 62px));
-        overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
-        -webkit-overflow-scrolling: touch;
+        display: flex; flex-direction: column; overflow: hidden;
         border: 1px solid var(--theme-card-border, rgba(130, 100, 62, 0.55));
         border-radius: 10px;
         background: color-mix(in srgb, var(--theme-card-bg, rgba(248, 241, 226, 0.97)) 97%, transparent);
@@ -18638,10 +18771,14 @@ function getAwMapHudCss() {
         box-shadow: 0 8px 26px rgba(0,0,0,0.36);
         backdrop-filter: blur(6px);
         pointer-events: auto;
-        padding: 10px 12px 14px 12px;
+        padding: 10px 12px 0 12px;
       }
-      #__aw_detail_card__::-webkit-scrollbar, .aw-corner-scroll::-webkit-scrollbar, .aw-subreg-list::-webkit-scrollbar { width: 5px; }
-      #__aw_detail_card__::-webkit-scrollbar-thumb, .aw-corner-scroll::-webkit-scrollbar-thumb, .aw-subreg-list::-webkit-scrollbar-thumb {
+      .aw-detail-scroll {
+        flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
+        -webkit-overflow-scrolling: touch; padding: 0 2px 10px 0;
+      }
+      #__aw_detail_card__::-webkit-scrollbar, .aw-detail-scroll::-webkit-scrollbar, .aw-corner-scroll::-webkit-scrollbar, .aw-subreg-list::-webkit-scrollbar { width: 5px; }
+      #__aw_detail_card__::-webkit-scrollbar-thumb, .aw-detail-scroll::-webkit-scrollbar-thumb, .aw-corner-scroll::-webkit-scrollbar-thumb, .aw-subreg-list::-webkit-scrollbar-thumb {
         background: color-mix(in srgb, var(--theme-card-border, #8b7355) 55%, transparent);
         border-radius: 999px;
       }
@@ -19014,15 +19151,15 @@ function getAwCodexCss() {
   return `
       #__aw_codex_modal__ {
         color-scheme: light;
-        --aw-book-page-bg: #faf5ea;
-        --aw-book-page-deep: #f3ead7;
-        --aw-book-jacket: linear-gradient(145deg, #2d241d, #1f1914);
-        --aw-book-jacket-solid: #2d241d;
-        --aw-book-brass: #9a7438;
-        --aw-book-brass-light: #c4a062;
-        --aw-book-ink: #2b2117;
-        --aw-book-muted: #6f5d47;
-        --aw-book-line: rgba(154, 116, 56, 0.34);
+        --aw-book-page-bg: var(--aw-host-card-bg, #faf5ea);
+        --aw-book-page-deep: var(--aw-host-page-deep, #f3ead7);
+        --aw-book-jacket: linear-gradient(145deg, var(--aw-host-jacket-hi, #2d241d), var(--aw-host-jacket-lo, #1f1914));
+        --aw-book-jacket-solid: var(--aw-host-jacket-hi, #2d241d);
+        --aw-book-brass: var(--aw-host-brass, #9a7438);
+        --aw-book-brass-light: var(--aw-host-brass-light, #c4a062);
+        --aw-book-ink: var(--aw-host-ink, #2b2117);
+        --aw-book-muted: var(--aw-host-muted, #6f5d47);
+        --aw-book-line: var(--aw-host-line, rgba(154, 116, 56, 0.34));
         --aw-book-spine-opacity: 0.72;
         --theme-card-bg: var(--aw-book-page-bg);
         --theme-card-border: var(--aw-book-line);
@@ -19031,7 +19168,7 @@ function getAwCodexCss() {
         --theme-text-secondary: var(--aw-book-muted);
         --theme-text-muted: color-mix(in srgb, var(--aw-book-muted) 82%, transparent);
         --theme-primary-bg: var(--aw-book-brass);
-        --theme-primary-text: #fffaf0;
+        --theme-primary-text: var(--aw-host-primary-text, #fffaf0);
         position: fixed;
         left: calc(50% + var(--aw-codex-dx, 0px));
         top: calc(50% + var(--aw-codex-dy, 0px));
@@ -19116,28 +19253,51 @@ function getAwCodexCss() {
       .aw-codex-reader > * { flex-shrink: 0; }
 
       #__aw_codex_modal__[data-aw-book-theme="journal"] {
-        --aw-book-page-bg: #faf5ea; --aw-book-page-deep: #f3ead7;
-        --aw-book-jacket: linear-gradient(145deg, #2d241d, #1f1914); --aw-book-jacket-solid: #2d241d;
-        --aw-book-brass: #9a7438; --aw-book-brass-light: #c4a062;
-        --aw-book-ink: #2b2117; --aw-book-muted: #6f5d47; --aw-book-line: rgba(154, 116, 56, 0.34);
+        --aw-book-page-bg: var(--aw-host-card-bg, #faf5ea);
+        --aw-book-page-deep: var(--aw-host-page-deep, #f3ead7);
+        --aw-book-jacket: linear-gradient(145deg, var(--aw-host-jacket-hi, #2d241d), var(--aw-host-jacket-lo, #1f1914));
+        --aw-book-jacket-solid: var(--aw-host-jacket-hi, #2d241d);
+        --aw-book-brass: var(--aw-host-brass, #9a7438);
+        --aw-book-brass-light: var(--aw-host-brass-light, #c4a062);
+        --aw-book-ink: var(--aw-host-ink, #2b2117);
+        --aw-book-muted: var(--aw-host-muted, #6f5d47);
+        --aw-book-line: var(--aw-host-line, rgba(154, 116, 56, 0.34));
+        --aw-book-spine-opacity: 0.72;
       }
       #__aw_codex_modal__[data-aw-book-theme="parchment"] {
-        --aw-book-page-bg: #f4ead4; --aw-book-page-deep: #eadcc0;
-        --aw-book-jacket: linear-gradient(145deg, #36281c, #261b12); --aw-book-jacket-solid: #36281c;
-        --aw-book-brass: #8f652c; --aw-book-brass-light: #c29a58;
-        --aw-book-ink: #302317; --aw-book-muted: #725c3f; --aw-book-line: rgba(143, 101, 44, 0.36);
+        --aw-book-page-bg: color-mix(in srgb, var(--aw-host-card-bg, #f4ead4) 92%, #c29a58);
+        --aw-book-page-deep: color-mix(in srgb, var(--aw-host-page-deep, #eadcc0) 88%, #c29a58);
+        --aw-book-jacket: linear-gradient(145deg, var(--aw-host-jacket-hi, #36281c), var(--aw-host-jacket-lo, #261b12));
+        --aw-book-jacket-solid: var(--aw-host-jacket-hi, #36281c);
+        --aw-book-brass: var(--aw-host-brass, #8f652c);
+        --aw-book-brass-light: var(--aw-host-brass-light, #c29a58);
+        --aw-book-ink: var(--aw-host-ink, #302317);
+        --aw-book-muted: var(--aw-host-muted, #725c3f);
+        --aw-book-line: var(--aw-host-line, rgba(143, 101, 44, 0.36));
+        --aw-book-spine-opacity: 0.82;
       }
       #__aw_codex_modal__[data-aw-book-theme="archive"] {
-        --aw-book-page-bg: #f5f6f8; --aw-book-page-deep: #e7ebef;
-        --aw-book-jacket: linear-gradient(145deg, #1e2630, #141a21); --aw-book-jacket-solid: #1e2630;
-        --aw-book-brass: #49657a; --aw-book-brass-light: #89a2b5;
-        --aw-book-ink: #202a33; --aw-book-muted: #586a78; --aw-book-line: rgba(73, 101, 122, 0.32);
+        --aw-book-page-bg: color-mix(in srgb, var(--aw-host-card-bg, #f5f6f8) 94%, #64748b);
+        --aw-book-page-deep: color-mix(in srgb, var(--aw-host-page-deep, #e7ebef) 90%, #64748b);
+        --aw-book-jacket: linear-gradient(145deg, var(--aw-host-jacket-hi, #1e2630), var(--aw-host-jacket-lo, #141a21));
+        --aw-book-jacket-solid: var(--aw-host-jacket-hi, #1e2630);
+        --aw-book-brass: var(--aw-host-brass, #49657a);
+        --aw-book-brass-light: var(--aw-host-brass-light, #89a2b5);
+        --aw-book-ink: var(--aw-host-ink, #202a33);
+        --aw-book-muted: var(--aw-host-muted, #586a78);
+        --aw-book-line: var(--aw-host-line, rgba(73, 101, 122, 0.32));
+        --aw-book-spine-opacity: 0.56;
       }
       #__aw_codex_modal__[data-aw-book-theme="minimal"] {
-        --aw-book-page-bg: #fcfaf5; --aw-book-page-deep: #f3efe6;
-        --aw-book-jacket: linear-gradient(145deg, #f7f2e8, #e8dfcf); --aw-book-jacket-solid: #d8c7a8;
-        --aw-book-brass: #6e5d49; --aw-book-brass-light: #a9987f;
-        --aw-book-ink: #29241d; --aw-book-muted: #716455; --aw-book-line: rgba(110, 93, 73, 0.24);
+        --aw-book-page-bg: var(--aw-host-card-bg, #fcfaf5);
+        --aw-book-page-deep: var(--aw-host-page-deep, #f3efe6);
+        --aw-book-jacket: linear-gradient(145deg, var(--aw-host-jacket-hi, #f7f2e8), var(--aw-host-jacket-lo, #e8dfcf));
+        --aw-book-jacket-solid: var(--aw-host-jacket-hi, #d8c7a8);
+        --aw-book-brass: var(--aw-host-brass, #6e5d49);
+        --aw-book-brass-light: var(--aw-host-brass-light, #a9987f);
+        --aw-book-ink: var(--aw-host-ink, #29241d);
+        --aw-book-muted: var(--aw-host-muted, #716455);
+        --aw-book-line: var(--aw-host-line, rgba(110, 93, 73, 0.24));
         --aw-book-spine-opacity: 0.22;
       }
 
@@ -19161,7 +19321,7 @@ function getAwCodexCss() {
           radial-gradient(circle at 0 0, color-mix(in srgb, var(--aw-book-brass) 5%, transparent), transparent 42%),
           radial-gradient(circle at 100% 100%, color-mix(in srgb, var(--aw-book-brass) 5%, transparent), transparent 42%),
           var(--aw-book-page-bg);
-        box-shadow: inset 0 0 0 1px rgba(255,255,255,.58), inset 0 0 28px rgba(93, 68, 35, 0.05), 3px 3px 0 var(--aw-book-page-deep), 6px 6px 0 color-mix(in srgb, var(--aw-book-page-deep) 78%, #fff), -3px 3px 0 var(--aw-book-page-deep), -6px 5px 0 color-mix(in srgb, var(--aw-book-page-deep) 72%, #fff);
+        box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--aw-book-ink) 10%, transparent), inset 0 0 28px rgba(93, 68, 35, 0.05), 3px 3px 0 var(--aw-book-page-deep), 6px 6px 0 color-mix(in srgb, var(--aw-book-page-deep) 78%, var(--aw-book-page-bg)), -3px 3px 0 var(--aw-book-page-deep), -6px 5px 0 color-mix(in srgb, var(--aw-book-page-deep) 72%, var(--aw-book-page-bg));
       }
       .aw-book-spread > [data-aw-codex-body="1"] { display: contents; }
       .aw-book-spread > [data-aw-codex-body="1"] > .aw-codex-list { grid-column: 1; grid-row: 2; padding: 8px 14px 14px 14px; border-right: 0; scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--aw-book-brass) 38%, transparent) transparent; }
@@ -19230,7 +19390,7 @@ function getAwCodexCss() {
       .aw-codex-resize-grip:hover { color: var(--aw-book-brass); }
       .aw-master-card { background: color-mix(in srgb, var(--aw-book-page-deep) 42%, transparent); border-color: var(--aw-book-line); }
       .aw-master-card > h3 { border-bottom-color: var(--aw-book-line); }
-      #__aw_codex_modal__ .aw-master-input { margin: 0; width: auto; max-width: 100%; height: 25px; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--aw-book-line); background: color-mix(in srgb, var(--aw-book-page-deep) 52%, #fff); color: var(--aw-book-ink); font-size: 10.5px; outline: none; }
+      #__aw_codex_modal__ .aw-master-input { margin: 0; width: auto; max-width: 100%; height: 25px; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--aw-book-line); background: color-mix(in srgb, var(--aw-book-page-deep) 56%, var(--aw-book-page-bg)); color: var(--aw-book-ink); font-size: 10.5px; outline: none; }
       #__aw_codex_modal__, #__aw_codex_modal__ .aw-codex-list, #__aw_codex_modal__ .aw-codex-reader, #__aw_codex_modal__ .aw-codex-filters, #__aw_codex_modal__ [data-aw-codex-body="1"], #__aw_codex_modal__ .aw-master-workbench, #__aw_codex_modal__ .aw-dev-form, #__aw_codex_modal__ .aw-dev-preview, #__aw_codex_modal__ .aw-covenant-wrap, #__aw_codex_modal__ textarea { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--aw-book-brass) 42%, transparent) transparent; }
       #__aw_codex_modal__ ::-webkit-scrollbar { width: 6px; height: 6px; }
       #__aw_codex_modal__ ::-webkit-scrollbar-track, #__aw_codex_modal__ ::-webkit-scrollbar-corner { background: transparent; }
@@ -19241,7 +19401,7 @@ function getAwCodexCss() {
       #__aw_codex_modal__ .aw-mod-desc { overflow-wrap: anywhere; }
       #__aw_codex_modal__ label { color: var(--aw-book-muted); margin: 0; }
       #__aw_codex_modal__ summary { color: var(--aw-book-ink); }
-      #__aw_codex_modal__ select:not(.aw-chip), #__aw_codex_modal__ input[type="text"]:not(.aw-codex-search):not(.aw-master-input), #__aw_codex_modal__ input[type="number"], #__aw_codex_modal__ textarea { background: color-mix(in srgb, var(--aw-book-page-deep) 55%, #fff); color: var(--aw-book-ink); border: 1px solid var(--aw-book-line); margin: 0; }
+      #__aw_codex_modal__ select:not(.aw-chip), #__aw_codex_modal__ input[type="text"]:not(.aw-codex-search):not(.aw-master-input), #__aw_codex_modal__ input[type="number"], #__aw_codex_modal__ textarea { background: color-mix(in srgb, var(--aw-book-page-deep) 58%, var(--aw-book-page-bg)); color: var(--aw-book-ink); border: 1px solid var(--aw-book-line); margin: 0; }
       .aw-book-spread > [data-aw-codex-body="1"] > :is(.aw-codex-list, .aw-codex-reader) { animation: awBookPageTurnFade 160ms ease-out both; }
       @keyframes awBookSpreadOpen {
         from { opacity: 0; transform: translate(-50%, -50%) scale(.965, .985); }
@@ -19256,6 +19416,20 @@ function getAwCodexCss() {
         color: var(--theme-text-primary, #2b2015);
       }
       .aw-codex-item--sel { border-color: var(--theme-primary-bg, #8b3a2b); box-shadow: 0 0 0 1px color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 40%, transparent); }
+      .aw-book-ribbon-grip, .aw-book-ribbon {
+        position: absolute; z-index: 30; left: calc((100% - 28px) / 2); bottom: -19px;
+        width: 24px; height: 20px; transform: translateX(-50%); cursor: grab; touch-action: none;
+        clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 68%, 0 100%);
+        background: linear-gradient(180deg, #6b1212 0%, #991b1b 46%, #7f1d1d 100%);
+        box-shadow: inset 0 1px 0 rgba(255, 224, 214, 0.30), inset -2px 0 3px rgba(36, 6, 6, 0.48), inset 2px 0 3px rgba(255, 175, 165, 0.18);
+        filter: drop-shadow(0 3px 5px rgba(28, 6, 6, 0.46));
+        transition: filter 150ms ease, background 150ms ease;
+      }
+      .aw-book-ribbon-grip:hover, .aw-book-ribbon:hover {
+        background: linear-gradient(180deg, #7f1d1d 0%, #b91c1c 50%, #991b1b 100%);
+        filter: drop-shadow(0 4px 7px rgba(120, 18, 18, 0.56)) brightness(1.08);
+      }
+      .aw-book-ribbon-grip:active, .aw-book-ribbon:active { cursor: grabbing; }
       .aw-codex-item--high { border-color: rgba(180, 83, 9, 0.48); background: rgba(217, 119, 6, 0.10); }
       .aw-codex-item--ok { border-color: rgba(77, 124, 91, 0.42); background: rgba(77, 124, 91, 0.09); }
       .aw-codex-item--locked { opacity: 0.72; }
@@ -19798,6 +19972,9 @@ function getAwCodexCss() {
       .aw-codex-error-boundary .aw-error-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
       @media (max-width: 759px) {
         #__aw_codex_modal__ {
+          left: 50% !important; top: 50% !important;
+          --aw-codex-dx: 0px !important; --aw-codex-dy: 0px !important;
+          transform: translate(-50%, -50%) !important;
           width: calc(100vw - 8px); height: calc(100vh - 8px);
           grid-template-columns: minmax(0, 1fr); grid-template-rows: 30px minmax(0, 1fr);
           border-radius: 10px;
@@ -20047,7 +20224,7 @@ function getAwStudioCss() {
         font-size: 10.5px; color: var(--theme-text-secondary, #5c4935);
       }
       .aw-dev-range-row--pheno {
-        grid-template-columns: minmax(112px, 1.15fr) 48px minmax(48px, 1fr) minmax(48px, 1fr) 48px; gap: 5px;
+        grid-template-columns: minmax(108px, 1.15fr) 56px minmax(48px, 1fr) minmax(48px, 1fr) 56px; gap: 5px;
       }
       .aw-dev-range-row--pheno.is-disabled { opacity: 0.72; }
       .aw-dev-gate-chk {
@@ -20056,10 +20233,15 @@ function getAwStudioCss() {
       }
       .aw-dev-gate-chk input { margin: 0; flex-shrink: 0; accent-color: var(--theme-primary-bg, #8b3a2b); }
       .aw-dev-range-num {
-        width: 100%; box-sizing: border-box; padding: 2px 4px; border-radius: 5px; font: inherit; font-size: 10.5px; text-align: center;
+        width: 100%; min-width: 48px; box-sizing: border-box; padding: 2px 5px; border-radius: 5px; font: inherit; font-size: 10.5px; text-align: center;
+        font-variant-numeric: tabular-nums; -moz-appearance: textfield;
         border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 48%, transparent);
         background: color-mix(in srgb, var(--theme-card-bg, #fff) 82%, transparent);
         color: var(--theme-text-primary, #2b2015);
+      }
+      .aw-dev-range-num::-webkit-inner-spin-button,
+      .aw-dev-range-num::-webkit-outer-spin-button {
+        -webkit-appearance: none; margin: 0;
       }
       .aw-dev-heatmap {
         padding: 7px 9px; border-radius: 7px;
@@ -20106,7 +20288,7 @@ function getAwStudioCss() {
         border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 36%, transparent);
         background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.08)) 65%, transparent);
       }
-      .aw-dev-sim-row { display: grid; grid-template-columns: 64px 1fr 30px; align-items: center; gap: 6px; font-size: 10.5px; }
+      .aw-dev-sim-row { display: grid; grid-template-columns: 64px minmax(0, 1fr) 54px; align-items: center; gap: 6px; font-size: 10.5px; }
       .aw-dev-sim-val { text-align: right; color: var(--theme-primary-bg, #8b3a2b); }
       .aw-dev-active-badge {
         display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px;
@@ -20140,7 +20322,7 @@ function getAwStudioCss() {
         .aw-dev-json-actions { grid-column: 1; justify-content: flex-start; }
         .aw-dev-load-search-wrap { flex: 1 1 180px; min-width: 140px; }
         .aw-dev-load-sel { flex: 1 1 170px; min-width: 140px; max-width: 100%; }
-        .aw-dev-range-row--pheno { grid-template-columns: minmax(98px, 1.1fr) 44px 1fr 1fr 44px; gap: 4px; }
+        .aw-dev-range-row--pheno { grid-template-columns: minmax(94px, 1.1fr) 52px 1fr 1fr 52px; gap: 4px; }
       }`;
 }
 
@@ -20448,10 +20630,31 @@ function splitShellSync(codexModal, shell, ctx) {
 
 function applyCodexModalTransform(codexModal, UI) {
   if (!codexModal || !codexModal.style || typeof codexModal.style.setProperty !== 'function' || !UI) return;
-  if (Number.isFinite(UI.codexDx)) codexModal.style.setProperty('--aw-codex-dx', `${Math.round(UI.codexDx)}px`);
-  else if (typeof codexModal.style.removeProperty === 'function') codexModal.style.removeProperty('--aw-codex-dx');
-  if (Number.isFinite(UI.codexDy)) codexModal.style.setProperty('--aw-codex-dy', `${Math.round(UI.codexDy)}px`);
-  else if (typeof codexModal.style.removeProperty === 'function') codexModal.style.removeProperty('--aw-codex-dy');
+  const doc = codexModal.ownerDocument;
+  const win = doc && doc.defaultView;
+  const vW = (win && Number(win.innerWidth) > 0) ? Number(win.innerWidth) : 0;
+  const vH = (win && Number(win.innerHeight) > 0) ? Number(win.innerHeight) : 0;
+  if (vW > 0 && vW < 760) {
+    codexModal.style.setProperty('--aw-codex-dx', '0px');
+    codexModal.style.setProperty('--aw-codex-dy', '0px');
+  } else {
+    const mW = Math.min(Number(UI.codexW) || 820, vW > 0 ? Math.max(320, vW - 24) : 820);
+    const mH = Math.min(Number(UI.codexH) || 580, vH > 0 ? Math.max(260, vH - 24) : 580);
+    const maxDx = vW > 0 ? Math.max(0, Math.round((vW - mW) / 2 - 4)) : 600;
+    const maxDy = vH > 0 ? Math.max(0, Math.round((vH - mH) / 2 - 4)) : 400;
+    if (Number.isFinite(UI.codexDx)) {
+      const clampedDx = Math.max(-maxDx, Math.min(maxDx, Math.round(UI.codexDx)));
+      codexModal.style.setProperty('--aw-codex-dx', `${clampedDx}px`);
+    } else if (typeof codexModal.style.removeProperty === 'function') {
+      codexModal.style.removeProperty('--aw-codex-dx');
+    }
+    if (Number.isFinite(UI.codexDy)) {
+      const clampedDy = Math.max(-maxDy, Math.min(maxDy, Math.round(UI.codexDy)));
+      codexModal.style.setProperty('--aw-codex-dy', `${clampedDy}px`);
+    } else if (typeof codexModal.style.removeProperty === 'function') {
+      codexModal.style.removeProperty('--aw-codex-dy');
+    }
+  }
   if (Number.isFinite(UI.codexW) && UI.codexW > 0) codexModal.style.setProperty('--aw-codex-w', `${Math.round(UI.codexW)}px`);
   else if (typeof codexModal.style.removeProperty === 'function') codexModal.style.removeProperty('--aw-codex-w');
   if (Number.isFinite(UI.codexH) && UI.codexH > 0) codexModal.style.setProperty('--aw-codex-h', `${Math.round(UI.codexH)}px`);
@@ -20472,17 +20675,25 @@ function wireCodexModalDragAndResize(codexModal, shell, doc) {
     return false;
   };
 
+  const readDragPt = ev => {
+    if (ev?.touches?.[0]) return { x: Number(ev.touches[0].clientX) || 0, y: Number(ev.touches[0].clientY) || 0 };
+    if (ev?.changedTouches?.[0]) return { x: Number(ev.changedTouches[0].clientX) || 0, y: Number(ev.changedTouches[0].clientY) || 0 };
+    return { x: Number(ev && ev.clientX) || 0, y: Number(ev && ev.clientY) || 0 };
+  };
+
   const startDrag = ev => {
     if (ev && ev.button != null && ev.button !== 0) return;
     if (ev && isInteractiveTarget(ev.target)) return;
+    const win = doc.defaultView || (typeof window !== 'undefined' ? window : null);
+    if (win && Number(win.innerWidth) > 0 && Number(win.innerWidth) < 760) return;
     if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
     if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
     const UI = (shell._ctx && shell._ctx.UI) || {};
-    const startX = Number(ev && ev.clientX) || 0;
-    const startY = Number(ev && ev.clientY) || 0;
+    const pt0 = readDragPt(ev);
+    const startX = pt0.x;
+    const startY = pt0.y;
     const startDx = Number.isFinite(UI.codexDx) ? UI.codexDx : 0;
     const startDy = Number.isFinite(UI.codexDy) ? UI.codexDy : 0;
-    const win = doc.defaultView || (typeof window !== 'undefined' ? window : null);
     const parentEl = codexModal.parentElement || doc.documentElement;
     const pRect = (parentEl && typeof parentEl.getBoundingClientRect === 'function') ? parentEl.getBoundingClientRect() : { width: 1200, height: 800 };
     const mRect = (typeof codexModal.getBoundingClientRect === 'function') ? codexModal.getBoundingClientRect() : { width: 760, height: 540 };
@@ -20490,15 +20701,14 @@ function wireCodexModalDragAndResize(codexModal, shell, doc) {
     const pH = (win && Number(win.innerHeight) > 0) ? Number(win.innerHeight) : (pRect.height || 800);
     const mW = mRect.width || Number(UI.codexW) || 760;
     const mH = mRect.height || Number(UI.codexH) || 540;
-    const maxDx = Math.max(80, (pW - mW) / 2 + mW * 0.35);
-    const minDy = -Math.max(40, (pH - mH) / 2);
-    const maxDy = Math.max(80, (pH - mH) / 2 + mH * 0.35);
+    const maxDx = Math.max(0, Math.round((pW - mW) / 2 - 4));
+    const minDy = -Math.max(0, Math.round((pH - mH) / 2 - 4));
+    const maxDy = Math.max(0, Math.round((pH - mH) / 2 - 4));
 
     const onMove = mv => {
-      const cx = Number(mv && mv.clientX) || 0;
-      const cy = Number(mv && mv.clientY) || 0;
-      UI.codexDx = Math.round(Math.max(-maxDx, Math.min(maxDx, startDx + (cx - startX))));
-      UI.codexDy = Math.round(Math.max(minDy, Math.min(maxDy, startDy + (cy - startY))));
+      const pt = readDragPt(mv);
+      UI.codexDx = Math.round(Math.max(-maxDx, Math.min(maxDx, startDx + (pt.x - startX))));
+      UI.codexDy = Math.round(Math.max(minDy, Math.min(maxDy, startDy + (pt.y - startY))));
       applyCodexModalTransform(codexModal, UI);
     };
     const onUp = () => {
@@ -20683,9 +20893,9 @@ function ensureWorkbenchShell(codexModal, ctx) {
   drawerScrim.setAttribute('aria-hidden', 'true');
 
   const bookRibbonGrip = doc.createElement('div');
-  bookRibbonGrip.setAttribute('class', 'aw-book-ribbon-grip');
+  bookRibbonGrip.setAttribute('class', 'aw-book-ribbon-grip aw-book-ribbon');
   bookRibbonGrip.setAttribute('data-aw-book-ribbon', '1');
-  bookRibbonGrip.setAttribute('title', '按住移动典籍位置 · 双击归中');
+  bookRibbonGrip.setAttribute('title', '按住暗红书签绸带移动典籍位置 · 双击居中复位');
   bookRibbonGrip.setAttribute('aria-hidden', 'true');
 
   const resizeGrip = doc.createElement('div');
@@ -25908,30 +26118,28 @@ const CODEX_SHORTCUT_PORTAL_ID = '__aw_builtin_codex_tavern__';
 const CODEX_SHORTCUT_INPUT_ID = '__aw_builtin_codex_input__';
 const CODEX_FBOOK_CSS_ID = '__aw_codex_floating_book_css__';
 const CODEX_FBOOK_CSS = `
-@keyframes awFbookStarPulse { 0%,100%{opacity:.82;filter:drop-shadow(0 0 0 rgba(212,180,120,0))} 50%{opacity:1;filter:drop-shadow(0 0 5px rgba(212,180,120,.38))} }
-#__aw_codex_floating_book__.aw-fbook{--aw-fb-leather-hi:#352b22;--aw-fb-leather-lo:#1f1914;--aw-fb-spine:#17120e;--aw-fb-brass:#d4b478;--aw-fb-brass-soft:rgba(212,180,120,.38);--aw-fb-paper:#efe4cc;--aw-fb-paper-line:#cbb996;--aw-fb-ribbon:#b89558;--aw-fb-plaque-bg:rgba(26,21,17,.94);--aw-fb-plaque-fg:#f3ead8;--aw-fb-plaque-sub:#b3a389;position:fixed;right:16px;bottom:max(108px,calc(env(safe-area-inset-bottom,0px) + 92px));z-index:2147482900;width:46px;height:54px;padding:0;border:none;background:transparent;cursor:pointer;user-select:none;-webkit-user-select:none;touch-action:none;perspective:420px;outline:none;font-family:"Noto Serif SC","PingFang SC","Microsoft YaHei",serif;transition:transform 220ms cubic-bezier(.22,1,.36,1),opacity 200ms ease}
-html[data-theme-mode="light"] #__aw_codex_floating_book__.aw-fbook,body.light-mode #__aw_codex_floating_book__.aw-fbook{--aw-fb-leather-hi:#f5ecd8;--aw-fb-leather-lo:#e4d4b7;--aw-fb-spine:#cbb592;--aw-fb-brass:#6e532b;--aw-fb-brass-soft:rgba(110,83,43,.36);--aw-fb-paper:#fffdf7;--aw-fb-paper-line:#d6c7ab;--aw-fb-ribbon:#9c7a44;--aw-fb-plaque-bg:rgba(248,241,226,.96);--aw-fb-plaque-fg:#2f2519;--aw-fb-plaque-sub:#75634b}
-.aw-fbook-tome{position:relative;display:block;width:100%;height:100%;transform-style:preserve-3d;transition:transform 220ms cubic-bezier(.22,1,.36,1),filter 220ms ease;filter:drop-shadow(0 6px 16px rgba(0,0,0,.36))}
+#__aw_codex_floating_book__.aw-fbook{--aw-fb-leather-hi:#352b22;--aw-fb-leather-lo:#1f1914;--aw-fb-spine:#17120e;--aw-fb-brass:#d4b478;--aw-fb-brass-soft:rgba(212,180,120,.38);--aw-fb-paper:#efe4cc;--aw-fb-paper-line:#cbb996;--aw-fb-ribbon:#8c1d1d;--aw-fb-plaque-bg:rgba(26,21,17,.94);--aw-fb-plaque-fg:#f3ead8;--aw-fb-plaque-sub:#b3a389;position:fixed;right:16px;bottom:max(108px,calc(env(safe-area-inset-bottom,0px) + 92px));z-index:2147482900;width:46px;height:54px;padding:0;border:none;background:transparent;cursor:pointer;user-select:none;-webkit-user-select:none;touch-action:none;outline:none;font-family:"Noto Serif SC","PingFang SC","Microsoft YaHei",serif;transition:opacity 180ms ease}
+html[data-theme-mode="light"] #__aw_codex_floating_book__.aw-fbook,body.light-mode #__aw_codex_floating_book__.aw-fbook{--aw-fb-leather-hi:#f5ecd8;--aw-fb-leather-lo:#e4d4b7;--aw-fb-spine:#cbb592;--aw-fb-brass:#6e532b;--aw-fb-brass-soft:rgba(110,83,43,.36);--aw-fb-paper:#fffdf7;--aw-fb-paper-line:#d6c7ab;--aw-fb-ribbon:#8c1d1d;--aw-fb-plaque-bg:rgba(248,241,226,.96);--aw-fb-plaque-fg:#2f2519;--aw-fb-plaque-sub:#75634b}
+#__aw_codex_floating_book__.aw-fbook[data-aw-fbook-style="minimal"]{width:38px;height:38px}
+.aw-fbook-tome{position:relative;display:block;width:100%;height:100%;filter:drop-shadow(0 5px 14px rgba(0,0,0,.32))}
+#__aw_codex_floating_book__.aw-fbook[data-aw-fbook-style="minimal"] .aw-fbook-tome{display:none}
+.aw-fbook-minimal{display:none;width:100%;height:100%;box-sizing:border-box;align-items:center;justify-content:center;border-radius:11px;border:1px solid var(--aw-fb-brass-soft);background:linear-gradient(145deg,var(--aw-fb-leather-hi) 0%,var(--aw-fb-leather-lo) 100%);color:var(--aw-fb-brass);box-shadow:0 4px 12px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.08)}
+#__aw_codex_floating_book__.aw-fbook[data-aw-fbook-style="minimal"] .aw-fbook-minimal{display:flex}
 .aw-fbook-pages{position:absolute;top:3px;bottom:3px;right:0;width:6px;border-radius:0 4px 4px 0;background:repeating-linear-gradient(180deg,var(--aw-fb-paper) 0,var(--aw-fb-paper) 2px,var(--aw-fb-paper-line) 2px,var(--aw-fb-paper-line) 3px);border:1px solid var(--aw-fb-brass-soft);border-left:none}
-.aw-fbook-cover{position:absolute;inset:0 3px 0 0;display:flex;align-items:stretch;border-radius:3px 6px 6px 3px;background:linear-gradient(145deg,var(--aw-fb-leather-hi) 0%,var(--aw-fb-leather-lo) 100%);border:1px solid var(--aw-fb-brass-soft);box-shadow:inset 0 1px 0 rgba(255,255,255,.10),inset 0 -1px 0 rgba(0,0,0,.28);transform-origin:left center;transition:transform 240ms cubic-bezier(.22,1,.36,1),border-color 180ms ease;overflow:hidden}
+.aw-fbook-cover{position:absolute;inset:0 3px 0 0;display:flex;align-items:stretch;border-radius:3px 6px 6px 3px;background:linear-gradient(145deg,var(--aw-fb-leather-hi) 0%,var(--aw-fb-leather-lo) 100%);border:1px solid var(--aw-fb-brass-soft);box-shadow:inset 0 1px 0 rgba(255,255,255,.10),inset 0 -1px 0 rgba(0,0,0,.28);overflow:hidden}
 .aw-fbook-spine{width:7px;flex-shrink:0;background:linear-gradient(180deg,transparent 16%,var(--aw-fb-brass-soft) 16%,var(--aw-fb-brass-soft) 19%,transparent 19%,transparent 81%,var(--aw-fb-brass-soft) 81%,var(--aw-fb-brass-soft) 84%,transparent 84%),var(--aw-fb-spine);border-right:1px solid var(--aw-fb-brass-soft)}
 .aw-fbook-frame{flex:1;margin:4px;border-radius:2px 3px 3px 2px;border:1px solid color-mix(in srgb,var(--aw-fb-brass) 28%,transparent);display:flex;align-items:center;justify-content:center;color:var(--aw-fb-brass)}
-.aw-fbook-svg{display:block;animation:awFbookStarPulse 4.2s ease-in-out infinite}
-.aw-fbook-ribbon{position:absolute;right:9px;bottom:-5px;width:7px;height:8px;background:var(--aw-fb-ribbon);clip-path:polygon(0 0,100% 0,100% 100%,50% 68%,0 100%);transition:height 180ms cubic-bezier(.22,1,.36,1),bottom 180ms cubic-bezier(.22,1,.36,1)}
-.aw-fbook:hover:not(.is-dragging) .aw-fbook-tome,.aw-fbook:focus-visible .aw-fbook-tome{transform:translateY(-2px);filter:drop-shadow(0 9px 20px rgba(0,0,0,.44))}
-.aw-fbook:hover:not(.is-dragging) .aw-fbook-cover,.aw-fbook[aria-expanded="true"] .aw-fbook-cover{transform:rotateY(-14deg);border-color:var(--aw-fb-brass)}
-.aw-fbook:hover:not(.is-dragging) .aw-fbook-ribbon{height:11px;bottom:-8px}
-.aw-fbook:active:not(.is-dragging) .aw-fbook-tome{transform:scale(.95);transition-duration:80ms}
-.aw-fbook:focus-visible .aw-fbook-cover{box-shadow:0 0 0 2px var(--aw-fb-brass)}
-.aw-fbook.is-docked[data-aw-side="right"]:not(:hover):not(:focus-visible):not([aria-expanded="true"]):not(.is-dragging){transform:translateX(24px);opacity:.84}
-.aw-fbook.is-docked[data-aw-side="left"]:not(:hover):not(:focus-visible):not([aria-expanded="true"]):not(.is-dragging){transform:translateX(-24px);opacity:.84}
+.aw-fbook-svg{display:block}
+.aw-fbook-ribbon{position:absolute;right:9px;bottom:-5px;width:7px;height:8px;background:var(--aw-fb-ribbon);clip-path:polygon(0 0,100% 0,100% 100%,50% 68%,0 100%)}
+.aw-fbook:hover:not(.is-dragging) .aw-fbook-cover,.aw-fbook:hover:not(.is-dragging) .aw-fbook-minimal{border-color:var(--aw-fb-brass)}
+.aw-fbook:focus-visible .aw-fbook-cover,.aw-fbook:focus-visible .aw-fbook-minimal{box-shadow:0 0 0 2px var(--aw-fb-brass)}
 #__aw_codex_floating_book__.aw-fbook.is-dragging,#__aw_codex_floating_book__.aw-fbook.is-dragging .aw-fbook-tome,#__aw_codex_floating_book__.aw-fbook.is-dragging .aw-fbook-cover{transition:none!important;transform:none!important}
 #__aw_codex_floating_book__.aw-fbook[aria-expanded="true"]{opacity:0!important;pointer-events:none!important}
-.aw-fbook-plaque{position:absolute;top:50%;right:calc(100% + 10px);transform:translateY(-50%) translateX(6px);opacity:0;pointer-events:none;white-space:nowrap;display:flex;flex-direction:column;align-items:flex-end;gap:1px;padding:5px 10px;border-radius:7px;border:1px solid var(--aw-fb-brass-soft);background:var(--aw-fb-plaque-bg);color:var(--aw-fb-plaque-fg);box-shadow:0 6px 18px rgba(0,0,0,.34);backdrop-filter:blur(6px);transition:opacity 180ms ease,transform 200ms cubic-bezier(.22,1,.36,1)}
-.aw-fbook[data-aw-side="left"] .aw-fbook-plaque{right:auto;left:calc(100% + 10px);align-items:flex-start;transform:translateY(-50%) translateX(-6px)}
-.aw-fbook:hover:not(.is-dragging) .aw-fbook-plaque,.aw-fbook:focus-visible .aw-fbook-plaque{opacity:1;transform:translateY(-50%) translateX(0)}
+.aw-fbook-plaque{position:absolute;top:50%;right:calc(100% + 10px);transform:translateY(-50%);opacity:0;pointer-events:none;white-space:nowrap;display:flex;flex-direction:column;align-items:flex-end;gap:1px;padding:5px 10px;border-radius:7px;border:1px solid var(--aw-fb-brass-soft);background:var(--aw-fb-plaque-bg);color:var(--aw-fb-plaque-fg);box-shadow:0 6px 18px rgba(0,0,0,.34);backdrop-filter:blur(6px);transition:opacity 160ms ease}
+.aw-fbook[data-aw-side="left"] .aw-fbook-plaque{right:auto;left:calc(100% + 10px);align-items:flex-start;transform:translateY(-50%)}
+.aw-fbook:hover:not(.is-dragging) .aw-fbook-plaque,.aw-fbook:focus-visible .aw-fbook-plaque{opacity:1}
 .aw-fbook-plaque-title{font-size:11.5px;font-weight:700;letter-spacing:.06em;line-height:1.3}.aw-fbook-plaque-sub{font-size:9.5px;color:var(--aw-fb-plaque-sub);font-family:"Noto Sans SC",sans-serif;line-height:1.25}
-@media(max-width:640px){#__aw_codex_floating_book__.aw-fbook{width:40px;height:48px}.aw-fbook-svg{width:19px;height:22px}.aw-fbook-plaque{display:none}}
+@media(max-width:640px){#__aw_codex_floating_book__.aw-fbook{width:40px;height:48px}#__aw_codex_floating_book__.aw-fbook[data-aw-fbook-style="minimal"]{width:36px;height:36px}.aw-fbook-svg{width:19px;height:22px}.aw-fbook-plaque{display:none}}
 @media(prefers-reduced-motion:reduce){#__aw_codex_floating_book__.aw-fbook,.aw-fbook-tome,.aw-fbook-cover,.aw-fbook-ribbon,.aw-fbook-plaque,.aw-fbook-svg{animation:none!important;transition-duration:.01ms!important}}
 `;
 
@@ -26039,7 +26247,12 @@ function createHudAppletRegistry(initialOpts) {
   }
 
   function ensureFbookStyles(doc) {
-    if (!doc || doc.getElementById?.(CODEX_FBOOK_CSS_ID)) return;
+    if (!doc) return;
+    const existing = doc.getElementById?.(CODEX_FBOOK_CSS_ID);
+    if (existing) {
+      if (existing.textContent !== CODEX_FBOOK_CSS) existing.textContent = CODEX_FBOOK_CSS;
+      return;
+    }
     const style = doc.createElement('style');
     style.id = CODEX_FBOOK_CSS_ID;
     style.textContent = CODEX_FBOOK_CSS;
@@ -26048,10 +26261,14 @@ function createHudAppletRegistry(initialOpts) {
 
   function applyBookPosition(el, UI, win) {
     if (!el?.style || UI._fbookDragging) return;
+    const isMinimal = UI.fbookStyle === 'minimal';
+    el.setAttribute?.('data-aw-fbook-style', isMinimal ? 'minimal' : 'tome');
     const vw = Number(win?.innerWidth) || 1440;
     const vh = Number(win?.innerHeight) || 900;
-    const width = Number(el.offsetWidth) || (vw <= 640 ? 40 : 46);
-    const height = Number(el.offsetHeight) || (vw <= 640 ? 48 : 54);
+    const fallbackW = isMinimal ? (vw <= 640 ? 36 : 38) : (vw <= 640 ? 40 : 46);
+    const fallbackH = isMinimal ? (vw <= 640 ? 36 : 38) : (vw <= 640 ? 48 : 54);
+    const width = Number(el.offsetWidth) || fallbackW;
+    const height = Number(el.offsetHeight) || fallbackH;
     const pos = UI.codexBookPos || { xRatio: null, yRatio: 0.72, side: 'right', docked: false };
     const top = Math.max(8, Math.min(Math.max(8, vh - height - 8), Number(pos.yRatio) * vh));
     el.style.top = `${Math.round(top)}px`;
@@ -26059,10 +26276,10 @@ function createHudAppletRegistry(initialOpts) {
     el.classList.toggle?.('is-docked', Boolean(pos.docked));
     el.setAttribute?.('data-aw-side', pos.side === 'left' ? 'left' : 'right');
     if (pos.docked) {
-      el.style.left = pos.side === 'left' ? '0px' : 'auto';
-      el.style.right = pos.side === 'left' ? 'auto' : '0px';
+      el.style.left = pos.side === 'left' ? '8px' : 'auto';
+      el.style.right = pos.side === 'left' ? 'auto' : '8px';
     } else if (pos.xRatio !== null && Number.isFinite(Number(pos.xRatio))) {
-      el.style.left = `${Math.round(Math.max(8, Math.min(vw - width - 8, Number(pos.xRatio) * vw)))}px`;
+      el.style.left = `${Math.round(Math.max(8, Math.min(Math.max(8, vw - width - 8), Number(pos.xRatio) * vw)))}px`;
       el.style.right = 'auto';
     } else {
       el.style.left = 'auto';
@@ -26078,20 +26295,30 @@ function createHudAppletRegistry(initialOpts) {
     el.id = CODEX_SHORTCUT_APPLET_ID;
     el.className = 'aw-fbook';
     el.setAttribute('data-aw-side', 'right');
+    el.setAttribute('data-aw-fbook-style', UI.fbookStyle === 'minimal' ? 'minimal' : 'tome');
     el.setAttribute('aria-label', '打开阿斯塔利亚世界图鉴');
     el.setAttribute('aria-expanded', UI.codexOpen ? 'true' : 'false');
-    el.innerHTML = `<span class="aw-fbook-plaque" aria-hidden="true"><span class="aw-fbook-plaque-title">阿斯塔利亚 · 图鉴</span><span class="aw-fbook-plaque-sub">点击翻阅 · 按住移位</span></span><span class="aw-fbook-tome" aria-hidden="true"><span class="aw-fbook-pages"></span><span class="aw-fbook-cover"><span class="aw-fbook-spine"></span><span class="aw-fbook-frame"><svg class="aw-fbook-svg" viewBox="0 0 28 32" width="22" height="25" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M3 5.5V3H5.5M22.5 3H25V5.5M3 26.5V29H5.5M22.5 29H25V26.5" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" opacity="0.62"/><circle cx="14" cy="15" r="8.2" stroke="currentColor" stroke-width="1.05" stroke-dasharray="2.1 1.6" opacity="0.72"/><path d="M16.8 9.2A6.2 6.2 0 1 0 19.6 19.4A5.1 5.1 0 1 1 16.8 9.2Z" stroke="currentColor" stroke-width="1.05" opacity="0.55"/><path d="M14 8.6L15.45 13.55L20.4 15L15.45 16.45L14 21.4L12.55 16.45L7.6 15L12.55 13.55Z" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.15" stroke-linejoin="round"/><circle cx="14" cy="15" r="1.25" fill="currentColor"/><line x1="8.5" y1="26" x2="19.5" y2="26" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.5"/></svg></span></span><span class="aw-fbook-ribbon"></span></span>`;
-    let drag = null, suppressClickUntil = 0;
+    el.innerHTML = `<span class="aw-fbook-plaque" aria-hidden="true"><span class="aw-fbook-plaque-title">阿斯塔利亚 · 图鉴</span><span class="aw-fbook-plaque-sub">点击翻阅 · 按住移位</span></span><span class="aw-fbook-tome" aria-hidden="true"><span class="aw-fbook-pages"></span><span class="aw-fbook-cover"><span class="aw-fbook-spine"></span><span class="aw-fbook-frame"><svg class="aw-fbook-svg" viewBox="0 0 28 32" width="22" height="25" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M3 5.5V3H5.5M22.5 3H25V5.5M3 26.5V29H5.5M22.5 29H25V26.5" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" opacity="0.62"/><circle cx="14" cy="15" r="8.2" stroke="currentColor" stroke-width="1.05" stroke-dasharray="2.1 1.6" opacity="0.72"/><path d="M16.8 9.2A6.2 6.2 0 1 0 19.6 19.4A5.1 5.1 0 1 1 16.8 9.2Z" stroke="currentColor" stroke-width="1.05" opacity="0.55"/><path d="M14 8.6L15.45 13.55L20.4 15L15.45 16.45L14 21.4L12.55 16.45L7.6 15L12.55 13.55Z" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.15" stroke-linejoin="round"/><circle cx="14" cy="15" r="1.25" fill="currentColor"/><line x1="8.5" y1="26" x2="19.5" y2="26" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.5"/></svg></span></span><span class="aw-fbook-ribbon"></span></span><span class="aw-fbook-minimal" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="12" cy="12" r="8.2" stroke="currentColor" stroke-width="1.4" stroke-dasharray="2.2 1.6" opacity="0.75"/><path d="M12 5.2L13.65 10.35L18.8 12L13.65 13.65L12 18.8L10.35 13.65L5.2 12L10.35 10.35Z" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/></svg></span>`;
+    let drag = null, suppressClickUntil = 0, lastToggleAt = 0;
     const geometry = () => {
       const vw = Number(win?.innerWidth) || 1440, vh = Number(win?.innerHeight) || 900;
-      const width = Number(el.offsetWidth) || (vw <= 640 ? 40 : 46);
-      const height = Number(el.offsetHeight) || (vw <= 640 ? 48 : 54);
+      const isMin = UI.fbookStyle === 'minimal';
+      const width = Number(el.offsetWidth) || (isMin ? 38 : (vw <= 640 ? 40 : 46));
+      const height = Number(el.offsetHeight) || (isMin ? 38 : (vw <= 640 ? 48 : 54));
       return { vw, vh, width, height };
     };
     const readClientPt = ev => {
       if (ev?.touches?.[0]) return { x: Number(ev.touches[0].clientX) || 0, y: Number(ev.touches[0].clientY) || 0 };
       if (ev?.changedTouches?.[0]) return { x: Number(ev.changedTouches[0].clientX) || 0, y: Number(ev.changedTouches[0].clientY) || 0 };
       return { x: Number(ev?.clientX) || 0, y: Number(ev?.clientY) || 0 };
+    };
+    const toggleCodexOpen = () => {
+      const now = Date.now();
+      if (now - lastToggleAt < 280) return;
+      lastToggleAt = now;
+      UI.codexOpen = !UI.codexOpen;
+      el.setAttribute('aria-expanded', UI.codexOpen ? 'true' : 'false');
+      c.renderCodexModal?.(true);
     };
     const finish = ev => {
       if (!drag) return;
@@ -26106,12 +26333,12 @@ function createHudAppletRegistry(initialOpts) {
       el.removeAttribute?.('data-aw-dragging');
       try { if (pointerId !== undefined && el.releasePointerCapture) el.releasePointerCapture(pointerId); } catch (e) { /* ignore */ }
       if (wasMoved) {
-        suppressClickUntil = Date.now() + 260;
+        suppressClickUntil = Date.now() + 320;
         const { vw, vh, width } = geometry();
-        const left = Math.max(0, Math.min(vw - width, finalLeft));
+        const left = Math.max(8, Math.min(Math.max(8, vw - width - 8), finalLeft));
         const top = Math.max(8, Math.min(Math.max(8, vh - dragHeight - 8), finalTop));
         const side = left + width / 2 < vw / 2 ? 'left' : 'right';
-        const docked = left <= 10 || left + width >= vw - 10;
+        const docked = left <= 12 || left + width >= vw - 12;
         UI.codexBookPos = { xRatio: docked ? null : left / vw, yRatio: top / vh, side, docked };
         try { c.savePrefs?.(); } catch (e) { /* ignore */ }
       }
@@ -26122,13 +26349,13 @@ function createHudAppletRegistry(initialOpts) {
       if (!drag || (drag.pointerId !== undefined && ev.pointerId !== undefined && ev.pointerId !== drag.pointerId)) return;
       const pt = readClientPt(ev);
       const dx = pt.x - drag.x, dy = pt.y - drag.y;
-      if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+      if (!drag.moved && Math.hypot(dx, dy) < 5) return;
       if (!drag.moved) {
         drag.moved = true;
         el.classList.add?.('is-dragging');
       }
       const { vw, vh, width } = geometry();
-      drag.liveLeft = Math.max(0, Math.min(vw - width, drag.baseLeft + dx));
+      drag.liveLeft = Math.max(8, Math.min(Math.max(8, vw - width - 8), drag.baseLeft + dx));
       drag.liveTop = Math.max(8, Math.min(Math.max(8, vh - drag.height - 8), drag.baseTop + dy));
       el.style.left = `${Math.round(drag.liveLeft)}px`;
       el.style.top = `${Math.round(drag.liveTop)}px`;
@@ -26137,25 +26364,26 @@ function createHudAppletRegistry(initialOpts) {
     };
     const onDown = ev => {
       if (ev.button !== undefined && ev.button !== 0) return;
+      if (drag) return;
       const { vw, vh, width, height } = geometry();
       const rect = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
       let baseLeft;
       let baseTop;
       if (rect && rect.width > 0 && rect.height > 0) {
-        baseLeft = Math.max(0, Math.min(vw - width, rect.left));
+        baseLeft = Math.max(8, Math.min(Math.max(8, vw - width - 8), rect.left));
         baseTop = Math.max(8, Math.min(Math.max(8, vh - height - 8), rect.top));
       } else {
-        if (el.classList.contains?.('is-docked') && el.getAttribute('data-aw-side') !== 'left') baseLeft = vw - width;
-        else if (el.classList.contains?.('is-docked')) baseLeft = 0;
-        else if (el.style.left && el.style.left !== 'auto') baseLeft = parseFloat(el.style.left) || 0;
+        if (el.classList.contains?.('is-docked') && el.getAttribute('data-aw-side') !== 'left') baseLeft = vw - width - 8;
+        else if (el.classList.contains?.('is-docked')) baseLeft = 8;
+        else if (el.style.left && el.style.left !== 'auto') baseLeft = parseFloat(el.style.left) || 8;
         else baseLeft = vw - width - 16;
-        baseTop = el.style.top && el.style.top !== 'auto' ? parseFloat(el.style.top) || 0 : Math.round(0.72 * vh);
+        baseTop = el.style.top && el.style.top !== 'auto' ? parseFloat(el.style.top) || 8 : Math.round(0.72 * vh);
       }
       const pt = readClientPt(ev);
       drag = { pointerId: ev.pointerId, x: pt.x, y: pt.y, baseLeft, baseTop, liveLeft: baseLeft, liveTop: baseTop, height, moved: false };
       UI._fbookDragging = true;
       el.setAttribute?.('data-aw-dragging', '1');
-      ev.preventDefault?.(); ev.stopPropagation?.();
+      ev.stopPropagation?.();
       try { if (ev.pointerId !== undefined) el.setPointerCapture?.(ev.pointerId); } catch (e) { /* ignore */ }
     };
     const onCancel = ev => finish(ev);
@@ -26163,13 +26391,11 @@ function createHudAppletRegistry(initialOpts) {
     const onClick = ev => {
       ev?.stopPropagation?.();
       if (Date.now() < suppressClickUntil || UI._fbookDragging) return;
-      UI.codexOpen = !UI.codexOpen;
-      el.setAttribute('aria-expanded', UI.codexOpen ? 'true' : 'false');
-      c.renderCodexModal?.(true);
+      toggleCodexOpen();
     };
     el.addEventListener?.('pointerdown', onDown);
     el.addEventListener?.('mousedown', onDown);
-    el.addEventListener?.('touchstart', onDown, { passive: false });
+    el.addEventListener?.('touchstart', onDown, { passive: true });
     el.addEventListener?.('pointermove', onMove);
     el.addEventListener?.('pointerup', finish);
     el.addEventListener?.('pointercancel', onCancel);
@@ -26234,7 +26460,10 @@ function createHudAppletRegistry(initialOpts) {
       const draggingBook = book?.getAttribute?.('data-aw-dragging') === '1';
       if (!draggingBook && book && book._awToken !== instanceToken) { disposeBookNode(book); book = null; }
       if (!book && !draggingBook) book = createFbook(c, hostDoc);
-      if (!draggingBook) book?.setAttribute?.('aria-expanded', UI.codexOpen ? 'true' : 'false');
+      if (!draggingBook && book) {
+        book.setAttribute?.('aria-expanded', UI.codexOpen ? 'true' : 'false');
+        book.setAttribute?.('data-aw-fbook-style', UI.fbookStyle === 'minimal' ? 'minimal' : 'tome');
+      }
     }
 
     const portalOn = UI.modCodexTavernPortal === true;
@@ -26305,7 +26534,36 @@ function createHudAppletRegistry(initialOpts) {
 
   function destroyShortcuts(ctx) {
     const c = ctx || {}, UI = c.UI || {};
-    removeShortcutNodes(collectAccessibleDocs(c.host, UI.doc), true);
+    const docs = collectAccessibleDocs(c.host, UI.doc);
+    removeShortcutNodes(docs, true);
+    for (const d of docs) {
+      try {
+        d.getElementById?.('__aw_codex_modal__')?.remove?.();
+        d.getElementById?.('__aw_changelog_modal__')?.remove?.();
+        d.getElementById?.('__aw_lightbox__')?.remove?.();
+        d.getElementById?.('__aw_img_lightbox__')?.remove?.();
+      } catch (e) { /* ignore */ }
+    }
+    const helperScopes = [
+      c.host?.TavernHelper,
+      c.host,
+      UI.topWin?.TavernHelper,
+      UI.topWin,
+      typeof window !== 'undefined' ? window.TavernHelper : null,
+      typeof window !== 'undefined' ? window : null
+    ].filter(Boolean);
+    for (const scope of helperScopes) {
+      try {
+        scope._awNativeCodexBtnBound = false;
+        if (typeof scope.getScriptButtons === 'function' && typeof scope.replaceScriptButtons === 'function') {
+          const curBtns = scope.getScriptButtons();
+          if (Array.isArray(curBtns) && curBtns.some(b => b && b.name === '阿斯塔利亚图鉴')) {
+            scope.replaceScriptButtons(curBtns.filter(b => !b || b.name !== '阿斯塔利亚图鉴'));
+          }
+          break;
+        }
+      } catch (e) { /* ignore */ }
+    }
     localPortals.delete(CODEX_SHORTCUT_PORTAL_ID);
     lastHostDoc = null;
   }
@@ -26795,6 +27053,47 @@ const STUDIO_SOURCE_FORMAT_LABELS = {
   ejs: '旧式 EJS 规则块',
   mixed: '自然 YAML + 旧式 EJS 混合'
 };
+
+function studioNormalizeImageUrlInput(raw) {
+  let value = String(raw == null ? '' : raw).trim();
+  if (!value) return '';
+  const markdown = /^!\[[^\]]*\]\(\s*(?:<([^>]+)>|([^\s)]+))\s*\)$/.exec(value);
+  if (markdown) value = String(markdown[1] || markdown[2] || '').trim();
+  else {
+    const angle = /^<([^>]+)>$/.exec(value);
+    if (angle) value = angle[1].trim();
+  }
+  return value;
+}
+
+function studioValidateHttpImageUrl(raw) {
+  const input = studioNormalizeImageUrlInput(raw);
+  if (!input) return { empty: true, ok: true, url: '' };
+  try {
+    const parsed = new URL(input);
+    if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password || /\s/.test(input)) {
+      throw new TypeError('invalid image url');
+    }
+    return { empty: false, ok: true, url: input };
+  } catch (e) {
+    return { empty: false, ok: false, url: '', reason: '请填写以 http:// 或 https:// 开头的有效图片直链' };
+  }
+}
+
+function studioRenderImagePreviewHtml(rawUrl) {
+  const checked = studioValidateHttpImageUrl(rawUrl);
+  if (checked.empty) return '';
+  if (!checked.ok) {
+    return `<div class="aw-note-muted" data-aw-studio-image-invalid="1" style="margin:5px 0;padding:6px 9px;border:1px solid rgba(139,115,85,0.28);border-radius:6px;background:rgba(139,115,85,0.05);line-height:1.5">${esc(checked.reason)}</div>`;
+  }
+  const url = esc(checked.url);
+  return `<div class="aw-codex-img-box" data-aw-studio-image-preview="1">
+    <div class="aw-codex-img-wrap">
+      <img class="aw-codex-img" src="${url}" alt="图鉴配图预览" loading="lazy" onerror="this.style.display='none';var n=this.parentElement&&this.parentElement.querySelector('[data-aw-studio-image-error]');if(n)n.style.display='block'">
+      <div data-aw-studio-image-error style="display:none;padding:10px;color:var(--aw-book-muted);font-size:11px;line-height:1.5">外链图片暂无法加载，请核对直链或跨域权限</div>
+    </div>
+  </div>`;
+}
 
 function studioClampNum(v, lo, hi, fallback) {
   const n = Number(v);
@@ -29716,6 +30015,11 @@ const PHENO_SAFETY_PRESETS = [
 const PHENO_VALENCE_TO_RULE = { '良性': 'good', '中性': 'neutral', '恶性': 'bad', '好': 'good', '中': 'neutral', '坏': 'bad' };
 const PHENO_SEVERITY_TO_RULE = { '极轻度': 'trace', '轻度': 'light', '中度': 'moderate', '剧烈': 'severe', '极端剧烈': 'extreme', '极度剧烈': 'extreme' };
 
+function phenoStudioStripEntryHeader(text, name) {
+  return String(text || '').replace(/^背后的故事\s*[：:].*(?:\r?\n)/, '')
+    .replace(new RegExp(`^${String(name || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*[:：][^\\r\\n]*(?:\\r?\\n)?`), '');
+}
+
 function phenoExtractTextSafetyBounds(text) {
   const raw = String(text || '').trim();
   const bounds = { min: '', max: '' };
@@ -29856,6 +30160,7 @@ function createPhenologyStudioPlugin(deps) {
       ruleFormat: 'preserve',
       dirtyPaths: [],
       name: '',
+      imageUrl: '',
       allRegions: true,
       regionIds: [],
       subRegionIds: [],
@@ -29923,6 +30228,7 @@ function createPhenologyStudioPlugin(deps) {
     });
     return {
       name: String(pf.name || ''),
+      imageUrl: String(pf.imageUrl || ''),
       allRegions: Boolean(pf.allRegions),
       regionIds: Array.isArray(pf.regionIds) ? pf.regionIds.slice() : [],
       subRegionIds: normalizeStudioSubRegionIds(pf.subRegionIds || [], opts),
@@ -30186,6 +30492,9 @@ function createPhenologyStudioPlugin(deps) {
 
   function buildPayload(pf, forEval) {
     const opts = typeof getOpts === 'function' ? getOpts() : null;
+    if (pf._hydratedSnapshot && String(pf.imageUrl || '') !== String(pf._hydratedSnapshot.imageUrl || '')) {
+      studioMarkDirtyPath(pf, 'fields.图鉴配图');
+    }
     const cleanName = String(pf.name || '').trim() || (forEval ? '示例现象' : '');
     const comment = (pf.sourceEntry && pf.sourceEntry.comment && (!cleanName || pf.sourceEntry.comment.includes(cleanName)))
       ? pf.sourceEntry.comment
@@ -30237,8 +30546,20 @@ function createPhenologyStudioPlugin(deps) {
     const extra = (pf._preservedExtraFields && typeof pf._preservedExtraFields === 'object')
       ? pf._preservedExtraFields
       : {};
-    const fields = {};
-    if (noteText) {
+    const managedKeys = new Set(['名称', '现象分类', '现象性质', '显现时机', '现象烈度', '关联趋势', '适用大区', '适用子区', '时令倾向', '安全度', '景象', '叙事钩子', '旅途钩子', '旅人手记', '纪要', '手记', '背后的故事', noteKey]);
+    const imageAliases = ['图鉴配图', '配图', '插图', '图片'];
+    const fields = Object.assign({}, extra);
+    if (!(pf.dirtyPaths || []).includes('fields.图鉴配图') && pf._sourceImageField) {
+      fields[pf._sourceImageField.key] = pf._sourceImageField.value;
+    }
+    imageAliases.forEach(key => {
+      if (!(pf.dirtyPaths || []).includes('fields.图鉴配图')) return;
+      delete fields[key];
+    });
+    const sourceHeader = typeof (pf.sourceEntry?.content || pf.sourceContent) === 'string'
+      ? /^背后的故事\s*[：:][^\r\n]*(?:\r?\n|$)/.exec(pf.sourceEntry?.content || pf.sourceContent)
+      : null;
+    if (noteText && !sourceHeader) {
       fields[noteKey] = noteText;
     }
     if (extra['现象归卷']) {
@@ -30248,6 +30569,8 @@ function createPhenologyStudioPlugin(deps) {
     fields['显现时机'] = stageLabel;
     fields['现象烈度'] = sevNormMap[pf.severity] || pf.severity || '中度';
     fields['关联趋势'] = trendText;
+    const checkedImage = studioValidateHttpImageUrl(pf.imageUrl);
+    if ((pf.dirtyPaths || []).includes('fields.图鉴配图') && !checkedImage.empty && checkedImage.ok) fields['图鉴配图'] = checkedImage.url;
     fields['适用大区'] = regionText;
     fields['适用子区'] = subRegsText || '适用大区全境';
     fields['时令倾向'] = String(pf.seasonCustomText || pf.season || '全年').trim();
@@ -30273,6 +30596,7 @@ function createPhenologyStudioPlugin(deps) {
 
     const snap = pf._hydratedSnapshot;
     if (snap && typeof pf.sourceContent === 'string') {
+      if (String(pf.imageUrl || '') !== snap.imageUrl) studioMarkDirtyPath(pf, 'fields.图鉴配图');
       if (String(pf.name || '') !== snap.name) studioMarkDirtyPath(pf, 'fields.名称');
       if (String(pf.note || pf.quote || '') !== snap.note) studioMarkDirtyPath(pf, `fields.${noteKey}`);
       if (String(pf.scene || '') !== snap.scene) studioMarkDirtyPath(pf, 'fields.景象');
@@ -30297,7 +30621,12 @@ function createPhenologyStudioPlugin(deps) {
       }
     }
 
-    const builtFlatLines = [`${cleanName || '未命名现象'}:`, ...Object.entries(fields).map(([k, v]) => `  ${k}: ${v}`)].join('\n');
+    const preservedHeader = sourceHeader
+      ? (noteText ? `背后的故事：“${noteText.replace(/^["“]|["”]$/g, '')}”` : '')
+      : '';
+    const builtFlatLines = [preservedHeader, `${cleanName || '未命名现象'}:`, ...Object.entries(fields)
+      .filter(([, v]) => v != null && String(v).trim() !== '')
+      .map(([k, v]) => `  ${k}: ${v}`)].filter(Boolean).join('\n');
     const hasNarrativeDirty = (pf.dirtyPaths || []).some(p => p.startsWith('fields.'));
     const out = {
       bookMode: pf.bookMode,
@@ -30337,6 +30666,7 @@ function createPhenologyStudioPlugin(deps) {
 
     // Reset all entry-specific and optional fields first so no stale values leak across entries
     pf.name = entry.name || effEntry.name || '';
+    pf.imageUrl = '';
     pf.allRegions = true;
     pf.regionIds = [];
     pf.subRegionIds = [];
@@ -30365,8 +30695,12 @@ function createPhenologyStudioPlugin(deps) {
     const dossier = narrativeSource
       ? readLoreDossier(narrativeSource, 'phenology', pf.name)
       : { fields: {}, travelerNoteLabel: '', travelerNote: '' };
-    const parsed = parseStudioYamlFields(narrativeSource, 'phenology');
+    const parsed = parseStudioYamlFields(phenoStudioStripEntryHeader(narrativeSource, pf.name), 'phenology');
     const fd = Object.assign({}, parsed.fields, dossier.fields || {}, effEntry.fields || {}, entry.fields || {});
+    delete fd[pf.name];
+    pf.imageUrl = studioNormalizeImageUrlInput(effEntry?.imageUrl || entry?.imageUrl || fd['图鉴配图'] || fd['配图'] || fd['插图'] || fd['图片'] || '');
+    const sourceImageKey = ['图鉴配图', '配图', '插图', '图片'].find(key => fd[key] != null && String(fd[key]).trim()) || '';
+    pf._sourceImageField = sourceImageKey ? { key: sourceImageKey, value: String(fd[sourceImageKey]).trim() } : null;
     const valenceMap = { good: '良性', neutral: '中性', bad: '恶性', '好': '良性', '中': '中性', '坏': '恶性' };
     const severityMap = { trace: '极轻度', light: '轻度', moderate: '中度', severe: '剧烈', extreme: '极端剧烈', '极度剧烈': '极端剧烈' };
     const stageMap = { low: '低平稳定', mid: '趋势渐浓', high: '积压爆发', stable: '低平稳定', '低': '低平稳定', '中': '趋势渐浓', '高': '积压爆发' };
@@ -30529,8 +30863,9 @@ function createPhenologyStudioPlugin(deps) {
     }
 
     const preservedExtra = {};
-    ['现象归卷', '出现条件', '跨槽改写'].forEach(key => {
-      if (fd[key] != null && String(fd[key]).trim() !== '') {
+    const managedKeys = new Set(['名称', '现象分类', '现象性质', '显现时机', '现象烈度', '关联趋势', '适用大区', '适用子区', '时令倾向', '安全度', '景象', '叙事钩子', '旅途钩子', '旅人手记', '纪要', '手记', '背后的故事', noteLabel, '图鉴配图', '配图', '插图', '图片']);
+    Object.keys(fd).forEach(key => {
+      if (!managedKeys.has(key) && fd[key] != null && String(fd[key]).trim() !== '') {
         preservedExtra[key] = String(fd[key]).trim();
       }
     });
@@ -30645,7 +30980,8 @@ function createPhenologyStudioPlugin(deps) {
       { key: 'slotLabel', type: 'chip-select', label: '维度 4 · 显现时机与关联趋势（主趋势五槽 × 三阶时机）', options: PHENO_STUDIO_SLOTS.map(([, lbl]) => [lbl, lbl]), chipAttr: 'data-aw-dev-p-slot' },
       { key: 'stage', type: 'chip-select', bareChips: true, options: PHENO_STUDIO_STAGES, chipAttr: 'data-aw-dev-p-stage' },
       { key: 'secondaryTrend', type: 'chip-select', label: '副趋势（可选，组合多槽或其余四槽平稳条件）', options: PHENO_STUDIO_SECONDARY_TRENDS, chipAttr: 'data-aw-dev-p-sectrend' },
-      { key: 'severity', type: 'chip-select', label: '维度 5 · 现象烈度（五档）', options: PHENO_STUDIO_SEVERITIES, chipAttr: 'data-aw-dev-p-severity' }
+      { key: 'severity', type: 'chip-select', label: '维度 5 · 现象烈度（五档）', options: PHENO_STUDIO_SEVERITIES, chipAttr: 'data-aw-dev-p-severity' },
+      { key: 'imageUrl', type: 'text', label: '图鉴配图外链', placeholder: 'https://…（直链 URL，留空则无配图）', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: 'data-aw-dev-p-inp="imageUrl"' }
     ];
   }
 
@@ -31073,6 +31409,7 @@ function createPhenologyStudioPlugin(deps) {
     `;
 
     const bottomHtml = `
+      ${studioRenderImagePreviewHtml(pf.imageUrl)}
       ${live ? `<div class="aw-lore-sec" style="border-style:solid;padding:7px 9px;font-size:11px;margin-bottom:8px">
         ${ruleErrorHtml}
         <div class="aw-chip-row" style="margin-bottom:5px">${reqsHtml}${safetyGateHtml}</div>
@@ -31211,6 +31548,10 @@ function createPhenologyStudioPlugin(deps) {
     bindPhenologyRuleBoxEvents(formDiv, previewDiv, pf);
     bindSchemaFormEvents(formDiv, fullSchema, pf, (_vals, changedKey, meta) => {
       pf._rawOverrideContent = null;
+      if (changedKey === 'imageUrl') {
+        pf.imageUrl = studioNormalizeImageUrlInput(pf.imageUrl);
+        studioMarkDirtyPath(pf, 'fields.图鉴配图');
+      }
       pf.quote = pf.note || '';
       if (changedKey === 'subRegionIds') {
         pf.subRegionIdsEdited = true;
@@ -31302,6 +31643,244 @@ function createPhenologyStudioPlugin(deps) {
     buildExportSpec
   };
 }
+
+  const PHENO_RESOURCE_IMAGE_ALIASES = ['图鉴配图', '配图', '插图', '图片'];
+
+  function w3ResStudioDefaultForm(domainId, baseBook) {
+    const isPlant = domainId === 'plant';
+    return {
+      bookMode: (baseBook && baseBook.bookMode) || 'existing',
+      targetBook: (baseBook && baseBook.targetBook) || '',
+      newBookName: isPlant ? '《阿斯塔利亚植物拓展》' : '《阿斯塔利亚材料拓展》',
+      bindGlobal: false, ruleFormat: 'preserve', dirtyPaths: [], name: '', imageUrl: '',
+      category: '', grade: '', refreshMode: '', sourceCreature: '', allRegions: true, regionIds: [],
+      subRegionIds: [], subRegionsText: '', citiesText: '', terrains: [], seasonText: '全年皆可', periodsText: '',
+      noteLabel: '', note: '', appearance: '', physicalTraits: '', acquisition: '', usage: '', statusMsg: '',
+      _preservedExtraFields: {}, _preservedExtraLines: [], _topStoryHeader: '', _hydratedSnapshot: null
+    };
+  }
+
+  function w3ResStudioSnapshot(form) {
+    return Object.fromEntries(['name', 'imageUrl', 'category', 'grade', 'refreshMode', 'sourceCreature', 'allRegions', 'regionIds', 'terrains',
+      'subRegionsText', 'citiesText', 'seasonText', 'periodsText', 'noteLabel', 'note', 'appearance', 'physicalTraits', 'acquisition', 'usage']
+      .map(key => [key, Array.isArray(form[key]) ? form[key].slice() : (typeof form[key] === 'boolean' ? form[key] : String(form[key] == null ? '' : form[key]))]));
+  }
+
+  function w3ResStudioSource(domainId, entry) {
+    const direct = getLoreAuthorSource && getLoreAuthorSource(entry);
+    return direct || entry?.rawEntry || entry?.sourceEntry || (typeof entry?.content === 'string' && !entry?.rule ? entry : null)
+      || (typeof entry?.sourceContent === 'string' ? { content: entry.sourceContent, comment: entry.comment || entry.title } : null);
+  }
+
+  function w3ResStudioBuildPayload(domainId, form, forEval) {
+    const opts = typeof getOpts === 'function' ? getOpts() : null;
+    const isPlant = domainId === 'plant';
+    const cleanName = String(form.name || '').trim() || (forEval ? `示例${isPlant ? '植物' : '材料'}` : '');
+    const prefix = isPlant ? '[DLC][植物]' : '[DLC][材料]';
+    const comment = form.sourceEntry?.comment && (!cleanName || form.sourceEntry.comment.includes(cleanName))
+      ? form.sourceEntry.comment : `${prefix}[${cleanName || '未命名'}]`;
+    if (typeof form._rawOverrideContent === 'string') {
+      return { ...form, _rawOverrideContent: undefined, name: cleanName, comment, content: form._rawOverrideContent,
+        sourceContent: form._rawOverrideContent, fields: {}, sourceEntry: form.sourceEntry };
+    }
+    const snap = form._hydratedSnapshot;
+    const managed = ['名称', isPlant ? '植物分类' : '材料分类', '品质与层级', '刷新模式', '来源生物', '出现大区',
+      '出现子区', '出现城市/区域', '出现地貌', '时令', '触发时段', '背后的故事', '旅人手记', form.noteLabel,
+      '外观特征', '物理性状', isPlant ? '获取与生长环境' : '获取与保存方式', '特性与用途', ...PHENO_RESOURCE_IMAGE_ALIASES];
+    const fields = Object.assign({}, form._preservedExtraFields || {});
+    const regionNames = (!form.allRegions && Array.isArray(form.regionIds) && form.regionIds.length
+      ? form.regionIds.map(id => (REGIONS.find(r => r.id === id) || {}).shortName).filter(Boolean) : []);
+    const subNames = String(form.subRegionsText || '').trim() || resolveSubRegionNamesList(form.subRegionIds || [], opts).join('、');
+    fields[isPlant ? '植物分类' : '材料分类'] = String(form.category || '').trim();
+    fields['品质与层级'] = String(form.grade || '').trim();
+    if (String(form.refreshMode || '').trim()) fields['刷新模式'] = String(form.refreshMode).trim();
+    if (!isPlant && String(form.sourceCreature || '').trim()) fields['来源生物'] = String(form.sourceCreature).trim();
+    fields['出现大区'] = form.allRegions ? '全大陆' : (regionNames.length ? regionNames.join('、') : '无');
+    if (subNames) fields['出现子区'] = subNames;
+    if (String(form.citiesText || '').trim()) fields['出现城市/区域'] = String(form.citiesText).trim();
+    const terrainText = (form.terrains || []).map(t => (biomeLexTable.find(row => row.id === t) || {}).label || t).join('、');
+    if (terrainText) fields['出现地貌'] = terrainText;
+    if (String(form.seasonText || '').trim()) fields['时令'] = String(form.seasonText).trim();
+    if (String(form.periodsText || '').trim()) fields['触发时段'] = String(form.periodsText).trim();
+    const hasTopStory = Boolean(form._topStoryHeader);
+    const cleanNote = String(form.note || '').trim().replace(/^["“]|["”]$/g, '');
+    if (cleanNote && !hasTopStory) fields[String(form.noteLabel || '旅人手记')] = cleanNote;
+    ['appearance', 'physicalTraits', 'acquisition', 'usage'].forEach(key => {
+      if (String(form[key] || '').trim()) fields[key === 'physicalTraits' ? '物理性状' : key === 'acquisition' ? (isPlant ? '获取与生长环境' : '获取与保存方式') : key === 'usage' ? '特性与用途' : '外观特征'] = String(form[key]).trim();
+    });
+    const checked = studioValidateHttpImageUrl(form.imageUrl);
+    if (checked.ok && !checked.empty) fields['图鉴配图'] = checked.url;
+    else delete fields['图鉴配图'];
+    Object.keys(fields).forEach(key => { if (fields[key] == null || !String(fields[key]).trim()) delete fields[key]; });
+    if (snap) {
+      const pairs = { name: '名称', imageUrl: '图鉴配图', category: isPlant ? '植物分类' : '材料分类', grade: '品质与层级',
+        refreshMode: '刷新模式', sourceCreature: '来源生物', subRegionsText: '出现子区', citiesText: '出现城市/区域',
+        seasonText: '时令', periodsText: '触发时段', note: form.noteLabel || '旅人手记', appearance: '外观特征',
+        physicalTraits: '物理性状', acquisition: isPlant ? '获取与生长环境' : '获取与保存方式', usage: '特性与用途' };
+      Object.entries(pairs).forEach(([key, field]) => { if (!xsmYamlEqual(form[key] || '', snap[key] || '')) studioMarkDirtyPath(form, `fields.${field}`); });
+      if (Boolean(form.allRegions) !== snap.allRegions || !xsmYamlEqual(form.regionIds || [], snap.regionIds || [])) studioMarkDirtyPath(form, 'fields.出现大区');
+      if (!xsmYamlEqual(form.terrains || [], snap.terrains || [])) studioMarkDirtyPath(form, 'fields.出现地貌');
+      if (String(form.noteLabel || '') !== snap.noteLabel) studioMarkDirtyPath(form, `fields.${form.noteLabel || '旅人手记'}`);
+    }
+    const topHeaderLine = hasTopStory ? (cleanNote ? `背后的故事：“${cleanNote}”` : '') : '';
+    const lines = [topHeaderLine, `${cleanName || '未命名'}:`, ...Object.entries(fields).map(([key, value]) => `  ${key}: ${value}`)];
+    const content = lines.filter(line => line !== '').join('\n');
+    const hasDirty = Boolean((form.dirtyPaths || []).length);
+    return { ...form, name: cleanName, comment, content: hasDirty ? content : (form.sourceContent ?? content),
+      sourceContent: form.sourceContent, sourceEntry: form.sourceEntry, fields, dirtyPaths: (form.dirtyPaths || []).slice() };
+  }
+
+  function w3ResStudioApplyEntry(domainId, form, entry) {
+    if (!entry) return form;
+    const opts = typeof getOpts === 'function' ? getOpts() : null;
+    const raw = w3ResStudioSource(domainId, entry);
+    const sourceContent = typeof raw?.content === 'string' ? raw.content : (entry.sourceContent || entry.body || '');
+    const parsedRow = floraMaterialParseW3ResourceEntries([{ ...(raw || entry), comment: raw?.comment || entry.comment || entry.title || entry.name,
+      content: sourceContent }]).all[0];
+    const eff = parsedRow || entry;
+    const parsed = parseStudioYamlFields(phenoStudioStripEntryHeader(sourceContent, entry.name || eff.name || ''));
+    const fd = Object.assign({}, parsed.fields, entry.fields || {}, eff.fields || {});
+    const isPlant = domainId === 'plant';
+    const fresh = w3ResStudioDefaultForm(domainId, form);
+    fresh.targetBook = entry._world || entry.world || entry.book || form.targetBook || '';
+    fresh.name = entry.name || eff.name || '';
+    fresh.sourceContent = sourceContent;
+    fresh.sourceEntry = raw || undefined;
+    fresh._domain = domainId;
+    fresh.imageUrl = studioNormalizeImageUrlInput(eff.imageUrl || entry.imageUrl || fd['图鉴配图'] || fd['配图'] || fd['插图'] || fd['图片'] || '');
+    fresh.category = fd[isPlant ? '植物分类' : '材料分类'] || eff.classification || entry.category || '';
+    fresh.grade = fd['品质与层级'] || eff.grade || entry.grade || '';
+    fresh.refreshMode = fd['刷新模式'] || '';
+    fresh.sourceCreature = fd['来源生物'] || eff.sourceCreature || '';
+    const rawRegionField = String(fd['出现大区'] || '').trim();
+    fresh.allRegions = !rawRegionField || /^全大陆/.test(rawRegionField);
+    fresh.regionIds = fresh.allRegions ? [] : (Array.isArray(eff.regionIds) && eff.regionIds.length ? eff.regionIds.slice() : REGIONS.filter(r => rawRegionField.includes(r.shortName) || rawRegionField.includes(r.name)).map(r => r.id));
+    fresh.subRegionIds = Array.isArray(eff.subRegionIds) ? eff.subRegionIds.slice() : parseSubRegionTextToIds(fd['出现子区'], opts);
+    fresh.subRegionsText = fd['出现子区'] || '';
+    fresh.citiesText = fd['出现城市/区域'] || '';
+    fresh.terrains = Array.isArray(eff.biomeIds) && eff.biomeIds.length ? eff.biomeIds.map(id => biomeLexResolve(id) || id) : biomeLexScan(fd['出现地貌']);
+    fresh.seasonText = fd['时令'] || '全年皆可';
+    fresh.periodsText = fd['触发时段'] || '';
+    fresh.note = fd['旅人手记'] || fd['背后的故事'] || eff.travelerNote || entry.travelerNote || '';
+    fresh.noteLabel = eff.travelerNoteLabel || entry.travelerNoteLabel || (fd['旅人手记'] != null ? '旅人手记' : (fd['背后的故事'] != null ? '背后的故事' : ''));
+    fresh.appearance = fd['外观特征'] || eff.summary || entry.summary || '';
+    fresh.physicalTraits = fd['物理性状'] || '';
+    fresh.acquisition = fd[isPlant ? '获取与生长环境' : '获取与保存方式'] || '';
+    fresh.usage = fd['特性与用途'] || '';
+    fresh._topStoryHeader = (/^背后的故事\s*[：:].*$/m.exec(sourceContent) || [''])[0];
+    const managed = new Set(['名称', isPlant ? '植物分类' : '材料分类', '品质与层级', '刷新模式', '来源生物', '出现大区', '出现子区',
+      '出现城市/区域', '出现地貌', '时令', '触发时段', '背后的故事', '旅人手记', fresh.noteLabel, '外观特征', '物理性状',
+      isPlant ? '获取与生长环境' : '获取与保存方式', '特性与用途', ...PHENO_RESOURCE_IMAGE_ALIASES]);
+    fresh._preservedExtraFields = Object.fromEntries(Object.entries(fd).filter(([key, value]) => !managed.has(key) && value != null && String(value).trim()));
+    fresh._hydratedSnapshot = w3ResStudioSnapshot(fresh);
+    Object.assign(form, fresh);
+    return form;
+  }
+
+  function w3ResStudioDiagnostics(domainId, form, preview) {
+    const diagnostics = (preview && Array.isArray(preview.diagnostics) ? preview.diagnostics : []).slice();
+    if (!String(form.name || '').trim()) diagnostics.push({ code: 'EMPTY_NAME', severity: 'error', line: 1, fieldPath: '名称', message: '请填写条目名称' });
+    const image = studioValidateHttpImageUrl(form.imageUrl);
+    if (!image.ok) diagnostics.push({ code: 'INVALID_IMAGE_URL', severity: 'error', line: 1, fieldPath: '图鉴配图', message: image.reason });
+    return diagnostics;
+  }
+
+  function createW3ResourceStudioPlugin(domainId, deps) {
+    if (!['plant', 'material'].includes(domainId)) throw new TypeError('Resource studio domain must be plant or material');
+    const { getUI, getOpts, syncSavedEntryToCodex, setActiveStatus } = deps;
+    const isPlant = domainId === 'plant';
+    const label = isPlant ? '植物' : '材料';
+    const draftKey = isPlant ? 'devPlantStudioForm' : 'devMaterialStudioForm';
+    function ensureDraft() {
+      const UI = getUI();
+      if (!UI[draftKey]) UI[draftKey] = w3ResStudioDefaultForm(domainId, UI.devForm);
+      return UI[draftKey];
+    }
+    function buildPayload(form, forEval) { return w3ResStudioBuildPayload(domainId, form || ensureDraft(), forEval); }
+    function applyEntryToDraft(entry) { return w3ResStudioApplyEntry(domainId, ensureDraft(), entry); }
+    function buildSchema() {
+      const opts = typeof getOpts === 'function' ? getOpts() : null;
+      return [
+        { key: 'name', type: 'text', label: `${label}名称`, rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp', extraAttrs: `data-aw-dev-${isPlant ? 'pl' : 'mat'}-inp="name"` },
+        { key: 'category', type: 'text', label: isPlant ? '植物分类' : '材料分类', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp' },
+        { key: 'grade', type: 'text', label: '品质与层级', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp' },
+        { key: 'imageUrl', type: 'text', label: '图鉴配图外链', placeholder: 'https://…（直链 URL，留空则无配图）', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp' },
+        { key: 'refreshMode', type: 'select', label: '刷新模式', options: [['', '默认按需伴生'], ['仅图鉴', '仅图鉴']], rowClass: 'aw-dev-row', controlClass: 'aw-dev-sel' },
+        ...(!isPlant ? [{ key: 'sourceCreature', type: 'text', label: '来源生物', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp' }] : []),
+        { key: 'regionIds', type: 'region-select', allKey: 'allRegions', allLabel: '全大陆', label: '出现大区（多选）', options: resolveStudioRegionOptions(opts) },
+        { key: 'subRegionIds', type: 'multiselect', label: '出现子区', options: resolveStudioSubRegionOptions(opts), rowClass: 'aw-dev-row' },
+        { key: 'subRegionsText', type: 'text', label: '子区文本补充', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp' },
+        { key: 'citiesText', type: 'text', label: '出现城市/区域', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp' },
+        { key: 'terrains', type: 'multiselect', label: '出现地貌（19 类多选）', options: biomeLexTable.map(row => [row.id, row.label]), rowClass: 'aw-dev-row' },
+        { key: 'seasonText', type: 'text', label: '时令', placeholder: '全年皆可 / -3月、-4月', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp' },
+        { key: 'periodsText', type: 'text', label: '触发时段', placeholder: '清晨、正午、黄昏、夜晚', rowClass: 'aw-dev-row', controlClass: 'aw-dev-inp' },
+        { key: 'note', type: 'textarea', label: '背后的故事 / 旅人手记', rowClass: 'aw-dev-row', controlClass: 'aw-dev-ta' },
+        { key: 'appearance', type: 'textarea', label: '外观特征', rowClass: 'aw-dev-row', controlClass: 'aw-dev-ta' },
+        ...(!isPlant ? [{ key: 'physicalTraits', type: 'textarea', label: '物理性状', rowClass: 'aw-dev-row', controlClass: 'aw-dev-ta' }] : []),
+        { key: 'acquisition', type: 'textarea', label: isPlant ? '获取与生长环境' : '获取与保存方式', rowClass: 'aw-dev-row', controlClass: 'aw-dev-ta' },
+        { key: 'usage', type: 'textarea', label: '特性与用途', rowClass: 'aw-dev-row', controlClass: 'aw-dev-ta' }
+      ];
+    }
+    function renderPreview(previewEl, form, onlyDynamic) {
+      const rf = form || ensureDraft();
+      if (!previewEl) return;
+      const UI = getUI(), opts = getOpts();
+      const payload = buildPayload(rf, true);
+      const preview = opts.api?.authoring?.previewEntry ? opts.api.authoring.previewEntry(domainId, payload) : { content: payload.content, diagnostics: [], canSave: true };
+      const diagnostics = w3ResStudioDiagnostics(domainId, rf, preview);
+      const canSave = !diagnostics.some(d => d.severity === 'error');
+      const shortGrade = extractShortGradeLabel({ grade: rf.grade }, domainId) || rf.grade || '未定品级';
+      const displaySeason = String(rf.seasonText || '全年皆可').replace(/(^|[、,，\s])-(\d{1,2}月)/g, '$1$2');
+      const html = `${studioRenderImagePreviewHtml(rf.imageUrl)}
+        <div class="aw-chip-row" style="margin:7px 0">
+          <span class="aw-tag-pill">${esc(rf.category || (isPlant ? '未分类植物' : '未分类材料'))}</span>
+          <span class="aw-tag-pill">${esc(shortGrade)}</span>
+          <span class="aw-tag-pill">${esc(rf.refreshMode === '仅图鉴' ? '仅图鉴' : '按需唤醒')}</span>
+          <span class="aw-tag-pill">${esc(displaySeason)}</span>
+        </div>
+        <div class="aw-creature-dossier">${Object.entries(payload.fields || {}).filter(([key]) => !PHENO_RESOURCE_IMAGE_ALIASES.includes(key)).map(([key, value]) => `<section><h4>${esc(key)}</h4><div style="white-space:pre-wrap">${esc(value)}</div></section>`).join('')}</div>
+        ${studioRenderRawAndDiagnosticsHtml(preview.title || payload.comment, preview.content || payload.content || '', domainId)}
+        ${renderStudioExportedJsonBlock(UI)}`;
+      if (onlyDynamic && previewEl.querySelector('[data-aw-w3res-preview="1"]')) previewEl.querySelector('[data-aw-w3res-preview="1"]').innerHTML = html;
+      else previewEl.innerHTML = `<div data-aw-w3res-preview="1">${html}</div>`;
+      studioBindRawEditorAndDiagnostics({ previewEl, formDiv: previewEl.parentElement, form: rf, domain: domainId, diagnostics, canSave,
+        onRawChange: raw => { rf._rawOverrideContent = raw; } });
+    }
+    function mountPane({ formDiv, previewDiv, books, syncBooksAsync, rebuildStudio }) {
+      const rf = ensureDraft(), opts = getOpts();
+      if (!rf.targetBook && books.length) rf.targetBook = books[0];
+      const schema = buildSchema();
+      formDiv.innerHTML = `${renderStudioWorldbookSection(rf, books)}${studioRenderFormatBarHtml(rf)}${renderSchemaFormHtml(schema, rf)}<div>
+        <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-dev-w3res-save="1">保存${label}到所选世界书</button>
+        <button type="button" class="aw-btn aw-btn--mini" data-aw-dev-w3res-reset="1">清空表单</button>
+        <span class="aw-note-muted" data-aw-dev-status="1">${esc(rf.statusMsg || '')}</span></div>`;
+      renderPreview(previewDiv, rf);
+      syncBooksAsync(rf);
+      bindStudioWorldbookEvents(formDiv, rf, rebuildStudio);
+      studioBindFormatBarEvents(formDiv, rf, () => renderPreview(previewDiv, rf, true));
+      bindSchemaFormEvents(formDiv, schema, rf, (_values, changedKey) => {
+        if (changedKey === 'imageUrl') { rf.imageUrl = studioNormalizeImageUrlInput(rf.imageUrl); studioMarkDirtyPath(rf, 'fields.图鉴配图'); }
+        if (changedKey === 'subRegionsText') rf.subRegionIds = parseSubRegionTextToIds(rf.subRegionsText, opts);
+        renderPreview(previewDiv, rf, true);
+      });
+      const reset = formDiv.querySelector('[data-aw-dev-w3res-reset="1"]');
+      if (reset) reset.onclick = ev => { ev.stopPropagation(); getUI()[draftKey] = w3ResStudioDefaultForm(domainId, rf); rebuildStudio(); };
+      const save = formDiv.querySelector('[data-aw-dev-w3res-save="1"]');
+      if (save) save.onclick = ev => {
+        ev.stopPropagation();
+        const payload = buildPayload(rf, false), diagnostics = w3ResStudioDiagnostics(domainId, rf, null);
+        if (diagnostics.some(d => d.severity === 'error')) { setActiveStatus(formDiv, domainId, diagnostics.find(d => d.severity === 'error').message); return; }
+        if (!opts.api?.authoring?.saveEntry) { setActiveStatus(formDiv, domainId, '当前环境缺少 authoring.saveEntry 接口'); return; }
+        Promise.resolve(opts.api.authoring.saveEntry(domainId, payload)).then(res => {
+          if (!res?.ok) { setActiveStatus(formDiv, domainId, res?.error || '保存失败'); return; }
+          syncSavedEntryToCodex(domainId, payload.name);
+          setActiveStatus(formDiv, domainId, `✓ 已${res.replaced ? '更新' : '新增'}${label} ${res.entryName} -> ${res.bookName || res.book || ''}`);
+        }).catch(error => setActiveStatus(formDiv, domainId, `保存失败：${error.message || error}`));
+      };
+    }
+    return { id: domainId, ensureDraft, buildPayload, applyEntryToDraft, renderPreview, mountPane,
+      buildExportSpec() { const rf = ensureDraft(); return { domain: domainId, entries: [buildPayload(rf, true)], manifest: null, fileName: rf.name || rf.newBookName }; } };
+  }
 
 // ---- ui/studio/manifestAndCustomPlugin.js ----
 const DEFAULT_CUSTOM_ENABLED_SIGNALS = ['axis.temperature', 'axis.moisture', 'axis.mana'];
@@ -31523,12 +32102,19 @@ function createManifestAndCustomPlugin(deps) {
     const srcBook = entry._world || entry.world || entry.book || '';
     if (srcBook) xf.targetBook = srcBook;
     xf.name = entry.name || '';
-    const rawBody = entry.body || entry.content || (entry.rawEntry && entry.rawEntry.content) || '';
+    const rawBody = entry.body || entry.content || (entry.rawEntry && entry.rawEntry.content) || entry.sourceContent || '';
     const parsed = parseStudioYamlFields(rawBody);
     const srcFields = Object.assign({}, parsed.fields, entry.fields || {});
+    xf.sourceContent = rawBody;
+    xf.sourceEntry = entry.rawEntry || entry.sourceEntry || (rawBody ? { comment: entry.comment || entry.title, content: rawBody } : undefined);
+    const declaredKeys = new Set(((meta && meta.fields) || []).map(fd => fd.key));
+    xf._preservedExtraFields = Object.fromEntries(Object.entries(srcFields).filter(([key, value]) => !declaredKeys.has(key) && value != null && String(value).trim()));
     ((meta && meta.fields) || []).forEach(fd => {
       if (srcFields[fd.key] != null) xf.fields[fd.key] = String(srcFields[fd.key]);
       else xf.fields[fd.key] = fd.type === 'select' && Array.isArray(fd.options) && fd.options.length ? fd.options[0] : '';
+      if (/图鉴配图|配图|插图|图片|image|img|icon/i.test(fd.key) || fd.slot === 'illustration') {
+        xf.fields[fd.key] = studioNormalizeImageUrlInput(xf.fields[fd.key]);
+      }
     });
 
     xf.tempMin = 0;
@@ -31651,6 +32237,16 @@ function createManifestAndCustomPlugin(deps) {
     const cleanName = String(xf.name || '').trim() || (forEval ? `示例${(meta && meta.label) || '词条'}` : '');
     const prefix = (meta && meta.entryPrefix) || `[DLC][${(meta && meta.label) || domainId}]`;
     const rule = buildCustomDomainRule(xf, meta);
+    const declared = Object.assign({}, xf.fields || {});
+    ((meta && meta.fields) || []).forEach(fd => {
+      if (/图鉴配图|配图|插图|图片|image|img|icon/i.test(fd.key) || fd.slot === 'illustration') {
+        declared[fd.key] = studioNormalizeImageUrlInput(declared[fd.key]);
+      }
+    });
+    const extra = Object.assign({}, xf._preservedExtraFields || {});
+    Object.keys(extra).forEach(key => { if (Object.hasOwn(declared, key)) delete extra[key]; });
+    const contentLines = Object.entries({ ...declared, ...extra }).filter(([, value]) => value != null && String(value).trim()).map(([key, value]) => `  ${key}: ${value}`);
+    const content = contentLines.length ? [`${cleanName || '未命名词条'}:`, ...contentLines].join('\n') : undefined;
     return {
       bookMode: xf.bookMode,
       targetBook: xf.targetBook,
@@ -31658,7 +32254,10 @@ function createManifestAndCustomPlugin(deps) {
       bindGlobal: xf.bindGlobal,
       name: cleanName,
       comment: `${prefix}[${cleanName || '未命名词条'}]`,
-      fields: Object.assign({}, xf.fields || {}),
+      content,
+      sourceContent: xf.sourceContent,
+      sourceEntry: xf.sourceEntry,
+      fields: declared,
       rule
     };
   }
@@ -31973,7 +32572,7 @@ function createManifestAndCustomPlugin(deps) {
     }).join('');
 
     formDiv.innerHTML = `${renderStudioWorldbookSection(mf, books)}${renderSchemaFormHtml(MANIFEST_HEADER_SCHEMA, mf)}<div class="aw-dev-row">
-      <label style="display:flex;justify-content:space-between;align-items:center"><span>自定义词条字段表（键名 / 类型 / 选项 / 手账插槽 / 注入）</span><button type="button" class="aw-chip" data-aw-dev-m-add-field="1">+ 新增字段</button></label>
+      <label style="display:flex;justify-content:space-between;align-items:center"><span>自定义词条字段表（含“图鉴配图/图片”自动作为插画渲染并支持灯箱）</span><button type="button" class="aw-chip" data-aw-dev-m-add-field="1">+ 新增字段</button></label>
       ${fieldsRowsHtml}
     </div>${renderManifestLayoutConfigHtml(mf)}${renderManifestSignalSelectorHtml(mf, opts)}<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:4px">
       <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-dev-manifest-save="1">创建/更新该图鉴域到酒馆世界书</button>
@@ -32573,6 +33172,7 @@ function buildStudioLoadHaystack(domainId, entry, origIdx) {
     const pMeta = rawP.match(/^\s*(?:现象分类|现象性质|显现时机|现象烈度|关联趋势|适用大区|适用子区|常见地带|显现地带|时令倾向|时令)\s*[:：]\s*(.+)$/gm);
     if (pMeta) parts.push(pMeta.join(' '));
   } else {
+    parts.push(entry.category, entry.classification, entry.grade);
     if (entry._manifest) parts.push(entry._manifest.id, entry._manifest.label);
     if (Array.isArray(entry.tags)) parts.push(entry.tags.join(' '));
     if (entry.fields && typeof entry.fields === 'object') parts.push(Object.values(entry.fields).join(' '));
@@ -32628,7 +33228,12 @@ function createDevStudioController(ctx) {
     if (!clean) return;
     if (domainId === 'weather') UI.codexSelectedName = clean;
     else if (domainId === 'creature' && UI.creatureCodex) UI.creatureCodex.selected = clean;
-    else if (domainId === 'phenology') UI.phenologySelectedId = clean;
+    else if (domainId === 'plant' && UI.creatureCodex) {
+      UI.creatureCodex.subkind = 'plant';
+      UI.creatureCodex.selected = clean;
+    } else if (domainId === 'material' && UI.materialCodex) {
+      UI.materialCodex.selected = clean;
+    } else if (domainId === 'phenology') UI.phenologySelectedId = clean;
     if (c.pageRegistry && typeof c.pageRegistry.getPageState === 'function') {
       const st = c.pageRegistry.getPageState(domainId);
       if (st) st.selectedId = clean;
@@ -32645,6 +33250,8 @@ function createDevStudioController(ctx) {
   let weatherPlugin;
   let creaturePlugin;
   let phenologyPlugin;
+  let plantPlugin;
+  let materialPlugin;
   let customPlugin;
 
   function setActiveStatus(formDiv, domainId, msg) {
@@ -32652,6 +33259,8 @@ function createDevStudioController(ctx) {
     if (domainId === 'weather') weatherPlugin.ensureDraft().statusMsg = msg;
     else if (domainId === 'creature') creaturePlugin.ensureDraft().statusMsg = msg;
     else if (domainId === 'phenology') phenologyPlugin.ensureDraft().statusMsg = msg;
+    else if (domainId === 'plant') plantPlugin.ensureDraft().statusMsg = msg;
+    else if (domainId === 'material') materialPlugin.ensureDraft().statusMsg = msg;
     else if (domainId === '__manifest__') customPlugin.ensureManifestDraft().statusMsg = msg;
     else if (String(domainId).startsWith('custom_')) {
       let m = {};
@@ -32678,12 +33287,16 @@ function createDevStudioController(ctx) {
   weatherPlugin = createWeatherStudioPlugin(sharedDeps);
   creaturePlugin = createCreatureStudioPlugin(sharedDeps);
   phenologyPlugin = createPhenologyStudioPlugin(sharedDeps);
+  plantPlugin = createW3ResourceStudioPlugin('plant', sharedDeps);
+  materialPlugin = createW3ResourceStudioPlugin('material', sharedDeps);
   customPlugin = createManifestAndCustomPlugin(sharedDeps);
 
   const builtinPlugins = {
     weather: weatherPlugin,
     creature: creaturePlugin,
-    phenology: phenologyPlugin
+    phenology: phenologyPlugin,
+    plant: plantPlugin,
+    material: materialPlugin
   };
 
   studioWarmupAuthorSources(getHost(), getOpts());
@@ -32718,6 +33331,11 @@ function createDevStudioController(ctx) {
       const cat = domains && domains.getCatalog && domains.getCatalog('phenology');
       return (cat && cat.all) || [];
     }
+    if (domainId === 'plant' || domainId === 'material') {
+      const cat = domains && domains.getCatalog && domains.getCatalog('material');
+      const rows = (cat && (cat.all || cat.entries)) || [];
+      return rows.filter(entry => domainId === 'plant' ? entry.subkind === 'plant' : entry.subkind !== 'plant');
+    }
     if (domainId === '__manifest__') {
       const list = (domains && domains.list && domains.list()) || [];
       return list.filter(d => d && typeof d.id === 'string' && d.id.startsWith('custom_')).map(d => {
@@ -32737,7 +33355,7 @@ function createDevStudioController(ctx) {
     const UI = getUI();
     UI.devLastExportedJson = '';
     if (builtinPlugins[domainId]) {
-      const labels = { weather: '天象', creature: '魔物', phenology: '现象' };
+      const labels = { weather: '天象', creature: '魔物', phenology: '现象', plant: '植物', material: '材料' };
       const rawAuthor = studioResolveRawAuthorEntry(domainId, entry, opts);
       builtinPlugins[domainId].applyEntryToDraft(entry);
       const draft = builtinPlugins[domainId].ensureDraft();
@@ -32829,7 +33447,7 @@ function createDevStudioController(ctx) {
     const customDomains = ((opts.api && opts.api.domains && opts.api.domains.list && opts.api.domains.list()) || [])
       .filter(d => d && typeof d.id === 'string' && d.id.startsWith('custom_'));
 
-    const builtinDomains = new Set(['weather', 'creature', 'phenology', '__manifest__']);
+    const builtinDomains = new Set(['weather', 'creature', 'phenology', 'plant', 'material', '__manifest__']);
     let activeDomain = getActiveDomain();
     if (!builtinDomains.has(activeDomain) && !customDomains.some(d => d.id === activeDomain)) {
       activeDomain = 'weather';
@@ -32909,7 +33527,9 @@ function createDevStudioController(ctx) {
         ? '筛魔物/分类/栖息地…'
         : (activeDomain === 'phenology'
           ? '筛现象/趋势/地域…'
-          : '筛词条/关键词…'));
+          : (activeDomain === 'plant'
+            ? '筛植物/分类/地貌…'
+            : (activeDomain === 'material' ? '筛材料/分类/品质…' : '筛词条/关键词…'))));
 
     const buildLoadEntryOptionsHtml = queryStr => {
       const cleanQ = String(queryStr || '').trim();
@@ -32954,6 +33574,8 @@ function createDevStudioController(ctx) {
         <button type="button" class="aw-chip ${activeDomain === 'weather' ? 'aw-chip--on' : ''}" data-aw-dev-domain="weather">天象二创</button>
         <button type="button" class="aw-chip ${activeDomain === 'creature' ? 'aw-chip--on' : ''}" data-aw-dev-domain="creature">魔物二创</button>
         <button type="button" class="aw-chip ${activeDomain === 'phenology' ? 'aw-chip--on' : ''}" data-aw-dev-domain="phenology">现象二创</button>
+        <button type="button" class="aw-chip ${activeDomain === 'plant' ? 'aw-chip--on' : ''}" data-aw-dev-domain="plant">植物二创</button>
+        <button type="button" class="aw-chip ${activeDomain === 'material' ? 'aw-chip--on' : ''}" data-aw-dev-domain="material">材料二创</button>
         ${customTabsHtml}
         <button type="button" class="aw-chip ${activeDomain === '__manifest__' ? 'aw-chip--on' : ''}" data-aw-dev-domain="__manifest__">＋ 新建/管理图鉴域</button>
       </div>
@@ -34883,7 +35505,7 @@ function createMaterialCodexPage(ctx) {
         titleHtml = `<div class="aw-card-title">${renderUiIcon('material_crystal', 18)}<button type="button" class="aw-creature-fragment aw-creature-title-mask" data-aw-material-title-mask="1" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="hidden" aria-pressed="false" aria-label="${esc(idInfo.maskedTitle)}" title="点击临时翻开真名偷看一眼"><span class="aw-creature-mask" aria-hidden="true"></span></button><span>${esc(idInfo.displayTitle)}</span></div>`;
       }
 
-      const editBtnHtml = renderEditEntryBtnHtml(c, { domain: 'material', entryId: selectedId });
+      const editBtnHtml = renderEditEntryBtnHtml(c, { domain: 'material', entryId: selectedId, entry: selected });
       const admPillHtml = isGuaranteedSel
         ? '<span class="aw-tag-pill" data-aw-admission-badge="guaranteed">伴生显现中</span>'
         : `<span class="aw-tag-pill" data-aw-admission-badge="impact_only">${esc((selectedPres?.admission && selectedPres.admission.badgeText) || '按需唤醒 · 天象伴生')}</span>`;
@@ -35992,7 +36614,7 @@ function createCreatureCodexPage(ctx) {
         titleHtml = `<div class="aw-card-title">${renderUiIcon('plant_sprout', 18)}<button type="button" class="aw-creature-fragment aw-creature-title-mask" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="hidden" aria-pressed="false" aria-label="${esc(idInfo.maskedTitle)}" title="点击临时翻开真名偷看一眼"><span class="aw-creature-mask" aria-hidden="true"></span></button><span>${esc(idInfo.displayTitle)}</span></div>`;
       }
 
-      const editBtnHtml = renderEditEntryBtnHtml(c, { domain: 'creature', entryId: pid });
+      const editBtnHtml = renderEditEntryBtnHtml(c, { domain: 'plant', entryId: pid, entry: selected });
       const plantAdmPill = isGuaranteedPlantSel
         ? '<span class="aw-tag-pill" data-aw-admission-badge="guaranteed">伴生显现中</span>'
         : `<span class="aw-tag-pill" data-aw-admission-badge="impact_only">${esc((selectedPlantPres?.admission && selectedPlantPres.admission.badgeText) || '按需唤醒 · 天象伴生')}</span>`;
@@ -36301,7 +36923,7 @@ function createCreatureCodexPage(ctx) {
       const idInfo = formatCodexEntryIdentity(selected, 'plant', Boolean(selectedPlantKnown || view.browseAll));
 
       bindDetailEditEntryAction(readerDiv, c, {
-        domain: 'creature',
+        domain: 'plant',
         entry: selected,
         entryId: pid,
         onRender: triggerRender
@@ -38810,7 +39432,7 @@ function createMasterControlCodexPage(ctx) {
       : '<div class="aw-note-muted">无拦截跳过或世界书解析告警</div>';
 
     const payloadsHtml = injectedPayloads.length
-      ? injectedPayloads.map(slot => `<div style="margin-top:4px"><div style="font-weight:700;font-size:10px">${esc(slot.label || slot.slotId || '-')} (${esc(slot.varKey || slot.slotId || '-')}) · ${esc(String(slot.estimatedChars ?? 0))} 字 / ~${esc(String(slot.estimatedTokens ?? 0))} Tokens</div><pre data-aw-debug-payload-slot="${esc(slot.slotId || '')}" style="margin:2px 0 0;padding:5px 7px;max-height:140px;overflow:auto;white-space:pre-wrap;word-break:break-all;border-radius:5px;border:1px solid var(--aw-book-line);background:color-mix(in srgb,var(--aw-book-page-deep) 55%,#fff);font-size:9.8px;line-height:1.42">${esc(slot.text || '')}</pre></div>`).join('')
+      ? injectedPayloads.map(slot => `<div style="margin-top:4px"><div style="font-weight:700;font-size:10px">${esc(slot.label || slot.slotId || '-')} (${esc(slot.varKey || slot.slotId || '-')}) · ${esc(String(slot.estimatedChars ?? 0))} 字 / ~${esc(String(slot.estimatedTokens ?? 0))} Tokens</div><pre data-aw-debug-payload-slot="${esc(slot.slotId || '')}" style="margin:2px 0 0;padding:5px 7px;max-height:140px;overflow:auto;white-space:pre-wrap;word-break:break-all;border-radius:5px;border:1px solid var(--aw-book-line);background:color-mix(in srgb,var(--aw-book-page-deep) 55%,var(--aw-book-page-bg));font-size:9.8px;line-height:1.42">${esc(slot.text || '')}</pre></div>`).join('')
       : '<div class="aw-note-muted">本轮无非空槽位写入</div>';
 
     return `<div style="display:flex;flex-direction:column;gap:5px;font-size:10.2px;line-height:1.45" data-aw-debug-report-content="1">
@@ -38979,7 +39601,7 @@ function createMasterControlCodexPage(ctx) {
     const tokenOpen = Boolean(UI.tokenStatsOpen || UI.modTokenDetailsOpen);
     const wbRep = verState.wbReport || {};
     const verSig = `${verState.showRedDot}|${wbRep.status}|${wbRep.installedWorldbookLabel}|${verState.latestFrontend ? verState.latestFrontend.raw : ''}|${verState.compatibleFrontend ? verState.compatibleFrontend.raw : ''}|${verState.checkedAt}|${verState.remoteError}`;
-    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${tokenOpen}|${UI.toolbarOrientation}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${verSig}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}|${creatureEnabled}|${pureChassis}|${occultEnabled}|${frequency ? frequency.preset : ''}|${moduleState.material}|${shortcutState.floating}|${shortcutState.tavern}|${shortcutState.input}|${wakeQuotaSig}|${debugSig}`;
+    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${tokenOpen}|${UI.toolbarOrientation}|${UI.codexTheme}|${UI.iconMode}|${UI.fbookStyle}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${verSig}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}|${creatureEnabled}|${pureChassis}|${occultEnabled}|${frequency ? frequency.preset : ''}|${moduleState.material}|${shortcutState.floating}|${shortcutState.tavern}|${shortcutState.input}|${wakeQuotaSig}|${debugSig}`;
     const tokenSig = JSON.stringify([tStats, rMode, pureChassis, cBrief, srBrief, hasCreature, creatureEnabled, tokenInfo.extraItems]);
     const tokenHtml = tokenStatsHelper.buildCollapsibleTokenStatsHtml(tokenInfo, tokenOpen, 'data-aw-mod-token-stats="1"');
 
@@ -39063,7 +39685,7 @@ function createMasterControlCodexPage(ctx) {
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
         <span class="aw-mod-info"><span class="aw-mod-name">可选图鉴快捷入口</span><span class="aw-mod-desc">随行图鉴典籍默认开启；其余快捷入口可按需开启，地图工具栏始终保留图鉴入口。</span></span>
       </div>
-      ${[['floating', '随行图鉴典籍（全局悬浮）'], ['tavern', '酒馆魔棒图鉴项'], ['input', '输入框上方图鉴按钮']].map(([id, label]) => `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><span class="aw-mod-name">${label}</span><span class="aw-chip-row" style="flex-shrink:0;white-space:nowrap">${id === 'floating' ? '<button type="button" class="aw-chip" data-aw-fbook-reset="1">复位典籍位置</button>' : ''}<button type="button" class="aw-mod-toggle ${shortcutState[id] ? 'aw-mod-toggle--on' : ''}" data-aw-codex-shortcut="${id}">${shortcutState[id] ? '已开启' : '已关闭'}</button></span></div>`).join('')}
+      ${[['floating', '随行图鉴典籍（全局悬浮）'], ['tavern', '酒馆魔棒图鉴项'], ['input', '输入框上方图鉴按钮']].map(([id, label]) => `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap"><span class="aw-mod-name">${label}</span><span class="aw-chip-row" style="flex-shrink:0;white-space:nowrap">${id === 'floating' ? `<button type="button" class="aw-chip ${(UI.fbookStyle || 'tome') !== 'minimal' ? 'aw-chip--on' : ''}" data-aw-fbook-style="tome" title="精装硬壳小书外观">典籍精装</button><button type="button" class="aw-chip ${UI.fbookStyle === 'minimal' ? 'aw-chip--on' : ''}" data-aw-fbook-style="minimal" title="极简软角徽章外观">极简软角徽章</button><button type="button" class="aw-chip" data-aw-fbook-reset="1">复位典籍位置</button>` : ''}<button type="button" class="aw-mod-toggle ${shortcutState[id] ? 'aw-mod-toggle--on' : ''}" data-aw-codex-shortcut="${id}">${shortcutState[id] ? '已开启' : '已关闭'}</button></span></div>`).join('')}
     </div>`;
 
     modulesHtml += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:4px">
@@ -39078,7 +39700,7 @@ function createMasterControlCodexPage(ctx) {
     </div>`;
 
     modulesHtml += '</section>';
-    let entryHtml = `<section class="aw-master-card" data-aw-master-card="entry"><h3>入口与界面</h3><div class="aw-chip-row" style="margin-bottom:6px"><span class="aw-mod-name">图鉴主题</span>${[['journal','手札'],['parchment','羊皮卷'],['archive','档案馆'],['minimal','极简']].map(([id,label]) => `<button type="button" class="aw-chip ${UI.codexTheme === id ? 'aw-chip--on' : ''}" data-aw-master-theme="${id}">${label}</button>`).join('')}</div><div class="aw-mod-row">
+    let entryHtml = `<section class="aw-master-card" data-aw-master-card="entry"><h3>入口与界面</h3><div class="aw-chip-row" style="margin-bottom:6px"><span class="aw-mod-name">图鉴排版</span>${[['journal','手札'],['parchment','羊皮卷'],['archive','档案馆'],['minimal','极简']].map(([id,label]) => `<button type="button" class="aw-chip ${UI.codexTheme === id ? 'aw-chip--on' : ''}" data-aw-master-theme="${id}">${label}</button>`).join('')}</div><div class="aw-chip-row" style="margin-bottom:6px"><span class="aw-mod-name">图标配色</span><button type="button" class="aw-chip ${UI.iconMode !== 'mono' ? 'aw-chip--on' : ''}" data-aw-icon-mode="svg">原版彩线 SVG</button><button type="button" class="aw-chip ${UI.iconMode === 'mono' ? 'aw-chip--on' : ''}" data-aw-icon-mode="mono">素色墨线 SVG</button></div><div class="aw-mod-row">
       <span class="aw-mod-name">界面布局编辑</span>
       <span class="aw-chip-row">
         <button type="button" class="aw-chip" data-aw-tb-orient="1" title="切换工具栏展开方向：横排 / 竖排">${UI.toolbarOrientation === 'col' ? '工具栏:竖排' : '工具栏:横排'}</button>
@@ -39096,7 +39718,20 @@ function createMasterControlCodexPage(ctx) {
     ];
     const wDisp = UI.memoWidthPct > 0 ? `${UI.memoWidthPct}%` : '默认';
     const hDisp = UI.memoHeightPct > 0 ? `${UI.memoHeightPct}%` : '默认';
-    entryHtml += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:4px">
+    entryHtml += `<div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:5px" data-aw-bracket-box="1">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
+        <span class="aw-mod-name">正文天象识别框</span>
+        <span style="font-size:10px;opacity:0.86">当前：<b>${esc(bPair.open)}天象名${esc(bPair.close)}</b></span>
+      </div>
+      <div style="display:flex;gap:4px;flex-wrap:wrap">
+        ${bracketPresets.map(([val, lbl]) => `<button type="button" class="aw-chip ${bPair.raw === val ? 'aw-chip--on' : ''}" data-aw-bracket="${esc(val)}">${esc(lbl)}</button>`).join('')}
+      </div>
+      <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap">
+        <input type="text" class="aw-master-input" style="flex:1 1 110px;min-width:92px;height:24px;max-height:24px;box-sizing:border-box" data-aw-bracket-input="1" value="${esc(UI.bracketDraft || bPair.raw)}" placeholder="自定义成对框如 〔〕">
+        <button type="button" class="aw-chip" data-aw-bracket-apply="1">应用自定义</button>
+      </div>
+    </div>
+    <div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:4px">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
         <span class="aw-mod-info"><span class="aw-mod-name">纯底盘推演（自由留白）</span><span class="aw-mod-desc">开启后停用预设图鉴抽卡，只给 AI 基本天色、气候和环境感受，剧情怎么演由你决定。</span></span>
         <button type="button" class="aw-mod-toggle ${pureChassis ? 'aw-mod-toggle--on' : ''}" data-aw-pure-chassis="1">${pureChassis ? '已开启' : '已关闭'}</button>
@@ -39106,7 +39741,7 @@ function createMasterControlCodexPage(ctx) {
     entryHtml += '</section>';
     let advancedHtml = `<section class="aw-master-card" data-aw-master-card="advanced"><h3>高级偏好</h3><div class="aw-mod-row" style="flex-direction:column;align-items:stretch;gap:4px">
       <details class="aw-mod-details">
-        <summary>随机池避让 / 演算强度 / 识别框 / 手账参数</summary>
+        <summary>随机池避让 / 演算强度 / 手账与地标参数</summary>
         <div style="display:flex;flex-direction:column;gap:7px">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
             <span class="aw-mod-name">防看腻：预报隐藏已收录天象</span>
@@ -39126,19 +39761,6 @@ function createMasterControlCodexPage(ctx) {
               <button type="button" class="aw-chip ${rMode !== 'realism' ? 'aw-chip--on' : ''}" data-aw-realism="atmosphere">氛围感渲染</button>
               <button type="button" class="aw-chip ${rMode === 'realism' ? 'aw-chip--on' : ''}" data-aw-realism="realism">最真实演算(测试版)</button>
             </span>
-          </div>
-          <div style="display:flex;flex-direction:column;gap:4px">
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
-              <span class="aw-mod-name">正文天象识别框</span>
-              <span style="font-size:10px;opacity:0.82">当前：<b>${esc(bPair.open)}天象名${esc(bPair.close)}</b></span>
-            </div>
-            <div style="display:flex;gap:4px;flex-wrap:wrap">
-              ${bracketPresets.map(([val, lbl]) => `<button type="button" class="aw-chip ${bPair.raw === val ? 'aw-chip--on' : ''}" data-aw-bracket="${esc(val)}">${esc(lbl)}</button>`).join('')}
-            </div>
-            <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap">
-              <input type="text" class="aw-master-input" style="flex:1;min-width:92px" data-aw-bracket-input="1" value="${esc(UI.bracketDraft || bPair.raw)}" placeholder="自定义成对框如 〔〕">
-              <button type="button" class="aw-chip" data-aw-bracket-apply="1">应用自定义</button>
-            </div>
           </div>
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
             <span class="aw-mod-name">手账自动收录</span>
@@ -39306,6 +39928,61 @@ function createMasterControlCodexPage(ctx) {
       UI.tokenStatsOpen = open;
       UI.modTokenDetailsOpen = open;
       savePrefs();
+    });
+
+    const fbookResetBtn = mp.querySelector('[data-aw-fbook-reset]');
+    if (fbookResetBtn) {
+      fbookResetBtn.onclick = ev => {
+        ev.stopPropagation();
+        const reg = getHudRegistry();
+        if (reg && typeof reg.resetBookPosition === 'function') {
+          reg.resetBookPosition(c);
+        } else {
+          UI.codexBookPos = { xRatio: null, yRatio: 0.72, side: 'right', docked: false };
+          savePrefs();
+        }
+        if (reg && typeof reg.syncHostCodexShortcuts === 'function') reg.syncHostCodexShortcuts(c);
+        renderMaster(true);
+      };
+    }
+
+    mp.querySelectorAll('[data-aw-fbook-style]').forEach(btn => {
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        UI.fbookStyle = btn.getAttribute('data-aw-fbook-style') === 'minimal' ? 'minimal' : 'tome';
+        savePrefs();
+        const reg = getHudRegistry();
+        if (reg && typeof reg.syncHostCodexShortcuts === 'function') reg.syncHostCodexShortcuts(c);
+        if (reg && typeof reg.resetBookPosition === 'function' && UI.codexBookPos) {
+          const doc = (UI.codexModal && UI.codexModal.ownerDocument) || UI.hostDoc || UI.doc;
+          const bookEl = doc && typeof doc.getElementById === 'function' ? doc.getElementById('__aw_codex_floating_book__') : null;
+          if (bookEl) bookEl.setAttribute('data-aw-fbook-style', UI.fbookStyle);
+        }
+        renderMaster(true);
+      };
+    });
+
+    mp.querySelectorAll('[data-aw-master-theme]').forEach(btn => {
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        UI.codexTheme = btn.getAttribute('data-aw-master-theme') || 'journal';
+        if (UI.codexModal && typeof UI.codexModal.setAttribute === 'function') {
+          UI.codexModal.setAttribute('data-aw-book-theme', UI.codexTheme);
+        }
+        savePrefs();
+        renderAll(true);
+        renderMaster(true);
+      };
+    });
+
+    mp.querySelectorAll('[data-aw-icon-mode]').forEach(btn => {
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        UI.iconMode = btn.getAttribute('data-aw-icon-mode') === 'mono' ? 'mono' : 'svg';
+        savePrefs();
+        renderAll(true);
+        renderMaster(true);
+      };
     });
 
     const tbOrientBtn = mp.querySelector('[data-aw-tb-orient]');
@@ -42002,7 +42679,7 @@ function createMapCustomLandmarks(ctx) {
           UI.landmarkHeight = v;
           if (pop.style && typeof pop.style.setProperty === 'function') pop.style.setProperty('--aw-window-height', `${v}px`);
         },
-        minW: 280, maxW: 560, minH: 300, maxH: 720,
+        minW: 280, minH: 300,
         resetW: 348, resetH: 490
       });
     }
@@ -43913,10 +44590,12 @@ function createMapHudLayoutEditor(ctx) {
     if (!UI.windowScales) UI.windowScales = {};
     if (!UI.hudPos) UI.hudPos = {};
     const direction = getHudScaleDirection(targets, target, el, rect, anchor);
+    const hostW = Math.max(320, (anchor && (anchor.clientWidth || anchor.offsetWidth)) || 1280);
+    const hostH = Math.max(240, (anchor && (anchor.clientHeight || anchor.offsetHeight)) || 800);
     const hudBoxCfgs = {
-      subreg: { getW: () => UI.subRegWidth, setW: v => { UI.subRegWidth = v; }, getH: () => UI.subRegHeight, setH: v => { UI.subRegHeight = v; }, unit: 'px', minW: 240, maxW: 560, minH: 220, maxH: 680 },
-      settings: { getW: () => UI.settingsWidth, setW: v => { UI.settingsWidth = v; }, getH: () => UI.settingsMaxHeightPct, setH: v => { UI.settingsMaxHeightPct = v; }, minW: 210, maxW: 520, minH: 28, maxH: 94 },
-      detail: { getW: () => UI.cardWidth, setW: v => { UI.cardWidth = v; }, getH: () => UI.cardMaxHeightPct, setH: v => { UI.cardMaxHeightPct = v; }, minW: 240, maxW: 540, minH: 40, maxH: 92 }
+      subreg: { getW: () => UI.subRegWidth, setW: v => { UI.subRegWidth = v; }, getH: () => UI.subRegHeight, setH: v => { UI.subRegHeight = v; }, unit: 'px', minW: 240, maxW: Math.max(240, hostW - 16), minH: 220, maxH: Math.max(220, hostH - 16) },
+      settings: { getW: () => UI.settingsWidth, setW: v => { UI.settingsWidth = v; }, getH: () => UI.settingsMaxHeightPct, setH: v => { UI.settingsMaxHeightPct = v; }, minW: 210, maxW: Math.max(210, hostW - 16), minH: 28, maxH: 96 },
+      detail: { getW: () => UI.cardWidth, setW: v => { UI.cardWidth = v; }, getH: () => UI.cardMaxHeightPct, setH: v => { UI.cardMaxHeightPct = v; }, minW: 240, maxW: Math.max(240, hostW - 16), minH: 40, maxH: 96 }
     };
     const boxCfg = hudBoxCfgs[target];
     const startW = boxCfg ? boxCfg.getW() : 0;
@@ -44792,7 +45471,7 @@ function createMapModulesAndSettings(ctx) {
       setW: v => { UI.settingsWidth = v; },
       getH: () => num(UI.settingsMaxHeightPct, 62),
       setH: v => { UI.settingsMaxHeightPct = v; },
-      minW: 210, maxW: 520, minH: 28, maxH: 94,
+      minW: 210, minH: 28, maxH: 96,
       resetW: 256, resetH: 62
     });
 
@@ -45106,17 +45785,21 @@ function createMapHudPanels(ctx) {
     const extraAxisDims = buildExtraAxisDimensions(snap);
     const extraAxisSig = extraAxisDims.map(d => `${d.id}:${d.displayValue}`).join(',');
     const cardKey = `${UI.msgId}|${rid}|${displaySubId}|${isSanctuaryHere}|${UI.iconMode}|${dispBase.label}|${dispSpecial && dispSpecial.name}|${isHere && snap.localSurprise && snap.localSurprise.name}|${snap.eternalNight}|${globalSig}|${effT}|${effW}|${effM}|${extraAxisSig}|${UI.showMageTuner}|${UI.candsCollapsed}|${syncRaw}|${pinSig}|${resourceSig}|${curBias.temp},${curBias.moist},${curBias.magic}`;
-    const wasVisible = dc.style.display === 'block';
-    dc.style.display = 'block';
+    const wasVisible = dc.style.display === 'flex' || dc.style.display === 'block';
+    dc.style.display = 'flex';
     if (!forceRebuild && wasVisible && dc._awKey === cardKey) return;
     dc._awKey = cardKey;
 
-    let html = '<div class="aw-card-head">';
+    const prevScrollEl = dc.querySelector ? dc.querySelector('.aw-detail-scroll') : null;
+    const prevScrollTop = prevScrollEl ? (prevScrollEl.scrollTop || 0) : 0;
+
+    let html = '<div class="aw-card-head" style="flex-shrink:0">';
     const headIcon = isSanctuaryHere ? 'grace' : (dispSpecial ? dispSpecial.icon : dispBase.icon);
     const subTagName = activeSubRow ? activeSubRow.name : ((isHere && snap.currentSubRegion) ? snap.currentSubRegion.name : '');
     html += `<div class="aw-card-title">${renderWeatherIcon(headIcon, UI.iconMode, 18)}<span>${esc(reg.name)}</span>${isHere ? '<span class="aw-tag-pill">当前所在</span>' : ''}${subTagName ? `<span class="aw-tag-pill">${esc(subTagName)}</span>` : ''}${isHere && snap.ascension && snap.ascension.active ? `<span class="aw-tag-pill" title="尊位冠冕共鸣">${esc(snap.ascension.tierLabel)}</span>` : ''}${reg.narrativeSync ? `<span class="aw-tag-pill" title="已自动从正文${esc(reg.narrativeSync.source)}同步最新气象">${esc(reg.narrativeSync.source)}同步</span>` : ''}</div>`;
     html += `<span style="display:inline-flex;align-items:center;gap:4px"><button type="button" class="aw-chip" data-aw-open-subreg="${esc(rid)}" title="查看全大陆15大区竖版子区天气预报">子区实况</button><button type="button" class="aw-close-btn" data-aw-close="1">✕</button></span>`;
     html += '</div>';
+    html += '<div class="aw-detail-scroll">';
 
     if (isSanctuaryHere) {
       html += `<div class="aw-note-muted">实况：<b>结界内：恒温常润（庇护生效中）</b></div>`;
@@ -45243,9 +45926,12 @@ function createMapHudPanels(ctx) {
     if (meta && meta.notes) {
       html += `<div class="aw-card-sec aw-note-muted">区域气候志：${esc(meta.notes)}</div>`;
     }
+    html += '</div>';
     html += cornerGripHtml('1', '自由拖角调整宽高 · 双击还原默认', 'aw-detail-foot');
 
     dc.innerHTML = html;
+    const nextScrollEl = dc.querySelector ? dc.querySelector('.aw-detail-scroll') : null;
+    if (nextScrollEl && prevScrollTop > 0) nextScrollEl.scrollTop = prevScrollTop;
     const detailResizeGrip = dc.querySelector('[data-aw-resize]');
     bindCornerResizeGrip(makeGripCtx(), detailResizeGrip, dc, {
       hudKey: 'detail',
@@ -45257,7 +45943,7 @@ function createMapHudPanels(ctx) {
       setW: v => { UI.cardWidth = v; },
       getH: () => num(UI.cardMaxHeightPct, 76),
       setH: v => { UI.cardMaxHeightPct = v; },
-      minW: 240, maxW: 540, minH: 40, maxH: 92,
+      minW: 240, minH: 40, maxH: 96,
       resetW: 350, resetH: 76
     });
     const closeBtn = dc.querySelector('[data-aw-close]');
@@ -45510,7 +46196,7 @@ function createMapHudPanels(ctx) {
       setW: v => { UI.subRegWidth = v; },
       getH: () => num(UI.subRegHeight, 420),
       setH: v => { UI.subRegHeight = v; },
-      minW: 240, maxW: 560, minH: 220, maxH: 680,
+      minW: 240, minH: 220,
       resetW: 340, resetH: 420
     });
     const closeBtn = pop.querySelector('[data-aw-sr-close]');
@@ -45743,55 +46429,59 @@ const MB_STICKER_PACKS = {
   wiki: {
     label: 'Wiki天象',
     items: [
-      { emoji: '✦', iconKey: 'celestial', label: '彗星' },
-      { emoji: '✦', iconKey: 'celestial', label: '流星' },
-      { emoji: '✦', iconKey: 'clear_night', label: '蓝月' },
-      { emoji: '✦', iconKey: 'sun', label: '白夜' },
-      { emoji: '✦', iconKey: 'celestial', label: '星穹' },
-      { emoji: '✦', iconKey: 'thunder', label: '雷暴' },
-      { emoji: '✦', iconKey: 'snow', label: '霜雪' },
-      { emoji: '✦', iconKey: 'grace', label: '圣光' },
-      { emoji: '✦', iconKey: 'sovereign', label: '冠冕' },
-      { emoji: '✦', iconKey: 'tell_story', label: '卷轴' },
-      { emoji: '✦', iconKey: 'compass', label: '星盘' },
-      { emoji: '✦', iconKey: 'arcane_orb', label: '魔潮' }
+      { emoji: '✦', iconKey: 'stk_comet', label: '彗星' },
+      { emoji: '✦', iconKey: 'stk_meteor', label: '流星' },
+      { emoji: '✦', iconKey: 'stk_bluemoon', label: '蓝月' },
+      { emoji: '✦', iconKey: 'stk_whitenight', label: '白夜' },
+      { emoji: '✦', iconKey: 'stk_firmament', label: '星穹' },
+      { emoji: '✦', iconKey: 'stk_thunder', label: '雷暴' },
+      { emoji: '✦', iconKey: 'stk_frost', label: '霜雪' },
+      { emoji: '✦', iconKey: 'stk_grace', label: '圣光' },
+      { emoji: '✦', iconKey: 'stk_crown', label: '冠冕' },
+      { emoji: '✦', iconKey: 'stk_scroll', label: '卷轴' },
+      { emoji: '✦', iconKey: 'stk_astrolabe', label: '星盘' },
+      { emoji: '✦', iconKey: 'stk_manatide', label: '魔潮' }
     ]
   },
   mood: {
     label: '心情情绪',
     items: [
-      { emoji: '✦', iconKey: 'tell_story', label: '开心' },
-      { emoji: '✦', iconKey: 'grace', label: '欣喜' },
-      { emoji: '✦', iconKey: 'pheno_wave', label: '难过' },
-      { emoji: '✦', iconKey: 'rain', label: '悲伤' },
-      { emoji: '✦', iconKey: 'clear_night', label: '安心' },
-      { emoji: '✦', iconKey: 'peek_eye', label: '动容' },
-      { emoji: '✦', iconKey: 'thunder', label: '生气' },
-      { emoji: '✦', iconKey: 'clear_night', label: '困倦' },
-      { emoji: '✦', iconKey: 'peek_eye', label: '沉思' },
-      { emoji: '✦', iconKey: 'celestial', label: '惊艳' },
-      { emoji: '✦', iconKey: 'grace', label: '心动' },
-      { emoji: '✦', iconKey: 'tell_story', label: '陪伴' }
+      { emoji: '✦', iconKey: 'stk_happy', label: '开心' },
+      { emoji: '✦', iconKey: 'stk_joy', label: '欣喜' },
+      { emoji: '✦', iconKey: 'stk_sad', label: '难过' },
+      { emoji: '✦', iconKey: 'stk_sorrow', label: '悲伤' },
+      { emoji: '✦', iconKey: 'stk_peace', label: '安心' },
+      { emoji: '✦', iconKey: 'stk_touched', label: '动容' },
+      { emoji: '✦', iconKey: 'stk_angry', label: '生气' },
+      { emoji: '✦', iconKey: 'stk_sleepy', label: '困倦' },
+      { emoji: '✦', iconKey: 'stk_ponder', label: '沉思' },
+      { emoji: '✦', iconKey: 'stk_amazed', label: '惊艳' },
+      { emoji: '✦', iconKey: 'stk_heart', label: '心动' },
+      { emoji: '✦', iconKey: 'stk_company', label: '陪伴' }
     ]
   },
   travel: {
     label: '旅途小物',
     items: [
-      { emoji: '✦', iconKey: 'flora_leaf', label: '花瓣' },
-      { emoji: '✦', iconKey: 'plant_sprout', label: '四叶草' },
-      { emoji: '☕', iconKey: 'camp', label: '热茶' },
-      { emoji: '✦', iconKey: 'camp', label: '篝火' },
-      { emoji: '✦', iconKey: 'tell_story', label: '羽毛笔' },
-      { emoji: '✦', iconKey: 'pheno_wave', label: '吟游琴' },
-      { emoji: '✦', iconKey: 'crossed_swords', label: '佩剑' },
-      { emoji: '✦', iconKey: 'tell_story', label: '信笺' },
-      { emoji: '✦', iconKey: 'flora_leaf', label: '蝶影' },
-      { emoji: '✦', iconKey: 'pin', label: '足迹' },
-      { emoji: '✦', iconKey: 'grace', label: '缎带' },
-      { emoji: '✦', iconKey: 'celestial', label: '星标' }
+      { emoji: '✦', iconKey: 'stk_petal', label: '花瓣' },
+      { emoji: '✦', iconKey: 'stk_clover', label: '四叶草' },
+      { emoji: '✦', iconKey: 'stk_teacup', label: '热茶' },
+      { emoji: '✦', iconKey: 'stk_campfire', label: '篝火' },
+      { emoji: '✦', iconKey: 'stk_quill', label: '羽毛笔' },
+      { emoji: '✦', iconKey: 'stk_lyre', label: '吟游琴' },
+      { emoji: '✦', iconKey: 'stk_sword', label: '佩剑' },
+      { emoji: '✦', iconKey: 'stk_letter', label: '信笺' },
+      { emoji: '✦', iconKey: 'stk_butterfly', label: '蝶影' },
+      { emoji: '✦', iconKey: 'stk_footprints', label: '足迹' },
+      { emoji: '✦', iconKey: 'stk_ribbon', label: '缎带' },
+      { emoji: '✦', iconKey: 'stk_starbadge', label: '星标' }
     ]
   }
 };
+
+const MB_STICKER_LABEL_TO_ICON = Object.fromEntries(
+  Object.values(MB_STICKER_PACKS).flatMap(pack => (pack.items || []).map(it => [it.label, it.iconKey]))
+);
 
 function makePageRulingBg(rulingId, strokeHexEncoded, lineH) {
   const lh = Math.max(20, Math.min(56, Math.round(Number(lineH) || 28)));
@@ -47078,13 +47768,19 @@ function createMemoBookController(host, options) {
       const posTrans = `left:${s.xPct}%;top:${s.yPct}%;${dimStyle}transform:translate(-50%,-50%) rotate(${s.rot}deg);`;
       // Keep the sticker content strictly at its true user zIndex (never pull selected content above foreground layers!)
       const styleStr = `${posTrans}z-index:${baseZ};`;
+      const stkIconKey = (!isImg && !isText)
+        ? (s.iconKey || MB_STICKER_LABEL_TO_ICON[s.label] || ((UI_ICON_PATHS[s.emoji] || SVG_PATHS[s.emoji]) ? s.emoji : ''))
+        : '';
+      const stkRenderHtml = stkIconKey
+        ? renderUiIcon(stkIconKey, Number(s.size) || 28, { color: s.color || 'currentColor' })
+        : escMb(s.emoji);
       const bodyHtml = isImg
         ? `<img class="aw-mb-stk-img" src="${escMb(resolvedSrc)}" alt="${escMb(s.label || '贴图')}" draggable="false">`
-        : (isText ? `<span class="aw-mb-stk-txt">${escMb(s.emoji)}</span>` : escMb(s.emoji));
+        : (isText ? `<span class="aw-mb-stk-txt">${escMb(s.emoji)}</span>` : `<span class="aw-mb-stk-svg" data-aw-mb-svg-key="${escMb(stkIconKey)}">${stkRenderHtml}</span>`);
       if (isSel) {
-        const colorBtns = isText
+        const colorBtns = (isText || Boolean(stkIconKey))
           ? MB_TEXT_COLORS.map(c => `<button type="button" class="aw-mb-colordot${s.color === c.id ? ' aw-mb-colordot--on' : ''}" style="background:${c.id}" data-aw-mb-stkrecolor="${escMb(s.id)}:${c.id}" title="直接换色：${c.label}"></button>`).join('') +
-            `<input type="color" value="${escMb(/^#[0-9a-f]{6}$/i.test(String(s.color || '')) ? s.color : '#2d2013')}" data-aw-mb-stkcolpick="${escMb(s.id)}" title="自选任意字体颜色" style="width:18px;height:16px;padding:0;border:none;background:transparent;cursor:pointer">`
+            `<input type="color" value="${escMb(/^#[0-9a-f]{6}$/i.test(String(s.color || '')) ? s.color : '#2d2013')}" data-aw-mb-stkcolpick="${escMb(s.id)}" title="自选任意颜色" style="width:18px;height:16px;padding:0;border:none;background:transparent;cursor:pointer">`
           : '';
         const stepVal = isImg ? 12 : 2;
         const resetBtn = (hasBoxW || hasBoxH)
@@ -47095,7 +47791,7 @@ function createMemoBookController(host, options) {
         const handles = `<span class="aw-mb-stk-rot-stem"></span><span class="aw-mb-stk-rot-knob" data-aw-mb-stkrot="${escMb(s.id)}" title="按住围绕中心自由旋转（支持倒转）"></span><button type="button" class="aw-mb-stk-del-x" data-aw-mb-stkdel="${escMb(s.id)}" title="撕下贴纸">✕</button><span class="aw-mb-stk-resize-grip" data-aw-mb-stksize="${escMb(s.id)}" title="按住单角自由拉宽、拉高与缩放">↘</span>`;
         const mirrorHtml = isImg
           ? `<span class="aw-mb-stk-mirror"><span style="display:block;width:${s.size}px;${hasBoxH ? `height:${s.boxH}px;` : `height:${s.size}px;`}"></span></span>`
-          : `<span class="aw-mb-stk-mirror">${isText ? escMb(s.emoji) : escMb(s.emoji)}</span>`;
+          : `<span class="aw-mb-stk-mirror">${isText ? escMb(s.emoji) : stkRenderHtml}</span>`;
         selCtrlHtml = `<span class="aw-mb-stk-ctrlwrap" data-aw-mb-ctrlfor="${escMb(s.id)}" style="${posTrans}z-index:9500;">${handles}${mirrorHtml}${selBar}</span>`;
       }
       const cls = `aw-mb-sticker${isText ? ' aw-mb-sticker--text' : ''}${isSel ? ' aw-mb-sticker--sel' : ''}`;
@@ -47681,19 +48377,28 @@ function createMemoBookController(host, options) {
         .slice()
         .sort((a, b) => (Number(a.zIndex) || 10) - (Number(b.zIndex) || 10));
       return Promise.all(list.map(s => {
-        if (s.kind !== 'image') return Promise.resolve(null);
-        const src = s.src || (s.favId && favMap && favMap[s.favId]) || '';
-        return loadCanvasStickerImage(doc, src);
+        if (s.kind === 'image') {
+          const src = s.src || (s.favId && favMap && favMap[s.favId]) || '';
+          return loadCanvasStickerImage(doc, src);
+        }
+        if (s.kind !== 'text') {
+          const stkKey = s.iconKey || MB_STICKER_LABEL_TO_ICON[s.label] || ((UI_ICON_PATHS[s.emoji] || SVG_PATHS[s.emoji]) ? s.emoji : '');
+          if (stkKey && typeof getStickerSvgDataUrl === 'function') {
+            return loadCanvasStickerImage(doc, getStickerSvgDataUrl(stkKey, s.color || ink));
+          }
+        }
+        return Promise.resolve(null);
       })).then(imgs => {
         const scale = W / 440;
         list.forEach((s, idx) => {
           ctx.save();
           ctx.translate(((Number(s.xPct) || 50) / 100) * W, ((Number(s.yPct) || 50) / 100) * H);
           ctx.rotate(((Number(s.rot) || 0) * Math.PI) / 180);
-          if (s.kind === 'image') {
+          if (s.kind === 'image' || (s.kind !== 'text' && imgs[idx])) {
             const img = imgs[idx];
             if (img) {
-              const dw = Math.max(32, Math.round((Number(s.size) || 88) * scale));
+              const baseSz = s.kind === 'image' ? (Number(s.size) || 88) : (Number(s.size) || 28);
+              const dw = Math.max(20, Math.round(baseSz * scale));
               const dh = (isFinite(Number(s.boxH)) && Number(s.boxH) > 0)
                 ? Math.round(Number(s.boxH) * scale)
                 : (img.width ? Math.round(dw * ((img.height || dw) / img.width)) : dw);
@@ -47831,14 +48536,16 @@ function createMemoBookController(host, options) {
       };
     }
     const cleanTxt = String(rawInput || '').trim();
-    const isText = Array.from(cleanTxt).length > 3 || /[a-zA-Z0-9\u4e00-\u9fa5]/.test(cleanTxt);
+    const mappedIconKey = o.iconKey || MB_STICKER_LABEL_TO_ICON[o.label] || ((UI_ICON_PATHS[cleanTxt] || SVG_PATHS[cleanTxt]) ? cleanTxt : '');
+    const isText = !mappedIconKey && (Array.from(cleanTxt).length > 3 || /[a-zA-Z0-9\u4e00-\u9fa5]/.test(cleanTxt));
     return {
       id,
       kind: isText ? 'text' : 'emoji',
-      emoji: cleanTxt,
+      emoji: cleanTxt || '✦',
+      iconKey: mappedIconKey || '',
       src: '',
       label: String(o.label || ''),
-      color: isText ? (o.color || MB.customTextColor || '#2d2013') : '',
+      color: (isText || mappedIconKey) ? (o.color || MB.customTextColor || '#2d2013') : '',
       target: targetKey,
       xPct,
       yPct,
@@ -48321,9 +49028,16 @@ function createMemoBookController(host, options) {
               }
             } else {
               const spec = String(btn.getAttribute('data-aw-mb-addstk') || '');
-              const emoji = spec.includes(':') ? spec.slice(0, spec.indexOf(':')) : spec;
-              proxy.textContent = emoji;
-              proxy.style.fontSize = '30px';
+              const sep = spec.indexOf(':');
+              const emoji = sep >= 0 ? spec.slice(0, sep) : spec;
+              const lbl = sep >= 0 ? spec.slice(sep + 1) : '';
+              const dragIconKey = MB_STICKER_LABEL_TO_ICON[lbl] || ((UI_ICON_PATHS[emoji] || SVG_PATHS[emoji]) ? emoji : '');
+              if (dragIconKey) {
+                proxy.innerHTML = renderUiIcon(dragIconKey, 30, { color: MB.customTextColor || '#2d2013' });
+              } else {
+                proxy.textContent = emoji;
+                proxy.style.fontSize = '30px';
+              }
               proxy.style.lineHeight = '1';
             }
             (doc.body || modal).appendChild(proxy);
@@ -50029,11 +50743,28 @@ function createMemoBookController(host, options) {
     }
     if (MB.pollTimer) clearTimeout(MB.pollTimer);
     if (MB.hudUnlockTimer) clearTimeout(MB.hudUnlockTimer);
-    const unlockToast = MB.doc && MB.doc.getElementById('__aw_hud_unlock_toast__');
-    if (unlockToast) unlockToast.remove();
     if (MB.toastTimer) clearTimeout(MB.toastTimer);
     closeBook();
-    if (MB.chatBtn && typeof MB.chatBtn.remove === 'function') MB.chatBtn.remove();
+    if (MB.bookModal && typeof MB.bookModal.remove === 'function') {
+      try { MB.bookModal.remove(); } catch (e) { /* ignore */ }
+      MB.bookModal = null;
+    }
+    if (MB.toastEl && typeof MB.toastEl.remove === 'function') {
+      try { MB.toastEl.remove(); } catch (e) { /* ignore */ }
+      MB.toastEl = null;
+    }
+    if (MB.chatBtn && typeof MB.chatBtn.remove === 'function') {
+      try { MB.chatBtn.remove(); } catch (e) { /* ignore */ }
+      MB.chatBtn = null;
+    }
+    if (MB.doc && typeof MB.doc.getElementById === 'function') {
+      ['__aw_hud_unlock_toast__', '__aw_mb_drag_proxy__', '__aw_memo_book__', '__aw_memo_toast__', '__aw_chat_memo_btn__', '__aw_ext_memo_btn__', '__astaria_memo_book_css__'].forEach(id => {
+        try {
+          const el = MB.doc.getElementById(id);
+          if (el && typeof el.remove === 'function') el.remove();
+        } catch (e) { /* ignore */ }
+      });
+    }
   }
 
   return {
@@ -52104,6 +52835,26 @@ function createTextFloatController(host, options) {
     }
     revalidateCreaturePopover({ close: true });
     clearAllHighlights();
+    if (TF.popover && typeof TF.popover.remove === 'function') {
+      try { TF.popover.remove(); } catch (e) { /* ignore */ }
+      TF.popover = null;
+    }
+    if (TF.miniCodex && typeof TF.miniCodex.remove === 'function') {
+      try { TF.miniCodex.remove(); } catch (e) { /* ignore */ }
+      TF.miniCodex = null;
+    }
+    if (TF.lightbox && typeof TF.lightbox.remove === 'function') {
+      try { TF.lightbox.remove(); } catch (e) { /* ignore */ }
+      TF.lightbox = null;
+    }
+    if (TF.doc && typeof TF.doc.getElementById === 'function') {
+      ['__aw_text_popover__', '__aw_mini_codex__', '__aw_tf_lightbox__', '__astaria_text_float_css__'].forEach(id => {
+        try {
+          const el = TF.doc.getElementById(id);
+          if (el && typeof el.remove === 'function') el.remove();
+        } catch (e) { /* ignore */ }
+      });
+    }
   }
 
   return {
@@ -52425,20 +53176,152 @@ function bootAstariaWeather(host) {
     logTextFloatDebug('CDN', report);
   }
 
-  TOP.__astariaWeatherTeardown = () => {
+  let teardownDone = false;
+  let frameWatchTimer = null;
+  const hadInitialFrameEl = Boolean(executionWindow && executionWindow !== TOP && readHostProp(executionWindow, 'frameElement'));
+  const unloadTargets = [executionWindow, rawHost !== TOP && rawHost !== executionWindow ? rawHost : null].filter(Boolean);
+
+  function cleanupTopMountedUiNodes() {
+    const candidateDocs = [
+      readHostProp(TOP, 'document'),
+      readHostProp(rawHost, 'document'),
+      readHostProp(executionWindow, 'document'),
+      STATE.uiCtrl?.UI?.hostDoc,
+      STATE.uiCtrl?.UI?.doc,
+      STATE.memoBookCtrl?.MB?.doc,
+      STATE.textFloatCtrl?.TF?.doc
+    ].filter(Boolean);
+    const seenDocs = new Set();
+    const rootNodeIds = [
+      '__aw_codex_floating_book__',
+      '__aw_builtin_codex_ball__',
+      '__aw_builtin_codex_tavern__',
+      '__aw_builtin_codex_input__',
+      '__aw_codex_floating_book_css__',
+      '__aw_codex_modal__',
+      '__aw_changelog_modal__',
+      '__aw_lightbox__',
+      '__aw_img_lightbox__',
+      '__aw_memo_book__',
+      '__aw_memo_toast__',
+      '__aw_chat_memo_btn__',
+      '__aw_ext_memo_btn__',
+      '__astaria_memo_book_css__',
+      '__aw_text_popover__',
+      '__aw_mini_codex__',
+      '__aw_tf_lightbox__',
+      '__astaria_text_float_css__',
+      '__astaria_weather_css__',
+      '__aw_initial_reload_toast__',
+      '__aw_hud_unlock_toast__',
+      '__aw_mb_drag_proxy__',
+      '__aw_badges__',
+      '__aw_toolbar__',
+      '__aw_settings_pop__',
+      '__aw_astro_bar__',
+      '__aw_detail_card__',
+      '__aw_subreg_pop__',
+      '__aw_landmark_pop__',
+      '__aw_landmark_banner__',
+      '__aw_custom_pins__',
+      '__aw_veil_svg__',
+      '__aw_fx_canvas__',
+      '__aw_geo_svg__'
+    ];
+    for (const d of candidateDocs) {
+      if (seenDocs.has(d)) continue;
+      seenDocs.add(d);
+      for (const id of rootNodeIds) {
+        try {
+          const el = typeof d.getElementById === 'function' ? d.getElementById(id) : null;
+          if (el) {
+            if (typeof el._awDispose === 'function') {
+              try { el._awDispose(); } catch (e) { /* ignore */ }
+            }
+            if (typeof el.remove === 'function') el.remove();
+          }
+        } catch (e) { /* ignore */ }
+      }
+      try {
+        if (typeof d.querySelectorAll === 'function') {
+          d.querySelectorAll('[data-aw-chat-portal]').forEach(el => {
+            if (el && typeof el.remove === 'function') el.remove();
+          });
+        }
+      } catch (e) { /* ignore */ }
+    }
+  }
+
+  const instanceTeardown = () => {
+    if (teardownDone) return;
+    teardownDone = true;
+    if (frameWatchTimer) {
+      clearInterval(frameWatchTimer);
+      frameWatchTimer = null;
+    }
+    for (const tgt of unloadTargets) {
+      try {
+        tgt.removeEventListener?.('pagehide', onSelfContextUnload);
+        tgt.removeEventListener?.('unload', onSelfContextUnload);
+      } catch (e) { /* ignore */ }
+    }
     unsubscribePrefs();
     unsubscribeWakeQuota();
-    TOP.removeEventListener?.('storage',onWakeQuotaStorage);
-    if (TOP.__astariaActiveToken === instanceToken) backend.releaseGeo();
+    TOP.removeEventListener?.('storage', onWakeQuotaStorage);
+    const isStillActive = TOP.__astariaActiveToken === instanceToken;
+    if (isStillActive) backend.releaseGeo();
     if (TOP.AstariaWeather?.api === astariaApi) delete TOP.AstariaWeather.api;
     if (sdk.bridge === bridgeDiagnostics) delete sdk.bridge;
-    if (TOP.__astariaActiveToken === instanceToken) TOP.__astariaActiveToken = null;
+    if (isStillActive) TOP.__astariaActiveToken = null;
+    if (TOP.__astariaWeatherTeardown === instanceTeardown) {
+      TOP.__astariaWeatherTeardown = null;
+    }
     try {
       if (STATE.uiCtrl && typeof STATE.uiCtrl.destroy === 'function') STATE.uiCtrl.destroy();
+    } catch (e) { /* ignore */ }
+    try {
       if (STATE.textFloatCtrl && typeof STATE.textFloatCtrl.destroy === 'function') STATE.textFloatCtrl.destroy();
+    } catch (e) { /* ignore */ }
+    try {
       if (STATE.memoBookCtrl && typeof STATE.memoBookCtrl.destroy === 'function') STATE.memoBookCtrl.destroy();
     } catch (e) { /* ignore */ }
+    if (isStillActive) {
+      cleanupTopMountedUiNodes();
+    }
   };
+
+  function onSelfContextUnload() {
+    if (TOP.__astariaActiveToken !== instanceToken) return;
+    instanceTeardown();
+  }
+
+  for (const tgt of unloadTargets) {
+    try {
+      tgt.addEventListener?.('pagehide', onSelfContextUnload);
+      tgt.addEventListener?.('unload', onSelfContextUnload);
+    } catch (e) { /* ignore */ }
+  }
+
+  if (hadInitialFrameEl) {
+    frameWatchTimer = setInterval(() => {
+      if (TOP.__astariaActiveToken !== instanceToken) {
+        clearInterval(frameWatchTimer);
+        frameWatchTimer = null;
+        return;
+      }
+      try {
+        const fe = readHostProp(executionWindow, 'frameElement');
+        const closed = readHostProp(executionWindow, 'closed') === true;
+        if (closed || !fe || fe.isConnected === false) {
+          onSelfContextUnload();
+        }
+      } catch (e) {
+        onSelfContextUnload();
+      }
+    }, 1200);
+  }
+
+  TOP.__astariaWeatherTeardown = instanceTeardown;
 
   function log(...a) {
     try { console.log('%c[AstariaWeather]', 'color:#d97706;font-weight:bold', ...a); } catch (e) { /* ignore */ }
@@ -52451,6 +53334,18 @@ function bootAstariaWeather(host) {
         try {
           h.eventOn(EV.CHAT_CHANGED, () => {
             if (TOP.__astariaActiveToken !== instanceToken) return;
+            if (hadInitialFrameEl) {
+              try {
+                const fe = readHostProp(executionWindow, 'frameElement');
+                if (readHostProp(executionWindow, 'closed') === true || !fe || fe.isConnected === false) {
+                  onSelfContextUnload();
+                  return;
+                }
+              } catch (e) {
+                onSelfContextUnload();
+                return;
+              }
+            }
             changeChat();
             STATE.ackedPurpleTurnKey = '';
             STATE.creatureFloorStamp = null;

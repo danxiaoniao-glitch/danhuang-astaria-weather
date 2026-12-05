@@ -143,7 +143,8 @@ function loadUiPrefs(host, UI, helpers) {
     const raw = st && st.getItem(PREFS_KEY);
     if (!raw) return;
     const o = JSON.parse(raw);
-    if (o.iconMode === 'svg' || o.iconMode === 'emoji') UI.iconMode = o.iconMode;
+    if (o.iconMode === 'svg' || o.iconMode === 'mono' || o.iconMode === 'emoji') UI.iconMode = o.iconMode;
+    if (o.fbookStyle === 'tome' || o.fbookStyle === 'minimal') UI.fbookStyle = o.fbookStyle;
     if (o.fxLevel === 'off' || o.fxLevel === 'veil' || o.fxLevel === 'dynamic') UI.fxLevel = o.fxLevel;
     else if (typeof o.showVeil === 'boolean') UI.fxLevel = o.showVeil ? 'dynamic' : 'off';
     UI.showVeil = UI.fxLevel !== 'off';
@@ -170,22 +171,22 @@ function loadUiPrefs(host, UI, helpers) {
     } else { UI.modMemoBook = false; UI.memoExplicit = false; }
     if (o.toolbarOrientation === 'row' || o.toolbarOrientation === 'col') UI.toolbarOrientation = o.toolbarOrientation;
     if (Number.isFinite(o.markerOpacity)) UI.markerOpacity = Math.max(0, Math.min(100, Math.round(o.markerOpacity)));
-    if (Number.isFinite(o.cardWidth)) UI.cardWidth = Math.max(240, Math.min(540, Math.round(o.cardWidth)));
-    if (Number.isFinite(o.cardMaxHeightPct)) UI.cardMaxHeightPct = Math.max(40, Math.min(92, Math.round(o.cardMaxHeightPct)));
-    if (Number.isFinite(o.subRegWidth)) UI.subRegWidth = Math.max(240, Math.min(560, Math.round(o.subRegWidth)));
-    if (Number.isFinite(o.subRegHeight)) UI.subRegHeight = Math.max(220, Math.min(680, Math.round(o.subRegHeight)));
-    if (Number.isFinite(o.settingsWidth)) UI.settingsWidth = Math.max(210, Math.min(520, Math.round(o.settingsWidth)));
-    if (Number.isFinite(o.settingsMaxHeightPct)) UI.settingsMaxHeightPct = Math.max(28, Math.min(94, Math.round(o.settingsMaxHeightPct)));
-    if (Number.isFinite(o.lassoWidth)) UI.lassoWidth = Math.max(300, Math.min(620, Math.round(o.lassoWidth)));
-    if (Number.isFinite(o.lassoHeight)) UI.lassoHeight = Math.max(320, Math.min(760, Math.round(o.lassoHeight)));
+    if (Number.isFinite(o.cardWidth)) UI.cardWidth = Math.max(240, Math.min(4096, Math.round(o.cardWidth)));
+    if (Number.isFinite(o.cardMaxHeightPct)) UI.cardMaxHeightPct = Math.max(40, Math.min(96, Math.round(o.cardMaxHeightPct)));
+    if (Number.isFinite(o.subRegWidth)) UI.subRegWidth = Math.max(240, Math.min(4096, Math.round(o.subRegWidth)));
+    if (Number.isFinite(o.subRegHeight)) UI.subRegHeight = Math.max(220, Math.min(4096, Math.round(o.subRegHeight)));
+    if (Number.isFinite(o.settingsWidth)) UI.settingsWidth = Math.max(210, Math.min(4096, Math.round(o.settingsWidth)));
+    if (Number.isFinite(o.settingsMaxHeightPct)) UI.settingsMaxHeightPct = Math.max(28, Math.min(96, Math.round(o.settingsMaxHeightPct)));
+    if (Number.isFinite(o.lassoWidth)) UI.lassoWidth = Math.max(300, Math.min(4096, Math.round(o.lassoWidth)));
+    if (Number.isFinite(o.lassoHeight)) UI.lassoHeight = Math.max(320, Math.min(4096, Math.round(o.lassoHeight)));
     if (o.lassoPos && typeof o.lassoPos === 'object' && Number.isFinite(Number(o.lassoPos.left)) && Number.isFinite(Number(o.lassoPos.top))) {
       UI.lassoPos = { left: Math.round(Number(o.lassoPos.left)), top: Math.round(Number(o.lassoPos.top)) };
     }
     if (o.landmarkDisplayMode === 'always' || o.landmarkDisplayMode === 'near' || o.landmarkDisplayMode === 'hidden') {
       UI.landmarkDisplayMode = o.landmarkDisplayMode;
     }
-    if (Number.isFinite(o.landmarkWidth)) UI.landmarkWidth = Math.max(280, Math.min(560, Math.round(o.landmarkWidth)));
-    if (Number.isFinite(o.landmarkHeight)) UI.landmarkHeight = Math.max(300, Math.min(720, Math.round(o.landmarkHeight)));
+    if (Number.isFinite(o.landmarkWidth)) UI.landmarkWidth = Math.max(280, Math.min(4096, Math.round(o.landmarkWidth)));
+    if (Number.isFinite(o.landmarkHeight)) UI.landmarkHeight = Math.max(300, Math.min(4096, Math.round(o.landmarkHeight)));
     if (o.landmarkPos && typeof o.landmarkPos === 'object' && Number.isFinite(Number(o.landmarkPos.left)) && Number.isFinite(Number(o.landmarkPos.top))) {
       UI.landmarkPos = { left: Math.round(Number(o.landmarkPos.left)), top: Math.round(Number(o.landmarkPos.top)) };
     }
@@ -240,7 +241,7 @@ function saveUiPrefs(host, UI) {
     const st = getUiStorage(host);
     if (!st) return;
     st.setItem(PREFS_KEY, JSON.stringify({
-      prefsVer: '1.6.3', iconMode: UI.iconMode, fxLevel: UI.fxLevel, showVeil: UI.fxLevel !== 'off',
+      prefsVer: '1.6.3', iconMode: UI.iconMode, fbookStyle: UI.fbookStyle || 'tome', fxLevel: UI.fxLevel, showVeil: UI.fxLevel !== 'off',
       astroCollapsed: UI.astroCollapsed, candsCollapsed: UI.candsCollapsed, showCornerBadge: UI.showCornerBadge,
       markerOpacity: UI.markerOpacity, cardWidth: UI.cardWidth, cardMaxHeightPct: UI.cardMaxHeightPct,
       subRegWidth: UI.subRegWidth, subRegHeight: UI.subRegHeight,

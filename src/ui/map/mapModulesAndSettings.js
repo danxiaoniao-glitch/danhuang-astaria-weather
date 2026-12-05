@@ -391,7 +391,7 @@ function createMapModulesAndSettings(ctx) {
       setW: v => { UI.settingsWidth = v; },
       getH: () => num(UI.settingsMaxHeightPct, 62),
       setH: v => { UI.settingsMaxHeightPct = v; },
-      minW: 210, maxW: 520, minH: 28, maxH: 94,
+      minW: 210, minH: 28, maxH: 96,
       resetW: 256, resetH: 62
     });
 

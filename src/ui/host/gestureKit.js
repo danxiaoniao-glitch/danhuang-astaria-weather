@@ -81,9 +81,9 @@ function bindCornerResizeGrip(ctx, grip, cardEl, cfg) {
   const setH = typeof rawCfg.setH === 'function' ? rawCfg.setH : v => { UI[hKey] = v; };
   const unit = rawCfg.unit || rawCfg.heightMode || 'pct';
   const minW = Number.isFinite(rawCfg.minW) ? rawCfg.minW : 240;
-  const maxW = Number.isFinite(rawCfg.maxW) ? rawCfg.maxW : 540;
+  const cfgMaxW = Number.isFinite(rawCfg.maxW) ? rawCfg.maxW : Infinity;
   const minH = Number.isFinite(rawCfg.minH) ? rawCfg.minH : 40;
-  const maxH = Number.isFinite(rawCfg.maxH) ? rawCfg.maxH : 92;
+  const cfgMaxH = Number.isFinite(rawCfg.maxH) ? rawCfg.maxH : (unit === 'px' ? Infinity : 96);
   const resetW = typeof rawCfg.resetW === 'number' ? rawCfg.resetW : (cfg ? undefined : 350);
   const resetH = typeof rawCfg.resetH === 'number' ? rawCfg.resetH : (cfg ? undefined : 76);
   const hudKey = rawCfg.hudKey || '';
@@ -103,7 +103,11 @@ function bindCornerResizeGrip(ctx, grip, cardEl, cfg) {
     const p0 = getPt(ev);
     const startW = getW();
     const startPct = getH();
-    const hostH = (UI.canvas && (UI.canvas.clientHeight || UI.canvas.offsetHeight)) || 600;
+    const anchorEl = (UI.canvas && UI.canvas.parentElement) || boxEl.parentElement || doc.documentElement;
+    const hostW = (anchorEl && (anchorEl.clientWidth || anchorEl.offsetWidth)) || (UI.canvas && (UI.canvas.clientWidth || UI.canvas.offsetWidth)) || (Win && Number(Win.innerWidth)) || 1280;
+    const hostH = (anchorEl && (anchorEl.clientHeight || anchorEl.offsetHeight)) || (UI.canvas && (UI.canvas.clientHeight || UI.canvas.offsetHeight)) || (Win && Number(Win.innerHeight)) || 800;
+    const maxW = Math.max(minW, Math.min(cfgMaxW, hostW - 16));
+    const maxH = unit === 'px' ? Math.max(minH, Math.min(cfgMaxH, hostH - 16)) : Math.max(minH, Math.min(cfgMaxH, 96));
     const hudPos = hudKey && UI.hudPos ? UI.hudPos[hudKey] : null;
     const isLeftAnchored = Boolean(
       (boxEl.style && boxEl.style.left && boxEl.style.left !== 'auto') ||

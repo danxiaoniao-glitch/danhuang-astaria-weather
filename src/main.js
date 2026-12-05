@@ -150,20 +150,152 @@ function bootAstariaWeather(host) {
     logTextFloatDebug('CDN', report);
   }
 
-  TOP.__astariaWeatherTeardown = () => {
+  let teardownDone = false;
+  let frameWatchTimer = null;
+  const hadInitialFrameEl = Boolean(executionWindow && executionWindow !== TOP && readHostProp(executionWindow, 'frameElement'));
+  const unloadTargets = [executionWindow, rawHost !== TOP && rawHost !== executionWindow ? rawHost : null].filter(Boolean);
+
+  function cleanupTopMountedUiNodes() {
+    const candidateDocs = [
+      readHostProp(TOP, 'document'),
+      readHostProp(rawHost, 'document'),
+      readHostProp(executionWindow, 'document'),
+      STATE.uiCtrl?.UI?.hostDoc,
+      STATE.uiCtrl?.UI?.doc,
+      STATE.memoBookCtrl?.MB?.doc,
+      STATE.textFloatCtrl?.TF?.doc
+    ].filter(Boolean);
+    const seenDocs = new Set();
+    const rootNodeIds = [
+      '__aw_codex_floating_book__',
+      '__aw_builtin_codex_ball__',
+      '__aw_builtin_codex_tavern__',
+      '__aw_builtin_codex_input__',
+      '__aw_codex_floating_book_css__',
+      '__aw_codex_modal__',
+      '__aw_changelog_modal__',
+      '__aw_lightbox__',
+      '__aw_img_lightbox__',
+      '__aw_memo_book__',
+      '__aw_memo_toast__',
+      '__aw_chat_memo_btn__',
+      '__aw_ext_memo_btn__',
+      '__astaria_memo_book_css__',
+      '__aw_text_popover__',
+      '__aw_mini_codex__',
+      '__aw_tf_lightbox__',
+      '__astaria_text_float_css__',
+      '__astaria_weather_css__',
+      '__aw_initial_reload_toast__',
+      '__aw_hud_unlock_toast__',
+      '__aw_mb_drag_proxy__',
+      '__aw_badges__',
+      '__aw_toolbar__',
+      '__aw_settings_pop__',
+      '__aw_astro_bar__',
+      '__aw_detail_card__',
+      '__aw_subreg_pop__',
+      '__aw_landmark_pop__',
+      '__aw_landmark_banner__',
+      '__aw_custom_pins__',
+      '__aw_veil_svg__',
+      '__aw_fx_canvas__',
+      '__aw_geo_svg__'
+    ];
+    for (const d of candidateDocs) {
+      if (seenDocs.has(d)) continue;
+      seenDocs.add(d);
+      for (const id of rootNodeIds) {
+        try {
+          const el = typeof d.getElementById === 'function' ? d.getElementById(id) : null;
+          if (el) {
+            if (typeof el._awDispose === 'function') {
+              try { el._awDispose(); } catch (e) { /* ignore */ }
+            }
+            if (typeof el.remove === 'function') el.remove();
+          }
+        } catch (e) { /* ignore */ }
+      }
+      try {
+        if (typeof d.querySelectorAll === 'function') {
+          d.querySelectorAll('[data-aw-chat-portal]').forEach(el => {
+            if (el && typeof el.remove === 'function') el.remove();
+          });
+        }
+      } catch (e) { /* ignore */ }
+    }
+  }
+
+  const instanceTeardown = () => {
+    if (teardownDone) return;
+    teardownDone = true;
+    if (frameWatchTimer) {
+      clearInterval(frameWatchTimer);
+      frameWatchTimer = null;
+    }
+    for (const tgt of unloadTargets) {
+      try {
+        tgt.removeEventListener?.('pagehide', onSelfContextUnload);
+        tgt.removeEventListener?.('unload', onSelfContextUnload);
+      } catch (e) { /* ignore */ }
+    }
     unsubscribePrefs();
     unsubscribeWakeQuota();
-    TOP.removeEventListener?.('storage',onWakeQuotaStorage);
-    if (TOP.__astariaActiveToken === instanceToken) backend.releaseGeo();
+    TOP.removeEventListener?.('storage', onWakeQuotaStorage);
+    const isStillActive = TOP.__astariaActiveToken === instanceToken;
+    if (isStillActive) backend.releaseGeo();
     if (TOP.AstariaWeather?.api === astariaApi) delete TOP.AstariaWeather.api;
     if (sdk.bridge === bridgeDiagnostics) delete sdk.bridge;
-    if (TOP.__astariaActiveToken === instanceToken) TOP.__astariaActiveToken = null;
+    if (isStillActive) TOP.__astariaActiveToken = null;
+    if (TOP.__astariaWeatherTeardown === instanceTeardown) {
+      TOP.__astariaWeatherTeardown = null;
+    }
     try {
       if (STATE.uiCtrl && typeof STATE.uiCtrl.destroy === 'function') STATE.uiCtrl.destroy();
+    } catch (e) { /* ignore */ }
+    try {
       if (STATE.textFloatCtrl && typeof STATE.textFloatCtrl.destroy === 'function') STATE.textFloatCtrl.destroy();
+    } catch (e) { /* ignore */ }
+    try {
       if (STATE.memoBookCtrl && typeof STATE.memoBookCtrl.destroy === 'function') STATE.memoBookCtrl.destroy();
     } catch (e) { /* ignore */ }
+    if (isStillActive) {
+      cleanupTopMountedUiNodes();
+    }
   };
+
+  function onSelfContextUnload() {
+    if (TOP.__astariaActiveToken !== instanceToken) return;
+    instanceTeardown();
+  }
+
+  for (const tgt of unloadTargets) {
+    try {
+      tgt.addEventListener?.('pagehide', onSelfContextUnload);
+      tgt.addEventListener?.('unload', onSelfContextUnload);
+    } catch (e) { /* ignore */ }
+  }
+
+  if (hadInitialFrameEl) {
+    frameWatchTimer = setInterval(() => {
+      if (TOP.__astariaActiveToken !== instanceToken) {
+        clearInterval(frameWatchTimer);
+        frameWatchTimer = null;
+        return;
+      }
+      try {
+        const fe = readHostProp(executionWindow, 'frameElement');
+        const closed = readHostProp(executionWindow, 'closed') === true;
+        if (closed || !fe || fe.isConnected === false) {
+          onSelfContextUnload();
+        }
+      } catch (e) {
+        onSelfContextUnload();
+      }
+    }, 1200);
+  }
+
+  TOP.__astariaWeatherTeardown = instanceTeardown;
 
   function log(...a) {
     try { console.log('%c[AstariaWeather]', 'color:#d97706;font-weight:bold', ...a); } catch (e) { /* ignore */ }
@@ -176,6 +308,18 @@ function bootAstariaWeather(host) {
         try {
           h.eventOn(EV.CHAT_CHANGED, () => {
             if (TOP.__astariaActiveToken !== instanceToken) return;
+            if (hadInitialFrameEl) {
+              try {
+                const fe = readHostProp(executionWindow, 'frameElement');
+                if (readHostProp(executionWindow, 'closed') === true || !fe || fe.isConnected === false) {
+                  onSelfContextUnload();
+                  return;
+                }
+              } catch (e) {
+                onSelfContextUnload();
+                return;
+              }
+            }
             changeChat();
             STATE.ackedPurpleTurnKey = '';
             STATE.creatureFloorStamp = null;

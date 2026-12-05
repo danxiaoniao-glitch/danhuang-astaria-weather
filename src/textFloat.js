@@ -2063,6 +2063,26 @@ function createTextFloatController(host, options) {
     }
     revalidateCreaturePopover({ close: true });
     clearAllHighlights();
+    if (TF.popover && typeof TF.popover.remove === 'function') {
+      try { TF.popover.remove(); } catch (e) { /* ignore */ }
+      TF.popover = null;
+    }
+    if (TF.miniCodex && typeof TF.miniCodex.remove === 'function') {
+      try { TF.miniCodex.remove(); } catch (e) { /* ignore */ }
+      TF.miniCodex = null;
+    }
+    if (TF.lightbox && typeof TF.lightbox.remove === 'function') {
+      try { TF.lightbox.remove(); } catch (e) { /* ignore */ }
+      TF.lightbox = null;
+    }
+    if (TF.doc && typeof TF.doc.getElementById === 'function') {
+      ['__aw_text_popover__', '__aw_mini_codex__', '__aw_tf_lightbox__', '__astaria_text_float_css__'].forEach(id => {
+        try {
+          const el = TF.doc.getElementById(id);
+          if (el && typeof el.remove === 'function') el.remove();
+        } catch (e) { /* ignore */ }
+      });
+    }
   }
 
   return {

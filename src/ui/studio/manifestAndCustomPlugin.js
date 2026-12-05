@@ -10,6 +10,7 @@ const {
 } = require('../units/loreArticleUnit');
 const {
   studioClampNum,
+  studioNormalizeImageUrlInput,
   parseStudioYamlFields,
   triggerStudioJsonDownload,
   renderStudioExportedJsonBlock,
@@ -246,12 +247,19 @@ function createManifestAndCustomPlugin(deps) {
     const srcBook = entry._world || entry.world || entry.book || '';
     if (srcBook) xf.targetBook = srcBook;
     xf.name = entry.name || '';
-    const rawBody = entry.body || entry.content || (entry.rawEntry && entry.rawEntry.content) || '';
+    const rawBody = entry.body || entry.content || (entry.rawEntry && entry.rawEntry.content) || entry.sourceContent || '';
     const parsed = parseStudioYamlFields(rawBody);
     const srcFields = Object.assign({}, parsed.fields, entry.fields || {});
+    xf.sourceContent = rawBody;
+    xf.sourceEntry = entry.rawEntry || entry.sourceEntry || (rawBody ? { comment: entry.comment || entry.title, content: rawBody } : undefined);
+    const declaredKeys = new Set(((meta && meta.fields) || []).map(fd => fd.key));
+    xf._preservedExtraFields = Object.fromEntries(Object.entries(srcFields).filter(([key, value]) => !declaredKeys.has(key) && value != null && String(value).trim()));
     ((meta && meta.fields) || []).forEach(fd => {
       if (srcFields[fd.key] != null) xf.fields[fd.key] = String(srcFields[fd.key]);
       else xf.fields[fd.key] = fd.type === 'select' && Array.isArray(fd.options) && fd.options.length ? fd.options[0] : '';
+      if (/图鉴配图|配图|插图|图片|image|img|icon/i.test(fd.key) || fd.slot === 'illustration') {
+        xf.fields[fd.key] = studioNormalizeImageUrlInput(xf.fields[fd.key]);
+      }
     });
 
     xf.tempMin = 0;
@@ -374,6 +382,16 @@ function createManifestAndCustomPlugin(deps) {
     const cleanName = String(xf.name || '').trim() || (forEval ? `示例${(meta && meta.label) || '词条'}` : '');
     const prefix = (meta && meta.entryPrefix) || `[DLC][${(meta && meta.label) || domainId}]`;
     const rule = buildCustomDomainRule(xf, meta);
+    const declared = Object.assign({}, xf.fields || {});
+    ((meta && meta.fields) || []).forEach(fd => {
+      if (/图鉴配图|配图|插图|图片|image|img|icon/i.test(fd.key) || fd.slot === 'illustration') {
+        declared[fd.key] = studioNormalizeImageUrlInput(declared[fd.key]);
+      }
+    });
+    const extra = Object.assign({}, xf._preservedExtraFields || {});
+    Object.keys(extra).forEach(key => { if (Object.hasOwn(declared, key)) delete extra[key]; });
+    const contentLines = Object.entries({ ...declared, ...extra }).filter(([, value]) => value != null && String(value).trim()).map(([key, value]) => `  ${key}: ${value}`);
+    const content = contentLines.length ? [`${cleanName || '未命名词条'}:`, ...contentLines].join('\n') : undefined;
     return {
       bookMode: xf.bookMode,
       targetBook: xf.targetBook,
@@ -381,7 +399,10 @@ function createManifestAndCustomPlugin(deps) {
       bindGlobal: xf.bindGlobal,
       name: cleanName,
       comment: `${prefix}[${cleanName || '未命名词条'}]`,
-      fields: Object.assign({}, xf.fields || {}),
+      content,
+      sourceContent: xf.sourceContent,
+      sourceEntry: xf.sourceEntry,
+      fields: declared,
       rule
     };
   }
@@ -696,7 +717,7 @@ function createManifestAndCustomPlugin(deps) {
     }).join('');
 
     formDiv.innerHTML = `${renderStudioWorldbookSection(mf, books)}${renderSchemaFormHtml(MANIFEST_HEADER_SCHEMA, mf)}<div class="aw-dev-row">
-      <label style="display:flex;justify-content:space-between;align-items:center"><span>自定义词条字段表（键名 / 类型 / 选项 / 手账插槽 / 注入）</span><button type="button" class="aw-chip" data-aw-dev-m-add-field="1">+ 新增字段</button></label>
+      <label style="display:flex;justify-content:space-between;align-items:center"><span>自定义词条字段表（含“图鉴配图/图片”自动作为插画渲染并支持灯箱）</span><button type="button" class="aw-chip" data-aw-dev-m-add-field="1">+ 新增字段</button></label>
       ${fieldsRowsHtml}
     </div>${renderManifestLayoutConfigHtml(mf)}${renderManifestSignalSelectorHtml(mf, opts)}<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:4px">
       <button type="button" class="aw-btn aw-btn--active aw-btn--mini" data-aw-dev-manifest-save="1">创建/更新该图鉴域到酒馆世界书</button>

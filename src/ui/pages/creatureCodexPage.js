@@ -442,7 +442,7 @@ function createMaterialCodexPage(ctx) {
         titleHtml = `<div class="aw-card-title">${renderUiIcon('material_crystal', 18)}<button type="button" class="aw-creature-fragment aw-creature-title-mask" data-aw-material-title-mask="1" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="hidden" aria-pressed="false" aria-label="${esc(idInfo.maskedTitle)}" title="点击临时翻开真名偷看一眼"><span class="aw-creature-mask" aria-hidden="true"></span></button><span>${esc(idInfo.displayTitle)}</span></div>`;
       }
 
-      const editBtnHtml = renderEditEntryBtnHtml(c, { domain: 'material', entryId: selectedId });
+      const editBtnHtml = renderEditEntryBtnHtml(c, { domain: 'material', entryId: selectedId, entry: selected });
       const admPillHtml = isGuaranteedSel
         ? '<span class="aw-tag-pill" data-aw-admission-badge="guaranteed">伴生显现中</span>'
         : `<span class="aw-tag-pill" data-aw-admission-badge="impact_only">${esc((selectedPres?.admission && selectedPres.admission.badgeText) || '按需唤醒 · 天象伴生')}</span>`;
@@ -1551,7 +1551,7 @@ function createCreatureCodexPage(ctx) {
         titleHtml = `<div class="aw-card-title">${renderUiIcon('plant_sprout', 18)}<button type="button" class="aw-creature-fragment aw-creature-title-mask" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="hidden" aria-pressed="false" aria-label="${esc(idInfo.maskedTitle)}" title="点击临时翻开真名偷看一眼"><span class="aw-creature-mask" aria-hidden="true"></span></button><span>${esc(idInfo.displayTitle)}</span></div>`;
       }
 
-      const editBtnHtml = renderEditEntryBtnHtml(c, { domain: 'creature', entryId: pid });
+      const editBtnHtml = renderEditEntryBtnHtml(c, { domain: 'plant', entryId: pid, entry: selected });
       const plantAdmPill = isGuaranteedPlantSel
         ? '<span class="aw-tag-pill" data-aw-admission-badge="guaranteed">伴生显现中</span>'
         : `<span class="aw-tag-pill" data-aw-admission-badge="impact_only">${esc((selectedPlantPres?.admission && selectedPlantPres.admission.badgeText) || '按需唤醒 · 天象伴生')}</span>`;
@@ -1860,7 +1860,7 @@ function createCreatureCodexPage(ctx) {
       const idInfo = formatCodexEntryIdentity(selected, 'plant', Boolean(selectedPlantKnown || view.browseAll));
 
       bindDetailEditEntryAction(readerDiv, c, {
-        domain: 'creature',
+        domain: 'plant',
         entry: selected,
         entryId: pid,
         onRender: triggerRender

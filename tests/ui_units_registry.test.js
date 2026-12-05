@@ -7470,6 +7470,132 @@ runTest('W3 V2.1 Frontend Unification :: admission badges, wake quota 11-item pa
   });
 });
 
+runTest('W3 R2 Frontend Polish :: 36 unique vector SVG stickers, color/mono SVG toggle, fbook reset & minimal badge, bracket box surfaced, dynamic window bounds, and character script unload teardown', 'verifies all 9 R2 frontend polish items', () => {
+  const { ICON_COLORS, UI_ICON_PATHS, SVG_PATHS, renderWeatherIcon, renderUiIcon } = require('../src/icons');
+  const { MB_STICKER_PACKS } = require('../src/memoBook');
+  const { bootAstariaWeather } = require('../src/main');
+  const { createInitialUiState, loadUiPrefs } = require('../src/ui/host/domUtils');
+  const { ensureWorkbenchShell } = require('../src/ui/units/splitShellUnit');
+  const { createMasterControlCodexPage } = require('../src/ui/pages/masterControlCodexPage');
+
+  // 1. Original 676a92e color SVG restored + mono toggle + 36 unique sticker vector SVG paths
+  assert.notStrictEqual(ICON_COLORS.sun, 'currentColor', 'ICON_COLORS.sun restored to color hex');
+  assert.strictEqual(ICON_COLORS.comet, '#fbbf24', 'ICON_COLORS.comet defined');
+  const colorSvg = renderWeatherIcon('sun', 'svg', 16);
+  const monoSvg = renderWeatherIcon('sun', 'mono', 16);
+  assert.ok(colorSvg.includes(`stroke="${ICON_COLORS.sun}"`), 'svg mode renders colored stroke');
+  assert.ok(monoSvg.includes('stroke="currentColor"'), 'mono mode renders currentColor stroke');
+
+  const allStickerItems = [
+    ...MB_STICKER_PACKS.wiki.items,
+    ...MB_STICKER_PACKS.mood.items,
+    ...MB_STICKER_PACKS.travel.items
+  ];
+  assert.strictEqual(allStickerItems.length, 36, '36 stickers across 3 packs');
+  const iconKeys = allStickerItems.map(it => it.iconKey);
+  const renderedPaths = iconKeys.map(k => UI_ICON_PATHS[k] || SVG_PATHS[k]);
+  assert.strictEqual(new Set(iconKeys).size, 36, 'all 36 sticker iconKeys are 100% distinct');
+  assert.strictEqual(new Set(renderedPaths).size, 36, 'all 36 sticker SVG paths are 100% distinct');
+  assert.ok(renderedPaths.every(p => p && p !== UI_ICON_PATHS.material_crystal), 'zero stickers fall back to pentagon material_crystal');
+  assert.ok(renderUiIcon('sun', 16).includes(SVG_PATHS.sun), 'renderUiIcon falls back to SVG_PATHS when key is in SVG_PATHS');
+
+  // 2. Master control: fbook-reset & fbook-style & icon-mode bound on initial render, bracket box surfaced in entry card
+  const doc = createMockDocument();
+  const modal = doc.createElement('div');
+  modal.id = '__aw_codex_modal__';
+  doc.body.appendChild(modal);
+  let resetCalled = 0;
+  const masterUI = Object.assign(createInitialUiState('『』'), {
+    doc,
+    codexModal: modal,
+    codexOpen: true,
+    codexDomain: 'master',
+    codexBookPos: { xRatio: 0.25, yRatio: 0.35, side: 'left', docked: false }
+  });
+  const masterCtx = {
+    UI: masterUI,
+    opts: { api: { store: { getPrefs: () => ({ pureChassis: false, occultSystemEnabled: true }), subscribe: () => () => {} } } },
+    hudRegistry: {
+      resetBookPosition: c => {
+        resetCalled++;
+        c.UI.codexBookPos = { xRatio: null, yRatio: 0.72, side: 'right', docked: false };
+      },
+      syncHostCodexShortcuts: () => {}
+    },
+    savePrefs: () => {}
+  };
+  const masterShell = ensureWorkbenchShell(modal, masterCtx);
+  const masterPage = createMasterControlCodexPage(masterCtx);
+  masterPage.render(masterCtx, masterShell, {}, { domainChanged: true });
+
+  const entryCard = masterShell.bodyDiv.querySelector('[data-aw-master-card="entry"]');
+  assert.ok(entryCard && entryCard.querySelector('[data-aw-bracket-box="1"]'), '正文天象识别框 is surfaced directly inside the open 入口与界面 card');
+  const fbookResetBtn = masterShell.bodyDiv.querySelector('[data-aw-fbook-reset="1"]');
+  assert.ok(fbookResetBtn && typeof fbookResetBtn.onclick === 'function', '[data-aw-fbook-reset] is bound on initial render');
+  fbookResetBtn.onclick({ stopPropagation() {} });
+  assert.strictEqual(resetCalled, 1, 'clicking [data-aw-fbook-reset] invokes resetBookPosition');
+  assert.strictEqual(masterUI.codexBookPos.xRatio, null, 'codexBookPos reset to default right position');
+
+  const minStyleBtn = masterShell.bodyDiv.querySelector('[data-aw-fbook-style="minimal"]');
+  assert.ok(minStyleBtn && typeof minStyleBtn.onclick === 'function', '[data-aw-fbook-style="minimal"] is bound');
+  minStyleBtn.onclick({ stopPropagation() {} });
+  assert.strictEqual(masterUI.fbookStyle, 'minimal', 'fbookStyle switches to minimal');
+
+  const monoModeBtn = masterShell.bodyDiv.querySelector('[data-aw-icon-mode="mono"]');
+  assert.ok(monoModeBtn && typeof monoModeBtn.onclick === 'function', '[data-aw-icon-mode="mono"] is bound');
+  monoModeBtn.onclick({ stopPropagation() {} });
+  assert.strictEqual(masterUI.iconMode, 'mono', 'iconMode switches to mono');
+
+  // 3. Dynamic window bounds (no 540px hard cap in loadUiPrefs)
+  const stMap = new Map([['__astaria_weather_prefs__', JSON.stringify({ cardWidth: 680, subRegWidth: 720, settingsWidth: 640, fbookStyle: 'minimal', iconMode: 'mono' })]]);
+  const hostWithPrefs = { localStorage: { getItem: k => stMap.get(k) || null, setItem: (k, v) => stMap.set(k, v) } };
+  const loadedUI = createInitialUiState('『』');
+  loadUiPrefs(hostWithPrefs, loadedUI, {});
+  assert.strictEqual(loadedUI.cardWidth, 680, 'cardWidth > 540 is preserved without 540px hard cap');
+  assert.strictEqual(loadedUI.subRegWidth, 720, 'subRegWidth > 560 is preserved');
+  assert.strictEqual(loadedUI.fbookStyle, 'minimal', 'fbookStyle persists');
+  assert.strictEqual(loadedUI.iconMode, 'mono', 'iconMode mono persists');
+
+  // 4. Character script unload (pagehide / unload) teardown cleans TOP.document without harming a newer instance
+  const topDoc = createMockDocument();
+  const charListeners = {};
+  const topWindow = {
+    document: topDoc,
+    addEventListener: () => {},
+    removeEventListener: () => {}
+  };
+  topDoc.defaultView = topWindow;
+  const charFrameEl = { isConnected: true };
+  const charScriptHost = {
+    top: topWindow,
+    parent: topWindow,
+    document: topDoc,
+    frameElement: charFrameEl,
+    addEventListener: (ev, fn) => { (charListeners[ev] = charListeners[ev] || []).push(fn); },
+    removeEventListener: (ev, fn) => { charListeners[ev] = (charListeners[ev] || []).filter(f => f !== fn); },
+    getVariables: () => ({}),
+    replaceVariables: () => {},
+    insertOrAssignVariables: () => ({}),
+    getChatMessages: () => [],
+    getLastMessageId: () => 0
+  };
+  bootAstariaWeather(charScriptHost);
+  // Simulate mounted nodes in topDoc
+  const dummyBook = topDoc.createElement('button');
+  dummyBook.id = '__aw_codex_floating_book__';
+  topDoc.body.appendChild(dummyBook);
+  const dummyModal = topDoc.createElement('div');
+  dummyModal.id = '__aw_codex_modal__';
+  topDoc.body.appendChild(dummyModal);
+  assert.ok(topDoc.getElementById('__aw_codex_floating_book__') && topDoc.getElementById('__aw_codex_modal__'), 'nodes mounted before pagehide');
+
+  // Fire pagehide on character script host
+  (charListeners.pagehide || []).slice().forEach(fn => fn());
+  assert.strictEqual(topDoc.getElementById('__aw_codex_floating_book__'), null, 'pagehide removes floating book from TOP.document');
+  assert.strictEqual(topDoc.getElementById('__aw_codex_modal__'), null, 'pagehide removes codex modal from TOP.document');
+  assert.strictEqual(topWindow.__astariaActiveToken, null, 'active token cleared on character script unload');
+});
+
 // ---------------------------------------------------------------------------
 // Summary
 // ---------------------------------------------------------------------------

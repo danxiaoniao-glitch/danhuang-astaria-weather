@@ -351,10 +351,12 @@ function createMapHudLayoutEditor(ctx) {
     if (!UI.windowScales) UI.windowScales = {};
     if (!UI.hudPos) UI.hudPos = {};
     const direction = getHudScaleDirection(targets, target, el, rect, anchor);
+    const hostW = Math.max(320, (anchor && (anchor.clientWidth || anchor.offsetWidth)) || 1280);
+    const hostH = Math.max(240, (anchor && (anchor.clientHeight || anchor.offsetHeight)) || 800);
     const hudBoxCfgs = {
-      subreg: { getW: () => UI.subRegWidth, setW: v => { UI.subRegWidth = v; }, getH: () => UI.subRegHeight, setH: v => { UI.subRegHeight = v; }, unit: 'px', minW: 240, maxW: 560, minH: 220, maxH: 680 },
-      settings: { getW: () => UI.settingsWidth, setW: v => { UI.settingsWidth = v; }, getH: () => UI.settingsMaxHeightPct, setH: v => { UI.settingsMaxHeightPct = v; }, minW: 210, maxW: 520, minH: 28, maxH: 94 },
-      detail: { getW: () => UI.cardWidth, setW: v => { UI.cardWidth = v; }, getH: () => UI.cardMaxHeightPct, setH: v => { UI.cardMaxHeightPct = v; }, minW: 240, maxW: 540, minH: 40, maxH: 92 }
+      subreg: { getW: () => UI.subRegWidth, setW: v => { UI.subRegWidth = v; }, getH: () => UI.subRegHeight, setH: v => { UI.subRegHeight = v; }, unit: 'px', minW: 240, maxW: Math.max(240, hostW - 16), minH: 220, maxH: Math.max(220, hostH - 16) },
+      settings: { getW: () => UI.settingsWidth, setW: v => { UI.settingsWidth = v; }, getH: () => UI.settingsMaxHeightPct, setH: v => { UI.settingsMaxHeightPct = v; }, minW: 210, maxW: Math.max(210, hostW - 16), minH: 28, maxH: 96 },
+      detail: { getW: () => UI.cardWidth, setW: v => { UI.cardWidth = v; }, getH: () => UI.cardMaxHeightPct, setH: v => { UI.cardMaxHeightPct = v; }, minW: 240, maxW: Math.max(240, hostW - 16), minH: 40, maxH: 96 }
     };
     const boxCfg = hudBoxCfgs[target];
     const startW = boxCfg ? boxCfg.getW() : 0;

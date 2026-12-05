@@ -4,7 +4,7 @@ const { triggerStudioJsonDownload, resolveStudioGeoRevision, studioInspectEntry,
 const { createStudioCovenantHelper } = require('../studio/covenantSubview');
 const { createWeatherStudioPlugin } = require('../studio/weatherStudioPlugin');
 const { createCreatureStudioPlugin } = require('../studio/creatureStudioPlugin');
-const { createPhenologyStudioPlugin } = require('../studio/phenologyStudioPlugin');
+const { createPhenologyStudioPlugin, createW3ResourceStudioPlugin } = require('../studio/phenologyStudioPlugin');
 const { createManifestAndCustomPlugin } = require('../studio/manifestAndCustomPlugin');
 const { REGIONS } = require('../../regions');
 const {
@@ -73,6 +73,7 @@ function buildStudioLoadHaystack(domainId, entry, origIdx) {
     const pMeta = rawP.match(/^\s*(?:现象分类|现象性质|显现时机|现象烈度|关联趋势|适用大区|适用子区|常见地带|显现地带|时令倾向|时令)\s*[:：]\s*(.+)$/gm);
     if (pMeta) parts.push(pMeta.join(' '));
   } else {
+    parts.push(entry.category, entry.classification, entry.grade);
     if (entry._manifest) parts.push(entry._manifest.id, entry._manifest.label);
     if (Array.isArray(entry.tags)) parts.push(entry.tags.join(' '));
     if (entry.fields && typeof entry.fields === 'object') parts.push(Object.values(entry.fields).join(' '));
@@ -128,7 +129,12 @@ function createDevStudioController(ctx) {
     if (!clean) return;
     if (domainId === 'weather') UI.codexSelectedName = clean;
     else if (domainId === 'creature' && UI.creatureCodex) UI.creatureCodex.selected = clean;
-    else if (domainId === 'phenology') UI.phenologySelectedId = clean;
+    else if (domainId === 'plant' && UI.creatureCodex) {
+      UI.creatureCodex.subkind = 'plant';
+      UI.creatureCodex.selected = clean;
+    } else if (domainId === 'material' && UI.materialCodex) {
+      UI.materialCodex.selected = clean;
+    } else if (domainId === 'phenology') UI.phenologySelectedId = clean;
     if (c.pageRegistry && typeof c.pageRegistry.getPageState === 'function') {
       const st = c.pageRegistry.getPageState(domainId);
       if (st) st.selectedId = clean;
@@ -145,6 +151,8 @@ function createDevStudioController(ctx) {
   let weatherPlugin;
   let creaturePlugin;
   let phenologyPlugin;
+  let plantPlugin;
+  let materialPlugin;
   let customPlugin;
 
   function setActiveStatus(formDiv, domainId, msg) {
@@ -152,6 +160,8 @@ function createDevStudioController(ctx) {
     if (domainId === 'weather') weatherPlugin.ensureDraft().statusMsg = msg;
     else if (domainId === 'creature') creaturePlugin.ensureDraft().statusMsg = msg;
     else if (domainId === 'phenology') phenologyPlugin.ensureDraft().statusMsg = msg;
+    else if (domainId === 'plant') plantPlugin.ensureDraft().statusMsg = msg;
+    else if (domainId === 'material') materialPlugin.ensureDraft().statusMsg = msg;
     else if (domainId === '__manifest__') customPlugin.ensureManifestDraft().statusMsg = msg;
     else if (String(domainId).startsWith('custom_')) {
       let m = {};
@@ -178,12 +188,16 @@ function createDevStudioController(ctx) {
   weatherPlugin = createWeatherStudioPlugin(sharedDeps);
   creaturePlugin = createCreatureStudioPlugin(sharedDeps);
   phenologyPlugin = createPhenologyStudioPlugin(sharedDeps);
+  plantPlugin = createW3ResourceStudioPlugin('plant', sharedDeps);
+  materialPlugin = createW3ResourceStudioPlugin('material', sharedDeps);
   customPlugin = createManifestAndCustomPlugin(sharedDeps);
 
   const builtinPlugins = {
     weather: weatherPlugin,
     creature: creaturePlugin,
-    phenology: phenologyPlugin
+    phenology: phenologyPlugin,
+    plant: plantPlugin,
+    material: materialPlugin
   };
 
   studioWarmupAuthorSources(getHost(), getOpts());
@@ -218,6 +232,11 @@ function createDevStudioController(ctx) {
       const cat = domains && domains.getCatalog && domains.getCatalog('phenology');
       return (cat && cat.all) || [];
     }
+    if (domainId === 'plant' || domainId === 'material') {
+      const cat = domains && domains.getCatalog && domains.getCatalog('material');
+      const rows = (cat && (cat.all || cat.entries)) || [];
+      return rows.filter(entry => domainId === 'plant' ? entry.subkind === 'plant' : entry.subkind !== 'plant');
+    }
     if (domainId === '__manifest__') {
       const list = (domains && domains.list && domains.list()) || [];
       return list.filter(d => d && typeof d.id === 'string' && d.id.startsWith('custom_')).map(d => {
@@ -237,7 +256,7 @@ function createDevStudioController(ctx) {
     const UI = getUI();
     UI.devLastExportedJson = '';
     if (builtinPlugins[domainId]) {
-      const labels = { weather: '天象', creature: '魔物', phenology: '现象' };
+      const labels = { weather: '天象', creature: '魔物', phenology: '现象', plant: '植物', material: '材料' };
       const rawAuthor = studioResolveRawAuthorEntry(domainId, entry, opts);
       builtinPlugins[domainId].applyEntryToDraft(entry);
       const draft = builtinPlugins[domainId].ensureDraft();
@@ -329,7 +348,7 @@ function createDevStudioController(ctx) {
     const customDomains = ((opts.api && opts.api.domains && opts.api.domains.list && opts.api.domains.list()) || [])
       .filter(d => d && typeof d.id === 'string' && d.id.startsWith('custom_'));
 
-    const builtinDomains = new Set(['weather', 'creature', 'phenology', '__manifest__']);
+    const builtinDomains = new Set(['weather', 'creature', 'phenology', 'plant', 'material', '__manifest__']);
     let activeDomain = getActiveDomain();
     if (!builtinDomains.has(activeDomain) && !customDomains.some(d => d.id === activeDomain)) {
       activeDomain = 'weather';
@@ -409,7 +428,9 @@ function createDevStudioController(ctx) {
         ? '筛魔物/分类/栖息地…'
         : (activeDomain === 'phenology'
           ? '筛现象/趋势/地域…'
-          : '筛词条/关键词…'));
+          : (activeDomain === 'plant'
+            ? '筛植物/分类/地貌…'
+            : (activeDomain === 'material' ? '筛材料/分类/品质…' : '筛词条/关键词…'))));
 
     const buildLoadEntryOptionsHtml = queryStr => {
       const cleanQ = String(queryStr || '').trim();
@@ -454,6 +475,8 @@ function createDevStudioController(ctx) {
         <button type="button" class="aw-chip ${activeDomain === 'weather' ? 'aw-chip--on' : ''}" data-aw-dev-domain="weather">天象二创</button>
         <button type="button" class="aw-chip ${activeDomain === 'creature' ? 'aw-chip--on' : ''}" data-aw-dev-domain="creature">魔物二创</button>
         <button type="button" class="aw-chip ${activeDomain === 'phenology' ? 'aw-chip--on' : ''}" data-aw-dev-domain="phenology">现象二创</button>
+        <button type="button" class="aw-chip ${activeDomain === 'plant' ? 'aw-chip--on' : ''}" data-aw-dev-domain="plant">植物二创</button>
+        <button type="button" class="aw-chip ${activeDomain === 'material' ? 'aw-chip--on' : ''}" data-aw-dev-domain="material">材料二创</button>
         ${customTabsHtml}
         <button type="button" class="aw-chip ${activeDomain === '__manifest__' ? 'aw-chip--on' : ''}" data-aw-dev-domain="__manifest__">＋ 新建/管理图鉴域</button>
       </div>

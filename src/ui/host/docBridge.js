@@ -438,6 +438,34 @@ function syncThemeVariablesTo(targetEl, sourceDoc, host) {
       }
     }
 
+    const applyHostBookVars = mapObj => {
+      if (!mapObj || typeof mapObj !== 'object') return;
+      const cardBg = mapObj['--theme-card-bg'];
+      const surfMuted = mapObj['--theme-surface-muted'];
+      const borderCol = mapObj['--theme-card-border'];
+      const textPri = mapObj['--theme-text-primary'];
+      const textSec = mapObj['--theme-text-secondary'];
+      const priBg = mapObj['--theme-primary-bg'];
+      const priText = mapObj['--theme-primary-text'];
+      const winBg = mapObj['--theme-window-bg'];
+      if (cardBg) targetEl.style.setProperty('--aw-host-card-bg', cardBg);
+      if (surfMuted || cardBg) {
+        targetEl.style.setProperty('--aw-host-page-deep', surfMuted ? `color-mix(in srgb, ${surfMuted} 72%, ${cardBg || '#f3ead7'})` : cardBg);
+      }
+      if (winBg || cardBg) {
+        targetEl.style.setProperty('--aw-host-jacket-hi', `color-mix(in srgb, ${winBg || cardBg} 74%, #1a1410)`);
+        targetEl.style.setProperty('--aw-host-jacket-lo', `color-mix(in srgb, ${winBg || cardBg} 58%, #0d0a08)`);
+      }
+      if (priBg) {
+        targetEl.style.setProperty('--aw-host-brass', priBg);
+        targetEl.style.setProperty('--aw-host-brass-light', `color-mix(in srgb, ${priBg} 72%, ${textPri || '#f4ead4'})`);
+      }
+      if (textPri) targetEl.style.setProperty('--aw-host-ink', textPri);
+      if (textSec || textPri) targetEl.style.setProperty('--aw-host-muted', textSec || textPri);
+      if (borderCol) targetEl.style.setProperty('--aw-host-line', borderCol);
+      if (priText) targetEl.style.setProperty('--aw-host-primary-text', priText);
+    };
+
     // 1. Apply cached theme immediately to avoid first-paint flash
     const st = getStorageSafe();
     if (st) {
@@ -449,6 +477,7 @@ function syncThemeVariablesTo(targetEl, sourceDoc, host) {
             for (const v of vars) {
               if (cached[v]) targetEl.style.setProperty(v, String(cached[v]));
             }
+            applyHostBookVars(cached);
           }
         }
       } catch (e) { /* ignore */ }
@@ -479,6 +508,7 @@ function syncThemeVariablesTo(targetEl, sourceDoc, host) {
           captured[v] = val;
         }
       }
+      applyHostBookVars(captured);
       if (st && Object.keys(captured).length) {
         try { st.setItem(AW_THEME_CACHE_KEY, JSON.stringify(captured)); } catch (e) { /* ignore */ }
       }

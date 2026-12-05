@@ -5,6 +5,7 @@ const { listDomainSignals, getDomainSignal, registerSignal, resolveSignalOptions
 const { parseLoreEntries, stripWorkshopMeta, extractField, getLoreAuthorSource } = require('./loreScanner');
 const { parseCreatureEntries, evaluateCreature } = require('./creatures');
 const { parsePhenomenaEntries, evaluatePhenomenaRule } = require('./phenologyRuleEngine');
+const { parseW3ResourceEntries: floraMaterialParseW3ResourceEntries } = require('./floraMaterialPool');
 const { computeRawSubRegion, projectSiteSafety, normalizeEnvironmentView } = require('./envKernel');
 const { readSite } = require('./phenology');
 const { parseWorldTime, FESTIVALS } = require('./calendar');
@@ -12,38 +13,10 @@ const { REGIONS } = require('./regions');
 const { getEffectiveGeo, getGeoRevision, effGeoMatchesScope } = require('./effectiveGeo');
 const { computeWorldWeather, evaluateEntryRadar, matchEntryCondition, buildRegionSpecialPlan, buildLocalSurprisePlan,
   executeWeatherPlan, resolvePhenomenonBaseOverride, weatherFixedGlobalVisible } = require('./engine');
-const { createWeatherAuthoringFacade, devWorldbookDefaults, savePhenomenonToWorldbook } = require('./devEditor');
+const { createWeatherAuthoringFacade, devWorldbookDefaults, savePhenomenonToWorldbook, createW3ResourcePersistence, authoringPersistenceProfile } = require('./devEditor');
 const { rand01 } = require('./poolKernel');
 const { poolAdmResolve } = require('./poolAdmission');
 const authoringDefaultSignals = ['axis.temperature','axis.moisture','axis.mana'];
-const authoringPersistenceProfiles = Object.freeze(['stateless','picked','seen','echo']);
-function authoringPersistenceProfile(value, fallback = 'stateless') {
-  const raw = value && typeof value === 'object' && !Array.isArray(value) ? value.profile : value;
-  const profile = raw == null ? fallback : String(raw);
-  if (!authoringPersistenceProfiles.includes(profile)) throw new TypeError(`Unsupported persistence profile: ${profile}`);
-  return profile;
-}
-function createW3ResourcePersistence(domain, profile = 'seen') {
-  if (!['material','plant'].includes(domain)) throw new TypeError('Resource persistence domain must be material or plant');
-  profile = authoringPersistenceProfile(profile, 'seen');
-  if (profile === 'stateless') return undefined;
-  const key = profile === 'picked' ? 'picked' : profile === 'echo' ? 'echo' : 'seen';
-  return {
-    storageMode: 'namespaced',
-    profile,
-    initialState: { domain, [key]: [], records: [] },
-    journalReducer(state, event) {
-      const originFloor = Number.isSafeInteger(event?.originFloor) ? event.originFloor : event?.floor;
-      if (!event || event.domain !== domain || !event.entryId || !Number.isSafeInteger(originFloor)) return state;
-      const records = Array.isArray(state?.records) ? state.records : [];
-      const row = { entryId:String(event.entryId), slot:Number.isSafeInteger(event.slot) ? event.slot : null,
-        siteKey:typeof event.siteKey === 'string' ? event.siteKey : null, originFloor };
-      if (records.some(item => item.entryId === row.entryId && item.originFloor === row.originFloor)) return state;
-      const current = Array.isArray(state?.[key]) ? state[key].map(item => typeof item === 'string' ? item : item?.entryId).filter(Boolean) : [];
-      return { ...state, [key]: [...new Set([...current, row.entryId])], records: [...records, row] };
-    }
-  };
-}
 function authoringManifestPersistence(manifest) {
   const declaration = manifest?.persistenceProfile ?? manifest?.persistence;
   const profile = authoringPersistenceProfile(declaration, 'stateless');
@@ -202,11 +175,11 @@ function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContex
   const weatherMatrix = createAuthoringWeatherSampler();
   const weather=createWeatherAuthoringFacade(host,refresh), adapters=new Map(), canonical=id=>id==='phenomena'?'phenology':id;
   const protocols={weather:'rules',creature:'creature-rules',phenology:'phenology-rules'};
-  const specs={weather:{entryPrefix:'[DLC][天气]'},creature:{entryPrefix:'[DLC][魔物]'},phenology:{entryPrefix:'[DLC][现象]'}};
+  const specs={weather:{entryPrefix:'[DLC][天气]'},creature:{entryPrefix:'[DLC][魔物]'},phenology:{entryPrefix:'[DLC][现象]'},plant:{entryPrefix:'[DLC][植物]'},material:{entryPrefix:'[DLC][材料]'}};
   function meta(id){id=canonical(id);const value=adapters.get(id)||specs[id];if(!value)throw Error('Unknown authoring domain: '+id);return id==='weather'?{...weather.getDomainMeta(id),...value}:value;}
   const hasError=ds=>ds.some(d=>d.severity==='error');
   const uniqueDiagnostics=ds=>[...new Map(ds.map(d=>[`${d.line}:${d.code}:${d.fieldPath}`,d])).values()].sort((a,b)=>a.line-b.line);
-  function parseEntry(id,raw){return id==='weather'?parseLoreEntries([raw]).all[0]:id==='creature'?parseCreatureEntries([raw])[0]:parsePhenomenaEntries([raw])[0];}
+  function parseEntry(id,raw){return id==='weather'?parseLoreEntries([raw]).all[0]:id==='creature'?parseCreatureEntries([raw])[0]:['plant','material'].includes(id)?floraMaterialParseW3ResourceEntries([raw]).all[0]:parsePhenomenaEntries([raw])[0];}
   function rawSource(id,raw){
     if(raw?.sourceEntry)return raw.sourceEntry;if(raw?.rawEntry)return raw.rawEntry;
     const direct=getLoreAuthorSource(raw);if(direct)return direct;
@@ -217,7 +190,14 @@ function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContex
     return raw;
   }
   function inspectEntry(id,rawEntry){
-    id=canonical(id);if(!protocols[id])return null;
+    id=canonical(id);
+    if(['plant','material'].includes(id)){
+      const raw=rawSource(id,rawEntry);
+      if(!raw||typeof raw.content!=='string')return {entry:null,sourceContent:null,narrativeContent:'',explicitRule:{},sources:{},sourceFormat:'plain',diagnostics:[]};
+      const entry=parseEntry(id,raw)||null;
+      return {entry,sourceContent:raw.content,narrativeContent:stripWorkshopMeta(raw.content),explicitRule:{},sources:{},sourceFormat:'plain',diagnostics:entry?.diagnostics||[]};
+    }
+    if(!protocols[id])return null;
     const raw=rawSource(id,rawEntry);
     if(!raw||typeof raw.content!=='string')return {entry:null,sourceContent:null,narrativeContent:'',explicitRule:{},sources:{},sourceFormat:'plain',diagnostics:xsmYamlConversionError('','未找到此条目的原始世界书正文。').diagnostics};
     const sourceContent=raw.content,entry=parseEntry(id,raw)||null;
@@ -237,6 +217,22 @@ function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContex
   }
   function preview(id,form){
     id=canonical(id);const a=meta(id);if(a.previewEntry)return a.previewEntry(form);
+    if(['plant','material'].includes(id)){
+      const prefix=a.entryPrefix,cleanName=String(form.name||'').trim();
+      const source=form.sourceContent??form.sourceEntry?.content??form.rawEntry?.content;
+      const content=form.content??source??`${cleanName||'未命名'}:`;
+      const title=form.comment||form.sourceEntry?.comment||`${prefix}[${cleanName||'未命名'}]`;
+      const entry={...devWorldbookDefaults(form),uid:form.uid??0,comment:title,name:title,content};
+      const diagnostics=[];
+      if(!cleanName)diagnostics.push({code:'EMPTY_NAME',severity:'error',line:1,fieldPath:'名称',message:'请填写条目名称'});
+      const imageRaw=form.fields?.['图鉴配图']??form.imageUrl??'';
+      if(String(imageRaw||'').trim()){
+        try{const u=new URL(String(imageRaw).trim());if(!['http:','https:'].includes(u.protocol)||u.username||u.password||/\s/.test(String(imageRaw).trim()))throw Error();}
+        catch{diagnostics.push({code:'INVALID_IMAGE_URL',severity:'error',line:1,fieldPath:'图鉴配图',message:'请填写以 http:// 或 https:// 开头的有效图片直链'});}
+      }
+      diagnostics.push(...(parseEntry(id,entry)?.diagnostics||[]));
+      return {title,content,entry,diagnostics,canSave:!hasError(diagnostics)};
+    }
     const native=id==='weather'?weather.previewEntry(id,form).entry:devWorldbookDefaults(form);
     const title=form.comment||form.sourceEntry?.comment||native.comment||`${a.entryPrefix}[${form.name}]`;
     const original=form.sourceContent??form.sourceEntry?.content??form.rawEntry?.content;
@@ -311,6 +307,7 @@ function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContex
   }
   function evaluateDraftLive(id,form,opt={}) {id=canonical(id);const a=meta(id);if(a.evaluateDraftLive)return a.evaluateDraftLive(form,opt);
     const {entry:draft,diagnostics=[]}=preview(id,form),snap=opt.snapshot||getSnap()||computeWorldWeather(),view=snap.environment;
+    if(['plant','material'].includes(id))return {entry:parseEntry(id,draft)||null,diagnostics};
     if(id==='creature'){const entry=parseCreatureEntries([draft])[0];return {entry,radar:entry?evaluateCreature(entry,snap):null,diagnostics};}
     if(id==='phenology'){
       const entry=parsePhenomenaEntries([draft])[0];
