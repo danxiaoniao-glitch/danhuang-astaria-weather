@@ -4,12 +4,14 @@ const { norm, stripParen, num } = require('./domUtils');
 
 const AW_THEME_CACHE_KEY = '__astaria_weather_theme_cache__';
 
-function collectAccessibleDocs(host, extraDoc) {
+function collectAccessibleDocs(host, extraDoc, options = {}) {
   const wins = [], docs = [];
   const seenW = new Set(), seenD = new Set();
   const pushW = w => { try { if (w && !seenW.has(w)) { seenW.add(w); wins.push(w); } } catch (e) { /* cross-origin */ } };
-  try { if (host && host.top) pushW(host.top); } catch (e) { /* ignore */ }
-  try { if (host && host.parent) pushW(host.parent); } catch (e) { /* ignore */ }
+  if (options.includeParent !== false) {
+    try { if (host && host.top) pushW(host.top); } catch (e) { /* ignore */ }
+    try { if (host && host.parent) pushW(host.parent); } catch (e) { /* ignore */ }
+  }
   pushW(host);
   for (let i = 0; i < wins.length && i < 30; i++) {
     try {
@@ -34,8 +36,8 @@ function hasTavernShellMarkers(doc) {
   } catch (e) { return false; }
 }
 
-function resolveTavernHostDoc(host, fallbackDoc) {
-  const docs = collectAccessibleDocs(host, fallbackDoc);
+function resolveTavernHostDoc(host, fallbackDoc, options = {}) {
+  const docs = collectAccessibleDocs(host, fallbackDoc, options);
   for (const d of docs) {
     try {
       if (d.querySelector('#chat, #send_textarea, #send_form, #extensionsMenu, #leftSendForm, #rightSendForm')) return d;
@@ -864,8 +866,6 @@ module.exports = {
   findMapInHost,
   solveOsdLinear,
   setupMapRefs,
-  collectMapRefs,
-  estimateMapTransform,
   resolveLiveMapTransform,
   releaseLiveMapTransformHook,
   detectMapMessageId,

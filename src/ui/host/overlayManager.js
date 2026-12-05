@@ -318,7 +318,11 @@ function bindCodexIllustrationEvents(containerEl, spec) {
   const url = cleanIllustrationUrl(s.imageUrl);
   if (!url || !doc) return;
 
-  const box = s.boxSelector ? containerEl.querySelector(s.boxSelector) : containerEl.querySelector('[data-aw-img-box]');
+  const box = s.boxSelector
+    ? containerEl.querySelector(s.boxSelector)
+    : (containerEl.getAttribute && containerEl.getAttribute('data-aw-img-box') != null
+      ? containerEl
+      : containerEl.querySelector('[data-aw-img-box]'));
   const findEl = sel => (box && typeof box.querySelector === 'function' && box.querySelector(sel)) || containerEl.querySelector(sel);
 
   const wrap = findEl('.aw-codex-img-wrap');
@@ -331,10 +335,6 @@ function bindCodexIllustrationEvents(containerEl, spec) {
       if (box && box.style) box.style.display = 'none';
       if (wrap && wrap.style) wrap.style.display = 'none';
     };
-    if (img.complete && img.naturalWidth === 0) {
-      img.onerror();
-      return;
-    }
   }
 
   const isSilBox = Boolean(box && box.getAttribute && box.getAttribute('data-aw-img-box') === 'silhouette');
@@ -1078,7 +1078,5 @@ module.exports = {
   toggleStoryShareForUnlockedEntry,
   renderEntryMaskDualActionsHtml,
   renderEntryPeekBannerHtml,
-  resetAllCodexEphemeralPeeks,
-  renderScopedConfirmHtml,
-  bindScopedConfirmEvents
+  resetAllCodexEphemeralPeeks
 };

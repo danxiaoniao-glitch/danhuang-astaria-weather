@@ -1,15 +1,10 @@
 const { esc } = require('../host/domUtils');
 const { resolveCodexOwnerDoc } = require('../host/docBridge');
 const {
-  openAwImageLightbox,
-  bindCodexIllustrationEvents,
   resetAllCodexEphemeralPeeks,
   readPureChassisGuard,
   isCodexCueActive,
-  toggleStoryShareForUnlockedEntry,
-  unlockAndShareCodexEntry,
-  askCodexInStory,
-  openCodexConfirmDialog
+  renderCodexIllustrationHtml
 } = require('../host/overlayManager');
 const { mountWorkbenchSplitPanes } = require('../units/directoryTreeUnit');
 const { sortCodexDirectoryEntries, sortCodexDirectoryGroups, resolveCodexDomainSortMode, setCodexDomainSortMode } = require('../units/directorySortUnit');
@@ -25,7 +20,8 @@ const {
   extractLoreFragmentList,
   resolveCustomManifestLayout,
   renderCustomDomainArticleHtml,
-  renderCodexDetailCard
+  renderCodexDetailCard,
+  bindCodexDetailActions
 } = require('../units/loreArticleUnit');
 const {
   updateWorkbenchShellHeader,
@@ -391,13 +387,22 @@ function createCodexPageRegistry(ctx) {
     ).join('');
 
     if (shell.headDiv) {
+      const defaultTitleHtml = `<div class="aw-card-title">${esc(title)}${subtitle ? ` <span class="aw-note-muted">${esc(subtitle)}</span>` : ''}${badgesHtml ? ` ${badgesHtml}` : ''}</div>`;
       updateWorkbenchShellHeader(shell, {
         ctx: liveCtx,
         domainId: page.id,
-        force: true,
+        force: hdr.force !== false,
+        headKey: hdr.headKey,
         sharedActions: true,
-        titleHtml: `<div class="aw-card-title">${esc(title)}${subtitle ? ` <span class="aw-note-muted">${esc(subtitle)}</span>` : ''}${badgesHtml ? ` ${badgesHtml}` : ''}</div>`,
-        pageActionsHtml: actionsHtml,
+        includeDevToggle: hdr.includeDevToggle !== false,
+        isDev: hdr.isDev,
+        isPlayer: hdr.isPlayer,
+        titleHtml: typeof hdr.titleHtml === 'string' ? hdr.titleHtml : defaultTitleHtml,
+        pageActionsHtml: typeof hdr.pageActionsHtml === 'string' ? hdr.pageActionsHtml : actionsHtml,
+        browseToggle: hdr.browseToggle || undefined,
+        closeAriaLabel: hdr.closeAriaLabel,
+        actionsWrapClass: hdr.actionsWrapClass,
+        isLocked: hdr.isLocked,
         onClose: closeModal,
         onRender: requestRender
       });
@@ -556,7 +561,8 @@ function createCodexPageRegistry(ctx) {
     const articleEntryId = (articleSpec && typeof articleSpec === 'object' && articleSpec.entryId)
       || (articleEntry && (articleEntry.entryId || articleEntry.id || articleEntry.codexId || articleEntry.name))
       || pageState.selectedId || '';
-    const articleCuePayload = (articleSpec && typeof articleSpec === 'object' && articleSpec.cuePayload) || {
+    const entryCueSpec = (articleSpec && typeof articleSpec === 'object' && articleSpec.entryCue) || {};
+    const articleCuePayload = entryCueSpec.payload || (articleSpec && typeof articleSpec === 'object' && articleSpec.cuePayload) || {
       domain: (articleSpec && typeof articleSpec === 'object' && articleSpec.cueDomain) || page.id,
       id: articleEntryId,
       name: (articleSpec && typeof articleSpec === 'object' && (articleSpec.name || articleSpec.title))
@@ -566,19 +572,27 @@ function createCodexPageRegistry(ctx) {
     const articleMasked = Boolean(articleSpec && typeof articleSpec === 'object'
       && (articleSpec.masked || articleSpec.locked || String(articleSpec.html || '').includes('data-aw-cd-locked="1"')));
     if (!(pageState.peekFields instanceof Set)) pageState.peekFields = new Set();
-    const articlePeeked = Boolean(articleMasked && pageState.peekEntryId === String(articleEntryId)
-      && pageState.peekFields.has('__all__'));
-    const articleCueActive = articleEntryId && isCodexCueActive(liveCtx.opts || {}, articleCuePayload.domain,
-      articleCuePayload.id, articleCuePayload.subkind);
+    const articlePeeked = Boolean(articleMasked && (articleSpec && typeof articleSpec === 'object' && articleSpec.peekState != null
+      ? articleSpec.peekState
+      : pageState.peekEntryId === String(articleEntryId) && pageState.peekFields.has('__all__')));
+    const articleCueActive = entryCueSpec.active != null
+      ? Boolean(entryCueSpec.active)
+      : articleEntryId && isCodexCueActive(liveCtx.opts || {}, articleCuePayload.domain,
+        articleCuePayload.id, articleCuePayload.subkind);
     const pureChassis = readPureChassisGuard(liveCtx.opts || {});
     const cueBtnHtml = articleEntryId
-      ? `<button type="button" class="aw-chip ${articleCueActive ? 'aw-chip--on' : ''}" data-aw-codex-share-story="1"${pureChassis ? ' disabled aria-disabled="true"' : ''}>${articleCueActive ? '已排入下轮正文 · 点击撤回' : '告诉正文'}</button>`
+      ? `<button type="button" class="aw-chip ${articleCueActive ? 'aw-chip--on' : ''}" data-aw-codex-share-story="1"${pureChassis || entryCueSpec.disabled ? ' disabled aria-disabled="true"' : ''}>${esc(entryCueSpec.label || (articleCueActive ? '已排入下轮正文 · 点击撤回' : '告诉正文'))}</button>`
       : '';
     const maskActionsHtml = (articleEntryId && articleMasked)
       ? `<div class="aw-codex-mask-actions" data-aw-codex-mask-actions="1"><button type="button" class="aw-chip${articlePeeked ? ' aw-chip--on' : ''}" ${articlePeeked ? 'data-aw-codex-rehide-entry="1"' : 'data-aw-codex-peek-entry="1"'}>${articlePeeked ? '盖回遮罩' : '偷偷看'}</button><button type="button" class="aw-chip" data-aw-codex-ask-story="1"${pureChassis ? ' disabled aria-disabled="true"' : ''}>问正文</button></div>`
       : '';
 
     let readerHtml = '';
+    const articleMaskedTitle = (articleSpec && typeof articleSpec === 'object' && articleSpec.maskedTitle) || `??? · ${page.title || '未知词条'}`;
+    const articleIllustrationHtml = (articleSpec && typeof articleSpec === 'object' && articleSpec.illustrationHtml)
+      || (articleSpec && typeof articleSpec === 'object' && articleSpec.illustration
+        ? renderCodexIllustrationHtml(Object.assign({ title: articleSpec.title || '', maskedTitle: articleMaskedTitle, subtitle: page.title || page.label || '' }, articleSpec.illustration))
+        : '');
     const editEntryTarget = (articleSpec && typeof articleSpec === 'object' && articleSpec.entry) || null;
     const editEntryId = (articleSpec && typeof articleSpec === 'object' && articleSpec.entryId) || pageState.selectedId;
     const editBtnHtml = editEntryId
@@ -591,7 +605,9 @@ function createCodexPageRegistry(ctx) {
     if (typeof articleSpec === 'string') {
       bodyDossierHtml = articleSpec;
     } else if (articleSpec && typeof articleSpec === 'object') {
-      if (typeof articleSpec.html === 'string') {
+      if (typeof articleSpec.dossierHtml === 'string') {
+        bodyDossierHtml = articleSpec.dossierHtml;
+      } else if (typeof articleSpec.html === 'string') {
         bodyDossierHtml = articleSpec.html;
       } else if (articleMasked && !articlePeeked) {
         bodyDossierHtml = formatLoreFragmentSections(
@@ -613,30 +629,43 @@ function createCodexPageRegistry(ctx) {
 
     if ((articleSpec && typeof articleSpec === 'object' && articleSpec.title) || bodyDossierHtml || ndimHtmlStr || policyHtmlStr || editBtnHtml || cueBtnHtml) {
       const displayTitleText = articleSpec && typeof articleSpec === 'object' && articleSpec.title
-        ? (articleMasked && !articlePeeked ? `??? · ${articleSpec.title || page.title || '未知词条'}` : articleSpec.title)
+        ? (articleMasked && !articlePeeked ? articleMaskedTitle : articleSpec.title)
         : (page.title || '词条详情');
-      const tagPillsHtml = (articleSpec && typeof articleSpec === 'object' && articleSpec.badge)
-        ? `<span class="aw-tag-pill">${esc(articleSpec.badge)}</span>`
-        : '';
-      readerHtml = renderCodexDetailCard({
-        titleHtml: `<div class="aw-card-title">${esc(displayTitleText)}</div>`,
-        editBtnHtml,
-        tagPillsHtml,
-        maskActionsHtml,
-        cueBtnHtml,
-        policyBarHtml: policyHtmlStr,
-        summaryHtml: ndimHtmlStr,
-        dossierHtml: bodyDossierHtml,
-        hookSpec: articleMasked && !articlePeeked
-          ? {
+      const tagPillsHtml = (articleSpec && typeof articleSpec === 'object' && typeof articleSpec.tagPillsHtml === 'string')
+        ? articleSpec.tagPillsHtml
+        : ((articleSpec && typeof articleSpec === 'object' && articleSpec.badge)
+          ? `<span class="aw-tag-pill">${esc(articleSpec.badge)}</span>`
+          : '');
+      const titleHtml = (articleSpec && typeof articleSpec === 'object' && typeof articleSpec.titleHtml === 'string')
+        ? articleSpec.titleHtml
+        : `<div class="aw-card-title">${esc(displayTitleText)}</div>`;
+      const hookSpec = (articleSpec && typeof articleSpec === 'object' && articleSpec.hookSpec)
+        || (articleMasked && !articlePeeked
+          ? Object.assign({
             mode: 'explore',
             title: '探索提示',
             text: '在故事进程中命中或发现本词条后自动揭晓。',
             manualBtnLabel: '手动补录图鉴',
             manualBtnDisabled: true,
             manualBtnTitle: '当前自定义域暂不支持手动补录'
-          }
-          : { mode: 'hidden' }
+          }, (articleSpec && typeof articleSpec === 'object' && articleSpec.manualRecord) || {})
+          : { mode: 'hidden' });
+      readerHtml = renderCodexDetailCard({
+        titleHtml,
+        editBtnHtml: (articleSpec && typeof articleSpec === 'object' && typeof articleSpec.editBtnHtml === 'string') ? articleSpec.editBtnHtml : editBtnHtml,
+        tagPillsHtml,
+        maskActionsHtml: (articleSpec && typeof articleSpec === 'object' && typeof articleSpec.maskActionsHtml === 'string') ? articleSpec.maskActionsHtml : maskActionsHtml,
+        cueBtnHtml: (articleSpec && typeof articleSpec === 'object' && typeof articleSpec.cueBtnHtml === 'string') ? articleSpec.cueBtnHtml : cueBtnHtml,
+        policyBarHtml: (articleSpec && typeof articleSpec === 'object' && typeof articleSpec.policyBarHtml === 'string') ? articleSpec.policyBarHtml : policyHtmlStr,
+        peekBannerHtml: (articleSpec && typeof articleSpec === 'object' && articleSpec.peekBannerHtml) || '',
+        firstAtHtml: (articleSpec && typeof articleSpec === 'object' && articleSpec.firstAtHtml) || '',
+        sourceNoticeHtml: (articleSpec && typeof articleSpec === 'object' && articleSpec.sourceNoticeHtml) || '',
+        summaryHtml: (articleSpec && typeof articleSpec === 'object' && typeof articleSpec.summaryHtml === 'string') ? articleSpec.summaryHtml : ndimHtmlStr,
+        illustrationHtml: articleIllustrationHtml,
+        dossierHtml: bodyDossierHtml,
+        hookSpec,
+        rootAttrs: articleSpec && typeof articleSpec === 'object' ? articleSpec.rootAttrs : '',
+        rootClass: articleSpec && typeof articleSpec === 'object' ? articleSpec.rootClass : ''
       });
     } else {
       readerHtml = '<div class="aw-note-muted">点击左侧条目查看详情。</div>';
@@ -657,118 +686,69 @@ function createCodexPageRegistry(ctx) {
       });
     }
 
-    const peekDeclarativeEntry = () => {
-      if (!articleEntryId) return;
-      pageState.peekEntryId = String(articleEntryId);
-      pageState.peekFields.add('__all__');
-      pageState.peekFields.add('__title__');
-      extractLoreFragmentList(articleSpec.content || '', articleCuePayload.name, articleSpec.summary || '', articleEntry)
-        .forEach(fragment => pageState.peekFields.add(fragment.key));
-      requestRender(true);
-    };
-    const queueDeclarativeCue = () => {
-      if (!unlockAndShareCodexEntry(liveCtx.UI, liveCtx.opts || {}, articleCuePayload)) return false;
-      requestRender(true);
-      return true;
-    };
-    const tellDeclarativeStory = () => {
-      if (readPureChassisGuard(liveCtx.opts || {})) return;
-      if (!articleMasked) {
-        toggleStoryShareForUnlockedEntry(liveCtx.UI, liveCtx.opts || {}, articleCuePayload);
-        requestRender(true);
-        return;
-      }
-      openCodexConfirmDialog(liveCtx.UI, {
-        message: '这条线索尚未收录。只排入下一轮故事正文；不会永久解锁或写入图鉴，可随时撤回。',
-        acceptLabel: '排入下一轮正文',
-        cancelLabel: '取消',
-        onAccept: queueDeclarativeCue
-      });
-    };
-    const shareStoryBtn = readerDiv.querySelector('[data-aw-codex-share-story="1"]');
-    if (shareStoryBtn) shareStoryBtn.onclick = ev => {
-      if (ev && ev.stopPropagation) ev.stopPropagation();
-      tellDeclarativeStory();
-    };
-    const peekEntryBtn = readerDiv.querySelector('[data-aw-codex-peek-entry="1"]');
-    if (peekEntryBtn) peekEntryBtn.onclick = ev => {
-      if (ev && ev.stopPropagation) ev.stopPropagation();
-      peekDeclarativeEntry();
-    };
-    const rehideEntryBtn = readerDiv.querySelector('[data-aw-codex-rehide-entry="1"]');
-    if (rehideEntryBtn) rehideEntryBtn.onclick = ev => {
-      if (ev && ev.stopPropagation) ev.stopPropagation();
-      pageState.peekEntryId = '';
-      pageState.peekFields.clear();
-      requestRender(true);
-    };
-    const askStoryBtn = readerDiv.querySelector('[data-aw-codex-ask-story="1"]');
-    if (askStoryBtn) askStoryBtn.onclick = ev => {
-      if (ev && ev.stopPropagation) ev.stopPropagation();
-      askCodexInStory(liveCtx.UI, liveCtx.opts || {}, articleCuePayload);
-      requestRender(true);
-    };
-    readerDiv.querySelectorAll('[data-aw-codex-fragment]').forEach(btn => {
-      if (String(btn.tagName || '').toLowerCase() !== 'button') return;
-      btn.onclick = ev => {
-        if (ev && ev.stopPropagation) ev.stopPropagation();
-        const key = btn.getAttribute('data-aw-codex-fragment');
-        if (!key) return;
-        if (pageState.peekFields.has(key)) pageState.peekFields.delete(key);
-        else pageState.peekFields.add(key);
-        requestRender(true);
-      };
-    });
-
-    const codexDoc = readerDiv?.ownerDocument || resolveCodexOwnerDoc(liveCtx.host, liveCtx.UI);
-    if (readerDiv && liveCtx.UI && codexDoc) {
-      const imgBoxes = readerDiv.querySelectorAll ? readerDiv.querySelectorAll('[data-aw-img-box]') : [];
-      if (imgBoxes && imgBoxes.length > 0) {
-        imgBoxes.forEach(box => {
-          const imgEl = box.querySelector('.aw-codex-img');
-          const imgSrc = imgEl && imgEl.getAttribute ? imgEl.getAttribute('src') : '';
-          if (!imgSrc) return;
-          const isSil = box.getAttribute('data-aw-img-box') === 'silhouette' || box.getAttribute('data-aw-img-box') === 'peeked';
-          const artTitle = (articleSpec && typeof articleSpec === 'object' && (articleSpec.realTitle || articleSpec.title)) || page.title || page.label || '';
-          bindCodexIllustrationEvents(box, {
-            doc: codexDoc,
-            imageUrl: imgSrc,
-            title: artTitle,
-            maskedTitle: `未知${page.title || '词条'} · 临时偷看原图`,
-            subtitle: page.title || page.label || '',
-            concealed: isSil,
-            nameRevealed: !isSil,
-            themeSourceEl: liveCtx.UI.codexModal,
-            onToggleImagePeek: nextPeek => {
-              pageState.peekImageEntryId = nextPeek ? String(pageState.selectedId || '') : '';
-              requestRender(true);
-            }
-          });
-        });
-      } else {
-        const plainWraps = readerDiv.querySelectorAll ? readerDiv.querySelectorAll('.aw-codex-img-wrap:not(.aw-codex-img-wrap--silhouette)') : [];
-        if (plainWraps && plainWraps.length > 0) {
-          plainWraps.forEach(w => {
-            const imgEl = w.querySelector('.aw-codex-img');
-            const imgSrc = imgEl && imgEl.getAttribute ? imgEl.getAttribute('src') : '';
-            if (!imgSrc) return;
-            w.onclick = ev => {
-              if (ev && ev.stopPropagation) ev.stopPropagation();
-              openAwImageLightbox(
-                codexDoc,
-                imgSrc,
-                (imgEl.getAttribute && imgEl.getAttribute('alt')) || page.title || '',
-                page.title || page.label || '',
-                { themeSourceEl: liveCtx.UI.codexModal }
-              );
-            };
-          });
+    const articleObj = articleSpec && typeof articleSpec === 'object' ? articleSpec : {};
+    bindCodexDetailActions(readerDiv, Object.assign({
+      UI: liveCtx.UI,
+      opts: liveCtx.opts || {},
+      domain: page.id,
+      domainTitle: page.title || page.label || page.id,
+      pageState,
+      entryId: articleEntryId,
+      entry: articleEntry,
+      name: articleCuePayload.name,
+      title: articleObj.title || '',
+      maskedTitle: articleMaskedTitle,
+      cuePayload: articleCuePayload,
+      masked: articleMasked,
+      content: articleObj.content || '',
+      fragments: Array.isArray(articleObj.fragments)
+        ? articleObj.fragments
+        : extractLoreFragmentList(articleObj.content || '', articleCuePayload.name, articleObj.summary || '', articleEntry),
+      onRender: requestRender,
+      onImagePeek: nextPeek => { pageState.peekImageEntryId = nextPeek ? String(pageState.selectedId || '') : ''; },
+      onCrossLink: (btn, ev) => {
+        if (typeof dirSpec.onCrossLink === 'function') dirSpec.onCrossLink(btn, ev, pageState, liveCtx);
+      },
+      extraBindings: (reader, detailSpec) => {
+        if (typeof articleObj.bindActions === 'function') {
+          articleObj.bindActions(reader, detailSpec, pageState, liveCtx, requestRender);
+          const readerRadar = reader.querySelector?.('[data-aw-cx-radartog]') || reader.querySelector?.('[data-aw-radar-toggle]');
+          const bodyRadar = shell.bodyDiv.querySelector?.('[data-aw-cx-radartog]') || shell.bodyDiv.querySelector?.('[data-aw-radar-toggle]');
+          if (!readerRadar && bodyRadar) {
+            articleObj.bindActions(shell.bodyDiv, detailSpec, pageState, liveCtx, requestRender);
+          }
         }
       }
+    }, {
+      illustrationSpec: articleObj.illustrationSpec,
+      fragmentSelector: articleObj.fragmentSelector,
+      manualSelector: articleObj.manualSelector,
+      titleMaskSelector: articleObj.titleMaskSelector,
+      resetSelector: articleObj.resetSelector,
+      crossLinks: articleObj.crossLinks,
+      onPeek: articleObj.onPeek,
+      onRehide: articleObj.onRehide,
+      onTitleMask: articleObj.onTitleMask,
+      onFragment: articleObj.onFragment,
+      onReset: articleObj.onReset,
+      onManualRecord: articleObj.onManualRecord,
+      onShare: articleObj.onShare,
+      onAsk: articleObj.onAsk
+    }));
+
+    const modalRadarToggle = liveCtx.UI && liveCtx.UI.codexModal
+      ? (liveCtx.UI.codexModal.querySelector('[data-aw-cx-radartog]') || liveCtx.UI.codexModal.querySelector('[data-aw-radar-toggle]')) : null;
+    if (modalRadarToggle && !modalRadarToggle.onclick) {
+      modalRadarToggle.onclick = ev => {
+        ev?.stopPropagation?.();
+        if (liveCtx.UI.codexConfirmDialog) return;
+        liveCtx.UI.codexRadarExpanded = !liveCtx.UI.codexRadarExpanded;
+        requestRender(true);
+      };
     }
 
     if (policySpec) {
-      bindSegmentedPolicyEvents(readerDiv, {
+      const policyBindings = {
         modeAttr: policySpec.modeAttr,
         muteAttr: policySpec.muteAttr,
         downAttr: policySpec.downAttr,
@@ -784,7 +764,9 @@ function createCodexPageRegistry(ctx) {
             Promise.resolve(policySpec.onMuteToggle(pageState, liveCtx, btn, ev)).then(() => requestRender(true));
           }
         }
-      });
+      };
+      bindSegmentedPolicyEvents(readerDiv, policyBindings);
+      if (shell.bodyDiv && shell.bodyDiv !== readerDiv) bindSegmentedPolicyEvents(shell.bodyDiv, policyBindings);
     }
   }
 
@@ -1172,6 +1154,12 @@ function createCodexPageRegistry(ctx) {
     openCodexForTerm,
     getExtraTokenItems,
     renderActivePage,
+    renderUnitsPage(pageId, shell, pageState, extraOpts) {
+      const page = pages.get(String(pageId || ''));
+      if (!page || !page.units) return false;
+      renderDeclarativeUnitsPage(page, shell, pageState || getPageState(pageId), extraOpts || {});
+      return true;
+    },
     syncActiveShell,
     syncManifestPages,
     destroy() {

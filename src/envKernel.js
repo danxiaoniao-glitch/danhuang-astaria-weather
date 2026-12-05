@@ -337,11 +337,10 @@ function buildBlackboardBase({ snapshot = {}, history = [], extensions = null } 
   const slotValues=Object.fromEntries(['heat','cold','drought','mana','imbalance'].map(key=>[key,Number(sourcePressure[key]?.value??sourcePressure[key]??0)]));
   for(const [axis,value] of Object.entries(offsets))if(axis.startsWith('slot.')&&Object.hasOwn(slotValues,axis.slice(5)))slotValues[axis.slice(5)]=Math.max(0,Math.min(155,slotValues[axis.slice(5)]+value));
   const pressure = Object.freeze(slotValues);
-  const vitality = Number.isFinite(Number(environment.ecology?.vitality)) ? clampEnvAxis(Number(environment.ecology.vitality)) : 50;
-  const humanActivity = Number.isFinite(Number(environment.ecology?.humanActivity)) ? clampEnvAxis(Number(environment.ecology.humanActivity)) : 50;
-  const windSpeed = Number.isFinite(Number(environment.atmosphere?.windSpeed)) ? Math.max(0,Math.min(10,Number(environment.atmosphere.windSpeed))) : FALLBACK_ATMOSPHERE_VIEW.windSpeed;
+  const projectedEcology = projected.ecology;
+  const projectedAtmosphere = projected.atmosphere;
   const prevPhenomena = [...new Set((Array.isArray(history)?history:[]).filter(row=>Number(row?.msgId)<Number(snapshot.msgId??Infinity)).slice(-3).flatMap(row=>row.phenomenaPicked||[]))];
-  return Object.freeze({ safetyState:safety.state, base:Object.freeze({environment:projected,pressure}), ecology:Object.freeze({vitality,humanActivity}), atmosphere:Object.freeze({windSpeed}),
+  return Object.freeze({ safetyState:safety.state, base:Object.freeze({environment:projected,pressure}), ecology:projectedEcology, atmosphere:projectedAtmosphere,
     activeCrossTickEffects:Object.freeze(activeCrossTickEffects.map(effect=>Object.freeze({ ...effect }))), prevPhenomena:Object.freeze(prevPhenomena) });
 }
 function projectLegacyEnvView(blackboard) {

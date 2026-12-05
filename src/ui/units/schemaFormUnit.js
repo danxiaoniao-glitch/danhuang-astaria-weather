@@ -473,9 +473,76 @@ function sfUnit_renderMultiselectControl(field, key, label, opts, rawVal) {
   </div>`;
 }
 
+function sfUnit_isGatedRangeType(type) {
+  return type === 'gated-range-group';
+}
+
+function sfUnit_isKvType(type) {
+  return type === 'kv-lines' || type === 'kv-list';
+}
+
+function sfUnit_gatedRangeItems(field) {
+  const items = Array.isArray(field && field.items) && field.items.length
+    ? field.items
+    : (field && field.minKey && field.maxKey ? [field] : []);
+  return items.map((item, idx) => ({ ...item, key: String(item.key || `${field.key || 'range'}_${idx}`) }));
+}
+
+function sfUnit_rangeValue(value, fallback, min, max) {
+  const n = Number(value);
+  return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
+}
+
+function sfUnit_formatGateLabel(field, item, values, enabledCount) {
+  const g = {
+    enabled: item.flagKey ? Boolean(sfUnit_getByPath(values, item.flagKey)) : true,
+    min: sfUnit_getByPath(values, item.minKey),
+    max: sfUnit_getByPath(values, item.maxKey)
+  };
+  if (typeof item.formatLabel === 'function') return String(item.formatLabel(g, values, enabledCount) || item.label || item.key);
+  const unit = item.unit || '';
+  return g.enabled
+    ? `${item.label || item.key} [${g.min}${unit}–${g.max}${unit}]`
+    : `${item.label || item.key} ${enabledCount > 0 ? '[不限]' : '[随默认]'}`;
+}
+
 function sfUnit_renderField(field, values) {
   if (!field) return '';
   const type = String(field.type || 'text').toLowerCase();
+
+  if (sfUnit_isGatedRangeType(type)) {
+    const items = sfUnit_gatedRangeItems(field);
+    const enabledCount = items.filter(item => !item.flagKey || sfUnit_getByPath(values, item.flagKey)).length;
+    const rowsHtml = items.map(item => {
+      const defMin = item.min != null ? Number(item.min) : 0;
+      const defMax = item.max != null ? Number(item.max) : 100;
+      const min = sfUnit_rangeValue(sfUnit_getByPath(values, item.minKey), defMin, defMin, defMax);
+      const max = sfUnit_rangeValue(sfUnit_getByPath(values, item.maxKey), defMax, defMin, defMax);
+      const enabled = !item.flagKey || Boolean(sfUnit_getByPath(values, item.flagKey));
+      const unit = item.unit || '';
+      const extra = field.extraAttrs ? ` ${field.extraAttrs}` : '';
+      const rowExtra = item.rowAttrs ? ` ${item.rowAttrs}` : '';
+      const minExtra = item.minAttrs ? ` ${item.minAttrs}` : '';
+      const maxExtra = item.maxAttrs ? ` ${item.maxAttrs}` : '';
+      const numMinExtra = item.numMinAttrs ? ` ${item.numMinAttrs}` : '';
+      const numMaxExtra = item.numMaxAttrs ? ` ${item.numMaxAttrs}` : '';
+      const flagExtra = item.flagAttrs ? ` ${item.flagAttrs}` : '';
+      const label = sfUnit_formatGateLabel(field, item, values, enabledCount);
+      const labelCell = item.flagKey
+        ? `<label class="aw-dev-gate-chk"><input type="checkbox" data-aw-sf-grflag="${esc(item.key)}"${enabled ? ' checked' : ''}${flagExtra}><span data-aw-sf-grlbl="${esc(item.key)}"${item.labelAttrs ? ` ${item.labelAttrs}` : ''}>${esc(label)}</span></label>`
+        : `<span data-aw-sf-grlbl="${esc(item.key)}"${item.labelAttrs ? ` ${item.labelAttrs}` : ''}>${esc(label)}</span>`;
+      const numberMin = item.showNumberInputs === false ? '' : `<input type="number" class="aw-dev-range-num" min="${defMin}" max="${item.minInputMax != null ? esc(item.minInputMax) : defMax}" value="${min}" data-aw-sf-grnum-min="${esc(item.key)}"${numMinExtra}>`;
+      const numberMax = item.showNumberInputs === false ? '' : `<input type="number" class="aw-dev-range-num" min="${item.maxInputMin != null ? esc(item.maxInputMin) : defMin}" max="${defMax}" value="${max}" data-aw-sf-grnum-max="${esc(item.key)}"${numMaxExtra}>`;
+      return `<div class="aw-dev-range-row${item.phenologyRow ? ' aw-dev-range-row--pheno' : ''}${enabled ? '' : ' is-disabled'}" data-aw-sf-gr-row="${esc(item.key)}"${rowExtra}${extra}>
+        ${labelCell}
+        ${numberMin}
+        <input type="range" class="aw-slider" min="${defMin}" max="${defMax}" value="${min}" data-aw-sf-grmin="${esc(item.key)}"${minExtra}>
+        <input type="range" class="aw-slider" min="${defMin}" max="${defMax}" value="${max}" data-aw-sf-grmax="${esc(item.key)}"${maxExtra}>
+        ${numberMax}
+      </div>`;
+    }).join('');
+    return `<div class="${esc(field.rowClass || 'aw-dev-range-grid')}" data-aw-sf-gr-group="${esc(field.key || '')}">${rowsHtml}</div>`;
+  }
 
   if (type === 'grid') {
     const cols = field.columns || `repeat(${(field.fields || []).length || 2}, 1fr)`;
@@ -559,7 +626,7 @@ function sfUnit_renderField(field, values) {
     </div>`;
   }
 
-  if (type === 'kv-list') {
+  if (sfUnit_isKvType(type)) {
     const rows = Array.isArray(rawVal) ? rawVal : [];
     const addAttrs = field.addAttrs ? ` ${field.addAttrs}` : '';
     const rowsHtml = rows.map((item, idx) => {
@@ -624,7 +691,7 @@ function sfUnit_renderField(field, values) {
     const rows = Number.isFinite(Number(field.rows)) ? Math.max(1, Number(field.rows)) : 2;
     const styleAttr = field.controlStyle ? ` style="${esc(field.controlStyle)}"` : '';
     controlHtml = `<textarea class="${esc(field.controlClass || 'aw-dev-textarea')}" data-aw-sf-field="${esc(key)}" rows="${rows}"${styleAttr}${phAttr}${reqAttr}${extraAttrs}>${esc(rawVal != null ? String(rawVal) : '')}</textarea>`;
-  } else if (type === 'number') {
+  } else if (type === 'number' || type === 'numeric-string') {
     const numStr = rawVal != null && rawVal !== '' && Number.isFinite(Number(rawVal)) ? String(rawVal) : '';
     controlHtml = `<input type="number" class="${esc(field.controlClass || 'aw-dev-input')}" data-aw-sf-field="${esc(key)}" value="${esc(numStr)}"${minAttr}${maxAttr}${stepAttr}${phAttr}${reqAttr}${extraAttrs}/>`;
   } else if (type === 'select') {
@@ -689,7 +756,7 @@ function sfUnit_findFieldEl(containerEl, field, primaryAttr = 'data-aw-sf-field'
   return null;
 }
 
-function extractSchemaFormValues(containerEl, schemaFields, baseValues = {}) {
+function extractSchemaFormValues(containerEl, schemaFields, baseValues = {}, activeEl = null) {
   const out = Object.assign({}, baseValues && typeof baseValues === 'object' ? baseValues : {});
   const fields = sfUnit_flattenLeafFields(schemaFields);
   if (!containerEl || typeof containerEl.querySelector !== 'function') return out;
@@ -703,18 +770,80 @@ function extractSchemaFormValues(containerEl, schemaFields, baseValues = {}) {
       });
       continue;
     }
-    if (type === 'slider-range' || type === 'kv-list') continue;
     if (!field.key) continue;
     const key = String(field.key);
 
+    if (sfUnit_isGatedRangeType(type)) {
+      const items = sfUnit_gatedRangeItems(field);
+      const enabledCount = items.filter(item => !item.flagKey || sfUnit_getByPath(out, item.flagKey)).length;
+      for (const item of items) {
+        const defMin = item.min != null ? Number(item.min) : 0;
+        const defMax = item.max != null ? Number(item.max) : 100;
+        const activeMinAttr = activeEl && item.key === (activeEl.getAttribute('data-aw-sf-grmin') || activeEl.getAttribute('data-aw-sf-grnum-min'));
+        const activeMaxAttr = activeEl && item.key === (activeEl.getAttribute('data-aw-sf-grmax') || activeEl.getAttribute('data-aw-sf-grnum-max'));
+        const minNumber = containerEl.querySelector(`[data-aw-sf-grnum-min="${item.key}"]`);
+        const minRange = containerEl.querySelector(`[data-aw-sf-grmin="${item.key}"]`);
+        const maxNumber = containerEl.querySelector(`[data-aw-sf-grnum-max="${item.key}"]`);
+        const maxRange = containerEl.querySelector(`[data-aw-sf-grmax="${item.key}"]`);
+        const pickControl = (numberEl, rangeEl, isActive, path) => {
+          if (isActive) return activeEl;
+          const base = sfUnit_getByPath(baseValues, path);
+          const numberChanged = numberEl && Number(numberEl.value) !== Number(base);
+          const rangeChanged = rangeEl && Number(rangeEl.value) !== Number(base);
+          return numberChanged && !rangeChanged ? numberEl : (rangeChanged ? rangeEl : (numberEl || rangeEl));
+        };
+        const minEl = pickControl(minNumber, minRange, activeMinAttr, item.minKey);
+        const maxEl = pickControl(maxNumber, maxRange, activeMaxAttr, item.maxKey);
+        const flagEl = item.flagKey ? containerEl.querySelector(`[data-aw-sf-grflag="${item.key}"]`) : null;
+        if (flagEl) sfUnit_setByPath(out, item.flagKey, Boolean(flagEl.checked));
+        const enabled = !item.flagKey || Boolean(sfUnit_getByPath(out, item.flagKey));
+        let lo = minEl ? sfUnit_rangeValue(minEl.value, sfUnit_getByPath(out, item.minKey), defMin, item.minInputMax != null ? Number(item.minInputMax) : defMax) : sfUnit_getByPath(out, item.minKey);
+        let hi = maxEl ? sfUnit_rangeValue(maxEl.value, sfUnit_getByPath(out, item.maxKey), item.maxInputMin != null ? Number(item.maxInputMin) : defMin, defMax) : sfUnit_getByPath(out, item.maxKey);
+        if (Number(lo) > Number(hi)) {
+          if (activeEl === minEl) hi = lo;
+          else lo = hi;
+        }
+        sfUnit_setByPath(out, item.minKey, lo);
+        sfUnit_setByPath(out, item.maxKey, hi);
+        if (maxEl && maxEl === activeEl && sfUnit_hasByPath(out, item.explicitMaxKey || '')) {
+          sfUnit_setByPath(out, item.explicitMaxKey || '', false);
+        }
+        void enabled;
+      }
+      continue;
+    }
+    if (sfUnit_isKvType(type)) {
+      const prevRows = sfUnit_getByPath(out, key);
+      const rows = Array.isArray(prevRows) ? prevRows : [];
+      const names = containerEl.querySelectorAll(`[data-aw-sf-kv-name="${key}"]`);
+      const descs = containerEl.querySelectorAll(`[data-aw-sf-kv-desc="${key}"]`);
+      const delButtons = containerEl.querySelectorAll(`[data-aw-sf-kv-del="${key}"]`);
+      if (names.length || descs.length || delButtons.length) {
+        const nextRows = rows.map(row => ({ ...(row && typeof row === 'object' ? row : {}) }));
+        names.forEach(inp => {
+          const idx = Number(inp.getAttribute('data-aw-sf-kv-idx'));
+          if (nextRows[idx]) nextRows[idx].name = inp.value || '';
+        });
+        descs.forEach(inp => {
+          const idx = Number(inp.getAttribute('data-aw-sf-kv-idx'));
+          if (nextRows[idx]) nextRows[idx].desc = inp.value || '';
+        });
+        const deleted = (activeEl && activeEl.getAttribute('data-aw-sf-kv-del') === key ? [activeEl] : [])
+          .map(btn => Number(btn.getAttribute('data-aw-sf-kv-idx')))
+          .filter(idx => idx >= 0 && idx < nextRows.length).sort((a, b) => b - a);
+        deleted.forEach(idx => nextRows.splice(idx, 1));
+        sfUnit_setByPath(out, key, nextRows);
+      }
+      continue;
+    }
     if (type === 'toggle' || type === 'boolean') {
       const cb = sfUnit_findFieldEl(containerEl, field);
       if (cb) sfUnit_setByPath(out, key, Boolean(cb.checked));
-    } else if (type === 'number') {
+    } else if (type === 'number' || type === 'numeric-string') {
       const inp = sfUnit_findFieldEl(containerEl, field);
       if (inp) {
         const raw = String(inp.value != null ? inp.value : '').trim();
-        sfUnit_setByPath(out, key, raw === '' ? '' : Number(raw));
+        sfUnit_setByPath(out, key, raw === '' ? '' : (type === 'numeric-string' ? raw : Number(raw)));
       }
     } else if (type === 'chip-select') {
       const chips = containerEl.querySelectorAll ? containerEl.querySelectorAll(`[data-aw-sf-onechip="${key}"]`) : [];
@@ -845,9 +974,12 @@ function bindSchemaFormEvents(containerEl, schemaFields, values, onChange) {
   if (!containerEl || typeof containerEl.querySelectorAll !== 'function') return;
   const leafFields = sfUnit_flattenLeafFields(schemaFields);
   const fieldByKey = new Map();
+  const grByKey = new Map();
   const srByKey = new Map();
   for (const f of leafFields) {
-    if (String(f.type || '').toLowerCase() === 'slider-range') {
+    if (sfUnit_isGatedRangeType(String(f.type || '').toLowerCase())) {
+      grByKey.set(String(f.key || 'range'), f);
+    } else if (String(f.type || '').toLowerCase() === 'slider-range') {
       srByKey.set(String(f.key || `${f.minKey}_${f.maxKey}`), f);
     } else if (f.key) {
       fieldByKey.set(String(f.key), f);
@@ -861,7 +993,35 @@ function bindSchemaFormEvents(containerEl, schemaFields, values, onChange) {
     const next = extractSchemaFormValues(containerEl, schemaFields, target);
     Object.assign(target, next);
     sfUnit_refreshGroupCounts(containerEl, changedKey);
+    if (grByKey.size) syncGateRows(changedKey);
     notify(changedKey, { structural: false });
+  };
+
+  const syncGateRows = activeKey => {
+    const fields = grByKey.get(activeKey) ? [grByKey.get(activeKey)] : Array.from(grByKey.values());
+    fields.forEach(f => {
+      const items = sfUnit_gatedRangeItems(f);
+      const enabledCount = items.filter(item => !item.flagKey || sfUnit_getByPath(target, item.flagKey)).length;
+      items.forEach(item => {
+        const defMin = item.min != null ? Number(item.min) : 0;
+        const defMax = item.max != null ? Number(item.max) : 100;
+        const lo = sfUnit_rangeValue(sfUnit_getByPath(target, item.minKey), defMin, defMin, defMax);
+        const hi = sfUnit_rangeValue(sfUnit_getByPath(target, item.maxKey), defMax, defMin, defMax);
+        const enabled = !item.flagKey || Boolean(sfUnit_getByPath(target, item.flagKey));
+        const row = containerEl.querySelector(`[data-aw-sf-gr-row="${item.key}"]`);
+        if (row && row.classList) row.classList.toggle('is-disabled', !enabled);
+        ['data-aw-sf-grmin', 'data-aw-sf-grnum-min'].forEach(attr => {
+          const el = containerEl.querySelector(`[${attr}="${item.key}"]`);
+          if (el && Number(el.value) !== Number(lo)) el.value = String(lo);
+        });
+        ['data-aw-sf-grmax', 'data-aw-sf-grnum-max'].forEach(attr => {
+          const el = containerEl.querySelector(`[${attr}="${item.key}"]`);
+          if (el && Number(el.value) !== Number(hi)) el.value = String(hi);
+        });
+        const lbl = containerEl.querySelector(`[data-aw-sf-grlbl="${item.key}"]`);
+        if (lbl) lbl.textContent = sfUnit_formatGateLabel(f, item, target, enabledCount);
+      });
+    });
   };
 
   const bindStandardControl = (el, key) => {
@@ -1012,6 +1172,38 @@ function bindSchemaFormEvents(containerEl, schemaFields, values, onChange) {
     };
   });
 
+  containerEl.querySelectorAll('[data-aw-sf-grflag]').forEach(chk => {
+    const itemKey = chk.getAttribute('data-aw-sf-grflag') || '';
+    chk.onchange = ev => {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      const next = extractSchemaFormValues(containerEl, schemaFields, target);
+      Object.assign(target, next);
+      syncGateRows('');
+      notify(itemKey, { structural: false });
+    };
+  });
+
+  containerEl.querySelectorAll('[data-aw-sf-grmin], [data-aw-sf-grmax], [data-aw-sf-grnum-min], [data-aw-sf-grnum-max]').forEach(inp => {
+    const itemKey = inp.getAttribute('data-aw-sf-grmin') || inp.getAttribute('data-aw-sf-grmax')
+      || inp.getAttribute('data-aw-sf-grnum-min') || inp.getAttribute('data-aw-sf-grnum-max') || '';
+    const handle = ev => {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      let item = null;
+      grByKey.forEach(f => { const found = sfUnit_gatedRangeItems(f).find(it => it.key === itemKey); if (found) item = found; });
+      if (item && item.flagKey && item.autoEnableFlagOnSlide) {
+        sfUnit_setByPath(target, item.flagKey, true);
+        const flag = containerEl.querySelector(`[data-aw-sf-grflag="${itemKey}"]`);
+        if (flag) flag.checked = true;
+      }
+      const next = extractSchemaFormValues(containerEl, schemaFields, target, inp);
+      Object.assign(target, next);
+      syncGateRows('');
+      notify(itemKey, { structural: false });
+    };
+    inp.oninput = handle;
+    inp.onchange = handle;
+  });
+
   containerEl.querySelectorAll('[data-aw-sf-srmin], [data-aw-sf-srmax]').forEach(inp => {
     const isMin = Boolean(inp.getAttribute('data-aw-sf-srmin'));
     const srKey = inp.getAttribute(isMin ? 'data-aw-sf-srmin' : 'data-aw-sf-srmax') || '';
@@ -1104,7 +1296,9 @@ function bindSchemaFormEvents(containerEl, schemaFields, values, onChange) {
       if (ev && ev.stopPropagation) ev.stopPropagation();
       const arr = sfUnit_getByPath(target, key);
       if (Array.isArray(arr) && idx >= 0 && idx < arr.length) {
-        arr.splice(idx, 1);
+        const nextRows = arr.map(row => ({ ...(row && typeof row === 'object' ? row : {}) }));
+        nextRows.splice(idx, 1);
+        sfUnit_setByPath(target, key, nextRows);
         notify(key, { structural: true });
       }
     };
@@ -1137,7 +1331,7 @@ function validateSchemaForm(schemaFields, values) {
       }
     }
 
-    if (type === 'number' && val !== '' && val != null) {
+    if ((type === 'number' || type === 'numeric-string') && val !== '' && val != null) {
       const n = Number(val);
       if (!Number.isFinite(n)) {
         issues.push({ field: key, level: 'error', message: `「${label}」必须是有效数字` });

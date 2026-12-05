@@ -5,7 +5,7 @@ const { parseCreatureEntries, readEnvironment, evaluateGates } = require('./crea
 const { replayCreatureJournal, creatureLitKeys } = require('./creatureJournal');
 const { findBracketedLoreTerms, parseBracketPair } = require('./loreScanner');
 const { CREATURE_BASE_FRAGMENT_KEYS, evaluateCreature, getCreaturePoolGateMode } = require('./creatures');
-const { rand01, BLACKLIST_WEIGHT, getCandidateWeight, resolvePoolPolicy, pickPoolRow, recentPoolIds } = require('./poolKernel');
+const { rand01, BLACKLIST_WEIGHT, getCandidateWeight, resolvePoolPolicy, pickPoolRow, scanPriorWindow } = require('./poolKernel');
 
 const CREATURE_POOL_GATES = {
   sanctuary: { limit: 0, label: '结界庇护' },
@@ -79,7 +79,7 @@ function computeCreaturePool(entries, snapshot, { enabled, msgId, turnIndex, his
     unlocked: Object.keys(unlocked || {}),
     pinned: explicit
   });
-  const recent = recentPoolIds(history, msgId, 'creaturePicked');
+  const recent = new Set(scanPriorWindow(history, msgId, 3).flatMap(item => Array.isArray(item.creaturePicked) ? item.creaturePicked.filter(Boolean).map(String) : []));
   const poolGateMode = getCreaturePoolGateMode(snapshot || {});
   const { limit, label } = CREATURE_POOL_GATES[poolGateMode];
   let total = 0;

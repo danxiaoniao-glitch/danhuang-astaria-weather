@@ -9,6 +9,7 @@ const { compileXsmNaturalYaml, mergeThreeLayerRules, splitEntrySections, validat
 const { REGIONS, SUBREGION_BY_ID } = require('./regions');
 const { poolAdmResolve, poolAdmParseGeo } = require('./poolAdmission');
 const { inspectWorldbookCompatibility } = require('./versioning');
+const { stripWorkshopMeta, parseIndentedFields } = require('./dossierParser');
 
 const META_SKIP_NAMES = new Set([
   '世界天象总览',
@@ -106,9 +107,6 @@ function extractGeoPatchesFromLorebooks(rawRows) {
 }
 function loreGeoMetadataOnly(row) { return /<%#\s*astaria-geo-patch:v1\b/.test(String(row?.content||'')) && !stripWorkshopMeta(row.content).trim(); }
 
-function stripWorkshopMeta(raw) {
-  return String(raw || '').replace(/<%#[\s\S]*?%>/g, '').trim();
-}
 
 // Dossier notes are editorial fields, not scene/trigger text. Keep the source on the record for
 // codex rendering; this projection is shared by scanners and consumers that need public prose.
@@ -254,12 +252,15 @@ function rememberLoreAuthorSource(entry,raw){loreAuthorSources.set(entry,raw);re
 function getLoreAuthorSource(entry){return loreAuthorSources.get(entry);}
 function readLoreDossier(body, domain, name, naturalSplit) {
   const split=naturalSplit||splitEntrySections(body,domain);
-  const lines = stripWorkshopMeta(split.narrativeBody).split(/\r?\n/);
+  const normalizedBody = stripWorkshopMeta(split.narrativeBody);
+  const parsed = parseIndentedFields(normalizedBody, { indent: split.sections[0]?.indent ?? 0 });
   const fields = Object.create(null);
   let first = true, afterCategory = false, key, indent, noteLabel = '', note = false;
   const noteLines = [], publicLines = [];
-  for (const line of lines) {
-    const m = /^(\s*)([^\s:：][^:：]*?)\s*[:：][ \t]*(.*)$/.exec(line);
+  for (const entry of parsed.lineEntries) {
+    if (entry.blank) continue;
+    const line = entry.raw;
+    const m = entry.key ? { 1: ' '.repeat(entry.indent || 0), 2: entry.key, 3: entry.value || '' } : null;
     if (m && (key == null || afterCategory || m[1].length <= indent)) {
       key = m[2]; indent = m[1].length;
       // Actual weather books start with 自然天象-流星雨: etc.; generated phenomenon drafts with 名称:.
@@ -279,7 +280,7 @@ function readLoreDossier(body, domain, name, naturalSplit) {
     }
     if (!note) publicLines.push(line);
   }
-  return { fields, travelerNoteLabel: noteLabel, travelerNote: noteLines.join('\n').trim(), publicBody: publicLines.join('\n') };
+  return { fields, travelerNoteLabel: noteLabel, travelerNote: noteLines.join('\n').trim(), publicBody: publicLines.join('\n'), parseWarnings: parsed.warnings };
 }
 
 function firstSentence(text, maxLen) {
@@ -930,6 +931,8 @@ function findBracketedLoreTerms(text, namesOrCatalog, bracketSpec) {
   return winners;
 }
 
+const findWinningLoreTerms = findBracketedLoreTerms;
+
 module.exports = {
   extractGeoPatchesFromLorebooks, loreGeoMetadataOnly,
   META_SKIP_NAMES,
@@ -944,7 +947,6 @@ module.exports = {
   stripWorkshopMeta, readLoreDossier, classifyWorldbookEntry, w3ReadDossier, w3ReadEntity, normalizeMacroCategory,
   parseLoreEntries,
   scanActiveWorldbooks,
-  findBracketedLoreTerms,
-  findWinningLoreTerms: findBracketedLoreTerms,
+  findBracketedLoreTerms, findWinningLoreTerms,
   extractImageUrls
 };

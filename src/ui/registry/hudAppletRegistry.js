@@ -8,6 +8,7 @@ const LEGACY_CODEX_SHORTCUT_APPLET_ID = '__aw_builtin_codex_ball__';
 const CODEX_SHORTCUT_PORTAL_ID = '__aw_builtin_codex_tavern__';
 const CODEX_SHORTCUT_INPUT_ID = '__aw_builtin_codex_input__';
 const CODEX_FBOOK_CSS_ID = '__aw_codex_floating_book_css__';
+const { bindPointerDragSession, shieldOverlayEvents } = require('../host/gestureKit');
 const { collectAccessibleDocs, resolveTavernHostDoc, hasTavernShellMarkers } = require('../host/docBridge');
 
 const CODEX_FBOOK_CSS = `
@@ -192,18 +193,13 @@ function createHudAppletRegistry(initialOpts) {
     el.setAttribute('aria-label', '打开阿斯塔利亚世界图鉴');
     el.setAttribute('aria-expanded', UI.codexOpen ? 'true' : 'false');
     el.innerHTML = `<span class="aw-fbook-plaque" aria-hidden="true"><span class="aw-fbook-plaque-title">阿斯塔利亚 · 图鉴</span><span class="aw-fbook-plaque-sub">点击翻阅 · 按住移位</span></span><span class="aw-fbook-tome" aria-hidden="true"><span class="aw-fbook-pages"></span><span class="aw-fbook-cover"><span class="aw-fbook-spine"></span><span class="aw-fbook-frame"><svg class="aw-fbook-svg" viewBox="0 0 28 32" width="22" height="25" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M3 5.5V3H5.5M22.5 3H25V5.5M3 26.5V29H5.5M22.5 29H25V26.5" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" opacity="0.62"/><circle cx="14" cy="15" r="8.2" stroke="currentColor" stroke-width="1.05" stroke-dasharray="2.1 1.6" opacity="0.72"/><path d="M16.8 9.2A6.2 6.2 0 1 0 19.6 19.4A5.1 5.1 0 1 1 16.8 9.2Z" stroke="currentColor" stroke-width="1.05" opacity="0.55"/><path d="M14 8.6L15.45 13.55L20.4 15L15.45 16.45L14 21.4L12.55 16.45L7.6 15L12.55 13.55Z" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.15" stroke-linejoin="round"/><circle cx="14" cy="15" r="1.25" fill="currentColor"/><line x1="8.5" y1="26" x2="19.5" y2="26" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.5"/></svg></span></span><span class="aw-fbook-ribbon"></span></span><span class="aw-fbook-minimal" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="12" cy="12" r="8.2" stroke="currentColor" stroke-width="1.4" stroke-dasharray="2.2 1.6" opacity="0.75"/><path d="M12 5.2L13.65 10.35L18.8 12L13.65 13.65L12 18.8L10.35 13.65L5.2 12L10.35 10.35Z" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/></svg></span>`;
-    let drag = null, suppressClickUntil = 0, lastToggleAt = 0;
+    let suppressClickUntil = 0, lastToggleAt = 0;
     const geometry = () => {
       const vw = Number(win?.innerWidth) || 1440, vh = Number(win?.innerHeight) || 900;
       const isMin = UI.fbookStyle === 'minimal';
       const width = Number(el.offsetWidth) || (isMin ? 38 : (vw <= 640 ? 40 : 46));
       const height = Number(el.offsetHeight) || (isMin ? 38 : (vw <= 640 ? 48 : 54));
       return { vw, vh, width, height };
-    };
-    const readClientPt = ev => {
-      if (ev?.touches?.[0]) return { x: Number(ev.touches[0].clientX) || 0, y: Number(ev.touches[0].clientY) || 0 };
-      if (ev?.changedTouches?.[0]) return { x: Number(ev.changedTouches[0].clientX) || 0, y: Number(ev.changedTouches[0].clientY) || 0 };
-      return { x: Number(ev?.clientX) || 0, y: Number(ev?.clientY) || 0 };
     };
     const toggleCodexOpen = () => {
       const now = Date.now();
@@ -213,19 +209,15 @@ function createHudAppletRegistry(initialOpts) {
       el.setAttribute('aria-expanded', UI.codexOpen ? 'true' : 'false');
       c.renderCodexModal?.(true);
     };
-    const finish = ev => {
-      if (!drag) return;
-      const wasMoved = drag.moved;
-      const pointerId = drag.pointerId;
-      const finalLeft = drag.liveLeft;
-      const finalTop = drag.liveTop;
-      const dragHeight = drag.height;
-      drag = null;
+    const finish = session => {
+      const wasMoved = session.moved;
+      const finalLeft = session.liveLeft;
+      const finalTop = session.liveTop;
+      const dragHeight = session.height;
       UI._fbookDragging = false;
       el.classList.remove?.('is-dragging');
       el.removeAttribute?.('data-aw-dragging');
-      try { if (pointerId !== undefined && el.releasePointerCapture) el.releasePointerCapture(pointerId); } catch (e) { /* ignore */ }
-      if (wasMoved) {
+      if (session.moved) {
         suppressClickUntil = Date.now() + 320;
         const { vw, vh, width } = geometry();
         const left = Math.max(8, Math.min(Math.max(8, vw - width - 8), finalLeft));
@@ -236,91 +228,55 @@ function createHudAppletRegistry(initialOpts) {
         try { c.savePrefs?.(); } catch (e) { /* ignore */ }
       }
       applyBookPosition(el, UI, win);
-      ev?.stopPropagation?.();
     };
-    const onMove = ev => {
-      if (!drag || (drag.pointerId !== undefined && ev.pointerId !== undefined && ev.pointerId !== drag.pointerId)) return;
-      const pt = readClientPt(ev);
-      const dx = pt.x - drag.x, dy = pt.y - drag.y;
-      if (!drag.moved && Math.hypot(dx, dy) < 5) return;
-      if (!drag.moved) {
-        drag.moved = true;
-        el.classList.add?.('is-dragging');
-      }
-      const { vw, vh, width } = geometry();
-      drag.liveLeft = Math.max(8, Math.min(Math.max(8, vw - width - 8), drag.baseLeft + dx));
-      drag.liveTop = Math.max(8, Math.min(Math.max(8, vh - drag.height - 8), drag.baseTop + dy));
-      el.style.left = `${Math.round(drag.liveLeft)}px`;
-      el.style.top = `${Math.round(drag.liveTop)}px`;
-      el.style.right = 'auto'; el.style.bottom = 'auto';
-      ev.preventDefault?.(); ev.stopPropagation?.();
-    };
-    const onDown = ev => {
-      if (ev.button !== undefined && ev.button !== 0) return;
-      if (drag) return;
-      const { vw, vh, width, height } = geometry();
-      const rect = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
-      let baseLeft;
-      let baseTop;
-      if (rect && rect.width > 0 && rect.height > 0) {
-        baseLeft = Math.max(8, Math.min(Math.max(8, vw - width - 8), rect.left));
-        baseTop = Math.max(8, Math.min(Math.max(8, vh - height - 8), rect.top));
-      } else {
-        if (el.classList.contains?.('is-docked') && el.getAttribute('data-aw-side') !== 'left') baseLeft = vw - width - 8;
-        else if (el.classList.contains?.('is-docked')) baseLeft = 8;
-        else if (el.style.left && el.style.left !== 'auto') baseLeft = parseFloat(el.style.left) || 8;
-        else baseLeft = vw - width - 16;
-        baseTop = el.style.top && el.style.top !== 'auto' ? parseFloat(el.style.top) || 8 : Math.round(0.72 * vh);
-      }
-      const pt = readClientPt(ev);
-      drag = { pointerId: ev.pointerId, x: pt.x, y: pt.y, baseLeft, baseTop, liveLeft: baseLeft, liveTop: baseTop, height, moved: false };
-      UI._fbookDragging = true;
-      el.setAttribute?.('data-aw-dragging', '1');
-      ev.stopPropagation?.();
-      try { if (ev.pointerId !== undefined) el.setPointerCapture?.(ev.pointerId); } catch (e) { /* ignore */ }
-    };
-    const onCancel = ev => finish(ev);
+    const stopDrag = bindPointerDragSession(el, el, {
+      doc: hostDoc,
+      host: win,
+      threshold: 5,
+      draggingClass: 'is-dragging',
+      dragCleanupTarget: UI,
+      onStart: (pt, ev, session) => {
+        const { vw, vh, width, height } = geometry();
+        const rect = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
+        let baseLeft;
+        let baseTop;
+        if (rect && rect.width > 0 && rect.height > 0) {
+          baseLeft = Math.max(8, Math.min(Math.max(8, vw - width - 8), rect.left));
+          baseTop = Math.max(8, Math.min(Math.max(8, vh - height - 8), rect.top));
+        } else {
+          if (el.classList.contains?.('is-docked') && el.getAttribute('data-aw-side') !== 'left') baseLeft = vw - width - 8;
+          else if (el.classList.contains?.('is-docked')) baseLeft = 8;
+          else if (el.style.left && el.style.left !== 'auto') baseLeft = parseFloat(el.style.left) || 8;
+          else baseLeft = vw - width - 16;
+          baseTop = el.style.top && el.style.top !== 'auto' ? parseFloat(el.style.top) || 8 : Math.round(0.72 * vh);
+        }
+        Object.assign(session, { baseLeft, baseTop, liveLeft: baseLeft, liveTop: baseTop, height });
+        UI._fbookDragging = true;
+        el.setAttribute?.('data-aw-dragging', '1');
+      },
+      onMove: (pt, dx, dy, ev, session) => {
+        const { vw, vh, width } = geometry();
+        session.liveLeft = Math.max(8, Math.min(Math.max(8, vw - width - 8), session.baseLeft + dx));
+        session.liveTop = Math.max(8, Math.min(Math.max(8, vh - session.height - 8), session.baseTop + dy));
+        el.style.left = `${Math.round(session.liveLeft)}px`;
+        el.style.top = `${Math.round(session.liveTop)}px`;
+        el.style.right = 'auto'; el.style.bottom = 'auto';
+      },
+      onEnd: finish,
+      onCancel: finish
+    });
     const onResize = () => applyBookPosition(el, UI, win);
     const onClick = ev => {
       ev?.stopPropagation?.();
       if (Date.now() < suppressClickUntil || UI._fbookDragging) return;
       toggleCodexOpen();
     };
-    el.addEventListener?.('pointerdown', onDown);
-    el.addEventListener?.('mousedown', onDown);
-    el.addEventListener?.('touchstart', onDown, { passive: true });
-    el.addEventListener?.('pointermove', onMove);
-    el.addEventListener?.('pointerup', finish);
-    el.addEventListener?.('pointercancel', onCancel);
     el.addEventListener?.('click', onClick);
-    hostDoc.addEventListener?.('pointermove', onMove, true);
-    hostDoc.addEventListener?.('pointerup', finish, true);
-    hostDoc.addEventListener?.('mousemove', onMove, true);
-    hostDoc.addEventListener?.('mouseup', finish, true);
-    hostDoc.addEventListener?.('touchmove', onMove, { capture: true, passive: false });
-    hostDoc.addEventListener?.('touchend', finish, true);
-    win?.addEventListener?.('pointermove', onMove);
-    win?.addEventListener?.('pointerup', finish);
-    win?.addEventListener?.('pointercancel', onCancel);
     win?.addEventListener?.('resize', onResize);
     el._awToken = instanceToken;
     el._awDispose = () => {
-      el.removeEventListener?.('pointerdown', onDown);
-      el.removeEventListener?.('mousedown', onDown);
-      el.removeEventListener?.('touchstart', onDown);
-      el.removeEventListener?.('pointermove', onMove);
-      el.removeEventListener?.('pointerup', finish);
-      el.removeEventListener?.('pointercancel', onCancel);
+      stopDrag();
       el.removeEventListener?.('click', onClick);
-      hostDoc.removeEventListener?.('pointermove', onMove, true);
-      hostDoc.removeEventListener?.('pointerup', finish, true);
-      hostDoc.removeEventListener?.('mousemove', onMove, true);
-      hostDoc.removeEventListener?.('mouseup', finish, true);
-      hostDoc.removeEventListener?.('touchmove', onMove, true);
-      hostDoc.removeEventListener?.('touchend', finish, true);
-      win?.removeEventListener?.('pointermove', onMove);
-      win?.removeEventListener?.('pointerup', finish);
-      win?.removeEventListener?.('pointercancel', onCancel);
       win?.removeEventListener?.('resize', onResize);
       UI._fbookDragging = false;
     };
@@ -606,9 +562,7 @@ function createHudAppletRegistry(initialOpts) {
         el.id = applet.elementId;
         if (applet.isCornerPop !== false) el.className = 'aw-corner-pop';
         el.style.display = 'none';
-        ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick', 'click'].forEach(t =>
-          el.addEventListener(t, ev => ev.stopPropagation(), false)
-        );
+        shieldOverlayEvents(el);
         targetAnchor.appendChild(el);
         if (applet.propName) UI[applet.propName] = el;
       }

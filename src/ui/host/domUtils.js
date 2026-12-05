@@ -8,10 +8,15 @@ const AW_CHANGELOG_PREV_KEY = '__astaria_weather_changelog_prev__';
 const AW_CHANGELOG_BUILT_VER_KEY = '__astaria_weather_changelog_built_ver__';
 const AW_FEEDBACK_API_URL = 'https://astaria-feedback.danhuang.workers.dev/api/feedback';
 
-function getUiStorage(host) {
+function getUiStorage(host, fallbackWin) {
   const candidates = [];
   if (host) {
     try { if (host.localStorage) candidates.push(host.localStorage); } catch (e) { /* ignore */ }
+  }
+  if (fallbackWin) {
+    try { if (fallbackWin.localStorage) candidates.push(fallbackWin.localStorage); } catch (e) { /* ignore */ }
+  }
+  if (host) {
     try { if (host.top && host.top.localStorage) candidates.push(host.top.localStorage); } catch (e) { /* ignore */ }
   }
   try {
@@ -27,6 +32,54 @@ function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
   }[c]));
+}
+
+function formatEncounterPercent(fraction) {
+  const f = Number.isFinite(Number(fraction)) ? Math.max(0, Number(fraction)) : 0;
+  const pct = f * 100;
+  return `${pct > 0 && pct < 0.01 ? '<0.01' : Number(pct.toFixed(2))}%`;
+}
+
+function triggerDownloadFile(doc, win, filename, content, mimeType) {
+  if (!doc) return false;
+  const BlobCtor = win && win.Blob || (typeof Blob !== 'undefined' ? Blob : null);
+  const UrlCtor = win && win.URL || (typeof URL !== 'undefined' ? URL : null);
+  if (!BlobCtor || !UrlCtor || typeof UrlCtor.createObjectURL !== 'function') return false;
+  try {
+    const blob = content instanceof BlobCtor ? content : new BlobCtor([content], { type: mimeType || 'text/plain;charset=utf-8' });
+    const url = UrlCtor.createObjectURL(blob);
+    const a = doc.createElement('a');
+    a.href = url;
+    a.download = filename || '阿斯塔利亚导出.txt';
+    a.style.display = 'none';
+    (doc.body || doc.documentElement).appendChild(a);
+    if (typeof a.click === 'function') a.click();
+    setTimeout(() => {
+      try { if (a.remove) a.remove(); UrlCtor.revokeObjectURL(url); } catch (e) { /* ignore */ }
+    }, 400);
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+function ensureVersionedStyle(doc, config) {
+  if (!doc) return null;
+  const cfg = config || {};
+  const id = cfg.id;
+  if (!id) return null;
+  let style = doc.getElementById ? doc.getElementById(id) : null;
+  if (!style && cfg.appendTo && cfg.appendTo.querySelector) style = cfg.appendTo.querySelector(`#${id}`);
+  if (!style && doc.querySelector) style = doc.querySelector(`#${id}`);
+  if (!style && doc.createElement) {
+    style = doc.createElement('style');
+    style.id = id;
+    (cfg.appendTo || doc.head || doc.documentElement).appendChild(style);
+  }
+  if (!style) return null;
+  if (cfg.verAttr) style.setAttribute(cfg.verAttr, String(cfg.ver == null ? '' : cfg.ver));
+  if (style.textContent !== String(cfg.css || '')) style.textContent = String(cfg.css || '');
+  return style;
 }
 
 function decodeStamp(raw) {
@@ -111,7 +164,7 @@ function createInitialUiState(defaultBracket) {
     hudEditTarget: 'toolbar', hudEditor: null, codexOpen: false, codexDomain: 'weather',
     creatureCodex: {
       category: 'all', level: 'all', status: 'all', search: '', selected: '', browseAll: false, radarOpen: false,
-      chatRevision: 0, peekEntry: '', peekFields: new Set(), confirmDialog: null, lightbox: null, pending: false
+      chatRevision: 0, peekEntry: '', peekFields: new Set(), lightbox: null, pending: false
     },
     codexBrowseAll: false, codexFilterStatus: 'all', codexFilterTier: 'all', codexSearch: '',
     codexSelectedName: '', phenologySelectedId: '', phenologyBrowseAll: false, codexRadarExpanded: false, codexTheme: 'journal',
@@ -275,6 +328,9 @@ module.exports = {
   AW_FEEDBACK_API_URL,
   getUiStorage,
   esc,
+  formatEncounterPercent,
+  triggerDownloadFile,
+  ensureVersionedStyle,
   decodeStamp,
   escStamp,
   norm,

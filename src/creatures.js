@@ -4,6 +4,7 @@ const { stripWorkshopMeta, extractImageUrls, rememberLoreAuthorSource, classifyW
 const { REGIONS, REGION_BY_ID, SUBREGION_BY_ID } = require('./regions');
 const { normalizeEnvironmentView } = require('./envKernel');
 const { poolAdmResolve, poolAdmMatchGeo } = require('./poolAdmission');
+const { matchClosedRange } = require('./rulePredicates');
 
 function ruleRarityFromDossier(natural, legacy, rarity) {
   return natural?.patch?.rarityLabel ?? legacy?.rarityLabel ?? rarity;
@@ -686,7 +687,7 @@ function evaluateCreature(creature, context = {}) {
     const [min,max]=range;
     const current = Math.round(env[key]);
     const distance = Math.max(0, min - current, current - max);
-    axes[key] = { current, min, max, ok: distance === 0 };
+    axes[key] = { current, min, max, ok: matchClosedRange(current, range, false) };
     const scale = key === 'mana' && profile.manaDependent && current < min ? 17 : 42;
     const halfWidth = Math.max(1, (max - min) / 2);
     const offset = Math.abs(current - (min + max) / 2) / halfWidth;

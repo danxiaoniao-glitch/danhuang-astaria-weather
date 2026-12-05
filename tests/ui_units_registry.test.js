@@ -6246,7 +6246,7 @@ runTest('W3 step-5b :: manual record is reversible and independent from next-tur
   assert.strictEqual(cue.status, 'queued');
   assert.strictEqual(acked, 0);
   const fs = require('fs'); const path = require('path');
-  const weather = fs.readFileSync(path.join(__dirname, '../src/ui/pages/weatherCodexPage.js'), 'utf8');
+  const weather = fs.readFileSync(path.join(__dirname, '../src/ui/units/weatherCodexAdapter.js'), 'utf8');
   const creature = fs.readFileSync(path.join(__dirname, '../src/ui/pages/creatureCodexPage.js'), 'utf8');
   assert.ok(weather.includes('data-aw-weather-manual-record') && weather.includes('手动补录图鉴') && weather.includes('撤回手动补录'));
   assert.ok(creature.includes('data-aw-creature-manual-record') && creature.includes("op: 'batchFeed'"));
@@ -7192,13 +7192,13 @@ runTest('W3 R3.5 sort unit :: five domains and custom pages share the sort contr
   const fs = require('fs');
   const path = require('path');
   const pageContracts = [
-    ['weatherCodexPage.js', 'weather'],
-    ['creatureCodexPage.js', 'creature'],
-    ['creatureCodexPage.js', 'material'],
-    ['phenologyCodexPage.js', 'phenology']
+    ['../src/ui/units/weatherCodexAdapter.js', 'weather'],
+    ['../src/ui/pages/creatureCodexPage.js', 'creature'],
+    ['../src/ui/units/creatureResourceCodexUnit.js', 'material'],
+    ['../src/ui/pages/phenologyCodexPage.js', 'phenology']
   ];
   for (const [file, domainId] of pageContracts) {
-    const source = fs.readFileSync(path.join(__dirname, '../src/ui/pages', file), 'utf8');
+    const source = fs.readFileSync(path.join(__dirname, file), 'utf8');
     assert.ok(source.includes(`domainId: '${domainId}'`) && source.includes('sortCodexDirectoryEntries'), `${file} wires ${domainId} sorting`);
   }
   const doc = createMockDocument();
@@ -7479,7 +7479,7 @@ runTest('W3 V2.1 Frontend Unification :: admission badges, wake quota 11-item pa
           environment: { getEffectiveGeo: () => effGeo },
           domains: {
             getCatalog: () => ({ all: realPhenoEntries, enabled: realPhenoEntries }),
-            getEvaluatedState: () => ({ entries: realPhenoEntries, picked: null })
+            getEvaluatedState: () => ({ entries: realPhenoEntries, picked: null, eligible: realPhenoEntries.filter(entry => entry.name === '沙海融化') })
           },
           codex: { getDomainCodex: () => ({ unlocked: {} }) },
           store: { getPrefs: () => ({ pureChassis: false }), getSnapshot: () => ({ location: { regionId: 'sahra', subRegionId: 'sahra_dunes' } }) }
@@ -7630,6 +7630,51 @@ runTest('W3 R2 Frontend Polish :: 36 unique vector SVG stickers, color/mono SVG 
   assert.strictEqual(topDoc.getElementById('__aw_codex_floating_book__'), null, 'pagehide removes floating book from TOP.document');
   assert.strictEqual(topDoc.getElementById('__aw_codex_modal__'), null, 'pagehide removes codex modal from TOP.document');
   assert.strictEqual(topWindow.__astariaActiveToken, null, 'active token cleared on character script unload');
+});
+
+runTest('W3 frontend slimming :: shared codex detail actions bind once without double-binding title masks', 'Weather, phenology, creature and declarative pages share one reversible action binder', () => {
+  const { bindCodexDetailActions } = require('../src/ui/units/loreArticleUnit');
+  const doc = createMockDocument();
+  const reader = doc.createElement('div');
+  reader.innerHTML = `
+    <button data-aw-codex-peek-entry="1"></button>
+    <button data-aw-codex-rehide-entry="1"></button>
+    <button data-aw-codex-ask-story="1"></button>
+    <button data-aw-codex-share-story="1"></button>
+    <button data-aw-codex-fragment="scene"></button>
+    <button data-aw-creature-fragment="ability_0" data-aw-creature-title-mask="1"></button>
+    <button data-aw-weather-manual-record="1"></button>
+    <button data-aw-pheno-fragment-reset="entry"></button>`;
+  const calls = [];
+  let renders = 0;
+  bindCodexDetailActions(reader, {
+    UI: {}, opts: {}, domain: 'phenology', entryId: 'p:1', name: '测试现象',
+    fragmentSelector: '[data-aw-codex-fragment], [data-aw-creature-fragment]',
+    onRender: () => { renders++; },
+    onPeek: () => calls.push('peek'),
+    onRehide: () => calls.push('rehide'),
+    onAsk: () => calls.push('ask'),
+    onShare: () => calls.push('share'),
+    onFragment: () => calls.push('fragment'),
+    onTitleMask: () => calls.push('title'),
+    onManualRecord: () => calls.push('manual'),
+    onReset: () => calls.push('reset'),
+    illustration: false,
+    crossLinks: false
+  });
+  reader.querySelector('[data-aw-codex-peek-entry="1"]').onclick({ stopPropagation() {} });
+  reader.querySelector('[data-aw-codex-rehide-entry="1"]').onclick({ stopPropagation() {} });
+  reader.querySelector('[data-aw-codex-ask-story="1"]').onclick({ stopPropagation() {} });
+  reader.querySelector('[data-aw-codex-share-story="1"]').onclick({ stopPropagation() {} });
+  reader.querySelector('[data-aw-codex-fragment="scene"]').onclick({ stopPropagation() {} });
+  reader.querySelector('[data-aw-weather-manual-record="1"]').onclick({ stopPropagation() {} });
+  reader.querySelector('[data-aw-pheno-fragment-reset="entry"]').onclick({ stopPropagation() {} });
+  assert.deepStrictEqual(calls, ['peek', 'rehide', 'ask', 'share', 'fragment', 'manual', 'reset']);
+  assert.strictEqual(renders, 7);
+  const titleMask = reader.querySelector('[data-aw-creature-title-mask="1"]');
+  assert.strictEqual(typeof titleMask.onclick, 'function');
+  titleMask.onclick({ stopPropagation() {} });
+  assert.strictEqual(calls[calls.length - 1], 'title', 'title mask uses its own handler instead of the fragment handler');
 });
 
 // ---------------------------------------------------------------------------

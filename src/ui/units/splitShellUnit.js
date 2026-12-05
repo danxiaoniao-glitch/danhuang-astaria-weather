@@ -1,4 +1,5 @@
 const { esc, isCovenantSignedForCurrentVersion } = require('../host/domUtils');
+const { bindPointerDragSession } = require('../host/gestureKit');
 const { COVENANT_CLAUSES } = require('../../devEditor');
 
 const CODEX_THEMES = [
@@ -131,8 +132,7 @@ function splitShellIsConfirmLocked(ctx) {
   if (typeof ctx.isConfirmLocked === 'function') return Boolean(ctx.isConfirmLocked());
   if (ctx.isConfirmLocked != null) return Boolean(ctx.isConfirmLocked);
   return Boolean(
-    (ctx.UI && ctx.UI.creatureCodex && ctx.UI.creatureCodex.confirmDialog)
-    || (ctx.UI && ctx.UI.codexConfirmDialog)
+    (ctx.UI && ctx.UI.codexConfirmDialog)
   );
 }
 
@@ -324,57 +324,36 @@ function wireCodexModalDragAndResize(codexModal, shell, doc) {
     return false;
   };
 
-  const readDragPt = ev => {
-    if (ev?.touches?.[0]) return { x: Number(ev.touches[0].clientX) || 0, y: Number(ev.touches[0].clientY) || 0 };
-    if (ev?.changedTouches?.[0]) return { x: Number(ev.changedTouches[0].clientX) || 0, y: Number(ev.changedTouches[0].clientY) || 0 };
-    return { x: Number(ev && ev.clientX) || 0, y: Number(ev && ev.clientY) || 0 };
-  };
-
-  const startDrag = ev => {
-    if (ev && ev.button != null && ev.button !== 0) return;
-    if (ev && isInteractiveTarget(ev.target)) return;
-    const win = doc.defaultView || (typeof window !== 'undefined' ? window : null);
-    if (win && Number(win.innerWidth) > 0 && Number(win.innerWidth) < 760) return;
-    if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
-    if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
-    const UI = (shell._ctx && shell._ctx.UI) || {};
-    const pt0 = readDragPt(ev);
-    const startX = pt0.x;
-    const startY = pt0.y;
-    const startDx = Number.isFinite(UI.codexDx) ? UI.codexDx : 0;
-    const startDy = Number.isFinite(UI.codexDy) ? UI.codexDy : 0;
-    const parentEl = codexModal.parentElement || doc.documentElement;
-    const pRect = (parentEl && typeof parentEl.getBoundingClientRect === 'function') ? parentEl.getBoundingClientRect() : { width: 1200, height: 800 };
-    const mRect = (typeof codexModal.getBoundingClientRect === 'function') ? codexModal.getBoundingClientRect() : { width: 760, height: 540 };
-    const pW = (win && Number(win.innerWidth) > 0) ? Number(win.innerWidth) : (pRect.width || 1200);
-    const pH = (win && Number(win.innerHeight) > 0) ? Number(win.innerHeight) : (pRect.height || 800);
-    const mW = mRect.width || Number(UI.codexW) || 760;
-    const mH = mRect.height || Number(UI.codexH) || 540;
-    const maxDx = Math.max(0, Math.round((pW - mW) / 2 - 4));
-    const minDy = -Math.max(0, Math.round((pH - mH) / 2 - 4));
-    const maxDy = Math.max(0, Math.round((pH - mH) / 2 - 4));
-
-    const onMove = mv => {
-      const pt = readDragPt(mv);
-      UI.codexDx = Math.round(Math.max(-maxDx, Math.min(maxDx, startDx + (pt.x - startX))));
-      UI.codexDy = Math.round(Math.max(minDy, Math.min(maxDy, startDy + (pt.y - startY))));
-      applyCodexModalTransform(codexModal, UI);
-    };
-    const onUp = () => {
-      doc.removeEventListener('mousemove', onMove, true);
-      doc.removeEventListener('mouseup', onUp, true);
-      doc.removeEventListener('pointermove', onMove, true);
-      doc.removeEventListener('pointerup', onUp, true);
-    };
-    doc.addEventListener('mousemove', onMove, true);
-    doc.addEventListener('mouseup', onUp, true);
-    doc.addEventListener('pointermove', onMove, true);
-    doc.addEventListener('pointerup', onUp, true);
-  };
-
   [shell.headDiv, shell.domainTabs, shell.bookRibbonGrip].forEach(bar => {
     if (!bar) return;
-    bar.onmousedown = startDrag;
+    bindPointerDragSession(bar, codexModal, {
+      doc,
+      enabled: ev => {
+        const win = doc.defaultView || (typeof window !== 'undefined' ? window : null);
+        return !(win && Number(win.innerWidth) > 0 && Number(win.innerWidth) < 760) && !isInteractiveTarget(ev.target);
+      },
+      onStart: (pt, ev, session) => {
+        const UI = (shell._ctx && shell._ctx.UI) || {};
+        const win = doc.defaultView || (typeof window !== 'undefined' ? window : null);
+        const parentEl = codexModal.parentElement || doc.documentElement;
+        const pRect = (parentEl && typeof parentEl.getBoundingClientRect === 'function') ? parentEl.getBoundingClientRect() : { width: 1200, height: 800 };
+        const mRect = (typeof codexModal.getBoundingClientRect === 'function') ? codexModal.getBoundingClientRect() : { width: 760, height: 540 };
+        const pW = (win && Number(win.innerWidth) > 0) ? Number(win.innerWidth) : (pRect.width || 1200);
+        const pH = (win && Number(win.innerHeight) > 0) ? Number(win.innerHeight) : (pRect.height || 800);
+        session.startDx = Number.isFinite(UI.codexDx) ? UI.codexDx : 0;
+        session.startDy = Number.isFinite(UI.codexDy) ? UI.codexDy : 0;
+        session.maxDx = Math.max(0, Math.round((pW - (mRect.width || Number(UI.codexW) || 760)) / 2 - 4));
+        const maxDy = Math.max(0, Math.round((pH - (mRect.height || Number(UI.codexH) || 540)) / 2 - 4));
+        session.minDy = -maxDy;
+        session.maxDy = maxDy;
+        session.UI = UI;
+      },
+      onMove: (pt, dx, dy, ev, session) => {
+        session.UI.codexDx = Math.round(Math.max(-session.maxDx, Math.min(session.maxDx, session.startDx + dx)));
+        session.UI.codexDy = Math.round(Math.max(session.minDy, Math.min(session.maxDy, session.startDy + dy)));
+        applyCodexModalTransform(codexModal, session.UI);
+      }
+    });
     bar.ondblclick = ev => {
       if (ev && isInteractiveTarget(ev.target)) return;
       const UI = (shell._ctx && shell._ctx.UI) || {};
@@ -414,48 +393,34 @@ function wireCodexModalDragAndResize(codexModal, shell, doc) {
   shell._awCleanupBookKeydown = () => doc.removeEventListener?.('keydown', onBookKeyDown, true);
 
   if (shell.resizeGrip) {
-    shell.resizeGrip.onmousedown = ev => {
-      if (ev && ev.button != null && ev.button !== 0) return;
-      if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
-      if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
-      const UI = (shell._ctx && shell._ctx.UI) || {};
-      const startX = Number(ev && ev.clientX) || 0;
-      const startY = Number(ev && ev.clientY) || 0;
-      const mRect = (typeof codexModal.getBoundingClientRect === 'function') ? codexModal.getBoundingClientRect() : null;
-      const startW = (mRect && mRect.width > 0) ? mRect.width : (Number(UI.codexW) || 760);
-      const startH = (mRect && mRect.height > 0) ? mRect.height : (Number(UI.codexH) || 540);
-      const startDx = Number.isFinite(UI.codexDx) ? UI.codexDx : 0;
-      const startDy = Number.isFinite(UI.codexDy) ? UI.codexDy : 0;
-      const win = doc.defaultView || (typeof window !== 'undefined' ? window : null);
-      const parentEl = codexModal.parentElement || doc.documentElement;
-      const pRect = (parentEl && typeof parentEl.getBoundingClientRect === 'function') ? parentEl.getBoundingClientRect() : { width: 1200, height: 800 };
-      const vW = (win && Number(win.innerWidth) > 0) ? Number(win.innerWidth) : (pRect.width || 1200);
-      const vH = (win && Number(win.innerHeight) > 0) ? Number(win.innerHeight) : (pRect.height || 800);
-      const maxW = Math.max(480, vW - 16);
-      const maxH = Math.max(340, vH - 16);
-
-      const onMove = mv => {
-        const cx = Number(mv && mv.clientX) || 0;
-        const cy = Number(mv && mv.clientY) || 0;
-        const nextW = Math.round(Math.max(420, Math.min(maxW, startW + (cx - startX))));
-        const nextH = Math.round(Math.max(300, Math.min(maxH, startH + (cy - startY))));
-        UI.codexW = nextW;
-        UI.codexH = nextH;
-        UI.codexDx = Math.round(startDx + (nextW - startW) / 2);
-        UI.codexDy = Math.round(startDy + (nextH - startH) / 2);
-        applyCodexModalTransform(codexModal, UI);
-      };
-      const onUp = () => {
-        doc.removeEventListener('mousemove', onMove, true);
-        doc.removeEventListener('mouseup', onUp, true);
-        doc.removeEventListener('pointermove', onMove, true);
-        doc.removeEventListener('pointerup', onUp, true);
-      };
-      doc.addEventListener('mousemove', onMove, true);
-      doc.addEventListener('mouseup', onUp, true);
-      doc.addEventListener('pointermove', onMove, true);
-      doc.addEventListener('pointerup', onUp, true);
-    };
+    bindPointerDragSession(shell.resizeGrip, codexModal, {
+      doc,
+      onStart: (pt, ev, session) => {
+        const UI = (shell._ctx && shell._ctx.UI) || {};
+        const mRect = (typeof codexModal.getBoundingClientRect === 'function') ? codexModal.getBoundingClientRect() : null;
+        const win = doc.defaultView || (typeof window !== 'undefined' ? window : null);
+        const parentEl = codexModal.parentElement || doc.documentElement;
+        const pRect = (typeof parentEl.getBoundingClientRect === 'function') ? parentEl.getBoundingClientRect() : { width: 1200, height: 800 };
+        Object.assign(session, {
+          UI,
+          startW: (mRect && mRect.width > 0) ? mRect.width : (Number(UI.codexW) || 760),
+          startH: (mRect && mRect.height > 0) ? mRect.height : (Number(UI.codexH) || 540),
+          startDx: Number.isFinite(UI.codexDx) ? UI.codexDx : 0,
+          startDy: Number.isFinite(UI.codexDy) ? UI.codexDy : 0,
+          maxW: Math.max(480, ((win && Number(win.innerWidth) > 0) ? Number(win.innerWidth) : (pRect.width || 1200)) - 16),
+          maxH: Math.max(340, ((win && Number(win.innerHeight) > 0) ? Number(win.innerHeight) : (pRect.height || 800)) - 16)
+        });
+      },
+      onMove: (pt, dx, dy, ev, session) => {
+        const nextW = Math.round(Math.max(420, Math.min(session.maxW, session.startW + dx)));
+        const nextH = Math.round(Math.max(300, Math.min(session.maxH, session.startH + dy)));
+        session.UI.codexW = nextW;
+        session.UI.codexH = nextH;
+        session.UI.codexDx = Math.round(session.startDx + (nextW - session.startW) / 2);
+        session.UI.codexDy = Math.round(session.startDy + (nextH - session.startH) / 2);
+        applyCodexModalTransform(codexModal, session.UI);
+      }
+    });
     shell.resizeGrip.ondblclick = ev => {
       if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
       const UI = (shell._ctx && shell._ctx.UI) || {};
@@ -756,7 +721,7 @@ function updateWorkbenchShellHeader(shell, headerCfg) {
   if (typeof headerCfg.html === 'string') {
     headDiv.innerHTML = headerCfg.html;
   } else if (useShared) {
-    const showDevBtn = isDev && headerCfg.includeDevToggle !== false;
+    const showDevBtn = headerCfg.includeDevToggle === true || (isDev && headerCfg.includeDevToggle !== false);
     const showStyleMenu = headerCfg.includeStyleMenu !== false;
     const devBtnHtml = showDevBtn
       ? `<button type="button" class="aw-chip ${inStudio ? 'aw-chip--on' : ''}" data-aw-cx="toggle-dev" title="通用制作台：可视化创作天象/魔物/现象/自定义域词条并写入世界书">${inStudio ? '返回图鉴' : '通用制作台'}</button>`

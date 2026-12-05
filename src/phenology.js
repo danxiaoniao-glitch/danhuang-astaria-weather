@@ -2,7 +2,7 @@ const { biomeLexAffinity, biomeLexScan } = require('./biomeLexicon');
 const { parsePhenomenaEntries, evaluatePhenomenaRule } = require('./phenologyRuleEngine');
 const { weatherLegacyPresets } = require('./weatherLegacyPresets');
 const { normalizeWeatherEffects } = require('./weatherRuleEngine');
-const { rand01, pickPoolRow, BLACKLIST_WEIGHT, POOL_BOOST_WEIGHT } = require('./poolKernel');
+const { rand01, pickPoolRow, drawSingleWithBlank, BLACKLIST_WEIGHT, POOL_BOOST_WEIGHT } = require('./poolKernel');
 const { environmentOf, environmentSeasonIndex, resolveSafetySite, stepSiteSafety, ENVIRONMENT_WEATHER_SEVERITY, readPhenologySiteTags, readEnvironmentSafety, readEnvironmentIntensity, CLIMATE_FAMILY_BY_TYPE, projectPhysicalTempC, environmentCelsius, dateFromTotalSlots, simulateRegionAxesRange, pickBaseWeather } = require('./envKernel');
 
 const SLOTS_PER_DAY = 4;
@@ -653,7 +653,7 @@ function evaluatePhenology(snapshot = {}, history, extensions, catalog, options 
   const canDraw = sampled && !options.turnCtx?.pureChassisMode && options.poolPolicy?.enabled !== false;
   const roll = canDraw ? (Number.isFinite(Number(options.pickRoll)) ? Number(options.pickRoll)
     : rand01(`pheno_pick|${site.seed}|${site.location.regionId || ''}|${site.location.subRegionId || ''}|${site.totalSlots}`)) : null;
-  const pickedRow = canDraw ? pickPoolRow([...rows, { entry:null, id:'__empty__', weight:PHENOLOGY_EMPTY_WEIGHT }], roll, totalWeight) : null;
+  const pickedRow = canDraw ? drawSingleWithBlank(rows, roll, PHENOLOGY_EMPTY_WEIGHT).row : null;
   const picked = pickedRow?.entry || null;
   const auditDraw = options.turnCtx?.auditInjection ? {
     domain: 'phenology', channel: 'phenology_pool', roll, emptyProbability: PHENOLOGY_EMPTY_WEIGHT / totalWeight,

@@ -1,7 +1,7 @@
 // Map HUD toolbar and view settings popover. Master controls live in the codex workbench.
 
 const { esc, num, setClassFlag } = require('../host/domUtils');
-const { bindCornerResizeGrip } = require('../host/gestureKit');
+const { bindUnifiedResizeGrip, renderResizeGripHtml } = require('../host/gestureKit');
 const { renderWeatherIcon } = require('../../icons');
 const { SCRIPT_VERSION, WORLDBOOK_VERSION, evaluateUpdateState } = require('../../versioning');
 
@@ -38,17 +38,8 @@ function createMapModulesAndSettings(ctx) {
     const UI = getUI();
     return Boolean(UI.hudEditMode && UI.hudEditTarget === key);
   }
-  function makeGripCtx() {
-    return {
-      UI: getUI(),
-      host: getHost(),
-      savePrefs,
-      applyCardSizing
-    };
-  }
   function cornerGripHtml(target, title) {
-    if (typeof c.cornerGripHtml === 'function') return c.cornerGripHtml(target, title, 'aw-pop-foot');
-    return `<div class="aw-pop-foot"><span class="aw-resize-grip" data-aw-resize="${esc(target)}" title="${esc(title || '自由拖角调整宽高 · 双击还原默认')}">↙</span><span class="aw-pop-foot-hint">拖角缩放 · 双击还原</span></div>`;
+    return renderResizeGripHtml(target, title);
   }
   function toggleClassFlag(el, cls, on) {
     if (typeof setClassFlag === 'function') return setClassFlag(el, cls, on);
@@ -381,18 +372,14 @@ function createMapModulesAndSettings(ctx) {
 
     sp.innerHTML = `<div class="aw-corner-scroll">${html}</div>${cornerGripHtml('settings', '自由拖角调整宽高 · 双击还原默认')}`;
     const setResizeGrip = sp.querySelector('[data-aw-resize="settings"]');
-    bindCornerResizeGrip(makeGripCtx(), setResizeGrip, sp, {
-      hudKey: 'settings',
-      wKey: 'settingsWidth',
-      hKey: 'settingsMaxHeightPct',
-      heightMode: 'pct',
-      unit: 'pct',
-      getW: () => num(UI.settingsWidth, 256),
-      setW: v => { UI.settingsWidth = v; },
-      getH: () => num(UI.settingsMaxHeightPct, 62),
-      setH: v => { UI.settingsMaxHeightPct = v; },
-      minW: 210, minH: 28, maxH: 96,
-      resetW: 256, resetH: 62
+    bindUnifiedResizeGrip(setResizeGrip, sp, {
+      doc: UI.doc, host: getHost(), dragCleanupTarget: UI, anchorPosition: UI.hudPos && UI.hudPos.settings,
+      direction: 'sw', signY: 1,
+      minW: 210, minH: 28, maxH: 96, unit: 'pct',
+      getSize: () => ({ width: num(UI.settingsWidth, 256), height: num(UI.settingsMaxHeightPct, 62) }),
+      setSize: size => { UI.settingsWidth = size.width; UI.settingsMaxHeightPct = size.height; applyCardSizing(); },
+      resetW: 256, resetH: 62,
+      onCommit: savePrefs
     });
 
     sp.querySelectorAll('[data-aw-range]').forEach(inp => {

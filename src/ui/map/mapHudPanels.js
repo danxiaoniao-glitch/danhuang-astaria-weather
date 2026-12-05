@@ -2,7 +2,7 @@
 // and delegation to mapChangelogModal & mapModulesAndSettings.
 
 const { esc, num } = require('../host/domUtils');
-const { bindCornerResizeGrip } = require('../host/gestureKit');
+const { bindUnifiedResizeGrip, renderResizeGripHtml } = require('../host/gestureKit');
 const { renderNDimViewHtml } = require('../units/ndimViewUnit');
 const { renderWeatherIcon } = require('../../icons');
 const { computeRegionSubRegions, buildRegionSchedule, resolveDisplayMoistLabel } = require('../../engine');
@@ -52,8 +52,7 @@ function createMapHudPanels(ctx) {
   }
 
   function cornerGripHtml(target, title, footCls) {
-    const cls = footCls || 'aw-pop-foot';
-    return `<div class="${cls}"><div class="aw-resize-grip" data-aw-resize="${esc(target)}" title="${esc(title || '自由拖角调整宽高 · 双击还原默认')}">↙</div><span class="aw-pop-foot-hint">拖角缩放 · 双击还原</span></div>`;
+    return renderResizeGripHtml(target, title, footCls || 'aw-pop-foot');
   }
 
   function formatArrow(delta) {
@@ -364,18 +363,13 @@ function createMapHudPanels(ctx) {
     const nextScrollEl = dc.querySelector ? dc.querySelector('.aw-detail-scroll') : null;
     if (nextScrollEl && prevScrollTop > 0) nextScrollEl.scrollTop = prevScrollTop;
     const detailResizeGrip = dc.querySelector('[data-aw-resize]');
-    bindCornerResizeGrip(makeGripCtx(), detailResizeGrip, dc, {
-      hudKey: 'detail',
-      wKey: 'cardWidth',
-      hKey: 'cardMaxHeightPct',
-      heightMode: 'pct',
-      unit: 'pct',
-      getW: () => num(UI.cardWidth, 350),
-      setW: v => { UI.cardWidth = v; },
-      getH: () => num(UI.cardMaxHeightPct, 76),
-      setH: v => { UI.cardMaxHeightPct = v; },
-      minW: 240, minH: 40, maxH: 96,
-      resetW: 350, resetH: 76
+    bindUnifiedResizeGrip(detailResizeGrip, dc, {
+      doc: UI.doc, host: getHost(), dragCleanupTarget: UI, anchorPosition: UI.hudPos && UI.hudPos.detail,
+      minW: 240, minH: 40, maxH: 96, unit: 'pct',
+      getSize: () => ({ width: num(UI.cardWidth, 350), height: num(UI.cardMaxHeightPct, 76) }),
+      setSize: size => { UI.cardWidth = size.width; UI.cardMaxHeightPct = size.height; applyCardSizing(); },
+      resetW: 350, resetH: 76,
+      onCommit: savePrefs
     });
     const closeBtn = dc.querySelector('[data-aw-close]');
     if (closeBtn) {
@@ -617,18 +611,14 @@ function createMapHudPanels(ctx) {
     if (nextListEl && prevListScrollTop > 0) nextListEl.scrollTop = prevListScrollTop;
     if (nextTabsEl && prevTabsScrollLeft > 0) nextTabsEl.scrollLeft = prevTabsScrollLeft;
     const subRegResizeGrip = pop.querySelector('[data-aw-resize="subreg"]');
-    bindCornerResizeGrip(makeGripCtx(), subRegResizeGrip, pop, {
-      hudKey: 'subreg',
-      wKey: 'subRegWidth',
-      hKey: 'subRegHeight',
-      heightMode: 'px',
-      unit: 'px',
-      getW: () => num(UI.subRegWidth, 340),
-      setW: v => { UI.subRegWidth = v; },
-      getH: () => num(UI.subRegHeight, 420),
-      setH: v => { UI.subRegHeight = v; },
+    bindUnifiedResizeGrip(subRegResizeGrip, pop, {
+      doc: UI.doc, host: getHost(), dragCleanupTarget: UI, anchorPosition: UI.hudPos && UI.hudPos.subreg,
+      direction: 'sw', signY: 1,
       minW: 240, minH: 220,
-      resetW: 340, resetH: 420
+      getSize: () => ({ width: num(UI.subRegWidth, 340), height: num(UI.subRegHeight, 420) }),
+      setSize: size => { UI.subRegWidth = size.width; UI.subRegHeight = size.height; applyCardSizing(); },
+      resetW: 340, resetH: 420,
+      onCommit: savePrefs
     });
     const closeBtn = pop.querySelector('[data-aw-sr-close]');
     if (closeBtn) {

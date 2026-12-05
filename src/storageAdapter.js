@@ -1,6 +1,7 @@
 const CREATURE_ENABLED_KEY = '__astaria_creature_enabled__';
 const CREATURE_MODES_KEY = '__astaria_creature_pool_modes__';
 const CREATURE_MUTED_KEY = '__astaria_creature_muted__';
+const { migrateChatVarsOnce } = require('./saveMigration');
 
 // Chat variables are JSON data. Arrays replace whole logs on merge-only hosts.
 function vaultRecord(value) {
@@ -65,7 +66,14 @@ function createChatVarVault(host) {
     if (active) throw new Error('Chat transactions must not be nested');
     const vars = host.getVariables?.(scope) || {};
     const previous = vaultClone(Object.fromEntries(Object.getOwnPropertyNames(vars).map(key => [key, vars[key]])));
-    const tx = { previous, patch: {}, view: null, afterCommit: [] };
+    const migration = migrateChatVarsOnce(previous);
+    const migrationPatch = {};
+    for (const key of ['astaria_weather_history', 'astaria_creature_journal']) {
+      if (Object.hasOwn(migration.vars, key) && JSON.stringify(migration.vars[key]) !== JSON.stringify(previous[key])) {
+        migrationPatch[key] = migration.vars[key];
+      }
+    }
+    const tx = { previous, patch: migrationPatch, view: null, afterCommit: [] };
     let result;
     active = tx;
     try {
@@ -376,4 +384,57 @@ function createJsonPreferences(storage) {
   };
 }
 
-module.exports = { W3_WAKE_QUOTA_KEY, createJsonPreferences, CREATURE_ENABLED_KEY, CREATURE_MODES_KEY, CREATURE_MUTED_KEY, createChatVarVault, createSharedPrefsStore, createUiLayoutVault, resolveAstariaStorage };
+// Legacy bridge preferences are kept in this adapter so storage has one boundary.
+const STORAGE_REALISM_MODE_KEY = '__astaria_weather_realism_mode__';
+const STORAGE_WEATHER_BRACKET_KEY = '__astaria_weather_bracket__';
+const STORAGE_CONTINENT_BRIEF_KEY = '__astaria_weather_continent_brief__';
+const STORAGE_SUBREGION_BRIEF_KEY = '__astaria_weather_subregion_brief__';
+const STORAGE_PURE_CHASSIS_KEY = '__astaria_weather_pure_chassis__';
+const STORAGE_BLACKLIST_KEY = '__astaria_weather_blacklist__';
+const STORAGE_MUTED_POOL_KEY = '__astaria_weather_muted_pool__';
+const STORAGE_POOL_POLICY_KEY = '__astaria_weather_pool_policy__';
+function getBridgeStorage(host) { return resolveAstariaStorage(host); }
+function storageAdapterReadJsonArray(host, key, memoryKey, limit) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {}), st = getBridgeStorage(h);
+  try { const raw = st && st.getItem(key), value = raw ? JSON.parse(raw) : null;
+    if (Array.isArray(value)) return Array.from(new Set(value.map(item => String(item || '').trim()).filter(Boolean))).slice(0, limit);
+  } catch (e) {}
+  return Array.isArray(h[memoryKey]) ? h[memoryKey].slice(0, limit) : [];
+}
+function storageAdapterWriteJson(host, key, memoryKey, value, limit) {
+  const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
+  const clean = Array.from(new Set((Array.isArray(value) ? value : []).map(item => String(item || '').trim()).filter(Boolean))).slice(0, limit);
+  h[memoryKey] = clean;
+  try { const st = getBridgeStorage(h); if (st && typeof st.setItem === 'function') st.setItem(key, JSON.stringify(clean)); } catch (e) {}
+  return clean;
+}
+function storageAdapterParseBracketPair(value) {
+  const raw = String(value || '『』').trim();
+  const pairs = {'『』':['『','』'],'「」':['「','」'],'【】':['【','】'],'[]':['[',']']};
+  if (pairs[raw]) return { raw: raw, open: pairs[raw][0], close: pairs[raw][1] };
+  const chars = Array.from(raw.replace(/\s+/g, ''));
+  if (chars.length === 2) return { raw: chars.join(''), open: chars[0], close: chars[1] };
+  return { raw: '『』', open: '『', close: '』' };
+}
+function loadRealismMode(host) { try { return getBridgeStorage(host)?.getItem(STORAGE_REALISM_MODE_KEY) === 'realism' ? 'realism' : 'atmosphere'; } catch (e) { return 'atmosphere'; } }
+function saveRealismMode(host, mode) { const next = mode === 'realism' ? 'realism' : 'atmosphere'; try { getBridgeStorage(host)?.setItem(STORAGE_REALISM_MODE_KEY, next); } catch (e) {} return next; }
+function loadWeatherBracket(host) { try { return storageAdapterParseBracketPair(getBridgeStorage(host)?.getItem(STORAGE_WEATHER_BRACKET_KEY)).raw; } catch (e) { return '『』'; } }
+function saveWeatherBracket(host, spec) { const next = storageAdapterParseBracketPair(spec).raw; try { getBridgeStorage(host)?.setItem(STORAGE_WEATHER_BRACKET_KEY, next); } catch (e) {} return next; }
+function loadContinentBrief(host) { try { const v = getBridgeStorage(host)?.getItem(STORAGE_CONTINENT_BRIEF_KEY); return v === '1' || v === 'true'; } catch (e) { return false; } }
+function saveContinentBrief(host, enabled) { const next = enabled !== false; try { getBridgeStorage(host)?.setItem(STORAGE_CONTINENT_BRIEF_KEY, next ? '1' : '0'); } catch (e) {} return next; }
+function loadSubRegionBrief(host) { try { const v = getBridgeStorage(host)?.getItem(STORAGE_SUBREGION_BRIEF_KEY); return v !== '0' && v !== 'false'; } catch (e) { return true; } }
+function saveSubRegionBrief(host, enabled) { const next = enabled !== false; try { getBridgeStorage(host)?.setItem(STORAGE_SUBREGION_BRIEF_KEY, next ? '1' : '0'); } catch (e) {} return next; }
+function loadPureChassisMode(host) { try { return getBridgeStorage(host)?.getItem(STORAGE_PURE_CHASSIS_KEY) === '1'; } catch (e) { return false; } }
+function savePureChassisMode(host, enabled) { const next = enabled === true; try { getBridgeStorage(host)?.setItem(STORAGE_PURE_CHASSIS_KEY, next ? '1' : '0'); } catch (e) {} return next; }
+function loadBlacklist(host) { return storageAdapterReadJsonArray(host, STORAGE_BLACKLIST_KEY, '__awBlacklistMem', 120); }
+function saveBlacklist(host, list) { return storageAdapterWriteJson(host, STORAGE_BLACKLIST_KEY, '__awBlacklistMem', list, 120); }
+function toggleBlacklist(host, name) { const clean = String(name || '').trim(), cur = loadBlacklist(host); if (!clean) return { items: cur, blacklisted: false }; const exists = cur.includes(clean); return { items: saveBlacklist(host, exists ? cur.filter(x => x !== clean) : cur.concat(clean)), blacklisted: !exists }; }
+function clearBlacklist(host) { return saveBlacklist(host, []); }
+function loadMutedPool(host) { return storageAdapterReadJsonArray(host, STORAGE_MUTED_POOL_KEY, '__awMutedPoolMem', 200); }
+function saveMutedPool(host, list) { return storageAdapterWriteJson(host, STORAGE_MUTED_POOL_KEY, '__awMutedPoolMem', list, 200); }
+function toggleMutedPool(host, name) { const clean = String(name || '').trim(), cur = loadMutedPool(host); if (!clean) return { items: cur, muted: false }; const exists = cur.includes(clean); return { items: saveMutedPool(host, exists ? cur.filter(x => x !== clean) : cur.concat(clean)), muted: !exists }; }
+function clearMutedPool(host) { return saveMutedPool(host, []); }
+function loadPoolPolicy(host) { const def = { unlockedMode: 'downweight', hideSeenOnMap: false }; try { const raw = getBridgeStorage(host)?.getItem(STORAGE_POOL_POLICY_KEY), value = raw ? JSON.parse(raw) : null; if (value && typeof value === 'object') return { unlockedMode: ['normal','mute'].includes(value.unlockedMode) ? value.unlockedMode : def.unlockedMode, hideSeenOnMap: Boolean(value.hideSeenOnMap) }; } catch (e) {} const h = host || {}; return h.__awPoolPolicyMem && typeof h.__awPoolPolicyMem === 'object' ? { unlockedMode: ['normal','mute'].includes(h.__awPoolPolicyMem.unlockedMode) ? h.__awPoolPolicyMem.unlockedMode : def.unlockedMode, hideSeenOnMap: Boolean(h.__awPoolPolicyMem.hideSeenOnMap) } : def; }
+function savePoolPolicy(host, patch) { const cur = loadPoolPolicy(host), src = patch && typeof patch === 'object' ? patch : {}, next = { unlockedMode: ['downweight','mute','normal'].includes(src.unlockedMode) ? src.unlockedMode : cur.unlockedMode, hideSeenOnMap: typeof src.hideSeenOnMap === 'boolean' ? src.hideSeenOnMap : cur.hideSeenOnMap }; const h = host || {}; h.__awPoolPolicyMem = next; try { getBridgeStorage(h)?.setItem(STORAGE_POOL_POLICY_KEY, JSON.stringify(next)); } catch (e) {} return next; }
+
+module.exports = { W3_WAKE_QUOTA_KEY, createJsonPreferences, CREATURE_ENABLED_KEY, CREATURE_MODES_KEY, CREATURE_MUTED_KEY, createChatVarVault, createSharedPrefsStore, createUiLayoutVault, resolveAstariaStorage, getBridgeStorage, loadRealismMode, saveRealismMode, loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief, loadSubRegionBrief, saveSubRegionBrief, loadPureChassisMode, savePureChassisMode, loadBlacklist, saveBlacklist, toggleBlacklist, clearBlacklist, loadMutedPool, saveMutedPool, toggleMutedPool, clearMutedPool, loadPoolPolicy, savePoolPolicy };

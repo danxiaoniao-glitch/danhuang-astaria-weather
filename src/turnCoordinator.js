@@ -314,16 +314,19 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens }) {
     history = (history || []).filter(row=>row && (!Number.isSafeInteger(turnCtx.msgId) || row.msgId == null || Number(row.msgId)<turnCtx.msgId));
     let blackboard = buildBlackboardBase({snapshot:{...snapshot,msgId:turnCtx.msgId},history});
     let currentEnvView = blackboard.base.environment;
-    const slots = computePressureSlots({...snapshot,environment:currentEnvView},history,null,{msgId:turnCtx.msgId,
-      pickedEntries:domains.getCatalog('phenology')?.all || []});
-    const pressure=Object.fromEntries(Object.entries(slots).map(([key,value])=>[key,value.value]));
-    const pressureOffsets={};
-    for(const effect of blackboard.activeCrossTickEffects)if(effect.axis.startsWith('slot.')) {
-      const key=effect.axis.slice(5);
-      pressureOffsets[key]=(pressureOffsets[key]||0)+effect.offset;
-    }
-    for(const [key,delta] of Object.entries(pressureOffsets))if(Object.hasOwn(pressure,key))pressure[key]=Math.max(0,Math.min(155,pressure[key]+delta));
-    blackboard=Object.freeze({...blackboard,base:Object.freeze({...blackboard.base,pressure:Object.freeze(pressure)})});
+    let pressureReady = false;
+    const ensurePressure = () => {
+      if (pressureReady) return;
+      const slots = computePressureSlots({...snapshot,environment:currentEnvView},history,null,{msgId:turnCtx.msgId,
+        pickedEntries:domains.getCatalog('phenology')?.all || []});
+      const pressure = Object.fromEntries(Object.entries(slots).map(([key,value])=>[key,value.value]));
+      for (const effect of blackboard.activeCrossTickEffects) if (effect.axis.startsWith('slot.')) {
+        const key = effect.axis.slice(5);
+        if (Object.hasOwn(pressure,key)) pressure[key] = Math.max(0,Math.min(155,pressure[key] + effect.offset));
+      }
+      blackboard = Object.freeze({...blackboard,base:Object.freeze({...blackboard.base,pressure:Object.freeze(pressure)})});
+      pressureReady = true;
+    };
     const chat = turnCtx.recentChatText ?? turnCtx.chatHistory ?? turnCtx.chat;
     const recentChatText = readRecentSignalChat(chat ?? [turnCtx.recentAiTexts?.[0], turnCtx.recentUserTexts?.[0]], turnCtx.msgId);
     for (const spec of domains.ordered()) {
@@ -335,6 +338,7 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens }) {
       const events = pools.readJournal(spec.id, vars, turnCtx.msgId ?? -1);
       const journalState = pools.replay(spec.id, events);
       const silent = turnCtx.pureChassisMode && spec.skipSamplingInPureChassis;
+      if (spec.id !== 'phenology' && !pressureReady && spec.id.startsWith('custom_')) ensurePressure();
       const phaseSnapshot=Object.freeze({...frozenSnapshot,environment:currentEnvView});
       const args = { turnCtx, envView:currentEnvView, blackboard, catalog, poolPolicy: policy, journalState, history,
         upstream: domainFrozenDto(Object.fromEntries(spec.consumes.map(id => [id, outputs[id]]))),
@@ -348,6 +352,11 @@ function createTurnCoordinator({ domains, pools, injection, estimateTokens }) {
       Object.assign(args, { snapshot: phaseSnapshot, signalCtx, journalEvents: domainFrozenDto(events) });
       const result = !policy.enabled || silent ? spec.evaluateSilent?.(args) : spec.evaluate(args);
       outputs[spec.id] = domainFrozenDto(result ?? {});
+      if (spec.id === 'phenology' && outputs.phenology?.slots) {
+        const pressure = Object.fromEntries(Object.entries(outputs.phenology.slots).map(([key, value]) => [key, value.value]));
+        blackboard = Object.freeze({ ...blackboard, base: Object.freeze({ ...blackboard.base, pressure: Object.freeze(pressure) }) });
+        pressureReady = true;
+      }
       if (spec.id === 'material' && policy.enabled && !silent && outputs.material) {
         const catalogRows = [
           ...(domains.getCatalog('weather')?.all || []).map(entry => ({ domain: 'weather', entry })),

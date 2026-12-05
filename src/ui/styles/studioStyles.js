@@ -15,14 +15,14 @@ function getAwStudioCss() {
       }
       .aw-covenant-scroll {
         width: min(560px, 100%); margin: 0 auto; box-sizing: border-box; padding: 13px 16px 14px; border-radius: 10px;
-        border: 2px double color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 55%, var(--theme-card-border, #8b7355));
+        border: 2px double color-mix(in srgb, var(--theme-primary-bg) 55%, var(--theme-card-border, #8b7355));
         background: var(--theme-card-bg, rgba(248, 241, 226, 0.96));
         box-shadow: 0 6px 24px rgba(0,0,0,0.16);
         font-family: "Noto Serif SC", "Songti SC", Georgia, serif;
       }
       .aw-covenant-title {
         text-align: center; font-size: 14.5px; font-weight: 800; letter-spacing: 1px;
-        color: var(--theme-primary-bg, #8b3a2b); margin-bottom: 4px;
+        color: var(--theme-primary-bg); margin-bottom: 4px;
       }
       .aw-covenant-sub {
         text-align: center; font-size: 10.8px; color: var(--theme-text-muted, #7d6b56);
@@ -30,7 +30,7 @@ function getAwStudioCss() {
       }
       .aw-covenant-heart {
         text-align: center; font-size: clamp(9.5px, 2.3vw, 11.2px); font-weight: 700;
-        color: var(--theme-primary-bg, #8b3a2b);
+        color: var(--theme-primary-bg);
         margin-bottom: 9px; padding-bottom: 6px;
         border-bottom: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 42%, transparent);
         white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -41,8 +41,8 @@ function getAwStudioCss() {
         border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 30%, transparent);
         background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.08)) 60%, transparent);
       }
-      .aw-cov-clause:hover { border-color: var(--theme-primary-bg, #8b3a2b); }
-      .aw-cov-clause input { margin-top: 3px; flex-shrink: 0; accent-color: var(--theme-primary-bg, #8b3a2b); }
+      .aw-cov-clause:hover { border-color: var(--theme-primary-bg); }
+      .aw-cov-clause input { margin-top: 3px; flex-shrink: 0; accent-color: var(--theme-primary-bg); }
       .aw-cov-actions {
         display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 8px; flex-wrap: wrap;
       }
@@ -72,14 +72,14 @@ function getAwStudioCss() {
         border-radius: 999px; display: inline-flex; align-items: center; justify-content: center;
       }
       .aw-dev-load-clear:hover {
-        color: var(--theme-primary-bg, #8b3a2b);
-        background: color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 12%, transparent);
+        color: var(--theme-primary-bg);
+        background: color-mix(in srgb, var(--theme-primary-bg) 12%, transparent);
       }
       .aw-dev-load-sel { flex: 1 1 170px; min-width: 140px; max-width: 280px; width: auto; }
       .aw-dev-import-panel {
         display: flex; flex-direction: column; gap: 5px;
         padding: 7px 8px; border-radius: 7px;
-        border: 1px dashed color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 45%, transparent);
+        border: 1px dashed color-mix(in srgb, var(--theme-primary-bg) 45%, transparent);
         background: color-mix(in srgb, var(--theme-card-bg, #fffaf0) 88%, transparent);
       }
       .aw-dev-wrap { flex: 1; min-height: 0; overflow: hidden; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
@@ -88,7 +88,6 @@ function getAwStudioCss() {
       .aw-dev-form > *, .aw-dev-preview > * { flex-shrink: 0; min-width: 0; }
       .aw-dev-preview .aw-phenology-track { height: 84px; }
       .aw-dev-row { display: flex; flex-direction: column; gap: 3px; flex-wrap: wrap; min-width: 0; }
-      .aw-dev-col { min-width: 100px; flex: 1 1 108px; }
       .aw-dev-row label { font-size: 10.5px; font-weight: 700; color: var(--theme-text-secondary, #5c4935); }
       .aw-dev-inp, .aw-dev-sel, .aw-dev-ta,
       .aw-dev-input, .aw-dev-select, .aw-dev-textarea {
@@ -110,7 +109,7 @@ function getAwStudioCss() {
         background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.08)) 65%, transparent);
       }
       .aw-dev-rule-box > summary {
-        cursor: pointer; font-size: 11px; font-weight: 700; color: var(--theme-primary-bg, #8b3a2b);
+        cursor: pointer; font-size: 11px; font-weight: 700; color: var(--theme-primary-bg);
         user-select: none;
       }
       .aw-dev-rule-body { margin-top: 6px; display: flex; flex-direction: column; gap: 6px; }
@@ -127,7 +126,7 @@ function getAwStudioCss() {
         display: inline-flex; align-items: center; gap: 4px; cursor: pointer; font-weight: 600;
         white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
       }
-      .aw-dev-gate-chk input { margin: 0; flex-shrink: 0; accent-color: var(--theme-primary-bg, #8b3a2b); }
+      .aw-dev-gate-chk input { margin: 0; flex-shrink: 0; accent-color: var(--theme-primary-bg); }
       .aw-dev-range-num {
         width: 100%; min-width: 48px; box-sizing: border-box; padding: 2px 5px; border-radius: 5px; font: inherit; font-size: 10.5px; text-align: center;
         font-variant-numeric: tabular-nums; -moz-appearance: textfield;
@@ -166,7 +165,7 @@ function getAwStudioCss() {
       .aw-dev-kv-row { display: grid; grid-template-columns: 0.75fr 1.4fr auto; gap: 4px; align-items: center; }
       .aw-dev-mfield-row { display: grid; grid-template-columns: minmax(76px, 0.9fr) 68px minmax(0, 1.3fr) auto; gap: 4px; align-items: center; }
       .aw-dev-sig-group { display: flex; flex-direction: column; gap: 4px; padding: 5px 7px; border-radius: 6px; border: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 32%, transparent); }
-      .aw-dev-sig-group-title { font-size: 10.5px; font-weight: 700; color: var(--theme-primary-bg, #8b3a2b); }
+      .aw-dev-sig-group-title { font-size: 10.5px; font-weight: 700; color: var(--theme-primary-bg); }
       .aw-dev-journal-sim { display: grid; grid-template-columns: minmax(120px, 0.85fr) minmax(0, 1.35fr); gap: 8px; align-items: start; }
       @media (max-width: 759px) {
         .aw-dev-mfield-row { grid-template-columns: 1fr 1fr; }
@@ -185,7 +184,7 @@ function getAwStudioCss() {
         background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.08)) 65%, transparent);
       }
       .aw-dev-sim-row { display: grid; grid-template-columns: 64px minmax(0, 1fr) 54px; align-items: center; gap: 6px; font-size: 10.5px; }
-      .aw-dev-sim-val { text-align: right; color: var(--theme-primary-bg, #8b3a2b); }
+      .aw-dev-sim-val { text-align: right; color: var(--theme-primary-bg); }
       .aw-dev-active-badge {
         display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px;
         font-size: 10.5px; font-weight: 700;
@@ -219,7 +218,35 @@ function getAwStudioCss() {
         .aw-dev-load-search-wrap { flex: 1 1 180px; min-width: 140px; }
         .aw-dev-load-sel { flex: 1 1 170px; min-width: 140px; max-width: 100%; }
         .aw-dev-range-row--pheno { grid-template-columns: minmax(94px, 1.1fr) 52px 1fr 1fr 52px; gap: 4px; }
-      }`;
+      }
+      .aw-curtain-stage {
+        position: absolute; inset: 0; z-index: 8960; overflow: hidden;
+        display: flex; align-items: center; justify-content: center;
+        background: radial-gradient(circle at center, rgba(28, 22, 16, 0.94), rgba(12, 10, 10, 0.98));
+        transition: opacity 0.55s ease;
+      }
+      .aw-curtain-panel {
+        position: absolute; top: 0; bottom: 0; width: 52%;
+        background: linear-gradient(90deg, #2b1414, #4a1c1c 60%, #2a1010);
+        border-right: 2px solid rgba(214, 178, 114, 0.55);
+        box-shadow: inset 0 0 36px rgba(0, 0, 0, 0.65);
+        transition: transform 1.25s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      .aw-curtain-left { left: 0; }
+      .aw-curtain-right { right: 0; border-right: none; border-left: 2px solid rgba(214, 178, 114, 0.55); }
+      .aw-curtain-stage--open .aw-curtain-left { transform: translateX(-96%); }
+      .aw-curtain-stage--open .aw-curtain-right { transform: translateX(96%); }
+      .aw-curtain-msg {
+        position: relative; z-index: 2; max-width: 82%; text-align: center; padding: 18px 22px;
+        font-family: "Noto Serif SC", "Songti SC", Georgia, serif;
+        color: #f8ecd4; line-height: 1.95; font-size: 14px; letter-spacing: 0.8px;
+        text-shadow: 0 2px 14px rgba(217, 155, 48, 0.35);
+        opacity: 0; transform: translateY(8px);
+        transition: opacity 0.85s ease, transform 0.85s ease;
+      }
+      .aw-curtain-stage--open .aw-curtain-msg { opacity: 1; transform: translateY(0); }
+      .aw-curtain-skip { margin-top: 14px; font-size: 10.5px; color: rgba(248, 236, 212, 0.62); cursor: pointer; }
+    }`;
 }
 
 module.exports = { getAwStudioCss };

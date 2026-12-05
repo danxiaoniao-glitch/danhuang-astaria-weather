@@ -2,6 +2,7 @@
 // map overlay layer lifecycle, and bottom-left Astaria celestial resonance bar.
 
 const { esc, norm, stripParen } = require('../host/domUtils');
+const { shieldOverlayEvents } = require('../host/gestureKit');
 const { releaseLiveMapTransformHook } = require('../host/docBridge');
 const { ensureUiStyles } = require('../styles/uiStyles');
 const { createMapCustomLandmarks } = require('./mapCustomLandmarks');
@@ -251,9 +252,7 @@ function createMapVeilAndFx(ctx) {
     if (!UI.toolbar || UI.toolbar.parentElement !== anchor) {
       const tb = doc.createElement('div');
       tb.id = '__aw_toolbar__';
-      ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick'].forEach(t =>
-        tb.addEventListener(t, ev => ev.stopPropagation(), false)
-      );
+      shieldOverlayEvents(tb, { events: ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick'] });
       anchor.appendChild(tb);
       UI.toolbar = tb;
     }
@@ -264,9 +263,7 @@ function createMapVeilAndFx(ctx) {
       sp.className = 'aw-corner-pop';
       sp.style.display = 'none';
       // Stop bubbling to OpenSeadragon WITHOUT capturing, so child range sliders drag smoothly
-      ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick', 'click'].forEach(t =>
-        sp.addEventListener(t, ev => ev.stopPropagation(), false)
-      );
+      shieldOverlayEvents(sp);
       anchor.appendChild(sp);
       UI.settingsPop = sp;
     }
@@ -275,9 +272,7 @@ function createMapVeilAndFx(ctx) {
     if (!UI.astroBar || UI.astroBar.parentElement !== anchor) {
       const ab = doc.createElement('div');
       ab.id = '__aw_astro_bar__';
-      ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick', 'click'].forEach(t =>
-        ab.addEventListener(t, ev => ev.stopPropagation(), false)
-      );
+      shieldOverlayEvents(ab);
       anchor.appendChild(ab);
       UI.astroBar = ab;
     }
@@ -288,9 +283,7 @@ function createMapVeilAndFx(ctx) {
       dc.id = '__aw_detail_card__';
       dc.style.display = 'none';
       // Bubble-phase stopPropagation lets child resize grip & scrollable text work normally
-      ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick', 'click'].forEach(t =>
-        dc.addEventListener(t, ev => ev.stopPropagation(), false)
-      );
+      shieldOverlayEvents(dc);
       anchor.appendChild(dc);
       UI.detailCard = dc;
     }
@@ -301,9 +294,7 @@ function createMapVeilAndFx(ctx) {
       srp.id = '__aw_subreg_pop__';
       srp.className = 'aw-corner-pop';
       srp.style.display = 'none';
-      ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick', 'click'].forEach(t =>
-        srp.addEventListener(t, ev => ev.stopPropagation(), false)
-      );
+      shieldOverlayEvents(srp);
       anchor.appendChild(srp);
       UI.subRegPop = srp;
     }
@@ -753,9 +744,7 @@ function createMapVeilAndFx(ctx) {
           UI.selectedRegionId = nextRid;
           renderAll(true);
         };
-        ['pointerdown', 'mousedown', 'touchstart'].forEach(t =>
-          btn.addEventListener(t, ev => ev.stopPropagation(), { capture: true })
-        );
+        shieldOverlayEvents(btn, { events: ['pointerdown', 'mousedown', 'touchstart'], capture: true });
         UI.badgesHost.appendChild(btn);
         UI.badgeMap[rid] = btn;
       }

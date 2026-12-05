@@ -311,32 +311,7 @@ function buildAuthoringGuideText() {
   ].join('\n');
 }
 
-function createWeatherAuthoringFacade(host, refresh) {
-  function requireWeather(domainId) {
-    if (domainId !== 'weather') throw new TypeError(`No authoring adapter for ${domainId}`);
-  }
-  return {
-    getDomainMeta(domainId) {
-      requireWeather(domainId);
-      return { DEV_TIER_META, COVENANT_CLAUSES, createDefaultDevForm, buildAuthoringGuideText };
-    },
-    async listWritableBooks() { return listAvailableWorldbooks(host); },
-    previewEntry(domainId, form) {
-      requireWeather(domainId);
-      const entry = buildTavernWorldbookEntry(form, 0);
-      return { title: entry.name, content: entry.content, entry };
-    },
-    async saveEntry(domainId, form) {
-      requireWeather(domainId);
-      const result = await savePhenomenonToWorldbook(host, form);
-      if (result.ok) await refresh();
-      return { ...result, bookName: result.book };
-    }
-  };
-}
-
 module.exports = {
-  createWeatherAuthoringFacade,
   createW3ResourcePersistence,
   authoringPersistenceProfile,
   DEV_TIER_META,

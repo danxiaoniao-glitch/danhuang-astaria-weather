@@ -1,6 +1,7 @@
 // Map HUD drag/scale layout editor supporting built-in blocks and custom registered applets.
 
 const { setClassFlag } = require('../host/domUtils');
+const { bindPointerDragSession, shieldOverlayEvents } = require('../host/gestureKit');
 
 const DEFAULT_HUD_POS = Object.freeze({
   toolbar: Object.freeze({}),
@@ -364,15 +365,17 @@ function createMapHudLayoutEditor(ctx) {
     const scale = corner && resize && !boxCfg
       ? (Number.isFinite(UI.windowScales[target]) ? UI.windowScales[target] : 1)
       : ((UI.hudPos[key] && Number.isFinite(UI.hudPos[key].scale)) ? UI.hudPos[key].scale : 1);
-    const { clientX, clientY, pointerId } = ev;
     let changed = false;
-
-    const onMove = move => {
-      if (move.pointerId !== undefined && pointerId !== undefined && move.pointerId !== pointerId) return;
-      if (typeof move.stopPropagation === 'function') move.stopPropagation();
-      const dx = (move.clientX - clientX) / rect.xScale;
-      const dy = (move.clientY - clientY) / rect.yScale;
-      if (Math.abs(dx) + Math.abs(dy) < 2 && !changed) return;
+    const handle = ev.target || UI.hudEditor || doc.documentElement;
+    const stopDrag = bindPointerDragSession(handle, handle, {
+      doc,
+      startEvent: ev,
+      threshold: 2,
+      dragCleanupTarget: UI,
+      onStart: session => { session.changed = false; changed = false; },
+      onMove: (pt, rawDx, rawDy, move) => {
+      const dx = rawDx / rect.xScale;
+      const dy = rawDy / rect.yScale;
       changed = true;
       if (resize) {
         const growX = direction === 'sw' ? -dx : dx;
@@ -410,29 +413,11 @@ function createMapHudLayoutEditor(ctx) {
       applyCardSizing();
       applyHudLayout();
       updateHudOutline();
-    };
-
-    const onEnd = end => {
-      if (end.pointerId === undefined || pointerId === undefined || end.pointerId === pointerId) cleanup();
-    };
-
-    const cleanup = () => {
-      doc.removeEventListener('pointermove', onMove, true);
-      doc.removeEventListener('pointerup', onEnd, true);
-      doc.removeEventListener('pointercancel', onEnd, true);
-      UI.dragCleanup = null;
-      if (changed) savePrefs();
-    };
-
-    UI.dragCleanup = cleanup;
-    doc.addEventListener('pointermove', onMove, true);
-    doc.addEventListener('pointerup', onEnd, true);
-    doc.addEventListener('pointercancel', onEnd, true);
-    try {
-      if (ev.target && typeof ev.target.setPointerCapture === 'function') {
-        ev.target.setPointerCapture(pointerId);
-      }
-    } catch (e) { /* Document listeners track the drag. */ }
+      },
+      onEnd: () => { if (changed) savePrefs(); },
+      onCancel: () => { if (changed) savePrefs(); }
+    });
+    void stopDrag;
   }
 
   function renderLayoutEditorChrome() {
@@ -443,9 +428,7 @@ function createMapHudLayoutEditor(ctx) {
     if (!UI.hudEditor) {
       const editor = UI.doc.createElement('div');
       editor.id = '__aw_hud_editor__';
-      ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'click', 'dblclick'].forEach(type =>
-        editor.addEventListener(type, ev => ev.stopPropagation())
-      );
+      shieldOverlayEvents(editor);
       anchor.appendChild(editor);
       UI.hudEditor = editor;
     }
@@ -495,9 +478,17 @@ function createMapHudLayoutEditor(ctx) {
         };
       }
       const outlineEl = editor.querySelector('.aw-layout-outline');
-      if (outlineEl) outlineEl.onpointerdown = ev => beginHudGesture(ev, false);
+      if (outlineEl) {
+        outlineEl.onpointerdown = ev => beginHudGesture(ev, false);
+        outlineEl.onmousedown = outlineEl.onpointerdown;
+        outlineEl.ontouchstart = outlineEl.onpointerdown;
+      }
       const scaleBtn = editor.querySelector('[data-aw-layout-scale]');
-      if (scaleBtn) scaleBtn.onpointerdown = ev => beginHudGesture(ev, true);
+      if (scaleBtn) {
+        scaleBtn.onpointerdown = ev => beginHudGesture(ev, true);
+        scaleBtn.onmousedown = scaleBtn.onpointerdown;
+        scaleBtn.ontouchstart = scaleBtn.onpointerdown;
+      }
     }
     updateHudOutline();
   }

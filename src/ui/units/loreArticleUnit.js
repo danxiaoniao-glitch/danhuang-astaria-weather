@@ -1,5 +1,9 @@
 const { esc } = require('../host/domUtils');
-const { cleanIllustrationUrl, renderCodexIllustrationHtml } = require('../host/overlayManager');
+const {
+  cleanIllustrationUrl, renderCodexIllustrationHtml, bindCodexIllustrationEvents,
+  unlockAndShareCodexEntry, toggleStoryShareForUnlockedEntry,
+  askCodexInStory, openCodexConfirmDialog, readPureChassisGuard
+} = require('../host/overlayManager');
 const { readLoreDossier, normalizeMacroCategory } = require('../../loreScanner');
 const { stripXsmRuleSectionsForProse } = require('../../xsmYamlCompiler');
 
@@ -1119,6 +1123,163 @@ function formatResourceFragmentSections(entry, themeId, fragOpts) {
   return `<div class="aw-creature-dossier aw-codex-fragment-dossier" data-aw-creature-theme="${theme}">${sectionsHtml.join('')}</div>`;
 }
 
+function codexDetailStopEvent(ev) {
+  if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+}
+
+function bindCodexDetailActions(containerEl, spec) {
+  if (!containerEl || !spec || typeof spec !== 'object') return;
+  const s = spec;
+  const render = () => { if (typeof s.onRender === 'function') s.onRender(true); };
+  const bindOne = (selector, handler) => {
+    const el = selector && containerEl.querySelector ? containerEl.querySelector(selector) : null;
+    if (!el) return null;
+    el.onclick = ev => { codexDetailStopEvent(ev); handler(el, ev); };
+    return el;
+  };
+  const bindAll = (selector, handler) => {
+    if (!selector || typeof containerEl.querySelectorAll !== 'function') return;
+    Array.from(containerEl.querySelectorAll(selector)).forEach(el => {
+      if (el.getAttribute && (el.getAttribute('data-aw-creature-title-mask') != null || el.getAttribute('data-aw-weather-title-mask') != null || el.getAttribute('data-aw-pheno-title-mask') != null)) return;
+      el.onclick = ev => { codexDetailStopEvent(ev); handler(el, ev); };
+    });
+  };
+
+  bindOne('[data-aw-codex-peek-entry="1"]', () => {
+    if (typeof s.onPeek === 'function') s.onPeek();
+    else {
+      if (!s.pageState) return;
+      s.pageState.peekEntryId = String(s.entryId || '');
+      if (!(s.pageState.peekFields instanceof Set)) s.pageState.peekFields = new Set();
+      s.pageState.peekFields.add('__all__');
+      s.pageState.peekFields.add('__title__');
+      (Array.isArray(s.fragments) ? s.fragments : []).forEach(fragment => s.pageState.peekFields.add(fragment.key));
+    }
+    render();
+  });
+  bindOne('[data-aw-codex-rehide-entry="1"]', () => {
+    if (typeof s.onRehide === 'function') s.onRehide();
+    else if (s.pageState) {
+      s.pageState.peekEntryId = '';
+      if (s.pageState.peekFields instanceof Set) s.pageState.peekFields.clear();
+    }
+    render();
+  });
+  bindOne('[data-aw-codex-ask-story="1"]', () => {
+    if (typeof s.onAsk === 'function') s.onAsk();
+    else askCodexInStory(s.UI, s.opts || {}, s.cuePayload || { domain: s.domain, entryId: s.entryId, name: s.name });
+    render();
+  });
+  bindOne('[data-aw-codex-share-story="1"], [data-aw-creature-cue="1"]', () => {
+    if (typeof s.onShare === 'function') { s.onShare(); render(); return; }
+    if (readPureChassisGuard(s.opts || {})) return;
+    const payload = s.cuePayload || { domain: s.domain, entryId: s.entryId, name: s.name };
+    if (!s.masked) {
+      toggleStoryShareForUnlockedEntry(s.UI, s.opts || {}, payload);
+      render();
+      return;
+    }
+    openCodexConfirmDialog(s.UI, {
+      message: '这条线索尚未收录。只排入下一轮故事正文；不会永久解锁或写入图鉴，可随时撤回。',
+      acceptLabel: '排入下一轮正文',
+      cancelLabel: '取消',
+      onAccept: () => {
+        unlockAndShareCodexEntry(s.UI, s.opts || {}, payload);
+        render();
+      }
+    });
+  });
+
+  bindAll(s.fragmentSelector || '[data-aw-codex-fragment]', (btn, ev) => {
+    if (typeof s.onFragment === 'function') { s.onFragment(btn, ev); render(); return; }
+    if (!s.pageState) return;
+    if (!(s.pageState.peekFields instanceof Set)) s.pageState.peekFields = new Set();
+    const key = btn.getAttribute('data-aw-codex-fragment') || btn.getAttribute('data-aw-creature-fragment');
+    if (!key) return;
+    if (s.pageState.peekFields.has(key)) s.pageState.peekFields.delete(key);
+    else s.pageState.peekFields.add(key);
+  });
+
+  bindOne(s.titleMaskSelector || '[data-aw-weather-title-mask], [data-aw-pheno-title-mask], [data-aw-creature-title-mask]', () => {
+    if (typeof s.onTitleMask === 'function') s.onTitleMask();
+    render();
+  });
+  bindOne(s.resetSelector || '[data-aw-weather-fragment-reset="entry"], [data-aw-pheno-fragment-reset="entry"], [data-aw-creature-fragment-reset="entry"]', () => {
+    if (typeof s.onReset === 'function') s.onReset();
+    render();
+  });
+  bindOne(s.manualSelector || '[data-aw-weather-manual-record="1"], [data-aw-pheno-manual-record="1"], [data-aw-creature-manual-record="1"]', () => {
+    if (typeof s.onManualRecord === 'function') s.onManualRecord();
+    render();
+  });
+
+  // Lightweight host/test DOMs often flatten generated HTML. Materialize the
+  // illustration only when the markup is present but no real image node exists.
+  if (s.entry && s.entry.imageUrl && typeof containerEl.innerHTML === 'string'
+      && containerEl.innerHTML.includes('data-aw-creature-image')
+      && !containerEl.querySelector('[data-aw-creature-image]')) {
+    const fallbackDoc = containerEl.ownerDocument || (s.UI && s.UI.doc) || (s.UI && s.UI.codexModal && s.UI.codexModal.ownerDocument);
+    if (fallbackDoc && typeof fallbackDoc.createElement === 'function') {
+      const concealed = Boolean(s.masked);
+      const box = fallbackDoc.createElement('div');
+      box.setAttribute('data-aw-img-box', concealed ? 'silhouette' : 'revealed');
+      box.setAttribute('class', `aw-codex-img-box${concealed ? ' aw-codex-img-box--silhouette' : ''}`);
+      const wrap = fallbackDoc.createElement('div');
+      wrap.setAttribute('data-aw-creature-image', '1');
+      wrap.setAttribute('class', `aw-codex-img-wrap aw-codex-img-wrap--creature${concealed ? ' aw-codex-img-wrap--silhouette aw-codex-img-wrap--peekable' : ''}`);
+      if (!concealed) {
+        wrap.setAttribute('data-aw-creature-image-zoom', '1');
+        wrap.setAttribute('data-aw-img-zoom', '1');
+        wrap.setAttribute('title', '点击放大查看高清原图');
+      }
+      const img = fallbackDoc.createElement('img');
+      img.setAttribute('class', `aw-codex-img aw-codex-img--contain${concealed ? ' aw-codex-img--silhouette' : ''}`);
+      img.setAttribute('src', s.entry.imageUrl);
+      img.setAttribute('alt', concealed ? '' : String(s.entry.name || ''));
+      if (concealed) img.setAttribute('aria-hidden', 'true');
+      wrap.appendChild(img);
+      box.appendChild(wrap);
+      containerEl.appendChild(box);
+    }
+  }
+
+  if (s.illustration !== false) {
+    const doc = containerEl.ownerDocument || (s.UI && s.UI.doc) || (s.UI && s.UI.codexModal && s.UI.codexModal.ownerDocument);
+    const boxes = typeof containerEl.querySelectorAll === 'function'
+      ? Array.from(containerEl.querySelectorAll('[data-aw-img-box]'))
+      : [];
+    boxes.forEach(box => {
+      const img = (box.querySelector ? box.querySelector('.aw-codex-img') : null)
+        || (containerEl.querySelector ? containerEl.querySelector('.aw-codex-img') : null);
+      const imageUrl = img && img.getAttribute ? img.getAttribute('src') : '';
+      if (!imageUrl) return;
+      const isSil = box.getAttribute('data-aw-img-box') === 'silhouette' || box.getAttribute('data-aw-img-box') === 'peeked';
+      const artSpec = typeof s.illustrationSpec === 'function' ? s.illustrationSpec(box, imageUrl, isSil) : s.illustrationSpec;
+      bindCodexIllustrationEvents(containerEl, Object.assign({
+        doc,
+        imageUrl,
+        title: s.name || s.title || '',
+        maskedTitle: `未知${s.domainTitle || '词条'} · 临时偷看原图`,
+        subtitle: s.domainTitle || '',
+        concealed: isSil,
+        nameRevealed: !isSil,
+        themeSourceEl: s.UI && s.UI.codexModal,
+        onToggleImagePeek: nextPeek => {
+          if (typeof s.onImagePeek === 'function') s.onImagePeek(nextPeek);
+          render();
+        }
+      }, artSpec || {}));
+    });
+  }
+
+  if (s.crossLinks !== false) {
+    bindAll('[data-aw-material-link], [data-aw-lore-link]', (btn, ev) => {
+      if (typeof s.onCrossLink === 'function') s.onCrossLink(btn, ev);
+    });
+  }
+  if (typeof s.extraBindings === 'function') s.extraBindings(containerEl, s);
+}
+
 function renderCodexDetailCard(spec) {
   const s = spec || {};
   const rootTag = s.rootTag || 'div';
@@ -1192,6 +1353,7 @@ module.exports = {
   formatCodexBiomesDisplay,
   formatResourceFragmentSections,
   renderCodexDetailCard,
+  bindCodexDetailActions,
   CUSTOM_DOMAIN_FIELD_SLOTS,
   CUSTOM_DOMAIN_LAYOUT_PRESETS,
   inferCustomFieldSlot,

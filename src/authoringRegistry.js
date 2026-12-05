@@ -13,10 +13,34 @@ const { REGIONS } = require('./regions');
 const { getEffectiveGeo, getGeoRevision, effGeoMatchesScope } = require('./effectiveGeo');
 const { computeWorldWeather, evaluateEntryRadar, matchEntryCondition, buildRegionSpecialPlan, buildLocalSurprisePlan,
   executeWeatherPlan, resolvePhenomenonBaseOverride, weatherFixedGlobalVisible } = require('./engine');
-const { createWeatherAuthoringFacade, devWorldbookDefaults, savePhenomenonToWorldbook, createW3ResourcePersistence, authoringPersistenceProfile } = require('./devEditor');
+const { DEV_TIER_META, COVENANT_CLAUSES, createDefaultDevForm, buildAuthoringGuideText, buildTavernWorldbookEntry, listAvailableWorldbooks, savePhenomenonToWorldbook, devWorldbookDefaults, createW3ResourcePersistence, authoringPersistenceProfile } = require('./devEditor');
 const { rand01 } = require('./poolKernel');
 const { poolAdmResolve } = require('./poolAdmission');
 const authoringDefaultSignals = ['axis.temperature','axis.moisture','axis.mana'];
+function createWeatherAuthoringFacade(host, refresh) {
+  function requireWeather(domainId) {
+    if (domainId !== 'weather') throw new TypeError(`No authoring adapter for ${domainId}`);
+  }
+  return {
+    getDomainMeta(domainId) {
+      requireWeather(domainId);
+      return { DEV_TIER_META, COVENANT_CLAUSES, createDefaultDevForm, buildAuthoringGuideText };
+    },
+    async listWritableBooks() { return listAvailableWorldbooks(host); },
+    previewEntry(domainId, form) {
+      requireWeather(domainId);
+      const entry = buildTavernWorldbookEntry(form, 0);
+      return { title: entry.name, content: entry.content, entry };
+    },
+    async saveEntry(domainId, form) {
+      requireWeather(domainId);
+      const result = await savePhenomenonToWorldbook(host, form);
+      if (result.ok) await refresh();
+      return { ...result, bookName: result.book };
+    }
+  };
+}
+
 function authoringManifestPersistence(manifest) {
   const declaration = manifest?.persistenceProfile ?? manifest?.persistence;
   const profile = authoringPersistenceProfile(declaration, 'stateless');
@@ -345,4 +369,4 @@ function createAuthoringRegistry(host,refresh,getSnap,getCatalog,getSignalContex
     }
   };
 }
-module.exports={createAuthoringRegistry,readDomainManifests,createManifestDomain,createDescriptorPersistence:createW3ResourcePersistence,authoringPersistenceProfile};
+module.exports={createAuthoringRegistry,readDomainManifests,createManifestDomain,authoringPersistenceProfile};

@@ -4,7 +4,7 @@
 
 const { esc, num, clampUi, saveUiPrefs } = require('../host/domUtils');
 const { clientToCanvasPx, canvasPxToNorm, resolveLiveMapTransform } = require('../host/docBridge');
-const { bindCornerResizeGrip } = require('../host/gestureKit');
+const { bindPointerDragSession, bindUnifiedResizeGrip, renderResizeGripHtml, shieldOverlayEvents } = require('../host/gestureKit');
 const { REGIONS, REGION_BY_ID, SUBREGION_BY_ID } = require('../../regions');
 const { renderUiIcon } = require('../../icons');
 const {
@@ -53,7 +53,7 @@ function awLmEstimateNoteTokens(name, kindLabel, notes) {
 }
 
 function awLmCornerGripHtml(target, title) {
-  return `<div class="aw-pop-foot"><div class="aw-resize-grip" data-aw-resize="${esc(target)}" title="${esc(title || '自由拖角调整宽高 · 双击还原默认')}">↙</div><span class="aw-pop-foot-hint">拖角缩放 · 双击还原</span></div>`;
+  return renderResizeGripHtml(target, title);
 }
 
 function awLmCreateDefaultDraft(point) {
@@ -467,78 +467,43 @@ function createMapCustomLandmarks(ctx) {
   }
 
   function bindPinEvents(pinEl, lmId) {
-    let downPt = null;
-    let dragging = false;
-
-    const onDown = ev => {
-      const UI = getUI();
-      if (UI.lassoOpen && (UI.lassoMode || UI.geoAuditMode)) return;
-      if (ev.button != null && ev.button !== 0) return;
-      if (ev.stopPropagation) ev.stopPropagation();
-
-      if (UI.landmarkDraggingId === lmId) {
-        if (ev.preventDefault) ev.preventDefault();
-        dragging = true;
-        downPt = { x: ev.clientX, y: ev.clientY };
-        if (ev.pointerId != null && typeof pinEl.setPointerCapture === 'function') {
-          try { pinEl.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
+    let suppressClickUntil = 0;
+    bindPointerDragSession(pinEl, pinEl, {
+      enabled: () => {
+        const UI = getUI();
+        return !(UI.lassoOpen && (UI.lassoMode || UI.geoAuditMode)) && UI.landmarkDraggingId === lmId;
+      },
+      onMove: (pt, dx, dy) => {
+        const UI = getUI();
+        if (UI.landmarkDraggingId !== lmId) return;
+        const pxPy = clientToCanvasPx(UI, pt.x, pt.y);
+        if (!pxPy) return;
+        const norm = canvasPxToNorm(UI, pxPy[0], pxPy[1], MAP_IMG_W, MAP_IMG_H);
+        if (!norm) return;
+        state.dragPreviewNorm = norm;
+        state.draft.nx = norm[0];
+        state.draft.ny = norm[1];
+        if (state.draft.geoMode !== 'manual') {
+          const loc = queryLocatePoint(norm[0], norm[1]);
+          state.draft.regionId = loc.regionId;
+          state.draft.subRegionId = loc.subRegionId;
         }
-        return;
-      }
-      downPt = { x: ev.clientX, y: ev.clientY };
-    };
-
-    const onMove = ev => {
-      const UI = getUI();
-      if (!dragging || UI.landmarkDraggingId !== lmId) return;
-      if (ev.stopPropagation) ev.stopPropagation();
-      if (ev.preventDefault) ev.preventDefault();
-      const pxPy = clientToCanvasPx(UI, ev.clientX, ev.clientY);
-      if (!pxPy) return;
-      const norm = canvasPxToNorm(UI, pxPy[0], pxPy[1], MAP_IMG_W, MAP_IMG_H);
-      if (!norm) return;
-      state.dragPreviewNorm = norm;
-      state.draft.nx = norm[0];
-      state.draft.ny = norm[1];
-      if (state.draft.geoMode !== 'manual') {
-        const loc = queryLocatePoint(norm[0], norm[1]);
-        state.draft.regionId = loc.regionId;
-        state.draft.subRegionId = loc.subRegionId;
-      }
-      position();
-      updatePopPreviewInPlace();
-    };
-
-    const onUp = ev => {
-      const UI = getUI();
-      if (dragging && UI.landmarkDraggingId === lmId) {
-        if (ev && ev.stopPropagation) ev.stopPropagation();
-        if (ev && ev.pointerId != null && typeof pinEl.releasePointerCapture === 'function') {
-          try { pinEl.releasePointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
-        }
-        dragging = false;
+        position();
+        updatePopPreviewInPlace();
+      },
+      onEnd: session => {
+        if (!session.moved) return;
+        suppressClickUntil = Date.now() + 320;
         state.dragPreviewNorm = null;
         renderPop(true);
-        return;
       }
-      if (downPt) {
-        const dist = Math.hypot((ev.clientX || 0) - downPt.x, (ev.clientY || 0) - downPt.y);
-        downPt = null;
-        if (dist <= 6) {
-          if (ev && ev.stopPropagation) ev.stopPropagation();
-          openEdit(lmId);
-        }
-      }
-    };
-
-    pinEl.onpointerdown = onDown;
-    pinEl.onpointermove = onMove;
-    pinEl.onpointerup = onUp;
+    });
     pinEl.onclick = ev => {
       const UI = getUI();
       if (UI.lassoOpen && (UI.lassoMode || UI.geoAuditMode)) return;
       if (ev && ev.stopPropagation) ev.stopPropagation();
-      if (!dragging) openEdit(lmId);
+      if (Date.now() < suppressClickUntil || UI.landmarkDraggingId === lmId) return;
+      openEdit(lmId);
     };
   }
 
@@ -1114,25 +1079,19 @@ function createMapCustomLandmarks(ctx) {
     if (nextBookEl && savedBookScroll > 0) nextBookEl.scrollTop = savedBookScroll;
 
     const grip = pop.querySelector('[data-aw-resize="landmark"]');
-    if (grip && typeof c.makeGripCtx === 'function') {
-      bindCornerResizeGrip(c.makeGripCtx(), grip, pop, {
-        hudKey: 'landmark',
-        wKey: 'landmarkWidth',
-        hKey: 'landmarkHeight',
-        heightMode: 'px',
-        unit: 'px',
-        getW: () => num(UI.landmarkWidth, 348),
-        setW: v => {
-          UI.landmarkWidth = v;
-          if (pop.style && typeof pop.style.setProperty === 'function') pop.style.setProperty('--aw-window-width', `${v}px`);
-        },
-        getH: () => num(UI.landmarkHeight, 490),
-        setH: v => {
-          UI.landmarkHeight = v;
-          if (pop.style && typeof pop.style.setProperty === 'function') pop.style.setProperty('--aw-window-height', `${v}px`);
-        },
+    if (grip) {
+      bindUnifiedResizeGrip(grip, pop, {
+        doc: UI.doc, host: getHost(), dragCleanupTarget: UI, anchorPosition: UI.hudPos && UI.hudPos.landmark,
         minW: 280, minH: 300,
-        resetW: 348, resetH: 490
+        getSize: () => ({ width: num(UI.landmarkWidth, 348), height: num(UI.landmarkHeight, 490) }),
+        setSize: size => {
+          UI.landmarkWidth = size.width;
+          UI.landmarkHeight = size.height;
+          pop.style.setProperty('--aw-window-width', `${size.width}px`);
+          pop.style.setProperty('--aw-window-height', `${size.height}px`);
+        },
+        resetW: 348, resetH: 490,
+        onCommit: () => { if (typeof c.savePrefs === 'function') c.savePrefs(); }
       });
     }
 
@@ -1516,9 +1475,7 @@ function createMapCustomLandmarks(ctx) {
         banner.id = '__aw_landmark_banner__';
         banner.className = 'aw-landmark-banner';
         banner.style.cssText = 'position:absolute;top:12px;left:50%;transform:translateX(-50%);z-index:8936;display:none;align-items:center;gap:8px;padding:6px 14px;border-radius:999px;font-size:12px;font-weight:700;pointer-events:auto';
-        ['pointerdown', 'mousedown', 'touchstart', 'click'].forEach(t =>
-          banner.addEventListener(t, ev => ev.stopPropagation(), false)
-        );
+        shieldOverlayEvents(banner, { events: ['pointerdown', 'mousedown', 'touchstart', 'click'] });
         anchor.appendChild(banner);
         UI.landmarkBanner = banner;
       }
@@ -1534,9 +1491,7 @@ function createMapCustomLandmarks(ctx) {
         pop.id = '__aw_landmark_pop__';
         pop.className = 'aw-corner-pop aw-landmark-pop';
         pop.style.display = 'none';
-        ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick', 'click'].forEach(t =>
-          pop.addEventListener(t, ev => ev.stopPropagation(), false)
-        );
+        shieldOverlayEvents(pop);
         anchor.appendChild(pop);
         UI.landmarkPop = pop;
       }

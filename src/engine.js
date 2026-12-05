@@ -13,6 +13,7 @@ const { effGeoMatchesScope, effGeoResolveScope, effGeoScopeParents, effGeoRegion
 const { envSiteCelestialOpts, environmentCelsius, computeRawContinentalEnvironment, sealStandardEnvironmentView, axisTier, simulateRegionAxes, pickBaseWeather, detectEternalNight, buildSubRegionLocInfo, buildRegionSchedule, computeRawSubRegion, buildStandardEnvironment, readEnvironmentTime, readEnvironmentAxes, readEnvironmentWeather } = require('./envKernel');
 
 const { hashStr, rand01 } = require('./poolKernel');
+const { matchMonthSet, matchPeriodSet, matchClosedRange } = require('./rulePredicates');
 
 const TEMP_LABELS = { '-2': '极寒', '-1': '偏凉', '0': '适中', '1': '偏暖', '2': '酷热' };
 const MOIST_LABELS = { '-2': '极燥', '-1': '干爽', '0': '微润', '1': '阴湿', '2': '盛潮' };
@@ -29,7 +30,7 @@ function resolveDisplayMoistLabel(base, axes) {
   return MOIST_LABELS[String(clampedTier)] || MOIST_LABELS['0'];
 }
 
-function weatherSpecOf(e) { return e?.rule || weatherLegacyPresets[e?.name] || {}; }
+function weatherSpecOf(e) { return e?.rule || {}; }
 function weatherCanSample(entry) {
   const pool = weatherSpecOf(entry).pool;
   return !entry?.disabled && entry?.admission?.poolEligible !== false && pool?.randomEligible !== false && pool?.channel !== 'global_fixed';
@@ -63,7 +64,8 @@ function weatherIsActiveDisaster(special) {
 
 function weatherEffectOf(special) {
   if(!special?.name || special.stage==='平息')return null;
-  return normalizeWeatherEffects(weatherSpecOf(special.entry?.rule?special.entry:special).effects);
+  const source = special.entry?.rule ? special.entry : (special.entry || special);
+  return normalizeWeatherEffects((source.rule || weatherLegacyPresets[special.name] || weatherLegacyPresets[source.name] || source).effects);
 }
 
 function weatherBuildImpact(special, local, globalPhenomena, cel) {
@@ -108,6 +110,8 @@ function resolvePhenomenonBaseOverride(special, base, dt, cel) {
   else if(cond==='mist' && base.kind!=='mist') next = {label:'浓雾弥漫',kind:'mist',icon:'fog'};
   else if (cond === 'rain' && (base.kind === 'clear' || base.kind === 'wind' || base.icon === 'sand_heat')) {
     next = { label: '阴雨', kind: 'rain', icon: 'rain' };
+  } else if (cond === 'snow_or_cold' && base.kind !== 'snow' && base.kind !== 'disaster') {
+    next = { label: '暴风雪', kind: 'storm', icon: 'snow' };
   } else if ((cond === 'clear' || cond === 'clear_cold') && !effects.exemptClearOverride) {
     if (base.kind !== 'clear') {
       next = whiteNight
@@ -137,7 +141,7 @@ function matchEntryCondition(entry, region, dt, base, axes, cel, locInfo, allowA
   );
   const isDarkSky = !isWhiteNight && (dt.periodId === 'night' || cel.eternalNight);
   const rule = entry.rule || weatherLegacyPresets[entry.name] || {};
-  if (isWhiteNight && (entry.tier === 'celestial' || entry.periods?.join(',') === 'night')) return false;
+  if (isWhiteNight && (entry.tier === 'celestial' || entry.periods?.join(',') === 'night' || rule.time?.periods?.join(',') === 'night')) return false;
   const sid=locInfo?.geoScopeSubRegionId !== undefined ? locInfo.geoScopeSubRegionId : locInfo?.subRegionId;
   const disjointGeo=Boolean(entry.v2GeoScope);
   if (disjointGeo ? !poolAdmMatchGeo(entry.v2GeoScope,{...locInfo,regionId:region.id,subRegionId:sid}) : !effGeoMatchesScope(entry.geoScope,region.id,sid)) return false;
@@ -163,17 +167,16 @@ function matchEntryCondition(entry, region, dt, base, axes, cel, locInfo, allowA
 
   // Month check
   const months = rule.time?.regionMonthOverrides?.[region.id] ?? entry.months;
-  if (months?.length && !months.includes(dt.month)) return false;
+  if (!matchMonthSet(dt.month, months)) return false;
 
-  // Period check (under Eternal Night, nocturnal wonders may appear in day slots, but morning/noon/dusk-only rules hold)
-  if (entry.periods && entry.periods.length > 0 && !entry.periods.includes(dt.periodId)) {
-    if (!(cel.eternalNight && entry.periods.includes('night'))) return false;
-  }
+  // Eternal night does not make daytime-only entries valid; it only keeps night-window entries eligible.
+  if (cel.eternalNight && Array.isArray(entry.periods) && entry.periods.length && !entry.periods.includes('night')) return false;
+  if (!matchPeriodSet(dt.periodId, entry.periods, { eternalNight: Boolean(cel.eternalNight) })) return false;
 
   const envelope = resolveEntryConditionEnvelope(entry, { region, dt, cel, base, allowAllTags });
-  const inRange = (value, [min, max]) => (min === 0 && max === 100) || (value >= min && value <= max);
-  if (!inRange(axes.effectiveTemp, envelope.tempRange) || !inRange(axes.effectiveMoist, envelope.moistRange)
-      || !inRange(axes.effectiveMagic, envelope.magicRange)) return false;
+  if (!matchClosedRange(axes.effectiveTemp, envelope.tempRange)
+      || !matchClosedRange(axes.effectiveMoist, envelope.moistRange)
+      || !matchClosedRange(axes.effectiveMagic, envelope.magicRange)) return false;
 
   // General condition check
   if (!allowAllTags) {
@@ -834,10 +837,10 @@ function dtSafeMonth(m) {
 function resolveEntryConditionEnvelope(entry, ctx) {
   const e = entry || {};
   const nm = String(e.name || '');
+  const rule = e.rule || weatherLegacyPresets[nm] || {};
   const cond = ctx?.allowAllTags ? '' : e.weatherCondition;
   const dt = ctx?.dt || {};
   const kind = ctx?.base?.kind;
-  const rule = e.rule || weatherLegacyPresets[nm] || {};
   const ranges = { ...rule.axes };
   for (const c of ranges.conditionalOverrides || []) {
     if (c.whenNotBaseKinds?.includes(kind) || c.whenMonths && !c.whenMonths.includes(dt.month)) continue;
@@ -903,7 +906,7 @@ function buildRegionSpecialPlan(seed, region, dt, base, axes, cel, loreCatalog, 
     remaining *= (1 - odds);
   };
   const byName = loreCatalog.byName || {};
-  const steps = Object.values(byName).map(e=>[e,weatherSpecOf(e).pool?.priorityStep]).filter(([,step])=>step).sort((a,b)=>a[1].order-b[1].order);
+  const steps = Object.values(byName).map(e=>[e,(weatherSpecOf(e).pool?.priorityStep || weatherLegacyPresets[e.name]?.pool?.priorityStep)]).filter(([,step])=>step).sort((a,b)=>a[1].order-b[1].order);
   for(const [e,step] of steps){
     if(step.whenCelestialGates?.some(k=>!weatherSignal(cel,k)) || step.whenRegionIds&&!(step.whenRegionIds.some(id=>Object.hasOwn(getEffectiveGeo().legacyGeoRedirects,id))?effGeoMatchesScope(effGeoResolveScope({regionIds:step.whenRegionIds}),region.id,locInfoOpt?.subRegionId):step.whenRegionIds.includes(region.id))
       || step.whenSiteTags?.some(k=>!region.tags.includes(k)) || step.whenPeriods&&!step.whenPeriods.includes(dt.periodId)

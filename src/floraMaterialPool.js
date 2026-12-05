@@ -405,8 +405,11 @@ function floraMaterialBuildRegionalResources({ catalogs = {}, site: rawSite = {}
     empty:!selected.length, reason:selected.length?null:'no-eligible-candidates', tokenCount:0, promptText:'' };
 }
 
-module.exports = { createMaterialDomain: floraMaterialCreateDomain, parseW3ResourceEntries: floraMaterialParseW3ResourceEntries,
-  buildRegionalResources: floraMaterialBuildRegionalResources,
+const createMaterialDomain = floraMaterialCreateDomain;
+const parseW3ResourceEntries = floraMaterialParseW3ResourceEntries;
+const buildRegionalResources = floraMaterialBuildRegionalResources;
+module.exports = { createMaterialDomain, floraMaterialCreateDomain, parseW3ResourceEntries, floraMaterialParseW3ResourceEntries,
+  buildRegionalResources, floraMaterialBuildRegionalResources,
   // Exported for focused backend tests; none perform IO or mutate caller state.
   floraMaterialEntryGate, floraMaterialNormalizeSite, floraMaterialParseMonths, floraMaterialParsePeriods,
   floraMaterialTerrainGate };

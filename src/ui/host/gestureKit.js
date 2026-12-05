@@ -1,263 +1,363 @@
-// Unified drag/scale/resize gesture primitives for map HUD cards and floating popovers.
+// Unified pointer drag, resize, overlay shielding, and dismissal primitives.
 
-function bindWindowScaleGrip(ctx, grip, popEl, winKey) {
-  const UI = ctx && ctx.UI;
-  const savePrefs = ctx && ctx.savePrefs;
-  const applyCardSizing = ctx && ctx.applyCardSizing;
-  const clampScale = (ctx && typeof ctx.clampWindowScale === 'function')
-    ? ctx.clampWindowScale
-    : (s => Math.max(0.7, Math.min(1.45, Math.round(Number(s) * 100) / 100)));
+const GESTURE_COMPAT_GAP = 60;
 
-  const targetGrip = grip || (popEl && popEl.querySelector ? popEl.querySelector('[data-aw-resize]') : null);
-  const doc = (UI && UI.doc) || (popEl && popEl.ownerDocument);
-  if (!targetGrip || !popEl || !doc || !UI) return;
+function gestureDoc(el, fallback) {
+  return (el && el.ownerDocument) || fallback || (typeof document !== 'undefined' ? document : null);
+}
 
-  const setScale = scale => {
-    if (!UI.windowScales) UI.windowScales = {};
-    UI.windowScales[winKey] = clampScale(scale);
-    if (typeof applyCardSizing === 'function') applyCardSizing();
-  };
-
-  targetGrip.ondblclick = ev => {
-    if (ev && ev.stopPropagation) ev.stopPropagation();
-    if (UI.dragCleanup) UI.dragCleanup();
-    setScale(1);
-    if (typeof savePrefs === 'function') savePrefs();
-  };
-
-  targetGrip.onpointerdown = ev => {
-    if (ev.isPrimary === false || (ev.button != null && ev.button !== 0)) return;
-    if (ev.stopPropagation) ev.stopPropagation();
-    if (ev.preventDefault) ev.preventDefault();
-    if (UI.dragCleanup) UI.dragCleanup();
-
-    const { clientX: x, clientY: y, pointerId } = ev;
-    const startScale = (UI.windowScales && Number.isFinite(UI.windowScales[winKey])) ? UI.windowScales[winKey] : 1;
-    const onMove = mv => {
-      if (mv.pointerId !== pointerId) return;
-      if (mv.stopPropagation) mv.stopPropagation();
-      setScale(startScale + ((x - mv.clientX) + (mv.clientY - y)) / 440);
-    };
-    const onEnd = end => {
-      if (end.pointerId === pointerId) cleanup();
-    };
-    const cleanup = () => {
-      doc.removeEventListener('pointermove', onMove, true);
-      doc.removeEventListener('pointerup', onEnd, true);
-      doc.removeEventListener('pointercancel', onEnd, true);
-      if (popEl.classList) popEl.classList.remove('aw-card--resizing');
-      UI.dragCleanup = null;
-      if (typeof savePrefs === 'function') savePrefs();
-    };
-    UI.dragCleanup = cleanup;
-    if (popEl.classList) popEl.classList.add('aw-card--resizing');
-    try {
-      if (pointerId != null && targetGrip.setPointerCapture) targetGrip.setPointerCapture(pointerId);
-    } catch (e) { /* Track on the document even without capture. */ }
-    doc.addEventListener('pointermove', onMove, true);
-    doc.addEventListener('pointerup', onEnd, true);
-    doc.addEventListener('pointercancel', onEnd, true);
+function gesturePoint(ev) {
+  const touch = (ev && ev.touches && ev.touches[0]) || (ev && ev.changedTouches && ev.changedTouches[0]);
+  return {
+    x: Number(touch ? touch.clientX : ev && ev.clientX) || 0,
+    y: Number(touch ? touch.clientY : ev && ev.clientY) || 0
   };
 }
 
-function bindCornerResizeGrip(ctx, grip, cardEl, cfg) {
-  const UI = ctx && ctx.UI;
-  const savePrefs = ctx && ctx.savePrefs;
-  const applyCardSizing = ctx && ctx.applyCardSizing;
-  const updateHudOutline = ctx && ctx.updateHudOutline;
-  const host = (ctx && ctx.host) || (typeof window !== 'undefined' ? window : null);
+function gestureListen(target, type, fn, capture, remove) {
+  if (!target || typeof target[remove ? 'removeEventListener' : 'addEventListener'] !== 'function') return;
+  const options = capture ? { capture: true, passive: false } : false;
+  target[remove ? 'removeEventListener' : 'addEventListener'](type, fn, options);
+}
 
-  const boxEl = cardEl;
-  const targetGrip = grip || (boxEl && boxEl.querySelector ? boxEl.querySelector('[data-aw-resize]') : null);
-  const doc = (UI && UI.doc) || (boxEl && boxEl.ownerDocument);
-  if (!targetGrip || !boxEl || !doc || !UI) return;
+function bindPointerDragSession(handleEl, targetEl, opts) {
+  if (!handleEl || typeof handleEl.addEventListener !== 'function') return () => {};
+  const o = opts || {};
+  const target = targetEl || handleEl;
+  const doc = o.doc || gestureDoc(handleEl);
+  const win = o.host || (doc && doc.defaultView) || null;
+  const threshold = Number.isFinite(o.threshold) ? o.threshold : (Number.isFinite(o.deadzonePx) ? o.deadzonePx : 0);
+  const targets = Array.from(new Set([doc, win, handleEl, target].filter(Boolean)));
+  let active = null;
+  let disposed = false;
+  let lastPointerAt = 0;
 
-  const rawCfg = cfg || {};
-  const wKey = rawCfg.wKey || 'cardWidth';
-  const hKey = rawCfg.hKey || 'cardMaxHeightPct';
-  const getW = typeof rawCfg.getW === 'function' ? rawCfg.getW : () => UI[wKey];
-  const setW = typeof rawCfg.setW === 'function' ? rawCfg.setW : v => { UI[wKey] = v; };
-  const getH = typeof rawCfg.getH === 'function' ? rawCfg.getH : () => UI[hKey];
-  const setH = typeof rawCfg.setH === 'function' ? rawCfg.setH : v => { UI[hKey] = v; };
-  const unit = rawCfg.unit || rawCfg.heightMode || 'pct';
-  const minW = Number.isFinite(rawCfg.minW) ? rawCfg.minW : 240;
-  const cfgMaxW = Number.isFinite(rawCfg.maxW) ? rawCfg.maxW : Infinity;
-  const minH = Number.isFinite(rawCfg.minH) ? rawCfg.minH : 40;
-  const cfgMaxH = Number.isFinite(rawCfg.maxH) ? rawCfg.maxH : (unit === 'px' ? Infinity : 96);
-  const resetW = typeof rawCfg.resetW === 'number' ? rawCfg.resetW : (cfg ? undefined : 350);
-  const resetH = typeof rawCfg.resetH === 'number' ? rawCfg.resetH : (cfg ? undefined : 76);
-  const hudKey = rawCfg.hudKey || '';
-  const Win = doc.defaultView || host;
-
-  const getPt = ev => {
-    if (ev.touches && ev.touches[0]) return { x: ev.touches[0].clientX, y: ev.touches[0].clientY };
-    if (ev.changedTouches && ev.changedTouches[0]) return { x: ev.changedTouches[0].clientX, y: ev.changedTouches[0].clientY };
-    return { x: ev.clientX || 0, y: ev.clientY || 0 };
+  const cleanup = () => {
+    if (!active) return;
+    const session = active;
+    active = null;
+    targets.forEach(tgt => {
+      gestureListen(tgt, 'pointermove', onMove, true, true);
+      gestureListen(tgt, 'mousemove', onMove, true, true);
+      gestureListen(tgt, 'touchmove', onMove, true, true);
+      gestureListen(tgt, 'pointerup', onEnd, true, true);
+      gestureListen(tgt, 'mouseup', onEnd, true, true);
+      gestureListen(tgt, 'touchend', onEnd, true, true);
+      gestureListen(tgt, 'pointercancel', onCancel, true, true);
+      gestureListen(tgt, 'touchcancel', onCancel, true, true);
+    });
+    try {
+      if (session.pointerId != null && typeof target.releasePointerCapture === 'function') target.releasePointerCapture(session.pointerId);
+    } catch (e) { /* Capture may already have been released by the browser. */ }
+    if (session.draggingClass && target.classList) target.classList.remove(session.draggingClass);
+    if (o.dragCleanupTarget) o.dragCleanupTarget.dragCleanup = null;
   };
 
-  const startDrag = ev => {
+  const onMove = ev => {
+    if (!active || disposed) return;
+    if (active.pointerId != null && ev.pointerId != null && ev.pointerId !== active.pointerId) return;
     if (ev.stopPropagation) ev.stopPropagation();
-    if (ev.preventDefault) ev.preventDefault();
-    if (UI.dragCleanup) UI.dragCleanup();
+    if (ev.cancelable && ev.preventDefault) ev.preventDefault();
+    const pt = gesturePoint(ev);
+    const dx = pt.x - active.startX;
+    const dy = pt.y - active.startY;
+    if (!active.moved && Math.hypot(dx, dy) < threshold) return;
+    active.moved = true;
+    if (o.onMove) o.onMove(pt, dx, dy, ev, active);
+  };
 
-    const p0 = getPt(ev);
-    const startW = getW();
-    const startPct = getH();
-    const anchorEl = (UI.canvas && UI.canvas.parentElement) || boxEl.parentElement || doc.documentElement;
-    const hostW = (anchorEl && (anchorEl.clientWidth || anchorEl.offsetWidth)) || (UI.canvas && (UI.canvas.clientWidth || UI.canvas.offsetWidth)) || (Win && Number(Win.innerWidth)) || 1280;
-    const hostH = (anchorEl && (anchorEl.clientHeight || anchorEl.offsetHeight)) || (UI.canvas && (UI.canvas.clientHeight || UI.canvas.offsetHeight)) || (Win && Number(Win.innerHeight)) || 800;
-    const maxW = Math.max(minW, Math.min(cfgMaxW, hostW - 16));
-    const maxH = unit === 'px' ? Math.max(minH, Math.min(cfgMaxH, hostH - 16)) : Math.max(minH, Math.min(cfgMaxH, 96));
-    const hudPos = hudKey && UI.hudPos ? UI.hudPos[hudKey] : null;
-    const isLeftAnchored = Boolean(
-      (boxEl.style && boxEl.style.left && boxEl.style.left !== 'auto') ||
-      (hudPos && Number.isFinite(hudPos.x) && hudPos.x < 0.5 && !(boxEl.style && boxEl.style.right && boxEl.style.right !== 'auto'))
-    );
-    const isBottomAnchored = Boolean(
-      (boxEl.style && boxEl.style.bottom && boxEl.style.bottom !== 'auto') ||
-      (hudPos && Number.isFinite(hudPos.y) && hudPos.y > 0.65 && !(boxEl.style && boxEl.style.top && boxEl.style.top !== 'auto'))
-    );
-    if (boxEl.classList && typeof boxEl.classList.add === 'function') boxEl.classList.add('aw-card--resizing');
+  const finish = (ev, cancelled) => {
+    if (!active || disposed) return;
+    if (active.pointerId != null && ev && ev.pointerId != null && ev.pointerId !== active.pointerId) return;
+    if (ev && ev.stopPropagation) ev.stopPropagation();
+    const session = active;
+    cleanup();
+    if (cancelled && o.onCancel) o.onCancel(session, ev);
+    else if (o.onEnd) o.onEnd(session, ev);
+  };
+  const onEnd = ev => finish(ev, false);
+  const onCancel = ev => finish(ev, true);
+
+  const start = ev => {
+    if (disposed || active || !ev || ev._awGestureHandled) return;
+    if (ev.pointerId == null && Date.now() - lastPointerAt < GESTURE_COMPAT_GAP) return;
+    if (ev.isPrimary === false || (ev.button != null && ev.button !== 0)) return;
+    if (o.enabled && !o.enabled(ev)) return;
+    if (o.dragCleanupTarget && typeof o.dragCleanupTarget.dragCleanup === 'function') o.dragCleanupTarget.dragCleanup();
+    if (ev.pointerId != null) lastPointerAt = Date.now();
+    ev._awGestureHandled = true;
+    if (ev.stopPropagation) ev.stopPropagation();
+    if (ev.cancelable && ev.preventDefault) ev.preventDefault();
+    const pt = gesturePoint(ev);
+    active = {
+      pointerId: ev.pointerId,
+      startX: pt.x,
+      startY: pt.y,
+      moved: false,
+      startEvent: ev,
+      draggingClass: o.draggingClass || ''
+    };
     try {
-      if (ev.pointerId != null && typeof targetGrip.setPointerCapture === 'function') {
-        targetGrip.setPointerCapture(ev.pointerId);
+      if (active.pointerId != null && o.capture !== false && typeof target.setPointerCapture === 'function') {
+        target.setPointerCapture(active.pointerId);
       }
-    } catch (e) { /* ignore */ }
-
-    const onMove = mv => {
-      if (mv.stopPropagation) mv.stopPropagation();
-      if (mv.preventDefault) mv.preventDefault();
-      const p1 = getPt(mv);
-      const dx = isLeftAnchored ? (p1.x - p0.x) : (p0.x - p1.x);
-      const dy = isBottomAnchored ? (p0.y - p1.y) : (p1.y - p0.y);
-      setW(Math.max(minW, Math.min(maxW, Math.round(startW + dx))));
-      if (unit === 'px') {
-        setH(Math.max(minH, Math.min(maxH, Math.round(startPct + dy))));
-      } else {
-        const deltaPct = (dy / Math.max(240, hostH)) * 100;
-        setH(Math.max(minH, Math.min(maxH, Math.round(startPct + deltaPct))));
-      }
-      if (typeof applyCardSizing === 'function') applyCardSizing();
-      if (UI.hudEditMode && typeof updateHudOutline === 'function') updateHudOutline();
-    };
-
-    const targets = [doc];
-    if (Win && Win !== doc && typeof Win.addEventListener === 'function') targets.push(Win);
-
-    const cleanup = () => {
-      targets.forEach(tgt => {
-        if (!tgt || typeof tgt.removeEventListener !== 'function') return;
-        tgt.removeEventListener('pointermove', onMove, true);
-        tgt.removeEventListener('mousemove', onMove, true);
-        tgt.removeEventListener('touchmove', onMove, true);
-        tgt.removeEventListener('pointerup', cleanup, true);
-        tgt.removeEventListener('mouseup', cleanup, true);
-        tgt.removeEventListener('touchend', cleanup, true);
-        tgt.removeEventListener('touchcancel', cleanup, true);
-      });
-      if (boxEl.classList && typeof boxEl.classList.remove === 'function') boxEl.classList.remove('aw-card--resizing');
-      UI.dragCleanup = null;
-      if (typeof savePrefs === 'function') savePrefs();
-    };
-
-    UI.dragCleanup = cleanup;
+    } catch (e) { /* Document/window listeners continue tracking without capture. */ }
+    if (active.draggingClass && target.classList) target.classList.add(active.draggingClass);
+    if (o.dragCleanupTarget) o.dragCleanupTarget.dragCleanup = cleanup;
+    if (o.onStart) o.onStart(pt, ev, active);
     targets.forEach(tgt => {
-      if (!tgt || typeof tgt.addEventListener !== 'function') return;
-      tgt.addEventListener('pointermove', onMove, true);
-      tgt.addEventListener('mousemove', onMove, true);
-      tgt.addEventListener('touchmove', onMove, { capture: true, passive: false });
-      tgt.addEventListener('pointerup', cleanup, true);
-      tgt.addEventListener('mouseup', cleanup, true);
-      tgt.addEventListener('touchend', cleanup, true);
-      tgt.addEventListener('touchcancel', cleanup, true);
+      gestureListen(tgt, 'pointermove', onMove, true);
+      gestureListen(tgt, 'mousemove', onMove, true);
+      gestureListen(tgt, 'touchmove', onMove, true);
+      gestureListen(tgt, 'pointerup', onEnd, true);
+      gestureListen(tgt, 'mouseup', onEnd, true);
+      gestureListen(tgt, 'touchend', onEnd, true);
+      gestureListen(tgt, 'pointercancel', onCancel, true);
+      gestureListen(tgt, 'touchcancel', onCancel, true);
     });
   };
 
-  targetGrip.ondblclick = ev => {
-    if (ev && ev.stopPropagation) ev.stopPropagation();
-    if (UI.dragCleanup) UI.dragCleanup();
-    if (typeof resetW === 'number') setW(resetW);
-    if (typeof resetH === 'number') setH(resetH);
-    if (typeof applyCardSizing === 'function') applyCardSizing();
-    if (UI.hudEditMode && typeof updateHudOutline === 'function') updateHudOutline();
-    if (typeof savePrefs === 'function') savePrefs();
+  // Keep on* properties for existing extension/test contracts, with listeners as
+  // the primary path so synthetic events and delegated handles both work.
+  handleEl.onpointerdown = start;
+  handleEl.onmousedown = start;
+  handleEl.ontouchstart = start;
+  gestureListen(handleEl, 'pointerdown', start, false);
+  gestureListen(handleEl, 'mousedown', start, false);
+  gestureListen(handleEl, 'touchstart', start, false);
+  if (o.startEvent) start(o.startEvent);
+  return () => {
+    disposed = true;
+    cleanup();
+    gestureListen(handleEl, 'pointerdown', start, false, true);
+    gestureListen(handleEl, 'mousedown', start, false, true);
+    gestureListen(handleEl, 'touchstart', start, false, true);
   };
-  targetGrip.onpointerdown = startDrag;
-  targetGrip.onmousedown = startDrag;
-  targetGrip.ontouchstart = startDrag;
+}
+
+function renderResizeGripHtml(target, title, footCls) {
+  const cfg = target && typeof target === 'object' ? target : { target, title, footCls };
+  const escape = value => String(value == null ? '' : value).replace(/[&<>"']/g, ch => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[ch]));
+  const foot = escape(cfg.footCls || 'aw-pop-foot');
+  const key = cfg.target == null ? '' : ` data-aw-resize="${escape(cfg.target)}"`;
+  const label = escape(cfg.title || '自由拖角调整宽高 · 双击还原默认');
+  return `<div class="${foot}"><div class="aw-resize-grip"${key} title="${label}">↙</div><span class="aw-pop-foot-hint">拖角缩放 · 双击还原</span></div>`;
+}
+
+function bindUnifiedResizeGrip(grip, boxEl, cfg) {
+  if (!grip || !boxEl) return () => {};
+  const o = cfg || {};
+  const doc = o.doc || gestureDoc(grip);
+  const win = o.host || (doc && doc.defaultView) || null;
+  const mode = o.mode || (typeof o.getScale === 'function' ? 'scale' : 'size');
+  const anchorPosition = o.anchorPosition || {};
+  const leftAnchored = Boolean((boxEl.style && boxEl.style.left && boxEl.style.left !== 'auto') || (Number.isFinite(anchorPosition.x) && anchorPosition.x < 0.5 && !(boxEl.style && boxEl.style.right && boxEl.style.right !== 'auto')));
+  const bottomAnchored = Boolean((boxEl.style && boxEl.style.bottom && boxEl.style.bottom !== 'auto') || (Number.isFinite(anchorPosition.y) && anchorPosition.y > 0.65 && !(boxEl.style && boxEl.style.top && boxEl.style.top !== 'auto')));
+  const direction = o.direction || (leftAnchored ? 'se' : 'sw');
+  const signX = direction === 'sw' ? -1 : 1;
+  const signY = o.signY != null ? o.signY : (bottomAnchored ? -1 : 1);
+  const unit = o.unit || o.heightMode || 'px';
+  const anchorEl = (o.anchor && o.anchor.clientWidth) ? o.anchor : (boxEl.parentElement || doc.documentElement);
+  const hostW = () => (o.hostWidth || (anchorEl && (anchorEl.clientWidth || anchorEl.offsetWidth)) || (win && win.innerWidth) || 1280) - (o.hostWidth ? 0 : 16);
+  const hostH = () => (o.hostHeight || (anchorEl && (anchorEl.clientHeight || anchorEl.offsetHeight)) || (win && win.innerHeight) || 800) - (o.hostHeight ? 0 : 16);
+  const readSize = () => {
+    if (typeof o.getSize === 'function') return Object.assign({}, o.getSize());
+    return { width: boxEl.offsetWidth || 240, height: boxEl.offsetHeight || 120 };
+  };
+  const setSize = size => {
+    if (typeof o.setSize === 'function') o.setSize(size);
+    else {
+      if (boxEl.style) {
+        if (typeof boxEl.style.setProperty === 'function') {
+          boxEl.style.setProperty('--aw-window-width', `${size.width}px`);
+          boxEl.style.setProperty('--aw-window-height', `${size.height}px`);
+        } else {
+          boxEl.style.width = `${size.width}px`;
+          boxEl.style.height = `${size.height}px`;
+        }
+      }
+    }
+    if (o.onResize) o.onResize(size);
+  };
+  const getScale = () => (typeof o.getScale === 'function' ? Number(o.getScale()) : 1);
+  const setScale = scale => {
+    if (typeof o.setScale === 'function') o.setScale(scale);
+    if (o.onResize) o.onResize({ scale });
+  };
+
+  const stopDrag = bindPointerDragSession(grip, grip, {
+    doc,
+    host: win,
+    draggingClass: o.resizingClass || 'aw-card--resizing',
+    dragCleanupTarget: o.dragCleanupTarget,
+    onMove: (pt, dx, dy) => {
+      const sx = Number(o.xScale) || 1;
+      const sy = Number(o.yScale) || 1;
+      dx *= sx;
+      dy *= sy;
+      if (mode === 'scale') {
+        const startScale = Number.isFinite(o._startScale) ? o._startScale : getScale();
+        const perPx = Number.isFinite(o.scalePerPx) ? o.scalePerPx : 440;
+        const scale = Math.max(Number.isFinite(o.minScale) ? o.minScale : 0.7, Math.min(Number.isFinite(o.maxScale) ? o.maxScale : 1.45, startScale + (signX * dx + signY * dy) / perPx));
+        setScale(scale);
+      } else {
+        const start = o._startSize || readSize();
+        const minW = Number.isFinite(o.minW) ? o.minW : 210;
+        const minH = Number.isFinite(o.minH) ? o.minH : 120;
+        const maxW = Number.isFinite(o.maxW) ? o.maxW : Math.max(minW, hostW());
+        const maxH = Number.isFinite(o.maxH) ? o.maxH : Math.max(minH, hostH());
+        setSize({
+          width: Math.round(Math.max(minW, Math.min(maxW, start.width + signX * dx))),
+          height: Math.round(Math.max(minH, Math.min(maxH, start.height + signY * dy * (unit === 'pct' ? 100 / Math.max(240, hostH()) : 1))))
+        });
+      }
+    },
+    onStart: () => {
+      o._startSize = readSize();
+      o._startScale = getScale();
+      if (typeof o.onStart === 'function') o.onStart();
+    },
+    onEnd: () => { if (typeof o.onCommit === 'function') o.onCommit(); }
+  });
+  const onReset = ev => {
+    if (ev && ev.stopPropagation) ev.stopPropagation();
+    if (typeof o.onReset === 'function') o.onReset();
+    else if (mode === 'scale') setScale(Number.isFinite(o.resetScale) ? o.resetScale : 1);
+    else {
+      const start = readSize();
+      setSize({
+        width: Number.isFinite(o.resetW) ? o.resetW : start.width,
+        height: Number.isFinite(o.resetH) ? o.resetH : start.height
+      });
+    }
+    if (typeof o.onCommit === 'function') o.onCommit();
+  };
+  grip.ondblclick = onReset;
+  return () => { stopDrag(); grip.ondblclick = null; };
+}
+
+function shieldOverlayEvents(el, opts) {
+  if (!el || typeof el.addEventListener !== 'function') return () => {};
+  const o = opts || {};
+  if (el._awGestureShieldCleanup) return el._awGestureShieldCleanup;
+  const types = o.events || ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick', 'click'];
+  const capture = Boolean(o.capture);
+  const handler = ev => { if (ev && ev.stopPropagation) ev.stopPropagation(); };
+  types.forEach(type => el.addEventListener(type, handler, capture));
+  const cleanup = () => {
+    types.forEach(type => el.removeEventListener(type, handler, capture));
+    if (el._awGestureShieldCleanup === cleanup) el._awGestureShieldCleanup = null;
+  };
+  el._awGestureShieldCleanup = cleanup;
+  return cleanup;
+}
+
+function bindOutsideDismiss(doc, panelEl, ignoreSelectors, onClose) {
+  const o = panelEl && typeof panelEl === 'object' && !panelEl.nodeType && !panelEl.addEventListener
+    ? Object.assign({}, panelEl, { doc })
+    : { doc, panelEl, ignoreSelectors, onClose };
+  const panel = o.panelEl;
+  const close = o.onClose;
+  if (!o.doc || !panel || typeof close !== 'function') return () => {};
+  let lastPointerAt = 0;
+  const contains = target => {
+    if (!target) return false;
+    if (panel === target || (typeof panel.contains === 'function' && panel.contains(target))) return true;
+    const selectors = Array.isArray(o.ignoreSelectors) ? o.ignoreSelectors : (o.ignoreSelectors ? [o.ignoreSelectors] : []);
+    return selectors.some(sel => typeof target.closest === 'function' && target.closest(sel));
+  };
+  const handler = ev => {
+    if (!ev || contains(ev.target)) return;
+    if (ev.pointerId == null && Date.now() - lastPointerAt < GESTURE_COMPAT_GAP) return;
+    if (ev.pointerId != null) lastPointerAt = Date.now();
+    close(ev);
+  };
+  const types = o.events || ['pointerdown', 'mousedown', 'touchstart'];
+  types.forEach(type => gestureListen(o.doc, type, handler, o.capture !== false));
+  return () => types.forEach(type => gestureListen(o.doc, type, handler, o.capture !== false, true));
+}
+
+// Compatibility wrappers: existing map/textFloat consumers migrate incrementally.
+function bindCornerResizeGrip(ctx, grip, cardEl, cfg) {
+  const UI = ctx && ctx.UI;
+  const o = cfg || {};
+  const boxEl = cardEl;
+  const doc = (UI && UI.doc) || (boxEl && boxEl.ownerDocument);
+  if (!UI || !boxEl || !doc) return () => {};
+  const unit = o.unit || o.heightMode || 'pct';
+  const wKey = o.wKey || 'cardWidth';
+  const hKey = o.hKey || 'cardMaxHeightPct';
+  const getW = typeof o.getW === 'function' ? o.getW : () => UI[wKey];
+  const setW = typeof o.setW === 'function' ? o.setW : v => { UI[wKey] = v; };
+  const getH = typeof o.getH === 'function' ? o.getH : () => UI[hKey];
+  const setH = typeof o.setH === 'function' ? o.setH : v => { UI[hKey] = v; };
+  const win = doc.defaultView || ctx.host;
+  const apply = () => {
+    if (typeof ctx.applyCardSizing === 'function') ctx.applyCardSizing();
+    if (UI.hudEditMode && typeof ctx.updateHudOutline === 'function') ctx.updateHudOutline();
+  };
+  const hudPos = o.hudKey && UI.hudPos ? UI.hudPos[o.hudKey] : null;
+  return bindUnifiedResizeGrip(grip, boxEl, {
+    doc,
+    host: win,
+    unit,
+    anchorPosition: hudPos,
+    minW: o.minW == null ? 240 : o.minW,
+    maxW: o.maxW,
+    minH: o.minH == null ? 40 : o.minH,
+    maxH: o.maxH == null ? (unit === 'px' ? Infinity : 96) : o.maxH,
+    getSize: () => ({ width: getW(), height: getH() }),
+    setSize: size => {
+      setW(size.width);
+      setH(size.height);
+      apply();
+    },
+    resetW: o.resetW == null && !o ? 350 : o.resetW,
+    resetH: o.resetH == null && !o ? 76 : o.resetH,
+    onReset: () => {
+      if (typeof o.resetW === 'number') setW(o.resetW);
+      if (typeof o.resetH === 'number') setH(o.resetH);
+      apply();
+    },
+    onCommit: () => { if (typeof ctx.savePrefs === 'function') ctx.savePrefs(); },
+    dragCleanupTarget: UI
+  });
 }
 
 function wireBoxCornerResize(doc, boxEl, gripEl, opts) {
-  if (!doc || !boxEl || !gripEl) return;
   const o = opts || {};
-  const minW = Number.isFinite(o.minW) ? o.minW : 210;
-  const maxW = Number.isFinite(o.maxW) ? o.maxW : 760;
-  const minH = Number.isFinite(o.minH) ? o.minH : 120;
-  const maxH = Number.isFinite(o.maxH) ? o.maxH : 620;
-  const resizingClass = o.resizingClass || 'aw-tf--resizing';
-
-  const startDrag = ev => {
-    if (ev && ev.stopPropagation) ev.stopPropagation();
-    if (ev && ev.preventDefault) ev.preventDefault();
-    if (typeof o.onStart === 'function') o.onStart();
-
-    const pt = (ev && ev.touches && ev.touches[0]) || ev || {};
-    const startX = Number(pt.clientX) || 0;
-    const startY = Number(pt.clientY) || 0;
-    const Win = doc.defaultView || o.host || null;
-    const vw = (Win && Win.innerWidth) || 960;
-    const vh = (Win && Win.innerHeight) || 720;
-    const fallback = typeof o.getSize === 'function' ? (o.getSize() || {}) : {};
-    const startW = (boxEl.offsetWidth && boxEl.offsetWidth > 60)
-      ? boxEl.offsetWidth
-      : (Number(fallback.width) || minW);
-    const startH = (boxEl.offsetHeight && boxEl.offsetHeight > 60)
-      ? boxEl.offsetHeight
-      : (Number(fallback.height) || minH);
-
-    let lastW = startW;
-    let lastH = startH;
-
-    if (boxEl.classList && typeof boxEl.classList.add === 'function') {
-      boxEl.classList.add(resizingClass);
+  const win = (doc && doc.defaultView) || o.host;
+  const vw = (win && win.innerWidth) || 960;
+  const vh = (win && win.innerHeight) || 720;
+  let lastSize = null;
+  return bindUnifiedResizeGrip(gripEl, boxEl, {
+    doc,
+    host: o.host,
+    minW: o.minW == null ? 210 : o.minW,
+    maxW: Math.min(o.maxW == null ? 760 : o.maxW, vw - 20),
+    minH: o.minH == null ? 120 : o.minH,
+    maxH: Math.min(o.maxH == null ? 620 : o.maxH, vh - 24),
+    resizingClass: o.resizingClass || 'aw-tf--resizing',
+    direction: o.direction || 'se',
+    signY: o.signY == null ? 1 : o.signY,
+    getSize: o.getSize,
+    onStart: o.onStart,
+    onResize: size => { lastSize = size; if (typeof o.onResize === 'function') o.onResize(size.width, size.height); },
+    onCommit: () => {
+      const size = lastSize || { width: boxEl.offsetWidth, height: boxEl.offsetHeight };
+      if (typeof o.onEnd === 'function') o.onEnd(size.width, size.height);
     }
-
-    const onMove = mv => {
-      const mp = (mv && mv.touches && mv.touches[0]) || mv || {};
-      const dx = (Number(mp.clientX) || startX) - startX;
-      const dy = (Number(mp.clientY) || startY) - startY;
-      lastW = Math.max(minW, Math.min(Math.min(maxW, vw - 20), Math.round(startW + dx)));
-      lastH = Math.max(minH, Math.min(Math.min(maxH, vh - 24), Math.round(startH + dy)));
-      if (typeof o.onResize === 'function') o.onResize(lastW, lastH);
-    };
-
-    const onUp = () => {
-      if (boxEl.classList && typeof boxEl.classList.remove === 'function') {
-        boxEl.classList.remove(resizingClass);
-      }
-      if (typeof doc.removeEventListener === 'function') {
-        doc.removeEventListener('mousemove', onMove);
-        doc.removeEventListener('mouseup', onUp);
-        doc.removeEventListener('touchmove', onMove);
-        doc.removeEventListener('touchend', onUp);
-      }
-      if (typeof o.onEnd === 'function') o.onEnd(lastW, lastH);
-    };
-
-    if (typeof doc.addEventListener === 'function') {
-      doc.addEventListener('mousemove', onMove);
-      doc.addEventListener('mouseup', onUp);
-      doc.addEventListener('touchmove', onMove);
-      doc.addEventListener('touchend', onUp);
-    }
-  };
-
-  gripEl.onmousedown = startDrag;
-  gripEl.ontouchstart = startDrag;
+  });
 }
 
 module.exports = {
-  bindWindowScaleGrip,
+  bindPointerDragSession,
+  bindUnifiedResizeGrip,
+  renderResizeGripHtml,
+  shieldOverlayEvents,
+  bindOutsideDismiss,
   bindCornerResizeGrip,
   wireBoxCornerResize
 };

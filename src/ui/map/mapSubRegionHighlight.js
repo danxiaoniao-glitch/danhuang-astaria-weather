@@ -899,6 +899,12 @@ function createMapSubRegionHighlight(ctx) {
   };
 }
 
+const pointInPolygon = awGeoPointInPolygon;
+const computeConvexHull = awGeoComputeConvexHull;
+const computeSubRegionEnvelopePath = awGeoComputeSubRegionEnvelopePath;
+const doesMarkerMatchKeyword = awGeoDoesMarkerMatchKeyword;
+const matchSubRegionMarkers = awGeoMatchSubRegionMarkers;
+
 module.exports = {
   AW_GEO_DRAFT_STORAGE_KEY,
   AW_GEO_PALETTE,
@@ -906,20 +912,20 @@ module.exports = {
   awGeoGetSubRegionColorStyle,
   registerAwGeoDevExtension,
   getAwGeoDevExtensionFactory,
-  pointInPolygon: awGeoPointInPolygon,
+  pointInPolygon,
   awGeoPointInPolygon,
   awGeoPolygonArea,
   awGeoPolygonCentroid,
   awGeoClipPolygonHalfPlane,
   awGeoComputeSubRegionSeeds,
   awGeoComputeVoronoiCells,
-  computeConvexHull: awGeoComputeConvexHull,
+  computeConvexHull,
   awGeoComputeConvexHull,
-  computeSubRegionEnvelopePath: awGeoComputeSubRegionEnvelopePath,
+  computeSubRegionEnvelopePath,
   awGeoComputeSubRegionEnvelopePath,
-  doesMarkerMatchKeyword: awGeoDoesMarkerMatchKeyword,
+  doesMarkerMatchKeyword,
   awGeoDoesMarkerMatchKeyword,
-  matchSubRegionMarkers: awGeoMatchSubRegionMarkers,
+  matchSubRegionMarkers,
   awGeoMatchSubRegionMarkers,
   awGeoLoadDraftsMap,
   awGeoHasHighlightOverlay,

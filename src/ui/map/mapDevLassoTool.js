@@ -4,7 +4,7 @@
 
 const { esc, num, clampUi, getUiStorage, saveUiPrefs } = require('../host/domUtils');
 const { clientToCanvasPx, canvasPxToNorm } = require('../host/docBridge');
-const { bindCornerResizeGrip } = require('../host/gestureKit');
+const { bindPointerDragSession, bindUnifiedResizeGrip, renderResizeGripHtml, shieldOverlayEvents } = require('../host/gestureKit');
 const {
   AW_GEO_DRAFT_STORAGE_KEY,
   awGeoGetSubRegionColorStyle,
@@ -27,8 +27,7 @@ const AW_LASSO_BASE_SUB_BY_ID = Object.fromEntries(
 );
 
 function awLassoCornerGripHtml(target, title, footCls) {
-  const cls = footCls || 'aw-pop-foot';
-  return `<div class="${cls}"><div class="aw-resize-grip" data-aw-resize="${esc(target)}" title="${esc(title || '自由拖角调整宽高 · 双击还原默认')}">↙</div><span class="aw-pop-foot-hint">拖角缩放 · 双击还原</span></div>`;
+  return renderResizeGripHtml(target, title, footCls);
 }
 
 function awLassoFormatPoly4(polygon) {
@@ -1683,9 +1682,7 @@ function createMapDevLassoTool(ctx) {
       dock.id = '__aw_lasso_dock__';
       dock.className = 'aw-corner-pop aw-geo-dev-dock';
       dock.style.display = 'none';
-      ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick', 'click'].forEach(t =>
-        dock.addEventListener(t, ev => ev.stopPropagation(), false)
-      );
+      shieldOverlayEvents(dock);
       anchor.appendChild(dock);
       UI.lassoDock = dock;
     }
@@ -1797,11 +1794,44 @@ function createMapDevLassoTool(ctx) {
     const Win = doc.defaultView || getHost();
     const headEl = dock.querySelector ? dock.querySelector('.aw-subreg-head') : null;
 
-    const getPt = ev => {
-      if (ev && ev.touches && ev.touches[0]) return { x: ev.touches[0].clientX, y: ev.touches[0].clientY };
-      if (ev && ev.changedTouches && ev.changedTouches[0]) return { x: ev.changedTouches[0].clientX, y: ev.changedTouches[0].clientY };
-      return { x: Number(ev && ev.clientX) || 0, y: Number(ev && ev.clientY) || 0 };
-    };
+    bindPointerDragSession(headEl || dock, dock, {
+      doc,
+      host: Win,
+      dragCleanupTarget: UI,
+      enabled: ev => {
+        const matchedHead = (headEl && (ev.target === headEl || (typeof headEl.contains === 'function' && headEl.contains(ev.target))))
+          ? headEl
+          : isInsideDockHeader(ev.target, dock);
+        return Boolean(matchedHead) && !isInteractiveHeadControl(ev.target, matchedHead);
+      },
+      onStart: (pt, ev, session) => {
+        const { aLeft, aTop, aW, aH } = resolveContainerMetrics();
+        const dockW = num(UI.lassoWidth, 376);
+        let startLeft = Math.max(8, aW - dockW - 10);
+        let startTop = 44;
+        if (UI.lassoPos && Number.isFinite(Number(UI.lassoPos.left)) && Number.isFinite(Number(UI.lassoPos.top))) {
+          startLeft = Number(UI.lassoPos.left);
+          startTop = Number(UI.lassoPos.top);
+        } else if (typeof dock.getBoundingClientRect === 'function') {
+          try {
+            const dRect = dock.getBoundingClientRect();
+            if (dRect && (dRect.width > 0 || dRect.left !== 0 || dRect.top !== 0)) {
+              startLeft = dRect.left - aLeft;
+              startTop = dRect.top - aTop;
+            }
+          } catch (e) { /* ignore */ }
+        }
+        Object.assign(session, { startLeft, startTop, dockW, aW, aH });
+      },
+      onMove: (pt, dx, dy, ev, session) => {
+        const nextLeft = Math.round(clampUi(session.startLeft + dx, Math.min(0, -(session.dockW - 60)), Math.max(40, session.aW - 60)));
+        const nextTop = Math.round(clampUi(session.startTop + dy, 0, Math.max(40, session.aH - 40)));
+        UI.lassoPos = { left: nextLeft, top: nextTop };
+        applyDockPosition(dock);
+      },
+      onEnd: persistUiPrefs,
+      onCancel: persistUiPrefs
+    });
 
     const resolveContainerMetrics = () => {
       const anchor = dock.parentElement || (UI.canvas && UI.canvas.parentElement) || UI.canvas;
@@ -1824,94 +1854,6 @@ function createMapDevLassoTool(ctx) {
       return { aLeft, aTop, aW, aH };
     };
 
-    const startDrag = ev => {
-      if (!ev || ev._awDockDragHandled) return;
-      if (ev.button != null && ev.button !== 0) return;
-      const matchedHead = (headEl && (ev.target === headEl || (typeof headEl.contains === 'function' && headEl.contains(ev.target))))
-        ? headEl
-        : isInsideDockHeader(ev.target, dock);
-      if (!matchedHead) return;
-      if (isInteractiveHeadControl(ev.target, matchedHead)) return;
-
-      ev._awDockDragHandled = true;
-      if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
-      if (typeof ev.preventDefault === 'function') ev.preventDefault();
-      if (UI.dragCleanup) UI.dragCleanup();
-
-      const p0 = getPt(ev);
-      const { aLeft, aTop, aW, aH } = resolveContainerMetrics();
-      const dockW = num(UI.lassoWidth, 376);
-      let startLeft = Math.max(8, aW - dockW - 10);
-      let startTop = 44;
-
-      if (UI.lassoPos && Number.isFinite(Number(UI.lassoPos.left)) && Number.isFinite(Number(UI.lassoPos.top))) {
-        startLeft = Number(UI.lassoPos.left);
-        startTop = Number(UI.lassoPos.top);
-      } else if (typeof dock.getBoundingClientRect === 'function') {
-        try {
-          const dRect = dock.getBoundingClientRect();
-          if (dRect && (dRect.width > 0 || dRect.left !== 0 || dRect.top !== 0)) {
-            startLeft = dRect.left - aLeft;
-            startTop = dRect.top - aTop;
-          }
-        } catch (e) { /* ignore */ }
-      }
-
-      if (ev.pointerId != null && typeof matchedHead.setPointerCapture === 'function') {
-        try { matchedHead.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
-      }
-
-      const onMove = mv => {
-        if (!mv) return;
-        if (typeof mv.stopPropagation === 'function') mv.stopPropagation();
-        if (typeof mv.preventDefault === 'function') mv.preventDefault();
-        const p1 = getPt(mv);
-        const dx = p1.x - p0.x;
-        const dy = p1.y - p0.y;
-        const minL = Math.min(0, -(dockW - 60));
-        const maxL = Math.max(40, aW - 60);
-        const minT = 0;
-        const maxT = Math.max(40, aH - 40);
-        const nextLeft = Math.round(clampUi(startLeft + dx, minL, maxL));
-        const nextTop = Math.round(clampUi(startTop + dy, minT, maxT));
-        UI.lassoPos = { left: nextLeft, top: nextTop };
-        applyDockPosition(dock);
-      };
-
-      const targets = [doc, dock, matchedHead];
-      if (Win && Win !== doc && typeof Win.addEventListener === 'function') targets.push(Win);
-
-      const cleanup = upEv => {
-        if (upEv && upEv.pointerId != null && typeof matchedHead.releasePointerCapture === 'function') {
-          try { matchedHead.releasePointerCapture(upEv.pointerId); } catch (e) { /* ignore */ }
-        }
-        targets.forEach(tgt => {
-          if (!tgt || typeof tgt.removeEventListener !== 'function') return;
-          tgt.removeEventListener('pointermove', onMove, true);
-          tgt.removeEventListener('mousemove', onMove, true);
-          tgt.removeEventListener('touchmove', onMove, true);
-          tgt.removeEventListener('pointerup', cleanup, true);
-          tgt.removeEventListener('mouseup', cleanup, true);
-          tgt.removeEventListener('touchend', cleanup, true);
-          tgt.removeEventListener('touchcancel', cleanup, true);
-        });
-        UI.dragCleanup = null;
-        persistUiPrefs();
-      };
-
-      UI.dragCleanup = cleanup;
-      targets.forEach(tgt => {
-        if (!tgt || typeof tgt.addEventListener !== 'function') return;
-        tgt.addEventListener('pointermove', onMove, true);
-        tgt.addEventListener('mousemove', onMove, true);
-        tgt.addEventListener('touchmove', onMove, { capture: true, passive: false });
-        tgt.addEventListener('pointerup', cleanup, true);
-        tgt.addEventListener('mouseup', cleanup, true);
-        tgt.addEventListener('touchend', cleanup, true);
-        tgt.addEventListener('touchcancel', cleanup, true);
-      });
-    };
-
     const handleDblClick = ev => {
       if (!ev || ev._awDockResetHandled) return;
       const matchedHead = (headEl && (ev.target === headEl || (typeof headEl.contains === 'function' && headEl.contains(ev.target))))
@@ -1929,24 +1871,11 @@ function createMapDevLassoTool(ctx) {
 
     if (!dock._awDockDragDelegated && typeof dock.addEventListener === 'function') {
       dock._awDockDragDelegated = true;
-      dock.addEventListener('pointerdown', startDrag, false);
-      dock.addEventListener('mousedown', startDrag, false);
-      dock.addEventListener('touchstart', startDrag, false);
       dock.addEventListener('dblclick', handleDblClick, false);
     }
-
     if (headEl && !headEl._awHeadDragBound) {
       headEl._awHeadDragBound = true;
-      headEl.onpointerdown = startDrag;
-      headEl.onmousedown = startDrag;
-      headEl.ontouchstart = startDrag;
       headEl.ondblclick = handleDblClick;
-      if (typeof headEl.addEventListener === 'function') {
-        headEl.addEventListener('pointerdown', startDrag, false);
-        headEl.addEventListener('mousedown', startDrag, false);
-        headEl.addEventListener('touchstart', startDrag, false);
-        headEl.addEventListener('dblclick', handleDblClick, false);
-      }
     }
   }
 
@@ -2230,25 +2159,19 @@ function createMapDevLassoTool(ctx) {
     }
 
     const grip = dock.querySelector('[data-aw-resize="lasso"]');
-    if (grip && typeof c.makeGripCtx === 'function') {
-      bindCornerResizeGrip(c.makeGripCtx(), grip, dock, {
-        hudKey: 'lasso',
-        wKey: 'lassoWidth',
-        hKey: 'lassoHeight',
-        heightMode: 'px',
-        unit: 'px',
-        getW: () => num(UI.lassoWidth, 376),
-        setW: v => {
-          UI.lassoWidth = v;
-          if (dock.style && typeof dock.style.setProperty === 'function') dock.style.setProperty('--aw-window-width', `${v}px`);
-        },
-        getH: () => num(UI.lassoHeight, 520),
-        setH: v => {
-          UI.lassoHeight = v;
-          if (dock.style && typeof dock.style.setProperty === 'function') dock.style.setProperty('--aw-window-height', `${v}px`);
-        },
+    if (grip) {
+      bindUnifiedResizeGrip(grip, dock, {
+        doc: UI.doc, host: getHost(), dragCleanupTarget: UI, anchorPosition: UI.lassoPos,
         minW: 300, maxW: 620, minH: 320, maxH: 760,
-        resetW: 376, resetH: 520
+        getSize: () => ({ width: num(UI.lassoWidth, 376), height: num(UI.lassoHeight, 520) }),
+        setSize: size => {
+          UI.lassoWidth = size.width;
+          UI.lassoHeight = size.height;
+          dock.style.setProperty('--aw-window-width', `${size.width}px`);
+          dock.style.setProperty('--aw-window-height', `${size.height}px`);
+        },
+        resetW: 376, resetH: 520,
+        onCommit: persistUiPrefs
       });
     }
 
@@ -2665,12 +2588,15 @@ function createMapDevLassoTool(ctx) {
 
 registerAwGeoDevExtension(createMapDevLassoTool);
 
+const auditContinentalMarkers = awLassoAuditContinentalMarkers;
+const computeSubRegionLassoDiff = awLassoComputeSubRegionDiff;
+
 module.exports = {
   awLassoFormatPoly4,
   awLassoSimplifyPolygon,
-  auditContinentalMarkers: awLassoAuditContinentalMarkers,
+  auditContinentalMarkers,
   awLassoAuditContinentalMarkers,
-  computeSubRegionLassoDiff: awLassoComputeSubRegionDiff,
+  computeSubRegionLassoDiff,
   awLassoComputeSubRegionDiff,
   awLassoBuildSingleSubRegionJs,
   awLassoBuildGeoPatchPayload,
