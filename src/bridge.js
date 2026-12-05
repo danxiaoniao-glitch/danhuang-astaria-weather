@@ -8,6 +8,7 @@ const { recentPoolIds } = require('./poolKernel');
 const { evaluatePhenology, environmentOf, CALM_PROJECTION_CUE } = require('./phenology');
 const { formatPhenomenonCue } = require('./phenologyRuleEngine');
 const { resolveTurnSafety } = require('./envKernel');
+const { weatherFixedGlobalVisible } = require('./engine');
 
 const VAR_STATE = 'astaria_weather_state';
 const VAR_HISTORY = 'astaria_weather_history';
@@ -398,12 +399,18 @@ function buildPromptResult(snapshot, extraOpts) {
   }
 
   const triggeredEntries = [];
+  const auditItems = opt.auditInjection ? [] : null;
+  const auditWeather = (hit, text, scope, channel = 'random_pool') => {
+    if (auditItems) auditItems.push({ domain: 'weather', name: hit.name, channel, scope, fragments: [text] });
+  };
   if (!loc.sanctuary) {
     if (reg.special && reg.special.kind !== 'disaster') {
       lines.push(`大区天象: ${reg.special.name}（${reg.special.summary}）`);
+      auditWeather(reg.special, lines.at(-1), 'macro');
       if (reg.special.entry && reg.special.entry.content) triggeredEntries.push(reg.special.entry);
     } else if (reg.special && reg.special.kind === 'disaster') {
       lines.push(`大区灾厄: ${reg.special.name}（${reg.special.stage}）`);
+      auditWeather(reg.special, lines.at(-1), 'macro', 'disaster_stage');
     }
   }
 
@@ -411,6 +418,8 @@ function buildPromptResult(snapshot, extraOpts) {
   if (globalList.length) {
     lines.push(`全大陆共鸣: ${globalList.map(g => `${g.name}${g.summary ? `（${g.summary}）` : ''}`).join('；')}`);
     globalList.forEach(g => {
+      if (auditItems) auditWeather(g, `${g.name}${g.summary ? `（${g.summary}）` : ''}`, 'global',
+        g.entry && weatherFixedGlobalVisible(g.entry, cel) ? 'fixed_cycle' : 'regional_brief');
       if (g && g.entry && g.entry.content && !triggeredEntries.some(e => e.name === g.name)) {
         triggeredEntries.push(g.entry);
       }
@@ -419,6 +428,7 @@ function buildPromptResult(snapshot, extraOpts) {
 
   if (snapshot.localSurprise && !loc.sanctuary && (!reg.special || reg.special.name !== snapshot.localSurprise.name)) {
     lines.push(`局部天象: ${snapshot.localSurprise.name}（${snapshot.localSurprise.summary}）`);
+    auditWeather(snapshot.localSurprise, lines.at(-1), 'local');
     if (snapshot.localSurprise.entry && snapshot.localSurprise.entry.content && !triggeredEntries.some(e => e.name === snapshot.localSurprise.name)) {
       triggeredEntries.push(snapshot.localSurprise.entry);
     }
@@ -439,6 +449,13 @@ function buildPromptResult(snapshot, extraOpts) {
     if (loc.ringHidden) astroNotes.push('极北圈内老银星环不可见');
   }
   if (astroNotes.length) {
+    if (auditItems) {
+      const names = ['魔力涨潮', '魔力落潮', '流星雨', '天帷大彗', '弓与翼的霜辉', '星钟归中'];
+      for (const text of astroNotes) {
+        const name = names.find(value => text.includes(value)) || (text.startsWith('银月弓与翼') ? '弓与翼的霜辉' : null);
+        if (name) auditWeather({ name }, text, 'global', 'fixed_cycle');
+      }
+    }
     lines.push(`${provisional?'参考':''}星穹节点: ${astroNotes.join('；')}`);
   }
 
@@ -483,7 +500,12 @@ function buildPromptResult(snapshot, extraOpts) {
   const phenology = opt.phenology?.picked ?? (!opt.phenology?.sampled ? opt.phenology?.active?.[0] : null);
   const continued = opt.recentPhenomena?.has(phenology?.id) || false;
   const phenomenonText = formatPhenomenonForPrompt(phenology, continued, bPair);
-  if (phenomenonText) lines.push(phenomenonText, PHENOMENON_DIRECTOR_BOUNDARY);
+  if (phenomenonText) {
+    lines.push(phenomenonText, PHENOMENON_DIRECTOR_BOUNDARY);
+    auditItems?.push({ domain: 'phenology', name: phenology.name, channel: opt.phenology?.picked ? 'random_pool' : 'phenology_context',
+      probability: opt.phenology?.probabilities?.[phenology.id], weight: opt.phenology?.auditPickedWeight,
+      text: `${phenomenonText}\n${PHENOMENON_DIRECTOR_BOUNDARY}` });
+  }
   if(opt.phenology?.aftermathCue)lines.push(opt.phenology.aftermathCue);
   lines.push(STORY_YIELD_RULE, '</weather_current>');
 
@@ -508,10 +530,13 @@ function buildPromptResult(snapshot, extraOpts) {
       if (recentLoreSet.has(e.name)) {
         lines.push(`续效：${bPair.open}${e.name}${bPair.close}仍在持续，沿用前文景象与设定。`);
       } else {
-        if (trimmed) {
-          lines.push(trimmed);
-          fullDeliveredNames.push(e.name);
-        }
+        lines.push(trimmed);
+        fullDeliveredNames.push(e.name);
+      }
+      if (auditItems) {
+        const existing = auditItems.find(row => row.domain === 'weather' && row.name === e.name);
+        if (existing) existing.fragments.push(lines.at(-1));
+        else auditWeather(e, lines.at(-1), 'adjacent', 'regional_brief');
       }
     }
     lines.push('</weather_lore>');
@@ -538,9 +563,13 @@ function buildPromptResult(snapshot, extraOpts) {
       lines.push('[交互指引] 在场角色若看到了翻开的日记页，请结合其中的年份地点、过往同伴或感触自然接话互动，无需生硬复述系统标签。');
     }
     lines.push('</memo_page_shown>');
+    if (auditItems) {
+      const start = lines.lastIndexOf('<memo_page_shown>');
+      auditItems.push({ domain: 'base', name: ms.name, channel: 'memo_share', text: lines.slice(start).join('\n') });
+    }
   }
 
-  return { text: lines.join('\n'), fullDeliveredNames,
+  return { text: lines.join('\n'), fullDeliveredNames, ...(auditItems && { auditItems }),
     ...(!continued && phenology?.rule && phenomenonText ? {phenomenonFull: [phenology.id]} : {}) };
 }
 
@@ -736,7 +765,7 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
     : prepareCreature?.(history, chatVars[VAR_CREATURE_CODEX] || {}, chatVars);
   const phenology = evaluated ? evaluated.outputs.phenology
     : evaluatePhenology({...snapshot,encounterBand:creature?.pickedId?creature.encounterBand ?? 0:0},history);
-  const reduced = evaluated && turn.reduce(evaluated, chatVars);
+  let reduced;
   const promptRes = buildPromptResult(snapshot, {
     pureChassisMode,
     memoShare,
@@ -746,10 +775,12 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
     subRegionBrief,
     recentLoreNames,
     recentPhenomena: recentPoolIds(history, msgId, 'phenomenonFull'),
+    auditInjection: turn?.auditInjection,
     phenology
   });
   const promptText = promptRes.text;
 
+  let pendingFloor;
   if (msgId != null && isFinite(Number(msgId))) {
     const id = Number(msgId);
     const prior = history.find(item => Number(item.msgId) === id) || priorSameFloor;
@@ -763,7 +794,14 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
       loreFull:promptRes.fullDeliveredNames };
     if (promptRes.phenomenonFull) floor.phenomenonFull = promptRes.phenomenonFull;
     if (creature?.revealedId) floor.creatureRevealed = creature.revealedId;
-    if (reduced && Object.keys(reduced.floors).length) floor.domains = reduced.floors;
+    if(prior?.generated){
+      floor.generated=true;
+      for(const [domain,key] of [['creature','companion'],['material','wake']]){
+        const receipt=prior.domains?.[domain]?.[key];
+        if(receipt&&floor.domains)floor.domains[domain]={...floor.domains[domain],[key]:receipt};
+      }
+    }
+    pendingFloor = floor;
     history.push(floor);
     history.sort((a, b) => Number(a.msgId) - Number(b.msgId));
     history = history.slice(-120);
@@ -778,14 +816,23 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
 
   try {
     const creatureText = creature?.promptText ? `${creature.promptText}\n${STORY_YIELD_RULE}` : '';
-    const injectionPatch = reduced ? turn.project(evaluated, {
+    const injectionPatch = evaluated ? turn.project(evaluated, {
       weather: { text: promptText, meta: { v: injectObj.v, at: injectObj.at } },
       creature: creatureText,
-      material: evaluated?.outputs?.material || { promptText: '' }
+      material: evaluated?.outputs?.material || { promptText: '' },
+      floor:pendingFloor,
+      weatherAuditItems: promptRes.auditItems
     }) : {
       [VAR_INJECT]: injectObj,
       ...(creature ? { [VAR_CREATURE_INJECT]: { msgId, text: creatureText } } : {})
     };
+    if(evaluated){
+      reduced = turn.reduce(evaluated,chatVars);
+      if(pendingFloor)for(const [domain,row] of Object.entries(reduced?.floors||{})) {
+        pendingFloor.domains ||= {};
+        pendingFloor.domains[domain] = {...pendingFloor.domains[domain],...row};
+      }
+    }
     const patch = {
       [VAR_STATE]: compact,
       [VAR_HISTORY]: history,
@@ -801,6 +848,7 @@ function saveWeatherToChat(host, msgId, snapshot, prepareCreature, onPhenology, 
     createChatVarVault(h).host.insertOrAssignVariables(patch, { type: 'chat' });
     turn?.afterCommit?.();
   } catch (e) {
+    if (turn) throw e;
     return false;
   }
   if(onPhenology) {

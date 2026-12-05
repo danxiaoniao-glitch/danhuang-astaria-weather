@@ -461,14 +461,19 @@ function createWeatherStudioPlugin(deps) {
     }
     const geo = src.geo || {};
     const hasExplicitSub = Object.prototype.hasOwnProperty.call(geo, 'subRegionIds') && Array.isArray(geo.subRegionIds);
+    const v2Scope = (entry && entry.v2GeoScope) || null;
     const baseRegIds = Array.isArray(geo.regionIds) && geo.regionIds.length
       ? geo.regionIds.slice()
-      : (entry && Array.isArray(entry.regionIds) && entry.regionIds.length ? entry.regionIds.slice() : null);
+      : (entry && Array.isArray(entry.regionIds) && entry.regionIds.length
+        ? entry.regionIds.slice()
+        : (v2Scope && Array.isArray(v2Scope.regionIds) && v2Scope.regionIds.length ? v2Scope.regionIds.slice() : null));
     let baseSubIds = null;
     if (hasExplicitSub) {
       baseSubIds = geo.subRegionIds.slice();
     } else if (entry && Array.isArray(entry.subRegionIds) && entry.subRegionIds.length) {
       baseSubIds = entry.subRegionIds.slice();
+    } else if (v2Scope && Array.isArray(v2Scope.subRegionIds) && v2Scope.subRegionIds.length) {
+      baseSubIds = v2Scope.subRegionIds.slice();
     } else if (f._parsedSubRegionText) {
       baseSubIds = parseSubRegionTextToIds(f._parsedSubRegionText, typeof getOpts === 'function' ? getOpts() : null);
     }
@@ -490,8 +495,16 @@ function createWeatherStudioPlugin(deps) {
 
     if (isHydrating) {
       const initRule = xsmYamlMerge(f._baselineExplicitRule || {});
-      if (!initRule.geo && r.baseGeo && Object.keys(r.baseGeo).length) {
-        initRule.geo = xsmYamlMerge(r.baseGeo);
+      if (r.baseGeo && Object.keys(r.baseGeo).length) {
+        if (!initRule.geo) initRule.geo = xsmYamlMerge(r.baseGeo);
+        else {
+          if ((!Array.isArray(initRule.geo.regionIds) || !initRule.geo.regionIds.length) && Array.isArray(r.baseGeo.regionIds)) {
+            initRule.geo.regionIds = r.baseGeo.regionIds.slice();
+          }
+          if (!Array.isArray(initRule.geo.subRegionIds) && Array.isArray(r.baseGeo.subRegionIds)) {
+            initRule.geo.subRegionIds = r.baseGeo.subRegionIds.slice();
+          }
+        }
       }
       f.rule = Object.keys(initRule).length ? initRule : null;
       if (typeof f.sourceContent === 'string') {

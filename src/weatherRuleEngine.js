@@ -1,5 +1,7 @@
 // Restricted data grammar: JSON, indentation maps/lists, and inline YAML-style collections.
 // No code evaluation, references, tags, or object prototype keys.
+const { poolAdmMatchSky } = require('./poolAdmission');
+
 function ruleDataKey(key) {
   if (!key || ['__proto__','constructor','prototype'].includes(key)) throw Error('Invalid data key');
   return key;
@@ -132,15 +134,36 @@ function normalizeWeatherRule(r={}, {naturalPaths}={}) {
   }
   return out;
 }
-function matchWeatherRule(rule, {region,dt,base,axes,cel,locInfo,white,dark,celsius}) {
+function weatherMergeDossierRule(base, dossier) {
+  const rule = mergeAstariaRules(base);
+  if (!dossier) return rule;
+  const {monthSpec,periodSpec,skyGroups,axes} = dossier;
+  if (monthSpec?.declared) delete rule.time?.regionMonthOverrides;
+  if (periodSpec?.declared) delete rule.time?.allowedPeriods;
+  if (skyGroups) {
+    for (const key of ['allowedBaseKinds','forbidBaseKinds','requireJustCleared','anyOfTriggers']) delete rule.sky?.[key];
+  }
+  if (axes && rule.axes?.conditionalOverrides) {
+    rule.axes.conditionalOverrides = rule.axes.conditionalOverrides.map(override => Object.fromEntries(
+      Object.entries(override).filter(([key]) => !Object.hasOwn(axes,key))));
+  }
+  return mergeAstariaRules(rule, {
+    time:{...(monthSpec?.declared?{months:monthSpec.allowedMonths,excludedMonths:monthSpec.excludedMonths,monthsValid:monthSpec.valid}:{}),
+      ...(periodSpec?.declared?{periods:periodSpec.allowedPeriods,periodsValid:periodSpec.valid}:{})},
+    ...(skyGroups?{sky:{weatherCondition:'any',groups:skyGroups}}:{}), ...(axes?{axes}:{})
+  });
+}
+function matchWeatherRule(rule, {region,dt,base,axes,cel,locInfo,white,dark,celsius,disjointGeo=false}) {
   const {geo:g={},time:t={},sky:s={},celestial:c={}}=rule||{};
   const tag=x=>!!(locInfo?locInfo.microTags?.[x]:region.tags?.includes(x));
   const site=x=>region.tags?.includes(x)||tag(x);
   const gate=k=>String(k).split('.').reduce((v,p)=>v?.[p],cel);
-  if(g.allowedRegions&&!g.allowedRegions.includes(region.id)||t.allowedPeriods&&!t.allowedPeriods.includes(dt.periodId))return false;
+  if(!disjointGeo&&g.allowedRegions&&!g.allowedRegions.includes(region.id)||t.allowedPeriods&&!t.allowedPeriods.includes(dt.periodId))return false;
+  if(t.monthsValid===false||t.periodsValid===false||t.excludedMonths?.includes(dt.month))return false;
+  if(s.groups&&!poolAdmMatchSky(s.groups,{base,periodId:dt.periodId,dark}))return false;
   if(g.requiredMicroTags?.some(x=>!tag(x))||g.requiredSiteTags?.some(x=>!site(x))||g.excludeLocationKeywords?.some(x=>locInfo?.raw?.includes(x)))return false;
-  if(g.regionOrMicroTags&&!g.regionOrMicroTags.regionIds?.includes(region.id)&&!g.regionOrMicroTags.microTags?.some(tag))return false;
-  if(g.locationInRegion?.[region.id]&&!locInfo?.raw?.includes(g.locationInRegion[region.id]))return false;
+  if(!disjointGeo&&g.regionOrMicroTags&&!g.regionOrMicroTags.regionIds?.includes(region.id)&&!g.regionOrMicroTags.microTags?.some(tag))return false;
+  if(!disjointGeo&&g.locationInRegion?.[region.id]&&!locInfo?.raw?.includes(g.locationInRegion[region.id]))return false;
   if(t.regionMonthOverrides?.[region.id]&&!t.regionMonthOverrides[region.id].includes(dt.month))return false;
   const calendar=[t.weekdays&&t.weekdays.includes(dt.weekdayChar),t.festivals&&t.festivals.includes(dt.festival)].filter(x=>x!==undefined);
   if(calendar.length&&!(t.weekdayOrFestivalMode==='or'?calendar.some(Boolean):calendar.every(Boolean)))return false;
@@ -150,4 +173,4 @@ function matchWeatherRule(rule, {region,dt,base,axes,cel,locInfo,white,dark,cels
   if(s.anyOfTriggers&&!s.anyOfTriggers.some(x=>({justCleared:base.justCleared,darkSky:dark,baseKinds:x.baseKinds?.includes(base.kind),climates:x.climates?.includes(region.climateType),baseAndTag:x.baseKinds?.includes(base.kind)&&(x.regionTags?x.regionTags.some(v=>region.tags?.includes(v)):x.siteTags?.some(site))})[x.type]))return false;
   const range=rule?.axes?.celsius;return !range||(celsius>=range[0]&&celsius<=range[1]);
 }
-module.exports={readAstariaRuleBlock,mergeAstariaRules,normalizeWeatherRule,normalizeWeatherEffects,parseWeatherEffectFields,matchWeatherRule};
+module.exports={weatherMergeDossierRule,readAstariaRuleBlock,mergeAstariaRules,normalizeWeatherRule,normalizeWeatherEffects,parseWeatherEffectFields,matchWeatherRule};

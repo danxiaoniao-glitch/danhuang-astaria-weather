@@ -972,10 +972,10 @@ test('Dev Edition bundle mounts with Creator Studio & saves custom phenomenon to
     }
   }
   assert.strictEqual(rawDev.type, 'script');
-  assert.strictEqual(rawDev.name, '阿斯塔利亚 · 世界 Demo [开发版]');
+  assert.strictEqual(rawDev.name, '阿斯塔利亚 · 世界 [开发版]');
   assert.ok(rawDev.content.includes("ASTARIA_EDITION = 'dev'"), 'Dev edition flag compiled');
 
-  assert.strictEqual(rawPlayer.name, '阿斯塔利亚 · 世界 Demo');
+  assert.strictEqual(rawPlayer.name, '阿斯塔利亚 · 世界');
   assert.ok(rawPlayer.content.includes("ASTARIA_EDITION = 'player'"), 'Player edition flag compiled');
   assert.ok(rawPlayer.content.includes('// ---- devEditor.js ----'), 'Player edition includes Creator Workbench module');
   assert.ok(rawDev.content.includes('// ---- devEditor.js ----'), 'Dev edition includes devEditor.js module');
@@ -5058,7 +5058,7 @@ test('v1.5.5: Layout editor, shared corner windows, module controls, memo entry,
   const cxHead = cx.querySelector('.aw-codex-head');
   const cxFilterBtns = cx._awShell.filterBtnsSpan;
   const cxBody = cx.querySelector('.aw-codex-body');
-  assert.ok(!cxHead.innerHTML.includes('📖') && !cxHead.innerHTML.includes('🎨') && !cxHead.innerHTML.includes('✍') && cxHead.innerHTML.includes('阿斯塔利亚 · 世界 Demo') && cxHead.innerHTML.includes('天象图鉴'), 'Almanac header removes emojis');
+  assert.ok(!cxHead.innerHTML.includes('📖') && !cxHead.innerHTML.includes('🎨') && !cxHead.innerHTML.includes('✍') && cxHead.innerHTML.includes('阿斯塔利亚 · 世界') && !cxHead.innerHTML.includes('Demo') && cxHead.innerHTML.includes('天象图鉴'), 'Almanac header removes emojis');
   assert.ok(cxHead.innerHTML.includes('样式 ▾') && !cxHead.innerHTML.includes('典雅手札') && cxHead.innerHTML.includes('>全览</button>') && cxHead.querySelector('[data-aw-cx="toggle-browse-all"]').getAttribute('aria-pressed') === 'false', 'Almanac collapses styles into 样式 ▾ and uses the shared 全览 toggle');
   assert.ok(cxBody.innerHTML.includes('顶部「告诉正文」只投递下一轮线索') && cxBody.innerHTML.includes('下方补录只改变本条目收录状态'), 'Unrevealed reader hint separates reversible story cues from manual recording');
   assert.ok(

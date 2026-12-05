@@ -2,22 +2,15 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { readFileSync } = require('node:fs');
-const { join } = require('node:path');
-const { w3ReadEntity } = require('../src/loreScanner');
-const {
-  buildRegionalResources,
-  buildResourcePrompt,
-  floraMaterialEntryGate,
-} = require('../src/floraMaterialPool');
+const { buildRegionalResources, parseW3ResourceEntries, floraMaterialEntryGate } = require('../src/floraMaterialPool');
+const { parsePhenomenaEntries } = require('../src/phenologyRuleEngine');
+const { buildImpactIndex, collectImpactContributions } = require('../src/impactBridge');
+const { buildWorldMaterialsPrompt } = require('../src/virtualGreenLight');
+const { estimateTextTokens } = require('../src/bridge');
 
-const BOOK_DIR = process.env.AW_W3_BOOK_DIR || 'F:/hermescache/hermes-workspace/data/received_files';
-const BOOKS = ['[DLC][拓展][世界植物拓展].json', '[DLC][拓展][世界材料拓展].json'];
-const entities = BOOKS.flatMap(book => Object.values(JSON.parse(readFileSync(join(BOOK_DIR, book))).entries)
-  .map(row => w3ReadEntity({ ...row, _world: book })).filter(Boolean));
-const plants = entities.filter(entry => entry.subkind === 'plant');
-const materials = entities.filter(entry => entry.domain === 'material' && entry.role === 'entry');
-const catalogs = { plants, materials };
+const raw=Object.values(require('../worldbooks/世界的世界书.json').entries);
+const catalogs=parseW3ResourceEntries(raw);
+const {plants,materials}=catalogs;
 
 function names(result) { return result.all.map(row => row.entryId); }
 function site(overrides = {}) {
@@ -43,33 +36,44 @@ test('real W3 plant/material catalogs produce stable, non-injecting resource sna
   assert.equal(first.promptText, '');
   assert.equal(first.empty, false);
   assert.equal(first.rows.every(row => row.entry && row.entry.name), true);
-  assert.equal(first.cacheKey, second.cacheKey);
-  assert.notEqual(buildRegionalResources({ ...args, totalSlots: 12 }).cacheKey, first.cacheKey);
+  assert.deepEqual(first,second);
+  assert.deepEqual(names(buildRegionalResources({...args,seed:'different',totalSlots:12})),names(first));
+  assert.deepEqual(first.deliveredRefs,[]);
 });
 
-test('geography, terrain, month, and period are independent hard gates', () => {
+test('geography and season are hard gates while terrain affinity alone cannot lock a resource out', () => {
   const nightBloom = resource('为夜绽放');
   assert.ok(nightBloom);
   const pass = floraMaterialEntryGate(nightBloom, site());
   assert.equal(pass.ok, true);
   assert.equal(floraMaterialEntryGate(nightBloom, site({ month: 2 })).ok, false);
-  assert.equal(floraMaterialEntryGate(nightBloom, site({ periodId: 'noon' })).ok, false);
+  // D9: long prose in 获取与生长环境 is not a structural period restriction.
+  assert.equal(floraMaterialEntryGate(nightBloom, site({ periodId: 'noon' })).ok, true);
   assert.equal(floraMaterialEntryGate(nightBloom, site({ subRegionId: 'elven_capital', siteName: '霜叶之森' })).ok, true);
   assert.equal(floraMaterialEntryGate(nightBloom, site({ subRegionId: 'augustium_raven', regionId: 'augustium' })).ok, false);
-  assert.equal(floraMaterialEntryGate(nightBloom, site({ siteTags: ['desert'] })).ok, false);
+  assert.equal(floraMaterialEntryGate(nightBloom, site({ siteTags: ['desert'] })).ok, true);
 
   const crystal = resource('沙之魔晶');
   const crystalSite = { regionId: 'sahra', subRegionId: 'sahra_dunes', siteName: '晶脉荒丘', siteTags: ['desert'], month: 8, periodId: 'noon', isOutdoor: true };
   assert.equal(floraMaterialEntryGate(crystal, crystalSite).ok, true);
-  assert.equal(floraMaterialEntryGate(crystal, { ...crystalSite, siteName: '风蚀荒原' }).ok, false);
+  assert.equal(floraMaterialEntryGate(crystal, { ...crystalSite, siteName: '风蚀荒原' }).ok, true);
+  assert.equal(floraMaterialEntryGate(crystal,site({siteName:'风蚀荒原'})).ok,false);
 });
 
 test('guaranteed impact retains an eligible resource, while source-creature drops stay excluded', () => {
-  const guaranteed = buildRegionalResources({
-    catalogs, site: site(), seed: 'w3-guaranteed', totalSlots: 24,
-    impacts: [{ domain: 'material', targetName: '温银天泪', entryId: 'material:温银天泪', multiplier: 3, guaranteed: true }],
-    policy: { allowExclusive: true, maxCandidates: 1 },
-  });
+  const picked=parsePhenomenaEntries(raw).find(row=>row.sourceUid===64);
+  const {contributions}=collectImpactContributions([{entry:picked,sourceDomain:'phenology'}],buildImpactIndex({material:catalogs}),{...site(),appliesAtSlot:24});
+  const args={catalogs,site:site(),totalSlots:24,impacts:contributions,policy:{allowExclusive:true}};
+  const guaranteed=buildRegionalResources(args);
+  assert.equal(buildRegionalResources({...args,totalSlots:25}).guaranteedRefs.length,0);
+  assert.equal(buildRegionalResources({...args,site:site({siteName:'白石镇'})}).guaranteedRefs.length,0);
+  const prompt=buildWorldMaterialsPrompt({resources:guaranteed.candidates,estimateTokens:estimateTextTokens});
+  const line=prompt.text.split('\n').find(row=>row.includes('受「天之泪雨·平息」'));
+  assert.ok(line,prompt.text);
+  assert.match(line,/温银天泪.*未实际采集，不写入背包/);
+  assert.ok(estimateTextTokens(line)>=55&&estimateTextTokens(line)<=75);
+  assert.equal(prompt.guaranteedKeys.length,1);
+  assert.equal(buildWorldMaterialsPrompt({resources:guaranteed.candidates,estimateTokens:estimateTextTokens,quota:{capMaterial:0}}).text,'');
   const guaranteedRow = guaranteed.materials.find(row => row.name === '温银天泪');
   assert.ok(guaranteedRow);
   assert.equal(guaranteedRow.guaranteed, true);
@@ -91,6 +95,5 @@ test('an empty hard-gated pool returns no candidate and no prompt text', () => {
   assert.deepEqual(result.all, []);
   assert.deepEqual(result.plants, []);
   assert.equal(result.tokenCount, 0);
-  assert.equal(buildResourcePrompt(result, { intent: false }), '');
-  assert.equal(buildResourcePrompt(result, { intent: true }), '');
+  for(const resourceIntent of [false,true])assert.equal(buildWorldMaterialsPrompt({resources:result.candidates,resourceIntent,estimateTokens:estimateTextTokens}).text,'');
 });

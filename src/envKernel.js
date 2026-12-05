@@ -1,6 +1,7 @@
 // Read-only shared environment. A weather representative is not necessarily a creature habitat.
 const { rand01 } = require('./poolKernel');
 const { PERIODS, resolveOpeningTime, addDays, getCelestialState } = require('./calendar');
+const { biomeLexScan } = require('./biomeLexicon');
 const { REGIONS, resolveLocation, REGION_BY_ID, SUBREGION_BY_ID } = require('./regions');
 const { getEffectiveGeo, effGeoRegionForSite } = require('./effectiveGeo');
 function envSiteCelestialOpts(location, eternalNight) {
@@ -42,7 +43,7 @@ const WATER_LOCATION = /黑滩|海岸|海边|海港|港口|海峡|远洋|大洋|
 const LOCALITY_INDOOR = /室内|屋内|房间|酒馆|旅馆|大殿|书房|地窖|密室|石屋|木屋|工坊内|地下城|矿坑深处/;
 const LOCALITY_ALLEY = /小巷|窄巷|巷道|街巷/;
 const LOCALITY_CHURCH = /教堂|圣殿|神殿|修道院/;
-const LOCALITY_CITY = /城区|城内|市区|城镇|广场|集市|学院/;
+const LOCALITY_CITY = /城区|城内|市区|城镇|村镇|街道|广场|集市|酒馆|驿站|学院|铁匠铺|炼金工坊|锻造炉区|船坞|矿冶厂/;
 const CLIMATE_FAMILY_BY_TYPE = Object.freeze({
   arctic: 'cryo_alpine', subarctic_maritime: 'cryo_alpine', alpine_cold: 'cryo_alpine', high_alpine: 'cryo_alpine',
   storm_desert: 'arid_sand', arid_desert: 'arid_sand', volcanic_geothermal: 'geothermal_ash', dragon_wild: 'geothermal_ash',
@@ -92,6 +93,10 @@ function resolveSafetySite(location = {}) {
   const finalTerrain = LOCALITY_INDOOR.test(leaf) && !SAFETY_NATURAL_LEAF.test(leaf) ? localParts.at(-2) || leaf : leaf;
   const natural = SAFETY_NATURAL_LEAF.test(finalTerrain) || (/湖(?:畔|面)?$/.test(finalTerrain) && !/城|京|镇/.test(finalTerrain));
   const tags = new Set([...(selectedSub?.tags || []), ...(location.tags || [])]);
+  const biomes = [...new Set([
+    ...biomeLexScan(raw, [...tags]),
+    ...[...tags].flatMap(tag => biomeLexScan(tag))
+  ])];
   const microTags = location.microTags || {};
   for (const tag of ['indoor','alley','river','lake','water']) if (microTags[tag]) tags.add(tag);
   if (location.isOutdoor === false || LOCALITY_INDOOR.test(raw)) tags.add('indoor');
@@ -107,7 +112,7 @@ function resolveSafetySite(location = {}) {
   if (settlement) tags.add('city');
   else if (natural || landmark&&landmark.kind!=='marker') { tags.delete('city'); tags.delete('church'); tags.delete('academy'); }
   const exposed = natural || ['battlefield','swamp','exile','undead','ash'].some(tag=>tags.has(tag));
-  const gateMode = location.sanctuary || landmark?.sanctuary ? 'sanctuary' : settlement || ((!landmark||landmark.kind==='marker')&&tags.has('indoor')&&!exposed) ? 'city' : 'wild';
+  const gateMode = location.sanctuary || landmark?.sanctuary || /结界圣域/.test(siteRaw) ? 'sanctuary' : settlement || ((!landmark||landmark.kind==='marker')&&tags.has('indoor')&&!exposed) ? 'city' : 'wild';
   const maxSize = gateMode === 'city' || NARROW_TAGS.some(tag=>tags.has(tag)) ? 'medium' : !selectedSub || OPEN_TAGS.some(tag=>tags.has(tag)) ? 'colossal' : 'large';
   const locals = Object.keys(LOCAL_SAFETY).filter(tag=>tags.has(tag));
   const legacyEq=Math.max(10, clampEnvAxis((REGION_SAFETY[location.regionId] ?? 50) + locals.reduce((sum,tag)=>sum+LOCAL_SAFETY[tag],0) + (tags.has('indoor')?8:0)));
@@ -119,7 +124,7 @@ function resolveSafetySite(location = {}) {
     landmark?.safetyMode==='override'?Math.max(5,Math.min(96,landmark.safetyValue)):baseEquilibrium;
   const siteKey = [location.regionId || 'unknown',selectedSub?.id || 'macro',gateMode,tags.has('indoor')?'in':'out',locals.join(','),
     ...(landmark?[landmark.id,landmark.kind,landmark.safetyMode,landmark.safetyValue,baseEquilibrium]:[])].join('/');
-  return { siteKey, baseEquilibrium, equilibrium, gateMode, maxSize, selectedSub, tags };
+  return { siteKey, baseEquilibrium, equilibrium, gateMode, maxSize, selectedSub, tags, biomes };
 }
 
 function stepSiteSafety({ site, slot, prior, weather, hasDisaster, localKind, weatherSafetyDelta, eligibleImpulses = [] }) {

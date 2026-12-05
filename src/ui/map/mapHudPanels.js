@@ -105,9 +105,16 @@ function createMapHudPanels(ctx) {
       const state = typeof api?.domains?.getEvaluatedState === 'function'
         ? api.domains.getEvaluatedState('material')
         : null;
-      if (!state || !Array.isArray(state.plants) || !Array.isArray(state.materials)) return null;
+      if (!state) return null;
       if (state.regionId && state.regionId !== snap.location?.regionId) return null;
-      return { plants: state.plants.length, materials: state.materials.length };
+      if (state.eligibleCounts && typeof state.eligibleCounts === 'object') {
+        const plants = Number(state.eligibleCounts.plant) || 0;
+        const materials = Number(state.eligibleCounts.material) || 0;
+        const guaranteed = Array.isArray(state.guaranteedRefs) ? state.guaranteedRefs.length : 0;
+        return { plants, materials, guaranteed };
+      }
+      if (!Array.isArray(state.plants) || !Array.isArray(state.materials)) return null;
+      return { plants: state.plants.length, materials: state.materials.length, guaranteed: 0 };
     } catch (e) { return null; }
   }
 
@@ -258,7 +265,7 @@ function createMapHudPanels(ctx) {
 
     {
       const counts = siteResources
-        ? `当前地点评估：植物 ${siteResources.plants} 种 ｜ 材料 ${siteResources.materials} 种`
+        ? `当前地点评估：植物 ${siteResources.plants} 种 ｜ 材料 ${siteResources.materials} 种${siteResources.guaranteed ? ` ｜ 伴生必现 ${siteResources.guaranteed} 种` : ''}`
         : '当前地点资源尚未评估';
       const note = isHere ? `${counts}（仅当前所在地，不代表其他大区）` : '物产评估仅对当前所在地点实时计算；可前往图鉴查看植物与材料档案。';
       html += `<div class="aw-card-sec"><div class="aw-sec-label">植物与材料</div><div class="aw-note-muted">${esc(note)}</div><div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px"><button type="button" class="aw-chip" data-aw-resource-domain="creature">植物图鉴</button><button type="button" class="aw-chip" data-aw-resource-domain="material">材料图鉴</button></div></div>`;

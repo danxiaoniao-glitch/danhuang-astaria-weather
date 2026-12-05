@@ -68,7 +68,7 @@ const weatherLegacyPresets = {
   "旅者的金风": {"tier":"grace","sky":{"weatherCondition":"any"}},
   "铁火云幕群": {"tier":"micro","sky":{"weatherCondition":"any"},"geo":{"requiredMicroTags":["forge"]}},
   "彩绘色天穹": {"tier":"grace","sky":{"weatherCondition":"any"},"celestial":{"forbidEternalNight":true}},
-  "天帷大彗": {"tier":"celestial","sky":{"weatherCondition":"clear","allowedBaseKinds":["clear"]},"time":{"months":[3,4,6,8,10,11]},"celestial":{"allOfGates":["cometVisible"]},"chaseAliases":["天帷彗星","天帷星"],"effects":{"exemptClearOverride":true}},
+  "天帷大彗": {"tier":"celestial","sky":{"weatherCondition":"clear","allowedBaseKinds":["clear"]},"time":{"months":[3,4,6,8,10,11]},"celestial":{"allOfGates":["cometVisible"]},"chaseAliases":["天帷彗星","天帷星"],"pool":{"randomEligible":false},"effects":{"exemptClearOverride":true}},
   "星钟归中": {"tier":"celestial","sky":{"weatherCondition":"clear","allowedBaseKinds":["clear"]},"celestial":{"allOfGates":["skyClockWindow"]}},
   "掩映双星之摆": {"tier":"celestial","sky":{"weatherCondition":"clear","allowedBaseKinds":["clear"]},"celestial":{"allOfGates":["doubleStarAlign"]}},
   "映天": {"tier":"celestial","sky":{"weatherCondition":"clear","allowedBaseKinds":["clear"]},"time":{"periods":["night"]},"celestial":{"requireDarkSky":true,"forbidWhiteNight":true}},

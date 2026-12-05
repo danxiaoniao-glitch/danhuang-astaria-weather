@@ -158,6 +158,7 @@ function floraMaterialDirectGeo(entry, site) {
   const restrictedRegion = directRegion.length > 0 || (regionText && !floraMaterialIsNone(regionText));
   const restrictedSub = directSub.length > 0 || (subText && !floraMaterialIsNone(subText));
   const restrictedPlace = Boolean(placeText && !floraMaterialIsNone(placeText));
+  const geoScope = entry.geoScope;
   const regionOk = !regionValue.unresolved && (!restrictedRegion || regionValue.ids.has(String(site.regionId)));
   const subOk = !subValue.unresolved && (!restrictedSub || subValue.ids.has(String(site.subRegionId)));
   const placeMatched = site.landmarkTerms.some(term => floraMaterialSplit(placeText).some(token => {
@@ -166,13 +167,16 @@ function floraMaterialDirectGeo(entry, site) {
   }));
   // A generic sub-region view has no city identity; its exact leaf gate is sufficient.
   // Once a concrete landmark/city is supplied, a listed place must match exactly.
-  const placeOk = !restrictedPlace || placeMatched;
+  const scopePlaceMatched = !restrictedPlace || !geoScope?.places?.length || geoScope.places.some(place =>
+    site.landmarkTerms.some(term => term === place.term || term.includes(place.term) || place.term.includes(term))
+      && (subValue.ids.has(String(site.subRegionId)) || place.parents.some(parent => (!parent.regionId || parent.regionId === site.regionId) && (!parent.subRegionId || parent.subRegionId === site.subRegionId))));
+  const placeOk = (!restrictedPlace || placeMatched) && scopePlaceMatched;
   // A listed sub-region is a hard leaf gate. A macro-only entry may match any child of that macro.
-  const geoScope = entry.geoScope;
   const scopeOk = geoScope && typeof geoScope === 'object'
     ? (!geoScope.unresolved?.length && (!geoScope.restricted || geoScope.wholeRegionIds?.includes(site.regionId) || geoScope.subRegionIds?.includes(site.subRegionId))
       && !geoScope.excludedRegionIds?.includes(site.regionId) && !geoScope.excludedSubRegionIds?.includes(site.subRegionId))
     : true;
+  const combinedGeoOk = scopeOk && regionOk && subOk && placeOk;
   return { regionOk, subOk, placeOk, scopeOk, restrictedRegion, restrictedSub, restrictedPlace,
     regionIds: [...regionValue.ids], subRegionIds: [...subValue.ids], placeTokens: placeValue.tokens,
     fields };
@@ -225,15 +229,18 @@ function floraMaterialTerrainGate(entry, site) {
 }
 function floraMaterialEntryGate(entry, site) {
   const normalizedSite = floraMaterialNormalizeSite(site);
-  const geo = floraMaterialDirectGeo(entry, normalizedSite);
+  const v2 = entry.geoScope?.declared;
+  const geo = v2 ? {regionOk:true,subOk:true,placeOk:true,scopeOk:poolAdmMatchGeo(entry.geoScope,normalizedSite)} : floraMaterialDirectGeo(entry, normalizedSite);
   const monthValue = entry.months ?? entry.monthsAllowed ?? floraMaterialField(entry, '时令', '适用月份', 'monthsText');
-  const monthGate = floraMaterialParseMonths(monthValue);
-  const periodValue = entry.periods ?? entry.periodIds ?? floraMaterialField(entry, '触发时段', '时段', 'periods', '获取与生长环境', '出现条件');
-  const periodGate = floraMaterialParsePeriods(periodValue);
+  const monthSpec = typeof monthValue==='string'?poolAdmMonths(monthValue):null;
+  const monthGate = v2&&monthSpec ? {restricted:!!monthSpec.allowedMonths.length,values:new Set(monthSpec.allowedMonths),valid:monthSpec.valid} : floraMaterialParseMonths(monthValue);
+  const periodValue = entry.periods ?? entry.periodIds ?? floraMaterialField(entry, '触发时段', '时段', 'periods');
+  const periodSpec = typeof periodValue==='string'?poolAdmPeriods(periodValue):null;
+  const periodGate = v2&&periodSpec ? {restricted:!!periodSpec.allowedPeriods.length,values:new Set(periodSpec.allowedPeriods),valid:periodSpec.valid} : floraMaterialParsePeriods(periodValue);
   const terrain = floraMaterialTerrainGate(entry, normalizedSite);
-  const monthOk = !monthGate.restricted || (Number.isInteger(normalizedSite.month) && monthGate.values.has(normalizedSite.month));
+  const monthOk = (!v2||!monthSpec?.excludedMonths.includes(normalizedSite.month)) && (!monthGate.restricted || monthGate.values.has(normalizedSite.month));
   const periodOk = !periodGate.restricted || (normalizedSite.periodId != null && periodGate.values.has(normalizedSite.periodId));
-  return { ok: geo.regionOk && geo.subOk && geo.placeOk && geo.scopeOk && terrain.ok && monthGate.valid && monthOk && periodGate.valid && periodOk,
+  return { ok: geo.regionOk && geo.subOk && geo.placeOk && geo.scopeOk && (v2||terrain.ok) && monthGate.valid && monthOk && periodGate.valid && periodOk,
     geography: geo, terrain, month: { ...monthGate, current: normalizedSite.month, ok: monthOk }, period: { ...periodGate, current: normalizedSite.periodId, ok: periodOk } };
 }
 
@@ -291,21 +298,8 @@ function floraMaterialCombineImpactWeights(contributions, { baseWeight = 1, loca
   return { multiplier, tier: floraMaterialImpactTier(multiplier), guaranteed, weight,
     localGatePassed, guaranteedEffective: guaranteed && weight > 0 };
 }
-function floraMaterialHash(text) {
-  let hash = 2166136261 >>> 0;
-  for (const char of String(text)) { hash ^= char.charCodeAt(0); hash = Math.imul(hash, 16777619) >>> 0; }
-  return hash >>> 0;
-}
-function floraMaterialRoll(text) { return (floraMaterialHash(text) + 0.5) / 4294967296; }
-function floraMaterialStableSignature(value) {
-  if (value == null) return '';
-  if (Array.isArray(value)) return `[${value.map(floraMaterialStableSignature).sort().join(',')}]`;
-  if (typeof value === 'object') return `{${Object.keys(value).sort().map(key => `${key}:${floraMaterialStableSignature(value[key])}`).join('|')}}`;
-  return String(value);
-}
-function floraMaterialImpactSignature(impacts) {
-  return floraMaterialArray(impacts).map(row => [row.domain, row.subkind, row.entryId, row.targetName, row.multiplier, row.guaranteed, row.siteKey, row.appliesAtSlot].join(':')).sort().join('|');
-}
+const { poolAdmMatchGeo, poolAdmMonths, poolAdmPeriods } = require('./poolAdmission');
+const { impactSiteKey } = require('./impactBridge');
 
 function floraMaterialParseW3ResourceEntries(rows) {
   const list = Array.isArray(rows) ? rows : Object.values(rows || {});
@@ -343,11 +337,9 @@ function floraMaterialCreateDomain() {
       const resources = floraMaterialBuildRegionalResources({ catalogs: catalog || {}, site, seed: envView.seed || turnCtx?.seed || 'astaria-default',
         totalSlots: envView.time?.totalSlots ?? 0, impacts: signalCtx?.activeImpacts || [], policy: poolPolicy });
       const text = String(turnCtx?.userText || turnCtx?.recentUserText ||
-        (Array.isArray(turnCtx?.recentUserTexts) ? turnCtx.recentUserTexts.join('\n') : '') ||
-        turnCtx?.latestRawAiMessage || turnCtx?.recentChatText || '');
-      const intent = /采集|采摘|勘探|寻找|调查|材料|植物|药草|矿石/.test(text);
-      const pickedIds = intent ? resources.candidates.map(row => row?.entryId).filter(Boolean) : [];
-      return {...resources, pickedIds, promptText: floraMaterialBuildResourcePrompt(resources, { intent }), resourceIntent: intent};
+        turnCtx?.recentUserTexts?.[0] || '');
+      const intent = /采集|采摘|勘探|(?:寻找|调查).{0,24}(?:材料|植物|药草|矿石)/.test(text);
+      return {...resources, pickedIds:[], resourceIntent:intent};
     },
     evaluateSilent: () => ({ plants: [], materials: [], all: [], candidates: [], rows: [], promptText: '', tokenCount: 0, empty: true })
   };
@@ -356,11 +348,10 @@ function floraMaterialCreateDomain() {
 function floraMaterialBuildRegionalResources({ catalogs = {}, site: rawSite = {}, seed = 'astaria-default', totalSlots = 0, impacts = [], policy = {} } = {}) {
   const site = floraMaterialNormalizeSite(rawSite);
   const slot = Number.isSafeInteger(Number(totalSlots)) ? Number(totalSlots) : Number.isSafeInteger(site.totalSlots) ? site.totalSlots : null;
-  const epochBucket = slot == null ? null : Math.floor(slot / 12);
-  const empty = (reason = null) => ({ regionId: site.regionId, subRegionId: site.subRegionId, slot, epochBucket,
-    plants: [], materials: [], all: [], candidates: [], rows: [], totalWeight: 0, empty: true, reason,
-    tokenCount: 0, promptText: '', cacheKey: floraMaterialStableSignature({ seed, regionId: site.regionId, subRegionId: site.subRegionId, epochBucket,
-      geoRevision: policy.geoRevision ?? null, catalogRevision: policy.catalogRevision ?? null, impacts: floraMaterialImpactSignature(impacts) }) });
+  const siteKey = impactSiteKey(rawSite.environment?.location || rawSite);
+  const empty = (reason = null) => ({ regionId:site.regionId, subRegionId:site.subRegionId, slot,
+    plants:[], materials:[], all:[], candidates:[], rows:[], eligibleCounts:{plant:0,material:0}, guaranteedRefs:[], deliveredRefs:[],
+    totalWeight:0, empty:true, reason, tokenCount:0, promptText:'' });
   if (policy.enabled === false || policy.resourcesEnabled === false) return empty('disabled');
   if (!site.regionId) return empty('location-missing');
   const rows = [];
@@ -377,71 +368,45 @@ function floraMaterialBuildRegionalResources({ catalogs = {}, site: rawSite = {}
       const gate = floraMaterialEntryGate(entry, site);
       const directExclusive = entry.exclusive === true || /^(?:是|true|专属)/i.test(floraMaterialDisplayText(floraMaterialField(entry, '专属')));
       const exclusiveBlocked = directExclusive && policy.allowExclusive !== true && !floraMaterialPolicySet(policy, 'unlockedIds', 'unlockedEntries').has(id);
-      const impactRows = floraMaterialImpactRows(impacts, entry, domain);
+      const impactRows = floraMaterialImpactRows(impacts, entry, domain).filter(row =>
+        row.siteKey === siteKey && row.appliesAtSlot === slot && row.localGatePassed !== false);
       const baseWeight = Number(entry.baseWeight ?? entry.weight ?? floraMaterialField(entry, '稀有权重', '基础权重'));
       const base = Number.isFinite(baseWeight) && baseWeight > 0 ? baseWeight : 1;
       const modeMultiplier = mode === 'up' ? 4 : mode === 'down' ? .04 : 1;
       const policyMultiplier = floraMaterialPolicyValue(policy, entry, domain) * modeMultiplier;
-      const localGatePassed = gate.ok && !sourceBlocked && !muted && !exclusiveBlocked && policyMultiplier > 0;
+      const localGatePassed = entry.admission?.channel !== 'codex_only' && gate.ok && !sourceBlocked && !muted && !exclusiveBlocked && policyMultiplier > 0;
       const impact = floraMaterialCombineImpactWeights(impactRows, { baseWeight: base, localGatePassed });
       const weight = localGatePassed ? impact.weight * policyMultiplier : 0;
-      const guaranteed = Boolean(impact.guaranteed || entry.guaranteed || entry.required);
-      const scoreWeight = weight > 0 ? weight : 0;
-      const u = floraMaterialRoll(`${seed}|${domain}|${site.regionId}|${site.subRegionId || ''}|${epochBucket ?? 0}|${id}`);
-      const priority = scoreWeight > 0 ? -Math.log(Math.max(u, Number.EPSILON)) / scoreWeight : Infinity;
+      const sources = impactRows.filter(row => row.guaranteed && row.sourceName && row.sourceId)
+        .map(({sourceName,sourceId})=>({sourceName,sourceId}));
+      const guaranteed = (entry.admission?.channel??'impact_only')==='impact_only'&&sources.length>0;
+      const ref = {domain:domain==='plant'?'creature':'material',...(domain==='plant'?{subkind:'plant'}:{}),entryId:id};
       const classification = entry.classification ?? (floraMaterialField(entry, domain === 'plant' ? '植物分类' : '材料分类') || entry.category || '');
       rows.push({ domain: domain === 'plant' ? 'creature' : 'material', subkind: domain === 'plant' ? 'plant' : undefined,
         entryId: id, displayName: name, name, entry, classification,
         category: normalizeMacroCategory(classification, name, domain === 'plant' ? '奇异植物' : '超凡材料'),
         grade: (entry.grade ?? floraMaterialField(entry, '品质与层级')) || null,
         sourceCreature: source.name, source: source.entry ? { found: true, entryId: floraMaterialEntryId(source.entry, 'creature'), displayName: source.name } : source.name ? { found: false, displayName: source.name } : null,
-        baseWeight: base, policyMultiplier, multiplier: impact.multiplier, tier: impact.tier, weight, priority,
+        baseWeight: base, policyMultiplier, multiplier: impact.multiplier, tier: impact.tier, weight, ref, sources,
+        siteMatched:gate.geography.scopeOk, seasonMatched:gate.month.ok&&gate.period.ok, eligibleHere:localGatePassed,
         guaranteed, guaranteedEffective: guaranteed && weight > 0, localGatePassed, active: weight > 0,
         nextEligibleSlot: null, gates: { ...gate, source: !sourceBlocked, muted: !muted, exclusive: !exclusiveBlocked },
         reason: !gate.ok ? 'hard-gate' : sourceBlocked ? 'source-creature-unsatisfied' : muted ? 'muted' : exclusiveBlocked ? 'exclusive-locked' : weight > 0 ? null : 'zero-weight' });
     }
   }
-  const ordered = rows.filter(row => row.weight > 0).sort((a, b) => a.priority - b.priority || a.entryId.localeCompare(b.entryId));
-  const limitValue = Number(policy.maxCandidates ?? policy.displayLimit);
-  const limited = Number.isSafeInteger(limitValue) && limitValue >= 0
-    ? [...ordered.filter(row => row.guaranteed), ...ordered.filter(row => !row.guaranteed)].filter((row, index, list) => list.indexOf(row) === index).slice(0, Math.max(limitValue, ordered.filter(row => row.guaranteed).length))
-    : ordered;
-  const selected = limited.sort((a, b) => a.priority - b.priority || a.entryId.localeCompare(b.entryId));
-  const plants = selected.filter(row => row.domain === 'plant'), materials = selected.filter(row => row.domain === 'material');
-  const totalWeight = ordered.reduce((sum, row) => sum + row.weight, 0);
-  const cacheKey = floraMaterialStableSignature({ seed, domain: 'flora-material', regionId: site.regionId, subRegionId: site.subRegionId,
-    landmark: site.landmarkTerms, raw: site.raw, tags: [...site.tags].sort(), month: site.month, periodId: site.periodId,
-    epochBucket, geoRevision: policy.geoRevision ?? null, catalogRevision: policy.catalogRevision ?? null, impacts: floraMaterialImpactSignature(impacts) });
-  return { regionId: site.regionId, subRegionId: site.subRegionId, slot, epochBucket, plants, materials,
-    all: selected, candidates: selected, rows, totalWeight, empty: selected.length === 0, reason: selected.length ? null : 'no-eligible-candidates',
-    tokenCount: 0, promptText: '', cacheKey };
-}
-
-function floraMaterialSummaryText(row) {
-  const entry = row?.entry ?? row;
-  return floraMaterialDisplayText(entry?.summary || entry?.fields?.['核心定义'] || entry?.appearance || entry?.fields?.['外观特征'] || '');
-}
-function floraMaterialFormatResourcePromptLine(row, { includeGrade = true, maxChars = 45 } = {}) {
-  const name = floraMaterialDisplayText(row?.displayName ?? row?.name ?? row?.entry?.name);
-  if (!name) return '';
-  const category = floraMaterialDisplayText(row?.category ?? row?.entry?.category ?? row?.entry?.fields?.['植物分类'] ?? row?.entry?.fields?.['材料分类']);
-  const grade = floraMaterialDisplayText(row?.grade ?? row?.entry?.grade ?? row?.entry?.fields?.['品质与层级']);
-  const visual = floraMaterialSummaryText(row);
-  const suffix = visual ? `：${visual}` : '';
-  const prefix = `- 【${row?.subkind === 'plant' ? '植物' : '材料'}｜${name}】${category ? `（${category}` : ''}${includeGrade && grade ? `${category ? '；' : '（'}品级:${grade}` : ''}${category || (includeGrade && grade) ? '）' : ''}`;
-  const text = `${prefix}${suffix}`;
-  return maxChars > 0 && text.length > maxChars ? `${text.slice(0, Math.max(0, maxChars - 1))}…` : text;
-}
-function floraMaterialBuildResourcePrompt(resources, { intent = false, limit = 6, includeGrade = false, maxChars = 45 } = {}) {
-  if (!intent) return '';
-  const rows = floraMaterialRows(resources).filter(row => row?.active !== false
-    && (row?.subkind === 'plant' || row?.domain === 'material')).slice(0, Math.max(0, Number(limit) || 0));
-  return rows.map(row => floraMaterialFormatResourcePromptLine(row, { includeGrade, maxChars })).filter(Boolean).join('\n');
+  const selected = rows.filter(row => row.eligibleHere).sort((a,b)=>Number(b.guaranteedEffective)-Number(a.guaranteedEffective)||b.weight-a.weight);
+  const plants = selected.filter(row => row.subkind === 'plant'), materials = selected.filter(row => row.domain === 'material');
+  const eligibleRows = rows.filter(row => row.localGatePassed && row.active);
+  const guaranteedRefs = selected.filter(row => row.guaranteedEffective).map(row => row.ref);
+  const eligibleCounts = { plant: eligibleRows.filter(row => row.subkind === 'plant').length, material: eligibleRows.filter(row => row.domain === 'material').length };
+  const totalWeight = selected.reduce((sum,row)=>sum+row.weight,0);
+  return { regionId:site.regionId, subRegionId:site.subRegionId, slot, plants, materials,
+    all:selected, candidates:selected, rows, eligibleCounts, guaranteedRefs, deliveredRefs:[], totalWeight,
+    empty:!selected.length, reason:selected.length?null:'no-eligible-candidates', tokenCount:0, promptText:'' };
 }
 
 module.exports = { createMaterialDomain: floraMaterialCreateDomain, parseW3ResourceEntries: floraMaterialParseW3ResourceEntries,
-  buildRegionalResources: floraMaterialBuildRegionalResources, buildResourcePrompt: floraMaterialBuildResourcePrompt,
-  formatResourcePromptLine: floraMaterialFormatResourcePromptLine,
+  buildRegionalResources: floraMaterialBuildRegionalResources,
   // Exported for focused backend tests; none perform IO or mutate caller state.
   floraMaterialEntryGate, floraMaterialNormalizeSite, floraMaterialParseMonths, floraMaterialParsePeriods,
-  floraMaterialTerrainGate, floraMaterialStableSignature };
+  floraMaterialTerrainGate };

@@ -1,6 +1,6 @@
 // Shared stateless DOM/string/storage utilities and constants for UI modules.
 
-const { compareSemVer } = require('../../versioning');
+const { compareSemVer, SCRIPT_VERSION } = require('../../versioning');
 
 const PREFS_KEY = '__astaria_weather_prefs__';
 const AW_CHANGELOG_CUR_KEY = '__astaria_weather_changelog_cur__';
@@ -82,6 +82,14 @@ function setClassFlag(el, cls, on) {
   }
 }
 
+function isCovenantSignedForCurrentVersion(UI) {
+  if (!UI || !UI.covenantSigned) return false;
+  if (typeof UI.covenantSignedVersion === 'string' && UI.covenantSignedVersion) {
+    return UI.covenantSignedVersion === SCRIPT_VERSION;
+  }
+  return Boolean(UI.covenantSigned);
+}
+
 function createInitialUiState(defaultBracket) {
   return {
     doc: null, hostDoc: null, topWin: null, canvas: null, overlayHost: null, svg: null, eternalVeil: null, fxCanvas: null,
@@ -113,8 +121,9 @@ function createInitialUiState(defaultBracket) {
     codexBookPos: { xRatio: null, yRatio: 0.72, side: 'right', docked: false },
     codexStyleMenuOpen: false, codexTierMenuOpen: false, codexPrefMenuOpen: false,
     codexDevOpen: false, codexCovenantOpen: false, _covChecks: [false, false, false, false],
-    covenantSigned: false, modMapView: true, modTextFloat: true, modMemoBook: false, memoExplicit: false,
-    modMemoAutoCollect: false, modCodexFloatingBall: true, codexFloatingExplicit: false, modCodexTavernPortal: false, modCodexInputButton: false,
+    covenantSigned: false, covenantSignedVersion: '', wakeQuotaStatusMsg: '', wakeQuotaStatusErr: false,
+    modMapView: true, modTextFloat: true, modMemoBook: false, memoExplicit: false,
+    modMemoAutoCollect: false, modCodexFloatingBall: true, codexFloatingExplicit: false, modCodexTavernPortal: false, modCodexInputButton: true,
     textFloatFontSize: 15, realismMode: 'atmosphere',
     weatherBracket: defaultBracket, bracketDraft: defaultBracket,
     memoWidthPct: 0, memoHeightPct: 0, cdnStatusMsg: '', changelogOpen: false, changelogModal: null,
@@ -140,6 +149,14 @@ function loadUiPrefs(host, UI, helpers) {
     UI.showVeil = UI.fxLevel !== 'off';
     for (const k of ['astroCollapsed', 'candsCollapsed', 'showCornerBadge', 'modMapView', 'modTextFloat', 'modMemoAutoCollect', 'modCodexTavernPortal', 'modCodexInputButton', 'toolbarCollapsed', 'covenantSigned']) {
       if (typeof o[k] === 'boolean') UI[k] = o[k];
+    }
+    if (typeof o.covenantSignedVersion === 'string') {
+      UI.covenantSignedVersion = o.covenantSignedVersion;
+    } else if (o.covenantSigned === true) {
+      UI.covenantSignedVersion = String(o.prefsVer || '0.0.0');
+    }
+    if (UI.covenantSigned && UI.covenantSignedVersion !== SCRIPT_VERSION) {
+      UI.covenantSigned = false;
     }
     UI.codexFloatingExplicit = Boolean(o.codexFloatingExplicit);
     if (UI.codexFloatingExplicit || compareSemVer(String(o.prefsVer || '0.0.0'), '1.6.3') >= 0) {
@@ -235,7 +252,9 @@ function saveUiPrefs(host, UI) {
       modCodexFloatingBall: UI.modCodexFloatingBall, codexFloatingExplicit: Boolean(UI.codexFloatingExplicit), modCodexTavernPortal: UI.modCodexTavernPortal, modCodexInputButton: UI.modCodexInputButton,
       toolbarOrientation: UI.toolbarOrientation,
       textFloatFontSize: UI.textFloatFontSize, realismMode: UI.realismMode, weatherBracket: UI.weatherBracket,
-      memoWidthPct: UI.memoWidthPct, memoHeightPct: UI.memoHeightPct, covenantSigned: UI.covenantSigned,
+      memoWidthPct: UI.memoWidthPct, memoHeightPct: UI.memoHeightPct,
+      covenantSigned: Boolean(UI.covenantSigned),
+      covenantSignedVersion: UI.covenantSigned ? (UI.covenantSignedVersion || SCRIPT_VERSION) : (UI.covenantSignedVersion || ''),
       phenologyBrowseAll: UI.phenologyBrowseAll,
       plantManualUnlocked: UI.plantManualUnlocked || {},
       materialManualUnlocked: UI.materialManualUnlocked || {},
@@ -262,6 +281,7 @@ module.exports = {
   num,
   clampUi,
   setClassFlag,
+  isCovenantSignedForCurrentVersion,
   createInitialUiState,
   loadUiPrefs,
   saveUiPrefs

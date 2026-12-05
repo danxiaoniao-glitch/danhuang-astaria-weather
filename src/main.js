@@ -10,7 +10,7 @@ const { createTurnCoordinator, createTurnRuntime } = require('./turnCoordinator'
 const { parseLoreEntries } = require('./loreScanner');
 const { createCreatureDomain } = require('./creaturePool');
 const { createMaterialDomain: floraMaterialCreateDomain } = require('./floraMaterialPool');
-const { createChatVarVault, createUiLayoutVault, createSharedPrefsStore, createJsonPreferences, resolveAstariaStorage } = require('./storageAdapter');
+const { createChatVarVault, createUiLayoutVault, createSharedPrefsStore, createJsonPreferences, resolveAstariaStorage, W3_WAKE_QUOTA_KEY } = require('./storageAdapter');
 const { createWeatherDomain } = require('./engine');
 const { loadRealismMode, saveRealismMode,
   loadWeatherBracket, saveWeatherBracket, loadContinentBrief, saveContinentBrief, loadSubRegionBrief, saveSubRegionBrief,
@@ -71,6 +71,7 @@ function bootAstariaWeather(host) {
 
   const { read: readCreaturePreference, write: writeCreaturePreference } = createJsonPreferences(backendStorage);
 
+  const wakeLocks = TOP.navigator?.locks;
   const prefsStore = createSharedPrefsStore(layout, {
     modCreature: {
       read: () => readCreaturePreference(CREATURE_ENABLED_KEY, false) === true,
@@ -82,7 +83,7 @@ function bootAstariaWeather(host) {
     continentBrief: { read: () => loadContinentBrief(h), write: value => saveContinentBrief(h, value) },
     subRegionBrief: { read: () => loadSubRegionBrief(h), write: value => saveSubRegionBrief(h, value) },
     occultSystemEnabled: { read: () => loadOccultSystemEnabled(h), write: value => saveOccultSystemEnabled(h, value) }
-  });
+  }, {wakeLock: wakeLocks?.request?.bind(wakeLocks), requireWakeLock: Boolean(TOP.document)});
   const getThemeDoc = () => STATE.uiCtrl?.getDiagSnapshot?.()?.doc || null;
   const textFloatDocFound = () => Boolean(STATE.textFloatCtrl?.getDiagSnapshot?.()?.docFound);
 
@@ -121,8 +122,15 @@ function bootAstariaWeather(host) {
   const { astariaApi, publishApi, computeForMessage, journalFloor, syncLatest, invalidateCreatureFloor, changeChat, clearShareNextSync, operations } = backend;
   STATE.api = astariaApi;
   sdk.api = astariaApi;
+  const bridgeDiagnostics = Object.freeze({ diag: astariaApi.debug.diag });
+  sdk.bridge = bridgeDiagnostics;
   rawHost.AstariaWeather = TOP.AstariaWeather;
   const unsubscribePrefs = prefsStore.subscribe(() => publishApi(['prefs']));
+  const unsubscribeWakeQuota = prefsStore.subscribeWakeQuota(() => publishApi(['prefs','wakeQuota']));
+  const onWakeQuotaStorage = event => {
+    if(event.key===W3_WAKE_QUOTA_KEY) prefsStore.refreshWakeQuota();
+  };
+  TOP.addEventListener?.('storage',onWakeQuotaStorage);
   let worldbookReport = null;
   let lastWorldbookLog = '';
   let cdnReport = null;
@@ -144,8 +152,11 @@ function bootAstariaWeather(host) {
 
   TOP.__astariaWeatherTeardown = () => {
     unsubscribePrefs();
+    unsubscribeWakeQuota();
+    TOP.removeEventListener?.('storage',onWakeQuotaStorage);
     if (TOP.__astariaActiveToken === instanceToken) backend.releaseGeo();
     if (TOP.AstariaWeather?.api === astariaApi) delete TOP.AstariaWeather.api;
+    if (sdk.bridge === bridgeDiagnostics) delete sdk.bridge;
     if (TOP.__astariaActiveToken === instanceToken) TOP.__astariaActiveToken = null;
     try {
       if (STATE.uiCtrl && typeof STATE.uiCtrl.destroy === 'function') STATE.uiCtrl.destroy();
@@ -214,7 +225,7 @@ function bootAstariaWeather(host) {
         try {
           h.eventOn(evSent, () => {
             if (TOP.__astariaActiveToken !== instanceToken) return;
-            syncLatest(true, { skipCodex: true });
+            syncLatest(true, { skipCodex: true, auditPreSend: true });
           });
         } catch (e) { /* ignore */ }
       }
@@ -310,6 +321,7 @@ function bootAstariaWeather(host) {
         buildToken: typeof ASTARIA_BUILD_TOKEN === 'string' ? ASTARIA_BUILD_TOKEN : null,
         apiSources: getApiSources(),
         worldbookScan: worldbookReport,
+        injectionDebug: bridgeDiagnostics.diag(),
         cdn: cdnReport,
         textFloatStartStatus,
         textFloatDebug: STATE.textFloatCtrl?.getDiagSnapshot?.()?.debug ?? STATE.textFloatCtrl?.getDebugReport?.() ?? null,

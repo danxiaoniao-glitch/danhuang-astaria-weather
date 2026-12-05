@@ -28,6 +28,10 @@ const {
 const {
   formatCreatureSections,
   formatCodexEntryIdentity,
+  resolveCodexEntryPresentation,
+  formatCodexMonthsDisplay,
+  formatCodexPeriodsDisplay,
+  formatCodexBiomesDisplay,
   formatResourceFragmentSections,
   renderCodexDetailCard
 } = require('../units/loreArticleUnit');
@@ -43,37 +47,13 @@ const { renderUiIcon } = require('../../icons');
 
 const PUBLIC_RESOURCE_FIELDS = ['出现大区', '出现子区', '出现城市/区域', '出现地貌', '时令'];
 
-function formatResourcePublicSeason(raw) {
-  const text = String(raw || '').trim();
-  if (!text) return '';
-  const tokens = text.split(/[、,，;；\s]+/).filter(Boolean);
-  if (!tokens.length) return text;
-  const nums = [];
-  for (const token of tokens) {
-    const range = token.match(/^[-−](\d+)\s*(?:\.\.|~|～|–|—)\s*[-−]?(\d+)\s*月?$/);
-    const single = token.match(/^[-−](\d+)\s*月?$/);
-    if (range) {
-      const a = Number(range[1]);
-      const b = Number(range[2]);
-      for (let m = Math.min(a, b); m <= Math.max(a, b); m++) nums.push(m);
-    } else if (single) {
-      nums.push(Number(single[1]));
-    } else {
-      return text;
-    }
+function formatResourcePublicSeason(raw, entry, pres) {
+  const allowedMonths = (pres && pres.allowedMonths) || (entry && entry.allowedMonths) || [];
+  const excludedMonths = (pres && pres.excludedMonths) || (entry && entry.excludedMonths) || [];
+  if ((Array.isArray(allowedMonths) && allowedMonths.length) || (Array.isArray(excludedMonths) && excludedMonths.length)) {
+    return formatCodexMonthsDisplay(allowedMonths, excludedMonths, raw);
   }
-  const months = [...new Set(nums)].sort((a, b) => a - b);
-  if (!months.length) return text;
-  const ranges = [];
-  let start = months[0];
-  let prev = months[0];
-  for (let i = 1; i <= months.length; i++) {
-    const cur = months[i];
-    if (cur === prev + 1) { prev = cur; continue; }
-    ranges.push(start === prev ? `${start}` : `${start}–${prev}`);
-    start = prev = cur;
-  }
-  return `全年（避开 ${ranges.join('、')} 月）`;
+  return formatCodexMonthsDisplay([], [], raw);
 }
 
 function renderResourceGradePill(idInfo, revealed) {
@@ -103,23 +83,37 @@ function resourcePublicSearchText(entry, domainHint) {
   ].filter(Boolean).join(' ');
 }
 
-function buildResourcePublicSummaryHtml(entry, resourceRow, isPlant, revealed = false, idInfo = null) {
+function buildResourcePublicSummaryHtml(entry, resourceRow, isPlant, revealed = false, idInfo = null, pres = null, api = null) {
   const fields = (entry && entry.fields && typeof entry.fields === 'object') ? entry.fields : {};
   const info = idInfo || formatCodexEntryIdentity(entry, isPlant ? 'plant' : 'material', revealed);
   const metaRows = [];
   for (const key of PUBLIC_RESOURCE_FIELDS) {
-    if (key === '时令' && !isPlant && !fields[key]) continue;
+    if (key === '时令' && !isPlant && !fields[key] && !(pres?.allowedMonths?.length) && !(pres?.excludedMonths?.length)) continue;
     const val = String(fields[key] || '').trim();
-    if (!val || val === '无') continue;
-    const displayVal = key === '时令' ? formatResourcePublicSeason(val) : val;
-    metaRows.push(`<div><span class="aw-lore-chip">${esc(key)}</span><span>${esc(displayVal)}</span></div>`);
+    if ((!val || val === '无') && key !== '时令' && key !== '出现地貌') continue;
+    if (key === '时令') {
+      const displayVal = formatResourcePublicSeason(val, entry, pres);
+      if (displayVal) metaRows.push(`<div><span class="aw-lore-chip">${esc(key)}</span><span>${esc(displayVal)}</span></div>`);
+      continue;
+    }
+    if (key === '出现地貌') {
+      const biomeDisp = formatCodexBiomesDisplay((pres && pres.biomeIds) || (entry && entry.biomeIds), api, val);
+      if (biomeDisp && biomeDisp !== '无') metaRows.push(`<div><span class="aw-lore-chip">${esc(key)}</span><span>${esc(biomeDisp)}</span></div>`);
+      continue;
+    }
+    metaRows.push(`<div><span class="aw-lore-chip">${esc(key)}</span><span>${esc(val)}</span></div>`);
   }
   const displayTarget = revealed
     ? (resourceRow?.displayName || resourceRow?.name || entry?.name || info.displayTitle)
     : info.displayTitle;
-  const poolLine = resourceRow
-    ? `<div class="aw-creature-pool-summary">当前地点可采集：${esc(displayTarget)}${resourceRow.multiplier && Number(resourceRow.multiplier) !== 1 ? ` · 环境影响 ×${esc(String(resourceRow.multiplier))}` : ''}${resourceRow.guaranteed ? ' · [必现]' : ''}</div>`
-    : `<div class="aw-note-muted" style="margin-top:4px">${isPlant ? '当前所在地点暂未刷新该植物群落（可对照下方产地与时令前往寻访）。' : '当前所在地点暂未刷新该材料富集点（可对照下方产地与地貌前往采集）。'}</div>`;
+  const isGuaranteedHere = Boolean((pres && pres.guaranteedHere) || (resourceRow && (resourceRow.guaranteedEffective || resourceRow.guaranteed)));
+  const isEligibleHere = Boolean((pres && pres.activeHere) || (resourceRow && resourceRow.eligibleHere !== false));
+  const admBadge = (pres && pres.admission && pres.admission.badgeText) || '按需唤醒 · 天象伴生';
+  const poolLine = isGuaranteedHere
+    ? `<div class="aw-creature-pool-summary" data-aw-resource-status="guaranteed">伴生显现中：${esc(displayTarget)}（受当前活跃天象/现象牵引在场显现）</div>`
+    : (isEligibleHere
+      ? `<div class="aw-creature-pool-summary" data-aw-resource-status="eligible">${esc(admBadge)} · 当前地点与时令适配：${esc(displayTarget)}${resourceRow && resourceRow.multiplier && Number(resourceRow.multiplier) !== 1 ? ` · 环境牵引 ×${esc(String(resourceRow.multiplier))}` : ''}</div>`
+      : `<div class="aw-note-muted" style="margin-top:4px" data-aw-resource-status="inactive">${esc(admBadge)} · ${isPlant ? '当前所在地点或时令暂不满足该植物生长条件（对话提及关键词仍可按需唤醒）。' : '当前所在地点暂不满足该材料富集条件（对话提及关键词仍可按需唤醒）。'}</div>`);
   const metaBlock = metaRows.length
     ? `<div class="aw-lore-meta">${metaRows.join('')}</div>`
     : '';
@@ -305,7 +299,7 @@ function createMaterialCodexPage(ctx) {
     };
 
     const collectedCount = entries.filter(entry => isMaterialKnown(entry)).length;
-    const headKey = `material|${collectedCount}/${entries.length}|${Boolean(stateBag.browseAll)}|${pureChassis}`;
+    const headKey = `material|${collectedCount}/${entries.length}|${Boolean(stateBag.browseAll)}|${pureChassis}|${Boolean(UI.codexDevOpen)}|${Boolean(UI.codexCovenantOpen)}|${UI.codexTheme || 'journal'}`;
     const header = updateWorkbenchShellHeader(shell, {
       ctx: c,
       domainId: 'material',
@@ -405,11 +399,16 @@ function createMaterialCodexPage(ctx) {
       const eid = entry.id || entry.name;
       const known = isMaterialKnown(entry);
       const resource = resourceMap.get(entry.name);
+      const entryPres = resolveCodexEntryPresentation(api, 'material', entry);
       const entryPeeked = !known && (stateBag.peekEntryId === eid || UI.materialPeekEntryId === eid) && (activePeekFields.has('__all__') || activePeekFields.has('__title__'));
       const revealed = Boolean(known || stateBag.browseAll || entryPeeked);
       const idInfo = formatCodexEntryIdentity(entry, 'material', revealed);
-      const prob = resource?.probability ?? resource?.weight;
-      const badge = resource ? `<span class="aw-tag-pill">本区概率 ${esc(Number.isFinite(Number(prob)) ? `${Number(prob)}%` : '可遇')}</span>` : '';
+      const isGuaranteed = Boolean((entryPres && entryPres.guaranteedHere) || (resource && (resource.guaranteedEffective || resource.guaranteed)));
+      const isEligible = Boolean((entryPres && entryPres.activeHere) || (resource && resource.eligibleHere !== false));
+      const badgeLabel = isGuaranteed
+        ? '伴生显现中'
+        : (isEligible ? '按需唤醒 · 本区适配' : ((entryPres?.admission && entryPres.admission.badgeText) || '按需唤醒 · 天象伴生'));
+      const badge = `<span class="aw-tag-pill" data-aw-admission-badge="${isGuaranteed ? 'guaranteed' : 'impact_only'}">${esc(badgeLabel)}</span>`;
       return {
         id: eid,
         title: idInfo.displayTitle,
@@ -431,6 +430,8 @@ function createMaterialCodexPage(ctx) {
       const showTrueVisual = Boolean(unlocked || stateBag.browseAll);
       const idInfo = formatCodexEntryIdentity(selected, 'material', showTrueTitle);
       const resource = resourceMap.get(selected.name);
+      const selectedPres = resolveCodexEntryPresentation(api, 'material', selected);
+      const isGuaranteedSel = Boolean((selectedPres && selectedPres.guaranteedHere) || (resource && (resource.guaranteedEffective || resource.guaranteed)));
 
       let titleHtml;
       if (unlocked || stateBag.browseAll) {
@@ -442,9 +443,13 @@ function createMaterialCodexPage(ctx) {
       }
 
       const editBtnHtml = renderEditEntryBtnHtml(c, { domain: 'material', entryId: selectedId });
+      const admPillHtml = isGuaranteedSel
+        ? '<span class="aw-tag-pill" data-aw-admission-badge="guaranteed">伴生显现中</span>'
+        : `<span class="aw-tag-pill" data-aw-admission-badge="impact_only">${esc((selectedPres?.admission && selectedPres.admission.badgeText) || '按需唤醒 · 天象伴生')}</span>`;
       const tagPillsHtml = `<span class="aw-tag-pill">${esc(revealAll ? idInfo.fullClassification : idInfo.macroCategory)}</span>`
         + renderResourceGradePill(idInfo, revealAll)
-        + `<span class="aw-tag-pill">${unlocked ? '已收录' : '未收录'}</span>`;
+        + `<span class="aw-tag-pill">${unlocked ? '已收录' : '未收录'}</span>`
+        + admPillHtml;
       const maskActionsHtml = (!unlocked && !stateBag.browseAll)
         ? renderEntryMaskDualActionsHtml({
           pureChassis,
@@ -489,7 +494,7 @@ function createMaterialCodexPage(ctx) {
           wrapAttrs: 'data-aw-material-img-wrap="1"'
         })
         : '';
-      const summaryHtml = buildResourcePublicSummaryHtml(selected, resource, false, showTrueTitle, idInfo);
+      const summaryHtml = buildResourcePublicSummaryHtml(selected, resource, false, showTrueTitle, idInfo, selectedPres, api);
       const dossierHtml = formatResourceFragmentSections(selected, UI.codexTheme || 'journal', {
         mode: 'peek',
         canReveal: !unlocked && !stateBag.browseAll,
@@ -498,6 +503,7 @@ function createMaterialCodexPage(ctx) {
         peek: isTargetPeek ? activePeekFields : new Set(),
         browseAll: Boolean(unlocked || stateBag.browseAll || isFullPeeked),
         occultEnabled,
+        occultProperty: selectedPres ? selectedPres.occultProperty : undefined,
         renderLinkChip: (fk, val) => renderResourceCrossLinkChips(fk, val, 'data-aw-material-link')
       });
 
@@ -526,12 +532,18 @@ function createMaterialCodexPage(ctx) {
       });
     }
 
+    const eligibleMatCount = Number.isFinite(Number(state?.eligibleCounts?.material))
+      ? Number(state.eligibleCounts.material)
+      : resources.length;
+    const guaranteedMatCount = Array.isArray(state?.guaranteedRefs)
+      ? state.guaranteedRefs.filter(r => String(r).startsWith('material:') && !String(r).startsWith('material:plant:')).length
+      : resources.filter(r => r && (r.guaranteedEffective || r.guaranteed)).length;
     const { readerEl } = mountWorkbenchSplitPanes(shell, c, {
       entryKey: selectedId,
       readerHtml,
       dirCfg: {
         items,
-        headerSlotHtml: `<div class="aw-creature-pool-summary">本区触发概率 ${resources.length ? '100' : '0'}% · 随机池数量：${resources.length}（以下按概率抽取）</div>`,
+        headerSlotHtml: `<div class="aw-creature-pool-summary">按需唤醒 · 天象伴生 · 本区适配数量：${eligibleMatCount}（当前伴生必现：${guaranteedMatCount}）</div>`,
         pickAttrName: 'data-aw-material-pick',
         emptyText: entries.length === 0 ? '未检测到已启用的《世界材料拓展》词条。' : '当前筛选条件下暂无匹配材料。',
         onSelect: id => {
@@ -727,16 +739,16 @@ function createCreatureCodexPage(ctx) {
     return `本区概率 ${formatEncounterPercent(row.probability)}`;
   }
 
-  function creaturePoolExplanation(enabled, pool, hasEntries, activeSubkind, plantResourcesCount, plantEntriesCount) {
+  function creaturePoolExplanation(enabled, pool, hasEntries, activeSubkind, plantResourcesCount, plantEntriesCount, guaranteedPlantCount = 0) {
     if (activeSubkind === 'plant') {
       if (!plantEntriesCount) return '未检测到《世界植物拓展》 · 随机池数量: 0';
-      return `本区植物采集池 · 当前可采数量: ${plantResourcesCount}${plantResourcesCount ? '（以下按环境与影响倍率刷新）' : ''}`;
+      return `按需唤醒 · 天象伴生 · 本区适配植物: ${plantResourcesCount}（当前伴生必现: ${guaranteedPlantCount}）`;
     }
     if (hasEntries === false && !plantEntriesCount) return '未检测到《魔物世界书》 · 随机池数量: 0';
-    if (!enabled) return '生物 Demo 暂未开启 · 随机池数量: 0';
+    if (!enabled) return '生物生态暂未开启 · 随机池数量: 0';
     if (!pool) return '遭遇总概率待演算';
     const { poolGateMode, poolGatePct, passCount } = pool;
-    const plantSuffix = activeSubkind === 'all' && plantEntriesCount > 0 ? ` · 本区可采植物: ${plantResourcesCount}` : '';
+    const plantSuffix = activeSubkind === 'all' && plantEntriesCount > 0 ? ` · 本区适配植物: ${plantResourcesCount}` : '';
     if (poolGateMode === 'sanctuary') return `遭遇总概率 0% · 结界庇护（魔物不刷新）${plantSuffix}`;
     return `遭遇总概率 ${poolGatePct}% · 随机池数量: ${passCount}${passCount ? '（以下按概率抽取）' : ''}${plantSuffix}`;
   }
@@ -1244,7 +1256,7 @@ function createCreatureCodexPage(ctx) {
       closeAriaLabel: '关闭生物图鉴',
       actionsWrapClass: 'aw-creature-fragment-controls',
       isLocked: () => Boolean(UI.creatureCodex && UI.creatureCodex.confirmDialog),
-      titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 Demo <span class="aw-note-muted">生物图鉴${subTitleSuffix(subtitleSuffix)}</span> <span class="aw-tag-pill">已收录 ${headerCollected}/${headerTotal}</span>${state.enabled || activeSubkind === 'plant' ? '' : ' <span class="aw-tag-pill">Demo 已关闭</span>'}</div>`,
+      titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 <span class="aw-note-muted">生物图鉴${subTitleSuffix(subtitleSuffix)}</span> <span class="aw-tag-pill">已收录 ${headerCollected}/${headerTotal}</span>${state.enabled || activeSubkind === 'plant' ? '' : ' <span class="aw-tag-pill">生态已关闭</span>'}</div>`,
       pageActionsHtml,
       browseToggle: {
         pressed: Boolean(view.browseAll),
@@ -1450,10 +1462,13 @@ function createCreatureCodexPage(ctx) {
         const revealed = Boolean(known || view.browseAll || isPlantPeek);
         const idInfo = formatCodexEntryIdentity(entry, 'plant', revealed);
         const resRow = plantResourceMap.get(entry.name) || plantResourceMap.get(pid);
-        const prob = resRow?.probability ?? resRow?.weight;
-        const badgeHtml = resRow
-          ? `<span class="aw-tag-pill">本区可采${Number.isFinite(Number(prob)) ? ` ${esc(String(prob))}%` : ''}</span>`
-          : '';
+        const plantPres = resolveCodexEntryPresentation(api, 'creature', entry, 'plant');
+        const isGuaranteed = Boolean((plantPres && plantPres.guaranteedHere) || (resRow && (resRow.guaranteedEffective || resRow.guaranteed)));
+        const isEligible = Boolean((plantPres && plantPres.activeHere) || (resRow && resRow.eligibleHere !== false));
+        const badgeLabel = isGuaranteed
+          ? '伴生显现中'
+          : (isEligible ? '按需唤醒 · 本区适配' : ((plantPres?.admission && plantPres.admission.badgeText) || '按需唤醒 · 天象伴生'));
+        const badgeHtml = `<span class="aw-tag-pill" data-aw-admission-badge="${isGuaranteed ? 'guaranteed' : 'impact_only'}">${esc(badgeLabel)}</span>`;
         return {
           id: cItem.pickKey,
           pickAttrName: 'data-aw-creature-pick',
@@ -1469,16 +1484,29 @@ function createCreatureCodexPage(ctx) {
       }
       const concealed = hiddenMonster(entry);
       const idInfo = formatCodexEntryIdentity(entry, 'creature', !concealed);
-      const catBadge = badge(entry) || idInfo.macroCategory;
+      const catBadge = !concealed ? (badge(entry) || idInfo.macroCategory) : idInfo.macroCategory;
+      const monsterPres = resolveCodexEntryPresentation(api, 'creature', entry, 'monster');
+      const monsterAdm = (monsterPres && monsterPres.admission) || entry.admission || null;
+      const isCompanionRow = Boolean(monsterAdm && monsterAdm.channel === 'companion');
+      const isCodexOnlyRow = Boolean(monsterAdm && monsterAdm.poolEligible === false);
+      const compRow = isCompanionRow && Array.isArray(state?.companion?.rows)
+        ? state.companion.rows.find(r => r && r.ref === entry.codexId)
+        : null;
+      const compProb = compRow ? compRow.probability : (monsterPres && Number.isFinite(monsterPres.probFrac) ? monsterPres.probFrac : 0);
+      const monsterBadgeHtml = isCodexOnlyRow
+        ? `<span class="aw-tag-pill" data-aw-admission-badge="codex_only">${esc(monsterAdm.badgeText || '仅图鉴 · 不随机刷新')}</span>`
+        : (isCompanionRow
+          ? `<span class="aw-tag-pill" data-aw-admission-channel="companion">伴生日常轨 · ${esc(formatEncounterPercent(compProb || 0))}</span>`
+          : `<span class="aw-tag-pill">${esc(creatureProbabilityLabel(rows.get(entry.codexId)))}</span>`);
       return {
         id: cItem.pickKey,
         pickAttrName: 'data-aw-creature-pick',
         pickAttrValue: cItem.pickKey,
         active: cItem === selectedWrapper,
         locked: concealed,
-        title: concealed ? `??? · 未知${entry.category || idInfo.macroCategory}` : entry.name,
+        title: concealed ? `??? · 未知${idInfo.macroCategory}` : entry.name,
         subtitle: `[${catBadge}] · ${tierLabel(entry)}`,
-        badgeHtml: `<span class="aw-tag-pill">${esc(creatureProbabilityLabel(rows.get(entry.codexId)))}</span>`
+        badgeHtml: monsterBadgeHtml
       };
     });
 
@@ -1511,6 +1539,8 @@ function createCreatureCodexPage(ctx) {
       const showTrueVisual = Boolean(known || view.browseAll);
       const idInfo = formatCodexEntryIdentity(selected, 'plant', showTrueTitle);
       const resRow = plantResourceMap.get(selected.name) || plantResourceMap.get(pid);
+      const selectedPlantPres = resolveCodexEntryPresentation(api, 'creature', selected, 'plant');
+      const isGuaranteedPlantSel = Boolean((selectedPlantPres && selectedPlantPres.guaranteedHere) || (resRow && (resRow.guaranteedEffective || resRow.guaranteed)));
 
       let titleHtml;
       if (known || view.browseAll) {
@@ -1522,9 +1552,13 @@ function createCreatureCodexPage(ctx) {
       }
 
       const editBtnHtml = renderEditEntryBtnHtml(c, { domain: 'creature', entryId: pid });
+      const plantAdmPill = isGuaranteedPlantSel
+        ? '<span class="aw-tag-pill" data-aw-admission-badge="guaranteed">伴生显现中</span>'
+        : `<span class="aw-tag-pill" data-aw-admission-badge="impact_only">${esc((selectedPlantPres?.admission && selectedPlantPres.admission.badgeText) || '按需唤醒 · 天象伴生')}</span>`;
       const tagPillsHtml = `<span class="aw-tag-pill">${esc(revealAll ? idInfo.fullClassification : idInfo.macroCategory)}</span>`
         + renderResourceGradePill(idInfo, revealAll)
-        + `<span class="aw-tag-pill">${known ? '已收录' : '未收录'}</span>`;
+        + `<span class="aw-tag-pill">${known ? '已收录' : '未收录'}</span>`
+        + plantAdmPill;
       const maskActionsHtml = (!known && !view.browseAll)
         ? renderEntryMaskDualActionsHtml({
           pureChassis,
@@ -1560,7 +1594,7 @@ function createCreatureCodexPage(ctx) {
         ? renderEntryPeekBannerHtml({ pureChassis })
         : '';
       const illustrationHtml = renderCreatureImageHtml(selected, !showTrueVisual, isImagePeekedSel, showTrueTitle, idInfo.maskedTitle);
-      const summaryHtml = buildResourcePublicSummaryHtml(selected, resRow, true, showTrueTitle, idInfo);
+      const summaryHtml = buildResourcePublicSummaryHtml(selected, resRow, true, showTrueTitle, idInfo, selectedPlantPres, api);
       const dossierHtml = formatResourceFragmentSections(selected, UI.codexTheme || 'journal', {
         mode: 'peek',
         canReveal: !known && !view.browseAll,
@@ -1569,6 +1603,7 @@ function createCreatureCodexPage(ctx) {
         peek: isTargetPeek ? UI.plantPeekFields : new Set(),
         browseAll: Boolean(known || view.browseAll || isFullPeeked),
         occultEnabled,
+        occultProperty: selectedPlantPres ? selectedPlantPres.occultProperty : undefined,
         renderLinkChip: (fk, val) => renderResourceCrossLinkChips(fk, val, 'data-aw-material-link')
       });
 
@@ -1661,7 +1696,7 @@ function createCreatureCodexPage(ctx) {
       } else if (titlePeeked) {
         titleHtml = `<div class="aw-card-title" data-aw-creature-title="peek"><button type="button" class="aw-creature-fragment aw-creature-fragment--peek aw-creature-title-btn" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="peek" aria-pressed="true" aria-label="生物真名：盖回遮罩" title="仅临时偷看 · 点击盖回遮罩">${esc(selected.name)}</button></div>`;
       } else {
-        titleHtml = `<div class="aw-card-title"><button type="button" class="aw-creature-fragment aw-creature-title-mask" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="hidden" aria-pressed="false" aria-label="未知${esc(selected.category || idInfo.macroCategory)}生物真名：临时偷看真名" title="点击临时翻开真名偷看一眼"><span class="aw-creature-mask" aria-hidden="true"></span></button></div>`;
+        titleHtml = `<div class="aw-card-title"><button type="button" class="aw-creature-fragment aw-creature-title-mask" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="hidden" aria-pressed="false" aria-label="未知${esc(idInfo.macroCategory)}生物真名：临时偷看真名" title="点击临时翻开真名偷看一眼"><span class="aw-creature-mask" aria-hidden="true"></span></button></div>`;
       }
 
       const editBtnHtml = renderEditEntryBtnHtml(c, {
@@ -1669,15 +1704,36 @@ function createCreatureCodexPage(ctx) {
         entryId: selected.codexId || selected.name
       });
 
+      const selectedMonsterPres = resolveCodexEntryPresentation(api, 'creature', selected, 'monster');
+      const selectedMonsterAdm = (selectedMonsterPres && selectedMonsterPres.admission) || selected.admission || null;
+      const isCompanionSel = Boolean(selectedMonsterAdm && selectedMonsterAdm.channel === 'companion');
+      const isCodexOnlySel = Boolean(selectedMonsterAdm && selectedMonsterAdm.poolEligible === false);
+      const compRowSel = isCompanionSel && Array.isArray(state?.companion?.rows)
+        ? state.companion.rows.find(r => r && r.ref === selected.codexId)
+        : null;
+      const compProbSel = compRowSel ? compRowSel.probability : (selectedMonsterPres && Number.isFinite(selectedMonsterPres.probFrac) ? selectedMonsterPres.probFrac : 0);
+
       creatureCueActive = isCodexCueActive(opts, 'creature', selected.codexId, 'monster');
       const cueBtnHtml = `<button type="button" class="aw-chip ${creatureCueActive ? 'aw-chip--on' : ''}" data-aw-creature-cue="1" data-aw-codex-share-story="1"${pureChassis ? ' disabled' : ''}>${creatureCueActive ? '已排入下轮正文 · 点击撤回' : '告诉正文'}</button>`;
       const normSelectedRarity = selected.rarityLabel
         ? ((typeof normalizeCreatureRarity === 'function' && normalizeCreatureRarity(selected.rarityLabel)) || selected.rarityLabel)
         : '';
-      const tagPillsHtml = `<span class="aw-tag-pill">${esc((!concealed || isFullPeekedNow) ? (selected.classification || selected.category) : (selected.category || idInfo.macroCategory))}</span>`
+      const admissionChannelPill = isCodexOnlySel
+        ? `<span class="aw-tag-pill" data-aw-admission-badge="codex_only">${esc(selectedMonsterAdm.badgeText || '仅图鉴 · 不随机刷新')}</span>`
+        : (isCompanionSel
+          ? `<span class="aw-tag-pill" data-aw-admission-channel="companion">伴生日常轨</span>`
+          : '');
+      const tagPillsHtml = `<span class="aw-tag-pill">${esc((!concealed || isFullPeekedNow) ? (selected.classification || selected.category) : idInfo.macroCategory)}</span>`
         + `<span class="aw-tag-pill">${esc(tierLabel(selected))}</span>`
         + `<span class="aw-tag-pill">${statusLabel(selected)}</span>`
-        + (normSelectedRarity ? `<span class="aw-tag-pill" title="生态频度：${esc(normSelectedRarity)}" data-aw-rarity-tier="${esc(normSelectedRarity)}" data-aw-creature-rarity="1">${esc(normSelectedRarity)}</span>` : '');
+        + (normSelectedRarity ? `<span class="aw-tag-pill" title="生态频度：${esc(normSelectedRarity)}" data-aw-rarity-tier="${esc(normSelectedRarity)}" data-aw-creature-rarity="1">${esc(normSelectedRarity)}</span>` : '')
+        + admissionChannelPill;
+
+      const monsterSummaryBodyHtml = isCodexOnlySel
+        ? `<div class="aw-creature-pool-summary" data-aw-admission-banner="codex_only">${esc(selectedMonsterAdm.badgeText || '仅图鉴 · 不随机刷新')} · 此生物为静态图鉴或特定剧情档案，不进入日常随机遭遇池。</div>`
+        : (isCompanionSel
+          ? `<div class="aw-creature-pool-summary" data-aw-companion-summary="1">伴生日常轨 · 本回合入镜边际概率 ${esc(formatEncounterPercent(compProbSel || 0))}（不占用荒野遭遇池、不扣减环境安全度）</div>${formatCreatureRadar(row, view.radarOpen, UI.codexTheme)}`
+          : formatCreatureRadar(row, view.radarOpen, UI.codexTheme));
 
       detailHtml = renderCodexDetailCard({
         titleHtml,
@@ -1685,17 +1741,19 @@ function createCreatureCodexPage(ctx) {
         tagPillsHtml,
         maskActionsHtml,
         cueBtnHtml,
-        policyBarHtml: controls,
+        policyBarHtml: isCodexOnlySel ? `<span class="aw-weight-seg aw-weight-ctrl-bar" data-aw-weight-ctrl="1">${resetHtml}</span>` : controls,
         peekBannerHtml,
         illustrationHtml: renderCreatureImageHtml(selected, !showTrueVisual, isImagePeeked, showTrueTitle, idInfo.maskedTitle),
-        summaryHtml: `${formatCreatureRadar(row, view.radarOpen, UI.codexTheme)}${concealed ? exploration : ''}`,
+        summaryHtml: `${monsterSummaryBodyHtml}${concealed ? exploration : ''}`,
         dossierHtml: formatCreatureSections(selected, UI.codexTheme, {
           mode: 'peek',
           canReveal,
           manual,
           encounter,
           peek: view.peekFields,
-          browseAll: concealed ? false : view.browseAll
+          browseAll: concealed ? false : view.browseAll,
+          occultEnabled,
+          occultProperty: selectedMonsterPres ? selectedMonsterPres.occultProperty : undefined
         }),
         hookSpec: (concealed || hasManualRecord)
           ? {
@@ -1713,9 +1771,16 @@ function createCreatureCodexPage(ctx) {
 
     const theme = esc(UI.codexTheme || 'journal');
     const canToggleDomainEnabled = Boolean(api?.pool?.setDomainEnabled || typeof opts.setCreatureEnabled === 'function');
-    const explanation = creaturePoolExplanation(state.enabled, state.poolSummary, monsterCount > 0, activeSubkind, plantResourceRows.length, plantCount);
+    const matEvalState = api?.domains?.getEvaluatedState?.('material') || null;
+    const eligiblePlantCount = Number.isFinite(Number(matEvalState?.eligibleCounts?.plant))
+      ? Number(matEvalState.eligibleCounts.plant)
+      : plantResourceRows.length;
+    const guaranteedPlantCount = Array.isArray(matEvalState?.guaranteedRefs)
+      ? matEvalState.guaranteedRefs.filter(r => String(r).startsWith('material:plant:') || String(r).startsWith('plant:')).length
+      : plantResourceRows.filter(r => r && (r.guaranteedEffective || r.guaranteed)).length;
+    const explanation = creaturePoolExplanation(state.enabled, state.poolSummary, monsterCount > 0, activeSubkind, eligiblePlantCount, plantCount, guaranteedPlantCount);
     const enableDemoBtnHtml = (!state.enabled && monsterCount > 0 && canToggleDomainEnabled && activeSubkind !== 'plant')
-      ? ' <button type="button" class="aw-chip aw-chip--on" data-aw-creature-enable-demo="1" style="margin-left:6px;padding:1px 7px">开启生物生态 Demo</button>'
+      ? ' <button type="button" class="aw-chip aw-chip--on" data-aw-creature-enable-demo="1" style="margin-left:6px;padding:1px 7px">开启生物生态</button>'
       : '';
     const poolBanner = `<div class="aw-creature-pool-summary aw-creature-pool-summary--${theme}" data-aw-creature-pool-summary="1">${esc(explanation)}${enableDemoBtnHtml}</div>`;
     const bodySig = `${activeSubkind}|sort:${sortMode}|${poolBanner}|${dirItems.map(i => `${i.id}:${i.active}:${i.title}:${i.subtitle}:${i.badgeHtml}`).join(',')}|${detailHtml}`;

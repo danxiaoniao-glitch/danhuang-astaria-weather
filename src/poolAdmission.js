@@ -1,0 +1,120 @@
+// W3 V2.1 shared pool admission and declaration parsers. Pure: no IO, random state, or domain imports.
+const poolAdmOwn=(o,k)=>Object.prototype.hasOwnProperty.call(o||{},k);
+const poolAdmText=v=>String(v??'').normalize('NFKC').trim();
+const poolAdmList=v=>Array.isArray(v)?v.flatMap(x=>String(x).split(/[、,，/／|｜]/)).map(poolAdmText).filter(Boolean):poolAdmText(v).split(/[、,，/／|｜]/).map(poolAdmText).filter(Boolean);
+const poolAdmNone=v=>poolAdmList(v).length===0||poolAdmList(v).every(x=>/^(?:无|没有|不限)$/.test(x));
+const poolAdmUnique=a=>[...new Set(a.filter(Boolean))];
+function poolAdmResolveToken(token,kind,geo){
+  const t=poolAdmText(token), n=t.toLowerCase(); if(!t)return null;
+  const table=kind==='region'?geo?.regionById:geo?.subRegionById;
+  const terms=kind==='region'?geo?.macroTerms:geo?.subTerms;
+  for(const [id,row] of Object.entries(table||{})) if([id,row.name,row.shortName,...(terms?.[id]||[]),...(row.keywords||[])].some(x=>poolAdmText(x)===t||poolAdmText(x).toLowerCase()===n)) return id;
+  return null;
+}
+function poolAdmParseGeo(fields={},effectiveGeo={}){
+  const regionText=poolAdmOwn(fields,'出现大区')?fields['出现大区']:fields['适用大区'];
+  const subText=poolAdmOwn(fields,'出现子区')?fields['出现子区']:fields['适用子区'];
+  const placeText=poolAdmOwn(fields,'出现城市/区域')?fields['出现城市/区域']:(poolAdmOwn(fields,'常见地带')?fields['常见地带']:fields['显现地带']);
+  const declared=regionText!==undefined||subText!==undefined||placeText!==undefined;
+  const allRegions=Object.keys(effectiveGeo.regionById||{});
+  const parse=(value,kind)=>poolAdmList(value).filter(x=>!poolAdmNone(x)).map(x=>({token:x,id:poolAdmResolveToken(x,kind,effectiveGeo)}));
+  const regions=parse(regionText,'region'), subs=parse(subText,'subregion');
+  const places=[];
+  for(const token of poolAdmList(placeText)) if(!poolAdmNone(token)){
+    const parents=[];
+    for(const [id,row] of Object.entries(effectiveGeo.subRegionById||{})){
+      const terms=[id,row.name,row.shortName,...(effectiveGeo.subTerms?.[id]||[]),...(row.keywords||[])];
+      if(terms.some(x=>poolAdmText(x)===token)) parents.push({regionId:row.regionId,subRegionId:id});
+    }
+    places.push({term:token,parents});
+  }
+  const unrestricted=[...regions,...subs].some(x=>x.token==='全大陆')||places.some(x=>x.term==='全大陆');
+  const unresolved=[...regions,...subs].filter(x=>!x.id&&x.token!=='全大陆').map(x=>x.token).concat(places.filter(x=>!x.parents.length&&x.term!=='全大陆').map(x=>x.term));
+  const wholeRegionIds=unrestricted?allRegions:poolAdmUnique(regions.map(x=>x.id));
+  const regionIds=poolAdmUnique([...wholeRegionIds,...subs.map(x=>effectiveGeo.subRegionById?.[x.id]?.regionId),...places.flatMap(p=>p.parents.map(x=>x.regionId))]);
+  const subRegionIds=poolAdmUnique(subs.map(x=>x.id).filter(Boolean));
+  const excludedRegionIds=poolAdmList(fields['排除大区']).map(x=>poolAdmResolveToken(x,'region',effectiveGeo)).filter(Boolean);
+  const excludedSubRegionIds=poolAdmList(fields['排除子区']).map(x=>poolAdmResolveToken(x,'subregion',effectiveGeo)).filter(Boolean);
+  return Object.freeze({declared,unrestricted,wholeRegionIds,regionIds,subRegionIds,places:Object.freeze(places.map(x=>Object.freeze({...x,parents:Object.freeze(x.parents)}))),excludedRegionIds:poolAdmUnique(excludedRegionIds),excludedSubRegionIds:poolAdmUnique(excludedSubRegionIds),excludedPlaces:poolAdmList(fields['排除城市/区域']||fields['排除地点']),unresolved:poolAdmUnique(unresolved)});
+}
+function poolAdmMatchGeo(scope,site={}){
+  if(!scope)return true;
+  const rid=site.regionId,sid=site.geoScopeSubRegionId===undefined?site.subRegionId:site.geoScopeSubRegionId;
+  const raw=site.raw||site.siteName||'';
+  const terms=poolAdmList([...(site.landmarkTerms||[]),site.landmark?.name||'',raw]);
+  const leaf=poolAdmText(raw).split(/[·>＞/／]+/).at(-1)?.trim();
+  const hasTerm=term=>terms.includes(term)||leaf===term;
+  if(scope.excludedRegionIds?.includes(rid)||scope.excludedSubRegionIds?.includes(sid))return false;
+  if(scope.excludedPlaces?.some(hasTerm))return false;
+  if(scope.unrestricted||scope.wholeRegionIds?.includes(rid)||scope.subRegionIds?.includes(sid))return true;
+  return scope.places?.some(p=>hasTerm(p.term)&&(!p.parents.length||(!site.ambiguousLocation&&p.parents.some(x=>x.regionId===rid&&x.subRegionId===sid))))||false;
+}
+function poolAdmMonths(value){
+  const text=poolAdmText(value); if(!text||/^(?:全年皆可|全年|不限)$/.test(text))return Object.freeze({declared:Boolean(text),allowedMonths:[],excludedMonths:[],valid:true});
+  const allowed=[],excluded=[];
+  let valid=true, target=allowed;
+  for (const raw of text.split(/[、,;；]/)) {
+    let token=raw.trim();
+    if (/^(?:排除|不含|除)/.test(token)) {
+      target=excluded;
+      token=token.replace(/^(?:排除|不含|除)\s*[:：]?\s*/, '').replace(/外$/, '');
+    }
+    if (/^(?:全年皆可|全年|不限)$/.test(token)) continue;
+    const match=token.match(/^-?(\d{1,2})\s*(?:月?\s*[至到~～—–-]\s*(\d{1,2})\s*)?月$/);
+    if (!match) { valid=false; continue; }
+    const first=Number(match[1]), last=Number(match[2]??match[1]);
+    if (first<1||first>12||last<1||last>12) { valid=false; continue; }
+    for(let n=first;;n=n%12+1) { target.push(n); if(n===last) break; }
+  }
+  return Object.freeze({declared:true,allowedMonths:poolAdmUnique(allowed),excludedMonths:poolAdmUnique(excluded),valid});
+}
+function poolAdmPeriods(value){
+  const text=poolAdmText(value);if(!text||/^(?:昼夜皆可|昼夜不息|全天|不限)$/.test(text))return Object.freeze({declared:Boolean(text),allowedPeriods:[],valid:true});
+  const map=[['清晨','morning'],['早晨','morning'],['正午','noon'],['午后','noon'],['黄昏','dusk'],['傍晚','dusk'],['夜晚','night'],['深夜','night']];
+  const allowed=poolAdmUnique(map.filter(([label])=>text.includes(label)).map(([,id])=>id));
+  return Object.freeze({declared:true,allowedPeriods:allowed,valid:allowed.length>0});
+}
+function poolAdmParseSky(value){
+  const text=poolAdmText(value);if(!text||text==='无')return Object.freeze([]);
+  return Object.freeze(text.split(/\s*\+\s*/).map(group=>Object.freeze(group.split(/\s*\/\s*/).map(raw=>{let s=poolAdmText(raw),not=false;if(/^(?:排除|不含|无)/.test(s)){not=true;s=s.replace(/^(?:排除|不含|无)/,'').trim();}return Object.freeze({kind:/仅限夜间|夜晚/.test(s)?'period':'weather',value:s.replace(/^仅限夜间$/,'night'),not});}))).filter(g=>g.length));
+}
+function poolAdmMatchSky(groups,ctx={}){
+  const {base,periodId,localNames=[]}=ctx;
+  const kind=typeof base==='string'?base:base?.kind;
+  const type=kind?.startsWith('storm:')?kind.slice(6):base?.icon;
+  const storm=kind==='storm'||Boolean(kind?.startsWith('storm:'));
+  const rain=['rain','rain_light'].includes(kind)||storm&&['rain','thunder','typhoon'].includes(type);
+  const snow=kind==='snow'||storm&&type==='snow';
+  const sand=['sand','sandstorm','sand_heat'].includes(kind)||['sand','sandstorm','sand_heat'].includes(type);
+  const predicates={晴朗:kind==='clear',晴:kind==='clear',晴天:kind==='clear',多云:kind==='cloudy',阴:kind==='cloudy',雨:rain,降雨:rain,降水:rain,雨雪:rain||snow,小雨:kind==='rain_light',雪:snow,降雪:snow,雾:['mist','fog'].includes(kind),浓雾:['mist','fog'].includes(kind),起风:kind==='wind',风:kind==='wind',大风:kind==='wind',强风:kind==='wind'||storm&&type==='wind',风暴:storm,暴风:storm,暴雨:storm&&type==='rain',暴雪:storm&&type==='snow',雷暴:storm&&type==='thunder',沙暴:storm&&sand,沙尘暴:storm&&sand,风沙:sand,扬沙:sand,雨后初晴:Boolean(ctx.justCleared??base?.justCleared)};
+  return (groups||[]).every(group=>group.some(({kind:atomKind,value,not})=>{
+    if(atomKind==='period') return not?periodId!=='night':periodId==='night';
+    if(poolAdmOwn(predicates,value)) return not?!predicates[value]:predicates[value];
+    return !not&&Boolean(value)&& (localNames.includes(value)||base?.label===value||kind===value);
+  }));
+}
+function poolAdmField(entry,key){return entry?.fields?.[key]??entry?.rule?.[key]??entry?.[key];}
+function poolAdmBadge(channel,reason){return reason==='explicit_codex_only'||reason==='missing_pool_contract'||channel==='codex_only'?'仅图鉴 · 不随机刷新':channel==='companion'?'伴生日常轨':channel==='impact_only'?'按需唤醒 · 天象伴生':channel==='fixed_cycle'?'周期显现':channel==='phenology_pool'?'现象调度':channel==='weather_pool'?'天象调度':'可随机刷新';}
+function poolAdmResolve(entry,domainSpec={}){
+  const name=poolAdmText(entry?.name), domain=domainSpec.id||entry?.domain;
+  const hasContent=Boolean(name&&(entry?.body||entry?.summary||entry?.content||entry?.fields));
+  if(!hasContent)return Object.freeze({wikiEligible:false,poolEligible:false,channel:'codex_only',badgeText:'非内容档案',reason:'invalid_record',scheduleKind:'none'});
+  if(entry?.disabled)return Object.freeze({wikiEligible:true,poolEligible:false,channel:'codex_only',badgeText:'原书已停用',reason:'disabled',scheduleKind:'none'});
+  const explicit=[poolAdmField(entry,'刷新模式'),poolAdmField(entry,'入池策略'),poolAdmField(entry,'调度模式'),poolAdmField(entry,'生态定位')].find(v=>poolAdmText(v));
+  const ex=poolAdmText(explicit);
+  let channel=null,reason='admitted',scheduleKind='random';
+  if(/^(仅图鉴|不入池|不刷新|静态|剧情唯一|按需唤醒)$/.test(ex)){channel='codex_only';reason='explicit_codex_only';scheduleKind='none';}
+  else if(ex&&domain==='creature'&&/魔宠|使魔|伴生/.test(ex)){channel='companion';}
+  else if(/^(周期固定|星历固定)$/.test(ex)&&domain==='weather'&&entry.rule?.pool?.channel==='global_fixed'){channel='weather_pool';reason='fixed_cycle';scheduleKind='fixed_cycle';}
+  else if(ex){channel='codex_only';reason='unsupported_channel';scheduleKind='none';}
+  else if(domainSpec.defaultChannel==='impact_only'){channel='impact_only';reason='domain_on_demand';scheduleKind='none';}
+  else if(entry?.geoScope?.declared&&!entry.geoScope.unrestricted&&!entry.geoScope.wholeRegionIds?.length&&!entry.geoScope.subRegionIds?.length&&!entry.geoScope.places?.some(p=>p.parents.length)&&entry.rule?.pool?.channel!=='global_fixed'){channel='codex_only';reason='empty_geo_scope';scheduleKind='none';}
+  else if(entry?.rule?.pool?.randomEligible===false||typeof domainSpec.hasPoolPrerequisites==='function'&&!domainSpec.hasPoolPrerequisites(entry)){channel='codex_only';reason='missing_pool_contract';scheduleKind='none';}
+  else if(domain==='weather'&&entry?.rule?.pool?.channel==='global_fixed'){channel='weather_pool';reason='fixed_cycle';scheduleKind='fixed_cycle';}
+  else if(domain==='creature'&&/魔宠|使魔|伴生/.test(String(poolAdmField(entry,'生物分类')||entry.classification||''))){channel='companion';}
+  else channel=domainSpec.classifyChannel?domainSpec.classifyChannel(entry):domain==='weather'?'weather_pool':domain==='phenology'?'phenology_pool':domain==='creature'?'wild_encounter':domainSpec.defaultChannel||'wild_encounter';
+  const poolEligible=!['codex_only','impact_only'].includes(channel);
+  return Object.freeze({wikiEligible:true,poolEligible,channel,badgeText:poolAdmBadge(channel,reason),reason,scheduleKind});
+}
+const resolvePoolAdmission=poolAdmResolve,parseV2DisjointGeo=poolAdmParseGeo;
+module.exports={poolAdmResolve,poolAdmParseGeo,poolAdmMatchGeo,poolAdmMonths,poolAdmPeriods,poolAdmParseSky,poolAdmMatchSky,resolvePoolAdmission,parseV2DisjointGeo};

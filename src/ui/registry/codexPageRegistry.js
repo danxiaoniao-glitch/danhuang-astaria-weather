@@ -337,7 +337,7 @@ function createCodexPageRegistry(ctx) {
 
     if (shell.headDiv) {
       shell.headDiv._awKey = null;
-      shell.headDiv.innerHTML = `<div class="aw-card-title">阿斯塔利亚 · 世界 Demo <span class="aw-note-muted">${esc(pageName)}</span> <span class="aw-tag-pill">渲染异常</span></div>
+      shell.headDiv.innerHTML = `<div class="aw-card-title">阿斯塔利亚 · 世界 <span class="aw-note-muted">${esc(pageName)}</span> <span class="aw-tag-pill">渲染异常</span></div>
         <button type="button" class="aw-close-btn" data-aw-cx="close" data-aw-cx-act="close" aria-label="关闭图鉴">×</button>`;
       const closeBtn = shell.headDiv.querySelector('[data-aw-cx-act="close"], [data-aw-cx="close"]');
       if (closeBtn) {

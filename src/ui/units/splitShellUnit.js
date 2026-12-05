@@ -1,4 +1,4 @@
-const { esc } = require('../host/domUtils');
+const { esc, isCovenantSignedForCurrentVersion } = require('../host/domUtils');
 const { COVENANT_CLAUSES } = require('../../devEditor');
 
 const CODEX_THEMES = [
@@ -29,7 +29,9 @@ function renderCodexHero(codexModal, ctx, replay) {
   if (!doc?.createElement) return;
   const stage = UI.codexHeroStage;
   const title = stage === 0 ? '项目创作者' : '致谢帮助者';
-  const detail = stage === 0 ? '蛋黄鸟派 · 鼠鼠剧终' : '宇宙设定支持：fiona<br>魔兽系统支持：hkg3<br>图鉴立绘提供：大白兔泡芙';
+  const detail = stage === 0
+    ? '蛋黄鸟派 · 鼠鼠剧终<div class="aw-hero-heart-note">喜欢《阿斯塔利亚 · 世界》的话，记得去帖子和创意工坊点个心哦</div>'
+    : '宇宙设定支持：fiona<br>魔兽系统支持：hkg3<br>图鉴立绘提供：大白兔泡芙';
   const hero = old || doc.createElement('div');
   hero.className = 'aw-codex-hero';
   hero.setAttribute('data-aw-codex-hero', String(stage + 1));
@@ -836,7 +838,11 @@ function updateWorkbenchShellHeader(shell, headerCfg) {
           ) {
             UI.devActiveDomain = targetDomain;
           }
-          if (isPlayer && !UI.covenantSigned) {
+          const signedForVer = typeof isCovenantSignedForCurrentVersion === 'function'
+            ? isCovenantSignedForCurrentVersion(UI)
+            : Boolean(UI.covenantSigned);
+          if (isPlayer && !signedForVer) {
+            UI.covenantSigned = false;
             UI._covChecks = (COVENANT_CLAUSES || []).map(() => false);
             if (c.pageRegistry && typeof c.pageRegistry.pushSubview === 'function') {
               c.pageRegistry.pushSubview('covenant');

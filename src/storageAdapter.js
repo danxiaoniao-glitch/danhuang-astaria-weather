@@ -85,6 +85,14 @@ function createChatVarVault(host) {
       const rows = vars[key];
       if (Array.isArray(rows)) patch[key] = rows.filter(row => Number.isSafeInteger(row?.floor) && row.floor <= cutoff);
     }
+    const cues=vars.astaria_next_turn_cues_v1;
+    if(Array.isArray(cues)&&cues.some(row=>row?.status==='consumed'&&row.consumedAtMsgId>cutoff)) {
+      patch.astaria_next_turn_cues_v1=cues.map(row=>{
+        if(row?.status!=='consumed'||!(row.consumedAtMsgId>cutoff))return row;
+        const {consumedAtMsgId,deliveryId,...queued}=row;
+        return {...queued,status:'queued'};
+      });
+    }
     const pins=vars.astaria_weather_chase_pins;
     if(pins&&Array.isArray(pins.items))patch.astaria_weather_chase_pins={...pins,items:pins.items.filter(item=>Number(item?.activeFromMsgId??0)<=cutoff)};
     const landmarks=vars.astaria_custom_landmarks;
@@ -134,11 +142,19 @@ function createUiLayoutVault(storage) {
       if (fallback.has(key)) return fallback.get(key);
       try { return storage?.getItem(key) ?? null; } catch (e) { return null; }
     },
+    setPersistentItem(key,value) {
+      try {
+        if(typeof storage?.setItem!=='function')return false;
+        if (storage.setItem(key, String(value)) === false) return false;
+        fallback.delete(key);
+        return true;
+      } catch { return false; }
+    },
     setItem(key, value) {
       const text = String(value);
       try {
         if (typeof storage?.setItem === 'function') {
-          storage.setItem(key, text);
+          if (storage.setItem(key, text) === false) return false;
           fallback.delete(key);
           return true;
         }
@@ -160,6 +176,40 @@ function createUiLayoutVault(storage) {
   };
 }
 
+const W3_WAKE_QUOTA_KEY = 'aw_wake_quota_v1';
+const W3_WAKE_QUOTA_FIELDS = Object.freeze({
+  greenLightScanFloors: [4, 1, 10], greenLightScanCharsPerFloor: [3000, 500, 12000],
+  greenLightCooldownTurns: [2, 0, 8], greenLightMaxTotal: [4, 1, 10], greenLightTokenBudget: [800, 200, 2000],
+  capPlant: [2, 0, 5], capMaterial: [2, 0, 5], companionMaxPerTurn: [2, 0, 3], capMonsterBlue: [2, 0, 3], capWeatherPheno: [1, 0, 3]
+});
+const W3_WAKE_QUOTA_DEFAULT = Object.freeze({version:1,revision:0,greenLightScanFloors:4,greenLightScanCharsPerFloor:3000,greenLightCooldownTurns:2,greenLightAllowAliases:true,greenLightMaxTotal:4,greenLightTokenBudget:800,capPlant:2,capMaterial:2,companionMaxPerTurn:2,capMonsterBlue:2,capWeatherPheno:1});
+const W3_WAKE_QUOTA_ALIASES = Object.freeze({scanFloors:'greenLightScanFloors',scanCharsPerFloor:'greenLightScanCharsPerFloor',cooldownTurns:'greenLightCooldownTurns',allowAliases:'greenLightAllowAliases',maxTotalItems:'greenLightMaxTotal',tokenBudget:'greenLightTokenBudget'});
+let w3WakeWriteQueue = Promise.resolve();
+function w3WakeQuotaValid(key, value) {
+  if (key === 'greenLightAllowAliases') return typeof value === 'boolean';
+  const limits = W3_WAKE_QUOTA_FIELDS[key];
+  return Number.isInteger(value) && Boolean(limits)
+    && ((key === 'greenLightScanCharsPerFloor' && value === 0) || (value >= limits[1] && value <= limits[2]));
+}
+
+function w3WakeQuotaNormalize(raw) {
+  const out = { ...W3_WAKE_QUOTA_DEFAULT };
+  if (!vaultRecord(raw) || (raw.version != null && raw.version !== 1)) return Object.freeze(out);
+  for (const [oldKey, key] of Object.entries(W3_WAKE_QUOTA_ALIASES)) {
+    if (w3WakeQuotaValid(key, raw[oldKey])) out[key] = raw[oldKey];
+  }
+  for (const key of ['plant', 'material', 'companion', 'monsterBlue', 'weatherPheno']) {
+    const field = key === 'companion' ? 'companionMaxPerTurn' : `cap${key[0].toUpperCase()}${key.slice(1)}`;
+    const value = raw.perDomainCap?.[key];
+    if (w3WakeQuotaValid(field, value)) out[field] = value;
+  }
+  for (const key of [...Object.keys(W3_WAKE_QUOTA_FIELDS), 'greenLightAllowAliases']) {
+    if (w3WakeQuotaValid(key, raw[key])) out[key] = raw[key];
+  }
+  if (Number.isSafeInteger(raw.revision) && raw.revision >= 0) out.revision = raw.revision;
+  return Object.freeze(out);
+}
+
 const W3_FREQUENCY_KEY = 'aw_freq_regulator_v1';
 const W3_FREQUENCY_FIELDS = Object.freeze(['weatherFreqMult','phenologyFreqMult','creatureFreqMult','floraEchoFreqMult']);
 const W3_FREQUENCY_PRESETS = Object.freeze({restrained:.5,balanced:1,rich:1.35,dense:1.8});
@@ -168,8 +218,9 @@ function vaultFrequencyPreset(preset = 'balanced') {
   return {version:1,preset,...Object.fromEntries(W3_FREQUENCY_FIELDS.map(key=>[key,W3_FREQUENCY_PRESETS[preset]]))};
 }
 
-function createSharedPrefsStore(layout, legacy) {
+function createSharedPrefsStore(layout, legacy, {wakeLock, requireWakeLock=false} = {}) {
   const key = '__astaria_weather_prefs__';
+  const sharedKey = 'aw_prefs_v1';
   const bool = fallback => value => typeof value === 'boolean' ? value : fallback;
   const pick = choices => value => choices.includes(value) ? value : choices[0];
   const number = (fallback, min, max, zero = false) => value => Number.isFinite(value)
@@ -181,13 +232,21 @@ function createSharedPrefsStore(layout, legacy) {
     memoHeightPct: number(0, 40, 94, true)
   };
   const listeners = new Set();
+  const wakeQuotaListeners = new Set();
   function readUi() {
     try {
       const saved = JSON.parse(layout.getItem(key) || '{}');
       return vaultRecord(saved) ? saved : {};
     } catch (e) { return {}; }
   }
+  function readShared() {
+    try {
+      const saved = JSON.parse(layout.getItem(sharedKey) || '{}');
+      return vaultRecord(saved) ? saved : {};
+    } catch { return {}; }
+  }
   function get(name) {
+    if (name === 'debugInjectionLog') return readShared().debugInjectionLog === true;
     if (Object.hasOwn(legacy, name)) return legacy[name].read();
     const saved = readUi();
     if (name === 'modMemoBook' && String(saved.prefsVer || '') < '1.5.3' && saved.memoExplicit !== true) return false;
@@ -197,7 +256,9 @@ function createSharedPrefsStore(layout, legacy) {
     const ui = readUi();
     let changed = false;
     for (const [name, value] of Object.entries(partial)) {
-      if (Object.hasOwn(legacy, name)) legacy[name].write(value);
+      if (name === 'debugInjectionLog') {
+        layout.setItem(sharedKey, JSON.stringify({ ...readShared(), debugInjectionLog: value === true }));
+      } else if (Object.hasOwn(legacy, name)) legacy[name].write(value);
       else if (Object.hasOwn(normalize, name)) {
         ui[name] = normalize[name](value);
         if (name === 'modMemoBook') ui.memoExplicit = true;
@@ -208,7 +269,7 @@ function createSharedPrefsStore(layout, legacy) {
     refresh();
   }
   function snapshot() {
-    return Object.freeze(Object.fromEntries([...Object.keys(normalize), ...Object.keys(legacy)].map(name => [name, get(name)])));
+    return Object.freeze(Object.fromEntries([...new Set([...Object.keys(normalize), ...Object.keys(legacy), 'debugInjectionLog'])].map(name => [name, get(name)])));
   }
   let last = snapshot();
   function refresh() {
@@ -219,6 +280,47 @@ function createSharedPrefsStore(layout, legacy) {
   }
   const geoKey='__aw_geo_overlay_local_v1__';
   let triggerFrequency = Object.freeze(vaultFrequencyPreset());
+  let wakeQuota;
+  try { wakeQuota = w3WakeQuotaNormalize(JSON.parse(layout.getItem(W3_WAKE_QUOTA_KEY) || 'null')); } catch { wakeQuota = W3_WAKE_QUOTA_DEFAULT; }
+  function getWakeQuotaConfig() { return w3WakeQuotaNormalize(wakeQuota); }
+  function setWakeQuotaConfig(patch={}, opts={}) {
+    if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return Promise.reject(new TypeError('Invalid wake quota patch'));
+    const expected = opts.expectedRevision;
+    const changes = Object.entries(patch);
+    const write = () => {
+      let saved;
+      try { saved = JSON.parse(layout.getItem(W3_WAKE_QUOTA_KEY)||'null'); } catch { saved=null; }
+      if(saved?.version!=null&&saved.version!==1)throw Object.assign(new Error('Unsupported wake quota version'),{code:'WAKE_QUOTA_VERSION'});
+      const current = w3WakeQuotaNormalize(saved);
+      if (expected !== undefined && expected !== current.revision) { const error = new Error('WAKE_QUOTA_CONFLICT'); error.code='WAKE_QUOTA_CONFLICT'; error.current=current; throw error; }
+      const nextRaw = {...current};
+      for (const [key, value] of changes) {
+        if (!Object.hasOwn(W3_WAKE_QUOTA_FIELDS, key) && key !== 'greenLightAllowAliases') throw new RangeError(`Unknown wake quota key: ${key}`);
+        if (!w3WakeQuotaValid(key, value)) throw new RangeError(`Invalid wake quota: ${key}`);
+        nextRaw[key] = value;
+      }
+      const candidate=w3WakeQuotaNormalize(nextRaw);
+      if (Object.keys(W3_WAKE_QUOTA_DEFAULT).every(key => candidate[key] === current[key])) return current;
+      if (current.revision === Number.MAX_SAFE_INTEGER) throw new RangeError('Wake quota revision exhausted');
+      const next=w3WakeQuotaNormalize({...nextRaw,revision:current.revision+1});
+      const persist=layout.setPersistentItem||layout.setItem;
+      if (persist.call(layout,W3_WAKE_QUOTA_KEY,JSON.stringify(next))!==true) throw new Error('Could not persist wake quota');
+      wakeQuota=next; refresh();
+      for (const listener of wakeQuotaListeners) { try { listener(next); } catch {} }
+      return next;
+    };
+    if(wakeLock)return Promise.resolve().then(()=>wakeLock(W3_WAKE_QUOTA_KEY,write));
+    if(requireWakeLock)return Promise.reject(Object.assign(new Error('WAKE_QUOTA_LOCK_UNAVAILABLE'),{code:'WAKE_QUOTA_LOCK_UNAVAILABLE'}));
+    return (w3WakeWriteQueue=w3WakeWriteQueue.catch(()=>undefined).then(write));
+  }
+  function refreshWakeQuota() {
+    let saved;
+    try { saved=JSON.parse(layout.getItem(W3_WAKE_QUOTA_KEY)||'null'); } catch { return; }
+    if(saved?.version!==1||!Number.isSafeInteger(saved.revision)||saved.revision<=wakeQuota.revision)return;
+    wakeQuota=w3WakeQuotaNormalize(saved);
+    for(const listener of wakeQuotaListeners){try{listener(wakeQuota);}catch{}}
+  }
+  function resetWakeQuotaConfig(opts={}) { const patch=Object.fromEntries(Object.keys(W3_WAKE_QUOTA_FIELDS).map(key=>[key,W3_WAKE_QUOTA_DEFAULT[key]])); patch.greenLightAllowAliases=true; return setWakeQuotaConfig(patch,opts); }
   try {
     const saved = JSON.parse(layout.getItem(W3_FREQUENCY_KEY) || 'null');
     if (saved?.version === 1 && W3_FREQUENCY_FIELDS.every(key=>typeof saved[key] === 'number' && Number.isFinite(saved[key]) && saved[key]>=0 && saved[key]<=2)) {
@@ -246,12 +348,14 @@ function createSharedPrefsStore(layout, legacy) {
     return triggerFrequency = Object.freeze(next);
   }
   return { get, patch, refresh, snapshot,
+    getWakeQuotaConfig, setWakeQuotaConfig, resetWakeQuotaConfig, refreshWakeQuota,
     getTriggerFrequencyConfig: () => triggerFrequency,
     setTriggerFrequencyConfig,
     resetTriggerFrequencyConfig: () => setTriggerFrequencyConfig({preset:'balanced'}),
     getLocalGeoPatch() {try{return JSON.parse(layout.getItem(geoKey)||'null');}catch{return null;}},
     setLocalGeoPatch(value) {return (value===null?layout.removeItem(geoKey):layout.setItem(geoKey,JSON.stringify(value)))===true;},
-    subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); } };
+    subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+    subscribeWakeQuota(listener) { if (typeof listener !== 'function') throw new TypeError('Invalid wake quota subscriber'); wakeQuotaListeners.add(listener); return () => wakeQuotaListeners.delete(listener); } };
 }
 
 function createJsonPreferences(storage) {
@@ -266,4 +370,4 @@ function createJsonPreferences(storage) {
   };
 }
 
-module.exports = { createJsonPreferences, CREATURE_ENABLED_KEY, CREATURE_MODES_KEY, CREATURE_MUTED_KEY, createChatVarVault, createSharedPrefsStore, createUiLayoutVault, resolveAstariaStorage };
+module.exports = { W3_WAKE_QUOTA_KEY, createJsonPreferences, CREATURE_ENABLED_KEY, CREATURE_MODES_KEY, CREATURE_MUTED_KEY, createChatVarVault, createSharedPrefsStore, createUiLayoutVault, resolveAstariaStorage };

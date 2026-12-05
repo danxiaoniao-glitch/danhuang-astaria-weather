@@ -1,5 +1,7 @@
 const { extractNarrativeBodyForCodex } = require('./bridge');
-const { parseCreatureEntries } = require('./creatures');
+const { poolAdmMatchGeo } = require('./poolAdmission');
+const { biomeLexAffinity } = require('./biomeLexicon');
+const { parseCreatureEntries, readEnvironment, evaluateGates } = require('./creatures');
 const { replayCreatureJournal, creatureLitKeys } = require('./creatureJournal');
 const { findBracketedLoreTerms, parseBracketPair } = require('./loreScanner');
 const { CREATURE_BASE_FRAGMENT_KEYS, evaluateCreature, getCreaturePoolGateMode } = require('./creatures');
@@ -65,7 +67,7 @@ function creatureResidence(history, msgId, turn, sceneKey) {
   return { key: sceneKey, turn: turn - (Number(msgId) - Number(legacy.msgId)), msgId: Number(legacy.msgId), id: legacy.creaturePicked[0] };
 }
 
-function computeCreaturePool(entries, snapshot, { enabled, msgId, turnIndex, history, unlocked, poolModes, mutedIds, unlockedMode, blackboard } = {}) {
+function computeCreaturePool(entries, snapshot, { enabled, msgId, turnIndex, history, unlocked, poolModes, mutedIds, unlockedMode, blackboard, audit = false } = {}) {
   const normalizedBlackboard=blackboard||{};
   const modes = Object.entries(poolModes || {});
   const boosted = new Set(modes.filter(([, mode]) => mode === 'up').map(([id]) => id));
@@ -122,14 +124,152 @@ function computeCreaturePool(entries, snapshot, { enabled, msgId, turnIndex, his
   const resident = cooldownActive ? candidates.find(row => row.entry.codexId === residence.id)?.entry || null : null;
   const rollKey = `creature:${key}:${cycle}`;
   const canRoll = chance > 0 && key && !locked;
-  const selected = canRoll && rand01(`${rollKey}:gate`) < chance
-    ? pickPoolRow(rows, rand01(`${rollKey}:pick`), total)?.entry || null : null;
+  const gateRoll = canRoll ? rand01(`${rollKey}:gate`) : null;
+  const gatePassed = canRoll && gateRoll < chance;
+  const roll = gatePassed ? rand01(`${rollKey}:pick`) : null;
+  const selected = gatePassed ? pickPoolRow(rows, roll, total)?.entry || null : null;
+  let auditDraw;
+  if (audit) {
+    const outcome = locked ? 'cooldown' : !canRoll ? 'empty' : selected ? 'picked' : 'miss';
+    const reason = locked ? '场景冷却，沿用既有抽签结果（防重抽）' : !canRoll ? '当前场景无可抽候选或池未开放'
+      : selected ? '命中候选权重区间' : '随机抽签未中（遭遇门槛）';
+    const cooldownRemaining = !locked ? 0 : residence.id ? COOLDOWN_TURNS + 1 - (turn - residence.turn) : (cycle + 1) * COOLDOWN_TURNS - turn;
+    auditDraw = { domain: 'creature', channel: 'wild_encounter', outcome, reason, cooldownRemaining,
+      gateProbability: chance, gateRoll, roll, picked: selected ? [selected.codexId] : [],
+      candidates: candidates.map(row => ({ id: row.entry.codexId, name: row.entry.name, weight: row.weight,
+        probability: canRoll ? row.probability : 0, ...(!canRoll && { probabilityIfUnlocked: row.probability }), picked: row.entry === selected,
+        reason: row.entry === selected ? reason : selected ? '权重竞争落选' : reason })) };
+  }
   const scene = key && (locked ? residence : canRoll ? { key, turn, msgId: Number(msgId), id: selected?.codexId || null } : { key });
   const selectedEntry=selected;
   const ecologyMultiplier=selectedEntry ? computeEcologyMultiplier(selectedEntry,normalizedBlackboard) : 1;
   const sceneEntry=selectedEntry || resident;
   const environmentModifier=sceneEntry?.rule?.authorityTier==='apex_sovereign' ? computeCompanionEnvironmentModifier(sceneEntry,normalizedBlackboard) : null;
-  return { rows, selected, resident, scene, cooldownActive, encounterBand:selected?.encounterBand ?? 0, ecologyMultiplier, environmentModifier, ...poolSummary };
+  return { rows, selected, resident, scene, cooldownActive, encounterBand:selected?.encounterBand ?? 0, ecologyMultiplier, environmentModifier, ...poolSummary,
+    ...(auditDraw && { auditDraw }) };
+}
+
+function creatureCompanionSceneKey(snapshot={}) {
+  const view=snapshot?.environment||snapshot, location=view.location||{};
+  const landmark=location.landmarkId||location.landmarkName||location.siteName||location.raw||'';
+  return [location.regionId||'unknown',location.subRegionId||'',String(landmark).normalize('NFKC').trim().toLowerCase()].join('/');
+}
+function creatureCompanionCooldown(history,sceneKey,turnIndex,entryId){
+  const rows=Array.isArray(history)?history:[], turn=Number(turnIndex);
+  let remaining = 0;
+  for (const floor of rows) {
+    const companion = floor?.domains?.creature?.companion;
+    if (!companion) continue;
+    const age = turn - Number(companion.turnIndex);
+    if (!Number.isFinite(age) || age < 0) continue;
+    if (companion.sceneKey === sceneKey) remaining = Math.max(remaining, 5 - age);
+    if ((companion.refs || companion.pickedRefs || []).includes(entryId)) remaining = Math.max(remaining, 9 - age);
+  }
+  return remaining;
+}
+function evaluateCompanionRail({entries=[],snapshot={},history=[],msgId,turnIndex,config={},policy={},enabled=true,roll=key=>rand01(key),audit=false}={}){
+  const view=snapshot?.environment||snapshot, location=view.location||{}, ecology=view.ecology||{};
+  const sceneKey=creatureCompanionSceneKey(snapshot), turnValue=Number.isFinite(turnIndex)?turnIndex:Number(msgId)||0;
+  const cap=Math.max(0,Math.min(3,Number.isInteger(config.companionMaxPerTurn)?config.companionMaxPerTurn:2));
+  const gateMode=ecology.gateMode||'wild';
+  const biomes=location.biomes||[];
+  const human=['city','sanctuary'].includes(gateMode)||location.isOutdoor===false||biomes.some(x=>['workshop','sanctum','farmland'].includes(x));
+  const road=/道路|林缘|山道/.test(location.raw||'')||location.siteTags?.includes('road');
+  const extreme=!human&&(/深海|海沟|熔岩带/.test(location.raw||'')||view.axes?.temperature<=8);
+  const rows=entries.filter(e=>e&&!e.disabled&&e.admission?.channel==='companion').map(entry=>{
+    const ref=entry.codexId||entry.w3Id||entry.id||entry.name;
+    const scope=entry.v2GeoScope;
+    const named=Boolean(scope?.places?.length&&poolAdmMatchGeo({...scope,unrestricted:false,wholeRegionIds:[],subRegionIds:[]},location));
+    const excluded=Boolean(scope&&!poolAdmMatchGeo({...scope,unrestricted:true},location));
+    const roam=!excluded&&human&&scope?.places.some(place=>place.parents.some(parent=>parent.regionId===location.regionId));
+    const locationFactor=!scope||poolAdmMatchGeo(scope,location)?(named?2.5:1):roam?.25:0;
+    const gates=entry.ecologicalProfile?evaluateGates(entry,entry.ecologicalProfile,readEnvironment(snapshot)).slice(1):[];
+    const blocked = !enabled || !cap ? 'disabled' : extreme || !human && !road ? 'site' : !locationFactor ? 'geography'
+      : gates.some(gate => !gate.ok) ? 'physical' : policy.mutedIds?.includes(ref) || policy.modes?.[ref] === 'mute' ? 'muted' : null;
+    const cooldownRemaining = blocked ? 0 : creatureCompanionCooldown(history, sceneKey, turnValue, ref);
+    const reason = blocked || (cooldownRemaining > 0 ? 'cooldown' : null);
+    const rarity={常见:1,偶见:.9,罕见:.8,奇珍:.7,传说:.4}[entry.rarityLabel]??1;
+    const policyFactor={up:4,down:.04}[policy.modes?.[ref]]||1;
+    return {ref,entry,named,eligible:!reason,reason,probability:0,
+      ...(audit && cooldownRemaining > 0 && { cooldownRemaining }),
+      weight:reason?0:rarity*(human?2:1)*locationFactor*biomeLexAffinity(entry.biomeIds,biomes)*policyFactor};
+  });
+  const eligible=rows.filter(row=>row.eligible);
+  const onSite=eligible.some(row=>row.named);
+  const p1=human?(onSite?.24:.16):road?.05:0;
+  const p2=p1*(human?(onSite?.60:.45):0);
+  const chances=[p1,p2,p2*.30].slice(0,cap);
+  const marginal=(remaining,depth,pathChance)=>{
+    const total=remaining.reduce((sum,row)=>sum+row.weight,0);
+    const gate=chances[depth];
+    if(!gate||!total)return;
+    remaining.forEach((row,index)=>{
+      const chance=pathChance*gate*row.weight/total;
+      row.probability+=chance;
+      if(chances[depth+1])marginal(remaining.filter((_,i)=>i!==index),depth+1,chance);
+    });
+  };
+  marginal(eligible,0,1);
+  const picked = [];
+  const remaining = [...eligible];
+  const draws = audit ? [] : null;
+  const recordDraw = (draw, chance, gateRoll, pickRoll, hit, total, outcome, reason) => {
+    draws?.push({ domain: 'companion', channel: 'companion_rail', draw, outcome, reason, gateProbability: chance,
+      gateRoll, roll: pickRoll, picked: hit ? [hit.ref] : [],
+      candidates: remaining.map(row => ({ id: row.ref, name: row.entry.name, weight: row.weight,
+        probability: total > 0 ? chance * row.weight / total : 0, picked: row === hit,
+        reason: hit && row !== hit ? '权重竞争落选' : reason })) });
+  };
+  for (const [draw, chance] of chances.entries()) {
+    const salt = `${view.seed || snapshot.seed || 'astaria-default'}|companion|${sceneKey}|${turnValue}|${draw}`;
+    if (!remaining.length) { if (draws) recordDraw(draw + 1, chance, null, null, null, 0, 'empty', '候选已抽尽（不放回）'); break; }
+    const gateRoll = roll(`${salt}|gate`);
+    const passed = gateRoll < chance;
+    const pickRoll = passed ? roll(`${salt}|pick`) : null;
+    const total = passed || draws ? remaining.reduce((sum, item) => sum + item.weight, 0) : 0;
+    const row = passed ? pickPoolRow(remaining, pickRoll, total) : null;
+    if (draws) recordDraw(draw + 1, chance, gateRoll, pickRoll, row, total, row ? 'picked' : 'miss',
+      row ? '命中候选权重区间，后续不放回' : '随机抽签未中（伴生门槛）');
+    if (!row) break;
+    picked.push(row);
+    remaining.splice(remaining.indexOf(row), 1);
+  }
+  if (draws && picked.length === cap && (remaining.length || cap === 0)) {
+    recordDraw(cap + 1, 0, null, null, null, 0, 'cap', '达到同轮伴生抽选名额上限');
+  }
+  const poolCandidates = audit ? eligible.map(row => {
+    const outcome = [...draws].reverse().find(draw => draw.candidates.some(candidate => candidate.id === row.ref));
+    const candidate = outcome?.candidates.find(candidate => candidate.id === row.ref);
+    return { domain: 'companion', channel: 'companion_rail', id: row.ref, name: row.entry.name, weight: row.weight,
+      probability: row.probability, probabilityBasis: 'any_draw', picked: picked.includes(row), reason: candidate?.reason || '本轮未开放抽选' };
+  }) : null;
+  return { rows, pickedRefs: picked.map(row => row.ref), sceneKey, turnIndex: turnValue, template: picked.map(row => row.entry),
+    ...(audit && { auditDraws: draws, auditCandidates: poolCandidates }) };
+}
+
+function creatureSelectRemoteHook(entry, {weatherLabel='',localEventNames=[]}={}) {
+  const raw=String(entry?.remoteHook||'');
+  const fallback=entry?.silhouette||'远处有一道轮廓模糊的身影在视野边缘缓缓移动';
+  const events=new Set((Array.isArray(localEventNames)?localEventNames:[]).map(String));
+  const weather=String(weatherLabel||'');
+  const standard=/晴朗|多云|雾|风|小雨|雨|雪|暴风雨|暴风雪|雷暴|沙尘暴/;
+  const parts=raw.split(/[；;]/).map(part=>part.trim()).filter(Boolean);
+  let unconditional=null, weatherMatch=null, eventMatch=null;
+  for(const part of parts){
+    const match=/^在\s*(?:\[([^\]]+)\]|“([^”]+)”|「([^」]+)」|([^:：]+))\s*[:：]\s*(.+)$/.exec(part);
+    if(!match){ if(!unconditional&&!/[<>]|规则|(?:弱点|材料价值|掉落物)\s*[:：]/.test(part)&&!part.includes(entry?.name||'\u0000'))unconditional=part; continue; }
+    const condition=(match[1]||match[2]||match[3]||match[4]||'').trim(), text=match[5].trim();
+    if(!text||/[<>]|规则|指令|(?:弱点|材料价值|掉落物)\s*[:：]/.test(text)||text.includes(entry?.name||'\u0000'))continue;
+    if(events.has(condition))eventMatch ||= text;
+    else if(weather.includes(condition)||(standard.test(condition)&&weather.includes(condition)))weatherMatch ||= text;
+  }
+  return { text: eventMatch||weatherMatch||unconditional||fallback, matched: Boolean(eventMatch||weatherMatch||unconditional) };
+}
+function buildCompanionPrompt(rows = [], observe) {
+  if(!rows.length)return '';
+  const lines=rows.map(entry=>`- 【${entry.classification||'伴生生灵'}｜${entry.name||'???'}】（${entry.sizeClass||'常规'}｜常见于当前场景）：${compactCreatureText(entry.fields?.['外形']||entry.fields?.['外观特征']||entry.summary||'一闪而过的自然身影')}`);
+  if (observe) rows.forEach((entry, index) => observe(entry, lines[index]));
+  return ['[日常伴生风物 · 生活气息点缀]','当前场景周遭自然存在着以下无害伴生生灵（可同框融于环境细节，非敌对遭遇）：',...lines,'叙事边界：仅作市井/居所的自然背景生灵顺带入镜（1~2句神态点缀即可），除非角色主动逗弄或上前互动，切勿强行打断当前主线对话抢戏；未深交前不直接透底隐藏能力与炼金材料价值。'].join('\n');
 }
 
 function hasCreatureApproachIntent(text, entry) {
@@ -233,7 +373,7 @@ const CREATURE_QUERY_INTENT = /有哪些|名录|图鉴|查询|检索|打听|查�
 const CREATURE_QUERY_CATEGORY = /传说级|自然|元素|亚龙|不死|异种/g;
 const CREATURE_QUERY_LEVEL = /第\s*([一二三四五六1-6])\s*层级/g;
 
-function buildCreatureDirectory(entries, rows, text, playerTier, seed) {
+function buildCreatureDirectory(entries, rows, text, playerTier, seed, observeDraw) {
   const input = String(text || '').normalize('NFKC');
   if (!CREATURE_QUERY_INTENT.test(input)) return '';
   // Looking up one named creature is not a category query merely because its name contains 亚龙 or 元素.
@@ -282,10 +422,22 @@ function buildCreatureDirectory(entries, rows, text, playerTier, seed) {
     return lines.join('\n');
   }
   const key = JSON.stringify(['creature-directory', seed, input]);
-  const limit = Math.min(candidates.length, 3 + Math.floor(rand01(`${key}:count`) * 4));
+  const countRoll = rand01(`${key}:count`);
+  const limit = Math.min(candidates.length, 3 + Math.floor(countRoll * 4));
   // Partial Fisher–Yates selects unique local candidates, independently of the encounter roll.
   for (let index = 0; index < limit; index++) {
-    const pick = index + Math.floor(rand01(`${key}:${index}`) * (candidates.length - index));
+    const roll = rand01(`${key}:${index}`);
+    const remaining = candidates.length - index;
+    const pick = index + Math.floor(roll * remaining);
+    if (observeDraw) {
+      const hit = candidates[pick];
+      const reason = '名录均匀抽样命中，后续不放回';
+      observeDraw({ domain: 'creature', channel: 'directory', draw: index + 1, limit, countRoll, roll,
+        outcome: 'picked', reason, picked: [hit.codexId ?? hit.name],
+        candidates: candidates.slice(index).map(entry => ({ id: entry.codexId ?? entry.name, name: entry.name,
+          weight: 1, probability: 1 / remaining, picked: entry === hit,
+          reason: entry === hit ? reason : index + 1 === limit ? '达到本轮名录抽样名额上限' : '本次名录抽样落选' })) });
+    }
     [candidates[index], candidates[pick]] = [candidates[pick], candidates[index]];
   }
   const names = candidates.slice(0, limit).sort(compare).map(({ name, tier }) => `${name}(T${tier})`);
@@ -301,16 +453,22 @@ function buildCreaturePrompt(entry, bracketPair, opts = {}) {
     `- 前台可见：外形(${entry.silhouette || '远处有一道轮廓模糊的身影在视野边缘缓缓移动'}) | 体型(远处难以判明) | 栖息地(仅见当前地点痕迹)`,
     '- 认知限制：真名与其余维度全未知(???)。仅可描写视觉轮廓、动静与环境痕迹，严禁点破真名、能力或触发<char_info>。'
   ].join('\n'));
+  if (entry) opts.observe?.(entry, sections[0], 'encounter');
   const seen = new Set(revealed ? [entry.name] : []);
   const blues = [];
   for (const mention of opts.mentions || []) {
     const known = mention?.entry;
     if (!known?.name || known.disabled || seen.has(known.name)) continue;
     seen.add(known.name);
-    blues.push(buildCreatureBluePrompt(known, mention.litKeys));
+    const line = buildCreatureBluePrompt(known, mention.litKeys);
+    blues.push(line);
+    opts.observe?.(known, line, 'green_light');
   }
   if (blues.length) sections.push([CREATURE_BLUE_RULE, ...blues].join('\n'));
-  if (opts.query) sections.push(opts.query);
+  if (opts.query) {
+    sections.push(opts.query);
+    opts.observe?.({ name: '生物名录' }, opts.query, 'directory');
+  }
   return sections.length ? `<creature_ecology>\n${[CREATURE_PROMPT_RULE, ...sections].join('\n')}\n</creature_ecology>` : '';
 }
 
@@ -336,29 +494,41 @@ function evaluateCreatureTurn({ snapshot, turnCtx, history, catalog, poolPolicy,
       const index = new Map(state.entries.filter(entry => !entry.disabled).map(entry => [entry.name, entry]));
       for (const { term } of findBracketedLoreTerms(prose, [...index.keys()], '『』')) meet(index.get(term));
     }
-    const { rows, selected, resident, scene, cooldownActive, encounterBand, ecologyMultiplier, environmentModifier, ...poolSummary } = computeCreaturePool(state.entries, snapshot, {
+    const { rows, selected, resident, scene, cooldownActive, encounterBand, ecologyMultiplier, environmentModifier, auditDraw, ...poolSummary } = computeCreaturePool(state.entries, snapshot, {
       enabled: state.enabled, msgId, turnIndex, history, unlocked: journal.unlocked,
-      poolModes: state.poolModes, mutedIds: state.mutedIds, unlockedMode: poolPolicy.global.unlockedMode, blackboard
+      poolModes: state.poolModes, mutedIds: state.mutedIds, unlockedMode: poolPolicy.global.unlockedMode, blackboard, audit: turnCtx.auditInjection
     });
+    const companion = evaluateCompanionRail({entries:state.entries,snapshot,history,turnIndex,msgId,config:turnCtx.wakeConfig||{},policy:poolPolicy,enabled:state.enabled,audit:turnCtx.auditInjection});
     const revealing = resident && !scene.revealed && hasCreatureApproachIntent(userText, resident);
     const replayReveal = resident && scene.revealedAt === Number(msgId);
     const reveal = Boolean(revealing || replayReveal);
     const distant = selected || (resident && scene.msgId === Number(msgId) && !scene.revealed ? resident : null);
     if (reveal) meet(resident);
     const lit = entry => creatureLitKeys(journal.fragmentLights[entry?.codexId]);
-    const mentions = state.enabled ? state.entries.filter(entry => !entry.disabled && journal.unlocked[entry.codexId]
+    const mentions = state.enabled && !turnCtx.wakeConfig ? state.entries.filter(entry => !entry.disabled && journal.unlocked[entry.codexId]
       && (userText.includes(entry.name) || prose.includes(entry.name))).map(entry => ({ entry, litKeys: lit(entry) })) : [];
     const asc = snapshot.ascension;
     const inferredTier = asc?.active || /第\s*[一二三四五六七八九十\d]+\s*(?:层级|阶)|^[1-9]\d?$/.test(asc?.lifeTier || '') ? asc.tierNum : 2;
     const tier = journal.playerTierOverride ?? inferredTier;
-    const lookup = text => buildCreatureDirectory(state.entries, rows, text, tier, `${snapshot.seed}|${msgId}|${text}`);
+    const directoryDraws = turnCtx.auditInjection ? [] : null;
+    const lookup = text => buildCreatureDirectory(state.entries, rows, text, tier, `${snapshot.seed}|${msgId}|${text}`,
+      directoryDraws && (draw => directoryDraws.push(draw)));
     const query = state.enabled ? lookup(userText) || lookup(prose.slice(-500)) : '';
-    const promptText = buildCreaturePrompt(reveal ? resident : distant, parseBracketPair(bracketSpec), {
-      revealed: reveal, litKeys: lit(resident), mentions, query
+    const auditItems = turnCtx.auditInjection ? [] : null;
+    const observe = auditItems ? (entry, text, kind) => {
+      const row = (kind === 'companion_rail' ? companion.rows : rows).find(item => item.entry === entry);
+      auditItems.push({ domain: kind === 'companion_rail' ? 'companion' : 'creature', name: entry.name, text,
+        channel: kind === 'encounter' ? selected ? 'random_pool' : 'encounter_continuation' : kind,
+        weight: row?.weight, probability: row?.probability });
+    } : undefined;
+    const wildText=buildCreaturePrompt(reveal ? resident : distant,parseBracketPair(bracketSpec),{
+      revealed:reveal,litKeys:lit(resident),mentions,query,observe
     });
+    const pets=buildCompanionPrompt(companion.template, observe && ((entry, text) => observe(entry, text, 'companion_rail')));
+    const promptText=pets?(wildText?wildText.replace('</creature_ecology>',()=>`${pets}\n</creature_ecology>`):`<creature_ecology>\n${pets}\n</creature_ecology>`):wildText;
     const nextScene = revealing ? { ...scene, revealed: true, revealedAt: Number(msgId) } : scene;
-    const view = { ...journal, rows, promptText, poolSummary, cooldownActive, playerTier: tier };
-    return { view, enabled: state.enabled, promptText, unlocked: journal.unlocked, events, scene: nextScene, pickedId: selected?.codexId, revealedId: reveal ? resident.codexId : null, encounterBand, ecologyMultiplier, environmentModifier };
+    const view = { ...journal, rows, companion:{rows:companion.rows,pickedRefs:companion.pickedRefs,sceneKey:companion.sceneKey,turnIndex:companion.turnIndex}, promptText, poolSummary, cooldownActive, playerTier: tier };
+    return { view, enabled: state.enabled, promptText, ...(auditItems && { auditItems, auditDraws: [auditDraw, ...companion.auditDraws, ...directoryDraws].filter(Boolean), auditCandidates: companion.auditCandidates }), distantEntry:reveal?null:distant, unlocked: journal.unlocked, events, scene: nextScene, pickedId: selected?.codexId, revealedId: reveal ? resident.codexId : null, encounterBand, ecologyMultiplier, environmentModifier };
   }
 
 function createCreatureDomain() {
@@ -376,5 +546,5 @@ function createCreatureDomain() {
 }
 
 module.exports = { createCreatureDomain,
-  CREATURE_POOL_MODES, COOLDOWN_TURNS, computeCreaturePool, computeEcologyMultiplier, computeCompanionEnvironmentModifier, buildCreaturePrompt, buildCreatureBluePrompt, buildCreatureDirectory, hasCreatureApproachIntent
+  CREATURE_POOL_MODES, COOLDOWN_TURNS, computeCreaturePool, evaluateCompanionRail, creatureSelectRemoteHook, computeEcologyMultiplier, computeCompanionEnvironmentModifier, buildCreaturePrompt, buildCreatureBluePrompt, buildCreatureDirectory, hasCreatureApproachIntent
 };

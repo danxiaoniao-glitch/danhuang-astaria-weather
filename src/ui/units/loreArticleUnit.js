@@ -5,8 +5,8 @@ const { stripXsmRuleSectionsForProse } = require('../../xsmYamlCompiler');
 
 const LORE_ILLUSTRATION_KEYS = /^(?:图鉴配图|配图|插图|图片)$/;
 const LORE_JOURNAL_SKIP_KEYS = /^(?:图鉴配图|配图|插图|图片|气象图标|图标)$/;
-const LORE_RULE_SECTION_KEYS = /^(?:环境条件|触发条件|出现门限|生态偏好|抽选调度|环境修正|伴生修正|跨槽余波|体型档位|食性角色|社会习性|生态位阶|全局显现)$/;
-const LORE_META_KEYS = /^(?:天象分类|天象层级|气象层级|灾厄等级|环境推力|气象图标|图标|预报简介|地图简介|现象分类|现象性质|显现时机|现象烈度|关联趋势|适用大区|适用子区|影响大区|专属子区|精细子区|常见地带|显现地带|时令倾向|时令|季节|适用月份|触发时段|出现条件|安全度|触发倾向|源头|交融源头|源头与门槛|触发与门槛|灾厄门槛|门槛|稀有权重)$/;
+const LORE_RULE_SECTION_KEYS = /^(?:环境条件|触发条件|出现门限|生态偏好|抽选调度|环境修正|伴生修正|跨槽余波|体型档位|食性角色|社会习性|生态位阶|全局显现|三维约束|三维偏好|五槽与触发条件|寒暑|水汽|魔力|温度|湿度|烈度)$/;
+const LORE_META_KEYS = /^(?:天象分类|天象层级|气象层级|灾厄等级|环境推力|气象图标|图标|预报简介|地图简介|现象分类|现象性质|显现时机|现象烈度|关联趋势|适用大区|适用子区|出现大区|出现子区|出现城市\/区域|出现地貌|影响大区|专属子区|精细子区|常见地带|显现地带|时令倾向|时令|季节|适用月份|触发时段|天色前提|天气前提|出现条件|安全度|持续上限|触发倾向|源头|交融源头|源头与门槛|触发与门槛|灾厄门槛|门槛|稀有权重|刷新模式)$/;
 const LORE_HOOK_KEYS = /^(?:叙事钩子|旅途钩子|观测影响|余韵|交互提示)$/;
 const LORE_BODY_KEYS = /^(?:景象|跨槽改写|现象归卷|材料引路)$/;
 
@@ -94,20 +94,25 @@ function loreParseSections(raw, entryName) {
   const sections = [];
   let cur = null;
 
-  lines.forEach((orig, idx) => {
+  lines.forEach(orig => {
     const line = orig.trim();
     if (!line) return;
-    if (idx === 0 && /^[^：:]{2,18}[-—][^：:]{1,24}[：:]\s*$/.test(line)) return;
-    if (idx === 0 && entryName && line.replace(/[：:]\s*$/, '').endsWith(entryName)) return;
+    if (/^[^：:]{1,24}[-－—][^：:]{1,32}[：:]\s*$/.test(line)) return;
+    if (entryName && /[：:]\s*$/.test(line) && line.replace(/[：:]\s*$/, '').endsWith(entryName)) return;
 
     const kv = line.match(/^([^\s：:][^：:]{0,24})[：:]\s*(.*)$/);
     if (kv) {
       const k = kv[1].trim();
+      const v = kv[2].trim();
       if (LORE_RULE_SECTION_KEYS.test(k)) {
         cur = null;
         return;
       }
-      cur = { key: k, lines: kv[2] ? [kv[2]] : [] };
+      if (!v && (k.includes('-') || k.includes('—') || (entryName && k.includes(entryName)))) {
+        cur = null;
+        return;
+      }
+      cur = { key: k, lines: v ? [v] : [] };
       sections.push(cur);
     } else if (cur) {
       cur.lines.push(line);
@@ -117,7 +122,7 @@ function loreParseSections(raw, entryName) {
     }
   });
 
-  return sections;
+  return sections.filter(sec => sec && sec.lines && sec.lines.join('\n').trim().length > 0);
 }
 
 function loreResolveNoteLabel(sections, detectedLabel) {
@@ -145,11 +150,13 @@ function loreDistillFallbackBrief(entry) {
   return pub || cleanSummary || `${entry.name || '词条'}已显现。`;
 }
 
-function formatCreatureSections(entry, themeId, { mode = 'peek', canReveal = false, manual = {}, encounter = {}, peek = new Set(), browseAll = false } = {}) {
+function formatCreatureSections(entry, themeId, { mode = 'peek', canReveal = false, manual = {}, encounter = {}, peek = new Set(), browseAll = false, occultEnabled = true, occultProperty = undefined } = {}) {
   const theme = ['journal', 'parchment', 'archive', 'minimal'].includes(themeId) ? themeId : 'journal';
   const treatments = {
     核心定义: ['aw-lore-quote aw-creature-definition', '✦'],
+    生命本质: ['aw-lore-sec aw-creature-nature', '◈'],
     生态与习性: ['aw-lore-sec aw-creature-ecology', '◈'],
+    性质与神秘学定性: ['aw-lore-sec aw-creature-occult', '◈'],
     能力: ['aw-creature-abilities', '✧'],
     驯养与用途: ['aw-creature-taming', '⚒'],
     互动与用途: ['aw-creature-taming', '⚒'],
@@ -157,7 +164,10 @@ function formatCreatureSections(entry, themeId, { mode = 'peek', canReveal = fal
   };
   const groups = new Map();
   for (const fragment of entry?.fragments || []) {
-    const { key, label, group, name, text } = fragment;
+    const { key, label, group, name } = fragment;
+    let text = fragment.text;
+    const isOccultFrag = key === 'occultProperty' || label === '性质与神秘学定性';
+    if (isOccultFrag && occultEnabled === false) continue;
     const heading = group === 'ability' ? '能力' : group === 'drop' ? '材料价值' : label;
     if (!groups.has(heading)) groups.set(heading, []);
     const items = groups.get(heading);
@@ -166,7 +176,16 @@ function formatCreatureSections(entry, themeId, { mode = 'peek', canReveal = fal
     const isPeek = !isEncounter && !isManual && mode === 'peek' && peek.has(key);
     const isBrowse = !isEncounter && !isManual && !isPeek && browseAll;
     const itemLabel = group === 'field' ? label : `${heading} ${items.length + 1}`;
-    const state = isEncounter ? 'encounter' : isManual ? 'manual' : (isPeek || isBrowse) ? 'peek' : 'hidden';
+    let state = isEncounter ? 'encounter' : isManual ? 'manual' : (isPeek || isBrowse) ? 'peek' : 'hidden';
+    if (isOccultFrag) {
+      if (occultProperty !== undefined && !isPeek && !isBrowse) {
+        if (!occultProperty) {
+          state = 'hidden';
+        } else {
+          text = occultProperty;
+        }
+      }
+    }
     const attrs = `data-aw-creature-fragment="${esc(key)}" data-aw-creature-fragment-state="${state}"`;
     const clickable = canReveal && !isEncounter && (!isManual || mode === 'story') && !isBrowse;
     if (state === 'hidden') {
@@ -769,9 +788,13 @@ function formatCodexEntryIdentity(entry, domain, revealed = false) {
     || ''
   ).trim();
   const entryName = String(e.name || e.displayName || e.title || '').trim();
-  const macroCategory = typeof normalizeMacroCategory === 'function'
+  const rawMacro = typeof normalizeMacroCategory === 'function'
     ? normalizeMacroCategory(rawCategory, entryName, fallbackLabel)
     : (rawCategory.replace(/[（(][^）)]*[）)]/g, '').split(/\s*[-－—~～·/／|｜]\s*/)[0].trim() || fallbackLabel);
+  const macroCategory = String(rawMacro || fallbackLabel)
+    .replace(/[（(][^）)]*[）)]/g, '')
+    .split(/\s*[-－—~～·/／|｜]\s*/)[0]
+    .trim() || fallbackLabel;
   const rawFull = String(
     e.classification
     || (e.fields && (e.fields['植物分类'] || e.fields['材料分类'] || e.fields['生物分类']))
@@ -782,7 +805,7 @@ function formatCodexEntryIdentity(entry, domain, revealed = false) {
   const isRev = Boolean(revealed);
   return {
     macroCategory,
-    fullClassification: rawFull,
+    fullClassification: isRev ? rawFull : macroCategory,
     shortGrade,
     fullGrade: extractShortGradeLabel(e, isPlant ? 'plant' : dom, true),
     displayTitle: isRev ? (entryName || macroCategory) : `??? · 未知${macroCategory}`,
@@ -794,6 +817,97 @@ function formatCodexEntryIdentity(entry, domain, revealed = false) {
       return tail ? `[${prefix}] · ${tail}` : `[${prefix}]`;
     }
   };
+}
+
+function resolveCodexEntryPresentation(api, domain, entry, subkind) {
+  if (!entry || typeof entry !== 'object') return null;
+  const dom = String(domain || entry.domain || '').trim();
+  const sk = String(subkind || entry.subkind || entry.subdomain || (dom === 'creature' ? 'monster' : '')).trim();
+  const entryId = String(
+    entry.entryId
+    ?? (dom === 'creature' && sk === 'monster' ? entry.codexId : undefined)
+    ?? entry.id
+    ?? entry.codexId
+    ?? entry.w3Id
+    ?? entry.name
+    ?? ''
+  ).trim();
+  if (api?.codex && typeof api.codex.getEntryPresentation === 'function' && entryId) {
+    try {
+      const pres = api.codex.getEntryPresentation({
+        domain: dom,
+        ...(dom === 'creature' && sk ? { subkind: sk } : {}),
+        entryId
+      });
+      if (pres && typeof pres === 'object') return pres;
+    } catch (e) { /* fallback to entry properties */ }
+  }
+  return {
+    ref: { domain: dom, ...(dom === 'creature' && sk ? { subkind: sk } : {}), entryId },
+    isRevealed: false,
+    displayName: '???',
+    category: formatCodexEntryIdentity(entry, dom, false).macroCategory,
+    admission: entry.admission || null,
+    scheduleKind: entry.scheduleKind || (entry.admission && entry.admission.scheduleKind) || 'random',
+    probFrac: entry.admission && entry.admission.poolEligible === false ? null : null,
+    activeHere: false,
+    guaranteedHere: false,
+    occultProperty: null,
+    allowedMonths: Array.isArray(entry.allowedMonths) ? entry.allowedMonths : (Array.isArray(entry.months) ? entry.months : (Array.isArray(entry.rule?.time?.months) ? entry.rule.time.months : [])),
+    excludedMonths: Array.isArray(entry.excludedMonths) ? entry.excludedMonths : (Array.isArray(entry.rule?.excludedMonths) ? entry.rule.excludedMonths : []),
+    allowedPeriods: Array.isArray(entry.allowedPeriods) ? entry.allowedPeriods : (Array.isArray(entry.rule?.time?.allowedPeriods) ? entry.rule.time.allowedPeriods : (Array.isArray(entry.rule?.time?.periods) ? entry.rule.time.periods : [])),
+    biomeIds: Array.isArray(entry.biomeIds) ? entry.biomeIds : []
+  };
+}
+
+function formatMonthListCompact(months) {
+  const nums = [...new Set((Array.isArray(months) ? months : []).map(Number).filter(n => Number.isInteger(n) && n >= 1 && n <= 12))];
+  if (!nums.length || nums.length === 12) return '';
+  if (nums.length >= 2 && nums.every((n, i) => i === 0 || n === nums[i - 1] + 1)) {
+    return `${nums[0]}–${nums[nums.length - 1]}月`;
+  }
+  return nums.map(n => `${n}月`).join('、');
+}
+
+function formatCodexMonthsDisplay(allowedMonths, excludedMonths, rawFallback = '') {
+  const allowedStr = formatMonthListCompact(allowedMonths);
+  const excludedStr = formatMonthListCompact(excludedMonths);
+  if (allowedStr && excludedStr) return `${allowedStr}（不含 ${excludedStr}）`;
+  if (allowedStr) return allowedStr;
+  if (excludedStr) return `全年（不含 ${excludedStr}）`;
+  const text = String(rawFallback || '').trim();
+  if (!text || text === '全年皆可' || text === '全年' || text === '无') return '全年皆可';
+  const isExplicitExclude = /^(?:排除|不含|除)/.test(text);
+  const posMatches = [...text.matchAll(/(?:^|[、,，;；\s])[-−]?(\d{1,2})\s*月/g)].map(m => Number(m[1])).filter(n => n >= 1 && n <= 12);
+  if (posMatches.length > 0 && !isExplicitExclude) {
+    return formatMonthListCompact(posMatches) || '全年皆可';
+  }
+  if (posMatches.length > 0 && isExplicitExclude) {
+    return `全年（不含 ${formatMonthListCompact(posMatches)}）`;
+  }
+  return text;
+}
+
+function formatCodexPeriodsDisplay(allowedPeriods, rawFallback = '') {
+  const PERIOD_CN = { morning: '清晨', noon: '正午', dusk: '黄昏', night: '夜晚' };
+  const list = (Array.isArray(allowedPeriods) ? allowedPeriods : []).map(p => PERIOD_CN[p] || p).filter(Boolean);
+  if (list.length > 0 && list.length < 4) return list.join('、');
+  if (list.length >= 4) return '昼夜皆可';
+  const raw = String(rawFallback || '').trim();
+  return raw && raw !== '无' ? raw : '昼夜皆可';
+}
+
+function formatCodexBiomesDisplay(biomeIds, api, rawFallback = '') {
+  const ids = Array.isArray(biomeIds) ? biomeIds.filter(Boolean) : [];
+  if (ids.length > 0) {
+    const lex = api?.environment && typeof api.environment.getBiomeLexicon === 'function'
+      ? api.environment.getBiomeLexicon()
+      : null;
+    const byId = new Map(Array.isArray(lex) ? lex.map(r => [r.id, r.label]) : []);
+    const labels = ids.map(id => byId.get(id) || id).filter(Boolean);
+    if (labels.length > 0) return labels.join('、');
+  }
+  return String(rawFallback || '').trim();
 }
 
 function stripOccultClause(text, occultEnabled = true) {
@@ -878,15 +992,27 @@ function formatResourceFragmentSections(entry, themeId, fragOpts) {
     });
   }
 
-  const rawOccult = String(fields['性质与神秘学定性'] || '').trim();
-  const occultText = stripOccultClause(rawOccult, occultEnabled);
-  if (occultText) {
-    sectionDefs.push({
-      heading: '性质与神秘学定性',
-      style: 'aw-lore-sec',
-      icon: '◈',
-      items: [{ key: 'occult', label: '性质与神秘学定性', name: '', text: occultText }]
-    });
+  if (occultEnabled !== false) {
+    const authOccult = o.occultProperty !== undefined ? o.occultProperty : undefined;
+    const isOccultPeeked = peekSet.has('occult') || peekSet.has('__all__') || browseAll;
+    const rawOccult = (authOccult !== undefined && !isOccultPeeked)
+      ? String(authOccult || '').trim()
+      : String(authOccult || e.occultProperty || fields['性质与神秘学定性'] || '').trim();
+    const hasOccultInEntry = Boolean(authOccult || e.occultProperty || String(fields['性质与神秘学定性'] || '').trim());
+    if (hasOccultInEntry) {
+      sectionDefs.push({
+        heading: '性质与神秘学定性',
+        style: 'aw-lore-sec',
+        icon: '◈',
+        items: [{
+          key: 'occult',
+          label: '性质与神秘学定性',
+          name: '',
+          text: rawOccult || String(e.occultProperty || fields['性质与神秘学定性'] || '').trim(),
+          forceMask: Boolean(authOccult !== undefined && !authOccult && !isOccultPeeked)
+        }]
+      });
+    }
   }
 
   const harvestLabel = fields['获取与生长环境'] ? '获取与生长环境' : (fields['获取与保存方式'] ? '获取与保存方式' : '');
@@ -953,10 +1079,10 @@ function formatResourceFragmentSections(entry, themeId, fragOpts) {
     const itemHtmlList = [];
     for (const item of sec.items) {
       const key = String(item.key);
-      const isEnc = encounter;
-      const isMan = !isEnc && Boolean(manual[key]);
+      const isEnc = encounter && !item.forceMask;
+      const isMan = !isEnc && Boolean(manual[key]) && !item.forceMask;
       const isPk = !isEnc && !isMan && (peekSet.has(key) || peekSet.has('__all__'));
-      const isBr = !isEnc && !isMan && !isPk && browseAll;
+      const isBr = !isEnc && !isMan && !isPk && browseAll && !item.forceMask;
       const state = isEnc ? 'encounter' : (isMan ? 'manual' : ((isPk || isBr) ? 'peek' : 'hidden'));
       const attrs = `data-aw-codex-fragment="${esc(key)}" data-aw-creature-fragment="${esc(key)}" data-aw-creature-fragment-state="${state}"`;
       const clickable = canReveal && !isEnc && !isBr;
@@ -1060,6 +1186,10 @@ module.exports = {
   formatLoreFragmentSections,
   extractShortGradeLabel,
   formatCodexEntryIdentity,
+  resolveCodexEntryPresentation,
+  formatCodexMonthsDisplay,
+  formatCodexPeriodsDisplay,
+  formatCodexBiomesDisplay,
   formatResourceFragmentSections,
   renderCodexDetailCard,
   CUSTOM_DOMAIN_FIELD_SLOTS,

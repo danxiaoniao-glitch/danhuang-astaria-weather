@@ -8,34 +8,35 @@ function getAwStudioCss() {
       }
       .aw-covenant-wrap {
         grid-column: 1 / -1;
-        flex: 1; min-height: 0; overflow-y: auto; padding: 14px 18px;
-        display: flex; flex-direction: column; align-items: center;
+        width: 100%; box-sizing: border-box;
+        flex: 1; min-height: 0; overflow-y: auto; padding: 11px 18px 16px;
+        display: flex; flex-direction: column; align-items: center; justify-content: flex-start;
         background: color-mix(in srgb, var(--theme-surface-muted, rgba(190,155,100,0.10)) 55%, transparent);
       }
       .aw-covenant-scroll {
-        width: min(560px, 100%); padding: 16px 18px; border-radius: 10px;
+        width: min(560px, 100%); margin: 0 auto; box-sizing: border-box; padding: 13px 16px 14px; border-radius: 10px;
         border: 2px double color-mix(in srgb, var(--theme-primary-bg, #8b3a2b) 55%, var(--theme-card-border, #8b7355));
         background: var(--theme-card-bg, rgba(248, 241, 226, 0.96));
         box-shadow: 0 6px 24px rgba(0,0,0,0.16);
         font-family: "Noto Serif SC", "Songti SC", Georgia, serif;
       }
       .aw-covenant-title {
-        text-align: center; font-size: 15px; font-weight: 800; letter-spacing: 1px;
-        color: var(--theme-primary-bg, #8b3a2b); margin-bottom: 6px;
+        text-align: center; font-size: 14.5px; font-weight: 800; letter-spacing: 1px;
+        color: var(--theme-primary-bg, #8b3a2b); margin-bottom: 4px;
       }
       .aw-covenant-sub {
-        text-align: center; font-size: 11px; color: var(--theme-text-muted, #7d6b56);
-        margin-bottom: 5px;
+        text-align: center; font-size: 10.8px; color: var(--theme-text-muted, #7d6b56);
+        margin-bottom: 4px;
       }
       .aw-covenant-heart {
-        text-align: center; font-size: clamp(9.5px, 2.3vw, 11.5px); font-weight: 700;
+        text-align: center; font-size: clamp(9.5px, 2.3vw, 11.2px); font-weight: 700;
         color: var(--theme-primary-bg, #8b3a2b);
-        margin-bottom: 12px; padding-bottom: 8px;
+        margin-bottom: 9px; padding-bottom: 6px;
         border-bottom: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 42%, transparent);
         white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
       }
       .aw-cov-clause {
-        display: flex; align-items: flex-start; gap: 8px; padding: 7px 9px; margin-bottom: 7px;
+        display: flex; align-items: flex-start; gap: 8px; padding: 5px 8px; margin-bottom: 5px;
         border-radius: 7px; cursor: pointer;
         border: 1px solid color-mix(in srgb, var(--theme-card-border, #8b7355) 30%, transparent);
         background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.08)) 60%, transparent);
@@ -43,11 +44,11 @@ function getAwStudioCss() {
       .aw-cov-clause:hover { border-color: var(--theme-primary-bg, #8b3a2b); }
       .aw-cov-clause input { margin-top: 3px; flex-shrink: 0; accent-color: var(--theme-primary-bg, #8b3a2b); }
       .aw-cov-actions {
-        display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 12px; flex-wrap: wrap;
+        display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 8px; flex-wrap: wrap;
       }
       .aw-cov-tip {
-        margin-top: 11px; padding: 6px 9px; border-radius: 6px;
-        font-size: 10.5px; line-height: 1.5; text-align: right;
+        margin-top: 8px; padding: 5px 8px; border-radius: 6px;
+        font-size: 10.3px; line-height: 1.48; text-align: right;
         color: var(--theme-text-muted, #7d6b56);
         border-top: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent);
         background: color-mix(in srgb, var(--theme-surface-muted, rgba(160,130,90,0.06)) 45%, transparent);

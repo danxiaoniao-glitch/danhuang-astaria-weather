@@ -29,6 +29,11 @@ const {
   formatLoreSections,
   extractLoreFragmentList,
   formatLoreFragmentSections,
+  formatCodexEntryIdentity,
+  resolveCodexEntryPresentation,
+  formatCodexMonthsDisplay,
+  formatCodexPeriodsDisplay,
+  formatCodexBiomesDisplay,
   renderCodexDetailCard
 } = require('../units/loreArticleUnit');
 const {
@@ -77,19 +82,48 @@ function createWeatherCodexPage(ctx) {
     return 0;
   }
 
-  function resolveWeatherRowPoolStatus(entry, snap, candMap, mutedSet, pureChassis) {
+  function resolveWeatherRowPoolStatus(entry, snap, candMap, mutedSet, pureChassis, api) {
     const isMuted = Boolean(entry && mutedSet.has(entry.name));
-    if (!entry || pureChassis || isMuted) {
-      return { isGlobalActive: false, inHerePool: false, probFrac: 0, badgeText: '本区概率 0%' };
+    if (!entry) {
+      return { isGlobalActive: false, isFixedCycle: false, isCodexOnly: false, inHerePool: false, probFrac: 0, badgeText: '本区概率 0%' };
     }
-    if (isWeatherGlobalFixedActive(entry, snap)) {
-      return { isGlobalActive: true, inHerePool: true, probFrac: 1, badgeText: '全域生效 100%' };
+    const pres = resolveCodexEntryPresentation(api, 'weather', entry);
+    const adm = (pres && pres.admission) || entry.admission || null;
+    const schedKind = (pres && pres.scheduleKind) || entry.scheduleKind || (adm && adm.scheduleKind) || 'random';
+    if (adm && adm.poolEligible === false) {
+      return {
+        isGlobalActive: false,
+        isFixedCycle: false,
+        isCodexOnly: true,
+        inHerePool: false,
+        probFrac: 0,
+        rawProbFrac: null,
+        badgeText: adm.badgeText || '仅图鉴 · 不随机刷新'
+      };
+    }
+    if (isWeatherGlobalFixedActive(entry, snap) || schedKind === 'fixed_cycle') {
+      const activeNow = !pureChassis && !isMuted && (isWeatherGlobalFixedActive(entry, snap) || Boolean(pres && pres.activeHere));
+      return {
+        isGlobalActive: activeNow,
+        isFixedCycle: true,
+        isCodexOnly: false,
+        inHerePool: activeNow,
+        probFrac: activeNow ? 1 : 0,
+        rawProbFrac: activeNow ? 1 : 0,
+        badgeText: activeNow ? '周期显现 · 全域生效 100%' : '周期显现'
+      };
+    }
+    if (pureChassis || isMuted) {
+      return { isGlobalActive: false, isFixedCycle: false, isCodexOnly: false, inHerePool: false, probFrac: 0, badgeText: '本区概率 0%' };
     }
     const probFrac = candidateProbabilityFraction(candMap[entry.name], false);
     return {
       isGlobalActive: false,
+      isFixedCycle: false,
+      isCodexOnly: false,
       inHerePool: Boolean(candMap[entry.name] && probFrac > 0),
       probFrac,
+      rawProbFrac: probFrac,
       badgeText: `本区概率 ${formatEncounterPercent(probFrac)}`
     };
   }
@@ -273,7 +307,7 @@ function createWeatherCodexPage(ctx) {
     const filteredSource = entries.filter(e => {
       if (UI.codexFilterTier !== 'all' && e.tier !== UI.codexFilterTier) return false;
       const isUnl = Boolean(unlocked[e.name]);
-      const rowStatus = resolveWeatherRowPoolStatus(e, snap, candMap, mutedSet, pureChassis);
+      const rowStatus = resolveWeatherRowPoolStatus(e, snap, candMap, mutedSet, pureChassis, api);
       if (UI.codexFilterStatus === 'unlocked' && !isUnl) return false;
       if (UI.codexFilterStatus === 'here' && !rowStatus.inHerePool) return false;
       if (UI.codexFilterStatus === 'chased' && !chasedSet.has(e.name)) return false;
@@ -294,7 +328,7 @@ function createWeatherCodexPage(ctx) {
     const filtered = sortCodexDirectoryEntries(filteredSource, {
       mode: sortMode,
       extractMeta: (entry, catalogIndex) => {
-        const rowStatus = resolveWeatherRowPoolStatus(entry, snap, candMap, mutedSet, pureChassis);
+        const rowStatus = resolveWeatherRowPoolStatus(entry, snap, candMap, mutedSet, pureChassis, api);
         const isCollected = Boolean(unlocked[entry.name]);
         const isPeeked = UI.weatherPeekEntryName === entry.name || UI.weatherPeekFields.has('__all__');
         const isRevealed = Boolean(isCollected || UI.codexBrowseAll || isPeeked);
@@ -346,7 +380,7 @@ function createWeatherCodexPage(ctx) {
       closeAriaLabel: '关闭天象图鉴',
       actionsWrapClass: 'aw-creature-fragment-controls',
       isLocked: () => Boolean(UI.codexConfirmDialog),
-      titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 Demo <span class="aw-note-muted">天象图鉴</span> <span class="aw-tag-pill">已收录 ${unlockedCount}/${totalCount}</span></div>`,
+      titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 <span class="aw-note-muted">天象图鉴</span> <span class="aw-tag-pill">已收录 ${unlockedCount}/${totalCount}</span></div>`,
       pageActionsHtml,
       browseToggle: {
         pressed: Boolean(UI.codexBrowseAll),
@@ -557,8 +591,9 @@ function createWeatherCodexPage(ctx) {
         )
       );
       const revealed = Boolean(unl || UI.codexBrowseAll || isPeekedRow);
-      const rowStatus = resolveWeatherRowPoolStatus(e, snap, candMap, mutedSet, pureChassis);
-      const probBadge = `<span class="aw-tag-pill">${esc(rowStatus.badgeText)}</span>`;
+      const rowStatus = resolveWeatherRowPoolStatus(e, snap, candMap, mutedSet, pureChassis, api);
+      const probBadge = `<span class="aw-tag-pill"${rowStatus.isCodexOnly ? ' data-aw-admission-badge="codex_only"' : (rowStatus.isFixedCycle ? ' data-aw-schedule-kind="fixed_cycle"' : '')}>${esc(rowStatus.badgeText)}</span>`;
+      const tierCleanLabel = TIER_NAMES[e.tier] || formatCodexEntryIdentity(e, 'weather', false).macroCategory || '天象';
 
       return {
         id: e.name,
@@ -568,8 +603,8 @@ function createWeatherCodexPage(ctx) {
         locked: !revealed,
         muted: isMuted,
         iconHtml: renderWeatherIcon(revealed ? e.iconKey : 'cloudy', UI.iconMode, 15),
-        title: revealed ? e.name : `??? · 未知${TIER_NAMES[e.tier] || '天象'}`,
-        subtitle: `[${TIER_NAMES[e.tier] || e.tier}]`,
+        title: revealed ? e.name : `??? · 未知${tierCleanLabel}`,
+        subtitle: `[${tierCleanLabel}]`,
         badgeHtml: probBadge
       };
     });
@@ -595,9 +630,18 @@ function createWeatherCodexPage(ctx) {
       const showTrueTitle = Boolean(isUnl || UI.codexBrowseAll || isTitlePeeked);
       const showTrueVisual = Boolean(isUnl || UI.codexBrowseAll || isFullPeeked);
 
+      const selectedPres = resolveCodexEntryPresentation(api, 'weather', selected);
+      const selectedRowStatus = resolveWeatherRowPoolStatus(selected, snap, candMap, mutedSet, pureChassis, api);
       const regNames = (selected.regionIds || []).map(id => (REGION_BY_ID[id] && REGION_BY_ID[id].shortName) || id);
-      const regionHint = regNames.length >= 13 ? '全大陆广域' : (regNames.slice(0, 5).join('、') + (regNames.length > 5 ? ' 等地' : '') || '待探索');
-      const monthHint = selected.months && selected.months.length ? `${selected.months.join('/')}月` : '全年皆可';
+      const regionHint = selectedRowStatus.isCodexOnly && !regNames.length
+        ? '仅图鉴档案'
+        : (regNames.length >= 13 ? '全大陆广域' : (regNames.slice(0, 5).join('、') + (regNames.length > 5 ? ' 等地' : '') || '待探索'));
+      const monthHint = formatCodexMonthsDisplay(
+        selectedPres?.allowedMonths || selected.allowedMonths || selected.months,
+        selectedPres?.excludedMonths || selected.excludedMonths
+      );
+      const periodHint = formatCodexPeriodsDisplay(selectedPres?.allowedPeriods || selected.allowedPeriods || selected.periods);
+      const biomeHint = formatCodexBiomesDisplay(selectedPres?.biomeIds || selected.biomeIds, api);
 
       const canResetEntry = Boolean(isManualEntry || isFullPeeked || hasPartialPeek || isImagePeekedSel);
       const resetTitle = canResetEntry
@@ -608,7 +652,7 @@ function createWeatherCodexPage(ctx) {
       const isDisasterEntry = selected.tier === 'disaster';
       const canApiMode = Boolean(api?.pool?.setItemMode);
       const canApiMute = Boolean(api?.pool?.toggleItemMuted);
-      const canWeightCtrl = !isDisasterEntry && (
+      const canWeightCtrl = !isDisasterEntry && !selectedRowStatus.isCodexOnly && !selectedRowStatus.isFixedCycle && (
         canApiMode || canApiMute ||
         typeof opts.toggleChasePin === 'function' ||
         typeof opts.toggleBlacklist === 'function' ||
@@ -637,7 +681,7 @@ function createWeatherCodexPage(ctx) {
         : `<span class="aw-weight-seg aw-weight-ctrl-bar" data-aw-weight-ctrl="1">${resetBtnHtml}</span>`;
 
       let radar = null;
-      if (api?.environment?.evaluateItemNDim) {
+      if (!selectedRowStatus.isCodexOnly && api?.environment?.evaluateItemNDim) {
         const evalRadar = api.environment.evaluateItemNDim('weather', selected.name, {
           regionId: UI.selectedRegionId || (snap && snap.location && snap.location.regionId) || undefined
         });
@@ -645,12 +689,16 @@ function createWeatherCodexPage(ctx) {
           radar = Object.assign({}, evalRadar, { isBlacklisted: isBlkSel, isBlocked: isBlkSel });
         }
       }
-      if (!radar) {
+      if (!selectedRowStatus.isCodexOnly && !radar) {
         radar = evaluateEntryRadar(selected, snap, { isBlacklisted: isBlkSel });
       }
       let radarHtml = '';
-      if (radar) {
-        const compactProb = radar.probPct > 0 ? `概率 ${radar.probPct}%` : '暂未就绪 (0%)';
+      if (selectedRowStatus.isCodexOnly) {
+        radarHtml = `<div class="aw-creature-pool-summary" data-aw-admission-banner="codex_only">${esc(selectedRowStatus.badgeText)} · 此词条为静态图鉴或特定星历/剧情档案，不参与日常随机刷新池；对话提及关键词将按需唤醒，或点击上方「告诉正文」本轮引入。</div>`;
+      } else if (radar) {
+        const compactProb = selectedRowStatus.isFixedCycle
+          ? (selectedRowStatus.isGlobalActive ? '周期显现 · 当前客观在场 (100%)' : '周期显现 · 当前不在周期窗口')
+          : (radar.probPct > 0 ? `概率 ${radar.probPct}%` : '暂未就绪 (0%)');
         const formulaTxt = radar.inCandidatePool
           ? `P ≈ 池门控 × (权重 ${radar.weight} / 池总权 ${radar.totalWeight}) = ${radar.probPct}%（并发 ${radar.poolCount} 项）`
           : `P = 0%（实时天象：${radar.baseLabel} · 需先满足下方绿灯门槛与三维区间）`;
@@ -722,8 +770,15 @@ function createWeatherCodexPage(ctx) {
         titleHtml = `<div class="aw-card-title">${renderWeatherIcon('cloudy', UI.iconMode, 18)}<button type="button" class="aw-creature-fragment aw-creature-title-mask" data-aw-weather-title-mask="1" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="hidden" aria-pressed="false" aria-label="未知${esc(TIER_NAMES[selected.tier] || '天象')}真名：${fragmentMode === 'story' ? '点亮并记入图鉴' : '临时偷看真名'}" title="${fragmentMode === 'story' ? '点击点亮真名并记入图鉴（告诉故事正文）' : '点击临时翻开真名偷看一眼'}"><span class="aw-creature-mask" aria-hidden="true"></span></button><span class="aw-note-muted" style="font-size:12px">??? · 未知${esc(TIER_NAMES[selected.tier] || '天象')}</span></div>`;
       }
 
+      const selTierClean = TIER_NAMES[selected.tier] || formatCodexEntryIdentity(selected, 'weather', false).macroCategory || '天象';
       const maskActionsHtml = !isUnl && !UI.codexBrowseAll ? renderEntryMaskDualActionsHtml({ pureChassis, peekActive: isFullPeeked || hasPartialPeek }) : '';
-      const tagPillsHtml = `<span class="aw-tag-pill">${esc(TIER_NAMES[selected.tier] || selected.tier)}</span><span class="aw-tag-pill">${isUnl ? '已收录' : '未收录'}</span>`;
+      const admissionPillHtml = selectedRowStatus.isCodexOnly
+        ? `<span class="aw-tag-pill" data-aw-admission-badge="codex_only">${esc(selectedRowStatus.badgeText)}</span>`
+        : (selectedRowStatus.isFixedCycle
+          ? `<span class="aw-tag-pill" data-aw-schedule-kind="fixed_cycle">周期显现 · ${selectedRowStatus.isGlobalActive ? '当前客观在场' : '未到窗口'}</span>`
+          : '');
+      const tagPillsHtml = `<span class="aw-tag-pill">${esc(selTierClean)}</span><span class="aw-tag-pill">${isUnl ? '已收录' : '未收录'}</span>${admissionPillHtml}`;
+      const periodBiomeSuffix = `${periodHint && periodHint !== '昼夜皆可' ? ` ｜ 时段：${periodHint}` : ''}${biomeHint ? ` ｜ 亲和地貌：${biomeHint}` : ''}`;
 
       const imgHtml = selected.imageUrl
         ? renderCodexIllustrationHtml({
@@ -751,7 +806,7 @@ function createWeatherCodexPage(ctx) {
             ? `<div class="aw-note-muted" style="margin-top:4px">首次收录：${escStamp(unl.firstAt || '本存档')} · ${esc(unl.region || '阿斯塔利亚')}</div>`
             : '',
           illustrationHtml: imgHtml,
-          summaryHtml: `${radarHtml}<div class="aw-note-muted" style="margin-top:6px">收录范围：${esc(regionHint)} ｜ 时令窗口：${esc(monthHint)}</div>`,
+          summaryHtml: `${radarHtml}<div class="aw-note-muted" style="margin-top:6px">收录范围：${esc(regionHint)} ｜ 时令窗口：${esc(monthHint)}${esc(periodBiomeSuffix)}</div>`,
           dossierHtml: formatLoreSections(selected.content, selected.name, selected.summary, UI.codexTheme, Object.assign({}, selected, { browseAll: Boolean(UI.codexBrowseAll) })),
           hookSpec: (isManualEntry && !unl.syncedFromMemo)
             ? {
@@ -775,7 +830,7 @@ function createWeatherCodexPage(ctx) {
           illustrationHtml: imgHtml,
           summaryHtml: `${radarHtml}<div class="aw-lore-meta">
           <div><span class="aw-lore-chip">出没大区</span><span>${esc(regionHint)}</span></div>
-          <div><span class="aw-lore-chip">时令窗口</span><span>${esc(monthHint)}</span></div>
+          <div><span class="aw-lore-chip">时令窗口</span><span>${esc(monthHint)}${esc(periodBiomeSuffix)}</span></div>
         </div>`,
           dossierHtml: formatLoreFragmentSections(selected.content, selected.name, selected.summary, UI.codexTheme, {
             domain: 'weather',
@@ -1062,7 +1117,17 @@ function createWeatherCodexPage(ctx) {
     if (askStoryBtn && selected) {
       askStoryBtn.onclick = ev => {
         ev.stopPropagation();
-        askCodexInStory(UI, opts, { domain: 'weather', id: selected.entryId ?? selected.id ?? selected.name, name: selected.name });
+        const unlNow = Boolean(unlocked[selected.name]);
+        const dispLbl = (unlNow || UI.codexBrowseAll || UI.weatherPeekEntryName === selected.name || UI.weatherPeekFields.has('__title__'))
+          ? selected.name
+          : `未知${TIER_NAMES[selected.tier] || '天象'}`;
+        askCodexInStory(UI, opts, {
+          domain: 'weather',
+          id: selected.entryId ?? selected.id ?? selected.name,
+          name: selected.name,
+          displayLabel: dispLbl,
+          onUpdated: () => triggerRender(true)
+        });
         triggerRender(true);
       };
     }

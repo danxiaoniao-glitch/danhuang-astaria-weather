@@ -1,9 +1,17 @@
+const { getLoreAuthorSource, rememberLoreAuthorSource } = require('./loreScanner');
+
 function domainFrozenDto(value) {
   if (!value || typeof value !== 'object') return value;
   if (value instanceof Set) return domainFrozenDto([...value]);
   if (value instanceof Map) return domainFrozenDto(Object.fromEntries(value));
   const copy = Array.isArray(value) ? value.map(domainFrozenDto)
     : Object.fromEntries(Object.entries(value).map(([key, item]) => [key, domainFrozenDto(item)]));
+  // A catalog DTO preserves its private source association for authoring and alias lookup.
+  const source = getLoreAuthorSource(value);
+  if (source) rememberLoreAuthorSource(copy, source);
+  if (Object.hasOwn(value,'admission') && !Object.prototype.propertyIsEnumerable.call(value,'admission')) {
+    Object.defineProperty(copy,'admission',{value:domainFrozenDto(value.admission)});
+  }
   return Object.freeze(copy);
 }
 

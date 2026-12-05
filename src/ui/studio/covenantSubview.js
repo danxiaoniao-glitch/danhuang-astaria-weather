@@ -1,8 +1,13 @@
-const { esc } = require('../host/domUtils');
-const { AUTHOR_DEDICATION, COVENANT_AUTHOR_TIP } = require('../../devEditor');
+const { esc, isCovenantSignedForCurrentVersion } = require('../host/domUtils');
+const { COVENANT_CLAUSES, AUTHOR_DEDICATION, COVENANT_AUTHOR_TIP } = require('../../devEditor');
+const { SCRIPT_VERSION } = require('../../versioning');
 
 function createStudioCovenantHelper(deps) {
-  const { getUI, getCtx, getAuthoringMeta, triggerRender } = deps;
+  const d = deps || {};
+  const getUI = () => (typeof d.getUI === 'function' ? d.getUI() : d.UI) || {};
+  const getCtx = () => (typeof d.getCtx === 'function' ? d.getCtx() : d) || {};
+  const getAuthoringMeta = () => (typeof d.getAuthoringMeta === 'function' ? d.getAuthoringMeta() : { COVENANT_CLAUSES }) || {};
+  const triggerRender = typeof d.triggerRender === 'function' ? d.triggerRender : () => {};
 
   function playCurtainReveal(cm, onDone) {
     const UI = getUI();
@@ -21,7 +26,7 @@ function createStudioCovenantHelper(deps) {
       <div class="aw-curtain-panel aw-curtain-right"></div>
       <div class="aw-curtain-msg">
         <div>“${esc(AUTHOR_DEDICATION.line1)}”<br>“${esc(AUTHOR_DEDICATION.line2)}”</div>
-        <div style="margin-top:8px;font-size:12px;letter-spacing:1.2px;color:#fde68a;opacity:0.92">—— ${esc(AUTHOR_DEDICATION.author || '蛋黄鸟派')}</div>
+        <div style="margin-top:8px;font-size:12px;letter-spacing:1.2px;color:#fde68a;opacity:0.92">—— ${esc(AUTHOR_DEDICATION.author || '蛋黄鸟派 & 鼠鼠剧终')}</div>
         <div class="aw-curtain-skip" data-aw-curtain-skip="1">轻点此处即可步入舞台 ✦</div>
       </div>
     `;
@@ -58,33 +63,42 @@ function createStudioCovenantHelper(deps) {
     if (!shell) return;
     const UI = getUI();
     const c = getCtx();
-    shell.bodyDiv.setAttribute('class', 'aw-covenant-wrap');
+    if (shell.bodyDiv.getAttribute('class') !== 'aw-covenant-wrap') {
+      shell.bodyDiv.setAttribute('class', 'aw-covenant-wrap');
+    }
     const clauses = Array.isArray(getAuthoringMeta().COVENANT_CLAUSES) ? getAuthoringMeta().COVENANT_CLAUSES : [];
+    const signedForVer = typeof isCovenantSignedForCurrentVersion === 'function'
+      ? isCovenantSignedForCurrentVersion(UI)
+      : Boolean(UI.covenantSigned && (!UI.covenantSignedVersion || UI.covenantSignedVersion === SCRIPT_VERSION));
     if (!Array.isArray(UI._covChecks) || UI._covChecks.length !== clauses.length) {
-      UI._covChecks = clauses.map(() => Boolean(UI.covenantSigned));
+      UI._covChecks = clauses.map(() => signedForVer);
     }
     const allChecked = clauses.length > 0 && UI._covChecks.every(Boolean);
 
     let html = `<div class="aw-covenant-scroll">
-      <div class="aw-covenant-title">《阿斯塔利亚 · 天象共创公约》</div>
-      <div class="aw-covenant-sub">原作者 / 共创发起：<b>蛋黄鸟派</b> ｜ 在推开通用制作台的幕布前，请逐项确认并共护这份约定</div>
-      <div class="aw-covenant-heart">喜欢这份内容的话，记得给我的帖子和创意工坊版本点个心！这很重要！</div>`;
+      <div class="aw-covenant-title">《阿斯塔利亚 · 世界共创公约》</div>
+      <div class="aw-covenant-sub">联合创作者：<b>蛋黄鸟派 &amp; 鼠鼠剧终</b> ｜ 在推开通用制作台的幕布前，请逐项确认并共护这份约定</div>
+      <div class="aw-covenant-heart">喜欢这份内容的话，记得给我们的帖子和创意工坊版本点个心！这很重要！</div>`;
 
     clauses.forEach((clause, idx) => {
       const ck = Boolean(UI._covChecks[idx]);
       html += `<label class="aw-cov-clause">
         <input type="checkbox" ${ck ? 'checked' : ''} data-aw-cov-chk="${idx}">
-        <div><div style="font-weight:700;font-size:12px">${idx + 1}. ${esc(clause.title)}</div><div class="aw-note-muted" style="margin-top:2px;line-height:1.55">${esc(clause.desc)}</div></div>
+        <div><div style="font-weight:700;font-size:11.5px">${idx + 1}. ${esc(clause.title)}</div><div class="aw-note-muted" style="margin-top:2px;line-height:1.45;font-size:10.8px">${esc(clause.desc)}</div></div>
       </label>`;
     });
 
     html += `<div class="aw-cov-actions">
       <button type="button" class="aw-btn aw-btn--mini" data-aw-cov-act="cancel">暂不签署，返回图鉴</button>
-      <button type="button" class="aw-btn aw-btn--active ${allChecked ? '' : 'aw-btn--disabled'}" ${allChecked ? '' : 'disabled'} data-aw-cov-act="sign">${UI.covenantSigned ? '✦ 重温帷幕寄语并步入舞台' : '✦ 签署公约，步入舞台'}</button>
+      <button type="button" class="aw-btn aw-btn--active ${allChecked ? '' : 'aw-btn--disabled'}" ${allChecked ? '' : 'disabled'} data-aw-cov-act="sign">${signedForVer ? '✦ 重温帷幕寄语并步入舞台' : '✦ 签署公约，步入舞台'}</button>
     </div>
     <div class="aw-cov-tip">${esc(COVENANT_AUTHOR_TIP)}</div>
     </div>`;
 
+    if (shell.bodyDiv._awCovHtml === html && shell.bodyDiv.querySelector('.aw-covenant-scroll')) {
+      return;
+    }
+    shell.bodyDiv._awCovHtml = html;
     shell.bodyDiv.innerHTML = html;
     shell.bodyDiv.querySelectorAll('[data-aw-cov-chk]').forEach(inp => {
       inp.onchange = ev => {
@@ -116,6 +130,7 @@ function createStudioCovenantHelper(deps) {
         ev.stopPropagation();
         if (!UI._covChecks.every(Boolean)) return;
         UI.covenantSigned = true;
+        UI.covenantSignedVersion = SCRIPT_VERSION;
         if (typeof c.savePrefs === 'function') c.savePrefs();
         if (c.pageRegistry && typeof c.pageRegistry.clearSubviews === 'function') {
           c.pageRegistry.clearSubviews();
@@ -136,7 +151,8 @@ function createStudioCovenantHelper(deps) {
 
   return {
     playCurtainReveal,
-    renderCovenantSubview
+    renderCovenantSubview,
+    renderCovenantPane: renderCovenantSubview
   };
 }
 

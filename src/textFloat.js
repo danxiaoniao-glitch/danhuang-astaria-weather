@@ -2,7 +2,7 @@
 // DOM-safe TreeWalker highlighting inside visible AI .mes_text nodes without regex collisions.
 
 const { renderWeatherIcon } = require('./icons');
-const { findBracketedLoreTerms, parseBracketPair, readLoreDossier, DEFAULT_WEATHER_BRACKET } = require('./loreScanner');
+const { findBracketedLoreTerms, parseBracketPair, readLoreDossier, normalizeMacroCategory, DEFAULT_WEATHER_BRACKET } = require('./loreScanner');
 const { REGION_BY_ID } = require('./regions');
 const { openAwImageLightbox } = require('./ui/host/overlayManager');
 const { escStamp } = require('./ui/host/domUtils');
@@ -230,9 +230,10 @@ function ensureTextFloatStyles(doc) {
     .aw-tf-resize-grip:hover { opacity: 1; border-color: var(--theme-primary-bg, #967238); }
     .aw-pop-head {
       display: flex; align-items: center; justify-content: space-between; gap: 6px;
-      padding-bottom: 6px; margin-bottom: 6px;
+      padding-bottom: 6px; margin-bottom: 6px; cursor: move; user-select: none;
       border-bottom: 1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 45%, transparent);
     }
+    .aw-mini-head { cursor: move; user-select: none; }
     .aw-pop-title {
       display: inline-flex; align-items: center; gap: 5px;
       font-weight: 800; font-size: calc(var(--aw-float-fs, 15px) + 1px); min-width: 0;
@@ -672,11 +673,18 @@ function findPublicTermRows(index, name, domain) {
   return exact ? [exact] : [];
 }
 function publicTermLabel(row) {
-  if (!row) return '';
-  if (row.domain === 'monster') return row.entry.category || '魔物';
+  if (!row || !row.entry) return '';
+  const name = String(row.entry.name || '');
+  const cleanMacro = (raw, fallback) => (typeof normalizeMacroCategory === 'function'
+    ? normalizeMacroCategory(raw, name, fallback)
+    : (String(raw || '').split(/\s*[-－—~～·/／|｜]\s*/)[0].trim() || fallback));
+  if (row.domain === 'monster') return row.unlocked ? (row.entry.category || '魔物') : cleanMacro(row.entry.category, '魔物');
   if (row.domain === 'plant' || row.domain === 'material') return PUBLIC_DOMAIN_LABELS[row.domain];
-  if (row.domain === 'phenology') return row.entry.categoryLabel || row.entry.category || '现象';
-  return row.entry.tier || '天象';
+  if (row.domain === 'phenology') {
+    const rawCat = row.entry.categoryLabel || row.entry.category || '现象';
+    return row.unlocked ? rawCat : cleanMacro(rawCat, '现象');
+  }
+  return TF_TIER_LABELS[row.entry.tier] || row.entry.tierLabel || cleanMacro(row.entry.tier, '天象');
 }
 
 function createTextFloatController(host, options) {
@@ -1081,12 +1089,79 @@ function createTextFloatController(host, options) {
   }
 
   function scheduleClosePopover() {
-    if (TF.resizing || TF.miniOpen) return;
+    if (TF.resizing || TF.dragging || TF.miniOpen) return;
     cancelCloseTimer();
     TF.closeTimer = setTimeout(() => {
-      if (TF.resizing || TF.miniOpen) return;
+      if (TF.resizing || TF.dragging || TF.miniOpen) return;
       hidePopover(true);
     }, 180);
+  }
+
+  function wireFloatingDrag(handleEl, boxEl) {
+    const doc = TF.doc;
+    if (!handleEl || !boxEl || !doc) return;
+    const Win = doc.defaultView || host;
+    const isInteractive = target => {
+      let cur = target;
+      while (cur && cur !== handleEl && cur !== boxEl) {
+        const tag = String(cur.tagName || '').toUpperCase();
+        if (tag === 'BUTTON' || tag === 'INPUT' || tag === 'SELECT' || tag === 'A') return true;
+        if (cur.getAttribute && (cur.getAttribute('data-aw-pop-jump') || cur.getAttribute('data-aw-pop-close') || cur.getAttribute('data-aw-mc-act') || cur.getAttribute('data-aw-mc-domain') || cur.getAttribute('data-aw-tf-resize'))) return true;
+        cur = cur.parentElement || cur.parentNode;
+      }
+      return false;
+    };
+    const readPt = ev => {
+      if (ev?.touches?.[0]) return { x: Number(ev.touches[0].clientX) || 0, y: Number(ev.touches[0].clientY) || 0 };
+      if (ev?.changedTouches?.[0]) return { x: Number(ev.changedTouches[0].clientX) || 0, y: Number(ev.changedTouches[0].clientY) || 0 };
+      return { x: Number(ev?.clientX) || 0, y: Number(ev?.clientY) || 0 };
+    };
+    const startDrag = ev => {
+      if (ev && ev.button != null && ev.button !== 0) return;
+      if (ev && isInteractive(ev.target)) return;
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      if (ev && ev.preventDefault) ev.preventDefault();
+      cancelCloseTimer();
+      const pt0 = readPt(ev);
+      const rect = typeof boxEl.getBoundingClientRect === 'function' ? boxEl.getBoundingClientRect() : null;
+      const startLeft = (rect && rect.width > 0) ? rect.left : (parseFloat(boxEl.style.left) || 10);
+      const startTop = (rect && rect.height > 0) ? rect.top : (parseFloat(boxEl.style.top) || 10);
+      const boxW = (rect && rect.width > 0) ? rect.width : (boxEl.offsetWidth || 268);
+      const boxH = (rect && rect.height > 0) ? rect.height : (boxEl.offsetHeight || 160);
+      TF.dragging = true;
+      const onMove = mv => {
+        const pt = readPt(mv);
+        const vw = (Win && Win.innerWidth) || 960;
+        const vh = (Win && Win.innerHeight) || 720;
+        const nextL = Math.round(Math.max(6, Math.min(Math.max(6, vw - boxW - 6), startLeft + (pt.x - pt0.x))));
+        const nextT = Math.round(Math.max(6, Math.min(Math.max(6, vh - boxH - 6), startTop + (pt.y - pt0.y))));
+        boxEl.style.left = `${nextL}px`;
+        boxEl.style.top = `${nextT}px`;
+        boxEl.style.right = 'auto';
+        boxEl.style.bottom = 'auto';
+        if (boxEl === TF.popover) {
+          debugPopoverPosition = Object.assign({}, debugPopoverPosition || {}, { left: nextL, top: nextT });
+        }
+      };
+      const onUp = () => {
+        TF.dragging = false;
+        doc.removeEventListener('pointermove', onMove, true);
+        doc.removeEventListener('pointerup', onUp, true);
+        doc.removeEventListener('mousemove', onMove, true);
+        doc.removeEventListener('mouseup', onUp, true);
+        doc.removeEventListener('touchmove', onMove, true);
+        doc.removeEventListener('touchend', onUp, true);
+      };
+      doc.addEventListener('pointermove', onMove, true);
+      doc.addEventListener('pointerup', onUp, true);
+      doc.addEventListener('mousemove', onMove, true);
+      doc.addEventListener('mouseup', onUp, true);
+      doc.addEventListener('touchmove', onMove, { capture: true, passive: false });
+      doc.addEventListener('touchend', onUp, true);
+    };
+    handleEl.onpointerdown = startDrag;
+    handleEl.onmousedown = startDrag;
+    handleEl.ontouchstart = startDrag;
   }
 
   function hidePopover(immediate) {
@@ -1354,6 +1429,7 @@ function createTextFloatController(host, options) {
     mc.appendChild(filtersDiv);
     mc.appendChild(bodyDiv);
     mc.appendChild(gripDiv);
+    wireFloatingDrag(headDiv, mc);
 
     mc._awShell = { headDiv, filtersDiv, filterBtnsSpan, searchInp, bodyDiv, listDiv, detailDiv, isComposing: () => composing };
     return mc._awShell;
@@ -1615,6 +1691,8 @@ function createTextFloatController(host, options) {
 
     const popGrip = pop.querySelector('[data-aw-tf-resize="pop"]');
     if (popGrip) wireCornerResize(popGrip, pop, 'pop');
+    const popHead = pop.querySelector('.aw-pop-head');
+    if (popHead) wireFloatingDrag(popHead, pop);
 
     const closeBtn = pop.querySelector('[data-aw-pop-close]');
     if (closeBtn) {
@@ -1772,7 +1850,7 @@ function createTextFloatController(host, options) {
     span.onclick = ev => {
       if (ev && ev.stopPropagation) ev.stopPropagation();
       const click = { term: String(term).slice(0, 120), catalogHit: null, reason: null };
-      if (TF.activeTermEl === span && TF.popover?.style.display === 'block' && (domain !== 'monster' || TF.activeFromClick)) {
+      if (TF.activeTermEl === span && TF.popover?.style.display === 'block' && TF.activeFromClick) {
         hidePopover(true);
         click.reason = 'toggled-closed';
       } else {

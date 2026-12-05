@@ -3,6 +3,11 @@ const { compileXsmNaturalYaml, mergeThreeLayerRules } = require('./xsmYamlCompil
 const { stripWorkshopMeta, extractImageUrls, rememberLoreAuthorSource, classifyWorldbookEntry, w3ReadEntity } = require('./loreScanner');
 const { REGIONS, REGION_BY_ID, SUBREGION_BY_ID } = require('./regions');
 const { normalizeEnvironmentView } = require('./envKernel');
+const { poolAdmResolve, poolAdmMatchGeo } = require('./poolAdmission');
+
+function ruleRarityFromDossier(natural, legacy, rarity) {
+  return natural?.patch?.rarityLabel ?? legacy?.rarityLabel ?? rarity;
+}
 
 const CREATURE_TITLE = /^(?:\[[^\]]+\]\s*)*?(?:\[(魔物)\]|\[DLC\]\[扩展\]\[(魔兽拓展(?:II|III)?|神兽拓展IV|亚龙拓展(?:III|V)|元素拓展VI|死灵拓展VII|异种拓展VIII)\])/;
 const EVENT_TITLE = /^(?:\[[^\]]+\])*\[DLC\]\[事件\]\[(潮陆裂天)\]\[<(神兽拓展IV)\](本体)$/;
@@ -11,7 +16,7 @@ const CREATURE_IMAGE_FIELDS = ['图鉴配图', '配图', '插图', '图片'];
 const CREATURE_BASE_FRAGMENT_KEYS = ['appearance', 'size', 'habitat'];
 const CREATURE_FRAGMENT_FIELDS = [
   ['definition', '核心定义'], ['nature', '生命本质'], ['appearance', '外形'], ['size', '体型'], ['habitat', '栖息地'],
-  ['ecology', '生态与习性'], ['taming', '驯养与用途', '互动与用途']
+  ['ecology', '生态与习性'], ['taming', '驯养与用途', '互动与用途'], ['occultProperty', '性质与神秘学定性']
 ];
 const CREATURE_FRAGMENT_GROUPS = [
   ['ability', '能力'], ['drop', '材料价值', '材料与信物']
@@ -19,7 +24,7 @@ const CREATURE_FRAGMENT_GROUPS = [
 const DOSSIER_FIELDS = new Set([
   ...CREATURE_IDENTITY_FIELDS, ...CREATURE_IMAGE_FIELDS,
   ...[...CREATURE_FRAGMENT_FIELDS, ...CREATURE_FRAGMENT_GROUPS].flatMap(([, ...labels]) => labels),
-  '生态频度', '罕见度', '稀有度', '别名', '别称', '俗称', '又名'
+  '生态频率', '生态频度', '罕见度', '稀有度', '别名', '别称', '俗称', '又名'
 ]);
 const LEVELS = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6 };
 const HABITAT_LANDMARKS = {
@@ -450,8 +455,9 @@ function parseCreatureEntries(entries) {
       : classification || (!CREATURE_IMAGE_FIELDS.some(key => Object.hasOwn(fields, key)) ? body : ''));
     const sentence = definition.split(/[。！？；\r\n]/, 1)[0];
     const summary = sentence.length > 64 ? `${sentence.slice(0, 63)}…` : sentence;
-    const rarity = fields['生态频度'] ?? fields['罕见度'] ?? fields['稀有度'];
-    const rarityLabel = normalizeCreatureRarity(rarity) ?? inferRarity(sourceGroup, classification, habitat, lifeLevel);
+    const rarity = fields['生态频率'] ?? fields['生态频度'] ?? fields['罕见度'] ?? fields['稀有度'];
+    const authoredRarity = normalizeCreatureRarity(ruleRarityFromDossier(natural, legacy, rarity));
+    const rarityLabel = authoredRarity ?? inferRarity(sourceGroup, classification, habitat, lifeLevel);
     const authored=hasNatural?mergeThreeLayerRules({},legacy,natural):null,rule=authored?.rule||mergeAstariaRules(w3Entity?.rule||{},legacy);
     const inferredGeo=inferGeography(habitat), legacyIds=effGeoLegacyIds(habitat);
     const inheritedLeaves=effGeoLegacySubIds(habitat);
@@ -469,7 +475,10 @@ function parseCreatureEntries(entries) {
     const trophicRole=typeof rule.trophicRole==='string'?rule.trophicRole:null;
     const sociality=typeof rule.sociality==='string'?rule.sociality:null;
     const sizeClass = ['tiny','medium','large','colossal'].includes(rule.sizeClass) ? rule.sizeClass : parseSizeClass(name, fields['体型']);
-    creatures.set(name,rememberLoreAuthorSource({
+    const v2GeoScope=!hasMacro&&!natural?.geoDenied&&w3Entity?.geoScope?.declared?w3Entity.geoScope:null;
+    const admission=poolAdmResolve({name,body,summary,disabled,fields,classification,rule,geoScope:v2GeoScope},{id:'creature',
+      hasPoolPrerequisites:()=>!w3Entity||lifeLevel.min!==null||Object.keys(rule.ecologicalProfile?.preferences||{}).length>0});
+    const record={
       name,
       ...(w3Entity ? { id: w3Entity.w3Id } : {}),
       codexId: `creature:${name}`,
@@ -494,17 +503,21 @@ function parseCreatureEntries(entries) {
       encounterBand: classifyCreatureEncounter(fields,lifeLevel,rule),
       habitat,
       ecology: fields['生态与习性'] || '',
-      geography: geoScope ? {regionIds:geoScope.restricted?effGeoScopeParents(geoScope):inferredGeo.regionIds,subRegionIds:geoScope.subRegionIds} : inferredGeo,
+      ...(v2GeoScope?{v2GeoScope}:{}),
+      geography: v2GeoScope ? {regionIds:v2GeoScope.regionIds,subRegionIds:v2GeoScope.subRegionIds} : geoScope ? {regionIds:geoScope.restricted?effGeoScopeParents(geoScope):inferredGeo.regionIds,subRegionIds:geoScope.subRegionIds} : inferredGeo,
       ...(geoScope?{geoScope}:{}),
       habitatLandmarks: REGIONS.flatMap(region => findSiteLandmarks(habitat, region.id)
         .map(({ id, name }) => ({ regionId: region.id, subRegionId: id, name }))),
       sizeClass,
       rarityLabel,
       rarityBase: RARITY_BASE[rarityLabel],
+      ...(w3Entity?{biomeIds:rule.biomeIds||rule.ecologicalProfile?.biomeIds||[],admission,scheduleKind:admission.scheduleKind}:{}),
       ...(authored?{diagnostics:authored.diagnostics}:{}),
-      ...(w3Entity?{w3:true,w3Id:w3Entity.w3Id,sourceKey:w3Entity.sourceKey,travelerNote:w3Entity.travelerNote,travelerNoteLabel:w3Entity.travelerNoteLabel,impactText:w3Entity.impactText,remoteHook:fields['远景钩子']||''}:{}),
+      ...(w3Entity?{w3:true,w3Id:w3Entity.w3Id,sourceKey:w3Entity.sourceKey,travelerNote:w3Entity.travelerNote,travelerNoteLabel:w3Entity.travelerNoteLabel,impactText:w3Entity.impactText,remoteHook:fields['远景钩子']||'',occultProperty:fields['性质与神秘学定性']||null}:{}),
       rule, ecologicalProfile: mergeAstariaRules(inferEcology(fields, category, lifeLevel, sizeClass), creatureSafeEcology(rule.ecologicalProfile))
-    },raw));
+    };
+    if(!w3Entity)Object.defineProperty(record,'admission',{value:admission});
+    creatures.set(name,rememberLoreAuthorSource(record,raw));
   }
   return [...creatures.values()];
 }
@@ -527,7 +540,7 @@ function readEnvironment(context) {
     safety: ecology.habitatSafety, intensity: ecology.habitatIntensity,
     hasWater: ecology.hasWater, maxSize: ecology.maxSize, period: ecology.effectivePeriod, season,
     weather: weather.label, activityBase: context.base || view.subRegionWeather?.[site.subRegionId] || weather,
-    site, celestial
+    site, location, celestial
   };
 }
 
@@ -536,7 +549,7 @@ function gate(label, ok, passReason, failReason) {
 }
 
 function evaluateGates(creature, profile, env) {
-  const inRange = creature.geography.regionIds.includes(env.regionId) && effGeoMatchesScope(creature.geoScope,env.regionId,env.site?.subRegionId);
+  const inRange = creature.v2GeoScope ? poolAdmMatchGeo(creature.v2GeoScope,env.location) : creature.geography.regionIds.includes(env.regionId) && effGeoMatchesScope(creature.geoScope,env.regionId,env.site?.subRegionId);
   const sizeFits = SIZE_ORDER.indexOf(creature.sizeClass) <= SIZE_ORDER.indexOf(env.maxSize);
   const sleeping = profile.dormantSeasons.includes(env.season);
   // Dawn and dusk can overlap both activity windows.
@@ -545,9 +558,9 @@ function evaluateGates(creature, profile, env) {
   if (profile.extremeCold && env.temperature >= 77 && (env.moisture <= 35 || env.temperature >= 88)) climateBlock = '炎热环境与极寒生境冲突';
   else if (profile.extremeHeat && env.temperature <= 16) climateBlock = '极寒环境无法维持高温生境';
   else if (profile.deepWater && !env.hasWater) climateBlock = '当前地点缺少深水或沿海水域';
-  else if (profile.marine && !env.hasWater) climateBlock = '当前地点缺少海岸或可栖水域';
-  else if (profile.aquatic && !env.hasWater && env.moisture <= 28) climateBlock = '当前地点干旱且缺少水域';
-  else if (profile.dryHabitat && !profile.aquatic && env.moisture >= 94 && env.temperature <= 23) climateBlock = '湿冷极值与干热生境冲突';
+  else if (!creature.w3 && profile.marine && !env.hasWater) climateBlock = '当前地点缺少海岸或可栖水域';
+  else if (!creature.w3 && profile.aquatic && !env.hasWater && env.moisture <= 28) climateBlock = '当前地点干旱且缺少水域';
+  else if (!creature.w3 && profile.dryHabitat && !profile.aquatic && env.moisture >= 94 && env.temperature <= 23) climateBlock = '湿冷极值与干热生境冲突';
   return [
     gate('地貌大区', inRange, '世界书记载此大区有分布', '世界书未记载此大区有分布'),
     gate('体型空间', sizeFits, `空间可容纳${SIZE_LABELS[creature.sizeClass]}生物`, `当地空间最多容纳${SIZE_LABELS[env.maxSize]}生物`),
@@ -695,4 +708,4 @@ function evaluateCreature(creature, context = {}) {
   };
 }
 
-module.exports = { CREATURE_IMAGE_FIELDS, CREATURE_BASE_FRAGMENT_KEYS, parseCreatureEntries, evaluateCreature, getCreaturePoolGateMode, CREATURE_RARITIES, RARITY_BASE, normalizeCreatureRarity };
+module.exports = { readEnvironment, evaluateGates, CREATURE_IMAGE_FIELDS, CREATURE_BASE_FRAGMENT_KEYS, parseCreatureEntries, evaluateCreature, getCreaturePoolGateMode, CREATURE_RARITIES, RARITY_BASE, normalizeCreatureRarity };

@@ -61,42 +61,86 @@ const CREATURE_STUDIO_SIZE_CLASSES = [
 ];
 
 const CREATURE_STUDIO_TERRAINS = [
-  '森林', '山地', '海岸', '沙漠', '沼泽', '火山', '遗迹', '雪原', '草原', '河湖'
+  '森林', '草原', '农田', '山地', '高山', '沙漠', '雪原', '沼泽', '河湖',
+  '海岸', '海洋', '火山', '城镇', '工坊', '洞窟', '遗迹', '战场', '圣地', '空域'
 ];
 
 const CREATURE_TERRAIN_TO_INTERNAL = {
   '森林': 'forest',
-  '山地': 'mountain',
-  '海岸': 'coast',
-  '沙漠': 'desert',
-  '沼泽': 'swamp',
-  '火山': 'volcano',
-  '遗迹': 'ruins',
-  '雪原': 'snowfield',
   '草原': 'grassland',
-  '河湖': 'lake'
+  '农田': 'farmland',
+  '山地': 'mountain',
+  '高山': 'alpine',
+  '沙漠': 'desert',
+  '雪原': 'snowfield',
+  '沼泽': 'swamp',
+  '河湖': 'freshwater',
+  '海岸': 'coast',
+  '海洋': 'ocean',
+  '火山': 'volcano',
+  '城镇': 'town',
+  '工坊': 'workshop',
+  '洞窟': 'cave',
+  '遗迹': 'ruin',
+  '战场': 'battlefield',
+  '圣地': 'sanctum',
+  '空域': 'sky'
 };
 
 const CREATURE_INTERNAL_TO_TERRAIN = {
   forest: '森林',
   rainforest: '森林',
+  grassland: '草原',
+  steppe: '草原',
+  plain: '草原',
+  farmland: '农田',
   mountain: '山地',
-  high_altitude: '山地',
-  coast: '海岸',
-  ocean: '海岸',
+  canyon: '山地',
+  mineral: '山地',
+  alpine: '高山',
+  high_altitude: '高山',
+  cliff: '高山',
   desert: '沙漠',
-  swamp: '沼泽',
-  wetland: '沼泽',
-  volcano: '火山',
-  hotspring: '火山',
-  ruins: '遗迹',
+  arid: '沙漠',
   snowfield: '雪原',
   glacier: '雪原',
   arctic: '雪原',
-  grassland: '草原',
-  steppe: '草原',
+  swamp: '沼泽',
+  wetland: '沼泽',
+  freshwater: '河湖',
   lake: '河湖',
-  river: '河湖'
+  river: '河湖',
+  water: '河湖',
+  coast: '海岸',
+  port: '海岸',
+  ocean: '海洋',
+  deep_sea: '海洋',
+  island: '海洋',
+  volcano: '火山',
+  hotspring: '火山',
+  lava: '火山',
+  volcanic: '火山',
+  town: '城镇',
+  city: '城镇',
+  citySquare: '城镇',
+  indoor: '城镇',
+  road: '城镇',
+  workshop: '工坊',
+  forge: '工坊',
+  cave: '洞窟',
+  mine: '洞窟',
+  underground: '洞窟',
+  ruin: '遗迹',
+  ruins: '遗迹',
+  battlefield: '战场',
+  undead: '战场',
+  sanctum: '圣地',
+  holy: '圣地',
+  church: '圣地',
+  academy: '圣地',
+  sanctuary: '圣地',
+  sky: '空域',
+  cloudsea: '空域'
 };
 
 const CREATURE_STUDIO_TEXT_KEYS = ['核心定义', '生命本质', '外形', '体型', '栖息地', '生态与习性', '驯养与用途'];
@@ -464,7 +508,7 @@ function createCreatureStudioPlugin(deps) {
         if (CREATURE_STUDIO_LIFE_LEVELS[lvIdx]) cf.lifeLevel = CREATURE_STUDIO_LIFE_LEVELS[lvIdx];
       }
     }
-    const rawRarity = fd['生态频度'] || fd['罕见度'] || fd['稀有度'] || effEntry.rarityLabel || entry.rarityLabel || '';
+    const rawRarity = fd['生态频率'] || fd['生态频度'] || fd['罕见度'] || fd['稀有度'] || effEntry.rarityLabel || entry.rarityLabel || '';
     if (rawRarity) {
       cf.rarity = (typeof normalizeCreatureRarity === 'function' && normalizeCreatureRarity(rawRarity)) || rawRarity;
     } else {

@@ -2533,7 +2533,19 @@ runTest('Batch E3 :: Weather Studio Entry Switch Reset & SubRegion Preservation'
   const { parseLoreEntries } = require('../src/loreScanner');
   const { computeWorldWeather } = require('../src/engine');
   const { createAuthoringRegistry } = require('../src/authoringRegistry');
-  const wbRows = Object.values(require('../worldbooks/[DLC][拓展][世界天象拓展].json').entries);
+  const fs = require('fs');
+  const path = require('path');
+  const legacyWbPath = path.join(__dirname, '../worldbooks/[DLC][拓展][世界天象拓展].json');
+  const wbRows = fs.existsSync(legacyWbPath)
+    ? Object.values(require(legacyWbPath).entries)
+    : [
+      ...Object.values(require('../worldbooks/世界的世界书.json').entries).filter(e => !String(e && e.comment || '').includes('[虚海倒影]')),
+      {
+        uid: 180,
+        comment: '[DLC][天气][虚海倒影]',
+        content: '魔力天象-虚海倒影:\n  天象分类: 奇幻 · 短暂异景\n  旅人手记: “天空像水面一样荡开波纹。”\n  源头: 位面折光\n  常见地带: 铁炉堡、伯伦斯主城、碎岛带\n  时令倾向: 全年皆可，无固定季节与天色前提\n  景象: 晴空或云层缝隙间短暂泛起水波般的细微涟漪。\n  旅途钩子: 学者对此高度警觉。'
+      }
+    ];
   const catalog = parseLoreEntries(wbRows);
   const snap = computeWorldWeather({ seed: 'astaria-default', worldLocation: '奥古斯提姆帝国', loreCatalog: catalog });
   const authoring = createAuthoringRegistry({}, () => {}, () => snap, () => catalog);
@@ -6072,10 +6084,12 @@ runTest('W3 frontend :: reversible cue queue never mutates discovery or memo, as
   assert.strictEqual(rows[0].status, 'consumed', 'revoke is persisted through real prepare/ack contract');
   const doc = createMockDocument();
   doc.defaultView = { localStorage: { getItem: () => null, setItem: () => {} }, Event: class { constructor(type, opts) { this.type = type; Object.assign(this, opts); } initEvent(type) { this.type = type; } } };
-  const input = doc.createElement('textarea'); input.id = 'send_textarea'; doc.body.appendChild(input);
+  const input = doc.createElement('textarea'); input.id = 'send_textarea'; input.value = '玩家正在撰写的长段正文'; doc.body.appendChild(input);
   UI.doc = doc;
   assert.strictEqual(askCodexInStory(UI, opts, { domain: 'material', entry, name: entry.name }), true);
-  assert.ok(input.value.includes(entry.name) && input.value.includes(CODEX_STORY_DIRECTIVE));
+  assert.strictEqual(input.value, '玩家正在撰写的长段正文', 'askCodexInStory silently queues without overwriting #send_textarea');
+  const activeCues = api.injection.getNextTurnCues();
+  assert.ok(activeCues.some(row => row.question && row.question.includes(entry.name) && row.directive === CODEX_STORY_DIRECTIVE));
   assert.ok(CODEX_STORY_DIRECTIVE.includes('严禁因为玩家直接打听就把设定或未解锁情报全盘倒出'));
 });
 
@@ -6181,9 +6195,10 @@ runTest('W3 step-5b :: weather name-only IDs resolve and timestamp entities deco
   assert.strictEqual(rows[0].entryId, 'weather:haitian');
   const doc = createMockDocument();
   doc.defaultView = { localStorage: { getItem: () => null, setItem: () => {} }, Event: class { constructor(type, opts) { this.type = type; Object.assign(this, opts); } initEvent(type) { this.type = type; } } };
-  const input = doc.createElement('textarea'); input.id = 'send_textarea'; doc.body.appendChild(input);
+  const input = doc.createElement('textarea'); input.id = 'send_textarea'; input.value = '玩家已有输入'; doc.body.appendChild(input);
   assert.strictEqual(askCodexInStory({ doc, msgId: 1 }, opts, { domain: 'weather', entry, name: entry.name }), true);
-  assert.ok(input.value.includes('海天回流'));
+  assert.strictEqual(input.value, '玩家已有输入', 'askCodexInStory preserves #send_textarea');
+  assert.ok(rows.some(r => r.question && r.question.includes('海天回流')));
   assert.strictEqual(escStamp('复兴纪元488年11月15日 &#91;午&#93;'), '复兴纪元488年11月15日 [午]');
   assert.strictEqual(escStamp('&amp;#91;午&amp;#93;'), '[午]');
   assert.strictEqual(escStamp('<img src=x onerror=alert(1)>'), '&lt;img src=x onerror=alert(1)&gt;');
@@ -7033,8 +7048,8 @@ runTest('W3 R3.5 fix :: master columns, markup, inputs, and frontend API fallbac
   const fs = require('fs');
   const path = require('path');
   const src = fs.readFileSync(path.join(__dirname, '../src/ui/pages/masterControlCodexPage.js'), 'utf8');
-  assert.ok(src.includes('<div class="aw-master-col">${modulesHtml}${advancedHtml}</div>'));
-  assert.ok(src.includes('<div class="aw-master-col">${entryHtml}${versionHtml}${feedbackHtml}${noteHtml}</div>'));
+  assert.ok(src.includes('<div class="aw-master-col">${modulesHtml}${entryHtml}</div>'));
+  assert.ok(src.includes('<div class="aw-master-col">${advancedHtml}${versionHtml}${feedbackHtml}${noteHtml}</div>'));
   assert.ok(!src.includes('</summary>（随机池避让 / 演算强度 / 识别框 / 手账参数）</summary>'));
   assert.ok(!src.includes('class="aw-codex-search"'));
   assert.ok(src.includes('class="aw-master-input"'));
@@ -7069,9 +7084,15 @@ runTest('W3 R3.5 fix :: plant season exclusion months render as readable Chinese
   const ctx = { UI, opts: { api }, renderCodexModal: () => {} };
   const shell = ensureWorkbenchShell(modal, ctx);
   createCreatureCodexPage(ctx).render(ctx, shell, {}, { domainChanged: true });
-  assert.ok(shell.bodyDiv.innerHTML.includes('全年（避开 4–9 月）'));
-  assert.ok(!shell.bodyDiv.innerHTML.includes('-4月、-5月'));
+  assert.ok(shell.bodyDiv.innerHTML.includes('4–9月'));
+  assert.ok(!shell.bodyDiv.innerHTML.includes('-4月、-5月') && !shell.bodyDiv.innerHTML.includes('避开'));
   assert.strictEqual(plant.fields['时令'], '-4月、-5月、-6月、-7月、-8月、-9月');
+  const excludedPlant = w3ReadEntity({
+    uid: 915,
+    comment: '[DLC][植物][冬眠霜草]',
+    content: '植物-冬眠霜草:\n  植物分类: 超凡元素植物-冬眠霜草\n  品质与层级: 优良（对应第二层级）\n  出现大区: 诺斯加德\n  时令: 排除: 6月、7月、8月\n  核心定义: 避暑冬生。'
+  });
+  assert.deepStrictEqual(excludedPlant.excludedMonths, [6, 7, 8]);
 });
 
 runTest('W3 R3.5 polish :: selects keep the parchment skin and master has no anchor bar', 'Desktop dropdowns retain custom arrows, hover/focus feedback, safe option colors, and max-width', () => {
@@ -7231,6 +7252,181 @@ runTest('W3 R3.5 sort unit :: grouped trees preserve group shell and membership'
   assert.deepStrictEqual(sorted[0].items.map(item => item.id), ['a', 'b']);
   assert.deepStrictEqual(sorted[1].items.map(item => item.id), ['c', 'd']);
   assert.deepStrictEqual(groups[0].items.map(item => item.id), ['b', 'a']);
+});
+
+runTest('W3 V2.1 Frontend Unification :: admission badges, wake quota 11-item panel, silent ask-story dialog, native script button, covenant version re-sign & zero Demo', 'verifies §1 & §2 frontend unification contracts', () => {
+  const { SCRIPT_VERSION } = require('../src/versioning');
+  const { COVENANT_CLAUSES, AUTHOR_DEDICATION, COVENANT_AUTHOR_TIP } = require('../src/devEditor');
+  const { createInitialUiState, loadUiPrefs, isCovenantSignedForCurrentVersion } = require('../src/ui/host/domUtils');
+  const { createMasterControlCodexPage } = require('../src/ui/pages/masterControlCodexPage');
+  const { createStudioCovenantHelper } = require('../src/ui/studio/covenantSubview');
+  const { toggleCodexCue, isCodexCueActive, askCodexInStory } = require('../src/ui/host/overlayManager');
+
+  // 1. Covenant clauses, dedication, and versioned re-sign
+  assert.strictEqual(AUTHOR_DEDICATION.line1, '你已经可以在我们的世界留下足迹，这里是你的第一个舞台。');
+  assert.strictEqual(AUTHOR_DEDICATION.line2, '请带着爱去创作吧。');
+  assert.strictEqual(AUTHOR_DEDICATION.author, '蛋黄鸟派 & 鼠鼠剧终');
+  assert.strictEqual(COVENANT_CLAUSES[0].title, '尊重原著与双创作者署名');
+  assert.ok(COVENANT_AUTHOR_TIP.includes('本《阿斯塔利亚 · 世界》相关内容及后续更新将不再更新'));
+
+  const uiVerTest = createInitialUiState('『』');
+  const fakeHostOldVer = {
+    localStorage: {
+      getItem: () => JSON.stringify({ covenantSigned: true, covenantSignedVersion: '1.9.0' }),
+      setItem: () => {}
+    }
+  };
+  loadUiPrefs(fakeHostOldVer, uiVerTest, {});
+  assert.strictEqual(uiVerTest.covenantSigned, false, 'stale covenantSignedVersion forces re-signing on new release');
+  assert.strictEqual(isCovenantSignedForCurrentVersion(uiVerTest), false);
+
+  const doc = createMockDocument();
+  doc.defaultView = { localStorage: { getItem: () => null, setItem: () => {} } };
+  const modal = doc.createElement('div');
+  doc.body.appendChild(modal);
+  const covHelper = createStudioCovenantHelper({ UI: uiVerTest, savePrefs: () => {} });
+  const covBody = doc.createElement('div');
+  covHelper.renderCovenantPane({ bodyDiv: covBody });
+  assert.ok(covBody.innerHTML.includes('《阿斯塔利亚 · 世界共创公约》'));
+  assert.ok(covBody.innerHTML.includes('喜欢这份内容的话，记得给我们的帖子和创意工坊版本点个心！这很重要！'));
+
+  // 2. 5-domain monster id !== codexId cue symmetry & silent ask-story dialog
+  const cueRows = [];
+  const monsterEntry = { id: '99337', codexId: 'creature:苔背芽兽', name: '苔背芽兽', subkind: 'monster', domain: 'creature' };
+  const cueApi = {
+    domains: { getCatalog: id => (id === 'creature' ? { all: [monsterEntry] } : { all: [] }) },
+    injection: {
+      getNextTurnCues: () => cueRows.filter(r => r.status !== 'consumed'),
+      queueNextTurnCue: cue => {
+        cueRows.push({ ...cue, entryId: monsterEntry.codexId, status: 'queued', deliveryId: 'deliv:1' });
+        return { ok: true, changed: true };
+      },
+      prepareNextTurnCues: () => cueRows.filter(r => r.status !== 'consumed'),
+      ackNextTurnCues: ids => {
+        cueRows.forEach(r => { if (ids.includes(r.deliveryId)) r.status = 'consumed'; });
+        return {};
+      }
+    }
+  };
+  const cueOpts = { api: cueApi, getPureChassisMode: () => false };
+  assert.strictEqual(toggleCodexCue(uiVerTest, cueOpts, 'creature', monsterEntry.codexId, 'monster'), true);
+  assert.strictEqual(isCodexCueActive(cueOpts, 'creature', monsterEntry.codexId, 'monster'), true, 'monster cue active when entry.id !== entry.codexId');
+  assert.strictEqual(toggleCodexCue(uiVerTest, cueOpts, 'creature', monsterEntry.codexId, 'monster'), false, 'monster cue cleanly toggles off');
+  assert.strictEqual(isCodexCueActive(cueOpts, 'creature', monsterEntry.codexId, 'monster'), false);
+
+  uiVerTest.codexModal = modal;
+  assert.strictEqual(askCodexInStory(uiVerTest, cueOpts, { domain: 'creature', id: monsterEntry.codexId, subkind: 'monster', name: '苔背芽兽' }), true);
+  const askDialog = modal.querySelector('[data-aw-codex-ask-dialog="1"]');
+  assert.ok(askDialog, 'askCodexInStory opens lightweight in-modal ask dialog');
+  const askInput = askDialog.querySelector('[data-aw-codex-ask-input="1"]');
+  askInput.value = '请问向导哪里见过苔背芽兽？';
+  askDialog.querySelector('[data-aw-codex-ask-submit="1"]').onclick({ stopPropagation() {} });
+  assert.strictEqual(modal.querySelector('[data-aw-codex-ask-dialog="1"]'), null, 'submitting ask dialog closes dialog');
+  assert.ok(cueApi.injection.getNextTurnCues().some(r => r.question && r.question.includes('请问向导哪里见过苔背芽兽？')));
+
+  // 3. Master Control 11-item aw_wake_quota_v1 panel & conflict error handling
+  let quotaState = {
+    version: 1,
+    revision: 2,
+    greenLightScanFloors: 4,
+    greenLightScanCharsPerFloor: 3000,
+    greenLightCooldownTurns: 2,
+    greenLightAllowAliases: true,
+    greenLightMaxTotal: 4,
+    greenLightTokenBudget: 800,
+    capPlant: 2,
+    capMaterial: 2,
+    companionMaxPerTurn: 2,
+    capMonsterBlue: 2,
+    capWeatherPheno: 1
+  };
+  let simulateConflict = false;
+  let debugEnabledState = false;
+  let lastDebugReport = null;
+  const masterListeners = [];
+  const masterOpts = {
+    api: {
+      debug: {
+        getLastTurnReport: () => lastDebugReport,
+        diag: () => ({ enabled: debugEnabledState, lastTurn: lastDebugReport ? { revision: lastDebugReport.revision, floor: lastDebugReport.floor, timestamp: lastDebugReport.timestamp, totals: lastDebugReport.totals } : null })
+      },
+      store: {
+        getWakeQuotaConfig: () => quotaState,
+        setWakeQuotaConfig: async (patch, { expectedRevision } = {}) => {
+          if (simulateConflict) {
+            const err = new Error('唤醒配额已被其他面板更新，请刷新后重试');
+            err.code = 'WAKE_QUOTA_CONFLICT';
+            throw err;
+          }
+          quotaState = Object.assign({}, quotaState, patch, { revision: (expectedRevision || 0) + 1 });
+          return quotaState;
+        },
+        resetWakeQuotaConfig: async () => {
+          quotaState = Object.assign({}, quotaState, { greenLightScanFloors: 4, revision: quotaState.revision + 1 });
+          return quotaState;
+        },
+        getLastTurnDebugReport: () => lastDebugReport,
+        getPrefs: () => ({ pureChassis: false, occultSystemEnabled: true, debugInjectionLog: debugEnabledState }),
+        patchPrefs: async partial => {
+          if (partial && Object.prototype.hasOwnProperty.call(partial, 'debugInjectionLog')) {
+            debugEnabledState = partial.debugInjectionLog === true;
+          }
+          masterListeners.forEach(fn => fn(['prefs']));
+          return { pureChassis: false, occultSystemEnabled: true, debugInjectionLog: debugEnabledState };
+        },
+        subscribe: (_topics, fn) => {
+          masterListeners.push(fn);
+          return () => {};
+        }
+      }
+    }
+  };
+  const masterCtx = { UI: Object.assign(createInitialUiState('『』'), { doc, codexModal: modal, codexOpen: true, codexDomain: 'master' }), opts: masterOpts };
+  const masterShell = ensureWorkbenchShell(modal, masterCtx);
+  const masterPage = createMasterControlCodexPage(masterCtx);
+  masterPage.render(masterCtx, masterShell, {}, { domainChanged: true });
+  const quotaInputs = masterShell.bodyDiv.querySelectorAll('[data-aw-wake-quota]');
+  assert.strictEqual(quotaInputs.length, 11, 'master control renders all 11 wake quota controls');
+  const debugDetails = masterShell.bodyDiv.querySelector('[data-aw-debug-audit-details="1"]');
+  assert.ok(debugDetails && !debugDetails.hasAttribute('open'), 'developer debug audit details is collapsed by default');
+  const debugToggle = masterShell.bodyDiv.querySelector('[data-aw-debug-injection-toggle="1"]');
+  assert.ok(debugToggle && debugToggle.textContent === '已关闭', 'debug injection toggle defaults to 已关闭');
+  assert.ok(masterShell.bodyDiv.querySelector('[data-aw-debug-report-empty="1"]'), 'renders null report empty state hint');
+
+  return Promise.resolve(debugToggle.onclick({ stopPropagation() {} })).then(() => {
+    assert.strictEqual(debugEnabledState, true, 'clicking debug toggle calls patchPrefs({ debugInjectionLog: true })');
+    const toggledBtn = masterShell.bodyDiv.querySelector('[data-aw-debug-injection-toggle="1"]');
+    assert.strictEqual(toggledBtn.textContent, '已开启', 'debug toggle updates to 已开启');
+    lastDebugReport = {
+      revision: 3,
+      timestamp: '2026-04-04T12:00:00.000Z',
+      floor: 5,
+      coord: { place: '奥古斯丁·白曜城', month: 4, season: '春', periodLabel: '夜', macroWeather: '晴朗', occultEnabled: true },
+      totals: { delivered: 1, skipped: 1, greenLightHits: 1, scanWarnings: 1, poolCandidates: 2, poolDraws: 1, injectedPayloads: 1, estimatedChars: 42, estimatedTokens: 20 },
+      delivered: [{ domain: 'weather', name: '极光爆发', channel: 'random_pool', slotId: 'astaria_weather_inject', reason: '随机池加权抽中', estimatedChars: 42, estimatedTokens: 20 }],
+      poolDraws: [{ domain: 'weather', channel: 'macro', outcome: 'picked', roll: 0.12, picked: ['极光爆发'], candidates: [{ id: '极光爆发', name: '极光爆发', weight: 1, probability: 0.5, picked: true, reason: '抽中' }] }],
+      poolCandidates: [{ id: '极光爆发', name: '极光爆发', domain: 'weather', weight: 1, probability: 0.5, picked: true, reason: '抽中' }],
+      greenLightHits: [{ term: '月光银矿', floor: 4, source: 'chat', status: 'delivered' }],
+      skipped: [{ domain: 'weather', name: '天帷大彗', reason: 'codex_only' }],
+      scanWarnings: [{ uid: 0, name: '测试条目', code: 'W3_DOSSIER_INDENT_RECOVERED', message: '缩进已恢复' }],
+      injectedPayloads: [{ slotId: 'astaria_weather_inject', varKey: 'astaria_weather_inject', label: '天象主槽', text: '<weather_current>极光爆发</weather_current>', blocks: [{ section: 'weather', text: '<weather_current>极光爆发</weather_current>' }], estimatedChars: 42, estimatedTokens: 20 }]
+    };
+    masterListeners.forEach(fn => fn(['debug']));
+    assert.ok(masterShell.bodyDiv.querySelector('[data-aw-debug-sec="summary"]'), 'renders debug summary section');
+    assert.ok(masterShell.bodyDiv.querySelector('[data-aw-debug-sec="delivered"]').textContent.includes('极光爆发'), 'renders delivered section');
+    assert.ok(masterShell.bodyDiv.querySelector('[data-aw-debug-sec="pools"]').textContent.includes('roll=0.12'), 'renders pools section');
+    assert.ok(masterShell.bodyDiv.querySelector('[data-aw-debug-sec="warnings"]').textContent.includes('W3_DOSSIER_INDENT_RECOVERED'), 'renders warnings section');
+    assert.ok(masterShell.bodyDiv.querySelector('[data-aw-debug-sec="payloads"]').textContent.includes('<weather_current>极光爆发</weather_current>'), 'renders payloads section');
+    const copyBtn = masterShell.bodyDiv.querySelector('[data-aw-debug-copy-report="1"]');
+    return Promise.resolve(copyBtn.onclick({ stopPropagation() {} }));
+  }).then(() => {
+    assert.ok(masterCtx.UI._lastCopiedDebugReportJson.includes('"极光爆发"'), 'copy report button serializes TurnDebugReport JSON');
+    simulateConflict = true;
+    return Promise.resolve(masterShell.bodyDiv.querySelector('[data-aw-wake-quota-save="1"]').onclick({ stopPropagation() {} }));
+  }).then(() => {
+    assert.strictEqual(masterCtx.UI.wakeQuotaStatusErr, true, 'WAKE_QUOTA_CONFLICT reports real error state');
+    assert.ok(masterCtx.UI.wakeQuotaStatusMsg.includes('WAKE_QUOTA_CONFLICT'), 'status message includes WAKE_QUOTA_CONFLICT');
+  });
 });
 
 // ---------------------------------------------------------------------------

@@ -14,6 +14,7 @@ const { computeWorldWeather, evaluateEntryRadar, matchEntryCondition, buildRegio
   executeWeatherPlan, resolvePhenomenonBaseOverride, weatherFixedGlobalVisible } = require('./engine');
 const { createWeatherAuthoringFacade, devWorldbookDefaults, savePhenomenonToWorldbook } = require('./devEditor');
 const { rand01 } = require('./poolKernel');
+const { poolAdmResolve } = require('./poolAdmission');
 const authoringDefaultSignals = ['axis.temperature','axis.moisture','axis.mana'];
 const authoringPersistenceProfiles = Object.freeze(['stateless','picked','seen','echo']);
 function authoringPersistenceProfile(value, fallback = 'stateless') {
@@ -87,7 +88,9 @@ function createManifestDomain(manifest) {
   const m=authoringManifestSpec(manifest);
   const parseEntries=rows=>rows.filter(r=>(r._world||r.world||'')===(m.book||'') && (r.comment||r.name||'').startsWith(m.entryPrefix)).map(r=>{
     const body=stripWorkshopMeta(r.content); const name=(r.comment||r.name).slice(m.entryPrefix.length).replace(/^\[|\]$/g,'');
-    return {id:name,name, fields:Object.fromEntries(m.fields.map(f=>[f.key,extractField(body,[f.key])])),rules:normalizeCustomRule(authoringReadCustomRule(r.content))}; });
+    const fields=Object.fromEntries(m.fields.map(f=>[f.key,extractField(body,[f.key])]));
+    const rules=normalizeCustomRule(authoringReadCustomRule(r.content));
+    return {id:name,name, fields,rules, admission:poolAdmResolve({name,body,domain:m.id,fields,rules},{id:m.id,defaultChannel:m.defaultChannel||'wild_encounter',hasPoolPrerequisites:entry=>Object.keys(entry.rules||{}).length>0,classifyChannel:()=>m.defaultChannel||'wild_encounter'})}; });
   const persistence = authoringManifestPersistence(m);
   return {id:m.id,label:m.label,version:1,manifest:m,consumes:m.dependsOnDomains,skipSamplingInPureChassis:true,
     ...(persistence ? {persistence,collectTurnEvents({turnCtx,evalResult}) {
@@ -95,18 +98,36 @@ function createManifestDomain(manifest) {
       return evalResult.pickedIds.filter(id=>typeof id==='string'&&id).map(entryId=>({domain:m.id,entryId,slot:Number.isSafeInteger(turnCtx.slot)?turnCtx.slot:null,
         siteKey:typeof turnCtx.siteKey==='string'?turnCtx.siteKey:null,originFloor:turnCtx.msgId}));
     }} : {}), worldbook:{parseEntries},
-    evaluate({envView,catalog,poolPolicy={},signalCtx}) {
-    const score=({id},weight)=>-Math.log(Math.max(1e-9,rand01(`${envView.seed}|${envView.time.totalSlots}|${m.id}|${id}`))) / (weight*({up:4,down:0.04}[poolPolicy.modes?.[id]]||1));
-    const items=[];
-    for (const entry of catalog?.enabled ?? catalog?.all ?? []) {
-      if (entry.disabled || poolPolicy.mutedIds?.includes(entry.id)) continue;
-      const {active,weight}=evaluateCustomDomainRule(entry.rules,signalCtx??{envView});
-      if (active) items.push({entry,score:score(entry,weight)});
-    }
-    const picked=items.sort((a,b)=>a.score-b.score).slice(0,Math.min(2,Math.max(1,Number(m.maxItemsPerTurn)||1))).map(item=>item.entry);
-    const text=picked.map(e=>[e.name,...m.fields.filter(f=>f.injectOnHere).map(f=>e.fields[f.key])].filter(Boolean).join('：')).join('；');
-    return {pickedIds:picked.map(e=>e.id),customSummary:text?`${m.promptHeader||m.label}：${text}`:''};
-  }};
+    evaluate({ envView, catalog, poolPolicy = {}, signalCtx, turnCtx }) {
+      const items = [];
+      for (const entry of catalog?.enabled ?? catalog?.all ?? []) {
+        if (entry.disabled || poolPolicy.mutedIds?.includes(entry.id) || entry.admission?.poolEligible !== true) continue;
+        const { active, weight } = evaluateCustomDomainRule(entry.rules, signalCtx ?? { envView });
+        if (!active) continue;
+        const effectiveWeight = weight * ({ up: 4, down: 0.04 }[poolPolicy.modes?.[entry.id]] || 1);
+        const roll = rand01(`${envView.seed}|${envView.time.totalSlots}|${m.id}|${entry.id}`);
+        items.push({ entry, weight: effectiveWeight, roll, score: -Math.log(Math.max(1e-9, roll)) / effectiveWeight });
+      }
+      const limit = Math.min(2, Math.max(1, Number(m.maxItemsPerTurn) || 1));
+      const picked = items.sort((a, b) => a.score - b.score).slice(0, limit).map(item => item.entry);
+      const lines = picked.map(entry => [entry.name, ...m.fields.filter(field => field.injectOnHere)
+        .map(field => entry.fields[field.key])].filter(Boolean).join('：'));
+      const text = lines.join('；');
+      const result = { pickedIds: picked.map(entry => entry.id), customSummary: text ? `${m.promptHeader || m.label}：${text}` : '' };
+      if (turnCtx?.auditInjection) {
+        const selected = new Set(picked);
+        const total = items.reduce((sum, item) => sum + item.weight, 0);
+        result.auditCustomDraw = { domain: m.id, channel: 'custom_pool', outcome: picked.length ? 'picked' : 'empty',
+          reason: picked.length ? '按加权随机得分排序取域内名额' : '无符合条件的候选', picked: result.pickedIds, limit,
+          candidates: items.map(item => ({ id: item.entry.id, name: item.entry.name, weight: item.weight,
+            probability: total > 0 ? item.weight / total : null, probabilityBasis: 'first_pick', roll: item.roll,
+            score: Number.isFinite(item.score) ? item.score : null, picked: selected.has(item.entry),
+            reason: selected.has(item.entry) ? '加权随机得分进入域内名额' : '权重竞争落选（达到本域抽选名额上限）' })) };
+        result.auditItems = picked.map((entry, index) => ({ domain: m.id, name: entry.name, channel: 'random_pool',
+          weight: items[index].weight, text: lines[index] }));
+      }
+      return result;
+    }};
 }
 // Project one draft through the production pools. Forecasts, other regions' live draws and UI DTOs
 // are not needed for each probe. Only catalog-independent raw readings survive between drafts.

@@ -1,5 +1,7 @@
 const { xsmYamlLexicon } = require('./xsmYamlLexicon');
 const { FESTIVALS } = require('./calendar');
+const { biomeLexResolve } = require('./biomeLexicon');
+const { poolAdmMonths, poolAdmPeriods, poolAdmParseSky } = require('./poolAdmission');
 
 const xsmYamlProtocols={weather:'rules',creature:'creature-rules',phenology:'phenology-rules',plant:'plant-rules',material:'material-rules'};
 
@@ -463,6 +465,11 @@ function w3CompileRules(dossier,domain,effectiveGeo){
     return Number.isFinite(min)&&Number.isFinite(max)&&min<=max?[min,max]:undefined;
   };
   const slotMap={炽暖:'heat',炽暖槽:'heat',热量:'heat',严寒:'cold',严寒槽:'cold',寒意:'cold',旱燥:'drought',旱燥槽:'drought',干旱:'drought',魔力:'mana',魔力槽:'mana',失衡:'imbalance',生态失衡:'imbalance'};
+  const terrainIds=[...new Set(words(text('栖息地貌','出现地貌')).map(biomeLexResolve).filter(Boolean))];
+  if(terrainIds.length)patch.biomeIds=terrainIds;
+  patch.monthSpec=poolAdmMonths(text('时令','适用月份','适用月份范围'));
+  patch.periodSpec=poolAdmPeriods(text('触发时段','显现时机','时段'));
+  if(text('天色前提'))patch.skyGroups=poolAdmParseSky(text('天色前提'));
   const severityMap={极轻度:'trace',轻度:'light',中度:'moderate',剧烈:'severe',极端剧烈:'extreme',极度剧烈:'extreme'};
   if(domain==='phenology'){
     const valence=enumMap(text('现象分类','现象性质'),{良性:'good',好:'good',中性:'neutral',中:'neutral',恶性:'bad',坏:'bad'});
@@ -484,19 +491,30 @@ function w3CompileRules(dossier,domain,effectiveGeo){
     const schedule=enumMap(text('作息偏好'),{夜行:'night',昼行:'day',全天:'',不限:''});if(schedule!==undefined)profile.schedule=schedule;
     const pref=text('三维偏好'), lines=pref.split(/\r?\n/);
     for(const line of lines){const m=/^\s*([^:：]+)\s*[:：]\s*(.*)$/.exec(line);if(!m)continue;const range=interval(m[2]);if(!range)continue;const axis={生境安全:'safety',野外安全:'safety',魔力浓度:'mana',魔力:'mana',气候剧烈:'intensity',气候烈度:'intensity'}[m[1].trim()];if(axis)profile.preferences[axis]=range;}
-    const terrain=text('栖息地貌');const terrainMap={海洋:'ocean',海岸:'coast',森林:'forest',雨林:'rainforest',高山:'mountain',山地:'mountain',雪原:'snowfield',极寒:'arctic',沙漠:'desert',草原:'grassland',荒原:'steppe',沼泽:'swamp',湿地:'wetland',火山:'volcano',峡谷:'canyon',遗迹:'ruins',战场:'battlefield',洞窟:'cave'};
-    const terrainValues=words(terrain).map(x=>terrainMap[x]).filter(Boolean);if(terrainValues.length)profile.habitatTerrain=terrainValues;
-    if(Object.keys(profile.preferences).length||profile.schedule||profile.habitatTerrain)patch.ecologicalProfile=profile;
+    const terrain=text('栖息地貌','出现地貌');
+    const terrainValues=[...new Set(words(terrain).map(biomeLexResolve).filter(Boolean))];
+    if(terrainValues.length)profile.biomeIds=terrainValues;
+    if(Object.keys(profile.preferences).length||profile.schedule||profile.biomeIds)patch.ecologicalProfile=profile;
     const size=enumMap(text('体型档位'),{微型:'tiny',小型:'tiny',中型:'medium',常规:'medium',大型:'large',巨型:'colossal',超巨型:'colossal'});if(size)patch.sizeClass=size;
     const trophic=enumMap(text('食性角色'),{草食:'herbivore',植食:'herbivore',掠食:'predator',肉食:'predator',杂食:'omnivore'});if(trophic)patch.trophicRole=trophic;
     const social=enumMap(text('社会习性'),{独居:'solitary',群居:'pack_herd',集群:'pack_herd',迁徙:'migratory'});if(social)patch.sociality=social;
   } else if(domain==='weather'){
     const tier=enumMap(text('天象层级','气象层级'),{大区:'region',星穹:'celestial',星象:'celestial',微观:'micro',局部:'micro',魔力:'mana',神恩:'grace',尊位:'sovereign',灾厄:'disaster'});if(tier)patch.tier=tier;
     const icon=text('气象图标','图标');if(icon)patch.iconLabel=icon;
+    const axes={};
+    for(const line of text('三维约束').split(/\r?\n/)){
+      const match=line.match(/^\s*([^:：]+)[:：](.*)$/); if(!match)continue;
+      const axis={寒暑:'temp',水汽:'moist',魔力:'magic',摄氏度:'celsius'}[match[1].trim()];
+      if(!axis)continue;
+      const range=interval(match[2].replace(/℃|°C/gi,''));
+      if(range&&(axis==='celsius'||range[0]>=0&&range[1]<=100))axes[axis]=range;
+      else diagnostics.push({code:'INVALID_AXIS_RANGE',field:match[1].trim()});
+    }
+    if(Object.keys(axes).length)patch.axes=axes;
   } else if(domain==='plant' || domain==='material'){
     const monthsText=text('时令','适用月份','适用月份范围');
     if(monthsText)patch.monthsText=monthsText;
-    const periodsText=text('触发时段','时段','获取与生长环境');
+    const periodsText=text('触发时段','时段');
     if(periodsText)patch.periodsText=periodsText;
     const terrainText=text('出现地貌','栖息地貌','三维偏好');
     if(terrainText)patch.terrainText=terrainText;

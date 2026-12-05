@@ -62,6 +62,8 @@ function createInjectionRegistry() {
   }
   function renderAll(turnCtx, envView, domainOutputs, estimateTokens) {
     const patch = {};
+    const receipts = [];
+    const auditSlots = turnCtx.auditInjection ? [] : null;
     // Keep the legacy two-slot breakdown unchanged until the material domain has a runtime output.
     const visibleSlots = ordered().filter(slot => slot.domainId !== 'material' || Object.hasOwn(domainOutputs || {}, 'material'));
     const readings = visibleSlots.map(slot => {
@@ -69,9 +71,11 @@ function createInjectionRegistry() {
       const value = enabled ? slot.renderPrompt({ estimateTokens, turnCtx, envView, domainOutputs, output: domainOutputs[slot.domainId] }) : '';
       const { text = '', meta = {} } = typeof value === 'string' ? { text: value } : value || {};
       patch[slot.varKey] = { ...meta, msgId: turnCtx.msgId, text };
+      auditSlots?.push({ slotId: slot.domainId, varKey: slot.varKey, label: slot.entryName });
+      if(text)receipts.push(...(domainOutputs.material?.virtualGreenLight?.receipts||[]).filter(row=>row.slotId===slot.domainId));
       return { id: slot.domainId, domainId: slot.domainId, label: slot.entryName, enabled, chars: text.length, tokens: estimateTokens(text) };
     });
-    return { patch, breakdown: { pureChassisMode: turnCtx.pureChassisMode, slots: readings,
+    return { patch, receipts, ...(auditSlots && { auditSlots }), breakdown: { pureChassisMode: turnCtx.pureChassisMode, slots: readings,
       totalTokens: readings.reduce((sum, item) => sum + item.tokens, 0) } };
   }
   return Object.freeze({ registerSummarySlot, registerSlot, ensureBridgeWorldbookSlots, renderAll, getTokenBreakdown: () => breakdown,

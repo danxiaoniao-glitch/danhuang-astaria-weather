@@ -182,21 +182,50 @@ function phenoConditions(text, time) {
   return {...values,conditions:{...values}};
 }
 function phenoParseCrossTickEffects(text) {
-  const rules=[
-    [/大幅(?:回落|消减|下降|消退|平息|缓解)/,-35,-22], [/(?:小幅|温和|略微)?(?:回落|消减|下降|消退|缓和)/,-18,-8],
-    [/大幅(?:抬升|回升|攀升|激增|加剧|高涨)/,28,16], [/(?:小幅|温和|略微)?(?:抬升|回升|攀升|上浮)/,14,8]
-  ];
-  const aliases={...PHENO_DRIVERS,热:'heat',寒:'cold',干旱:'drought',安全度:'safety'};
-  let pending=[];
-  return phenoSplitTop(String(text||''),'/／').flatMap(part=>{
-    const [head,action]=phenoSplitTop(part,'·');
-    const match=rules.find(([regex])=>regex.test(action ?? part));
-    if(!action&&aliases[head]&&!match){pending.push(aliases[head]);return [];}
-    const axis=action?aliases[head]:aliases[/安全度|生态失衡|炽暖|严寒|旱燥|干旱|魔力|失衡|热|寒/.exec(part)?.[0]];
-    const axes=axis&&action?[...pending,axis]:[axis];
-    pending=[];
-    return match&&axis?axes.map(ax=>({axis:ax==='safety'?'axis.safety':`slot.${ax}`,offset:match[ax==='safety'?2:1],duration:8})):[];
-  });
+  const raw=String(text||'').trim();
+  if(!raw)return [];
+  const durationMatch=raw.match(/[（(]\s*持续\s*([\d.]+)\s*天\s*[）)]\s*$/);
+  const days=durationMatch?Number(durationMatch[1]):null;
+  if(durationMatch&&(!Number.isFinite(days)||days<0.25||days>8))return [];
+  const duration=durationMatch?Math.max(1,Math.round(days*4)):8;
+  const body=durationMatch?raw.slice(0,durationMatch.index).trim():raw;
+  const aliases={...PHENO_DRIVERS,热:'heat',寒:'cold',干旱:'drought',安全度:'safety',生态失衡:'imbalance',炽暖:'heat',严寒:'cold',旱燥:'drought',魔力:'mana',失衡:'imbalance'};
+  const magnitude={微幅:8,小幅:15,温和:15,略微:15,无程度:24,大幅:38,剧烈:52};
+  const effects=[];
+  const groups=[];
+  for(const chunk of phenoSplitTop(body,'/／')) {
+    let start=0, depth=0;
+    for(let i=0;i<chunk.length;i++) {
+      const c=chunk[i]; if('([（［'.includes(c))depth++; else if(')]）］'.includes(c))depth=Math.max(0,depth-1);
+      else if(depth===0&&(c==='+'||c==='＋')&&!/[\d.]/.test(chunk[i+1]||'')){ groups.push(chunk.slice(start,i).trim()); start=i+1; }
+    }
+    groups.push(chunk.slice(start).trim());
+  }
+  for(const part of groups){
+    const clean=String(part).trim(); if(!clean)continue;
+    const explicit=clean.match(/^(?:([^·:：]+)\s*[·:：]\s*)?([+-]\s*\d+(?:\.\d+)?)\s*$/);
+    if(explicit){
+      const axis=aliases[String(explicit[1]||'').trim()]||aliases[/安全度|生态失衡|炽暖|严寒|旱燥|干旱|魔力|失衡|热|寒/.exec(clean)?.[0]];
+      const value=Number(String(explicit[2]).replace(/\s/g,''));
+      if(axis&&Number.isFinite(value))effects.push({axis:axis==='safety'?'axis.safety':`slot.${axis}`,offset:value,duration});
+      continue;
+    }
+    const tokens=clean.split(/\s*[·:：]\s*/); const head=tokens[0].trim();
+    const axis=aliases[head]||aliases[/安全度|生态失衡|炽暖|严寒|旱燥|干旱|魔力|失衡|热|寒/.exec(clean)?.[0]];
+    if(!axis)continue;
+    const action=tokens.slice(1).join('')||clean;
+    let sign=/回落|消减|下降|消退|平息|缓解|缓和/.test(action)?-1:/抬升|回升|攀升|激增|加剧|高涨|上浮/.test(action)?1:0;
+    if(!sign)continue;
+    const legacy = !durationMatch;
+    let mag=Object.entries(magnitude).find(([label])=>action.includes(label))?.[1]??24;
+    if(legacy) {
+      const large=/大幅/.test(action), small=/小幅|温和|略微/.test(action);
+      if(sign<0) mag=large?(axis==='safety'?22:35):(small?(axis==='safety'?8:18):(axis==='safety'?8:14));
+      else mag=large?(axis==='safety'?16:28):(small?(axis==='safety'?8:14):(axis==='safety'?8:14));
+    }
+    effects.push({axis:axis==='safety'?'axis.safety':`slot.${axis}`,offset:sign*mag,duration});
+  }
+  return effects;
 }
 function phenoParseSafety(text, explicit) {
   const raw=String(text || '').trim();
@@ -229,6 +258,8 @@ function phenoParseSafety(text, explicit) {
   return bounds;
 }
 
+const { poolAdmMatchGeo, poolAdmMatchSky, poolAdmResolve } = require('./poolAdmission');
+
 function parsePhenomenaEntries(source) {
   const rows = source?.entries && typeof source.entries !== 'function' ? source.entries : source;
   return Object.values(rows || {}).flatMap(raw=>{
@@ -260,6 +291,11 @@ function parsePhenomenaEntries(source) {
       ...conditions, volume, aftermath, crossTickEffects,
       allowSanctuary:explicitRule.allowSanctuary===true || explicitRule.effects?.globalScope==='always',
       severity:PHENO_SEVERITIES.find(s=>s[0]===severity)?.[1] || 'moderate' };
+    const v2=w3Entity?.rule;
+    if(v2?.slotGates?.length)inferred.slotGates=v2.slotGates;
+    if(v2?.monthSpec?.declared)Object.assign(inferred,{months:v2.monthSpec.allowedMonths,excludedMonths:v2.monthSpec.excludedMonths,seasons:[],monthsValid:v2.monthSpec.valid});
+    if(v2?.periodSpec?.declared)Object.assign(inferred,{allowedPeriods:v2.periodSpec.allowedPeriods,periodsValid:v2.periodSpec.valid,nightOnly:false});
+    if(v2?.skyGroups)inferred.v2SkyGroups=v2.skyGroups;
     const rule=hasNatural?mergeThreeLayerRules(inferred,legacy,natural).rule:mergeAstariaRules(inferred,phenoCopyExplicitRule(explicitRule));
     const authoredPlace=Array.isArray(explicitRule.regions)||Array.isArray(explicitRule.subRegions);
     if(authoredPlace||natural.geoDenied||effGeoHasOverlay()||rule.regions?.length||rule.subRegions?.length||rule.excludedRegions?.length||rule.excludedSubRegions?.length){
@@ -286,7 +322,11 @@ function parsePhenomenaEntries(source) {
     if (weight !== undefined) rule.weight = weight;
     else delete rule.weight;
     const imageUrls=extractImageUrls(hasNatural?body:raw.content);
-    return [rememberLoreAuthorSource({ id:w3Entity?.w3Id||'phenology:'+name,name,category:hasNatural?(PHENO_VALENCE_LABELS[rule.valence]||nature):nature,categoryLabel:PHENO_VALENCE_LABELS[rule.valence] || '中性',
+    const v2GeoScope=!authoredPlace&&w3Entity?.geoScope?.declared?w3Entity.geoScope:null;
+    const admission=w3Entity?poolAdmResolve({name,body,fields:dossier.fields,disabled:raw.disable===true||raw.enabled===false,geoScope:v2GeoScope,rule},
+      {id:'phenology',hasPoolPrerequisites:()=>Boolean(v2?.slotGates?.length||trend&&rule.slotGates?.length||explicitRule.slotGates?.length||bounded)}):null;
+    return [rememberLoreAuthorSource({
+      ...(admission?{admission,scheduleKind:admission.scheduleKind,v2GeoScope,biomeIds:v2?.biomeIds||[],allowedMonths:rule.months||[],excludedMonths:rule.excludedMonths||[],allowedPeriods:rule.allowedPeriods||[],occultProperty:field('性质与神秘学定性')||null}:{}), id:w3Entity?.w3Id||'phenology:'+name,name,category:hasNatural?(PHENO_VALENCE_LABELS[rule.valence]||nature):nature,categoryLabel:PHENO_VALENCE_LABELS[rule.valence] || '中性',
       severityLabel:(PHENO_SEVERITIES.find(s=>s[1]===rule.severity)||PHENO_SEVERITIES[2])[0],summary:field('景象'),
       hook:field('叙事钩子','旅途钩子'),conditions:hasNatural?rule.conditions:conditions,volume:hasNatural?rule.volume:volume,aftermath,crossTickEffects,imageUrls,imageUrl:imageUrls[0]||'',...(w3Entity?{w3:true,w3Id:w3Entity.w3Id,sourceKey:w3Entity.sourceKey,sourceWorld:w3Entity.sourceWorld,sourceUid:w3Entity.sourceUid,impactText:w3Entity.impactText,impactLine:w3Entity.impactLine}:{}),travelerNote:dossier.travelerNote || field('旅人手记'),travelerNoteLabel:dossier.travelerNoteLabel || (field('旅人手记') ? '旅人手记' : ''),body,rule,explicitRule,...(authored?{diagnostics:authored.diagnostics}:{}),disabled:raw.disable===true||raw.enabled===false },raw)];
   });
@@ -314,7 +354,7 @@ function evaluatePhenomenaRule(entry,site,slots) {
   const {regionId,subRegionId} = site.location;
   const place = r.geoMode==='union' ? (r.wholeRegion && r.regions.includes(regionId) || r.wholeRegionIds?.includes(regionId) || r.subRegions.includes(subRegionId))
     : compatible(r.regions,regionId)&&compatible(r.subRegions,subRegionId);
-  const geography = (r.geoScope ? effGeoMatchesScope(r.geoScope,regionId,site.location.geoScopeSubRegionId===null?null:subRegionId) : place && !r.excludedRegions?.includes(regionId) && !r.excludedSubRegions?.includes(subRegionId))
+  const geography = (entry.v2GeoScope ? poolAdmMatchGeo(entry.v2GeoScope,site.location) : r.geoScope ? effGeoMatchesScope(r.geoScope,regionId,site.location.geoScopeSubRegionId===null?null:subRegionId) : place && !r.excludedRegions?.includes(regionId) && !r.excludedSubRegions?.includes(subRegionId))
     && (!r.siteTags?.length||r.siteTags.some(t=>site.tags.has(t)));
   const month = site.view.time.month;
   const weatherKind = typeof site.view.weather === 'string' ? site.view.weather : site.view.weather?.kind;
@@ -324,7 +364,9 @@ function evaluatePhenomenaRule(entry,site,slots) {
   const conditions=r.conditions||r;
   const groups=Array.isArray(conditions.weatherGroups)?conditions.weatherGroups:[];
   const negativeWeather=Array.isArray(conditions.excludeWeather)?conditions.excludeWeather:[];
-  const temporal=compatible(r.seasons,site.season)&&compatible(r.months,month)&&!r.excludedMonths?.includes(month)
+  const temporal=r.monthsValid!==false&&r.periodsValid!==false&&compatible(r.allowedPeriods,site.view.time.periodId)
+    && (!r.v2SkyGroups||poolAdmMatchSky(r.v2SkyGroups,{base:signals.base||site.view.weather,periodId:site.view.time.periodId,localNames:weatherNames}))
+    && compatible(r.seasons,site.season)&&compatible(r.months,month)&&!r.excludedMonths?.includes(month)
     && (!(conditions.nightOnly||r.nightOnly) || site.view.time.periodId==='night') && !conditions.excludeWeatherKinds?.includes(weatherKind)
     && (groups.length ? groups.every(group=>Array.isArray(group)&&group.some(p=>typeof p==='string'&&phenoWeatherMatches(p,site.view.weather,weatherNames))) :
       (!(conditions.requireRainOrSunshower||r.requireRainOrSunshower) || phenoWeatherMatches('rain',site.view.weather,weatherNames)||weatherNames.includes('太阳雨')))
@@ -341,9 +383,9 @@ function evaluatePhenomenaRule(entry,site,slots) {
     const unbounded=stage==='custom'&&g.min==null&&g.max==null;
     const min=g.min??range?.[0]??(unbounded?0:Infinity),max=g.max??range?.[1]??Infinity,v=value(g.slot);
     const legacyHigh=stage==='high'&&g.min==null&&g.max==null&&!!slots[g.slot]?.released;
-    const met=unbounded||v>=min&&v<max||legacyHigh;
+    const met=unbounded||v>=min&&(stage==='custom'&&entry.w3?v<=max:v<max)||legacyHigh;
     return {slot:g.slot,min,max,value:v,met,ratio:met?1:v>=max?(v?max/v:0):min?Math.min(1,v/min):0}; });
   const siteMatches=Boolean(geography&&temporal&&safetyGate.met&&nature);
-  return {...entry,requirements,safetyGate,...(r.ruleError?{ruleError:r.ruleError}:{}),siteMatches,active:!entry.disabled&&siteMatches&&requirements.every(x=>x.met),baseWeight:(phenoPositiveWeight(r.weight) ?? phenoPositiveWeight(entry.weight) ?? sev[2])*(r.preferredMonths?.includes(month)?1.5:1),cue:formatPhenomenonCue(entry),worldTags:['phenomena:'+r.valence]};
+  return {...entry,requirements,safetyGate,...(r.ruleError?{ruleError:r.ruleError}:{}),siteMatches,active:!entry.disabled&&entry.admission?.poolEligible!==false&&siteMatches&&requirements.every(x=>x.met),baseWeight:(phenoPositiveWeight(r.weight) ?? phenoPositiveWeight(entry.weight) ?? sev[2])*(r.preferredMonths?.includes(month)?1.5:1),cue:formatPhenomenonCue(entry),worldTags:['phenomena:'+r.valence]};
 }
 module.exports={parsePhenomenaEntries,evaluatePhenomenaRule,formatPhenomenonCue,phenoParseCrossTickEffects,PHENO_SEVERITIES,PHENO_V2_STAGE_RANGES};

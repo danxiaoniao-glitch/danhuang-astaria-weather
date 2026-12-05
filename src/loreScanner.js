@@ -1,5 +1,5 @@
 const { weatherLegacyPresets } = require('./weatherLegacyPresets');
-const { readAstariaRuleBlock, normalizeWeatherRule, mergeAstariaRules, parseWeatherEffectFields, normalizeWeatherEffects } = require('./weatherRuleEngine');
+const { readAstariaRuleBlock, normalizeWeatherRule, mergeAstariaRules, weatherMergeDossierRule, parseWeatherEffectFields, normalizeWeatherEffects } = require('./weatherRuleEngine');
 const { compileXsmNaturalYaml, mergeThreeLayerRules, splitEntrySections, validateXsmIR, w3CompileRules } = require('./xsmYamlCompiler');
 // Dynamic Worldbook Scanner for Astaria Weather & Celestial DLC
 // Scans enabled [DLC][天气][...] & [DLC][灾厄][...] entries from active SillyTavern worldbooks.
@@ -7,6 +7,7 @@ const { compileXsmNaturalYaml, mergeThreeLayerRules, splitEntrySections, validat
 //   预报简介 / 天象层级 / 气象图标 / 适用大区 / 触发时段 / 适用月份
 
 const { REGIONS, SUBREGION_BY_ID } = require('./regions');
+const { poolAdmResolve, poolAdmParseGeo } = require('./poolAdmission');
 const { inspectWorldbookCompatibility } = require('./versioning');
 
 const META_SKIP_NAMES = new Set([
@@ -115,6 +116,8 @@ const DOSSIER_SYSTEM_FIELDS = new Set(('现象分类 现象性质 显现时机 �
 for (const key of '出现大区 出现子区 出现城市/区域 出现地貌 栖息地貌 天色前提 影响 三维约束 三维偏好 性质与神秘学定性 远景钩子 核心定义 生物分类 植物分类 材料分类 品质与层级 生命层级 生态频率 作息偏好 外形 体型 能力 材料价值 来源生物 外观特征 特性与用途'.split(' ')) DOSSIER_SYSTEM_FIELDS.add(key);
 const loreW3Domains={天气:['weather','weather'],气象:['weather','weather'],灾厄:['weather','disaster'],现象:['phenology'],物候:['phenology'],魔物:['creature','monster'],植物:['creature','plant'],材料:['material'],神秘学:['material']};
 const loreW3Header=/^([ \t]*)([^\s:：][^:：]*?)\s*[:：][ \t]*(.*)$/;
+const loreW3ExtraIndentKeys = new Set(['刷新模式', '入池策略', '调度模式', '生态定位', '生态频度']);
+const loreW3IsIndentKey = key => DOSSIER_SYSTEM_FIELDS.has(key) || loreW3ExtraIndentKeys.has(key);
 const loreW3SourceKey=raw=>JSON.stringify([String(raw._world??raw.world??raw.book??''),raw.uid??String(raw.comment||raw.name||'')]);
 const loreW3Title=raw=>[raw.comment,raw.name].map(x=>String(x||'').trim()).filter(Boolean);
 const loreW3Management=name=>META_SKIP_NAMES.has(name.replace(/\s+v?\d+\.\d+\.\d+$/i,'').trim());
@@ -131,8 +134,32 @@ function w3ReadDossier(raw) {
   const head=rows[noteRow?1:0];
   const child=rows[noteRow?2:1];
   const parent=head&&!head.value&&!DOSSIER_SYSTEM_FIELDS.has(head.key)&&child?.indent>head.indent?head:null;
-  const indent=parent?child.indent:head?.indent??0;
-  const direct=rows.filter(r=>r!==noteRow&&r!==parent&&r.indent===indent&&(!parent||r.line>parent.line));
+  let indent = parent ? child.indent : head?.indent ?? 0;
+  const warnings = [];
+  if (parent) {
+    let minIndent = child.indent;
+    let minKeyIndent = child.indent;
+    // Inspect only the current dossier and require a known field at its shallowest child level.
+    for (let i = noteRow ? 3 : 2; i < rows.length; i++) {
+      const row = rows[i];
+      if (row.indent <= parent.indent) break;
+      minIndent = Math.min(minIndent, row.indent);
+      if (loreW3IsIndentKey(row.key)) minKeyIndent = Math.min(minKeyIndent, row.indent);
+    }
+    if (minKeyIndent === minIndent && minKeyIndent < indent) {
+      const { uid = null } = raw ?? {};
+      const name = parent.key;
+      warnings.push({
+        code: 'W3_DOSSIER_INDENT_RECOVERED', name, uid, source: String(raw?._world ?? raw?.world ?? raw?.book ?? ''),
+        line: child.line, firstIndent: indent, adoptedIndent: minKeyIndent,
+        message: `「${name}」${uid == null ? '' : `（UID ${uid}）`}第 ${child.line} 行首字段缩进为 ${indent} 格，已按 ${minKeyIndent} 格解析。`
+      });
+      indent = minKeyIndent;
+    }
+  }
+  const recoveredFirstField = parent && child.indent > indent;
+  const direct = rows.filter(r => r !== noteRow && r !== parent && (r.indent === indent || (r === child && recoveredFirstField))
+    && (!parent || r.line > parent.line));
   function readRecord(row,endLine){
     const continuation=lines.slice(row.line,endLine-1).join('\n').trimEnd();
     const children=rows.filter(r=>r.line>row.line&&r.line<endLine&&r.indent>row.indent);
@@ -142,12 +169,12 @@ function w3ReadDossier(raw) {
   }
   const records=Object.create(null),fields=Object.create(null);
   for(const [i,r] of direct.entries()){
-    const record=readRecord(r,direct[i+1]?.line??lines.length+1);
+    const record = readRecord(r === child && recoveredFirstField ? { ...r, indent } : r, direct[i + 1]?.line ?? lines.length + 1);
     records[r.key]=record;fields[r.key]=record.text;
   }
   const note=noteRow?{label:noteRow.key,line:noteRow.line,text:readRecord(noteRow,second.line).text}:null;
   const w3=['出现大区','出现子区','出现城市/区域','出现地貌','栖息地貌','性质与神秘学定性','三维约束','三维偏好','天色前提'].some(k=>Object.hasOwn(fields,k));
-  return {w3,fields,records,note,parent:parent?.key??null,body:body.trim(),original};
+  return {w3,fields,records,note,parent:parent?.key??null,body:body.trim(),original,warnings};
 }
 
 function classifyWorldbookEntry(raw) {
@@ -195,11 +222,20 @@ function w3ReadEntity(raw,classification=classifyWorldbookEntry(raw),dossier=w3R
   const rawCategory = resourceFallback
     ? fields[subkind === 'plant' ? '植物分类' : '材料分类'] || ''
     : fields['植物分类'] || fields['材料分类'] || fields['生物分类'] || '';
-  return rememberLoreAuthorSource({w3:true,id:w3Id,w3Id,sourceKey,domain,subkind,role,name,title:loreW3Title(raw)[0]||name,
+  const admission = role==='entry' ? poolAdmResolve({name,body,fields,domain,disabled:raw.disable===true||raw.enabled===false,classification:fields['生物分类'],rule:compiled?.patch,summary:fields['景象']||fields['核心定义']||fields['外观特征']||''},{id:domain,defaultChannel:resourceFallback?'impact_only':undefined,hasPoolPrerequisites:entry=>{
+    if(domain==='creature') return Number.isFinite(Number(fields['生命层级']))||Boolean(fields['三维偏好']||fields['三维约束']);
+    if(domain==='phenology') return Boolean(compiled?.patch?.slotGates?.length||fields['安全度']||fields['安全']);
+    return Boolean(fields['天象层级']||fields['气象层级']||fields['现象分类']||fields['现象归卷']);
+  },classifyChannel:entry=>domain==='weather'?'weather_pool':domain==='phenology'?'phenology_pool':domain==='creature'?(/魔宠|使魔|伴生/.test(String(fields['生物分类']||''))?'companion':'wild_encounter'):'impact_only'}):null;
+  const geoScope = role==='entry' ? poolAdmParseGeo(fields,getEffectiveGeo()) : null;
+  return rememberLoreAuthorSource({w3:true,id:w3Id,w3Id,sourceKey,domain,subkind,role,name,title:loreW3Title(raw)[0]||name,admission,geoScope,
     disabled:raw.disable===true||raw.enabled===false,sourceWorld:raw._world??raw.world??raw.book??'',sourceUid:raw.uid,
     body,fields,fieldRecords:dossier.records,travelerNote:dossier.note?.text||'',travelerNoteLabel:dossier.note?.label||'',
     impactText:fields['影响']||'',impactLine:dossier.records['影响']?.line??null,
     ...(resourceFallback ? { classification: rawCategory, category: normalizeMacroCategory(rawCategory, name, resourceFallback) } : { category: rawCategory }),
+    allowedMonths:compiled?.patch.monthSpec?.allowedMonths||[],excludedMonths:compiled?.patch.monthSpec?.excludedMonths||[],
+    allowedPeriods:compiled?.patch.periodSpec?.allowedPeriods||[],biomeIds:compiled?.patch.biomeIds||[],
+    occultProperty:fields['性质与神秘学定性']||null,
     grade:fields['品质与层级']||null,appearance:fields['外观特征']||fields['外形']||'',usage:fields['特性与用途']||'',
     sourceCreature:fields['来源生物']||'',summary:fields['景象']||fields['核心定义']||fields['外观特征']||'',imageUrls,imageUrl:imageUrls[0]||'',
     ...(compiled?{rule:compiled.patch,diagnostics:compiled.diagnostics}:{}),
@@ -253,8 +289,13 @@ function parseMonths(text) {
   if (!s) return null;
   const set = new Set();
 
-  // Explicit numeric range like "4至8月" or "10至3月"
-  const rangeRe = /(\d{1,2})\s*[至到~-]\s*(\d{1,2})\s*月/g;
+  // A leading short-hyphen is the W3 positive-month marker, not exclusion.
+  for (const marked of s.matchAll(/(?:^|[、,，\s])-(\d{1,2})月/g)) {
+    const month = Number(marked[1]);
+    if (month >= 1 && month <= 12) set.add(month);
+  }
+  // Explicit numeric range like "4至8月" or "10至3月"; do not consume marked months.
+  const rangeRe = /(?<!-)\b(\d{1,2})\s*[至到~—–]\s*(\d{1,2})\s*月/g;
   let m;
   while ((m = rangeRe.exec(s)) !== null) {
     const a = Number(m[1]), b = Number(m[2]);
@@ -623,8 +664,10 @@ function parseLoreEntries(rawEntries, opts) {
     const paths=hasNatural?Object.entries(grounded.patch).flatMap(([group,values])=>['geo','time'].includes(group)?Object.keys(values||{}).map(k=>`${group}.${k}`):[]):[];
     const legacyPaths=[['geo','allowedRegions','regionIds'],['time','allowedPeriods','periods']].filter(([g,a,c])=>Object.hasOwn(legacy[g]||{},a)&&!Object.hasOwn(legacy[g]||{},c)).map(([g,a])=>`${g}.${a}`);
     const authored=hasNatural?mergeThreeLayerRules({},normalizeWeatherRule(legacy,{naturalPaths:legacyPaths}),grounded):null;
-    const rule=hasNatural?normalizeWeatherRule(mergeAstariaRules(inferred,defaults,preset,Object.keys(cardEffects).length?{effects:cardEffects}:null,authored.rule),{naturalPaths:paths}):
-      mergeAstariaRules(inferred,defaults,preset,Object.keys(cardEffects).length?{effects:cardEffects}:null,legacy);
+    const baseRule=mergeAstariaRules(inferred,defaults,preset,Object.keys(cardEffects).length?{effects:cardEffects}:null);
+    const dossierRule=weatherMergeDossierRule(baseRule,w3Entity?.rule);
+    const rule=hasNatural?normalizeWeatherRule(mergeAstariaRules(dossierRule,authored.rule),{naturalPaths:paths}):
+      mergeAstariaRules(dossierRule,legacy);
     if(rule.effects&&!hasNatural)rule.effects=normalizeWeatherEffects(rule.effects);
     const authoredGeo=hasNatural?authored.rule.geo:legacy.geo;
     const {incl,excl}=splitAreaClauses(areaText), {excludedMacro,excludedSub}=resolveExcludedSets(excl);
@@ -648,8 +691,12 @@ function parseLoreEntries(rawEntries, opts) {
       if(grounded.geoDenied)Object.assign(geoScope,{restricted:true,wholeRegionIds:[],subRegionIds:[]});
       if(paths.some(p=>['geo.regionIds','geo.subRegionIds','geo.wholeRegionIds'].includes(p)))rule.geo.allowedRegions=geoScope.restricted?effGeoScopeParents(geoScope):null;
     }
+    const v2GeoScope=!authoredGeo&&w3Entity?.geoScope?.declared?w3Entity.geoScope:null;
+    const admission=poolAdmResolve({name,body:content,summary,disabled,fields,rule,geoScope:v2GeoScope},{id:'weather',hasPoolPrerequisites:()=>Boolean(tier)});
     const rec = {
       ...(geoScope?{geoScope}:{}),
+      ...(w3Entity?{admission,scheduleKind:admission.scheduleKind,allowedMonths:rule.time.months||[],excludedMonths:rule.time.excludedMonths||[],allowedPeriods:rule.time.periods||[],biomeIds:w3Entity.rule?.biomeIds||[],occultProperty:fields['性质与神秘学定性']||null}:{}),
+      ...(v2GeoScope?{v2GeoScope}:{}),
       ...(hasNatural?{diagnostics:authored.diagnostics}:{}),
       entryId: w3Entity?.w3Id || name,
       name,
@@ -668,6 +715,7 @@ function parseLoreEntries(rawEntries, opts) {
       ...(w3Entity?{w3:true,w3Id:w3Entity.w3Id,sourceKey:w3Entity.sourceKey,sourceUid:w3Entity.sourceUid,sourceWorld:w3Entity.sourceWorld||raw.world||raw._world||'',travelerNote:w3Entity.travelerNote||travelerNote,travelerNoteLabel:w3Entity.travelerNoteLabel||travelerNoteLabel,impactText:w3Entity.impactText||''}: {})
     };
 
+    if(!w3Entity)Object.defineProperty(rec,'admission',{value:admission});
     // Prefer enabled entry if duplicate names exist across worldbooks
     if (!byName[name] || (byName[name].disabled && !rec.disabled)) {
       byName[name] = rec;
@@ -722,7 +770,7 @@ async function scanActiveWorldbooks(host, onScanReportOrOpts, onRawEntries) {
   }
   const getWorldbook = resolve('getWorldbook');
   if (!getWorldbook) {
-    report({ status: 'missing_getWorldbook', books: [], totalCount: 0, enabledCount: 0, firstEnabledNames: [] });
+    report({ status: 'missing_getWorldbook', books: [], totalCount: 0, enabledCount: 0, firstEnabledNames: [], warnings: [] });
     console.warn('[AstariaWeather] 未检测到 getWorldbook API，无法扫描天象世界书。');
     return parseLoreEntries([]);
   }
@@ -771,7 +819,8 @@ async function scanActiveWorldbooks(host, onScanReportOrOpts, onRawEntries) {
   const catalog = suppliedCatalog || parseLoreEntries(allEntries, scanOpts);
   report({
     status: 'completed', books, rawEntryCount: allEntries.length, totalCount: catalog.all.length,
-    enabledCount: catalog.enabled.length, firstEnabledNames: catalog.enabled.slice(0, 5).map(entry => entry.name)
+    enabledCount: catalog.enabled.length, firstEnabledNames: catalog.enabled.slice(0, 5).map(entry => entry.name),
+    warnings: typeof onScanReport === 'function' ? allEntries.flatMap(raw => w3ReadDossier(raw).warnings) : []
   });
   if (!catalog.enabled.length) console.warn('[AstariaWeather] 当前世界书未开启天象条目。');
   return catalog;

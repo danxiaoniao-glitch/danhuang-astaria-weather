@@ -111,12 +111,12 @@ function extractEntryVersion(rawEntry) {
 
 function isOverviewTitle(title) {
   const s = String(title || '').trim();
-  return /\[DLC\]\[(?:天气|灾厄|气象)\]\[世界天象总览(?:\s*v?\d+\.\d+\.\d+)?\](?:\s*v?\d+\.\d+\.\d+)?$/i.test(s) || /^世界天象总览(?:\s*v?\d+\.\d+\.\d+)?$/i.test(s);
+  return /^(?:世界天象总览|世界总览)(?:\s*v?\d+\.\d+\.\d+)?$/i.test(s)
+    || /\[DLC\]\[(?:天气|灾厄|气象)\]\[世界天象总览(?:\s*v?\d+\.\d+\.\d+)?\](?:\s*v?\d+\.\d+\.\d+)?$/i.test(s)
+    || /^\[DLC\]\[世界\]\[世界总览(?:\s*v?\d+\.\d+\.\d+)?\](?:\s*v?\d+\.\d+\.\d+)?$/i.test(s);
 }
 
-function isWeatherDlcTitle(title) {
-  return /\[DLC\]\[(?:天气|灾厄|气象)\]\[([^\]]+)\]/.test(String(title || '').trim());
-}
+const versionWorldbookDlcTitle = /\[DLC\]\[(?:天气|灾厄|气象|现象|生物|魔物|植物|材料|世界)\]\[([^\]]+)\]/;
 
 function isBridgeEntry(rawEntry) {
   if (!rawEntry || typeof rawEntry !== 'object') return false;
@@ -155,16 +155,12 @@ function inspectWorldbookCompatibility(rawEntries, opts) {
       continue;
     }
 
-    if (isWeatherDlcTitle(title)) {
-      const m = /\[DLC\]\[(?:天气|灾厄|气象)\]\[([^\]]+)\]/.exec(title);
-      const innerName = m ? m[1].trim() : '';
-      if (innerName === '交融天象论' || innerName === '随机灾厄调度器' || innerName === '前端天象同步注入') {
-        if (!disabled && ver) enabledVersions.set(ver.raw, ver);
-        continue;
-      }
-      loreEntries.push({ raw, disabled, ver, title });
-      if (!disabled && ver) enabledVersions.set(ver.raw, ver);
-    }
+    const dlc = versionWorldbookDlcTitle.exec(title);
+    if (!dlc) continue;
+    if (!disabled && ver) enabledVersions.set(ver.raw, ver);
+    const innerName = dlc[1].trim().replace(/\s+v?\d+\.\d+\.\d+$/i, '');
+    if (innerName === '交融天象论' || innerName === '随机灾厄调度器' || innerName === '前端天象同步注入') continue;
+    loreEntries.push({ raw, disabled, ver, title });
   }
 
   const enabledOverview = overviewEntries.filter(x => !x.disabled);

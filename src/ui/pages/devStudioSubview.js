@@ -1,4 +1,4 @@
-const { esc } = require('../host/domUtils');
+const { esc, isCovenantSignedForCurrentVersion } = require('../host/domUtils');
 const { openAwImageLightbox } = require('../host/overlayManager');
 const { triggerStudioJsonDownload, resolveStudioGeoRevision, studioInspectEntry, studioWarmupAuthorSources, studioResolveRawAuthorEntry } = require('../studio/studioShared');
 const { createStudioCovenantHelper } = require('../studio/covenantSubview');
@@ -297,7 +297,11 @@ function createDevStudioController(ctx) {
 
     UI._devForceRebuildNext = true;
     const { COVENANT_CLAUSES: covClauses } = getAuthoringMeta();
-    if (isPlayerEdition() && !UI.covenantSigned) {
+    const signedForVer = typeof isCovenantSignedForCurrentVersion === 'function'
+      ? isCovenantSignedForCurrentVersion(UI)
+      : Boolean(UI.covenantSigned);
+    if (isPlayerEdition() && !signedForVer) {
+      UI.covenantSigned = false;
       UI._covChecks = (covClauses || []).map(() => false);
       if (c.pageRegistry && typeof c.pageRegistry.pushSubview === 'function') c.pageRegistry.pushSubview('covenant');
       else UI.codexCovenantOpen = true;

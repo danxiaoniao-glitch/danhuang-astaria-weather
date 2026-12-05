@@ -293,11 +293,34 @@ function effGeoLocMatch(text,opts,legacyRegion){
     for(const [old,id] of Object.entries(g.subRegionRedirects)) {const sr=g.subRegionById[id];enter([old,...(g.subTerms[old]||[])],sr.regionId,id,3);}
     if(sanctuary)return {region:REGION_BY_ID[sanctuary.regionId],subRegion:SUBREGION_BY_ID[sanctuary.subRegionId],explicit:true};
   }
+  const path = whole.split(/\s*[>＞/／]\s*/);
+  if (path.length === 3) {
+    const [parent, child, place] = path;
+    const region = g.regions.find(row => [row.id, row.name, row.shortName].some(term => effGeoName(term) === parent));
+    const sub = region?.subRegions.find(row => [row.id, row.name, ...(g.subTerms[row.id] || []), ...row.keywords]
+      .some(term => effGeoName(term) === child) && row.keywords.some(term => effGeoName(term) === place));
+    if (sub) return {region: REGION_BY_ID[region.id], subRegion: SUBREGION_BY_ID[sub.id], explicit: true};
+  }
   const genericVessel=/^(?:破冰船|商船|魔导客船|魔导战船|北境内海船)$/;
   const hasPlace=matches.some(m=>!genericVessel.test(m.t));
   if(hasPlace)for(const m of matches)if(genericVessel.test(m.t))m.pos=-1;
   matches.sort((a,b)=>b.pos-a.pos||b.t.length-a.t.length||Number(b.exact)-Number(a.exact)||Number(b.parent)-Number(a.parent)||b.kind-a.kind||(a.landmark&&b.landmark?Number(a.landmark.id.slice(3))-Number(b.landmark.id.slice(3)):0)||effGeoCmp(`${a.regionId}/${a.subRegionId}`,`${b.regionId}/${b.subRegionId}`));
-  const m=matches[0];if(!m)return null;
+  let m = matches[0];
+  if (!m) return null;
+  const leaf = segments.at(-1);
+  const leafMatches = matches.filter(row => row.kind === 3 && row.exact && row.t === leaf);
+  const candidates = [...new Map(leafMatches.map(row => [row.subRegionId, row])).values()];
+  if (candidates.length > 1 && m.kind < 4) {
+    const prefix = whole.slice(0, -leaf.length).replace(/[·\-－—>＞/／,，、;；\s]+$/, '');
+    const namedParent = candidates.filter(row => {
+      const sub = g.subRegionById[row.subRegionId];
+      const region = g.regionById[row.regionId];
+      return [sub.id, sub.name, ...(g.subTerms[sub.id] || []), region.id, region.name, region.shortName]
+        .some(term => effGeoName(term) === prefix);
+    });
+    if (namedParent.length === 1) m = namedParent[0];
+    else return {region: REGION_BY_ID[m.regionId], subRegion: null, explicit: false, ambiguousLocation: true};
+  }
   return {region:REGION_BY_ID[m.regionId],subRegion:m.subRegionId?SUBREGION_BY_ID[m.subRegionId]:null,explicit:Boolean(m.subRegionId),landmark:m.landmark?effGeoLandmarkSite(m.landmark):undefined};
 }
 let effGeoLandmarkProvider;

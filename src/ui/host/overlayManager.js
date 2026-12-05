@@ -495,11 +495,18 @@ function showCodexDomNotice(UI, message, isError = false) {
   const doc = preferCodexOwnerDoc(UI && (UI.codexModal?.ownerDocument || UI.hostDoc || UI.doc));
   const host = UI.codexModal || (doc && (doc.body || doc.documentElement));
   if (!host || typeof host.appendChild !== 'function' || !doc || typeof doc.createElement !== 'function') return;
+  try {
+    if (typeof host.querySelectorAll === 'function') {
+      host.querySelectorAll('[data-aw-codex-notice]').forEach(el => {
+        if (typeof el.remove === 'function') el.remove();
+      });
+    }
+  } catch (e) { /* ignore */ }
   const notice = doc.createElement('div');
   notice.setAttribute?.('role', isError ? 'alert' : 'status');
   notice.setAttribute?.('data-aw-codex-notice', isError ? 'error' : 'info');
   notice.textContent = text;
-  notice.style.cssText = 'position:fixed;left:50%;bottom:max(18px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:2147483647;max-width:min(92vw,560px);padding:9px 13px;border-radius:8px;border:1px solid rgba(214,178,114,.55);background:rgba(24,22,20,.96);color:#f5efe4;font:13px/1.5 var(--aw-chat-font,sans-serif);box-shadow:0 8px 28px rgba(0,0,0,.35);white-space:pre-wrap;';
+  notice.style.cssText = 'position:fixed;left:50%;bottom:max(18px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:2147483647;max-width:min(92vw,560px);padding:9px 13px;border-radius:8px;border:1px solid rgba(214,178,114,.55);background:rgba(24,22,20,.96);color:#f5efe4;font:13px/1.5 var(--aw-chat-font,sans-serif);box-shadow:0 8px 28px rgba(0,0,0,.35);white-space:pre-wrap;pointer-events:none;';
   host.appendChild(notice);
   setTimeout(() => { if (typeof notice.remove === 'function') notice.remove(); }, isError ? 6000 : 4500);
 }
@@ -517,14 +524,16 @@ function codexCueCatalogRows(opts, domain) {
 
 function resolveCodexCueRef(opts, domain, idOrName, subkind) {
   const dom = String(domain || '').trim();
-  if (!['weather', 'phenology', 'creature', 'material'].includes(dom)) {
+  if (!['weather', 'phenology', 'creature', 'material'].includes(dom) && !dom.startsWith('custom_')) {
     throw new Error(`域「${dom}」暂不支持排入故事正文`);
   }
   const request = idOrName && typeof idOrName === 'object'
     ? idOrName
     : { id: idOrName, name: idOrName, subkind };
-  const requestedId = String(request.entryId ?? request.id ?? request.codexId ?? request.name ?? '').trim();
-  if (!requestedId) throw new Error('缺少图鉴条目 ID，无法排入正文');
+  const candidateIds = [request.entryId, request.codexId, request.id, request.w3Id, request.name]
+    .filter(v => v != null && String(v).trim())
+    .map(v => String(v).trim());
+  if (!candidateIds.length) throw new Error('缺少图鉴条目 ID，无法排入正文');
   const wantedSubkind = String(request.subkind || request.subdomain || subkind || (dom === 'creature' ? 'monster' : '')).trim();
   let rows = codexCueCatalogRows(opts, dom);
   if (dom === 'creature' && wantedSubkind === 'plant') {
@@ -534,13 +543,22 @@ function resolveCodexCueRef(opts, domain, idOrName, subkind) {
     if (!row || typeof row !== 'object') return false;
     const rowSubkind = String(row.subkind || row.subdomain || (dom === 'creature' ? 'monster' : '')).trim();
     if (dom === 'creature' && wantedSubkind && rowSubkind !== wantedSubkind) return false;
-    return [row.entryId, row.id, row.codexId, row.w3Id, row.name].some(value => String(value ?? '').trim() === requestedId);
+    return [row.entryId, row.codexId, row.id, row.w3Id, row.name].some(value => candidateIds.includes(String(value ?? '').trim()));
   });
-  if (!entry) throw new Error(`图鉴目录中找不到条目「${requestedId}」，无法排入正文`);
+  if (!entry) throw new Error(`图鉴目录中找不到条目「${candidateIds[0]}」，无法排入正文`);
   const entrySubkind = String(entry.subkind || entry.subdomain || wantedSubkind || (dom === 'creature' ? 'monster' : '')).trim();
-  const entryId = String(entry.entryId ?? entry.id ?? entry.codexId ?? entry.w3Id ?? entry.name ?? '').trim();
+  const entryId = String(
+    entry.entryId
+    ?? (dom === 'creature' && entrySubkind === 'monster' ? entry.codexId : undefined)
+    ?? entry.id
+    ?? entry.codexId
+    ?? entry.w3Id
+    ?? entry.name
+    ?? ''
+  ).trim();
   if (!entryId) throw new Error('该图鉴条目没有可用 ID，无法排入正文');
-  return { domain: dom, ...(dom === 'creature' ? { subkind: entrySubkind } : {}), entryId };
+  const allMatchIds = [...new Set([entryId, entry.entryId, entry.codexId, entry.id, entry.w3Id, entry.name].filter(v => v != null && String(v).trim()).map(v => String(v).trim()))];
+  return { domain: dom, ...(dom === 'creature' ? { subkind: entrySubkind } : {}), entryId, _matchIds: allMatchIds };
 }
 
 function readCodexFloor(UI, opts) {
@@ -556,10 +574,11 @@ function isCodexCueActive(opts, domain, idOrName, subkind) {
   try {
     if (readPureChassisGuard(opts)) return false;
     const ref = resolveCodexCueRef(opts, domain, idOrName, subkind);
+    const matchSet = new Set(ref._matchIds || [ref.entryId]);
     const rows = opts.api.injection.getNextTurnCues();
     return Array.isArray(rows) && rows.some(row => row && row.domain === ref.domain
       && String(row.subkind || '') === String(ref.subkind || '')
-      && String(row.entryId) === ref.entryId);
+      && matchSet.has(String(row.entryId)));
   } catch (e) {
     return false;
   }
@@ -569,11 +588,12 @@ function clearCodexCue(UI, opts, domain, idOrName, subkind) {
   try {
     if (readPureChassisGuard(opts)) return false;
     const ref = resolveCodexCueRef(opts, domain, idOrName, subkind);
+    const matchSet = new Set(ref._matchIds || [ref.entryId]);
     const injection = opts.api.injection;
     const prepared = injection.prepareNextTurnCues();
     const target = Array.isArray(prepared) && prepared.find(row => row && row.domain === ref.domain
       && String(row.subkind || '') === String(ref.subkind || '')
-      && String(row.entryId) === ref.entryId);
+      && matchSet.has(String(row.entryId)));
     if (!target || !target.deliveryId) throw new Error('没有找到可撤回的正文线索');
     const result = injection.ackNextTurnCues([target.deliveryId], readCodexFloor(UI, opts));
     if (!result) throw new Error('正文线索撤回保存失败');
@@ -587,7 +607,8 @@ function clearCodexCue(UI, opts, domain, idOrName, subkind) {
 function queueCodexCue(UI, opts, domain, idOrName, subkind, extras = {}) {
   try {
     if (readPureChassisGuard(opts)) return false;
-    const ref = resolveCodexCueRef(opts, domain, idOrName, subkind);
+    const resolved = resolveCodexCueRef(opts, domain, idOrName, subkind);
+    const ref = { domain: resolved.domain, ...(resolved.subkind ? { subkind: resolved.subkind } : {}), entryId: resolved.entryId };
     const result = opts.api.injection.queueNextTurnCue({ ...ref, ...extras });
     if (!result || result.ok !== true) {
       throw new Error(result && result.reason ? `backend:${result.reason}` : 'backend 未确认入队');
@@ -607,27 +628,118 @@ function toggleCodexCue(UI, opts, domain, idOrName, subkind, extras = {}) {
   return queueCodexCue(UI, opts, domain, idOrName, subkind, extras);
 }
 
+function dismissCodexAskDialog(UI) {
+  if (!UI) return;
+  if (UI.codexAskDialog && typeof UI.codexAskDialog.remove === 'function') {
+    UI.codexAskDialog.remove();
+  }
+  UI.codexAskDialog = null;
+}
+
 function askCodexInStory(UI, opts, payload) {
   const p = payload || {};
-  const question = String(p.question || `我想向当前场景中的角色了解「${p.name || p.id || '这个线索'}」，请只叙说他们此刻有条件知道的内容。`).trim();
-  const fullQuestion = `${question}\n${CODEX_STORY_DIRECTIVE}`;
-  if (!queueCodexCue(UI, opts, p.domain || 'weather', p.id || p.entryId || p.name, p.subkind, {
-    directive: CODEX_STORY_DIRECTIVE,
-    question: fullQuestion
-  })) return false;
-  const hostWin = (UI?.codexModal?.ownerDocument?.defaultView) || (UI?.doc?.defaultView) || (typeof window !== 'undefined' ? window : null);
-  const hit = findTavernChatInput(hostWin, UI?.codexModal?.ownerDocument || UI?.doc);
-  const input = hit && hit.input;
-  if (!input) {
-    showCodexDomNotice(UI, '已排入下轮正文；未找到聊天输入框，请手动输入你的问题。');
-    return true;
+  const domain = p.domain || 'weather';
+  const targetId = p.entry || p.id || p.entryId || p.name;
+  const displayTarget = String(p.displayLabel || p.name || p.id || '这个线索').trim();
+  const defaultQuestion = `我想向当前场景中的角色了解「${displayTarget}」，请只叙说他们此刻有条件知道的内容。`;
+  const question = String(p.question || defaultQuestion).trim();
+  const fullQuestion = question.includes(CODEX_STORY_DIRECTIVE) ? question : `${question}\n${CODEX_STORY_DIRECTIVE}`;
+
+  const submitSilentQueue = customQ => {
+    const cleanQ = String(customQ || defaultQuestion).trim();
+    const finalQ = cleanQ.includes(CODEX_STORY_DIRECTIVE) ? cleanQ : `${cleanQ}\n${CODEX_STORY_DIRECTIVE}`;
+    if (isCodexCueActive(opts, domain, targetId, p.subkind)) {
+      clearCodexCue(UI, opts, domain, targetId, p.subkind);
+    }
+    const ok = queueCodexCue(UI, opts, domain, targetId, p.subkind, {
+      directive: CODEX_STORY_DIRECTIVE,
+      question: finalQ
+    });
+    if (ok) {
+      showCodexDomNotice(UI, '已静默排入下轮正文提问队列（未覆盖聊天输入框）。');
+    }
+    return ok;
+  };
+
+  const ok = submitSilentQueue(question);
+  if (UI && UI.codexModal && !p.immediate && p.openDialog !== false) {
+    dismissCodexAskDialog(UI);
+    const doc = UI.codexModal.ownerDocument || UI.doc;
+    if (doc && typeof doc.createElement === 'function') {
+      const presets = [
+        `我想向当前场景中的角色了解「${displayTarget}」，请只叙说他们此刻有条件知道的内容。`,
+        `请让角色观察周遭环境或近期风闻中是否有关于「${displayTarget}」的迹象。`,
+        `请向在场的向导或熟知风物的角色请教「${displayTarget}」的传闻与来历。`
+      ];
+      const hostDiv = doc.createElement('div');
+      hostDiv.setAttribute('class', 'aw-creature-confirm-overlay');
+      hostDiv.setAttribute('data-aw-codex-ask-dialog', '1');
+      hostDiv.innerHTML = `<div class="aw-creature-confirm" role="dialog" aria-modal="true" aria-label="向正文提问" style="width:min(420px,calc(100% - 24px))">
+        <div class="aw-card-title" style="margin-bottom:6px">向正文静默提问（不占用聊天输入框）</div>
+        <div class="aw-note-muted" style="margin-bottom:6px;font-size:10.5px">已默认排入下轮后台线索队列；你可点选快捷问法或微调提问后确认，或随时撤回。</div>
+        <div style="display:flex;flex-direction:column;gap:4px;margin-bottom:7px">
+          ${presets.map((pr, idx) => `<button type="button" class="aw-chip" style="justify-content:flex-start;height:auto;padding:4px 8px;white-space:normal;text-align:left;line-height:1.4" data-aw-codex-ask-preset="${idx}">${esc(pr)}</button>`).join('')}
+        </div>
+        <input type="text" class="aw-master-input" style="width:100%;box-sizing:border-box;height:28px;margin-bottom:9px" data-aw-codex-ask-input="1" value="${esc(question)}">
+        <div class="aw-creature-confirm-actions">
+          <button type="button" class="aw-chip" data-aw-codex-ask-revoke="1">撤回本次提问</button>
+          <button type="button" class="aw-chip" data-aw-codex-ask-cancel="1">保持默认并关闭</button>
+          <button type="button" class="aw-chip aw-chip--on" data-aw-codex-ask-submit="1">更新提问并排入</button>
+        </div>
+      </div>`;
+      const inp = hostDiv.querySelector('[data-aw-codex-ask-input="1"]');
+      hostDiv.querySelectorAll('[data-aw-codex-ask-preset]').forEach(btn => {
+        btn.onclick = ev => {
+          if (ev && ev.stopPropagation) ev.stopPropagation();
+          const idx = Number(btn.getAttribute('data-aw-codex-ask-preset'));
+          if (inp && presets[idx]) inp.value = presets[idx];
+        };
+      });
+      const cancelBtn = hostDiv.querySelector('[data-aw-codex-ask-cancel="1"]');
+      if (cancelBtn) {
+        cancelBtn.onclick = ev => {
+          if (ev && ev.stopPropagation) ev.stopPropagation();
+          dismissCodexAskDialog(UI);
+        };
+      }
+      const revokeBtn = hostDiv.querySelector('[data-aw-codex-ask-revoke="1"]');
+      if (revokeBtn) {
+        revokeBtn.onclick = ev => {
+          if (ev && ev.stopPropagation) ev.stopPropagation();
+          clearCodexCue(UI, opts, domain, targetId, p.subkind);
+          dismissCodexAskDialog(UI);
+          if (typeof p.onUpdated === 'function') p.onUpdated();
+        };
+      }
+      const submitBtn = hostDiv.querySelector('[data-aw-codex-ask-submit="1"]');
+      if (submitBtn) {
+        submitBtn.onclick = ev => {
+          if (ev && ev.stopPropagation) ev.stopPropagation();
+          submitSilentQueue(inp ? inp.value : question);
+          dismissCodexAskDialog(UI);
+          if (typeof p.onUpdated === 'function') p.onUpdated();
+        };
+      }
+      if (inp) {
+        inp.onclick = ev => { if (ev && ev.stopPropagation) ev.stopPropagation(); };
+        inp.onkeydown = ev => {
+          if (ev && ev.stopPropagation) ev.stopPropagation();
+          if (ev && ev.key === 'Enter') {
+            if (ev.preventDefault) ev.preventDefault();
+            submitSilentQueue(inp.value);
+            dismissCodexAskDialog(UI);
+            if (typeof p.onUpdated === 'function') p.onUpdated();
+          } else if (ev && ev.key === 'Escape') {
+            if (ev.preventDefault) ev.preventDefault();
+            dismissCodexAskDialog(UI);
+          }
+        };
+      }
+      UI.codexAskDialog = hostDiv;
+      UI.codexModal.appendChild(hostDiv);
+    }
   }
-  if (!writeTavernChatInput(input, fullQuestion)) {
-    showCodexDomNotice(UI, '问题已填入，但输入事件未被宿主接收；请检查聊天输入框。', true);
-    return false;
-  }
-  showCodexDomNotice(UI, '问题已填入输入框，并已排入下轮正文。');
-  return true;
+  return ok;
 }
 
 function unlockAndShareCodexEntry(UI, opts, payload) {

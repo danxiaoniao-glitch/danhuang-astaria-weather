@@ -1,5 +1,6 @@
 const { VAR_MAGE_BIAS, readNarrativeStoryBody } = require('./bridge');
 const { parseWorldTime } = require('./calendar');
+const { w3NarrativeOnly } = require('./virtualGreenLight');
 
 const SEED_KEY = 'astaria_weather_seed';
 const ETERNAL_MODE_KEY = 'astaria_weather_eternal_mode';
@@ -235,6 +236,26 @@ function createHostReaders(h) {
     return first?.month?first:second||first;
   }
 
+  function readWakeWindow(beforeFloor, config = {}) {
+    const maxRows = Number.isInteger(config.greenLightScanFloors) ? Math.max(1, config.greenLightScanFloors) : 4;
+    const maxChars = Number.isInteger(config.greenLightScanCharsPerFloor) ? Math.max(0, config.greenLightScanCharsPerFloor) : 3000;
+    const bound = beforeFloor == null ? getLatestMessageId() : Number(beforeFloor) - 1;
+    const chat = readChatSlice(Number.isSafeInteger(bound) && bound >= 0 ? bound : undefined);
+    if (!Array.isArray(chat)) return [];
+    const rows=[];
+    for(let i=chat.length-1;i>=0&&rows.length<maxRows;i--){
+      const message=chat[i], floor=Number(message?.message_id??message?.msgId??message?.id??i);
+      if(!message||!Number.isSafeInteger(floor)||floor>bound||message.is_system||message.deleted||message.is_deleted===true||message.is_hidden===true||message.hidden===true||message.pending||message.streaming||message.complete===false||message.role==='system')continue;
+      const role=message.is_user===true||message.role==='user'?'user':message.is_user===false||message.role==='assistant'||message.role==='character'?'assistant':null;
+      if(!role)continue;
+      const raw=String(message.message??message.mes??'');
+      const text=w3NarrativeOnly(raw);
+      if(!text)continue;
+      rows.push(Object.freeze({floor,role,text:maxChars?Array.from(text).slice(0,maxChars).join(''):text}));
+    }
+    return rows;
+  }
+
   function readRecentUserMessages(msgId, limit) {
     const maxUsers = limit || 2;
     const out = [];
@@ -282,7 +303,7 @@ function createHostReaders(h) {
     return true;
   }
 
-  return { getLatestMessageId, readStatData, readOpeningHint, getOrCreateSeed, getEternalOverride, setEternalOverride, getMageBias, setMageBias, readChatSlice, readRecentUserMessages, readRecentAssistantMessages, hasPlayerStartedStory };
+  return { getLatestMessageId, readStatData, readOpeningHint, getOrCreateSeed, getEternalOverride, setEternalOverride, getMageBias, setMageBias, readChatSlice, readWakeWindow, readRecentUserMessages, readRecentAssistantMessages, hasPlayerStartedStory };
 }
 
 function hostExtractOpeningHint(text) {

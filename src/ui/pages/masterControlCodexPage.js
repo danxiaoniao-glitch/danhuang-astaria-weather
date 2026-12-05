@@ -86,6 +86,170 @@ function createMasterControlCodexPage(ctx) {
     return next;
   }
 
+  const WAKE_QUOTA_DEFAULTS = Object.freeze({
+    version: 1,
+    revision: 0,
+    greenLightScanFloors: 4,
+    greenLightScanCharsPerFloor: 3000,
+    greenLightCooldownTurns: 2,
+    greenLightAllowAliases: true,
+    greenLightMaxTotal: 4,
+    greenLightTokenBudget: 800,
+    capPlant: 2,
+    capMaterial: 2,
+    companionMaxPerTurn: 2,
+    capMonsterBlue: 2,
+    capWeatherPheno: 1
+  });
+
+  function readWakeQuotaConfig(store) {
+    if (store && typeof store.getWakeQuotaConfig === 'function') {
+      try {
+        const cfg = store.getWakeQuotaConfig();
+        if (cfg && typeof cfg === 'object') return cfg;
+      } catch (e) { /* fallback to defaults */ }
+    }
+    return WAKE_QUOTA_DEFAULTS;
+  }
+
+  function readDebugLogEnabled(store, opts) {
+    try {
+      if (store && typeof store.getPrefs === 'function') {
+        return store.getPrefs()?.debugInjectionLog === true;
+      }
+      if (opts?.api?.debug && typeof opts.api.debug.diag === 'function') {
+        return opts.api.debug.diag()?.enabled === true;
+      }
+    } catch (e) { /* default false */ }
+    return false;
+  }
+
+  function readLastTurnDebugReport(store, opts) {
+    try {
+      if (opts?.api?.debug && typeof opts.api.debug.getLastTurnReport === 'function') {
+        return opts.api.debug.getLastTurnReport() || null;
+      }
+      if (store && typeof store.getLastTurnDebugReport === 'function') {
+        return store.getLastTurnDebugReport() || null;
+      }
+    } catch (e) { /* default null */ }
+    return null;
+  }
+
+  function formatDebugProbPct(val) {
+    const numVal = Number(val);
+    if (!Number.isFinite(numVal)) return '-';
+    return `${Math.round(numVal * 10000) / 100}%`;
+  }
+
+  function renderTurnDebugReportHtml(report, UI) {
+    if (!report || typeof report !== 'object') {
+      return '<div class="aw-note-muted" data-aw-debug-report-empty="1" style="padding:5px 7px;border-radius:6px;border:1px dashed var(--aw-book-line)">尚无本轮调试记录；开启开关并在新回合提交后自动显示最近一轮快照</div>';
+    }
+    const coord = report.coord || {};
+    const totals = report.totals || {};
+    const delivered = Array.isArray(report.delivered) ? report.delivered : [];
+    const poolDraws = Array.isArray(report.poolDraws) ? report.poolDraws : [];
+    const poolCandidates = Array.isArray(report.poolCandidates) ? report.poolCandidates : [];
+    const skipped = Array.isArray(report.skipped) ? report.skipped : [];
+    const greenLightHits = Array.isArray(report.greenLightHits) ? report.greenLightHits : [];
+    const scanWarnings = Array.isArray(report.scanWarnings) ? report.scanWarnings : [];
+    const injectedPayloads = Array.isArray(report.injectedPayloads) ? report.injectedPayloads : [];
+
+    const placeStr = coord.place || [coord.region, coord.subRegion, coord.landmark].filter(Boolean).join('·') || '-';
+    const timeStr = `${coord.month ? `${coord.month}月` : ''}${coord.season ? `(${coord.season})` : ''}·${coord.periodLabel || coord.period || '-'}`;
+    const fmtWeatherObj = w => {
+      if (!w) return '';
+      if (typeof w === 'string') return w;
+      if (typeof w === 'object') {
+        const parts = [w.base || w.baseLabel || w.skyLabel || w.weatherLabel || w.kind, w.special || w.name || w.title || w.label || w.specialName].filter(Boolean);
+        return [...new Set(parts)].join('·') || '-';
+      }
+      return String(w);
+    };
+    const macroW = fmtWeatherObj(coord.macroWeather) || '-';
+    const microW = fmtWeatherObj(coord.microWeather);
+    const weatherStr = `${macroW}${microW && microW !== '-' && microW !== macroW ? ` / ${microW}` : ''}`;
+
+    const deliveredRowsHtml = delivered.length
+      ? delivered.map(d => `<div style="padding:2px 0;border-bottom:1px dotted color-mix(in srgb,var(--aw-book-line) 45%,transparent)"><b>[${esc(d.domain || '-')}·${esc(d.channel || '-')}] ${esc(d.name || '-')}</b> → 槽位 ${esc(d.slotId || '-')} ｜ ${esc(d.reason || '-')}（${esc(String(d.estimatedChars ?? 0))}字 / ~${esc(String(d.estimatedTokens ?? 0))} Tokens）</div>`).join('')
+      : '<div class="aw-note-muted">本轮无实际条目注入</div>';
+
+    const drawRowsHtml = poolDraws.map((dr, idx) => {
+      const cands = Array.isArray(dr.candidates) ? dr.candidates : [];
+      const pickedNames = Array.isArray(dr.picked) && dr.picked.length
+        ? dr.picked.map(pid => {
+          const hit = cands.find(c => c && (c.id === pid || c.name === pid));
+          return (hit && hit.name) || pid;
+        }).join('、')
+        : '未命中';
+      const rollStr = dr.roll == null ? '未执行抽签' : `roll=${Math.round(Number(dr.roll) * 10000) / 10000}`;
+      const candLines = cands.slice(0, 8).map(c => `${c.picked ? '[命中]' : '[落选]'} ${c.name || c.id || '-'} (${c.weight != null ? `w=${Math.round(Number(c.weight) * 1000) / 1000}, ` : ''}p=${formatDebugProbPct(c.probability)} · ${c.reason || '-'})`).join('；');
+      return `<div style="padding:2px 0;border-bottom:1px dotted color-mix(in srgb,var(--aw-book-line) 45%,transparent)"><b>#${idx + 1} [${esc(dr.domain || '-')}${dr.channel ? `·${esc(dr.channel)}` : ''}${dr.subRegionId ? `·${esc(dr.subRegionId)}` : ''}]</b> 结果：${esc(dr.outcome || '-')}（${esc(pickedNames)}｜${esc(rollStr)}）${candLines ? `<div class="aw-note-muted" style="font-size:9.8px;margin-top:1px">${esc(candLines)}${cands.length > 8 ? ` 等共 ${cands.length} 项` : ''}</div>` : ''}</div>`;
+    }).join('');
+
+    const candSummaryHtml = poolCandidates.length
+      ? `<div class="aw-note-muted" style="font-size:9.8px;margin-top:2px">候选汇总（共 ${poolCandidates.length} 项）：${esc(poolCandidates.slice(0, 10).map(c => `${c.picked ? '★' : ''}${c.name || c.id}(${formatDebugProbPct(c.probability)}·${c.reason || '-'})`).join('、'))}${poolCandidates.length > 10 ? ` 等` : ''}</div>`
+      : '';
+
+    const poolsHtml = (drawRowsHtml || candSummaryHtml)
+      ? `${drawRowsHtml}${candSummaryHtml}`
+      : '<div class="aw-note-muted">本轮无随机池/伴生池候选记录</div>';
+
+    const hitLines = greenLightHits.map(h => `[蓝灯·第${h.floor ?? '-'}楼] 「${h.term || '-'}」→ ${h.status || '-'}${h.reason ? ` (${h.reason})` : ''}`);
+    const skipLines = skipped.map(s => `[跳过${s.domain ? `·${s.domain}` : ''}] ${s.name || '-'}：${s.reason || '-'}`);
+    const warnLines = scanWarnings.map(w => `[告警·${w.code || '-'}] ${w.name || (w.uid != null ? `uid:${w.uid}` : '-')}：${w.message || '-'}`);
+    const allWarnLines = [...hitLines, ...skipLines, ...warnLines];
+    const warningsHtml = allWarnLines.length
+      ? allWarnLines.slice(0, 14).map(line => `<div style="padding:1.5px 0">${esc(line)}</div>`).join('') + (allWarnLines.length > 14 ? `<div class="aw-note-muted">…其余 ${allWarnLines.length - 14} 条详见复制报告或 F12 控制台</div>` : '')
+      : '<div class="aw-note-muted">无拦截跳过或世界书解析告警</div>';
+
+    const payloadsHtml = injectedPayloads.length
+      ? injectedPayloads.map(slot => `<div style="margin-top:4px"><div style="font-weight:700;font-size:10px">${esc(slot.label || slot.slotId || '-')} (${esc(slot.varKey || slot.slotId || '-')}) · ${esc(String(slot.estimatedChars ?? 0))} 字 / ~${esc(String(slot.estimatedTokens ?? 0))} Tokens</div><pre data-aw-debug-payload-slot="${esc(slot.slotId || '')}" style="margin:2px 0 0;padding:5px 7px;max-height:140px;overflow:auto;white-space:pre-wrap;word-break:break-all;border-radius:5px;border:1px solid var(--aw-book-line);background:color-mix(in srgb,var(--aw-book-page-deep) 55%,#fff);font-size:9.8px;line-height:1.42">${esc(slot.text || '')}</pre></div>`).join('')
+      : '<div class="aw-note-muted">本轮无非空槽位写入</div>';
+
+    return `<div style="display:flex;flex-direction:column;gap:5px;font-size:10.2px;line-height:1.45" data-aw-debug-report-content="1">
+      <div data-aw-debug-sec="summary" style="padding:4px 7px;border-radius:6px;border:1px solid var(--aw-book-line);background:color-mix(in srgb,var(--aw-book-page-deep) 45%,transparent)">
+        <div><b>轮次与坐标汇总</b> ｜ 修订 #${esc(String(report.revision ?? 0))} · 楼层 #${esc(String(report.floor ?? coord.msgId ?? '-'))} · ${esc(placeStr)} · ${esc(timeStr)}</div>
+        <div class="aw-note-muted" style="font-size:9.8px">天色：${esc(weatherStr)} ｜ 神秘学：${coord.occultEnabled ? '已开启' : '已关闭'} ｜ 实际注入 ${esc(String(totals.delivered ?? delivered.length))} 条 ｜ 写入 ${esc(String(totals.injectedPayloads ?? injectedPayloads.length))} 槽（${esc(String(totals.estimatedChars ?? 0))} 字 / 约 ${esc(String(totals.estimatedTokens ?? 0))} Tokens）</div>
+      </div>
+      <div data-aw-debug-sec="delivered" style="padding:4px 7px;border-radius:6px;border:1px dashed var(--aw-book-line)">
+        <div style="font-weight:700;margin-bottom:2px">实际注入与触发原因 (delivered · ${delivered.length})</div>
+        ${deliveredRowsHtml}
+      </div>
+      <div data-aw-debug-sec="pools" style="padding:4px 7px;border-radius:6px;border:1px dashed var(--aw-book-line)">
+        <div style="font-weight:700;margin-bottom:2px">入池候选与落选原因 (poolCandidates ${poolCandidates.length} / poolDraws ${poolDraws.length})</div>
+        ${poolsHtml}
+      </div>
+      <div data-aw-debug-sec="warnings" style="padding:4px 7px;border-radius:6px;border:1px dashed var(--aw-book-line)">
+        <div style="font-weight:700;margin-bottom:2px">蓝灯线索、拦截跳过与解析告警 (hits ${greenLightHits.length} / skipped ${skipped.length} / warnings ${scanWarnings.length})</div>
+        ${warningsHtml}
+      </div>
+      <details data-aw-debug-sec="payloads" ${UI.debugPayloadsOpen ? 'open' : ''} style="padding:4px 7px;border-radius:6px;border:1px dashed var(--aw-book-line)">
+        <summary style="cursor:pointer;font-weight:700">最终写入槽位正文 (injectedPayloads · ${injectedPayloads.length} 槽)</summary>
+        ${payloadsHtml}
+      </details>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-top:2px">
+        <span class="aw-note-muted" style="font-size:9.5px">仅只读展示内存中最近一轮提交快照，不写入聊天变量或 localStorage</span>
+        <button type="button" class="aw-chip aw-chip--on" data-aw-debug-copy-report="1">复制本轮调试报告</button>
+      </div>
+      ${UI.debugCopyStatusMsg ? `<div class="aw-mod-desc" data-aw-debug-status="1" style="font-weight:600;color:var(--aw-book-brass,#7a5c2e)">${esc(UI.debugCopyStatusMsg)}</div>` : '<div class="aw-mod-desc" data-aw-debug-status="1"></div>'}
+    </div>`;
+  }
+
+  let _storeUnsubscribe = null;
+  function ensureMasterStoreSubscription(store) {
+    if (_storeUnsubscribe || !store || typeof store.subscribe !== 'function') return;
+    try {
+      _storeUnsubscribe = store.subscribe(['prefs', 'debug', 'wakeQuota', 'catalog', 'snapshot', 'geo'], () => {
+        const UI = getUI();
+        if (UI && UI.codexOpen && UI.codexDomain === 'master') {
+          renderMaster(true);
+        }
+      });
+    } catch (e) { /* optional subscription */ }
+  }
+
   function readEternalOverride() {
     const o = getOpts();
     if (o.api?.environment?.getEternalOverride) return o.api.environment.getEternalOverride();
@@ -193,22 +357,30 @@ function createMasterControlCodexPage(ctx) {
     const { tStats, rMode, pureChassis, bPair, cBrief, srBrief, hasCreature, creatureEnabled } = tokenInfo;
     const poolPolicy = readUiPoolPolicy();
     const store = opts.api?.store || {};
+    ensureMasterStoreSubscription(store);
     const occultEnabled = readOccultSystemEnabled(store, opts) ?? true;
     const frequency = readFrequencyConfig(store, opts);
+    const wakeQuota = readWakeQuotaConfig(store);
+    const wakeQuotaSig = JSON.stringify([wakeQuota, UI.wakeQuotaStatusMsg, UI.wakeQuotaStatusErr, UI.wakeQuotaDetailsOpen]);
+    const debugLogEnabled = readDebugLogEnabled(store, opts);
+    const debugReport = readLastTurnDebugReport(store, opts);
+    const debugSig = `${debugLogEnabled}|${debugReport ? `${debugReport.revision}:${debugReport.floor}:${debugReport.timestamp}` : 'null'}|${Boolean(UI.debugAuditDetailsOpen)}|${Boolean(UI.debugPayloadsOpen)}|${UI.debugCopyStatusMsg || ''}`;
     const domainEnabled = id => typeof opts.api?.pool?.isDomainEnabled === 'function' ? opts.api.pool.isDomainEnabled(id) : null;
     const moduleState = { material: domainEnabled('material') };
     const shortcutState = {
       floating: UI.modCodexFloatingBall === true, tavern: UI.modCodexTavernPortal === true,
-      input: UI.modCodexInputButton === true
+      input: UI.modCodexInputButton !== false
     };
     const tokenOpen = Boolean(UI.tokenStatsOpen || UI.modTokenDetailsOpen);
     const wbRep = verState.wbReport || {};
     const verSig = `${verState.showRedDot}|${wbRep.status}|${wbRep.installedWorldbookLabel}|${verState.latestFrontend ? verState.latestFrontend.raw : ''}|${verState.compatibleFrontend ? verState.compatibleFrontend.raw : ''}|${verState.checkedAt}|${verState.remoteError}`;
-    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${tokenOpen}|${UI.toolbarOrientation}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${verSig}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}|${creatureEnabled}|${pureChassis}|${occultEnabled}|${frequency ? frequency.preset : ''}|${moduleState.material}|${shortcutState.floating}|${shortcutState.tavern}|${shortcutState.input}`;
+    const key = `${UI.modMapView}|${UI.modTextFloat}|${UI.textFloatFontSize}|${UI.modMemoBook}|${UI.modMemoAutoCollect}|${rMode}|${cBrief}|${srBrief}|${poolPolicy.unlockedMode}|${poolPolicy.hideSeenOnMap}|${bPair.raw}|${UI.bracketDraft}|${UI.memoWidthPct}|${UI.memoHeightPct}|${tokenOpen}|${UI.toolbarOrientation}|${cdnCfg.enabled}|${cdnCfg.repo}|${cdnCfg.targetVersion}|${UI.cdnStatusMsg}|${verSig}|${UI.feedbackOpen}|${UI.feedbackCategory}|${UI.feedbackStatusMsg}|${creatureEnabled}|${pureChassis}|${occultEnabled}|${frequency ? frequency.preset : ''}|${moduleState.material}|${shortcutState.floating}|${shortcutState.tavern}|${shortcutState.input}|${wakeQuotaSig}|${debugSig}`;
     const tokenSig = JSON.stringify([tStats, rMode, pureChassis, cBrief, srBrief, hasCreature, creatureEnabled, tokenInfo.extraItems]);
     const tokenHtml = tokenStatsHelper.buildCollapsibleTokenStatsHtml(tokenInfo, tokenOpen, 'data-aw-mod-token-stats="1"');
 
-    if (!forceRebuild && mp._awKey === key) {
+    const activeEl = ownerDoc && ownerDoc.activeElement;
+    const isEditingWakeInput = Boolean(activeEl && activeEl.getAttribute && activeEl.getAttribute('data-aw-wake-quota') && activeEl.tagName === 'INPUT');
+    if ((!forceRebuild && mp._awKey === key) || (!forceRebuild && isEditingWakeInput)) {
       if (mp._awTokenSig !== tokenSig) {
         mp._awTokenSig = tokenSig;
         const statsEl = mp.querySelector('[data-aw-token-details], [data-aw-token-stats]');
@@ -249,7 +421,7 @@ function createMasterControlCodexPage(ctx) {
       ['memo', '手账本', '默认关闭；开启后从酒馆魔棒菜单打开（已写内容永久保留）', UI.modMemoBook]
     ];
     if (hasCreature && (opts.api?.pool?.setDomainEnabled || typeof opts.setCreatureEnabled === 'function')) {
-      rows.push(['creature', '生物生态 Demo', '启用生物随机池、尾部注入与正文生物词条浮窗', creatureEnabled]);
+      rows.push(['creature', '生物生态', '启用生物随机池、尾部注入与正文生物词条浮窗', creatureEnabled]);
     }
     if (typeof opts.api?.pool?.setDomainEnabled === 'function') {
       rows.push(['material', '植物与材料', '控制植物材料随机池与世界材料叙事', moduleState.material]);
@@ -387,6 +559,47 @@ function createMasterControlCodexPage(ctx) {
           </div>
         </div>
       </details>
+      <details class="aw-mod-details" data-aw-wake-quota-details="1" ${UI.wakeQuotaDetailsOpen !== false ? 'open' : ''}>
+        <summary>唤醒与伴生配额（被动蓝灯扫描窗 · Token 预算 · 五域上限）</summary>
+        <div style="display:flex;flex-direction:column;gap:6px;margin-top:5px" data-aw-wake-quota-panel="1">
+          <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px 8px;align-items:center">
+            <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>扫描楼数 (1-10)</span><input type="number" class="aw-master-input" style="width:58px" min="1" max="10" step="1" data-aw-wake-quota="greenLightScanFloors" value="${esc(String(UI.wakeQuotaDraft?.greenLightScanFloors ?? wakeQuota.greenLightScanFloors ?? 4))}"></label>
+            <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>每楼字符 (0或500-12000)</span><input type="number" class="aw-master-input" style="width:68px" min="0" max="12000" step="100" data-aw-wake-quota="greenLightScanCharsPerFloor" value="${esc(String(UI.wakeQuotaDraft?.greenLightScanCharsPerFloor ?? wakeQuota.greenLightScanCharsPerFloor ?? 3000))}"></label>
+            <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>被动冷却楼 (0-8)</span><input type="number" class="aw-master-input" style="width:58px" min="0" max="8" step="1" data-aw-wake-quota="greenLightCooldownTurns" value="${esc(String(UI.wakeQuotaDraft?.greenLightCooldownTurns ?? wakeQuota.greenLightCooldownTurns ?? 2))}"></label>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>安全次级别名</span><button type="button" class="aw-mod-toggle ${wakeQuota.greenLightAllowAliases !== false ? 'aw-mod-toggle--on' : ''}" data-aw-wake-quota="greenLightAllowAliases" data-aw-wake-quota-bool="${wakeQuota.greenLightAllowAliases !== false ? '1' : '0'}">${wakeQuota.greenLightAllowAliases !== false ? '已开启' : '已关闭'}</button></div>
+            <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>单轮总条数 (1-10)</span><input type="number" class="aw-master-input" style="width:58px" min="1" max="10" step="1" data-aw-wake-quota="greenLightMaxTotal" value="${esc(String(UI.wakeQuotaDraft?.greenLightMaxTotal ?? wakeQuota.greenLightMaxTotal ?? 4))}"></label>
+            <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>Token预算 (200-2000)</span><input type="number" class="aw-master-input" style="width:68px" min="200" max="2000" step="50" data-aw-wake-quota="greenLightTokenBudget" value="${esc(String(UI.wakeQuotaDraft?.greenLightTokenBudget ?? wakeQuota.greenLightTokenBudget ?? 800))}"></label>
+            <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>植物上限 (0-5)</span><input type="number" class="aw-master-input" style="width:54px" min="0" max="5" step="1" data-aw-wake-quota="capPlant" value="${esc(String(UI.wakeQuotaDraft?.capPlant ?? wakeQuota.capPlant ?? 2))}"></label>
+            <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>材料上限 (0-5)</span><input type="number" class="aw-master-input" style="width:54px" min="0" max="5" step="1" data-aw-wake-quota="capMaterial" value="${esc(String(UI.wakeQuotaDraft?.capMaterial ?? wakeQuota.capMaterial ?? 2))}"></label>
+            <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>伴生同框 (0-3)</span><input type="number" class="aw-master-input" style="width:54px" min="0" max="3" step="1" data-aw-wake-quota="companionMaxPerTurn" value="${esc(String(UI.wakeQuotaDraft?.companionMaxPerTurn ?? wakeQuota.companionMaxPerTurn ?? 2))}"></label>
+            <label style="display:flex;align-items:center;justify-content:space-between;gap:4px"><span>魔物蓝灯 (0-3)</span><input type="number" class="aw-master-input" style="width:54px" min="0" max="3" step="1" data-aw-wake-quota="capMonsterBlue" value="${esc(String(UI.wakeQuotaDraft?.capMonsterBlue ?? wakeQuota.capMonsterBlue ?? 2))}"></label>
+            <label style="display:flex;align-items:center;justify-content:space-between;gap:4px;grid-column:1 / -1"><span>天象/现象被动蓝灯共用上限 (0-3)</span><input type="number" class="aw-master-input" style="width:54px" min="0" max="3" step="1" data-aw-wake-quota="capWeatherPheno" value="${esc(String(UI.wakeQuotaDraft?.capWeatherPheno ?? wakeQuota.capWeatherPheno ?? 1))}"></label>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-top:2px">
+            <span class="aw-note-muted" style="font-size:10px">修订版 #${esc(String(wakeQuota.revision ?? 0))}（0=全文扫描 / 0=关闭对应自动通道）</span>
+            <span style="display:inline-flex;gap:5px;flex-wrap:wrap">
+              <button type="button" class="aw-chip" data-aw-wake-quota-reset="1">恢复默认配额</button>
+              <button type="button" class="aw-chip aw-chip--on" data-aw-wake-quota-save="1">保存配额</button>
+            </span>
+          </div>
+          ${UI.wakeQuotaStatusMsg ? `<div class="aw-mod-desc" data-aw-wake-quota-status="1" data-aw-wake-quota-err="${UI.wakeQuotaStatusErr ? '1' : '0'}" style="color:${UI.wakeQuotaStatusErr ? '#b91c1c' : 'var(--aw-book-brass, #7a5c2e)'};font-weight:600">${esc(UI.wakeQuotaStatusMsg)}</div>` : '<div class="aw-mod-desc" data-aw-wake-quota-status="1" data-aw-wake-quota-err="0"></div>'}
+        </div>
+      </details>
+      <details class="aw-mod-details" data-aw-debug-audit-details="1" ${UI.debugAuditDetailsOpen ? 'open' : ''}>
+        <summary>开发者调试（每轮注入审计）</summary>
+        <div style="display:flex;flex-direction:column;gap:6px;margin-top:5px" data-aw-debug-audit-panel="1">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+            <div class="aw-mod-info">
+              <div class="aw-mod-name">每轮注入审计（F12 控制台 + 本地快照）</div>
+              <div class="aw-mod-desc">开启后仅在真正提交写入新回合时于浏览器控制台（F12）折叠打印每轮实际注入的条目、触发原因、进池候选名单与落选原因、世界书解析告警及最终写入各槽位的完整正文（关闭期间不采集、不刷屏）。</div>
+            </div>
+            <button type="button" class="aw-mod-toggle ${debugLogEnabled ? 'aw-mod-toggle--on' : ''}" data-aw-debug-injection-toggle="1" aria-pressed="${debugLogEnabled ? 'true' : 'false'}">${debugLogEnabled ? '已开启' : '已关闭'}</button>
+          </div>
+          <div data-aw-debug-report-view="1">
+            ${renderTurnDebugReportHtml(debugReport, UI)}
+          </div>
+        </div>
+      </details>
     </div>`;
 
     const wbBadgeCls = wbRep.status === 'matched'
@@ -477,8 +690,12 @@ function createMasterControlCodexPage(ctx) {
 
     feedbackHtml += '</section>';
     const noteHtml = '<div class="aw-note-muted" style="margin-top:6px;padding-top:5px;border-top:1px dashed color-mix(in srgb, var(--theme-card-border, #8b7355) 35%, transparent);font-size:10px">✦ 底层天气演算、&lt;weather_current&gt; 注入与 &lt;tp&gt; 同步永久静默运行，不受界面开关影响。</div>';
-    const html = `<div class="aw-master-grid"><div class="aw-master-col">${modulesHtml}${advancedHtml}</div><div class="aw-master-col">${entryHtml}${versionHtml}${feedbackHtml}${noteHtml}</div></div>`;
+    const html = `<div class="aw-master-grid"><div class="aw-master-col">${modulesHtml}${entryHtml}</div><div class="aw-master-col">${advancedHtml}${versionHtml}${feedbackHtml}${noteHtml}</div></div>`;
+    const prevWbEl = mp.querySelector ? mp.querySelector('.aw-master-workbench') : null;
+    const prevScrollTop = prevWbEl ? (prevWbEl.scrollTop || 0) : 0;
     mp.innerHTML = `<div class="aw-master-workbench">${html}</div>`;
+    const nextWbEl = mp.querySelector ? mp.querySelector('.aw-master-workbench') : null;
+    if (nextWbEl && prevScrollTop > 0) nextWbEl.scrollTop = prevScrollTop;
 
     tokenStatsHelper.bindTokenStatsToggle(mp, open => {
       UI.tokenStatsOpen = open;
@@ -937,6 +1154,164 @@ function createMasterControlCodexPage(ctx) {
       catch (e) { UI.cdnStatusMsg = '频率重置失败：' + (e && e.message ? e.message : String(e)); renderMaster(true); }
       finally { frequencyReset.disabled = false; }
     };
+
+    const wakeDetails = mp.querySelector('[data-aw-wake-quota-details="1"]');
+    if (wakeDetails) {
+      wakeDetails.ontoggle = () => {
+        UI.wakeQuotaDetailsOpen = Boolean(wakeDetails.open);
+      };
+    }
+
+    const commitWakeQuotaPatch = async (patchObj, isReset = false) => {
+      if (typeof store.setWakeQuotaConfig !== 'function' && typeof store.resetWakeQuotaConfig !== 'function') {
+        UI.wakeQuotaStatusErr = true;
+        UI.wakeQuotaStatusMsg = '保存失败：唤醒配额持久化接口不可用';
+        renderMaster(true);
+        return;
+      }
+      const latestQuota = readWakeQuotaConfig(store);
+      const expectedRevision = Number.isInteger(latestQuota.revision) ? latestQuota.revision : (Number.isInteger(wakeQuota.revision) ? wakeQuota.revision : undefined);
+      try {
+        const res = isReset
+          ? await store.resetWakeQuotaConfig({ expectedRevision })
+          : await store.setWakeQuotaConfig(patchObj, { expectedRevision });
+        UI.wakeQuotaDraft = null;
+        UI.wakeQuotaStatusErr = false;
+        UI.wakeQuotaStatusMsg = isReset
+          ? `已恢复默认配额（修订 #${res && res.revision != null ? res.revision : 0}）`
+          : `配额已保存（修订 #${res && res.revision != null ? res.revision : 0}）`;
+        renderAll(true);
+        renderMaster(true);
+      } catch (err) {
+        UI.wakeQuotaDraft = null;
+        const code = err && err.code ? `[${err.code}] ` : '';
+        UI.wakeQuotaStatusErr = true;
+        UI.wakeQuotaStatusMsg = `保存失败：${code}${err && err.message ? err.message : String(err)}`;
+        renderMaster(true);
+      }
+    };
+
+    const readWakeInputsPatch = () => {
+      const patch = {};
+      mp.querySelectorAll('input[data-aw-wake-quota]').forEach(inp => {
+        const k = inp.getAttribute('data-aw-wake-quota');
+        if (!k) return;
+        const draftVal = UI.wakeQuotaDraft && Object.prototype.hasOwnProperty.call(UI.wakeQuotaDraft, k)
+          ? UI.wakeQuotaDraft[k]
+          : inp.value;
+        const rawVal = String(draftVal ?? '').trim();
+        patch[k] = rawVal === '' ? NaN : Number(rawVal);
+      });
+      const aliasBtn = mp.querySelector('button[data-aw-wake-quota="greenLightAllowAliases"]');
+      if (aliasBtn) {
+        patch.greenLightAllowAliases = aliasBtn.getAttribute('data-aw-wake-quota-bool') === '1';
+      }
+      return patch;
+    };
+
+    mp.querySelectorAll('input[data-aw-wake-quota]').forEach(inp => {
+      inp.onclick = ev => ev.stopPropagation();
+      inp.oninput = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        const k = inp.getAttribute('data-aw-wake-quota');
+        if (!k) return;
+        if (!UI.wakeQuotaDraft || typeof UI.wakeQuotaDraft !== 'object') UI.wakeQuotaDraft = {};
+        UI.wakeQuotaDraft[k] = inp.value;
+      };
+      inp.onkeydown = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        if (ev && ev.key === 'Enter') {
+          if (ev.preventDefault) ev.preventDefault();
+          commitWakeQuotaPatch(readWakeInputsPatch(), false);
+        }
+      };
+    });
+
+    const aliasToggleBtn = mp.querySelector('button[data-aw-wake-quota="greenLightAllowAliases"]');
+    if (aliasToggleBtn) {
+      aliasToggleBtn.onclick = ev => {
+        ev.stopPropagation();
+        const curBool = aliasToggleBtn.getAttribute('data-aw-wake-quota-bool') === '1';
+        commitWakeQuotaPatch({ greenLightAllowAliases: !curBool }, false);
+      };
+    }
+
+    const wakeSaveBtn = mp.querySelector('[data-aw-wake-quota-save="1"]');
+    if (wakeSaveBtn) {
+      wakeSaveBtn.onclick = ev => {
+        ev.stopPropagation();
+        commitWakeQuotaPatch(readWakeInputsPatch(), false);
+      };
+    }
+
+    const wakeResetBtn = mp.querySelector('[data-aw-wake-quota-reset="1"]');
+    if (wakeResetBtn) {
+      wakeResetBtn.onclick = ev => {
+        ev.stopPropagation();
+        commitWakeQuotaPatch({}, true);
+      };
+    }
+
+    const debugAuditDetails = mp.querySelector('[data-aw-debug-audit-details="1"]');
+    if (debugAuditDetails) {
+      debugAuditDetails.ontoggle = () => {
+        UI.debugAuditDetailsOpen = Boolean(debugAuditDetails.open);
+      };
+    }
+
+    const debugPayloadsDetails = mp.querySelector('[data-aw-debug-sec="payloads"]');
+    if (debugPayloadsDetails) {
+      debugPayloadsDetails.ontoggle = () => {
+        UI.debugPayloadsOpen = Boolean(debugPayloadsDetails.open);
+      };
+    }
+
+    const debugToggleBtn = mp.querySelector('[data-aw-debug-injection-toggle="1"]');
+    if (debugToggleBtn) {
+      debugToggleBtn.onclick = async ev => {
+        ev.stopPropagation();
+        debugToggleBtn.disabled = true;
+        const next = !debugLogEnabled;
+        try {
+          if (typeof store.patchPrefs === 'function') {
+            await store.patchPrefs({ debugInjectionLog: next });
+          }
+          renderMaster(true);
+        } catch (err) {
+          UI.debugCopyStatusMsg = `开关保存失败：${err && err.message ? err.message : String(err)}`;
+          renderMaster(true);
+        } finally {
+          debugToggleBtn.disabled = false;
+        }
+      };
+    }
+
+    const debugCopyBtn = mp.querySelector('[data-aw-debug-copy-report="1"]');
+    if (debugCopyBtn) {
+      debugCopyBtn.onclick = async ev => {
+        ev.stopPropagation();
+        const latestRep = readLastTurnDebugReport(store, opts);
+        if (!latestRep) {
+          UI.debugCopyStatusMsg = '当前尚无本轮调试报告可复制';
+          renderMaster(true);
+          return;
+        }
+        const jsonText = JSON.stringify(latestRep, null, 2);
+        UI._lastCopiedDebugReportJson = jsonText;
+        try {
+          const nav = (ownerDoc && ownerDoc.defaultView && ownerDoc.defaultView.navigator) || (typeof navigator !== 'undefined' ? navigator : null);
+          if (nav && nav.clipboard && typeof nav.clipboard.writeText === 'function') {
+            await nav.clipboard.writeText(jsonText);
+            UI.debugCopyStatusMsg = `已复制本轮调试报告（修订 #${latestRep.revision ?? 0} · 楼层 #${latestRep.floor ?? '-'}）`;
+          } else {
+            UI.debugCopyStatusMsg = `已生成本轮调试报告快照（修订 #${latestRep.revision ?? 0}）`;
+          }
+        } catch (e) {
+          UI.debugCopyStatusMsg = `已生成本轮调试报告快照（修订 #${latestRep.revision ?? 0}）`;
+        }
+        renderMaster(true);
+      };
+    }
     mp.querySelectorAll('[data-aw-mod]').forEach(btn => {
       btn.onclick = ev => {
         ev.stopPropagation();

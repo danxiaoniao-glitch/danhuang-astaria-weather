@@ -29,6 +29,7 @@ html[data-theme-mode="light"] #__aw_codex_floating_book__.aw-fbook,body.light-mo
 .aw-fbook.is-docked[data-aw-side="right"]:not(:hover):not(:focus-visible):not([aria-expanded="true"]):not(.is-dragging){transform:translateX(24px);opacity:.84}
 .aw-fbook.is-docked[data-aw-side="left"]:not(:hover):not(:focus-visible):not([aria-expanded="true"]):not(.is-dragging){transform:translateX(-24px);opacity:.84}
 #__aw_codex_floating_book__.aw-fbook.is-dragging,#__aw_codex_floating_book__.aw-fbook.is-dragging .aw-fbook-tome,#__aw_codex_floating_book__.aw-fbook.is-dragging .aw-fbook-cover{transition:none!important;transform:none!important}
+#__aw_codex_floating_book__.aw-fbook[aria-expanded="true"]{opacity:0!important;pointer-events:none!important}
 .aw-fbook-plaque{position:absolute;top:50%;right:calc(100% + 10px);transform:translateY(-50%) translateX(6px);opacity:0;pointer-events:none;white-space:nowrap;display:flex;flex-direction:column;align-items:flex-end;gap:1px;padding:5px 10px;border-radius:7px;border:1px solid var(--aw-fb-brass-soft);background:var(--aw-fb-plaque-bg);color:var(--aw-fb-plaque-fg);box-shadow:0 6px 18px rgba(0,0,0,.34);backdrop-filter:blur(6px);transition:opacity 180ms ease,transform 200ms cubic-bezier(.22,1,.36,1)}
 .aw-fbook[data-aw-side="left"] .aw-fbook-plaque{right:auto;left:calc(100% + 10px);align-items:flex-start;transform:translateY(-50%) translateX(-6px)}
 .aw-fbook:hover:not(.is-dragging) .aw-fbook-plaque,.aw-fbook:focus-visible .aw-fbook-plaque{opacity:1;transform:translateY(-50%) translateX(0)}
@@ -153,8 +154,9 @@ function createHudAppletRegistry(initialOpts) {
     const vw = Number(win?.innerWidth) || 1440;
     const vh = Number(win?.innerHeight) || 900;
     const width = Number(el.offsetWidth) || (vw <= 640 ? 40 : 46);
+    const height = Number(el.offsetHeight) || (vw <= 640 ? 48 : 54);
     const pos = UI.codexBookPos || { xRatio: null, yRatio: 0.72, side: 'right', docked: false };
-    const top = Math.max(58, Math.min(vh - 118, Number(pos.yRatio) * vh));
+    const top = Math.max(8, Math.min(Math.max(8, vh - height - 8), Number(pos.yRatio) * vh));
     el.style.top = `${Math.round(top)}px`;
     el.style.bottom = 'auto';
     el.classList.toggle?.('is-docked', Boolean(pos.docked));
@@ -189,35 +191,48 @@ function createHudAppletRegistry(initialOpts) {
       const height = Number(el.offsetHeight) || (vw <= 640 ? 48 : 54);
       return { vw, vh, width, height };
     };
+    const readClientPt = ev => {
+      if (ev?.touches?.[0]) return { x: Number(ev.touches[0].clientX) || 0, y: Number(ev.touches[0].clientY) || 0 };
+      if (ev?.changedTouches?.[0]) return { x: Number(ev.changedTouches[0].clientX) || 0, y: Number(ev.changedTouches[0].clientY) || 0 };
+      return { x: Number(ev?.clientX) || 0, y: Number(ev?.clientY) || 0 };
+    };
     const finish = ev => {
       if (!drag) return;
-      if (drag.moved) {
-        suppressClickUntil = Date.now() + 240;
-        const { vw, vh, width } = geometry();
-        const left = Math.max(0, Math.min(vw - width, drag.liveLeft));
-        const top = Math.max(0, Math.min(vh - drag.height, drag.liveTop));
-        const side = left + width / 2 < vw / 2 ? 'left' : 'right';
-        const docked = left <= 10 || left + width >= vw - 10;
-        UI.codexBookPos = { xRatio: docked ? null : left / vw, yRatio: top / vh, side, docked };
-        try { c.savePrefs?.(); } catch (e) { /* ignore */ }
-      }
+      const wasMoved = drag.moved;
       const pointerId = drag.pointerId;
+      const finalLeft = drag.liveLeft;
+      const finalTop = drag.liveTop;
+      const dragHeight = drag.height;
       drag = null;
       UI._fbookDragging = false;
       el.classList.remove?.('is-dragging');
       el.removeAttribute?.('data-aw-dragging');
       try { if (pointerId !== undefined && el.releasePointerCapture) el.releasePointerCapture(pointerId); } catch (e) { /* ignore */ }
+      if (wasMoved) {
+        suppressClickUntil = Date.now() + 260;
+        const { vw, vh, width } = geometry();
+        const left = Math.max(0, Math.min(vw - width, finalLeft));
+        const top = Math.max(8, Math.min(Math.max(8, vh - dragHeight - 8), finalTop));
+        const side = left + width / 2 < vw / 2 ? 'left' : 'right';
+        const docked = left <= 10 || left + width >= vw - 10;
+        UI.codexBookPos = { xRatio: docked ? null : left / vw, yRatio: top / vh, side, docked };
+        try { c.savePrefs?.(); } catch (e) { /* ignore */ }
+      }
       applyBookPosition(el, UI, win);
       ev?.stopPropagation?.();
     };
     const onMove = ev => {
       if (!drag || (drag.pointerId !== undefined && ev.pointerId !== undefined && ev.pointerId !== drag.pointerId)) return;
-      const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
-      if (!drag.moved && Math.hypot(dx, dy) < 6) return;
-      drag.moved = true;
+      const pt = readClientPt(ev);
+      const dx = pt.x - drag.x, dy = pt.y - drag.y;
+      if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+      if (!drag.moved) {
+        drag.moved = true;
+        el.classList.add?.('is-dragging');
+      }
       const { vw, vh, width } = geometry();
       drag.liveLeft = Math.max(0, Math.min(vw - width, drag.baseLeft + dx));
-      drag.liveTop = Math.max(0, Math.min(vh - drag.height, drag.baseTop + dy));
+      drag.liveTop = Math.max(8, Math.min(Math.max(8, vh - drag.height - 8), drag.baseTop + dy));
       el.style.left = `${Math.round(drag.liveLeft)}px`;
       el.style.top = `${Math.round(drag.liveTop)}px`;
       el.style.right = 'auto'; el.style.bottom = 'auto';
@@ -226,18 +241,25 @@ function createHudAppletRegistry(initialOpts) {
     const onDown = ev => {
       if (ev.button !== undefined && ev.button !== 0) return;
       const { vw, vh, width, height } = geometry();
+      const rect = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
       let baseLeft;
-      if (el.classList.contains?.('is-docked') && el.getAttribute('data-aw-side') !== 'left') baseLeft = vw - width;
-      else if (el.classList.contains?.('is-docked')) baseLeft = 0;
-      else if (el.style.left && el.style.left !== 'auto') baseLeft = parseFloat(el.style.left) || 0;
-      else baseLeft = vw - width - 16;
-      const baseTop = el.style.top && el.style.top !== 'auto' ? parseFloat(el.style.top) || 0 : Math.round(0.72 * vh);
-      drag = { pointerId: ev.pointerId, x: ev.clientX, y: ev.clientY, baseLeft, baseTop, liveLeft: baseLeft, liveTop: baseTop, height, moved: false };
+      let baseTop;
+      if (rect && rect.width > 0 && rect.height > 0) {
+        baseLeft = Math.max(0, Math.min(vw - width, rect.left));
+        baseTop = Math.max(8, Math.min(Math.max(8, vh - height - 8), rect.top));
+      } else {
+        if (el.classList.contains?.('is-docked') && el.getAttribute('data-aw-side') !== 'left') baseLeft = vw - width;
+        else if (el.classList.contains?.('is-docked')) baseLeft = 0;
+        else if (el.style.left && el.style.left !== 'auto') baseLeft = parseFloat(el.style.left) || 0;
+        else baseLeft = vw - width - 16;
+        baseTop = el.style.top && el.style.top !== 'auto' ? parseFloat(el.style.top) || 0 : Math.round(0.72 * vh);
+      }
+      const pt = readClientPt(ev);
+      drag = { pointerId: ev.pointerId, x: pt.x, y: pt.y, baseLeft, baseTop, liveLeft: baseLeft, liveTop: baseTop, height, moved: false };
       UI._fbookDragging = true;
-      el.classList.add?.('is-dragging');
       el.setAttribute?.('data-aw-dragging', '1');
       ev.preventDefault?.(); ev.stopPropagation?.();
-      try { el.setPointerCapture?.(ev.pointerId); } catch (e) { /* ignore */ }
+      try { if (ev.pointerId !== undefined) el.setPointerCapture?.(ev.pointerId); } catch (e) { /* ignore */ }
     };
     const onCancel = ev => finish(ev);
     const onResize = () => applyBookPosition(el, UI, win);
@@ -249,11 +271,18 @@ function createHudAppletRegistry(initialOpts) {
       c.renderCodexModal?.(true);
     };
     el.addEventListener?.('pointerdown', onDown);
+    el.addEventListener?.('mousedown', onDown);
+    el.addEventListener?.('touchstart', onDown, { passive: false });
     el.addEventListener?.('pointermove', onMove);
     el.addEventListener?.('pointerup', finish);
     el.addEventListener?.('pointercancel', onCancel);
-    el.addEventListener?.('lostpointercapture', onCancel);
     el.addEventListener?.('click', onClick);
+    hostDoc.addEventListener?.('pointermove', onMove, true);
+    hostDoc.addEventListener?.('pointerup', finish, true);
+    hostDoc.addEventListener?.('mousemove', onMove, true);
+    hostDoc.addEventListener?.('mouseup', finish, true);
+    hostDoc.addEventListener?.('touchmove', onMove, { capture: true, passive: false });
+    hostDoc.addEventListener?.('touchend', finish, true);
     win?.addEventListener?.('pointermove', onMove);
     win?.addEventListener?.('pointerup', finish);
     win?.addEventListener?.('pointercancel', onCancel);
@@ -261,11 +290,18 @@ function createHudAppletRegistry(initialOpts) {
     el._awToken = instanceToken;
     el._awDispose = () => {
       el.removeEventListener?.('pointerdown', onDown);
+      el.removeEventListener?.('mousedown', onDown);
+      el.removeEventListener?.('touchstart', onDown);
       el.removeEventListener?.('pointermove', onMove);
       el.removeEventListener?.('pointerup', finish);
       el.removeEventListener?.('pointercancel', onCancel);
-      el.removeEventListener?.('lostpointercapture', onCancel);
       el.removeEventListener?.('click', onClick);
+      hostDoc.removeEventListener?.('pointermove', onMove, true);
+      hostDoc.removeEventListener?.('pointerup', finish, true);
+      hostDoc.removeEventListener?.('mousemove', onMove, true);
+      hostDoc.removeEventListener?.('mouseup', finish, true);
+      hostDoc.removeEventListener?.('touchmove', onMove, true);
+      hostDoc.removeEventListener?.('touchend', finish, true);
       win?.removeEventListener?.('pointermove', onMove);
       win?.removeEventListener?.('pointerup', finish);
       win?.removeEventListener?.('pointercancel', onCancel);
@@ -326,23 +362,47 @@ function createHudAppletRegistry(initialOpts) {
       mountChatPortals(hostDoc);
     }
 
-    const inputOn = UI.modCodexInputButton === true;
-    const inputHost = hostDoc?.getElementById?.('send_form') || hostDoc?.getElementById?.('form_sheld') || null;
-    if (inputOn && inputHost) {
-      let btn = hostDoc.getElementById?.(CODEX_SHORTCUT_INPUT_ID);
-      if (!btn) {
-        btn = hostDoc.createElement('button');
-        btn.type = 'button'; btn.id = CODEX_SHORTCUT_INPUT_ID; btn.textContent = '图鉴';
-        btn.title = '打开阿斯塔利亚世界图鉴';
-        btn.style.cssText = 'flex:0 0 auto;align-self:flex-end;margin:0 4px 4px;cursor:pointer';
-        btn.onclick = ev => { ev.stopPropagation(); openBuiltinCodex(c); };
-      }
-      if (btn.parentElement !== inputHost) inputHost.insertBefore?.(btn, inputHost.firstChild);
-      btn.style.display = '';
-    } else {
-      for (const d of docs) {
-        try { d.getElementById?.(CODEX_SHORTCUT_INPUT_ID)?.remove?.(); } catch (e) { /* ignore */ }
-      }
+    const inputOn = UI.modCodexInputButton !== false;
+    for (const d of docs) {
+      try { d.getElementById?.(CODEX_SHORTCUT_INPUT_ID)?.remove?.(); } catch (e) { /* remove legacy wild button */ }
+    }
+    const NATIVE_BTN_NAME = '阿斯塔利亚图鉴';
+    const helperScopes = [
+      c.host?.TavernHelper,
+      c.host,
+      UI.topWin?.TavernHelper,
+      UI.topWin,
+      typeof window !== 'undefined' ? window.TavernHelper : null,
+      typeof window !== 'undefined' ? window : null
+    ].filter(Boolean);
+    for (const scope of helperScopes) {
+      try {
+        if (typeof scope.eventOn === 'function' && typeof scope.getButtonEvent === 'function' && !scope._awNativeCodexBtnBound) {
+          const evtName = scope.getButtonEvent(NATIVE_BTN_NAME);
+          if (evtName) {
+            scope._awNativeCodexBtnBound = true;
+            scope.eventOn(evtName, () => { openBuiltinCodex(c); });
+          }
+        }
+        if (typeof scope.getScriptButtons === 'function' && typeof scope.replaceScriptButtons === 'function') {
+          if (UI._lastSyncedNativeBtnVis !== inputOn) {
+            const curBtns = scope.getScriptButtons();
+            const list = Array.isArray(curBtns) ? curBtns.map(b => Object.assign({}, b)) : [];
+            const hit = list.find(b => b && b.name === NATIVE_BTN_NAME);
+            if (hit) {
+              if (Boolean(hit.visible) !== inputOn) {
+                hit.visible = inputOn;
+                scope.replaceScriptButtons(list);
+              }
+            } else {
+              list.push({ name: NATIVE_BTN_NAME, visible: inputOn });
+              scope.replaceScriptButtons(list);
+            }
+            UI._lastSyncedNativeBtnVis = inputOn;
+          }
+          break;
+        }
+      } catch (e) { /* host without script button runtime */ }
     }
   }
 

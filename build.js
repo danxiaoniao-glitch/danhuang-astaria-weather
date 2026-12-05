@@ -55,6 +55,8 @@ const ORDER_PLAYER = [
   'calendar.js',
   'regions.js',
   'effectiveGeo.js',
+  'biomeLexicon.js',
+  'poolAdmission.js',
   'xsmYamlLexicon.js',
   'xsmYamlCompiler.js',
   'versioning.js',
@@ -338,8 +340,8 @@ function buildEdition(opts) {
 
   const bundledJs = [
     '// ============================================================',
-    `// 阿斯塔利亚 · 世界 Demo${editionTag} (内核 v${SCRIPT_VERSION})`,
-    '// 创作者 / 原世界书作者：蛋黄鸟派',
+    `// 阿斯塔利亚 · 世界${editionTag} (内核 v${SCRIPT_VERSION})`,
+    '// 创作者 / 原世界书作者：蛋黄鸟派 & 鼠鼠剧终',
     '// 适配《命定之诗与黄昏之歌 v4.3》原版地图与《世界天象拓展》世界书',
     isDev
       ? '// 特性：含图鉴「通用制作台」· 地图天象预报 · 正文天象浮窗 · 图鉴百科 · 手账本与云端热更'
@@ -361,15 +363,20 @@ function buildEdition(opts) {
   const scriptJson = {
     type: 'script',
     enabled: true,
-    name: `阿斯塔利亚 · 世界 Demo${editionTag}`,
+    name: `阿斯塔利亚 · 世界${editionTag}`,
     id: isDev ? 'a7c3f8d2-9e14-4b65-a821-7f4e90c3b211' : 'a7c3f8d2-9e14-4b65-a821-7f4e90c3b210',
     content: bundledJs,
     info: isDev
-      ? '[开发版] · 作者：蛋黄鸟派 · 名称已去版本号方便云端热更，实际运行版本请在「⚙ 前端模块总控」查看'
-      : '作者：蛋黄鸟派 · 名称已去版本号方便云端热更，实际运行版本请在「⚙ 前端模块总控」查看',
+      ? '[开发版] · 作者：蛋黄鸟派 & 鼠鼠剧终 · 名称已去版本号方便云端热更，实际运行版本请在「前端模块总控」查看'
+      : '作者：蛋黄鸟派 & 鼠鼠剧终 · 名称已去版本号方便云端热更，实际运行版本请在「前端模块总控」查看',
     button: {
       enabled: true,
-      buttons: []
+      buttons: [
+        {
+          name: '阿斯塔利亚图鉴',
+          visible: true
+        }
+      ]
     },
     data: {},
     export_with: {
