@@ -16,6 +16,7 @@ const {
   renderStudioExportedJsonBlock,
   renderStudioWorldbookSection,
   bindStudioWorldbookEvents,
+  runStudioSaveTransaction,
   resolveStudioSubRegionOptions,
   normalizeStudioSubRegionIds
 } = require('./studioShared');
@@ -889,10 +890,6 @@ function createManifestAndCustomPlugin(deps) {
           setActiveStatus(formDiv, '__manifest__', '词条标题前缀必须以 [DLC][ 开头');
           return;
         }
-        if (!opts.api?.authoring?.saveEntry) {
-          setActiveStatus(formDiv, '__manifest__', '当前环境缺少 authoring.saveEntry 接口');
-          return;
-        }
         const manifestSaveForm = {
           uid: 0,
           name: `[DLC][系统定义][${clean.label}]`,
@@ -903,13 +900,20 @@ function createManifestAndCustomPlugin(deps) {
           newBookName: mf.newBookName,
           bindGlobal: mf.bindGlobal
         };
-        Promise.resolve(opts.api.authoring.saveEntry('weather', manifestSaveForm)).then(res => {
-          if (!res || !res.ok) {
-            setActiveStatus(formDiv, '__manifest__', (res && res.error) || '创建图鉴域失败');
-            return;
+        runStudioSaveTransaction({
+          opts,
+          domainId: 'weather',
+          statusDomainId: '__manifest__',
+          form: mf,
+          payload: manifestSaveForm,
+          formDiv,
+          setActiveStatus,
+          defaultErrorMsg: '创建图鉴域失败',
+          formatSuccessMsg: res => `✓ 已${res.replaced ? '更新' : '创建'}图鉴域「${clean.label}」(${clean.id}) -> ${res.bookName || res.book || ''}`,
+          onAfterSuccess: (_res, successMsg) => {
+            mf.statusMsg = successMsg;
+            triggerRender(true);
           }
-          mf.statusMsg = `✓ 已${res.replaced ? '更新' : '创建'}图鉴域「${clean.label}」(${clean.id}) -> ${res.bookName || res.book || ''}`;
-          triggerRender(true);
         });
       };
     }
@@ -1237,12 +1241,16 @@ function createManifestAndCustomPlugin(deps) {
       saveX.onclick = ev => {
         ev.stopPropagation();
         const payload = buildCustomDomainPayload(domainId, xf, customMeta, false);
-        if (!payload.name) { setActiveStatus(formDiv, domainId, '请填写词条名称'); return; }
-        if (!opts.api?.authoring?.saveEntry) { setActiveStatus(formDiv, domainId, '当前环境缺少 authoring.saveEntry 接口'); return; }
-        Promise.resolve(opts.api.authoring.saveEntry(domainId, payload)).then(res => {
-          if (!res || !res.ok) { setActiveStatus(formDiv, domainId, (res && res.error) || '写入失败'); return; }
-          syncSavedEntryToCodex(domainId, payload.name);
-          setActiveStatus(formDiv, domainId, `✓ 已${res.replaced ? '更新' : '新增'} ${res.entryName} -> ${res.bookName || res.book || ''}`);
+        runStudioSaveTransaction({
+          opts,
+          domainId,
+          form: xf,
+          payload,
+          formDiv,
+          setActiveStatus,
+          syncSavedEntryToCodex,
+          missingNameMsg: '请填写词条名称',
+          defaultErrorMsg: '写入失败'
         });
       };
     }

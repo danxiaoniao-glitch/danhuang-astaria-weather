@@ -1,4 +1,5 @@
 const { getLoreAuthorSource } = require('./loreScanner');
+const { readVisibleDossierText } = require('./dossierParser');
 
 const W3_CUE_VAR = 'astaria_next_turn_cues_v1';
 const W3_MATERIALS_HEADER = '[风物与设定参考 · 按需唤醒]';
@@ -69,25 +70,7 @@ function w3OccultExclusive(entry) { return entry?.occultExclusive === true || en
 
 function w3NarrativeOnly(value, preferGameText = true) {
   if (typeof value !== 'string') return '';
-  // Do not extract a gametxt nested inside a hidden block. Unknown wrapper tags are ignored;
-  // recognized hidden tags are balanced before choosing the visible body or limiting the tail.
-  const tokens = /<!--[\s\S]*?(?:-->|$)|<%[\s\S]*?(?:%>|$)|```[\s\S]*?(?:```|$)|<\/?([\w-]+)\b[^>]*(?:>|$)/g;
-  const stack = [];
-  let pos = 0, visible = '';
-  for (const token of value.matchAll(tokens)) {
-    if (!stack.length) visible += value.slice(pos, token.index);
-    pos = token.index + token[0].length;
-    const tag = token[1]?.toLowerCase();
-    if (tag && W3_HIDDEN_TAG.test(tag.replace(/-/g, '_'))) {
-      if (token[0].startsWith('</')) {
-        if (stack[stack.length - 1] === tag) stack.pop();
-      } else if (!token[0].endsWith('/>')) stack.push(tag);
-      if (!stack.length) visible += ' ';
-    } else if (!stack.length) visible += tag === 'gametxt' ? token[0] : ' ';
-  }
-  if (!stack.length) visible += value.slice(pos);
-  const bodies = preferGameText ? [...visible.matchAll(/<gametxt\b[^>]*>([\s\S]*?)<\/gametxt>/gi)] : [];
-  return (bodies.length ? bodies.map(m => m[1]).join('\n') : visible.replace(/<\/?gametxt\b[^>]*>/gi, ' ')).trim();
+  return readVisibleDossierText(value, preferGameText);
 }
 function w3NarrativeWindow({ userText, previousAssistantText, messages, beforeFloor } = {}) {
   if (Array.isArray(messages)) {

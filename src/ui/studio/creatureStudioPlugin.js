@@ -6,6 +6,7 @@ const {
   studioBindFormatBarEvents,
   renderStudioWorldbookSection,
   bindStudioWorldbookEvents,
+  runStudioSaveTransaction,
   resolveStudioRegionOptions,
   resolveStudioSubRegionOptions
 } = require('./studioShared');
@@ -180,25 +181,18 @@ function createCreatureStudioPlugin(deps) {
       saveC.onclick = ev => {
         ev.stopPropagation();
         const payload = buildPayload(cf, false);
-        if (!payload.name) { setActiveStatus(formDiv, 'creature', '请填写魔物真名'); return; }
-        if (!opts.api?.authoring?.saveEntry) { setActiveStatus(formDiv, 'creature', '当前环境缺少 authoring.saveEntry 接口'); return; }
-        if (cf._lastCanSave === false) {
-          const firstErr = (cf._lastDiagnostics || []).find(d => d && d.severity === 'error');
-          setActiveStatus(formDiv, 'creature', `规则校验未通过（${firstErr ? firstErr.message : '存在错误'}），已阻断保存`);
-          return;
-        }
-        Promise.resolve(opts.api.authoring.saveEntry('creature', payload)).then(res => {
-          if (!res || !res.ok) {
-            if (res && Array.isArray(res.diagnostics) && res.diagnostics.length) {
-              cf._exportErrorDiagnostics = res.diagnostics;
-              renderPreview(previewDiv, cf);
-            }
-            const firstDiag = res && Array.isArray(res.diagnostics) && res.diagnostics.find(d => d && d.severity === 'error');
-            setActiveStatus(formDiv, 'creature', (res && res.error) || (firstDiag && firstDiag.message) || '写入失败：存在未修正的规则错误');
-            return;
-          }
-          syncSavedEntryToCodex('creature', payload.name);
-          setActiveStatus(formDiv, 'creature', `已${res.replaced ? '更新' : '新增'}魔物 ${res.entryName} -> ${res.bookName || res.book || ''}`);
+        runStudioSaveTransaction({
+          opts,
+          domainId: 'creature',
+          form: cf,
+          payload,
+          formDiv,
+          previewDiv,
+          setActiveStatus,
+          syncSavedEntryToCodex,
+          renderPreview: (pDiv, formObj) => renderPreview(pDiv, formObj),
+          missingNameMsg: '请填写魔物真名',
+          formatSuccessMsg: res => `已${res.replaced ? '更新' : '新增'}魔物 ${res.entryName} -> ${res.bookName || res.book || ''}`
         });
       };
     }

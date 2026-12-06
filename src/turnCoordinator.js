@@ -543,7 +543,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
     const storageRevision = chatVars.getRevision?.() ?? 0;
     const revision = `${chatRevision}:${storageRevision}`;
     if (runtimeReadCache?.revision === revision) return runtimeReadCache;
-    const vars = h.getVariables?.({ type: 'chat' }) || {};
+    const vars = chatVars.getSnapshot?.() || h.getVariables?.({ type: 'chat' }) || {};
     runtimeReadCache = { revision, vars, codex: loadCodex(h), history: readWeatherHistory(vars) };
     return runtimeReadCache;
   }
@@ -551,6 +551,37 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
   const occultEnabled = () => (varsNow().astaria_occult_system_enabled ?? prefsStore.get('occultSystemEnabled')) !== false;
   const w3CatalogMap = () => ({ weather: domains.getCatalog('weather'), phenology: domains.getCatalog('phenology'),
     creature: domains.getCatalog('creature'), material: domains.getCatalog('material') });
+  const CODEX_MANUAL_KEY = 'astaria_codex_manual_v1';
+  function normalizeCodexRef(refOrDomain, maybeEntryId, maybeSubkind) {
+    const ref = refOrDomain && typeof refOrDomain === 'object' ? refOrDomain
+      : { domain: refOrDomain, entryId: maybeEntryId, subkind: maybeSubkind };
+    let domain = String(ref.domain || '').trim();
+    let subkind = ref.subkind || null;
+    let catalogDomain = domain;
+    if (domain === 'plant') { subkind = 'plant'; catalogDomain = 'material'; }
+    else if ((domain === 'material' || domain === 'creature') && subkind === 'plant') { domain = 'plant'; catalogDomain = 'material'; }
+    const entryId = String(ref.entryId ?? ref.id ?? ref.codexId ?? ref.name ?? '').trim();
+    const canonicalId = domain === 'phenology' ? entryId.replace(/^phenology:/, '') : entryId;
+    return { domain: domain === 'plant' ? 'plant' : domain, subkind, catalogDomain, entryId: canonicalId, canonicalId };
+  }
+  function manualCodexTable() { return varsNow()[CODEX_MANUAL_KEY] || {}; }
+  function patchManualCodex(ref, manual) {
+    const table = JSON.parse(JSON.stringify(manualCodexTable()));
+    const normalized = normalizeCodexRef(ref);
+    const key = normalized.domain === 'plant' ? 'plant' : normalized.domain;
+    table[key] ||= {};
+    const catalog = domains.getCatalog(normalized.catalogDomain) || (normalized.domain === 'plant' ? domains.getCatalog('creature') : null);
+    const entry = (catalog?.all || []).find(row => (normalized.domain !== 'plant' || row.subkind === 'plant') && [row.entryId, row.id, row.codexId, row.w3Id, row.name,
+      String(row.id || '').replace(/^phenology:/, '')].filter(Boolean).map(String).includes(String(normalized.canonicalId)));
+    const ids = entry
+      ? [normalized.canonicalId, entry.entryId, entry.id, entry.codexId, entry.w3Id, entry.name,
+        String(entry.id || '').replace(/^phenology:/, '')].filter(Boolean).map(String)
+      : normalized.canonicalId ? [normalized.canonicalId] : Object.keys(table[key]);
+    for (const id of new Set(ids)) table[key][id] = { ...(table[key][id] || {}), manual: Boolean(manual), firstAt: table[key][id]?.firstAt || new Date().toISOString(), floor: journalFloor() };
+    chatVars.run(() => h.insertOrAssignVariables({ [CODEX_MANUAL_KEY]: table }, { type: 'chat' }));
+    chatVars.invalidate?.(); runtimeReadCache = null;
+    return normalized;
+  }
   function getNextTurnCues() { return domainFrozenDto(readNextTurnCues(varsNow(), w3CatalogMap())); }
   function queueNextTurnCueRuntime(cue) {
     let result;
@@ -792,7 +823,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
       },
       pool: {
         MODES:Object.freeze(['down','normal','up']), WEIGHTS:Object.freeze({down:0.04,normal:1,up:4}),
-        scoreDomainCandidates(id,items,opts={}) {const p=policyFor(id);return items.map(e=>{const key=e.id||e.name;const mode=opts.modes?.[key]||p.modes[key];const blocked=e.admission&&(!e.admission.poolEligible||['codex_only','impact_only'].includes(e.admission.channel));return {...e,weight:blocked||p.mutedIds.includes(key)?0:(e.baseWeight??1)*({down:0.04,up:4}[mode]||1)};});},
+        scoreDomainCandidates(id,items,opts={}) {const p=policyFor(id==='plant'?'material':id);return items.map(e=>{const key=e.id||e.name;const mode=opts.modes?.[key]||p.modes[key];const blocked=e.disabled===true||e.admission&&(!e.admission.poolEligible||['codex_only','impact_only'].includes(e.admission.channel));return {...e,weight:blocked||p.mutedIds.includes(key)?0:(e.baseWeight??1)*({down:0.04,up:4}[mode]||1)};});},
         isDomainEnabled: id => policyFor(id).enabled,
         async setDomainEnabled(id, enabled) {
           if (id === 'creature') return operations.setCreatureEnabled(enabled);
@@ -800,27 +831,42 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           pools.patchPolicy(id, { enabled: Boolean(enabled) });
           await resync();
         },
-        getItemPolicy(id, itemId) {
-          const policy = policyFor(id);
-          return { mode: policy.modes[itemId] || 'normal', muted: policy.mutedIds.includes(itemId) };
+        getItemPolicy(id, itemId, { regionId } = {}) {
+          const domain = id === 'plant' ? 'material' : id;
+          const policy = policyFor(domain);
+          const result = { mode: policy.modes[itemId] || 'normal', muted: policy.mutedIds.includes(itemId) };
+          if (id === 'weather') {
+            const pins = loadChasePins(h).items.filter(row => row.name === itemId && (!regionId || row.regionId === regionId));
+            result.regionScope = regionId || null;
+            result.pins = pins;
+            result.muted ||= loadMutedPool(h).includes(itemId);
+          }
+          return result;
         },
         async setItemMode(id, itemId, mode, { regionId } = {}) {
           if (!CREATURE_POOL_MODES.has(mode)) throw new TypeError('Invalid pool mode');
-          if (id === 'creature') return operations.setCreaturePoolMode(itemId, mode);
+          if (id === 'creature') {
+            await operations.setCreaturePoolMode(itemId, mode);
+            if (STATE.creature.mutedIds.includes(itemId)) await operations.toggleCreatureMuted(itemId);
+            return;
+          }
           if (id === 'weather') {
             const pins = loadChasePins(h).items.filter(row => row.name === itemId);
             const target = regionId || '__all__';
             if (mode !== 'up') {
               for (const pin of pins) if (!regionId || pin.regionId === target) toggleChasePin(h, pin.name, pin.regionId, getLatestMessageId());
-            } else {
-              if (!pins.some(pin => pin.regionId === target)) toggleChasePin(h, itemId, target, getLatestMessageId());
-              saveMutedPool(h, loadMutedPool(h).filter(name => name !== itemId));
-            }
+            } else if (!pins.some(pin => pin.regionId === target)) toggleChasePin(h, itemId, target, getLatestMessageId());
+            saveMutedPool(h, loadMutedPool(h).filter(name => name !== itemId));
             saveBlacklist(h, [...loadBlacklist(h).filter(name => name !== itemId), ...(mode === 'down' ? [itemId] : [])]);
-          } else pools.patchPolicy(id, { modes: { ...policyFor(id).modes, [itemId]: mode } });
+          } else {
+            const domain = id === 'plant' ? 'material' : id;
+            const policy = policyFor(domain);
+            pools.patchPolicy(domain, { modes: { ...policy.modes, [itemId]: mode }, mutedIds: policy.mutedIds.filter(value => value !== itemId) });
+          }
           await resync();
         },
         async toggleItemMuted(id, itemId) {
+          if (id === 'plant') id = 'material';
           if (id === 'weather') return (await operations.toggleMutedPool(itemId))?.muted;
           if (id === 'creature') {
             await operations.toggleCreatureMuted(itemId);
@@ -872,14 +918,70 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           ...(id === 'creature' ? STATE.creature.poolSummary : domains.getEvaluatedState(id)?.summary) })
       },
       codex: {
+        normalizeCodexRef,
+        manualRecord(ref, meta = {}) {
+          const normalized = normalizeCodexRef(ref);
+          if (normalized.domain === 'creature' && normalized.subkind !== 'plant') {
+            const id = normalized.canonicalId;
+            const result = changeCreatureJournal(state => {
+              const entry = STATE.creature.entries.find(row => row.codexId === id && !row.disabled);
+              if (!entry) return [];
+              return [{ op: 'batchFeed', ids: [id] }];
+            });
+            return result?.then ? result.then(() => ({ ref: normalized, manual: true })) : { ref: normalized, manual: true };
+          }
+          patchManualCodex(normalized, true);
+          publishApi?.(['codex']);
+          if (normalized.domain === 'weather' && normalized.canonicalId) {
+            const codex = loadCodex(h); const current = codex.unlocked || {};
+            const key = Object.keys(current).find(name => name === normalized.canonicalId || current[name]?.id === normalized.canonicalId) || normalized.canonicalId;
+            const entry = current[key] || {};
+            h.insertOrAssignVariables({ astaria_weather_codex: { unlocked: { ...current, [key]: {
+              ...entry, sources: { story: Boolean(entry.sources?.story), memo: Boolean(entry.sources?.memo), manual: true },
+              manualUnlocked: true, syncedFromMemo: false } } } }, { type: 'chat' });
+          }
+          resync();
+          return { ref: normalized, manual: true, ...meta };
+        },
+        revokeManualRecord(ref) {
+          const normalized = normalizeCodexRef(ref);
+          if (normalized.domain === 'creature' && normalized.subkind !== 'plant') return changeCreatureJournal(state => {
+            const ids = normalized.canonicalId ? [normalized.canonicalId] : Object.keys(state.fragmentLights || {});
+            return ids.filter(id => Object.keys(state.fragmentLights?.[id]?.manual || {}).length)
+              .map(id => ({ op: 'manualReset', id }));
+          });
+          patchManualCodex(normalized, false);
+          publishApi?.(['codex']);
+          if (normalized.domain === 'weather') {
+            const codex = loadCodex(h); const unlocked = { ...(codex.unlocked || {}) };
+            const names = normalized.canonicalId ? [normalized.canonicalId] : Object.keys(unlocked);
+            for (const name of names) {
+              const key = Object.keys(unlocked).find(candidate => candidate === name || unlocked[candidate]?.id === name) || name;
+              const entry = unlocked[key]; if (!entry) continue;
+              const sources = { story: Boolean(entry.sources?.story), memo: Boolean(entry.sources?.memo), manual: false };
+              if (!sources.story && !sources.memo) unlocked[key] = null;
+              else unlocked[key] = { ...entry, sources, manualUnlocked: false, syncedFromMemo: false };
+            }
+            h.insertOrAssignVariables({ astaria_weather_codex: { unlocked } }, { type: 'chat' });
+          }
+          resync(); return { ref: normalized, manual: false };
+        },
+        resetEntry(ref) {
+          const normalized = normalizeCodexRef(ref);
+          if (normalized.domain === 'creature' && normalized.subkind !== 'plant') return operations.resetCreatureFragments(normalized.canonicalId || undefined);
+          patchManualCodex(normalized, false);
+          publishApi?.(['codex']);
+          return astariaApi.codex.revokeManualRecord(normalized);
+        },
         getEntryPresentation(ref) {
+          ref = normalizeCodexRef(ref);
           const domain=ref?.domain;
-          const plant=domain==='creature'&&ref.subkind==='plant';
+          const plant=domain==='plant'||((domain==='creature'||domain==='material')&&ref.subkind==='plant');
           const catalogDomain=plant?'material':domain;
-          const catalog=domains.getCatalog(catalogDomain);
+          const catalog=domains.getCatalog(catalogDomain) || (plant ? domains.getCatalog('creature') : null);
           const entries=catalog?.all||[];
           const entry=entries.find(row=>(!plant||row.subkind==='plant')&&
-            [row.entryId,row.id,row.codexId,row.w3Id].some(id=>id!=null&&String(id)===String(ref?.entryId)));
+            [row.entryId,row.id,row.codexId,row.w3Id,row.name].some(id=>id!=null&&String(id)===String(ref?.entryId).replace(/^phenology:/,'')));
           if(!entry)return null;
           const monster=domain==='creature'&&!plant;
           const state=monster?STATE.creature:domains.getEvaluatedState(catalogDomain);
@@ -901,21 +1003,81 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
             const journal = pools.replay(domain, pools.readJournal(domain, runtime.vars, journalFloor()));
             revealed = Boolean(journal.seen?.includes(id) || journal.unlocked?.[id]);
           }
+          const manualTable = manualCodexTable();
+          const manualKey = plant ? 'plant' : domain;
+          const manualAliases = [ref.canonicalId, entry.entryId, entry.id, entry.codexId, entry.w3Id, entry.name,
+            String(entry.id || '').replace(/^phenology:/, '')].filter(Boolean).map(String);
+          const manualUnlocked = manualAliases.some(key => manualTable[manualKey]?.[key]?.manual === true);
+          revealed ||= manualUnlocked;
+          const sources = { story: Boolean(runtime.codex.unlocked?.[entry.name]?.sources?.story),
+            manual: manualUnlocked, memo: Boolean(runtime.codex.unlocked?.[entry.name]?.sources?.memo || runtime.codex.unlocked?.[entry.name]?.syncedFromMemo) };
+          const naturalUnlocked = sources.story || Boolean(row?.unlocked || state?.unlocked?.[id] || revealed && !manualUnlocked);
           const occultAccess = occultEnabled() && revealed
             && (!monster || creatureLitKeys(state.fragmentLights?.[entry.codexId]).includes('occultProperty'));
           const probFrac=entry.admission?.poolEligible===false?null:companion?.probability??row?.probability??
             (domain==='phenology'?state?.probabilities?.[entry.id]:undefined)??(radar?.probPct!=null?radar.probPct/100:0);
           return domainFrozenDto({ref:w3EntryRef(entry,domain,ref.subkind)||{domain,entryId:id},catalogIndex:entries.indexOf(entry),
-            isRevealed:revealed,displayName:revealed?entry.name:'???',category:normalizeMacroCategory(entry.category, entry.name, '未明'),
+            isRevealed:revealed,naturalUnlocked,manualUnlocked,memoUnlocked:sources.memo,sources,
+            displayName:revealed?entry.name:'???',category:normalizeMacroCategory(entry.category, entry.name, '未明'),
             admission:entry.admission||null,scheduleKind:entry.scheduleKind||entry.admission?.scheduleKind||'random',probFrac,
             activeHere:Boolean(companion?.eligible||row?.eligibleHere||row?.weight>0||pheno?.active||radar?.inCandidatePool),
             guaranteedHere:Boolean(row?.guaranteedEffective),occultProperty:occultAccess?entry.occultProperty||null:null,
             allowedMonths:entry.allowedMonths||entry.rule?.time?.months||[],excludedMonths:entry.excludedMonths||[],
             allowedPeriods:entry.allowedPeriods||entry.rule?.time?.allowedPeriods||entry.rule?.time?.periods||[],biomeIds:entry.biomeIds||[]});
         },
-        getDomainCodex: id => id === 'weather' ? loadCodex(h) : id === 'creature' ? {
-          unlocked: STATE.creature.unlocked, fragmentLights: STATE.creature.fragmentLights, fragmentMode: STATE.creature.fragmentMode
-        } : pools.replay(id, pools.readJournal(id, varsNow(), journalFloor())),
+        getDomainCodex(id) {
+          if (id === 'creature') {
+            const unlocked = {}, manualUnlocked = {}, naturalUnlocked = {}, sources = {};
+            for (const entry of STATE.creature.entries || []) {
+              const key = String(entry.codexId);
+              if (STATE.creature.unlocked?.[key]) { unlocked[key] = entry; naturalUnlocked[key] = entry; }
+              const manual = Boolean(Object.keys(STATE.creature.fragmentLights?.[key]?.manual || {}).length);
+              if (STATE.creature.unlocked?.[key] || manual) unlocked[key] = entry;
+              if (manual) manualUnlocked[key] = entry;
+              sources[key] = { story: Boolean(Object.keys(STATE.creature.fragmentLights?.[key]?.encounter || {}).length), manual, memo: false };
+            }
+            return domainFrozenDto({ unlocked, manualUnlocked, naturalUnlocked, sources,
+              fragmentLights: STATE.creature.fragmentLights, fragmentMode: STATE.creature.fragmentMode });
+          }
+          const domain = id === 'plant' ? 'plant' : id;
+          const catalog = domains.getCatalog(domain === 'plant' ? 'material' : domain);
+          const unlocked = {}, manualUnlocked = {}, naturalUnlocked = {}, sources = {};
+          for (const entry of catalog?.all || []) {
+            if (domain === 'plant' && entry.subkind !== 'plant') continue;
+            const entryId = String(entry.entryId ?? entry.id ?? entry.codexId ?? entry.name);
+            const row = astariaApi.codex.getEntryPresentation({ domain, ...(domain === 'plant' && { subkind: 'plant' }), entryId });
+            if (!row) continue;
+            const keys = [entryId, entry.codexId, entry.name].filter(Boolean).map(String);
+            if (row.isRevealed) for (const key of keys) unlocked[key] = entry;
+            if (row.manualUnlocked) for (const key of keys) manualUnlocked[key] = entry;
+            if (row.naturalUnlocked) for (const key of keys) naturalUnlocked[key] = entry;
+            for (const key of keys) sources[key] = row.sources;
+          }
+          if (domain === 'weather') Object.assign(unlocked, loadCodex(h).unlocked || {});
+          if (domain === 'phenology') {
+            const manual = manualCodexTable().phenology || {};
+            const journal = pools.replay(domain, pools.readJournal(domain, varsNow(), journalFloor()));
+            const picked = runtimeReads().history.flatMap(floor => floor.phenomenaPicked || []);
+            for (const entry of catalog?.all || []) {
+              const entryId = String(entry.id ?? entry.codexId ?? entry.name).replace(/^phenology:/, '');
+              const natural = picked.includes(entryId) || journal.seen?.includes(entryId) || journal.unlocked?.[entryId]
+                || Boolean(runtimeReads().codex.unlocked?.[entry.name]);
+              const aliasKeys = [entryId, entry.entryId, entry.id, entry.codexId, entry.w3Id, entry.name,
+                String(entry.id || '').replace(/^phenology:/, '')].filter(Boolean).map(String);
+              const manualRow = aliasKeys.some(key => manual[key]?.manual === true);
+              const keys = [...new Set(aliasKeys)];
+              if (natural || manualRow) for (const key of keys) unlocked[key] = entry;
+              if (natural) for (const key of keys) naturalUnlocked[key] = entry;
+              if (manualRow) for (const key of keys) manualUnlocked[key] = entry;
+              const sourceRow = { story: Boolean(runtimeReads().codex.unlocked?.[entry.name]?.sources?.story || picked.includes(entryId)),
+                memo: Boolean(runtimeReads().codex.unlocked?.[entry.name]?.sources?.memo), manual: Boolean(manualRow) };
+              for (const key of keys) sources[key] = sourceRow;
+            }
+            return domainFrozenDto({ unlocked, manualUnlocked, naturalUnlocked, sources, journal });
+          }
+          return domainFrozenDto({ unlocked, manualUnlocked, naturalUnlocked, sources,
+            ...(domain === 'weather' ? loadCodex(h) : {}) });
+        },
         async dispatchJournalAction(id, action) {
           if (id === 'creature') {
             const handlers = {

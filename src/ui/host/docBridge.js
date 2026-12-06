@@ -367,6 +367,61 @@ function resolveTopLevelMountHost(doc) {
   return doc.documentElement || doc.body || null;
 }
 
+const Z_LAYER = Object.freeze({
+  MAP_CANVAS: 99980,
+  MAP_HUD: 99990,
+  FLOATING_BOOK: 99991,
+  FLOATING_BOOK_DRAG: 2147482900,
+  MINI_CODEX: 2147482910,
+  CODEX_MODAL: 2147482920,
+  MEMO_BOOK: 2147482930,
+  CHANGELOG_MODAL: 2147482940,
+  TEXT_POPOVER: 2147482950,
+  LIGHTBOX: 2147482960,
+  TOAST: 2147482970
+});
+
+function mountOverlayPortal(doc, host, spec = {}) {
+  const targetDoc = doc || resolveTavernHostDoc(host, null);
+  if (!targetDoc || typeof targetDoc.createElement !== 'function') return null;
+  if (typeof spec.ensureStyles === 'function') {
+    try { spec.ensureStyles(targetDoc, host); } catch (e) { /* ignore */ }
+  }
+  const id = spec.id ? String(spec.id) : '';
+  let el = (spec.element && spec.element.isConnected ? spec.element : null)
+    || (id && typeof targetDoc.getElementById === 'function' ? targetDoc.getElementById(id) : null);
+  if (!el) {
+    el = targetDoc.createElement(spec.tagName || 'div');
+    if (id) el.id = id;
+    if (typeof spec.onCreate === 'function') spec.onCreate(el, targetDoc);
+  }
+  if (spec.className) el.className = spec.className;
+  if (spec.attrs && typeof spec.attrs === 'object') {
+    for (const [k, v] of Object.entries(spec.attrs)) {
+      if (v == null) {
+        if (typeof el.removeAttribute === 'function') el.removeAttribute(k);
+      } else if (typeof el.setAttribute === 'function') {
+        el.setAttribute(k, String(v));
+      }
+    }
+  }
+  const zVal = spec.zIndex != null
+    ? Number(spec.zIndex)
+    : (spec.zLayer && Z_LAYER[spec.zLayer] != null ? Z_LAYER[spec.zLayer] : null);
+  if (zVal != null && Number.isFinite(zVal) && el.style) {
+    el.style.zIndex = String(zVal);
+  }
+  const mountParent = spec.mountParent
+    || (spec.preferTopRoot ? resolveTopLevelMountHost(targetDoc) : (targetDoc.body || targetDoc.documentElement || resolveTopLevelMountHost(targetDoc)));
+  if (mountParent && el.parentElement !== mountParent && typeof mountParent.appendChild === 'function') {
+    mountParent.appendChild(el);
+  }
+  if (spec.syncTheme !== false) {
+    syncThemeVariablesTo(el, spec.sourceDoc || targetDoc, host);
+  }
+  return el;
+}
+
 function ensureCodexModalHost(host, UI, helpers) {
   const ensureStyles = helpers && helpers.ensureStyles;
   const refreshSnapshot = helpers && helpers.refreshSnapshot;
@@ -409,7 +464,7 @@ function ensureCodexModalHost(host, UI, helpers) {
   }
   if (UI.doc && UI.canvas?.parentElement) {
     const anchor = UI.canvas.parentElement;
-    if (oldCm && ((oldCm.ownerDocument && oldCm.ownerDocument !== UI.doc) || (oldCm.parentElement && oldCm.parentElement !== anchor))) {
+    if (oldCm && oldCm.ownerDocument && oldCm.ownerDocument !== UI.doc) {
       try { oldCm.remove?.(); } catch (e) { /* ignore */ }
       UI.codexModal = null;
     }
@@ -419,7 +474,14 @@ function ensureCodexModalHost(host, UI, helpers) {
       ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick', 'click'].forEach(t => cm.addEventListener(t, ev => ev.stopPropagation(), false));
       UI.codexModal = cm;
     }
-    if (UI.codexModal.parentElement !== anchor) anchor.appendChild(UI.codexModal);
+    if (UI.codexModal.parentElement !== anchor) {
+      if (UI.codexModal.parentElement && Array.isArray(UI.codexModal.parentElement.children)) {
+        const sibs = UI.codexModal.parentElement.children;
+        const idx = sibs.indexOf(UI.codexModal);
+        if (idx !== -1) sibs.splice(idx, 1);
+      }
+      anchor.appendChild(UI.codexModal);
+    }
     UI.codexModal.removeAttribute?.('data-aw-top-portal');
     syncThemeVariablesTo(UI.codexModal, UI.doc, host);
     try { UI.codexModal._awReapply?.(); } catch (e) { /* ignore */ }
@@ -945,6 +1007,8 @@ module.exports = {
   releaseLiveMapTransformHook,
   detectMapMessageId,
   AW_THEME_CACHE_KEY,
+  Z_LAYER,
+  mountOverlayPortal,
   syncThemeVariablesTo,
   normToCanvasPx,
   clientToCanvasPx,

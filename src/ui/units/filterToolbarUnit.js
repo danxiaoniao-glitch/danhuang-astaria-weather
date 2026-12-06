@@ -14,10 +14,10 @@ function renderSegmentedPolicyHtml(cfg) {
   const ariaAttr = c.ariaLabel ? ` aria-label="${esc(c.ariaLabel)}"` : '';
 
   const entryVal = c.entryValue != null ? esc(c.entryValue) : null;
-  const downAttrStr = c.downAttr ? `${c.downAttr}="${entryVal != null ? entryVal : 'down'}"` : `${modeAttr}="down"`;
-  const normAttrStr = c.normalAttr ? `${c.normalAttr}="${entryVal != null ? entryVal : 'normal'}"` : `${modeAttr}="normal"`;
-  const upAttrStr = c.upAttr ? `${c.upAttr}="${entryVal != null ? entryVal : 'up'}"` : `${modeAttr}="up"`;
-  const muteAttrStr = c.muteAttr ? `${muteAttr}="${entryVal != null ? entryVal : 'mute'}"` : `${modeAttr}="mute"`;
+  const downAttrStr = (c.downAttr ? `${c.downAttr}="${entryVal != null ? entryVal : 'down'}"` : `${modeAttr}="down"`) + ' data-aw-pool-mode="down"';
+  const normAttrStr = (c.normalAttr ? `${c.normalAttr}="${entryVal != null ? entryVal : 'normal'}"` : `${modeAttr}="normal"`) + ' data-aw-pool-mode="normal"';
+  const upAttrStr = (c.upAttr ? `${c.upAttr}="${entryVal != null ? entryVal : 'up'}"` : `${modeAttr}="up"`) + ' data-aw-pool-mode="up"';
+  const muteAttrStr = (c.muteAttr ? `${muteAttr}="${entryVal != null ? entryVal : 'mute'}"` : `${modeAttr}="mute"`) + ` data-aw-pool-mute="${entryVal != null ? entryVal : '1'}"`;
 
   const isDownOn = mode === 'down' && (!c.exclusiveWithMute || !muted);
   const isNormOn = mode === 'normal' && (!c.exclusiveWithMute || !muted);
@@ -73,22 +73,27 @@ function bindSegmentedPolicyEvents(rootEl, cfg) {
     wireSingle(c.normalAttr, 'normal');
     wireSingle(c.upAttr, 'up');
   } else {
-    rootEl.querySelectorAll(`[${modeAttr}]`).forEach(btn => {
-      btn.onclick = ev => {
-        if (ev && ev.stopPropagation) ev.stopPropagation();
-        if (isLocked()) return;
-        const val = btn.getAttribute(modeAttr);
-        if (val === 'mute') {
-          if (typeof c.onMuteToggle === 'function') c.onMuteToggle(btn, ev);
-        } else if (typeof c.onModeChange === 'function') {
-          c.onModeChange(val, val, btn, ev);
-        }
-      };
-    });
+    const seenBtns = new Set();
+    for (const sel of [`[${modeAttr}]`, '[data-aw-pool-mode]']) {
+      for (const btn of rootEl.querySelectorAll(sel) || []) {
+        if (!btn || seenBtns.has(btn)) continue;
+        seenBtns.add(btn);
+        btn.onclick = ev => {
+          if (ev && ev.stopPropagation) ev.stopPropagation();
+          if (isLocked()) return;
+          const val = btn.getAttribute(modeAttr) || btn.getAttribute('data-aw-pool-mode');
+          if (val === 'mute') {
+            if (typeof c.onMuteToggle === 'function') c.onMuteToggle(btn, ev);
+          } else if (typeof c.onModeChange === 'function') {
+            c.onModeChange(val, val, btn, ev);
+          }
+        };
+      }
+    }
   }
 
   if (muteAttr && muteAttr !== modeAttr) {
-    const muteBtn = rootEl.querySelector(`[${muteAttr}]`);
+    const muteBtn = rootEl.querySelector(`[${muteAttr}]`) || rootEl.querySelector('[data-aw-pool-mute]');
     if (muteBtn) {
       muteBtn.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();

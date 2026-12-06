@@ -2,6 +2,7 @@
 
 const { resolveAstariaStorage, loadBlacklist, loadMutedPool, loadPureChassisMode, loadWeatherBracket } = require('./storageAdapter');
 const { findBracketedLoreTerms } = require('./loreScanner');
+const { readNarrativeStoryBody } = require('./dossierParser');
 
 const MEMO_STORAGE_FAV_MEMES_KEY = '__astaria_weather_fav_memes__';
 const MEMO_STORAGE_MEMO_VAULT_KEY = '__astaria_weather_memo_vault__';
@@ -19,14 +20,7 @@ function memoStorageFormatSnapshotTimestamp(t) {
   return eraPart + yearPart + String(t.month ?? '') + '月' + String(t.day ?? '') + '日 [' + String(t.periodLabel ?? '') + ']';
 }
 function memoStorageExtractNarrativeBody(rawText) {
-  const raw = String(rawText || '');
-  const gametxtMatches = [];
-  const gmRe = /<gametxt\b[^>]*>([\s\S]*?)<\/gametxt>/gi;
-  let gm;
-  while ((gm = gmRe.exec(raw)) !== null) if (gm[1]) gametxtMatches.push(gm[1]);
-  const source = gametxtMatches.length ? gametxtMatches.join('\n') : raw;
-  return source.replace(/<(recorder_thinking|thinking|thought|think|cot|reasoning|analysis|tp|weather_current|weather_lore|details|summary)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
-    .replace(/<(?:recorder_thinking|thinking|thought|think|cot|reasoning|analysis|tp|weather_current|weather_lore|details|summary)\b[^>]*>[\s\S]*$/i, ' ')
+  return readNarrativeStoryBody(rawText)
     .replace(/(?:没有|未出现|并未|不是|不可能|不会出现|绝不会|禁止出现)[^。！？\n]{0,22}/g, ' ')
     .trim();
 }
@@ -685,6 +679,20 @@ function tearMemoPage(host, pageName, turnKeyOpt) {
   const cur = loadMemoBook(h);
   if (!cleanName || !cur.entries[cleanName]) return cur;
   const baseName = String(cur.entries[cleanName].baseName || cleanName).trim();
+  if (cur.syncCodex) {
+    const codex = memoStorageLoadCodex(h);
+    const entry = codex.unlocked?.[baseName];
+    if (entry) {
+      const sources = { story: Boolean(entry.sources?.story), memo: false, manual: Boolean(entry.sources?.manual) };
+      if (sources.story || sources.manual || entry.syncedFromMemo === false) {
+        const unlocked = { ...codex.unlocked, [baseName]: { ...entry, sources, syncedFromMemo: false } };
+        try { h.insertOrAssignVariables({ [MEMO_STORAGE_VAR_CODEX]: { unlocked } }, { type: 'chat' }); } catch {}
+      } else {
+        const unlocked = { ...codex.unlocked, [baseName]: null };
+        try { h.insertOrAssignVariables({ [MEMO_STORAGE_VAR_CODEX]: { unlocked } }, { type: 'chat' }); } catch {}
+      }
+    }
+  }
   delete cur.entries[cleanName];
   cur.order = (cur.order || []).filter(n => n !== cleanName);
   cur.stickers = (cur.stickers || []).filter(s => s && s.target !== cleanName);
@@ -771,6 +779,7 @@ function applyMemoCodexSync(host, enableSync) {
           firstAt: ent.firstAt || '',
           region: ent.region || '',
           count: 1,
+          sources: { story: false, memo: true, manual: false },
           syncedFromMemo: true
         };
         codexChanged = true;
@@ -778,11 +787,18 @@ function applyMemoCodexSync(host, enableSync) {
     });
   } else {
     Object.keys(unlocked).forEach(name => {
-      if (unlocked[name] && unlocked[name].syncedFromMemo) {
-        // Null is a scalar overwrite under TavernHelper deep-merge semantics;
-        // unlike delete, it cannot resurrect the previous nested object.
-        unlocked[name] = null;
-        if (curMemo.entries[name]) curMemo.entries[name].crossSave = true;
+      if (unlocked[name]) {
+        const entry = unlocked[name];
+        const sources = { story: Boolean(entry.sources?.story), memo: Boolean(entry.sources?.memo || entry.syncedFromMemo), manual: Boolean(entry.sources?.manual) };
+        sources.memo = false;
+        const hasIndependentSource = sources.story || sources.manual || entry.syncedFromMemo === false;
+        if (hasIndependentSource) {
+          unlocked[name] = { ...entry, sources, syncedFromMemo: false };
+        } else if (entry.syncedFromMemo || sources.memo) {
+          // Null is a scalar overwrite under merge-only host deep-merge semantics.
+          unlocked[name] = null;
+          if (curMemo.entries[name]) curMemo.entries[name].crossSave = true;
+        }
         codexChanged = true;
       }
     });
@@ -932,16 +948,18 @@ function recordCodexFromSnapshot(host, snapshot, extra) {
   hitList.forEach(hit => {
     const { name, region } = hit;
     if (!unlocked[name]) {
-      unlocked[name] = { firstAt: when, region: region || where, count: 1 };
+      unlocked[name] = { firstAt: when, region: region || where, count: 1,
+        sources: { story: true, memo: false, manual: false }, syncedFromMemo: false };
       changed = true;
       newlyUnlocked.push(name);
-    } else if (unlocked[name].syncedFromMemo) {
-      delete unlocked[name].syncedFromMemo;
+    } else {
+      const priorSources = unlocked[name].sources || {};
+      unlocked[name].sources = { story: true, memo: Boolean(priorSources.memo), manual: Boolean(priorSources.manual) };
+      unlocked[name].syncedFromMemo = false;
       if (!unlocked[name].firstAt && when) unlocked[name].firstAt = when;
       if (!unlocked[name].region && (region || where)) unlocked[name].region = region || where;
-      changed = true;
-    } else {
       repeatHits.push(hit);
+      changed = true;
     }
   });
 

@@ -4,7 +4,11 @@ const {
   resetAllCodexEphemeralPeeks,
   readPureChassisGuard,
   isCodexCueActive,
-  renderCodexIllustrationHtml
+  renderCodexIllustrationHtml,
+  renderEntryMaskDualActionsHtml,
+  renderEntryPeekBannerHtml,
+  recordCodexManualEntry,
+  revokeCodexManualEntries
 } = require('../host/overlayManager');
 const { mountWorkbenchSplitPanes, updateCodexReaderSelection } = require('../units/directoryTreeUnit');
 const { sortCodexDirectoryEntries, sortCodexDirectoryGroups, resolveCodexDomainSortMode, setCodexDomainSortMode } = require('../units/directorySortUnit');
@@ -23,6 +27,8 @@ const {
   renderCodexDetailCard,
   bindCodexDetailActions,
   awLoreCodexCacheSignature,
+  awLoreCachedDomainCodex,
+  awLoreCachedEvaluatedState,
   awLoreCachedDomainState,
   awLoreGetCodexCache,
   awLoreWithCodexCache,
@@ -72,6 +78,237 @@ function unregisterGlobalCodexPage(pageId) {
 
 function getGlobalCustomCodexPages() {
   return Array.from(AW_GLOBAL_CUSTOM_CODEX_PAGES.values());
+}
+
+function ensureCanonicalPageState(pageState, UI, domainId) {
+  const st = pageState && typeof pageState === 'object' ? pageState : {};
+  const seedEntryId = typeof st.peekEntryId === 'string' ? st.peekEntryId : '';
+  const seedImgId = typeof st.peekImageEntryId === 'string' && st.peekImageEntryId
+    ? st.peekImageEntryId
+    : (typeof st.peekImageId === 'string' ? st.peekImageId : '');
+  const seedFields = st.peekFields instanceof Set ? st.peekFields : null;
+
+  if (!st.peek || typeof st.peek !== 'object' || !(st.peek.fields instanceof Set)) {
+    const fieldsSet = seedFields || new Set();
+    st.peek = {
+      entryId: seedEntryId || seedImgId || '',
+      full: fieldsSet.has('__all__'),
+      image: Boolean(seedImgId),
+      fields: fieldsSet
+    };
+  }
+  if (UI && typeof UI === 'object') {
+    if (domainId === 'phenology' && UI.phenologyPeekEntryId && !st.peek.entryId) {
+      st.peek.entryId = String(UI.phenologyPeekEntryId);
+      if (UI.phenologyPeekFields instanceof Set) {
+        UI.phenologyPeekFields.forEach(k => st.peek.fields.add(k));
+      }
+      st.peek.full = st.peek.fields.has('__all__');
+      st.peek.image = Boolean(UI.phenologyPeekImageId === UI.phenologyPeekEntryId);
+    } else if (domainId === 'weather' && UI.weatherPeekEntryName && !st.peek.entryId) {
+      st.peek.entryId = String(UI.weatherPeekEntryName);
+      if (UI.weatherPeekFields instanceof Set) {
+        UI.weatherPeekFields.forEach(k => st.peek.fields.add(k));
+      }
+      st.peek.full = st.peek.fields.has('__all__');
+      st.peek.image = Boolean(UI.weatherPeekImageName === UI.weatherPeekEntryName);
+    }
+  }
+  if (!Object.getOwnPropertyDescriptor(st, '_awCanonicalPeekBound')) {
+    Object.defineProperty(st, '_awCanonicalPeekBound', { value: true, enumerable: false, configurable: true });
+    Object.defineProperty(st, 'peekEntryId', {
+      enumerable: true,
+      configurable: true,
+      get() { return st.peek.entryId || ''; },
+      set(v) {
+        const next = String(v || '');
+        st.peek.entryId = next;
+        if (!next) {
+          st.peek.full = false;
+          st.peek.image = false;
+        }
+      }
+    });
+    Object.defineProperty(st, 'peekImageEntryId', {
+      enumerable: true,
+      configurable: true,
+      get() { return st.peek.image ? (st.peek.entryId || '') : ''; },
+      set(v) {
+        const next = String(v || '');
+        if (next) {
+          if (st.peek.entryId && st.peek.entryId !== next) {
+            st.peek.full = false;
+            st.peek.fields.clear();
+          }
+          st.peek.entryId = next;
+          st.peek.image = true;
+        } else {
+          st.peek.image = false;
+          if (!st.peek.full && st.peek.fields.size === 0) st.peek.entryId = '';
+        }
+      }
+    });
+    Object.defineProperty(st, 'peekImageId', {
+      enumerable: false,
+      configurable: true,
+      get() { return st.peekImageEntryId; },
+      set(v) { st.peekImageEntryId = v; }
+    });
+    Object.defineProperty(st, 'peekFields', {
+      enumerable: true,
+      configurable: true,
+      get() { return st.peek.fields; },
+      set(v) {
+        st.peek.fields = v instanceof Set ? v : new Set(Array.isArray(v) ? v : []);
+        st.peek.full = st.peek.fields.has('__all__');
+      }
+    });
+  }
+  const filtersObj = (st.filters && typeof st.filters === 'object' ? st.filters : null)
+    || (st.filterValues && typeof st.filterValues === 'object' ? st.filterValues : null)
+    || {};
+  st.filters = filtersObj;
+  st.filterValues = filtersObj;
+  if (!Array.isArray(st.collapsedGroups)) st.collapsedGroups = [];
+  if (typeof st.search !== 'string') st.search = String(st.search || '');
+  if (typeof st.selectedId !== 'string') st.selectedId = String(st.selectedId || '');
+  return st;
+}
+
+function clearPagePeek(pageState) {
+  const st = ensureCanonicalPageState(pageState);
+  st.peek.entryId = '';
+  st.peek.full = false;
+  st.peek.image = false;
+  st.peek.fields.clear();
+  return st;
+}
+
+function peekPageEntryFull(pageState, entryId, fragmentKeys = [], hasImage = false) {
+  const st = ensureCanonicalPageState(pageState);
+  const idStr = String(entryId == null ? '' : entryId);
+  st.peek.entryId = idStr;
+  st.peek.full = Boolean(idStr);
+  st.peek.image = Boolean(idStr && hasImage);
+  st.peek.fields.clear();
+  if (idStr) {
+    st.peek.fields.add('__all__');
+    st.peek.fields.add('__title__');
+    (Array.isArray(fragmentKeys) ? fragmentKeys : []).forEach(k => {
+      if (k) st.peek.fields.add(String(k));
+    });
+  }
+  return st;
+}
+
+function togglePageEntryTitlePeek(pageState, entryId, fragmentKeys = []) {
+  const st = ensureCanonicalPageState(pageState);
+  const idStr = String(entryId == null ? '' : entryId);
+  if (!idStr) return st;
+  if (st.peek.entryId !== idStr) {
+    clearPagePeek(st);
+    st.peek.entryId = idStr;
+  }
+  if (st.peek.full || st.peek.fields.has('__all__')) {
+    st.peek.full = false;
+    st.peek.fields.delete('__all__');
+    st.peek.fields.delete('__title__');
+    (Array.isArray(fragmentKeys) ? fragmentKeys : []).forEach(k => {
+      if (k) st.peek.fields.add(String(k));
+    });
+  } else if (st.peek.fields.has('__title__')) {
+    st.peek.fields.delete('__title__');
+  } else {
+    st.peek.fields.add('__title__');
+  }
+  if (!st.peek.full && st.peek.fields.size === 0 && !st.peek.image) {
+    st.peek.entryId = '';
+  }
+  return st;
+}
+
+function togglePageEntryFragmentPeek(pageState, entryId, key, allFragmentKeys = []) {
+  const st = ensureCanonicalPageState(pageState);
+  const idStr = String(entryId == null ? '' : entryId);
+  const fragKey = String(key == null ? '' : key);
+  if (!idStr || !fragKey) return st;
+  if (st.peek.entryId !== idStr) {
+    clearPagePeek(st);
+    st.peek.entryId = idStr;
+  }
+  if (st.peek.full || st.peek.fields.has('__all__')) {
+    st.peek.full = false;
+    st.peek.fields.delete('__all__');
+    st.peek.fields.add('__title__');
+    (Array.isArray(allFragmentKeys) ? allFragmentKeys : []).forEach(fk => {
+      const fkStr = String(fk || '');
+      if (fkStr && fkStr !== fragKey) st.peek.fields.add(fkStr);
+    });
+    st.peek.fields.delete(fragKey);
+  } else if (st.peek.fields.has(fragKey)) {
+    st.peek.fields.delete(fragKey);
+  } else {
+    st.peek.fields.add(fragKey);
+  }
+  if (!st.peek.full && st.peek.fields.size === 0 && !st.peek.image) {
+    st.peek.entryId = '';
+  }
+  return st;
+}
+
+function setPageEntryImagePeek(pageState, entryId, nextPeek) {
+  const st = ensureCanonicalPageState(pageState);
+  const idStr = String(entryId == null ? '' : entryId);
+  if (nextPeek && idStr) {
+    if (st.peek.entryId && st.peek.entryId !== idStr) {
+      st.peek.full = false;
+      st.peek.fields.clear();
+    }
+    st.peek.entryId = idStr;
+    st.peek.image = true;
+  } else {
+    st.peek.image = false;
+    if (!st.peek.full && st.peek.fields.size === 0) {
+      st.peek.entryId = '';
+    }
+  }
+  return st;
+}
+
+function resolveEntryPeekView(pageState, entryId, isUnlocked, browseAll) {
+  const st = ensureCanonicalPageState(pageState);
+  const isLockedBase = !isUnlocked && !browseAll;
+  const idStr = String(entryId == null ? '' : entryId);
+  const target = Boolean(isLockedBase && idStr && String(st.peek.entryId || '') === idStr);
+  const fields = target ? st.peek.fields : new Set();
+  const full = Boolean(target && (st.peek.full || fields.has('__all__')));
+  const title = Boolean(target && (full || fields.has('__title__')));
+  const image = Boolean(target && (full || st.peek.image));
+  const partial = Boolean(target && !full && (fields.size > 0 || st.peek.image));
+  const any = Boolean(full || partial || title || image);
+  const isRevealed = Boolean(!isLockedBase || full || title);
+  return { isLockedBase, isRevealed, target, full, partial, title, image, any, fields };
+}
+
+function bindDeclarativePageRender(page, baseCtx) {
+  if (!page || typeof page !== 'object') return page;
+  if (typeof page.resolveStudioDomain !== 'function') {
+    page.resolveStudioDomain = () => page.id;
+  }
+  let fallbackRegistry = null;
+  page.render = (liveCtx, shell, pageState, extraOpts) => {
+    const renderCtx = liveCtx || baseCtx || {};
+    let registry = renderCtx.pageRegistry;
+    if (!registry) {
+      fallbackRegistry = fallbackRegistry || createCodexPageRegistry(renderCtx);
+      registry = fallbackRegistry;
+      registry.registerPage(page);
+    } else if (typeof registry.getPage === 'function' && !registry.getPage(page.id)) {
+      registry.registerPage(page);
+    }
+    return registry.renderUnitsPage(page.id, shell, pageState, extraOpts);
+  };
+  return page;
 }
 
 function resolveTermCrossLink(opts, name) {
@@ -201,13 +438,18 @@ function createCodexPageRegistry(ctx) {
       const initial = page && typeof page.initialState === 'function'
         ? page.initialState(liveCtx)
         : { search: '', selectedId: '', filterValues: {}, collapsedGroups: [] };
-      pageStates.set(id, initial || { search: '', selectedId: '' });
+      pageStates.set(id, ensureCanonicalPageState(initial || { search: '', selectedId: '' }, liveCtx.UI, id));
     }
-    return pageStates.get(id);
+    return ensureCanonicalPageState(pageStates.get(id), liveCtx.UI, id);
   }
 
   function resetPageState(pageId) {
-    pageStates.delete(String(pageId || ''));
+    const id = String(pageId || '');
+    pageStates.delete(id);
+    const st = getPageState(id);
+    st.search = '';
+    clearPagePeek(st);
+    return st;
   }
 
   function registerPage(pageDef) {
@@ -335,6 +577,25 @@ function createCodexPageRegistry(ctx) {
   function renderErrorBoundary(shell, page, err) {
     const pageName = (page && (page.label || page.title || page.id)) || '未知页面';
     const errMsg = err && err.message ? err.message : String(err || '未知渲染错误');
+    if (shell) {
+      shell._awCodexSelectionCache = null;
+      shell._awCreatureSelectionCache = null;
+      if (shell.searchInput) shell.searchInput.value = '';
+    }
+    if (page && page.id) {
+      const crashedState = pageStates.get(String(page.id));
+      if (crashedState) {
+        crashedState.search = '';
+        clearPagePeek(crashedState);
+      }
+      if (liveCtx.UI) {
+        if (page.id === 'weather') liveCtx.UI.codexSearch = '';
+        if (page.id === 'creature' && liveCtx.UI.creatureCodex) {
+          liveCtx.UI.creatureCodex.search = '';
+          clearPagePeek(crashedState || {});
+        }
+      }
+    }
 
     if (shell.headDiv) {
       shell.headDiv._awKey = null;
@@ -362,6 +623,17 @@ function createCodexPageRegistry(ctx) {
       if (recoverBtn) {
         recoverBtn.onclick = ev => {
           if (ev && ev.stopPropagation) ev.stopPropagation();
+          if (liveCtx.UI) {
+            liveCtx.UI.codexSearch = '';
+            if (liveCtx.UI.creatureCodex && (!page || page.id === 'creature')) {
+              liveCtx.UI.creatureCodex.search = '';
+            }
+          }
+          if (page && page.id) {
+            const nextSt = resetPageState(page.id);
+            if (nextSt) nextSt.search = '';
+          }
+          if (shell && shell.searchInput) shell.searchInput.value = '';
           clearSubviews();
           if (liveCtx.UI) liveCtx.UI.codexDomain = 'weather';
           requestRender(true);
@@ -370,14 +642,15 @@ function createCodexPageRegistry(ctx) {
     }
   }
 
-  function renderDeclarativeUnitsPage(page, shell, pageState, extraOpts = {}) {
+  function renderDeclarativeUnitsPage(page, shell, rawPageState, extraOpts = {}) {
+    const pageState = ensureCanonicalPageState(rawPageState || getPageState(page.id), liveCtx.UI, page.id);
     const selectionCache = extraOpts.selectionOnly ? shell._awCodexSelectionCache : null;
     const units = selectionCache && selectionCache.pageId === page.id ? selectionCache.units : (page.units || {});
     const selectedBeforeResolve = String(pageState.selectedId || '');
     const derived = selectionCache && selectionCache.pageId === page.id
       ? selectionCache.derived
-      : (typeof page.resolveContext === 'function' ? (page.resolveContext(liveCtx, pageState) || {}) : {});
-    const resolveSpec = spec => (typeof spec === 'function' ? spec(derived, pageState, liveCtx) : spec);
+      : (typeof page.resolveContext === 'function' ? (page.resolveContext(liveCtx, pageState, extraOpts) || {}) : {});
+    const resolveSpec = spec => (typeof spec === 'function' ? spec(derived, pageState, liveCtx, extraOpts) : spec);
     const theme = (liveCtx.UI && liveCtx.UI.codexTheme) || 'journal';
     const doc = (shell.bodyDiv && shell.bodyDiv.ownerDocument) || resolveCodexOwnerDoc(liveCtx.host, liveCtx.UI);
     const sortMode = resolveCodexDomainSortMode(liveCtx.UI, page.id, pageState);
@@ -400,6 +673,9 @@ function createCodexPageRegistry(ctx) {
       updateWorkbenchShellHeader(shell, {
         ctx: liveCtx,
         domainId: page.id,
+        resolveStudioDomain: typeof hdr.resolveStudioDomain === 'function'
+          ? hdr.resolveStudioDomain
+          : (typeof page.resolveStudioDomain === 'function' ? page.resolveStudioDomain : undefined),
         force: hdr.force !== false,
         headKey: hdr.headKey,
         sharedActions: true,
@@ -411,8 +687,8 @@ function createCodexPageRegistry(ctx) {
         browseToggle: hdr.browseToggle || undefined,
         closeAriaLabel: hdr.closeAriaLabel,
         actionsWrapClass: hdr.actionsWrapClass,
-        isLocked: hdr.isLocked,
-        onClose: closeModal,
+        isLocked: typeof hdr.isLocked === 'function' ? hdr.isLocked : () => Boolean(liveCtx.UI && liveCtx.UI.codexConfirmDialog),
+        onClose: typeof hdr.onClose === 'function' ? () => hdr.onClose(derived, pageState, liveCtx, closeModal) : closeModal,
         onRender: requestRender
       });
       shell.headDiv.querySelectorAll('[data-aw-decl-act]').forEach(btn => {
@@ -426,9 +702,12 @@ function createCodexPageRegistry(ctx) {
           }
         };
       });
+      if (typeof hdr.afterUpdate === 'function') {
+        hdr.afterUpdate(shell, derived, pageState, liveCtx, requestRender);
+      }
     }
 
-    if (renderStudioSubviewIfActive(shell, liveCtx)) {
+    if (renderStudioSubviewIfActive(shell, liveCtx, extraOpts)) {
       return;
     }
 
@@ -442,23 +721,31 @@ function createCodexPageRegistry(ctx) {
         : (fltSpec && Array.isArray(fltSpec.controls) ? fltSpec.controls : []);
       updateWorkbenchFilterBar(shell, {
         visible: true,
-        force: true,
+        filterKey: fltSpec && fltSpec.filterKey,
+        force: fltSpec && fltSpec.force != null ? Boolean(fltSpec.force) : true,
         searchPlaceholder: (fltSpec && fltSpec.searchPlaceholder) || `搜${page.label || page.title || '条目'}/关键词…`,
-        searchValue: String(pageState.search || ''),
-        sort: {
-          domainId: page.id,
-          value: sortMode,
+        searchValue: String((fltSpec && fltSpec.searchValue != null ? fltSpec.searchValue : pageState.search) || ''),
+        sort: (fltSpec && fltSpec.sort === false) ? false : {
+          domainId: (fltSpec && fltSpec.sortDomainId) || page.id,
+          value: (fltSpec && fltSpec.sortValue) || sortMode,
           onChange: nextMode => {
-            setCodexDomainSortMode(liveCtx.UI, page.id, nextMode, pageState);
+            if (fltSpec && typeof fltSpec.onSortChange === 'function') {
+              fltSpec.onSortChange(nextMode, pageState, liveCtx, requestRender);
+              return;
+            }
+            setCodexDomainSortMode(liveCtx.UI, (fltSpec && fltSpec.sortDomainId) || page.id, nextMode, pageState);
             if (typeof liveCtx.savePrefs === 'function') liveCtx.savePrefs();
             requestRender(true);
           }
         },
         controls,
         handlers: {
-          chipAttr: fltSpec.chipAttr,
-          selectAttr: fltSpec.selectAttr,
-          menuAttr: fltSpec.menuAttr,
+          chipAttr: fltSpec && fltSpec.chipAttr,
+          selectAttr: fltSpec && fltSpec.selectAttr,
+          menuAttr: fltSpec && fltSpec.menuAttr,
+          isLocked: typeof (fltSpec && fltSpec.isLocked) === 'function'
+            ? fltSpec.isLocked
+            : () => Boolean(liveCtx.UI && liveCtx.UI.codexConfirmDialog),
           onChipClick: (id, btn, ev) => {
             if (!pageState.filterValues) pageState.filterValues = {};
             if (fltSpec && typeof fltSpec.onChipClick === 'function') {
@@ -484,6 +771,9 @@ function createCodexPageRegistry(ctx) {
           }
         }
       });
+      if (fltSpec && typeof fltSpec.afterUpdate === 'function') {
+        fltSpec.afterUpdate(shell, derived, pageState, liveCtx, requestRender);
+      }
     }
 
     // 3. Body: Directory + Reader
@@ -504,9 +794,12 @@ function createCodexPageRegistry(ctx) {
         catalogIndex: Number(meta.catalogIndex !== undefined ? meta.catalogIndex : catalogIndex) || 0
       };
     };
-    const sortedRawItems = sortCodexDirectoryEntries(Array.isArray(dirSpec.items) ? dirSpec.items : [], { mode: sortMode, extractMeta: extractSortMeta });
+    const rawDirItems = Array.isArray(dirSpec.items) ? dirSpec.items : [];
+    const sortedRawItems = dirSpec.skipAutoSort
+      ? rawDirItems
+      : sortCodexDirectoryEntries(rawDirItems, { mode: sortMode, extractMeta: extractSortMeta });
     const sortedGroups = Array.isArray(dirSpec.groups)
-      ? sortCodexDirectoryGroups(dirSpec.groups, { mode: sortMode, extractMeta: extractSortMeta })
+      ? (dirSpec.skipAutoSort ? dirSpec.groups : sortCodexDirectoryGroups(dirSpec.groups, { mode: sortMode, extractMeta: extractSortMeta }))
       : undefined;
     const allGroupItems = [];
     if (sortedGroups) {
@@ -521,13 +814,17 @@ function createCodexPageRegistry(ctx) {
     if (!Array.isArray(pageState.collapsedGroups)) pageState.collapsedGroups = [];
     const collapsedSet = new Set(pageState.collapsedGroups);
 
-    const decorateItem = it => (
-      it && it.active != null
-        ? it
-        : Object.assign({}, it, { active: String(it && it.id) === String(pageState.selectedId) })
-    );
+    const decorateItem = it => {
+      if (!it) return it;
+      const isSel = String(it.id) === String(pageState.selectedId)
+        || (it.entryId != null && String(it.entryId) === String(pageState.selectedId));
+      return Object.assign({}, it, { active: isSel });
+    };
     dirConfig = Object.assign({}, dirSpec, {
       selectedId: String(pageState.selectedId || ''),
+      isLocked: typeof dirSpec.isLocked === 'function'
+        ? dirSpec.isLocked
+        : () => Boolean(liveCtx.UI && liveCtx.UI.codexConfirmDialog),
       items: sortedRawItems.map(decorateItem),
       groups: sortedGroups
         ? sortedGroups.map(g => Object.assign({}, g, {
@@ -538,19 +835,13 @@ function createCodexPageRegistry(ctx) {
       onSelect: (id, btn, ev) => {
         const prevSelId = String(pageState.selectedId || '');
         const nextSelId = String(id || '');
-        const UI = liveCtx.UI || {};
         const hadActivePeek = Boolean(
-          pageState.peekEntryId ||
-          pageState.peekImageEntryId ||
-          (pageState.peekFields && pageState.peekFields.size > 0) ||
-          UI.weatherPeekEntryName ||
-          UI.weatherPeekImageName ||
-          (UI.weatherPeekFields && UI.weatherPeekFields.size > 0)
+          (pageState.peek && (pageState.peek.entryId || pageState.peek.full || pageState.peek.image || pageState.peek.fields.size > 0))
+          || (typeof dirSpec.hasActivePeek === 'function' && dirSpec.hasActivePeek(pageState, liveCtx))
         );
         if (nextSelId !== prevSelId) {
-          pageState.peekEntryId = '';
-          pageState.peekImageEntryId = '';
-          if (pageState.peekFields && typeof pageState.peekFields.clear === 'function') pageState.peekFields.clear();
+          clearPagePeek(pageState);
+          if (typeof dirSpec.onClearPeek === 'function') dirSpec.onClearPeek(pageState, liveCtx);
         }
         pageState.selectedId = nextSelId;
         if (typeof dirSpec.onSelect === 'function') {
@@ -584,10 +875,10 @@ function createCodexPageRegistry(ctx) {
 
     // Re-evaluate reader units after auto-selecting default item
     const postDerived = typeof page.resolveContext === 'function' && String(pageState.selectedId || '') !== selectedBeforeResolve
-      ? (page.resolveContext(liveCtx, pageState) || {})
+      ? (page.resolveContext(liveCtx, pageState, extraOpts) || {})
       : derived;
     shell._awCodexSelectionCache = { pageId: page.id, derived: postDerived, units, dirConfig, codexCache: shell._awCodexRenderCache };
-    const resolvePostSpec = spec => (typeof spec === 'function' ? spec(postDerived, pageState, liveCtx) : spec);
+    const resolvePostSpec = spec => (typeof spec === 'function' ? spec(postDerived, pageState, liveCtx, extraOpts) : spec);
     const ndimSpec = units.ndimView ? resolvePostSpec(units.ndimView) : null;
     const policySpec = units.poolPolicy ? resolvePostSpec(units.poolPolicy) : null;
     const articleSpec = units.article ? resolvePostSpec(units.article) : null;
@@ -605,20 +896,20 @@ function createCodexPageRegistry(ctx) {
     };
     const articleMasked = Boolean(articleSpec && typeof articleSpec === 'object'
       && (articleSpec.masked || articleSpec.locked || String(articleSpec.html || '').includes('data-aw-cd-locked="1"')));
-    if (!(pageState.peekFields instanceof Set)) pageState.peekFields = new Set();
+    const peekView = resolveEntryPeekView(pageState, articleEntryId, !articleMasked, false);
     const articlePeeked = Boolean(articleMasked && (articleSpec && typeof articleSpec === 'object' && articleSpec.peekState != null
       ? articleSpec.peekState
-      : pageState.peekEntryId === String(articleEntryId) && pageState.peekFields.has('__all__')));
+      : (peekView.full || peekView.partial)));
     const articleCueActive = entryCueSpec.active != null
       ? Boolean(entryCueSpec.active)
       : articleEntryId && isCodexCueActive(liveCtx.opts || {}, articleCuePayload.domain,
         articleCuePayload.id, articleCuePayload.subkind);
     const pureChassis = readPureChassisGuard(liveCtx.opts || {});
     const cueBtnHtml = articleEntryId
-      ? `<button type="button" class="aw-chip ${articleCueActive ? 'aw-chip--on' : ''}" data-aw-codex-share-story="1"${pureChassis || entryCueSpec.disabled ? ' disabled aria-disabled="true"' : ''}>${esc(entryCueSpec.label || (articleCueActive ? '已排入下轮正文 · 点击撤回' : '告诉正文'))}</button>`
+      ? `<button type="button" class="aw-chip ${articleCueActive ? 'aw-chip--on' : ''}" data-aw-codex-share-story="1"${pureChassis || entryCueSpec.disabled ? ' disabled aria-disabled="true"' : ''} title="${esc(entryCueSpec.title || (articleCueActive ? '已排入下一轮故事正文；再次点击撤回' : '排入下一轮故事正文线索队列'))}">${esc(entryCueSpec.label || (articleCueActive ? '已排入下轮正文 · 点击撤回' : '告诉正文'))}</button>`
       : '';
     const maskActionsHtml = (articleEntryId && articleMasked)
-      ? `<div class="aw-codex-mask-actions" data-aw-codex-mask-actions="1"><button type="button" class="aw-chip${articlePeeked ? ' aw-chip--on' : ''}" ${articlePeeked ? 'data-aw-codex-rehide-entry="1"' : 'data-aw-codex-peek-entry="1"'}>${articlePeeked ? '盖回遮罩' : '偷偷看'}</button><button type="button" class="aw-chip" data-aw-codex-ask-story="1"${pureChassis ? ' disabled aria-disabled="true"' : ''}>问正文</button></div>`
+      ? renderEntryMaskDualActionsHtml({ pureChassis, peekActive: articlePeeked })
       : '';
 
     let readerHtml = '';
@@ -629,9 +920,10 @@ function createCodexPageRegistry(ctx) {
         : '');
     const editEntryTarget = (articleSpec && typeof articleSpec === 'object' && articleSpec.entry) || null;
     const editEntryId = (articleSpec && typeof articleSpec === 'object' && articleSpec.entryId) || pageState.selectedId;
-    const editBtnHtml = editEntryId
-      ? renderEditEntryBtnHtml(liveCtx, { domain: page.id, entryId: editEntryId })
-      : '';
+    const editDomainId = (articleSpec && typeof articleSpec === 'object' && articleSpec.editDomain) || page.id;
+    const editBtnHtml = (articleSpec && typeof articleSpec === 'object' && articleSpec.hideEditBtn)
+      ? ''
+      : (editEntryId ? renderEditEntryBtnHtml(liveCtx, { domain: editDomainId, entryId: editEntryId, entry: editEntryTarget }) : '');
     const policyHtmlStr = policySpec ? renderSegmentedPolicyHtml(policySpec) : '';
     const ndimHtmlStr = ndimSpec ? renderNDimViewHtml(Object.assign({ theme }, ndimSpec)) : '';
 
@@ -639,17 +931,19 @@ function createCodexPageRegistry(ctx) {
     if (typeof articleSpec === 'string') {
       bodyDossierHtml = articleSpec;
     } else if (articleSpec && typeof articleSpec === 'object') {
-      if (typeof articleSpec.dossierHtml === 'string') {
+      if (typeof articleSpec.cardHtml === 'string') {
+        readerHtml = articleSpec.cardHtml;
+      } else if (typeof articleSpec.dossierHtml === 'string') {
         bodyDossierHtml = articleSpec.dossierHtml;
       } else if (typeof articleSpec.html === 'string') {
         bodyDossierHtml = articleSpec.html;
-      } else if (articleMasked && !articlePeeked) {
+      } else if (articleMasked && !peekView.full) {
         bodyDossierHtml = formatLoreFragmentSections(
           articleSpec.content || '',
           articleSpec.name || articleSpec.title || '',
           articleSpec.summary || '',
           articleSpec.theme || theme,
-          { domain: page.id, entry: articleEntry, mode: 'peek', canReveal: true, peek: pageState.peekFields, browseAll: false }
+          { domain: page.id, entry: articleEntry, mode: 'peek', canReveal: true, peek: peekView.fields, browseAll: false }
         );
       } else {
         bodyDossierHtml = formatLoreSections(
@@ -661,9 +955,9 @@ function createCodexPageRegistry(ctx) {
       }
     }
 
-    if ((articleSpec && typeof articleSpec === 'object' && articleSpec.title) || bodyDossierHtml || ndimHtmlStr || policyHtmlStr || editBtnHtml || cueBtnHtml) {
+    if (!readerHtml && ((articleSpec && typeof articleSpec === 'object' && articleSpec.title) || bodyDossierHtml || ndimHtmlStr || policyHtmlStr || editBtnHtml || cueBtnHtml)) {
       const displayTitleText = articleSpec && typeof articleSpec === 'object' && articleSpec.title
-        ? (articleMasked && !articlePeeked ? articleMaskedTitle : articleSpec.title)
+        ? (articleMasked && !peekView.isRevealed ? articleMaskedTitle : (articleSpec.realTitle || articleSpec.title))
         : (page.title || '词条详情');
       const tagPillsHtml = (articleSpec && typeof articleSpec === 'object' && typeof articleSpec.tagPillsHtml === 'string')
         ? articleSpec.tagPillsHtml
@@ -684,14 +978,16 @@ function createCodexPageRegistry(ctx) {
             manualBtnTitle: '当前自定义域暂不支持手动补录'
           }, (articleSpec && typeof articleSpec === 'object' && articleSpec.manualRecord) || {})
           : { mode: 'hidden' });
+      const defaultPeekBannerHtml = articlePeeked ? renderEntryPeekBannerHtml({ pureChassis }) : '';
       readerHtml = renderCodexDetailCard({
         titleHtml,
         editBtnHtml: (articleSpec && typeof articleSpec === 'object' && typeof articleSpec.editBtnHtml === 'string') ? articleSpec.editBtnHtml : editBtnHtml,
         tagPillsHtml,
         maskActionsHtml: (articleSpec && typeof articleSpec === 'object' && typeof articleSpec.maskActionsHtml === 'string') ? articleSpec.maskActionsHtml : maskActionsHtml,
         cueBtnHtml: (articleSpec && typeof articleSpec === 'object' && typeof articleSpec.cueBtnHtml === 'string') ? articleSpec.cueBtnHtml : cueBtnHtml,
+        extraChipHtml: (articleSpec && typeof articleSpec === 'object' && typeof articleSpec.extraChipHtml === 'string') ? articleSpec.extraChipHtml : '',
         policyBarHtml: (articleSpec && typeof articleSpec === 'object' && typeof articleSpec.policyBarHtml === 'string') ? articleSpec.policyBarHtml : policyHtmlStr,
-        peekBannerHtml: (articleSpec && typeof articleSpec === 'object' && articleSpec.peekBannerHtml) || '',
+        peekBannerHtml: (articleSpec && typeof articleSpec === 'object' && articleSpec.peekBannerHtml != null) ? articleSpec.peekBannerHtml : defaultPeekBannerHtml,
         firstAtHtml: (articleSpec && typeof articleSpec === 'object' && articleSpec.firstAtHtml) || '',
         sourceNoticeHtml: (articleSpec && typeof articleSpec === 'object' && articleSpec.sourceNoticeHtml) || '',
         summaryHtml: (articleSpec && typeof articleSpec === 'object' && typeof articleSpec.summaryHtml === 'string') ? articleSpec.summaryHtml : ndimHtmlStr,
@@ -701,23 +997,50 @@ function createCodexPageRegistry(ctx) {
         rootAttrs: articleSpec && typeof articleSpec === 'object' ? articleSpec.rootAttrs : '',
         rootClass: articleSpec && typeof articleSpec === 'object' ? articleSpec.rootClass : ''
       });
-    } else {
+    } else if (articleSpec && typeof articleSpec === 'object' && typeof articleSpec.emptyHtml === 'string') {
+      readerHtml = articleSpec.emptyHtml;
+    } else if (!readerHtml) {
       readerHtml = '<div class="aw-note-muted">点击左侧条目查看详情。</div>';
     }
 
+    const findActivePick = (cfg, selId) => {
+      if (cfg && typeof cfg.resolveEntryKey === 'function') return String(cfg.resolveEntryKey(selId) || selId || '');
+      const matchIn = arr => {
+        for (const it of (Array.isArray(arr) ? arr : [])) {
+          if (it && (String(it.id) === String(selId) || (it.entryId != null && String(it.entryId) === String(selId)))) {
+            return String(it.pickAttrValue != null ? it.pickAttrValue : it.id);
+          }
+        }
+        return '';
+      };
+      const direct = matchIn(cfg && cfg.items);
+      if (direct) return direct;
+      for (const g of (Array.isArray(cfg && cfg.groups) ? cfg.groups : [])) {
+        const gm = matchIn(g && g.items);
+        if (gm) return gm;
+      }
+      return String(selId || '');
+    };
+    const activeEntryPickKey = findActivePick(dirConfig, pageState.selectedId);
+
     const mounted = extraOpts.selectionOnly
-      ? updateCodexReaderSelection(shell, dirConfig, pageState.selectedId, readerHtml)
+      ? updateCodexReaderSelection(shell, dirConfig, activeEntryPickKey, readerHtml)
       : mountWorkbenchSplitPanes(shell, liveCtx, {
-        entryKey: String(pageState.selectedId || ''),
-        keepListScroll: true,
+        entryKey: activeEntryPickKey,
+        keepListScroll: dirConfig.keepListScroll !== false,
+        listClass: dirConfig.listClass,
+        listAttrs: dirConfig.listAttrs,
         listDataAttr: dirConfig.listDataAttr,
+        listSelector: dirConfig.listSelector,
+        readerClass: dirConfig.readerClass,
+        readerSelector: dirConfig.readerSelector,
         readerHtml,
         dirCfg: dirConfig
       });
     const { readerEl: readerDiv } = mounted;
-    if (editEntryId) {
+    if (editEntryId && !(articleSpec && typeof articleSpec === 'object' && articleSpec.hideEditBtn)) {
       bindDetailEditEntryAction(readerDiv, liveCtx, {
-        domain: page.id,
+        domain: editDomainId,
         entry: editEntryTarget,
         entryId: editEntryId,
         onRender: requestRender
@@ -725,54 +1048,69 @@ function createCodexPageRegistry(ctx) {
     }
 
     const articleObj = articleSpec && typeof articleSpec === 'object' ? articleSpec : {};
-    bindCodexDetailActions(readerDiv, Object.assign({
-      UI: liveCtx.UI,
-      opts: liveCtx.opts || {},
-      domain: page.id,
-      domainTitle: page.title || page.label || page.id,
-      pageState,
-      entryId: articleEntryId,
-      entry: articleEntry,
-      name: articleCuePayload.name,
-      title: articleObj.title || '',
-      maskedTitle: articleMaskedTitle,
-      cuePayload: articleCuePayload,
-      masked: articleMasked,
-      content: articleObj.content || '',
-      fragments: Array.isArray(articleObj.fragments)
+    if (typeof articleObj.afterMount === 'function') {
+      articleObj.afterMount(readerDiv, shell, postDerived, pageState, liveCtx, requestRender);
+    }
+    if (articleObj.skipDefaultDetailBindings !== true) {
+      const resolvedFragments = Array.isArray(articleObj.fragments)
         ? articleObj.fragments
-        : extractLoreFragmentList(articleObj.content || '', articleCuePayload.name, articleObj.summary || '', articleEntry),
-      onRender: requestRender,
-      onImagePeek: nextPeek => { pageState.peekImageEntryId = nextPeek ? String(pageState.selectedId || '') : ''; },
-      onCrossLink: (btn, ev) => {
-        if (typeof dirSpec.onCrossLink === 'function') dirSpec.onCrossLink(btn, ev, pageState, liveCtx);
-      },
-      extraBindings: (reader, detailSpec) => {
-        if (typeof articleObj.bindActions === 'function') {
-          articleObj.bindActions(reader, detailSpec, pageState, liveCtx, requestRender);
-          const readerRadar = reader.querySelector?.('[data-aw-cx-radartog]') || reader.querySelector?.('[data-aw-radar-toggle]');
-          const bodyRadar = shell.bodyDiv.querySelector?.('[data-aw-cx-radartog]') || shell.bodyDiv.querySelector?.('[data-aw-radar-toggle]');
-          if (!readerRadar && bodyRadar) {
-            articleObj.bindActions(shell.bodyDiv, detailSpec, pageState, liveCtx, requestRender);
+        : extractLoreFragmentList(articleObj.content || '', articleCuePayload.name, articleObj.summary || '', articleEntry);
+      bindCodexDetailActions(readerDiv, Object.assign({
+        UI: liveCtx.UI,
+        opts: liveCtx.opts || {},
+        domain: page.id,
+        domainTitle: page.title || page.label || page.id,
+        pageState,
+        entryId: articleEntryId,
+        entry: articleEntry,
+        name: articleCuePayload.name,
+        title: articleObj.title || '',
+        maskedTitle: articleMaskedTitle,
+        cuePayload: articleCuePayload,
+        masked: articleMasked,
+        content: articleObj.content || '',
+        fragments: resolvedFragments,
+        onRender: requestRender,
+        onPeek: () => {
+          peekPageEntryFull(pageState, articleEntryId, resolvedFragments.map(f => f && f.key), Boolean(articleEntry && articleEntry.imageUrl));
+        },
+        onRehide: () => {
+          clearPagePeek(pageState);
+        },
+        onImagePeek: nextPeek => {
+          setPageEntryImagePeek(pageState, articleEntryId, nextPeek);
+        },
+        onCrossLink: (btn, ev) => {
+          if (typeof dirSpec.onCrossLink === 'function') dirSpec.onCrossLink(btn, ev, pageState, liveCtx);
+        },
+        extraBindings: (reader, detailSpec) => {
+          if (typeof articleObj.bindActions === 'function') {
+            articleObj.bindActions(reader, detailSpec, pageState, liveCtx, requestRender);
+            const readerRadar = reader.querySelector?.('[data-aw-cx-radartog]') || reader.querySelector?.('[data-aw-radar-toggle]');
+            const bodyRadar = shell.bodyDiv.querySelector?.('[data-aw-cx-radartog]') || shell.bodyDiv.querySelector?.('[data-aw-radar-toggle]');
+            if (!readerRadar && bodyRadar) {
+              articleObj.bindActions(shell.bodyDiv, detailSpec, pageState, liveCtx, requestRender);
+            }
           }
         }
-      }
-    }, {
-      illustrationSpec: articleObj.illustrationSpec,
-      fragmentSelector: articleObj.fragmentSelector,
-      manualSelector: articleObj.manualSelector,
-      titleMaskSelector: articleObj.titleMaskSelector,
-      resetSelector: articleObj.resetSelector,
-      crossLinks: articleObj.crossLinks,
-      onPeek: articleObj.onPeek,
-      onRehide: articleObj.onRehide,
-      onTitleMask: articleObj.onTitleMask,
-      onFragment: articleObj.onFragment,
-      onReset: articleObj.onReset,
-      onManualRecord: articleObj.onManualRecord,
-      onShare: articleObj.onShare,
-      onAsk: articleObj.onAsk
-    }));
+      }, {
+        illustrationSpec: articleObj.illustrationSpec,
+        fragmentSelector: articleObj.fragmentSelector,
+        manualSelector: articleObj.manualSelector,
+        titleMaskSelector: articleObj.titleMaskSelector,
+        resetSelector: articleObj.resetSelector,
+        crossLinks: articleObj.crossLinks,
+        ...(typeof articleObj.onPeek === 'function' ? { onPeek: articleObj.onPeek } : {}),
+        ...(typeof articleObj.onRehide === 'function' ? { onRehide: articleObj.onRehide } : {}),
+        ...(typeof articleObj.onImagePeek === 'function' ? { onImagePeek: articleObj.onImagePeek } : {}),
+        onTitleMask: articleObj.onTitleMask,
+        onFragment: articleObj.onFragment,
+        onReset: articleObj.onReset,
+        onManualRecord: articleObj.onManualRecord,
+        onShare: articleObj.onShare,
+        onAsk: articleObj.onAsk
+      }));
+    }
 
     const modalRadarToggle = liveCtx.UI && liveCtx.UI.codexModal
       ? (liveCtx.UI.codexModal.querySelector('[data-aw-cx-radartog]') || liveCtx.UI.codexModal.querySelector('[data-aw-radar-toggle]')) : null;
@@ -1015,13 +1353,24 @@ function createCodexPageRegistry(ctx) {
         const activeChip = (st && st.filterValues && st.filterValues.chip) || 'all';
         const q = String(st?.search || '').trim().toLowerCase();
 
+        const domCodex = awLoreCachedDomainCodex(opts.api, domainId, null) || {};
+        const customBag = (liveCtx.UI && liveCtx.UI.customManualUnlocked && liveCtx.UI.customManualUnlocked[domainId]) || {};
+        const isItemManualUnlocked = it => Boolean(
+          (it && domCodex.manualUnlocked && (domCodex.manualUnlocked[it.id] || domCodex.manualUnlocked[it.name]))
+          || (it && customBag[it.id])
+        );
+        const isItemUnlocked = it => Boolean(
+          it && (dPicked.has(it.id) || (domCodex.unlocked && (domCodex.unlocked[it.id] || domCodex.unlocked[it.name])) || isItemManualUnlocked(it))
+        );
+        const dPicked = picked;
+
         const list = all.filter(it => {
           if (chipFieldSpec && activeChip && activeChip !== 'all') {
             const fv = String((it && it.fields && it.fields[chipFieldSpec.key]) || '未分类').trim() || '未分类';
             if (fv !== activeChip) return false;
           }
           if (!q) return true;
-          const isLocked = Boolean(layout.hideWhenLocked && !picked.has(it.id));
+          const isLocked = Boolean(layout.hideWhenLocked && !isItemUnlocked(it));
           if (isLocked) {
             const grpVal = chipFieldSpec ? String((it.fields && it.fields[chipFieldSpec.key]) || '') : '';
             return grpVal.toLowerCase().includes(q);
@@ -1040,7 +1389,7 @@ function createCodexPageRegistry(ctx) {
         const pol = sel && opts.api?.pool?.getItemPolicy
           ? (awLoreCachedPoolPolicy(opts.api, domainId, sel.id, null) || { mode: 'normal', muted: false })
           : { mode: 'normal', muted: false };
-        return { meta, title, layout, all, list, picked, sel, pol, chipFieldSpec, chipOptions, activeChip };
+        return { meta, title, layout, all, list, picked, sel, pol, chipFieldSpec, chipOptions, activeChip, isItemUnlocked, isItemManualUnlocked };
       },
       units: {
         header: d => ({
@@ -1080,10 +1429,13 @@ function createCodexPageRegistry(ctx) {
             }
           };
         },
-        directory: d => {
+        directory: (d, st) => {
           const mapItem = (it, catalogIndex) => {
-            const isLocked = Boolean(d.layout.hideWhenLocked && !d.picked.has(it.id));
-            const subVal = (!isLocked && d.layout.subtitleField && it.fields)
+            const isUnlocked = typeof d.isItemUnlocked === 'function' ? d.isItemUnlocked(it) : d.picked.has(it.id);
+            const isLockedBase = Boolean(d.layout.hideWhenLocked && !isUnlocked);
+            const peekView = resolveEntryPeekView(st, it.id, !isLockedBase, false);
+            const isRevealed = !isLockedBase || peekView.isRevealed;
+            const subVal = (isRevealed && d.layout.subtitleField && it.fields)
               ? String(it.fields[d.layout.subtitleField] || '').trim()
               : '';
             const grpVal = (d.layout.groupByField && it.fields)
@@ -1095,17 +1447,19 @@ function createCodexPageRegistry(ctx) {
               pickAttrName: 'data-aw-cd-pick',
               pickAttrValue: it.id,
               active: it === d.sel,
-              locked: isLocked,
-              title: isLocked ? `??? · 未知${d.title}` : it.name,
+              locked: !isRevealed,
+              title: !isRevealed ? `??? · 未知${d.title}` : it.name,
               subtitle: subVal,
               sortMeta: {
                 pinTop: d.picked.has(it.id),
-                isRevealed: !isLocked,
-                publicTitle: isLocked ? '' : String(it.name || ''),
+                isRevealed,
+                publicTitle: isRevealed ? String(it.name || '') : '',
                 macroCategory: grpVal,
                 catalogIndex
               },
-              badgeHtml: d.picked.has(it.id) ? '<span class="aw-tag-pill">已选中</span>' : ''
+              badgeHtml: d.picked.has(it.id)
+                ? '<span class="aw-tag-pill">已选中</span>'
+                : (peekView.any ? '<span class="aw-tag-pill">临时偷看</span>' : '')
             };
           };
           const mappedItems = d.list.map(mapItem);
@@ -1151,18 +1505,52 @@ function createCodexPageRegistry(ctx) {
         } : null),
         article: (d, st) => {
           if (!d.sel) return '<div class="aw-note-muted">暂无条目</div>';
-          const isLockedBase = Boolean(d.layout.hideWhenLocked && !d.picked.has(d.sel.id));
-          const isPeekedEntry = Boolean(isLockedBase && st && st.peekEntryId === d.sel.id
-            && st.peekFields instanceof Set && st.peekFields.has('__all__'));
-          const isLocked = isLockedBase && !isPeekedEntry;
-          const isPeekedImage = Boolean(isLocked && st && st.peekImageEntryId === d.sel.id);
+          const isManualRecord = typeof d.isItemManualUnlocked === 'function' ? d.isItemManualUnlocked(d.sel) : false;
+          const isUnlocked = typeof d.isItemUnlocked === 'function' ? d.isItemUnlocked(d.sel) : d.picked.has(d.sel.id);
+          const isLockedBase = Boolean(d.layout.hideWhenLocked && !isUnlocked);
+          const peekView = resolveEntryPeekView(st, d.sel.id, !isLockedBase, false);
+          const isPeekedEntry = Boolean(peekView.full || peekView.partial);
+          const isLocked = isLockedBase && !peekView.full;
+          const isPeekedImage = Boolean(isLockedBase && peekView.image);
+          const hookSpec = isLockedBase
+            ? {
+              mode: 'explore',
+              title: '探索提示',
+              text: '在故事进程中命中或发现本词条后自动揭晓；若剧情里已提及，也可手动补录点亮。',
+              manualBtnLabel: '手动补录图鉴',
+              manualBtnDisabled: false,
+              manualBtnTitle: '手动将该词条记为已收录（可随时撤回恢复未收录遮罩）'
+            }
+            : (isManualRecord && !d.picked.has(d.sel.id)
+              ? {
+                mode: 'manual_recorded',
+                title: '收录提示',
+                text: '本词条当前由你手动补录点亮，也可随时撤回恢复未收录遮罩。',
+                manualBtnLabel: '撤回手动补录',
+                manualBtnActive: true,
+                manualBtnTitle: '撤回手动补录，恢复未收录探索遮罩'
+              }
+              : { mode: 'hidden' });
           return {
             title: isLocked ? `??? · 未知${d.title}` : d.sel.name,
             realTitle: d.sel.name,
-            badge: isPeekedEntry ? '临时偷看' : (d.picked.has(d.sel.id) ? '本轮已选中' : (isLocked ? '未解锁' : '待命中')),
+            maskedTitle: `??? · 未知${d.title}`,
+            locked: isLockedBase,
+            masked: isLockedBase,
+            peekState: isPeekedEntry,
+            badge: isPeekedEntry ? '临时偷看' : (d.picked.has(d.sel.id) ? '本轮已选中' : (isManualRecord ? '已补录' : (isLockedBase ? '未解锁' : '待命中'))),
             entry: d.sel,
             entryId: d.sel.entryId || d.sel.id || d.sel.name,
             cueDomain: d.sel.domain || domainId,
+            hookSpec,
+            onManualRecord: () => {
+              clearPagePeek(st);
+              if (isManualRecord && !d.picked.has(d.sel.id)) {
+                revokeCodexManualEntries(liveCtx.UI, opts, domainId, d.sel.id);
+              } else {
+                recordCodexManualEntry(liveCtx.UI, opts, domainId, d.sel.id, { aliases: [d.sel.name] });
+              }
+            },
             html: renderCustomDomainArticleHtml(d.meta, d.sel, {
               isLocked,
               isPeekedImage,
@@ -1259,5 +1647,13 @@ module.exports = {
   registerGlobalCodexPage,
   unregisterGlobalCodexPage,
   getGlobalCustomCodexPages,
-  resolveTermCrossLink
+  resolveTermCrossLink,
+  ensureCanonicalPageState,
+  clearPagePeek,
+  peekPageEntryFull,
+  togglePageEntryTitlePeek,
+  togglePageEntryFragmentPeek,
+  setPageEntryImagePeek,
+  resolveEntryPeekView,
+  bindDeclarativePageRender
 };

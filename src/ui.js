@@ -47,7 +47,7 @@ function createMapUiController(host, options) {
     if (!UI.codexOpen) {
       const cm = UI.codexModal; if (!cm) return;
       pageRegistry.resetEphemeralPeeks(); creaturePage.clearCreaturePeek();
-      if (cm._awShell?.domain === 'creature') { cm._awShell.bodyDiv.innerHTML = ''; cm._awShell.creatureBodyHtml = null; }
+      if (cm._awShell?.domain === 'creature') { cm._awShell.bodyDiv.innerHTML = ''; cm._awShell._awCodexSelectionCache = null; cm._awShell._awCreatureSelectionCache = null; }
       cm.style.display = 'none'; return;
     }
     syncManifestCodexPages();
@@ -83,7 +83,7 @@ function createMapUiController(host, options) {
     const domainChanged = shell.domain !== UI.codexDomain;
     if (domainChanged) {
       pageRegistry.resetEphemeralPeeks();
-      if (shell.domain === 'creature') { shell.bodyDiv.innerHTML = ''; shell.creatureBodyHtml = null; }
+      if (shell.domain === 'creature') { shell.bodyDiv.innerHTML = ''; shell._awCodexSelectionCache = null; shell._awCreatureSelectionCache = null; }
       Object.assign(shell, { domain: UI.codexDomain }); cm._awKey = shell.headDiv._awKey = shell.filterBtnsSpan._awKey = UI._lastCxFilterSig = null; shell.syncTabs(ctx);
     }
     const phenologyState = UI.codexDomain === 'phenology'
@@ -142,7 +142,7 @@ function createMapUiController(host, options) {
       if (mapLost) resetMap();
       const cur = findMap();
       if (cur && (!UI.canvas || !UI.toolbar || cur.doc !== UI.doc || cur.canvas !== UI.canvas || cur.overlayHost !== UI.overlayHost)) {
-        if (cur.doc !== UI.doc || cur.canvas !== UI.canvas) { const keepTopCodex = UI.codexModal?.getAttribute?.('data-aw-top-portal') === '1'; veilAndFx.unmountFrom(UI.canvas); Object.assign(UI, { svg: null, eternalVeil: null, fxCanvas: null, badgesHost: null, toolbar: null, settingsPop: null, astroBar: null, detailCard: null, codexModal: keepTopCodex ? UI.codexModal : null, badgeMap: {}, veilMap: {}, ringMap: {}, gradMap: {}, refEls: [] }); }
+        if (cur.doc !== UI.doc || cur.canvas !== UI.canvas) { const keepTopCodex = Boolean(UI.codexModal && (UI.codexModal.getAttribute?.('data-aw-top-portal') === '1' || cur.doc === UI.doc)); veilAndFx.unmountFrom(UI.canvas); Object.assign(UI, { svg: null, eternalVeil: null, fxCanvas: null, badgesHost: null, toolbar: null, settingsPop: null, astroBar: null, detailCard: null, codexModal: keepTopCodex ? UI.codexModal : null, badgeMap: {}, veilMap: {}, ringMap: {}, gradMap: {}, refEls: [] }); }
         else if (cur.overlayHost !== UI.overlayHost) UI.refEls = [];
         UI.doc = cur.doc; UI.canvas = cur.canvas; UI.overlayHost = cur.overlayHost; refreshSnapshot();
       }

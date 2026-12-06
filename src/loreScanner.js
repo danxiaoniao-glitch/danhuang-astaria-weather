@@ -766,6 +766,7 @@ async function scanActiveWorldbooks(host, onScanReportOrOpts, onRawEntries) {
   if (scanOpts.force && scanOpts.cache && typeof scanOpts.cache === 'object') {
     scanOpts.cache.catalog = null;
     scanOpts.cache.bookNames = new Set();
+    scanOpts.cache.books = new Map();
   }
   const { onScanReport } = scanOpts;
   const h = host || (typeof globalThis !== 'undefined' ? globalThis : {});
@@ -822,7 +823,11 @@ async function scanActiveWorldbooks(host, onScanReportOrOpts, onRawEntries) {
   const cache = scanOpts.cache && typeof scanOpts.cache === 'object' ? scanOpts.cache : null;
   let allUnchanged = Boolean(cache?.catalog && cache?.bookNames && cache.bookNames.size === bookNames.size && [...bookNames].every(name => cache.bookNames.has(name)));
   let cacheValid = true;
-  const stableEntryKey = entry => entry && typeof entry === 'object' ? JSON.stringify([entry.uid, entry.comment, entry.name, entry.content, entry.enabled, entry.disable, entry.position]) : String(entry);
+  const stableEntryKey = entry => entry && typeof entry === 'object' ? JSON.stringify([
+    entry.uid, entry.comment, entry.name, entry.content, entry.enabled, entry.disabled, entry.disable,
+    entry.constant, entry.strategy?.type, entry.strategy?.keys, entry.strategy?.keys_secondary,
+    entry.position, entry.order, entry.world, entry._world
+  ]) : String(entry);
   for (const wbName of bookNames) {
     try {
       const entries = await getWorldbook(wbName);

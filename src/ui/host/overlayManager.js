@@ -1,7 +1,7 @@
 // Standalone HD image lightbox, codex illustration peek/zoom primitive & scoped modal confirm overlay primitives.
 
 const { esc } = require('./domUtils');
-const { findTavernChatInput, writeTavernChatInput, resolveTopLevelMountHost } = require('./docBridge');
+const { findTavernChatInput, writeTavernChatInput, resolveTopLevelMountHost, Z_LAYER, mountOverlayPortal } = require('./docBridge');
 
 let awOverlayActiveCodexCache = null;
 
@@ -67,7 +67,7 @@ function ensureLightboxStyles(doc) {
   st.id = '__aw_lightbox_css__';
   st.textContent = `
     #__aw_lightbox__ {
-      position: fixed; inset: 0; z-index: 2147483600;
+      position: fixed; inset: 0; z-index: ${Z_LAYER.LIGHTBOX};
       display: none; align-items: center; justify-content: center; flex-direction: column; gap: 10px;
       padding: max(14px, env(safe-area-inset-top, 14px)) max(14px, env(safe-area-inset-right, 14px)) max(14px, env(safe-area-inset-bottom, 14px)) max(14px, env(safe-area-inset-left, 14px));
       box-sizing: border-box;
@@ -786,16 +786,87 @@ function toggleStoryShareForUnlockedEntry(UI, opts, payload) {
   return toggleCodexCue(UI, opts, p.domain || 'weather', p.id || p.entryId || p.name, p.subkind);
 }
 
-function revokeCodexManualEntries(UI, opts, domain, targetIdOrName) {
+function recordCodexManualEntry(UI, opts, domain, targetIdOrName, meta = {}) {
   const dom = String(domain || 'weather');
   const target = targetIdOrName != null ? String(targetIdOrName).trim() : '';
+  if (!target) return;
+  const isPlant = dom === 'plant' || dom === 'creature:plant';
+  const ref = {
+    domain: isPlant ? 'plant' : dom,
+    ...(isPlant ? { subkind: 'plant' } : {}),
+    entryId: target
+  };
+  if (opts && opts.api && opts.api.codex && typeof opts.api.codex.manualRecord === 'function') {
+    try { opts.api.codex.manualRecord(ref, meta); } catch (e) { /* ignore */ }
+  }
+  if (UI) {
+    const firstAt = meta && meta.firstAt ? meta.firstAt : new Date().toISOString();
+    const fragKeys = Array.isArray(meta && meta.fragmentKeys) ? meta.fragmentKeys : [];
+    const applyBag = (unlockedKey, lightsKey, revokedKey, aliases = []) => {
+      if (!UI[unlockedKey]) UI[unlockedKey] = {};
+      if (!UI[lightsKey]) UI[lightsKey] = {};
+      const keys = [target, ...aliases].filter(Boolean);
+      keys.forEach(k => {
+        UI[unlockedKey][k] = Object.assign({ manualUnlocked: true, firstAt }, meta);
+        if (fragKeys.length) {
+          const lights = Object.assign({}, UI[lightsKey][k]);
+          fragKeys.forEach(fk => { if (fk) lights[fk] = true; });
+          UI[lightsKey][k] = lights;
+        }
+        if (revokedKey && UI[revokedKey]) delete UI[revokedKey][k];
+      });
+    };
+    if (isPlant) {
+      applyBag('plantManualUnlocked', 'plantManualLights', 'plantRevokedManual', meta && meta.aliases);
+    } else if (dom === 'material') {
+      applyBag('materialManualUnlocked', 'materialManualLights', 'materialRevokedManual', meta && meta.aliases);
+    } else if (dom === 'phenology') {
+      const stripped = target.replace(/^phenology:/, '');
+      applyBag('phenologyUnlocked', 'phenologyManualLights', 'phenologyRevokedManual', [stripped, ...(meta && meta.aliases || [])]);
+    } else if (dom.startsWith('custom_')) {
+      if (!UI.customManualUnlocked) UI.customManualUnlocked = {};
+      if (!UI.customManualUnlocked[dom]) UI.customManualUnlocked[dom] = {};
+      UI.customManualUnlocked[dom][target] = Object.assign({ manualUnlocked: true, firstAt }, meta);
+    } else {
+      applyBag('weatherManualUnlocked', 'weatherManualLights', 'weatherRevokedManual', meta && meta.aliases);
+    }
+    UI._codexDataRevision = (UI._codexDataRevision || 0) + 1;
+  }
+}
+
+function resetCodexManualEntry(UI, opts, domain, targetIdOrName) {
+  const dom = String(domain || 'weather');
+  const target = targetIdOrName != null ? String(targetIdOrName).trim() : '';
+  const isPlant = dom === 'plant' || dom === 'creature:plant';
+  const ref = {
+    domain: isPlant ? 'plant' : dom,
+    ...(isPlant ? { subkind: 'plant' } : {}),
+    ...(target ? { entryId: target } : {})
+  };
+  const hasResetApi = Boolean(opts && opts.api && opts.api.codex && typeof opts.api.codex.resetEntry === 'function');
+  if (hasResetApi) {
+    try { opts.api.codex.resetEntry(ref); } catch (e) { /* ignore */ }
+  }
+  revokeCodexManualEntries(UI, opts, dom, targetIdOrName, { skipApiCall: hasResetApi });
+}
+
+function revokeCodexManualEntries(UI, opts, domain, targetIdOrName, extraOpts) {
+  const dom = String(domain || 'weather');
+  const target = targetIdOrName != null ? String(targetIdOrName).trim() : '';
+  const isPlant = dom === 'plant' || dom === 'creature:plant';
+  const ref = {
+    domain: isPlant ? 'plant' : dom,
+    ...(isPlant ? { subkind: 'plant' } : {}),
+    ...(target ? { entryId: target } : {})
+  };
+  if (!(extraOpts && extraOpts.skipApiCall) && opts && opts.api && opts.api.codex && typeof opts.api.codex.revokeManualRecord === 'function') {
+    try { opts.api.codex.revokeManualRecord(ref); } catch (e) { /* ignore */ }
+  }
   const revokedNames = new Set();
 
   if (UI) {
     if (dom === 'plant' || dom === 'creature:plant') {
       if (!UI.plantRevokedManual) UI.plantRevokedManual = {};
-      UI.plantPeekEntryId = '';
-      UI.plantPeekImageId = '';
       if (UI.plantPeekFields && typeof UI.plantPeekFields.clear === 'function') {
         UI.plantPeekFields.clear();
       }
@@ -824,8 +895,6 @@ function revokeCodexManualEntries(UI, opts, domain, targetIdOrName) {
       }
     } else if (dom === 'material') {
       if (!UI.materialRevokedManual) UI.materialRevokedManual = {};
-      UI.materialPeekEntryId = '';
-      UI.materialPeekImageId = '';
       if (UI.materialPeekFields && typeof UI.materialPeekFields.clear === 'function') {
         UI.materialPeekFields.clear();
       }
@@ -854,8 +923,6 @@ function revokeCodexManualEntries(UI, opts, domain, targetIdOrName) {
       }
     } else if (dom === 'phenology') {
       if (!UI.phenologyRevokedManual) UI.phenologyRevokedManual = {};
-      UI.phenologyPeekEntryId = '';
-      UI.phenologyPeekImageId = '';
       if (UI.phenologyPeekFields && typeof UI.phenologyPeekFields.clear === 'function') {
         UI.phenologyPeekFields.clear();
       }
@@ -892,10 +959,14 @@ function revokeCodexManualEntries(UI, opts, domain, targetIdOrName) {
         UI.phenologyUnlocked = {};
         UI.phenologyManualLights = {};
       }
+    } else if (dom.startsWith('custom_')) {
+      const cBag = UI.customManualUnlocked && UI.customManualUnlocked[dom];
+      if (cBag && typeof cBag === 'object') {
+        if (target) delete cBag[target];
+        else Object.keys(cBag).forEach(k => { delete cBag[k]; });
+      }
     } else {
       if (!UI.weatherRevokedManual) UI.weatherRevokedManual = {};
-      UI.weatherPeekEntryName = '';
-      UI.weatherPeekImageName = '';
       if (UI.weatherPeekFields && typeof UI.weatherPeekFields.clear === 'function') {
         UI.weatherPeekFields.clear();
       }
@@ -923,6 +994,7 @@ function revokeCodexManualEntries(UI, opts, domain, targetIdOrName) {
         UI.weatherManualLights = {};
       }
     }
+    UI._codexDataRevision = (UI._codexDataRevision || 0) + 1;
   }
 
   try {
@@ -1070,42 +1142,17 @@ function renderEntryPeekBannerHtml(spec) {
 }
 
 function resetAllCodexEphemeralPeeks(UI, pageStatesMap) {
-  if (UI) {
-    dismissCodexConfirmDialog(UI);
-    UI.weatherPeekEntryName = '';
-    UI.weatherPeekImageName = '';
-    if (UI.weatherPeekFields && typeof UI.weatherPeekFields.clear === 'function') {
-      UI.weatherPeekFields.clear();
-    }
-    UI.phenologyPeekEntryId = '';
-    UI.phenologyPeekImageId = '';
-    if (UI.phenologyPeekFields && typeof UI.phenologyPeekFields.clear === 'function') {
-      UI.phenologyPeekFields.clear();
-    }
-    UI.plantPeekEntryId = '';
-    UI.plantPeekImageId = '';
-    if (UI.plantPeekFields && typeof UI.plantPeekFields.clear === 'function') {
-      UI.plantPeekFields.clear();
-    }
-    UI.materialPeekEntryId = '';
-    UI.materialPeekImageId = '';
-    if (UI.materialPeekFields && typeof UI.materialPeekFields.clear === 'function') {
-      UI.materialPeekFields.clear();
-    }
-    if (UI.creatureCodex) {
-      UI.creatureCodex.peekEntry = '';
-      UI.creatureCodex.peekImageId = '';
-      if (UI.creatureCodex.peekFields && typeof UI.creatureCodex.peekFields.clear === 'function') {
-        UI.creatureCodex.peekFields.clear();
-      }
-      UI.creatureCodex.lightbox = null;
-    }
-    const lightboxDoc = UI.codexModal?.ownerDocument || UI.hostDoc || UI.doc;
-    if (lightboxDoc) closeAwImageLightbox(lightboxDoc);
-  }
   if (pageStatesMap && typeof pageStatesMap.forEach === 'function') {
     pageStatesMap.forEach(st => {
       if (st && typeof st === 'object') {
+        if (st.peek && typeof st.peek === 'object') {
+          st.peek.entryId = '';
+          st.peek.full = false;
+          st.peek.image = false;
+          if (st.peek.fields && typeof st.peek.fields.clear === 'function') {
+            st.peek.fields.clear();
+          }
+        }
         st.peekEntryId = '';
         st.peekImageEntryId = '';
         if (st.peekFields && typeof st.peekFields.clear === 'function') {
@@ -1113,6 +1160,30 @@ function resetAllCodexEphemeralPeeks(UI, pageStatesMap) {
         }
       }
     });
+  }
+  if (UI) {
+    dismissCodexConfirmDialog(UI);
+    if (UI.weatherPeekFields && typeof UI.weatherPeekFields.clear === 'function') {
+      UI.weatherPeekFields.clear();
+    }
+    if (UI.phenologyPeekFields && typeof UI.phenologyPeekFields.clear === 'function') {
+      UI.phenologyPeekFields.clear();
+    }
+    if (UI.plantPeekFields && typeof UI.plantPeekFields.clear === 'function') {
+      UI.plantPeekFields.clear();
+    }
+    if (UI.materialPeekFields && typeof UI.materialPeekFields.clear === 'function') {
+      UI.materialPeekFields.clear();
+    }
+    if (UI.creatureCodex) {
+      UI.creatureCodex.peekEntry = '';
+      if (UI.creatureCodex.peekFields && typeof UI.creatureCodex.peekFields.clear === 'function') {
+        UI.creatureCodex.peekFields.clear();
+      }
+      UI.creatureCodex.lightbox = null;
+    }
+    const lightboxDoc = UI.codexModal?.ownerDocument || UI.hostDoc || UI.doc;
+    if (lightboxDoc) closeAwImageLightbox(lightboxDoc);
   }
 }
 
@@ -1132,7 +1203,9 @@ module.exports = {
   clearCodexCue,
   askCodexInStory,
   unlockAndShareCodexEntry,
+  recordCodexManualEntry,
   revokeCodexManualEntries,
+  resetCodexManualEntry,
   openCodexConfirmDialog,
   dismissCodexConfirmDialog,
   toggleStoryShareForUnlockedEntry,

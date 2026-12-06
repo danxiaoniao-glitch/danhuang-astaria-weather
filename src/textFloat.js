@@ -6,9 +6,10 @@ const { REGION_BY_ID } = require('./regions');
 const { openAwImageLightbox } = require('./ui/host/overlayManager');
 const { esc, escStamp, getUiStorage, ensureVersionedStyle } = require('./ui/host/domUtils');
 const { formatLoreJournalHtml, formatCreatureSections } = require('./ui/units/loreArticleUnit');
-const { syncThemeVariablesTo, collectAccessibleDocs } = require('./ui/host/docBridge');
+const { syncThemeVariablesTo, collectAccessibleDocs, Z_LAYER, mountOverlayPortal } = require('./ui/host/docBridge');
 const { wireBoxCornerResize, bindPointerDragSession } = require('./ui/host/gestureKit');
 const { mountOrUpdateDirectoryTree } = require('./ui/units/directoryTreeUnit');
+const { sortCodexDirectoryEntries, resolveCodexDomainSortMode } = require('./ui/units/directorySortUnit');
 const TF_STYLE_VER = '1.7.0-public-five-domain' + (typeof ASTARIA_BUILD_TOKEN === 'string' && ASTARIA_BUILD_TOKEN ? ':' + ASTARIA_BUILD_TOKEN : '');
 const TF_STYLE_ID = '__astaria_text_float_css__';
 const TF_DEBUG_PREFIX = '[AstariaWeather][TF-DBG]';
@@ -663,9 +664,14 @@ function createTextFloatController(host, options) {
     if (!el) return; syncThemeVariablesTo(el, typeof opts.getThemeDoc === 'function' ? opts.getThemeDoc() : TF.doc, host);
   }
   function ensurePopover() {
-    const doc = TF.doc; if (!doc) return null; if (TF.popover && TF.popover.isConnected) return TF.popover; let pop = doc.getElementById('__aw_text_popover__'); if (!pop) {
-      pop = doc.createElement('div'); pop.id = '__aw_text_popover__'; pop.setAttribute('data-aw-ignore', '1'); (doc.body || doc.documentElement).appendChild(pop);
-    }
+    const doc = TF.doc; if (!doc) return null; if (TF.popover && TF.popover.isConnected) return TF.popover;
+    const pop = mountOverlayPortal(doc, host, {
+      id: '__aw_text_popover__',
+      zLayer: 'TEXT_POPOVER',
+      attrs: { 'data-aw-ignore': '1' },
+      sourceDoc: typeof opts.getThemeDoc === 'function' ? opts.getThemeDoc() : doc
+    });
+    if (!pop) return null;
     pop.onmouseenter = () => cancelCloseTimer(); pop.onmouseleave = () => scheduleClosePopover(); pop.onclick = ev => {
       if (ev && ev.stopPropagation) ev.stopPropagation();
     }; TF.popover = pop; return pop;
@@ -703,7 +709,12 @@ function createTextFloatController(host, options) {
   }
   function ensureMiniCodexShell(doc) {
     let mc = TF.miniCodex && TF.miniCodex.isConnected ? TF.miniCodex : doc.getElementById('__aw_mini_codex__'); if (!mc) {
-      mc = doc.createElement('div'); mc.id = '__aw_mini_codex__'; mc.setAttribute('data-aw-ignore', '1'); (doc.body || doc.documentElement).appendChild(mc);
+      mc = mountOverlayPortal(doc, host, {
+        id: '__aw_mini_codex__',
+        zLayer: 'MINI_CODEX',
+        attrs: { 'data-aw-ignore': '1' },
+        sourceDoc: typeof opts.getThemeDoc === 'function' ? opts.getThemeDoc() : doc
+      });
     }
     TF.miniCodex = mc; if (mc._awShell) return mc._awShell; mc.onclick = ev => ev?.stopPropagation?.(); const headDiv = doc.createElement('div'); headDiv.setAttribute('class', 'aw-mini-head'); const filtersDiv = doc.createElement('div'); filtersDiv.setAttribute('class', 'aw-mini-filters'); const filterBtnsSpan = doc.createElement('div'); filterBtnsSpan.style.cssText = 'display:flex;flex-wrap:wrap;gap:4px;flex:1;min-width:120px;align-items:center;'; const searchInp = doc.createElement('input'); searchInp.type = 'text'; searchInp.setAttribute('class', 'aw-mini-search'); searchInp.setAttribute('placeholder', '搜天象…'); searchInp.setAttribute('data-aw-mc-search', '1'); let composing = false; searchInp.addEventListener('compositionstart', () => { composing = true; }); searchInp.addEventListener('compositionend', () => { composing = false; TF.miniSearch = searchInp.value || ''; renderMiniCodex(); }); searchInp.oninput = ev => {
       ev?.stopPropagation?.(); if (composing || ev?.isComposing) return; TF.miniSearch = searchInp.value || ''; renderMiniCodex();
@@ -716,11 +727,32 @@ function createTextFloatController(host, options) {
     ensureStyle(); const shell = ensureMiniCodexShell(doc); const mc = TF.miniCodex; syncThemeVarsTo(mc); applySizeVars(mc, 'mini'); if (shell.bodyDiv.classList) {
       if (TF.prefs.miniWidth < 370) shell.bodyDiv.classList.add('aw-mini-body--stack'); else shell.bodyDiv.classList.remove('aw-mini-body--stack');
     }
-    mc.style.display = 'flex'; const matcher = buildCatalogMatcher(); const index = matcher.index; const domain = tfNormalizeMiniDomain(TF.miniDomain); TF.miniDomain = domain; const domainLabel = tfMiniDomainLabel(index, domain); const entries = index.rows.filter(row => row.domain === domain); const iconMode = getIconMode(); const unlockedCount = entries.filter(row => row.unlocked).length; shell.searchInp.setAttribute('placeholder', `搜${domainLabel}…`); if (!shell.isComposing() && shell.searchInp.value !== (TF.miniSearch || '')) shell.searchInp.value = TF.miniSearch || ''; const searchLow = String(TF.miniSearch || '').trim().toLowerCase(); const filtered = entries.filter(row => {
+    mc.style.display = 'flex'; const matcher = buildCatalogMatcher(); const index = matcher.index; const domain = tfNormalizeMiniDomain(TF.miniDomain); TF.miniDomain = domain; const domainLabel = tfMiniDomainLabel(index, domain); const entries = index.rows.filter(row => row.domain === domain); const iconMode = getIconMode(); const unlockedCount = entries.filter(row => row.unlocked).length; shell.searchInp.setAttribute('placeholder', `搜${domainLabel}…`); if (!shell.isComposing() && shell.searchInp.value !== (TF.miniSearch || '')) shell.searchInp.value = TF.miniSearch || ''; const searchLow = String(TF.miniSearch || '').trim().toLowerCase(); const filteredSource = entries.filter(row => {
       if (domain === 'weather' && TF.miniFilterTier !== 'all' && row.entry.tier !== TF.miniFilterTier) return false; if (TF.miniFilterStatus === 'unlocked' && !row.unlocked) return false;
       // Browse-all reveals display text only; it never makes hidden DTO fields searchable.
       const hay = `${row.unlocked ? row.searchText : ''} ${index.labels[domain]} ${row.domain === 'weather' ? (TF_TIER_LABELS[row.entry.tier] || '') : ''}`.toLowerCase(); return !searchLow || hay.includes(searchLow);
-    }).sort((a, b) => Number(b.unlocked) - Number(a.unlocked) || a.entry.name.localeCompare(b.entry.name, 'zh')); const selected = filtered.find(row => row.entry.name === TF.miniSelectedName && row.domain === domain)
+    });
+    const sortDomainId = domain === 'monster' || domain === 'plant' ? 'creature' : domain;
+    const sharedPrefs = readSharedPrefs();
+    const hasExplicitSort = Boolean(sharedPrefs && sharedPrefs.codexSortByDomain && sharedPrefs.codexSortByDomain[sortDomainId]);
+    const sortMode = hasExplicitSort
+      ? resolveCodexDomainSortMode(sharedPrefs, sortDomainId, null)
+      : 'name_asc';
+    const filtered = sortCodexDirectoryEntries(filteredSource, {
+      mode: sortMode,
+      extractMeta: (row, catalogIndex) => {
+        const revealed = Boolean(row.unlocked || TF.miniBrowseAll);
+        return {
+          rawName: String(row.entry && row.entry.name || ''),
+          isKnown: Boolean(row.unlocked),
+          isRevealed: revealed,
+          currentProb: Number(row.entry && (row.entry.currentProb != null ? row.entry.currentProb : row.entry.weight)) || 0,
+          tierRank: 0,
+          catalogIndex
+        };
+      }
+    });
+    const selected = filtered.find(row => row.entry.name === TF.miniSelectedName && row.domain === domain)
       || entries.find(row => row.entry.name === TF.miniSelectedName) || filtered[0] || null; if (selected && !TF.miniSelectedName) TF.miniSelectedName = selected.entry.name; const domainTabs = index.domains.map(id => `<button type="button" class="aw-mini-chip ${domain === id ? 'aw-mini-chip--on' : ''}" data-aw-mc-domain="${id}">${index.labels[id]}</button>`).join('');
     shell.headDiv.innerHTML = `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-weight:800;font-size:12.5px">
         <span data-aw-mc-title="1">${domainLabel}图鉴</span><span class="aw-pop-pill">已收录 ${unlockedCount}/${entries.length}</span>

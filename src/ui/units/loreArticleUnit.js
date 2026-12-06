@@ -19,10 +19,12 @@ const awLoreCodexCacheBuckets = new WeakMap();
 
 function awLoreCodexCacheSignature(UI) {
   const manualWeather = Object.keys(UI?.weatherManualUnlocked || {}).sort().join(',') + '|' + Object.keys(UI?.weatherRevokedManual || {}).sort().join(',');
-  const manualPheno = Object.keys(UI?.phenologyManualLights || {}).sort().join(',') + '|' + Object.keys(UI?.phenologyUnlocked || {}).sort().join(',');
+  const manualPheno = Object.keys(UI?.phenologyManualLights || {}).sort().join(',') + '|' + Object.keys(UI?.phenologyUnlocked || {}).sort().join(',') + '|' + Object.keys(UI?.phenologyRevokedManual || {}).sort().join(',');
+  const manualPlant = Object.keys(UI?.plantManualUnlocked || {}).sort().join(',') + '|' + Object.keys(UI?.plantManualLights || {}).sort().join(',');
+  const manualMaterial = Object.keys(UI?.materialManualUnlocked || {}).sort().join(',') + '|' + Object.keys(UI?.materialManualLights || {}).sort().join(',');
   return JSON.stringify([
-    UI?.msgId ?? null, UI?.snapshot?.chatId ?? null, UI?.snapshot?.sessionKey ?? null,
-    UI?.snapshot?.msgId ?? null, UI?._codexDataRevision || 0, manualWeather, manualPheno
+    UI?.msgId ?? null, UI?.selectedRegionId ?? null, UI?.snapshot?.chatId ?? null, UI?.snapshot?.sessionKey ?? null,
+    UI?.snapshot?.msgId ?? null, UI?._codexDataRevision || 0, manualWeather, manualPheno, manualPlant, manualMaterial
   ]);
 }
 
@@ -1248,23 +1250,41 @@ function bindCodexDetailActions(containerEl, spec) {
   const s = spec;
   const render = () => { if (typeof s.onRender === 'function') s.onRender(true); };
   const bindOne = (selector, handler) => {
-    const el = selector && containerEl.querySelector ? containerEl.querySelector(selector) : null;
+    if (!selector || !containerEl.querySelector) return null;
+    let el = null;
+    for (const part of String(selector).split(',').map(p => p.trim()).filter(Boolean)) {
+      el = containerEl.querySelector(part);
+      if (el) break;
+    }
     if (!el) return null;
     el.onclick = ev => { codexDetailStopEvent(ev); handler(el, ev); };
     return el;
   };
   const bindAll = (selector, handler) => {
     if (!selector || typeof containerEl.querySelectorAll !== 'function') return;
-    Array.from(containerEl.querySelectorAll(selector)).forEach(el => {
-      if (el.getAttribute && (el.getAttribute('data-aw-creature-title-mask') != null || el.getAttribute('data-aw-weather-title-mask') != null || el.getAttribute('data-aw-pheno-title-mask') != null)) return;
-      el.onclick = ev => { codexDetailStopEvent(ev); handler(el, ev); };
-    });
+    const seen = new Set();
+    for (const part of String(selector).split(',').map(p => p.trim()).filter(Boolean)) {
+      for (const el of Array.from(containerEl.querySelectorAll(part) || [])) {
+        if (!el || seen.has(el)) continue;
+        seen.add(el);
+        if (el.getAttribute && (el.getAttribute('data-aw-codex-title-mask') != null || el.getAttribute('data-aw-creature-title-mask') != null || el.getAttribute('data-aw-weather-title-mask') != null || el.getAttribute('data-aw-pheno-title-mask') != null)) continue;
+        el.onclick = ev => { codexDetailStopEvent(ev); handler(el, ev); };
+      }
+    }
   };
 
-  bindOne('[data-aw-codex-peek-entry="1"]', () => {
+  bindAll('[data-aw-codex-peek-entry="1"]', () => {
     if (typeof s.onPeek === 'function') s.onPeek();
-    else {
-      if (!s.pageState) return;
+    else if (s.pageState) {
+      if (s.pageState.peek && typeof s.pageState.peek === 'object') {
+        s.pageState.peek.entryId = String(s.entryId || '');
+        s.pageState.peek.full = true;
+        s.pageState.peek.image = Boolean(s.entry && s.entry.imageUrl);
+        if (!(s.pageState.peek.fields instanceof Set)) s.pageState.peek.fields = new Set();
+        s.pageState.peek.fields.add('__all__');
+        s.pageState.peek.fields.add('__title__');
+        (Array.isArray(s.fragments) ? s.fragments : []).forEach(fragment => s.pageState.peek.fields.add(fragment.key));
+      }
       s.pageState.peekEntryId = String(s.entryId || '');
       if (!(s.pageState.peekFields instanceof Set)) s.pageState.peekFields = new Set();
       s.pageState.peekFields.add('__all__');
@@ -1273,9 +1293,15 @@ function bindCodexDetailActions(containerEl, spec) {
     }
     render();
   });
-  bindOne('[data-aw-codex-rehide-entry="1"]', () => {
+  bindAll('[data-aw-codex-rehide-entry="1"]', () => {
     if (typeof s.onRehide === 'function') s.onRehide();
     else if (s.pageState) {
+      if (s.pageState.peek && typeof s.pageState.peek === 'object') {
+        s.pageState.peek.entryId = '';
+        s.pageState.peek.full = false;
+        s.pageState.peek.image = false;
+        if (s.pageState.peek.fields instanceof Set) s.pageState.peek.fields.clear();
+      }
       s.pageState.peekEntryId = '';
       if (s.pageState.peekFields instanceof Set) s.pageState.peekFields.clear();
     }
@@ -1316,15 +1342,15 @@ function bindCodexDetailActions(containerEl, spec) {
     else s.pageState.peekFields.add(key);
   });
 
-  bindOne(s.titleMaskSelector || '[data-aw-weather-title-mask], [data-aw-pheno-title-mask], [data-aw-creature-title-mask]', () => {
+  bindOne(s.titleMaskSelector || '[data-aw-codex-title-mask], [data-aw-weather-title-mask], [data-aw-pheno-title-mask], [data-aw-creature-title-mask], [data-aw-material-title-mask]', () => {
     if (typeof s.onTitleMask === 'function') s.onTitleMask();
     render();
   });
-  bindOne(s.resetSelector || '[data-aw-weather-fragment-reset="entry"], [data-aw-pheno-fragment-reset="entry"], [data-aw-creature-fragment-reset="entry"]', () => {
+  bindOne(s.resetSelector || '[data-aw-codex-reset="entry"], [data-aw-codex-fragment-reset="entry"], [data-aw-weather-fragment-reset="entry"], [data-aw-pheno-fragment-reset="entry"], [data-aw-creature-fragment-reset="entry"], [data-aw-material-fragment-reset="entry"]', () => {
     if (typeof s.onReset === 'function') s.onReset();
     render();
   });
-  bindOne(s.manualSelector || '[data-aw-weather-manual-record="1"], [data-aw-pheno-manual-record="1"], [data-aw-creature-manual-record="1"]', () => {
+  bindOne(s.manualSelector || '[data-aw-codex-manual-record="1"], [data-aw-weather-manual-record="1"], [data-aw-pheno-manual-record="1"], [data-aw-creature-manual-record="1"], [data-aw-material-manual-record="1"]', () => {
     if (typeof s.onManualRecord === 'function') s.onManualRecord();
     render();
   });

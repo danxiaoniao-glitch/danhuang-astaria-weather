@@ -6,17 +6,17 @@ const {
   isCodexCueActive,
   toggleCodexCue,
   askCodexInStory,
+  recordCodexManualEntry,
   revokeCodexManualEntries,
+  resetCodexManualEntry,
   openCodexConfirmDialog,
   renderEntryMaskDualActionsHtml,
   renderEntryPeekBannerHtml
 } = require('../host/overlayManager');
-const { mountWorkbenchSplitPanes, updateCodexReaderSelection } = require('../units/directoryTreeUnit');
 const { sortCodexDirectoryEntries, resolveCodexDomainSortMode, setCodexDomainSortMode } = require('../units/directorySortUnit');
 const {
   renderSegmentedPolicyHtml,
-  bindSegmentedPolicyEvents,
-  updateWorkbenchFilterBar
+  bindSegmentedPolicyEvents
 } = require('../units/filterToolbarUnit');
 const {
   formatCodexEntryIdentity,
@@ -24,7 +24,6 @@ const {
   awLoreCachedDomainCodex,
   awLoreCachedEvaluatedState,
   awLoreCachedPoolPolicy,
-  awLoreWithCodexCache,
   formatCodexMonthsDisplay,
   formatCodexBiomesDisplay,
   formatResourceFragmentSections,
@@ -32,11 +31,19 @@ const {
   bindCodexDetailActions
 } = require('../units/loreArticleUnit');
 const {
-  updateWorkbenchShellHeader,
-  renderStudioSubviewIfActive,
   renderEditEntryBtnHtml,
   bindDetailEditEntryAction
 } = require('../units/splitShellUnit');
+const {
+  ensureCanonicalPageState,
+  clearPagePeek,
+  peekPageEntryFull,
+  togglePageEntryTitlePeek,
+  togglePageEntryFragmentPeek,
+  setPageEntryImagePeek,
+  resolveEntryPeekView,
+  bindDeclarativePageRender
+} = require('../registry/codexPageRegistry');
 const { renderUiIcon } = require('../../icons');
 
 const creatureResourcePublicFields = ['出现大区', '出现子区', '出现城市/区域', '出现地貌', '时令'];
@@ -58,8 +65,8 @@ function creatureResourceKindSpec(kind) {
     extraPickAttr: plant ? 'data-aw-plant-pick' : '',
     titleDataAttr: plant ? 'data-aw-creature-title' : 'data-aw-material-title',
     titleMaskAttrs: plant
-      ? 'data-aw-creature-title-mask="1"'
-      : 'data-aw-material-title-mask="1" data-aw-creature-title-mask="1"',
+      ? 'data-aw-codex-title-mask="1" data-aw-creature-title-mask="1"'
+      : 'data-aw-codex-title-mask="1" data-aw-material-title-mask="1" data-aw-creature-title-mask="1"',
     peekExtraAttr: plant ? 'data-aw-plant-peek="1"' : 'data-aw-material-peek="1"',
     askExtraAttr: plant ? 'data-aw-plant-ask="1"' : 'data-aw-material-ask="1"',
     cueAttrs: plant
@@ -68,17 +75,17 @@ function creatureResourceKindSpec(kind) {
     policyModeAttr: plant ? 'data-aw-creature-pool' : 'data-aw-material-policy-mode',
     policyMuteAttr: plant ? 'data-aw-creature-pool' : 'data-aw-material-policy-mute',
     resetAttrs: plant
-      ? 'data-aw-creature-fragment-reset="entry"'
-      : 'data-aw-material-fragment-reset="entry" data-aw-codex-fragment-reset="entry"',
+      ? 'data-aw-codex-reset="entry" data-aw-creature-fragment-reset="entry"'
+      : 'data-aw-codex-reset="entry" data-aw-material-fragment-reset="entry" data-aw-codex-fragment-reset="entry"',
     manualAttrs: plant ? 'data-aw-creature-manual-record="1"' : 'data-aw-material-manual-record="1"',
     imageWrapAttrs: plant ? 'data-aw-creature-image="1"' : 'data-aw-material-img-wrap="1"',
     iconKey: plant ? 'plant_sprout' : 'material_crystal',
     label: plant ? '植物' : '材料',
     fragmentSelector: plant ? '[data-aw-codex-fragment], [data-aw-creature-fragment]' : '[data-aw-codex-fragment]',
-    titleMaskSelector: plant ? '[data-aw-creature-title-mask="1"]' : '[data-aw-material-title-mask="1"]',
-    resetSelector: plant ? '[data-aw-creature-fragment-reset="entry"]' : '[data-aw-material-fragment-reset="entry"]',
-    manualSelector: plant ? '[data-aw-creature-manual-record="1"]' : '[data-aw-material-manual-record="1"]',
-    peekBannerIncludesImage: plant
+    titleMaskSelector: plant ? '[data-aw-codex-title-mask="1"], [data-aw-creature-title-mask="1"]' : '[data-aw-codex-title-mask="1"], [data-aw-material-title-mask="1"]',
+    resetSelector: plant ? '[data-aw-codex-reset="entry"], [data-aw-creature-fragment-reset="entry"]' : '[data-aw-codex-reset="entry"], [data-aw-material-fragment-reset="entry"]',
+    manualSelector: plant ? '[data-aw-codex-manual-record="1"], [data-aw-creature-manual-record="1"]' : '[data-aw-codex-manual-record="1"], [data-aw-material-manual-record="1"]',
+    peekBannerIncludesImage: true
   };
 }
 
@@ -87,23 +94,12 @@ function creatureResourceEnsureBags(UI, pageState, kind) {
   if (UI) {
     if (!UI[spec.manualUnlockedKey] || typeof UI[spec.manualUnlockedKey] !== 'object') UI[spec.manualUnlockedKey] = {};
     if (!UI[spec.manualLightsKey] || typeof UI[spec.manualLightsKey] !== 'object') UI[spec.manualLightsKey] = {};
-    if (!(UI[spec.peekFieldsKey] instanceof Set)) UI[spec.peekFieldsKey] = new Set();
   }
-  if (pageState && !(pageState.peekFields instanceof Set)) pageState.peekFields = new Set();
+  return ensureCanonicalPageState(pageState, UI, spec.kind);
 }
 
-function creatureResourceClearPeek(UI, pageState, kind) {
-  const spec = creatureResourceKindSpec(kind);
-  if (UI) {
-    UI[spec.peekEntryKey] = '';
-    UI[spec.peekImageKey] = '';
-    if (UI[spec.peekFieldsKey] && typeof UI[spec.peekFieldsKey].clear === 'function') UI[spec.peekFieldsKey].clear();
-  }
-  if (pageState) {
-    pageState.peekEntryId = '';
-    pageState.peekImageEntryId = '';
-    if (pageState.peekFields && typeof pageState.peekFields.clear === 'function') pageState.peekFields.clear();
-  }
+function creatureResourceClearPeek(UI, pageState) {
+  if (pageState) clearPagePeek(pageState);
 }
 
 function creatureResourceEntryId(entry) {
@@ -119,32 +115,29 @@ function creatureResourceRecordState(entry, cfg) {
   const keys = creatureResourceEntryKeys(entry);
   const hit = (bag, key) => Boolean(bag && (typeof bag.has === 'function' ? bag.has(key) : bag[key]));
   const hasLights = key => Object.keys((c.lights && c.lights[key]) || {}).length > 0;
-  const natural = keys.some(key => hit(c.seen, key) || hit(c.unlocked, key) || hasLights(key));
+  const isBackendManual = key => Boolean(c.codexManualUnlocked && c.codexManualUnlocked[key]);
+  const isRevoked = key => Boolean(c.revokedManual && c.revokedManual[key]);
   const manual = keys.some(key =>
-    hit(c.manualUnlocked, key)
+    (!isRevoked(key) && isBackendManual(key))
+    || hit(c.manualUnlocked, key)
     || Object.keys((c.manualLights && c.manualLights[key]) || {}).length > 0
   );
+  const natural = keys.some(key => {
+    if (hasLights(key)) return true;
+    const inSeenOrUnl = hit(c.seen, key) || hit(c.unlocked, key);
+    if (!inSeenOrUnl) return false;
+    if (isBackendManual(key)) {
+      const unlObj = c.unlocked && typeof c.unlocked === 'object' && !Array.isArray(c.unlocked) ? c.unlocked[key] : null;
+      return Boolean(unlObj && unlObj.sources && unlObj.sources.story);
+    }
+    return !isRevoked(key);
+  });
   return { natural, manual, known: natural || manual };
 }
 
 function creatureResourcePeekState(UI, pageState, kind, entryId) {
-  creatureResourceEnsureBags(UI, pageState, kind);
-  const spec = creatureResourceKindSpec(kind);
-  const fields = UI && UI[spec.peekFieldsKey] instanceof Set
-    ? UI[spec.peekFieldsKey]
-    : (pageState && pageState.peekFields instanceof Set ? pageState.peekFields : new Set());
-  const peekEntryId = String((UI && UI[spec.peekEntryKey]) || (pageState && pageState.peekEntryId) || '');
-  const peekImageId = String((UI && UI[spec.peekImageKey]) || (pageState && pageState.peekImageEntryId) || '');
-  const target = Boolean(entryId && peekEntryId === String(entryId));
-  const full = Boolean(target && fields.has('__all__'));
-  return {
-    fields,
-    target,
-    full,
-    partial: Boolean(target && fields.size > 0 && !full),
-    title: Boolean(target && (fields.has('__title__') || full)),
-    image: Boolean(entryId && (peekImageId === String(entryId) || full))
-  };
+  const st = creatureResourceEnsureBags(UI, pageState, kind);
+  return resolveEntryPeekView(st, entryId, false, false);
 }
 
 function creatureResourceReadOccultEnabledFlag(api) {
@@ -472,18 +465,11 @@ function creatureResourceBindDetailActions(container, cfg) {
   const api = c.api;
   const entry = c.entry;
   const entryId = c.entryId || creatureResourceEntryId(entry);
-  const peek = c.peek || creatureResourcePeekState(UI, c.pageState, spec.kind, entryId);
+  const pageState = creatureResourceEnsureBags(UI, c.pageState, spec.kind);
   const render = () => { if (typeof c.onRender === 'function') c.onRender(true); };
   const setPeekAll = () => {
-    UI[spec.peekEntryKey] = entryId;
-    if (c.pageState) c.pageState.peekEntryId = entryId;
-    peek.fields.add('__all__');
-    peek.fields.add('__title__');
-    creatureResourceAllFragmentKeys.forEach(key => peek.fields.add(key));
-    if (entry.imageUrl || (Array.isArray(entry.imageUrls) && entry.imageUrls.length)) {
-      UI[spec.peekImageKey] = entryId;
-      if (c.pageState) c.pageState.peekImageEntryId = entryId;
-    }
+    const hasImg = Boolean(entry.imageUrl || (Array.isArray(entry.imageUrls) && entry.imageUrls.length));
+    peekPageEntryFull(pageState, entryId, creatureResourceAllFragmentKeys, hasImg);
   };
   const cuePayload = {
     domain: spec.domain,
@@ -506,7 +492,7 @@ function creatureResourceBindDetailActions(container, cfg) {
     opts,
     domain: spec.domain,
     domainTitle: c.idInfo && c.idInfo.macroCategory || spec.label,
-    pageState: c.pageState,
+    pageState,
     entryId,
     entry,
     name: entry.name,
@@ -519,26 +505,21 @@ function creatureResourceBindDetailActions(container, cfg) {
     titleMaskSelector: spec.titleMaskSelector,
     resetSelector: spec.resetSelector,
     manualSelector: spec.manualSelector,
-    onReset: () => { if (typeof c.onReset === 'function') c.onReset(); },
+    onReset: () => {
+      if (typeof c.onReset === 'function') {
+        c.onReset();
+      } else {
+        clearPagePeek(pageState);
+        resetCodexManualEntry(UI, opts, spec.kind, entryId);
+      }
+    },
     onTitleMask: () => {
-      UI[spec.peekEntryKey] = entryId;
-      if (c.pageState) c.pageState.peekEntryId = entryId;
-      if (peek.fields.has('__title__')) peek.fields.delete('__title__');
-      else peek.fields.add('__title__');
+      togglePageEntryTitlePeek(pageState, entryId, creatureResourceAllFragmentKeys);
     },
     onFragment: button => {
       const key = button.getAttribute('data-aw-codex-fragment') || button.getAttribute('data-aw-creature-fragment');
       if (!key) return;
-      UI[spec.peekEntryKey] = entryId;
-      if (c.pageState) c.pageState.peekEntryId = entryId;
-      if (peek.fields.has('__all__')) {
-        peek.fields.delete('__all__');
-        creatureResourceAllFragmentKeys.forEach(fragmentKey => { if (fragmentKey !== key) peek.fields.add(fragmentKey); });
-      } else if (peek.fields.has(key)) {
-        peek.fields.delete(key);
-      } else {
-        peek.fields.add(key);
-      }
+      togglePageEntryFragmentPeek(pageState, entryId, key, creatureResourceAllFragmentKeys);
     },
     onShare: () => {
       const queue = () => {
@@ -563,8 +544,8 @@ function creatureResourceBindDetailActions(container, cfg) {
     onManualRecord: () => {
       if (c.manual && (c.revokeManualWhenNatural !== false || !c.natural)) {
         revokeCodexManualEntries(UI, opts, spec.kind, entryId);
-        if (entry.name) revokeCodexManualEntries(UI, opts, spec.kind, entry.name);
-        creatureResourceClearPeek(UI, c.pageState, spec.kind);
+        if (entry.name && entry.name !== entryId) revokeCodexManualEntries(UI, opts, spec.kind, entry.name);
+        clearPagePeek(pageState);
         return;
       }
       openCodexConfirmDialog(UI, {
@@ -572,14 +553,16 @@ function creatureResourceBindDetailActions(container, cfg) {
         acceptLabel: '确认补录',
         cancelLabel: '取消',
         onAccept: () => {
-          if (!UI[spec.manualUnlockedKey]) UI[spec.manualUnlockedKey] = {};
-          UI[spec.manualUnlockedKey][entryId] = { firstAt: '手动补录' };
-          creatureResourceClearPeek(UI, c.pageState, spec.kind);
+          clearPagePeek(pageState);
+          recordCodexManualEntry(UI, opts, spec.kind, entryId, {
+            firstAt: '手动补录',
+            aliases: creatureResourceEntryKeys(entry)
+          });
         }
       });
     },
     onPeek: setPeekAll,
-    onRehide: () => creatureResourceClearPeek(UI, c.pageState, spec.kind),
+    onRehide: () => clearPagePeek(pageState),
     onCrossLink: button => {
       const term = button.getAttribute('data-aw-material-link') || button.getAttribute('data-aw-lore-link');
       if (!term) return;
@@ -598,8 +581,7 @@ function creatureResourceBindDetailActions(container, cfg) {
       onCloseLightbox: c.onCloseLightbox
     },
     onImagePeek: nextPeek => {
-      UI[spec.peekImageKey] = nextPeek ? entryId : '';
-      if (c.pageState) c.pageState.peekImageEntryId = nextPeek ? entryId : '';
+      setPageEntryImagePeek(pageState, entryId, nextPeek);
       if (typeof c.onImagePeek === 'function') c.onImagePeek(nextPeek);
     },
     extraBindings: reader => {
@@ -626,15 +608,16 @@ function creatureResourceBindDetailActions(container, cfg) {
 function creatureResourceCreateMaterialCodexPage(ctx, renderEditBtn) {
   const baseCtx = ctx || {};
 
-  function render(liveCtx, shell, pageState, extraOpts) {
+  function resolveContext(liveCtx, rawPageState) {
     const c = liveCtx || baseCtx;
     const UI = c.UI || {};
     const opts = c.opts || {};
     const api = opts.api;
-    const stateBag = pageState || { search: '', selectedId: '', filterValues: { status: 'all', category: 'all', grade: 'all' } };
+    const stateBag = creatureResourceEnsureBags(UI, rawPageState || { search: '', selectedId: '', filterValues: { status: 'all', category: 'all', grade: 'all' } }, 'material');
+    if (!stateBag.filterValues.status) stateBag.filterValues.status = 'all';
+    if (!stateBag.filterValues.category) stateBag.filterValues.category = 'all';
+    if (!stateBag.filterValues.grade) stateBag.filterValues.grade = 'all';
     const sortMode = resolveCodexDomainSortMode(UI, 'material', stateBag);
-    if (!stateBag.filterValues) stateBag.filterValues = { status: 'all', category: 'all', grade: 'all' };
-    creatureResourceEnsureBags(UI, stateBag, 'material');
 
     const cat = api && api.domains && api.domains.getCatalog ? api.domains.getCatalog('material') : null;
     const entries = ((cat && (cat.enabled || cat.all)) || []).filter(entry =>
@@ -642,11 +625,15 @@ function creatureResourceCreateMaterialCodexPage(ctx, renderEditBtn) {
     );
     const codex = awLoreCachedDomainCodex(api, 'material', null) || {};
     const naturalSeen = new Set([...(codex.seen || []), ...Object.keys(codex.unlocked || {})]);
-    const isMaterialKnown = entry => creatureResourceRecordState(entry, {
+    const recordOf = entry => creatureResourceRecordState(entry, {
       seen: naturalSeen,
+      unlocked: codex.unlocked,
+      codexManualUnlocked: codex.manualUnlocked,
       manualUnlocked: UI.materialManualUnlocked,
-      manualLights: UI.materialManualLights
-    }).known;
+      manualLights: UI.materialManualLights,
+      revokedManual: UI.materialRevokedManual
+    });
+    const isMaterialKnown = entry => recordOf(entry).known;
 
     const state = awLoreCachedEvaluatedState(api, 'material', null) || {};
     const resources = [...(state.materials || []), ...(state.rows || []).filter(row => row && (!row.domain || row.domain === 'material'))];
@@ -679,11 +666,7 @@ function creatureResourceCreateMaterialCodexPage(ctx, renderEditBtn) {
       mode: sortMode,
       extractMeta: (entry, catalogIndex) => {
         const entryId = creatureResourceEntryId(entry);
-        const record = creatureResourceRecordState(entry, {
-          seen: naturalSeen,
-          manualUnlocked: UI.materialManualUnlocked,
-          manualLights: UI.materialManualLights
-        });
+        const record = recordOf(entry);
         const peek = creatureResourcePeekState(UI, stateBag, 'material', entryId);
         return creatureResourceBuildSortMeta(entry, {
           domainHint: 'material',
@@ -695,238 +678,219 @@ function creatureResourceCreateMaterialCodexPage(ctx, renderEditBtn) {
       }
     });
 
-    const selected = list.find(entry => entry.id === stateBag.selectedId || entry.name === stateBag.selectedId) || list[0] || null;
+    const selected = list.find(entry => creatureResourceEntryId(entry) === stateBag.selectedId || entry.id === stateBag.selectedId || entry.name === stateBag.selectedId) || list[0] || null;
     const selectedId = selected ? creatureResourceEntryId(selected) : '';
     if (selected) {
-      if (stateBag.selectedId !== selectedId && stateBag.peekEntryId && stateBag.peekEntryId !== selectedId) {
-        creatureResourceClearPeek(UI, stateBag, 'material');
+      if (stateBag.peek.entryId && stateBag.peek.entryId !== selectedId) {
+        clearPagePeek(stateBag);
       }
       stateBag.selectedId = selectedId;
     }
-    const selectedRecord = selected ? creatureResourceRecordState(selected, {
-      seen: naturalSeen,
-      manualUnlocked: UI.materialManualUnlocked,
-      manualLights: UI.materialManualLights
-    }) : { natural: false, manual: false, known: false };
-    const selectedPeek = creatureResourcePeekState(UI, stateBag, 'material', selectedId);
-    if (!selectedPeek.target && selectedPeek.fields.size > 0) selectedPeek.fields.clear();
-
     const pureChassis = readPureChassisGuard(opts);
     const occultEnabled = creatureResourceReadOccultEnabledFlag(api);
-    const rerender = () => {
-      if (typeof c.savePrefs === 'function') c.savePrefs();
-      if (typeof c.renderCodexModal === 'function') c.renderCodexModal(true);
-      else if (typeof c.requestRender === 'function') c.requestRender(true);
-    };
     const collectedCount = entries.filter(entry => isMaterialKnown(entry)).length;
-    const headKey = `material|${collectedCount}/${entries.length}|${Boolean(stateBag.browseAll)}|${pureChassis}|${Boolean(UI.codexDevOpen)}|${Boolean(UI.codexCovenantOpen)}|${UI.codexTheme || 'journal'}`;
-    const header = updateWorkbenchShellHeader(shell, {
-      ctx: c,
-      domainId: 'material',
-      headKey,
-      force: Boolean(extraOpts && extraOpts.domainChanged),
-      sharedActions: true,
-      closeAriaLabel: '关闭材料图鉴',
-      titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 <span class="aw-note-muted">材料图鉴</span> <span class="aw-tag-pill">已收录 ${collectedCount}/${entries.length}</span></div>`,
-      pageActionsHtml: '<button type="button" class="aw-chip" data-aw-material-reset="1">全部重置</button>',
-      browseToggle: {
-        pressed: Boolean(stateBag.browseAll),
-        dataAttribute: 'data-aw-material-browse="1"',
-        onToggle: () => {
-          stateBag.browseAll = !stateBag.browseAll;
-          creatureResourceClearPeek(UI, stateBag, 'material');
-          rerender();
-        }
-      },
-      onRender: rerender
-    });
-    if (header && shell.headDiv) {
-      const resetAllBtn = shell.headDiv.querySelector('[data-aw-material-reset]');
-      if (resetAllBtn) {
-        resetAllBtn.onclick = ev => {
-          if (ev && ev.stopPropagation) ev.stopPropagation();
-          if (!confirmCodexReset(UI, '重置材料图鉴的手动补录、临时偷看与单次投递？自然收录记录会保留。')) return;
-          revokeCodexManualEntries(UI, opts, 'material');
-          creatureResourceClearPeek(UI, stateBag, 'material');
-          stateBag.browseAll = false;
-          setCodexDomainSortMode(UI, 'material', 'prob_desc', stateBag);
-          for (const cue of api && api.injection && api.injection.getNextTurnCues ? api.injection.getNextTurnCues() : []) {
-            if (cue && cue.domain === 'material') toggleCodexCue(UI, opts, 'material', cue.entryId);
-          }
-          rerender();
-        };
-      }
-    }
-    if (renderStudioSubviewIfActive(shell, c, extraOpts)) return;
-
-    const filterKey = `material|${status}|${categoryFilter}|${gradeFilter}|${q}|${categories.join(',')}|${grades.join(',')}|sort:${sortMode}`;
-    updateWorkbenchFilterBar(shell, {
-      visible: true,
-      filterKey,
-      force: Boolean(extraOpts && extraOpts.domainChanged),
-      searchPlaceholder: '搜材料、大区、子区或城名…',
-      searchValue: stateBag.search || '',
-      sort: {
-        domainId: 'material',
-        value: sortMode,
-        onChange: nextMode => {
-          setCodexDomainSortMode(UI, 'material', nextMode, stateBag);
-          rerender();
-        }
-      },
-      controls: [
-        ...[['all', '全部'], ['seen', '已收录'], ['locked', '未收录'], ['here', '本区可遇']].map(([id, label]) => ({
-          id,
-          label,
-          active: status === id,
-          attrName: 'data-aw-material-status',
-          attrValue: id
-        })),
-        { type: 'select', key: 'category', label: '分类', attrName: 'data-aw-material-filter', value: categoryFilter, options: [['all', '全部'], ...categories.map(v => [v, v])] },
-        { type: 'select', key: 'grade', label: '品质', attrName: 'data-aw-material-filter', value: gradeFilter, options: [['all', '全部'], ...grades.map(v => [v, v])] }
-      ],
-      handlers: {
-        chipAttr: 'data-aw-material-status',
-        selectAttr: 'data-aw-material-filter',
-        onChipClick: id => {
-          stateBag.filterValues.status = id;
-          creatureResourceClearPeek(UI, stateBag, 'material');
-          rerender();
-        },
-        onSelectChange: (key, value) => {
-          stateBag.filterValues[key] = value;
-          creatureResourceClearPeek(UI, stateBag, 'material');
-          rerender();
-        }
-      }
-    });
-
-    const items = list.map(entry => {
-      const entryId = creatureResourceEntryId(entry);
-      const record = creatureResourceRecordState(entry, {
-        seen: naturalSeen,
-        manualUnlocked: UI.materialManualUnlocked,
-        manualLights: UI.materialManualLights
-      });
-      const peek = creatureResourcePeekState(UI, stateBag, 'material', entryId);
-      return creatureResourceBuildDirectoryItem({
-        kind: 'material',
-        api,
-        entry,
-        id: entryId,
-        known: record.known,
-        browseAll: stateBag.browseAll,
-        peeked: !record.known && peek.target && (peek.full || peek.title),
-        resource: resourceMap.get(entry.name),
-        active: selectedId === entryId
-      });
-    });
-
-    const buildDetail = entry => {
-      if (!entry) return { entry: null, entryId: '', detail: null, html: '<div class="aw-note-muted">点击左侧材料查看详情。</div>' };
-      const entryId = creatureResourceEntryId(entry);
-      const record = creatureResourceRecordState(entry, {
-        seen: naturalSeen, manualUnlocked: UI.materialManualUnlocked, manualLights: UI.materialManualLights
-      });
-      const peek = creatureResourcePeekState(UI, stateBag, 'material', entryId);
-      if (!peek.target && peek.fields.size > 0) peek.fields.clear();
-      const hasPoolApi = Boolean(api && api.pool && (api.pool.getItemPolicy || api.pool.setItemMode));
-      const policy = hasPoolApi
-        ? (awLoreCachedPoolPolicy(api, 'material', entryId, null) || { mode: 'normal', muted: false })
-        : { mode: 'normal', muted: false };
-      const detail = creatureResourceRenderDetail({
-        c, UI, opts, api, kind: 'material', pageState: stateBag, entry, entryId,
-        editBtnHtml: typeof renderEditBtn === 'function' ? renderEditBtn(c, entryId, entry) : undefined,
-        resource: resourceMap.get(entry.name), known: record.known, natural: record.natural, manual: record.manual,
-        browseAll: stateBag.browseAll, peek, pureChassis, occultEnabled, policy,
-        allowPoolMode: Boolean(api && api.pool && api.pool.setItemMode),
-        allowPoolMute: Boolean(api && api.pool && api.pool.toggleItemMuted)
-      });
-      return { entry, entryId, detail, record, peek, html: detail.html };
-    };
-    const bindDetail = (readerEl, built) => {
-      if (!built.entry || !built.detail) return;
-      creatureResourceBindDetailActions(readerEl, {
-        c, UI, opts, api, kind: 'material', pageState: stateBag, entry: built.entry, entryId: built.entryId,
-        known: built.record.known, natural: built.record.natural, manual: built.record.manual,
-        browseAll: stateBag.browseAll, peek: built.peek, idInfo: built.detail.idInfo, cueActive: built.detail.cueActive,
-        allowPoolMode: Boolean(api && api.pool && api.pool.setItemMode),
-        allowPoolMute: Boolean(api && api.pool && api.pool.toggleItemMuted), onRender: rerender,
-        onReset: () => {
-          revokeCodexManualEntries(UI, opts, 'material', built.entryId);
-          creatureResourceClearPeek(UI, stateBag, 'material');
-        }
-      });
-    };
-
     const eligibleMatCount = Number.isFinite(Number(state && state.eligibleCounts && state.eligibleCounts.material))
       ? Number(state.eligibleCounts.material)
       : resources.length;
     const guaranteedMatCount = Array.isArray(state && state.guaranteedRefs)
       ? state.guaranteedRefs.filter(r => String(r).startsWith('material:') && !String(r).startsWith('material:plant:')).length
       : resources.filter(r => r && (r.guaranteedEffective || r.guaranteed)).length;
-    const dirConfig = {
-      items,
-      headerSlotHtml: `<div class="aw-creature-pool-summary">按需唤醒 · 天象伴生 · 本区适配数量：${eligibleMatCount}（当前伴生必现：${guaranteedMatCount}）</div>`,
-      pickAttrName: 'data-aw-material-pick',
-      emptyText: entries.length === 0 ? '未检测到已启用的《世界材料拓展》词条。' : '当前筛选条件下暂无匹配材料。',
-      onSelect: id => {
-        const next = list.find(entry => creatureResourceEntryId(entry) === id || entry.id === id || entry.name === id) || null;
-        if (!next) return;
-        const nextCanonicalId = creatureResourceEntryId(next);
-        const switched = nextCanonicalId !== stateBag.selectedId;
-        const hadMatPeek = Boolean(
-          stateBag.peekEntryId ||
-          stateBag.peekImageId ||
-          (stateBag.peekFields && stateBag.peekFields.size > 0) ||
-          UI.materialPeekEntryId ||
-          UI.materialPeekImageId ||
-          (UI.materialPeekFields && UI.materialPeekFields.size > 0)
-        );
-        if (switched) creatureResourceClearPeek(UI, stateBag, 'material');
-        stateBag.selectedId = nextCanonicalId;
-        if (switched && hadMatPeek) {
-          rerender();
-          return;
-        }
-        const renderSelected = () => {
-          const built = buildDetail(next);
-          const mounted = updateCodexReaderSelection(shell, dirConfig, built.entryId, built.html);
-          bindDetail(mounted.readerEl, built);
-        };
-        if (extraOpts && extraOpts.codexCache) awLoreWithCodexCache(extraOpts.codexCache, renderSelected);
-        else renderSelected();
-      }
+
+    return {
+      c, UI, opts, api, stateBag, sortMode, entries, list, resources, resourceMap,
+      recordOf, isMaterialKnown, q, status, categoryFilter, gradeFilter, categories, grades,
+      selected, selectedId, pureChassis, occultEnabled, collectedCount, eligibleMatCount, guaranteedMatCount
     };
-    const initialDetail = buildDetail(selected);
-    const { readerEl } = mountWorkbenchSplitPanes(shell, c, { entryKey: initialDetail.entryId, readerHtml: initialDetail.html, dirCfg: dirConfig });
-    bindDetail(readerEl, initialDetail);
   }
 
-  return {
+  function buildDetail(d, entry) {
+    if (!entry) return { entry: null, entryId: '', detail: null, html: '<div class="aw-note-muted">点击左侧材料查看详情。</div>' };
+    const { c, UI, opts, api, stateBag, resourceMap, recordOf, pureChassis, occultEnabled } = d;
+    const entryId = creatureResourceEntryId(entry);
+    const record = recordOf(entry);
+    const peek = creatureResourcePeekState(UI, stateBag, 'material', entryId);
+    if (!peek.target && peek.fields.size > 0) peek.fields.clear();
+    const hasPoolApi = Boolean(api && api.pool && (api.pool.getItemPolicy || api.pool.setItemMode));
+    const policy = hasPoolApi
+      ? (awLoreCachedPoolPolicy(api, 'material', entryId, null) || { mode: 'normal', muted: false })
+      : { mode: 'normal', muted: false };
+    const detail = creatureResourceRenderDetail({
+      c, UI, opts, api, kind: 'material', pageState: stateBag, entry, entryId,
+      editBtnHtml: typeof renderEditBtn === 'function' ? renderEditBtn(c, entryId, entry) : undefined,
+      resource: resourceMap.get(entry.name), known: record.known, natural: record.natural, manual: record.manual,
+      browseAll: stateBag.browseAll, peek, pureChassis, occultEnabled, policy,
+      allowPoolMode: Boolean(api && api.pool && api.pool.setItemMode),
+      allowPoolMute: Boolean(api && api.pool && api.pool.toggleItemMuted)
+    });
+    return { entry, entryId, detail, record, peek, html: detail.html };
+  }
+
+  const page = {
     id: 'material',
     label: '材料',
     title: '材料图鉴',
     order: 40,
     isVisible: () => true,
-    initialState: () => ({ search: '', selectedId: '', filterValues: { status: 'all', category: 'all', grade: 'all' } }),
+    resolveStudioDomain: () => 'material',
+    initialState: () => ensureCanonicalPageState({ search: '', selectedId: '', filterValues: { status: 'all', category: 'all', grade: 'all' } }),
     onOpenTerm(name, state) {
       if (state) {
         state.selectedId = name;
         state.search = '';
       }
     },
-    applySelection(derived, pageState, liveCtx, selectedId) {
-      const rows = derived && (derived.entries || derived.list || derived.resources) || [];
+    resolveContext,
+    applySelection(d, pageState, liveCtx, selectedId) {
+      const rows = (d && (d.list || d.entries || d.resources)) || [];
       const id = String(selectedId || '');
       const next = rows.find(entry => entry && [creatureResourceEntryId(entry), entry.id, entry.name].some(key => key != null && String(key) === id)) || null;
       if (!next || !pageState) return;
       const canonicalId = creatureResourceEntryId(next);
-      if (pageState.selectedId !== canonicalId) creatureResourceClearPeek((liveCtx && liveCtx.UI) || baseCtx.UI, pageState, 'material');
+      if (pageState.selectedId !== canonicalId) clearPagePeek(pageState);
       pageState.selectedId = canonicalId;
+      if (d) {
+        d.selected = next;
+        d.selectedId = canonicalId;
+      }
     },
-    render
+    units: {
+      header: (d, stateBag, liveCtx, extraOpts) => ({
+        headKey: `material|${d.collectedCount}/${d.entries.length}|${Boolean(d.stateBag.browseAll)}|${d.pureChassis}|${Boolean(d.UI.codexDevOpen)}|${Boolean(d.UI.codexCovenantOpen)}|${d.UI.codexTheme || 'journal'}`,
+        force: Boolean(extraOpts && extraOpts.domainChanged),
+        closeAriaLabel: '关闭材料图鉴',
+        titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 <span class="aw-note-muted">材料图鉴</span> <span class="aw-tag-pill">已收录 ${d.collectedCount}/${d.entries.length}</span></div>`,
+        pageActionsHtml: '<button type="button" class="aw-chip" data-aw-decl-act="0" data-aw-material-reset="1">全部重置</button>',
+        browseToggle: {
+          pressed: Boolean(d.stateBag.browseAll),
+          dataAttribute: 'data-aw-material-browse="1"',
+          onToggle: () => {
+            d.stateBag.browseAll = !d.stateBag.browseAll;
+            clearPagePeek(d.stateBag);
+            if (typeof d.c.savePrefs === 'function') d.c.savePrefs();
+            if (typeof d.c.renderCodexModal === 'function') d.c.renderCodexModal(true);
+            else if (typeof d.c.requestRender === 'function') d.c.requestRender(true);
+          }
+        },
+        actions: [{
+          label: '全部重置',
+          onClick: () => {
+            if (!confirmCodexReset(d.UI, '重置材料图鉴的手动补录、临时偷看与单次投递？自然收录记录会保留。')) return;
+            revokeCodexManualEntries(d.UI, d.opts, 'material');
+            clearPagePeek(d.stateBag);
+            d.stateBag.browseAll = false;
+            setCodexDomainSortMode(d.UI, 'material', 'prob_desc', d.stateBag);
+            for (const cue of d.api && d.api.injection && d.api.injection.getNextTurnCues ? d.api.injection.getNextTurnCues() : []) {
+              if (cue && cue.domain === 'material') toggleCodexCue(d.UI, d.opts, 'material', cue.entryId);
+            }
+            if (typeof d.c.savePrefs === 'function') d.c.savePrefs();
+          }
+        }]
+      }),
+      filters: (d, stateBag, liveCtx, extraOpts) => ({
+        filterKey: `material|${d.status}|${d.categoryFilter}|${d.gradeFilter}|${d.q}|${d.categories.join(',')}|${d.grades.join(',')}|sort:${d.sortMode}`,
+        force: Boolean(extraOpts && extraOpts.domainChanged),
+        searchPlaceholder: '搜材料、大区、子区或城名…',
+        chipAttr: 'data-aw-material-status',
+        selectAttr: 'data-aw-material-filter',
+        sort: {
+          domainId: 'material',
+          value: d.sortMode,
+          onChange: nextMode => {
+            setCodexDomainSortMode(d.UI, 'material', nextMode, d.stateBag);
+            if (typeof d.c.savePrefs === 'function') d.c.savePrefs();
+          }
+        },
+        controls: [
+          ...[['all', '全部'], ['seen', '已收录'], ['locked', '未收录'], ['here', '本区可遇']].map(([id, label]) => ({
+            id,
+            label,
+            active: d.status === id,
+            attrName: 'data-aw-material-status',
+            attrValue: id
+          })),
+          { type: 'select', key: 'category', label: '分类', attrName: 'data-aw-material-filter', value: d.categoryFilter, options: [['all', '全部'], ...d.categories.map(v => [v, v])] },
+          { type: 'select', key: 'grade', label: '品质', attrName: 'data-aw-material-filter', value: d.gradeFilter, options: [['all', '全部'], ...d.grades.map(v => [v, v])] }
+        ],
+        onChipClick: id => {
+          d.stateBag.filterValues.status = id;
+          clearPagePeek(d.stateBag);
+          if (typeof d.c.savePrefs === 'function') d.c.savePrefs();
+        },
+        onSelectChange: (key, value) => {
+          d.stateBag.filterValues[key] = value;
+          clearPagePeek(d.stateBag);
+          if (typeof d.c.savePrefs === 'function') d.c.savePrefs();
+        }
+      }),
+      directory: d => {
+        const items = d.list.map(entry => {
+          const entryId = creatureResourceEntryId(entry);
+          const record = d.recordOf(entry);
+          const peek = creatureResourcePeekState(d.UI, d.stateBag, 'material', entryId);
+          return creatureResourceBuildDirectoryItem({
+            kind: 'material',
+            api: d.api,
+            entry,
+            id: entryId,
+            known: record.known,
+            browseAll: d.stateBag.browseAll,
+            peeked: !record.known && peek.target && (peek.full || peek.title),
+            resource: d.resourceMap.get(entry.name),
+            active: d.selectedId === entryId
+          });
+        });
+        return {
+          items,
+          skipAutoSort: true,
+          headerSlotHtml: `<div class="aw-creature-pool-summary">按需唤醒 · 天象伴生 · 本区适配数量：${d.eligibleMatCount}（当前伴生必现：${d.guaranteedMatCount}）</div>`,
+          pickAttrName: 'data-aw-material-pick',
+          emptyText: d.entries.length === 0 ? '未检测到已启用的《世界材料拓展》词条。' : '当前筛选条件下暂无匹配材料。',
+          onSelect: id => {
+            const next = d.list.find(entry => creatureResourceEntryId(entry) === id || entry.id === id || entry.name === id) || null;
+            if (!next) return id;
+            const canonicalId = creatureResourceEntryId(next);
+            if (canonicalId !== d.stateBag.selectedId) clearPagePeek(d.stateBag);
+            d.stateBag.selectedId = canonicalId;
+            return canonicalId;
+          }
+        };
+      },
+      article: d => {
+        const built = buildDetail(d, d.selected);
+        if (!built.entry || !built.detail) {
+          return { emptyHtml: built.html, skipDefaultDetailBindings: true, hideEditBtn: true };
+        }
+        return {
+          cardHtml: built.html,
+          entry: built.entry,
+          entryId: built.entryId,
+          skipDefaultDetailBindings: true,
+          hideEditBtn: true,
+          afterMount: (readerEl, shell, postDerived, pageState, liveCtx, requestRender) => {
+            const rerender = () => {
+              if (typeof d.c.savePrefs === 'function') d.c.savePrefs();
+              requestRender(true);
+            };
+            creatureResourceBindDetailActions(readerEl, {
+              c: d.c, UI: d.UI, opts: d.opts, api: d.api, kind: 'material', pageState: d.stateBag,
+              entry: built.entry, entryId: built.entryId,
+              known: built.record.known, natural: built.record.natural, manual: built.record.manual,
+              browseAll: d.stateBag.browseAll, peek: built.peek, idInfo: built.detail.idInfo, cueActive: built.detail.cueActive,
+              allowPoolMode: Boolean(d.api && d.api.pool && d.api.pool.setItemMode),
+              allowPoolMute: Boolean(d.api && d.api.pool && d.api.pool.toggleItemMuted),
+              onRender: rerender,
+              onReset: () => {
+                clearPagePeek(d.stateBag);
+                resetCodexManualEntry(d.UI, d.opts, 'material', built.entryId);
+              }
+            });
+          }
+        };
+      }
+    }
   };
+
+  return bindDeclarativePageRender(page, baseCtx);
 }
 
 module.exports = {

@@ -60,18 +60,30 @@ function pickWeighted(candidates, rVal, chasedSet, blacklistSet) {
   return pickPoolRow(rows, rVal, total)?.entry || null;
 }
 
-function evaluateCandidatePolicy(entry, policy = {}, channelExpectation) {
-  if (!entry || entry.disabled === true || entry.disable === true) return { eligible: false, reason: 'disabled', weight: 0 };
-  if (entry.admission?.poolEligible === false) return { eligible: false, reason: 'pool_ineligible', weight: 0 };
-  if (channelExpectation && entry.admission?.channel && entry.admission.channel !== channelExpectation) {
-    return { eligible: false, reason: 'channel_mismatch', weight: 0 };
-  }
-  const id = entry.id ?? entry.codexId ?? entry.name;
-  if (policy.mutedIds?.includes?.(id) || policy.mutedSet?.has?.(id)) return { eligible: false, reason: 'muted', weight: 0 };
-  const mode = policy.modes?.[id];
-  const weight = mode === 'down' || mode === 'downweight' ? BLACKLIST_WEIGHT
+function compileCandidatePolicy(entry, policy = {}, options = {}) {
+  const ref = options.entryRef || { domain: options.domain || entry?.domain || null,
+    subkind: options.subkind || entry?.subkind || undefined,
+    entryId: String(entry?.entryId ?? entry?.id ?? entry?.codexId ?? entry?.w3Id ?? entry?.name ?? '') };
+  const id = ref.entryId;
+  const channel = entry?.admission?.channel || options.channel || 'random';
+  const mode = policy.modes?.[id] || 'normal';
+  const muted = Boolean(policy.mutedIds?.includes?.(id) || policy.mutedSet?.has?.(id));
+  const disabled = !entry || entry.disabled === true || entry.disable === true || entry.enabled === false;
+  const regionScope = options.regionScope || policy.regionScopes?.[id] || null;
+  let reason = disabled ? 'disabled' : entry.admission?.poolEligible === false ? 'pool_ineligible'
+    : muted ? 'muted' : 'eligible';
+  if (reason === 'eligible' && options.channelExpectation && channel !== options.channelExpectation
+      && !(channel === 'impact_only' && options.channelExpectation === 'impact')) reason = 'channel_mismatch';
+  if (reason === 'eligible' && entry.admission?.channel === 'impact_only' && options.channelExpectation !== 'impact') reason = 'channel_mismatch';
+  const multiplier = mode === 'down' || mode === 'downweight' ? BLACKLIST_WEIGHT
     : mode === 'up' || mode === 'upweight' ? POOL_BOOST_WEIGHT : 1;
-  return { eligible: true, reason: 'eligible', weight };
+  return { entryRef: ref, channel, regionScope, mode, muted, disabled, eligible: reason === 'eligible',
+    reason, multiplier, weight: reason === 'eligible' ? multiplier : 0 };
+}
+
+function evaluateCandidatePolicy(entry, policy = {}, channelExpectation) {
+  const result = compileCandidatePolicy(entry, policy, { channelExpectation });
+  return { eligible: result.eligible, reason: result.reason, weight: result.weight };
 }
 
 function drawSingleWithBlank(rows, roll, blankWeight = 0, audit = {}) {
@@ -123,6 +135,6 @@ function recentPoolIds(history, msgId, field, limit = 3) {
 
 module.exports = {
   hashStr, rand01, BLACKLIST_WEIGHT, getCandidateWeight, resolvePoolPolicy, pickPoolRow, pickWeighted,
-  evaluateCandidatePolicy, drawSingleWithBlank, drawWithoutReplacement, buildPoolDrawAudit,
+  evaluateCandidatePolicy, compileCandidatePolicy, drawSingleWithBlank, drawWithoutReplacement, buildPoolDrawAudit,
   scanPriorWindow, recentPoolIds
 };

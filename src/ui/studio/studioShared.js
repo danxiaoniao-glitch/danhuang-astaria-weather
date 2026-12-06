@@ -1005,6 +1005,77 @@ function bindStudioWorldbookEvents(formDiv, form, onModeChange) {
   }
 }
 
+function runStudioSaveTransaction(spec = {}) {
+  const {
+    opts,
+    domainId,
+    statusDomainId,
+    form,
+    payload,
+    formDiv,
+    previewDiv,
+    setActiveStatus,
+    syncSavedEntryToCodex,
+    renderPreview,
+    missingNameMsg,
+    missingApiMsg,
+    diagnostics,
+    customSaveFn,
+    formatSuccessMsg,
+    onAfterSuccess
+  } = spec;
+  const targetStatusDomain = statusDomainId || domainId;
+  const reportStatus = msg => {
+    if (typeof setActiveStatus === 'function') setActiveStatus(formDiv, targetStatusDomain, msg);
+    else if (form) {
+      form.statusMsg = msg;
+      const stEl = formDiv && formDiv.querySelector ? formDiv.querySelector('[data-aw-dev-status]') : null;
+      if (stEl) stEl.textContent = msg;
+    }
+  };
+  if (missingNameMsg && (!payload || !payload.name)) {
+    reportStatus(missingNameMsg);
+    return Promise.resolve({ ok: false });
+  }
+  const activeDiags = Array.isArray(diagnostics) ? diagnostics : (form && Array.isArray(form._lastDiagnostics) ? form._lastDiagnostics : []);
+  const firstErr = activeDiags.find(d => d && d.severity === 'error');
+  if ((form && form._lastCanSave === false) || firstErr) {
+    reportStatus(typeof spec.formatDiagError === 'function' ? spec.formatDiagError(firstErr) : `规则校验未通过（${firstErr ? firstErr.message : '存在错误'}），已阻断保存`);
+    return Promise.resolve({ ok: false });
+  }
+  const hasApiSave = Boolean(opts && opts.api && opts.api.authoring && typeof opts.api.authoring.saveEntry === 'function');
+  if (!hasApiSave && typeof customSaveFn !== 'function') {
+    reportStatus(missingApiMsg || '当前环境缺少 authoring.saveEntry 接口');
+    return Promise.resolve({ ok: false });
+  }
+  const savePromise = hasApiSave
+    ? opts.api.authoring.saveEntry(domainId, payload)
+    : customSaveFn(payload);
+  return Promise.resolve(savePromise).then(res => {
+    if (!res || !res.ok) {
+      if (form && res && Array.isArray(res.diagnostics) && res.diagnostics.length) {
+        form._exportErrorDiagnostics = res.diagnostics;
+        if (typeof renderPreview === 'function') renderPreview(previewDiv, form, true);
+      }
+      const firstDiag = res && Array.isArray(res.diagnostics) && res.diagnostics.find(d => d && d.severity === 'error');
+      reportStatus((res && res.error) || (firstDiag && firstDiag.message) || spec.defaultErrorMsg || '写入失败：存在未修正的规则错误');
+      return res || { ok: false };
+    }
+    if (typeof syncSavedEntryToCodex === 'function' && payload && payload.name && targetStatusDomain !== '__manifest__') {
+      syncSavedEntryToCodex(domainId, payload.name);
+    }
+    const successMsg = typeof formatSuccessMsg === 'function'
+      ? formatSuccessMsg(res)
+      : `✓ 已${res.replaced ? '更新' : '新增'} ${res.entryName} -> ${res.bookName || res.book || ''}`;
+    reportStatus(successMsg);
+    if (typeof onAfterSuccess === 'function') onAfterSuccess(res, successMsg, reportStatus);
+    return res;
+  }).catch(error => {
+    reportStatus(`保存失败：${(error && error.message) || error}`);
+    return { ok: false, error: (error && error.message) || String(error) };
+  });
+}
+
 module.exports = {
   STUDIO_CODEX_THEMES,
   STUDIO_RULE_FORMATS,
@@ -1033,6 +1104,7 @@ module.exports = {
   renderStudioExportedJsonBlock,
   renderStudioWorldbookSection,
   bindStudioWorldbookEvents,
+  runStudioSaveTransaction,
   resolveStudioEffectiveGeo,
   resolveStudioGeoRevision,
   resolveStudioRegionOptions,

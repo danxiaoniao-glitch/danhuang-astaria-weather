@@ -537,7 +537,25 @@ function evaluateUpdateState(params) {
   };
 }
 
+function getVersionState(opts = {}) {
+  const report = evaluateUpdateState(opts);
+  const dto = {
+    scriptVersion: report.scriptVersion,
+    worldbookVersion: report.wbReport?.installedWorldbook || report.worldbookVersion,
+    minRequiredVersion: report.wbReport?.minWorldbook || report.minWorldbookVersion,
+    remoteVersion: report.latestFrontend?.raw || null,
+    status: report.wbReport?.status || (report.remoteOk ? 'checked' : 'unknown'),
+    compatible: report.wbReport?.status === 'matched' || report.wbReport?.status === 'wb_outdated'
+      ? report.wbReport.status === 'matched' : Boolean(report.compatibleFrontend),
+    unversionedFallback: Boolean(report.wbReport && !report.wbReport.installedWorldbook
+      && report.wbReport.installedWorldbookLabel === '旧版(未标版本)')
+  };
+  for (const value of Object.values(dto)) if (value && typeof value === 'object') Object.freeze(value);
+  return Object.freeze(dto);
+}
+
 module.exports = {
+  getVersionState,
   SCRIPT_VERSION,
   WORLDBOOK_VERSION,
   MIN_WORLDBOOK_VERSION,

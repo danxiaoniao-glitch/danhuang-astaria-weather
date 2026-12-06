@@ -75,20 +75,43 @@ function parseIndentedFields(text, options = {}) {
   return { roots, children, lineEntries, warnings, lineCount: lines.length, source };
 }
 
+const DOSSIER_HIDDEN_TAG = /^(?:recorder_thinking|thinking|thought|think|cot|reasoning|analysis|tp|system|prompt|injection|hidden|script|style|details|summary|updatevariable|jsonpatch|tool(?:_call|_result)?|weather_current|weather_lore|world_materials|creature_ecology|memo_page_shown|char_info|stat_data|variable(?:s|_update)?|worldbook|internal)$/i;
+
+// Scan boundaries before selecting gametxt. This deliberately prevents a gametxt
+// nested inside analysis/thinking from becoming visible to any caller.
+function readVisibleDossierText(text, preferGameText = true) {
+  const source = String(text ?? '');
+  if (!source) return '';
+  const tokens = /<!--[\s\S]*?(?:-->|$)|<%[\s\S]*?(?:%>|$)|```[\s\S]*?(?:```|$)|<\/?([\w-]+)\b[^>]*(?:>|$)/g;
+  const stack = [];
+  let cursor = 0;
+  let visible = '';
+  for (const token of source.matchAll(tokens)) {
+    if (!stack.length) visible += source.slice(cursor, token.index);
+    cursor = token.index + token[0].length;
+    const tag = token[1]?.toLowerCase();
+    if (!tag) continue;
+    if (DOSSIER_HIDDEN_TAG.test(tag.replace(/-/g, '_'))) {
+      if (token[0].startsWith('</')) {
+        if (stack[stack.length - 1] === tag) stack.pop();
+      } else if (!token[0].endsWith('/>')) stack.push(tag);
+      if (!stack.length) visible += ' ';
+    } else if (!stack.length) {
+      visible += tag === 'gametxt' ? token[0] : ' ';
+    }
+  }
+  if (!stack.length) visible += source.slice(cursor);
+  if (!preferGameText) return visible.replace(/<\/?gametxt\b[^>]*>/gi, ' ').trim();
+  const bodies = [...visible.matchAll(/<gametxt\b[^>]*>([\s\S]*?)<\/gametxt>/gi)];
+  return (bodies.length ? bodies.map(match => match[1]).join('\n') : visible.replace(/<\/?gametxt\b[^>]*>/gi, ' ')).trim();
+}
+
 function stripNonNarrativeBlocks(text) {
-  return String(text || '')
-    .replace(/<(recorder_thinking|thinking|thought|think|cot|reasoning|analysis|tp|weather_current|weather_lore|details|summary)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
-    .replace(/<(?:recorder_thinking|thinking|thought|think|cot|reasoning|analysis|tp|weather_current|weather_lore|details|summary)\b[^>]*>[\s\S]*$/i, ' ');
+  return readVisibleDossierText(text, false);
 }
 
 function readNarrativeStoryBody(rawText) {
-  const raw = String(rawText || '');
-  if (!raw) return '';
-  const gametxtMatches = [];
-  const gmRe = /<gametxt\b[^>]*>([\s\S]*?)<\/gametxt>/gi;
-  let match;
-  while ((match = gmRe.exec(raw)) !== null) if (match[1]) gametxtMatches.push(match[1]);
-  return stripNonNarrativeBlocks(gametxtMatches.length ? gametxtMatches.join('\n') : raw).trim();
+  return readVisibleDossierText(rawText, true);
 }
 
 function extractNarrativeBodyForCodex(rawText) {
@@ -113,6 +136,7 @@ module.exports = {
   splitStorySections,
   parseIndentedFields,
   stripNonNarrativeBlocks,
+  readVisibleDossierText,
   readNarrativeStoryBody,
   extractNarrativeBodyForCodex,
   readRecentSignalChat

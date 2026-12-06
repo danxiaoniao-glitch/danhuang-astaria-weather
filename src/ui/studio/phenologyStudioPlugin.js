@@ -8,6 +8,7 @@ const {
   studioBindFormatBarEvents,
   renderStudioWorldbookSection,
   bindStudioWorldbookEvents,
+  runStudioSaveTransaction,
   resolveStudioEffectiveGeo,
   resolveSubRegionNamesList,
   parseSubRegionTextToIds
@@ -130,25 +131,18 @@ function createPhenologyStudioPlugin(deps) {
       saveP.onclick = ev => {
         ev.stopPropagation();
         const payload = buildPayload(pf, false);
-        if (!payload.name) { setActiveStatus(formDiv, 'phenology', '请填写现象名称'); return; }
-        if (!opts.api?.authoring?.saveEntry) { setActiveStatus(formDiv, 'phenology', '当前环境缺少 authoring.saveEntry 接口'); return; }
-        if (pf._lastCanSave === false) {
-          const firstErr = (pf._lastDiagnostics || []).find(d => d && d.severity === 'error');
-          setActiveStatus(formDiv, 'phenology', `规则校验未通过（${firstErr ? firstErr.message : '存在错误'}），已阻断保存`);
-          return;
-        }
-        Promise.resolve(opts.api.authoring.saveEntry('phenology', payload)).then(res => {
-          if (!res || !res.ok) {
-            if (res && Array.isArray(res.diagnostics) && res.diagnostics.length) {
-              pf._exportErrorDiagnostics = res.diagnostics;
-              renderPreview(previewDiv, pf, true);
-            }
-            const firstDiag = res && Array.isArray(res.diagnostics) && res.diagnostics.find(d => d && d.severity === 'error');
-            setActiveStatus(formDiv, 'phenology', (res && res.error) || (firstDiag && firstDiag.message) || '写入失败：存在未修正的规则错误');
-            return;
-          }
-          syncSavedEntryToCodex('phenology', payload.name);
-          setActiveStatus(formDiv, 'phenology', `✓ 已${res.replaced ? '更新' : '新增'}现象 ${res.entryName} -> ${res.bookName || res.book || ''}`);
+        runStudioSaveTransaction({
+          opts,
+          domainId: 'phenology',
+          form: pf,
+          payload,
+          formDiv,
+          previewDiv,
+          setActiveStatus,
+          syncSavedEntryToCodex,
+          renderPreview,
+          missingNameMsg: '请填写现象名称',
+          formatSuccessMsg: res => `✓ 已${res.replaced ? '更新' : '新增'}现象 ${res.entryName} -> ${res.bookName || res.book || ''}`
         });
       };
     }

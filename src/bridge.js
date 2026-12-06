@@ -815,7 +815,7 @@ function loadCodex(host) {
       const cv = h.getVariables({ type: 'chat' }) || {};
       const c = cv[VAR_CODEX];
       if (c && typeof c === 'object' && c.unlocked && typeof c.unlocked === 'object') {
-        const unlocked = Object.fromEntries(Object.entries(c.unlocked).filter(([, value]) => value != null));
+        const unlocked = Object.fromEntries(Object.entries(c.unlocked).filter(([, value]) => value != null && value.revoked !== true));
         return Object.assign({}, c, { unlocked });
       }
     }

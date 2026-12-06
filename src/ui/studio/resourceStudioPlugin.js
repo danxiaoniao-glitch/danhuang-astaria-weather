@@ -12,6 +12,7 @@ const {
   renderStudioExportedJsonBlock,
   renderStudioWorldbookSection,
   bindStudioWorldbookEvents,
+  runStudioSaveTransaction,
   resolveStudioRegionOptions,
   resolveStudioSubRegionOptions,
   resolveSubRegionNamesList,
@@ -283,13 +284,20 @@ function resourceStudioCreateW3ResourceStudioPlugin(domainId, deps) {
       if (save) save.onclick = ev => {
         ev.stopPropagation();
         const payload = buildPayload(rf, false), diagnostics = resourceStudioDiagnostics(domainId, rf, null);
-        if (diagnostics.some(d => d.severity === 'error')) { setActiveStatus(formDiv, domainId, diagnostics.find(d => d.severity === 'error').message); return; }
-        if (!opts.api?.authoring?.saveEntry) { setActiveStatus(formDiv, domainId, '当前环境缺少 authoring.saveEntry 接口'); return; }
-        Promise.resolve(opts.api.authoring.saveEntry(domainId, payload)).then(res => {
-          if (!res?.ok) { setActiveStatus(formDiv, domainId, res?.error || '保存失败'); return; }
-          syncSavedEntryToCodex(domainId, payload.name);
-          setActiveStatus(formDiv, domainId, `✓ 已${res.replaced ? '更新' : '新增'}${label} ${res.entryName} -> ${res.bookName || res.book || ''}`);
-        }).catch(error => setActiveStatus(formDiv, domainId, `保存失败：${error.message || error}`));
+        runStudioSaveTransaction({
+          opts,
+          domainId,
+          form: rf,
+          payload,
+          formDiv,
+          previewDiv,
+          setActiveStatus,
+          syncSavedEntryToCodex,
+          diagnostics,
+          formatDiagError: firstErr => firstErr ? firstErr.message : '规则校验未通过',
+          defaultErrorMsg: '保存失败',
+          formatSuccessMsg: res => `✓ 已${res.replaced ? '更新' : '新增'}${label} ${res.entryName} -> ${res.bookName || res.book || ''}`
+        });
       };
     }
     return { id: domainId, ensureDraft, buildPayload, applyEntryToDraft, renderPreview, mountPane,

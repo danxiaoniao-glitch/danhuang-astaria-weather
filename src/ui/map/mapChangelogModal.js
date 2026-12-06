@@ -8,7 +8,7 @@ const {
   getUiStorage
 } = require('../host/domUtils');
 const { SCRIPT_VERSION } = require('../../versioning');
-const { resolveCodexOwnerDoc } = require('../host/docBridge');
+const { resolveCodexOwnerDoc, mountOverlayPortal } = require('../host/docBridge');
 
 const BUILT_IN_CHANGELOG_V155 = [
   '# 【版本安装须知】',
@@ -192,11 +192,15 @@ function createMapChangelogModal(ctx) {
       return;
     }
     if (!cm) {
-      cm = doc.createElement('div');
-      cm.id = '__aw_changelog_modal__';
-      cm.setAttribute('data-aw-ignore', '1');
-      if (doc !== UI.doc) cm.setAttribute('data-aw-top-portal', '1');
-      (doc.body || doc.documentElement).appendChild(cm);
+      cm = mountOverlayPortal(doc, getHost(), {
+        id: '__aw_changelog_modal__',
+        zLayer: 'CHANGELOG_MODAL',
+        attrs: {
+          'data-aw-ignore': '1',
+          ...(doc !== UI.doc ? { 'data-aw-top-portal': '1' } : {})
+        },
+        sourceDoc: UI.doc || doc
+      });
     }
     cm.onclick = ev => {
       if (ev && ev.target === cm) {

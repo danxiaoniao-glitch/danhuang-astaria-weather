@@ -350,7 +350,8 @@ function getAwCodexCss() {
       #__aw_codex_modal__[data-aw-book-view="studio"] .aw-book-spread > [data-aw-codex-body="1"] { display: flex; flex-direction: column; grid-column: 1 / -1; grid-row: 1 / -1; min-width: 0; min-height: 0; height: 100%; overflow: hidden; }
       #__aw_codex_modal__[data-aw-book-view="studio"] .aw-book-spread > [data-aw-codex-body="1"].aw-covenant-wrap { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; width: 100%; box-sizing: border-box; overflow-y: auto; }
       #__aw_codex_modal__[data-aw-book-view="studio"] .aw-book-spine-line { opacity: .48; }
-      #__aw_codex_modal__[data-aw-book-view="studio"]:has(.aw-covenant-wrap) .aw-book-spine-line { opacity: .16; }
+      #__aw_codex_modal__[data-aw-book-view="studio"]:has(.aw-covenant-wrap) .aw-book-spine-line,
+      .aw-book-spread:has(.aw-covenant-wrap) .aw-book-spine-line { opacity: 0; pointer-events: none; transition: none; }
       .aw-book-spine-line {
         position: absolute; z-index: 5; left: 50%; top: 0; bottom: 0; width: 28px; transform: translateX(-50%);
         pointer-events: none; opacity: var(--aw-book-spine-opacity);
@@ -574,10 +575,10 @@ function getAwCodexCss() {
         border-width: 0 0 0 3px; border-left-style: solid; border-radius: 0;
         font-style: italic; background: transparent;
       }
-      .aw-creature-child { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 7px; }
-      .aw-creature-child > .aw-lore-txt { flex: 1 1 85px; min-width: 0; margin: 0; }
-      .aw-creature-child-name { max-width: 100%; margin: 0; }
-      .aw-creature-items { display: grid; gap: 4px; }
+      .aw-creature-child { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+      .aw-creature-child > .aw-lore-txt { width: 100%; min-width: 0; margin: 0; line-height: 1.66; }
+      .aw-creature-child-name { max-width: 100%; margin: 0; align-self: flex-start; }
+      .aw-creature-items { display: grid; gap: 9px; }
       #__aw_codex_modal__ .aw-creature-ecology {
         border: 0; background: color-mix(in srgb, var(--theme-surface-muted, #e9dbbd) 65%, transparent);
       }
@@ -817,7 +818,7 @@ function getAwCodexCss() {
       #__aw_codex_modal__ .aw-weight-seg { display: inline-flex; align-items: center; box-sizing: border-box; height: 22px; border-radius: 999px; overflow: hidden; }
       #__aw_codex_modal__ .aw-seg-btn { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; height: 100%; padding: 0 8px; font-size: 10.5px; line-height: 1; }
       .aw-chip-row > .aw-codex-mask-actions { display: contents; margin-top: 0; }
-      [data-aw-top-portal="1"]#__aw_codex_modal__ { z-index: 2147483000; }
+      [data-aw-top-portal="1"]#__aw_codex_modal__ { z-index: 2147482920; }
       .aw-chip:disabled {
         opacity: 0.45; cursor: not-allowed;
       }

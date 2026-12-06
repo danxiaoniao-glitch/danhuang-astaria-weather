@@ -76,7 +76,11 @@ function createDomainRegistry() {
     if (!/^[a-z][a-z0-9_]*$/.test(spec?.id || '') || typeof spec.evaluate !== 'function') {
       throw new TypeError('Invalid domain descriptor');
     }
-    return domainFrozenDto({ ...spec, persistence: createDescriptorPersistence(spec.persistence),
+    const capabilities = [...new Set(spec.capabilities || [])];
+    return domainFrozenDto({ ...spec, capabilities, catalogKind: spec.catalogKind || spec.id,
+      subkind: spec.subkind ?? null, promptSlot: spec.promptSlot ?? null,
+      journal: spec.journal ?? null, codex: spec.codex ?? null, pool: spec.pool ?? null,
+      persistence: createDescriptorPersistence(spec.persistence),
       consumes: [...new Set(spec.consumes ?? spec.dependsOnDomains ?? [])] });
   }
   function registerDomain(spec) {

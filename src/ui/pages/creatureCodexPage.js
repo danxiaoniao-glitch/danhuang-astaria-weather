@@ -8,16 +8,15 @@ const {
   toggleCodexCue,
   askCodexInStory,
   revokeCodexManualEntries,
+  resetCodexManualEntry,
   openCodexConfirmDialog,
   dismissCodexConfirmDialog,
   renderEntryMaskDualActionsHtml,
   renderEntryPeekBannerHtml
 } = require('../host/overlayManager');
-const { mountWorkbenchSplitPanes, updateCodexReaderSelection } = require('../units/directoryTreeUnit');
 const { sortCodexDirectoryEntries, resolveCodexDomainSortMode, setCodexDomainSortMode } = require('../units/directorySortUnit');
 const {
   creatureResourceEnsureBags,
-  creatureResourceClearPeek,
   creatureResourceEntryId,
   creatureResourceRecordState,
   creatureResourcePeekState,
@@ -34,8 +33,7 @@ const {
 const { renderNDimViewHtml } = require('../units/ndimViewUnit');
 const {
   renderSegmentedPolicyHtml,
-  bindSegmentedPolicyEvents,
-  updateWorkbenchFilterBar
+  bindSegmentedPolicyEvents
 } = require('../units/filterToolbarUnit');
 const {
   formatCreatureSections,
@@ -45,16 +43,23 @@ const {
   awLoreCachedDomainCodex,
   awLoreCachedEvaluatedState,
   awLoreCachedPoolPolicy,
-  awLoreWithCodexCache,
   renderCodexDetailCard,
   bindCodexDetailActions
 } = require('../units/loreArticleUnit');
 const {
-  updateWorkbenchShellHeader,
-  renderStudioSubviewIfActive,
   renderEditEntryBtnHtml,
   bindDetailEditEntryAction
 } = require('../units/splitShellUnit');
+const {
+  ensureCanonicalPageState,
+  clearPagePeek,
+  peekPageEntryFull,
+  togglePageEntryTitlePeek,
+  togglePageEntryFragmentPeek,
+  setPageEntryImagePeek,
+  resolveEntryPeekView,
+  bindDeclarativePageRender
+} = require('../registry/codexPageRegistry');
 const { REGION_BY_ID } = require('../../regions');
 const { CREATURE_RARITIES, normalizeCreatureRarity } = require('../../creatures');
 function createMaterialCodexPage(ctx) {
@@ -132,7 +137,10 @@ function createCreatureCodexPage(ctx) {
       tips
     });
   }
-  function clearCreaturePeek(UI) {
+  function clearCreaturePeek(UI, pageState) {
+    if (pageState) clearPagePeek(pageState);
+    const regState = baseCtx.pageRegistry?.getPageState?.('creature');
+    if (regState && regState !== pageState) clearPagePeek(regState);
     if (!UI) return;
     if (UI.creatureCodex) {
       UI.creatureCodex.peekEntry = '';
@@ -141,24 +149,20 @@ function createCreatureCodexPage(ctx) {
         UI.creatureCodex.peekFields.clear();
       }
     }
-    UI.plantPeekEntryId = '';
-    UI.plantPeekImageId = '';
-    if (UI.plantPeekFields && typeof UI.plantPeekFields.clear === 'function') {
-      UI.plantPeekFields.clear();
-    }
   }
-  function revalidateCreatureCodexLightbox(UI, state, close = false) {
+  function revalidateCreatureCodexLightbox(UI, state, close = false, rawPageState) {
     const view = UI && UI.creatureCodex;
     const image = view && view.lightbox;
     if (!image) return;
+    const pageState = rawPageState || baseCtx.pageRegistry?.getPageState?.('creature') || null;
+    const peekView = resolveEntryPeekView(pageState, image.id, false, false);
     const canKeep = !close
       && (state?.chatRevision || 0) === image.chatRevision
       && Boolean(
         state?.unlocked?.[image.id]
         || UI?.plantManualUnlocked?.[image.id]
         || view.browseAll
-        || view.peekImageId === image.id
-        || UI?.plantPeekImageId === image.id
+        || peekView.image
       );
     if (!canKeep) {
       const lightboxDoc = image.element?.ownerDocument || UI?.codexModal?.ownerDocument || UI?.hostDoc || UI?.doc;
@@ -182,19 +186,26 @@ function createCreatureCodexPage(ctx) {
       totalCount: monsters.length + plantPool.plantCount
     };
   }
-  function renderCreatureCodexPage(liveCtx, shell, pageState, extraOpts) {
-    const selectionCache = extraOpts && extraOpts.selectionOnly ? shell._awCreatureSelectionCache : null;
+
+  function resolveContext(liveCtx, rawPageState, extraOpts) {
     const c = liveCtx || baseCtx;
     const UI = c.UI || {};
     if (!UI.creatureCodex) {
       UI.creatureCodex = {
         subkind: 'all', category: 'all', level: 'all', status: 'all', rarity: 'all',
         search: '', selected: '', browseAll: false, radarOpen: false,
-        chatRevision: 0, peekEntry: '', peekFields: new Set(), lightbox: null, pending: false
+        chatRevision: 0, lightbox: null, pending: false
       };
     }
-    if (!(UI.creatureCodex.peekFields instanceof Set)) UI.creatureCodex.peekFields = new Set();
-    creatureResourceEnsureBags(UI, null, 'plant');
+    const pageState = creatureResourceEnsureBags(UI, rawPageState, 'plant');
+    const view = UI.creatureCodex;
+    if (pageState._lastSyncedSearch !== undefined && pageState.search !== pageState._lastSyncedSearch) {
+      view.search = String(pageState.search || '');
+    } else if (view.search !== undefined && String(view.search || '') !== String(pageState.search || '')) {
+      pageState.search = String(view.search || '');
+    }
+    pageState._lastSyncedSearch = String(pageState.search || '');
+
     const opts = c.opts || {};
     const api = opts.api;
     const readCreatureState = () => awLoreCachedDomainState(api, 'creature',
@@ -208,40 +219,43 @@ function createCreatureCodexPage(ctx) {
       if (typeof c.renderCodexModal === 'function') c.renderCodexModal(force);
       else if (typeof c.requestRender === 'function') c.requestRender(force);
     };
-    const { headDiv, filterBtnsSpan, bodyDiv } = shell;
-    const view = UI.creatureCodex;
     const sortMode = resolveCodexDomainSortMode(UI, 'creature', pageState);
     const activeSubkind = (view.subkind === 'monster' || view.subkind === 'plant') ? view.subkind : 'all';
     view.subkind = activeSubkind;
-    const poolData = selectionCache && selectionCache.poolData ? selectionCache.poolData : collectCreatureUnifiedPool(c, state);
+    const poolData = collectCreatureUnifiedPool(c, state);
     const { monsters, plants, plantResourceRows, plantResourceMap, monsterCount, plantCount, totalCount } = poolData;
     const unlocked = state.unlocked || {};
     const materialCodex = awLoreCachedDomainCodex(api, 'material', null) || {};
+    const plantCodex = awLoreCachedDomainCodex(api, 'plant', null) || {};
     const materialUnlocked = materialCodex.unlocked || {};
     const materialLights = materialCodex.fragmentLights || {};
-    const materialSeenSet = new Set(Array.isArray(materialCodex.seen) ? materialCodex.seen : []);
+    const materialSeenSet = new Set([
+      ...(Array.isArray(materialCodex.seen) ? materialCodex.seen : []),
+      ...(Array.isArray(plantCodex.seen) ? plantCodex.seen : []),
+      ...Object.keys(plantCodex.unlocked || {})
+    ]);
     const modes = state.poolModes || {};
     const mutedIds = new Set(state.mutedIds || []);
     const lights = state.fragmentLights || {};
     const pureChassis = readPureChassisGuard(opts);
-    const occultEnabled = selectionCache && selectionCache.occultEnabled !== undefined
-      ? selectionCache.occultEnabled
-      : creatureResourceReadOccultEnabledFlag(api);
-    const fragmentMode = 'peek';
+    const occultEnabled = creatureResourceReadOccultEnabledFlag(api);
     const chatRevision = state.chatRevision || 0;
     if (view.chatRevision !== chatRevision) {
       view.chatRevision = chatRevision;
-      clearCreaturePeek(UI);
+      clearCreaturePeek(UI, pageState);
       dismissCodexConfirmDialog(UI);
     }
-    const plantUnlocked = Object.assign({}, unlocked, materialUnlocked);
-    const plantLights = Object.assign({}, lights, materialLights);
+    const plantUnlocked = Object.assign({}, unlocked, materialUnlocked, plantCodex.unlocked || {});
+    const plantLights = Object.assign({}, lights, materialLights, plantCodex.fragmentLights || {});
+    const plantManualBackend = Object.assign({}, state.manualUnlocked || {}, materialCodex.manualUnlocked || {}, plantCodex.manualUnlocked || {});
     const plantRecord = entry => creatureResourceRecordState(entry, {
       seen: materialSeenSet,
       unlocked: plantUnlocked,
       lights: plantLights,
+      codexManualUnlocked: plantManualBackend,
       manualUnlocked: UI.plantManualUnlocked,
-      manualLights: UI.plantManualLights
+      manualLights: UI.plantManualLights,
+      revokedManual: UI.plantRevokedManual
     });
     const isPlantKnown = entry => Boolean(entry && plantRecord(entry).known);
     const dispatchJournal = api?.codex?.dispatchJournalAction;
@@ -261,9 +275,7 @@ function createCreatureCodexPage(ctx) {
         view.pending = false;
       }
     };
-    const rows = selectionCache && selectionCache.rows
-      ? selectionCache.rows
-      : new Map((state.rows || []).filter(r => r && r.entry).map(row => [row.entry.codexId, row]));
+    const rows = new Map((state.rows || []).filter(r => r && r.entry).map(row => [row.entry.codexId, row]));
     const baseMonsterCategories = ['自然', '元素', '亚龙', '不死', '异种', '魔造', '传说级', '事件总纲'];
     const plantCategories = [...new Set(plants.map(p => formatCodexEntryIdentity(p, 'plant', false).macroCategory).filter(Boolean))];
     const categories = activeSubkind === 'plant'
@@ -274,7 +286,6 @@ function createCreatureCodexPage(ctx) {
     if (view.category && view.category !== 'all' && !categories.includes(view.category)) {
       view.category = 'all';
     }
-    const badge = entry => ({ 传说级: '传说', 事件总纲: '总纲' })[entry.category] || entry.category;
     const hiddenMonster = entry => !unlocked[entry.codexId] && !view.browseAll;
     const monsterPickKeys = new Map(monsters.map((entry, index) => [entry, unlocked[entry.codexId] ? entry.codexId : `unknown-${index}`]));
     const collectedMonsters = monsters.filter(entry => Boolean(unlocked[entry.codexId])).length;
@@ -289,7 +300,6 @@ function createCreatureCodexPage(ctx) {
     const needle = String(view.search || '').trim().toLowerCase();
     const terms = needle.split(/\s+/).filter(Boolean);
     let unifiedCandidates = [];
-    if (!selectionCache) {
     if (activeSubkind === 'all' || activeSubkind === 'monster') {
       for (const entry of monsters) {
         const idInfo = formatCodexEntryIdentity(entry, 'creature', !hiddenMonster(entry) || view.browseAll);
@@ -315,7 +325,6 @@ function createCreatureCodexPage(ctx) {
           const lower = haystack.toLowerCase();
           if (!terms.every(t => lower.includes(t))) continue;
         }
-        const row = rows.get(entry.codexId);
         unifiedCandidates.push({
           kind: 'monster',
           entry,
@@ -342,12 +351,11 @@ function createCreatureCodexPage(ctx) {
         }
         if (terms.length) {
           const hay = (known || view.browseAll)
-            ? `${entry.name} ${idInfo.fullClassification} ${entry.body || ''} ${entry.summary || ''} ${resourcePublicSearchText(entry, 'plant')}`
-            : resourcePublicSearchText(entry, 'plant');
+            ? `${entry.name} ${idInfo.fullClassification} ${entry.body || ''} ${entry.summary || ''} ${creatureResourcePublicSearchText(entry, 'plant')}`
+            : creatureResourcePublicSearchText(entry, 'plant');
           const lower = hay.toLowerCase();
           if (!terms.every(t => lower.includes(t))) continue;
         }
-        const resRow = plantResourceMap.get(entry.name) || plantResourceMap.get(pid);
         unifiedCandidates.push({
           kind: 'plant',
           entry,
@@ -365,8 +373,8 @@ function createCreatureCodexPage(ctx) {
         if (candidate.kind === 'monster') {
           const row = rows.get(entry.codexId);
           const probFrac = Number(row?.probability) || 0;
-          const peeked = Boolean(view.browseAll || view.peekEntry === entry.codexId || view.peekEntry === candidate.pickKey);
-          const revealed = Boolean(candidate.known || peeked);
+          const peekView = resolveEntryPeekView(pageState, entry.codexId, candidate.known, view.browseAll);
+          const revealed = peekView.isRevealed;
           return {
             pinTop: false,
             inHerePool: probFrac > 0,
@@ -381,250 +389,67 @@ function createCreatureCodexPage(ctx) {
         }
         const pid = creatureResourceEntryId(entry);
         const resRow = plantResourceMap.get(entry.name) || plantResourceMap.get(pid);
+        const peekView = resolveEntryPeekView(pageState, pid, candidate.known, view.browseAll);
         return creatureResourceBuildSortMeta(entry, {
           domainHint: 'plant',
           known: candidate.known,
           browseAll: view.browseAll,
-          peeked: UI.plantPeekEntryId === pid,
+          peeked: !candidate.known && peekView.target && (peekView.full || peekView.title),
           resource: resRow,
           subkindRank: 1
         }, catalogIndex);
       }
     });
-    } else {
-      unifiedCandidates = selectionCache.unifiedCandidates || [];
-    }
+
     const filteredMonsters = unifiedCandidates.filter(cItem => cItem.kind === 'monster').map(cItem => cItem.entry);
-
-    if (!selectionCache) {
-    const setupKey = JSON.stringify([
-      activeSubkind,
-      view.category,
-      view.level,
-      view.status,
-      curRarityFilter,
-      view.rarityOpen,
-      state.enabled,
-      headerCollected,
-      headerTotal,
-      monsterCount,
-      plantCount,
-      view.browseAll,
-      pureChassis,
-      chatRevision,
-      unifiedCandidates.length,
-      sortMode
-    ]);
-    const pageActionsHtml = `${canReset ? '<button type="button" class="aw-chip" data-aw-creature-fragment-reset="all" title="清除全部字段点亮与临时偷看；保留遭遇建卡，移除仅手动建卡的条目">全部重置</button>' : ''}`;
-    const subtitleSuffix = activeSubkind === 'plant' ? ' · 植物' : (activeSubkind === 'monster' ? ' · 魔物' : '');
-    const updatedHead = updateWorkbenchShellHeader(shell, {
-      ctx: c,
-      domainId: 'creature',
-      headKey: setupKey,
-      force: domainChanged,
-      sharedActions: true,
-      closeAriaLabel: '关闭生物图鉴',
-      actionsWrapClass: 'aw-creature-fragment-controls',
-      isLocked: () => Boolean(UI.creatureCodex && UI.codexConfirmDialog),
-      titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 <span class="aw-note-muted">生物图鉴${subTitleSuffix(subtitleSuffix)}</span> <span class="aw-tag-pill">已收录 ${headerCollected}/${headerTotal}</span>${state.enabled || activeSubkind === 'plant' ? '' : ' <span class="aw-tag-pill">生态已关闭</span>'}</div>`,
-      pageActionsHtml,
-      browseToggle: {
-        pressed: Boolean(view.browseAll),
-        dataAttribute: 'data-aw-creature-explore="1"',
-        onToggle: () => {
-          clearCreaturePeek(UI);
-          view.browseAll = !view.browseAll;
-          view.search = '';
-          triggerRender(true);
-          headDiv.querySelector('[data-aw-creature-explore]')?.focus?.({ preventScroll: true });
-        }
-      },
-      onRender: triggerRender
-    });
-
-    function subTitleSuffix(s) { return s || ''; }
-    if (updatedHead && headDiv) {
-      const resetAll = headDiv.querySelector('[data-aw-creature-fragment-reset="all"]');
-      if (resetAll) {
-        resetAll.onclick = ev => {
-          ev.stopPropagation();
-          if (UI.codexConfirmDialog) return;
-          if (!confirmCodexReset(UI, '重置生物图鉴（含魔物与植物）的手动点亮与临时偷看？自然收录记录会保留。')) return;
-          setCodexDomainSortMode(UI, 'creature', 'prob_desc', pageState);
-          updateFragments(() => {
-            clearCreaturePeek(UI);
-            revokeCodexManualEntries(UI, opts, 'plant');
-            if (dispatchJournal) return dispatchJournal('creature', { op: 'resetAll' });
-            if (typeof opts.resetCreatureFragments === 'function') return opts.resetCreatureFragments();
-            return undefined;
-          }, '[data-aw-creature-fragment-reset="all"]');
-        };
-      }
-
-    }
-    if (renderStudioSubviewIfActive(shell, c, extraOpts)) {
-      return;
-    }
-
-    const batchDisabled = !canBatchFeed || !filteredMonsters.length;
-    const batchTitle = !filteredMonsters.length
-      ? '当前筛选条件下暂无可喂给正文的生物条目'
-      : '点击后将把当前筛选出的生物全部点亮（弹窗预报 Token 后确认）';
-    const rarityTiers = Array.isArray(CREATURE_RARITIES) && CREATURE_RARITIES.length
-      ? CREATURE_RARITIES
-      : ['常见', '偶见', '罕见', '奇珍', '传说'];
-    const filterControls = [
-      { id: 'all', label: `全部 (${totalCount})`, active: activeSubkind === 'all', ariaPressed: activeSubkind === 'all', attrName: 'data-aw-creature-subtab', attrValue: 'all' },
-      { id: 'monster', label: `魔物 (${monsterCount})`, active: activeSubkind === 'monster', ariaPressed: activeSubkind === 'monster', attrName: 'data-aw-creature-subtab', attrValue: 'monster' },
-      { id: 'plant', label: `植物 (${plantCount})`, active: activeSubkind === 'plant', ariaPressed: activeSubkind === 'plant', attrName: 'data-aw-creature-subtab', attrValue: 'plant' },
-      { id: 'normal', label: '普通生态', disabled: true, title: '普通生态子区尚无条目', attrName: 'data-aw-creature-subtab', attrValue: 'normal' },
-      { type: 'select', key: 'category', label: '大类', attrName: 'data-aw-creature-filter', value: view.category || 'all', options: [['all', '全部'], ...categories.map(category => [category, category])] },
-      { type: 'select', key: 'level', label: '生命层级', attrName: 'data-aw-creature-filter', value: view.level || 'all', options: [['all', '全部'], ...[1, 2, 3, 4, 5, 6].map(level => [String(level), `${level} 级`])] },
-      { type: 'select', key: 'status', label: '收录状态', attrName: 'data-aw-creature-filter', value: view.status || 'all', options: [['all', '全部'], ['unlocked', '已收录'], ['locked', '未收录']] }
-    ];
-    if (activeSubkind !== 'plant') {
-      filterControls.push(
-        { type: 'drawer-toggle', id: 'rarity', label: curRarityFilter === 'all' ? '生态频度 ▾' : `生态频度:${curRarityFilter} ▾`, active: curRarityFilter !== 'all', title: '展开生态频度筛选' },
-        { type: 'drawer', id: 'rarity', open: Boolean(view.rarityOpen), controls: [['all', '全部'], ...rarityTiers.map(tier => [tier, tier])].map(([id, label]) => ({ id, label, active: curRarityFilter === id, attrName: 'data-aw-creature-rarity-filter', attrValue: id })) }
-      );
-    }
-    if (canBatchFeed) {
-      filterControls.push({
-        id: 'batch-feed',
-        label: '按当前筛选喂给正文',
-        attrName: 'data-aw-creature-batch-feed',
-        attrValue: '1',
-        disabled: batchDisabled,
-        title: batchTitle
-      });
-    }
-    updateWorkbenchFilterBar(shell, {
-      visible: true,
-      filterKey: setupKey,
-      force: domainChanged,
-      searchPlaceholder: activeSubkind === 'plant' ? '搜植物、大区、子区或城名…' : '搜生物/关键词…',
-      searchValue: view.search || '',
-      sort: {
-        domainId: 'creature',
-        value: sortMode,
-        onChange: nextMode => {
-          setCodexDomainSortMode(UI, 'creature', nextMode, pageState);
-          triggerRender(true);
-        }
-      },
-      controls: filterControls,
-      handlers: {
-        selectAttr: 'data-aw-creature-filter',
-        chipAttr: 'data-aw-creature-subtab',
-        onChipClick: id => {
-          const nextSubkind = (id === 'monster' || id === 'plant') ? id : 'all';
-          view.subkind = nextSubkind;
-          view.category = 'all';
-          view.selected = '';
-          clearCreaturePeek(UI);
-          triggerRender(true);
-        },
-        onDrawerToggle: id => {
-          if (id === 'rarity') {
-            view.rarityOpen = !view.rarityOpen;
-            triggerRender(true);
-          }
-        },
-        isLocked: () => Boolean(UI.codexConfirmDialog),
-        onSelectChange: (key, val) => {
-          view[key] = val;
-          clearCreaturePeek(UI);
-          triggerRender(true);
-        }
-      }
-    });
-
-    const batchFeedBtn = filterBtnsSpan.querySelector('[data-aw-creature-batch-feed]');
-    filterBtnsSpan.querySelectorAll('[data-aw-creature-rarity-filter]').forEach(btn => {
-      btn.onclick = ev => {
-        ev.stopPropagation();
-        view.rarity = btn.getAttribute('data-aw-creature-rarity-filter');
-        view.rarityOpen = false;
-        triggerRender(true);
-      };
-    });
-    if (batchFeedBtn) {
-      batchFeedBtn.onclick = ev => {
-        ev.stopPropagation();
-        if (UI.codexConfirmDialog || view.pending || !filteredMonsters.length) return;
-        const current = readCreatureState();
-        const curLights = current.fragmentLights || {};
-        const curUnlocked = current.unlocked || {};
-        let unlitCount = 0;
-        for (const entry of filteredMonsters) {
-          const frags = entry.fragments || [];
-          const lit = new Set([
-            ...Object.keys(curLights[entry.codexId]?.encounter || {}),
-            ...Object.keys(curLights[entry.codexId]?.manual || {})
-          ]);
-          const isFullyLit = Boolean(curUnlocked[entry.codexId]) && frags.every(f => lit.has(f.key));
-          if (!isFullyLit) unlitCount += 1;
-        }
-        const targetIds = filteredMonsters.map(e => e.codexId);
-        const totalBatchTokens = api?.codex?.estimateCreatureFeedTokens
-          ? Number(api.codex.estimateCreatureFeedTokens(targetIds)) || 0
-          : 0;
-        const mCount = filteredMonsters.length;
-        const avgTokens = mCount > 0 ? Math.round(totalBatchTokens / mCount) : 0;
-        openCodexConfirmDialog(UI, {
-          message: `将把当前筛选出的 ${mCount} 条生物（${unlitCount} 条未全亮）全部点亮并设为可喂给正文，预计单轮触发全档案时每条约 ${avgTokens} Tokens，整批合计约 ${totalBatchTokens} Tokens，是否继续？`,
-          acceptLabel: '确认喂给正文',
-          focusSelector: '[data-aw-creature-batch-feed]',
-          onAccept: () => updateFragments(() => {
-            clearCreaturePeek(UI);
-            return dispatchJournal
-              ? dispatchJournal('creature', { op: 'batchFeed', ids: targetIds })
-              : opts.batchFeedCreatures(targetIds);
-          }, '[data-aw-creature-batch-feed]')
-        });
-      };
-    }
-    }
+    const wantedSel = view.selected || pageState.selectedId || '';
     const selectedWrapper = unifiedCandidates.find(cItem =>
-      cItem.itemId === view.selected
-      || cItem.pickKey === view.selected
-      || cItem.entry.name === view.selected
-      || cItem.entry.codexId === view.selected
-      || cItem.entry.id === view.selected
+      cItem.itemId === wantedSel
+      || cItem.pickKey === wantedSel
+      || cItem.entry.name === wantedSel
+      || cItem.entry.codexId === wantedSel
+      || cItem.entry.id === wantedSel
     ) || unifiedCandidates[0] || null;
-
     const selected = selectedWrapper ? selectedWrapper.entry : null;
     const selectedKind = selectedWrapper ? selectedWrapper.kind : (activeSubkind === 'plant' ? 'plant' : 'monster');
     const selectedId = selectedWrapper ? selectedWrapper.itemId : '';
+    view._selectedKind = selectedKind;
     view.selected = selectedId;
-    if (pageState) {
-      pageState.selectedId = selectedId;
-      pageState.search = view.search || '';
+    pageState.selectedId = selectedId;
+    pageState.search = view.search || '';
+    if (pageState.peek.entryId && pageState.peek.entryId !== selectedId) {
+      clearPagePeek(pageState);
     }
-    if (view.peekEntry !== selectedId || fragmentMode !== 'peek') {
-      view.peekEntry = '';
-      if (view.peekFields && typeof view.peekFields.clear === 'function') view.peekFields.clear();
-    }
-    if (view.peekImageId && view.peekImageId !== selectedId) {
-      view.peekImageId = '';
-    }
-    if (UI.plantPeekEntryId && UI.plantPeekEntryId !== selectedId) {
-      UI.plantPeekEntryId = '';
-      UI.plantPeekImageId = '';
-      if (UI.plantPeekFields && typeof UI.plantPeekFields.clear === 'function') UI.plantPeekFields.clear();
-    }
+
+    const setupKey = JSON.stringify([
+      activeSubkind, view.category, view.level, view.status, curRarityFilter, view.rarityOpen,
+      state.enabled, headerCollected, headerTotal, monsterCount, plantCount, view.browseAll,
+      pureChassis, chatRevision, unifiedCandidates.length, sortMode
+    ]);
+
+    return {
+      c, UI, pageState, opts, api, readCreatureState, state, domainChanged, triggerRender, view, sortMode,
+      activeSubkind, poolData, monsters, plants, plantResourceRows, plantResourceMap, monsterCount, plantCount, totalCount,
+      unlocked, modes, mutedIds, lights, pureChassis, occultEnabled, chatRevision, plantRecord, isPlantKnown,
+      dispatchJournal, canReset, canBatchFeed, updateFragments, rows, categories, hiddenMonster,
+      headerCollected, headerTotal, curRarityFilter, unifiedCandidates, filteredMonsters,
+      selectedWrapper, selected, selectedKind, selectedId, setupKey
+    };
+  }
+
+  function buildCreatureDirectoryItems(d) {
+    const { UI, pageState, api, state, view, rows, plantResourceMap, hiddenMonster, unifiedCandidates, selectedWrapper } = d;
+    const badge = entry => ({ 传说级: '传说', 事件总纲: '总纲' })[entry.category] || entry.category;
     const tierLabel = entry => {
       const { min, max } = entry.lifeLevel || {};
       return min == null ? '层级未标注' : min === max ? `第${min}层级` : `第${min}–${max}层级`;
     };
-    const statusLabel = entry => unlocked[entry.codexId] ? '已收录' : '未收录';
-
-    const dirItems = selectionCache ? selectionCache.dirItems : unifiedCandidates.map(cItem => {
+    return unifiedCandidates.map(cItem => {
       const entry = cItem.entry;
       if (cItem.kind === 'plant') {
         const pid = cItem.itemId;
-        const peek = creatureResourcePeekState(UI, null, 'plant', pid);
-        return creatureResourceBuildDirectoryItem({
+        const peek = creatureResourcePeekState(UI, pageState, 'plant', pid);
+        const item = creatureResourceBuildDirectoryItem({
           kind: 'plant',
           api,
           entry,
@@ -635,14 +460,12 @@ function createCreatureCodexPage(ctx) {
           resource: plantResourceMap.get(entry.name) || plantResourceMap.get(pid),
           active: cItem === selectedWrapper
         });
+        item.entryId = cItem.itemId;
+        return item;
       }
       const concealed = hiddenMonster(entry);
-      const isMonsterPeeked = Boolean(
-        concealed &&
-        cItem === selectedWrapper &&
-        view.peekEntry === entry.codexId &&
-        (view.peekFields.has('__title__') || view.peekFields.has('__all__'))
-      );
+      const peekView = resolveEntryPeekView(pageState, entry.codexId, !concealed, view.browseAll);
+      const isMonsterPeeked = Boolean(concealed && cItem === selectedWrapper && (peekView.title || peekView.full));
       const showDirTitle = !concealed || isMonsterPeeked;
       const idInfo = formatCodexEntryIdentity(entry, 'creature', showDirTitle);
       const catBadge = showDirTitle ? (badge(entry) || idInfo.macroCategory) : idInfo.macroCategory;
@@ -661,6 +484,7 @@ function createCreatureCodexPage(ctx) {
           : `<span class="aw-tag-pill">${esc(creatureProbabilityLabel(rows.get(entry.codexId)))}</span>`);
       return {
         id: cItem.pickKey,
+        entryId: cItem.itemId,
         pickAttrName: 'data-aw-creature-pick',
         pickAttrValue: cItem.pickKey,
         active: cItem === selectedWrapper,
@@ -670,7 +494,18 @@ function createCreatureCodexPage(ctx) {
         badgeHtml: monsterBadgeHtml
       };
     });
-    shell._awCreatureSelectionCache = { unifiedCandidates, dirItems, poolData, rows, occultEnabled };
+  }
+
+  function buildCreatureDetail(d, shell) {
+    const {
+      c, UI, pageState, opts, api, state, view, activeSubkind, plantResourceMap, unlocked, modes, mutedIds, lights,
+      pureChassis, occultEnabled, plantRecord, canReset, rows, selected, selectedKind, selectedId
+    } = d;
+    const tierLabel = entry => {
+      const { min, max } = entry.lifeLevel || {};
+      return min == null ? '层级未标注' : min === max ? `第${min}层级` : `第${min}–${max}层级`;
+    };
+    const statusLabel = entry => unlocked[entry.codexId] ? '已收录' : '未收录';
     let detailHtml = `<div class="aw-note-muted">${activeSubkind === 'plant' ? '当前筛选条件下暂无植物条目。' : '当前筛选条件下暂无生物条目。'}</div>`;
     let creatureCueActive = false;
     let plantDetail = null;
@@ -678,40 +513,32 @@ function createCreatureCodexPage(ctx) {
     if (selected && selectedKind === 'plant') {
       const pid = selectedId;
       const record = plantRecord(selected);
-      const peek = creatureResourcePeekState(UI, null, 'plant', pid);
+      const peek = creatureResourcePeekState(UI, pageState, 'plant', pid);
       const policy = api?.pool?.getItemPolicy
         ? (awLoreCachedPoolPolicy(api, 'creature', pid, null) || { mode: modes[pid] || 'normal', muted: mutedIds.has(pid) })
         : { mode: modes[pid] || 'normal', muted: mutedIds.has(pid) };
       plantDetail = creatureResourceRenderDetail({
-        c,
-        UI,
-        opts,
-        api,
-        kind: 'plant',
-        entry: selected,
-        entryId: pid,
+        c, UI, opts, api, kind: 'plant', pageState, entry: selected, entryId: pid,
         editBtnHtml: renderEditEntryBtnHtml(c, { domain: 'plant', entryId: pid, entry: selected }),
         resource: plantResourceMap.get(selected.name) || plantResourceMap.get(pid),
-        known: record.known,
-        natural: record.natural,
-        manual: record.manual,
-        browseAll: view.browseAll,
-        peek,
-        pureChassis,
-        occultEnabled,
-        policy,
+        known: record.known, natural: record.natural, manual: record.manual,
+        browseAll: view.browseAll, peek, pureChassis, occultEnabled, policy,
         allowPoolMode: Boolean(api?.pool?.setItemMode || typeof opts.setCreaturePoolMode === 'function'),
         allowPoolMute: Boolean(api?.pool?.toggleItemMuted || typeof opts.toggleCreatureMuted === 'function')
       });
       detailHtml = plantDetail.html;
       creatureCueActive = plantDetail.cueActive;
-    } else if (selected) {
+      return { detailHtml, creatureCueActive, plantDetail };
+    }
+
+    if (selected) {
       const row = rows.get(selected.codexId);
       const mode = modes[selected.codexId] || row?.basePoolMode || 'normal';
       const muted = mutedIds.has(selected.codexId);
       const entryLights = lights[selected.codexId] || {};
-      const hasImagePeek = Boolean(!unlocked[selected.codexId] && !view.browseAll && view.peekImageId === selected.codexId);
-      const hasEntryPeek = (fragmentMode === 'peek' && view.peekEntry === selected.codexId && view.peekFields.size > 0) || hasImagePeek;
+      const concealed = !unlocked[selected.codexId] && !view.browseAll;
+      const peekView = resolveEntryPeekView(pageState, selected.codexId, Boolean(unlocked[selected.codexId]), view.browseAll);
+      const hasEntryPeek = peekView.any;
       const hasEntryRecord = Boolean(
         hasEntryPeek ||
         unlocked[selected.codexId] ||
@@ -722,32 +549,24 @@ function createCreatureCodexPage(ctx) {
       const resetTitle = canResetEntry
         ? '清除本条目字段点亮与临时偷看；若仅手动建卡则退回未收录'
         : '当前条目尚无收录或点亮记录可重置';
-      const resetHtml = `<button type="button" class="aw-seg-btn" data-aw-creature-fragment-reset="entry"${canResetEntry ? '' : ' disabled'} title="${esc(resetTitle)}">重置</button>`;
+      const resetHtml = `<button type="button" class="aw-seg-btn" data-aw-codex-reset="entry" data-aw-creature-fragment-reset="entry"${canResetEntry ? '' : ' disabled'} title="${esc(resetTitle)}">重置</button>`;
       const allowPoolMode = Boolean(api?.pool?.setItemMode || typeof opts.setCreaturePoolMode === 'function');
       const allowPoolMute = Boolean(api?.pool?.toggleItemMuted || typeof opts.toggleCreatureMuted === 'function');
       const controls = renderSegmentedPolicyHtml({
-        mode,
-        muted,
-        modeAttr: 'data-aw-creature-pool',
-        muteAttr: 'data-aw-creature-pool',
-        allowDown: allowPoolMode,
-        allowNormal: allowPoolMode,
-        allowUp: allowPoolMode,
-        allowMute: allowPoolMute,
-        ariaLabel: '生物随机池与档案',
-        extraHtml: resetHtml
+        mode, muted, modeAttr: 'data-aw-creature-pool', muteAttr: 'data-aw-creature-pool',
+        allowDown: allowPoolMode, allowNormal: allowPoolMode, allowUp: allowPoolMode, allowMute: allowPoolMute,
+        ariaLabel: '生物随机池与档案', extraHtml: resetHtml
       });
-      const concealed = !unlocked[selected.codexId] && !view.browseAll;
-      const titlePeeked = concealed && !view.browseAll && view.peekEntry === selected.codexId && view.peekFields.has('__title__');
+      const titlePeeked = Boolean(concealed && peekView.title);
       const showTrueTitle = !concealed || titlePeeked;
       const showTrueVisual = !concealed;
-      const isImagePeeked = Boolean(!showTrueVisual && view.peekImageId === selected.codexId);
+      const isImagePeeked = Boolean(!showTrueVisual && peekView.image);
       const { manual = {}, encounter = {} } = concealed ? {} : entryLights;
       const hasManualRecord = Object.keys(entryLights.manual || {}).length > 0;
       const allFrags = Array.isArray(selected.fragments) ? selected.fragments : [];
       const litKeysSet = new Set([...Object.keys(encounter), ...Object.keys(manual)]);
       const isFullyLit = !concealed && allFrags.every(f => litKeysSet.has(f.key));
-      const isFullPeekedNow = Boolean(concealed && view.peekEntry === selected.codexId && allFrags.length > 0 && allFrags.every(f => view.peekFields.has(f.key)));
+      const isFullPeekedNow = Boolean(concealed && peekView.target && (peekView.full || (allFrags.length > 0 && allFrags.every(f => peekView.fields.has(f.key)))));
       const canReveal = !view.browseAll;
       const mScope = selected.v2GeoScope || selected.geoScope || null;
       const mRegIds = (selected.geography?.regionIds && selected.geography.regionIds.length)
@@ -778,9 +597,9 @@ function createCreatureCodexPage(ctx) {
       if (!concealed) {
         titleHtml = `<div class="aw-card-title" data-aw-creature-title="${view.browseAll && !unlocked[selected.codexId] ? 'browse' : 'unlocked'}">${esc(selected.name)}</div>`;
       } else if (titlePeeked) {
-        titleHtml = `<div class="aw-card-title" data-aw-creature-title="peek"><button type="button" class="aw-creature-fragment aw-creature-fragment--peek aw-creature-title-btn" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="peek" aria-pressed="true" aria-label="生物真名：盖回遮罩" title="仅临时偷看 · 点击盖回遮罩">${esc(selected.name)}</button></div>`;
+        titleHtml = `<div class="aw-card-title" data-aw-creature-title="peek"><button type="button" class="aw-creature-fragment aw-creature-fragment--peek aw-creature-title-btn" data-aw-codex-title-mask="1" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="peek" aria-pressed="true" aria-label="生物真名：盖回遮罩" title="仅临时偷看 · 点击盖回遮罩">${esc(selected.name)}</button></div>`;
       } else {
-        titleHtml = `<div class="aw-card-title"><button type="button" class="aw-creature-fragment aw-creature-title-mask" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="hidden" aria-pressed="false" aria-label="未知${esc(idInfo.macroCategory)}生物真名：临时偷看真名" title="点击临时翻开真名偷看一眼"><span class="aw-creature-mask" aria-hidden="true"></span></button></div>`;
+        titleHtml = `<div class="aw-card-title"><button type="button" class="aw-creature-fragment aw-creature-title-mask" data-aw-codex-title-mask="1" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="hidden" aria-pressed="false" aria-label="未知${esc(idInfo.macroCategory)}生物真名：临时偷看真名" title="点击临时翻开真名偷看一眼"><span class="aw-creature-mask" aria-hidden="true"></span></button></div>`;
       }
       const editBtnHtml = renderEditEntryBtnHtml(c, {
         domain: 'creature',
@@ -813,8 +632,10 @@ function createCreatureCodexPage(ctx) {
 
       const radarExpandedHtml = formatCreatureRadar(row, true, UI.codexTheme);
       const radarHtml = view.radarOpen ? radarExpandedHtml : formatCreatureRadar(row, false, UI.codexTheme);
-      shell._awCreatureRadarExpandedHtml = radarExpandedHtml;
-      shell._awCreatureRadarExpandedId = selected.codexId;
+      if (shell) {
+        shell._awCreatureRadarExpandedHtml = radarExpandedHtml;
+        shell._awCreatureRadarExpandedId = selected.codexId;
+      }
       const monsterSummaryBodyHtml = isCodexOnlySel
         ? `<div class="aw-creature-pool-summary" data-aw-admission-banner="codex_only">${esc(selectedMonsterAdm.badgeText || '仅图鉴 · 不随机刷新')} · 此生物为静态图鉴或特定剧情档案，不进入日常随机遭遇池。</div>`
         : (isCompanionSel
@@ -845,7 +666,7 @@ function createCreatureCodexPage(ctx) {
           canReveal,
           manual,
           encounter,
-          peek: view.peekFields,
+          peek: peekView.fields,
           browseAll: concealed ? false : view.browseAll,
           occultEnabled,
           occultProperty: selectedMonsterPres ? selectedMonsterPres.occultProperty : undefined
@@ -864,81 +685,16 @@ function createCreatureCodexPage(ctx) {
       });
     }
 
-    const theme = esc(UI.codexTheme || 'journal');
-    const canToggleDomainEnabled = Boolean(api?.pool?.setDomainEnabled || typeof opts.setCreatureEnabled === 'function');
-    const matEvalState = awLoreCachedEvaluatedState(api, 'material', null);
-    const eligiblePlantCount = Number.isFinite(Number(matEvalState?.eligibleCounts?.plant))
-      ? Number(matEvalState.eligibleCounts.plant)
-      : plantResourceRows.length;
-    const guaranteedPlantCount = Array.isArray(matEvalState?.guaranteedRefs)
-      ? matEvalState.guaranteedRefs.filter(r => String(r).startsWith('material:plant:') || String(r).startsWith('plant:')).length
-      : plantResourceRows.filter(r => r && (r.guaranteedEffective || r.guaranteed)).length;
-    const explanation = creaturePoolExplanation(state.enabled, state.poolSummary, monsterCount > 0, activeSubkind, eligiblePlantCount, plantCount, guaranteedPlantCount);
-    const enableDemoBtnHtml = (!state.enabled && monsterCount > 0 && canToggleDomainEnabled && activeSubkind !== 'plant')
-      ? ' <button type="button" class="aw-chip aw-chip--on" data-aw-creature-enable-demo="1" style="margin-left:6px;padding:1px 7px">开启生物生态</button>'
-      : '';
-    const poolBanner = `<div class="aw-creature-pool-summary aw-creature-pool-summary--${theme}" data-aw-creature-pool-summary="1">${esc(explanation)}${enableDemoBtnHtml}</div>`;
-    const bodySig = `${activeSubkind}|sort:${sortMode}|${poolBanner}|${dirItems.map(i => `${i.id}:${i.active}:${i.title}:${i.subtitle}:${i.badgeHtml}`).join(',')}|${detailHtml}`;
-    const filterKey = JSON.stringify([activeSubkind, view.category, view.level, view.status, curRarityFilter, view.search, view.browseAll, chatRevision, sortMode]);
-    const existingListEl = bodyDiv.querySelector ? bodyDiv.querySelector('.aw-codex-list') : null;
-    const existingReaderEl = bodyDiv.querySelector ? bodyDiv.querySelector('.aw-codex-reader') : null;
-    if (!domainChanged && existingListEl && existingReaderEl && shell.creatureBodyHtml === bodySig && shell.creatureFilterKey === filterKey) return;
-    const keepList = !domainChanged && shell.creatureFilterKey === filterKey;
-    const keepReader = !domainChanged && shell.creatureSelected === view.selected;
-    shell.creatureBodyHtml = bodySig;
-    shell.creatureFilterKey = filterKey;
-    shell.creatureSelected = view.selected;
-    const emptyText = activeSubkind === 'plant'
-      ? (plantCount === 0 ? '未检测到《世界植物拓展》词条。' : '当前筛选条件下暂无植物条目。')
-      : (totalCount === 0 ? '未检测到《魔物世界书》词条。' : '当前筛选条件下暂无生物条目。');
+    return { detailHtml, creatureCueActive, plantDetail };
+  }
 
-    const creatureDirConfig = {
-      items: dirItems,
-      headerSlotHtml: poolBanner,
-      pickAttrName: 'data-aw-creature-pick',
-      emptyText,
-      isLocked: () => Boolean(UI.codexConfirmDialog),
-      onSelect: key => {
-        const hit = unifiedCandidates.find(cItem => cItem.pickKey === key || cItem.itemId === key);
-        const nextId = hit ? hit.itemId : '';
-        const switched = nextId !== view.selected;
-        const hadCreaturePeek = Boolean(
-          view.peekEntry ||
-          view.peekImageId ||
-          (view.peekFields && view.peekFields.size > 0) ||
-          UI.plantPeekEntryId ||
-          UI.plantPeekImageId ||
-          (UI.plantPeekFields && UI.plantPeekFields.size > 0)
-        );
-        if (switched) {
-          clearCreaturePeek(UI);
-          creatureResourceClearPeek(UI, null, 'plant');
-        }
-        view.selected = nextId;
-        if (switched && hadCreaturePeek) {
-          shell._awCreatureSelectionCache = null;
-          shell.creatureBodyHtml = null;
-          triggerRender(true);
-          return;
-        }
-        if (shell._awCreatureSelectionCache) {
-          const renderSelected = () => renderCreatureCodexPage(c, shell, pageState, {
-            selectionOnly: true, creatureState: state, codexCache: extraOpts && extraOpts.codexCache
-          });
-          if (extraOpts && extraOpts.codexCache) awLoreWithCodexCache(extraOpts.codexCache, renderSelected);
-          else renderSelected();
-        } else triggerRender(true);
-      }
-    };
-    const selectedPickKey = selectedWrapper ? selectedWrapper.pickKey : selectedId;
-    const mounted = selectionCache
-      ? updateCodexReaderSelection(shell, creatureDirConfig, selectedPickKey, detailHtml)
-      : mountWorkbenchSplitPanes(shell, c, {
-        entryKey: selectedPickKey, keepListScroll: keepList, keepReaderScroll: keepReader,
-        readerHtml: detailHtml, dirCfg: creatureDirConfig
-      });
-    const { readerEl: readerDiv } = mounted;
-    const enableDemoBtn = bodyDiv.querySelector ? bodyDiv.querySelector('[data-aw-creature-enable-demo="1"]') : null;
+  function bindCreatureDetail(d, shell, readerDiv, built) {
+    const {
+      c, UI, pageState, opts, api, readCreatureState, view, unlocked, lights, chatRevision,
+      plantRecord, dispatchJournal, canReset, updateFragments, rows, selected, selectedKind, selectedId, triggerRender
+    } = d;
+    const bodyDiv = shell.bodyDiv;
+    const enableDemoBtn = bodyDiv && bodyDiv.querySelector ? bodyDiv.querySelector('[data-aw-creature-enable-demo="1"]') : null;
     if (enableDemoBtn) {
       enableDemoBtn.onclick = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
@@ -954,7 +710,7 @@ function createCreatureCodexPage(ctx) {
     if (selectedKind === 'plant') {
       const pid = selectedId;
       const record = plantRecord(selected);
-      const peek = creatureResourcePeekState(UI, null, 'plant', pid);
+      const peek = creatureResourcePeekState(UI, pageState, 'plant', pid);
       bindDetailEditEntryAction(readerDiv, c, {
         domain: 'plant',
         entry: selected,
@@ -962,43 +718,33 @@ function createCreatureCodexPage(ctx) {
         onRender: triggerRender
       });
       creatureResourceBindDetailActions(readerDiv, {
-        c,
-        UI,
-        opts,
-        api,
-        kind: 'plant',
-        entry: selected,
-        entryId: pid,
-        known: record.known,
-        natural: record.natural,
-        manual: record.manual,
-        browseAll: view.browseAll,
-        peek,
-        idInfo: plantDetail && plantDetail.idInfo,
-        cueActive: creatureCueActive,
-        bindEdit: false,
+        c, UI, opts, api, kind: 'plant', pageState, entry: selected, entryId: pid,
+        known: record.known, natural: record.natural, manual: record.manual,
+        browseAll: view.browseAll, peek, idInfo: built.plantDetail && built.plantDetail.idInfo,
+        cueActive: built.creatureCueActive, bindEdit: false,
         allowPoolMode: Boolean(api?.pool?.setItemMode || typeof opts.setCreaturePoolMode === 'function'),
         allowPoolMute: Boolean(api?.pool?.toggleItemMuted || typeof opts.toggleCreatureMuted === 'function'),
         revokeManualWhenNatural: false,
         onRender: triggerRender,
         onReset: () => {
           if (UI.codexConfirmDialog) return;
-          revokeCodexManualEntries(UI, opts, 'plant', pid);
-          if (selected.name) revokeCodexManualEntries(UI, opts, 'plant', selected.name);
-          clearCreaturePeek(UI);
+          clearCreaturePeek(UI, pageState);
+          resetCodexManualEntry(UI, opts, 'plant', pid);
+          if (selected.name && selected.name !== pid) resetCodexManualEntry(UI, opts, 'plant', selected.name);
         },
         onOpenLightbox: element => {
           if (!element) return;
           view.lightbox = { id: pid, chatRevision, element };
-          revalidateCreatureCodexLightbox(UI, readCreatureState());
+          revalidateCreatureCodexLightbox(UI, readCreatureState(), false, pageState);
         },
         onCloseLightbox: () => { if (view.lightbox && view.lightbox.id === pid) view.lightbox = null; },
-        onImagePeek: () => revalidateCreatureCodexLightbox(UI, readCreatureState())
+        onImagePeek: () => revalidateCreatureCodexLightbox(UI, readCreatureState(), false, pageState)
       });
       return;
     }
 
     const concealedImg = !Boolean(unlocked[selected.codexId]) && !view.browseAll;
+    const allFragKeys = (selected.fragments || []).map(f => f && f.key).filter(Boolean);
     bindDetailEditEntryAction(readerDiv, c, {
       domain: 'creature',
       entry: selected,
@@ -1006,22 +752,14 @@ function createCreatureCodexPage(ctx) {
       onRender: triggerRender
     });
     bindCodexDetailActions(bodyDiv, {
-      UI,
-      opts,
-      domain: 'creature',
-      domainTitle: selected.category || '生物',
-      entryId: selected.codexId || selected.name,
-      entry: selected,
-      name: selected.name,
-      title: selected.name,
+      UI, opts, domain: 'creature', domainTitle: selected.category || '生物', pageState,
+      entryId: selected.codexId || selected.name, entry: selected, name: selected.name, title: selected.name,
       cuePayload: { domain: 'creature', subkind: 'monster', id: selected.codexId, entry: selected, name: selected.name },
-      masked: concealedImg,
-      onRender: triggerRender,
-      fragmentSelector: '[data-aw-creature-fragment]',
+      masked: concealedImg, onRender: triggerRender, fragmentSelector: '[data-aw-creature-fragment]',
       onReset: () => {
         if (UI.codexConfirmDialog) return;
         updateFragments(() => {
-          clearCreaturePeek(UI);
+          clearCreaturePeek(UI, pageState);
           if (!canReset) return undefined;
           return dispatchJournal
             ? dispatchJournal('creature', { op: 'resetEntry', id: selected.codexId })
@@ -1030,23 +768,19 @@ function createCreatureCodexPage(ctx) {
       },
       onTitleMask: () => {
         if (UI.codexConfirmDialog || (readCreatureState().chatRevision || 0) !== chatRevision) return;
-        view.peekEntry = selected.codexId;
-        if (view.peekFields.has('__title__')) view.peekFields.delete('__title__');
-        else view.peekFields.add('__title__');
+        togglePageEntryTitlePeek(pageState, selected.codexId, allFragKeys);
         setTimeout(() => bodyDiv.querySelector('[data-aw-creature-title-mask]')?.focus?.({ preventScroll: true }), 0);
       },
       onFragment: button => {
         if (UI.codexConfirmDialog || (readCreatureState().chatRevision || 0) !== chatRevision) return;
-        const key = button.getAttribute('data-aw-creature-fragment');
+        const key = button.getAttribute('data-aw-creature-fragment') || button.getAttribute('data-aw-codex-fragment');
         if (!key) return;
-        view.peekEntry = selected.codexId;
-        if (view.peekFields.has(key)) view.peekFields.delete(key);
-        else view.peekFields.add(key);
+        togglePageEntryFragmentPeek(pageState, selected.codexId, key, allFragKeys);
         setTimeout(() => Array.from(bodyDiv.querySelectorAll('[data-aw-creature-fragment]'))
           .find(control => String(control.tagName || '').toLowerCase() === 'button' && control.getAttribute('data-aw-creature-fragment') === key)?.focus?.({ preventScroll: true }), 0);
       },
       onShare: () => {
-        if (!unlocked[selected.codexId] && !creatureCueActive) {
+        if (!unlocked[selected.codexId] && !built.creatureCueActive) {
           openCodexConfirmDialog(UI, {
             message: '这条生物线索尚未收录。只排入下一轮故事正文；不会永久解锁或写入图鉴，可随时撤回。',
             acceptLabel: '排入下轮正文',
@@ -1088,14 +822,11 @@ function createCreatureCodexPage(ctx) {
       },
       onPeek: () => {
         if (UI.codexConfirmDialog) return;
-        view.peekEntry = selected.codexId;
-        view.peekFields.add('__title__');
-        (selected.fragments || []).forEach(f => { if (f && f.key) view.peekFields.add(f.key); });
-        if (selected.imageUrl) view.peekImageId = selected.codexId;
+        peekPageEntryFull(pageState, selected.codexId, allFragKeys, Boolean(selected.imageUrl || (Array.isArray(selected.imageUrls) && selected.imageUrls.length)));
       },
       onRehide: () => {
         if (UI.codexConfirmDialog) return;
-        clearCreaturePeek(UI);
+        clearCreaturePeek(UI, pageState);
       },
       illustrationSpec: {
         title: selected.name,
@@ -1107,13 +838,13 @@ function createCreatureCodexPage(ctx) {
         onOpenLightbox: element => {
           if (!element) return;
           view.lightbox = { id: selected.codexId, chatRevision, element };
-          revalidateCreatureCodexLightbox(UI, readCreatureState());
+          revalidateCreatureCodexLightbox(UI, readCreatureState(), false, pageState);
         },
         onCloseLightbox: () => { if (view.lightbox && view.lightbox.id === selected.codexId) view.lightbox = null; }
       },
       onImagePeek: nextPeek => {
-        view.peekImageId = nextPeek ? selected.codexId : '';
-        revalidateCreatureCodexLightbox(UI, readCreatureState());
+        setPageEntryImagePeek(pageState, selected.codexId, nextPeek);
+        revalidateCreatureCodexLightbox(UI, readCreatureState(), false, pageState);
       },
       crossLinks: false,
       extraBindings: reader => {
@@ -1158,7 +889,8 @@ function createCreatureCodexPage(ctx) {
       }
     });
   }
-  return {
+
+  const page = {
     id: 'creature',
     label: '生物',
     title: '生物图鉴',
@@ -1167,7 +899,14 @@ function createCreatureCodexPage(ctx) {
       const opts = (liveCtx && liveCtx.opts) || baseCtx.opts || {};
       return Boolean(opts.api?.domains?.getEvaluatedState || typeof opts.getCreatureState === 'function');
     },
-    initialState: () => ({ search: '', selectedId: '' }),
+    resolveStudioDomain: liveCtx => {
+      const UI = (liveCtx && liveCtx.UI) || baseCtx.UI || {};
+      if (UI.creatureCodex && (UI.creatureCodex.subkind === 'plant' || UI.creatureCodex._selectedKind === 'plant')) {
+        return 'plant';
+      }
+      return 'creature';
+    },
+    initialState: () => ensureCanonicalPageState({ search: '', selectedId: '' }),
     onOpenTerm(termName, pageState, liveCtx) {
       const targetUI = (liveCtx && liveCtx.UI) || baseCtx.UI;
       const name = String(termName || '');
@@ -1186,30 +925,273 @@ function createCreatureCodexPage(ctx) {
       if (pageState) {
         pageState.selectedId = name;
         pageState.search = '';
+        pageState._lastSyncedSearch = '';
       }
     },
-    clearCreaturePeek: targetUI => clearCreaturePeek(targetUI || baseCtx.UI),
+    clearCreaturePeek: (targetUI, pageState) => clearCreaturePeek(targetUI || baseCtx.UI, pageState),
     revalidateCreatureCodexLightbox: (stateOrUI, stateOrClose, close) => {
       if (stateOrUI && stateOrUI.creatureCodex) {
         return revalidateCreatureCodexLightbox(stateOrUI, stateOrClose, Boolean(close));
       }
       return revalidateCreatureCodexLightbox(baseCtx.UI, stateOrUI, Boolean(stateOrClose));
     },
-    applySelection(derived, pageState, liveCtx, selectedId) {
+    resolveContext,
+    applySelection(d, pageState, liveCtx, selectedId) {
       const UI = (liveCtx && liveCtx.UI) || baseCtx.UI;
       const view = UI && UI.creatureCodex;
-      if (!view || !derived) return;
-      const rows = [...(derived.monsters || []), ...(derived.plants || []), ...(derived.plantResourceRows || [])];
+      if (!view || !d) return;
       const id = String(selectedId || '');
+      const cand = Array.isArray(d.unifiedCandidates)
+        ? d.unifiedCandidates.find(cItem => cItem && [cItem.itemId, cItem.pickKey, cItem.entry?.codexId, cItem.entry?.id, cItem.entry?.name].some(k => k != null && String(k) === id))
+        : null;
+      if (cand) {
+        if (view.selected !== cand.itemId) clearCreaturePeek(UI, pageState);
+        view.selected = cand.itemId;
+        view._selectedKind = cand.kind;
+        d.selectedWrapper = cand;
+        d.selected = cand.entry;
+        d.selectedKind = cand.kind;
+        d.selectedId = cand.itemId;
+        UI.codexSelectedName = cand.entry?.name || view.selected;
+        if (pageState) pageState.selectedId = view.selected;
+        return;
+      }
+      const rows = [...(d.monsters || []), ...(d.plants || []), ...(d.plantResourceRows || [])];
       const next = rows.find(row => row && [row.codexId, row.entryId, row.id, row.name].some(key => key != null && String(key) === id)) || null;
       if (!next) return;
-      if (view.selected !== (next.codexId || next.name)) clearCreaturePeek(UI);
+      if (view.selected !== (next.codexId || next.name)) clearCreaturePeek(UI, pageState);
       view.selected = next.codexId || next.name;
       UI.codexSelectedName = next.name || view.selected;
       if (pageState) pageState.selectedId = view.selected;
     },
-    render: renderCreatureCodexPage
+    units: {
+      header: d => {
+        const subtitleSuffix = d.activeSubkind === 'plant' ? ' · 植物' : (d.activeSubkind === 'monster' ? ' · 魔物' : '');
+        return {
+          headKey: d.setupKey,
+          force: d.domainChanged,
+          closeAriaLabel: '关闭生物图鉴',
+          actionsWrapClass: 'aw-creature-fragment-controls',
+          isLocked: () => Boolean(d.UI.creatureCodex && d.UI.codexConfirmDialog),
+          titleHtml: `<div class="aw-card-title">阿斯塔利亚 · 世界 <span class="aw-note-muted">生物图鉴${subtitleSuffix}</span> <span class="aw-tag-pill">已收录 ${d.headerCollected}/${d.headerTotal}</span>${d.state.enabled || d.activeSubkind === 'plant' ? '' : ' <span class="aw-tag-pill">生态已关闭</span>'}</div>`,
+          pageActionsHtml: d.canReset ? '<button type="button" class="aw-chip" data-aw-decl-act="0" data-aw-creature-fragment-reset="all" title="清除全部字段点亮与临时偷看；保留遭遇建卡，移除仅手动建卡的条目">全部重置</button>' : '',
+          browseToggle: {
+            pressed: Boolean(d.view.browseAll),
+            dataAttribute: 'data-aw-creature-explore="1"',
+            onToggle: () => {
+              clearCreaturePeek(d.UI, d.pageState);
+              d.view.browseAll = !d.view.browseAll;
+              d.view.search = '';
+              d.pageState.search = '';
+              d.pageState._lastSyncedSearch = '';
+              d.triggerRender(true);
+              d.UI.codexModal?.querySelector('[data-aw-creature-explore]')?.focus?.({ preventScroll: true });
+            }
+          },
+          actions: d.canReset ? [{
+            label: '全部重置',
+            onClick: () => {
+              if (d.UI.codexConfirmDialog) return;
+              if (!confirmCodexReset(d.UI, '重置生物图鉴（含魔物与植物）的手动点亮与临时偷看？自然收录记录会保留。')) return;
+              setCodexDomainSortMode(d.UI, 'creature', 'prob_desc', d.pageState);
+              d.updateFragments(() => {
+                clearCreaturePeek(d.UI, d.pageState);
+                revokeCodexManualEntries(d.UI, d.opts, 'plant');
+                if (d.dispatchJournal) return d.dispatchJournal('creature', { op: 'resetAll' });
+                if (typeof d.opts.resetCreatureFragments === 'function') return d.opts.resetCreatureFragments();
+                return undefined;
+              }, '[data-aw-creature-fragment-reset="all"]');
+            }
+          }] : []
+        };
+      },
+      filters: d => {
+        const batchDisabled = !d.canBatchFeed || !d.filteredMonsters.length;
+        const batchTitle = !d.filteredMonsters.length
+          ? '当前筛选条件下暂无可喂给正文的生物条目'
+          : '点击后将把当前筛选出的生物全部点亮（弹窗预报 Token 后确认）';
+        const rarityTiers = Array.isArray(CREATURE_RARITIES) && CREATURE_RARITIES.length
+          ? CREATURE_RARITIES
+          : ['常见', '偶见', '罕见', '奇珍', '传说'];
+        const controls = [
+          { id: 'all', label: `全部 (${d.totalCount})`, active: d.activeSubkind === 'all', ariaPressed: d.activeSubkind === 'all', attrName: 'data-aw-creature-subtab', attrValue: 'all' },
+          { id: 'monster', label: `魔物 (${d.monsterCount})`, active: d.activeSubkind === 'monster', ariaPressed: d.activeSubkind === 'monster', attrName: 'data-aw-creature-subtab', attrValue: 'monster' },
+          { id: 'plant', label: `植物 (${d.plantCount})`, active: d.activeSubkind === 'plant', ariaPressed: d.activeSubkind === 'plant', attrName: 'data-aw-creature-subtab', attrValue: 'plant' },
+          { id: 'normal', label: '普通生态', disabled: true, title: '普通生态子区尚无条目', attrName: 'data-aw-creature-subtab', attrValue: 'normal' },
+          { type: 'select', key: 'category', label: '大类', attrName: 'data-aw-creature-filter', value: d.view.category || 'all', options: [['all', '全部'], ...d.categories.map(category => [category, category])] },
+          { type: 'select', key: 'level', label: '生命层级', attrName: 'data-aw-creature-filter', value: d.view.level || 'all', options: [['all', '全部'], ...[1, 2, 3, 4, 5, 6].map(level => [String(level), `${level} 级`])] },
+          { type: 'select', key: 'status', label: '收录状态', attrName: 'data-aw-creature-filter', value: d.view.status || 'all', options: [['all', '全部'], ['unlocked', '已收录'], ['locked', '未收录']] }
+        ];
+        if (d.activeSubkind !== 'plant') {
+          controls.push(
+            { type: 'drawer-toggle', id: 'rarity', label: d.curRarityFilter === 'all' ? '生态频度 ▾' : `生态频度:${d.curRarityFilter} ▾`, active: d.curRarityFilter !== 'all', title: '展开生态频度筛选' },
+            { type: 'drawer', id: 'rarity', open: Boolean(d.view.rarityOpen), controls: [['all', '全部'], ...rarityTiers.map(tier => [tier, tier])].map(([id, label]) => ({ id, label, active: d.curRarityFilter === id, attrName: 'data-aw-creature-rarity-filter', attrValue: id })) }
+          );
+        }
+        if (d.canBatchFeed) {
+          controls.push({
+            id: 'batch-feed',
+            label: '按当前筛选喂给正文',
+            attrName: 'data-aw-creature-batch-feed',
+            attrValue: '1',
+            disabled: batchDisabled,
+            title: batchTitle
+          });
+        }
+        return {
+          filterKey: d.setupKey,
+          force: d.domainChanged,
+          searchPlaceholder: d.activeSubkind === 'plant' ? '搜植物、大区、子区或城名…' : '搜生物/关键词…',
+          selectAttr: 'data-aw-creature-filter',
+          chipAttr: 'data-aw-creature-subtab',
+          sort: {
+            domainId: 'creature',
+            value: d.sortMode,
+            onChange: nextMode => {
+              setCodexDomainSortMode(d.UI, 'creature', nextMode, d.pageState);
+              if (typeof d.c.savePrefs === 'function') d.c.savePrefs();
+            }
+          },
+          controls,
+          isLocked: () => Boolean(d.UI.codexConfirmDialog),
+          onChipClick: id => {
+            const nextSubkind = (id === 'monster' || id === 'plant') ? id : 'all';
+            d.view.subkind = nextSubkind;
+            d.view.category = 'all';
+            d.view.selected = '';
+            d.pageState.selectedId = '';
+            clearCreaturePeek(d.UI, d.pageState);
+            if (typeof d.c.savePrefs === 'function') d.c.savePrefs();
+          },
+          onDrawerToggle: id => {
+            if (id === 'rarity') {
+              d.view.rarityOpen = !d.view.rarityOpen;
+              if (typeof d.c.savePrefs === 'function') d.c.savePrefs();
+            }
+          },
+          onSelectChange: (key, val) => {
+            d.view[key] = val;
+            clearCreaturePeek(d.UI, d.pageState);
+            if (typeof d.c.savePrefs === 'function') d.c.savePrefs();
+          },
+          afterUpdate: shell => {
+            const filterBtnsSpan = shell && shell.filterBtnsSpan;
+            if (!filterBtnsSpan) return;
+            filterBtnsSpan.querySelectorAll('[data-aw-creature-rarity-filter]').forEach(btn => {
+              btn.onclick = ev => {
+                ev.stopPropagation();
+                d.view.rarity = btn.getAttribute('data-aw-creature-rarity-filter');
+                d.view.rarityOpen = false;
+                d.triggerRender(true);
+              };
+            });
+            const batchFeedBtn = filterBtnsSpan.querySelector('[data-aw-creature-batch-feed]');
+            if (batchFeedBtn) {
+              batchFeedBtn.onclick = ev => {
+                ev.stopPropagation();
+                if (d.UI.codexConfirmDialog || d.view.pending || !d.filteredMonsters.length) return;
+                const current = d.readCreatureState();
+                const curLights = current.fragmentLights || {};
+                const curUnlocked = current.unlocked || {};
+                let unlitCount = 0;
+                for (const entry of d.filteredMonsters) {
+                  const frags = entry.fragments || [];
+                  const lit = new Set([
+                    ...Object.keys(curLights[entry.codexId]?.encounter || {}),
+                    ...Object.keys(curLights[entry.codexId]?.manual || {})
+                  ]);
+                  const isFullyLit = Boolean(curUnlocked[entry.codexId]) && frags.every(f => lit.has(f.key));
+                  if (!isFullyLit) unlitCount += 1;
+                }
+                const targetIds = d.filteredMonsters.map(e => e.codexId);
+                const totalBatchTokens = d.api?.codex?.estimateCreatureFeedTokens
+                  ? Number(d.api.codex.estimateCreatureFeedTokens(targetIds)) || 0
+                  : 0;
+                const mCount = d.filteredMonsters.length;
+                const avgTokens = mCount > 0 ? Math.round(totalBatchTokens / mCount) : 0;
+                openCodexConfirmDialog(d.UI, {
+                  message: `将把当前筛选出的 ${mCount} 条生物（${unlitCount} 条未全亮）全部点亮并设为可喂给正文，预计单轮触发全档案时每条约 ${avgTokens} Tokens，整批合计约 ${totalBatchTokens} Tokens，是否继续？`,
+                  acceptLabel: '确认喂给正文',
+                  focusSelector: '[data-aw-creature-batch-feed]',
+                  onAccept: () => d.updateFragments(() => {
+                    clearCreaturePeek(d.UI, d.pageState);
+                    return d.dispatchJournal
+                      ? d.dispatchJournal('creature', { op: 'batchFeed', ids: targetIds })
+                      : d.opts.batchFeedCreatures(targetIds);
+                  }, '[data-aw-creature-batch-feed]')
+                });
+              };
+            }
+          }
+        };
+      },
+      directory: d => {
+        const theme = esc(d.UI.codexTheme || 'journal');
+        const canToggleDomainEnabled = Boolean(d.api?.pool?.setDomainEnabled || typeof d.opts.setCreatureEnabled === 'function');
+        const matEvalState = awLoreCachedEvaluatedState(d.api, 'material', null);
+        const eligiblePlantCount = Number.isFinite(Number(matEvalState?.eligibleCounts?.plant))
+          ? Number(matEvalState.eligibleCounts.plant)
+          : d.plantResourceRows.length;
+        const guaranteedPlantCount = Array.isArray(matEvalState?.guaranteedRefs)
+          ? matEvalState.guaranteedRefs.filter(r => String(r).startsWith('material:plant:') || String(r).startsWith('plant:')).length
+          : d.plantResourceRows.filter(r => r && (r.guaranteedEffective || r.guaranteed)).length;
+        const explanation = creaturePoolExplanation(d.state.enabled, d.state.poolSummary, d.monsterCount > 0, d.activeSubkind, eligiblePlantCount, d.plantCount, guaranteedPlantCount);
+        const enableDemoBtnHtml = (!d.state.enabled && d.monsterCount > 0 && canToggleDomainEnabled && d.activeSubkind !== 'plant')
+          ? ' <button type="button" class="aw-chip aw-chip--on" data-aw-creature-enable-demo="1" style="margin-left:6px;padding:1px 7px">开启生物生态</button>'
+          : '';
+        const poolBanner = `<div class="aw-creature-pool-summary aw-creature-pool-summary--${theme}" data-aw-creature-pool-summary="1">${esc(explanation)}${enableDemoBtnHtml}</div>`;
+        const emptyText = d.activeSubkind === 'plant'
+          ? (d.plantCount === 0 ? '未检测到《世界植物拓展》词条。' : '当前筛选条件下暂无植物条目。')
+          : (d.totalCount === 0 ? '未检测到《魔物世界书》词条。' : '当前筛选条件下暂无生物条目。');
+        const items = buildCreatureDirectoryItems(d);
+        return {
+          items,
+          skipAutoSort: true,
+          headerSlotHtml: poolBanner,
+          pickAttrName: 'data-aw-creature-pick',
+          emptyText,
+          isLocked: () => Boolean(d.UI.codexConfirmDialog),
+          onSelect: key => {
+            const hit = d.unifiedCandidates.find(cItem => cItem.pickKey === key || cItem.itemId === key);
+            const nextId = hit ? hit.itemId : String(key || '');
+            if (nextId !== d.view.selected) clearCreaturePeek(d.UI, d.pageState);
+            d.view.selected = nextId;
+            if (hit) d.view._selectedKind = hit.kind;
+            d.pageState.selectedId = nextId;
+            return nextId;
+          }
+        };
+      },
+      article: d => {
+        const built = buildCreatureDetail(d, d.c && d.c.pageRegistry ? null : null);
+        if (!d.selected) {
+          return {
+            emptyHtml: built.detailHtml,
+            skipDefaultDetailBindings: true,
+            hideEditBtn: true,
+            afterMount: (readerDiv, shell, postDerived) => bindCreatureDetail(postDerived || d, shell, readerDiv, built)
+          };
+        }
+        return {
+          cardHtml: built.detailHtml,
+          entry: d.selected,
+          entryId: d.selectedId,
+          skipDefaultDetailBindings: true,
+          hideEditBtn: true,
+          afterMount: (readerDiv, shell, postDerived) => {
+            if (shell && d.selectedKind === 'monster') {
+              const row = d.rows.get(d.selected.codexId);
+              shell._awCreatureRadarExpandedHtml = formatCreatureRadar(row, true, d.UI.codexTheme);
+              shell._awCreatureRadarExpandedId = d.selected.codexId;
+            }
+            bindCreatureDetail(postDerived || d, shell, readerDiv, built);
+          }
+        };
+      }
+    }
   };
+
+  return bindDeclarativePageRender(page, baseCtx);
 }
 
 module.exports = {

@@ -142,8 +142,8 @@ function createDevStudioController(ctx) {
     if (UI.codexModal) {
       UI.codexModal._awKey = null;
       if (UI.codexModal._awShell) {
-        UI.codexModal._awShell.creatureBodyHtml = null;
-        UI.codexModal._awShell.creatureSetupKey = null;
+        UI.codexModal._awShell._awCodexSelectionCache = null;
+        UI.codexModal._awShell._awCreatureSelectionCache = null;
       }
     }
   }
@@ -504,6 +504,7 @@ function createDevStudioController(ctx) {
           <select class="aw-dev-sel aw-dev-load-sel" data-aw-dev-load-entry="1">${loadOptsHtml}</select>
         </div>
         <div class="aw-dev-json-actions">
+          <button type="button" class="aw-btn aw-btn--mini" data-aw-dev-review-covenant="1" data-aw-dev-act="review-covenant" title="重温《阿斯塔利亚 · 世界共创公约》条款并可再次拉动舞台帷幕">✦ 重温公约帷幕</button>
           <button type="button" class="aw-btn aw-btn--mini" data-aw-dev-export-json="1">一键导出标准世界书 .json</button>
           <button type="button" class="aw-btn aw-btn--mini ${UI.devImportOpen ? 'aw-btn--active' : ''}" data-aw-dev-import-toggle="1">导入世界书 JSON 回填</button>
         </div>
@@ -630,6 +631,23 @@ function createDevStudioController(ctx) {
         UI._devLoadedEntryKey = String(picked.id || picked.codexId || picked.name || '');
         hydrateEntryIntoDomain(activeDomain, picked);
         rebuildStudio();
+      };
+    }
+
+    const reviewCovBtn = topbarDiv.querySelector('[data-aw-dev-review-covenant="1"]');
+    if (reviewCovBtn) {
+      reviewCovBtn.onclick = ev => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        const covClauses = Array.isArray(getAuthoringMeta().COVENANT_CLAUSES) ? getAuthoringMeta().COVENANT_CLAUSES : [];
+        UI._covChecks = covClauses.map(() => true);
+        if (c.pageRegistry && typeof c.pageRegistry.clearSubviews === 'function') {
+          c.pageRegistry.clearSubviews();
+          if (typeof c.pageRegistry.pushSubview === 'function') c.pageRegistry.pushSubview('covenant');
+        } else {
+          UI.codexDevOpen = false;
+          UI.codexCovenantOpen = true;
+        }
+        triggerRender(true);
       };
     }
 

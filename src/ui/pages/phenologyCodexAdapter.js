@@ -6,9 +6,11 @@ const {
   formatLoreSections,
   extractLoreFragmentList,
   resolveCodexEntryPresentation,
-  awLoreCachedEvaluatedState
+  awLoreCachedEvaluatedState,
+  awLoreCachedDomainCodex
 } = require('../units/loreArticleUnit');
 const { renderNDimViewHtml } = require('../units/ndimViewUnit');
+const { ensureCanonicalPageState, clearPagePeek, resolveEntryPeekView } = require('../registry/codexPageRegistry');
 const { normalizeMacroCategory } = require('../../loreScanner');
 
 const phenologyCodexAdapterVolumes = Object.freeze(['自然', '生态', '人文社会']);
@@ -234,6 +236,10 @@ function phenologyCodexAdapterUnlocked(UI, api, result) {
     if (filterRevoked !== false) Object.keys(unlocked).forEach(id => { if (revoked[id] || revoked[id.replace(/^phenology:/, '')]) delete unlocked[id]; });
   };
   try {
+    const domCodex = awLoreCachedDomainCodex(api, 'phenology', null);
+    merge(domCodex && (domCodex.unlocked || domCodex.seen || domCodex.items), true);
+  } catch (error) { /* unavailable in old hosts */ }
+  try {
     const progress = api && api.codex && typeof api.codex.getDomainProgress === 'function' ? api.codex.getDomainProgress('phenology') : null;
     merge(progress && (progress.unlocked || progress.seen || progress.items), true);
     if (progress) Object.keys(unlocked).forEach(id => { if (revoked[id] || revoked[id.replace(/^phenology:/, '')]) delete unlocked[id]; });
@@ -255,23 +261,21 @@ function phenologyCodexAdapterMatchesTrend(entry, trend) {
 }
 
 function phenologyCodexAdapterClearPeek(UI, pageState) {
+  if (pageState) clearPagePeek(pageState);
   if (UI) {
     UI.phenologyPeekEntryId = '';
     UI.phenologyPeekImageId = '';
     if (UI.phenologyPeekFields && typeof UI.phenologyPeekFields.clear === 'function') UI.phenologyPeekFields.clear();
   }
-  if (pageState) {
-    pageState.peekEntryId = '';
-    pageState.peekImageEntryId = '';
-    if (pageState.peekFields && typeof pageState.peekFields.clear === 'function') pageState.peekFields.clear();
-  }
 }
 
 function phenologyCodexAdapterEnsureState(UI, pageState) {
-  if (!UI.phenologyPeekFields || typeof UI.phenologyPeekFields.has !== 'function') UI.phenologyPeekFields = new Set();
-  if (!pageState.peekFields || !(pageState.peekFields instanceof Set)) pageState.peekFields = UI.phenologyPeekFields;
-  if (!UI.phenologyManualLights || typeof UI.phenologyManualLights !== 'object') UI.phenologyManualLights = {};
-  if (!UI.phenologyRevokedManual || typeof UI.phenologyRevokedManual !== 'object') UI.phenologyRevokedManual = {};
+  const st = ensureCanonicalPageState(pageState, UI, 'phenology');
+  if (UI) {
+    if (!UI.phenologyManualLights || typeof UI.phenologyManualLights !== 'object') UI.phenologyManualLights = {};
+    if (!UI.phenologyRevokedManual || typeof UI.phenologyRevokedManual !== 'object') UI.phenologyRevokedManual = {};
+  }
+  return st;
 }
 
 function phenologyCodexAdapterResolveState(ctx, extraOpts) {
@@ -285,8 +289,9 @@ function phenologyCodexAdapterResolveState(ctx, extraOpts) {
   return typeof opts.getPhenology === 'function' ? opts.getPhenology() : {};
 }
 
-function phenologyCodexAdapterBuildView(ctx, pageState, extraOpts) {
+function phenologyCodexAdapterBuildView(ctx, rawPageState, extraOpts) {
   const UI = ctx && ctx.UI || {};
+  const pageState = ensureCanonicalPageState(rawPageState, UI, 'phenology');
   const opts = ctx && ctx.opts || {};
   const result = phenologyCodexAdapterResolveState(ctx, extraOpts) || {};
   const entries = Array.isArray(result.entries) ? result.entries : [];
@@ -316,9 +321,9 @@ function phenologyCodexAdapterBuildView(ctx, pageState, extraOpts) {
     const probability = hasRawProbability ? Math.max(0, Number(probabilityRaw)) : fallbackProbability;
     const activeHere = typeof presentation.activeHere === 'boolean' ? presentation.activeHere
       : (typeof entry.activeHere === 'boolean' ? entry.activeHere : (Array.isArray(result.eligible) ? eligibleIds.has(id) : Boolean(entry.active)));
-    const isPeekTarget = Boolean(UI.phenologyPeekEntryId && UI.phenologyPeekEntryId === id);
-    const peeked = Boolean(!browseAll && !encountered && isPeekTarget && (UI.phenologyPeekFields.has('__all__') || UI.phenologyPeekFields.has('__title__')));
-    const revealed = Boolean(browseAll || encountered || peeked || !entry.rule && !entry.body && !entry.content && !entry.w3);
+    const peekView = resolveEntryPeekView(pageState, id, encountered, browseAll);
+    const peeked = Boolean(peekView.full || peekView.title);
+    const revealed = Boolean(browseAll || encountered || peekView.isRevealed || !entry.rule && !entry.body && !entry.content && !entry.w3);
     const volumeLabel = phenologyCodexAdapterVolume(entry);
     const valenceLabel = phenologyCodexAdapterValence(entry) || '现象';
     const requirements = phenologyCodexAdapterRequirements(entry);
@@ -355,7 +360,7 @@ function phenologyCodexAdapterBuildView(ctx, pageState, extraOpts) {
   const emptyProbability = Number(result.auditDraw && result.auditDraw.emptyProbability);
   const poolFraction = Number.isFinite(emptyProbability) ? Math.max(0, 1 - emptyProbability) : Math.min(1, probabilityTotal);
   const volumes = Array.from(new Set([...phenologyCodexAdapterVolumes, ...rows.map(row => row.volumeLabel).filter(Boolean)]));
-  return { UI, opts, result, entries, rows, filtered, browseAll, volume, valence, severity, trend, onlyHere,
+  return { UI, pageState, opts, result, entries, rows, filtered, browseAll, volume, valence, severity, trend, onlyHere,
     volumes, geo, picked, poolFraction, passCount, encounteredCount: rows.filter(row => row.encountered).length,
     gaugesExpanded: pageState && pageState.gaugesExpanded !== undefined ? Boolean(pageState.gaugesExpanded) : Boolean(UI.phenologyGaugesExpanded) };
 }
@@ -429,15 +434,19 @@ function phenologyCodexAdapterCuePayload(row, view) {
 }
 
 function phenologyCodexAdapterArticle(row, view) {
-  if (!row) return { title: '当前筛选条件下暂无匹配的现象词条。', html: '<div class="aw-note-muted" style="margin-top:8px">当前筛选条件下暂无匹配的现象词条。</div>', entry: null };
+  if (!row) {
+    const emptyHtml = `${phenologyCodexAdapterGaugeHtml(view, null)}<div class="aw-note-muted" style="margin-top:8px">当前筛选条件下暂无匹配的现象词条。</div>`;
+    return { emptyHtml, entry: null };
+  }
   const entry = row.entry;
   const UI = view.UI;
   const maskedTitle = `??? · 未知${row.volumeLabel || row.valenceLabel}现象`;
-  const isMasked = !row.encountered && !view.browseAll;
-  const partial = isMasked && UI.phenologyPeekFields.size > 0;
-  const titlePeeked = isMasked && (row.peeked || UI.phenologyPeekFields.has('__title__'));
-  const fullPeeked = isMasked && row.peeked;
-  const imagePeeked = isMasked && !fullPeeked && UI.phenologyPeekImageId === row.id;
+  const peekView = resolveEntryPeekView(view.pageState, row.id, row.encountered, view.browseAll);
+  const isMasked = peekView.isLockedBase;
+  const partial = peekView.partial;
+  const titlePeeked = peekView.title;
+  const fullPeeked = peekView.full;
+  const imagePeeked = Boolean(isMasked && !fullPeeked && peekView.image);
   const imageUrl = entry.imageUrl || (String(entry.body || entry.content || '').match(/^\s*(?:图鉴配图|配图|插图|图片)\s*[:：]\s*([^\r\n]+)/m) || [])[1] || '';
   const imageHtml = imageUrl ? renderCodexIllustrationHtml({ imageUrl, title: entry.name, maskedTitle: `${maskedTitle} · 临时偷看原图`,
     concealed: isMasked && !fullPeeked, isPeekedImage: imagePeeked, nameRevealed: !isMasked || titlePeeked,
@@ -449,18 +458,21 @@ function phenologyCodexAdapterArticle(row, view) {
   const clueMap = view.pageState && view.pageState.expandedClues || UI.phenologyExpandedClues || {};
   const clueExpanded = Boolean(clueMap[entry.id || entry.name]);
   const clueHtml = `<button type="button" class="aw-chip ${clueExpanded ? 'aw-chip--on' : ''}" data-aw-pheno-clue-toggle="1">${clueExpanded ? '收起触发细则 ▴' : '查看如何触发 ▾'}</button>${clueExpanded ? `<div class="aw-lore-meta" data-aw-pheno-mask-reqs="1" style="margin-top:6px"><div class="aw-lore-lbl">触发门槛与引导线索</div>${requirements}</div>` : ''}`;
+  const domCodex = awLoreCachedDomainCodex(view.opts && view.opts.api, 'phenology', null) || {};
+  const strippedId = String(row.id || '').replace(/^phenology:/, '');
   const manualMap = UI.phenologyManualLights && UI.phenologyManualLights[row.id] || {};
-  const manual = Boolean(UI.phenologyUnlocked && (UI.phenologyUnlocked[row.id] || UI.phenologyUnlocked[entry.name]) || Object.keys(manualMap).length);
-  const natural = Boolean(entry.unlocked || entry.seen || !manual && row.encountered);
+  const manualFromBackend = Boolean(domCodex.manualUnlocked && (domCodex.manualUnlocked[row.id] || domCodex.manualUnlocked[strippedId] || domCodex.manualUnlocked[entry.name]));
+  const manual = Boolean(manualFromBackend || (UI.phenologyUnlocked && (UI.phenologyUnlocked[row.id] || UI.phenologyUnlocked[strippedId] || UI.phenologyUnlocked[entry.name])) || Object.keys(manualMap).length);
+  const natural = Boolean(entry.unlocked || entry.seen || (!manual && row.encountered));
   const canRetract = manual && !natural && !view.browseAll;
   const titleHtml = !isMasked
-    ? (canRetract ? `<div class="aw-card-title" data-aw-pheno-title="manual"><button type="button" class="aw-creature-fragment aw-creature-fragment--manual aw-creature-title-btn" data-aw-pheno-title-mask="1" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="manual" aria-pressed="true" title="已手动点亮收录 · 点击撤回并盖回遮罩">${esc(entry.name)}</button></div>` : `<div class="aw-card-title">${esc(entry.name)}</div>`)
-    : (titlePeeked ? `<div class="aw-card-title" data-aw-pheno-title="peek"><button type="button" class="aw-creature-fragment aw-creature-fragment--peek aw-creature-title-btn" data-aw-pheno-title-mask="1" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="peek" aria-pressed="true" title="点击盖回遮罩">${esc(entry.name)}</button></div>` : `<div class="aw-card-title"><button type="button" class="aw-creature-fragment aw-creature-title-mask" data-aw-pheno-title-mask="1" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="hidden" aria-pressed="false" aria-label="${esc(maskedTitle)}：临时偷看真名" title="点击临时翻开真名偷看一眼"><span class="aw-creature-mask" aria-hidden="true"></span></button><span>${esc(maskedTitle)}</span></div>`);
+    ? (canRetract ? `<div class="aw-card-title" data-aw-pheno-title="manual"><button type="button" class="aw-creature-fragment aw-creature-fragment--manual aw-creature-title-btn" data-aw-codex-title-mask="1" data-aw-pheno-title-mask="1" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="manual" aria-pressed="true" title="已手动点亮收录 · 点击撤回并盖回遮罩">${esc(entry.name)}</button></div>` : `<div class="aw-card-title">${esc(entry.name)}</div>`)
+    : (titlePeeked ? `<div class="aw-card-title" data-aw-pheno-title="peek"><button type="button" class="aw-creature-fragment aw-creature-fragment--peek aw-creature-title-btn" data-aw-codex-title-mask="1" data-aw-pheno-title-mask="1" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="peek" aria-pressed="true" title="点击盖回遮罩">${esc(entry.name)}</button></div>` : `<div class="aw-card-title"><button type="button" class="aw-creature-fragment aw-creature-title-mask" data-aw-codex-title-mask="1" data-aw-pheno-title-mask="1" data-aw-creature-title-mask="1" data-aw-creature-fragment-state="hidden" aria-pressed="false" aria-label="${esc(maskedTitle)}：临时偷看真名" title="点击临时翻开真名偷看一眼"><span class="aw-creature-mask" aria-hidden="true"></span></button><span>${esc(maskedTitle)}</span></div>`);
   const content = entry.body || entry.content || '';
   const fragments = extractLoreFragmentList(content, entry.name, entry.summary, entry);
   const dossierHtml = isMasked && !fullPeeked
     ? formatLoreFragmentSections(content, entry.name, entry.summary, UI.codexTheme, { domain: 'phenology', entry, mode: 'peek', canReveal: true,
-      manual: manualMap, encounter: false, peek: UI.phenologyPeekFields, browseAll: false,
+      manual: manualMap, encounter: false, peek: peekView.fields, browseAll: false,
       extraSections: [{ key: 'trigger_reqs', label: '五槽与触发条件', style: 'aw-lore-sec', icon: '◈', text: `${timing || '随当地环境气机自然演化'} ｜ 地域：${regionHint} ｜ 时令：${row.season}`, html: requirements }] })
     : (content ? formatLoreSections(content, entry.name, entry.summary, UI.codexTheme, entry) : `<div class="aw-lore-quote"><div class="aw-lore-lbl">景象</div><div>${esc(entry.summary || '暂无景象描述。')}</div></div>`);
   const summaryHtml = isMasked
@@ -469,12 +481,12 @@ function phenologyCodexAdapterArticle(row, view) {
   const hookSpec = isMasked ? { mode: 'explore', title: '探索提示', text: '前往对应地域并在相应气候与生态趋势下历练，本条目将在故事命中后自动揭晓。顶部「告诉正文」只投递下一轮线索，可随时撤回；下方补录只改变本条目收录状态。', extraHtml: clueHtml, manualBtnLabel: '手动补录图鉴', manualBtnAttrs: 'data-aw-pheno-manual-record="1"' }
     : (manual && !natural ? { mode: 'manual_recorded', title: '收录提示', text: '本条目为手动补录，未向故事正文投递任何内容。', manualBtnLabel: '撤回手动补录', manualBtnAttrs: 'data-aw-pheno-manual-record="1"' } : { mode: 'hidden' });
   return { title: entry.name, entry, entryId: row.id, name: entry.name, content, summary: entry.summary || '', fragments,
-    masked: isMasked, maskedTitle, peekState: row.peeked, dossierHtml, summaryHtml, tagPillsHtml: phenologyCodexAdapterPills(row, view),
+    masked: isMasked, maskedTitle, peekState: Boolean(fullPeeked || partial), dossierHtml, summaryHtml, tagPillsHtml: phenologyCodexAdapterPills(row, view),
     titleHtml, illustrationHtml: imageHtml, illustrationSpec: { title: entry.name, maskedTitle: `${maskedTitle} · 临时偷看原图`, subtitle: row.volumeLabel ? `${row.volumeLabel} · ${row.valenceLabel}` : row.valenceLabel },
     hookSpec, manualRecord: { manualBtnLabel: hookSpec.manualBtnLabel, manualBtnAttrs: hookSpec.manualBtnAttrs },
     rootAttrs: `data-aw-phenology-detail="1"${isMasked ? ' data-aw-pheno-masked="1"' : ''}`,
     rootClass: `aw-lore-sec aw-phenology-detail${isMasked ? ' aw-phenology-detail--masked' : ''}`,
-    cuePayload: phenologyCodexAdapterCuePayload(row, view), _row: row };
+    cuePayload: phenologyCodexAdapterCuePayload(row, view), _row: row, _manual: manual, _natural: natural };
 }
 
 function phenologyCodexAdapterPoolText(view) {

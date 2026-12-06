@@ -4,7 +4,7 @@
 // selectable fonts/font-size/rulings/custom imports, panel-safe sticker placement & auto-ghost drag mode.
 const { renderWeatherIcon, renderUiIcon, getStickerSvgDataUrl, UI_ICON_PATHS, SVG_PATHS } = require('./icons');
 const { esc, escStamp, decodeStamp, getUiStorage, triggerDownloadFile, ensureVersionedStyle } = require('./ui/host/domUtils');
-const { syncThemeVariablesTo, resolveTavernHostDoc } = require('./ui/host/docBridge');
+const { syncThemeVariablesTo, resolveTavernHostDoc, Z_LAYER, mountOverlayPortal } = require('./ui/host/docBridge');
 const { bindPointerDragSession } = require('./ui/host/gestureKit');
 const {
   loadMemoBook,
@@ -1647,9 +1647,16 @@ function createMemoBookController(host, options) {
       setPanelDragGhost(MB.bookModal, false); if (MB.bookModal) MB.bookModal.style.display = 'none'; return;
     }
     loadBookPrefs(doc); ensureMemoBookStyles(doc); let modal = MB.bookModal && MB.bookModal.isConnected ? MB.bookModal : doc.getElementById('__aw_memo_book__'); if (modal) setPanelDragGhost(modal, false); if (!modal) {
-      modal = doc.createElement('div'); modal.id = '__aw_memo_book__'; modal.setAttribute('data-aw-ignore', '1'); (doc.body || doc.documentElement).appendChild(modal); modal.onclick = ev => {
-        if (MB._dragGuardUntil && Date.now() < MB._dragGuardUntil) return; const t = ev && ev.target; const isOutside = !t || t === modal || (t.getAttribute && t.getAttribute('data-aw-mb-desk') === '1'); if (isOutside) closeBook();
-      };
+      modal = mountOverlayPortal(doc, host, {
+        id: '__aw_memo_book__',
+        zLayer: 'MEMO_BOOK',
+        attrs: { 'data-aw-ignore': '1' },
+        onCreate: created => {
+          created.onclick = ev => {
+            if (MB._dragGuardUntil && Date.now() < MB._dragGuardUntil) return; const t = ev && ev.target; const isOutside = !t || t === created || (t.getAttribute && t.getAttribute('data-aw-mb-desk') === '1'); if (isOutside) closeBook();
+          };
+        }
+      });
     }
     MB.bookModal = modal; syncThemeTo(modal, doc); if (modal.style && typeof modal.style.setProperty === 'function') {
       const sz = getBookSize(); if (sz.widthPct > 0) modal.style.setProperty('--aw-mb-desk-w', `${Math.max(55, Math.min(98, Number(sz.widthPct)))}vw`); else if (typeof modal.style.removeProperty === 'function') modal.style.removeProperty('--aw-mb-desk-w'); if (sz.heightPct > 0) modal.style.setProperty('--aw-mb-desk-h', `${Math.max(40, Math.min(94, Number(sz.heightPct)))}vh`); else if (typeof modal.style.removeProperty === 'function') modal.style.removeProperty('--aw-mb-desk-h');
@@ -2305,7 +2312,11 @@ function createMemoBookController(host, options) {
       if (existingToast && MB.toastKind === 'share') existingToast.style.display = 'none'; return;
     }
     let toast = existingToast; if (!toast) {
-      toast = doc.createElement('div'); toast.id = '__aw_memo_toast__'; toast.setAttribute('data-aw-ignore', '1'); (doc.body || doc.documentElement).appendChild(toast);
+      toast = mountOverlayPortal(doc, host, {
+        id: '__aw_memo_toast__',
+        zLayer: 'TOAST',
+        attrs: { 'data-aw-ignore': '1' }
+      });
     }
     MB.toastEl = toast; MB.toastKind = 'share'; if (MB.toastTimer) {
       clearTimeout(MB.toastTimer); MB.toastTimer = null;
@@ -2363,7 +2374,14 @@ function createMemoBookController(host, options) {
   function notifyHudAppletUnlocked(detail) {
     if (!isEnabled()) return;
     const doc = MB.doc || findHostDoc(); if (!doc || !doc.body) return; let toast = doc.getElementById('__aw_hud_unlock_toast__'); if (!toast) {
-      toast = doc.createElement('div'); toast.id = '__aw_hud_unlock_toast__'; toast.setAttribute('role', 'status'); toast.style.cssText = 'position:fixed;right:18px;bottom:132px;z-index:2147482920;max-width:280px;padding:9px 13px;border:1px solid var(--theme-card-border,#8b7355);border-radius:8px;background:var(--theme-card-bg,#fff8e7);color:var(--theme-text,#4a3728);box-shadow:0 5px 20px rgba(0,0,0,.18);font-size:12px'; doc.body.appendChild(toast);
+      toast = mountOverlayPortal(doc, host, {
+        id: '__aw_hud_unlock_toast__',
+        zLayer: 'TOAST',
+        attrs: { role: 'status' },
+        onCreate: created => {
+          created.style.cssText = `position:fixed;right:18px;bottom:132px;z-index:${Z_LAYER.TOAST};max-width:280px;padding:9px 13px;border:1px solid var(--theme-card-border,#8b7355);border-radius:8px;background:var(--theme-card-bg,#fff8e7);color:var(--theme-text,#4a3728);box-shadow:0 5px 20px rgba(0,0,0,.18);font-size:12px`;
+        }
+      });
     }
     const label = String(detail && detail.label || detail && detail.id || 'HUD 挂件'); toast.innerHTML = `${renderUiIcon('occult_sigil', 15)} <span>${esc(label)} 已解锁</span>`; toast.style.display = 'flex'; toast.style.alignItems = 'center'; toast.style.gap = '7px'; if (MB.hudUnlockTimer) clearTimeout(MB.hudUnlockTimer); MB.hudUnlockTimer = setTimeout(() => { toast.style.display = 'none'; }, 3200);
   }

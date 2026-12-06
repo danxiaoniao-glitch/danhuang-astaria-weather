@@ -37,18 +37,22 @@ function createChatVarVault(host) {
   }
   function syncChatReadSource() {
     if (!chatReadCache || !chatReadSource || !chatReadSourceValues) return;
+    let changed = false;
     const present = new Set(Object.getOwnPropertyNames(chatReadSource));
-    for (const key of Object.keys(chatReadCache)) if (!present.has(key)) delete chatReadCache[key];
+    for (const key of Object.keys(chatReadCache)) {
+      if (!present.has(key)) { delete chatReadCache[key]; changed = true; }
+    }
     for (const key of present) {
       let value;
       try { value = chatReadSource[key]; } catch { continue; }
       if (vaultCacheOwnedKey(key)) {
-        if (chatReadSourceValues[key] !== value) chatReadCache[key] = vaultCacheClone(value);
-      } else {
-        chatReadCache[key] = value;
+        if (chatReadSourceValues[key] !== value) { chatReadCache[key] = vaultCacheClone(value); changed = true; }
+      } else if (chatReadCache[key] !== value) {
+        chatReadCache[key] = value; changed = true;
       }
       chatReadSourceValues[key] = value;
     }
+    if (changed) chatReadRevision++;
   }
   function cachedChatVariables() {
     if (chatReadCache) {
@@ -184,7 +188,16 @@ function createChatVarVault(host) {
     chatHost.insertOrAssignVariables(patch, scope);
   }
 
-  const vault = { host: chatHost, run, rollbackAfterFloor, getRevision: () => chatReadRevision };
+  const vault = {
+    host: chatHost,
+    run,
+    rollbackAfterFloor,
+    invalidate: invalidateChatReadCache,
+    clearChatCache: invalidateChatReadCache,
+    getSnapshot: () => chatHost.getVariables({ type: 'chat' }),
+    getStagedView: () => active ? chatHost.getVariables({ type: 'chat' }) : cachedChatVariables(),
+    getRevision: () => chatReadRevision
+  };
   vaultByHostFacade.set(chatHost, vault);
   return vault;
 }

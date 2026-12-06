@@ -1087,13 +1087,24 @@ function updateWorkbenchShellHeader(shell, headerCfg) {
             UI.codexCovenantOpen = false;
           }
           if (UI.codexModal) UI.codexModal._awKey = null;
-          shell.creatureBodyHtml = null;
-          shell.creatureSetupKey = null;
+          shell._awCodexSelectionCache = null;
+          shell._awCreatureSelectionCache = null;
         } else {
-          const targetDomain = headerCfg.domainId || UI.codexDomain || 'weather';
+          const activeDomainId = headerCfg.domainId || UI.codexDomain || 'weather';
+          const activePage = c.pageRegistry && typeof c.pageRegistry.getPage === 'function'
+            ? c.pageRegistry.getPage(activeDomainId)
+            : null;
+          const activePageState = c.pageRegistry && typeof c.pageRegistry.getPageState === 'function'
+            ? c.pageRegistry.getPageState(activeDomainId)
+            : null;
+          const targetDomain = (typeof headerCfg.resolveStudioDomain === 'function' && headerCfg.resolveStudioDomain(activePageState, c))
+            || (activePage && typeof activePage.resolveStudioDomain === 'function' && activePage.resolveStudioDomain(activePageState, c))
+            || activeDomainId;
           if (
             targetDomain === 'weather' ||
             targetDomain === 'creature' ||
+            targetDomain === 'plant' ||
+            targetDomain === 'material' ||
             targetDomain === 'phenology' ||
             String(targetDomain).startsWith('custom_')
           ) {
@@ -1136,7 +1147,8 @@ function renderStudioSubviewIfActive(shell, ctx, extraOpts) {
   if (!inStudio) return false;
   if (UI.codexModal) UI.codexModal._awKey = null;
   if (shell) {
-    shell.creatureBodyHtml = null;
+    shell._awCodexSelectionCache = null;
+    shell._awCreatureSelectionCache = null;
   }
   const cm = UI.codexModal || shell;
   if (UI.codexCovenantOpen && typeof devStudio.renderCovenantSubview === 'function') {

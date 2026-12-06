@@ -2,7 +2,7 @@ const { esc } = require('../host/domUtils');
 const { renderSchemaFormHtml, bindSchemaFormEvents } = require('../units/schemaFormUnit');
 const {
   studioResetAuthoringState, studioRenderFormatBarHtml, studioBindFormatBarEvents,
-  renderStudioWorldbookSection, bindStudioWorldbookEvents,
+  renderStudioWorldbookSection, bindStudioWorldbookEvents, runStudioSaveTransaction,
   resolveStudioRegionOptions, resolveStudioSubRegionOptions
 } = require('./studioShared');
 const { createWeatherAuthoringAdapter, weatherAuthoringFormatPeriods, weatherAuthoringMicrotags, weatherAuthoringCelGates, weatherAuthoringIconOpts } = require('./weatherAuthoringAdapter');
@@ -181,45 +181,31 @@ function createWeatherStudioPlugin(deps) {
       ev.stopPropagation();
       syncWeatherFormRule(f);
       const useApiSave = Boolean(opts.api?.authoring?.saveEntry);
-      if (!useApiSave && (f.ruleFormat === 'yaml' || f._sourceFormat === 'yaml' || f._sourceFormat === 'mixed')) {
-        f.statusMsg = '当前环境缺少 authoring.saveEntry 接口，已阻止降级写回以免丢失自然 YAML 声明';
-        const stEl = formDiv.querySelector('[data-aw-dev-status]');
-        if (stEl) stEl.textContent = f.statusMsg;
-        return;
-      }
-      if (f._lastCanSave === false) {
-        const firstErr = (f._lastDiagnostics || []).find(d => d && d.severity === 'error');
-        f.statusMsg = `规则校验未通过（${firstErr ? firstErr.message : '存在错误'}），已阻断保存`;
-        const stEl = formDiv.querySelector('[data-aw-dev-status]');
-        if (stEl) stEl.textContent = f.statusMsg;
-        return;
-      }
-      const saveP = useApiSave
-        ? opts.api.authoring.saveEntry('weather', f)
-        : savePhenomenonToWorldbook(host, f, (val, uid) => ({ ...buildTavernWorldbookEntry(val, uid), content: val.content || buildWeatherStudioContent(val) }));
-      Promise.resolve(saveP).then(res => {
-        if (!res || !res.ok) {
-          if (res && Array.isArray(res.diagnostics) && res.diagnostics.length) {
-            f._exportErrorDiagnostics = res.diagnostics;
-            renderPreview(previewDiv, f);
-          }
-          const firstDiag = res && Array.isArray(res.diagnostics) && res.diagnostics.find(d => d && d.severity === 'error');
-          f.statusMsg = (res && res.error) || (firstDiag && firstDiag.message) || '写入失败：存在未修正的规则错误';
-          const stEl = formDiv.querySelector('[data-aw-dev-status]');
-          if (stEl) stEl.textContent = f.statusMsg;
-          return;
+      const forbidFallback = !useApiSave && (f.ruleFormat === 'yaml' || f._sourceFormat === 'yaml' || f._sourceFormat === 'mixed');
+      runStudioSaveTransaction({
+        opts,
+        domainId: 'weather',
+        form: f,
+        payload: f,
+        formDiv,
+        previewDiv,
+        syncSavedEntryToCodex,
+        renderPreview: (pDiv, formObj) => renderPreview(pDiv, formObj),
+        missingApiMsg: '当前环境缺少 authoring.saveEntry 接口，已阻止降级写回以免丢失自然 YAML 声明',
+        customSaveFn: forbidFallback
+          ? undefined
+          : (valPayload => savePhenomenonToWorldbook(host, valPayload, (val, uid) => ({ ...buildTavernWorldbookEntry(val, uid), content: val.content || buildWeatherStudioContent(val) }))),
+        formatSuccessMsg: res => {
+          const bookName = res.bookName || res.book || '';
+          return `✓ 已${res.replaced ? '更新' : '新增'} ${res.entryName} -> ${bookName}（共${res.count}条）` +
+            (f.bindGlobal
+              ? ' · 已挂载全局世界书！请记得刷新网页（或点击上方「刷新网页生效」），只有刷新网页后脚本才会重新读取世界书，从而搜索到新增条目。'
+              : ' · 请记得在启用目标世界书后刷新网页，只有刷新网页后脚本才会重新读取，从而搜索到新增条目。');
+        },
+        onAfterSuccess: (_res, successMsg, reportStatus) => {
+          const refreshP = useApiSave ? Promise.resolve() : (opts.api?.domains?.refreshCatalogs ? opts.api.domains.refreshCatalogs(true) : (typeof opts.refreshCatalog === 'function' ? opts.refreshCatalog(true) : Promise.resolve()));
+          Promise.resolve(refreshP).then(() => reportStatus(successMsg));
         }
-        const bookName = res.bookName || res.book || '';
-        syncSavedEntryToCodex('weather', f.name);
-        f.statusMsg = `✓ 已${res.replaced ? '更新' : '新增'} ${res.entryName} -> ${bookName}（共${res.count}条）` +
-          (f.bindGlobal
-            ? ' · 已挂载全局世界书！请记得刷新网页（或点击上方「刷新网页生效」），只有刷新网页后脚本才会重新读取世界书，从而搜索到新增条目。'
-            : ' · 请记得在启用目标世界书后刷新网页，只有刷新网页后脚本才会重新读取，从而搜索到新增条目。');
-        const refreshP = useApiSave ? Promise.resolve() : (opts.api?.domains?.refreshCatalogs ? opts.api.domains.refreshCatalogs(true) : (typeof opts.refreshCatalog === 'function' ? opts.refreshCatalog(true) : Promise.resolve()));
-        Promise.resolve(refreshP).then(() => {
-          const stEl = formDiv.querySelector('[data-aw-dev-status]');
-          if (stEl) stEl.textContent = f.statusMsg;
-        });
       });
     };
   }

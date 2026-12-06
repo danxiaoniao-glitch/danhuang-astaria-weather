@@ -152,6 +152,7 @@ function bootAstariaWeather(host) {
 
   let teardownDone = false;
   let frameWatchTimer = null;
+  const hostEventDisposers = [];
   const hadInitialFrameEl = Boolean(executionWindow && executionWindow !== TOP && readHostProp(executionWindow, 'frameElement'));
   const unloadTargets = [executionWindow, rawHost !== TOP && rawHost !== executionWindow ? rawHost : null].filter(Boolean);
 
@@ -233,6 +234,9 @@ function bootAstariaWeather(host) {
       clearInterval(frameWatchTimer);
       frameWatchTimer = null;
     }
+    for (const dispose of hostEventDisposers.splice(0)) {
+      try { dispose(); } catch (e) { /* ignore */ }
+    }
     for (const tgt of unloadTargets) {
       try {
         tgt.removeEventListener?.('pagehide', onSelfContextUnload);
@@ -301,14 +305,20 @@ function bootAstariaWeather(host) {
 
   function wireEvents() {
     const invalidateChatReads = () => {
-      chatVars.clearChatCache?.();
+      chatVars.invalidate?.();
       readers.clearChatCache?.();
+    };
+    const subscribeHostEvent = (event, callback) => {
+      const returned = h.eventOn(event, callback);
+      if (typeof returned === 'function') hostEventDisposers.push(returned);
+      else if (typeof h.eventOff === 'function') hostEventDisposers.push(() => h.eventOff(event, callback));
+      else if (typeof h.eventRemoveListener === 'function') hostEventDisposers.push(() => h.eventRemoveListener(event, callback));
     };
     if (typeof h.eventOn === 'function' && typeof h.tavern_events !== 'undefined') {
       const EV = h.tavern_events;
       if (EV.CHAT_CHANGED) {
         try {
-          h.eventOn(EV.CHAT_CHANGED, () => {
+          subscribeHostEvent(EV.CHAT_CHANGED, () => {
             invalidateChatReads();
             if (TOP.__astariaActiveToken !== instanceToken) return;
             if (hadInitialFrameEl) {
@@ -335,7 +345,7 @@ function bootAstariaWeather(host) {
       ['MESSAGE_RECEIVED', 'MESSAGE_DELETED'].forEach(k => {
         if (EV[k]) {
           try {
-            h.eventOn(EV[k], () => {
+            subscribeHostEvent(EV[k], () => {
               invalidateChatReads();
               if (TOP.__astariaActiveToken !== instanceToken) return;
               if (k === 'MESSAGE_DELETED') invalidateCreatureFloor(journalFloor() + 1);
@@ -355,7 +365,7 @@ function bootAstariaWeather(host) {
       ['MESSAGE_EDITED', 'MESSAGE_UPDATED', 'MESSAGE_SWIPED'].forEach(k => {
         if (EV[k]) {
           try {
-            h.eventOn(EV[k], id => {
+            subscribeHostEvent(EV[k], id => {
               invalidateChatReads();
               if (TOP.__astariaActiveToken !== instanceToken) return;
               if (k === 'MESSAGE_SWIPED' || k === 'MESSAGE_EDITED') {
@@ -372,7 +382,7 @@ function bootAstariaWeather(host) {
       const evSent = EV.MESSAGE_SENT || EV.GENERATION_AFTER_COMMANDS;
       if (evSent) {
         try {
-          h.eventOn(evSent, () => {
+          subscribeHostEvent(evSent, () => {
             invalidateChatReads();
             if (TOP.__astariaActiveToken !== instanceToken) return;
             syncLatest(true, { skipCodex: true, auditPreSend: true });

@@ -82,7 +82,7 @@ function createStudioCovenantHelper(deps) {
 
     clauses.forEach((clause, idx) => {
       const ck = Boolean(UI._covChecks[idx]);
-      html += `<label class="aw-cov-clause">
+      html += `<label class="aw-cov-clause${ck ? ' aw-cov-clause--on' : ''}" data-aw-cov-clause="${idx}">
         <input type="checkbox" ${ck ? 'checked' : ''} data-aw-cov-chk="${idx}">
         <div><div style="font-weight:700;font-size:11.5px">${idx + 1}. ${esc(clause.title)}</div><div class="aw-note-muted" style="margin-top:2px;line-height:1.45;font-size:10.8px">${esc(clause.desc)}</div></div>
       </label>`;
@@ -100,13 +100,41 @@ function createStudioCovenantHelper(deps) {
     }
     shell.bodyDiv._awCovHtml = html;
     shell.bodyDiv.innerHTML = html;
+
+    const signBtn = shell.bodyDiv.querySelector('[data-aw-cov-act="sign"]');
+    const syncCovenantCheckStateInPlace = () => {
+      const nextAllChecked = clauses.length > 0 && UI._covChecks.every(Boolean);
+      shell.bodyDiv.querySelectorAll('[data-aw-cov-chk]').forEach(chkEl => {
+        const idx = Number(chkEl.getAttribute('data-aw-cov-chk'));
+        if (!isFinite(idx)) return;
+        const isOn = Boolean(UI._covChecks[idx]);
+        chkEl.checked = isOn;
+        if (isOn) chkEl.setAttribute('checked', 'checked');
+        else if (chkEl.removeAttribute) chkEl.removeAttribute('checked');
+        const lbl = shell.bodyDiv.querySelector(`[data-aw-cov-clause="${idx}"]`);
+        if (lbl) {
+          lbl.setAttribute('class', `aw-cov-clause${isOn ? ' aw-cov-clause--on' : ''}`);
+        }
+      });
+      if (signBtn) {
+        signBtn.disabled = !nextAllChecked;
+        if (nextAllChecked) {
+          if (signBtn.removeAttribute) signBtn.removeAttribute('disabled');
+        } else {
+          signBtn.setAttribute('disabled', 'disabled');
+        }
+        signBtn.setAttribute('class', `aw-btn aw-btn--active ${nextAllChecked ? '' : 'aw-btn--disabled'}`);
+      }
+      shell.bodyDiv._awCovHtml = shell.bodyDiv.innerHTML;
+    };
+
     shell.bodyDiv.querySelectorAll('[data-aw-cov-chk]').forEach(inp => {
       inp.onchange = ev => {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         const i = Number(inp.getAttribute('data-aw-cov-chk'));
         if (isFinite(i)) {
           UI._covChecks[i] = Boolean(inp.checked);
-          renderCovenantSubview(modalOrShell, maybeShell);
+          syncCovenantCheckStateInPlace();
         }
       };
     });
@@ -124,7 +152,6 @@ function createStudioCovenantHelper(deps) {
       };
     }
 
-    const signBtn = shell.bodyDiv.querySelector('[data-aw-cov-act="sign"]');
     if (signBtn) {
       signBtn.onclick = ev => {
         ev.stopPropagation();

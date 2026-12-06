@@ -237,10 +237,12 @@ function floraMaterialEntryGate(entry, site) {
   const periodValue = entry.periods ?? entry.periodIds ?? floraMaterialField(entry, '触发时段', '时段', 'periods');
   const periodSpec = typeof periodValue==='string'?poolAdmPeriods(periodValue):null;
   const periodGate = v2&&periodSpec ? {restricted:!!periodSpec.allowedPeriods.length,values:new Set(periodSpec.allowedPeriods),valid:periodSpec.valid} : floraMaterialParsePeriods(periodValue);
-  const terrain = floraMaterialTerrainGate(entry, normalizedSite);
+  const rawTerrain = floraMaterialTerrainGate(entry, normalizedSite);
+  const terrain = { ...rawTerrain, ok: v2 ? true : rawTerrain.ok,
+    affinityMatched: rawTerrain.ok, hardGate: !v2 };
   const monthOk = (!v2||!monthSpec?.excludedMonths.includes(normalizedSite.month)) && (!monthGate.restricted || monthGate.values.has(normalizedSite.month));
   const periodOk = !periodGate.restricted || (normalizedSite.periodId != null && periodGate.values.has(normalizedSite.periodId));
-  return { ok: geo.regionOk && geo.subOk && geo.placeOk && geo.scopeOk && (v2||terrain.ok) && monthGate.valid && monthOk && periodGate.valid && periodOk,
+  return { ok: geo.regionOk && geo.subOk && geo.placeOk && geo.scopeOk && terrain.ok && monthGate.valid && monthOk && periodGate.valid && periodOk,
     geography: geo, terrain, month: { ...monthGate, current: normalizedSite.month, ok: monthOk }, period: { ...periodGate, current: normalizedSite.periodId, ok: periodOk } };
 }
 
