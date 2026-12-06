@@ -543,9 +543,19 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
   const resync = () => syncLatest(false, { skipCodex: true });
   let runtimeReadCache = null;
   function effectiveMaxFloor() {
-    if (typeof h.getChatMessages !== 'function') return undefined;
-    const rows = h.getChatMessages() || [];
-    return rows.length ? journalFloor() : -1;
+    const hasChatSource = typeof h.getLastMessageId === 'function'
+      || typeof h.getChatMessages === 'function'
+      || Array.isArray(h.SillyTavern?.chat);
+    if (!hasChatSource) return undefined;
+    const id = getLatestMessageId();
+    if (Number.isSafeInteger(id) && id >= 0) return id;
+    if (typeof h.getChatMessages === 'function') {
+      try {
+        const probe = h.getChatMessages('0-0');
+        if (Array.isArray(probe) && probe.length > 0) return 0;
+      } catch { /* ignore strict host validation on empty chat */ }
+    }
+    return -1;
   }
   function runtimeReads() {
     const storageRevision = chatVars.getRevision?.() ?? 0;
@@ -1171,8 +1181,9 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         },
         evaluateItemNDim(id, itemId, opts = {}) {
           const snapshot = STATE.lastSnapshot;
-          if (!snapshot) return null;
-          const currentRegion = snapshot.regions[opts.regionId] || snapshot.currentRegion;
+          if (!snapshot || snapshot.awaitingWorldTime === true) return null;
+          const currentRegion = snapshot.regions?.[opts.regionId] || snapshot.currentRegion;
+          if (!currentRegion) return null;
           const currentSubRegion = currentRegion.subRegions?.find(row => row.id === opts.subRegionId);
           if (id === 'weather') return evaluateEntryRadar(STATE.catalog.byName[itemId], { ...snapshot, currentRegion }, opts);
           if (id === 'creature') {
@@ -1487,7 +1498,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           const stamp = message && { id: msgId, hash: hashStr(JSON.stringify([message.swipe_id, message.is_user, message.role, message.message ?? message.mes])) };
           if (stamp && STATE.creatureFloorStamp?.id === msgId && STATE.creatureFloorStamp.hash !== stamp.hash) invalidateCreatureFloor(msgId);
           if (Number.isSafeInteger(msgId)&&Number.isSafeInteger(STATE.creatureFloorStamp?.id)&&msgId<STATE.creatureFloorStamp.id)invalidateCreatureFloor(msgId+1);
-          if (typeof h.getChatMessages === 'function') {
+          if (typeof h.getLastMessageId === 'function' || typeof h.getChatMessages === 'function' || Array.isArray(h.SillyTavern?.chat)) {
             const cutoff = Number.isSafeInteger(msgId) ? msgId : -1;
             const vars = h.getVariables({ type: 'chat' }) || {};
             const staleHistory = (Array.isArray(vars.astaria_weather_history) && vars.astaria_weather_history.some(row => Number(row?.msgId) > cutoff))

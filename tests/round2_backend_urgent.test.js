@@ -183,3 +183,74 @@ test('wake token budget accepts 4000 and rejects 4001', async () => {
   assert.equal(saved.greenLightTokenBudget, 4000);
   await assert.rejects(() => prefs.setWakeQuotaConfig({ greenLightTokenBudget: 4001 }), /Invalid wake quota/);
 });
+
+test('projectW3Narrative and virtual green light preserve full headers (name/category/grade/geo/source/reason) without ellipsis', () => {
+  const { projectW3Narrative, buildVirtualGreenLightIndex, buildWorldMaterialsPrompt } = require('../src/virtualGreenLight');
+  const longName = '辉耀星穹裂隙深渊结晶古树伴生秘银琥珀凝露矿脉原石样本超长全称测试';
+  const longCat = '超稀有高阶炼金锻造与奥术魔导双系核心矿物材料分类测试';
+  const longGrade = '传奇阶位第三序列高纯度王冠级炼金素材层级测试';
+  const longOrigin = '奥古斯提亚北境凛风山脉白狼隘口深处终年不化冰川裂隙与地下暗河交界矿洞地带';
+  const longSource = '栖息于极北万年冰脉深处的霜冠古龙蜕鳞与星陨秘银矿脉伴生矿床';
+  const longReason = '极寒魔力潮汐与天帷星流星雨碎屑共鸣催化的深层矿脉伴生析出反应';
+  const rawEntry = {
+    id: `material:${longName}`,
+    entryId: `material:${longName}`,
+    name: longName,
+    domain: 'material',
+    fields: {
+      材料分类: longCat,
+      品质与层级: longGrade,
+      常规产地: longOrigin,
+      关联来源: longSource,
+      外观特征: '晶体内封存着细碎星芒，触手微凉如冬夜山泉。'
+    }
+  };
+  const projected = projectW3Narrative(rawEntry, { domain: 'material', revealSource: true });
+  assert.ok(projected);
+  assert.equal(projected.name, longName);
+  assert.equal(projected.category, longCat);
+  assert.equal(projected.grade, longGrade);
+  assert.equal(projected.geoBrief, longOrigin);
+  assert.equal(projected.source, longSource);
+  assert.ok(!projected.name.includes('…') && !projected.geoBrief.includes('…') && !projected.source.includes('…'));
+
+  const longHabitat = '奥古斯提亚极北永冻苔原冰裂深谷与白狼隘口高海拔暴风雪线交界岩壁巢穴地带';
+  const monsterEntry = {
+    id: 'creature:test-dragon',
+    entryId: 'creature:test-dragon',
+    codexId: 'creature:test-dragon',
+    name: longName,
+    domain: 'creature',
+    subkind: 'monster',
+    fragments: [
+      { key: 'classification', text: longCat },
+      { key: 'lifeLevel', text: longGrade },
+      { key: 'habitat', text: longHabitat },
+      { key: 'appearance', text: '双翼覆满冰晶银鳞。' }
+    ]
+  };
+  const monsterProj = projectW3Narrative(monsterEntry, {
+    domain: 'creature',
+    subkind: 'monster',
+    unlocked: true,
+    litKeys: ['classification', 'lifeLevel', 'habitat', 'appearance']
+  });
+  assert.equal(monsterProj.geoBrief, longHabitat);
+  assert.ok(!monsterProj.geoBrief.includes('…'));
+
+  const index = buildVirtualGreenLightIndex([{ domain: 'material', entry: rawEntry }]);
+  const res = buildWorldMaterialsPrompt({
+    index,
+    cues: [{ domain: 'material', entryId: rawEntry.entryId, question: longReason }],
+    passiveBudget: 2000,
+    activeBudget: 2000,
+    estimateTokens: s => Math.ceil(String(s || '').length / 2)
+  });
+  assert.ok(res.text.includes(longName));
+  assert.ok(res.text.includes(longCat));
+  assert.ok(res.text.includes(longGrade));
+  assert.ok(res.text.includes(longOrigin));
+  assert.ok(res.text.includes(longReason));
+  assert.ok(!res.text.includes('…'));
+});
+

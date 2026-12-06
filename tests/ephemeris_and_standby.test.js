@@ -72,3 +72,58 @@ test('weather slot is depth zero and preserves the strengthened story yield mark
   assert.match(rule, /旧楼层 <tp>/);
   assert.match(rule, /自行推演覆盖/);
 });
+
+test('strict TavernHelper getChatMessages(range) host and opening standby evaluateItemNDim never throw', async () => {
+  const { createChatVarVault } = require('../src/storageAdapter');
+  const { createDomainRegistry } = require('../src/domainRegistry');
+  const { createPoolCodexService } = require('../src/poolCodexService');
+  const { createHostReaders } = require('../src/hostResolver');
+  const { createEnvironmentExtensionRegistry } = require('../src/envKernel');
+  const { createTurnCoordinator, createTurnRuntime } = require('../src/turnCoordinator');
+  const { createWeatherDomain } = require('../src/engine');
+
+  const vars = {};
+  const rawHost = {
+    getLastMessageId: () => 0,
+    getChatMessages(range) {
+      if (typeof range !== 'number' && typeof range !== 'string') {
+        throw new Error(`ZodError: Expected number | string, received ${typeof range}`);
+      }
+      return [{ message_id: 0, role: 'assistant', is_user: false, message: '序章海雾。' }];
+    },
+    getVariables: opts => opts?.type === 'message' ? {} : vars,
+    insertOrAssignVariables: patch => Object.assign(vars, patch),
+    getGlobalWorldbookNames: () => ['测试书'],
+    getWorldbook: async () => [{ uid: 1, comment: '[DLC][天气][流星雨]', content: '元素天象-流星雨:\n  预报简介: 银白星雨划破夜空。' }]
+  };
+  const chatVars = createChatVarVault(rawHost);
+  const domains = createDomainRegistry();
+  domains.registerDomain(createWeatherDomain());
+  const pools = createPoolCodexService(domains, { getItem: () => null, setItem() {} });
+  const injection = createInjectionRegistry();
+  const coordinator = createTurnCoordinator({ domains, pools, injection, estimateTokens: s => String(s || '').length });
+  const state = { catalog: { all: [], enabled: [], byName: {} }, creature: { entries: [] }, lastSnapshot: null };
+  const runtime = createTurnRuntime({
+    h: chatVars.host,
+    STATE: state,
+    chatVars,
+    domains,
+    pools,
+    injection,
+    coordinator,
+    environmentExtensions: createEnvironmentExtensionRegistry(),
+    phenologyExtensions: {},
+    prefsStore: { get: () => false, snapshot: () => ({}), getWakeQuotaConfig: () => ({}) },
+    readers: createHostReaders(chatVars.host),
+    isActive: () => true
+  });
+
+  const snap = await runtime.syncLatest(true);
+  assert.equal(snap.awaitingWorldTime, true);
+  assert.equal(runtime.astariaApi.store.getFloorSnapshot(0, { computeFallback: true }).awaitingWorldTime, true);
+  assert.ok(runtime.astariaApi.codex.getDomainCodex('weather'));
+  assert.equal(runtime.astariaApi.environment.evaluateItemNDim('weather', '流星雨'), null);
+  const { evaluateEntryRadar } = require('../src/engine');
+  assert.equal(evaluateEntryRadar({ name: '流星雨', tier: 'macro' }, snap).probPct, 0);
+});
+

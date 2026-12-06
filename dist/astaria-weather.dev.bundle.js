@@ -1,5 +1,5 @@
 // ============================================================
-// 阿斯塔利亚 · 世界 [开发版] (内核 v2.0.1)
+// 阿斯塔利亚 · 世界 [开发版] (内核 v2.0.2)
 // 创作者 / 原世界书作者：蛋黄鸟派 & 鼠鼠剧终
 // 适配《命定之诗与黄昏之歌 v4.3》原版地图与《世界天象拓展》世界书
 // 特性：含图鉴「通用制作台」· 地图天象预报 · 正文天象浮窗 · 图鉴百科 · 手账本与云端热更
@@ -8,7 +8,7 @@
 (() => {
   'use strict';
   const ASTARIA_EDITION = 'dev';
-  const ASTARIA_BUILD_TOKEN = '2.0.1-dev-2cc8734a';
+  const ASTARIA_BUILD_TOKEN = '2.0.2-dev-291003cc';
 
 // ---- catalog/calendarCatalog.js ----
 // Central calendar and celestial static catalog.
@@ -3641,7 +3641,7 @@ function serializeXsmNaturalYaml(domain,form){
 // Script and worldbook versions evolve independently: script patches/minors (e.g. 1.6.1, 1.7.0)
 // remain compatible with an unchanged worldbook (e.g. 1.6.0) via MIN_WORLDBOOK_VERSION & remote version.json.
 
-const SCRIPT_VERSION = '2.0.1';
+const SCRIPT_VERSION = '2.0.2';
 const WORLDBOOK_VERSION = '2.0.0';
 const MIN_WORLDBOOK_VERSION = '2.0.0';
 const REMOTE_TAGS_CACHE_KEY = '__astaria_weather_remote_tags_cache__';
@@ -9307,7 +9307,7 @@ function evaluateEntryRadar(entry, snapshot, opts) {
 
   const cands = (reg && Array.isArray(reg.candidates)) ? reg.candidates : [];
   const globalFixedVisible = isWeatherGlobalFixedActive(entry, snap);
-  const sid=o.subRegionId ?? (snap.location?.regionId===reg?.id?snap.location.explicitSubRegionId:reg?.activeSubRegionId);
+  const sid = o.subRegionId ?? (reg?.id && snap.location?.regionId === reg.id ? snap.location?.explicitSubRegionId : reg?.activeSubRegionId);
   const scopeAllows=effGeoMatchesScope(entry.geoScope,reg?.id,sid);
   const cand = scopeAllows ? cands.find(c => c.name === entry.name) || null : null;
   const isBlocked = Boolean(o.isBlacklisted || (cand && cand.isBlacklisted));
@@ -13619,7 +13619,7 @@ function w3CueRowMatches(row, cue, domain, subkind) {
 }
 function w3SafeCueText(value) {
   const plain = String(value ?? '').replace(/<[^>]*>/g, ' ').replace(/[\u0000-\u001f\u007f]/g, ' ');
-  return w3Scalar(plain, 240, true).trim();
+  return w3Scalar(plain, undefined, true).trim();
 }
 function w3EntryUsable(entry, occultEnabled = false) {
   return !!entry && !entry.disabled && entry.enabled !== false && (!entry.role || entry.role === 'entry')
@@ -13779,7 +13779,7 @@ function w3PublicProse(value, max, occultEnabled = false, { usages = false, allo
 }
 function w3Geometry(entry, occultEnabled) {
   const text = w3Field(entry, '出现城市/区域', '常规产地', '出现子区', '适用子区', '出现大区', '适用大区', '栖息地貌', '出现地貌', '显现地带', '常见地带');
-  return w3PublicProse(text, 35, occultEnabled);
+  return w3PublicProse(text, undefined, occultEnabled);
 }
 function w3FragmentText(entry, lit, key, occultEnabled, max) {
   if (!lit.has(key)) return '';
@@ -13800,18 +13800,18 @@ function w3ExtractFallbackProse(entry) {
 function projectW3Narrative(entry, { domain, subkind, occultEnabled = false, unlocked = false, litKeys = [], revealSource = false } = {}) {
   const ref = w3EntryRef(entry, domain, subkind);
   if (!ref || !w3EntryUsable(entry, occultEnabled)) return null;
-  const name = w3Scalar(entry.name, 32, true);
+  const name = w3Scalar(entry.name, undefined, true);
   if (!name) return null;
   const kind = ref.subkind || ref.domain;
   const rawClass = w3Field(entry, '生物分类', '材料分类', '植物分类', '天象分类', '现象归卷', '现象分类') || entry.classification || entry.category;
-  const category = w3Scalar(rawClass, 20, true) || '未明';
+  const category = w3Scalar(rawClass, undefined, true) || '未明';
   const monster = kind === 'monster';
-  const grade = w3Scalar(w3Field(entry, '生命层级', '品质与层级', '天象层级', '气象层级', '灾厄等级', '现象烈度') || entry.grade, 20, true) || '未明';
+  const grade = w3Scalar(w3Field(entry, '生命层级', '品质与层级', '天象层级', '气象层级', '灾厄等级', '现象烈度') || entry.grade, undefined, true) || '未明';
   // A monster naming lookup does not grant access to its note, definition, abilities or drops.
   // For a discovered card, explicit fragment keys—not the presence of a card or tier—authorize detail.
   const lit = new Set(litKeys);
-  const geo = monster && unlocked ? w3FragmentText(entry, lit, 'habitat', occultEnabled, 35)
-    : monster ? w3PublicProse(w3Field(entry, '栖息地', '栖息地貌', '出现地貌') || entry.habitat, 35, occultEnabled) || w3Geometry(entry, occultEnabled)
+  const geo = monster && unlocked ? w3FragmentText(entry, lit, 'habitat', occultEnabled, undefined)
+    : monster ? w3PublicProse(w3Field(entry, '栖息地', '栖息地貌', '出现地貌') || entry.habitat, undefined, occultEnabled) || w3Geometry(entry, occultEnabled)
       : w3Geometry(entry, occultEnabled);
   const domainLabel = (ref.domain === 'weather' && entry.subkind === 'disaster' ? '灾厄' : W3_DOMAIN_LABELS[kind]);
   const base = { ref, key: w3RefKey(ref), domainLabel, name, grade: monster && unlocked && !lit.has('lifeLevel') ? '未明' : grade,
@@ -13829,7 +13829,7 @@ function projectW3Narrative(entry, { domain, subkind, occultEnabled = false, unl
     (!monster && entry.travelerNote) ? String(entry.travelerNote) : ''];
   const appearance = w3PublicProse(physicalText, undefined, occultEnabled);
   const usage = [...new Set(usageTexts.map(value => w3PublicProse(value, undefined, occultEnabled, { usages: true })).filter(value => value && value !== appearance))].join('；');
-  const source = revealSource ? w3Scalar(w3Field(entry, '来源生物', '来源植物', '关联来源'), 25, occultEnabled) : '';
+  const source = revealSource ? w3Scalar(w3Field(entry, '来源生物', '来源植物', '关联来源'), undefined, occultEnabled) : '';
   const occultRelevant = occultEnabled && (kind === 'material' || kind === 'plant') && (w3OccultExclusive(entry)
     || entry.w3?.occultRelevant === true || W3_OCCULT_CLAUSE.test([rawClass, physicalText, usageTexts.join(' ')].filter(Boolean).join(' ')));
   return w3Freeze({ ...base, appearance, usage, source, occultRelevant });
@@ -13918,7 +13918,7 @@ function ackNextTurnCues(vars, deliveryIds, msgId) {
 }
 
 function w3CausalLine(card, source, estimateTokens) {
-  const reason=w3Scalar(source,32);
+  const reason=w3Scalar(source,undefined);
   if(!reason||!card.appearance)return '';
   const prefix=`- 受「${reason}」影响，【${card.domainLabel}｜${card.name}】在场可见：`;
   const tail='。仅作环境风物；未实际采集，不写入背包。';
@@ -15386,9 +15386,19 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
   const resync = () => syncLatest(false, { skipCodex: true });
   let runtimeReadCache = null;
   function effectiveMaxFloor() {
-    if (typeof h.getChatMessages !== 'function') return undefined;
-    const rows = h.getChatMessages() || [];
-    return rows.length ? journalFloor() : -1;
+    const hasChatSource = typeof h.getLastMessageId === 'function'
+      || typeof h.getChatMessages === 'function'
+      || Array.isArray(h.SillyTavern?.chat);
+    if (!hasChatSource) return undefined;
+    const id = getLatestMessageId();
+    if (Number.isSafeInteger(id) && id >= 0) return id;
+    if (typeof h.getChatMessages === 'function') {
+      try {
+        const probe = h.getChatMessages('0-0');
+        if (Array.isArray(probe) && probe.length > 0) return 0;
+      } catch { /* ignore strict host validation on empty chat */ }
+    }
+    return -1;
   }
   function runtimeReads() {
     const storageRevision = chatVars.getRevision?.() ?? 0;
@@ -16014,8 +16024,9 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
         },
         evaluateItemNDim(id, itemId, opts = {}) {
           const snapshot = STATE.lastSnapshot;
-          if (!snapshot) return null;
-          const currentRegion = snapshot.regions[opts.regionId] || snapshot.currentRegion;
+          if (!snapshot || snapshot.awaitingWorldTime === true) return null;
+          const currentRegion = snapshot.regions?.[opts.regionId] || snapshot.currentRegion;
+          if (!currentRegion) return null;
           const currentSubRegion = currentRegion.subRegions?.find(row => row.id === opts.subRegionId);
           if (id === 'weather') return evaluateEntryRadar(STATE.catalog.byName[itemId], { ...snapshot, currentRegion }, opts);
           if (id === 'creature') {
@@ -16330,7 +16341,7 @@ function createTurnRuntime({ h, STATE, chatVars, domains, pools, injection, coor
           const stamp = message && { id: msgId, hash: hashStr(JSON.stringify([message.swipe_id, message.is_user, message.role, message.message ?? message.mes])) };
           if (stamp && STATE.creatureFloorStamp?.id === msgId && STATE.creatureFloorStamp.hash !== stamp.hash) invalidateCreatureFloor(msgId);
           if (Number.isSafeInteger(msgId)&&Number.isSafeInteger(STATE.creatureFloorStamp?.id)&&msgId<STATE.creatureFloorStamp.id)invalidateCreatureFloor(msgId+1);
-          if (typeof h.getChatMessages === 'function') {
+          if (typeof h.getLastMessageId === 'function' || typeof h.getChatMessages === 'function' || Array.isArray(h.SillyTavern?.chat)) {
             const cutoff = Number.isSafeInteger(msgId) ? msgId : -1;
             const vars = h.getVariables({ type: 'chat' }) || {};
             const staleHistory = (Array.isArray(vars.astaria_weather_history) && vars.astaria_weather_history.some(row => Number(row?.msgId) > cutoff))
@@ -48085,10 +48096,31 @@ const BUILT_IN_CHANGELOG_V155 = [
   '> 关闭视觉界面**不会影响**世界书同步、五域生态推演、虚拟蓝灯唤醒与剧情运行——即便把前端界面全部关掉，**后台也会照常运转一切核心内容**。请根据设备性能与个人阅读习惯按需开启。',
   '',
   '---',
-  '# 欢迎来到《阿斯塔利亚 · 世界 2.0.1》',
-  '- **无额外 API 调用** | **日常 Token 稳居 1000 以内**（单脚本日常静态底色实测约 `300–400 Tokens`，连同常驻《世界天象总览》日常合计约 `580–680 Tokens`；按需唤醒设 `800 Tokens` 封顶护栏）',
-  '- **从单一气象蜕变为五域活世界底座**：由 `1.6.2` 的 106 条纯天气脚本（12 个文件），全面重构升级为 **74 个内核与界面模块**；主世界书《世界的世界书》内置 **249 条**（248 启用：73 天象 / 22 灾厄 / 64 现象 / 51 材料 / 22 植物 / 16 精选生灵 / 1 总览），配合可选独立《魔兽拓展》**112 条**（111 启用全配图生灵），共计 **361 条（359 启用）**动态生态档案，覆盖 **13 大区 · 53 子区 · 19 类标准地貌**。',
+  '# 欢迎来到《阿斯塔利亚 · 世界 2.0.2》',
+  '- **无额外 API 调用** | **日常 Token 稳居 1000 以内**（单脚本日常静态底色实测约 `300–400 Tokens`，连同常驻《世界天象总览》日常合计约 `580–680 Tokens`；按需唤醒默认 `800 Tokens` 封顶护栏，最高支持开放至 `4000 Tokens`）',
+  '- **从单一气象蜕变为五域活世界底座**：由 `1.6.2` 的 106 条纯天气脚本（12 个文件），全面重构升级为 **80 个内核与界面模块**；主世界书《世界的世界书》内置 **249 条**（248 启用：73 天象 / 22 灾厄 / 64 现象 / 51 材料 / 22 植物 / 16 精选生灵 / 1 总览），配合可选独立《魔兽拓展》**112 条**（111 启用全配图生灵），共计 **361 条（359 启用）**动态生态档案，覆盖 **13 大区 · 53 子区 · 19 类标准地貌**。',
   '- **四大独立前端模块**：**掌中星轨典籍（五域图鉴、制作台与总控） / 地图世界视图 / 正文随文浮窗 / 旅途手账本**。',
+  '',
+  '---',
+  '## v2.0.2 开局待命与天象强守护 · 全图鉴回滚与锐利画质 · 完整蓝灯与社区星历联动（脚本热修 · 免重导世界书）',
+  '',
+  '### 1. 开局静默待命与天象强守护（压住模型忘天气、乱推天气）',
+  '- **没拿到世界时间前绝不瞎算**：新开局首楼尚未在状态栏产出真实世界时间前，脚本保持干净的「等待首楼世界时间同步」静默待命态——不盲摇假日期、不提前抽天气与生灵池、不发提示词干扰开场、也不误点亮任何图鉴（待命期间仍可随时正常打开浏览图鉴与总控设置，并兼容酒馆助手严格楼层接口）；一旦首楼落盘真实时间，全套生态与界面立刻自动接管。',
+  '- **当前天象近端强守护**：将 `<weather_current>` 注入位置拉齐至对话最近端，并收紧自由让步准则——只有玩家在当楼发言里主动改写天色时才顺着玩家走，严禁大模型沿用旧楼层 `<tp>` 或自己脑补晴雨覆盖当轮天气与已抽中的特殊天象。',
+  '',
+  '### 2. 删楼全图鉴回滚 · 防剧透锁死 · 告别弹窗小字发虚',
+  '- **五域图鉴删楼同步回退**：补齐天象、现象、植物、材料四域的首次点亮楼层记录；现在删楼或重骰时，在被删楼层才刚点亮的词条会与魔物手札一样自动恢复暗态（更早楼层已收集的词条与手动永久点亮不受影响）。',
+  '- **严锁未收录生灵原图**：未正式收录的魔物即便使用「偷偷看」临时阅读文字，配图也严格保持纯黑剪影且无法点开高清彩图，彻底堵死提前剧透。',
+  '- **修复图鉴与总控小字发糊**：修复图鉴、总控弹窗与随文浮层在奇数窗口或系统缩放（125%/150%）下因半像素对齐导致的 10.5–11px 说明小字发虚，双页书壳全程对齐整数像素，阅读更锐利清晰。',
+  '',
+  '### 3. 虚拟蓝灯告别截断 · 伴生必现与生态族 · 正文浮窗修复',
+  '- **整条完整递交，彻底告别 `…` 省略号**：虚拟蓝灯、「问正文」与「告诉正文」全面取消正文、名称、分类、品级、常规产地、栖息地与关联来源的固定字数硬截断——剥除内部规则段后整条原汁原味注入，仅由单轮总 Token 预算护栏（最高支持调至 `4000`）统一兜底，装不下宁可整条不塞也绝不把句子拦腰砍断。',
+  '- **纯净蓝灯与默认开关优化**：被动蓝灯自动剔除天象/现象与 `仅图鉴` 条目的环境杂音；支持天象与现象通过 `生物:xxx[必现]` 牵引生灵登场，并支持可选 `生态族` 让同族生灵共享单份名额而不刷屏；神秘学总开关与神秘学蓝灯默认设为关闭，按需手动开启。',
+  '- **正文随文浮窗全面恢复**：修复随文高亮浮窗在嵌套框架下找不到聊天区、词条多时点击卡顿，以及刷新后手动点亮的天气图鉴被冲掉的问题。',
+  '',
+  '### 4. 联动社区实时星历 · 体积瘦身与免重导升级',
+  '- **联动社区实时星历（零重复注入）**：移除脚本自造的硬编码星穹节点注入，改由前端只读识别并展示社区《阿斯塔利亚星象与所在星系环境设定》EJS 实时星历（未挂载或未开启该世界书时，星象卡片自动静默隐藏，绝不报错或乱填假月相）；底层静态词典集中归档并预留作者扩展槽。',
+  '- **产线包无损瘦身与免重导升级**：正式版单文件脚本无损精简注释与空白缩进，包体净降约 `360 KiB`；本版仅升级脚本至 `v2.0.2`，配套《世界的世界书》与《魔兽拓展》仍为 `v2.0.0`，**无需重新导入世界书**，在「总控」云端热更新或直接覆写脚本即可。',
   '',
   '---',
   '## v2.0.1 性能跃迁与双端交互全面修缮（脚本热修 · 免重导世界书）',

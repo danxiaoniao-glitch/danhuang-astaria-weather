@@ -758,7 +758,7 @@ function evaluateEntryRadar(entry, snapshot, opts) {
 
   const cands = (reg && Array.isArray(reg.candidates)) ? reg.candidates : [];
   const globalFixedVisible = isWeatherGlobalFixedActive(entry, snap);
-  const sid=o.subRegionId ?? (snap.location?.regionId===reg?.id?snap.location.explicitSubRegionId:reg?.activeSubRegionId);
+  const sid = o.subRegionId ?? (reg?.id && snap.location?.regionId === reg.id ? snap.location?.explicitSubRegionId : reg?.activeSubRegionId);
   const scopeAllows=effGeoMatchesScope(entry.geoScope,reg?.id,sid);
   const cand = scopeAllows ? cands.find(c => c.name === entry.name) || null : null;
   const isBlocked = Boolean(o.isBlacklisted || (cand && cand.isBlacklisted));

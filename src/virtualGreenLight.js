@@ -61,7 +61,7 @@ function w3CueRowMatches(row, cue, domain, subkind) {
 }
 function w3SafeCueText(value) {
   const plain = String(value ?? '').replace(/<[^>]*>/g, ' ').replace(/[\u0000-\u001f\u007f]/g, ' ');
-  return w3Scalar(plain, 240, true).trim();
+  return w3Scalar(plain, undefined, true).trim();
 }
 function w3EntryUsable(entry, occultEnabled = false) {
   return !!entry && !entry.disabled && entry.enabled !== false && (!entry.role || entry.role === 'entry')
@@ -224,7 +224,7 @@ function w3PublicProse(value, max, occultEnabled = false, { usages = false, allo
 }
 function w3Geometry(entry, occultEnabled) {
   const text = w3Field(entry, '出现城市/区域', '常规产地', '出现子区', '适用子区', '出现大区', '适用大区', '栖息地貌', '出现地貌', '显现地带', '常见地带');
-  return w3PublicProse(text, 35, occultEnabled);
+  return w3PublicProse(text, undefined, occultEnabled);
 }
 function w3FragmentText(entry, lit, key, occultEnabled, max) {
   if (!lit.has(key)) return '';
@@ -245,18 +245,18 @@ function w3ExtractFallbackProse(entry) {
 function projectW3Narrative(entry, { domain, subkind, occultEnabled = false, unlocked = false, litKeys = [], revealSource = false } = {}) {
   const ref = w3EntryRef(entry, domain, subkind);
   if (!ref || !w3EntryUsable(entry, occultEnabled)) return null;
-  const name = w3Scalar(entry.name, 32, true);
+  const name = w3Scalar(entry.name, undefined, true);
   if (!name) return null;
   const kind = ref.subkind || ref.domain;
   const rawClass = w3Field(entry, '生物分类', '材料分类', '植物分类', '天象分类', '现象归卷', '现象分类') || entry.classification || entry.category;
-  const category = w3Scalar(rawClass, 20, true) || '未明';
+  const category = w3Scalar(rawClass, undefined, true) || '未明';
   const monster = kind === 'monster';
-  const grade = w3Scalar(w3Field(entry, '生命层级', '品质与层级', '天象层级', '气象层级', '灾厄等级', '现象烈度') || entry.grade, 20, true) || '未明';
+  const grade = w3Scalar(w3Field(entry, '生命层级', '品质与层级', '天象层级', '气象层级', '灾厄等级', '现象烈度') || entry.grade, undefined, true) || '未明';
   // A monster naming lookup does not grant access to its note, definition, abilities or drops.
   // For a discovered card, explicit fragment keys—not the presence of a card or tier—authorize detail.
   const lit = new Set(litKeys);
-  const geo = monster && unlocked ? w3FragmentText(entry, lit, 'habitat', occultEnabled, 35)
-    : monster ? w3PublicProse(w3Field(entry, '栖息地', '栖息地貌', '出现地貌') || entry.habitat, 35, occultEnabled) || w3Geometry(entry, occultEnabled)
+  const geo = monster && unlocked ? w3FragmentText(entry, lit, 'habitat', occultEnabled, undefined)
+    : monster ? w3PublicProse(w3Field(entry, '栖息地', '栖息地貌', '出现地貌') || entry.habitat, undefined, occultEnabled) || w3Geometry(entry, occultEnabled)
       : w3Geometry(entry, occultEnabled);
   const domainLabel = (ref.domain === 'weather' && entry.subkind === 'disaster' ? '灾厄' : W3_DOMAIN_LABELS[kind]);
   const base = { ref, key: w3RefKey(ref), domainLabel, name, grade: monster && unlocked && !lit.has('lifeLevel') ? '未明' : grade,
@@ -274,7 +274,7 @@ function projectW3Narrative(entry, { domain, subkind, occultEnabled = false, unl
     (!monster && entry.travelerNote) ? String(entry.travelerNote) : ''];
   const appearance = w3PublicProse(physicalText, undefined, occultEnabled);
   const usage = [...new Set(usageTexts.map(value => w3PublicProse(value, undefined, occultEnabled, { usages: true })).filter(value => value && value !== appearance))].join('；');
-  const source = revealSource ? w3Scalar(w3Field(entry, '来源生物', '来源植物', '关联来源'), 25, occultEnabled) : '';
+  const source = revealSource ? w3Scalar(w3Field(entry, '来源生物', '来源植物', '关联来源'), undefined, occultEnabled) : '';
   const occultRelevant = occultEnabled && (kind === 'material' || kind === 'plant') && (w3OccultExclusive(entry)
     || entry.w3?.occultRelevant === true || W3_OCCULT_CLAUSE.test([rawClass, physicalText, usageTexts.join(' ')].filter(Boolean).join(' ')));
   return w3Freeze({ ...base, appearance, usage, source, occultRelevant });
@@ -363,7 +363,7 @@ function ackNextTurnCues(vars, deliveryIds, msgId) {
 }
 
 function w3CausalLine(card, source, estimateTokens) {
-  const reason=w3Scalar(source,32);
+  const reason=w3Scalar(source,undefined);
   if(!reason||!card.appearance)return '';
   const prefix=`- 受「${reason}」影响，【${card.domainLabel}｜${card.name}】在场可见：`;
   const tail='。仅作环境风物；未实际采集，不写入背包。';
